@@ -3,22 +3,31 @@ const APP_SCHEME = "t3-code";
 
 function readState(body) {
   const match = /^<!-- mobile-preview(?:-(android|ios))? (\{.*\}) -->/.exec(body ?? "");
+
   if (!match) return null;
+
   try {
     const parsed = JSON.parse(match[2]);
     const state = match[1] ? { [match[1]]: parsed } : parsed;
-    const text = (value) => (typeof value === "string" ? value : "");
+
+    const text = (value) =>
+      Object.prototype.toString.call(value) === "[object String]" ? value : "";
+
     return Object.fromEntries(
-      ["android", "ios"]
-        .filter((platform) => state?.[platform])
-        .map((platform) => [
-          platform,
-          {
-            fingerprint: text(state[platform].fingerprint),
-            client: text(state[platform].client),
-            group: text(state[platform].group),
-          },
-        ]),
+      ["android", "ios"].flatMap((platform) =>
+        state?.[platform]
+          ? [
+              [
+                platform,
+                {
+                  fingerprint: text(state[platform].fingerprint),
+                  client: text(state[platform].client),
+                  group: text(state[platform].group),
+                },
+              ],
+            ]
+          : [],
+      ),
     );
   } catch {
     return null;
@@ -33,6 +42,7 @@ function readState(body) {
 function mergeState(previous, next) {
   if (!next.client && !next.group) return previous;
   const buildOnly = Boolean(next.client) && !next.group;
+
   if (
     buildOnly &&
     previous?.fingerprint &&
@@ -41,8 +51,10 @@ function mergeState(previous, next) {
   ) {
     return previous;
   }
+
   const fingerprint = next.fingerprint || previous?.fingerprint || "";
   const sameFingerprint = !previous?.fingerprint || previous.fingerprint === fingerprint;
+
   return {
     fingerprint,
     client: next.client || (sameFingerprint ? (previous?.client ?? "") : ""),
@@ -53,6 +65,7 @@ function mergeState(previous, next) {
 function render(state, runUrl) {
   const platforms = ["android", "ios"];
   const cells = (value) => platforms.map((platform) => value(state[platform]));
+
   const rows = [
     `<!-- mobile-preview ${JSON.stringify(state)} -->`,
     "🚀 Mobile preview",
@@ -65,9 +78,11 @@ function render(state, runUrl) {
     `Update QR | ${cells((entry) => {
       if (!entry?.group) return "n/a";
       const qr = `https://qr.expo.dev/eas-update?appScheme=${APP_SCHEME}&projectId=${PROJECT_ID}&groupId=${entry.group}`;
+
       return `<a href="${qr}"><img src="${qr}" width="250px" height="250px" /></a>`;
     }).join(" | ")}`,
   ];
+
   return rows.join("\n");
 }
 
@@ -81,31 +96,40 @@ async function github(path, init = {}) {
       ...init.headers,
     },
   });
+
   if (!response.ok) {
     throw new Error(
       `GitHub ${init.method ?? "GET"} ${path}: ${response.status} ${await response.text()}`,
     );
   }
+
   return response.status === 204 ? null : response.json();
 }
 
 async function main({ env = process.env, request = github } = {}) {
   const repository = env.GITHUB_REPOSITORY;
   const pr = env.PR;
+
   if (!repository || !pr || !env.GH_TOKEN) {
     throw new Error("GITHUB_REPOSITORY, PR and GH_TOKEN are required.");
   }
+
   if (!env.ANDROID_FINGERPRINT && !env.IOS_FINGERPRINT) return;
+
   if (env.PR_HEAD_SHA) {
     const pull = await request(`/repos/${repository}/pulls/${pr}`);
+
     if (pull.head.sha !== env.PR_HEAD_SHA) return;
   }
+
   const runUrl = `${env.GITHUB_SERVER_URL}/${repository}/actions/runs/${env.GITHUB_RUN_ID}`;
   const previews = [];
+
   for (let page = 1; ; page++) {
     const comments = await request(
       `/repos/${repository}/issues/${pr}/comments?per_page=100&page=${page}`,
     );
+
     previews.push(
       ...comments.filter(
         (comment) =>
@@ -116,30 +140,39 @@ async function main({ env = process.env, request = github } = {}) {
             )),
       ),
     );
+
     if (comments.length < 100) break;
   }
+
   const existing =
     previews.find((comment) => comment.body.startsWith("<!-- mobile-preview ")) ?? previews[0];
+
   const state = Object.assign(
     {},
     ...previews.map((comment) => readState(comment.body)),
     readState(existing?.body),
   );
+
   for (const platform of ["android", "ios"]) {
     const prefix = platform.toUpperCase();
+
     const next = {
       fingerprint: env[`${prefix}_FINGERPRINT`] ?? "",
       client: env[`${prefix}_CLIENT`] ?? "",
       group: env[`${prefix}_GROUP`] ?? "",
     };
+
     if (next.fingerprint) state[platform] = mergeState(state[platform], next);
   }
+
   const body = JSON.stringify({ body: render(state, runUrl) });
+
   if (existing) {
     await request(`/repos/${repository}/issues/comments/${existing.id}`, { method: "PATCH", body });
   } else {
     await request(`/repos/${repository}/issues/${pr}/comments`, { method: "POST", body });
   }
+
   for (const comment of previews) {
     if (comment.id !== existing.id) {
       await request(`/repos/${repository}/issues/comments/${comment.id}`, { method: "DELETE" });

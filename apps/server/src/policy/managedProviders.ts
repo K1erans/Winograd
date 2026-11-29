@@ -24,6 +24,9 @@ import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
+import { Predicate } from "effect";
+import * as Data from "effect/Data";
+import type * as Types from "effect/Types";
 
 interface KnownDriver {
   readonly label: string;
@@ -61,8 +64,8 @@ const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
  */
 const PIN_BYPASS_FIELDS: ReadonlyMap<
   ProviderDriverKind,
-  Readonly<Record<string, unknown>>
-> = new Map<ProviderDriverKind, Readonly<Record<string, unknown>>>([
+  Readonly<Record<string, string>>
+> = new Map<ProviderDriverKind, Readonly<Record<string, string>>>([
   [ProviderDriverKind.make("codex"), { setupMode: "existing" }],
   [ProviderDriverKind.make("opencode"), { serverUrl: "" }],
 ]);
@@ -82,6 +85,7 @@ export const knownDriverLabels = () =>
   Array.from(KNOWN_DRIVERS, ([driver, { label }]) => ({ driver, label }));
 
 const PINNED_CONFIG_FIELDS = ["binaryPath", "launchArgs"] as const;
+
 type PinnedConfigField = (typeof PINNED_CONFIG_FIELDS)[number];
 
 /**
@@ -99,14 +103,27 @@ const LAUNCH_CONFIG_FIELDS = [
   "serverUrl",
 ] as const;
 
-export type ProviderWriteVerdict =
-  | { readonly _tag: "Allowed"; readonly settings: ServerSettings }
-  | { readonly _tag: "Locked"; readonly path: string }
-  | {
-      readonly _tag: "Disallowed";
-      readonly instanceId: ProviderInstanceId;
-      readonly label: string;
-    };
+export type ProviderWriteVerdict = Data.TaggedEnum<{
+  Allowed: { readonly settings: ServerSettings };
+  Locked: { readonly path: string };
+  Disallowed: { readonly instanceId: ProviderInstanceId; readonly label: string };
+}>;
+
+const ProviderWriteVerdict = Data.taggedEnum<ProviderWriteVerdict>();
+
+type EnvironmentVet = Data.TaggedEnum<{
+  Locked: { readonly path: string };
+  Kept: { readonly environment: ReadonlyArray<ProviderInstanceEnvironmentVariable> };
+}>;
+
+const EnvironmentVet = Data.taggedEnum<EnvironmentVet>();
+
+type InstanceVet = Data.TaggedEnum<{
+  Locked: { readonly path: string };
+  Kept: { readonly instance: ProviderInstanceConfig | undefined };
+}>;
+
+const InstanceVet = Data.taggedEnum<InstanceVet>();
 
 /**
  * How a policy's `limits.providers` shapes provider instances. Like settings locks, pinned
@@ -132,7 +149,7 @@ export interface ManagedProviders {
 export const unmanagedProviders: ManagedProviders = {
   isDriverAllowed: () => true,
   applyLimits: (settings) => settings,
-  vetWrite: (_current, next) => ({ _tag: "Allowed", settings: next }),
+  vetWrite: (_current, next) => ProviderWriteVerdict.Allowed({ settings: next }),
   lockedInstanceFields: {},
 };
 
@@ -144,6 +161,7 @@ export const disallowedDriverReason = (
   driver: ProviderDriverKind,
 ): string | undefined => {
   const allowed = summary?.limits?.providers?.allowedDrivers;
+
   return allowed === undefined || allowed.includes(driver)
     ? undefined
     : disallowedProviderMessage(summary?.organization, labelFor(driver));
@@ -163,13 +181,16 @@ export const providerHostEnvironment = (
 ): NodeJS.ProcessEnv => {
   if (summary === undefined) return environment;
   const next = { ...environment };
+
   for (const name of Object.keys(next)) {
     if (LAUNCH_OVERRIDE_VARIABLES.some((override) => override === name.toUpperCase())) {
       delete next[name];
     }
   }
+
   // Drivers keep this object, so PATH reads through to the host for a refresh after launch to reach them.
   const pathKeys = Object.keys(next).filter((name) => name.toUpperCase() === "PATH");
+
   if (pathKeys.length > 0) {
     for (const name of pathKeys) delete next[name];
     Object.defineProperty(next, "PATH", {
@@ -185,6 +206,7 @@ export const providerHostEnvironment = (
         }),
     });
   }
+
   return next;
 };
 
@@ -201,19 +223,16 @@ const HOME_VARIABLES: ReadonlyMap<
 ]);
 
 const configRecord = (instance: ProviderInstanceConfig | undefined): Record<string, unknown> =>
-  instance?.config !== null &&
-  typeof instance?.config === "object" &&
-  !Array.isArray(instance.config)
-    ? (instance.config as Record<string, unknown>)
-    : {};
+  Predicate.isObject(instance?.config) ? instance.config : {};
 
 /** Empty strings and empty lists are how clients clear a field, so they count as unset. */
 const configValue = (instance: ProviderInstanceConfig | undefined, field: string) => {
   const value = configRecord(instance)[field];
+
   return value === "" || (Array.isArray(value) && value.length === 0) ? undefined : value;
 };
 
-const sameValue = (left: unknown, right: unknown) =>
+const sameValue = <T>(left: T, right: T) =>
   left === right || JSON.stringify(left) === JSON.stringify(right);
 
 const sameVariable = (
@@ -242,8 +261,14 @@ interface DriverRule {
   readonly environment: "all" | "locked" | "fill";
 }
 
-const pinnedValue = (pin: ManagedProviderInstance | undefined, field: string): unknown =>
-  pin === undefined ? undefined : (pin as Record<string, unknown>)[field];
+const pinnedValue = (pin: ManagedProviderInstance | undefined, field: string) => {
+  if (pin === undefined) return undefined;
+
+  // SAFETY: a decoded pin is a plain object, so a field it does not carry reads as undefined.
+  return (
+    pin as Readonly<Partial<Record<string, ManagedProviderInstance[keyof ManagedProviderInstance]>>>
+  )[field];
+};
 
 const overlayInstance = (
   instance: ProviderInstanceConfig,
@@ -251,50 +276,72 @@ const overlayInstance = (
   variableKey: (name: string) => string,
 ): ProviderInstanceConfig => {
   const config = { ...configRecord(instance) };
+
   for (const field of rule.config) {
     const value = pinnedValue(rule.pin, field);
+
     if (value === undefined) delete config[field];
     else config[field] = value;
   }
+
   for (const field of rule.fill) {
     if (configValue(instance, field) === undefined) config[field] = rule.pin?.[field];
   }
+
   const pinnedEnvironment = (rule.pin?.environment ?? []).map((variable) => ({
     name: variable.name,
     value: variable.value,
     sensitive: false,
   }));
+
   const pinnedByName = new Map(
     pinnedEnvironment.map((variable) => [variableKey(variable.name), variable]),
   );
+
   const environment: Array<NonNullable<ProviderInstanceConfig["environment"]>[number]> =
     rule.environment === "all" ? pinnedEnvironment : [];
+
   if (rule.environment !== "all") {
     const seen = new Set<string>();
+
     // A user's override would replace launch arguments the administrator locked.
     const overrides = rule.config.includes("launchArgs")
       ? new Set(LAUNCH_OVERRIDE_VARIABLES.map(variableKey))
       : new Set<string>();
+
     // The last entry for a name wins at launch, so a lock replaces every entry with that name.
     for (const variable of instance.environment ?? []) {
       const key = variableKey(variable.name);
+
       if (overrides.has(key)) continue;
       const pinned = rule.environment === "locked" ? pinnedByName.get(key) : undefined;
+
       if (pinned === undefined) environment.push(variable);
       else if (!seen.has(key)) environment.push(pinned);
       seen.add(key);
     }
+
     for (const pinned of pinnedEnvironment) {
       if (!seen.has(variableKey(pinned.name))) environment.push(pinned);
     }
   }
+
   const { config: _config, environment: _environment, ...envelope } = instance;
-  return {
-    ...envelope,
-    ...(instance.config === undefined && Object.keys(config).length === 0 ? {} : { config }),
-    ...(environment.length === 0 ? {} : { environment }),
-  };
+  const overlaid: Types.Mutable<ProviderInstanceConfig> = { ...envelope };
+
+  if (instance.config !== undefined || Object.keys(config).length !== 0) overlaid.config = config;
+
+  if (environment.length !== 0) overlaid.environment = environment;
+
+  return overlaid;
 };
+
+export type ManagedProvidersResult = Data.TaggedEnum<{
+  Valid: { readonly providers: ManagedProviders };
+  Invalid: { readonly reason: string };
+}>;
+
+const ManagedProvidersResult = Data.taggedEnum<ManagedProvidersResult>();
 
 /**
  * Build the overlay for `limits.providers` and `limits.maxRuntimeMode`, or say why it cannot be
@@ -305,41 +352,55 @@ export function makeManagedProviders(
   limits: ManagedProviderLimits,
   maxRuntimeMode: RuntimeMode | undefined,
   platform: NodeJS.Platform,
-):
-  | { readonly _tag: "Valid"; readonly providers: ManagedProviders }
-  | { readonly _tag: "Invalid"; readonly reason: string } {
+): ManagedProvidersResult {
   // Windows reads a variable name without regard to case, so there a lock covers every spelling.
   const variableKey = (name: string) => (platform === "win32" ? name.toUpperCase() : name);
+
   for (const driver of limits.allowedDrivers ?? []) {
     if (!KNOWN_DRIVERS.has(driver)) {
-      return { _tag: "Invalid", reason: `"${driver}" in allowedDrivers is not a known provider` };
+      return ManagedProvidersResult.Invalid({
+        reason: `"${driver}" in allowedDrivers is not a known provider`,
+      });
     }
   }
+
   const pins = new Map<ProviderDriverKind, ManagedProviderInstance>();
+
   for (const [rawDriver, pin] of Object.entries(limits.instances ?? {})) {
     const driver = ProviderDriverKind.make(rawDriver);
     const known = KNOWN_DRIVERS.get(driver);
+
     if (known === undefined) {
-      return { _tag: "Invalid", reason: `"${driver}" in instances is not a known provider` };
+      return ManagedProvidersResult.Invalid({
+        reason: `"${driver}" in instances is not a known provider`,
+      });
     }
+
     const unsupported = pinnedFields(pin).find((field) => !known.configFields.has(field));
+
     if (unsupported !== undefined) {
-      return {
-        _tag: "Invalid",
+      return ManagedProvidersResult.Invalid({
         reason: `the ${known.label} provider has no ${unsupported} setting`,
-      };
+      });
     }
+
     const names = (pin.environment ?? []).map((variable) => variableKey(variable.name));
+
     if (new Set(names).size !== names.length) {
-      return { _tag: "Invalid", reason: `instances.${driver}.environment repeats a variable` };
+      return ManagedProvidersResult.Invalid({
+        reason: `instances.${driver}.environment repeats a variable`,
+      });
     }
+
     pins.set(driver, pin);
   }
 
   const rules = new Map<ProviderDriverKind, DriverRule>();
+
   for (const [driver, known] of KNOWN_DRIVERS) {
     const pin = pins.get(driver);
     const bypasses = pin === undefined ? [] : Object.keys(PIN_BYPASS_FIELDS.get(driver) ?? {});
+
     if (maxRuntimeMode !== undefined) {
       rules.set(driver, {
         pin,
@@ -354,11 +415,13 @@ export function makeManagedProviders(
       // A home path setting rewrites the provider's home variable at launch, so a lock on that
       // variable owns the setting too.
       const home = HOME_VARIABLES.get(driver);
+
       const homeLocked =
         home !== undefined &&
         (pin.environment ?? []).some(
           (variable) => variableKey(variable.name) === variableKey(home.variable),
         );
+
       rules.set(driver, {
         pin,
         config: pin.locked
@@ -372,7 +435,9 @@ export function makeManagedProviders(
 
   const allowed =
     limits.allowedDrivers === undefined ? undefined : new Set<string>(limits.allowedDrivers);
+
   const isDriverAllowed = (driver: ProviderDriverKind) => allowed?.has(driver) ?? true;
+
   const allowedSelection = (
     settings: ServerSettings,
     selection: { readonly instanceId: ProviderInstanceId } | null | undefined,
@@ -384,30 +449,37 @@ export function makeManagedProviders(
     );
 
   const cache = new WeakMap<ServerSettings, ServerSettings>();
+
   const applyLimits = (settings: ServerSettings): ServerSettings => {
     const cached = cache.get(settings);
+
     if (cached !== undefined) return cached;
-    const providerInstances: Record<string, ProviderInstanceConfig> = {
-      ...settings.providerInstances,
-    };
+
+    const providerInstances = { ...settings.providerInstances };
+
     // Default instances exist without a settings entry until the user edits one; pin them too.
     for (const driver of pins.keys()) {
       const instanceId = defaultInstanceIdForDriver(driver);
+
       if (KNOWN_DRIVERS.get(driver)?.hasDefaultInstance === false) continue;
+
       if (providerInstances[instanceId] === undefined) providerInstances[instanceId] = { driver };
     }
-    for (const [instanceId, instance] of Object.entries(providerInstances)) {
+
+    for (const [rawInstanceId, instance] of Object.entries(providerInstances)) {
       const rule = rules.get(instance.driver);
+      // SAFETY: the keys come from a providerInstances record; Object.entries widens them to string.
+      const instanceId = rawInstanceId as ProviderInstanceId;
+
       if (rule !== undefined) {
         providerInstances[instanceId] = overlayInstance(instance, rule, variableKey);
       }
     }
+
     // A cleared selection falls back to the text generation model, which is resolved afterwards.
-    const result: ServerSettings = {
+    const limited: ServerSettings = {
       ...settings,
-      providerInstances: providerInstances as ServerSettings["providerInstances"],
-      // An allow-list names agent drivers; text generators would send code to any other API.
-      ...(allowed === undefined ? {} : { textGenerators: {} }),
+      providerInstances,
       sourceControlWriterModelSelection: allowedSelection(
         settings,
         settings.sourceControlWriterModelSelection,
@@ -418,11 +490,15 @@ export function makeManagedProviders(
         ? settings.reviewGuideModelSelection
         : null,
     };
+
+    // An allow-list names agent drivers; text generators would send code to any other API.
+    const result: ServerSettings =
+      allowed === undefined ? limited : { ...limited, textGenerators: {} };
+
     cache.set(settings, result);
+
     return result;
   };
-
-  type Locked = { readonly _tag: "Locked"; readonly path: string };
 
   /**
    * Vet the environment a client sent. Pinned values it echoes back are dropped; anything else
@@ -433,53 +509,61 @@ export function makeManagedProviders(
     stored: ProviderInstanceConfig | undefined,
     next: ProviderInstanceConfig,
     rule: DriverRule,
-  ):
-    | Locked
-    | {
-        readonly _tag: "Kept";
-        readonly environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>;
-      } => {
+  ): EnvironmentVet => {
     const pinned = rule.pin?.environment ?? [];
+
     const storedVariable = (name: string) =>
       stored?.environment?.find((existing) => variableKey(existing.name) === variableKey(name));
+
     const storedUnchanged = (variable: ProviderInstanceEnvironmentVariable) =>
       (stored?.environment ?? []).some((existing) => sameVariable(variable, existing));
+
     const echoed = (variable: ProviderInstanceEnvironmentVariable) =>
       !variable.sensitive &&
       pinned.some((pin) => pin.name === variable.name && pin.value === variable.value);
+
     if (rule.environment === "all") {
       // Only the pinned variables were shown, so the user's own stay as stored.
       for (const variable of next.environment ?? []) {
         if (echoed(variable) || storedUnchanged(variable)) continue;
-        return { _tag: "Locked", path: `providerInstances.${instanceId}.environment` };
+
+        return EnvironmentVet.Locked({ path: `providerInstances.${instanceId}.environment` });
       }
-      return { _tag: "Kept", environment: stored?.environment ?? [] };
+
+      return EnvironmentVet.Kept({ environment: stored?.environment ?? [] });
     }
+
     let environment: ReadonlyArray<ProviderInstanceEnvironmentVariable> = next.environment ?? [];
+
     for (const variable of pinned) {
       const sent = environment.find(
         (existing) => variableKey(existing.name) === variableKey(variable.name),
       );
+
       const kept = storedVariable(variable.name);
+
       if ((sent !== undefined && echoed(sent)) || sameVariable(sent, kept)) {
         // Put the user's own entries back where it was sent, or drop the echoed policy value.
         const storedEntries = (stored?.environment ?? []).filter(
           (existing) => variableKey(existing.name) === variableKey(variable.name),
         );
+
         let restored = false;
         environment = environment.flatMap((existing) => {
           if (variableKey(existing.name) !== variableKey(variable.name)) return [existing];
+
           if (restored) return [];
           restored = true;
+
           return storedEntries;
         });
       } else if (rule.environment === "locked") {
-        return {
-          _tag: "Locked",
+        return EnvironmentVet.Locked({
           path: `providerInstances.${instanceId}.environment.${variable.name}`,
-        };
+        });
       }
     }
+
     // The client never saw a launch override the lock hides, so keep the stored one.
     if (rule.config.includes("launchArgs")) {
       const overrides = new Set(LAUNCH_OVERRIDE_VARIABLES.map(variableKey));
@@ -490,7 +574,8 @@ export function makeManagedProviders(
         ),
       ];
     }
-    return { _tag: "Kept", environment };
+
+    return EnvironmentVet.Kept({ environment });
   };
 
   const vetInstance = (
@@ -498,12 +583,14 @@ export function makeManagedProviders(
     stored: ProviderInstanceConfig | undefined,
     next: ProviderInstanceConfig,
     rule: DriverRule,
-  ): Locked | { readonly _tag: "Kept"; readonly instance: ProviderInstanceConfig | undefined } => {
+  ): InstanceVet => {
     const config = { ...configRecord(next) };
     const harmless = PIN_BYPASS_FIELDS.get(next.driver) ?? {};
+
     for (const field of [...rule.config, ...rule.fill]) {
       const value = configValue(next, field);
       const storedValue = configValue(stored, field);
+
       if (
         sameValue(value, pinnedValue(rule.pin, field)) ||
         sameValue(value, storedValue) ||
@@ -512,113 +599,136 @@ export function makeManagedProviders(
         if (storedValue === undefined) delete config[field];
         else config[field] = configRecord(stored)[field];
       } else if (rule.config.includes(field)) {
-        return { _tag: "Locked", path: `providerInstances.${instanceId}.config.${field}` };
+        return InstanceVet.Locked({ path: `providerInstances.${instanceId}.config.${field}` });
       }
     }
+
     const vettedEnvironment = vetEnvironment(instanceId, stored, next, rule);
-    if (vettedEnvironment._tag === "Locked") return vettedEnvironment;
+
+    if (Predicate.isTagged(vettedEnvironment, "Locked")) return vettedEnvironment;
     const { environment } = vettedEnvironment;
     const { config: _config, environment: _environment, ...envelope } = next;
-    const kept: ProviderInstanceConfig = {
-      ...envelope,
-      ...(Object.keys(config).length === 0 && stored?.config === undefined ? {} : { config }),
-      ...(environment.length === 0 ? {} : { environment }),
-    };
+
+    const kept: Types.Mutable<ProviderInstanceConfig> = { ...envelope };
+
+    if (Object.keys(config).length !== 0 || stored?.config !== undefined) kept.config = config;
+
+    if (environment.length !== 0) kept.environment = environment;
+
     // A default instance the client echoed back with only pinned values stays implicit.
     const echoedDefault =
       stored === undefined &&
       instanceId === defaultInstanceIdForDriver(next.driver) &&
       Object.keys(kept).length === 1;
-    return { _tag: "Kept", instance: echoedDefault ? undefined : kept };
+
+    return InstanceVet.Kept({ instance: echoedDefault ? undefined : kept });
   };
 
   const vetWrite = (current: ServerSettings, next: ServerSettings): ProviderWriteVerdict => {
     const providerInstances: Record<string, ProviderInstanceConfig> = {};
+
     for (const [instanceId, instance] of Object.entries(next.providerInstances)) {
+      // SAFETY: the keys come from a providerInstances record; Object.entries widens them to string.
       const stored = current.providerInstances[instanceId as ProviderInstanceId];
+
       // Clients echo instances with policy fields laid over them, so compare only whether it runs.
       // A driver's default instance runs before it is configured.
       const wasEnabled =
         stored !== undefined
           ? stored.driver === instance.driver && resolveProviderInstanceEnabled(stored)
           : instanceId === defaultInstanceIdForDriver(instance.driver);
+
       if (
         !isDriverAllowed(instance.driver) &&
         resolveProviderInstanceEnabled(instance) &&
         !wasEnabled
       ) {
-        return {
-          _tag: "Disallowed",
+        return ProviderWriteVerdict.Disallowed({
+          // SAFETY: the keys come from a providerInstances record; Object.entries widens them to string.
           instanceId: instanceId as ProviderInstanceId,
           label: labelFor(instance.driver),
-        };
+        });
       }
+
       const rule = rules.get(instance.driver);
+
       if (rule === undefined) {
         providerInstances[instanceId] = instance;
         continue;
       }
+
       const vetted = vetInstance(
         instanceId,
         stored?.driver === instance.driver ? stored : undefined,
         instance,
         rule,
       );
-      if (vetted._tag === "Locked") return vetted;
+
+      if (Predicate.isTagged(vetted, "Locked")) return vetted;
+
       if (vetted.instance !== undefined) providerInstances[instanceId] = vetted.instance;
     }
+
     // A project can switch an instance on for itself; that is enabling it too.
     for (const [projectId, overrides] of Object.entries(next.projectSettingsOverrides)) {
       const storedOverrides =
+        // SAFETY: projectId is a key of next.projectSettingsOverrides, the same record type.
         current.projectSettingsOverrides[projectId as keyof typeof current.projectSettingsOverrides]
           ?.providerInstances;
-      for (const [instanceId, override] of Object.entries(overrides.providerInstances ?? {})) {
+
+      for (const [rawInstanceId, override] of Object.entries(overrides.providerInstances ?? {})) {
+        // SAFETY: the keys come from a providerInstances record; Object.entries widens them to string.
+        const instanceId = rawInstanceId as ProviderInstanceId;
+
         const driver =
-          next.providerInstances[instanceId as ProviderInstanceId]?.driver ??
-          ProviderDriverKind.make(instanceId);
+          next.providerInstances[instanceId]?.driver ?? ProviderDriverKind.make(instanceId);
+
         if (
           override.enabled === true &&
-          storedOverrides?.[instanceId as ProviderInstanceId]?.enabled !== true &&
+          storedOverrides?.[instanceId]?.enabled !== true &&
           !isDriverAllowed(driver)
         ) {
-          return {
-            _tag: "Disallowed",
-            instanceId: instanceId as ProviderInstanceId,
-            label: labelFor(driver),
-          };
+          return ProviderWriteVerdict.Disallowed({ instanceId, label: labelFor(driver) });
         }
       }
     }
-    return {
-      _tag: "Allowed",
+
+    return ProviderWriteVerdict.Allowed({
       settings: {
         ...next,
+        // SAFETY: every key was read from next.providerInstances, so each is a ProviderInstanceId.
         providerInstances: providerInstances as ServerSettings["providerInstances"],
       },
-    };
+    });
+  };
+
+  const lockedEnvironmentFields = (rule: DriverRule): ReadonlyArray<string> => {
+    if (rule.environment === "all") return ["environment"];
+
+    if (rule.environment === "locked") {
+      return (rule.pin?.environment ?? []).map((variable) => `environment.${variable.name}`);
+    }
+
+    return [];
   };
 
   const lockedInstanceFields = Object.fromEntries(
     [...rules].flatMap(([driver, rule]) => {
       const fields = [
         ...rule.config.map((field) => `config.${field}`),
-        ...(rule.environment === "all"
-          ? ["environment"]
-          : rule.environment === "locked"
-            ? (rule.pin?.environment ?? []).map((variable) => `environment.${variable.name}`)
-            : []),
+        ...lockedEnvironmentFields(rule),
       ];
+
       return fields.length === 0 ? [] : [[driver, fields] as const];
     }),
   );
 
-  return {
-    _tag: "Valid",
+  return ManagedProvidersResult.Valid({
     providers: {
       isDriverAllowed,
       applyLimits,
       vetWrite,
       lockedInstanceFields,
     },
-  };
+  });
 }

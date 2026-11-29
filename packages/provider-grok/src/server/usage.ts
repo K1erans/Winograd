@@ -1,6 +1,8 @@
 import type { UsageTokenTotals } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
@@ -13,11 +15,13 @@ import {
 
 import type { GrokSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { Predicate } from "effect";
 
 export const GROK_COST_USD_TICKS_PER_DOLLAR = 10_000_000_000;
 
-function grokCostTicksToUsd(ticks: unknown): number | null {
-  if (typeof ticks !== "number" || !Number.isFinite(ticks) || ticks < 0) return null;
+function grokCostTicksToUsd(ticks: number | null): number | null {
+  if (ticks === null || !Number.isFinite(ticks) || ticks < 0) return null;
+
   return ticks / GROK_COST_USD_TICKS_PER_DOLLAR;
 }
 
@@ -31,19 +35,69 @@ interface GrokUsageTotals {
   readonly costUsdTicks: number | null;
 }
 
-function readGrokUsageTotals(value: unknown): GrokUsageTotals | null {
-  if (typeof value !== "object" || value === null) return null;
-  const record = value as Record<string, unknown>;
+const GrokUsageTotalsSchema = Schema.Struct({
+  inputTokens: Schema.optional(Schema.Unknown),
+  outputTokens: Schema.optional(Schema.Unknown),
+  cachedReadTokens: Schema.optional(Schema.Unknown),
+  cacheCreationTokens: Schema.optional(Schema.Unknown),
+  reasoningTokens: Schema.optional(Schema.Unknown),
+  modelCalls: Schema.optional(Schema.Unknown),
+  costUsdTicks: Schema.optional(Schema.Unknown),
+});
+
+type RawGrokUsageTotals = typeof GrokUsageTotalsSchema.Type;
+
+const GrokUsageMetaSchema = Schema.Struct({
+  agentTimestampMs: Schema.optional(Schema.Unknown),
+});
+
+const GrokUsageRecordSchema = Schema.Struct({
+  timestamp: Schema.optional(Schema.Unknown),
+  params: Schema.Struct({
+    sessionId: Schema.optional(Schema.Unknown),
+    _meta: Schema.optional(Schema.Unknown),
+    update: Schema.Struct({
+      sessionUpdate: Schema.Literal("turn_completed"),
+      prompt_id: Schema.optional(Schema.Unknown),
+      usage: Schema.Struct({
+        inputTokens: Schema.optional(Schema.Unknown),
+        outputTokens: Schema.optional(Schema.Unknown),
+        cachedReadTokens: Schema.optional(Schema.Unknown),
+        cacheCreationTokens: Schema.optional(Schema.Unknown),
+        reasoningTokens: Schema.optional(Schema.Unknown),
+        modelCalls: Schema.optional(Schema.Unknown),
+        costUsdTicks: Schema.optional(Schema.Unknown),
+        modelUsage: Schema.optional(Schema.Unknown),
+      }),
+    }),
+  }),
+});
+
+type RawGrokUsageRecord = typeof GrokUsageRecordSchema.Type;
+
+const decodeGrokUsageLine = Schema.decodeUnknownOption(
+  Schema.fromJsonString(GrokUsageRecordSchema),
+);
+
+const decodeGrokUsageRecord = Schema.decodeUnknownOption(GrokUsageRecordSchema);
+const decodeGrokUsageMeta = Schema.decodeUnknownOption(GrokUsageMetaSchema);
+const decodeGrokUsageTotals = Schema.decodeUnknownOption(GrokUsageTotalsSchema);
+
+const decodeGrokModelUsage = Schema.decodeUnknownOption(
+  Schema.Record(Schema.String, Schema.Unknown),
+);
+
+function readGrokUsageTotals(record: RawGrokUsageTotals): GrokUsageTotals {
   return {
-    inputTokens: tokenCount(record["inputTokens"]),
-    outputTokens: tokenCount(record["outputTokens"]),
-    cachedReadTokens: tokenCount(record["cachedReadTokens"]),
-    cacheCreationTokens: tokenCount(record["cacheCreationTokens"]),
-    reasoningTokens: tokenCount(record["reasoningTokens"]),
-    modelCalls: tokenCount(record["modelCalls"]),
+    inputTokens: tokenCount(record.inputTokens),
+    outputTokens: tokenCount(record.outputTokens),
+    cachedReadTokens: tokenCount(record.cachedReadTokens),
+    cacheCreationTokens: tokenCount(record.cacheCreationTokens),
+    reasoningTokens: tokenCount(record.reasoningTokens),
+    modelCalls: tokenCount(record.modelCalls),
     costUsdTicks:
-      typeof record["costUsdTicks"] === "number" && Number.isFinite(record["costUsdTicks"])
-        ? record["costUsdTicks"]
+      Predicate.isNumber(record.costUsdTicks) && Number.isFinite(record.costUsdTicks)
+        ? record.costUsdTicks
         : null,
   };
 }
@@ -51,12 +105,15 @@ function readGrokUsageTotals(value: unknown): GrokUsageTotals | null {
 function grokTotalsToUsage(totals: GrokUsageTotals): UsageTokenTotals {
   const cachedInputTokens = totals.cachedReadTokens;
   const cacheCreationTokens = totals.cacheCreationTokens;
+
   // Grok reports `inputTokens` inclusive of the cached portion, matching Codex.
   const uncachedInputTokens = Math.max(
     0,
     totals.inputTokens - cachedInputTokens - cacheCreationTokens,
   );
+
   const outputTokens = totals.outputTokens;
+
   return {
     uncachedInputTokens,
     cachedInputTokens,
@@ -67,108 +124,122 @@ function grokTotalsToUsage(totals: GrokUsageTotals): UsageTokenTotals {
 }
 
 export function parseGrokLine(line: string): readonly UsageRecord[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(line);
-  } catch {
-    return [];
-  }
-  return parseGrokRecord(parsed);
+  const parsed = decodeGrokUsageLine(line);
+
+  return Option.isSome(parsed) ? parseGrokRecord(parsed.value) : [];
 }
 
-function parseGrokRecord(parsed: unknown): readonly UsageRecord[] {
-  if (typeof parsed !== "object" || parsed === null) return [];
+function parseGrokRecord(record: RawGrokUsageRecord): readonly UsageRecord[] {
+  const paramsRecord = record.params;
+  const updateRecord = paramsRecord.update;
+  const usageRecord = updateRecord.usage;
 
-  const record = parsed as Record<string, unknown>;
-  const params = record["params"];
-  if (typeof params !== "object" || params === null) return [];
-  const paramsRecord = params as Record<string, unknown>;
-
-  const update = paramsRecord["update"];
-  if (typeof update !== "object" || update === null) return [];
-  const updateRecord = update as Record<string, unknown>;
-  if (updateRecord["sessionUpdate"] !== "turn_completed") return [];
-
-  const usage = updateRecord["usage"];
-  if (typeof usage !== "object" || usage === null) return [];
-  const usageRecord = usage as Record<string, unknown>;
-
-  const sessionId = typeof paramsRecord["sessionId"] === "string" ? paramsRecord["sessionId"] : "";
+  const sessionId = Predicate.isString(paramsRecord.sessionId) ? paramsRecord.sessionId : "";
   // T3's prompt ids restart with each Grok process, so a resumed session reuses them.
-  const promptId = typeof updateRecord["prompt_id"] === "string" ? updateRecord["prompt_id"] : null;
+  const promptId = Predicate.isString(updateRecord.prompt_id) ? updateRecord.prompt_id : null;
 
-  const meta = paramsRecord["_meta"];
+  const decodedMeta = decodeGrokUsageMeta(paramsRecord._meta);
   let timestampMs: number | null = null;
-  if (typeof meta === "object" && meta !== null) {
-    const agentTimestampMs = (meta as Record<string, unknown>)["agentTimestampMs"];
-    if (typeof agentTimestampMs === "number" && Number.isFinite(agentTimestampMs)) {
+
+  if (Option.isSome(decodedMeta)) {
+    const agentTimestampMs = decodedMeta.value.agentTimestampMs;
+
+    if (Predicate.isNumber(agentTimestampMs) && Number.isFinite(agentTimestampMs)) {
       timestampMs = agentTimestampMs;
     }
   }
+
   if (timestampMs === null) {
-    const timestamp = record["timestamp"];
-    if (typeof timestamp === "number" && Number.isFinite(timestamp)) {
+    const timestamp = record.timestamp;
+
+    if (Predicate.isNumber(timestamp) && Number.isFinite(timestamp)) {
       timestampMs = timestamp > 1e12 ? timestamp : timestamp * 1000;
     }
   }
+
   if (timestampMs === null) return [];
 
   const topLevel = readGrokUsageTotals(usageRecord);
-  if (topLevel === null) return [];
-
-  const modelUsage = usageRecord["modelUsage"];
+  const decodedModelUsage = decodeGrokModelUsage(usageRecord.modelUsage);
   const modelEntries: Array<{ model: string; totals: GrokUsageTotals }> = [];
-  if (typeof modelUsage === "object" && modelUsage !== null) {
-    for (const [model, raw] of Object.entries(modelUsage as Record<string, unknown>)) {
+
+  if (Option.isSome(decodedModelUsage)) {
+    for (const [model, raw] of Object.entries(decodedModelUsage.value)) {
       if (model.length === 0) continue;
-      const totals = readGrokUsageTotals(raw);
-      if (totals === null) continue;
-      modelEntries.push({ model, totals });
+      const decodedTotals = decodeGrokUsageTotals(raw);
+
+      if (Option.isNone(decodedTotals)) continue;
+      modelEntries.push({ model, totals: readGrokUsageTotals(decodedTotals.value) });
     }
   }
 
   if (modelEntries.length === 0) {
-    if (totalTokens(grokTotalsToUsage(topLevel)) === 0) return [];
+    const totals = grokTotalsToUsage(topLevel);
+
+    if (totalTokens(totals) === 0) return [];
+
+    // No prompt id means we cannot tell two same-second updates apart.
+    const dedupeKey = promptId === null ? null : `${sessionId}:${promptId}:${timestampMs}:grok`;
+    const reportedCostUsd = grokCostTicksToUsd(topLevel.costUsdTicks);
+
     return [
-      {
-        provider: "grok",
-        timestampMs,
-        model: "grok",
-        sessionId,
-        totals: grokTotalsToUsage(topLevel),
-        reportedCostUsd: grokCostTicksToUsd(topLevel.costUsdTicks),
-        speed: "standard",
-        ...(topLevel.modelCalls > 1 ? { modelCalls: topLevel.modelCalls } : {}),
-        // No prompt id means we cannot tell two same-second updates apart.
-        dedupeKey: promptId === null ? null : `${sessionId}:${promptId}:${timestampMs}:grok`,
-      },
+      topLevel.modelCalls > 1
+        ? {
+            provider: "grok",
+            timestampMs,
+            model: "grok",
+            sessionId,
+            totals,
+            reportedCostUsd,
+            speed: "standard",
+            modelCalls: topLevel.modelCalls,
+            dedupeKey,
+          }
+        : {
+            provider: "grok",
+            timestampMs,
+            model: "grok",
+            sessionId,
+            totals,
+            reportedCostUsd,
+            speed: "standard",
+            dedupeKey,
+          },
     ];
   }
 
   const topLevelCostUsd = grokCostTicksToUsd(topLevel.costUsdTicks);
   let usedTickedCostUsd = 0;
   let untickedTokenDenominator = 0;
+
   for (const entry of modelEntries) {
     const tokens = totalTokens(grokTotalsToUsage(entry.totals));
+
     if (tokens === 0) continue;
+
     if (entry.totals.costUsdTicks !== null) {
       usedTickedCostUsd += grokCostTicksToUsd(entry.totals.costUsdTicks) ?? 0;
     } else {
       untickedTokenDenominator += tokens;
     }
   }
+
   const remainingCostUsd =
     topLevelCostUsd === null ? null : Math.max(0, topLevelCostUsd - usedTickedCostUsd);
 
   const results: UsageRecord[] = [];
+
   for (const entry of modelEntries) {
     const totals = grokTotalsToUsage(entry.totals);
+
     if (totalTokens(totals) === 0) continue;
 
     let reportedCostUsd = grokCostTicksToUsd(entry.totals.costUsdTicks);
+
     if (reportedCostUsd === null && remainingCostUsd !== null && untickedTokenDenominator > 0) {
       reportedCostUsd = remainingCostUsd * (totalTokens(totals) / untickedTokenDenominator);
     }
+
     const calls =
       entry.totals.modelCalls > 0
         ? entry.totals.modelCalls
@@ -176,19 +247,34 @@ function parseGrokRecord(parsed: unknown): readonly UsageRecord[] {
           ? topLevel.modelCalls
           : 1;
 
-    results.push({
-      provider: "grok",
-      timestampMs,
-      model: entry.model,
-      sessionId,
-      totals,
-      reportedCostUsd,
-      speed: "standard",
-      ...(calls > 1 ? { modelCalls: calls } : {}),
-      dedupeKey:
-        promptId === null ? null : `${sessionId}:${promptId}:${timestampMs}:${entry.model}`,
-    });
+    results.push(
+      calls > 1
+        ? {
+            provider: "grok",
+            timestampMs,
+            model: entry.model,
+            sessionId,
+            totals,
+            reportedCostUsd,
+            speed: "standard",
+            modelCalls: calls,
+            dedupeKey:
+              promptId === null ? null : `${sessionId}:${promptId}:${timestampMs}:${entry.model}`,
+          }
+        : {
+            provider: "grok",
+            timestampMs,
+            model: entry.model,
+            sessionId,
+            totals,
+            reportedCostUsd,
+            speed: "standard",
+            dedupeKey:
+              promptId === null ? null : `${sessionId}:${promptId}:${timestampMs}:${entry.model}`,
+          },
+    );
   }
+
   return results;
 }
 
@@ -203,7 +289,11 @@ export const grokUsageFormat: TranscriptUsageFormat<void> = {
   },
   usageMarkers: ['"turn_completed"'],
   parseLine: (line) => parseGrokLine(line),
-  parseProjected: (projected) => parseGrokRecord(projected),
+  parseProjected: (projected) => {
+    const parsed = decodeGrokUsageRecord(projected);
+
+    return Option.isSome(parsed) ? parseGrokRecord(parsed.value) : [];
+  },
 };
 
 export const grokUsageReader: ProviderUsageReader<GrokSettings, Path.Path> = {
@@ -213,10 +303,12 @@ export const grokUsageReader: ProviderUsageReader<GrokSettings, Path.Path> = {
   directories: Effect.fn("grokUsageReader.directories")(function* ({ environment }) {
     const path = yield* Path.Path;
     const homeDirectory = yield* HostProcess.HomeDirectory;
+
     const home = expandHomePath(
       environment.GROK_HOME?.trim() || path.join(homeDirectory, ".grok"),
       homeDirectory,
     );
+
     // Only updates.jsonl carries usage; skip large chat_history and events logs.
     return [{ dir: path.resolve(home, "sessions"), fileName: "updates.jsonl" }];
   }),

@@ -29,6 +29,7 @@ const layerPrTemplateDetectionTest = Layer.merge(
 const runGit = (cwd: string, args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const { git } = yield* SourceControlHost.SourceControlHost;
+
     return yield* git.execute({
       operation: "PrTemplateDetection.test.runGit",
       cwd,
@@ -46,6 +47,7 @@ const runWithTempDirectory = <A, E, R>(
       yield* runGit(cwd, ["init", "--initial-branch=main"]);
       yield* runGit(cwd, ["config", "user.email", "test@example.com"]);
       yield* runGit(cwd, ["config", "user.name", "Test User"]);
+
       return yield* test(cwd);
     }),
   ).pipe(Effect.provide(layerPrTemplateDetectionTest));
@@ -57,6 +59,7 @@ const writeTemplate = (cwd: string, relativePath: string, contents: string) =>
     const templatePath = path.join(cwd, relativePath);
     yield* fileSystem.makeDirectory(path.dirname(templatePath), { recursive: true });
     yield* fileSystem.writeFileString(templatePath, contents);
+
     return templatePath;
   });
 
@@ -69,6 +72,7 @@ const commitTemplates = (cwd: string) =>
 const detectTemplate = (cwd: string, treeish = "HEAD") =>
   Effect.gen(function* () {
     const { git } = yield* SourceControlHost.SourceControlHost;
+
     return yield* GitHubChangeRequestTemplate.detect(cwd, treeish, git.execute);
   });
 
@@ -163,9 +167,11 @@ it.effect.skipIf(!symlinksSupported)(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const outsideDirectory = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-pr-template-outside-",
         });
+
         const outsideTemplate = path.join(outsideDirectory, "secret.md");
         yield* fileSystem.writeFileString(outsideTemplate, "LOCAL_SECRET_SENTINEL");
         const escapedTemplatePath = path.join(cwd, ".github", "pull_request_template.md");
@@ -191,14 +197,17 @@ it.effect.skipIf(!symlinksSupported)(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const outsideDirectory = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-pr-template-outside-",
         });
+
         const templatePath = yield* writeTemplate(
           cwd,
           ".github/pull_request_template.md",
           "committed template",
         );
+
         yield* commitTemplates(cwd);
         yield* writeTemplate(outsideDirectory, "pull_request_template.md", "LOCAL_SECRET_SENTINEL");
 
@@ -244,9 +253,11 @@ it.effect.each([
       yield* runGit(cwd, ["config", "color.grep", "always"]);
       yield* writeTemplate(cwd, relativePath, "committed template");
       yield* writeTemplate(cwd, "nested/README.md", "project");
+
       for (let index = 0; index < 600; index += 1) {
         yield* writeTemplate(cwd, `docs/${index}-${"a".repeat(180)}.md`, "guide");
       }
+
       yield* commitTemplates(cwd);
       yield* writeTemplate(cwd, relativePath, "uncommitted template");
 

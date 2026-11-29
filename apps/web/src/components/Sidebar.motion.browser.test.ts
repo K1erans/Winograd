@@ -10,12 +10,15 @@ describe("sidebar list motion", () => {
     viewport.style.cssText = "height: 200px; overflow-y: auto; overflow-anchor: none";
     const list = document.createElement("ul");
     list.style.cssText = "position: relative; margin: 0; padding: 0; list-style: none";
+
     const rows = Array.from({ length: 10 }, () => {
       const row = document.createElement("li");
       row.style.height = "64px";
       list.append(row);
+
       return row;
     });
+
     viewport.append(list);
     screen.container.append(viewport);
     const motion = createSidebarListMotion(list);
@@ -28,6 +31,7 @@ describe("sidebar list motion", () => {
 
     rows[8]!.remove();
     motion.update(true);
+
     for (const animation of above.getAnimations()) animation.pause();
 
     expect(above.getBoundingClientRect().top).toBe(before);

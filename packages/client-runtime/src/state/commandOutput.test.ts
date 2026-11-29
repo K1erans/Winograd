@@ -10,6 +10,7 @@ describe("applyCommandOutputFrame", () => {
       truncated: false,
       running: true,
     });
+
     expect(view.output.text).toBe("install\n12%");
     view = applyCommandOutputFrame(view, {
       kind: "append",

@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
-import { IssueTrackerKind, type ProjectId } from "@t3tools/contracts";
+import { IssueTrackerKind, ProjectId } from "@t3tools/contracts";
 import {
   IssueTrackerError,
   type StandaloneIssueTrackerApi,
@@ -26,11 +26,14 @@ describe("IssueTrackerConnections", () => {
     const probing = Deferred.makeUnsafe<void>();
     const released = Deferred.makeUnsafe<void>();
     let random = 0;
-    const tracker = {
+
+    const tracker: Partial<StandaloneIssueTrackerApi> = {
       kind: LINEAR,
       standalone: {
         tracker: LINEAR,
+        displayName: "Linear",
         host: "linear.app",
+        scopeNoun: "team",
         credential: { label: "API key", helpUrl: null },
       },
       probeCredential: ({ token }: { readonly token: string }) =>
@@ -49,7 +52,8 @@ describe("IssueTrackerConnections", () => {
                 : Effect.void,
               { account: `user-${token}`, scopes: [] },
             ),
-    } as unknown as StandaloneIssueTrackerApi;
+    };
+
     const layer = IssueTrackerConnections.layer.pipe(
       Layer.provideMerge(IssueTrackerBindings.layer),
       Layer.provideMerge(
@@ -57,7 +61,8 @@ describe("IssueTrackerConnections", () => {
           SqlitePersistence.layerMemory,
           Layer.succeed(
             IssueTrackerRegistry.IssueTrackerRegistry,
-            IssueTrackerRegistry.fromTrackers([tracker]),
+            // SAFETY: the connections service reads only kind, standalone, and probeCredential here.
+            IssueTrackerRegistry.fromTrackers([tracker as StandaloneIssueTrackerApi]),
           ),
           Layer.mock(ServerSecretStore.ServerSecretStore)({
             get: (name) =>
@@ -77,9 +82,11 @@ describe("IssueTrackerConnections", () => {
         ),
       ),
     );
+
     return Effect.gen(function* () {
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
       yield* connections.connect({ tracker: LINEAR, token: "work" });
+
       const { accountId } = yield* connections.connect({
         tracker: LINEAR,
         token: "home",
@@ -92,11 +99,11 @@ describe("IssueTrackerConnections", () => {
         [`issue-tracker-bGluZWFy-account-${accountId}-token`]: "home",
       });
       yield* connections.bindProject({
-        projectId: "work" as ProjectId,
+        projectId: ProjectId.make("work"),
         binding: { tracker: LINEAR, scope: "ENG" },
       });
       yield* connections.bindProject({
-        projectId: "home" as ProjectId,
+        projectId: ProjectId.make("home"),
         binding: { tracker: LINEAR, accountId, scope: "ENG" },
       });
       // Older clients read `bindings` as the first account's, so the second one's are apart.
@@ -106,7 +113,7 @@ describe("IssueTrackerConnections", () => {
         accountBindings: { home: { tracker: LINEAR, accountId, scope: "ENG" } },
       });
       // An older client offers the added account's project as unbound; its unbind leaves it.
-      yield* connections.bindProject({ projectId: "home" as ProjectId, binding: null });
+      yield* connections.bindProject({ projectId: ProjectId.make("home"), binding: null });
       expect((yield* connections.list).accountBindings).toHaveProperty("home");
       yield* Effect.flip(connections.connect({ tracker: LINEAR, token: "bad", addAccount: true }));
       expect(
@@ -121,6 +128,7 @@ describe("IssueTrackerConnections", () => {
       const replacing = yield* connections
         .connect({ tracker: LINEAR, accountId, token: "slow" })
         .pipe(Effect.forkChild({ startImmediately: true }));
+
       yield* Deferred.await(probing);
       yield* connections.connect({ tracker: LINEAR, accountId, token: null });
       yield* Deferred.succeed(released, undefined);
@@ -133,7 +141,7 @@ describe("IssueTrackerConnections", () => {
       expect(
         yield* Effect.flip(
           connections.bindProject({
-            projectId: "home" as ProjectId,
+            projectId: ProjectId.make("home"),
             binding: { tracker: LINEAR, accountId, scope: "ENG" },
           }),
         ),

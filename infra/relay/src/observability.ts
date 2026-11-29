@@ -9,6 +9,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
@@ -30,6 +31,7 @@ const relayRecentSpansQuery = (dataset: string) =>
 
 export const RelayObservability = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
+
   const traces = yield* Axiom.Dataset("RelayTracesDataset", {
     name: relayResourceNameForStage("t3-code-relay-traces", stage),
     kind: "otel:traces:v1",
@@ -71,6 +73,7 @@ export const RelayObservability = Effect.gen(function* () {
     retentionDays: 30,
     useRetentionPeriod: true,
   });
+
   const mobileMetrics = yield* Axiom.Dataset("MobileMetricsDataset", {
     name: relayResourceNameForStage("t3-code-mobile-metrics", stage),
     kind: "otel:metrics:v1",
@@ -78,6 +81,7 @@ export const RelayObservability = Effect.gen(function* () {
     retentionDays: 30,
     useRetentionPeriod: true,
   });
+
   const mobileTelemetryIngestToken = yield* Axiom.ApiToken("MobileTelemetryAxiomIngestToken", {
     name: relayResourceNameForStage("t3-code-mobile-telemetry-ingest", stage),
     description: "Owned by Alchemy. Scoped ingest token the relay forwards mobile telemetry with.",
@@ -127,6 +131,7 @@ export const MobileSourceMapsUploadCredentials = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
   const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
   const bucketName = mobileSourceMapsBucketName(stage);
+
   const token = yield* Cloudflare.ApiToken.AccountApiToken("MobileSourceMapsUploadToken", {
     name: relayResourceNameForStage("t3-code-mobile-sourcemaps-upload", stage),
     policies: [
@@ -137,6 +142,7 @@ export const MobileSourceMapsUploadCredentials = Effect.gen(function* () {
       },
     ],
   });
+
   return Output.map(Output.all(token.tokenId, token.value), ([tokenId, value]) =>
     Redacted.make(
       JSON.stringify({
@@ -152,63 +158,79 @@ export const MobileSourceMapsUploadCredentials = Effect.gen(function* () {
 });
 
 export const withSpanAttributes =
-  (attributes: Record<string, unknown>) =>
+  (attributes: Readonly<Record<string, string>>) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
     Effect.annotateCurrentSpan(attributes).pipe(
       Effect.andThen(effect.pipe(Effect.annotateSpans(attributes))),
     );
 
+type SchemaErrorAttributeValue = string | number | boolean | bigint | null | ReadonlyArray<unknown>;
+
+interface SchemaErrorAttributes {
+  [key: string]: SchemaErrorAttributeValue;
+}
+
 const appendEncodedAttributes = (
-  attributes: Record<string, unknown>,
+  attributes: SchemaErrorAttributes,
   prefix: string,
-  value: unknown,
+  entries: ReadonlyArray<readonly [string, unknown]>,
 ): void => {
-  if (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean" ||
-    typeof value === "bigint" ||
-    Array.isArray(value)
-  ) {
-    attributes[prefix] = value;
-    return;
-  }
-  if (typeof value !== "object") {
-    return;
-  }
-  for (const [key, child] of Object.entries(value)) {
-    appendEncodedAttributes(attributes, `${prefix}.${key}`, child);
+  for (const [key, value] of entries) {
+    const path = `${prefix}.${key}`;
+
+    if (
+      value === null ||
+      Predicate.isString(value) ||
+      Predicate.isNumber(value) ||
+      Predicate.isBoolean(value) ||
+      Predicate.isBigInt(value) ||
+      Array.isArray(value)
+    ) {
+      attributes[path] = value;
+
+      continue;
+    }
+
+    if (Predicate.isObject(value)) {
+      appendEncodedAttributes(attributes, path, Object.entries(value));
+    }
   }
 };
 
-const schemaErrorAttributes = (error: unknown): Record<string, unknown> | undefined => {
-  if (typeof error !== "object" || error === null) {
-    return undefined;
-  }
-  const constructor = error.constructor;
-  if (!Schema.isSchema(constructor)) {
-    return undefined;
-  }
-  const encoded = Schema.encodeUnknownOption(constructor as unknown as Schema.Encoder<unknown>)(
-    error,
-  );
-  if (Option.isNone(encoded) || typeof encoded.value !== "object" || encoded.value === null) {
-    return undefined;
-  }
-  const tag = Reflect.get(encoded.value, "_tag");
-  if (typeof tag !== "string") {
+const schemaErrorAttributes = (cause: unknown): SchemaErrorAttributes | undefined => {
+  if (!Predicate.isObjectOrArray(cause)) {
     return undefined;
   }
 
-  const attributes: Record<string, unknown> = {
+  const constructor = cause.constructor;
+
+  if (!Schema.isSchema(constructor)) {
+    return undefined;
+  }
+
+  // SAFETY: an error whose constructor is a Schema is a Schema class instance, so that schema encodes it.
+  const encoded = Schema.encodeUnknownOption(constructor as Schema.Encoder<unknown>)(cause);
+
+  if (
+    Option.isNone(encoded) ||
+    !Predicate.isObjectOrArray(encoded.value) ||
+    !Predicate.hasProperty(encoded.value, "_tag")
+  ) {
+    return undefined;
+  }
+
+  const { _tag: tag, ...fields } = encoded.value;
+
+  if (!Predicate.isString(tag)) {
+    return undefined;
+  }
+
+  const attributes: SchemaErrorAttributes = {
     "error.type": tag,
   };
-  for (const [key, value] of Object.entries(encoded.value)) {
-    if (key !== "_tag") {
-      appendEncodedAttributes(attributes, `error.${key}`, value);
-    }
-  }
+
+  appendEncodedAttributes(attributes, "error", Object.entries(fields));
+
   return attributes;
 };
 
@@ -216,17 +238,21 @@ const annotateSchemaError = (span: Tracer.Span, exit: Exit.Exit<unknown, unknown
   if (Exit.isSuccess(exit)) {
     return;
   }
+
   for (const reason of exit.cause.reasons) {
     const error = Cause.isFailReason(reason)
       ? reason.error
       : Cause.isDieReason(reason)
         ? reason.defect
         : undefined;
+
     const attributes = schemaErrorAttributes(error);
+
     if (attributes) {
       for (const [key, value] of Object.entries(attributes)) {
         span.attribute(key, value);
       }
+
       return;
     }
   }
@@ -276,12 +302,12 @@ class RelayTraceSpan implements Tracer.Span {
     this.delegate.end(endTime, exit);
   }
 
-  attribute(key: string, value: unknown): void {
-    this.delegate.attribute(key, value);
+  attribute(...args: Parameters<Tracer.Span["attribute"]>): void {
+    this.delegate.attribute(...args);
   }
 
-  event(name: string, startTime: bigint, attributes?: Record<string, unknown>): void {
-    this.delegate.event(name, startTime, attributes);
+  event(...args: Parameters<Tracer.Span["event"]>): void {
+    this.delegate.event(...args);
   }
 
   addLinks(links: ReadonlyArray<Tracer.SpanLink>): void {
@@ -289,11 +315,11 @@ class RelayTraceSpan implements Tracer.Span {
   }
 }
 
-const withSchemaErrorAttributes = (delegate: Tracer.Tracer): Tracer.Tracer =>
-  Tracer.make({
-    span: (options) => new RelayTraceSpan(delegate.span(options)),
-    ...(delegate.context ? { context: delegate.context } : {}),
-  });
+const withSchemaErrorAttributes = (delegate: Tracer.Tracer): Tracer.Tracer => {
+  const span: Tracer.Tracer["span"] = (options) => new RelayTraceSpan(delegate.span(options));
+
+  return Tracer.make(delegate.context ? { span, context: delegate.context } : { span });
+};
 
 export const withSchemaErrorSpanAttributes = <A, E, R>(
   effect: Effect.Effect<A, E, R>,

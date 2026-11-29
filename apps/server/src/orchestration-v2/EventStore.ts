@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import type * as Types from "effect/Types";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 
@@ -45,36 +46,38 @@ export const EventStoreV2Error = Schema.Union([
   EventStoreAppendEventsError,
   EventStoreReadEventsError,
 ]);
+
 export type EventStoreV2Error = typeof EventStoreV2Error.Type;
 
-export interface EventStoreV2Shape {
-  readonly append: (input: {
-    readonly commandId?: CommandId;
-    readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
-  }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventStoreV2Error>;
-  readonly appendProjectEvent: (
-    event: OrchestrationEventStore.UnsequencedProjectEvent,
-  ) => Effect.Effect<ApplicationProjectEvent, EventStoreV2Error>;
-  readonly read: (input?: {
-    readonly afterSequence?: number;
-    readonly throughSequence?: number;
-    readonly threadId?: ThreadId;
-    readonly eventType?: OrchestrationV2DomainEvent["type"];
-    readonly limit?: number;
-  }) => Stream.Stream<OrchestrationV2StoredEvent, EventStoreV2Error>;
-  readonly readByCommandId: (input: {
-    readonly commandId: CommandId;
-  }) => Stream.Stream<OrchestrationV2StoredEvent, EventStoreV2Error>;
-  readonly latestSequence: (input?: {
-    readonly threadId?: ThreadId;
-  }) => Effect.Effect<number, EventStoreV2Error>;
-  readonly latestApplicationSequence: Effect.Effect<number, EventStoreV2Error>;
-  readonly publishCommitted: (events: ReadonlyArray<ApplicationStoredEvent>) => Effect.Effect<void>;
-}
-
-export class EventStoreV2 extends Context.Service<EventStoreV2, EventStoreV2Shape>()(
-  "wino/orchestration-v2/EventStore/EventStoreV2",
-) {}
+export class EventStoreV2 extends Context.Service<
+  EventStoreV2,
+  {
+    readonly append: (input: {
+      readonly commandId?: CommandId;
+      readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+    }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventStoreV2Error>;
+    readonly appendProjectEvent: (
+      event: OrchestrationEventStore.UnsequencedProjectEvent,
+    ) => Effect.Effect<ApplicationProjectEvent, EventStoreV2Error>;
+    readonly read: (input?: {
+      readonly afterSequence?: number;
+      readonly throughSequence?: number;
+      readonly threadId?: ThreadId;
+      readonly eventType?: OrchestrationV2DomainEvent["type"];
+      readonly limit?: number;
+    }) => Stream.Stream<OrchestrationV2StoredEvent, EventStoreV2Error>;
+    readonly readByCommandId: (input: {
+      readonly commandId: CommandId;
+    }) => Stream.Stream<OrchestrationV2StoredEvent, EventStoreV2Error>;
+    readonly latestSequence: (input?: {
+      readonly threadId?: ThreadId;
+    }) => Effect.Effect<number, EventStoreV2Error>;
+    readonly latestApplicationSequence: Effect.Effect<number, EventStoreV2Error>;
+    readonly publishCommitted: (
+      events: ReadonlyArray<ApplicationStoredEvent>,
+    ) => Effect.Effect<void>;
+  }
+>()("wino/orchestration-v2/EventStore/EventStoreV2") {}
 
 const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.OrchestrationEventStore> =
   Layer.effect(
@@ -82,29 +85,34 @@ const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.Orches
     Effect.gen(function* () {
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
 
-      const read: EventStoreV2Shape["read"] = (input) =>
-        applicationEvents
-          .readAgentEvents({
-            ...(input?.afterSequence === undefined ? {} : { afterSequence: input.afterSequence }),
-            ...(input?.throughSequence === undefined
-              ? {}
-              : { throughSequence: input.throughSequence }),
-            ...(input?.threadId === undefined ? {} : { threadId: input.threadId }),
-            ...(input?.eventType === undefined ? {} : { eventType: input.eventType }),
-            ...(input?.limit === undefined ? {} : { limit: input.limit }),
-          })
-          .pipe(
-            Stream.mapError(
-              (cause) =>
-                new EventStoreReadEventsError({
-                  ...(input?.afterSequence === undefined
-                    ? {}
-                    : { afterSequence: input.afterSequence }),
-                  ...(input?.threadId === undefined ? {} : { threadId: input.threadId }),
-                  cause,
-                }),
-            ),
-          );
+      const read: EventStoreV2["Service"]["read"] = (input) => {
+        const query: Types.Mutable<
+          NonNullable<Parameters<typeof applicationEvents.readAgentEvents>[0]>
+        > = {};
+
+        if (input?.afterSequence !== undefined) query.afterSequence = input.afterSequence;
+
+        if (input?.throughSequence !== undefined) query.throughSequence = input.throughSequence;
+
+        if (input?.threadId !== undefined) query.threadId = input.threadId;
+
+        if (input?.eventType !== undefined) query.eventType = input.eventType;
+
+        if (input?.limit !== undefined) query.limit = input.limit;
+
+        return applicationEvents.readAgentEvents(query).pipe(
+          Stream.mapError((cause) => {
+            const error: Types.Mutable<ConstructorParameters<typeof EventStoreReadEventsError>[0]> =
+              { cause };
+
+            if (input?.afterSequence !== undefined) error.afterSequence = input.afterSequence;
+
+            if (input?.threadId !== undefined) error.threadId = input.threadId;
+
+            return new EventStoreReadEventsError(error);
+          }),
+        );
+      };
 
       return EventStoreV2.of({
         append: Effect.fn("EventStoreV2.append")(function (input) {
@@ -131,15 +139,16 @@ const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.Orches
             .readAgentEvents({ commandId })
             .pipe(Stream.mapError((cause) => new EventStoreReadEventsError({ cause }))),
         latestSequence: Effect.fn("EventStoreV2.latestSequence")(function (input) {
-          return applicationEvents.latestAgentSequence(input?.threadId).pipe(
-            Effect.mapError(
-              (cause) =>
-                new EventStoreReadEventsError({
-                  ...(input?.threadId === undefined ? {} : { threadId: input.threadId }),
-                  cause,
-                }),
-            ),
-          );
+          return applicationEvents
+            .latestAgentSequence(input?.threadId)
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new EventStoreReadEventsError(
+                    input?.threadId === undefined ? { cause } : { threadId: input.threadId, cause },
+                  ),
+              ),
+            );
         }),
         latestApplicationSequence: applicationEvents.latestApplicationSequence.pipe(
           Effect.mapError((cause) => new EventStoreReadEventsError({ cause })),

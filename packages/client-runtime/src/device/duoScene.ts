@@ -18,12 +18,15 @@ import type { DuoRestFrame } from "./duoSnap.ts";
 import type { DeviceScreenSize } from "./stream.ts";
 
 export type DuoPanelId = 1 | 3;
+
 export type DuoHingeLeaf = "left" | "right";
+
 export type DuoFrameLayout = { width: number; height: number };
 
 export function duoRawPoint(panel: DuoPanelId, x: number, y: number) {
   return panel === 1 ? { x, y } : { x: y, y: 1 - x };
 }
+
 export function duoFrameMatches(frame: DuoFrameLayout, screen: DeviceScreenSize) {
   return (
     frame.width > 0 &&
@@ -32,6 +35,7 @@ export function duoFrameMatches(frame: DuoFrameLayout, screen: DeviceScreenSize)
       1 / frame.height + 1 / screen.height
   );
 }
+
 export function duoDisplayKey(screen: DeviceScreenSize | null) {
   return screen ? `${screen.screenId}:${screen.width}:${screen.height}:${screen.orientation}` : "";
 }
@@ -43,6 +47,7 @@ export function createDuoScene(asset: Group, textures: Record<DuoPanelId, Textur
   const cover = asset.getObjectByName("cover-display");
   const innerLeft = asset.getObjectByName("inner-display-left");
   const innerRight = asset.getObjectByName("inner-display-right");
+
   if (
     !left ||
     !right ||
@@ -52,17 +57,23 @@ export function createDuoScene(asset: Group, textures: Record<DuoPanelId, Textur
   )
     throw new Error("Duo model must have two hinge groups and all three display meshes");
   const surfaces = { 1: [cover], 3: [innerLeft, innerRight] };
+
   const boundsByPanel = ([1, 3] as const).map((id) => {
     const bounds = new Box3();
+
     for (const mesh of surfaces[id]) {
       mesh.geometry.computeBoundingBox();
       bounds.union(mesh.geometry.boundingBox!);
     }
+
     const size = bounds.getSize(new Vector3());
+
     if (![size.x, size.y].every((value) => Number.isFinite(value) && value > 0))
       throw new Error("Invalid Duo display bounds");
+
     return { bounds, size };
   });
+
   const root = new Group();
   const content = new Group();
   content.add(asset);
@@ -71,27 +82,35 @@ export function createDuoScene(asset: Group, textures: Record<DuoPanelId, Textur
   const localBounds = new Box3();
   const relative = new Matrix4();
   const inverse = new Matrix4();
+
   const materials = {
     1: new MeshBasicMaterial({ map: textures[1], toneMapped: false }),
     3: new MeshBasicMaterial({ map: textures[3], toneMapped: false }),
   };
+
   const originals = new Map<Mesh, Mesh["material"]>();
+
   for (const id of [1, 3] as const) {
     const { bounds, size } = boundsByPanel[id === 1 ? 0 : 1]!;
+
     for (const mesh of surfaces[id]) {
       const position = mesh.geometry.getAttribute("position");
       const uv = new Float32Array(position.count * 2);
+
       for (let i = 0; i < position.count; i++) {
         const x = (position.getX(i) - bounds.min.x) / size.x;
         uv[i * 2] = id === 1 ? 1 - x : x;
         uv[i * 2 + 1] = (position.getY(i) - bounds.min.y) / size.y;
       }
+
       mesh.geometry.setAttribute("uv", new BufferAttribute(uv, 2));
       originals.set(mesh, mesh.material);
       mesh.material = materials[id];
     }
   }
+
   const ray = new Raycaster();
+
   let captured: {
     panel: DuoPanelId;
     plane: Plane;
@@ -99,6 +118,7 @@ export function createDuoScene(asset: Group, textures: Record<DuoPanelId, Textur
     uv: [Vector2, Vector2, Vector2];
     key: string;
   } | null = null;
+
   return {
     root,
     setAngle(angle: number) {
@@ -113,7 +133,9 @@ export function createDuoScene(asset: Group, textures: Record<DuoPanelId, Textur
       localBounds.makeEmpty();
       asset.traverse((object) => {
         if (!(object instanceof Mesh)) return;
+
         if (!object.geometry.boundingBox) object.geometry.computeBoundingBox();
+
         if (!object.geometry.boundingBox) return;
         relative.multiplyMatrices(inverse, object.matrixWorld);
         localBounds.union(object.geometry.boundingBox.clone().applyMatrix4(relative));
@@ -123,10 +145,12 @@ export function createDuoScene(asset: Group, textures: Record<DuoPanelId, Textur
     restFrames(panel: DuoPanelId): DuoRestFrame[] {
       root.updateWorldMatrix(true, true);
       inverse.copy(root.matrixWorld).invert();
+
       const frame = (meshes: Mesh[], face: DuoRestFrame["face"]): DuoRestFrame => {
         const bounds = new Box3();
         const normal = new Vector3();
         const up = new Vector3();
+
         for (const mesh of meshes) {
           if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
           relative.multiplyMatrices(inverse, mesh.matrixWorld);
@@ -138,6 +162,7 @@ export function createDuoScene(asset: Group, textures: Record<DuoPanelId, Textur
           );
           up.add(new Vector3(0, 1, 0).transformDirection(relative));
         }
+
         return {
           face,
           center: bounds.getCenter(new Vector3()),
@@ -145,8 +170,10 @@ export function createDuoScene(asset: Group, textures: Record<DuoPanelId, Textur
           up: up.normalize(),
         };
       };
+
       if (panel === 1) return [frame([cover], "cover")];
       const inside = frame([innerLeft, innerRight], "inside");
+
       return currentAngle > 20 && currentAngle < 165
         ? [inside, frame([innerLeft], "left"), frame([innerRight], "right")]
         : [inside];
@@ -157,6 +184,7 @@ export function createDuoScene(asset: Group, textures: Record<DuoPanelId, Textur
         root.matrixWorld.clone().invert(),
         (leaf === "left" ? left : right).matrixWorld,
       );
+
       return new Quaternion().setFromRotationMatrix(relative.extractRotation(relative));
     },
     hingeLeafAt(x: number, y: number, camera: PerspectiveCamera): DuoHingeLeaf | null {
@@ -165,11 +193,14 @@ export function createDuoScene(asset: Group, textures: Record<DuoPanelId, Textur
       camera.updateMatrixWorld(true);
       ray.setFromCamera(new Vector2(x * 2 - 1, 1 - y * 2), camera);
       let object = ray.intersectObject(root, true)[0]?.object;
+
       while (object) {
         if (object === left) return "left";
+
         if (object === right) return "right";
         object = object.parent ?? undefined;
       }
+
       return null;
     },
     cancelInput() {
@@ -184,54 +215,70 @@ export function createDuoScene(asset: Group, textures: Record<DuoPanelId, Textur
       extend = false,
     ) {
       const key = duoDisplayKey(screen);
+
       if (!screen || !readyKey || key !== readyKey) {
         captured = null;
+
         return null;
       }
+
       root.updateMatrixWorld(true);
       camera.updateMatrixWorld(true);
       ray.setFromCamera(new Vector2(x * 2 - 1, 1 - y * 2), camera);
+
       if (extend && captured?.key === key) {
         const point = ray.ray.intersectPlane(captured.plane, new Vector3());
         const bary = point ? captured.triangle.getBarycoord(point, new Vector3()) : null;
+
         if (!bary) return null;
+
         const uv = captured.uv[0]
           .clone()
           .multiplyScalar(bary.x)
           .addScaledVector(captured.uv[1], bary.y)
           .addScaledVector(captured.uv[2], bary.z);
+
         return duoRawPoint(captured.panel, uv.x, 1 - uv.y);
       }
+
       const hit = ray.intersectObject(root, true)[0];
+
       if (!hit?.uv || !hit.face || !(hit.object instanceof Mesh)) return null;
+
       const panel: DuoPanelId | null = surfaces[1].includes(hit.object)
         ? 1
         : surfaces[3].includes(hit.object)
           ? 3
           : null;
+
       if (!panel || panel !== screen.screenId) return null;
-      const indices = [hit.face.a, hit.face.b, hit.face.c] as const;
+
+      const { a, b, c } = hit.face;
       const positions = hit.object.geometry.getAttribute("position");
-      const triangle = new Triangle(
-        ...(indices.map((index) =>
-          new Vector3().fromBufferAttribute(positions, index).applyMatrix4(hit.object.matrixWorld),
-        ) as [Vector3, Vector3, Vector3]),
-      );
+      const matrixWorld = hit.object.matrixWorld;
+
+      const vertex = (index: number) =>
+        new Vector3().fromBufferAttribute(positions, index).applyMatrix4(matrixWorld);
+
+      const triangle = new Triangle(vertex(a), vertex(b), vertex(c));
+
       const hitUvs = hit.object.geometry.getAttribute("uv");
-      const uv = indices.map((index) => new Vector2().fromBufferAttribute(hitUvs, index)) as [
-        Vector2,
-        Vector2,
-        Vector2,
-      ];
+      const uvAt = (index: number) => new Vector2().fromBufferAttribute(hitUvs, index);
+
+      const uv: [Vector2, Vector2, Vector2] = [uvAt(a), uvAt(b), uvAt(c)];
+
       captured = { panel, triangle, uv, plane: triangle.getPlane(new Plane()), key };
+
       return duoRawPoint(panel, hit.uv.x, 1 - hit.uv.y);
     },
     dispose() {
       for (const [mesh, material] of originals) mesh.material = material;
+
       for (const material of Object.values(materials)) {
         material.map = null;
         material.dispose();
       }
+
       content.remove(asset);
       captured = null;
     },

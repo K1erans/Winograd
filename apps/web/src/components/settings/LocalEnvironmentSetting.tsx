@@ -28,11 +28,13 @@ export function LocalEnvironmentSetting() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
   if (!setEnabled) return null;
 
   const applyChange = async () => {
     setIsUpdating(true);
     setError(null);
+
     try {
       await setEnabled(!enabled);
     } catch (cause) {
@@ -70,6 +72,7 @@ export function LocalEnvironmentSetting() {
         onOpenChange={(open) => {
           if (isUpdating) return;
           setConfirmOpen(open);
+
           if (!open) setError(null);
         }}
       >

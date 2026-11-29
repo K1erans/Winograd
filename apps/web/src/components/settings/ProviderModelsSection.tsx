@@ -46,6 +46,7 @@ function describeModelCapabilities(
 ): string[] {
   const descriptors = model.capabilities?.optionDescriptors ?? [];
   const labels: string[] = [];
+
   const hasFastMode = descriptors.some(
     (descriptor) =>
       descriptor.id === "fastMode" ||
@@ -53,7 +54,9 @@ function describeModelCapabilities(
         descriptor.type === "select" &&
         descriptor.options.some((option) => option.id === "fast" || option.label === "Fast")),
   );
+
   if (hasFastMode) labels.push(resolve(msg("Fast mode")));
+
   if (
     flagMissingReasoning &&
     !model.isCustom &&
@@ -63,6 +66,7 @@ function describeModelCapabilities(
   ) {
     labels.push(resolve(msg("No reasoning")));
   }
+
   return labels;
 }
 
@@ -79,7 +83,9 @@ function groupModelsForDisplay<T extends { readonly slug: string; readonly isCus
     groupFavorites: true,
     modelOrder: options.modelOrder,
   });
+
   const isHidden = (model: T) => !model.isCustom && options.hiddenModels.has(model.slug);
+
   return [
     ...ordered.filter((model) => options.favoriteModels.has(model.slug)),
     ...ordered.filter((model) => !options.favoriteModels.has(model.slug) && !isHidden(model)),
@@ -91,7 +97,7 @@ function nextHiddenModelsForBulkToggle(
   models: ReadonlyArray<Pick<ServerProviderModel, "slug" | "isCustom">>,
   hiddenModels: ReadonlyArray<string>,
 ): string[] {
-  const builtInSlugs = models.filter((model) => !model.isCustom).map((model) => model.slug);
+  const builtInSlugs = models.flatMap((model) => (!model.isCustom ? [model.slug] : []));
   const builtInSlugSet = new Set(builtInSlugs);
   const allBuiltInModelsHidden = builtInSlugs.every((slug) => hiddenModels.includes(slug));
 
@@ -150,37 +156,47 @@ export function ProviderModelsSection({
   const editAttemptRef = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
   const scrollToSlugRef = useRef<string | null>(null);
+
   // A row toggled on its own keeps its placement until a bulk toggle or remount regroups the list.
   const [heldPlacements, setHeldPlacements] = useState<ReadonlyMap<string, boolean>>(
     () => new Map(),
   );
+
   const hiddenModelSet = new Set(hiddenModels);
   const favoriteModelSet = new Set(favoriteModels);
   const reportedSlugs = new Set(models.map((model) => model.slug));
+
   // A favorite the provider no longer reports (disabled, signed out, model removed)
   // still needs a row, or its star could never be cleared.
   const unreportedFavoriteModels = favoriteModels.flatMap((slug): ServerProviderModel[] =>
     reportedSlugs.has(slug) ? [] : [{ slug, name: slug, isCustom: false, capabilities: null }],
   );
+
   const listedModels = [...models, ...unreportedFavoriteModels];
+
   const placedHiddenSet = new Set(
-    listedModels
-      .filter((model) => heldPlacements.get(model.slug) ?? hiddenModelSet.has(model.slug))
-      .map((model) => model.slug),
+    listedModels.flatMap((model) =>
+      (heldPlacements.get(model.slug) ?? hiddenModelSet.has(model.slug)) ? [model.slug] : [],
+    ),
   );
+
   const displayModels = groupModelsForDisplay(listedModels, {
     favoriteModels: favoriteModelSet,
     hiddenModels: placedHiddenSet,
     modelOrder,
   });
+
   const favoriteCount = displayModels.filter((model) => favoriteModelSet.has(model.slug)).length;
+
   const hiddenCount = displayModels.filter(
     (model) => !model.isCustom && hiddenModelSet.has(model.slug),
   ).length;
+
   const flagMissingReasoning = models.some(hasReasoningControl);
   const showFilter = models.length > FILTER_THRESHOLD;
   const normalizedFilter = filter.trim().toLowerCase();
   const isFiltering = showFilter && normalizedFilter.length > 0;
+
   const visibleModels = isFiltering
     ? displayModels.filter(
         (model) =>
@@ -193,10 +209,13 @@ export function ProviderModelsSection({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the pending model's DOM row into view once a later commit renders it
   useEffect(() => {
     const slug = scrollToSlugRef.current;
+
     if (slug === null) return;
+
     const row = listRef.current?.querySelector<HTMLElement>(
       `[data-model-slug="${CSS.escape(slug)}"]`,
     );
+
     if (!row) return;
     scrollToSlugRef.current = null;
     row.scrollIntoView({ block: "nearest" });
@@ -204,39 +223,51 @@ export function ProviderModelsSection({
 
   // Derive after the effect and use hiddenModels directly to preserve the editor's option-array cache.
   const builtInModels = models.filter((model) => !model.isCustom);
+
   const allBuiltInModelsHidden =
     builtInModels.length > 0 && builtInModels.every((model) => hiddenModels.includes(model.slug));
 
   const handleAdd = async () => {
     if (!canManageCustomModels || driverKind === "antigravity" || isSaving) return;
     const normalized = normalizeCustomModelSlug(input);
+
     if (!normalized) {
       setError(gt("Enter a model slug."));
+
       return;
     }
+
     if (models.some((model) => !model.isCustom && model.slug === normalized)) {
       setError(gt("That model is already built in."));
+
       return;
     }
+
     if (normalized.length > MAX_CUSTOM_MODEL_LENGTH) {
       setError(
         gt("Model slugs must be {max} characters or less.", { max: MAX_CUSTOM_MODEL_LENGTH }),
       );
+
       return;
     }
+
     if (customModels.some((entry) => entry.slug === normalized)) {
       setError(gt("That custom model is already saved."));
+
       return;
     }
 
     addAttemptRef.current += 1;
     const attempt = addAttemptRef.current;
     setIsSaving(true);
+
     const saved = await onChange([
       ...customModels,
       { slug: normalized, name: normalized, capabilities: null },
     ]);
+
     setIsSaving(false);
+
     // Cancel bumps the attempt, so a late save cannot close the draft opened after it.
     if (!saved || attempt !== addAttemptRef.current) return;
     scrollToSlugRef.current = normalized;
@@ -255,10 +286,12 @@ export function ProviderModelsSection({
 
   const handleRemove = (slug: string) => {
     if (!canManageCustomModels) return;
+
     if (editingSlug === slug) {
       editAttemptRef.current += 1;
       setEditingSlug(null);
     }
+
     void onChange(customModels.filter((entry) => entry.slug !== slug));
     onModelOrderChange(modelOrder.filter((model) => model !== slug));
     onFavoriteModelsChange(favoriteModels.filter((model) => model !== slug));
@@ -268,9 +301,11 @@ export function ProviderModelsSection({
   const handleSaveEdit = async (next: CustomModelDefinition) => {
     if (!canManageCustomModels) return;
     const attempt = ++editAttemptRef.current;
+
     const saved = await onChange(
       customModels.map((entry) => (entry.slug === next.slug ? next : entry)),
     );
+
     if (saved && attempt === editAttemptRef.current) setEditingSlug(null);
   };
 
@@ -296,11 +331,14 @@ export function ProviderModelsSection({
       : !model.isCustom && placedHiddenSet.has(model.slug)
         ? "hidden"
         : "visible";
+
   const handleMove = (slug: string, direction: -1 | 1) => {
     if (!canWritePreferences) return;
     const index = displayModels.findIndex((model) => model.slug === slug);
     const nextIndex = index + direction;
+
     if (index < 0 || nextIndex < 0 || nextIndex >= displayModels.length) return;
+
     if (groupOf(displayModels[index]!) !== groupOf(displayModels[nextIndex]!)) return;
     const next = displayModels.map((model) => model.slug);
     [next[index], next[nextIndex]] = [next[nextIndex]!, next[index]!];
@@ -312,6 +350,7 @@ export function ProviderModelsSection({
     editAttemptRef.current += 1;
     setEditingSlug((current) => (current === slug ? null : slug));
   });
+
   const rowHandlers = {
     onToggleFavorite: useStableCallback(handleToggleFavorite),
     onMove: useStableCallback(handleMove),
@@ -325,6 +364,7 @@ export function ProviderModelsSection({
     const index = displayModels.indexOf(model);
     const previousModel = displayModels[index - 1];
     const nextModel = displayModels[index + 1];
+
     return (
       <ProviderModelRow
         key={`${instanceId}:${model.slug}`}
@@ -358,6 +398,7 @@ export function ProviderModelsSection({
             onKeyDown={(event) => {
               if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
                 return;
+
               if (!filter && !event.repeat) return;
               event.stopPropagation();
               setFilter("");
@@ -427,10 +468,12 @@ export function ProviderModelsSection({
           const group = groupOf(model);
           const previous = visibleModels[index - 1];
           const startsGroup = previous === undefined || groupOf(previous) !== group;
+
           const editingEntry =
             canManageCustomModels && model.isCustom && editingSlug === model.slug
               ? customModels.find((entry) => entry.slug === model.slug)
               : undefined;
+
           return (
             <div key={`${instanceId}:${model.slug}:group`}>
               {startsGroup && favoriteCount > 0 && group === "favorite"
@@ -475,16 +518,20 @@ export function ProviderModelsSection({
             value={input}
             onChange={(event) => {
               setInput(event.target.value);
+
               if (error) setError(null);
             }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
               if (event.key === "Escape") {
                 event.preventDefault();
                 event.stopPropagation();
                 cancelAdd();
+
                 return;
               }
+
               if (event.key !== "Enter") return;
               event.preventDefault();
               void handleAdd();
@@ -545,6 +592,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
   const m = useMessages();
   const capLabels = describeModelCapabilities(model, flagMissingReasoning, m);
   const nameClassName = cn("text-xs", isHidden ? "text-muted-foreground" : "text-foreground/90");
+
   const pickerTooltip = model.isCustom
     ? gt("Custom models are always shown in the picker")
     : isHidden

@@ -17,6 +17,7 @@ function DraftBlock(props: {
   const routeDraftId = props.routeDraftId ?? null;
   const terminalLabels = props.terminalLabels ?? NO_TERMINAL_LABELS;
   const { draftIds, routeDraftComposer } = useSidebarDrafts(null, routeDraftId, terminalLabels);
+
   return (
     <SidebarDraftBlock
       draftIds={draftIds}
@@ -34,9 +35,11 @@ function DraftBlock(props: {
 
 it("keeps draft previews current through edits, promotion and removal", async () => {
   const initial = useComposerDraftStore.getState();
+
   using _store = {
     [Symbol.dispose]: () => useComposerDraftStore.setState(initial, true),
   };
+
   useComposerDraftStore.setState({
     draftsByThreadKey: {},
     draftThreadsByThreadKey: {},
@@ -47,6 +50,7 @@ it("keeps draft previews current through edits, promotion and removal", async ()
   const draftId = DraftId.make("draft-preview");
   const threadId = ThreadId.make("draft-preview-thread");
   const onRender = vi.fn();
+
   await using screen = await render(
     <Profiler id="draft-block" onRender={onRender}>
       <ul>
@@ -54,6 +58,7 @@ it("keeps draft previews current through edits, promotion and removal", async ()
       </ul>
     </Profiler>,
   );
+
   const row = screen.getByTestId("sidebar-draft-row");
   await expect.element(row).not.toBeInTheDocument();
 
@@ -72,6 +77,7 @@ it("keeps draft previews current through edits, promotion and removal", async ()
   await expect.element(row).toHaveAccessibleName("Updated draft preview, Unsent draft");
 
   const quote = "Cache the parsed config per worktree.";
+
   const citation = formatAssistantCitationForComposer({
     version: 1,
     environmentId,
@@ -83,6 +89,7 @@ it("keeps draft previews current through edits, promotion and removal", async ()
     prefix: "",
     suffix: "",
   });
+
   await act(() => initial.setPrompt(draftId, `${citation}Why per worktree?`));
   await expect.element(row).toHaveAccessibleName(`${quote} Why per worktree?, Unsent draft`);
 
@@ -102,9 +109,11 @@ it("keeps draft previews current through edits, promotion and removal", async ()
 
 it("lists empty drafts by terminal label while their terminal exists, active or not", async () => {
   const initial = useComposerDraftStore.getState();
+
   using _store = {
     [Symbol.dispose]: () => useComposerDraftStore.setState(initial, true),
   };
+
   useComposerDraftStore.setState({
     draftsByThreadKey: {},
     draftThreadsByThreadKey: {},
@@ -124,11 +133,13 @@ it("lists empty drafts by terminal label while their terminal exists, active or 
   );
 
   const terminalLabels = new Map([[`${environmentId}:terminal-thread`, "dev"]]);
+
   const block = (routeDraftId: string | null) => (
     <ul>
       <DraftBlock routeDraftId={routeDraftId} terminalLabels={terminalLabels} />
     </ul>
   );
+
   await using screen = await render(block(terminalDraftId));
   const rows = screen.getByTestId("sidebar-draft-row");
   await expect.element(rows).toHaveAccessibleName("dev, Unsent draft");

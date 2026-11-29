@@ -47,6 +47,7 @@ const citation: AssistantCitation = {
   prefix: "前: ",
   suffix: " 後",
 };
+
 const citationSource = serializeAssistantCitation(citation).replaceAll("+", "%20");
 
 describe("isPathSuggestionCurrent", () => {
@@ -103,6 +104,7 @@ describe("composerSubmissionIntentForKey", () => {
     isSoftwareKeyboardOpen: false,
     isDraftThread: false,
   };
+
   const enter = { key: "Enter", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
 
   it.each([
@@ -153,6 +155,7 @@ describe("composerSubmissionIntentForKey", () => {
         },
       ]),
     );
+
     const running = { ...input, keybindings, isRunning: true, sendShortcut: "mod-enter" as const };
     expect(composerSubmissionIntentForKey({ ...running, event: { ...enter, ctrlKey: true } })).toBe(
       "foreground",
@@ -182,6 +185,7 @@ describe("composerSubmissionIntentForKey", () => {
           },
         ]),
       );
+
       const custom = { ...input, keybindings, sendShortcut, prompt: "two\nlines" };
       expect(
         composerSubmissionIntentForKey({
@@ -232,6 +236,7 @@ describe("composerSubmissionIntentForKey", () => {
         metaKey: platform === "MacIntel",
         ctrlKey: platform !== "MacIntel",
       };
+
       const keyboardOpen = { ...input, platform, isSoftwareKeyboardOpen: true };
       expect(composerSubmissionIntentForKey({ ...keyboardOpen, event: modEnter })).toBe(
         "foreground",
@@ -251,6 +256,7 @@ describe("composerSubmissionIntentForKey", () => {
         { key: "enter", command: "commandPalette.toggle", when: "!rightPanelOpen" },
       ]),
     );
+
     const conditioned = { ...input, keybindings, sendShortcut: "enter" as const, event: enter };
     expect(composerSubmissionIntentForKey(conditioned)).toBeNull();
     expect(
@@ -421,6 +427,7 @@ describe("filterComposerPullRequestMatches", () => {
       repository: "t3tools/t3code",
       updatedAt: "2020-01-01T00:00:00.000Z",
     };
+
     const newerSubstringMatches = Array.from({ length: 12 }, (_unused, index) => ({
       host: "github.com",
       number: 700 + index,
@@ -428,6 +435,7 @@ describe("filterComposerPullRequestMatches", () => {
       repository: "t3tools/t3code",
       updatedAt: `2026-09-${String(index + 1).padStart(2, "0")}T12:00:00.000Z`,
     }));
+
     const matches = filterComposerPullRequestMatches({
       keyOf: threadPullRequestKeyOf,
       entries: [...newerSubstringMatches, exact],
@@ -436,6 +444,7 @@ describe("filterComposerPullRequestMatches", () => {
       query: "7",
       limit: 10,
     });
+
     expect(matches[0]?.number).toBe(7);
     expect(matches).toHaveLength(10);
   });
@@ -526,6 +535,7 @@ describe("assistant citation cursor offsets", () => {
     const after = " @AGENTS.md $review ";
     const text = `${prefix}${citationSource}${between}${citationSource}${after}${terminalReference}!`;
     const collapsedLength = `${prefix}□${between}□ □ □ □!`.length;
+
     const boundaries = [
       [prefix.length, prefix.length],
       [prefix.length + 1, prefix.length + citationSource.length],
@@ -541,11 +551,13 @@ describe("assistant citation cursor offsets", () => {
       expect(expandCollapsedComposerCursor(text, collapsed)).toBe(expanded);
       expect(collapseExpandedComposerCursor(text, expanded)).toBe(collapsed);
     }
+
     for (let cursor = 0; cursor <= collapsedLength; cursor += 1) {
       expect(
         collapseExpandedComposerCursor(text, expandCollapsedComposerCursor(text, cursor)),
       ).toBe(cursor);
     }
+
     expect(clampCollapsedComposerCursor(text, Number.POSITIVE_INFINITY)).toBe(collapsedLength);
   });
 
@@ -560,6 +572,7 @@ describe("assistant citation cursor offsets", () => {
 
   it("deletes one collapsed citation without changing its neighbor or surrounding punctuation", () => {
     const text = `(${citationSource}),${citationSource}!`;
+
     const result = replaceTextRange(
       text,
       expandCollapsedComposerCursor(text, 1),
@@ -584,6 +597,7 @@ describe("literal editor answer cursor state", () => {
       expect(expandCollapsedComposerCursor(next.text, cursor, true)).toBe(next.cursor);
       expect(clampCollapsedComposerCursor(next.text, cursor, true)).toBe(next.cursor);
     }
+
     const replaced = replaceTextRange(prefill, 11, 20, "$another-skill");
     const cursor = collapseExpandedComposerCursor(replaced.text, replaced.cursor, true);
     expect(replaced.text).toBe("- [X] done $another-skill ");
@@ -598,6 +612,7 @@ describe("literal editor answer cursor state", () => {
         trigger: null,
       });
     }
+
     expect(composerStateAtPromptEnd("Use $my").trigger?.kind).toBe("skill");
   });
 });
@@ -620,6 +635,7 @@ describe("side chat slash commands", () => {
       label: `/${command}`,
       description: "",
     }));
+
     expect(slashCommandItemsForPromptPosition(items, false).map((item) => item.id)).toEqual([
       "slash:model",
     ]);

@@ -1,4 +1,5 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
+import * as Predicate from "effect/Predicate";
 
 const UNSUPPORTED_GLOBAL_APIS = new Map([
   [
@@ -24,19 +25,26 @@ const UNSUPPORTED_METHODS = new Map([
 
 function memberName(node: ESTree.MemberExpression): string | null {
   const { property } = node;
+
   if (!node.computed && property.type === "Identifier") return property.name;
-  if (property.type === "Literal" && typeof property.value === "string") return property.value;
+
+  if (property.type === "Literal" && Predicate.isString(property.value)) return property.value;
+
   if (property.type === "TemplateLiteral" && property.expressions.length === 0)
     return property.quasis[0]?.value.cooked ?? null;
+
   return null;
 }
 
 function globalApiPath(node: ESTree.Node): string | null {
   if (node.type === "Identifier") return node.name;
+
   if (node.type !== "MemberExpression") return null;
   const object = globalApiPath(node.object);
   const property = memberName(node);
+
   if (object === null || property === null) return null;
+
   return ["globalThis", "global", "window"].includes(object) ? property : `${object}.${property}`;
 }
 
@@ -51,18 +59,23 @@ export default defineRule({
     function checkApi(node: ESTree.CallExpression | ESTree.NewExpression) {
       const path = globalApiPath(node.callee);
       const replacement = path === null ? undefined : UNSUPPORTED_GLOBAL_APIS.get(path);
+
       if (replacement !== undefined) {
         context.report({
           node: node.callee,
           message: `Hermes does not implement ${path}. ${replacement}`,
         });
+
         return;
       }
+
       if (node.type !== "CallExpression" || node.callee.type !== "MemberExpression") return;
       const name = memberName(node.callee);
       const message = name === null ? undefined : UNSUPPORTED_METHODS.get(name);
+
       if (message !== undefined) context.report({ node: node.callee.property, message });
     }
+
     return { NewExpression: checkApi, CallExpression: checkApi };
   },
 });

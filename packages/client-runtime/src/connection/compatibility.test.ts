@@ -10,14 +10,23 @@ import {
   orchestrationProtocolCompatibilityError,
 } from "./compatibility.ts";
 
-const descriptor = (orchestrationProtocolVersion?: number): ExecutionEnvironmentDescriptor => ({
-  environmentId: EnvironmentId.make("environment-remote"),
-  label: "Build Mac",
-  platform: { os: "darwin", arch: "arm64" },
-  serverVersion: "9.0.0",
-  ...(orchestrationProtocolVersion === undefined ? {} : { orchestrationProtocolVersion }),
-  capabilities: { repositoryIdentity: true },
-});
+const descriptor = (orchestrationProtocolVersion?: number): ExecutionEnvironmentDescriptor =>
+  orchestrationProtocolVersion === undefined
+    ? {
+        environmentId: EnvironmentId.make("environment-remote"),
+        label: "Build Mac",
+        platform: { os: "darwin", arch: "arm64" },
+        serverVersion: "9.0.0",
+        capabilities: { repositoryIdentity: true },
+      }
+    : {
+        environmentId: EnvironmentId.make("environment-remote"),
+        label: "Build Mac",
+        platform: { os: "darwin", arch: "arm64" },
+        serverVersion: "9.0.0",
+        orchestrationProtocolVersion,
+        capabilities: { repositoryIdentity: true },
+      };
 
 describe("orchestration protocol compatibility", () => {
   it("accepts the current protocol and announces it without disturbing socket credentials", () => {
@@ -28,6 +37,7 @@ describe("orchestration protocol compatibility", () => {
     const socketUrl = new URL(
       appendOrchestrationProtocol("wss://host.test/ws?wsTicket=secret&connectionMethod=relay"),
     );
+
     expect(socketUrl.searchParams.get("orchestrationProtocol")).toBe(
       String(ORCHESTRATION_PROTOCOL_VERSION),
     );
@@ -40,6 +50,7 @@ describe("orchestration protocol compatibility", () => {
 
   it("treats missing metadata as protocol 1", () => {
     const error = orchestrationProtocolCompatibilityError(descriptor());
+
     if (Number(ORCHESTRATION_PROTOCOL_VERSION) === 1) {
       expect(error).toBeNull();
     } else {
@@ -51,6 +62,7 @@ describe("orchestration protocol compatibility", () => {
     const error = orchestrationProtocolCompatibilityError(
       descriptor(ORCHESTRATION_PROTOCOL_VERSION + 1),
     );
+
     expect(error).toMatchObject({ reason: "unsupported" });
     expect(error?.message).toContain("This client is not supported");
     expect(error).not.toHaveProperty("serverUpdateRequired");
@@ -58,6 +70,7 @@ describe("orchestration protocol compatibility", () => {
 
   it("offers a remote update only for an older host that can update itself", () => {
     const older = descriptor(ORCHESTRATION_PROTOCOL_VERSION - 1);
+
     const withCapabilities = (capabilities: ExecutionEnvironmentDescriptor["capabilities"]) =>
       orchestrationProtocolCompatibilityError({ ...older, capabilities });
 

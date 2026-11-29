@@ -24,17 +24,28 @@ function actor(login: string): PullRequestActor {
 }
 
 function capabilities(edit?: PullRequestCapabilities["edit"]): PullRequestCapabilities {
-  return {
-    diff: true,
-    comment: true,
-    actions: [],
-    mergeMethods: [],
-    search: true,
-    reactions: true,
-    review: { inlineComment: true, reply: true, resolve: true, verdicts: [] },
-    reviewers: { request: true, listCandidates: true },
-    ...(edit === undefined ? {} : { edit }),
-  };
+  return edit === undefined
+    ? {
+        diff: true,
+        comment: true,
+        actions: [],
+        mergeMethods: [],
+        search: true,
+        reactions: true,
+        review: { inlineComment: true, reply: true, resolve: true, verdicts: [] },
+        reviewers: { request: true, listCandidates: true },
+      }
+    : {
+        diff: true,
+        comment: true,
+        actions: [],
+        mergeMethods: [],
+        search: true,
+        reactions: true,
+        review: { inlineComment: true, reply: true, resolve: true, verdicts: [] },
+        reviewers: { request: true, listCandidates: true },
+        edit,
+      };
 }
 
 function permissions(

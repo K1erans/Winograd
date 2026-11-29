@@ -9,6 +9,8 @@ import {
 const requireNavigation = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
 );
+
+// SAFETY: @react-navigation/native re-exports these from the same routers package resolved here.
 const { StackRouter, CommonActions, StackActions } = requireNavigation(
   "@react-navigation/routers",
 ) as {
@@ -22,18 +24,22 @@ describe("draft thread handoff", () => {
     const router = StackRouter({});
     const options = { routeNames: ["Home", "Thread"], routeParamList: {}, routeGetIdList: {} };
     const initial = router.getInitialState(options);
+
     const draft = router.getStateForAction(
       initial,
       CommonActions.navigate("Thread", { draft: { projectId: "project" } }),
       options,
     )!;
+
     if (!draft || draft.stale !== false) throw new Error("Draft route was not initialized");
     expect(isDraftThreadRoute(draft.routes.at(-1))).toBe(true);
+
     const submitted = router.getStateForAction(
       draft,
       CommonActions.setParams(submittedThreadParams("environment", "thread")),
       options,
     )!;
+
     expect(submitted.routes.map((route) => route.key)).toEqual(
       draft.routes.map((route) => route.key),
     );
@@ -50,12 +56,15 @@ describe("draft thread handoff", () => {
 describe("missing shared-content project recovery", () => {
   it("replaces the stale draft before selecting the replacement project", () => {
     const router = StackRouter({});
+
     const options = {
       routeNames: ["Home", "Thread", "NewTaskProject"],
       routeParamList: {},
       routeGetIdList: {},
     };
+
     const initial = router.getInitialState(options);
+
     const staleDraft = router.getStateForAction(
       initial,
       CommonActions.navigate("Thread", {
@@ -63,15 +72,19 @@ describe("missing shared-content project recovery", () => {
       }),
       options,
     )!;
+
     if (staleDraft.stale !== false) throw new Error("Draft route was not initialized");
+
     const picker = router.getStateForAction(
       staleDraft,
       StackActions.replace("NewTaskProject", { incomingShareId: "share" }),
       options,
     )!;
+
     if (picker.stale !== false) throw new Error("Project picker was not initialized");
     expect(picker.routes.some(isDraftThreadRoute)).toBe(false);
     expect(picker.routes.at(-1)?.params).toEqual({ incomingShareId: "share" });
+
     const recovered = router.getStateForAction(
       picker,
       CommonActions.navigate("Thread", {
@@ -79,6 +92,7 @@ describe("missing shared-content project recovery", () => {
       }),
       options,
     )!;
+
     expect(recovered.routes.filter(isDraftThreadRoute)).toHaveLength(1);
     expect(recovered.routes.at(-1)?.params).toEqual({
       draft: { environmentId: "environment", projectId: "replacement", incomingShareId: "share" },

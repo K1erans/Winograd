@@ -28,6 +28,7 @@ const patch = [
   "+added",
   "",
 ].join("\n");
+
 const change = parseReviewGuideChange("src/a.ts\0src/gone.ts\0docs/readme.md\0", patch);
 
 const stop = (overrides: Partial<PullRequestReviewGuideStop>): PullRequestReviewGuideStop => ({
@@ -68,6 +69,7 @@ describe("parseReviewGuideChange", () => {
       "+later",
       "",
     ].join("\n");
+
     const parsed = parseReviewGuideChange("notes.md\0", tricky);
     expect([...parsed.hunks.keys()]).toEqual(["notes.md"]);
     expect(parsed.hunks.get("notes.md")).toEqual({
@@ -112,14 +114,17 @@ describe("parseReviewGuideChange", () => {
       "@@ -1 +0,0 @@",
       "",
     ].join("\n");
+
     const names = ["with space.txt", "tab\tname.txt", "back\\slash.txt", "gone\tfile.txt"];
     const parsed = parseReviewGuideChange(names.join("\0"), unusual);
     expect([...parsed.hunks.keys()]).toEqual(names);
     expect(parsed.hunks.get("gone\tfile.txt")).toEqual({ new: [], old: [{ start: 1, end: 1 }] });
+
     const result = normalizeReviewGuide(
       guide({ stops: [stop({ excerpts: names.slice(0, 3).map((path) => excerpt(path, 1, 5)) })] }),
       parsed,
     );
+
     expect(result.stops[0]?.excerpts).toEqual(names.slice(0, 3).map((path) => excerpt(path, 2, 2)));
   });
 });
@@ -143,6 +148,7 @@ describe("normalizeReviewGuide", () => {
       }),
       change,
     );
+
     expect(result.stops[0]?.excerpts).toEqual([
       excerpt("src/a.ts", 10, 14),
       excerpt("src/a.ts", 40, 59),
@@ -167,11 +173,13 @@ describe("normalizeReviewGuide", () => {
       }),
       change,
     );
+
     expect(result.stops[0]?.excerpts).toEqual([
       { ...excerpt("src/a.ts", 40, 51), caption: "Second" },
     ]);
 
     const tailNote = { path: "src/a.ts", line: 40, title: "Tail", body: "Keep this note." };
+
     const wide = normalizeReviewGuide(
       guide({
         stops: [
@@ -190,6 +198,7 @@ describe("normalizeReviewGuide", () => {
         "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -0,0 +1,60 @@\n+added",
       ),
     );
+
     expect(wide.stops[0]?.excerpts).toEqual([{ ...excerpt("src/a.ts", 1, 25), caption: "Second" }]);
     expect(wide.stops[0]?.notes).toEqual([]);
   });
@@ -210,6 +219,7 @@ describe("normalizeReviewGuide", () => {
       }),
       change,
     );
+
     expect(result.stops[0]?.notes.map((note) => note.title)).toEqual(["Inside"]);
   });
 
@@ -225,6 +235,7 @@ describe("normalizeReviewGuide", () => {
       }),
       change,
     );
+
     expect(result.stops[0]?.excerpts).toEqual([]);
     expect(result.stops[0]?.files).toEqual([{ path: "src/a.ts", note: "edited" }]);
   });
@@ -234,6 +245,7 @@ describe("normalizeReviewGuide", () => {
       guide({ stops: [stop({ excerpts: [excerpt("src/a.ts", 10, 12)] })] }),
       change,
     );
+
     expect(result.stops.at(-1)).toMatchObject({
       title: "Other files",
       files: [{ path: "src/gone.ts" }, { path: "docs/readme.md" }],
@@ -258,6 +270,7 @@ describe("normalizeReviewGuide", () => {
       }),
       change,
     );
+
     expect(result.stops.map((s) => [s.title, s.excerpts.map((e) => e.start), s.files])).toEqual([
       ["Shape", [10], [{ path: "docs/readme.md" }]],
       ["Implementation", [40], [{ path: "src/gone.ts" }]],

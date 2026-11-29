@@ -16,11 +16,16 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import * as ProviderSwitch from "./ProviderSwitchService.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type { DeepPartial } from "@t3tools/shared/Struct";
+
+// SAFETY: fixtures fill only the fields the code under test reads.
+const fixture = <T>(value: DeepPartial<T>) => value as T;
 
 const driver = ProviderDriverKind.make("codex");
 const currentInstanceId = ProviderInstanceId.make("codex_primary");
 const currentSessionId = ProviderSessionId.make("session_primary");
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+
 const capabilitiesWithoutModelSwitch = {
   ...CodexProviderCapabilitiesV2,
   sessions: {
@@ -30,7 +35,7 @@ const capabilitiesWithoutModelSwitch = {
 };
 
 function projection(): OrchestrationV2ThreadProjection {
-  return {
+  return fixture<OrchestrationV2ThreadProjection>({
     thread: {
       id: ThreadId.make("thread_switch_service"),
       modelSelection: { instanceId: currentInstanceId, model: "gpt-5.1-codex" },
@@ -49,7 +54,7 @@ function projection(): OrchestrationV2ThreadProjection {
       },
     ],
     providerThreads: [],
-  } as unknown as OrchestrationV2ThreadProjection;
+  });
 }
 
 function deadSessionRecord(
@@ -79,6 +84,7 @@ function layerTest(
     planSelectionTransition,
     openSession: () => Effect.die("ProviderSwitchService tests do not open sessions."),
   });
+
   const layerRegistry = Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
     get: (instanceId) =>
       metadata[instanceId] === undefined
@@ -89,6 +95,7 @@ function layerTest(
     list: () => Effect.succeed(Object.keys(metadata).map((id) => ProviderInstanceId.make(id))),
     getMetadata: (instanceId) => {
       const value = metadata[instanceId];
+
       return value === undefined
         ? Effect.fail(
             new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
@@ -101,6 +108,7 @@ function layerTest(
           });
     },
   });
+
   return ProviderSwitch.layer.pipe(Layer.provide(layerRegistry));
 }
 
@@ -109,6 +117,7 @@ it.effect("releases the newest live session, not the newest record overall", () 
     const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
     const thread = projection();
     const newerLiveSessionId = ProviderSessionId.make("session_newer_live");
+
     const result = yield* service.plan({
       projection: {
         ...thread,
@@ -124,6 +133,7 @@ it.effect("releases the newest live session, not the newest record overall", () 
       },
       targetModelSelection: { instanceId: currentInstanceId, model: "gpt-5.2-codex" },
     });
+
     assert.equal(result.transition.type, "restart_and_resume");
     assert.deepEqual(result.releaseProviderSessionIds, [newerLiveSessionId]);
   }).pipe(
@@ -137,6 +147,7 @@ it.effect("creates a fresh session with handoff when every recorded session is d
   Effect.gen(function* () {
     const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
     const thread = projection();
+
     const result = yield* service.plan({
       projection: {
         ...thread,
@@ -147,6 +158,7 @@ it.effect("creates a fresh session with handoff when every recorded session is d
       },
       targetModelSelection: { instanceId: currentInstanceId, model: "gpt-5.2-codex" },
     });
+
     assert.equal(result.transition.type, "create_with_handoff");
     assert.deepEqual(result.releaseProviderSessionIds, []);
   }).pipe(
@@ -161,6 +173,8 @@ function deadNativeThreadProjection(
   capabilities = capabilitiesWithoutModelSwitch,
 ): OrchestrationV2ThreadProjection {
   const thread = projection();
+
+  // SAFETY: provider switching reads only the projection fields this fixture supplies.
   return {
     ...thread,
     thread: {
@@ -197,10 +211,12 @@ function deadNativeThreadProjection(
 it.effect("falls back to the native provider thread when every recorded session is dead", () =>
   Effect.gen(function* () {
     const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
+
     const result = yield* service.plan({
       projection: deadNativeThreadProjection("stopped"),
       targetModelSelection: { instanceId: currentInstanceId, model: "gpt-5.2-codex" },
     });
+
     assert.equal(result.transition.type, "restart_and_resume");
     assert.deepEqual(result.releaseProviderSessionIds, []);
   }).pipe(
@@ -213,6 +229,7 @@ it.effect("falls back to the native provider thread when every recorded session 
 it.effect("hands off from a native provider thread after its session detaches", () =>
   Effect.gen(function* () {
     const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
+
     const result = yield* service.plan({
       projection: { ...deadNativeThreadProjection("stopped"), providerSessions: [] },
       targetModelSelection: {
@@ -220,6 +237,7 @@ it.effect("hands off from a native provider thread after its session detaches", 
         model: "gpt-5.2-codex",
       },
     });
+
     assert.equal(result.transition.type, "create_with_handoff");
     assert.deepEqual(result.releaseProviderSessionIds, []);
   }).pipe(
@@ -237,10 +255,12 @@ it.effect.each(["stopped", "error"] as const)(
   (deadStatus) =>
     Effect.gen(function* () {
       const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
+
       const result = yield* service.plan({
         projection: deadNativeThreadProjection(deadStatus, CodexProviderCapabilitiesV2),
         targetModelSelection: { instanceId: currentInstanceId, model: "gpt-5.2-codex" },
       });
+
       assert.equal(result.transition.type, "switch_model_in_session");
       assert.deepEqual(result.releaseProviderSessionIds, []);
     }).pipe(
@@ -255,10 +275,12 @@ it.effect.each(["stopped", "error"] as const)(
 it.effect("applies a model change on next turn after a settled thread's session detached", () =>
   Effect.gen(function* () {
     const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
+
     const result = yield* service.plan({
       projection: { ...deadNativeThreadProjection("stopped"), providerSessions: [] },
       targetModelSelection: { instanceId: currentInstanceId, model: "gpt-5.2-codex" },
     });
+
     assert.equal(result.transition.type, "switch_model_in_session");
     assert.deepEqual(result.releaseProviderSessionIds, []);
   }).pipe(
@@ -273,12 +295,14 @@ it.effect("applies a model change on next turn after a settled thread's session 
 it.effect("rejects a model change the dead record never negotiated support for", () =>
   Effect.gen(function* () {
     const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
+
     const result = yield* service
       .plan({
         projection: deadNativeThreadProjection("stopped"),
         targetModelSelection: { instanceId: currentInstanceId, model: "gpt-5.2-codex" },
       })
       .pipe(Effect.flip);
+
     assert.instanceOf(result, ProviderSwitch.ProviderSwitchPlanError);
   }).pipe(
     Effect.provide(
@@ -294,14 +318,17 @@ it.effect("distinguishes compatible and incompatible instances of the same drive
     const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
     const compatibleId = ProviderInstanceId.make("codex_compatible");
     const incompatibleId = ProviderInstanceId.make("codex_incompatible");
+
     const compatible = yield* service.plan({
       projection: projection(),
       targetModelSelection: { instanceId: compatibleId, model: "gpt-5.1-codex" },
     });
+
     const incompatible = yield* service.plan({
       projection: projection(),
       targetModelSelection: { instanceId: incompatibleId, model: "gpt-5.1-codex" },
     });
+
     assert.equal(compatible.transition.type, "restart_and_resume");
     assert.equal(incompatible.transition.type, "create_with_handoff");
   }).pipe(
@@ -321,6 +348,7 @@ it.effect(
     Effect.gen(function* () {
       const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
       const thread = projection();
+
       const result = yield* service.plan({
         projection: {
           ...thread,
@@ -332,6 +360,7 @@ it.effect(
           options: [{ id: "fastMode", value: true }],
         },
       });
+
       assert.equal(result.transition.type, "switch_model_in_session");
       assert.deepEqual(result.releaseProviderSessionIds, []);
     }).pipe(

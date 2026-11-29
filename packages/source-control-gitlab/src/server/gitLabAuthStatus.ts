@@ -22,10 +22,12 @@ export function parseGitLabAuthStatusHosts(text: string): ReadonlyArray<GitLabAu
 
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
+
     if (line.length === 0) continue;
 
     const isHostLine =
       rawLine.length === rawLine.trimStart().length && HOST_LINE_PATTERN.test(line);
+
     if (isHostLine) {
       flush();
       currentHost = line.toLowerCase();
@@ -38,6 +40,7 @@ export function parseGitLabAuthStatusHosts(text: string): ReadonlyArray<GitLabAu
   }
 
   flush();
+
   return hosts;
 }
 

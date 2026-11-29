@@ -8,7 +8,9 @@ export function threadDevicePreviews(state: DeviceServiceState | null, threadId:
       const device = state?.devices.find(
         (device) => device.hostId === session.hostId && device.id === session.deviceId,
       );
+
       const host = state?.hosts.find((host) => host.id === session.hostId);
+
       return {
         key: JSON.stringify([session.hostId, session.deviceId]),
         session,

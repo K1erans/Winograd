@@ -8,6 +8,7 @@ import type { SplitButtonProps } from "./SplitButton.types";
 export function SplitButton(props: SplitButtonProps) {
   const active = !props.disabled;
   const menuEnabled = props.actions.some((action) => !action.attributes?.disabled);
+
   return (
     <View
       className={`flex-row overflow-hidden rounded-xl border-continuous ${active ? "bg-prominent-action" : "bg-subtle-strong"}`}

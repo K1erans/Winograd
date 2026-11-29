@@ -24,6 +24,7 @@ export function ThreadContextChip(props: {
   const gt = useGT();
   const { environmentId, threadId } = props.record;
   const shell = useThreadShell({ environmentId, threadId });
+
   const lookup = useEnvironmentQuery(
     shell === null && props.projectId === undefined
       ? orchestrationEnvironment.threadLinkMetadata({
@@ -32,11 +33,13 @@ export function ThreadContextChip(props: {
         })
       : null,
   );
+
   const metadata = lookup.data?.[threadId];
   const projectId = shell?.projectId ?? props.projectId ?? metadata?.projectId;
   const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
   const title = shell?.title?.trim() || metadata?.title.trim() || props.record.title;
   const navigate = useNavigate();
+
   return (
     <Tooltip>
       <TooltipTrigger
@@ -50,6 +53,7 @@ export function ThreadContextChip(props: {
                 params={{ environmentId, threadId }}
                 onClick={(event) => {
                   if (shell?.lineage.sideChat !== true || event.button !== 0) return;
+
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   // A side chat opens as a tab beside its parent, not as its own page.
                   event.preventDefault();

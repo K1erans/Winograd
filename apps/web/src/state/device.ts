@@ -35,17 +35,21 @@ const EMPTY_DEVICE_STATE: DeviceServiceState = {
   revision: 0,
 };
 
-export function useDeviceState(environmentId: EnvironmentId | null): {
+export interface DeviceStateQuery {
   readonly state: DeviceServiceState;
   readonly loaded: boolean;
   readonly error: string | null;
   readonly refresh: () => void;
-} {
+}
+
+export function useDeviceState(environmentId: EnvironmentId | null): DeviceStateQuery {
   const resolve = useMessages();
+
   const query = useEnvironmentQuery(
     environmentId === null ? null : deviceEnvironment.state({ environmentId, input: {} }),
     resolve,
   );
+
   return {
     state: query.data ?? EMPTY_DEVICE_STATE,
     loaded: query.data !== null,
@@ -60,7 +64,9 @@ const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
       const prepared = Option.getOrNull(
         get(environmentSession.preparedConnectionValueAtom(environmentId)),
       );
+
       if (prepared === null) return Effect.never;
+
       return resolveDeviceHubAccess({ prepared, hubBasePath: EMPTY_DEVICE_STATE.hubBasePath });
     })
     .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`device-hub-access:${environmentId}`)),
@@ -73,6 +79,7 @@ export function useDeviceHubAccess(
   const result = useAtomValue(
     environmentId === null ? EMPTY_ACCESS_ATOM : deviceHubAccessAtom(environmentId),
   );
+
   return AsyncResult.isSuccess(result)
     ? { ...result.value, query: { ...result.value.query, hostId } }
     : null;
@@ -93,6 +100,7 @@ export function renewDeviceHubAccess(
 ): Promise<DeviceHubAccess | null> {
   const atom = deviceHubAccessAtom(environmentId);
   appAtomRegistry.refresh(atom);
+
   return Effect.runPromise(
     AtomRegistry.getResult(appAtomRegistry, atom, { suspendOnWaiting: true }).pipe(
       Effect.map((access) => ({ ...access, query: { ...access.query, hostId } })),

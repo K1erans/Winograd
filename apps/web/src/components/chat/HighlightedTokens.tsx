@@ -8,17 +8,24 @@ import {
 
 import { resolveDiffThemeName } from "../../lib/diffRendering";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
+import { Predicate } from "effect";
 
 const NO_EMBEDDED_SCRIPTS: ReadonlyArray<EmbeddedScript> = [];
 
 function syntaxTokenStyle(token: SyntaxToken): CSSProperties {
   const fontStyle = token.fontStyle ?? 0;
-  return {
-    ...(token.color ? { color: token.color } : {}),
-    ...(fontStyle & 1 ? { fontStyle: "italic" } : {}),
-    ...(fontStyle & 2 ? { fontWeight: 700 } : {}),
-    ...(fontStyle & 4 ? { textDecoration: "underline" } : {}),
-  };
+
+  const style: CSSProperties = {};
+
+  if (token.color) style.color = token.color;
+
+  if (fontStyle & 1) style.fontStyle = "italic";
+
+  if (fontStyle & 2) style.fontWeight = 700;
+
+  if (fontStyle & 4) style.textDecoration = "underline";
+
+  return style;
 }
 
 /** Suspends during grammar loading; use plain text as the Suspense fallback. */
@@ -36,10 +43,13 @@ export function HighlightedTokens({
   wordClassName?: string;
 }) {
   const highlighter = use(getSyntaxHighlighterPromise(language));
+
   for (const script of embedded) use(getSyntaxHighlighterPromise(script.language));
   const themeName = resolveDiffThemeName(theme);
+
   const tokenize = (text: string, lang: string) =>
     highlighter.codeToTokens(text, { lang, theme: themeName }).tokens;
+
   const lines = keyedLines(
     code,
     withEmbeddedScripts(code, tokenize(code, language), embedded, tokenize),
@@ -52,7 +62,7 @@ export function HighlightedTokens({
         <span key={key}>
           {wordClassName
             ? wordsOf(tokens).map((part) =>
-                typeof part === "string" ? (
+                Predicate.isString(part) ? (
                   part
                 ) : (
                   <span key={part.key} className={wordClassName}>
@@ -83,11 +93,13 @@ export function keyedLines<Token extends SyntaxToken>(
 ) {
   const endings = code.match(/\r?\n/gu) ?? [];
   let lineStart = 0;
+
   return lines.map((tokens, index) => {
     const text = tokens.map((token) => token.content).join("");
     const key = `${lineStart}:${text}`;
     const ending = endings[index] ?? "";
     lineStart += text.length + ending.length;
+
     return { key, tokens, ending };
   });
 }
@@ -100,10 +112,13 @@ interface Word {
 export function wordsOf(tokens: ReadonlyArray<SyntaxToken>): Array<string | Word> {
   const parts: Array<string | Word> = [];
   let word: Word | null = null;
+
   for (const token of tokens) {
     let offset = token.offset;
+
     for (const text of token.content.split(/(\s+)/u)) {
       if (text === "") continue;
+
       if (/^\s/u.test(text)) {
         parts.push(text);
         word = null;
@@ -112,10 +127,13 @@ export function wordsOf(tokens: ReadonlyArray<SyntaxToken>): Array<string | Word
           word = { key: String(offset), pieces: [] };
           parts.push(word);
         }
+
         word.pieces.push({ key: String(offset), text, token });
       }
+
       offset += text.length;
     }
   }
+
   return parts;
 }

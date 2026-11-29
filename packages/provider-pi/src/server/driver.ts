@@ -11,7 +11,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { piUsageReader } from "./usage.ts";
-import { makePiTextGeneration } from "./textGeneration.ts";
+import { createPiTextGeneration } from "./textGeneration.ts";
 import { PiAdapterV2Driver, type PiAdapterV2DriverEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
@@ -42,6 +42,7 @@ import {
 const decodePiSettings = Schema.decodeSync(PiSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("pi");
+
 const UPDATE = makePackageManagedProviderMaintenanceResolver({
   provider: DRIVER_KIND,
   npmPackageName: "@earendil-works/pi-coding-agent",
@@ -58,6 +59,11 @@ export type PiDriverEnv =
   | ProviderLatestVersions.ProviderLatestVersions
   | Path.Path;
 
+interface PiInstanceIdentityFields {
+  displayName?: string;
+  accentColor?: string;
+}
+
 const withInstanceIdentity =
   (input: {
     readonly instanceId: ProviderInstance["instanceId"];
@@ -65,14 +71,21 @@ const withInstanceIdentity =
     readonly accentColor: string | undefined;
     readonly continuationGroupKey: string;
   }) =>
-  (snapshot: ServerProviderDraft): ServerProvider => ({
-    ...snapshot,
-    instanceId: input.instanceId,
-    driver: DRIVER_KIND,
-    ...(input.displayName ? { displayName: input.displayName } : {}),
-    ...(input.accentColor ? { accentColor: input.accentColor } : {}),
-    continuation: { groupKey: input.continuationGroupKey },
-  });
+  (snapshot: ServerProviderDraft): ServerProvider => {
+    const optionalIdentity: PiInstanceIdentityFields = {};
+
+    if (input.displayName) optionalIdentity.displayName = input.displayName;
+
+    if (input.accentColor) optionalIdentity.accentColor = input.accentColor;
+
+    return {
+      ...snapshot,
+      instanceId: input.instanceId,
+      driver: DRIVER_KIND,
+      ...optionalIdentity,
+      continuation: { groupKey: input.continuationGroupKey },
+    };
+  };
 
 export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
   driverKind: DRIVER_KIND,
@@ -100,17 +113,21 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
     // Pi runs extensions' session_start in its cwd; the server's cwd is $HOME on packaged desktop.
     const probeCwd = pathService.join(host.paths.providerStatusCacheDir, "pi-status-probe");
     const processEnv = yield* mergeProviderInstanceEnvironment(environment);
+
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
     });
+
     const stampIdentity = withInstanceIdentity({
       instanceId,
       displayName,
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+
     const effectiveConfig = { ...config, enabled } satisfies PiSettings;
+
     const resolveMaintenance = yield* makeCachedProviderMaintenanceResolution(
       resolveProviderMaintenanceCapabilitiesEffect(UPDATE, {
         binaryPath: effectiveConfig.binaryPath,
@@ -141,7 +158,8 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
           }),
       ),
     );
-    const textGeneration = yield* makePiTextGeneration(
+
+    const textGeneration = yield* createPiTextGeneration(
       effectiveConfig,
       processEnv,
       host.compatibility,
@@ -159,6 +177,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
       );
 
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
+
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<PiSettings>>({
       resolveMaintenance,
       getSettings: snapshotSettings.getSettings,

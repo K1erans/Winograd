@@ -1,5 +1,6 @@
 import { type Canvas2D, createCanvas } from "~/lib/imageCanvas";
 import { encodeCanvas } from "~/lib/imageCompression";
+import { Match } from "effect";
 
 /*
  * Paints a rendered table onto a canvas from the layout the browser has already computed: one
@@ -11,10 +12,12 @@ import { encodeCanvas } from "~/lib/imageCompression";
 /** Space around the table, in CSS pixels, so the outer columns are not cut at the image edge. */
 const MARGIN = 16;
 const MAX_SCALE = 3;
+
 /** iOS Safari's canvas area limit. A larger table is drawn at a lower scale to fit. */
 const MAX_CANVAS_AREA = 16_777_216;
 const MAX_CANVAS_SIDE = 16_384;
 const ELLIPSIS = "…";
+
 /** Stands in for "no clip" on the axis an `overflow-x`/`overflow-y` box leaves visible. */
 const UNBOUNDED = 1e6;
 const XLINK_NAMESPACE = "http://www.w3.org/1999/xlink";
@@ -73,31 +76,38 @@ function isOpaque(color: string): boolean {
 function canvasFont(style: CSSStyleDeclaration): string {
   // Canvas fonts take a keyword for oblique, not an angle.
   const fontStyle = style.fontStyle.startsWith("oblique") ? "oblique" : style.fontStyle;
+
   return `${fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
 }
 
 function transformText(text: string, transform: string): string {
   if (transform === "uppercase") return text.toUpperCase();
+
   if (transform === "lowercase") return text.toLowerCase();
+
   if (transform === "capitalize")
     return text.replace(
       /(^|\s)(\p{L})/gu,
       (_, space: string, letter: string) => space + letter.toUpperCase(),
     );
+
   return text;
 }
 
 function cornerRadius(value: string, box: Box): number {
   const radius = Number.parseFloat(value) || 0;
+
   return value.endsWith("%") ? (Math.min(box.width, box.height) * radius) / 100 : radius;
 }
 
 /** A cross-origin image would taint the canvas and fail the whole encode, so test it alone. */
 function isReadable(image: HTMLImageElement): boolean {
   const probe = createCanvas(1, 1, "srgb");
+
   try {
     probe?.context.drawImage(image, 0, 0, 1, 1);
     probe?.context.getImageData(0, 0, 1, 1);
+
     return true;
   } catch {
     return false;
@@ -116,11 +126,13 @@ function paintOps(
   // Snaps hard edges to device pixels so 1px rules stay crisp at any scale.
   const snap = (value: number) => Math.round(value * scale) / scale;
   let font = "";
+
   for (const [index, op] of ops.entries()) {
     switch (op.kind) {
       case "fill": {
         context.globalAlpha = op.alpha;
         context.fillStyle = op.color;
+
         if (op.radius > 0) {
           context.beginPath();
           context.roundRect(op.box.x, op.box.y, op.box.width, op.box.height, op.radius);
@@ -135,8 +147,10 @@ function paintOps(
             Math.max(snap(op.box.y + op.box.height) - y, 1 / scale),
           );
         }
+
         break;
       }
+
       case "stroke": {
         const inset = op.width / 2;
         context.globalAlpha = op.alpha;
@@ -153,26 +167,32 @@ function paintOps(
         context.stroke();
         break;
       }
+
       case "text": {
         context.globalAlpha = op.alpha;
+
         // Parsing a font string is the costly part of a text draw; most runs share one.
         if (op.font !== font) {
           font = op.font;
           context.font = op.font;
         }
+
         context.fillStyle = op.color;
         context.direction = op.direction;
         context.letterSpacing = op.letterSpacing;
         context.fillText(op.text, op.x, op.y);
         break;
       }
+
       case "image": {
         const image = images[index];
+
         if (!image) break;
         context.globalAlpha = op.alpha;
         context.drawImage(image, op.box.x, op.box.y, op.box.width, op.box.height);
         break;
       }
+
       case "clip": {
         context.save();
         context.beginPath();
@@ -180,6 +200,7 @@ function paintOps(
         context.clip();
         break;
       }
+
       case "unclip": {
         context.restore();
         // A restore puts the saved font back too.
@@ -197,6 +218,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
   const bounds = table.getBoundingClientRect();
   const width = bounds.width + MARGIN * 2;
   const height = bounds.height + MARGIN * 2;
+
   const scale = Math.min(
     Math.max(window.devicePixelRatio || 1, 1),
     MAX_SCALE,
@@ -204,17 +226,20 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     MAX_CANVAS_SIDE / height,
     Math.sqrt(MAX_CANVAS_AREA / (width * height)),
   );
+
   // Rounding down keeps the canvas inside both caps; at most a pixel of margin is lost.
   const surface = createCanvas(
     Math.max(1, Math.floor(width * scale)),
     Math.max(1, Math.floor(height * scale)),
     "srgb",
   );
+
   if (!surface) throw new Error("A canvas is unavailable for the table image.");
   const { canvas, context } = surface;
 
   const originX = bounds.left - MARGIN;
   const originY = bounds.top - MARGIN;
+
   const toBox = (rect: DOMRect): Box => ({
     x: rect.left - originX,
     y: rect.top - originY,
@@ -232,6 +257,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
 
   const metricsFor = (font: string) => {
     let metrics = fontMetrics.get(font);
+
     if (!metrics) {
       context.font = font;
       const measured = context.measureText("x");
@@ -241,22 +267,27 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       };
       fontMetrics.set(font, metrics);
     }
+
     return metrics;
   };
 
   /** A text rect is its line box or its content area; the baseline sits the same in both. */
   const baselineIn = (rect: DOMRect, font: string) => {
     const { ascent, descent } = metricsFor(font);
+
     return rect.top - originY + (rect.height - ascent - descent) / 2 + ascent;
   };
 
   const paintBox = (rect: DOMRect, style: CSSStyleDeclaration, alpha: number, ops: DrawOp[]) => {
     const box = toBox(rect);
+
     if (box.width <= 0 || box.height <= 0) return;
     const radius = cornerRadius(style.borderTopLeftRadius, box);
+
     if (!isTransparent(style.backgroundColor)) {
       ops.push({ kind: "fill", box, color: style.backgroundColor, radius, alpha });
     }
+
     const sides = (["Top", "Right", "Bottom", "Left"] as const).map((side) => ({
       side,
       width:
@@ -265,7 +296,9 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
           : Number.parseFloat(style[`border${side}Width`]) || 0,
       color: style[`border${side}Color`],
     }));
+
     const [first] = sides;
+
     if (
       radius > 0 &&
       first &&
@@ -274,18 +307,24 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       if (first.width > 0 && !isTransparent(first.color)) {
         ops.push({ kind: "stroke", box, color: first.color, width: first.width, radius, alpha });
       }
+
       return;
     }
+
     for (const { side, width: lineWidth, color } of sides) {
       if (lineWidth <= 0 || isTransparent(color)) continue;
-      const edge: Box =
-        side === "Top"
-          ? { ...box, height: lineWidth }
-          : side === "Bottom"
-            ? { ...box, y: box.y + box.height - lineWidth, height: lineWidth }
-            : side === "Left"
-              ? { ...box, width: lineWidth }
-              : { ...box, x: box.x + box.width - lineWidth, width: lineWidth };
+
+      const edge: Box = Match.value(side).pipe(
+        Match.when("Top", () => ({ ...box, height: lineWidth })),
+        Match.when("Bottom", () => ({
+          ...box,
+          y: box.y + box.height - lineWidth,
+          height: lineWidth,
+        })),
+        Match.when("Left", () => ({ ...box, width: lineWidth })),
+        Match.orElse(() => ({ ...box, x: box.x + box.width - lineWidth, width: lineWidth })),
+      );
+
       ops.push({ kind: "fill", box: edge, color, radius: 0, alpha });
     }
   };
@@ -311,18 +350,22 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
     let run = "";
     let runRect: DOMRect | null = null;
+
     for (const { segment, index } of graphemes.segment(word)) {
       range.setStart(node, offset + index);
       range.setEnd(node, offset + index + segment.length);
       const rect = range.getBoundingClientRect();
+
       if (runRect && Math.abs(rect.top - runRect.top) < 1) {
         run += segment;
         continue;
       }
+
       if (runRect && run) pushText(run, runRect, scope);
       run = segment;
       runRect = rect;
     }
+
     if (runRect && run) pushText(run, runRect, scope);
   };
 
@@ -334,10 +377,12 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     let low = start;
     let high = end;
     let fitRight = 0;
+
     while (low < high) {
       const middle = Math.ceil((low + high) / 2);
       range.setEnd(node, middle);
       const rect = range.getBoundingClientRect();
+
       if (rect.right <= limit) {
         low = middle;
         fitRight = rect.right;
@@ -345,11 +390,13 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
         high = middle - 1;
       }
     }
+
     // Never end on half of a surrogate pair.
     if (low > start && /[\uD800-\uDBFF]/.test(node.data[low - 1] ?? "")) low -= 1;
     range.setEnd(node, Math.max(low, start + 1));
     const lineRect = range.getBoundingClientRect();
     const text = node.data.slice(start, low).trimEnd();
+
     if (text) pushText(text, lineRect, scope);
     else fitRight = lineRect.left;
     const markRect = new DOMRect(fitRight, lineRect.top, 0, lineRect.height);
@@ -361,23 +408,26 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     const font = canvasFont(scope.style);
     const fontSize = Number.parseFloat(scope.style.fontSize) || 16;
     const { ascent } = metricsFor(font);
+
     for (const decoration of scope.decorations) {
       const thickness = Math.max(
         1,
         Number.parseFloat(decoration.textDecorationThickness) || fontSize / 16,
       );
+
       const lines = decoration.textDecorationLine.split(" ");
+
       for (const rect of rects) {
         const baseline = baselineIn(rect, font);
+
         for (const line of lines) {
-          const y =
-            line === "underline"
-              ? baseline + fontSize * 0.1
-              : line === "line-through"
-                ? baseline - fontSize * 0.28
-                : line === "overline"
-                  ? baseline - ascent
-                  : null;
+          const y = Match.value(line).pipe(
+            Match.when("underline", () => baseline + fontSize * 0.1),
+            Match.when("line-through", () => baseline - fontSize * 0.28),
+            Match.when("overline", () => baseline - ascent),
+            Match.orElse(() => null),
+          );
+
           if (y === null) continue;
           contentOps.push({
             kind: "fill",
@@ -398,23 +448,29 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
 
   const visitText = (node: Text, scope: Scope) => {
     const { style } = scope;
+
     if (style.visibility !== "visible") return;
     const data = node.data;
     const start = data.search(/\S/);
+
     if (start < 0) return;
     const end = data.trimEnd().length;
     range.setStart(node, start);
     range.setEnd(node, end);
     const rects = range.getClientRects();
     const [firstRect] = rects;
+
     if (!firstRect) return;
     const { ellipsis } = scope;
+
     if (ellipsis?.done) return;
 
     const slice = data.slice(start, end);
+
     const text = PRESERVED_SPACES.test(style.whiteSpace)
       ? slice
       : slice.replace(/[ \t\n\r\f]+/g, " ");
+
     // Chromium adds a rect for the part an ellipsis leaves visible, so a cut line has two.
     if (
       ellipsis &&
@@ -434,44 +490,58 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
         range.setEnd(node, wordStart + match[0].length);
         const wordRects = range.getClientRects();
         const [wordRect] = wordRects;
+
         if (!wordRect) continue;
+
         if (wordRects.length === 1) pushText(match[0], wordRect, scope);
         else pushBrokenWord(node, wordStart, match[0], scope);
       }
     }
+
     pushDecorations(rects, scope);
   };
 
   const visitSvg = (svg: SVGSVGElement, style: CSSStyleDeclaration, alpha: number) => {
     const rect = svg.getBoundingClientRect();
+
     if (rect.width <= 0 || rect.height <= 0) return;
+    // SAFETY: a deep clone of an <svg> element is an <svg> element.
     const clone = svg.cloneNode(true) as SVGSVGElement;
     // Sprite icons point at a shared <symbol> elsewhere in the document; carry it along.
     const defs = document.createElementNS(svg.namespaceURI, "defs");
     const copied = new Set<string>();
     const pending = [...clone.querySelectorAll("use")];
+
     for (let use = pending.pop(); use; use = pending.pop()) {
       const href = use.getAttribute("href") ?? use.getAttributeNS(XLINK_NAMESPACE, "href");
       const id = href?.startsWith("#") ? href.slice(1) : null;
+
       if (!id || copied.has(id) || svg.querySelector(`#${CSS.escape(id)}`)) continue;
       const target = document.getElementById(id);
+
       if (!target) continue;
       copied.add(id);
+      // SAFETY: cloning an element yields an element.
       const copy = target.cloneNode(true) as Element;
       defs.append(copy);
       pending.push(...copy.querySelectorAll("use"));
     }
+
     if (copied.size) clone.prepend(defs);
+
     if (!clone.hasAttribute("viewBox")) {
       clone.setAttribute("viewBox", `0 0 ${rect.width} ${rect.height}`);
     }
+
     // Rasterize at the output scale so icons stay sharp.
     clone.setAttribute("width", String(rect.width * scale));
     clone.setAttribute("height", String(rect.height * scale));
     clone.style.color = style.color;
+
     const url = URL.createObjectURL(
       new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml" }),
     );
+
     objectUrls.push(url);
     const image = new Image();
     image.src = url;
@@ -491,6 +561,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     // Desktop serves workspace assets from the server's origin, not the page's; the server
     // answers with CORS headers, so a CORS load of the same URL can be drawn.
     let source: Promise<CanvasImageSource | null> = Promise.resolve(image);
+
     if (!isReadable(image)) {
       const corsImage = new Image();
       corsImage.crossOrigin = "anonymous";
@@ -500,10 +571,13 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
         () => null,
       );
     }
+
     const rect = image.getBoundingClientRect();
+
     const inset = (side: "Top" | "Right" | "Bottom" | "Left") =>
       (Number.parseFloat(style[`border${side}Width`]) || 0) +
       (Number.parseFloat(style[`padding${side}`]) || 0);
+
     const box = toBox(rect);
     contentOps.push({
       kind: "image",
@@ -522,6 +596,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     const style = getComputedStyle(element);
     // Clipping hides visually hidden labels; other clip shapes are skipped too.
     const clipRect = style.getPropertyValue("clip");
+
     if (
       style.display === "none" ||
       style.clipPath !== "none" ||
@@ -529,21 +604,29 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     ) {
       return;
     }
+
     const alpha = (parent?.alpha ?? 1) * (Number.parseFloat(style.opacity) || 0);
+
     if (alpha <= 0) return;
     const visible = style.visibility === "visible";
+
     if (element instanceof SVGSVGElement) {
       if (visible) visitSvg(element, style, alpha);
+
       return;
     }
+
     // Shapes inside an SVG belong to its root; MathML still descends to its text.
     if (element instanceof SVGElement) return;
+
     if (element instanceof HTMLImageElement) {
       if (visible) visitImage(element, style, alpha);
+
       return;
     }
 
     const inline = (parent?.inline ?? false) || style.display.startsWith("inline");
+
     if (visible) {
       for (const rect of element.getClientRects()) {
         paintBox(rect, style, alpha, inline ? contentOps : blockOps);
@@ -554,6 +637,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     const clipsY = style.overflowY !== "visible";
     let clip: Box | null = null;
     let ellipsis = parent?.ellipsis ?? null;
+
     if (clipsX || clipsY) {
       const box = toBox(element.getBoundingClientRect());
       const left = box.x + (Number.parseFloat(style.borderLeftWidth) || 0);
@@ -569,11 +653,13 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       // Both passes: a clipped block's descendants can be block-level boxes too.
       blockOps.push({ kind: "clip", box: clip });
       contentOps.push({ kind: "clip", box: clip });
+
       if (clipsX && style.textOverflow === "ellipsis") {
         const contentRight = right - (Number.parseFloat(style.paddingRight) || 0);
         ellipsis = { right: contentRight + originX, done: false };
       }
     }
+
     const scope: Scope = {
       style,
       alpha,
@@ -584,10 +670,12 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
           : [...(parent?.decorations ?? []), style],
       ellipsis,
     };
+
     for (const child of element.childNodes) {
       if (child instanceof Element) visitElement(child, scope);
       else if (child instanceof Text) visitText(child, scope);
     }
+
     if (clip) {
       blockOps.push({ kind: "unclip" });
       contentOps.push({ kind: "unclip" });
@@ -596,14 +684,18 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
 
   // The backdrop: the nearest opaque background behind the table and every layer above it.
   const backdrops: string[] = [];
+
   for (let element = table.parentElement; element; element = element.parentElement) {
     const color = getComputedStyle(element).backgroundColor;
+
     if (isTransparent(color)) continue;
     backdrops.push(color);
+
     if (isOpaque(color)) break;
   }
 
   visitElement(table, null);
+
   try {
     const images = await Promise.all(
       contentOps.map((op) => (op.kind === "image" ? op.image : null)),
@@ -612,17 +704,21 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     // In device pixels: the canvas rounds its size, and a scaled fill could leave its last row half covered.
     context.fillStyle = "#fff";
     context.fillRect(0, 0, canvas.width, canvas.height);
+
     for (const color of backdrops.toReversed()) {
       context.fillStyle = color;
       context.fillRect(0, 0, canvas.width, canvas.height);
     }
+
     context.scale(scale, scale);
     paintOps(context, scale, blockOps, []);
     paintOps(context, scale, contentOps, images);
 
     // A worker encode: Chromium runs main-thread encodes as idle tasks, ~1 s on a busy page.
     const blob = await encodeCanvas(canvas, "srgb", 1, "image/png");
+
     if (!blob) throw new Error("The table image could not be encoded.");
+
     return blob;
   } finally {
     for (const url of objectUrls) URL.revokeObjectURL(url);

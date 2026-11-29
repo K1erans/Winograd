@@ -81,12 +81,15 @@ const isControl = (node: SnapshotNode, snapshot: Snapshot) =>
 function ancestors(node: SnapshotNode, snapshot: Snapshot): SnapshotNode[] {
   const byIndex = new Map(snapshot.nodes.map((candidate) => [candidate.index, candidate]));
   const chain: SnapshotNode[] = [];
+
   for (let parent = node.parentIndex; parent !== undefined;) {
     const next = byIndex.get(parent);
+
     if (!next || chain.includes(next)) break;
     chain.push(next);
     parent = next.parentIndex;
   }
+
   return chain;
 }
 
@@ -94,6 +97,7 @@ const viewportRect = (snapshot: Snapshot): Rect => ({ x: 0, y: 0, ...snapshot.vi
 
 export function keyboardRect(snapshot: Snapshot): Rect | undefined {
   if (snapshot.keyboard?.rect) return snapshot.keyboard.rect;
+
   return snapshot.nodes.find((node) => node.type === "Keyboard" || node.kind === "keyboard")?.rect;
 }
 
@@ -102,7 +106,9 @@ const TAB_LABELS = new Set(["Chats", "Pulls", "Usage", "Settings"]);
 /** The bottom tab bar, as a native tab bar node or the union of its tab buttons. */
 export function tabBarRect(snapshot: Snapshot): Rect | undefined {
   const native = snapshot.nodes.find((node) => node.kind === "tab-bar" && node.rect)?.rect;
+
   if (native) return native;
+
   const tabs = snapshot.nodes.filter(
     (node) =>
       node.rect &&
@@ -110,11 +116,13 @@ export function tabBarRect(snapshot: Snapshot): Rect | undefined {
       node.rect.y > snapshot.viewport.height * 0.7 &&
       appOwned(node, snapshot),
   );
+
   if (tabs.length < 2) return undefined;
   const left = Math.min(...tabs.map((tab) => tab.rect!.x));
   const top = Math.min(...tabs.map((tab) => tab.rect!.y));
   const right = Math.max(...tabs.map((tab) => tab.rect!.x + tab.rect!.width));
   const bottom = Math.max(...tabs.map((tab) => tab.rect!.y + tab.rect!.height));
+
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
@@ -133,7 +141,9 @@ export function layoutChecks(snapshot: Snapshot, bundleId: string): Check[] {
 
   const clipped = controls.filter((node) => {
     const visible = intersection(node.rect!, viewport);
+
     if (visible === 0 || visible >= area(node.rect!) * 0.98) return false;
+
     // Content scrolled past the edge is expected; fixed chrome cut off by it is not.
     return !ancestors(node, snapshot).some((parent) => parent.kind === "scroll-area");
   });
@@ -143,26 +153,33 @@ export function layoutChecks(snapshot: Snapshot, bundleId: string): Check[] {
   const siblings = controls.filter(
     (node) => !ancestors(node, snapshot).some((parent) => parent.kind === "tab-bar"),
   );
+
   const stacked: string[] = [];
+
   for (const [index, a] of siblings.entries()) {
     for (const b of siblings.slice(index + 1)) {
       if (a.parentIndex !== b.parentIndex) continue;
       const shared = intersection(a.rect!, b.rect!);
+
       if (shared < Math.min(area(a.rect!), area(b.rect!)) * 0.25) continue;
+
       // iOS exposes some elements twice, at the same frame.
       const same =
         describeRect(a.rect) === describeRect(b.rect) &&
         (!a.label || !b.label || a.label === b.label);
+
       if (!same) stacked.push(`"${name(a)}" and "${name(b)}"`);
     }
   }
 
   const bars = snapshot.nodes.filter((node) => node.systemBar && node.rect);
+
   const underBars = controls.filter((node) =>
     bars.some((bar) => intersection(node.rect!, bar.rect!) > area(node.rect!) * 0.3),
   );
 
   const keyboard = keyboardRect(snapshot);
+
   const coveredInputs = keyboard
     ? snapshot.nodes.filter(
         (node) =>
@@ -175,6 +192,7 @@ export function layoutChecks(snapshot: Snapshot, bundleId: string): Check[] {
 
   const list = (nodes: ReadonlyArray<SnapshotNode>) =>
     nodes.map((node) => `"${name(node)}" at ${describeRect(node.rect)}`).join(", ");
+
   return [
     check(
       "app in front",

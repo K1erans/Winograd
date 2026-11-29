@@ -10,6 +10,7 @@ import { initializeI18n } from "~/i18n/initializeI18n";
 
 import "~/index.css";
 
+// SAFETY: setup() assigns full settings before render; the empty defaults are never read.
 const state = vi.hoisted(() => ({
   settings: {} as typeof DEFAULT_SERVER_SETTINGS,
   targets: [] as Array<{ environmentId: string; settings: typeof DEFAULT_SERVER_SETTINGS }>,
@@ -20,9 +21,11 @@ const state = vi.hoisted(() => ({
 
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
-  const { Atom } = await import("effect/reactivity");
-  const report = Atom.make(() => ({ _tag: "Success", value: state.report, waiting: false }));
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  const report = Atom.make(() => AsyncResult.success(state.report));
   const allowed = Atom.make(true);
+
+  // SAFETY: the fake atoms yield the report and permission values the sections read.
   return {
     ...actual,
     serverEnvironment: {
@@ -35,10 +38,14 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
 });
+
+// SAFETY: every command in these sections settles through the shared run spy.
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => state.run) as never,
 }));
+
+// SAFETY: the sections read only the scope kind, environments, and targets given here.
 vi.mock(import("./SettingsScopeContext"), async (original) => ({
   ...(await original()),
   useSettingsScope: (() => {
@@ -56,6 +63,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
         },
       },
     }));
+
     return {
       scope: { kind: "all" },
       environments,
@@ -65,6 +73,8 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
     };
   }) as never,
 }));
+
+// SAFETY: setup() assigns full server settings to state.settings.
 vi.mock(import("./useScopedSettings"), async (original) => ({
   ...(await original()),
   useScopedSettings: (() => state.settings) as never,
@@ -72,6 +82,8 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
   useUpdateScopedSettings: () => state.update,
   useClearScopedSettings: () => vi.fn(),
 }));
+
+// SAFETY: these stand-ins render the props the sections pass to the layout components.
 vi.mock(import("./settingsLayout"), async (original) => ({
   ...(await original()),
   SettingsPageContainer: (({ children }: { children: ReactNode }) => children) as never,
@@ -92,8 +104,10 @@ vi.mock(import("./settingsLayout"), async (original) => ({
   ),
   SettingResetButton: (() => null) as never,
 }));
+
 vi.mock(import("../ui/toast"), async (original) => {
   const actual = await original();
+
   return { ...actual, toastManager: { ...actual.toastManager, add: vi.fn() } };
 });
 
@@ -149,6 +163,7 @@ const panel = () => (
     <StorageCleanupSections />
   </RegistryProvider>
 );
+
 const deleteButton = (container: HTMLElement) =>
   Array.from(container.querySelectorAll("button")).find(
     (button) => button.textContent === "Delete now",
@@ -169,6 +184,7 @@ const ruleSwitch = (screen: Screen) => screen.getByRole("switch", { name: rule }
 const daysInput = (screen: Screen) => screen.getByLabelText(`${rule} in days`);
 const saves = () => state.update.mock.calls.map(([patch]) => patch.storageCleanup);
 const failSave = (index: number) => act(() => state.update.mock.calls[index]?.[1]?.onFailed?.());
+
 const withSavedAge = (days: number) => {
   state.settings = {
     ...state.settings,
@@ -185,6 +201,7 @@ it.each([
     setup();
     setRetentionValues([1], [8]);
     const translations = await getTranslationsSnapshot(locale);
+
     await using screen = await render(
       <GTProvider locale={locale} translations={translations}>
         {panel()}
@@ -194,6 +211,7 @@ it.each([
     const unitBesideAge = (age: string) =>
       Array.from(screen.container.querySelectorAll("input")).find((input) => input.value === age)
         ?.nextElementSibling?.textContent;
+
     await expect.poll(() => unitBesideAge("1")).toBe(one);
     expect(unitBesideAge("8")).toBe(other);
   },
@@ -295,10 +313,12 @@ it("keeps a newer pending age open when an older first save fails", async () => 
   setup();
   await using screen = await render(panel());
   await userEvent.click(ruleSwitch(screen));
+
   for (const age of ["30", "60"]) {
     await userEvent.fill(daysInput(screen), age);
     await userEvent.keyboard("{Enter}");
   }
+
   expect(saves()).toHaveLength(2);
 
   await failSave(0);

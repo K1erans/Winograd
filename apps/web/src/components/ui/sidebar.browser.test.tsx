@@ -8,6 +8,7 @@ import { Sidebar, SidebarProvider, SidebarRail, SidebarTrigger, useSidebar } fro
 
 function CollapseFromInside() {
   const { setOpen } = useSidebar();
+
   return (
     <button type="button" onClick={() => setOpen(false)}>
       Collapse
@@ -20,12 +21,11 @@ function Harness(props: { readonly onResize?: (width: number) => void }) {
     <SidebarProvider defaultOpen>
       <Sidebar
         collapsible="offcanvas"
-        resizable={{
-          collapseOnResize: true,
-          minWidth: 200,
-          maxWidth: 600,
-          ...(props.onResize ? { onResize: props.onResize } : {}),
-        }}
+        resizable={
+          props.onResize
+            ? { collapseOnResize: true, minWidth: 200, maxWidth: 600, onResize: props.onResize }
+            : { collapseOnResize: true, minWidth: 200, maxWidth: 600 }
+        }
       >
         <CollapseFromInside />
         <SidebarRail />
@@ -51,16 +51,20 @@ describe("Sidebar", () => {
   it("abandons a rail drag when the sidebar collapses mid-drag", async () => {
     await page.viewport(1280, 800);
     const onResize = vi.fn();
+
     await using screen = await render(<Harness onResize={onResize} />, {
       router: false /* no routes involved */,
     });
+
     const rail = screen.container.querySelector<HTMLElement>('[data-sidebar="rail"]')!;
     const { left, top } = rail.getBoundingClientRect();
     const pointer = { bubbles: true, cancelable: true, pointerId: 1, button: 0, clientY: top + 10 };
+
     const dragTo = (clientX: number) => {
       rail.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, clientX: left }));
       rail.dispatchEvent(new PointerEvent("pointermove", { ...pointer, clientX }));
     };
+
     // A completed drag commits, so the abandoned one below is a real drag too.
     dragTo(left + 40);
     rail.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: left + 40 }));
@@ -77,15 +81,18 @@ describe("Sidebar", () => {
   it("commits drag hiding and edge restoration only on release, with reversal before release", async () => {
     await page.viewport(1280, 800);
     const onResize = vi.fn();
+
     await using screen = await render(<Harness onResize={onResize} />, {
       router: false /* no routes involved */,
     });
+
     const sidebar = screen.container.querySelector<HTMLElement>('[data-slot="sidebar"]')!;
     const wrapper = sidebar.closest<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
     wrapper.dataset.panelAnimations = "true";
     wrapper.style.setProperty("--panel-animation-duration", "1s");
     const container = sidebar.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
     const rail = sidebar.querySelector<HTMLElement>('[data-sidebar="rail"]')!;
+
     const pointer = {
       bubbles: true,
       cancelable: true,
@@ -93,8 +100,10 @@ describe("Sidebar", () => {
       button: 0,
       pointerType: "mouse",
     };
+
     const dispatch = (target: HTMLElement, type: string, clientX: number) =>
       target.dispatchEvent(new PointerEvent(type, { ...pointer, clientX }));
+
     dispatch(rail, "pointerdown", 255);
     dispatch(rail, "pointermove", 50);
     await vi.waitFor(() =>
@@ -130,9 +139,11 @@ describe("Sidebar", () => {
     expect(container.getBoundingClientRect().right).toBe(0);
     expect(onResize).toHaveBeenLastCalledWith(200);
     expect(sidebar.inert).toBe(true);
+
     const handle = screen.container.querySelector<HTMLElement>(
       '[data-slot="sidebar-restore-handle"]',
     )!;
+
     const edge = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-restore-edge"]')!;
     await userEvent.hover(edge);
     const bounds = edge.getBoundingClientRect();
@@ -183,11 +194,14 @@ describe("Sidebar", () => {
     async (eventType) => {
       await page.viewport(1280, 800);
       const onResize = vi.fn();
+
       await using screen = await render(<Harness onResize={onResize} />, {
         router: false /* no routes involved */,
       });
+
       const rail = screen.container.querySelector<HTMLElement>('[data-sidebar="rail"]')!;
       const sidebar = screen.container.querySelector<HTMLElement>('[data-slot="sidebar"]')!;
+
       const pointer = {
         bubbles: true,
         cancelable: true,
@@ -196,6 +210,7 @@ describe("Sidebar", () => {
         pointerType: "mouse",
         clientX: 255,
       };
+
       rail.dispatchEvent(new PointerEvent("pointerdown", pointer));
       rail.dispatchEvent(new PointerEvent("pointermove", { ...pointer, clientX: 0 }));
       await vi.waitFor(() =>
@@ -203,6 +218,7 @@ describe("Sidebar", () => {
           sidebar.querySelector('[data-slot="sidebar-container"]')!.getBoundingClientRect().right,
         ).toBe(0),
       );
+
       if (eventType === "blur") window.dispatchEvent(new Event("blur"));
       else rail.dispatchEvent(new PointerEvent(eventType, { ...pointer, clientX: 0 }));
       rail.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: 0 }));
@@ -219,11 +235,13 @@ it("restores collapsed and expanded desktop state after remounting", async () =>
   await page.viewport(1280, 800);
   const storageKey = "sidebar_persistence_test";
   localStorage.removeItem(storageKey);
+
   const layout = () => (
     <SidebarProvider storageKey={storageKey}>
       <SidebarTrigger />
     </SidebarProvider>
   );
+
   {
     await using screen = await render(layout(), { router: false /* no routes involved */ });
     const trigger = screen.getByRole("button", { name: "Toggle Sidebar" });
@@ -231,12 +249,14 @@ it("restores collapsed and expanded desktop state after remounting", async () =>
     await userEvent.click(trigger);
     await expect.element(trigger).toHaveAttribute("aria-pressed", "false");
   }
+
   {
     await using screen = await render(layout(), { router: false /* no routes involved */ });
     const trigger = screen.getByRole("button", { name: "Toggle Sidebar" });
     await expect.element(trigger).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(trigger);
   }
+
   await using screen = await render(layout(), { router: false /* no routes involved */ });
   await expect
     .element(screen.getByRole("button", { name: "Toggle Sidebar" }))
@@ -255,18 +275,21 @@ it("keeps the mobile sheet closed and leaves the saved desktop state alone", asy
       </SidebarProvider>,
       { router: false /* no routes involved */ },
     );
+
     const trigger = screen.getByRole("button", { name: "Toggle Sidebar" });
     await expect.element(trigger).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(trigger);
     await expect.element(trigger).toHaveAttribute("aria-pressed", "true");
     expect(localStorage.getItem(storageKey)).toBe("false");
   }
+
   await using screen = await render(
     <SidebarProvider storageKey={storageKey}>
       <SidebarTrigger />
     </SidebarProvider>,
     { router: false /* no routes involved */ },
   );
+
   await expect
     .element(screen.getByRole("button", { name: "Toggle Sidebar" }))
     .toHaveAttribute("aria-pressed", "false");
@@ -275,11 +298,13 @@ it("keeps the mobile sheet closed and leaves the saved desktop state alone", asy
 
 function MobileSheetMountedProbe() {
   const { mobileSheetMounted } = useSidebar();
+
   return <output aria-label="Sheet mounted">{String(mobileSheetMounted)}</output>;
 }
 
 it("keeps closed mobile sheet contents mounted and reports the sheet only while it shows", async () => {
   await page.viewport(390, 844);
+
   await using screen = await render(
     <SidebarProvider>
       <Sidebar>
@@ -290,6 +315,7 @@ it("keeps closed mobile sheet contents mounted and reports the sheet only while 
     </SidebarProvider>,
     { router: false /* no routes involved */ },
   );
+
   const sheetMounted = screen.getByLabelText("Sheet mounted");
   // Window shortcuts registered by sidebar children only work while they stay mounted.
   expect(document.querySelector('[data-mobile="true"]')?.textContent).toContain("Sheet contents");
@@ -305,6 +331,7 @@ it("keeps closed mobile sheet contents mounted and reports the sheet only while 
 
 it("opens the mobile sheet without a transition while panel animations are off", async () => {
   await page.viewport(390, 844);
+
   await using screen = await render(
     <div data-panel-animations="false">
       <SidebarProvider>
@@ -316,6 +343,7 @@ it("opens the mobile sheet without a transition while panel animations are off",
     </div>,
     { router: false /* no routes involved */ },
   );
+
   await userEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
   const popup = document.querySelector<HTMLElement>('[data-mobile="true"][data-sidebar="sidebar"]');
   expect(popup).not.toBeNull();

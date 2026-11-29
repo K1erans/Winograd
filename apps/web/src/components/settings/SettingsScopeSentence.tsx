@@ -47,6 +47,7 @@ import {
   settingsScopeProjectMachines,
 } from "./settingsScopeAxis";
 import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";
+import { Predicate } from "effect";
 
 export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/general",
@@ -72,7 +73,9 @@ export function SettingsScopeSentence() {
   const scope = useOptionalSettingsScope();
   const pathname = useRenderedSettingsPathname();
   const { environments } = useEnvironments();
+
   if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
+
   const props: SettingsScopeMenuProps = {
     value: scope.search,
     singleEnvironment: scope.singleEnvironment,
@@ -80,12 +83,14 @@ export function SettingsScopeSentence() {
     environments,
     onChange: scope.selectScope,
   };
+
   const group = scope.groups.find((candidate) => candidate.projectKey === scope.search.project);
   const hasCheckouts = group ? settingsScopeCheckoutChoices(group, scope.search).length > 0 : false;
   const project = <ProjectScopeMenu {...props} />;
   const environment = <EnvironmentScopeMenu {...props} />;
   const checkout = <CheckoutScopeMenu {...props} />;
   const onEnvironment = scope.search.machine || scope.scope.kind === "checkout";
+
   return (
     <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
       {onEnvironment && hasCheckouts ? (
@@ -193,6 +198,7 @@ function ScopeMenu({
 }) {
   const [query, setQuery] = useState("");
   const Trigger = options.length > 6 ? ComboboxTrigger : MenuTrigger;
+
   const trigger = (
     <Trigger
       aria-label={`${ariaLabel}: ${label}`}
@@ -208,12 +214,16 @@ function ScopeMenu({
       />
     </Trigger>
   );
+
   const choices = allOption ? [allOption, ...options] : options;
+
   if (options.length > 6) {
     const needle = query.trim().toLowerCase();
+
     const filteredItems = choices.filter((option) =>
       `${option.label} ${option.secondary ?? ""} ${option.value}`.toLowerCase().includes(needle),
     );
+
     return (
       <Combobox
         items={choices}
@@ -255,6 +265,7 @@ function ScopeMenu({
       </Combobox>
     );
   }
+
   return (
     <Menu>
       {trigger}
@@ -263,7 +274,7 @@ function ScopeMenu({
           <MenuRadioGroup
             value={value}
             onValueChange={(next) => {
-              if (typeof next === "string") onChange(next);
+              if (Predicate.isString(next)) onChange(next);
             }}
           >
             {choices.map((option, index) => (
@@ -294,20 +305,26 @@ function EnvironmentScopeMenu({
   const messages = useMessages();
   const gt = useGT();
   const resolved = resolveSettingsScope(value, groups, environments, messages);
+
   const environmentValue = environmentAxisValue(
     value,
     resolved.kind === "checkout" ? resolved.environmentId : null,
   );
+
   const selected = environments.find(
     (environment) => environment.environmentId === environmentValue,
   );
+
   const project = groups.find((group) => group.projectKey === value.project);
+
   const memberEnvironmentIds = project
     ? new Set(project.memberProjects.map((member) => member.environmentId))
     : null;
+
   const options = memberEnvironmentIds
     ? environments.filter((environment) => memberEnvironmentIds.has(environment.environmentId))
     : environments;
+
   return (
     <ScopeMenu
       ariaLabel={gt("Environment scope")}
@@ -343,6 +360,7 @@ function EnvironmentScopeMenu({
       }
       options={options.map((environment) => {
         const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
+
         return {
           value: environment.environmentId,
           label: primary,
@@ -368,8 +386,10 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
   const gt = useGT();
   const group = groups.find((candidate) => candidate.projectKey === value.project);
   const checkouts = group ? settingsScopeCheckoutChoices(group, value) : [];
+
   if (checkouts.length === 0) return null;
   const selected = checkouts.find((member) => member.physicalProjectKey === value.checkout);
+
   return (
     <ScopeMenu
       ariaLabel={gt("Checkout scope")}
@@ -404,10 +424,12 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
 function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsScopeMenuProps) {
   const gt = useGT();
   const selected = groups.find((group) => group.projectKey === value.project);
+
   const projects = projectScopeMenuGroups(groups, value).map((group) => ({
     group,
     machines: settingsScopeProjectMachines(group, environments, true).join(", "),
   }));
+
   return (
     <ScopeMenu
       ariaLabel={gt("Project scope")}
@@ -425,6 +447,7 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
             other.group.projectKey !== group.projectKey &&
             other.group.displayName === group.displayName,
         );
+
         const location =
           sameName.length === 0
             ? environments.length > 1
@@ -433,6 +456,7 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
             : sameName.some((other) => other.machines === machines)
               ? `${machines} · ${group.workspaceRoot}`
               : machines;
+
         return {
           value: group.projectKey,
           label: group.displayName,

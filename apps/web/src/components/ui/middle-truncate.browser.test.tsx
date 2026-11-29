@@ -26,6 +26,7 @@ describe("MiddleTruncate", () => {
 
   it("fits every head mounted in the same commit", async () => {
     const values = ["t3/investigate-release-build-times", "t3/remove-stale-worktree-branches"];
+
     await using screen = await render(
       <>
         {values.map((value) => (
@@ -33,6 +34,7 @@ describe("MiddleTruncate", () => {
         ))}
       </>,
     );
+
     const heads = () => [
       ...screen.container.querySelectorAll<HTMLElement>("[title] > span:first-child"),
     ];
@@ -54,6 +56,7 @@ describe("MiddleTruncate", () => {
         </span>
       </div>,
     );
+
     const width = (id: string) => screen.getByTestId(id).element().getBoundingClientRect().width;
 
     expect(width("split")).toBeCloseTo(width("whole"), 0);

@@ -9,11 +9,13 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo");
+
     const thread = await t3.thread({
       project,
       title: "Steps",
       messages: ["Steps:\n\n1. Install\n2. Configure\n3. Deploy\n\nThen report back."],
     });
+
     await t3.open(thread);
     // A message sent through the CLI shows collapsed under its sender.
     await screen.getByRole("button", /^Agent Steps/).tap();
@@ -24,13 +26,16 @@ test(
       const item = [...document.querySelectorAll("li")].find(
         (candidate) => candidate.textContent === "Configure",
       );
+
       const after = item?.closest("ol")?.nextElementSibling?.firstChild;
+
       if (!item?.firstChild || !after) throw new Error("No rendered list item Configure");
       const range = document.createRange();
       range.setStart(item.firstChild, 0);
       range.setEnd(after, after.textContent?.length ?? 0);
       window.getSelection()?.removeAllRanges();
       window.getSelection()?.addRange(range);
+
       return null;
     });
     await browser.keyboard.press("ControlOrMeta+C");

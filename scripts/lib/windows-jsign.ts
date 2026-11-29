@@ -11,12 +11,14 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { Predicate } from "effect";
 
 // Upstream failures worth another attempt: Azure's `InternalError` (seen in
 // release runs on both the certificate chain and the sign call), HTTP 429/5xx,
 // and dropped connections. Credential, permission and input errors never match.
 const TRANSIENT_JSIGN_ERROR =
   /\bInternalError - |HTTP Error (?:429|5\d\d)\b|java\.net\.(?:SocketTimeoutException|ConnectException)\b|Connection reset\b/;
+
 const JSIGN_RETRIES = 3;
 const STDERR_TAIL_CHARS = 64 * 1024;
 
@@ -33,11 +35,14 @@ export class JsignFailedError extends Schema.TaggedError<JsignFailedError>()("Js
 /** Runs jsign, forwarding its stderr as it arrives and returning a tail of it for classification. */
 const runJsign = Effect.fn("runJsign")(function* (jsign: string, args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   const child = yield* spawner.spawn(
     ChildProcess.make(jsign, args, { stdout: "inherit", stderr: "pipe" }),
   );
+
   const decoder = new TextDecoder();
   let stderr = "";
+
   const [exitCode] = yield* Effect.all(
     [
       child.exitCode.pipe(Effect.map(Number)),
@@ -50,6 +55,7 @@ const runJsign = Effect.fn("runJsign")(function* (jsign: string, args: ReadonlyA
     ],
     { concurrency: "unbounded" },
   );
+
   return { exitCode, stderr };
 });
 
@@ -60,8 +66,10 @@ export const signWithJsign = Effect.fn("signWithJsign")(function* (file: string)
     account: Config.String("AZURE_TRUSTED_SIGNING_ACCOUNT_NAME"),
     profile: Config.String("AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME"),
   });
+
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const args = [
     "--storetype",
     "TRUSTEDSIGNING",
@@ -80,27 +88,34 @@ export const signWithJsign = Effect.fn("signWithJsign")(function* (file: string)
   ];
 
   let attempt = 0;
+
   // jsign rewrites its input in place, so each attempt signs a fresh copy and
   // only a copy jsign finished with replaces the file (same directory, so the
   // rename is atomic). A failed attempt never touches the original.
   const signCopy = Effect.gen(function* () {
     attempt++;
+
     const dir = yield* fs.makeTempDirectoryScoped({
       directory: path.dirname(file),
       prefix: ".jsign-",
     });
+
     const copy = path.join(dir, path.basename(file));
     yield* fs.copyFile(file, copy);
     const { exitCode, stderr } = yield* runJsign(jsign, [...args, copy]);
+
     if (exitCode !== 0) {
       const transient = TRANSIENT_JSIGN_ERROR.test(stderr);
+
       if (transient && attempt <= JSIGN_RETRIES) {
         yield* Effect.logWarning(
           `[jsign] Transient Azure Trusted Signing error signing ${file} (attempt ${String(attempt)} of ${String(JSIGN_RETRIES + 1)}); retrying.`,
         );
       }
+
       return yield* new JsignFailedError({ file, exitCode, transient });
     }
+
     yield* fs.rename(copy, file);
   }).pipe(Effect.scoped);
 
@@ -108,7 +123,7 @@ export const signWithJsign = Effect.fn("signWithJsign")(function* (file: string)
     Effect.retry({
       schedule: Schedule.exponential("5 seconds"),
       times: JSIGN_RETRIES,
-      while: (error) => error._tag === "JsignFailedError" && error.transient,
+      while: (error) => Predicate.isTagged(error, "JsignFailedError") && error.transient,
     }),
   );
 });

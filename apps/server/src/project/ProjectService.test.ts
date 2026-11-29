@@ -80,12 +80,14 @@ class EnrichmentCompletions extends Context.Service<EnrichmentCompletions, Queue
 const layerEnrichmentCompletions = Layer.effectContext(
   Effect.gen(function* () {
     const completions = yield* Queue.unbounded<void>();
+
     const tracer = Tracer.make({
       span: (options) => {
         const span = new Tracer.NativeSpan(options);
         const end = span.end.bind(span);
         span.end = (...args) => {
           end(...args);
+
           if (
             span.name === "ProjectEnrichmentService.resolveRepositoryIdentity" ||
             span.name === "ProjectEnrichmentService.resolveFavicon"
@@ -93,9 +95,11 @@ const layerEnrichmentCompletions = Layer.effectContext(
             Queue.offerUnsafe(completions, undefined);
           }
         };
+
         return span;
       },
     });
+
     return Context.make(EnrichmentCompletions, completions).pipe(
       Context.add(Tracer.Tracer, tracer),
     );
@@ -124,8 +128,10 @@ const layerTest = layerTestFor(layerMetadata);
 it.effect("resolves only the requested active project page in creation order", () =>
   Effect.gen(function* () {
     const inspected = yield* Ref.make<ReadonlySet<string>>(new Set());
+
     const note = (workspaceRoot: string) =>
       Ref.update(inspected, (roots) => new Set([...roots, workspaceRoot]));
+
     const metadata = Layer.merge(
       Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
         resolve: (workspaceRoot) =>
@@ -146,11 +152,13 @@ it.effect("resolves only the requested active project page in creation order", (
         resolvePath: (workspaceRoot) => note(workspaceRoot).pipe(Effect.as(null)),
       }),
     );
+
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const service = yield* ProjectService.ProjectService;
       const enrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
       const changes = yield* enrichment.subscribeChanges;
+
       const rows = Arr.makeBy(6, (index) => ({
         project_id: `page:${index}`,
         title: `Project ${index}`,
@@ -161,6 +169,7 @@ it.effect("resolves only the requested active project page in creation order", (
         deleted_at: index === 1 ? "2026-10-02T00:00:00.000Z" : null,
         auto_pull: 0,
       }));
+
       yield* sql`INSERT INTO projection_projects ${sql.insert(rows)}`;
       const first = yield* service.listPage({ cursor: 0, limit: 2 });
       assert.deepEqual(
@@ -175,9 +184,11 @@ it.effect("resolves only the requested active project page in creation order", (
       // A sentinel queued after the page lets the enrichment workers finish
       // earlier requests before checking which workspaces were inspected.
       yield* enrichment.request("/work/page-sentinel");
+
       for (;;) {
         if ((yield* PubSub.take(changes)).workspaceRoot === "/work/page-sentinel") break;
       }
+
       assert.deepEqual(
         new Set(yield* Ref.get(inspected)),
         new Set(["/work/page-0", "/work/page-2", "/work/page-sentinel"]),
@@ -228,8 +239,10 @@ const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* 
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const completions = yield* EnrichmentCompletions;
+
       for (;;) {
         const project = Option.getOrThrow(yield* service.getById(projectId));
+
         if (predicate(project)) return project;
         yield* Queue.take(completions);
       }
@@ -242,10 +255,12 @@ it.layer(layerTest)("ProjectService", (it) => {
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;
       const projectId = ProjectId.make("project:service-test");
+
       const modelSelection = {
         instanceId: ProviderInstanceId.make("codex_custom"),
         model: "gpt-5.1-codex",
       } as const;
+
       yield* TestClock.setTime(Date.parse("2026-06-20T10:00:00.000Z"));
 
       const created = yield* service.create({
@@ -264,6 +279,7 @@ it.layer(layerTest)("ProjectService", (it) => {
           },
         ],
       });
+
       assert.equal(created.workspaceRoot, "/work/project");
       assert.isNull(created.repositoryIdentity);
       assert.isNull(created.faviconPath);
@@ -273,6 +289,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         projectId,
         (project) => project.repositoryIdentity !== null && project.faviconPath !== null,
       );
+
       assert.equal(hydratedCreated?.repositoryIdentity?.canonicalKey, "github.com/t3tools/project");
       assert.equal(hydratedCreated?.faviconPath, "/work/project/favicon.svg");
 
@@ -285,6 +302,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         faviconPath: "/work/project/custom.svg",
         defaultThreadEnvMode: "worktree",
       });
+
       assert.equal(updated.title, "Renamed");
       assert.equal(updated.createdAt, created.createdAt);
       assert.isTrue(updated.autoPull);
@@ -301,6 +319,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       assert.deepEqual(Option.getOrThrow(byId).projectIcon, updated.projectIcon);
       assert.equal(Option.getOrThrow(byId).faviconPath, updated.faviconPath);
       assert.equal(Option.getOrThrow(byId).defaultThreadEnvMode, "worktree");
+
       const reset = yield* service.update({
         commandId: CommandId.make("command:project:reset-appearance"),
         projectId,
@@ -309,6 +328,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         faviconPath: null,
         defaultThreadEnvMode: null,
       });
+
       assert.isFalse(reset.autoPull);
       assert.isNull(reset.projectIcon);
       assert.equal(
@@ -329,18 +349,21 @@ it.layer(layerTest)("ProjectService", (it) => {
         commandId: CommandId.make("command:project:delete"),
         projectId,
       });
+
       assert.isNotNull(deleted.deletedAt);
       assert.isTrue(Option.isNone(yield* service.getById(projectId)));
       assert.isTrue(Option.isSome(yield* service.getById(projectId, { includeDeleted: true })));
       assert.deepEqual((yield* service.snapshot).projects, []);
 
       const sql = yield* SqlClient.SqlClient;
+
       const changes = yield* sql<{ readonly event_type: string }>`
         SELECT event_type
         FROM orchestration_events
         WHERE aggregate_kind = 'project' AND stream_id = ${projectId}
         ORDER BY sequence ASC
       `;
+
       assert.deepEqual(
         changes.map((change) => change.event_type),
         ["project.created", "project.meta-updated", "project.meta-updated", "project.deleted"],
@@ -354,13 +377,16 @@ it.layer(layerTest)("ProjectService", (it) => {
       const projectId = ProjectId.make("project:tracked-folders");
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const work = yield* fileSystem.realPath(
         yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-tracked-" }),
       );
+
       yield* fileSystem.makeDirectory(`${work}/app/packages/web`, { recursive: true });
       yield* fileSystem.makeDirectory(`${work}/api`);
       yield* fileSystem.writeFileString(`${work}/notes.txt`, "not a folder\n");
       const folder = (folderPath: string) => ({ path: folderPath, name: "Folder" });
+
       const invalid = [
         ["relative", [folder("sibling")]],
         ["own-folder", [folder(`${work}/app/`)]],
@@ -370,6 +396,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         ["missing", [folder(`${work}/gone`)]],
         ["file", [folder(`${work}/notes.txt`)]],
       ] as const;
+
       const create = (key: string, trackedFolders: ReadonlyArray<ProjectTrackedFolder>) =>
         service.create({
           commandId: CommandId.make(`command:tracked:create:${key}`),
@@ -378,6 +405,7 @@ it.layer(layerTest)("ProjectService", (it) => {
           workspaceRoot: `${work}/app`,
           trackedFolders,
         });
+
       const update = (key: string, change: Partial<ProjectService.ProjectUpdateInput>) =>
         service.update({
           commandId: CommandId.make(`command:tracked:update:${key}`),
@@ -391,6 +419,7 @@ it.layer(layerTest)("ProjectService", (it) => {
           "ProjectInvalidError",
         );
       }
+
       const tracked = [folder(path.join(work, "api")), folder(path.join(work, "app/packages/web"))];
       const created = yield* create("valid", [folder(`${work}/api/`), tracked[1]!]);
       assert.deepEqual(created.trackedFolders, tracked);
@@ -401,6 +430,7 @@ it.layer(layerTest)("ProjectService", (it) => {
           "ProjectInvalidError",
         );
       }
+
       // The kept list is checked against the new folder, and stays as it was when refused.
       assert.equal(
         (yield* update("move-onto", { workspaceRoot: `${work}/api` }).pipe(Effect.flip))._tag,
@@ -433,6 +463,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       const moved = yield* fileSystem.realPath(
         yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-moved-" }),
       );
+
       yield* fileSystem.makeDirectory(`${moved}/web/.git`, { recursive: true });
       assert.deepEqual((yield* update("move", { workspaceRoot: moved })).trackedFolders, [
         { path: path.join(moved, "web"), name: "web", discovered: true },
@@ -443,15 +474,18 @@ it.layer(layerTest)("ProjectService", (it) => {
   it.effect("records the outcome and duration of a committed project command", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;
+
       const successes = Metric.value(
         Metric.withAttributes(orchestrationCommandsTotal, {
           commandType: "project.create",
           outcome: "success",
         }),
       );
+
       const durations = Metric.value(
         Metric.withAttributes(orchestrationCommandDuration, { commandType: "project.create" }),
       );
+
       const successesBefore = (yield* successes).count;
       const durationsBefore = (yield* durations).count;
 
@@ -471,18 +505,22 @@ it.layer(layerTest)("ProjectService", (it) => {
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;
       yield* TestClock.setTime(Date.parse("2026-06-20T10:00:00.000Z"));
+
       const input = {
         commandId: CommandId.make("command:bootstrap:first"),
         projectId: ProjectId.make("project:bootstrap"),
         title: "Bootstrap",
         workspaceRoot: "/work/bootstrap/",
       };
+
       const first = yield* service.bootstrap(input);
+
       const second = yield* service.bootstrap({
         ...input,
         commandId: CommandId.make("command:bootstrap:second"),
         projectId: ProjectId.make("project:bootstrap:unused"),
       });
+
       assert.isTrue(first.created);
       assert.isFalse(second.created);
       assert.equal(second.project.id, first.project.id);
@@ -494,20 +532,24 @@ it.layer(layerTest)("ProjectService", (it) => {
       const service = yield* ProjectService.ProjectService;
       const sql = yield* SqlClient.SqlClient;
       const projectId = ProjectId.make("project:retry");
+
       const input = {
         commandId: CommandId.make("command:retry:create"),
         projectId,
         title: "Retry",
         workspaceRoot: "/work/retry",
       };
+
       const first = yield* service.create(input);
       const retried = yield* service.create(input);
       assert.deepEqual(retried, first);
+
       const updateInput = {
         commandId: CommandId.make("command:retry:update"),
         projectId,
         autoPull: true,
       };
+
       yield* service.update(updateInput);
       yield* service.update(updateInput);
 
@@ -525,6 +567,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         WHERE events.stream_id = ${projectId}
         ORDER BY events.sequence
       `;
+
       assert.deepEqual(
         committed.map((row) => [row.event_type, row.status, row.aggregate_kind]),
         [
@@ -532,6 +575,7 @@ it.layer(layerTest)("ProjectService", (it) => {
           ["project.meta-updated", "accepted", "project"],
         ],
       );
+
       for (const row of committed) assert.equal(row.receipt_sequence, row.sequence);
       assert.isTrue(Option.getOrThrow(yield* service.getById(projectId)).autoPull);
     }),
@@ -548,6 +592,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         title: "Rejected",
         workspaceRoot: "/work/rejected",
       });
+
       const invalid = {
         commandId: CommandId.make("command:rejected:script"),
         projectId,
@@ -561,21 +606,28 @@ it.layer(layerTest)("ProjectService", (it) => {
           },
         ],
       };
+
       const first = yield* service.update(invalid).pipe(Effect.flip);
       assert.equal(first._tag, "ProjectInvalidError");
       assert.include(first.message, "Script IDs must be 1-24 lowercase letters");
+
       const replayed = yield* service
         .update({ ...invalid, scripts: [{ ...invalid.scripts[0]!, id: "valid" }] })
         .pipe(Effect.flip);
+
       assert.deepEqual(replayed, first);
+
       const receipts = yield* sql<{ readonly status: string; readonly aggregate_id: string }>`
         SELECT status, aggregate_id FROM orchestration_command_receipts
         WHERE command_id = ${invalid.commandId}
       `;
+
       assert.deepEqual(receipts, [{ status: "rejected", aggregate_id: projectId }]);
+
       const events = yield* sql`
         SELECT sequence FROM orchestration_events WHERE command_id = ${invalid.commandId}
       `;
+
       assert.deepEqual(events, []);
       assert.deepEqual(Option.getOrThrow(yield* service.getById(projectId)).scripts, []);
     }),
@@ -586,6 +638,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       const service = yield* ProjectService.ProjectService;
       const settings = yield* ServerSettings.ServerSettingsService;
       const projectId = ProjectId.make("project:actions");
+
       const script = {
         id: "likec4-start",
         name: "LikeC4 podgląd",
@@ -593,6 +646,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         icon: "play" as const,
         runOnWorktreeCreate: false,
       };
+
       yield* service.create({
         commandId: CommandId.make("command:actions:create"),
         projectId,
@@ -639,11 +693,13 @@ it.layer(layerTest)("ProjectService", (it) => {
       const service = yield* ProjectService.ProjectService;
       const settings = yield* ServerSettings.ServerSettingsService;
       const projectId = ProjectId.make("project:default-model");
+
       const modelSelection = {
         instanceId: ProviderInstanceId.make("claudeAgent"),
         model: "claude-sonnet-5-5",
         options: [{ id: "effort", value: "medium" }],
       };
+
       yield* settings.updateSettings({
         projectSettingsOverrides: { [projectId]: { defaultThreadEnvMode: "worktree" } },
       });
@@ -681,6 +737,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         title: "Mover",
         workspaceRoot: "/work/conflict-mover",
       });
+
       const move = yield* service
         .update({
           commandId: CommandId.make("command:conflict:move"),
@@ -688,6 +745,7 @@ it.layer(layerTest)("ProjectService", (it) => {
           workspaceRoot: "/work/conflict",
         })
         .pipe(Effect.flip);
+
       assert.equal(move._tag, "ProjectConflictError");
       assert.equal(
         Option.getOrThrow(yield* service.getById(other)).workspaceRoot,
@@ -699,9 +757,12 @@ it.layer(layerTest)("ProjectService", (it) => {
   it.effect("refuses a WSL share path on Windows and allows it elsewhere", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;
+
       const onWindows = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         effect.pipe(Effect.provideService(HostProcess.Platform, "win32"));
+
       const projectId = ProjectId.make("project:wsl-share");
+
       const refused = yield* onWindows(
         service.create({
           commandId: CommandId.make("command:wsl-share"),
@@ -710,6 +771,7 @@ it.layer(layerTest)("ProjectService", (it) => {
           workspaceRoot: "\\\\wsl$\\Ubuntu\\home\\ubuntu\\repo",
         }),
       ).pipe(Effect.flip);
+
       assert.equal(refused._tag, "ProjectInvalidError");
       assert.isTrue(Option.isNone(yield* service.getById(projectId)));
 
@@ -722,6 +784,7 @@ it.layer(layerTest)("ProjectService", (it) => {
           workspaceRoot: "C:\\work\\wsl-share-mover",
         }),
       );
+
       const move = yield* onWindows(
         service.update({
           commandId: CommandId.make("command:wsl-share:move"),
@@ -729,6 +792,7 @@ it.layer(layerTest)("ProjectService", (it) => {
           workspaceRoot: "\\\\wsl.localhost\\Ubuntu\\home\\ubuntu\\repo",
         }),
       ).pipe(Effect.flip);
+
       assert.equal(move._tag, "ProjectInvalidError");
 
       const linux = yield* service
@@ -739,6 +803,7 @@ it.layer(layerTest)("ProjectService", (it) => {
           workspaceRoot: "\\\\wsl.localhost\\Ubuntu\\home\\ubuntu\\repo",
         })
         .pipe(Effect.provideService(HostProcess.Platform, "linux"));
+
       assert.equal(linux.title, "Linux");
     }),
   );
@@ -753,12 +818,14 @@ it.layer(layerTest)("ProjectService", (it) => {
         title: "Holder",
         workspaceRoot: "/work/freed",
       });
+
       const claim = {
         commandId: CommandId.make("command:freed:claim"),
         projectId: ProjectId.make("project:freed:claim"),
         title: "Claim",
         workspaceRoot: "/work/freed",
       };
+
       const first = yield* service.create(claim).pipe(Effect.flip);
       yield* service.delete({
         commandId: CommandId.make("command:freed:delete"),
@@ -793,10 +860,12 @@ it.layer(layerTest)("ProjectService", (it) => {
       const input = { commandId: CommandId.make("command:delete-retry:delete"), projectId };
       const deleted = yield* service.delete(input);
       assert.deepEqual(yield* service.delete(input), deleted);
+
       const events = yield* sql<{ readonly command_id: string }>`
         SELECT command_id FROM orchestration_events
         WHERE stream_id = ${projectId} AND event_type = 'project.deleted'
       `;
+
       assert.deepEqual(events, [{ command_id: input.commandId }]);
     }),
   );
@@ -816,14 +885,18 @@ it.layer(layerTest)("ProjectService", (it) => {
         commandId: CommandId.make("command:deleted-target:delete"),
         projectId,
       });
+
       const again = yield* service
         .delete({ commandId: CommandId.make("command:deleted-target:delete-again"), projectId })
         .pipe(Effect.flip);
+
       assert.instanceOf(again, ProjectService.ProjectNotFoundError);
+
       const events = yield* sql<{ readonly event_type: string }>`
         SELECT event_type FROM orchestration_events
         WHERE stream_id = ${projectId} ORDER BY sequence ASC
       `;
+
       assert.deepEqual(
         events.map((event) => event.event_type),
         ["project.created", "project.deleted"],
@@ -841,20 +914,24 @@ it.layer(layerTest)("ProjectService", (it) => {
         WHEN NEW.project_id = 'project:atomic'
         BEGIN SELECT RAISE(ABORT, 'injected row failure'); END
       `;
+
       const input = {
         commandId: CommandId.make("command:atomic:create"),
         projectId,
         title: "Atomic",
         workspaceRoot: "/work/atomic",
       };
+
       const failure = yield* service.create(input).pipe(Effect.flip);
       assert.equal(failure._tag, "ProjectOperationError");
+
       const leftovers = yield* sql<{ readonly count: number }>`
         SELECT
           (SELECT COUNT(*) FROM orchestration_events WHERE command_id = ${input.commandId}) +
           (SELECT COUNT(*) FROM orchestration_command_receipts WHERE command_id = ${input.commandId}) +
           (SELECT COUNT(*) FROM projection_projects WHERE project_id = ${projectId}) AS count
       `;
+
       assert.equal(leftovers[0]?.count, 0);
       yield* sql`DROP TRIGGER fail_project_row`;
       assert.equal((yield* service.create(input)).id, projectId);
@@ -904,6 +981,7 @@ it.effect("keeps project snapshots available when optional metadata enrichment f
 it.effect("invalidates workspace-derived metadata when a project moves", () =>
   Effect.gen(function* () {
     const metadataVersion = yield* Ref.make(1);
+
     const layerVersionedMetadata = Layer.merge(
       Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
         resolve: (workspaceRoot) =>
@@ -977,6 +1055,7 @@ it.effect("resolves a restored icon immediately after reselecting its saved path
     const fileSystem = yield* FileSystem.FileSystem;
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-icon-reselect-" });
     const iconPath = `${cwd}/icon.svg`;
+
     const metadata = Layer.merge(
       Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
         resolve: () => Effect.succeed(null),
@@ -987,6 +1066,7 @@ it.effect("resolves a restored icon immediately after reselecting its saved path
         Layer.provide(NodeServices.layer),
       ),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;
       const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
@@ -1020,11 +1100,13 @@ it.effect("refuses a worktree container as a new project and as a new workspace 
     const fileSystem = yield* FileSystem.FileSystem;
     const processRunner = yield* ProcessRunner.ProcessRunner;
     const fixture = yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-container-" });
+
     const git = (cwd: string, ...args: ReadonlyArray<string>) =>
       processRunner.run({
         command: "git",
         args: ["-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", ...args],
       });
+
     const source = `${fixture}/source`;
     const container = `${fixture}/container`;
     yield* fileSystem.makeDirectory(source);
@@ -1039,9 +1121,11 @@ it.effect("refuses a worktree container as a new project and as a new workspace 
 
     yield* Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;
+
       // As cloned the container is bare; Initialize Git or a config edit clears core.bare.
       for (const coreBare of ["true", "false"]) {
         yield* git(container, "config", "core.bare", coreBare);
+
         const rejected = yield* service
           .create({
             commandId: CommandId.make(`command:container:create:${coreBare}`),
@@ -1050,18 +1134,21 @@ it.effect("refuses a worktree container as a new project and as a new workspace 
             workspaceRoot: container,
           })
           .pipe(Effect.flip);
+
         assert.equal(rejected._tag, "ProjectInvalidError", `core.bare=${coreBare}`);
         assert.include(rejected.message, "Add one of its worktrees");
         assert.isTrue(Option.isNone(yield* service.getByWorkspaceRoot(container)));
       }
 
       const projectId = ProjectId.make("project:container:worktree");
+
       const worktree = yield* service.create({
         commandId: CommandId.make("command:container:worktree"),
         projectId,
         title: "Worktree",
         workspaceRoot: `${container}/develop`,
       });
+
       const moved = yield* service
         .update({
           commandId: CommandId.make("command:container:move"),
@@ -1069,6 +1156,7 @@ it.effect("refuses a worktree container as a new project and as a new workspace 
           workspaceRoot: container,
         })
         .pipe(Effect.flip);
+
       assert.equal(moved._tag, "ProjectInvalidError");
       assert.equal(
         Option.getOrThrow(yield* service.getById(projectId)).workspaceRoot,
@@ -1083,6 +1171,7 @@ it.effect("serializes two projects claiming the same workspace root", () =>
     const eventSink = yield* EventSink.EventSinkV2;
     const firstReachedCommit = yield* Deferred.make<void>();
     const releaseFirst = yield* Deferred.make<void>();
+
     const gatedSink = EventSink.EventSinkV2.of({
       ...eventSink,
       commitProjectCommand: (input) =>
@@ -1093,9 +1182,11 @@ it.effect("serializes two projects claiming the same workspace root", () =>
             )
           : eventSink.commitProjectCommand(input),
     });
+
     const service = yield* ProjectService.make.pipe(
       Effect.provideService(EventSink.EventSinkV2, gatedSink),
     );
+
     const claim = (name: string) =>
       service.create({
         commandId: CommandId.make(`command:race:${name}`),
@@ -1103,12 +1194,15 @@ it.effect("serializes two projects claiming the same workspace root", () =>
         title: name,
         workspaceRoot: "/work/race",
       });
+
     const first = yield* claim("first").pipe(Effect.forkChild({ startImmediately: true }));
     yield* Deferred.await(firstReachedCommit);
+
     const second = yield* claim("second").pipe(
       Effect.flip,
       Effect.forkChild({ startImmediately: true }),
     );
+
     yield* Effect.yieldNow;
     assert.isUndefined(second.pollUnsafe());
     yield* Deferred.succeed(releaseFirst, undefined);
@@ -1121,14 +1215,17 @@ it.effect("keeps a folder added while a scan of the project folder waited to com
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+
     const root = yield* fileSystem.realPath(
       yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-folder-sync-" }),
     );
+
     const eventSink = yield* EventSink.EventSinkV2;
     const updateReachedCommit = yield* Deferred.make<void>();
     const releaseUpdate = yield* Deferred.make<void>();
     const synced = yield* Deferred.make<void>();
     const trackCommandId = CommandId.make("command:folder-sync:track");
+
     const gatedSink = EventSink.EventSinkV2.of({
       ...eventSink,
       commitProjectCommand: (input) =>
@@ -1143,9 +1240,11 @@ it.effect("keeps a folder added while a scan of the project folder waited to com
                 .pipe(Effect.ensuring(Deferred.succeed(synced, undefined)))
             : eventSink.commitProjectCommand(input),
     });
+
     const service = yield* ProjectService.make.pipe(
       Effect.provideService(EventSink.EventSinkV2, gatedSink),
     );
+
     const projectId = ProjectId.make("project:folder-sync");
     yield* service.create({
       commandId: CommandId.make("command:folder-sync:create"),
@@ -1153,15 +1252,18 @@ it.effect("keeps a folder added while a scan of the project folder waited to com
       title: "Folder sync",
       workspaceRoot: root,
     });
+
     const added = {
       path: yield* fileSystem.realPath(
         yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-elsewhere-" }),
       ),
       name: "Elsewhere",
     };
+
     const update = yield* service
       .update({ commandId: trackCommandId, projectId, trackedFolders: [added] })
       .pipe(Effect.forkChild({ startImmediately: true }));
+
     yield* Deferred.await(updateReachedCommit);
     // The scan starts from a row that does not hold the added folder yet.
     yield* fileSystem.makeDirectory(`${root}/api/.git`, { recursive: true });
@@ -1182,6 +1284,7 @@ it.effect("rejects an update that waited on the lock while its project was delet
     const eventSink = yield* EventSink.EventSinkV2;
     const deleteReachedCommit = yield* Deferred.make<void>();
     const releaseDelete = yield* Deferred.make<void>();
+
     const gatedSink = EventSink.EventSinkV2.of({
       ...eventSink,
       commitProjectCommand: (input) =>
@@ -1192,9 +1295,11 @@ it.effect("rejects an update that waited on the lock while its project was delet
             )
           : eventSink.commitProjectCommand(input),
     });
+
     const service = yield* ProjectService.make.pipe(
       Effect.provideService(EventSink.EventSinkV2, gatedSink),
     );
+
     const sql = yield* SqlClient.SqlClient;
     const projectId = ProjectId.make("project:update-race");
     yield* service.create({
@@ -1203,26 +1308,34 @@ it.effect("rejects an update that waited on the lock while its project was delet
       title: "Update race",
       workspaceRoot: "/work/update-race",
     });
+
     const deletion = yield* service
       .delete({ commandId: CommandId.make("command:update-race:delete"), projectId })
       .pipe(Effect.forkChild({ startImmediately: true }));
+
     yield* Deferred.await(deleteReachedCommit);
     const updateCommandId = CommandId.make("command:update-race:update");
+
     const update = yield* service
       .update({ commandId: updateCommandId, projectId, title: "Too late" })
       .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+
     yield* Effect.yieldNow;
     yield* Deferred.succeed(releaseDelete, undefined);
     assert.isNotNull((yield* Fiber.join(deletion)).deletedAt);
     assert.instanceOf(yield* Fiber.join(update), ProjectService.ProjectNotFoundError);
+
     const receipts = yield* sql<{ readonly status: string }>`
       SELECT status FROM orchestration_command_receipts WHERE command_id = ${updateCommandId}
     `;
+
     assert.deepEqual(receipts, [{ status: "rejected" }]);
+
     const events = yield* sql<{ readonly event_type: string }>`
       SELECT event_type FROM orchestration_events
       WHERE stream_id = ${projectId} ORDER BY sequence ASC
     `;
+
     assert.deepEqual(
       events.map((event) => event.event_type),
       ["project.created", "project.deleted"],

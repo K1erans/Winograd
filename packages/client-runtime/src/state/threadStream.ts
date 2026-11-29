@@ -52,16 +52,21 @@ export function applyThreadStreamItem(
       historyCursor: item.hasMoreHistory === true ? (item.historyCursor ?? null) : null,
     };
   }
+
   if (item.kind === "synchronized" || item.sequence <= state.sequence) return state;
+
   if (item.kind === "unknown-event") return { ...state, sequence: item.sequence };
+
   const projection =
     applyOrchestrationV2ProjectionEvent(
       state.projection,
       item.event,
       state.partial === null ? undefined : { partialTimeline: true, ...state.partial },
     ) ?? state.projection;
+
   const turnItem = item.event.type === "turn-item.updated" ? item.event.payload : null;
   const watermark = state.partial?.latestLocalTurnOrdinal ?? null;
+
   return {
     ...state,
     projection,
@@ -83,6 +88,7 @@ export function applyThreadHistoryPage(
 ): ThreadStreamState {
   // A snapshot since the request replaced the thread and its cursor.
   if (state.historyCursor !== cursor) return state;
+
   return prependThreadHistory(state, page, page.hasMoreHistory ? page.nextCursor : null);
 }
 
@@ -93,6 +99,7 @@ export function prependThreadHistory(
   nextCursor: string | null,
 ): ThreadStreamState {
   if (state.projection === null) return state;
+
   return {
     ...state,
     projection: mergeOlderSubagentsIntoProjection(

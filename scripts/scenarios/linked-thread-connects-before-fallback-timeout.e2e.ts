@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
-import { environmentId, makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { environmentId, createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const decodePairing = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Struct({ credential: Schema.String })),
@@ -18,10 +18,12 @@ const linkEnvironments = Effect.fn("scenario.linkEnvironments")(function* (
 ) {
   const primary = yield* rpcClient(T3_HOME, primaryOrigin);
   const second = yield* rpcClient(SECOND_HOME, secondOrigin);
+
   for (const client of [primary, second]) {
     yield* client["server.updateSettings"]({ patch: { linkedEnvironmentsEnabled: true } });
   }
-  const pairing = yield* makeState(SECOND_HOME).cli(["auth", "pairing", "create", "--json"]);
+
+  const pairing = yield* createState(SECOND_HOME).cli(["auth", "pairing", "create", "--json"]);
   const { credential } = yield* decodePairing(pairing.stdout);
   yield* primary["peerLinks.link"]({
     url: secondOrigin,
@@ -38,19 +40,22 @@ test(
     await t3.project("primary");
     const primary = app.baseUrl ?? "";
     const secondServer = startSecondServer(primary);
+
     try {
       const { host } = await secondServer.ready;
       const alternate = new URL(host);
       alternate.hostname = "127.0.0.2";
       await runPromise(linkEnvironments(primary, host, alternate.origin));
 
-      const second = makeState(SECOND_HOME).state;
+      const second = createState(SECOND_HOME).state;
       const project = await second.project("linked");
+
       const thread = await second.thread({
         project,
         title: "Linked handoff",
         messages: ["first"],
       });
+
       const via = await runPromise(environmentId(primary));
       const target = await runPromise(environmentId(host));
 
@@ -58,10 +63,12 @@ test(
         const fetchActual = globalThis.fetch;
         globalThis.fetch = (input, init) => {
           const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+
           if (url.origin !== fallback || url.pathname !== "/.well-known/t3/environment") {
             // @effect-diagnostics-next-line globalFetch:off - This interception runs inside the browser.
             return fetchActual(input, init);
           }
+
           // The browser's network silently drops this route. The preferred address is still real.
           return new Promise((_, reject) => {
             const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);

@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -7,6 +8,8 @@ import {
   previewPdfAssetUrl,
   resolveSearchUrlTemplate,
 } from "./preview.ts";
+
+const isPreviewUrlNormalizationError = Schema.is(PreviewUrlNormalizationError);
 
 describe("previewPdfAssetUrl", () => {
   it.each([
@@ -107,9 +110,11 @@ describe("resolveAddressBarInput", () => {
     expect(() => resolveAddressBarInput("data:text/plain,hello")).toThrow(
       PreviewUrlNormalizationError,
     );
+
     for (const input of ["ftp:21", "tel:5551234"]) {
       expect(() => resolveAddressBarInput(input)).toThrow(PreviewUrlNormalizationError);
     }
+
     expect(resolveAddressBarInput("devbox:8080")).toBe("https://devbox:8080/");
   });
 
@@ -118,6 +123,7 @@ describe("resolveAddressBarInput", () => {
       browserSearchEngine: "google",
       browserCustomSearchUrl: "",
     });
+
     expect(resolveAddressBarInput("how to center a div", google)).toBe(
       "https://www.google.com/search?q=how%20to%20center%20a%20div",
     );
@@ -136,6 +142,7 @@ describe("resolveSearchUrlTemplate", () => {
         browserCustomSearchUrl: " https://search.example/?q=%s ",
       }),
     ).toBe("https://search.example/?q=%s");
+
     for (const browserCustomSearchUrl of [
       "https://search.example/?q=",
       "javascript:alert('%s')",
@@ -173,24 +180,31 @@ describe("normalizePreviewUrl", () => {
 
   it("rejects unparseable input without retaining credentials or tokens", () => {
     const rawUrl = "https://user:password@example.com:bad/path?access_token=secret#fragment";
+
     try {
       normalizePreviewUrl(rawUrl);
       expect.unreachable("expected URL normalization to fail");
     } catch (error) {
       expect(error).toBeInstanceOf(PreviewUrlNormalizationError);
+
+      if (!isPreviewUrlNormalizationError(error)) {
+        expect.unreachable("expected PreviewUrlNormalizationError");
+      }
+
       expect(error).toMatchObject({
         inputLength: rawUrl.length,
         reason: "parse",
         protocol: "https:",
       });
       expect(error).not.toHaveProperty("rawUrl");
-      expect((error as PreviewUrlNormalizationError).cause).toBeInstanceOf(Error);
-      expect((error as PreviewUrlNormalizationError).message).not.toContain(
-        ((error as PreviewUrlNormalizationError).cause as Error).message,
-      );
-      expect((error as PreviewUrlNormalizationError).message).not.toMatch(
-        /user|password|access_token|secret|fragment/,
-      );
+      expect(error.cause).toBeInstanceOf(Error);
+
+      if (!(error.cause instanceof Error)) {
+        expect.unreachable("expected Error cause");
+      }
+
+      expect(error.message).not.toContain(error.cause.message);
+      expect(error.message).not.toMatch(/user|password|access_token|secret|fragment/);
     }
   });
 
@@ -204,6 +218,7 @@ describe("normalizePreviewUrl", () => {
         expect.objectContaining({ reason: "unsupported-protocol", protocol }),
       );
     }
+
     expect(normalizePreviewUrl("localhost:3000")).toBe("http://localhost:3000/");
     expect(normalizePreviewUrl("devbox:8080")).toBe("https://devbox:8080/");
   });

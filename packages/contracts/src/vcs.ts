@@ -1,7 +1,9 @@
 import * as Schema from "effect/Schema";
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { Match } from "effect";
 
 export const VcsDriverKind = Schema.Literals(["git", "jj", "unknown"]);
+
 export type VcsDriverKind = typeof VcsDriverKind.Type;
 
 export const VcsFreshnessSource = Schema.Literals([
@@ -10,6 +12,7 @@ export const VcsFreshnessSource = Schema.Literals([
   "cached-remote",
   "explicit-remote",
 ]);
+
 export type VcsFreshnessSource = typeof VcsFreshnessSource.Type;
 
 export const VcsFreshness = Schema.Struct({
@@ -17,6 +20,7 @@ export const VcsFreshness = Schema.Struct({
   observedAt: Schema.DateTimeUtc,
   expiresAt: Schema.Option(Schema.DateTimeUtc),
 });
+
 export type VcsFreshness = typeof VcsFreshness.Type;
 
 export const VcsDriverCapabilities = Schema.Struct({
@@ -27,6 +31,7 @@ export const VcsDriverCapabilities = Schema.Struct({
   supportsPushDefaultRemote: Schema.Boolean,
   ignoreClassifier: Schema.Literals(["native", "git-compatible-fallback"]),
 });
+
 export type VcsDriverCapabilities = typeof VcsDriverCapabilities.Type;
 
 export const VcsRepositoryIdentity = Schema.Struct({
@@ -35,6 +40,7 @@ export const VcsRepositoryIdentity = Schema.Struct({
   metadataPath: Schema.NullOr(TrimmedNonEmptyString),
   freshness: VcsFreshness,
 });
+
 export type VcsRepositoryIdentity = typeof VcsRepositoryIdentity.Type;
 
 export const VcsListWorkspaceFilesResult = Schema.Struct({
@@ -42,6 +48,7 @@ export const VcsListWorkspaceFilesResult = Schema.Struct({
   truncated: Schema.Boolean,
   freshness: VcsFreshness,
 });
+
 export type VcsListWorkspaceFilesResult = typeof VcsListWorkspaceFilesResult.Type;
 
 export const VcsRemote = Schema.Struct({
@@ -50,12 +57,14 @@ export const VcsRemote = Schema.Struct({
   pushUrl: Schema.Option(TrimmedNonEmptyString),
   isPrimary: Schema.Boolean,
 });
+
 export type VcsRemote = typeof VcsRemote.Type;
 
 export const VcsListRemotesResult = Schema.Struct({
   remotes: Schema.Array(VcsRemote),
   freshness: VcsFreshness,
 });
+
 export type VcsListRemotesResult = typeof VcsListRemotesResult.Type;
 
 export interface VcsProcessErrorContext {
@@ -79,6 +88,7 @@ export const VcsProcessExitFailureKind = Schema.Literals([
   "rate-limited",
   "command-failed",
 ]);
+
 export type VcsProcessExitFailureKind = typeof VcsProcessExitFailureKind.Type;
 
 export interface VcsProcessExitFailure {
@@ -134,24 +144,33 @@ export class VcsProcessExitError extends Schema.TaggedError<VcsProcessExitError>
     failureKind: VcsProcessExitFailureKind,
     options?: { readonly retryable?: boolean; readonly notFoundDetail?: string },
   ) {
-    const detail =
-      failureKind === "authentication"
-        ? "Authentication failed."
-        : failureKind === "rate-limited"
-          ? "API rate limit exceeded."
-          : failureKind === "not-found"
-            ? (options?.notFoundDetail ?? "VCS resource not found.")
-            : "Process exited with a non-zero status.";
+    const detail = Match.value(failureKind).pipe(
+      Match.when("authentication", () => "Authentication failed."),
+      Match.when("rate-limited", () => "API rate limit exceeded."),
+      Match.when("not-found", () => options?.notFoundDetail ?? "VCS resource not found."),
+      Match.orElse(() => "Process exited with a non-zero status."),
+    );
 
-    return new VcsProcessExitError({
-      ...context,
-      exitCode: error.exitCode,
-      detail,
-      failureKind,
-      ...(options?.retryable === true ? { retryable: true } : {}),
-      stderrLength: error.stderr.length,
-      stderrTruncated: error.stderrTruncated,
-    });
+    return new VcsProcessExitError(
+      options?.retryable === true
+        ? {
+            ...context,
+            exitCode: error.exitCode,
+            detail,
+            failureKind,
+            retryable: true,
+            stderrLength: error.stderr.length,
+            stderrTruncated: error.stderrTruncated,
+          }
+        : {
+            ...context,
+            exitCode: error.exitCode,
+            detail,
+            failureKind,
+            stderrLength: error.stderr.length,
+            stderrTruncated: error.stderrTruncated,
+          },
+    );
   }
 }
 
@@ -286,4 +305,5 @@ export const VcsError = Schema.Union([
   VcsRepositoryDetectionError,
   VcsUnsupportedOperationError,
 ]);
+
 export type VcsError = typeof VcsError.Type;

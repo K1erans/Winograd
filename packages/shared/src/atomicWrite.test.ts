@@ -13,6 +13,11 @@ import * as TestClock from "effect/testing/TestClock";
 import { writeFileStringAtomically } from "./atomicWrite.ts";
 import * as HostProcess from "./HostProcess.ts";
 
+const makeSystemError = (
+  tag: PlatformError.SystemErrorTag,
+  options: Omit<Parameters<typeof PlatformError.systemError>[0], "_tag">,
+) => PlatformError.systemError({ _tag: tag, ...options });
+
 it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
   it.effect.each(HostProcess.Platform.defaultValue() === "linux" ? [39, 40, 41] : [])(
     "matches native file access for a chain of %i symlinks",
@@ -24,12 +29,14 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
         const destination = path.join(root, "settings.json");
         const first = path.join(root, "link-0");
         yield* fs.writeFileString(destination, "before");
+
         for (let index = hops - 1; index >= 0; index--) {
           const target = index === hops - 1 ? "settings.json" : `link-${index + 1}`;
           yield* fs.symlink(target, path.join(root, `link-${index}`));
         }
 
         const read = yield* Effect.exit(fs.readFileString(first));
+
         const write = yield* Effect.exit(
           writeFileStringAtomically({ filePath: first, contents: "after" }),
         );
@@ -163,11 +170,13 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
       yield* fs.writeFileString(filePath, "before");
       const firstAttempt = yield* Deferred.make<void>();
       let attempts = 0;
+
       const lockedOnce = FileSystem.make({
         ...fs,
         rename: (from, to) =>
           Effect.suspend(() => {
             attempts += 1;
+
             return attempts === 1
               ? Deferred.succeed(firstAttempt, undefined).pipe(
                   Effect.andThen(Effect.fail(renameError("EBUSY", to))),
@@ -182,6 +191,7 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
         Effect.exit,
         Effect.forkChild,
       );
+
       yield* Deferred.await(firstAttempt);
       yield* writeFileStringAtomically({ filePath, contents: "newer" });
 
@@ -258,6 +268,7 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
       const filePath = path.join(root, "settings.json");
       const events: Array<string> = [];
+
       const recording = FileSystem.make({
         ...fs,
         open: (openedPath, options) =>
@@ -318,13 +329,14 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
       const filePath = path.join(root, "settings.json");
-      const syncFailure = PlatformError.systemError({
-        _tag: "Unknown",
+
+      const syncFailure = makeSystemError("Unknown", {
         module: "FileSystem",
         method: "sync",
         pathOrDescriptor: root,
         cause: Object.assign(new Error(`${code}, fsync`), { code }),
       });
+
       const failingDirectorySync = FileSystem.make({
         ...fs,
         open: (openedPath, options) =>
@@ -359,12 +371,13 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
         const filePath = path.join(root, "settings.json");
         yield* fs.writeFileString(filePath, "before");
-        const openFailure = PlatformError.systemError({
-          _tag: "PermissionDenied",
+
+        const openFailure = makeSystemError("PermissionDenied", {
           module: "FileSystem",
           method: "open",
           pathOrDescriptor: root,
         });
+
         const unopenableDirectory = FileSystem.make({
           ...fs,
           open: (openedPath, options) =>
@@ -388,14 +401,15 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
       const filePath = path.join(root, "settings.json");
       const removeAttempts: Array<string> = [];
+
       const unremovable = FileSystem.make({
         ...fs,
         remove: (removedPath) =>
           Effect.suspend(() => {
             removeAttempts.push(removedPath);
+
             return Effect.fail(
-              PlatformError.systemError({
-                _tag: "PermissionDenied",
+              makeSystemError("PermissionDenied", {
                 module: "FileSystem",
                 method: "remove",
                 pathOrDescriptor: removedPath,
@@ -419,8 +433,7 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
 });
 
 const renameError = (code: string, path: string) =>
-  PlatformError.systemError({
-    _tag: "Unknown",
+  makeSystemError("Unknown", {
     module: "FileSystem",
     method: "rename",
     pathOrDescriptor: path,
@@ -429,8 +442,7 @@ const renameError = (code: string, path: string) =>
 
 it.effect("surfaces an unreadable link instead of writing over it", () =>
   Effect.gen(function* () {
-    const readLinkFailure = PlatformError.systemError({
-      _tag: "Unknown",
+    const readLinkFailure = makeSystemError("Unknown", {
       module: "FileSystem",
       method: "readLink",
       pathOrDescriptor: "/home/settings.json",
@@ -449,8 +461,7 @@ it.effect("surfaces an unreadable link instead of writing over it", () =>
         FileSystem.layerNoop({
           readLink: () =>
             Effect.fail(
-              PlatformError.systemError({
-                _tag: "Unknown",
+              makeSystemError("Unknown", {
                 module: "FileSystem",
                 method: "readLink",
                 pathOrDescriptor: "/home/settings.json",

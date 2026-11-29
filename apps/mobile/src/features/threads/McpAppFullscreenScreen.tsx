@@ -30,6 +30,7 @@ function useConversationThreadId(
   requested: string | undefined,
 ): ThreadId {
   const shells = useThreadShells();
+
   return requested !== undefined && descendsFrom(shells, environmentId, requested, threadId)
     ? ThreadId.make(requested)
     : threadId;
@@ -41,17 +42,23 @@ function descendsFrom(
   threadId: string,
   ancestorId: ThreadId,
 ): boolean {
-  const parents = new Map(
+  const parents = new Map<string, EnvironmentThreadShell["lineage"]["parentThreadId"]>(
     shells
       .filter((shell) => shell.environmentId === environmentId)
-      .filter((shell) => shell.lineage.relationshipToParent === "fork")
-      .map((shell) => [shell.id as string, shell.lineage.parentThreadId]),
+      .flatMap((shell) =>
+        shell.lineage.relationshipToParent === "fork"
+          ? [[shell.id, shell.lineage.parentThreadId] as const]
+          : [],
+      ),
   );
+
   let current: string | null | undefined = threadId;
+
   for (let depth = 0; depth < 64 && current != null; depth += 1) {
     if (current === ancestorId) return true;
     current = parents.get(current);
   }
+
   return false;
 }
 
@@ -60,6 +67,7 @@ export function McpAppFullscreenScreen({ route }: McpAppFullscreenScreenProps) {
   const gt = useGT();
   const navigation = useNavigation();
   const { environmentId, threadId, itemId } = route.params;
+
   if (!environmentId?.trim() || !threadId?.trim() || !itemId?.trim()) {
     return (
       <View className="flex-1 bg-screen">
@@ -74,6 +82,7 @@ export function McpAppFullscreenScreen({ route }: McpAppFullscreenScreenProps) {
       </View>
     );
   }
+
   return (
     <McpAppFullscreen
       params={route.params}
@@ -101,42 +110,52 @@ function McpAppFullscreen({
   // Wait for focus before goBack; an exit under another screen must not pop that screen.
   const focused = useIsFocused();
   const exitPending = useRef(false);
+
   const onClose = () => {
     if (navigation.isFocused()) {
       navigation.goBack();
+
       return;
     }
+
     if (exitPending.current) return;
     exitPending.current = true;
+
     const unsubscribe = navigation.addListener("focus", () => {
       unsubscribe();
       navigation.goBack();
     });
   };
+
   const [size, setSize] = useState({ width: 0, height: 0 });
+
   const conversationThreadId = useConversationThreadId(
     environmentId,
     threadId,
     params.conversationThreadId,
   );
+
   const detail = useEnvironmentQuery(
     orchestrationEnvironment.turnItem({
       environmentId,
-      input: {
-        threadId,
-        itemId,
-        ...(params.revision === undefined ? {} : { revision: params.revision }),
-      },
+      input:
+        params.revision === undefined
+          ? { threadId, itemId }
+          : { threadId, itemId, revision: params.revision },
     }),
   );
+
   const item = detail.data?.item;
   // Keep one reference per app; refetches must not rebuild the host.
   const derived = item?.type === "dynamic_tool" ? mcpAppFromToolItem(item) : undefined;
   const [app, setApp] = useState(derived);
+
   if (derived?.attachmentId !== app?.attachmentId) setApp(derived);
   const conversation = useThreadShell(scopeThreadRef(environmentId, conversationThreadId));
+
   const awaitingUser =
     conversation?.hasPendingApprovals === true || conversation?.hasPendingUserInput === true;
+
   // A request for the user is server state with no local handler to react in.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the focused screen through the navigator when the server asks the user for input or approval
   useEffect(() => {

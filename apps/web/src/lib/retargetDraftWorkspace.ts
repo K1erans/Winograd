@@ -15,6 +15,7 @@ import { peekT3ProjectFile, readT3ProjectFile } from "./t3ProjectFileDefaults";
 function readWorkspaceContext(projectRef: ScopedProjectRef) {
   const project = readProject(projectRef);
   const serverConfig = readEnvironment(projectRef.environmentId)?.serverConfig;
+
   return { project, serverConfig, settings: serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS };
 }
 
@@ -22,12 +23,14 @@ async function newThreadWorkspace(projectRef: ScopedProjectRef, signal: AbortSig
   let { project, serverConfig, settings } = readWorkspaceContext(projectRef);
   let projectFile: T3ProjectFile | null = null;
   const workspaceRoot = project?.workspaceRoot;
+
   if (
     workspaceRoot &&
     resolveProjectSettings(settings, projectRef.projectId, project).settings
       .defaultThreadEnvMode === null
   ) {
     const cached = peekT3ProjectFile(projectRef.environmentId, workspaceRoot);
+
     if (cached === undefined) {
       // A paired project can appear before its connection summary reports connected.
       projectFile = await readT3ProjectFile(projectRef.environmentId, workspaceRoot, signal);
@@ -36,12 +39,14 @@ async function newThreadWorkspace(projectRef: ScopedProjectRef, signal: AbortSig
       projectFile = cached;
     }
   }
+
   const projectSettings = resolveProjectSettings(
     settings,
     projectRef.projectId,
     project,
     projectFile,
   );
+
   const envMode = resolveNewThreadEnvMode({
     projectSettings,
     workspaceRoot: project?.workspaceRoot ?? null,
@@ -57,6 +62,7 @@ async function newThreadWorkspace(projectRef: ScopedProjectRef, signal: AbortSig
         [],
       ) > 0,
   });
+
   return {
     envMode,
     startFromOrigin: resolveNewDraftStartFromOrigin({

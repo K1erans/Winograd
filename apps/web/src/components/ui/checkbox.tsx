@@ -79,6 +79,7 @@ function CheckboxMark({
   variant?: CheckboxVariant;
 }) {
   const state = checked ? { "data-checked": "" } : { "data-unchecked": "" };
+
   return (
     <span
       aria-hidden

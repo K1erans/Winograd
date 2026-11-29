@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
+import { Predicate } from "effect";
 
 export type SecretRequestItem = Extract<
   OrchestrationV2TurnItem,
@@ -33,6 +34,7 @@ export const secretRequestPrivacyNote = (
       : resolve(
           msg("Kept out of chat, in private files this agent's commands can read for 24 hours"),
         );
+
 const SECRET_REQUEST_DEFAULT_PLACEHOLDER = msg("Paste the secret");
 
 export interface SecretRequestInput {
@@ -58,6 +60,7 @@ export function secretRequestInputs(
       },
     ];
   }
+
   return item.fields.map((field) => ({
     key: field.name,
     label: field.label,
@@ -70,28 +73,36 @@ export function secretRequestInputs(
 // exact text; a bare link drops trailing sentence punctuation.
 const REASON_LINK =
   /`(https?:\/\/[^`\s]+)`|<(https?:\/\/[^>\s]+)>|\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)|(https?:\/\/[^\s<>"'`[\]]+)/giu;
+
 /** Drops trailing sentence punctuation; a `)` stays when the link opened a matching `(`. */
 function trimPunctuation(link: string): string {
   let end = link.length;
+
   while (end > 0 && ".,;:!?)".includes(link[end - 1]!)) {
     const kept = link.slice(0, end);
+
     if (link[end - 1] === ")" && kept.split("(").length > kept.split(")").length - 1) break;
     end -= 1;
   }
+
   return link.slice(0, end);
 }
 
 /** Drops a closing `*` or `_` run only when the same run opened emphasis before the link and is still open. */
 function trimEmphasis(link: string, before: string) {
   const run = /(\*{1,3}|_{1,3})$/u.exec(link)?.[1];
+
   if (run === undefined) return link;
   const escaped = run.replaceAll("*", "\\*");
   // Nested emphasis (`**_url_**`) opens one run right after another.
   const opener = [...before.matchAll(new RegExp(`(?:^|[\\s(*_])${escaped}(?=\\S|$)`, "gu"))].at(-1);
+
   if (opener === undefined) return link;
+
   const closed = new RegExp(`\\S${escaped}(?:[\\s.,;:!?)]|$)`, "u").test(
     before.slice(opener.index + opener[0].length),
   );
+
   return closed ? link : trimPunctuation(link.slice(0, -run.length));
 }
 
@@ -99,16 +110,21 @@ function trimEmphasis(link: string, before: string) {
 function reasonLink(reason: string): string | undefined {
   const raw = Array.from(reason.matchAll(REASON_LINK), (match) => {
     const [, ticked, angled, target, bare] = match;
+
     if (bare === undefined) return ticked ?? angled ?? target ?? "";
     const before = reason.slice(0, match.index);
     let link = trimPunctuation(bare);
+
     for (let next = trimEmphasis(link, before); next !== link; next = trimEmphasis(link, before)) {
       link = next;
     }
+
     return link;
   });
+
   // Two spellings of one page (`https://a.dev` and `https://a.dev/`) count once.
   const links = new Set(raw.map((link) => secretRequestPageUrl(link)?.href ?? link));
+
   return links.size === 1 ? [...links][0] : undefined;
 }
 
@@ -116,6 +132,7 @@ function reasonLink(reason: string): string | undefined {
 export function secretRequestLink(item: Pick<SecretRequestItem, "url" | "reason">) {
   const raw = item.url ?? reasonLink(item.reason);
   const url = raw === undefined ? null : secretRequestPageUrl(raw);
+
   return url === null ? null : { href: url.href, host: url.host };
 }
 
@@ -185,8 +202,10 @@ export function invalidSecretReferenceText(
   resolve: MFunctionType = mFallback,
 ): string {
   const translated = INVALID_REFERENCE_MESSAGES.get(message);
+
   return translated === undefined ? message : resolve(translated);
 }
+
 const decodeConfigByKind = new Map(
   builtInSecretProviderDefinitions.definitions.map((definition) => [
     definition.kind,
@@ -201,6 +220,7 @@ export function secretRequestSources(
   resolve: MFunctionType = mFallback,
 ): ReadonlyArray<SecretRequestSource> {
   if (config?.secretRequestReferences !== true) return NO_SOURCES;
+
   return configuredSecretSources(providers, resolve);
 }
 
@@ -208,10 +228,13 @@ export function configuredSecretSources(
   providers: ServerSettings["secretProviders"],
   resolve: MFunctionType = mFallback,
 ): ReadonlyArray<SecretRequestSource> {
+  // SAFETY: `providers` is keyed by SecretProviderId, so its own keys are provider ids.
   return (Object.keys(providers) as Array<SecretProviderId>).flatMap((id) => {
     const provider = providers[id];
+
     const definition =
       provider === undefined ? undefined : builtInSecretProviderDefinitions.find(provider.kind);
+
     if (
       provider === undefined ||
       definition === undefined ||
@@ -219,6 +242,7 @@ export function configuredSecretSources(
     ) {
       return [];
     }
+
     return [
       {
         id,
@@ -242,6 +266,7 @@ export function secretRequestReference(
   text: string,
 ): SecretReference | undefined {
   const decoded = decodeSecretReference({ provider: source.id, reference: text.trim() });
+
   return Option.isSome(decoded) && source.isReference(decoded.value.reference)
     ? decoded.value
     : undefined;
@@ -264,18 +289,24 @@ export function secretRequestAnswerInput(
   answer: SecretRequestReply,
 ): SecretRequestAnswerInput | null {
   const base = { threadId: item.threadId, turnItemId: item.id };
+
   if (answer.type === "decline") return { ...base, answer: { type: "decline" } };
+
   if (answer.type === "reference") {
     const reference =
       item.fields === undefined
         ? secretRequestReference(answer.source, answer.reference)
         : undefined;
+
     return reference === undefined ? null : { ...base, answer: { type: "reference", reference } };
   }
+
   const entries = secretRequestInputs(item).map(
     (input) => [input.key, secretRequestValue(answer.values, input.key).trim()] as const,
   );
+
   if (entries.some(([, value]) => value.length === 0)) return null;
+
   if (item.fields === undefined) {
     return { ...base, answer: { type: "save", secret: entries[0]?.[1] ?? "" } };
   }
@@ -290,20 +321,20 @@ const USER_FACING_FAILURE_TAGS = new Set(["SecretRequestError", "EnvironmentAuth
  * failures) gets the generic copy, so the typed value can never surface in the UI.
  */
 export function secretRequestFailureMessage(
-  failure: unknown,
+  cause: unknown,
   resolve: MFunctionType = mFallback,
 ): string {
   if (
-    typeof failure === "object" &&
-    failure !== null &&
-    "_tag" in failure &&
-    typeof failure._tag === "string" &&
-    USER_FACING_FAILURE_TAGS.has(failure._tag) &&
-    "message" in failure &&
-    typeof failure.message === "string" &&
-    failure.message.trim().length > 0
+    Predicate.isObjectOrArray(cause) &&
+    "_tag" in cause &&
+    Predicate.isString(cause._tag) &&
+    USER_FACING_FAILURE_TAGS.has(cause._tag) &&
+    "message" in cause &&
+    Predicate.isString(cause.message) &&
+    cause.message.trim().length > 0
   ) {
-    return errorDisplayMessage(failure, resolve) ?? failure.message;
+    return errorDisplayMessage(cause, resolve) ?? cause.message;
   }
+
   return resolve(msg("Could not answer the request. Try again."));
 }

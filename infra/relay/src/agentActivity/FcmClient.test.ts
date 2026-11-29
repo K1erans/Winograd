@@ -14,19 +14,23 @@ import * as FcmClient from "./FcmClient.ts";
 
 import * as WebCrypto from "../WebCrypto.ts";
 import * as FcmAssertionSigner from "./FcmAssertionSigner.ts";
+import { Predicate } from "effect";
 
 const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("rsa", {
   modulusLength: 2048,
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
   publicKeyEncoding: { type: "spki", format: "pem" },
 });
+
 const account = {
   project_id: "test-project",
   client_email: "push@test-project.iam.gserviceaccount.com",
   private_key: privateKey,
 };
+
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+
 const config = {
   relayIssuer: "https://relay.test",
   apns: {
@@ -46,6 +50,7 @@ const config = {
   managedEndpointBaseDomain: undefined,
   managedEndpointNamespace: undefined,
 } satisfies RelayConfiguration.RelayConfiguration["Service"];
+
 const input = {
   token: "device-token",
   packageName: "com.t3tools.t3code.dev",
@@ -57,10 +62,12 @@ function layerTest(requests: HttpClientRequest.HttpClientRequest[], responses: R
   const http = HttpClient.make((request) => {
     requests.push(request);
     const response = responses.shift();
+
     return response
       ? Effect.succeed(HttpClientResponse.fromWeb(request, response))
       : Effect.die("unexpected request");
   });
+
   return FcmClient.layer.pipe(
     Layer.provide(
       FcmAssertionSigner.layer.pipe(
@@ -80,11 +87,13 @@ describe("FCM delivery", () => {
   it.effect("signs a verifiable Google OAuth assertion scoped to messaging", () =>
     Effect.gen(function* () {
       const signer = yield* FcmAssertionSigner.FcmAssertionSigner;
+
       const assertion = yield* signer.sign({
         privateKey: account.private_key,
         clientEmail: account.client_email,
         issuedAt: 1000,
       });
+
       const [header, claims, signature] = assertion.split(".");
       expect(
         NodeCrypto.verify(
@@ -114,6 +123,7 @@ describe("FCM delivery", () => {
     "reuses OAuth authorization and sends native data messages to the correct package",
     () => {
       const requests: HttpClientRequest.HttpClientRequest[] = [];
+
       return Effect.gen(function* () {
         const client = yield* FcmClient.FcmClient;
         yield* client.send(input);
@@ -125,7 +135,8 @@ describe("FCM delivery", () => {
         ]);
         expect(requests[1]!.headers.authorization).toBe("Bearer access-token");
         const body = requests[1]!.body;
-        if (body._tag !== "Uint8Array") throw new Error("Expected encoded FCM body");
+
+        if (!Predicate.isTagged(body, "Uint8Array")) throw new Error("Expected encoded FCM body");
         expect(decodeJson(new TextDecoder().decode(body.body))).toEqual({
           message: {
             token: input.token,
@@ -152,6 +163,7 @@ describe("FCM delivery", () => {
 
   it.effect("invalidates authorization after 401 and recognizes unregistered device tokens", () => {
     const requests: HttpClientRequest.HttpClientRequest[] = [];
+
     return Effect.gen(function* () {
       const client = yield* FcmClient.FcmClient;
       const first = yield* client.send(input).pipe(Effect.flip);
@@ -184,11 +196,14 @@ describe("FCM delivery", () => {
   });
   it.effect("rejects oversized data before contacting Firebase", () => {
     const requests: HttpClientRequest.HttpClientRequest[] = [];
+
     return Effect.gen(function* () {
       const client = yield* FcmClient.FcmClient;
+
       const error = yield* client
         .send({ ...input, data: { body: "漢".repeat(1500) } })
         .pipe(Effect.flip);
+
       expect(error.operation).toBe("send");
       expect(requests).toHaveLength(0);
     }).pipe(Effect.provide(layerTest(requests, [])));

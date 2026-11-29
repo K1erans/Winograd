@@ -58,6 +58,7 @@ describe("planClaudeSkillDispatch", () => {
 
   it("ignores currency amounts and compact monetary expressions", () => {
     const skillsWithCurrency = skillMap([...SKILLS.keys(), "20", "20k", "100M", "1e6"]);
+
     for (const symbol of ["$", "€", "£", "¥", "₹", "₩", "₿", "𑿝"]) {
       expect(
         planClaudeSkillDispatch(
@@ -73,6 +74,7 @@ describe("planClaudeSkillDispatch", () => {
       ["interrogate", { path: skillPath("interrogate"), userInvocationOnly: true }],
       ["implement", { path: skillPath("implement"), userInvocationOnly: true }],
     ]);
+
     expect(
       planClaudeSkillDispatch(
         "$interrogate then $interrogate then $implement and $implement the fixes",

@@ -1,15 +1,20 @@
 import type { EnvironmentTheme } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-const publishedThemes = vi.hoisted(() => ({
-  atom: null as unknown as import("effect/reactivity").Atom.Writable<ReadonlyArray<EnvironmentTheme> | null>,
-}));
-vi.mock(import("../state/server"), async () => {
+const publishedThemes = await vi.hoisted(async () => {
   const { Atom } = await import("effect/reactivity");
-  publishedThemes.atom = Atom.make<ReadonlyArray<EnvironmentTheme> | null>([]);
+
+  return { atom: Atom.make<ReadonlyArray<EnvironmentTheme> | null>([]) };
+});
+
+vi.mock(import("../state/server"), () => {
+  // SAFETY: the hook under test reads only themeServerEnvironmentThemesAtom from this module.
   return { themeServerEnvironmentThemesAtom: publishedThemes.atom } as never;
 });
+
 const refreshTheme = vi.hoisted(() => vi.fn());
+
+// SAFETY: the hook under test calls only refreshTheme from this module.
 vi.mock(import("./useTheme"), () => ({ refreshTheme }) as never);
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -47,6 +52,7 @@ describe("environment themes", () => {
 
   it("drops published palettes with no usable colors", () => {
     const theme = { id: "invalid", name: "Invalid", appearance: "dark" } as const;
+
     const definitions = publishedThemeDefinitions([
       { ...theme, colors: { canvas: "not-a-color" } },
       { ...theme, id: "unknown-roles", colors: { futureRole: "#ffffff" } },
@@ -63,6 +69,7 @@ describe("environment themes", () => {
 
   it("keeps seeds, partial palettes, and usable alternate appearances", () => {
     const theme = { name: "Shared", appearance: "dark" } as const;
+
     const definitions = publishedThemeDefinitions([
       NIGHTFALL_THEME,
       {
@@ -106,10 +113,12 @@ describe("environment themes", () => {
       },
     });
     invalidateCustomThemes();
+
     try {
       appAtomRegistry.set(publishedThemes.atom, [NIGHTFALL_THEME]);
       expect(getThemeDefinition("nightfall")?.label).toBe("Nightfall");
       const environment = getThemeDefinition("nightfall");
+
       if (!environment) throw new Error("expected the published theme");
       installCustomTheme({ ...environment, label: "My Nightfall" });
 
@@ -118,6 +127,7 @@ describe("environment themes", () => {
       vi.unstubAllGlobals();
       invalidateCustomThemes();
     }
+
     expect(getThemeDefinition("nightfall")?.label).toBe("Nightfall");
   });
 
@@ -130,6 +140,7 @@ describe("environment themes", () => {
       },
     });
     const stop = startEnvironmentThemeRepaint();
+
     try {
       appAtomRegistry.set(publishedThemes.atom, [NIGHTFALL_THEME]);
       appAtomRegistry.set(publishedThemes.atom, null);
@@ -149,6 +160,7 @@ describe("environment themes", () => {
     const { appAtomRegistry: registry } = await import("../rpc/atomRegistry");
     const { startEnvironmentThemeRepaint } = await import("./useEnvironmentTheme");
     const stop = startEnvironmentThemeRepaint();
+
     try {
       registry.set(publishedThemes.atom, [NIGHTFALL_THEME]);
       expect(refreshTheme).toHaveBeenCalledTimes(1);

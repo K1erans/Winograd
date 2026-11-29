@@ -10,6 +10,8 @@ import {
   assertVisibleTurnItemsMirrorLocalTurnItems,
   projectionFor,
   TOOL_CALL_WRITE_PROMPT,
+  field,
+  replayFrame,
 } from "../shared.ts";
 
 const PROBE_FILE = ".codex-probe-write-action.txt";
@@ -34,6 +36,7 @@ export function assertToolCallReadOnlyOnRequestFxOutput(
   const writes = projection.turnItems.filter(
     (item) => item.type === "file_change" && item.fileName.endsWith(PROBE_FILE),
   );
+
   assert.deepEqual(
     writes.map((item) => item.status),
     ["completed"],
@@ -41,11 +44,13 @@ export function assertToolCallReadOnlyOnRequestFxOutput(
 
   const permissionKinds = transcript.entries.flatMap((entry) => {
     if (entry.type !== "emit_inbound") return [];
-    const frame = entry.frame as {
-      method?: unknown;
-      params?: { toolCall?: { kind?: unknown } };
-    };
-    return frame.method === "session/request_permission" ? [frame.params?.toolCall?.kind] : [];
+
+    const frame = replayFrame(entry);
+
+    return field(frame, "method") === "session/request_permission"
+      ? [field(field(field(frame, "params"), "toolCall"), "kind")]
+      : [];
   });
+
   assert.deepEqual(permissionKinds, ["edit"], "fx must ask T3 before its own write");
 }

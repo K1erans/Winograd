@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import { RelayDeviceRegistrationRequest } from "./relay.ts";
 
 const decodeDevice = Schema.decodeUnknownExit(RelayDeviceRegistrationRequest);
+
 const device = {
   deviceId: "device",
   label: "Phone",

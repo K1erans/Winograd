@@ -1,10 +1,11 @@
-import { ApprovalRequestId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { ApprovalRequestId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
   questionAttachmentDraftKey,
   questionAttachmentDraftPrefix,
 } from "../state/question-attachments";
+
 vi.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
 
 import {
@@ -16,6 +17,7 @@ import {
 } from "./composerAttachmentUploadQueue";
 
 const environmentId = EnvironmentId.make("environment-1");
+
 function request(id: string, environment = environmentId): ComposerAttachmentUploadRequest {
   return {
     environmentId: environment,
@@ -33,12 +35,14 @@ function request(id: string, environment = environmentId): ComposerAttachmentUpl
 describe("draft upload scope and offline submission", () => {
   it("uploads question drafts in their environment without matching other thread prefixes", () => {
     const requestId = ApprovalRequestId.make("request:1");
+
     for (const environment of [environmentId, EnvironmentId.make("remote:server")]) {
       const threadId = ThreadId.make("thread:1");
       const prefix = questionAttachmentDraftPrefix(environment, threadId);
       const key = questionAttachmentDraftKey(environment, threadId, requestId, "question:1");
       expect(composerDraftEnvironmentId(key, [environment], [])).toBe(environment);
       expect(key.startsWith(prefix)).toBe(true);
+
       for (const suffix of ["-extra", ":extra", "/extra", "%extra"]) {
         const otherKey = questionAttachmentDraftKey(
           environment,
@@ -46,6 +50,7 @@ describe("draft upload scope and offline submission", () => {
           requestId,
           "question:1",
         );
+
         expect(otherKey.startsWith(prefix)).toBe(false);
         expect(composerDraftEnvironmentId(otherKey, [environment], [])).toBe(environment);
       }
@@ -83,10 +88,11 @@ describe("draft upload scope and offline submission", () => {
     const stamped = {
       project: {
         environmentId,
-        projectId: "project" as never,
+        projectId: ProjectId.make("project"),
         createdAt: "2026-09-05T00:00:00.000Z",
       },
     };
+
     expect(composerDraftEnvironmentId("new-task:abc123-def456", [], [], stamped)).toBe(
       environmentId,
     );
@@ -98,6 +104,7 @@ describe("draft upload scope and offline submission", () => {
 
   it("only a failed upload blocks sending; an in-flight one queues instead", () => {
     const key = composerAttachmentUploadKey(environmentId, "file");
+
     const input = {
       environmentId,
       attachments: [request("file").attachment],
@@ -109,6 +116,7 @@ describe("draft upload scope and offline submission", () => {
       },
       states: {},
     };
+
     expect(composerAttachmentUploadBlockReason(input)).toBeNull();
     expect(composerAttachmentsStillUploading(input)).toBe(true);
     expect(

@@ -28,15 +28,20 @@ export function DraftThreadHeader(props: {
   const environmentId = props.thread.environmentId;
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canWriteGit = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+
   const status = useEnvironmentQuery(
     props.cwd ? vcsEnvironment.status({ environmentId, input: { cwd: props.cwd } }) : null,
   );
+
   const target = { environmentId, cwd: props.cwd };
   const progress = useVcsActionState(target);
+
   const runAction = useAtomCommand(vcsActionManager.runStackedAction(target), {
     reportFailure: false,
   });
+
   const pull = useAtomCommand(vcsEnvironment.pull, { reportFailure: false });
+
   const openFiles = () => {
     if (!props.cwd || !canReadFiles) return;
     navigation.navigate("NewTaskFiles", {
@@ -45,8 +50,10 @@ export function DraftThreadHeader(props: {
       projectName: props.project.title,
     });
   };
+
   const requiresThread = () =>
     Dialog.alert(gt("Available after the first message"), gt("This action needs a saved thread."));
+
   return (
     <ThreadHeader
       draft
@@ -78,20 +85,25 @@ export function DraftThreadHeader(props: {
         onPull: async () => {
           if (!canWriteGit || !props.cwd) return;
           const result = await pull({ environmentId, input: { cwd: props.cwd } });
+
           if (AsyncResult.isFailure(result))
             Dialog.alert(gt("Could not pull"), String(Cause.squash(result.cause)));
         },
         onRunAction: async (input) => {
           if (!canWriteGit || !props.cwd) return null;
+
           const result = await runAction({
             ...input,
             projectId: props.project.id,
             actionId: uuidv4(),
           });
+
           if (AsyncResult.isFailure(result)) {
             Dialog.alert(gt("Git action failed"), String(Cause.squash(result.cause)));
+
             return null;
           }
+
           return result.value;
         },
       }}

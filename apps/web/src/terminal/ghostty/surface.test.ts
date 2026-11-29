@@ -22,13 +22,18 @@ import {
   GhosttyTerminalSurface,
   type GhosttyTerminalSurfaceOptions,
 } from "./surface";
+import { Predicate } from "effect";
 
 vi.mock("./vendor/ghostty-vt.wasm?url", async () => ({
   default: (await import("./vendor/ghostty-vt.wasm?inline")).default,
 }));
+
 vi.mock("./vendor/ghostty-write-pty.wasm?url&no-inline", async () => ({
   default: (await import("./vendor/ghostty-write-pty.wasm?inline")).default,
 }));
+
+// SAFETY: TerminalTestElement implements the DOM fields and events the surface touches on its mount.
+const asMountElement = (element: EventTarget) => element as HTMLElement;
 
 describe("GhosttyTerminalSurface visibility", () => {
   const surfaces = new Set<GhosttyTerminalSurface>();
@@ -66,7 +71,9 @@ describe("GhosttyTerminalSurface visibility", () => {
       getModifierState: () => false,
       ...modifiers,
     });
+
     target.dispatchEvent(event);
+
     return event;
   }
 
@@ -76,8 +83,10 @@ describe("GhosttyTerminalSurface visibility", () => {
     const resizeTargets = new Map<(entries: { target: Element }[]) => void, Set<Element>>();
     const paint = vi.fn((_operation: string, _args: ReadonlyArray<unknown>) => {});
     let frameId = 0;
+
     const requestFrame = vi.fn((callback: FrameRequestCallback) => {
       frames.set(++frameId, callback);
+
       return frameId;
     });
 
@@ -126,6 +135,7 @@ describe("GhosttyTerminalSurface visibility", () => {
 
     const canvas = new TerminalTestElement();
     const mount = new TerminalTestElement();
+
     const context = {
       canvas,
       beginPath() {},
@@ -145,11 +155,14 @@ describe("GhosttyTerminalSurface visibility", () => {
         actualBoundingBoxDescent: 3,
       }),
     };
+
     const fakeDocument = {
+      // SAFETY: a null literal only widens to the element type tests later assign as the focused element.
       activeElement: null as TerminalTestElement | null,
       createElement: (tag: string) => (tag === "canvas" ? canvas : new TerminalTestElement()),
       fonts: Object.assign(new EventTarget(), { load: async () => [], add() {} }),
     };
+
     vi.stubGlobal("document", fakeDocument);
     vi.stubGlobal(
       "window",
@@ -195,12 +208,15 @@ describe("GhosttyTerminalSurface visibility", () => {
       onData,
       get renderedSnapshot() {
         const result = snapshot.mock.results.at(-1);
+
         if (result?.type !== "return") throw new Error("No terminal snapshot was rendered");
+
         return result.value;
       },
       flushFrame() {
         const queued = [...frames.values()];
         frames.clear();
+
         for (const callback of queued) callback(0);
       },
       resize() {
@@ -223,7 +239,7 @@ describe("GhosttyTerminalSurface visibility", () => {
             pointerId: 1,
             button,
             buttons,
-            ...(typeof modifiers === "boolean" ? { shiftKey: modifiers } : modifiers),
+            ...(Predicate.isBoolean(modifiers) ? { shiftKey: modifiers } : modifiers),
           }),
         );
       },
@@ -242,7 +258,7 @@ describe("GhosttyTerminalSurface visibility", () => {
         );
       },
       async create(options: Partial<GhosttyTerminalSurfaceOptions> = {}) {
-        const surface = await GhosttyTerminalSurface.create(mount as unknown as HTMLElement, {
+        const surface = await GhosttyTerminalSurface.create(asMountElement(mount), {
           theme: {
             foreground: { r: 255, g: 255, b: 255 },
             background: { r: 0, g: 0, b: 0 },
@@ -260,7 +276,9 @@ describe("GhosttyTerminalSurface visibility", () => {
             return options.visible ?? true;
           },
         });
+
         surfaces.add(surface);
+
         return surface;
       },
     };
@@ -366,6 +384,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     const surface = await harness.create({ beforeKey: () => true });
     surface.input.readOnly = true;
     surface.write("history\x1b[>31u");
+
     for (const [name, code, modifiers] of [
       ["PageUp", "PageUp", { shiftKey: true }],
       ["Home", "Home", { ctrlKey: true, shiftKey: true }],
@@ -374,6 +393,7 @@ describe("GhosttyTerminalSurface visibility", () => {
       key(surface, name, code, modifiers);
       key(surface, name, code, modifiers, "keyup");
     }
+
     expect(surface.getSelection()).toBe("history");
     expect(harness.onData).not.toHaveBeenCalled();
 
@@ -505,8 +525,10 @@ describe("GhosttyTerminalSurface visibility", () => {
     const surface = await harness.create({ beforeKey: () => true });
 
     key(surface, "v", "KeyV", { metaKey: true });
+
     if (first === "native") paste(surface, "echo hi");
     await read;
+
     if (first === "clipboard") paste(surface, "echo hi");
 
     expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
@@ -526,6 +548,7 @@ describe("GhosttyTerminalSurface visibility", () => {
       key(surface, "v", "KeyV", { metaKey: true });
       await read;
       expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
+
       if (end === "blur") surface.input.dispatchEvent(new Event("blur"));
       else if (end === "V keyup") key(surface, "v", "KeyV", { metaKey: true }, "keyup");
       // macOS can omit V keyup while Command is held.
@@ -540,6 +563,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     const harness = createHarness();
     const surface = await harness.create();
     const seed = nextTerminalAttachSeedState();
+
     let state = applyTerminalAttachStreamEvent(seed, {
       type: "snapshot",
       snapshot: {
@@ -556,6 +580,7 @@ describe("GhosttyTerminalSurface visibility", () => {
         updatedAt: "2026-10-20T00:00:00.000Z",
       },
     });
+
     let cursor = synchronizeTerminalSession(surface, seed, state, INITIAL_TERMINAL_OUTPUT_CURSOR);
     harness.flushFrame();
     harness.pointer("pointerdown", 5, 1);
@@ -574,6 +599,7 @@ describe("GhosttyTerminalSurface visibility", () => {
       });
       cursor = synchronizeTerminalSession(surface, previous, state, cursor);
     };
+
     redraw("\r\x1b[2K* Working |");
     expect(surface.getSelection()).toBe("* Working |");
 
@@ -586,11 +612,13 @@ describe("GhosttyTerminalSurface visibility", () => {
     vi.stubGlobal("navigator", { platform: "MacIntel" });
     const harness = createHarness();
     let selectionAtContextMenu: string | null = null;
+
     const surface = await harness.create({
       onContextMenu: () => {
         selectionAtContextMenu = surface.getSelection();
       },
     });
+
     surface.write("alpha\r\nbravo\r\ncharlie");
     harness.flushFrame();
     harness.pointer("pointerdown", 1, 1, {}, 0, 1);
@@ -679,46 +707,59 @@ describe("GhosttyTerminalSurface visibility", () => {
       vi.stubGlobal("navigator", { platform: "Linux x86_64" });
       const harness = createHarness();
       let resolveValidation!: (exists: boolean) => void;
+
       const validation = new Promise<boolean>((resolve) => {
         resolveValidation = resolve;
       });
+
       const validateLink = vi.fn(() => validation);
       const onLinkActivate = vi.fn();
+
       const surface = await harness.create({
         beforeKey: () => true,
         canActivateLink: () => false,
         validateLink,
         onLinkActivate,
       });
+
       surface.write("src/main.ts");
       harness.flushFrame();
       surface.selectAll();
       expect(surface.getSelection()).toBe("src/main.ts");
       harness.pointer("pointerdown", 5, 1);
       expect(validateLink).toHaveBeenCalledWith("src/main.ts");
+
       if (scenario === "dragged") harness.pointer("pointermove", 45, 1);
       harness.pointer("pointerup", 5, 0);
       expect(onLinkActivate).not.toHaveBeenCalled();
+
       if (scenario === "replaced") {
         surface.write("\r\x1b[2Ksrc/other.ts");
         harness.flushFrame();
       }
+
       if (scenario === "superseded") harness.pointer("pointerdown", 5, 1);
+
       if (scenario === "hidden") {
         surface.setVisible(false);
         surface.setVisible(true);
       }
+
       if (scenario === "keyboard-selected")
         key(surface, "a", "KeyA", { ctrlKey: true, shiftKey: true });
+
       if (scenario === "selection-cleared") surface.clearSelection();
+
       if (scenario === "output-cleaned") surface.clearSelection({ source: "output" });
       resolveValidation(exists);
       await validation;
       expect(onLinkActivate).toHaveBeenCalledTimes(
         scenario === "file" || scenario === "output-cleaned" ? 1 : 0,
       );
+
       if (scenario === "missing" || scenario === "selection-cleared")
         expect(surface.getSelection()).toBe("");
+
       if (
         scenario === "file" ||
         scenario === "hidden" ||
@@ -740,6 +781,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     const onLinkActivate = vi.fn();
     const onLinkHover = vi.fn();
     const validateLink = vi.fn(async (text: string) => text === existing);
+
     const surface = await harness.create({
       beforeKey: () => true,
       canActivateLink: () => false,
@@ -747,6 +789,7 @@ describe("GhosttyTerminalSurface visibility", () => {
       onLinkActivate,
       onLinkHover,
     });
+
     surface.write("./a:1:22:DD");
     harness.flushFrame();
     vi.advanceTimersByTime(250);
@@ -812,11 +855,13 @@ describe("GhosttyTerminalSurface visibility", () => {
     harness.pointer("pointermove", 5, 0);
     expect(onLinkHover).toHaveBeenLastCalledWith("src/first.ts");
     onLinkHover.mockClear();
+
     for (let index = 0; index < 100; index++) {
       surface.write(`\r\x1b[2Ksrc/file-${index}.ts`);
       harness.flushFrame();
       vi.advanceTimersByTime(10);
     }
+
     vi.advanceTimersByTime(239);
     expect(onLinkHover.mock.calls.filter(([text]) => text !== null)).toEqual([]);
     vi.advanceTimersByTime(1);
@@ -882,28 +927,35 @@ describe("GhosttyTerminalSurface visibility", () => {
     async (visible) => {
       const harness = createHarness();
       let markCreated!: () => void;
+
       const created = new Promise<void>((resolve) => {
         markCreated = resolve;
       });
+
       let finishLoading!: () => void;
+
       const release = new Promise<void>((resolve) => {
         finishLoading = resolve;
       });
+
       const create = GhosttyTerminalCore.create;
       vi.spyOn(GhosttyTerminalCore, "create").mockImplementation(async (...args) => {
         const core = await create(...args);
         markCreated();
         await release;
+
         return core;
       });
       let currentVisible = !visible;
       const onReply = vi.fn();
+
       const pending = harness.create({
         onReply,
         get visible() {
           return currentVisible;
         },
       });
+
       await created;
       currentVisible = visible;
       harness.paint.mockClear();
@@ -911,16 +963,19 @@ describe("GhosttyTerminalSurface visibility", () => {
       const surface = await pending;
 
       expect(harness.snapshot).toHaveBeenCalledTimes(visible ? 1 : 0);
+
       if (!visible) expect(harness.paint).not.toHaveBeenCalled();
       surface.write("ready\x1b[5n");
       expect(onReply).toHaveBeenCalledWith("\x1b[0n");
       expect(harness.onData).not.toHaveBeenCalled();
+
       if (!visible) {
         expect(harness.frames.size).toBe(0);
         surface.setVisible(true);
       } else {
         harness.flushFrame();
       }
+
       expect(harness.renderedSnapshot.rowData[0]?.text).toContain("ready");
     },
   );
@@ -959,11 +1014,14 @@ describe("terminalLinkAtPositionWithRange", () => {
       },
       () => {},
     );
+
     try {
       core.write(text + " next");
       const rows = core.snapshot().rowData;
+
       for (let y = 0; y <= end.y; y += 1) {
         const lastColumn = y === end.y ? end.x : cols - 2;
+
         for (let x = 0; x <= lastColumn; x += 1) {
           expect(terminalLinkAtPositionWithRange(rows, y, x)).toEqual({
             text,
@@ -971,6 +1029,7 @@ describe("terminalLinkAtPositionWithRange", () => {
           });
         }
       }
+
       expect(terminalLinkAtPositionWithRange(rows, end.y, end.x + 1)).toBeNull();
     } finally {
       core.dispose();
@@ -979,16 +1038,19 @@ describe("terminalLinkAtPositionWithRange", () => {
 
   it("offers the location of a grep hit as the fallback only from the pointer on it", () => {
     const text = "./src/a.js:1:function inner() {";
+
     const row: GhosttyRow = {
       cells: Array.from(text, (character) => cell(character)),
       text,
       isWrapContinuation: false,
       wrapsToNext: false,
     };
+
     const whole = {
       text: "./src/a.js:1:function",
       range: { start: { x: 0, y: 0 }, end: { x: 20, y: 0 } },
     };
+
     expect(terminalLinkAtPositionWithRange([row], 0, 11)).toEqual({
       ...whole,
       fallback: { text: "./src/a.js:1", range: { start: { x: 0, y: 0 }, end: { x: 11, y: 0 } } },
@@ -1003,13 +1065,16 @@ describe("terminalLinkAtPositionWithRange", () => {
       isWrapContinuation,
       wrapsToNext: false,
     });
+
     const first = String.raw`"C:\Users\Jane `;
     const second = String.raw`Doe\index.ts":12:7`;
     const rows = [row(first, false), row(second, true)];
+
     const expected = {
       text: String.raw`C:\Users\Jane Doe\index.ts:12:7`,
       range: { start: { x: 1, y: 0 }, end: { x: second.length - 1, y: 1 } },
     };
+
     expect(terminalLinkAtPositionWithRange(rows, 0, first.length - 1)).toEqual(expected);
     expect(terminalLinkAtPositionWithRange(rows, 1, second.length - 1)).toEqual(expected);
     expect(terminalLinkAtPositionWithRange(rows, 0, 0)).toBeNull();
@@ -1021,6 +1086,7 @@ describe("terminalLinkAtPositionWithRange", () => {
       cell(""),
       ...Array.from("https://t3.codes", (character) => cell(character)),
     ];
+
     const row: GhosttyRow = {
       cells,
       text: cells
@@ -1049,6 +1115,7 @@ describe("terminalLinkAtPositionWithRange", () => {
       isWrapContinuation,
       wrapsToNext,
     });
+
     const rows = [
       row("https://example.", false),
       row("com/reference", true),
@@ -1084,12 +1151,14 @@ describe("terminalLinkAtPositionWithRange", () => {
       isWrapContinuation,
       wrapsToNext,
     });
+
     const headCut = [row("ple.com/missing", true), row("head", true)];
     expect(terminalLinkAtPositionWithRange(headCut, 0, 4)).toBeNull();
     const tailCut = [row("https://t3.codes", false, true)];
     expect(terminalLinkAtPositionWithRange(tailCut, 0, 8)).toBeNull();
     const complete = [row("https://t3.codes", false), row("", false)];
     expect(terminalLinkAtPositionWithRange(complete, 0, 8)?.text).toBe("https://t3.codes");
+
     const wideFull: GhosttyRow = {
       cells: [
         { ...cell("🙂"), wide: 1 },
@@ -1100,7 +1169,9 @@ describe("terminalLinkAtPositionWithRange", () => {
       isWrapContinuation: false,
       wrapsToNext: true,
     };
+
     expect(terminalLinkAtPositionWithRange([wideFull], 0, 8)).toBeNull();
+
     const unwrittenTail: GhosttyRow = {
       cells: [
         ...Array.from("https://t3.codes", (character) => cell(character)),
@@ -1111,6 +1182,7 @@ describe("terminalLinkAtPositionWithRange", () => {
       isWrapContinuation: false,
       wrapsToNext: false,
     };
+
     expect(terminalLinkAtPositionWithRange([unwrittenTail], 0, 8)?.text).toBe("https://t3.codes");
   });
 });
@@ -1161,6 +1233,7 @@ describe("applyTerminalCopyEvent", () => {
         this.selectionEnd = this.value.length;
       },
     };
+
     primeTerminalCopyInput(input, "git status");
     expect(applyTerminalCopyEvent("git status", null)).toEqual({
       preventDefault: false,
@@ -1237,11 +1310,13 @@ describe("terminalWheelDeltaRows", () => {
   it("accumulates fractional pixel deltas across events", () => {
     let remainder = 0;
     let scrolled = 0;
+
     for (let index = 0; index < 4; index += 1) {
       const result = terminalWheelDeltaRows({ deltaY: 5, deltaMode: 0 }, 16, 24, remainder);
       remainder = result.remainder;
       scrolled += result.rows;
     }
+
     expect(scrolled).toBe(1);
     expect(remainder).toBeCloseTo(4 / 16);
   });
@@ -1269,11 +1344,13 @@ describe("advanceTerminalSelectionClickSequence", () => {
       clientY: 30,
       timeStamp: 1_000,
     });
+
     const second = advanceTerminalSelectionClickSequence(first, {
       clientX: 22,
       clientY: 29,
       timeStamp: 1_200,
     });
+
     const third = advanceTerminalSelectionClickSequence(second, {
       clientX: 21,
       clientY: 31,

@@ -57,7 +57,8 @@ function layerElectronApp(
     removeCommandLineSwitch: () => Effect.void,
     onBeforeQuitForUpdate: (listener) => registerListener("before-quit-for-update", listener),
     on: (eventName, listener) =>
-      registerListener(eventName, listener as unknown as (...args: readonly unknown[]) => void),
+      // SAFETY: emitted events call each listener with the arguments its event defines.
+      registerListener(eventName, listener as (...args: readonly unknown[]) => void),
   } satisfies ElectronApp.ElectronApp["Service"]);
 }
 
@@ -114,6 +115,8 @@ describe("DesktopLifecycle", () => {
     (platform) => {
       const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
       let windowsDestroyed = false;
+
+      // SAFETY: the code under test only uses the DesktopEnvironment members this fake implements.
       const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
         platform,
         isDevelopment: false,
@@ -145,11 +148,14 @@ describe("DesktopLifecycle", () => {
           yield* Effect.yieldNow;
 
           let prevented = false;
+
+          // SAFETY: the code under test only touches the Event members this fake provides.
           const event = {
             preventDefault: () => {
               prevented = true;
             },
           } as Electron.Event;
+
           appListeners.get("before-quit")?.(event);
 
           assert.isFalse(
@@ -176,9 +182,11 @@ describe("DesktopLifecycle", () => {
       const quit = Effect.sync(() => {
         events.push("quit");
       }).pipe(Effect.andThen(Deferred.succeed(quitRequested, undefined)), Effect.asVoid);
+
       const destroyAll = Effect.sync(() => {
         events.push("destroy");
       });
+
       const flushMainWindowBounds = Effect.sync(() => {
         events.push("flush");
       });
@@ -193,6 +201,7 @@ describe("DesktopLifecycle", () => {
         isComplete: Deferred.isDone(allowShutdown),
       });
 
+      // SAFETY: the code under test only uses the DesktopEnvironment members this fake implements.
       const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
         platform: "darwin",
         isDevelopment: false,
@@ -213,6 +222,7 @@ describe("DesktopLifecycle", () => {
           const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
           yield* lifecycle.register;
 
+          // SAFETY: the code under test only touches the Event members this fake provides.
           const event = { preventDefault: () => undefined } as Electron.Event;
           appListeners.get("before-quit")?.(event);
 
@@ -231,10 +241,13 @@ describe("DesktopLifecycle", () => {
   it.effect("relaunches without the app link that launched it", () =>
     Effect.gen(function* () {
       const relaunched = yield* Deferred.make<Electron.RelaunchOptions>();
+
+      // SAFETY: the code under test only uses the DesktopEnvironment members this fake implements.
       const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
         platform: "linux",
         isDevelopment: false,
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
+
       const layer = DesktopLifecycle.layer.pipe(
         Layer.provideMerge(
           layerElectronApp(
@@ -256,6 +269,7 @@ describe("DesktopLifecycle", () => {
         const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
         yield* (yield* DesktopShutdown.DesktopShutdown).markComplete;
         yield* lifecycle.relaunch("network access changed");
+
         return yield* Deferred.await(relaunched);
       }).pipe(
         Effect.provide(layer),
@@ -276,14 +290,18 @@ describe("DesktopLifecycle", () => {
     Effect.gen(function* () {
       const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
       const exitCodes: number[] = [];
+
       const exit = (code: number) =>
         Effect.sync(() => {
           exitCodes.push(code);
         });
+
+      // SAFETY: the code under test only uses the DesktopEnvironment members this fake implements.
       const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
         platform: "darwin",
         isDevelopment: false,
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
+
       const layer = DesktopLifecycle.layer.pipe(
         Layer.provideMerge(layerElectronApp(appListeners, Effect.void, exit)),
         Layer.provideMerge(layerElectronTheme),
@@ -301,11 +319,14 @@ describe("DesktopLifecycle", () => {
           yield* lifecycle.register;
 
           let prevented = 0;
+
+          // SAFETY: the code under test only touches the Event members this fake provides.
           const event = {
             preventDefault: () => {
               prevented += 1;
             },
           } as Electron.Event;
+
           appListeners.get("before-quit")?.(event);
           appListeners.get("before-quit")?.(event);
           yield* TestClock.adjust("9999 millis");
@@ -345,8 +366,7 @@ describe("DesktopLifecycle", () => {
         isComplete: Effect.succeed(false),
       });
 
-      // SAFETY: DesktopLifecycle reads only platform, isDevelopment and appImagePath from the
-      // environment.
+      // SAFETY: the code under test only uses the DesktopEnvironment members this fake implements.
       const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
         platform: "linux",
         isDevelopment: false,
@@ -383,7 +403,7 @@ describe("DesktopLifecycle", () => {
 
           if (updaterQuit) {
             let prevented = false;
-            // SAFETY: the before-quit handler touches only the event's preventDefault.
+            // SAFETY: the code under test only touches the Event members this fake provides.
             appListeners.get("before-quit")?.({
               preventDefault: () => {
                 prevented = true;
@@ -404,13 +424,17 @@ describe("DesktopLifecycle", () => {
     Effect.gen(function* () {
       const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
       let activationCount = 0;
+
       const activate = Effect.sync(() => {
         activationCount += 1;
       });
+
+      // SAFETY: the code under test only uses the DesktopEnvironment members this fake implements.
       const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
         platform: "darwin",
         isDevelopment: false,
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
+
       const layer = DesktopLifecycle.layer.pipe(
         Layer.provideMerge(layerElectronApp(appListeners)),
         Layer.provideMerge(layerElectronTheme),

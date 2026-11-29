@@ -26,6 +26,7 @@ describe("secretProviderFromDraft", () => {
       new Set(["1password"]),
       { mode: "add" },
     );
+
     expect(Result.isFailure(blocked) && Object.keys(blocked.failure).toSorted()).toEqual([
       "account",
       "name",
@@ -34,11 +35,13 @@ describe("secretProviderFromDraft", () => {
 
   it("keeps the id when an edit renames the provider", () => {
     const id = SecretProviderId.make("personal");
+
     const result = secretProviderFromDraft(
       { name: "Personal (team)", account: "team.1password.com" },
       new Set(["personal"]),
       { mode: "edit", id },
     );
+
     expect(Result.isSuccess(result) && result.success).toEqual({
       id,
       config: {

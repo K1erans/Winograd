@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { type Types } from "effect";
 
 import { cn } from "~/lib/utils";
 
@@ -21,6 +22,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger, useTooltipScrollTracker } from "
 // Base UI's tooltip timing: open after a rest, reopen at once right after another closed.
 const OPEN_DELAY_MS = 600;
 const REOPEN_WINDOW_MS = 400;
+
 // Time to travel from the trigger into a hoverable popup.
 const CLOSE_GRACE_MS = 100;
 
@@ -60,11 +62,13 @@ interface SharedTooltipApi {
 
 function setAriaDescribedBy(element: HTMLElement, id: string, present: boolean) {
   const tokens = (element.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+
   const next = present
     ? tokens.includes(id)
       ? tokens
       : [...tokens, id]
     : tokens.filter((token) => token !== id);
+
   if (next.length > 0) element.setAttribute("aria-describedby", next.join(" "));
   else element.removeAttribute("aria-describedby");
 }
@@ -88,85 +92,112 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     current.current = next;
     setState(next);
   };
+
   const clearTimer = () => {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
     pending.current = null;
   };
+
   const findHoveredAncestor = (
     relatedTarget: EventTarget | null,
   ): [HTMLElement, HoveredTrigger] | null => {
     let node: Node | null = relatedTarget instanceof Node ? relatedTarget : null;
+
     while (node) {
       if (node instanceof HTMLElement) {
         const entry = hovered.current.get(node);
+
         if (entry) return [node, entry];
       }
+
       node = node.parentNode;
     }
+
     return null;
   };
+
   const [api] = useState<SharedTooltipApi>(() => {
     const show: SharedTooltipApi["show"] = (anchor, content, immediate) => {
       clearTimer();
+
       // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
       if (!current.current) flushSync(() => commit({ ...content, anchor, open: false }));
       const open = current.current?.open === true;
       const reopen = performance.now() - lastClosedAt.current < REOPEN_WINDOW_MS;
+
       if (immediate || open || reopen) {
         commit({ ...content, anchor, open: true });
+
         return;
       }
+
       pending.current = { ...content, anchor, open: true };
       timer.current = setTimeout(() => {
         const next = pending.current;
         pending.current = null;
+
         if (next) commit(next);
       }, OPEN_DELAY_MS);
     };
+
     const hover: SharedTooltipApi["hover"] = (anchor, content, onHover) => {
       hovered.current.set(anchor, { content, onHover });
       show(anchor, content, false);
       onHover();
     };
+
     const hide: SharedTooltipApi["hide"] = (anchor) => {
       if (pending.current?.anchor === anchor) {
         clearTimer();
+
         return;
       }
+
       if (current.current?.anchor !== anchor || !current.current.open) return;
       clearTimer();
       timer.current = setTimeout(() => {
         if (current.current?.open) lastClosedAt.current = performance.now();
+
         if (current.current) commit({ ...current.current, open: false });
       }, CLOSE_GRACE_MS);
     };
+
     return {
       hover,
       leave(anchor, relatedTarget) {
         hovered.current.delete(anchor);
         const isOwnActive = current.current?.anchor === anchor && current.current.open;
         const isOwnPending = pending.current?.anchor === anchor;
+
         if (isOwnActive || isOwnPending) {
           // Moving back onto an enclosing trigger fires no pointerenter there, so restore it here.
           const ancestor = findHoveredAncestor(relatedTarget);
+
           if (ancestor) {
             const [parentAnchor, parentEntry] = ancestor;
             hover(parentAnchor, parentEntry.content, parentEntry.onHover);
+
             return;
           }
         }
+
         hide(anchor);
       },
       show,
       refresh(anchor, content) {
         const existingHover = hovered.current.get(anchor);
+
         if (existingHover) hovered.current.set(anchor, { ...existingHover, content });
+
         if (pending.current?.anchor === anchor) {
           pending.current = { ...pending.current, ...content };
         }
+
         const active = current.current;
+
         if (!active || active.anchor !== anchor) return;
+
         if (
           active.contentKey === content.contentKey &&
           active.side === content.side &&
@@ -177,18 +208,23 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         ) {
           return;
         }
+
         commit({ ...active, ...content });
       },
       hide,
       dismiss(anchor) {
         clearTimer();
+
         if (current.current?.anchor !== anchor) return;
+
         if (current.current.open) lastClosedAt.current = 0;
         commit({ ...current.current, open: false });
       },
       release(anchor) {
         hovered.current.delete(anchor);
+
         if (pending.current?.anchor === anchor) clearTimer();
+
         if (current.current?.anchor === anchor && current.current.open) {
           commit({ ...current.current, open: false });
         }
@@ -204,6 +240,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!activeAnchor) return;
     setAriaDescribedBy(activeAnchor, popupId, true);
+
     return () => setAriaDescribedBy(activeAnchor, popupId, false);
   }, [activeAnchor, popupId]);
 
@@ -228,6 +265,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             onMouseEnter={() => api.holdOpen()}
             onMouseLeave={(event) => {
               const next = event.relatedTarget;
+
               if (next instanceof Node && state.anchor.contains(next)) return;
               api.hide(state.anchor);
             }}
@@ -262,6 +300,7 @@ export function useSharedTooltip(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes an open shared tooltip when its trigger's label changes, and closes it when the trigger is disabled
   useEffect(() => {
     if (!api || !anchorRef.current) return;
+
     if (enabled) api.refresh(anchorRef.current, content);
     // Only this trigger's own pending open or popup; another trigger's must survive.
     else api.release(anchorRef.current);
@@ -273,7 +312,9 @@ export function useSharedTooltip(
     },
     [api],
   );
+
   if (!api) return null;
+
   return {
     // Touch never opens it, as Base UI's mouseOnly trigger; taps also send compatibility mouse events.
     onPointerEnter: (event) => {
@@ -290,6 +331,7 @@ export function useSharedTooltip(
     onFocus: (event) => {
       // A wrapper's handler sees focus bubble from the control inside it, so check the focused element.
       const focused = event.target instanceof Element ? event.target : event.currentTarget;
+
       if (enabled && focused.matches(":focus-visible")) {
         anchorRef.current = event.currentTarget;
         api.show(event.currentTarget, content, true);
@@ -308,9 +350,13 @@ export function withSharedTooltip<Props>(
   tooltip: SharedTooltipTriggerProps,
   children?: ReactNode,
 ): ReactElement {
+  // SAFETY: a trigger's handler props, when set, are event handlers; they are only called with the event.
   const own = element.props as Handlers;
   const merged: Record<string, (event: never) => void> = {};
+
+  // SAFETY: `tooltip` comes from useSharedTooltip's literal, so its keys are exactly the trigger prop names.
   for (const key of Object.keys(tooltip) as Array<keyof SharedTooltipTriggerProps>) {
+    // SAFETY: every trigger prop is an event handler, and it is only forwarded its own event.
     const shared = tooltip[key] as (event: never) => void;
     const mine = own[key];
     merged[key] = mine
@@ -320,6 +366,8 @@ export function withSharedTooltip<Props>(
         }
       : shared;
   }
+
+  // SAFETY: `merged` holds only trigger handler props, which every tooltip trigger element accepts.
   return children === undefined
     ? cloneElement(element, merged as Partial<Props>)
     : cloneElement(element, merged as Partial<Props>, children);
@@ -328,8 +376,11 @@ export function withSharedTooltip<Props>(
 // A disabled control gets no pointer events, so its tooltip is unreachable anyway; treating it as a
 // disabled trigger also closes a tooltip that was open when the control became disabled.
 function renderedDisabled(element: ReactElement): boolean {
+  // SAFETY: element props are an object; both fields are read as unknown and checked before use.
   const props = element.props as { disabled?: unknown; render?: unknown };
+
   if (props.disabled === true) return true;
+
   return isValidElement(props.render) && renderedDisabled(props.render);
 }
 
@@ -356,19 +407,25 @@ export function SharedTooltipTrigger({
   disabled?: boolean | undefined;
 }) {
   const inactive = disabled === true || renderedDisabled(render);
-  const tooltip = useSharedTooltip(
-    {
-      render: () => label,
-      contentKey: label,
-      side,
-      ...(align ? { align } : {}),
-      ...(sideOffset === undefined ? {} : { sideOffset }),
-      ...(variant ? { variant } : {}),
-      ...(className ? { className } : {}),
-    },
-    !inactive,
-  );
+
+  const content: Types.Mutable<SharedTooltipContent> = {
+    render: () => label,
+    contentKey: label,
+    side,
+  };
+
+  if (align) content.align = align;
+
+  if (sideOffset !== undefined) content.sideOffset = sideOffset;
+
+  if (variant) content.variant = variant;
+
+  if (className) content.className = className;
+
+  const tooltip = useSharedTooltip(content, !inactive);
+
   if (tooltip) return withSharedTooltip(render, tooltip, children);
+
   return (
     <Tooltip disabled={inactive}>
       <TooltipTrigger render={render}>{children}</TooltipTrigger>

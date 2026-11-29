@@ -4,6 +4,7 @@ import { type ComponentProps, type ReactNode, type RefObject } from "react";
 
 import { Command, CommandFooter, CommandInput, CommandPanel } from "./ui/command";
 import { Kbd, KbdGroup } from "./ui/kbd";
+import { cn } from "../lib/utils";
 
 /**
  * A view replacing another inside an open dialog mounts with focus on the body,
@@ -12,6 +13,7 @@ import { Kbd, KbdGroup } from "./ui/kbd";
  */
 function claimFocusInOpenDialog(input: HTMLInputElement) {
   const active = input.ownerDocument.activeElement;
+
   if (
     active === null ||
     active === input.ownerDocument.body ||
@@ -33,8 +35,10 @@ function restorePendingSelection(
   pendingSelectionRef: RefObject<PendingInputSelection | null> | undefined,
 ) {
   const selection = pendingSelectionRef?.current;
+
   if (!pendingSelectionRef || !selection) return;
   pendingSelectionRef.current = null;
+
   if (input.value !== selection.value) return;
   input.setSelectionRange(selection.start, selection.end, selection.direction ?? undefined);
 }
@@ -81,13 +85,11 @@ export function CommandPaletteContent({
           {inputAccessory}
         </div>
         <CommandPanel
-          className={
-            panelSize === "fill"
-              ? "flex min-h-0 flex-1 flex-col"
-              : panelSize === "tall-list"
-                ? "max-h-[min(34rem,76vh)]"
-                : "flex max-h-[min(28rem,70vh)] min-h-0 flex-col"
-          }
+          className={cn(
+            panelSize === "fill" && "flex min-h-0 flex-1 flex-col",
+            panelSize === "tall-list" && "max-h-[min(34rem,76vh)]",
+            panelSize === "list" && "flex max-h-[min(28rem,70vh)] min-h-0 flex-col",
+          )}
         >
           {children}
         </CommandPanel>

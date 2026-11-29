@@ -8,6 +8,7 @@ import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 export function AndroidNavigationAppearanceSection() {
   const gt = useGT();
   const { isReady, androidNavigationStyle, setAndroidNavigationStyle } = useAppearancePreferences();
+
   return (
     <SettingsSection title={gt("Navigation", { $context: "navigation bar style" })}>
       <View accessibilityRole="radiogroup">

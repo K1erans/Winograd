@@ -33,10 +33,12 @@ vi.mock("../../connection/catalog", () => ({
 }));
 
 vi.mock("./cloud-drafts", () => ({ removeCloudEnvironments: {} }));
+
 vi.mock("./connectOnboarding", () => ({
   clearConnectOnboardingRequest: vi.fn(),
   requestConnectOnboarding: vi.fn(),
 }));
+
 vi.mock("../../state/use-composer-drafts", () => ({
   getComposerCloudAccountId: vi.fn(async () => null),
   restoreCloudComposerDrafts: vi.fn(async () => undefined),
@@ -60,16 +62,23 @@ type ClerkListener = (resources: { readonly user: { readonly id: string } | null
 
 function fakeClerk() {
   const listeners = new Set<ClerkListener>();
+
+  // SAFETY: the account service reads only the session and subscribes through addListener.
   const clerk = {
     session: null,
     addListener: (listener: ClerkListener) => {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
     },
-  } as unknown as Parameters<typeof cloudAccountService.attach>[0];
+  } as Parameters<typeof cloudAccountService.attach>[0];
+
   const emit = (userId: string | null) => {
     for (const listener of listeners) listener({ user: userId === null ? null : { id: userId } });
   };
+
   return { clerk, emit };
 }
 

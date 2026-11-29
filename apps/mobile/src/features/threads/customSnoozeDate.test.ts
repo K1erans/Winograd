@@ -32,12 +32,14 @@ describe("custom snooze calendar conversion", () => {
     { language: "fr", catalog: "fr", dateLabel: "5 mai" },
   ])("labels the picked date and time for the $language preference", (test) => {
     const date = new Date(2027, 4, 5, 14, 30);
+
     const { catalogLocale, formattingLocale } = resolveLocaleSelection(
       test.language,
       ["it-IT", "en-GB"],
       SUPPORTED_LOCALES,
       DEFAULT_LOCALE,
     );
+
     expect(catalogLocale).toBe(test.catalog);
     expect(snoozePickerLabels(date, formattingLocale, true)).toEqual({
       date: test.dateLabel,

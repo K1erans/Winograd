@@ -16,17 +16,21 @@ const queued = (status = "queued"): ReadonlyArray<QueuedRunStatus> => [{ id: RUN
 function setup(initialRuns: ReadonlyArray<QueuedRunStatus> | null = queued()) {
   const registry = AtomRegistry.make();
   const runs = Atom.make<ReadonlyArray<QueuedRunStatus> | null>(initialRuns);
+
   const store = makeQueuedRunEditStore<{ readonly runId: RunId; readonly text: string }>({
     registry,
     label: "test-queued-run-edits",
   });
+
   const exits: Array<{ threadKey: string; text: string }> = [];
+
   const begin = () =>
     store.begin(
       "env:thread",
       { runId: RUN, text: "draft" },
       { runs, onRunLeftQueue: (threadKey, edit) => exits.push({ threadKey, text: edit.text }) },
     );
+
   return { registry, runs, store, exits, begin };
 }
 
@@ -166,28 +170,36 @@ describe("makeQueuedRunEditStore", () => {
   it("holds the thread's runs only while an edit is open and watching", () => {
     // The registry removes idle nodes in a scheduled task; the test runs those tasks itself.
     const tasks: Array<() => void> = [];
+
     const registry = AtomRegistry.make({
       scheduleTask: (task) => {
         tasks.push(task);
+
         return () => {};
       },
     });
+
     const settle = () => {
       for (const task of tasks.splice(0)) task();
     };
+
     const source = Atom.make<ReadonlyArray<QueuedRunStatus> | null>(queued());
     let mounted = 0;
+
     const runs = Atom.make((get) => {
       mounted += 1;
       get.addFinalizer(() => {
         mounted -= 1;
       });
+
       return get(source);
     });
+
     const store = makeQueuedRunEditStore<{ readonly runId: RunId }>({
       registry,
       label: "test-queued-run-edits",
     });
+
     const begin = () =>
       store.begin("env:thread", { runId: RUN }, { runs, onRunLeftQueue: () => {} });
 
@@ -221,27 +233,34 @@ describe("makeQueuedRunsAtom", () => {
 
   function setupWatched() {
     const registry = AtomRegistry.make();
+
     const snapshot = Atom.make<{ threads: ReadonlyArray<ReturnType<typeof thread>> } | null>({
       threads: [thread()],
     });
+
     let detailReads = 0;
     const detailStatus = Atom.make("live");
     const detail = Atom.make<ReadonlyArray<QueuedRunStatus> | null>(queued());
+
     const runs = makeQueuedRunsAtom({
       threadId: "thread-1",
       snapshot,
       detailStatus,
       runs: Atom.make((get) => {
         detailReads += 1;
+
         return get(detail);
       }),
     });
+
     const store = makeQueuedRunEditStore<{ readonly runId: RunId }>({
       registry,
       label: "test-queued-run-edits",
     });
+
     const exits: Array<string> = [];
     store.begin("env:thread", { runId: RUN }, { runs, onRunLeftQueue: (key) => exits.push(key) });
+
     return {
       registry,
       snapshot,

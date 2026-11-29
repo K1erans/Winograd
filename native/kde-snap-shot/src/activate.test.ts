@@ -4,29 +4,48 @@ import * as NodeVM from "node:vm";
 import { expect, it } from "vite-plus/test";
 
 const source = await NodeFSP.readFile(new URL("./activate.js", import.meta.url), "utf8");
+
 function signal() {
   const callbacks: Array<(...args: unknown[]) => void> = [];
+
   return {
     connect: (callback: (...args: unknown[]) => void) => callbacks.push(callback),
     emit: (...args: unknown[]) => callbacks.forEach((callback) => callback(...args)),
   };
 }
+
+interface TestWindow {
+  pid: number;
+  caption: string;
+  minimized: boolean;
+  captionChanged: ReturnType<typeof signal>;
+}
+
+interface ActivateReply {
+  activated: boolean;
+}
+
+interface TestWorkspace {
+  windowList: () => Array<TestWindow>;
+  activeWindow: TestWindow | undefined;
+  windowAdded: ReturnType<typeof signal>;
+  windowActivated: ReturnType<typeof signal>;
+}
+
 function fixture() {
-  const windows: Array<{
-    pid: number;
-    caption: string;
-    minimized: boolean;
-    captionChanged: ReturnType<typeof signal>;
-  }> = [];
-  const replies: unknown[] = [];
-  const workspace = {
+  const windows: Array<TestWindow> = [];
+  const replies: Array<ActivateReply> = [];
+
+  const workspace: TestWorkspace = {
     windowList: () => windows,
-    activeWindow: undefined as (typeof windows)[number] | undefined,
+    activeWindow: undefined,
     windowAdded: signal(),
     windowActivated: signal(),
   };
+
   const timeout = signal();
   let stopped = false;
+
   class Timer {
     timeout = timeout;
     start() {}
@@ -34,6 +53,7 @@ function fixture() {
       stopped = true;
     }
   }
+
   return {
     windows,
     workspace,
@@ -46,7 +66,7 @@ function fixture() {
         QTimer: Timer,
         targetPid: 123,
         targetTitle: "Draft",
-        reply: (value: unknown) => replies.push(value),
+        reply: (value: ActivateReply) => replies.push(value),
       }),
   };
 }

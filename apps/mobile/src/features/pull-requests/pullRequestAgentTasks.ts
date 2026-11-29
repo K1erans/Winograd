@@ -16,6 +16,7 @@ export function pullRequestAgentThread(
   threadId?: string,
 ) {
   if (threadId) return threads.find((thread) => thread.id === threadId);
+
   return threads.length === 1 && !threads[0]?.settled && !threads[0]?.archivedAt
     ? threads[0]
     : undefined;
@@ -29,6 +30,7 @@ export function pullRequestAgentThreadActions(
 ): MenuAction[] {
   const active: MenuAction[] = [];
   const settled: MenuAction[] = [];
+
   for (const thread of threads) {
     const action = {
       id: `${task}:${thread.id}`,
@@ -41,8 +43,10 @@ export function pullRequestAgentThreadActions(
       image: "bubble.left.and.bubble.right",
       attributes: { disabled: task !== "ask" && Boolean(thread.archivedAt) },
     };
+
     (thread.settled ? settled : active).push(action);
   }
+
   return [
     ...(canAsk
       ? [{ id: `${task}:new`, title: resolve(msg("Start a new thread")), image: "plus" }]
@@ -59,6 +63,7 @@ export function pullRequestAgentPrompt(
   terminology: ChangeRequestTerminology,
 ): string {
   const { shortLabel, singular } = terminology;
+
   switch (task) {
     case "ask":
       return "";
@@ -83,6 +88,7 @@ export function pullRequestAgentActions(
   resolve: MessageResolver = m,
 ) {
   const term = changeRequestTermKind(sourceControlClients.get(pr.provider).changeRequest);
+
   return [
     {
       task: "ask",
@@ -126,6 +132,7 @@ export function appendPullRequestAgentPrompt(
   previousPrompt?: string,
 ): string {
   const prompt = pullRequestAgentPrompt(task, terminology);
+
   const kept = !previousPrompt
     ? text
     : text === previousPrompt
@@ -133,6 +140,8 @@ export function appendPullRequestAgentPrompt(
       : text.trimEnd().endsWith(`\n\n${previousPrompt}`)
         ? text.trimEnd().slice(0, -(previousPrompt.length + 2))
         : text;
+
   if (!prompt || kept.trimEnd().endsWith(prompt)) return kept;
+
   return kept.trim().length ? `${kept.trimEnd()}\n\n${prompt}` : prompt;
 }

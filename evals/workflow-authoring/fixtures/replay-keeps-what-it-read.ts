@@ -12,8 +12,11 @@ export default [
         { returns: Schema.Number },
         Effect.sync(() => Date.now()),
       );
+
       const signal = yield* wait("go", { returns: Schema.String });
+
       if (Option.isNone(signal)) return yield* stop("no signal");
+
       return `${payload.label}:${time}:${signal.value}`;
     }),
   ),

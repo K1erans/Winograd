@@ -8,6 +8,7 @@ describe("rankProvidersByMetric", () => {
       { provider: "codex" as const, totalTokens: 100, costUsd: 20 },
       { provider: "claude" as const, totalTokens: 200, costUsd: 10 },
     ];
+
     const providers = ["codex", "claude"] as const;
 
     expect(rankProvidersByMetric(providers, totals, "tokens")).toEqual(["claude", "codex"]);
@@ -20,6 +21,7 @@ describe("rankProvidersByMetric", () => {
       { provider: "claude" as const, totalTokens: 10, costUsd: 1 },
       { provider: "grok" as const, totalTokens: 20, costUsd: 2 },
     ];
+
     const providers = ["claude", "codex", "grok"] as const;
 
     expect(rankProvidersByMetric(providers, totals, "tokens")).toEqual(["grok", "claude", "codex"]);

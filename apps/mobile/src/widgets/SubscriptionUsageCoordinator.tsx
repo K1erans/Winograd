@@ -30,10 +30,12 @@ function makeSnapshotAtom(resolve: MessageResolver) {
 
 function snapshotAtom(locale: string, resolve: MessageResolver) {
   let atom = snapshotAtoms.get(locale);
+
   if (atom === undefined) {
     atom = makeSnapshotAtom(resolve);
     snapshotAtoms.set(locale, atom);
   }
+
   return atom;
 }
 
@@ -44,6 +46,7 @@ export function SubscriptionUsageCoordinator() {
     themeVariablesByAppearance,
     isReady: appearanceReady,
   } = useAppearancePreferences();
+
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const resolve = useMessages();
   const locale = useLocale();
@@ -59,8 +62,8 @@ export function SubscriptionUsageCoordinator() {
           theme: createWidgetTheme(themeMode, themeVariablesByAppearance),
         }),
       )
-      .catch((error: unknown) => {
-        console.warn("Could not update subscription usage widget", error);
+      .catch((cause: unknown) => {
+        console.warn("Could not update subscription usage widget", cause);
       });
   }, [
     catalog.isReady,
@@ -71,11 +74,13 @@ export function SubscriptionUsageCoordinator() {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Android stores resolved colors; System appearance changes must republish them.
     androidAppearance,
   ]);
+
   const republishActivity = useEffectEvent(() => {
-    republishAgentActivityWidget(resolve).catch((error: unknown) => {
-      console.warn("Could not update agent activity widget", error);
+    republishAgentActivityWidget(resolve).catch((cause: unknown) => {
+      console.warn("Could not update agent activity widget", cause);
     });
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- republishes the agent activity widget's copy in the new UI language
   useEffect(
     () => republishActivity(),
@@ -84,5 +89,6 @@ export function SubscriptionUsageCoordinator() {
       locale,
     ],
   );
+
   return null;
 }

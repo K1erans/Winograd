@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 function createStorage(overrides: Partial<Storage> = {}): Storage {
   const store = new Map<string, string>();
+
   return {
     clear: () => store.clear(),
     getItem: (key) => store.get(key) ?? null,
@@ -33,6 +34,7 @@ describe("local storage errors", () => {
     vi.stubGlobal("window", {
       get localStorage() {
         if (blocked) throw new Error("storage unavailable");
+
         return storage;
       },
     });

@@ -26,6 +26,7 @@ function SidebarColumnHeader(
   const searchBarRef = useRef<SearchBarCommands>(null);
   useHardwareKeyboardCommand("focusSearch", () => {
     const focus = () => searchBarRef.current?.focus();
+
     if (!sidebar.visible) {
       sidebar.onRequestVisibility();
       // Focus once the revealed sidebar has slid in.
@@ -33,8 +34,10 @@ function SidebarColumnHeader(
     } else {
       focus();
     }
+
     return true;
   });
+
   const items = createWorkspaceListHeaderItems({
     filter: {
       accessibilityLabel: gt("Filter threads"),

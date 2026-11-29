@@ -23,6 +23,7 @@ const message = (id: string, role: "user" | "assistant", streaming = false): Tim
     updatedAt: at,
   },
 });
+
 const command = (program: string): TimelineEntry => ({
   kind: "work",
   id: program,
@@ -38,6 +39,7 @@ const command = (program: string): TimelineEntry => ({
     toolLifecycleStatus: "inProgress",
   },
 });
+
 const prompt = message("prompt", "user");
 
 const announcer = (props: Partial<ComponentProps<typeof ThreadActivityAnnouncer>>) => (
@@ -57,6 +59,7 @@ const announcer = (props: Partial<ComponentProps<typeof ThreadActivityAnnouncer>
 
 const regions = (container: HTMLElement) => {
   const [detail, status] = container.querySelectorAll<HTMLElement>('[aria-live="polite"]');
+
   return { detail: detail!, status: status! };
 };
 
@@ -66,6 +69,7 @@ describe("ThreadActivityAnnouncer", () => {
     await using screen = await render(announcer({ status: "idle", runStatus: "completed" }), {
       router: false,
     });
+
     const { detail, status } = regions(screen.container);
     {
       // Restored before the assertions, which poll on real timers.
@@ -87,6 +91,7 @@ describe("ThreadActivityAnnouncer", () => {
     await using screen = await render(announcer({ status: "idle", runStatus: "completed" }), {
       router: false,
     });
+
     const { detail } = regions(screen.container);
     const entries = [prompt, command("git")];
     const heard: string[] = [];
@@ -111,10 +116,12 @@ describe("ThreadActivityAnnouncer", () => {
     await using screen = await render(announcer({ status: "idle", runStatus: "completed" }), {
       router: false,
     });
+
     const { detail, status } = regions(screen.container);
     const entries = [prompt, message("Checking the repo", "assistant"), command("git")];
     const heard: Array<[status: string, detail: string]> = [];
     using _timers = fakeTimers();
+
     for (const props of [
       {},
       { entries },
@@ -124,6 +131,7 @@ describe("ThreadActivityAnnouncer", () => {
       await screen.rerender(announcer(props));
       heard.push([status.textContent, detail.textContent]);
     }
+
     await act(() => vi.advanceTimersByTime(2_000));
     heard.push([status.textContent, detail.textContent]);
 
@@ -141,6 +149,7 @@ describe("ThreadActivityAnnouncer", () => {
     await using screen = await render(announcer({ status: "idle", runStatus: "completed" }), {
       router: false,
     });
+
     const { detail, status } = regions(screen.container);
     await screen.rerender(announcer({}));
     await screen.rerender(

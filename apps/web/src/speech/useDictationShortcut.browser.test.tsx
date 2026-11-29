@@ -1,12 +1,15 @@
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { createRef, type RefObject, useRef } from "react";
+import type { Types } from "effect";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { useDictationShortcut, type DictationKeyHandlers } from "./useDictationShortcut";
 import { useDictationSubmissionShortcut } from "./useDictationSubmissionShortcut";
 
+// SAFETY: the literal only widens to the dictation modes tests switch between.
 const settings = vi.hoisted(() => ({ mode: "hold" as "hold" | "auto" | "toggle" }));
+
 vi.mock("../hooks/useSettings", () => ({ useClientSettings: () => settings.mode }));
 
 type ShortcutInput = Parameters<typeof useDictationShortcut>[0];
@@ -20,15 +23,23 @@ function Probe({
   targetRef?: RefObject<HTMLElement | null>;
   subscribeKeys?: ShortcutInput["subscribeKeys"];
 }) {
-  useDictationShortcut({
+  const input: Types.Mutable<ShortcutInput> = {
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     speech,
     disabled: false,
     terminalOpen: false,
     modelPickerOpen: false,
-    ...(targetRef ? { targetRef } : {}),
-    ...(subscribeKeys ? { subscribeKeys, ownsFocus: () => true } : {}),
-  });
+  };
+
+  if (targetRef) input.targetRef = targetRef;
+
+  if (subscribeKeys) {
+    input.subscribeKeys = subscribeKeys;
+    input.ownsFocus = () => true;
+  }
+
+  useDictationShortcut(input);
+
   return null;
 }
 
@@ -47,6 +58,7 @@ const press = (repeat = false) =>
 
 function actions(available: boolean, mode: typeof settings.mode = "hold") {
   settings.mode = mode;
+
   return {
     available,
     state: { phase: "idle" as const, error: null, errorAction: null },
@@ -80,9 +92,11 @@ it("stops on a new press when the OS omitted keyup, but ignores autorepeat", asy
 it("finishes a released hold after startup even if the chord was pressed again while preparing", async () => {
   const speech = actions(true);
   let finishStart!: () => void;
+
   const startup = new Promise<void>((resolve) => {
     finishStart = resolve;
   });
+
   speech.start.mockReturnValue(startup);
   await using screen = await render(<Probe speech={speech} />);
   press();
@@ -132,6 +146,7 @@ it("lets Escape in another dictation editor reach that editor instead of canceli
   const speech = recording();
   const commentRef = createRef<HTMLTextAreaElement>();
   const editorEscape = vi.fn();
+
   await using screen = await render(
     <>
       <Probe speech={speech} />
@@ -148,6 +163,7 @@ it("lets Escape in another dictation editor reach that editor instead of canceli
       </div>
     </>,
   );
+
   for (const control of [
     screen.getByRole("textbox", { name: "Comment" }).element(),
     screen.getByRole("button", { name: "Cancel" }).element(),
@@ -156,6 +172,7 @@ it("lets Escape in another dictation editor reach that editor instead of canceli
     control.focus();
     control.dispatchEvent(escape());
   }
+
   expect(speech.cancel).not.toHaveBeenCalled();
   expect(editorEscape).toHaveBeenCalledTimes(2);
 });
@@ -164,6 +181,7 @@ it("lets Escape in another editor of the recording editor's dialog reach that ed
   const speech = recording();
   const replyRef = createRef<HTMLTextAreaElement>();
   const otherReplyRef = createRef<HTMLTextAreaElement>();
+
   await using screen = await render(
     <>
       <Probe speech={speech} targetRef={replyRef} />
@@ -174,7 +192,9 @@ it("lets Escape in another editor of the recording editor's dialog reach that ed
       </div>
     </>,
   );
+
   const other = screen.getByRole("textbox", { name: "Reply B" }).element();
+
   if (!(other instanceof HTMLElement)) throw new Error("expected a reply editor");
   other.focus();
   other.dispatchEvent(escape());
@@ -184,6 +204,7 @@ it("lets Escape in another editor of the recording editor's dialog reach that ed
 it("lets Escape close a modal opened over the recording before canceling it", async () => {
   const speech = recording();
   const closeImage = vi.fn();
+
   await using screen = await render(
     <>
       <Probe speech={speech} />
@@ -199,7 +220,9 @@ it("lets Escape close a modal opened over the recording before canceling it", as
       </div>
     </>,
   );
+
   const close = screen.getByRole("button", { name: "Close" }).element();
+
   if (!(close instanceof HTMLElement)) throw new Error("expected the image dialog's button");
   close.focus();
   close.dispatchEvent(escape());
@@ -211,6 +234,7 @@ it("cancels the recording on Escape outside other shown dictation editors", asyn
   const speech = recording();
   const reviewRef = createRef<HTMLTextAreaElement>();
   const commentRef = createRef<HTMLTextAreaElement>();
+
   await using screen = await render(
     <>
       <Probe speech={speech} targetRef={reviewRef} />
@@ -225,6 +249,7 @@ it("cancels the recording on Escape outside other shown dictation editors", asyn
       </div>
     </>,
   );
+
   for (const control of [
     screen.getByRole("textbox", { name: "Search" }).element(),
     screen.getByRole("button", { name: "Submit" }).element(),
@@ -233,6 +258,7 @@ it("cancels the recording on Escape outside other shown dictation editors", asyn
     control.focus();
     control.dispatchEvent(escape());
   }
+
   expect(speech.cancel).toHaveBeenCalledTimes(2);
 });
 
@@ -245,6 +271,7 @@ it.each([
     const composer = previewRecords ? actions(true) : recording();
     const preview = previewRecords ? recording() : actions(true);
     let relayed: DictationKeyHandlers | undefined;
+
     await using _screen = await render(
       <>
         <Probe speech={composer} />
@@ -252,11 +279,13 @@ it.each([
           speech={preview}
           subscribeKeys={(handlers) => {
             relayed = handlers;
+
             return () => {};
           }}
         />
       </>,
     );
+
     relayed?.keydown(escape());
     expect(composer.cancel).not.toHaveBeenCalled();
     expect(preview.cancel).toHaveBeenCalledTimes(previewRecords ? 1 : 0);
@@ -266,6 +295,7 @@ it.each([
 function SubmissionProbe({ onKeyDown }: { onKeyDown: (event: KeyboardEvent) => void }) {
   const formRef = useRef<HTMLFormElement>(null);
   useDictationSubmissionShortcut({ enabled: true, formRef, onKeyDown });
+
   return (
     <>
       <div data-testid="timeline" tabIndex={0}>
@@ -280,6 +310,7 @@ function SubmissionProbe({ onKeyDown }: { onKeyDown: (event: KeyboardEvent) => v
 it("submits dictation on Enter while the chat timeline has focus", async () => {
   const onKeyDown = vi.fn();
   await using screen = await render(<SubmissionProbe onKeyDown={onKeyDown} />);
+  // SAFETY: the timeline test id marks an HTML div.
   (screen.getByTestId("timeline").element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
   expect(onKeyDown).toHaveBeenCalledOnce();
@@ -288,8 +319,10 @@ it("submits dictation on Enter while the chat timeline has focus", async () => {
 it("leaves dictation Enter to a focused button or field", async () => {
   const onKeyDown = vi.fn();
   await using screen = await render(<SubmissionProbe onKeyDown={onKeyDown} />);
+  // SAFETY: the Copy button is an HTML button element.
   (screen.getByRole("button", { name: "Copy" }).element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
+  // SAFETY: the Search textbox is an HTML input element.
   (screen.getByRole("textbox", { name: "Search" }).element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
   expect(onKeyDown).not.toHaveBeenCalled();

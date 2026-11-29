@@ -20,19 +20,23 @@ import {
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { type ReleaseChannel, releaseResourceAttributes } from "@t3tools/shared/releaseResource";
 import packageJson from "../package.json" with { type: "json" };
+import { Predicate } from "effect";
 
 // Official release workflows set this telemetry channel; other builds report dev.
 // Unlike __T3CODE_BUILD_CHANNEL__, this is not the sign-in page's latest/nightly channel.
 declare const __T3CODE_TELEMETRY_CHANNEL__: ReleaseChannel | undefined;
+
 export const telemetryChannel: ReleaseChannel =
   typeof __T3CODE_TELEMETRY_CHANNEL__ === "undefined" ? "dev" : __T3CODE_TELEMETRY_CHANNEL__;
 
 export const DEFAULT_PORT = 3773;
 
 export const RuntimeMode = Schema.Literals(["web", "desktop"]);
+
 export type RuntimeMode = typeof RuntimeMode.Type;
 
 export const StartupPresentation = Schema.Literals(["browser", "headless"]);
+
 export type StartupPresentation = typeof StartupPresentation.Type;
 
 export interface ServerDerivedPaths {
@@ -147,15 +151,18 @@ export const deriveServerPaths = Effect.fn(function* (
   options: DeriveServerPathsOptions = {},
 ): Effect.fn.Return<ServerDerivedPaths, never, Path.Path> {
   const { join } = yield* Path.Path;
+
   const stateDir = join(
     baseDir,
     devUrl !== undefined && !options.baseDirIsExplicit ? "dev" : "userdata",
   );
+
   const dbPath = join(stateDir, "statev2.sqlite");
   const attachmentsDir = join(stateDir, "attachments");
   const logsDir = join(stateDir, "logs");
   const providerLogsDir = join(logsDir, "provider");
   const providerStatusCacheDir = join(baseDir, "caches");
+
   return {
     stateDir,
     dbPath,
@@ -185,11 +192,13 @@ export const ensureServerDirectories = Effect.fn(function* (derivedPaths: Server
   const path = yield* Path.Path;
 
   yield* fs.makeDirectory(derivedPaths.stateDir, { recursive: true });
+
   // Only before the database exists: a No_COW WAL beside an existing copy-on-write database
   // could not be reflinked into one backup folder with it. When unsure, leave the folder as is.
   if (!(yield* fs.exists(derivedPaths.dbPath).pipe(Effect.orElseSucceed(() => true)))) {
     yield* Effect.promise(() => markNoCopyOnWrite(derivedPaths.stateDir));
   }
+
   yield* Effect.all(
     [
       fs.makeDirectory(derivedPaths.logsDir, { recursive: true }),
@@ -218,6 +227,7 @@ export const ensureServerDirectories = Effect.fn(function* (derivedPaths: Server
     attachmentsDir: derivedPaths.attachmentsDir,
     nowMs: yield* Clock.currentTimeMillis,
   });
+
   if (swept.deleted > 0) {
     yield* Effect.logInfo("Removed expired attachment uploads.", { deleted: swept.deleted });
   }
@@ -229,12 +239,13 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
 ) {
   const devUrl = undefined;
   const fs = yield* FileSystem.FileSystem;
-  const baseDir =
-    typeof baseDirOrPrefix === "string"
-      ? baseDirOrPrefix
-      : // macOS temp dirs live under the /var -> /private/var symlink; storage cleanup's
-        // symlink guards compare resolved paths, so generated test dirs must be real paths.
-        yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: baseDirOrPrefix.prefix }));
+
+  const baseDir = Predicate.isString(baseDirOrPrefix)
+    ? baseDirOrPrefix
+    : // macOS temp dirs live under the /var -> /private/var symlink; storage cleanup's
+      // symlink guards compare resolved paths, so generated test dirs must be real paths.
+      yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: baseDirOrPrefix.prefix }));
+
   const derivedPaths = yield* deriveServerPaths(baseDir, devUrl);
   yield* ensureServerDirectories(derivedPaths);
 
@@ -283,19 +294,24 @@ export const resolveStaticDir = Effect.fn(function* () {
   const { join, resolve } = yield* Path.Path;
   const { exists } = yield* FileSystem.FileSystem;
   const bundledClient = resolve(join(import.meta.dirname, "client"));
+
   const bundledStat = yield* exists(join(bundledClient, "index.html")).pipe(
     Effect.orElseSucceed(() => false),
   );
+
   if (bundledStat) {
     return bundledClient;
   }
 
   const monorepoClient = resolve(join(import.meta.dirname, "../../web/dist"));
+
   const monorepoStat = yield* exists(join(monorepoClient, "index.html")).pipe(
     Effect.orElseSucceed(() => false),
   );
+
   if (monorepoStat) {
     return monorepoClient;
   }
+
   return undefined;
 });

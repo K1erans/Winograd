@@ -15,13 +15,16 @@ export function createTerminalOutputWriter(
 
   async function drain() {
     let recovering = false;
+
     try {
       while (pending !== null) {
         if (disposed) return;
         const output = pending;
         pending = null;
         const update = readTerminalOutputUpdate(output, cursor);
+
         if (update.type === "none") continue;
+
         try {
           await writeOutput(update.data, update.type === "reset");
         } catch (error) {
@@ -30,10 +33,12 @@ export function createTerminalOutputWriter(
           // once per drain; a persistent native failure must settle instead of spinning.
           cursor = INITIAL_TERMINAL_OUTPUT_CURSOR;
           pending ??= output;
+
           if (recovering) throw error;
           recovering = true;
           continue;
         }
+
         cursor = update.cursor;
       }
     } finally {
@@ -46,6 +51,7 @@ export function createTerminalOutputWriter(
       if (disposed) return Promise.resolve();
       pending = output;
       draining ??= Promise.resolve().then(drain);
+
       return draining;
     },
     dispose() {

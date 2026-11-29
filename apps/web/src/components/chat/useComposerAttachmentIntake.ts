@@ -3,6 +3,7 @@ import { m } from "~/i18n/messages";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
   type ChatFileAttachment,
+  PastedTextAttachmentSource,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -118,6 +119,7 @@ export function useComposerAttachmentIntake(input: {
     removeComposerImageFromDraft,
     insertAttachmentReferences,
   } = input;
+
   const pastedTextFileNamesRef = useRef<{ targetKey: string; names: Set<string> }>({
     targetKey: "",
     names: new Set(),
@@ -132,6 +134,7 @@ export function useComposerAttachmentIntake(input: {
     },
   ): Promise<boolean> => {
     if (!activeThreadId || files.length === 0 || isRevertingCheckpointRef.current) return false;
+
     if (
       pendingUserInputs.length > 0 &&
       (!supportsQuestionAttachments ||
@@ -142,12 +145,15 @@ export function useComposerAttachmentIntake(input: {
         type: "error",
         title: m(msg("This question cannot accept attachments.")),
       });
+
       return false;
     }
+
     // Captured before the awaits below: the user may switch threads while a
     // large image is being compressed, and the attachments and errors belong
     // to the thread the paste happened in.
     const threadId = activeThreadId;
+
     const imageAttachmentsGetChips =
       !options?.skipImageInlineChip &&
       (options?.selection !== undefined ||
@@ -167,10 +173,13 @@ export function useComposerAttachmentIntake(input: {
     const acceptedImages: File[] = [];
     const acceptedFiles: ComposerFileAttachment[] = [];
     let error: string | null = null;
+
     for (const file of files) {
       const attachmentKind = classifyComposerAttachmentFile(file);
+
       const fileMimeType =
         attachmentKind === "file" ? composerFileAttachmentMimeType(file) : file.type;
+
       const matchingReattachMarker =
         attachmentKind === "file"
           ? reattachMarkers.find(
@@ -183,9 +192,11 @@ export function useComposerAttachmentIntake(input: {
                 }),
             )
           : undefined;
+
       if (matchingReattachMarker) {
         replacedReattachMarkerIds.add(matchingReattachMarker.id);
       }
+
       if (!matchingReattachMarker && reservedCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
         error = m(
           msg("You can attach up to {max} files per message.", {
@@ -194,6 +205,7 @@ export function useComposerAttachmentIntake(input: {
         );
         continue;
       }
+
       if (attachmentKind === "unsupported-image") {
         error = m(
           msg(
@@ -203,6 +215,7 @@ export function useComposerAttachmentIntake(input: {
         );
         continue;
       }
+
       if (attachmentKind === "image") {
         acceptedImages.push(normalizeComposerImageFileMimeType(file));
       } else {
@@ -210,43 +223,63 @@ export function useComposerAttachmentIntake(input: {
           error = m(msg("This server does not support file attachments."));
           continue;
         }
+
         if (file.size <= 0) {
           error = m(msg("''{name}'' is empty or could not be read.", { name: file.name }));
           continue;
         }
+
         if (file.size > fileStagingLimit) {
           error = fileAttachmentTooLargeMessage(file.name, fileStagingLimit, m);
           continue;
         }
+
         const attachmentFile =
           file.type === fileMimeType
             ? file
             : new File([file], file.name, { type: fileMimeType, lastModified: file.lastModified });
-        acceptedFiles.push({
-          type: "file",
-          id: randomUUID(),
-          name: attachmentFile.name || "file",
-          mimeType: fileMimeType,
-          sizeBytes: attachmentFile.size,
-          file: attachmentFile,
-          ...(options?.source ? { source: options.source } : {}),
-        });
+
+        acceptedFiles.push(
+          options?.source
+            ? {
+                type: "file",
+                id: randomUUID(),
+                name: attachmentFile.name || "file",
+                mimeType: fileMimeType,
+                sizeBytes: attachmentFile.size,
+                file: attachmentFile,
+                source: options.source,
+              }
+            : {
+                type: "file",
+                id: randomUUID(),
+                name: attachmentFile.name || "file",
+                mimeType: fileMimeType,
+                sizeBytes: attachmentFile.size,
+                file: attachmentFile,
+              },
+        );
       }
+
       if (!matchingReattachMarker) {
         reservedCount += 1;
       }
     }
+
     setThreadError(threadId, error);
     let insertedAny = false;
+
     if (acceptedFiles.length > 0) {
       const storedIds = new Set(addComposerFilesToDraft(acceptedFiles));
       const storedFiles = acceptedFiles.filter((file) => storedIds.has(file.id));
+
       if (storedFiles.length > 0) {
         insertedAny = insertAttachmentReferences(
           storedFiles.map(fileContextReference),
           options?.selection,
         );
       }
+
       if (options?.source?._tag === "pasted-text" && storedFiles.length > 0) {
         const attached = storedFiles[0]!;
         toastManager.add({
@@ -262,6 +295,7 @@ export function useComposerAttachmentIntake(input: {
         });
       }
     }
+
     if (acceptedImages.length === 0) return insertedAny;
 
     // The store drops a repeated image only after compressing it, so a likely repeat prepares
@@ -271,26 +305,33 @@ export function useComposerAttachmentIntake(input: {
         (image) => composerImageSourceKey(image.file),
       ),
     );
+
     // The draft image reuses its placeholder's id and thumbnail so the strip tile stays exactly
     // as it is when the compressed file replaces it.
     const preparingImages = acceptedImages.map((file) => {
       const sourceKey = composerImageSourceKey(file);
       const hidden = imageSourceKeys.has(sourceKey);
       imageSourceKeys.add(sourceKey);
+
       return { id: randomUUID(), name: file.name || "image", file, hidden };
     });
+
     addPreparingComposerImages(attachmentTargetKey, preparingImages);
+
     if (questionAttachmentTarget)
       changeQuestionAttachmentPreparation(questionAttachmentTarget, acceptedImages.length);
     const compressed: { id: string; file: File }[] = [];
     // Keyed by image so a failure whose tile was removed (even mid-compression) is not reported.
     const compressionErrors = new Map<string, string>();
+
     const pendingInsertion = imageAttachmentsGetChips
       ? composerEditorRef.current?.captureAttachmentInsertion()
       : undefined;
+
     for (const image of preparingImages) {
       const { id, file } = image;
       const movedThread = movedPreparingImageThread(image);
+
       // Removed from the strip while an earlier image was compressing.
       if (
         !isPreparingComposerImage(
@@ -299,12 +340,14 @@ export function useComposerAttachmentIntake(input: {
         )
       )
         continue;
+
       // A rejection must still reach the cleanup below: a leaked
       // placeholder would block sending from this draft for good.
       const result = await prepareImageForAttachment(
         file,
         PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
       ).catch(() => ({ ok: false, reason: "unreadable" }) as const);
+
       if (!result.ok) {
         compressionErrors.set(
           id,
@@ -318,27 +361,36 @@ export function useComposerAttachmentIntake(input: {
         );
         continue;
       }
+
       await inheritComposerImageThumbnail(file, result.file);
       await readComposerImageBytes(result.file);
       rememberComposerImageSource(file, result.file);
       compressed.push({ id, file: result.file });
     }
+
     pendingInsertion?.dispose();
     const movedThread = preparingImages.map(movedPreparingImageThread).find(Boolean);
     const completionTargetKey = movedThread ? composerTargetKey(movedThread) : attachmentTargetKey;
-    const nextImages: ComposerImageAttachment[] = compressed
-      .filter(({ id }) => isPreparingComposerImage(completionTargetKey, id))
-      .map(({ id, file }) => ({
-        type: "image",
-        id,
-        name: file.name || "image",
-        mimeType: file.type,
-        sizeBytes: file.size,
-        previewUrl: URL.createObjectURL(file),
-        file,
-      }));
+
+    const nextImages = compressed.flatMap(({ id, file }): ComposerImageAttachment[] =>
+      isPreparingComposerImage(completionTargetKey, id)
+        ? [
+            {
+              type: "image",
+              id,
+              name: file.name || "image",
+              mimeType: file.type,
+              sizeBytes: file.size,
+              previewUrl: URL.createObjectURL(file),
+              file,
+            },
+          ]
+        : [],
+    );
+
     const unrestoredImageNames: string[] = [];
     const draftStore = useComposerDraftStore.getState();
+
     const storedImageIds = joinPreparedImagesToDraft(
       () =>
         new Set(
@@ -353,6 +405,7 @@ export function useComposerAttachmentIntake(input: {
                 : [],
         ),
     );
+
     // Keep the placeholders until the draft decides whether the recovered images fit,
     // so a held send can be cancelled before the last placeholder disappears.
     const stillPreparingIds = removePreparingComposerImages(
@@ -360,13 +413,16 @@ export function useComposerAttachmentIntake(input: {
       new Set(preparingImages.map((image) => image.id)),
       { cancelSubmission: compressionErrors.size > 0 || unrestoredImageNames.length > 0 },
     );
+
     if (questionAttachmentTarget && !movedThread)
       changeQuestionAttachmentPreparation(questionAttachmentTarget, -stillPreparingIds.size);
     const storedImages = nextImages.filter((image) => storedImageIds.has(image.id));
+
     // The draft may be gone by now; revoking a URL the store already revoked is harmless.
     for (const image of nextImages) {
       if (!storedImageIds.has(image.id)) URL.revokeObjectURL(image.previewUrl);
     }
+
     if (storedImages.length > 0 && imageAttachmentsGetChips && !movedThread) {
       insertedAny =
         joinPreparedImagesToDraft(() =>
@@ -377,14 +433,15 @@ export function useComposerAttachmentIntake(input: {
           ),
         ) || insertedAny;
     }
+
     // Only failures are reported here. Success must not pass `null`: by
     // now other work (a failed send, an overlapping paste) may have set a
     // thread error this call knows nothing about, and clearing it would
     // swallow that message.
     const completionErrors = [...compressionErrors]
-      .filter(([id]) => stillPreparingIds.has(id))
-      .map(([, message]) => message)
+      .flatMap(([id, message]) => (stillPreparingIds.has(id) ? [message] : []))
       .slice(-1);
+
     if (unrestoredImageNames.length > 0) {
       completionErrors.push(
         m(
@@ -395,13 +452,16 @@ export function useComposerAttachmentIntake(input: {
         ),
       );
     }
+
     if (completionErrors.length > 0) {
       setThreadError(threadId, completionErrors.join("\n"));
     }
+
     if (movedThread && storedImages.length > 0) {
       const serialized = await serializeComposerImages(storedImages, []);
       await draftStore.appendPersistedAttachments(movedThread, storedImages, serialized);
     }
+
     return insertedAny;
   };
 
@@ -414,16 +474,22 @@ export function useComposerAttachmentIntake(input: {
       // Its compression finishes in the background and is dropped.
       if (questionAttachmentTarget)
         changeQuestionAttachmentPreparation(questionAttachmentTarget, -1);
+
       return;
     }
+
     const image = composerImagesRef.current.find((candidate) => candidate.id === imageId);
+
     const referenced = collectInlineContextIds(promptRef.current).includes(
       image ? imageContextReference(image).contextId : "",
     );
+
     if (!referenced) {
       removeComposerImageFromDraft(imageId);
+
       return;
     }
+
     const confirmation = requestConfirmDialog(
       image?.name != null
         ? m(
@@ -439,10 +505,13 @@ export function useComposerAttachmentIntake(input: {
           ),
       { variant: "destructive" },
     );
+
     if (!confirmation) {
       removeComposerImageFromDraft(imageId);
+
       return;
     }
+
     void confirmation.then((confirmed) => {
       if (confirmed) removeComposerImageFromDraft(imageId);
     });
@@ -454,19 +523,23 @@ export function useComposerAttachmentIntake(input: {
     selectionOverride?: { start: number; end: number },
   ): boolean => {
     if (isLiteralPendingAnswer) return false;
+
     const questionCanAttach =
       pendingUserInputs.length === 0 ||
       (supportsQuestionAttachments &&
         activePendingProgress?.activeQuestion?.allowCustomAnswer !== false &&
         !activePendingIsResponding);
+
     const hasAttachmentSlot = countReservedAttachments() < PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
     const selection = selectionOverride ?? composerEditorRef.current?.readSelectionRange();
+
     const wouldExceedInputLimit = wouldTextPasteExceedLimit({
       valueLength: promptRef.current.length,
       selection: selection ?? { start: 0, end: 0 },
       textLength: plainText.length,
       maxLength: PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
     });
+
     const shouldFold =
       pastedTextDisposition({
         text: plainText,
@@ -474,6 +547,7 @@ export function useComposerAttachmentIntake(input: {
         wouldExceedInputLimit,
         canAttach: true,
       }) === "attachment";
+
     if (!shouldFold) {
       return false;
     }
@@ -483,31 +557,39 @@ export function useComposerAttachmentIntake(input: {
       !isRevertingCheckpointRef.current &&
       questionCanAttach &&
       hasAttachmentSlot;
+
     if (!canStageAttachment || fileStagingLimit === null) {
       if (!wouldExceedInputLimit) {
         return false;
       }
+
       toastManager.add({
         type: "error",
         title: m(msg("Pasted text is too large for this message")),
         description: m(msg("Remove some text or an attachment, then paste again.")),
         data: { hideCopyButton: true },
       });
+
       return true;
     }
 
     if (pastedTextFileNamesRef.current.targetKey !== attachmentTargetKey) {
       pastedTextFileNamesRef.current = { targetKey: attachmentTargetKey, names: new Set() };
     }
+
     const reservedNames = pastedTextFileNamesRef.current.names;
+
     for (const file of composerFilesRef.current) reservedNames.add(file.name);
     const foldedFileName = nextPastedTextFileName([...reservedNames]);
     reservedNames.add(foldedFileName);
+
     const foldedFile = new File([plainText], foldedFileName, {
       type: "text/plain;charset=utf-8",
     });
+
     if (foldedFile.size > fileStagingLimit) {
       reservedNames.delete(foldedFileName);
+
       if (!wouldExceedInputLimit) return false;
       toastManager.add({
         type: "error",
@@ -515,13 +597,13 @@ export function useComposerAttachmentIntake(input: {
         description: m(msg("Reduce the clipboard contents or save a smaller excerpt as a file.")),
         data: { hideCopyButton: true },
       });
+
       return true;
     }
 
-    void addComposerAttachments([foldedFile], {
-      source: { _tag: "pasted-text" },
-      ...(selection ? { selection } : {}),
-    });
+    const source = PastedTextAttachmentSource.make({});
+    void addComposerAttachments([foldedFile], selection ? { source, selection } : { source });
+
     return true;
   };
 

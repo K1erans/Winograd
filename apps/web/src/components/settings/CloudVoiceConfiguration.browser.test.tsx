@@ -11,6 +11,7 @@ import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 
 vi.mock(import("../../state/session"), { spy: true });
+
 vi.mock("../../state/environments", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/environments")>()),
   useEnvironments: () => ({
@@ -50,19 +51,24 @@ async function withVoicePanel(
     httpBaseUrl: window.location.origin,
     wsBaseUrl: "ws://localhost",
   });
+
   const prepared = Option.some({
     ...target,
     target,
     socketUrl: target.wsBaseUrl,
     httpAuthorization: null,
   });
+
   using cleanup = new DisposableStack();
   cleanup.defer(() => chooseAudioDestination(null));
   const fetch = globalThis.fetch;
+
   using _network = vi.spyOn(globalThis, "fetch").mockImplementation((request, init) => {
     const url = new URL(request instanceof Request ? request.url : request, window.location.href);
+
     return route(url, request, init) ?? fetch(request, init);
   });
+
   await vi.mocked(useEnvironmentScope).withImplementation(
     () => true,
     async () => {
@@ -74,6 +80,7 @@ async function withVoicePanel(
               <VoiceSettingsPanel />
             </SettingsScopeProvider>,
           );
+
           await body(screen);
         },
       );
@@ -88,9 +95,12 @@ it("cancelling a provider's setup keeps the current destination and writes nothi
     (url, request, init) => {
       if (url.pathname === "/api/voice/cloud/keys")
         return Promise.resolve(Response.json({ openai: false, xai: true }));
+
       if (url.pathname !== "/api/voice/cloud/openai/key") return null;
+
       return new Request(request, init).json().then((body) => {
         writes.push(body);
+
         return new Response(null, { status: 204 });
       });
     },
@@ -116,13 +126,18 @@ it("enables the chosen provider only after a successful setup", async () => {
     (url, request, init) => {
       if (url.pathname === "/api/voice/cloud/keys")
         return Promise.resolve(Response.json({ openai: writes.length > 0, xai: true }));
+
       if (url.pathname !== "/api/voice/cloud/openai/key") return null;
+
       if (rejectNextWrite) {
         rejectNextWrite = false;
+
         return Promise.resolve(new Response(null, { status: 403 }));
       }
+
       return new Request(request, init).json().then((body) => {
         writes.push(body);
+
         return new Response(null, { status: 204 });
       });
     },
@@ -155,9 +170,12 @@ it("keeps the active provider's grant when editing its key", async () => {
     (url, request, init) => {
       if (url.pathname === "/api/voice/cloud/keys")
         return Promise.resolve(Response.json({ openai: true, xai: true }));
+
       if (url.pathname !== "/api/voice/cloud/openai/key") return null;
+
       return new Request(request, init).json().then((body) => {
         writes.push(body);
+
         return new Response(null, { status: 204 });
       });
     },
@@ -199,15 +217,20 @@ it("uses a provider's saved key without writing it, and turns dictation off", as
 it("OpenRouter needs an exact model, and changing it writes no credential", async () => {
   chooseAudioDestination(null);
   const writes: unknown[] = [];
+
   const grantModel = () => {
     const raw = window.localStorage.getItem(grantKey);
+    // SAFETY: the grant is JSON the app wrote, and only the optional model field is read.
     const parsed = raw ? (JSON.parse(raw) as { destination?: { model?: string } }) : null;
+
     return parsed?.destination?.model ?? null;
   };
+
   await withVoicePanel(
     (url, request, init) => {
       if (url.pathname === "/api/voice/cloud/keys")
         return Promise.resolve(Response.json({ openai: false, xai: false, openrouter: true }));
+
       if (url.pathname === "/api/voice/cloud/openrouter/models")
         return Promise.resolve(
           Response.json({
@@ -217,11 +240,14 @@ it("OpenRouter needs an exact model, and changing it writes no credential", asyn
             ],
           }),
         );
+
       if (url.pathname === "/api/voice/cloud/openrouter/key")
         return new Request(request, init).json().then((body) => {
           writes.push(body);
+
           return new Response(null, { status: 204 });
         });
+
       return null;
     },
     async (screen) => {

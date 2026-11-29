@@ -56,9 +56,11 @@ function receiveSharingEnabled(): boolean {
   if (Platform.OS === "android") {
     return true;
   }
+
   if (Platform.OS !== "ios") {
     return false;
   }
+
   return Constants.expoConfig?.extra?.iosPersonalTeamBuild !== true;
 }
 
@@ -73,6 +75,7 @@ async function resolvedPayloadsForFiles(): Promise<ReadonlyArray<ResolvedSharePa
   } catch (error) {
     // Raw iOS copied file URLs remain usable; Android's File API can read content URIs when resolution fails.
     console.warn("[incoming-share] could not resolve shared file metadata", error);
+
     return [];
   }
 }
@@ -85,17 +88,21 @@ async function incomingShareIdForPayloads(payloads: ReadonlyArray<SharePayload>)
       value: payload.value,
     })),
   );
+
   const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, fingerprint);
+
   return `share-${digest}`;
 }
 
 async function readBase64(uri: string): Promise<string> {
   const { File } = await import("expo-file-system");
+
   return new File(uri).base64();
 }
 
 async function readFileSize(uri: string): Promise<number | null> {
   const { File } = await import("expo-file-system");
+
   return new File(uri).size ?? null;
 }
 
@@ -104,8 +111,10 @@ async function removeOwnedFile(uri: string, persisted = false): Promise<void> {
   if (!uri.startsWith("file:")) {
     return;
   }
+
   try {
     const { File, Paths } = await import("expo-file-system");
+
     // Delete only app-owned files; iOS open-in-place shares can reference the sender's original.
     const owned =
       persisted ||
@@ -117,10 +126,13 @@ async function removeOwnedFile(uri: string, persisted = false): Promise<void> {
           ...Object.values(Paths.appleSharedContainers ?? {}).map((directory) => directory.uri),
         ],
       });
+
     if (!owned) {
       return;
     }
+
     const file = new File(uri);
+
     if (file.exists) {
       file.delete();
     }
@@ -131,24 +143,29 @@ async function removeOwnedFile(uri: string, persisted = false): Promise<void> {
 
 async function removeReplayedPayloadFiles(payloads: ReadonlyArray<SharePayload>): Promise<void> {
   const uris = new Set<string>();
+
   for (const payload of payloads) {
     if (["image", "file", "audio", "video"].includes(payload.shareType)) {
       uris.add(payload.value);
     }
   }
+
   if (uris.size === 0) {
     return;
   }
+
   const resolvedPayloads = payloads.some((payload) =>
     ["file", "audio", "video"].includes(payload.shareType),
   )
     ? []
     : await resolvedPayloadsForFiles();
+
   for (const payload of resolvedPayloads) {
     if (["image", "file", "audio", "video"].includes(payload.shareType) && payload.contentUri) {
       uris.add(payload.contentUri);
     }
   }
+
   await Promise.all([...uris].map((uri) => removeOwnedFile(uri)));
 }
 
@@ -162,13 +179,16 @@ const incomingShareInbox = new IncomingShareInbox({
   buildDraft: async ({ payloads, id, createdAt }) => {
     const cleanupUris = new Set<string>();
     const persistedUris = new Set<string>();
+
     const hasGenericFilePayload = payloads.some((payload) =>
       ["file", "audio", "video"].includes(payload.shareType),
     );
+
     const resolvedPayloads =
       !hasGenericFilePayload && payloads.some((payload) => payload.shareType === "image")
         ? await resolvedPayloadsForFiles()
         : [];
+
     const draft = await buildIncomingShareDraft({
       payloads,
       resolvedPayloads,
@@ -180,7 +200,9 @@ const incomingShareInbox = new IncomingShareInbox({
             name,
             PROVIDER_SEND_TURN_MAX_FILE_BYTES,
           );
+
           persistedUris.add(persistedUri);
+
           return persistedUri;
         },
         readSize: readFileSize,
@@ -191,6 +213,7 @@ const incomingShareInbox = new IncomingShareInbox({
       id,
       createdAt,
     });
+
     return {
       draft,
       cleanup: async () => {
@@ -248,25 +271,33 @@ function isPendingShare(shareId: string | undefined): boolean {
 function handPendingShareToOpenDraft(route: { readonly key: string; readonly params?: object }) {
   const pendingShareId = snapshot.drafts[0]?.id;
   const flowKey = newTaskFlowKey(route);
+
   if (pendingShareId === undefined || flowKey === undefined) return;
+  // SAFETY: newTaskFlowKey found a flow key, so this is a draft route whose params carry `draft`.
   const draft = (route.params as { draft?: { incomingShareId?: string | string[] } }).draft;
+
   const routeShareId = Array.isArray(draft?.incomingShareId)
     ? draft.incomingShareId[0]
     : draft?.incomingShareId;
+
   const handed = appAtomRegistry.get(handedSharesAtom);
+
   if (isPendingShare(routeShareId) || isPendingShare(handed[flowKey])) return;
+
   if (Object.values(handed).includes(pendingShareId)) return;
   appAtomRegistry.set(handedSharesAtom, { ...handed, [flowKey]: pendingShareId });
 }
 
 function publish(drafts: ReadonlyArray<IncomingShareDraft>) {
   snapshot = { drafts, isLoading: false };
+
   for (const listener of snapshotListeners) listener();
   presentPendingIncomingShare();
 }
 
 function subscribeIncomingShares(onChange: () => void) {
   snapshotListeners.add(onChange);
+
   return () => {
     snapshotListeners.delete(onChange);
   };
@@ -282,8 +313,10 @@ function reportRefreshFailure(cause: unknown) {
     cause,
     cause instanceof Error ? cause.cause : null,
   );
+
   const error =
     cause instanceof Error ? cause : new Error(m(msg("Could not import shared content.")));
+
   Dialog.alert(m(msg("Could not import shared content")), error.message, [
     { text: m(msg("Dismiss")), style: "cancel" },
     { text: m(msg("Retry")), onPress: () => void refreshIncomingShares() },
@@ -294,6 +327,7 @@ function reportRefreshFailure(cause: unknown) {
 // passed, so it queues one more refresh instead of joining the running one.
 const refreshIncomingShares = coalescedRun(async () => {
   const enabled = receiveSharingEnabled();
+
   try {
     publish(await incomingShareInbox.refresh({ ingestNative: enabled }));
   } catch (cause) {
@@ -310,14 +344,19 @@ const refreshIncomingShares = coalescedRun(async () => {
 export function presentPendingIncomingShare(): void {
   if (!rootNavigationRef.isReady()) return;
   const state = rootNavigationRef.getRootState();
+
   if (!state) return;
   const route = state.routes[state.index];
+
   if (route && isDraftThreadRoute(route)) handPendingShareToOpenDraft(route);
+
   const transition = transitionIncomingSharePresentation(presentation, {
     isShareSheetPresented: isDraftThreadRoute(state.routes[state.index]),
     pendingShareId: snapshot.drafts[0]?.id ?? null,
   });
+
   presentation = transition.state;
+
   if (!transition.shareIdToPresent) return;
   rootNavigationRef.dispatch(
     selectWorkspaceDetail({
@@ -330,6 +369,7 @@ export function presentPendingIncomingShare(): void {
 /** App-lifetime: loads the inbox and re-ingests native handoffs on every resume. */
 export function startIncomingShareInbox(): () => void {
   void refreshIncomingShares();
+
   return receiveSharingEnabled()
     ? subscribeAppActive(() => void refreshIncomingShares())
     : () => {};
@@ -415,6 +455,7 @@ export function pruneIncomingShareImports(state: Parameters<typeof liveNewTaskFl
   const live = liveNewTaskFlowKeys(state);
   void incomingShareImports.prune(live);
   const handed = appAtomRegistry.get(handedSharesAtom);
+
   if (Object.keys(handed).some((flowKey) => !live.has(flowKey))) {
     appAtomRegistry.set(
       handedSharesAtom,
@@ -428,6 +469,7 @@ export function useIncomingShare() {
     subscribeIncomingShares,
     getIncomingShareSnapshot,
   );
+
   return {
     pendingShare: drafts[0] ?? null,
     isLoading,

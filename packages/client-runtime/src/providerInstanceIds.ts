@@ -10,6 +10,7 @@ function slugifyLabel(value: string): string {
 
 export function deriveInstanceId(driver: string, label: string): string {
   const slug = slugifyLabel(label);
+
   return slug ? `${driver}_${slug}` : "";
 }
 
@@ -19,11 +20,13 @@ export function deriveAvailableInstanceId(
   existing: ReadonlySet<string>,
 ): string {
   const base = derive(label);
+
   if (!base || !existing.has(base)) return base;
 
   for (let suffix = 2; ; suffix += 1) {
     const suffixText = `_${suffix}`;
     const candidate = `${base.slice(0, 64 - suffixText.length)}${suffixText}`;
+
     if (!existing.has(candidate)) return candidate;
   }
 }

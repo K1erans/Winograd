@@ -83,6 +83,7 @@ describe("review comment serialization", () => {
     const upgraded = upgradeLegacyContextMessage(
       formatReviewCommentContext(makeTarget(), "Please keep this configurable."),
     );
+
     const comments = parseReviewInlineComments(upgraded.text, {
       version: 1,
       records: upgraded.records,
@@ -108,8 +109,10 @@ describe("review comment serialization", () => {
     const upgraded = upgradeLegacyContextMessage(
       formatReviewCommentContext(makeTarget(), "Typed comment"),
     );
+
     const context = { version: 1, records: upgraded.records } as const;
     const legacy = formatReviewCommentContext(makeTarget(), "Legacy comment");
+
     const comments = parseReviewInlineComments(
       `${legacy}\n${upgraded.text}\n${upgraded.text}`,
       context,
@@ -138,6 +141,7 @@ describe("review comment serialization", () => {
   it("treats legacy markup inside a context label as opaque text", () => {
     const text =
       '[<review_comment sectionId="s" filePath="app.ts" startIndex="0" endIndex="0">Review this</review_comment>](t3-context://v1/mention/context-1)';
+
     expect(parseReviewCommentMessageSegments(text)).toEqual([
       { kind: "text", id: "review-comment-text:0", text },
     ]);
@@ -189,13 +193,16 @@ describe("review comment serialization", () => {
 
   it("shows a review comment's line range in the app language", () => {
     // Like the real catalogue lookup: only an encoded message keeps the context its key needs.
-    const french = ((message: string, options?: Record<string, unknown>) => {
+    // SAFETY: the test resolver is only called with string messages, so the narrower signature holds.
+    const french = ((message: string, options?: Parameters<typeof mFallback>[1]) => {
       const vars = decodeOptions(message);
+
       return vars?.$_source === "{start} to {end}" &&
         vars.$context === "a range of lines in a file or diff"
         ? `${String(vars.start)} à ${String(vars.end)}`
         : mFallback(message, options);
     }) as NonNullable<Parameters<typeof parseReviewCommentMessageSegments>[1]>;
+
     const [segment] = parseReviewCommentMessageSegments(
       [
         '<review_comment sectionId="section-1" sectionTitle="Working tree" filePath="src/app.ts" startIndex="0" endIndex="1" rangeLabel="+12 to +13">',
@@ -253,6 +260,7 @@ describe("review comment serialization", () => {
       { ...makeTarget(), sectionTitle: "Changes > 5" },
       "Check this.",
     );
+
     const [comment] = parseReviewInlineComments(serialized);
 
     expect(serialized).toContain('sectionTitle="Changes &gt; 5"');
@@ -297,11 +305,14 @@ describe("review selected range label", () => {
 describe("review comment selection store", () => {
   const changes = { id: "git:branch-range", content: "hash-1" };
   const scope = reviewCommentSelectionScope(1, "env:thread", changes)!;
+
   const otherScope = reviewCommentSelectionScope(1, "env:thread", {
     id: "turn:2",
     content: "diff",
   })!;
+
   const target = makeTarget();
+
   const pending = {
     sectionId: target.sectionId,
     sectionTitle: target.sectionTitle,
@@ -354,11 +365,13 @@ describe("review comment selection store", () => {
 
   it("reads as empty when the section disappears and comes back over a different diff", () => {
     setReviewCommentTarget(scope, target);
+
     // The working tree went clean, so the default showed; the section later returns.
     const returned = reviewCommentSelectionScope(1, "env:thread", {
       ...changes,
       content: "hash-2",
     });
+
     const unchanged = reviewCommentSelectionScope(1, "env:thread", { ...changes });
 
     expect(selectReviewCommentSelection(getReviewCommentSelection(), returned).target).toBeNull();

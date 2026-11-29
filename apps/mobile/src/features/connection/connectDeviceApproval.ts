@@ -11,8 +11,11 @@ export interface ConnectDeviceApprovalPrompt {
 
 export function describeConnectDevice(device: AuthClientMetadata | undefined): string {
   const { label, browser, os } = device ?? {};
+
   if (label) return label;
+
   if (browser && os) return m(msg("{browser} on {os}", { browser, os }));
+
   return browser ?? os ?? m(msg("A new device"));
 }
 
@@ -27,6 +30,7 @@ export function connectDeviceApprovalPrompts(input: {
       ? [{ link, ...link.connectDeviceRequest }]
       : [],
   );
+
   return [...waiting]
     .sort(
       (left, right) =>
@@ -58,11 +62,14 @@ export function createApprovalPromptQueue<P extends { readonly pairingLinkId: st
   present: (prompt: P, answer: (outcome: "done" | "retry" | "later") => void) => void,
 ) {
   const known = new Set<string>();
+  const knownIds: ReadonlySet<string> = known;
   const waiting: P[] = [];
   let showing: { readonly prompt: P; dropped: boolean } | null = null;
+
   const next = () => {
     if (showing) return;
     const prompt = waiting.shift();
+
     if (prompt === undefined) return;
     const current = { prompt, dropped: false };
     showing = current;
@@ -71,21 +78,26 @@ export function createApprovalPromptQueue<P extends { readonly pairingLinkId: st
       if (answered) return;
       answered = true;
       showing = null;
+
       // A dropped prompt is forgotten, so its host can offer it again when it comes back.
       if (outcome !== "done" && !current.dropped) waiting.unshift(prompt);
+
       if (outcome !== "later") next();
     });
   };
+
   return {
-    known: known as ReadonlySet<string>,
+    known: knownIds,
     /** Forgets waiting prompts that match, such as a host that went away. */
     drop(matches: (prompt: P) => boolean) {
       if (showing && matches(showing.prompt)) {
         showing.dropped = true;
         known.delete(showing.prompt.pairingLinkId);
       }
+
       for (let index = waiting.length - 1; index >= 0; index--) {
         const prompt = waiting[index]!;
+
         if (!matches(prompt)) continue;
         waiting.splice(index, 1);
         known.delete(prompt.pairingLinkId);
@@ -98,6 +110,7 @@ export function createApprovalPromptQueue<P extends { readonly pairingLinkId: st
         known.add(prompt.pairingLinkId);
         waiting.push(prompt);
       }
+
       next();
     },
   };

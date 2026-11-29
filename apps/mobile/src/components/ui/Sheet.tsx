@@ -11,6 +11,7 @@ import { NativeHeader, NativeScreen } from "../../native/ThemedScreenStack";
 const HEADER_SCROLL_EDGE_EFFECTS = nativeHeaderScrollEdgeEffects(Platform.OS, Platform.Version);
 
 export type { SheetProps } from "./Sheet.types";
+
 import type { SheetProps } from "./Sheet.types";
 
 /** Native presentation. Scrollable children use automatic insets beneath the iOS header. */
@@ -19,6 +20,7 @@ export function Sheet(props: SheetProps) {
   const containerStyle = useResolveClassNames("bg-sheet");
   const screenId = useId();
   const [isOpen, setIsOpen] = useState(true);
+
   const close = () => {
     if (!props.dismissDisabled) setIsOpen(false);
   };

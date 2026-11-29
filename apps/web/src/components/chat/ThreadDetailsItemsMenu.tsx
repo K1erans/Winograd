@@ -17,6 +17,7 @@ import {
 export function ThreadDetailsItemsMenuItems() {
   const visibility = useClientSettings(resolveThreadDetailsVisibility);
   const m = useMessages();
+
   return (
     <>
       <MenuGroup>

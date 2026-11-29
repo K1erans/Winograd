@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { totalTokens } from "@t3tools/provider-core/server/usage";
+import { Match } from "effect";
 
 import {
   type CodexScanState,
@@ -11,6 +12,7 @@ import {
 function parseCodexLine(line: string, state: CodexScanState) {
   const records = parseCodexRecords(line, state);
   expect(records.length).toBeLessThanOrEqual(1);
+
   return records[0] ?? null;
 }
 
@@ -20,11 +22,13 @@ describe("parseCodexLine", () => {
     timestamp: "2026-08-01T05:17:41.289Z",
     payload: { type: "session_meta", id: "019fbbc1-b12c-7360-a685-28c181f0025f" },
   });
+
   const turnContext = JSON.stringify({
     type: "turn_context",
     timestamp: "2026-08-01T05:17:42.694Z",
     payload: { type: "turn_context", model: "gpt-5.6-sol" },
   });
+
   const tokenCount = (inputTokens: number, cached: number, output: number, reasoning: number) =>
     JSON.stringify({
       type: "event_msg",
@@ -42,6 +46,7 @@ describe("parseCodexLine", () => {
         },
       },
     });
+
   const counters = (input: number, output: number) => ({
     input_tokens: input,
     cached_input_tokens: 0,
@@ -50,7 +55,8 @@ describe("parseCodexLine", () => {
     reasoning_output_tokens: 0,
     total_tokens: input + output,
   });
-  const counted = (last: unknown, total?: unknown, extra = {}) =>
+
+  const counted = <Last, Total>(last: Last, total?: Total, extra = {}) =>
     JSON.stringify({
       type: "event_msg",
       timestamp: "2026-08-01T05:17:49.919Z",
@@ -131,16 +137,19 @@ describe("parseCodexLine", () => {
         }),
         state,
       );
+
       const record = parseCodexLine(
         counted(request, counters(100 * (index + 3), 20 * (index + 3))),
         state,
       );
+
       expect(record).toMatchObject({
         model: "gpt-6-astra",
         speed: tier === "priority" ? "fast" : "ultrafast",
         totals: { uncachedInputTokens: 100, outputTokens: 20 },
       });
     }
+
     expect(codexUsageFormat.readMalformedRecords?.(state).length).toBe(0);
   });
 
@@ -171,7 +180,10 @@ describe("parseCodexLine", () => {
       cache_write_input_tokens: 10,
       reasoning_output_tokens: 5,
     };
+
+    // SAFETY: `request` is a literal, so its own keys are exactly its declared fields.
     const fields = Object.keys(request) as (keyof typeof request)[];
+
     for (const field of fields) {
       const state = initialCodexScanState();
       parseCodexLine(turnContext, state);
@@ -183,11 +195,14 @@ describe("parseCodexLine", () => {
         reasoningTokens: 5,
       });
       const total = { ...request };
+
       for (const key of fields) total[key] *= 2;
       total[field] += 1;
+
       if (field === "input_tokens" || field === "output_tokens") total.total_tokens += 1;
       expect(parseCodexLine(counted(request, total), state), field).toBeNull();
       expect(codexUsageFormat.readMalformedRecords?.(state).length, field).toBe(1);
+
       for (const key of fields) total[key] += request[key];
       expect(parseCodexLine(counted(request, total), state)?.totals.outputTokens, field).toBe(20);
       expect(codexUsageFormat.readMalformedRecords?.(state).length, field).toBe(1);
@@ -205,7 +220,8 @@ describe("parseCodexLine", () => {
           payload: {
             id: "child",
             model_provider: "openai",
-            ...(source === "fork" ? { forked_from_id: "parent" } : {}),
+            // JSON.stringify drops undefined fields.
+            forked_from_id: source === "fork" ? "parent" : undefined,
             ...(source === "subagent"
               ? { source: { subagent: { thread_spawn: { parent_thread_id: "parent" } } } }
               : { source: "vscode" }),
@@ -214,18 +230,21 @@ describe("parseCodexLine", () => {
         state,
       );
       parseCodexLine(turnContext, state);
+
       const request = {
         ...counters(100, 20),
         cached_input_tokens: 30,
         cache_write_input_tokens: 10,
         reasoning_output_tokens: 5,
       };
+
       const cumulative = {
         ...counters(500, 60),
         cached_input_tokens: 200,
         cache_write_input_tokens: 20,
         reasoning_output_tokens: 15,
       };
+
       const first = counted(request, cumulative);
       expect(parseCodexLine(first, state)).toMatchObject({
         sessionId: "child",
@@ -300,12 +319,14 @@ describe("parseCodexLine", () => {
   ])("rejects an initial snapshot with an impossible inherited baseline: %j", (cumulative) => {
     const state = initialCodexScanState();
     parseCodexLine(turnContext, state);
+
     const request = {
       ...counters(100, 20),
       cached_input_tokens: 30,
       cache_write_input_tokens: 10,
       reasoning_output_tokens: 5,
     };
+
     expect(parseCodexLine(counted(request, cumulative), state)).toBeNull();
     expect(codexUsageFormat.readMalformedRecords?.(state).length).toBe(1);
     expect(state.lastCumulativeUsage).toEqual(cumulative);
@@ -339,17 +360,21 @@ describe("parseCodexLine", () => {
 
   it("bills only the reported request when usage records sit between reconciling snapshots", () => {
     const state = initialCodexScanState();
-    const usageRecord = (usage: unknown) =>
+
+    const usageRecord = <Usage>(usage: Usage) =>
       JSON.stringify({
         type: "token_usage_record",
         timestamp: "2026-08-01T05:17:45.000Z",
         payload: { usage },
       });
+
     parseCodexLine(turnContext, state);
     parseCodexLine(counted(counters(100, 20), counters(100, 20)), state);
+
     for (const usage of [counters(40, 5), counters(60, 15), counters(30, 3)]) {
       expect(parseCodexLine(usageRecord(usage), state)).toBeNull();
     }
+
     expect(
       parseCodexLine(counted(counters(100, 20), counters(200, 40)), state)?.totals.outputTokens,
     ).toBe(20);
@@ -361,21 +386,28 @@ describe("parseCodexLine", () => {
 
   it("bills each interrupted turn's request with the model, tier and time it was read under", () => {
     const state = initialCodexScanState();
-    const line = (type: string, time: string, payload: Record<string, unknown>) =>
+
+    const line = <Payload>(type: string, time: string, payload: Payload) =>
       JSON.stringify({ type, timestamp: `2026-11-0${time}Z`, payload });
+
     const context = (time: string, turn_id: string, model: string) =>
       line("turn_context", time, { turn_id, model });
+
     const tier = (time: string, service_tier: string) =>
       line("event_msg", time, {
         type: "thread_settings_applied",
         thread_settings: { service_tier },
       });
-    const request = (time: string, usage: unknown) => line("token_usage_record", time, { usage });
-    const snapshot = (time: string, last: unknown, total: unknown) =>
+
+    const request = <Usage>(time: string, usage: Usage) =>
+      line("token_usage_record", time, { usage });
+
+    const snapshot = <Last, Total>(time: string, last: Last, total: Total) =>
       line("event_msg", time, {
         type: "token_count",
         info: { last_token_usage: last, total_token_usage: total },
       });
+
     const parsed = [
       line("session_meta", "1T23:59:50", { id: "session-a", model_provider: "openai" }),
       context("1T23:59:50", "turn-1", "gpt-6-sol"),
@@ -452,12 +484,14 @@ describe("parseCodexLine", () => {
 
   it("bills request-ledger usage through resumed context counters and compaction", () => {
     const state = initialCodexScanState();
-    const request = (response_id: string, usage: unknown) =>
+
+    const request = <Usage>(response_id: string, usage: Usage) =>
       JSON.stringify({
         type: "token_usage_record",
         timestamp: "2026-08-01T05:17:45.000Z",
         payload: { response_id, usage },
       });
+
     parseCodexLine(sessionMeta, state);
     parseCodexLine(turnContext, state);
     parseCodexLine(counted(counters(100, 20), counters(1000, 200)), state);
@@ -528,10 +562,13 @@ describe("parseCodexLine", () => {
     (priorRequest) => {
       const state = initialCodexScanState();
       parseCodexLine(turnContext, state);
+
       if (priorRequest) parseCodexLine(counted(counters(100, 20), counters(100, 20)), state);
+
       const marker = counted({ ...counters(0, 0), total_tokens: 26387 }, counters(0, 0), {
         model_context_window: 475000,
       });
+
       expect(parseCodexLine(marker, state)).toBeNull();
       expect(
         parseCodexLine(counted(counters(30, 5), counters(30, 5)), state)?.totals.outputTokens,
@@ -573,6 +610,7 @@ describe("parseCodexLine", () => {
   ])("$name when cumulative counters rewind", ({ tail, processed, skipped }) => {
     const state = initialCodexScanState();
     parseCodexLine(turnContext, state);
+
     const billed = [
       counted(counters(100, 20), counters(100, 20)),
       counted(counters(10, 2), counters(110, 22)),
@@ -580,6 +618,7 @@ describe("parseCodexLine", () => {
       ...tail,
     ].map((line) => {
       const record = parseCodexLine(line, state);
+
       return record === null ? 0 : totalTokens(record.totals);
     });
 
@@ -593,12 +632,14 @@ describe("parseCodexLine", () => {
   });
 
   const at = (time: string, line: string) => line.replace("05:17:49.919Z", `${time}.000Z`);
-  const anonymousRequest = (time: string, usage: unknown) =>
+
+  const anonymousRequest = <Usage>(time: string, usage: Usage) =>
     JSON.stringify({
       type: "token_usage_record",
       timestamp: `2026-08-01T${time}.000Z`,
       payload: { usage },
     });
+
   it.each([
     {
       name: "does not bill an older snapshot re-emitted after requests without cumulative counters",
@@ -672,9 +713,11 @@ describe("parseCodexLine", () => {
   ])("$name", ({ lines, undatedAfter, processed, skipped }) => {
     const state = initialCodexScanState();
     parseCodexLine(turnContext, state);
+
     const billed = lines.map((line, index) => {
       if (index === undatedAfter) delete state.latestCumulativeAtMs;
       const record = parseCodexLine(line, state);
+
       return record === null ? 0 : totalTokens(record.totals);
     });
 
@@ -691,6 +734,7 @@ describe("parseCodexLine", () => {
     const state = initialCodexScanState();
     parseCodexLine(turnContext, state);
     const request = counters(100, 20);
+
     const processed = [
       counted(request, request),
       counted(request, counters(200, 40)),
@@ -698,6 +742,7 @@ describe("parseCodexLine", () => {
       counted(request, counters(300, 60)),
     ].map((line) => {
       const record = parseCodexLine(line, state);
+
       return record === null ? 0 : totalTokens(record.totals);
     });
 
@@ -711,16 +756,20 @@ describe("parseCodexLine", () => {
     const state = initialCodexScanState();
     parseCodexLine(turnContext, state);
     const request = counters(100, 20);
+
     const lines = [
       counted(request, request),
       counted(request, counters(200, 40)),
       counted(request, request).replace("05:17:49.919Z", "05:18:49.919Z"),
       counted(counters(30, 5), counters(130, 25)),
     ];
+
     const processed = lines.map((line) => {
       const record = parseCodexLine(line, state);
+
       return record === null ? 0 : totalTokens(record.totals);
     });
+
     expect({ processed, skipped: codexUsageFormat.readMalformedRecords?.(state).length }).toEqual({
       processed: [120, 120, 120, 35],
       skipped: 0,
@@ -746,9 +795,11 @@ describe("parseCodexLine", () => {
       const state = initialCodexScanState();
       parseCodexLine(turnContext, state);
       const request = counters(100, 20);
+
       const marker = counted({ ...counters(0, 0), total_tokens: 26387 }, markerTotal, {
         model_context_window: 475000,
       });
+
       const billed = [
         counted(request, request),
         counted(request, counters(200, 40)),
@@ -757,6 +808,7 @@ describe("parseCodexLine", () => {
         counted(counters(30, 5), nextTotal),
       ].map((line) => {
         const record = parseCodexLine(line, state);
+
         return record === null ? 0 : totalTokens(record.totals);
       });
 
@@ -771,6 +823,7 @@ describe("parseCodexLine", () => {
     const state = initialCodexScanState();
     parseCodexLine(turnContext, state);
     const request = counters(100, 20);
+
     const processed = [
       counted(request, request),
       counted(counters(30, 5), counters(0, 0)),
@@ -778,6 +831,7 @@ describe("parseCodexLine", () => {
       counted(counters(30, 5), counters(130, 25)),
     ].map((line) => {
       const record = parseCodexLine(line, state);
+
       return record === null ? 0 : totalTokens(record.totals);
     });
 
@@ -790,8 +844,10 @@ describe("parseCodexLine", () => {
   it("retains initial tier evidence only for the own OpenAI session and exact context until native settings arrive", () => {
     const meta = (id: string, model_provider?: string) =>
       JSON.stringify({ type: "session_meta", payload: { id, model_provider } });
+
     const context = (turn_id?: string, model?: string) =>
       JSON.stringify({ type: "turn_context", payload: { turn_id, model } });
+
     for (const provider of ["openai", "t3", "custom", undefined]) {
       const state = initialCodexScanState();
       parseCodexLine(meta("own-session", provider), state);
@@ -803,6 +859,7 @@ describe("parseCodexLine", () => {
         model: "gpt-6-astra",
         speed: "standard",
       });
+
       if (provider === "openai") {
         expect(first).toHaveProperty("unresolvedServiceTierTurnId", "first-turn");
       } else {
@@ -819,6 +876,7 @@ describe("parseCodexLine", () => {
       );
       parseCodexLine(context("next-turn", "gpt-6-astra"), state);
       const next = parseCodexLine(tokenCount(100, 0, 4, 0), state);
+
       if (provider === "openai") {
         expect(next).toHaveProperty("unresolvedServiceTierTurnId", "next-turn");
       } else {
@@ -841,15 +899,16 @@ describe("parseCodexLine", () => {
         }),
         state,
       );
+
       for (const output of [2, 3]) {
         parseCodexLine(context(`native-turn-${output}`, "gpt-6-astra"), state);
         const record = parseCodexLine(tokenCount(100, 0, output, 0), state);
         expect(record?.speed).toBe(
-          service_tier === "priority"
-            ? "fast"
-            : service_tier === "ultrafast"
-              ? "ultrafast"
-              : "standard",
+          Match.value(service_tier).pipe(
+            Match.when("priority", () => "fast"),
+            Match.when("ultrafast", () => "ultrafast"),
+            Match.orElse(() => "standard"),
+          ),
         );
         expect(record).not.toHaveProperty("unresolvedServiceTierTurnId");
       }
@@ -872,21 +931,20 @@ describe("parseCodexLine", () => {
         payload: {
           type: "session_meta",
           id: overrides.id,
-          ...(overrides.forkedFromId === undefined
-            ? {}
-            : { forked_from_id: overrides.forkedFromId }),
-          ...(overrides.spawnParentId === undefined
-            ? {}
-            : {
-                source: {
-                  subagent: { thread_spawn: { parent_thread_id: overrides.spawnParentId } },
-                },
-              }),
+          // JSON.stringify drops undefined fields.
+          forked_from_id: overrides.forkedFromId,
+          source:
+            overrides.spawnParentId === undefined
+              ? undefined
+              : { subagent: { thread_spawn: { parent_thread_id: overrides.spawnParentId } } },
         },
       });
+
     const stamped = (timestamp: string, line: string) => {
+      // SAFETY: every fixture line passed here is a JSON object with a timestamp.
       const parsed = JSON.parse(line) as { timestamp: string };
       parsed.timestamp = timestamp;
+
       return JSON.stringify(parsed);
     };
 
@@ -914,6 +972,7 @@ describe("parseCodexLine", () => {
         stamped("2026-08-01T05:00:06.000Z", counted(counters(200, 20), counters(500, 50))),
         state,
       );
+
       expect(real).not.toBeNull();
       expect(real?.sessionId).toBe("child");
       expect(real?.totals.outputTokens).toBe(20);
@@ -922,6 +981,7 @@ describe("parseCodexLine", () => {
         stamped("2026-08-01T05:00:06.100Z", counted(counters(400, 40), counters(900, 90))),
         state,
       );
+
       expect(next).not.toBeNull();
       expect(codexUsageFormat.readMalformedRecords?.(state).length).toBe(0);
     });
@@ -943,10 +1003,12 @@ describe("parseCodexLine", () => {
       const state = initialCodexScanState();
       parseCodexLine(meta({ id: "root", timestamp: "2026-08-01T05:00:00.000Z" }), state);
       parseCodexLine(stamped("2026-08-01T05:00:00.100Z", turnContext), state);
+
       const record = parseCodexLine(
         stamped("2026-08-01T05:00:00.200Z", tokenCount(100, 0, 10, 0)),
         state,
       );
+
       expect(record).not.toBeNull();
     });
 
@@ -954,20 +1016,26 @@ describe("parseCodexLine", () => {
       const state = initialCodexScanState();
       const forkInstant = "2026-08-01T05:00:00.000Z";
       const request = counters(100, 20);
+
       const billed = (line: string) => {
         const record = parseCodexLine(line, state);
+
         return record === null ? 0 : totalTokens(record.totals);
       };
+
       parseCodexLine(stamped("2026-08-01T04:59:00.000Z", turnContext), state);
       const first = billed(stamped("2026-08-01T04:59:01.000Z", counted(request, request)));
       parseCodexLine(meta({ id: "child", timestamp: forkInstant, forkedFromId: "parent" }), state);
+
       const copied = billed(
         stamped(
           "2026-08-01T05:00:00.001Z",
           counted({ ...counters(0, 0), total_tokens: 26387 }, counters(0, 0)),
         ),
       );
+
       const afterBurst = billed(stamped("2026-08-01T05:00:06.000Z", counted(request, request)));
+
       const next = billed(
         stamped("2026-08-01T05:00:06.100Z", counted(counters(30, 5), counters(130, 25))),
       );
@@ -981,8 +1049,10 @@ describe("parseCodexLine", () => {
     it("bills the child's first request when its turn is interrupted before any snapshot", () => {
       const state = initialCodexScanState();
       const forkInstant = "2026-08-01T05:00:00.000Z";
-      const request = (timestamp: string, usage: unknown) =>
+
+      const request = <Usage>(timestamp: string, usage: Usage) =>
         JSON.stringify({ type: "token_usage_record", timestamp, payload: { usage } });
+
       const billed = [
         meta({ id: "child", timestamp: forkInstant, forkedFromId: "parent" }),
         stamped(forkInstant, turnContext),

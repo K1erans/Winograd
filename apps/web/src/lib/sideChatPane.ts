@@ -43,9 +43,11 @@ export function resolveThreadOpenRoute(
   thread: Pick<OrchestrationV2ThreadShell, "lineage"> | null,
 ): ScopedThreadRef {
   const parentThreadId = thread?.lineage.sideChat === true ? thread.lineage.parentThreadId : null;
+
   if (parentThreadId === null) return threadRef;
   const parentRef = scopeThreadRef(threadRef.environmentId, parentThreadId);
   useRightPanelStore.getState().openThread(parentRef, threadRef.threadId);
+
   return parentRef;
 }
 
@@ -59,6 +61,7 @@ function canOpenThreadInPanel(
 ): panelRef is ScopedThreadRef {
   if (panelRef === null) return false;
   const host = rightPanelHostRef(panelRef);
+
   return host.environmentId === threadRef.environmentId && host.threadId !== threadRef.threadId;
 }
 
@@ -73,16 +76,19 @@ export function openSideThread(input: {
   readonly navigate: (threadRef: ScopedThreadRef) => void;
 }): SideThreadOpenTarget {
   const { threadRef, panelRef } = input;
+
   const target = resolveSideThreadOpenTarget({
     preference: getClientSettings().sideThreadOpenTarget,
     intent: input.intent,
     panelAvailable: canOpenThreadInPanel(threadRef, panelRef),
   });
+
   if (target === "panel" && panelRef !== null) {
     useRightPanelStore.getState().openThread(panelRef, threadRef.threadId);
   } else {
     input.navigate(threadRef);
   }
+
   return target;
 }
 
@@ -97,15 +103,19 @@ export function openLinkedThreadRead(input: {
   readonly navigate: ReturnType<typeof useNavigate>;
 }) {
   const { panelRef, target } = input;
+
   const place = resolveSideThreadOpenTarget({
     preference: getClientSettings().sideThreadOpenTarget,
     intent: input.intent,
     panelAvailable: panelRef !== null,
   });
+
   if (place === "panel" && panelRef !== null) {
     useRightPanelStore.getState().openLinkedThread(panelRef, target);
+
     return;
   }
+
   void input.navigate({
     to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
     params: linkedThreadRouteParams(target),

@@ -16,29 +16,38 @@ let stopBridge: (() => void) | null = null;
 function setVisibleMode(next: QuitHintMode | null) {
   if (next === visibleMode) return;
   visibleMode = next;
+
   for (const listener of listeners) listener();
 }
 
 function subscribeQuitHint(listener: () => void): () => void {
   listeners.add(listener);
+
   if (listeners.size === 1) {
     stopBridge =
       window.desktopBridge?.onQuitShortcut((hint) => {
         window.clearTimeout(hideTimer);
+
         if (hint.state === "down") {
           pressedMode = hint.mode;
           setVisibleMode(hint.mode);
+
           return;
         }
+
         if (pressedMode === "double-click") {
           setVisibleMode(null);
+
           return;
         }
+
         hideTimer = window.setTimeout(() => setVisibleMode(null), HOLD_HINT_LINGER_MS);
       }) ?? null;
   }
+
   return () => {
     listeners.delete(listener);
+
     if (listeners.size > 0) return;
     window.clearTimeout(hideTimer);
     stopBridge?.();
@@ -55,10 +64,12 @@ export function QuitHoldOverlay() {
 
   if (!visibleMode) return null;
   const shortcut = isMacPlatform(navigator.platform) ? "⌘Q" : "Ctrl+Q";
+
   const message =
     visibleMode === "hold"
       ? gt("Hold {shortcut} or press twice to quit", { shortcut })
       : gt("Press {shortcut} again to quit", { shortcut });
+
   return (
     <div
       role="status"

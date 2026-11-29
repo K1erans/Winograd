@@ -19,13 +19,17 @@ import {
 // Remove ES2023 array methods to match Hermes on mobile.
 beforeEach(() => {
   const methods = ["toSorted", "toReversed", "toSpliced"] as const;
+
   const descriptors = methods.map((method) =>
     Object.getOwnPropertyDescriptor(Array.prototype, method),
   );
+
   for (const method of methods) Reflect.deleteProperty(Array.prototype, method);
+
   return () => {
     for (const [index, method] of methods.entries()) {
       const descriptor = descriptors[index];
+
       if (descriptor) Reflect.defineProperty(Array.prototype, method, descriptor);
     }
   };
@@ -68,6 +72,7 @@ describe("threadPullRequestKeysEqual", () => {
       repository: "team/repo",
       url: "http://forge.example:3000/team/repo/pulls/1",
     });
+
     expect(threadPullRequestKeysEqual(old, { ...old, host: "forge.example:3000" })).toBe(true);
     expect(
       threadPullRequestKeysEqual(old, {
@@ -90,6 +95,7 @@ describe("threadPullRequestKeysEqual", () => {
       repository: "org-a/project/_git/web",
       url: "https://dev.azure.com/org-a/project/_git/web/pullrequest/7",
     });
+
     expect(legacyThreadPullRequestKey({ ...own, repository: "web" })).toEqual({
       host: "dev.azure.com",
       repository: "org-a/project/_git/web",
@@ -108,6 +114,7 @@ describe("threadPullRequestKeysEqual", () => {
 describe("resolveThreadCurrentPullRequest", () => {
   it("selects the same terminal link as stable sorting across input orders", () => {
     const dates = ["invalid", "1969-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z"];
+
     for (let offset = 0; offset < dates.length; offset++) {
       const links = Array.from({ length: 12 }, (_, index) =>
         link(index + 1, {
@@ -117,12 +124,14 @@ describe("resolveThreadCurrentPullRequest", () => {
           }),
         }),
       );
+
       for (const input of [links, [...links].sort((left, right) => right.number - left.number)]) {
         const expected = [...input].sort(
           (left, right) =>
             (Date.parse(right.snapshot?.updatedAt ?? right.linkedAt) || 0) -
             (Date.parse(left.snapshot?.updatedAt ?? left.linkedAt) || 0),
         )[0];
+
         expect(resolveThreadCurrentPullRequest(input)).toEqual({ kind: "single", link: expected });
       }
     }
@@ -130,11 +139,13 @@ describe("resolveThreadCurrentPullRequest", () => {
 
   it("preserves input order when open chains have equal link dates", () => {
     const linkedAt = "2026-01-01T00:00:00.000Z";
+
     const current = resolveThreadCurrentPullRequest([
       link(3, { linkedAt }),
       link(1, { linkedAt }),
       link(2, { linkedAt }),
     ]);
+
     expect(current?.kind === "stack" ? current.open.map((entry) => entry.number) : null).toEqual([
       3, 1, 2,
     ]);
@@ -142,9 +153,11 @@ describe("resolveThreadCurrentPullRequest", () => {
 
   it("keeps the first terminal link on ties and treats invalid update dates as zero", () => {
     const first = link(3, { snapshot: snapshot({ state: "merged", updatedAt: "invalid" }) });
+
     const second = link(1, {
       snapshot: snapshot({ state: "closed", updatedAt: "1970-01-01T00:00:00.000Z" }),
     });
+
     expect(resolveThreadCurrentPullRequest([first, second])).toEqual({
       kind: "single",
       link: first,
@@ -161,6 +174,7 @@ describe("resolveThreadCurrentPullRequest", () => {
       link(2, { snapshot: snapshot({ state: "open" }) }),
       link(3, { snapshot: snapshot({ state: "closed" }) }),
     ]);
+
     expect(current).toMatchObject({ kind: "single", link: { number: 2 } });
   });
 
@@ -176,11 +190,14 @@ describe("resolveThreadCurrentPullRequest", () => {
         { number: 11, headBranch: "b", state: "open" as const },
       ],
     };
+
     const current = resolveThreadCurrentPullRequest([
       link(11, { snapshot: snapshot(), stack }),
       link(10, { snapshot: snapshot(), stack }),
     ]);
+
     expect(current).toMatchObject({ kind: "stack", top: { number: 11 } });
+
     if (current?.kind === "stack") {
       expect(current.open.map((entry) => entry.number)).toEqual([11, 10]);
     }
@@ -200,6 +217,7 @@ describe("resolveThreadPullRequestChains", () => {
       link(2, { snapshot: snapshot({ headBranch: "b", baseBranch: "a" }) }),
       link(9, { snapshot: snapshot({ headBranch: "solo", baseBranch: "main" }) }),
     ]);
+
     expect(chains.map((chain) => [chain.kind, chain.layers.map((layer) => layer.number)])).toEqual([
       ["derived", [1, 2, 3]],
       ["derived", [9]],
@@ -215,6 +233,7 @@ describe("resolveThreadPullRequestChains", () => {
       link(2, { snapshot: snapshot({ headBranch: "b", baseBranch: "a" }) }),
       link(9, { snapshot: snapshot({ headBranch: "solo", baseBranch: "main" }) }),
     ];
+
     const chains = resolveThreadPullRequestChains(links);
     expect(
       chains.map((chain) => [chain.layers.map((layer) => layer.number), chain.depths]),
@@ -239,6 +258,7 @@ describe("resolveThreadPullRequestChains", () => {
       link(3, { snapshot: snapshot({ state, headBranch: "c", baseBranch: "b" }) }),
       link(4, { snapshot: snapshot({ state, headBranch: "d", baseBranch: "a" }) }),
     ];
+
     const open = resolveThreadCurrentPullRequest(branched("open"));
     expect(open?.kind === "stack" ? open.open.map((entry) => entry.number) : null).toEqual([
       3, 4, 2, 1,
@@ -267,6 +287,7 @@ describe("resolveThreadPullRequestChains", () => {
         },
       }),
     );
+
     expect
       .soft(
         resolveThreadPullRequestChains(links).map((chain) =>
@@ -299,6 +320,7 @@ describe("resolveThreadPullRequestChains", () => {
         },
       }),
     );
+
     expect(
       resolveThreadPullRequestChains(links).map((chain) =>
         chain.layers.map((layer) => layer.number),
@@ -318,6 +340,7 @@ describe("resolveThreadPullRequestChains", () => {
         { number: 6, headBranch: "b", state: "open" as const },
       ],
     };
+
     const chains = resolveThreadPullRequestChains([
       link(6, { snapshot: snapshot({ headBranch: "b", baseBranch: "main" }), stack }),
       link(5, {
@@ -326,6 +349,7 @@ describe("resolveThreadPullRequestChains", () => {
       }),
       link(8),
     ]);
+
     expect(chains.map((chain) => [chain.kind, chain.layers.map((layer) => layer.number)])).toEqual([
       ["native", [5, 6]],
       ["derived", [8]],
@@ -340,9 +364,11 @@ describe("chain selection and badge state", () => {
       const bottom = link(2, {
         snapshot: snapshot({ state, headBranch: "base", updatedAt: "2026-02-01T00:00:00.000Z" }),
       });
+
       const top = link(1, {
         snapshot: snapshot({ state, headBranch: "top", baseBranch: "base" }),
       });
+
       expect(resolveThreadCurrentPullRequest([bottom, top])).toMatchObject(
         state === "open"
           ? { kind: "stack", top: { number: 1 }, open: [top, bottom] }
@@ -368,10 +394,12 @@ describe("chain selection and badge state", () => {
         { number: 1, headBranch: "top", state: "merged" as const },
       ],
     };
+
     const bottom = link(2, {
       stack,
       snapshot: snapshot({ state: "merged", updatedAt: "2026-02-01T00:00:00.000Z" }),
     });
+
     const top = link(1, { stack, snapshot: snapshot({ state: "merged" }) });
     expect(resolveThreadCurrentPullRequest([bottom, top])).toMatchObject({
       kind: "single",
@@ -405,6 +433,7 @@ describe("chain selection and badge state", () => {
       repository: "PingDotGG/T3code",
       snapshot: snapshot({ headBranch: "Base" }),
     });
+
     const top = link(2, { snapshot: snapshot({ headBranch: "top", baseBranch: "base" }) });
     expect(resolveThreadPullRequestChains([bottom, top])).toHaveLength(2);
     expect(
@@ -420,6 +449,7 @@ describe("chain selection and badge state", () => {
       link(1, { snapshot: snapshot({ headBranch: "a", baseBranch: "b" }) }),
       link(2, { snapshot: snapshot({ headBranch: "b", baseBranch: "a" }) }),
     ];
+
     expect(resolveThreadPullRequestChains(links).map((chain) => chain.layers)).toEqual(
       links.map((entry) => [entry]),
     );
@@ -440,6 +470,7 @@ describe("chain selection and badge state", () => {
       link(1, { snapshot: snapshot({ headBranch: "b", baseBranch: "a" }) }),
       link(1, { snapshot: snapshot({ headBranch: "c" }) }),
     ];
+
     expect(resolveThreadPullRequestChains(links).map((chain) => chain.layers)).toEqual([
       [links[0]],
     ]);
@@ -451,6 +482,7 @@ describe("chain selection and badge state", () => {
       link(2, { snapshot: snapshot({ headBranch: "reused" }) }),
       link(3, { snapshot: snapshot({ headBranch: "top", baseBranch: "reused" }) }),
     ];
+
     expect(resolveThreadPullRequestChains(links).map((chain) => chain.layers)).toEqual(
       links.map((entry) => [entry]),
     );
@@ -521,6 +553,7 @@ describe("threadPullRequestSearchTerms", () => {
         link(56, { source: "stack-dismissed" }),
       ],
     });
+
     expect(terms).toContain("#12");
     expect(terms).toContain("pingdotgg/t3code#12");
     expect(terms).toContain("https://github.com/pingdotgg/t3code/pull/12");
@@ -537,6 +570,7 @@ it("searches the legacy projection when old environments decode to an empty link
     number: 12,
     url: "https://github.com/pingdotgg/t3code/pull/12",
   };
+
   expect(threadPullRequestSearchTerms({ pullRequests: [], linkedPullRequest })).toContain("#12");
   expect(
     threadPullRequestSearchTerms({ pullRequests: [link(34)], linkedPullRequest }),

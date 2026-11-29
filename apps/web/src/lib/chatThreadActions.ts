@@ -27,7 +27,7 @@ interface NewThreadHandler {
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
     },
-  ): Promise<unknown>;
+  ): Promise<void | object | null>;
 }
 
 export interface ChatThreadActionContext {
@@ -60,6 +60,7 @@ export function hasExplicitComposerModelSelection(
   draft: ComposerModelSelectionState | null | undefined,
 ): boolean {
   const activeProvider = draft?.activeProvider;
+
   return (
     draft?.modelSelectionExplicit === true &&
     activeProvider !== null &&
@@ -92,12 +93,14 @@ export function resolveThreadActionProjectRef(
   if (context.activeThread) {
     return scopeProjectRef(context.activeThread.environmentId, context.activeThread.projectId);
   }
+
   if (context.activeDraftThread) {
     return scopeProjectRef(
       context.activeDraftThread.environmentId,
       context.activeDraftThread.projectId,
     );
   }
+
   return context.defaultProjectRef;
 }
 
@@ -105,10 +108,12 @@ export async function startNewThreadFromContext(
   context: ChatThreadActionContext,
 ): Promise<boolean> {
   const projectRef = resolveThreadActionProjectRef(context);
+
   if (!projectRef) {
     return false;
   }
 
   await context.handleNewThread(projectRef);
+
   return true;
 }

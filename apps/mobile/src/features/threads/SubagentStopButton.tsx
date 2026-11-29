@@ -13,6 +13,7 @@ import {
   resolveSubagentRowPresentation,
   resolveSubagentStopTarget,
 } from "./threadAgentsPresentation";
+import { Predicate } from "effect";
 
 export function SubagentStopButton(props: {
   readonly environmentId: EnvironmentId;
@@ -22,9 +23,11 @@ export function SubagentStopButton(props: {
   const gt = useGT();
   const messages = useMessages();
   const target = resolveSubagentStopTarget(props.subagent);
+
   const canStop = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(props.environmentId),
   );
+
   const stopWorkflow = useAtomCommand(orchestrationEnvironment.stopWorkflow);
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
   const [stopping, setStopping] = useState(false);
@@ -32,17 +35,21 @@ export function SubagentStopButton(props: {
   if (target === null || !canStop) return null;
 
   const workflow = target.kind === "workflow";
+
   const label =
     props.subagent.workflow?.name ??
     resolveSubagentRowPresentation(props.subagent, false, messages).title;
+
   const stop = async () => {
     setStopping(true);
+
     const result = await (
       target.kind === "workflow"
         ? stopWorkflow({ environmentId: props.environmentId, input: target.input })
         : interruptTurn({ environmentId: props.environmentId, input: target.input })
     ).finally(() => setStopping(false));
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       Dialog.alert(workflow ? gt("Could not stop workflow") : gt("Could not stop agent"));
     }
   };

@@ -23,6 +23,7 @@ export function isSvgAttachment(attachment: {
   readonly mimeType: string;
 }): boolean {
   const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+
   return (
     mimeType === "image/svg+xml" ||
     ((mimeType === "" || GENERIC_MIME_TYPES.has(mimeType)) && /\.svg$/i.test(attachment.name))
@@ -34,11 +35,15 @@ export function imageMimeType(attachment: {
   readonly mimeType: string;
 }): string | null {
   const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+
   if (SUPPORTED_IMAGE_MIME_TYPES.has(mimeType)) return mimeType;
+
   if (mimeType.startsWith("image/")) return null;
+
   // Infer from filenames only for missing or generic MIME types; extensions must not override a definite type.
   if (mimeType !== "" && !GENERIC_MIME_TYPES.has(mimeType)) return null;
   const dotIndex = attachment.name.lastIndexOf(".");
+
   return dotIndex < 0
     ? null
     : (IMAGE_MIME_TYPE_BY_EXTENSION.get(

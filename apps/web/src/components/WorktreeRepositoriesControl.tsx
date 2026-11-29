@@ -56,9 +56,11 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
   const baseBranch = useWorktreeBaseBranch(props.project);
   const composerFloatingLayerProps = useComposerMenuProps();
   const { choices } = useWorktreeRepositoryChoices(props.project);
+
   const drafted = useComposerDraftStore(
     (store) => store.getDraftThread(props.draftTarget)?.worktreeRepositories,
   );
+
   // A new draft starts from the project's last choice.
   const chosen = useRememberedWorktreeRepositories(props.project) ?? undefined;
   const effective = drafted ?? chosen;
@@ -71,11 +73,14 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
 
   const selection = resolveWorktreeRepositorySelection({ choices, chosen: effective }, messages);
   const selected = new Set(selection.selected);
+
   const choose = (paths: ReadonlyArray<string>) => {
     setDraftThreadContext(props.draftTarget, { worktreeRepositories: paths });
     rememberWorktreeRepositories(props.project, paths);
   };
+
   const normalizedFilter = filter.trim().toLowerCase();
+
   const visible =
     normalizedFilter === ""
       ? choices

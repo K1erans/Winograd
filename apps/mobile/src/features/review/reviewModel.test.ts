@@ -39,16 +39,27 @@ describe("resolveReviewSelectedSectionId", () => {
 
 describe("buildReviewSectionItems", () => {
   const checkpoint = (turn: number, repositories?: ThreadCheckpointSummary["repositories"]) =>
-    ({
-      runId: RunId.make(`run-${turn}`),
-      checkpointTurnCount: turn,
-      checkpointRef: CheckpointRef.make(`ref-${turn}`),
-      status: "missing",
-      files: [],
-      ...(repositories === undefined ? {} : { repositories }),
-      assistantMessageId: null,
-      completedAt: "2026-11-10T00:00:00.000Z",
-    }) satisfies ThreadCheckpointSummary;
+    (repositories === undefined
+      ? {
+          runId: RunId.make(`run-${turn}`),
+          checkpointTurnCount: turn,
+          checkpointRef: CheckpointRef.make(`ref-${turn}`),
+          status: "missing",
+          files: [],
+          assistantMessageId: null,
+          completedAt: "2026-11-10T00:00:00.000Z",
+        }
+      : {
+          runId: RunId.make(`run-${turn}`),
+          checkpointTurnCount: turn,
+          checkpointRef: CheckpointRef.make(`ref-${turn}`),
+          status: "missing",
+          files: [],
+          repositories,
+          assistantMessageId: null,
+          completedAt: "2026-11-10T00:00:00.000Z",
+        }) satisfies ThreadCheckpointSummary;
+
   const repository = (name: string, paths: ReadonlyArray<string>) => ({
     scopeId: CheckpointScopeId.make(`scope-${name}`),
     name,
@@ -88,7 +99,9 @@ describe("buildReviewSectionItems", () => {
 
 describe("filterReviewParsedDiffToFolder", () => {
   it("keeps the files of one folder, giving a nested repository its own", () => {
+    // SAFETY: folder filtering reads only path and counts; the fixture omits the other file fields.
     const file = (path: string) => ({ path, additions: 2, deletions: 1 }) as ReviewRenderableFile;
+
     const parsed = {
       kind: "files" as const,
       files: ["README.md", "api/src/a.ts", "api/vendor/lib/a.ts", "apiary/a.ts"].map(file),
@@ -97,9 +110,12 @@ describe("filterReviewParsedDiffToFolder", () => {
       deletions: 4,
       notice: null,
     };
+
     const folders = ["", "api", "api/vendor/lib"];
+
     const paths = (folder: string) => {
       const filtered = filterReviewParsedDiffToFolder(parsed, folder, folders);
+
       return filtered.kind === "files" ? filtered.files.map((entry) => entry.path) : null;
     };
 
@@ -118,11 +134,13 @@ describe("buildReviewParsedDiff", () => {
   it("keeps UI identities compact, stable, and isolated from parser cache keys", () => {
     const patch =
       "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-before\n+after\n";
+
     const scope = JSON.stringify({ target: 'remote\\"scope'.repeat(100) });
     const parsed = buildReviewParsedDiff(patch + patch, scope);
     const repeated = buildReviewParsedDiff(patch + patch, scope);
     const otherSection = buildReviewParsedDiff(patch + patch, `${scope}:other`);
     const changed = buildReviewParsedDiff((patch + patch).replaceAll("after", "changed"), scope);
+
     if (
       parsed.kind !== "files" ||
       repeated.kind !== "files" ||
@@ -138,14 +156,18 @@ describe("buildReviewParsedDiff", () => {
     );
     const ids = parsed.files.flatMap((file) => [file.id, ...file.rows.map((row) => row.id)]);
     expect(new Set(ids).size).toBe(ids.length);
+
     for (const id of ids) expect(id.length).toBeLessThan(48);
+
     for (const variant of [otherSection, changed]) {
       const otherIds = variant.files.flatMap((file) => [
         file.id,
         ...file.rows.map((row) => row.id),
       ]);
+
       expect(otherIds.some((id) => ids.includes(id))).toBe(false);
     }
+
     expect(parsed.files[0]!.cacheKey.length).toBeGreaterThan(scope.length);
     expect(parsed.files[0]!.id).not.toBe(parsed.files[0]!.cacheKey);
     expect(repeated.files[0]!.rows.map((row) => row.id)).toEqual(
@@ -173,7 +195,9 @@ describe("buildReviewParsedDiff", () => {
         ].join("\n") + suffix,
         "resource-telemetry",
       );
+
       expect(parsed.kind).toBe("files");
+
       if (parsed.kind !== "files") return;
       expect(parsed.files[0]?.rows.at(-1)).toMatchObject({
         kind: "line",
@@ -190,12 +214,15 @@ describe("buildReviewParsedDiff", () => {
   it("preserves final content whitespace and gives distinct patches distinct cache keys", () => {
     const patch = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -0,0 +1 @@\n+value \t\n";
     const parsed = buildReviewParsedDiff(patch, "whitespace");
+
     const withoutWhitespace = buildReviewParsedDiff(
       patch.replace("value \t", "value"),
       "whitespace",
     );
+
     expect(parsed.kind).toBe("files");
     expect(withoutWhitespace.kind).toBe("files");
+
     if (parsed.kind !== "files" || withoutWhitespace.kind !== "files") return;
     expect(parsed.files[0]?.rows.at(-1)).toMatchObject({ content: "value \t" });
     expect(parsed.files[0]?.additionLines).toEqual(["value \t\n"]);
@@ -222,7 +249,9 @@ describe("buildReviewParsedDiff", () => {
       ].join("\n"),
       "eof",
     );
+
     expect(parsed.kind).toBe("files");
+
     if (parsed.kind !== "files") return;
     expect(parsed.files[0]).toMatchObject({
       noEOFCRDeletions: oldMissing,
@@ -250,7 +279,9 @@ describe("buildReviewParsedDiff", () => {
       ].join("\n"),
       "repository-paths",
     );
+
     expect(parsed.kind).toBe("files");
+
     if (parsed.kind !== "files") return;
     expect(parsed.files[0]).toMatchObject({
       path,
@@ -277,6 +308,7 @@ describe("buildReviewParsedDiff", () => {
     );
 
     expect(parsed.kind).toBe("files");
+
     if (parsed.kind !== "files") {
       return;
     }
@@ -343,6 +375,7 @@ describe("buildReviewParsedDiff", () => {
     );
 
     expect(parsed.kind).toBe("files");
+
     if (parsed.kind !== "files") {
       return;
     }
@@ -368,6 +401,7 @@ describe("buildReviewSectionItems", () => {
       diffHash: "hash",
       truncated: false,
     });
+
     const build = (
       gitSections: ReadonlyArray<ReturnType<typeof source>>,
       gitSectionStates: Parameters<typeof buildReviewSectionItems>[0]["gitSectionStates"],
@@ -407,6 +441,7 @@ describe("applyReviewDiffMetadata", () => {
       ].join("\n"),
       "partial",
     );
+
     const result = applyReviewDiffMetadata(parsed, {
       truncated: true,
       files: [
@@ -414,7 +449,9 @@ describe("applyReviewDiffMetadata", () => {
         { path: "unseen.txt", previousPath: null, additions: 100, deletions: 20 },
       ],
     });
+
     expect(result.kind).toBe("files");
+
     if (result.kind !== "files") return;
     expect(result.fileCount).toBe(2);
     expect(result.additions).toBe(4100);

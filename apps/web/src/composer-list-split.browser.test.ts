@@ -39,6 +39,7 @@ function makeEditor(value: string): Editor & Disposable {
     ],
     content: buildDocJson(value, (name) => ({ label: name, description: null })),
   });
+
   return Object.assign(editor, { [Symbol.dispose]: () => editor.destroy() });
 }
 
@@ -56,6 +57,7 @@ function storedDraft(editor: Editor) {
   const stored = serializeEditorDoc(editor.state.doc).value;
   using reloaded = makeEditor(stored);
   expect(reloaded.state.doc.toString()).toBe(editor.state.doc.toString());
+
   return stored;
 }
 

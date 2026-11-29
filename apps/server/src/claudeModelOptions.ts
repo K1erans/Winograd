@@ -16,8 +16,16 @@ import {
   resolveClaudeModelSlug,
   type ClaudeModelCatalog,
 } from "./provider/ClaudeModelCatalog.ts";
+import { Predicate } from "effect";
 
 const CLAUDE_CODE_MODEL_ALIASES = new Set(["opus", "sonnet", "haiku", "fable"]);
+
+// A type alias, not an interface, so it stays assignable to the settings record.
+type ClaudeSettingsOverrides = {
+  alwaysThinkingEnabled?: boolean;
+  fastMode?: boolean;
+  ultracode?: boolean;
+};
 
 export interface CompiledClaudeModelSelection {
   readonly apiModelId: string;
@@ -34,37 +42,50 @@ export function compileClaudeModelSelection(
   catalog: ClaudeModelCatalog = BUNDLED_CLAUDE_MODEL_CATALOG,
 ): CompiledClaudeModelSelection {
   const capabilities = getClaudeCatalogModelCapabilities(catalog, selection.model);
+
   const descriptors = getProviderOptionDescriptors({
     caps: capabilities,
     selections: selection.options,
   });
+
   const supportsBoolean = (id: string) =>
     descriptors.some((descriptor) => descriptor.type === "boolean" && descriptor.id === id);
+
   const rawEffort = getModelSelectionStringOptionValue(selection, "effort");
   const resolvedEffort = resolveClaudeCatalogEffort(catalog, selection.model, rawEffort);
   const effort = normalizeClaudeCatalogEffort(catalog, resolvedEffort, selection.model);
+
   const fastMode = supportsBoolean("fastMode")
     ? (getModelSelectionBooleanOptionValue(selection, "fastMode") ?? false)
     : undefined;
+
   const inCatalog = resolveClaudeCatalogModel(catalog, selection.model) !== undefined;
+
   const thinking =
     !inCatalog || supportsBoolean("thinking")
       ? getModelSelectionBooleanOptionValue(selection, "thinking")
       : undefined;
+
   const ultracode = descriptors.find((descriptor) => descriptor.id === "ultracode")?.currentValue;
-  const settings = {
-    ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
-    ...(typeof fastMode === "boolean" ? { fastMode } : {}),
-    ...(typeof ultracode === "boolean" ? { ultracode } : {}),
-  };
+
+  const settings: ClaudeSettingsOverrides = {};
+
+  if (Predicate.isBoolean(thinking)) settings.alwaysThinkingEnabled = thinking;
+
+  if (Predicate.isBoolean(fastMode)) settings.fastMode = fastMode;
+
+  if (Predicate.isBoolean(ultracode)) settings.ultracode = ultracode;
+
   const apiModelId = resolveClaudeCatalogApiModelId(catalog, selection);
   const promptEffort = resolvePromptInjectedEffort(capabilities, rawEffort) ?? undefined;
+
   // An alias the catalog routes a built-in model to is Claude Code's own and is not pinned.
   const pinnedAlias =
     CLAUDE_CODE_MODEL_ALIASES.has(apiModelId) &&
     resolveClaudeModelSlug(catalog, selection.model) === apiModelId
       ? apiModelId
       : undefined;
+
   return {
     apiModelId,
     effort,

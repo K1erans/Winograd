@@ -16,6 +16,7 @@ test(
     const active = `${fixture}/active`;
     const restored = `${fixture}/restored`;
     const original = `${fixture}/original-themes`;
+
     const contents = (name: string) =>
       JSON.stringify({
         version: 1,
@@ -23,6 +24,7 @@ test(
         appearance: "dark",
         colors: { canvas: "#171820", accent: "#7aa2f7" },
       });
+
     const theme = (name: string) =>
       screen.getByRole("button", `Use ${name} theme`, { exact: true });
 
@@ -30,6 +32,7 @@ test(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         yield* fs.writeFileString(`${themes}/${file}`, contents("Original Tree Palette"));
+
         for (const tree of [active, restored]) {
           yield* fs.makeDirectory(`${tree}/shared/themes`, { recursive: true });
           yield* fs.writeFileString(
@@ -75,10 +78,12 @@ test(
       await runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
+
           if (yield* fs.exists(original)) {
             yield* fs.remove(themes, { recursive: true, force: true });
             yield* fs.rename(original, themes);
           }
+
           yield* fs.remove(`${themes}/${file}`, { force: true });
           yield* fs.remove(fixture, { recursive: true, force: true });
         }),

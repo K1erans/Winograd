@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
+import { Predicate } from "effect";
 
 export class CodexUsageHistoryReadError extends Schema.TaggedError<CodexUsageHistoryReadError>()(
   "CodexUsageHistoryReadError",
@@ -42,11 +43,14 @@ export class CodexUsageHistory extends Context.Service<
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+
   const resolve = Effect.fn("CodexUsageHistory.resolve")(function* (
     requests: readonly CodexUsageHistoryRequest[],
   ) {
     const resolved = new Map<CodexUsageHistoryRequest, UsageSpeed>();
+
     if (requests.length === 0) return resolved;
+
     const turnIdsJson = encodeTurnIds([
       ...new Set(requests.map((request) => request.nativeTurnId)),
     ]);
@@ -91,29 +95,37 @@ const make = Effect.gen(function* () {
 
     // Keep duplicates ambiguous even when an attempt is missing or its destination differs.
     const byTurn = new Map<string, (typeof rows)[number] | null>();
+
     for (const row of rows) {
       byTurn.set(row.native_turn_id, byTurn.has(row.native_turn_id) ? null : row);
     }
+
     for (const request of requests) {
       const match = byTurn.get(request.nativeTurnId);
+
       if (!match || match.native_thread_id !== request.sessionId) continue;
       const selection = decodeSelection(match.selection_json);
+
       if (Option.isNone(selection) || selection.value.model !== request.model) continue;
+
       if (
         selection.value.options?.some(
-          (option) => option.id === "serviceTier" && typeof option.value !== "string",
+          (option) => option.id === "serviceTier" && !Predicate.isString(option.value),
         )
       )
         continue;
       const tier = getCodexServiceTierOptionValue(selection.value);
+
       if (tier === "fast" || tier === "priority") resolved.set(request, "fast");
       else if (tier === "ultrafast") resolved.set(request, "ultrafast");
       else if (tier === undefined || tier === "default" || tier === "standard") {
         resolved.set(request, "standard");
       }
     }
+
     return resolved;
   });
+
   return CodexUsageHistory.of({ resolve });
 });
 

@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 const sameThreadShell = Schema.toEquivalence(OrchestrationV2ThreadShell);
 const sameProjectShell = Schema.toEquivalence(OrchestrationProjectShell);
 const sameLinks = Schema.toEquivalence(Schema.UndefinedOr(Schema.Array(ThreadPullRequestLink)));
+
 const sameRepositoryIdentity = Schema.toEquivalence(
   Schema.UndefinedOr(Schema.NullOr(RepositoryIdentity)),
 );
@@ -33,17 +34,24 @@ export function reuseUnchangedThreadShells(
   if (previous === null || previous.threads.length === 0) return next;
   const previousById = new Map(previous.threads.map((thread) => [thread.id, thread] as const));
   let changed = false;
+
   const threads = next.threads.map((thread) => {
     const prior = previousById.get(thread.id);
+
     if (prior === undefined) return thread;
+
     const candidate =
       thread.pullRequests === undefined && prior.pullRequests !== undefined
         ? { ...thread, pullRequests: prior.pullRequests }
         : thread;
+
     const retained = sameThreadShell(prior, candidate) ? prior : candidate;
+
     if (retained !== thread) changed = true;
+
     return retained;
   });
+
   return changed ? { ...next, threads } : next;
 }
 
@@ -52,7 +60,9 @@ function upsertById<T extends { readonly id: unknown }>(
   item: T,
 ): ReadonlyArray<T> {
   const index = items.findIndex((candidate) => candidate.id === item.id);
+
   if (index === -1) return [...items, item];
+
   return items.map((candidate, candidateIndex) => (candidateIndex === index ? item : candidate));
 }
 
@@ -67,6 +77,7 @@ function retainRepositoryIdentity(
   ) {
     return { ...next, repositoryIdentity: previous.repositoryIdentity };
   }
+
   return next;
 }
 
@@ -93,39 +104,50 @@ export function mergeShellSnapshotProjects(
 
   if (isEnrichment) {
     const nextById = new Map(next.projects.map((project) => [project.id, project] as const));
+
     const projects = previous.projects.map((project) => {
       const candidate = nextById.get(project.id);
+
       if (candidate === undefined || candidate.workspaceRoot !== project.workspaceRoot) {
         return project;
       }
+
       if (resolvedRootSet?.has(project.workspaceRoot) === true) {
         // Refreshes re-resolve every root; an unchanged identity keeps the project's identity
         // so every subscriber (each pull request row, the sidebar) skips re-rendering.
         if (sameRepositoryIdentity(project.repositoryIdentity, candidate.repositoryIdentity)) {
           return project;
         }
+
         return { ...project, repositoryIdentity: candidate.repositoryIdentity };
       }
+
       if (project.repositoryIdentity == null && candidate.repositoryIdentity != null) {
         return { ...project, repositoryIdentity: candidate.repositoryIdentity };
       }
+
       return project;
     });
+
     return projects.every((project, index) => project === previous.projects[index])
       ? previous
       : { ...previous, projects };
   }
 
   const previousById = new Map(previous.projects.map((project) => [project.id, project] as const));
+
   // Project atoms and shell persistence compare by reference, so unchanged projects keep their objects.
   const projects = next.projects.map((project) => {
     const prior = previousById.get(project.id);
     const merged = retainRepositoryIdentity(prior, project);
+
     return prior !== undefined && sameProjectShell(prior, merged) ? prior : merged;
   });
+
   const unchanged =
     projects.length === previous.projects.length &&
     projects.every((project, index) => project === previous.projects[index]);
+
   return { ...next, projects: unchanged ? previous.projects : projects };
 }
 
@@ -143,12 +165,14 @@ export function applyShellStreamEvent(
       // grouping does not split until a full snapshot refresh arrives.
       const previous = snapshot.projects.find((project) => project.id === event.project.id);
       const project = retainRepositoryIdentity(previous, event.project);
+
       return {
         ...snapshot,
         projects: upsertById(snapshot.projects, project),
         snapshotSequence: event.sequence,
       };
     }
+
     case "project.removed":
       return {
         ...snapshot,
@@ -160,11 +184,14 @@ export function applyShellStreamEvent(
         event.location === "active"
           ? snapshot.threads.find((thread) => thread.id === event.thread.id)
           : undefined;
+
       if (existing !== undefined && sameThreadShell(existing, event.thread)) {
         return { ...snapshot, snapshotSequence: event.sequence };
       }
+
       const withoutThread = (threads: OrchestrationV2ShellSnapshot["threads"]) =>
         threads.filter((thread) => thread.id !== event.thread.id);
+
       return {
         ...snapshot,
         threads:
@@ -178,6 +205,7 @@ export function applyShellStreamEvent(
         snapshotSequence: event.sequence,
       };
     }
+
     case "thread.removed":
       return {
         ...snapshot,
@@ -194,13 +222,17 @@ export function applyShellStreamEvent(
 function batchRows<T extends { readonly id: unknown }>(rows: ReadonlyArray<T>) {
   let byId: Map<T["id"], T> | undefined;
   let changed = false;
+
   const index = () => {
     if (byId === undefined) {
       byId = new Map();
+
       for (const row of rows) byId.set(row.id, row);
     }
+
     return byId;
   };
+
   return {
     get: (id: T["id"]) => index().get(id),
     set: (row: T) => {
@@ -230,8 +262,10 @@ export function applyShellStreamEvents(
   const threads = batchRows(snapshot.threads);
   const archivedThreads = batchRows(snapshot.archivedThreads);
   let sequence = snapshot.snapshotSequence;
+
   for (const event of events) {
     if (event.sequence <= sequence) continue;
+
     switch (event.kind) {
       case "project.updated":
         projects.set(retainRepositoryIdentity(projects.get(event.project.id), event.project));
@@ -241,17 +275,21 @@ export function applyShellStreamEvents(
         break;
       case "thread.updated": {
         const id = event.thread.id;
+
         if (event.location === "active") {
           const previous = threads.get(id);
+
           if (previous !== undefined && sameThreadShell(previous, event.thread)) break;
           threads.set(event.thread);
         } else {
           threads.remove(id);
         }
+
         // Legacy archive deltas remove rows from the shell; the archive is queried separately.
         archivedThreads.remove(id);
         break;
       }
+
       case "thread.removed":
         threads.remove(event.threadId);
         archivedThreads.remove(event.threadId);
@@ -259,9 +297,12 @@ export function applyShellStreamEvents(
       default:
         continue;
     }
+
     sequence = event.sequence;
   }
+
   if (sequence === snapshot.snapshotSequence) return snapshot;
+
   return {
     ...snapshot,
     snapshotSequence: sequence,

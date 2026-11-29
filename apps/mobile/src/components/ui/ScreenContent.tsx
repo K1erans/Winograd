@@ -29,6 +29,7 @@ export function ScreenContent({
   readonly onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const { layout } = useAdaptiveWorkspaceLayout();
+
   if (Platform.OS !== "android") {
     return onLayout ? (
       <View className="flex-1" onLayout={onLayout}>

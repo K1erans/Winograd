@@ -16,6 +16,7 @@ import type {
 
 import { m } from "../i18n/messages";
 import { resolveFileDiffPath } from "./diffRendering";
+import { Predicate } from "effect";
 
 interface GitDiffFileContentsSource {
   readonly environmentId: EnvironmentId;
@@ -69,9 +70,11 @@ function hunkSideMatches(
   count: number,
 ): boolean {
   const fileIndex = hunkSideEnd(start, count) - count;
+
   for (let offset = 0; offset < count; offset++) {
     if (!sameLine(patchLines[patchIndex + offset], fileLines[fileIndex + offset])) return false;
   }
+
   return true;
 }
 
@@ -79,9 +82,11 @@ function hunkSideMatches(
 // changed since the patch was computed make it render corrupt hunks or throw.
 function reproducesPatch(fileDiff: FileDiffMetadata, oldContents: string, newContents: string) {
   const lastHunk = fileDiff.hunks.at(-1);
+
   if (lastHunk === undefined) return true;
   const oldLines = splitLines(oldContents);
   const newLines = splitLines(newContents);
+
   const hunksMatch = fileDiff.hunks.every(
     (hunk) =>
       hunkSideMatches(
@@ -99,6 +104,7 @@ function reproducesPatch(fileDiff: FileDiffMetadata, oldContents: string, newCon
         hunk.additionCount,
       ),
   );
+
   return (
     hunksMatch &&
     oldLines.length - hunkSideEnd(lastHunk.deletionStart, lastHunk.deletionCount) ===
@@ -116,23 +122,29 @@ function createDiffFileContentsLoader(
 ): FileDiffContentsLoader {
   return async (fileDiff) => {
     const newPath = resolveFileDiffPath(fileDiff);
+
     const oldPath = fileDiff.prevName
       ? resolveFileDiffPath({ ...fileDiff, name: fileDiff.prevName })
       : newPath;
+
     const contents = await load({ changeType: fileDiff.type, oldPath, newPath });
+
     const newFile = {
       name: newPath,
       contents: contents.newContents,
       cacheKey: `${cacheKey}:new:${newPath}`,
     };
+
     if (fileDiff.type === "rename-pure") {
       return { oldFile: null, newFile };
     }
+
     if (!reproducesPatch(fileDiff, contents.oldContents, contents.newContents)) {
       throw new Error(
         m(msg("This file changed since the diff was loaded. Refresh the diff to expand it.")),
       );
     }
+
     return {
       oldFile: {
         name: oldPath,
@@ -161,9 +173,11 @@ export function createGitDiffFileContentsLoader<E>(
         newPath,
       },
     });
-    if (result._tag !== "Success") {
+
+    if (!Predicate.isTagged(result, "Success")) {
       throw squashAtomCommandFailure(result);
     }
+
     return result.value;
   }, source.cacheKey);
 }
@@ -175,17 +189,16 @@ export function createPullRequestDiffFileContentsLoader<E>(
   return createDiffFileContentsLoader(async ({ changeType, oldPath, newPath }) => {
     const result = await getDiffFileContents({
       environmentId: source.environmentId,
-      input: {
-        ...source.reference,
-        ...(source.commit === null ? {} : { commit: source.commit }),
-        changeType,
-        oldPath,
-        newPath,
-      },
+      input:
+        source.commit === null
+          ? { ...source.reference, changeType, oldPath, newPath }
+          : { ...source.reference, commit: source.commit, changeType, oldPath, newPath },
     });
-    if (result._tag !== "Success") {
+
+    if (!Predicate.isTagged(result, "Success")) {
       throw squashAtomCommandFailure(result);
     }
+
     return result.value;
   }, source.cacheKey);
 }

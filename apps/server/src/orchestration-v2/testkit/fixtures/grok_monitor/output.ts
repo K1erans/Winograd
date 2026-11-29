@@ -11,6 +11,8 @@ import {
   assertVisibleTurnItemsMirrorLocalTurnItems,
   backgroundNotifications,
   projectionFor,
+  field,
+  replayFrame,
 } from "../shared.ts";
 import { GROK_MONITOR_PROMPT, GROK_MONITOR_TICKS } from "./input.ts";
 
@@ -46,7 +48,9 @@ export function assertGrokMonitorOutput(
       ? [event.payload]
       : [],
   );
+
   const firstCompleted = monitorUpdates.findIndex((update) => update.status === "completed");
+
   for (const tick of GROK_MONITOR_TICKS.slice(0, -1)) {
     const tickUpdate = monitorUpdates.findIndex((update) => update.output?.includes(tick));
     assert.isAtLeast(tickUpdate, 0, `missing monitor update for ${tick}`);
@@ -74,30 +78,32 @@ export function assertGrokMonitorOutput(
       event.payload.id === monitor?.id &&
       event.payload.status === "completed",
   );
+
   const rootCompletedAt = result.domainEvents.findIndex(
     (event) =>
       event.type === "run.updated" &&
       event.payload.id === rootRun?.id &&
       event.payload.status === "completed",
   );
+
   assert.isAtLeast(monitorCompletedAt, 0);
   assert.isAbove(rootCompletedAt, monitorCompletedAt, "run 1 completed before the monitor ended");
 
   const rootTexts = projection.turnItems.flatMap((item) =>
     item.runId === rootRun?.id && item.type === "assistant_message" ? [item.text.trim()] : [],
   );
+
   assert.include(rootTexts, "ROOT_DONE");
 
   const permissionAnswer = transcript.entries.find(
     (entry) =>
       entry.type === "expect_outbound" &&
-      (entry.frame as { kind?: unknown; method?: unknown }).kind === "response" &&
-      (entry.frame as { method?: unknown }).method === "session/request_permission",
+      field(replayFrame(entry), "kind") === "response" &&
+      field(replayFrame(entry), "method") === "session/request_permission",
   );
+
   assert.deepEqual(
-    permissionAnswer?.type === "expect_outbound"
-      ? (permissionAnswer.frame as { result?: unknown }).result
-      : undefined,
+    permissionAnswer === undefined ? undefined : field(replayFrame(permissionAnswer), "result"),
     { outcome: { outcome: "selected", optionId: "allow-once" } },
   );
 

@@ -22,10 +22,11 @@ vi.mock("expo-crypto", () => ({
   getRandomBytes: (byteCount: number) => new Uint8Array(NodeCrypto.randomBytes(byteCount)),
   getRandomBytesAsync: (byteCount: number) =>
     Promise.resolve(new Uint8Array(NodeCrypto.randomBytes(byteCount))),
-  digest: (algorithm: string, data: unknown) => {
+  digest: (algorithm: string, data: BufferSource) => {
     if (!(data instanceof Uint8Array)) {
       return Promise.reject(new TypeError("expo-crypto digest data must be a typed array."));
     }
+
     return Promise.resolve(
       new Uint8Array(NodeCrypto.createHash(algorithm).update(data).digest()).buffer,
     );
@@ -33,10 +34,12 @@ vi.mock("expo-crypto", () => ({
 }));
 
 const secureStore = new Map<string, string>();
+
 vi.mock("expo-secure-store", () => ({
   getItemAsync: (key: string) => Promise.resolve(secureStore.get(key) ?? null),
   setItemAsync: (key: string, value: string) => {
     secureStore.set(key, value);
+
     return Promise.resolve();
   },
 }));
@@ -44,6 +47,7 @@ vi.mock("expo-secure-store", () => ({
 vi.mock("expo", async () => {
   const { createNodeDpopKeysModule } = await import("./dpop.testing");
   const dpopKeys = createNodeDpopKeysModule();
+
   return { requireNativeModule: () => dpopKeys };
 });
 
@@ -103,6 +107,7 @@ describe("mobile DPoP", () => {
     y: "zL4Eewo43mYmVjtqh597_dGnKa7lkxxB5XaQk32V9UM",
     d: "mzWsJz_1-NerI3_NPtF_hcQhQrXnEITcNEmu5BzaDK4",
   };
+
   const xBytes = Buffer.from(privateJwkWithZeroEndedX.x, "base64url");
   it.effect.each([
     { length: "short", x: xBytes.subarray(0, 31) },
@@ -125,6 +130,7 @@ describe("mobile DPoP", () => {
       secureStore.clear();
       const key = yield* loadOrCreateProofKey();
       const url = "https://relay.t3.codes/v1/environments";
+
       const proof = yield* DpopProof.createProof({
         method: "GET",
         url,

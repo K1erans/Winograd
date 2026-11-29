@@ -13,6 +13,7 @@ export function ComposerPopoverAnchor(props: { readonly children: ReactNode }) {
     },
     [popoverHeight],
   );
+
   return (
     <View
       className="absolute inset-x-0 bottom-full z-10 mb-2"

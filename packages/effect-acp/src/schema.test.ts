@@ -24,10 +24,12 @@ describe("pinned ACP wire schemas", () => {
         required: ["areas"],
       },
     });
+
     const form = titled([
       { const: "api", title: "API", description: "Server routes" },
       { const: "ui", title: "Interface" },
     ]);
+
     for (const request of [V1.CreateElicitationRequest, V2.CreateElicitationRequest]) {
       expect(Schema.decodeUnknownSync(request)(form)).toEqual(form);
       expect(Schema.is(request)(titled([{ const: "api" }]))).toBe(false);

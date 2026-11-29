@@ -36,6 +36,7 @@ export function supportsEnvironmentUpdate(
 
 export function canUpdateEnvironmentProvider(provider: ServerProvider) {
   const compatibility = provider.compatibilityAdvisory?.latestVersionStatus;
+
   return (
     provider.installed &&
     provider.availability !== "unavailable" &&
@@ -53,27 +54,32 @@ const Release = Schema.Struct({
   tag_name: Schema.String,
   draft: Schema.optionalKey(Schema.Boolean),
 });
+
 const decodeRelease = Schema.decodeUnknownSync(Release);
 const decodeReleases = Schema.decodeUnknownSync(Schema.Array(Release));
 
 async function fetchReleases(url: string, accept: string, signal: AbortSignal) {
   const response = await fetch(url, { signal, headers: { Accept: accept } });
+
   if (!response.ok) {
     throw new Error(
       m(msg("Could not check releases ({status}). Try again.", { status: response.status })),
     );
   }
+
   return response;
 }
 
 export async function findEnvironmentUpdate(currentVersion: string, signal: AbortSignal) {
   const channel = cliReleaseChannelOf(currentVersion);
+
   // Public release pages avoid the anonymous API quota shared by devices on the same network.
   const response = await fetchReleases(
     channel === "stable" ? `${CLI_RELEASES_PAGE_URL}/latest` : `${CLI_RELEASES_PAGE_URL}.atom`,
     channel === "stable" ? "application/json" : "application/atom+xml",
     signal,
   );
+
   const releases =
     channel === "stable"
       ? [decodeRelease(await response.json())]
@@ -83,6 +89,7 @@ export async function findEnvironmentUpdate(currentVersion: string, signal: Abor
           ),
           ([, tag_name = ""]) => ({ tag_name }),
         );
+
   let version = newestCliReleaseVersion(releases, channel);
 
   // The feed only includes ten releases, so later nightlies can displace a published preview.
@@ -92,12 +99,15 @@ export async function findEnvironmentUpdate(currentVersion: string, signal: Abor
       "application/vnd.github+json",
       signal,
     );
+
     const releases = decodeReleases(await response.json());
     version = newestCliReleaseVersion(releases, channel);
+
     if (releases.length < 100) break;
   }
 
   if (version === undefined)
     throw new Error(m(msg("No {channel} release was found.", { channel })));
+
   return compareSemverVersions(version, currentVersion) > 0 ? version : null;
 }

@@ -23,10 +23,13 @@ export async function openFileSuggestionsUnderTallDraft(browser: Browser, screen
   // A phone-width window collapses the composer until it is tapped.
   await screen.getByRole("button", "Expand composer").tap();
   await screen.getByRole("textbox").tap();
+
   for (let line = 1; line <= 14; line += 1) {
     await browser.keyboard.type(`line ${line}`);
+
     if (line < 14) await browser.keyboard.press("Shift+Enter");
   }
+
   await browser.keyboard.press("Control+End");
   await browser.keyboard.type(" @");
   await expect
@@ -42,23 +45,29 @@ export async function openFileSuggestionsUnderTallDraft(browser: Browser, screen
 export async function wheelSuggestions(browser: Browser, direction: "up" | "down") {
   const point = await browser.evaluate(() => {
     const layer = document.querySelector('[data-composer-drawer-layer="true"]');
+
     if (!layer) return null;
     const rect = layer.getBoundingClientRect();
     const top = Math.max(rect.top, 0);
     const bottom = Math.min(rect.bottom, window.innerHeight);
+
     return { x: rect.left + rect.width / 2, y: top + (bottom - top) / 3 };
   });
+
   expect(point).not.toBeNull();
   await browser.mouse.move(point!.x, point!.y);
   // Wheel scrolling lands a frame or more later, so keep wheeling until the list is at its end.
   await expect
     .poll(async () => {
       await browser.mouse.wheel(0, direction === "down" ? 4000 : -4000);
+
       return browser.evaluate((direction) => {
         const viewport = document.querySelector(
           '[data-composer-command-drawer] [data-slot="scroll-area-viewport"]',
         );
+
         if (!viewport) return false;
+
         return direction === "down"
           ? viewport.scrollTop >= viewport.scrollHeight - viewport.clientHeight - 1
           : viewport.scrollTop <= 0;
@@ -77,12 +86,14 @@ export const findHittableRow = (browser: Browser, which: "first" | "last-file") 
       const options = [
         ...document.querySelectorAll<HTMLElement>('[data-composer-command-drawer] [role="option"]'),
       ];
+
       const row =
         which === "first"
           ? options[0]
           : options.findLast((option) =>
               names.some((name) => option.textContent?.startsWith(name)),
             );
+
       if (!row) return { label: null, point: null };
       const text = row.textContent ?? "";
       const label = names.find((name) => text.startsWith(name)) ?? text;
@@ -90,9 +101,11 @@ export const findHittableRow = (browser: Browser, which: "first" | "last-file") 
       const viewport = row.closest('[data-slot="scroll-area-viewport"]')?.getBoundingClientRect();
       const top = Math.max(0, viewport?.top ?? 0);
       const bottom = Math.min(window.innerHeight, viewport?.bottom ?? window.innerHeight);
+
       if (rect.top < top - 1 || rect.bottom > bottom + 1) return { label, point: null };
       const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
       const hit = document.elementFromPoint(point.x, point.y)?.closest('[role="option"]') === row;
+
       return { label, point: hit ? point : null };
     },
     { which, names: [...FILE_NAMES, "README.md"] },

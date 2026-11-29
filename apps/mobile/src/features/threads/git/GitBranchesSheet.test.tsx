@@ -7,12 +7,17 @@ type InputProps = {
   value: string;
   onChangeText: (value: string) => void;
 };
+
 type ActionProps = { label: string; disabled: boolean; onPress: () => void };
+
 const state = vi.hoisted(() => ({
+  // SAFETY: an empty seed widened to the values tests assign later.
   refName: null as string | null,
+  // SAFETY: an empty seed widened to the values tests assign later.
   branch: null as string | null,
   inputs: new Map<string, InputProps>(),
   actions: new Map<string, ActionProps>(),
+  // SAFETY: an empty seed widened to the values tests assign later.
   worktrees: [] as Array<{ baseBranch: string; newBranch: string }>,
   focused: true,
   goBackCalls: 0,
@@ -26,52 +31,66 @@ vi.mock("@react-navigation/native", () => ({
     isFocused: () => state.focused,
   }),
 }));
+
 vi.mock("../../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
+
 vi.mock("../../../components/ui/FitSheet", () => ({
   FitSheet: ({ children }: { children: ReactNode }) => children,
 }));
+
 vi.mock("../../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
+
 vi.mock("../../../components/ui/FormSection", () => ({
   FormSection: ({ children }: { children: ReactNode }) => children,
   FormField: (props: InputProps) => {
     state.inputs.set(props.accessibilityLabel, props);
+
     return null;
   },
 }));
+
 vi.mock("../../../components/ui/ListSection", () => ({
   ListSection: ({ children }: { children: ReactNode }) => children,
 }));
+
 vi.mock("../../../components/ui/ListChoiceRow", () => ({
   ListChoiceRow: (props: ActionProps) => {
     state.actions.set(props.label, props);
+
     return null;
   },
 }));
+
 vi.mock("../../../state/query", () => ({
   useEnvironmentQuery: () => ({
     data: state.refName === null ? undefined : { refName: state.refName },
   }),
 }));
+
 vi.mock("../../../state/use-thread-selection", () => ({
   useThreadSelection: () => ({
     selectedThread: { environmentId: "environment", branch: state.branch },
   }),
 }));
+
 vi.mock("../../../state/use-selected-thread-worktree", () => ({
   useSelectedThreadWorktree: () => ({
     selectedThreadCwd: "/repo",
     selectedThreadWorktreePath: null,
   }),
 }));
+
 vi.mock("../../../state/use-selected-thread-git-state", () => ({
   useSelectedThreadGitState: () => ({
     selectedThreadBranches: [{ name: "release/stable", worktreePath: null }],
     gitOperationLabel: null,
   }),
 }));
+
 vi.mock("../../../state/queries", () => ({
   usePaginatedBranches: () => ({ data: null, refs: [], isPending: false }),
 }));
+
 vi.mock("../../../state/use-selected-thread-git-actions", () => ({
   useSelectedThreadGitActions: () => ({
     canChangeThreadBranch: true,
@@ -79,14 +98,18 @@ vi.mock("../../../state/use-selected-thread-git-actions", () => ({
     onCheckoutSelectedThreadBranch: () => state.gitResult,
     onCreateSelectedThreadWorktree: (input: { baseBranch: string; newBranch: string }) => {
       state.worktrees.push(input);
+
       return state.gitResult;
     },
   }),
 }));
+
 vi.mock("../../../state/vcs", () => ({ vcsEnvironment: { branch: () => null } }));
+
 vi.mock("./gitSheetComponents", () => ({
   SheetActionButton: (props: ActionProps) => {
     state.actions.set(props.label, props);
+
     return null;
   },
 }));
@@ -94,6 +117,7 @@ vi.mock("./gitSheetComponents", () => ({
 import { GitBranchesSheet } from "./GitBranchesSheet";
 
 function setup(branch: string | null = null) {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   state.refName = null;
   state.branch = branch;
@@ -104,6 +128,7 @@ function setup(branch: string | null = null) {
   state.focused = true;
   state.goBackCalls = 0;
   const root = createRoot(document.createElement("div"));
+
   const render = () =>
     act(() => {
       root.render(
@@ -112,7 +137,9 @@ function setup(branch: string | null = null) {
         />,
       );
     });
+
   render();
+
   return {
     render,
     press(label: string) {

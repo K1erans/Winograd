@@ -27,8 +27,10 @@ describe("ContextChip", () => {
         file
       </p>,
     );
+
     const paragraph = screen.container.querySelector("p")!;
     const label = screen.container.querySelector<HTMLElement>('[data-slot="context-chip-label"]')!;
+
     const baseline = (id: string) =>
       screen.container.querySelector(`[data-baseline="${id}"]`)!.getBoundingClientRect().bottom;
 

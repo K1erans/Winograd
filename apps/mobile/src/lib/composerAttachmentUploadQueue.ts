@@ -37,14 +37,19 @@ export function composerDraftEnvironmentId(
         ?.environmentId ?? null
     );
   }
+
   if (draftKey.startsWith("new-task:")) {
     if (draft?.project) {
       return draft.project.environmentId;
     }
+
     const legacy = parseLegacyNewTaskDraftKey(draftKey);
+
     return legacy === null ? null : EnvironmentId.make(legacy.environmentId);
   }
+
   let match: EnvironmentId | null = null;
+
   for (const environmentId of environmentIds) {
     if (
       draftKey.startsWith(`${environmentId}:`) &&
@@ -53,6 +58,7 @@ export function composerDraftEnvironmentId(
       match = environmentId;
     }
   }
+
   return match;
 }
 
@@ -67,6 +73,7 @@ export function canUploadComposerAttachment(
   config: UploadServerConfig | null | undefined,
 ): boolean {
   const capabilities = config?.environment.capabilities;
+
   return (
     capabilities !== undefined &&
     (attachment.type === "image" ||
@@ -88,11 +95,14 @@ export function composerAttachmentUploadBlockReason(
   resolve: MessageResolver = m,
 ): string | null {
   if (!input.connected) return null;
+
   for (const attachment of input.attachments) {
     if (!canUploadComposerAttachment(attachment, input.serverConfig)) continue;
     const state = input.states[composerAttachmentUploadKey(input.environmentId, attachment.id)];
+
     if (state?.status === "failed") return resolve(msg("Retry or remove the failed attachment"));
   }
+
   return null;
 }
 
@@ -105,6 +115,7 @@ export function composerAttachmentsStillUploading(input: {
   return input.attachments.some((attachment) => {
     if (!canUploadComposerAttachment(attachment, input.serverConfig)) return false;
     const state = input.states[composerAttachmentUploadKey(input.environmentId, attachment.id)];
+
     return state?.status !== "ready" && state?.status !== "failed";
   });
 }

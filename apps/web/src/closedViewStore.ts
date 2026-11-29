@@ -13,6 +13,7 @@ import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
 import { resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
 import { decodeThreadSurface, type RightPanelSurface } from "./rightPanelStore";
+import { Predicate } from "effect";
 
 export type ClosedView =
   | {
@@ -38,6 +39,7 @@ const sameTarget = (entry: ClosedViewEntry, view: ClosedView): boolean => {
   ) {
     return false;
   }
+
   switch (entry.kind) {
     case "panel-tab":
       return view.kind === "panel-tab" && entry.surface.id === view.surface.id;
@@ -54,62 +56,68 @@ const isSnapshot = Schema.is(PreviewSessionSnapshot);
 const isAttachment = Schema.is(ChatFileAttachment);
 
 const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
+  // SAFETY: only a probe; every field is checked below before the guard returns true.
   const view = entry as ClosedViewEntry | null;
-  if (!view || typeof view.id !== "string" || !isThreadRef(view.threadRef)) return false;
+
+  if (!view || !Predicate.isString(view.id) || !isThreadRef(view.threadRef)) return false;
+
   if (view.kind === "browser") return isSnapshot(view.snapshot);
+
   if (view.kind !== "panel-tab") return false;
   const surface = view.surface;
-  if (!surface || typeof surface.id !== "string") return false;
+
+  if (!surface || !Predicate.isString(surface.id)) return false;
+
   switch (surface.kind) {
     case "diff":
     case "files":
     case "pull-requests":
       return surface.id === surface.kind;
     case "preview":
-      return surface.resourceId === null || typeof surface.resourceId === "string";
+      return surface.resourceId === null || Predicate.isString(surface.resourceId);
     case "file":
       return (
-        typeof surface.relativePath === "string" &&
+        Predicate.isString(surface.relativePath) &&
         (surface.revealLine === null || Number.isSafeInteger(surface.revealLine)) &&
         Number.isSafeInteger(surface.revealRequestId) &&
         (surface.attachment === undefined || isAttachment(surface.attachment))
       );
     case "device":
       return (
-        (surface.title === undefined || typeof surface.title === "string") &&
+        (surface.title === undefined || Predicate.isString(surface.title)) &&
         (surface.target === undefined ||
           (surface.target !== null &&
-            typeof surface.target.hostId === "string" &&
-            typeof surface.target.deviceId === "string" &&
-            typeof surface.target.name === "string" &&
+            Predicate.isString(surface.target.hostId) &&
+            Predicate.isString(surface.target.deviceId) &&
+            Predicate.isString(surface.target.name) &&
             (surface.target.platform === "ios" || surface.target.platform === "android")))
       );
     case "thread":
-      return typeof surface.threadId === "string" && surface.id === `thread:${surface.threadId}`;
+      return Predicate.isString(surface.threadId) && surface.id === `thread:${surface.threadId}`;
     case "linked-thread":
       return (
-        (surface.title === null || typeof surface.title === "string") &&
+        (surface.title === null || Predicate.isString(surface.title)) &&
         decodeLinkedThreadSurface(surface)?.id === surface.id
       );
     case "pull-request":
       return (
-        typeof surface.projectId === "string" &&
-        typeof surface.repository === "string" &&
+        Predicate.isString(surface.projectId) &&
+        Predicate.isString(surface.repository) &&
         Number.isSafeInteger(surface.number) &&
         surface.number > 0 &&
-        (surface.environmentId === undefined || typeof surface.environmentId === "string") &&
-        (surface.host === undefined || typeof surface.host === "string") &&
-        (surface.url === undefined || typeof surface.url === "string")
+        (surface.environmentId === undefined || Predicate.isString(surface.environmentId)) &&
+        (surface.host === undefined || Predicate.isString(surface.host)) &&
+        (surface.url === undefined || Predicate.isString(surface.url))
       );
     case "issue":
       return (
-        typeof surface.projectId === "string" &&
-        typeof surface.tracker === "string" &&
-        typeof surface.scope === "string" &&
-        typeof surface.key === "string" &&
-        (surface.environmentId === undefined || typeof surface.environmentId === "string") &&
-        (surface.host === undefined || typeof surface.host === "string") &&
-        (surface.url === undefined || typeof surface.url === "string")
+        Predicate.isString(surface.projectId) &&
+        Predicate.isString(surface.tracker) &&
+        Predicate.isString(surface.scope) &&
+        Predicate.isString(surface.key) &&
+        (surface.environmentId === undefined || Predicate.isString(surface.environmentId)) &&
+        (surface.host === undefined || Predicate.isString(surface.host)) &&
+        (surface.url === undefined || Predicate.isString(surface.url))
       );
     default:
       return false;
@@ -117,10 +125,16 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
 };
 
 /** A closed side chat tab saved before its surface became `thread`. */
-const renamedSideChatTab = (entry: unknown): unknown => {
-  const view = entry as { kind?: unknown; surface?: { kind?: unknown } | null } | null;
-  if (view?.kind !== "panel-tab" || view.surface?.kind !== "side-chat") return entry;
-  return { ...view, surface: decodeThreadSurface(view.surface) };
+const isJsonObject = (value: Schema.Json | undefined): value is Schema.JsonObject =>
+  Predicate.isObject(value);
+
+const renamedSideChatTab = (entry: Schema.Json): Schema.Json => {
+  if (!isJsonObject(entry) || entry.kind !== "panel-tab") return entry;
+  const surface = entry.surface;
+
+  if (!isJsonObject(surface) || surface.kind !== "side-chat") return entry;
+
+  return { ...entry, surface: decodeThreadSurface(surface.kind, surface.threadId) };
 };
 
 export const useClosedViewStore = create<ClosedViewStoreState>()(
@@ -135,11 +149,13 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
             ...state.entries.filter((entry) => !sameTarget(entry, view)),
           ].slice(0, 20),
         }));
+
         return id;
       },
       defer: (id) =>
         set((state) => {
           const entry = state.entries.find((entry) => entry.id === id);
+
           return entry
             ? { entries: [...state.entries.filter((entry) => entry.id !== id), entry] }
             : state;
@@ -154,11 +170,16 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
       ),
       version: 3,
       migrate: (persisted) => {
-        const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
-          ?.entries;
+        // SAFETY: createJSONStorage hands migrate the JSON.parse output of the stored state.
+        const state = persisted as Schema.Json;
+        const entries = isJsonObject(state) ? state.entries : undefined;
+
         return {
           entries: Array.isArray(entries)
-            ? entries.map(renamedSideChatTab).filter(isClosedViewEntry).filter(isPersistentView)
+            ? entries
+                .map(renamedSideChatTab)
+                .flatMap((entry) => (isClosedViewEntry(entry) ? [entry] : []))
+                .filter(isPersistentView)
             : [],
         };
       },

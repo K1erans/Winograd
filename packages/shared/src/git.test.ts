@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind, VcsStatusStreamEvent } from "@t3tools/contracts";
 import type { VcsStatusRemoteResult, VcsStatusResult } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -129,6 +129,7 @@ describe("isBareGitConfig", () => {
     ]) {
       expect(isBareGitConfig(`[core]\nbare = ${value}\n`), value).toBe(true);
     }
+
     for (const value of [
       "false",
       "no",
@@ -147,6 +148,7 @@ describe("isBareGitConfig", () => {
     ]) {
       expect(isBareGitConfig(`[core]\nbare = ${value}\n`), value).toBe(false);
     }
+
     expect(isBareGitConfig("[core]\nbare = 2\nbare = 0\n")).toBe(false);
     expect(isBareGitConfig("[core]\nbare = false\nbare = -2\n")).toBe(true);
   });
@@ -174,6 +176,7 @@ describe("parseOriginUrlFromGitConfig", () => {
       '[branch "main"]',
       "\tremote = origin",
     ].join("\n");
+
     expect(parseOriginUrlFromGitConfig(config)).toBe("git@github.com:pingdotgg/t3code.git");
   });
 
@@ -186,6 +189,7 @@ describe("parseOriginUrlFromGitConfig", () => {
     expect(
       parseOriginUrlFromGitConfig('[remote "origin"]\n\turl = "git@github.com:acme/repo.git"\n'),
     ).toBe("git@github.com:acme/repo.git");
+
     for (const newline of ["\n", "\r\n"]) {
       for (const comment of ["#", ";"]) {
         const config = [
@@ -197,6 +201,7 @@ describe("parseOriginUrlFromGitConfig", () => {
           '[remote "fork"]',
           "url = https://github.com/me/repo.git",
         ].join(newline);
+
         expect(parseOriginUrlFromGitConfig(config)).toBe("https://github.com/acme/repo.git");
       }
     }
@@ -248,6 +253,7 @@ describe("parseOriginUrlFromGitConfig", () => {
         '[remote "fork"]',
         "\turl = https://github.com/me/repo.git",
       ].join("\n");
+
       expect(parseOriginUrlFromGitConfig(config)).toBe("https://github.com/acme/repo.git");
     },
   );
@@ -313,7 +319,9 @@ describe("applyGitStatusStreamEvent", () => {
       pr: null,
     };
 
-    expect(applyGitStatusStreamEvent(null, { _tag: "remoteUpdated", remote })).toEqual({
+    expect(
+      applyGitStatusStreamEvent(null, VcsStatusStreamEvent.members[2].make({ remote })),
+    ).toEqual({
       isRepo: true,
       hasPrimaryRemote: false,
       isDefaultRef: false,
@@ -357,7 +365,9 @@ describe("applyGitStatusStreamEvent", () => {
       pr: null,
     };
 
-    expect(applyGitStatusStreamEvent(current, { _tag: "remoteUpdated", remote })).toEqual({
+    expect(
+      applyGitStatusStreamEvent(current, VcsStatusStreamEvent.members[2].make({ remote })),
+    ).toEqual({
       ...current,
       hasUpstream: true,
       aheadCount: 2,

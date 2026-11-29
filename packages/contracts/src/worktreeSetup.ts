@@ -20,6 +20,7 @@ export const WorktreeSetupStageId = Schema.Literals([
   "setup-script",
   "agent",
 ]);
+
 export type WorktreeSetupStageId = typeof WorktreeSetupStageId.Type;
 
 export const WorktreeSetupStageStatus = Schema.Literals([
@@ -30,6 +31,7 @@ export const WorktreeSetupStageStatus = Schema.Literals([
   "warning",
   "failed",
 ]);
+
 export type WorktreeSetupStageStatus = typeof WorktreeSetupStageStatus.Type;
 
 export const WorktreeSetupStage = Schema.Struct({
@@ -41,9 +43,11 @@ export const WorktreeSetupStage = Schema.Struct({
   detail: Schema.NullOr(Schema.String.check(Schema.isMaxLength(WORKTREE_SETUP_DETAIL_MAX_LENGTH))),
   tail: Schema.Array(Schema.String.check(Schema.isMaxLength(WORKTREE_SETUP_TAIL_LINE_MAX_LENGTH))),
 });
+
 export type WorktreeSetupStage = typeof WorktreeSetupStage.Type;
 
 export const WorktreeSetupPhase = Schema.Literals(["running", "done", "failed", "cancelled"]);
+
 export type WorktreeSetupPhase = typeof WorktreeSetupPhase.Type;
 
 export const WorktreeSetupSnapshot = Schema.Struct({
@@ -65,24 +69,29 @@ export const WorktreeSetupSnapshot = Schema.Struct({
   error: Schema.NullOr(Schema.String.check(Schema.isMaxLength(WORKTREE_SETUP_ERROR_MAX_LENGTH))),
   sequence: NonNegativeInt,
 });
+
 export type WorktreeSetupSnapshot = typeof WorktreeSetupSnapshot.Type;
 
 export const WorktreeSetupSubscribeInput = Schema.Struct({
   threadId: ThreadId,
 });
+
 export type WorktreeSetupSubscribeInput = typeof WorktreeSetupSubscribeInput.Type;
 
 export const WorktreeSetupStreamEvent = Schema.NullOr(WorktreeSetupSnapshot);
+
 export type WorktreeSetupStreamEvent = typeof WorktreeSetupStreamEvent.Type;
 
 export const WorktreeSetupCancelInput = Schema.Struct({
   threadId: ThreadId,
 });
+
 export type WorktreeSetupCancelInput = typeof WorktreeSetupCancelInput.Type;
 
 export const WorktreeSetupCancelResult = Schema.Struct({
   cancelled: Schema.Boolean,
 });
+
 export type WorktreeSetupCancelResult = typeof WorktreeSetupCancelResult.Type;
 
 export const WORKTREE_SETUP_STAGE_ORDER: ReadonlyArray<WorktreeSetupStageId> = [

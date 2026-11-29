@@ -4,6 +4,7 @@ import { render } from "../../test/render";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 
 const navigateHistory = vi.hoisted(() => vi.fn());
+
 vi.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigateHistory }));
 
 function swipe(target: Element, deltaX: number) {
@@ -48,9 +49,13 @@ describe("HistorySwipeNavigation", () => {
     const root = scroller.startsWith("shadow") ? panel.attachShadow({ mode: "open" }) : panel;
     const viewport = root.appendChild(document.createElement("div"));
     const noOverflow = !scroller.startsWith("shadow") && scroller !== "light";
+
     if (scroller === "preview-panel") panel.setAttribute("data-preview-panel-mode", "inline");
+
     if (scroller === "preview-viewport") panel.setAttribute("data-preview-viewport", "tab");
+
     if (scroller === "server-browser") panel.setAttribute("data-server-browser-surface", "tab");
+
     if (scroller === "alertdialog") panel.setAttribute("role", "alertdialog");
     viewport.style.cssText = `width: 200px; overflow-x: ${noOverflow ? "visible" : "auto"}`;
     const content = viewport.appendChild(document.createElement("div"));
@@ -66,6 +71,7 @@ describe("HistorySwipeNavigation", () => {
 
     if (scroller === "shadow-remount") {
       content.dispatchEvent(new WheelEvent("wheel", { deltaX: 1, bubbles: true, composed: true }));
+      // SAFETY: a deep clone of a div is a div.
       const replacement = viewport.cloneNode(true) as HTMLDivElement;
       viewport.replaceWith(replacement);
       replacement.scrollLeft = scrollLeft;
@@ -109,9 +115,11 @@ describe("HistorySwipeNavigation", () => {
     navigateHistory.mockReset();
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     await using screen = await render(<HistorySwipeNavigation />);
+
     for (const [deltaX, shiftKey] of [...events, [0, false] as const]) {
       screen.container.dispatchEvent(new WheelEvent("wheel", { deltaX, shiftKey, bubbles: true }));
     }
+
     expect(navigateHistory).not.toHaveBeenCalled();
   });
 
@@ -138,6 +146,7 @@ describe("HistorySwipeNavigation", () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     await using screen = await render(<HistorySwipeNavigation />);
     const panel = screen.container.appendChild(document.createElement("div"));
+
     for (const [deltaX, deltaY] of [...events, [0, 0] as const]) {
       panel.dispatchEvent(
         new WheelEvent("wheel", { deltaX, deltaY, bubbles: true, composed: true }),

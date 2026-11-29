@@ -38,6 +38,7 @@ describe("nextRemoteDesktopUpdateStep", () => {
       NO_ATTEMPTS,
       null,
     );
+
     assert.equal(step.action, "done");
     assert.include(step.action === "done" ? step.reason : "", "1.2.4 did not apply");
     assert.deepEqual(
@@ -99,12 +100,14 @@ describe("nextRemoteDesktopUpdateStep", () => {
       ),
       { action: "install" },
     );
+
     const staleError = makeState({
       status: "error",
       downloadedVersion: "1.2.4",
       errorContext: "check",
       message: "feed unreachable",
     });
+
     assert.deepEqual(nextRemoteDesktopUpdateStep(staleError, NO_ATTEMPTS, null), {
       action: "check",
     });

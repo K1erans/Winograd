@@ -10,6 +10,7 @@ const PREVIEW_CACHE_DIRECTORY = "t3-composer-previews";
 
 async function materializeDataUrlPreview(id: string, dataUrl: string): Promise<string | null> {
   const comma = dataUrl.indexOf(",");
+
   if (comma < 0) return null;
   const { Directory, File, Paths } = await import("expo-file-system");
   const mimeType = /^data:([^;,]+)/.exec(dataUrl)?.[1] ?? "image/jpeg";
@@ -17,18 +18,23 @@ async function materializeDataUrlPreview(id: string, dataUrl: string): Promise<s
   const directory = new Directory(Paths.cache, PREVIEW_CACHE_DIRECTORY);
   directory.create({ idempotent: true, intermediates: true });
   const file = new File(directory, `${id}.${extension}`);
+
   if (file.exists) return file.uri;
   // Write beside the cache entry and move it in, so a failed or interrupted write is never reused.
   const partial = new File(directory, `${id}.${extension}.partial`);
+
   if (partial.exists) partial.delete();
   partial.create();
+
   try {
     await partial.write(dataUrl.slice(comma + 1), { encoding: "base64" });
   } catch (error) {
     partial.delete();
     throw error;
   }
+
   await partial.move(file);
+
   return file.uri;
 }
 
@@ -38,9 +44,11 @@ const inFlightPreviews = new Map<string, Promise<string | null>>();
 // mid-write; a second writer would delete the first one's partial file and fail its own move.
 function materializePreviewOnce(id: string, dataUrl: string): Promise<string | null> {
   const pending = inFlightPreviews.get(id);
+
   if (pending) return pending;
   const next = materializeDataUrlPreview(id, dataUrl).finally(() => inFlightPreviews.delete(id));
   inFlightPreviews.set(id, next);
+
   return next;
 }
 
@@ -60,7 +68,7 @@ class ImagePreviewCacheError extends Schema.TaggedError<ImagePreviewCacheError>(
  */
 export class MaterializedPreviewKey implements Equal.Equal {
   constructor(readonly attachment: DraftComposerImageAttachment) {}
-  [Equal.symbol](that: unknown): boolean {
+  [Equal.symbol](that: Equal.Equal): boolean {
     return that instanceof MaterializedPreviewKey && that.attachment.id === this.attachment.id;
   }
   [Hash.symbol](): number {

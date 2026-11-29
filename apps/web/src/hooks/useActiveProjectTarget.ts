@@ -17,12 +17,14 @@ export function useActiveProjectTarget(): ActiveProjectTarget | null {
   const projects = useProjects();
   const thread = activeThread ?? activeDraftThread;
   const threadId = activeThread?.id ?? activeDraftThread?.threadId;
+
   const project = thread
     ? projects.find(
         (candidate) =>
           candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
       )
     : null;
+
   const cwd = thread?.worktreePath ?? project?.workspaceRoot;
 
   if (!thread || !threadId || !project || !cwd) return null;

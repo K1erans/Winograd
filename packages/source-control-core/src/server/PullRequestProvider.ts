@@ -231,6 +231,7 @@ export interface ProviderCheckRerun {
 /** The job id of a GitHub Actions check run, from its run link or its job link. */
 export function gitHubActionsJobId(url: string | null): string | null {
   if (url === null) return null;
+
   return (
     /\/runs\/\d+\/jobs?\/(\d+)(?:[/?#]|$)/.exec(url)?.[1] ??
     /^https:\/\/[^/]+\/[^/]+\/[^/]+\/runs\/(\d+)(?:[/?#]|$)/.exec(url)?.[1] ??
@@ -248,6 +249,7 @@ export function tailLogLines(
 ): { readonly log: string; readonly truncated: boolean } {
   const all = text.replace(/\n$/, "").split("\n");
   const log = all.slice(-lines).join("\n");
+
   return log.length > LOG_TAIL_MAX_CHARS
     ? { log: log.slice(-LOG_TAIL_MAX_CHARS), truncated: true }
     : { log, truncated: all.length > lines };

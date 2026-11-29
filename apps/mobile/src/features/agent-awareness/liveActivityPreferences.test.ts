@@ -4,7 +4,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 
 import type { SavedRemoteConnection } from "../../lib/connection";
@@ -59,7 +59,7 @@ const saveLocalPreference = vi.fn<
 >(() => Effect.void);
 
 const connection: SavedRemoteConnection = {
-  environmentId: "env-1" as EnvironmentId,
+  environmentId: EnvironmentId.make("env-1"),
   environmentLabel: "Desktop",
   pairingUrl: "https://desktop.example.test/",
   displayUrl: "https://desktop.example.test/",
@@ -69,6 +69,7 @@ const connection: SavedRemoteConnection = {
 };
 
 const withRelayClient = Effect.provide(
+  // SAFETY: these services are never invoked by the preference paths under test; null placeholders only satisfy the layer requirements.
   Layer.mergeAll(
     Layer.succeed(ManagedRelay.ManagedRelayClient, null as never),
     Layer.succeed(MobileStorage, null as never),
@@ -82,7 +83,7 @@ describe("liveActivityPreferences", () => {
   });
 
   it.effect("restores only the device preference when an environment update fails", () => {
-    const otherConnection = { ...connection, environmentId: "env-2" as EnvironmentId };
+    const otherConnection = { ...connection, environmentId: EnvironmentId.make("env-2") };
     updateEnvironment.mockImplementationOnce(() =>
       Effect.fail(new CloudEnvironmentLinkError({ message: "environment update failed" })),
     );
@@ -152,6 +153,7 @@ describe("liveActivityPreferences", () => {
       message: "environment configuration failed",
       relayLinkCommitted: true,
     });
+
     updateEnvironment.mockReturnValueOnce(Effect.succeed("unlinked"));
     linkEnvironment.mockReturnValueOnce(Effect.fail(failure));
 
@@ -186,10 +188,12 @@ describe("liveActivityPreferences", () => {
 
   it.effect("only creates missing links when the session can configure Connect", () => {
     updateEnvironment.mockReturnValueOnce(Effect.succeed("unlinked" as const));
+
     const readOnlyConnection: SavedRemoteConnection = {
       ...connection,
-      environmentId: "read-only" as EnvironmentId,
+      environmentId: EnvironmentId.make("read-only"),
     };
+
     // Current mobile pairings authenticate with DPoP and carry no bearer token.
     const dpopConnection: SavedRemoteConnection = {
       ...connection,
@@ -227,7 +231,9 @@ describe("liveActivityPreferences", () => {
         bearerToken: null,
         authenticationMethod: "dpop",
       };
+
       updateEnvironment.mockReturnValueOnce(Effect.succeed("unsupported"));
+
       const partial = yield* setLiveActivityUpdatesEnabled({
         updateEnvironment,
         linkEnvironment,
@@ -239,6 +245,7 @@ describe("liveActivityPreferences", () => {
         canConfigureEnvironment: () => false,
         canUpdateEnvironment: () => true,
       });
+
       expect(partial).toBe(true);
       expect(linkEnvironment).not.toHaveBeenCalled();
     }).pipe(withRelayClient),

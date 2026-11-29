@@ -19,6 +19,7 @@ export function makeRawThreadShell(
   const id = input.id ?? ThreadId.make("thread-test");
   const providerInstanceId = input.providerInstanceId ?? ProviderInstanceId.make("codex");
   const now = DateTime.makeUnsafe(DEFAULT_TIMESTAMP);
+
   return {
     id,
     projectId: ProjectId.make("project-test"),
@@ -57,6 +58,7 @@ export function makeThreadShellFixture(
   overrides: Partial<EnvironmentThreadShell> = {},
 ): EnvironmentThreadShell {
   const environmentId = overrides.environmentId ?? EnvironmentId.make("environment-test");
+
   const raw = makeRawThreadShell({
     id: overrides.id,
     projectId: overrides.projectId,
@@ -68,5 +70,6 @@ export function makeThreadShellFixture(
     branch: overrides.branch,
     worktreePath: overrides.worktreePath,
   });
+
   return { ...presentThreadShell(environmentId, raw), ...overrides };
 }

@@ -14,18 +14,32 @@ import { act, render } from "../../../test/render";
 
 import { DevicePanel } from "./DevicePanel";
 import "~/index.css";
+import { Cause, Match } from "effect";
+import { AsyncResult } from "effect/reactivity";
+
+interface OpenedDevice {
+  readonly hostId: string;
+  readonly deviceId: string;
+}
 
 type CommandResult =
-  | { _tag: "Success"; value: { hostId: string; deviceId: string } }
-  | { _tag: "Failure"; cause: unknown };
+  | AsyncResult.Success<OpenedDevice, Error>
+  | AsyncResult.Failure<OpenedDevice, Error>;
+
+interface CommandRequest {
+  readonly environmentId: string;
+  readonly input: object;
+}
+
 const mocks = vi.hoisted(() => ({
-  open: vi.fn<(request: unknown) => Promise<CommandResult>>(),
-  close: vi.fn<(request: unknown) => Promise<CommandResult>>(),
-  list: vi.fn<(request: unknown) => Promise<CommandResult>>(),
-  shutdown: vi.fn<(request: unknown) => Promise<CommandResult>>(),
+  open: vi.fn<(request: CommandRequest) => Promise<CommandResult>>(),
+  close: vi.fn<(request: CommandRequest) => Promise<CommandResult>>(),
+  list: vi.fn<(request: CommandRequest) => Promise<CommandResult>>(),
+  shutdown: vi.fn<(request: CommandRequest) => Promise<CommandResult>>(),
   openDevice: vi.fn(),
   closeSurface: vi.fn(),
 }));
+
 const phone = {
   hostId: "local",
   id: "phone",
@@ -35,6 +49,7 @@ const phone = {
   booted: false,
   physical: false,
 } as const;
+
 const deviceState: DeviceServiceState = {
   hosts: [
     {
@@ -63,11 +78,14 @@ const deviceState: DeviceServiceState = {
   hubBasePath: "/api/device-hub",
   revision: 1,
 };
+
 let currentState = deviceState;
+
 // One probe per environment, however many views mount it; each probe sends one list.
 vi.mock("~/state/device", async () => {
   const Effect = await import("effect/Effect");
   const { AsyncResult, Atom } = await import("effect/reactivity");
+
   return {
     deviceEnvironment: { list: "list", open: "open", close: "close", shutdown: "shutdown" },
     deviceHostProbeAtom: Atom.family((environmentId: string) =>
@@ -77,19 +95,20 @@ vi.mock("~/state/device", async () => {
     useDeviceState: () => ({ state: currentState, loaded: true }),
   };
 });
+
 vi.mock("~/state/use-atom-command", () => ({
   useAtomCommand: (command: string) =>
-    command === "open"
-      ? mocks.open
-      : command === "close"
-        ? mocks.close
-        : command === "list"
-          ? mocks.list
-          : command === "shutdown"
-            ? mocks.shutdown
-            : () => Promise.resolve({ _tag: "Success", value: {} }),
+    Match.value(command).pipe(
+      Match.when("open", () => mocks.open),
+      Match.when("close", () => mocks.close),
+      Match.when("list", () => mocks.list),
+      Match.when("shutdown", () => mocks.shutdown),
+      Match.orElse(() => () => Promise.resolve(AsyncResult.success({}))),
+    ),
 }));
+
 vi.mock("~/state/query", () => ({ formatEnvironmentQueryError: () => "Device failed" }));
+
 vi.mock("~/rightPanelStore", () => ({
   useRightPanelStore: {
     getState: () => ({
@@ -100,12 +119,15 @@ vi.mock("~/rightPanelStore", () => ({
   },
   selectThreadRightPanelState: () => ({ isOpen: false, activeSurfaceId: null, surfaces: [] }),
 }));
+
 vi.mock("~/components/device/DeviceHostUpdates", () => ({ DeviceHostUpdates: () => null }));
+
 vi.mock("~/components/device/DeviceWorkspace", () => ({
   DeviceWorkspace: ({ onPowerOff }: { onPowerOff: () => void }) => (
     <button onClick={onPowerOff}>Power off</button>
   ),
 }));
+
 vi.mock("~/components/preview/PreviewPanelShell", () => ({
   PreviewPanelShell: ({ children }: { children: ReactNode }) => (
     <div className="flex h-full min-h-0 flex-col">{children}</div>
@@ -116,6 +138,7 @@ const threadA = {
   environmentId: EnvironmentId.make("environment-a"),
   threadId: ThreadId.make("thread-1"),
 };
+
 // The panel stays mounted across both kinds of switch.
 const switches = [
   ["another thread", { environmentId: threadA.environmentId, threadId: ThreadId.make("thread-2") }],
@@ -124,19 +147,22 @@ const switches = [
     { ...threadA, environmentId: EnvironmentId.make("environment-b") },
   ],
 ] as const;
+
 const threadB = switches[0][1];
 const picker: Extract<RightPanelSurface, { kind: "device" }> = { id: "device", kind: "device" };
 const phoneTarget = { hostId: "local", deviceId: "phone", platform: "ios", name: "Phone" };
-const opened = { _tag: "Success", value: { hostId: "local", deviceId: "phone" } } as const;
-const failed = { _tag: "Failure", cause: new Error("boom") } as const;
+const opened: CommandResult = AsyncResult.success({ hostId: "local", deviceId: "phone" });
+const failed: CommandResult = AsyncResult.failure(Cause.fail(new Error("boom")));
 
 const deferred = () => {
   let settle!: (result: CommandResult) => void;
   const promise = new Promise<CommandResult>((resolve) => (settle = resolve));
+
   return { promise, settle };
 };
 
 let container: HTMLDivElement;
+
 // Fixed key and a changing threadRef, as RightPanelSurfaceContent mounts it.
 const devicePanel = (threadRef: ScopedThreadRef, surface = picker) => (
   <DevicePanel
@@ -148,16 +174,19 @@ const devicePanel = (threadRef: ScopedThreadRef, surface = picker) => (
     onDismissSetup={() => undefined}
   />
 );
+
 const startButton = () => container.querySelector<HTMLButtonElement>('[aria-label="Start Phone"]');
+
 const click = (button: HTMLButtonElement | null) =>
   act(async () => {
     button!.click();
   });
+
 const errors = () => container.querySelectorAll('[role="alert"]');
 
 function setup() {
   vi.resetAllMocks();
-  mocks.list.mockResolvedValue({ _tag: "Success", value: { hostId: "local", deviceId: "" } });
+  mocks.list.mockResolvedValue(AsyncResult.success({ hostId: "local", deviceId: "" }));
   currentState = deviceState;
   container = document.createElement("div");
   container.style.width = "480px";
@@ -210,6 +239,7 @@ describe("DevicePanel device headings", () => {
   ])("shows Android Devices above a phone $inventory", async ({ withEmulator }) => {
     setup();
     const emulator = { ...phone, platform: "android", version: "Android 15" } as const;
+
     const usbPhone = {
       ...emulator,
       id: "usb",
@@ -217,6 +247,7 @@ describe("DevicePanel device headings", () => {
       booted: true,
       physical: true,
     } as const;
+
     currentState = { ...deviceState, devices: withEmulator ? [emulator, usbPhone] : [usbPhone] };
     await using screen = await render(devicePanel(threadA), { container });
 
@@ -250,10 +281,12 @@ describe("DevicePanel host probe", () => {
 describe("DevicePanel discovery warning", () => {
   it("a dismissal hides only the cause it was made for", async () => {
     setup();
+
     const withCause = (detail: string): DeviceServiceState => ({
       ...deviceState,
       hostStatuses: { local: { status: "ready", detail, incompletePlatforms: ["ios"] } },
     });
+
     const warning = "iOS list on This Mac may be incomplete.";
     currentState = withCause("first cause");
     await using screen = await render(devicePanel(threadA), { container });
@@ -270,6 +303,7 @@ describe("DevicePanel discovery warning", () => {
 
 describe("DevicePanel stopping devices", () => {
   const tablet = { ...phone, id: "tablet", name: "Tablet", booted: true } as const;
+
   const usbPhone = {
     ...phone,
     id: "usb",
@@ -277,6 +311,7 @@ describe("DevicePanel stopping devices", () => {
     booted: true,
     physical: true,
   } as const;
+
   const shutdownOf = (device: { readonly id: string }) => [
     {
       environmentId: threadA.environmentId,

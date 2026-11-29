@@ -39,8 +39,10 @@ interface OutputBufferState {
 
 function trimOutputStart(state: OutputBufferState, bytes: number): void {
   let remaining = Math.min(bytes, state.bytes);
+
   while (remaining > 0) {
     const head = state.chunks[0]!;
+
     if (head.byteLength <= remaining) {
       state.chunks.shift();
       state.bytes -= head.byteLength;
@@ -50,6 +52,7 @@ function trimOutputStart(state: OutputBufferState, bytes: number): void {
       state.bytes -= remaining;
       remaining = 0;
     }
+
     state.truncated = true;
   }
 }
@@ -57,27 +60,34 @@ function trimOutputStart(state: OutputBufferState, bytes: number): void {
 function appendOutput(state: OutputBufferState, chunk: Uint8Array): void {
   state.chunks.push(chunk);
   state.bytes += chunk.byteLength;
+
   // The spec requires truncation from the beginning of the output.
   if (state.bytes > state.limit) trimOutputStart(state, state.bytes - state.limit);
 }
 
 function readOutput(state: OutputBufferState): string {
   let combined: Uint8Array = NodeBuffer.Buffer.concat(state.chunks, state.bytes);
+
   if (state.truncated) {
     // The spec requires truncation at a UTF-8 character boundary.
     let start = 0;
+
     while (start < combined.byteLength && (combined[start]! & 0b1100_0000) === 0b1000_0000) {
       start += 1;
     }
+
     combined = combined.subarray(start);
   }
+
   return NodeBuffer.Buffer.from(combined).toString("utf8");
 }
 
-function terminalExitSignal(error: unknown): string | null {
+function terminalExitSignal<E>(error: E): string | null {
   const cause = error instanceof Error ? error.cause : undefined;
+
   const message =
     cause instanceof Error ? cause.message : error instanceof Error ? error.message : "";
+
   return message.match(/signal: '([^']+)'/u)?.[1] ?? null;
 }
 
@@ -149,13 +159,17 @@ function acpTerminalCommand(input: {
     env: input.environment,
     forceKillAfter: input.forceKillAfter,
   };
+
   const isShellSource = input.shellCommands === true && (input.request.args?.length ?? 0) === 0;
+
   if (isShellSource && input.posixShell !== undefined) {
     // Native tools write in the console code page and output is decoded as UTF-8. The spawner
     // hides the window, so each terminal has its own console and the change stays inside it.
     const source = `chcp.com 65001 >/dev/null 2>&1\n${input.request.command}`;
+
     return ChildProcess.make(input.posixShell, ["-c", source], options);
   }
+
   return ChildProcess.make(input.request.command, input.request.args ?? [], {
     ...options,
     shell: isShellSource,
@@ -169,11 +183,13 @@ function mergeEnvironments(
   layers: ReadonlyArray<Iterable<readonly [string, string | undefined]>>,
 ) {
   const variables = new Map<string, readonly [string, string | undefined]>();
+
   for (const layer of layers) {
     for (const [name, value] of layer) {
       variables.set(isWindows ? name.toUpperCase() : name, [name, value]);
     }
   }
+
   return Object.fromEntries(variables.values());
 }
 
@@ -192,11 +208,14 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
     let excess =
       Array.from(terminals.values()).reduce((total, terminal) => total + terminal.buffer.bytes, 0) -
       MAX_RETAINED_OUTPUT_BYTES;
+
     if (excess <= 0) return;
+
     for (const terminal of terminals.values()) {
       const before = terminal.buffer.bytes;
       trimOutputStart(terminal.buffer, excess);
       excess -= before - terminal.buffer.bytes;
+
       if (excess <= 0) return;
     }
   };
@@ -204,8 +223,10 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
   const pruneReleasedSnapshots = (): void => {
     const released = Array.from(terminals.values()).filter((terminal) => terminal.released);
     let retainedBytes = released.reduce((total, terminal) => total + terminal.buffer.bytes, 0);
+
     while (released.length > MAX_RETAINED_TERMINALS || retainedBytes > MAX_RETAINED_OUTPUT_BYTES) {
       const terminal = released.shift();
+
       if (terminal === undefined) break;
       retainedBytes -= terminal.buffer.bytes;
       terminals.delete(terminal.terminalId);
@@ -218,11 +239,13 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
     operation: string,
   ): Effect.Effect<ManagedAcpTerminal, EffectAcpErrors.AcpRequestError> => {
     const terminal = terminals.get(terminalId);
+
     if (terminal === undefined || terminal.sessionId !== sessionId || terminal.released) {
       return Effect.fail(
         terminalRequestError(`ACP ${operation} received an unknown terminal ID '${terminalId}'.`),
       );
     }
+
     return Effect.succeed(terminal);
   };
 
@@ -233,19 +256,23 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
           const liveCount = Array.from(terminals.values()).filter(
             (terminal) => !terminal.released && terminal.exitStatus === undefined,
           ).length;
+
           const unreleasedCount = Array.from(terminals.values()).filter(
             (terminal) => !terminal.released,
           ).length;
+
           if (unreleasedCount >= MAX_UNRELEASED_TERMINALS) {
             return yield* terminalRequestError(
               `ACP terminal/create exceeded the limit of ${MAX_UNRELEASED_TERMINALS} unreleased terminals.`,
             );
           }
+
           if (liveCount >= MAX_LIVE_TERMINALS) {
             return yield* terminalRequestError(
               `ACP terminal/create exceeded the limit of ${MAX_LIVE_TERMINALS} concurrent terminals.`,
             );
           }
+
           // Thread credentials and identity must come from the requesting session.
           const inheritedEnvironment = Object.fromEntries(
             Object.entries(options.environment ?? (yield* HostProcess.Environment)).filter(
@@ -254,20 +281,26 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
                 name.toUpperCase() !== "T3CODE_THREAD_ID",
             ),
           );
+
           const sessionEnvironment = options.environmentForSession?.(request.sessionId);
+
           const environment = mergeEnvironments(isWindows, [
             Object.entries(inheritedEnvironment),
             Object.entries(sessionEnvironment ?? {}),
             (request.env ?? []).map((variable) => [variable.name, variable.value] as const),
           ]);
+
           // Agents that send shell source write bash; Node's shell on Windows is cmd.exe.
           const gitExecutable =
             isWindows && options.shellCommands === true
               ? yield* Effect.promise(async () => resolveExecutable("git", "win32", environment))
               : undefined;
+
           const posixShell =
             gitExecutable === undefined ? undefined : gitForWindowsBash(gitExecutable);
+
           const terminalScope = yield* Scope.make();
+
           const child = yield* restore(
             spawner
               .spawn(
@@ -297,6 +330,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
 
           const terminalId = `t3-term-${nextTerminalNumber}`;
           nextTerminalNumber += 1;
+
           const record: ManagedAcpTerminal = {
             terminalId,
             sessionId: request.sessionId,
@@ -318,6 +352,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
             exitStatus: undefined,
             released: false,
           };
+
           terminals.set(terminalId, record);
 
           const pump = (stream: typeof child.stdout) =>
@@ -333,6 +368,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
               ),
               Effect.ignore,
             );
+
           const stdoutPump = yield* Effect.forkDetach(pump(child.stdout));
           const stderrPump = yield* Effect.forkDetach(pump(child.stderr));
           yield* Effect.forkDetach(
@@ -357,6 +393,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
               ),
             ),
           );
+
           return { terminalId };
         }),
       ),
@@ -364,11 +401,16 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
 
   const output: AcpClientTerminals["output"] = (request) =>
     requireTerminal(request.sessionId, request.terminalId, "terminal/output").pipe(
-      Effect.map((terminal) => ({
-        output: readOutput(terminal.buffer),
-        truncated: terminal.buffer.truncated,
-        ...(terminal.exitStatus === undefined ? {} : { exitStatus: terminal.exitStatus }),
-      })),
+      Effect.map((terminal) => {
+        const snapshot = {
+          output: readOutput(terminal.buffer),
+          truncated: terminal.buffer.truncated,
+        };
+
+        return terminal.exitStatus === undefined
+          ? snapshot
+          : { ...snapshot, exitStatus: terminal.exitStatus };
+      }),
     );
 
   const waitForExit: AcpClientTerminals["waitForExit"] = (request) =>
@@ -400,7 +442,9 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
 
   const readOutputSnapshot: AcpClientTerminals["readOutputSnapshot"] = (sessionId, terminalId) => {
     const terminal = terminals.get(terminalId);
+
     if (terminal === undefined || terminal.sessionId !== sessionId) return undefined;
+
     return {
       output: readOutput(terminal.buffer),
       truncated: terminal.buffer.truncated,
@@ -456,16 +500,21 @@ export function resolveEmbeddedTerminalContent(
   readOutputSnapshot: AcpClientTerminals["readOutputSnapshot"],
 ): EffectAcpSchema.SessionNotification {
   const update = notification.update;
+
   if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
     return notification;
   }
+
   const content = update.content;
+
   if (!content || !content.some((entry) => entry.type === "terminal")) {
     return notification;
   }
+
   const mapped = content.map((entry): EffectAcpSchema.ToolCallContent => {
     if (entry.type !== "terminal") return entry;
     const snapshot = readOutputSnapshot(notification.sessionId, entry.terminalId);
+
     return {
       type: "content",
       content: {
@@ -474,5 +523,6 @@ export function resolveEmbeddedTerminalContent(
       },
     };
   });
+
   return { ...notification, update: { ...update, content: mapped } };
 }

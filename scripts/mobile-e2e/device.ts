@@ -28,11 +28,12 @@ export function run(
 ): Promise<RunResult> {
   return new Promise((resolve, reject) => {
     const child = NodeChildProcess.spawn(command, args, {
-      ...(options.cwd ? { cwd: options.cwd } : {}),
+      cwd: options.cwd || undefined,
       env: options.env ?? NodeProcess.env,
       stdio: ["ignore", "pipe", "pipe"],
-      ...(options.timeoutMs ? { timeout: options.timeoutMs } : {}),
+      timeout: options.timeoutMs || undefined,
     });
+
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
@@ -106,16 +107,18 @@ export class Device {
       ],
       { timeoutMs: 420_000 },
     );
+
     return device;
   }
 
-  async agent(
+  /** Runs an agent-device command; `Data` is the layout of its --json `data`, absent for most commands. */
+  async agent<Data = Schema.JsonObject>(
     args: ReadonlyArray<string>,
     options: { readonly timeoutMs?: number } = {},
-  ): Promise<Record<string, unknown>> {
+  ): Promise<Data | undefined> {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.agentOnce(args, options);
+        return await this.agentOnce<Data>(args, options);
       } catch (error) {
         if (attempt >= 5 || !isAgentDeviceError(error) || !TRANSIENT.test(error.message))
           throw error;
@@ -124,10 +127,10 @@ export class Device {
     }
   }
 
-  private async agentOnce(
+  private async agentOnce<Data>(
     args: ReadonlyArray<string>,
     options: { readonly timeoutMs?: number },
-  ): Promise<Record<string, unknown>> {
+  ): Promise<Data | undefined> {
     const { stdout, stderr } = await run(
       NodeProcess.execPath,
       [this.pool.agentDevice, ...args, "--session", this.session, "--json"],
@@ -138,7 +141,9 @@ export class Device {
         timeoutMs: options.timeoutMs ?? 120_000,
       },
     );
-    let parsed: { success: boolean; data?: Record<string, unknown>; error?: { message: string } };
+
+    let parsed: { success: boolean; data?: Data; error?: { message: string } };
+
     try {
       parsed = JSON.parse(stdout);
     } catch {
@@ -146,11 +151,13 @@ export class Device {
         message: `agent-device ${args[0]}: ${(stderr || stdout).slice(-400)}`,
       });
     }
+
     if (!parsed.success)
       throw new AgentDeviceError({
         message: `agent-device ${args.join(" ")}: ${parsed.error?.message}`,
       });
-    return parsed.data ?? {};
+
+    return parsed.data;
   }
 
   /** The shared-cache dev client for a checkout (this one by default); the worker downloads it itself. */
@@ -171,7 +178,9 @@ export class Device {
   /** Device settings that must be in place before the app starts. */
   async prepare() {
     await this.agent(["settings", "appearance", this.pose.appearance]);
+
     if (this.pose.textSize) await this.agent(["settings", "text-size", this.pose.textSize]);
+
     if (this.pose.fold) await this.agent(["fold", this.pose.fold]);
   }
 
@@ -194,15 +203,18 @@ export class Device {
    * agent-device names rotations relative to the device's natural orientation, which is
    * landscape on tablets and unfolded folds, so try each name until the screen has the shape.
    */
-  async orient(shape: "landscape" | "portrait"): Promise<Snapshot> {
+  async orient(orientation: "landscape" | "portrait"): Promise<Snapshot> {
     let snapshot = await this.snapshot();
+
     for (const name of ["landscape-left", "portrait", "landscape-right"]) {
       const { width, height } = snapshot.viewport;
-      if (width > height === (shape === "landscape")) return snapshot;
+
+      if (width > height === (orientation === "landscape")) return snapshot;
       await this.agent(["orientation", name]);
       await delay(2_000);
       snapshot = await this.snapshot();
     }
+
     return snapshot;
   }
 
@@ -219,16 +231,24 @@ export class Device {
   }
 
   async snapshot(): Promise<Snapshot> {
-    return (await this.agent(["snapshot"])) as unknown as Snapshot;
+    const snapshot = await this.agent<Snapshot>(["snapshot"]);
+
+    if (snapshot === undefined)
+      throw new AgentDeviceError({ message: "agent-device snapshot returned no data" });
+
+    return snapshot;
   }
 
   async waitFor(predicate: (snapshot: Snapshot) => boolean, label: string, timeoutMs = 60_000) {
     const deadline = Date.now() + timeoutMs;
+
     while (Date.now() < deadline) {
       const snapshot = await this.snapshot().catch(() => null);
+
       if (snapshot && predicate(snapshot)) return snapshot;
       await delay(750);
     }
+
     throw new Error(`timed out waiting for ${label}`);
   }
 
@@ -242,15 +262,17 @@ export class Device {
   }
 
   /** Runs an action while recording, so transitions can be checked frame by frame. */
-  async recorded(directory: string, name: string, action: () => Promise<unknown>) {
+  async recorded<A>(directory: string, name: string, action: () => Promise<A>) {
     const video = NodePath.join(directory, `${name}.mp4`);
     await this.agent(["record", "start", video, "--hide-touches"]);
+
     try {
       await action();
       await delay(2_000);
     } finally {
       await this.agent(["record", "stop"], { timeoutMs: 180_000 }).catch(() => undefined);
     }
+
     return video;
   }
 

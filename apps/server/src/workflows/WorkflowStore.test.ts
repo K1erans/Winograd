@@ -36,6 +36,7 @@ const withStore = <A, E>(
     const path = yield* Path.Path;
     const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-workflow-store-" });
     const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
+
     const migrated = Layer.effectDiscard(
       Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
         Effect.andThen(WorkflowRunIndexesMigration),
@@ -45,6 +46,7 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowRunSubjectMigration),
       ),
     );
+
     return yield* Effect.provide(
       use,
       WorkflowStore.layer.pipe(
@@ -127,6 +129,7 @@ it.effect("a key is taken by the first run started under it, whatever its versio
   withStore(
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
+
       for (const version of [1, 2]) {
         yield* store.runStarted({
           runId: `r${version}`,
@@ -137,6 +140,7 @@ it.effect("a key is taken by the first run started under it, whatever its versio
           input: {},
         });
       }
+
       assert.isUndefined(yield* store.run("r2"));
       assert.equal((yield* store.runByKey("fix", "k"))?.run_id, "r1");
     }),
@@ -156,11 +160,13 @@ it.effect("lists of runs leave out what each run was started with", () =>
         idempotencyKey: "k",
         input,
       });
+
       const listed = [
         ...(yield* store.runs(undefined)),
         ...(yield* store.runs("running")),
         ...(yield* store.runsWhere({ workflow: "intake" })),
       ];
+
       assert.deepStrictEqual(
         listed.map((row) => [row.run_id, "input_json" in row]),
         [
@@ -237,9 +243,11 @@ it.effect("a run's subject learns its title and address from whatever touches it
         input: null,
       });
       const issue = { kind: "issue", key: "i1", address: { scope: "me/app", key: "1" } };
+
       const subject = Effect.map(store.run("r1"), (run) =>
         run?.subject_json == null ? null : WorkflowStore.subjectOf(run.subject_json),
       );
+
       yield* store.runSubject("r1", { ...issue, title: "" });
       // Another thing the run touches is not its subject, and leaves it alone.
       yield* store.referenceNoted("r1", "read", { ...issue, key: "i2", title: "Other" });
@@ -262,6 +270,7 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
   withStore(
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
+
       const start = (runId: string) =>
         store.runStarted({
           runId,
@@ -271,6 +280,7 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
           idempotencyKey: runId,
           input: {},
         });
+
       assert.deepStrictEqual(yield* store.counts, { needsYou: 0, active: 0, total: 0 });
       yield* Effect.forEach(["r1", "r2", "r3"], start);
       yield* store.runPaused("r1", "the build failed");
@@ -417,6 +427,7 @@ it.effect("one buffered signal goes to one wait, and a claimed wait keeps what w
   withStore(
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
+
       const open = (runId: string) =>
         Effect.andThen(
           store.runStarted({
@@ -439,6 +450,7 @@ it.effect("one buffered signal goes to one wait, and a claimed wait keeps what w
             deadline: null,
           }),
         );
+
       yield* open("r1");
       yield* open("r2");
       // The parts of an address are kept apart: this one is for another workflow's other key.
@@ -581,6 +593,7 @@ it.effect("tells the milestone hub of each run and question transition once", ()
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
       const hub = yield* MilestoneHub.MilestoneHub;
+
       const start = {
         runId: "r1",
         workflow: "review",
@@ -589,6 +602,7 @@ it.effect("tells the milestone hub of each run and question transition once", ()
         idempotencyKey: "k",
         input: {},
       };
+
       const ask = (name: string, request: Schema.Json) =>
         store.waitOpened({
           runId: "r1",
@@ -601,6 +615,7 @@ it.effect("tells the milestone hub of each run and question transition once", ()
           watchJson: null,
           deadline: null,
         });
+
       yield* store.runStarted(start);
       yield* store.runStarted(start);
       yield* ask("approve", { title: "Ship it?" });
@@ -645,9 +660,10 @@ it.effect("tells the milestone hub of each run and question transition once", ()
         "r2",
       );
       const { events } = yield* hub.recent({ filter: { includeSubagentChildren: true } });
-      assert.deepStrictEqual(
-        events.map((event): unknown => {
+      assert.deepStrictEqual<unknown>(
+        events.map((event) => {
           const { id: _id, occurredAt: _at, ...rest } = event;
+
           return rest;
         }),
         [
@@ -726,6 +742,7 @@ it.effect("keeps each workflow's latest skipped runs and deletes older ones with
   withStore(
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
+
       const skipped = Effect.fnUntraced(function* (runId: string, workflow = "intake") {
         yield* started(store, runId, workflow);
         yield* store.stepStarted(runId, "look", "step");
@@ -733,6 +750,7 @@ it.effect("keeps each workflow's latest skipped runs and deletes older ones with
         yield* store.runEnded(runId, "skipped", "only a ping", null);
         yield* store.enginePruned(runId);
       });
+
       for (const n of [1, 2, 3, 4]) yield* skipped(`old${n}`);
       // Not deleted: it did something, its journal is still kept, or it invoked a run.
       yield* started(store, "done");
@@ -742,6 +760,7 @@ it.effect("keeps each workflow's latest skipped runs and deletes older ones with
       yield* store.runEnded("journaled", "skipped", "only a ping", null);
       yield* skipped("parent");
       yield* started(store, "invoked", "intake", { runId: "parent", wait: "w" });
+
       for (const n of [1, 2]) yield* skipped(`new${n}`);
       yield* skipped("other", "sweep");
 
@@ -779,6 +798,7 @@ it.effect("prunes past the kept number when runs share a start time, and tells w
   withStore(
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
+
       // A webhook burst: every run starts in the same instant.
       for (const runId of ["a", "b", "c", "d"]) {
         yield* store.runStarted({
@@ -792,6 +812,7 @@ it.effect("prunes past the kept number when runs share a start time, and tells w
         yield* store.runEnded(runId, "skipped", "only a ping", null);
         yield* store.enginePruned(runId);
       }
+
       yield* Effect.scoped(
         Effect.gen(function* () {
           const told = yield* PubSub.subscribe(store.changes);
@@ -814,6 +835,7 @@ it.effect("tells watchers of the deletions that committed when a later workflow'
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
       const sql = yield* SqlClient.SqlClient;
+
       for (const [runId, workflow] of [
         ["a1", "a"],
         ["b1", "b"],
@@ -822,6 +844,7 @@ it.effect("tells watchers of the deletions that committed when a later workflow'
         yield* store.runEnded(runId, "skipped", "only a ping", null);
         yield* store.enginePruned(runId);
       }
+
       yield* sql`
         CREATE TRIGGER refuse_b BEFORE DELETE ON workflow_runs WHEN OLD.workflow = 'b'
         BEGIN SELECT RAISE(ABORT, 'refused'); END
@@ -847,7 +870,10 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
       const sql = yield* SqlClient.SqlClient;
-      for (const [index, status] of ["skipped", "skipped", "completed", "running"].entries()) {
+
+      const statuses = ["skipped", "skipped", "completed", "running"] as const;
+
+      for (const [index, status] of statuses.entries()) {
         yield* store.runStarted({
           runId: `r${index}`,
           workflow: "intake",
@@ -856,8 +882,10 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
           idempotencyKey: `hook:${index}`,
           input: {},
         });
-        if (status !== "running") yield* store.runEnded(`r${index}`, status as never, null, null);
+
+        if (status !== "running") yield* store.runEnded(`r${index}`, status, null, null);
       }
+
       const reads = {
         list: store.runs(undefined),
         listOfStatus: store.runs("skipped"),
@@ -870,12 +898,16 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         waitsToWake: store.waitsToWake,
         pruneSkipped: store.pruneSkipped(1, 100),
       };
+
       const plans: Record<string, ReadonlyArray<string>> = {};
+
       for (const [name, read] of Object.entries(reads)) {
         const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+        // SAFETY: every read is a store effect that cannot fail; only its statements matter here.
         yield* (read as Effect.Effect<unknown>).pipe(
           Effect.provideService(Statement.CurrentTransformer, (statement) => {
             statements.push(statement.compile());
+
             return Effect.succeed(statement);
           }),
         );
@@ -883,11 +915,13 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
           sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params),
         )).flatMap((plan) => plan.map((row) => row.detail));
       }
+
       for (const [name, plan] of Object.entries(plans)) {
         // A scan of an index is fine: a partial one holds only the few rows it is for.
         const scans = plan.filter((detail) => /^SCAN (workflow_runs|c|r)$/.test(detail));
         assert.deepStrictEqual(scans, [], `${name}: ${JSON.stringify(plan)}`);
       }
+
       // A list of one status comes in index order, with no sort of every run of that status.
       assert.isFalse(
         plans.listOfStatus!.some((detail) => detail.includes("TEMP B-TREE")),
@@ -919,6 +953,7 @@ it.effect("runsWhere keyPrefix matches keys whose next character is the highest 
   withStore(
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
+
       const start = (runId: string, idempotencyKey: string) =>
         store.runStarted({
           runId,
@@ -928,6 +963,7 @@ it.effect("runsWhere keyPrefix matches keys whose next character is the highest 
           idempotencyKey,
           input: {},
         });
+
       const maxScalar = String.fromCodePoint(0x10ffff);
       yield* start("a", "case/abc");
       yield* start("b", `case/${maxScalar}tail`);
@@ -950,6 +986,7 @@ it.effect("a run waiting on you is listed however many runs started after it", (
   withStore(
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
+
       const start = (runId: string) =>
         store.runStarted({
           runId,
@@ -959,6 +996,7 @@ it.effect("a run waiting on you is listed however many runs started after it", (
           idempotencyKey: runId,
           input: {},
         });
+
       yield* start("old");
       yield* store.runStatus("old", "waiting", "waiting on you");
       yield* store.waitOpened({
@@ -974,11 +1012,13 @@ it.effect("a run waiting on you is listed however many runs started after it", (
       });
       yield* start("paused");
       yield* store.runPaused("paused", "gave up", true);
+
       for (let index = 0; index < 500; index++) {
         yield* TestClock.adjust("1 second");
         yield* start(`new-${index}`);
         yield* store.runEnded(`new-${index}`, "completed", null, null);
       }
+
       assert.deepStrictEqual(
         (yield* store.requests).map((wait) => wait.run_id),
         ["old"],
@@ -995,6 +1035,7 @@ it.effect("a resumed run takes back all it held, though a smaller limit queued m
   withStore(
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
+
       for (const runId of ["a", "c", "b"]) {
         yield* store.runStarted({
           runId,
@@ -1005,8 +1046,10 @@ it.effect("a resumed run takes back all it held, though a smaller limit queued m
           input: {},
         });
       }
+
       const ask = (runId: string, name: string, size: number) =>
         Effect.map(store.placeAsked({ runId, name, pool: "p", size }), (asked) => asked.held);
+
       assert.deepStrictEqual(
         [yield* ask("a", "outer", 2), yield* ask("a", "inner", 2)],
         [true, true],
@@ -1030,6 +1073,7 @@ it.effect("a resumed run takes back all it held, though a smaller limit queued m
 const pools = Effect.fnUntraced(function* (runIds: ReadonlyArray<string>) {
   const store = yield* WorkflowStore.WorkflowStore;
   const sql = yield* SqlClient.SqlClient;
+
   for (const runId of runIds) {
     yield* store.runStarted({
       runId,
@@ -1040,8 +1084,10 @@ const pools = Effect.fnUntraced(function* (runIds: ReadonlyArray<string>) {
       input: {},
     });
   }
+
   const named = (given: ReadonlyArray<WorkflowStore.PlaceRow>) =>
     given.map((place) => `${place.run_id}/${place.name}`);
+
   return {
     /** Asks for a place, and says whether the run holds it now. */
     ask: (runId: string, name: string, size: number, pool = "p") =>
@@ -1072,6 +1118,7 @@ it.effect("queue positions count older sibling steps but skip paused runs", () =
       const store = yield* WorkflowStore.WorkflowStore;
       const { ask, pause, leave } = yield* pools(["holder", "queued", "later"]);
       assert.isTrue(yield* ask("holder", "slot", 1, "builders"));
+
       for (const [runId, name] of [
         ["queued", "left"],
         ["queued", "right"],
@@ -1121,11 +1168,13 @@ it.effect("resumed the other way round, the lock goes first and the other run af
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
       const { ask, pause, resume, leave, held } = yield* pools(["a", "b"]);
+
       for (const name of ["one", "two"]) {
         yield* store.stepStarted("a", name, "queue");
         yield* ask("a", name, 2);
         yield* store.stepEnded("a", name, "completed", null);
       }
+
       yield* pause("a");
       yield* ask("b", "lock", 1);
       yield* pause("b");
@@ -1146,6 +1195,7 @@ it.effect("a resumed run takes back every place it had or none, ahead of whoever
   withStore(
     Effect.gen(function* () {
       const { ask, pause, resume, leave, held } = yield* pools(["a", "e", "h", "z"]);
+
       // Three runs that each held two of the pool's three places, one after the other.
       for (const runId of ["a", "e", "h"]) {
         assert.deepStrictEqual(
@@ -1154,6 +1204,7 @@ it.effect("a resumed run takes back every place it had or none, ahead of whoever
         );
         yield* pause(runId);
       }
+
       assert.deepStrictEqual(yield* resume("a"), ["a/one", "a/two"]);
       // One place is free. Taking it would leave `e` holding a place while it cannot go on.
       assert.deepStrictEqual(yield* resume("e"), []);

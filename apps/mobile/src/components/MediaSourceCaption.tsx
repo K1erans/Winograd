@@ -4,6 +4,7 @@ import { AppText } from "./ui/AppText";
 
 export function MediaSourceCaption(props: { readonly source: string | undefined }) {
   if (!props.source) return null;
+
   return (
     <ScrollView
       style={{ maxHeight: 88, flexGrow: 0 }}

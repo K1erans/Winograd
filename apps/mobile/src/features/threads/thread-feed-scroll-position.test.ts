@@ -73,6 +73,7 @@ describe("resolveThreadFeedSubmissionAnchor", () => {
       deliveryDeferred: false,
       queuedMessageCount: 0,
     };
+
     expect(
       resolveThreadFeedSubmissionAnchor({ ...followUp, currentAnchorMessageId: "first-message" }),
     ).toBe("first-message");

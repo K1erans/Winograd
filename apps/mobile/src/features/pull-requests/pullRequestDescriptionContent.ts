@@ -7,6 +7,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 function isWebUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
+
     return parsed.protocol === "https:" || parsed.protocol === "http:";
   } catch {
     return false;
@@ -22,7 +23,9 @@ export function pullRequestDescriptionContent(
     string,
     { readonly uri: string; readonly caption: string; readonly kind: "image" | "video" | "unknown" }
   >();
+
   const text: string[] = [];
+
   const visit = (node: MarkdownNode) => {
     if (node.type === "image") {
       if (node.url && isWebUrl(node.url) && !attachments.has(node.url)) {
@@ -32,20 +35,30 @@ export function pullRequestDescriptionContent(
           kind: "image",
         });
       }
+
       return;
     }
+
     if (node.type === "html") return;
+
     if ("value" in node) text.push(node.value);
+
     if ("children" in node) node.children.forEach(visit);
+
     if (["paragraph", "heading", "listItem", "code"].includes(node.type)) text.push("\n");
+
     if (node.type === "break") text.push(" ");
   };
+
   visit(document);
+
   const collect = (segment: PullRequestBodySegment) => {
     if (segment.kind === "table") {
       segment.rows.flat().forEach((cell) => cell.segments.forEach(collect));
+
       return;
     }
+
     if (segment.kind === "attachment" && !attachments.has(segment.url)) {
       const name = mediaReferenceFileName({ kind: "url", url: segment.url });
       attachments.set(segment.url, {
@@ -57,6 +70,8 @@ export function pullRequestDescriptionContent(
       });
     }
   };
+
   media.forEach(collect);
+
   return { preview: text.join("").trim(), attachments: [...attachments.values()] };
 }

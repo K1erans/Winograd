@@ -24,6 +24,7 @@ type LocalPreviewRouteScreenProps = StaticScreenProps<{
 
 export function LocalPreviewRouteScreen({ route }: LocalPreviewRouteScreenProps) {
   const navigation = useNavigation();
+
   return (
     <LocalPreviewScreen
       environmentId={EnvironmentId.make(route.params.environmentId)}
@@ -46,9 +47,11 @@ export function LocalPreviewScreen(props: {
   const { environmentId, onMaximize } = props;
   const gt = useGT();
   const initialUrl = forDevice(props.url);
+
   const environmentLabel =
     useEnvironments().presentationById.get(environmentId)?.entry.target.label ??
     gt("the environment", { $context: "stands in for an environment name in a sentence" });
+
   const { themeVariables } = useAppearancePreferences();
   const tunnelOff = useEnvironmentPreviewTunnelOff(environmentId);
   const webView = useRef<TunnelWebViewRef>(null);
@@ -65,18 +68,23 @@ export function LocalPreviewScreen(props: {
   const open = (value: string) => {
     const normalized = normalizedOrNull(value);
     const next = normalized === null ? null : forDevice(normalized);
+
     if (next === null) {
       Dialog.alert(m(msg("Could not open this address")), m(msg("Enter an http or https URL.")));
+
       return;
     }
+
     setFailed(false);
     setRequested(next);
     void webView.current?.loadUrl(next);
   };
+
   const retry = () => {
     setFailed(false);
     void webView.current?.reload();
   };
+
   const back = () => void webView.current?.goBack();
   const canGoBack = page?.canGoBack ?? false;
   const pageColor = failed || tunnelOff || unsupported !== null ? null : page?.pageColor || null;
@@ -120,9 +128,11 @@ export function LocalPreviewScreen(props: {
               onAccess={(available) => setDisconnected(!available)}
               onLoadError={(failure) => {
                 if (failure.unsupported) return setUnsupported(failure.description);
+
                 // A link to another port fails with that port's address, not the one typed earlier.
                 if (failure.url) setRequested(failure.url);
                 setDebug(failure.debug);
+
                 // Without a cause, a refused tunnel request reported through onAccess stands in.
                 if (failure.cause) setDisconnected(failure.cause === "environment");
                 setOutdated(failure.cause === "outdated");
@@ -217,6 +227,7 @@ export function LocalPreviewScreen(props: {
 function portOf(value: string): string {
   try {
     const url = new URL(value);
+
     return url.port || (url.protocol === "https:" ? "443" : "80");
   } catch {
     return "?";

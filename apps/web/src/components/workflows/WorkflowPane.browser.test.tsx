@@ -6,11 +6,15 @@ import { render } from "../../../test/render";
 import WorkflowPane from "./WorkflowPane";
 
 const environmentId = EnvironmentId.make("laptop");
-const state = vi.hoisted(() => ({
-  linked: [] as ReadonlyArray<string>,
-  openThreadPage: null as unknown as (...input: ReadonlyArray<unknown>) => void,
-}));
 
+interface PaneTestState {
+  linked: ReadonlyArray<string>;
+  openThreadPage: (...input: ReadonlyArray<unknown>) => void;
+}
+
+const state = vi.hoisted((): PaneTestState => ({ linked: [], openThreadPage: vi.fn() }));
+
+// SAFETY: the stub keeps useLinkedEnvironments' parameter and returns its id-to-label map.
 vi.mock(import("../../state/peerLinks"), async (original) => ({
   ...(await original()),
   useLinkedEnvironments: ((id: EnvironmentId | null) =>
@@ -20,11 +24,14 @@ vi.mock(import("../../state/peerLinks"), async (original) => ({
         : [],
     )) as never,
 }));
+
+// SAFETY: the pane reads only environmentId and label from the environment this stub returns.
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironment: ((id: EnvironmentId | null) =>
     id === environmentId ? { environmentId, label: "Laptop" } : null) as never,
 }));
+
 // The thread itself is the chat's to render; these tests are about where the pane's button leads.
 vi.mock("./WorkflowThreadPane", () => ({
   default: () => null,
@@ -36,7 +43,7 @@ const pane = (env: string | undefined) => (
   <WorkflowPane
     environmentId={environmentId}
     runId={null}
-    state={{ pane: [{ thread: "thread-2", ...(env === undefined ? {} : { env }) }] }}
+    state={{ pane: [env === undefined ? { thread: "thread-2" } : { thread: "thread-2", env }] }}
     onChange={vi.fn()}
   />
 );

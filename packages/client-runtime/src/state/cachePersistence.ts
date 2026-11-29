@@ -10,6 +10,7 @@ export const runCachePersistence = Effect.fn("runCachePersistence")(function* <A
   let next = yield* Queue.take(queue);
   yield* Effect.sleep("500 millis");
   next = Option.getOrElse(yield* Queue.poll(queue), () => next);
+
   while (true) {
     yield* persist(next);
     yield* Effect.sleep("10 seconds");

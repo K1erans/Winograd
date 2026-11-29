@@ -40,6 +40,7 @@ describe("desktop update button state", () => {
       errorContext: "download",
       canRetry: true,
     };
+
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
     expect(getDesktopUpdateButtonTooltip(state)).toContain("Click to retry");
   });
@@ -53,6 +54,7 @@ describe("desktop update button state", () => {
       errorContext: "download",
       canRetry: true,
     };
+
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
     expect(getDesktopUpdateButtonTooltip(state)).toBe("Download failed for 1.1.0. Click to retry.");
     expect(getDesktopUpdateButtonTooltip({ ...state, notAppliedVersion: "1.1.0" })).toBe(
@@ -71,6 +73,7 @@ describe("desktop update button state", () => {
       errorContext: "install",
       canRetry: true,
     };
+
     expect(resolveDesktopUpdateButtonAction(state)).toBe("install");
     expect(getDesktopUpdateButtonTooltip(state)).toBe("Install failed for 1.1.0. Click to retry.");
   });
@@ -82,25 +85,31 @@ describe("desktop update button state", () => {
       availableVersion: "1.1.0",
       downloadedVersion: "1.1.0",
     };
+
     const failed: DesktopUpdateState = {
       ...downloaded,
       message: "OSStatus error -60006.",
       errorContext: "install",
       canRetry: true,
     };
+
     const listeners = new Set<(state: DesktopUpdateState) => void>();
     const emit = (state: DesktopUpdateState) => listeners.forEach((listener) => listener(state));
+
     const install = installDesktopUpdate({
       onUpdateState: (listener) => {
         listeners.add(listener);
+
         return () => listeners.delete(listener);
       },
       installUpdate: async () => {
         // A retry's pre-install check can restore the previous failure before the restart starts.
         emit(failed);
+
         return { accepted: true, completed: false, state: downloaded };
       },
     });
+
     let settled = false;
     void install.then(() => {
       settled = true;
@@ -123,6 +132,7 @@ describe("desktop update button state", () => {
       currentVersion: "0.1.5",
       checkedAt: "2026-11-18T00:00:00.000Z",
     };
+
     expect(getDesktopUpdateButtonTooltip(state)).not.toBe("Up to date");
     expect(
       getDesktopUpdateButtonTooltip({ ...state, currentVersion: "0.1.6-nightly.20261118.1" }),
@@ -136,6 +146,7 @@ describe("desktop update button state", () => {
       availableVersion: "1.2.0",
       downloadedVersion: "1.1.0",
     };
+
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
   });
 
@@ -147,6 +158,7 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
       downloadPercent: 100,
     };
+
     expect(resolveDesktopUpdateButtonAction(state)).toBe("none");
   });
 });

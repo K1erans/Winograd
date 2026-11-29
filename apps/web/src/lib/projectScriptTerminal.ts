@@ -17,6 +17,8 @@ export function findReusableProjectScriptTerminal(input: {
       !input.runningTerminalIds.includes(terminalId) &&
       !input.closingTerminalIds.includes(terminalId),
   );
+
   if (idleDrawerTerminalIds.includes(input.activeTerminalId)) return input.activeTerminalId;
+
   return idleDrawerTerminalIds[0] ?? null;
 }

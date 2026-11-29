@@ -1,10 +1,11 @@
-import { PreviewAutomationEvaluateInput } from "@t3tools/contracts";
+import { PreviewAutomationEvaluateInput, type PreviewAutomationSnapshot } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import {
   chromium,
   type Browser,
   type BrowserContext,
   type CDPSession,
+  type Locator,
   type Page,
 } from "playwright-core";
 import {
@@ -23,12 +24,23 @@ import { SessionControl } from "./SessionControl.ts";
 
 const decodeEvaluateInput = Schema.decodeUnknownSync(PreviewAutomationEvaluateInput);
 
+// Test doubles name only the Playwright members a scenario calls; their methods return whatever it needs.
+type Double<T> = {
+  readonly [K in keyof T]?: T[K] extends (...args: never) => void
+    ? (...args: never) => void
+    : Double<T[K]>;
+};
+
+// SAFETY: each double implements every member its scenario's code path calls, and nothing reads the rest.
+const fake = <T>(value: Double<T>): T => value as T;
+
 describe("JPEG screenshot dimensions", () => {
   const encode = (bytes: number[]) => Buffer.from(bytes).toString("base64");
   const frame = [0xff, 0xd8, 0xff, 0xc0, 0, 7, 8, 0, 24, 0, 32];
 
   it("reads valid dimensions and rejects invalid or incomplete frames", () => {
     expect(ServerBrowserPage.jpegSize(encode(frame))).toEqual({ width: 32, height: 24 });
+
     for (const bytes of [
       [],
       [0xff, 0xd8, 0xff, 0xe1, 0, 20, 1],
@@ -43,15 +55,18 @@ describe("JPEG screenshot dimensions", () => {
 
 describe("snapshot deadline diagnostics", () => {
   const never = () => new Promise<never>(() => {});
+
   const stalledSnapshot = async (options: {
     readonly stalled?: "metrics";
-    readonly page?: Partial<Record<keyof Page, unknown>>;
+    readonly page?: Double<Page>;
     readonly advanceMs: number;
   }) => {
     vi.useFakeTimers();
+
     try {
       const frame = {};
-      const page = {
+
+      const page = fake<Page>({
         viewportSize: () => ({ width: 1280, height: 800 }),
         mainFrame: () => frame,
         frames: () => [frame],
@@ -64,17 +79,23 @@ describe("snapshot deadline diagnostics", () => {
         }),
         ariaSnapshot: async () => "",
         ...options.page,
-      } as unknown as Page;
-      const cdp = {
+      });
+
+      const cdp = fake<CDPSession>({
         send: async (method: string) => {
           if (options.stalled === "metrics") return never();
+
           if (method === "Page.captureScreenshot") return { data: "" };
+
           if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
+
           if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+
           if (method === "Runtime.evaluate") return { result: { value: [] } };
           throw new Error(`Unexpected command: ${method}`);
         },
-      } as unknown as CDPSession;
+      });
+
       const captured = ServerBrowserPage.snapshot({
         page,
         cdp,
@@ -82,8 +103,10 @@ describe("snapshot deadline diagnostics", () => {
         consoleEntries: [],
         networkEntries: [],
         actionTimeline: [],
-      }).catch((error: unknown) => error);
+      }).catch((cause: unknown) => cause);
+
       await vi.advanceTimersByTimeAsync(options.advanceMs);
+
       return await captured;
     } finally {
       vi.useRealTimers();
@@ -99,14 +122,17 @@ describe("snapshot deadline diagnostics", () => {
 
   it("keeps an accessibility tree that hit its own timeout", async () => {
     const timedOut = Object.assign(new Error("Timeout exceeded"), { name: "TimeoutError" });
+
     const captured = await stalledSnapshot({
       page: { ariaSnapshot: () => Promise.reject(timedOut) },
       advanceMs: 0,
     });
+
     expect(captured).toMatchObject({
       tag: "PreviewAutomationTimeoutError",
       detail: { timeoutMs: 10_000 },
     });
+    // SAFETY: the toMatchObject above confirmed the capture failed with a tagged operation error.
     expect((captured as ServerBrowserPage.ServerBrowserOperationError).detail).toMatchObject({
       pendingStages: expect.arrayContaining(["accessibility tree"]),
     });
@@ -121,6 +147,7 @@ describe("snapshot deadline diagnostics", () => {
           evaluate: never,
           ariaSnapshot: async () => {
             if (attempts++ === 0) throw timedOut;
+
             return "";
           },
         },
@@ -134,6 +161,7 @@ describe("snapshot deadline diagnostics", () => {
     async (stage) => {
       const main = {};
       const child = { evaluate: never, parentFrame: () => main };
+
       const captured = await stalledSnapshot({
         page: {
           mainFrame: () => main,
@@ -150,6 +178,7 @@ describe("snapshot deadline diagnostics", () => {
         },
         advanceMs: 10_000,
       });
+
       expect(captured).toMatchObject({
         detail: { timeoutMs: 10_000, pendingStages: expect.arrayContaining(["frames"]) },
       });
@@ -160,6 +189,7 @@ describe("snapshot deadline diagnostics", () => {
     const main = {};
     // A desktop tab refuses frame sessions, so the frame is read in its own world.
     const child = { evaluate: never, parentFrame: () => main };
+
     const captured = await stalledSnapshot({
       page: {
         mainFrame: () => main,
@@ -176,6 +206,7 @@ describe("snapshot deadline diagnostics", () => {
       // Both attempts wait out the frame; neither reaches the capture deadline.
       advanceMs: 2_000,
     });
+
     expect(captured).toMatchObject({
       tag: "PreviewAutomationTimeoutError",
       detail: { timeoutMs: 1_000, pendingStages: ["frames"] },
@@ -186,21 +217,26 @@ describe("snapshot deadline diagnostics", () => {
 describe("server browser capture deadlines", () => {
   it("releases control after an unanswered capture and ignores its late reply", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
     try {
       const captured = Promise.withResolvers<{ data: string }>();
+
       const send = vi.fn(async (method: string) =>
         method === "Page.captureScreenshot"
           ? captured.promise
           : { result: { value: "still responsive" } },
       );
-      const cdp = { send } as unknown as CDPSession;
+
+      const cdp = fake<CDPSession>({ send });
       const control = new SessionControl("agent");
       let outcome: unknown;
+
       const capture = control
         .agent("agent", () => ServerBrowserPage.captureViewport(cdp, { format: "png" }))
         .catch((cause: unknown) => {
           outcome = cause;
         });
+
       const evaluation = control.agent("agent", () =>
         ServerBrowserPage.evaluate(cdp, { expression: "document.title" }, 1_000),
       );
@@ -257,21 +293,27 @@ describe("server browser element refs", () => {
       networkEntries: [],
       actionTimeline: [],
     });
-  const locators = (tree: unknown) => {
-    expect(typeof tree).toBe("string");
+
+  const locators = (tree: PreviewAutomationSnapshot["accessibilityTree"]) => {
+    expect(tree).toBeTypeOf("string");
+
     return Array.from(
       String(tree).matchAll(/\[ref=([^\]]+)\]/g),
       (match) => `aria-ref=${match[1]}`,
     );
   };
-  const buttonLocator = (tree: unknown, name: string) => {
+
+  const buttonLocator = (tree: PreviewAutomationSnapshot["accessibilityTree"], name: string) => {
     const line = String(tree)
       .split("\n")
       .find((line) => line.includes(`button "${name}"`));
+
     const locator = locators(line)[0];
     expect(locator).toBeDefined();
+
     return locator!;
   };
+
   const repeatedRows = `<ul>${Array.from({ length: 5 }, (_, i) => `<li>row ${i + 1}<button data-testid="delete-row" onclick="this.parentElement.remove()">delete</button></li>`).join("")}</ul>`;
 
   it("does not report an empty interactiveElements list beside a tree full of controls", async () => {
@@ -281,9 +323,12 @@ describe("server browser element refs", () => {
     const result = await takeSnapshot();
     expect(buttonLocator(result.accessibilityTree, "Open menu")).toBeDefined();
     expect(String(result.accessibilityTree)).toContain('link "Sign in"');
+
+    // SAFETY: the field is optional and read only to fail if a future snapshot returns it empty.
     const elements = (
       result as { readonly interactiveElements?: ReadonlyArray<{ readonly name: string }> }
     ).interactiveElements;
+
     if (elements !== undefined) {
       expect(elements.map((element) => element.name)).toEqual(
         expect.arrayContaining(["Sign in", "Open menu", "Dismiss local database notice"]),
@@ -294,9 +339,11 @@ describe("server browser element refs", () => {
   it("clicks the fifth repeated delete control without touching row one", async () => {
     await page.setContent(repeatedRows);
     const result = await takeSnapshot();
+
     const buttons = String(result.accessibilityTree)
       .split("\n")
       .filter((line) => line.includes('button "delete"'));
+
     expect(buttons).toHaveLength(5);
     await ServerBrowserPage.click(page, { locator: locators(buttons[4])[0]!, timeoutMs: 1_000 });
     expect(await page.locator("li").allTextContents()).toEqual([
@@ -311,9 +358,11 @@ describe("server browser element refs", () => {
     await page.setContent(
       `<button onclick="document.body.dataset.answer = String(confirm('sure?'))">Confirm</button>`,
     );
+
     const dialog = new Promise<import("playwright-core").Dialog>((resolve) =>
       page.once("dialog", resolve),
     );
+
     await ServerBrowserPage.click(page, {
       locator: buttonLocator((await takeSnapshot()).accessibilityTree, "Confirm"),
       timeoutMs: 1_000,
@@ -335,6 +384,7 @@ describe("server browser element refs", () => {
 
   it("tells a click target that matches nothing from one that never becomes clickable", async () => {
     await page.setContent(`<button hidden>hidden</button>`);
+
     const failure = (selector: string) =>
       ServerBrowserPage.click(page, { selector, timeoutMs: 500 }).then(
         () => expect.unreachable(),
@@ -380,9 +430,11 @@ describe("server browser element refs", () => {
     );
     await page.frameLocator("iframe").getByRole("textbox").waitFor();
     const result = await takeSnapshot();
+
     const line = String(result.accessibilityTree)
       .split("\n")
       .find((line) => line.includes('textbox "child"'));
+
     const locator = locators(line)[0]!;
     await ServerBrowserPage.type(page, { locator, text: "inside iframe", clear: true });
     expect(await page.frameLocator("iframe").getByRole("textbox").inputValue()).toBe(
@@ -414,8 +466,11 @@ describe("server browser element refs", () => {
     await page.setContent(
       `<input id=a><input id=b><script>for(const f of[a,b]){f.keys="";f.onkeydown=e=>{if(e.key.length===1){e.preventDefault();f.keys+=e.key}}}</script>`,
     );
+
     const keys = (selector: string) =>
-      page.locator(selector).evaluate((field) => (field as unknown as { keys: string }).keys);
+      // SAFETY: the page script above gives both fields a string `keys` property.
+      page.locator(selector).evaluate((field) => (field as typeof field & { keys: string }).keys);
+
     await ServerBrowserPage.type(page, { locator: "#a", text: "girona42" });
     expect(await keys("#a")).toBe("girona42");
     await ServerBrowserPage.type(page, { locator: "#b", text: "girona42", clear: true });
@@ -567,11 +622,13 @@ describe("server browser element refs", () => {
 
   it("evaluates top-level await and returns the last expression's value", async () => {
     await page.setContent("<title>Ready</title>");
+
     const result = await ServerBrowserPage.evaluate(
       cdp,
       { expression: "await Promise.resolve(); document.title" },
       5_000,
     );
+
     expect(result).toBe("Ready");
   });
 
@@ -580,6 +637,7 @@ describe("server browser element refs", () => {
       expression: "({ answer: 42, nested: { ready: true } })",
       returnByValue: false,
     });
+
     const result = await ServerBrowserPage.evaluate(cdp, input, 5_000);
     expect(result).toEqual({ answer: 42, nested: { ready: true } });
   });
@@ -590,6 +648,7 @@ describe("server browser element refs", () => {
       { expression: "(async () => { await 0; return 1 })()" },
       5_000,
     );
+
     expect(result).toBe(1);
   });
 
@@ -599,6 +658,7 @@ describe("server browser element refs", () => {
       { expression: "window.runs = (window.runs ?? 0) + 1; new Function('await 0')" },
       5_000,
     );
+
     await expect(evaluation).rejects.toThrow("await is only valid");
     expect(await page.evaluate("window.runs")).toBe(1);
   });
@@ -607,9 +667,11 @@ describe("server browser element refs", () => {
     let posts = 0;
     await page.route("http://preview.test/**", (route) => {
       if (route.request().method() === "POST") posts++;
+
       return route.fulfill({ contentType: "text/html", body: "<title>Ready</title>" });
     });
     await page.goto("http://preview.test/");
+
     const evaluation = ServerBrowserPage.evaluate(
       cdp,
       {
@@ -618,6 +680,7 @@ describe("server browser element refs", () => {
       },
       5_000,
     );
+
     await expect(evaluation).rejects.toThrow("is not valid JSON");
     expect(posts).toBe(1);
   });
@@ -627,11 +690,13 @@ describe("server browser element refs", () => {
       route.fulfill({ contentType: "text/html", body: "<title>Ready</title>" }),
     );
     await page.goto("http://preview.test/");
+
     const result = await ServerBrowserPage.evaluate(
       cdp,
       { expression: "await 0; location.reload(); ({ clicked: true })" },
       5_000,
     );
+
     expect(result).toEqual({ clicked: true });
   });
 });
@@ -674,6 +739,7 @@ describe("server browser snapshot screenshot", () => {
   const screenshotOf = async (html: string) => {
     const page = await context.newPage();
     await page.setContent(html);
+
     const input = {
       page,
       cdp: await context.newCDPSession(page),
@@ -683,14 +749,17 @@ describe("server browser snapshot screenshot", () => {
       networkEntries: [],
       actionTimeline: [],
     };
+
     const { screenshot, fullScreenshot } = await ServerBrowserPage.snapshot(input);
+
     // The server has no DOM types, so the decoder runs as page source.
     const points = [
       [0.15, 0.75],
       [0.85, 0.25],
       [0.85, 0.75],
     ];
-    const pixels = (await page.evaluate(`(async () => {
+
+    const pixels = await page.evaluate<Array<[number, number, number, number]>>(`(async () => {
       const bytes = Uint8Array.from(atob(${JSON.stringify(screenshot.data)}), (char) => char.charCodeAt(0));
       const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
       const canvas = document.createElement("canvas");
@@ -701,9 +770,11 @@ describe("server browser snapshot screenshot", () => {
       return ${JSON.stringify(points)}.map(([x, y]) =>
         Array.from(context.getImageData(x * bitmap.width, y * bitmap.height, 1, 1).data),
       );
-    })()`)) as Array<[number, number, number, number]>;
+    })()`);
+
     return { screenshot, fullScreenshot, pixels, input };
   };
+
   const colorOf = ([red, green, blue]: readonly [number, number, number, number]) =>
     blue - red > 100 ? "blue" : red - blue > 100 ? "red" : `rgb(${red}, ${green}, ${blue})`;
 
@@ -750,12 +821,15 @@ describe("server browser snapshot screenshot", () => {
       <div id="overlay"></div>
     `);
     await page.getByRole("button", { name: "Open" }).click();
+
     const frame = await ServerBrowserPage.captureFinalRecordingFrame(
       await context.newCDPSession(page),
       80,
     );
+
     expect(frame).toBeDefined();
-    const pixel = (await page.evaluate(`(async () => {
+
+    const pixel = await page.evaluate<[number, number, number, number]>(`(async () => {
       const bytes = Uint8Array.from(atob(${JSON.stringify(frame)}), char => char.charCodeAt(0));
       const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
       const canvas = document.createElement("canvas");
@@ -764,13 +838,15 @@ describe("server browser snapshot screenshot", () => {
       const context = canvas.getContext("2d");
       context.drawImage(bitmap, 0, 0);
       return Array.from(context.getImageData(bitmap.width / 2, bitmap.height / 2, 1, 1).data);
-    })()`)) as [number, number, number, number];
+    })()`);
+
     expect(colorOf(pixel)).toBe("red");
   });
 
   it("shrinks the screenshot of an XML document, whose createElement makes no canvas", async () => {
     const page = await context.newPage();
     await page.goto("data:text/xml,<a/>");
+
     const { screenshot } = await ServerBrowserPage.snapshot({
       page,
       cdp: await context.newCDPSession(page),
@@ -789,7 +865,8 @@ describe("server browser drag", () => {
     const timedOut = new Error("locator.dragTo: Timeout 30000ms exceeded.");
     const box = { x: 0, y: 0, width: 20, height: 20 };
     const targetBox = Promise.withResolvers<typeof box>();
-    const page = {
+
+    const page = fake<Page>({
       locator: (selector: string) =>
         selector === "#card"
           ? {
@@ -798,22 +875,28 @@ describe("server browser drag", () => {
               dragTo: () => Promise.reject(timedOut),
             }
           : { boundingBox: () => targetBox.promise },
-    } as unknown as Page;
+    });
+
     const unobserved: Array<unknown> = [];
-    const onUnhandled = (reason: unknown) => unobserved.push(reason);
+    const onUnhandled = (cause: unknown) => unobserved.push(cause);
     process.on("unhandledRejection", onUnhandled);
+
     try {
       let finished = false;
+
       const settled = ServerBrowserPage.drag(page, { source: "#card", target: "#lane" }).then(
         () => null,
-        (error: unknown) => error,
+        (cause: unknown) => cause,
       );
+
       void settled.then(() => (finished = true));
+
       // Two macrotask turns: Node reports a rejection nobody observed after the first.
       for (let turn = 0; turn < 2; turn++) {
         // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- Node emits unhandledRejection only between macrotasks; no promise can mark that point.
         await new Promise((resolve) => setImmediate(resolve));
       }
+
       expect(finished).toBe(false);
       targetBox.resolve(box);
 
@@ -826,6 +909,7 @@ describe("server browser drag", () => {
 
   it("moves the mouse after dragstart, so pages that track a drag with mousemove see it", async () => {
     const browser = await chromium.launch({ headless: true });
+
     try {
       const page = await browser.newPage();
       await page.setContent(`
@@ -847,7 +931,7 @@ describe("server browser drag", () => {
 
       await ServerBrowserPage.drag(page, { source: "#source", target: "#target" });
 
-      const events = (await page.evaluate("window.events")) as Array<string>;
+      const events = await page.evaluate<Array<string>>("window.events");
       expect(events.slice(0, 2)).toEqual(["dragstart", "mousemove"]);
       expect(events.at(-1)).toBe("mouseup");
     } finally {
@@ -858,6 +942,7 @@ describe("server browser drag", () => {
 
 describe("server browser action timeout", () => {
   type StepOptions = { readonly timeout?: number };
+
   it.each([
     {
       action: "hover",
@@ -875,10 +960,12 @@ describe("server browser action timeout", () => {
     using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
     const steps: Array<string> = [];
     const box = { x: 0, y: 0, width: 20, height: 20 };
-    const page = {
+
+    const page = fake<Page>({
       locator: (selector: string) => {
         const record = (step: string, options: StepOptions) =>
           steps.push(`${selector}.${step} ${options.timeout}`);
+
         return {
           // Each step that finds the target takes 5 of the 9 seconds.
           scrollIntoViewIfNeeded: async (options: StepOptions) => {
@@ -888,13 +975,14 @@ describe("server browser action timeout", () => {
           boundingBox: async (options: StepOptions) => {
             record("boundingBox", options);
             now += 5_000;
+
             return box;
           },
           hover: async (options: StepOptions) => record("hover", options),
-          dragTo: async (_target: unknown, options: StepOptions) => record("dragTo", options),
+          dragTo: async (_target: Locator, options: StepOptions) => record("dragTo", options),
         };
       },
-    } as unknown as Page;
+    });
 
     await act(page);
 
@@ -906,7 +994,8 @@ describe("server browser click", () => {
   it("clicks a target the page replaced while it was being scrolled into view", async () => {
     let scrolls = 0;
     const clicks: Array<unknown> = [];
-    const page = {
+
+    const page = fake<Page>({
       locator: () => ({
         // Playwright resolves the node once; a page re-rendering it detaches that node.
         scrollIntoViewIfNeeded: async () => {
@@ -915,14 +1004,14 @@ describe("server browser click", () => {
           }
         },
         boundingBox: async () => ({ x: 0, y: 0, width: 20, height: 20 }),
-        click: async (options: unknown) => {
+        click: async (options?: { readonly timeout?: number }) => {
           clicks.push(options);
         },
         count: async () => 1,
       }),
       once: () => {},
       off: () => {},
-    } as unknown as Page;
+    });
 
     await expect(ServerBrowserPage.click(page, { selector: "#save" })).resolves.toEqual({
       x: 10,
@@ -933,24 +1022,27 @@ describe("server browser click", () => {
 
   it("retries a replaced target only within the action's timeout", async () => {
     vi.useFakeTimers();
+
     try {
       const timeouts: Array<number | undefined> = [];
       const clicks: Array<unknown> = [];
+
       const detached = new Error(
         "locator.scrollIntoViewIfNeeded: Element is not attached to the DOM",
       );
-      const page = {
+
+      const page = fake<Page>({
         locator: () => ({
           scrollIntoViewIfNeeded: async (options?: { timeout?: number }) => {
             timeouts.push(options?.timeout);
             vi.advanceTimersByTime(60);
             throw detached;
           },
-          click: async (options: unknown) => {
+          click: async (options?: { readonly timeout?: number }) => {
             clicks.push(options);
           },
         }),
-      } as unknown as Page;
+      });
 
       await expect(
         ServerBrowserPage.click(page, { selector: "#save", timeoutMs: 100 }),
@@ -966,16 +1058,21 @@ describe("server browser click", () => {
 describe("server browser evaluate", () => {
   it("does not retry a parse error that arrives after the timeout", async () => {
     vi.useFakeTimers();
+
     try {
       const classic = Promise.withResolvers<unknown>();
+
       const send = vi.fn((method: string) =>
         method === "Runtime.evaluate" ? classic.promise : Promise.resolve({}),
       );
-      const cdp = { send } as unknown as CDPSession;
+
+      const cdp = fake<CDPSession>({ send });
       const evaluation = ServerBrowserPage.evaluate(cdp, { expression: "await 0; 1" }, 10);
+
       const rejected = expect(evaluation).rejects.toMatchObject({
         tag: "PreviewAutomationTimeoutError",
       });
+
       await vi.advanceTimersByTimeAsync(10);
       await rejected;
       classic.resolve({
@@ -999,25 +1096,26 @@ describe("server browser evaluate", () => {
 
 describe("server browser type", () => {
   // As on a desktop tab whose Playwright utility world never answers.
-  const stalledPage = (focusAnswer: () => Promise<unknown>, typed: string[]) =>
-    ({
+  const stalledPage = (focusAnswer: () => Promise<boolean>, typed: string[]) =>
+    fake<Page>({
       locator: () => ({ last: () => ({ count: () => new Promise<number>(() => {}) }) }),
       evaluate: focusAnswer,
       keyboard: { type: async (text: string) => void typed.push(text) },
-    }) as unknown as Page;
+    });
 
   it("types into the focused field when Playwright's utility world never answers", async () => {
     vi.useFakeTimers();
+
     try {
       const typed: string[] = [];
-      let outcome: unknown = "pending";
+      const outcomes: Array<unknown> = [];
       const page = stalledPage(async () => true, typed);
       void ServerBrowserPage.type(page, { text: "hello", timeoutMs: 300 }).then(
-        () => (outcome = "typed"),
-        (error: unknown) => (outcome = error),
+        () => void outcomes.push("typed"),
+        (cause: unknown) => void outcomes.push(cause),
       );
       await vi.advanceTimersByTimeAsync(300);
-      expect(outcome).toBe("typed");
+      expect(outcomes).toEqual(["typed"]);
       expect(typed).toEqual(["hello"]);
     } finally {
       vi.useRealTimers();
@@ -1026,42 +1124,43 @@ describe("server browser type", () => {
 
   it("stops at its timeout without typing when the page never answers", async () => {
     vi.useFakeTimers();
+
     try {
       const typed: string[] = [];
-      let outcome: unknown = "pending";
+      const outcomes: Array<unknown> = [];
       const page = stalledPage(() => new Promise(() => {}), typed);
       void ServerBrowserPage.type(page, { text: "hello", timeoutMs: 300 }).then(
-        () => (outcome = "typed"),
-        (error: unknown) => (outcome = error),
+        () => void outcomes.push("typed"),
+        (cause: unknown) => void outcomes.push(cause),
       );
       await vi.advanceTimersByTimeAsync(300);
-      expect(outcome).toMatchObject({
-        tag: "PreviewAutomationTimeoutError",
-        detail: { timeoutMs: 300 },
-      });
+      expect(outcomes).toMatchObject([
+        { tag: "PreviewAutomationTimeoutError", detail: { timeoutMs: 300 } },
+      ]);
       expect(typed).toEqual([]);
 
       // A target whose element is found but whose page then stops answering.
       const fill = vi.fn(async () => {});
-      const hung = {
+
+      const hung = fake<Page>({
         locator: () => ({ evaluate: () => new Promise(() => {}), fill }),
         keyboard: { type: async (text: string) => void typed.push(text) },
-      } as unknown as Page;
+      });
+
       void ServerBrowserPage.type(hung, {
         locator: "#field",
         text: "hello",
         clear: true,
         timeoutMs: 300,
       }).then(
-        () => (outcome = "typed"),
-        (error: unknown) => (outcome = error),
+        () => void outcomes.push("typed"),
+        (cause: unknown) => void outcomes.push(cause),
       );
-      outcome = "pending";
+      outcomes.length = 0;
       await vi.advanceTimersByTimeAsync(300);
-      expect(outcome).toMatchObject({
-        tag: "PreviewAutomationTimeoutError",
-        detail: { timeoutMs: 300 },
-      });
+      expect(outcomes).toMatchObject([
+        { tag: "PreviewAutomationTimeoutError", detail: { timeoutMs: 300 } },
+      ]);
       expect(fill).not.toHaveBeenCalled();
       expect(typed).toEqual([]);
     } finally {
@@ -1073,7 +1172,7 @@ describe("server browser type", () => {
 describe("server browser unresponsive script", () => {
   it("leaves a page that answers alone", async () => {
     const send = vi.fn(async (_method: string) => ({}));
-    await ServerBrowserPage.stopUnresponsiveScript({ send } as unknown as CDPSession);
+    await ServerBrowserPage.stopUnresponsiveScript(fake<CDPSession>({ send }));
     expect(send.mock.calls.map(([method]) => method)).toEqual(["Runtime.evaluate"]);
   });
 });
@@ -1081,14 +1180,16 @@ describe("server browser unresponsive script", () => {
 describe("server browser wait", () => {
   it("ends at its timeout when a check never answers", async () => {
     // As on a desktop tab whose Playwright utility world never answers.
-    const page = {
+    const page = fake<Page>({
       locator: () => ({ count: () => new Promise<number>(() => {}) }),
-    } as unknown as Page;
+    });
+
     vi.useFakeTimers();
+
     try {
       let failure: unknown;
       void ServerBrowserPage.waitFor(page, { selector: "button", timeoutMs: 300 }).catch(
-        (error: unknown) => (failure = error),
+        (cause: unknown) => (failure = cause),
       );
       await vi.advanceTimersByTimeAsync(300);
       expect(failure).toMatchObject({ tag: "PreviewAutomationTimeoutError" });

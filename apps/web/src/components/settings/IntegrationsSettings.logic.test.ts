@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { type EnvironmentId, managedPolicyDeniedMessage } from "@t3tools/contracts";
+import { EnvironmentId, managedPolicyDeniedMessage } from "@t3tools/contracts";
 
 import {
   clearBrowserProfileData,
@@ -7,8 +7,8 @@ import {
   importPolicyRefusal,
 } from "./IntegrationsSettings";
 
-const environmentId = "environment-a" as EnvironmentId;
-const secondEnvironmentId = "environment-b" as EnvironmentId;
+const environmentId = EnvironmentId.make("environment-a");
+const secondEnvironmentId = EnvironmentId.make("environment-b");
 
 describe("clearBrowserProfileData", () => {
   it("does not report success without an environment or bridge", async () => {
@@ -39,6 +39,7 @@ describe("clearBrowserProfileData with server browsers", () => {
       clearCookies: vi.fn().mockResolvedValue(undefined),
       clearCache: vi.fn().mockResolvedValue(undefined),
     };
+
     const failure = new Error("server failed");
     await expect(
       clearBrowserProfileData(bridge, [environmentId], "profile-a", {
@@ -75,8 +76,10 @@ describe("importPolicyRefusal", () => {
         message: `Error invoking remote method 'desktop:preview-import-cookies': BrowserImportPolicyError: ${denied}`,
       }),
     ).toBe(denied);
+
     const unreadable =
       "The managed policy at C:\\Program Files\\T3Code\\policy.json could not be read, so importing browser cookies is not allowed.";
+
     expect(importPolicyRefusal({ message: `Error: ${unreadable}` })).toBe(unreadable);
   });
 

@@ -24,6 +24,7 @@ export const useThreadRepositoryPinsStore = create<ThreadRepositoryPinsStore>((s
       const key = pinsKey(ref);
       const current = state.pinsByThread[key] ?? NO_PINS;
       const next = pinThreadRepository(current, repository);
+
       return next === current ? state : { pinsByThread: { ...state.pinsByThread, [key]: next } };
     }),
   unpin: (ref, repositoryPath) =>
@@ -31,6 +32,7 @@ export const useThreadRepositoryPinsStore = create<ThreadRepositoryPinsStore>((s
       const key = pinsKey(ref);
       const current = state.pinsByThread[key] ?? NO_PINS;
       const next = unpinThreadRepository(current, repositoryPath);
+
       return next === current ? state : { pinsByThread: { ...state.pinsByThread, [key]: next } };
     }),
 }));

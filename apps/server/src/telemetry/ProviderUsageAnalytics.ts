@@ -74,6 +74,7 @@ export interface RunSettledReport {
 }
 
 type Properties = Readonly<Record<string, unknown>>;
+
 /** Maps a driver's native model id to the name analytics reports. */
 export type ModelLabeler = (driver: string, model: string) => string;
 
@@ -106,6 +107,7 @@ function selectedEffort(selection: ModelSelection): string | undefined {
     getModelSelectionStringOptionValue(selection, "reasoningEffort") ??
     getModelSelectionStringOptionValue(selection, "effort") ??
     getModelSelectionStringOptionValue(selection, "variant");
+
   return effort !== undefined && REPORTED_EFFORTS.has(effort) ? effort : undefined;
 }
 
@@ -120,8 +122,10 @@ const REPORTED_SERVICE_TIERS: ReadonlyMap<string, string> = new Map([
 
 function selectedServiceTier(selection: ModelSelection): string | undefined {
   const tier = getModelSelectionStringOptionValue(selection, "serviceTier");
+
   if (tier !== undefined) return REPORTED_SERVICE_TIERS.get(tier);
   const fastMode = getModelSelectionBooleanOptionValue(selection, "fastMode");
+
   return fastMode === undefined ? undefined : fastMode ? "fast" : "standard";
 }
 
@@ -132,12 +136,15 @@ function selectedServiceTier(selection: ModelSelection): string | undefined {
 function modelObservation(
   models: ReadonlyArray<ReadonlyArray<string> | undefined>,
   label: (model: string) => string,
-): Properties {
+) {
   const distinct = new Set(models.flatMap((entry) => entry ?? []));
+
   if (distinct.size > 1) return { mixedModels: true };
+
   if (distinct.size === 0 || models.some((entry) => entry === undefined || entry.length === 0)) {
     return {};
   }
+
   return defined({ mixedModels: false, observedModel: label([...distinct][0]!) });
 }
 
@@ -146,6 +153,7 @@ function selectionProperties(
   label: (model: string) => string,
 ) {
   const selection = context?.modelSelection;
+
   return defined({
     model: selection === undefined ? undefined : label(selection.model),
     effort: selection === undefined ? undefined : selectedEffort(selection),
@@ -158,6 +166,7 @@ function selectionProperties(
 
 function childKind(context: ProviderTurnAnalyticsContext | undefined) {
   if (context?.segment === "native_child") return "native";
+
   return context?.origin?.subagent === true ? "t3" : undefined;
 }
 
@@ -178,6 +187,7 @@ export function providerTurnProperties(
   const { providerTurn, context } = report;
   const usage = providerTurn.turnTokenUsage;
   const label = (model: string) => labeler(report.driver, model);
+
   return defined({
     reportVersion: REPORT_VERSION,
     provider: report.driver,
@@ -208,10 +218,15 @@ export function providerTurnProperties(
 /** How the request reached the provider; only `user` counts as a person asking. */
 function requestKind(origin: ProviderTurnOrigin | undefined) {
   if (origin === undefined) return "unknown";
+
   if (origin.scheduled) return "scheduled";
+
   if (origin.subagent) return "t3_child";
+
   if (origin.createdBy === "user") return "user";
+
   if (origin.creationSource === "provider") return "provider_continuation";
+
   return origin.createdBy;
 }
 
@@ -227,7 +242,9 @@ function sumOf(
 ): number | undefined {
   const values = usages.map((usage) => usage[field]);
   const known = values.filter((value) => value !== undefined);
+
   if (known.length === 0 || (requireAll && known.length < values.length)) return undefined;
+
   return known.reduce((sum, value) => sum + value, 0);
 }
 
@@ -236,6 +253,7 @@ function combinedStatus(usages: ReadonlyArray<TurnTokenUsage | undefined>) {
   if (usages.length > 0 && usages.every((usage) => usage?.usageStatus === "complete")) {
     return "complete";
   }
+
   return usages.some(
     (usage) => usage?.inputTokens !== undefined || usage?.outputTokens !== undefined,
   )
@@ -277,19 +295,25 @@ export class RequestUsageLedger {
 
   add(report: ProviderTurnReport): void {
     const runId = report.context?.runId;
+
     if (runId === undefined || this.settled.has(runId)) return;
+
     if (!TERMINAL_STATUSES.has(report.providerTurn.status)) return;
     let entry = this.open.get(runId);
+
     if (entry === undefined) {
       entry = { driver: undefined, context: undefined, lifecycleObserved: false, turns: new Map() };
       this.open.set(runId, entry);
       evictOldest(this.open);
     }
+
     const child = report.context?.segment === "native_child";
+
     if (!child) {
       entry.driver ??= report.driver;
       entry.context ??= report.context;
     }
+
     entry.turns.set(String(report.providerTurn.id), {
       child,
       segment: report.context?.segment,
@@ -303,6 +327,7 @@ export class RequestUsageLedger {
     evictOldest(this.settled);
     const entry = this.open.get(report.runId);
     this.open.delete(report.runId);
+
     if (entry === undefined) return undefined;
     const provider = entry.driver ?? "unknown";
     const label = (model: string) => labeler(provider, model);
@@ -320,6 +345,7 @@ export class RequestUsageLedger {
     const allOtherKnown = otherUsage.length > 0 && otherUsage.every((usage) => usage !== undefined);
     const anyRootSubagents = measuredRoot.some((usage) => usage.hasSubagents);
     const measuredChildren = childUsage.filter((usage) => usage !== undefined);
+
     const childStatus =
       children.length === 0 && !anyRootSubagents && !report.childrenRunning
         ? "none"
@@ -328,9 +354,13 @@ export class RequestUsageLedger {
           : report.childrenRunning && combinedStatus(childUsage) === "complete"
             ? "partial"
             : combinedStatus(childUsage);
+
     const startedAt = turns
-      .map((turn) => turn.providerTurn.startedAt)
-      .filter((value) => value !== null)
+      .flatMap((turn) => {
+        const value = turn.providerTurn.startedAt;
+
+        return value !== null ? [value] : [];
+      })
       .map(DateTime.toEpochMillis);
 
     return defined({
@@ -377,6 +407,7 @@ export class RequestUsageLedger {
 function evictOldest(collection: Map<RunId, unknown> | Set<RunId>) {
   if (collection.size <= MAX_TRACKED_RUNS) return;
   const oldest = collection.keys().next().value;
+
   if (oldest !== undefined) collection.delete(oldest);
 }
 
@@ -402,12 +433,14 @@ export const layer = Layer.effect(
     const analytics = yield* AnalyticsService.AnalyticsService;
     const registry = yield* ProviderRegistry.ProviderRegistry;
     const ledger = new RequestUsageLedger();
+
     const labeler = Effect.map(
       registry.getProviders,
       (providers): ModelLabeler =>
         (driver, model) =>
           modelLabel(providers, driver, model),
     );
+
     return {
       runStarted: Effect.fn("ProviderTurnAnalytics.runStarted")((input) =>
         Effect.sync(() => ledger.start(input.runId, input.driver, input.context)),
@@ -421,6 +454,7 @@ export const layer = Layer.effect(
       }),
       runSettled: Effect.fn("ProviderTurnAnalytics.runSettled")(function* (report) {
         const properties = ledger.settle(report, yield* labeler);
+
         if (properties !== undefined) {
           yield* analytics.record("provider.request.completed", properties);
         }

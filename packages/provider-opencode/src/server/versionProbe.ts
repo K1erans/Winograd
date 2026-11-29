@@ -20,17 +20,21 @@ export interface ProbedOpenCode {
 // Meant to stop a hung `--version`; wrapped installs can take several seconds to start cold.
 const OPENCODE_VERSION_PROBE_TIMEOUT_MS = 10_000;
 const OPENCODE_SERVER_PROBE_TIMEOUT_MS = 5_000;
+
 // 2.x's own CLI decodes `{version, pid}` from `/api/info`; requiring both keeps unrelated JSON out.
 const decodeApiInfo = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ version: Schema.String, pid: Schema.Int })),
 );
+
 const decodeGlobalHealth = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ healthy: Schema.Literal(true), version: Schema.String })),
 );
 
 function probed(version: string | null | undefined): ProbedOpenCode | undefined {
   const major = parseSemver(version ?? "")?.major;
+
   if (!version || major === undefined) return undefined;
+
   return { generation: major >= 2 ? "v2" : "v1", version };
 }
 
@@ -48,11 +52,14 @@ function classifyOpenCodeProbeResponse(
 ): ProbedOpenCode | "unauthorized" | undefined {
   if (response.status === 401) return "unauthorized";
   const mediaType = response.contentType?.split(";")[0]?.trim().toLowerCase();
+
   if (response.status !== 200 || mediaType !== "application/json") return undefined;
+
   const version: Option.Option<string> =
     path === "/api/info"
       ? Option.map(decodeApiInfo(response.body), (info) => info.version)
       : Option.map(decodeGlobalHealth(response.body), (health) => health.version);
+
   return probed(Option.getOrUndefined(version));
 }
 
@@ -61,17 +68,19 @@ export const probeOpenCodeBinary = Effect.fn("probeOpenCodeBinary")(function* (
   environment: NodeJS.ProcessEnv | undefined,
 ) {
   const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
+
   const timeoutMs = resolveProviderProbeTimeoutMs(
     "opencode",
     OPENCODE_VERSION_PROBE_TIMEOUT_MS,
     environment,
   );
+
   const { stdout } = yield* runtime
-    .runOpenCodeCommand({
-      binaryPath,
-      args: ["--version"],
-      ...(environment === undefined ? {} : { environment }),
-    })
+    .runOpenCodeCommand(
+      environment === undefined
+        ? { binaryPath, args: ["--version"] }
+        : { binaryPath, args: ["--version"], environment },
+    )
     .pipe(
       Effect.timeoutOrElse({
         duration: timeoutMs,
@@ -84,8 +93,11 @@ export const probeOpenCodeBinary = Effect.fn("probeOpenCodeBinary")(function* (
           ),
       }),
     );
+
   const result = classifyOpenCodeCliVersion(stdout);
+
   if (result) return result;
+
   return yield* new OpenCodeRuntime.OpenCodeRuntimeError({
     operation: "probeOpenCodeBinary",
     detail: "Unable to determine OpenCode version from `opencode --version` output.",
@@ -100,20 +112,24 @@ const probeOpenCodeServer = Effect.fn("probeOpenCodeServer")(function* (
 ) {
   const client = yield* HttpClient.HttpClient;
   const baseUrl = URL.parse(serverUrl.trim());
+
   if (baseUrl?.protocol !== "http:" && baseUrl?.protocol !== "https:") {
     return yield* new OpenCodeRuntime.OpenCodeRuntimeError({
       operation: "probeOpenCodeServer",
       detail: "The OpenCode server URL is not a valid http:// or https:// URL.",
     });
   }
+
   // UTF-8, as the 1.x SDK client sends it; `HttpClientRequest.basicAuth` uses Latin-1 `btoa`.
   const authorization = serverPassword
     ? `Basic ${Buffer.from(`opencode:${serverPassword}`, "utf8").toString("base64")}`
     : undefined;
+
   for (const path of ["/api/info", "/global/health"] as const) {
     const url = new URL(baseUrl);
     url.pathname = `${url.pathname.replace(/\/+$/, "")}${path}`;
     const request = HttpClientRequest.get(url.href);
+
     const result = yield* client
       .execute(
         authorization
@@ -153,14 +169,17 @@ const probeOpenCodeServer = Effect.fn("probeOpenCodeServer")(function* (
             ),
         }),
       );
+
     if (result === "unauthorized") {
       return yield* new OpenCodeRuntime.OpenCodeRuntimeError({
         operation: "probeOpenCodeServer",
         detail: "401 Unauthorized: the OpenCode server rejected the password.",
       });
     }
+
     if (result !== undefined) return result;
   }
+
   return yield* new OpenCodeRuntime.OpenCodeRuntimeError({
     operation: "probeOpenCodeServer",
     detail: "The server did not identify itself as OpenCode.",
@@ -185,7 +204,7 @@ export const probeOpenCodeRuntime = (
 
 // Only 2.x is kept: 1.x can be upgraded in place while T3 runs, and 2.x converts the shared
 // database, so going back is unsupported.
-export const makeOpenCodeRuntimeProbe = <E>(probe: Effect.Effect<ProbedOpenCode, E>) =>
+export const createOpenCodeRuntimeProbe = <E>(probe: Effect.Effect<ProbedOpenCode, E>) =>
   Effect.map(
     Cache.makeWith(() => probe, {
       capacity: 1,

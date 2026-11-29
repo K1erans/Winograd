@@ -26,15 +26,18 @@ function proseText(block: ProseMirrorNode): string {
       text += " ";
     }
   });
+
   return text;
 }
 
 function blockDirection(block: ProseMirrorNode): TextDirection | null {
   let direction = blockDirections.get(block);
+
   if (direction === undefined) {
     direction = textDirection(proseText(block)) ?? null;
     blockDirections.set(block, direction);
   }
+
   return direction;
 }
 
@@ -46,6 +49,7 @@ function blockDirection(block: ProseMirrorNode): TextDirection | null {
  */
 export function composerTextDirections(doc: ProseMirrorNode): ComposerTextDirections {
   const cached = docDirections.get(doc);
+
   if (cached) return cached;
   const blocks: Array<TextDirection | null> = [];
   const decorations: Decoration[] = [];
@@ -53,15 +57,19 @@ export function composerTextDirections(doc: ProseMirrorNode): ComposerTextDirect
   doc.forEach((block, offset) => {
     if (block.type.spec.code) {
       blocks.push("ltr");
+
       return;
     }
+
     const dir = blockDirection(block) ?? previous;
     blocks.push(dir);
+
     if (dir) decorations.push(Decoration.node(offset, offset + block.nodeSize, { dir }));
     previous = dir;
   });
   const directions = { blocks, decorations: DecorationSet.create(doc, decorations) };
   docDirections.set(doc, directions);
+
   return directions;
 }
 
@@ -81,6 +89,7 @@ export const ComposerTextDirectionExtension = Extension.create({
           // editor root, so the root follows the line holding the caret.
           attributes: (state): Record<string, string> => {
             const dir = caretLineDirection(state);
+
             return dir ? { dir } : {};
           },
         },

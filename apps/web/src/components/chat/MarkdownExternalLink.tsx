@@ -6,6 +6,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 
 import { cn } from "../../lib/utils";
 import { sourceControlIcon } from "../../sourceControlPresentation";
+import { Predicate } from "effect";
 
 // Inline-level and selectable: triple-click selection stops at block-level and select-none boxes.
 const MARKDOWN_LINK_FAVICON_CLASS_NAME = "inline-block size-[14px] [vertical-align:-0.125em]";
@@ -14,8 +15,10 @@ const failedFaviconHosts = new Set<string>();
 
 function sourceControlHostIcon(host: string): ReactNode {
   const definition = sourceControlClients.findByPublicDomain(host);
+
   if (definition === undefined) return null;
   const Icon = sourceControlIcon(definition);
+
   return <Icon className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />;
 }
 
@@ -23,6 +26,7 @@ const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ host }: { host: 
   const [failedHost, setFailedHost] = useState<string | null>(null);
   const brandIcon = sourceControlHostIcon(host);
   const faviconUrl = brandIcon ? null : faviconUrlForOrigin(`https://${host}`);
+
   return (
     <span className="ms-[0.25em] me-[0.2em]" aria-hidden>
       {brandIcon ? (
@@ -48,7 +52,9 @@ const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ host }: { host: 
 
 function leadingExternalLinkTextLength(text: string): number {
   const protocol = /^(?:https?:\/\/)/i.exec(text)?.[0];
+
   if (protocol) return protocol.length;
+
   // A whole code point, so a surrogate pair is not split across elements.
   return Array.from(text.slice(0, 2))[0]?.length ?? 0;
 }
@@ -77,6 +83,7 @@ export function MarkdownExternalLinkContent({
 }) {
   if (plainText) {
     const leadingLength = leadingExternalLinkTextLength(plainText);
+
     return (
       <>
         <span className="whitespace-nowrap">
@@ -91,8 +98,9 @@ export function MarkdownExternalLinkContent({
   const childNodes = Children.toArray(children);
   const firstChild = childNodes[0];
 
-  if (typeof firstChild === "string" && firstChild.length > 0) {
+  if (Predicate.isString(firstChild) && firstChild.length > 0) {
     const leadingLength = leadingExternalLinkTextLength(firstChild);
+
     return (
       <>
         <span className="whitespace-nowrap">

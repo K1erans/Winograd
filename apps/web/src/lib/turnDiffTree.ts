@@ -1,4 +1,5 @@
 import type { TurnDiffFileChange } from "../types";
+import { Predicate } from "effect";
 
 export interface TurnDiffStat {
   additions: number;
@@ -39,13 +40,15 @@ function normalizePathSegments(pathValue: string): string[] {
 function compareByName(a: { name: string }, b: { name: string }): number {
   // Defer ICU initialization until the first name comparison.
   sortCollator ??= new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
   return sortCollator.compare(a.name, b.name);
 }
 
 function readStat(file: TurnDiffFileChange): TurnDiffStat | null {
-  if (typeof file.additions !== "number" || typeof file.deletions !== "number") {
+  if (!Predicate.isNumber(file.additions) || !Predicate.isNumber(file.deletions)) {
     return null;
   }
+
   return {
     additions: file.additions,
     deletions: file.deletions,
@@ -85,6 +88,7 @@ function toTreeNodes(directory: MutableDirectoryNode): TurnDiffTreeNode[] {
     .map((subdirectory) => compactDirectoryNode(subdirectory));
 
   const files = directory.files.toSorted(compareByName);
+
   return [...subdirectories, ...files];
 }
 
@@ -99,15 +103,18 @@ export function buildTurnDiffTree(files: ReadonlyArray<TurnDiffFileChange>): Tur
 
   for (const file of files) {
     const segments = normalizePathSegments(file.path);
+
     if (segments.length === 0) {
       continue;
     }
 
     const filePath = segments.join("/");
     const fileName = segments.at(-1);
+
     if (!fileName) {
       continue;
     }
+
     const stat = readStat(file);
     const ancestors: MutableDirectoryNode[] = [root];
     let currentDirectory = root;
@@ -115,6 +122,7 @@ export function buildTurnDiffTree(files: ReadonlyArray<TurnDiffFileChange>): Tur
     for (const segment of segments.slice(0, -1)) {
       const nextPath = currentDirectory.path ? `${currentDirectory.path}/${segment}` : segment;
       const existing = currentDirectory.directories.get(segment);
+
       if (existing) {
         currentDirectory = existing;
       } else {
@@ -125,9 +133,11 @@ export function buildTurnDiffTree(files: ReadonlyArray<TurnDiffFileChange>): Tur
           directories: new Map(),
           files: [],
         };
+
         currentDirectory.directories.set(segment, created);
         currentDirectory = created;
       }
+
       ancestors.push(currentDirectory);
     }
 

@@ -58,6 +58,7 @@ describe("partitionStashAttachments", () => {
       sizeBytes: 10,
       dataUrl: "x".repeat(10),
     };
+
     const huge = {
       id: "b",
       name: "huge.png",
@@ -65,6 +66,7 @@ describe("partitionStashAttachments", () => {
       sizeBytes: MAX_STASH_ENTRY_ATTACHMENT_CHARS,
       dataUrl: "x".repeat(MAX_STASH_ENTRY_ATTACHMENT_CHARS),
     };
+
     const alsoSmall = {
       id: "c",
       name: "also-small.png",
@@ -72,6 +74,7 @@ describe("partitionStashAttachments", () => {
       sizeBytes: 10,
       dataUrl: "x".repeat(10),
     };
+
     const { kept, droppedNames } = partitionStashAttachments([small, huge, alsoSmall]);
     expect(kept.map((attachment) => attachment.id)).toEqual(["a", "c"]);
     expect(droppedNames).toEqual(["huge.png"]);
@@ -100,6 +103,7 @@ describe("promptStashStore", () => {
       prefix: "",
       suffix: " Next.",
     };
+
     const prompt = `Revisit ${serializeAssistantCitation(citation)}`;
     writePromptStashStorageForTest(
       JSON.stringify({
@@ -117,9 +121,11 @@ describe("promptStashStore", () => {
 
   it("refuses a new entry when full instead of discarding the oldest", () => {
     const store = usePromptStashStore.getState();
+
     for (let index = 0; index < MAX_STASH_ENTRIES; index += 1) {
       expect(store.stashEntry(makeEntry({ id: `entry-${index}` })).written).toBe(true);
     }
+
     const result = store.stashEntry(makeEntry({ id: "overflow" }));
     expect(result).toEqual({ full: true, written: false, durable: false });
     const entries = usePromptStashStore.getState().entries;
@@ -181,6 +187,7 @@ describe("promptStashStore", () => {
 
   it("preserves uploaded file references without storing file contents", () => {
     const store = usePromptStashStore.getState();
+
     const file = {
       id: "file-1",
       name: "report.pdf",
@@ -250,6 +257,7 @@ describe("promptStashStore", () => {
     vi.stubGlobal("localStorage", sharedStorage);
     vi.stubGlobal("window", new EventTarget());
     vi.resetModules();
+
     try {
       const thisTab = await import("./promptStashStore");
       sharedStorage.setItem(
@@ -260,6 +268,7 @@ describe("promptStashStore", () => {
 
       thisTab.usePromptStashStore.getState().stashEntry(makeEntry({ id: "this-tab" }));
 
+      // SAFETY: sharedStorage is the synchronous memory storage, and the stash was just written.
       const saved = JSON.parse(sharedStorage.getItem(PROMPT_STASH_STORAGE_KEY) as string);
       expect(saved.state.entries.map((entry: PromptStashEntry) => entry.id)).toEqual([
         "this-tab",
@@ -279,9 +288,12 @@ describe("promptStashStore", () => {
         unreadableImageNames: [],
       });
       secondTab.usePromptStashStore.getState().stashEntry(makeEntry({ id: "second-tab-new" }));
+
+      // SAFETY: sharedStorage is the synchronous memory storage, and the stash was just written.
       const afterFinalization = JSON.parse(
         sharedStorage.getItem(PROMPT_STASH_STORAGE_KEY) as string,
       );
+
       expect(
         afterFinalization.state.entries.find(
           (entry: PromptStashEntry) => entry.id === "encoding-image",
@@ -305,6 +317,7 @@ describe("promptStashStore", () => {
         },
       });
       vi.resetModules();
+
       try {
         const { usePromptStashStore: store } = await import("./promptStashStore");
         store.getState().stashEntry({ ...makeEntry({ id: "too-big" }), pendingImageCount: 1 });
@@ -325,6 +338,7 @@ describe("promptStashStore", () => {
             durable: true,
           });
           expect(store.getState().takeEntry("too-big").entry).toBeNull();
+
           return;
         }
 
@@ -345,7 +359,7 @@ describe("prompt stash context records", () => {
     const records = [
       {
         version: 1 as const,
-        contextId: "ctx-1" as never,
+        contextId: "ctx-1",
         kind: "terminal" as const,
         label: "Terminal 1 line 4",
         terminalId: "default",
@@ -355,6 +369,7 @@ describe("prompt stash context records", () => {
         text: "boom",
       },
     ];
+
     writePromptStashStorageForTest(
       JSON.stringify({
         version: 2,

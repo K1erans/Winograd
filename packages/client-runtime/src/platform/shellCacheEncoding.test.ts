@@ -22,6 +22,7 @@ const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
 const PROVIDER_INSTANCE_ID = ProviderInstanceId.make("codex");
 const NOW = DateTime.makeUnsafe("2026-07-29T12:00:00.000Z");
+
 const SHELL_SNAPSHOT: OrchestrationV2ShellSnapshot = {
   schemaVersion: 1,
   snapshotSequence: 3,
@@ -92,9 +93,11 @@ describe("cooperative shell cache encoding", () => {
   // A fresh encoder per call keeps these cases cold; the cache has its own cases below.
   const encodeStoredShellSnapshot = (stored: typeof StoredOrchestrationShellSnapshot.Type) =>
     makeStoredShellSnapshotEncoder()(stored);
+
   const encodeOriginal = Schema.encodeEffect(
     Schema.fromJsonString(StoredOrchestrationShellSnapshot),
   );
+
   const stored = {
     schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
     environmentId: ENVIRONMENT_ID,
@@ -150,6 +153,7 @@ describe("cooperative shell cache encoding", () => {
     Effect.gen(function* () {
       const base = SHELL_SNAPSHOT.threads[0]!;
       const { titleRegeneration: _, unsettledAt: __, ...withoutOptional } = base;
+
       const row = (index: number) =>
         index % 3 === 0
           ? { ...withoutOptional, id: ThreadId.make(`row-${index}`) }
@@ -159,6 +163,7 @@ describe("cooperative shell cache encoding", () => {
               snoozedUntil: DateTime.add(NOW, { minutes: index }),
               pinnedAt: index % 2 === 0 ? null : NOW,
             };
+
       const mixed = {
         ...stored,
         snapshot: {
@@ -170,6 +175,7 @@ describe("cooperative shell cache encoding", () => {
           })),
         },
       };
+
       const actual = yield* encodeStoredShellSnapshot(mixed);
       expect(actual).toBe(yield* encodeOriginal(mixed));
       const parsed = JSON.parse(actual);
@@ -189,14 +195,17 @@ describe("cooperative shell cache encoding", () => {
   it.effect("still rejects invalid active and archived rows after an encoding chunk yields", () =>
     Effect.gen(function* () {
       const invalidRow = { ...stored.snapshot.threads[0]!, itemCount: -1 };
+
       const invalidActive = {
         ...stored,
         snapshot: { ...stored.snapshot, threads: [...stored.snapshot.threads, invalidRow] },
       };
+
       const invalidArchived = {
         ...stored,
         snapshot: { ...stored.snapshot, archivedThreads: [invalidRow] },
       };
+
       const invalidEnvelope = { ...stored, snapshot: { ...stored.snapshot, snapshotSequence: -1 } };
       expect(yield* Effect.isFailure(encodeStoredShellSnapshot(invalidActive))).toBe(true);
       expect(yield* Effect.isFailure(encodeStoredShellSnapshot(invalidArchived))).toBe(true);
@@ -210,6 +219,7 @@ describe("cooperative shell cache encoding", () => {
       const encode = makeStoredShellSnapshotEncoder();
       yield* encode(stored);
       const [first, second, ...rest] = stored.snapshot.threads;
+
       const next = {
         ...stored,
         snapshot: {
@@ -225,6 +235,7 @@ describe("cooperative shell cache encoding", () => {
           ],
         },
       };
+
       const actual = yield* encode(next);
       expect(actual).toBe(yield* encodeOriginal(next));
       const parsed = JSON.parse(actual);
@@ -238,10 +249,12 @@ describe("cooperative shell cache encoding", () => {
     Effect.gen(function* () {
       const encode = makeStoredShellSnapshotEncoder();
       const invalidRow = { ...stored.snapshot.threads[0]!, itemCount: -1 };
+
       const invalid = {
         ...stored,
         snapshot: { ...stored.snapshot, threads: [...stored.snapshot.threads, invalidRow] },
       };
+
       expect(yield* Effect.isFailure(encode(invalid))).toBe(true);
       expect(yield* Effect.isFailure(encode(invalid))).toBe(true);
       // Valid rows from the failed save still encode correctly afterwards.

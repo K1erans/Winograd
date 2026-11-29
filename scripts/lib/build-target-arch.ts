@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 export type BuildArch = "arm64" | "x64" | "universal";
+
 export type BuildPlatform = "mac" | "linux" | "win";
 
 interface PlatformConfig {
@@ -17,9 +18,13 @@ const WindowsProcessorArchitectureConfig = Config.all({
 
 function normalizeWindowsArch(value: string | undefined): BuildArch | undefined {
   const normalized = value?.trim().toLowerCase();
+
   if (!normalized) return undefined;
+
   if (normalized.includes("arm64") || normalized === "aarch64") return "arm64";
+
   if (normalized.includes("amd64") || normalized.includes("x64")) return "x64";
+
   return undefined;
 }
 
@@ -29,18 +34,22 @@ const optionToUndefined = <A>(value: Option.Option<A>): A | undefined =>
 const resolveHostProcessArch = Effect.fn("resolveHostProcessArch")(function* () {
   const platform = yield* HostProcess.Platform;
   const processArch = yield* HostProcess.Architecture;
+
   if (processArch === "arm64") return "arm64";
+
   if (processArch === "x64") {
     if (platform !== "win32") return "x64";
 
     // Emulated x64 Node/Bun can run on Windows ARM64; use host processor variables.
     const env = yield* WindowsProcessorArchitectureConfig;
+
     return (
       normalizeWindowsArch(optionToUndefined(env.processorArchitectureW6432)) ??
       normalizeWindowsArch(optionToUndefined(env.processorArchitecture)) ??
       "x64"
     );
   }
+
   return undefined;
 });
 
@@ -49,6 +58,7 @@ export const getDefaultBuildArch = Effect.fn("getDefaultBuildArch")(function* (
   platformConfig: PlatformConfig,
 ) {
   const hostArch = yield* resolveHostProcessArch();
+
   if (hostArch && platformConfig.archChoices.includes(hostArch)) {
     return hostArch;
   }

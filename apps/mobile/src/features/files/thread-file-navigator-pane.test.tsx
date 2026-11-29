@@ -3,33 +3,49 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-const queries = vi.hoisted(() => [] as { cwd: string | null; searchQuery: string }[]);
+interface RecordedQuery {
+  cwd: string | null;
+  searchQuery: string;
+}
+
+const queries = vi.hoisted((): RecordedQuery[] => []);
 
 vi.mock("@t3tools/client-runtime/state/filesystem", () => ({
   resolveFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false }),
 }));
+
 vi.mock("../../state/session", () => ({ environmentSession: { sessionStateAtom: () => null } }));
+
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => ({ data: null, error: null }) }));
+
 vi.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
 }));
+
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "dark" }),
 }));
+
 vi.mock("./preload-workspace-file", () => ({ preloadWorkspaceFileContents: () => {} }));
+
 vi.mock("./FileTreeBrowser", () => ({ FileTreeBrowser: () => null }));
+
 vi.mock("./useFileTreeEntries", () => ({
   useFileTreeEntries: (input: { cwd: string | null; searchQuery: string }) => {
     queries.push({ cwd: input.cwd, searchQuery: input.searchQuery });
+
     return { refresh: () => {}, selectPath: () => {} };
   },
 }));
+
 vi.mock("../../components/ui/SheetPane", () => ({
   SheetPane: ({ children }: { children: ReactNode }) => children,
 }));
+
 vi.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children: ReactNode }) => children,
 }));
+
 vi.mock("../../components/ui/AppBar", () => ({
   AppBar: (props: { search: { value: string; onChangeText: (value: string) => void } }) => (
     <input
@@ -42,9 +58,11 @@ vi.mock("../../components/ui/AppBar", () => ({
 import { ThreadFileNavigatorPane } from "./thread-file-navigator-pane";
 
 it("starts unfiltered when the mounted pane switches to another workspace", () => {
+  // SAFETY: React reads this optional flag from the global object in test environments.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
+
   const render = (cwd: string) =>
     act(() =>
       root.render(
@@ -57,6 +75,7 @@ it("starts unfiltered when the mounted pane switches to another workspace", () =
         />,
       ),
     );
+
   try {
     render("/first");
     const input = container.querySelector("input")!;

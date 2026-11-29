@@ -25,13 +25,15 @@ export function issueFilterLabelChoices(
 ): ReadonlyArray<IssueLabelChoice> {
   const needle = query.trim().toLowerCase();
   const knownNames = new Set(known.map((label) => label.name));
+
   // Unoffered picks lead so one the tracker's first page lacks can still be seen and cleared.
   const combined: ReadonlyArray<IssueLabelChoice> = [
-    ...[...new Set(selected)]
-      .filter((name) => !knownNames.has(name))
-      .map((name) => ({ name, description: null, color: null })),
+    ...[...new Set(selected)].flatMap((name) =>
+      !knownNames.has(name) ? [{ name, description: null, color: null }] : [],
+    ),
     ...known,
   ];
+
   return combined
     .filter((label) => matchesIssueFilterQuery(needle, label.name, label.description))
     .slice(0, VISIBLE_CHOICES);
@@ -43,12 +45,14 @@ export function issueFilterAssigneeChoices(
   query: string,
 ): ReadonlyArray<IssueAssigneeChoice> {
   const needle = query.trim().toLowerCase();
+
   const combined: ReadonlyArray<IssueAssigneeChoice> = [
     ...(selected !== undefined && !known.some((actor) => actor.login === selected)
       ? [{ login: selected, name: null }]
       : []),
     ...known,
   ];
+
   return combined
     .filter((actor) => matchesIssueFilterQuery(needle, actor.login, actor.name))
     .slice(0, VISIBLE_CHOICES);

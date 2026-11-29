@@ -51,6 +51,7 @@ import {
 } from "./threadDetailsPanelStyles";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./useComposerMenuState";
+import { Predicate } from "effect";
 
 type OpenInOption = EditorIconOption & { label: string };
 
@@ -60,6 +61,7 @@ const resolveOpenInOptions = (
   resolve: MessageResolver,
 ): ReadonlyArray<OpenInOption> => {
   const availableEditorSet = new Set(availableEditors);
+
   return editorIconOptions(platform)
     .filter((option) => availableEditorSet.has(option.value))
     .map((option) => ({
@@ -112,14 +114,18 @@ export const OpenInPicker = memo(function OpenInPicker({
   // Remote editors run on the viewing machine; only desktop can probe that PATH.
   const effectiveEditors = remote.mode === "local-exec" ? availableEditors : remoteCapableEditors;
   const [preferredEditor, setPreferredEditor] = usePreferredEditor(effectiveEditors);
+
   const isEditorUnavailable = (editor: EditorId | null) =>
     editor === "file-manager" && fileManagerAction === "unavailable";
 
   const openInEditor = async (editorId: EditorId | null): Promise<boolean> => {
     if (!openInCwd) return false;
     const editor = editorId ?? preferredEditor;
+
     if (!editor || isEditorUnavailable(editor)) return false;
+
     if (remote.mode === "remote-unavailable") return false;
+
     if (remote.mode === "remote-links") {
       const url = buildRemoteOpenUrl({
         editor,
@@ -127,26 +133,32 @@ export const OpenInPicker = memo(function OpenInPicker({
         absolutePath: openInCwd,
         isFile: openInCwdIsFile,
       });
+
       if (url === undefined) return false;
       // Only record hint-seen/preferred when the shell actually accepted
       // the URL (an older desktop build can refuse the editor scheme).
       const opened = await openRemoteEditorUrl(url);
+
       if (!opened) return false;
       markRemoteHintSeen();
       setPreferredEditor(editor);
+
       return true;
     }
+
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
+
     const result = openInEditorMutation({
       environmentId,
-      input: {
-        cwd: openInCwd,
-        editor,
-        ...(fileManagerAction === "reveal" && editor === "file-manager" ? { reveal: true } : {}),
-      },
+      input:
+        fileManagerAction === "reveal" && editor === "file-manager"
+          ? { cwd: openInCwd, editor, reveal: true }
+          : { cwd: openInCwd, editor },
     });
+
     setPreferredEditor(editor);
-    return (await result)._tag === "Success";
+
+    return Predicate.isTagged(await result, "Success");
   };
 
   const openFavoriteEditorShortcutLabel = shortcutLabelForCommand(
@@ -157,6 +169,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   const backgroundThread = use(BackgroundThreadContext);
   const options = resolveOpenInOptions(navigator.platform, effectiveEditors, messages);
   const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
+
   const primaryLabel = isPanel
     ? primaryOption
       ? gt("Open in {editor}", { editor: primaryOption.label })
@@ -224,6 +237,7 @@ export const OpenInPicker = memo(function OpenInPicker({
       )}
     </>
   );
+
   if (presentation === "menu") {
     return (
       <>
@@ -258,6 +272,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   }
 
   const primaryControlLabel = compact ? gt("Open file in preferred editor") : primaryLabel;
+
   const primaryControl = (
     <ThreadDetailsControl
       aria-label={primaryControlLabel}

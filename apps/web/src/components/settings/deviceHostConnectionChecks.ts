@@ -15,6 +15,7 @@ export interface DeviceHostCheckTarget {
   label: string;
   connected: boolean;
 }
+
 export type DeviceHostCheck =
   | { status: "pending" }
   | { status: "local" }
@@ -29,10 +30,10 @@ const decodeDeviceHostDraft = Schema.decodeUnknownOption(SshDeviceHostConfig);
 
 export function parseDeviceHostDraft(host: SshDeviceHostConfig) {
   const { identityFile, ...rest } = host;
-  return decodeDeviceHostDraft({
-    ...rest,
-    ...(identityFile?.trim() ? { identityFile: identityFile.trim() } : {}),
-  });
+
+  return decodeDeviceHostDraft(
+    identityFile?.trim() ? { ...rest, identityFile: identityFile.trim() } : { ...rest },
+  );
 }
 
 export function deviceHostConnectionKey(host: SshDeviceHostConfig) {
@@ -48,6 +49,7 @@ export async function checkDeviceHostConnections(
   await Promise.all(
     targets.map(async (target) => {
       report(target.environmentId, { status: "pending" });
+
       try {
         if (!target.connected) throw new Error(m(msg("Environment disconnected")));
         const result = await probe(target.environmentId, host);
@@ -55,11 +57,9 @@ export async function checkDeviceHostConnections(
           target.environmentId,
           result.kind === "local"
             ? { status: "local" }
-            : {
-                status: "connected",
-                platforms: result.platforms,
-                ...(result.tools ? { tools: result.tools } : {}),
-              },
+            : result.tools
+              ? { status: "connected", platforms: result.platforms, tools: result.tools }
+              : { status: "connected", platforms: result.platforms },
         );
       } catch (error) {
         report(target.environmentId, {

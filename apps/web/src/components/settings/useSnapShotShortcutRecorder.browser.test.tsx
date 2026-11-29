@@ -4,6 +4,8 @@ import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
 const suppress = vi.hoisted(() => vi.fn<(enabled: boolean) => Promise<void>>());
+
+// SAFETY: the recorder calls only setSnapShotShortcutSuppressed on the bridge.
 vi.mock(import("../../lib/desktopSnapShot"), async (original) => ({
   ...(await original()),
   getDesktopSnapShotBridge: () => ({ setSnapShotShortcutSuppressed: suppress }) as never,
@@ -13,9 +15,11 @@ import { useSnapShotShortcutRecorder } from "./useSnapShotShortcutRecorder";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
+
   const promise = new Promise<T>((done) => {
     resolve = done;
   });
+
   return { promise, resolve };
 }
 
@@ -30,6 +34,7 @@ function Recorder(props: { allowModifierPairs?: boolean; shortcutLabel?: string 
     onRecord: recorded,
     onError: error,
   });
+
   return recorder.input;
 }
 
@@ -38,13 +43,17 @@ function setup() {
   recorded.mockReset();
   error.mockReset();
 }
+
 async function renderRecorder(props: Parameters<typeof Recorder>[0] = {}) {
   const screen = await render(<Recorder {...props} />);
+
   const button = () =>
     screen.container.querySelector<HTMLButtonElement>("[data-keybinding-capture]")!;
+
   // aria-pressed mirrors the hook's recording state, which flips once suppression resolves.
   const expectRecording = (recording: boolean) =>
     expect.element(screen.getByRole("button")).toHaveAttribute("aria-pressed", String(recording));
+
   return {
     ...screen,
     button,

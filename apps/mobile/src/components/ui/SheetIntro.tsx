@@ -2,6 +2,7 @@ import { View } from "react-native";
 
 import { AppText as Text } from "./AppText";
 import type { SheetIntroProps } from "./SheetIntro.types";
+
 export type { SheetIntroProps } from "./SheetIntro.types";
 
 export function SheetIntro(props: SheetIntroProps) {

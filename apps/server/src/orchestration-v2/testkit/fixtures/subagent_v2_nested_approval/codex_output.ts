@@ -67,20 +67,24 @@ export function assertSubagentV2NestedApprovalOutput(
   const approval = approvalItems[0]!;
   assert.equal(approval.runId, run.id);
   assert.equal(approval.status, "completed");
+
   const pendingRequestIndex = result.domainEvents.findIndex(
     (event) =>
       event.type === "runtime-request.updated" &&
       event.payload.id === request.id &&
       event.payload.status === "pending",
   );
+
   const waitingItemIndex = result.domainEvents.findIndex(
     (event) =>
       event.type === "turn-item.updated" &&
       event.payload.id === approval.id &&
       event.payload.status === "waiting",
   );
+
   assert.isAtLeast(waitingItemIndex, 0);
   assert.isAbove(pendingRequestIndex, waitingItemIndex);
+
   if (approval.type !== "approval_request") throw new Error("expected an approval item");
   assert.equal(approval.requestId, request.id);
   assert.include(approval.prompt ?? "", "nested-approval.txt");
@@ -88,10 +92,12 @@ export function assertSubagentV2NestedApprovalOutput(
   const pendingShell = result.capturedShellSnapshots.get(
     NESTED_SUBAGENT_APPROVAL_PENDING_SHELL_KEY,
   );
+
   assert.isDefined(pendingShell);
   const pendingThreads = pendingShell.threads;
   const rootShell = pendingThreads.find((thread) => thread.id === projection.thread.id);
   assert.equal(rootShell?.pendingRuntimeRequest?.id, request.id);
+
   for (const nested of [childProjection, grandchildProjection]) {
     const nestedShell = pendingThreads.find((thread) => thread.id === nested.thread.id);
     assert.isDefined(nestedShell, `${nested.thread.id} exists while the approval is pending`);
@@ -102,6 +108,7 @@ export function assertSubagentV2NestedApprovalOutput(
     assert.lengthOf(nested.runtimeRequests, 0);
     assert.isFalse(nested.turnItems.some((item) => item.type === "approval_request"));
   }
+
   const command = grandchildProjection.turnItems.find((item) => item.type === "command_execution");
   assert.equal(command?.status, "completed");
   assert.isTrue(

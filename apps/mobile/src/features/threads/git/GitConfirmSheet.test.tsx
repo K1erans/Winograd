@@ -3,62 +3,89 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 type ActionProps = { label: string; disabled?: boolean; onPress: () => void };
+
 type IntroProps = { title: string; description: string };
+
+type GitActionInput = Parameters<
+  ReturnType<
+    typeof import("../../../state/use-selected-thread-git-actions").useSelectedThreadGitActions
+  >["onRunSelectedThreadGitAction"]
+>[0];
+
 const state = vi.hoisted(() => ({
+  // SAFETY: an empty seed widened to the values tests assign later.
   refName: null as string | null,
+  // SAFETY: an empty seed widened to the values tests assign later.
   intro: null as IntroProps | null,
+  // SAFETY: an empty seed widened to the values tests assign later.
   actions: [] as ActionProps[],
+  // SAFETY: an empty seed widened to the values tests assign later.
   ran: [] as object[],
 }));
 
 vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => children,
 }));
+
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ goBack: () => {} }),
 }));
+
 vi.mock("../../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
+
 vi.mock("../../../components/ui/FitSheet", () => ({
   FitSheet: ({ children }: { children: ReactNode }) => children,
 }));
+
 vi.mock("../../../components/ui/SheetIntro", () => ({
   SheetIntro: (props: IntroProps) => {
     state.intro = props;
+
     return null;
   },
 }));
+
 vi.mock("../../../state/query", () => ({
   useEnvironmentQuery: () => ({
     data: state.refName === null ? undefined : { refName: state.refName },
   }),
 }));
+
 vi.mock("../../../state/use-thread-selection", () => ({
   useThreadSelection: () => ({
     selectedThread: { environmentId: "environment" },
     selectedThreadProject: null,
   }),
 }));
+
 vi.mock("../../../state/use-selected-thread-worktree", () => ({
   useSelectedThreadWorktree: () => ({ selectedThreadCwd: "/repo" }),
 }));
+
 vi.mock("../../../state/use-selected-thread-git-state", () => ({
   useSelectedThreadGitState: () => ({ selectedThreadBranches: [] }),
 }));
+
 vi.mock("../../../state/use-selected-thread-git-actions", () => ({
   useSelectedThreadGitActions: () => ({
     canWriteSourceControl: true,
     canCreateFeatureBranch: true,
-    onRunSelectedThreadGitAction: (input: object) => {
+    onRunSelectedThreadGitAction: (input: GitActionInput) => {
       state.ran.push(input);
+
       return Promise.resolve(null);
     },
   }),
 }));
+
 vi.mock("../../../state/vcs", () => ({ vcsEnvironment: { status: () => null } }));
+
 vi.mock("../thread-inspector-navigation", () => ({ useReturnToThread: () => () => {} }));
+
 vi.mock("./gitSheetComponents", () => ({
   SheetActionButton: (props: ActionProps) => {
     state.actions.push(props);
+
     return null;
   },
 }));
@@ -66,6 +93,7 @@ vi.mock("./gitSheetComponents", () => ({
 import { GitConfirmSheet } from "./GitConfirmSheet";
 
 function setup(refName: string | null, params: Record<string, string>) {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   state.refName = refName;
   state.intro = null;
@@ -81,6 +109,7 @@ function setup(refName: string | null, params: Record<string, string>) {
   });
   // Each render registers Continue first, then the feature branch button.
   const [continueButton, featureBranchButton] = state.actions.slice(-2);
+
   return {
     continueButton: continueButton!,
     featureBranchButton: featureBranchButton!,
@@ -98,6 +127,7 @@ it("describes the action it runs on the branch that is checked out", async () =>
     commitMessage: "from the route",
     filePaths: "a.ts,b.ts",
   });
+
   expect(state.intro).toMatchObject({
     title: "Commit & push to default branch?",
     description: expect.stringContaining('commit and push changes on "main"'),

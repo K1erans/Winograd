@@ -30,12 +30,14 @@ import * as AuthHttp from "./http.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
 const DEV_TOKEN = "reusable-dev-auth-token-that-is-long-enough";
+
 class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
 
 const layerConfig = Layer.effect(
   ServerConfig.ServerConfig,
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
+
     return {
       ...config,
       mode: "web",
@@ -52,6 +54,7 @@ const layerEnvironmentAuth = EnvironmentAuth.layer.pipe(
   Layer.provide(ServerEnvironment.layerIdentity),
   Layer.provide(layerConfig),
 );
+
 const layerRoutes = HttpApiBuilder.layer(AuthTestApi).pipe(
   Layer.provide(AuthHttp.layer),
   Layer.provide(AuthHttp.layerAuthenticatedAuth),
@@ -67,7 +70,8 @@ const layerRoutes = HttpApiBuilder.layer(AuthTestApi).pipe(
 );
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const postJson = (path: string, body: unknown, headers?: Readonly<Record<string, string>>) =>
+
+const postJson = <T>(path: string, body: T, headers?: Readonly<Record<string, string>>) =>
   new Request(`http://127.0.0.1${path}`, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
@@ -77,6 +81,7 @@ const postJson = (path: string, body: unknown, headers?: Readonly<Record<string,
 it.effect("sets the selected browser session cookies through the HTTP route", () =>
   Effect.gen(function* () {
     const random = yield* SecureRandom.SecureRandom;
+
     const unusedSecretStore = ServerSecretStore.ServerSecretStore.of({
       get: () => Effect.succeedNone,
       set: () => Effect.void,
@@ -84,9 +89,11 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
       getOrCreateRandom: () => Effect.die("Not used by these routes."),
       remove: () => Effect.void,
     });
+
     const requestContext = Context.make(SecureRandom.SecureRandom, random).pipe(
       Context.add(ServerSecretStore.ServerSecretStore, unusedSecretStore),
     );
+
     return yield* Effect.acquireUseRelease(
       Effect.sync(
         () =>
@@ -101,7 +108,9 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
             postJson("/api/auth/browser-session", { credential: DEV_TOKEN }),
             requestContext,
           );
+
           expect(devResponse.status).toBe(200);
+
           const retiredScopeResponse = await environmentA.handler(
             new Request("http://127.0.0.1/oauth/token", {
               method: "POST",
@@ -115,6 +124,7 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
             }),
             requestContext,
           );
+
           expect(retiredScopeResponse.status).toBe(400);
           expect(await retiredScopeResponse.json()).toMatchObject({ reason: "invalid_scope" });
 
@@ -126,6 +136,7 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
             expect.stringMatching(/^t3_session_[^=]*=;.*Max-Age=0/),
           );
           expect(devCookies.filter((cookie) => /;\s*Secure/i.test(cookie))).toEqual([]);
+
           const httpsResponse = await environmentA.handler(
             postJson(
               "/api/auth/browser-session",
@@ -134,16 +145,20 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
             ),
             requestContext,
           );
+
           const httpsCookies = httpsResponse.headers.getSetCookie();
           expect(httpsCookies).toHaveLength(2);
+
           for (const cookie of httpsCookies) expect(cookie).toMatch(/;\s*Secure/i);
           const devCookieHeader = devCookie?.split(";", 1)[0] ?? "";
+
           const environmentBSession = await environmentB.handler(
             new Request("http://127.0.0.1/api/auth/session", {
               headers: { cookie: devCookieHeader },
             }),
             requestContext,
           );
+
           expect(environmentBSession.status).toBe(200);
           expect(await environmentBSession.json()).toMatchObject({ authenticated: true });
 
@@ -155,12 +170,16 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
             ),
             requestContext,
           );
+
           expect(pairingResponse.status).toBe(200);
+          // SAFETY: a 200 from the pairing-link route always carries a string credential.
           const pairing = (await pairingResponse.json()) as { credential: string };
+
           const restrictedResponse = await environmentA.handler(
             postJson("/api/auth/browser-session", { credential: pairing.credential }),
             requestContext,
           );
+
           expect(restrictedResponse.status).toBe(200);
           const restrictedCookies = restrictedResponse.headers.getSetCookie();
           expect(restrictedCookies).toHaveLength(1);
@@ -176,6 +195,7 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
 it.effect.each(["DPoP", "dpop"])("challenges a refused %s request with DPoP", (scheme) =>
   Effect.gen(function* () {
     const random = yield* SecureRandom.SecureRandom;
+
     const unusedSecretStore = ServerSecretStore.ServerSecretStore.of({
       get: () => Effect.succeedNone,
       set: () => Effect.void,
@@ -183,9 +203,11 @@ it.effect.each(["DPoP", "dpop"])("challenges a refused %s request with DPoP", (s
       getOrCreateRandom: () => Effect.die("Not used by these routes."),
       remove: () => Effect.void,
     });
+
     const requestContext = Context.make(SecureRandom.SecureRandom, random).pipe(
       Context.add(ServerSecretStore.ServerSecretStore, unusedSecretStore),
     );
+
     return yield* Effect.acquireUseRelease(
       Effect.sync(() => HttpRouter.toWebHandler(layerRoutes, { disableLogger: true })),
       (environment) =>
@@ -198,6 +220,7 @@ it.effect.each(["DPoP", "dpop"])("challenges a refused %s request with DPoP", (s
             ),
             requestContext,
           );
+
           expect(refused.status).toBe(401);
           expect(refused.headers.get("www-authenticate")).toBe("DPoP");
         }),
@@ -211,6 +234,7 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
   Effect.gen(function* () {
     const random = yield* SecureRandom.SecureRandom;
     const written: Array<string> = [];
+
     const recordingSecretStore = ServerSecretStore.ServerSecretStore.of({
       get: () => Effect.succeedNone,
       set: () => Effect.void,
@@ -218,12 +242,15 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
       getOrCreateRandom: () => Effect.die("Not used by these routes."),
       remove: () => Effect.void,
     });
+
     const requestContext = Context.make(SecureRandom.SecureRandom, random).pipe(
       Context.add(ServerSecretStore.ServerSecretStore, recordingSecretStore),
     );
+
     const url = "http://127.0.0.1/oauth/token";
     const key = makeDpopKey();
     const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+
     const tokenRequest = (subjectToken: string, proof: string) =>
       new Request(url, {
         method: "POST",
@@ -235,6 +262,7 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
           requested_token_type: AuthAccessTokenType,
         }),
       });
+
     return yield* Effect.acquireUseRelease(
       Effect.sync(() => HttpRouter.toWebHandler(layerRoutes, { disableLogger: true })),
       (environment) =>
@@ -243,6 +271,7 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
             tokenRequest("not-a-pairing-token", key.sign({ method: "POST", url, token: "", iat })),
             requestContext,
           );
+
           expect(unknownToken.status).toBe(401);
           expect(await unknownToken.json()).not.toHaveProperty("dpopFailureReason");
 
@@ -250,6 +279,7 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
             tokenRequest(DEV_TOKEN, key.sign({ method: "POST", url, token: "", iat })),
             requestContext,
           );
+
           expect(accepted.status).toBe(200);
           expect(await accepted.json()).toMatchObject({ token_type: "DPoP" });
 
@@ -257,6 +287,7 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
             tokenRequest(DEV_TOKEN, "not-a-proof"),
             requestContext,
           );
+
           expect(badProof.status).toBe(401);
           expect(badProof.headers.get("www-authenticate")).toBe("DPoP");
           expect(written).toEqual([]);

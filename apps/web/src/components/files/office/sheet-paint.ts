@@ -108,9 +108,11 @@ export function paintCells(
       const left = Math.round(
         origin.x + Math.max(column.start, column.start + column.shift) * ratio,
       );
+
       const top = Math.round(origin.y + Math.max(row.start, row.start + row.shift) * ratio);
       const right = Math.round(origin.x + column.end * ratio);
       const bottom = Math.round(origin.y + row.end * ratio);
+
       if (left >= right || top >= bottom) return;
 
       context.save();

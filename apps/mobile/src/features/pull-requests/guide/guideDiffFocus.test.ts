@@ -11,6 +11,7 @@ it("focuses a range that crosses diff sides in either direction", () => {
     { kind: "line", id: "d", fileId: "f", newLineNumber: 13 },
     { kind: "line", id: "other", fileId: "other", newLineNumber: 13 },
   ];
+
   expect(
     guideFocusedRows(rows, "f", { side: "old", start: 12, endSide: "new", end: 13 }).map(
       (row) => row.id,

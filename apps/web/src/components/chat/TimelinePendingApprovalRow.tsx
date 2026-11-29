@@ -56,6 +56,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
   const { pushHooks } = approval;
   const label = pushHooks ? PUSH_HOOKS_APPROVAL_LABEL : presentation.label;
   const canRespond = approval.responseCapability === "live";
+
   return (
     <WorkLogRow
       role="group"

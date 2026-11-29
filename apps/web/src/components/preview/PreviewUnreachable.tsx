@@ -25,6 +25,7 @@ export function PreviewFileNotShown({
   onOpen: () => void;
 }) {
   const host = safeHost(url) ?? url;
+
   return (
     <div className="scrollbar-gutter-both relative flex h-full min-h-0 w-full overflow-y-auto bg-background">
       <div className="mx-auto flex w-full max-w-xl flex-1 flex-col px-8 py-12 sm:py-16">

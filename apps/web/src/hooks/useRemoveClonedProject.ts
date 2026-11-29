@@ -12,6 +12,7 @@ import { projectEnvironment } from "../state/projects";
 import { useAtomCommand } from "../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
+import { Predicate } from "effect";
 
 export function useRemoveClonedProject() {
   const router = useRouter();
@@ -19,12 +20,14 @@ export function useRemoveClonedProject() {
 
   return async (projectRef: ScopedProjectRef) => {
     const draftStore = useComposerDraftStore.getState();
+
     const result = await deleteProject({
       environmentId: projectRef.environmentId,
       // Leave deletion unforced so a thread created since the failed clone cannot be silently deleted.
       input: { projectId: projectRef.projectId },
     });
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       const error = squashAtomCommandFailure(result);
       toastManager.add(
         stackedThreadToast({
@@ -33,22 +36,30 @@ export function useRemoveClonedProject() {
           description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
         }),
       );
+
       return false;
     }
+
     await waitForProjectRemoval(projectRef);
     // Re-read the route after deletion; the user may have left this project.
     const routeParams = router.state.matches[router.state.matches.length - 1]?.params ?? {};
     const routeTarget = resolveThreadRouteTarget(routeParams);
+
     const viewingDraft =
       routeTarget?.kind === "draft" ? draftStore.getDraftSession(routeTarget.draftId) : null;
+
     const viewingThisProject =
       viewingDraft?.environmentId === projectRef.environmentId &&
       viewingDraft.projectId === projectRef.projectId;
+
     releaseProjectDraftUploads(projectRef);
     const projectDraft = draftStore.getDraftThreadByProjectRef(projectRef);
+
     if (projectDraft) draftStore.clearDraftThread(projectDraft.draftId);
     draftStore.clearProjectDraftThreadId(projectRef);
+
     if (viewingThisProject) void router.navigate({ to: "/", replace: true });
+
     return true;
   };
 }

@@ -84,18 +84,22 @@ const formatPendingPrimaryActionLabel = (
   if (input.isResponding) {
     return resolve(msg("Submitting..."));
   }
+
   if (input.compact) {
     return input.isLastQuestion
       ? resolve(msg("Submit", { $context: "verb, submits answers" }))
       : resolve(msg("Next", { $context: "button that goes to the next question" }));
   }
+
   if (!input.isLastQuestion) {
     return resolve(msg("Next question"));
   }
+
   return input.questionIndex > 0 ? resolve(msg("Submit answers")) : resolve(msg("Submit answer"));
 };
 
 const STOP_PENDING_MAX_MS = 10_000;
+
 // The action that takes Stop's place ignores clicks this long, so repeat Stop clicks can't resume.
 const STOP_LANDED_CLICK_GUARD_MS = 500;
 
@@ -116,6 +120,7 @@ function useStopPhase(input: {
   const { runId, canInterrupt, canOperateThread } = input;
   const [stopPhase, setStopPhase] = useState<StopPhase>(null);
   const [stopRunId, setStopRunId] = useState(runId);
+
   if (runId !== null && stopRunId !== runId) {
     setStopRunId(runId);
     setStopPhase(null);
@@ -125,17 +130,22 @@ function useStopPhase(input: {
       setStopPhase("landed");
     else if (stopPhase === "landed" && canInterrupt) setStopPhase(null);
   }
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- timers that re-enable an unsettled Stop and end the landed click guard
   useEffect(() => {
     if (stopPhase === "pending") {
       const timeout = setTimeout(() => setStopPhase("timedOut"), STOP_PENDING_MAX_MS);
+
       return () => clearTimeout(timeout);
     }
+
     if (stopPhase === "landed") {
       const timeout = setTimeout(() => setStopPhase(null), STOP_LANDED_CLICK_GUARD_MS);
+
       return () => clearTimeout(timeout);
     }
   }, [stopPhase]);
+
   return [stopPhase, setStopPhase] as const;
 }
 
@@ -156,6 +166,7 @@ function StopGenerationButton({
 }) {
   const gt = useGT();
   const isStopDisabled = stopPhase === "pending";
+
   return (
     <SharedTooltipTrigger
       render={
@@ -207,6 +218,7 @@ export function CollapsedComposerStopAction({
   onInterrupt: () => void;
 }) {
   const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
+
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
     hasSendableContent ||
@@ -214,6 +226,7 @@ export function CollapsedComposerStopAction({
   ) {
     return children;
   }
+
   return (
     <span
       data-chat-composer-transition-actions="true"
@@ -265,11 +278,14 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const gt = useGT();
   const m = useMessages();
   const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
+
   const pointerFocusProps = preserveComposerFocusOnPointerDown
     ? { onPointerDown: preventPointerFocus }
     : undefined;
+
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const shortcutModifiers = useShortcutModifierState();
+
   const isQueuing =
     !isEditingQueuedMessage &&
     resolveComposerDispatchMode({
@@ -278,6 +294,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       canSteer,
       alternateModifier: shortcutModifiers.metaKey || shortcutModifiers.ctrlKey,
     }) === "queue";
+
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
@@ -387,6 +404,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     compactBeforeSendTokens !== null && !showResume && !isEditingQueuedMessage
       ? formatContextWindowTokens(compactBeforeSendTokens)
       : null;
+
   const compactsBeforeSend = compactTokens !== null && !keepFullHistory;
 
   const submitLabel = showResume
@@ -400,6 +418,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           : isRunning
             ? gt("Steer message")
             : gt("Submit message");
+
   const submitStatus = isEnvironmentUnavailable
     ? gt("Environment disconnected")
     : isSendHeld
@@ -412,7 +431,9 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
               ? gt("Updating queued message")
               : gt("Submitting message")
             : null));
+
   const modifier = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
+
   const dispatchTooltip =
     alternateAction === "queue"
       ? alternateShortcutLabel
@@ -427,6 +448,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             shortcut: alternateShortcutLabel,
           })
         : gt("Click to queue, {modifier}-click to steer", { modifier });
+
   const submitTooltip =
     submitStatus ??
     (compactsBeforeSend
@@ -436,6 +458,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         : submitLabel);
 
   const isBusyOrHeld = isSendBusy || isSendHeld;
+
   const sendButton = (
     <button
       type={showResume ? "button" : "submit"}
@@ -449,8 +472,10 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       onClick={(event) => {
         if (stopPhase === "landed") {
           event.preventDefault();
+
           return;
         }
+
         if (showResume) onResume?.();
         else onSubmitMessage?.(event);
       }}
@@ -498,6 +523,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       <TooltipPopup>{submitTooltip}</TooltipPopup>
     </Tooltip>
   );
+
   if (compactTokens === null || hideCompactToggle) {
     return withStopButton(
       <>

@@ -19,6 +19,8 @@ export function useThreadListNow(
   const [latestMs, setLatestMs] = useState(minuteMs);
   const afterWakeMs = useNowAfter(nextSnoozeWakeAfter(threads, Math.max(minuteMs, latestMs)));
   const nowMs = Math.max(minuteMs, afterWakeMs, latestMs);
+
   if (nowMs !== latestMs) setLatestMs(nowMs);
+
   return new Date(nowMs).toISOString();
 }

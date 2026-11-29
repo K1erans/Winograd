@@ -46,6 +46,7 @@ export function assertClaudeLocalBashTaskOutput(
   const assistantTexts = projection.turnItems.flatMap((item) =>
     item.type === "assistant_message" ? [item.text] : [],
   );
+
   assert.deepEqual(assistantTexts, [
     "I'll run the typecheck command now.",
     "claude local bash task fixture complete",

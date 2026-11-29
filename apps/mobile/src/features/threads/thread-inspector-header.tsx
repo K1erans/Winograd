@@ -12,6 +12,7 @@ export function ThreadInspectorHeader(
   props: ThreadInspectorPresentation & { readonly title: string; readonly subtitle?: string },
 ) {
   const gt = useGT();
+
   if ("onMaximize" in props) {
     return (
       <AppBar
@@ -27,6 +28,7 @@ export function ThreadInspectorHeader(
       />
     );
   }
+
   return (
     <SheetHeader
       title={props.title}

@@ -1,17 +1,19 @@
+import type { Properties } from "hast";
 import { describe, expect, it } from "vite-plus/test";
 
 import { rehypeChipPunctuation } from "./markdownChipPunctuation";
 
 const text = (value: string) => ({ type: "text", value });
-const element = (tagName: string, children: object[]) => ({
-  type: "element",
-  tagName,
-  properties: {} as Record<string, unknown>,
-  children,
-});
+
+const element = (tagName: string, children: object[]) => {
+  const properties: Properties = {};
+
+  return { type: "element", tagName, properties, children };
+};
 
 function paired(block: ReturnType<typeof element>) {
   rehypeChipPunctuation()({ type: "root", children: [block] });
+
   return block.children;
 }
 

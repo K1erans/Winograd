@@ -17,6 +17,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const cacheDir = yield* fs.makeTempDirectoryScoped();
+
       const input = {
         cacheDir,
         instanceId: ProviderInstanceId.make("acp_devin"),
@@ -24,13 +25,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
         environment: [],
         processEnvironment: { HOME: "/home/test" },
       };
+
       const first = yield* makeAcpRegistryAuthenticationState(input);
       assert.isFalse(yield* first.get);
       yield* first.set(true);
+
       const recreated = yield* makeAcpRegistryAuthenticationState({
         ...input,
         settings: { ...settings, customModels: ["new-model"] },
       });
+
       assert.isTrue(yield* recreated.get);
       yield* recreated.set(false);
       const restarted = yield* makeAcpRegistryAuthenticationState(input);
@@ -44,6 +48,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const cacheDir = yield* fs.makeTempDirectoryScoped();
+
         const input = {
           cacheDir,
           instanceId: ProviderInstanceId.make("acp_devin"),
@@ -51,6 +56,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
           environment: [{ name: "DEVIN_TOKEN", value: "test-only-token", sensitive: true }],
           processEnvironment: { HOME: "/home/test" },
         };
+
         for (const change of [
           { settings: { ...settings, agentId: "other-agent" } },
           { settings: { ...settings, authMethodId: "enterprise" } },
@@ -65,6 +71,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
           const restoredConfig = yield* makeAcpRegistryAuthenticationState(input);
           assert.isFalse(yield* restoredConfig.get);
         }
+
         for (const name of yield* fs.readDirectory(cacheDir)) {
           const contents = yield* fs.readFileString(`${cacheDir}/${name}`);
           assert.isFalse(contents.includes("test-only-token"));
@@ -77,6 +84,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const cacheDir = yield* fs.makeTempDirectoryScoped();
+
       const input = {
         cacheDir,
         instanceId: ProviderInstanceId.make("acp_devin"),
@@ -84,16 +92,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ACP sign-in conf
         environment: [],
         processEnvironment: {},
       };
+
       const first = yield* makeAcpRegistryAuthenticationState(input);
       yield* first.set(true);
+
       const other = yield* makeAcpRegistryAuthenticationState({
         ...input,
         instanceId: ProviderInstanceId.make("acp_other"),
       });
+
       assert.isFalse(yield* other.get);
+
       for (const name of yield* fs.readDirectory(cacheDir)) {
         yield* fs.writeFileString(`${cacheDir}/${name}`, "invalid");
       }
+
       const restored = yield* makeAcpRegistryAuthenticationState(input);
       assert.isFalse(yield* restored.get);
     }),

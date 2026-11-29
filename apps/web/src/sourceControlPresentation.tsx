@@ -17,14 +17,17 @@ const SOURCE_CONTROL_ICONS = new WeakMap<SourceControlDefinition, SourceControlI
 /** One component per definition, so a host's icon keeps its identity across renders. */
 export function sourceControlIcon(definition: SourceControlDefinition): SourceControlIcon {
   const artwork = definition.icon;
+
   if (artwork === null) return PullRequestGlyph.pullRequest;
   let Icon = SOURCE_CONTROL_ICONS.get(definition);
+
   if (Icon === undefined) {
     Icon = (props: { className?: string }) => (
       <SourceControlIconArtwork {...props} icon={artwork} />
     );
     SOURCE_CONTROL_ICONS.set(definition, Icon);
   }
+
   return Icon;
 }
 
@@ -51,10 +54,12 @@ export function getSourceControlPresentation(
   provider: SourceControlProviderInfo | null | undefined,
 ): SourceControlPresentation {
   const definition = sourceControlClients.get(provider?.kind);
+
   return presentDefinition(definition, provider?.name || definition.label);
 }
 
 export function getSourceControlPresentationForKind(kind: string): SourceControlPresentation {
   const definition = sourceControlClients.get(kind);
+
   return presentDefinition(definition, definition.label);
 }

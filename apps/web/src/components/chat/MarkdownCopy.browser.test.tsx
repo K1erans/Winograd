@@ -11,11 +11,13 @@ function withoutAsyncClipboard() {
   const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "clipboard");
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
   const execCommand = vi.spyOn(document, "execCommand").mockReturnValue(true);
+
   return {
     execCommand,
     [Symbol.dispose]() {
       execCommand.mockRestore();
       Reflect.deleteProperty(navigator, "clipboard");
+
       if (original) Object.defineProperty(Navigator.prototype, "clipboard", original);
     },
   };
@@ -38,6 +40,7 @@ describe("markdown copy without the async clipboard", () => {
       // The block renders no links and reads no route.
       { router: false },
     );
+
     using clipboard = withoutAsyncClipboard();
 
     await userEvent.click(screen.getByRole("button", { name: "Copy code" }));
@@ -62,6 +65,7 @@ describe("markdown copy without the async clipboard", () => {
       // The table renders no links and reads no route.
       { router: false },
     );
+
     using clipboard = withoutAsyncClipboard();
 
     await userEvent.click(screen.getByRole("button", { name: "Copy table" }));
@@ -110,13 +114,16 @@ describe("copying a table as HTML", () => {
       // The table renders no links and reads no route.
       { router: false },
     );
+
     // Raw span values, so the copy reads the DOM's own rowSpan/colSpan normalization.
     const sourceCell = (text: string) =>
       [...document.querySelectorAll("td")].find((cell) => cell.textContent === text);
+
     sourceCell("zero")?.setAttribute("rowspan", "0");
     sourceCell("garbage")?.setAttribute("colspan", "2garbage");
     sourceCell("Ada & co")?.setAttribute("rowspan", "-1");
     const items: ClipboardItem[] = [];
+
     const write = vi.spyOn(navigator.clipboard, "write").mockImplementation(async (data) => {
       items.push(...data);
     });
@@ -136,12 +143,14 @@ describe("copying a table as HTML", () => {
 
       const pasted = new DOMParser().parseFromString(markup, "text/html").querySelector("table");
       expect(pasted?.getAttribute("dir")).toBe("rtl");
-      const cells = [...(pasted?.querySelectorAll("th, td") ?? [])] as HTMLElement[];
+      const cells = [...(pasted?.querySelectorAll<HTMLElement>("th, td") ?? [])];
       expect(cells[0]?.style.textAlign).toBe("right");
+
       const span = (cell: HTMLElement | undefined) => [
         cell?.getAttribute("rowspan") ?? null,
         cell?.getAttribute("colspan") ?? null,
       ];
+
       // rowspan="0" runs to the section end, "2garbage" reads as 2, a negative span is dropped.
       expect([span(cells[6]), span(cells[7]), span(cells[2])]).toEqual([
         ["0", null],
@@ -174,7 +183,9 @@ describe("copying a table as PNG", () => {
       // The table renders no links and reads no route.
       { router: false },
     );
+
     const items: ClipboardItem[] = [];
+
     const write = vi.spyOn(navigator.clipboard, "write").mockImplementation(async (data) => {
       items.push(...data);
       // Settle the promised image as the browser would before the write resolves.

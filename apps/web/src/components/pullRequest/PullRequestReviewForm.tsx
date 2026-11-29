@@ -26,6 +26,7 @@ import {
 } from "./PullRequestMarkdownTextarea";
 
 import type { ChangeRequestTermKind } from "./changeRequestTerm";
+import { Predicate } from "effect";
 
 const VERDICTS: ReadonlyArray<{
   readonly value: PullRequestReviewVerdict;
@@ -98,6 +99,7 @@ export function PullRequestReviewForm({
   const body = usePullRequestReviewStore((store) => store.summaries[reviewKey] ?? "");
   const removeComments = usePullRequestReviewStore((store) => store.removeComments);
   const setSummary = usePullRequestReviewStore((store) => store.setSummary);
+
   const speech = useTextFieldSpeech({
     environmentId,
     projectId: reference.projectId,
@@ -107,37 +109,52 @@ export function PullRequestReviewForm({
     onTextChange: (text) => setSummary(reviewKey, text),
     disabled: !active || pending,
   });
+
   const { cancel } = speech;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discards a recording when the hidden form can no longer be submitted
   useEffect(() => {
     if (!active) cancel();
   }, [active, cancel]);
   const clearSummary = usePullRequestReviewStore((store) => store.clearSummary);
+
   const submitReview = useAtomCommand(pullRequestEnvironment.submitReview, {
     reportFailure: false,
   });
 
   const offered = VERDICTS.filter((verdict) => verdicts.includes(verdict.value));
+
   const selectedVerdict =
     offered.find((verdict) => verdict.value === requestedVerdict) ?? offered[0];
 
   const submit = async (verdict: (typeof VERDICTS)[number], text: string) => {
     const submittedComments = usePullRequestReviewStore.getState().drafts[reviewKey] ?? [];
+
     if (pending || !canSubmit(verdict.value, text, submittedComments.length)) return;
     const submittedBody = text;
     onPendingChange(true);
+
     const result = await submitReview({
       environmentId,
-      input: {
-        ...reference,
-        ...(headSha === undefined ? {} : { expectedHeadSha: headSha }),
-        verdict: verdict.value,
-        body: submittedBody,
-        comments: submittedComments,
-      },
+      input:
+        headSha === undefined
+          ? {
+              ...reference,
+              verdict: verdict.value,
+              body: submittedBody,
+              comments: submittedComments,
+            }
+          : {
+              ...reference,
+              expectedHeadSha: headSha,
+              verdict: verdict.value,
+              body: submittedBody,
+              comments: submittedComments,
+            },
     });
+
     onPendingChange(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       toastManager.add({
         type: "error",
         title: m(msg("The review could not be submitted")),
@@ -147,8 +164,10 @@ export function PullRequestReviewForm({
         ),
       });
       onRefused();
+
       return;
     }
+
     // Preserve comments and summary edits made during submission.
     removeComments(
       reviewKey,
@@ -164,6 +183,7 @@ export function PullRequestReviewForm({
     verdict === "request-changes" && requestChangesSummaryRequired
       ? summary.trim().length > 0
       : verdict === "approve" || summary.trim().length > 0 || commentCount > 0;
+
   const placeholder =
     selectedVerdict === undefined || canSubmit(selectedVerdict.value, "", comments.length)
       ? gt("Summarize your review (optional)")
@@ -184,6 +204,7 @@ export function PullRequestReviewForm({
         onValueChange={(next) => setSummary(reviewKey, next)}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
+
           if (
             selectedVerdict !== undefined &&
             isCommentSubmitShortcut(event, body, pending || speech.preparing, true)

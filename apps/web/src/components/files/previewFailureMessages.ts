@@ -142,5 +142,6 @@ export function previewFailureText(failure: PreviewFailure, resolve: MessageReso
 
 export function previewErrorText(cause: unknown, fallback: string): string {
   if (isPreviewError(cause) || isZipError(cause)) return m(PREVIEW_FAILURE_MESSAGES[cause.code]);
+
   return errorDisplayMessage(cause, m) ?? fallback;
 }

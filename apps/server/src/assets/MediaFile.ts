@@ -56,7 +56,9 @@ export const openMediaFile = Effect.fn("openMediaFile")(function* (
     Effect.tryPromise({
       try: async () => {
         const before = await NodeFSP.lstat(filePath, { bigint: true });
+
         if (!before.isFile() || before.ino === 0n) return null;
+
         if (
           identity &&
           (before.dev.toString() !== identity.device || before.ino.toString() !== identity.inode)
@@ -71,21 +73,28 @@ export const openMediaFile = Effect.fn("openMediaFile")(function* (
             (NodeFS.constants.O_NOFOLLOW ?? 0) |
             (NodeFS.constants.O_NONBLOCK ?? 0),
         );
+
         let accepted = false;
+
         try {
           const info = await handle.stat({ bigint: true });
+
           if (!info.isFile() || info.dev !== before.dev || info.ino !== before.ino) return null;
+
           if (
             identity &&
             (info.dev.toString() !== identity.device || info.ino.toString() !== identity.inode)
           ) {
             return null;
           }
+
           // Match FileSystem.realPath's JS behavior; native realpath expands Windows 8.3 names too.
           if ((await realpathLikeFileSystem(filePath)) !== filePath) return null;
           const after = await NodeFSP.lstat(filePath, { bigint: true });
+
           if (!after.isFile() || info.dev !== after.dev || info.ino !== after.ino) return null;
           accepted = true;
+
           return { handle, info } satisfies OpenMediaFile;
         } finally {
           if (!accepted) await handle.close();
@@ -112,6 +121,7 @@ export const readMediaFileHeader = (filePath: string, file: OpenMediaFile, byteC
     try: async () => {
       const buffer = new Uint8Array(byteCount);
       const { bytesRead } = await file.handle.read(buffer, 0, byteCount, 0);
+
       return buffer.subarray(0, bytesRead);
     },
     catch: (cause) => new MediaFileReadError({ path: filePath, cause }),
@@ -130,9 +140,11 @@ export const statMediaFile = Effect.fn("statMediaFile")(function* (
 export const streamMediaFile = (file: OpenMediaFile, offset: bigint, bytesToRead: bigint) => {
   const start = Number(offset);
   const end = Number(offset + bytesToRead - 1n);
+
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start) {
     return null;
   }
+
   return NodeStream.fromReadable<Uint8Array>({
     evaluate: () =>
       file.handle.createReadStream({

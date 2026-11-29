@@ -3,12 +3,16 @@ import {
   resolveMediaSource,
   type ResolveMediaSourceInput,
 } from "@t3tools/client-runtime/media-source";
+import { Predicate } from "effect";
 
 export function resolveMobileMarkdownMediaSource(href: string, input: ResolveMediaSourceInput) {
   const media = resolveMediaSource(href, input);
+
   if (media?.access !== "unavailable" || !input.workspaceRoot) return media;
   const source = classifyMarkdownImageSource(href, input.workspaceRoot);
-  if (source._tag !== "WorkspaceFile") return media;
+
+  if (!Predicate.isTagged(source, "WorkspaceFile")) return media;
+
   return {
     ...media,
     access: "environment" as const,

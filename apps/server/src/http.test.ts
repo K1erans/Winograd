@@ -37,6 +37,8 @@ import * as ServerConfig from "./config.ts";
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
 import * as ServerHttp from "./http.ts";
 
+const notFoundSystemErrorTag: PlatformError.SystemErrorTag = "NotFound";
+
 describe("MCP app asset responses", () => {
   it.effect(
     "transforms existing snapshots only with explicit render intent and fresh metadata",
@@ -46,11 +48,14 @@ describe("MCP app asset responses", () => {
         const path = yield* Path.Path;
         const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mcp-theme-" });
         const file = path.join(directory, "app.html");
+
         const html = injectMcpAppCsp(
           "<html><head><script>vendor()</script></head><body>☃</body></html>",
           undefined,
         );
+
         yield* fs.writeFileString(file, html);
+
         for (const method of ["GET", "HEAD"] as const) {
           const response = HttpServerResponse.toWeb(
             yield* assetFileResponse(
@@ -60,9 +65,11 @@ describe("MCP app asset responses", () => {
               method,
             ),
           );
+
           const expected = injectMcpAppDocumentBootstrap(
             injectMcpAppCookieBootstrap(injectMcpAppThemeBootstrap(html)),
           );
+
           expect(response.status).toBe(200);
           expect(response.headers.get("content-length")).toBe(
             String(new TextEncoder().encode(expected).byteLength),
@@ -76,15 +83,16 @@ describe("MCP app asset responses", () => {
             method === "HEAD" ? "" : expected,
           );
         }
+
         for (const download of [false, true]) {
           const response = HttpServerResponse.toWeb(
-            yield* assetFileResponse({
-              path: file,
-              mimeType: "text/html",
-              download,
-              ...(download ? { renderIntent: "mcp-app" as const } : {}),
-            }),
+            yield* assetFileResponse(
+              download
+                ? { path: file, mimeType: "text/html", download, renderIntent: "mcp-app" as const }
+                : { path: file, mimeType: "text/html", download },
+            ),
           );
+
           expect(yield* Effect.promise(() => response.text())).toBe(html);
         }
       }).pipe(Effect.provide(layerFileResponse)),
@@ -114,15 +122,18 @@ describe("workspace page preview responses", () => {
       const html = "<!doctype html><html><body>☃</body></html>";
       yield* fs.writeFileString(page, html);
       yield* fs.writeFileString(style, "body{}");
+
       const read = (asset: Parameters<typeof assetFileResponse>[0]) =>
         assetFileResponse(asset).pipe(
           Effect.flatMap((response) =>
             Effect.promise(() => HttpServerResponse.toWeb(response).text()),
           ),
         );
+
       const response = HttpServerResponse.toWeb(
         yield* assetFileResponse({ path: page, renderIntent: "file-preview" }, "bytes=0-1"),
       );
+
       const expected = html + FILE_PREVIEW_SCROLL_SCRIPT;
       expect(response.status).toBe(200);
       expect(response.headers.get("content-length")).toBe(
@@ -144,10 +155,12 @@ describe("workspace page preview responses", () => {
       const style = path.join(directory, "report.css");
       yield* fs.writeFileString(page, "<!doctype html><html><body>☃</body></html>");
       yield* fs.writeFileString(style, "body{}");
+
       for (const file of [page, style]) {
         const response = HttpServerResponse.toWeb(
           yield* assetFileResponse({ path: file, renderIntent: "file-preview" }),
         );
+
         // A fresh max-age lets a plain reload reuse the old CSS/JS after the file changes on disk.
         expect(response.headers.get("cache-control"), file).toMatch(/no-cache|no-store/);
       }
@@ -163,10 +176,12 @@ describe("browser API CORS", () => {
         yield* router.add("GET", "/api/environment", HttpServerResponse.empty());
       }),
     );
+
     const layerApp = Layer.merge(layerRoute, ServerHttp.layerBrowserApiCors).pipe(
       Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "http-cors-test-" })),
       Layer.provide(NodeServices.layer),
     );
+
     const { handler, dispose } = HttpRouter.toWebHandler(layerApp, { disableLogger: true });
 
     try {
@@ -187,11 +202,13 @@ describe("browser API CORS", () => {
 
       expect(response.status).toBe(204);
       expect(response.headers.get("access-control-allow-origin")).toBe("*");
+
       const allowedHeaders = new Set(
         (response.headers.get("access-control-allow-headers") ?? "")
           .split(",")
           .map((header) => header.trim().toLowerCase()),
       );
+
       expect(allowedHeaders.has(ORCHESTRATION_PROTOCOL_HEADER)).toBe(true);
       expect(allowedHeaders.has("authorization")).toBe(true);
       expect(allowedHeaders.has("dpop")).toBe(true);
@@ -211,6 +228,7 @@ describe("browser API CORS", () => {
         );
       }),
     );
+
     const layerDevConfig = Layer.effect(
       ServerConfig.ServerConfig,
       Effect.map(ServerConfig.ServerConfig, (config) => ({
@@ -218,16 +236,19 @@ describe("browser API CORS", () => {
         devUrl: new URL("http://127.0.0.1:5733"),
       })),
     ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "http-dev-cors-test-" })));
+
     const layerApp = Layer.merge(layerRoute, ServerHttp.layerBrowserApiCors).pipe(
       Layer.provide(layerDevConfig),
       Layer.provide(NodeServices.layer),
     );
+
     const { handler, dispose } = HttpRouter.toWebHandler(layerApp, { disableLogger: true });
 
     try {
       const originless = await handler(
         new Request("https://dev.example/api/environment", { method: "GET" }),
       );
+
       expect(originless.headers.get("access-control-allow-origin")).toBe("*");
       expect(originless.headers.get("access-control-allow-credentials")).toBeNull();
       expect(originless.headers.get("vary")).toBe("Accept-Encoding, Origin");
@@ -235,6 +256,7 @@ describe("browser API CORS", () => {
       const originlessPreflight = await handler(
         new Request("https://dev.example/api/environment", { method: "OPTIONS" }),
       );
+
       expect(originlessPreflight.status).toBe(204);
       expect(originlessPreflight.headers.get("access-control-allow-origin")).toBe("*");
       expect(originlessPreflight.headers.get("vary")).toBe("Origin");
@@ -245,6 +267,7 @@ describe("browser API CORS", () => {
           headers: { origin: "http://127.0.0.1:5733" },
         }),
       );
+
       expect(allowed.headers.get("access-control-allow-origin")).toBe("http://127.0.0.1:5733");
       expect(allowed.headers.get("access-control-allow-credentials")).toBe("true");
 
@@ -254,6 +277,7 @@ describe("browser API CORS", () => {
           headers: { origin: "https://evil.example" },
         }),
       );
+
       expect(disallowed.headers.get("access-control-allow-origin")).toBeNull();
     } finally {
       await dispose();
@@ -328,28 +352,34 @@ describe("untraced requests", () => {
   it.effect("starts a separate trace for each request, not the server's lifetime trace", () =>
     Effect.gen(function* () {
       const requestSpans: Array<Tracer.NativeSpan> = [];
+
       const layerTracer = Layer.succeed(
         Tracer.Tracer,
         Tracer.make({
           span: (options) => {
             const span = new Tracer.NativeSpan(options);
+
             if (options.kind === "server") requestSpans.push(span);
+
             return span;
           },
         }),
       );
+
       const layerRoutes = Layer.effectDiscard(
         Effect.gen(function* () {
           const router = yield* HttpRouter.HttpRouter;
           yield* router.add("GET", "/api/environment", HttpServerResponse.empty());
         }),
       );
+
       const services = yield* Layer.build(
         HttpRouter.serve(layerRoutes, { disableListenLog: true, disableLogger: true }).pipe(
           ServerHttp.withRootRequestSpans,
           Layer.provideMerge(NodeHttpServer.layerTest),
         ),
       ).pipe(Effect.withSpan("server.lifetime"), Effect.provide(layerTracer));
+
       // Without a traceparent header, the server alone decides each request's parent.
       const client = Context.get(services, HttpClient.HttpClient);
 
@@ -358,6 +388,7 @@ describe("untraced requests", () => {
           .execute(HttpClientRequest.get("/api/environment"))
           .pipe(Effect.provideService(HttpClient.TracerPropagationEnabled, false));
       }
+
       expect(requestSpans.map((span) => span.parent._tag)).toEqual(["None", "None"]);
       expect(new Set(requestSpans.map((span) => span.traceId)).size).toBe(2);
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -369,10 +400,12 @@ const layerFileResponse = Layer.mergeAll(NodeHttpPlatform.layer, NodeServices.la
 const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (staticDir: string) {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
+
   const layerApp = Layer.merge(
     ServerHttp.layerStaticAndDevRoute,
     ServerHttp.layerHttpCompression,
   ).pipe(Layer.provideMerge(NodeHttpPlatform.layer));
+
   // HttpRouter.serve prefers outer services; inject the test FileSystem between it and NodeHttpServer.layerTest.
   const services = yield* Layer.build(
     HttpRouter.serve(layerApp, { disableListenLog: true }).pipe(
@@ -381,7 +414,9 @@ const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (sta
       Layer.provideMerge(NodeHttpServer.layerTest),
     ),
   );
+
   const client = Context.get(services, HttpClient.HttpClient);
+
   return (resource: string, options?: HttpClientRequest.Options) =>
     client.execute(HttpClientRequest.make(options?.method ?? "GET")(resource, options));
 });
@@ -407,6 +442,7 @@ it.layer(
       const lastModified = initial.headers["last-modified"]!;
       expect(etag).toBeTruthy();
       expect(lastModified).toBeTruthy();
+
       for (const headers of [
         { "if-none-match": etag },
         { "if-none-match": etag.replace(/^W\//, "") },
@@ -420,9 +456,11 @@ it.layer(
         expect(response.headers["cache-control"]).toBe("no-cache");
         expect(yield* response.text).toBe("");
       }
+
       const mismatched = yield* request("/app.js", {
         headers: { "if-none-match": '"another-build"', "if-modified-since": lastModified },
       });
+
       expect(mismatched.status).toBe(200);
       expect(yield* mismatched.text).toContain("first");
 
@@ -443,6 +481,7 @@ it.layer(
       const body = "packaged asset";
       yield* fs.writeFileString(filePath, body);
       let reads = 0;
+
       // Electron asar files can be statted and read even when opening a handle fails.
       const fileSystem = FileSystem.FileSystem.of({
         ...fs,
@@ -450,7 +489,7 @@ it.layer(
           candidate === filePath
             ? Effect.fail(
                 PlatformError.systemError({
-                  _tag: "NotFound",
+                  _tag: notFoundSystemErrorTag,
                   module: "FileSystem",
                   method: "open",
                   pathOrDescriptor: candidate,
@@ -460,9 +499,11 @@ it.layer(
         readFile: (candidate) =>
           Effect.gen(function* () {
             if (candidate === filePath) reads += 1;
+
             return yield* fs.readFile(candidate);
           }),
       });
+
       const request = yield* makeStaticRequest(staticDir).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
       );
@@ -476,9 +517,11 @@ it.layer(
       expect(head.status).toBe(200);
       expect(yield* head.text).toBe("");
       expect(reads).toBe(readsAfterGet);
+
       const unchanged = yield* request("/app.txt", {
         headers: { "if-none-match": get.headers["etag"]! },
       });
+
       expect(unchanged.status).toBe(304);
       expect(yield* unchanged.text).toBe("");
       expect(reads).toBe(readsAfterGet);
@@ -500,26 +543,31 @@ it.layer(
       yield* fs.writeFileString(replacementPath, replacement);
       yield* fs.utimes(replacementPath, after, after);
       let replaceOnOpen = false;
+
       const fileSystem = FileSystem.FileSystem.of({
         ...fs,
         open: (candidate, options) =>
           Effect.gen(function* () {
             if (candidate !== filePath) return yield* fs.open(candidate, options);
+
             if (replaceOnOpen) {
               yield* fs.rename(replacementPath, filePath);
               replaceOnOpen = false;
             }
+
             return yield* PlatformError.systemError({
-              _tag: "NotFound",
+              _tag: notFoundSystemErrorTag,
               module: "FileSystem",
               method: "open",
               pathOrDescriptor: candidate,
             });
           }),
       });
+
       const request = yield* makeStaticRequest(staticDir).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
       );
+
       const initial = yield* request("/app.txt", { headers: { "accept-encoding": "identity" } });
       expect(yield* initial.text).toBe("old");
 
@@ -566,10 +614,12 @@ it.layer(
         expect(response.headers["etag"]).toBeUndefined();
         expect(response.headers["last-modified"]).toBeUndefined();
       }
+
       const head = yield* request("/", {
         method: "HEAD",
         headers: { "if-none-match": previousEtag, "accept-encoding": "identity" },
       });
+
       expect(head.status).toBe(200);
       expect(head.headers["content-length"]).toBe(String(Buffer.byteLength(nextHtml)));
       expect(yield* head.text).toBe("");
@@ -589,6 +639,7 @@ it.layer(
       const active = new Set<FileSystem.File>();
       let blockAfterOpen = false;
       let bodyReads = 0;
+
       const trackedFileSystem = FileSystem.FileSystem.of({
         ...fs,
         open: (candidate, options) =>
@@ -605,23 +656,30 @@ it.layer(
             const file = yield* fs.open(candidate, options);
             opened = file;
             active.add(file);
+
             if (blockAfterOpen) {
               yield* Deferred.succeed(blocked, undefined);
+
               return yield* Effect.never;
             }
+
             return new Proxy(file, {
               get(target, key) {
                 if (key === "readAlloc") {
                   return (size: number) => {
                     bodyReads += 1;
+
                     return target.readAlloc(size);
                   };
                 }
-                return Reflect.get(target, key, target);
+
+                // SAFETY: the trap forwards every other read of this File to the File itself.
+                return target[key as keyof FileSystem.File];
               },
             });
           }),
       });
+
       const request = yield* makeStaticRequest(staticDir).pipe(
         Effect.provideService(FileSystem.FileSystem, trackedFileSystem),
       );
@@ -632,19 +690,23 @@ it.layer(
       expect(active.size).toBe(0);
       expect(bodyReads).toBeGreaterThan(0);
       const readsAfterGet = bodyReads;
+
       const head = yield* request("/app.txt", {
         method: "HEAD",
         headers: { "accept-encoding": "gzip" },
       });
+
       expect(head.status).toBe(200);
       expect(head.headers["content-encoding"]).toBe("gzip");
       expect(yield* head.text).toBe("");
       yield* Queue.take(closed);
       expect(active.size).toBe(0);
       expect(bodyReads).toBe(readsAfterGet);
+
       const unchanged = yield* request("/app.txt", {
         headers: { "if-none-match": get.headers["etag"]! },
       });
+
       expect(unchanged.status).toBe(304);
       yield* Queue.take(closed);
       expect(active.size).toBe(0);
@@ -668,6 +730,7 @@ describe("video asset byte ranges", () => {
       const path = yield* Path.Path;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-guarded-current-stat-" });
       const filePath = path.join(directory, "clip.mp4");
+
       for (const [contents, range, method, expected, status, contentRange] of [
         ["1234", undefined, "GET", "1234", 200, null],
         ["0123456789abcdef", undefined, "GET", "0123456789abcdef", 200, null],
@@ -681,8 +744,10 @@ describe("video asset byte ranges", () => {
         yield* fs.writeFileString(filePath, "0123456789");
         const canonicalPath = yield* fs.realPath(filePath);
         const file = yield* openMediaFile(canonicalPath);
+
         if (!file) throw new Error("Expected an opened media file");
         yield* fs.writeFileString(filePath, contents);
+
         const response = HttpServerResponse.toWeb(
           yield* assetFileResponse(
             { path: canonicalPath, file, mimeType: "video/mp4" },
@@ -691,13 +756,16 @@ describe("video asset byte ranges", () => {
             method,
           ),
         );
+
         expect(response.status).toBe(status);
         expect(response.headers.get("content-range")).toBe(contentRange);
+
         if (status !== 416) {
           expect(response.headers.get("content-length")).toBe(
             String(method === "HEAD" ? contents.length : expected.length),
           );
         }
+
         expect(yield* Effect.promise(() => response.text())).toBe(expected);
       }
     }).pipe(Effect.provide(layerFileResponse)),
@@ -715,6 +783,7 @@ describe("video asset byte ranges", () => {
         const canonicalPath = yield* fs.realPath(filePath);
         const unsafeOffset = BigInt(Number.MAX_SAFE_INTEGER) + 1n;
         const size = unsafeOffset + 32n;
+
         for (const [range, status] of [
           [`bytes=${unsafeOffset}-${unsafeOffset}`, 416],
           [`bytes=0-${unsafeOffset}`, 416],
@@ -723,15 +792,19 @@ describe("video asset byte ranges", () => {
           ["bytes=0-1", 206],
         ] as const) {
           const file = yield* openMediaFile(canonicalPath);
+
           if (!file) throw new Error("Expected an opened media file");
           const info = yield* Effect.promise(() => file.handle.stat({ bigint: true }));
           info.size = size;
           const statSpy = vi.spyOn(file.handle, "stat").mockResolvedValue(info);
           yield* Effect.addFinalizer(() => Effect.sync(() => statSpy.mockRestore()));
+
           const response = HttpServerResponse.toWeb(
             yield* assetFileResponse({ path: canonicalPath, file, mimeType: "video/mp4" }, range),
           );
+
           expect(response.status).toBe(status);
+
           if (status === 416) {
             expect(response.headers.get("content-range")).toBe(`bytes */${size}`);
             expect(yield* Effect.promise(() => response.text())).toBe("");
@@ -755,9 +828,11 @@ describe("video asset byte ranges", () => {
       const filePath = path.join(directory, "audio.wav");
       yield* fs.writeFileString(filePath, "RIFF");
       const canonicalPath = yield* fs.realPath(filePath);
+
       const response = HttpServerResponse.toWeb(
         yield* assetFileResponse({ path: canonicalPath, mimeType: "audio/wav" }),
       );
+
       expect(response.headers.get("cache-control")).toBe("private, no-store");
       expect(response.headers.get("accept-ranges")).toBe("bytes");
     }).pipe(Effect.provide(layerFileResponse)),
@@ -772,11 +847,14 @@ describe("video asset byte ranges", () => {
       const bytes = new Uint8Array(1024 * 1024).fill(42);
       yield* fs.writeFile(filePath, bytes);
       const canonicalPath = yield* fs.realPath(filePath);
+
       for (const mode of ["full", "HEAD", "rejected", "cancelled"] as const) {
         const file = yield* Effect.scoped(
           Effect.gen(function* () {
             const file = yield* openMediaFile(canonicalPath);
+
             if (!file) throw new Error("Expected an opened media file");
+
             const response = HttpServerResponse.toWeb(
               yield* assetFileResponse(
                 { path: canonicalPath, file, mimeType: "video/mp4" },
@@ -785,6 +863,7 @@ describe("video asset byte ranges", () => {
                 mode === "HEAD" ? "HEAD" : "GET",
               ),
             );
+
             if (mode === "HEAD") {
               expect(response.status).toBe(200);
               expect(response.headers.get("content-length")).toBe(String(bytes.length));
@@ -802,9 +881,11 @@ describe("video asset byte ranges", () => {
             } else {
               expect(yield* Effect.promise(() => response.arrayBuffer())).toEqual(bytes.buffer);
             }
+
             return file;
           }),
         );
+
         expect(file.handle.fd).toBe(-1);
       }
     }).pipe(Effect.provide(layerFileResponse)),
@@ -818,6 +899,7 @@ describe("video asset byte ranges", () => {
       const file = path.join(directory, "clip.mp4");
       yield* fs.writeFileString(file, "0123456789");
       const asset = { path: file, mimeType: "video/mp4" };
+
       for (const [header, expected, contentRange] of [
         ["bytes=0-1", "01", "bytes 0-1/10"],
         ["bytes=4-", "456789", "bytes 4-9/10"],
@@ -832,6 +914,7 @@ describe("video asset byte ranges", () => {
         expect(response.headers.get("content-length")).toBe(String(expected.length));
         expect(yield* Effect.promise(() => response.text())).toBe(expected);
       }
+
       for (const header of [
         undefined,
         "items=0-1",
@@ -844,22 +927,29 @@ describe("video asset byte ranges", () => {
         expect(response.status).toBe(200);
         expect(yield* Effect.promise(() => response.text())).toBe("0123456789");
       }
+
       const conditional = HttpServerResponse.toWeb(
         yield* assetFileResponse(asset, "bytes=0-1", '"old-etag"'),
       );
+
       expect(conditional.status).toBe(200);
       expect(yield* Effect.promise(() => conditional.text())).toBe("0123456789");
+
       const uppercase = HttpServerResponse.toWeb(
         yield* assetFileResponse({ ...asset, mimeType: "Video/MP4" }, "bytes=0-1"),
       );
+
       expect(uppercase.status).toBe(206);
       expect(yield* Effect.promise(() => uppercase.text())).toBe("01");
+
       const image = HttpServerResponse.toWeb(
         yield* assetFileResponse({ path: file, mimeType: "image/png" }, "bytes=0-1"),
       );
+
       expect(image.status).toBe(206);
       expect(image.headers.get("accept-ranges")).toBe("bytes");
       expect(yield* Effect.promise(() => image.text())).toBe("01");
+
       for (const mimeType of ["text/plain", "text/csv", "application/octet-stream"]) {
         for (const [range, expected, status] of [
           ["bytes=2-5", "2345", 206],
@@ -869,6 +959,7 @@ describe("video asset byte ranges", () => {
           const result = HttpServerResponse.toWeb(
             yield* assetFileResponse({ path: file, mimeType }, range),
           );
+
           expect(result.status).toBe(status);
           expect(yield* Effect.promise(() => result.text())).toBe(expected);
         }
@@ -886,6 +977,7 @@ describe("video asset byte ranges", () => {
         const file = path.join(directory, "recording.wav");
         yield* fs.writeFileString(file, "0123456789");
         const asset = { path: file, mimeType: "audio/wav" };
+
         for (const [header, expected] of [
           ["bytes=0-1", "01"],
           ["bytes=5-", "56789"],
@@ -897,9 +989,11 @@ describe("video asset byte ranges", () => {
           expect(response.headers.get("content-length")).toBe(String(expected.length));
           expect(yield* Effect.promise(() => response.text())).toBe(expected);
         }
+
         const download = HttpServerResponse.toWeb(
           yield* assetFileResponse({ ...asset, download: true, fileName: "recording.wav" }),
         );
+
         expect(download.status).toBe(200);
         expect(download.headers.get("content-disposition")).toContain("attachment;");
         expect(yield* Effect.promise(() => download.text())).toBe("0123456789");
@@ -913,18 +1007,23 @@ describe("video asset byte ranges", () => {
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-video-range-" });
       const file = path.join(directory, "clip.mp4");
       yield* fs.writeFileString(file, "0123456789");
+
       for (const header of ["bytes=10-", "bytes=-0", "bytes=999999999999999999999999-"]) {
         const response = HttpServerResponse.toWeb(
           yield* assetFileResponse({ path: file, mimeType: "video/mp4" }, header),
         );
+
         expect(response.status).toBe(416);
         expect(response.headers.get("content-range")).toBe("bytes */10");
         expect(yield* Effect.promise(() => response.text())).toBe("");
       }
+
       yield* fs.writeFileString(file, "");
+
       const empty = HttpServerResponse.toWeb(
         yield* assetFileResponse({ path: file, mimeType: "video/mp4" }, "bytes=0-1"),
       );
+
       expect(empty.status).toBe(416);
       expect(empty.headers.get("content-range")).toBe("bytes */0");
     }).pipe(Effect.provide(layerFileResponse)),
@@ -940,12 +1039,14 @@ describe("assetResponseHeaders", () => {
     expect(assetResponseHeaders("/attachments/user-image.SVG")).toHaveProperty(
       "Content-Security-Policy",
     );
+
     for (const name of ["page.xhtml", "page.XHT", "feed.xml", "sheet.xsl", "feed.rss"]) {
       expect(assetResponseHeaders(`/workspace/${name}`)).toHaveProperty(
         "Content-Security-Policy",
         "default-src 'none'; style-src 'unsafe-inline'; sandbox",
       );
     }
+
     expect(assetResponseHeaders("/workspace/photo.png")).not.toHaveProperty(
       "Content-Security-Policy",
     );
@@ -958,6 +1059,7 @@ describe("assetResponseHeaders", () => {
         "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
       });
     }
+
     expect(assetResponseHeaders("/workspace/page.xhtml")).toMatchObject({
       "Content-Type": "application/xhtml+xml",
       "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",

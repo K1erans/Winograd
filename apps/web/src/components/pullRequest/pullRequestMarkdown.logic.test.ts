@@ -12,6 +12,7 @@ function links(markdown: string) {
     provider: "github",
     url: "https://github.com/team/repo/pull/8",
   });
+
   const tree = wordsHast(markdown, {
     math: false,
     breaks: false,
@@ -19,10 +20,13 @@ function links(markdown: string) {
     insights: false,
     extensions,
   });
+
   const found: Array<[string, unknown, unknown]> = [];
+
   const visit = (node: Root | Element) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
+
       if (child.tagName === "a") {
         const label = child.children[0];
         found.push([
@@ -31,10 +35,13 @@ function links(markdown: string) {
           child.properties.dataPullRequestAutolink,
         ]);
       }
+
       visit(child);
     }
   };
+
   visit(tree);
+
   return found;
 }
 
@@ -51,6 +58,7 @@ describe("pullRequestMarkdownExtensions", () => {
       provider: "github",
       url: "https://github.com/team/repo/pull/8",
     });
+
     const tree = wordsHast("Ship it :tada: :+1: `:tada:`", {
       math: false,
       breaks: false,
@@ -58,13 +66,17 @@ describe("pullRequestMarkdownExtensions", () => {
       insights: false,
       extensions,
     });
+
     const text = (node: Root | Element | Root["children"][number]): string => {
       if (node.type === "text") return node.value;
+
       if (node.type === "element" && node.tagName === "code") {
         return `\`${node.children.map(text).join("")}\``;
       }
+
       return "children" in node ? node.children.map(text).join("") : "";
     };
+
     expect(text(tree)).toBe("Ship it 🎉 👍 `:tada:`");
   });
 });

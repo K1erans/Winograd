@@ -10,12 +10,15 @@ import { threadOutboxManager } from "./thread-outbox";
 export const threadOutboxShellStatusesAtom = Atom.make(
   (get): ReadonlyMap<EnvironmentId, EnvironmentShellStatus> => {
     const statuses = new Map<EnvironmentId, EnvironmentShellStatus>();
+
     for (const queue of Object.values(get(threadOutboxManager.queuedMessagesByThreadKeyAtom))) {
       const environmentId = queue[0]?.environmentId;
+
       if (environmentId !== undefined && !statuses.has(environmentId)) {
         statuses.set(environmentId, get(environmentShell.stateValueAtom(environmentId)).status);
       }
     }
+
     return statuses;
   },
 ).pipe(Atom.withLabel("mobile:thread-outbox:shell-statuses"));
@@ -38,17 +41,21 @@ export const retryingQueuedMessageIdsAtom = Atom.make<Readonly<Partial<Record<Me
 
 export function holdEditingQueuedMessage(messageId: MessageId): void {
   const current = appAtomRegistry.get(editingQueuedMessageIdsAtom);
+
   if (current[messageId]) {
     return;
   }
+
   appAtomRegistry.set(editingQueuedMessageIdsAtom, { ...current, [messageId]: true });
 }
 
 export function releaseEditingQueuedMessage(messageId: MessageId): void {
   const current = appAtomRegistry.get(editingQueuedMessageIdsAtom);
+
   if (!current[messageId]) {
     return;
   }
+
   const next = { ...current };
   delete next[messageId];
   appAtomRegistry.set(editingQueuedMessageIdsAtom, next);
@@ -60,6 +67,7 @@ export function useThreadOutboxMessages() {
 
 export const queuedThreadKeysAtom = Atom.make((get): ReadonlySet<string> => {
   const keys = new Set<string>();
+
   for (const [threadKey, queue] of Object.entries(
     get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
   )) {
@@ -67,6 +75,7 @@ export const queuedThreadKeysAtom = Atom.make((get): ReadonlySet<string> => {
       keys.add(threadKey);
     }
   }
+
   return keys;
 }).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-outbox:queued-thread-keys"));
 

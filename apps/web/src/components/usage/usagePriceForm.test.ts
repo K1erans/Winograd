@@ -12,6 +12,7 @@ describe("model price entry", () => {
       cacheReadCostPerMillionTokens: "0",
       cacheWriteCostPerMillionTokens: " ",
     });
+
     expect(parsed?.price).toEqual({
       inputCostPerMillionTokens: 2,
       outputCostPerMillionTokens: 8,
@@ -26,6 +27,7 @@ describe("model price entry", () => {
       cacheReadCostPerMillionTokens: 0.0000001,
       cacheWriteCostPerMillionTokens: 3.5,
     };
+
     expect(parseUsagePriceForm(usagePriceForm("example-model", price))).toEqual({
       model: "example-model",
       price,
@@ -52,6 +54,7 @@ describe("model price entry", () => {
       inputCostPerMillionTokens: 2,
       outputCostPerMillionTokens: 8,
     });
+
     expect(
       parseUsagePriceForm({
         ...form,
@@ -67,6 +70,7 @@ describe("model price entry", () => {
     expect(isUsagePriceEdit("", ",5")).toBe(true);
     expect(isUsagePriceEdit("", "1,2,3")).toBe(false);
     expect(isUsagePriceEdit("1,2", "1,2.3")).toBe(false);
+
     for (const value of ["2,5", ",5", "0,075", "1,5e-7"]) {
       for (let end = 1; end <= value.length; end++) {
         expect(isUsagePriceEdit(value.slice(0, end - 1), value.slice(0, end))).toBe(true);

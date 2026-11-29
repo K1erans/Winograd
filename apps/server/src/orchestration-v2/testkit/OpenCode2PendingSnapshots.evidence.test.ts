@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 import { OpenCode2OrchestratorReplayHarness } from "../Adapters/OpenCode2AdapterV2.testkit.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import { findReplayFixture, runReplayFixture } from "./ProviderReplayFixtures.ts";
+import { Predicate } from "effect";
 
 // Evidence driver: replays recorded OpenCode 2 fixtures through
 // OrchestratorV2 and records the adapter's own event stream, because the
@@ -62,6 +63,7 @@ const tappedHarness = (
       ProviderAdapterRegistry.ProviderAdapterRegistryV2,
       Effect.gen(function* () {
         const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+
         return ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
           ...registry,
           get: (instanceId: ProviderInstanceId) =>
@@ -98,29 +100,38 @@ const runRow = (row: Row) =>
     const lines: Array<string> = [];
     const emit = (line: string) => lines.push(line);
     emit(`== ${row.id} ${row.fixture} (recorded fixture) ==`);
+
     const exit = yield* runReplayFixture({
       fixtureName: row.fixture,
       buildInput: fixture.buildInput,
       driver,
       harness: tappedHarness((event) => events.push(event)),
     }).pipe(Effect.exit);
+
     let index = 0;
+
     for (const event of events) {
       const line = describeEvent(event);
+
       if (line !== undefined) emit(`  adapter[${index}] ${line}`);
       index += 1;
     }
+
     const lastSnapshot = new Map<string, boolean | undefined>();
     let everPending = false;
+
     for (const event of events) {
       if (event.type !== "provider_thread.updated") continue;
       const nativeId = event.providerThread.nativeThreadRef?.nativeId ?? "?";
       lastSnapshot.set(nativeId, event.pendingBackgroundWork);
+
       if (event.pendingBackgroundWork === true) everPending = true;
     }
+
     const finals = [...lastSnapshot].map(([id, flag]) => `${id}=${String(flag)}`).join(" ");
     emit(`  final snapshot per native thread: ${finals}`);
-    if (exit._tag === "Success") {
+
+    if (Predicate.isTagged(exit, "Success")) {
       for (const domain of exit.value.domainEvents) {
         if (domain.type !== "provider-thread.updated") continue;
         emit(
@@ -128,24 +139,31 @@ const runRow = (row: Row) =>
         );
       }
     }
+
     const failures: Array<string> = [];
-    if (exit._tag === "Failure") failures.push("fixture output assertions failed");
+
+    if (Predicate.isTagged(exit, "Failure")) failures.push("fixture output assertions failed");
+
     if (row.requireSettledSnapshots) {
       if (!everPending) failures.push("no pendingBackgroundWork=true snapshot was published");
+
       for (const [id, flag] of lastSnapshot) {
         if (flag !== false) failures.push(`${id} ended on pendingBackgroundWork=${String(flag)}`);
       }
     } else if ([...lastSnapshot.values()].includes(true)) {
       failures.push("a native thread ended with pending work");
     }
+
     emit(
       `  ${row.id} ${row.fixture}: ${failures.length === 0 ? "PASS" : `FAIL (${failures.join("; ")})`}`,
     );
     const transcript = yield* Config.String("EV_TRANSCRIPT").pipe(Config.withDefault(""));
+
     if (transcript !== "") {
       const fs = yield* FileSystem.FileSystem;
       yield* fs.writeFileString(transcript, `${lines.join("\n")}\n`, { flag: "a" });
     }
+
     return failures;
   }).pipe(Effect.provide(NodeServices.layer));
 

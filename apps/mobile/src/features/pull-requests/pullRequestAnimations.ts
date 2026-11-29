@@ -16,6 +16,7 @@ export const PR_DISCLOSURE_ENTER = FadeIn.delay(80).duration(120).reduceMotion(R
 // Follow expanding status rows without interpolating the clipped markdown's height.
 export const PR_POSITION_LAYOUT: LayoutAnimationFunction = (values) => {
   "worklet";
+
   return {
     initialValues: {
       originX: values.targetOriginX,

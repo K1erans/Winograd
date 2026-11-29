@@ -25,9 +25,11 @@ test(
 
     await finishImageCompression(browser);
     await app.screenshot("after-compression");
+
     const sentWithImage = browser
       .locator('[data-message-role="user"]:has([aria-label="Preview screenshot.png"])')
       .filter({ hasText: "What is in this screenshot?" });
+
     await expect(sentWithImage).toBeVisible();
     await expect(composer).not.toContainText("What is in this screenshot?");
     await expect(composer).not.toContainText("screenshot.png");

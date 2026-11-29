@@ -34,6 +34,7 @@ function readCommandLineSwitchValue(
   }
 
   const value = commandLine.getSwitchValue(switchName).trim();
+
   return value.length > 0 ? value : null;
 }
 
@@ -68,11 +69,13 @@ export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const linuxDesktopEntryConfig = yield* LinuxDesktopEntryConfig;
+
   return yield* Effect.sync((): DesktopPreReadyElectronOptions["Service"] => {
     const linuxPasswordStoreCommandLine =
       platform === "linux"
         ? readCommandLineSwitchValue(Electron.app.commandLine, "password-store")
         : null;
+
     const linux =
       platform === "linux" ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory) : null;
 
@@ -88,6 +91,7 @@ export const make = Effect.gen(function* () {
           NodeFS.writeFileSync(path, value, "utf8");
         },
       });
+
       // The portal also requires a valid desktop entry. An AppImage update may
       // have removed the executable referenced by the previous launch's entry.
       try {
@@ -97,7 +101,9 @@ export const make = Effect.gen(function* () {
           ),
           "applications",
         );
+
         NodeFS.mkdirSync(applicationsDir, { recursive: true });
+
         const iconPath = Electron.app.isPackaged
           ? NodePath.posix.join(
               applicationsDir,
@@ -106,6 +112,7 @@ export const make = Effect.gen(function* () {
               `${linux.linuxDesktopEntryName}.png`,
             )
           : undefined;
+
         if (iconPath !== undefined) {
           try {
             NodeFS.mkdirSync(NodePath.posix.dirname(iconPath), { recursive: true });
@@ -121,8 +128,10 @@ export const make = Effect.gen(function* () {
             );
           } catch {}
         }
+
         const desktopEntryPath = NodePath.posix.join(applicationsDir, linux.linuxDesktopEntryName);
         const { appImagePath } = linuxDesktopEntryConfig;
+
         if (
           Option.isSome(appImagePath) &&
           Option.isNone(linuxDesktopEntryConfig.launcherPath) &&
@@ -133,37 +142,59 @@ export const make = Effect.gen(function* () {
               previousEntry: NodeFS.readFileSync(desktopEntryPath, "utf8"),
               appImagePath: appImagePath.value,
             });
+
             // Relative, so the pair survives a moved folder; symlink never overwrites a file.
             if (replacedPath !== null) {
               NodeFS.symlinkSync(NodePath.posix.basename(appImagePath.value), replacedPath);
             }
           } catch {}
         }
+
         NodeFS.writeFileSync(
           desktopEntryPath,
-          renderUrlHandlerDesktopEntry({
-            displayName: resolveDesktopAppBranding({
-              isDevelopment: linux.isDevelopment,
-              appVersion: Electron.app.getVersion(),
-            }).displayName,
-            execTarget:
-              Option.getOrUndefined(
-                Option.orElse(
-                  linuxDesktopEntryConfig.launcherPath,
-                  () => linuxDesktopEntryConfig.appImagePath,
-                ),
-              ) ?? process.execPath,
-            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
-            ...(iconPath === undefined ? {} : { iconPath }),
-          }),
+          renderUrlHandlerDesktopEntry(
+            iconPath === undefined
+              ? {
+                  displayName: resolveDesktopAppBranding({
+                    isDevelopment: linux.isDevelopment,
+                    appVersion: Electron.app.getVersion(),
+                  }).displayName,
+                  execTarget:
+                    Option.getOrUndefined(
+                      Option.orElse(
+                        linuxDesktopEntryConfig.launcherPath,
+                        () => linuxDesktopEntryConfig.appImagePath,
+                      ),
+                    ) ?? process.execPath,
+                  scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
+                }
+              : {
+                  displayName: resolveDesktopAppBranding({
+                    isDevelopment: linux.isDevelopment,
+                    appVersion: Electron.app.getVersion(),
+                  }).displayName,
+                  execTarget:
+                    Option.getOrUndefined(
+                      Option.orElse(
+                        linuxDesktopEntryConfig.launcherPath,
+                        () => linuxDesktopEntryConfig.appImagePath,
+                      ),
+                    ) ?? process.execPath,
+                  scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
+                  iconPath,
+                },
+          ),
           "utf8",
         );
       } catch {}
+
       // Chromium caches portal identity; set it before any asynchronous initialization.
       Electron.app.setDesktopName(linux.linuxDesktopEntryName);
+
       if (linux.passwordStore !== null && linuxPasswordStoreCommandLine === null) {
         Electron.app.commandLine.appendSwitch("password-store", linux.passwordStore);
       }
+
       // Chromium keeps only the last --disable-features value, so pass the merged list.
       const disableFeatures = DesktopEarlyElectronStartup.resolveLinuxDisableFeaturesSwitch({
         env: process.env,
@@ -178,6 +209,7 @@ export const make = Effect.gen(function* () {
             maxBuffer: 64 * 1024,
           }),
       });
+
       if (disableFeatures !== null) {
         Electron.app.commandLine.appendSwitch("disable-features", disableFeatures);
       }

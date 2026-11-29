@@ -70,6 +70,7 @@ export class DeliveryAttempts extends Context.Service<
 const SOURCE_JOB_CLAIM_LEASE_MINUTES = 10;
 export const DELIVERY_ATTEMPT_RETENTION_DAYS = 1;
 export const DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE = 5_000;
+
 // Caps each cron run so draining the pre-retention backlog cannot monopolize the database.
 export const DELIVERY_ATTEMPT_PRUNE_MAX_BATCHES = 4;
 
@@ -95,6 +96,14 @@ function insertValues(
   };
 }
 
+type ClaimSourceJobSpanAttributes = {
+  readonly "relay.delivery.kind": string;
+  readonly "relay.delivery.job_id": string;
+  "relay.mobile.device_id"?: string;
+  "relay.environment_id"?: string;
+  "relay.thread_id"?: string;
+};
+
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
   const random = yield* SecureRandom.SecureRandom;
@@ -103,6 +112,7 @@ const make = Effect.gen(function* () {
     if (claimedAt === null) {
       return true;
     }
+
     return Option.match(DateTime.make(claimedAt), {
       onNone: () => true,
       onSome: (dateTime) =>
@@ -113,22 +123,36 @@ const make = Effect.gen(function* () {
 
   return DeliveryAttempts.of({
     claimSourceJob: Effect.fn("relay.delivery_attempts.claim_source_job")(function* (input) {
-      yield* Effect.annotateCurrentSpan({
+      const spanAttributes: ClaimSourceJobSpanAttributes = {
         "relay.delivery.kind": input.kind,
         "relay.delivery.job_id": input.sourceJobId,
-        ...(input.deviceId ? { "relay.mobile.device_id": input.deviceId } : {}),
-        ...(input.environmentId ? { "relay.environment_id": input.environmentId } : {}),
-        ...(input.threadId ? { "relay.thread_id": input.threadId } : {}),
-      });
+      };
+
+      if (input.deviceId) {
+        spanAttributes["relay.mobile.device_id"] = input.deviceId;
+      }
+
+      if (input.environmentId) {
+        spanAttributes["relay.environment_id"] = input.environmentId;
+      }
+
+      if (input.threadId) {
+        spanAttributes["relay.thread_id"] = input.threadId;
+      }
+
+      yield* Effect.annotateCurrentSpan(spanAttributes);
+
       return yield* Effect.gen(function* () {
         const id = yield* random.uuidV4();
         const now = yield* DateTime.now;
         const createdAt = DateTime.formatIso(now);
+
         const inserted = yield* db
           .insert(relayDeliveryAttempts)
           .values(insertValues(input, id, createdAt))
           .onConflictDoNothing({ target: relayDeliveryAttempts.sourceJobId })
           .returning({ id: relayDeliveryAttempts.id });
+
         if (inserted.length > 0) {
           return "claimed";
         }
@@ -144,10 +168,13 @@ const make = Effect.gen(function* () {
           .from(relayDeliveryAttempts)
           .where(eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId))
           .limit(1);
+
         const row = existing[0];
+
         if (!row) {
           return "in_flight";
         }
+
         if (
           row.apnsStatus !== null ||
           row.apnsReason !== null ||
@@ -156,6 +183,7 @@ const make = Effect.gen(function* () {
         ) {
           return "completed";
         }
+
         if (!isExpiredClaim(row.createdAt, now)) {
           return "in_flight";
         }
@@ -176,6 +204,7 @@ const make = Effect.gen(function* () {
             ),
           )
           .returning({ id: relayDeliveryAttempts.id });
+
         return reclaimed.length > 0 ? "claimed" : "in_flight";
       }).pipe(
         Effect.mapError(
@@ -225,8 +254,10 @@ const make = Effect.gen(function* () {
       const before = DateTime.formatIso(
         DateTime.subtract(yield* DateTime.now, { days: DELIVERY_ATTEMPT_RETENTION_DAYS }),
       );
+
       yield* Effect.annotateCurrentSpan({ "relay.delivery_attempts_prune.before": before });
       let deleted = 0;
+
       for (let batch = 0; batch < DELIVERY_ATTEMPT_PRUNE_MAX_BATCHES; batch += 1) {
         const rows = yield* db
           .delete(relayDeliveryAttempts)
@@ -242,10 +273,14 @@ const make = Effect.gen(function* () {
             ),
           )
           .returning({ id: relayDeliveryAttempts.id });
+
         deleted += rows.length;
+
         if (rows.length < DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE) break;
       }
+
       yield* Effect.annotateCurrentSpan({ "relay.delivery_attempts_prune.deleted": deleted });
+
       return deleted;
     }).pipe(
       Effect.mapError(

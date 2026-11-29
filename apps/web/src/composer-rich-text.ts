@@ -26,8 +26,10 @@ function sameMarks(left: readonly RichTextMark[], right: readonly RichTextMark[]
 // Brackets, quotes, commas, and Markdown delimiters end a URL or path token; a lone `~` does not.
 const PATH_TOKEN = /(?:[\p{L}\p{N}_/.:@%+=&?#-]|(?<!~)~(?!~))+/gu;
 const FILE_EXTENSION = /^\.[a-z][a-z0-9]*(?::\d+){0,2}$/i;
+
 // `_yes_/_no_`: each side of a slash is its own emphasis span, so the word is not a path.
 const EMPHASIS_ALTERNATIVES = /^_[^/]+_(?:\/_[^/]+_)+$/;
+
 // Word characters in any script; callers pass two code units so a letter outside the BMP matches whole.
 const WORD_CHARACTER_BEFORE = /[\p{L}\p{M}\p{N}_]$/u;
 const WORD_CHARACTER_AFTER = /^[\p{L}\p{M}\p{N}_]/u;
@@ -38,33 +40,46 @@ const WORD_CHARACTER_AFTER = /^[\p{L}\p{M}\p{N}_]/u;
  */
 function literalUnderscoreRuns(text: string): Set<number> {
   const literal = new Set<number>();
+
   if (!text.includes("_")) return literal;
+
   for (const match of text.matchAll(PATH_TOKEN)) {
     const token = match[0];
     let bodyEnd = token.length;
+
     while (bodyEnd > 0 && ".:?".includes(token[bodyEnd - 1]!)) bodyEnd -= 1;
+
     if (EMPHASIS_ALTERNATIVES.test(token.slice(0, bodyEnd))) continue;
+
     while (bodyEnd > 0 && token[bodyEnd - 1] === "_") bodyEnd -= 1;
     const body = token.slice(0, bodyEnd);
+
     // A slash alone is prose (`and/_or_`); a path also has a dot, a scheme or port, or a root.
     const isPath = body.includes("/")
       ? /^~?\/|[.:]/.test(body)
       : FILE_EXTENSION.test(body.slice(body.lastIndexOf(".")));
+
     if (!isPath) continue;
     let closesInside = false;
     let start = body.indexOf("_");
+
     while (start !== -1) {
       let end = start;
+
       while (body[end] === "_") end += 1;
+
       if (start > 0) {
         literal.add(match.index + start);
         closesInside ||= !WORD_CHARACTER_AFTER.test(body.slice(end, end + 2));
       }
+
       start = body.indexOf("_", end);
     }
+
     // A leading run could only pair with a run inside the name, as in `__init__.py`.
     if (closesInside && body[0] === "_") literal.add(match.index);
   }
+
   return literal;
 }
 
@@ -73,26 +88,34 @@ function literalUnderscoreRuns(text: string): Set<number> {
 function parseInlineMarkdownPieces(text: string): SourcePiece[] {
   const literalRuns = literalUnderscoreRuns(text);
   const root: SourcePiece[] = [];
+
   const stack: { delimiter: string; mark: RichTextMark; start: number; pieces: SourcePiece[] }[] =
     [];
+
   const push = (start: number, end: number, marks: RichTextMark[] = []) => {
     if (end <= start) return;
     const pieces = stack.at(-1)?.pieces ?? root;
     const last = pieces.at(-1);
+
     if (last?.end === start && sameMarks(last.marks, marks)) last.end = end;
     else pieces.push({ start, end, marks });
   };
+
   let index = 0;
+
   while (index < text.length) {
     const char = text[index]!;
+
     if (char === "\\") {
       push(index, Math.min(index + 2, text.length));
       index += 2;
       continue;
     }
+
     if (char === "`") {
       const run = text.slice(index).match(/^`+/)![0];
       const close = text.indexOf(run, index + run.length);
+
       if (
         run.length === 1 &&
         close > index + 1 &&
@@ -105,34 +128,43 @@ function parseInlineMarkdownPieces(text: string): SourcePiece[] {
         push(index, index + run.length);
         index += run.length;
       }
+
       continue;
     }
+
     if (char !== "*" && char !== "_" && char !== "~") {
       push(index, index + 1);
       index += 1;
       continue;
     }
+
     let end = index;
+
     while (text[end] === char) end += 1;
+
     if (literalRuns.has(index)) {
       push(index, end);
       index = end;
       continue;
     }
+
     const before = text[index - 1] ?? "";
     const after = text[end] ?? "";
     const wordAfter = WORD_CHARACTER_AFTER.test(text.slice(end, end + 2));
     const wordBefore = WORD_CHARACTER_BEFORE.test(text.slice(Math.max(0, index - 2), index));
     const canClose = before !== "" && !/\s/.test(before) && (char !== "_" || !wordAfter);
     const canOpen = after !== "" && !/\s/.test(after) && (char !== "_" || !wordBefore);
+
     while (index < end) {
       const top = stack.at(-1);
+
       const opensNestedBold =
         top?.mark === "italic" &&
         end - index === 2 &&
         canOpen &&
         (char === "*" || char === "_") &&
         !stack.some((frame) => frame.mark === "bold");
+
       if (
         !opensNestedBold &&
         canClose &&
@@ -141,17 +173,20 @@ function parseInlineMarkdownPieces(text: string): SourcePiece[] {
         index + top.delimiter.length <= end
       ) {
         stack.pop();
+
         for (const piece of top.pieces) push(piece.start, piece.end, [top.mark, ...piece.marks]);
         index += top.delimiter.length;
       } else if (canOpen && (char !== "~" || end - index >= 2)) {
         const length = char === "~" || end - index >= 2 ? 2 : 1;
         const mark = char === "~" ? "strike" : length === 2 ? "bold" : "italic";
+
         // Prevent self-nesting, including alternate delimiters, to bound the stack by supported styles.
         if (stack.some((frame) => frame.mark === mark)) {
           push(index, end);
           index = end;
           continue;
         }
+
         stack.push({ delimiter: char.repeat(length), mark, start: index, pieces: [] });
         index += length;
       } else {
@@ -160,24 +195,30 @@ function parseInlineMarkdownPieces(text: string): SourcePiece[] {
       }
     }
   }
+
   while (stack.length > 0) {
     const frame = stack.pop()!;
     push(frame.start, frame.start + frame.delimiter.length);
+
     for (const piece of frame.pieces) push(piece.start, piece.end, piece.marks);
   }
+
   return root;
 }
 
 export function parseInlineMarkdown(text: string): RichTextSpan[] {
   const spans: RichTextSpan[] = [];
+
   for (const { start, end, marks } of parseInlineMarkdownPieces(text)) {
     const last = spans.at(-1);
+
     if (last && sameMarks(last.marks, marks)) {
       last.text += text.slice(start, end);
     } else {
       spans.push({ text: text.slice(start, end), marks });
     }
   }
+
   return spans;
 }
 
@@ -187,8 +228,10 @@ export const MARKDOWN_SOURCE_MARK = "markdownSource";
 /** Marks for each UTF-16 unit of `text`, or null for a delimiter that parsing drops. */
 export function inlineMarkdownUnitMarks(text: string): Array<RichTextMark[] | null> {
   const result: Array<RichTextMark[] | null> = Array.from({ length: text.length }, () => null);
+
   for (const { start, end, marks } of parseInlineMarkdownPieces(text)) {
     result.fill(marks, start, end);
   }
+
   return result;
 }

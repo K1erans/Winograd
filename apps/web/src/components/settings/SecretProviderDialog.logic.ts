@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { Predicate } from "effect";
 
 const decodeSecretProviderId = Schema.decodeOption(SecretProviderId);
 const decodeOnePasswordConfig = Schema.decodeUnknownOption(OnePasswordSecretProviderConfig);
@@ -26,7 +27,8 @@ export type ClassifiedSecretProvider =
 export function classifySecretProvider(provider: SecretProviderConfig): ClassifiedSecretProvider {
   if (provider.kind !== "one_password") return { kind: "unsupported" };
   const decoded = decodeOnePasswordConfig(provider.config);
-  return decoded._tag === "Some"
+
+  return Predicate.isTagged(decoded, "Some")
     ? { kind: "one_password", account: decoded.value.account }
     : { kind: "unsupported" };
 }
@@ -39,6 +41,7 @@ function secretProviderIdFromName(name: string): SecretProviderId | null {
     .replace(/^-|-$/g, "")
     .slice(0, 64)
     .replace(/-$/, "");
+
   return Option.getOrNull(decodeSecretProviderId(slug));
 }
 
@@ -49,6 +52,7 @@ export interface SecretProviderDraft {
 
 export function draftFromSecretProvider(provider: SecretProviderConfig): SecretProviderDraft {
   const classified = classifySecretProvider(provider);
+
   return {
     name: provider.label,
     account: classified.kind === "one_password" ? classified.account : "",
@@ -69,7 +73,9 @@ function decodeField<S extends Schema.ConstraintDecoder<unknown>>(
   emptyMessage: string,
 ): Result.Result<S["Type"], string> {
   const trimmed = value.trim();
+
   if (trimmed.length === 0) return Result.fail(emptyMessage);
+
   return Result.mapError(Schema.decodeResult(schema)(trimmed), (error) => error.message);
 }
 
@@ -84,6 +90,7 @@ export function secretProviderFromDraft(
   SecretProviderDraftIssues
 > {
   const label = decodeField(SecretProviderLabel, draft.name, resolve(msg("Enter a name.")));
+
   const account = decodeField(
     OnePasswordSecretProviderConfig.fields.account,
     draft.account,
@@ -92,10 +99,12 @@ export function secretProviderFromDraft(
 
   let id: SecretProviderId | null = null;
   let nameIssue: string | undefined;
+
   if (Result.isFailure(label)) {
     nameIssue = label.failure;
   } else {
     id = target.mode === "edit" ? target.id : secretProviderIdFromName(label.success);
+
     if (id === null) nameIssue = resolve(msg("The name needs at least one letter or digit."));
     else if (target.mode === "add" && existingIds.has(id))
       nameIssue = resolve(msg("A secret provider with this name exists."));
@@ -107,11 +116,15 @@ export function secretProviderFromDraft(
     Result.isFailure(label) ||
     Result.isFailure(account)
   ) {
-    return Result.fail({
-      ...(nameIssue === undefined ? {} : { name: nameIssue }),
-      ...(Result.isFailure(account) ? { account: account.failure } : {}),
-    });
+    const issues: { -readonly [Field in keyof SecretProviderDraftIssues]: string } = {};
+
+    if (nameIssue !== undefined) issues.name = nameIssue;
+
+    if (Result.isFailure(account)) issues.account = account.failure;
+
+    return Result.fail(issues);
   }
+
   return Result.succeed({
     id,
     config: {

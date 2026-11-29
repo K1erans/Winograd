@@ -12,7 +12,9 @@ import {
 import {
   deriveThreadTitleSeed,
   threadTitleTextFromPrompt,
+  type StartThreadTurnInput,
 } from "@t3tools/client-runtime/operations";
+import type { Types } from "effect";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { msg } from "gt-react-native";
 
@@ -42,62 +44,81 @@ export interface ProjectThreadStartTurnSpec {
   readonly worktreeBranchName: string;
 }
 
+type WorktreePreparation = NonNullable<
+  NonNullable<StartThreadTurnInput["bootstrap"]>["prepareWorktree"]
+>;
+
+function worktreePreparation(spec: ProjectThreadStartTurnSpec) {
+  const preparation: Types.Mutable<WorktreePreparation> = {
+    projectCwd: spec.projectCwd,
+    // The launch needs a base ref; the server ignores it for a plain project folder.
+    baseBranch: spec.branch ?? "HEAD",
+    branch: spec.worktreeBranchName,
+  };
+
+  if (spec.startFromOrigin) preparation.startFromOrigin = true;
+
+  if (spec.worktreeRepositories !== undefined) {
+    preparation.repositories = spec.worktreeRepositories.map((path) => ({ path }));
+  }
+
+  return preparation;
+}
+
 export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpec) {
   const title = deriveThreadTitleSeed(
     { text: spec.titleText ?? spec.text, attachments: spec.uploadedAttachments },
     m,
   );
+
   const isWorktree = spec.workspaceMode === "worktree";
+
+  const createThread = {
+    projectId: spec.projectId,
+    title,
+    modelSelection: spec.modelSelection,
+    runtimeMode: spec.runtimeMode,
+    interactionMode: spec.interactionMode,
+    branch: spec.branch,
+    worktreePath: isWorktree ? null : spec.worktreePath,
+    createdAt: spec.createdAt,
+  };
+
   return {
     commandId: CommandId.make(spec.commandId),
     creationSource: "mobile" as const,
     threadId: ThreadId.make(spec.threadId),
-    message: {
-      messageId: MessageId.make(spec.messageId),
-      role: "user" as const,
-      text: spec.text,
-      ...(spec.context ? { context: spec.context } : {}),
-      attachments: spec.uploadedAttachments,
-    },
+    message: spec.context
+      ? {
+          messageId: MessageId.make(spec.messageId),
+          role: "user" as const,
+          text: spec.text,
+          context: spec.context,
+          attachments: spec.uploadedAttachments,
+        }
+      : {
+          messageId: MessageId.make(spec.messageId),
+          role: "user" as const,
+          text: spec.text,
+          attachments: spec.uploadedAttachments,
+        },
     modelSelection: spec.modelSelection,
     titleSeed: title,
     runtimeMode: spec.runtimeMode,
     interactionMode: spec.interactionMode,
-    bootstrap: {
-      createThread: {
-        projectId: spec.projectId,
-        title,
-        modelSelection: spec.modelSelection,
-        runtimeMode: spec.runtimeMode,
-        interactionMode: spec.interactionMode,
-        branch: spec.branch,
-        worktreePath: isWorktree ? null : spec.worktreePath,
-        createdAt: spec.createdAt,
-      },
-      ...(isWorktree
-        ? {
-            prepareWorktree: {
-              projectCwd: spec.projectCwd,
-              // The launch needs a base ref; the server ignores it for a plain project folder.
-              baseBranch: spec.branch ?? "HEAD",
-              branch: spec.worktreeBranchName,
-              ...(spec.startFromOrigin ? { startFromOrigin: true } : {}),
-              ...(spec.worktreeRepositories === undefined
-                ? {}
-                : { repositories: spec.worktreeRepositories.map((path) => ({ path })) }),
-            },
-            runSetupScript: true,
-          }
-        : {}),
-    },
+    bootstrap: isWorktree
+      ? { createThread, prepareWorktree: worktreePreparation(spec), runSetupScript: true }
+      : { createThread },
     createdAt: spec.createdAt,
   };
 }
 
 export function deriveThreadTitleFromPrompt(value: string, resolve: MessageResolver = m): string {
   const title = threadTitleTextFromPrompt(value, resolve) || resolve(msg("New thread"));
+
   if (title.length <= 72) return title;
   const end = splitsSurrogatePair(title, 69) ? 68 : 69;
+
   return `${title.slice(0, end).trimEnd()}...`;
 }
 
@@ -109,6 +130,7 @@ export function deriveUnsentThreadTitle(
   if (input.text.trim().length > 0 || input.attachments.length === 0) {
     return deriveThreadTitleFromPrompt(input.text, resolve);
   }
+
   return resolve(
     msg("{count, plural, one {{count} attachment} other {{count} attachments}}", {
       count: input.attachments.length,

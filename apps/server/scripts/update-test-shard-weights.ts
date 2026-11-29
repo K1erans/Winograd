@@ -29,6 +29,7 @@ NodeChildProcess.spawnSync(
 );
 
 const report: VitestJsonReport = JSON.parse(NodeFS.readFileSync(reportPath, "utf8"));
+
 NodeFS.rmSync(reportDir, { recursive: true, force: true });
 
 const weights = Object.fromEntries(

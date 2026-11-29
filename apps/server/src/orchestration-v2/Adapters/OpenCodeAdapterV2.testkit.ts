@@ -19,6 +19,7 @@ import {
   OPENCODE_PROVIDER,
   OPENCODE_SDK_PROTOCOL,
 } from "@t3tools/provider-opencode/testing";
+import { Predicate } from "effect";
 
 const OPENCODE_SDK_REPLAY_PROTOCOL = OPENCODE_SDK_PROTOCOL;
 
@@ -30,7 +31,9 @@ const OpenCodeSdkReplayTranscript = Schema.Struct({
   metadata: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   entries: Schema.Array(ProviderReplayEntry),
 });
+
 export type OpenCodeSdkReplayTranscript = typeof OpenCodeSdkReplayTranscript.Type;
+
 const decodeOpenCodeSdkReplayTranscript = Schema.decodeUnknownEffect(OpenCodeSdkReplayTranscript);
 
 export class OpenCodeReplayTranscriptDecodeError extends Schema.TaggedError<OpenCodeReplayTranscriptDecodeError>()(
@@ -79,17 +82,52 @@ export const OpenCodeReplayError = Schema.Union([
   OpenCodeReplayMismatchError,
   OpenCodeReplayIncompleteError,
 ]);
+
 export type OpenCodeReplayError = typeof OpenCodeReplayError.Type;
+
 export const OpenCodeOrchestratorReplayHarnessError = Schema.Union([
   OpenCodeReplayError,
   ProviderAdapterDriverCreateError,
 ]);
+
 export type OpenCodeOrchestratorReplayHarnessError =
   typeof OpenCodeOrchestratorReplayHarnessError.Type;
 
-function replayValueMatches(expected: unknown, actual: unknown): boolean {
+/** A recorded or outbound replay value: JSON, plus `undefined` for fields the SDK omits. */
+export type ReplayValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | ReadonlyArray<ReplayValue>
+  | ReplayFields;
+
+export interface ReplayFields {
+  readonly [key: string]: ReplayValue;
+}
+
+// Replay frames come from JSON transcripts, so only the outer layer is checked; nested values are checked as they are read.
+function isReplayValue(value: unknown): value is ReplayValue {
+  return (
+    value === null ||
+    value === undefined ||
+    Predicate.isString(value) ||
+    Predicate.isNumber(value) ||
+    Predicate.isBoolean(value) ||
+    Predicate.isObjectOrArray(value)
+  );
+}
+
+export function isReplayFields(value: ReplayValue): value is ReplayFields {
+  return Predicate.isObject(value);
+}
+
+function replayValueMatches(expected: ReplayValue, actual: ReplayValue): boolean {
   if (expected === "<any>" || expected === "<workspace>") return true;
-  if (expected === "<string>") return typeof actual === "string" && actual.length > 0;
+
+  if (expected === "<string>") return Predicate.isString(actual) && actual.length > 0;
+
   if (Array.isArray(expected)) {
     return (
       Array.isArray(actual) &&
@@ -97,27 +135,39 @@ function replayValueMatches(expected: unknown, actual: unknown): boolean {
       expected.every((entry, index) => replayValueMatches(entry, actual[index]))
     );
   }
-  if (typeof expected === "object" && expected !== null) {
-    if (typeof actual !== "object" || actual === null) return false;
-    return Object.entries(expected).every(([key, value]) =>
-      replayValueMatches(value, (actual as Record<string, unknown>)[key]),
-    );
+
+  if (isReplayFields(expected)) {
+    if (!isReplayFields(actual)) return false;
+
+    return Object.entries(expected).every(([key, value]) => replayValueMatches(value, actual[key]));
   }
+
   return Object.is(expected, actual);
 }
 
-function frameRecord(frame: unknown): Record<string, unknown> | null {
-  return typeof frame === "object" && frame !== null ? (frame as Record<string, unknown>) : null;
+function frameRecord(frame: ReplayValue): ReplayFields | null {
+  return isReplayFields(frame) ? frame : null;
 }
 
-function materializeMessageIds(value: unknown, messageIds: ReadonlyMap<string, string>): unknown {
+function entryFrame(
+  entry: Exclude<ProviderReplayEntry, { readonly type: "runtime_exit" }>,
+): ReplayValue {
+  return isReplayValue(entry.frame) ? entry.frame : undefined;
+}
+
+function materializeMessageIds(
+  value: ReplayValue,
+  messageIds: ReadonlyMap<string, string>,
+): ReplayValue {
   if (Array.isArray(value)) return value.map((entry) => materializeMessageIds(entry, messageIds));
   const record = frameRecord(value);
+
   if (record === null) return value;
+
   return Object.fromEntries(
     Object.entries(record).map(([key, entry]) => [
       key,
-      typeof entry === "string" &&
+      Predicate.isString(entry) &&
       (key === "id" ||
         key === "messageID" ||
         key === "parentID" ||
@@ -137,7 +187,7 @@ export class OpenCodeReplayController {
     return this.cursor >= this.transcript.entries.length;
   }
   private readonly waiters = new Set<() => void>();
-  private failure: unknown = null;
+  private failure: { readonly cause: unknown } | null = null;
   private readonly transcript: ProviderReplayTranscript;
   private messageIds = new Map<string, string>();
 
@@ -145,14 +195,18 @@ export class OpenCodeReplayController {
     this.transcript = transcript;
   }
 
-  async expectOutbound(actual: unknown): Promise<void> {
+  async expectOutbound(actual: ReplayValue): Promise<void> {
     try {
       const entry = this.transcript.entries[this.cursor];
-      const expectedFrame = entry?.type === "expect_outbound" ? frameRecord(entry.frame) : null;
+
+      const expectedFrame =
+        entry?.type === "expect_outbound" ? frameRecord(entryFrame(entry)) : null;
+
       const actualFrame = frameRecord(actual);
       const messageIds = new Map(this.messageIds);
       let conflictingMessageId = false;
       const idKey = expectedFrame?.type === "session.promptAsync" ? "messageID" : "id";
+
       if (
         (expectedFrame?.type === "session.promptAsync" ||
           expectedFrame?.type === "session.prompt") &&
@@ -160,21 +214,25 @@ export class OpenCodeReplayController {
       ) {
         const recordedId = frameRecord(expectedFrame.input)?.[idKey];
         const actualId = frameRecord(actualFrame.input)?.[idKey];
+
         if (
-          typeof recordedId === "string" &&
-          typeof actualId === "string" &&
+          Predicate.isString(recordedId) &&
+          Predicate.isString(actualId) &&
           recordedId !== "<any>" &&
           recordedId !== "<workspace>" &&
           !messageIds.has(recordedId)
         ) {
           conflictingMessageId = [...messageIds.values()].includes(actualId);
+
           if (!conflictingMessageId) messageIds.set(recordedId, actualId);
         }
       }
+
       const expected =
         entry?.type === "expect_outbound"
-          ? materializeMessageIds(entry.frame, messageIds)
-          : (entry ?? null);
+          ? materializeMessageIds(entryFrame(entry), messageIds)
+          : undefined;
+
       if (
         conflictingMessageId ||
         entry?.type !== "expect_outbound" ||
@@ -183,10 +241,11 @@ export class OpenCodeReplayController {
         throw new OpenCodeReplayMismatchError({
           scenario: this.transcript.scenario,
           cursor: this.cursor,
-          expected,
+          expected: entry?.type === "expect_outbound" ? expected : (entry ?? null),
           actual,
         });
       }
+
       this.messageIds = messageIds;
       this.advance();
     } catch (cause) {
@@ -195,21 +254,26 @@ export class OpenCodeReplayController {
     }
   }
 
-  async response(operation: string): Promise<unknown> {
+  async response(operation: string): Promise<ReplayValue> {
     while (true) {
       this.throwFailure();
       const entry = this.transcript.entries[this.cursor];
+
       if (entry?.type === "emit_inbound") {
-        const frame = frameRecord(entry.frame);
+        const frame = frameRecord(entryFrame(entry));
+
         if (frame?.type === "sdk.response" && frame.operation === operation) {
           if (entry.afterMs !== undefined && entry.afterMs > 0) {
             await Effect.runPromise(Effect.sleep(Duration.millis(entry.afterMs)));
           }
+
           const data = materializeMessageIds(frame.data, this.messageIds);
           this.advance();
+
           return data;
         }
       }
+
       if (entry?.type === "runtime_exit") {
         const mismatch = new OpenCodeReplayMismatchError({
           scenario: this.transcript.scenario,
@@ -217,9 +281,11 @@ export class OpenCodeReplayController {
           expected: { type: "sdk.response", operation },
           actual: entry,
         });
+
         this.fail(mismatch);
         throw mismatch;
       }
+
       await this.changed();
     }
   }
@@ -228,7 +294,9 @@ export class OpenCodeReplayController {
     while (true) {
       this.throwFailure();
       const entry = this.transcript.entries[this.cursor];
-      if (entry?.type !== "emit_inbound" || frameRecord(entry.frame)?.type !== "sdk.event") return;
+
+      if (entry?.type !== "emit_inbound" || frameRecord(entryFrame(entry))?.type !== "sdk.event")
+        return;
       await this.changed();
     }
   }
@@ -237,6 +305,7 @@ export class OpenCodeReplayController {
   async untilInboundDelivered(): Promise<void> {
     while (true) {
       this.throwFailure();
+
       if (this.transcript.entries[this.cursor]?.type !== "emit_inbound") return;
       await this.changed();
     }
@@ -245,39 +314,49 @@ export class OpenCodeReplayController {
   async *events(
     signal?: AbortSignal,
     beforeEmit?: (label: string | undefined) => Promise<void>,
-  ): AsyncIterable<unknown> {
+  ): AsyncIterable<ReplayValue> {
     while (true) {
       if (signal?.aborted === true) return;
       this.throwFailure();
       const entry = this.transcript.entries[this.cursor];
+
       if (entry?.type === "emit_inbound") {
-        const frame = frameRecord(entry.frame);
+        const frame = frameRecord(entryFrame(entry));
+
         if (frame?.type === "sdk.event") {
           if (beforeEmit !== undefined) await beforeEmit(entry.label);
+
           if (entry.afterMs !== undefined && entry.afterMs > 0) {
             await Effect.runPromise(Effect.sleep(Duration.millis(entry.afterMs)));
           }
+
           const event = materializeMessageIds(frame.event, this.messageIds);
           this.advance();
           yield event;
           continue;
         }
       }
+
       if (entry?.type === "runtime_exit") {
         this.advance();
+
         if (entry.status === "success") {
           this.exited = true;
+
           return;
         }
+
         const mismatch = new OpenCodeReplayMismatchError({
           scenario: this.transcript.scenario,
           cursor: this.cursor - 1,
           expected: { status: "success" },
           actual: entry,
         });
+
         this.fail(mismatch);
         throw mismatch;
       }
+
       await this.changed(signal);
     }
   }
@@ -285,10 +364,13 @@ export class OpenCodeReplayController {
   assertComplete(): void {
     while (this.transcript.entries[this.cursor]?.type === "runtime_exit") {
       const exit = this.transcript.entries[this.cursor];
+
       if (exit?.type !== "runtime_exit" || exit.status !== "success") break;
       this.cursor += 1;
     }
+
     this.throwFailure();
+
     if (this.cursor !== this.transcript.entries.length) {
       throw new OpenCodeReplayIncompleteError({
         scenario: this.transcript.scenario,
@@ -300,23 +382,26 @@ export class OpenCodeReplayController {
 
   private advance(): void {
     this.cursor += 1;
+
     for (const waiter of this.waiters) waiter();
     this.waiters.clear();
   }
 
   private fail(cause: unknown): void {
-    this.failure = cause;
+    this.failure = { cause };
+
     for (const waiter of this.waiters) waiter();
     this.waiters.clear();
   }
 
   private throwFailure(): void {
-    if (this.failure !== null) throw this.failure;
+    if (this.failure !== null) throw this.failure.cause;
   }
 
   private changed(signal?: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
       let settled = false;
+
       const done = () => {
         if (settled) return;
         settled = true;
@@ -324,48 +409,67 @@ export class OpenCodeReplayController {
         this.waiters.delete(done);
         resolve();
       };
+
       this.waiters.add(done);
       signal?.addEventListener("abort", done, { once: true });
+
       if (signal?.aborted === true) done();
     });
   }
 }
 
+/** The SDK methods the replay client implements; the adapter reaches only these. */
+type ReplaySdkClient = {
+  readonly [Group in keyof OpencodeClient]?: {
+    readonly [Member in keyof OpencodeClient[Group]]?: OpencodeClient[Group][Member] extends (
+      ...args: never
+    ) => Promise<object>
+      ? (...args: never) => Promise<object>
+      : OpencodeClient[Group][Member];
+  };
+};
+
 function makeReplayClient(controller: OpenCodeReplayController): OpencodeClient {
-  const request = async (operation: string, input: unknown) => {
+  const request = async (operation: string, input: ReplayFields) => {
     await controller.expectOutbound({ type: operation, input });
+
     return { data: await controller.response(operation) };
   };
-  return {
+
+  const client: ReplaySdkClient = {
     event: {
-      subscribe: async (_input?: unknown, options?: { readonly signal?: AbortSignal }) => {
+      subscribe: async (_input?: ReplayFields, options?: { readonly signal?: AbortSignal }) => {
         await controller.expectOutbound({ type: "event.subscribe" });
+
         return { stream: controller.events(options?.signal) };
       },
     },
     session: {
-      create: (input: unknown) => request("session.create", input),
-      get: (input: unknown) => request("session.get", input),
-      children: (input: unknown) => request("session.children", input),
-      update: (input: unknown) => request("session.update", input),
-      messages: (input: unknown) => request("session.messages", input),
-      promptAsync: (input: unknown) => request("session.promptAsync", input),
-      abort: (input: unknown) => request("session.abort", input),
-      revert: (input: unknown) => request("session.revert", input),
-      unrevert: (input: unknown) => request("session.unrevert", input),
-      fork: (input: unknown) => request("session.fork", input),
+      create: (input: ReplayFields) => request("session.create", input),
+      get: (input: ReplayFields) => request("session.get", input),
+      children: (input: ReplayFields) => request("session.children", input),
+      update: (input: ReplayFields) => request("session.update", input),
+      messages: (input: ReplayFields) => request("session.messages", input),
+      promptAsync: (input: ReplayFields) => request("session.promptAsync", input),
+      abort: (input: ReplayFields) => request("session.abort", input),
+      revert: (input: ReplayFields) => request("session.revert", input),
+      unrevert: (input: ReplayFields) => request("session.unrevert", input),
+      fork: (input: ReplayFields) => request("session.fork", input),
     },
     permission: {
-      reply: (input: unknown) => request("permission.reply", input),
+      reply: (input: ReplayFields) => request("permission.reply", input),
     },
     question: {
-      reply: (input: unknown) => request("question.reply", input),
+      reply: (input: ReplayFields) => request("question.reply", input),
     },
     mcp: {
       status: () => request("mcp.status", {}),
-      add: (input: unknown) => request("mcp.add", input),
+      add: (input: ReplayFields) => request("mcp.add", input),
     },
-  } as unknown as OpencodeClient;
+  };
+
+  // SAFETY: the adapter calls only these SDK methods, always with plain JSON request objects, and reads only `data` and `stream`.
+  return client as OpencodeClient;
 }
 
 function layerOpenCodeReplayRuntime(transcript: OpenCodeSdkReplayTranscript) {
@@ -379,6 +483,7 @@ function layerOpenCodeReplayRuntime(transcript: OpenCodeSdkReplayTranscript) {
         }),
       );
       const client = makeReplayClient(controller);
+
       return OpenCodeRuntime.OpenCodeRuntime.of({
         startOpenCodeServerProcess: () =>
           Effect.fail(

@@ -13,9 +13,11 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   readonly renderTab: (tab: Tab) => ReactNode;
 }) {
   const [visited, setVisited] = useState<readonly Tab[]>(() => [props.selected]);
+
   if (!visited.includes(props.selected)) {
     setVisited([...visited, props.selected]);
   }
+
   return props.tabs.map((tab) =>
     visited.includes(tab) ? (
       <Activity key={tab} mode={tab === props.selected ? "visible" : "hidden"}>

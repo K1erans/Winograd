@@ -32,6 +32,7 @@ import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import { useNavigationTabOrder, useHiddenNavigationTabs } from "./navigation-tabs";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { FLOATING_TABS, floatingTabsMetrics } from "./floating-workspace-tabs";
+import { Predicate } from "effect";
 
 // Matches RAIL_WIDTH in the native rail.
 export const ANDROID_WORKSPACE_RAIL_WIDTH = 72;
@@ -73,7 +74,8 @@ const NativeNavigation = requireNativeView<NativeNavigationProps>("T3WorkspaceNa
 
 function nativeColor(value: string) {
   const color = processColor(value);
-  return typeof color === "number" ? color : 0;
+
+  return Predicate.isNumber(color) ? color : 0;
 }
 
 export function AndroidWorkspaceNavigation(props: {
@@ -104,8 +106,10 @@ export function AndroidWorkspaceNavigation(props: {
   const rail = Boolean(props.rail);
   const floating = !rail && Boolean(props.floating);
   const tabs = [...visibleNavigationTabs(order, hidden, rail ? 5 : 4), "settings" as const];
+
   const { containerColor, indicatorColor, selectedColor, unselectedColor } =
     androidWorkspaceNavigationColors(colors, rail, floating);
+
   const selectedTab = selectedNavigationTab(
     order,
     workspace.state.selectedTab,
@@ -113,11 +117,14 @@ export function AndroidWorkspaceNavigation(props: {
     hidden,
     rail ? 5 : 4,
   );
+
   // FloatingWorkspaceTabs starts the bar at the left inset, so a cutout narrows the room.
   const barWidth =
     (props.paneWidth ?? window.width) -
     (Math.max(insets.left, FLOATING_TABS.edge) - FLOATING_TABS.edge);
+
   const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, barWidth, props.fillWidth);
+
   if (!rail && keyboardVisible) return null;
 
   return (
@@ -155,11 +162,13 @@ export function AndroidWorkspaceNavigation(props: {
         onTabSelected={(event) => {
           Keyboard.dismiss();
           const tab = event.nativeEvent.tab;
+
           if (tab !== "settings") workspace.dispatch({ type: "select", tab });
           // Reset the root stack even when a nested settings navigator has focus.
           // The provider renders inside the root stack's layout, so the container's root state is
           // that stack's current state.
           const rootState = rootNavigationRef.getRootState();
+
           if (root && rootState) {
             navigation.dispatch({
               ...CommonActions.reset(
@@ -168,6 +177,7 @@ export function AndroidWorkspaceNavigation(props: {
               target: root.key,
             });
           }
+
           props.onSelect?.();
         }}
         onNewThread={() => {
@@ -197,6 +207,7 @@ export function FloatingWorkspaceTabs(props: {
   readonly onSelect?: () => void;
 }) {
   const insets = useSafeAreaInsets();
+
   return (
     <View
       pointerEvents="box-none"

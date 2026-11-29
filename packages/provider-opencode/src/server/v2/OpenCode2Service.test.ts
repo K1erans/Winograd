@@ -10,12 +10,20 @@ import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { replaceOutdatedService } from "./OpenCode2Service.ts";
 
 const service = vi.hoisted(() => ({ discover: vi.fn(), stop: vi.fn(), ensure: vi.fn() }));
+
 vi.mock("@opencode/client/effect/service", () => ({ Service: service }));
 
-const runtimeWithBinaryVersion = (stdout: string) =>
-  ({
+const runtimeWithBinaryVersion = (stdout: string): OpenCodeRuntime.OpenCodeRuntime["Service"] =>
+  OpenCodeRuntime.OpenCodeRuntime.of({
     runOpenCodeCommand: () => Effect.succeed({ stdout, stderr: "", code: 0 }),
-  }) as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"];
+    startOpenCodeServerProcess: () => Effect.die("unused test method"),
+    connectToOpenCodeServer: () => Effect.die("unused test method"),
+    createOpenCodeSdkClient: () => {
+      throw new Error("unused test method");
+    },
+    loadOpenCodeInventory: () => Effect.die("unused test method"),
+    loadOpenCodeSkills: () => Effect.die("unused test method"),
+  });
 
 it.layer(NodeServices.layer)("replaceOutdatedService", (it) => {
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
@@ -29,17 +37,20 @@ it.layer(NodeServices.layer)("replaceOutdatedService", (it) => {
         yield* fileSystem.makeDirectory(binDirectory);
         yield* fileSystem.writeFileString(path.join(binDirectory, "opencode"), "");
         yield* fileSystem.chmod(path.join(binDirectory, "opencode"), 0o755);
+
         const environment = {
           HOME: home,
           PATH: binDirectory,
           OPENCODE_CONFIG_DIR: home,
           ELECTRON_RUN_AS_NODE: "1",
         };
+
         yield* fileSystem.writeFileString(
           path.join(home, "service.json"),
           JSON.stringify({ env: { PATH: "/nowhere", XDG_STATE_HOME: "/elsewhere" } }),
         );
         const file = path.join(home, ".local", "state", "opencode", "service.json");
+
         const run = (binary: string, serverUrl = "http://127.0.0.1:49374") =>
           replaceOutdatedService({
             binaryPath: "opencode",
@@ -51,8 +62,10 @@ it.layer(NodeServices.layer)("replaceOutdatedService", (it) => {
               runtimeWithBinaryVersion(binary),
             ),
           );
+
         service.stop.mockReturnValue(Effect.void);
         service.ensure.mockReturnValue(Effect.void);
+
         const outdated = (options: { readonly version?: string }) =>
           Effect.succeed(
             options.version === undefined ? { url: "http://0.0.0.0:49374" } : undefined,
@@ -70,6 +83,7 @@ it.layer(NodeServices.layer)("replaceOutdatedService", (it) => {
         ]) {
           yield* run("opencode v2.2.5", elsewhere);
         }
+
         expect(service.discover).toHaveBeenCalledWith({ file });
         service.discover.mockReturnValue(Effect.succeed({ url: "http://0.0.0.0" }));
         yield* run("opencode v2.2.5", "https://127.0.0.1");

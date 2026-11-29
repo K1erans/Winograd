@@ -10,6 +10,7 @@ describe("generate highlights", () => {
   // @pierre/highlights without regenerating would mislabel every token.
   it("matches the installed @pierre/highlights", async () => {
     const data = await computeHighlightsData();
+
     const nativeSource = NodeFS.readFileSync(
       NodePath.resolve(
         import.meta.dirname,

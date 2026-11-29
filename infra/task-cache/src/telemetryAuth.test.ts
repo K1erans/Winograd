@@ -6,8 +6,10 @@ import { authorize, ISSUER } from "../vendor/vite-plus-remote-cache-cloudflare/s
 it("accepts signed stacked PR telemetry without granting cache writes or trusting another repository", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(1_000_000);
+
   try {
     const { publicKey, privateKey } = await generateKeyPair("RS256");
+
     const scope = {
       scope_id: "t3code",
       endpoint: "https://cache.example/projects/t3code",
@@ -18,6 +20,7 @@ it("accepts signed stacked PR telemetry without granting cache writes or trustin
       writes_enabled: 0,
       pull_requests: 0,
     };
+
     const token = async (repository_id: string, audience = scope.endpoint) =>
       new SignJWT({
         repository_id,
@@ -36,16 +39,20 @@ it("accepts signed stacked PR telemetry without granting cache writes or trustin
         .setNotBefore(1000)
         .setExpirationTime(1600)
         .sign(privateKey);
+
     const request = (token: string) =>
       new Request(scope.endpoint, { headers: { Authorization: `Bearer ${token}` } });
+
     const keys = async () => publicKey;
     const valid = request(await token("123"));
+
     const allowed = {
       ...scope,
       writes_enabled: 1,
       pull_requests: 1,
       branch: "refs/heads/feature/parent",
     };
+
     expect(
       await authorizeCacheWrite(
         request(await token("123", "https://ci-reader:secret@cache.example/projects/t3code")),

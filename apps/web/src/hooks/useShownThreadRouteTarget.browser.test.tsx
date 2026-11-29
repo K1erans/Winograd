@@ -14,12 +14,14 @@ import { useShownThreadRouteTarget } from "./useShownThreadRouteTarget";
 
 function ShownThread() {
   const { shownTarget } = useShownThreadRouteTarget();
+
   const label =
     shownTarget === null
       ? "none"
       : shownTarget.kind === "server"
         ? shownTarget.threadRef.threadId
         : shownTarget.draftId;
+
   return (
     <>
       <output>{label}</output>
@@ -30,17 +32,22 @@ function ShownThread() {
 
 function createAppRouter(initialPath: string) {
   const rootRoute = createRootRoute({ component: ShownThread });
+
   const threadRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "$environmentId/$threadId",
   });
+
   const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "settings" });
+
   const settingsGeneralRoute = createRoute({
     getParentRoute: () => settingsRoute,
     path: "general",
   });
+
   const usageRoute = createRoute({ getParentRoute: () => rootRoute, path: "usage" });
   const newRoute = createRoute({ getParentRoute: () => rootRoute, path: "new" });
+
   return createRouter({
     routeTree: rootRoute.addChildren([
       threadRoute,

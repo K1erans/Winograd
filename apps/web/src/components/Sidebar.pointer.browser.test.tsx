@@ -1,4 +1,3 @@
-import type { SensorProps } from "@dnd-kit/core";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { fakeTimers } from "../../test/render";
 import { SidebarPointerSensor } from "./Sidebar.pointer";
@@ -28,15 +27,19 @@ function gesture(
     onAbort: vi.fn(),
     onPending: vi.fn(),
   };
+
   const onFinish = vi.fn();
-  const props = {
+
+  const props: ConstructorParameters<typeof SidebarPointerSensor>[0] = {
     active: "thread",
     event: pointer("pointerdown"),
     options: { distance: 6, onAttach: vi.fn(), onFinish, ...extraOptions },
     ...callbacks,
-  } as unknown as SensorProps<ConstructorParameters<typeof SidebarPointerSensor>[0]["options"]>;
+  };
+
   const sensor = new SidebarPointerSensor(props);
   sensors.push(sensor);
+
   return { sensor, onFinish, ...callbacks };
 }
 
@@ -49,6 +52,7 @@ function setup() {
     document.dispatchEvent(pointer("pointerdown"));
     vi.runAllTimers();
   });
+
   return stack;
 }
 

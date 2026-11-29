@@ -11,8 +11,20 @@ import {
 import "./PickPreload.ts";
 
 const ipcListeners = vi.hoisted(() => new Map<string, Array<(...args: unknown[]) => void>>());
-const ipcSend = vi.hoisted(() => ({ calls: [] as unknown[][] }));
-const pageElementContext = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
+const ipcSend = vi.hoisted(() => ({ calls: new Array<Array<unknown>>() }));
+
+/** The page shares the preload's world, so it can hand back any value at all. */
+type PageReport =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | (() => string)
+  | ReadonlyArray<PageReport>
+  | { readonly [key: string]: PageReport };
+
+const pageElementContext = vi.hoisted(() => vi.fn(async (): Promise<PageReport> => null));
 
 vi.mock("electron", () => ({
   ipcRenderer: {
@@ -39,17 +51,23 @@ const startAnnotation = (): ShadowRoot => {
   );
   // jsdom has no popover API.
   HTMLElement.prototype.showPopover ??= () => {};
+
   HTMLElement.prototype.hidePopover ??= () => {};
+
   // jsdom has no adoptedStyleSheets.
   for (const target of [Document.prototype, ShadowRoot.prototype]) {
     if (!("adoptedStyleSheets" in target)) {
       Object.defineProperty(target, "adoptedStyleSheets", { value: [], writable: true });
     }
   }
+
   using attachShadow = vi.spyOn(Element.prototype, "attachShadow");
+
   for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? []) listener({}, undefined, false);
   const shadowRoot = attachShadow.mock.results[0]?.value;
+
   if (!(shadowRoot instanceof ShadowRoot)) throw new Error("annotation overlay did not start");
+
   return shadowRoot;
 };
 
@@ -61,30 +79,40 @@ const pickAndAttach = async (element: Element) => {
   element.dispatchEvent(
     new PointerEvent("pointerdown", { button: 0, clientX: 100, clientY: 100, bubbles: true }),
   );
+
   const attach = Array.from(shadowRoot.querySelectorAll("button")).find(
     (button) => button.textContent === "Attach",
   );
+
   const listenerIndex = listeners.mock.contexts.findIndex(
     (target, index) => target === attach && listeners.mock.calls[index]?.[0] === "click",
   );
+
   const listener = listeners.mock.calls[listenerIndex]?.[1];
-  if (!attach || typeof listener !== "function") throw new Error("Attach listener not found");
+
+  if (!attach || !Predicate.isFunction(listener)) throw new Error("Attach listener not found");
   // The DOM test environment has no native input source.
+  // SAFETY: the Attach click handler reads only `isTrusted`.
   listener.call(attach, { isTrusted: true } as MouseEvent);
 
   await vi.waitFor(() =>
     expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(true),
   );
+
   const [, annotation] =
     ipcSend.calls.find(([channel]) => channel === ELEMENT_PICKED_CHANNEL) ?? [];
+
+  // SAFETY: the preload sends a PreviewAnnotationPayload on ELEMENT_PICKED_CHANNEL.
   return (annotation as PreviewAnnotationPayload | undefined)?.elements[0]?.element;
 };
 
 it("switches tools from the keyboard after a toolbar button is clicked", () => {
   const shadowRoot = startAnnotation();
+
   const region = Array.from(shadowRoot.querySelectorAll("button")).find(
     (button) => button.textContent === "Region",
   );
+
   if (!region) throw new Error("Region toolbar button not found");
 
   region.focus();
@@ -144,8 +172,7 @@ it("asks once to stop a recording that a submission is waiting on", () => {
 
   for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? [])
     listener({}, undefined, false, voice);
-  // SAFETY: the spy wraps Element.prototype.attachShadow, and starting a pick attaches the
-  // overlay's shadow root first, so the first result is that ShadowRoot.
+  // SAFETY: starting the annotation attaches its overlay's shadow root first.
   const shadowRoot = attachShadow.mock.results[0]?.value as ShadowRoot;
 
   const recording = (level: number) => {
@@ -186,11 +213,12 @@ it("asks once to stop a recording that a submission is waiting on", () => {
   const listener = listeners.mock.calls[listenerIndex]?.[1];
 
   if (!attach || !Predicate.isFunction(listener)) throw new Error("Attach listener not found");
-  // SAFETY: the Attach click handler reads only the event's isTrusted flag.
+  // SAFETY: the Attach click handler reads only `isTrusted`.
   listener.call(attach, { isTrusted: true } as MouseEvent);
   recording(0.2);
   recording(0.3);
 
+  // SAFETY: every voice event the preload sends names its action.
   const stops = ipcSend.calls.filter(
     ([channel, event]) =>
       channel === ANNOTATION_VOICE_EVENT_CHANNEL &&
@@ -204,6 +232,7 @@ it("asks once to stop a recording that a submission is waiting on", () => {
 it("keeps the tool while typing a tool key in the comment", () => {
   const shadowRoot = startAnnotation();
   const comment = shadowRoot.querySelector("textarea");
+
   if (!comment) throw new Error("comment textarea not found");
 
   comment.focus();
@@ -217,9 +246,11 @@ it("keeps comment keystrokes away from the page's capture-phase shortcuts", () =
   window.addEventListener("keydown", pageShortcut, { capture: true });
   const shadowRoot = startAnnotation();
   const comment = shadowRoot.querySelector("textarea");
+
   if (!comment) throw new Error("comment textarea not found");
 
   comment.focus();
+
   const space = new KeyboardEvent("keydown", {
     key: " ",
     code: "Space",
@@ -227,6 +258,7 @@ it("keeps comment keystrokes away from the page's capture-phase shortcuts", () =
     cancelable: true,
     composed: true,
   });
+
   comment.dispatchEvent(space);
   window.removeEventListener("keydown", pageShortcut, { capture: true });
 
@@ -237,6 +269,7 @@ it("keeps comment keystrokes away from the page's capture-phase shortcuts", () =
 it("keeps the annotation when Escape dismisses an IME candidate in the comment", () => {
   const shadowRoot = startAnnotation();
   const comment = shadowRoot.querySelector("textarea");
+
   if (!comment) throw new Error("comment textarea not found");
 
   comment.value = "draft";
@@ -265,10 +298,12 @@ it.each([
     ipcSend.calls.length = 0;
     const card = document.body.appendChild(document.createElement("div"));
     const pickedRect = new DOMRect(40, 60, 200, 120);
+
     // Browsers report a detached element at 0x0 in the corner.
     using _rect = vi
       .spyOn(card, "getBoundingClientRect")
       .mockImplementation(() => (card.isConnected ? pickedRect : new DOMRect()));
+
     document.elementsFromPoint = () => [card];
     using listeners = vi.spyOn(HTMLButtonElement.prototype, "addEventListener");
     const shadowRoot = startAnnotation();
@@ -278,27 +313,37 @@ it.each([
     );
     // A polling page re-renders while the comment is written and replaces the picked node.
     card.replaceWith(document.createElement("div"));
+
     if (scrolled) window.dispatchEvent(new Event("scroll"));
+
     const attach = Array.from(shadowRoot.querySelectorAll("button")).find(
       (button) => button.textContent === "Attach",
     );
+
     if (!attach) throw new Error("Attach button not found");
     attach.click();
     expect(attach.disabled).toBe(false);
     expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(false);
+
     const listenerIndex = listeners.mock.contexts.findIndex(
       (target, index) => target === attach && listeners.mock.calls[index]?.[0] === "click",
     );
+
     const listener = listeners.mock.calls[listenerIndex]?.[1];
-    if (typeof listener !== "function") throw new Error("Attach click listener not found");
+
+    if (!Predicate.isFunction(listener)) throw new Error("Attach click listener not found");
     // The DOM test environment has no native input source.
+    // SAFETY: the Attach click handler reads only `isTrusted`.
     listener.call(attach, { isTrusted: true } as MouseEvent);
 
     await vi.waitFor(() =>
       expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(true),
     );
+
     const [, annotation] =
       ipcSend.calls.find(([channel]) => channel === ELEMENT_PICKED_CHANNEL) ?? [];
+
+    // SAFETY: the preload sends a PreviewAnnotationPayload on ELEMENT_PICKED_CHANNEL.
     expect((annotation as { elements: Array<{ rect: unknown }> }).elements[0]?.rect).toEqual(rect);
   },
 );

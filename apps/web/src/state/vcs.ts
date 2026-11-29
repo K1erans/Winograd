@@ -16,11 +16,14 @@ export const vcsActionManager = createVcsActionManager(connectionAtomRuntime);
 export const chatGitStatusAtom = Atom.family((status: ReturnType<typeof vcsEnvironment.status>) =>
   Atom.map(status, (result) => {
     const data = AsyncResult.getOrElse(result, () => null);
+
     if (data === null) return null;
     const { isRepo, refName, hasWorkingTreeChanges, pr } = data;
+
     return { isRepo, refName, hasWorkingTreeChanges, pr };
   }).pipe(Atom.withEquality(Equal.equals)),
 );
+
 export const NO_CHAT_GIT_STATUS_ATOM: ReturnType<typeof chatGitStatusAtom> = Atom.make(null);
 
 /**

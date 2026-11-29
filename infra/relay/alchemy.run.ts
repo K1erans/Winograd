@@ -37,6 +37,7 @@ export default Alchemy.Stack(
     const observability = yield* RelayObservability;
     const mobileSourceMapsUploadCredentials = yield* MobileSourceMapsUploadCredentials;
     const api = yield* RelayWorker.Api;
+
     if (isPreviewStage(stage)) {
       const { managedEndpointZoneName } = yield* RelayDeploymentConfig;
       yield* PreviewTunnelSweep("PreviewTunnelSweep", {
@@ -45,6 +46,7 @@ export default Alchemy.Stack(
         workerName: api.workerName,
       });
     }
+
     yield* PublishClientConfig({
       url: api.url,
       mobileTracingUrl: observability.traces.otelTracesEndpoint,

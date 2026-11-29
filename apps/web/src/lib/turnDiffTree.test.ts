@@ -15,6 +15,7 @@ describe("buildTurnDiffTree", () => {
     expect(tree.map((node) => node.name)).toEqual(["dir2", "dir10", "file2.ts", "file10.ts"]);
     const directory = tree[0];
     expect(directory?.kind).toBe("directory");
+
     if (directory?.kind !== "directory") throw new Error("Expected a directory");
     expect(directory.children.map((node) => node.name)).toEqual(["file2.ts", "file10.ts"]);
   });

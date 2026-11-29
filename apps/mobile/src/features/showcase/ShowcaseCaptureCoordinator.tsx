@@ -58,6 +58,7 @@ import { settingsNavigationState } from "../settings/settings-navigation";
 import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
 
 const SHOWCASE_ENABLED = process.env.EXPO_PUBLIC_SHOWCASE === "1";
+
 // Native launch requests (pairing links, scene switches) have no change event.
 const NATIVE_POLL_MS = 250;
 const READY_SETTLE_MS = 500;
@@ -68,11 +69,13 @@ let readyScene: ShowcaseScene | null = null;
 function setReadyScene(scene: ShowcaseScene | null): void {
   if (readyScene === scene) return;
   readyScene = scene;
+
   for (const listener of readySceneListeners) listener();
 }
 
 function subscribeToReadyScene(listener: () => void): () => void {
   readySceneListeners.add(listener);
+
   return () => readySceneListeners.delete(listener);
 }
 
@@ -87,6 +90,7 @@ interface Run {
 
 function cancelRun(run: Run | null): null {
   if (run) run.cancelled = true;
+
   return null;
 }
 
@@ -96,6 +100,7 @@ function showcaseNavigationAction(
   rootState: NavigationState,
 ): NavigationAction {
   const params = { environmentId, threadId: SHOWCASE_THREAD_ID };
+
   switch (scene) {
     case "threads":
       return StackActions.popToTop();
@@ -137,6 +142,7 @@ export function installShowcaseCapture(
     closeMenu(): void;
     setToolsButtonVisible(visible: boolean): void;
   }>("ExpoDevMenu");
+
   // The dev menu can open after bundle loading and block orientation requests.
   const devMenuTimer = setInterval(() => {
     devMenu?.closeMenu();
@@ -144,6 +150,7 @@ export function installShowcaseCapture(
   }, 1_000);
 
   const orientation = getNativeShowcaseOrientation();
+
   if (orientation === null) {
     orientationSettled = true;
   } else {
@@ -176,13 +183,16 @@ export function installShowcaseCapture(
   const readNativeRequests = () => {
     if (!launchRequestRead) {
       const pairingUrls = getNativeShowcasePairingUrls();
+
       if (pairingUrls.length > 0) {
         launchRequestRead = true;
         requestedTheme = getNativeShowcaseTheme();
         pair(pairingUrls);
       }
     }
+
     const scene = getNativeShowcaseScene();
+
     if (scene && scene !== requestedScene) {
       requestedScene = scene;
       // Draws belong to their scene request; revisiting review must wait for its new surface.
@@ -196,15 +206,18 @@ export function installShowcaseCapture(
       appAtomRegistry.get(environmentProjects.projectsAtom),
       Date.now(),
     );
+
     if (pendingTaskList.length !== SHOWCASE_PENDING_TASK_DEFINITIONS.length) return;
     const run: Run = { cancelled: false, done: false };
     pendingTasks = run;
+
     for (const task of pendingTaskList) holdEditingQueuedMessage(task.messageId);
     void Promise.all(
       pendingTaskList.map((task) =>
         retryShowcaseOperation(
           async () => {
             await enqueueThreadOutboxMessage(task);
+
             return true;
           },
           { isCancelled: isCancelled(run) },
@@ -224,20 +237,26 @@ export function installShowcaseCapture(
     void retryShowcaseOperation(
       async () => {
         const now = Date.now();
+
         const activity = buildShowcaseAgentActivity(
           appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
           appAtomRegistry.get(environmentProjects.projectsAtom),
           now,
         );
+
         const outcome =
           activity === null
             ? "fixture threads not loaded"
             : await stageShowcaseAgentActivity(activity, now);
+
         if (outcome === true) return true;
+
         if (outcome !== lastOutcome) {
           console.warn(`[showcase] agent activity not staged: ${outcome}`);
         }
+
         lastOutcome = outcome;
+
         return false;
       },
       { isCancelled: isCancelled(run), attemptTimeoutMs: 60_000 },
@@ -252,12 +271,16 @@ export function installShowcaseCapture(
     if (readiness?.key === key) return;
     readiness?.cancel();
     readiness = null;
+
     if (key === null || scene === null) {
       setReadyScene(null);
+
       return;
     }
+
     if (scene === "terminal") Keyboard.dismiss();
     let frame: number | null = null;
+
     // Two frames after the settle delay so the scene has been drawn, not just committed.
     const settleTimer = setTimeout(() => {
       frame = requestAnimationFrame(() => {
@@ -268,10 +291,12 @@ export function installShowcaseCapture(
         });
       });
     }, READY_SETTLE_MS);
+
     readiness = {
       key,
       cancel: () => {
         clearTimeout(settleTimer);
+
         if (frame !== null) cancelAnimationFrame(frame);
       },
     };
@@ -284,6 +309,7 @@ export function installShowcaseCapture(
     const storedPreferences = AsyncResult.isSuccess(preferences) ? preferences.value : null;
     const themeIds = resolveMobileThemeIds(storedPreferences ?? {});
     const themeApplied = isShowcaseThemeApplied({ launchRequestRead, requestedTheme, themeIds });
+
     // The write patches preferences optimistically, so the step it triggers
     // already sees the theme applied. A failed save rolls the patch back, and
     // the next step writes again.
@@ -294,27 +320,32 @@ export function installShowcaseCapture(
         createMobileThemePairPatch(requestedTheme),
       );
     }
+
     const themeId = themeIds[resolveThemeAppearance(storedPreferences)];
 
     const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
     const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
     const showcaseThread = threads.find((thread) => String(thread.id) === SHOWCASE_THREAD_ID);
+
     const hasServerFixture =
       appAtomRegistry.get(workspaceConnections.stateAtom).hasReadyEnvironment &&
       appAtomRegistry.get(workspaceConnections.environmentsAtom).length >= 3 &&
       projects.length >= 3 &&
       showcaseThread !== undefined;
+
     if (hasServerFixture && pendingTasks === null) seedPendingTasks();
     const hasFixture = hasServerFixture && pendingTasks?.done === true;
 
     const navigationReady = rootNavigationRef.isReady();
     const rootState = navigationReady ? rootNavigationRef.getRootState() : undefined;
+
     const scene = rootState
       ? showcaseSceneOnScreen(requestedScene, pathnameFromState(rootState))
       : null;
 
     if (requestedScene !== null && hasFixture && showcaseThread && rootState) {
       const navigation = { requestedScene, scene, thread: showcaseThread };
+
       // Arriving forgets the target, so leaving the scene again navigates back.
       if (scene === requestedScene) {
         lastNavigation = null;
@@ -358,13 +389,18 @@ export function installShowcaseCapture(
   // the current one finishes instead of interleaving with it.
   let stepping = false;
   let stepAgain = false;
+
   function evaluate() {
     if (disposed) return;
+
     if (stepping) {
       stepAgain = true;
+
       return;
     }
+
     stepping = true;
+
     try {
       do {
         stepAgain = false;
@@ -384,6 +420,7 @@ export function installShowcaseCapture(
     subscribeToShowcaseRenderSignal(evaluate),
     rootNavigationRef.addListener("state", evaluate),
   ];
+
   const appearanceSubscription = Appearance.addChangeListener(evaluate);
   const pollTimer = setInterval(evaluate, NATIVE_POLL_MS);
   evaluate();
@@ -393,6 +430,7 @@ export function installShowcaseCapture(
     clearInterval(devMenuTimer);
     clearInterval(pollTimer);
     appearanceSubscription.remove();
+
     for (const unsubscribe of unsubscribers) unsubscribe();
     pendingTasks = cancelRun(pendingTasks);
     agentActivity = cancelRun(agentActivity);
@@ -405,7 +443,9 @@ export function installShowcaseCapture(
 /** The capture harness waits for this marker before taking a screenshot. */
 export function ShowcaseReadyMarker() {
   const scene = useSyncExternalStore(subscribeToReadyScene, getReadyScene, getReadyScene);
+
   if (scene === null) return null;
+
   return (
     <View
       pointerEvents="none"

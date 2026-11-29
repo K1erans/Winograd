@@ -20,21 +20,26 @@ test(
 
     await browser.evaluate(() => {
       const target = document.querySelector('input[type="file"]')?.parentElement;
+
       if (!target) throw new Error("No theme file drop target");
 
       const gate = Promise.withResolvers<void>();
+
       const theme = JSON.stringify({
         version: 1,
         name: "Earlier theme",
         appearance: "dark",
         colors: { accent: "#734ee4" },
       });
+
       const first = new File([theme], "earlier.json", { type: "application/json" });
       const text = File.prototype.text;
       File.prototype.text = function () {
         if (this.name === first.name) return gate.promise.then(() => theme);
+
         return text.call(this);
       };
+
       window.releaseOldThemeRead = gate.resolve;
 
       const drop = (file: File) => {
@@ -44,8 +49,10 @@ test(
           new DragEvent("drop", { dataTransfer: files, bubbles: true, cancelable: true }),
         );
       };
+
       drop(first);
       drop(new File([" ".repeat(300_000)], "replacement.json", { type: "application/json" }));
+
       return null;
     });
 
@@ -56,6 +63,7 @@ test(
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
       );
+
       return null;
     });
     await app.screenshot("dialog-after-earlier-theme-read-finishes");

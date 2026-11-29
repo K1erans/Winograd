@@ -11,8 +11,10 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { grokProbeEnvironment } from "./probeEnvironment.ts";
+import { Predicate } from "effect";
 
 const GROK_SKILLS_PROBE_TIMEOUT_MS = 4_000;
+
 // The composer's chip rule, anchored to the message start, so `$25` never names a skill.
 const LEADING_SKILL_MENTION = new RegExp(`^\\s*${SKILL_MENTION_PATTERN.source}`, "u");
 
@@ -21,7 +23,9 @@ export function leadingGrokSkillMention(
   text: string,
 ): { readonly name: string; readonly rest: string } | undefined {
   const match = LEADING_SKILL_MENTION.exec(text);
+
   if (match?.[2] === undefined) return undefined;
+
   return { name: match[2], rest: text.slice(match[0].length) };
 }
 
@@ -37,49 +41,86 @@ class GrokSkillsProbeError extends Schema.TaggedError<GrokSkillsProbeError>()(
   override get message(): string {
     const location = this.cwd === undefined ? "" : ` for '${this.cwd}'`;
     const exitCode = this.exitCode === undefined ? "" : ` with exit code ${this.exitCode}`;
+
     return `\`grok inspect --json\` failed during ${this.stage}${location}${exitCode}.`;
   }
 }
 
+const GrokInspectSkillSourceSchema = Schema.Struct({
+  type: Schema.optional(Schema.Unknown),
+  path: Schema.optional(Schema.Unknown),
+});
+
+const GrokInspectSkillEntrySchema = Schema.Struct({
+  name: Schema.optional(Schema.Unknown),
+  description: Schema.optional(Schema.Unknown),
+  userInvocable: Schema.optional(Schema.Unknown),
+  source: Schema.optional(Schema.Unknown),
+});
+
+const GrokInspectOutputSchema = Schema.Struct({
+  skills: Schema.Array(Schema.Unknown),
+});
+
+const decodeGrokInspectOutput = Schema.decodeUnknownOption(
+  Schema.fromJsonString(GrokInspectOutputSchema),
+);
+
+const decodeGrokInspectSkillEntry = Schema.decodeUnknownOption(GrokInspectSkillEntrySchema);
+const decodeGrokInspectSkillSource = Schema.decodeUnknownOption(GrokInspectSkillSourceSchema);
+
+interface ServerProviderSkillDraft {
+  name: string;
+  path: string;
+  enabled: boolean;
+  scope?: string;
+  description?: string;
+}
+
 function decodeGrokInspectSkills(stdout: string): ReadonlyArray<ServerProviderSkill> | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch {
-    return undefined;
-  }
-  if (typeof parsed !== "object" || parsed === null) {
-    return undefined;
-  }
-  const entries = (parsed as Record<string, unknown>).skills;
-  if (!Array.isArray(entries)) {
+  const decodedOutput = decodeGrokInspectOutput(stdout);
+
+  if (Option.isNone(decodedOutput)) {
     return undefined;
   }
 
   const skillsByName = new Map<string, ServerProviderSkill>();
-  for (const entry of entries) {
-    if (typeof entry !== "object" || entry === null) {
+
+  for (const entry of decodedOutput.value.skills) {
+    const decodedEntry = decodeGrokInspectSkillEntry(entry);
+
+    if (Option.isNone(decodedEntry)) {
       continue;
     }
-    const record = entry as Record<string, unknown>;
-    const name = typeof record.name === "string" ? record.name.trim() : "";
-    const source =
-      typeof record.source === "object" && record.source !== null
-        ? (record.source as Record<string, unknown>)
-        : undefined;
-    const path = typeof source?.path === "string" ? source.path.trim() : "";
+
+    const record = decodedEntry.value;
+    const name = Predicate.isString(record.name) ? record.name.trim() : "";
+    const decodedSource = decodeGrokInspectSkillSource(record.source);
+    const source = Option.isSome(decodedSource) ? decodedSource.value : undefined;
+    const path = Predicate.isString(source?.path) ? source.path.trim() : "";
+
     if (!name || !path) {
       continue;
     }
-    const scope = typeof source?.type === "string" ? source.type.trim() : "";
-    const description = typeof record.description === "string" ? record.description.trim() : "";
-    skillsByName.set(name, {
+
+    const scope = Predicate.isString(source?.type) ? source.type.trim() : "";
+    const description = Predicate.isString(record.description) ? record.description.trim() : "";
+
+    const skill: ServerProviderSkillDraft = {
       name,
       path,
       enabled: record.userInvocable !== false,
-      ...(scope ? { scope } : {}),
-      ...(description ? { description } : {}),
-    });
+    };
+
+    if (scope) {
+      skill.scope = scope;
+    }
+
+    if (description) {
+      skill.description = description;
+    }
+
+    skillsByName.set(name, skill);
   }
 
   return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));
@@ -92,26 +133,26 @@ export const discoverGrokSkills = Effect.fn("discoverGrokSkills")(function* (
 ) {
   const command = grokSettings.binaryPath || "grok";
   const probeEnvironment = grokProbeEnvironment(environment);
+
   const inspectResult = yield* Effect.gen(function* () {
     const spawnCommand = yield* resolveSpawnCommand(command, ["inspect", "--json"], {
       env: probeEnvironment,
     });
+
     return yield* spawnAndCollect(
       command,
-      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-        ...(cwd ? { cwd } : {}),
-        env: probeEnvironment,
-        shell: spawnCommand.shell,
-      }),
+      ChildProcess.make(
+        spawnCommand.command,
+        spawnCommand.args,
+        cwd
+          ? { cwd, env: probeEnvironment, shell: spawnCommand.shell }
+          : { env: probeEnvironment, shell: spawnCommand.shell },
+      ),
     );
   }).pipe(
     Effect.mapError(
       (cause) =>
-        new GrokSkillsProbeError({
-          stage: "spawn",
-          ...(cwd ? { cwd } : {}),
-          cause,
-        }),
+        new GrokSkillsProbeError(cwd ? { stage: "spawn", cwd, cause } : { stage: "spawn", cause }),
     ),
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs("grok", GROK_SKILLS_PROBE_TIMEOUT_MS, environment),
@@ -119,25 +160,24 @@ export const discoverGrokSkills = Effect.fn("discoverGrokSkills")(function* (
   );
 
   if (Option.isNone(inspectResult)) {
-    return yield* new GrokSkillsProbeError({
-      stage: "timeout",
-      ...(cwd ? { cwd } : {}),
-    });
+    return yield* new GrokSkillsProbeError(cwd ? { stage: "timeout", cwd } : { stage: "timeout" });
   }
+
   const output = inspectResult.value;
+
   if (output.code !== 0) {
-    return yield* new GrokSkillsProbeError({
-      stage: "exit",
-      ...(cwd ? { cwd } : {}),
-      exitCode: output.code,
-    });
+    return yield* new GrokSkillsProbeError(
+      cwd
+        ? { stage: "exit", cwd, exitCode: output.code }
+        : { stage: "exit", exitCode: output.code },
+    );
   }
+
   const skills = decodeGrokInspectSkills(output.stdout);
+
   if (!skills) {
-    return yield* new GrokSkillsProbeError({
-      stage: "decode",
-      ...(cwd ? { cwd } : {}),
-    });
+    return yield* new GrokSkillsProbeError(cwd ? { stage: "decode", cwd } : { stage: "decode" });
   }
+
   return skills;
 });

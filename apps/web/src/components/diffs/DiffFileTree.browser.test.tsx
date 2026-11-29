@@ -13,12 +13,15 @@ it("expands every folder without asking the tree about all folders for each one"
     { path: `package-${index}/a.ts`, status: "modified" as const },
     { path: `package-${index}/lib/b.ts`, status: "modified" as const },
   ]).flat();
+
   using getItem = vi.spyOn(FileTree.prototype, "getItem");
+
   await using _screen = await render(
     <div className="flex h-[600px] flex-col">
       <DiffFileTree entries={entries} onSelectFile={() => {}} ariaLabel="Changed files" />
     </div>,
   );
+
   const collapseAll = page.getByRole("button", { name: "Collapse all folders" });
   await expect.element(collapseAll).toBeVisible();
   await userEvent.click(collapseAll);

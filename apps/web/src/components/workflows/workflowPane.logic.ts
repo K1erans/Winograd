@@ -1,3 +1,6 @@
+import { Predicate } from "effect";
+import type * as Schema from "effect/Schema";
+
 /**
  * What is open beside a run: agent transcripts and the things the run touched, one tab each. It
  * lives in the address, so a reload or a shared link opens the same tabs.
@@ -19,16 +22,19 @@ const MOST_TABS = 12;
 const LONGEST = 400;
 
 const text = (value: unknown): value is string =>
-  typeof value === "string" && value !== "" && value.length <= LONGEST;
+  Predicate.isString(value) && value !== "" && value.length <= LONGEST;
 
-function readTab(raw: unknown): WorkflowPaneTab | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const fields = raw as Readonly<Record<string, unknown>>;
+const isJsonObject = (value: Schema.Json): value is Schema.JsonObject => Predicate.isObject(value);
+
+function readTab(fields: Schema.Json): WorkflowPaneTab | null {
+  if (!isJsonObject(fields)) return null;
+
   if (text(fields.thread)) {
     return text(fields.env)
       ? { thread: fields.thread, env: fields.env }
       : { thread: fields.thread };
   }
+
   return text(fields.kind) && text(fields.key) ? { kind: fields.kind, key: fields.key } : null;
 }
 
@@ -40,20 +46,25 @@ const sameWorkflowPaneTab = (left: WorkflowPaneTab, right: WorkflowPaneTab) =>
 /** The pane an address names, without what it cannot read or holds twice. */
 export function readWorkflowPane(rawPane: unknown, rawTab: unknown): WorkflowPaneState {
   const tabs: Array<WorkflowPaneTab> = [];
+
   for (const raw of Array.isArray(rawPane) ? rawPane : []) {
     const tab = readTab(raw);
+
     if (tab === null || tabs.some((open) => sameWorkflowPaneTab(open, tab))) continue;
     tabs.push(tab);
+
     if (tabs.length === MOST_TABS) break;
   }
+
   // The router keeps any address value validateSearch leaves out, so what cannot be read is cleared, not omitted.
   if (tabs.length === 0) return { pane: undefined, tab: undefined };
-  const tab =
-    typeof rawTab === "number"
-      ? rawTab
-      : typeof rawTab === "string" && rawTab.trim() !== ""
-        ? Number(rawTab)
-        : Number.NaN;
+
+  const tab = Predicate.isNumber(rawTab)
+    ? rawTab
+    : Predicate.isString(rawTab) && rawTab.trim() !== ""
+      ? Number(rawTab)
+      : Number.NaN;
+
   return {
     pane: tabs,
     tab: Number.isInteger(tab) && tab >= 0 && tab < tabs.length - 1 ? tab : undefined,
@@ -63,6 +74,7 @@ export function readWorkflowPane(rawPane: unknown, rawTab: unknown): WorkflowPan
 /** The index of the tab that shows, or -1 when nothing is open. */
 export function activeWorkflowPaneIndex(state: WorkflowPaneState): number {
   const count = state.pane?.length ?? 0;
+
   return state.tab !== undefined && state.tab < count ? state.tab : count - 1;
 }
 
@@ -84,17 +96,21 @@ export function openWorkflowPaneTab(
 ): WorkflowPaneState {
   const tabs = state.pane ?? [];
   const at = tabs.findIndex((open) => sameWorkflowPaneTab(open, tab));
+
   if (at !== -1) return stateOf(tabs, at);
   const next = [...tabs, tab].slice(-MOST_TABS);
+
   return stateOf(next, next.length - 1);
 }
 
 /** Closes the tab at `index`. The one beside it shows if it was showing. */
 export function closeWorkflowPaneTab(state: WorkflowPaneState, index: number): WorkflowPaneState {
   const tabs = state.pane ?? [];
+
   if (index < 0 || index >= tabs.length) return state;
   const active = activeWorkflowPaneIndex(state);
   const rest = tabs.filter((_, at) => at !== index);
+
   return stateOf(rest, active > index ? active - 1 : Math.min(active, rest.length - 1));
 }
 
@@ -104,6 +120,7 @@ export function toggleWorkflowPaneTab(
   tab: WorkflowPaneTab,
 ): WorkflowPaneState {
   const active = activeWorkflowPaneTab(state);
+
   return active !== null && sameWorkflowPaneTab(active, tab)
     ? closeWorkflowPaneTab(state, activeWorkflowPaneIndex(state))
     : openWorkflowPaneTab(state, tab);

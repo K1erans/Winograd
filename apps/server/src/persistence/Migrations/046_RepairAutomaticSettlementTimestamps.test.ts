@@ -100,6 +100,7 @@ layer("046_RepairAutomaticSettlementTimestamps", (it) => {
             ${JSON.stringify({ threadId, settledAt, updatedAt: occurredAt })}, '{}'
           )
         `;
+
       const automatic = (threadId: string) => `server:auto-settle:${threadId}:uuid`;
       const sweptAt = "2026-09-01T00:00:00.000Z";
 
@@ -177,6 +178,7 @@ layer("046_RepairAutomaticSettlementTimestamps", (it) => {
         FROM projection_threads
         ORDER BY thread_id
       `;
+
       assert.deepStrictEqual(threads, [
         {
           threadId: "thread-auto",
@@ -207,6 +209,7 @@ layer("046_RepairAutomaticSettlementTimestamps", (it) => {
 
       const eventsAfter =
         yield* sql`SELECT payload_json FROM orchestration_events ORDER BY event_id`;
+
       assert.deepStrictEqual(eventsAfter, eventsBefore);
     }),
   );

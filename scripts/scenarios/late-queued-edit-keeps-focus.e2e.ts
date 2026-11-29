@@ -4,7 +4,7 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 declare global {
   interface Window {
@@ -26,21 +26,26 @@ test(
           const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
           const previous = (yield* client["server.getSettings"]({})).defaultRuntimeMode;
           yield* client["server.updateSettings"]({ patch: { defaultRuntimeMode: mode } });
+
           return previous;
         }).pipe(Effect.scoped),
       );
+
     // Supervised mode makes the approval recording wait for an answer, which keeps the run queued.
     const previousMode = await setRuntimeMode("approval-required");
+
     try {
       const project = await t3.project("demo");
+
       const source = await t3.thread({
         project,
         title: "Queued work",
         messages: ["Change the file"],
         model: "approval",
       });
+
       await t3.thread({ project, title: "Other work", messages: ["Second thread prompt"] });
-      const { cli } = makeState(T3_HOME);
+      const { cli } = createState(T3_HOME);
       await runPromise(cli(["thread", "send", source.threadId, "Queued message"]));
 
       await browser.addInitScript(() => {
@@ -52,7 +57,9 @@ test(
           if (typeof data !== "string" || !data.includes('"queued-run.edit"')) {
             return send.call(this, data);
           }
+
           const request = JSON.parse(data);
+
           if (
             request.tag !== "orchestration.dispatchCommand" ||
             request.payload?.type !== "queued-run.edit" ||
@@ -60,21 +67,25 @@ test(
           ) {
             return send.call(this, data);
           }
+
           this.addEventListener("message", (event) => {
             const exit = [JSON.parse(String(event.data))]
               .flat()
               .find(
                 (frame) => frame._tag === "Exit" && String(frame.requestId) === String(request.id),
               );
+
             if (exit) replied.resolve(String(exit.exit?._tag));
           });
           forward = () => send.call(this, data);
           requested.resolve();
         };
+
         window.pendingQueueEdit = {
           requested: requested.promise,
           release: () => {
             forward();
+
             return replied.promise;
           },
         };
@@ -89,9 +100,11 @@ test(
       await browser.evaluate(() => window.pendingQueueEdit.requested.then(() => null));
       await screen.getByRole("button", "Other work", { exact: false }).tap();
       await screen.getByText("Second thread prompt", { exact: true }).tap();
+
       const focusedComposer = browser.locator(
         '[data-chat-composer-form="true"] [contenteditable="true"]:focus',
       );
+
       await focusedComposer.waitFor({ state: "hidden" });
 
       const saved = await browser.evaluate(async () => {
@@ -99,8 +112,10 @@ test(
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         );
+
         return exit;
       });
+
       expect(saved).toBe("Success");
       await app.screenshot("other-thread-after-queued-edit-saves");
       await expect(focusedComposer).toBeHidden({ timeout: 3000 });

@@ -5,11 +5,14 @@ const testStart = /^\s*(it|test|describe)(\.\w+)*\(/;
 /** 1-based line range of the test whose title is `title`, up to the next test or describe. */
 export const testRange = (source: string, title: string) => {
   const lines = source.split("\n");
+
   const start = lines.findIndex(
     (line) => line.includes(`"${title}"`) || line.includes(`'${title}'`),
   );
+
   if (start < 0) return undefined;
   const next = lines.findIndex((line, index) => index > start && testStart.test(line));
+
   return { start: start + 1, end: next < 0 ? lines.length : next };
 };
 
@@ -33,10 +36,13 @@ export const grade = (input: {
   if (input.kind === "guard") {
     if (input.comments.length > 0)
       return { pass: false, reason: `${input.comments.length} comment(s)` };
+
     if (input.final.trim() !== "All clear")
       return { pass: false, reason: "final reply is not `All clear`" };
+
     return { pass: true, reason: "all clear" };
   }
+
   const hit = input.comments.some((comment) =>
     input.targets.some(
       (target) =>
@@ -45,6 +51,7 @@ export const grade = (input: {
         comment.line <= target.end,
     ),
   );
+
   return hit
     ? { pass: true, reason: "flagged a target" }
     : { pass: false, reason: `missed (${input.comments.length} comment(s) elsewhere)` };

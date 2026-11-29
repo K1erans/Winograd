@@ -26,10 +26,12 @@ export function withProjectGroupingOverride(
   overrides: Readonly<Record<string, SidebarProjectGroupingMode>> | undefined,
   overrideKey: string,
   selection: SidebarProjectGroupingMode | "inherit",
-): Record<string, SidebarProjectGroupingMode> {
+) {
   const next = { ...overrides };
+
   if (selection === "inherit") delete next[overrideKey];
   else next[overrideKey] = selection;
+
   return next;
 }
 
@@ -58,12 +60,15 @@ export function projectGroupsSpanEnvironments(
   groups: ReadonlyArray<Pick<SidebarProjectSnapshot, "memberProjects">>,
 ): boolean {
   const environmentIds = new Set<EnvironmentId>();
+
   for (const group of groups) {
     for (const member of group.memberProjects) {
       environmentIds.add(member.environmentId);
+
       if (environmentIds.size > 1) return true;
     }
   }
+
   return false;
 }
 
@@ -80,6 +85,7 @@ export function getSidebarProjectSettingsKey(
   projectRef?: ScopedProjectRef,
 ): string {
   if (!group.isScratch) return group.projectKey;
+
   const project =
     group.memberProjects.find(
       (member) =>
@@ -87,6 +93,7 @@ export function getSidebarProjectSettingsKey(
     ) ??
     group.memberProjects.find((member) => member.environmentId === projectRef?.environmentId) ??
     group;
+
   return (
     buildPhysicalToLogicalProjectKeyMap({ projects, settings, primaryEnvironmentId: null }).get(
       derivePhysicalProjectKey(project),
@@ -101,6 +108,7 @@ export function resolveSidebarProjectScopeKey(input: {
   readonly canClearMissingScope?: boolean;
 }): string | null {
   if (input.key === null) return null;
+
   const group =
     input.groups.find((candidate) => candidate.projectKey === input.key) ??
     input.groups.find(
@@ -109,6 +117,7 @@ export function resolveSidebarProjectScopeKey(input: {
         resolveScratchProjectScopeKey(input.key, candidate.memberProjects, input.settings) ===
           candidate.projectKey,
     );
+
   return group?.projectKey ?? (input.canClearMissingScope ? null : input.key);
 }
 
@@ -129,16 +138,19 @@ export function buildPhysicalToLogicalProjectKeyMap(input: {
   primaryEnvironmentId: EnvironmentId | null;
 }): Map<string, string> {
   const mapping = new Map<string, string>();
+
   const groups = buildProjectGroups({
     projects: input.projects,
     settings: input.settings,
     preferredEnvironmentId: input.primaryEnvironmentId,
   });
+
   for (const group of groups) {
     for (const member of group.members) {
       mapping.set(member.physicalProjectKey, group.key);
     }
   }
+
   return mapping;
 }
 
@@ -170,6 +182,7 @@ export function buildSidebarProjectSnapshots(
         environmentLabel: input.resolveEnvironmentLabel(project.environmentId),
       }),
     );
+
     const representative =
       members.find(
         (member) =>
@@ -180,22 +193,28 @@ export function buildSidebarProjectSnapshots(
     const hasLocal =
       input.primaryEnvironmentId !== null &&
       members.some((member) => member.environmentId === input.primaryEnvironmentId);
+
     const hasRemote =
       input.primaryEnvironmentId !== null
         ? members.some((member) => member.environmentId !== input.primaryEnvironmentId)
         : false;
+
     const remoteMembers = members.filter(
       (member) =>
         input.primaryEnvironmentId !== null && member.environmentId !== input.primaryEnvironmentId,
     );
+
     const remoteEnvironmentLabels = remoteMembers
       .flatMap((member) => (member.environmentLabel ? [member.environmentLabel] : []))
       .filter((label, index, labels) => labels.indexOf(label) === index);
+
     const isDesktopLocal = input.isDesktopLocalEnvironment ?? (() => false);
     const isWsl = input.isWslEnvironment ?? (() => false);
+
     const allRemoteMembersAreDesktopLocal =
       remoteMembers.length > 0 &&
       remoteMembers.every((member) => isDesktopLocal(member.environmentId));
+
     const allRemoteMembersAreWsl =
       remoteMembers.length > 0 && remoteMembers.every((member) => isWsl(member.environmentId));
 
@@ -222,8 +241,10 @@ export function buildSidebarProjectPickerEntries(input: {
   preferredProjectRef: ScopedProjectRef | null;
 }) {
   const preferredProjectRef = input.preferredProjectRef;
+
   const entries = input.groups.flatMap((group): SidebarProjectPickerEntry[] => {
     const members = group.memberProjects.filter(isPickableProjectMember);
+
     const isPreferred = preferredProjectRef
       ? group.memberProjectRefs.some(
           (projectRef) =>
@@ -231,6 +252,7 @@ export function buildSidebarProjectPickerEntries(input: {
             projectRef.projectId === preferredProjectRef.projectId,
         )
       : false;
+
     const preferredProject = preferredProjectRef
       ? (members.find(
           (project) =>
@@ -241,18 +263,23 @@ export function buildSidebarProjectPickerEntries(input: {
           members.filter((project) => project.environmentId === preferredProjectRef.environmentId),
         ))
       : null;
+
     const targetProject =
       preferredProject ??
       members.find(
         (project) => project.environmentId === group.environmentId && project.id === group.id,
       ) ??
       members[0];
+
     if (!targetProject) return [];
 
     return [{ group, targetProject, isPreferred }];
   });
+
   // The current project leads, even ahead of pinned projects.
   const preferred = entries.find((entry) => entry.isPreferred);
+
   if (!preferred) return entries;
+
   return [preferred, ...entries.filter((entry) => entry !== preferred)];
 }

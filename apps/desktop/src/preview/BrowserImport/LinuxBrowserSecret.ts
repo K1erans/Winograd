@@ -14,9 +14,11 @@ export const layer = Layer.effect(
   LinuxBrowserSecretPath,
   Effect.gen(function* () {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
+
     if (environment.platform !== "linux") return undefined;
     const fileSystem = yield* FileSystem.FileSystem;
     const relative = environment.path.join("browser-secret", "t3-browser-secret");
+
     const candidates = environment.isPackaged
       ? [environment.path.join(environment.resourcesPath, relative)]
       : [
@@ -30,10 +32,12 @@ export const layer = Layer.effect(
           ),
           ...environment.resolveResourcePathCandidates(relative),
         ];
+
     for (const candidate of candidates) {
       if (yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false)))
         return candidate;
     }
+
     return undefined;
   }),
 );

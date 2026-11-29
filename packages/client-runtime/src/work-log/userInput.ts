@@ -1,17 +1,18 @@
 import { type UserInputAttachmentAnswerPayload } from "@t3tools/contracts";
 import { composerContextProviderTextForDisplay } from "@t3tools/shared/composerContextReferences";
+import { Predicate } from "effect";
 
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
+function record(value: unknown) {
+  return Predicate.isObject(value) ? value : undefined;
 }
 
 export function getQuestionAnswerText(value: unknown): string {
   // Answers holding context chips are stored in provider form.
-  if (typeof value === "string") return composerContextProviderTextForDisplay(value);
+  if (Predicate.isString(value)) return composerContextProviderTextForDisplay(value);
+
   if (Array.isArray(value)) return value.map(getQuestionAnswerText).filter(Boolean).join(", ");
   const nested = record(value);
+
   return nested ? getQuestionAnswerText(nested.answers) : "";
 }
 
@@ -24,9 +25,11 @@ export function getQuestionTextPreview(answer: UserInputAttachmentAnswerPayload)
 
 export function getQuestionAnswerPreview(answer: UserInputAttachmentAnswerPayload): string {
   const answers = Object.values(answer.answers).map(getQuestionAnswerText).filter(Boolean);
+
   const attachments = Object.values(answer.attachmentsByQuestionId)
     .flat()
     .map((attachment) => attachment.name);
+
   return (
     answers.length > 0
       ? answers.join(" · ")

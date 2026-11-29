@@ -21,11 +21,14 @@ test(
     const authorizedClients = browser.locator("#authorized-clients");
     const open = authorizedClients.getByRole("button", "Create link", { exact: true });
     const dialog = screen.getByRole("dialog", "Create pairing link", { exact: true });
+
     // A closing popup keeps its role until its exit animation ends; only an open one has data-open.
     const openDialog = browser
       .locator('[data-slot="dialog-popup"][data-open]')
       .getByRole("heading", "Create pairing link", { exact: true });
+
     const label = "Waiting tablet";
+
     try {
       await open.tap();
       await dialog.getByPlaceholder("e.g. Living room iPad").fill(label);

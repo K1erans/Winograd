@@ -1,8 +1,9 @@
 import type { PerspectiveCamera, Scene, Object3D } from "three";
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import type { DeviceAssetSource } from "./model.ts";
 
 const gpu = vi.hoisted(() => ({
-  instances: [] as {
+  instances: new Array<{
     blank: boolean;
     allocations: number;
     disposed: boolean;
@@ -15,11 +16,12 @@ const gpu = vi.hoisted(() => ({
       yaw: number | undefined;
       cameraZ: number;
     }[];
-  }[],
+  }>(),
 }));
 
 vi.mock("three", async () => {
   const actual = await vi.importActual<typeof import("three")>("three");
+
   return {
     ...actual,
     WebGLRenderer: class {
@@ -66,16 +68,18 @@ vi.mock("three", async () => {
 });
 
 const models = vi.hoisted(() => ({
-  pending: [] as {
+  pending: new Array<{
     signal: AbortSignal;
     resolve: (model: { asset: import("three").Group; dispose: () => void }) => void;
-  }[],
+  }>(),
 }));
+
 vi.mock("./modelScene.ts", async () => {
   const actual = await vi.importActual<typeof import("./modelScene.ts")>("./modelScene.ts");
+
   return {
     ...actual,
-    loadDeviceModel: (_source: unknown, signal: AbortSignal) =>
+    loadDeviceModel: (_source: DeviceAssetSource, signal: AbortSignal) =>
       new Promise((resolve) => models.pending.push({ signal, resolve })),
   };
 });
@@ -98,28 +102,33 @@ function fixture(profile?: DeviceShapeProfile) {
   vi.spyOn(performance, "now").mockImplementation(() => now);
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
     pending.set(++id, callback);
+
     return id;
   });
   vi.stubGlobal("cancelAnimationFrame", (id: number) => pending.delete(id));
+  // SAFETY: the renderer is mocked, so the viewer only sizes its canvas and adds listeners.
   const canvas = Object.assign(new EventTarget(), { width: 0, height: 0 }) as HTMLCanvasElement;
+  // SAFETY: the viewer reads only width and height from the frame source.
   const source = { width: 1206, height: 2622 } as HTMLCanvasElement;
   const onUnavailable = vi.fn();
   const onFramingAspect = vi.fn();
-  const viewer = createPhoneViewer({
-    canvas,
-    source,
-    onUnavailable,
-    onFramingAspect,
-    ...(profile ? { profile } : {}),
-  });
+
+  const viewer = createPhoneViewer(
+    profile
+      ? { canvas, source, onUnavailable, onFramingAspect, profile }
+      : { canvas, source, onUnavailable, onFramingAspect },
+  );
+
   const draw = (time = now) => {
     now = time;
     const callbacks = [...pending.values()];
     pending.clear();
     callbacks.forEach((callback) => callback(0));
   };
+
   viewer.resize(400, 700, 2);
   draw();
+
   return {
     viewer,
     draw,
@@ -133,11 +142,13 @@ function fixture(profile?: DeviceShapeProfile) {
 
 it("rejects incompatible accessories and releases an accessory that finishes after detaching", async () => {
   const { viewer } = fixture();
+
   const keyboard = {
     id: "ipad-pro-13-m5-magic-keyboard",
     modelId: "ipad-pro-13-m5",
     url: "/keyboard.glb",
   } as const;
+
   viewer.setAccessory(keyboard);
   expect(models.pending).toHaveLength(0);
   viewer.setModel({ id: "ipad-pro-13-m5", url: "/ipad.glb" });

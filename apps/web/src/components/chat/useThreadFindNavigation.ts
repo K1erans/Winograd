@@ -2,8 +2,10 @@ import type { LegendListRef } from "@legendapp/list/react";
 import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 import type { ThreadFindMatch } from "./threadFind";
 import { useThreadFindHighlights } from "./threadFindHighlights";
+import { Predicate } from "effect";
 
 const FIND_MATCH_VIEW_MARGIN = 96;
+
 const FIND_SCROLL_VIEWPORT_SELECTOR =
   'pre, .chat-markdown-table-container [data-slot="scroll-area-viewport"]';
 
@@ -44,6 +46,7 @@ function revealThreadFindMatch(
   },
 ): void {
   const { state, listRef, readInputs } = context;
+
   const {
     matchKey,
     rowIndex,
@@ -54,20 +57,28 @@ function revealThreadFindMatch(
     contentInsetEndAdjustment,
     container,
   } = inputs;
+
   state.activeRange = range;
+
   if (!matchKey) {
     state.positioning = null;
     state.settledMatch = null;
     state.revealedMatch = null;
     state.pagingPosition = null;
+
     return;
   }
+
   const list = listRef.current;
+
   const stillCurrent = () =>
     list !== null && listRef.current === list && readInputs().matchKey === matchKey;
+
   const revealAgain = () => revealThreadFindMatch(state.activeRange, readInputs(), context);
   const pagingPosition = state.pagingPosition;
+
   if (pagingPosition && pagingPosition.key !== matchKey) state.pagingPosition = null;
+
   if (
     range?.startContainer.isConnected &&
     pagingPosition?.key === matchKey &&
@@ -76,28 +87,37 @@ function revealThreadFindMatch(
     const restore = () => {
       const pinned = state.pagingPosition;
       const currentRange = state.activeRange;
+
       if (!stillCurrent() || !pinned || !currentRange?.startContainer.isConnected) return;
       const delta = currentRange.getBoundingClientRect().top - pinned.top;
       const scroll = listRef.current?.getState?.().scroll;
-      if (Math.abs(delta) >= 1 && typeof scroll === "number")
+
+      if (Math.abs(delta) >= 1 && Predicate.isNumber(scroll))
         listRef.current?.scrollToOffset({ offset: scroll + delta, animated: false });
     };
+
     pagingPosition.entries = entries;
     restore();
     // The list measures newly inserted activity after the first layout pass.
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         restore();
+
         if (!readInputs().historyLoading && state.pagingPosition === pagingPosition)
           state.pagingPosition = null;
       }),
     );
   }
+
   if (historyError) state.pagingPosition = null;
+
   if (state.revealedMatch === matchKey) return;
+
   if (!listReady || rowIndex < 0) return;
+
   const materialize = () => {
     const previous = state.positioning;
+
     if (
       !list ||
       (previous?.key === matchKey && previous.rowIndex === rowIndex && previous.entries === entries)
@@ -121,8 +141,10 @@ function revealThreadFindMatch(
         revealAgain();
       });
   };
+
   if (!range) {
     if (container) materialize();
+
     return;
   }
 
@@ -137,20 +159,26 @@ function revealThreadFindMatch(
   ) {
     const rect = range.getBoundingClientRect();
     const viewport = horizontalViewport.getBoundingClientRect();
+
     if (rect.left < viewport.left) horizontalViewport.scrollLeft += rect.left - viewport.left - 16;
     else if (rect.right > viewport.right)
       horizontalViewport.scrollLeft += rect.right - viewport.right + 16;
   }
+
   const rect = range.getBoundingClientRect();
   const viewport = container?.getBoundingClientRect();
+
   if (!viewport || rect.height === 0) return;
+
   const margin = Math.min(
     FIND_MATCH_VIEW_MARGIN,
     Math.max(0, (viewport.height - contentInsetEndAdjustment - rect.height) / 2),
   );
+
   const top = viewport.top + margin;
   const bottom = viewport.bottom - margin - contentInsetEndAdjustment;
   const delta = rect.top < top ? rect.top - top : rect.bottom > bottom ? rect.bottom - bottom : 0;
+
   // DOM text can precede settled row sizes; wait before measuring offscreen matches.
   if (
     Math.abs(delta) >= 1 &&
@@ -158,17 +186,22 @@ function revealThreadFindMatch(
     state.settledMatch !== matchKey
   ) {
     materialize();
+
     return;
   }
+
   const scroll = list?.getState?.().scroll;
   state.positionedEntries = entries;
 
   state.revealedMatch = matchKey;
+
   if (historyLoading) state.pagingPosition = { key: matchKey, entries, top: rect.top - delta };
-  if (Math.abs(delta) >= 1 && typeof scroll === "number") {
+
+  if (Math.abs(delta) >= 1 && Predicate.isNumber(scroll)) {
     list?.scrollToOffset({ offset: scroll + delta, animated: false });
     requestAnimationFrame(() => {
       if (!stillCurrent()) return;
+
       if (
         listRef.current?.getState?.().scroll === scroll &&
         range.getBoundingClientRect().top === rect.top
@@ -213,6 +246,7 @@ export function useThreadFindNavigation({
   const matchKey = match ? `${navigationId}:${query}:${match.entryId}:${match.occurrence}` : null;
   const historyLoading = historyControls?.loading ?? false;
   const historyError = historyControls?.error ?? null;
+
   const stateRef = useRef<RevealState>({
     positioning: null,
     settledMatch: null,
@@ -221,6 +255,7 @@ export function useThreadFindNavigation({
     revealedMatch: null,
     positionedEntries: null,
   });
+
   const readInputs = useEffectEvent((): RevealInputs => ({
     matchKey,
     rowIndex,
@@ -231,6 +266,7 @@ export function useThreadFindNavigation({
     contentInsetEndAdjustment,
     container,
   }));
+
   // H/Z: stays an effect. The listener compares against the entries rendered at
   // scroll time; the viewport ref callback in MessagesTimeline cannot read
   // them without a latest-ref mirror, and capturing them would re-attach the
@@ -238,10 +274,12 @@ export function useThreadFindNavigation({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches a scroll listener to the timeline container to track the active match position
   useEffect(() => {
     if (!container) return;
+
     const onScroll = () => {
       const state = stateRef.current;
       const position = state.pagingPosition;
       const range = state.activeRange;
+
       if (
         !position ||
         position.entries !== readInputs().entries ||
@@ -250,20 +288,26 @@ export function useThreadFindNavigation({
         return;
       const rect = range.getBoundingClientRect();
       const viewport = container.getBoundingClientRect();
+
       if (rect.bottom < viewport.top || rect.top > viewport.bottom) state.pagingPosition = null;
       else position.top = rect.top;
     };
+
     container.addEventListener("scroll", onScroll, { passive: true });
+
     return () => container.removeEventListener("scroll", onScroll);
   }, [container]);
+
   const requestedPagesRef = useRef<{ key: string | null; pages: Set<string> }>({
     key: null,
     pages: new Set(),
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests earlier history pages until the active match's entry is loaded
   useEffect(() => {
     if (requestedPagesRef.current.key !== matchKey)
       requestedPagesRef.current = { key: matchKey, pages: new Set() };
+
     if (
       !match ||
       !listReady ||
@@ -271,14 +315,17 @@ export function useThreadFindNavigation({
       entries.some((entry) => entry.id === match.entryId)
     )
       return;
+
     if (!historyControls?.hasMoreHistory || historyControls.loading || historyControls.error)
       return;
     const cursor = entries[0]?.id ?? "first";
+
     if (requestedPagesRef.current.pages.has(cursor)) return;
     requestedPagesRef.current.pages.add(cursor);
 
     historyControls.onLoadEarlier(match.entryId);
   }, [entries, historyControls, listReady, match, matchKey, rowIndex]);
+
   const reveal = useEffectEvent((range: Range | null, inputs: RevealInputs) =>
     revealThreadFindMatch(range, inputs, { state: stateRef.current, listRef, readInputs }),
   );

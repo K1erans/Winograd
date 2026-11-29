@@ -24,12 +24,14 @@ import type { AppBarMenu, AppBarMenuItem, AppBarProps } from "./AppBar.types";
 import type { AppSymbolName } from "./AppSymbol";
 import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-toolbar";
 import { useControlTheme } from "./useControlTheme";
+import { Predicate } from "effect";
 
 function iosIcon(icon: AppSymbolName) {
-  return typeof icon === "string" ? icon : icon.ios;
+  return Predicate.isString(icon) ? icon : icon.ios;
 }
 
 type MailMenu = NonNullable<HeaderBarButtonMailSearchToolbarItem["filterMenu"]>;
+
 function mailMenuItems(items: ReadonlyArray<AppBarMenuItem>): MailMenu["items"] {
   return items.map((item) =>
     "items" in item
@@ -60,35 +62,44 @@ export function AppBar(props: AppBarProps) {
   useLayoutEffect(() => {
     if (!ownsInspectorBar || !setOptions) return;
     setOptions({ headerShown: true });
+
     return () => setOptions({ headerShown: false });
   }, [ownsInspectorBar, setOptions]);
   const splitBackPress = props.backInSplitView?.onPress ?? props.onBack;
+
   const splitBack =
     layout.usesSplitView && props.backInSplitView && splitBackPress
       ? { ...props.backInSplitView, onPress: splitBackPress }
       : null;
+
   const navigation = use(NavigationContext);
   const route = use(NavigationRouteContext);
+
   // A thread opened from another thread sits on it, not beside the list, so it keeps Back.
   const threadBelow = useSyncExternalStore(
     (onChange) => navigation?.addListener("state", onChange) ?? (() => {}),
     () => {
       const routes = navigation?.getState()?.routes;
       const index = routes?.findIndex((candidate) => candidate.key === route?.key) ?? -1;
+
       return route?.name === "Thread" && index > 0 && routes?.[index - 1]?.name === "Thread";
     },
   );
+
   const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !threadBelow;
+
   const rootBack =
     !layout.usesSplitView && props.onBackToList && navigation?.canGoBack() === false
       ? props.onBackToList
       : props.guardBack && props.onBack
         ? props.onBack
         : null;
+
   const compose =
     layout.usesSplitView && !(usesNativeWorkspaceColumns && isDuoDevice(deviceType))
       ? props.onCompose
       : undefined;
+
   const { themeVariables } = useAppearancePreferences();
   const { colors } = useControlTheme();
   const usesNativeMailSearchToolbar = useNativeMailSearchToolbar();
@@ -103,15 +114,19 @@ export function AppBar(props: AppBarProps) {
     nativeSearchText.current = searchValue;
     searchBarRef.current?.setText(searchValue);
   }, [searchValue]);
+
   const reportSearchText = (text: string) => {
     nativeSearchText.current = text;
     search?.onChangeText(text);
   };
+
   const compactSearch =
     search !== undefined &&
     (search.compactToolbar ?? !layout.usesSplitView) &&
     usesNativeMailSearchToolbar;
+
   const trailingMenus = compactSearch ? (menus?.slice(1) ?? []) : (menus ?? []);
+
   // The Duo's vertical bar never overflows: items that don't fit slide under the workspace tabs,
   // and a Live Activity pushes them down further. More than one tool shares one menu there.
   const groupTrailing =
@@ -119,7 +134,9 @@ export function AppBar(props: AppBarProps) {
     isDuoDevice(deviceType) &&
     props.onClose === undefined &&
     (props.actions?.length ?? 0) + trailingMenus.length > 1;
+
   const actions = groupTrailing ? [] : (props.actions ?? []);
+
   const visibleMenus: ReadonlyArray<AppBarMenu> = groupTrailing
     ? [
         {
@@ -146,6 +163,7 @@ export function AppBar(props: AppBarProps) {
         },
       ]
     : trailingMenus;
+
   // Where the mail toolbar isn't used, the Duo keeps search at the bottom of the pane like its
   // workspace lists; elsewhere inline search is a button in the bar.
   const duoBottomSearch =
@@ -153,7 +171,9 @@ export function AppBar(props: AppBarProps) {
     !compactSearch &&
     NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED &&
     isDuoDevice(deviceType);
+
   if (props.embedded || props.sheet) return null;
+
   return (
     <>
       <NativeStackScreenOptions

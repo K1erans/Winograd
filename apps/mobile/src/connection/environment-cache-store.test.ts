@@ -34,9 +34,11 @@ const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
 const PROVIDER_INSTANCE_ID = ProviderInstanceId.make("codex");
 const NOW = DateTime.makeUnsafe("2026-07-29T12:00:00.000Z");
+
 const encodeLegacyThreadSnapshot = Schema.encodeEffect(
   Schema.fromJsonString(StoredOrchestrationThreadSnapshot),
 );
+
 const SHELL_SNAPSHOT: OrchestrationV2ShellSnapshot = {
   schemaVersion: 1,
   snapshotSequence: 3,
@@ -102,6 +104,7 @@ const SHELL_SNAPSHOT: OrchestrationV2ShellSnapshot = {
   ],
   archivedThreads: [],
 };
+
 const THREAD_SNAPSHOT: OrchestrationV2ThreadDetailSnapshot = {
   snapshotSequence: 4,
   projection: {
@@ -182,12 +185,15 @@ function threadSnapshotWithItems(): OrchestrationV2ThreadDetailSnapshot {
     type: "system_notice" as const,
     message: "A settled local notice.",
   };
+
   const hidden = { ...local, id: TurnItemId.make("hidden-notice"), ordinal: 11 };
+
   const inherited = {
     ...local,
     id: TurnItemId.make("inherited-notice"),
     threadId: ThreadId.make("parent-thread"),
   };
+
   return {
     ...THREAD_SNAPSHOT,
     historyCursor: "older-page",
@@ -222,12 +228,14 @@ function threadSnapshotWithManyItems(
   message = "A settled local notice.",
 ): OrchestrationV2ThreadDetailSnapshot {
   const base = threadSnapshotWithItems();
+
   const turnItems = Array.from({ length: 40 }, (_, index) => ({
     ...base.projection.turnItems[0]!,
     id: TurnItemId.make(`notice-${snapshotSequence}-${index}`),
     ordinal: index,
     message,
   }));
+
   return {
     ...THREAD_SNAPSHOT,
     snapshotSequence,
@@ -249,14 +257,15 @@ function makeDatabase() {
   const values = new Map<string, string>();
   const schemaVersions = new Map<string, number>();
   const removed: Array<string> = [];
+
   const database = MobileDatabase.MobileDatabase.of({
     loadCache: (environmentId, kind, cacheKey) =>
       Effect.succeed(Option.fromUndefinedOr(values.get(cacheId(environmentId, kind, cacheKey)))),
     listCache: (kind) =>
       Effect.sync(() =>
-        [...values.entries()]
-          .filter(([key]) => key.split(":")[1] === kind)
-          .map(([, payload]) => payload),
+        [...values.entries()].flatMap(([key, payload]) =>
+          key.split(":")[1] === kind ? [payload] : [],
+        ),
       ),
     saveCache: (environmentId, kind, cacheKey, schemaVersion, payload) =>
       Effect.sync(() => {
@@ -287,6 +296,7 @@ function makeDatabase() {
     loadPreferencesJson: Effect.succeedNone,
     savePreferencesJson: () => Effect.void,
   });
+
   return { database, removed, schemaVersions, values };
 }
 
@@ -294,17 +304,21 @@ describe("mobile SQLite environment cache store", () => {
   it.effect("loads a V5 record and migrates to V6 on the next save without losing items", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
+
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
+
       const snapshot = threadSnapshotWithItems();
       const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
+
       const raw = yield* encodeLegacyThreadSnapshot({
         schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
         environmentId: ENVIRONMENT_ID,
         threadId: THREAD_ID,
         snapshot,
       });
+
       memory.values.set(id, raw);
       const loaded = Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID));
       expect(loaded).toEqual(snapshot);
@@ -321,9 +335,11 @@ describe("mobile SQLite environment cache store", () => {
   it.effect("discards corrupt or partial thread records so they can be refetched", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
+
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
+
       const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
       yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithItems());
       const raw = memory.values.get(id)!;
@@ -331,6 +347,7 @@ describe("mobile SQLite environment cache store", () => {
       delete partial.snapshot.projection.visibleTurnItems;
       const invalidItem = JSON.parse(raw);
       delete invalidItem.snapshot.projection.visibleTurnItems[1].item.message;
+
       const corruptions = [
         partial,
         invalidItem,
@@ -381,15 +398,19 @@ describe("mobile SQLite environment cache store", () => {
         ].map((corrupt) => {
           const value = JSON.parse(raw);
           corrupt(value);
+
           return value;
         }),
       ];
+
       const invalidRecords = ["{broken", ...corruptions.map((value) => JSON.stringify(value))];
+
       for (const invalid of invalidRecords) {
         memory.values.set(id, invalid);
         expect(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID)).toEqual(Option.none());
         expect(memory.values.has(id)).toBe(false);
       }
+
       expect(memory.removed).toEqual(invalidRecords.map(() => id));
       yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithItems());
       expect(Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID))).toEqual(
@@ -401,13 +422,16 @@ describe("mobile SQLite environment cache store", () => {
   it.effect("round-trips V5 exactly and restores shared items before returning to a consumer", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
+
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
+
       const original = threadSnapshotWithItems();
       const local = original.projection.visibleTurnItems[1]!;
       const inherited = original.projection.visibleTurnItems[0]!;
       const synthetic = { ...local.item, id: TurnItemId.make("synthetic-notice"), ordinal: 12 };
+
       const fork = {
         id: TurnItemId.make("fork-marker"),
         threadId: THREAD_ID,
@@ -430,6 +454,7 @@ describe("mobile SQLite environment cache store", () => {
         },
         targetThreadId: THREAD_ID,
       };
+
       const snapshot = {
         ...original,
         projection: {
@@ -460,6 +485,7 @@ describe("mobile SQLite environment cache store", () => {
           ],
         },
       };
+
       yield* store.saveThread(ENVIRONMENT_ID, snapshot);
       const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
       const encoded = JSON.parse(memory.values.get(id)!);
@@ -498,11 +524,14 @@ describe("mobile SQLite environment cache store", () => {
   it.effect("keeps a full projection when visible rows cannot reproduce the original items", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
+
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
+
       const original = threadSnapshotWithItems();
       const local = original.projection.turnItems[0]!;
+
       for (const turnItems of [
         [{ ...local }, original.projection.turnItems[1]!],
         [{ ...local, message: "Newer than the visible row." }, original.projection.turnItems[1]!],
@@ -526,6 +555,7 @@ describe("mobile SQLite environment cache store", () => {
   it.effect("round-trips V2 shell and thread DateTime fields with the shared cache schema", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
+
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
@@ -537,6 +567,7 @@ describe("mobile SQLite environment cache store", () => {
         omitOlderSettled: false,
         snapshotAt: 1_800_000_000_000,
       };
+
       yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
       yield* store.saveThread(ENVIRONMENT_ID, THREAD_SNAPSHOT);
 
@@ -571,9 +602,11 @@ describe("mobile SQLite environment cache store", () => {
   it.effect("returns cached threads before their pull request links, which load after", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
+
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
+
       const link: ThreadPullRequestLink = {
         host: "github.com",
         repository: "pingdotgg/t3code",
@@ -584,6 +617,7 @@ describe("mobile SQLite environment cache store", () => {
         snapshot: null,
         stack: null,
       };
+
       const linked = { ...SHELL_SNAPSHOT.threads[0]!, pullRequests: [link] };
       const unlinked = { ...SHELL_SNAPSHOT.threads[0]!, id: ThreadId.make("thread-2") };
       yield* store.saveShell(ENVIRONMENT_ID, {
@@ -601,14 +635,18 @@ describe("mobile SQLite environment cache store", () => {
 
   it.effect("keeps cached threads when their pull request links cannot be read", () => {
     const messages: Array<unknown> = [];
+
     const logger = Logger.make(({ message }) => {
       messages.push(message);
     });
+
     return Effect.gen(function* () {
       const memory = makeDatabase();
+
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
+
       const link: ThreadPullRequestLink = {
         host: "github.com",
         repository: "pingdotgg/t3code",
@@ -619,11 +657,13 @@ describe("mobile SQLite environment cache store", () => {
         snapshot: null,
         stack: null,
       };
+
       const readable = {
         ...SHELL_SNAPSHOT.threads[0]!,
         id: ThreadId.make("thread-2"),
         pullRequests: [link],
       };
+
       yield* store.saveShell(ENVIRONMENT_ID, {
         ...SHELL_SNAPSHOT,
         threads: [SHELL_SNAPSHOT.threads[0]!, readable],
@@ -646,20 +686,25 @@ describe("mobile SQLite environment cache store", () => {
   it.effect("does not write a save that a removal, clear, or newer save overtook", () =>
     Effect.gen(function* () {
       const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
+
       const overtake = Effect.fn("overtake")(function* (
         later: (
           store: Effect.Success<ReturnType<typeof make>>,
         ) => Effect.Effect<void, ConnectionPersistenceError>,
       ) {
         const memory = makeDatabase();
+
         const store = yield* make().pipe(
           Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
         );
+
         const older = yield* store
           .saveThread(ENVIRONMENT_ID, threadSnapshotWithManyItems(1))
           .pipe(Effect.forkChild({ startImmediately: true }));
+
         yield* later(store);
         yield* Fiber.join(older);
+
         return { memory, store };
       });
 
@@ -667,9 +712,11 @@ describe("mobile SQLite environment cache store", () => {
       expect(removed.memory.values.has(id)).toBe(false);
       const cleared = yield* overtake((store) => store.clear(ENVIRONMENT_ID));
       expect(cleared.memory.values.has(id)).toBe(false);
+
       const replaced = yield* overtake((store) =>
         store.saveThread(ENVIRONMENT_ID, { ...THREAD_SNAPSHOT, snapshotSequence: 2 }),
       );
+
       const kept = yield* replaced.store.loadThread(ENVIRONMENT_ID, THREAD_ID);
       expect(Option.getOrThrow(kept).snapshotSequence).toBe(2);
     }),
@@ -678,9 +725,11 @@ describe("mobile SQLite environment cache store", () => {
   it.effect("removes the older copy of a thread that grew past the cache limit", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
+
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
+
       const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
       yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithItems());
       expect(memory.values.has(id)).toBe(true);
@@ -693,9 +742,11 @@ describe("mobile SQLite environment cache store", () => {
   it.effect("deletes a corrupt cache record and treats it as a miss", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
+
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
+
       const id = cacheId(ENVIRONMENT_ID, "vcs-refs", "/repo");
       memory.values.set(id, "{not-json");
 

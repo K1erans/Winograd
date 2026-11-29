@@ -7,6 +7,7 @@ import { m } from "./i18n/messages";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentPresentations } from "./state/presentation";
 import { serverEnvironment } from "./state/server";
+import { Predicate } from "effect";
 
 type ProviderAuthDelivery = NonNullable<ReturnType<typeof readCodexAuthDelivery>>;
 
@@ -23,13 +24,17 @@ export function startProviderAuthDelivery(): void {
     "",
     delivery?.returnUrl ?? `${window.location.pathname}${window.location.search}`,
   );
+
   if (!delivery) return;
 
   const presentationAtom = environmentPresentations.presentationAtom(delivery.environmentId);
+
   if (appAtomRegistry.get(presentationAtom)?.connection.phase === "connected") {
     void completeProviderAuth(delivery);
+
     return;
   }
+
   const unsubscribe = appAtomRegistry.subscribe(presentationAtom, (presentation) => {
     if (presentation?.connection.phase !== "connected") return;
     unsubscribe();
@@ -52,7 +57,8 @@ async function completeProviderAuth(delivery: ProviderAuthDelivery): Promise<voi
       },
       { reportFailure: false },
     );
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       toastManager.add({
         type: "error",
         title: m(msg("ChatGPT sign-in couldn't finish")),

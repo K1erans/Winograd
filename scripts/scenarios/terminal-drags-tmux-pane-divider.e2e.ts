@@ -26,13 +26,16 @@ test(
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo");
     const thread = await t3.thread({ project, title: "Panes", messages: ["hello"] });
+
     const read = (file: string) =>
       runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
+
           return yield* fs.readFileString(`${project}/${file}`);
         }).pipe(Effect.orElseSucceed(() => "")),
       );
+
     await t3.open(thread);
 
     await screen.getByRole("button", "Toggle terminal drawer").tap();
@@ -45,6 +48,7 @@ test(
           await terminal.focus();
           await browser.keyboard.type(`echo ready > '${project}/shell-ready'`);
           await browser.keyboard.press("Enter");
+
           return read("shell-ready");
         },
         { timeout: 30_000 },
@@ -66,37 +70,47 @@ test(
           const input = document.querySelector('textarea[aria-label="Terminal input"]');
           const canvas = input?.parentElement?.querySelector("canvas");
           const context = canvas?.getContext("2d");
+
           if (!canvas || !context) return null;
           const bounds = canvas.getBoundingClientRect();
           const ratio = canvas.width / bounds.width;
           const row = Math.floor(canvas.height * 0.75);
           const pixels = context.getImageData(0, row, canvas.width, 1).data;
           const lit: number[] = [];
+
           for (let x = 0; x < canvas.width; x += 1) {
             const offset = x * 4;
+
             const difference =
               Math.abs(pixels[offset]! - pixels[0]!) +
               Math.abs(pixels[offset + 1]! - pixels[1]!) +
               Math.abs(pixels[offset + 2]! - pixels[2]!);
+
             if (difference > 90) lit.push(x);
           }
+
           const first = lit[0];
           const last = lit.at(-1);
+
           if (first === undefined || last === undefined || last - first > 4 * ratio) return null;
+
           return {
             x: bounds.left + (first + last + 1) / 2 / ratio,
             y: bounds.top + (row + 0.5) / ratio,
           };
         });
+
       await expect.poll(findDivider, { timeout: 10_000 }).not.toBeNull();
       const divider = (await findDivider())!;
       await app.screenshot("before-drag");
 
       await browser.mouse.move(divider.x, divider.y);
       await browser.mouse.down();
+
       for (let step = 1; step <= 8; step += 1) {
         await browser.mouse.move(divider.x - step * 10, divider.y);
       }
+
       await browser.mouse.up();
 
       await app.screenshot("after-drag");

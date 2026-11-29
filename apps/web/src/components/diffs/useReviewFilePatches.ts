@@ -12,11 +12,13 @@ import { useContext, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { getRenderablePatch, resolveFileDiffPath, type RenderablePatch } from "~/lib/diffRendering";
 import { reviewEnvironment } from "~/state/review";
+import { Predicate, type Types } from "effect";
 
 const filePathCollator = new Intl.Collator(undefined, {
   numeric: true,
   sensitivity: "base",
 });
+
 const INITIAL_FILE_COUNT = 4;
 
 export function useReviewFilePatches({
@@ -40,6 +42,7 @@ export function useReviewFilePatches({
   preview: RenderablePatch | null;
 }) {
   const registry = useContext(RegistryContext);
+
   const scope = JSON.stringify([
     environmentId,
     cwd,
@@ -49,14 +52,17 @@ export function useReviewFilePatches({
     baseRef,
     ignoreWhitespace,
   ]);
+
   const files = sortedReviewFiles(source);
   const automaticPaths = files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path);
   const [requested, setRequested] = useState(() => ({ scope, paths: automaticPaths }));
   const previousPaths = requested.scope === scope ? requested.paths : [];
   const paths = [...new Set([...previousPaths, ...automaticPaths])];
+
   if (requested.scope !== scope || paths.length !== previousPaths.length) {
     setRequested({ scope, paths });
   }
+
   const queries = reviewFileQueries({
     environmentId,
     cwd,
@@ -67,19 +73,26 @@ export function useReviewFilePatches({
     scope,
     requested,
   });
+
   const queriedPatchesAtom = reviewPatchesAtom(
     JSON.stringify([theme, queries.map(({ index, target }) => [index, target])]),
   );
+
   const patches = useAtomValue(queriedPatchesAtom);
+
   const retry = useStableCallback((path: string) => {
     const files = sortedReviewFiles(source);
     const query = queries.find(({ index }) => files[index]?.path === path)?.query;
+
     if (query) registry.refresh(query);
   });
+
   const pendingIndex = files.findIndex((_, index) => {
     const patch = patches.get(index);
-    return !patch || patch._tag === "Initial";
+
+    return !patch || Predicate.isTagged(patch, "Initial");
   });
+
   const settledFileCount = source
     ? pendingIndex < 0
       ? files.length
@@ -87,55 +100,81 @@ export function useReviewFilePatches({
     : preview?.kind === "files"
       ? preview.files.length
       : 0;
+
   const requestFiles = (indices: number[]) =>
     setRequested((current) => {
       const previous = current.scope === scope ? current.paths : [];
+
       const added = indices.flatMap((index) => {
         const path = files[index]?.path;
+
         return path !== undefined && !previous.includes(path) ? [path] : [];
       });
+
       return added.length === 0 ? current : { scope, paths: [...previous, ...added] };
     });
+
   // The first unsettled file already requested means a batch is in flight; wait for it.
   const loadNextFiles = () => {
     if (queries.some(({ index }) => index === settledFileCount)) return;
     requestFiles(Array.from({ length: 4 }, (_, index) => settledFileCount + index));
   };
+
   const requestFile = (path: string) =>
     requestFiles([files.findIndex((file) => file.path === path)]);
+
   const renderableFiles = source
     ? files.flatMap((file, index): FileDiffMetadata[] => {
         const result = patches.get(index);
         const value = result && Option.getOrUndefined(AsyncResult.value(result));
+
         if (value?.patch?.kind === "files") {
           const loaded = value.patch.files.filter(
             (candidate) => resolveFileDiffPath(candidate) === file.path,
           );
+
           if (loaded.length > 0) return loaded;
         }
+
         return [
-          {
-            name: file.path,
-            ...(file.previousPath ? { prevName: file.previousPath } : {}),
-            type: file.changeType ?? (file.previousPath ? "rename-changed" : "change"),
-            hunks: [],
-            additionLines: [],
-            deletionLines: [],
-            additionCharacterCount: 0,
-            deletionCharacterCount: 0,
-            splitLineCount: 0,
-            unifiedLineCount: 0,
-            isPartial: true,
-            cacheKey: `${scope}:${file.path}:pending`,
-          },
+          file.previousPath
+            ? {
+                name: file.path,
+                prevName: file.previousPath,
+                type: file.changeType ?? (file.previousPath ? "rename-changed" : "change"),
+                hunks: [],
+                additionLines: [],
+                deletionLines: [],
+                additionCharacterCount: 0,
+                deletionCharacterCount: 0,
+                splitLineCount: 0,
+                unifiedLineCount: 0,
+                isPartial: true,
+                cacheKey: `${scope}:${file.path}:pending`,
+              }
+            : {
+                name: file.path,
+                type: file.changeType ?? (file.previousPath ? "rename-changed" : "change"),
+                hunks: [],
+                additionLines: [],
+                deletionLines: [],
+                additionCharacterCount: 0,
+                deletionCharacterCount: 0,
+                splitLineCount: 0,
+                unifiedLineCount: 0,
+                isPartial: true,
+                cacheKey: `${scope}:${file.path}:pending`,
+              },
         ];
       })
     : (preview?.kind === "files" ? preview.files : []).toSorted((a, b) =>
         filePathCollator.compare(resolveFileDiffPath(a), resolveFileDiffPath(b)),
       );
+
   const fileStates = new Map(
     files.map((file, index) => {
       const patch = patches.get(index);
+
       return [
         file.path,
         {
@@ -151,9 +190,12 @@ export function useReviewFilePatches({
       ] as const;
     }),
   );
+
   return {
     fileStates,
-    isPending: [...patches.values()].some((patch) => patch._tag === "Initial" || patch.waiting),
+    isPending: [...patches.values()].some(
+      (patch) => Predicate.isTagged(patch, "Initial") || patch.waiting,
+    ),
     retry,
     requestFile,
     renderableFiles,
@@ -182,38 +224,46 @@ function reviewFileQueries({
   requested: { scope: string; paths: string[] };
 }) {
   const files = sortedReviewFiles(source);
+
   const paths = new Set([
     ...files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path),
     ...(requested.scope === scope ? requested.paths : []),
   ]);
+
   const queries =
     !environmentId || !cwd || !source
       ? []
       : files
           .flatMap((file, index) => (paths.has(file.path) ? [{ file, index }] : []))
           .map(({ file, index }) => {
-            const target: ReviewPatchTarget = {
-              environmentId,
-              input: {
-                cacheKey: scope,
-                ...(previewInput ? { preview: previewInput } : {}),
-                request: {
-                  cwd,
-                  ...(baseRef ? { baseRef } : {}),
-                  ...(source.kind === "commit" ? { commitSha: source.id } : {}),
-                  ...(source.mergeBase ? { mergeBase: source.mergeBase } : {}),
-                  ignoreWhitespace,
-                  file: {
+            const request: Types.Mutable<ReviewPatchTarget["input"]["request"]> = {
+              cwd,
+              ignoreWhitespace,
+              file: file.changeType
+                ? {
                     path: file.path,
                     previousPath: file.previousPath,
-                    ...(file.changeType ? { changeType: file.changeType } : {}),
+                    changeType: file.changeType,
                     sourceKind: source.kind,
-                  },
-                },
-              },
+                  }
+                : { path: file.path, previousPath: file.previousPath, sourceKind: source.kind },
             };
+
+            if (baseRef) request.baseRef = baseRef;
+
+            if (source.kind === "commit") request.commitSha = source.id;
+
+            if (source.mergeBase) request.mergeBase = source.mergeBase;
+
+            const input: Types.Mutable<ReviewPatchTarget["input"]> = { cacheKey: scope, request };
+
+            if (previewInput) input.preview = previewInput;
+
+            const target: ReviewPatchTarget = { environmentId, input };
+
             return { index, target, query: reviewEnvironment.diffFilePatch(target) };
           });
+
   return queries;
 }
 
@@ -224,31 +274,39 @@ function sortedReviewFiles(source: ReviewDiffPreviewSource | null) {
 type ReviewPatchTarget = Parameters<typeof reviewEnvironment.diffFilePatch>[0];
 
 const parsedPatchAtom = Atom.family((key: string) => {
+  // SAFETY: family keys are only built by JSON.stringify([theme, target]) in reviewPatchesAtom.
   const [theme, target] = JSON.parse(key) as ["light" | "dark", ReviewPatchTarget];
+
   return Atom.map(reviewEnvironment.diffFilePatch(target), (result) =>
     AsyncResult.map(result, (source) => {
       let patch = getRenderablePatch(source.diff, `diff-panel:${theme}`, {
         compactPartialHunkOffsets: true,
       });
+
       if (patch?.kind === "files" && patch.files.length === 1 && source.files?.length === 1) {
         const stat = source.files[0]!;
         const file = { ...patch.files[0]!, name: stat.path };
+
         if (stat.previousPath !== null) file.prevName = stat.previousPath;
         else delete file.prevName;
         patch = { ...patch, files: [file] };
       }
+
       return { source, patch };
     }),
   );
 });
 
 const reviewPatchesAtom = Atom.family((key: string) => {
+  // SAFETY: family keys are only built by JSON.stringify([theme, entries]) in useReviewFilePatches.
   const [theme, entries] = JSON.parse(key) as [
     "light" | "dark",
     ReadonlyArray<readonly [number, ReviewPatchTarget]>,
   ];
+
   const parsed = entries.map(
     ([index, target]) => [index, parsedPatchAtom(JSON.stringify([theme, target]))] as const,
   );
+
   return Atom.make((get) => new Map(parsed.map(([index, atom]) => [index, get(atom)])));
 });

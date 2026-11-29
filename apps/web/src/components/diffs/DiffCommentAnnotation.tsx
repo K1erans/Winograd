@@ -74,9 +74,11 @@ export function DiffCommentAnnotation({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the draft textarea on the next animation frame after mount
   useLayoutEffect(() => {
     if (kind !== "draft" || !focusOnMount) return;
+
     const frame = window.requestAnimationFrame(() => {
       textareaRef.current?.focus({ preventScroll: true });
     });
+
     return () => window.cancelAnimationFrame(frame);
   }, [focusOnMount, kind]);
 
@@ -119,6 +121,7 @@ export function DiffCommentAnnotation({
     const finish = (value: string) => {
       if (!pending && (allowEmpty || value.trim())) action(value.trim());
     };
+
     if (speech) speech.submitAfterDictation(finish);
     else finish(displayedText);
   };
@@ -152,14 +155,18 @@ export function DiffCommentAnnotation({
           // Unclaimed, an IME Escape would close the right panel sheet or leave the pull requests page.
           if (event.nativeEvent.isComposing || event.keyCode === 229) {
             event.stopPropagation();
+
             return;
           }
+
           if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
+
             if (speech && speech.state.phase !== "idle") speech.cancel();
             else onCancel();
           }
+
           if (isCommentSubmitShortcut(event, trimmedText, pending, speech?.blocksSubmission)) {
             event.preventDefault();
             submit(speech, onComment);

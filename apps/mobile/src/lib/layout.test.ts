@@ -38,6 +38,7 @@ describe("thread work-log text sizing", () => {
 
   it("invalidates native text measurements even when the minimum row height is unchanged", () => {
     const original = deriveThreadWorkLogSizing({ baseFontSize: 16, fontScale: 1 });
+
     for (const settings of [
       { baseFontSize: 16, fontScale: 1.1 },
       { baseFontSize: 17, fontScale: 1 },
@@ -65,9 +66,11 @@ describe("native workspace sizing", () => {
         safeArea: { top: 24, bottom: 20, left: 0, right: 0 },
         reservedRegions: [],
       };
+
       const layout = deriveLayout({ ...size, nativeMetrics, nativeWorkspace });
       expect(layout.variant === "medium").toBe(overlay);
       expect(layout.listPaneWidth).toBe(overlay ? 350 : size.width === 951 ? 304 : 280);
+
       for (const primarySidebarPreferredVisible of [true, false]) {
         expect(
           deriveWorkspacePaneLayout({
@@ -95,6 +98,7 @@ describe("native workspace sizing", () => {
       safeArea: { top: 32, bottom: 20, left: 0, right: 0 },
       reservedRegions: [],
     };
+
     expect(deriveLayout({ ...nativeMetrics, nativeMetrics, nativeWorkspace: true })).toMatchObject({
       usesSplitView: true,
       listPaneWidth: 280,
@@ -113,6 +117,7 @@ describe("native workspace sizing", () => {
       safeArea: { top: 32, bottom: 20, left: 0, right: 0 },
       reservedRegions: [],
     };
+
     expect(
       deriveLayout({ ...nativeMetrics, nativeMetrics, nativeWorkspace: true }).usesSplitView,
     ).toBe(split);
@@ -150,6 +155,7 @@ describe("deriveWorkspacePaneLayout", () => {
     "steps the sidebar aside for the native inspector only when the page gets too narrow ($width wide)",
     ({ width, height, horizontalSafeArea, fraction, suppressed }) => {
       const layout = deriveLayout({ width, height });
+
       for (const primarySidebarPreferredVisible of [true, false]) {
         expect(
           deriveWorkspacePaneLayout({
@@ -188,6 +194,7 @@ describe("deriveWorkspacePaneLayout", () => {
   it("sizes the Android inspector against the workspace and steps the sidebar aside for it", () => {
     const width = 1_210;
     const layout = deriveLayout({ width, height: 800 });
+
     const panes = (auxiliaryPanePreferredWidth?: number) =>
       deriveWorkspacePaneLayout({
         layout,
@@ -233,12 +240,14 @@ describe("alignListPaneToHinge", () => {
       viewportWidth: 852,
       leadingWidth: 96,
     };
+
     const narrowDetail = {
       layout,
       hinge: { x: 600, width: 0 },
       viewportWidth: 852,
       leadingWidth: 0,
     };
+
     expect(alignListPaneToHinge(narrowList)).toBe(layout);
     expect(alignListPaneToHinge(narrowDetail)).toBe(layout);
   });

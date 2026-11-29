@@ -1,4 +1,5 @@
 import {
+  type DeviceCloseInput,
   type DeviceError,
   type DeviceHostId,
   type DeviceHostSummary,
@@ -11,7 +12,9 @@ import {
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import type * as Types from "effect/Types";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -39,6 +42,7 @@ export function agentDeviceQuickStart(
   const executable = shellWord(command);
   const target = targetArgs.map(shellWord).join(" ");
   const run = (args: string) => [executable, args, target].filter(Boolean).join(" ");
+
   const platformNotes =
     host?.kind === "simlock"
       ? [
@@ -56,6 +60,7 @@ export function agentDeviceQuickStart(
         : device.platform === "ios"
           ? "First use builds an XCTest runner and can take a couple of minutes; later commands are fast."
           : "The Android snapshot helper installs itself on first use.";
+
   return [
     `The user is watching ${device.name} (${device.version}) in the Device panel.`,
     target === ""
@@ -106,15 +111,20 @@ export const resolveHostId = Effect.fn("handlers.resolveHostId")(function* (
 ): Effect.fn.Return<DeviceHostId | undefined, DeviceToolUnavailableError> {
   if (!hostId) return undefined;
   const exact = hosts.find((host) => host.id === hostId);
+
   if (exact) return exact.id;
   const labelMatches = hosts.filter((host) => host.label.toLowerCase() === hostId.toLowerCase());
+
   if (labelMatches.length === 1) return labelMatches[0]!.id;
   const candidates = labelMatches.length > 1 ? labelMatches : hosts;
+
   const listed = [
     ...candidates.slice(0, 10).map((host) => `${slicePrefix(host.label, 64)} (${host.id})`),
     ...(candidates.length > 10 ? [`${candidates.length - 10} more`] : []),
   ].join(", ");
+
   const selector = slicePrefix(hostId, 128);
+
   return yield* new DeviceToolUnavailableError({
     reason:
       labelMatches.length > 1
@@ -156,6 +166,7 @@ const failedHosts = <H extends { readonly id: DeviceHostId }>(
 ) =>
   hosts.flatMap((host) => {
     const status = state.hostStatuses[host.id];
+
     return status?.status === "failed" && status.detail ? [{ host, detail: status.detail }] : [];
   });
 
@@ -175,14 +186,18 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
     const { deviceId, hostId } = input;
     const devices = yield* DeviceService.DeviceService;
     const located = yield* devices.locateDevice({ deviceId, hostId }).pipe(mapLocateErrors);
+
     if (Option.isSome(located)) return located.value;
+
     const target =
       hostId === undefined
         ? undefined
         : (state.hosts.find((host) => host.id === hostId) ?? { id: hostId });
+
     const failures = failedHosts(state, target === undefined ? state.hosts : [target]).map(
       ({ host, detail }) => `${hostName(host)} failed to start: ${detail}`,
     );
+
     return yield* new DeviceToolUnavailableError({
       reason: [
         `No device ${deviceId} on ${target === undefined ? "any host" : hostName(target)}.`,
@@ -191,14 +206,18 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
       ].join(" "),
     });
   }
+
   const hostId = input.hostId ?? LOCAL_DEVICE_HOST_ID;
+
   const candidates = state.devices.filter(
     (device) =>
       device.hostId === hostId &&
       (input.platform === undefined || device.platform === input.platform),
   );
+
   if (candidates.length === 0) {
     const [failure] = failedHosts(state, [{ id: hostId }]);
+
     return yield* new DeviceToolUnavailableError({
       reason:
         failure !== undefined
@@ -208,12 +227,15 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
             : `No ${input.platform} devices were found on host ${hostId}. Call device_list to see why.`,
     });
   }
+
   const platforms = new Set(candidates.map((device) => device.platform));
+
   if (input.platform === undefined && platforms.size > 1) {
     return yield* new DeviceToolUnavailableError({
       reason: "Both iOS and Android devices are available; pass platform or deviceId.",
     });
   }
+
   return candidates.find((device) => device.booted) ?? candidates[0]!;
 });
 
@@ -225,13 +247,16 @@ const handlers = {
       const scope = yield* requireDeviceAccess;
       const devices = yield* DeviceService.DeviceService;
       const state = yield* devices.list;
+
       if (state.hostStatus === "disabled") {
         return yield* new DeviceToolUnavailableError({
           reason:
             "Device support is off. Ask the user to enable it in the Device panel before installing or starting device tools.",
         });
       }
+
       const hostId = yield* resolveHostId(state.hosts, input?.hostId);
+
       const open = state.sessions
         .filter(
           (session) =>
@@ -239,6 +264,7 @@ const handlers = {
             (hostId === undefined || session.hostId === hostId),
         )
         .map((session) => ({ hostId: session.hostId, deviceId: session.deviceId }));
+
       return {
         hostStatuses: Object.fromEntries(
           Object.entries(state.hostStatuses).filter(([id]) => !hostId || id === hostId),
@@ -256,14 +282,17 @@ const handlers = {
       const scope = yield* requireDeviceAccess;
       const devices = yield* DeviceService.DeviceService;
       const state = yield* devices.list;
+
       if (state.hostStatus === "disabled") {
         return yield* new DeviceToolUnavailableError({
           reason:
             "Device support is off. Ask the user to enable it in the Device panel before installing or starting device tools.",
         });
       }
+
       const hostId = yield* resolveHostId(state.hosts, input.hostId);
       const target = yield* pickDevice(state, { ...input, hostId });
+
       // Resolve consent and agent connectivity before booting or registering a session.
       if (!(yield* devices.agentReadinessIfSupported(target.hostId))) {
         return yield* new DeviceToolUnavailableError({
@@ -271,6 +300,7 @@ const handlers = {
             "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
         });
       }
+
       const session = yield* devices.open(
         {
           threadId: scope.thread.threadId,
@@ -280,11 +310,14 @@ const handlers = {
         },
         { workspaceRoot: yield* threadWorkspaceRoot(scope.thread.threadId) },
       );
+
       const after = yield* devices.state;
+
       const device =
         after.devices.find(
           (candidate) => candidate.hostId === session.hostId && candidate.id === session.deviceId,
         ) ?? target;
+
       // Target the opened device: an Expo device and its agent-device daemon
       // exist only once its session runs, and Android ids change on boot.
       const opened = {
@@ -292,22 +325,28 @@ const handlers = {
         hostId: session.hostId,
         deviceId: session.deviceId,
       };
+
       const agent = yield* devices.agentTarget(opened);
       const hostKind = after.hosts.find((host) => host.id === device.hostId)?.kind;
+
       const targetArgs = [
         ...(agent.agentDeviceId === null
           ? []
           : agentDeviceTargetArgs({ ...device, id: agent.agentDeviceId })),
         ...agent.args,
       ];
+
       const launcher = yield* devices.agentLauncher({ ...opened, targetArgs });
+
       if (Option.isNone(launcher)) {
         return yield* new DeviceToolUnavailableError({
           reason:
             "The device was closed while device_open was preparing it. Call device_open again only if you still need it.",
         });
       }
+
       const command = launcher.value;
+
       return {
         device,
         agentDevice: { command, targetArgs, session: agent.session },
@@ -315,14 +354,15 @@ const handlers = {
           device,
           [],
           command,
-          hostKind === "simlock"
-            ? {
-                kind: "simlock",
-                ...(agent.installDirectory ? { installDirectory: agent.installDirectory } : {}),
-              }
-            : hostKind === "eas"
-              ? { kind: "eas" }
-              : undefined,
+          Match.value(hostKind).pipe(
+            Match.when("simlock", () =>
+              agent.installDirectory
+                ? { kind: "simlock" as const, installDirectory: agent.installDirectory }
+                : { kind: "simlock" as const },
+            ),
+            Match.when("eas", () => ({ kind: "eas" as const })),
+            Match.orElse(() => undefined),
+          ),
         ),
       };
     }).pipe(Effect.mapError(toolError)),
@@ -332,10 +372,12 @@ const handlers = {
       const scope = yield* requireDeviceAccess;
       const devices = yield* DeviceService.DeviceService;
       const threadId = scope.thread.threadId;
+
       const hostId =
         input.hostId === undefined
           ? undefined
           : yield* resolveHostId((yield* devices.state).hosts, input.hostId);
+
       const target =
         input.deviceId === undefined
           ? (yield* devices.sessionsForThread(threadId)).findLast(
@@ -346,6 +388,7 @@ const handlers = {
                 .locateSession({ threadId, deviceId: input.deviceId, hostId })
                 .pipe(mapLocateErrors),
             );
+
       if (!target) {
         return yield* new DeviceToolUnavailableError({
           reason:
@@ -354,7 +397,9 @@ const handlers = {
               : `Device ${input.deviceId} is not open in this thread. Call device_open first.`,
         });
       }
+
       const shot = yield* devices.screenshot(target);
+
       return {
         device: shot.device,
         screenshot: {
@@ -370,35 +415,43 @@ const handlers = {
       const scope = yield* requireDeviceAccess;
       const devices = yield* DeviceService.DeviceService;
       const deviceId = input.deviceId;
+
       const inputHostId =
         input.hostId === undefined
           ? undefined
           : yield* resolveHostId((yield* devices.state).hosts, input.hostId);
+
       const open =
         deviceId === undefined
           ? Option.none()
           : yield* devices
               .locateSession({ threadId: scope.thread.threadId, deviceId, hostId: inputHostId })
               .pipe(mapLocateErrors);
+
       const hostId = Option.isSome(open) ? open.value.hostId : inputHostId;
-      yield* devices.close({
-        threadId: scope.thread.threadId,
-        ...(hostId === undefined ? {} : { hostId }),
-        ...(deviceId === undefined ? {} : { deviceId }),
-        ...(input.shutdown === undefined ? {} : { shutdown: input.shutdown }),
-      });
+      const closeInput: Types.Mutable<DeviceCloseInput> = { threadId: scope.thread.threadId };
+
+      if (hostId !== undefined) closeInput.hostId = hostId;
+
+      if (deviceId !== undefined) closeInput.deviceId = deviceId;
+
+      if (input.shutdown !== undefined) closeInput.shutdown = input.shutdown;
+      yield* devices.close(closeInput);
+
       return {};
     }).pipe(Effect.mapError(toolError)),
   ),
 } satisfies McpToolAccess.Handlers<typeof DeviceToolkit.tools>;
 
-export function pngDimensions(png: Uint8Array): { width: number; height: number } {
+export function pngDimensions(png: Uint8Array) {
   if (png.length < 24) return { width: 0, height: 0 };
   const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+
   const isPng =
     view.getUint32(0) === 0x89504e47 &&
     view.getUint32(4) === 0x0d0a1a0a &&
     view.getUint32(12) === 0x49484452;
+
   return isPng
     ? { width: view.getUint32(16), height: view.getUint32(20) }
     : { width: 0, height: 0 };

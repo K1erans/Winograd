@@ -31,6 +31,7 @@ const providerThreadId = ProviderThreadId.make("provider-thread:delete-plan");
 const modelSelection = { instanceId: providerInstanceId, model: "gpt-5.4" };
 const createdAt = DateTime.makeUnsafe("2026-09-01T00:00:00.000Z");
 const deletedAt = DateTime.makeUnsafe("2026-09-04T00:00:00.000Z");
+
 const command = {
   type: "thread.delete" as const,
   commandId: CommandId.make("command:delete-plan"),
@@ -67,6 +68,7 @@ function makeProjection(): OrchestrationV2ThreadProjection {
       deletedAt: null,
     },
   });
+
   const runs: Array<OrchestrationV2Run> = (
     ["preparing", "queued", "starting", "running", "waiting", "completed"] as const
   ).map((status, index) => ({
@@ -87,6 +89,7 @@ function makeProjection(): OrchestrationV2ThreadProjection {
     checkpointId: null,
     contextHandoffId: null,
   }));
+
   return {
     ...base,
     runs,
@@ -140,6 +143,7 @@ it.effect("cancels active work without reviving a run while disposing delegated 
     const parentRun = base.runs.find((run) => run.status === "running")!;
     const queuedRun = base.runs.find((run) => run.status === "queued")!;
     const taskId = NodeId.make("task:delete-plan");
+
     const projection: OrchestrationV2ThreadProjection = {
       ...base,
       runs: base.runs.map((run) =>
@@ -179,6 +183,7 @@ it.effect("cancels active work without reviving a run while disposing delegated 
         },
       ],
     };
+
     const plan = yield* planThreadDeletion({
       command,
       projection,
@@ -188,23 +193,28 @@ it.effect("cancels active work without reviving a run while disposing delegated 
       now: deletedAt,
       idAllocator: yield* IdAllocator.IdAllocatorV2,
     });
+
     const deleted = plan.events.reduce(applyToProjection, projection);
     assert.deepEqual(deleted.thread.deletedAt, deletedAt);
     assert.equal(deleted.thread.worktreePath, "/workspace/feature");
     assert.isNull(projection.thread.deletedAt);
+
     for (const run of deleted.runs) {
       assert.equal(run.status, run.id.endsWith(":completed") ? "completed" : "cancelled");
       assert.deepEqual(run.completedAt, run.id.endsWith(":completed") ? createdAt : deletedAt);
     }
+
     for (const attempt of deleted.attempts) {
       assert.equal(
         attempt.status,
         attempt.runId.endsWith(":completed") ? "completed" : "cancelled",
       );
     }
+
     for (const node of deleted.nodes) {
       assert.equal(node.status, node.runId?.endsWith(":completed") ? "completed" : "cancelled");
     }
+
     const pending = deleted.runtimeRequests.find((request) => request.id.endsWith(":pending"))!;
     assert.equal(pending.status, "cancelled");
     assert.deepEqual(pending.responseCapability, {
@@ -218,9 +228,11 @@ it.effect("cancels active work without reviving a run while disposing delegated 
       delivery: null,
     });
     assert.equal(deleted.subagents[0]?.completionDelivery?.state, "disposed");
+
     const queuedRunUpdates = plan.events.filter(
       (event) => event.type === "run.updated" && event.payload.id === queuedRun.id,
     );
+
     assert.lengthOf(queuedRunUpdates, 1);
   }).pipe(Effect.provide(IdAllocator.layer)),
 );
@@ -228,14 +240,15 @@ it.effect("cancels active work without reviving a run while disposing delegated 
 it.effect("queues provider and resource cleanup and preserves an earlier deletion timestamp", () =>
   Effect.gen(function* () {
     const base = makeProjection();
+
     const projection: OrchestrationV2ThreadProjection = {
       ...base,
       thread: { ...base.thread, deletedAt: createdAt },
-      providerSessions: ["running", "stopped", "error"].map((status) => ({
+      providerSessions: (["running", "stopped", "error"] as const).map((status) => ({
         id: ProviderSessionId.make(`session:delete-plan:${status}`),
         driver,
         providerInstanceId,
-        status: status === "running" ? "running" : status === "stopped" ? "stopped" : "error",
+        status,
         cwd: "/workspace/feature",
         model: null,
         capabilities: CodexProviderCapabilitiesV2,
@@ -266,6 +279,7 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
         updatedAt: createdAt,
       })),
     };
+
     const plan = yield* planThreadDeletion({
       command,
       projection,
@@ -275,6 +289,7 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
       now: deletedAt,
       idAllocator: yield* IdAllocator.IdAllocatorV2,
     });
+
     const deleted = plan.events.reduce(applyToProjection, projection);
     assert.deepEqual(deleted.thread.deletedAt, createdAt);
     assert.deepEqual(

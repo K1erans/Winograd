@@ -9,6 +9,7 @@ const reference = {
   repository: "acme/web",
   number: 2,
 };
+
 const link: ThreadPullRequestLink = {
   host: "github.com",
   repository: "acme/web",

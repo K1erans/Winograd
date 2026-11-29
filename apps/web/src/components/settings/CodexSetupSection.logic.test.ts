@@ -7,6 +7,7 @@ import {
   settleProviderInstall,
 } from "./CodexSetupSection.logic";
 
+// SAFETY: the literal sets every ProviderInstallState field; the cast only brands the plain driver string.
 const install = (overrides: Partial<ProviderInstallState>) =>
   ({
     driver: "codex",
@@ -21,6 +22,7 @@ const install = (overrides: Partial<ProviderInstallState>) =>
     ...overrides,
   }) as ProviderInstallState;
 
+// SAFETY: the literal sets every ProviderAuthState field; the cast only brands the plain instance id string.
 const auth = (overrides: Partial<ProviderAuthState>) =>
   ({
     instanceId: "codex",
@@ -79,6 +81,7 @@ describe("settleAuthorizationPage", () => {
     ).toBe("https://a");
     expect(
       settleAuthorizationPage(
+        // SAFETY: a browser interaction literal with every field that variant requires.
         auth({
           phase: "waiting",
           authorizationUrl: "https://a",
@@ -116,6 +119,7 @@ describe("settleAuthorizationPage", () => {
         state: auth({ flowId: "primary-flow", phase: "waiting", authorizationUrl: "https://a" }),
       }),
     ).toBe("https://a");
+    // SAFETY: settleHandoffAuthorizationPage ignores the profile of a finished handoff.
     expect(settleHandoffAuthorizationPage({ phase: "finished", profile: {} as never })).toBeNull();
   });
 });

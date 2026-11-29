@@ -38,7 +38,9 @@ import {
 } from "./use-composer-drafts";
 
 vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn() }));
+
 vi.mock("./session", () => ({ readEnvironmentScope: () => false }));
+
 vi.mock("./threads", () => ({
   environmentThreadShells: { threadShellAtom: () => Atom.make(null) },
   threadEnvironment: { setModelSelection: {} },
@@ -133,13 +135,16 @@ describe("beginQueuedRunEdit", () => {
     "opens attachment-only edits without the placeholder and treats them as untouched (%j)",
     (prefix) => {
       const threadKey = `env-exit:attachment-only-${prefix.length}`;
+
       const original = {
         ...edit([image("kept")]),
         originalText: prefix + ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
       };
+
       const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>(
         [{ id: original.runId, status: "queued" }],
       );
+
       beginQueuedRunEdit(threadKey, original, runs);
       const draft = getComposerDraftSnapshot(queuedEditDraftKey(threadKey, original.runId));
       expect(draft.text).toBe(prefix.trimEnd());
@@ -156,9 +161,11 @@ describe("beginQueuedRunEdit", () => {
   it("silently drops an untouched edit when its run starts", () => {
     const threadKey = "env-exit:thread-untouched";
     const runId = RunId.make("run-1");
+
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
+
     beginQueuedRunEdit(threadKey, edit([]), runs);
 
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
@@ -173,9 +180,11 @@ describe("beginQueuedRunEdit", () => {
     await waitForComposerDraftsLoaded();
     const threadKey = "env-exit:thread-removed-recover";
     const runId = RunId.make("run-1");
+
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
+
     beginQueuedRunEdit(threadKey, edit([image("removed")]), runs);
     removeQueuedRunEditAttachment(threadKey, "removed");
 
@@ -194,9 +203,11 @@ describe("beginQueuedRunEdit", () => {
     await waitForComposerDraftsLoaded();
     const threadKey = "env-exit:thread-changed-recover";
     const runId = RunId.make("run-1");
+
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
+
     beginQueuedRunEdit(threadKey, edit([]), runs);
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "revised");
 
@@ -214,9 +225,11 @@ describe("beginQueuedRunEdit", () => {
   it("ends a changed edit when its run starts, without the thread's composer mounted", () => {
     const threadKey = "env-exit:thread-exit";
     const runId = RunId.make("run-1");
+
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
+
     setComposerDraftText(threadKey, "other work");
     beginQueuedRunEdit(threadKey, edit([]), runs);
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "changed");
@@ -233,9 +246,11 @@ describe("beginQueuedRunEdit", () => {
   it("reports a cleared edit as discarded when the run starts", () => {
     const threadKey = "env-exit:thread-cleared";
     const runId = RunId.make("run-1");
+
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
+
     beginQueuedRunEdit(threadKey, edit([]), runs);
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "");
 
@@ -251,9 +266,11 @@ describe("beginQueuedRunEdit", () => {
   it("treats a removed server attachment as a change when the run starts", () => {
     const threadKey = "env-exit:thread-removed";
     const runId = RunId.make("run-1");
+
     const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
       { id: runId, status: "queued" },
     ]);
+
     setComposerDraftText(threadKey, "other work");
     beginQueuedRunEdit(threadKey, edit([image("kept")]), runs);
     removeQueuedRunEditAttachment(threadKey, "kept");
@@ -285,6 +302,7 @@ it("blocks model and option picks while a queued edit save is in flight", () => 
     environmentId: EnvironmentId.make("env-model-save"),
     threadId: ThreadId.make("thread"),
   };
+
   const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
   const originalSelection = { instanceId: ProviderInstanceId.make("codex"), model: "original" };
   const edited = { ...edit([]), modelSelection: originalSelection };
@@ -292,11 +310,13 @@ it("blocks model and option picks while a queued edit save is in flight", () => 
   const runs = Atom.make([{ id: edited.runId, status: "queued" }]);
   beginQueuedRunEdit(threadKey, edited, runs);
   const finishSave = startQueuedRunEditSave(threadKey)!;
+
   const changed = {
     ...originalSelection,
     model: "changed",
     options: [{ id: "effort", value: "high" }],
   };
+
   selectThreadModel({ ...ref, draftKey }, changed);
   expect(getComposerDraftSnapshot(draftKey).modelSelection).toEqual(originalSelection);
   finishSave(false);

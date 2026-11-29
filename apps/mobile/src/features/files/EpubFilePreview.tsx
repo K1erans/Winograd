@@ -13,7 +13,9 @@ export function EpubFilePreview(props: { readonly uri: string | null; readonly n
   const bottom = useContentBottomInset();
   const url = props.uri ? epubPreviewUrl(props.uri, props.name) : null;
   const [failed, setFailed] = useState(false);
+
   if (!props.uri) return <FilePreviewLoading message={gt("Loading file...")} />;
+
   if (!url || failed) {
     return (
       <View className="flex-1 bg-sheet" style={{ paddingTop: header }}>
@@ -23,7 +25,9 @@ export function EpubFilePreview(props: { readonly uri: string | null; readonly n
       </View>
     );
   }
+
   const page = url.split("#", 1)[0];
+
   return (
     <View
       className="flex-1 bg-sheet"

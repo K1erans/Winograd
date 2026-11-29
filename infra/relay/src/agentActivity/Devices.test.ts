@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import * as RelayDb from "../db.ts";
+import { layerFakeRelayDb } from "../testing/fakeRelayDb.ts";
 import * as Devices from "./Devices.ts";
 
 const deviceRow = (pushToken: string | null) => ({
@@ -29,19 +29,17 @@ describe("Devices", () => {
     [null, false],
     ["fcm-token", true],
   ] as const)("lists notifications for push token %s as enabled: %s", ([pushToken, enabled]) => {
-    const fakeDb = {
+    const layerDb = layerFakeRelayDb({
       select: () => ({
         from: () => ({ where: () => Effect.succeed([deviceRow(pushToken)]) }),
       }),
-    } as unknown as RelayDb.RelayDb["Service"];
+    });
 
     return Effect.gen(function* () {
       const devices = yield* Devices.Devices;
       const [device] = yield* devices.listForUser({ userId: "user-1" });
 
       expect(device?.notifications.enabled).toBe(enabled);
-    }).pipe(
-      Effect.provide(Devices.layer.pipe(Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)))),
-    );
+    }).pipe(Effect.provide(Devices.layer.pipe(Layer.provide(layerDb))));
   });
 });

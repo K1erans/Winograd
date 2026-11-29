@@ -19,8 +19,10 @@ export function withFileDiffFold(
 ): FileDiffFoldChoices {
   if (choices.get(fileKey) === collapsed) return choices;
   const next = new Map(choices);
+
   if (collapsed === undefined) next.delete(fileKey);
   else next.set(fileKey, collapsed);
+
   return next;
 }
 
@@ -49,7 +51,9 @@ export function withPullRequestDiffFold(
 ): PullRequestDiffFolds {
   const group = test ? folds.test : folds.source;
   const choices = update(group.choices);
+
   if (choices === group.choices) return folds;
+
   return { ...folds, [test ? "test" : "source"]: { ...group, choices } };
 }
 
@@ -63,7 +67,9 @@ export function foldAllPullRequestDiffs(
   hiddenTests: { readonly shownKeys: ReadonlyArray<string> } | null,
 ): PullRequestDiffFolds {
   const all: DiffFoldGroup = { override, choices: new Map() };
+
   if (hiddenTests === null) return { source: all, test: all };
+
   return {
     source: all,
     test: {

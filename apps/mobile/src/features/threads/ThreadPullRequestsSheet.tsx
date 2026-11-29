@@ -24,26 +24,33 @@ export function ThreadPullRequestsSheet(
   const navigation = useNavigation();
   const gt = useGT();
   const insets = useSafeAreaInsets();
+
   const { selectedThread, selectedThreadProject, selectedEnvironmentRuntime } =
     useThreadSelection();
+
   const lines = useLinkedPullRequestLines(selectedThread, selectedEnvironmentRuntime);
+
   const openCount = useMemo(
     () =>
       lines.filter((line) => line.link.snapshot === null || line.link.snapshot.state === "open")
         .length,
     [lines],
   );
+
   const openPullRequest = useOpenPullRequest({
     replace: true,
     context: selectedThread ?? undefined,
   });
+
   const actions = useLinkedPullRequestActions({
     thread: selectedThread,
     project: selectedThreadProject,
     runtime: selectedEnvironmentRuntime,
   });
+
   const rowInputs = { lines, actions };
   const term = changeRequestTermKind(actions.terminology);
+
   const title = gt(
     "{term, select, mr {Linked merge requests} cr {Linked change requests} other {Linked pull requests}}",
     { term },

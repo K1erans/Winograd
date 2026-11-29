@@ -21,6 +21,7 @@ export function resolvePreviewAnnotationImage(input: {
   const screenshotRecord = input.record.screenshotContextId
     ? asKnownContextRecord(input.recordsById.get(input.record.screenshotContextId))
     : undefined;
+
   return (
     (screenshotRecord?.kind === "image"
       ? input.userImages.find((image) => image.id === screenshotRecord.attachmentId)

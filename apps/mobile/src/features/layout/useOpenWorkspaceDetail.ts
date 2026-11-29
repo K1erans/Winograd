@@ -12,6 +12,7 @@ import type { WorkspaceDetail, WorkspaceDetailSheet } from "./workspace/workspac
 export function useOpenWorkspaceDetail() {
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
+
   return (detail: WorkspaceDetail, sheet?: WorkspaceDetailSheet) => {
     if (Platform.OS === "android") selectDetail(detail, sheet);
     else if (sheet) navigation.navigate(sheet.name, sheet.params);

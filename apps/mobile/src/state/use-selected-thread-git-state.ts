@@ -23,7 +23,9 @@ export function useSelectedThreadGitState(repository?: GitRepositoryTarget) {
     environmentId: selectedThread?.environmentId ?? null,
     cwd: selectedThreadCwd,
   };
+
   const gitActionState = useVcsActionState(selectedThreadGitTarget);
+
   const sourceControlDiscovery = useEnvironmentQuery(
     selectedThread === null
       ? null
@@ -38,7 +40,9 @@ export function useSelectedThreadGitState(repository?: GitRepositoryTarget) {
     cwd: selectedThreadCwd,
     query: null,
   };
+
   const selectedThreadBranchState = useBranches(selectedThreadBranchTarget);
+
   const selectedThreadBranches = useMemo(
     () =>
       dedupeRemoteBranchesWithLocalMatches(selectedThreadBranchState.data?.refs ?? []).filter(

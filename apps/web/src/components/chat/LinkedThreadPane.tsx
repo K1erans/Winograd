@@ -1,5 +1,6 @@
 import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { Match } from "effect";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { EyeIcon, PlugIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -41,6 +42,7 @@ function LinkedThreadComposer(props: {
 }) {
   const { label, via } = props;
   const gt = useGT();
+
   return (
     <div className="chat-composer-lane flex shrink-0 flex-col gap-1 pt-1.5 pb-4 sm:pt-2 sm:pb-5">
       {props.notice ? <ComposerBannerStack items={[props.notice]} detached /> : null}
@@ -96,8 +98,10 @@ export function LinkedThread(props: {
   const connection = useConnectLinkedEnvironment(panelRef, surface);
   const connectState = connection.state;
   const connecting = connectState.phase === "connecting";
+
   const connect = async () => {
     const outcome = await connection.connect();
+
     if (outcome.type === "connected") {
       toastManager.add({
         type: "success",
@@ -106,42 +110,47 @@ export function LinkedThread(props: {
       });
     }
   };
-  const connectNotice: ComposerBannerStackItem | null =
-    connectState.phase === "connecting"
-      ? {
-          id: "connecting",
-          variant: "info",
-          icon: <Spinner size="sm" />,
-          title: gt("Connecting to {label}…", { label }),
-        }
-      : connectState.phase === "unreachable"
-        ? {
-            id: "unreachable",
-            variant: "warning",
-            icon: <PlugIcon />,
-            title: gt("{label} is not reachable from this device", { label: connectState.label }),
-            description: gt(
-              "Join a network it is on, such as its Tailscale network, and try again. You can keep reading here.",
-            ),
-          }
-        : connectState.phase === "manual"
-          ? {
-              id: "manual",
-              variant: "info",
-              icon: <PlugIcon />,
-              title: gt("{label} needs a pairing code", { label: connectState.prefill.label }),
-              description: gt("Create one on it, then add it to this device as an environment."),
-              actions: (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => connection.addWithCode(connectState.prefill)}
-                >
-                  <T>Enter code</T>
-                </Button>
-              ),
-            }
-          : null;
+
+  const connectNotice = Match.value(connectState).pipe(
+    Match.when(
+      { phase: "connecting" },
+      (): ComposerBannerStackItem => ({
+        id: "connecting",
+        variant: "info",
+        icon: <Spinner size="sm" />,
+        title: gt("Connecting to {label}…", { label }),
+      }),
+    ),
+    Match.when(
+      { phase: "unreachable" },
+      (unreachable): ComposerBannerStackItem => ({
+        id: "unreachable",
+        variant: "warning",
+        icon: <PlugIcon />,
+        title: gt("{label} is not reachable from this device", { label: unreachable.label }),
+        description: gt(
+          "Join a network it is on, such as its Tailscale network, and try again. You can keep reading here.",
+        ),
+      }),
+    ),
+    Match.when(
+      { phase: "manual" },
+      (manual): ComposerBannerStackItem => ({
+        id: "manual",
+        variant: "info",
+        icon: <PlugIcon />,
+        title: gt("{label} needs a pairing code", { label: manual.prefill.label }),
+        description: gt("Create one on it, then add it to this device as an environment."),
+        actions: (
+          <Button size="xs" variant="ghost" onClick={() => connection.addWithCode(manual.prefill)}>
+            <T>Enter code</T>
+          </Button>
+        ),
+      }),
+    ),
+    Match.orElse(() => null),
+  );
+
   const connectAction = (
     <Button size="sm" variant="outline" disabled={connecting} onClick={() => void connect()}>
       <PlugIcon aria-hidden />
@@ -150,7 +159,9 @@ export function LinkedThread(props: {
       </span>
     </Button>
   );
+
   const failure = error === null ? null : linkedThreadFailure(error, { via, label }, m);
+
   const retryAction = failure?.retryable ? (
     <AlertAction>
       <Button size="sm" variant="outline" onClick={retry}>
@@ -158,13 +169,16 @@ export function LinkedThread(props: {
       </Button>
     </AlertAction>
   ) : null;
+
   // A file or visual lives on the linked environment, which this client has no way to ask.
   const renderHtmlRender = useStableCallback(() => (
     <p className="chat-content-lane text-xs text-muted-foreground">
       {gt("Open this thread on {label} to see this visual.", { label })}
     </p>
   ));
+
   const working = projection !== null && isLinkedThreadWorking(projection);
+
   const historyControls: MessagesTimelineHistoryControls | undefined =
     view === null || view.thread.historyCursor === null
       ? undefined
@@ -174,6 +188,7 @@ export function LinkedThread(props: {
           error: view.history.failed ? gt("Could not load earlier turns. Try again.") : null,
           onLoadEarlier: view.loadEarlier,
         };
+
   return (
     // `data-chat-canvas` gives the timeline the side gutters it has in a thread's own chat.
     <div

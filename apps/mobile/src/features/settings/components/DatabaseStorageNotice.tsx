@@ -17,20 +17,26 @@ export function DatabaseStorageNotice({
   readonly targets: readonly SettingsTarget[];
 }) {
   const gt = useGT();
+
   const recommendations = useAtomValue(
     serverEnvironment.databaseCompactionRecommendations(
       JSON.stringify(targets.map((target) => target.environmentId)),
     ),
   );
+
   const preferences = useAtomValue(mobilePreferencesAtom);
   const updatePreferences = useAtomCommand(saveMobilePreferences);
+
   const dismissed = AsyncResult.isSuccess(preferences)
     ? (preferences.value.dismissedDatabaseStorageNotices ?? [])
     : [];
+
   const visible = recommendations.filter(
     (recommendation) => !dismissed.includes(recommendation.environmentId),
   );
+
   if (visible.length === 0) return null;
+
   return (
     <SettingsSection
       title={gt("Reclaim database space")}

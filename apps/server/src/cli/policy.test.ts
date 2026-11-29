@@ -25,25 +25,31 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
   it.effect("tells whether the running server loaded the installed policy", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+
       const statePath = (yield* Path.Path).join(
         yield* fs.makeTempDirectoryScoped({ prefix: "t3-policy-show-" }),
         "server-runtime.json",
       );
+
       const loaded = (organization: string) =>
         ManagedPolicy.loadedPolicy({
           path: "/etc/t3code/policy.json",
           document: { schemaVersion: 1, organization },
         });
+
       const installed = yield* loaded("Example Corp");
+
       // A live server (this process) that loaded `managedPolicy`; undefined is an older server.
       const running = (managedPolicy: typeof installed | undefined, current = installed) =>
         Effect.gen(function* () {
-          const state = yield* makePersistedServerRuntimeState({
-            config: { host: undefined, devUrl: undefined },
-            port: 3773,
-            ...(managedPolicy === undefined ? {} : { managedPolicy }),
-          });
+          const state = yield* makePersistedServerRuntimeState(
+            managedPolicy === undefined
+              ? { config: { host: undefined, devUrl: undefined }, port: 3773 }
+              : { config: { host: undefined, devUrl: undefined }, port: 3773, managedPolicy },
+          );
+
           yield* fs.writeFileString(statePath, yield* encodeState(state));
+
           return yield* describeRunningServer(statePath, current);
         });
 
@@ -70,6 +76,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
         Effect.sync(() => {
           const previous = process.cwd();
           process.chdir(cwd);
+
           return previous;
         }),
         (previous) => Effect.sync(() => process.chdir(previous)),

@@ -10,5 +10,6 @@ export function ScopedSwitch({
   ...props
 }: ComponentProps<typeof Switch> & { settingKeys: readonly (keyof ServerSettings)[] }) {
   const mixed = useScopedSettingsMixed(settingKeys);
+
   return <Switch {...props} mixed={mixed} checked={mixed ? false : checked} />;
 }

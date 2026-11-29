@@ -1,37 +1,52 @@
 import { EnvironmentId } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const query = vi.hoisted(() => vi.fn());
+
 vi.mock(
   import("@t3tools/client-runtime/state/runtime"),
   () =>
+    // SAFETY: themeBackground only calls executeAtomQuery from this module.
     ({
       executeAtomQuery: query,
     }) as never,
 );
+
 vi.mock(import("./state/primaryEnvironment"), async () => {
   const { Atom } = await import("effect/reactivity");
+
+  // SAFETY: themeBackground only reads localEnvironmentIdAtom from this module.
   return { localEnvironmentIdAtom: Atom.make(EnvironmentId.make("host")) } as never;
 });
+
 vi.mock(import("./state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
+
+  // SAFETY: themeBackground only reads themeServerEnvironmentThemesAtom from this module.
   return {
     themeServerEnvironmentThemesAtom: Atom.make([{ id: "nightfall", background: "revision-1" }]),
   } as never;
 });
+
 vi.mock(import("./state/session"), async () => {
   const { Atom } = await import("effect/reactivity");
+  const { Option } = await import("effect");
+
+  // SAFETY: themeBackground only reads preparedConnectionValueAtom(...).value.httpBaseUrl.
   return {
     environmentSession: {
       preparedConnectionValueAtom: Atom.family(() =>
-        Atom.make({ _tag: "Some", value: { httpBaseUrl: "https://example.com/" } }),
+        Atom.make(Option.some({ httpBaseUrl: "https://example.com/" })),
       ),
     },
   } as never;
 });
+
 vi.mock(
   import("./state/assets"),
   () =>
+    // SAFETY: themeBackground only calls assetEnvironment.createUrl, whose result goes to the mocked query.
     ({
       assetEnvironment: { createUrl: vi.fn() },
     }) as never,
@@ -53,9 +68,11 @@ const loaded = async () => ({ ok: true, blob: async () => image });
 function setup(storage: Record<string, string> = {}) {
   vi.useFakeTimers();
   const properties = new Map<string, string>();
+
   const browser = Object.assign(new EventTarget(), {
     localStorage: { getItem: (key: string) => storage[key] ?? null },
   });
+
   vi.stubGlobal("window", browser);
   invalidateCustomThemes();
   vi.stubGlobal("document", {
@@ -67,10 +84,11 @@ function setup(storage: Record<string, string> = {}) {
       },
     },
   });
-  query.mockResolvedValue({ _tag: "Success", value: { relativeUrl: "/background.png" } });
-  const fetchBackground = vi.fn<() => Promise<unknown>>(offline);
+  query.mockResolvedValue(AsyncResult.success({ relativeUrl: "/background.png" }));
+  const fetchBackground = vi.fn<() => Promise<Pick<Response, "ok" | "blob">>>(offline);
   vi.stubGlobal("fetch", fetchBackground);
   const stop = startThemeBackground();
+
   return {
     properties,
     browser,
@@ -98,6 +116,7 @@ describe("theme backgrounds", () => {
 
     applyThemeBackground("nightfall");
     await vi.advanceTimersByTimeAsync(0);
+
     for (const [delay, attempts] of [
       [1_000, 1],
       [2_000, 2],
@@ -109,6 +128,7 @@ describe("theme backgrounds", () => {
       expect(t.properties.has(BACKGROUND)).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
     }
+
     expect(t.fetchBackground).toHaveBeenCalledTimes(5);
     expect(t.properties.get(BACKGROUND)).toMatch(/^url\("blob:/);
   });
@@ -148,6 +168,7 @@ describe("theme backgrounds", () => {
     using t = setup();
     applyThemeBackground("nightfall");
     await vi.advanceTimersByTimeAsync(0);
+
     if (reason === "theme change") applyThemeBackground(undefined);
     else t.stop();
     await vi.advanceTimersByTimeAsync(30_000);
@@ -165,6 +186,7 @@ describe("theme backgrounds", () => {
         },
       ]),
     });
+
     t.fetchBackground.mockImplementation(loaded);
     expect(getThemeDefinition("nightfall")?.colors.accent).toBeDefined();
     applyThemeBackground("nightfall");

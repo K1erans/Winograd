@@ -21,6 +21,7 @@ it.effect("tolerates attachment types from newer builds", () =>
       mimeType: "model/gltf-binary",
       sizeBytes: 12,
     });
+
     assert.strictEqual(attachment.type, "somethingnew");
   }),
 );
@@ -32,13 +33,17 @@ it.effect("rejects malformed known attachment types instead of tolerating them",
       name: "report.pdf",
       mimeType: "application/pdf",
     };
+
     const oversizedFile = yield* Effect.exit(
       decodeAttachment({ ...base, type: "file", sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1 }),
     );
+
     assert.strictEqual(Exit.isFailure(oversizedFile), true);
+
     const badMimeImage = yield* Effect.exit(
       decodeAttachment({ ...base, type: "image", mimeType: "application/pdf", sizeBytes: 12 }),
     );
+
     assert.strictEqual(Exit.isFailure(badMimeImage), true);
   }),
 );

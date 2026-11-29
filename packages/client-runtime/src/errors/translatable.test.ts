@@ -12,6 +12,7 @@ describe("thrownErrorMessage", () => {
     const defect = decodeDefect(
       "RPC contract is registered but unavailable in the control plane: projectClone.start",
     );
+
     const error = squashAtomCommandFailure({ cause: Cause.die(defect) });
 
     expect(thrownErrorMessage(error)).toBe(

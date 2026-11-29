@@ -24,6 +24,7 @@ export function DeferredComposerCommandMenuLayer({
   ...props
 }: Parameters<typeof ComposerCommandMenuLayer>[0] & { open: boolean }) {
   const mounted = useDeferredValue(open, false);
+
   return open && mounted ? <ComposerCommandMenuLayer {...props} /> : null;
 }
 
@@ -42,26 +43,35 @@ export function ComposerCommandMenuLayer(props: {
 
     const updatePosition = () => {
       const form = anchor.closest<HTMLElement>('[data-chat-composer-form="true"]');
+
       const mainSurface = form?.querySelector<HTMLElement>(
         '[data-chat-composer-main-surface="true"]',
       );
+
       const rect = (mainSurface ?? form ?? anchor).getBoundingClientRect();
+
       const rootFontSizePx =
         Number.parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
+
       const drawerInsetRem = Number.parseFloat(
         window.getComputedStyle(form ?? anchor).getPropertyValue("--chat-composer-drawer-inset"),
       );
+
       const drawerInset = drawerInsetRem * rootFontSizePx;
       const width = rect.width - drawerInset * 2;
+
       if (width <= 0) {
         setPosition(null);
+
         return;
       }
+
       const composerOverlap = rootFontSizePx + 1;
       const spaceAbove = rect.top + composerOverlap;
       const bottom = window.innerHeight - spaceAbove;
       const floorHeight = Math.max(96, spaceAbove - 24);
       const maxHeight = canOverflowTop ? floorHeight : Math.min(floorHeight, window.innerHeight);
+
       const next = {
         // With too little room above, the menu slides down over the composer instead of past the window top.
         bottom: canOverflowTop ? bottom : Math.min(bottom, window.innerHeight - maxHeight),
@@ -69,6 +79,7 @@ export function ComposerCommandMenuLayer(props: {
         maxHeight,
         width,
       };
+
       setPosition((current) =>
         current && composerCommandMenuPositionsEqual(current, next) ? current : next,
       );
@@ -79,9 +90,11 @@ export function ComposerCommandMenuLayer(props: {
     window.addEventListener("scroll", updatePosition, true);
 
     const observed: Element[] = [anchor];
+
     for (let element = anchor.parentElement; element; element = element.parentElement) {
       observed.push(element);
     }
+
     const stopObserving = observeResize(observed, updatePosition);
 
     return () => {

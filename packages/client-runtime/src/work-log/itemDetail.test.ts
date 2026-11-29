@@ -3,6 +3,7 @@ import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/con
 import * as DateTime from "effect/DateTime";
 
 import { isJsonToolText, turnItemOutputImages, turnItemOutputText } from "./itemDetail.ts";
+import { Match } from "effect";
 
 describe("isJsonToolText", () => {
   it.each([
@@ -28,7 +29,9 @@ describe("isJsonToolText", () => {
   });
 });
 
-function toolItem(output: unknown): OrchestrationV2TurnItem {
+function toolItem(
+  output: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>["output"],
+): OrchestrationV2TurnItem {
   return {
     id: TurnItemId.make("images"),
     threadId: ThreadId.make("thread"),
@@ -54,13 +57,14 @@ function toolItem(output: unknown): OrchestrationV2TurnItem {
 describe("tool image output parsing", () => {
   it.each(["image-only", "summary", "json"] as const)(
     "keeps structured fields beside %s content",
-    (shape) => {
+    (variant) => {
       const content = [
         { type: "image", mimeType: "image/png" },
-        ...(shape === "image-only"
+        ...(variant === "image-only"
           ? []
-          : [{ type: "text", text: shape === "summary" ? "Sunny" : '{"temp":21}' }]),
+          : [{ type: "text", text: variant === "summary" ? "Sunny" : '{"temp":21}' }]),
       ];
+
       for (const structuredContent of [
         { temp: 21 },
         { type: "text", text: "Sunny", temp: 21 },
@@ -70,10 +74,12 @@ describe("tool image output parsing", () => {
         expect(turnItemOutputText(item)).toBe(JSON.stringify(structuredContent, null, 2));
         expect(turnItemOutputImages(item)).toHaveLength(1);
       }
+
       for (const structuredContent of [null, {}, [], ""]) {
         const item = toolItem({ structuredContent, content: [{ type: "text", text: "Sunny" }] });
         expect(turnItemOutputText(item)).toBe("Sunny");
       }
+
       expect(
         turnItemOutputText(
           toolItem({
@@ -86,19 +92,21 @@ describe("tool image output parsing", () => {
   );
   it.each(["array", "content", "structured"] as const)(
     "keeps markers for images beyond the served positions in %s output",
-    (shape) => {
+    (variant) => {
       // Detail responses retain image metadata after the server strips image bytes.
       const image = { type: "image", mimeType: "image/png" };
       const blocks = Array.from({ length: 8 }, () => ({ ...image }));
+
       const wrap = (content: unknown[]) =>
-        shape === "array"
-          ? content
-          : shape === "structured"
-            ? { content, structuredContent: { temp: 21 } }
-            : { content };
+        Match.value(variant).pipe(
+          Match.when("array", () => content),
+          Match.when("structured", () => ({ content, structuredContent: { temp: 21 } })),
+          Match.orElse(() => ({ content })),
+        );
+
       const withinLimit = toolItem(wrap(blocks));
       expect(turnItemOutputText(withinLimit)).toBe(
-        shape === "structured" ? '{\n  "temp": 21\n}' : null,
+        variant === "structured" ? '{\n  "temp": 21\n}' : null,
       );
       expect(turnItemOutputImages(withinLimit)).toHaveLength(8);
 
@@ -110,9 +118,10 @@ describe("tool image output parsing", () => {
           { type: "image", source: { type: "base64", media_type: "image/jpeg" } },
         ]),
       );
+
       expect(turnItemOutputImages(overflow)).toHaveLength(8);
       expect(turnItemOutputText(overflow)).toBe(
-        (shape === "structured" ? '{\n  "temp": 21\n}' : "Two additional screenshots:") +
+        (variant === "structured" ? '{\n  "temp": 21\n}' : "Two additional screenshots:") +
           "\n[image]\n[image]",
       );
     },
@@ -144,6 +153,7 @@ describe("tool text output formatting", () => {
 describe("MCP app tool output", () => {
   it("shows the tool result, not the app wrapper", () => {
     const text = "Notice\nview\tcount\n/home\t42";
+
     const item = toolItem({
       t3McpApp: {
         attachmentId: "app-html",
@@ -153,6 +163,7 @@ describe("MCP app tool output", () => {
       },
       result: { content: [{ type: "text", text }] },
     });
+
     expect(turnItemOutputText(item)).toBe(text);
   });
 
@@ -172,6 +183,7 @@ describe("MCP app tool output", () => {
         _meta: { "ui/resourceUri": "ui://repro/chart" },
       },
     });
+
     expect(turnItemOutputText(item)).toBe("chart\n[image]");
 
     const bounded = toolItem({
@@ -186,6 +198,7 @@ describe("MCP app tool output", () => {
         { type: "image", mimeType: "image/png" },
       ],
     });
+
     expect(turnItemOutputText(bounded)).toBe("chart\n[image]");
   });
 });
@@ -194,12 +207,14 @@ describe("file search output text", () => {
   function searchItem(
     results: Extract<OrchestrationV2TurnItem, { type: "file_search" }>["results"],
   ): OrchestrationV2TurnItem {
+    // SAFETY: toolItem always builds a dynamic_tool item.
     const {
       toolName: _toolName,
       input: _input,
       output: _output,
       ...base
     } = toolItem(null) as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
+
     return { ...base, type: "file_search", pattern: "needle", results };
   }
 

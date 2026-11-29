@@ -50,19 +50,23 @@ export function GuideFileDiff({
 
   const annotations = (() => {
     const groups = new Map<string, DiffLineAnnotation<FileAnnotation>>();
+
     const update = (
       side: "additions" | "deletions",
       line: number,
       change: (metadata: FileAnnotation) => FileAnnotation,
     ) => {
       const key = `${side}:${line}`;
+
       const group = groups.get(key) ?? {
         side,
         lineNumber: line,
         metadata: { pending: [], draft: false },
       };
+
       groups.set(key, { ...group, metadata: change(group.metadata) });
     };
+
     for (const comment of commenting?.pending ?? []) {
       if (comment.path !== path) continue;
       const anchor = getReviewPositionAnchor(comment.position);
@@ -71,17 +75,21 @@ export function GuideFileDiff({
         pending: [...metadata.pending, comment],
       }));
     }
+
     if (draft !== null) {
       const anchor = getReviewPositionAnchor(draft.position);
       update(toViewerSide(anchor.side), anchor.line, (metadata) => ({ ...metadata, draft: true }));
     }
+
     return [...groups.values()];
   })();
 
   const beginComment = (range: SelectedLineRange | null) => {
     const next = commentDraftFor(file, range, commenting);
+
     if (next !== null) setDraft(next);
   };
+
   const interactive = commenting !== null && draft === null;
 
   const options = {
@@ -99,6 +107,7 @@ export function GuideFileDiff({
     onLineSelectionEnd: beginComment,
     loadDiffFiles,
   };
+
   return (
     <div className="border-t border-border/60">
       <FileDiff<FileAnnotation>

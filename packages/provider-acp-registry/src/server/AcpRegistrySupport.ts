@@ -49,20 +49,25 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { Predicate, Match } from "effect";
 
 const ACP_REGISTRY_URL = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 
 const MAX_REGISTRY_BYTES = 1024 * 1024;
 const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024;
 const MAX_COMMAND_OUTPUT_BYTES = 1024 * 1024;
+
 // Install errors become the provider status message; npm and uv print the actionable error last.
 const MAX_COMMAND_ERROR_TAIL_CHARS = 1_000;
+
 // Archive listings can exceed the output of package-manager commands.
 const MAX_ARCHIVE_LISTING_BYTES = 64 * 1024 * 1024;
 const MAX_PACKAGE_MANIFEST_BYTES = 1024 * 1024;
+
 // Older clients omit the limit and validate responses against a 20-agent cap.
 const DEFAULT_SEARCH_LIMIT = 20;
 const REGISTRY_REQUEST_TIMEOUT = "30 seconds";
+
 // Searches reuse an index fetched this recently; prepare always fetches the latest.
 const REGISTRY_SEARCH_MAX_AGE_MS = 5 * 60 * 1_000;
 const ARCHIVE_REQUEST_TIMEOUT = "20 minutes";
@@ -73,26 +78,34 @@ const BoundedAgentId = Schema.String.check(
   Schema.isMaxLength(128),
   Schema.isPattern(/^[a-z0-9][a-z0-9._-]*$/u),
 );
+
 const BoundedName = TrimmedNonEmptyString.check(Schema.isMaxLength(160));
+
 // Versions become install directory names, so "." and ".." must not decode.
 const BoundedVersion = TrimmedNonEmptyString.check(
   Schema.isMaxLength(128),
   Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._+-]*$/u),
 );
+
 const BoundedDescription = Schema.String.check(Schema.isMaxLength(1_024));
 const BoundedMetadata = Schema.String.check(Schema.isMaxLength(256));
 const BoundedArgument = Schema.String.check(Schema.isMaxLength(1_024));
+
 const PackageCommandName = Schema.String.check(
   Schema.isMaxLength(128),
   Schema.isPattern(/^[a-z0-9][a-z0-9._-]*$/iu),
 );
+
 const isPackageCommandName = Schema.is(PackageCommandName);
 const EXACT_RUNNER_VERSION = "v?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?";
+
 const EXACT_NPX_PACKAGE = new RegExp(
   `^(?:@[^/@\\s]+/[^@\\s]+|[a-z0-9][a-z0-9._-]*)@${EXACT_RUNNER_VERSION}$`,
   "iu",
 );
+
 const EXACT_UVX_PACKAGE = new RegExp(`^[a-z0-9][a-z0-9._-]*(?:@|==)${EXACT_RUNNER_VERSION}$`, "iu");
+
 const NpxPackage = Schema.String.check(
   Schema.isMaxLength(256),
   Schema.makeFilter(
@@ -100,6 +113,7 @@ const NpxPackage = Schema.String.check(
       EXACT_NPX_PACKAGE.test(value) || "ACP Registry npx packages must include an exact version.",
   ),
 );
+
 const UvxPackage = Schema.String.check(
   Schema.isMaxLength(256),
   Schema.makeFilter(
@@ -107,11 +121,13 @@ const UvxPackage = Schema.String.check(
       EXACT_UVX_PACKAGE.test(value) || "ACP Registry uvx packages must include an exact version.",
   ),
 );
+
 const HttpsUrl = Schema.String.check(
   Schema.isMaxLength(2_048),
   Schema.makeFilter((value) => {
     try {
       const url = new URL(value);
+
       return (
         (url.protocol === "https:" && url.username.length === 0 && url.password.length === 0) ||
         "ACP Registry URLs must use HTTPS without embedded credentials."
@@ -126,10 +142,12 @@ const AcpRegistryPackageDistributionFields = {
   args: Schema.optionalKey(Schema.Array(BoundedArgument).check(Schema.isMaxLength(64))),
   env: Schema.optionalKey(Schema.Record(BoundedMetadata, BoundedArgument)),
 } as const;
+
 const AcpRegistryNpxDistribution = Schema.Struct({
   package: NpxPackage,
   ...AcpRegistryPackageDistributionFields,
 });
+
 const AcpRegistryUvxDistribution = Schema.Struct({
   package: UvxPackage,
   ...AcpRegistryPackageDistributionFields,
@@ -159,6 +177,7 @@ const AcpRegistryAgent = Schema.Struct({
     uvx: Schema.optionalKey(AcpRegistryUvxDistribution),
   }),
 });
+
 export type AcpRegistryAgent = typeof AcpRegistryAgent.Type;
 
 const NpmPackageManifest = Schema.Struct({
@@ -178,12 +197,14 @@ const AcpRegistryPackageInstallReceipt = Schema.Struct({
   packageRoot: Schema.optional(Schema.String),
   packageVersion: Schema.optional(Schema.String),
 });
+
 type AcpRegistryPackageInstallReceipt = typeof AcpRegistryPackageInstallReceipt.Type;
 
 const AcpRegistryIndexEnvelope = Schema.Struct({
   version: BoundedVersion,
   agents: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(ACP_REGISTRY_MAX_AGENTS)),
 });
+
 export interface AcpRegistryIndex {
   readonly version: string;
   readonly agents: ReadonlyArray<AcpRegistryAgent>;
@@ -193,19 +214,24 @@ const decodeRegistryIndexEnvelope = Schema.decodeUnknownEffect(AcpRegistryIndexE
 const decodeRegistryAgent = Schema.decodeUnknownOption(AcpRegistryAgent);
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
 const decodeNpmPackageManifest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(NpmPackageManifest),
 );
+
 const decodePackageInstallReceipt = Schema.decodeUnknownOption(
   Schema.fromJsonString(AcpRegistryPackageInstallReceipt),
 );
+
 const encodePackageInstallReceipt = Schema.encodeSync(
   Schema.fromJsonString(AcpRegistryPackageInstallReceipt),
 );
+
 const decodeHttpsUrl = Schema.decodeUnknownEffect(HttpsUrl);
 const decodeBoundedAgentId = Schema.decodeUnknownEffect(BoundedAgentId);
 
 export const AcpRegistryErrorReason = AcpRegistryOperationErrorReason;
+
 export type AcpRegistryErrorReason = typeof AcpRegistryErrorReason.Type;
 
 export class AcpRegistryError extends Schema.TaggedError<AcpRegistryError>()("AcpRegistryError", {
@@ -240,26 +266,32 @@ function resolveAcpRegistryPlatformTarget(
   platform: NodeJS.Platform,
   architecture: NodeJS.Architecture,
 ): AcpRegistryPlatformTarget | undefined {
-  const os =
-    platform === "darwin"
-      ? "darwin"
-      : platform === "linux"
-        ? "linux"
-        : platform === "win32"
-          ? "windows"
-          : undefined;
-  const arch = architecture === "arm64" ? "aarch64" : architecture === "x64" ? "x86_64" : undefined;
-  return os && arch ? (`${os}-${arch}` as AcpRegistryPlatformTarget) : undefined;
+  const os = Match.value(platform).pipe(
+    Match.when("darwin", () => "darwin" as const),
+    Match.when("linux", () => "linux" as const),
+    Match.when("win32", () => "windows" as const),
+    Match.orElse(() => undefined),
+  );
+
+  const arch = Match.value(architecture).pipe(
+    Match.when("arm64", () => "aarch64" as const),
+    Match.when("x64", () => "x86_64" as const),
+    Match.orElse(() => undefined),
+  );
+
+  return os && arch ? `${os}-${arch}` : undefined;
 }
 
 function resolveAcpRegistryPlatformTargetCandidates(
   platformTarget: AcpRegistryPlatformTarget | undefined,
 ): ReadonlyArray<AcpRegistryPlatformTarget> {
   if (platformTarget === undefined) return [];
+
   // Windows 11 ARM can emulate x86_64 binaries when no native build exists.
   if (platformTarget === "windows-aarch64") {
     return ["windows-aarch64", "windows-x86_64"];
   }
+
   return [platformTarget];
 }
 
@@ -270,6 +302,7 @@ interface ExactPackageSpec {
 
 function parseNpxPackageSpec(packageSpec: string): ExactPackageSpec {
   const separator = packageSpec.lastIndexOf("@");
+
   return {
     name: packageSpec.slice(0, separator),
     version: packageSpec.slice(separator + 1).replace(/^v/iu, ""),
@@ -280,6 +313,7 @@ function parseUvxPackageSpec(packageSpec: string): ExactPackageSpec {
   const equalsSeparator = packageSpec.lastIndexOf("==");
   const separator = equalsSeparator >= 0 ? equalsSeparator : packageSpec.lastIndexOf("@");
   const separatorLength = equalsSeparator >= 0 ? 2 : 1;
+
   return {
     name: packageSpec.slice(0, separator),
     version: packageSpec.slice(separator + separatorLength).replace(/^v/iu, ""),
@@ -287,7 +321,11 @@ function parseUvxPackageSpec(packageSpec: string): ExactPackageSpec {
 }
 
 function packageManagerFor(distribution: AcpRegistryDistributionKind): "npm" | "uv" | undefined {
-  return distribution === "npx" ? "npm" : distribution === "uvx" ? "uv" : undefined;
+  return Match.value(distribution).pipe(
+    Match.when("npx", () => "npm" as const),
+    Match.when("uvx", () => "uv" as const),
+    Match.orElse(() => undefined),
+  );
 }
 
 function packageCommandCandidates(
@@ -295,6 +333,7 @@ function packageCommandCandidates(
   packageName: string,
 ): ReadonlyArray<string> {
   const unscopedPackageName = packageName.split("/").pop() ?? packageName;
+
   return Array.from(
     new Set(
       [agent.id, unscopedPackageName, unscopedPackageName.replace(/-acp$/u, "")].filter(
@@ -309,6 +348,7 @@ function readEnvironmentPath(
   platform: NodeJS.Platform,
 ): string | undefined {
   if (platform !== "win32") return environment.PATH;
+
   return (
     environment.PATH ??
     Object.entries(environment).find(([key]) => key.toLowerCase() === "path")?.[1]
@@ -321,6 +361,7 @@ function withoutNpmPrefix(
   platform: NodeJS.Platform,
 ): NodeJS.ProcessEnv {
   if (platform !== "win32") return environment;
+
   return Object.fromEntries(
     Object.entries(environment).filter(([key]) => key.toLowerCase() !== "npm_config_prefix"),
   );
@@ -350,8 +391,10 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
     const registryDirectory = path.join(input.cacheDir, "acp-registry");
     const installsDirectory = input.toolsDir;
     const packageReceiptsDirectory = path.join(registryDirectory, "package-installs");
+
     const listDirectories = (directory: string) =>
       fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed((): Array<string> => []));
+
     const directories: Array<string> = [];
 
     for (const receiptFile of (yield* listDirectories(packageReceiptsDirectory)).toSorted()) {
@@ -361,6 +404,7 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
           Effect.map(decodePackageInstallReceipt),
           Effect.orElseSucceed(() => Option.none()),
         );
+
       if (
         Option.isSome(receipt) &&
         receipt.value.binDirectory ===
@@ -381,6 +425,7 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
     }
 
     if (target === undefined) return Array.from(new Set(directories));
+
     const cachedAgents = yield* fileSystem
       .readFileString(path.join(registryDirectory, "registry.json"))
       .pipe(
@@ -389,34 +434,42 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
         Effect.map((envelope) =>
           envelope.agents.flatMap((candidate) => {
             const decoded = decodeRegistryAgent(candidate);
+
             return Option.isSome(decoded) ? [decoded.value] : [];
           }),
         ),
         Effect.orElseSucceed((): ReadonlyArray<AcpRegistryAgent> => []),
       );
+
     const cachedAgentByInstall = new Map(
       cachedAgents.map(
         (agent) => [`${agent.id}\0${encodeURIComponent(agent.version)}`, agent] as const,
       ),
     );
+
     for (const agent of (yield* listDirectories(installsDirectory)).toSorted()) {
       const versions = (yield* listDirectories(path.join(installsDirectory, agent))).toSorted(
         (left, right) => right.localeCompare(left, undefined, { numeric: true }),
       );
+
       for (const version of versions) {
         for (const candidateTarget of resolveAcpRegistryPlatformTargetCandidates(target)) {
           const installRoot = path.join(installsDirectory, agent, version, candidateTarget);
+
           if (yield* fileSystem.exists(installRoot).pipe(Effect.orElseSucceed(() => false))) {
             const binaryTarget = cachedAgentByInstall.get(`${agent}\0${version}`)?.distribution
               .binary?.[candidateTarget];
+
             const commandSegments =
               binaryTarget === undefined
                 ? undefined
                 : normalizeRegistryCommandPath(binaryTarget.cmd);
+
             const directory =
               commandSegments === undefined
                 ? installRoot
                 : path.join(installRoot, ...commandSegments.slice(0, -1));
+
             if (yield* fileSystem.exists(directory).pipe(Effect.orElseSucceed(() => false))) {
               directories.push(directory);
             }
@@ -424,6 +477,7 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
         }
       }
     }
+
     return Array.from(new Set(directories));
   },
 );
@@ -442,9 +496,11 @@ export function resolveAcpRegistryDistribution(input: {
   readonly platformTarget: AcpRegistryPlatformTarget | undefined;
 }): ResolvedAcpRegistryDistribution | undefined {
   const { agent, platformTarget } = input;
+
   const binary = resolveAcpRegistryPlatformTargetCandidates(platformTarget)
     .map((candidate) => agent.distribution.binary?.[candidate])
     .find((entry) => entry !== undefined);
+
   const candidates: ReadonlyArray<AcpRegistryDistributionKind> =
     input.preference === "auto" ? ["binary", "npx", "uvx"] : [input.preference];
 
@@ -457,6 +513,7 @@ export function resolveAcpRegistryDistribution(input: {
         binaryTarget: binary,
       };
     }
+
     if (kind === "npx" && agent.distribution.npx) {
       return {
         kind,
@@ -465,6 +522,7 @@ export function resolveAcpRegistryDistribution(input: {
         packageName: agent.distribution.npx.package,
       };
     }
+
     if (kind === "uvx" && agent.distribution.uvx) {
       return {
         kind,
@@ -474,6 +532,7 @@ export function resolveAcpRegistryDistribution(input: {
       };
     }
   }
+
   return undefined;
 }
 
@@ -555,6 +614,7 @@ export const layerFromHost = Layer.merge(
     Effect.gen(function* () {
       const { paths } = yield* ProviderHost.ProviderHost;
       const path = yield* Path.Path;
+
       return layer({
         cacheDir: paths.providerStatusCacheDir,
         toolsDir: path.join(paths.baseDir, "tools"),
@@ -582,6 +642,18 @@ const INSTALL_LOCK_RETRY_DELAY = "100 millis";
 const INSTALL_LOCK_STALE_MS = 5 * 60 * 1_000;
 const PREPARED_BINARY_RESERVATION_MS = 30 * 1_000;
 
+interface RegistryLaunchIdentityPayload {
+  readonly version: string | null;
+  readonly kind: AcpRegistryDistributionKind;
+  commandOverride?: string;
+  packageName?: string;
+  archive?: string;
+  cmd?: string;
+  sha256?: string | null;
+  readonly args: ReadonlyArray<string>;
+  readonly env: ReadonlyArray<readonly [string, string]>;
+}
+
 function registryLaunchIdentity(input: {
   readonly version: string | null;
   readonly distribution: ResolvedAcpRegistryDistribution;
@@ -590,30 +662,35 @@ function registryLaunchIdentity(input: {
   const envEntries = Object.entries(input.distribution.env).toSorted(([left], [right]) =>
     compareText(left, right),
   );
-  return JSON.stringify({
+
+  const payload: RegistryLaunchIdentityPayload = {
     version: input.version,
     kind: input.distribution.kind,
-    ...(input.commandOverride ? { commandOverride: input.commandOverride } : {}),
-    ...(input.distribution.packageName ? { packageName: input.distribution.packageName } : {}),
-    ...(input.distribution.binaryTarget
-      ? {
-          archive: input.distribution.binaryTarget.archive,
-          cmd: input.distribution.binaryTarget.cmd,
-          sha256: input.distribution.binaryTarget.sha256 ?? null,
-        }
-      : {}),
     args: input.distribution.args,
     env: envEntries,
-  });
+  };
+
+  if (input.commandOverride) payload.commandOverride = input.commandOverride;
+
+  if (input.distribution.packageName) payload.packageName = input.distribution.packageName;
+
+  if (input.distribution.binaryTarget) {
+    payload.archive = input.distribution.binaryTarget.archive;
+    payload.cmd = input.distribution.binaryTarget.cmd;
+    payload.sha256 = input.distribution.binaryTarget.sha256 ?? null;
+  }
+
+  return JSON.stringify(payload);
 }
 
 function isAlreadyExists(error: PlatformError.PlatformError): boolean {
-  return error.reason._tag === "AlreadyExists";
+  return Predicate.isTagged(error.reason, "AlreadyExists");
 }
 
 function normalizeRegistryCommandPath(command: string): ReadonlyArray<string> | undefined {
   const normalized = command.trim().replaceAll("\\", "/").replace(/^\.\//u, "");
   const segments = normalized.split("/").filter((segment) => segment.length > 0);
+
   if (
     segments.length === 0 ||
     normalized.startsWith("/") ||
@@ -622,6 +699,7 @@ function normalizeRegistryCommandPath(command: string): ReadonlyArray<string> | 
   ) {
     return undefined;
   }
+
   return segments;
 }
 
@@ -637,9 +715,13 @@ type ArchiveKind = "raw" | "tar_bz2" | "tar_gz" | "zip";
 
 function archiveKind(url: string): ArchiveKind {
   const pathname = new URL(url).pathname.toLowerCase();
+
   if (pathname.endsWith(".tar.gz") || pathname.endsWith(".tgz")) return "tar_gz";
+
   if (pathname.endsWith(".tar.bz2") || pathname.endsWith(".tbz2")) return "tar_bz2";
+
   if (pathname.endsWith(".zip")) return "zip";
+
   return "raw";
 }
 
@@ -662,6 +744,7 @@ function compareText(left: string, right: string): number {
 
 function searchRank(agent: AcpRegistryAgent, query: string): number | undefined {
   const normalized = query.trim().toLowerCase();
+
   if (normalized.length === 0) return 100;
 
   const id = agent.id.toLowerCase();
@@ -669,14 +752,21 @@ function searchRank(agent: AcpRegistryAgent, query: string): number | undefined 
   const authors = (agent.authors ?? []).join(" ").toLowerCase();
   const description = agent.description.toLowerCase();
   const terms = normalized.split(/\s+/u);
+
   if (id === normalized || name === normalized) return 0;
+
   if (id.startsWith(normalized) || name.startsWith(normalized)) return 10;
 
   const identityTokens = `${id} ${name}`.split(/[^a-z0-9]+/u).filter(Boolean);
+
   if (terms.every((term) => identityTokens.some((token) => token.startsWith(term)))) return 20;
+
   if (terms.every((term) => id.includes(term) || name.includes(term))) return 30;
+
   if (terms.every((term) => authors.includes(term))) return 40;
+
   if (terms.every((term) => `${id} ${name} ${authors} ${description}`.includes(term))) return 50;
+
   return undefined;
 }
 
@@ -695,8 +785,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
 > {
   const random = yield* SecureRandom.SecureRandom;
   const digester = yield* Digest.Digest;
+
   const sha256Hex = (data: Uint8Array) =>
     digester.digest(Digest.sha256, data).pipe(Effect.map(Hex.encode), Effect.orDie);
+
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const httpClient = yield* HttpClient.HttpClient;
@@ -706,41 +798,51 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   const architecture = yield* HostProcess.Architecture;
   const hostEnvironment = yield* HostProcess.Environment;
   const executableResolver = yield* SpawnExecutableResolution;
+
   const resolveExecutable = Effect.fn("AcpRegistryCatalog.resolveExecutable")(function* (
     command: string,
     environment: NodeJS.ProcessEnv,
   ) {
     return yield* Effect.promise(async () => executableResolver(command, platform, environment));
   });
+
   const platformTarget = resolveAcpRegistryPlatformTarget(platform, architecture);
   const registryUrl = input.registryUrl ?? ACP_REGISTRY_URL;
   const registryDirectory = path.join(input.cacheDir, "acp-registry");
   const registryCachePath = path.join(registryDirectory, "registry.json");
   const installsDirectory = input.toolsDir;
+
   const agentInstallRoot = (agent: AcpRegistryAgent) =>
     path.join(installsDirectory, agent.id, encodeURIComponent(agent.version));
+
   const packageInstallRoot = (agent: AcpRegistryAgent, distribution: "npx" | "uvx") =>
     path.join(agentInstallRoot(agent), distribution === "npx" ? "npm" : "python");
+
   const packageBinDirectory = (agent: AcpRegistryAgent, distribution: "npx" | "uvx") =>
     distribution === "npx" && platform === "win32"
       ? packageInstallRoot(agent, distribution)
       : path.join(packageInstallRoot(agent, distribution), "bin");
+
   const isSamePath = Effect.fn("AcpRegistryCatalog.isSamePath")(function* (
     left: string,
     right: string,
   ) {
     const normalize = (value: string) =>
       platform === "win32" ? path.resolve(value).toLowerCase() : path.resolve(value);
+
     if (normalize(left) === normalize(right)) return true;
     const leftReal = yield* fileSystem.realPath(left).pipe(Effect.option);
     const rightReal = yield* fileSystem.realPath(right).pipe(Effect.option);
+
     return (
       Option.isSome(leftReal) &&
       Option.isSome(rightReal) &&
       normalize(leftReal.value) === normalize(rightReal.value)
     );
   });
+
   const packageReceiptsDirectory = path.join(registryDirectory, "package-installs");
+
   interface RegistryCacheState {
     readonly index: AcpRegistryIndex | undefined;
     // Unset while holding a cold disk cache, after a fallback, or after invalidateIndex.
@@ -751,6 +853,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     readonly attemptRevision: number;
     readonly invalidationGeneration: number;
   }
+
   const registryState = yield* Ref.make<RegistryCacheState>({
     index: undefined,
     fetchedAtMs: undefined,
@@ -760,21 +863,27 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     attemptRevision: 0,
     invalidationGeneration: 0,
   });
+
   const registrySemaphore = yield* Semaphore.make(1);
   // Long installs must only block operations on the same agent.
   const installPermits = new Map<string, Semaphore.Semaphore>();
+
   const withInstallPermit = (agentId: string) => {
     const permit = installPermits.get(agentId) ?? Semaphore.makeUnsafe(1);
     installPermits.set(agentId, permit);
+
     return permit.withPermits(1);
   };
+
   const preparedBinaryReservations = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
 
   const runtimeTempDir = input.runtimeTempDir;
+
   if (runtimeTempDir !== undefined) {
     // Move leftovers of a previous server aside so the slow delete cannot race new runs.
     const parent = path.dirname(runtimeTempDir);
     const prefix = `${path.basename(runtimeTempDir)}.old-`;
+
     const retire = Effect.gen(function* () {
       if (yield* fileSystem.exists(runtimeTempDir)) {
         yield* fileSystem.makeTempDirectory({ directory: parent, prefix }).pipe(
@@ -784,8 +893,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           Effect.catch(() => fileSystem.remove(runtimeTempDir, { recursive: true, force: true })),
         );
       }
+
       return yield* fileSystem.readDirectory(parent);
     }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+
     const retired = (yield* retire).filter((entry) => entry.startsWith(prefix));
     yield* Effect.forkDetach(
       Effect.forEach(
@@ -820,19 +931,24 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         ),
         (directory) => {
           const remove = fileSystem.remove(directory, { recursive: true, force: true });
+
           // Windows keeps a killed process's files locked for a few seconds after it exits.
           const retry = remove.pipe(
             Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 30 }),
             Effect.catch(() => Effect.logWarning("Could not remove an ACP agent temp directory.")),
           );
+
           return remove.pipe(Effect.catch(() => Effect.asVoid(Effect.forkDetach(retry))));
         },
       );
+
       if (platform !== "win32") return { ...environment, TMPDIR: directory };
+
       // Windows env keys are case-insensitive; drop aliases so ours win.
       const rest = Object.fromEntries(
         Object.entries(environment).filter(([key]) => !["temp", "tmp"].includes(key.toLowerCase())),
       );
+
       return { ...rest, TEMP: directory, TMP: directory };
     },
   );
@@ -841,10 +957,13 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     runner: string,
   ) {
     const linkedTarget = yield* fileSystem.readLink(runner).pipe(Effect.option);
+
     if (Option.isNone(linkedTarget)) return path.dirname(runner);
+
     const target = path.isAbsolute(linkedTarget.value)
       ? linkedTarget.value
       : path.resolve(path.dirname(runner), linkedTarget.value);
+
     // Wrapper symlinks may identify the toolchain bin directory; npm-cli.js points inside npm instead.
     return path.basename(target) === path.basename(runner)
       ? path.dirname(target)
@@ -858,6 +977,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     yield* Ref.update(preparedBinaryReservations, (current) => {
       const next = new Map(Array.from(current).filter(([, expiresAt]) => expiresAt > now));
       next.set(agentId, now + PREPARED_BINARY_RESERVATION_MS);
+
       return next;
     });
   });
@@ -867,20 +987,25 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       if (!current.has(agentId)) return current;
       const next = new Map(current);
       next.delete(agentId);
+
       return next;
     });
 
   const hasPreparedBinaryReservation = Effect.fn("AcpRegistryCatalog.hasPreparedBinaryReservation")(
     function* (agentId: string) {
       const now = yield* Clock.currentTimeMillis;
+
       return yield* Ref.modify(preparedBinaryReservations, (current) => {
         const expiresAt = current.get(agentId);
+
         if (expiresAt === undefined || expiresAt <= now) {
           if (expiresAt === undefined) return [false, current] as const;
           const next = new Map(current);
           next.delete(agentId);
+
           return [false, next] as const;
         }
+
         return [true, current] as const;
       });
     },
@@ -891,9 +1016,11 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     detail: string,
   ) {
     const valid = yield* decodeHttpsUrl(value).pipe(Effect.option);
+
     if (Option.isNone(valid)) {
       return yield* new AcpRegistryError({ reason: "registry_unavailable", detail });
     }
+
     return value;
   });
 
@@ -910,6 +1037,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           }),
       ),
     );
+
     const envelope = yield* decodeRegistryIndexEnvelope(decoded).pipe(
       Effect.mapError(
         (cause) =>
@@ -920,14 +1048,19 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           }),
       ),
     );
+
     const agents = envelope.agents.flatMap((candidate) => {
       const decodedAgent = decodeRegistryAgent(candidate);
+
       return Option.isSome(decodedAgent) ? [decodedAgent.value] : [];
     });
+
     const discarded = envelope.agents.length - agents.length;
+
     if (discarded > 0) {
       yield* Effect.logWarning("ignored invalid ACP Registry entries", { discarded });
     }
+
     return { version: envelope.version, agents } satisfies AcpRegistryIndex;
   });
 
@@ -939,6 +1072,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     random.uuidV4().pipe(
       Effect.flatMap((id) => {
         const temporaryPath = `${registryCachePath}.${process.pid}-${id}.tmp`;
+
         return fileSystem
           .makeDirectory(registryDirectory, { recursive: true })
           .pipe(
@@ -952,6 +1086,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
 
   const fetchRegistry = Effect.fn("AcpRegistryCatalog.fetchRegistry")(function* () {
     yield* assertHttpsUrl(registryUrl, "ACP Registry index URL must use HTTPS.");
+
     const response = yield* httpClient.execute(HttpClientRequest.get(registryUrl)).pipe(
       Effect.flatMap(HttpClientResponse.filterStatusOk),
       Effect.mapError(
@@ -973,6 +1108,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           ),
       }),
     );
+
     const collected = yield* collectUint8StreamText({
       stream: response.stream,
       maxBytes: MAX_REGISTRY_BYTES + 1,
@@ -996,20 +1132,24 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           ),
       }),
     );
+
     if (collected.truncated || collected.bytes > MAX_REGISTRY_BYTES) {
       return yield* new AcpRegistryError({
         reason: "registry_unavailable",
         detail: `ACP Registry index exceeds ${MAX_REGISTRY_BYTES} bytes.`,
       });
     }
+
     if (collected.invalidUtf8) {
       return yield* new AcpRegistryError({
         reason: "registry_unavailable",
         detail: "ACP Registry index is not valid UTF-8.",
       });
     }
+
     const registry = yield* decodeRegistryText(collected.text);
     yield* writeRegistryCache(collected.text);
+
     return registry;
   });
 
@@ -1024,10 +1164,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     const startAttemptRevision = options?.observedAttemptRevision ?? initial.attemptRevision;
     const maxAgeMs = options?.maxAgeMs;
     const failureBackoffMs = options?.failureBackoffMs;
+
     return yield* registrySemaphore.withPermits(1)(
       Effect.gen(function* () {
         const current = yield* Ref.get(registryState);
         const now = yield* Clock.currentTimeMillis;
+
         if (
           maxAgeMs !== undefined &&
           current.index !== undefined &&
@@ -1037,6 +1179,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         ) {
           return { index: current.index, changed: false };
         }
+
         if (
           current.index !== undefined &&
           (current.fetchRevision !== startFetchRevision ||
@@ -1044,6 +1187,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         ) {
           return { index: current.index, changed: false };
         }
+
         if (
           failureBackoffMs !== undefined &&
           current.index === undefined &&
@@ -1052,6 +1196,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         ) {
           return yield* current.lastFailure;
         }
+
         if (
           failureBackoffMs !== undefined &&
           current.failedAtMs !== undefined &&
@@ -1059,36 +1204,46 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           now - current.failedAtMs < failureBackoffMs
         ) {
           if (current.index !== undefined) return { index: current.index, changed: false };
+
           if (current.lastFailure !== undefined) return yield* current.lastFailure;
         }
 
         const startInvalidationGeneration = current.invalidationGeneration;
         const previousIndex = current.index;
+
         const outcome = yield* fetchRegistry().pipe(
           Effect.map((index) => ({ _tag: "fetched" as const, index })),
           Effect.catch((networkError) =>
             Effect.gen(function* () {
               // Prefer an already-loaded index over disk so a cache-write failure cannot regress it.
               const inMemory = (yield* Ref.get(registryState)).index;
+
               if (inMemory !== undefined) {
                 return { _tag: "fallback" as const, index: inMemory, error: networkError };
               }
+
               const cached = yield* readCachedRegistry;
+
               if (Option.isSome(cached)) {
                 return { _tag: "fallback" as const, index: cached.value, error: networkError };
               }
+
               return { _tag: "failed" as const, error: networkError };
             }),
           ),
         );
+
         const completedAt = yield* Clock.currentTimeMillis;
-        if (outcome._tag === "fetched") {
+
+        if (Predicate.isTagged(outcome, "fetched")) {
           const changed =
             previousIndex !== undefined &&
             encodeUnknownJson(previousIndex) !== encodeUnknownJson(outcome.index);
+
           yield* Ref.update(registryState, (state) => {
             const invalidatedMidFlight =
               state.invalidationGeneration !== startInvalidationGeneration;
+
             return {
               ...state,
               index: outcome.index,
@@ -1101,13 +1256,17 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
                 : state.attemptRevision + 1,
             };
           });
+
           return { index: outcome.index, changed };
         }
+
         yield* Ref.update(registryState, (state) => {
           const invalidatedMidFlight = state.invalidationGeneration !== startInvalidationGeneration;
+
           return {
             ...state,
-            index: state.index ?? (outcome._tag === "fallback" ? outcome.index : undefined),
+            index:
+              state.index ?? (Predicate.isTagged(outcome, "fallback") ? outcome.index : undefined),
             fetchedAtMs: invalidatedMidFlight ? state.fetchedAtMs : undefined,
             failedAtMs: invalidatedMidFlight ? state.failedAtMs : completedAt,
             lastFailure: invalidatedMidFlight ? state.lastFailure : outcome.error,
@@ -1116,9 +1275,11 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
               : state.attemptRevision + 1,
           };
         });
-        if (outcome._tag === "fallback") {
+
+        if (Predicate.isTagged(outcome, "fallback")) {
           return { index: outcome.index, changed: false };
         }
+
         return yield* outcome.error;
       }),
     );
@@ -1130,6 +1291,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   ) {
     const current = yield* Ref.get(registryState);
     const now = yield* Clock.currentTimeMillis;
+
     // A clock moved back makes the stamp untrustworthy, so it counts as stale.
     if (
       current.index !== undefined &&
@@ -1139,6 +1301,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     ) {
       return { index: current.index, changed: false };
     }
+
     if (
       failureBackoffMs !== undefined &&
       current.index !== undefined &&
@@ -1148,12 +1311,21 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     ) {
       return { index: current.index, changed: false };
     }
-    return yield* refreshRegistry({
-      maxAgeMs,
-      ...(failureBackoffMs === undefined ? {} : { failureBackoffMs }),
-      observedFetchRevision: current.fetchRevision,
-      observedAttemptRevision: current.attemptRevision,
-    });
+
+    return yield* refreshRegistry(
+      failureBackoffMs === undefined
+        ? {
+            maxAgeMs,
+            observedFetchRevision: current.fetchRevision,
+            observedAttemptRevision: current.attemptRevision,
+          }
+        : {
+            maxAgeMs,
+            failureBackoffMs,
+            observedFetchRevision: current.fetchRevision,
+            observedAttemptRevision: current.attemptRevision,
+          },
+    );
   });
 
   const refreshIndex: AcpRegistryCatalog["Service"]["refreshIndex"] = Effect.fn(
@@ -1167,6 +1339,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
               : { failureBackoffMs: options.failureBackoffMs },
           )
         : yield* recentRegistry(options.maxAgeMs, options.failureBackoffMs);
+
     return result.changed;
   });
 
@@ -1184,10 +1357,13 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
 
   const loadRegistry = Effect.fn("AcpRegistryCatalog.loadRegistry")(function* () {
     const current = (yield* Ref.get(registryState)).index;
+
     if (current !== undefined) return current;
 
     const cached = yield* readCachedRegistry;
+
     if (Option.isNone(cached)) return (yield* refreshRegistry()).index;
+
     // Publish without waiting on an in-flight refresh, while letting a completed refresh win.
     return yield* Ref.modify(registryState, (state) =>
       state.index !== undefined
@@ -1213,14 +1389,19 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         args,
         options.env === undefined ? {} : { env: options.env },
       );
+
+      let spawnOptions: ChildProcess.CommandOptions = { shell: resolved.shell };
+
+      if (options.cwd) spawnOptions = { ...spawnOptions, cwd: options.cwd };
+
+      if (options.env !== undefined) spawnOptions = { ...spawnOptions, env: options.env };
+
       const child = yield* spawner.spawn(
-        ChildProcess.make(resolved.command, resolved.args, {
-          ...(options.cwd ? { cwd: options.cwd } : {}),
-          ...(options.env === undefined ? {} : { env: options.env }),
-          shell: resolved.shell,
-        }),
+        ChildProcess.make(resolved.command, resolved.args, spawnOptions),
       );
+
       yield* Effect.addFinalizer(() => child.kill().pipe(Effect.ignore));
+
       const [stdout, stderr, exitCode] = yield* Effect.all(
         [
           collectUint8StreamText({
@@ -1238,12 +1419,14 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         ],
         { concurrency: "unbounded" },
       );
+
       if (Number(exitCode) !== 0) {
         return yield* new AcpRegistryError({
           reason: "install_failed",
           detail: `ACP Registry install command '${command}' exited with code ${Number(exitCode)}: ${stderr.trim()}`,
         });
       }
+
       // Truncated listings would bypass archive traversal validation.
       if (stdout.truncated) {
         return yield* new AcpRegistryError({
@@ -1251,8 +1434,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           detail: `ACP Registry install command '${command}' produced more output than expected.`,
         });
       }
+
       return stdout.text;
     });
+
     const scoped = collect.pipe(
       Effect.scoped,
       Effect.mapError((cause) =>
@@ -1265,6 +1450,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             }),
       ),
     );
+
     return yield* options.timeout === undefined
       ? scoped
       : scoped.pipe(
@@ -1300,6 +1486,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         Effect.map(decodePackageInstallReceipt),
         Effect.orElseSucceed(() => Option.none()),
       );
+
     if (
       Option.isNone(receipt) ||
       receipt.value.agentId !== agent.id ||
@@ -1312,19 +1499,24 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     ) {
       return Option.none<AcpRegistryPackageInstallReceipt>();
     }
+
     const executableExists = yield* fileSystem
       .exists(receipt.value.executablePath)
       .pipe(Effect.orElseSucceed(() => false));
+
     if (!executableExists) return Option.none<AcpRegistryPackageInstallReceipt>();
 
     if (distribution === "npx") {
       const packageIdentity = parseNpxPackageSpec(packageSpec);
+
       if (receipt.value.packageRoot === undefined || receipt.value.packageVersion === undefined) {
         return Option.none<AcpRegistryPackageInstallReceipt>();
       }
+
       const manifest = yield* fileSystem
         .readFileString(path.join(receipt.value.packageRoot, "package.json"))
         .pipe(Effect.flatMap(decodeNpmPackageManifest), Effect.option);
+
       if (
         Option.isNone(manifest) ||
         manifest.value.name !== packageIdentity.name ||
@@ -1334,6 +1526,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         return Option.none<AcpRegistryPackageInstallReceipt>();
       }
     }
+
     return receipt;
   });
 
@@ -1344,6 +1537,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         receipt.distribution,
         receipt.managerPath,
       );
+
       const temporaryPath = `${receiptPath}.${process.pid}.tmp`;
       yield* fileSystem.makeDirectory(packageReceiptsDirectory, { recursive: true });
       yield* fileSystem.remove(temporaryPath, { force: true });
@@ -1368,12 +1562,14 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         .split(/\r?\n/u)
         .map((line) => line.trim())
         .filter((line) => line.length > 0);
+
       if (lines.length !== 1 || !path.isAbsolute(lines[0]!)) {
         return yield* new AcpRegistryError({
           reason: "install_failed",
           detail: `ACP Registry package manager '${managerPath}' returned an invalid global path.`,
         });
       }
+
       return lines[0]!;
     },
   );
@@ -1384,13 +1580,19 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     manifest: typeof NpmPackageManifest.Type,
   ): string | undefined => {
     const packageBaseName = packageName.split("/").pop() ?? packageName;
-    if (typeof manifest.bin === "string") return packageBaseName;
+
+    if (Predicate.isString(manifest.bin)) return packageBaseName;
+
     const entries = Object.entries(manifest.bin).toSorted(([left], [right]) =>
       compareText(left, right),
     );
+
     if (entries.length === 1) return entries[0]![0];
+
     if (manifest.bin[packageBaseName] !== undefined) return packageBaseName;
+
     if (manifest.bin[agent.id] !== undefined) return agent.id;
+
     return new Set(entries.map(([, commandPath]) => commandPath)).size === 1
       ? entries[0]?.[0]
       : undefined;
@@ -1405,37 +1607,46 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       environment: NodeJS.ProcessEnv,
     ) {
       const packageIdentity = parseNpxPackageSpec(packageSpec);
+
       const commandOptions = {
         env: environment,
         timeout: PACKAGE_QUERY_TIMEOUT,
         truncatedOutputReason: "install_failed" as const,
       } as const;
+
       const prefixArgs = ["--prefix", managedPrefix];
+
       const globalRoot = yield* runCommand(
         managerPath,
         ["root", "--global", ...prefixArgs],
         commandOptions,
       ).pipe(Effect.flatMap((output) => parsePackageManagerPath(managerPath, output)));
+
       const globalPrefix = yield* runCommand(
         managerPath,
         ["prefix", "--global", ...prefixArgs],
         commandOptions,
       ).pipe(Effect.flatMap((output) => parsePackageManagerPath(managerPath, output)));
+
       if (!(yield* isSamePath(globalPrefix, managedPrefix))) {
         return yield* new AcpRegistryError({
           reason: "install_failed",
           detail: `'${managerPath}' reported global prefix ${globalPrefix} instead of T3's managed prefix ${managedPrefix}. It may be a shim that ignores --prefix; put a real npm first on PATH.`,
         });
       }
+
       const packageRoot = path.join(globalRoot, ...packageIdentity.name.split("/"));
       const manifestPath = path.join(packageRoot, "package.json");
       const manifestInfo = yield* fileSystem.stat(manifestPath).pipe(Effect.option);
+
       if (Option.isNone(manifestInfo) || manifestInfo.value.size > MAX_PACKAGE_MANIFEST_BYTES) {
         return Option.none<AcpRegistryPackageInstallReceipt>();
       }
+
       const manifest = yield* fileSystem
         .readFileString(manifestPath)
         .pipe(Effect.flatMap(decodeNpmPackageManifest), Effect.option);
+
       if (
         Option.isNone(manifest) ||
         manifest.value.name !== packageIdentity.name ||
@@ -1443,13 +1654,17 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       ) {
         return Option.none<AcpRegistryPackageInstallReceipt>();
       }
+
       const commandName = npmCommandName(agent, packageIdentity.name, manifest.value);
+
       if (commandName === undefined) return Option.none<AcpRegistryPackageInstallReceipt>();
       const binDirectory = platform === "win32" ? globalPrefix : path.join(globalPrefix, "bin");
+
       const executablePath = yield* resolveExecutable(
         path.join(binDirectory, commandName),
         environment,
       );
+
       return executablePath === undefined
         ? Option.none<AcpRegistryPackageInstallReceipt>()
         : Option.some<AcpRegistryPackageInstallReceipt>({
@@ -1474,31 +1689,41 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       environment: NodeJS.ProcessEnv,
     ) {
       const packageIdentity = parseUvxPackageSpec(packageSpec);
+
       const installedTools = yield* runCommand(managerPath, ["tool", "list"], {
         env: environment,
         timeout: PACKAGE_QUERY_TIMEOUT,
         truncatedOutputReason: "install_failed",
       });
+
       const normalizedPackageName = packageIdentity.name.toLowerCase().replace(/[._-]+/gu, "-");
+
       const exactVersionInstalled = installedTools.split(/\r?\n/u).some((line) => {
         const match = /^(\S+) v(\S+)(?:\s|$)/u.exec(line);
+
         return (
           match?.[1]?.toLowerCase().replace(/[._-]+/gu, "-") === normalizedPackageName &&
           match[2] === packageIdentity.version
         );
       });
+
       if (!exactVersionInstalled) return Option.none<AcpRegistryPackageInstallReceipt>();
+
       const binDirectory = yield* runCommand(managerPath, ["tool", "dir", "--bin"], {
         env: environment,
         timeout: PACKAGE_QUERY_TIMEOUT,
         truncatedOutputReason: "install_failed",
       }).pipe(Effect.flatMap((output) => parsePackageManagerPath(managerPath, output)));
+
       const managedBinEnvironment = { ...environment, PATH: binDirectory };
       let executablePath: string | undefined;
+
       for (const candidate of packageCommandCandidates(agent, packageIdentity.name)) {
         executablePath = yield* resolveExecutable(candidate, managedBinEnvironment);
+
         if (executablePath !== undefined) break;
       }
+
       return executablePath === undefined
         ? Option.none<AcpRegistryPackageInstallReceipt>()
         : Option.some<AcpRegistryPackageInstallReceipt>({
@@ -1522,13 +1747,16 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   ) {
     const managerName = packageManagerFor(distribution)!;
     const managerPath = yield* resolveExecutable(managerName, environment);
+
     if (managerPath === undefined) {
       return yield* new AcpRegistryError({
         reason: "runner_unavailable",
         detail: `ACP Registry agent ${agent.id} requires '${managerName}', but it is not available on this environment's PATH.`,
       });
     }
+
     const receipt = yield* readPackageReceipt(agent, distribution, packageSpec, managerPath);
+
     if (Option.isSome(receipt) && distribution === "npx") return receipt.value;
 
     const packageRoot = packageInstallRoot(agent, distribution);
@@ -1542,6 +1770,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           }),
       ),
     );
+
     const packageEnvironment =
       distribution === "npx"
         ? { ...withoutNpmPrefix(environment, platform), npm_config_prefix: packageRoot }
@@ -1550,6 +1779,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             UV_TOOL_DIR: packageRoot,
             UV_TOOL_BIN_DIR: packageBinDirectory(agent, distribution),
           };
+
     if (Option.isSome(receipt)) {
       const installed = yield* discoverUvGlobalPackage(
         agent,
@@ -1557,6 +1787,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         managerPath,
         packageEnvironment,
       );
+
       if (Option.isSome(installed)) return installed.value;
     }
 
@@ -1571,14 +1802,18 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
               packageEnvironment,
             )
         : () => discoverUvGlobalPackage(agent, packageSpec, managerPath, packageEnvironment);
+
     const existing = yield* discover();
+
     if (Option.isSome(existing)) {
       yield* writePackageReceipt(existing.value);
+
       return existing.value;
     }
 
     const managerDirectory = yield* managerBinDirectory(managerPath);
     const installEnvironment = withPreferredPath(packageEnvironment, managerDirectory, platform);
+
     if (distribution === "npx") {
       yield* runCommand(
         managerPath,
@@ -1605,13 +1840,16 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         packageRoot,
         packageEnvironment,
       );
+
       if (Option.isNone(installed)) {
         return yield* new AcpRegistryError({
           reason: "install_failed",
           detail: `ACP Registry installed ${packageSpec}, but could not resolve its global command.`,
         });
       }
+
       yield* writePackageReceipt(installed.value);
+
       return installed.value;
     }
 
@@ -1621,13 +1859,16 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       managerPath,
       packageEnvironment,
     );
+
     if (Option.isNone(installed)) {
       return yield* new AcpRegistryError({
         reason: "install_failed",
         detail: `ACP Registry installed ${packageSpec}, but could not resolve its global command.`,
       });
     }
+
     yield* writePackageReceipt(installed.value);
+
     return installed.value;
   });
 
@@ -1642,16 +1883,20 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           () => Effect.succeed(false),
         ),
       );
+
       if (acquired) return;
       const now = yield* Clock.currentTimeMillis;
       const lockInfo = yield* fileSystem.stat(lockPath).pipe(Effect.option);
       const mtime = Option.flatMap(lockInfo, (info) => info.mtime);
+
       if (Option.isSome(mtime) && now - mtime.value.getTime() > INSTALL_LOCK_STALE_MS) {
         yield* fileSystem.remove(lockPath, { force: true });
         continue;
       }
+
       yield* Effect.sleep(INSTALL_LOCK_RETRY_DELAY);
     }
+
     return yield* new AcpRegistryError({
       reason: "install_failed",
       detail: `Timed out waiting for ACP Registry install lock ${lockPath}.`,
@@ -1666,35 +1911,43 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     const rootRealPath = yield* fileSystem.realPath(root);
     const executableRealPath = yield* fileSystem.realPath(executablePath);
     const relative = path.relative(rootRealPath, executableRealPath);
+
     if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
       return yield* new AcpRegistryError({
         reason: "archive_invalid",
         detail: "ACP Registry archive command resolves outside its installation directory.",
       });
     }
+
     // chmod follows symlinks, so only change the mode once the real path is known to be inside.
     if (options?.makeExecutable && platform !== "win32") {
       yield* fileSystem.chmod(executableRealPath, 0o755);
     }
+
     const info = yield* fileSystem.stat(executableRealPath);
     const hasExecutableMode = platform === "win32" || (info.mode & 0o111) !== 0;
+
     if (info.type !== "File" || !hasExecutableMode) {
       return yield* new AcpRegistryError({
         reason: "archive_invalid",
         detail: "ACP Registry archive command is not a regular executable file.",
       });
     }
+
     return executableRealPath;
   });
 
   const binaryPaths = (agent: AcpRegistryAgent, target: typeof AcpRegistryBinaryTarget.Type) => {
     const commandSegments = normalizeRegistryCommandPath(target.cmd);
+
     const matchedPlatformTarget =
       resolveAcpRegistryPlatformTargetCandidates(platformTarget).find(
         (candidate) => agent.distribution.binary?.[candidate] === target,
       ) ?? platformTarget;
+
     if (matchedPlatformTarget === undefined || commandSegments === undefined) return undefined;
     const installRoot = path.join(agentInstallRoot(agent), matchedPlatformTarget);
+
     return {
       commandSegments,
       installRoot,
@@ -1706,9 +1959,11 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   const hasInstalledBinaryVersion = Effect.fn("AcpRegistryCatalog.hasInstalledBinaryVersion")(
     function* (agentId: string) {
       const agentRoot = path.join(installsDirectory, agentId);
+
       const versions = yield* fileSystem
         .readDirectory(agentRoot)
         .pipe(Effect.orElseSucceed((): Array<string> => []));
+
       for (const version of versions) {
         for (const candidateTarget of resolveAcpRegistryPlatformTargetCandidates(platformTarget)) {
           if (
@@ -1720,6 +1975,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           }
         }
       }
+
       return false;
     },
   );
@@ -1734,14 +1990,18 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         detail: `ACP Registry does not support platform ${platform}-${architecture}.`,
       });
     }
+
     const paths = binaryPaths(agent, target);
+
     if (paths === undefined) {
       return yield* new AcpRegistryError({
         reason: "archive_invalid",
         detail: `ACP Registry agent ${agent.id} declares an unsafe command path '${target.cmd}'.`,
       });
     }
+
     const { commandSegments, installRoot, executablePath } = paths;
+
     if (yield* fileSystem.exists(executablePath).pipe(Effect.orElseSucceed(() => false))) {
       return yield* assertExecutableInRoot(installRoot, executablePath).pipe(
         Effect.mapError((cause) =>
@@ -1783,14 +2043,17 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       if (yield* fileSystem.exists(executablePath).pipe(Effect.orElseSucceed(() => false))) {
         return yield* assertExecutableInRoot(installRoot, executablePath);
       }
+
       const temporaryRoot = yield* fileSystem.makeTempDirectoryScoped({
         directory: path.dirname(installRoot),
         prefix: `.${agent.id}-install-`,
       });
+
       const extractionRoot = path.join(temporaryRoot, "extracted");
       yield* fileSystem.makeDirectory(extractionRoot, { recursive: true });
       const kind = archiveKind(target.archive);
       const archivePath = path.join(temporaryRoot, archiveFileName(kind));
+
       const response = yield* httpClient.execute(HttpClientRequest.get(target.archive)).pipe(
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.mapError(
@@ -1812,6 +2075,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             ),
         }),
       );
+
       // Stream hashes to avoid buffering large archives; Effect Crypto requires a whole buffer.
       const hash = sha256.create();
       let downloadedBytes = 0;
@@ -1825,8 +2089,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
               }),
             );
           }
+
           downloadedBytes += chunk.byteLength;
           hash.update(chunk);
+
           return Effect.void;
         }),
         Stream.run(fileSystem.sink(archivePath)),
@@ -1850,8 +2116,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             ),
         }),
       );
+
       if (target.sha256 !== undefined) {
         const actual = Hex.encode(hash.digest());
+
         if (actual !== target.sha256.toLowerCase()) {
           return yield* new AcpRegistryError({
             reason: "checksum_mismatch",
@@ -1871,6 +2139,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           kind === "zip"
             ? cliArchiveTarCommand(platform, hostEnvironment)
             : "tar";
+
         const listArgs =
           kind === "tar_gz"
             ? ["-tzf", archivePath]
@@ -1879,35 +2148,47 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
               : platform === "win32"
                 ? ["-tf", archivePath]
                 : undefined;
+
         const listingOptions = { maxStdoutBytes: MAX_ARCHIVE_LISTING_BYTES };
+
         const entries =
           listArgs === undefined
             ? yield* runCommand("unzip", ["-Z1", archivePath], listingOptions)
             : yield* runCommand(tarCommand, listArgs, listingOptions);
+
         if (!validateArchiveEntries(entries)) {
           return yield* new AcpRegistryError({
             reason: "archive_invalid",
             detail: `ACP Registry agent ${agent.id} archive contains an unsafe path.`,
           });
         }
+
         if (kind === "zip" && platform !== "win32") {
           yield* runCommand("unzip", ["-q", archivePath, "-d", extractionRoot]);
         } else {
-          const extractFlag = kind === "tar_gz" ? "-xzf" : kind === "tar_bz2" ? "-xjf" : "-xf";
+          const extractFlag = Match.value(kind).pipe(
+            Match.when("tar_gz", () => "-xzf" as const),
+            Match.when("tar_bz2", () => "-xjf" as const),
+            Match.orElse(() => "-xf" as const),
+          );
+
           yield* runCommand(tarCommand, [extractFlag, archivePath, "-C", extractionRoot]);
         }
       }
 
       const stagedExecutable = path.join(extractionRoot, ...commandSegments);
+
       if (!(yield* fileSystem.exists(stagedExecutable).pipe(Effect.orElseSucceed(() => false)))) {
         return yield* new AcpRegistryError({
           reason: "archive_invalid",
           detail: `ACP Registry archive for ${agent.id} did not contain '${target.cmd}'.`,
         });
       }
+
       yield* assertExecutableInRoot(extractionRoot, stagedExecutable, { makeExecutable: true });
       yield* fileSystem.remove(installRoot, { recursive: true, force: true });
       yield* fileSystem.rename(extractionRoot, installRoot);
+
       return yield* assertExecutableInRoot(installRoot, executablePath);
     }).pipe(
       Effect.scoped,
@@ -1929,12 +2210,14 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     agentId: string,
   ) {
     const agent = registry.agents.find((candidate) => candidate.id === agentId.trim());
+
     if (agent === undefined) {
       return yield* new AcpRegistryError({
         reason: "agent_not_found",
         detail: `ACP Registry does not contain agent '${agentId.trim()}'.`,
       });
     }
+
     return agent;
   });
 
@@ -1947,12 +2230,14 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       preference,
       platformTarget,
     });
+
     if (distribution === undefined) {
       return yield* new AcpRegistryError({
         reason: platformTarget === undefined ? "unsupported_platform" : "unsupported_distribution",
         detail: `ACP Registry agent ${agent.id} has no ${preference === "auto" ? "compatible" : preference} distribution for ${platform}-${architecture}.`,
       });
     }
+
     return distribution;
   });
 
@@ -1961,25 +2246,33 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       const { index: registry } = yield* recentRegistry();
       const ranked = [];
       const managerAvailability = new Map<string, boolean>();
+
       for (const agent of registry.agents) {
         const distribution = resolveAcpRegistryDistribution({
           agent,
           preference: "auto",
           platformTarget,
         });
+
         const rank = searchRank(agent, input.query);
+
         if (distribution === undefined || rank === undefined) continue;
         const packageManager = packageManagerFor(distribution.kind);
+
         if (packageManager !== undefined) {
           let available = managerAvailability.get(packageManager);
+
           if (available === undefined) {
             available = (yield* resolveExecutable(packageManager, hostEnvironment)) !== undefined;
             managerAvailability.set(packageManager, available);
           }
+
           if (!available) continue;
         }
+
         ranked.push({ agent, distribution, rank });
       }
+
       ranked.sort(
         (left, right) =>
           left.rank - right.rank ||
@@ -1987,6 +2280,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           compareText(left.agent.id, right.agent.id),
       );
       const limit = input.limit ?? DEFAULT_SEARCH_LIMIT;
+
       return {
         agents: ranked.slice(0, limit).map(({ agent, distribution }) => ({
           id: agent.id,
@@ -2013,6 +2307,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       const { index: registry } = yield* refreshRegistry();
       const agent = yield* findAgent(registry, input.agentId);
       const distribution = yield* compatibleDistribution(agent, "auto");
+
       if (distribution.kind === "binary") {
         // Only explicit command overrides may use PATH copies with different ACP capabilities.
         yield* withInstallPermit(agent.id)(
@@ -2025,6 +2320,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           ensureGlobalPackage(agent, distribution.kind, distribution.packageName!, hostEnvironment),
         );
       }
+
       return {
         agentId: agent.id,
         version: agent.version,
@@ -2049,9 +2345,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     function* (settings, environment) {
       if (settings.source === "local") {
         const command = settings.commandPath.trim();
+
         if (!command) return { status: "unconfigured" } as const;
         const executable = yield* resolveExecutable(command, environment ?? hostEnvironment);
+
         if (executable !== undefined) yield* validateLocalExecutable(executable);
+
         return executable === undefined
           ? ({
               status: "missing_runner",
@@ -2060,39 +2359,61 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             } as const)
           : ({ status: "ready", agentId: command, version: null, distribution: "local" } as const);
       }
+
       const agentId = settings.agentId.trim();
+
       if (agentId.length === 0) return { status: "unconfigured" } as const;
       const registry = yield* loadRegistry();
       const agent = registry.agents.find((candidate) => candidate.id === agentId);
+
       if (agent === undefined) return { status: "not_found", agentId } as const;
       const documentationUrl = agent.website ?? agent.repository;
+
       const distribution = resolveAcpRegistryDistribution({
         agent,
         preference: settings.distribution,
         platformTarget,
       });
+
       if (distribution === undefined) {
         return { status: "unsupported", agentId, version: agent.version } as const;
       }
 
       const commandOverride = settings.commandPath.trim();
-      const launchIdentity = registryLaunchIdentity({
-        version: commandOverride.length > 0 ? null : agent.version,
-        distribution,
-        ...(commandOverride.length > 0 ? { commandOverride } : {}),
-      });
+
+      const launchIdentity = registryLaunchIdentity(
+        commandOverride.length > 0
+          ? { version: null, distribution, commandOverride }
+          : { version: agent.version, distribution },
+      );
+
+      const readyInspection = (
+        version: string | null,
+        distributionKind: AcpRegistryDistributionKind,
+      ): AcpRegistryInspection =>
+        documentationUrl
+          ? {
+              status: "ready",
+              agentId,
+              version,
+              distribution: distributionKind,
+              launchIdentity,
+              documentationUrl,
+            }
+          : {
+              status: "ready",
+              agentId,
+              version,
+              distribution: distributionKind,
+              launchIdentity,
+            };
+
       if (commandOverride.length > 0) {
         const available =
           (yield* resolveExecutable(commandOverride, environment ?? hostEnvironment)) !== undefined;
+
         return available
-          ? ({
-              status: "ready",
-              agentId,
-              version: null,
-              distribution: distribution.kind,
-              launchIdentity,
-              ...(documentationUrl ? { documentationUrl } : {}),
-            } as const)
+          ? readyInspection(null, distribution.kind)
           : ({
               status: "missing_runner",
               agentId,
@@ -2106,13 +2427,17 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         return yield* withInstallPermit(agent.id)(
           Effect.gen(function* () {
             const paths = binaryPaths(agent, distribution.binaryTarget!);
+
             if (paths === undefined) {
               return { status: "unsupported", agentId, version: agent.version } as const;
             }
+
             yield* consumePreparedBinaryReservation(agent.id);
+
             const exists = yield* fileSystem
               .exists(paths.executablePath)
               .pipe(Effect.orElseSucceed(() => false));
+
             // Any prepared version keeps the agent ready; resolve installs the current one on demand.
             if (!exists && !(yield* hasInstalledBinaryVersion(agent.id))) {
               return {
@@ -2122,6 +2447,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
                 distribution: "binary",
               } as const;
             }
+
             if (exists) {
               yield* assertExecutableInRoot(paths.installRoot, paths.executablePath).pipe(
                 Effect.mapError((cause) =>
@@ -2135,30 +2461,19 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
                 ),
               );
             }
-            return {
-              status: "ready",
-              agentId,
-              version: agent.version,
-              distribution: "binary",
-              launchIdentity,
-              ...(documentationUrl ? { documentationUrl } : {}),
-            } as const;
+
+            return readyInspection(agent.version, "binary");
           }),
         );
       }
 
       const runner = packageManagerFor(distribution.kind)!;
+
       const available =
         (yield* resolveExecutable(runner, environment ?? hostEnvironment)) !== undefined;
+
       return available
-        ? ({
-            status: "ready",
-            agentId,
-            version: agent.version,
-            distribution: distribution.kind,
-            launchIdentity,
-            ...(documentationUrl ? { documentationUrl } : {}),
-          } as const)
+        ? readyInspection(agent.version, distribution.kind)
         : ({
             status: "missing_runner",
             agentId,
@@ -2176,12 +2491,14 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     registry: AcpRegistryIndex,
   ) {
     const agentId = settings.agentId.trim();
+
     if (agentId.length === 0) {
       return yield* new AcpRegistryError({
         reason: "agent_not_configured",
         detail: "ACP Registry provider requires a registry agent ID.",
       });
     }
+
     const agent = yield* findAgent(registry, agentId);
     const distribution = yield* compatibleDistribution(agent, settings.distribution);
 
@@ -2190,14 +2507,17 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     let commandBinDirectory: string | undefined;
     const effectiveEnvironment = environment ?? hostEnvironment;
     const commandOverride = settings.commandPath.trim();
+
     if (commandOverride.length > 0) {
       const resolvedOverride = yield* resolveExecutable(commandOverride, effectiveEnvironment);
+
       if (resolvedOverride === undefined) {
         return yield* new AcpRegistryError({
           reason: "runner_unavailable",
           detail: `ACP Registry agent ${agent.id} requires '${commandOverride}', but it is not available on this provider instance's PATH.`,
         });
       }
+
       command = resolvedOverride;
       args = distribution.args;
     } else if (distribution.kind === "npx" || distribution.kind === "uvx") {
@@ -2209,6 +2529,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           effectiveEnvironment,
         ),
       );
+
       command = installed.executablePath;
       args = distribution.args;
       commandBinDirectory = installed.binDirectory;
@@ -2226,10 +2547,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       ...effectiveEnvironment,
       ...distribution.env,
     };
+
     const pathEnvironment =
       commandBinDirectory === undefined
         ? baseSpawnEnvironment
         : withPreferredPath(baseSpawnEnvironment, commandBinDirectory, platform);
+
     const spawnEnvironment =
       runtimeTempDir !== undefined && UNPACKING_AGENT_IDS.has(agent.id)
         ? yield* acquireRuntimeTempEnvironment(runtimeTempDir, pathEnvironment)
@@ -2252,26 +2575,32 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     function* (settings, cwd, environment) {
       if (settings.source === "local") {
         const executable = settings.commandPath.trim();
+
         if (!executable) {
           return yield* new AcpRegistryError({
             reason: "agent_not_configured",
             detail: "Local ACP provider requires an executable.",
           });
         }
+
         const env = environment ?? hostEnvironment;
         const command = yield* resolveExecutable(executable, env);
+
         if (command === undefined) {
           return yield* new AcpRegistryError({
             reason: "runner_unavailable",
             detail: "Local ACP executable is not available on this environment's PATH.",
           });
         }
+
         yield* validateLocalExecutable(command);
         const root = path.parse(command).root;
+
         // Resolve only the base so symlink/.. segments keep filesystem semantics.
         const absoluteCommand = path.isAbsolute(command)
           ? command
           : `${path.resolve(root)}${path.sep}${command.slice(root.length)}`;
+
         return {
           distribution: "local",
           spawn: {
@@ -2283,7 +2612,9 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           },
         } satisfies ResolvedAcpRegistryAgent;
       }
+
       const registry = yield* loadRegistry();
+
       return yield* resolveWithRegistry(settings, cwd, environment, registry).pipe(
         Effect.catchIf(
           (error) => error.reason === "download_failed",
@@ -2291,19 +2622,25 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             Effect.gen(function* () {
               const { index: latest } = yield* refreshRegistry().pipe(Effect.mapError(() => error));
               const agentId = settings.agentId.trim();
+
               const identityIn = (index: AcpRegistryIndex) => {
                 const agent = index.agents.find((candidate) => candidate.id === agentId);
+
                 if (agent === undefined) return undefined;
+
                 const distribution = resolveAcpRegistryDistribution({
                   agent,
                   preference: settings.distribution,
                   platformTarget,
                 });
+
                 return distribution === undefined
                   ? undefined
                   : registryLaunchIdentity({ version: agent.version, distribution });
               };
+
               if (identityIn(latest) === identityIn(registry)) return yield* error;
+
               return yield* resolveWithRegistry(settings, cwd, environment, latest);
             }),
         ),
@@ -2326,28 +2663,37 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
                   }),
               ),
             );
+
+            const decodeRegistryInstanceConfig = Schema.decodeUnknownOption(
+              Schema.Struct({
+                source: Schema.optional(Schema.Unknown),
+                agentId: Schema.String,
+              }),
+            );
+
             const isReferenced = Object.values(settings.providerInstances).some((instance) => {
-              if (
-                instance.driver !== "acpRegistry" ||
-                instance.config === null ||
-                typeof instance.config !== "object"
-              )
-                return false;
-              const config = instance.config as Record<string, unknown>;
+              if (instance.driver !== "acpRegistry") return false;
+              const config = Option.getOrUndefined(decodeRegistryInstanceConfig(instance.config));
+
               return (
+                config !== undefined &&
                 config.source !== "local" &&
-                typeof config.agentId === "string" &&
                 config.agentId.trim() === safeAgentId
               );
             });
+
             if (isReferenced) {
               yield* consumePreparedBinaryReservation(safeAgentId);
+
               return { agentId: safeAgentId, removed: false };
             }
+
             if (yield* hasPreparedBinaryReservation(safeAgentId)) {
               return { agentId: safeAgentId, removed: false };
             }
+
             const agentRoot = path.join(installsDirectory, safeAgentId);
+
             const existed = yield* fileSystem.exists(agentRoot).pipe(
               Effect.mapError(
                 (cause) =>
@@ -2358,12 +2704,14 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
                   }),
               ),
             );
+
             if (!existed) return { agentId: safeAgentId, removed: false };
 
             let removed = false;
             yield* Effect.gen(function* () {
               for (const version of yield* fileSystem.readDirectory(agentRoot)) {
                 const versionRoot = path.join(agentRoot, version);
+
                 for (const entry of yield* fileSystem.readDirectory(versionRoot)) {
                   if (!/^(?:darwin|linux|windows)-(?:aarch64|x86_64)$/u.test(entry)) continue;
                   yield* fileSystem.remove(path.join(versionRoot, entry), {
@@ -2372,9 +2720,11 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
                   });
                   removed = true;
                 }
+
                 if ((yield* fileSystem.readDirectory(versionRoot)).length === 0)
                   yield* fileSystem.remove(versionRoot, { recursive: true });
               }
+
               if ((yield* fileSystem.readDirectory(agentRoot)).length === 0)
                 yield* fileSystem.remove(agentRoot, { recursive: true });
             }).pipe(
@@ -2387,6 +2737,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
                   }),
               ),
             );
+
             return { agentId: safeAgentId, removed };
           }),
         ),

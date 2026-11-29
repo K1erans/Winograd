@@ -14,6 +14,7 @@ import {
   type McpToolExposureMode,
   parseMcpToolExposureMode,
 } from "@t3tools/provider-core/server/mcpSession";
+import { Predicate } from "effect";
 
 /** ACP mandates stdio MCP support; HTTP/SSE support varies. */
 
@@ -43,12 +44,33 @@ const bridgeError = (cause: unknown): AcpMcpBridgeError =>
 
 const decodeJsonLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
+type Json = Schema.Json;
+
 interface JsonRpcEnvelope {
   readonly id?: unknown;
   readonly method?: unknown;
   readonly error?: unknown;
   readonly result?: unknown;
 }
+
+interface JsonRpcMessage extends JsonRpcEnvelope {
+  readonly jsonrpc: "2.0";
+  readonly params?: unknown;
+}
+
+// A type literal, unlike an interface, is assignable to fetch's `Record<string, string>` headers.
+type McpRequestHeaders = {
+  accept: string;
+  authorization: string;
+  "content-type"?: string;
+  [MCP_TOOL_EXPOSURE_HEADER]?: McpToolExposureMode;
+  "mcp-session-id"?: string;
+  "mcp-protocol-version"?: string;
+};
+
+const jsonPayloads = (response: Response): Stream.Stream<Json, AcpMcpBridgeError> =>
+  // SAFETY: responsePayloads yields JSON.parse results, which are always JSON values.
+  responsePayloads(response, bridgeError) as Stream.Stream<Json, AcpMcpBridgeError>;
 
 const MCP_PROTOCOL_VERSION = "2025-06-18";
 
@@ -57,24 +79,27 @@ export interface AcpMcpStdioBridgeOptions {
   readonly authorization: string;
   readonly toolExposure?: McpToolExposureMode | undefined;
   readonly input: NodeJS.ReadableStream;
-  readonly output: { write(chunk: string): unknown };
+  readonly output: { write(chunk: string): void };
   readonly fetchImplementation?: (url: string, init?: RequestInit) => Promise<Response>;
 }
 
-function asEnvelope(value: unknown): JsonRpcEnvelope | null {
-  return typeof value === "object" && value !== null ? (value as JsonRpcEnvelope) : null;
+function asEnvelope(value: Json | undefined): JsonRpcEnvelope | null {
+  // SAFETY: every JsonRpcEnvelope field is optional and opaque, so any JSON object or array reads as one.
+  return Predicate.isObjectOrArray(value) ? (value as JsonRpcEnvelope) : null;
 }
 
-function protocolVersionOf(entry: unknown): string | null {
+function protocolVersionOf(entry: Json): string | null {
   const result = asEnvelope(entry)?.result;
+
   const version =
-    typeof result === "object" && result !== null
-      ? (result as { readonly protocolVersion?: unknown }).protocolVersion
+    Predicate.isObjectOrArray(result) && "protocolVersion" in result
+      ? result.protocolVersion
       : undefined;
-  return typeof version === "string" && version.length > 0 ? version : null;
+
+  return Predicate.isString(version) && version.length > 0 ? version : null;
 }
 
-function replyToServerRequest(envelope: JsonRpcEnvelope): unknown {
+function replyToServerRequest(envelope: JsonRpcEnvelope): JsonRpcMessage {
   return envelope.method === "ping"
     ? { jsonrpc: "2.0", id: envelope.id, result: {} }
     : { jsonrpc: "2.0", id: envelope.id, error: { code: -32601, message: "Method not found" } };
@@ -107,16 +132,22 @@ export const mcpToolSession = (
   let protocolVersion: string | null = null;
   let nextId = 0;
 
-  const headers = () => ({
-    accept: "application/json, text/event-stream",
-    authorization: options.authorization,
-    ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
-    ...(protocolVersion === null ? {} : { "mcp-protocol-version": protocolVersion }),
-  });
+  const headers = () => {
+    const values: McpRequestHeaders = {
+      accept: "application/json, text/event-stream",
+      authorization: options.authorization,
+    };
+
+    if (sessionId !== null) values["mcp-session-id"] = sessionId;
+
+    if (protocolVersion !== null) values["mcp-protocol-version"] = protocolVersion;
+
+    return values;
+  };
 
   const send = Effect.fn("AcpMcpStdioBridge.send")(function* (
-    message: unknown,
-  ): Effect.fn.Return<ReadonlyArray<unknown>, AcpMcpBridgeError> {
+    message: JsonRpcMessage,
+  ): Effect.fn.Return<ReadonlyArray<Json>, AcpMcpBridgeError> {
     const response = yield* Effect.tryPromise({
       try: (signal) =>
         fetchImplementation(options.endpoint, {
@@ -127,40 +158,57 @@ export const mcpToolSession = (
         }),
       catch: bridgeError,
     });
+
     sessionId = response.headers.get("mcp-session-id") ?? sessionId;
+
     if (!response.ok) {
       yield* discardResponseBody(response);
+
       return yield* new AcpMcpBridgeError({
         message: `Winograd MCP endpoint responded with HTTP ${response.status}.`,
       });
     }
-    const payloads: Array<unknown> = [];
-    yield* Stream.runForEach(responsePayloads(response, bridgeError), (payload) => {
+
+    const payloads: Array<Json> = [];
+    yield* Stream.runForEach(jsonPayloads(response), (payload) => {
       protocolVersion = protocolVersionOf(payload) ?? protocolVersion;
       const envelope = asEnvelope(payload);
-      if (envelope?.id !== undefined && typeof envelope.method === "string") {
+
+      if (envelope?.id !== undefined && Predicate.isString(envelope.method)) {
         return send(replyToServerRequest(envelope)).pipe(Effect.asVoid);
       }
+
       payloads.push(payload);
+
       return Effect.void;
     });
+
     return payloads;
   });
 
   const request = Effect.fn("AcpMcpStdioBridge.request")(function* (
     method: string,
-    params: unknown,
+    params: JsonRpcMessage["params"],
   ): Effect.fn.Return<JsonRpcEnvelope, AcpMcpBridgeError> {
     const id = `t3-cli-${nextId++}`;
     const responses = yield* send({ jsonrpc: "2.0", id, method, params });
     const envelope = asEnvelope(responses.find((entry) => asEnvelope(entry)?.id === id));
+
     if (envelope === null || envelope.error !== undefined) {
       const rpcError = Option.getOrUndefined(decodeRpcError(envelope?.error));
-      return yield* new AcpMcpBridgeError({
-        message: `Winograd MCP ${method} failed${envelope?.error === undefined ? "." : `: ${JSON.stringify(envelope.error)}`}`,
-        ...(rpcError === undefined ? {} : { rpcError }),
-      });
+
+      return yield* new AcpMcpBridgeError(
+        rpcError === undefined
+          ? {
+              message: `Winograd MCP ${method} failed${envelope?.error === undefined ? "." : `: ${JSON.stringify(envelope.error)}`}`,
+            }
+          : {
+              message: `Winograd MCP ${method} failed${envelope?.error === undefined ? "." : `: ${JSON.stringify(envelope.error)}`}`,
+              rpcError,
+            },
+      );
     }
+
     return envelope;
   });
 
@@ -184,6 +232,7 @@ export const mcpToolSession = (
       clientInfo: { name: options.clientName, version: "0.0.0" },
     });
     yield* send({ jsonrpc: "2.0", method: "notifications/initialized" });
+
     return {
       call: (tool, args) =>
         request("tools/call", { name: tool, arguments: args }).pipe(
@@ -202,7 +251,7 @@ function callAcpMcpTool(options: {
   readonly endpoint: string;
   readonly authorization: string;
   readonly tool: string;
-  readonly arguments: Readonly<Record<string, unknown>>;
+  readonly arguments: Schema.JsonObject;
 }): Effect.Effect<unknown, AcpMcpBridgeError> {
   return mcpToolSession({ ...options, clientName: "t3-code-acp-cli" }).pipe(
     Effect.flatMap((session) => session.call(options.tool, options.arguments)),
@@ -212,18 +261,19 @@ function callAcpMcpTool(options: {
 
 export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.Effect<void> {
   const fetchImplementation = options.fetchImplementation ?? fetch;
+
   return Effect.gen(function* () {
     let sessionId: string | null = null;
     let protocolVersion: string | null = null;
     const running = new Set<Fiber.Fiber<void>>();
 
-    const writeMessage = (message: unknown): Effect.Effect<void> =>
+    const writeMessage = (message: Json | JsonRpcMessage): Effect.Effect<void> =>
       Effect.sync(() => {
         options.output.write(`${JSON.stringify(message)}\n`);
       });
 
     const handleServerPayload = Effect.fn("AcpMcpStdioBridge.handleServerPayload")(function* (
-      payload: unknown,
+      payload: Json,
     ): Effect.fn.Return<void> {
       for (const entry of Array.isArray(payload) ? payload : [payload]) {
         protocolVersion = protocolVersionOf(entry) ?? protocolVersion;
@@ -232,7 +282,7 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
     });
 
     const respondWithError = (
-      requestId: unknown,
+      requestId: JsonRpcEnvelope["id"],
       message: string,
       code = -32603,
     ): Effect.Effect<void> =>
@@ -242,6 +292,24 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
         error: { code, message },
       });
 
+    const forwardHeaders = () => {
+      const headers: McpRequestHeaders = {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        authorization: options.authorization,
+      };
+
+      if (options.toolExposure !== undefined) {
+        headers[MCP_TOOL_EXPOSURE_HEADER] = options.toolExposure;
+      }
+
+      if (sessionId !== null) headers["mcp-session-id"] = sessionId;
+
+      if (protocolVersion !== null) headers["mcp-protocol-version"] = protocolVersion;
+
+      return headers;
+    };
+
     const forward: (line: string, envelope: JsonRpcEnvelope) => Effect.Effect<void> = Effect.fn(
       "AcpMcpStdioBridge.forward",
     )(
@@ -250,22 +318,15 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
           try: (signal) =>
             fetchImplementation(options.endpoint, {
               method: "POST",
-              headers: {
-                "content-type": "application/json",
-                accept: "application/json, text/event-stream",
-                authorization: options.authorization,
-                ...(options.toolExposure === undefined
-                  ? {}
-                  : { [MCP_TOOL_EXPOSURE_HEADER]: options.toolExposure }),
-                ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
-                ...(protocolVersion === null ? {} : { "mcp-protocol-version": protocolVersion }),
-              },
+              headers: forwardHeaders(),
               body: line,
               signal,
             }),
           catch: bridgeError,
         });
+
         sessionId = response.headers.get("mcp-session-id") ?? sessionId;
+
         if (!response.ok) {
           if (envelope.id !== undefined) {
             yield* respondWithError(
@@ -273,15 +334,18 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
               `Winograd MCP endpoint responded with HTTP ${response.status}.`,
             );
           }
+
           return yield* discardResponseBody(response);
         }
-        yield* Stream.runForEach(responsePayloads(response, bridgeError), handleServerPayload);
+
+        yield* Stream.runForEach(jsonPayloads(response), handleServerPayload);
       },
       (effect, _line, envelope) =>
         effect.pipe(
           Effect.catchCause((cause) => {
             if (envelope.id === undefined) return Effect.void;
             const error = Cause.squash(cause);
+
             return respondWithError(
               envelope.id,
               `Winograd MCP bridge request failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -315,17 +379,24 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
     ): Effect.fn.Return<void> {
       if (line.trim().length === 0) return;
       const parsed = decodeJsonLine(line);
+
       if (Option.isNone(parsed)) {
         return yield* respondWithError(null, "Parse error", -32700);
       }
-      const envelope = asEnvelope(parsed.value);
+
+      // SAFETY: fromJsonString(Schema.Unknown) yields JSON.parse output, which is a JSON value.
+      const envelope = asEnvelope(parsed.value as Json);
+
       if (envelope === null) return;
       const isResponse = envelope.id !== undefined && ("result" in envelope || "error" in envelope);
+
       const isSessionHandshake =
         envelope.method === "initialize" || envelope.method === "notifications/initialized";
+
       if (isResponse) {
         return yield* launch(forward(line, envelope));
       }
+
       if (isSessionHandshake) {
         const prior = sessionBarrier;
         const fiber = yield* Effect.forkChild(prior.pipe(Effect.andThen(forward(line, envelope))));
@@ -338,22 +409,26 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
             Effect.andThen(
               Effect.sync(() => {
                 running.delete(fiber);
+
                 if (sessionBarrier === barrier) sessionBarrierPending = false;
               }),
             ),
           ),
         );
+
         return;
       }
+
       const task = sessionBarrierPending
         ? sessionBarrier.pipe(Effect.andThen(forward(line, envelope)))
         : forward(line, envelope);
+
       return yield* launch(task);
     });
 
     // node:readline also splits on U+2028/U+2029, which JSON.stringify leaves raw inside strings.
     yield* Stream.fromAsyncIterable(options.input, bridgeError).pipe(
-      Stream.map((chunk) => (typeof chunk === "string" ? Buffer.from(chunk) : chunk)),
+      Stream.map((chunk) => (Predicate.isString(chunk) ? Buffer.from(chunk) : chunk)),
       Stream.decodeText(),
       Stream.splitLines,
       Stream.runForEach(dispatch),
@@ -365,9 +440,11 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
 
 async function readStdin(): Promise<string> {
   const chunks: Array<Buffer> = [];
+
   for await (const chunk of process.stdin) {
-    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+    chunks.push(Predicate.isString(chunk) ? Buffer.from(chunk) : chunk);
   }
+
   return Buffer.concat(chunks).toString("utf8");
 }
 
@@ -378,59 +455,71 @@ export async function runAcpMcpCliFastPath(
 ): Promise<void> {
   const endpoint = process.env.T3_ACP_MCP_ENDPOINT;
   const authorization = process.env.T3_ACP_MCP_AUTHORIZATION;
+
   if (endpoint === undefined || authorization === undefined) {
     process.stderr.write(`${command} requires T3_ACP_MCP_ENDPOINT and T3_ACP_MCP_AUTHORIZATION.\n`);
     process.exitCode = 2;
+
     return;
   }
+
   if (command === "acp-mcp-bridge") {
     const toolExposure = parseMcpToolExposureMode(process.env.T3_ACP_MCP_TOOL_EXPOSURE);
     await Effect.runPromise(
-      runAcpMcpStdioBridge({
-        endpoint,
-        authorization,
-        ...(toolExposure === undefined ? {} : { toolExposure }),
-        input: process.stdin,
-        output: process.stdout,
-      }),
+      runAcpMcpStdioBridge(
+        toolExposure === undefined
+          ? { endpoint, authorization, input: process.stdin, output: process.stdout }
+          : { endpoint, authorization, toolExposure, input: process.stdin, output: process.stdout },
+      ),
     );
+
     return;
   }
+
   const [tool, argumentsArg] = args;
+
   if (tool === undefined || argumentsArg === undefined) {
     process.stderr.write(
       "acp-mcp-call requires <tool> and <arguments-json>, or - to read it from stdin.\n",
     );
     process.exitCode = 2;
+
     return;
   }
+
   // Windows PowerShell 5.1 strips the quotes from JSON passed as an argument; stdin keeps them.
   const argumentsJson = argumentsArg === "-" ? await readStdin() : argumentsArg;
   let parsed: unknown;
+
   try {
     parsed = JSON.parse(argumentsJson);
   } catch {
     process.stderr.write("acp-mcp-call arguments must be valid JSON.\n");
     process.exitCode = 2;
+
     return;
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+
+  if (!Predicate.isObject(parsed)) {
     process.stderr.write("acp-mcp-call arguments must be a JSON object.\n");
     process.exitCode = 2;
+
     return;
   }
+
   let result = await Effect.runPromise(
     callAcpMcpTool({
       endpoint,
       authorization,
       tool,
-      arguments: parsed as Record<string, unknown>,
+      // SAFETY: JSON.parse produced `parsed`, and isObject ruled out arrays and primitives.
+      arguments: parsed as Schema.JsonObject,
     }),
   );
+
   // Terminal callers see both fields, unlike native MCP clients that choose one.
   if (
-    typeof result === "object" &&
-    result !== null &&
+    Predicate.isObjectOrArray(result) &&
     "structuredContent" in result &&
     result.structuredContent !== undefined &&
     "content" in result &&
@@ -440,10 +529,9 @@ export async function runAcpMcpCliFastPath(
     result = {
       ...result,
       content: result.content.filter(
-        (part: unknown) =>
+        (part: Json) =>
           !(
-            typeof part === "object" &&
-            part !== null &&
+            Predicate.isObjectOrArray(part) &&
             "type" in part &&
             part.type === "text" &&
             "text" in part &&
@@ -452,5 +540,6 @@ export async function runAcpMcpCliFastPath(
       ),
     };
   }
+
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }

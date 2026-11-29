@@ -16,6 +16,7 @@ it.layer(NodeServices.layer)("Linux browser secret path", (it) => {
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-browser-secret-path-" });
       const resourcesPath = path.join(root, "install", "resources");
+
       const native = path.join(
         root,
         "native",
@@ -24,6 +25,7 @@ it.layer(NodeServices.layer)("Linux browser secret path", (it) => {
         "x64",
         "t3-browser-secret",
       );
+
       const staged = path.join(
         root,
         "apps",
@@ -32,11 +34,14 @@ it.layer(NodeServices.layer)("Linux browser secret path", (it) => {
         "browser-secret",
         "t3-browser-secret",
       );
+
       const packaged = path.join(resourcesPath, "browser-secret", "t3-browser-secret");
+
       for (const filename of [native, staged, packaged]) {
         yield* fileSystem.makeDirectory(path.dirname(filename), { recursive: true });
         yield* fileSystem.writeFileString(filename, "helper");
       }
+
       const resolve = (isPackaged: boolean, platform: NodeJS.Platform = "linux") => {
         const layerEnvironment = DesktopEnvironment.layer({
           dirname: path.join(root, "apps", "desktop", "dist-electron"),
@@ -49,6 +54,7 @@ it.layer(NodeServices.layer)("Linux browser secret path", (it) => {
           resourcesPath,
           runningUnderArm64Translation: false,
         }).pipe(Layer.provide(DesktopConfig.layerTest({})));
+
         return LinuxBrowserSecret.LinuxBrowserSecretPath.pipe(
           Effect.provide(LinuxBrowserSecret.layer.pipe(Layer.provide(layerEnvironment))),
         );

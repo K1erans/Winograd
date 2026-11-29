@@ -20,8 +20,10 @@ function noticeTitle(
   resolve: MessageResolver,
 ): string {
   const environment = environmentLabel;
+
   if (awaitingApproval)
     return resolve(msg("Waiting for {environment} to approve this device", { environment }));
+
   switch (phase) {
     case "offline":
       return resolve(msg("You are offline"));
@@ -72,6 +74,7 @@ function noticeDetail(
   resolve: MessageResolver,
 ): string {
   if (error && awaitingApproval) return error;
+
   if (error) {
     return phase === "reconnecting"
       ? resolve(msg("The app will keep retrying automatically. {error}", { error }))
@@ -102,6 +105,7 @@ export function EnvironmentConnectionNotice(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+
   const isRetrying =
     props.connection.phase === "connecting" || props.connection.phase === "reconnecting";
 

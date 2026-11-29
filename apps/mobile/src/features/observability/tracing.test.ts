@@ -9,6 +9,7 @@ import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 
 import { setConnectionTracesEnabled } from "./diagnosticsSetting";
 import * as Tracing from "./tracing";
+import { Predicate } from "effect";
 
 vi.mock("expo-constants", () => ({
   default: {
@@ -37,13 +38,15 @@ it.effect.each([false, true])("gates relay sends and preserves typed failures (%
   const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }));
   const layerTracing = layerTracingTo(fetchFn);
   const failure = { durationNanos: 1n };
+
   const layerTracedApplication = Layer.effectDiscard(
     Effect.fail(failure).pipe(
       Effect.withSpan("mobile.test.failed-span"),
       withRelayClientTracing,
       Effect.exit,
       Effect.flatMap((exit) => {
-        const reason = exit._tag === "Failure" ? exit.cause.reasons[0] : undefined;
+        const reason = Predicate.isTagged(exit, "Failure") ? exit.cause.reasons[0] : undefined;
+
         return reason && Cause.isFailReason(reason)
           ? Effect.sync(() => {
               expect(reason.error).toBe(failure);
@@ -58,7 +61,9 @@ it.effect.each([false, true])("gates relay sends and preserves typed failures (%
     Effect.andThen(
       Effect.sync(() => {
         expect(fetchFn).toHaveBeenCalledTimes(Number(enabled));
+
         if (!enabled) return;
+        // SAFETY: the OTLP exporter posts its protobuf payload as a Uint8Array body.
         expect(new TextDecoder().decode(fetchFn.mock.calls[0]?.[1]?.body as Uint8Array)).toContain(
           "mobile.test.failed-span",
         );

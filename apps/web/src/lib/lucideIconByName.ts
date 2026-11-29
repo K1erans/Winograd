@@ -4,7 +4,11 @@ import * as Lucide from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 const iconComponents = new Set<unknown>(Object.values(Lucide.icons));
-const lucideExports: Record<string, unknown> = Lucide;
+const lucideExports = new Map(Object.entries(Lucide));
+
+function isLucideIcon(value: unknown): value is LucideIcon {
+  return iconComponents.has(value);
+}
 
 // Match Lucide export naming to resolve deprecated aliases saved by older overrides.
 function toPascalName(name: string): string {
@@ -22,6 +26,7 @@ function toKebabName(pascalName: string): string {
 export const lucideIconNames: ReadonlyArray<string> = Object.keys(Lucide.icons).map(toKebabName);
 
 export function lucideIconByName(name: string): LucideIcon | undefined {
-  const icon = lucideExports[toPascalName(name)];
-  return iconComponents.has(icon) ? (icon as LucideIcon) : undefined;
+  const icon = lucideExports.get(toPascalName(name));
+
+  return isLucideIcon(icon) ? icon : undefined;
 }

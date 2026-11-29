@@ -13,6 +13,7 @@ export const mobileThreadTriageOutboxStore = makeThreadTriageOutboxStore((next) 
       const { File, Paths } = await import("expo-file-system");
       const file = new File(Paths.document, "thread-triage-outbox.json");
       const value = next(file.exists ? await file.text() : null);
+
       if (value !== null) await writeFileAtomically(file, value);
     },
     catch: (cause) => new ThreadTriageOutboxStorageError({ cause }),

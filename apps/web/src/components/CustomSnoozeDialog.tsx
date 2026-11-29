@@ -37,11 +37,14 @@ import {
 } from "./ui/dialog";
 
 type SnoozeChoice = { readonly snoozedUntil: string };
+
 type Request = { readonly resolve: (choice: SnoozeChoice | null) => void };
+
 const useRequest = create<{ request: Request | null }>(() => ({ request: null }));
 
 export function requestCustomSnooze(): Promise<SnoozeChoice | null> {
   useRequest.getState().request?.resolve(null);
+
   return new Promise((resolve) => useRequest.setState({ request: { resolve } }));
 }
 
@@ -54,6 +57,7 @@ function finish(choice: SnoozeChoice | null) {
 function startOfLocalDay(ms: number) {
   const day = new Date(ms);
   day.setHours(0, 0, 0, 0);
+
   return day;
 }
 
@@ -61,6 +65,7 @@ export function CustomSnoozeDialogHost() {
   const request = useRequest((state) => state.request);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves any pending snooze request promise with null when the dialog host unmounts
   useEffect(() => () => finish(null), []);
+
   return request ? <CustomSnoozeDialog /> : null;
 }
 
@@ -80,8 +85,10 @@ function CustomSnoozeDialog() {
   const [amount, setAmount] = useState("2");
   const [unit, setUnit] = useState<"minutes" | "hours" | "days">("hours");
   const [error, setError] = useState<string | null>(null);
+
   const input: CustomSnoozeInput =
     mode === "date" ? { mode, date: localSnoozeDate(date), time } : { mode, amount, unit };
+
   return (
     <Dialog
       open
@@ -95,14 +102,17 @@ function CustomSnoozeDialog() {
           onSubmit={(event) => {
             event.preventDefault();
             const snoozedUntil = resolveCustomSnooze(input, new Date());
+
             if (!snoozedUntil) {
               setError(
                 mode === "date"
                   ? gt("Choose a valid date and time in the future.")
                   : gt("Enter a positive duration."),
               );
+
               return;
             }
+
             finish({ snoozedUntil });
           }}
         >
@@ -122,6 +132,7 @@ function CustomSnoozeDialog() {
                 value={[mode]}
                 onValueChange={(next) => {
                   const value = next[0];
+
                   if (value === "date" || value === "duration") setMode(value);
                   setError(null);
                 }}

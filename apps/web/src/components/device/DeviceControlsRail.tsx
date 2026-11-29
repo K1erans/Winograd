@@ -57,6 +57,7 @@ export function DeviceControlsRail(props: {
   const nextAppearance = settings?.appearance === "dark" ? "light" : "dark";
   const gt = useGT();
   const m = useMessages();
+
   return (
     <aside
       aria-label={gt("Device controls")}
@@ -314,6 +315,7 @@ function RailButton(props: {
       {props.children}
     </Button>
   );
+
   return (
     <Tooltip>
       {props.disabled && props.description ? (

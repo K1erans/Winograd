@@ -47,6 +47,7 @@ describe("getOrphanedWorktreePathForThread", () => {
         worktreePath: "/tmp/repo/worktrees/feature-a",
       }),
     ];
+
     const result = getOrphanedWorktreePathForThread(threads, ThreadId.make("thread-1"));
     expect(result).toBeNull();
   });
@@ -60,6 +61,7 @@ describe("getOrphanedWorktreePathForThread", () => {
       makeThread({ id: ThreadId.make("thread-1"), worktreePath: targetPath }),
       makeThread({ id: ThreadId.make("thread-2"), worktreePath: otherPath }),
     ];
+
     expect(getOrphanedWorktreePathForThread(threads, ThreadId.make("thread-1"))).toBeNull();
     expect(getOrphanedWorktreePathForThread(threads, ThreadId.make("thread-2"))).toBeNull();
   });
@@ -69,6 +71,7 @@ describe("getOrphanedWorktreePathForThread", () => {
       makeThread({ id: ThreadId.make("thread-1"), worktreePath: "/tmp/repo/worktrees/Feature" }),
       makeThread({ id: ThreadId.make("thread-2"), worktreePath: "/tmp/repo/worktrees/feature" }),
     ];
+
     expect(getOrphanedWorktreePathForThread(threads, ThreadId.make("thread-1"))).toBe(
       "/tmp/repo/worktrees/Feature",
     );
@@ -85,6 +88,7 @@ describe("getOrphanedWorktreePathForThread", () => {
         worktreePath: "/tmp/repo/worktrees/feature-b",
       }),
     ];
+
     const result = getOrphanedWorktreePathForThread(threads, ThreadId.make("thread-1"));
     expect(result).toBe("/tmp/repo/worktrees/feature-a");
   });

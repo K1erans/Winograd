@@ -36,16 +36,26 @@ export function resolveHostedBrowserWebviewWrapperStyle(input: {
     renderingActive,
     zIndex = 30,
   } = input;
+
   if (active && rect) {
-    return {
-      left: rect.x,
-      top: rect.y,
-      width: rect.width,
-      height: rect.height,
-      zIndex,
-      pointerEvents: "auto",
-      ...(cornerRadius > 0 ? { borderRadius: cornerRadius } : {}),
-    };
+    return cornerRadius > 0
+      ? {
+          left: rect.x,
+          top: rect.y,
+          width: rect.width,
+          height: rect.height,
+          zIndex,
+          pointerEvents: "auto",
+          borderRadius: cornerRadius,
+        }
+      : {
+          left: rect.x,
+          top: rect.y,
+          width: rect.width,
+          height: rect.height,
+          zIndex,
+          pointerEvents: "auto",
+        };
   }
 
   if (renderingActive) {

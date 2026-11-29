@@ -49,39 +49,51 @@ const EMPTY_VISIBLE_TURN_ITEMS: ReadonlyArray<OrchestrationV2ProjectedTurnItem> 
 const EMPTY_PROJECT_ATOM = Atom.make<EnvironmentProject | null>(null).pipe(
   Atom.withLabel("web-project:empty"),
 );
+
 const EMPTY_THREAD_REFS_ATOM = Atom.make(EMPTY_THREAD_REFS).pipe(
   Atom.withLabel("web-thread-refs:empty"),
 );
+
 const EMPTY_THREAD_SHELLS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>(
   Object.freeze([]),
 ).pipe(Atom.withLabel("web-thread-shells:empty"));
+
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
   Atom.withLabel("web-thread-shell:empty"),
 );
+
 const EMPTY_THREAD_PROJECTION_ATOM = Atom.make<EnvironmentThread | null>(null).pipe(
   Atom.withLabel("web-thread-projection:empty"),
 );
+
 const EMPTY_THREAD_STATUS_ATOM = Atom.make<EnvironmentThreadStatus>("empty").pipe(
   Atom.withLabel("web-thread-status:empty"),
 );
+
 const EMPTY_VISIBLE_TURN_ITEMS_ATOM = Atom.make(EMPTY_VISIBLE_TURN_ITEMS).pipe(
   Atom.withLabel("web-thread-visible-turn-items:empty"),
 );
+
 const EMPTY_CHECKPOINT_SUMMARIES_ATOM = Atom.make<ReadonlyArray<ThreadCheckpointSummary>>(
   Object.freeze([]),
 ).pipe(Atom.withLabel("web-thread-checkpoint-summaries:empty"));
+
 const EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM = Atom.make<string | null>(null).pipe(
   Atom.withLabel("web-assistant-message-text:empty"),
 );
+
 const EMPTY_LAST_VISITED_AT_ATOM = Atom.make<DateTime.Utc | null>(null).pipe(
   Atom.withLabel("web-thread-last-visited:empty"),
 );
+
 const EMPTY_THREAD_ERROR_ATOM = Atom.make<string | null>(null).pipe(
   Atom.withLabel("web-thread-error:empty"),
 );
+
 const EMPTY_UPDATED_AT_ATOM = Atom.make<DateTime.Utc | null>(null).pipe(
   Atom.withLabel("web-thread-updated-at:empty"),
 );
+
 const EMPTY_THREAD_HISTORY_ATOM = Atom.make<ThreadHistoryMeta>(EMPTY_THREAD_HISTORY_META).pipe(
   Atom.withLabel("web-thread-history:empty"),
 );
@@ -316,20 +328,24 @@ export function waitForProject(
   timeoutMs = 10_000,
 ): Promise<EnvironmentProject> {
   const current = readProject(ref);
+
   if (current !== null) return Promise.resolve(current);
 
   return new Promise((resolve, reject) => {
     let unsubscribe: (() => void) | null = null;
+
     const timeout = setTimeout(() => {
       unsubscribe?.();
       reject(new Error(m(msg("The project did not appear in the desktop app."))));
     }, timeoutMs);
+
     const finish = (project: EnvironmentProject | null) => {
       if (project === null) return;
       clearTimeout(timeout);
       unsubscribe?.();
       resolve(project);
     };
+
     unsubscribe = appAtomRegistry.subscribe(environmentProjects.projectAtom(ref), finish);
     finish(readProject(ref));
   });
@@ -381,6 +397,7 @@ export function waitForThreadShellRemoval(
 
 export function useEnvironmentSupportsServerBrowser(environmentId: EnvironmentId | null): boolean {
   const configs = useServerConfigs();
+
   return (
     environmentId !== null &&
     configs.get(environmentId)?.environment.capabilities.serverBrowser === true
@@ -434,23 +451,31 @@ export function selectThreadRelationshipShells(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
   const named = new Set<string>([threadId]);
+
   if (projection !== null) {
     const parentThreadId = shellParentThreadId(projection.thread);
+
     if (parentThreadId !== null) named.add(parentThreadId);
+
     for (const subagent of projection.subagents) {
       if (subagent.childThreadId !== null) named.add(subagent.childThreadId);
+
       for (const agent of subagent.workflow?.agents ?? []) {
         if (agent.childThreadId !== undefined) named.add(agent.childThreadId);
       }
     }
+
     for (const transfer of projection.contextTransfers) {
       named.add(transfer.sourceThreadId);
       named.add(transfer.targetThreadId);
     }
   }
+
   const current = threads.find((thread) => thread.id === threadId);
   const currentParentId = current === undefined ? null : shellParentThreadId(current);
+
   if (currentParentId !== null) named.add(currentParentId);
+
   return threads.filter(
     (thread) => named.has(thread.id) || shellParentThreadId(thread) === threadId,
   );
@@ -459,6 +484,7 @@ export function selectThreadRelationshipShells(
 const relationshipShellsAtomFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
   let previous: ReadonlyArray<OrchestrationV2ThreadShell> = [];
+
   return Atom.make((get) => {
     const next = selectThreadRelationshipShells(
       ref.threadId,
@@ -473,8 +499,10 @@ const relationshipShellsAtomFamily = Atom.family((key: string) => {
           }),
         )?.source ?? thread,
     );
+
     if (arrayElementsEqual(previous, next)) return previous;
     previous = next;
+
     return next;
   }).pipe(Atom.withLabel(`web-thread-relationship-shells:${key}`));
 });
@@ -503,17 +531,23 @@ export function readResponseSubagents(
   itemId: TurnItemId,
 ): ReadonlyArray<Omit<SubagentChild, "title"> & { readonly title: string }> {
   const projection = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref))?.projection;
+
   if (!projection) return [];
   const items = projection.visibleTurnItems;
+
   const isInput = (index: number) => {
     const type = items[index]?.item.type;
+
     return type === "user_message" || type === "notification";
   };
+
   let index = items.findIndex((projected) => projected.sourceItemId === itemId) - 1;
+
   while (index >= 0 && !isInput(index)) index -= 1;
 
   const byTask = new Map<NodeId, SubagentChild>();
   const local = new Map<ThreadId, SubagentChild>();
+
   const remember = (
     taskId: NodeId,
     childThreadId: ThreadId | null,
@@ -530,37 +564,46 @@ export function readResponseSubagents(
       byTask.set(taskId, { threadId, environmentId, title: title ?? remote.title });
     }
   };
+
   for (const { item } of items) {
     if (item.type === "subagent") {
       remember(item.subagentId, item.childThreadId, item.remoteChild, null);
     }
   }
+
   for (const subagent of projection.subagents) {
     remember(subagent.id, subagent.childThreadId, subagent.remoteChild, subagent.title);
   }
 
   const found = new Map<string, SubagentChild>();
+
   const add = (child: SubagentChild | undefined) => {
     if (child) found.set(`${child.environmentId ?? ""}:${child.threadId}`, child);
   };
+
   for (; index >= 0 && isInput(index); index -= 1) {
     const item = items[index]!.item;
+
     if (item.type === "notification") {
       // A notice names its child itself, so it counts even when the task is no longer loaded.
       if ("childThreadId" in item.source && item.source.childThreadId !== undefined) {
         const threadId = item.source.childThreadId;
         add(local.get(threadId) ?? { threadId, title: null });
       }
+
       for (const taskId of "taskIds" in item.source ? item.source.taskIds : []) {
         add(byTask.get(taskId));
       }
     } else if (item.type === "user_message") {
       const message = projection.messages.find(({ id }) => id === item.messageId);
+
       for (const taskId of message?.delegatedCompletion?.taskIds ?? []) add(byTask.get(taskId));
+
       // A sender counts only as this thread's subagent: a child's first message comes from its parent.
       if (item.senderThreadId !== undefined) add(local.get(item.senderThreadId));
     }
   }
+
   return [...found.values()].map(({ title, ...child }) => ({
     ...child,
     title:

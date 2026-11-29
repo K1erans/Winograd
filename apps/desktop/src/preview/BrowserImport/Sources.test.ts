@@ -31,17 +31,22 @@ const helium = BROWSER_IMPORT_SOURCES.find((source) => source.id === "helium")!;
 const withSourceHome = Effect.fnUntraced(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-sources-" });
+
   const context = yield* sourcePathContext.pipe(
     Effect.provideService(HostProcess.Environment, { HOME: home }),
     Effect.provideService(HostProcess.Platform, "darwin"),
   );
+
   yield* fileSystem.makeDirectory(userDataDirectory(context), { recursive: true });
+
   return context;
 });
 
 const userDataDirectory = (context: BrowserImportPathContext) => {
   const root = helium.userDataDirectory(context);
+
   if (root === undefined) throw new Error("Helium has no macOS user-data directory");
+
   return root;
 };
 
@@ -58,6 +63,7 @@ const writeCookieDatabase = (file: string, count: number) =>
     const database = new NodeSqlite.DatabaseSync(file);
     database.exec("create table cookies (host_key text, name text)");
     const insert = database.prepare("insert into cookies (host_key, name) values (?, ?)");
+
     for (let index = 0; index < count; index += 1) insert.run("example.test", `c${index}`);
     database.close();
   });
@@ -71,7 +77,9 @@ const writeFirefoxCookieDatabase = (
     const database = new NodeSqlite.DatabaseSync(file);
     database.exec("create table moz_cookies (originAttributes text not null)");
     const insert = database.prepare("insert into moz_cookies (originAttributes) values (?)");
+
     for (let index = 0; index < defaultContainerCount; index += 1) insert.run("");
+
     for (let index = 0; index < containerCount; index += 1) insert.run("^userContextId=2");
     database.close();
   });
@@ -81,9 +89,11 @@ describe("isSourceRunning", () => {
     run(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
+
         const home = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3code-helium-windows-lock-",
         });
+
         const context = yield* sourcePathContext.pipe(
           Effect.provideService(HostProcess.Environment, {
             HOME: home,
@@ -91,6 +101,7 @@ describe("isSourceRunning", () => {
           }),
           Effect.provideService(HostProcess.Platform, "win32"),
         );
+
         const profile = context.path.join(helium.userDataDirectory(context)!, "Default");
         const database = context.path.join(profile, "Network", "Cookies");
         yield* fileSystem.makeDirectory(context.path.join(profile, "Network"), { recursive: true });
@@ -101,6 +112,7 @@ describe("isSourceRunning", () => {
           yield* windowsChromiumCookiesAreHeld(helium, context, (path) =>
             Effect.sync(() => {
               probed.push(path);
+
               return true;
             }),
           ),
@@ -134,12 +146,15 @@ describe("chromiumSingletonLockIsHeld", () => {
   it.effect("ignores a positively dead PID on the current host", () =>
     Effect.gen(function* () {
       const checked: number[] = [];
+
       const held = yield* chromiumSingletonLockIsHeld("current-host-4321", "current-host", (pid) =>
         Effect.sync(() => {
           checked.push(pid);
+
           return false;
         }),
       );
+
       assert.isFalse(held);
       assert.deepEqual(checked, [4321]);
     }),
@@ -148,11 +163,14 @@ describe("chromiumSingletonLockIsHeld", () => {
   it.effect("keeps foreign-host and malformed targets without probing a PID", () =>
     Effect.gen(function* () {
       let probes = 0;
+
       const probe = (_pid: number) =>
         Effect.sync(() => {
           probes += 1;
+
           return false;
         });
+
       assert.isTrue(yield* chromiumSingletonLockIsHeld("another-host-4321", "current-host", probe));
       assert.isTrue(
         yield* chromiumSingletonLockIsHeld("current-host-no-pid", "current-host", probe),
@@ -215,12 +233,15 @@ describe("isSourceInstalled", () => {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-sources-xdg-" });
+
           const xdgConfigHome =
             configHome === "relocated" || configHome === "chrome-override"
               ? path.join(home, "config")
               : configHome;
+
           const chromeConfigHome =
             configHome === "chrome-override" ? path.join(home, "chrome-config") : undefined;
+
           const context = yield* sourcePathContext.pipe(
             Effect.provideService(HostProcess.Environment, {
               HOME: home,
@@ -229,9 +250,11 @@ describe("isSourceInstalled", () => {
             }),
             Effect.provideService(HostProcess.Platform, "linux"),
           );
+
           const configRoot =
             chromeConfigHome ??
             (configHome === "relocated" ? path.join(home, "config") : path.join(home, ".config"));
+
           const source = BROWSER_IMPORT_SOURCES.find((source) => source.id === sourceId)!;
           const root = path.join(configRoot, directory);
           const database = path.join(root, "Default", "Network", "Cookies");
@@ -384,6 +407,7 @@ describe("Zen", () => {
           }),
           Effect.provideService(HostProcess.Platform, "darwin"),
         );
+
         const windowsContext = yield* sourcePathContext.pipe(
           Effect.provideService(HostProcess.Environment, {
             HOME: "C:\\Users\\zen-user",
@@ -393,6 +417,7 @@ describe("Zen", () => {
           }),
           Effect.provideService(HostProcess.Platform, "win32"),
         );
+
         const linuxContext = yield* sourcePathContext.pipe(
           Effect.provideService(HostProcess.Environment, { HOME: "/home/zen-user" }),
           Effect.provideService(HostProcess.Platform, "linux"),
@@ -444,10 +469,12 @@ describe("Zen", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-zen-" });
+
         const context = yield* sourcePathContext.pipe(
           Effect.provideService(HostProcess.Environment, { HOME: home }),
           Effect.provideService(HostProcess.Platform, "darwin"),
         );
+
         const root = zen.userDataDirectory(context)!;
         yield* fileSystem.makeDirectory(root, { recursive: true });
         const profile = context.path.join(root, "Profiles", "zen.default");
@@ -496,6 +523,7 @@ describe("Zen", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-zen-linux-" });
+
         const context = yield* sourcePathContext.pipe(
           Effect.provideService(HostProcess.Environment, {
             HOME: home,
@@ -503,6 +531,7 @@ describe("Zen", () => {
           }),
           Effect.provideService(HostProcess.Platform, "linux"),
         );
+
         const currentRoot = context.path.join(home, "config", "zen");
         const legacyRoot = context.path.join(home, ".zen");
         const currentProfile = context.path.join(currentRoot, "current.default");
@@ -557,10 +586,12 @@ describe("Zen", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-zen-flatpak-" });
+
         const context = yield* sourcePathContext.pipe(
           Effect.provideService(HostProcess.Environment, { HOME: home }),
           Effect.provideService(HostProcess.Platform, "linux"),
         );
+
         const root = context.path.join(home, ".var", "app", "app.zen_browser.zen", "zen");
         const profile = context.path.join(root, "flatpak.default");
         yield* fileSystem.makeDirectory(profile, { recursive: true });
@@ -587,11 +618,14 @@ describe("Zen", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-zen-snap-" });
+
         const context = yield* sourcePathContext.pipe(
           Effect.provideService(HostProcess.Environment, { HOME: home }),
           Effect.provideService(HostProcess.Platform, "linux"),
         );
+
         const zenRoot = context.path.join(home, ".config", "zen");
+
         const snapRoot = context.path.join(
           home,
           "snap",
@@ -600,8 +634,10 @@ describe("Zen", () => {
           ".mozilla",
           "firefox",
         );
+
         const zenProfile = context.path.join(zenRoot, "zen.default");
         const snapProfile = context.path.join(snapRoot, "snap.default");
+
         for (const root of [zenRoot, snapRoot]) {
           const profile = root === zenRoot ? zenProfile : snapProfile;
           yield* fileSystem.makeDirectory(profile, { recursive: true });
@@ -635,13 +671,16 @@ describe("Firefox Snap profiles", () => {
       run(
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
+
           const home = yield* fileSystem.makeTempDirectoryScoped({
             prefix: "t3code-firefox-snap-",
           });
+
           const context = yield* sourcePathContext.pipe(
             Effect.provideService(HostProcess.Environment, { HOME: home }),
             Effect.provideService(HostProcess.Platform, "linux"),
           );
+
           const root = context.path.join(home, "snap", "firefox", "common", ".mozilla", "firefox");
           const directory = context.path.join(root, "abcd.default");
           yield* fileSystem.makeDirectory(directory, { recursive: true });
@@ -678,12 +717,15 @@ describe("Firefox Snap profiles", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-firefox-snap-" });
+
         const context = yield* sourcePathContext.pipe(
           Effect.provideService(HostProcess.Environment, { HOME: home }),
           Effect.provideService(HostProcess.Platform, "linux"),
         );
+
         const native = context.path.join(home, ".mozilla", "firefox");
         const snap = context.path.join(home, "snap", "firefox", "common", ".mozilla", "firefox");
+
         for (const root of [native, snap]) {
           yield* fileSystem.makeDirectory(`${root}/abcd.default`, { recursive: true });
           yield* writeFirefoxCookieDatabase(`${root}/abcd.default/cookies.sqlite`, 1, 0);
@@ -699,9 +741,11 @@ describe("Firefox Snap profiles", () => {
           profiles.map((profile) => profile.directory),
           ["abcd.default", context.path.join(snap, "abcd.default")],
         );
+
         const databases = yield* Effect.forEach(profiles, (profile) =>
           resolveCookieDatabase(firefox, context, profile.directory),
         );
+
         assert.deepEqual(databases, [
           context.path.join(native, "abcd.default", "cookies.sqlite"),
           context.path.join(snap, "abcd.default", "cookies.sqlite"),
@@ -725,10 +769,13 @@ describe("listSourceProfiles Firefox fallback", () => {
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
+
           const home = yield* fileSystem.makeTempDirectoryScoped({
             prefix: `t3code-firefox-${platform}-`,
           });
+
           const appData = path.join(home, "AppData", "Roaming");
+
           const context = yield* sourcePathContext.pipe(
             Effect.provideService(HostProcess.Environment, {
               HOME: home,
@@ -736,6 +783,7 @@ describe("listSourceProfiles Firefox fallback", () => {
             }),
             Effect.provideService(HostProcess.Platform, platform),
           );
+
           const root = firefox.userDataDirectory(context)!;
           const scanRoot = platform === "linux" ? root : path.join(root, "Profiles");
           yield* fileSystem.makeDirectory(path.join(root, profileDirectory), { recursive: true });
@@ -763,13 +811,16 @@ describe("listSourceProfiles Firefox fallback", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const home = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3code-firefox-stale-ini-",
         });
+
         const context = yield* sourcePathContext.pipe(
           Effect.provideService(HostProcess.Environment, { HOME: home }),
           Effect.provideService(HostProcess.Platform, "darwin"),
         );
+
         const root = firefox.userDataDirectory(context)!;
         yield* fileSystem.makeDirectory(path.join(root, "Profiles", "stale.default"), {
           recursive: true,
@@ -799,13 +850,16 @@ describe("listSourceProfiles Firefox fallback", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const home = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3code-firefox-counts-",
         });
+
         const context = yield* sourcePathContext.pipe(
           Effect.provideService(HostProcess.Environment, { HOME: home }),
           Effect.provideService(HostProcess.Platform, "darwin"),
         );
+
         const root = firefox.userDataDirectory(context)!;
         const declaredDirectory = path.join(root, "Profiles", "declared.default");
         yield* fileSystem.makeDirectory(declaredDirectory, { recursive: true });
@@ -853,10 +907,12 @@ describe("isSourceRunning for Firefox", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-firefox-" });
+
         const context = yield* sourcePathContext.pipe(
           Effect.provideService(HostProcess.Environment, { HOME: home }),
           Effect.provideService(HostProcess.Platform, "darwin"),
         );
+
         const root = firefox.userDataDirectory(context)!;
         const profile = `${root}/Profiles/abcd.default-release`;
         yield* fileSystem.makeDirectory(profile, { recursive: true });
@@ -895,6 +951,7 @@ describe("isSourceRunning for Firefox", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-firefox-" });
+
         const context = yield* sourcePathContext.pipe(
           // Without APPDATA, the Windows Firefox fixture would escape into the repo.
           Effect.provideService(HostProcess.Environment, {
@@ -903,6 +960,7 @@ describe("isSourceRunning for Firefox", () => {
           }),
           Effect.provideService(HostProcess.Platform, "win32"),
         );
+
         const root = firefox.userDataDirectory(context)!;
         const profile = `${root}/Profiles/gx7x7fqx.default-release`;
         yield* fileSystem.makeDirectory(profile, { recursive: true });
@@ -949,8 +1007,10 @@ describe("Safari profiles", () => {
     const library = context.path.dirname(root);
     yield* fileSystem.makeDirectory(root, { recursive: true });
     yield* fileSystem.writeFileString(context.path.join(root, "Cookies.binarycookies"), "default");
+
     const store = (uuid: string) =>
       context.path.join(library, "WebKit", "WebsiteDataStore", uuid.toLowerCase(), "Cookies");
+
     for (const uuid of [workUuid, otherUuid]) {
       yield* fileSystem.makeDirectory(store(uuid), { recursive: true });
       yield* fileSystem.writeFileString(
@@ -958,8 +1018,10 @@ describe("Safari profiles", () => {
         uuid,
       );
     }
+
     yield* fileSystem.makeDirectory(context.path.join(library, "Safari"), { recursive: true });
     const metadata = context.path.join(library, "Safari", "SafariTabs.db");
+
     return { context, root, store, metadata };
   });
 
@@ -969,15 +1031,18 @@ describe("Safari profiles", () => {
         const { context, root, store, metadata } = yield* fixture();
         yield* Effect.sync(() => {
           const database = new NodeSqlite.DatabaseSync(metadata);
+
           try {
             database.exec(`CREATE TABLE bookmarks (
             title TEXT, external_uuid TEXT, parent INTEGER DEFAULT 0,
             type INTEGER DEFAULT 1, subtype INTEGER DEFAULT 2,
             deleted INTEGER DEFAULT 0, order_index INTEGER DEFAULT 0
           )`);
+
             const insert = database.prepare(
               "INSERT INTO bookmarks (title, external_uuid, deleted) VALUES (?, ?, ?)",
             );
+
             insert.run("", "DefaultProfile", 0);
             insert.run("Ping", workUuid, 0);
             insert.run("Deleted", otherUuid, 1);
@@ -1016,6 +1081,7 @@ describe("Safari profiles", () => {
         Effect.gen(function* () {
           const { context, store, metadata } = yield* fixture();
           const fileSystem = yield* FileSystem.FileSystem;
+
           if (metadataState === "corrupt") yield* fileSystem.writeFileString(metadata, "invalid");
           yield* fileSystem.remove(context.path.join(store(otherUuid), "Cookies.binarycookies"));
           assert.deepEqual(yield* listSourceProfiles(safari, context), [

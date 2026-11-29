@@ -23,6 +23,7 @@ export interface ThreadSortInput {
 export function toSortableTimestamp(iso: string | undefined): number | null {
   if (!iso) return null;
   const ms = Date.parse(iso);
+
   return Number.isFinite(ms) ? ms : null;
 }
 
@@ -35,6 +36,7 @@ export function resolveSettledThreadTimestamp(thread: SettledThreadTimestampInpu
   if (thread.settledAt != null && toSortableTimestamp(thread.settledAt) !== null) {
     return thread.settledAt;
   }
+
   return resolveThreadActivityTimestamp(thread);
 }
 
@@ -43,6 +45,7 @@ export function resolveThreadActivityTimestamp(
 ): string | null {
   let latest: string | null = null;
   let latestMs = Number.NEGATIVE_INFINITY;
+
   for (const candidate of [
     thread.latestUserMessageAt,
     thread.latestRun?.requestedAt,
@@ -50,12 +53,15 @@ export function resolveThreadActivityTimestamp(
     thread.latestRun?.completedAt,
   ]) {
     const parsed = toSortableTimestamp(candidate ?? undefined);
+
     if (candidate != null && parsed !== null && parsed > latestMs) {
       latest = candidate;
       latestMs = parsed;
     }
   }
+
   if (latest !== null) return latest;
+
   return toSortableTimestamp(thread.updatedAt) === null ? null : thread.updatedAt;
 }
 
@@ -65,6 +71,7 @@ export function sortSettledThreads<T extends SettledThreadTimestampInput & { rea
   return threads
     .map((thread) => {
       const timestamp = resolveSettledThreadTimestamp(thread);
+
       return { thread, timestampMs: timestamp === null ? 0 : Date.parse(timestamp) };
     })
     .sort(
@@ -79,6 +86,7 @@ export function sortSettledThreads<T extends SettledThreadTimestampInput & { rea
 function getFirstSortableTimestamp(...values: Array<string | null | undefined>): number | null {
   for (const value of values) {
     const timestamp = toSortableTimestamp(value ?? undefined);
+
     if (timestamp !== null) {
       return timestamp;
     }
@@ -102,6 +110,7 @@ function getLatestUserMessageTimestamp(thread: ThreadSortInput): number {
 
   if (thread.latestUserMessageAt) {
     const latestUserMessageTimestamp = toSortableTimestamp(thread.latestUserMessageAt);
+
     if (latestUserMessageTimestamp !== null) {
       return latestUserMessageTimestamp;
     }
@@ -112,6 +121,7 @@ function getLatestUserMessageTimestamp(thread: ThreadSortInput): number {
   for (const message of thread.messages ?? []) {
     if (message.role !== "user") continue;
     const messageTimestamp = toSortableTimestamp(message.createdAt);
+
     if (messageTimestamp === null) continue;
     latestUserMessageTimestamp =
       latestUserMessageTimestamp === null
@@ -135,6 +145,7 @@ export function getThreadSortTimestamp(
       getFirstSortableTimestamp(thread.createdAt, thread.updatedAt) ?? Number.NEGATIVE_INFINITY
     );
   }
+
   return getLatestUserMessageTimestamp(thread);
 }
 
@@ -153,6 +164,7 @@ export function sortThreads<T extends { readonly id: string } & ThreadSortInput>
   sortOrder: SidebarThreadSortOrder,
 ): T[] {
   if (threads.length < 2) return [...threads];
+
   return threads
     .map((thread) => ({ thread, timestamp: getThreadSortTimestamp(thread, sortOrder) }))
     .sort(
@@ -172,9 +184,11 @@ export function getLatestThreadForProject<
 >(threads: readonly T[], projectId: ProjectId, sortOrder: SidebarThreadSortOrder): T | null {
   let latest: T | null = null;
   let latestTimestamp = Number.NEGATIVE_INFINITY;
+
   for (const thread of threads) {
     if (thread.projectId !== projectId || thread.archivedAt !== null) continue;
     const timestamp = getThreadSortTimestamp(thread, sortOrder);
+
     if (
       latest === null ||
       timestamp > latestTimestamp ||
@@ -184,6 +198,7 @@ export function getLatestThreadForProject<
       latestTimestamp = timestamp;
     }
   }
+
   return latest;
 }
 
@@ -195,10 +210,13 @@ export function planPinnedReorder(input: {
 }): ReadonlyArray<{ readonly id: string; readonly orderKey: string }> {
   const { orderedIds, keysById, movedId } = input;
   const visibleIds = new Set(orderedIds);
+
   const reservedKeys = new Set(
     [...keysById].flatMap(([id, key]) => (!visibleIds.has(id) && key != null ? [key] : [])),
   );
+
   const movedIndex = orderedIds.indexOf(movedId);
+
   if (movedIndex === -1) return [];
   const beforeId = movedIndex > 0 ? orderedIds[movedIndex - 1] : null;
   const afterId = movedIndex < orderedIds.length - 1 ? orderedIds[movedIndex + 1] : null;
@@ -206,16 +224,22 @@ export function planPinnedReorder(input: {
   const afterKey = afterId != null ? (keysById.get(afterId) ?? null) : null;
   const beforeUsable = beforeId === null || beforeKey != null;
   const afterUsable = afterId === null || afterKey != null;
+
   if (beforeUsable && afterUsable) {
     let key = pinOrderKeyBetween(beforeKey, afterKey);
+
     while (key !== null && reservedKeys.has(key)) key = pinOrderKeyBetween(key, afterKey);
+
     if (key !== null) return [{ id: movedId, orderKey: key }];
   }
+
   const keys = generateSpreadPinOrderKeys(orderedIds.length + reservedKeys.size)
     .filter((key) => !reservedKeys.has(key))
     .slice(0, orderedIds.length);
+
   return orderedIds.flatMap((id, index) => {
     const key = keys[index]!;
+
     return keysById.get(id) === key ? [] : [{ id, orderKey: key }];
   });
 }
@@ -234,24 +258,31 @@ export function sortPinnedThreadsByOrderKey<
   if (threads.length < 2) return [...threads];
   const keyed: T[] = [];
   const keyless: T[] = [];
+
   for (const thread of threads) {
     (thread.pinOrderKey != null ? keyed : keyless).push(thread);
   }
+
   const identityTiebreak = (left: T, right: T) =>
     left.id.localeCompare(right.id) ||
     (left.environmentId ?? "").localeCompare(right.environmentId ?? "");
+
   keyed.sort((left, right) => {
     const leftKey = left.pinOrderKey!;
     const rightKey = right.pinOrderKey!;
+
     return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : identityTiebreak(left, right);
   });
+
   const timestamps = new Map(
     keyless.map((thread) => [thread, toSortableTimestamp(thread.createdAt) ?? 0]),
   );
+
   keyless.sort(
     (left, right) =>
       timestamps.get(right)! - timestamps.get(left)! || identityTiebreak(left, right),
   );
+
   return [...keyed, ...keyless];
 }
 
@@ -269,14 +300,18 @@ export function activeThreadSortKey(thread: {
   readonly activeOrderKey?: string | null | undefined;
 }): string {
   if (thread.activeOrderKey != null) return thread.activeOrderKey;
+
   let value =
     IMPLIED_KEY_MAX_MS -
     Math.min(Math.max(activeThreadAnchorTimestampMs(thread), 0), IMPLIED_KEY_MAX_MS);
+
   let digits = "";
+
   for (let index = 0; index < IMPLIED_KEY_WIDTH; index += 1) {
     digits = String.fromCharCode(97 + (value % 26)) + digits;
     value = Math.floor(value / 26);
   }
+
   // A trailing "a" leaves no room to place a thread directly above this one.
   return `${LEADING_ORDER_TIER}${digits}n`;
 }
@@ -292,9 +327,11 @@ export function sortActiveThreadsByOrderKey<
 >(threads: readonly T[]): T[] {
   if (threads.length < 2) return [...threads];
   const keys = new Map(threads.map((thread) => [thread, activeThreadSortKey(thread)]));
+
   return [...threads].sort((left, right) => {
     const leftKey = keys.get(left)!;
     const rightKey = keys.get(right)!;
+
     return (
       (leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0) ||
       left.id.localeCompare(right.id) ||

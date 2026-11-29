@@ -23,6 +23,7 @@ import { formatShortTimestamp } from "../../timestampFormat";
 import { Button, InlineButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
+import { Predicate } from "effect";
 
 type SignInState =
   | { readonly status: "idle" }
@@ -32,6 +33,7 @@ type SignInState =
 
 const failureMessage = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause);
+
   return error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error);
 };
 
@@ -97,25 +99,33 @@ export function SourceControlAppSignInSettings({
 }) {
   const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+
   const expiryTime = (expiresAt: number) =>
     formatShortTimestamp(new Date(expiresAt).toISOString(), timestampFormat);
+
   const host = appSignIn.hosts[0] ?? "";
+
   const { signIns, tokens } = useEnvironmentSettings(environmentId, (settings) =>
     readHostCredentialSettings(settings, definition.kind),
   );
+
   const signedIn = (signIns[host] ?? "").length > 0;
   const token = tokens[host];
   // A token read from a secret provider overrides the sign-in like a saved one.
-  const tokenOverrides = typeof token === "string" ? token.length > 0 : token !== undefined;
+  const tokenOverrides = Predicate.isString(token) ? token.length > 0 : token !== undefined;
+
   const canSignIn = useAtomValue(
     sourceControlEnvironment.startSignIn.permissionAtom(environmentId),
   );
+
   const start = useAtomCommand(sourceControlEnvironment.startSignIn, { reportFailure: false });
   const wait = useAtomCommand(sourceControlEnvironment.waitForSignIn, { reportFailure: false });
   const cancel = useAtomCommand(sourceControlEnvironment.cancelSignIn, { reportFailure: false });
+
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: `sign out of ${appSignIn.appName}`,
   });
+
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     timeout: 1500,
     target: {
@@ -124,31 +134,38 @@ export function SourceControlAppSignInSettings({
       failureMessage: msg("Failed to copy sign-in code to the clipboard."),
     },
   });
+
   const [state, setState] = useState<SignInState>({ status: "idle" });
 
   const signIn = async () => {
     setState({ status: "starting" });
     const input = { provider: definition.kind, host };
     const started = await start({ environmentId, input });
-    if (started._tag !== "Success") {
+
+    if (!Predicate.isTagged(started, "Success")) {
       setState({ status: "failed", message: failureMessage(started.cause) });
+
       return;
     }
+
     const prompt = started.value;
     setState({ status: "waiting", prompt });
     const finished = await wait({ environmentId, input });
     // A newer attempt, a cancel, or a sign-out owns the state by now.
     setState((current) => {
       if (current.status !== "waiting" || current.prompt !== prompt) return current;
-      return finished._tag === "Success"
+
+      return Predicate.isTagged(finished, "Success")
         ? { status: "idle" }
         : { status: "failed", message: failureMessage(finished.cause) };
     });
-    if (finished._tag === "Success") onChanged();
+
+    if (Predicate.isTagged(finished, "Success")) onChanged();
   };
 
   const signOut = async () => {
     setState({ status: "idle" });
+
     const result = await updateSettings({
       environmentId,
       // Send the whole map; other hosts' redaction markers preserve their sessions.
@@ -158,13 +175,15 @@ export function SourceControlAppSignInSettings({
         },
       },
     });
-    if (result._tag === "Success") onChanged();
+
+    if (Predicate.isTagged(result, "Success")) onChanged();
   };
 
   const waiting = !signedIn && state.status === "waiting" ? state.prompt : null;
 
   let subtitle: ReactNode;
   let action: ReactNode;
+
   if (signedIn) {
     subtitle =
       account !== null && !tokenOverrides ? (

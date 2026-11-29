@@ -11,6 +11,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import { watchDirectoryPath } from "./watchDirectoryReplacements.ts";
+import { Predicate } from "effect";
 
 // Watches under this root open but report only what a test sends, as a macOS watch can stay
 // silent before it is armed. Their paths resolve to themselves unless linked or missing.
@@ -18,7 +19,7 @@ const silent = vi.hoisted(() => ({
   root: "/silent-watch",
   owns(path: unknown): path is string {
     return (
-      typeof path === "string" &&
+      Predicate.isString(path) &&
       (path === this.root || path.startsWith(`${this.root}/`) || path.startsWith(`${this.root}\\`))
     );
   },
@@ -29,24 +30,33 @@ const silent = vi.hoisted(() => ({
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
+
   const watch = (...args: Parameters<typeof actual.watch>) => {
     const [path, listener] = args;
+
     if (!silent.owns(path)) return actual.watch(...args);
+    // SAFETY: the watcher under test always passes its change listener as the second argument.
     const report = listener as (event: string, filename: string | null) => void;
     silent.listeners.set(path, report);
+
     return {
       on: () => undefined,
       close: () => silent.listeners.get(path) === report && silent.listeners.delete(path),
     };
   };
+
   const native = (...args: Parameters<typeof actual.realpath.native>) => {
     const [path, callback] = args;
+
     if (!silent.owns(path)) return actual.realpath.native(...args);
+
     if (silent.missing.has(path)) {
       return callback(Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" }), "");
     }
+
     return callback(null, silent.links.get(path) ?? path);
   };
+
   return { ...actual, watch, realpath: Object.assign(actual.realpath.bind(undefined), { native }) };
 });
 
@@ -62,6 +72,7 @@ it.live.each(["linked", "plain"] as const)(
       const second = path.join(base, "second", "themes");
       yield* fs.makeDirectory(first, { recursive: true });
       yield* fs.makeDirectory(second, { recursive: true });
+
       if (kind === "linked" && !symlinksSupported) return;
       yield* kind === "linked" ? fs.symlink(first, entry) : fs.makeDirectory(entry);
       const firstIdentity = yield* fs.stat(first);
@@ -162,6 +173,7 @@ it.effect.each([
       const target = path.join(silent.root, folder, "themes");
       let linked = false;
       const acquisitions = yield* Queue.unbounded<void>();
+
       const fail = (method: string, _tag: "InvalidData" | "NotFound") =>
         Effect.fail(
           PlatformError.systemError({
@@ -171,6 +183,7 @@ it.effect.each([
             pathOrDescriptor: entry,
           }),
         );
+
       silent.links.clear();
       silent.missing.clear();
 
@@ -214,6 +227,7 @@ it.effect.each([
       // Replaced by a link with no parent event: only the next probe can see it.
       linked = true;
       silent.links.set(entry, target);
+
       if (linkedStat === "missing") silent.missing.add(entry);
       yield* TestClock.adjust("1 second");
       assert.equal(yield* Queue.size(acquisitions), 1);

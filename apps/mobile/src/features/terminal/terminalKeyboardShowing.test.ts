@@ -9,6 +9,7 @@ vi.mock("react-native-keyboard-controller", () => ({
       const named = listeners.get(name) ?? new Set();
       named.add(listener);
       listeners.set(name, named);
+
       return { remove: () => named.delete(listener) };
     },
   },
@@ -25,12 +26,15 @@ function emit(name: string) {
 it("keeps the accessory through Android's did-only repair and starts a new show after it", () => {
   // Two mounted terminal screens, each reading the snapshot when notified.
   const seen = [0, 0];
+
   const unsubscribes = seen.map((_, index) => {
     seen[index] = getKeyboardShowEpoch();
+
     return subscribeKeyboardShowing(() => {
       seen[index] = getKeyboardShowEpoch();
     });
   });
+
   const trace = [
     "keyboardWillShow",
     "keyboardDidShow",
@@ -40,6 +44,7 @@ it("keeps the accessory through Android's did-only repair and starts a new show 
     "keyboardWillShow",
   ].map((name) => {
     emit(name);
+
     return {
       epoch: getKeyboardShowEpoch(),
       inSync: seen.every((s) => s === getKeyboardShowEpoch()),
@@ -62,5 +67,6 @@ it("keeps the accessory through Android's did-only repair and starts a new show 
     newShowAfterHide: true,
     subscribersInSync: true,
   });
+
   for (const unsubscribe of unsubscribes) unsubscribe();
 });

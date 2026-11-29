@@ -55,6 +55,8 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const projectId = ProjectId.make("project:link-origin");
+
+// SAFETY: these commands only reach the adapter's identity, capabilities and selection planning.
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
@@ -62,7 +64,9 @@ const adapter = {
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for these commands"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
+
 const layerDatabase = SqlitePersistence.layerMemory;
+
 const layerOrchestrator = Layer.mergeAll(
   layerDatabase,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
@@ -72,6 +76,7 @@ const layerOrchestrator = Layer.mergeAll(
     { databaseLayer: layerDatabase, runEffectWorker: false },
   ),
 );
+
 const layerOrchestration = ThreadManagement.layer.pipe(
   Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
   Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
@@ -82,35 +87,48 @@ const layerLaunches = Layer.effect(
   ThreadLaunch.ThreadLaunchService,
   Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;
-    return ThreadLaunch.ThreadLaunchService.of({
-      launch: (input: ThreadLaunch.ThreadLaunchInput) =>
-        threads
-          .dispatch({
-            type: "thread.create",
-            commandId: input.commandId,
+
+    const launches: Partial<ThreadLaunch.ThreadLaunchService["Service"]> = {
+      launch: (input: ThreadLaunch.ThreadLaunchInput) => {
+        const create = {
+          type: "thread.create" as const,
+          commandId: input.commandId,
+          threadId: input.threadId!,
+          projectId: input.projectId,
+          title: input.title,
+          modelSelection: input.modelSelection,
+          runtimeMode: input.runtimeMode,
+          interactionMode: input.interactionMode,
+          branch: null,
+          worktreePath: null,
+          createdBy: input.createdBy,
+          creationSource: input.creationSource,
+        };
+
+        const linked =
+          input.linkOrigin === undefined ? create : { ...create, linkOrigin: input.linkOrigin };
+
+        const command =
+          input.delegatedFrom === undefined
+            ? linked
+            : { ...linked, delegatedFrom: input.delegatedFrom };
+
+        return threads.dispatch(command).pipe(
+          Effect.flatMap(() => threads.getThreadProjection(input.threadId!)),
+          Effect.map((projection) => ({
             threadId: input.threadId!,
-            projectId: input.projectId,
-            title: input.title,
-            modelSelection: input.modelSelection,
-            runtimeMode: input.runtimeMode,
-            interactionMode: input.interactionMode,
-            branch: null,
-            worktreePath: null,
-            ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
-            ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
-            createdBy: input.createdBy,
-            creationSource: input.creationSource,
-          })
-          .pipe(
-            Effect.flatMap(() => threads.getThreadProjection(input.threadId!)),
-            Effect.map((projection) => ({
-              threadId: input.threadId!,
-              projection,
-              resumed: false,
-            })),
-            Effect.orDie,
-          ),
-    } as unknown as ThreadLaunch.ThreadLaunchService["Service"]);
+            projection,
+            resumed: false,
+          })),
+          Effect.orDie,
+        );
+      },
+    };
+
+    // SAFETY: the tools under test only call launch.
+    return ThreadLaunch.ThreadLaunchService.of(
+      launches as ThreadLaunch.ThreadLaunchService["Service"],
+    );
   }),
 );
 
@@ -227,16 +245,15 @@ const clientScope = (
   capabilities: new Set(["orchestration", "worktree", "pull-requests"]),
   issuedAt: 0,
 });
+
 const laptop = clientScope("laptop", true, "auto");
 const desk = clientScope("desk", true, "auto");
 const trusted = clientScope("trusted", true, "full-access");
 const claudeCode = clientScope("claude-code", false, "full-access");
 
-const call = (
-  scope: McpInvocationContext.McpInvocationScope,
-  name: string,
-  args: Record<string, unknown>,
-) =>
+type ToolArguments = NonNullable<(typeof McpSchema.CallTool.payloadSchema.Type)["arguments"]>;
+
+const call = (scope: McpInvocationContext.McpInvocationScope, name: string, args: ToolArguments) =>
   McpServer.McpServer.pipe(
     Effect.flatMap((server) => server.callTool({ name, arguments: args })),
     Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
@@ -245,6 +262,8 @@ const call = (
 
 const failureCode = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
+
+  // SAFETY: T3 tool failures always carry a JSON body with a string code.
   return result.isError === true && text?.type === "text"
     ? (JSON.parse(text.text) as { code: string }).code
     : undefined;
@@ -253,7 +272,7 @@ const failureCode = (result: McpSchema.CallToolResult) => {
 const launch = (
   scope: McpInvocationContext.McpInvocationScope,
   title: string,
-  extra: Record<string, unknown> = {},
+  extra: ToolArguments = {},
 ) =>
   call(scope, "t3_thread_launch", {
     projectId,
@@ -263,6 +282,8 @@ const launch = (
   }).pipe(
     Effect.map((result) => {
       assert.equal(result.isError, false, JSON.stringify(result.content));
+
+      // SAFETY: a successful t3_thread_launch result always reports the new thread's id.
       return (result.structuredContent as { threadId: ThreadId }).threadId;
     }),
   );
@@ -285,6 +306,7 @@ const usersOwnThread = Effect.gen(function* () {
     createdBy: "user",
     creationSource: "web",
   });
+
   return threadId;
 });
 
@@ -304,6 +326,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       const thread = (yield* ThreadManagement.ThreadManagementService.pipe(
         Effect.flatMap((threads) => threads.getThreadProjection(launched)),
       )).thread;
+
       const child = makeSubagentChildThread({
         parentThread: thread,
         childThreadId: ThreadId.make("thread:child"),
@@ -316,11 +339,14 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         createdBy: "agent",
         creationSource: "mcp",
       });
+
       assert.deepEqual(child.linkOrigin, shell?.linkOrigin);
+
       const fork = yield* ThreadForkService.ThreadForkServiceV2.pipe(
         Effect.flatMap((forks) =>
           forks.plan({
             sourceProjection: { thread },
+            // SAFETY: fork planning reads the run's id and status; a missing instance falls back to the thread's.
             sourceRun: { id: RunId.make("run:source"), status: "completed" } as OrchestrationV2Run,
             sourceProviderThread: undefined,
             canonicalSourcePoint: { threadId: launched },
@@ -333,6 +359,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         ),
         Effect.provide(ThreadForkService.layer),
       );
+
       assert.deepEqual(fork.targetThread.linkOrigin, shell?.linkOrigin);
 
       // An ordinary outside agent's launch is not a link's.
@@ -345,6 +372,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         threadId: "thread:laptop-parent",
         title: "Laptop parent",
       };
+
       const task = yield* launch(laptop, "Delegated from the laptop", { delegatedFrom });
       assert.deepEqual((yield* projections.getThreadShell(task))?.delegatedFrom, delegatedFrom);
       const claimed = yield* launch(claudeCode, "Claims a parent", { delegatedFrom });
@@ -357,6 +385,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const users = yield* usersOwnThread;
       const ownLaunch = yield* launch(laptop, "The laptop's");
+
       const rename = (scope: McpInvocationContext.McpInvocationScope, threadId: ThreadId) =>
         call(scope, "t3_thread_update", {
           threadId,
@@ -373,6 +402,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       assert.equal((yield* projections.getThreadShell(users))?.title, "The user's own");
       // An ordinary outside agent is not fenced.
       assert.equal((yield* rename(claudeCode, users)).isError, false);
+
       // Naming this environment's own id is still this environment's thread.
       for (const [name, args] of [
         ["t3_thread_send", { message: "From the laptop." }],
@@ -383,6 +413,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
           environmentId: laptop.environmentId,
           threadId: users,
         });
+
         assert.equal(failureCode(result), "capability_denied", name);
       }
 
@@ -414,7 +445,9 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         action: "rename",
         title: "Renamed from the desk",
       });
+
       assert.equal(renamed.isError, false, JSON.stringify(renamed.content));
+
       for (const [name, args] of [
         ["t3_project_update", { projectId, title: "The desk's now" }],
         ["t3_project_create", { title: "t3code", workspaceRoot: "/p/t3code" }],

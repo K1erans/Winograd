@@ -35,6 +35,7 @@ describe("device setup guidance", () => {
       hosts: [{ ...deviceState().hosts[0]!, id: "remote", kind: "ssh" }],
       hostStatuses: { remote: { status: "ready", androidDiscoveryIncomplete: true } },
     });
+
     expect(platformSetupStatus(state, "android").message).toContain("may be incomplete");
     expect(platformSetupStatus(state, "ios").message).toContain("Xcode Settings");
     expect(
@@ -85,6 +86,7 @@ describe("device setup guidance", () => {
         },
       ],
     });
+
     expect(deviceHubReadiness(state).ready).toBe(true);
     expect(platformSetupStatus(state, "ios")).toEqual({
       ready: true,

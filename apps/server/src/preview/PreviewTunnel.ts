@@ -20,11 +20,13 @@ import { requestUrl } from "../requestUrl.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 
 const PREVIEW_TUNNEL_ROUTE = "/api/preview/tunnel";
+
 /**
  * Marks a refusal about the port itself, so a client can tell "nothing listens there" from a proxy
  * in front of the environment answering 502 because the environment is down.
  */
 export const PREVIEW_TUNNEL_PORT_REFUSED_HEADER = "x-t3-tunnel-port-refused";
+
 /** Marks a refusal because the tunnel is switched off here, by the setting or by policy. */
 export const PREVIEW_TUNNEL_DISABLED_HEADER = "x-t3-tunnel-disabled";
 
@@ -80,13 +82,16 @@ export class PreviewTunnel extends Context.Service<
 const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettingsService;
   const managedPolicy = serverSettings.managedPolicy;
+
   const allowedBy = (settings: { readonly enablePreviewTunnel: boolean }) =>
     allowsPreviewTunnel({ settings, managedPolicy });
+
   // Unreadable settings fail closed: the tunnel is raw TCP into the host.
   const enabled = serverSettings.getSettings.pipe(
     Effect.map(allowedBy),
     Effect.orElseSucceed(() => false),
   );
+
   const watchTurnedOff = serverSettings.subscribeChanges.pipe(
     Effect.map((changes) =>
       changes.pipe(
@@ -100,17 +105,21 @@ const make = Effect.gen(function* () {
 
   const dial = Effect.fnUntraced(function* (host: string, port: number) {
     const socket = yield* NodeSocket.makeNet({ host, port, openTimeout: CONNECT_TIMEOUT });
+
     return { reader: yield* socket.reader, writer: yield* socket.writer };
   });
 
   const connect: PreviewTunnel["Service"]["connect"] = Effect.fn("PreviewTunnel.connect")(
     function* ({ port, servedPort }) {
       yield* Effect.annotateCurrentSpan({ port });
+
       if (!(yield* enabled)) return yield* new PreviewTunnelDisabledError();
+
       // Tunnelling to this server would hand the page an unauthenticated loopback client.
       if (port === servedPort) {
         return yield* new PreviewTunnelPortRefusedError({ port });
       }
+
       return yield* dial("127.0.0.1", port).pipe(
         Effect.catch(() => dial("::1", port)),
         Effect.mapError((cause) => new PreviewTunnelConnectError({ port, cause })),
@@ -132,12 +141,16 @@ const drained = (connection: NodeNet.Socket) =>
     if (connection.writableLength <= SEND_HIGH_WATER_BYTES || connection.destroyed) {
       return resume(Effect.void);
     }
+
     const stopWaiting = () => connection.off("drain", done).off("close", done);
+
     const done = () => {
       stopWaiting();
       resume(Effect.void);
     };
+
     connection.on("drain", done).on("close", done);
+
     return Effect.sync(stopWaiting);
   });
 
@@ -158,6 +171,7 @@ const handler = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const url = requestUrl(request);
   const port = Number(Option.getOrUndefined(url)?.searchParams.get("port") ?? Number.NaN);
+
   if (
     request.headers.upgrade?.toLowerCase() !== "websocket" ||
     !Number.isInteger(port) ||
@@ -166,11 +180,13 @@ const handler = Effect.gen(function* () {
   ) {
     return HttpServerResponse.text("Bad Request", { status: 400 });
   }
+
   const session = yield* authenticateMediaRequest(AuthTerminalOperateScope);
   const sessions = yield* SessionStore.SessionStore;
   const tunnel = yield* PreviewTunnel;
   const connection = NodeHttpServerRequest.toIncomingMessage(request).socket;
   const servedPort = connection.localPort;
+
   return yield* Effect.gen(function* () {
     const turnedOff = yield* tunnel.watchTurnedOff;
     // Dialled before the upgrade so a dead port fails the handshake instead of an open socket.
@@ -190,6 +206,7 @@ const handler = Effect.gen(function* () {
         turnedOff,
       ),
     ).pipe(Effect.ignoreCause);
+
     return HttpServerResponse.empty();
   }).pipe(
     Effect.scoped,

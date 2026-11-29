@@ -4,6 +4,7 @@ import { ThreadFindBar } from "./ThreadFindBar";
 import { ChatCanvas } from "./ChatCanvas";
 
 type Find = ReturnType<typeof useThreadFind>;
+
 export const ThreadFindTimelineContext = createContext<Find["timelineProps"] | null>(null);
 const ThreadFindBarContext = createContext<Find["barProps"] | null>(null);
 
@@ -26,6 +27,7 @@ function ThreadFindProvider({
   ...options
 }: Parameters<typeof useThreadFind>[0] & { children: ReactNode }) {
   const find = useThreadFind(options);
+
   return (
     <ThreadFindBarContext value={find.barProps}>
       <ThreadFindTimelineContext value={find.timelineProps}>{children}</ThreadFindTimelineContext>
@@ -35,7 +37,9 @@ function ThreadFindProvider({
 
 export function ThreadFind({ onClose }: { onClose: () => void }) {
   const bar = use(ThreadFindBarContext);
+
   if (!bar) return null;
+
   return (
     <ThreadFindBar
       {...bar}

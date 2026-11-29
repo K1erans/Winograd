@@ -51,9 +51,11 @@ it.layer(Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(node))), {
       const fs = yield* FileSystem.FileSystem;
       const logsDir = yield* fs.makeTempDirectoryScoped();
       const onData = vi.fn<(callback: (data: string) => void) => () => void>(() => () => {});
+
       const onExit = vi.fn<
         (callback: (event: { exitCode: number; signal: number | null }) => void) => () => void
       >(() => () => {});
+
       const manager = yield* makeWithOptions({
         logsDir,
         ptyAdapter: {
@@ -70,6 +72,7 @@ it.layer(Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(node))), {
         foregroundProcessGroup: (pid) => Effect.succeed(pid),
         processKillGraceMs: 0,
       }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => command));
+
       const input = { threadId: ThreadId.make("thread-1"), terminalId: DEFAULT_TERMINAL_ID };
       yield* manager.open({ ...input, cwd: logsDir });
       const live = yield* Stream.toPull(manager.attachOutputStream(input, "live"));
@@ -81,12 +84,15 @@ it.layer(Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(node))), {
       yield* Effect.acquireRelease(
         manager.subscribe((event) => {
           if (event.type !== "output") return Effect.void;
+
           if (event.data === row.publishing) {
             return Deferred.succeed(publishing, undefined).pipe(
               Effect.andThen(Deferred.await(resume)),
             );
           }
+
           if (event.data === row.afterClear) return Deferred.succeed(printed, undefined);
+
           return Effect.void;
         }),
         (unsubscribe) =>
@@ -97,6 +103,7 @@ it.layer(Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(node))), {
       yield* Deferred.await(publishing);
       yield* live;
       emitData(row.queued);
+
       if (row.exit) onExit.mock.calls[0]![0](row.exit);
       yield* manager.clear(input);
       const [cleared] = yield* live;
@@ -107,14 +114,17 @@ it.layer(Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(node))), {
         emitData(row.afterClear);
         const [exited] = yield* live;
         expect(exited).toMatchObject({ type: "exited", exitCode: row.exit.exitCode });
+
         return;
       }
+
       if (row.pending) expect(cleared).toMatchObject({ pendingControlSequence: row.pending });
       emitData(row.afterClear);
       yield* Deferred.await(printed);
 
       const reopened = yield* Stream.toPull(manager.attachOutputStream(input, "reopened"));
       const [event] = yield* reopened;
+
       if (event?.type !== "snapshot") throw new Error("Expected a terminal snapshot");
       const visible = event.snapshot.history.replace(/\u001b\]0;[^\u0007]*\u0007|\u001b\[m/g, "");
       expect(visible).toBe("ready\r\n");

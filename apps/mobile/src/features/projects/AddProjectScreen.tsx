@@ -114,6 +114,7 @@ import {
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
+import { Predicate } from "effect";
 
 interface EnvironmentOption {
   readonly environmentId: EnvironmentId;
@@ -139,12 +140,17 @@ const environmentOptionOrder = Order.mapInput(
 
 function platformFromOs(os: string | null | undefined): string {
   if (os === "windows") return "Win32";
+
   if (os === "darwin") return "MacIntel";
+
   if (os === "linux") return "Linux";
+
   return "";
 }
 
-function errorMessage(error: unknown): string {
+function errorMessage<E>(cause: Cause.Cause<E>): string {
+  const error = Cause.squash(cause);
+
   return error instanceof Error && errorDisplayMessage(error, m) !== null
     ? (errorDisplayMessage(error, m) ?? error.message)
     : m(msg("An error occurred."));
@@ -152,6 +158,7 @@ function errorMessage(error: unknown): string {
 
 function stringParam(value: string | string[] | undefined): string | null {
   if (Array.isArray(value)) return value[0] ?? null;
+
   return value ?? null;
 }
 
@@ -216,6 +223,7 @@ function EnvironmentOptionRow(
 ) {
   const { environment, ...row } = props;
   const messages = useMessages();
+
   return (
     <ListRow
       {...row}
@@ -223,14 +231,18 @@ function EnvironmentOptionRow(
         canCreateProjectInEnvironment(environment.connectionState)
           ? undefined
           : connectionStatusText(
-              {
-                phase: environment.connectionState,
-                error: environment.connectionError,
-                ...(environment.i18nConnectionError === undefined
-                  ? {}
-                  : { i18nError: environment.i18nConnectionError }),
-                traceId: environment.connectionErrorTraceId,
-              },
+              environment.i18nConnectionError === undefined
+                ? {
+                    phase: environment.connectionState,
+                    error: environment.connectionError,
+                    traceId: environment.connectionErrorTraceId,
+                  }
+                : {
+                    phase: environment.connectionState,
+                    error: environment.connectionError,
+                    i18nError: environment.i18nConnectionError,
+                    traceId: environment.connectionErrorTraceId,
+                  },
               messages,
             )
       }
@@ -263,6 +275,7 @@ function ListRow(props: {
       />
     );
   }
+
   return (
     <Pressable
       disabled={props.disabled}
@@ -342,10 +355,12 @@ function useBrowsePathInput(
   const environmentId = environment?.environmentId ?? null;
   const environmentBaseDirectory = environment?.baseDirectory ?? null;
   const clonePathCaseSensitive = !isWindowsPlatform(environment?.platform ?? "");
+
   const seedPath = getCloneDestinationPath(
     getAddProjectInitialQuery(environmentBaseDirectory),
     cloneDirectoryPath,
   );
+
   // Each host keeps the path last typed or browsed for it, and shows its own default until then,
   // so switching hosts and back loses nothing. With no host selected (one dropping out briefly),
   // the field keeps the last path typed anywhere.
@@ -353,31 +368,42 @@ function useBrowsePathInput(
     readonly byHost: ReadonlyMap<EnvironmentId, string>;
     readonly last: string;
   }>(() => ({ byHost: new Map(), last: seedPath }));
+
   const pathInput =
     environmentId === null ? paths.last : (paths.byHost.get(environmentId) ?? seedPath);
+
   const commitPathInput = (path: string) =>
     setPaths((current) => {
       const byHost = new Map(current.byHost);
+
       if (environmentId !== null) {
         byHost.set(environmentId, path);
       }
+
       return { byHost, last: path };
     });
+
   const environmentRuntime = useRemoteEnvironmentRuntime(environmentId);
+
   const loadBrowsePath = useAtomQueryRunner(filesystemEnvironment.browse, {
     reportFailure: false,
     reportDefect: false,
   });
+
   const [browseNavigation] = useState(createBrowseNavigationCoordinator);
+
   const [navigatingEnvironmentId, setNavigatingEnvironmentId] = useState<
     EnvironmentId | null | undefined
   >(undefined);
+
   const isBrowseNavigating = navigatingEnvironmentId === environmentId;
+
   const setPathInput = (path: string) => {
     browseNavigation.invalidate();
     setNavigatingEnvironmentId(undefined);
     commitPathInput(path);
   };
+
   const navigateToBrowsePath = async (input: {
     readonly browseDirectoryPath: string;
     readonly selectedDirectoryName?: string;
@@ -385,6 +411,7 @@ function useBrowsePathInput(
     const selectedDirectoryPath = input.selectedDirectoryName
       ? appendBrowsePathSegment(input.browseDirectoryPath, input.selectedDirectoryName)
       : input.browseDirectoryPath;
+
     const nextPathInput =
       pinnedDirectoryName && input.selectedDirectoryName
         ? getCloneDestinationBrowsePath({
@@ -394,7 +421,9 @@ function useBrowsePathInput(
             caseSensitive: clonePathCaseSensitive,
           })
         : getCloneDestinationPath(selectedDirectoryPath, pinnedDirectoryName);
+
     setNavigatingEnvironmentId(environmentId);
+
     const committed = await browseNavigation.run(
       async () => {
         if (
@@ -410,9 +439,11 @@ function useBrowsePathInput(
       },
       () => commitPathInput(nextPathInput),
     );
+
     if (committed) {
       setNavigatingEnvironmentId(undefined);
     }
+
     return committed;
   };
 
@@ -434,10 +465,12 @@ function useBrowsePathInput(
     ) {
       return path;
     }
+
     const home = await loadBrowsePath({
       environmentId: environment.environmentId,
       input: { partialPath: "~" },
     });
+
     return AsyncResult.isSuccess(home) && home.value
       ? `${home.value.parentPath.replace(/[\\/]+$/, "")}${path.slice(1)}`
       : path;
@@ -457,26 +490,41 @@ function useEnvironmentOptions(
     const runtimeByEnvironmentId = new Map(
       connectedEnvironments.map((environment) => [environment.environmentId, environment] as const),
     );
+
     const options = Object.values(savedConnectionsById).map((connection) => {
       const config = serverConfigByEnvironmentId.get(connection.environmentId);
       const runtime = runtimeByEnvironmentId.get(connection.environmentId);
-      return {
-        environmentId: connection.environmentId,
-        label: connection.environmentLabel,
-        platform: platformFromOs(config?.environment.platform.os ?? null),
-        machine: resolveEnvironmentMachineKind(config ?? null),
-        baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
-        newProjectsRoot: config?.newProjectsRoot ?? null,
-        connectionState: runtime?.connectionState ?? "available",
-        connectionError: runtime?.connectionError ?? null,
-        ...(runtime?.i18nConnectionError === undefined
-          ? {}
-          : { i18nConnectionError: runtime.i18nConnectionError }),
-        connectionErrorTraceId: runtime?.connectionErrorTraceId ?? null,
-        ghqCloneLayout: config?.settings.ghqCloneLayout === true,
-        offeredSourceControlProviders: config?.settings.offeredSourceControlProviders,
-      };
+
+      return runtime?.i18nConnectionError === undefined
+        ? {
+            environmentId: connection.environmentId,
+            label: connection.environmentLabel,
+            platform: platformFromOs(config?.environment.platform.os ?? null),
+            machine: resolveEnvironmentMachineKind(config ?? null),
+            baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
+            newProjectsRoot: config?.newProjectsRoot ?? null,
+            connectionState: runtime?.connectionState ?? "available",
+            connectionError: runtime?.connectionError ?? null,
+            connectionErrorTraceId: runtime?.connectionErrorTraceId ?? null,
+            ghqCloneLayout: config?.settings.ghqCloneLayout === true,
+            offeredSourceControlProviders: config?.settings.offeredSourceControlProviders,
+          }
+        : {
+            environmentId: connection.environmentId,
+            label: connection.environmentLabel,
+            platform: platformFromOs(config?.environment.platform.os ?? null),
+            machine: resolveEnvironmentMachineKind(config ?? null),
+            baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
+            newProjectsRoot: config?.newProjectsRoot ?? null,
+            connectionState: runtime?.connectionState ?? "available",
+            connectionError: runtime?.connectionError ?? null,
+            i18nConnectionError: runtime.i18nConnectionError,
+            connectionErrorTraceId: runtime?.connectionErrorTraceId ?? null,
+            ghqCloneLayout: config?.settings.ghqCloneLayout === true,
+            offeredSourceControlProviders: config?.settings.offeredSourceControlProviders,
+          };
     });
+
     return Arr.sort(
       options.filter(
         (environment) =>
@@ -488,18 +536,25 @@ function useEnvironmentOptions(
   })();
 }
 
-function useSelectedEnvironment(requestedEnvironmentId: EnvironmentId | null): {
+interface SelectedEnvironmentState {
   readonly environmentOptions: ReadonlyArray<EnvironmentOption>;
   readonly selectedEnvironment: EnvironmentOption | null;
   readonly setSelectedEnvironmentId: (environmentId: EnvironmentId) => void;
-} {
+}
+
+function useSelectedEnvironment(
+  requestedEnvironmentId: EnvironmentId | null,
+): SelectedEnvironmentState {
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState(requestedEnvironmentId);
   const [previousRequest, setPreviousRequest] = useState(requestedEnvironmentId);
+
   if (previousRequest !== requestedEnvironmentId) {
     setPreviousRequest(requestedEnvironmentId);
     setSelectedEnvironmentId(requestedEnvironmentId);
   }
+
   const environmentOptions = useEnvironmentOptions(selectedEnvironmentId);
+
   const selectedEnvironment =
     environmentOptions.find((environment) => environment.environmentId === selectedEnvironmentId) ??
     environmentOptions.find((environment) =>
@@ -545,12 +600,14 @@ function SourceControlRow(props: {
   const navigation = useNavigation();
   const gt = useGT();
   const messages = useMessages();
+
   const title =
     props.source === "url"
       ? gt("Git URL")
       : gt("{provider} repository", {
           provider: addProjectRemoteSourceLabel(props.source, messages),
         });
+
   const subtitle =
     props.source === "url"
       ? gt("Clone from a remote URL")
@@ -558,6 +615,7 @@ function SourceControlRow(props: {
           provider: addProjectRemoteSourceLabel(props.source, messages),
           hint: props.hint,
         });
+
   const icon =
     props.source === "url" ? (
       <SymbolView
@@ -600,18 +658,24 @@ function SourceControlRow(props: {
 
 export function AddProjectSourceScreen(props: { readonly environmentId?: string | string[] }) {
   const navigation = useNavigation();
+
+  // SAFETY: the environmentId route param is only ever set from an EnvironmentId.
   const { environmentOptions, selectedEnvironment, setSelectedEnvironmentId } =
     useSelectedEnvironment(stringParam(props.environmentId) as EnvironmentId | null);
+
   const canWriteSourceControl = useEnvironmentScope(
     selectedEnvironment?.environmentId ?? null,
     AuthSourceControlWriteScope,
   );
+
   const canCreateProject = useEnvironmentScope(
     selectedEnvironment?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
+
   const isConnected = canCreateProjectInEnvironment(selectedEnvironment?.connectionState);
   const canCloneProject = isConnected && canWriteSourceControl && canCreateProject;
+
   const discoveryState = useEnvironmentQuery(
     selectedEnvironment === null || !isConnected
       ? null
@@ -620,6 +684,7 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
           input: {},
         }),
   );
+
   const messages = useMessages();
   const readiness = buildAddProjectRemoteSourceReadiness(discoveryState.data, messages);
   const gt = useGT();
@@ -722,7 +787,7 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
                   readiness,
                   selectedEnvironment.offeredSourceControlProviders,
                 ),
-              ] as AddProjectRemoteSource[]
+              ] satisfies AddProjectRemoteSource[]
             ).map((candidate) => (
               <SourceControlRow
                 key={candidate}
@@ -753,6 +818,7 @@ function getActiveRoute(navigation: {
   getState: () => NavigationState<ParamListBase> | undefined;
 }) {
   const state = navigation.getState();
+
   return state?.routes[state.index];
 }
 
@@ -761,6 +827,7 @@ function isActiveRoute(
   originRoute: ReturnType<typeof getActiveRoute>,
 ): boolean {
   const activeRoute = getActiveRoute(navigation);
+
   // A warm link can change the task without replacing its native route key.
   return (
     originRoute !== undefined &&
@@ -773,6 +840,7 @@ function isActiveRoute(
 function useOpenNewTaskDraft() {
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const selectDetail = useSelectWorkspaceDetail();
+
   return async (
     params: {
       environmentId: EnvironmentId;
@@ -784,6 +852,7 @@ function useOpenNewTaskDraft() {
     originRoute: NavigationState<ParamListBase>["routes"][number] | undefined,
   ) => {
     if (!isActiveRoute(navigation, originRoute)) return;
+
     const chooserDraft =
       params.draftId === undefined
         ? chooserDraftKey(
@@ -791,12 +860,14 @@ function useOpenNewTaskDraft() {
             (flowKey) => readNewTaskFlowState(flowKey).draftKey,
           )
         : null;
+
     const carried =
       chooserDraft !== null &&
       (await retargetSavedNewTaskDraft(chooserDraft, {
         environmentId: params.environmentId,
         projectId: params.projectId,
       }).catch(() => false));
+
     if (!isActiveRoute(navigation, originRoute)) return;
     selectDetail({
       name: "Thread",
@@ -813,14 +884,17 @@ async function draftWithPrompt(
   await waitForComposerDraftsLoaded();
   const draftId = createNewTaskDraft({ environmentId, projectId });
   setComposerDraftText(draftId, prompt);
+
   return draftId;
 }
 
 function useOpenExistingProject(environment: EnvironmentOption | null) {
   const openNewTaskDraft = useOpenNewTaskDraft();
+
   const updateProject = useAtomCommand(projectEnvironment.update, {
     label: "project unarchive",
   });
+
   const projects = useProjects();
 
   return async (
@@ -829,12 +903,15 @@ function useOpenExistingProject(environment: EnvironmentOption | null) {
     clone?: { readonly remoteUrl: string; readonly prompt: string | null },
   ): Promise<boolean> => {
     if (!environment) return false;
+
     const existing = findExistingAddProject({
       projects,
       environmentId: environment.environmentId,
       path,
     });
+
     if (!existing) return false;
+
     // A folder holding another repository is not this clone; let the clone report it occupied.
     if (
       clone &&
@@ -843,16 +920,20 @@ function useOpenExistingProject(environment: EnvironmentOption | null) {
     ) {
       return false;
     }
+
     const prompt = clone?.prompt;
+
     // Adding an archived project's folder again brings the project back.
     const unarchived =
       existing.archivedAt == null ||
-      (
+      Predicate.isTagged(
         await updateProject({
           environmentId: existing.environmentId,
           input: { projectId: existing.id, archived: false },
-        })
-      )._tag === "Success";
+        }),
+        "Success",
+      );
+
     Dialog.alert(
       m(msg("Project already exists")),
       unarchived
@@ -860,19 +941,20 @@ function useOpenExistingProject(environment: EnvironmentOption | null) {
         : m(msg("{title} is still archived. Try again later.", { title: existing.title })),
     );
     void openNewTaskDraft(
-      {
-        environmentId: existing.environmentId,
-        projectId: existing.id,
-        title: existing.title,
-        ...(prompt
-          ? await draftWithPrompt(existing.environmentId, existing.id, prompt).then(
+      prompt
+        ? {
+            environmentId: existing.environmentId,
+            projectId: existing.id,
+            title: existing.title,
+            ...(await draftWithPrompt(existing.environmentId, existing.id, prompt).then(
               (draftId) => ({ draftId }),
               () => ({}),
-            )
-          : {}),
-      },
+            )),
+          }
+        : { environmentId: existing.environmentId, projectId: existing.id, title: existing.title },
       originRoute,
     );
+
     return true;
   };
 }
@@ -902,6 +984,7 @@ function useCreateProject(environment: EnvironmentOption | null) {
           ),
         ),
       );
+
       return;
     }
 
@@ -910,24 +993,29 @@ function useCreateProject(environment: EnvironmentOption | null) {
     }
 
     const projectId = ProjectId.make(uuidv4());
+
     const command = buildProjectCreateCommand({
       commandId: CommandId.make(uuidv4()),
       projectId,
       workspaceRoot,
     });
+
     const result = await createProject({
       environmentId: environment.environmentId,
       input: command,
     });
+
     if (AsyncResult.isFailure(result)) {
       return result;
     }
+
     // A successful command can precede its project in the client store. The
     // draft treats a missing project as a reason to return to the chooser.
     const project = await waitForProject(
       { environmentId: environment.environmentId, projectId },
       15_000,
     );
+
     if (project === null) {
       Dialog.alert(
         m(msg("Project added")),
@@ -937,8 +1025,10 @@ function useCreateProject(environment: EnvironmentOption | null) {
           ),
         ),
       );
+
       return result;
     }
+
     void openNewTaskDraft(
       {
         environmentId: environment.environmentId,
@@ -947,6 +1037,7 @@ function useCreateProject(environment: EnvironmentOption | null) {
       },
       originRoute,
     );
+
     return result;
   };
 }
@@ -955,7 +1046,9 @@ function useEnvironmentFromParam(
   environmentIdParam: string | string[] | undefined,
 ): EnvironmentOption | null {
   const environmentOptions = useEnvironmentOptions();
+  // SAFETY: the environmentId route param is only ever set from an EnvironmentId.
   const environmentId = stringParam(environmentIdParam) as EnvironmentId | null;
+
   return resolveAddProjectEnvironment(environmentOptions, environmentId);
 }
 
@@ -966,6 +1059,7 @@ export function AddProjectRepositoryScreen(props: {
   const lookupRepositoryQuery = useAtomQueryRunner(sourceControlEnvironment.repository, {
     reportFailure: false,
   });
+
   const navigation = useNavigation();
   const originRoute = useRoute();
   const environment = useEnvironmentFromParam(props.environmentId);
@@ -982,19 +1076,25 @@ export function AddProjectRepositoryScreen(props: {
 
   const lookupRepository = async () => {
     if (!environment || repositoryInput.trim().length === 0 || pendingLookup.current) return;
+
     if (!isActiveRoute(navigation, originRoute)) return;
+
     const incompleteOwnerMessage = githubIncompleteOwnerRepositoryMessage(
       source,
       repositoryInput,
       m,
     );
+
     if (incompleteOwnerMessage) {
       setError(incompleteOwnerMessage);
+
       return;
     }
+
     setError(null);
     setIsSubmitting(true);
     const provider = addProjectRemoteSourceProvider(source);
+
     if (!provider) {
       const remoteUrl = normalizePastedCloneUrl(repositoryInput);
       navigation.dispatch(
@@ -1007,11 +1107,13 @@ export function AddProjectRepositoryScreen(props: {
         }),
       );
       setIsSubmitting(false);
+
       return;
     }
 
     const lookup = new AbortController();
     pendingLookup.current = lookup;
+
     const result = await lookupRepositoryQuery(
       {
         environmentId: environment.environmentId,
@@ -1022,12 +1124,15 @@ export function AddProjectRepositoryScreen(props: {
       },
       { signal: lookup.signal },
     );
+
     if (lookup.signal.aborted) return;
     pendingLookup.current = null;
     setIsSubmitting(false);
+
     if (!isActiveRoute(navigation, originRoute)) return;
+
     if (AsyncResult.isFailure(result)) {
-      setError(errorMessage(Cause.squash(result.cause)));
+      setError(errorMessage(result.cause));
     } else {
       const repository = result.value;
       navigation.dispatch(
@@ -1090,12 +1195,16 @@ function FolderBrowser(props: {
 }) {
   const messages = useMessages();
   const browsePath = getFilesystemBrowsePath(props.pathInput, props.environment.platform);
+
   const browseInput =
     browsePath.directoryPath.length > 0 ? { partialPath: browsePath.directoryPath } : null;
+
   const fileAccessSession = useEnvironmentQuery(
     environmentSession.sessionStateAtom(props.environment.environmentId),
   );
+
   const fileEnvironment = useEnvironmentPresentation(props.environment.environmentId);
+
   const fileAccess = resolveFilesystemReadAccess(
     {
       isCatalogReady: fileEnvironment.isReady,
@@ -1105,7 +1214,9 @@ function FolderBrowser(props: {
     },
     messages,
   );
+
   const { canReadFiles } = fileAccess;
+
   const browseState = useEnvironmentQuery(
     !canReadFiles || browseInput === null
       ? null
@@ -1114,15 +1225,20 @@ function FolderBrowser(props: {
           input: browseInput,
         }),
   );
+
   const pinnedDirectoryName = props.pinnedDirectoryName ?? "";
+
   const pinnedDirectoryMatches = isWindowsPlatform(props.environment.platform)
     ? browsePath.filterQuery.toLowerCase() === pinnedDirectoryName.toLowerCase()
     : browsePath.filterQuery === pinnedDirectoryName;
+
   const browseFilterQuery = pinnedDirectoryMatches ? "" : browsePath.filterQuery;
+
   const { visibleEntries: visibleBrowseEntries } = filterFilesystemBrowseEntries(
     browseState.data?.entries ?? [],
     browseFilterQuery,
   );
+
   const gt = useGT();
 
   return (
@@ -1201,21 +1317,28 @@ function FolderBrowser(props: {
 export function AddProjectNewScreen(props: { readonly environmentId?: string | string[] }) {
   const openNewTaskDraft = useOpenNewTaskDraft();
   const navigation = useNavigation();
+
   const environmentOptions = useEnvironmentOptions().filter(
     (option) => option.newProjectsRoot !== null,
   );
+
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState(
+    // SAFETY: the environmentId route param is only ever set from an EnvironmentId.
     () => stringParam(props.environmentId) as EnvironmentId | null,
   );
+
   const environment = resolveAddProjectEnvironment(environmentOptions, selectedEnvironmentId);
   const createNew = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
+
   const checkPublishedAppAccess = useAtomCommand(sourceControlEnvironment.checkAppAccess, {
     reportFailure: false,
     reportDefect: false,
   });
+
   const publishRepository = useAtomCommand(sourceControlEnvironment.publishRepository, {
     reportFailure: false,
   });
+
   const discoveryState = useEnvironmentQuery(
     environment === null
       ? null
@@ -1224,10 +1347,12 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
           input: {},
         }),
   );
+
   const publishTargets = getNewProjectPublishTargets(
     discoveryState.data,
     environment?.offeredSourceControlProviders,
   );
+
   const [name, setName] = useState("");
   const [publishes, setPublishes] = useState(false);
   const [publishKind, setPublishKind] = useState<SourceControlProviderKind | null>(null);
@@ -1236,6 +1361,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
   const [error, setError] = useState<string | null>(null);
   const trimmedName = name.trim();
   const gt = useGT();
+
   const pathPreview =
     environment?.newProjectsRoot != null
       ? getNewProjectPathPreview(environment.newProjectsRoot, trimmedName)
@@ -1243,10 +1369,12 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
 
   const showMachines =
     environmentOptions.length > 1 || (environment === null && environmentOptions.length > 0);
+
   const machineRows = showMachines ? (
     <ListSection>
       {environmentOptions.map((option, index) => {
         const selected = option.environmentId === environment?.environmentId;
+
         return (
           <ListRow
             key={option.environmentId}
@@ -1280,26 +1408,33 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
 
   // State lags a render behind, so a double tap could start a second create.
   const submittingRef = useRef(false);
+
   const submit = async () => {
     if (!environment || trimmedName.length === 0 || submittingRef.current) return;
     const originRoute = getActiveRoute(navigation);
     submittingRef.current = true;
     setError(null);
     setIsSubmitting(true);
+
     const result = await createNew({
       environmentId: environment.environmentId,
       input: { name: trimmedName },
     });
+
     if (AsyncResult.isFailure(result)) {
       submittingRef.current = false;
       setIsSubmitting(false);
-      setError(errorMessage(Cause.squash(result.cause)));
+      setError(errorMessage(result.cause));
+
       return;
     }
+
     const { projectId, workspaceRoot, commitError } = result.value;
+
     if (commitError !== undefined) {
       Dialog.alert(m(msg("Created without a first commit")), commitError);
     }
+
     if (publishes && publishTarget !== null) {
       void publishRepository({
         environmentId: environment.environmentId,
@@ -1317,7 +1452,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
                 provider: publishTarget.definition.label,
               }),
             ),
-            errorMessage(Cause.squash(publishResult.cause)),
+            errorMessage(publishResult.cause),
           );
         } else {
           void suggestAppAccessForRemote(
@@ -1328,14 +1463,17 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
         }
       });
     }
+
     // The draft screen resolves its project from the client store, so it
     // must not open before the create event has arrived.
     const project = await waitForProject(
       { environmentId: environment.environmentId, projectId },
       15_000,
     );
+
     submittingRef.current = false;
     setIsSubmitting(false);
+
     if (project === null) {
       setName("");
       setError(
@@ -1345,8 +1483,10 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
           ),
         ),
       );
+
       return;
     }
+
     void openNewTaskDraft(
       {
         environmentId: environment.environmentId,
@@ -1423,6 +1563,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
               {publishes && publishTargets.length > 1
                 ? publishTargets.map((target) => {
                     const selected = target.definition.kind === publishTarget.definition.kind;
+
                     return (
                       <ListRow
                         key={target.definition.kind}
@@ -1491,14 +1632,18 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
 
 export function AddProjectLocalFolderScreen(props: { readonly environmentId?: string | string[] }) {
   const environment = useEnvironmentFromParam(props.environmentId);
+
   const canCreateProject = useEnvironmentScope(
     environment?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
+
   const navigation = useNavigation();
   const createProject = useCreateProject(environment);
+
   const { isBrowseNavigating, navigateToBrowsePath, pathInput, setPathInput, resolveHomePath } =
     useBrowsePathInput(environment);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const gt = useGT();
@@ -1506,6 +1651,7 @@ export function AddProjectLocalFolderScreen(props: { readonly environmentId?: st
   const submitPath = async () => {
     if (!environment || isBrowseNavigating || isSubmitting) return;
     setError(null);
+
     const resolved = resolveAddProjectPath(
       {
         rawPath: pathInput,
@@ -1514,20 +1660,26 @@ export function AddProjectLocalFolderScreen(props: { readonly environmentId?: st
       },
       m,
     );
+
     if (!resolved.ok) {
       setError(resolved.error);
+
       return;
     }
 
     setIsSubmitting(true);
     const originRoute = getActiveRoute(navigation);
+
     const lookupPath = resolved.path.startsWith("~")
       ? await resolveHomePath(resolved.path)
       : resolved.path;
+
     const result = await createProject(resolved.path, originRoute, lookupPath);
+
     if (result && AsyncResult.isFailure(result)) {
-      setError(errorMessage(Cause.squash(result.cause)));
+      setError(errorMessage(result.cause));
     }
+
     setIsSubmitting(false);
   };
 
@@ -1568,35 +1720,45 @@ export function AddProjectDestinationScreen(props: {
   readonly prompt?: string | string[];
 }) {
   const openNewTaskDraft = useOpenNewTaskDraft();
+
   const startProjectClone = useAtomCommand(sourceControlEnvironment.startProjectClone, {
     reportFailure: false,
   });
+
   const checkAppAccess = useAtomCommand(sourceControlEnvironment.checkAppAccess, {
     reportFailure: false,
     reportDefect: false,
   });
+
   const navigation = useNavigation();
   const environment = useEnvironmentFromParam(props.environmentId);
+
   const canWriteSourceControl = useEnvironmentScope(
     environment?.environmentId ?? null,
     AuthSourceControlWriteScope,
   );
+
   const canCreateProject = useEnvironmentScope(
     environment?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
+
   const canCloneProject = canWriteSourceControl && canCreateProject;
   const remoteUrl = stringParam(props.remoteUrl);
   const repositoryTitle = stringParam(props.repositoryTitle);
   const prompt = stringParam(props.prompt);
   const repositoryName = stringParam(props.repositoryName)?.trim() ?? "";
+
   const ghqDirectoryPath =
     remoteUrl && environment?.ghqCloneLayout
       ? getCloneDirectoryPath(remoteUrl, true, repositoryName)
       : null;
+
   const cloneDirectoryName = ghqDirectoryPath?.split("/").at(-1) ?? repositoryName;
+
   const { isBrowseNavigating, navigateToBrowsePath, pathInput, setPathInput, resolveHomePath } =
     useBrowsePathInput(environment, cloneDirectoryName, ghqDirectoryPath ?? repositoryName);
+
   const openExistingProject = useOpenExistingProject(environment);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1613,7 +1775,9 @@ export function AddProjectDestinationScreen(props: {
     ) {
       return;
     }
+
     setError(null);
+
     const resolved = resolveAddProjectPath(
       {
         rawPath: pathInput,
@@ -1622,13 +1786,16 @@ export function AddProjectDestinationScreen(props: {
       },
       m,
     );
+
     if (!resolved.ok) {
       setError(resolved.error);
+
       return;
     }
 
     const originRoute = getActiveRoute(navigation);
     setIsSubmitting(true);
+
     if (
       await openExistingProject(await resolveHomePath(resolved.path), originRoute, {
         remoteUrl,
@@ -1636,9 +1803,12 @@ export function AddProjectDestinationScreen(props: {
       })
     ) {
       setIsSubmitting(false);
+
       return;
     }
+
     const title = inferProjectTitleFromPath(resolved.path);
+
     const startResult = await startProjectClone({
       environmentId: environment.environmentId,
       input: {
@@ -1649,16 +1819,19 @@ export function AddProjectDestinationScreen(props: {
         destinationPath: resolved.path,
       },
     });
+
     if (AsyncResult.isFailure(startResult)) {
-      setError(errorMessage(Cause.squash(startResult.cause)));
+      setError(errorMessage(startResult.cause));
     } else {
       void suggestAppAccessForRemote(checkAppAccess, environment.environmentId, remoteUrl);
       const { projectId } = startResult.value;
+
       // Wait for the create event; the client store otherwise falls back to the project picker and loses clone controls.
       const project = await waitForProject(
         { environmentId: environment.environmentId, projectId },
         15_000,
       );
+
       if (project === null) {
         setError(
           m(
@@ -1669,22 +1842,23 @@ export function AddProjectDestinationScreen(props: {
         );
       } else {
         void openNewTaskDraft(
-          {
-            environmentId: environment.environmentId,
-            projectId,
-            title,
-            cloning: "1",
-            ...(prompt
-              ? await draftWithPrompt(environment.environmentId, projectId, prompt).then(
+          prompt
+            ? {
+                environmentId: environment.environmentId,
+                projectId,
+                title,
+                cloning: "1",
+                ...(await draftWithPrompt(environment.environmentId, projectId, prompt).then(
                   (draftId) => ({ draftId }),
                   () => ({}),
-                )
-              : {}),
-          },
+                )),
+              }
+            : { environmentId: environment.environmentId, projectId, title, cloning: "1" },
           originRoute,
         );
       }
     }
+
     setIsSubmitting(false);
   };
 

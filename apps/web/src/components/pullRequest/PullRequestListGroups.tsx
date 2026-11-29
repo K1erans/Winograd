@@ -17,11 +17,15 @@ import {
   type PullRequestSpeedActionResult,
 } from "./PullRequestSpeedActions";
 
-const GROUP_ICONS: Record<string, LucideIcon> = {
+const GROUP_ICONS = {
   authored: PenLineIcon,
   reviewRequested: EyeIcon,
   others: UsersIcon,
-};
+} satisfies Record<string, LucideIcon>;
+
+function hasGroupIcon(key: string): key is keyof typeof GROUP_ICONS {
+  return Object.hasOwn(GROUP_ICONS, key);
+}
 
 const MATCHED_ELSEWHERE_SCORE = 10;
 const FIRST_PAINT_ROWS = 24;
@@ -30,9 +34,11 @@ function firstPaintGroups<Group extends { entries: ReadonlyArray<unknown> }>(
   groups: ReadonlyArray<Group>,
 ): ReadonlyArray<Group> {
   let left = FIRST_PAINT_ROWS;
+
   return groups.flatMap((group) => {
     const entries = group.entries.slice(0, left);
     left -= entries.length;
+
     return entries.length === 0 ? [] : [{ ...group, entries }];
   });
 }
@@ -45,7 +51,8 @@ function PullRequestGroupHeader({
   count: number;
 }) {
   const resolve = useMessages();
-  const Icon = GROUP_ICONS[group.key] ?? LayersIcon;
+  const Icon = hasGroupIcon(group.key) ? GROUP_ICONS[group.key] : LayersIcon;
+
   return (
     <div className="flex items-center gap-2 px-3 pb-1 text-xs font-medium text-muted-foreground/70">
       <Icon aria-hidden className="size-3.5 shrink-0" />
@@ -95,6 +102,7 @@ export function PullRequestListGroups({
   // opening the page from blocking on the whole list.
   const shownGroups = useDeferredValue(groups, firstPaintGroups(groups));
   const counts = new Map(groups.map((group) => [group.key, group.entries.length]));
+
   return (
     <PullRequestSpeedModeProvider>
       <div className={cn("space-y-3", sweepingKeys.size > 0 && "**:pointer-events-none")}>
@@ -109,6 +117,7 @@ export function PullRequestListGroups({
             {group.entries.map((entry) => {
               const entryKey = pullRequestEntryKey(entry);
               const environmentLabel = environmentLabels?.get(entry.environmentId);
+
               return (
                 <PullRequestRow
                   key={entryKey}

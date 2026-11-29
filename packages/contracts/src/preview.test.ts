@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import { EnvironmentId, ThreadId } from "./baseSchemas.ts";
+import { PreviewViewportSetting } from "./preview.ts";
 import {
   PreviewAutomationHost,
   PreviewAutomationInvalidSelectorError,
@@ -38,11 +39,16 @@ describe("PreviewAutomationStatus", () => {
       title: "Example",
       loading: false,
     };
+
     expect(decodeAutomationStatus(base)).toEqual(base);
     expect(
       decodeAutomationStatus({
         ...base,
-        viewportSetting: { _tag: "preset", presetId: "pixel-8", width: 412, height: 915 },
+        viewportSetting: PreviewViewportSetting.members[2].make({
+          presetId: "pixel-8",
+          width: 412,
+          height: 915,
+        }),
         viewport: { width: 412, height: 915 },
       }).viewport,
     ).toEqual({ width: 412, height: 915 });

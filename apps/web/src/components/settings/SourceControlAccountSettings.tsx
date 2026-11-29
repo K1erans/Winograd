@@ -16,6 +16,7 @@ import {
   type SourceControlHostCredentials,
 } from "@t3tools/client-runtime/source-control-clients";
 import { redactedPlaceholder } from "./RedactedSensitiveText";
+import { Predicate } from "effect";
 
 /** Sentinel select value for "follow the CLI's active login"; logins never contain spaces. */
 const ACTIVE_ACCOUNT = "active cli account";
@@ -26,6 +27,7 @@ function RedactedLogin(props: {
   readonly label?: string;
 }) {
   const gt = useGT();
+
   return props.revealed ? (
     <span className="min-w-0 truncate font-mono text-2xs">{props.account}</span>
   ) : (
@@ -52,14 +54,18 @@ export function SourceControlAccountSettings({
   readonly onSaved: () => void;
 }) {
   const gt = useGT();
+
   const { hosts } = useEnvironmentSettings(environmentId, (settings) =>
     readHostCredentialSettings(settings, definition.kind),
   );
+
   const { label } = definition;
   const { cliName } = credentials;
+
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: `save ${label} account settings`,
   });
+
   const [saving, setSaving] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const groups = groupHostAccounts(auth.accounts ?? []);
@@ -69,6 +75,7 @@ export function SourceControlAccountSettings({
     change: { readonly enabled?: boolean; readonly account?: string | null },
   ) => {
     setSaving(true);
+
     const result = await updateSettings({
       environmentId,
       input: {
@@ -79,8 +86,10 @@ export function SourceControlAccountSettings({
         },
       },
     });
+
     setSaving(false);
-    if (result._tag === "Success") onSaved();
+
+    if (Predicate.isTagged(result, "Success")) onSaved();
   };
 
   if (groups.length === 0) {
@@ -126,9 +135,12 @@ export function SourceControlAccountSettings({
       {groups.map((group) => {
         const choice = hosts[group.host];
         const enabled = choice?.enabled ?? true;
+
         const stalePin =
           choice?.account !== undefined && !group.selectable.includes(choice.account);
+
         const pinned = choice?.account !== undefined && !stalePin ? choice.account : ACTIVE_ACCOUNT;
+
         return (
           <div key={group.host} className="grid gap-2">
             <div className="flex items-center justify-between gap-3">
@@ -160,7 +172,7 @@ export function SourceControlAccountSettings({
                     value={pinned}
                     disabled={saving || !enabled}
                     onValueChange={(value) => {
-                      if (typeof value !== "string") return;
+                      if (!Predicate.isString(value)) return;
                       void save(group.host, {
                         account: value === ACTIVE_ACCOUNT ? null : value,
                       });

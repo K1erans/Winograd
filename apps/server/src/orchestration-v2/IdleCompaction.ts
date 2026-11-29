@@ -7,6 +7,7 @@ import * as DateTime from "effect/DateTime";
 // that a cold re-read is cheap, so compacting mostly loses context for little
 // saving.
 const MIN_CONTEXT_TOKENS = COMPACTION_SUGGESTION_MIN_TOKENS;
+
 // Start this long before the cache expires: enough for the session to resume
 // and send the compaction while the cache is still warm.
 const LEAD_MS = 2 * 60_000;
@@ -47,10 +48,14 @@ export function idleCompactionWindow(
   readonly endMs: number;
 } | null {
   if (thread.deletedAt !== null || thread.archivedAt !== null) return null;
+
   if (thread.settledAt !== null || thread.settledOverride === "settled") return null;
+
   if (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
     return null;
+
   if (!isListedThreadLineage(thread.lineage)) return null;
+
   // A removed or steered queued message leaves a cancelled run that never started.
   const latestRun = runs
     .filter((run) => run.status !== "cancelled" || run.startedAt !== null)
@@ -58,10 +63,13 @@ export function idleCompactionWindow(
       (latest, run) => (latest === null || run.ordinal > latest.ordinal ? run : latest),
       null,
     );
+
   if (latestRun?.status !== "completed" || latestRun.completedAt === null) return null;
   const message = messages.find((candidate) => candidate.id === latestRun.userMessageId);
+
   // Never compact a compaction, so one idle spell compacts at most once.
   if (message === undefined || message.text.trim().toLowerCase() === "/compact") return null;
+
   if (
     runtimeRequests.some((request) => request.status === "pending") ||
     // A pending merge-back belongs to the user's next message.
@@ -84,9 +92,11 @@ export function idleCompactionWindow(
     }).length > 0
   )
     return null;
+
   const providerThread = providerThreads.find(
     (candidate) => candidate.id === thread.activeProviderThreadId,
   );
+
   // The thread's current selection receives the /compact, so it must still be this Claude session.
   if (
     providerThread?.driver !== "claudeAgent" ||
@@ -95,15 +105,19 @@ export function idleCompactionWindow(
     latestRun.providerInstanceId !== thread.providerInstanceId
   )
     return null;
+
   const usages = providerTurns
     .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined)
     .map((turn) => turn.tokenUsage!)
     .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
+
   if ((usages[0]?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS) return null;
   // A request served fully from cache creates no cache entry and reports no
   // TTL, but it still refreshes the cache. Treat it as unknown and skip.
   const expiresAt = usages[0]?.promptCacheExpiresAt;
   const endMs = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
+
   if (!Number.isFinite(endMs) || nowMs >= endMs) return null;
+
   return { runId: latestRun.id, startMs: endMs - LEAD_MS, endMs };
 }

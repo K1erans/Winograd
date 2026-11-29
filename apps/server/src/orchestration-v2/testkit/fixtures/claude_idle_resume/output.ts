@@ -28,6 +28,7 @@ export function assertClaudeIdleResumeOutput(
   const assistantTexts = projection.turnItems.flatMap((item) =>
     item.type === "assistant_message" ? [item.text] : [],
   );
+
   assert.deepEqual(assistantTexts, [
     "idle resume first turn complete",
     "idle resume second turn complete",

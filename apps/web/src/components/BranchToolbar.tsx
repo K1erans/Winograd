@@ -123,6 +123,7 @@ interface BranchToolbarProps {
 
 function showWorkspaceContextMenu(event: ReactMouseEvent, workspacePath: string) {
   const api = readLocalApi();
+
   if (!api) return;
   event.preventDefault();
   event.stopPropagation();
@@ -139,16 +140,16 @@ function showWorkspaceContextMenu(event: ReactMouseEvent, workspacePath: string)
         target: "workspace path",
         unavailableMessage: msg("Clipboard API is unavailable while copying workspace path."),
         failureMessage: msg("Failed to copy workspace path to the clipboard."),
-      }).then(undefined, (error: unknown) => {
+      }).then(undefined, (cause: unknown) => {
         toastManager.add(
           stackedThreadToast({
             type: "error",
             title: resolveMessage(msg("Failed to copy path")),
-            description: isClipboardApiUnavailableError(error)
+            description: isClipboardApiUnavailableError(cause)
               ? resolveMessage(msg("Clipboard API is unavailable while copying workspace path."))
-              : isClipboardWriteError(error)
+              : isClipboardWriteError(cause)
                 ? resolveMessage(msg("Failed to copy workspace path to the clipboard."))
-                : (thrownErrorMessage(error, resolveMessage) ??
+                : (thrownErrorMessage(cause, resolveMessage) ??
                   resolveMessage(msg("An error occurred."))),
           }),
         );
@@ -207,17 +208,21 @@ const RunContextSelector = memo(function RunContextSelector({
   const gt = useGT();
   const m = useMessages();
   const composerFloatingLayerProps = useComposerMenuProps();
+
   const activeEnvironment =
     availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null;
+
   // A folder no worktree can come from runs threads in place, whatever mode was requested.
   const forceNewWorktree = offersWorkspaceModes && requestedForceNewWorktree;
   const effectiveEnvMode = offersWorkspaceModes ? requestedEnvMode : "local";
+
   const WorkspaceIcon =
     effectiveEnvMode === "worktree"
       ? FolderGit2Icon
       : activeWorktreePath && offersWorkspaceModes
         ? FolderGitIcon
         : FolderIcon;
+
   const workspaceLabel = forceNewWorktree
     ? resolveEnvModeLabel("worktree", m)
     : envModeLocked
@@ -225,18 +230,22 @@ const RunContextSelector = memo(function RunContextSelector({
       : effectiveEnvMode === "worktree"
         ? resolveEnvModeLabel("worktree", m)
         : resolveCurrentWorkspaceLabel(activeWorktreePath, m);
+
   const isPanel = displayMode === "panel";
   const workspaceModesLocked = envModeLocked || !offersWorkspaceModes;
   const isLocked = envLocked || (workspaceModesLocked && (!isPanel || !showEnvironmentPicker));
+
   const workspacePath =
     forceNewWorktree || (effectiveEnvMode === "worktree" && !activeWorktreePath)
       ? null
       : (activeWorktreePath ?? workspaceRoot);
+
   const handleContextMenu = (event: ReactMouseEvent) => {
     if (isPanel && workspacePath) {
       showWorkspaceContextMenu(event, workspacePath);
     }
   };
+
   const workspaceIcon = (
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0" />}
@@ -251,6 +260,7 @@ const RunContextSelector = memo(function RunContextSelector({
       <WorkspaceIcon className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"} />
     </SharedTooltipTrigger>
   );
+
   const environmentIcon = (
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0" />}
@@ -272,7 +282,9 @@ const RunContextSelector = memo(function RunContextSelector({
       )}
     </SharedTooltipTrigger>
   );
+
   const icon = showEnvironmentIndicator ? environmentIcon : workspaceIcon;
+
   const triggerContent = (
     <>
       {icon}
@@ -364,7 +376,8 @@ const RunContextSelector = memo(function RunContextSelector({
                 onValueChange={(value) =>
                   value === "auto"
                     ? onAutoEnvironment?.()
-                    : onEnvironmentChange?.(value as EnvironmentId)
+                    : // SAFETY: every non-auto radio item's value is an available environment's id.
+                      onEnvironmentChange?.(value as EnvironmentId)
                 }
               >
                 {onAutoEnvironment && (
@@ -439,8 +452,11 @@ const RunContextSelector = memo(function RunContextSelector({
               onValueChange={(value) => {
                 if (value === "previous-worktree") {
                   onUsePreviousWorktree();
+
                   return;
                 }
+
+                // SAFETY: the remaining radio items carry EnvMode values.
                 onEnvModeChange(value as EnvMode);
               }}
             >
@@ -485,12 +501,15 @@ const COMPOSER_CONTEXT_LABEL_SELECTOR = "[data-composer-label]";
 function labelTextWidth(label: HTMLElement, range: Range): number {
   const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
   let width = 0;
+
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     range.selectNodeContents(node);
     width += range.getBoundingClientRect().width;
   }
+
   const motion = label.querySelector<HTMLElement>("[data-composer-label-motion]");
   const maxWidth = motion ? Number.parseFloat(getComputedStyle(motion).maxWidth) : Number.NaN;
+
   return Number.isFinite(maxWidth) ? Math.min(width, maxWidth) : width;
 }
 
@@ -500,11 +519,13 @@ function animateLabelWidths(
 ) {
   for (const animation of animations.values()) animation.cancel();
   animations.clear();
+
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
   for (const [label, previousRect] of previousRects) {
     if (!label.isConnected) continue;
     const nextWidth = label.getBoundingClientRect().width;
+
     if (Math.abs(previousRect.width - nextWidth) < 0.5) continue;
 
     const animation = label.animate(
@@ -518,6 +539,7 @@ function animateLabelWidths(
         fill: "backwards",
       },
     );
+
     animations.set(label, animation);
     animation.addEventListener(
       "finish",
@@ -548,21 +570,27 @@ function useLabelsOverflow(): readonly [
       // The committed attribute, not render state, so a stale closure cannot misread it.
       const compact = current.hasAttribute("data-compact");
       const stripWidth = current.clientWidth;
+
       if (stripWidth === 0) return;
       const stripStyle = getComputedStyle(current);
+
       const available =
         stripWidth -
         (Number.parseFloat(stripStyle.paddingInlineStart) || 0) -
         (Number.parseFloat(stripStyle.paddingInlineEnd) || 0);
+
       const contentWidth = (parent: Element): number => {
         const gap = Number.parseFloat(getComputedStyle(parent).columnGap) || 0;
         let width = 0;
         let counted = 0;
+
         for (const child of parent.children) {
           if (!(child instanceof HTMLElement)) continue;
+
           if (child.offsetWidth === 0) continue;
           const style = getComputedStyle(child);
           const position = style.position;
+
           if (position === "absolute" || position === "fixed") continue;
           width +=
             child.offsetWidth +
@@ -570,39 +598,50 @@ function useLabelsOverflow(): readonly [
             (Number.parseFloat(style.marginInlineEnd) || 0);
           counted += 1;
         }
+
         return width + gap * Math.max(0, counted - 1);
       };
+
       const stripGap = Number.parseFloat(stripStyle.columnGap) || 0;
       let needed = 0;
       let groups = 0;
+
       for (const child of current.children) {
         if (!(child instanceof HTMLElement)) continue;
         const width = contentWidth(child);
+
         if (width <= 1) continue;
         groups += 1;
         needed += width;
       }
+
       needed += stripGap * Math.max(0, groups - 1);
       const range = document.createRange();
+
       for (const label of current.querySelectorAll<HTMLElement>("[data-composer-label]")) {
         needed += Math.max(0, labelTextWidth(label, range) - label.getBoundingClientRect().width);
       }
+
       const nextOverflows = resolveContextStripLabelsCompact({
         compact,
         neededWidth: needed,
         availableWidth: available,
       });
+
       if (nextOverflows === compact) return;
+
       const previousRects = new Map(
         Array.from(current.querySelectorAll<HTMLElement>(COMPOSER_CONTEXT_LABEL_SELECTOR)).map(
           (label) => [label, label.getBoundingClientRect()] as const,
         ),
       );
+
       flushSync(() => setOverflows(nextOverflows));
       animateLabelWidths(previousRects, labelAnimations);
     };
 
     let stopResize = () => {};
+
     const observeSizes = () => {
       stopResize();
       stopResize = observeResize(
@@ -614,7 +653,9 @@ function useLabelsOverflow(): readonly [
         measure,
       );
     };
+
     observeSizes();
+
     // Text and control changes alter natural widths without resizing a hidden
     // or squeezed label, so they re-measure too. Only added or removed elements
     // can change the observed set; re-subscribing delivers a measure itself.
@@ -622,15 +663,19 @@ function useLabelsOverflow(): readonly [
       const elementsChanged = records.some((record) =>
         [...record.addedNodes, ...record.removedNodes].some((node) => node instanceof Element),
       );
+
       if (elementsChanged) observeSizes();
       else measure();
     });
+
     mutations.observe(current, { childList: true, characterData: true, subtree: true });
     document.fonts.addEventListener("loadingdone", measure);
+
     return () => {
       stopResize();
       mutations.disconnect();
       document.fonts.removeEventListener("loadingdone", measure);
+
       for (const animation of labelAnimations.values()) animation.cancel();
     };
   };
@@ -680,15 +725,18 @@ export const BranchToolbar = memo(function BranchToolbar({
   const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
   const projectRefsForWorktreeLookup = canUsePreviousWorktree ? [activeProjectRef] : [];
   const projectThreads = useThreadShellsForProjectRefs(projectRefsForWorktreeLookup);
+
   const previousWorktreeSeed = canUsePreviousWorktree
     ? resolvePreviousWorktreeSeed({
         threads: projectThreads,
         currentWorktreePath: activeWorktreePath,
       })
     : null;
+
   const previousWorktreeLabel = previousWorktreeSeed
     ? resolvePreviousWorktreeLabel(previousWorktreeSeed, m)
     : null;
+
   const onUsePreviousWorktree = () => {
     if (!previousWorktreeSeed) return;
     setDraftThreadContext(draftId ?? threadRef, {
@@ -719,19 +767,24 @@ export const BranchToolbar = memo(function BranchToolbar({
   );
 
   const addTargets = useAddProjectTargets(activeProject, availableEnvironments);
+
   const onAddToMachine = (targetEnvironmentId: EnvironmentId | null) =>
     openAddProjectToMachine({ projectRef: activeProjectRef, targetEnvironmentId });
+
   // A project on one machine still gets the picker when it can be added to another.
   const hasMultipleEnvironments = (availableEnvironments?.length ?? 0) > 1 || addTargets.length > 0;
   const showEnvironmentPicker = hasMultipleEnvironments && onEnvironmentChange !== undefined;
+
   const activeEnvironmentOption =
     availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null;
+
   // Started threads get no handler but still show which machine they run on,
   // matching the strip visibility ChatView computes from the same inputs.
   const showEnvironmentIndicator = shouldShowEnvironmentIndicator({
     activeEnvironment: activeEnvironmentOption,
     canPickEnvironment: hasMultipleEnvironments,
   });
+
   const [attachStrip, labelsOverflow] = useLabelsOverflow();
   const plainProjectBaseBranch = useWorktreeBaseBranch(activeProject ?? null);
 
@@ -739,6 +792,7 @@ export const BranchToolbar = memo(function BranchToolbar({
 
   const startsNewWorktree =
     showGitControls && effectiveEnvMode === "worktree" && activeWorktreePath === null;
+
   const offersRepositoryChoice =
     startsNewWorktree &&
     !isServerThread &&

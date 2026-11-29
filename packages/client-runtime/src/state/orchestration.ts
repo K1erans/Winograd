@@ -55,13 +55,16 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     options.onCheckpointDiffAnswer === undefined
       ? {}
       : { onAnswer: options.onCheckpointDiffAnswer };
+
   const shellState = options.shellState;
+
   const liveTurnItem = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:orchestration:turn-item",
     tag: ORCHESTRATION_V2_WS_METHODS.getTurnItem,
     staleTimeMs: 60_000,
     idleTtlMs: 60_000,
   });
+
   // A settled item's revision is its updatedAt, so the answer for it never goes stale.
   const settledTurnItem = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:orchestration:turn-item",
@@ -69,6 +72,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     staleTimeMs: Number.POSITIVE_INFINITY,
     idleTtlMs: 5 * 60_000,
   });
+
   const refreshThreadLookup = ({
     environmentId,
     input,
@@ -78,11 +82,14 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
   }) => {
     if (shellState === undefined) return undefined;
     const state = shellState(environmentId);
+
     return Atom.make((get) => {
       const { removedAt } = get(state);
+
       return Math.max(-1, ...input.threadIds.map((threadId) => removedAt.get(threadId) ?? -1));
     });
   };
+
   return {
     threadTitles: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-titles",
@@ -103,17 +110,22 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       }) {
         const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
         const session = yield* SubscriptionRef.get(supervisor.session);
+
         if (Option.isNone(session)) {
           return yield* new EnvironmentRpcUnavailableError({
             environmentId: supervisor.target.environmentId,
             ...translatableMessage(msg("The environment has no session.")),
           });
         }
+
         const config = yield* session.value.initialConfig;
+
         if (config.threadLinkMetadata === true) {
           return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, input);
         }
+
         const titles = yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, input);
+
         return Object.fromEntries(
           Object.entries(titles).map(([id, title]) => [
             id,
@@ -129,12 +141,14 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       }) {
         const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
         const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+
         if (Option.isNone(prepared)) {
           return yield* new EnvironmentRpcUnavailableError({
             environmentId: supervisor.target.environmentId,
             ...translatableMessage(msg("The source environment is not connected.")),
           });
         }
+
         return yield* fetchEnvironmentThreadTranscript({
           prepared: prepared.value,
           threadId: input.threadId,
@@ -246,6 +260,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       refreshTrigger: ({ environmentId }) => {
         if (shellState === undefined) return undefined;
         const state = shellState(environmentId);
+
         return Atom.make((get) => get(state).removedAt);
       },
     }),

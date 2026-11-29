@@ -126,18 +126,24 @@ const make = Effect.gen(function* () {
   const foregroundStarts = yield* PubSub.unbounded<string>();
   const activeForegroundCounts = yield* Ref.make(new Map<string, number>());
   const availableCommandsUpdates = yield* PubSub.unbounded<AvailableCommandsUpdate>();
+
   const availableCommandsByInstance = yield* Ref.make(
     new Map<ProviderInstanceId, AcpRegistryAvailableCommands>(),
   );
+
   const liveConfigurationUpdates = yield* PubSub.unbounded<LiveConfigurationUpdate>();
+
   const liveConfigurations = yield* Ref.make<LiveConfigurationState>({
     nextRevision: 0,
     entries: new Map(),
   });
+
   const urlAuthActionUpdates = yield* PubSub.unbounded<UrlAuthActionUpdate>();
+
   const pendingUrlAuthActions = yield* Ref.make(
     new Map<ProviderInstanceId, PendingUrlAuthAction>(),
   );
+
   const urlAuthActionPermit = yield* Semaphore.make(1);
   const sessionMutationPermit = yield* Semaphore.make(1);
 
@@ -149,6 +155,7 @@ const make = Effect.gen(function* () {
       Ref.update(activeForegroundCounts, (current) => {
         const next = new Map(current);
         next.set(agentId, (next.get(agentId) ?? 0) + 1);
+
         return next;
       }).pipe(Effect.andThen(PubSub.publish(foregroundStarts, agentId))),
       () => effect,
@@ -156,8 +163,10 @@ const make = Effect.gen(function* () {
         Ref.update(activeForegroundCounts, (current) => {
           const next = new Map(current);
           const remaining = (next.get(agentId) ?? 1) - 1;
+
           if (remaining <= 0) next.delete(agentId);
           else next.set(agentId, remaining);
+
           return next;
         }),
     );
@@ -170,14 +179,17 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         // Subscribe first so foreground starts cannot slip between the state check and probe.
         const subscription = yield* PubSub.subscribe(foregroundStarts);
+
         if ((yield* Ref.get(activeForegroundCounts)).has(agentId)) {
           return Option.none();
         }
+
         const foregroundStarted = Stream.fromSubscription(subscription).pipe(
           Stream.filter((candidate) => candidate === agentId),
           Stream.runHead,
           Effect.as(Option.none()),
         );
+
         return yield* Effect.raceFirst(effect.pipe(Effect.asSome), foregroundStarted);
       }),
     );
@@ -191,6 +203,7 @@ const make = Effect.gen(function* () {
       Ref.update(availableCommandsByInstance, (current) => {
         const next = new Map(current);
         next.delete(instanceId);
+
         return next;
       });
 
@@ -199,6 +212,7 @@ const make = Effect.gen(function* () {
       Ref.update(availableCommandsByInstance, (current) => {
         const next = new Map(current);
         next.set(instanceId, commands);
+
         return next;
       }).pipe(
         Effect.andThen(
@@ -222,9 +236,11 @@ const make = Effect.gen(function* () {
           // Subscribe before reading to avoid missing publications.
           const subscription = yield* PubSub.subscribe(availableCommandsUpdates);
           const current = yield* getAvailableCommands(instanceId);
+
           if (Option.isSome(current)) {
             yield* onUpdate(current.value);
           }
+
           yield* Stream.fromSubscription(subscription).pipe(
             Stream.filter((update) => update.instanceId === instanceId),
             Stream.runForEach((update) => onUpdate(update.commands)),
@@ -238,6 +254,7 @@ const make = Effect.gen(function* () {
         if (!current.entries.has(instanceId)) return current;
         const entries = new Map(current.entries);
         entries.delete(instanceId);
+
         return { ...current, entries };
       });
 
@@ -246,10 +263,13 @@ const make = Effect.gen(function* () {
       function* (instanceId, revision) {
         return yield* Ref.modify(liveConfigurations, (current) => {
           const entry = current.entries.get(instanceId);
+
           if (entry === undefined) return [true, current] as const;
+
           if (entry.revision !== revision) return [false, current] as const;
           const entries = new Map(current.entries);
           entries.delete(instanceId);
+
           return [true, { ...current, entries }] as const;
         });
       },
@@ -261,6 +281,7 @@ const make = Effect.gen(function* () {
         const revision = current.nextRevision + 1;
         const entries = new Map(current.entries);
         entries.set(instanceId, { configuration, revision });
+
         return [revision, { nextRevision: revision, entries }] as const;
       }).pipe(
         Effect.flatMap((revision) =>
@@ -277,6 +298,7 @@ const make = Effect.gen(function* () {
     Effect.fn("AcpRegistryRuntimeCoordinator.getLiveConfigurationWithRevision")(
       function* (instanceId) {
         const entry = (yield* Ref.get(liveConfigurations)).entries.get(instanceId);
+
         return entry === undefined
           ? { configuration: Option.none(), revision: 0 }
           : { configuration: Option.some(entry.configuration), revision: entry.revision };
@@ -295,16 +317,19 @@ const make = Effect.gen(function* () {
           const subscription = yield* PubSub.subscribe(liveConfigurationUpdates);
           let lastDelivered = options?.afterRevision ?? 0;
           const current = yield* getLiveConfigurationWithRevision(instanceId);
+
           if (Option.isSome(current.configuration) && current.revision > lastDelivered) {
             lastDelivered = current.revision;
             yield* onUpdate(current.configuration.value, current.revision);
           }
+
           yield* Stream.fromSubscription(subscription).pipe(
             Stream.filter(
               (update) => update.instanceId === instanceId && update.revision > lastDelivered,
             ),
             Stream.runForEach((update) => {
               lastDelivered = update.revision;
+
               return onUpdate(update.configuration, update.revision);
             }),
           );
@@ -322,23 +347,28 @@ const make = Effect.gen(function* () {
         const consent = yield* Deferred.make<boolean>();
         const createdAt = yield* DateTime.now;
         const expiresAt = DateTime.addDuration(createdAt, URL_AUTH_ACTION_TTL);
+
         const publishedAction = {
           ...action,
           createdAt: DateTime.formatIso(createdAt),
           expiresAt: DateTime.formatIso(expiresAt),
         } satisfies AcpRegistryUrlAuthAction;
+
         const cleanup = Ref.modify(pendingUrlAuthActions, (current) => {
           if (current.get(instanceId)?.consent !== consent) {
             return [false, current] as const;
           }
+
           const next = new Map(current);
           next.delete(instanceId);
+
           return [true, next] as const;
         }).pipe(
           Effect.flatMap((removed) =>
             removed ? publishUrlAuthAction(instanceId, null) : Effect.void,
           ),
         );
+
         return yield* Effect.gen(function* () {
           yield* urlAuthActionPermit.withPermits(1)(
             Effect.gen(function* () {
@@ -346,14 +376,18 @@ const make = Effect.gen(function* () {
                 const next = new Map(current);
                 const existing = next.get(instanceId);
                 next.set(instanceId, { action: publishedAction, consent, expiresAt });
+
                 return [existing, next] as const;
               });
+
               if (previous !== undefined) {
                 yield* Deferred.succeed(previous.consent, false).pipe(Effect.ignore);
               }
+
               yield* publishUrlAuthAction(instanceId, publishedAction);
             }),
           );
+
           return yield* Deferred.await(consent).pipe(
             Effect.timeoutOrElse({
               duration: URL_AUTH_ACTION_TTL,
@@ -367,11 +401,15 @@ const make = Effect.gen(function* () {
   const acceptUrlAuthentication: AcpRegistryRuntimeCoordinator["Service"]["acceptUrlAuthentication"] =
     Effect.fn("AcpRegistryRuntimeCoordinator.acceptUrlAuthentication")(function* (input) {
       const pending = (yield* Ref.get(pendingUrlAuthActions)).get(input.instanceId);
+
       if (pending?.action.elicitationId !== input.elicitationId) return false;
+
       if (DateTime.isGreaterThanOrEqualTo(yield* DateTime.now, pending.expiresAt)) {
         yield* Deferred.succeed(pending.consent, false).pipe(Effect.ignore);
+
         return false;
       }
+
       return yield* Deferred.succeed(pending.consent, true);
     });
 
@@ -389,9 +427,11 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(urlAuthActionUpdates);
         const current = yield* getUrlAuthAction(instanceId);
+
         if (Option.isSome(current)) {
           yield* onUpdate(current.value);
         }
+
         yield* Stream.fromSubscription(subscription).pipe(
           Stream.filter((update) => update.instanceId === instanceId),
           Stream.runForEach((update) => onUpdate(update.action)),

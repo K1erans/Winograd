@@ -35,6 +35,8 @@ export function* enabledEnvironmentIds(
   }
 }
 
+const NO_ROUTING_PERMISSIONS: ReadonlyArray<StoredPullRequestRoutingPermission> = [];
+
 const EMPTY_ENVIRONMENT_CATALOG_STATE: EnvironmentCatalogState = Object.freeze({
   isReady: false,
   entries: new Map(),
@@ -45,6 +47,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
 ) {
   const commandScheduler = createAtomCommandScheduler();
   const serial = { mode: "serial" as const, key: () => "environment-catalog" };
+
   const catalogAtom = runtime.atom(
     Stream.unwrap(
       EnvironmentRegistry.EnvironmentRegistry.pipe(
@@ -69,11 +72,13 @@ export function createEnvironmentCatalogAtoms<R, E>(
     Stream.unwrap(
       PullRequestRoutingPermissions.pipe(Effect.map((permissions) => permissions.changes)),
     ),
-    { initialValue: [] as ReadonlyArray<StoredPullRequestRoutingPermission> },
+    { initialValue: NO_ROUTING_PERMISSIONS },
   );
+
   const pullRequestRoutingPermissionsValueAtom = Atom.make((get) =>
     AsyncResult.getOrElse(get(pullRequestRoutingPermissionsAtom), () => []),
   ).pipe(Atom.withLabel("environment-pull-request-routing-permissions"));
+
   const setPullRequestRoutingPermission = createRuntimeCommand(runtime, {
     label: "environment-catalog:pull-request-routing-permission",
     scheduler: commandScheduler,
@@ -84,6 +89,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
     }) {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const entry = (yield* SubscriptionRef.get(registry.entries)).get(input.environmentId);
+
       if (entry === undefined)
         return yield* new EnvironmentRegistry.EnvironmentNotRegisteredError({
           environmentId: input.environmentId,
@@ -134,6 +140,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.register(target)),
       ),
   });
+
   const remove = createRuntimeCommand(runtime, {
     label: "environment-catalog:remove",
     scheduler: commandScheduler,
@@ -143,6 +150,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.remove(environmentId)),
       ),
   });
+
   const removeRelayEnvironments = createRuntimeCommand(runtime, {
     label: "environment-catalog:remove-relay-environments",
     scheduler: commandScheduler,
@@ -152,6 +160,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.removeRelayEnvironments()),
       ),
   });
+
   const setEnabled = createRuntimeCommand(runtime, {
     label: "environment-catalog:set-enabled",
     scheduler: commandScheduler,
@@ -161,6 +170,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.setEnabled(input.environmentId, input.enabled)),
       ),
   });
+
   const removeRoute = createRuntimeCommand(runtime, {
     label: "environment-catalog:remove-route",
     scheduler: commandScheduler,
@@ -170,6 +180,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.removeRoute(input.environmentId, input.routeId)),
       ),
   });
+
   const reorderRoutes = createRuntimeCommand(runtime, {
     label: "environment-catalog:reorder-routes",
     scheduler: commandScheduler,
@@ -182,6 +193,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.reorderRoutes(input.environmentId, input.routeIds)),
       ),
   });
+
   const retryNow = createRuntimeCommand(runtime, {
     label: "environment-catalog:retry-now",
     scheduler: commandScheduler,

@@ -7,6 +7,7 @@ import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
+import { Predicate } from "effect";
 
 /** The launcher install.sh, `wino install`, and `wino update` write; exec by absolute path. */
 const launcherScript = (executable: string) =>
@@ -21,18 +22,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer home
     const temporaryRoot = await NodeFSP.realpath(
       await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-home-")),
     );
+
     const root = NodePath.join(temporaryRoot, "cwd\n");
     const homeName = "-custom home\\home\n";
     const home = NodePath.join(root, homeName);
     const version = "1.2.3";
     const target = NodePath.join(home, "runtime/versions", version);
     const launcher = NodePath.join(root, "bin/wino");
+
     try {
       await NodeFSP.mkdir(target, { recursive: true });
       await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), `${version}\n`);
       await NodeFSP.writeFile(NodePath.join(target, "wino"), "#!/bin/sh\necho 'wino v1.2.3'\n", {
         mode: 0o755,
       });
+
       const install = () =>
         NodeChildProcess.spawnSync("sh", [NodePath.resolve(import.meta.dirname, "install.sh")], {
           cwd: root,
@@ -46,6 +50,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer home
           },
           encoding: "utf8",
         });
+
       // The second run replaces the launcher the first wrote, newlines in its path and all.
       const first = install();
       expect(first.status, first.stdout + first.stderr).toBe(0);
@@ -76,9 +81,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
   ])("finds %s %s behind nightlies and %i HTTP 504s", async (channel, version, failures) => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-index-"));
     const target = NodePath.join(root, "home/runtime/versions", version);
+
     const server = NodeHttp.createServer((request, response) => {
       if (failures-- > 0) return response.writeHead(504).end();
       const url = new URL(request.url ?? "/", "http://fixture");
+
       const body =
         url.pathname === "/pingdotgg/t3code/releases/latest" &&
         request.headers.accept === "application/json"
@@ -88,24 +95,30 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
                 url.searchParams.get("page") ?? ""
               ]
             : undefined;
+
       if (body === undefined) response.statusCode = 404;
       // The API pretty-prints and the installer reads it line by line.
       response.end(JSON.stringify(body ?? [], null, 2));
     });
+
     try {
       // An existing completed install isolates release resolution from archive downloads.
       await NodeFSP.mkdir(target, { recursive: true });
       await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), `${version}\n`);
       await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
       const address = server.address();
-      if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+
+      if (!address || Predicate.isString(address)) throw new Error("Expected a TCP listener");
       const origin = `http://127.0.0.1:${address.port}`;
+
       const source = await NodeFSP.readFile(
         NodePath.resolve(import.meta.dirname, "install.sh"),
         "utf8",
       );
+
       const installer = NodePath.join(root, "install.sh");
       await NodeFSP.writeFile(installer, source.replace(/https:\/\/(api\.)?github\.com/g, origin));
+
       const { code, output } = await new Promise<{ code: number | null; output: string }>(
         (resolve, reject) => {
           const child = NodeChildProcess.spawn("sh", [installer], {
@@ -120,6 +133,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
             },
             stdio: ["ignore", "pipe", "pipe"],
           });
+
           let output = "";
           child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
           child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
@@ -127,6 +141,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
           child.on("close", (code) => resolve({ code, output }));
         },
       );
+
       expect(code, output).toBe(0);
       expect(output).toContain(`Installed Winograd ${version}`);
     } finally {
@@ -145,15 +160,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-archive-"));
       const arch = HostProcess.Architecture.defaultValue() === "arm64" ? "arm64" : "x64";
       const archive = `wino-1.2.3-linux-${arch}.tar.gz`;
+
       const server = NodeHttp.createServer((request, response) => {
         if (request.url === "/v1.2.3/SHA256SUMS")
           return response.end(`${"0".repeat(64)}  ${archive}\n`);
         response.writeHead(404).end();
       });
+
       try {
         await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
         const address = server.address();
-        if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+
+        if (!address || Predicate.isString(address)) throw new Error("Expected a TCP listener");
+
         const { code, output } = await new Promise<{ code: number | null; output: string }>(
           (resolve, reject) => {
             const child = NodeChildProcess.spawn(
@@ -171,6 +190,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
                 stdio: ["ignore", "pipe", "pipe"],
               },
             );
+
             let output = "";
             child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
             child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
@@ -178,6 +198,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
             child.on("close", (code) => resolve({ code, output }));
           },
         );
+
         expect(code, output).not.toBe(0);
         expect(output).toMatch(new RegExp(`wino install: .*${archive.replaceAll(".", "\\.")}`));
       } finally {
@@ -201,13 +222,15 @@ async function installOver(input: {
   await NodeFSP.mkdir(target, { recursive: true });
   await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), "1.2.3\n");
   const installer = NodePath.resolve(import.meta.dirname, input.script);
+
   const [command, args] =
     input.script === "install.sh"
       ? ["sh", [installer]]
       : ["powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", installer]];
+
   const result = NodeChildProcess.spawnSync(command, args, {
     encoding: "utf8",
-    ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
+    cwd: input.cwd,
     env: {
       ...process.env,
       T3CODE_CHANNEL: "",
@@ -218,12 +241,14 @@ async function installOver(input: {
       ...input.env,
     },
   });
+
   return { code: result.status, output: `${result.stdout}${result.stderr}`, target };
 }
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 command", () => {
   it("replaces only this home's own launchers and prints a PATH command", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-link-"));
+
     try {
       const home = NodePath.join(root, "home");
       const binDir = NodePath.join(root, "bin");
@@ -235,6 +260,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
       expect(foreign.code).not.toBe(0);
       expect(foreign.output).toContain(`another wino is already at ${link}`);
       expect(await NodeFSP.readFile(link, "utf8")).toBe("#!/bin/sh\necho mine\n");
+
       // Not even from inside the versions folder, where `.` would resolve into it.
       const fromVersions = await installOver({
         script: "install.sh",
@@ -242,6 +268,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
         binDir,
         cwd: foreign.target,
       });
+
       expect(fromVersions.code).not.toBe(0);
       expect(await NodeFSP.readFile(link, "utf8")).toBe("#!/bin/sh\necho mine\n");
 
@@ -267,12 +294,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
       await NodeFSP.rm(link);
       await NodeFSP.symlink(NodePath.join(home, "runtime/versions/1.0.0/wino"), link);
       await NodeFSP.symlink(home, NodePath.join(root, "alias"));
+
       const upgrade = await installOver({
         script: "install.sh",
         home: NodePath.join(root, "alias"),
         binDir,
         env: { HOME: root, SHELL: "/bin/zsh", PATH: "/usr/bin:/bin" },
       });
+
       expect(upgrade.code, upgrade.output).toBe(0);
       expect(await NodeFSP.readFile(link, "utf8")).toBe(
         launcherScript(NodePath.join(root, "alias/runtime/versions/1.2.3/wino")),
@@ -288,6 +317,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
         binDir,
         env: { HOME: root, SHELL: undefined, PATH: "/usr/bin:/bin" },
       });
+
       expect(noShell.code, noShell.output).toBe(0);
       expect(noShell.output).toContain(`Add ${binDir} to your PATH`);
 
@@ -298,6 +328,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
         binDir,
         env: { HOME: root, PATH: `${binDir}/:/usr/bin:/bin` },
       });
+
       expect(slashed.code, slashed.output).toBe(0);
       expect(slashed.output).toContain("Run wino to use Winograd here");
 
@@ -309,6 +340,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
         cwd: root,
         env: { HOME: root, SHELL: "/bin/zsh", PATH: "/usr/bin:/bin" },
       });
+
       expect(relative.code, relative.output).toBe(0);
       expect(relative.output).toContain(`'export PATH="$PATH:$HOME/bin"'`);
 
@@ -321,11 +353,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
 
       await NodeFSP.rm(link);
       await NodeFSP.symlink(NodePath.join(home, "bin/wino"), link);
+
       const overDesktop = await installOver({
         script: "install.sh",
         home: `${home}//`,
         binDir: `${binDir}/`,
       });
+
       expect(overDesktop.code, overDesktop.output).toBe(0);
       expect(await NodeFSP.readFile(link, "utf8")).toBe(
         launcherScript(NodePath.join(home, "runtime/versions/1.2.3/wino")),
@@ -339,6 +373,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3 command", () => {
   it("replaces only its own wino.cmd, also in non-ASCII and bracketed paths", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-ps1-"));
+
     try {
       // Windows PowerShell 5.1 reads files as ANSI by default and expands wildcards in paths.
       const home = NodePath.join(root, "José", ".t3");
@@ -381,15 +416,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3
       const otherBin = NodePath.join(root, "other");
       await NodeFSP.mkdir(otherBin);
       await NodeFSP.writeFile(NodePath.join(otherBin, "wino.cmd"), "@echo off\r\n");
+
       // Windows spells it Path; a second PATH key would be ambiguous.
       const pathKey =
         Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+
       const shadowed = await installOver({
         script: "install.ps1",
         home,
         binDir,
         env: { [pathKey]: `${otherBin};${process.env[pathKey] ?? ""}` },
       });
+
       expect(shadowed.code, shadowed.output).toBe(0);
       expect(shadowed.output).toContain(
         `Another wino at ${NodePath.join(otherBin, "wino.cmd")} runs first`,
@@ -402,8 +440,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3
         binDir,
         env: { [pathKey]: `${binDir}\\;${process.env[pathKey] ?? ""}` },
       });
+
       expect(slashed.code, slashed.output).toBe(0);
       expect(slashed.output).toContain("to use Winograd here");
+
       // The same when the install folder itself is given with a trailing separator.
       const bothSlashed = await installOver({
         script: "install.ps1",
@@ -411,6 +451,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3
         binDir: `${binDir}\\`,
         env: { [pathKey]: `${binDir}\\;${process.env[pathKey] ?? ""}` },
       });
+
       expect(bothSlashed.code, bothSlashed.output).toBe(0);
       expect(bothSlashed.output).toContain("to use Winograd here");
     } finally {
@@ -431,7 +472,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
         (tool) =>
           NodeChildProcess.spawnSync("sh", ["-c", 'command -v "$1"', "sh", tool]).status === 0,
       );
+
       expect(availableTools.length).toBeGreaterThan(0);
+
       for (const checksumTool of availableTools) {
         const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-checksum-"));
         const home = NodePath.join(root, homeName);
@@ -439,9 +482,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
         const stem = `wino-${version}-linux-${HostProcess.Architecture.defaultValue()}`;
         const archiveName = `${stem}.tar.gz`;
         const server = NodeHttp.createServer();
+
         try {
           const tools = NodePath.join(root, "tools");
           await NodeFSP.mkdir(tools);
+
           for (const command of [
             "sh",
             "uname",
@@ -464,8 +509,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
               ["-c", 'command -v "$1"', "sh", command],
               { encoding: "utf8" },
             ).trim();
+
             await NodeFSP.symlink(executable, NodePath.join(tools, command));
           }
+
           await NodeFSP.mkdir(NodePath.join(root, stem));
           await NodeFSP.writeFile(
             NodePath.join(root, stem, "wino"),
@@ -485,7 +532,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
           });
           await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
           const address = server.address();
-          if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+
+          if (!address || Predicate.isString(address)) throw new Error("Expected a TCP listener");
+
           const { code, output } = await new Promise<{ code: number | null; output: string }>(
             (resolve, reject) => {
               const child = NodeChildProcess.spawn(
@@ -503,6 +552,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
                   stdio: ["ignore", "pipe", "pipe"],
                 },
               );
+
               let output = "";
               child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
               child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
@@ -510,7 +560,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
               child.on("close", (code) => resolve({ code, output }));
             },
           );
+
           const versions = NodePath.join(home, "runtime/versions");
+
           if (validChecksum) {
             expect(code, `${checksumTool}: ${output}`).toBe(0);
             expect(
@@ -547,6 +599,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("concurrent ins
     const target = NodePath.join(root, "home/runtime/versions", version);
     const waiting = new Map<string, NodeHttp.ServerResponse>();
     const server = NodeHttp.createServer();
+
     try {
       const tools = NodePath.join(root, "tools");
       await NodeFSP.mkdir(tools);
@@ -565,6 +618,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("concurrent ins
       server.on("request", (request, response) => {
         if (request.url?.startsWith("/ready/")) {
           waiting.set(request.url.slice(7), response);
+
           if (waiting.size === 2) waiting.get("first")!.end("go");
         } else if (request.url === "/published") {
           waiting.get("second")!.end("go");
@@ -577,11 +631,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("concurrent ins
       });
       await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
       const address = server.address();
-      if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+
+      if (!address || Predicate.isString(address)) throw new Error("Expected a TCP listener");
       const origin = `http://127.0.0.1:${address.port}`;
+
       const realMv = NodeChildProcess.execFileSync("sh", ["-c", "command -v mv"], {
         encoding: "utf8",
       }).trim();
+
       // Hold publication until both installers have removed the destination, then let them rename in order.
       const wrapper = NodePath.join(tools, "mv.mjs");
       await NodeFSP.writeFile(
@@ -598,6 +655,7 @@ if (process.env.T3_TEST_INSTALLER === 'first') await fetch(process.env.T3_TEST_O
         `#!/bin/sh\nexec '${process.execPath}' '${wrapper}' "$@"\n`,
         { mode: 0o755 },
       );
+
       const install = (id: string) =>
         new Promise<{ code: number | null; output: string }>((resolve, reject) => {
           const child = NodeChildProcess.spawn(
@@ -617,13 +675,16 @@ if (process.env.T3_TEST_INSTALLER === 'first') await fetch(process.env.T3_TEST_O
               stdio: ["ignore", "pipe", "pipe"],
             },
           );
+
           let output = "";
           child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
           child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
           child.on("error", reject);
           child.on("close", (code) => resolve({ code, output }));
         });
+
       const results = await Promise.all([install("first"), install("second")]);
+
       for (const result of results) expect(result.code, result.output).toBe(0);
       expect(
         (await NodeFSP.readdir(target)).filter((name) => name.startsWith(".staging-")),

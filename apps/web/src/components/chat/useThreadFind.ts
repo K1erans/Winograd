@@ -1,3 +1,4 @@
+import type * as Types from "effect/Types";
 import type { InlineSkill } from "@t3tools/shared/inlineSkills";
 import type { OrchestrationV2SearchThreadResult, ScopedThreadRef } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -43,10 +44,12 @@ export function useThreadFind({
   const stored = useThreadFindStore();
   const state = isOpen ? stored : CLOSED_THREAD_FIND;
   const theme = useRenderedAppearance();
+
   const requestId =
     state.localSelection && state.localSelection.theme !== theme
       ? state.navigationId
       : state.requestId;
+
   const setState = (update: (previous: ThreadFindState) => Partial<ThreadFindState>) =>
     useThreadFindStore.setState((previous) =>
       previous.threadKey === threadKey ? update(previous) : previous,
@@ -62,17 +65,20 @@ export function useThreadFind({
     progressive,
     theme,
   );
+
   const status: "loading" | "error" | null = remote.error
     ? "error"
     : remote.isPending && remote.data === null
       ? "loading"
       : null;
+
   const localSelection = rebaseLocalSelection(
     state.localSelection,
     remote.data,
     remote.navigationId,
     theme,
   );
+
   const count = remote.data?.totalMatches ?? 0;
   const activeIndex = localSelection?.activeIndex ?? remote.data?.activeIndex ?? 0;
   const selectedMatch = localSelection?.match ?? remote.data?.match;
@@ -83,6 +89,7 @@ export function useThreadFind({
   const navigationId = localSelection?.navigationId ?? remote.navigationId;
   const findExpanded = isOpen && state.query.trim().length > 0;
   const findQuery = isOpen && remote.data?.match ? state.query : "";
+
   const nextTimeline: TimelineFields = {
     findOpen: isOpen,
     findExpanded,
@@ -93,14 +100,18 @@ export function useThreadFind({
         : null,
     findNavigationId: navigationId,
   };
+
   // Keep timeline identity stable during count and response updates to avoid extra jumps.
   const [storedTimeline, setTimeline] = useState(nextTimeline);
   let timeline = storedTimeline;
+
   if (!sameTimeline(timeline, nextTimeline)) {
     timeline = nextTimeline;
     setTimeline(timeline);
   }
+
   const match = timeline.activeFindMatch;
+
   const step = (delta: number) => {
     if (count === 0 || counting) return;
     setState((previous) => {
@@ -110,17 +121,22 @@ export function useThreadFind({
         remote.navigationId,
         theme,
       );
+
       const pending = previous.navigationId !== (local?.navigationId ?? remote.navigationId);
       const selected = local?.match ?? remote.data?.match;
+
       const nextIndex = stepThreadFindIndex(
         local?.activeIndex ?? remote.data?.activeIndex ?? 0,
         count,
         delta,
       );
+
       const entry = remote.data?.navigation?.find(
         (entry) => nextIndex >= entry.startIndex && nextIndex < entry.startIndex + entry.count,
       );
+
       const nextNavigationId = previous.navigationId + 1;
+
       if (
         !pending &&
         !remote.isPending &&
@@ -152,6 +168,7 @@ export function useThreadFind({
           },
         };
       }
+
       return {
         ...previous,
         start:
@@ -169,16 +186,22 @@ export function useThreadFind({
   // the results and selection showing by then.
   const refreshLiveResults = useEffectEvent(() => {
     if (!isOpen || !state.query.trim()) return;
+
     // Coalesce paging updates while the server counts to avoid restarting scans.
     if (progressive && remote.isPending) {
       refreshAfterSearchRef.current = true;
+
       return;
     }
+
     if (!match || state.navigationId !== navigationId) {
       remote.refresh();
+
       return;
     }
+
     const start = { entryId: match.entryId, occurrence: match.occurrence };
+
     if (
       state.offset === 0 &&
       state.start?.entryId === start.entryId &&
@@ -195,16 +218,19 @@ export function useThreadFind({
       }));
     }
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reruns a live refresh that was coalesced behind a server search once that search settles
   useEffect(() => {
     if (!refreshAfterSearchRef.current || remote.isPending) return;
     refreshAfterSearchRef.current = false;
+
     if (!remote.error) refreshLiveResults();
   }, [remote.isPending, remote.error]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a debounce timer to refresh find results when streamed thread content changes
   useEffect(() => {
     if (lastContentRef.current === content) return;
     lastContentRef.current = content;
+
     if (!isOpen || !state.query.trim() || refreshTimerRef.current !== null) return;
     refreshTimerRef.current = setTimeout(() => {
       refreshTimerRef.current = null;
@@ -214,6 +240,7 @@ export function useThreadFind({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the pending refresh timer when the thread, open state or query changes
   useEffect(() => {
     if (!isOpen || threadKey === null || !state.query.trim()) return;
+
     return () => {
       if (refreshTimerRef.current !== null) clearTimeout(refreshTimerRef.current);
       refreshTimerRef.current = null;
@@ -256,6 +283,7 @@ export interface TimelineFields {
 function sameTimeline(a: TimelineFields, b: TimelineFields) {
   const aMatch = a.activeFindMatch;
   const bMatch = b.activeFindMatch;
+
   return (
     a.findOpen === b.findOpen &&
     a.findExpanded === b.findExpanded &&
@@ -276,11 +304,15 @@ function rebaseLocalSelection(
   theme: ThemeAppearance,
 ) {
   if (!selection || !data || selection.theme !== theme) return null;
+
   if (selection.base === data && selection.baseNavigationId === navigationId) return selection;
+
   if (navigationId >= selection.navigationId) return null;
   const entry = data.navigation?.find((entry) => entry.entryId === selection.match.entryId);
+
   if (!entry || selection.match.occurrence >= entry.count) return selection;
   const activeIndex = entry.startIndex + selection.match.occurrence;
+
   return activeIndex === selection.activeIndex ? selection : { ...selection, activeIndex };
 }
 
@@ -299,39 +331,49 @@ function useServerResults(
   const debouncedQuery = useDebouncedValue(normalizedQuery, 100);
   const environmentId = thread?.environmentId;
   const threadId = thread?.threadId;
-  const target =
-    environmentId && threadId && debouncedQuery && normalizedQuery === debouncedQuery
-      ? {
-          environmentId,
-          input: {
-            threadId,
-            query: debouncedQuery,
-            theme,
-            ...(start ? { start } : {}),
-            ...(offset !== 0 ? { offset } : {}),
-            skills: skillLabels,
-          },
-        }
-      : null;
+
+  let target: ThreadFindTarget | null = null;
+
+  if (environmentId && threadId && debouncedQuery && normalizedQuery === debouncedQuery) {
+    const input: Types.Mutable<ThreadFindTarget["input"]> = {
+      threadId,
+      query: debouncedQuery,
+      theme,
+      skills: skillLabels,
+    };
+
+    if (start) input.start = start;
+
+    if (offset !== 0) input.offset = offset;
+    target = { environmentId, input };
+  }
+
   const targetKey = target ? JSON.stringify([progressive, target]) : null;
+
   const [storedAtom, setStoredAtom] = useState(() => ({
     key: targetKey,
     atom: resolveThreadFindAtom(target, progressive),
   }));
+
   let atom = storedAtom.atom;
+
   if (storedAtom.key !== targetKey) {
     atom = resolveThreadFindAtom(target, progressive);
     setStoredAtom({ key: targetKey, atom });
   }
+
   const result = useEnvironmentQuery(atom);
+
   const key = thread
     ? JSON.stringify([thread.environmentId, thread.threadId, normalizedQuery, skillLabels, theme])
     : null;
+
   const [previous, setPrevious] = useState({
     key,
     data: result.data,
     navigationId,
   });
+
   if (
     previous.key !== key ||
     (result.data !== null &&
@@ -345,6 +387,7 @@ function useServerResults(
       navigationId,
     });
   }
+
   return {
     ...result,
     data: key === previous.key && !result.error ? previous.data : null,
@@ -356,11 +399,11 @@ function useServerResults(
   };
 }
 
-function resolveThreadFindAtom(
-  target: Parameters<typeof orchestrationEnvironment.threadFind>[0] | null,
-  progressive: boolean,
-) {
+type ThreadFindTarget = Parameters<typeof orchestrationEnvironment.threadFind>[0];
+
+function resolveThreadFindAtom(target: ThreadFindTarget | null, progressive: boolean) {
   if (!target) return null;
+
   return progressive
     ? orchestrationEnvironment.threadFindProgressive(target)
     : orchestrationEnvironment.threadFind(target);

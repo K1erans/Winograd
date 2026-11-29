@@ -68,19 +68,23 @@ export function useThreadListV2(input: {
   readonly selectedThreadKey: string | null;
 }) {
   const { threads, workingShelfEnabled } = input;
+
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],
   );
+
   // A thread can stop working when the threads change, or when its exit grace expires.
   const inboxVersion = useSyncExternalStore(
     threadListInboxReturns.subscribe,
     threadListInboxReturns.getSnapshot,
   );
+
   const inbox = useMemo(
     () => observeInbox(workingShelfEnabled ? threads : null, inboxVersion),
     [threads, workingShelfEnabled, inboxVersion],
   );
+
   // Compute move availability per section; per-row planning is quadratic.
   const moveAvailability = useMemo(() => {
     const sectionAvailability = (section: "pinned" | "active") =>
@@ -100,6 +104,7 @@ export function useThreadListV2(input: {
           queuedThreadKeys: input.queuedThreadKeys,
         }),
       });
+
     return new Map([
       ...sectionAvailability("pinned"),
       ...(workingShelfEnabled ? [] : sectionAvailability("active")),
@@ -115,6 +120,7 @@ export function useThreadListV2(input: {
     input.queuedThreadKeys,
     workingShelfEnabled,
   ]);
+
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const scopes = useMemo(
     () =>
@@ -125,13 +131,16 @@ export function useThreadListV2(input: {
       }),
     [input.environmentId, input.projectRefs, input.settlementEnvironmentIds],
   );
+
   const olderSettledShelf = useOlderSettledShelf({
     scopes,
     expanded: input.settledShelfExpanded,
     // A search lists only matches, so the shelf would page forever; loaded pages stay.
     visibleCount: input.searchQuery.trim().length === 0 ? input.settledLimit : 0,
   });
+
   const { isListed, unloadedCount } = olderSettledShelf;
+
   const layout = useMemo(
     () =>
       buildThreadListV2Items({
@@ -190,8 +199,10 @@ export function useThreadListV2(input: {
       scopes,
     ],
   );
+
   useOlderSettledShelfGrowth(olderSettledShelf, layout.listedSettledThreads);
   const contentOnlyThreadKeys = useKeySet([...layout.contentOnlyThreadKeys].sort().join("\n"));
+
   const pendingTasks = useMemo(() => {
     const scopedProjectKeys =
       input.projectRefs == null
@@ -199,7 +210,9 @@ export function useThreadListV2(input: {
         : new Set(
             input.projectRefs.map((ref) => scopedProjectKey(ref.environmentId, ref.projectId)),
           );
+
     const searchQuery = input.searchQuery.trim().toLocaleLowerCase();
+
     return input.pendingTasks.filter(
       (pendingTask) =>
         (input.environmentId === null || pendingTask.environmentId === input.environmentId) &&
@@ -210,6 +223,7 @@ export function useThreadListV2(input: {
         (searchQuery.length === 0 || pendingTask.title.toLocaleLowerCase().includes(searchQuery)),
     );
   }, [input.projectRefs, input.searchQuery, input.pendingTasks, input.environmentId]);
+
   const items = useMemo(
     () =>
       buildThreadListV2ListItems({
@@ -244,6 +258,7 @@ export function useThreadListV2(input: {
       input.shelfPreferencesLoaded,
     ],
   );
+
   return { layout, items, contentOnlyThreadKeys, olderSettledShelf };
 }
 
@@ -255,11 +270,14 @@ function olderSettledScopes(input: {
 }): ReadonlyArray<OlderSettledScope> {
   const environmentIds =
     input.environmentId === null ? [...input.settlementEnvironmentIds] : [input.environmentId];
+
   return environmentIds.flatMap((environmentId): ReadonlyArray<OlderSettledScope> => {
     if (input.projectRefs == null) return [{ environmentId, projectIds: null }];
+
     const projectIds = input.projectRefs.flatMap((ref) =>
       ref.environmentId === environmentId ? [ref.projectId] : [],
     );
+
     return projectIds.length === 0 ? [] : [{ environmentId, projectIds }];
   });
 }

@@ -87,6 +87,7 @@ export function PreviewChromeRow({
   const submit = (event?: FormEvent | KeyboardEvent) => {
     event?.preventDefault();
     const next = draft.trim();
+
     if (next.length === 0) return;
     onSubmit(next);
     inputRef.current?.blur();
@@ -179,9 +180,12 @@ export function PreviewChromeRow({
                     if (event.nativeEvent.isComposing || event.keyCode === 229) {
                       // A trusted Enter would still submit the form implicitly.
                       if (event.key === "Enter") event.preventDefault();
+
                       return;
                     }
+
                     if (event.key === "Enter") submit(event);
+
                     if (event.key === "Escape") {
                       event.preventDefault();
                       setDraft(url);

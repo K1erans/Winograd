@@ -20,11 +20,13 @@ test(
     // Select the rendered paragraph as a drag across it would.
     await browser.evaluate(() => {
       const paragraph = document.querySelector('a[href^="mailto:"]')?.closest("p");
+
       if (!paragraph) throw new Error("No rendered email link");
       const range = document.createRange();
       range.selectNodeContents(paragraph);
       window.getSelection()?.removeAllRanges();
       window.getSelection()?.addRange(range);
+
       return null;
     });
     await browser.keyboard.press("ControlOrMeta+C");

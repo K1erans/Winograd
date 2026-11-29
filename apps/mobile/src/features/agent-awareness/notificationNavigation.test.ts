@@ -1,14 +1,20 @@
-import type { NotificationResponse } from "expo-notifications";
+import type { NotificationContent, NotificationResponse } from "expo-notifications";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { consumeLastAgentNotificationResponse } from "./notificationResponseConsumer";
+import {
+  consumeLastAgentNotificationResponse,
+  NotificationNavigationError,
+} from "./notificationResponseConsumer";
 
 import {
   extractAgentNotificationDeepLink,
   routeAgentNotificationResponseOnce,
 } from "./notificationPayload";
 
-function responseWithData(data: Record<string, unknown>, identifier = "notification-1") {
+function responseWithData(
+  data: NonNullable<NotificationContent["data"]>,
+  identifier = "notification-1",
+) {
   return {
     notification: {
       request: {
@@ -29,6 +35,7 @@ describe("consumeLastAgentNotificationResponse", () => {
   it("reports routing failures before clearing the response", async () => {
     const cause = new Error("notification routing unavailable");
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // SAFETY: the consumer only reads request identifier and content data, which the fixture provides.
     const response = responseWithData({}, "notification-route") as NotificationResponse;
     const clearLastResponse = vi.fn(() => Promise.resolve());
 
@@ -41,9 +48,9 @@ describe("consumeLastAgentNotificationResponse", () => {
     });
 
     expect(clearLastResponse).not.toHaveBeenCalled();
+    expect(consoleError.mock.calls[0]?.[0]).toBeInstanceOf(NotificationNavigationError);
     expect(consoleError).toHaveBeenCalledWith(
       expect.objectContaining({
-        _tag: "NotificationNavigationError",
         operation: "route",
         notificationId: "notification-route",
       }),
@@ -107,12 +114,16 @@ describe("extractAgentNotificationDeepLink", () => {
 describe("routeAgentNotificationResponseOnce", () => {
   it("retries a failed initial response and deduplicates it after navigation succeeds", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // SAFETY: the consumer only reads request identifier and content data, which the fixture provides.
     const response = responseWithData({ deepLink: "/threads/env/thread" }) as NotificationResponse;
     const handledResponseIds = new Set<string>();
+
     const navigate = vi.fn().mockImplementationOnce(() => {
       throw new Error("navigation not ready");
     });
+
     const clearLastResponse = vi.fn(() => Promise.resolve());
+
     const consume = () =>
       consumeLastAgentNotificationResponse({
         getLastResponse: () => Promise.resolve(response),
@@ -135,10 +146,12 @@ describe("routeAgentNotificationResponseOnce", () => {
   });
 
   it("discards malformed destination ids without leaving the response pending", async () => {
+    // SAFETY: the consumer only reads request identifier and content data, which the fixture provides.
     const response = responseWithData({
       environmentId: "env",
       threadId: "\ud800",
     }) as NotificationResponse;
+
     const handledResponseIds = new Set<string>();
     const navigate = vi.fn();
     const clearLastResponse = vi.fn(() => Promise.resolve());
@@ -158,6 +171,7 @@ describe("routeAgentNotificationResponseOnce", () => {
   it("does not navigate twice when the initial and listener responses refer to one notification", () => {
     const handledResponseIds = new Set<string>();
     const navigations: Array<string> = [];
+
     const response = responseWithData({
       environmentId: "env",
       threadId: "thread",

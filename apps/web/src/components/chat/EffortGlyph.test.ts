@@ -2,13 +2,21 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { effortBarHeights, resolveEffortGlyph } from "./EffortGlyph";
 
-const descriptor = (ids: ReadonlyArray<string>, promptInjectedValues?: ReadonlyArray<string>) => ({
-  id: "effort",
-  label: "Reasoning",
-  type: "select" as const,
-  options: ids.map((id) => ({ id, label: id[0]!.toUpperCase() + id.slice(1) })),
-  ...(promptInjectedValues ? { promptInjectedValues } : {}),
-});
+const descriptor = (ids: ReadonlyArray<string>, promptInjectedValues?: ReadonlyArray<string>) =>
+  promptInjectedValues
+    ? {
+        id: "effort",
+        label: "Reasoning",
+        type: "select" as const,
+        options: ids.map((id) => ({ id, label: id[0]!.toUpperCase() + id.slice(1) })),
+        promptInjectedValues,
+      }
+    : {
+        id: "effort",
+        label: "Reasoning",
+        type: "select" as const,
+        options: ids.map((id) => ({ id, label: id[0]!.toUpperCase() + id.slice(1) })),
+      };
 
 describe("resolveEffortGlyph", () => {
   const claude = descriptor(

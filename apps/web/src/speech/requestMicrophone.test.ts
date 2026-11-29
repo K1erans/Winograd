@@ -1,20 +1,26 @@
 import { expect, it, vi } from "vite-plus/test";
 import { requestMicrophone } from "./requestMicrophone";
 
+// SAFETY: requestMicrophone reads only navigator.mediaDevices.getUserMedia.
+const fakeNavigator = (getUserMedia: MediaDevices["getUserMedia"]) =>
+  ({ mediaDevices: { getUserMedia } }) as Navigator;
+
 function setup(input: {
-  readonly getUserMedia: ReturnType<typeof vi.fn>;
+  readonly getUserMedia: MediaDevices["getUserMedia"];
   readonly platform?: string;
   readonly restartAudioService?: () => Promise<boolean>;
 }) {
-  const navigator = vi.spyOn(globalThis, "navigator", "get").mockReturnValue({
-    mediaDevices: { getUserMedia: input.getUserMedia },
-  } as unknown as Navigator);
+  const navigator = vi.spyOn(globalThis, "navigator", "get").mockReturnValue(fakeNavigator(input.getUserMedia));
+
   vi.stubGlobal("window", {
-    desktopBridge: {
-      getClientPlatform: () => input.platform ?? "linux",
-      ...(input.restartAudioService ? { restartAudioService: input.restartAudioService } : {}),
-    },
+    desktopBridge: input.restartAudioService
+      ? {
+          getClientPlatform: () => input.platform ?? "linux",
+          restartAudioService: input.restartAudioService,
+        }
+      : { getClientPlatform: () => input.platform ?? "linux" },
   });
+
   return {
     [Symbol.dispose]() {
       navigator.mockRestore();
@@ -26,11 +32,15 @@ function setup(input: {
 it.each(["NotFoundError", "NotReadableError"])(
   "reopens the Linux desktop microphone once after %s",
   async (name) => {
-    const stream = {} as MediaStream;
+    // SAFETY: requestMicrophone only hands the stream back to its caller.
+    // SAFETY: requestMicrophone only hands the stream back to its caller.
+  const stream = {} as MediaStream;
+
     const getUserMedia = vi
-      .fn()
+      .fn<MediaDevices["getUserMedia"]>()
       .mockRejectedValueOnce(new DOMException("Disconnected", name))
       .mockResolvedValue(stream);
+
     const restartAudioService = vi.fn().mockResolvedValue(true);
     using _env = setup({ getUserMedia, restartAudioService });
     expect(await requestMicrophone("")).toBe(stream);
@@ -50,12 +60,14 @@ it.each([
   "keeps $name on $platform (recovered: $recovered)",
   async ({ name, platform, recovered, calls }) => {
     const error = new DOMException("Unavailable", name);
-    const getUserMedia = vi.fn().mockRejectedValue(error);
-    using _env = setup({
-      getUserMedia,
-      platform,
-      ...(recovered === undefined ? {} : { restartAudioService: async () => recovered }),
-    });
+    const getUserMedia = vi.fn<MediaDevices["getUserMedia"]>().mockRejectedValue(error);
+
+    using _env = setup(
+      recovered === undefined
+        ? { getUserMedia, platform }
+        : { getUserMedia, platform, restartAudioService: async () => recovered },
+    );
+
     await expect(requestMicrophone("")).rejects.toBe(error);
     expect(getUserMedia).toHaveBeenCalledTimes(calls);
   },
@@ -63,13 +75,16 @@ it.each([
 
 it("keeps the system-default fallback across one Linux audio recovery", async () => {
   const missing = new DOMException("Disconnected", "NotFoundError");
+  // SAFETY: requestMicrophone only hands the stream back to its caller.
   const stream = {} as MediaStream;
+
   const getUserMedia = vi
-    .fn()
+    .fn<MediaDevices["getUserMedia"]>()
     .mockRejectedValueOnce(missing)
     .mockRejectedValueOnce(missing)
     .mockRejectedValueOnce(missing)
     .mockResolvedValueOnce(stream);
+
   const restartAudioService = vi.fn().mockResolvedValue(true);
   using _env = setup({ getUserMedia, restartAudioService });
   expect(await requestMicrophone("missing-mic")).toBe(stream);

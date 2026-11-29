@@ -8,6 +8,7 @@ const showContextMenuFallbackMock =
       position?: { x: number; y: number },
     ) => Promise<T | null>
   >();
+
 const dismissContextMenuMock = vi.fn<() => void>();
 
 const requestConfirmDialogMock =
@@ -24,6 +25,7 @@ vi.mock("./confirmDialog", () => ({
 
 function createLocalStorageStub(): Storage {
   const values = new Map<string, string>();
+
   return {
     getItem: (key) => values.get(key) ?? null,
     setItem: (key, value) => {
@@ -41,18 +43,21 @@ function createLocalStorageStub(): Storage {
 }
 
 function testWindow(): Window & typeof globalThis {
-  return globalThis.window ?? (globalThis as unknown as Window & typeof globalThis);
+  // beforeEach aliases `window` to `globalThis` when the environment lacks one.
+  return globalThis.window;
 }
 
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
+
   if (globalThis.window === undefined) {
     Object.defineProperty(globalThis, "window", {
       configurable: true,
       value: globalThis,
     });
   }
+
   Reflect.deleteProperty(testWindow(), "desktopBridge");
   Object.defineProperty(testWindow(), "localStorage", {
     configurable: true,

@@ -9,6 +9,7 @@ async function onBtrfs(target: string): Promise<boolean> {
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Shared with the standalone launcher.
   if (process.platform !== "linux") return false;
   const stats = await NodeFSP.statfs(target).catch(() => undefined);
+
   return stats?.type === BTRFS_SUPER_MAGIC;
 }
 
@@ -32,5 +33,6 @@ export async function isNoCopyOnWrite(file: string): Promise<boolean> {
   if (!(await onBtrfs(file))) return false;
   // lsattr skips symlinks; its first field is the flag string, e.g. "---------------C------".
   const output = await run("lsattr", ["-d", await NodeFSP.realpath(file).catch(() => file)]);
+
   return output?.trimStart().split(/\s/, 1)[0]?.includes("C") ?? false;
 }

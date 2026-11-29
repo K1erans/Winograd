@@ -84,6 +84,7 @@ const T3ConnectSidebarSignIn = lazy(() =>
     default: module.T3ConnectSidebarSignIn,
   })),
 );
+
 const T3ConnectSidebarAvatar = lazy(() =>
   import("../clerk/T3ConnectSidebarSignIn").then((module) => ({
     default: module.T3ConnectSidebarAvatar,
@@ -119,10 +120,10 @@ const SETTINGS_SECTION_ICONS: Readonly<
 };
 
 // Detail pages without a nav entry highlight the page that links to them.
-const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
-  "/settings/diagnostics": "/settings/maintenance",
-  "/settings/open-source-licenses": "/settings/about",
-};
+const SETTINGS_DETAIL_PAGE_PARENTS: ReadonlyMap<string, SettingsPath> = new Map([
+  ["/settings/diagnostics", "/settings/maintenance"],
+  ["/settings/open-source-licenses", "/settings/about"],
+]);
 
 // Attached only to the highlighted result, so it runs whenever the highlight lands on a row.
 function scrollResultIntoView(row: HTMLElement | null) {
@@ -131,6 +132,7 @@ function scrollResultIntoView(row: HTMLElement | null) {
 
 function SettingsSectionIcon({ to }: { to: SettingsPath }) {
   const Icon = SETTINGS_SECTION_ICONS[to];
+
   return <Icon className="size-4 h-5 shrink-0 text-(--sidebar-icon-color)" />;
 }
 
@@ -141,7 +143,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const navigate = useNavigate();
   const preloadSection = useSettingsSectionPrefetch();
   const currentHash = useLocation({ select: (location) => location.hash });
-  const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
+  const activePath = SETTINGS_DETAIL_PAGE_PARENTS.get(pathname) ?? pathname;
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   // Below md the nav is an icon rail; searching expands it over the page.
@@ -153,6 +155,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;
   const maxResultIndex = Math.max(results.length - 1, 0);
+
   // Persist the clamp so a shrink-then-recover of results keeps the clamped highlight.
   if (activeResultIndex > maxResultIndex) {
     setActiveResultIndex(maxResultIndex);
@@ -163,8 +166,10 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       const eventKeys = resolveEventKeys(event);
+
       const isFindShortcut =
         eventKeys.has("f") && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
+
       // Shift is allowed only when the layout types "/" with it (German Shift+7); Shift on
       // the physical Slash key types "?" or "," instead.
       const isSlashShortcut =
@@ -173,9 +178,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         !event.metaKey &&
         !event.ctrlKey &&
         !event.altKey;
+
       if (!isFindShortcut && !isSlashShortcut) return;
 
       const target = event.target;
+
       if (
         target instanceof HTMLElement &&
         ((isSlashShortcut &&
@@ -194,7 +201,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       searchInputRef.current?.focus();
       searchInputRef.current?.select();
     };
+
     window.addEventListener("keydown", handleKeyDown);
+
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
@@ -216,15 +225,19 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     setQuery("");
     setActiveResultIndex(0);
   };
+
   const handleSearchResultClick = (item: SettingsSearchItem) => {
     clearSearch();
     setCompactSearchOpen(false);
     const targetId = item.targetId ?? item.id;
     revealSettingsSearchTarget(targetId);
+
     if (pathname === item.to && currentHash.replace(/^#/, "") === targetId) {
       scrollToSettingsTarget(targetId);
+
       return;
     }
+
     void navigate({
       to: item.to,
       hash: targetId,
@@ -236,32 +249,43 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
 
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
     if (event.key === "Escape" && (query || event.repeat)) {
       event.preventDefault();
       event.stopPropagation();
       clearSearch();
+
       return;
     }
+
     if (results.length === 0) return;
+
     if (event.key === "ArrowDown") {
       event.preventDefault();
       const next = (activeResultIndex + 1) % results.length;
       setActiveResultIndex(next);
       const result = results[next];
+
       if (result) preloadSection(result.to);
+
       return;
     }
+
     if (event.key === "ArrowUp") {
       event.preventDefault();
       const next = (activeResultIndex - 1 + results.length) % results.length;
       setActiveResultIndex(next);
       const result = results[next];
+
       if (result) preloadSection(result.to);
+
       return;
     }
+
     if (event.key === "Enter") {
       event.preventDefault();
       const result = results[activeResultIndex];
+
       if (result) handleSearchResultClick(result);
     }
   };
@@ -412,6 +436,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                           {group.paths.map((to) => {
                             const Icon = SETTINGS_SECTION_ICONS[to];
                             const isActive = activePath === to || activePath.startsWith(`${to}/`);
+
                             return (
                               <SidebarMenuItem key={to}>
                                 <SidebarMenuButton

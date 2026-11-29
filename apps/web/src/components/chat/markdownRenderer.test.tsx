@@ -12,10 +12,13 @@ describe("createMarkdownRenderer", () => {
     components: {},
     urlTransform,
   });
+
   const render = (text: string) => renderer.element(renderer.parse(text));
+
   const renderAndRemember = (text: string) => {
     const entry = renderer.parse(text);
     renderer.remember(text, entry);
+
     return renderer.element(entry);
   };
 
@@ -23,6 +26,7 @@ describe("createMarkdownRenderer", () => {
     const html = renderToStaticMarkup(
       render('![shot](./shot.png) and [a link](https://example.com "t") and <img src="b.png">'),
     );
+
     expect(html).toContain('src="./shot.png#seen"');
     expect(html).toContain('href="https://example.com#seen"');
     expect(html).toContain('src="b.png#seen"');

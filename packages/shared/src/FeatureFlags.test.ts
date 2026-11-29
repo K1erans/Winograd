@@ -19,6 +19,7 @@ it.effect("resolves T3CODE_FEATURE_FLAGS lists", () =>
       // One bad value turns every flag off rather than failing startup.
       ["tanstack_source,secret_providers=maybe", {}],
     ];
+
     for (const [list, expected] of cases) {
       assert.deepStrictEqual(yield* FeatureFlags.resolve(list), {
         secretProviders: false,

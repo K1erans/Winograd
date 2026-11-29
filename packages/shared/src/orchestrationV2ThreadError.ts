@@ -6,6 +6,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
+
 /** Only error items are read, so callers may pass items stripped of other fields. */
 type FailureScanTurnItem =
   | ErrorTurnItem
@@ -24,6 +25,7 @@ export function latestRootProviderFailureItem(
 ): ErrorTurnItem | null {
   if (run?.status !== "failed") return null;
   let latest: ErrorTurnItem | null = null;
+
   for (const item of turnItems) {
     if (
       item.type !== "error" ||
@@ -32,6 +34,7 @@ export function latestRootProviderFailureItem(
       item.nodeId !== run.rootNodeId
     )
       continue;
+
     if (
       latest === null ||
       DateTime.toEpochMillis(item.updatedAt) > DateTime.toEpochMillis(latest.updatedAt) ||
@@ -41,6 +44,7 @@ export function latestRootProviderFailureItem(
       latest = item;
     }
   }
+
   return latest;
 }
 
@@ -50,6 +54,7 @@ export function threadErrorSummary(
 ) {
   const currentFailure =
     sessionError !== null && sessionError !== failure?.message ? null : failure;
+
   return {
     usageLimitResetAt:
       currentFailure?.class === "usage_limit" ? (currentFailure.resetAt ?? null) : null,
@@ -63,11 +68,15 @@ export function latestExecutedRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): OrchestrationV2Run | null {
   let latest: OrchestrationV2Run | null = null;
+
   for (const run of runs) {
     if (run.status === "queued") continue;
+
     if (run.status === "cancelled" && run.startedAt === null) continue;
+
     if (latest === null || runRanAfter(run, latest)) latest = run;
   }
+
   return latest;
 }
 
@@ -81,6 +90,7 @@ export function orchestrationV2WorktreePending(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): boolean {
   const latest = latestExecutedRun(runs);
+
   return (
     worktreePath === null &&
     (latest?.status === "preparing" ||
@@ -100,6 +110,7 @@ export function runRanAfter(
     !candidate.completedAt
       ? Number.POSITIVE_INFINITY
       : DateTime.toEpochMillis(candidate.completedAt);
+
   return end(run) === end(other) ? run.ordinal > other.ordinal : end(run) > end(other);
 }
 
@@ -109,8 +120,10 @@ export function usageLimitBlockedRun(
   sessionError: string | null,
 ): OrchestrationV2Run | null {
   const executed = latestExecutedRun(runs);
+
   if (executed?.status !== "failed") return null;
   const summary = threadErrorSummary(latestRootProviderFailure(executed, turnItems), sessionError);
+
   return summary.lastErrorClass === "usage_limit" ? executed : null;
 }
 
@@ -121,6 +134,7 @@ export function usageLimitRunPresentedAsLatest(
   sessionError: string | null,
 ): OrchestrationV2Run | null {
   const blocked = usageLimitBlockedRun(runs, turnItems, sessionError);
+
   return blocked !== null && runs.some((run) => run.ordinal > blocked.ordinal) ? blocked : null;
 }
 
@@ -128,11 +142,15 @@ export function latestUnheldRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): OrchestrationV2Run | null {
   let latest: OrchestrationV2Run | null = null;
+
   for (const run of runs) {
     if (run.status === "queued" && run.queueHeld === true) continue;
+
     if (outlivedBeforeStart(run, runs)) continue;
+
     if (latest === null || run.ordinal > latest.ordinal) latest = run;
   }
+
   return latest;
 }
 
@@ -144,6 +162,7 @@ function outlivedBeforeStart(
 ): boolean {
   if (run.status !== "cancelled" || run.startedAt !== null || !run.completedAt) return false;
   const cancelledAt = DateTime.toEpochMillis(run.completedAt);
+
   return runs.some(
     (earlier) =>
       earlier.ordinal < run.ordinal &&

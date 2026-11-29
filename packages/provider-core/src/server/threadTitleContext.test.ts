@@ -14,6 +14,7 @@ describe("thread title context", () => {
         sizeBytes: 10,
       },
     ];
+
     const text = prefix + ATTACHMENT_ONLY_BOOTSTRAP_PROMPT;
     expect(formatThreadTitleContext([{ role: "user", text, attachments }])).toEqual({
       message: "USER:\n[Attachments: diagram.png]",
@@ -33,6 +34,7 @@ describe("thread title context", () => {
       { role: "assistant", text: "Implementation details. ".repeat(2_000) },
       { role: "user", text: "Merge it when green." },
     ]);
+
     expect(result.message.length).toBeLessThanOrEqual(8_000);
     expect(result.message).toContain("USER:\nReview QR sharing");
     expect(result.message).toContain(
@@ -48,6 +50,7 @@ describe("thread title context", () => {
       { role: "user", text: `Fix Android pairing. ${"logs ".repeat(3_000)}Keep iOS behavior.` },
       { role: "assistant", text: "Found the cause." },
     ]);
+
     expect(result.message).toContain("USER:\nFix Android pairing.");
     expect(result.message).toContain("Keep iOS behavior.");
     expect(result.message).toContain("ASSISTANT:\nFound the cause.");

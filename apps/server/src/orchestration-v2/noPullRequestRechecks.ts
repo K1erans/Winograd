@@ -7,8 +7,9 @@ const RECHECKS_PER_SWEEP = 4;
  * Schedules a sweep's branch lookups, so their git work does not grow with the number of idle
  * threads. GitManager's caches cannot: they expire in minutes and evict past a few thousand branches.
  */
-export function makeNoPullRequestRechecks() {
+export function createNoPullRequestRechecks() {
   const reads = new Map<string, { readonly readAtMs: number; readonly found: boolean }>();
+
   return {
     /**
      * The branches a scheduled sweep looks up now: every one that last had a pull request, and
@@ -20,29 +21,36 @@ export function makeNoPullRequestRechecks() {
     ): ReadonlySet<string> => {
       const selected = new Set<string>();
       const due: Array<{ key: string; activityAtMs: number; readAtMs: number }> = [];
+
       for (const branch of branches) {
         const read = reads.get(branch.key);
+
         if (read?.found === true) {
           selected.add(branch.key);
           continue;
         }
+
         const delayMs = Math.min(
           Math.max((nowMs - branch.activityAtMs) / RECHECK_IDLE_DIVISOR, RECHECK_MIN_MS),
           RECHECK_MAX_MS,
         );
+
         if (read !== undefined && nowMs - read.readAtMs < delayMs) continue;
         due.push({ ...branch, readAtMs: read?.readAtMs ?? Number.NEGATIVE_INFINITY });
       }
+
       due.sort((left, right) =>
         left.readAtMs === right.readAtMs
           ? right.activityAtMs - left.activityAtMs
           : left.readAtMs - right.readAtMs,
       );
+
       // Stamped before the lookup, so one that keeps failing cannot hold a place in every sweep.
       for (const { key } of due.slice(0, RECHECKS_PER_SWEEP)) {
         selected.add(key);
         reads.set(key, { readAtMs: nowMs, found: false });
       }
+
       return selected;
     },
     record: (key: string, nowMs: number, found: boolean): void => {

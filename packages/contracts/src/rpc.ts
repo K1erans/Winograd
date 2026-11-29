@@ -868,11 +868,13 @@ const WsChatGptReconnectProfileRpc = Rpc.make(WS_METHODS.chatGptReconnectProfile
   success: Schema.NullOr(ChatGptReconnectProfile),
   error: ProviderSetupRpcError,
 });
+
 const WsChatGptImportProfileRpc = Rpc.make(WS_METHODS.chatGptImportProfile, {
   payload: ChatGptImportProfileInput,
   success: ProviderAuthState,
   error: ProviderSetupRpcError,
 });
+
 const WsChatGptHandoffSubscribeRpc = Rpc.make(WS_METHODS.chatGptHandoffSubscribe, {
   payload: ChatGptHandoffInput,
   success: ChatGptHandoffState,
@@ -960,6 +962,7 @@ const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup
   success: StorageCleanupReport,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
+
 const WsServerGetStorageCleanupReportRpc = Rpc.make(WS_METHODS.serverGetStorageCleanupReport, {
   payload: Schema.Struct({}),
   success: Schema.NullOr(StorageCleanupReport),

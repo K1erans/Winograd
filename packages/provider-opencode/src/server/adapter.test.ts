@@ -32,6 +32,8 @@ import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -61,35 +63,91 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const decodeOpenCodeSettings = Schema.decodeEffect(OpenCodeSettings);
+
 const OPEN_CODE_TEST_SETTINGS = Schema.decodeSync(OpenCodeSettings)({
   serverUrl: "http://test.invalid",
 });
 
+// SAFETY: each test client implements only the SDK calls its scenario exercises.
+const fakeOpenCodeClient = <Client extends object>(client: Client) => client as OpencodeClient;
+
+// SAFETY: the adapter calls only the runtime methods each test fake implements.
+const fakeOpenCodeRuntime = <Runtime extends object>(runtime: Runtime) =>
+  runtime as OpenCodeRuntime.OpenCodeRuntime["Service"];
+
+// SAFETY: the adapter reads only the host members each test fake implements.
+const fakeProviderHost = <Host extends object>(host: Host) =>
+  host as ProviderHost.ProviderHost["Service"];
+
+// Native events the fake SDK stream replays; each test sends only the fields the adapter reads.
+interface NativeTestEvent {
+  readonly type: string;
+  readonly properties: object;
+}
+
+type SubscribeInput = Parameters<OpencodeClient["event"]["subscribe"]>[0];
+
+type ProviderListInput = Parameters<OpencodeClient["provider"]["list"]>[0];
+
+type CommandListInput = Parameters<OpencodeClient["command"]["list"]>[0];
+
+type PromptAsyncInput = Parameters<OpencodeClient["session"]["promptAsync"]>[0];
+
+type SessionAbortInput = Parameters<OpencodeClient["session"]["abort"]>[0];
+
+type SessionCreateInput = Parameters<OpencodeClient["session"]["create"]>[0];
+
+type SummarizeInput = Parameters<OpencodeClient["session"]["summarize"]>[0];
+
+type QuestionReplyInput = Parameters<OpencodeClient["question"]["reply"]>[0];
+
+type PermissionReplyInput = Parameters<OpencodeClient["permission"]["reply"]>[0];
+
+// Prompt and command payloads the fake session records; tests read only these fields.
+interface TestReasoningVariants {
+  readonly medium?: object;
+}
+
+interface RecordedPromptInput {
+  readonly messageID?: string;
+  readonly agent?: string;
+  readonly variant?: string;
+  readonly parts?: ReadonlyArray<object>;
+}
+
 function promiseGate<A>() {
   let resolve!: (value: A) => void;
+
   const promise = new Promise<A>((done) => {
     resolve = done;
   });
+
   return { promise, resolve };
 }
 
 function asyncEventStream() {
-  const values: Array<{ value: unknown; handled: ReturnType<typeof promiseGate<void>> }> = [];
-  const waiters: Array<(value: IteratorResult<unknown>) => void> = [];
+  const values: Array<{ value: NativeTestEvent; handled: ReturnType<typeof promiseGate<void>> }> =
+    [];
+
+  const waiters: Array<(value: IteratorResult<NativeTestEvent>) => void> = [];
   let previousHandled: ReturnType<typeof promiseGate<void>> | undefined;
   let closed = false;
+
   return {
     close() {
       closed = true;
+
       for (const waiter of waiters.splice(0)) waiter({ done: true, value: undefined });
     },
-    push(value: unknown) {
+    push(value: NativeTestEvent) {
       const handled = promiseGate<void>();
       const waiter = waiters.shift();
+
       if (waiter) {
         previousHandled = handled;
         waiter({ done: false, value });
       } else values.push({ value, handled });
+
       return handled.promise;
     },
     stream: {
@@ -97,13 +155,17 @@ function asyncEventStream() {
         return {
           next: () => {
             previousHandled?.resolve();
+
             if (closed) return Promise.resolve({ done: true as const, value: undefined });
             const entry = values.shift();
+
             if (entry !== undefined) {
               previousHandled = entry.handled;
+
               return Promise.resolve({ done: false as const, value: entry.value });
             }
-            return new Promise<IteratorResult<unknown>>((resolve) => waiters.push(resolve));
+
+            return new Promise<IteratorResult<NativeTestEvent>>((resolve) => waiters.push(resolve));
           },
         };
       },
@@ -156,6 +218,7 @@ function trackProviderTurns(
   runtime: Pick<ProviderAdapter.ProviderAdapterV2SessionRuntime, "events">,
 ) {
   const turns = new Map<string, OrchestrationV2ProviderTurn>();
+
   const events = runtime.events.pipe(
     Stream.tap((event) =>
       Effect.sync(() => {
@@ -165,31 +228,38 @@ function trackProviderTurns(
       }),
     ),
   );
+
   const awaitTurns = Effect.fnUntraced(function* (
     predicate: (turns: ReadonlyArray<OrchestrationV2ProviderTurn>) => boolean,
   ) {
     const seen = () => [...turns.values()];
+
     if (!predicate(seen())) {
       yield* events.pipe(
         Stream.takeUntil(() => predicate(seen())),
         Stream.runDrain,
       );
     }
+
     return seen();
   });
+
   const awaitLatestTurn = (
     predicate: (turn: OrchestrationV2ProviderTurn) => boolean = () => true,
   ) =>
     awaitTurns((seen) => seen.length > 0 && predicate(seen.at(-1)!)).pipe(
       Effect.map((seen) => seen.at(-1)!),
     );
+
   return { events, awaitTurns, awaitLatestTurn };
 }
 
-const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(function* (
+const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(function* <
+  Client extends object,
+>(
   suffix: string,
   nativeSessionId: string,
-  client: object,
+  client: Client,
   host: Partial<ProviderHost.ProviderHost["Service"]> = {},
   turnSettings: {
     readonly model?: string;
@@ -201,49 +271,62 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
 ) {
   const instanceId = ProviderInstanceId.make(`opencode-${suffix}`);
   const threadId = ThreadId.make(`thread-opencode-${suffix}`);
+
   const modelSelection = {
     instanceId,
     model: turnSettings.model ?? "anthropic/claude-sonnet",
     options: turnSettings.options ?? [],
   };
+
   const policy = runtimePolicy("full-access", {
     cwd: "/workspace",
     interactionMode: turnSettings.interactionMode ?? "default",
   });
+
   const adapter = yield* makeOpenCodeAdapterV2({
     instanceId,
     settings: OPEN_CODE_TEST_SETTINGS,
     environment: {},
   }).pipe(
-    Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
-      connectToOpenCodeServer: () =>
-        Effect.succeed({
-          url: "http://test.invalid",
-          version: "1.14.19",
-          external: turnSettings.exitCode === undefined,
-          exitCode: turnSettings.exitCode ?? null,
-        }),
-      createOpenCodeSdkClient: () => client,
-    } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
-    Effect.provideService(ProviderHost.ProviderHost, {
-      paths: { cwd: "/workspace" },
-      resolveAttachmentPath: () => null,
-      compatibility: () => Effect.undefined,
-      ...host,
-    } as unknown as ProviderHost.ProviderHost["Service"]),
+    Effect.provideService(
+      OpenCodeRuntime.OpenCodeRuntime,
+      fakeOpenCodeRuntime({
+        connectToOpenCodeServer: () =>
+          Effect.succeed({
+            url: "http://test.invalid",
+            version: "1.14.19",
+            external: turnSettings.exitCode === undefined,
+            exitCode: turnSettings.exitCode ?? null,
+          }),
+        createOpenCodeSdkClient: () => fakeOpenCodeClient(client),
+      }),
+    ),
+    Effect.provideService(
+      ProviderHost.ProviderHost,
+      fakeProviderHost({
+        paths: { cwd: "/workspace" },
+        resolveAttachmentPath: () => null,
+        compatibility: () => Effect.undefined,
+        ...host,
+      }),
+    ),
   );
+
   const runtime = yield* adapter.openSession({
     threadId,
     providerSessionId: ProviderSessionId.make(`session-opencode-${suffix}`),
     modelSelection,
     runtimePolicy: policy,
   });
+
   const providerThread = yield* runtime.ensureThread({
     threadId,
     modelSelection,
     runtimePolicy: policy,
   });
+
   const now = yield* DateTime.now;
+
   const startTurn = (
     text = "hello",
     startProviderThread: OrchestrationV2ProviderThread = providerThread,
@@ -251,8 +334,8 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     resume = false,
     turnKey = suffix,
     continuation?: { model?: string },
-  ) =>
-    runtime.startTurn({
+  ) => {
+    const turnInput: ProviderAdapter.ProviderAdapterV2TurnInput = {
       appThread: {
         id: threadId,
         projectId: ProjectId.make(`project-opencode-${suffix}`),
@@ -283,7 +366,6 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
       attemptId: RunAttemptId.make(`attempt-opencode-${turnKey}`),
       rootNodeId: NodeId.make(`node-opencode-${turnKey}`),
       providerThread: startProviderThread,
-      ...(resume ? { resume: true as const } : {}),
       message: {
         createdBy: continuation === undefined ? "user" : "agent",
         creationSource: continuation === undefined ? "web" : "provider",
@@ -293,7 +375,11 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
       },
       modelSelection: { ...modelSelection, model: continuation?.model ?? modelSelection.model },
       runtimePolicy: turnPolicy,
-    });
+    };
+
+    return runtime.startTurn(resume ? { ...turnInput, resume: true as const } : turnInput);
+  };
+
   return {
     ...trackProviderTurns(runtime),
     nativeSessionId,
@@ -311,6 +397,7 @@ describe("OpenCodeAdapterV2", () => {
   it.effect("cleans abandoned native descendants before registering their root thread", () =>
     Effect.gen(function* () {
       const aborted: string[] = [];
+
       const harness = yield* makeOpenCodeRuntimeHarness("abandoned-root", "ses_other", {
         event: { subscribe: async () => ({ stream: asyncEventStream().stream }) },
         session: {
@@ -320,10 +407,12 @@ describe("OpenCodeAdapterV2", () => {
           }),
           abort: async (input: { sessionID: string }) => {
             aborted.push(input.sessionID);
+
             return { data: true };
           },
         },
       });
+
       yield* harness.runtime.interruptTurn({
         providerThread: {
           ...harness.providerThread,
@@ -364,26 +453,32 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       const suffix = `variant-${kind}-${request}`;
       const nativeEvents = asyncEventStream();
-      const inputs: Array<Record<string, unknown>> = [];
+      const inputs: Array<RecordedPromptInput> = [];
       let inventoryCalls = 0;
-      const receive = async (input: Record<string, unknown>) => {
+
+      const receive = async (input: RecordedPromptInput) => {
         inputs.push(input);
+
         return { data: true };
       };
+
       const harness = yield* makeOpenCodeRuntimeHarness(
         suffix,
         suffix,
         {
           event: {
-            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+            subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
               options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+
               return { stream: nativeEvents.stream };
             },
           },
           provider: {
             list: async () => {
               inventoryCalls++;
+
               if (kind === "failure") throw new Error("inventory unavailable");
+
               return {
                 data: {
                   all: [
@@ -395,12 +490,11 @@ describe("OpenCodeAdapterV2", () => {
                           : {
                               "big-pickle": {
                                 id: "big-pickle",
-                                variants:
-                                  kind === "supported"
-                                    ? { medium: {} }
-                                    : kind === "unsupported"
-                                      ? { high: {} }
-                                      : {},
+                                variants: Match.value(kind).pipe(
+                                  Match.when("supported", () => ({ medium: {} })),
+                                  Match.when("unsupported", () => ({ high: {} })),
+                                  Match.orElse(() => ({})),
+                                ),
                               },
                             },
                     },
@@ -425,8 +519,13 @@ describe("OpenCodeAdapterV2", () => {
           ],
         },
       );
+
       yield* harness.startTurn(
-        request === "command" ? "/review staged changes" : request === "resume" ? "" : "hello",
+        Match.value(request).pipe(
+          Match.when("command", () => "/review staged changes"),
+          Match.when("resume", () => ""),
+          Match.orElse(() => "hello"),
+        ),
         harness.providerThread,
         harness.policy,
         request === "resume",
@@ -434,12 +533,15 @@ describe("OpenCodeAdapterV2", () => {
       assert.equal(inputs.length, 1);
       const payload = inputs[0]!;
       assert.equal(payload.agent, "plan");
+
       if (request === "resume") assert.deepEqual(payload.parts, []);
+
       if (kind === "supported" || kind === "unknown" || kind === "failure") {
         assert.equal(payload.variant, "medium");
       } else {
         assert.equal(Object.hasOwn(payload, "variant"), false);
       }
+
       if (kind === "unset") assert.equal(inventoryCalls, 0);
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
@@ -448,23 +550,27 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       const sessionId = "variant-cache";
       const nativeEvents = asyncEventStream();
-      const inputs: Array<Record<string, unknown>> = [];
+      const inputs: Array<RecordedPromptInput> = [];
       let inventoryCalls = 0;
-      let variants: Record<string, object> = {};
+      let variants: TestReasoningVariants = {};
+
       const harness = yield* makeOpenCodeRuntimeHarness(
         sessionId,
         sessionId,
         {
           event: {
-            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+            subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
               options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+
               return { stream: nativeEvents.stream };
             },
           },
           provider: {
             list: async () => {
               inventoryCalls++;
+
               if (inventoryCalls === 1) throw new Error("inventory unavailable");
+
               return {
                 data: {
                   all: [{ id: "opencode", models: { "big-pickle": { variants } } }],
@@ -474,8 +580,9 @@ describe("OpenCodeAdapterV2", () => {
           },
           session: {
             create: async () => ({ data: { id: sessionId, time: { created: 1, updated: 1 } } }),
-            promptAsync: async (input: Record<string, unknown>) => {
+            promptAsync: async (input: RecordedPromptInput) => {
               inputs.push(input);
+
               return { data: true };
             },
           },
@@ -483,6 +590,7 @@ describe("OpenCodeAdapterV2", () => {
         {},
         { model: "opencode/big-pickle", options: [{ id: "variant", value: "medium" }] },
       );
+
       const submit = Effect.fnUntraced(function* () {
         yield* harness.startTurn();
         yield* Effect.promise(() =>
@@ -507,6 +615,7 @@ describe("OpenCodeAdapterV2", () => {
           Stream.take(1),
           Stream.runDrain,
         );
+
         return inputs.at(-1)!;
       });
 
@@ -526,18 +635,20 @@ describe("OpenCodeAdapterV2", () => {
       const nativeEvents = asyncEventStream();
       const catalogStarted = promiseGate<void>();
       const calls: string[] = [];
+
       const harness = yield* makeOpenCodeRuntimeHarness(
         sessionId,
         sessionId,
         {
           event: {
-            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+            subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
               options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+
               return { stream: nativeEvents.stream };
             },
           },
           provider: {
-            list: async (_input: unknown, { signal }: { signal: AbortSignal }) => {
+            list: async (_input: ProviderListInput, { signal }: { signal: AbortSignal }) => {
               calls.push("catalog");
               catalogStarted.resolve();
               await new Promise<void>((_resolve, reject) => {
@@ -550,6 +661,7 @@ describe("OpenCodeAdapterV2", () => {
                   { once: true },
                 );
               });
+
               return { data: { all: [] } };
             },
           },
@@ -558,13 +670,15 @@ describe("OpenCodeAdapterV2", () => {
             get: async () => ({ data: { id: sessionId, time: { created: 1, updated: 1 } } }),
             messages: async () => ({ data: [] }),
             children: async () => ({ data: [] }),
-            promptAsync: async (_input: unknown, { signal }: { signal: AbortSignal }) => {
+            promptAsync: async (_input: PromptAsyncInput, { signal }: { signal: AbortSignal }) => {
               signal.throwIfAborted();
               calls.push("prompt");
+
               return { data: true };
             },
             abort: async () => {
               calls.push("abort");
+
               return { data: true };
             },
           },
@@ -572,9 +686,11 @@ describe("OpenCodeAdapterV2", () => {
         {},
         { model: "opencode/big-pickle", options: [{ id: "variant", value: "medium" }] },
       );
+
       const start = yield* harness.startTurn().pipe(Effect.forkScoped);
       yield* Effect.promise(() => catalogStarted.promise);
       const activeTurn = yield* harness.awaitLatestTurn();
+
       const steer = (message: string) =>
         harness.runtime
           .steerTurn({
@@ -591,6 +707,7 @@ describe("OpenCodeAdapterV2", () => {
             },
           })
           .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+
       const firstSteer = yield* steer("first follow-up");
       const secondSteer = yield* steer("second follow-up");
       yield* TestClock.adjust("5 seconds");
@@ -639,6 +756,7 @@ describe("OpenCodeAdapterV2", () => {
   ])("reports readable and sanitized session and turn failures: $expected", (sample) =>
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
+
       const harness = yield* makeOpenCodeRuntimeHarness("provider-error", "root", {
         event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
         session: {
@@ -648,12 +766,15 @@ describe("OpenCodeAdapterV2", () => {
           children: async () => ({ data: [] }),
         },
       });
+
       yield* harness.startTurn();
+
       const received = yield* harness.events.pipe(
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runCollect,
         Effect.forkScoped,
       );
+
       yield* Effect.promise(() =>
         nativeEvents.push({
           type: "session.error",
@@ -671,6 +792,7 @@ describe("OpenCodeAdapterV2", () => {
   it.effect("classifies APIError 429 as a usage limit", () =>
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
+
       const harness = yield* makeOpenCodeRuntimeHarness("usage-limit", "root", {
         event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
         session: {
@@ -680,12 +802,15 @@ describe("OpenCodeAdapterV2", () => {
           children: async () => ({ data: [] }),
         },
       });
+
       yield* harness.startTurn();
+
       const received = yield* harness.events.pipe(
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runCollect,
         Effect.forkScoped,
       );
+
       yield* Effect.promise(() =>
         nativeEvents.push({
           type: "session.error",
@@ -702,9 +827,11 @@ describe("OpenCodeAdapterV2", () => {
           },
         }),
       );
+
       const terminal = (yield* Fiber.join(received)).find(
         (event) => event.type === "turn.terminal",
       );
+
       assert.equal(terminal?.status, "failed");
       assert.equal(terminal?.failure?.class, "usage_limit");
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
@@ -715,6 +842,7 @@ describe("OpenCodeAdapterV2", () => {
       const updates: Array<{ sessionID: string; permission: unknown }> = [];
       const fullAccess = runtimePolicy("full-access", { cwd: "/workspace" });
       const supervised = runtimePolicy("approval-required", { cwd: "/workspace" });
+
       const harness = yield* makeOpenCodeRuntimeHarness("policy-change", "root", {
         event: { subscribe: async () => ({ stream: asyncEventStream().stream }) },
         session: {
@@ -735,6 +863,7 @@ describe("OpenCodeAdapterV2", () => {
           }),
           update: async (input: { sessionID: string; permission: unknown }) => {
             updates.push(input);
+
             return { data: { id: input.sessionID, time: { created: 1, updated: 2 } } };
           },
           promptAsync: async () => ({ data: true }),
@@ -771,6 +900,7 @@ describe("OpenCodeAdapterV2", () => {
       const directories = new Map<string, string>();
       const prompted: string[] = [];
       let created = 0;
+
       const harness = yield* makeOpenCodeRuntimeHarness("worktree-handoff", "root", {
         event: { subscribe: async () => ({ stream: asyncEventStream().stream }) },
         session: {
@@ -778,6 +908,7 @@ describe("OpenCodeAdapterV2", () => {
             // The first session predates the handoff and lives in the repository root.
             const id = created++ === 0 ? "root" : `ses_worktree_${created}`;
             directories.set(id, id === "root" ? "/repo" : "/workspace");
+
             return {
               data: { id, directory: directories.get(id), time: { created: 1, updated: 1 } },
             };
@@ -794,6 +925,7 @@ describe("OpenCodeAdapterV2", () => {
           }),
           promptAsync: async ({ sessionID }: { sessionID: string }) => {
             prompted.push(sessionID);
+
             return { data: true };
           },
           abort: async () => ({ data: true }),
@@ -807,16 +939,19 @@ describe("OpenCodeAdapterV2", () => {
           }) => {
             assert.equal(input.url, "/experimental/control-plane/move-session");
             directories.set(input.body.sessionID, input.body.destination.directory);
+
             return { data: undefined };
           },
         },
       });
+
       assert.equal(directories.get("root"), "/repo");
 
       const resumed = yield* harness.runtime.resumeThread({
         providerThread: harness.providerThread,
         runtimePolicy: harness.policy,
       });
+
       yield* harness.startTurn("continue in the worktree", resumed);
 
       assert.equal(prompted.length, 1);
@@ -827,41 +962,49 @@ describe("OpenCodeAdapterV2", () => {
   it.effect("applies a changed runtime policy to existing subagent sessions", () =>
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
-      const push = (event: unknown) => Effect.promise(() => nativeEvents.push(event));
+      const push = (event: NativeTestEvent) => Effect.promise(() => nativeEvents.push(event));
+
       const updates: Array<{
         sessionID: string;
         permission: ReturnType<typeof openCodePermissionRules>;
       }> = [];
+
       const fullAccess = runtimePolicy("full-access", { cwd: "/workspace" });
       const supervised = runtimePolicy("approval-required", { cwd: "/workspace" });
       const root = "ses_root";
       const child = "ses_child";
       const taskDeny = { permission: "task", pattern: "*", action: "deny" as const };
+
       const nativePermissions = new Map<string, (typeof updates)[number]["permission"]>([
         [root, openCodePermissionRules(fullAccess)],
         [child, [taskDeny]],
       ]);
+
       let failNextChildUpdate = false;
+
       const harness = yield* makeOpenCodeRuntimeHarness("child-policy-change", root, {
         event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
         session: {
           create: async () => ({ data: { id: root, time: { created: 1, updated: 1 } } }),
-          get: async ({ sessionID }: { sessionID: string }) => ({
-            data: {
+          get: async ({ sessionID }: { sessionID: string }) => {
+            const session = {
               id: sessionID,
               directory: "/workspace",
-              ...(sessionID === child ? { parentID: root } : {}),
               permission: nativePermissions.get(sessionID),
               time: { created: 1, updated: 1 },
-            },
-          }),
+            };
+
+            return { data: sessionID === child ? { ...session, parentID: root } : session };
+          },
           update: async (input: (typeof updates)[number]) => {
             if (input.sessionID === child && failNextChildUpdate) {
               failNextChildUpdate = false;
               throw new Error("child update failed");
             }
+
             updates.push(input);
             nativePermissions.set(input.sessionID, input.permission);
+
             return { data: { id: input.sessionID, time: { created: 1, updated: 2 } } };
           },
           promptAsync: async () => ({ data: true }),
@@ -912,12 +1055,14 @@ describe("OpenCodeAdapterV2", () => {
       assert.equal(permissionAction(nativePermissions.get(child)!, "bash"), "allow");
 
       failNextChildUpdate = true;
+
       const failed = yield* Effect.exit(
         harness.runtime.resumeThread({
           providerThread: harness.providerThread,
           runtimePolicy: supervised,
         }),
       );
+
       assert.isTrue(Exit.isFailure(failed));
       yield* harness.runtime.resumeThread({
         providerThread: harness.providerThread,
@@ -934,6 +1079,7 @@ describe("OpenCodeAdapterV2", () => {
       Effect.gen(function* () {
         const nativeEvents = asyncEventStream();
         let promptId = "";
+
         const harness = yield* makeOpenCodeRuntimeHarness(`usage-${ending}`, "root", {
           event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
           provider: {
@@ -952,18 +1098,22 @@ describe("OpenCodeAdapterV2", () => {
             create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
             promptAsync: async (input: { messageID: string }) => {
               promptId = input.messageID;
+
               return { data: true };
             },
             abort: async () => ({ data: true }),
             children: async () => ({ data: [] }),
           },
         });
+
         yield* harness.startTurn();
+
         const received = yield* harness.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runCollect,
           Effect.forkScoped,
         );
+
         yield* Effect.promise(() =>
           nativeEvents.push({
             type: "message.updated",
@@ -973,6 +1123,7 @@ describe("OpenCodeAdapterV2", () => {
             },
           }),
         );
+
         const step = (id: string, messageID = "assistant") => ({
           type: "message.part.updated",
           properties: {
@@ -987,6 +1138,7 @@ describe("OpenCodeAdapterV2", () => {
             },
           },
         });
+
         if (ending !== "unavailable") {
           yield* Effect.promise(() => nativeEvents.push(step("one")));
           yield* Effect.promise(() =>
@@ -1027,6 +1179,7 @@ describe("OpenCodeAdapterV2", () => {
           );
           yield* Effect.promise(() => nativeEvents.push(step("old", "old-assistant")));
         }
+
         if (ending === "failed") {
           yield* Effect.promise(() =>
             nativeEvents.push({
@@ -1051,6 +1204,7 @@ describe("OpenCodeAdapterV2", () => {
             }),
           );
         }
+
         const events = yield* Fiber.join(received);
         const completed = events.findLast((event) => event.type === "provider_turn.updated");
         assert.deepEqual(
@@ -1068,6 +1222,7 @@ describe("OpenCodeAdapterV2", () => {
                 hasSubagents: false,
               },
         );
+
         // The thread's context window reads tokenUsage: the last step's context fill.
         if (ending === "completed") {
           assert.equal(completed?.providerTurn.tokenUsage?.usedTokens, 22);
@@ -1081,28 +1236,34 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
       let promptId = "";
+
       const harness = yield* makeOpenCodeRuntimeHarness("context-overflow", "root", {
         event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
         session: {
           create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
           promptAsync: async (input: { messageID: string }) => {
             promptId = input.messageID;
+
             return { data: true };
           },
           abort: async () => ({ data: true }),
           children: async () => ({ data: [] }),
         },
       });
+
       yield* harness.startTurn();
+
       const received = yield* harness.events.pipe(
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runCollect,
         Effect.forkScoped,
       );
+
       const status = (type: "busy" | "idle") => ({
         type: "session.status",
         properties: { sessionID: "root", status: { type } },
       });
+
       yield* Effect.promise(() =>
         nativeEvents.push({
           type: "message.updated",
@@ -1183,6 +1344,7 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
       let promptId = "";
+
       const harness = yield* makeOpenCodeRuntimeHarness("compaction-usage", "root", {
         event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
         session: {
@@ -1192,28 +1354,34 @@ describe("OpenCodeAdapterV2", () => {
           }),
           promptAsync: async (input: { messageID: string }) => {
             promptId = input.messageID;
+
             return { data: true };
           },
           abort: async () => ({ data: true }),
           children: async () => ({ data: [] }),
         },
       });
+
       const inherited = yield* harness.runtime.resumeThread({
         providerThread: {
           ...harness.providerThread,
           contextUsage: { usedTokens: 150_000, maxTokens: 160_000 },
         },
       });
+
       const received = yield* harness.events.pipe(
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runCollect,
         Effect.forkScoped,
       );
+
       yield* harness.startTurn("hello", inherited);
+
       const status = (type: "busy" | "idle") => ({
         type: "session.status",
         properties: { sessionID: "root", status: { type } },
       });
+
       yield* Effect.promise(() =>
         nativeEvents.push({
           type: "message.updated",
@@ -1255,14 +1423,18 @@ describe("OpenCodeAdapterV2", () => {
       yield* Effect.promise(() => nativeEvents.push(status("idle")));
 
       const events = Array.from(yield* Fiber.join(received));
+
       const usage = events.flatMap((event) =>
         event.type === "provider_thread.updated" ? [event.providerThread.contextUsage] : [],
       );
+
       assert.isNull(usage.at(-1));
+
       const settled = events.findLast(
         (event) =>
           event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
       );
+
       assert.isUndefined(
         settled?.type === "provider_turn.updated" ? settled.providerTurn.tokenUsage : "missing",
       );
@@ -1272,6 +1444,7 @@ describe("OpenCodeAdapterV2", () => {
   it.effect("fails an explicit compaction that OpenCode reports as a context overflow", () =>
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
+
       const harness = yield* makeOpenCodeRuntimeHarness("compact-overflow", "root", {
         event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
         session: {
@@ -1287,15 +1460,18 @@ describe("OpenCodeAdapterV2", () => {
                 },
               },
             });
+
             return { data: true };
           },
         },
       });
+
       const received = yield* harness.events.pipe(
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runCollect,
         Effect.forkScoped,
       );
+
       yield* harness.startTurn("/compact");
 
       const events = Array.from(yield* Fiber.join(received));
@@ -1317,6 +1493,7 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
       let delivered: unknown;
+
       const harness = yield* makeOpenCodeRuntimeHarness("question-flags", "root", {
         event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
         session: {
@@ -1326,13 +1503,16 @@ describe("OpenCodeAdapterV2", () => {
           children: async () => ({ data: [] }),
         },
         question: {
-          reply: async (input: unknown) => {
+          reply: async (input: QuestionReplyInput) => {
             delivered = input;
+
             return { data: true };
           },
         },
       });
+
       yield* harness.startTurn();
+
       const received = yield* harness.events.pipe(
         Stream.filter(
           (event) =>
@@ -1343,6 +1523,7 @@ describe("OpenCodeAdapterV2", () => {
         Stream.runCollect,
         Effect.forkScoped,
       );
+
       yield* Effect.promise(() =>
         nativeEvents.push({
           type: "question.asked",
@@ -1372,6 +1553,7 @@ describe("OpenCodeAdapterV2", () => {
       const item = events.find((event) => event.type === "turn_item.updated");
       const request = events.find((event) => event.type === "runtime_request.updated");
       assert.equal(item?.type, "turn_item.updated");
+
       if (
         item?.type !== "turn_item.updated" ||
         item.turnItem.type !== "user_input_request" ||
@@ -1394,10 +1576,12 @@ describe("OpenCodeAdapterV2", () => {
       Effect.gen(function* () {
         const nativeEvents = asyncEventStream();
         const nativeSessionId = "native-opencode-tool-lifecycle";
+
         const harness = yield* makeOpenCodeRuntimeHarness("tool-lifecycle", nativeSessionId, {
           event: {
-            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+            subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
               options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+
               return { stream: nativeEvents.stream };
             },
           },
@@ -1408,7 +1592,9 @@ describe("OpenCodeAdapterV2", () => {
             promptAsync: async () => ({ data: true }),
           },
         });
+
         yield* harness.startTurn();
+
         const received = yield* harness.events.pipe(
           Stream.takeUntil(
             (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
@@ -1416,6 +1602,7 @@ describe("OpenCodeAdapterV2", () => {
           Stream.runCollect,
           Effect.forkScoped,
         );
+
         const states = [
           { status: "pending", input: { command: "pwd" }, raw: "" },
           {
@@ -1453,9 +1640,11 @@ describe("OpenCodeAdapterV2", () => {
             time: { start: 6, end: 7 },
           },
         ] satisfies ReadonlyArray<ToolPart["state"]>;
+
         for (const state of states) {
           const callID =
             state.status === "error" ? `call-ended-${state.time.start}` : "call-working";
+
           yield* Effect.promise(() =>
             nativeEvents.push({
               type: "message.part.updated",
@@ -1474,6 +1663,7 @@ describe("OpenCodeAdapterV2", () => {
             }),
           );
         }
+
         for (const error of ["Task cancelled", "Task failed"]) {
           yield* Effect.promise(() =>
             nativeEvents.push({
@@ -1502,6 +1692,7 @@ describe("OpenCodeAdapterV2", () => {
             }),
           );
         }
+
         yield* Effect.promise(() =>
           nativeEvents.push({
             type: "message.part.updated",
@@ -1594,9 +1785,11 @@ describe("OpenCodeAdapterV2", () => {
           }),
         );
         const events = yield* Fiber.join(received);
+
         const items = events.flatMap((event) =>
           event.type === "turn_item.updated" ? [event.turnItem] : [],
         );
+
         const commands = items.filter((item) => item.type === "command_execution");
         assert.deepEqual(
           commands.map((item) => item.status),
@@ -1689,7 +1882,7 @@ describe("OpenCodeAdapterV2", () => {
     ({ state, end }) =>
       Effect.gen(function* () {
         const nativeEvents = asyncEventStream();
-        const push = (event: unknown) => Effect.promise(() => nativeEvents.push(event));
+        const push = (event: NativeTestEvent) => Effect.promise(() => nativeEvents.push(event));
         const root = "ses_root";
         const promptIds: Array<string> = [];
         const aborted: Array<string> = [];
@@ -1705,20 +1898,23 @@ describe("OpenCodeAdapterV2", () => {
         const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
         const sessionScope = yield* Scope.make();
         yield* Effect.addFinalizer(() => Scope.close(sessionScope, Exit.void));
+
         const harness = yield* makeOpenCodeRuntimeHarness(
           "root-background-wake",
           root,
           {
             event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
             permission: {
-              reply: async (input: unknown) => {
+              reply: async (input: PermissionReplyInput) => {
                 replies.push(input);
+
                 return { data: true };
               },
             },
             question: {
-              reply: async (input: unknown) => {
+              reply: async (input: QuestionReplyInput) => {
                 replies.push(input);
+
                 return { data: true };
               },
             },
@@ -1726,6 +1922,7 @@ describe("OpenCodeAdapterV2", () => {
               list: async () => {
                 routeStarted.resolve();
                 await routeFinished.promise;
+
                 return { data: { all: [] } };
               },
             },
@@ -1736,21 +1933,23 @@ describe("OpenCodeAdapterV2", () => {
                   routeStarted.resolve();
                   await routeFinished.promise;
                 }
+
+                const session = { id: input.sessionID, time: { created: 1, updated: 1 } };
+
                 return {
-                  data: {
-                    id: input.sessionID,
-                    ...(input.sessionID === "ses_held_child" ? { parentID: root } : {}),
-                    time: { created: 1, updated: 1 },
-                  },
+                  data:
+                    input.sessionID === "ses_held_child" ? { ...session, parentID: root } : session,
                 };
               },
               summarize: async () => {
                 summaries++;
+
                 return { data: true };
               },
               promptAsync: async (input: { messageID: string }) => {
                 submittedWhileAborting ||= aborting;
                 promptIds.push(input.messageID);
+
                 return { data: true };
               },
               messages: async () => ({ data: [] }),
@@ -1759,10 +1958,12 @@ describe("OpenCodeAdapterV2", () => {
               }),
               update: async () => {
                 if (end === "policy-failure") throw new Error("permission update failed");
+
                 return { data: { id: root } };
               },
               abort: async (input: { sessionID: string }) => {
                 aborted.push(input.sessionID);
+
                 if (
                   input.sessionID === root &&
                   (end === "stop" ||
@@ -1778,8 +1979,10 @@ describe("OpenCodeAdapterV2", () => {
                   abortStarted.resolve();
                   await abortFinished.promise;
                   aborting = false;
+
                   if (end?.endsWith("failure")) throw new Error("root abort failed");
                 }
+
                 return { data: true };
               },
             },
@@ -1796,6 +1999,7 @@ describe("OpenCodeAdapterV2", () => {
             take: Effect.never,
           }),
         );
+
         const user = (id: string) => ({
           type: "message.updated",
           properties: {
@@ -1803,10 +2007,12 @@ describe("OpenCodeAdapterV2", () => {
             info: { id, sessionID: root, role: "user", time: { created: 1 } },
           },
         });
+
         const status = (type: "busy" | "idle") => ({
           type: "session.status",
           properties: { sessionID: root, status: { type } },
         });
+
         const assistant = (completed: boolean) => ({
           type: "message.updated",
           properties: {
@@ -1820,18 +2026,22 @@ describe("OpenCodeAdapterV2", () => {
             },
           },
         });
+
         const awaitTerminal = harness.events.pipe(
           Stream.filter((event) => event.type === "turn.terminal"),
           Stream.take(1),
           Stream.runDrain,
         );
+
         yield* harness.startTurn();
         yield* push(user(promptIds[0]!));
         yield* push(status("busy"));
+
         if (state === "settled") {
           yield* push(status("idle"));
           yield* awaitTerminal;
         }
+
         assert.equal(offers.length, 0, "foreground admission must not offer a continuation");
         const before = yield* harness.awaitTurns((turns) => turns.length > 0);
         assert.equal(before.length, 1);
@@ -1854,10 +2064,12 @@ describe("OpenCodeAdapterV2", () => {
             },
           },
         });
+
         const nativeError = (name = "UnknownError") => ({
           type: "session.error",
           properties: { sessionID: root, error: { name, data: { message: "wake failed" } } },
         });
+
         if (
           end === "foreground-before-status-idle" ||
           end === "foreground-before-session-idle" ||
@@ -1866,6 +2078,7 @@ describe("OpenCodeAdapterV2", () => {
           end === "stop-before-error"
         ) {
           const stopping = end.startsWith("stop");
+
           const starting = yield* (
             stopping
               ? harness.runtime.interruptTurn({
@@ -1875,6 +2088,7 @@ describe("OpenCodeAdapterV2", () => {
                 })
               : harness.startTurn("follow up")
           ).pipe(Effect.exit, Effect.forkScoped);
+
           yield* TestClock.adjust(0);
           yield* push(
             end.endsWith("error")
@@ -1887,10 +2101,13 @@ describe("OpenCodeAdapterV2", () => {
           yield* TestClock.adjust("10 seconds");
           assert.isTrue(Exit.isSuccess(yield* Fiber.join(starting)));
           assert.equal(promptIds.length, stopping ? 1 : 2);
+
           return;
         }
+
         if (end === "foreground-before-busy" || end === "foreground-before-busy-timeout") {
           let returned = false;
+
           const starting = yield* harness.startTurn("follow up").pipe(
             Effect.exit,
             Effect.tap(() =>
@@ -1900,8 +2117,10 @@ describe("OpenCodeAdapterV2", () => {
             ),
             Effect.forkScoped,
           );
+
           yield* TestClock.adjust(0);
           assert.equal(promptIds.length, 1, "foreground waits for native registration");
+
           if (end === "foreground-before-busy") {
             yield* push(status("busy"));
             assert.equal(promptIds.length, 1, "foreground cannot join a registering wake");
@@ -1918,8 +2137,10 @@ describe("OpenCodeAdapterV2", () => {
             assert.isTrue(Exit.isSuccess(yield* Fiber.join(starting)));
             assert.equal(promptIds.length, 2, "the foreground prompt submits normally");
           }
+
           return;
         }
+
         if (end === "stop-before-busy-timeout") {
           const stopping = yield* harness.runtime
             .interruptTurn({
@@ -1928,6 +2149,7 @@ describe("OpenCodeAdapterV2", () => {
               requestRuntimeRestart: true,
             })
             .pipe(Effect.exit, Effect.forkScoped);
+
           yield* TestClock.adjust("10 seconds");
           assert.isTrue(Exit.isSuccess(yield* Fiber.join(stopping)));
           assert.deepEqual(
@@ -1938,8 +2160,10 @@ describe("OpenCodeAdapterV2", () => {
           assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
           yield* harness.startTurn("after uncertain cancellation");
           assert.equal(promptIds.length, 2, "a never-run saved message does not break the session");
+
           return;
         }
+
         if (end === "stop-before-busy") {
           const stopping = yield* harness.runtime
             .interruptTurn({
@@ -1948,6 +2172,7 @@ describe("OpenCodeAdapterV2", () => {
               requestRuntimeRestart: true,
             })
             .pipe(Effect.forkScoped);
+
           yield* TestClock.adjust(0);
           assert.deepEqual(aborted, [], "abort waits for native prompt registration");
           yield* push(status("busy"));
@@ -1955,8 +2180,10 @@ describe("OpenCodeAdapterV2", () => {
           assert.deepEqual(aborted, [root, "ses_descendant"]);
           assert.equal(offers.length, 0, "a stopped registering prompt must not offer a wake");
           assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
+
           return;
         }
+
         if (end === "idle-only" || end === "error-only") {
           yield* push(
             end === "idle-only"
@@ -1972,8 +2199,10 @@ describe("OpenCodeAdapterV2", () => {
           assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
           yield* push(status("busy"));
           assert.equal(offers.length, 0, "a terminal-only update cannot offer a wake");
+
           return;
         }
+
         yield* push(
           end === "retry-registration"
             ? {
@@ -1985,10 +2214,12 @@ describe("OpenCodeAdapterV2", () => {
               }
             : status("busy"),
         );
+
         if (end === "retry-registration") {
           yield* push(status("busy"));
           yield* push(status("busy"));
         }
+
         if (end === "foreground-error" || end === "foreground-overflow") {
           const starting = yield* harness.startTurn("follow up").pipe(Effect.forkScoped);
           yield* TestClock.adjust(0);
@@ -1999,8 +2230,10 @@ describe("OpenCodeAdapterV2", () => {
           yield* Fiber.join(starting);
           assert.equal(promptIds.length, 1, "failed waiting foreground cannot submit");
           yield* harness.awaitLatestTurn((turn) => turn.status === "failed");
+
           return;
         }
+
         if (end === "catalog-live" || end === "catalog-replay") {
           yield* push(assistant(false));
           yield* push({
@@ -2017,27 +2250,38 @@ describe("OpenCodeAdapterV2", () => {
               },
             },
           });
+
           if (end === "catalog-replay") yield* push(status("idle"));
+
           const starting = yield* harness
             .startTurn("", undefined, undefined, false, "catalog", {})
             .pipe(Effect.exit, Effect.forkScoped);
+
           if (end === "catalog-live") yield* Fiber.join(starting);
+
           const idle =
             end === "catalog-live" ? yield* push(status("idle")).pipe(Effect.forkScoped) : null;
+
           yield* Effect.promise(() => routeStarted.promise);
           yield* TestClock.adjust("10 seconds");
+
           if (idle !== null) yield* Fiber.join(idle);
           else yield* Fiber.join(starting);
+
           const events = yield* harness.events.pipe(
             Stream.takeUntil((event) => event.type === "turn.terminal"),
             Stream.runCollect,
           );
+
           assert.equal(events.find((event) => event.type === "turn.terminal")?.status, "completed");
           const turn = yield* harness.awaitLatestTurn((turn) => turn.completedAt !== null);
           assert.equal(turn.status, "completed");
+
           return;
         }
+
         assert.equal(offers.length, state === "settled" ? 1 : 0, "only a settled root needs a run");
+
         if (end === "no-wake-continuation") {
           yield* offers[0]!.onRunEndedWithoutStarting!();
           yield* harness.startTurn("", undefined, undefined, false, "no-wake", {});
@@ -2045,8 +2289,10 @@ describe("OpenCodeAdapterV2", () => {
           const turn = yield* harness.awaitLatestTurn((turn) => turn.completedAt !== null);
           assert.equal(turn.status, "completed");
           assert.equal(promptIds.length, 1);
+
           return;
         }
+
         if (end === "compact-takeover") {
           const starting = yield* harness.startTurn("/compact").pipe(Effect.forkScoped);
           yield* TestClock.adjust(0);
@@ -2056,8 +2302,10 @@ describe("OpenCodeAdapterV2", () => {
           yield* awaitTerminal;
           assert.equal(summaries, 1);
           assert.equal(promptIds.length, 1);
+
           return;
         }
+
         if (end === "idle-during-abort-failure" || end === "overflow-during-abort-failure") {
           const stopping = yield* harness.runtime
             .interruptTurn({
@@ -2066,6 +2314,7 @@ describe("OpenCodeAdapterV2", () => {
               requestRuntimeRestart: true,
             })
             .pipe(Effect.exit, Effect.forkScoped);
+
           yield* Effect.promise(() => abortStarted.promise);
           // OpenCode stays busy and auto-compacts after an overflow, so it proves nothing stopped.
           yield* push(
@@ -2078,8 +2327,10 @@ describe("OpenCodeAdapterV2", () => {
           const next = yield* harness.startTurn("after native idle").pipe(Effect.exit);
           assert.equal(Exit.isSuccess(next), end === "idle-during-abort-failure");
           assert.equal(promptIds.length, end === "idle-during-abort-failure" ? 2 : 1);
+
           return;
         }
+
         if (end === "held-requests") {
           yield* push({
             type: "session.created",
@@ -2202,11 +2453,14 @@ describe("OpenCodeAdapterV2", () => {
               ],
             },
           });
+
           const beforeAdmission = yield* harness.runtime.readThreadSnapshot({
             providerThread: harness.providerThread,
           });
+
           assert.equal(beforeAdmission.runtimeRequests.length, 0);
           yield* harness.startTurn("", undefined, undefined, false, "held", {});
+
           const events = yield* harness.events.pipe(
             Stream.takeUntil(
               (event) =>
@@ -2215,6 +2469,7 @@ describe("OpenCodeAdapterV2", () => {
             ),
             Stream.runCollect,
           );
+
           assert.isTrue(
             events.some(
               (event) =>
@@ -2237,6 +2492,7 @@ describe("OpenCodeAdapterV2", () => {
               (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
             ),
           );
+
           for (const event of events) {
             if (event.type !== "runtime_request.updated") continue;
             yield* harness.runtime.respondToRuntimeRequest(
@@ -2245,20 +2501,25 @@ describe("OpenCodeAdapterV2", () => {
                 : { requestId: event.runtimeRequest.id, decision: "accept" },
             );
           }
+
           assert.equal(replies.length, 2);
           yield* push(status("idle"));
           yield* awaitTerminal;
           assert.equal(promptIds.length, 1);
+
           return;
         }
+
         if (end === "retry-registration") {
           assert.equal(offers.length, 1);
           yield* push(status("idle"));
           yield* harness.startTurn("", undefined, undefined, false, "retry-wake", {});
           yield* awaitTerminal;
           assert.equal(promptIds.length, 1);
+
           return;
         }
+
         if (end === "invalid-continuation" || end === "policy-failure") {
           const failed = yield* harness
             .startTurn(
@@ -2272,14 +2533,17 @@ describe("OpenCodeAdapterV2", () => {
               { model: end === "invalid-continuation" ? "invalid" : "anthropic/claude-sonnet" },
             )
             .pipe(Effect.exit);
+
           assert.isTrue(Exit.isFailure(failed));
           assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
           assert.deepEqual(aborted, [root, "ses_descendant"]);
           assert.isTrue(
             Option.isNone(yield* offers[0]!.dispatchIfCurrent!(Effect.succeed("stale"))),
           );
+
           return;
         }
+
         if (end === "stop-busy-failure" || end === "cancelled-busy-failure") {
           const stopping = yield* (
             end === "stop-busy-failure"
@@ -2290,16 +2554,20 @@ describe("OpenCodeAdapterV2", () => {
                 })
               : offers[0]!.onRunEndedWithoutStarting!()
           ).pipe(Effect.exit, Effect.forkScoped);
+
           yield* Effect.promise(() => abortStarted.promise);
           abortFinished.resolve();
           const stopped = yield* Fiber.join(stopping);
           assert.equal(Exit.isFailure(stopped), end === "stop-busy-failure");
+
           const replacement = yield* harness
             .startTurn("replacement", undefined, undefined, false, "replacement")
             .pipe(Effect.exit);
+
           assert.isTrue(Exit.isFailure(replacement), "uncertain native work requires reconnect");
           assert.equal(promptIds.length, 1, "replacement cannot join the surviving native loop");
           assert.deepEqual(aborted, [root, "ses_descendant"]);
+
           const events = yield* harness.events.pipe(
             Stream.takeUntil(
               (event) =>
@@ -2308,6 +2576,7 @@ describe("OpenCodeAdapterV2", () => {
             ),
             Stream.runCollect,
           );
+
           assert.isTrue(
             events.some(
               (event) =>
@@ -2317,8 +2586,10 @@ describe("OpenCodeAdapterV2", () => {
             ),
           );
           assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
+
           return;
         }
+
         if (end === "replay-continuation-timeout" || end === "replay-foreground-timeout") {
           yield* push({
             type: "message.part.updated",
@@ -2341,6 +2612,7 @@ describe("OpenCodeAdapterV2", () => {
               },
             },
           });
+
           const starting = yield* harness
             .startTurn(
               end === "replay-foreground-timeout" ? "follow up" : "",
@@ -2351,6 +2623,7 @@ describe("OpenCodeAdapterV2", () => {
               end === "replay-continuation-timeout" ? {} : undefined,
             )
             .pipe(Effect.exit, Effect.forkScoped);
+
           yield* Effect.promise(() => routeStarted.promise);
           yield* TestClock.adjust("10 seconds");
           assert.isTrue(Exit.isFailure(yield* Fiber.join(starting)));
@@ -2360,10 +2633,12 @@ describe("OpenCodeAdapterV2", () => {
           const replacement = yield* harness.startTurn("replacement").pipe(Effect.exit);
           assert.isTrue(Exit.isFailure(replacement), "incomplete replay requires reconnect");
           assert.equal(promptIds.length, 1, "failed replay cannot submit a foreground prompt");
+
           const events = yield* harness.events.pipe(
             Stream.takeUntil((event) => event.type === "turn.terminal"),
             Stream.runCollect,
           );
+
           assert.isTrue(
             events.some(
               (event) =>
@@ -2387,8 +2662,10 @@ describe("OpenCodeAdapterV2", () => {
             [root, "ses_descendant"],
             "stale callbacks cannot repeat cleanup",
           );
+
           return;
         }
+
         if (end === "routing-stalled") {
           const routing = yield* push({
             type: "question.asked",
@@ -2404,11 +2681,13 @@ describe("OpenCodeAdapterV2", () => {
               ],
             },
           }).pipe(Effect.forkScoped);
+
           yield* Effect.promise(() => routeStarted.promise);
           const stopping = yield* offers[0]!.onRunEndedWithoutStarting!().pipe(Effect.forkScoped);
           yield* TestClock.adjust(0);
           const cleanedBeforeRoutingCompleted = [...aborted];
           let foregroundReturned = false;
+
           const foreground = yield* harness
             .startTurn("after Stop", undefined, undefined, false, "after-stop")
             .pipe(
@@ -2420,6 +2699,7 @@ describe("OpenCodeAdapterV2", () => {
               ),
               Effect.forkScoped,
             );
+
           yield* TestClock.adjust("10 seconds");
           assert.isFalse(foregroundReturned, "foreground installation waits for routing");
           routeFinished.resolve();
@@ -2437,8 +2717,10 @@ describe("OpenCodeAdapterV2", () => {
             "slow routing delays events without breaking the session",
           );
           assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
+
           return;
         }
+
         if (end === "owned-exit" || end === "failed-stream") {
           if (end === "owned-exit") yield* Deferred.succeed(nativeExit, 1);
           else nativeEvents.close();
@@ -2458,13 +2740,16 @@ describe("OpenCodeAdapterV2", () => {
           assert.isTrue(
             Option.isNone(yield* offers[0]!.dispatchIfCurrent!(Effect.succeed("stale"))),
           );
+
           return;
         }
+
         if (end === "closed") {
           yield* Scope.close(sessionScope, Exit.void);
           const replacementEvents = asyncEventStream();
           const replacementAborts: string[] = [];
           const replacementOffers: ProviderContinuationRequests.ProviderContinuationRequest[] = [];
+
           const replacement = yield* makeOpenCodeRuntimeHarness(
             "replacement-root",
             "ses_replacement",
@@ -2495,6 +2780,7 @@ describe("OpenCodeAdapterV2", () => {
                 children: async () => ({ data: [] }),
                 abort: async (input: { sessionID: string }) => {
                   replacementAborts.push(input.sessionID);
+
                   return { data: true };
                 },
               },
@@ -2508,9 +2794,11 @@ describe("OpenCodeAdapterV2", () => {
               take: Effect.never,
             }),
           );
+
           const resumed = yield* replacement.runtime.resumeThread({
             providerThread: harness.providerThread,
           });
+
           yield* replacement.startTurn("replacement", resumed);
           yield* Effect.promise(() => replacementEvents.push(user("msg_background_result")));
           yield* Effect.promise(() => replacementEvents.push(status("busy")));
@@ -2534,18 +2822,22 @@ describe("OpenCodeAdapterV2", () => {
           );
           const replacementTurn = yield* replacement.awaitLatestTurn();
           assert.equal(replacementTurn.status, "running");
+
           return;
         }
+
         const foreground =
           end === "foreground" || end === "foreground-stop" || end === "foreground-eof"
             ? yield* harness
                 .startTurn("follow up", undefined, undefined, false, "next")
                 .pipe(Effect.forkScoped)
             : null;
+
         if (foreground !== null) {
           yield* TestClock.adjust(0);
           assert.equal(promptIds.length, 1, "foreground prompt waits for the old native loop");
         }
+
         yield* push(assistant(false));
         yield* push({
           type: "message.part.updated",
@@ -2563,6 +2855,7 @@ describe("OpenCodeAdapterV2", () => {
           },
         });
         yield* push(assistant(true));
+
         if (end === "foreground-stop" || end === "foreground-eof") {
           if (end === "foreground-eof") nativeEvents.close();
           else {
@@ -2573,33 +2866,44 @@ describe("OpenCodeAdapterV2", () => {
               requestRuntimeRestart: true,
             });
           }
+
           if (foreground !== null) yield* Fiber.join(foreground);
           assert.equal(
             promptIds.length,
             1,
             "cancelled or failed waiting foreground must never submit",
           );
+
           return;
         }
+
         if (end === "foreground-buffered-error") yield* push(nativeError());
         yield* push(status("idle"));
         yield* push({ type: "session.idle", properties: { sessionID: root } });
+
         if (foreground !== null) yield* Fiber.join(foreground);
+
         if (end === "foreground-reemitted") {
           yield* push(user("msg_background_result"));
           yield* harness.startTurn("follow up", undefined, undefined, false, "next");
           assert.equal(promptIds.length, 2, "a re-sent saved message is not a later execution");
+
           return;
         }
+
         if (end === "foreground-second-busy" || end === "foreground-second-saved") {
           yield* push(user("msg_second_background_result"));
+
           // A saved user message registers before OpenCode reports busy.
           if (end === "foreground-second-busy") yield* push(status("busy"));
+
           const starting = yield* harness
             .startTurn("follow up", undefined, undefined, false, "next")
             .pipe(Effect.forkScoped);
+
           yield* TestClock.adjust(0);
           assert.equal(promptIds.length, 1, "foreground waits for the later buffered execution");
+
           if (end === "foreground-second-saved") {
             yield* push(status("busy"));
             yield* push({
@@ -2617,16 +2921,20 @@ describe("OpenCodeAdapterV2", () => {
             });
             assert.equal(promptIds.length, 1, "the later execution's reply cannot release it");
           }
+
           yield* push(status("idle"));
           yield* Fiber.join(starting);
           assert.equal(promptIds.length, 2);
+
           if (end === "foreground-second-saved") {
             yield* push({ type: "session.idle", properties: { sessionID: root } });
             // An earlier reply cannot admit the foreground prompt.
             yield* harness.awaitLatestTurn((turn) => turn.status === "running");
           }
+
           return;
         }
+
         if (end === "sequential" || end === "sequential-buffered") {
           const secondResult = Effect.gen(function* () {
             yield* push(user("msg_second_background_result"));
@@ -2648,17 +2956,21 @@ describe("OpenCodeAdapterV2", () => {
             });
             yield* push(status("idle"));
           });
+
           // Both results can settle before the first continuation is admitted.
           if (end === "sequential-buffered") yield* secondResult;
           yield* harness.startTurn("", undefined, undefined, false, "wake-one", {});
           yield* awaitTerminal;
+
           if (end === "sequential") yield* secondResult;
           assert.equal(offers.length, 2, "completed sequential wakes each offer once");
           yield* harness.startTurn("", undefined, undefined, false, "wake-two", {});
+
           const events = yield* harness.events.pipe(
             Stream.takeUntil((event) => event.type === "turn.terminal"),
             Stream.runCollect,
           );
+
           const terminal = events.find((event) => event.type === "turn.terminal");
           assert.isTrue(
             events.some(
@@ -2670,15 +2982,19 @@ describe("OpenCodeAdapterV2", () => {
             ),
           );
           assert.equal(promptIds.length, 1, "continuations never submit another prompt");
+
           const turns = yield* harness.awaitTurns(
             (turns) => turns.length === 3 && turns.every((turn) => turn.completedAt !== null),
           );
+
           assert.deepEqual(
             turns.map((turn) => turn.status),
             ["completed", "completed", "completed"],
           );
+
           return;
         }
+
         if (
           end === "foreground-buffered" ||
           end === "foreground-buffered-error" ||
@@ -2719,6 +3035,7 @@ describe("OpenCodeAdapterV2", () => {
           });
           yield* push(status("idle"));
         }
+
         if (
           end === "foreground" ||
           end === "foreground-buffered" ||
@@ -2728,6 +3045,7 @@ describe("OpenCodeAdapterV2", () => {
             Stream.takeUntil((event) => event.type === "turn.terminal"),
             Stream.runCollect,
           );
+
           const terminal = Array.from(events).find((event) => event.type === "turn.terminal");
           assert.equal(terminal?.status, "completed");
           assert.isTrue(
@@ -2755,13 +3073,16 @@ describe("OpenCodeAdapterV2", () => {
           yield* push(status("idle"));
           yield* push({ type: "session.idle", properties: { sessionID: root } });
         }
+
         assert.equal(
           offers.length,
           state === "settled" ? 1 : 0,
           "duplicate message and idle events must not offer twice",
         );
         const offer = offers[0];
+
         if (offer?.dispatchIfCurrent === undefined) return;
+
         if (
           end === "stop" ||
           end === "cancelled" ||
@@ -2777,20 +3098,25 @@ describe("OpenCodeAdapterV2", () => {
                 })
               : offer.onRunEndedWithoutStarting!()
           ).pipe(Effect.exit, Effect.forkScoped);
+
           yield* Effect.promise(() => abortStarted.promise);
+
           const replacement = yield* harness
             .startTurn("replacement", undefined, undefined, false, "replacement")
             .pipe(Effect.exit, Effect.forkScoped);
+
           const submittedDuringAbort = yield* TestClock.adjust(0).pipe(
             Effect.andThen(Effect.sync(() => promptIds.length)),
             Effect.ensuring(Effect.sync(() => abortFinished.resolve())),
           );
+
           const stopped = yield* Fiber.join(stopping);
           assert.equal(Exit.isFailure(stopped), end === "stop-failure");
           assert.isTrue(Exit.isSuccess(yield* Fiber.join(replacement)));
           assert.isFalse(submittedWhileAborting, "old abort cannot target replacement work");
           assert.equal(submittedDuringAbort, 1, "replacement waits for native cleanup");
         }
+
         assert.deepEqual(
           aborted,
           end === "foreground" ||
@@ -2820,11 +3146,12 @@ describe("OpenCodeAdapterV2", () => {
   ])("keeps a background task's subagent running until its child $case", ({ ending, outcome }) =>
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
-      const push = (event: unknown) => Effect.promise(() => nativeEvents.push(event));
+      const push = (event: NativeTestEvent) => Effect.promise(() => nativeEvents.push(event));
       const root = "ses_root";
       const child = "ses_child";
       let promptId = "";
       const aborted: Array<string> = [];
+
       const harness = yield* makeOpenCodeRuntimeHarness("background-child", root, {
         event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
         session: {
@@ -2835,12 +3162,15 @@ describe("OpenCodeAdapterV2", () => {
           update: async () => ({ data: { id: child, parentID: root } }),
           promptAsync: async (input: { messageID: string }) => {
             promptId = input.messageID;
+
             return { data: true };
           },
           abort: async (input: { sessionID: string }) => {
             aborted.push(input.sessionID);
+
             if (ending === "stop-failure" && input.sessionID === root)
               throw new Error("root abort failed");
+
             return { data: true };
           },
           children: async (input: { sessionID: string }) => ({
@@ -2848,11 +3178,15 @@ describe("OpenCodeAdapterV2", () => {
           }),
         },
       });
+
       const hasPendingBackgroundWork = harness.runtime.hasPendingBackgroundWork;
+
       if (hasPendingBackgroundWork === undefined) {
         return yield* Effect.die("OpenCode runtime must expose hasPendingBackgroundWork.");
       }
+
       yield* harness.startTurn();
+
       const received = yield* harness.events.pipe(
         Stream.takeUntil(
           (event) =>
@@ -2863,6 +3197,18 @@ describe("OpenCodeAdapterV2", () => {
         Stream.runCollect,
         Effect.forkScoped,
       );
+
+      const backgroundTaskState = {
+        status: "completed" as const,
+        input: {
+          description: "Background sleep task",
+          prompt: "sleep",
+          subagent_type: "general",
+        },
+        title: "Background sleep task",
+        metadata: { parentSessionId: root, sessionId: child, background: true },
+      };
+
       const taskPart = (status: "running" | "completed") => ({
         type: "message.part.updated",
         properties: {
@@ -2874,21 +3220,18 @@ describe("OpenCodeAdapterV2", () => {
             type: "tool",
             tool: "task",
             callID: "call_task",
-            state: {
-              status,
-              input: {
-                description: "Background sleep task",
-                prompt: "sleep",
-                subagent_type: "general",
-              },
-              title: "Background sleep task",
-              metadata: { parentSessionId: root, sessionId: child, background: true },
-              time: { start: 3, ...(status === "completed" ? { end: 3 } : {}) },
-              ...(status === "completed" ? { output: "Background task started" } : {}),
-            },
+            state:
+              status === "completed"
+                ? {
+                    ...backgroundTaskState,
+                    time: { start: 3, end: 3 },
+                    output: "Background task started",
+                  }
+                : { ...backgroundTaskState, status, time: { start: 3 } },
           },
         },
       });
+
       const status = (sessionID: string, type: "busy" | "idle") => ({
         type: "session.status",
         properties: { sessionID, status: { type } },
@@ -2911,6 +3254,7 @@ describe("OpenCodeAdapterV2", () => {
       });
       yield* push(taskPart("running"));
       const starts = ending !== "stop" && ending !== "stop-failure" && ending !== "error";
+
       if (starts) {
         yield* push({
           type: "message.updated",
@@ -2920,7 +3264,9 @@ describe("OpenCodeAdapterV2", () => {
           },
         });
       }
+
       yield* push(taskPart("completed"));
+
       if (starts) yield* push(status(child, "busy"));
       yield* push(status(root, "idle"));
       assert.equal(yield* hasPendingBackgroundWork, starts, "a running child pins idle release");
@@ -2936,6 +3282,7 @@ describe("OpenCodeAdapterV2", () => {
           });
           yield* push(status(root, "busy"));
         }
+
         const stopped = yield* harness.runtime
           .interruptTurn({
             providerThread: harness.providerThread,
@@ -2943,6 +3290,7 @@ describe("OpenCodeAdapterV2", () => {
             requestRuntimeRestart: true,
           })
           .pipe(Effect.exit);
+
         assert.equal(Exit.isFailure(stopped), ending === "stop-failure");
         assert.include(aborted, child, "root abort failure must not skip native child cleanup");
       } else {
@@ -2958,17 +3306,21 @@ describe("OpenCodeAdapterV2", () => {
             },
           });
         }
+
         yield* push(status(child, "idle"));
         yield* push({ type: "session.idle", properties: { sessionID: child } });
       }
+
       assert.isFalse(yield* hasPendingBackgroundWork, "an idle child must not pin idle release");
       assert.deepEqual(
         (yield* Fiber.join(received)).flatMap((event) =>
-          event.type === "subagent.updated"
-            ? [`subagent ${event.subagent.status}`]
-            : event.type === "turn.terminal"
-              ? [`root turn ${event.status}`]
-              : [],
+          Match.value(event).pipe(
+            Match.when({ type: "subagent.updated" }, (updated) => [
+              `subagent ${updated.subagent.status}`,
+            ]),
+            Match.when({ type: "turn.terminal" }, (terminal) => [`root turn ${terminal.status}`]),
+            Match.orElse(() => []),
+          ),
         ),
         ["subagent running", "subagent running", "root turn completed", `subagent ${outcome}`],
       );
@@ -2982,10 +3334,11 @@ describe("OpenCodeAdapterV2", () => {
   ])("appends a resumed task child's turn after its earlier turns ($case)", ({ restarted }) =>
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
-      const push = (event: unknown) => Effect.promise(() => nativeEvents.push(event));
+      const push = (event: NativeTestEvent) => Effect.promise(() => nativeEvents.push(event));
       const root = "ses_root";
       const child = "ses_child";
       let promptId = "";
+
       const harness = yield* makeOpenCodeRuntimeHarness("resumed-child", root, {
         event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
         session: {
@@ -2996,6 +3349,7 @@ describe("OpenCodeAdapterV2", () => {
           update: async () => ({ data: { id: child, parentID: root } }),
           promptAsync: async (input: { messageID: string }) => {
             promptId = input.messageID;
+
             return { data: true };
           },
           abort: async () => ({ data: true }),
@@ -3009,7 +3363,9 @@ describe("OpenCodeAdapterV2", () => {
           }),
         },
       });
+
       yield* harness.startTurn();
+
       const childTurns = yield* harness.events.pipe(
         Stream.filter(
           (event) =>
@@ -3021,6 +3377,19 @@ describe("OpenCodeAdapterV2", () => {
         Stream.runCollect,
         Effect.forkScoped,
       );
+
+      const exploreInput = {
+        description: "Explore",
+        prompt: "look around",
+        subagent_type: "general",
+      };
+
+      const exploreState = (taskId: string | undefined) => ({
+        input: taskId === undefined ? exploreInput : { ...exploreInput, task_id: taskId },
+        title: "Explore",
+        metadata: { parentSessionId: root, sessionId: child },
+      });
+
       const taskPart = (partId: string, status: "running" | "completed", taskId?: string) => ({
         type: "message.part.updated",
         properties: {
@@ -3032,22 +3401,19 @@ describe("OpenCodeAdapterV2", () => {
             type: "tool",
             tool: "task",
             callID: `call_${partId}`,
-            state: {
-              status,
-              input: {
-                description: "Explore",
-                prompt: "look around",
-                subagent_type: "general",
-                ...(taskId === undefined ? {} : { task_id: taskId }),
-              },
-              title: "Explore",
-              metadata: { parentSessionId: root, sessionId: child },
-              time: { start: 3, ...(status === "completed" ? { end: 4 } : {}) },
-              ...(status === "completed" ? { output: "done" } : {}),
-            },
+            state:
+              status === "completed"
+                ? {
+                    ...exploreState(taskId),
+                    status,
+                    time: { start: 3, end: 4 },
+                    output: "done",
+                  }
+                : { ...exploreState(taskId), status, time: { start: 3 } },
           },
         },
       });
+
       const childPrompt = (id: string, created: number) => ({
         type: "message.updated",
         properties: {
@@ -3055,6 +3421,7 @@ describe("OpenCodeAdapterV2", () => {
           info: { id, sessionID: child, role: "user", time: { created } },
         },
       });
+
       const status = (sessionID: string, type: "busy" | "idle") => ({
         type: "session.status",
         properties: { sessionID, status: { type } },
@@ -3068,6 +3435,7 @@ describe("OpenCodeAdapterV2", () => {
         },
       });
       yield* push(status(root, "busy"));
+
       if (!restarted) {
         yield* push(taskPart("prt_task_first", "running"));
         yield* push(childPrompt("msg_child_first", 3));
@@ -3076,6 +3444,7 @@ describe("OpenCodeAdapterV2", () => {
         yield* push({ type: "session.idle", properties: { sessionID: child } });
         yield* push(taskPart("prt_task_first", "completed"));
       }
+
       // The lead resumes the same child session by passing its task_id.
       yield* push(taskPart("prt_task_resume", "running", child));
       yield* push(childPrompt("msg_child_resume", 5));
@@ -3084,6 +3453,7 @@ describe("OpenCodeAdapterV2", () => {
       const turns = Array.from(yield* Fiber.join(childTurns)).flatMap((event) =>
         event.type === "provider_turn.updated" ? [event.providerTurn] : [],
       );
+
       assert.equal(new Set(turns.map((turn) => turn.providerThreadId)).size, 1);
       assert.deepEqual(
         turns.map((turn) => turn.ordinal),
@@ -3099,18 +3469,23 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       const directoryOutput =
         "<path>/workspace/src</path>\n<type>directory</type>\n<entries>\nenv.ts\nlib/\n\n(2 entries)\n</entries>";
+
       const fileOutput =
         "<path>/workspace/src/env.ts</path>\n<type>file</type>\n<content>\n1: hello\n2: </content> literal\n3: world\n</content>";
+
       const fileWithInstructions =
         "<path>/workspace/src/env.ts</path>\n<type>file</type>\n<content>1: hello\n\n(End of file - total 1 lines)\n</content>\n\n<system-reminder>\nProject instructions\n</system-reminder>";
+
       const missingPath = directoryOutput.slice(directoryOutput.indexOf("<type>"));
       const missingClose = fileOutput.slice(0, fileOutput.lastIndexOf("\n</content>"));
       const nativeEvents = asyncEventStream();
       const nativeSessionId = "native-opencode-search";
+
       const harness = yield* makeOpenCodeRuntimeHarness("search-projection", nativeSessionId, {
         event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+          subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
             options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+
             return { stream: nativeEvents.stream };
           },
         },
@@ -3122,7 +3497,9 @@ describe("OpenCodeAdapterV2", () => {
           promptAsync: async () => ({ data: true }),
         },
       });
+
       yield* harness.startTurn();
+
       const received = yield* harness.events.pipe(
         Stream.takeUntil(
           (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
@@ -3130,6 +3507,7 @@ describe("OpenCodeAdapterV2", () => {
         Stream.runCollect,
         Effect.forkScoped,
       );
+
       const toolCalls = [
         ["read", { filePath: "src/env.ts" }, "---\nfile body"],
         ["read", { filePath: "/workspace/src" }, directoryOutput],
@@ -3143,6 +3521,7 @@ describe("OpenCodeAdapterV2", () => {
         ["glob", { pattern: "missing", path: "apps/web" }, ""],
         ["codesearch", {}, " \n\t"],
       ] as const;
+
       for (const [index, [tool, input, output]] of toolCalls.entries()) {
         yield* Effect.promise(() =>
           nativeEvents.push({
@@ -3169,15 +3548,18 @@ describe("OpenCodeAdapterV2", () => {
           }),
         );
       }
+
       yield* Effect.promise(() =>
         nativeEvents.push({
           type: "session.compacted",
           properties: { sessionID: nativeSessionId },
         }),
       );
+
       const items = (yield* Fiber.join(received)).flatMap((event) =>
         event.type === "turn_item.updated" ? [event.turnItem] : [],
       );
+
       const reads = items.filter((item) => item.type === "dynamic_tool");
       assert.equal(reads[0]?.title, "Read src/env.ts");
       assert.deepEqual(
@@ -3209,14 +3591,18 @@ describe("OpenCodeAdapterV2", () => {
       assert.deepEqual(webSearch?.type === "web_search" ? webSearch.results : null, [
         { snippet: "---\nfile body" },
       ]);
+
       const emptyFileSearch = items.find(
         (item) => item.type === "file_search" && item.pattern === "missing",
       );
+
       assert.ok(emptyFileSearch?.type === "file_search");
       assert.equal(emptyFileSearch.results, undefined);
+
       const emptyWebSearch = items.find(
         (item) => item.type === "web_search" && item.patterns === undefined,
       );
+
       assert.ok(emptyWebSearch?.type === "web_search");
       assert.equal(emptyWebSearch.results, undefined);
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
@@ -3226,10 +3612,12 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
       const nativeSessionId = "native-opencode-todos";
+
       const harness = yield* makeOpenCodeRuntimeHarness("todos", nativeSessionId, {
         event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+          subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
             options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+
             return { stream: nativeEvents.stream };
           },
         },
@@ -3241,12 +3629,15 @@ describe("OpenCodeAdapterV2", () => {
           promptAsync: async () => ({ data: true }),
         },
       });
+
       yield* harness.startTurn();
+
       const received = yield* harness.events.pipe(
         Stream.takeUntil((event) => event.type === "plan.updated"),
         Stream.runCollect,
         Effect.forkScoped,
       );
+
       yield* Effect.promise(() =>
         nativeEvents.push({
           type: "todo.updated",
@@ -3260,9 +3651,11 @@ describe("OpenCodeAdapterV2", () => {
           },
         }),
       );
+
       const plan = (yield* Fiber.join(received)).flatMap((event) =>
         event.type === "plan.updated" ? [event.plan] : [],
       )[0];
+
       assert.ok(plan?.kind === "todo_list");
       assert.deepEqual(
         plan.steps.map((step) => ({ text: step.text, status: step.status })),
@@ -3279,13 +3672,16 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       const output =
         "<path>/workspace/src</path>\n<type>directory</type>\n<entries>\nenv.ts\nlib/\n\n(2 entries)\n</entries>";
+
       const nativeEvents = asyncEventStream();
       const nativeSessionId = "native-opencode-mcp";
       let statusReads = 0;
+
       const harness = yield* makeOpenCodeRuntimeHarness("mcp-presentation", nativeSessionId, {
         event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+          subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
             options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+
             return { stream: nativeEvents.stream };
           },
         },
@@ -3296,6 +3692,7 @@ describe("OpenCodeAdapterV2", () => {
         mcp: {
           status: async () => {
             statusReads++;
+
             return {
               data: {
                 "my.server_with_underscores": { status: "connected" },
@@ -3308,7 +3705,9 @@ describe("OpenCodeAdapterV2", () => {
           },
         },
       });
+
       yield* harness.startTurn();
+
       const received = yield* harness.events.pipe(
         Stream.takeUntil(
           (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
@@ -3316,6 +3715,7 @@ describe("OpenCodeAdapterV2", () => {
         Stream.runCollect,
         Effect.forkScoped,
       );
+
       for (const status of ["running", "completed", "error"] as const) {
         yield* Effect.promise(() =>
           nativeEvents.push({
@@ -3350,6 +3750,7 @@ describe("OpenCodeAdapterV2", () => {
           }),
         );
       }
+
       yield* Effect.promise(() =>
         nativeEvents.push({
           type: "message.part.updated",
@@ -3374,6 +3775,7 @@ describe("OpenCodeAdapterV2", () => {
           },
         }),
       );
+
       for (const tool of ["code_search", "apply_patch"]) {
         yield* Effect.promise(() =>
           nativeEvents.push({
@@ -3400,15 +3802,18 @@ describe("OpenCodeAdapterV2", () => {
           }),
         );
       }
+
       yield* Effect.promise(() =>
         nativeEvents.push({
           type: "session.compacted",
           properties: { sessionID: nativeSessionId },
         }),
       );
+
       const allItems = (yield* Fiber.join(received)).flatMap((event) =>
         event.type === "turn_item.updated" ? [event.turnItem] : [],
       );
+
       assert.equal(
         allItems.find((item) => item.title === "Native code_search")?.type,
         "web_search",
@@ -3426,6 +3831,7 @@ describe("OpenCodeAdapterV2", () => {
         items.slice(0, 3).map((item) => item.title),
         ["Edit remote document", "Edit remote document", "edit document"],
       );
+
       for (const item of items.slice(0, 3)) {
         assert.deepEqual(item.toolSource, {
           key: "mcp:my.server_with_underscores",
@@ -3434,6 +3840,7 @@ describe("OpenCodeAdapterV2", () => {
         });
         assert.deepEqual(item.input, { document: "remote-doc" });
       }
+
       assert.deepEqual(toolOutputImages(items[1]?.output), [
         { mimeType: "image/png", data: "iVBORw0KGgo=" },
       ]);
@@ -3447,6 +3854,7 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
       const release = promiseGate<void>();
+
       const calls = yield* Queue.unbounded<{
         messageID: string;
         command: string;
@@ -3454,15 +3862,18 @@ describe("OpenCodeAdapterV2", () => {
         model: string;
         parts: ReadonlyArray<{ type: string; filename: string }>;
       }>();
+
       let promptCalls = 0;
       const sessionId = "native-command";
+
       const harness = yield* makeOpenCodeRuntimeHarness(
         "native-command",
         sessionId,
         {
           event: {
-            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+            subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
               options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+
               return { stream: nativeEvents.stream };
             },
           },
@@ -3478,10 +3889,12 @@ describe("OpenCodeAdapterV2", () => {
             }) => {
               Queue.offerUnsafe(calls, input);
               await release.promise;
+
               return { data: true };
             },
             promptAsync: async () => {
               promptCalls++;
+
               return { data: true };
             },
           },
@@ -3499,6 +3912,7 @@ describe("OpenCodeAdapterV2", () => {
           ],
         },
       );
+
       const start = yield* harness.startTurn("/git/review staged changes").pipe(Effect.forkScoped);
       const call = yield* Queue.take(calls);
       assert.equal(call.command, "git/review");
@@ -3533,14 +3947,18 @@ describe("OpenCodeAdapterV2", () => {
       const nativeEvents = asyncEventStream();
       const commandCalled = promiseGate<string>();
       let rejectCommand!: (cause: unknown) => void;
+
       const commandResponse = new Promise<never>((_, reject) => {
         rejectCommand = reject;
       });
+
       const sessionId = "native-command-timeout";
+
       const harness = yield* makeOpenCodeRuntimeHarness("native-command-timeout", sessionId, {
         event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+          subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
             options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+
             return { stream: nativeEvents.stream };
           },
         },
@@ -3549,10 +3967,12 @@ describe("OpenCodeAdapterV2", () => {
           create: async () => ({ data: { id: sessionId, time: { created: 1, updated: 1 } } }),
           command: (input: { messageID: string }) => {
             commandCalled.resolve(input.messageID);
+
             return commandResponse;
           },
         },
       });
+
       const start = yield* harness.startTurn("/review staged changes").pipe(Effect.forkScoped);
       const messageID = yield* Effect.promise(() => commandCalled.promise);
       yield* Effect.promise(() =>
@@ -3570,6 +3990,7 @@ describe("OpenCodeAdapterV2", () => {
         }),
       );
       yield* Fiber.join(start);
+
       const terminal = yield* harness.events.pipe(
         Stream.filter((event) => event.type === "turn.terminal"),
         Stream.take(1),
@@ -3610,10 +4031,12 @@ describe("OpenCodeAdapterV2", () => {
       const nativeEvents = asyncEventStream();
       const summarizeCalls: Array<unknown> = [];
       let promptCalls = 0;
+
       const harness = yield* makeOpenCodeRuntimeHarness("compact", "native-opencode-compact", {
         event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+          subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
             options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+
             return { stream: nativeEvents.stream };
           },
         },
@@ -3621,21 +4044,26 @@ describe("OpenCodeAdapterV2", () => {
           create: async () => ({
             data: { id: "native-opencode-compact", time: { created: 1, updated: 1 } },
           }),
-          summarize: async (input: unknown) => {
+          summarize: async (input: SummarizeInput) => {
             summarizeCalls.push(input);
+
             return { data: true };
           },
           promptAsync: async () => {
             promptCalls += 1;
+
             return { data: true };
           },
         },
       });
+
       yield* harness.startTurn("/compact");
+
       const events = yield* harness.events.pipe(
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runCollect,
       );
+
       assert.deepEqual(summarizeCalls, [
         {
           sessionID: "native-opencode-compact",
@@ -3663,13 +4091,15 @@ describe("OpenCodeAdapterV2", () => {
   it.effect("ends a turn on the provider thread it started on", () =>
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
+
       const harness = yield* makeOpenCodeRuntimeHarness(
         "forked-row",
         "native-opencode-forked-row",
         {
           event: {
-            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+            subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
               options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+
               return { stream: nativeEvents.stream };
             },
           },
@@ -3681,11 +4111,14 @@ describe("OpenCodeAdapterV2", () => {
           },
         },
       );
+
       const forkedRow = {
         ...harness.providerThread,
         id: ProviderThreadId.make("provider-thread:opencode-test:forked-run-row"),
       };
+
       yield* harness.startTurn("/compact", forkedRow);
+
       const terminal = yield* harness.events.pipe(
         Stream.filter(
           (event): event is Extract<typeof event, { type: "turn.terminal" }> =>
@@ -3693,6 +4126,7 @@ describe("OpenCodeAdapterV2", () => {
         ),
         Stream.runHead,
       );
+
       assert.equal(Option.getOrUndefined(terminal)?.providerThreadId, forkedRow.id);
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
@@ -3701,6 +4135,7 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
       const nativeSessionId = "native-opencode-reverted-snapshot";
+
       const messages = [
         {
           info: {
@@ -3739,12 +4174,14 @@ describe("OpenCodeAdapterV2", () => {
           parts: [{ type: "text", text: "remove this answer" }],
         },
       ];
+
       const harness = yield* makeOpenCodeRuntimeHarness("reverted-snapshot", nativeSessionId, {
         event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+          subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
             options.signal?.addEventListener("abort", () => nativeEvents.close(), {
               once: true,
             });
+
             return { stream: nativeEvents.stream };
           },
         },
@@ -3771,9 +4208,12 @@ describe("OpenCodeAdapterV2", () => {
         snapshot.messages.map((message) => message.text),
         ["keep this prompt", "keep this answer"],
       );
+
+      // SAFETY: the OpenCode adapter snapshots native session messages as its provider payload.
       const providerPayload = snapshot.providerPayload as ReadonlyArray<{
         readonly info: { readonly id: string };
       }>;
+
       assert.deepEqual(
         providerPayload.map((entry) => entry.info.id),
         ["user-kept", "assistant-kept"],
@@ -3786,6 +4226,7 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
       const promptInputs: Array<{ agent?: string; variant?: string; system?: string }> = [];
+
       const harness = yield* makeOpenCodeRuntimeHarness(
         "steer-agent",
         "root",
@@ -3797,6 +4238,7 @@ describe("OpenCodeAdapterV2", () => {
             messages: async () => ({ data: [] }),
             promptAsync: async (input: { agent?: string; variant?: string; system?: string }) => {
               promptInputs.push(input);
+
               return { data: true };
             },
             abort: async () => ({ data: true }),
@@ -3806,6 +4248,7 @@ describe("OpenCodeAdapterV2", () => {
         {},
         { options: [{ id: "variant", value: "high" }], interactionMode: "plan" },
       );
+
       yield* harness.startTurn();
       const turn = yield* harness.awaitLatestTurn();
       yield* harness.runtime.steerTurn({
@@ -3848,10 +4291,12 @@ describe("OpenCodeAdapterV2", () => {
       let promptCalls = 0;
       let statusCalls = 0;
       const promptInputs: Array<{ readonly messageID?: string }> = [];
+
       const client = {
         event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+          subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
             options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+
             return { stream: nativeEvents.stream };
           },
         },
@@ -3868,6 +4313,7 @@ describe("OpenCodeAdapterV2", () => {
           ) => {
             promptInputs.push(input);
             promptCalls += 1;
+
             if (promptCalls === 1) {
               promptStarted.resolve();
               await prompt.promise;
@@ -3882,13 +4328,16 @@ describe("OpenCodeAdapterV2", () => {
                 }),
               );
             }
+
             return { data: true };
           },
           status: async () => ({
             data: (() => {
               statusCalls += 1;
+
               if (statusCalls === 1) statusCalled.resolve();
               else steerStatusCalled.resolve();
+
               return { "native-opencode-race": { type: status } };
             })(),
           }),
@@ -3896,50 +4345,66 @@ describe("OpenCodeAdapterV2", () => {
           children: async () => ({ data: [] }),
           abort: async () => {
             abortCalled.resolve();
+
             return { data: true };
           },
         },
         mcp: { add: async () => ({ data: true }) },
       };
+
       const adapter = yield* makeOpenCodeAdapterV2({
         instanceId: ProviderInstanceId.make("opencode-test"),
         settings: OPEN_CODE_TEST_SETTINGS,
         environment: {},
       }).pipe(
-        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
-          connectToOpenCodeServer: () =>
-            Effect.succeed({ url: "http://test.invalid", external: true }),
-          createOpenCodeSdkClient: () => client,
-        } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
-        Effect.provideService(ProviderHost.ProviderHost, {
-          paths: { cwd: "/workspace" },
-          resolveAttachmentPath: () => null,
-          compatibility: () => Effect.undefined,
-        } as unknown as ProviderHost.ProviderHost["Service"]),
+        Effect.provideService(
+          OpenCodeRuntime.OpenCodeRuntime,
+          fakeOpenCodeRuntime({
+            connectToOpenCodeServer: () =>
+              Effect.succeed({ url: "http://test.invalid", external: true }),
+            createOpenCodeSdkClient: () => client,
+          }),
+        ),
+        Effect.provideService(
+          ProviderHost.ProviderHost,
+          fakeProviderHost({
+            paths: { cwd: "/workspace" },
+            resolveAttachmentPath: () => null,
+            compatibility: () => Effect.undefined,
+          }),
+        ),
       );
+
       const threadId = ThreadId.make("thread-opencode-admission-race");
       const providerSessionId = ProviderSessionId.make("session-opencode-admission-race");
+
       const modelSelection = {
         instanceId: ProviderInstanceId.make("opencode-test"),
         model: "anthropic/claude-sonnet",
         options: [],
       };
+
       const policy = runtimePolicy("full-access", { cwd: "/workspace" });
+
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId,
         modelSelection,
         runtimePolicy: policy,
       });
+
       const tracked = trackProviderTurns(runtime);
+
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy: policy,
       });
+
       const now = yield* DateTime.now;
       const attemptId = RunAttemptId.make("attempt-opencode-admission-race");
       const runId = RunId.make("run-opencode-admission-race");
+
       const start = yield* runtime
         .startTurn({
           appThread: {
@@ -4041,6 +4506,7 @@ describe("OpenCodeAdapterV2", () => {
 
       const activeTurn = yield* tracked.awaitLatestTurn();
       assert.equal(activeTurn.status, "running");
+
       const steer = yield* runtime
         .steerTurn({
           threadId,
@@ -4056,6 +4522,7 @@ describe("OpenCodeAdapterV2", () => {
           },
         })
         .pipe(Effect.forkScoped);
+
       yield* Effect.promise(() => steerPromptStarted.promise);
       assert.notEqual(promptInputs[1]?.messageID, promptInputs[0]?.messageID);
       steerPrompt.resolve();
@@ -4101,6 +4568,7 @@ describe("OpenCodeAdapterV2", () => {
         }),
       );
       yield* Effect.promise(() => steerStatusCalled.promise);
+
       const pendingSteer = yield* runtime
         .steerTurn({
           threadId,
@@ -4116,13 +4584,17 @@ describe("OpenCodeAdapterV2", () => {
           },
         })
         .pipe(Effect.exit, Effect.forkScoped);
+
       yield* Effect.promise(() => stopPromptStarted.promise);
+
       const interrupt = yield* runtime
         .interruptTurn({ providerThread, providerTurnId: activeTurn.id })
         .pipe(Effect.forkScoped);
+
       yield* Effect.promise(() => abortCalled.promise);
       yield* Fiber.join(interrupt);
       assert.isTrue(Exit.isFailure(yield* Fiber.join(pendingSteer)));
+
       const promptWhileStopping = yield* Effect.exit(
         runtime.steerTurn({
           threadId,
@@ -4138,6 +4610,7 @@ describe("OpenCodeAdapterV2", () => {
           },
         }),
       );
+
       assert.isTrue(Exit.isFailure(promptWhileStopping));
       assert.equal(promptCalls, 3);
       yield* Effect.promise(() =>
@@ -4157,13 +4630,15 @@ describe("OpenCodeAdapterV2", () => {
       const lookup = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       let prompts = 0;
+
       const harness = yield* makeOpenCodeRuntimeHarness(
         "extraction-stop",
         "root",
         {
           event: {
-            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+            subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
               options.signal?.addEventListener("abort", () => events.close(), { once: true });
+
               return { stream: events.stream };
             },
           },
@@ -4172,6 +4647,7 @@ describe("OpenCodeAdapterV2", () => {
             get: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
             promptAsync: async () => {
               prompts++;
+
               return { data: true };
             },
             status: async () => ({ data: { root: { type: "busy" } } }),
@@ -4190,8 +4666,10 @@ describe("OpenCodeAdapterV2", () => {
             ),
         },
       );
+
       yield* harness.startTurn();
       const turn = yield* harness.awaitLatestTurn();
+
       const steer = yield* harness.runtime
         .steerTurn({
           threadId: harness.threadId,
@@ -4215,6 +4693,7 @@ describe("OpenCodeAdapterV2", () => {
           },
         })
         .pipe(Effect.exit, Effect.forkScoped);
+
       yield* Deferred.await(lookup);
       yield* harness.runtime.interruptTurn({
         providerThread: harness.providerThread,
@@ -4243,15 +4722,18 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
       const sessionId = `native-steer-rejected-${idleTiming}`;
+
       const idle = {
         type: "session.status",
         properties: { sessionID: sessionId, status: { type: "idle" } },
       };
+
       const promptIds: Array<string> = [];
       const terminal = yield* Deferred.make<void>();
       const statusRead = promiseGate<void>();
       const statusRechecked = promiseGate<void>();
       let statusCalls = 0;
+
       const harness = yield* makeOpenCodeRuntimeHarness(`steer-rejected-${idleTiming}`, sessionId, {
         event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
         session: {
@@ -4261,21 +4743,28 @@ describe("OpenCodeAdapterV2", () => {
           status: async () => {
             statusCalls++;
             statusRead.resolve();
+
             if (idleTiming === "busy-during-status") {
               if (statusCalls === 1) {
                 await nativeEvents.push({
                   type: "session.status",
                   properties: { sessionID: sessionId, status: { type: "busy" } },
                 });
+
                 return { data: { [sessionId]: { type: "idle" } } };
               }
+
               statusRechecked.resolve();
+
               return { data: { [sessionId]: { type: statusCalls === 2 ? "busy" : "idle" } } };
             }
+
             if (idleTiming === "idle-during-status" && statusCalls === 1) {
               await nativeEvents.push(idle);
+
               return { data: { [sessionId]: { type: "busy" } } };
             }
+
             return {
               data: {
                 [sessionId]: { type: idleTiming === "after-refused-connection" ? "busy" : "idle" },
@@ -4284,13 +4773,17 @@ describe("OpenCodeAdapterV2", () => {
           },
           promptAsync: async (input: { messageID: string }) => {
             promptIds.push(input.messageID);
+
             if (promptIds.length === 1) return { data: true };
+
             if (idleTiming === "during") await nativeEvents.push(idle);
+
             if (idleTiming === "after-refused-connection") {
               throw new TypeError("fetch failed", {
                 cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
               });
             }
+
             // The SDK wraps an HTTP error reply in an Error with its status on `cause`.
             throw new Error("steer rejected", { cause: { body: "steer rejected", status: 503 } });
           },
@@ -4298,6 +4791,7 @@ describe("OpenCodeAdapterV2", () => {
           children: async () => ({ data: [] }),
         },
       });
+
       yield* harness.startTurn();
       yield* Effect.promise(() =>
         nativeEvents.push({
@@ -4321,6 +4815,7 @@ describe("OpenCodeAdapterV2", () => {
         Stream.runDrain,
         Effect.forkScoped,
       );
+
       const steer = yield* Effect.exit(
         harness.runtime.steerTurn({
           threadId: harness.threadId,
@@ -4336,24 +4831,30 @@ describe("OpenCodeAdapterV2", () => {
           },
         }),
       );
+
       assert.isTrue(Exit.isFailure(steer));
       yield* Effect.promise(() => statusRead.promise);
+
       if (idleTiming === "busy-during-status") {
         const outcome = yield* Effect.raceFirst(
           Effect.promise(() => statusRechecked.promise).pipe(Effect.as("rechecked")),
           Deferred.await(terminal).pipe(Effect.as("completed")),
         );
+
         assert.equal(outcome, "rechecked");
         const active = yield* harness.awaitLatestTurn();
         assert.equal(active.status, "running");
         yield* Effect.promise(() => nativeEvents.push(idle));
       }
+
       if (idleTiming === "after-refused-connection") {
         const active = yield* harness.awaitLatestTurn();
         assert.equal(active.status, "running");
         yield* Effect.promise(() => nativeEvents.push(idle));
       }
+
       yield* Deferred.await(terminal);
+
       if (idleTiming !== "busy-during-status") {
         assert.equal(statusCalls, idleTiming === "idle-during-status" ? 2 : 1);
       }
@@ -4373,6 +4874,7 @@ describe("OpenCodeAdapterV2", () => {
         const nativeEvents = asyncEventStream();
         const sessionId = "native-steer-reply-lost";
         const promptIds: Array<string> = [];
+
         const harness = yield* makeOpenCodeRuntimeHarness(sessionId, sessionId, {
           event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
           session: {
@@ -4383,10 +4885,13 @@ describe("OpenCodeAdapterV2", () => {
             status: async () => ({ data: { [sessionId]: { type: "idle" } } }),
             promptAsync: async (input: { messageID: string }) => {
               promptIds.push(input.messageID);
+
               if (promptIds.length === 1) return { data: true };
+
               if (promptIds.length === 3) {
                 throw new Error("Service Unavailable", { cause: { status: 503 } });
               }
+
               throw new TypeError("fetch failed", {
                 cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
               });
@@ -4395,7 +4900,9 @@ describe("OpenCodeAdapterV2", () => {
             children: async () => ({ data: [] }),
           },
         });
+
         yield* harness.startTurn();
+
         const userMessage = (id: string | undefined) =>
           Effect.promise(() =>
             nativeEvents.push({
@@ -4406,13 +4913,16 @@ describe("OpenCodeAdapterV2", () => {
               },
             }),
           );
+
         yield* userMessage(promptIds[0]);
         const running = yield* harness.awaitLatestTurn();
+
         const received = yield* harness.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runCollect,
           Effect.forkScoped,
         );
+
         const steer = harness.runtime.steerTurn({
           threadId: harness.threadId,
           runId: harness.runId,
@@ -4426,12 +4936,14 @@ describe("OpenCodeAdapterV2", () => {
             creationSource: "web",
           },
         });
+
         assert.isTrue(Exit.isFailure(yield* Effect.exit(steer)));
         // T3 retries a failed steer; this retry's request is refused outright.
         assert.isTrue(Exit.isFailure(yield* Effect.exit(steer)));
         // A real status read answers before OpenCode saves the steer's message.
         yield* Effect.yieldNow;
         yield* userMessage(promptIds[1]);
+
         const assistant = (completed?: number) =>
           Effect.promise(() =>
             nativeEvents.push({
@@ -4447,6 +4959,7 @@ describe("OpenCodeAdapterV2", () => {
               },
             }),
           );
+
         yield* assistant();
         yield* Effect.promise(() =>
           nativeEvents.push({
@@ -4472,11 +4985,13 @@ describe("OpenCodeAdapterV2", () => {
           }),
         );
         const events = yield* Fiber.join(received);
+
         const answers = events.flatMap((event) =>
           event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
             ? [event.turnItem.text]
             : [],
         );
+
         assert.include(answers, "README covered");
         const terminal = events.at(-1);
         assert.equal(terminal?.type === "turn.terminal" ? terminal.status : undefined, "completed");
@@ -4493,21 +5008,25 @@ describe("OpenCodeAdapterV2", () => {
       const abortCalled = promiseGate<void>();
       let abortCalls = 0;
       let promptCalls = 0;
+
       const client = {
         command: {
-          list: async (_input: unknown, options?: { readonly signal?: AbortSignal }) => {
+          list: async (_input: CommandListInput, options?: { readonly signal?: AbortSignal }) => {
             promptStarted.resolve();
             await new Promise<void>((resolve) => {
               const signal = options?.signal;
+
               if (signal?.aborted) resolve();
               else signal?.addEventListener("abort", () => resolve(), { once: true });
             });
+
             return { data: [] };
           },
         },
         event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+          subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
             options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+
             return { stream: nativeEvents.stream };
           },
         },
@@ -4518,17 +5037,24 @@ describe("OpenCodeAdapterV2", () => {
           get: async () => ({
             data: { id: "native-opencode-initial-stop", time: { created: 1, updated: 1 } },
           }),
-          promptAsync: async (_input: unknown, options?: { readonly signal?: AbortSignal }) => {
+          promptAsync: async (
+            _input: PromptAsyncInput,
+            options?: { readonly signal?: AbortSignal },
+          ) => {
             promptCalls += 1;
             promptStarted.resolve();
             await new Promise<void>((_resolve, reject) => {
               const signal = options?.signal;
+
               if (signal?.aborted) {
                 reject(signal.reason);
+
                 return;
               }
+
               signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
             });
+
             return { data: true };
           },
           status: async () => ({
@@ -4542,53 +5068,70 @@ describe("OpenCodeAdapterV2", () => {
           abort: async () => {
             abortCalls += 1;
             abortCalled.resolve();
+
             return { data: true };
           },
         },
         mcp: { add: async () => ({ data: true }) },
       };
+
       const adapter = yield* makeOpenCodeAdapterV2({
         instanceId: ProviderInstanceId.make("opencode-initial-stop-test"),
         settings: OPEN_CODE_TEST_SETTINGS,
         environment: {},
       }).pipe(
-        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
-          connectToOpenCodeServer: () =>
-            Effect.succeed({ url: "http://test.invalid", external: true }),
-          createOpenCodeSdkClient: () => client,
-        } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
-        Effect.provideService(ProviderHost.ProviderHost, {
-          paths: { cwd: "/workspace" },
-          resolveAttachmentPath: () => null,
-          compatibility: () => Effect.undefined,
-        } as unknown as ProviderHost.ProviderHost["Service"]),
+        Effect.provideService(
+          OpenCodeRuntime.OpenCodeRuntime,
+          fakeOpenCodeRuntime({
+            connectToOpenCodeServer: () =>
+              Effect.succeed({ url: "http://test.invalid", external: true }),
+            createOpenCodeSdkClient: () => client,
+          }),
+        ),
+        Effect.provideService(
+          ProviderHost.ProviderHost,
+          fakeProviderHost({
+            paths: { cwd: "/workspace" },
+            resolveAttachmentPath: () => null,
+            compatibility: () => Effect.undefined,
+          }),
+        ),
       );
+
       const threadId = ThreadId.make("thread-opencode-initial-stop");
       const providerSessionId = ProviderSessionId.make("session-opencode-initial-stop");
+
       const modelSelection = {
         instanceId: ProviderInstanceId.make("opencode-initial-stop-test"),
         model: "anthropic/claude-sonnet",
         options: [],
       };
+
       const policy = runtimePolicy("full-access", { cwd: "/workspace" });
+
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId,
         modelSelection,
         runtimePolicy: policy,
       });
+
       const tracked = trackProviderTurns(runtime);
+
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy: policy,
       });
+
       const terminalEvents = yield* tracked.events.pipe(
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runCollect,
         Effect.forkScoped,
       );
+
       const now = yield* DateTime.now;
+
       const start = yield* runtime
         .startTurn({
           appThread: {
@@ -4635,6 +5178,7 @@ describe("OpenCodeAdapterV2", () => {
 
       yield* Effect.promise(() => promptStarted.promise);
       const activeTurn = yield* tracked.awaitLatestTurn();
+
       const interrupt = yield* runtime
         .interruptTurn({ providerThread, providerTurnId: activeTurn.id })
         .pipe(Effect.forkScoped);
@@ -4659,9 +5203,11 @@ describe("OpenCodeAdapterV2", () => {
       assert.lengthOf(terminals, 1);
       assert.equal(terminals[0]?.status, "interrupted");
       assert.equal(terminals[0]?.promptDropped, stage === "preparing" ? true : undefined);
+
       const finalTurn = events
         .filter((event) => event.type === "provider_turn.updated")
         .findLast((event) => event.providerTurn.status === "interrupted");
+
       assert.equal(finalTurn?.providerTurn.promptDropped, stage === "preparing" ? true : undefined);
       assert.isNull(terminals[0]?.failure ?? null);
       assert.isFalse(
@@ -4679,10 +5225,12 @@ describe("OpenCodeAdapterV2", () => {
       const events = asyncEventStream();
       const abortCalled = promiseGate<void>();
       let abortCalls = 0;
+
       const harness = yield* makeOpenCodeRuntimeHarness("abort-timeout", "root", {
         event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+          subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
             options.signal?.addEventListener("abort", () => events.close(), { once: true });
+
             return { stream: events.stream };
           },
         },
@@ -4693,7 +5241,7 @@ describe("OpenCodeAdapterV2", () => {
           status: async () => ({ data: { root: { type: "busy" } } }),
           messages: async () => ({ data: [] }),
           children: async () => ({ data: [] }),
-          abort: async (_input: unknown, options?: { readonly signal?: AbortSignal }) => {
+          abort: async (_input: SessionAbortInput, options?: { readonly signal?: AbortSignal }) => {
             // Only the Stop request hangs; session teardown still gets an answer.
             if (++abortCalls > 1) return { data: true };
             abortCalled.resolve();
@@ -4702,16 +5250,20 @@ describe("OpenCodeAdapterV2", () => {
                 once: true,
               }),
             );
+
             return { data: true };
           },
         },
         mcp: { add: async () => ({ data: true }) },
       });
+
       yield* harness.startTurn();
       const turn = yield* harness.awaitLatestTurn();
+
       const interrupt = yield* harness.runtime
         .interruptTurn({ providerThread: harness.providerThread, providerTurnId: turn.id })
         .pipe(Effect.flip, Effect.forkScoped);
+
       yield* Effect.promise(() => abortCalled.promise);
       yield* TestClock.adjust("10 seconds");
 
@@ -4730,13 +5282,15 @@ describe("OpenCodeAdapterV2", () => {
   it.effect("fails an active turn when the OpenCode event stream ends cleanly", () =>
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
+
       const harness = yield* makeOpenCodeRuntimeHarness(
         "clean-event-eof",
         "native-opencode-clean-event-eof",
         {
           event: {
-            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+            subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
               options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+
               return { stream: nativeEvents.stream };
             },
           },
@@ -4748,6 +5302,7 @@ describe("OpenCodeAdapterV2", () => {
           },
         },
       );
+
       yield* harness.startTurn();
       const terminalEvents = yield* harness.events.pipe(Stream.runCollect, Effect.forkScoped);
 
@@ -4776,17 +5331,20 @@ describe("OpenCodeAdapterV2", () => {
       const eofClockRead = yield* Deferred.make<void>();
       const releaseEofClockRead = yield* Deferred.make<void>();
       let blockNextClockRead = false;
+
       const blockingClock: Clock.Clock = {
         ...baseClock,
         currentTimeMillis: Effect.suspend(() => {
           if (!blockNextClockRead) return baseClock.currentTimeMillis;
           blockNextClockRead = false;
+
           return Deferred.succeed(eofClockRead, undefined).pipe(
             Effect.andThen(Deferred.await(releaseEofClockRead)),
             Effect.andThen(baseClock.currentTimeMillis),
           );
         }),
       };
+
       const harness = yield* makeOpenCodeRuntimeHarness(
         "compaction-eof-race",
         "native-opencode-compaction-eof-race",
@@ -4798,11 +5356,13 @@ describe("OpenCodeAdapterV2", () => {
             }),
             summarize: () => {
               summarizeStarted.resolve();
+
               return summarizeResult.promise;
             },
           },
         },
       ).pipe(Effect.provideService(Clock.Clock, blockingClock));
+
       const events = yield* harness.events.pipe(Stream.runCollect, Effect.forkScoped);
       const start = yield* harness.startTurn("/compact").pipe(Effect.forkScoped);
       yield* Effect.promise(() => summarizeStarted.promise);
@@ -4832,13 +5392,15 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
       let promptCalls = 0;
+
       const harness = yield* makeOpenCodeRuntimeHarness(
         "event-eof-start-race",
         "native-opencode-event-eof-start-race",
         {
           event: {
-            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+            subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
               options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+
               return { stream: nativeEvents.stream };
             },
           },
@@ -4851,29 +5413,35 @@ describe("OpenCodeAdapterV2", () => {
             }),
             promptAsync: async () => {
               promptCalls += 1;
+
               return { data: true };
             },
           },
         },
       );
+
       const baseClock = yield* Clock.Clock;
       const startClockRead = yield* Deferred.make<void>();
       const releaseStartClockRead = yield* Deferred.make<void>();
       let blockNextClockRead = true;
+
       const blockingClock: Clock.Clock = {
         ...baseClock,
         currentTimeMillis: Effect.suspend(() => {
           if (!blockNextClockRead) return baseClock.currentTimeMillis;
           blockNextClockRead = false;
+
           return Deferred.succeed(startClockRead, undefined).pipe(
             Effect.andThen(Deferred.await(releaseStartClockRead)),
             Effect.andThen(baseClock.currentTimeMillis),
           );
         }),
       };
+
       const start = yield* harness
         .startTurn()
         .pipe(Effect.provideService(Clock.Clock, blockingClock), Effect.exit, Effect.forkScoped);
+
       yield* Deferred.await(startClockRead);
 
       const events = yield* harness.events.pipe(Stream.runCollect, Effect.forkScoped);
@@ -4944,11 +5512,13 @@ describe("OpenCodeAdapterV2", () => {
         "unknown",
       );
       assert.isTrue(admission.admissionPending);
+
       const stalled = yield* reconcileOpenCodePromptAdmissionStatus(
         admission,
         4,
         Effect.never,
       ).pipe(Effect.forkChild({ startImmediately: true }));
+
       yield* TestClock.adjust("10 seconds");
       assert.isDefined(stalled.pollUnsafe());
       assert.equal(yield* Fiber.join(stalled), "unknown");
@@ -4993,6 +5563,7 @@ describe("OpenCodeAdapterV2", () => {
       };
 
       const status = yield* Deferred.make<"idle" | "busy" | "unknown">();
+
       const fiber = yield* reconcileOpenCodePromptAdmissionStatus(
         admission,
         4,
@@ -5013,11 +5584,13 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const records: Array<unknown> = [];
+
       const nativeEventLogger: ProviderEventLoggers.EventNdjsonLogger = {
         filePath: "/tmp/provider-native.ndjson",
         write: (event) => Effect.sync(() => void records.push(event)),
         close: () => Effect.void,
       };
+
       const logProtocolEvent = makeOpenCodeProtocolLogger({
         nativeEventLogger,
         idAllocator,
@@ -5025,6 +5598,7 @@ describe("OpenCodeAdapterV2", () => {
         providerSessionId: ProviderSessionId.make("provider-session-opencode-test"),
         threadId: ThreadId.make("thread-opencode-test"),
       });
+
       const secret = "secret-opencode-prompt";
 
       yield* logProtocolEvent({
@@ -5053,14 +5627,19 @@ describe("OpenCodeAdapterV2", () => {
     Effect.gen(function* () {
       let createCount = 0;
       const createInputs: Array<unknown> = [];
-      const fakeClient = {
+
+      const fakeClient = fakeOpenCodeClient({
         event: {
-          subscribe: async (_input?: unknown, options?: { readonly signal?: AbortSignal }) => ({
+          subscribe: async (
+            _input?: SubscribeInput,
+            options?: { readonly signal?: AbortSignal },
+          ) => ({
             stream: {
               [Symbol.asyncIterator]: () => ({
                 next: () =>
                   new Promise<IteratorResult<never>>((resolve) => {
                     const done = () => resolve({ done: true, value: undefined });
+
                     if (options?.signal?.aborted) return done();
                     options?.signal?.addEventListener("abort", done, { once: true });
                   }),
@@ -5069,14 +5648,17 @@ describe("OpenCodeAdapterV2", () => {
           }),
         },
         session: {
-          create: async (input: unknown) => {
+          create: async (input: SessionCreateInput) => {
             createCount += 1;
             createInputs.push(input);
+
             return { data: { id: `ses_native_${createCount}`, time: { created: 1, updated: 1 } } };
           },
         },
-      } as unknown as OpencodeClient;
+      });
+
       const unused = (operation: string) => () => Effect.die(`${operation} is not used`);
+
       const runtime: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
         startOpenCodeServerProcess: unused("startOpenCodeServerProcess"),
         connectToOpenCodeServer: () =>
@@ -5091,21 +5673,26 @@ describe("OpenCodeAdapterV2", () => {
         loadOpenCodeInventory: unused("loadOpenCodeInventory"),
         loadOpenCodeSkills: unused("loadOpenCodeSkills"),
       };
+
       const instanceId = ProviderInstanceId.make("opencode");
       const threadId = ThreadId.make("thread-opencode-adopt");
       const modelSelection = { instanceId, model: "default" };
+
       const adapter = yield* makeOpenCodeAdapterV2({
         instanceId,
         settings: OPENCODE_TEST_SETTINGS,
         environment: {},
       }).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime));
+
       const session = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("provider-session-opencode-adopt"),
         modelSelection,
         runtimePolicy: runtimePolicy("full-access"),
       });
+
       const now = yield* DateTime.now;
+
       const placeholder: OrchestrationV2ProviderThread = {
         id: ProviderThreadId.make("thread:provider:opencode:native-thread:pending:run:adopt:1"),
         driver: OPENCODE_PROVIDER,
@@ -5123,21 +5710,26 @@ describe("OpenCodeAdapterV2", () => {
         createdAt: now,
         updatedAt: now,
       };
+
       const adopted = yield* session.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy: runtimePolicy("full-access"),
         existingProviderThread: placeholder,
       });
+
       assert.equal(adopted.id, placeholder.id);
       assert.equal(adopted.nativeThreadRef?.nativeId, "ses_native_1");
+
       const minted = yield* session.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy: runtimePolicy("full-access"),
       });
+
       assert.notEqual(minted.id, placeholder.id);
       assert.equal(minted.nativeThreadRef?.nativeId, "ses_native_2");
+
       for (const input of createInputs) {
         assert.notProperty(input, "title");
       }
@@ -5169,9 +5761,11 @@ describe("OpenCodeAdapterV2", () => {
     const fullAccess = openCodePermissionRules(runtimePolicy("full-access"));
     assert.equal(permissionAction(fullAccess, "bash"), "allow");
     assert.equal(permissionAction(fullAccess, "edit"), "allow");
+
     const fullAccessRulesCopiedToTaskChildren = fullAccess.filter(
       (rule) => rule.permission === "external_directory" || rule.action === "deny",
     );
+
     assert.equal(
       permissionAction(fullAccessRulesCopiedToTaskChildren, "external_directory"),
       "allow",
@@ -5182,6 +5776,7 @@ describe("OpenCodeAdapterV2", () => {
         approvalPolicy: { granular: { request_permissions: true } },
       }),
     );
+
     assert.equal(permissionAction(granularApproval, "bash"), "ask");
     assert.equal(permissionAction(granularApproval, "read"), "allow");
 
@@ -5194,6 +5789,7 @@ describe("OpenCodeAdapterV2", () => {
         },
       }),
     );
+
     assert.equal(permissionAction(approvalRequiredWorkspaceWrite, "edit"), "ask");
 
     // A multi-folder thread reaches its other folders, and edits there still ask.
@@ -5202,6 +5798,7 @@ describe("OpenCodeAdapterV2", () => {
         workspace: { folders: [], extraRoots: ["/repos/api/", "/repos/api?", "/repos/a*"] },
       }),
     );
+
     // A root with a glob character would also match its siblings, so it keeps asking.
     assert.deepEqual(
       multiFolder
@@ -5233,6 +5830,7 @@ describe("OpenCodeAdapterV2", () => {
         },
       }),
     );
+
     assert.equal(permissionAction(readOnly, "read"), "allow");
     assert.equal(permissionAction(readOnly, "edit"), "deny");
     assert.equal(permissionAction(readOnly, "bash"), "deny");
@@ -5251,6 +5849,7 @@ describe("OpenCodeAdapterV2", () => {
         },
       }),
     );
+
     assert.equal(permissionAction(workspaceWrite, "edit"), "allow");
     assert.equal(permissionAction(workspaceWrite, "bash"), "deny");
     assert.equal(permissionAction(workspaceWrite, "webfetch"), "allow");
@@ -5271,9 +5870,11 @@ describe("OpenCodeAdapterV2", () => {
     assert.equal(permissionAction(childRules, "task"), "deny");
 
     const approvalRequiredPolicy = runtimePolicy("approval-required");
+
     const initialChildRules = openCodePermissionRules(approvalRequiredPolicy).filter(
       (rule) => rule.permission === "external_directory" || rule.action === "deny",
     );
+
     assert.equal(permissionAction(initialChildRules, "bash"), "deny");
     assert.equal(permissionAction(initialChildRules, "edit"), "deny");
     assert.equal(permissionAction(initialChildRules, "unknown_plugin_tool"), "deny");
@@ -5282,17 +5883,20 @@ describe("OpenCodeAdapterV2", () => {
       ...initialChildRules,
       { permission: "task", pattern: "*", action: "deny" },
     ]);
+
     assert.equal(permissionAction(childApprovalRules, "bash"), "ask");
     assert.equal(permissionAction(childApprovalRules, "task"), "deny");
 
     const fullAccessChildRules = openCodeChildPermissionRules(runtimePolicy("full-access"), [
       { permission: "task", pattern: "*", action: "deny" },
     ]);
+
     const reappliedRules = openCodeChildPermissionRules(
       approvalRequiredPolicy,
       fullAccessChildRules,
       openCodePermissionRules(runtimePolicy("full-access")),
     );
+
     assert.equal(permissionAction(reappliedRules, "bash"), "ask");
     assert.equal(permissionAction(reappliedRules, "task"), "deny");
   });
@@ -5318,14 +5922,17 @@ it.effect.each([false, true])(
       const nativeSessionId = "rewind-source";
       const forkId = "rewind-fork";
       const calls: string[] = [];
+
       const removed = {
         info: { id: "first-user", sessionID: nativeSessionId, role: "user", time: { created: 1 } },
         parts: [],
       };
+
       const harness = yield* makeOpenCodeRuntimeHarness("rewind-fork", nativeSessionId, {
         event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+          subscribe: async (_input: SubscribeInput, options: { signal?: AbortSignal }) => {
             options.signal?.addEventListener("abort", () => events.close(), { once: true });
+
             return { stream: events.stream };
           },
         },
@@ -5341,10 +5948,12 @@ it.effect.each([false, true])(
             assert.equal(sessionID, nativeSessionId);
             assert.equal(messageID, "first-user");
             calls.push("fork");
+
             return { data: { id: forkId, time: { created: 1, updated: 2 } } };
           },
           update: async () => {
             calls.push("permissions");
+
             return { data: {} };
           },
           revert: async () => {
@@ -5352,6 +5961,7 @@ it.effect.each([false, true])(
           },
         },
       });
+
       const effect = harness.runtime.rollbackThread({
         providerThread: harness.providerThread,
         target: {
@@ -5361,6 +5971,7 @@ it.effect.each([false, true])(
         },
         providerThreadTurns: [],
       });
+
       if (invalid) {
         const error = yield* effect.pipe(Effect.flip);
         assert.equal(error._tag, "ProviderAdapterRollbackThreadError");
@@ -5379,9 +5990,11 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
     const password = external ? "settings-password" : "environment-password";
     const requests: string[] = [];
     let eventConnected!: () => void;
+
     const eventRequest = new Promise<void>((resolve) => {
       eventConnected = resolve;
     });
+
     const server = yield* Effect.acquireRelease(
       Effect.promise(
         () =>
@@ -5392,16 +6005,21 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
                 `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`
               ) {
                 response.writeHead(401).end("Unauthorized");
+
                 return;
               }
+
               const url = new URL(request.url!, "http://localhost");
               requests.push(url.pathname);
+
               if (url.pathname === "/event") {
                 response.writeHead(200, { "Content-Type": "text/event-stream" });
                 response.write(": connected\n\n");
                 eventConnected();
+
                 return;
               }
+
               response.writeHead(200, { "Content-Type": "application/json" });
               response.end(
                 JSON.stringify(
@@ -5413,6 +6031,7 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
                 ),
               );
             });
+
             server.listen(0, "127.0.0.1", () => resolve(server));
           }),
       ),
@@ -5425,22 +6044,27 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
             }),
         ),
     );
+
     const address = server.address();
     assert.isNotNull(address);
-    if (!address || typeof address === "string") return;
+
+    if (!address || Predicate.isString(address)) return;
     const url = `http://127.0.0.1:${address.port}`;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     let managedStarts = 0;
+
     const runtimeLayer = OpenCodeRuntime.layer.pipe(
       Layer.provide(
         Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) => {
             assert.isTrue(ChildProcess.isStandardCommand(command));
+
             if (!ChildProcess.isStandardCommand(command)) return Effect.die("Unexpected pipeline");
             assert.include(command.args, "serve");
             assert.equal(command.options.env?.OPENCODE_SERVER_PASSWORD, password);
             managedStarts += 1;
+
             return spawner.spawn(
               ChildProcess.make(
                 process.execPath,
@@ -5458,21 +6082,24 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
       Layer.provide(OpenCodeServerLedger.layerTest),
       Layer.provideMerge(NodeServices.layer),
     );
+
     const instanceId = ProviderInstanceId.make("opencode-auth");
+
     const adapter = yield* makeOpenCodeAdapterV2({
       instanceId,
-      settings: yield* decodeOpenCodeSettings({
-        serverUrl: external ? url : "",
-        ...(external ? { serverPassword: password } : {}),
-      }),
+      settings: yield* decodeOpenCodeSettings(
+        external ? { serverUrl: url, serverPassword: password } : { serverUrl: "" },
+      ),
       environment: { OPENCODE_SERVER_PASSWORD: "environment-password" },
     }).pipe(Effect.provide(runtimeLayer));
+
     const session = yield* adapter.openSession({
       threadId: ThreadId.make("thread-opencode-auth"),
       providerSessionId: ProviderSessionId.make("session-opencode-auth"),
       modelSelection: { instanceId, model: "anthropic/claude-sonnet", options: [] },
       runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
     });
+
     yield* session.ensureThread({
       threadId: ThreadId.make("thread-opencode-auth"),
       modelSelection: { instanceId, model: "anthropic/claude-sonnet", options: [] },
@@ -5510,6 +6137,7 @@ it.effect("refuses a session on a server version the policy rates broken", () =>
           }),
       },
     ).pipe(Effect.flip);
+
     assert.include(JSON.stringify(error), "OpenCode 1.14.19 does not work");
   }).pipe(
     Effect.scoped,

@@ -57,6 +57,7 @@ import {
   UnlinkIcon,
   XIcon,
 } from "lucide-react";
+import { Match, Struct } from "effect";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 
@@ -152,9 +153,11 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const OFF = "off";
 const DEVICE = "device";
+
 function CloudSpeechLogo({ provider }: { provider: CloudSpeechProvider }) {
   if (provider === "openrouter")
     return <ProviderPackageIcon icon={openRouterIcon} aria-hidden className="size-4 shrink-0" />;
+
   return (
     <ProviderInstanceIcon
       driverKind={ProviderDriverKind.make(provider === "openai" ? "codex" : "grok")}
@@ -163,7 +166,9 @@ function CloudSpeechLogo({ provider }: { provider: CloudSpeechProvider }) {
     />
   );
 }
+
 const formatSize = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
+
 const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string; hint: string }> = {
   auto: {
     label: msg("Auto", { $context: "dictation shortcut mode" }),
@@ -178,6 +183,7 @@ const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string; hint: string }>
     hint: msg("Tap to start, tap to stop"),
   },
 };
+
 const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string> = {
   never: msg("Never", { $context: "unload the speech model" }),
   immediately: msg("Immediately"),
@@ -187,7 +193,9 @@ const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string> = {
   min_15: msg("After 15 minutes"),
   hour_1: msg("After 1 hour"),
 };
+
 const normalizeTerm = (value: string) => value.replace(/\s+/g, " ").trim().normalize("NFC");
+
 const spellingsOf = (words: SpeechCustomWords) =>
   new Set(
     words.flatMap(({ term, aliases }) =>
@@ -227,6 +235,7 @@ function ModelCard(props: ModelCardProps) {
   const { model } = props;
   const downloading = model.state === "downloading" || model.state === "verifying";
   const percent = speechModelDownloadPercent(model.downloaded ?? 0, model.size);
+
   return (
     <div className="@container/model px-3 py-3">
       <div
@@ -242,24 +251,28 @@ function ModelCard(props: ModelCardProps) {
             {props.recommendation ? (
               <ModelBadge
                 icon={<StarIcon className="mr-1 size-3" />}
-                label={
-                  props.recommendation === "recommended"
-                    ? gt("Recommended")
-                    : props.recommendation === "faster"
-                      ? gt("Faster", { $context: "speech model badge, quicker than Recommended" })
-                      : gt("More accurate")
-                }
-                tooltip={
-                  props.recommendation === "recommended"
-                    ? gt(
-                        "Balanced accuracy and speed for your selected languages on Handy’s reference benchmarks.",
-                      )
-                    : props.recommendation === "faster"
-                      ? gt("Quicker than Recommended on this reference tier, with useful accuracy.")
-                      : gt(
-                          "Higher accuracy with a longer reference processing budget for your selected languages.",
-                        )
-                }
+                label={Match.value(props.recommendation).pipe(
+                  Match.when("recommended", () => gt("Recommended")),
+                  Match.when("faster", () =>
+                    gt("Faster", { $context: "speech model badge, quicker than Recommended" }),
+                  ),
+                  Match.orElse(() => gt("More accurate")),
+                )}
+                tooltip={Match.value(props.recommendation).pipe(
+                  Match.when("recommended", () =>
+                    gt(
+                      "Balanced accuracy and speed for your selected languages on Handy’s reference benchmarks.",
+                    ),
+                  ),
+                  Match.when("faster", () =>
+                    gt("Quicker than Recommended on this reference tier, with useful accuracy."),
+                  ),
+                  Match.orElse(() =>
+                    gt(
+                      "Higher accuracy with a longer reference processing budget for your selected languages.",
+                    ),
+                  ),
+                )}
               />
             ) : null}
             {model.supportsStreaming ? (
@@ -394,28 +407,35 @@ function DictionaryEditor(props: {
   const [aliasDraft, setAliasDraft] = useState<{ term: string; value: string } | null>(null);
   const spellings = spellingsOf(words);
   const seen = new Set(spellings);
+
   const newTerms = termDraft
     .split(/[,\n]/)
     .map(normalizeTerm)
     .filter((term) => {
       const key = term.toLocaleLowerCase();
+
       if (!key || seen.has(key)) return false;
       seen.add(key);
+
       return true;
     });
+
   const canAddTerm =
     !disabled &&
     newTerms.length > 0 &&
     newTerms.every((term) => term.length <= 50) &&
     words.length + newTerms.length <= 100;
+
   const addTerm = () => {
     if (!canAddTerm) return;
     onChange([...words, ...newTerms.map((term) => ({ term, aliases: [] }))]);
     setTermDraft("");
   };
+
   const addAlias = () => {
     if (!aliasDraft) return;
     const value = normalizeTerm(aliasDraft.value);
+
     if (!value || value.length > 50 || spellings.has(value.toLocaleLowerCase())) return;
     onChange(
       words.map((entry) =>
@@ -426,6 +446,7 @@ function DictionaryEditor(props: {
     );
     setAliasDraft(null);
   };
+
   return (
     <>
       <div className="flex items-start gap-2">
@@ -441,6 +462,7 @@ function DictionaryEditor(props: {
             onChange={(event) => setTermDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
               if (event.key !== "Enter" || event.shiftKey) return;
               event.preventDefault();
               addTerm();
@@ -478,6 +500,7 @@ function DictionaryEditor(props: {
                   onBlur={() => setAliasDraft(null)}
                   onKeyDown={(event) => {
                     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
                     if (event.key === "Escape") {
                       event.stopPropagation();
                       // Unmounting the focused input lets the dialog move focus to a control whose
@@ -485,6 +508,7 @@ function DictionaryEditor(props: {
                       event.currentTarget.closest<HTMLElement>("[data-app-modal]")?.focus();
                       setAliasDraft(null);
                     }
+
                     if (event.key !== "Enter") return;
                     event.preventDefault();
                     addAlias();
@@ -528,8 +552,10 @@ function ProjectDictionaryRow() {
   const scope = useOptionalSettingsScope();
   const words = useScopedSettings((settings) => settings.speechProjectCustomWords);
   const updateScopedSettings = useUpdateScopedSettings();
+
   if (scope === null) return null;
   const isProjectScope = scope.scope.kind === "project" || scope.scope.kind === "checkout";
+
   return (
     <SettingsRow
       serverScoped
@@ -562,10 +588,12 @@ function CleanupModelRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const providersByEnvironment = useEnvironmentProviders();
+
   const providers =
     (environment?.serverConfig
       ? providersByEnvironment.get(environment.environmentId)
       : undefined) ?? EMPTY_SERVER_PROVIDERS;
+
   const targets = useTextGenerationTargets({
     environmentId: environment?.environmentId ?? null,
     settings,
@@ -576,10 +604,12 @@ function CleanupModelRow() {
       settings.textGenerationModelSelection,
     ],
   });
+
   const textGenerationProviders = targets.providers;
   const instanceEntries = targets.entries;
   const hasProvider = instanceEntries.some((entry) => entry.enabled && entry.isAvailable);
   const dedicated = settings.speechPostProcessingModelSelection !== null;
+
   const selection = resolveAppModelSelectionState(
     {
       ...settings,
@@ -590,26 +620,33 @@ function CleanupModelRow() {
     },
     textGenerationProviders,
   );
+
   const modelOptionsByInstance = getTextGenerationModelOptionsByInstance(
     settings,
     textGenerationProviders,
     selection.instanceId,
     selection.model,
   );
+
   const instanceEntry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
   const modelDisabledReason = useScopedModelDisabledReason(settings, instanceEntries, true);
+
   const setModel = (next: ReturnType<typeof createModelSelection>) => {
     const reason = modelDisabledReason(next.instanceId, next.model);
+
     if (reason) {
       toastManager.add({
         type: "error",
         title: gt("Cleanup model not saved"),
         description: reason,
       });
+
       return;
     }
+
     updateSettings({ speechPostProcessingModelSelection: next });
   };
+
   return (
     <SettingsRow
       serverScoped
@@ -691,6 +728,7 @@ function useVoiceModels(prepared: PreparedConnection | null) {
   const [busy, setBusy] = useState(false);
   const [requestedDownload, setRequestedDownload] = useState<string | null>(null);
   const [actionConnection, setActionConnection] = useState(prepared);
+
   if (actionConnection !== prepared) {
     setActionConnection(prepared);
     setBusy(false);
@@ -699,29 +737,36 @@ function useVoiceModels(prepared: PreparedConnection | null) {
     setStatus(null);
     setLoadFailed(false);
   }
+
   const epoch = useRef(0);
   const refreshRevision = useRef(0);
+
   const refresh = useStableCallback(
     async (connection: PreparedConnection, mode: "foreground" | "progress") => {
       const current = epoch.current;
       const revision = ++refreshRevision.current;
+
       try {
         const [nextStatus, nextModels] = await Promise.all([
           runEnvironmentSpeech(getEnvironmentSpeechStatus(connection)),
           runEnvironmentSpeech(getEnvironmentSpeechModels(connection, mode === "foreground")),
         ]);
+
         if (current !== epoch.current || revision !== refreshRevision.current) return;
         setStatus(nextStatus);
         setModels((previous) => {
           if (mode === "foreground") return nextModels.models;
           const benchmarks = new Map(previous.map((model) => [model.id, model.benchmark]));
+
           return nextModels.models.map((model) => {
             const benchmark = benchmarks.get(model.id);
+
             return benchmark ? { ...model, benchmark } : model;
           });
         });
       } catch (error) {
         if (mode === "progress") return;
+
         if (current !== epoch.current || revision !== refreshRevision.current) return;
         setLoadFailed(true);
         toastManager.add({
@@ -735,38 +780,49 @@ function useVoiceModels(prepared: PreparedConnection | null) {
       }
     },
   );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the environment's model catalog when its connection becomes available
   useEffect(() => {
     epoch.current += 1;
+
     if (prepared) void refresh(prepared, "foreground");
+
     return () => {
       epoch.current += 1;
     };
   }, [prepared, refresh]);
+
   const downloading =
     requestedDownload !== null ||
     models.some((model) => model.state === "downloading" || model.state === "verifying");
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls progress while a local request or the environment reports an active download
   useEffect(() => {
     if (!prepared || !downloading) return;
     let cancelled = false;
     let timer: number | undefined;
+
     const poll = async () => {
       await refresh(prepared, "progress");
+
       if (!cancelled) timer = window.setTimeout(() => void poll(), 1_000);
     };
+
     void poll();
+
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
   }, [downloading, prepared, refresh]);
 
-  const run = async (label: string, work: () => Promise<unknown>, downloadId?: string) => {
+  const run = async <A,>(label: string, work: () => Promise<A>, downloadId?: string) => {
     if (!prepared || !canManage) return;
     const current = epoch.current;
+
     if (downloadId) setRequestedDownload(downloadId);
     else setBusy(true);
+
     try {
       await work();
     } catch (error) {
@@ -780,12 +836,14 @@ function useVoiceModels(prepared: PreparedConnection | null) {
               : String(error),
         });
     }
+
     if (current === epoch.current) {
       if (downloadId) setRequestedDownload(null);
       else setBusy(false);
       await refresh(prepared, "foreground");
     }
   };
+
   return {
     models,
     status,
@@ -811,8 +869,10 @@ function AdvancedSpeechSettings({
   const gt = useGT();
   const settings = useClientSettings();
   const { run, controlsDisabled, status } = catalog;
+
   if (!status?.supported) return null;
   const supported = status;
+
   return (
     <AdvancedSettings targetIds={[setting("speech-streaming").id, setting("speech-hardware").id]}>
       <SettingsRow
@@ -846,6 +906,7 @@ function AdvancedSpeechSettings({
               if (value)
                 void run(gt("Could not change transcription hardware"), () =>
                   runEnvironmentSpeech(
+                    // SAFETY: the select only offers auto, cpu, and gpu:<id> acceleration values.
                     updateEnvironmentSpeechAcceleration(prepared, value as SpeechAcceleration),
                   ),
                 );
@@ -853,13 +914,15 @@ function AdvancedSpeechSettings({
           >
             <SelectTrigger size="sm" aria-label={gt("Transcription hardware")} className="max-w-72">
               <SelectValue>
-                {supported.acceleration === "auto"
-                  ? gt("Auto")
-                  : supported.acceleration === "cpu"
-                    ? gt("CPU")
-                    : (supported.gpuDevices.find(
-                        (device) => `gpu:${device.id}` === supported.acceleration,
-                      )?.name ?? gt("Selected GPU"))}
+                {Match.value(supported.acceleration).pipe(
+                  Match.when("auto", () => gt("Auto")),
+                  Match.when("cpu", () => gt("CPU")),
+                  Match.orElse(
+                    (acceleration) =>
+                      supported.gpuDevices.find((device) => `gpu:${device.id}` === acceleration)
+                        ?.name ?? gt("Selected GPU"),
+                  ),
+                )}
               </SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -891,6 +954,7 @@ function AdvancedSpeechSettings({
                   runEnvironmentSpeech(
                     updateEnvironmentSpeechModelUnloadTimeout(
                       prepared,
+                      // SAFETY: the select only offers UNLOAD_LABELS keys as values.
                       value as SpeechModelUnloadTimeout,
                     ),
                   ),
@@ -901,7 +965,7 @@ function AdvancedSpeechSettings({
               <SelectValue>{messages(UNLOAD_LABELS[supported.modelUnloadTimeout])}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
-              {(Object.keys(UNLOAD_LABELS) as SpeechModelUnloadTimeout[]).map((timeout) => (
+              {Struct.keys(UNLOAD_LABELS).map((timeout) => (
                 <SelectItem key={timeout} value={timeout}>
                   {messages(UNLOAD_LABELS[timeout])}
                 </SelectItem>
@@ -924,10 +988,12 @@ function SpeechModelBrowser(props: {
   const setting = useSearchableSetting();
   const gt = useGT();
   const locale = useLocale();
+
   const {
     prepared,
     catalog: { status, models, run, controlsDisabled, canCancel, requestedDownload },
   } = props;
+
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SpeechModelSort>("recommended");
   const [downloadedOnly, setDownloadedOnly] = useState(false);
@@ -941,25 +1007,31 @@ function SpeechModelBrowser(props: {
   const selectedLanguages = selection ?? (defaultLanguage ? [defaultLanguage] : []);
   const languages = orderSpeechLanguages(supportedLanguages, preferred, locale);
   const needle = languageSearch.trim().toLocaleLowerCase();
+
   const visibleLanguages = languages.filter(
     (code) =>
       !needle ||
       code.includes(needle) ||
       languageLabel(code, locale).toLocaleLowerCase().includes(needle),
   );
+
   const accuracyLanguage = selectedLanguages[0] ?? "en";
+
   const sortLabels: Record<SpeechModelSort, string> = {
     recommended: gt("Recommended"),
     size: gt("Smallest"),
     accuracy: gt("Most accurate"),
     speed: gt("Fastest"),
   };
+
   const languagesLabel =
     selectedLanguages.length === 0
       ? gt("All languages")
       : selectedLanguages.map((code) => languageLabel(code, locale)).join(", ");
+
   const benchmarkTier = status?.supported ? status.benchmarkTier : undefined;
   const recommendations = recommendSpeechModels(models, selectedLanguages, benchmarkTier);
+
   const sortedModels = filterSpeechModels(
     models,
     {
@@ -972,13 +1044,16 @@ function SpeechModelBrowser(props: {
     },
     recommendations,
   );
+
   const activeModel = models.find((model) => model.active);
+
   const renderedModels =
     activeModel && !sortedModels.includes(activeModel)
       ? [activeModel, ...sortedModels]
       : sortedModels;
 
   if (!status) return null;
+
   if (!status.supported)
     return (
       <SettingsRow
@@ -989,6 +1064,7 @@ function SpeechModelBrowser(props: {
         })}
       />
     );
+
   return (
     <SettingsRow
       {...setting("speech-models")}
@@ -1014,10 +1090,13 @@ function SpeechModelBrowser(props: {
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(event) => {
               if (event.key !== "Escape" || event.defaultPrevented) return;
+
               if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
               const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+
               if (!composing && !search && !event.repeat) return;
               event.stopPropagation();
+
               if (composing) return;
               event.preventDefault();
               setSearch("");
@@ -1097,9 +1176,10 @@ function SpeechModelBrowser(props: {
               </MenuGroupLabel>
               <MenuRadioGroup
                 value={sort}
+                // SAFETY: the radio group only offers sortLabels keys as values.
                 onValueChange={(value) => setSort(value as SpeechModelSort)}
               >
-                {(Object.keys(sortLabels) as SpeechModelSort[]).map((value) => (
+                {Struct.keys(sortLabels).map((value) => (
                   <MenuRadioItem key={value} value={value} closeOnClick>
                     <span className="flex items-center justify-between gap-3">
                       {value === "accuracy"
@@ -1161,6 +1241,7 @@ function SpeechModelBrowser(props: {
                 runEnvironmentSpeech(removeEnvironmentSpeechModel(prepared, model.id)),
               ),
           };
+
           return model.active ? (
             <TranscriptionTest
               key={model.id}
@@ -1226,6 +1307,7 @@ function TranscriptionTest(props: {
   useEffect(() => {
     draftRef.current = draft;
   }, [draft]);
+
   const speech = useEnvironmentSpeechInput({
     environmentId: props.environmentId,
     projectId: props.projectId,
@@ -1238,6 +1320,7 @@ function TranscriptionTest(props: {
     }),
     commitDraft: (text) => setTranscript(text),
   });
+
   return (
     <SettingsSearchTarget {...setting("transcription-test")} hidden={props.hidden}>
       <ModelCard
@@ -1347,20 +1430,26 @@ export function VoiceSettingsPanel() {
   const settingsScope = useOptionalSettingsScope();
   const destination = useVoiceTranscriptionDestination();
   const appleSpeechLocales = useAppleSpeechLocales();
+
   const appleSpeechLanguages =
     !appleSpeechLocales.includes(settings.speechLanguage) &&
     supportsAppleSpeechLocale(appleSpeechLocales, settings.speechLanguage)
       ? [...appleSpeechLocales, settings.speechLanguage]
       : appleSpeechLocales;
+
   const appleSpeechAvailable = appleSpeechLocales.length > 0;
+
   const appleSpeechLabel = appleSpeechAvailable
     ? APPLE_SPEECH_LABEL
     : gt("Apple Speech (unavailable)");
+
   const canManageKey = useEnvironmentScope(destination.environmentId, AuthSettingsWriteScope);
+
   const [pendingCloud, setPendingCloud] = useState<{
     provider: CloudSpeechProvider;
     environmentId: EnvironmentId;
   } | null>(null);
+
   const { environments } = useEnvironments();
   const [microphones, setMicrophones] = useState<BrowserMicrophone[]>([]);
   const prepared = destination.cloudProvider ? null : destination.prepared;
@@ -1368,6 +1457,7 @@ export function VoiceSettingsPanel() {
 
   const refreshMicrophones = useStableCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
+
     try {
       const devices = await listAudioInputs();
       setMicrophones(devices);
@@ -1376,18 +1466,22 @@ export function VoiceSettingsPanel() {
       setMicrophones([]);
     }
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to microphone device changes while settings are open
   useEffect(() => {
     queueMicrotask(() => void refreshMicrophones());
     const mediaDevices = navigator.mediaDevices;
+
     if (!mediaDevices?.addEventListener) return;
     const onChange = () => void refreshMicrophones();
     mediaDevices.addEventListener("devicechange", onChange);
+
     return () => mediaDevices.removeEventListener("devicechange", onChange);
   }, [refreshMicrophones]);
   const modelStatus = catalog.status;
   const target = settingsScope?.target;
   const members = settingsScope?.scope.members;
+
   const project =
     members?.find(
       (member) => member.environmentId === target?.environmentId && member.id === target.projectId,
@@ -1395,10 +1489,12 @@ export function VoiceSettingsPanel() {
 
   const order = microphoneOrder(settings);
   const selectedMicrophone = preferredMicrophoneId(order, microphones);
+
   const environmentChoices = environments.map((environment) => ({
     environment,
     value: JSON.stringify(["environment", environment.environmentId]),
   }));
+
   const cloudGroups = environments
     .filter(
       (environment) => environment.serverConfig?.environment.capabilities.cloudVoiceTranscription,
@@ -1411,7 +1507,9 @@ export function VoiceSettingsPanel() {
         value: JSON.stringify(["cloud", environment.environmentId, provider]),
       })),
     }));
+
   const cloudChoices = cloudGroups.flatMap((group) => group.choices);
+
   const destinationValue = destination.device
     ? DEVICE
     : destination.cloudProvider
@@ -1419,19 +1517,24 @@ export function VoiceSettingsPanel() {
       : destination.environmentId
         ? JSON.stringify(["environment", destination.environmentId])
         : OFF;
+
   const cloudEnvironment = environments.find(
     (env) => env.environmentId === pendingCloud?.environmentId,
   );
+
   // OpenRouter users without settings access still manage their own model choice.
   const manageLabel =
     destination.cloudProvider === "openrouter" ? gt("Manage OpenRouter") : gt("Manage key");
+
   const chosenEnvironment = environments.find(
     (environment) => environment.environmentId === destination.environmentId,
   );
+
   const chosenUnsupported =
     !destination.cloudProvider &&
     chosenEnvironment?.serverConfig != null &&
     chosenEnvironment.serverConfig.environment.capabilities.voiceTranscription !== true;
+
   const model = prepared && modelStatus?.supported ? modelStatus : null;
 
   return (
@@ -1497,8 +1600,10 @@ export function VoiceSettingsPanel() {
             <Select
               value={settings.voiceShortcutMode}
               onValueChange={(value) => {
-                if (value)
+                if (value) {
+                  // SAFETY: the select only offers SHORTCUT_MODES keys as values.
                   void updateClientSettings({ voiceShortcutMode: value as VoiceShortcutMode });
+                }
               }}
             >
               <SelectTrigger size="sm" aria-label={gt("Dictation shortcut mode")}>
@@ -1507,7 +1612,7 @@ export function VoiceSettingsPanel() {
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
-                {(Object.keys(SHORTCUT_MODES) as VoiceShortcutMode[]).map((mode) => (
+                {Struct.keys(SHORTCUT_MODES).map((mode) => (
                   <SelectItem key={mode} value={mode}>
                     <span className="flex flex-col">
                       {messages(SHORTCUT_MODES[mode].label)}
@@ -1541,15 +1646,19 @@ export function VoiceSettingsPanel() {
                 onValueChange={(value) => {
                   if (!value) return;
                   const cloud = cloudChoices.find((choice) => choice.value === value);
+
                   if (cloud) {
                     setPendingCloud({
                       environmentId: cloud.environment.environmentId,
                       provider: cloud.provider,
                     });
+
                     return;
                   }
+
                   setPendingCloud(null);
                   const chosen = environmentChoices.find((choice) => choice.value === value);
+
                   if (value === OFF) chooseAudioDestination(null);
                   else if (value === DEVICE) chooseAudioDestination({ kind: "device" });
                   else if (chosen)
@@ -1702,7 +1811,7 @@ export function VoiceSettingsPanel() {
           <SettingsRow
             title={gt("Language")}
             description={gt("Checking which languages the model supports…")}
-            control={<Skeleton shape="card" className="h-8 w-40 sm:h-7" />}
+            control={<Skeleton variant="card" className="h-8 w-40 sm:h-7" />}
           />
         ) : null}
         {(model || destination.cloudProvider || destination.device) && (
@@ -1919,6 +2028,7 @@ export function VoiceSettingsPanel() {
                 className="@min-[32rem]/settings-row:w-40"
                 onBlur={(event) => {
                   const next = event.target.value.trim();
+
                   if (next !== settings.speechCorrectionWord)
                     void updateClientSettings({ speechCorrectionWord: next });
                 }}

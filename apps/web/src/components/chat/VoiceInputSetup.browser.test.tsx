@@ -34,6 +34,7 @@ it.each([
     const old = Promise.withResolvers<MediaDeviceInfo[]>();
     const current = Promise.withResolvers<MediaDeviceInfo[]>();
     const mediaDevices = navigator.mediaDevices;
+
     using _enumeration = vi
       .spyOn(mediaDevices, "enumerateDevices")
       .mockReturnValueOnce(old.promise)
@@ -46,6 +47,7 @@ it.each([
 
     await act(async () => {
       mediaDevices.dispatchEvent(new Event("devicechange"));
+
       if (latest === "fails") current.reject(new Error("Enumeration failed"));
       else current.resolve([]);
     });

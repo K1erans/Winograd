@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pull-requests";
+import type { Types } from "effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
@@ -167,6 +168,25 @@ const EMPTY_PREVIEW_SESSIONS = {};
 const EMPTY_PREVIEW_DESKTOP_STATE = {};
 const EMPTY_TERMINAL_LABELS = new Map<string, string>();
 const EMPTY_PENDING_SURFACES = new Set<string>();
+
+type PullRequestListScope = Pick<PullRequestListInput, "projectId" | "projectIds" | "host">;
+
+function pullRequestListScope(
+  projectId: ProjectId | null | undefined,
+  projectIds: PullRequestListScope["projectIds"],
+  host: string | undefined,
+): PullRequestListScope {
+  const scope: Types.Mutable<PullRequestListScope> = {};
+
+  if (projectId) scope.projectId = projectId;
+
+  if (projectIds) scope.projectIds = projectIds;
+
+  if (host) scope.host = host;
+
+  return scope;
+}
+
 const heldRowReaders = new WeakMap<
   EnvironmentPullRequestEntry,
   Map<string, ReturnType<typeof heldPullRequestListEntriesAtom<EnvironmentPullRequestEntry>>>
@@ -177,19 +197,24 @@ function usePendingListEntries(
   entries: ReadonlyArray<EnvironmentPullRequestEntry> | undefined,
 ) {
   const key = JSON.stringify(input);
+
   return useAtomValue(
     Atom.make((get) =>
       (entries ?? []).flatMap((entry) => {
         let readers = heldRowReaders.get(entry);
+
         if (readers === undefined) {
           readers = new Map();
           heldRowReaders.set(entry, readers);
         }
+
         let reader = readers.get(key);
+
         if (reader === undefined) {
           reader = heldPullRequestListEntriesAtom(entry.environmentId, input, [entry]);
           readers.set(key, reader);
         }
+
         return AsyncResult.getOrElse(get(reader), () => []);
       }),
     ),
@@ -201,13 +226,17 @@ export function PullRequestsPage() {
   const resolve = useMessages();
   const search = useSearch({ from: "/_chat/pull-requests" });
   const sort = search.sort ?? "ready";
+
   const statsPolicy: PullRequestStatsPolicy =
     sort === "ready" || sort === "largest" || sort === "smallest" ? "eager" : "visible";
+
   const navigate = useNavigate({ from: "/pull-requests" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+
   const [hostReads, setHostReads] = useState<ReadonlyMap<EnvironmentId, PullRequestHostRead>>(
     () => new Map(),
   );
+
   const {
     capableEnvironments,
     scopedEnvironmentId,
@@ -228,23 +257,31 @@ export function PullRequestsPage() {
     expectedHosts,
     projectsKnown,
   } = usePullRequestScope(search, hostReads);
+
   const rightPanelRef = capableEnvironments.length === 0 ? null : PULL_REQUESTS_PANEL_REF;
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(rightPanelRef);
+
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, rightPanelRef),
   );
+
   const selectedRightPanelSurface = useRightPanelStore((state) =>
     selectSelectedRightPanelSurface(state.byThreadKey, rightPanelRef),
   );
+
   const selectedPullRequestSurface =
     selectedRightPanelSurface?.kind === "pull-request" ? selectedRightPanelSurface : null;
+
   const activePullRequestSurface = rightPanelState.isOpen ? selectedPullRequestSurface : null;
+
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
+
   const rightPanelPresenceValue = {
     activeSurface: selectedPullRequestSurface,
     surfaces: rightPanelState.surfaces,
   };
+
   const rightPanelPresence = usePanelPresence(
     rightPanelState.isOpen && selectedPullRequestSurface !== null,
     rightPanelPresenceValue,
@@ -252,49 +289,71 @@ export function PullRequestsPage() {
     rightPanelRef?.threadId ?? null,
     panelAnimationDurationMs,
   );
+
   const rightPanelPresent = rightPanelPresence.present;
   const renderedPullRequestSurface = rightPanelPresence.value?.activeSurface ?? null;
   const renderedRightPanelSurfaces = rightPanelPresence.value?.surfaces ?? [];
+
   const panelEnvironmentId =
+    // SAFETY: pull-request surfaces store the EnvironmentId they were opened from as a plain string.
     (renderedPullRequestSurface?.environmentId as EnvironmentId | undefined) ??
     selectedProject?.environmentId ??
     null;
+
   const panelSummary = useSharedPullRequestSummary(
     panelEnvironmentId,
     renderedPullRequestSurface === null
       ? null
       : {
           ...renderedPullRequestSurface,
+          // SAFETY: pull-request surfaces store the ProjectId they were opened from as a plain string.
           projectId: renderedPullRequestSurface.projectId as ProjectId,
         },
   );
+
   const updateSearch = (patch: {
     [Key in keyof PullRequestsSearch]?: PullRequestsSearch[Key] | undefined;
   }) =>
     void navigate({
       search: (previous: PullRequestsSearch): PullRequestsSearch => {
         const next = { ...previous, ...patch };
-        return {
+
+        const result: Types.Mutable<PullRequestsSearch> = {
           involvement: next.involvement ?? previous.involvement,
           state: next.state ?? previous.state,
-          ...(next.sort && next.sort !== "ready" ? { sort: next.sort } : {}),
-          ...(next.repository ? { repository: next.repository } : {}),
-          ...(next.number ? { number: next.number } : {}),
-          ...(next.projectId ? { projectId: next.projectId } : {}),
-          ...(next.environmentId ? { environmentId: next.environmentId } : {}),
-          ...(next.host ? { host: next.host } : {}),
-          ...(next.selectedHost ? { selectedHost: next.selectedHost } : {}),
-          ...(next.selectedProjectId ? { selectedProjectId: next.selectedProjectId } : {}),
-          ...(next.selectedEnvironmentId
-            ? { selectedEnvironmentId: next.selectedEnvironmentId }
-            : {}),
-          ...(next.q ? { q: next.q } : {}),
-          ...(next.draft ? { draft: next.draft } : {}),
-          ...(next.review ? { review: next.review } : {}),
-          ...(next.checks ? { checks: next.checks } : {}),
-          ...(next.author ? { author: next.author } : {}),
-          ...(next.labels && next.labels.length > 0 ? { labels: next.labels } : {}),
         };
+
+        if (next.sort && next.sort !== "ready") result.sort = next.sort;
+
+        if (next.repository) result.repository = next.repository;
+
+        if (next.number) result.number = next.number;
+
+        if (next.projectId) result.projectId = next.projectId;
+
+        if (next.environmentId) result.environmentId = next.environmentId;
+
+        if (next.host) result.host = next.host;
+
+        if (next.selectedHost) result.selectedHost = next.selectedHost;
+
+        if (next.selectedProjectId) result.selectedProjectId = next.selectedProjectId;
+
+        if (next.selectedEnvironmentId) result.selectedEnvironmentId = next.selectedEnvironmentId;
+
+        if (next.q) result.q = next.q;
+
+        if (next.draft) result.draft = next.draft;
+
+        if (next.review) result.review = next.review;
+
+        if (next.checks) result.checks = next.checks;
+
+        if (next.author) result.author = next.author;
+
+        if (next.labels && next.labels.length > 0) result.labels = next.labels;
+
+        return result;
       },
       replace: true,
     });
@@ -306,6 +365,7 @@ export function PullRequestsPage() {
     selectedEnvironmentId: undefined,
     selectedHost: undefined,
   };
+
   const updateListScope = (patch: PullRequestListPreferencePatch) => {
     const currentPreferences = pullRequestListPreferences({
       ...search,
@@ -313,12 +373,14 @@ export function PullRequestsPage() {
       involvement: patch.involvement ?? search.involvement,
       state: patch.state ?? search.state,
     });
+
     writePullRequestListPreferences(currentPreferences);
     updateSearch(patch);
   };
 
   const typedQuery = (search.q ?? "").trim();
   const [filtersOpen, setFiltersOpen] = useState(false);
+
   const {
     sentQuery,
     submitQuery,
@@ -332,15 +394,19 @@ export function PullRequestsPage() {
     localFilters,
     hasLocalFilters,
   } = usePullRequestQueryFilters(search, typedQuery);
+
   const turnRefreshes = usePullRequestTurnRefreshes([
     ...new Set(environmentQueries.map(({ environmentId }) => environmentId)),
   ]);
+
   const turnRefreshToken = turnRefreshes
     .map(([environmentId, revision]) => `${environmentId}:${revision}`)
     .join("|");
+
   const scopeKey = `${environmentKey}:${assignmentKey}:${search.state}:${search.involvement}:${scopedProjectId ?? ""}:${search.host ?? ""}:${search.draft ?? ""}:${search.review ?? ""}:${search.checks ?? ""}:${search.author ?? ""}:${search.labels?.join("\u0000") ?? ""}`;
   const filterKey = `${scopeKey}:${sentQuery}`;
   const statsScope: PullRequestStatsScope = { key: filterKey, policy: statsPolicy };
+
   const [page, setPage] = useState<{
     key: string;
     size: number;
@@ -354,6 +420,7 @@ export function PullRequestsPage() {
     /** The turn refreshes a continuation was read under; a later turn makes its cursors stale. */
     turn: string;
   }>({ key: filterKey, size: PAGE_SIZE, cursors: null, regrown: [], turn: turnRefreshToken });
+
   const pageSize = page.key === filterKey ? page.size : PAGE_SIZE;
   const sentCursors = page.key === filterKey ? page.cursors : null;
   const sentRegrown = page.key === filterKey ? page.regrown : [];
@@ -371,26 +438,27 @@ export function PullRequestsPage() {
   const listTargetsFor = (queries: typeof environmentQueries) =>
     queries.flatMap(({ environmentId, projectIds }) => {
       const cursors = sentCursors?.[environmentId];
+
       if (sentCursors !== null && cursors === undefined && !sentRegrown.includes(environmentId)) {
         return [];
       }
-      return [
-        {
-          environmentId,
-          input: {
-            state: search.state,
-            involvement: search.involvement,
-            limit: pageSize,
-            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
-            ...(projectIds ? { projectIds } : {}),
-            ...(search.host ? { host: search.host } : {}),
-            ...(hasFilters ? { filters } : {}),
-            ...(sentParsed.text ? { query: sentParsed.text } : {}),
-            ...(cursors === undefined ? {} : { cursors }),
-          } satisfies PullRequestListInput,
-        },
-      ];
+
+      const input: Types.Mutable<PullRequestListInput> = {
+        state: search.state,
+        involvement: search.involvement,
+        limit: pageSize,
+        ...pullRequestListScope(scopedProjectId, projectIds, search.host),
+      };
+
+      if (hasFilters) input.filters = filters;
+
+      if (sentParsed.text) input.query = sentParsed.text;
+
+      if (cursors !== undefined) input.cursors = cursors;
+
+      return [{ environmentId, input }];
     });
+
   const listTargets = listTargetsFor(environmentQueries);
   const listQuery = usePullRequestHostList(listTargets);
 
@@ -400,50 +468,53 @@ export function PullRequestsPage() {
    * not, and a search's answer would file itself under the workspace.
    */
   const baselineTargetsFor = (queries: typeof environmentQueries) =>
-    queries.map(({ environmentId, projectIds }) => ({
-      environmentId,
-      input: {
+    queries.map(({ environmentId, projectIds }) => {
+      const input: Types.Mutable<PullRequestListInput> = {
         state: search.state,
         involvement: search.involvement,
         limit: PAGE_SIZE,
-        ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
-        ...(projectIds ? { projectIds } : {}),
-        ...(search.host ? { host: search.host } : {}),
-        ...(menuFiltered ? { filters: menuFilters } : {}),
-      } satisfies PullRequestListInput,
-    }));
+        ...pullRequestListScope(scopedProjectId, projectIds, search.host),
+      };
+
+      if (menuFiltered) input.filters = menuFilters;
+
+      return { environmentId, input };
+    });
+
   const baselineTargets = baselineTargetsFor(environmentQueries);
   const baselineQuery = usePullRequestHostList(baselineTargets);
+
   const observedHosts = rememberPullRequestHosts(
     rememberPullRequestHosts(hostReads, baselineQuery.observations),
     listQuery.observations,
   );
+
   if (observedHosts !== hostReads) setHostReads(observedHosts);
   const baselineEmpty = pullRequestListAnsweredEmpty(baselineQuery);
+
   const facetTargets = (() => {
     if (!filtersOpen) return NO_LIST_TARGETS;
+
     return environmentQueries.map(({ environmentId, projectIds }) => ({
       environmentId,
       input: {
         state: "all",
         involvement: search.involvement,
         limit: PAGE_SIZE,
-        ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
-        ...(projectIds ? { projectIds } : {}),
-        ...(search.host ? { host: search.host } : {}),
+        ...pullRequestListScope(scopedProjectId, projectIds, search.host),
       } satisfies PullRequestListInput,
     }));
   })();
+
   const facetQuery = usePullRequestHostList(facetTargets);
+
   const filterOptionScope = environmentQueries.map(({ environmentId, projectIds }) => ({
     environmentId,
-    input: {
-      ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
-      ...(projectIds ? { projectIds } : {}),
-      ...(search.host ? { host: search.host } : {}),
-    },
+    input: pullRequestListScope(scopedProjectId, projectIds, search.host),
   }));
+
   const partitionsWanted = search.involvement === "all" && typedQuery.length === 0;
+
   const partitionTargets = (() => {
     // The main list goes first. Besides putting the visible rows on screen sooner, it proves
     // which repositories the host search indexes, so an empty partition does not trigger the
@@ -455,21 +526,24 @@ export function PullRequestsPage() {
     ) {
       return { authored: NO_LIST_TARGETS, reviewing: NO_LIST_TARGETS };
     }
+
     const targetsFor = (involvement: PullRequestInvolvement) =>
-      environmentQueries.map(({ environmentId, projectIds }) => ({
-        environmentId,
-        input: {
+      environmentQueries.map(({ environmentId, projectIds }) => {
+        const input: Types.Mutable<PullRequestListInput> = {
           state: search.state,
           involvement,
           limit: PAGE_SIZE,
-          ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
-          ...(projectIds ? { projectIds } : {}),
-          ...(search.host ? { host: search.host } : {}),
-          ...(menuFiltered ? { filters: menuFilters } : {}),
-        } satisfies PullRequestListInput,
-      }));
+          ...pullRequestListScope(scopedProjectId, projectIds, search.host),
+        };
+
+        if (menuFiltered) input.filters = menuFilters;
+
+        return { environmentId, input };
+      });
+
     return { authored: targetsFor("authored"), reviewing: targetsFor("reviewing") };
   })();
+
   const authoredQuery = usePullRequestHostList(partitionTargets.authored);
   const reviewingQuery = usePullRequestHostList(partitionTargets.reviewing);
   const invalidate = useAtomCommand(pullRequestEnvironment.invalidate, { reportFailure: false });
@@ -486,15 +560,19 @@ export function PullRequestsPage() {
     data: MergedPullRequestList;
     partitions?: PullRequestPartitionsSnapshot;
   } | null>(null);
+
   const [ordered, setOrdered] = useState<{
     key: string;
     source: MergedPullRequestList;
     entries: ReadonlyArray<EnvironmentPullRequestEntry>;
   } | null>(null);
+
   const [overrides, setOverrides] = useState<ReadonlyMap<string, PullRequestListOverride>>(
     () => new Map(),
   );
+
   const overrideToken = useRef(0);
+
   const overrideEntry = (
     entry: EnvironmentPullRequestEntry,
     action: PullRequestAction,
@@ -502,77 +580,95 @@ export function PullRequestsPage() {
   ): number | null => {
     const token = ++overrideToken.current;
     const override = pullRequestOverrideAfterAction(entry, action, new Date(), token, reply);
+
     if (override === null) return null;
     setOverrides((current) => new Map(current).set(pullRequestEntryKey(entry), override));
+
     return token;
   };
+
   const revertOverride = (key: string, token: number | null) => {
     if (token === null) return;
     setOverrides((current) => {
       if (current.get(key)?.token !== token) return current;
       const next = new Map(current);
       next.delete(key);
+
       return next;
     });
   };
+
   const detailOverrideTokens = useRef(new Map<string, number | null>());
+
   const onSpeedAction = useStableCallback(
     ({ entry, action, reply }: PullRequestSpeedActionResult) => {
       // Some hosts accept a merge before it completes. Without a reply, let the next read say so.
       if (reply !== undefined || action !== "merge") overrideEntry(entry, action, reply);
     },
   );
+
   const onBatchClosed = useStableCallback(
     (entry: EnvironmentPullRequestEntry, reply: PullRequestSummary | undefined) => {
       onSpeedAction({ entry, action: "close", reply });
     },
   );
+
   const { close: closeBatch, closingKeys } = usePullRequestCloseBatch(onBatchClosed);
   const [snapshotEnvironmentKey, setSnapshotEnvironmentKey] = useState("");
+
   if (environmentKey.length > 0 && snapshotEnvironmentKey !== environmentKey) {
     setSnapshotEnvironmentKey(environmentKey);
+
     if (loaded?.environmentKey !== environmentKey) {
       const restored = restoredPullRequestList(baselineTargets);
+
       const restoredPartition = (involvement: PullRequestInvolvement) =>
         restoredPullRequestList(
           baselineTargets.map((target) => ({ ...target, input: { ...target.input, involvement } })),
         )?.entries;
+
       const authored = partitionsWanted ? restoredPartition("authored") : undefined;
       const reviewing = partitionsWanted ? restoredPartition("reviewing") : undefined;
       setLoaded(
         restored === null
           ? null
-          : {
-              environmentKey,
-              scope: scopeKey,
-              query: "",
-              source: null,
-              data: restored,
-              ...(authored === undefined || reviewing === undefined
-                ? {}
-                : { partitions: { authored, reviewing } }),
-            },
+          : authored === undefined || reviewing === undefined
+            ? { environmentKey, scope: scopeKey, query: "", source: null, data: restored }
+            : {
+                environmentKey,
+                scope: scopeKey,
+                query: "",
+                source: null,
+                data: restored,
+                partitions: { authored, reviewing },
+              },
       );
     }
   }
+
   const settledList = listQuery.data !== null && !listQuery.isPending ? listQuery.data : null;
+
   const answeredPartitions =
     partitionsWanted && baselineEmpty
       ? EMPTY_PARTITIONS
       : partitionsWanted && authoredQuery.data !== null && reviewingQuery.data !== null
         ? { authored: authoredQuery.data.entries, reviewing: reviewingQuery.data.entries }
         : null;
+
   const heldPartitions =
     loaded !== null && loaded.environmentKey === environmentKey && loaded.scope === scopeKey
       ? loaded.partitions
       : undefined;
+
   const nextPartitions = answeredPartitions ?? heldPartitions;
+
   const loadedEntries =
     settledList === null
       ? null
       : ordered?.key === filterKey
         ? ordered.entries
         : settledList.entries;
+
   if (
     settledList !== null &&
     loadedEntries !== null &&
@@ -585,26 +681,40 @@ export function PullRequestsPage() {
       loaded.partitions?.authored !== nextPartitions?.authored ||
       loaded.partitions?.reviewing !== nextPartitions?.reviewing)
   ) {
-    setLoaded({
-      environmentKey,
-      scope: scopeKey,
-      query: sentQuery,
-      source: settledList,
-      data: { ...settledList, entries: loadedEntries },
-      ...(nextPartitions === undefined ? {} : { partitions: nextPartitions }),
-    });
+    setLoaded(
+      nextPartitions === undefined
+        ? {
+            environmentKey,
+            scope: scopeKey,
+            query: sentQuery,
+            source: settledList,
+            data: { ...settledList, entries: loadedEntries },
+          }
+        : {
+            environmentKey,
+            scope: scopeKey,
+            query: sentQuery,
+            source: settledList,
+            data: { ...settledList, entries: loadedEntries },
+            partitions: nextPartitions,
+          },
+    );
   }
+
   const narrowed = (() => {
     if (loaded === null || loaded.environmentKey !== environmentKey || loaded.scope === scopeKey) {
       return null;
     }
+
     const entries = narrowPullRequestsToFilters(loaded.data.entries, {
       state: search.state,
       projectId: scopedProjectId,
       host: search.host,
     });
+
     return entries.length === 0 ? null : { ...loaded.data, entries };
   })();
+
   // A grown page is read by the list and nothing else: the baseline always asks for one page, so
   // a host with no cursor to continue from — where "more" means asking for a longer page — would
   // have its extra rows thrown away for the ninety-nine the baseline keeps answering with.
@@ -613,10 +723,12 @@ export function PullRequestsPage() {
       ? baselineQuery.data
       : listQuery.data) ??
     (loaded?.scope === scopeKey && loaded.query === sentQuery ? loaded.data : null);
+
   const carried =
     (sentQuery.length === 0 ? baselineQuery.data : undefined) ??
     (loaded?.scope === scopeKey ? loaded.data : null) ??
     narrowed;
+
   const listData = answered ?? carried;
   const showingCarried = answered === null && carried !== null;
   const loadingMore = listQuery.isPending && listData !== null;
@@ -637,10 +749,12 @@ export function PullRequestsPage() {
     } else if (sentCursors !== null) {
       const held = new Set(ordered.entries.map(pullRequestEntryKey));
       const arrived = answered.entries.filter((entry) => !held.has(pullRequestEntryKey(entry)));
+
       const appended = rankPullRequestMatches(
         arrived.toSorted(comparePullRequestsByRecency),
         sentParsed.text,
       );
+
       setOrdered({ key: filterKey, source: answered, entries: [...ordered.entries, ...appended] });
     } else {
       setOrdered({
@@ -653,6 +767,7 @@ export function PullRequestsPage() {
         ),
       });
     }
+
     const answeredEntries = answered.entries;
     setOverrides((current) =>
       settlePullRequestOverrides(current, answeredEntries, pullRequestEntryKey, Date.now()),
@@ -663,10 +778,13 @@ export function PullRequestsPage() {
   // continuation is a boundary in one listing, and carrying one across a search would ask the new
   // question to start where the old one stopped — skipping its newest matches entirely.
   const nextCursors = answered?.nextCursors ?? {};
+
   const regrown = (answered?.truncatedEnvironments ?? []).filter(
     (environmentId) => nextCursors[environmentId] === undefined,
   );
+
   const canContinue = !showingCarried && Object.keys(nextCursors).length > 0;
+
   const loadMore = () => {
     if (canContinue) {
       setPage({
@@ -676,8 +794,10 @@ export function PullRequestsPage() {
         regrown,
         turn: turnRefreshToken,
       });
+
       return;
     }
+
     setPage({
       key: filterKey,
       size: Math.min(pageSize + PAGE_SIZE, MAX_PAGE_SIZE),
@@ -690,6 +810,7 @@ export function PullRequestsPage() {
   const collapsedPage = () => {
     const loadedCount =
       ordered?.key === filterKey ? largestPullRequestReadCount(ordered.entries) : pageSize;
+
     return {
       key: filterKey,
       regrown: [],
@@ -701,6 +822,7 @@ export function PullRequestsPage() {
       turn: turnRefreshToken,
     };
   };
+
   // Every list read refetches itself when a turn completes, but a continuation would refetch only
   // its later page and strand the rows before it, so the whole loaded list is asked for again.
   if (sentCursors !== null && page.turn !== turnRefreshToken) setPage(collapsedPage());
@@ -719,6 +841,7 @@ export function PullRequestsPage() {
       ({ environmentId }) =>
         actedEnvironmentId === undefined || environmentId === actedEnvironmentId,
     );
+
     if (sentCursors === null) {
       listQuery.refresh([
         ...listTargets.filter(
@@ -727,8 +850,10 @@ export function PullRequestsPage() {
         ),
         ...related,
       ]);
+
       return;
     }
+
     if (related.length > 0) listQuery.refresh(related);
     setPage(collapsedPage());
   };
@@ -742,6 +867,7 @@ export function PullRequestsPage() {
 
   const viewers = baselineQuery.data?.viewers ?? listData?.viewers ?? EMPTY_VIEWERS;
   const listErrors = baselineQuery.data?.errors ?? listData?.errors ?? [];
+
   const facets = collectPullRequestListFacets(
     [
       ...(facetQuery.data?.entries ?? []),
@@ -753,21 +879,26 @@ export function PullRequestsPage() {
   const heldEntries = ordered?.key === filterKey ? ordered.entries : (listData?.entries ?? []);
   const overlayInput = { state: search.state, filters };
   const shownEntries = usePendingListEntries(overlayInput, heldEntries);
+
   const shownBaseline = usePendingListEntries(
     overlayInput,
     typedParsed.filters.checks === undefined ? baselineQuery.data?.entries : undefined,
   );
+
   const shownAuthored = usePendingListEntries(
     overlayInput,
     partitionsWanted ? authoredQuery.data?.entries : undefined,
   );
+
   const shownReviewing = usePendingListEntries(
     overlayInput,
     partitionsWanted ? reviewingQuery.data?.entries : undefined,
   );
+
   const shownHeldAuthored = usePendingListEntries(overlayInput, heldPartitions?.authored);
   const shownHeldReviewing = usePendingListEntries(overlayInput, heldPartitions?.reviewing);
   const scrollRef = useRef<HTMLDivElement>(null);
+
   const {
     entries,
     listedPullRequestTabStatuses,
@@ -803,6 +934,7 @@ export function PullRequestsPage() {
 
   const visibleStatsKeys = useRef({ key: filterKey, values: new Set<string>() });
   const [statsByRow, setStatsByRow] = useState<PullRequestDiffStats>(() => new Map());
+
   // A panel without a host could be showing the same repository on another host.
   if (
     panelEnvironmentId !== null &&
@@ -817,26 +949,34 @@ export function PullRequestsPage() {
       additions: panelSummary.additions,
       deletions: panelSummary.deletions,
     };
+
     const previous = statsByRow.get(pullRequestDiffStatKey(stat));
+
     if (previous?.additions !== stat.additions || previous.deletions !== stat.deletions) {
       setStatsByRow(mergePullRequestDiffStats(statsByRow, [stat]));
     }
   }
+
   const [statsTargetState, setStatsTargetState] = useState<{
     readonly key: string;
     readonly batches: ReadonlyArray<PullRequestStatsBatch>;
   }>({ key: filterKey, batches: [] });
+
   const statsBatches = statsTargetState.key === filterKey ? statsTargetState.batches : [];
+
   const statsTargets = statsBatches.map(({ environmentId, input }) => ({
     environmentId,
     input,
   }));
+
   const statsQuery = usePullRequestListStats(statsTargets);
   const statsObserver = useRef<IntersectionObserver | null>(null);
   const statsRows = useRef(new Set<HTMLDivElement>());
+
   // Called from a row's ref cleanup, which keeps the render it attached in; this reads the latest.
   const releaseStatsRow = useStableCallback((key: string | undefined) => {
     const visible = visibleStatsKeys.current;
+
     if (
       statsPolicy !== "visible" ||
       key === undefined ||
@@ -845,28 +985,34 @@ export function PullRequestsPage() {
     ) {
       return;
     }
+
     setStatsTargetState((current) => {
       if (current.key !== visible.key) return current;
       const batches = retainVisiblePullRequestStatsBatches(current.batches, visible.values);
+
       return batches.length === current.batches.length ? current : { key: current.key, batches };
     });
   });
+
   // Every row takes this as its ref, so a new identity would detach and reattach them all.
   const registerStatsRow = useStableCallback((node: HTMLDivElement | null) => {
     if (node === null || typeof IntersectionObserver === "undefined") return;
     statsRows.current.add(node);
     statsObserver.current?.observe(node);
+
     return () => {
       statsRows.current.delete(node);
       statsObserver.current?.unobserve(node);
       releaseStatsRow(node.dataset.pullRequestStatsKey);
     };
   });
+
   // Arriving stats must not re-run the effects that ask for them.
   const readStatsProgress = useEffectEvent(() => ({
     statsByRow,
     pending: statsQuery.isPending,
   }));
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queues eager stats batches for the rows, reading known stats and visible keys held outside render
   useEffect(() => {
     if (statsPolicy !== "eager") return;
@@ -874,6 +1020,7 @@ export function PullRequestsPage() {
     const candidateKeys = visibleStatsKeys.current.values;
     setStatsTargetState((current) => {
       const batches = current.key === filterKey ? current.batches : [];
+
       const added = pullRequestStatsRequestBatches({
         entriesByKey: entriesByStatsKey,
         candidateKeys,
@@ -881,7 +1028,9 @@ export function PullRequestsPage() {
         activeBatches: batches,
         statsByRow: known,
       });
+
       if (added.length === 0 && current.key === filterKey) return current;
+
       return { key: filterKey, batches: [...batches, ...added] };
     });
   }, [filterKey, entriesByStatsKey, statsPolicy]);
@@ -891,32 +1040,43 @@ export function PullRequestsPage() {
   useEffect(() => {
     if (statsPolicy !== "visible" || typeof IntersectionObserver === "undefined") return;
     visibleStatsKeys.current = { key: filterKey, values: new Set() };
+
     const observer = new IntersectionObserver(
       (observed) => {
         const visible = visibleStatsKeys.current;
+
         if (visible.key !== filterKey) return;
         let changed = false;
         const entered = new Set<string>();
         const entriesByKey = readStatsRows();
+
         for (const item of observed) {
+          // SAFETY: only rows rendered with data-pull-request-stats-key are observed, and they are HTML elements.
           const key = (item.target as HTMLElement).dataset.pullRequestStatsKey;
+
           if (key === undefined) continue;
           const wasVisible = visible.values.has(key);
+
           if (item.isIntersecting && entriesByKey.has(key)) {
             visible.values.add(key);
+
             if (!wasVisible) entered.add(key);
           } else {
             visible.values.delete(key);
           }
+
           if (wasVisible !== visible.values.has(key)) changed = true;
         }
+
         if (!changed) return;
         const progress = readStatsProgress();
         setStatsTargetState((current) => {
           const batches = current.key === filterKey ? current.batches : [];
+
           const retained = progress.pending
             ? batches
             : retainVisiblePullRequestStatsBatches(batches, visible.values);
+
           const added = pullRequestStatsRequestBatches({
             entriesByKey,
             candidateKeys: entered,
@@ -924,16 +1084,22 @@ export function PullRequestsPage() {
             activeBatches: batches,
             statsByRow: progress.statsByRow,
           });
+
           if (added.length === 0 && retained.length === batches.length) return current;
+
           return { key: filterKey, batches: [...retained, ...added] };
         });
       },
       { root: scrollRef.current, rootMargin: "480px" },
     );
+
     statsObserver.current = observer;
+
     for (const row of statsRows.current) observer.observe(row);
+
     return () => {
       observer.disconnect();
+
       if (statsObserver.current === observer) statsObserver.current = null;
     };
   }, [filterKey, statsPolicy]);
@@ -944,15 +1110,18 @@ export function PullRequestsPage() {
     setStatsTargetState((current) => {
       if (current.key !== filterKey || visible.key !== filterKey) return current;
       const batches = retainVisiblePullRequestStatsBatches(current.batches, visible.values);
+
       return batches.length === current.batches.length ? current : { key: current.key, batches };
     });
   }, [filterKey, statsPolicy, statsQuery.isPending]);
   const [mergedStats, setMergedStats] = useState<typeof statsQuery.stats>(null);
+
   if (statsQuery.stats !== null && statsQuery.stats !== mergedStats) {
     const stats = statsQuery.stats;
     setMergedStats(stats);
     setStatsByRow((previous) => mergePullRequestDiffStats(previous, stats));
   }
+
   // Stable so a refresh that resumes after awaiting the host compares against the scope on screen
   // by then, not the one it started from.
   const refreshListAndStats = useStableCallback(
@@ -962,6 +1131,7 @@ export function PullRequestsPage() {
     ) => {
       refreshList(true, actedEnvironmentId);
       const visible = visibleStatsKeys.current;
+
       const batches = pullRequestStatsRefreshBatches({
         requestedScope: requestedStatsScope,
         currentScope: statsScope,
@@ -969,6 +1139,7 @@ export function PullRequestsPage() {
         candidateKeys: visible.key === requestedStatsScope.key ? visible.values : new Set(),
         statsByRow,
       });
+
       if (batches !== null) {
         setStatsTargetState({ key: requestedStatsScope.key, batches });
         statsQuery.refresh(
@@ -981,6 +1152,7 @@ export function PullRequestsPage() {
       }
     },
   );
+
   const refreshFromHost = async () => {
     const requestedStatsScope = statsScope;
     setInvalidating(true);
@@ -997,6 +1169,7 @@ export function PullRequestsPage() {
     refreshListAndStats(requestedStatsScope);
     setDetailRefreshToken((token) => token + 1);
   };
+
   const {
     hosts,
     displayGroups,
@@ -1018,9 +1191,11 @@ export function PullRequestsPage() {
     text: typedParsed.text,
     involvement: search.involvement,
   });
+
   const showProvider = hosts.length > 1;
   const [closeSweepKeys, setCloseSweepKeys] = useState<ReadonlySet<string>>(() => new Set());
   const closeSensorRef = useRef<SidebarPointerSensor | null>(null);
+
   // A sweep spans many renders; each step reads the rows on screen at that moment.
   const readCloseSweep = useStableCallback(() => ({
     displayGroups,
@@ -1029,25 +1204,32 @@ export function PullRequestsPage() {
     closeBatch,
     hostActionsOf,
   }));
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pointer close-sweep sensor when the list changes or on unmount
   useEffect(
     () => () => closeSensorRef.current?.cancel(),
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The pointer sensor lives outside React; a new list under a sweep in progress must end it.
     [filterKey, search.q, sort],
   );
+
   const startCloseSweep = useStableCallback(
     (entry: EnvironmentPullRequestEntry, event: PointerEvent) => {
       closeSensorRef.current?.cancel();
       const originKey = pullRequestEntryKey(entry);
+
       const group = readCloseSweep().displayGroups.find((candidate) =>
         candidate.entries.some((row) => pullRequestEntryKey(row) === originKey),
       );
+
       if (!group || readCloseSweep().closingKeys.has(originKey)) return;
+
       const orderedKeys = readCloseSweep().displayGroups.flatMap((candidate) =>
         candidate.entries.map(pullRequestEntryKey),
       );
+
       const canClose = (key: string) => {
         const row = readCloseSweep().closeSweepRows.get(key);
+
         return (
           row?.groupKey === group.key &&
           row.entry.state === "open" &&
@@ -1058,14 +1240,17 @@ export function PullRequestsPage() {
           )
         );
       };
+
       let sweptKeys: string[] = [];
       let targetKey: string | null = null;
+
       const sweepTo = (key: string) => {
         if (key === targetKey) return;
         targetKey = key;
         sweptKeys = resolveSidebarSweepKeys(orderedKeys, originKey, key, canClose);
         setCloseSweepKeys(new Set(sweptKeys));
       };
+
       // Only while a sweep runs: Escape ends it, ahead of any other scope that would also take it.
       const releaseEscape = registerCommands(
         {},
@@ -1078,6 +1263,7 @@ export function PullRequestsPage() {
           },
         },
       );
+
       const sensor = new SidebarPointerSensor({
         active: originKey,
         event,
@@ -1086,6 +1272,7 @@ export function PullRequestsPage() {
           onAttach: () => {},
           onFinish: () => {
             releaseEscape();
+
             if (closeSensorRef.current === sensor) closeSensorRef.current = null;
             setCloseSweepKeys(new Set());
           },
@@ -1094,37 +1281,47 @@ export function PullRequestsPage() {
         onStart: () => sweepTo(originKey),
         onMove: ({ y }) => {
           const viewport = scrollRef.current;
+
           if (!viewport) return;
           const bounds = viewport.getBoundingClientRect();
           const visibleY = Math.min(Math.max(y, bounds.top), bounds.bottom - 1);
           let key: string | null = null;
+
           for (const row of viewport.querySelectorAll<HTMLElement>("[data-pull-request-key]")) {
             if (key !== null && row.getBoundingClientRect().top > visibleY) break;
             key = row.dataset.pullRequestKey ?? null;
           }
+
           if (key !== null) sweepTo(key);
         },
         onEnd: () => {
           const batch = sweptKeys.filter(canClose).flatMap((key) => {
             const row = readCloseSweep().closeSweepRows.get(key);
+
             return row ? [row.entry] : [];
           });
+
           void readCloseSweep().closeBatch(batch);
         },
         onCancel: () => {},
         onAbort: () => {},
       });
+
       closeSensorRef.current = sensor;
     },
   );
+
   const rightPanelAvailable = selectedPullRequestSurface !== null;
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const [maximized, setMaximized] = useState(false);
   const rightPanelMaximized = rightPanelState.isOpen && maximized;
+
   if (!rightPanelState.isOpen && maximized) setMaximized(false);
+
   const toggleRightPanelMaximized = () => {
     if (rightPanelState.isOpen) setMaximized((value) => !value);
   };
+
   const onGuideShown = () => setMaximized(true);
   // updateSearch leaves selectedUrl out, so a reload does not reveal the link again.
   const consumeLinkedUrl = useEffectEvent(() => updateSearch({}));
@@ -1132,6 +1329,7 @@ export function PullRequestsPage() {
   useEffect(() => {
     if (!pullRequestsSupported || rightPanelRef === null || linkedSelection === null) return;
     useRightPanelStore.getState().openPullRequest(rightPanelRef, linkedSelection);
+
     if (linkedSelection.revealUrl !== undefined) consumeLinkedUrl();
   }, [linkedSelection, pullRequestsSupported, rightPanelRef]);
 
@@ -1141,6 +1339,7 @@ export function PullRequestsPage() {
           environmentId: activePullRequestSurface.environmentId,
           repository: activePullRequestSurface.repository,
           number: activePullRequestSurface.number,
+          // SAFETY: pull-request surfaces store the ProjectId they were opened from as a plain string.
           projectId: activePullRequestSurface.projectId as ProjectId,
           host:
             activePullRequestSurface.host ??
@@ -1157,24 +1356,34 @@ export function PullRequestsPage() {
     updateSearch(
       surface === null
         ? clearedSelection
-        : {
-            repository: surface.repository,
-            number: surface.number,
-            selectedProjectId: surface.projectId as ProjectId,
-            selectedHost: surface.host,
-            ...(surface.environmentId === undefined
-              ? {}
-              : { selectedEnvironmentId: surface.environmentId as EnvironmentId }),
-          },
+        : surface.environmentId === undefined
+          ? {
+              repository: surface.repository,
+              number: surface.number,
+              // SAFETY: pull-request surfaces store the ProjectId they were opened from as a plain string.
+              selectedProjectId: surface.projectId as ProjectId,
+              selectedHost: surface.host,
+            }
+          : // SAFETY: pull-request surfaces store their ProjectId and EnvironmentId as plain strings.
+            {
+              repository: surface.repository,
+              number: surface.number,
+              selectedProjectId: surface.projectId as ProjectId,
+              selectedHost: surface.host,
+              selectedEnvironmentId: surface.environmentId as EnvironmentId,
+            },
     );
 
   const toggleRightPanel = () => {
     if (rightPanelRef === null) return;
+
     if (rightPanelState.isOpen) {
       useRightPanelStore.getState().close(rightPanelRef);
       updateSearch(clearedSelection);
+
       return;
     }
+
     if (selectedPullRequestSurface === null) return;
     useRightPanelStore.getState().show(rightPanelRef);
     selectSurfaceInUrl(selectedPullRequestSurface);
@@ -1193,6 +1402,7 @@ export function PullRequestsPage() {
   const prefetchEntry = usePullRequestIntentPrefetch((entry) =>
     listedPullRequestsBySurface.has(pullRequestListEntryId(entry)),
   );
+
   const selectEntry = (entry: PullRequestRowTarget) => {
     if (rightPanelRef === null) return;
     useRightPanelStore.getState().openPullRequest(rightPanelRef, entry);
@@ -1215,6 +1425,7 @@ export function PullRequestsPage() {
       onSubmit={submitQuery}
     />
   );
+
   const panelToggleControls = (
     <PanelLayoutControls
       showTerminalControl={false}
@@ -1234,6 +1445,7 @@ export function PullRequestsPage() {
       onToggleRightPanel={toggleRightPanel}
     />
   );
+
   const openPanelControls = (
     <div
       className={cn(
@@ -1251,13 +1463,16 @@ export function PullRequestsPage() {
       {panelToggleControls}
     </div>
   );
+
   const listError = listQuery.error
     ? `${environmentLabels.get(listQuery.error.environmentId) || gt("Environment")}: ${listQuery.error.message}`
     : null;
+
   const carriedToNothing =
     shownCount === 0 &&
     typedQuery.length === 0 &&
     (!querySettled || (showingCarried && listQuery.isPending));
+
   const listBody = (
     <>
       {!capabilityKnown ? (
@@ -1347,21 +1562,29 @@ export function PullRequestsPage() {
       ) : null}
     </>
   );
+
   const hostEntries = hosts.length > 0 ? hosts : expectedHosts;
+
   const hostMenuOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
     { value: "", label: gt("All", { $context: "all hosts" }), Icon: Plug2Icon },
     ...hostEntries.map((entry) => {
       const summary = hosts.find((host) => host.host === entry.host);
-      return {
-        value: entry.host,
-        label: pullRequestHostLabel(hostEntries, entry),
-        Icon: getSourceControlPresentationForKind(entry.kind).Icon,
-        ...(summary === undefined || summary.configured
-          ? {}
-          : { unavailable: summary.detail ?? gt("This host could not be read.") }),
-      };
+
+      return summary === undefined || summary.configured
+        ? {
+            value: entry.host,
+            label: pullRequestHostLabel(hostEntries, entry),
+            Icon: getSourceControlPresentationForKind(entry.kind).Icon,
+          }
+        : {
+            value: entry.host,
+            label: pullRequestHostLabel(hostEntries, entry),
+            Icon: getSourceControlPresentationForKind(entry.kind).Icon,
+            unavailable: summary.detail ?? gt("This host could not be read."),
+          };
     }),
   ];
+
   const serverMenuOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
     { value: "", label: gt("All servers"), Icon: LayersIcon },
     ...capableEnvironments.map((environment) => ({
@@ -1370,6 +1593,7 @@ export function PullRequestsPage() {
       Icon: environmentMachineIcon(resolveEnvironmentMachineKind(environment.serverConfig)),
     })),
   ];
+
   const sortMenu = (
     <PullRequestCompactFilterMenu
       label={gt("Sort pull requests")}
@@ -1381,6 +1605,7 @@ export function PullRequestsPage() {
       onChange={(next) => updateListScope({ sort: next })}
     />
   );
+
   const filtersMenu = (
     <PullRequestFiltersMenuInSidebarOrder
       onOpenChange={setFiltersOpen}
@@ -1397,14 +1622,25 @@ export function PullRequestsPage() {
           menuFilters,
           value,
         );
-        updateListScope({
-          ...(query === typedQuery ? {} : { q: query || undefined }),
-          draft: next.draft,
-          review: next.review,
-          checks: next.checks,
-          author: next.author,
-          labels: next.labels?.flatMap((group) => group),
-        });
+
+        updateListScope(
+          query === typedQuery
+            ? {
+                draft: next.draft,
+                review: next.review,
+                checks: next.checks,
+                author: next.author,
+                labels: next.labels?.flatMap((group) => group),
+              }
+            : {
+                q: query || undefined,
+                draft: next.draft,
+                review: next.review,
+                checks: next.checks,
+                author: next.author,
+                labels: next.labels?.flatMap((group) => group),
+              },
+        );
       }}
       authorOptions={facets.authors}
       labelOptions={facets.labels}
@@ -1424,6 +1660,7 @@ export function PullRequestsPage() {
       }
     />
   );
+
   const columnProps = {
     refreshing,
     onRefresh: () => void refreshFromHost(),
@@ -1485,32 +1722,40 @@ export function PullRequestsPage() {
     useRightPanelStore.getState().activateSurface(rightPanelRef, surface.id);
     selectSurfaceInUrl(surface);
   };
+
   const closeSurfaces = (surfaces: readonly RightPanelSurface[]) => {
     if (rightPanelRef === null) return;
     useRightPanelStore.getState().closeSurfaces(
       rightPanelRef,
       surfaces.map((surface) => surface.id),
     );
+
     const next = selectActiveRightPanelSurface(
       useRightPanelStore.getState().byThreadKey,
       rightPanelRef,
     );
+
     selectSurfaceInUrl(next?.kind === "pull-request" ? next : null);
   };
+
   const closeOtherSurfaces = (surface: PullRequestSurface) => {
     if (rightPanelRef === null) return;
     useRightPanelStore.getState().closeOtherSurfaces(rightPanelRef, surface.id);
     selectSurfaceInUrl(surface);
   };
+
   const closeSurfacesToRight = (surface: PullRequestSurface) => {
     if (rightPanelRef === null) return;
     useRightPanelStore.getState().closeSurfacesToRight(rightPanelRef, surface.id);
+
     const next = selectActiveRightPanelSurface(
       useRightPanelStore.getState().byThreadKey,
       rightPanelRef,
     );
+
     selectSurfaceInUrl(next?.kind === "pull-request" ? next : null);
   };
+
   const closeAllSurfaces = () => {
     if (rightPanelRef === null) return;
     useRightPanelStore.getState().closeAllSurfaces(rightPanelRef);
@@ -1521,11 +1766,14 @@ export function PullRequestsPage() {
     if (!openPanelPullRequestUrl) return;
     event.preventDefault();
     event.stopPropagation();
+
     if (event.repeat) return;
     const url = openPanelPullRequestUrl;
+
     const terminology = (
       sourceControlClients.findByChangeRequestUrl(url) ?? sourceControlClients.get(undefined)
     ).changeRequest;
+
     void writeTextToClipboard(url, {
       target: `${terminology.singular} link`,
       unavailableMessage: msg(
@@ -1548,39 +1796,54 @@ export function PullRequestsPage() {
       });
     });
   });
+
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
+
   const closeActiveSurfaceFromShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (activePullRequestSurface === null) return;
     event.preventDefault();
     event.stopPropagation();
+
     if (!event.repeat && !rightPanelTabsRef.current?.closeSelectedTabs())
       closeSurfaces([activePullRequestSurface]);
   });
+
   const toggleRightPanelFromShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (!rightPanelAvailable) return;
     event.preventDefault();
     event.stopPropagation();
+
     if (!event.repeat) toggleRightPanel();
   });
+
   const toggleRightPanelMaximizedFromShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (!rightPanelState.isOpen) return;
     event.preventDefault();
     event.stopPropagation();
+
     if (!event.repeat) toggleRightPanelMaximized();
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- document keydown listener for the right panel and copy-reference shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isCommandPaletteOpen()) return;
+
       const command = resolveShortcutCommand(event, keybindings, {
         context: getShortcutContext(),
       });
+
       if (command === "rightPanel.close") closeActiveSurfaceFromShortcut(event);
+
       if (command === "rightPanel.toggle") toggleRightPanelFromShortcut(event);
+
       if (command === "rightPanel.toggleMaximized") toggleRightPanelMaximizedFromShortcut(event);
+
       if (command === "thread.copyReference") copyPullRequestFromShortcut(event);
     };
+
     document.addEventListener("keydown", onKeyDown);
+
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [keybindings]);
 
@@ -1656,13 +1919,23 @@ export function PullRequestsPage() {
               onGuideShown={onGuideShown}
               onSelectPullRequest={(reference) => {
                 if (rightPanelRef === null) return;
-                useRightPanelStore.getState().openPullRequest(rightPanelRef, {
-                  projectId: reference.projectId,
-                  repository: reference.repository,
-                  number: reference.number,
-                  ...(reference.host ? { host: reference.host } : {}),
-                  environmentId: panelEnvironmentId,
-                });
+                useRightPanelStore.getState().openPullRequest(
+                  rightPanelRef,
+                  reference.host
+                    ? {
+                        projectId: reference.projectId,
+                        repository: reference.repository,
+                        number: reference.number,
+                        host: reference.host,
+                        environmentId: panelEnvironmentId,
+                      }
+                    : {
+                        projectId: reference.projectId,
+                        repository: reference.repository,
+                        number: reference.number,
+                        environmentId: panelEnvironmentId,
+                      },
+                );
                 updateSearch({
                   repository: reference.repository,
                   number: reference.number,
@@ -1673,6 +1946,7 @@ export function PullRequestsPage() {
               }}
               reference={pullRequestPanelReference({
                 ...renderedPullRequestSurface,
+                // SAFETY: pull-request surfaces store the ProjectId they were opened from as a plain string.
                 projectId: renderedPullRequestSurface.projectId as ProjectId,
               })}
               listEntry={
@@ -1688,32 +1962,42 @@ export function PullRequestsPage() {
                 const acted = heldPullRequestsBySurface.get(
                   pullRequestListEntryId(renderedPullRequestSurface),
                 );
+
                 if (reply !== undefined) {
                   if (acted !== undefined) {
                     if (action !== undefined) overrideEntry(acted, action, reply);
                     detailOverrideTokens.current.delete(pullRequestEntryKey(acted));
                   }
+
                   return;
                 }
+
                 const stateOnly =
                   action !== undefined &&
                   acted !== undefined &&
                   pullRequestOverrideAfterAction(acted, action, new Date(), 0) !== null;
+
                 if (stateOnly) {
                   const key = pullRequestEntryKey(acted);
+
                   if (phase === "sent" && action !== "merge") {
                     detailOverrideTokens.current.set(key, overrideEntry(acted, action));
                   }
+
                   if (phase === "failed" && action !== "merge") {
                     revertOverride(key, detailOverrideTokens.current.get(key) ?? null);
                   }
+
                   if (phase !== "sent") detailOverrideTokens.current.delete(key);
+
                   if (phase === "done" && action === "merge") {
                     overrideEntry(acted, action);
                     refreshListAndStats(undefined, panelEnvironmentId);
                   }
+
                   return;
                 }
+
                 if (phase === "done") refreshListAndStats(undefined, panelEnvironmentId);
               }}
             />
@@ -1729,5 +2013,6 @@ function PullRequestFiltersMenuInSidebarOrder(
 ) {
   const sidebarProjectGroups = useSidebarProjectGroups();
   const projects = sortProjectsByGroupOrder(props.projects, sidebarProjectGroups);
+
   return <PullRequestFiltersMenu {...props} projects={projects} />;
 }

@@ -5,6 +5,7 @@ import { WorkflowRunsSubscribeInput, WorkflowRunsUpdate } from "./workflow.ts";
 
 const decodeUpdate = Schema.decodeUnknownSync(WorkflowRunsUpdate);
 const encodeInput = Schema.encodeSync(WorkflowRunsSubscribeInput);
+
 // The input of a server from before `changes`.
 const decodeOlderInput = Schema.decodeUnknownSync(Schema.Struct({}));
 

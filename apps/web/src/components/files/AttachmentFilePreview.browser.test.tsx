@@ -1,6 +1,6 @@
 import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
@@ -8,10 +8,11 @@ import "~/index.css";
 // Prepare the real worker before tests; Vite's worker transform adds a large inline source map.
 const { refresh, assetUrlState, pdfOpens, pdfWorkerUrl } = await vi.hoisted(async () => {
   const { default: source } = await import("pdfjs-dist/build/pdf.worker.min.mjs?raw");
+
   return {
     refresh: vi.fn<() => Promise<string | null>>(),
     assetUrlState: vi.fn<() => import("~/assets/assetUrls").AssetUrlState>(),
-    pdfOpens: [] as Array<(task: import("pdfjs-dist").PDFDocumentLoadingTask) => void>,
+    pdfOpens: new Array<(task: import("pdfjs-dist").PDFDocumentLoadingTask) => void>(),
     pdfWorkerUrl: URL.createObjectURL(new Blob([source], { type: "text/javascript" })),
   };
 });
@@ -22,28 +23,35 @@ vi.mock(import("pdfjs-dist/build/pdf.worker.min.mjs?url"), () => ({
 
 // Like the real hook, the callback is a new function whenever its resource object is.
 const refreshers = new WeakMap<object, () => Promise<string | null>>();
+
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),
   useAssetUrlRefresh: (_environmentId, resource) => {
     if (!resource) return refresh;
     let callback = refreshers.get(resource);
+
     if (!callback) refreshers.set(resource, (callback = () => refresh()));
+
     return callback;
   },
   useAssetUrlState: assetUrlState,
 }));
+
 // Hands each document pdf.js opens to the PDF test, which awaits its load instead of a poll window.
 vi.mock(import("./pdfDocument"), async (original) => {
   const actual = await original();
+
   return {
     ...actual,
     openPdf: (bytes) => {
       const task = actual.openPdf(bytes);
       pdfOpens.shift()?.(task);
+
       return task;
     },
   };
 });
+
 // The real source view highlights through a worker pool; the text it receives is what matters here.
 // Never load the original: its highlighter graph can outlast waitFor on a cold CI browser.
 vi.mock(import("./ReadOnlySourcePreview"), () => ({
@@ -59,14 +67,18 @@ vi.mock(import("./office/WordDocument"), async () => {
   const { use } = await import("react");
   const { default: Zip } = await import("jszip");
   const texts = new WeakMap<ArrayBuffer, Promise<string>>();
+
   const read = (bytes: ArrayBuffer) =>
     Zip.loadAsync(bytes)
       .then((zip) => zip.file("word/document.xml")!.async("string"))
       .then((xml) => xml.replace(/<[^>]+>/g, " "));
+
   return {
     default: ({ bytes }: { bytes: ArrayBuffer }) => {
       let text = texts.get(bytes);
+
       if (!text) texts.set(bytes, (text = read(bytes)));
+
       return <pre>{use(text)}</pre>;
     },
   };
@@ -84,18 +96,28 @@ import JSZip from "jszip";
 import { boundedZip } from "@t3tools/client-runtime/zip/bounded-zip";
 import BinaryViewer from "./BinaryViewer";
 import { decodeImagePreview } from "./decodeImagePreview";
-import { formatArchiveModifiedDate, type BinaryWorkerResult } from "./binaryPreviewProtocol";
+import {
+  formatArchiveModifiedDate,
+  type BinaryWorkerRequest,
+  type BinaryWorkerResult,
+} from "./binaryPreviewProtocol";
 import type { TextPreviewResult } from "./largeTextProtocol";
 import type { ReactElement } from "react";
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
 import { previewErrorText } from "./previewFailureMessages";
 import { PreviewPositionKey } from "./previewPosition";
+import { Data, Predicate } from "effect";
+import type { AssetUrlState } from "~/assets/assetUrls";
+
+const AssetUrlStates = Data.taggedEnum<AssetUrlState>();
+const [, MediaFileResource, DraftWorkspaceFileResource] = AssetResource.members;
 
 // Real worker imports and WASM initialization can exceed waitFor's default second
 // when the full browser project runs concurrently on CI.
 describe("bounded binary previews", () => {
   it("preserves length-delimited local and global PAX attributes", async () => {
     const encode = (value: string) => new TextEncoder().encode(value);
+
     const block = (
       name: string,
       content: Uint8Array,
@@ -119,20 +141,25 @@ describe("bounded binary previews", () => {
           .padStart(6, "0") + "\0 ",
       );
       bytes.set(content, 512);
+
       return bytes;
     };
+
     const attributes = (values: Record<string, string>) =>
       encode(
         Object.entries(values)
           .map(([key, value]) => {
             const payload = ` ${key}=${value}\n`;
             let record = `${encode(payload).length + 1}${payload}`;
+
             while (encode(record).length !== Number.parseInt(record, 10))
               record = `${encode(record).length}${payload}`;
+
             return record;
           })
           .join(""),
       );
+
     const chunks = [
       block("Global", attributes({ size: "5", mtime: "-86400" }), "g"),
       block("Local", attributes({ path: "café\n9 size=1\nname.txt" }), "x"),
@@ -152,21 +179,26 @@ describe("bounded binary previews", () => {
       block("original.txt", encode("replacement")),
       new Uint8Array(1024),
     ];
+
     const bytes = new Uint8Array(chunks.reduce((size, chunk) => size + chunk.length, 0));
     let offset = 0;
+
     for (const chunk of chunks) {
       bytes.set(chunk, offset);
       offset += chunk.length;
     }
+
     const worker = new Worker(new URL("./binaryPreview.worker.ts", import.meta.url), {
       type: "module",
     });
-    const request = (input: object) =>
+
+    const request = (input: BinaryWorkerRequest) =>
       new Promise<BinaryWorkerResult>((resolve, reject) => {
         worker.addEventListener("message", (event) => resolve(event.data), { once: true });
         worker.addEventListener("error", reject, { once: true });
         worker.postMessage(input, []);
       });
+
     try {
       const result = await request({
         type: "open",
@@ -174,7 +206,9 @@ describe("bounded binary previews", () => {
         name: "pax.tar",
         bytes: bytes.buffer,
       });
+
       expect(result.type).toBe("archive");
+
       if (result.type !== "archive") throw new Error("Expected archive");
       expect(result.entries.map((entry) => [entry.path, entry.size, entry.modified])).toEqual([
         ["café\n9 size=1\nname.txt", 5, "1969-12-31T00:00:00.000Z"],
@@ -191,19 +225,24 @@ describe("bounded binary previews", () => {
         ].map((path) => [path, 11, "1970-01-01T00:00:00.000Z"]),
       ]);
       const entry = await request({ type: "entry", path: "café\n9 size=1\nname.txt" });
+
       if (entry.type !== "entry") throw new Error("Expected entry");
       expect(new TextDecoder().decode(entry.bytes)).toBe("hello");
       expect(entry.bytes.buffer.byteLength).toBe(5);
       entry.bytes[0] = 0;
       const reopened = await request({ type: "entry", path: entry.path });
+
       if (reopened.type !== "entry") throw new Error("Expected entry");
       expect(new TextDecoder().decode(reopened.bytes)).toBe("hello");
       expect(reopened.bytes.buffer.byteLength).toBe(5);
+
       for (const path of ["alias.txt", "chain.txt", "pax-link.txt", "gnu-link.txt"]) {
         const linked = await request({ type: "entry", path });
+
         if (linked.type !== "entry") throw new Error("Expected hard link entry");
         expect(new TextDecoder().decode(linked.bytes)).toBe("hello world");
       }
+
       const unresolved = new Uint8Array(
         await new Blob([
           block("missing.txt", encode(""), "1", 0, "nowhere.txt"),
@@ -219,12 +258,14 @@ describe("bounded binary previews", () => {
           new Uint8Array(1024),
         ]).arrayBuffer(),
       );
+
       const skipped = await request({
         type: "open",
         kind: "archive",
         name: "links.tar",
         bytes: unresolved.buffer,
       });
+
       if (skipped.type !== "archive") throw new Error("Expected archive");
       expect(skipped.entries.map((entry) => entry.path)).toEqual([
         "later.txt",
@@ -243,8 +284,10 @@ describe("bounded binary previews", () => {
 
   it("names archive folders whose paths have leading slashes, repeated slashes or ./", async () => {
     const bytes = new Uint8Array(3584);
+
     const write = (offset: number, value: string) =>
       bytes.set(new TextEncoder().encode(value), offset);
+
     const member = (offset: number, name: string, content: string, type = "0") => {
       write(offset, name);
       write(offset + 124, content.length.toString(8).padStart(11, "0") + "\0");
@@ -260,6 +303,7 @@ describe("bounded binary previews", () => {
       );
       write(offset + 512, content);
     };
+
     member(0, "/a//hello.txt", "nested hello");
     member(1024, "a/hello.txt", "plain hello");
     // `tar cf x.tar .` names every member from "./".
@@ -267,14 +311,19 @@ describe("bounded binary previews", () => {
     // ...and starts with a directory member for the root itself, named ".".
     member(3072, ".", "", "5");
     const src = URL.createObjectURL(new Blob([bytes]));
+
     try {
       await using screen = await render(<BinaryViewer src={src} name="paths.tar" kind="archive" />);
+
       const buttons = () => [
         ...screen.container.querySelectorAll<HTMLButtonElement>("tbody button"),
       ];
+
       const rows = () => buttons().map((button) => button.textContent);
+
       const back = () =>
         screen.container.querySelector<HTMLButtonElement>('[aria-label="Back to archive"]')!;
+
       const preview = () => screen.container.querySelector("pre")?.textContent;
       await vi.waitFor(() => expect(rows()).toEqual(["a"]), 10_000);
       await act(() => buttons()[0]!.click());
@@ -289,8 +338,10 @@ describe("bounded binary previews", () => {
       await vi.waitFor(() => expect(preview()).toContain("dot hello"), 10_000);
       await act(() => back().click());
       await vi.waitFor(() => expect(rows()).toEqual(["dot.txt", "hello.txt", "hello.txt"]));
+
       const parent = () =>
         screen.container.querySelector<HTMLButtonElement>('[aria-label="Parent folder"]')!;
+
       await act(() => parent().click());
       expect(parent().disabled).toBe(true);
       expect(rows()).toEqual(["a"]);
@@ -307,12 +358,15 @@ describe("bounded binary previews", () => {
     zip.file("readme.txt", "hello");
     const bytes = await zip.generateAsync({ type: "arraybuffer" });
     const src = URL.createObjectURL(new Blob([bytes]));
+
     try {
       await using screen = await render(<BinaryViewer src={src} name="sizes.zip" kind="archive" />);
+
       const rows = () =>
         [...screen.container.querySelectorAll("tbody tr")].map((row) =>
           [...row.querySelectorAll("td")].slice(0, 2).map((cell) => cell.textContent?.trim()),
         );
+
       await vi.waitFor(() => {
         expect(rows()).toEqual([
           ["empty-dir", "0 bytes"],
@@ -338,6 +392,7 @@ describe("bounded binary previews", () => {
       date: new Date("2025-05-06T00:00:00Z"),
     });
     const src = URL.createObjectURL(new Blob([await zip.generateAsync({ type: "arraybuffer" })]));
+
     try {
       await using screen = await render(<BinaryViewer src={src} name="dates.zip" kind="archive" />);
       await vi.waitFor(() => {
@@ -356,8 +411,10 @@ describe("bounded binary previews", () => {
     const archive = (size: string) => {
       const header = (name: string, size: number, type: string) => {
         const bytes = new Uint8Array(512);
+
         const write = (offset: number, value: string) =>
           bytes.set(new TextEncoder().encode(value), offset);
+
         write(0, name);
         write(124, size.toString(8).padStart(11, "0") + "\0");
         bytes.fill(32, 148, 156);
@@ -369,22 +426,29 @@ describe("bounded binary previews", () => {
             .toString(8)
             .padStart(6, "0") + "\0 ",
         );
+
         return bytes;
       };
+
       const payload = ` size=${size}\n`;
       let record = `${payload.length + 1}${payload}`;
+
       while (record.length !== Number.parseInt(record, 10)) record = `${record.length}${payload}`;
       const bytes = new Uint8Array(3072);
       bytes.set(header("PaxHeader", record.length, "x"));
       bytes.set(new TextEncoder().encode(record), 512);
       bytes.set(header("hello.txt", 0, "0"), 1024);
       bytes.set(new TextEncoder().encode("hello"), 1536);
+
       return bytes;
     };
+
     for (const size of ["5", "999999999999999999999"]) {
       const src = URL.createObjectURL(new Blob([archive(size)]));
+
       try {
         await using screen = await render(<BinaryViewer src={src} name="pax.tar" kind="archive" />);
+
         if (size === "5") {
           await vi.waitFor(
             () =>
@@ -417,10 +481,12 @@ describe("bounded binary previews", () => {
     "shows generated SQLite columns and retains picker focus at %i px",
     async (width) => {
       await page.viewport(width, 800);
+
       const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
         import("sql.js"),
         import("sql.js/dist/sql-wasm.wasm?url"),
       ]);
+
       const SQL = await initSqlJs({ locateFile: () => wasmUrl });
       const database = new SQL.Database();
       database.run(
@@ -428,10 +494,12 @@ describe("bounded binary previews", () => {
       );
       const src = URL.createObjectURL(new Blob([new Uint8Array(database.export())]));
       database.close();
+
       try {
         await using screen = await render(
           <BinaryViewer src={src} name="orders.sqlite" kind="sqlite" />,
         );
+
         await vi.waitFor(
           () =>
             expect([...screen.container.querySelectorAll("th")].map((x) => x.textContent)).toEqual([
@@ -476,10 +544,12 @@ describe("bounded binary previews", () => {
   it("reauthorizes a failed image when retry is clicked", async () => {
     const image =
       'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>';
+
     refresh
       .mockReset()
       .mockResolvedValueOnce("data:image/png;base64,broken")
       .mockResolvedValue(image);
+
     await using screen = await render(
       <AttachmentFilePreview
         name="photo.png"
@@ -488,6 +558,7 @@ describe("bounded binary previews", () => {
         asset={{ environmentId: EnvironmentId.make("test-environment"), attachmentId: "image" }}
       />,
     );
+
     await vi.waitFor(() =>
       expect(screen.container.querySelector('[role="alert"]')?.textContent).toContain(
         "Unable to load image.",
@@ -542,6 +613,7 @@ describe("bounded binary previews", () => {
     comment.setBigUint64(extended.length + 8, BigInt(end), true);
     comment.setUint32(extended.length + 16, 1, true);
     const load = vi.spyOn(JSZip, "loadAsync");
+
     try {
       await expect(boundedZip(commented.buffer)).rejects.toThrow("Unsupported ZIP64 directory");
       expect(load).not.toHaveBeenCalled();
@@ -550,6 +622,7 @@ describe("bounded binary previews", () => {
     }
 
     const many = new JSZip();
+
     for (let i = 0; i < 2049; i++) many.file(`file-${i}`, "");
     const crowded = await many.generateAsync({ type: "arraybuffer" });
     new DataView(crowded).setUint16(crowded.byteLength - 12, 1, true);
@@ -561,7 +634,9 @@ describe("bounded binary previews", () => {
       .file("foo.txt", "root file")
       .file("foo.txt/bar.txt", "child")
       .generateAsync({ type: "arraybuffer" });
+
     const src = URL.createObjectURL(new Blob([bytes]));
+
     try {
       await using screen = await render(<BinaryViewer src={src} name="names.zip" kind="archive" />);
       await vi.waitFor(
@@ -582,7 +657,9 @@ describe("bounded binary previews", () => {
       .file("CHANGELOG", "Release 1.2.3 notes")
       .file("firmware", new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x00, 0x01]))
       .generateAsync({ type: "arraybuffer" });
+
     const src = URL.createObjectURL(new Blob([bytes]));
+
     try {
       await using screen = await render(<BinaryViewer src={src} name="pkg.zip" kind="archive" />);
       await vi.waitFor(
@@ -609,6 +686,7 @@ describe("bounded binary previews", () => {
   it("keeps WhiteIsZero TIFF brightness and alpha with SubIFDs and type-13 ExifIFD pointers and rejects invalid metadata before decoding", async () => {
     let bytes = new ArrayBuffer(0);
     let exifEntry = 0;
+
     for (const { pixels, expected } of [
       { pixels: [0, 255], expected: [255, 255, 255, 255, 0, 0, 0, 255] },
       { pixels: [0, 255, 255, 0], expected: [255, 255, 255, 255, 0, 0, 0, 0] },
@@ -616,6 +694,7 @@ describe("bounded binary previews", () => {
       const samples = pixels.length / 2;
       const start = samples === 2 ? 170 : 158;
       const exif = start + pixels.length;
+
       const tags = [
         [256, 2],
         [257, 1],
@@ -631,6 +710,7 @@ describe("bounded binary previews", () => {
         ...(samples === 2 ? [[338, 2]] : []),
         [34665, exif, 13],
       ];
+
       exifEntry = 10 + (tags.length - 1) * 12;
       bytes = new ArrayBuffer(exif + 8);
       const view = new DataView(bytes);
@@ -647,6 +727,7 @@ describe("bounded binary previews", () => {
       });
       new Uint8Array(bytes, start).set(pixels);
       const src = URL.createObjectURL(new Blob([bytes]));
+
       try {
         const blob = await decodeImagePreview(src, false, new AbortController().signal);
         const bitmap = await createImageBitmap(blob);
@@ -659,6 +740,7 @@ describe("bounded binary previews", () => {
         URL.revokeObjectURL(src);
       }
     }
+
     for (const [mutate, message] of [
       [
         (view: DataView) => view.setUint16(exifEntry + 2, 3, true),
@@ -676,6 +758,7 @@ describe("bounded binary previews", () => {
       const copy = bytes.slice(0);
       mutate(new DataView(copy));
       const invalid = URL.createObjectURL(new Blob([copy]));
+
       try {
         await expect(
           decodeImagePreview(invalid, false, new AbortController().signal),
@@ -694,6 +777,7 @@ describe("large text preview recovery", () => {
     const changed = URL.createObjectURL(new Blob(["changed\n".repeat(1000)]));
     const workers: Worker[] = [];
     const indexed: Promise<void>[] = [];
+
     using _worker = stubGlobal(
       "Worker",
       class extends Worker {
@@ -710,6 +794,7 @@ describe("large text preview recovery", () => {
         }
       },
     );
+
     const preview = (mutation: string, key = 0) => (
       <div style={{ display: "flex", flexDirection: "column", height: 400, width: 600 }}>
         <WorkspaceLargeTextPreview
@@ -732,14 +817,16 @@ describe("large text preview recovery", () => {
         />
       </div>
     );
+
     const state = (url: string, fileRevision?: string) =>
-      assetUrlState.mockReturnValue({
-        _tag: "Success",
-        url,
-        expiresAt: Date.now() + 3_600_000,
-        ...(fileRevision === undefined ? {} : { fileRevision }),
-      });
+      assetUrlState.mockReturnValue(
+        fileRevision === undefined
+          ? AssetUrlStates.Success({ url, expiresAt: Date.now() + 3_600_000 })
+          : AssetUrlStates.Success({ url, expiresAt: Date.now() + 3_600_000, fileRevision }),
+      );
+
     refresh.mockResolvedValue(`${original}#renewed`);
+
     try {
       state(`${original}#initial`, "one");
       await using screen = await render(preview("first"));
@@ -773,12 +860,13 @@ describe("large text preview recovery", () => {
       await screen.rerender(preview("legacy-edit", 1));
       await vi.waitFor(() => expect(workers).toHaveLength(4));
       await vi.waitFor(() => expect(screen.container.textContent).toContain("original"));
-      assetUrlState.mockReturnValue({ _tag: "Failure" });
+      assetUrlState.mockReturnValue(AssetUrlStates.Failure({}));
       await screen.rerender(preview("legacy-edit", 1));
       expect(screen.container.textContent).toContain("Unable to load file preview.");
       refresh.mockClear();
       refresh.mockImplementation(async () => {
         state(`${changed}#retried`);
+
         return changed;
       });
       await screen.getByRole("button", { name: "Try again" }).click();
@@ -805,6 +893,7 @@ describe("large text preview recovery", () => {
         />
       </div>,
     );
+
     const row = () => screen.container.querySelector<HTMLElement>('[data-preview-row="0"]')!;
     const viewport = () => screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
     await vi.waitFor(() => expect(row()?.offsetHeight).toBeGreaterThan(1000));
@@ -853,10 +942,13 @@ describe("large text preview recovery", () => {
         />
       </div>
     );
+
     await using screen = await render(view(false));
     const viewport = () => screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
+
     const row = (index: number) =>
       screen.container.querySelector<HTMLElement>('[data-preview-row="' + index + '"]')!;
+
     await vi.waitFor(() => expect(row(0)?.offsetHeight).toBeGreaterThan(1000));
     await act(() =>
       viewport().dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })),
@@ -878,11 +970,14 @@ describe("large text preview recovery", () => {
       viewport().scrollTop = 100 * 29 - viewport().clientHeight;
       viewport().dispatchEvent(new Event("scroll", { bubbles: true }));
     });
+
     const checkTop = (index: number) =>
       expect(
         Math.abs(row(index).getBoundingClientRect().top - viewport().getBoundingClientRect().top),
       ).toBeLessThan(2);
+
     await vi.waitFor(() => checkTop(87));
+
     for (let index = 88; index < 100; index++) {
       await act(() =>
         viewport().dispatchEvent(
@@ -893,8 +988,10 @@ describe("large text preview recovery", () => {
           }),
         ),
       );
+
       if (index < 99) await vi.waitFor(() => checkTop(index));
     }
+
     await act(() =>
       viewport().dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })),
     );
@@ -909,10 +1006,12 @@ describe("large text preview recovery", () => {
 
   it("rejects malformed UTF-8 bytes through the real text worker", async () => {
     const src = URL.createObjectURL(new Blob([new Uint8Array([0xe9, 10])]));
+
     try {
       await using screen = await render(
         <LargeTextViewer src={src} name="latin.txt" delimiter={null} />,
       );
+
       await vi.waitFor(
         () => expect(screen.container.querySelector('[role="alert"]')).not.toBeNull(),
         10_000,
@@ -926,6 +1025,7 @@ describe("large text preview recovery", () => {
     const old = Array.from({ length: 64 }, (_, i) => "old-" + i).join("\n") + "\n";
     const current = Array.from({ length: 100 }, (_, i) => "current-" + i).join("\n");
     const src = URL.createObjectURL(new Blob([current]));
+
     using _fetch = stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
@@ -938,12 +1038,14 @@ describe("large text preview recovery", () => {
         }),
       ),
     );
+
     try {
       await using screen = await render(
         <div style={{ display: "flex", height: 2000, width: 600 }}>
           <LargeTextViewer src={src} name="log.txt" delimiter={null} />
         </div>,
       );
+
       await vi.waitFor(() => expect(screen.container.textContent).toContain("current-40"), 10_000);
       expect(screen.container.textContent).not.toContain("old-");
     } finally {
@@ -953,6 +1055,7 @@ describe("large text preview recovery", () => {
 
   it("fills the horizontal viewport using measured column widths", async () => {
     const header = Array.from({ length: 20 }, (_, i) => "C" + i);
+
     await using screen = await render(
       <div style={{ display: "flex", height: 400, width: 400 }}>
         <VirtualTablePreview
@@ -964,7 +1067,9 @@ describe("large text preview recovery", () => {
         />
       </div>,
     );
+
     const outer = () => screen.container.querySelector('[role="table"]')!.parentElement!;
+
     const check = () => {
       const cells = screen.container.querySelectorAll('[role="columnheader"]');
       expect(cells.length).toBeGreaterThan(0);
@@ -972,6 +1077,7 @@ describe("large text preview recovery", () => {
         outer().getBoundingClientRect().right - 1,
       );
     };
+
     await vi.waitFor(check);
     await act(() => {
       outer().scrollLeft = outer().scrollWidth;
@@ -986,21 +1092,27 @@ describe("large text preview recovery", () => {
     const header = Array.from({ length: columns }, (_, i) => `Col ${i}`);
     const forcedEightLines = Array.from({ length: 8 }, (_, i) => `L${i + 1}`).join("\n");
     const wrappedTwelveWords = Array.from({ length: 12 }, (_, i) => `segment${i + 1}`).join(" ");
+
     const makeRows = () => [
       header,
       ...Array.from({ length: 24 }, (_, rowIndex) =>
         Array.from({ length: columns }, (_, columnIndex) => {
           if (rowIndex === 0) {
             if (columnIndex >= 10 && columnIndex < 28) return forcedEightLines;
+
             if (columnIndex === 34) return wrappedTwelveWords;
           }
+
           if (columnIndex === 33 && rowIndex % 3 === 1) return forcedEightLines;
+
           // Wide lowercase glyphs that wrap without spaces or newlines.
           if (rowIndex === 2 && columnIndex === 34) return "m".repeat(11);
+
           return `r${rowIndex + 1}-c${columnIndex}`;
         }),
       ),
     ];
+
     const view = (width: number) => (
       <div style={{ display: "flex", height: 320, width }}>
         <VirtualTablePreview
@@ -1013,12 +1125,15 @@ describe("large text preview recovery", () => {
         />
       </div>
     );
+
     const previousSettings = getClientSettings();
     const previousRootFontSize = document.documentElement.style.fontSize;
+
     try {
       await using screen = await render(view(420));
       const horizontal = () => screen.container.querySelector('[role="table"]')!.parentElement!;
       const vertical = () => screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
+
       const row = (index: number) =>
         screen.container.querySelector<HTMLElement>(`[data-preview-row="${index}"]`)!;
 
@@ -1108,6 +1223,7 @@ describe("large text preview recovery", () => {
         />
       </div>
     );
+
     await using screen = await render(view(500, 1, false));
     await vi.waitFor(() =>
       expect(screen.container.querySelector('[data-preview-reveal="true"]')?.textContent).toBe(
@@ -1120,6 +1236,7 @@ describe("large text preview recovery", () => {
         "line-500",
       ),
     );
+
     const checkVisible = () => {
       const row = screen.container.querySelector<HTMLElement>('[data-preview-reveal="true"]')!;
       const viewport = screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
@@ -1130,6 +1247,7 @@ describe("large text preview recovery", () => {
         viewport.getBoundingClientRect().bottom + 1,
       );
     };
+
     await vi.waitFor(checkVisible);
     await screen.rerender(view(900, 2));
     await vi.waitFor(() =>
@@ -1169,6 +1287,7 @@ describe("large text preview recovery", () => {
           />
         </div>
       );
+
       await using screen = await render(view(count));
       const viewport = () => screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
       await vi.waitFor(() => expect(viewport()?.scrollHeight).toBeGreaterThan(400));
@@ -1176,14 +1295,18 @@ describe("large text preview recovery", () => {
         viewport().scrollTop = count === 100 ? 100 * 29 - 400 + 1200 : 1200;
         viewport().dispatchEvent(new Event("scroll", { bubbles: true }));
       });
+
       const visibleRow = () =>
         [...screen.container.querySelectorAll<HTMLElement>("[data-preview-row]")].find(
           (row) => row.getBoundingClientRect().bottom > viewport().getBoundingClientRect().top + 1,
         )!;
+
       await vi.waitFor(() => expect(visibleRow()).toBeDefined());
       const before = visibleRow().dataset.previewRow;
+
       const offset =
         visibleRow().getBoundingClientRect().top - viewport().getBoundingClientRect().top;
+
       await screen.rerender(view(1_000_000));
       await vi.waitFor(() => {
         expect(visibleRow().dataset.previewRow).toBe(before);
@@ -1202,6 +1325,7 @@ describe("large text preview recovery", () => {
     await using screen = await render(
       <LargeTextViewer name="log.txt" text={"bad\0text"} delimiter={null} />,
     );
+
     await vi.waitFor(
       () => expect(screen.container.textContent).toContain("This file contains binary data."),
       10_000,
@@ -1221,11 +1345,14 @@ describe("large text preview recovery", () => {
     "shows the column truncation banner only when a CSV exceeds 1,024 columns (%i columns)",
     async (columnCount, truncated) => {
       const row = Array.from({ length: columnCount }, (_, i) => i).join(",");
+
       await using screen = await render(
         <LargeTextViewer name="wide.csv" text={`${row}\n${row}\n`} delimiter="," />,
       );
+
       const hasBanner = () =>
         screen.container.textContent?.includes("Showing the first 1,024 columns") ?? false;
+
       expect(hasBanner()).toBe(truncated);
       const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
       await vi.waitFor(() => expect(status()).toContain("1 row · 1,024 columns"), 10_000);
@@ -1236,6 +1363,7 @@ describe("large text preview recovery", () => {
   it("reloads a partial page when the indexed row count grows", async () => {
     const load = vi.fn();
     const rows = [["first"]];
+
     const view = (count: number) => (
       <div style={{ display: "flex", height: 400, width: 600 }}>
         <VirtualTablePreview
@@ -1248,6 +1376,7 @@ describe("large text preview recovery", () => {
         />
       </div>
     );
+
     await using screen = await render(view(1));
     await vi.waitFor(() => expect(screen.container.textContent).toContain("first"));
     expect(load).not.toHaveBeenCalled();
@@ -1255,6 +1384,7 @@ describe("large text preview recovery", () => {
     await vi.waitFor(() => expect(load).toHaveBeenCalledWith(0));
   });
 });
+
 describe("standalone Mermaid previews", () => {
   it.each([
     'A@{ "img": "//attacker.invalid/pixel.png" }',
@@ -1265,6 +1395,7 @@ describe("standalone Mermaid previews", () => {
     using imageSource = vi
       .spyOn(HTMLImageElement.prototype, "src", "set")
       .mockImplementation(() => {});
+
     await using screen = await render(<MermaidFilePreview text={`flowchart LR\n${node}`} />);
     // The first case loads the Mermaid viewer chunk, which can take over a second on a slow runner.
     await vi.waitFor(
@@ -1296,6 +1427,7 @@ describe("standalone Mermaid previews", () => {
 it("reloads a workspace Word file after a preview remount", async () => {
   const { default: JSZip } = await import("jszip");
   let heading = "Original outlook";
+
   using _fetch = stubGlobal(
     "fetch",
     vi.fn(async () => {
@@ -1303,11 +1435,14 @@ it("reloads a workspace Word file after a preview remount", async () => {
         "word/document.xml",
         `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>${heading}</w:t></w:r></w:p></w:body></w:document>`,
       );
+
       return new Response(await archive.generateAsync({ type: "arraybuffer" }));
     }),
   );
+
   refresh.mockReset().mockResolvedValue("https://example.com/workspace.docx");
   const asset = { environmentId: EnvironmentId.make("test-environment"), attachmentId: "word" };
+
   await using screen = await render(
     <AttachmentFilePreview
       key="original"
@@ -1317,6 +1452,7 @@ it("reloads a workspace Word file after a preview remount", async () => {
       asset={asset}
     />,
   );
+
   await vi.waitFor(() => expect(screen.container.textContent).toContain("Original outlook"), {
     timeout: 10_000,
   });
@@ -1339,16 +1475,20 @@ it("reloads a workspace Word file after a preview remount", async () => {
 it("clears an Office metadata error when the same URL becomes previewable", async () => {
   const src = "data:application/octet-stream,invalid-office-file";
   let resolveBody!: (body: string) => void;
+
   const body = new Promise<string>((resolve) => {
     resolveBody = resolve;
   });
+
   using _fetch = stubGlobal(
     "fetch",
     vi.fn(() => body.then((text) => new Response(text))),
   );
+
   await using screen = await render(
     <OfficeFilePreview src={src} name="report.docx" kind="docx" sizeBytes={51 * 1024 * 1024} />,
   );
+
   await vi.waitFor(() => expect(screen.container.textContent).toContain("under 50 MB"));
   await screen.rerender(
     <OfficeFilePreview src={src} name="report.docx" kind="docx" sizeBytes={100} />,
@@ -1385,26 +1525,31 @@ describe("attachment HTML preview recovery", () => {
     const button = screen.container.querySelector<HTMLButtonElement>(
       `button[aria-label="${label}"]`,
     );
+
     expect(button, label).not.toBeNull();
     await act(async () => button!.click());
   };
+
   const alert = (screen: Screen) => screen.container.querySelector('[role="alert"]');
+
   // The app's connection runtime keeps polling environment discovery through the same global
   // fetch while these tests run, so only the attachment's own requests are counted.
   const attachmentFetches = () =>
     vi
       .mocked(fetch)
       .mock.calls.map(([url]) => url)
-      .filter((url) => typeof url === "string" && url.startsWith("data:text/html"));
+      .filter((url) => Predicate.isString(url) && url.startsWith("data:text/html"));
 
   it("keeps a renewed URL for subsequent rendered and source views", async () => {
     setup();
     let now = 0;
     using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+
     using _fetch = stubGlobal(
       "fetch",
       vi.fn(async () => new Response("<p>Captured HTML</p>")),
     );
+
     await using screen = await openRemote();
     expect(screen.container.querySelector("iframe")?.getAttribute("src")).toBe(originalUrl);
     now = 61 * 60_000;
@@ -1428,10 +1573,12 @@ describe("attachment HTML preview recovery", () => {
     setup();
     let now = 0;
     using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+
     using _fetch = stubGlobal(
       "fetch",
       vi.fn(async () => new Response("<p>Captured HTML</p>")),
     );
+
     await using screen = await openRemote();
     now = 61 * 60_000;
     refresh.mockResolvedValue(null);
@@ -1449,11 +1596,14 @@ describe("attachment HTML preview recovery", () => {
     setup();
     let now = 0;
     using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+
     using _fetch = stubGlobal(
       "fetch",
       vi.fn(async () => new Response("<p>Captured HTML</p>")),
     );
+
     const file = new Blob([new Uint8Array([0x3c, 0x70, 0x3e, 0xe9])], { type: "text/html" });
+
     await using screen = await render(
       <AttachmentFilePreview
         name="document.html"
@@ -1462,6 +1612,7 @@ describe("attachment HTML preview recovery", () => {
         file={file}
       />,
     );
+
     await toggleMode(screen, "Show HTML source");
     await vi.waitFor(() => expect(alert(screen)?.textContent).toContain("not UTF-8"));
 
@@ -1476,6 +1627,7 @@ describe("document output sanitization", () => {
     await using screen = await render(
       <DocumentPages html="<table><tr><td>42</td></tr></table>" name="Output" output />,
     );
+
     const frame = screen.container.querySelector("iframe")!;
     await vi.waitFor(() => {
       expect(frame.contentDocument?.querySelector("td")?.textContent).toBe("42");
@@ -1495,9 +1647,11 @@ describe("document output sanitization", () => {
 
   it("preserves table content and raster data while removing scripts and network resources", () => {
     const wrapped = "data:image/png;base64,iVBORw0K\nGgo=\n";
+
     const html = sanitizeDocumentHtml(
       `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><ol start="5" type="i"><li value="4">Step</li></ol><a href="https://example.com">Results</a>`,
     );
+
     const doc = new DOMParser().parseFromString(html, "text/html");
     expect(doc.querySelector("td")?.textContent).toBe("Research");
     expect(doc.querySelector("ol")?.outerHTML).toBe(
@@ -1511,9 +1665,11 @@ describe("document output sanitization", () => {
     expect(html).not.toContain("https://");
   });
 });
+
 it("keeps an attachment URL when the parent passes a fresh asset object for the same attachment", async () => {
   const url = URL.createObjectURL(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
   refresh.mockReset().mockResolvedValue(url);
+
   const preview = () => (
     <AttachmentFilePreview
       name="report.pdf"
@@ -1522,6 +1678,7 @@ it("keeps an attachment URL when the parent passes a fresh asset object for the 
       asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "report" }}
     />
   );
+
   try {
     await using screen = await render(preview());
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
@@ -1535,6 +1692,7 @@ it("keeps an attachment URL when the parent passes a fresh asset object for the 
 
 it("opens a known empty attachment even when its range response is inaccessible", async () => {
   refresh.mockResolvedValue("https://unreachable.invalid/empty.txt");
+
   await using screen = await render(
     <AttachmentFilePreview
       name="empty.txt"
@@ -1543,6 +1701,7 @@ it("opens a known empty attachment even when its range response is inaccessible"
       asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "empty" }}
     />,
   );
+
   await vi.waitFor(
     () => expect(screen.container.textContent).toContain("This file is empty."),
     10_000,
@@ -1553,10 +1712,12 @@ it.each(["draft", "thread"] as const)(
   "reads an unknown-size %s workspace file instead of treating it as empty",
   async (source) => {
     refresh.mockResolvedValue("https://example.test/binary.txt");
+
     using _fetch = stubGlobal(
       "fetch",
       vi.fn(async () => new Response("invalid\0text")),
     );
+
     await using screen = await render(
       <AttachmentFilePreview
         name="binary.txt"
@@ -1566,11 +1727,18 @@ it.each(["draft", "thread"] as const)(
           environmentId: EnvironmentId.make("test"),
           resource:
             source === "draft"
-              ? { _tag: "draft-workspace-file", cwd: "/repo", path: "/repo/binary.txt" }
-              : { _tag: "media-file", threadId: ThreadId.make("test"), path: "/repo/binary.txt" },
+              ? DraftWorkspaceFileResource.make(
+                  { cwd: "/repo", path: "/repo/binary.txt" },
+                  { disableChecks: true },
+                )
+              : MediaFileResource.make(
+                  { threadId: ThreadId.make("test"), path: "/repo/binary.txt" },
+                  { disableChecks: true },
+                ),
         }}
       />,
     );
+
     await vi.waitFor(() =>
       expect(screen.container.textContent).toContain(
         "This file contains binary data and cannot be shown as text.",
@@ -1585,6 +1753,7 @@ it("refreshes authorization and retries a failed streamed attachment", async () 
   const bad = URL.createObjectURL(new Blob(["invalid\0text"]));
   const good = URL.createObjectURL(new Blob(["recovered text\n"]));
   refresh.mockReset().mockResolvedValueOnce(bad).mockResolvedValue(good);
+
   try {
     await using screen = await render(
       <AttachmentFilePreview
@@ -1594,6 +1763,7 @@ it("refreshes authorization and retries a failed streamed attachment", async () 
         asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "retry" }}
       />,
     );
+
     // A cold large-text worker can take longer than waitFor's default to boot on CI.
     await vi.waitFor(
       () => expect(screen.container.textContent).toContain("This file contains binary data."),
@@ -1633,12 +1803,15 @@ it.each([
     );
     const bytes = await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
     const { prepareOffice } = await import("./officeArchive");
+
     if (row > 250000) {
       await expect(
         prepareOffice(bytes, "xlsx").catch((cause: unknown) => previewErrorText(cause, "")),
       ).resolves.toContain("This workbook exceeds the preview limit");
+
       return;
     }
+
     const prepared = await prepareOffice(bytes, "xlsx");
     const bounded = await JSZip.loadAsync(prepared.bytes);
     expect(await bounded.file(`xl/${target}`)!.async("string")).toContain("worksheet value");
@@ -1647,10 +1820,13 @@ it.each([
 
 it("copies every indexed line rather than the mounted preview rows", async () => {
   const text = Array.from({ length: 10_000 }, (_, i) => `line-${i}`).join("\n");
+  // SAFETY: the viewer fills this slot with its copy handler once mounted; it starts empty.
   const copyContents = { current: null as (() => Promise<string>) | null };
+
   await using screen = await render(
     <LargeTextViewer name="whole.txt" text={text} delimiter={null} copyContents={copyContents} />,
   );
+
   await vi.waitFor(() => expect(screen.container.textContent).toContain("line-0"));
   // Copy rejects until the worker finishes indexing, which a cold worker can delay past waitFor's default on CI.
   await vi.waitFor(async () => expect(await copyContents.current!()).toBe(text), {
@@ -1671,9 +1847,11 @@ it.each([
   ["two.txt", "text/plain", ("a".repeat(512 * 1024) + "\n").repeat(2), "2 lines ·"],
 ] as const)("labels the counts of %s in the status line", async (name, mimeType, text, label) => {
   const file = new Blob([text], { type: mimeType });
+
   await using screen = await render(
     <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
   );
+
   const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
   // A cold large-text worker can take longer than waitFor's default to boot on CI.
   await vi.waitFor(() => expect(status()).toMatch(/ [KM]?B$/), { timeout: 10_000 });
@@ -1685,6 +1863,7 @@ it.each(["archive", "sqlite"] as const)(
   async (kind) => {
     const bad = URL.createObjectURL(new Blob(["invalid"]));
     let bytes: Uint8Array<ArrayBuffer>;
+
     if (kind === "archive")
       bytes = new Uint8Array(
         await new JSZip().file("recovered.txt", "ok").generateAsync({ type: "uint8array" }),
@@ -1694,6 +1873,7 @@ it.each(["archive", "sqlite"] as const)(
         import("sql.js"),
         import("sql.js/dist/sql-wasm.wasm?url"),
       ]);
+
       const SQL = await initSqlJs({ locateFile: () => wasmUrl });
       const database = new SQL.Database();
       database.run(
@@ -1702,8 +1882,10 @@ it.each(["archive", "sqlite"] as const)(
       bytes = new Uint8Array(database.export());
       database.close();
     }
+
     const good = URL.createObjectURL(new Blob([bytes]));
     refresh.mockReset().mockResolvedValueOnce(bad).mockResolvedValue(good);
+
     try {
       await using screen = await render(
         <AttachmentFilePreview
@@ -1713,6 +1895,7 @@ it.each(["archive", "sqlite"] as const)(
           asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "retry" }}
         />,
       );
+
       await vi.waitFor(
         () => expect(screen.container.querySelector('[role="alert"] button')).not.toBeNull(),
         10_000,
@@ -1737,6 +1920,7 @@ it.each(["archive", "sqlite"] as const)(
 
 it("loads a font attachment through the lazy preview", async () => {
   const previousAppearanceMode = window.localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
+
   using _theme = {
     [Symbol.dispose]() {
       if (previousAppearanceMode === null) {
@@ -1744,13 +1928,16 @@ it("loads a font attachment through the lazy preview", async () => {
       } else {
         window.localStorage.setItem(THEME_APPEARANCE_MODE_STORAGE_KEY, previousAppearanceMode);
       }
+
       refreshTheme();
     },
   };
+
   setAppearanceMode("light");
   const { loadBundledFontBytes, resolveBundledFamilyFace } = await import("@betteroffice/fonts");
   const bytes = await loadBundledFontBytes(resolveBundledFamilyFace("Carlito", false, false)!);
   const file = new Blob([bytes], { type: "font/ttf" });
+
   await using screen = await render(
     <AttachmentFilePreview
       name="Carlito.ttf"
@@ -1759,6 +1946,7 @@ it("loads a font attachment through the lazy preview", async () => {
       file={file}
     />,
   );
+
   // Two cold lazy chunks plus decoding a 600 KB font can take longer than waitFor's default on CI.
   await vi.waitFor(
     () => {
@@ -1769,10 +1957,13 @@ it("loads a font attachment through the lazy preview", async () => {
     },
     { timeout: 10_000 },
   );
+
   const rootBackground = () =>
     getComputedStyle(document.documentElement).getPropertyValue("--background");
+
   const frameBackground = () =>
     screen.container.querySelector("iframe")?.srcdoc.match(/background:([^;}]+)/)?.[1];
+
   const lightBackground = rootBackground();
   expect(frameBackground()).toBe(lightBackground);
   await act(() => {
@@ -1787,6 +1978,7 @@ it("loads a font attachment through the lazy preview", async () => {
 it("toggles a Mermaid attachment between diagram and source through the lazy preview", async () => {
   const text = "flowchart LR\nA --> B";
   const file = new Blob([text], { type: "text/vnd.mermaid" });
+
   await using screen = await render(
     <AttachmentFilePreview
       name="diagram.mmd"
@@ -1795,6 +1987,7 @@ it("toggles a Mermaid attachment between diagram and source through the lazy pre
       file={file}
     />,
   );
+
   await vi.waitFor(() =>
     expect(screen.container.querySelector("[data-markdown-mermaid] svg path")).not.toBeNull(),
   );
@@ -1820,6 +2013,7 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
   using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
   const original = URL.createObjectURL(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
   const edited = URL.createObjectURL(new Blob(["%PDF-1.4 edited"], { type: "application/pdf" }));
+
   const preview = (mutation: string) => (
     <WorkspaceBrowserPreview
       environmentId={EnvironmentId.make("test")}
@@ -1831,49 +2025,55 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
       workspaceMutationId={mutation}
     />
   );
-  assetUrlState.mockReturnValue({
-    _tag: "Success",
-    url: `${original}#initial`,
-    expiresAt: 0,
-    fileRevision: "one",
-  });
+
+  assetUrlState.mockReturnValue(
+    AssetUrlStates.Success({
+      url: `${original}#initial`,
+      expiresAt: 0,
+      fileRevision: "one",
+    }),
+  );
+
   try {
     await using screen = await render(preview("first"));
     const opened = screen.container.querySelector("iframe");
     expect(opened?.src.startsWith(original)).toBe(true);
 
     // An agent command renews the signed URL but leaves the file alone.
-    assetUrlState.mockReturnValue({
-      _tag: "Success",
-      url: `${original}#renewed`,
-      expiresAt: 0,
-      fileRevision: "one",
-    });
+    assetUrlState.mockReturnValue(
+      AssetUrlStates.Success({
+        url: `${original}#renewed`,
+        expiresAt: 0,
+        fileRevision: "one",
+      }),
+    );
     await screen.rerender(preview("second"));
     expect(assetUrlState).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), "second");
     expect(screen.container.querySelector("iframe")).toBe(opened);
 
-    assetUrlState.mockReturnValue({
-      _tag: "Success",
-      url: edited,
-      expiresAt: 0,
-      fileRevision: "two",
-    });
+    assetUrlState.mockReturnValue(
+      AssetUrlStates.Success({
+        url: edited,
+        expiresAt: 0,
+        fileRevision: "two",
+      }),
+    );
     await screen.rerender(preview("third"));
     const reloaded = screen.container.querySelector("iframe");
     expect(reloaded).not.toBe(opened);
     expect(reloaded?.src.startsWith(edited)).toBe(true);
 
     // Servers without revisions hold the preview back until a fresh grant arrives.
-    assetUrlState.mockReturnValue({
-      _tag: "Success",
-      url: `${edited}#stale`,
-      expiresAt: 0,
-      waiting: true,
-    });
+    assetUrlState.mockReturnValue(
+      AssetUrlStates.Success({
+        url: `${edited}#stale`,
+        expiresAt: 0,
+        waiting: true,
+      }),
+    );
     await screen.rerender(preview("fourth"));
     expect(screen.container.querySelector("iframe")).toBeNull();
-    assetUrlState.mockReturnValue({ _tag: "Success", url: original, expiresAt: 0 });
+    assetUrlState.mockReturnValue(AssetUrlStates.Success({ url: original, expiresAt: 0 }));
     await screen.rerender(preview("fourth"));
     expect(screen.container.querySelector("iframe")?.src.startsWith(original)).toBe(true);
   } finally {
@@ -1884,6 +2084,7 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
 
 it("loads an edited HTML file outside the workspace from a renewed URL", async () => {
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
+
   const preview = (mutation: string) => (
     <WorkspaceBrowserPreview
       environmentId={EnvironmentId.make("test")}
@@ -1895,22 +2096,28 @@ it("loads an edited HTML file outside the workspace from a renewed URL", async (
       workspaceMutationId={mutation}
     />
   );
-  assetUrlState.mockReturnValue({ _tag: "Success", url: "data:text/html,original", expiresAt: 0 });
+
+  assetUrlState.mockReturnValue(
+    AssetUrlStates.Success({ url: "data:text/html,original", expiresAt: 0 }),
+  );
   await using screen = await render(preview("first"));
   const opened = screen.container.querySelector("iframe");
   expect(opened?.getAttribute("src")).toMatch(/^data:text\/html,original/);
 
-  assetUrlState.mockReturnValue({
-    _tag: "Success",
-    url: "data:text/html,original",
-    expiresAt: 0,
-    waiting: true,
-  });
+  assetUrlState.mockReturnValue(
+    AssetUrlStates.Success({
+      url: "data:text/html,original",
+      expiresAt: 0,
+      waiting: true,
+    }),
+  );
   await screen.rerender(preview("second"));
   expect(assetUrlState).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), "second");
   expect(screen.container.querySelector("iframe")).toBe(opened);
 
-  assetUrlState.mockReturnValue({ _tag: "Success", url: "data:text/html,edited", expiresAt: 0 });
+  assetUrlState.mockReturnValue(
+    AssetUrlStates.Success({ url: "data:text/html,edited", expiresAt: 0 }),
+  );
   await screen.rerender(preview("second"));
   expect(screen.container.querySelector("iframe")?.getAttribute("src")).toMatch(
     /^data:text\/html,edited/,
@@ -1919,6 +2126,7 @@ it("loads an edited HTML file outside the workspace from a renewed URL", async (
 
 it("keeps an unchanged workspace HTML page loaded across commands and renews its grant", async () => {
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
+
   const preview = (mutation: string) => (
     <WorkspaceBrowserPreview
       environmentId={EnvironmentId.make("test")}
@@ -1930,10 +2138,13 @@ it("keeps an unchanged workspace HTML page loaded across commands and renews its
       workspaceMutationId={mutation}
     />
   );
+
   const minted = (url: string, fileRevision: string, expiresAt: number) =>
-    assetUrlState.mockReturnValue({ _tag: "Success", url, expiresAt, fileRevision });
+    assetUrlState.mockReturnValue(AssetUrlStates.Success({ url, expiresAt, fileRevision }));
+
   const shownSrc = (screen: Screen) =>
     screen.container.querySelector("iframe")?.getAttribute("src");
+
   refresh.mockReset();
   using _timers = fakeTimers();
   vi.setSystemTime(0);
@@ -1978,7 +2189,9 @@ function planningPdf(
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Count ${titles.length} /Kids [${titles.map((_, index) => `${3 + index * 2} 0 R`).join(" ")}] >>`,
   ];
+
   const font = 3 + titles.length * 2;
+
   for (const [index, title] of titles.entries()) {
     const text = `/GS1 gs BT /F1 24 Tf 30 ${index === 0 ? 70 : 700} Td ${index === 0 ? "(Quarter) Tj /F2 24 Tf (ly outlook) Tj" : `(${title}) Tj`} ET`;
     objects.push(
@@ -1986,19 +2199,23 @@ function planningPdf(
       `<< /Length ${text.length} >>\nstream\n${text}\nendstream`,
     );
   }
+
   objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
   objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>");
   let source = "%PDF-1.4\n";
   const offsets = [0];
+
   for (const [index, object] of objects.entries()) {
     offsets.push(source.length);
     source += `${index + 1} 0 obj\n${object}\nendobj\n`;
   }
+
   const xref = source.length;
   source += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets
     .slice(1)
     .map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`)
     .join("")}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+
   return new Blob([source], { type: "application/pdf" });
 }
 
@@ -2020,16 +2237,20 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
   using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(false);
   const original = URL.createObjectURL(planningPdf());
+
   // A taller first page moves page 2, so only a page-relative restore lands on the same spot.
   const updated = URL.createObjectURL(
     planningPdf(["Quarterly outlook", "Delivery milestones", "Updated budget"], 500),
   );
+
   const preview = (src: string, mutation: string, path = "/repo/planning.pdf") => {
-    assetUrlState.mockReturnValue({
-      _tag: "Success",
-      url: `${src}#preview`,
-      expiresAt: Date.now() + 3_600_000,
-    });
+    assetUrlState.mockReturnValue(
+      AssetUrlStates.Success({
+        url: `${src}#preview`,
+        expiresAt: Date.now() + 3_600_000,
+      }),
+    );
+
     return (
       <div className="flex h-[600px] w-[320px]">
         <WorkspaceBrowserPreview
@@ -2047,11 +2268,13 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
       </div>
     );
   };
+
   const reload = async (screen: Screen, element: ReactElement) => {
     const loaded = nextPdfLoad();
     await screen.rerender(element);
     await loaded;
   };
+
   try {
     const loaded = nextPdfLoad();
     await using screen = await render(preview(original, "one"));
@@ -2059,9 +2282,11 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
     await expect.element(screen.getByText("1 / 3 pages", { exact: true })).toBeVisible();
     using workers = vi.spyOn(window, "Worker");
     const region = () => screen.getByRole("region", { name: "Planning PDF" }).element();
+
     const offset = () =>
       region().getBoundingClientRect().top -
       region().querySelector('canvas[aria-label="Page 2"]')!.getBoundingClientRect().top;
+
     await screen.getByRole("button", { name: "Zoom in", exact: true }).click();
     await screen.getByRole("button", { name: "Next page", exact: true }).click();
     await expect.element(screen.getByText("2 / 3 pages", { exact: true })).toBeVisible();
@@ -2071,6 +2296,7 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
       const scrolled = new Promise((resolve) =>
         region().addEventListener("scroll", resolve, { once: true }),
       );
+
       region().scrollTo({ top, left: 80 });
       await scrolled;
     });
@@ -2095,6 +2321,7 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
 
 it("unwraps one text attachment without turning off the word wrap setting", async () => {
   const file = new Blob(["a long line"], { type: "text/plain" });
+
   await using screen = await render(
     <AttachmentFilePreview
       name="notes.txt"
@@ -2103,6 +2330,7 @@ it("unwraps one text attachment without turning off the word wrap setting", asyn
       file={file}
     />,
   );
+
   await screen.getByRole("button", { name: "Disable word wrap" }).click();
   await expect.element(screen.getByRole("button", { name: "Enable word wrap" })).toBeVisible();
   expect(getClientSettings().wordWrap).toBe(true);
@@ -2123,7 +2351,9 @@ it("mounts a bounded set of saved notebook outputs as the reader scrolls", async
       })),
     })),
   };
+
   const file = new Blob([JSON.stringify(notebook)]);
+
   await using screen = await render(
     <div style={{ display: "flex", height: 400, width: 600 }}>
       <AttachmentFilePreview
@@ -2134,6 +2364,7 @@ it("mounts a bounded set of saved notebook outputs as the reader scrolls", async
       />
     </div>,
   );
+
   // The first outputs wait on the lazy notebook viewer and the conversion worker, not on a frame.
   await vi.waitFor(
     () => expect(screen.container.querySelectorAll("iframe").length).toBeGreaterThan(0),
@@ -2191,6 +2422,7 @@ it.each([
 ])("retains RTF grouped Unicode and font text in %s", async (source, expected) => {
   const { openRtf } = await import("./extendedDocumentPreview");
   const result = openRtf(new TextEncoder().encode(source).buffer);
+
   if (result.type !== "document") throw new Error("Expected rich text document");
   const html = result.pages.map((page) => page.html).join("");
   expect(new DOMParser().parseFromString(html, "text/html").body.textContent).toBe(expected);
@@ -2201,13 +2433,16 @@ it.each(["odt", "odp", "rtf"] as const)("preserves rendered %s spaces and tabs",
     "content.xml",
     `<office:document>${kind === "odt" ? "<office:text>" : "<draw:page>"}<text:p>A<text:s text:c="3"/>B<text:tab/>C</text:p>${kind === "odt" ? "</office:text>" : "</draw:page>"}</office:document>`,
   );
+
   const bytes =
     kind === "rtf"
       ? new TextEncoder().encode(String.raw`{\rtf1\ansi A\tab B  C}`).buffer
       : await archive.generateAsync({ type: "arraybuffer" });
+
   const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
     type: "module",
   });
+
   try {
     const result = await new Promise<OfficeWorkerResult>((resolve) => {
       worker.addEventListener(
@@ -2217,21 +2452,28 @@ it.each(["odt", "odp", "rtf"] as const)("preserves rendered %s spaces and tabs",
       );
       worker.postMessage({ type: "open", kind, bytes }, [bytes]);
     });
+
     if (result.type !== "document") throw new Error("Expected document");
+
     await using screen = await render(
       <DocumentPages html={result.pages[0]!.html + "<p>A\tB  C</p>"} name="spacing" output />,
     );
+
     await vi.waitFor(() => {
       const doc = screen.container.querySelector("iframe")?.contentDocument;
+
       const spans = doc?.querySelectorAll<HTMLElement>(
         kind === "rtf" ? "p[data-rtf-whitespace]" : "span[data-odf-whitespace]",
       );
+
       expect(doc?.querySelector("p")?.innerText).toBe(kind === "rtf" ? "A\tB  C" : "A   B\tC");
       expect(spans).toHaveLength(kind === "rtf" ? 1 : 2);
+
       for (const span of spans!) {
         expect(doc!.defaultView!.getComputedStyle(span).whiteSpace).toBe("pre-wrap");
         expect(span.getBoundingClientRect().width).toBeGreaterThan(0);
       }
+
       expect(spans![0]!.getBoundingClientRect().width).toBeGreaterThan(10);
       const plain = doc!.querySelector<HTMLElement>("p:last-child")!;
       expect(plain.innerText).toBe("A B C");
@@ -2254,7 +2496,9 @@ function officeWorkerReply(
       { once: true },
     ),
   );
+
   worker.postMessage(request, transfer);
+
   return response;
 }
 
@@ -2262,6 +2506,7 @@ it.each(["rtf", "epub", "ods"] as const)(
   "preserves %s document text through the worker and attachment viewer",
   async (kind) => {
     const archive = new JSZip();
+
     if (kind === "epub") {
       archive.file(
         "META-INF/container.xml",
@@ -2281,24 +2526,31 @@ it.each(["rtf", "epub", "ods"] as const)(
         '<office:document><table:table table:name="Forecast"><table:table-row><table:table-cell><text:p>North<office:annotation><text:p>nested note</text:p></office:annotation></text:p><office:annotation><text:p>private note</text:p></office:annotation></table:table-cell><table:table-cell office:value="150"><office:annotation><text:p>revised from 120</text:p></office:annotation></table:table-cell><table:table-cell table:number-columns-repeated="1024"/></table:table-row><table:table-row table:number-rows-repeated="1048570"><table:table-cell table:number-columns-repeated="1024"/></table:table-row></table:table></office:document>',
       );
     }
+
     const file =
       kind === "rtf"
         ? new Blob([
             String.raw`{\rtf1\ansi 10\endash 20 \emdash \bullet \lquote a\rquote \ldblquote b\rdblquote\par Name\cell Value\cell\row 12\cell 34\cell\row{\*\private hidden\endash\cell\row}Unicode:\u8211\endash end}`,
           ])
         : await archive.generateAsync({ type: "blob" });
+
     const bytes = await file.arrayBuffer();
+
     const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
       type: "module",
     });
+
     try {
       const result = await officeWorkerReply(worker, { type: "open", kind, bytes }, [bytes]);
+
       if (kind === "ods") {
         expect(result.type).toBe("ods");
+
         if (result.type !== "ods") throw new Error("Expected spreadsheet");
         expect(result.sheets[0]!.rows).toEqual([["North", "150"]]);
       } else if (kind !== "epub") {
         expect(result.type).toBe("document");
+
         if (result.type !== "document") throw new Error("Expected document");
         const body = new DOMParser().parseFromString(result.pages[0]!.html, "text/html").body;
         expect(body.textContent).toContain("10–20 —•‘a’“b”");
@@ -2310,6 +2562,7 @@ it.each(["rtf", "epub", "ods"] as const)(
     } finally {
       worker.terminate();
     }
+
     await using screen = await render(
       <div style={{ display: "flex", height: 400, width: 600 }}>
         <AttachmentFilePreview
@@ -2320,6 +2573,7 @@ it.each(["rtf", "epub", "ods"] as const)(
         />
       </div>,
     );
+
     await vi.waitFor(
       () => {
         if (kind === "ods") {
@@ -2347,9 +2601,11 @@ it("opens each spreadsheet sheet at its own reading position", async () => {
       (_, row) =>
         `<table:table-row><table:table-cell><text:p>${name} ${row}</text:p></table:table-cell></table:table-row>`,
     ).join("")}</table:table>`;
+
   const file = await new JSZip()
     .file("content.xml", `<office:document>${table("A")}${table("B")}</office:document>`)
     .generateAsync({ type: "blob" });
+
   await using screen = await render(
     <PreviewPositionKey value="book.ods">
       <div style={{ display: "flex", height: 400, width: 600 }}>
@@ -2362,17 +2618,22 @@ it("opens each spreadsheet sheet at its own reading position", async () => {
       </div>
     </PreviewPositionKey>,
   );
+
   const scroller = () =>
     screen.container
       .querySelector<HTMLElement>("[data-preview-row]")
       ?.closest<HTMLElement>(".overflow-auto") ?? expect.unreachable();
+
   const firstVisibleRow = () => {
     const top = scroller().getBoundingClientRect().top;
+
     const row = Array.from(scroller().querySelectorAll<HTMLElement>("[data-preview-row]")).find(
       (node) => node.getBoundingClientRect().bottom > top + 1,
     );
+
     return Number(row?.dataset.previewRow);
   };
+
   await vi.waitFor(() => expect(screen.container.textContent).toContain("A 0"), {
     timeout: 10_000,
   });
@@ -2472,7 +2733,9 @@ it("renders EPUB publisher styles and follows an anchored link to a fixed-layout
       <body><svg xmlns="http://www.w3.org/2000/svg" id="figure" viewBox="0 0 200 100"><rect width="200" height="100" fill="gold"/></svg>
       <a href="/illustrations">More illustrations</a></body></html>`,
     );
+
   const file = await archive.generateAsync({ type: "blob" });
+
   await using screen = await render(
     <div style={{ display: "flex", height: 400, width: 600 }}>
       <AttachmentFilePreview
@@ -2483,9 +2746,11 @@ it("renders EPUB publisher styles and follows an anchored link to a fixed-layout
       />
     </div>,
   );
+
   function frame() {
     return screen.container.querySelector("iframe");
   }
+
   // The cold worker parse takes most of a second; wait for the frame's onLoad pass before asserting.
   await vi.waitFor(
     () => {
@@ -2520,6 +2785,7 @@ it("renders EPUB publisher styles and follows an anchored link to a fixed-layout
     ).toEqual(["[", ";", ";", "]"]);
     const tupleFences = Array.from(doc?.querySelectorAll("#tuple > mo") ?? []);
     expect(tupleFences.map((operator) => operator.textContent)).toEqual(["⟨", "⟩"]);
+
     for (const fence of tupleFences) expect(fence.getBoundingClientRect().width).toBeGreaterThan(0);
     const videos = doc?.querySelectorAll("video");
     expect(videos?.[0]?.getAttribute("preload")).toBeNull();
@@ -2614,6 +2880,7 @@ it("highlights EPUB narration cues during playback and pauses on chapter change"
   header.setUint16(34, 16, true);
   header.setUint32(40, pcm.length - 44, true);
   const { default: JSZip } = await import("jszip");
+
   const file = await new JSZip()
     .file(
       "META-INF/container.xml",
@@ -2641,6 +2908,7 @@ it("highlights EPUB narration cues during playback and pauses on chapter change"
     )
     .file("audio.wav", pcm)
     .generateAsync({ type: "blob" });
+
   await using screen = await render(
     <div className="flex h-[480px] w-[360px]">
       <AttachmentFilePreview
@@ -2651,14 +2919,17 @@ it("highlights EPUB narration cues during playback and pauses on chapter change"
       />
     </div>,
   );
+
   const read = screen.getByRole("button", { name: "Read aloud" });
   await expect.element(read).toBeVisible();
   const player = screen.container.querySelector("audio")!;
   player.muted = true;
+
   const activePhrase = () =>
     screen.container
       .querySelector("iframe")
       ?.contentDocument?.querySelector(".t3-epub-narration-active")?.id;
+
   await read.click();
   await vi.waitFor(() => expect(activePhrase()).toBe("first"));
   player.currentTime = 4.1;
@@ -2676,19 +2947,24 @@ it.each(["epub", "odt", "ipynb", "html", "encoded-html", "wrapped-jpeg-html", "u
     const canvas = new OffscreenCanvas(2, 3);
     canvas.getContext("2d");
     const blob = await canvas.convertToBlob({ type: isJpeg ? "image/jpeg" : "image/png" });
+
     for (const width of [2, 12000]) {
       const image = await blob.arrayBuffer();
       const view = new DataView(image);
+
       if (isJpeg) {
         let i = 2;
+
         while (view.getUint8(i + 1) !== 0xc0) i += 2 + view.getUint16(i + 2);
         view.setUint32(i + 5, ((width === 2 ? 3 : 12000) << 16) | width);
       } else {
         view.setUint32(16, width);
         view.setUint32(20, width === 2 ? 3 : 12000);
       }
+
       const archive = new JSZip();
       archive.file("cover.png", image);
+
       if (kind === "epub") {
         archive.file(
           "META-INF/container.xml",
@@ -2708,7 +2984,9 @@ it.each(["epub", "odt", "ipynb", "html", "encoded-html", "wrapped-jpeg-html", "u
           '<office:document><office:text><text:p>retained caption</text:p><draw:image xlink:href="cover.png"/></office:text></office:document>',
         );
       let base64 = btoa(String.fromCharCode(...new Uint8Array(image, 0, bare ? 24 : undefined)));
+
       if (isJpeg) base64 = `${base64.replace(/.{76}/g, "$&\n")}\n`;
+
       const bytes =
         kind === "ipynb" || isHtml
           ? new TextEncoder().encode(
@@ -2735,9 +3013,11 @@ it.each(["epub", "odt", "ipynb", "html", "encoded-html", "wrapped-jpeg-html", "u
               }),
             ).buffer
           : await archive.generateAsync({ type: "arraybuffer" });
+
       const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
         type: "module",
       });
+
       try {
         const result = await officeWorkerReply(
           worker,
@@ -2748,25 +3028,31 @@ it.each(["epub", "odt", "ipynb", "html", "encoded-html", "wrapped-jpeg-html", "u
           },
           [bytes],
         );
+
         if (result.type === "notebook") {
           const output = result.cells[0]!.outputs[0]!;
           expect(output.kind).toBe(width === 2 ? (isHtml ? "html" : "image") : "text");
+
           if (output.kind === "html") {
             const rendered = new DOMParser().parseFromString(
               sanitizeDocumentHtml(output.text),
               "text/html",
             );
+
             expect(rendered.images).toHaveLength(1);
             expect(rendered.querySelector("td")!.textContent).toBe("retained caption");
           }
+
           if (width !== 2) expect(result.cells[0]!.outputs[0]!.text).toBe("retained caption");
         } else {
           let html: string;
+
           if (result.type === "epub") {
             const page = await officeWorkerReply(worker, {
               type: "epub-page",
               index: result.first,
             });
+
             if (page.type !== "epub-page" || !("html" in page.result))
               throw new Error("Expected EPUB chapter");
             html = page.result.html;
@@ -2774,6 +3060,7 @@ it.each(["epub", "odt", "ipynb", "html", "encoded-html", "wrapped-jpeg-html", "u
             if (result.type !== "document") throw new Error("Expected document");
             html = result.pages[0]!.html;
           }
+
           expect(html.includes("<img")).toBe(width === 2);
           expect(html).toContain("retained caption");
         }
@@ -2791,12 +3078,14 @@ it.each([
 ])("validates PDF %s assets before decoding", async (kind, filename, directory) => {
   const { BinaryDataFactory } = await import("./pdfDocument");
   const factory = new BinaryDataFactory();
+
   const fetchAsset = vi.fn(
     async () =>
       new Response("<html>app</html>", {
         headers: { "content-type": "text/html; charset=utf-8" },
       }),
   );
+
   using _fetch = stubGlobal("fetch", fetchAsset);
   await expect(factory.fetch({ kind, filename })).rejects.toThrow(
     `PDF ${directory} asset unavailable.`,
@@ -2817,9 +3106,11 @@ it.each([
   "describes unsupported binary attachment %s without misreading its name as an extension",
   async (name, expected) => {
     const file = new Blob([new Uint8Array([0, 1, 2, 3])], { type: "application/octet-stream" });
+
     await using screen = await render(
       <AttachmentFilePreview name={name} mimeType={file.type} sizeBytes={file.size} file={file} />,
     );
+
     await expect
       .element(screen.getByText("No preview for this file", { exact: true }))
       .toBeVisible();

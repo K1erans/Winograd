@@ -20,7 +20,9 @@ export function ComposerFeedback({
   const gt = useGT();
   const m = useMessages();
   const notice = codexFeedbackNotice(submission, m);
+
   if (!notice) return null;
+
   return (
     <View className="px-4 pb-3">
       <View className="gap-2 rounded-[20px] border-continuous bg-card p-4">

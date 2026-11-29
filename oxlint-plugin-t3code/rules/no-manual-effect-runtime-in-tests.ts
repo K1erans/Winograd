@@ -1,9 +1,11 @@
 import { defineRule } from "@oxlint/plugins";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
-import { getPropertyName, isIdentifier, unwrapExpression } from "../utils.ts";
+import { getPropertyName, isIdentifier, unwrapExpression, type MaybeAstNode } from "../utils.ts";
 
 const TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
+
 const EFFECT_RUNTIME_METHODS = new Set([
   "runCallback",
   "runCallbackWith",
@@ -19,24 +21,28 @@ const EFFECT_RUNTIME_METHODS = new Set([
   "runSyncWith",
 ]);
 
-const readMaxOccurrences = (options: ReadonlyArray<unknown>): number => {
-  const [first] = options;
-  return typeof first === "object" &&
-    first !== null &&
-    "maxOccurrences" in first &&
-    typeof first.maxOccurrences === "number"
-    ? first.maxOccurrences
-    : 0;
-};
+const RuleOptions = Schema.Struct({
+  maxOccurrences: Schema.optional(Schema.Number),
+});
 
-const manualRunnerName = (callee: unknown): Option.Option<string> => {
+const decodeRuleOptions = Schema.decodeUnknownOption(RuleOptions);
+
+const readMaxOccurrences = (options: ReadonlyArray<unknown>): number =>
+  Option.getOrElse(
+    Option.map(decodeRuleOptions(options[0]), (parsed) => parsed.maxOccurrences ?? 0),
+    () => 0,
+  );
+
+const manualRunnerName = (callee: MaybeAstNode): Option.Option<string> => {
   const expression = unwrapExpression(callee);
+
   if (Option.isNone(expression) || expression.value.type !== "MemberExpression") {
     return Option.none();
   }
 
   const object = unwrapExpression(expression.value.object);
   const property = getPropertyName(expression.value.property);
+
   if (Option.isNone(property)) return Option.none();
 
   if (isIdentifier(object, "Effect") && EFFECT_RUNTIME_METHODS.has(property.value)) {
@@ -82,9 +88,11 @@ export default defineRule({
     return {
       CallExpression(node) {
         const runner = manualRunnerName(node.callee);
+
         if (Option.isNone(runner)) return;
 
         occurrenceCount++;
+
         if (occurrenceCount <= allowedCount) return;
 
         context.report({

@@ -12,6 +12,7 @@ import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+import type { Theme } from "@pierre/highlights";
 
 const WASM2C_VERSION = "1.0.42";
 const THEMES = { light: "pierre-light", dark: "pierre-dark" } as const;
@@ -36,6 +37,8 @@ function resolveHighlightsPackage() {
   const root = NodePath.dirname(require.resolve("@pierre/highlights/package.json"));
   const { version } = JSON.parse(NodeFS.readFileSync(NodePath.join(root, "package.json"), "utf8"));
   const wasm = NodeFS.readFileSync(NodePath.join(root, "dist/highlights.wasm"));
+
+  // SAFETY: a published package's package.json always carries a string version.
   return {
     root,
     version: version as string,
@@ -54,29 +57,36 @@ function generatedBanner(source: ReturnType<typeof resolveHighlightsPackage>): s
 
 export async function computeHighlightsData() {
   const source = resolveHighlightsPackage();
+
   const { default: languageIds } = await importDist<{ default: Record<string, number> }>(
     source.root,
     "languages.js",
   );
-  const { prepareTheme } = await importDist<{ prepareTheme: (theme: unknown) => PreparedTheme }>(
+
+  const { prepareTheme } = await importDist<{ prepareTheme: (theme: Theme) => PreparedTheme }>(
     source.root,
     "theme.js",
   );
 
   const themeStyles: Record<string, Array<readonly [string, number]>> = {};
+
   for (const [scheme, name] of Object.entries(THEMES)) {
-    const { default: theme } = await importDist<{ default: unknown }>(
+    const { default: theme } = await importDist<{ default: Theme }>(
       source.root,
       `themes/${name}.js`,
     );
+
     const { fg, styles } = prepareTheme(theme);
     // Mirrors `lineRecordsToTokens`: unstyled tokens take the theme foreground.
     themeStyles[scheme] = styles.map((style, tokenId) => {
       const color = style?.color ?? fg;
+
       if (!/^#[0-9a-f]{6}([0-9a-f]{2})?$/iu.test(color)) {
         throw new Error(`${name} token ${tokenId} has a color React Native cannot draw: ${color}`);
       }
+
       const fontStyle = (style?.italic === true ? 1 : 0) | ((style?.weight ?? 0) >= 600 ? 2 : 0);
+
       return [color, fontStyle] as const;
     });
   }
@@ -103,42 +113,54 @@ function renderIdRanges(): string {
     ["id_start", /^\p{ID_Start}$/u],
     ["id_continue", /^[‌‍\p{ID_Continue}]$/u],
   ] as const;
+
   let out = `/* Unicode ${process.versions.unicode} identifier classes. */\n`;
+
   for (const [name, pattern] of classes) {
     const ranges: Array<[number, number]> = [];
     let start = -1;
+
     for (let codePoint = 0; codePoint <= 0x110000; codePoint += 1) {
       const member =
         codePoint < 0x110000 &&
         (codePoint < 0xd800 || codePoint > 0xdfff) &&
         pattern.test(String.fromCodePoint(codePoint));
+
       if (member && start < 0) start = codePoint;
+
       if (!member && start >= 0) {
         ranges.push([start, codePoint - 1]);
         start = -1;
       }
     }
+
     out += `static const uint32_t ${name}_ranges[][2] = {\n`;
+
     for (let index = 0; index < ranges.length; index += 4) {
       const row = ranges.slice(index, index + 4);
       out += `  ${row.map(([from, to]) => `{0x${from.toString(16)}, 0x${to.toString(16)}}`).join(", ")},\n`;
     }
+
     out += "};\n";
   }
+
   return out;
 }
 
-function resolveWasm2c(): { readonly binary: string; readonly prefix: string } {
+function resolveWasm2c() {
   const binary = process.env.WASM2C ?? "wasm2c";
   const version = NodeChildProcess.execFileSync(binary, ["--version"], { encoding: "utf8" }).trim();
+
   if (version !== WASM2C_VERSION) {
     throw new Error(`Expected wasm2c ${WASM2C_VERSION}, found ${version}. Set WASM2C.`);
   }
+
   const resolved = NodeFS.realpathSync(
     NodePath.isAbsolute(binary)
       ? binary
       : NodeChildProcess.execFileSync("which", [binary], { encoding: "utf8" }).trim(),
   );
+
   return { binary, prefix: NodePath.resolve(NodePath.dirname(resolved), "..") };
 }
 
@@ -146,6 +168,7 @@ async function generate() {
   const source = resolveHighlightsPackage();
   const wasm2c = resolveWasm2c();
   const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-highlights-"));
+
   try {
     NodeChildProcess.execFileSync(wasm2c.binary, [
       NodePath.join(source.root, "dist/highlights.wasm"),
@@ -155,6 +178,7 @@ async function generate() {
       NodePath.join(scratch, "highlights.c"),
     ]);
     const banner = `/* ${generatedBanner(source)} */\n`;
+
     for (const file of ["highlights.c", "highlights.h"]) {
       const contents = NodeFS.readFileSync(NodePath.join(scratch, file), "utf8");
       NodeFS.writeFileSync(NodePath.join(moduleRoot, "Vendor/highlights", file), banner + contents);
@@ -172,6 +196,7 @@ async function generate() {
     ["share/wabt/wasm2c/wasm-rt-mem-impl.c", "wasm-rt-mem-impl.c"],
     ["share/wabt/wasm2c/wasm-rt-mem-impl-helper.inc", "wasm-rt-mem-impl-helper.inc"],
   ] as const;
+
   for (const [from, to] of runtime) {
     NodeFS.copyFileSync(
       NodePath.join(wasm2c.prefix, from),

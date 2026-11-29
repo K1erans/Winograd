@@ -12,21 +12,36 @@ describe("long active tool groups", () => {
     (expanded) => {
       const runId = RunId.make("long-active-run");
       const createdAt = "2026-10-12T00:00:00Z";
+
       const timelineEntries = Array.from({ length: 1_000 }, (_, index) => ({
         id: `work-entry-${index}`,
         kind: "work" as const,
         createdAt,
-        entry: {
-          id: `work-${index}`,
-          createdAt,
-          runId,
-          label: `Tool ${index}`,
-          tone: index % 2 === 0 ? ("thinking" as const) : ("tool" as const),
-          itemType: index % 2 === 0 ? ("reasoning" as const) : ("command_execution" as const),
-          ...(index % 2 === 0 ? { detail: `Thought ${index}` } : {}),
-          toolLifecycleStatus: index === 999 ? ("inProgress" as const) : ("completed" as const),
-        },
+        entry:
+          index % 2 === 0
+            ? {
+                id: `work-${index}`,
+                createdAt,
+                runId,
+                label: `Tool ${index}`,
+                tone: index % 2 === 0 ? ("thinking" as const) : ("tool" as const),
+                itemType: index % 2 === 0 ? ("reasoning" as const) : ("command_execution" as const),
+                detail: `Thought ${index}`,
+                toolLifecycleStatus:
+                  index === 999 ? ("inProgress" as const) : ("completed" as const),
+              }
+            : {
+                id: `work-${index}`,
+                createdAt,
+                runId,
+                label: `Tool ${index}`,
+                tone: index % 2 === 0 ? ("thinking" as const) : ("tool" as const),
+                itemType: index % 2 === 0 ? ("reasoning" as const) : ("command_execution" as const),
+                toolLifecycleStatus:
+                  index === 999 ? ("inProgress" as const) : ("completed" as const),
+              },
       }));
+
       const rows = deriveMessagesTimelineRows({
         timelineEntries,
         isWorking: true,
@@ -36,6 +51,7 @@ describe("long active tool groups", () => {
         supportsConversationRollback: false,
         expandedWorkGroupIds: new Set(expanded ? ["work-group:work-entry-0"] : []),
       });
+
       const live = rows.find((row) => row.kind === "work-live");
       expect(live).toBeDefined();
       expect(live?.entry.id).toBe("work-999");
@@ -47,6 +63,7 @@ describe("long active tool groups", () => {
       expect(live?.groupId).toBe("work-group:work-entry-0");
       const details = rows.filter((row) => row.kind === "work");
       expect(details).toHaveLength(expanded ? 1 : 0);
+
       if (expanded) {
         expect(details[0]?.groupedEntries).toEqual(live?.groupedEntries);
       }
@@ -93,6 +110,7 @@ describe("liveWorkEntryLabel for a command execution without a command", () => {
         command: "",
         toolLifecycleStatus: status,
       };
+
       expect(liveWorkEntryLabel(entry, undefined, active)).toBe(expected);
       expect(workEntryDisplayLabel(entry, undefined)).toBe(expected);
     },

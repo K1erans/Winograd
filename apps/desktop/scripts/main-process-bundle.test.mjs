@@ -11,6 +11,7 @@ import desktopConfig from "../vite.config.ts";
 
 it("keeps lazy Linux imports and worker bundles from executing desktop startup twice", async () => {
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-desktop-bundle-"));
+
   try {
     const workerEntries = [
       "src/backend/DesktopBackendRecoveryWorker.ts",
@@ -19,6 +20,7 @@ it("keeps lazy Linux imports and worker bundles from executing desktop startup t
       "src/snapShot/RegionSnapShotWorker.ts",
       "src/snapShot/SnapShotAccessibilityWorker.ts",
     ];
+
     await Promise.all([
       NodeFSP.mkdir(NodePath.join(directory, "src/backend"), { recursive: true }),
       NodeFSP.mkdir(NodePath.join(directory, "src/electron"), { recursive: true }),
@@ -48,8 +50,10 @@ void import("./linux.ts").then(({ result }) => process.emit("ready", result));`,
     ]);
     assert.ok(Array.isArray(desktopConfig.pack));
     const fixtureEntries = new Set(["src/main.ts", ...workerEntries]);
+
     for (const packConfig of desktopConfig.pack) {
       if (!Array.isArray(packConfig.entry)) continue;
+
       if (!packConfig.entry.some((entry) => fixtureEntries.has(entry))) continue;
       await build({
         ...packConfig,
@@ -63,25 +67,32 @@ void import("./linux.ts").then(({ result }) => process.emit("ready", result));`,
     }
 
     const outputDirectory = NodePath.join(directory, "dist-electron");
+
     const filenames = (await NodeFSP.readdir(outputDirectory, { recursive: true })).filter(
       (filename) => filename.endsWith(".cjs"),
     );
+
     const sources = new Map(
       await Promise.all(
         filenames.map(async (filename) => {
           const path = NodePath.join(outputDirectory, filename);
+
           return [path, await NodeFSP.readFile(path, "utf8")];
         }),
       ),
     );
+
     const modules = new Map();
     const startups = [];
     const workers = [];
     const ready = Promise.withResolvers();
+
     const load = (filename, cacheModule = true) => {
       const cached = modules.get(filename);
+
       if (cached) return cached.exports;
       const module = { exports: {} };
+
       if (cacheModule) modules.set(filename, module);
       const source = sources.get(filename);
       assert.ok(source, `Missing bundle: ${filename}`);
@@ -92,20 +103,25 @@ void import("./linux.ts").then(({ result }) => process.emit("ready", result));`,
         process: {
           emit: (event, value) => {
             if (event === "startup") startups.push(value);
+
             if (event === "worker") workers.push(value);
+
             if (event === "ready") ready.resolve(value);
           },
         },
       });
+
       return module.exports;
     };
 
     load(NodePath.join(outputDirectory, "main.cjs"), false);
     assert.equal(await ready.promise, 43);
     assert.deepEqual(startups, [42]);
+
     for (const entry of workerEntries) {
       load(NodePath.join(outputDirectory, entry.replace(/^src\//, "").replace(/\.ts$/, ".cjs")));
     }
+
     assert.deepEqual(
       workers,
       workerEntries.map(() => 42),
@@ -118,11 +134,14 @@ void import("./linux.ts").then(({ result }) => process.emit("ready", result));`,
 
 it("loads the emitted packaged boot entry and backend cache preload", async () => {
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-desktop-boot-"));
+
   try {
     const entries = ["src/boot.ts", "src/compileCache.ts"];
     assert.ok(Array.isArray(desktopConfig.pack));
+
     for (const packConfig of desktopConfig.pack) {
       if (!Array.isArray(packConfig.entry)) continue;
+
       if (!packConfig.entry.some((entry) => entries.includes(entry))) continue;
       await build({
         ...packConfig,
@@ -138,6 +157,7 @@ it("loads the emitted packaged boot entry and backend cache preload", async () =
         logLevel: "silent",
       });
     }
+
     const outputDirectory = NodePath.join(directory, "dist-electron");
     const fixture = `console.log(require('node:module').getCompileCacheDir() ? 'cached' : 'uncached');`;
     await NodeFSP.writeFile(NodePath.join(outputDirectory, "main.cjs"), fixture);
@@ -145,6 +165,7 @@ it("loads the emitted packaged boot entry and backend cache preload", async () =
       NodePath.join(outputDirectory, "backend.mjs"),
       `import { getCompileCacheDir } from 'node:module'; console.log(getCompileCacheDir() ? 'cached' : 'uncached');`,
     );
+
     for (const disabled of [false, true]) {
       for (const args of [
         [NodePath.join(outputDirectory, "boot.cjs")],
@@ -167,6 +188,7 @@ it("loads the emitted packaged boot entry and backend cache preload", async () =
             TMP: directory,
           },
         });
+
         assert.equal(child.status, 0, child.stderr);
         assert.equal(child.stdout.trim(), disabled ? "uncached" : "cached");
       }

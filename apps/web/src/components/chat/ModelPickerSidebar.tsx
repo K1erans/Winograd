@@ -12,35 +12,41 @@ import {
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
+import { Match } from "effect";
 
 function describeUnavailableInstance(
   entry: ProviderInstanceEntry,
   resolve: MessageResolver,
 ): string {
   const label = entry.displayName;
+
   // An unavailable instance (a driver this build lacks or the policy leaves out) says why instead.
   if ((!entry.enabled && entry.isAvailable) || entry.status === "disabled") {
     return resolve(msg("{label}: Disabled in settings.", { label }));
   }
+
   if (entry.status === "ready" && entry.isAvailable) {
     return label;
   }
+
   const message = entry.snapshot.message?.trim();
+
   if (message) {
     return resolve(
-      entry.status === "error"
-        ? msg("{label}: Unavailable. {message}", { label, message })
-        : entry.status === "warning"
-          ? msg("{label}: Limited. {message}", { label, message })
-          : msg("{label}: Not ready. {message}", { label, message }),
+      Match.value(entry.status).pipe(
+        Match.when("error", () => msg("{label}: Unavailable. {message}", { label, message })),
+        Match.when("warning", () => msg("{label}: Limited. {message}", { label, message })),
+        Match.orElse(() => msg("{label}: Not ready. {message}", { label, message })),
+      ),
     );
   }
+
   return resolve(
-    entry.status === "error"
-      ? msg("{label}: Unavailable.", { label })
-      : entry.status === "warning"
-        ? msg("{label}: Limited.", { label })
-        : msg("{label}: Not ready.", { label }),
+    Match.value(entry.status).pipe(
+      Match.when("error", () => msg("{label}: Unavailable.", { label })),
+      Match.when("warning", () => msg("{label}: Limited.", { label })),
+      Match.orElse(() => msg("{label}: Not ready.", { label })),
+    ),
   );
 }
 
@@ -61,10 +67,13 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
 }) {
   const isUnavailable = !isProviderInstancePickerReady(props.entry);
   const isContextDisabled = props.disabledInstanceIds?.has(props.entry.instanceId) ?? false;
+
   const unavailableSelectionIsReachable =
     props.selectableUnavailableInstanceIds?.has(props.entry.instanceId) ?? false;
+
   const isDisabled = (isUnavailable && !unavailableSelectionIsReachable) || isContextDisabled;
   const showInstanceBadge = shouldShowInstanceBadge(props.entry, props.instanceEntries);
+
   const tooltip = isUnavailable
     ? describeUnavailableInstance(props.entry, props.messageResolver)
     : isContextDisabled
@@ -154,16 +163,21 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the selected provider item's DOM offset to position the selection indicator
   useLayoutEffect(() => {
     const content = sidebarContentRef.current;
+
     if (!content) {
       return;
     }
+
     const selectedItem = Array.from(
       content.querySelectorAll<HTMLElement>("[data-model-picker-provider]"),
     ).find((item) => item.dataset.modelPickerProvider === props.selectedInstanceId);
+
     if (!selectedItem) {
       setSelectedIndicatorTop(null);
+
       return;
     }
+
     setSelectedIndicatorTop(selectedItem.offsetTop + selectedItem.offsetHeight / 2 - 10);
   }, [
     // Adding, removing or reordering providers moves the selected item, so the indicator re-measures.
@@ -180,9 +194,11 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
       orientation="vertical"
       onKeyDown={(event) => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+
         if (event.key === "ArrowRight") {
           event.preventDefault();
           props.onFocusSearch();
+
           return;
         }
       }}

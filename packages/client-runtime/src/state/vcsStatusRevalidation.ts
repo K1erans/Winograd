@@ -36,14 +36,17 @@ export function createVcsStatusRevalidationAtomFamily<R>(input: {
         { environmentId, input: { cwd } },
         { reportFailure: false },
       );
+
       input.onRefreshed?.(result);
     };
 
     const wakeAtom = Atom.make((get) => {
       const subscribeWake = input.subscribeWake;
+
       if (subscribeWake === undefined) return;
       const registry = get.registry;
       let timer: ReturnType<typeof setTimeout> | undefined;
+
       const unsubscribe = subscribeWake(() => {
         if (timer !== undefined) clearTimeout(timer);
         timer = setTimeout(() => {
@@ -51,6 +54,7 @@ export function createVcsStatusRevalidationAtomFamily<R>(input: {
           void refresh(registry);
         }, input.wakeDebounceMs ?? 0);
       });
+
       get.addFinalizer(() => {
         if (timer !== undefined) clearTimeout(timer);
         unsubscribe();
@@ -60,13 +64,16 @@ export function createVcsStatusRevalidationAtomFamily<R>(input: {
     return Atom.make((get) => {
       get(wakeAtom);
       const connected = input.connected;
+
       // Rebuilds only when the connection flag flips, so each reconnect refreshes once.
       if (connected !== undefined && get(connected(environmentId))) {
         void refresh(get.registry);
       }
     }).pipe(Atom.withLabel(`vcs-status-revalidation:${key}`));
   });
+
   const idle = Atom.make<void>(undefined).pipe(Atom.withLabel("vcs-status-revalidation:idle"));
+
   return (target: VcsStatusRevalidationTarget | null): Atom.Atom<void> =>
     target === null ? idle : family({ environmentId: target.environmentId, cwd: target.cwd });
 }

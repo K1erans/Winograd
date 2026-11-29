@@ -13,7 +13,8 @@ import type { EnvironmentCatalogState } from "./connections.ts";
 
 const FIRST = EnvironmentId.make("first");
 const SECOND = EnvironmentId.make("second");
-function entry(environmentId: EnvironmentId, label = environmentId as string) {
+
+function entry(environmentId: EnvironmentId, label: string = environmentId) {
   return {
     target: new PrimaryConnectionTarget({
       environmentId,
@@ -25,12 +26,15 @@ function entry(environmentId: EnvironmentId, label = environmentId as string) {
     profile: Option.none(),
   };
 }
+
 function config(cwd = "/workspace"): ServerConfig {
+  // SAFETY: the summary atoms only read the config's cwd and environment.
   return {
     cwd,
     environment: { capabilities: {}, platform: { machine: "desktop" } },
   } as ServerConfig;
 }
+
 function harness() {
   const catalog = Atom.make<EnvironmentCatalogState>({
     isReady: true,
@@ -39,17 +43,21 @@ function harness() {
       [SECOND, entry(SECOND)],
     ]),
   });
+
   const configs = Atom.family((_id: EnvironmentId) => Atom.make<ServerConfig | null>(config()));
   const state = Atom.make(AsyncResult.success(AVAILABLE_CONNECTION_STATE));
+
   const full = createEnvironmentPresentationAtoms({
     catalogValueAtom: catalog,
     stateAtom: () => state,
     serverConfigValueAtom: configs,
   });
+
   const summaries = createEnvironmentSummaryAtoms({
     catalogValueAtom: catalog,
     presentationAtom: full.presentationAtom,
   });
+
   return { catalog, configs, state, full, ...summaries, registry: AtomRegistry.make() };
 }
 
@@ -57,6 +65,7 @@ describe("environment summary subscriptions", () => {
   it("tracks loaded configs across environments, config loss and removal", () => {
     const h = harness();
     const stop = h.registry.subscribe(h.pullRequestsSupportedAtom, () => {});
+
     try {
       h.registry.set(h.configs(FIRST), null);
       h.registry.set(h.configs(SECOND), null);
@@ -96,6 +105,7 @@ describe("presentations with providers", () => {
   it("leaves out disabled connections until they are re-enabled", () => {
     const h = harness();
     const atom = h.full.presentationsWithProvidersAtom;
+
     const withSecond = (enabled: boolean): EnvironmentCatalogState => ({
       isReady: true,
       entries: new Map([
@@ -103,7 +113,9 @@ describe("presentations with providers", () => {
         [SECOND, { ...entry(SECOND), enabled }],
       ]),
     });
+
     const stop = h.registry.subscribe(atom, () => {});
+
     try {
       h.registry.set(h.configs(SECOND), config("/second"));
       h.registry.set(h.catalog, withSecond(false));
@@ -122,6 +134,7 @@ describe("presentations with providers", () => {
     const h = harness();
     const atom = h.full.presentationsWithProvidersAtom;
     const stop = h.registry.subscribe(atom, () => {});
+
     try {
       h.registry.set(h.catalog, {
         isReady: true,
@@ -141,6 +154,7 @@ describe("presentations with providers", () => {
     const h = harness();
     const atom = h.full.presentationsWithProvidersAtom;
     const stop = h.registry.subscribe(atom, () => {});
+
     try {
       h.registry.set(h.state, AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE }));
       expect(h.registry.get(atom).get(FIRST)?.refusedRouteIds).toEqual([]);
@@ -161,6 +175,7 @@ describe("connection presentation", () => {
     const h = harness();
     const phase = () => h.registry.get(h.full.presentationAtom(FIRST))?.connection.phase;
     const stop = h.registry.subscribe(h.full.presentationAtom(FIRST), () => {});
+
     try {
       expect(phase()).toBe("connecting");
       h.registry.set(h.catalog, {

@@ -34,21 +34,27 @@ const EncryptedConnectionCatalogDocument = Schema.Struct({
   version: Schema.Literal(1),
   encryptedCatalog: Schema.String,
 });
+
 type EncryptedConnectionCatalogDocument = typeof EncryptedConnectionCatalogDocument.Type;
 
 const EncryptedConnectionCatalogDocumentJson = fromLenientJson(EncryptedConnectionCatalogDocument);
+
 const decodeEncryptedConnectionCatalogDocumentJson = Schema.decodeEffect(
   EncryptedConnectionCatalogDocumentJson,
 );
+
 const encodeEncryptedConnectionCatalogDocumentJson = Schema.encodeEffect(
   EncryptedConnectionCatalogDocumentJson,
 );
+
 const RuntimeConnectionCatalogDocumentJson = Schema.fromJsonString(
   RuntimeConnectionCatalogDocument,
 );
+
 const encodeRuntimeConnectionCatalogDocumentJson = Schema.encodeEffect(
   RuntimeConnectionCatalogDocumentJson,
 );
+
 const decodeRuntimeConnectionCatalogDocumentJson = Schema.decodeEffect(
   RuntimeConnectionCatalogDocumentJson,
 );
@@ -137,6 +143,7 @@ export class DesktopConnectionCatalogStoreMigrationError extends Schema.TaggedEr
   override get message(): string {
     const environment =
       this.environmentId === undefined ? "" : ` for environment ${this.environmentId}`;
+
     return `Legacy desktop saved-environment migration failed during ${this.operation}${environment} into ${this.catalogPath}.`;
   }
 }
@@ -193,15 +200,9 @@ function decodeSecretBytes(
 
 const readDocument = (fileSystem: FileSystem.FileSystem, catalogPath: string) =>
   fileSystem.readFileString(catalogPath).pipe(
-    Effect.catch((error) =>
-      error.reason._tag === "NotFound"
-        ? Effect.succeed<string | null>(null)
-        : Effect.fail(
-            new DesktopConnectionCatalogStoreReadError({
-              catalogPath,
-              cause: error,
-            }),
-          ),
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed<string | null>(null)),
+    Effect.mapError(
+      (error) => new DesktopConnectionCatalogStoreReadError({ catalogPath, cause: error }),
     ),
     Effect.flatMap((raw) =>
       raw === null
@@ -340,6 +341,7 @@ const migrateSavedEnvironmentRecords = Effect.fn(
         wsBaseUrl: record.wsBaseUrl,
       }),
     );
+
     const token = yield* savedEnvironments.getSecret(record.environmentId).pipe(
       Effect.mapError(
         (cause) =>
@@ -351,6 +353,7 @@ const migrateSavedEnvironmentRecords = Effect.fn(
           }),
       ),
     );
+
     if (Option.isSome(token)) {
       credentials.push({
         connectionId: id,
@@ -378,6 +381,7 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const savedEnvironments = yield* DesktopSavedEnvironments.DesktopSavedEnvironments;
   const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
+
   const encryptionAvailable = safeStorage.isEncryptionAvailable.pipe(
     Effect.mapError(
       (cause) =>
@@ -422,6 +426,7 @@ export const make = Effect.gen(function* () {
         ),
       ),
     );
+
     const encoded = yield* encodeEncryptedConnectionCatalogDocumentJson({
       version: 1,
       encryptedCatalog,
@@ -435,6 +440,7 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
+
     const suffix = (yield* random.uuidV4()).replace(/-/g, "");
     yield* writeDocument({
       fileSystem,
@@ -458,12 +464,14 @@ export const make = Effect.gen(function* () {
   ) {
     const digest = NodeCrypto.createHash("sha256").update(encryptedCatalog).digest("hex");
     const backupPath = `${catalogPath}.${digest}.undecryptable`;
+
     const preserveError = (cause: unknown) =>
       new DesktopConnectionCatalogStoreWriteError({
         operation: "preserve-undecryptable-catalog",
         path: backupPath,
         cause,
       });
+
     if (!(yield* fileSystem.exists(backupPath).pipe(Effect.mapError(preserveError)))) {
       const suffix = (yield* random.uuidV4()).replace(/-/g, "");
       // Back up the document that failed to decrypt, not the file at `catalogPath`: a
@@ -487,6 +495,7 @@ export const make = Effect.gen(function* () {
         catalogPath,
         snapshot.document.encryptedCatalog,
       );
+
       return yield* safeStorage.decryptString(encryptedCatalog).pipe(
         Effect.asSome,
         Effect.catchTags({
@@ -520,6 +529,7 @@ export const make = Effect.gen(function* () {
     if (!(yield* encryptionAvailable)) {
       return Option.none<string>();
     }
+
     const records = yield* savedEnvironments.getRegistry.pipe(
       Effect.mapError(
         (cause) =>
@@ -530,10 +540,13 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
+
     if (records.length === 0) {
       return Option.none<string>();
     }
+
     const catalog = yield* migrateSavedEnvironmentRecords(records, savedEnvironments, catalogPath);
+
     const encoded = yield* encodeRuntimeConnectionCatalogDocumentJson(catalog).pipe(
       Effect.mapError(
         (cause) =>
@@ -544,6 +557,7 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
+
     yield* writeCatalog(encoded).pipe(
       Effect.mapError(
         (cause) =>
@@ -554,26 +568,32 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
+
     return Option.some(encoded);
   });
 
   return DesktopConnectionCatalogStore.of({
     get: Effect.gen(function* () {
       const document = yield* readDocument(fileSystem, catalogPath);
+
       if (Option.isNone(document)) {
         return yield* migrateLegacyCatalog;
       }
+
       if (!(yield* encryptionAvailable)) {
         return Option.none<string>();
       }
+
       return yield* decryptDocument(document.value);
     }).pipe(Effect.withSpan("desktop.connectionCatalogStore.get")),
     set: Effect.fn("desktop.connectionCatalogStore.set")(function* (catalog) {
       if (!(yield* encryptionAvailable)) {
         return false;
       }
+
       yield* keepUnreadableCatalog;
       yield* writeCatalog(catalog);
+
       return true;
     }),
   });

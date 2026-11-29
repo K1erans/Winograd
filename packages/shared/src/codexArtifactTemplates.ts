@@ -1,3 +1,6 @@
+import { Predicate } from "effect";
+import type { Properties } from "hast";
+
 const CODEX_ARTIFACT_TEMPLATE_KINDS = [
   "document",
   "presentation",
@@ -67,7 +70,7 @@ export function resolveCodexArtifactTemplate(
 ): CodexArtifactTemplate | null {
   const artifactKind = attributes?.artifact_kind;
   const displayNameValue = attributes?.display_name;
-  const displayName = typeof displayNameValue === "string" ? displayNameValue.trim() : undefined;
+  const displayName = Predicate.isString(displayNameValue) ? displayNameValue.trim() : undefined;
   const galleryKind = attributes?.gallery_kind;
   const skillDirectory = attributes?.skill_directory;
   const skillName = attributes?.skill_name;
@@ -75,22 +78,18 @@ export function resolveCodexArtifactTemplate(
   if (
     !isCodexArtifactTemplateKind(artifactKind) ||
     !displayName ||
-    typeof skillDirectory !== "string" ||
+    !Predicate.isString(skillDirectory) ||
     !isAbsoluteSkillDirectory(skillDirectory) ||
-    typeof skillName !== "string" ||
+    !Predicate.isString(skillName) ||
     !skillName.startsWith("artifact-template-") ||
     (galleryKind !== undefined && !isCodexArtifactTemplateGalleryKind(galleryKind))
   ) {
     return null;
   }
 
-  return {
-    artifactKind,
-    displayName,
-    ...(galleryKind === undefined ? {} : { galleryKind }),
-    skillDirectory,
-    skillName,
-  };
+  return galleryKind === undefined
+    ? { artifactKind, displayName, skillDirectory, skillName }
+    : { artifactKind, displayName, galleryKind, skillDirectory, skillName };
 }
 
 const USE_PROMPT_BY_KIND: Record<CodexArtifactTemplateKind, (skill: string) => string> = {
@@ -121,6 +120,7 @@ export function appendCodexArtifactTemplateUsePrompt(
   const prompt = codexArtifactTemplateUsePrompt(template);
   const trimmedDraft = draft.trimEnd();
   const promptStart = trimmedDraft.length - prompt.length;
+
   const alreadyEndsWithPrompt =
     promptStart >= 0 &&
     trimmedDraft.slice(promptStart) === prompt &&
@@ -131,6 +131,7 @@ export function appendCodexArtifactTemplateUsePrompt(
   }
 
   const needsLeadingSpace = draft.length > 0 && !/\s$/.test(draft);
+
   return `${draft}${needsLeadingSpace ? " " : ""}${prompt}`;
 }
 
@@ -144,13 +145,16 @@ export const CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES = [
 ] as const;
 
 export function artifactTemplateFromHastProperties(
-  properties: Readonly<Record<string, unknown>> | null | undefined,
+  properties: Readonly<Properties> | null | undefined,
 ): CodexArtifactTemplate | null {
   if (properties?.dataCodexArtifactTemplate !== "true") return null;
+
   const stringProperty = (name: string) => {
     const value = properties[name];
-    return typeof value === "string" ? value : undefined;
+
+    return Predicate.isString(value) ? value : undefined;
   };
+
   return resolveCodexArtifactTemplate({
     artifact_kind: stringProperty("dataArtifactKind"),
     display_name: stringProperty("dataDisplayName"),

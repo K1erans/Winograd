@@ -8,11 +8,13 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo");
+
     const source = await t3.thread({
       project,
       title: "Release checklist",
       messages: ["Checklist"],
     });
+
     const target = await t3.thread({ project, title: "Release notes", messages: ["Notes"] });
     const environment = await runPromise(environmentId(app.baseUrl ?? ""));
     const href = `https://app.t3.codes/threads/${environment}/${encodeURIComponent(source.threadId)}`;
@@ -21,14 +23,17 @@ test(
 
     await browser.evaluate((text) => {
       const editor = document.activeElement;
+
       if (!(editor instanceof HTMLElement) || !editor.isContentEditable) {
         throw new Error("The composer is not focused");
       }
+
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", text);
       editor.dispatchEvent(
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );
+
       return null;
     }, `- \`\`\`text\n  example\n\nSee [Release checklist](${href})`);
 

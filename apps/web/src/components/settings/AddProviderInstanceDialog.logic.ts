@@ -1,3 +1,4 @@
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-react";
 
 export type WizardNavigation =
@@ -15,11 +16,13 @@ export const ADD_PROVIDER_WIZARD_STEPS = [
   IDENTITY_STEP_LABEL,
   msg("Config", { $context: "wizard step" }),
 ] as const;
+
 export const ACP_REGISTRY_WIZARD_STEPS = [
   PROVIDER_STEP,
   IDENTITY_STEP_LABEL,
   msg("Sign in", { $context: "wizard step" }),
 ] as const;
+
 export const LOCAL_ACP_WIZARD_STEPS = [PROVIDER_STEP, IDENTITY_STEP_LABEL] as const;
 
 export interface ProviderIdentityDraft {
@@ -45,7 +48,7 @@ export function updateProviderIdentityDraft(
   drafts: Readonly<Record<string, ProviderIdentityDraft>>,
   driver: string,
   update: Partial<ProviderIdentityDraft>,
-): Record<string, ProviderIdentityDraft> {
+) {
   return {
     ...drafts,
     [driver]: { ...getProviderIdentityDraft(drafts, driver), ...update },
@@ -57,14 +60,10 @@ export function isConfiguredAcpRegistryAgent(
   agentId: string,
 ): boolean {
   return Object.values(instances).some((instance) => {
-    if (
-      instance.driver !== "acpRegistry" ||
-      !instance.config ||
-      typeof instance.config !== "object"
-    ) {
-      return false;
-    }
-    const config = instance.config as Record<string, unknown>;
+    const config = instance.config;
+
+    if (instance.driver !== "acpRegistry" || !Predicate.isObject(config)) return false;
+
     return config.source !== "local" && config.agentId === agentId;
   });
 }
@@ -75,11 +74,13 @@ export function resolveWizardNavigation(
   stepCount: number,
   validation: {
     readonly instanceIdError: string | null;
-    readonly identityStep?: number;
-    readonly prerequisite?: {
-      readonly step: number;
-      readonly error: string | null;
-    };
+    readonly identityStep?: number | undefined;
+    readonly prerequisite?:
+      | {
+          readonly step: number;
+          readonly error: string | null;
+        }
+      | undefined;
   },
 ): WizardNavigation {
   const lastStep = Math.max(0, stepCount - 1);

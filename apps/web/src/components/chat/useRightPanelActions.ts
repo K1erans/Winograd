@@ -40,6 +40,8 @@ import { openDeviceSetupDialog } from "./ChatOverlayHosts";
 import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
+import { Predicate } from "effect";
+
 interface RightPanelActionsInput {
   readonly activeThreadRef: ScopedThreadRef | null;
   readonly activeProject: EnvironmentProject | null;
@@ -100,25 +102,29 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   } = input;
 
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+
   const onToggleDiff = () => {
     if (!diffOpen) {
       onDiffPanelOpen?.();
     }
+
     if (activeThreadRef) {
       useRightPanelStore.getState().toggle(activeThreadRef, "diff");
     }
   };
+
   const onToggleDiffStable = useStableCallback(onToggleDiff);
+
   const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
     if (!activeThreadRef || !canOperatePreview) return;
-    void addBrowserSurface({
-      threadRef: activeThreadRef,
-      openPreview,
-      ...(profileId === undefined ? {} : { profileId }),
-      ...(duplicateFrom === undefined ? {} : { duplicateFrom }),
-    }).then((result) => {
-      if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    void addBrowserSurface(
+      duplicateFrom === undefined
+        ? { threadRef: activeThreadRef, openPreview, profileId }
+        : { threadRef: activeThreadRef, openPreview, profileId, duplicateFrom },
+    ).then((result) => {
+      if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
+
       if (isBrowserSettingsReadError(error)) {
         toastManager.add(
           stackedThreadToast({
@@ -130,48 +136,67 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       }
     });
   };
+
   const duplicateBrowserSurface = (surface: RightPanelSurface) => {
     if (surface.kind !== "preview" || !surface.resourceId) return;
     const snapshot = activePreviewState.sessions[surface.resourceId];
+
     if (snapshot) createBrowserSurface(undefined, snapshot);
   };
+
   const duplicateBrowserSurfaceStable = useStableCallback(duplicateBrowserSurface);
   const createBrowserSurfaceStable = useStableCallback(createBrowserSurface);
+
   const addDiffSurface = () => {
     if (!activeThreadRef || !diffAvailable) return;
     useDiffPanelStore.getState().selectGitScope(activeThreadRef, "branch");
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
   };
+
   const addDiffSurfaceStable = useStableCallback(addDiffSurface);
+
   const openChangesFromThreadPanel = () => {
     addDiffSurface();
   };
+
   const openChangesFromThreadPanelStable = useStableCallback(openChangesFromThreadPanel);
+
   const addFilesSurface = () => {
     if (!activeThreadRef || !activeProject) return;
     useRightPanelStore.getState().open(activeThreadRef, "files");
   };
+
   const addFilesSurfaceStable = useStableCallback(addFilesSurface);
+
   const addPullRequestsSurface = () => {
     if (!activeThreadRef || !pullRequestsSurfaceAvailable) return;
     useRightPanelStore.getState().open(activeThreadRef, "pull-requests");
   };
+
   const addPullRequestsSurfaceStable = useStableCallback(addPullRequestsSurface);
+
   const addDeviceSurface = () => {
     if (!activeThreadRef) return;
+
     if (!deviceState.onboardingCompleted || deviceState.hostStatus === "disabled") {
       openDeviceSetupDialog(scopedThreadKey(activeThreadRef));
+
       return;
     }
+
     useRightPanelStore.getState().open(activeThreadRef, "device");
   };
+
   const addDeviceSurfaceStable = useStableCallback(addDeviceSurface);
+
   const openFileSurface = (relativePath: string) => {
     if (!activeThreadRef || !activeProject) return;
     useRightPanelStore.getState().openFile(activeThreadRef, relativePath);
   };
+
   const openFileSurfaceStable = useStableCallback(openFileSurface);
+
   const closePreviewPanel = () => {
     if (activeThreadRef) {
       const source =
@@ -180,6 +205,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
           : activeRightPanelSurface?.kind === "device" && activeRightPanelSurface.target
             ? ({ kind: "device", ...activeRightPanelSurface.target } as const)
             : null;
+
       if (source) {
         floatPanelSurfaceOnClose(activeThreadRef, source, {
           autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
@@ -187,39 +213,52 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
           deviceState: deviceStateLoaded ? deviceState : null,
         });
       }
+
       useRightPanelStore.getState().setMaximized(activeThreadRef, false);
       useRightPanelStore.getState().close(activeThreadRef);
     }
   };
+
   const closePreviewPanelStable = useStableCallback(closePreviewPanel);
+
   const togglePreviewPanel = () => {
     if (!activeThreadRef || !browserAvailable) return;
+
     if (previewPanelOpen) {
       closePreviewPanel();
+
       return;
     }
+
     if (!canOperatePreview) return;
     const activeTabId = activePreviewState.activeTabId;
+
     if (activeTabId) {
       useRightPanelStore.getState().openBrowser(activeThreadRef, activeTabId);
     } else {
       createBrowserSurface();
     }
   };
+
   const togglePreviewPanelStable = useStableCallback(togglePreviewPanel);
+
   const activateRightPanelSurface = (surface: RightPanelSurface) => {
     if (!activeThreadRef) return;
     useRightPanelStore.getState().activateSurface(activeThreadRef, surface.id);
+
     if (surface.kind === "preview" && surface.resourceId) {
       setActivePreviewTab(activeThreadRef, surface.resourceId);
     }
+
     if (surface.kind === "terminal") {
       focusTerminal(activeThreadRef, surface.activeTerminalId);
     }
+
     if (surface.kind === "thread") {
       const kind = sideThreadKindOf(
         readThreadShell(scopeThreadRef(activeThreadRef.environmentId, surface.threadId)),
       );
+
       // A thread with no composer, or one not known yet, takes focus as any other tab does.
       requestWorkspaceFocus(
         kind !== null && sideThreadComposer(kind) === "composer"
@@ -230,48 +269,66 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
           : { area: "panel" },
       );
     }
+
     if (surface.kind === "diff" && !diffOpen) {
       onDiffPanelOpen?.();
     }
   };
+
   const activateRightPanelSurfaceStable = useStableCallback(activateRightPanelSurface);
+
   const toggleRightPanel = () => {
     if (!activeThreadRef) return;
+
     if (rightPanelOpen) {
       closePreviewPanel();
+
       return;
     }
+
     useRightPanelStore.getState().toggleVisibility(activeThreadRef);
     focusActivePanelTerminal(activeThreadRef);
   };
+
   const toggleRightPanelStable = useStableCallback(toggleRightPanel);
+
   const toggleThreadPanel = () => {
     if (!activeThreadRef) return;
     const store = useRightPanelStore.getState();
+
     if (threadPanelPresentation === "inline") {
       const open = selectThreadPanelOpen(
         store.threadPanelVisibilityByThreadKey,
         activeThreadRef,
         "inline",
       );
+
       if (!open) requestWorkspaceFocus({ area: "details" });
       else if (document.activeElement?.closest('[data-workspace-area="details"]'))
         requestWorkspaceContentFocus();
     }
+
     store.toggleThreadPanel(activeThreadRef, threadPanelPresentation);
   };
+
   const toggleThreadPanelStable = useStableCallback(toggleThreadPanel);
+
   const toggleRightPanelMaximized = () => {
     if (!canMaximizeRightPanel || !activeThreadRef) return;
+
     if (!rightPanelMaximized) requestWorkspaceFocus({ area: "panel" });
     useRightPanelStore.getState().setMaximized(activeThreadRef, !rightPanelMaximized);
   };
+
   const toggleRightPanelMaximizedStable = useStableCallback(toggleRightPanelMaximized);
+
   const moveRightPanelSurfaces = (surfaceIds: readonly string[], targetId: string) => {
     if (activeThreadRef)
       useRightPanelStore.getState().moveSurfaces(activeThreadRef, surfaceIds, targetId);
   };
+
   const moveRightPanelSurfacesStable = useStableCallback(moveRightPanelSurfaces);
+
   const copyRightPanelFilePath = (relativePath: string) => {
     if (typeof window === "undefined" || !navigator.clipboard?.writeText) {
       toastManager.add(
@@ -281,6 +338,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
           description: m(msg("Clipboard API unavailable.")),
         }),
       );
+
       return;
     }
 
@@ -288,6 +346,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       relativePath,
       resolvePathLinkTarget(relativePath, gitCwd ?? activeProjectCwd ?? ""),
     );
+
     void navigator.clipboard.writeText(clipboardPath).then(undefined, (error) => {
       toastManager.add(
         stackedThreadToast({
@@ -298,19 +357,24 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       );
     });
   };
+
   const copyRightPanelFilePathStable = useStableCallback(copyRightPanelFilePath);
+
   const addPullRequestSurface = () => {
     if (!supportsPullRequests || activeThreadRef === null || pullRequestPanelTarget === null)
       return;
     useRightPanelStore.getState().openPullRequest(activeThreadRef, pullRequestPanelTarget);
   };
+
   const addPullRequestSurfaceStable = useStableCallback(addPullRequestSurface);
+
   const onOpenToolDiffStable = useStableCallback((target: ToolCallDiffTarget) => {
     if (!isServerThread || !activeThreadRef) return;
     useDiffPanelStore.getState().selectToolCall(activeThreadRef, target);
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the preview action bus to toggle the preview panel
   useEffect(
     () =>

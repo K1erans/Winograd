@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import type * as Types from "effect/Types";
 import { createModelSelection } from "@t3tools/shared/model";
 import { expect } from "vite-plus/test";
 
@@ -32,6 +33,7 @@ import * as TextGeneration from "./TextGeneration.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 import { makeCodexTextGeneration } from "./CodexTextGeneration.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
 const DEFAULT_TEST_MODEL_SELECTION = createModelSelection(
@@ -82,8 +84,10 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     output: input.output,
     exitCode: input.exitCode ?? 0,
   });
+
   return Effect.gen(function* () {
     const path = yield* Path.Path;
+
     return writeFakeCli({
       directory: path.join(dir, "bin"),
       name: "codex",
@@ -218,22 +222,22 @@ function withFakeCodexEnv<A, E, R>(
     const fs = yield* FileSystem.FileSystem;
     const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-codex-text-" });
     const codexPath = yield* makeFakeCodexBinary(tempDir, input);
+
     const config = decodeCodexSettings({
       binaryPath: codexPath,
       launchArgs: input.launchArgs,
       customModels: input.customModels,
     });
+
     const textGeneration = yield* makeCodexTextGeneration(
       config,
       input.environment === undefined ? undefined : { ...process.env, ...input.environment },
       Effect.succeed(
-        (input.models ?? []).map((slug) => ({
-          slug,
-          name: slug,
-          isCustom: false,
-          ...(slug === input.defaultModel ? { isDefault: true } : {}),
-          capabilities: null,
-        })),
+        (input.models ?? []).map((slug) =>
+          slug === input.defaultModel
+            ? { slug, name: slug, isCustom: false, isDefault: true, capabilities: null }
+            : { slug, name: slug, isCustom: false, capabilities: null },
+        ),
       ),
       input.managedRuntime
         ? Effect.succeed({
@@ -243,6 +247,7 @@ function withFakeCodexEnv<A, E, R>(
           })
         : undefined,
     );
+
     return yield* effectFn(textGeneration);
   }).pipe(Effect.scoped);
 }
@@ -264,6 +269,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
                   modelSelection: DEFAULT_TEST_MODEL_SELECTION,
                 })
                 .pipe(Effect.forkScoped);
+
               yield* probe.started;
 
               const interrupted = yield* Fiber.interrupt(fiber).pipe(Effect.forkScoped);
@@ -305,12 +311,18 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     "dispatches $expected for $selectedModel from $models",
     ({ selectedModel, models, defaultModel, expected }) =>
       withFakeCodexEnv(
-        {
-          output: JSON.stringify({ title: "Live title" }),
-          models,
-          ...(defaultModel ? { defaultModel } : {}),
-          requireArg: `--model ${expected}`,
-        },
+        defaultModel
+          ? {
+              output: JSON.stringify({ title: "Live title" }),
+              models,
+              defaultModel,
+              requireArg: `--model ${expected}`,
+            }
+          : {
+              output: JSON.stringify({ title: "Live title" }),
+              models,
+              requireArg: `--model ${expected}`,
+            },
         (textGeneration) =>
           Effect.gen(function* () {
             const result = yield* textGeneration.generateThreadTitle({
@@ -318,6 +330,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
               message: "Describe this change",
               modelSelection: createModelSelection(ProviderInstanceId.make("codex"), selectedModel),
             });
+
             expect(result.title).toBe("Live title");
           }),
       ),
@@ -414,6 +427,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             threadContext: "user: in a few minutes PR will be up then $babysit-pr",
             modelSelection: DEFAULT_TEST_MODEL_SELECTION,
           });
+
           expect(result.title).toBe("Remove default shapes");
         }),
     ),
@@ -436,6 +450,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             message: "Remove default shapes from characters",
             modelSelection: DEFAULT_TEST_MODEL_SELECTION,
           });
+
           expect(result.title).toBe("Remove default shapes");
         }),
     ),
@@ -460,6 +475,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             message: "Remove default shapes from characters",
             modelSelection: DEFAULT_TEST_MODEL_SELECTION,
           });
+
           expect(result.title).toBe("Remove default shapes");
         }),
     ),
@@ -480,6 +496,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             message: "Remove default shapes from characters",
             modelSelection: DEFAULT_TEST_MODEL_SELECTION,
           });
+
           expect(result.branch).toBe("remove-default-shapes");
         }),
     ),
@@ -501,6 +518,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             message: "Remove default shapes from characters",
             modelSelection: DEFAULT_TEST_MODEL_SELECTION,
           });
+
           expect(result.title).toBe("Remove default shapes");
         }),
     ),
@@ -521,6 +539,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             message: "Describe this change",
             modelSelection: DEFAULT_TEST_MODEL_SELECTION,
           });
+
           expect(result.title).toBe("Hookless title");
         }),
     ),
@@ -536,6 +555,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             message: "Name this thread",
             modelSelection: DEFAULT_TEST_MODEL_SELECTION,
           });
+
           expect(result.title).toBe("Live title");
         }),
     ),
@@ -676,20 +696,25 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     const primary = ProviderInstanceId.make("codex");
     const fallback = ProviderInstanceId.make("claude_work");
     const projectId = ProjectId.make("project-a");
+
     const selection = {
       instanceId: primary,
       model: "chat-model",
       options: [{ id: "effort", value: "high" }],
     };
+
     const threadDefault = {
       instanceId: fallback,
       model: "z-ai/glm-5.3-flash",
       options: [{ id: "thinking", value: false }],
     };
+
     const calls: ModelSelection[] = [];
+
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
       const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
-      const snapshot: ServerProvider = {
+
+      const snapshot: Types.Mutable<ServerProvider> = {
         instanceId,
         driver,
         enabled: true,
@@ -701,68 +726,83 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         models: [],
         slashCommands: [],
         skills: [],
-        ...(primaryState === "pending" && instanceId === primary
-          ? { installed: false, status: "warning", auth: { status: "unknown" } }
-          : {}),
-        ...(primaryState.startsWith("not installed") && instanceId === primary
-          ? { installed: false, status: "error", auth: { status: "unknown" } }
-          : {}),
-        ...(primaryState.startsWith("signed out") && instanceId === primary
-          ? { status: "error", auth: { status: "unauthenticated" } }
-          : {}),
-        ...(primaryState === "signed out, fallback failed" && instanceId === fallback
-          ? { status: "error", auth: { status: "unknown" } }
-          : {}),
-        ...(primaryState === "cannot generate text" && instanceId === primary
-          ? { supportsTextGeneration: false }
-          : {}),
-        ...(primaryState === "model cannot generate text" && instanceId === primary
-          ? {
-              models: [
-                {
-                  slug: selection.model,
-                  name: selection.model,
-                  isCustom: false,
-                  supportsTextGeneration: false,
-                  capabilities: null,
-                },
-              ],
-            }
-          : {}),
-        ...((primaryState === "not installed, fallback model cannot generate text" ||
+      };
+
+      if (primaryState === "pending" && instanceId === primary) {
+        snapshot.installed = false;
+        snapshot.status = "warning";
+        snapshot.auth = { status: "unknown" };
+      }
+
+      if (primaryState.startsWith("not installed") && instanceId === primary) {
+        snapshot.installed = false;
+        snapshot.status = "error";
+        snapshot.auth = { status: "unknown" };
+      }
+
+      if (primaryState.startsWith("signed out") && instanceId === primary) {
+        snapshot.status = "error";
+        snapshot.auth = { status: "unauthenticated" };
+      }
+
+      if (primaryState === "signed out, fallback failed" && instanceId === fallback) {
+        snapshot.status = "error";
+        snapshot.auth = { status: "unknown" };
+      }
+
+      if (primaryState === "cannot generate text" && instanceId === primary) {
+        snapshot.supportsTextGeneration = false;
+      }
+
+      if (primaryState === "model cannot generate text" && instanceId === primary) {
+        snapshot.models = [
+          {
+            slug: selection.model,
+            name: selection.model,
+            isCustom: false,
+            supportsTextGeneration: false,
+            capabilities: null,
+          },
+        ];
+      }
+
+      if (
+        (primaryState === "not installed, fallback model cannot generate text" ||
           primaryState === "disabled, thread default model cannot generate text") &&
         instanceId === fallback
-          ? {
-              models: [
-                {
-                  slug: threadDefault.model,
-                  name: threadDefault.model,
-                  isCustom: true,
-                  supportsTextGeneration: false,
-                  capabilities: null,
-                },
-              ],
-            }
-          : {}),
-        ...(primaryState.startsWith("disabled") && instanceId === primary
-          ? { enabled: false, status: "disabled" }
-          : {}),
-        ...(primaryState === "exhausted" && instanceId === primary
-          ? {
-              usageLimits: {
-                checkedAt: "1970-01-01T00:00:00Z",
-                windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
-              },
-            }
-          : {}),
-      };
+      ) {
+        snapshot.models = [
+          {
+            slug: threadDefault.model,
+            name: threadDefault.model,
+            isCustom: true,
+            supportsTextGeneration: false,
+            capabilities: null,
+          },
+        ];
+      }
+
+      if (primaryState.startsWith("disabled") && instanceId === primary) {
+        snapshot.enabled = false;
+        snapshot.status = "disabled";
+      }
+
+      if (primaryState === "exhausted" && instanceId === primary) {
+        snapshot.usageLimits = {
+          checkedAt: "1970-01-01T00:00:00Z",
+          windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
+        };
+      }
+
       return {
         instanceId,
         driverKind: driver,
         continuationIdentity: { driverKind: driver, continuationKey: instanceId },
         displayName: undefined,
         enabled: true,
+        // SAFETY: the text generator selection reads only `getSnapshot` from the instance snapshot.
         snapshot: { getSnapshot: Effect.succeed(snapshot) } as ProviderInstance["snapshot"],
+        // SAFETY: text generation never touches the orchestration adapter.
         orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
         textGeneration: TextGeneration.TextGeneration.of({
           generateCommitMessage: () => Effect.die("unused"),
@@ -773,11 +813,13 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           generateThreadTitle: (input) =>
             Effect.sync(() => {
               calls.push(input.modelSelection);
+
               return { title: "Generated title" };
             }),
         }),
       };
     });
+
     const service = yield* TextGeneration.make.pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -786,22 +828,30 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
             getInstance: (id) =>
               Effect.succeed(instances.find((instance) => instance.instanceId === id)),
           }),
-          ServerSettings.layerTest({
-            providerInstances: {
-              [fallback]: {
-                driver: ProviderDriverKind.make("claudeAgent"),
-                config: { customModels: [threadDefault.model] },
-              },
-            },
-            defaultModelSelection: threadDefault,
-            ...(primaryState.endsWith("fallback disabled for project")
+          ServerSettings.layerTest(
+            primaryState.endsWith("fallback disabled for project")
               ? {
+                  providerInstances: {
+                    [fallback]: {
+                      driver: ProviderDriverKind.make("claudeAgent"),
+                      config: { customModels: [threadDefault.model] },
+                    },
+                  },
+                  defaultModelSelection: threadDefault,
                   projectSettingsOverrides: {
                     [projectId]: { providerInstances: { [fallback]: { enabled: false } } },
                   },
                 }
-              : {}),
-          }),
+              : {
+                  providerInstances: {
+                    [fallback]: {
+                      driver: ProviderDriverKind.make("claudeAgent"),
+                      config: { customModels: [threadDefault.model] },
+                    },
+                  },
+                  defaultModelSelection: threadDefault,
+                },
+          ),
           Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
           Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
             resolveLink: () => Effect.die("unused"),
@@ -810,6 +860,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ),
       ),
     );
+
     const generated = yield* service
       .generateThreadTitle({
         cwd: "/tmp",
@@ -822,11 +873,14 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         projectId,
       })
       .pipe(Effect.exit);
+
     if (primaryState === "disabled, fallback disabled for project") {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);
+
       return;
     }
+
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
     expect(calls).toEqual([
       primaryState === "ready" ||
@@ -853,12 +907,14 @@ it.effect(
       const claude = ProviderInstanceId.make("claudeAgent");
       const driver = ProviderDriverKind.make("claudeAgent");
       const calls: ModelSelection[] = [];
+
       const instance = {
         instanceId: claude,
         driverKind: driver,
         continuationIdentity: { driverKind: driver, continuationKey: claude },
         displayName: undefined,
         enabled: true,
+        // SAFETY: the text generator selection reads only `getSnapshot` from the instance snapshot.
         snapshot: {
           getSnapshot: Effect.succeed<ServerProvider>({
             instanceId: claude,
@@ -874,6 +930,7 @@ it.effect(
             skills: [],
           }),
         } as ProviderInstance["snapshot"],
+        // SAFETY: text generation never touches the orchestration adapter.
         orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
         textGeneration: TextGeneration.TextGeneration.of({
           generateCommitMessage: () => Effect.die("unused"),
@@ -884,10 +941,13 @@ it.effect(
           generateReviewGuide: (input) =>
             Effect.sync(() => {
               calls.push(input.modelSelection);
+
+              // SAFETY: the test asserts only which model selection reached the generator.
               return {} as TextGeneration.ReviewGuideGenerationResult;
             }),
         }),
       } satisfies ProviderInstance;
+
       const serviceWith = (instances: ReadonlyArray<ProviderInstance>) =>
         TextGeneration.make.pipe(
           Effect.provide(
@@ -913,6 +973,7 @@ it.effect(
             ),
           ),
         );
+
       const input = {
         cwd: "/tmp",
         projectCwd: "/tmp",
@@ -924,6 +985,7 @@ it.effect(
         settledReview: "",
         modelSelection: { instanceId: ProviderInstanceId.make("openrouter"), model: "some/model" },
       };
+
       yield* (yield* serviceWith([instance])).generateReviewGuide(input);
       expect(calls.map((selection) => selection.instanceId)).toEqual([claude]);
 

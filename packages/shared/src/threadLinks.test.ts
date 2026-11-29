@@ -19,14 +19,19 @@ const ref = (environmentId: string, threadId = "chat-1") => ({
   environmentId: EnvironmentId.make(environmentId),
   threadId: ThreadId.make(threadId),
 });
+
 const v1 = (threadId: string) => ({ environmentId: null, threadId: ThreadId.make(threadId) });
 const local = EnvironmentId.make("local");
+
 const titlesIn =
   (titles: Record<string, Record<string, string>>) =>
   ({ environmentId, threadId }: ScopedThreadRef) =>
     titles[environmentId]?.[threadId];
+
 const japanese: MFunctionType = (encodedMsg, options) => {
   const english = mFallback(encodedMsg, options);
+
+  // SAFETY: Preserves the MFunctionType return type when replacing a string fallback.
   return (
     english === "Thread no longer available" ? "スレッドは利用できなくなりました" : english
   ) as typeof english;
@@ -126,6 +131,7 @@ describe("thread links", () => {
       relabelThreadLinks("[Kept label](<t3-thread://v2/local/t1>)", local, () => undefined),
     ).toBe("Kept label");
     expect(threadLinkRefs("[a](<t3-thread://v2/there/t2>)", local)).toEqual([ref("there", "t2")]);
+
     for (const threadId of ["mcp:launch:qa(1)", "mcp:launch:qa)"]) {
       const thread = ref("there", threadId);
       const link = formatThreadLink(thread, "Original");
@@ -158,6 +164,7 @@ describe("thread links", () => {
     "keeps BOM-prefixed thread link examples literal with %j line endings",
     (eol) => {
       const link = "<t3-thread://v2/local/t>";
+
       for (const fence of ["~~~", "```"]) {
         const example = [`\uFEFF${fence}`, link, fence].join(eol);
         expect(replaceThreadLinks(`${example}${eol}${link}`, () => "linked")).toBe(
@@ -288,6 +295,7 @@ describe("thread links", () => {
       "```",
       "After <t3-thread://v2/local/t1>",
     ].join("\n");
+
     expect(relabelThreadLinks(markdown, local, () => "New")).toBe(
       [
         "Live [New](t3-thread://v1/t1), literal `[old](t3-thread://v1/t1)`.",
@@ -297,12 +305,14 @@ describe("thread links", () => {
         "After [New](t3-thread://v2/local/t1)",
       ].join("\n"),
     );
+
     const nested = [
       "> > ```md",
       ">> <t3-thread://v2/local/t1>",
       ">>```",
       "> > <t3-thread://v2/local/t1>",
     ];
+
     expect(relabelThreadLinks(nested.join("\n"), local, () => "New")).toBe(
       [...nested.slice(0, 3), "> > [New](t3-thread://v2/local/t1)"].join("\n"),
     );
@@ -314,6 +324,7 @@ describe("thread links", () => {
       separated,
     );
     expect(labels).toEqual(["Label\u2028> > example"]);
+
     for (const escaped of ["\\``<t3-thread://v2/env-1/t1>`", "\\```<t3-thread://v2/env-1/t1>``"]) {
       expect(threadLinkRefs(escaped, local)).toEqual([]);
     }
@@ -322,6 +333,7 @@ describe("thread links", () => {
   it("ends code where CommonMark does, so a link after it stays live", () => {
     const after = "See <t3-thread://v2/env-1/t1>";
     const hidden = "<t3-thread://v2/local/in-code>";
+
     for (const markdown of [
       ["```ts", 'const fence = "```";', hidden, "```", after],
       ["> ```ts", '> const fence = "```";', `> ${hidden}`, "> ```", `> ${after}`],
@@ -426,15 +438,18 @@ describe("thread links", () => {
 
   it("lists a message's thread links on runtimes whose matchAll omits named groups, such as Hermes", () => {
     const matchAll = String.prototype.matchAll;
+
     using _hermes = vi.spyOn(String.prototype, "matchAll").mockImplementation(function (
       this: string,
       regexp: RegExp,
     ) {
       return matchAll.call(this, regexp).map((match) => {
         delete match.groups;
+
         return match;
       });
     });
+
     expect(threadLinkRefs("<t3-thread://v2/local/t1> [a](t3-thread://v2/there/t2)", local)).toEqual(
       [ref("local", "t1"), ref("there", "t2")],
     );
@@ -520,6 +535,7 @@ describe("hosted thread links", () => {
     const hosted = "https://app.t3.codes/threads/there/t1";
     const relabeled = "[There](t3-thread://v2/there/t1)";
     const title = titlesIn({ there: { t1: "There" } });
+
     for (const [markdown, expected] of [
       [`https://example.com/?next=${hosted}`],
       [`[Example](https://example.com/?next=${hosted})`],

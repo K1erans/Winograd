@@ -89,6 +89,7 @@ describe("customModelEditor.logic", () => {
       },
       ProviderDriverKind.make("claudeAgent"),
     );
+
     expect(descriptors[0]!.choices.map((choice) => choice.isDefault)).toEqual([false, true]);
     expect(
       definitionFromDraft(draft({ descriptors })).capabilities?.optionDescriptors?.[0],
@@ -113,6 +114,7 @@ describe("customModelEditor.logic", () => {
       },
       ProviderDriverKind.make("claudeAgent"),
     );
+
     expect(copied!.choices.map((choice) => choice.id)).toEqual(["high"]);
   });
 
@@ -128,16 +130,21 @@ describe("customModelEditor.logic", () => {
         { id: "thinking", label: "Thinking", type: "boolean", currentValue: true },
       ],
     };
+
     const claude = ProviderDriverKind.make("claudeAgent");
+
     const copied = definitionFromDraft(
       draft({ descriptors: descriptorsFromCapabilities(capabilities, claude) }),
     );
+
     expect(copied.capabilities?.optionDescriptors).toEqual([capabilities.optionDescriptors![1]]);
+
     const presets = definitionFromDraft(
       draft({
         descriptors: (DESCRIPTOR_PRESETS_BY_KIND[claude] ?? []).map(descriptorFromPreset),
       }),
     );
+
     expect(
       presets.capabilities?.optionDescriptors?.some((option) => option.id === "contextWindow"),
     ).toBe(false);

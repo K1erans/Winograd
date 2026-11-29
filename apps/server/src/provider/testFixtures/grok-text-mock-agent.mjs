@@ -7,6 +7,7 @@ const models = ["grok-mock-default", "grok-mock-alt"];
 const write = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const permissionRequestId = 9001;
 let pendingPromptId;
+
 const completePrompt = (id) => {
   write({
     jsonrpc: "2.0",
@@ -24,18 +25,23 @@ const completePrompt = (id) => {
 
 for await (const line of NodeReadline.createInterface({ input: process.stdin })) {
   const request = JSON.parse(line);
+
   if (process.env.T3_ACP_REQUEST_LOG_PATH) {
     NodeFS.appendFileSync(process.env.T3_ACP_REQUEST_LOG_PATH, `${line}\n`);
   }
+
   if (request.method === undefined) {
     if (request.id === permissionRequestId && pendingPromptId !== undefined) {
       completePrompt(pendingPromptId);
       pendingPromptId = undefined;
     }
+
     continue;
   }
+
   if (request.id === undefined) continue;
   let result;
+
   switch (request.method) {
     case "initialize":
       result = {
@@ -62,6 +68,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
         });
         continue;
       }
+
       currentModelId = request.params.modelId;
       result = {};
       break;
@@ -83,6 +90,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
         });
         continue;
       }
+
       completePrompt(request.id);
       continue;
     default:
@@ -93,5 +101,6 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       });
       continue;
   }
+
   write({ jsonrpc: "2.0", id: request.id, result });
 }

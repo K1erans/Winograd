@@ -46,6 +46,7 @@ describe("GitHub change request URLs", () => {
         remoteUrl: "http://token@github.acme.test:8443/team/default.git",
       }),
     ).toBe("http://github.acme.test:8443/platform/api/pull/7");
+
     for (const remoteUrl of [
       "git@github.acme.test:team/default.git",
       "git://github.acme.test/team/default.git",
@@ -61,6 +62,7 @@ describe("GitHub change request URLs", () => {
         remoteUrl,
       ).toBe("https://github.acme.test/platform/api/pull/9");
     }
+
     expect(
       definition.changeRequestUrl({
         host: "github.com",
@@ -88,6 +90,7 @@ describe("GitHub change request URLs", () => {
   it("turns GitHub's shared issue route into a pull request candidate", () => {
     const candidate = (url: string) =>
       definition.changeRequestUrlFromReferenceAutolink(new URL(url));
+
     expect(candidate("https://github.com/pingdotgg/t3code/issues/8600#issuecomment-1")).toBe(
       "https://github.com/pingdotgg/t3code/pull/8600#issuecomment-1",
     );
@@ -104,6 +107,7 @@ describe("GitHub CLI commands", () => {
     for (const command of ["gh pr create --fill", "gh pr new --fill"]) {
       expect(definition.changeRequestCreateCommand.test(command), command).toBe(true);
     }
+
     expect(definition.changeRequestCreateCommand.test("gh pr view 7")).toBe(false);
   });
 });
@@ -148,6 +152,7 @@ describe("GitHub remotes", () => {
     ]) {
       expect(recognize(url)?.baseUrl, url).toBe("https://github.com");
     }
+
     for (const url of [
       "@github.com:owner/repo.git",
       "alice@[work]@github.com:owner/repo.git",
@@ -157,6 +162,7 @@ describe("GitHub remotes", () => {
     ]) {
       expect(recognize(url), url).toBeNull();
     }
+
     expect(parseGitRemoteHost("alice+ci@[2001:db8::1]:team/repo.git")).toBeNull();
   });
 });
@@ -189,6 +195,7 @@ describe("GitHub media URLs", () => {
 
   it("marks only uploads and files at a full commit SHA as immutable", () => {
     const sha = "0123456789abcdef0123456789abcdef01234567";
+
     for (const url of [
       "https://github.com/user-attachments/assets/1a1842fb-6383-492f-873c-57aa0033fa6c",
       "https://github.com/owner/repo/assets/45952064/1a1842fb",
@@ -197,6 +204,7 @@ describe("GitHub media URLs", () => {
     ]) {
       expect(media(url)?.immutable, url).toBe(true);
     }
+
     for (const url of [
       "https://raw.githubusercontent.com/owner/repo/0123456789ab/docs/shot.png",
       `https://media.githubusercontent.com/media/owner/repo/${sha}/a.mp4`,
@@ -219,8 +227,10 @@ describe("GitHub media URLs", () => {
 
   it("addresses a committed file at a full SHA as immutable credentialed media", () => {
     const sha = "0123456789abcdef0123456789abcdef01234567";
+
     const rawFileUrl = (repositoryUrl: string, path: string, revision = sha) =>
       definition.rawFileUrl?.({ repositoryUrl, sha: revision, path }) ?? null;
+
     const url = rawFileUrl("https://github.com/owner/repo", "docs/a #1?.png");
     expect(url).toBe(`https://github.com/owner/repo/raw/${sha}/docs/a%20%231%3F.png`);
     expect(media(url ?? "")).toEqual({

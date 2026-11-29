@@ -9,29 +9,34 @@ import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
 import { stackedThreadToast } from "./ui/toast";
+import { Predicate } from "effect";
 
 type TitleRegenerationResult = AtomCommandResult<ThreadTitleRegenerationOutcome | null, unknown>;
 
 function failureMessage(result: TitleRegenerationResult): string | null {
-  if (result._tag === "Failure") {
+  if (Predicate.isTagged(result, "Failure")) {
     if (isAtomCommandInterrupted(result)) return null;
     const error = squashAtomCommandFailure(result);
+
     return thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
   }
+
   return result.value?.status === "failed"
     ? (result.value.message ?? m(msg("Title generation failed.")))
     : null;
 }
 
 function isKept(result: TitleRegenerationResult): boolean {
-  return result._tag === "Success" && result.value?.status === "unchanged";
+  return Predicate.isTagged(result, "Success") && result.value?.status === "unchanged";
 }
 
 export function titleRegenerationToast(results: ReadonlyArray<TitleRegenerationResult>) {
   const failures = results.flatMap((result) => {
     const message = failureMessage(result);
+
     return message === null ? [] : [message];
   });
+
   if (failures.length > 0) {
     return stackedThreadToast({
       type: "error",
@@ -50,8 +55,11 @@ export function titleRegenerationToast(results: ReadonlyArray<TitleRegenerationR
       description: failures[0],
     });
   }
+
   const kept = results.filter(isKept).length;
+
   if (kept === 0) return null;
+
   if (results.length === 1) {
     return stackedThreadToast({
       type: "info",
@@ -59,6 +67,7 @@ export function titleRegenerationToast(results: ReadonlyArray<TitleRegenerationR
       description: m(msg("The current title already fits this thread.")),
     });
   }
+
   return stackedThreadToast({
     type: "info",
     title:

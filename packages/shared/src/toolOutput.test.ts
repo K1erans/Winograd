@@ -1,3 +1,4 @@
+import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -15,6 +16,7 @@ describe("compactDynamicToolOutput", () => {
   it("extracts IDs through the MCP result envelopes used by T3 summaries", () => {
     const metadata = { threadId: "thread-1", messageId: "message-1" };
     const json = JSON.stringify({ ...metadata, response: "Private response body" });
+
     for (const value of [
       { ...metadata, response: "Private response body" },
       { structuredContent: JSON.parse(json), content: "Ignored alternative body" },
@@ -28,10 +30,12 @@ describe("compactDynamicToolOutput", () => {
 
   it("keeps a send_to_user message up to its limit, even in 3-byte characters", () => {
     const longest = "界".repeat(SEND_TO_USER_MAX_LENGTH);
+
     for (const sentMessage of ["Draft:\n\n> Hi Sam,", longest]) {
       const json = JSON.stringify({ sentMessage, message: "Shown to the user." });
       expect(compactDynamicToolOutput([{ type: "text", text: json }])).toEqual({ sentMessage });
     }
+
     expect(compactDynamicToolOutput({ sentMessage: `${longest}界` })).toBeUndefined();
     // OpenCode 2 Code Mode reports a script's nested send_to_user call as one `execute` item.
     const output = JSON.stringify({ sentMessage: "Draft", message: "Shown to the user." });
@@ -61,6 +65,7 @@ describe("compactDynamicToolOutput", () => {
       unlinkedCount: 1,
       linkedCount: 2,
     };
+
     expect(compactDynamicToolOutput(output)).toEqual({
       thread: { threadId: "thread-1" },
       taskId: "task-1",
@@ -75,7 +80,7 @@ describe("compactDynamicToolOutput", () => {
     for (const failure of [
       { isError: true },
       { is_error: true },
-      { _tag: "OrchestratorMcpFailure" },
+      new OrchestratorMcpFailure({ code: "invalid_request", message: "Private error" }),
       { error: { message: "Private error" } },
     ]) {
       expect(
@@ -85,6 +90,7 @@ describe("compactDynamicToolOutput", () => {
         }),
       ).toEqual({ isError: true, threadId: "thread-1" });
     }
+
     expect(compactDynamicToolOutput("Private plain text")).toBeUndefined();
     expect(compactDynamicToolOutput({ result: { body: "Private result" } })).toBeUndefined();
   });
@@ -140,11 +146,13 @@ describe("compactDynamicToolOutput", () => {
         }),
       ).toEqual({ taskId: "task-1" });
     }
+
     const normalBatch = {
       threads: Array.from({ length: 100 }, (_, index) => ({
         threadId: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
       })),
     };
+
     expect(compactDynamicToolOutput(normalBatch)).toEqual(normalBatch);
     expect(
       new TextEncoder().encode(JSON.stringify(compactDynamicToolOutput(normalBatch))).byteLength,
@@ -153,6 +161,7 @@ describe("compactDynamicToolOutput", () => {
 
   it("bounds parsing and envelope scanning while preserving an outer failure marker", () => {
     const oversizedJson = JSON.stringify({ threadId: "hidden", body: "😄".repeat(5_000) });
+
     for (const content of [
       "x".repeat(1_000_000),
       oversizedJson,
@@ -161,6 +170,7 @@ describe("compactDynamicToolOutput", () => {
     ]) {
       expect(compactDynamicToolOutput({ isError: true, content })).toEqual({ isError: true });
     }
+
     expect(compactDynamicToolOutput({ threadId: "known", body: "x".repeat(1_000_000) })).toEqual({
       threadId: "known",
     });
@@ -236,10 +246,12 @@ describe("toolOutputIndicatesFailure", () => {
 
 describe("toolOutputImages", () => {
   const mcpImage = { type: "image", data: "AAAA", mimeType: "image/png" };
+
   const claudeImage = {
     type: "image",
     source: { type: "base64", media_type: "image/JPEG", data: "BBBB" },
   };
+
   const text = { type: "text", text: "{}" };
 
   it("finds images in each place providers store them, in order", () => {

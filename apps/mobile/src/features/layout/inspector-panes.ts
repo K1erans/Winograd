@@ -25,6 +25,7 @@ export function useMountedInspectorPanes(content: InspectorContent | undefined) 
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const active = content?.active;
   const prewarms = content?.panes.filter((pane) => pane.prewarm) ?? [];
+
   const prewarmSignature = prewarms.some((pane) => pane.key === active)
     ? prewarms.map((pane) => pane.key).join("\n")
     : "";
@@ -36,12 +37,15 @@ export function useMountedInspectorPanes(content: InspectorContent | undefined) 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prewarms the other panes on a timer after one opens
   useEffect(() => {
     if (prewarmSignature === "") return;
+
     const timeout = setTimeout(() => {
       setOpened((current) => {
         const keys = prewarmSignature.split("\n");
+
         return keys.every((key) => current.has(key)) ? current : new Set([...current, ...keys]);
       });
     }, PREWARM_DELAY_MS);
+
     return () => clearTimeout(timeout);
   }, [prewarmSignature]);
 

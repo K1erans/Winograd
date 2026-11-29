@@ -25,14 +25,19 @@ import {
   postponeUpdateRestart,
   retryFailedUpdateRunServers,
 } from "./updateEverythingRun";
+import { Match } from "effect";
 
 function useNow(intervalMs: number | null): number {
   const step = intervalMs ?? 60_000;
+
   const subscribe = (onChange: () => void) => {
     if (intervalMs === null) return () => {};
+
     const timer = setInterval(onChange, intervalMs);
+
     return () => clearInterval(timer);
   };
+
   return useSyncExternalStore(subscribe, () => Math.floor(Date.now() / step) * step);
 }
 
@@ -45,6 +50,7 @@ function useUpdateRunMachineViews(
       environmentIdsKey(run.machines.map(({ environmentId }) => environmentId)),
     ),
   );
+
   return run.machines.map((machine, index) => ({
     machine,
     status: resolveUpdateRunMachineStatus(machine, run.phase, updateStates[index]!),
@@ -65,13 +71,17 @@ function localStatusLabel(
   resolve: MessageResolver,
 ) {
   const seconds = restartSecondsLeft(run, now);
+
   if (seconds !== null) return resolve(msg("restarts in {seconds}s", { seconds }));
+
   if (run.phase === "installing") return resolve(msg("restarting"));
+
   if (local?.status === "downloading") {
     return local.percent === null
       ? resolve(msg("downloading"))
       : resolve(msg("downloading {percent}%", { percent: Math.floor(local.percent) }));
   }
+
   return resolve(msg("restarts after the servers"));
 }
 
@@ -90,9 +100,11 @@ export function SidebarUpdateCapsule({
   readonly onRestart?: () => Promise<void>;
 }) {
   const machines = useUpdateRunMachineViews(run, current);
+
   const hasActiveMachine = machines.some(
     ({ status }) => status !== "done" && status !== "failed" && status !== "waiting",
   );
+
   const now = useNow(run.phase === "countdown" ? 1_000 : hasActiveMachine ? 30_000 : null);
   const gt = useGT();
   const m = useMessages();
@@ -101,13 +113,18 @@ export function SidebarUpdateCapsule({
   const failed = machines.some(({ status }) => status === "failed");
   const settled = !hasActiveMachine && run.localVersion === null;
   const restartSeconds = restartSecondsLeft(run, now);
+
   const expandedControlClassName =
     restartSeconds === null
       ? "@min-[5rem]/sidebar-update:block"
       : "@min-[12rem]/sidebar-update:block";
 
-  const actionLabel =
-    view.action === "later" ? gt("Later") : view.action === "retry" ? gt("Retry") : gt("Dismiss");
+  const actionLabel = Match.value(view.action).pipe(
+    Match.when("later", () => gt("Later")),
+    Match.when("retry", () => gt("Retry")),
+    Match.orElse(() => gt("Dismiss")),
+  );
+
   const runAction = () => {
     if (view.action === "later") postponeUpdateRestart();
     else if (view.action === "retry") {

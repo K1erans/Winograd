@@ -7,6 +7,7 @@ function renderedFontSize(style: (probe: HTMLElement) => void): string {
   const probe = document.createElement("div");
   style(probe);
   document.body.append(probe);
+
   try {
     return getComputedStyle(probe).fontSize;
   } finally {
@@ -29,6 +30,7 @@ describe("applyAppearanceFontVariables", () => {
   it("sizes the composer from the interface size until fonts are set separately", () => {
     const root = document.documentElement;
     const style = root.getAttribute("style");
+
     const preferences = {
       sans: "",
       code: "",
@@ -38,6 +40,7 @@ describe("applyAppearanceFontVariables", () => {
       sizeCode: 13,
       smoothing: true,
     };
+
     try {
       applyAppearanceFontVariables(root, { ...preferences, separate: false });
       expect(composerFontSize()).toBe("17.5px");
@@ -56,6 +59,7 @@ describe("applyAppearanceFontVariables", () => {
   it("widens the numbered-list gutter only when the interface font's marker would clip", () => {
     const root = document.documentElement;
     const style = root.getAttribute("style");
+
     const gutter = (sans: string) => {
       applyAppearanceFontVariables(root, {
         sans,
@@ -73,12 +77,14 @@ describe("applyAppearanceFontVariables", () => {
       const list = document.createElement("ol");
       markdown.append(list);
       document.body.append(markdown);
+
       try {
         return Number.parseFloat(getComputedStyle(list).paddingInlineStart);
       } finally {
         markdown.remove();
       }
     };
+
     try {
       // `0. ` in a 14px monospace font is about 25px, past the 20px default.
       expect(gutter("monospace")).toBeGreaterThan(24);

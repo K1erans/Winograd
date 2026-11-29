@@ -43,6 +43,7 @@ const runWithPeerLinks = Effect.fn("environment.runWithPeerLinks")(function* <A,
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, options);
+
   return yield* PeerLinks.PeerLinks.pipe(
     Effect.flatMap(run),
     // A refused or unreachable link is an expected outcome: print its message, not a stack.
@@ -132,6 +133,7 @@ const FAILURE_KIND_LABELS = {
  */
 const linkBatchEntryName = (entry: { readonly line: number; readonly url: string }) => {
   const parsed = URL.parse(entry.url);
+
   return parsed !== null && (parsed.protocol === "https:" || parsed.protocol === "http:")
     ? parsed.origin
     : `line ${entry.line}`;
@@ -141,8 +143,10 @@ const linkBatchEntryName = (entry: { readonly line: number; readonly url: string
 const parseLinkBatch = (text: string) =>
   text.split(/\r?\n/).flatMap((raw, index) => {
     const fields = raw.trim().split(/\s+/);
+
     if (raw.trim().length === 0 || raw.trim().startsWith("#")) return [];
     const [url, pairingCode] = fields;
+
     return [
       url !== undefined && pairingCode !== undefined && fields.length === 2
         ? { line: index + 1, url, pairingCode }
@@ -156,11 +160,13 @@ const linkBatch = Effect.fn("environment.linkBatch")(function* (
   access: AuthMcpClientAccess,
 ) {
   const entries = parseLinkBatch(text);
+
   if (entries.length === 0) {
     return yield* new EnvironmentLinkUsageError({
       detail: "Nothing to link: expected lines of `<url> <pairing-code>`.",
     });
   }
+
   // Results never include a pairing code, only where it was sent.
   const outcomes = yield* Effect.forEach(
     entries,
@@ -186,10 +192,12 @@ const linkBatch = Effect.fn("environment.linkBatch")(function* (
           ),
     { concurrency: LINK_BATCH_CONCURRENCY },
   );
+
   const failed = outcomes.filter((outcome) => !outcome.linked).length;
   yield* Console.log(
     `${outcomes.map((outcome) => outcome.text).join("\n")}\n\n${outcomes.length - failed} of ${outcomes.length} linked.\n`,
   );
+
   if (failed > 0) {
     return yield* new EnvironmentLinkBatchError({ failed, total: outcomes.length });
   }
@@ -201,7 +209,9 @@ const readLinkBatch = Effect.fn("environment.readLinkBatch")(function* (from: st
       Effect.flatMap((stdio) => stdio.stdin.pipe(Stream.decodeText(), Stream.mkString)),
     );
   }
+
   const fs = yield* FileSystem.FileSystem;
+
   return yield* fs.readFileString(yield* expandHomePath(from));
 });
 
@@ -249,16 +259,21 @@ const environmentLinkCommand = Command.make("link", {
             detail: "--from takes its addresses and pairing codes from the file.",
           });
         }
+
         const text = yield* readLinkBatch(flags.from.value);
+
         return yield* runWithPeerLinks(flags, (links) => linkBatch(links, text, flags.access));
       }
+
       if (Option.isNone(flags.url) || Option.isNone(flags.pairingCode)) {
         return yield* new EnvironmentLinkUsageError({
           detail: "Give an address and --pairing-code, or --from <file>.",
         });
       }
+
       const url = flags.url.value;
       const pairingCode = flags.pairingCode.value;
+
       return yield* runWithPeerLinks(flags, (links) =>
         Effect.gen(function* () {
           const linked = yield* links.link({
@@ -267,6 +282,7 @@ const environmentLinkCommand = Command.make("link", {
             pairingCode,
             access: flags.access,
           });
+
           yield* Console.log(
             `Linked ${linked.label} (${linked.environmentId}) with ${linked.access} access, until ${DateTime.formatIso(linked.expiresAt)}.\n`,
           );
@@ -306,6 +322,7 @@ const environmentUnlinkCommand = Command.make("unlink", {
         const { removed, endedThere } = yield* links.unlink(
           EnvironmentId.make(flags.environmentId),
         );
+
         yield* Console.log(
           !removed
             ? `No linked environment ${flags.environmentId}.\n`

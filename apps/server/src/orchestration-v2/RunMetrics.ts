@@ -18,6 +18,7 @@ import {
 } from "../observability/Metrics.ts";
 
 const REMEMBERED_RUNS = 4096;
+
 // A rollback rewrites runs that already finished, stamping the rollback time as their completion,
 // so it is not counted as an outcome. Declared here because ThreadManagementService imports
 // EventSink.
@@ -45,6 +46,7 @@ export const makeRunOutcomeRecorder = <E>(
   isSubagentThread: (threadId: ThreadId) => Effect.Effect<boolean, E>,
 ) => {
   const counted = new Set<string>();
+
   // Untraced: both run for every committed batch inside the EventSink operation's span.
   // Never reads or writes `counted`, so a transaction that rolls back reserves nothing.
   const prepare = Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2StoredEvent>) {
@@ -53,15 +55,19 @@ export const makeRunOutcomeRecorder = <E>(
     // this batch may evict it before `record` reaches it, so only `record` decides what counts.
     // Only the lineage read is shared.
     const delegatedThreads = new Map<ThreadId, boolean>();
+
     for (const { event } of events) {
       if (event.type !== "run.updated") continue;
       const run = event.payload;
+
       if (!OUTCOMES.has(run.status)) continue;
       let delegated = run.delegatedTaskId !== undefined || delegatedThreads.get(run.threadId);
+
       if (delegated === undefined) {
         delegated = yield* isSubagentThread(run.threadId).pipe(Effect.orElseSucceed(() => false));
         delegatedThreads.set(run.threadId, delegated);
       }
+
       outcomes.push({
         runId: run.id,
         attributes: metricAttributes({
@@ -78,22 +84,27 @@ export const makeRunOutcomeRecorder = <E>(
             : DateTime.distance(run.startedAt, run.completedAt),
       });
     }
+
     return outcomes;
   });
+
   // Uninterruptible so a run is never marked counted with only part of its measurements.
   const record = Effect.fnUntraced(function* (outcomes: ReadonlyArray<RunOutcome>) {
     for (const outcome of outcomes) {
       // Concurrent writers can prepare the same run; the first to publish counts it.
       if (counted.has(outcome.runId)) continue;
       counted.add(outcome.runId);
+
       if (counted.size > REMEMBERED_RUNS) counted.delete(counted.values().next().value!);
       yield* Metric.update(Metric.withAttributes(runsTotal, outcome.attributes), 1);
+
       if (outcome.queueWait !== undefined) {
         yield* Metric.update(
           Metric.withAttributes(runQueueWait, outcome.attributes),
           outcome.queueWait,
         );
       }
+
       if (outcome.duration !== undefined) {
         yield* Metric.update(
           Metric.withAttributes(runDuration, outcome.attributes),
@@ -102,5 +113,6 @@ export const makeRunOutcomeRecorder = <E>(
       }
     }
   }, Effect.uninterruptible);
+
   return { prepare, record };
 };

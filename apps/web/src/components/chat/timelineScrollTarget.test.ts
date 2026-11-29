@@ -13,9 +13,10 @@ class ScrollElement extends EventTarget {
     super();
   }
 
-  contains(target: ScrollElement): boolean {
+  contains(target: EventTarget | null): boolean {
     return (
-      target === this || (target.parentElement !== null && this.contains(target.parentElement))
+      target instanceof ScrollElement &&
+      (target === this || (target.parentElement !== null && this.contains(target.parentElement)))
     );
   }
 }
@@ -26,7 +27,7 @@ function targetsTimeline(
   deltaY: number,
   wheel?: { deltaX: number; shiftKey: boolean },
 ) {
-  return isTimelineScrollTarget(target, timeline as unknown as HTMLElement, deltaY, wheel);
+  return isTimelineScrollTarget(target, timeline, deltaY, wheel);
 }
 
 function setup() {
@@ -36,11 +37,13 @@ function setup() {
     clientHeight: 500,
     scrollTop: 1000,
   });
+
   const group = Object.assign(new ScrollElement(timeline), {
     overflowY: "auto",
     scrollHeight: 300,
     scrollTop: 80,
   });
+
   return { timeline, group, content: new ScrollElement(group) };
 }
 
@@ -48,6 +51,7 @@ beforeEach(() => {
   vi.stubGlobal("Element", ScrollElement);
   vi.stubGlobal("getComputedStyle", (element: ScrollElement) => element);
 });
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe("timeline scroll targets", () => {

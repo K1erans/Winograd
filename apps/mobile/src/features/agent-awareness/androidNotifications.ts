@@ -1,6 +1,7 @@
 import Constants from "expo-constants";
 import { requireOptionalNativeModule } from "expo";
 import { Linking, Platform } from "react-native";
+import { Predicate } from "effect";
 
 interface AndroidAgentNotifications {
   configure(deviceId: string, userId: string, scheme: string, ongoingEnabled: boolean): void;
@@ -16,11 +17,12 @@ const native =
     : null;
 
 export function supportsAndroidAgentNotifications(): boolean {
-  return typeof native?.configure === "function" && typeof native?.clear === "function";
+  return Predicate.isFunction(native?.configure) && Predicate.isFunction(native?.clear);
 }
 
 function appScheme(): string {
   const scheme = Constants.expoConfig?.scheme;
+
   return (Array.isArray(scheme) ? scheme[0] : scheme) ?? "t3code";
 }
 
@@ -35,6 +37,7 @@ export function configureAndroidAgentNotifications(
 export function showAndroidShowcaseAgentActivity(data: Record<string, string>): boolean {
   if (!native?.showShowcaseActivity) return false;
   native.showShowcaseActivity(appScheme(), data);
+
   return true;
 }
 

@@ -60,6 +60,7 @@ const detail: PullRequestDetail = {
 
 it("Escape cancels the title edit without closing the right panel sheet", async () => {
   const onCloseSheet = vi.fn();
+
   await using _screen = await render(
     <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
       <PullRequestTitleEditor
@@ -71,6 +72,8 @@ it("Escape cancels the title edit without closing the right panel sheet", async 
       />
     </RightPanelSheet>,
   );
+
+  // SAFETY: the locator matched a button by role, which is an HTML element.
   await act(() =>
     (page.getByRole("button", { name: "Edit title" }).element() as HTMLElement).click(),
   );

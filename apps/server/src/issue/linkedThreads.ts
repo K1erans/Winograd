@@ -15,6 +15,7 @@ const decodeLinkedThreads = Schema.decodeUnknownEffect(IssueLinkedThreadsResult)
 export const listLinkedIssueThreads = Effect.fn("listLinkedIssueThreads")(
   function* (key: ThreadIssueKey) {
     const sql = yield* SqlClient.SqlClient;
+
     // The CASE stops SQLite hoisting the side-chat check out of the link loop,
     // where it would re-parse every thread's payload, not just matching ones.
     const rows = yield* sql<{
@@ -46,6 +47,7 @@ export const listLinkedIssueThreads = Effect.fn("listLinkedIssueThreads")(
         END
       ORDER BY "updatedAt" DESC, id ASC
     `.pipe(NodeSqliteClient.readOnly);
+
     const threads = rows
       .filter((row) => threadIssueKeysEqual(row, key))
       .map(({ id, projectId, title, archivedAt, settled }) => ({
@@ -55,6 +57,7 @@ export const listLinkedIssueThreads = Effect.fn("listLinkedIssueThreads")(
         archivedAt,
         settled: settled === 1,
       }));
+
     return yield* decodeLinkedThreads({ threads });
   },
   Effect.mapError(

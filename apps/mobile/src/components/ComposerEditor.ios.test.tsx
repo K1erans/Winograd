@@ -31,7 +31,9 @@ const native = vi.hoisted(() => ({
   resetGeneration: 0,
   pasteEventCount: 0,
   mounts: 0,
+  // SAFETY: both start empty; the mounted native view fills them in its layout effects.
   props: null as NativeProps | null,
+  // SAFETY: as above, the mounted native view installs its delivery callback.
   deliver: null as ((event: NativeEvent) => void) | null,
 }));
 
@@ -57,20 +59,26 @@ function NativeView({ ref, ...props }: NativeProps) {
   });
   const { controlledDocumentJson } = props;
   useLayoutEffect(() => {
+    // SAFETY: the editor under test serializes exactly this document into the prop.
     const document = JSON.parse(controlledDocumentJson) as {
       value: string;
       mostRecentEventCount: number;
       resetGeneration?: number;
     };
+
     const resetGeneration = document.resetGeneration ?? 0;
     const isReset = resetGeneration > native.resetGeneration;
+
     if (!isReset && document.mostRecentEventCount < native.eventCount) return;
+
     if (isReset) {
       native.resetGeneration = resetGeneration;
       native.eventCount = document.mostRecentEventCount;
     }
+
     native.text = document.value;
   }, [controlledDocumentJson]);
+
   return null;
 }
 
@@ -78,6 +86,7 @@ function NativeView({ ref, ...props }: NativeProps) {
 function pend(value: string): NativeEvent {
   native.eventCount += 1;
   native.text = value;
+
   return {
     value,
     selection: { start: value.length, end: value.length },
@@ -100,9 +109,12 @@ function emit(value: string, resetGeneration = native.resetGeneration) {
 }
 
 vi.mock("expo", () => ({ requireNativeView: () => NativeView }));
+
 // Vite resolves the platform-neutral module; the race lives in the iOS editor.
 vi.mock("../native/T3ComposerEditor", () => import("../native/T3ComposerEditor.ios"));
-vi.mock("react-native", () => ({ StyleSheet: { flatten: (style: unknown) => style } }));
+
+vi.mock("react-native", () => ({ StyleSheet: { flatten: <Style,>(style: Style) => style } }));
+
 vi.mock("expo-file-system", () => ({
   Directory: class {
     create() {}
@@ -113,31 +125,51 @@ vi.mock("expo-file-system", () => ({
   },
   Paths: { document: { uri: "file:///documents" } },
 }));
+
 vi.mock("./ui/Dialog", () => ({ alert: vi.fn() }));
+
 vi.mock("./ui/AppText", () => ({ AppText: ({ children }: { children?: ReactNode }) => children }));
+
 vi.mock("./ComposerContextSheet", () => ({ ComposerContextSheet: () => null }));
+
 vi.mock("./AssistantCitationSheet", () => ({ AssistantCitationSheet: () => null }));
+
 vi.mock("../features/threads/useOpenThreadLink", () => ({ useOpenThreadLink: () => vi.fn() }));
+
 vi.mock("../state/peerLinks", () => ({ useLinkedEnvironments: () => [] }));
+
 vi.mock("../state/model-mentions", () => ({ useModelMentions: () => [] }));
+
 vi.mock("../state/preferences", async () => {
-  const { Atom } = await import("effect/reactivity");
-  return { mobilePreferencesAtom: Atom.make({ _tag: "Initial" }) };
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+
+  return { mobilePreferencesAtom: Atom.make(AsyncResult.initial()) };
 });
+
 vi.mock("../lib/composerContextClipboard", () => ({ importComposerContextClipboard: vi.fn() }));
+
 vi.mock("../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
+
 vi.mock("../lib/nativeComposerTheme", () => ({ createNativeComposerTheme: () => ({}) }));
+
 vi.mock("../lib/contextChipIconSource", () => ({ contextChipIconUri: () => "" }));
+
 vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ fontFamilies: { regular: "System" } }),
 }));
+
 vi.mock("../features/settings/appearance/useScaledTextRole", () => ({
   useComposerTextRole: () => ({ fontSize: 16, lineHeight: 22 }),
 }));
+
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid", randomHex: () => "0000" }));
+
 vi.mock("../state/assets", () => ({ assetEnvironment: {} }));
+
 vi.mock("../state/attachments", () => ({ attachmentEnvironment: {} }));
+
 vi.mock("../state/session", () => ({ environmentSession: {} }));
+
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   createEnvironmentRpcCommand: () => Symbol("rpc-command"),
   settlePromise: vi.fn(),
@@ -164,6 +196,7 @@ function ThreadComposer({
   editorRef?: Ref<ComposerEditorHandle>;
 }) {
   const draft = useComposerDraft(draftKey);
+
   return (
     <ComposerEditor
       ref={editorRef}
@@ -175,7 +208,7 @@ function ThreadComposer({
 }
 
 it("keeps a sent draft cleared when an autocorrection lands in the same batch as the send", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   Object.assign(native, { text: "", eventCount: 0, resetGeneration: 0, props: null });
   const root = createRoot(document.createElement("div"));
   await using _root = { [Symbol.asyncDispose]: async () => act(() => root.unmount()) };
@@ -204,19 +237,21 @@ it("keeps a sent draft cleared when an autocorrection lands in the same batch as
 });
 
 it("keeps a pending event from the previous native editor out of the selected draft", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const first = "switch-draft:first";
   const second = "switch-draft:second";
   setComposerDraftText(first, "Draft A");
   setComposerDraftText(second, "Draft B");
   const root = createRoot(document.createElement("div"));
   await using _root = { [Symbol.asyncDispose]: async () => act(() => root.unmount()) };
+
   const renderDraft = (draftKey: string) =>
     root.render(
       <RegistryContext.Provider value={appAtomRegistry}>
         <ThreadComposer draftKey={draftKey} />
       </RegistryContext.Provider>,
     );
+
   await act(async () => renderDraft(first));
   const deliverPendingEvent = native.deliver!;
   const pending = { eventCount: native.eventCount + 1, resetGeneration: native.resetGeneration };
@@ -236,7 +271,7 @@ it("keeps a pending event from the previous native editor out of the selected dr
 });
 
 async function renderFlushableComposer() {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const editor = createRef<ComposerEditorHandle>();
   const root = createRoot(document.createElement("div"));
   await act(async () =>
@@ -246,6 +281,7 @@ async function renderFlushableComposer() {
       </RegistryContext.Provider>,
     ),
   );
+
   return {
     editor,
     [Symbol.asyncDispose]: async () => act(() => root.unmount()),

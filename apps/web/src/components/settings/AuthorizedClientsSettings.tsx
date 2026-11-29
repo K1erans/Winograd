@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { Predicate } from "effect";
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
@@ -85,6 +86,7 @@ function AccessScopeSummary({
   readonly label: string;
 }) {
   const gt = useGT();
+
   const scopeCountLabel = gt("{count, plural, one {{count} scope} other {{count} scopes}}", {
     count: scopes.length,
   });
@@ -169,16 +171,20 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const qrPanelId = useId();
 
   const currentOriginPairingUrl = credential ? resolveCurrentOriginPairingUrl(credential) : null;
+
   const hostedPairingUrl =
     credential && endpointUrl != null && endpointUrl !== ""
       ? resolveHostedPairingUrl(endpointUrl, credential)
       : null;
+
   const endpointPairingUrl = (() => {
     const endpoint = selectPairingEndpoint(endpoints, defaultEndpointKey);
+
     return endpoint && credential
       ? resolveAdvertisedEndpointPairingUrl(endpoint, credential)
       : null;
   })();
+
   const endpointCopyOptions = (() => {
     const options: Array<{
       readonly id: string;
@@ -188,11 +194,14 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
       readonly detail: string;
       readonly qrShareable: boolean;
     }> = [];
+
     if (!credential) return options;
+
     for (const endpoint of endpoints) {
       if (endpoint.status === "unavailable") {
         continue;
       }
+
       const url = resolveAdvertisedEndpointPairingUrl(endpoint, credential);
       options.push({
         id: endpoint.id,
@@ -203,8 +212,10 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
         qrShareable: isQrShareableEndpoint(endpoint),
       });
     }
+
     return options;
   })();
+
   const shareablePairingUrl =
     endpointPairingUrl ??
     (credential && endpointUrl != null && endpointUrl !== ""
@@ -212,12 +223,15 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
       : servedByEnvironment
         ? currentOriginPairingUrl
         : null);
+
   const [failedCopyValue, setFailedCopyValue] = useState<string | null>(null);
   const revealValue = failedCopyValue ?? shareablePairingUrl ?? credential ?? "";
   const isRevealValueUrl = revealValue !== credential;
   const isRevealValueHostedAppPairingUrl = isRevealValueUrl && isHostedAppPairingUrl(revealValue);
+
   const isRevealValueQrShareable =
     endpointCopyOptions.find((option) => option.url === revealValue)?.qrShareable ?? true;
+
   const canCopyToClipboard =
     typeof window !== "undefined" &&
     window.isSecureContext &&
@@ -262,13 +276,16 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const expiresAbsolute = formatAccessTimestamp(pairingLink.expiresAt);
 
   const primaryLabel = pairingLink.label ?? gt("Pairing link");
+
   const selectedQrOption = selectQrEndpointOption(
     endpointCopyOptions,
     qrEndpointId,
     defaultEndpointKey,
   );
+
   const qrPairingUrl = selectedQrOption?.url ?? shareablePairingUrl;
   const canRenderQrForSelection = selectedQrOption?.qrShareable ?? true;
+
   if (expiresAtMs <= nowMs) {
     return null;
   }
@@ -323,6 +340,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
             open={credential !== undefined && isRevealDialogOpen}
             onOpenChange={(open) => {
               setIsRevealDialogOpen(open);
+
               if (!open) setFailedCopyValue(null);
             }}
           >
@@ -419,6 +437,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
                 </p>
                 {endpointCopyOptions.map((option) => {
                   const isSelected = option.id === selectedQrOption?.id;
+
                   return (
                     <button
                       key={option.id}
@@ -515,6 +534,7 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
   const nowMs = useNowSecond();
   const isLive = clientSession.current || clientSession.connected;
   const lastConnectedAt = clientSession.lastConnectedAt;
+
   const statusTooltip = isLive
     ? lastConnectedAt
       ? gt("Connected for {duration}", {
@@ -524,6 +544,7 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
     : lastConnectedAt
       ? gt("Last connected at {time}", { time: formatAccessTimestamp(lastConnectedAt) })
       : gt("Not connected yet.");
+
   const deviceInfoBits = [
     clientSession.client.deviceType !== "unknown"
       ? clientSession.client.deviceType[0]?.toUpperCase() + clientSession.client.deviceType.slice(1)
@@ -532,6 +553,7 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
     clientSession.client.browser ?? null,
     clientSession.client.ipAddress ?? null,
   ].filter((value): value is string => value !== null);
+
   const primaryLabel =
     clientSession.client.label ??
     ([clientSession.client.os, clientSession.client.browser].filter(Boolean).join(" · ") ||
@@ -600,20 +622,25 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
 }: AuthorizedClientsHeaderActionProps) {
   const gt = useGT();
   const m = useMessages();
+
   const pairingDenial = managedCapabilityDenial(
     useManagedPolicy(environmentId),
     "remoteClients",
     m,
   );
+
   const createPairingCredential = useAtomCommand(authEnvironment.createPairingCredential, {
     reportFailure: false,
   });
+
   const [dialogOpen, setDialogOpen] = useState(false);
   const pairingDialogSessionRef = useRef(0);
   const [pairingLabel, setPairingLabel] = useState("");
+
   const [pairingScopes, setPairingScopes] = useState<ReadonlyArray<AuthGrantScope>>([
     ...AuthStandardClientScopes,
   ]);
+
   const selectedScopes = pairingScopes.filter((scope) => delegatableScopes.includes(scope));
   const terminalSelected = selectedScopes.includes(AuthTerminalOperateScope);
   const relayAdminSelected = selectedScopes.includes(AuthRelayConfigureScope);
@@ -621,6 +648,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
 
   const handlePairingDialogOpenChange = (open: boolean) => {
     setDialogOpen(open);
+
     if (!open) {
       pairingDialogSessionRef.current += 1;
       setPairingLabel("");
@@ -640,21 +668,28 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
     const dialogSession = pairingDialogSessionRef.current;
     setIsCreatingPairingLink(true);
     const trimmedLabel = pairingLabel.trim();
+
     const result = await createPairingCredential({
       environmentId,
-      input: { ...(trimmedLabel ? { label: trimmedLabel } : {}), scopes: selectedScopes },
+      input: trimmedLabel
+        ? { label: trimmedLabel, scopes: selectedScopes }
+        : { scopes: selectedScopes },
     });
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       onPairingLinkCreated(result.value);
+
       if (dialogSession === pairingDialogSessionRef.current) {
         handlePairingDialogOpenChange(false);
       }
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
+
       const message =
         error instanceof Error
           ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
           : gt("Failed to create pairing URL.");
+
       toastManager.add(
         stackedThreadToast({
           type: "error",
@@ -663,6 +698,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
         }),
       );
     }
+
     setIsCreatingPairingLink(false);
   };
 
@@ -936,11 +972,14 @@ export const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow
   const gt = useGT();
   const isAvailable = endpoint.status === "available";
   const needsTailscaleSetup = isTailscaleHttpsEndpoint(endpoint) && endpoint.status !== "available";
+
   const canDisableTailscaleServe =
     isTailscaleHttpsEndpoint(endpoint) && endpoint.status === "available";
+
   const shouldShowEndpointUrl = !needsTailscaleSetup;
   const m = useMessages();
   const remoteDenial = managedCapabilityDenial(usePrimaryManagedPolicy(), "remoteClients", m);
+
   return (
     <div className={endpointRowClassName(isAvailable)}>
       {isDefault ? (
@@ -1020,6 +1059,7 @@ export function NetworkAccessDescription({
   fallback: ReactNode;
 }) {
   const gt = useGT();
+
   if (!endpoint) {
     return fallback;
   }

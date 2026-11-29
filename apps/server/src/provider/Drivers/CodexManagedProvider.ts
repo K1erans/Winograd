@@ -3,7 +3,9 @@ import {
   ProviderSetupError,
   TextGenerationError,
   type CodexSettings,
+  type ServerProvider,
 } from "@t3tools/contracts";
+import type * as Types from "effect/Types";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -18,7 +20,7 @@ import { ProviderDriverError } from "../Errors.ts";
 import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import {
   checkCodexProviderStatus,
-  makePendingCodexProvider,
+  buildPendingCodexProvider,
   probeCodexSkillsForCwd,
 } from "../CodexProvider.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
@@ -30,6 +32,7 @@ import {
 import { codexContinuationIdentity } from "./CodexHomeLayout.ts";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { HttpClient } from "effect/http";
+
 const DRIVER = ProviderDriverKind.make("codex");
 
 export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(function* (
@@ -41,13 +44,16 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
+
   const runtime = yield* makeCodexManagedRuntime({
     instanceId,
     enabled,
     config,
     environment: yield* mergeProviderInstanceEnvironment(input.environment),
   });
+
   const continuationIdentity = codexContinuationIdentity(runtime.homeLayout);
+
   const stamp = withInstanceIdentity({
     instanceId,
     driverKind: DRIVER,
@@ -55,12 +61,15 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     accentColor,
     continuationGroupKey: continuationIdentity.continuationKey,
   });
+
   const setup = { canAuthenticate: true, canInstall: true };
+
   const runtimePaths = {
     homePath: runtime.homeLayout.sharedHomePath,
     shadowHomePath: runtime.homeLayout.mode === "authOverlay" ? runtime.homePath : null,
   };
-  const pending = makePendingCodexProvider({ ...config, enabled, customModels: [] }).pipe(
+
+  const pending = buildPendingCodexProvider({ ...config, enabled, customModels: [] }).pipe(
     Effect.map((draft) =>
       stamp({
         ...draft,
@@ -70,10 +79,13 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       }),
     ),
   );
+
   const check = Effect.gen(function* () {
     const base = yield* pending;
+
     if (!enabled) return base;
     const executable = yield* runtime.installation.resolve().pipe(Effect.option);
+
     if (Option.isNone(executable))
       return {
         ...base,
@@ -83,6 +95,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         auth: { status: "unauthenticated" as const },
       };
     const saved = yield* runtime.auth.read.pipe(Effect.orElseSucceed(() => Option.none()));
+
     if (Option.isSome(saved) && !saved.value.scopes.includes("chatgpt.tokens.use.direct"))
       return {
         ...base,
@@ -91,12 +104,15 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         models: [],
         message:
           "Signed in with ChatGPT, but token sharing is disabled. Sign in again and enable token sharing, or use another provider.",
-        auth: {
-          status: "unauthenticated" as const,
-          label: "ChatGPT",
-          ...(saved.value.email?.trim() ? { email: saved.value.email.trim() } : {}),
-        },
+        auth: saved.value.email?.trim()
+          ? {
+              status: "unauthenticated" as const,
+              label: "ChatGPT",
+              email: saved.value.email.trim(),
+            }
+          : { status: "unauthenticated" as const, label: "ChatGPT" },
       };
+
     if (Option.isNone(saved))
       return {
         ...base,
@@ -106,6 +122,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         message: "Sign in with ChatGPT to use Codex.",
         auth: { status: "unauthenticated" as const },
       };
+
     const usageLimits = {
       checkedAt: base.checkedAt,
       windows: [],
@@ -116,14 +133,24 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       },
       externalUsage: { label: "ChatGPT usage", url: "https://chatgpt.com/#settings/Usage" },
     };
-    const managedAuth = {
-      subscriptionSharing: true,
-      profileId: saved.value.clientId,
-      status: "authenticated" as const,
-      type: "chatgpt",
-      label: "ChatGPT",
-      ...(saved.value.email?.trim() ? { email: saved.value.email.trim() } : {}),
-    };
+
+    const managedAuth = saved.value.email?.trim()
+      ? {
+          subscriptionSharing: true,
+          profileId: saved.value.clientId,
+          status: "authenticated" as const,
+          type: "chatgpt",
+          label: "ChatGPT",
+          email: saved.value.email.trim(),
+        }
+      : {
+          subscriptionSharing: true,
+          profileId: saved.value.clientId,
+          status: "authenticated" as const,
+          type: "chatgpt",
+          label: "ChatGPT",
+        };
+
     return yield* runtime.auth.controller.withAccess!(runtime.resolve).pipe(
       Effect.flatMap((effective) =>
         Effect.gen(function* () {
@@ -133,7 +160,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
             effective.environment,
             managedAuth,
           );
+
           const credentials = yield* runtime.auth.access;
+
           // Another server can replace the saved profile while the native probe runs.
           // Never send that account's token with the launch profile's catalog labels.
           if (
@@ -145,67 +174,96 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
               operation: "models",
               detail: "The ChatGPT connection changed while checking Codex. Retry.",
             });
+
           const models = yield* chatGptModels(credentials.accessToken, draft.models).pipe(
             Effect.provideService(HttpClient.HttpClient, http),
           );
+
           return { ...draft, models };
         }),
       ),
       Effect.map((draft) =>
-        stamp({
-          ...draft,
-          auth: managedAuth,
-          version: draft.version ?? executable.value.version,
-          usageLimits,
-          models: draft.models.map((model) => ({
-            ...model,
-            ...(model.capabilities
-              ? {
-                  capabilities: {
-                    ...model.capabilities,
-                    optionDescriptors: (model.capabilities.optionDescriptors ?? []).filter(
-                      (option) => option.id !== "serviceTier",
-                    ),
-                  },
-                }
-              : {}),
-          })),
-          setup,
-          runtimePaths,
-          ...(draft.slashCommands
+        stamp(
+          draft.slashCommands
             ? {
+                ...draft,
+                auth: managedAuth,
+                version: draft.version ?? executable.value.version,
+                usageLimits,
+                models: draft.models.map((model) =>
+                  model.capabilities
+                    ? {
+                        ...model,
+                        capabilities: {
+                          ...model.capabilities,
+                          optionDescriptors: (model.capabilities.optionDescriptors ?? []).filter(
+                            (option) => option.id !== "serviceTier",
+                          ),
+                        },
+                      }
+                    : { ...model },
+                ),
+                setup,
+                runtimePaths,
                 slashCommands: draft.slashCommands.filter((command) => command.name !== "feedback"),
               }
-            : {}),
-        }),
+            : {
+                ...draft,
+                auth: managedAuth,
+                version: draft.version ?? executable.value.version,
+                usageLimits,
+                models: draft.models.map((model) =>
+                  model.capabilities
+                    ? {
+                        ...model,
+                        capabilities: {
+                          ...model.capabilities,
+                          optionDescriptors: (model.capabilities.optionDescriptors ?? []).filter(
+                            (option) => option.id !== "serviceTier",
+                          ),
+                        },
+                      }
+                    : { ...model },
+                ),
+                setup,
+                runtimePaths,
+              },
+        ),
       ),
       Effect.catch(() =>
         runtime.auth.read.pipe(
           Effect.orElseSucceed(() => Option.none()),
-          Effect.map((current) => ({
-            ...base,
-            installed: true,
-            version: executable.value.version,
-            models: [],
-            auth: {
-              status:
-                Option.isSome(current) && current.value.scopes.includes("chatgpt.tokens.use.direct")
-                  ? ("authenticated" as const)
-                  : ("unauthenticated" as const),
+          Effect.map((current) => {
+            const sharing =
+              Option.isSome(current) && current.value.scopes.includes("chatgpt.tokens.use.direct");
+
+            const auth: Types.Mutable<ServerProvider["auth"]> = {
+              status: sharing ? "authenticated" : "unauthenticated",
               label: "ChatGPT",
-              ...(Option.isSome(current) &&
-              current.value.scopes.includes("chatgpt.tokens.use.direct")
-                ? { subscriptionSharing: true, profileId: current.value.clientId }
-                : {}),
-              ...(Option.isSome(current) && current.value.email?.trim()
-                ? { email: current.value.email.trim() }
-                : {}),
-            },
-            ...(Option.isSome(current) && current.value.scopes.includes("chatgpt.tokens.use.direct")
-              ? { usageLimits }
-              : {}),
-            message: "Could not check Codex right now. Retry, or reconnect in provider settings.",
-          })),
+            };
+
+            if (sharing) {
+              auth.subscriptionSharing = true;
+              auth.profileId = current.value.clientId;
+            }
+
+            const email = Option.isSome(current) ? current.value.email?.trim() : undefined;
+
+            if (email) auth.email = email;
+
+            const unavailable: Types.Mutable<ServerProvider> = {
+              ...base,
+              installed: true,
+              version: executable.value.version,
+              models: [],
+              auth,
+              message: "Could not check Codex right now. Retry, or reconnect in provider settings.",
+            };
+
+            if (sharing) unavailable.usageLimits = usageLimits;
+
+            return unavailable;
+          }),
         ),
       ),
       Effect.scoped,
@@ -215,6 +273,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(Path.Path, path),
   );
+
   const snapshot = yield* makeManagedServerProvider({
     resolveMaintenance: () => Effect.succeed({ provider: DRIVER, packageName: null, update: null }),
     getSettings: host.settings.get,
@@ -233,6 +292,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         }),
     ),
   );
+
   yield* runtime.auth.controller.subscribe("managed-codex-snapshot").pipe(
     Stream.filter((state) => ["idle", "succeeded", "failed", "cancelled"].includes(state.phase)),
     // Sign-out interrupts in-flight probes; keep listening for its subsequent idle refresh.
@@ -243,6 +303,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   // Launch settings bind the refresh command to the signed-in profile. The registry
   // already wraps openSession in withAccess, so resolve without re-entering it.
   const models = snapshot.getSnapshot.pipe(Effect.map((value) => value.models));
+
   const orchestrationAdapter = yield* createCodexAdapterV2(input, {
     onUsageLimits: (update) => snapshot.applyUsageLimits(update),
     models,
@@ -258,12 +319,14 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         }),
     ),
   );
+
   const nativeGeneration = yield* makeCodexTextGeneration(
     config,
     undefined,
     models,
     resolveRuntime,
   );
+
   const protect = <A>(operation: string, effect: Effect.Effect<A, TextGenerationError>) =>
     runtime.auth.controller.withAccess!(effect).pipe(
       Effect.scoped,
@@ -275,6 +338,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
           }),
       ),
     );
+
   const textGeneration: ProviderInstance["textGeneration"] = {
     generateCommitMessage: (value) =>
       protect("generateCommitMessage", nativeGeneration.generateCommitMessage(value)),
@@ -292,6 +356,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         nativeGeneration.generateTranscriptionPostProcessing(value),
       ),
   };
+
   return {
     instanceId,
     driverKind: DRIVER,

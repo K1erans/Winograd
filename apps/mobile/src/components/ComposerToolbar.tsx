@@ -19,11 +19,13 @@ import { cn } from "../lib/cn";
 import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
+import { Match } from "effect";
 
 const COMPOSER_TOOLBAR_GAP = 8;
 const COMPOSER_TOOLBAR_FADE_WIDTH = 18;
 const COMPOSER_TOOLBAR_SCROLL_EPSILON = 4;
 const INLINE_CONTROL_LABEL_ENTERING = FadeIn.duration(160);
+
 export function ComposerInlineControl(props: {
   readonly size?: "regular" | "large";
   readonly accessibilityHint?: string;
@@ -52,6 +54,7 @@ export function ComposerInlineControl(props: {
   // Keep the picker anchored to its parent while the editor changes height.
   const animatesLabel = props.iconOnly !== undefined;
   const iconSize = props.size === "large" ? 20 : smallIconSize;
+
   return (
     <Animated.View
       style={{
@@ -175,6 +178,7 @@ export function ComposerToolbarScroller(props: {
     showLeftFade: false,
     showRightFade: false,
   });
+
   const [scrollEdges, setScrollEdges] = useState({
     showLeftFade: false,
     showRightFade: false,
@@ -185,9 +189,11 @@ export function ComposerToolbarScroller(props: {
     const maxOffset = Math.max(0, metrics.contentWidth - metrics.viewportWidth);
     const showLeftFade = metrics.offsetX > COMPOSER_TOOLBAR_SCROLL_EPSILON;
     const showRightFade = metrics.offsetX < maxOffset - COMPOSER_TOOLBAR_SCROLL_EPSILON;
+
     if (metrics.showLeftFade === showLeftFade && metrics.showRightFade === showRightFade) {
       return;
     }
+
     metrics.showLeftFade = showLeftFade;
     metrics.showRightFade = showRightFade;
     setScrollEdges({ showLeftFade, showRightFade });
@@ -196,6 +202,7 @@ export function ComposerToolbarScroller(props: {
   const handleLayout = useCallback(
     (event: LayoutChangeEvent) => {
       const viewportWidth = event.nativeEvent.layout.width;
+
       if (metricsRef.current.viewportWidth === viewportWidth) return;
       metricsRef.current.viewportWidth = viewportWidth;
       updateScrollEdges();
@@ -215,6 +222,7 @@ export function ComposerToolbarScroller(props: {
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const offsetX = event.nativeEvent.contentOffset.x;
+
       if (Math.abs(metricsRef.current.offsetX - offsetX) < 1) return;
       metricsRef.current.offsetX = offsetX;
       updateScrollEdges();
@@ -297,6 +305,7 @@ export function ComposerActionButton(props: {
   const { scale, smallIconSize } = useAndroidControlSizing();
   const circleSize = Math.round((props.size === "large" ? 44 : 30) * scale);
   const fadeIcon = props.disabled === true && props.variant !== "danger";
+
   return (
     <Pressable
       accessibilityLabel={props.accessibilityLabel}
@@ -363,14 +372,14 @@ export function ComposerToolbarButton(props: {
 }) {
   const variant = props.variant ?? "default";
   const isCircle = !props.label && props.showChevron === false;
-  const iconTintClassName =
-    variant === "primary"
-      ? props.disabled
-        ? "accent-icon-subtle"
-        : "accent-primary-foreground"
-      : variant === "danger"
-        ? "accent-danger-foreground"
-        : "accent-icon";
+
+  const iconTintClassName = Match.value(variant).pipe(
+    Match.when("primary", () =>
+      props.disabled ? "accent-icon-subtle" : "accent-primary-foreground",
+    ),
+    Match.when("danger", () => "accent-danger-foreground"),
+    Match.orElse(() => "accent-icon"),
+  );
 
   return (
     <Pressable

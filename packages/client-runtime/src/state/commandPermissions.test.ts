@@ -36,15 +36,26 @@ import { createCommandPermissions } from "./commandPermissions.ts";
 import { createEnvironmentRpcCommand, runAtomCommand } from "./runtime.ts";
 import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";
 import { createPeerLinkEnvironmentAtoms } from "./peerLinks.ts";
+import { Predicate } from "effect";
+
+type Fixture<T> = T extends object ? { readonly [K in keyof T]?: Fixture<T[K]> } : T;
+
+function fixture<T>(value: Fixture<T>): T {
+  // SAFETY: fixtures set only the fields the code under test reads; the rest stay unread.
+  return value as T;
+}
 
 vi.mock("./session.ts", () => ({
   createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
 }));
+
 const sessions = Atom.family((_id: EnvironmentId) =>
   Atom.make<AsyncResult.AsyncResult<AuthSessionState, string>>(AsyncResult.initial()),
 );
+
 const env = EnvironmentId.make("target");
 const other = EnvironmentId.make("other");
+
 const grant = (allowed: boolean): AuthSessionState => ({
   authenticated: true,
   auth: {
@@ -56,16 +67,23 @@ const grant = (allowed: boolean): AuthSessionState => ({
   scopes: allowed ? [AuthOrchestrationOperateScope] : [],
   permissions: allowed ? [AuthOrchestrationOperateScope] : [],
 });
+
 const runtime = Atom.runtime(
-  Layer.succeed(EnvironmentRegistry, {
-    run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) => effect,
-  } as unknown as EnvironmentRegistry["Service"]),
+  Layer.succeed(
+    EnvironmentRegistry,
+    fixture<EnvironmentRegistry["Service"]>({
+      run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) => effect,
+    }),
+  ),
 );
+
 const permissions = createCommandPermissions(runtime, WS_METHODS.scheduledTasksDelete);
+
 const setup = Effect.gen(function* () {
   const registry = AtomRegistry.make();
   registry.mount(sessions(env));
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+
   return registry;
 });
 
@@ -295,13 +313,17 @@ describe("command permissions", () => {
     registry.set(sessions(env), AsyncResult.success(grant(true)));
     let release!: () => void;
     let started!: () => void;
+
     const entered = new Promise<void>((resolve) => {
       started = resolve;
     });
+
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
+
     let calls = 0;
+
     const command = createEnvironmentRpcCommand(runtime, {
       label: "test.delete",
       tag: WS_METHODS.scheduledTasksDelete,
@@ -311,10 +333,13 @@ describe("command permissions", () => {
           calls++;
           started();
           await gate;
+
           return { id: ScheduledTaskId.make("task") };
         }),
     });
+
     const target = { environmentId: env, input: { id: ScheduledTaskId.make("task") } };
+
     try {
       const quiet = { reportFailure: false, reportDefect: false };
       const first = runAtomCommand(registry, command, target, quiet);
@@ -352,12 +377,14 @@ it.effect(
       );
       yield* git.authorize(registry, env);
       const prepare = createCommandPermissions(runtime, WS_METHODS.gitPreparePullRequestThread);
+
       const input = {
         cwd: "/repo",
         reference: "123",
         mode: "worktree",
         threadId: ThreadId.make("thread"),
       };
+
       expect(registry.get(prepare.permissionAtom(env, input))).toBe(false);
       expect((yield* prepare.authorize(registry, env, input).pipe(Effect.flip)).requiredScope).toBe(
         AuthOrchestrationOperateScope,
@@ -384,16 +411,19 @@ it.effect.each(["commit", "push", "commit_push", "create_pr", "commit_push_pr"] 
       const command = createCommandPermissions(runtime, WS_METHODS.gitRunStackedAction);
       const input = { actionId: "action", cwd: "/repo", action };
       const withThread = { ...input, threadId: ThreadId.make("thread") };
+
       const session = {
         ...grant(false),
         scopes: [AuthSourceControlWriteScope],
         permissions: [AuthSourceControlWriteScope],
       };
+
       registry.set(sessions(env), AsyncResult.success(session));
       expect(registry.get(command.permissionAtom(env, input))).toBe(true);
       yield* command.authorize(registry, env, input);
       const readsThread = action === "create_pr" || action === "commit_push_pr";
       expect(registry.get(command.permissionAtom(env, withThread))).toBe(!readsThread);
+
       if (readsThread) {
         expect(yield* command.authorize(registry, env, withThread).pipe(Effect.flip)).toMatchObject(
           { requiredPermission: AuthOrchestrationReadScope },
@@ -401,6 +431,7 @@ it.effect.each(["commit", "push", "commit_push", "create_pr", "commit_push_pr"] 
       } else {
         yield* command.authorize(registry, env, withThread);
       }
+
       registry.set(
         sessions(env),
         AsyncResult.success({
@@ -419,6 +450,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const registry = yield* setup;
+
       const peer: PeerLinkSummary = {
         environmentId: EnvironmentId.make("peer"),
         label: "Box",
@@ -430,50 +462,62 @@ it.effect(
         lastError: null,
         status: "reachable",
       };
+
       let links: ReadonlyArray<PeerLinkSummary> = [];
+
       const client = {
         [WS_METHODS.peerLinksList]: () => Effect.sync(() => ({ links })),
         [WS_METHODS.peerLinksLink]: vi.fn(() =>
           Effect.sync(() => {
             links = [peer];
+
             return peer;
           }),
         ),
         [WS_METHODS.peerLinksUnlink]: vi.fn(() =>
           Effect.sync(() => {
             links = [];
+
             return { removed: true };
           }),
         ),
       };
+
+      // SAFETY: the guarded commands only read the supervisor's target, session and state.
       const supervisor = {
         target: new BearerConnectionTarget({
           environmentId: env,
           label: "Test",
           connectionId: "test",
         }),
-        session: yield* SubscriptionRef.make(Option.some({ client } as unknown as RpcSession)),
+        session: yield* SubscriptionRef.make(Option.some(fixture<RpcSession>({ client }))),
         state: yield* SubscriptionRef.make({
           ...AVAILABLE_CONNECTION_STATE,
           phase: "connected" as const,
         }),
       } as EnvironmentSupervisor["Service"];
+
+      // SAFETY: the peer link atoms only run effects and follow streams through the registry.
       const peerRuntime = Atom.runtime(
         Layer.succeed(EnvironmentRegistry, {
           run: (id, effect) => {
             expect(id).toBe(env);
+
             return Effect.provideService(effect, EnvironmentSupervisor, supervisor);
           },
           followStream: (id, stream) => {
             expect(id).toBe(env);
+
             return Stream.provideService(stream, EnvironmentSupervisor, supervisor);
           },
         } as EnvironmentRegistry["Service"]),
       );
+
       const peerLinks = createPeerLinkEnvironmentAtoms(peerRuntime);
       const list = peerLinks.list({ environmentId: env, input: {} });
       registry.mount(list);
       const readLinks = AtomRegistry.getResult(registry, list, { suspendOnWaiting: true });
+
       const setAccess = (writable: boolean) =>
         registry.set(
           sessions(env),
@@ -483,6 +527,7 @@ it.effect(
             permissions: [AuthAccessReadScope, ...(writable ? [AuthAccessWriteScope] : [])],
           }),
         );
+
       registry.mount(sessions(other));
       registry.set(
         sessions(other),
@@ -495,24 +540,28 @@ it.effect(
       setAccess(false);
       expect(yield* readLinks).toEqual({ links: [] });
       const linkInput = { url: peer.urls[0]!, pairingCode: "test-code", access: peer.access };
+
       const link = Effect.exit(
         peerLinks.link.run(registry, { environmentId: env, input: linkInput }),
       );
+
       const unlink = Effect.exit(
         peerLinks.unlink.run(registry, {
           environmentId: env,
           input: { environmentId: peer.environmentId },
         }),
       );
+
       expect(registry.get(peerLinks.link.permissionAtom(env))).toBe(false);
       const deniedLink = yield* link;
       expect(deniedLink._tag).toBe("Failure");
-      if (deniedLink._tag === "Failure") {
-        expect(Cause.squash(deniedLink.cause)).toMatchObject({
-          _tag: "EnvironmentAuthorizationError",
-          requiredPermission: AuthAccessWriteScope,
-        });
+
+      if (Predicate.isTagged(deniedLink, "Failure")) {
+        const squashed = Cause.squash(deniedLink.cause);
+        expect(Predicate.isTagged(squashed, "EnvironmentAuthorizationError")).toBe(true);
+        expect(squashed).toMatchObject({ requiredPermission: AuthAccessWriteScope });
       }
+
       expect(client[WS_METHODS.peerLinksLink]).not.toHaveBeenCalled();
       setAccess(true);
       expect(registry.get(peerLinks.link.permissionAtom(env))).toBe(true);
@@ -524,12 +573,13 @@ it.effect(
       expect(registry.get(peerLinks.unlink.permissionAtom(env))).toBe(false);
       const deniedUnlink = yield* unlink;
       expect(deniedUnlink._tag).toBe("Failure");
-      if (deniedUnlink._tag === "Failure") {
-        expect(Cause.squash(deniedUnlink.cause)).toMatchObject({
-          _tag: "EnvironmentAuthorizationError",
-          requiredPermission: AuthAccessWriteScope,
-        });
+
+      if (Predicate.isTagged(deniedUnlink, "Failure")) {
+        const squashed = Cause.squash(deniedUnlink.cause);
+        expect(Predicate.isTagged(squashed, "EnvironmentAuthorizationError")).toBe(true);
+        expect(squashed).toMatchObject({ requiredPermission: AuthAccessWriteScope });
       }
+
       expect(client[WS_METHODS.peerLinksUnlink]).not.toHaveBeenCalled();
       expect(yield* readLinks).toEqual({ links: [peer] });
       setAccess(true);
@@ -600,11 +650,13 @@ it.effect("honors exact empty permissions and preserves legacy parent grants", (
 it.effect("rejects protected unary and streamed RPCs outside a guarded command", () =>
   Effect.gen(function* () {
     let writes = 0;
-    const session = {
+
+    const session = fixture<RpcSession>({
       client: {
         [WS_METHODS.scheduledTasksDelete]: () =>
           Effect.sync(() => {
             writes++;
+
             return { id: ScheduledTaskId.make("task") };
           }),
         [WS_METHODS.gitRunStackedAction]: () =>
@@ -614,20 +666,25 @@ it.effect("rejects protected unary and streamed RPCs outside a guarded command",
             }),
           ),
       },
-    } as unknown as RpcSession;
-    const supervisor = {
+    });
+
+    const supervisor = fixture<EnvironmentSupervisor["Service"]>({
       target: { environmentId: env, label: "target" },
       session: yield* SubscriptionRef.make(Option.some(session)),
-    } as unknown as EnvironmentSupervisor["Service"];
+    });
+
     const unary = yield* requestGuarded(WS_METHODS.scheduledTasksDelete, {
       id: ScheduledTaskId.make("task"),
     }).pipe(Effect.provideService(EnvironmentSupervisor, supervisor), Effect.flip);
+
     expect(unary._tag).toBe("EnvironmentAuthorizationError");
+
     const streamed = yield* runStreamGuarded(WS_METHODS.gitRunStackedAction, {
       actionId: "test-action",
       cwd: "/repo",
       action: "commit",
     }).pipe(Stream.runDrain, Effect.provideService(EnvironmentSupervisor, supervisor), Effect.flip);
+
     expect(streamed._tag).toBe("EnvironmentAuthorizationError");
     expect(writes).toBe(0);
   }),

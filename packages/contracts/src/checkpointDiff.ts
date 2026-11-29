@@ -31,6 +31,7 @@ export const ThreadTurnRepositoryDiff = Schema.Struct({
   /** Paths are relative to the repository, as Git prints them. */
   diff: Schema.String,
 });
+
 export type ThreadTurnRepositoryDiff = typeof ThreadTurnRepositoryDiff.Type;
 
 export const ThreadTurnDiff = TurnCountRange.mapFields(
@@ -51,9 +52,11 @@ export const OrchestrationGetTurnDiffInput = TurnCountRange.mapFields(
   }),
   { unsafePreserveChecks: true },
 );
+
 export type OrchestrationGetTurnDiffInput = typeof OrchestrationGetTurnDiffInput.Type;
 
 export const OrchestrationGetTurnDiffResult = ThreadTurnDiff;
+
 export type OrchestrationGetTurnDiffResult = typeof OrchestrationGetTurnDiffResult.Type;
 
 export const OrchestrationGetFullThreadDiffInput = Schema.Struct({
@@ -61,9 +64,11 @@ export const OrchestrationGetFullThreadDiffInput = Schema.Struct({
   toTurnCount: NonNegativeInt,
   ignoreWhitespace: Schema.optionalKey(Schema.Boolean),
 });
+
 export type OrchestrationGetFullThreadDiffInput = typeof OrchestrationGetFullThreadDiffInput.Type;
 
 export const OrchestrationGetFullThreadDiffResult = ThreadTurnDiff;
+
 export type OrchestrationGetFullThreadDiffResult = typeof OrchestrationGetFullThreadDiffResult.Type;
 
 export class OrchestrationGetTurnDiffError extends Schema.TaggedError<OrchestrationGetTurnDiffError>()(

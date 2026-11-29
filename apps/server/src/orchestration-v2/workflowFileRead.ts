@@ -37,6 +37,7 @@ export const readContainedWorkflowFile = Effect.fn("orchestration.readContainedW
     }
 
     const home = yield* HostProcess.HomeDirectory;
+
     const root = yield* Effect.tryPromise({
       try: () => NodeFSP.realpath(workflowFilesRoot(home, input.configDir)),
       catch: (cause) =>
@@ -57,6 +58,7 @@ export const readContainedWorkflowFile = Effect.fn("orchestration.readContainedW
     if (resolved !== root && !resolved.startsWith(`${root}${NodePath.sep}`)) {
       return yield* new OrchestrationWorkflowFileError({ reason: "outside-root", path: resolved });
     }
+
     if (NodePath.extname(resolved) !== input.extension) {
       return yield* new OrchestrationWorkflowFileError({
         reason: "wrong-extension",
@@ -71,18 +73,25 @@ export const readContainedWorkflowFile = Effect.fn("orchestration.readContainedW
           resolved,
           NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NONBLOCK ?? 0),
         );
+
         try {
           const stat = await handle.stat();
+
           if (!stat.isFile()) {
             return { failure: "not-regular-file" as const };
           }
+
           const pathStat = await NodeFSP.lstat(resolved);
+
           if (stat.ino !== pathStat.ino || stat.dev !== pathStat.dev) {
             return { failure: "changed-during-read" as const };
           }
+
           const identity = { dev: stat.dev, ino: stat.ino };
+
           if (input.fromOffset !== undefined) {
             const previous = input.fromOffset.identity;
+
             const start =
               previous !== null &&
               previous.dev === identity.dev &&
@@ -90,12 +99,14 @@ export const readContainedWorkflowFile = Effect.fn("orchestration.readContainedW
               input.fromOffset.offset <= stat.size
                 ? input.fromOffset.offset
                 : 0;
+
             const buffer = Buffer.alloc(Math.min(stat.size - start, input.byteCap));
             const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
             const read = buffer.subarray(0, bytesRead);
             // Defer partial lines; skip single over-cap lines so the cursor can advance.
             const lineEnd = read.lastIndexOf(0x0a) + 1;
             const consumed = lineEnd === 0 && bytesRead === input.byteCap ? bytesRead : lineEnd;
+
             return {
               contents: read.subarray(0, lineEnd).toString("utf8"),
               // Only the cap signals truncation; a half-written last line does not.
@@ -105,10 +116,12 @@ export const readContainedWorkflowFile = Effect.fn("orchestration.readContainedW
               identity,
             };
           }
+
           const buffer = Buffer.alloc(Math.min(stat.size, input.byteCap + (input.tail ? 1 : 0)));
           const truncated = stat.size > buffer.length;
           const offset = input.tail ? stat.size - buffer.length : 0;
           const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
+
           return {
             contents: buffer.subarray(0, bytesRead).toString("utf8"),
             truncated,
@@ -123,6 +136,7 @@ export const readContainedWorkflowFile = Effect.fn("orchestration.readContainedW
       catch: (cause) =>
         new OrchestrationWorkflowFileError({ reason: "read-failed", path: resolved, cause }),
     });
+
     if ("failure" in read) {
       return yield* new OrchestrationWorkflowFileError({ reason: read.failure, path: resolved });
     }

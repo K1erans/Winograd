@@ -39,5 +39,6 @@ export function threadHasCaughtUpTo(
   },
 ): boolean {
   if (write.sequence !== undefined && thread.sequence >= write.sequence) return true;
+
   return thread.messages?.some((entry) => entry.id === write.messageId) ?? false;
 }

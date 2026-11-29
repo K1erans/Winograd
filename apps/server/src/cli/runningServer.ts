@@ -50,10 +50,12 @@ export const serverClient = Effect.fn("RunningServer.serverClient")(function* (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
 ) {
   const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+
   const session = yield* Effect.acquireRelease(
     environmentAuth.issueSession({ scopes, subject: "cli", label: "t3 cli", ttl: SESSION_TTL }),
     ({ sessionId }) => environmentAuth.revokeSession(sessionId).pipe(Effect.ignore({ log: true })),
   );
+
   return yield* HttpApiClient.make(EnvironmentHttpApi, {
     baseUrl: origin,
     transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(session.token)),
@@ -69,17 +71,25 @@ const NOT_CONNECTED_CODES = new Set([
   "EADDRNOTAVAIL",
   "UND_ERR_CONNECT_TIMEOUT",
 ]);
-const systemErrorCode = (error: unknown) =>
-  [error, Predicate.hasProperty(error, "cause") ? error.cause : undefined]
+
+const systemErrorCode = (cause: unknown) =>
+  [cause, Predicate.hasProperty(cause, "cause") ? cause.cause : undefined]
     .map((candidate) => (Predicate.hasProperty(candidate, "code") ? candidate.code : undefined))
     .find(Predicate.isString);
+
 const neverConnected = (cause: unknown) => {
-  if (!HttpClientError.isHttpClientError(cause) || cause.reason._tag !== "TransportError") {
+  if (
+    !HttpClientError.isHttpClientError(cause) ||
+    !Predicate.isTagged(cause.reason, "TransportError")
+  ) {
     return false;
   }
+
   const code = systemErrorCode(cause.reason.cause);
+
   return code !== undefined && NOT_CONNECTED_CODES.has(code);
 };
+
 const isUnanswered = (cause: unknown) =>
   Cause.isTimeoutError(cause) ||
   (HttpClientError.isHttpClientError(cause) && cause.response === undefined);
@@ -98,6 +108,7 @@ export const changeState = Effect.fn("RunningServer.changeState")(function* <A, 
   readonly locally: Effect.Effect<A, E2, R2>;
 }) {
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
+
   const changeLocally = <E3>(
     ifServerRuns: (error: ServerOwnership.ServerAlreadyRunningError) => Effect.Effect<never, E3>,
   ) =>
@@ -111,8 +122,10 @@ export const changeState = Effect.fn("RunningServer.changeState")(function* <A, 
     );
 
   const running = yield* readLiveServerRuntimeState(serverRuntimeStatePath);
+
   if (Option.isNone(running)) return yield* changeLocally(Effect.fail);
   const { origin } = running.value;
+
   return yield* serverClient(origin, scopes).pipe(
     Effect.flatMap(viaServer),
     Effect.timeout(REQUEST_TIMEOUT),

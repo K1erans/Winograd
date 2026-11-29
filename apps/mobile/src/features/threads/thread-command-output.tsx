@@ -26,19 +26,23 @@ export function ThreadCommandOutput(props: {
   readonly themeAppearance: "light" | "dark";
 }) {
   const gt = useGT();
+
   const { data, error } = useEnvironmentQuery(
     orchestrationEnvironment.v2.commandOutput({
       environmentId: props.environmentId,
       input: { threadId: props.threadId, itemId: props.itemId },
     }),
   );
+
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const followRef = useRef(true);
   const text = data?.output.text ?? "";
+
   const spans = useMemo(
     () => terminalOutputSpans(text, TERMINAL_PALETTES[props.themeAppearance]),
     [text, props.themeAppearance],
   );
+
   if (text.length === 0) {
     const message = error
       ? gt("Couldn't load output: {error}", { error })
@@ -47,12 +51,14 @@ export function ThreadCommandOutput(props: {
         : data.running
           ? null
           : gt("No output.");
+
     return message === null ? null : (
       <Text className="pt-1.5 font-mono text-2xs leading-normal text-foreground-muted">
         {message}
       </Text>
     );
   }
+
   return (
     <View className="pt-1.5">
       <ScrollView

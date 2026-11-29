@@ -35,6 +35,7 @@ const runServerCommand = Effect.fnUntraced(function* (
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
   const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
+
   const run = Effect.raceFirst(
     runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
     awaitServiceLauncherStop().pipe(Effect.andThen(Effect.interrupt)),
@@ -46,7 +47,9 @@ const runServerCommand = Effect.fnUntraced(function* (
       ),
     ),
   );
+
   if (config.mode !== "desktop" || config.desktopBootstrapToken === undefined) return yield* run;
+
   return yield* stopOnLauncherLoss(run);
 });
 
@@ -55,12 +58,14 @@ export const runDefaultServerCommand = Effect.fnUntraced(function* (flags: CliSe
     const cwd = yield* normalizeServerCwdArgument(flags.cwd.value);
     const fs = yield* FileSystem.FileSystem;
     const platform = yield* HostProcess.Platform;
+
     const explicitPath =
       cwd === "." ||
       cwd === ".." ||
       cwd === "~" ||
       /[/\\]/.test(cwd) ||
       (platform === "win32" && /^[a-z]:/i.test(cwd));
+
     if (!explicitPath && (!(yield* fs.exists(cwd)) || (yield* fs.stat(cwd)).type !== "Directory")) {
       return yield* new CliError.UserError({
         cause: cwd,
@@ -68,6 +73,7 @@ export const runDefaultServerCommand = Effect.fnUntraced(function* (flags: CliSe
       });
     }
   }
+
   return yield* runServerCommand(flags, { rejectRunningServer: true });
 });
 

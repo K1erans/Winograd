@@ -7,16 +7,19 @@ import { useAttachmentUploadProgress } from "./useAttachmentUploadProgress";
 
 function Probe({ id = "image", upload }: { id?: string; upload: AttachmentUploadState }) {
   const progress = useAttachmentUploadProgress(id, upload);
+
   return <output>{progress ?? "hidden"}</output>;
 }
 
 it("skips fast uploads and delays each attempt without delaying later progress or completion", async () => {
   const environmentId = EnvironmentId.make("environment");
+
   const uploading = (progress: number) => ({
     status: "uploading" as const,
     environmentId,
     progress,
   });
+
   const ready = { status: "ready" as const, environmentId, attachmentId: "attachment" };
   // The first render reads the clock to schedule the badge.
   using _timers = fakeTimers({ now: 0 });

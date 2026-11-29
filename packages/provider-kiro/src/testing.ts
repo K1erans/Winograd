@@ -1,10 +1,12 @@
 export { KIRO_PROVIDER, makeKiroAdapterV2, type KiroAdapterV2Options } from "./server/adapter.ts";
+
 export {
   kiroApprovalOptions,
   kiroAutopilotValue,
   kiroPermissionDisposition,
-  makeKiroAcpRuntime,
+  createKiroAcpRuntime as makeKiroAcpRuntime,
 } from "./server/acpSupport.ts";
+
 export {
   checkKiroProviderStatus,
   kiroAgentDescriptor,

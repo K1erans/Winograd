@@ -32,9 +32,11 @@ export function resolveEnvironmentIconPickerLock(
   if (input.serverConfig === null) {
     return resolve(msg("Connect to this environment to change its icon."));
   }
+
   if (input.operateAccess !== "granted") {
     return resolve(msg("Your session on this environment cannot change its settings."));
   }
+
   return null;
 }
 
@@ -48,9 +50,11 @@ export function EnvironmentIconMenu({
   const gt = useGT();
   const resolve = useMessages();
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
+
   const operateAccess = useEnvironmentScope(environmentId, AuthSettingsWriteScope)
     ? "granted"
     : "denied";
+
   const lock = resolveEnvironmentIconPickerLock({ serverConfig, operateAccess }, resolve);
   const detected = serverConfig?.environment.platform.machine ?? "server";
   const resolved = resolveEnvironmentMachineKind(serverConfig);

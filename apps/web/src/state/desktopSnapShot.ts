@@ -12,8 +12,8 @@ export interface SnapShotSetupError {
   readonly message: string;
 }
 
-export function snapShotSetupError(title: string, error: unknown): SnapShotSetupError {
-  return { title, message: thrownErrorMessage(error, m) ?? m(msg("Try again.")) };
+export function snapShotSetupError(title: string, cause: unknown): SnapShotSetupError {
+  return { title, message: thrownErrorMessage(cause, m) ?? m(msg("Try again.")) };
 }
 
 export interface DesktopSnapShotLoad {
@@ -38,7 +38,9 @@ export const desktopSnapShotAtom = Atom.writable(
       stateRequestId++;
     });
     const bridge = getDesktopSnapShotBridge();
+
     if (!bridge) return EMPTY_LOAD;
+
     const refresh = () =>
       void refreshDesktopSnapShotState(get.registry, (error) => {
         get.setSelf({
@@ -46,6 +48,7 @@ export const desktopSnapShotAtom = Atom.writable(
           refreshError: snapShotSetupError(m(msg("Couldn't check capture setup")), error),
         });
       });
+
     window.addEventListener("focus", refresh);
     get.addFinalizer(() => window.removeEventListener("focus", refresh));
     get.addFinalizer(
@@ -54,6 +57,7 @@ export const desktopSnapShotAtom = Atom.writable(
       }),
     );
     refresh();
+
     return EMPTY_LOAD;
   },
   (ctx, value: DesktopSnapShotLoad) => ctx.setSelf(value),
@@ -65,19 +69,24 @@ export const desktopSnapShotAtom = Atom.writable(
  */
 export async function refreshDesktopSnapShotState(
   registry: AtomRegistry.AtomRegistry,
-  onError: (error: unknown) => void,
+  onError: (cause: unknown) => void,
 ): Promise<DesktopSnapShotState | undefined> {
   const bridge = getDesktopSnapShotBridge();
+
   if (!bridge) return undefined;
   const requestId = ++stateRequestId;
+
   try {
     const next = await bridge.getSnapShotState();
+
     if (requestId === stateRequestId) {
       registry.set(desktopSnapShotAtom, { state: next, refreshError: null });
     }
+
     return next;
   } catch (error) {
     if (requestId === stateRequestId) onError(error);
+
     return undefined;
   }
 }

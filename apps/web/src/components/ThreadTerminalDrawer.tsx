@@ -30,6 +30,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   TerminalProcessChangedError,
+  type TerminalAttachInput,
   type TerminalWriteInput,
   type ContextMenuItem,
   type ProviderInstanceId,
@@ -112,6 +113,7 @@ import {
   resolveTerminalFontSizePreference,
   TYPOGRAPHY_ADVANCED_STORAGE_KEY,
 } from "../appearanceFonts";
+import { Predicate, Match, type Types } from "effect";
 
 const MIN_DRAWER_HEIGHT = 180;
 const MAX_DRAWER_HEIGHT_RATIO = 0.75;
@@ -128,7 +130,9 @@ function resolveTerminalDrawerMaxHeight(input: DrawerLayout): number {
     MIN_DRAWER_HEIGHT,
     Math.floor(input.viewportHeight * MAX_DRAWER_HEIGHT_RATIO),
   );
+
   if (input.chatColumnHeight === undefined) return windowCap;
+
   // The composer overlays the timeline, so flex layout cannot reserve its
   // height; without this cap a tall drawer pushes it into the header.
   return Math.min(
@@ -141,6 +145,7 @@ const DRAG_HEIGHT_PROPERTY = "--terminal-drawer-drag-height";
 
 function clampDrawerHeight(height: number, maxHeight: number): number {
   const safeHeight = Number.isFinite(height) ? height : DEFAULT_THREAD_TERMINAL_HEIGHT;
+
   return Math.min(Math.max(Math.round(safeHeight), MIN_DRAWER_HEIGHT), maxHeight);
 }
 
@@ -150,7 +155,9 @@ function chatColumnOf(drawer: HTMLElement | null): HTMLElement | null {
 
 function readDrawerLayout(column: HTMLElement | null): Omit<DrawerLayout, "composerHeight"> {
   const viewportHeight = typeof window === "undefined" ? 0 : window.innerHeight;
+
   if (!column) return { viewportHeight };
+
   return {
     viewportHeight,
     chatColumnHeight: column.clientHeight,
@@ -198,14 +205,17 @@ export function synchronizeTerminalOutput(
 ): TerminalOutputCursor {
   if (session.version === 0) return cursor;
   const update = readTerminalOutputUpdate(session.output, cursor);
+
   if (update.type === "none") return update.cursor;
   const cells = terminal.getSelectionCellCount();
   const compared = cells <= MAX_COMPARED_SELECTION_CELLS;
   const selection = cells > 0 && compared ? terminal.getSelection() : "";
   writeTerminalOutputUpdate(terminal, update);
+
   if (!compared || (cells > 0 && terminal.getSelection() !== selection)) {
     terminal.clearSelection({ source: "output" });
   }
+
   return update.cursor;
 }
 
@@ -220,6 +230,7 @@ export function synchronizeTerminalSession(
     session.version === previous.version && session.output === previous.output
       ? cursor
       : synchronizeTerminalOutput(terminal, session, cursor);
+
   // An attach failure can change only the error, keeping the last buffer.
   if (
     session.error !== null &&
@@ -229,6 +240,7 @@ export function synchronizeTerminalSession(
   ) {
     writeSystemMessage(terminal, session.error);
   }
+
   return nextCursor;
 }
 
@@ -239,12 +251,14 @@ function parseTerminalColor(value: string, fallback: GhosttyColor): GhosttyColor
   canvas.width = 1;
   canvas.height = 1;
   const context = canvas.getContext("2d", { willReadFrequently: true });
+
   if (!context) return fallback;
 
   context.clearRect(0, 0, 1, 1);
   context.fillStyle = value;
   context.fillRect(0, 0, 1, 1);
   const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
+
   if (alpha === 0) return fallback;
 
   return {
@@ -256,6 +270,7 @@ function parseTerminalColor(value: string, fallback: GhosttyColor): GhosttyColor
 
 function hexToGhosttyColor(hex: string): GhosttyColor {
   const value = Number.parseInt(hex.slice(1), 16);
+
   return { r: (value >> 16) & 255, g: (value >> 8) & 255, b: value & 255 };
 }
 
@@ -313,15 +328,17 @@ function withLiveVisibility(
 
 function runtimeEnvSignature(runtimeEnv: Record<string, string> | undefined): string {
   if (!runtimeEnv) return "";
+
   return JSON.stringify(
     Object.entries(runtimeEnv)
-      .filter(([key, value]) => key.length > 0 && typeof value === "string")
+      .filter(([key, value]) => key.length > 0 && Predicate.isString(value))
       .sort(([leftKey], [rightKey]) => leftKey.localeCompare(rightKey)),
   );
 }
 
 function normalizeComputedColor(value: string | null | undefined, fallback: string): string {
   const normalizedValue = value?.trim().toLowerCase();
+
   if (
     !normalizedValue ||
     normalizedValue === "transparent" ||
@@ -330,6 +347,7 @@ function normalizeComputedColor(value: string | null | undefined, fallback: stri
   ) {
     return fallback;
   }
+
   return value ?? fallback;
 }
 
@@ -339,6 +357,7 @@ function readThemeColor(styles: CSSStyleDeclaration, variable: string, fallback:
 
 function terminalFontOptions(family: string, size: number): { family?: string; size: number } {
   const trimmed = family.trim();
+
   return trimmed.length > 0 ? { family: trimmed, size } : { size };
 }
 
@@ -347,47 +366,56 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
     mountElement?.closest("[data-thread-terminal-drawer]") ??
     document.querySelector("[data-thread-terminal-drawer]") ??
     document.body;
+
   const drawerStyles = getComputedStyle(drawerSurface);
   const themeStyles = mountElement ? getComputedStyle(mountElement) : drawerStyles;
   const colorScheme = themeStyles.colorScheme;
-  const isDark =
-    colorScheme === "dark"
-      ? true
-      : colorScheme === "light"
-        ? false
-        : document.documentElement.classList.contains("dark");
+
+  const isDark = Match.value(colorScheme).pipe(
+    Match.when("dark", () => true),
+    Match.when("light", () => false),
+    Match.orElse(() => document.documentElement.classList.contains("dark")),
+  );
+
   const fallbackBackground = isDark ? "rgb(14, 18, 24)" : "rgb(255, 255, 255)";
   const fallbackForeground = isDark ? "rgb(237, 241, 247)" : "rgb(28, 33, 41)";
   const bodyStyles = getComputedStyle(document.body);
   const rootThemeStyles = getComputedStyle(document.documentElement);
+
   const background = normalizeComputedColor(
     drawerStyles.backgroundColor,
     normalizeComputedColor(bodyStyles.backgroundColor, fallbackBackground),
   );
+
   const foreground = normalizeComputedColor(
     drawerStyles.color,
     normalizeComputedColor(bodyStyles.color, fallbackForeground),
   );
+
   const terminalBackground = readThemeColor(
     themeStyles,
     "--terminal-background",
     readThemeColor(rootThemeStyles, "--terminal-background", background),
   );
+
   const terminalForeground = readThemeColor(
     themeStyles,
     "--terminal-foreground",
     readThemeColor(rootThemeStyles, "--terminal-foreground", foreground),
   );
+
   const terminalCursor = readThemeColor(
     themeStyles,
     "--terminal-cursor",
     isDark ? "rgb(180, 203, 255)" : "rgb(38, 56, 78)",
   );
+
   const terminalSelection = readThemeColor(
     themeStyles,
     "--terminal-selection-background",
     isDark ? "rgba(180, 203, 255, 0.25)" : "rgba(37, 63, 99, 0.2)",
   );
+
   return {
     background: parseTerminalColor(
       terminalBackground,
@@ -406,11 +434,17 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
   };
 }
 
-function terminalSelectionLineRange(position: { start: { y: number }; end: { y: number } }): {
+interface TerminalSelectionLineRange {
   lineStart: number;
   lineEnd: number;
-} {
+}
+
+function terminalSelectionLineRange(position: {
+  start: { y: number };
+  end: { y: number };
+}): TerminalSelectionLineRange {
   const lineStart = position.start.y + 1;
+
   return {
     lineStart,
     lineEnd: Math.max(lineStart, position.end.y + 1),
@@ -443,12 +477,15 @@ function terminalContextMenuItems(options: {
   readOnly?: boolean;
 }): ContextMenuItem<TerminalContextMenuAction>[] {
   const { hasSelection, canAddToChat = true } = options;
+
   return [
     ...terminalSelectionMenuItems({ canAddToChat }).map((item) => ({
       ...item,
       disabled: !hasSelection,
     })),
-    { id: "paste", label: m(msg("Paste")), ...(options.readOnly ? { disabled: true } : {}) },
+    options.readOnly
+      ? { id: "paste", label: m(msg("Paste")), disabled: true }
+      : { id: "paste", label: m(msg("Paste")) },
     { id: "select-all", label: m(msg("Select all", { $context: "select all terminal text" })) },
     { id: "scroll-to-bottom", label: m(msg("Jump to latest")) },
   ];
@@ -516,6 +553,7 @@ export function TerminalViewport(props: TerminalViewportProps) {
     props.worktreePath ?? null,
     runtimeEnvSignature(props.runtimeEnv),
   ]);
+
   return <TerminalSessionViewport key={sessionKey} {...props} />;
 }
 
@@ -541,9 +579,11 @@ function TerminalSessionViewport({
   const visibleRef = useRef(visible);
   const environmentId = threadRef.environmentId;
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
+
   const hasTerminalWriteAccess = useEffectEvent(() =>
     readEnvironmentScope(environmentId, AuthTerminalOperateScope),
   );
+
   const canOpenHostEditor = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const [hoveredLink, setHoveredLink] = useState<{ text: string; fallback?: string } | null>(null);
@@ -551,6 +591,7 @@ function TerminalSessionViewport({
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const hostname = serverConfig?.hostname;
   const readHostname = useEffectEvent(() => hostname);
+
   const hoveredMetadataQuery = (text: string | undefined) =>
     text !== undefined && canOpenHostEditor && canReadFilesystem
       ? getFileMetadataQueryAtom(
@@ -560,16 +601,23 @@ function TerminalSessionViewport({
           metadataThreadRef,
         )
       : null;
+
   const linkMetadataQuery = hoveredMetadataQuery(hoveredLink?.text);
   const fallbackMetadataQuery = hoveredMetadataQuery(hoveredLink?.fallback);
+
   const canActivateTerminalLink = useEffectEvent((text: string) => {
     if (isTerminalUrl(text)) return true;
+
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
+
     const exists = (query: typeof linkMetadataQuery) => {
       const metadata = query ? AsyncResult.getOrElse(appAtomRegistry.get(query), () => null) : null;
+
       return metadata?.kind === "file" || metadata?.kind === "directory";
     };
+
     if (text === hoveredLink?.text) return exists(linkMetadataQuery);
+
     // The shorter reading stands in only once the whole candidate is known to be no file.
     return (
       text === hoveredLink?.fallback &&
@@ -578,55 +626,71 @@ function TerminalSessionViewport({
       exists(fallbackMetadataQuery)
     );
   });
+
   const validateTerminalLink = useEffectEvent(async (text: string) => {
     if (isTerminalUrl(text)) return true;
+
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       !readEnvironmentScope(environmentId, AuthFilesystemReadScope)
     )
       return false;
+
     const query = getFileMetadataQueryAtom(
       environmentId,
       resolveTerminalLinkTarget(text, cwd, hostname),
       cwd,
       metadataThreadRef,
     );
+
     if (!query) return false;
     const result = await executeAtomQuery(appAtomRegistry, query, { reportFailure: false });
+
     return (
-      result._tag === "Success" &&
+      Predicate.isTagged(result, "Success") &&
       (result.value?.kind === "file" || result.value?.kind === "directory")
     );
   });
+
   const openInPreferredEditor = useOpenInPreferredEditor(
     environmentId,
     serverConfig?.availableEditors ?? [],
     worktreePath ?? cwd,
   );
+
   const openTerminalPath = useEffectEvent((target: string) => openInPreferredEditor(target));
+
   const openPreview = useAtomCommand(previewEnvironment.open, {
     reportFailure: false,
   });
+
   const runTerminalWrite = useAtomCommand(terminalEnvironment.write, {
     reportFailure: false,
   });
+
   // Recovery keeps the original registry-bound command after this viewport unmounts.
   const retainedTerminalWrite = useRef(runTerminalWrite);
+
   const runTerminalResize = useAtomCommand(terminalEnvironment.resize, {
     reportFailure: false,
   });
+
   const hasHandledExitRef = useRef(false);
   const selectionActionRequestIdRef = useRef(0);
   const readKeybindings = useEffectEvent(() => keybindings);
   const readThreadShortcutContext = useEffectEvent(() => threadShortcutContext(threadRef));
+
   const handleSessionExited = useEffectEvent(() => {
     if (hasTerminalWriteAccess()) onSessionExited();
   });
+
   const handleAddTerminalContext = useEffectEvent((selection: TerminalContextSelection) => {
     onAddTerminalContext?.(selection);
   });
+
   const canAddSelectionToChat = useEffectEvent(() => onAddTerminalContext !== undefined);
   const readTerminalLabel = useEffectEvent(() => terminalLabel);
+
   const terminalFontFamily = useClientSettings((settings) =>
     resolveTerminalFontPreference({
       advanced: advancedTypography,
@@ -634,6 +698,7 @@ function TerminalSessionViewport({
       terminal: settings.fontFamilyTerminal,
     }),
   );
+
   const terminalFontSize = useClientSettings((settings) =>
     resolveTerminalFontSizePreference({
       advanced: advancedTypography,
@@ -641,46 +706,59 @@ function TerminalSessionViewport({
       terminal: settings.fontSizeTerminal,
     }),
   );
+
   const terminalFontRef = useRef({ family: terminalFontFamily, size: terminalFontSize });
+
   // Keyed by the launch (see TerminalViewport), so the atom is fixed for this surface.
-  const terminalSessionAtom = attachedTerminalSessionAtom(environmentId, {
-    threadId,
-    terminalId,
-    cwd,
-    ...(worktreePath !== undefined ? { worktreePath } : {}),
-    ...(runtimeEnv ? { env: runtimeEnv } : {}),
-    ...(providerInstanceId ? { providerInstanceId } : {}),
-  });
+  // Key order matters: the atom family is keyed by this input's JSON.
+  const terminalAttachInput: Types.Mutable<TerminalAttachInput> = { threadId, terminalId, cwd };
+
+  if (worktreePath !== undefined) terminalAttachInput.worktreePath = worktreePath;
+
+  if (runtimeEnv) terminalAttachInput.env = runtimeEnv;
+
+  if (providerInstanceId) terminalAttachInput.providerInstanceId = providerInstanceId;
+  const terminalSessionAtom = attachedTerminalSessionAtom(environmentId, terminalAttachInput);
+
   // Attaching starts with the viewport, while the WASM surface is still loading;
   // the surface reads the session itself, so output chunks never re-render here.
   useAtomMount(terminalSessionAtom);
   const readTerminalSession = useEffectEvent(() => appAtomRegistry.get(terminalSessionAtom));
+
   const subscribeTerminalSession = useEffectEvent(
     (listener: (session: TerminalSessionState) => void) =>
       appAtomRegistry.subscribe(terminalSessionAtom, listener),
   );
+
   // The surface reports a resent grid like any other, so the next report is the retry.
   const resizeRetryGenerationRef = useRef<number | null>(null);
+
   const resizeTerminal = useEffectEvent(async (cols: number, rows: number) => {
     const generation = writableSessionGeneration(readTerminalSession(), hasTerminalWriteAccess());
     const retry = generation !== null && generation === resizeRetryGenerationRef.current;
     resizeRetryGenerationRef.current = null;
+
     if (generation === null) return;
+
     const result = await runTerminalResize({
       environmentId,
       input: { threadId, terminalId, cols, rows },
     });
+
     // Resend the current grid, not this one: a newer resize may already be queued behind it.
-    if (!retry && result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    if (!retry && Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       resizeRetryGenerationRef.current = generation;
       terminalRef.current?.resendSize();
     }
   });
+
   const outputCursorRef = useRef<TerminalOutputCursor>(INITIAL_TERMINAL_OUTPUT_CURSOR);
   const synchronizedStatusRef = useRef<TerminalSessionState["status"]>("closed");
+
   const synchronizeTerminalStatus = useEffectEvent(
     (terminal: GhosttyTerminalSurface, status: TerminalSessionState["status"], version: number) => {
       const synchronized = synchronizedStatusRef.current;
+
       if (version > 0 && status === "running") {
         hasHandledExitRef.current = false;
       } else if (
@@ -697,11 +775,14 @@ function TerminalSessionViewport({
           }
         }, 0);
       }
+
       if (version > 0) synchronizedStatusRef.current = status;
     },
   );
+
   const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
   const openLinkInSystemBrowser = useEffectEvent((url: string) => openInSystemBrowser(url));
+
   const openLinkInPreview = useEffectEvent(
     (url: string, forceBrowser: boolean, fallbackToBrowser: () => void) =>
       openTerminalLinkInPreview({ url, threadRef, openPreview, fallbackToBrowser, forceBrowser }),
@@ -710,6 +791,7 @@ function TerminalSessionViewport({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sets the terminal input's readOnly from the operate grant and consumes a pending focus request
   useLayoutEffect(() => {
     if (terminalRef.current) terminalRef.current.input.readOnly = !canOperateTerminal;
+
     if (canOperateTerminal && visibleRef.current)
       consumePendingTerminalFocus(threadRef, terminalId);
   }, [canOperateTerminal, terminalId, threadRef]);
@@ -717,10 +799,13 @@ function TerminalSessionViewport({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the imperative terminal's hovered link after filesystem metadata or editor permissions change
   useEffect(() => {
     const refresh = () => terminalRef.current?.refreshLinkActivation();
+
     const unsubscribes = [linkMetadataQuery, fallbackMetadataQuery].flatMap((query) =>
       query ? [appAtomRegistry.subscribe(query, refresh, { immediate: true })] : [],
     );
+
     if (unsubscribes.length === 0) refresh();
+
     return () => {
       for (const unsubscribe of unsubscribes) unsubscribe();
     };
@@ -730,6 +815,7 @@ function TerminalSessionViewport({
   useLayoutEffect(() => {
     visibleRef.current = visible;
     terminalRef.current?.setVisible(visible);
+
     // A request made while this viewport was hidden could not focus it.
     if (visible) consumePendingTerminalFocus(threadRef, terminalId);
   }, [terminalId, threadRef, visible]);
@@ -737,6 +823,7 @@ function TerminalSessionViewport({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies font family and size changes to the live Ghostty terminal surface
   useEffect(() => {
     const current = terminalFontRef.current;
+
     if (current.family === terminalFontFamily && current.size === terminalFontSize) return;
     terminalFontRef.current = { family: terminalFontFamily, size: terminalFontSize };
     void terminalRef.current?.setFont(terminalFontOptions(terminalFontFamily, terminalFontSize));
@@ -745,6 +832,7 @@ function TerminalSessionViewport({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates the Ghostty terminal in the mount node and subscribes it to the terminal session
   useEffect(() => {
     const mount = containerRef.current;
+
     if (!mount) return;
 
     const localApi = readLocalApi();
@@ -755,6 +843,7 @@ function TerminalSessionViewport({
 
     const setup = async (): Promise<(() => void) | null> => {
       const setupFont = terminalFontRef.current;
+
       const terminalOptions = withLiveVisibility(visibleRef, {
         theme: terminalThemeFromApp(mount),
         font: terminalFontOptions(setupFont.family, setupFont.size),
@@ -770,7 +859,9 @@ function TerminalSessionViewport({
         onLinkHover: (text, fallback) =>
           setHoveredLink(
             text !== null && !isTerminalUrl(text)
-              ? { text, ...(fallback === undefined ? {} : { fallback }) }
+              ? fallback === undefined
+                ? { text }
+                : { text, fallback }
               : null,
           ),
         // Surface listeners start before WASM loading finishes and the terminal handler exists.
@@ -778,11 +869,15 @@ function TerminalSessionViewport({
           if (terminalRef.current) void showTerminalContextMenu(event);
         },
       });
+
       const terminal = await GhosttyTerminalSurface.create(mount, terminalOptions);
+
       if (cancelled) {
         terminal.dispose();
+
         return null;
       }
+
       terminal.setVisible(visibleRef.current);
       // Re-read theme changes during WASM loading, before the observer was installed.
       terminal.setTheme(terminalThemeFromApp(mount));
@@ -792,19 +887,25 @@ function TerminalSessionViewport({
       terminal.input.readOnly = !hasTerminalWriteAccess();
       // Reapply font settings hydrated during loading, when terminalRef was null.
       const currentFont = terminalFontRef.current;
+
       if (currentFont.family !== setupFont.family || currentFont.size !== setupFont.size) {
         void terminal.setFont(terminalFontOptions(currentFont.family, currentFont.size));
       }
+
       const latestSession = readTerminalSession();
       terminal.setSharedGrid(latestSession.grid);
+
       const initialOutput = readTerminalOutputUpdate(
         latestSession.output,
         INITIAL_TERMINAL_OUTPUT_CURSOR,
       );
+
       if (initialOutput.type === "reset" && initialOutput.data.length > 0) {
         writeTerminalOutputUpdate(terminal, initialOutput);
       }
+
       outputCursorRef.current = initialOutput.cursor;
+
       if (latestSession.error !== null) writeSystemMessage(terminal, latestSession.error);
       synchronizedStatusRef.current = "closed";
       synchronizeTerminalStatus(terminal, latestSession.status, latestSession.version);
@@ -814,12 +915,15 @@ function TerminalSessionViewport({
       setupCleanups.push(
         subscribeTerminalSession((session) => {
           const nextResizeGeneration = writableSessionGeneration(session, hasTerminalWriteAccess());
+
           if (nextResizeGeneration !== resizeGeneration) {
             resizeGeneration = nextResizeGeneration;
+
             // The first fit can precede authorization/attach; replay the grid for each writable session, including
             // reconnects.
             if (nextResizeGeneration !== null) terminal.resendSize();
           }
+
           const previous = previousSession;
           previousSession = session;
           terminal.setSharedGrid(session.grid);
@@ -832,6 +936,7 @@ function TerminalSessionViewport({
           );
         }),
       );
+
       if (
         hasTerminalWriteAccess() &&
         visibleRef.current &&
@@ -843,6 +948,7 @@ function TerminalSessionViewport({
       const clearSelectionAction = () => {
         selectionActionRequestIdRef.current += 1;
       };
+
       setupCleanups.push(clearSelectionAction);
 
       const readSelectionAction = (): {
@@ -850,16 +956,21 @@ function TerminalSessionViewport({
         selection: TerminalContextSelection;
       } | null => {
         const activeTerminal = terminalRef.current;
+
         if (!activeTerminal || !activeTerminal.hasSelection()) {
           return null;
         }
+
         const selectionText = activeTerminal.getSelection();
         const selectionPosition = activeTerminal.getSelectionPosition();
         const normalizedText = selectionText.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
+
         if (!selectionPosition || normalizedText.length === 0) {
           return null;
         }
+
         const { lineStart, lineEnd } = terminalSelectionLineRange(selectionPosition);
+
         return {
           clipboardText: selectionText,
           selection: {
@@ -876,17 +987,19 @@ function TerminalSessionViewport({
         // Output keeps moving the selected rows while a menu is open, so take
         // the line numbers now, and only if the same text is still selected.
         const current = readSelectionAction();
+
         if (current?.clipboardText !== clipboardText) return;
         handleAddTerminalContext(current.selection);
         terminalRef.current?.clearSelection();
         terminalRef.current?.focus();
       };
 
-      const reportIfCurrent = (requestId: number, error: unknown, fallback: string) => {
+      const reportIfCurrent = (requestId: number, cause: unknown, fallback: string) => {
         if (requestId !== selectionActionRequestIdRef.current) return;
         const activeTerminal = terminalRef.current;
+
         if (activeTerminal) {
-          writeSystemMessage(activeTerminal, thrownErrorMessage(error, m) ?? fallback);
+          writeSystemMessage(activeTerminal, thrownErrorMessage(cause, m) ?? fallback);
         }
       };
 
@@ -908,13 +1021,16 @@ function TerminalSessionViewport({
         } catch (error) {
           reportIfCurrent(requestId, error, m(msg("Unable to copy terminal selection")));
         }
+
         focusIfCurrent(requestId);
       };
 
       const pasteFromClipboard = async (requestId: number) => {
         if (!hasTerminalWriteAccess()) return;
         const activeTerminal = terminalRef.current;
+
         if (!activeTerminal) return;
+
         try {
           // Let the surface own clipboard reads so paste shortcuts can supersede an in-flight menu paste.
           await activeTerminal.pasteFromClipboard(
@@ -930,8 +1046,10 @@ function TerminalSessionViewport({
           );
         } catch (error) {
           reportIfCurrent(requestId, error, m(msg("Unable to read the clipboard")));
+
           return;
         }
+
         focusIfCurrent(requestId);
       };
 
@@ -943,6 +1061,7 @@ function TerminalSessionViewport({
         const selectionAction = readSelectionAction();
         const requestId = selectionActionRequestIdRef.current;
         let clicked: TerminalContextMenuAction | null;
+
         try {
           clicked = await localApi.contextMenu.show(
             terminalContextMenuItems({
@@ -956,35 +1075,44 @@ function TerminalSessionViewport({
         } catch (error) {
           reportIfCurrent(requestId, error, m(msg("Unable to open the terminal context menu")));
           focusIfCurrent(requestId);
+
           return;
         }
+
         if (requestId !== selectionActionRequestIdRef.current || clicked === null) {
           return;
         }
+
         switch (clicked) {
           case "add-to-chat":
             if (selectionAction && canAddSelectionToChat()) {
               addSelectionToChat(selectionAction.clipboardText);
             }
+
             return;
           case "copy":
             if (selectionAction) await copySelection(selectionAction.clipboardText, requestId);
+
             return;
           case "paste":
             await pasteFromClipboard(requestId);
+
             return;
           case "select-all":
             terminalRef.current?.selectAll();
             focusIfCurrent(requestId);
+
             return;
           case "scroll-to-bottom":
             terminalRef.current?.scrollToBottom();
             focusIfCurrent(requestId);
+
             return;
         }
       };
 
       const canWriteInput = () => readEnvironmentScope(environmentId, AuthTerminalOperateScope);
+
       const writeInputChunk = (
         data: string,
         kind?: "binary" | "reply",
@@ -992,14 +1120,12 @@ function TerminalSessionViewport({
       ) =>
         retainedTerminalWrite.current({
           environmentId,
-          input: {
-            threadId,
-            terminalId,
-            data,
-            ...(kind === undefined ? {} : { [kind]: true }),
-            ...options,
-          },
+          input:
+            kind === undefined
+              ? { threadId, terminalId, data, ...options }
+              : { threadId, terminalId, data, [kind]: true, ...options },
         });
+
       const sendTerminalInput = (
         data: string,
         fallbackError: string,
@@ -1010,40 +1136,55 @@ function TerminalSessionViewport({
         const session = readTerminalSession();
         const generation = writableSessionGeneration(session, hasTerminalWriteAccess());
         const lifecycleVersion = session.lifecycleVersion;
+
         if (generation === null) return;
+
         const writeInput = terminalInputWriter(
           JSON.stringify([environmentId, threadId, terminalId]),
         );
+
         let reported = false;
+
         const report = (message: string) => {
           if (reported || terminalRef.current !== terminal) return;
           reported = true;
           writeSystemMessage(terminal, message);
         };
+
         return writeInput(
           data,
           async (chunk, framing) => {
             if (terminalRef.current !== terminal) return "not-dispatched";
             const currentSession = appAtomRegistry.get(terminalSessionAtom);
+
             if (
               currentSession.lifecycleVersion !== lifecycleVersion ||
               writableSessionGeneration(currentSession, canWriteInput()) !== generation
             ) {
               return "not-dispatched";
             }
+
             const expectedPid =
               framing && session.supportsConditionalWrites ? session.pid : undefined;
+
             if (expectedPid === null) return "not-dispatched";
-            const result = await writeInputChunk(chunk, kind, {
-              ...(kind ? {} : framing),
-              ...(expectedPid === undefined ? {} : { expectedPid }),
-            });
-            if (result._tag === "Success") return true;
+
+            const writeOptions: Types.Mutable<
+              Pick<TerminalWriteInput, "bracketedPaste" | "plainWrite" | "expectedPid">
+            > = kind ? {} : { ...framing };
+
+            if (expectedPid !== undefined) writeOptions.expectedPid = expectedPid;
+            const result = await writeInputChunk(chunk, kind, writeOptions);
+
+            if (Predicate.isTagged(result, "Success")) return true;
             const error = squashAtomCommandFailure(result);
+
             if (isTerminalProcessChanged(error)) return "not-dispatched";
+
             if (terminalRef.current === terminal && !isAtomCommandInterrupted(result)) {
               report(thrownErrorMessage(error, m) ?? fallbackError);
             }
+
             return false;
           },
           // The attachment's PID stays with the paste even after the viewport detaches.
@@ -1051,47 +1192,65 @@ function TerminalSessionViewport({
             if (kind || session.pid === null) return true;
             const expectedPid = session.supportsConditionalWrites ? session.pid : undefined;
             const pidGuard = expectedPid === undefined ? {} : { expectedPid };
+
             if (!bracketed) {
               // Only releases the server's hold, which also ends when that process exits.
               const current = appAtomRegistry.get(terminalSessionAtom);
+
               if (current.lifecycleVersion !== lifecycleVersion) return true;
               await writeInputChunk("", undefined, { plainWrite: "abort", ...pidGuard });
+
               return true;
             }
+
             if (!canWriteInput()) return false;
+
             if (!session.supportsConditionalWrites) {
               const attached =
                 terminalRef.current === terminal ? appAtomRegistry.get(terminalSessionAtom) : null;
+
               if (attached && attached.version > 0) {
                 if (attached.status === "closed" || attached.status === "exited") return true;
+
                 if (attached.pid !== null && attached.pid !== session.pid) return true;
               }
+
               const metadata = appAtomRegistry.get(
                 terminalEnvironment.metadata({ environmentId, input: null }),
               );
+
               if (!AsyncResult.isSuccess(metadata)) return false;
+
               const current = metadata.value.find(
                 (item) => item.threadId === threadId && item.terminalId === terminalId,
               );
+
               if (current?.pid == null) return false;
+
               if (attached) {
                 // An unguarded write needs both streams to agree the original PTY is running.
                 if (attached.status !== "running" || attached.pid !== current.pid) return false;
               } else if (current.pid !== session.pid || current.status === "exited") {
                 return true;
               }
+
               if (current.status !== "running" || current.pid !== session.pid) return false;
             }
+
             const result = await writeInputChunk("\x1b[201~", undefined, {
               bracketedPaste: "abort",
               ...pidGuard,
             });
-            if (result._tag === "Success") return true;
+
+            if (Predicate.isTagged(result, "Success")) return true;
             const error = squashAtomCommandFailure(result);
+
             if (isTerminalProcessChanged(error)) return true;
+
             if (!isAtomCommandInterrupted(result)) {
               report(thrownErrorMessage(error, m) ?? m(msg("Failed to close interrupted paste")));
             }
+
             return false;
           },
           () =>
@@ -1102,9 +1261,11 @@ function TerminalSessionViewport({
       function handleBeforeKey(event: KeyboardEvent): boolean {
         const currentKeybindings = readKeybindings();
         const options = { context: { terminalFocus: true, terminalOpen: true } };
+
         if (preventTerminalCloseShortcut(event, currentKeybindings)) {
           return false;
         }
+
         if (
           isTerminalToggleShortcut(event, currentKeybindings, options) ||
           isTerminalSplitShortcut(event, currentKeybindings, options) ||
@@ -1121,21 +1282,26 @@ function TerminalSessionViewport({
         }
 
         const activeTerminal = terminalRef.current;
+
         const navigationData = activeTerminal
           ? terminalPromptNavigationData(activeTerminal, event)
           : null;
+
         if (navigationData !== null) {
           event.preventDefault();
           event.stopPropagation();
           void sendTerminalInput(navigationData, m(msg("Failed to move cursor")));
+
           return false;
         }
 
         const deleteData = terminalDeleteShortcutData(event);
+
         if (deleteData !== null) {
           event.preventDefault();
           event.stopPropagation();
           void sendTerminalInput(deleteData, m(msg("Failed to delete terminal input")));
+
           return false;
         }
 
@@ -1143,6 +1309,7 @@ function TerminalSessionViewport({
         event.preventDefault();
         event.stopPropagation();
         void sendTerminalInput("\u000c", m(msg("Failed to clear terminal")));
+
         return false;
       }
 
@@ -1153,46 +1320,57 @@ function TerminalSessionViewport({
         )
           return;
         const latestTerminal = terminalRef.current;
+
         if (!latestTerminal) return;
+
         if (isTerminalUrl(text)) {
           if (!localApi) {
             writeSystemMessage(
               latestTerminal,
               m(msg("Opening links is unavailable in this browser.")),
             );
+
             return;
           }
+
           const fallbackToBrowser = () => {
-            void openLinkInSystemBrowser(text).catch((error: unknown) => {
+            void openLinkInSystemBrowser(text).catch((cause: unknown) => {
               writeSystemMessage(
                 latestTerminal,
-                thrownErrorMessage(error, m) ?? m(msg("Unable to open link")),
+                thrownErrorMessage(cause, m) ?? m(msg("Unable to open link")),
               );
             });
           };
+
           if (!readEnvironmentScope(environmentId, AuthPreviewOperateScope)) {
             fallbackToBrowser();
+
             return;
           }
+
           void openLinkInPreview(text, event.metaKey || event.ctrlKey, fallbackToBrowser).catch(
-            (error: unknown) => {
+            (cause: unknown) => {
               toastManager.add(
                 stackedThreadToast({
                   type: "error",
                   title: m(msg("Unable to open link")),
-                  description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+                  description: thrownErrorMessage(cause, m) ?? m(msg("An error occurred.")),
                 }),
               );
             },
           );
+
           return;
         }
+
         const target = resolveTerminalLinkTarget(text, cwd, readHostname());
         void (async () => {
           const result = await openTerminalPath(target);
-          if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+
+          if (Predicate.isTagged(result, "Success") || isAtomCommandInterrupted(result)) {
             return;
           }
+
           const error = squashAtomCommandFailure(result);
           writeSystemMessage(
             latestTerminal,
@@ -1207,9 +1385,11 @@ function TerminalSessionViewport({
 
       const themeObserver = new MutationObserver(() => {
         const activeTerminal = terminalRef.current;
+
         if (!activeTerminal) return;
         activeTerminal.setTheme(terminalThemeFromApp(containerRef.current));
       });
+
       themeObserver.observe(document.documentElement, {
         attributes: true,
         attributeFilter: ["class", "style"],
@@ -1218,20 +1398,25 @@ function TerminalSessionViewport({
 
       const fitTimer = window.setTimeout(() => {
         const activeTerminal = terminalRef.current;
+
         if (!activeTerminal) return;
         const wasAtBottom = activeTerminal.isAtBottom();
         activeTerminal.fit();
+
         if (wasAtBottom) {
           activeTerminal.scrollToBottom();
         }
       }, 30);
+
       setupCleanups.push(() => window.clearTimeout(fitTimer));
 
       const cleanups = setupCleanups;
       setupCleanups = [];
       setupTerminal = null;
+
       return () => {
         for (const cleanup of cleanups.toReversed()) cleanup();
+
         if (terminalRef.current === terminal) terminalRef.current = null;
         terminal.dispose();
       };
@@ -1241,19 +1426,25 @@ function TerminalSessionViewport({
       .then((nextTeardown) => {
         if (cancelled) {
           nextTeardown?.();
+
           return;
         }
+
         teardown = nextTeardown;
       })
-      .catch((error: unknown) => {
+      .catch((cause: unknown) => {
         for (const cleanup of setupCleanups.toReversed()) cleanup();
         setupCleanups = [];
+
         if (terminalRef.current === setupTerminal) terminalRef.current = null;
         setupTerminal?.dispose();
         setupTerminal = null;
+
         if (cancelled) return;
+
         const message =
-          thrownErrorMessage(error, m) ?? m(msg("Unable to initialize libghostty-vt"));
+          thrownErrorMessage(cause, m) ?? m(msg("Unable to initialize libghostty-vt"));
+
         mount.textContent = m(
           msg("{message}. Close and reopen the terminal to retry.", { message }),
         );
@@ -1263,6 +1454,7 @@ function TerminalSessionViewport({
       cancelled = true;
       const hadFocus = mount.contains(document.activeElement);
       teardown?.();
+
       if (hasTerminalWriteAccess() && hadFocus && mount.isConnected) {
         mount.focus({ preventScroll: true });
       }
@@ -1271,6 +1463,7 @@ function TerminalSessionViewport({
 
   const attachContainer = (mount: HTMLDivElement) => {
     containerRef.current = mount;
+
     const focus = () =>
       focusTerminalViewport({
         mount,
@@ -1278,6 +1471,7 @@ function TerminalSessionViewport({
         canOperate: readEnvironmentScope(environmentId, AuthTerminalOperateScope),
         visible: visibleRef.current,
       });
+
     // Once per viewport: a re-attached ref (a fresh callback identity) must not
     // pull focus back on every render of a chatty terminal. As a request, it
     // waits for the grant or for the viewport to show when it cannot focus yet.
@@ -1285,17 +1479,20 @@ function TerminalSessionViewport({
       autoFocusedRef.current = true;
       focusTerminal(threadRef, terminalId);
     }
+
     const unregister = registerTerminalFocusTarget({
       threadRef,
       terminalId,
       element: mount,
       focus,
     });
+
     return () => {
       unregister();
       containerRef.current = null;
     };
   };
+
   return (
     <div
       ref={attachContainer}
@@ -1410,6 +1607,7 @@ function TerminalSplitPanes({
   keybindings: ResolvedKeybindingsConfig;
 }) {
   const gt = useGT();
+
   return (
     <div
       className="grid h-full w-full min-w-0 gap-0 overflow-hidden"
@@ -1425,6 +1623,7 @@ function TerminalSplitPanes({
     >
       {terminalIds.map((terminalId) => {
         const terminalLaunchLocation = resolveLaunchLocation(terminalId);
+
         return (
           <div
             key={terminalId}
@@ -1487,16 +1686,20 @@ function TerminalSidebarGroup({
 }) {
   const gt = useGT();
   const isGroupActive = terminalGroup.terminalIds.includes(activeTerminalId);
+
   const groupActiveTerminalId = isGroupActive
     ? activeTerminalId
     : (terminalGroup.terminalIds[0] ?? activeTerminalId);
+
   const terminalCount = terminalGroup.terminalIds.length;
   const isSplitGroup = terminalCount > 1;
+
   const groupLabel = !isSplitGroup
     ? gt("Single", { $context: "terminal group with one terminal" })
     : terminalGroup.splitDirection === "vertical"
       ? gt("Stacked", { $context: "terminals split vertically" })
       : gt("Side by side", { $context: "terminals split horizontally" });
+
   const GroupIcon = !isSplitGroup
     ? Square
     : terminalGroup.splitDirection === "vertical"
@@ -1525,6 +1728,7 @@ function TerminalSidebarGroup({
         {terminalGroup.terminalIds.map((terminalId) => {
           const isActive = terminalId === activeTerminalId;
           const terminalLabel = terminalLabelById.get(terminalId) ?? gt("Terminal");
+
           const closeTerminalLabel =
             isActive && closeShortcutLabel
               ? gt("Close {terminal} ({shortcut})", {
@@ -1532,6 +1736,7 @@ function TerminalSidebarGroup({
                   shortcut: closeShortcutLabel,
                 })
               : gt("Close {terminal}", { terminal: terminalLabel });
+
           return (
             <div
               key={terminalId}
@@ -1602,15 +1807,18 @@ export default function ThreadTerminalDrawer({
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
   const terminalArea = workspaceAreaProps("terminal", 5, gt("Terminal"));
   const isPanel = mode === "panel";
+
   const [advancedTypography] = useLocalStorage(
     TYPOGRAPHY_ADVANCED_STORAGE_KEY,
     false,
     Schema.Boolean,
   );
+
   const drawerRef = useRef<HTMLElement | null>(null);
   const [drawerLayout, setDrawerLayout] = useState(() => readDrawerLayout(null));
   const maxDrawerHeight = resolveTerminalDrawerMaxHeight({ ...drawerLayout, composerHeight });
   const drawerHeight = clampDrawerHeight(height, maxDrawerHeight);
+
   // A drag only writes the drawer's style; the store hears the height once, at
   // pointerup. The custom property outranks the rendered height while it is set.
   const resizeStateRef = useRef<{
@@ -1624,18 +1832,23 @@ export default function ThreadTerminalDrawer({
   const normalizedTerminalIds = (() => {
     const normalizedIds: string[] = [];
     const seen = new Set<string>();
+
     for (const id of terminalIds) {
       const trimmedId = id.trim();
+
       if (trimmedId.length === 0 || seen.has(trimmedId)) continue;
       seen.add(trimmedId);
       normalizedIds.push(trimmedId);
     }
+
     return normalizedIds;
   })();
+
   const resolvedTerminalGroups = (() => {
     if (normalizedTerminalIds.length === 0) {
       return [];
     }
+
     const validTerminalIdSet = new Set(normalizedTerminalIds);
     const assignedTerminalIds = new Set<string>();
     const usedGroupIds = new Set<string>();
@@ -1644,29 +1857,40 @@ export default function ThreadTerminalDrawer({
     const assignUniqueGroupId = (groupId: string): string => {
       if (!usedGroupIds.has(groupId)) {
         usedGroupIds.add(groupId);
+
         return groupId;
       }
+
       let suffix = 2;
+
       while (usedGroupIds.has(`${groupId}-${suffix}`)) {
         suffix += 1;
       }
+
       const uniqueGroupId = `${groupId}-${suffix}`;
       usedGroupIds.add(uniqueGroupId);
+
       return uniqueGroupId;
     };
 
     for (const terminalGroup of terminalGroups) {
       const nextTerminalIds: string[] = [];
       const seenGroupTerminalIds = new Set<string>();
+
       for (const id of terminalGroup.terminalIds) {
         const terminalId = id.trim();
+
         if (terminalId.length === 0) continue;
+
         if (seenGroupTerminalIds.has(terminalId)) continue;
         seenGroupTerminalIds.add(terminalId);
+
         if (!validTerminalIdSet.has(terminalId)) continue;
+
         if (assignedTerminalIds.has(terminalId)) continue;
         nextTerminalIds.push(terminalId);
       }
+
       if (nextTerminalIds.length === 0) continue;
 
       for (const terminalId of nextTerminalIds) {
@@ -1677,13 +1901,16 @@ export default function ThreadTerminalDrawer({
         terminalGroup.id.trim().length > 0
           ? terminalGroup.id.trim()
           : `group-${nextTerminalIds[0] ?? normalizedTerminalIds[0] ?? ""}`;
-      nextGroups.push({
-        id: assignUniqueGroupId(baseGroupId),
-        terminalIds: nextTerminalIds,
-        ...(terminalGroup.splitDirection === "vertical"
-          ? { splitDirection: "vertical" as const }
-          : {}),
-      });
+
+      nextGroups.push(
+        terminalGroup.splitDirection === "vertical"
+          ? {
+              id: assignUniqueGroupId(baseGroupId),
+              terminalIds: nextTerminalIds,
+              splitDirection: "vertical" as const,
+            }
+          : { id: assignUniqueGroupId(baseGroupId), terminalIds: nextTerminalIds },
+      );
     }
 
     for (const terminalId of normalizedTerminalIds) {
@@ -1697,29 +1924,37 @@ export default function ThreadTerminalDrawer({
     const terminalOrderIndex = new Map(
       normalizedTerminalIds.map((id, index) => [id, index] as const),
     );
+
     nextGroups.sort((left, right) => {
       const rank = (ids: readonly string[]) =>
         Math.min(...ids.map((id) => terminalOrderIndex.get(id) ?? Number.POSITIVE_INFINITY));
+
       return rank(left.terminalIds) - rank(right.terminalIds);
     });
 
     return nextGroups;
   })();
+
   const groupIndexByTerminalId = (() => {
     const next = new Map<string, number>();
+
     for (const [index, terminalGroup] of resolvedTerminalGroups.entries()) {
       for (const terminalId of terminalGroup.terminalIds) next.set(terminalId, index);
     }
+
     return next;
   })();
+
   const terminalLabelById = (() => {
     const next = new Map<string, string>();
+
     for (const terminalId of normalizedTerminalIds) {
       next.set(
         terminalId,
         terminalLabelsById?.get(terminalId) ?? getTerminalLabel(terminalId, messages),
       );
     }
+
     return next;
   })();
 
@@ -1733,6 +1968,7 @@ export default function ThreadTerminalDrawer({
   const groupIndexById = resolvedTerminalGroups.findIndex(
     (terminalGroup) => terminalGroup.id === activeTerminalGroupId,
   );
+
   const resolvedActiveGroupIndex =
     groupIndexById >= 0
       ? groupIndexById
@@ -1741,47 +1977,66 @@ export default function ThreadTerminalDrawer({
   const visibleTerminalIds =
     resolvedTerminalGroups[resolvedActiveGroupIndex]?.terminalIds ??
     (normalizedTerminalIds.length > 0 ? [resolvedActiveTerminalId] : []);
+
   const splitDirection =
     resolvedTerminalGroups[resolvedActiveGroupIndex]?.splitDirection ?? "horizontal";
+
   const hasTerminalSidebar = normalizedTerminalIds.length > 1;
+
   const showGroupHeaders =
     resolvedTerminalGroups.length > 1 ||
     resolvedTerminalGroups.some((terminalGroup) => terminalGroup.terminalIds.length > 1);
+
   const hasReachedSplitLimit = visibleTerminalIds.length >= MAX_TERMINALS_PER_GROUP;
-  const resolveTerminalLaunchLocation = (terminalId: string): TerminalLaunchLocation =>
-    terminalLaunchLocationsById?.get(terminalId) ?? {
-      cwd,
-      ...(worktreePath !== undefined ? { worktreePath } : {}),
-      ...(runtimeEnv ? { runtimeEnv } : {}),
-    };
+
+  const resolveTerminalLaunchLocation = (terminalId: string): TerminalLaunchLocation => {
+    const knownLocation = terminalLaunchLocationsById?.get(terminalId);
+
+    if (knownLocation !== undefined) return knownLocation;
+    const location: Types.Mutable<TerminalLaunchLocation> = { cwd };
+
+    if (worktreePath !== undefined) location.worktreePath = worktreePath;
+
+    if (runtimeEnv) location.runtimeEnv = runtimeEnv;
+
+    return location;
+  };
+
   const splitTerminalActionLabel = hasReachedSplitLimit
     ? gt("Split Terminal Horizontally (max {max} per group)", { max: MAX_TERMINALS_PER_GROUP })
     : splitShortcutLabel
       ? gt("Split Terminal Horizontally ({shortcut})", { shortcut: splitShortcutLabel })
       : gt("Split Terminal Horizontally");
+
   const splitTerminalVerticalActionLabel = hasReachedSplitLimit
     ? gt("Split Terminal Vertically (max {max} per group)", { max: MAX_TERMINALS_PER_GROUP })
     : splitVerticalShortcutLabel
       ? gt("Split Terminal Vertically ({shortcut})", { shortcut: splitVerticalShortcutLabel })
       : gt("Split Terminal Vertically");
+
   const newTerminalActionLabel = newShortcutLabel
     ? gt("New Terminal ({shortcut})", { shortcut: newShortcutLabel })
     : gt("New Terminal");
+
   const closeTerminalActionLabel = closeShortcutLabel
     ? gt("Close Terminal ({shortcut})", { shortcut: closeShortcutLabel })
     : gt("Close Terminal");
+
   const onSplitTerminalAction = () => {
     if (!canOperateTerminal || hasReachedSplitLimit) return;
     onSplitTerminal();
   };
+
   const onSplitTerminalVerticalAction = () => {
     if (!canOperateTerminal || hasReachedSplitLimit) return;
     onSplitTerminalVertical();
   };
+
   const onNewTerminalAction = () => {
     if (!canOperateTerminal) return;
     onNewTerminal();
   };
+
   const confirmCloseTerminal = (terminalId: string) => {
     if (!canOperateTerminal) return;
     const label = terminalLabelById.get(terminalId) ?? getTerminalLabel(terminalId, m);
@@ -1807,27 +2062,35 @@ export default function ThreadTerminalDrawer({
 
   const handleResizePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const resizeState = resizeStateRef.current;
+
     if (!resizeState || resizeState.pointerId !== event.pointerId) return;
     event.preventDefault();
+
     const clampedHeight = clampDrawerHeight(
       resizeState.startHeight + (resizeState.startY - event.clientY),
       maxDrawerHeight,
     );
+
     if (clampedHeight === resizeState.height) {
       return;
     }
+
     resizeState.height = clampedHeight;
     resizeState.drawer?.style.setProperty(DRAG_HEIGHT_PROPERTY, `${clampedHeight}px`);
   };
 
   const handleResizePointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
     const resizeState = resizeStateRef.current;
+
     if (!resizeState || resizeState.pointerId !== event.pointerId) return;
     resizeStateRef.current = null;
+
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+
     resizeState.drawer?.style.removeProperty(DRAG_HEIGHT_PROPERTY);
+
     // A drag that ends where it started keeps the stored preference, which may
     // be taller than the capped height the drag started from.
     if (resizeState.height === resizeState.startHeight || resizeState.height === height) return;
@@ -1835,49 +2098,60 @@ export default function ThreadTerminalDrawer({
   };
 
   const drawerLayoutRef = useRef(drawerLayout);
+
   const updateDrawerLayout = useEffectEvent(
     (column: HTMLElement | null, source: "window" | "column") => {
       const layout = readDrawerLayout(column);
       const previous = drawerLayoutRef.current;
+
       const heightBudgetChanged =
         layout.viewportHeight !== previous.viewportHeight ||
         layout.chatColumnHeight !== previous.chatColumnHeight ||
         layout.headerHeight !== previous.headerHeight;
+
       // The column also reports width-only changes, such as every frame of a
       // right panel drag; the surface refits itself for those.
       if (!heightBudgetChanged && source === "column") return;
       drawerLayoutRef.current = layout;
       const resizeState = resizeStateRef.current;
+
       if (resizeState) {
         const liveHeight = clampDrawerHeight(
           resizeState.height,
           resolveTerminalDrawerMaxHeight({ ...layout, composerHeight }),
         );
+
         if (liveHeight !== resizeState.height) {
           resizeState.height = liveHeight;
           resizeState.drawer?.style.setProperty(DRAG_HEIGHT_PROPERTY, `${liveHeight}px`);
         }
       }
+
       if (heightBudgetChanged) setDrawerLayout(layout);
     },
   );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the drawer before visible paint and observes window and chat column resizes while visible
   useLayoutEffect(() => {
     if (!visible) {
       return;
     }
+
     // The column and window may have resized while the drawer was hidden and
     // not listening, so measure before the first visible paint.
     const column = isPanel ? null : chatColumnOf(drawerRef.current);
     const onWindowResize = () => updateDrawerLayout(column, "window");
     onWindowResize();
     const header = column?.querySelector<HTMLElement>("[data-chat-header]");
+
     const stopObserving = column
       ? observeResize(header ? [column, header] : column, () =>
           updateDrawerLayout(column, "column"),
         )
       : undefined;
+
     window.addEventListener("resize", onWindowResize);
+
     return () => {
       stopObserving?.();
       window.removeEventListener("resize", onWindowResize);

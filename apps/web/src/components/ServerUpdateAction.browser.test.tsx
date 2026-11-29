@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { AuthSessionState, type EnvironmentId } from "@t3tools/contracts";
+import { AuthSessionState, EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -9,14 +9,17 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { act, render, type Screen } from "../../test/render";
 
 type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
+
+// SAFETY: widens the initial null to the session atom each test installs.
 const testState = vi.hoisted(() => ({
   updateServer: vi.fn(),
   toast: vi.fn(),
   clipboard: vi.fn(),
-  sessionAtom: null as unknown,
+  sessionAtom: null as Atom.Writable<SessionResult> | null,
   serverVersions: new Map<string, string>(),
 }));
 
+// SAFETY: the update action uses only copyToClipboard and isCopied.
 vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => ({
   ...(await original()),
   useCopyToClipboard: ((options: { onCopy: (context: { command: string }) => void }) => ({
@@ -27,16 +30,21 @@ vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => ({
     isCopied: false,
   })) as never,
 }));
+
 vi.mock(import("~/state/session"), async (original) => {
   const actual = await original();
+
   return {
     ...actual,
     environmentSession: {
       ...actual.environmentSession,
+      // SAFETY: each test installs a session atom before rendering.
       sessionStateAtom: (() => testState.sessionAtom) as never,
     },
   };
 });
+
+// SAFETY: the update action reads only each server config's serverVersion.
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useServerConfigs: (() =>
@@ -47,12 +55,16 @@ vi.mock(import("~/state/entities"), async (original) => ({
       ]),
     )) as never,
 }));
+
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
+  // SAFETY: updateServer is a vi.fn standing in for the update command runner.
   useAtomCommand: (() => testState.updateServer) as never,
 }));
+
 vi.mock(import("./ui/toast"), async (original) => {
   const actual = await original();
+
   return { ...actual, toastManager: { ...actual.toastManager, add: testState.toast } };
 });
 
@@ -99,6 +111,7 @@ function setup(): Disposable {
   sessionAtom = Atom.make<SessionResult>(AsyncResult.success(currentSession));
   testState.sessionAtom = sessionAtom;
   resetConfirmDialogForTests();
+
   return { [Symbol.dispose]: resetConfirmDialogForTests };
 }
 
@@ -110,6 +123,7 @@ function renderUpdate(element: ReactNode) {
 
 function button(screen: Screen, name?: string) {
   const buttons = [...screen.container.querySelectorAll("button")];
+
   return name === undefined
     ? buttons[0]
     : buttons.find((element) => element.textContent?.trim() === name);
@@ -122,7 +136,7 @@ async function click(screen: Screen, name?: string) {
 function renderAction(props: Partial<Parameters<typeof ServerUpdateAction>[0]> = {}) {
   return renderUpdate(
     <ServerUpdateAction
-      environmentId={"env-test" as EnvironmentId}
+      environmentId={EnvironmentId.make("env-test")}
       serverLabel="Test server"
       selfUpdate="boot-service"
       targetVersion="0.0.31"
@@ -154,10 +168,10 @@ describe("ServerUpdateAction", () => {
           decodeSessionState({
             ...currentSession,
             scopes,
-            auth: {
-              ...legacyAuth,
-              ...(serverUpdateScope === undefined ? {} : { serverUpdateScope }),
-            },
+            auth:
+              serverUpdateScope === undefined
+                ? { ...legacyAuth }
+                : { ...legacyAuth, serverUpdateScope },
           }),
         ),
       );
@@ -184,19 +198,19 @@ describe("ServerUpdateAction", () => {
 describe("ServerUpdatesAction", () => {
   const targets: ReadonlyArray<ServerUpdateTarget> = [
     {
-      environmentId: "batch-a" as EnvironmentId,
+      environmentId: EnvironmentId.make("batch-a"),
       serverLabel: "Laptop",
       selfUpdate: "boot-service",
       targetVersion: "0.0.31",
     },
     {
-      environmentId: "batch-b" as EnvironmentId,
+      environmentId: EnvironmentId.make("batch-b"),
       serverLabel: "Office",
       selfUpdate: "respawn",
       targetVersion: "0.0.31",
     },
     {
-      environmentId: "batch-c" as EnvironmentId,
+      environmentId: EnvironmentId.make("batch-c"),
       serverLabel: "Manual",
       selfUpdate: null,
       targetVersion: "0.0.31",

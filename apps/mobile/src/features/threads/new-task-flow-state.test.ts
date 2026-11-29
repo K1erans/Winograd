@@ -63,6 +63,7 @@ describe("resolveRouteDraft", () => {
   const projectId = ProjectId.make("project");
   const stamp = { environmentId, projectId };
   const project = { environmentId, id: projectId };
+
   const base = {
     flow: INITIAL_NEW_TASK_FLOW_STATE,
     routeDraftId: "new-task:draft-1",

@@ -41,6 +41,7 @@ export function VoiceInputErrorPill(props: {
   const openSettings = props.errorAction === "settings";
   const compact = props.size === "compact";
   const errorLabel = props.errorCode ? VOICE_ERROR_LABELS[props.errorCode] : undefined;
+
   const action = openSettings
     ? { label: gt("Open voice settings"), text: gt("Settings") }
     : props.errorCode === "transcription-failed"
@@ -49,6 +50,7 @@ export function VoiceInputErrorPill(props: {
           text: gt("Retry", { $context: "verb, retries transcription" }),
         }
       : { label: gt("Record again"), text: gt("Record again") };
+
   return (
     <VoiceInputPill tone="error" size={props.size}>
       <SharedTooltipTrigger

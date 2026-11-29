@@ -3,6 +3,7 @@ import { getPublicSuffix } from "tldts";
 import type { PasskeyBackend, PasskeyCeremonyContext } from "./PasskeyBackend.ts";
 import { authenticatorDataFromAttestation } from "./PasskeyAttestation.ts";
 import type { PasskeyCeremonyResult } from "./PasskeyBridge.ts";
+import { Predicate } from "effect";
 
 const ES256 = -7;
 
@@ -35,28 +36,35 @@ const toBase64Url = (value: BufferSource) =>
 export const macPasskeyBackend: PasskeyBackend = {
   create: async (publicKey, context): Promise<PasskeyCeremonyResult> => {
     // The native layer only converts P-256 keys, so negotiate only ES256.
-    const params: unknown = publicKey.pubKeyCredParams;
+    const params = publicKey.pubKeyCredParams;
+
     if (params !== undefined && !Array.isArray(params))
       return { success: false, error: "TypeError" };
+
     const allowsEs256 =
       params === undefined ||
       params.length === 0 ||
       params.some(
-        (param: unknown) =>
-          typeof param === "object" && param !== null && "alg" in param && param.alg === ES256,
+        (param) => Predicate.isObjectOrArray(param) && "alg" in param && param.alg === ES256,
       );
+
     if (!allowsEs256) return { success: false, error: "NotSupportedError" };
     const { webauthn, options } = await nativeOptions(context);
+
     const result = await webauthn.createCredential(
       { ...publicKey, pubKeyCredParams: [{ type: "public-key", alg: ES256 }] },
       options,
     );
+
     if (!result.success) return { success: false, error: result.error };
+
     // Native parsed authenticator JSON and synced-platform-passkey claims are unreliable.
     const authData = authenticatorDataFromAttestation(
       Buffer.from(result.data.attestationObject, "base64url"),
     );
+
     if (!authData) return { success: false, error: "NotAllowedError" };
+
     return {
       success: true,
       data: {
@@ -68,19 +76,24 @@ export const macPasskeyBackend: PasskeyBackend = {
   },
   get: async (publicKey, context): Promise<PasskeyCeremonyResult> => {
     const { webauthn, options } = await nativeOptions(context);
+
     // WebAuthn defaults the RP ID to the caller's host; the native layer requires it.
     const result = await webauthn.getCredential(
       { ...publicKey, rpId: publicKey.rpId ?? new URL(context.origin).hostname },
       options,
     );
+
     if (!result.success) return { success: false, error: result.error };
+
     // Native allow lists cover only platform passkeys; security-key responses need checking here.
     const allowed = (Array.isArray(publicKey.allowCredentials) ? publicKey.allowCredentials : [])
       .filter((credential) => credential?.type === "public-key" && isBufferSource(credential.id))
       .map((credential) => toBase64Url(credential.id));
+
     if (allowed.length > 0 && !allowed.includes(result.data.credentialId)) {
       return { success: false, error: "NotAllowedError" };
     }
+
     return result;
   },
 };

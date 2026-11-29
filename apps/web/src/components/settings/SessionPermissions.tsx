@@ -18,6 +18,7 @@ export function SessionPermissions({
   const gt = useGT();
   const messages = useMessages();
   const session = useEnvironmentSessionState(environmentId);
+
   return connected && !session.hasError && !session.isPending && session.data?.authenticated ? (
     <div className="space-y-3 py-3 text-xs">
       <p className="text-muted-foreground">

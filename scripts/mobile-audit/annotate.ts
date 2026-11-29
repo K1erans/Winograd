@@ -36,6 +36,7 @@ const renderAnnotatedPanel = Effect.fnUntraced(function* (input: {
   readonly targetWidth: number;
 }) {
   const fs = yield* FileSystem.FileSystem;
+
   const sourceBytes = yield* fs
     .readFile(input.pngPath)
     .pipe(Effect.mapError((cause) => new MobileAuditRenderError({ path: input.pngPath, cause })));
@@ -61,14 +62,18 @@ const renderAnnotatedPanel = Effect.fnUntraced(function* (input: {
           const stroke = box.color;
           const fill = stroke === "#16a34a" ? "rgba(22,163,74,0.14)" : "rgba(239,68,68,0.16)";
           const tag = box.tag;
+
           const tagW = Math.min(
             input.targetWidth - 12,
             Math.max(46, Math.round(tag.length * 7.2 + 14)),
           );
+
           const tagH = 20;
           let tx = Math.min(input.targetWidth - tagW - 4, Math.max(4, rx));
           let ty = ry - tagH - 2;
+
           if (ty < 4) ty = Math.min(targetHeight - tagH - 4, ry + rh + 2);
+
           if (box.tagSide === "right") {
             tx = Math.min(input.targetWidth - tagW - 4, rx + rw - tagW);
           } else if (box.tagSide === "below") {
@@ -77,6 +82,7 @@ const renderAnnotatedPanel = Effect.fnUntraced(function* (input: {
             tx = Math.min(input.targetWidth - tagW - 4, rx + rw - tagW - 4);
             ty = Math.max(4, ry + Math.round((rh - tagH) / 2));
           }
+
           return [
             `<rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" rx="5" fill="${fill}" stroke="${stroke}" stroke-width="2.5" />`,
             tag
@@ -136,6 +142,7 @@ export const renderSingleAnnotatedImage = Effect.fn("mobileAudit.renderSingle")(
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const panel = yield* renderAnnotatedPanel({
     pngPath: input.pngPath,
     boxes: input.boxes,
@@ -144,6 +151,7 @@ export const renderSingleAnnotatedImage = Effect.fn("mobileAudit.renderSingle")(
     viewport: input.viewport,
     targetWidth: input.targetWidth ?? 540,
   });
+
   yield* fs
     .makeDirectory(path.dirname(input.outPath), { recursive: true })
     .pipe(Effect.mapError((cause) => new MobileAuditRenderError({ path: input.outPath, cause })));
@@ -169,6 +177,7 @@ export const renderBeforeAfterComparison = Effect.fn("mobileAudit.renderComparis
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const targetWidth = input.panelWidth ?? 540;
+
     const [left, right] = yield* Effect.all(
       [
         renderAnnotatedPanel({

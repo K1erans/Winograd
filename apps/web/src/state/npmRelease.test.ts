@@ -15,9 +15,11 @@ import { serverEnvironment } from "./server";
 vi.mock("./server", () => ({
   serverEnvironment: { npmRelease: vi.fn(), configValueAtom: vi.fn() },
 }));
+
 vi.mock("./presentation", () => ({
   environmentSummaries: { connectedEnvironmentIdsAtom: Atom.make(["first", "second"]) },
 }));
+
 vi.mock("./primaryEnvironment", () => ({
   primaryEnvironmentIdAtom: Atom.make<EnvironmentId | null>(null),
 }));
@@ -34,10 +36,9 @@ const configFor = (environmentId: EnvironmentId | null, supported = true) =>
       label: environmentId,
       platform: { os: "linux", arch: "x64" },
       serverVersion: version,
-      capabilities: {
-        repositoryIdentity: true,
-        ...(supported ? { npmReleaseLookup: true } : {}),
-      },
+      capabilities: supported
+        ? { repositoryIdentity: true, npmReleaseLookup: true }
+        : { repositoryIdentity: true },
     },
     auth: {
       policy: "loopback-browser",
@@ -64,6 +65,7 @@ function setup(supported = true) {
   vi.mocked(serverEnvironment.configValueAtom)
     .mockReset()
     .mockImplementation((environmentId) => Atom.make(configFor(environmentId, supported)));
+
   return vi.mocked(serverEnvironment.npmRelease).mockReset();
 }
 
@@ -85,6 +87,7 @@ it.effect(
       );
       registry.set(primaryEnvironmentIdAtom, first);
       const unmount = registry.mount(release);
+
       try {
         expect(
           yield* AtomRegistry.getResult(registry, release, { suspendOnWaiting: true }),
@@ -118,6 +121,7 @@ it.effect("resolves track metadata through a supporting server when there is no 
     const registry = AtomRegistry.make();
     const release = npmReleaseAtom("nightly");
     const unmount = registry.mount(release);
+
     try {
       expect(yield* AtomRegistry.getResult(registry, release, { suspendOnWaiting: true })).toEqual({
         version,
@@ -134,9 +138,11 @@ it.effect("resolves track metadata through a supporting server when there is no 
 it.effect("does not call an unsupported RPC or fetch public npm for an older primary server", () =>
   Effect.gen(function* () {
     const query = setup(false);
+
     using fetch = vi
       .spyOn(globalThis, "fetch")
       .mockRejectedValue(new Error("Unexpected browser fetch"));
+
     const registry = AtomRegistry.make();
     NodeAssert.ok(
       Atom.isWritable<EnvironmentId | null, EnvironmentId | null>(primaryEnvironmentIdAtom),
@@ -145,6 +151,7 @@ it.effect("does not call an unsupported RPC or fetch public npm for an older pri
     registry.set(primaryEnvironmentIdAtom, first);
     const release = npmReleaseAtom("latest");
     const unmount = registry.mount(release);
+
     try {
       const error = yield* AtomRegistry.getResult(registry, release).pipe(Effect.flip);
       expect(npmReleaseFailureMessage(Cause.fail(error))).toContain(

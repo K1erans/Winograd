@@ -41,6 +41,7 @@ export function DeviceAndroidFoldControls(props: {
   if (!fold?.supported || !props.visible) return null;
 
   const setAngle = (angle: number) => setView((current) => ({ ...current, angle }));
+
   const change = (posture: AndroidFoldPosture) => {
     if (busy.current || !props.enabled) return;
     busy.current = true;
@@ -49,14 +50,18 @@ export function DeviceAndroidFoldControls(props: {
     setAngle(posture === "closed" ? 0 : 180);
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 12_000);
+
     const send = (access: DeviceHubAccess) =>
       setAndroidFold(access, props.deviceId, posture, controller.signal);
+
     void send(props.access)
       .catch(async (cause: unknown) => {
         // Hub tickets expire after a few minutes, while the panel stays open much longer.
         if (!(isAndroidFoldError(cause) && cause.status === 401)) throw cause;
         const renewed = await props.renewAccess();
+
         if (!renewed || controller.signal.aborted) throw cause;
+
         return send(renewed);
       })
       .then((next) => setView({ fold: next, angle: foldAngle(next) }))

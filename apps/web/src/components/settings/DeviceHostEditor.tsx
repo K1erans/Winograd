@@ -1,5 +1,6 @@
 import { T, useGT } from "gt-react";
 import { useState } from "react";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import type { SshDeviceHostConfig } from "@t3tools/contracts";
 import { CheckIcon, ChevronDownIcon, MonitorIcon, XIcon } from "lucide-react";
@@ -88,9 +89,11 @@ function DeviceHostEditorForm({
   const input = parseDeviceHostDraft({ ...draft, label: draft.label.trim() || draft.target });
   const valid = Option.isSome(input);
   const failed = Object.values(results ?? {}).filter((check) => check.status === "failed").length;
+
   const checksOpen =
     targets.length === 1 ||
     (expandedChecks?.key === connectionKey ? expandedChecks.open : failed > 0);
+
   const checkSummary = checking
     ? gt("Checking environments…")
     : results
@@ -98,11 +101,13 @@ function DeviceHostEditorForm({
         ? gt("{failed} of {total} failed", { failed, total: targets.length })
         : gt("Connection checks passed")
       : gt("Check access before saving");
+
   return (
     <form
       className="flex min-h-0 flex-col"
       onSubmit={(event) => {
         event.preventDefault();
+
         if (Option.isSome(input) && draft.label.trim() && !busy && !checking) onSave(input.value);
       }}
     >
@@ -168,6 +173,7 @@ function DeviceHostEditorForm({
                   const identityFile = event.target.value;
                   setDraft((current) => {
                     const { identityFile: _, ...rest } = current;
+
                     return identityFile ? { ...rest, identityFile } : rest;
                   });
                 }}
@@ -188,6 +194,7 @@ function DeviceHostEditorForm({
                   const port = event.target.value;
                   setDraft((current) => {
                     const { port: _, ...rest } = current;
+
                     return port ? { ...rest, port: Number(port) } : rest;
                   });
                 }}
@@ -245,7 +252,9 @@ function DeviceHostEditorForm({
             >
               {targets.map((target) => {
                 const result = results[target.environmentId];
+
                 if (!result) return null;
+
                 return (
                   <li key={target.environmentId} className="px-3 py-2.5 text-xs">
                     <div className="flex items-center justify-between gap-3">
@@ -253,23 +262,29 @@ function DeviceHostEditorForm({
                       <span
                         className={`flex shrink-0 items-center gap-1.5 ${result.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}
                       >
-                        {result.status === "pending" ? (
-                          <>
-                            <Spinner size="xs" /> <T>Checking…</T>
-                          </>
-                        ) : result.status === "local" ? (
-                          <>
-                            <MonitorIcon className="size-3" /> <T>Already available locally</T>
-                          </>
-                        ) : result.status === "failed" ? (
-                          <>
-                            <XIcon className="size-3" />{" "}
-                            {gt("Failed", { $context: "connection check status" })}
-                          </>
-                        ) : (
-                          <>
-                            <CheckIcon className="size-3" /> <T>Connected</T>
-                          </>
+                        {Match.value(result).pipe(
+                          Match.when({ status: "pending" }, () => (
+                            <>
+                              <Spinner size="xs" /> <T>Checking…</T>
+                            </>
+                          )),
+                          Match.when({ status: "local" }, () => (
+                            <>
+                              <MonitorIcon className="size-3" /> <T>Already available locally</T>
+                            </>
+                          )),
+                          Match.when({ status: "failed" }, () => (
+                            <>
+                              <XIcon className="size-3" />{" "}
+                              {gt("Failed", { $context: "connection check status" })}
+                            </>
+                          )),
+                          Match.when({ status: "connected" }, () => (
+                            <>
+                              <CheckIcon className="size-3" /> <T>Connected</T>
+                            </>
+                          )),
+                          Match.exhaustive,
                         )}
                       </span>
                     </div>

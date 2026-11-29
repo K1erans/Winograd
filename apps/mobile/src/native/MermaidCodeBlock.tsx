@@ -15,6 +15,7 @@ import { CodeBlockFrame, CodeBlockHeaderButton } from "./CodeBlockFrame";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
 
 type Pele = typeof import("pele/lazy");
+
 type Diagram =
   | {
       readonly status: "ready";
@@ -26,9 +27,11 @@ type Diagram =
   | { readonly status: "error"; readonly reason: "render"; readonly message: string | null };
 
 let peleLoad: Promise<Pele | null> | null = null;
+
 // Each diagram type is its own chunk, so a thread with one flowchart only
 // evaluates the flowchart parser and layout.
 const typeLoads = new Map<DiagramType, Promise<boolean>>();
+
 // A message scrolled back into view reuses its settled promise, which `use`
 // reads without suspending, instead of flashing the source.
 const diagramLoads = new Map<string, Promise<Diagram>>();
@@ -36,13 +39,16 @@ const DIAGRAM_CACHE_LIMIT = 64;
 
 function loadDiagram(source: string): Promise<Diagram> {
   let load = diagramLoads.get(source);
+
   if (!load) {
     if (diagramLoads.size >= DIAGRAM_CACHE_LIMIT) {
       diagramLoads.delete(diagramLoads.keys().next().value!);
     }
+
     load = renderDiagram(source);
     diagramLoads.set(source, load);
   }
+
   return load;
 }
 
@@ -52,20 +58,26 @@ const DIAGRAM_FONT = Platform.OS === "ios" ? "Helvetica" : "sans-serif";
 async function renderDiagram(source: string): Promise<Diagram> {
   peleLoad ??= import("pele/lazy").catch(() => null);
   const pele = await peleLoad;
+
   if (!pele) {
     // Not cached, so the next mount tries again.
     peleLoad = null;
     diagramLoads.delete(source);
+
     return { status: "error", reason: "load" };
   }
+
   let type: DiagramType | null = null;
+
   try {
     type = pele.detectType(source);
   } catch {
     // An unknown type falls through to render, which reports why.
   }
+
   if (type) {
     let load = typeLoads.get(type);
+
     if (!load) {
       load = pele.load(type).then(
         () => true,
@@ -73,12 +85,15 @@ async function renderDiagram(source: string): Promise<Diagram> {
       );
       typeLoads.set(type, load);
     }
+
     if (!(await load)) {
       typeLoads.delete(type);
       diagramLoads.delete(source);
+
       return { status: "error", reason: "load" };
     }
   }
+
   try {
     const { svg, width, height } = pele.render(source, {
       links: false,
@@ -86,6 +101,7 @@ async function renderDiagram(source: string): Promise<Diagram> {
       // Keep the author's direction; a wide diagram scales down to fit instead of turning vertical.
       autoDirection: false,
     });
+
     return { status: "ready", svg, width, height };
   } catch (error) {
     return {
@@ -105,6 +121,7 @@ async function writeDiagramImage(xml: string, base64: string): Promise<string> {
   const file = new File(Paths.cache, "t3-diagrams", `${(Hash.string(xml) >>> 0).toString(36)}.png`);
   file.create({ intermediates: true, overwrite: true });
   await file.write(base64, { encoding: "base64" });
+
   return file.uri;
 }
 
@@ -138,12 +155,14 @@ function MermaidBlock(props: MermaidCodeBlockProps & { readonly diagram: Diagram
   const exportSvg = useRef<Svg>(null);
   const secondaryColor = themeColorWithAlpha(textStyle.codeColor, 0.6);
   const codeFontSize = textStyle.fontSize * 0.9;
+
   const diagramError =
     diagram?.status !== "error"
       ? null
       : diagram.reason === "load"
         ? gt("The diagram renderer failed to load.")
         : (diagram.message ?? gt("The diagram could not be rendered."));
+
   const svg =
     diagram?.status === "ready"
       ? mermaidSvgForNative(diagram.svg, {
@@ -159,13 +178,17 @@ function MermaidBlock(props: MermaidCodeBlockProps & { readonly diagram: Diagram
           "--pele-font-mono": textStyle.monoFontFamily,
         })
       : null;
+
   const exportXml =
     expansion?.status === "exporting" && svg
       ? withDiagramBackground(svg, textStyle.codeBlockBackgroundColor)
       : null;
+
   const exportTree = exportXml ? parse(exportXml) : null;
+
   const exportScale =
     diagram?.status === "ready" ? EXPORT_LONGEST_SIDE / Math.max(diagram.width, diagram.height) : 0;
+
   // In points. iOS draws the copy at its own size and the screen scale, Android at the
   // requested pixels, so the copy is laid out at the export size for both.
   const exportSize =
@@ -185,8 +208,10 @@ function MermaidBlock(props: MermaidCodeBlockProps & { readonly diagram: Diagram
         // A failed capture calls back with nothing; let the next tap try again.
         if (!base64) {
           setExpansion(null);
+
           return;
         }
+
         // iOS wraps the encoding in line feeds.
         writeDiagramImage(exportXml, base64.replace(/\s/g, "")).then(
           (uri) => setExpansion({ status: "open", uri }),

@@ -20,10 +20,12 @@ beforeEach(() => {
 it("reopens the existing panel and selects a running terminal in its split", () => {
   const panels = useRightPanelStore.getState();
   panels.openTerminal(threadRef, "terminal-1");
+
   const surfaceId = selectThreadRightPanelState(
     useRightPanelStore.getState().byThreadKey,
     threadRef,
   ).activeSurfaceId!;
+
   panels.splitTerminal(threadRef, surfaceId, "setup-install");
   panels.activateTerminal(threadRef, surfaceId, "terminal-1");
   panels.close(threadRef);

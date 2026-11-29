@@ -14,6 +14,7 @@ export function ListActionRow(
 ) {
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
   const disabled = Boolean(props.disabled || props.loading);
+
   return (
     <RowPressable
       accessibilityRole="button"

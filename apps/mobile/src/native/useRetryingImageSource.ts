@@ -16,17 +16,22 @@ export function useRetryingImageSource(resolve: MarkdownImageSourceResolver | un
     latestRef.current = resolve;
     const retries = [...retriesRef.current];
     retriesRef.current.clear();
+
     for (const retry of retries) retry();
   }, [resolve]);
 
   const enabled = resolve !== undefined;
+
   return useMemo(() => {
     if (!enabled) return undefined;
+
     return (image: MarkdownImageOccurrence) =>
       new Promise<MarkdownImageSource | undefined>((settle) => {
         const request = { href: image.url, alt: image.altText || null, title: image.title || null };
+
         const attempt = () => {
           const current = latestRef.current;
+
           if (!current) return;
           Promise.resolve()
             .then(() => current(request))
@@ -38,6 +43,7 @@ export function useRetryingImageSource(resolve: MarkdownImageSourceResolver | un
               },
             );
         };
+
         attempt();
       });
   }, [enabled]);

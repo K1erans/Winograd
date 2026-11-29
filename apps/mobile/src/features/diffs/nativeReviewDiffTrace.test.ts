@@ -1,8 +1,13 @@
+import type { File } from "expo-file-system";
 import { expect, it, vi } from "vite-plus/test";
+
+type CreateOptions = Parameters<File["create"]>[0];
+
+type WriteOptions = Parameters<File["write"]>[1];
 
 const sink = vi.hoisted(() => ({
   created: vi.fn(),
-  written: vi.fn<(line: string, options: unknown) => Promise<void>>(),
+  written: vi.fn<(line: string, options: WriteOptions) => Promise<void>>(),
   opened: vi.fn(),
 }));
 
@@ -12,10 +17,10 @@ vi.mock("expo-file-system", () => ({
     constructor(...args: unknown[]) {
       sink.opened(...args);
     }
-    create(options: unknown) {
+    create(options: CreateOptions) {
       sink.created(options);
     }
-    write(line: string, options: unknown) {
+    write(line: string, options: WriteOptions) {
       return sink.written(line, options);
     }
   },
@@ -25,6 +30,7 @@ it("leaves the filesystem untouched when Release tracing is disabled", async () 
   vi.resetModules();
   sink.opened.mockClear();
   vi.stubEnv("EXPO_PUBLIC_T3_DIFF_TRACE", "0");
+
   try {
     const { traceDiffHighlight } = await import("./nativeReviewDiffTrace");
     traceDiffHighlight("viewport-start", { rows: 80 });
@@ -37,6 +43,7 @@ it("leaves the filesystem untouched when Release tracing is disabled", async () 
 it("keeps object, function, and primitive identities stable without collisions", async () => {
   vi.resetModules();
   vi.stubEnv("EXPO_PUBLIC_T3_DIFF_TRACE", "1");
+
   try {
     const { diffHighlightTraceId } = await import("./nativeReviewDiffTrace");
     const values = [{}, {}, () => {}, () => {}, null, undefined, "file", 1, "1", false];
@@ -59,18 +66,22 @@ it("serializes appends to a retrievable file and bounds a process to 1000 events
   const finished = Promise.withResolvers<void>();
   sink.written.mockImplementation(async (line) => {
     const { seq } = JSON.parse(line);
+
     if (seq === 1) {
       firstWrite.resolve();
       await releaseFirst.promise;
     }
+
     if (seq === 1000) finished.resolve();
   });
   using warning = vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.stubEnv("EXPO_PUBLIC_T3_DIFF_TRACE", "1");
+
   try {
     const { diffHighlightTraceId, traceDiffHighlight } = await import("./nativeReviewDiffTrace");
     const request = {};
     expect(diffHighlightTraceId(request)).toBeGreaterThan(0);
+
     for (let index = 0; index < 1001; index++)
       traceDiffHighlight("viewport-start", { rows: index });
     await firstWrite.promise;

@@ -8,24 +8,45 @@ import {
   type ReactNode,
 } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, type Mock, vi } from "vite-plus/test";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import type { HighlightNativeReviewDiffVisibleRowsInput } from "./nativeReviewDiffHighlighter";
-import type { NativeReviewDiffViewProps } from "./nativeReviewDiffSurface";
+import type {
+  NativeReviewDiffDebugEvent,
+  NativeReviewDiffDebugPayload,
+  NativeReviewDiffViewProps,
+} from "./nativeReviewDiffSurface";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
 
-const mocks = vi.hoisted(() => ({
+interface SurfaceMocks {
+  registrationFailures: number;
+  tokenAccepted: boolean | undefined;
+  tokenCompletion: Promise<boolean> | null;
+  onDebug: NativeReviewDiffViewProps["onDebug"];
+  autoViewport: boolean;
+  contentResetKeyLandsLate: boolean;
+  rows: Mock;
+  tokens: Mock;
+  highlight: Mock;
+}
+
+const mocks = vi.hoisted((): SurfaceMocks => ({
   registrationFailures: 0,
-  tokenAccepted: true as boolean | undefined,
-  tokenCompletion: null as Promise<boolean> | null,
-  onDebug: undefined as NativeReviewDiffViewProps["onDebug"],
+  tokenAccepted: true,
+  tokenCompletion: null,
+  onDebug: undefined,
   autoViewport: false,
   contentResetKeyLandsLate: false,
   rows: vi.fn(),
   tokens: vi.fn(),
   highlight: vi.fn(),
 }));
+
+function debugEvent(nativeEvent: NativeReviewDiffDebugPayload): NativeReviewDiffDebugEvent {
+  // SAFETY: the surface's debug listeners only read `nativeEvent`.
+  return { nativeEvent } as NativeReviewDiffDebugEvent;
+}
 
 function RawView({
   ref: nativeRef,
@@ -34,58 +55,69 @@ function RawView({
   contentResetKey = "",
 }: NativeReviewDiffViewProps & { ref: Ref<unknown> }) {
   const [content, setContent] = useState({ resetKey: contentResetKey, rows: "" });
+
   // Native setContentResetKey clears rows unless the key is unchanged.
   const setContentResetKey = (resetKey: string) =>
     setContent((current) => (current.resetKey === resetKey ? current : { resetKey, rows: "" }));
+
   const [tokenRowIds, setTokenRowIds] = useState<string[]>([]);
+
   // Android Fabric can apply a prop update after an AsyncFunction call made later.
   if (!mocks.contentResetKeyLandsLate && content.resetKey !== contentResetKey) {
     setContentResetKey(contentResetKey);
   }
+
   useLayoutEffect(() => {
     mocks.onDebug = onDebug;
   });
   useImperativeHandle(nativeRef, () => ({
     async setRowsJson(value: string, resetKey?: string) {
       mocks.rows(value);
+
       if (mocks.registrationFailures > 0) {
         mocks.registrationFailures -= 1;
         throw new Error("Unable to find the 'T3ReviewDiffSurface' view for this native tag");
       }
+
       if (resetKey !== undefined) setContentResetKey(resetKey);
       setContent((current) => ({ ...current, rows: value }));
       setContentResetKey(contentResetKey);
+
       if (mocks.autoViewport) {
+        // SAFETY: the surface sends rows JSON serialized from NativeReviewDiffData rows.
         const decoded = JSON.parse(value) as NativeReviewDiffData["rows"];
-        onDebug?.({
-          nativeEvent: { message: "rows-decoded", rows: decoded.length },
-        } as unknown as Parameters<NonNullable<typeof onDebug>>[0]);
+        onDebug?.(debugEvent({ message: "rows-decoded", rows: decoded.length }));
+
         const index = decoded.findIndex(
           (row) => row.kind === "file" && row.fileId === initialFileId,
         );
-        onDebug?.({
-          nativeEvent: {
+
+        onDebug?.(
+          debugEvent({
             message: "visible-range",
             firstRowIndex: Math.max(0, index),
             lastRowIndex: Math.max(0, index) + 40,
             totalRows: decoded.length,
-          },
-        } as unknown as Parameters<NonNullable<typeof onDebug>>[0]);
+          }),
+        );
       }
     },
     async scrollToFile() {},
     async setTokensPatchJson(value: string) {
       mocks.tokens(value);
       const accepted = mocks.tokenCompletion ? await mocks.tokenCompletion : mocks.tokenAccepted;
+
       if (accepted === true) {
         const patch = JSON.parse(value);
         setTokenRowIds((current) => [
           ...new Set([...current, ...Object.keys(patch.tokensByRowId)]),
         ]);
       }
+
       return accepted;
     },
   }));
+
   return (
     <div data-token-rows={tokenRowIds.join(",")}>
       {content.rows ? "Rendered diff" : "Blank native surface"}
@@ -94,9 +126,11 @@ function RawView({
 }
 
 vi.mock("expo", () => ({ requireNativeView: () => RawView }));
+
 vi.mock("react-native", () => ({
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
+
 vi.mock("../../components/ui/EmptyState", () => ({
   EmptyState: ({
     title,
@@ -113,11 +147,13 @@ vi.mock("../../components/ui/EmptyState", () => ({
     </div>
   ),
 }));
+
 vi.mock("./nativeReviewDiffHighlighter", () => ({
   highlightNativeReviewDiffVisibleRows: mocks.highlight,
 }));
+
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
-  settlePromise: async (execute: () => Promise<unknown>) => {
+  settlePromise: async <A,>(execute: () => Promise<A>) => {
     try {
       return AsyncResult.success(await execute());
     } catch (error) {
@@ -126,13 +162,17 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   },
   squashAtomCommandFailure: () => "tokenization failed",
 }));
+
 vi.mock("../review/nativeReviewDiffAdapter", () => ({ createNativeReviewDiffTheme: () => ({}) }));
+
 vi.mock("../settings/appearance/useAppearanceCodeSurface", () => ({
   useAppearanceCodeSurface: () => ({ nativeReviewDiffStyle: {} }),
 }));
+
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "light", themeId: "test" }),
 }));
+
 vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
 
 import { resolveNativeReviewDiffView } from "./nativeReviewDiffSurface";
@@ -141,9 +181,11 @@ import {
   handlePullRequestDiffDebugEvent,
   pullRequestDiffInitialPosition,
 } from "../pull-requests/pullRequestDiffDebug";
+import { Match } from "effect";
 
 function setup(integrated = false) {
   vi.useFakeTimers();
+  // SAFETY: React reads this optional flag from the global object in test environments.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.registrationFailures = 0;
   mocks.tokenAccepted = true;
@@ -157,9 +199,11 @@ function setup(integrated = false) {
     .mockReset()
     .mockImplementation(async (input: HighlightNativeReviewDiffVisibleRowsInput) => {
       const rowId = `r${input.firstRowIndex}`;
+
       const tokensByRowId = input.alreadyHighlightedRowIds?.has(rowId)
         ? {}
         : { [rowId]: [{ content: "const", color: "#ff0000", fontStyle: null }] };
+
       return {
         rowCount: Object.keys(tokensByRowId).length,
         durationMs: 0,
@@ -169,15 +213,19 @@ function setup(integrated = false) {
     });
   const frames = new Map<number, FrameRequestCallback>();
   let nextFrame = 0;
+
   const requestFrame = vi
     .spyOn(globalThis, "requestAnimationFrame")
     .mockImplementation((callback) => {
       frames.set(++nextFrame, callback);
+
       return nextFrame;
     });
+
   const cancelFrame = vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation((id) => {
     if (id != null) frames.delete(id);
   });
+
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   const expo = Object.getOwnPropertyDescriptor(globalThis, "expo");
   Object.defineProperty(globalThis, "expo", {
@@ -187,13 +235,22 @@ function setup(integrated = false) {
   const NativeDiff = resolveNativeReviewDiffView()!;
   const container = document.createElement("div");
   const root = createRoot(container);
+
   let data: NativeReviewDiffData = {
     rows: Array.from({ length: 1000 }, (_, index) =>
-      index === 999
-        ? { kind: "comment", id: `r${index}`, commentText: "Original comment" }
-        : index === 900
-          ? { kind: "file", id: `r${index}`, fileId: "last-file" }
-          : { kind: "line", id: `r${index}` },
+      Match.value(index).pipe(
+        Match.when(999, () => ({
+          kind: "comment" as const,
+          id: `r${index}`,
+          commentText: "Original comment" as const,
+        })),
+        Match.when(900, () => ({
+          kind: "file" as const,
+          id: `r${index}`,
+          fileId: "last-file" as const,
+        })),
+        Match.orElse(() => ({ kind: "line" as const, id: `r${index}` })),
+      ),
     ),
     files: [],
     additions: 0,
@@ -201,8 +258,10 @@ function setup(integrated = false) {
     commentTargetsByRowId: new Map(),
     rowIdByCommentLineId: new Map(),
   };
+
   const ids: string[] = [];
   let collapsedFileIds: ReadonlyArray<string> = ids;
+
   function PullRequestDiff({ targetFileId }: { targetFileId?: string }) {
     const bridge = useNativeReviewDiffBridge({
       threadKey: null,
@@ -214,8 +273,10 @@ function setup(integrated = false) {
       selectedRowIds: ids,
       canHighlight: true,
     });
+
     const nativeView = useRef(null);
     const jumpStarted = useRef(true);
+
     const onDebug: NonNullable<NativeReviewDiffViewProps["onDebug"]> = (event) =>
       handlePullRequestDiffDebugEvent(event, {
         rowCount: data.rows.length,
@@ -231,6 +292,7 @@ function setup(integrated = false) {
         loadMore: () => {},
         onDebug: bridge.onDebug,
       });
+
     return (
       <NativeDiff
         {...bridge}
@@ -243,6 +305,7 @@ function setup(integrated = false) {
       />
     );
   }
+
   if (!integrated) {
     act(() =>
       root.render(
@@ -257,6 +320,7 @@ function setup(integrated = false) {
       ),
     );
   }
+
   return {
     container,
     async mountPullRequest(targetFileId?: string) {
@@ -294,14 +358,14 @@ function setup(integrated = false) {
     },
     async jump(firstRowIndex: number, totalRows = 1000) {
       await act(async () => {
-        mocks.onDebug?.({
-          nativeEvent: {
+        mocks.onDebug?.(
+          debugEvent({
             message: "visible-range",
             firstRowIndex,
             lastRowIndex: firstRowIndex + 40,
             totalRows,
-          },
-        } as unknown as Parameters<NonNullable<NativeReviewDiffViewProps["onDebug"]>>[0]);
+          }),
+        );
         await vi.runOnlyPendingTimersAsync();
       });
     },
@@ -320,9 +384,7 @@ function setup(integrated = false) {
     },
     decodeFailure() {
       act(() =>
-        mocks.onDebug?.({
-          nativeEvent: { message: "rows-decode-failed", error: "Decode failed" },
-        } as unknown as Parameters<NonNullable<NativeReviewDiffViewProps["onDebug"]>>[0]),
+        mocks.onDebug?.(debugEvent({ message: "rows-decode-failed", error: "Decode failed" })),
       );
     },
     [Symbol.dispose]() {
@@ -331,6 +393,7 @@ function setup(integrated = false) {
       cancelFrame.mockRestore();
       errors.mockRestore();
       vi.useRealTimers();
+
       if (expo) Object.defineProperty(globalThis, "expo", expo);
       else Reflect.deleteProperty(globalThis, "expo");
     },
@@ -406,6 +469,7 @@ it.each(["retry", "comment update"])(
 
     screen.decodeFailure();
     expect(screen.container.textContent).toContain("Could not display diff");
+
     if (recovery === "retry") await act(async () => screen.retry());
     else await screen.updateComment();
     await screen.deliverPayloads();
@@ -461,10 +525,12 @@ it("cancels stale collapse work and highlights expansion without resetting accep
   mocks.highlight.mockImplementation(async (input: HighlightNativeReviewDiffVisibleRowsInput) => {
     if (input.firstRowIndex === 400) {
       await response.promise;
+
       if (input.collapsedFileIds?.has("last-file")) {
         return { tokensByRowId: {}, rowCount: 0, retryableRowIds: [], durationMs: 0 };
       }
     }
+
     return highlight(input);
   });
   await screen.jump(400);

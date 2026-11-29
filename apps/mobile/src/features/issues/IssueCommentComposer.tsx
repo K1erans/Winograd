@@ -67,10 +67,12 @@ export function IssueCommentComposer(props: {
   const [draft, setDraft] = useState("");
   // Read by dictation and by send after an await, when the render's `draft` may be stale.
   const latestDraft = useRef(draft);
+
   const changeDraft = (text: string) => {
     latestDraft.current = text;
     setDraft(text);
   };
+
   const [selection, setSelection] = useState<ComposerEditorSelection>({ start: 0, end: 0 });
   const bodyText = useComposerTextRole();
   const textStyle = useComposerTextStyle(bodyText);
@@ -79,10 +81,12 @@ export function IssueCommentComposer(props: {
   // Animate only while typing, as the thread composer does; a restored draft lands in place.
   const compactEditor = useCompactComposerEditor(bodyText, draft, Platform.OS === "ios" && focused);
   const [contentHeight, setContentHeight] = useState(0);
+
   const twoLineEditorHeight = Math.max(
     bodyText.lineHeight * 2,
     Math.min(bodyText.lineHeight * 4, draft.length === 0 ? 0 : contentHeight),
   );
+
   const voiceInput = useVoiceInputController({
     ownerKey: props.ownerKey,
     label: props.label,
@@ -93,30 +97,38 @@ export function IssueCommentComposer(props: {
     onChangeDraftMessage: changeDraft,
     onChangeSelection: setSelection,
   });
+
   const voicePresentation = resolveVoiceComposerPresentation(
     voiceInput.state,
     voiceInput.elapsedSeconds,
   );
+
   const dictating = voicePresentation.statusKind === "active";
   const locked = props.posting || voiceInput.blocksSubmission;
   const canSend = props.blocked === null && !locked && draft.trim().length > 0;
 
   const sending = useRef(false);
+
   const flushAndSubmit = async () => {
     await editorRef.current?.flushPendingInput();
     const submitted = latestDraft.current;
+
     if (submitted.trim().length === 0) return;
     const sent = await props.onSubmit(submitted, props.audiences ? audience : undefined);
+
     if (sent && latestDraft.current === submitted) changeDraft("");
   };
+
   const send = () => {
     if (!canSend || sending.current) return Promise.resolve();
     sending.current = true;
+
     // `finally` on the promise: the React Compiler does not compile a `try` without a `catch`.
     return flushAndSubmit().finally(() => {
       sending.current = false;
     });
   };
+
   const sendButton = (
     <ComposerActionButton
       size={chrome.controlSize}
@@ -127,6 +139,7 @@ export function IssueCommentComposer(props: {
       onPress={() => void send()}
     />
   );
+
   const editor = (
     <ComposerEditor
       ref={editorRef}
@@ -161,6 +174,7 @@ export function IssueCommentComposer(props: {
       textStyle={textStyle}
     />
   );
+
   const audienceMenu = props.audiences ? (
     <Menu
       title={gt("Comment audience")}
@@ -193,6 +207,7 @@ export function IssueCommentComposer(props: {
       </View>
     </Menu>
   ) : null;
+
   const dictationStart = (
     <ComposerDictationStartAction
       size={chrome.controlSize}

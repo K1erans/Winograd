@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 const DEFAULT_POLL_INTERVAL = Duration.seconds(2);
+
 // The desktop's SIGTERM grace before it escalates to SIGKILL; a lost launcher cannot escalate.
 const DEFAULT_SHUTDOWN_GRACE = Duration.seconds(5);
 
@@ -27,9 +28,12 @@ export const awaitLauncherLoss = Effect.fn("launcherWatch.awaitLauncherLoss")(fu
   const launcherPid = options?.launcherPid ?? startupParentPid;
   const getParentPid = options?.getParentPid ?? (() => process.ppid);
   const interval = options?.interval ?? DEFAULT_POLL_INTERVAL;
+
   if (platform === "win32" || launcherPid <= 1) return yield* Effect.never;
+
   const poll: Effect.Effect<void> = Effect.suspend(() => {
     const parentPid = getParentPid();
+
     return parentPid === launcherPid
       ? Effect.flatMap(Effect.sleep(interval), () => poll)
       : Effect.logWarning("desktop launcher is gone; shutting down the backend", {
@@ -37,6 +41,7 @@ export const awaitLauncherLoss = Effect.fn("launcherWatch.awaitLauncherLoss")(fu
           parentPid,
         });
   });
+
   return yield* poll;
 });
 

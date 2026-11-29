@@ -4,19 +4,28 @@ import { userEvent } from "vite-plus/test/browser";
 
 const persisted = vi.hoisted(() => ({ title: "" }));
 const openMenu = vi.hoisted(() => vi.fn());
+
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => true,
   readEnvironmentScope: () => true,
 }));
-vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useOrchestrationCommand: (() =>
-    async ({ input }: { input: { title: string } }) => {
-      persisted.title = input.title;
-      return { _tag: "Success" };
-    }) as never,
-}));
+
+vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => {
+  const { AsyncResult } = await import("effect/reactivity");
+
+  return {
+    ...(await importOriginal()),
+    // SAFETY: the header only sends a title and awaits a successful result.
+    useOrchestrationCommand: (() =>
+      async ({ input }: { input: { title: string } }) => {
+        persisted.title = input.title;
+
+        return AsyncResult.success(undefined);
+      }) as never,
+  };
+});
+
 vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
   useThreadActionMenu: () => ({ openMenu, closeMenu: () => {}, readMenu: () => null }),
 }));
@@ -54,6 +63,7 @@ it.each(["blur", "Enter"] as const)(
 
     persisted.title = "Fix login redirect";
     await screen.rerender(header(persisted.title));
+
     if (finish === "Enter") await userEvent.keyboard("{Enter}");
     else await screen.getByText("Outside rename").click();
 
@@ -90,13 +100,17 @@ it("keeps the Escape that cancels a rename from also reaching window shortcuts",
 
   // The thread find bar closes from a window keydown listener that skips handled events.
   const windowEscapes: boolean[] = [];
+
   const recordEscape = (event: KeyboardEvent) => {
     if (event.key === "Escape") windowEscapes.push(event.defaultPrevented);
   };
+
   window.addEventListener("keydown", recordEscape);
+
   using _listener = {
     [Symbol.dispose]: () => window.removeEventListener("keydown", recordEscape),
   };
+
   await userEvent.keyboard("{Escape}");
 
   await expect.element(input).not.toBeInTheDocument();

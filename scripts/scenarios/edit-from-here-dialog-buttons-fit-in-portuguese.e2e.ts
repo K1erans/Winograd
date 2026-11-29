@@ -29,29 +29,36 @@ test(
     // Measure and capture the settled dialog, not its entrance animation.
     await browser.evaluate(() => {
       const popup = document.querySelector('[data-slot="alert-dialog-popup"]');
+
       for (const animation of popup?.getAnimations({ subtree: true }) ?? []) {
         if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
       }
+
       return null;
     });
 
     const footer = await browser.evaluate(() => {
       const popup = document.querySelector<HTMLElement>('[data-slot="alert-dialog-popup"]');
+
       if (!popup) return null;
       const dialog = popup.getBoundingClientRect();
+
       const buttons = [
         ...popup.querySelectorAll<HTMLElement>('[data-slot="alert-dialog-footer"] button'),
       ];
+
       return {
         labels: buttons.map((button) => button.textContent?.trim() ?? ""),
-        outside: buttons
-          .filter((button) => {
-            const box = button.getBoundingClientRect();
-            return box.left < dialog.left - 1 || box.right > dialog.right + 1;
-          })
-          .map((button) => button.textContent?.trim() ?? ""),
+        outside: buttons.flatMap((button) => {
+          const box = button.getBoundingClientRect();
+
+          return box.left < dialog.left - 1 || box.right > dialog.right + 1
+            ? [button.textContent?.trim() ?? ""]
+            : [];
+        }),
       };
     });
+
     await app.screenshot("edit-from-here-dialog-in-portuguese");
     expect(footer?.labels, "The footer holds the three revert choices").toEqual([
       "Cancelar",

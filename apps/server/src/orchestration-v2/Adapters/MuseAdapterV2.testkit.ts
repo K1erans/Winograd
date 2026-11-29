@@ -27,6 +27,7 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
 import { materializeReplayTranscriptWorkspace } from "@t3tools/provider-testing/replayTranscript";
 import { makeMuseAdapterV2 } from "@t3tools/provider-muse/server";
+import { Predicate } from "effect";
 
 export const MUSE_PROVIDER_KIND = "muse";
 export const MUSE_MSP_REPLAY_PROTOCOL = "muse.msp-jsonl";
@@ -42,7 +43,9 @@ const MuseReplayTranscript = Schema.Struct({
   }),
   entries: Schema.Array(ProviderReplayEntry),
 });
+
 type MuseReplayTranscript = typeof MuseReplayTranscript.Type;
+
 const decodeMuseReplayTranscript = Schema.decodeUnknownEffect(MuseReplayTranscript);
 
 class MuseReplayTranscriptDecodeError extends Schema.TaggedError<MuseReplayTranscriptDecodeError>()(
@@ -83,12 +86,45 @@ class MuseReplayIncompleteError extends Schema.TaggedError<MuseReplayIncompleteE
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+/** A recorded or written replay value: JSON, plus `undefined` for fields a frame omits. */
+type ReplayValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | ReadonlyArray<ReplayValue>
+  | ReplayFields;
+
+interface ReplayFields {
+  readonly [key: string]: ReplayValue;
 }
 
-function replayValueMatches(expected: unknown, actual: unknown): boolean {
+// Replay frames come from JSON lines, so only the outer layer is checked; nested values are checked as they are read.
+function isReplayValue(value: unknown): value is ReplayValue {
+  return (
+    value === null ||
+    value === undefined ||
+    Predicate.isString(value) ||
+    Predicate.isNumber(value) ||
+    Predicate.isBoolean(value) ||
+    Predicate.isObjectOrArray(value)
+  );
+}
+
+function entryFrame(
+  entry: Exclude<ProviderReplayEntryType, { readonly type: "runtime_exit" }>,
+): ReplayValue {
+  return isReplayValue(entry.frame) ? entry.frame : undefined;
+}
+
+function isRecord(value: ReplayValue): value is ReplayFields {
+  return Predicate.isObject(value);
+}
+
+function replayValueMatches(expected: ReplayValue, actual: ReplayValue): boolean {
   if (expected === MUSE_REPLAY_ANY) return true;
+
   if (Array.isArray(expected)) {
     return (
       Array.isArray(actual) &&
@@ -96,22 +132,26 @@ function replayValueMatches(expected: unknown, actual: unknown): boolean {
       expected.every((entry, index) => replayValueMatches(entry, actual[index]))
     );
   }
+
   if (isRecord(expected)) {
     if (!isRecord(actual)) return false;
     const keys = new Set([...Object.keys(expected), ...Object.keys(actual)]);
+
     return [...keys].every((key) => replayValueMatches(expected[key], actual[key]));
   }
+
   return Object.is(expected, actual);
 }
 
-function clientRequestId(frame: unknown): number | undefined {
-  return isRecord(frame) && typeof frame.method === "string" && typeof frame.id === "number"
+function clientRequestId(frame: ReplayValue): number | undefined {
+  return isRecord(frame) && Predicate.isString(frame.method) && Predicate.isNumber(frame.id)
     ? frame.id
     : undefined;
 }
 
-function withRequestId(expected: unknown, actual: unknown): unknown {
+function withRequestId(expected: ReplayValue, actual: ReplayValue): ReplayValue {
   const actualId = clientRequestId(actual);
+
   return isRecord(expected) && clientRequestId(expected) !== undefined && actualId !== undefined
     ? { ...expected, id: actualId }
     : expected;
@@ -119,19 +159,25 @@ function withRequestId(expected: unknown, actual: unknown): unknown {
 
 /** A write may not match past one of these: it would be a turn early. */
 function startsTurn(entry: ProviderReplayEntryType): boolean {
-  if (entry.type !== "expect_outbound" || !isRecord(entry.frame)) return false;
-  const method = entry.frame.method ?? entry.frame.type;
+  if (entry.type !== "expect_outbound") return false;
+  const frame = entryFrame(entry);
+
+  if (!isRecord(frame)) return false;
+  const method = frame.method ?? frame.type;
+
   return method === "turn/start" || method === "session/compact" || method === "host_start";
 }
 
 function entryHost(entry: ProviderReplayEntryType): number {
   const label = entry.type === "runtime_exit" ? undefined : entry.label;
   const match = label === undefined ? null : /@h(\d+)$/u.exec(label);
+
   return match === null ? 1 : Number(match[1]);
 }
 
 function entryLabel(entry: ProviderReplayEntryType | undefined): string | undefined {
   if (entry === undefined) return undefined;
+
   return entry.type === "runtime_exit" ? "runtime_exit" : (entry.label ?? entry.type);
 }
 
@@ -141,8 +187,9 @@ export function museRecordLabel(
   requestMethods: ReadonlyMap<unknown, string>,
   host: number,
 ): string | undefined {
-  if (!isRecord(frame)) return undefined;
-  const method = typeof frame.method === "string" ? frame.method : undefined;
+  if (!isReplayValue(frame) || !isRecord(frame)) return undefined;
+  const method = Predicate.isString(frame.method) ? frame.method : undefined;
+
   const base =
     frame.type === "host_start"
       ? "host_start"
@@ -153,6 +200,7 @@ export function museRecordLabel(
         : requestMethods.has(frame.id)
           ? `${direction === "emit_inbound" ? "response" : "reply"}:${requestMethods.get(frame.id)}`
           : undefined;
+
   return base === undefined || host === 1 ? base : `${base}@h${host}`;
 }
 
@@ -164,6 +212,7 @@ class LineQueue implements AsyncIterable<string> {
   push(line: string): void {
     if (this.ended) return;
     const waiting = this.waiting;
+
     if (waiting) {
       this.waiting = undefined;
       waiting({ value: line, done: false });
@@ -180,8 +229,11 @@ class LineQueue implements AsyncIterable<string> {
     return {
       next: () => {
         const line = this.lines.shift();
+
         if (line !== undefined) return Promise.resolve({ value: line, done: false });
+
         if (this.ended) return Promise.resolve({ value: undefined, done: true });
+
         return new Promise((resolve) => {
           this.waiting = resolve;
         });
@@ -203,9 +255,10 @@ interface MuseReplayHost {
 /** Adapter fibers can reorder stdin writes; hold matches within the turn until reached, and fail unmatched writes. */
 class MuseReplayController {
   private cursor = 0;
-  private failure: unknown = null;
+  private failure: MuseReplayMismatchError | null = null;
   private readonly consumed = new Set<number>();
-  private readonly held: Array<{ readonly host: MuseReplayHost; readonly actual: unknown }> = [];
+  private readonly held: Array<{ readonly host: MuseReplayHost; readonly actual: ReplayValue }> =
+    [];
   private readonly hosts: Array<MuseReplayHost> = [];
   private readonly transcript: MuseReplayTranscript;
 
@@ -215,11 +268,13 @@ class MuseReplayController {
 
   spawn(args: ReadonlyArray<string>): MuseReplayHost {
     let exit = () => {};
+
     const exited = new Promise<{ readonly code: number | null; readonly signal: null }>(
       (resolve) => {
         exit = () => resolve({ code: 0, signal: null });
       },
     );
+
     const host: MuseReplayHost = {
       ordinal: this.hosts.length + 1,
       incoming: new LineQueue(),
@@ -229,32 +284,39 @@ class MuseReplayController {
       exit,
       open: true,
     };
+
     this.hosts.push(host);
     this.receive(host, { type: "host_start", args: [...args] });
+
     return host;
   }
 
   mint(host: MuseReplayHost): string {
     const id = host.minted.shift();
+
     if (id === undefined) {
       throw new Error(`Muse replay host ${host.ordinal} minted more ids than were recorded.`);
     }
+
     return id;
   }
 
-  receive(host: MuseReplayHost, actual: unknown): void {
+  receive(host: MuseReplayHost, actual: ReplayValue): void {
     if (this.failure !== null) return;
     const entries = this.transcript.entries;
     let possible = false;
+
     for (let index = this.cursor; index < entries.length && !possible; index += 1) {
       const entry = entries[index]!;
       const pending = entry.type === "expect_outbound" && !this.consumed.has(index);
       possible =
         pending &&
         entryHost(entry) === host.ordinal &&
-        replayValueMatches(withRequestId(entry.frame, actual), actual);
+        replayValueMatches(withRequestId(entryFrame(entry), actual), actual);
+
       if (!possible && pending && startsTurn(entry)) break;
     }
+
     if (!possible) {
       this.fail(
         new MuseReplayMismatchError({
@@ -265,8 +327,10 @@ class MuseReplayController {
           actual,
         }),
       );
+
       return;
     }
+
     this.held.push({ host, actual });
     this.advance();
   }
@@ -279,21 +343,32 @@ class MuseReplayController {
 
   assertComplete(): void {
     if (this.failure !== null) throw this.failure;
+
     if (this.cursor !== this.transcript.entries.length || this.held.length > 0) {
       const nextLabel = entryLabel(this.transcript.entries[this.cursor]);
-      throw new MuseReplayIncompleteError({
-        scenario: this.transcript.scenario,
-        cursor: this.cursor,
-        remaining: this.transcript.entries.length - this.cursor,
-        ...(nextLabel === undefined ? {} : { nextLabel }),
-      });
+      throw new MuseReplayIncompleteError(
+        nextLabel === undefined
+          ? {
+              scenario: this.transcript.scenario,
+              cursor: this.cursor,
+              remaining: this.transcript.entries.length - this.cursor,
+            }
+          : {
+              scenario: this.transcript.scenario,
+              cursor: this.cursor,
+              remaining: this.transcript.entries.length - this.cursor,
+              nextLabel,
+            },
+      );
     }
   }
 
   private advance(): void {
     let progressed = true;
+
     while (progressed && this.failure === null) {
       progressed = this.drainInbound();
+
       for (const [heldIndex, write] of this.held.entries()) {
         if (this.consumePending(write.host, write.actual)) {
           this.held.splice(heldIndex, 1);
@@ -304,57 +379,78 @@ class MuseReplayController {
     }
   }
 
-  private consumePending(host: MuseReplayHost, actual: unknown): boolean {
+  private consumePending(host: MuseReplayHost, actual: ReplayValue): boolean {
     const entries = this.transcript.entries;
+
     for (let index = this.cursor; index < entries.length; index += 1) {
       const entry = entries[index]!;
+
       if (entry.type !== "expect_outbound") return false;
+
       if (this.consumed.has(index) || entryHost(entry) !== host.ordinal) continue;
-      if (!replayValueMatches(withRequestId(entry.frame, actual), actual)) continue;
-      const recordedId = clientRequestId(entry.frame);
+
+      const frame = entryFrame(entry);
+
+      if (!replayValueMatches(withRequestId(frame, actual), actual)) continue;
+      const recordedId = clientRequestId(frame);
       const actualId = clientRequestId(actual);
+
       if (recordedId !== undefined && actualId !== undefined) host.ids.set(recordedId, actualId);
       this.consumed.add(index);
+
       while (this.consumed.has(this.cursor)) this.cursor += 1;
+
       return true;
     }
+
     return false;
   }
 
   private drainInbound(): boolean {
     let emitted = false;
+
     while (this.failure === null) {
       const entry = this.transcript.entries[this.cursor];
+
       if (entry?.type === "runtime_exit") {
         this.cursor += 1;
         emitted = true;
         const host = this.hosts.at(-1);
+
         if (host !== undefined) this.close(host);
         continue;
       }
+
       if (entry?.type !== "emit_inbound") return emitted;
       const host = this.hosts[entryHost(entry) - 1];
+
       if (host === undefined) return emitted;
       this.cursor += 1;
       emitted = true;
+
       // Output a host wrote after T3 released it was never observed.
       if (!host.open) continue;
-      const frame = entry.frame;
+      const frame = entryFrame(entry);
+
       // Responses carry the client's request id; server requests carry their own.
       const reboundId =
-        isRecord(frame) && frame.method === undefined && typeof frame.id === "number"
+        isRecord(frame) && frame.method === undefined && Predicate.isNumber(frame.id)
           ? host.ids.get(frame.id)
           : undefined;
+
       const rebound =
         isRecord(frame) && reboundId !== undefined ? { ...frame, id: reboundId } : frame;
+
       host.incoming.push(`${JSON.stringify(rebound)}\n`);
     }
+
     return emitted;
   }
 
-  private fail(cause: unknown): void {
+  private fail(cause: MuseReplayMismatchError): void {
     if (this.failure !== null) return;
     this.failure = cause;
+
     for (const host of this.hosts) host.incoming.end();
   }
 }
@@ -370,14 +466,16 @@ export async function connectMuseTransport(input: {
     input.transport,
     input.mintCommandId ? { mintCommandId: input.mintCommandId } : {},
   );
+
   const result = await connection.request("initialize", museInitializeParams(input.readOnly));
   connection.notify("initialized");
   const granted = result.grantedCapabilities;
+
   return {
     connection,
     initializeResult: {
       grantedCapabilities: Array.isArray(granted)
-        ? granted.filter((capability) => typeof capability === "string")
+        ? granted.filter((capability) => Predicate.isString(capability))
         : [],
     },
     exited: input.exited,
@@ -388,6 +486,7 @@ export async function connectMuseTransport(input: {
 function makeReplayCreateHost(controller: MuseReplayController) {
   return async (options: MuseSdkHostOptions): Promise<MuseSdkHost> => {
     const host = controller.spawn(museServeArgs(options));
+
     return connectMuseTransport({
       transport: {
         incoming: host.incoming,
@@ -443,20 +542,24 @@ export const materializeMuseReplayWorkspace = Effect.fn("materializeMuseReplayWo
       Effect.flatMap((fs) => fs.realPath(workspace)),
       Effect.provide(NodeServices.layer),
     );
+
     const plain = materializeReplayTranscriptWorkspace(transcript, canonical);
+
     const turnStarts = materializeReplayTranscriptWorkspace(
       transcript,
       yield* museWorkspaceRoot(canonical),
     );
+
     return {
       ...plain,
-      entries: plain.entries.map((entry, index) =>
-        entry.type === "expect_outbound" &&
-        isRecord(entry.frame) &&
-        entry.frame.method === "turn/start"
+      entries: plain.entries.map((entry, index) => {
+        if (entry.type !== "expect_outbound") return entry;
+        const frame = entryFrame(entry);
+
+        return isRecord(frame) && frame.method === "turn/start"
           ? turnStarts.entries[index]!
-          : entry,
-      ),
+          : entry;
+      }),
     };
   },
 );
@@ -477,6 +580,7 @@ export const MuseOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness<
       Effect.gen(function* () {
         const controller = new MuseReplayController(transcript);
         yield* Effect.addFinalizer(() => Effect.sync(() => controller.assertComplete()));
+
         return layer({
           scenario: transcript.scenario,
           createHost: makeReplayCreateHost(controller),

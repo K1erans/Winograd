@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { Predicate } from "effect";
 
 /** The thread composer's card, floating over the issue's timeline, with a comment as its message. */
 export function IssueCommentComposer({
@@ -36,15 +37,18 @@ export function IssueCommentComposer({
   const [audience, setAudience] = useState<IssueCommentAudience>("internal");
   // Read at send: a send queued behind dictation goes out with the audience shown then.
   const latestAudience = useRef(audience);
+
   const changeAudience = (value: IssueCommentAudience) => {
     latestAudience.current = value;
     setAudience(value);
   };
+
   const [body, setBody] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const comment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
   const locked = blocked !== null || submitting;
+
   const speech = useTextFieldSpeech({
     environmentId,
     projectId: reference.projectId,
@@ -58,16 +62,17 @@ export function IssueCommentComposer({
   const submit = async (text: string) => {
     if (text.trim().length === 0 || locked) return;
     setSubmitting(true);
+
     const result = await comment({
       environmentId,
-      input: {
-        ...reference,
-        body: text,
-        ...(audiences ? { audience: latestAudience.current } : {}),
-      },
+      input: audiences
+        ? { ...reference, body: text, audience: latestAudience.current }
+        : { ...reference, body: text },
     });
+
     setSubmitting(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       toastManager.add({
         type: "error",
         title: m(msg("The comment could not be posted")),
@@ -76,11 +81,15 @@ export function IssueCommentComposer({
           m(msg("The tracker refused it.")),
         ),
       });
+
       return;
     }
+
     setBody("");
   };
+
   const submitAfterDictation = () => speech.submitAfterDictation((text) => void submit(text));
+
   const submitDisabled =
     speech.preparing || (body.trim().length === 0 && !speech.blocksSubmission) || locked;
 
@@ -114,8 +123,10 @@ export function IssueCommentComposer({
               onChange={(event) => setBody(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
                 if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
                   event.preventDefault();
+
                   if (!event.repeat) submitAfterDictation();
                 }
               }}

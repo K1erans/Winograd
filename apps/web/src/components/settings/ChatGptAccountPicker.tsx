@@ -35,12 +35,14 @@ export function ChatGptAccountPicker({
   const gt = useGT();
   const profiles = methods.filter((method) => method.id.startsWith("chatgpt-profile:"));
   const [selection, setSelection] = useState<string | null>(null);
+
   const selectedMethodId =
     selection === "chatgpt-change-account"
       ? selection
       : (profiles.find((profile) => profile.id === selection)?.id ??
         profiles[0]?.id ??
         "chatgpt-change-account");
+
   return (
     <Dialog
       open={open}

@@ -29,10 +29,12 @@ export function SourceControlAppAccessNotice(props: {
   const appSignIn = definition?.credentials?.appSignIn;
   const host = (props.host ?? definition?.publicHost ?? "").toLowerCase();
   const settings = presentation?.serverConfig?.settings;
+
   const signedIn =
     definition !== undefined &&
     settings !== undefined &&
     (readHostCredentialSettings(settings, definition.kind).signIns[host] ?? "").length > 0;
+
   const access = useEnvironmentQuery(
     definition !== undefined && appSignIn?.hosts.includes(host) && signedIn
       ? sourceControlEnvironment.appAccess({
@@ -41,6 +43,7 @@ export function SourceControlAppAccessNotice(props: {
         })
       : null,
   );
+
   if (appSignIn === undefined || access.data?.status !== "not-covered") return null;
   const owner = props.repository.split("/")[0] ?? props.repository;
 

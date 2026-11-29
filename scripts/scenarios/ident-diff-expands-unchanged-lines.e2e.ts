@@ -17,6 +17,7 @@ test(
       ".gitattributes": "notes.txt ident\n",
       "notes.txt": `$Id$\n${LINES.join("\n")}\n`,
     });
+
     const notes = `${project}/notes.txt`;
     // Checkout smudges `$Id$` to `$Id: <blob> $`; then edit a line inside its hunk.
     await runPromise(
@@ -39,16 +40,20 @@ test(
           ),
         ),
       );
+
     const expandBelowHunk = () =>
       browser.evaluate(() => {
         for (const host of document.querySelectorAll("*")) {
           const buttons = host.shadowRoot?.querySelectorAll<HTMLElement>("[data-expand-button]");
           const last = buttons?.[buttons.length - 1];
+
           if (last) {
             last.click();
+
             return true;
           }
         }
+
         return false;
       });
 

@@ -11,10 +11,15 @@ export function formatAppDisplayName(input: {
   return `${input.baseName} (${input.stageLabel})`;
 }
 
+const HOSTED_APP_CHANNEL_LABELS = new Map([
+  ["nightly", "Nightly"],
+  ["latest", "Latest"],
+]);
+
 export function resolveHostedAppChannelLabel(channel: string | null | undefined): string | null {
   const normalized = channel?.trim().toLowerCase();
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel name, part of the product name
-  return normalized === "nightly" ? "Nightly" : normalized === "latest" ? "Latest" : null;
+
+  return normalized === undefined ? null : (HOSTED_APP_CHANNEL_LABELS.get(normalized) ?? null);
 }
 
 /** Stage label of a web build. vite.config.ts stamps it into index.html's title too. */
@@ -69,17 +74,21 @@ export function resolveWindowTitle(input: {
 }): string {
   const threadTitle = input.threadTitle?.trim() ?? "";
   const status = input.screenReader?.threadStatus;
+
   if (threadTitle === "") {
     return status ? `${status}: ${input.appDisplayName}` : input.appDisplayName;
   }
 
   const projectTitle = input.projectTitle?.trim() ?? "";
+
   const context =
     projectTitle === ""
       ? threadTitle
       : input.screenReader
         ? `${threadTitle} - ${projectTitle}`
         : `${projectTitle} / ${threadTitle}`;
+
   const title = status ? `${status}: ${context}` : context;
+
   return input.desktop ? title : `${title} - ${input.appDisplayName}`;
 }

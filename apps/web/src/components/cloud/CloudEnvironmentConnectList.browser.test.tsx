@@ -6,12 +6,15 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
 
-const testState = vi.hoisted(() => ({
-  discovered: [] as Array<Discovery.RelayDiscoveredEnvironment>,
-}));
+interface TestState {
+  discovered: Array<Discovery.RelayDiscoveredEnvironment>;
+}
+
+const testState = vi.hoisted((): TestState => ({ discovered: [] }));
 
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
+  // SAFETY: the rows read only environments, refreshing, offline and error from discovery.
   useRelayEnvironmentDiscovery: (() => ({
     environments: new Map(
       testState.discovered.map((environment) => [
@@ -24,10 +27,16 @@ vi.mock(import("~/state/environments"), async (original) => ({
     error: Option.none(),
   })) as never,
 }));
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: (() => () => Promise.resolve({ _tag: "Success" })) as never,
-}));
+
+vi.mock(import("~/state/use-atom-command"), async (original) => {
+  const { AsyncResult } = await import("effect/reactivity");
+
+  return {
+    ...(await original()),
+    // SAFETY: the rows only await the command and check for success.
+    useAtomCommand: (() => () => Promise.resolve(AsyncResult.success(undefined))) as never,
+  };
+});
 
 import { CloudEnvironmentConnectRows } from "./CloudEnvironmentConnectList";
 
@@ -77,6 +86,7 @@ describe("CloudEnvironmentConnectRows", () => {
       discovered(wslEnvironmentId, "Ubuntu (WSL)"),
       discovered(laptopEnvironmentId, "Laptop"),
     ]);
+
     await using screen = await render(
       <CloudEnvironmentConnectRows
         primaryEnvironmentId={primaryEnvironmentId}
@@ -97,6 +107,7 @@ describe("CloudEnvironmentConnectRows", () => {
       discovered(primaryEnvironmentId, "This PC"),
       discovered(wslEnvironmentId, "Ubuntu (WSL)"),
     ]);
+
     await using screen = await render(
       <CloudEnvironmentConnectRows
         primaryEnvironmentId={primaryEnvironmentId}

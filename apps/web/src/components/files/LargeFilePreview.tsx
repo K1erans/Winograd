@@ -35,6 +35,7 @@ export default function LargeFilePreview(props: {
   readonly wordWrap: boolean;
 }) {
   const plain = props.delimiter !== null || props.sizeBytes > FULL_TEXT_MAX_BYTES;
+
   return plain ? <PlainViewer {...props} /> : <FullTextPreview {...props} />;
 }
 
@@ -44,8 +45,10 @@ const HIGHLIGHT_MAX_LINES = DEFAULT_TOKENIZE_MAX_LENGTH;
 /** Estimates the whole file's lines from the preview, so highlighting is decided once. */
 function estimatedLines(preview: string, sizeBytes: number): number {
   let lines = 1;
+
   for (let index = preview.indexOf("\n"); index !== -1; index = preview.indexOf("\n", index + 1))
     lines += 1;
+
   return (lines / Math.max(1, new TextEncoder().encode(preview).length)) * sizeBytes;
 }
 
@@ -53,7 +56,9 @@ function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
   const file = useFullFileText(props.src, props.preview);
   // Deciding from the full text would highlight the preview, then drop it once the file arrives.
   const highlight = estimatedLines(props.preview, props.sizeBytes) <= HIGHLIGHT_MAX_LINES;
+
   if (file === "too-large" || file === "failed") return <PlainViewer {...props} />;
+
   return (
     <>
       <CopyText copyContents={props.copyContents} text={file.done ? file.text : null} />
@@ -104,6 +109,7 @@ function CopyText(props: {
         : Promise.resolve(text),
     [text, gt],
   );
+
   return null;
 }
 

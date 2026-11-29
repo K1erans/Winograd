@@ -165,7 +165,9 @@ export function composerCommandKeyHandler(input: {
     if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) {
       return false;
     }
+
     if (pendingUserInputs.length > 0) return false;
+
     if (
       composerImagesRef.current.length > 0 ||
       composerFilesRef.current.length > 0 ||
@@ -175,15 +177,20 @@ export function composerCommandKeyHandler(input: {
     ) {
       return false;
     }
+
     const recalled = promptHistoryPositionRef.current;
     const position = recalled?.targetKey === promptHistoryTargetKey ? recalled.position : null;
+
     if (position === null && promptRef.current.length > 0) {
       return false;
     }
+
     const editor = composerEditorRef.current;
+
     if (!editor?.isCaretOnVisualEdge(direction === "backward" ? "start" : "end")) {
       return false;
     }
+
     const step = stepComposerPromptHistory({
       direction,
       // Built on the keypress, not per render: the timeline changes on every streamed delta.
@@ -193,11 +200,13 @@ export function composerCommandKeyHandler(input: {
       position,
       currentPrompt: promptRef.current,
     });
+
     if (!step) return false;
     promptHistoryPositionRef.current = step.position
       ? { targetKey: promptHistoryTargetKey, position: step.position }
       : null;
     replacePromptFromHistory(step.prompt, step.mentions);
+
     return true;
   };
 
@@ -208,10 +217,13 @@ export function composerCommandKeyHandler(input: {
     if (isLiteralPendingAnswer || event.isComposing) return false;
     const selection = composerEditorRef.current?.readSelectionRange();
     const snapshot = readComposerSnapshot();
+
     if (!selection || selection.start !== selection.end || snapshot.value !== promptRef.current) {
       return false;
     }
+
     const edit = listEdit(snapshot.value, selection.start, selection.end);
+
     return (
       edit !== null &&
       applyPromptReplacement(edit.start, edit.end, edit.replacement, {
@@ -231,21 +243,29 @@ export function composerCommandKeyHandler(input: {
       sendShortcut,
       prompt: promptRef.current,
     });
+
     if (key === "Tab" && event.shiftKey && submissionIntent === null) {
       return applyListEdit(event, listOutdentForTab);
     }
+
     const { trigger } = resolveActiveComposerTrigger();
     const menuIsActive = !isLiteralPendingAnswer && trigger !== null;
+
     if (key === "Escape") {
       if (event.isComposing || event.keyCode === 229) return false;
+
       if (!menuIsActive && promptSuggestion !== null && promptRef.current.length === 0) {
         dismissPromptSuggestion();
+
         return true;
       }
+
       if (!menuIsActive) return false;
       dismissComposerTrigger(trigger);
+
       return true;
     }
+
     if (
       menuIsActive &&
       !event.shiftKey &&
@@ -253,20 +273,28 @@ export function composerCommandKeyHandler(input: {
     ) {
       const currentItems = composerMenuItemsRef.current;
       const selectedItem = activeComposerMenuItemRef.current ?? currentItems[0];
+
       if (key === "ArrowDown" && currentItems.length > 0) {
         nudgeComposerMenuHighlight("ArrowDown");
+
         return true;
       }
+
       if (key === "ArrowUp" && currentItems.length > 0) {
         nudgeComposerMenuHighlight("ArrowUp");
+
         return true;
       }
+
       if ((key === "Enter" || key === "Tab") && selectedItem) {
         onSelectComposerItem(selectedItem);
+
         return true;
       }
     }
+
     const acceptedSuggestion = promptSuggestionToAccept(promptSuggestion, promptRef.current);
+
     if (
       key === "Tab" &&
       acceptedSuggestion !== null &&
@@ -281,9 +309,11 @@ export function composerCommandKeyHandler(input: {
       // The typing guard must see this draft, so an approval that lands next is not answered with it.
       return applyPromptReplacement(0, 0, acceptedSuggestion);
     }
+
     if ((key === "ArrowUp" || key === "ArrowDown") && submissionIntent === null) {
       return navigatePromptHistory(key === "ArrowUp" ? "backward" : "forward", event);
     }
+
     if (submissionIntent) {
       submitComposer(
         undefined,
@@ -295,12 +325,16 @@ export function composerCommandKeyHandler(input: {
         }),
         submissionIntent,
       );
+
       return true;
     }
+
     if (key === "Enter" && isTaskItem) return false;
+
     if (key === "Enter" || (key === "Tab" && !event.shiftKey)) {
       return applyListEdit(event, key === "Enter" ? listContinuationForEnter : listIndentForTab);
     }
+
     return false;
   };
 

@@ -25,7 +25,9 @@ const dialog = (
 function frameAndCard() {
   const frame = document.querySelector<HTMLIFrameElement>('[role="dialog"] iframe')!;
   let card = frame.parentElement!;
+
   while (getComputedStyle(card).overflowY !== "auto") card = card.parentElement!;
+
   return { frame, card };
 }
 
@@ -59,16 +61,20 @@ it("zooms by reflowing the page to the card's width instead of overflowing it", 
   const { frame, card } = frameAndCard();
   await reportHeight(frame, 300);
   const contentWidth = frame.getBoundingClientRect().width;
+
   for (let step = 0; step < 4; step += 1) {
     await userEvent.click(page.getByRole("button", { name: "Zoom in" }));
   }
+
   expect(frame.getBoundingClientRect().width).toBeCloseTo(contentWidth, 0);
   expect(frame.getBoundingClientRect().height).toBe(600);
   expect(card.scrollWidth).toBe(card.clientWidth);
   await userEvent.click(page.getByRole("button", { name: "Reset zoom" }));
+
   for (let step = 0; step < 2; step += 1) {
     await userEvent.click(page.getByRole("button", { name: "Zoom out" }));
   }
+
   expect(frame.getBoundingClientRect().width).toBeCloseTo(contentWidth, 0);
   expect(frame.getBoundingClientRect().height).toBe(150);
 });

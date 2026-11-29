@@ -5,6 +5,7 @@ import { ScheduledTasksSettings } from "../components/settings/ScheduledTasksSet
 
 function SettingsScheduledTasksRoute() {
   const target = Route.useSearch();
+
   return <ScheduledTasksSettings {...target} />;
 }
 

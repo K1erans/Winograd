@@ -7,9 +7,11 @@ import type { NumberFieldProps } from "./NumberField.types";
 
 export function NumberField(props: NumberFieldProps) {
   const gt = useGT();
+
   const adjust = (amount: number) => {
     if (props.disabled) return;
     const next = Math.max(props.min, Math.min(props.max, props.value + amount));
+
     if (next !== props.value) props.onValueChange(next);
   };
 

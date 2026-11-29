@@ -16,9 +16,11 @@ it.effect("isolates cooldowns for verified credentials on the same host", () =>
     yield* limits
       .check(github)
       .pipe(Effect.provideService(SourceControlRateLimit.CredentialScope, "second"));
+
     const error = yield* limits
       .check(github)
       .pipe(Effect.provideService(SourceControlRateLimit.CredentialScope, "first"), Effect.flip);
+
     assert.strictEqual(error._tag, "SourceControlRateLimitPausedError");
   }).pipe(Effect.provide(SourceControlRateLimit.layer)),
 );

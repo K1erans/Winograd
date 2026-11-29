@@ -23,8 +23,10 @@ const RESOLUTION_MS = 1000;
 const STALL_THRESHOLD_MS = 2000;
 const SAMPLE_INTERVAL = "30 seconds";
 const STALL_LOG_MAX_BYTES = 256 * 1024;
+
 // Long enough that users felt it. Shorter stalls stay in the log only.
 const NOTICEABLE_STALL_MS = 5000;
+
 // Clients show what they get, so an old stall must not explain a new drop.
 const NOTICEABLE_STALL_MAX_AGE_MS = 5 * 60_000;
 
@@ -66,10 +68,12 @@ const makeNodeSampler = Effect.gen(function* () {
     Effect.sync(() => {
       const histogram = NodePerfHooks.monitorEventLoopDelay({ resolution: RESOLUTION_MS });
       histogram.enable();
+
       return histogram;
     }),
     (histogram) => Effect.sync(() => histogram.disable()),
   );
+
   let elu = NodePerfHooks.performance.eventLoopUtilization();
   let usage = process.resourceUsage();
   let sampledAt = NodePerfHooks.performance.now();
@@ -80,6 +84,7 @@ const makeNodeSampler = Effect.gen(function* () {
     const nextSampledAt = NodePerfHooks.performance.now();
     const memory = process.memoryUsage();
     const loop = NodePerfHooks.performance.eventLoopUtilization(nextElu, elu);
+
     const readings: EventLoopReadings = {
       delayMaxNs: histogram.max,
       activeMs: loop.active,
@@ -99,18 +104,22 @@ const makeNodeSampler = Effect.gen(function* () {
       loadAverage: NodeOS.loadavg()[0] || undefined,
       cpuCount: NodeOS.availableParallelism(),
     };
+
     histogram.reset();
     elu = nextElu;
     usage = nextUsage;
     sampledAt = nextSampledAt;
+
     return readings;
   });
 });
 
 export const stallMs = ({ delayMaxNs, activeMs }: EventLoopReadings) => {
   const delayMs = Math.round(delayMaxNs / 1e6) - RESOLUTION_MS;
+
   // libuv clocks run during macOS/Windows sleep; idle poll time distinguishes it from stalls.
   if (delayMs <= STALL_THRESHOLD_MS || activeMs < delayMs) return undefined;
+
   return delayMs;
 };
 
@@ -124,6 +133,7 @@ const recordGauges = Effect.fnUntraced(function* (readings: EventLoopReadings) {
     Metrics.serverEventLoopDelayMax,
     Math.max(0, Math.round(readings.delayMaxNs / 1e6) - RESOLUTION_MS),
   );
+
   if (readings.elapsedMs > 0) {
     yield* Metric.update(Metrics.serverCpuUtilization, cpuMs / readings.elapsedMs);
   }
@@ -147,9 +157,11 @@ const layerWith = (
       // Clients sample on connect as well as the timer, and the sampler resets shared state.
       const sampling = yield* Semaphore.make(1);
       const warmedUp = yield* Ref.make(false);
+
       const latestNoticeableStall = yield* Ref.make<
         { readonly stall: ServerEventLoopStall; readonly detectedAtMs: number } | undefined
       >(undefined);
+
       const stallSink = yield* Effect.try({
         try: () =>
           new RotatingFileSink({
@@ -171,27 +183,32 @@ const layerWith = (
           }).pipe(Effect.as(undefined)),
         ),
       );
+
       const tick = Effect.gen(function* () {
         const readings = yield* sample;
         yield* recordGauges(readings);
         const delayMaxMs = stallMs(readings);
+
         if (delayMaxMs === undefined) return;
         const { utilization, usage, rssBytes, loadAverage, cpuCount } = readings;
         const now = yield* DateTime.now;
         const detectedAt = DateTime.formatIso(now);
+
         if (delayMaxMs >= NOTICEABLE_STALL_MS) {
           yield* Ref.set(latestNoticeableStall, {
             detectedAtMs: DateTime.toEpochMillis(now),
-            stall: {
-              detectedAt,
-              durationMs: delayMaxMs,
-              ...(loadAverage === undefined
-                ? {}
-                : { loadAverage: Math.round(loadAverage * 10) / 10 }),
-              cpuCount,
-            },
+            stall:
+              loadAverage === undefined
+                ? { detectedAt, durationMs: delayMaxMs, cpuCount }
+                : {
+                    detectedAt,
+                    durationMs: delayMaxMs,
+                    loadAverage: Math.round(loadAverage * 10) / 10,
+                    cpuCount,
+                  },
           });
         }
+
         const attributes = {
           delayMaxMs,
           utilization: Math.round(utilization * 100) / 100,
@@ -202,9 +219,11 @@ const layerWith = (
           involuntaryContextSwitches: usage.involuntaryContextSwitches,
           rssMb: Math.round(rssBytes / 1024 / 1024),
         };
+
         yield* Effect.logWarning(`event loop stalled for ${delayMaxMs} ms`).pipe(
           Effect.withSpan("server.eventLoop.stall", { root: true, level: "Warn", attributes }),
         );
+
         if (stallSink !== undefined) {
           yield* encodeStallLine({ time: detectedAt, ...attributes }).pipe(
             Effect.flatMap((line) =>
@@ -226,6 +245,7 @@ const layerWith = (
           );
         }
       }).pipe(sampling.withPermits(1));
+
       const wait = Effect.sleep(SAMPLE_INTERVAL);
       // The first sample includes migrations and bootstrap; skip expected startup stalls.
       yield* wait.pipe(
@@ -239,8 +259,10 @@ const layerWith = (
         latestNoticeableStall: Effect.gen(function* () {
           if (yield* Ref.get(warmedUp)) yield* tick;
           const latest = yield* Ref.get(latestNoticeableStall);
+
           if (latest === undefined) return undefined;
           const ageMs = DateTime.toEpochMillis(yield* DateTime.now) - latest.detectedAtMs;
+
           return ageMs <= NOTICEABLE_STALL_MAX_AGE_MS ? latest.stall : undefined;
         }),
       });
@@ -251,6 +273,7 @@ export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const { serverTracePath } = yield* ServerConfig.ServerConfig;
     const path = yield* Path.Path;
+
     return layerWith(makeNodeSampler, {
       filePath: path.join(path.dirname(serverTracePath), "event-loop-stalls.ndjson"),
       maxBytes: STALL_LOG_MAX_BYTES,

@@ -12,8 +12,10 @@ export function PullRequestAgentRow(props: {
   readonly title?: string;
 }) {
   const agent = usePullRequestAgentActions(props.params, props.pr);
+
   if (!agent.canAsk) return null;
   const action = agent.menuAction(props.task);
+
   const row = (
     <PullRequestCardRow
       title={props.title ?? action.title}
@@ -25,7 +27,9 @@ export function PullRequestAgentRow(props: {
       }
     />
   );
+
   if (!agent.chooseThread || action.attributes.disabled) return row;
+
   return (
     <Menu
       title={props.title ?? action.title}

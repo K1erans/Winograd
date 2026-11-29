@@ -39,19 +39,22 @@ export const GUEST_UPLOAD_HEADER_BYTES = 12;
 
 const startsWith = (header: Uint8Array, bytes: ReadonlyArray<number>, offset = 0) =>
   bytes.every((byte, index) => header[offset + index] === byte);
+
 const ascii = (text: string) => Array.from(text, (character) => character.charCodeAt(0));
 
 /** An image must be what its type says, so a renamed HTML page never travels as one. */
-const IMAGE_SIGNATURES: Readonly<Record<string, (header: Uint8Array) => boolean>> = {
-  "image/png": (header) => startsWith(header, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-  "image/jpeg": (header) => startsWith(header, [0xff, 0xd8, 0xff]),
-  "image/gif": (header) => startsWith(header, ascii("GIF8")),
-  "image/webp": (header) =>
-    startsWith(header, ascii("RIFF")) && startsWith(header, ascii("WEBP"), 8),
-};
+const IMAGE_SIGNATURES = new Map<string, (header: Uint8Array) => boolean>([
+  ["image/png", (header) => startsWith(header, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+  ["image/jpeg", (header) => startsWith(header, [0xff, 0xd8, 0xff])],
+  ["image/gif", (header) => startsWith(header, ascii("GIF8"))],
+  [
+    "image/webp",
+    (header) => startsWith(header, ascii("RIFF")) && startsWith(header, ascii("WEBP"), 8),
+  ],
+]);
 
 export const matchesImageSignature = (mimeType: string, header: Uint8Array) =>
-  IMAGE_SIGNATURES[mimeType]?.(header) === true;
+  IMAGE_SIGNATURES.get(mimeType)?.(header) === true;
 
 const IMAGE_TYPE_BY_EXTENSION: ReadonlyMap<string, string> = new Map([
   ["png", "image/png"],
@@ -67,6 +70,7 @@ const IMAGE_TYPE_BY_EXTENSION: ReadonlyMap<string, string> = new Map([
  */
 export function guestHostImageType(path: string): string | null {
   if (!isAbsolutePath(path) || isNetworkPath(path)) return null;
+
   return IMAGE_TYPE_BY_EXTENSION.get(path.split(".").at(-1)!.toLowerCase()) ?? null;
 }
 
@@ -96,6 +100,7 @@ const safeName = (name: string, fallback: string) => {
   const cleaned = name
     .replace(/[\p{Cc}\\/\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, "_")
     .trim();
+
   return cleaned.slice(0, splitsSurrogatePair(cleaned, 255) ? 254 : 255) || fallback;
 };
 
@@ -112,12 +117,16 @@ export function classifyGuestUploads(
   if (uploads.length > GUEST_MESSAGE_MAX_ATTACHMENTS)
     return { ok: false, reason: "too_many_files" };
   const total = uploads.reduce((sum, upload) => sum + upload.sizeBytes, 0);
+
   if (total > GUEST_MESSAGE_MAX_ATTACHMENT_BYTES) return { ok: false, reason: "too_large" };
   const attachments: Array<GuestAttachmentDraft> = [];
+
   for (const upload of uploads) {
     const mimeType =
       upload.contentType.split(";", 1)[0]!.trim().toLowerCase() || "application/octet-stream";
+
     if (upload.sizeBytes === 0) return { ok: false, reason: "unsupported_file" };
+
     if (mimeType.startsWith("image/")) {
       if (
         !isProviderSendTurnSupportedImageMimeType(mimeType) ||
@@ -125,6 +134,7 @@ export function classifyGuestUploads(
       ) {
         return { ok: false, reason: "unsupported_file" };
       }
+
       attachments.push({
         type: "image",
         name: safeName(upload.name, "image"),
@@ -133,6 +143,7 @@ export function classifyGuestUploads(
       });
       continue;
     }
+
     attachments.push({
       type: "file",
       name: safeName(upload.name, "file"),
@@ -140,5 +151,6 @@ export function classifyGuestUploads(
       sizeBytes: upload.sizeBytes,
     });
   }
+
   return { ok: true, attachments };
 }

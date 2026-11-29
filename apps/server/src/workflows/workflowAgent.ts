@@ -29,6 +29,7 @@ import {
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import { Predicate, Types } from "effect";
 
 /** A thread an agent step ran in, to hand to a later step that should continue it. */
 export interface AgentThread {
@@ -107,6 +108,7 @@ export const TurnWatch = Schema.Struct({
     onFailure: Schema.Literals(["pause", "return"]),
   }),
 });
+
 export type TurnWatch = typeof TurnWatch.Type;
 
 /** How a watched turn ended: its result, or why it could not be read, which pauses the run. */
@@ -114,6 +116,7 @@ export const TurnEnd = Schema.Union([
   Schema.Struct({ result: AgentResult }),
   Schema.Struct({ lost: Schema.String }),
 ]);
+
 export type TurnEnd = typeof TurnEnd.Type;
 
 /** The turn's result, or its thread stopped when the step's time is up. */
@@ -123,6 +126,7 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
   const agents = yield* WorkflowAgents;
   const { turn, startedAt } = watch;
   const threadOf = { threadId: turn.threadId, environment: turn.environment };
+
   const resultOf = (quiet: number | undefined) =>
     agents
       .result(turn, { quiet: quiet === undefined ? undefined : Duration.millis(quiet) })
@@ -133,32 +137,42 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
               Effect.succeed<AgentResult>({ ending: "failed", detail: text(error), reply: "" }),
             ),
       );
+
   const settled = Effect.gen(function* () {
     if (watch.timeoutMs === undefined || startedAt === undefined) {
       return yield* resultOf(watch.quietMs);
     }
+
     const limit = Duration.millis(watch.timeoutMs);
     const left = startedAt + watch.timeoutMs - (yield* Clock.currentTimeMillis);
+
     const result = yield* resultOf(watch.quietMs).pipe(
       Effect.timeoutOption(Duration.millis(Math.max(0, left))),
     );
+
     if (Option.isSome(result)) return result.value;
+
     // A stop that still fails pauses the run, so resuming tries the stop again. A step that
     // returns its failure says the turn may still be running.
     const stopping = agents
       .interrupt({ ...threadOf, turnId: turn.turnId })
       .pipe(Effect.retry({ times: 2 }));
+
     const stop: "stopped" | "ended" | "failed" = yield* watch.onFailure === "pause"
       ? stopping
       : stopping.pipe(Effect.orElseSucceed(() => "failed" as const));
+
     const late = `it was not done after ${Duration.format(limit)}`;
+
     if (stop === "ended") {
       // The turn ended before it could be stopped, maybe long ago, as a run that resumes late
       // finds it. What it left is the answer when it is one.
       const ended = yield* resultOf(undefined);
+
       if (ended.ending !== "completed" || !watch.owesOutput || ended.output !== undefined) {
         return ended;
       }
+
       // Stopping the later turn it may answer from could stop someone else's.
       return {
         ending: "stopped" as const,
@@ -166,12 +180,14 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
         reply: "",
       };
     }
+
     return {
       ending: "stopped" as const,
       detail: `${late}${stop === "stopped" ? "" : ", and its turn could not be stopped"}`,
       reply: "",
     };
   });
+
   return yield* settled.pipe(
     Effect.map((result): TurnEnd => ({ result })),
     Effect.catch((error) => Effect.succeed<TurnEnd>({ lost: text(error) })),
@@ -180,6 +196,7 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
 
 // An agent turn's wait takes no signal from outside: only the engine's watch ends it.
 const NOTHING_FITS = WorkflowStore.jsonText({ not: {} });
+
 // A result journaled when the wait for a turn still ran inside its activity, which kept the
 // engine from stopping, and every workflow call with it, until the turn ended.
 const Opened = Schema.Union([AgentResult, Schema.Struct({ ending: Schema.Literal("watching") })]);
@@ -193,8 +210,10 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   onFailure: "pause" | "return",
 ): Effect.fn.Return<Attempt<A>, StepFailed, InRun> {
   checkOptions(`agent("${name}")`, options, AGENT_OPTIONS);
+
   if (options.thread !== undefined) {
     const shaping = NEW_THREAD_OPTIONS.filter((key) => options[key] !== undefined);
+
     if (shaping.length > 0) {
       return yield* Effect.die(
         new Error(
@@ -203,26 +222,34 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       );
     }
   }
+
   const run = yield* claim(name);
   const agents = yield* WorkflowAgents;
+
   const outputSchema =
     options.returns === undefined ? undefined : jsonSchemaOf(options.returns, true);
+
   // Only a turn asked for a result can owe one from a later turn.
   const quiet =
     options.quiet === undefined || outputSchema === undefined
       ? undefined
       : Duration.fromInputUnsafe(options.quiet);
+
   const outputCodec =
     options.returns === undefined ? undefined : Schema.toCodecJson(options.returns);
+
   const decodeOutput = outputCodec === undefined ? undefined : Schema.decodeEffect(outputCodec);
+
   const timeoutMs =
     options.timeout === undefined
       ? undefined
       : Duration.toMillis(Duration.fromInputUnsafe(options.timeout));
-  const threadOf = (turn: AgentTurn): AgentThread => ({
-    threadId: turn.threadId,
-    ...(turn.environment === undefined ? {} : { environment: turn.environment }),
-  });
+
+  const threadOf = (turn: AgentTurn): AgentThread =>
+    turn.environment === undefined
+      ? { threadId: turn.threadId }
+      : { threadId: turn.threadId, environment: turn.environment };
+
   const launch: AgentLaunch | undefined =
     options.workspace === undefined &&
     options.runtimeMode === undefined &&
@@ -233,8 +260,10 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
           runtimeMode: options.runtimeMode,
           interactionMode: options.interactionMode,
         };
+
   // What the agent's thread touches, its issue and the pull requests it links, is this step's.
   const touches = stepReferences(run.store, run.runId, name);
+
   const start = (key: string, prompt: string, thread: AgentThread | undefined) =>
     agents
       .start({
@@ -272,6 +301,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
               Effect.succeed<AgentTurn>({ threadId: "", turnId: "", failed: text(error) }),
             ),
       );
+
   /**
    * The turn's result. The engine watches the turn outside the run and wakes the run once it
    * ends, so an engine that stops while an agent works is not held up by it.
@@ -295,11 +325,14 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         },
       }).pipe(Effect.orDie),
     );
+
     const first = `agent/${name}/${round}/result/${correction}`;
+
     for (let lost = 0; ; lost++) {
       const at = lost === 0 ? first : `${first}/again/${lost}`;
       const wake = wakeOf(at);
       const token = yield* DurableDeferred.token(wake);
+
       const opened = yield* journaled(
         run,
         name,
@@ -319,13 +352,16 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
             deadline: null,
           });
           yield* run.watchTurn(at);
+
           return { ending: "watching" as const };
         }),
       );
+
       if (opened.ending !== "watching") return opened;
       const woke = yield* DurableDeferred.await(wake);
       const end = yield* Effect.orDie(decodeTurnEnd(woke.value));
       yield* Activity.make({ name: `${at}/close`, execute: run.store.waitClosed(run.runId, at) });
+
       if ("result" in end) return end.result;
       // Fails the first time it is reached, which pauses the run here. Resuming the run reaches
       // it again, and the turn is watched once more.
@@ -340,6 +376,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       );
     }
   });
+
   const done = (round: number, produced: Schema.Json, said?: string) =>
     journaled(
       run,
@@ -367,38 +404,52 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         start(`${round}`, options.brief, options.thread),
       ),
     );
+
     // Counted from the step's first turn, so corrections do not buy more time.
     const startedAt = turn.startedAt;
     let problem = turn.failed === undefined ? "" : `the agent could not be started: ${turn.failed}`;
     let stopped = false;
     let died = false;
+
     for (let correction = 0; turn.failed === undefined; correction++) {
       const result = yield* ended(turn, startedAt, round, correction);
+
       if (result.ending !== "completed") {
         stopped = result.ending === "stopped";
         died = result.ending === "failed";
         problem = `the agent's turn was ${stopped ? "stopped" : "cut short"}: ${result.detail}`;
         break;
       }
+
       if (decodeOutput === undefined) {
         yield* done(round, result.reply);
+
+        // SAFETY: with no `returns` to decode, `A` is its default `string`, which the reply is.
         return { outcome: "done", value: result.reply as A, thread: threadOf(turn) };
       }
+
       // What the submitted result got wrong; undefined when nothing was submitted.
       let misfit: string | undefined;
+
       if (result.output !== undefined) {
         const decoded = yield* Effect.result(decodeOutput(result.output));
+
         if (Result.isSuccess(decoded)) {
           yield* done(round, result.output, result.reply);
+
           return { outcome: "done", value: decoded.success, thread: threadOf(turn) };
         }
+
         misfit = text(decoded.failure);
       }
+
       problem =
         misfit === undefined
           ? "the agent did not return a result: its turn ended with none accepted"
           : `the agent's result did not fit: ${misfit}`;
+
       if (correction >= CORRECTIONS) break;
+
       // Back to the same thread: it has the context and only owes the result.
       const corrected = yield* journaled(
         run,
@@ -413,15 +464,19 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
           threadOf(turn),
         ),
       );
+
       if (corrected.failed !== undefined) {
         problem = `${problem}, and it could not be asked again: ${corrected.failed}`;
         break;
       }
+
       turn = corrected;
     }
+
     // The turn may only be out of sight, not dead: it is stopped before another does its work again.
     // A stop that does not get through pauses the run unrecorded, or gives up a step that returns.
     let lingers = false;
+
     if (died && turn.failed === undefined) {
       const lost = turn;
       lingers = !(yield* journaled(
@@ -437,13 +492,16 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
             onFailure === "pause" ? identity : Effect.catch(() => Effect.succeed(false)),
           ),
       ));
+
       if (lingers) problem = `${problem}; its turn could not be stopped`;
     }
+
     // A turn that died is not the job's fault the first time: once more, on a thread of its own,
     // or on the same thread for a step that continues one, since only that thread has its project.
     // Anything else is not tried again behind a person's back: one they stopped, one that never
     // started, or one that did its work and would not give its result, which may have acted.
     if (round % 2 === 0 && died && !lingers) continue;
+
     if (onFailure === "return") {
       yield* journaled(
         run,
@@ -455,12 +513,12 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
           run.store.runResumed(run.runId),
         ),
       );
-      return {
-        outcome: "failed",
-        reason: problem,
-        ...(turn.failed === undefined ? { thread: threadOf(turn) } : {}),
-      };
+
+      return turn.failed === undefined
+        ? { outcome: "failed", reason: problem, thread: threadOf(turn) }
+        : { outcome: "failed", reason: problem };
     }
+
     // Fails the first time it is reached, which pauses the run here. Resuming the run reaches it
     // again, and the next round starts.
     yield* journaled(
@@ -520,6 +578,15 @@ export type AskLink = {
   readonly url: string;
 };
 
+type AskRequest = {
+  title: string;
+  choices: ReadonlyArray<string>;
+  choiceDetails?: ReadonlyArray<AskChoice>;
+  links?: ReadonlyArray<AskLink>;
+  kind?: string;
+  data?: Schema.Json;
+};
+
 type ChoiceValue<C> = C extends string ? C : C extends AskChoice<infer Value> ? Value : never;
 
 /** What a person answered, and who and when as the server saw it. */
@@ -542,42 +609,53 @@ const answeredFields = {
   answeredBySession: Schema.optional(Schema.String),
   answeredAt: Schema.optional(Schema.String),
 };
+
 const givenReason = Schema.String.check(Schema.isPattern(/\S/));
 
-const readChoice = (name: string, choice: unknown): AskChoice => {
-  if (typeof choice === "string") return { value: choice };
-  if (typeof choice !== "object" || choice === null) {
+// The workflow file is plain JS at run time, so what it passes is checked despite the types.
+const readChoice = (name: string, choice: string | AskChoice): AskChoice => {
+  if (Predicate.isString(choice)) return { value: choice };
+
+  if (!Predicate.isObjectOrArray(choice)) {
     throw new Error(
       `ask("${name}")'s choices are text or \`{ value, description?, requireReason? }\`.`,
     );
   }
+
   checkOptions(`ask("${name}")'s choice`, choice, ASK_CHOICE_OPTIONS);
-  const { value, description, requireReason } = choice as Record<string, unknown>;
+  const { value, description, requireReason } = choice;
+
   if (
-    typeof value !== "string" ||
-    (description !== undefined && typeof description !== "string") ||
-    (requireReason !== undefined && typeof requireReason !== "boolean")
+    !Predicate.isString(value) ||
+    (description !== undefined && !Predicate.isString(description)) ||
+    (requireReason !== undefined && !Predicate.isBoolean(requireReason))
   ) {
     throw new Error(
       `ask("${name}")'s choice takes \`value\` and \`description\` as text and \`requireReason\` as true or false.`,
     );
   }
-  return {
-    value,
-    ...(description === undefined || description.trim() === "" ? {} : { description }),
-    ...(requireReason === true ? { requireReason } : {}),
-  };
+
+  const read: Types.Mutable<AskChoice> = { value };
+
+  if (description !== undefined && description.trim() !== "") read.description = description;
+
+  if (requireReason === true) read.requireReason = requireReason;
+
+  return read;
 };
 
-const readLink = (name: string, link: unknown): AskLink => {
-  if (typeof link === "object" && link !== null) {
+const readLink = (name: string, link: AskLink): AskLink => {
+  if (Predicate.isObjectOrArray(link)) {
     checkOptions(`ask("${name}")'s link`, link, ASK_LINK_OPTIONS);
-    const { label, url } = link as Record<string, unknown>;
-    if (typeof label === "string" && label.trim() !== "" && typeof url === "string") {
+    const { label, url } = link;
+
+    if (Predicate.isString(label) && label.trim() !== "" && Predicate.isString(url)) {
       const protocol = URL.parse(url)?.protocol;
+
       if (protocol === "https:" || protocol === "http:") return { label, url };
     }
   }
+
   throw new Error(`ask("${name}")'s links are \`{ label, url }\`, each with an http or https url.`);
 };
 
@@ -600,45 +678,57 @@ export const ask = <const Choices extends ReadonlyArray<string | AskChoice>>(
   Effect.suspend(() => {
     checkOptions(`ask("${name}")`, options, ASK_OPTIONS);
     const kind = options.kind;
-    if (kind !== undefined && typeof kind !== "string") {
+
+    if (kind !== undefined && !Predicate.isString(kind)) {
       throw new Error(
         `ask("${name}")'s kind is the name of one of the workflow's \`asks\`, as text.`,
       );
     }
+
     if (options.links !== undefined && !Array.isArray(options.links)) {
       throw new Error(`ask("${name}")'s links are a list of \`{ label, url }\`.`);
     }
+
     const choices = options.choices.map((choice) => readChoice(name, choice));
     const links = (options.links ?? []).map((link) => readLink(name, link));
     const values = choices.map((choice) => choice.value);
     const needReason = choices.filter((choice) => choice.requireReason).map((c) => c.value);
     const free = values.filter((value) => !needReason.includes(value));
+
     const answer = (picks: ReadonlyArray<string>, reason: Schema.Top) =>
       Schema.Struct({ choice: Schema.Literals(picks), reason, ...answeredFields });
+
     const optionalReason = answer(free, Schema.optional(Schema.String));
     const requiredReason = answer(needReason, givenReason);
+
     const returns =
       needReason.length === 0
         ? optionalReason
         : free.length === 0
           ? requiredReason
           : Schema.Union([optionalReason, requiredReason]);
+
     const described = choices.filter(
       (choice) => choice.description !== undefined || choice.requireReason,
     );
+
+    // Plain values, so a client that knows no `choiceDetails` still offers every choice.
+    const request: AskRequest = { title: options.title, choices: values };
+
+    if (described.length !== 0) request.choiceDetails = described;
+
+    if (links.length !== 0) request.links = links;
+
+    if (kind !== undefined) request.kind = kind;
+
+    if (options.data !== undefined) request.data = options.data;
+
     return Effect.orDie(
       waitAs("ask", name, {
+        // SAFETY: `returns` decodes `choice` to one of `values`, which are `Choices`' values.
         returns: returns as unknown as Schema.Codec<AskAnswer<ChoiceValue<Choices[number]>>>,
         timeout: options.timeout,
-        request: {
-          title: options.title,
-          // Plain values, so a client that knows no `choiceDetails` still offers every choice.
-          choices: values,
-          ...(described.length === 0 ? {} : { choiceDetails: described }),
-          ...(links.length === 0 ? {} : { links }),
-          ...(kind === undefined ? {} : { kind }),
-          ...(options.data === undefined ? {} : { data: options.data }),
-        },
+        request,
       }),
     );
   });
@@ -647,17 +737,21 @@ export const ask = <const Choices extends ReadonlyArray<string | AskChoice>>(
  * Why `value` does not answer a question asked with `request`, in words that name the choice, or
  * undefined when nothing in it is missing. The wait's schema refuses it as well, in less plain words.
  */
-export const answerProblem = (request: unknown, value: unknown): string | undefined => {
-  const field = (from: unknown, key: string): unknown =>
-    typeof from === "object" && from !== null ? (from as Record<string, unknown>)[key] : undefined;
+export const answerProblem = (request: Schema.Json, value: Schema.Json): string | undefined => {
+  const field = (from: Schema.Json | undefined, key: string) =>
+    Predicate.hasProperty(from, key) ? from[key] : undefined;
+
   const choice = field(value, "choice");
   const reason = field(value, "reason");
   const details = field(request, "choiceDetails");
-  if (typeof choice !== "string" || !Array.isArray(details)) return undefined;
+
+  if (!Predicate.isString(choice) || !Array.isArray(details)) return undefined;
+
   const needed = details.some(
     (detail) => field(detail, "value") === choice && field(detail, "requireReason") === true,
   );
-  return needed && (typeof reason !== "string" || reason.trim() === "")
+
+  return needed && (!Predicate.isString(reason) || reason.trim() === "")
     ? `"${choice}" needs a reason. Send one with the answer.`
     : undefined;
 };

@@ -13,8 +13,10 @@ export function subagentResumedSince(
   notifiedAt: string,
 ): boolean {
   if (ACTIVE_SUBAGENT_STATUSES.has(agent.status)) return true;
+
   if (agent.startedAt === null) return false;
   const notifiedAtMillis = Date.parse(notifiedAt);
+
   return (
     !Number.isNaN(notifiedAtMillis) && DateTime.toEpochMillis(agent.startedAt) > notifiedAtMillis
   );

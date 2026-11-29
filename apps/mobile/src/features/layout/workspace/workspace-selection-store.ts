@@ -1,5 +1,6 @@
 import type { NavigationState } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { Types } from "effect";
 import * as Linking from "expo-linking";
 import { AppState, Dimensions, Platform } from "react-native";
 
@@ -41,6 +42,7 @@ let hydration: Promise<void> | null = null;
 
 function save() {
   const writing = selections;
+
   if (saved === writing) return;
   // Marked saved only once written, so a failed write is retried on the next background.
   void savePreferencesPatch({ workspaceSelections: writing })
@@ -55,6 +57,7 @@ function save() {
 function withoutRouteKeys(saved: WorkspaceSelections | undefined): WorkspaceSelections {
   const omitKey = <Selection extends { readonly key?: string }>({ key: _, ...rest }: Selection) =>
     rest;
+
   const {
     threads,
     pullRequests,
@@ -63,12 +66,16 @@ function withoutRouteKeys(saved: WorkspaceSelections | undefined): WorkspaceSele
     threadsDraft: _draft,
     ...rest
   } = saved ?? {};
-  return {
-    ...rest,
-    ...(threads ? { threads: omitKey(threads) } : {}),
-    ...(pullRequests ? { pullRequests: omitKey(pullRequests) } : {}),
-    ...(issues ? { issues: omitKey(issues) } : {}),
-  };
+
+  const withoutKeys: Types.Mutable<WorkspaceSelections> = { ...rest };
+
+  if (threads) withoutKeys.threads = omitKey(threads);
+
+  if (pullRequests) withoutKeys.pullRequests = omitKey(pullRequests);
+
+  if (issues) withoutKeys.issues = omitKey(issues);
+
+  return withoutKeys;
 }
 
 /** Loads the saved selections once; pages visited before it resolves win over saved ones. */
@@ -83,6 +90,7 @@ export function hydrateWorkspaceSelections() {
       });
     })
     .catch(() => undefined);
+
   return hydration;
 }
 
@@ -101,6 +109,8 @@ export function recordWorkspaceSelections(state: NavigationState | undefined) {
 
 function environmentRemoved(environmentId: string) {
   const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
+
+  // SAFETY: persisted selection ids were recorded from branded route params; `has` only compares them.
   return (
     catalog.isReady &&
     !appAtomRegistry
@@ -116,8 +126,12 @@ function environmentRemoved(environmentId: string) {
 export const workspaceSelectionCheck: WorkspaceSelectionCheck = {
   thread: (selection) => {
     if (environmentRemoved(selection.environmentId)) return false;
+    // SAFETY: persisted selection ids were recorded from branded route params.
     const environmentId = selection.environmentId as EnvironmentId;
+
     if (!appAtomRegistry.get(threadEnvironment.snapshotAtom(environmentId))) return true;
+
+    // SAFETY: persisted selection ids were recorded from branded route params.
     return appAtomRegistry
       .get(environmentThreadShells.environmentThreadIndexAtom(environmentId))
       .has(selection.threadId as ThreadId);
@@ -130,6 +144,7 @@ export const workspaceSelectionCheck: WorkspaceSelectionCheck = {
 export function workspaceHasColumns() {
   const metrics = currentNativeLayoutMetrics();
   const { width, height } = metrics ?? Dimensions.get("window");
+
   return deriveLayout({
     width,
     height,
@@ -153,15 +168,20 @@ export async function launchWorkspaceURL(): Promise<string | null> {
   const metrics = firstNativeLayoutMetrics(NATIVE_METRICS_TIMEOUT_MS);
   await hydrateWorkspaceSelections();
   const thread = selections.threads;
+
   // Read the chat's cached copy while the layout metrics are still on their way.
   if (thread) {
+    // SAFETY: persisted selection ids were recorded from branded route params.
     startOpeningEnvironmentThread(
       thread.environmentId as EnvironmentId,
       thread.threadId as ThreadId,
     );
   }
+
   await metrics;
+
   if (!thread || !workspaceHasColumns() || !workspaceSelectionCheck.thread(thread)) return null;
+
   // createURL runs encodeURI over its path, which would encode each segment a second time.
   return `${Linking.createURL("/")}threads/${encodeURIComponent(thread.environmentId)}/${encodeURIComponent(thread.threadId)}`;
 }
@@ -169,8 +189,10 @@ export async function launchWorkspaceURL(): Promise<string | null> {
 /** Whether the workspace shows its first detail page, directly above its list. */
 export function firstWorkspaceDetailOpen(navigation: RootStackNavigation) {
   const state = rootStackState(navigation);
+
   if (!state) return false;
   const { workspace, overlays } = workspaceRoutesOf(state.routes.slice(0, state.index + 1));
   const list = (name: string | undefined) => name === "Home" || name === "Settings";
+
   return overlays.length === 0 && !list(workspace.at(-1)?.name) && list(workspace.at(-2)?.name);
 }

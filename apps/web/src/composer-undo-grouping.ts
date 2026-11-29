@@ -27,19 +27,25 @@ export function markAsCompositionReplace(tr: Transaction): Transaction {
 function changeKindOf(tr: Transaction): ComposerChangeKind | null {
   if (!tr.docChanged) return null;
   const uiEvent = tr.getMeta("uiEvent");
+
   if (uiEvent === "paste" || uiEvent === "drop" || uiEvent === "cut") return "other";
+
   if (tr.getMeta(CLIPBOARD_EDIT_META) != null) return "other";
+
   // IME input replaces its own range on each keystroke; it is still typing.
   if (tr.getMeta("composition") != null || tr.getMeta(COMPOSITION_REPLACE_META)) return "insert";
   let kind: ComposerChangeKind | null = null;
+
   for (const step of tr.steps) {
     if (!(step instanceof ReplaceStep)) return "other";
     const inserts = step.slice.size > 0;
     const deletes = step.to > step.from;
     const stepKind = inserts && !deletes ? "insert" : deletes && !inserts ? "delete" : "other";
+
     if (kind !== null && kind !== stepKind) return "other";
     kind = stepKind;
   }
+
   return kind;
 }
 
@@ -50,7 +56,10 @@ export function groupUndoByChangeKind(
 ): ComposerChangeKind | null {
   if (isHistoryTransaction(tr)) return "other";
   const kind = changeKindOf(tr);
+
   if (kind === null) return previous;
+
   if (previous !== null && (kind !== previous || kind === "other")) closeHistory(tr);
+
   return kind;
 }

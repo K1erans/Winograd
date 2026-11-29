@@ -4,24 +4,27 @@ import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connect
 import { EnvironmentId } from "@t3tools/contracts";
 import { pullRequestFallbackEnvironment } from "./pullRequestEnvironmentFallback";
 
-const project = (environmentId: string, id: string, canonicalKey: string) =>
+const project = (environmentId: string, id: string, canonicalKey: string): EnvironmentProject =>
+  // SAFETY: the fallback only reads a project's environmentId, id and repository canonicalKey.
   ({
     environmentId,
     id,
     repositoryIdentity: { canonicalKey },
-  }) as unknown as EnvironmentProject;
+  }) as never;
 
 const projects = [
   project("laptop", "t3", "github.com/pingdotgg/t3code"),
   project("desktop", "other", "github.com/pingdotgg/other"),
   project("server", "t3-copy", "github.com/pingdotgg/t3code"),
 ];
+
 const target = {
   environmentId: "laptop",
   projectId: "t3",
   repository: "pingdotgg/t3code",
   host: "github.com",
 };
+
 const environment = (
   environmentId: string,
   connectionState: EnvironmentConnectionPhase = "connected",

@@ -24,6 +24,7 @@ import type { ProjectOverrideEntry, ScopedSettingsTarget } from "./scopedSetting
 import { isProjectScopedSettingKey } from "./scopedSettings";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate } from "effect";
 
 interface InheritanceLayer {
   readonly key: "project" | "environment" | "t3.json" | "built-in";
@@ -33,24 +34,21 @@ interface InheritanceLayer {
   readonly set: boolean;
 }
 
-const WRITING_STYLE_LABELS: Record<string, string> = {
-  repo_conventions: msg("Repository conventions"),
-  conventional_commits: msg("Conventional Commits"),
-  custom: msg("Custom instructions"),
-};
+const WRITING_STYLE_LABELS = new Map<string, string>([
+  ["repo_conventions", msg("Repository conventions")],
+  ["conventional_commits", msg("Conventional Commits")],
+  ["custom", msg("Custom instructions")],
+]);
 
-const BACKGROUND_ACTIVITY_PROFILE_LABELS: Record<string, string> = {
-  balanced: msg("Balanced"),
-  performance: msg("Performance"),
-  "battery-saver": msg("Battery saver"),
-  custom: msg("Advanced", { $context: "background activity power profile" }),
-};
+const BACKGROUND_ACTIVITY_PROFILE_LABELS = new Map<string, string>([
+  ["balanced", msg("Balanced")],
+  ["performance", msg("Performance")],
+  ["battery-saver", msg("Battery saver")],
+  ["custom", msg("Advanced", { $context: "background activity power profile" })],
+]);
 
-function formatValue(
-  key: keyof ServerSettings,
-  value: unknown,
-  resolve: MessageResolver = m,
-): string {
+/** Formats any layer's value for `key`; generic because layers differ in value type. */
+function formatValue<V>(key: keyof ServerSettings, value: V, resolve: MessageResolver = m): string {
   if (value === null || value === undefined) {
     return key === "pullRequestMergeMethod"
       ? resolve(msg("Last selected"))
@@ -66,55 +64,73 @@ function formatValue(
                 ? resolve(msg("Inherit"))
                 : resolve(msg("Not set"));
   }
-  if (typeof value === "boolean") {
+
+  if (Predicate.isBoolean(value)) {
     return value
       ? resolve(msg("On", { $context: "setting value" }))
       : resolve(msg("Off", { $context: "setting value" }));
   }
-  if (typeof value === "number") {
+
+  if (Predicate.isNumber(value)) {
     return key === "sidebarAutoSettleAfterDays"
       ? resolve(msg("{count, plural, one {{count} day} other {{count} days}}", { count: value }))
       : String(value);
   }
-  if (typeof value === "string") {
-    if (key === "defaultThreadEnvMode" && (value === "local" || value === "worktree")) {
-      return resolveEnvModeLabel(value, resolve);
+
+  if (Predicate.isString(value)) {
+    const text: string = value;
+
+    if (key === "defaultThreadEnvMode" && (text === "local" || text === "worktree")) {
+      return resolveEnvModeLabel(text, resolve);
     }
+
     if (key === "worktreeSubmodules" && value in WORKTREE_SUBMODULES_LABELS) {
+      // SAFETY: the `in` check above proves value is a WORKTREE_SUBMODULES_LABELS key.
       return resolve(WORKTREE_SUBMODULES_LABELS[value as WorktreeSubmodules]);
     }
+
     if (key === "pullRequestMergeMethod" && value in PULL_REQUEST_MERGE_METHOD_LABELS) {
+      // SAFETY: the `in` check above proves value is a PULL_REQUEST_MERGE_METHOD_LABELS key.
       return resolve(
         PULL_REQUEST_MERGE_METHOD_LABELS[value as keyof typeof PULL_REQUEST_MERGE_METHOD_LABELS],
       );
     }
+
     return value === "" ? resolve(msg("Empty")) : value;
   }
+
   if (Array.isArray(value)) {
     return resolve(
       msg("{count, plural, one {{count} item} other {{count} items}}", { count: value.length }),
     );
   }
-  if (typeof value === "object") {
-    if (key === "backgroundActivity" && "profile" in value && typeof value.profile === "string") {
-      const label = BACKGROUND_ACTIVITY_PROFILE_LABELS[value.profile];
+
+  if (Predicate.isObject(value)) {
+    if (key === "backgroundActivity" && "profile" in value && Predicate.isString(value.profile)) {
+      const label = BACKGROUND_ACTIVITY_PROFILE_LABELS.get(value.profile);
+
       return label ? resolve(label) : value.profile;
     }
-    if ("model" in value && typeof value.model === "string") return value.model;
-    if ("mode" in value && typeof value.mode === "string") {
+
+    if ("model" in value && Predicate.isString(value.model)) return value.model;
+
+    if ("mode" in value && Predicate.isString(value.mode)) {
       if (key === "worktreeCleanup") {
         return value.mode === "off"
           ? resolve(msg("Off", { $context: "setting value" }))
           : resolve(msg("Custom", { $context: "setting value" }));
       }
+
       return key === "sourceControlWritingStyle"
         ? (() => {
-            const label = WRITING_STYLE_LABELS[value.mode];
+            const label = WRITING_STYLE_LABELS.get(value.mode);
+
             return label ? resolve(label) : value.mode;
           })()
         : value.mode;
     }
   }
+
   return resolve(msg("Custom", { $context: "setting value" }));
 }
 
@@ -130,6 +146,7 @@ export function settingInheritanceLayers(
   const environmentSet = !Equal.equals(environmentValue, DEFAULT_SERVER_SETTINGS[key]);
   const fileBacked = isProjectFileBackedSettingKey(key);
   const layers: InheritanceLayer[] = [];
+
   if (target.projectId !== null && isProjectScopedSettingKey(key)) {
     layers.push({
       key: "project",
@@ -142,6 +159,7 @@ export function settingInheritanceLayers(
       set: source === "project",
     });
   }
+
   layers.push({
     key: "environment",
     label: target.label,
@@ -149,6 +167,7 @@ export function settingInheritanceLayers(
     effective: source === "environment" && environmentSet,
     set: environmentSet,
   });
+
   if (fileBacked && target.projectId !== null) {
     layers.push({
       key: "t3.json",
@@ -161,10 +180,12 @@ export function settingInheritanceLayers(
       set: source === "t3.json",
     });
   }
+
   // File-backed defaults come from the resolver, not the schema's decoded null.
   const builtIn = fileBacked
     ? PROJECT_FILE_BACKED_SETTINGS[key].builtIn
     : DEFAULT_SERVER_SETTINGS[key];
+
   layers.push({
     key: "built-in",
     label: resolve(msg("Default", { $context: "built-in default value" })),
@@ -172,6 +193,7 @@ export function settingInheritanceLayers(
     effective: source === "environment" && !environmentSet,
     set: true,
   });
+
   return layers;
 }
 
@@ -217,8 +239,10 @@ export function SettingInheritance({
   const gt = useGT();
   const scopeContext = useOptionalSettingsScope();
   const key = keys[0];
+
   if (!key || targets.length === 0) return null;
   const hasMultipleEnvironments = new Set(targets.map((target) => target.environmentId)).size > 1;
+
   const overrideSummary =
     overridingProjects.length > 0
       ? gt(
@@ -226,25 +250,32 @@ export function SettingInheritance({
           { summary, count: overridingProjects.length },
         )
       : summary;
+
   const chains = targets.flatMap((target) => {
     const environment = environments.find(
       (candidate) => candidate.environmentId === target.environmentId,
     );
+
     if (!environment?.serverConfig) return [];
     const labels = settingsScopeEnvironmentLabels(environment, environments);
+
     const path = scopeContext?.scope.members.find(
       (member) => member.environmentId === target.environmentId && member.id === target.projectId,
     )?.workspaceRoot;
+
     const secondary = [labels.secondary, path?.split(/[\\/]/).filter(Boolean).slice(-2).join("/")]
       .filter(Boolean)
       .join(" · ");
+
     const layers = settingInheritanceLayers(
       target,
       environment.serverConfig.settings,
       key,
       messages,
     );
+
     const winningLayer = layers.find((layer) => layer.effective);
+
     return [
       {
         id: `${target.environmentId}:${target.projectId ?? ""}`,
@@ -263,24 +294,30 @@ export function SettingInheritance({
       },
     ];
   });
+
   const primary =
     chains.find(
       ({ target }) =>
         target.environmentId === scopeContext?.target?.environmentId &&
         target.projectId === scopeContext?.target?.projectId,
     ) ?? chains[0];
+
   const machineLabelFor = (environmentId: string) =>
     chains.find((entry) => entry.target.environmentId === environmentId)?.machineLabel ?? "";
+
   const groups: (typeof chains)[] = [];
+
   for (const chain of hasMultipleEnvironments && primary
     ? [primary, ...chains.filter((entry) => entry !== primary)]
     : chains) {
     const group =
       hasMultipleEnvironments &&
       groups.find(([first]) => first && Equal.equals(first.resolution, chain.resolution));
+
     if (group) group.push(chain);
     else groups.push([chain]);
   }
+
   return (
     <Popover>
       <SharedTooltipTrigger
@@ -311,8 +348,10 @@ export function SettingInheritance({
         <div className="divide-y divide-border/60">
           {groups.map((members) => {
             const first = members[0];
+
             if (!first) return null;
             const { id, target, machine, layers, winningLayer } = first;
+
             const chain = (
               <ol role="list" className="text-sm">
                 {layers.map((layer) => (
@@ -352,6 +391,7 @@ export function SettingInheritance({
                 ))}
               </ol>
             );
+
             return (
               <section key={id} className="px-3 py-2.5">
                 {!hasMultipleEnvironments ? (
@@ -425,8 +465,10 @@ export function SettingInheritance({
                   const overriding = overridingProjects.filter((project) =>
                     members.some((member) => member.target.environmentId === project.environmentId),
                   );
+
                   if (overriding.length === 0) return null;
                   const foldOverrides = hasMultipleEnvironments && overriding.length > 3;
+
                   const header = (
                     <div className="flex items-center justify-between gap-3 px-2 text-xs text-muted-foreground">
                       {foldOverrides ? (
@@ -449,6 +491,7 @@ export function SettingInheritance({
                       ) : null}
                     </div>
                   );
+
                   const projects = (
                     <ul
                       role="list"
@@ -488,6 +531,7 @@ export function SettingInheritance({
                       ))}
                     </ul>
                   );
+
                   return (
                     <div className="mt-2 border-t border-border/60 pt-2">
                       {foldOverrides ? (

@@ -64,6 +64,7 @@ const DESKTOP_MANUAL_ENDPOINT_PROVIDER: AdvertisedEndpointProvider = {
 
 const normalizeOptionalHost = (value: string | undefined): string | undefined => {
   const normalized = value?.trim();
+
   return normalized && normalized.length > 0 ? normalized : undefined;
 };
 
@@ -89,6 +90,7 @@ const resolveLanAdvertisedHost = (
   explicitHost: string | undefined,
 ): string | null => {
   const normalizedExplicitHost = normalizeOptionalHost(explicitHost);
+
   if (normalizedExplicitHost) {
     return normalizedExplicitHost;
   }
@@ -101,8 +103,10 @@ const resolveLanAdvertisedHost = (
       )
       .map((address) => ({ name, address: address.address })),
   );
+
   const preferred =
     lanAddresses.find(({ name }) => !HOST_ONLY_INTERFACE.test(name)) ?? lanAddresses[0];
+
   return preferred?.address ?? null;
 };
 
@@ -191,17 +195,30 @@ const resolveDesktopCoreAdvertisedEndpoints = (
     try {
       const isHttpsEndpoint = isHttpsEndpointUrl(customEndpointUrl);
       endpoints.push(
-        createManualEndpoint({
-          id: `manual:${customEndpointUrl}`,
-          label: isHttpsEndpoint ? "Custom HTTPS" : "Custom endpoint",
-          httpBaseUrl: customEndpointUrl,
-          reachability: "public",
-          ...(isHttpsEndpoint ? ({ hostedHttpsCompatibility: "compatible" } as const) : {}),
-          status: "unknown",
-          description: isHttpsEndpoint
-            ? "User-configured HTTPS endpoint for this desktop backend."
-            : "User-configured endpoint for this desktop backend.",
-        }),
+        createManualEndpoint(
+          isHttpsEndpoint
+            ? {
+                id: `manual:${customEndpointUrl}`,
+                label: isHttpsEndpoint ? "Custom HTTPS" : "Custom endpoint",
+                httpBaseUrl: customEndpointUrl,
+                reachability: "public",
+                ...({ hostedHttpsCompatibility: "compatible" } as const),
+                status: "unknown",
+                description: isHttpsEndpoint
+                  ? "User-configured HTTPS endpoint for this desktop backend."
+                  : "User-configured endpoint for this desktop backend.",
+              }
+            : {
+                id: `manual:${customEndpointUrl}`,
+                label: isHttpsEndpoint ? "Custom HTTPS" : "Custom endpoint",
+                httpBaseUrl: customEndpointUrl,
+                reachability: "public",
+                status: "unknown",
+                description: isHttpsEndpoint
+                  ? "User-configured HTTPS endpoint for this desktop backend."
+                  : "User-configured endpoint for this desktop backend.",
+              },
+        ),
       );
     } catch {}
   }
@@ -249,6 +266,7 @@ export const DesktopServerExposureSetModeError = Schema.Union([
   DesktopServerExposureNoNetworkAddressError,
   DesktopServerExposureModePersistenceError,
 ]);
+
 export type DesktopServerExposureSetModeError = typeof DesktopServerExposureSetModeError.Type;
 
 export const DesktopServerExposureError = Schema.Union([
@@ -256,6 +274,7 @@ export const DesktopServerExposureError = Schema.Union([
   DesktopServerExposureModePersistenceError,
   DesktopTailscaleServePersistenceError,
 ]);
+
 export type DesktopServerExposureError = typeof DesktopServerExposureError.Type;
 
 export interface DesktopServerExposureBackendConfig {
@@ -375,12 +394,18 @@ function resolveRuntimeState(input: {
   readonly advertisedHostOverride: Option.Option<string>;
 }): ResolvedRuntimeState {
   const advertisedHostOverride = Option.getOrUndefined(input.advertisedHostOverride);
-  const requestedExposure = resolveDesktopServerExposure({
-    mode: input.requestedMode,
-    port: input.port,
-    networkInterfaces: input.networkInterfaces,
-    ...(advertisedHostOverride ? { advertisedHostOverride } : {}),
-  });
+
+  const requestedExposure = resolveDesktopServerExposure(
+    advertisedHostOverride
+      ? {
+          mode: input.requestedMode,
+          port: input.port,
+          networkInterfaces: input.networkInterfaces,
+          advertisedHostOverride,
+        }
+      : { mode: input.requestedMode, port: input.port, networkInterfaces: input.networkInterfaces },
+  );
+
   const unavailable =
     input.requestedMode === "network-accessible" &&
     requestedExposure.endpointUrl === null &&
@@ -390,13 +415,18 @@ function resolveRuntimeState(input: {
           !address.internal && address.family === "IPv4" && isTailscaleIpv4Address(address.address),
       ),
     );
+
   const exposure = unavailable
-    ? resolveDesktopServerExposure({
-        mode: "local-only",
-        port: input.port,
-        networkInterfaces: input.networkInterfaces,
-        ...(advertisedHostOverride ? { advertisedHostOverride } : {}),
-      })
+    ? resolveDesktopServerExposure(
+        advertisedHostOverride
+          ? {
+              mode: "local-only",
+              port: input.port,
+              networkInterfaces: input.networkInterfaces,
+              advertisedHostOverride,
+            }
+          : { mode: "local-only", port: input.port, networkInterfaces: input.networkInterfaces },
+      )
     : requestedExposure;
 
   return {
@@ -420,13 +450,15 @@ const withCurrentAdvertisedHost = (
   if (state.mode !== "network-accessible") {
     return state;
   }
+
   const override = Option.getOrUndefined(advertisedHostOverride);
-  const exposure = resolveDesktopServerExposure({
-    mode: state.mode,
-    port: state.port,
-    networkInterfaces,
-    ...(override ? { advertisedHostOverride: override } : {}),
-  });
+
+  const exposure = resolveDesktopServerExposure(
+    override
+      ? { mode: state.mode, port: state.port, networkInterfaces, advertisedHostOverride: override }
+      : { mode: state.mode, port: state.port, networkInterfaces },
+  );
+
   return {
     ...state,
     endpointUrl: Option.fromNullishOr(exposure.endpointUrl),
@@ -490,6 +522,7 @@ export const make = Effect.gen(function* () {
     Effect.map((found) => found?.document.limits?.clients?.includes("remote") ?? true),
     Effect.orElseSucceed(() => false),
   );
+
   const withinPolicy = (settings: DesktopAppSettings.DesktopSettings) =>
     remoteAllowed
       ? settings
@@ -506,6 +539,7 @@ export const make = Effect.gen(function* () {
     Effect.flatMap(readCurrentState),
     Effect.map(toContractState),
   );
+
   const backendConfig = Ref.get(stateRef).pipe(Effect.map(toBackendConfig));
 
   const configureFromSettings = Effect.fn("desktop.serverExposure.configureFromSettings")(
@@ -513,6 +547,7 @@ export const make = Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({ port });
       const settings = yield* desktopSettings.get;
       const currentNetworkInterfaces = yield* readNetworkInterfaces;
+
       const resolved = resolveRuntimeState({
         requestedMode: withinPolicy(settings).serverExposureMode,
         settings: withinPolicy(settings),
@@ -520,7 +555,9 @@ export const make = Effect.gen(function* () {
         networkInterfaces: currentNetworkInterfaces,
         advertisedHostOverride: config.desktopLanHostOverride,
       });
+
       yield* Ref.set(stateRef, resolved.state);
+
       return toContractState(resolved.state);
     },
   );
@@ -531,11 +568,14 @@ export const make = Effect.gen(function* () {
     yield* Effect.annotateCurrentSpan({ mode });
     const previous = yield* Ref.get(stateRef);
     const currentSettings = yield* desktopSettings.get;
+
     const nextSettings = {
       ...currentSettings,
       serverExposureMode: mode,
     };
+
     const currentNetworkInterfaces = yield* readNetworkInterfaces;
+
     const resolved = resolveRuntimeState({
       requestedMode: withinPolicy(nextSettings).serverExposureMode,
       settings: withinPolicy(nextSettings),
@@ -559,6 +599,7 @@ export const make = Effect.gen(function* () {
     );
 
     yield* Ref.set(stateRef, resolved.state);
+
     return {
       state: toContractState(resolved.state),
       requiresRelaunch: change.changed || requiresBackendRelaunch(previous, resolved.state),
@@ -567,10 +608,12 @@ export const make = Effect.gen(function* () {
 
   const setTailscaleServeEnabled = Effect.fn("desktop.serverExposure.setTailscaleServeEnabled")(
     function* (input: { readonly enabled: boolean; readonly port?: number }) {
-      yield* Effect.annotateCurrentSpan({
-        enabled: input.enabled,
-        ...(input.port === undefined ? {} : { port: input.port }),
-      });
+      yield* Effect.annotateCurrentSpan(
+        input.port === undefined
+          ? { enabled: input.enabled }
+          : { enabled: input.enabled, port: input.port },
+      );
+
       const result = yield* desktopSettings
         .setTailscaleServe({
           enabled: input.enabled,
@@ -604,6 +647,7 @@ export const make = Effect.gen(function* () {
   const getAdvertisedEndpoints = Effect.gen(function* () {
     const currentNetworkInterfaces = yield* readNetworkInterfaces;
     const state = yield* readCurrentState(currentNetworkInterfaces);
+
     const coreEndpoints = resolveDesktopCoreAdvertisedEndpoints({
       port: state.port,
       exposure: toResolvedExposure(state),
@@ -628,6 +672,7 @@ export const make = Effect.gen(function* () {
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
+
     return [...coreEndpoints, ...tailscaleEndpoints];
   }).pipe(Effect.withSpan("desktop.serverExposure.getAdvertisedEndpoints"));
 

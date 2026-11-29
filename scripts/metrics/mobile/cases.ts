@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import type { AxNode, Device, ProbeState } from "../../mobile-behavior/device.ts";
 import type { Session } from "../../mobile-behavior/session.ts";
 import { stepOf, type PerfWindow, type Step } from "./report.ts";
+import { Predicate } from "effect";
 
 export class CaseFailure extends Schema.TaggedError<CaseFailure>()("CaseFailure", {
   message: Schema.String,
@@ -36,6 +37,7 @@ export interface CaseContext {
 
 /** How long the app must stay without input, commits or new content to end a step. */
 const QUIET_MS = 1_000;
+
 /** A working thread commits on every streamed chunk, so its steps end this long after content. */
 const AFTER_CONTENT_MS = 1_200;
 const STEP_TIMEOUT_MS = 15_000;
@@ -48,6 +50,7 @@ const Peek = Schema.fromJsonString(
     content: Schema.Array(Schema.String),
   }),
 );
+
 const decodePeek = Schema.decodeUnknownEffect(Peek);
 
 /** Runs `act` inside a probe window and returns what it measured. */
@@ -62,29 +65,38 @@ const measure = Effect.fn("metrics.measure")(function* (
   const acted = yield* Effect.result(act);
   const deadline = (yield* Clock.currentTimeMillis) + STEP_TIMEOUT_MS;
   let contentSince: number | null = null;
-  while (acted._tag === "Success" && (yield* Clock.currentTimeMillis) < deadline) {
+
+  while (Predicate.isTagged(acted, "Success") && (yield* Clock.currentTimeMillis) < deadline) {
     const peek = yield* device.evaluate("__t3Behavior.perfPeek()").pipe(
       Effect.flatMap((value) => decodePeek(value)),
       Effect.orElseSucceed(() => null),
     );
+
     if (peek) {
       const shown = options.thread
         ? peek.content.some((thread) => thread.endsWith(options.thread!))
         : true;
+
       if (shown && options.thread) contentSince ??= peek.now;
       const quiet = peek.inputs > 0 && peek.now - peek.last > QUIET_MS;
+
       if (shown && (quiet || (contentSince !== null && peek.now - contentSince > AFTER_CONTENT_MS)))
         break;
     }
+
     yield* Effect.sleep("250 millis");
   }
+
+  // SAFETY: the behavior harness's perfStop() returns a JSON-encoded PerfWindow.
   const window = JSON.parse(
     String(yield* device.evaluate("__t3Behavior.perfStop()")),
   ) as PerfWindow;
-  if (acted._tag === "Failure")
+
+  if (Predicate.isTagged(acted, "Failure"))
     return yield* new CaseFailure({
       message: `${step.case} ${step.step}: ${acted.failure.message}`,
     });
+
   return stepOf(window, { ...step, round: ctx.round }, options.thread ?? null);
 });
 
@@ -95,11 +107,13 @@ const isThread = (state: ProbeState, threadId: string) =>
 const toHome = Effect.fn("metrics.toHome")(function* (ctx: CaseContext) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const state = yield* ctx.device.state;
+
     if (state.route?.name === "Home") break;
     // UIKit can report an unknown outcome while the pop animates; the next state read decides.
     yield* ctx.device.back.pipe(Effect.ignore);
     yield* Effect.sleep("800 millis");
   }
+
   yield* ctx.device.waitFor("Home", (state) => state.route?.name === "Home", 5_000);
   yield* ctx.device.press('role=button label="Chats"').pipe(Effect.ignore);
 });
@@ -111,13 +125,17 @@ const findNode = Effect.fn("metrics.findNode")(function* (
   match: (label: string) => boolean,
 ) {
   for (let attempt = 0; attempt < 10; attempt++) {
+    // SAFETY: agent-device snapshots carry a ref on the nodes it can tap; AxNode leaves it out.
     const node = (yield* ctx.device.nodes).find(
       (entry) => entry.label !== undefined && entry.kind !== "scroll-area" && match(entry.label),
     ) as (AxNode & { readonly ref?: string }) | undefined;
+
     if (node?.ref) return `@${node.ref}`;
+
     if (node?.label) return `label="${node.label}"`;
     yield* Effect.sleep("500 millis");
   }
+
   return yield* new CaseFailure({ message: `No ${description} on screen.` });
 });
 
@@ -128,12 +146,16 @@ const pressSwitcher = Effect.fn("metrics.pressSwitcher")(function* (
 ) {
   for (let attempt = 0; attempt < 10; attempt++) {
     const node = (yield* ctx.device.nodes).find((entry) => entry.label === label && entry.rect);
+
     if (node) {
       const { x, y } = ctx.device.center(node);
+
       return yield* ctx.device.pressAt(x, y);
     }
+
     yield* Effect.sleep("500 millis");
   }
+
   return yield* new CaseFailure({ message: `No "${label}" on screen.` });
 });
 
@@ -145,16 +167,22 @@ const isRow = (label: string | undefined, title: string) =>
 const waitForRow = Effect.fn("metrics.waitForRow")(function* (ctx: CaseContext, title: string) {
   for (let attempt = 0; attempt < 20; attempt++) {
     const nodes = yield* ctx.device.nodes;
+
+    // SAFETY: agent-device snapshots carry a ref on the nodes it can tap; AxNode leaves it out.
     const row = nodes.find((node) => isRow(node.label, title)) as
       | (AxNode & { readonly ref?: string })
       | undefined;
+
     // The label ends in a relative time ("Bench short, 4m") that can tick before the press.
     if (row?.ref) return `@${row.ref}`;
+
     if (row?.label) return `label="${row.label}"`;
     const shelf = nodes.find((node) => /^\d+ working threads?$/.test(node.label ?? ""));
+
     if (shelf?.label && attempt % 4 === 1) yield* ctx.device.press(`label="${shelf.label}"`);
     yield* Effect.sleep("500 millis");
   }
+
   return yield* new CaseFailure({ message: `Row "${title}" never appeared on Home.` });
 });
 
@@ -168,10 +196,13 @@ const openFromHome = Effect.fn("metrics.openFromHome")(function* (
   const row = yield* waitForRow(ctx, thread.title);
   const visit = ctx.visited.has(thread.id) ? "revisit" : "first";
   ctx.visited.add(thread.id);
+
   const step = yield* measure(ctx, { case: name, step: "open", visit }, ctx.device.press(row), {
     thread: thread.id,
   });
+
   yield* ctx.device.waitFor("the tapped thread", (state) => isThread(state, thread.id), 10_000);
+
   return step;
 });
 
@@ -213,8 +244,10 @@ export const CASES = {
     const title = `Bench working ${ctx.round}`;
     const id = yield* ctx.session.env.launch(title, "Write the report. [[eval:stream:3000:120]]");
     const thread = { id, title };
+
     return yield* Effect.gen(function* () {
       yield* waitForRow(ctx, `${title}, Working`).pipe(Effect.ignore);
+
       return [
         yield* openFromHome(ctx, "switch-working", thread),
         yield* openFromHome(ctx, "switch-working", thread),
@@ -226,6 +259,7 @@ export const CASES = {
   tabs: Effect.fn("metrics.tabs")(function* (ctx: CaseContext) {
     yield* toHome(ctx);
     const steps: Step[] = [];
+
     for (const [step, label] of [
       ["pulls", "PRs"],
       ["usage", "Usage"],
@@ -239,6 +273,7 @@ export const CASES = {
         ),
       );
     }
+
     return steps;
   }),
 
@@ -253,9 +288,11 @@ export const CASES = {
         ctx.device.press('role=button label="PRs"'),
       ),
     );
+
     const row = yield* findNode(ctx, "pull request row", (label) =>
       label.includes("Bench change 1"),
     );
+
     steps.push(
       yield* measure(
         ctx,
@@ -266,6 +303,7 @@ export const CASES = {
     yield* ctx.device.back;
     yield* Effect.sleep("800 millis");
     yield* ctx.device.press('role=button label="Chats"');
+
     return steps;
   }),
 
@@ -277,16 +315,19 @@ export const CASES = {
     // views, so agent-device will not tap it by ref; tap its centre instead.
     yield* pressSwitcher(ctx, "Pull requests, switch list");
     const target = yield* findNode(ctx, "Issues menu item", (label) => label === "Issues");
+
     const step = yield* measure(
       ctx,
       { case: "issues", step: "list", visit: "step" },
       ctx.device.press(target),
     );
+
     // Hand the slot back, so the pull request case finds its tab.
     yield* pressSwitcher(ctx, "Issues, switch list");
     yield* ctx.device.press(
       yield* findNode(ctx, "Pull requests menu item", (label) => label === "Pull requests"),
     );
+
     return [step];
   }),
 
@@ -295,15 +336,19 @@ export const CASES = {
     yield* openThread(ctx, ctx.fixtures.short);
     const git = yield* findNode(ctx, "Git controls menu", (label) => label === "Git controls");
     yield* ctx.device.press(git);
+
     const review = yield* findNode(ctx, "Review changes item", (label) =>
       label.startsWith("Review changes"),
     );
+
     const step = yield* measure(
       ctx,
       { case: "diff", step: "review", visit: "step" },
       ctx.device.press(review),
     );
+
     yield* ctx.device.back.pipe(Effect.ignore);
+
     return [step];
   }),
 
@@ -313,6 +358,7 @@ export const CASES = {
     const chat = ctx.fixtures.sideChat;
     const visit = ctx.visited.has(chat.id) ? "revisit" : "first";
     ctx.visited.add(chat.id);
+
     const step = yield* measure(
       ctx,
       { case: "side-chat", step: "open", visit },
@@ -323,28 +369,34 @@ export const CASES = {
       ),
       { thread: chat.id },
     );
+
     return [step];
   }),
 
   /** Keys typed into a short thread's composer, each to its next JS frame. */
   type: Effect.fn("metrics.type")(function* (ctx: CaseContext) {
     yield* openThread(ctx, ctx.fixtures.short);
+
     const editor = (yield* ctx.device.nodes).find(
       (node) => node.kind === "text-view" && node.editable === true,
     );
+
     if (!editor?.rect) return yield* new CaseFailure({ message: "No composer on screen." });
     const { x, y } = ctx.device.center(editor);
     yield* ctx.device.pressAt(x, y);
     yield* ctx.device.waitFor("the keyboard", (state) => state.composer.keyboard, 10_000);
     yield* Effect.sleep("1 second");
+
     const step = yield* measure(
       ctx,
       { case: "type", step: "keys", visit: "step" },
       ctx.device.type(TYPED),
     );
+
     // Clear the draft so the next round types into the same empty composer.
     yield* ctx.device.run(["fill", String(x), String(y), ""]).pipe(Effect.ignore);
     yield* ctx.device.run(["keyboard", "dismiss"]).pipe(Effect.ignore);
+
     return [step];
   }),
 
@@ -353,13 +405,17 @@ export const CASES = {
     yield* openThread(ctx, ctx.fixtures.long);
     const root = (yield* ctx.device.nodes)[0]?.rect ?? { x: 0, y: 0, width: 400, height: 870 };
     const x = Math.round(root.width / 2);
+
     const drag = Effect.gen(function* () {
       for (let swipe = 0; swipe < 4; swipe++)
         yield* ctx.device.swipe(x, Math.round(root.height * 0.3), Math.round(root.height * 0.8));
     });
+
     return [yield* measure(ctx, { case: "scroll-long", step: "drag-up", visit: "step" }, drag)];
   }),
 } satisfies Record<string, CaseRun>;
 
 export type CaseName = keyof typeof CASES;
+
+// SAFETY: CASES is a literal object, so its own keys are exactly CaseName.
 export const CASE_NAMES = Object.keys(CASES) as ReadonlyArray<CaseName>;

@@ -20,6 +20,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ref-named-" });
       const workflow = yield* GitWorkflowService.GitWorkflowService;
       const driver = yield* GitVcsDriver.GitVcsDriver;
+
       for (const args of [
         ["init", "-b", "main"],
         ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "init"],
@@ -29,10 +30,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       ]) {
         yield* driver.execute({ operation: "test.setupRepo", cwd, args });
       }
+
       const found = yield* Effect.forEach(
         ["main", "feature/topic", "alias", "mirrored", "t3/renamed", "feature/*"],
         (refName) => workflow.hasRefNamed({ cwd, refName }),
       );
+
       assert.deepEqual(found, [true, true, true, true, false, false]);
     }).pipe(
       Effect.scoped,
@@ -40,6 +43,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
         GitWorkflowService.layer.pipe(
           Layer.provide(
             Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
+              // SAFETY: the workflow service reads only the handle's kind in these tests.
               resolve: () => Effect.succeed({ kind: "git" } as VcsDriverRegistry.VcsDriverHandle),
             }),
           ),

@@ -93,9 +93,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       yield* fs.symlink(entry, `${prefix}/bin/wino`);
       const config = yield* makeServerConfig(baseDir);
       yield* fs.makeDirectory(config.stateDir, { recursive: true });
+
       for (const mode of ["web", "desktop"] as const) {
         const descriptor = yield* Effect.gen(function* () {
           const environment = yield* ServerEnvironment.ServerEnvironment;
+
           return yield* environment.getDescriptor;
         }).pipe(
           Effect.provide(
@@ -108,6 +110,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
           Effect.provideService(HostProcess.IsExecutable, false),
           Effect.provideService(HostProcess.Environment, {}),
         );
+
         expect(descriptor.capabilities.serverInstallation).toEqual(
           mode === "web" && platform !== "win32" ? { kind: "npm-global", prefix } : undefined,
         );
@@ -135,8 +138,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         const baseDir = yield* fs.makeTempDirectoryScoped();
         const config = yield* makeServerConfig(baseDir);
         yield* fs.makeDirectory(config.stateDir, { recursive: true });
+
         const descriptor = yield* Effect.gen(function* () {
           const environment = yield* ServerEnvironment.ServerEnvironment;
+
           return yield* environment.getDescriptor;
         }).pipe(
           Effect.provide(
@@ -154,6 +159,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
           ),
           Effect.provideService(HostProcess.Environment, {}),
         );
+
         const capabilities = descriptor.capabilities;
         expect({
           serverSelfUpdate: capabilities.serverSelfUpdate,
@@ -171,11 +177,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
   it.effect("names the environment and its machine from the overrides", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-server-environment-override-test-",
       });
+
       const descriptor = yield* Effect.gen(function* () {
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+
         return yield* serverEnvironment.getDescriptor;
       }).pipe(
         Effect.provide(
@@ -193,6 +202,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
           ),
         ),
       );
+
       expect(descriptor.label).toBe("MacBook");
       expect(descriptor.platform.machine).toBe("laptop");
     }),
@@ -206,11 +216,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
   ] as const)("advertises voice transcription on $platform-$architecture: $supported", (host) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-server-environment-speech-test-",
       });
+
       const descriptor = yield* Effect.gen(function* () {
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+
         return yield* serverEnvironment.getDescriptor;
       }).pipe(
         Effect.provide(layerServerEnvironment(baseDir)),
@@ -218,6 +231,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         Effect.provideService(HostProcess.Architecture, host.architecture),
         Effect.provideService(HostProcess.LinuxLibc, "libc" in host ? host.libc : "gnu"),
       );
+
       expect(descriptor.capabilities.voiceTranscription).toBe(host.supported);
     }),
   );
@@ -229,21 +243,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const random = yield* SecureRandom.SecureRandom;
+
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-server-environment-concurrent-test-",
       });
+
       const serverConfig = yield* makeServerConfig(baseDir);
       yield* fileSystem.makeDirectory(serverConfig.stateDir, { recursive: true });
+
       if (content !== undefined) {
         yield* fileSystem.writeFileString(serverConfig.environmentIdPath, content);
       }
+
       const bothGenerated = yield* Deferred.make<void>();
       const bothReadEmpty = yield* Deferred.make<void>();
       const firstInitialized = yield* Deferred.make<void>();
       let remaining = 2;
       let emptyReads = 0;
+
       const readIdentity = Effect.gen(function* () {
         const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
+
         return yield* identity.getEnvironmentId;
       }).pipe(
         Effect.tap(() => Deferred.succeed(firstInitialized, undefined)),
@@ -258,6 +278,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
                   if (path !== serverConfig.environmentIdPath || remaining > 0 || value.trim()) {
                     return;
                   }
+
                   if (++emptyReads === 2) {
                     yield* Deferred.succeed(bothReadEmpty, undefined);
                     yield* Deferred.await(firstInitialized);
@@ -270,13 +291,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         }),
         Effect.provideService(SecureRandom.SecureRandom, {
           ...random,
+          // SAFETY: the wrapper only delays the real uuidV4 result, so its signature is unchanged.
           uuidV4: (() =>
             Effect.gen(function* () {
               const id = yield* random.uuidV4();
+
               if (--remaining === 0) {
                 yield* Deferred.succeed(bothGenerated, undefined);
               }
+
               yield* Deferred.await(bothGenerated);
+
               return id;
             })) as SecureRandom.SecureRandom["Service"]["uuidV4"],
         }),
@@ -285,6 +310,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       const [first, second] = yield* Effect.all([readIdentity, readIdentity], {
         concurrency: "unbounded",
       });
+
       const persisted = yield* fileSystem.readFileString(serverConfig.environmentIdPath);
 
       expect(first).toBe(second);
@@ -295,16 +321,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
   it.effect("persists the environment id across service restarts", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-server-environment-test-",
       });
 
       const first = yield* Effect.gen(function* () {
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+
         return yield* serverEnvironment.getDescriptor;
       }).pipe(Effect.provide(layerServerEnvironment(baseDir)));
+
       const second = yield* Effect.gen(function* () {
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+
         return yield* serverEnvironment.getDescriptor;
       }).pipe(Effect.provide(layerServerEnvironment(baseDir)));
 
@@ -330,9 +360,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
   it.effect("reports agent activity publishing from the current secret state", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-server-environment-publish-test-",
       });
+
       const layerTest = Layer.mergeAll(
         ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer)),
         ServerSecretStore.layer,

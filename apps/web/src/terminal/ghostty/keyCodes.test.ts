@@ -14,7 +14,9 @@ describe("ghosttyKeyForCode", () => {
       ghosttyKeyHeader.indexOf("GHOSTTY_KEY_UNIDENTIFIED"),
       ghosttyKeyHeader.indexOf("GHOSTTY_KEY_MAX_VALUE"),
     );
+
     const keys = [...enumBody.matchAll(/GHOSTTY_KEY_([A-Z0-9_]+)/g)].map((match) => match[1]);
+
     for (const [code, native] of [
       ["F24", "F24"],
       ["F25", "F25"],
@@ -94,6 +96,7 @@ describe("ghosttyUnshiftedCodepoint", () => {
       ["Digit1", "&"],
       ["KeyC", "j"],
     ]);
+
     expect(ghosttyUnshiftedCodepoint({ code: "Digit1", key: "1", shiftKey: true }, layoutMap)).toBe(
       "&".codePointAt(0),
     );

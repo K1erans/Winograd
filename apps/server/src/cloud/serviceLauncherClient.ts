@@ -5,6 +5,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -95,6 +96,7 @@ export const ServiceLauncherHostProcess = Context.Reference<ServiceLauncherProce
       connected: process.connected && process.send !== undefined,
       send: (message, callback) => {
         if (process.send === undefined) return false;
+
         return callback === undefined ? process.send(message) : process.send(message, callback);
       },
       on: (event, listener) => {
@@ -137,6 +139,7 @@ const resolveStartup = Effect.fn("cloud.service_launcher_client.resolve_startup"
     if (rawContext !== undefined && context === undefined) {
       return yield* new ServiceLauncherClientError({ operation: "decode-context" });
     }
+
     if (context !== undefined && context.childVersion !== currentVersion) {
       return yield* new ServiceLauncherClientError({ operation: "version-mismatch" });
     }
@@ -150,6 +153,7 @@ const resolveStartup = Effect.fn("cloud.service_launcher_client.resolve_startup"
 export const resolveServiceLauncherMode = Effect.fn("cloud.service_launcher_client.resolve_mode")(
   function* () {
     const { managed } = yield* resolveStartup();
+
     return { managed };
   },
 );
@@ -160,27 +164,36 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
     const path = yield* Path.Path;
     const environment = yield* HostProcess.Environment;
     const platform = yield* HostProcess.Platform;
+
     if (platform !== "linux" && platform !== "darwin") return;
+
     const installBinDir =
       environment["T3CODE_INSTALL_BIN_DIR"] ||
       (environment["HOME"] ? path.join(environment["HOME"], ".local", "bin") : undefined);
+
     const candidates = new Set<string>();
+
     if (installBinDir !== undefined) candidates.add(path.join(installBinDir, "wino"));
     const searchPath = environment["PATH"] ?? "";
     const cwd = yield* HostProcess.WorkingDirectory;
+
     for (const directory of searchPath.split(":")) {
       // Like the shell, an empty entry of a nonempty PATH is the working directory.
       if (directory.length === 0 && searchPath.length === 0) continue;
       const candidate = path.join(directory || cwd, "wino");
+
       if (directory.length === 0) {
         // The shell passes over a working-directory entry it cannot run and keeps searching.
         const info = yield* fs.stat(candidate).pipe(Effect.option);
+
         if (Option.isNone(info) || info.value.type !== "File" || (info.value.mode & 0o111) === 0) {
           continue;
         }
+
         candidates.add(candidate);
         break;
       }
+
       if (
         yield* fs.exists(candidate).pipe(
           Effect.catch((cause) =>
@@ -195,26 +208,32 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
         break;
       }
     }
+
     const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
     const target = pinnedRuntimePaths(path, input.baseDir, input.targetVersion, platform);
+
     for (const launchedAs of candidates) {
       yield* Effect.scoped(
         Effect.gen(function* () {
           const linkTarget = yield* fs.readLink(launchedAs).pipe(
             Effect.asSome,
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone),
             Effect.catchIf(
               (error) =>
-                error.reason._tag === "NotFound" ||
+                // SAFETY: PlatformError causes from the node FileSystem are Node system errors.
                 (error.reason.cause as NodeJS.ErrnoException | undefined)?.code === "EINVAL",
               () => Effect.succeedNone,
             ),
           );
+
           // A legacy symlink, or the script install.sh and `wino update` write.
           const current = Option.isSome(linkTarget)
             ? path.resolve(path.dirname(launchedAs), linkTarget.value)
             : yield* readPosixLauncherTarget(launchedAs);
+
           if (current === undefined) return;
           const relative = path.relative(versionsDir, current);
+
           if (
             relative.length === 0 ||
             relative === ".." ||
@@ -246,13 +265,19 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
 export const awaitServiceLauncherStop = Effect.fn("cloud.service_launcher_client.await_stop")(
   function* (options?: { readonly currentVersion?: string }) {
     const startup = yield* resolveStartup(options).pipe(Effect.option);
+
     if (Option.isNone(startup) || !startup.value.managed) return yield* Effect.never;
     const { host } = startup.value;
+
     return yield* Effect.callback<void>((resume) => {
       const onMessage = (...args: ReadonlyArray<unknown>) => {
-        if (decodeServiceLauncherParentMessage(args[0])?.type === "stop") resume(Effect.void);
+        const message = decodeServiceLauncherParentMessage(args[0]);
+
+        if (Option.isSome(message) && message.value.type === "stop") resume(Effect.void);
       };
+
       host.on("message", onMessage);
+
       return Effect.sync(() => host.off("message", onMessage));
     });
   },
@@ -268,6 +293,7 @@ export const make = Effect.fn("cloud.service_launcher_client.make")(function* (o
   const environment = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   // The launcher that commits a remote update is the old one; its reload after commit
   // keeps oomd's watch only if the policy is mirrored before it.
   const keepOomdWatch =
@@ -291,14 +317,17 @@ export const make = Effect.fn("cloud.service_launcher_client.make")(function* (o
     Effect.callback<ServiceLauncherParentMessage, ServiceLauncherClientError>((resume) => {
       if (!managed) {
         resume(Effect.fail(new ServiceLauncherClientError({ operation: "unmanaged" })));
+
         return;
       }
 
       let settled = false;
+
       const cleanup = () => {
         host.off("message", onMessage);
         host.off("disconnect", onDisconnect);
       };
+
       const settle = (
         effect: Effect.Effect<ServiceLauncherParentMessage, ServiceLauncherClientError>,
       ) => {
@@ -307,15 +336,19 @@ export const make = Effect.fn("cloud.service_launcher_client.make")(function* (o
         cleanup();
         resume(effect);
       };
+
       const onMessage = (...args: ReadonlyArray<unknown>) => {
         const reply = decodeServiceLauncherParentMessage(args[0]);
-        if (reply !== undefined && accept(reply)) settle(Effect.succeed(reply));
+
+        if (Option.isSome(reply) && accept(reply.value)) settle(Effect.succeed(reply.value));
       };
+
       const onDisconnect = () =>
         settle(Effect.fail(new ServiceLauncherClientError({ operation: "disconnect" })));
 
       host.on("message", onMessage);
       host.on("disconnect", onDisconnect);
+
       try {
         host.send(message, (error) => {
           if (error !== null) {
@@ -342,24 +375,28 @@ export const make = Effect.fn("cloud.service_launcher_client.make")(function* (o
       (reply) => reply.type === "update-accepted" || reply.type === "update-rejected",
     ).pipe(
       Effect.flatMap((reply) =>
-        reply.type === "update-accepted"
-          ? Effect.succeed(reply.updateId)
-          : reply.type === "update-rejected"
-            ? Effect.fail(
-                new ServiceLauncherRejectedError({
-                  targetVersion: input.targetVersion,
-                  reason: reply.reason,
-                }),
-              )
-            : Effect.die("service launcher returned an impossible update response"),
+        Match.value(reply).pipe(
+          Match.when({ type: "update-accepted" }, (accepted) => Effect.succeed(accepted.updateId)),
+          Match.when({ type: "update-rejected" }, (rejected) =>
+            Effect.fail(
+              new ServiceLauncherRejectedError({
+                targetVersion: input.targetVersion,
+                reason: rejected.reason,
+              }),
+            ),
+          ),
+          Match.orElse(() => Effect.die("service launcher returned an impossible update response")),
+        ),
       ),
     );
 
   const pending = context?.update?.status === "pending" ? context.update : undefined;
+
   const outcome =
     context?.update === undefined || context.update.status === "pending"
       ? undefined
       : context.update;
+
   const prepareTrial = (input: { readonly baseDir: string }) =>
     pending !== undefined
       ? Effect.andThen(

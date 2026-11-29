@@ -1,4 +1,5 @@
 import {
+  MessageId,
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -54,7 +55,7 @@ describe("resolveV2ItemSupport", () => {
       providerInstanceId,
       modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
       providerThreadId,
-      userMessageId: "message-1" as never,
+      userMessageId: MessageId.make("message-1"),
       rootNodeId: nodeId,
       activeAttemptId: RunAttemptId.make("attempt-2"),
       status: "running" as const,
@@ -64,6 +65,7 @@ describe("resolveV2ItemSupport", () => {
       checkpointId: null,
       contextHandoffId: null,
     };
+
     const attempts = [
       {
         id: RunAttemptId.make("attempt-1"),
@@ -92,6 +94,7 @@ describe("resolveV2ItemSupport", () => {
         completedAt: null,
       },
     ];
+
     const node = {
       id: nodeId,
       threadId: v2ThreadId,
@@ -109,6 +112,7 @@ describe("resolveV2ItemSupport", () => {
       startedAt: now,
       completedAt: null,
     };
+
     const providerThread = {
       id: providerThreadId,
       driver: ProviderDriverKind.make("codex"),
@@ -126,6 +130,7 @@ describe("resolveV2ItemSupport", () => {
       createdAt: now,
       updatedAt: now,
     };
+
     const providerTurn = {
       id: providerTurnId,
       providerThreadId,
@@ -137,6 +142,7 @@ describe("resolveV2ItemSupport", () => {
       startedAt: now,
       completedAt: null,
     };
+
     const runtimeRequest = {
       id: requestId,
       nodeId,
@@ -151,6 +157,7 @@ describe("resolveV2ItemSupport", () => {
       createdAt: now,
       resolvedAt: null,
     };
+
     const projection = {
       ...v2Projection,
       runs: [run],
@@ -186,6 +193,7 @@ describe("resolveV2ItemSupport", () => {
         },
       ],
     };
+
     expect(resolveV2ItemSupport(projection, itemId).item).toBe(commandItem);
   });
 });

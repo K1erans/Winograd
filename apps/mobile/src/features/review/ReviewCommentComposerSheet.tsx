@@ -52,14 +52,17 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   const [attachments, setAttachments] = useState<ReadonlyArray<DraftComposerImageAttachment>>([]);
   const attachmentsRef = useRef(attachments);
   const isMountedRef = useRef(true);
+
   // Store file references before React commits, so closing the sheet can release them.
   const replaceAttachments = (next: ReadonlyArray<DraftComposerImageAttachment>) => {
     attachmentsRef.current = next;
     setAttachments(next);
   };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases owned image files when the sheet unmounts
   useEffect(() => {
     isMountedRef.current = true;
+
     return () => {
       isMountedRef.current = false;
       scheduleUnusedComposerAttachmentCleanup(attachmentsRef.current);
@@ -69,17 +72,21 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   function appendImages(images: ReadonlyArray<DraftComposerImageAttachment>): void {
     if (!isMountedRef.current) {
       scheduleUnusedComposerAttachmentCleanup(images);
+
       return;
     }
+
     if (images.length > 0) {
       replaceAttachments([...attachmentsRef.current, ...images]);
     }
   }
+
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
 
   const { selectedLines, highlightedLinesById } = useMemo(() => {
     if (!target) return { selectedLines: NO_LINES, highlightedLinesById: NO_HIGHLIGHTS };
     const lines = getSelectedReviewCommentLines(target);
+
     return {
       selectedLines: lines,
       highlightedLinesById: highlightReviewSelectedLines({
@@ -89,12 +96,15 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
       }),
     };
   }, [selectedTheme, target]);
+
   const firstLine = selectedLines[0] ?? null;
   const lastLine = selectedLines[selectedLines.length - 1] ?? null;
   const firstNumber = firstLine ? getReviewUnifiedLineNumber(firstLine) : null;
   const lastNumber = lastLine ? getReviewUnifiedLineNumber(lastLine) : null;
+
   const canSubmit =
     commentText.trim().length > 0 && target !== null && !!environmentId && !!threadId;
+
   const selectionLabel =
     selectedLines.length === 1
       ? firstNumber !== null
@@ -105,26 +115,33 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
         : gt("{count, plural, one {{count} lines selected} other {{count} lines selected}}", {
             count: selectedLines.length,
           });
+
   const previewHeight = Math.max(
     Math.min(selectedLines.length, REVIEW_COMMENT_PREVIEW_MAX_LINES) * codeSurface.rowHeight,
     codeSurface.rowHeight,
   );
+
   const previewViewportWidth = Math.max(width - 40, 280);
+
   const dismissComposer = () => {
     clearReviewCommentTarget();
     navigation.goBack();
   };
+
   const handleNativePaste = useNativePaste((uris) => {
     void (async () => {
       const result = await convertPastedImagesToAttachments({
         uris,
         existingCount: attachmentsRef.current.length,
-      }).catch((error: unknown) => {
-        console.error("[review comment] error converting pasted images", error);
+      }).catch((cause: unknown) => {
+        console.error("[review comment] error converting pasted images", cause);
+
         return null;
       });
+
       if (result === null) return;
       appendImages(result.attachments);
+
       if (result.error && isMountedRef.current) {
         Dialog.alert(gt("Could not paste image"), result.error);
       }
@@ -134,6 +151,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   async function handlePickImages(): Promise<void> {
     const result = await pickComposerImages({ existingCount: attachmentsRef.current.length });
     appendImages(result.images);
+
     if (result.error && isMountedRef.current) {
       setPendingConnectionError(result.error);
     }
@@ -283,6 +301,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
                         const current = attachmentsRef.current;
                         const removed = current.find((image) => image.id === imageId);
                         replaceAttachments(current.filter((image) => image.id !== imageId));
+
                         if (removed) {
                           scheduleUnusedComposerAttachmentCleanup([removed]);
                         }

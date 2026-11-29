@@ -19,19 +19,23 @@ async function pixelWidth(path: string): Promise<number> {
     "csv=p=0",
     path,
   ]);
+
   return Number(stdout.trim());
 }
 
 /** Downsampled grayscale crops of one region, one per video frame (or one for a PNG). */
 async function grayFrames(input: string, region: Rect, scale: number): Promise<Uint8Array[]> {
   const even = (value: number) => Math.max(2, Math.floor(value / 2) * 2);
+
   const [x, y, width, height] = [
     Math.round(region.x * scale),
     Math.round(region.y * scale),
     even(region.width * scale),
     even(region.height * scale),
   ];
+
   const [outWidth, outHeight] = [even(region.width / 3), even(region.height / 3)];
+
   const bytes = await new Promise<Buffer>((resolve, reject) => {
     const child = NodeChildProcess.spawn(
       "ffmpeg",
@@ -51,6 +55,7 @@ async function grayFrames(input: string, region: Rect, scale: number): Promise<U
       ],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
+
     const chunks: Buffer[] = [];
     let stderr = "";
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -60,7 +65,9 @@ async function grayFrames(input: string, region: Rect, scale: number): Promise<U
       code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`ffmpeg failed: ${stderr}`)),
     );
   });
+
   const size = outWidth * outHeight;
+
   return Array.from({ length: Math.floor(bytes.length / size) }, (_, index) =>
     bytes.subarray(index * size, (index + 1) * size),
   );
@@ -68,7 +75,9 @@ async function grayFrames(input: string, region: Rect, scale: number): Promise<U
 
 const distance = (a: Uint8Array, b: Uint8Array) => {
   let sum = 0;
+
   for (let index = 0; index < a.length; index++) sum += Math.abs(a[index]! - b[index]!);
+
   return sum / a.length;
 };
 
@@ -84,6 +93,7 @@ export interface FrameProgress {
  * list drawn before its tabs.
  */
 const chromeLags = (frame: FrameProgress) => frame.nav > 0.3 && frame.chrome < 0.4;
+
 // One lagging frame is capture jitter; a regression lasts several.
 const LAG_FRAME_LIMIT = 2;
 
@@ -109,14 +119,18 @@ export async function lagCheck(
   if (!(await NodeFSP.stat(input.video).catch(() => null)))
     return { check: check(name, true, "no recording; not checked") };
   const scale = (await pixelWidth(input.video)) / input.viewportWidth;
+
   const [navFrames, chromeFrames] = await Promise.all([
     grayFrames(input.video, input.nav, scale),
     grayFrames(input.video, input.chrome, scale),
   ]);
+
   const [navOrigin, navDestination] = [navFrames[0], navFrames.at(-1)];
   const [chromeOrigin, chromeDestination] = [chromeFrames[0], chromeFrames.at(-1)];
+
   if (!navOrigin || !navDestination || !chromeOrigin || !chromeDestination)
     throw new Error(`Could not read frames of ${input.video}.`);
+
   const lagging = navFrames.flatMap((nav, index) => {
     const frame = {
       nav: progress(distance(nav, navOrigin), distance(nav, navDestination)),
@@ -125,8 +139,10 @@ export async function lagCheck(
         distance(chromeFrames[index]!, chromeDestination),
       ),
     };
+
     return chromeLags(frame) ? [index] : [];
   });
+
   if (lagging.length < LAG_FRAME_LIMIT)
     return { check: check(name, true, `${lagging.length} lagging video frames`) };
   await run("ffmpeg", [
@@ -141,6 +157,7 @@ export async function lagCheck(
     "1",
     evidence,
   ]);
+
   return {
     check: check(name, false, `${lagging.length} video frames (first #${lagging[0]})`),
     frame: evidence,

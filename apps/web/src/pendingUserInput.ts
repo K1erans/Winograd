@@ -10,6 +10,7 @@ import {
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { Predicate } from "effect";
 import {
   buildPendingUserInputAnswers,
   normalizeSelectedOptionValues,
@@ -50,15 +51,18 @@ export function answerContextRecords(
   ];
 }
 
-export function projectPendingUserInputAnswer(
-  answer: unknown,
+export function projectPendingUserInputAnswer<Answer>(
+  answer: Answer,
   records: ReadonlyArray<AnswerContextRecord>,
 ) {
-  if (typeof answer !== "string" || records.length === 0) return answer;
+  if (!Predicate.isString(answer) || records.length === 0) return answer;
   const recordsById = new Map(records.map((record) => [record.contextId, record]));
+
   return replaceComposerContextReferences(answer, (reference) => {
     const record = recordsById.get(reference.contextId);
+
     if (record?.kind !== reference.kind) return reference.source;
+
     return record.kind === "thread"
       ? formatThreadLink(record, reference.label)
       : projectComposerContextForProvider({ text: reference.source, records: [record] });
@@ -71,6 +75,7 @@ export function threadContextsReferencedByAnswer(
   threadContexts: ReadonlyArray<ThreadContextRecord>,
 ) {
   const referencedIds = new Set(collectInlineContextIds(answer));
+
   return threadContexts.filter((record) => referencedIds.has(record.contextId));
 }
 
@@ -95,12 +100,15 @@ export function carryDisplacedCustomAnswerIntoPrompt(
   customAnswer: string | undefined,
 ): string {
   const displaced = customAnswer?.trim() ?? "";
+
   if (displaced.length === 0) {
     return prompt;
   }
+
   if (prompt.trim().length === 0) {
     return displaced;
   }
+
   return `${prompt.trimEnd()}${DISPLACED_ANSWER_SEPARATOR}${displaced}`;
 }
 
@@ -115,14 +123,25 @@ export function withdrawDisplacedCustomAnswerFromPrompt(
   laterDisplaced: ReadonlyArray<string> = [],
 ): string {
   const text = displaced.trim();
+
   if (text.length === 0) return prompt;
-  const later = laterDisplaced.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+
+  const later = laterDisplaced.flatMap((entry) => {
+    const trimmed = entry.trim();
+
+    return trimmed.length > 0 ? [trimmed] : [];
+  });
+
   const suffix = [text, ...later].join(DISPLACED_ANSWER_SEPARATOR);
+
   if (!prompt.endsWith(suffix)) return prompt;
   const before = prompt.slice(0, prompt.length - suffix.length);
   const after = later.join(DISPLACED_ANSWER_SEPARATOR);
+
   if (before.length === 0) return after;
+
   if (!before.endsWith(DISPLACED_ANSWER_SEPARATOR)) return prompt;
+
   return after.length === 0 ? before.slice(0, -DISPLACED_ANSWER_SEPARATOR.length) : before + after;
 }
 
@@ -144,14 +163,19 @@ export function derivePendingUserInputProgress<Q extends UserInputQuestion>(
 ): PendingUserInputProgress<Q> {
   const normalizedQuestionIndex =
     questions.length === 0 ? 0 : Math.max(0, Math.min(questionIndex, questions.length - 1));
+
   const activeQuestion = questions[normalizedQuestionIndex] ?? null;
   const activeDraft = activeQuestion ? draftAnswers[activeQuestion.id] : undefined;
+
   const resolvedAnswer = activeQuestion
     ? resolvePendingUserInputAnswer(activeQuestion, activeDraft)
     : null;
+
   const customAnswer =
     activeQuestion?.allowCustomAnswer === false ? "" : (activeDraft?.customAnswer ?? "");
+
   const answeredQuestionCount = countAnsweredPendingUserInputQuestions(questions, draftAnswers);
+
   const isLastQuestion =
     questions.length === 0 ? true : normalizedQuestionIndex >= questions.length - 1;
 

@@ -8,6 +8,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
@@ -26,16 +27,21 @@ const { values } = NodeUtil.parseArgs({
     reasoning: { type: "string", default: "low" },
   },
 });
+
 if (!values.out) throw new Error("Use --out <directory> [--model <id>] [--prompt <file>].");
+
 const outDirectory = values.out;
 const models = values.model ?? ["gpt-6.1-terra", "gpt-6-luna"];
 const repo = NodePath.resolve(import.meta.dirname, "../..");
+
 const checkFile =
   values.prompt ?? NodePath.join(repo, ".macroscope/check-run-agents/test-signal.md");
+
 // Macroscope gives the model the body; the front matter only configures the run.
 const instructions = NodeFS.readFileSync(checkFile, "utf8")
   .replace(/^---\n[\s\S]*?\n---\n/, "")
   .trim();
+
 const words = instructions.split(/\s+/).length;
 const promptHash = NodeCrypto.createHash("sha256").update(instructions).digest("hex").slice(0, 12);
 const selected = values.case ? cases.filter((entry) => values.case!.includes(entry.id)) : cases;
@@ -47,40 +53,51 @@ const git = (args: ReadonlyArray<string>) => {
     encoding: "utf8",
     maxBuffer: 1 << 26,
   });
+
   return result.status === 0 ? result.stdout : undefined;
 };
 
 /** The case's PR head as files the model can read, plus the diff it reviews. */
 const world = (entry: Case) => {
   const files = new Map<string, string>();
+
   if (entry.type === "real") {
     const diff = git(["diff", `${entry.rev}~1`, entry.rev, "--", ...entry.paths]);
+
     // An empty diff would grade a guard case as a clean pass.
     if (!diff) throw new Error(`${entry.id}: no diff at ${entry.rev}.`);
+
     return { diff, files };
   }
+
   const before = git(["show", `${entry.rev}:${entry.path}`]);
+
   if (!before?.includes(entry.after)) throw new Error(`${entry.id}: anchor not found.`);
   const after = before.replace(entry.after, entry.after + entry.insert);
   files.set(entry.path, after);
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-test-signal-"));
   NodeFS.writeFileSync(NodePath.join(directory, "before"), before);
   NodeFS.writeFileSync(NodePath.join(directory, "after"), after);
+
   const raw = NodeChildProcess.spawnSync("git", ["diff", "--no-index", "before", "after"], {
     cwd: directory,
     encoding: "utf8",
   }).stdout;
+
   NodeFS.rmSync(directory, { recursive: true });
+
   const diff = raw
     .replace("diff --git a/before b/after", `diff --git a/${entry.path} b/${entry.path}`)
     .replace("--- a/before", `--- a/${entry.path}`)
     .replace("+++ b/after", `+++ b/${entry.path}`);
+
   return { diff, files };
 };
 
 // The check reads the rules at the PR head, where they always exist. Old case commits predate
 // them, so serve the rules from this checkout.
 const ruleFiles = new Set(["docs/internals/15_testing.md", "AGENTS.md"]);
+
 const readAt = (entry: Case, files: Map<string, string>, path: string) =>
   ruleFiles.has(path)
     ? NodeFS.readFileSync(NodePath.join(repo, path), "utf8")
@@ -93,17 +110,21 @@ const grepAt = (entry: Case, files: Map<string, string>, pattern: string, scope:
     input: "",
     encoding: "utf8",
   });
+
   if (check.status !== 0 && check.status !== 1) return check.stderr.trim() || "grep failed.";
   const served = new Map(files);
+
   for (const path of ruleFiles) served.set(path, readAt(entry, files, path) ?? "");
   // Served files also exist in this checkout, so git applies its own pathspec rules to the scope.
   const matched = new Set((git(["ls-files", "--", scope || "."]) ?? "").split("\n"));
   const inScope = (path: string) => matched.has(path);
+
   const fromRev = (git(["grep", "-n", "-E", "-e", pattern, entry.rev, "--", scope || "."]) ?? "")
     .split("\n")
     .filter((line) => line !== "")
     .map((line) => line.replace(`${entry.rev}:`, ""))
     .filter((line) => !served.has(line.slice(0, line.indexOf(":"))));
+
   const fromServed = [...served]
     .filter(([path]) => inScope(path))
     .flatMap(([path, text]) =>
@@ -115,6 +136,7 @@ const grepAt = (entry: Case, files: Map<string, string>, pattern: string, scope:
         .filter((line) => line !== "")
         .map((line) => `${path}:${line}`),
     );
+
   return [...fromServed, ...fromRev].slice(0, 80).join("\n") || "No matches.";
 };
 
@@ -175,12 +197,28 @@ const decodeResponse = Schema.decodeUnknownSync(
     }),
   ),
 );
+
+const decodeContentParts = Schema.decodeUnknownOption(
+  Schema.Array(Schema.Struct({ text: Schema.optional(Schema.String) })),
+);
+
 const decodeArguments = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
+
 const encodeRow = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-const post = Effect.fn("evaluateTestSignal.post")(function* (body: unknown) {
+interface ResponsesRequestBody {
+  readonly model: string;
+  readonly instructions: string;
+  readonly input: ReadonlyArray<unknown>;
+  readonly tools: typeof tools;
+  readonly reasoning: { readonly effort: string };
+  readonly store: boolean;
+  readonly include: ReadonlyArray<string>;
+}
+
+const post = Effect.fn("evaluateTestSignal.post")(function* (body: ResponsesRequestBody) {
   const client = (yield* HttpClient.HttpClient).pipe(
     HttpClient.retryTransient({
       retryOn: "errors-and-responses",
@@ -188,28 +226,35 @@ const post = Effect.fn("evaluateTestSignal.post")(function* (body: unknown) {
       times: 4,
     }),
   );
+
   const response = yield* HttpClientRequest.post(`${proxy.url}/responses`).pipe(
     HttpClientRequest.setHeaders(proxy.headers),
     HttpClientRequest.bodyJson(body),
     Effect.flatMap(client.execute),
   );
+
   const text = yield* response.text;
+
   if (response.status !== 200)
     return yield* Effect.die(new Error(`Model API ${response.status}: ${text}`));
+
   return decodeResponse(text);
 });
 
 const runSample = Effect.fn("evaluateTestSignal.sample")(function* (entry: Case, model: string) {
   const { diff, files } = world(entry);
   const comments: Array<Comment> = [];
+
   const input: Array<unknown> = [
     {
       role: "user",
       content: `Pull request diff for the files this check includes:\n\n\`\`\`diff\n${diff}\`\`\``,
     },
   ];
+
   let final = "";
   let tokens = 0;
+
   for (let step = 0; step < 16; step++) {
     const response = yield* post({
       model,
@@ -220,17 +265,23 @@ const runSample = Effect.fn("evaluateTestSignal.sample")(function* (entry: Case,
       store: false,
       include: ["reasoning.encrypted_content"],
     });
+
     tokens += response.usage?.total_tokens ?? 0;
     input.push(...response.output);
     const calls = response.output.filter((item) => item.type === "function_call");
     final = response.output
       .filter((item) => item.type === "message")
-      .flatMap((item) => (item.content as Array<{ text?: string }>).map((part) => part.text ?? ""))
+      .flatMap((item) =>
+        Option.getOrElse(decodeContentParts(item.content), () => []).map((part) => part.text ?? ""),
+      )
       .join("");
+
     if (calls.length === 0) break;
+
     for (const call of calls) {
       const args = decodeArguments(String(call.arguments));
       let output: string;
+
       if (call.name === "post_comment") {
         comments.push({
           path: String(args.path),
@@ -253,14 +304,19 @@ const runSample = Effect.fn("evaluateTestSignal.sample")(function* (entry: Case,
       } else {
         output = grepAt(entry, files, String(args.pattern), String(args.path ?? ""));
       }
+
       input.push({ type: "function_call_output", call_id: call.call_id, output });
     }
   }
+
   const targets = entry.targets.flatMap((target) => {
     const range = testRange(readAt(entry, files, target.path) ?? "", target.title);
+
     if (!range) throw new Error(`${entry.id}: target "${target.title}" not found.`);
+
     return [{ path: target.path, ...range }];
   });
+
   return { ...grade({ kind: entry.kind, targets, comments, final }), comments, final, tokens };
 });
 
@@ -273,6 +329,7 @@ const sampleSafely = (entry: Case, model: string, sample: number) =>
   );
 
 type Row = Effect.Success<ReturnType<typeof sampleSafely>>;
+
 const isGraded = (row: Row) => "pass" in row;
 const passed = (row: Row) => "pass" in row && row.pass;
 
@@ -281,6 +338,7 @@ const summary = await Effect.runPromise(
     NodeFS.mkdirSync(outDirectory, { recursive: true });
     const samples = Number(values.samples);
     const pairs = models.flatMap((model) => selected.map((entry) => ({ model, entry })));
+
     const rows: Array<Row> = (yield* Effect.forEach(
       pairs.flatMap(({ model, entry }) =>
         Array.from({ length: samples }, (_, n) => ({ model, entry, n })),
@@ -288,11 +346,14 @@ const summary = await Effect.runPromise(
       ({ model, entry, n }) => sampleSafely(entry, model, n),
       { concurrency: Number(values.concurrency) },
     )).slice();
+
     // A third sample settles a split.
     const splits = pairs.filter(({ model, entry }) => {
       const own = rows.filter((row) => row.model === model && row.case === entry.id);
+
       return own.length === 2 && own.some(passed) && !own.every(passed);
     });
+
     rows.push(
       ...(yield* Effect.forEach(splits, ({ model, entry }) => sampleSafely(entry, model, samples), {
         concurrency: Number(values.concurrency),
@@ -305,33 +366,43 @@ const summary = await Effect.runPromise(
 
     const lines = [`prompt ${promptHash}, ${words} words, ${checkFile}`, ""];
     lines.push("| model | bad caught | guards clean | errors | tokens |", "|---|---|---|---|---|");
+
     for (const model of models) {
       const verdicts = selected.map((entry) => {
         const own = rows.filter((row) => row.model === model && row.case === entry.id);
         // A run error counts as a failed sample, so one pass and one error is not a majority.
         const graded = own.filter(isGraded);
         const passes = own.filter(passed).length;
+
         return {
           entry,
           pass: passes > own.length / 2,
           errors: own.length - graded.length,
         };
       });
+
       const count = (kind: Case["kind"]) => {
         const own = verdicts.filter((verdict) => verdict.entry.kind === kind);
+
         return `${own.filter((verdict) => verdict.pass).length}/${own.length}`;
       };
+
       const tokens = rows
         .filter((row) => row.model === model && "tokens" in row)
         .reduce((sum, row) => sum + ("tokens" in row ? row.tokens : 0), 0);
+
       const errors = verdicts.reduce((sum, verdict) => sum + verdict.errors, 0);
       lines.push(`| ${model} | ${count("bad")} | ${count("guard")} | ${errors} | ${tokens} |`);
       const failed = verdicts.filter((verdict) => !verdict.pass).map((verdict) => verdict.entry.id);
+
       if (failed.length > 0) lines.push(`|  failed: ${failed.join(", ")} | | | | |`);
     }
+
     const report = lines.join("\n") + "\n";
     NodeFS.writeFileSync(NodePath.join(outDirectory, "summary.md"), report);
+
     return report;
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
+
 process.stdout.write(summary);

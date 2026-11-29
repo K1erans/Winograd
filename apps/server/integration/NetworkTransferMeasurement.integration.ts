@@ -38,6 +38,7 @@ export const measureHttpGet = Effect.fn("TransferBudget.measureHttpGet")(functio
     try: () =>
       new Promise<HttpTransferMeasurement>((resolve, reject) => {
         let socketBytesBeforeResponse = 0;
+
         const request = NodeHttp.get(
           input.url,
           {
@@ -56,11 +57,14 @@ export const measureHttpGet = Effect.fn("TransferBudget.measureHttpGet")(functio
               try {
                 const encodedBody = Buffer.concat(chunks);
                 const header = response.headers["content-encoding"];
+
                 const contentEncoding = Array.isArray(header)
                   ? (header[0] ?? null)
                   : (header ?? null);
+
                 const decodedBody =
                   contentEncoding === "gzip" ? NodeZlib.gunzipSync(encodedBody) : encodedBody;
+
                 resolve({
                   status: response.statusCode ?? 0,
                   contentEncoding,
@@ -76,6 +80,7 @@ export const measureHttpGet = Effect.fn("TransferBudget.measureHttpGet")(functio
             });
           },
         );
+
         request.once("socket", (socket) => {
           socketBytesBeforeResponse = socket.bytesRead;
         });
@@ -99,7 +104,7 @@ export interface WebSocketTransferRecorder {
     url: string,
     protocols: string | string[] | undefined,
     cookie: string,
-  ) => globalThis.WebSocket;
+  ) => Socket.WebSocketLike;
   readonly totals: () => WebSocketTransferTotals;
   readonly negotiatedExtensions: () => string;
   /** Resolves after upgrade; later totals exclude the upgrade response. */
@@ -116,6 +121,7 @@ function rawDataBytes(data: NodeWS.RawData): number {
   if (Array.isArray(data)) {
     return data.reduce((total, chunk) => total + chunk.byteLength, 0);
   }
+
   return data.byteLength;
 }
 
@@ -126,16 +132,19 @@ function makeWebSocketTransferRecorder(): WebSocketTransferRecorder {
   let decodedBytes = 0;
   let messages = 0;
   let resolveOpen: () => void = () => {};
+
   const opened = new Promise<void>((resolve) => {
     resolveOpen = resolve;
   });
 
   return {
     connect: (url, protocols, cookie) => {
+      // SAFETY: ws keeps its net.Socket on `_socket`; the optional type admits it being absent.
       const nextSocket = new NodeWS.WebSocket(url, protocols, {
         headers: { cookie },
         perMessageDeflate: true,
       }) as NodeWebSocketWithTransport;
+
       socket = nextSocket;
       nextSocket.once("open", () => {
         transport = nextSocket._socket ?? null;
@@ -146,7 +155,8 @@ function makeWebSocketTransferRecorder(): WebSocketTransferRecorder {
         decodedBytes += bytes;
         messages += 1;
       });
-      return nextSocket as unknown as globalThis.WebSocket;
+
+      return nextSocket;
     },
     totals: () => ({
       wireBytes: transport?.bytesRead ?? socket?._socket?.bytesRead ?? 0,
@@ -169,8 +179,10 @@ function layerCountingWsRpcProtocol(input: {
   readonly recorder: WebSocketTransferRecorder;
 }) {
   const layerWebSocketConstructor = Layer.succeed(Socket.WebSocketConstructor, (url, protocols) =>
+    // SAFETY: layerWebSocket below sets no headers, so it passes only the protocols, never an object.
     input.recorder.connect(url, protocols as string | string[] | undefined, input.cookie),
   );
+
   return RpcClient.layerProtocolSocket().pipe(
     Layer.provide(
       Socket.layerWebSocket(input.url, { openTimeout: "10 seconds" }).pipe(
@@ -182,6 +194,7 @@ function layerCountingWsRpcProtocol(input: {
 }
 
 const makeCountingWsRpcClient = RpcClient.make(WsRpcGroup);
+
 export type CountingWsRpcClient = Effect.Success<typeof makeCountingWsRpcClient>;
 
 export interface MeasuredWsClient {
@@ -196,15 +209,19 @@ export const openMeasuredWsClient = Effect.fn("TransferBudget.openMeasuredWsClie
     const recorder = makeWebSocketTransferRecorder();
     const parent = yield* Effect.scope;
     const scope = yield* Scope.fork(parent);
+
     const protocol = yield* Layer.buildWithScope(
       layerCountingWsRpcProtocol({ url: input.url, cookie: input.cookie, recorder }),
       scope,
     );
+
     const client = yield* makeCountingWsRpcClient.pipe(
       Effect.provide(protocol),
       Scope.provide(scope),
     );
+
     yield* recorder.awaitOpen;
+
     return {
       client,
       recorder,

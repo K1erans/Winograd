@@ -21,6 +21,7 @@ it("keeps a typed URL until opening it succeeds", async () => {
     .fn<DeviceControls["act"]>()
     .mockResolvedValueOnce(false)
     .mockResolvedValueOnce(true);
+
   const controls: DeviceControls = {
     detail: null,
     pending: false,
@@ -29,6 +30,7 @@ it("keeps a typed URL until opening it succeeds", async () => {
     disabled: false,
     foregroundApp: null,
   };
+
   await using screen = await render(
     <DeviceToolsPanel
       controls={controls}
@@ -40,6 +42,7 @@ it("keeps a typed URL until opening it succeeds", async () => {
       onClose={() => {}}
     />,
   );
+
   const url = "myapp://settings";
   const field = screen.getByPlaceholder("https://… or myapp://");
   const open = screen.getByRole("button", { name: "Open" });

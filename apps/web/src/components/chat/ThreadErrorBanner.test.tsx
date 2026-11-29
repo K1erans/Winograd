@@ -12,6 +12,7 @@ describe("getThreadErrorBannerMessage", () => {
   it("extracts a readable nested message without trimming its whitespace", () => {
     const message =
       "  This model is not supported with a ChatGPT account.\nChoose another model.  ";
+
     const error = ` \n${JSON.stringify({ error: { message, code: "unsupported_model" } })}\t `;
 
     expect(getThreadErrorBannerMessage(error)).toBe(message);

@@ -23,16 +23,23 @@ const idleRefreshAtom: Atom.Atom<ProviderWorkspaceSnapshotRefreshState | undefin
  * mounted. Returns a check to run when the user types, and whether the cwd's
  * skills are still being scanned.
  */
+interface ProviderWorkspaceSnapshotRefresh {
+  readonly refresh: () => void;
+  readonly scanning: boolean;
+}
+
 export function useProviderWorkspaceSnapshotRefresh(input: {
   readonly environmentId: EnvironmentId | null;
   readonly gitCwd: string | null;
   readonly instanceId: ProviderInstanceId | undefined;
-}): { readonly refresh: () => void; readonly scanning: boolean } {
+}): ProviderWorkspaceSnapshotRefresh {
   const { environmentId, gitCwd, instanceId } = input;
+
   const atom =
     environmentId && gitCwd && instanceId
       ? providerWorkspaceSnapshotRefresh({ environmentId, instanceId, cwd: gitCwd })
       : idleRefreshAtom;
+
   return {
     refresh: useAtomRefresh(atom),
     scanning: isProviderWorkspaceSnapshotScanning(useAtomValue(atom)),

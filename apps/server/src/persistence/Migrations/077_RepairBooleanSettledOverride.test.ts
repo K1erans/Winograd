@@ -9,6 +9,7 @@ import { runMigrations } from "../Migrations.ts";
 
 const layer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
 const createdAt = "2026-09-01T00:00:00.000Z";
+
 const decodeThreadPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
 );
@@ -18,6 +19,7 @@ layer("077_RepairBooleanSettledOverride", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 76 });
+
       const overrides: ReadonlyArray<readonly [string, unknown]> = [
         ["true", true],
         ["false", false],
@@ -26,6 +28,7 @@ layer("077_RepairBooleanSettledOverride", (it) => {
         ["null", null],
         ["absent", undefined],
       ];
+
       for (const [id, settledOverride] of overrides) {
         const payload = {
           id,
@@ -49,6 +52,7 @@ layer("077_RepairBooleanSettledOverride", (it) => {
           settledOverride,
           settledAt: settledOverride === true ? createdAt : null,
         };
+
         yield* sql`
           INSERT INTO orchestration_v2_projection_threads (
             thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
@@ -59,16 +63,20 @@ layer("077_RepairBooleanSettledOverride", (it) => {
           )
         `;
       }
+
       const rows = sql<{ readonly thread_id: string; readonly payload_json: string }>`
         SELECT thread_id, payload_json FROM orchestration_v2_projection_threads ORDER BY thread_id
       `;
+
       const before = new Map((yield* rows).map((row) => [row.thread_id, row.payload_json]));
 
       yield* runMigrations({ toMigrationInclusive: 77 });
       const after = new Map((yield* rows).map((row) => [row.thread_id, row.payload_json]));
+
       for (const id of ["settled", "active", "null", "absent"]) {
         assert.strictEqual(after.get(id), before.get(id));
       }
+
       const repaired = yield* sql`
         SELECT thread_id,
           json_type(payload_json, '$.settledOverride') AS type,
@@ -77,6 +85,7 @@ layer("077_RepairBooleanSettledOverride", (it) => {
         FROM orchestration_v2_projection_threads WHERE thread_id IN ('true', 'false')
         ORDER BY thread_id
       `;
+
       assert.deepStrictEqual(repaired, [
         { thread_id: "false", type: "null", settled_override: null, settled_at: null },
         { thread_id: "true", type: "text", settled_override: "settled", settled_at: createdAt },

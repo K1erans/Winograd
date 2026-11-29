@@ -42,13 +42,17 @@ describe("resolveCodexFileCitationLink", () => {
   it("opens forward-slash UNC citations inside the current workspace", () => {
     for (const host of ["files", "localhost"]) {
       const cwd = String.raw`\\${host}\team\repo`;
+
       const citation = resolveCodexFileCitationLink({
         path: `//${host}/team/repo/src/app.ts`,
         line_range_start: "7",
       });
+
       expect(citation).not.toBeNull();
+
       if (!citation) return;
       const copiedHref = extractMarkdownLinkHrefs(codexFileCitationMarkdown(citation))[0];
+
       for (const href of [citation.href, copiedHref]) {
         expect(resolveMarkdownFileLink(href, cwd)).toMatchObject({
           targetPath: `${cwd}\\src\\app.ts:7`,
@@ -67,6 +71,7 @@ describe("resolveCodexFileCitationLink", () => {
       const citation = resolveCodexFileCitationLink({ path, line_range_start: "7" });
       expect(resolveMarkdownFileLink(citation?.href, "\\\\files\\team\\repo")).toBeNull();
     }
+
     expect(resolveCodexFileCitationLink({ path: "///Users/me/repo/src/app.ts" })?.href).toBe(
       "///Users/me/repo/src/app.ts",
     );
@@ -95,10 +100,11 @@ describe("resolveCodexFileCitationLink", () => {
 
     expect(citation?.path).toBe(path);
     expect(citation?.href).toBe(href);
-    expect(parseMarkdownFileLink(citation?.href ?? "")).toEqual({
-      path: /^\s/.test(path) ? `./${path}` : path,
-      ...(line === undefined ? {} : { line: Number(line) }),
-    });
+    expect(parseMarkdownFileLink(citation?.href ?? "")).toEqual(
+      line === undefined
+        ? { path: /^\s/.test(path) ? `./${path}` : path }
+        : { path: /^\s/.test(path) ? `./${path}` : path, line: Number(line) },
+    );
     expect(citation && codexFileCitationMarkdown(citation)).toContain(`](<${href}>)`);
     expect(citation && isMarkdownFileLinkLabel(citation.label, citation.href)).toBe(true);
   });
@@ -129,11 +135,12 @@ describe("resolveCodexFileCitationLink", () => {
   ])(
     "disambiguates relative colon-bearing paths: %s (line %s)",
     (path, lineRangeStart, expectedHref, expectedPosition) => {
-      const citation = resolveCodexFileCitationLink({
-        path,
-        ...(lineRangeStart === undefined ? {} : { line_range_start: lineRangeStart }),
-      });
+      const citation = resolveCodexFileCitationLink(
+        lineRangeStart === undefined ? { path } : { path, line_range_start: lineRangeStart },
+      );
+
       expect(citation?.href).toBe(expectedHref);
+
       const sanitized = sanitizeChatHast({
         type: "root",
         children: [
@@ -145,10 +152,12 @@ describe("resolveCodexFileCitationLink", () => {
           },
         ],
       });
+
       const sanitizedHref =
         sanitized.children[0]?.type === "element"
           ? sanitized.children[0].properties.href
           : undefined;
+
       expect(sanitizedHref).toBe(expectedHref);
       expect(resolveMarkdownFileLink(String(sanitizedHref), "/workspace")?.position).toEqual(
         expectedPosition,
@@ -173,6 +182,7 @@ describe("codexFileCitationMarkdown", () => {
     const citation = resolveCodexFileCitationLink({
       path: "reports/*draft*_[copy]`~<&|.txt",
     });
+
     expect(citation && codexFileCitationMarkdown(citation)).toBe(
       "[\\*draft\\*\\_\\[copy\\]\\`\\~\\<\\&\\|.txt](<./reports/*draft*_[copy]`~%3C%26%7C.txt>)",
     );

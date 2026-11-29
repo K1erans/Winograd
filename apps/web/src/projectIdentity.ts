@@ -14,9 +14,11 @@ function normalizeProjectName(projectName: string): string {
 function projectColor(projectName: string): ProjectIconColor {
   const seed = normalizeProjectName(projectName).toLocaleLowerCase("en-US") || "project";
   let index = 0;
+
   for (const glyph of seed) {
     index = (index * 31 + (glyph.codePointAt(0) ?? 0)) % PROJECT_ICON_COLORS.length;
   }
+
   return PROJECT_ICON_COLORS[index]?.value ?? "blue";
 }
 

@@ -31,6 +31,7 @@ export function assertToolCallReadOnlyCursorOutput(
   const assistantMessages = projection.turnItems.filter(
     (item) => item.type === "assistant_message",
   );
+
   assert.deepEqual(
     // Trailing newlines after the progress line vary between recordings.
     assistantMessages.map((item) => item.text.trimEnd()),
@@ -46,11 +47,14 @@ export function assertToolCallReadOnlyCursorOutput(
     reads.some((item) => JSON.stringify(item.output ?? []).includes("cursor-read-only-fixture")),
   );
   assert.isTrue(reads.some((item) => JSON.stringify(item.output ?? []).includes("ES2022")));
+
   const expectedPaths = [
     "/tmp/claude-replay-tool_call_read_only/package.json",
     "/tmp/claude-replay-tool_call_read_only/tsconfig.json",
   ];
+
   assert.deepEqual(
+    // SAFETY: Cursor's read tool records its input as `{ path }`, which the replayed transcript fixes.
     reads.map((item) => (item.input as { path: string }).path).toSorted(),
     expectedPaths,
     "Cursor read paths must match the files named in the recorded prompt",

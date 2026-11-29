@@ -103,24 +103,29 @@ export function FileMarkdownPreview(props: {
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
   const [expandedFile, setExpandedFile] = useState<FilePreviewSource | null>(null);
   const [expandedVideo, setExpandedVideo] = useState<VideoPreviewSource | null>(null);
+
   const handlePullToRefresh = async () => {
     if (!props.onRefresh) {
       return;
     }
+
     setIsPullRefreshing(true);
     // RefreshControl only needs the spinner cleared; the caller surfaces its own errors.
     await settlePromise(async () => props.onRefresh?.());
     setIsPullRefreshing(false);
   };
+
   const markdownDirectory = getBrowseDirectoryPath(
     resolveWorkspaceFilePath(props.cwd, props.relativePath),
   );
+
   const renderImage: MarkdownImageRenderer = (image) => {
     const media = resolveMobileMarkdownMediaSource(image.href, {
       threadId: props.threadId ?? undefined,
       workspaceRoot: markdownDirectory,
       imageEmbed: true,
     });
+
     const preview = resolveMarkdownMediaPreview(image.href, {
       environmentId: props.environmentId,
       threadId: props.threadId ?? undefined,
@@ -128,13 +133,16 @@ export function FileMarkdownPreview(props: {
       captured: props.captured,
       imageEmbed: true,
     });
+
     const fileLink = resolveMarkdownLinkPresentation(image.href);
+
     if (
       (preview && preview.kind !== "image" && preview.kind !== "video") ||
       (!props.captured && fileLink.kind === "file" && fileLink.line !== undefined)
     ) {
       const name =
         preview?.source.name ?? (fileLink.kind === "file" ? fileLink.label : gt("Open file"));
+
       return (
         <Text
           accessibilityRole="link"
@@ -146,6 +154,7 @@ export function FileMarkdownPreview(props: {
         </Text>
       );
     }
+
     if (media?.access === "direct") {
       if (media.kind === "video") {
         return (
@@ -161,6 +170,7 @@ export function FileMarkdownPreview(props: {
           />
         );
       }
+
       return (
         <ThreadMarkdownImageView
           uri={normalizeNativeMarkdownUrl(media.uri)}
@@ -173,9 +183,11 @@ export function FileMarkdownPreview(props: {
         />
       );
     }
+
     if (props.captured || media === null || media.access === "unavailable") {
       return <ThreadMarkdownImageUnavailable alt={image.alt} />;
     }
+
     if (media.kind === "video") {
       return preview?.kind === "video" ? (
         <ThreadMarkdownVideo source={preview.source} thumbnailVisible />
@@ -183,6 +195,7 @@ export function FileMarkdownPreview(props: {
         <ThreadMarkdownImageUnavailable alt={image.alt} />
       );
     }
+
     return (
       <ThreadMarkdownImage
         environmentId={props.environmentId}
@@ -194,13 +207,16 @@ export function FileMarkdownPreview(props: {
       />
     );
   };
+
   const styles = useMarkdownPreviewStyles();
+
   const resolveImageSource = useMarkdownImageSource({
     environmentId: props.environmentId,
     threadId: props.threadId,
     workspaceRoot: markdownDirectory,
     captured: props.captured,
   });
+
   const openMedia = (href: string, imageEmbed = false) => {
     const media = resolveMarkdownMediaPreview(href, {
       environmentId: props.environmentId,
@@ -209,30 +225,42 @@ export function FileMarkdownPreview(props: {
       captured: props.captured,
       imageEmbed,
     });
+
     if (!media || media.kind === "file") {
       const fileLink = resolveMarkdownLinkPresentation(href);
+
       if (props.captured || fileLink.kind !== "file") return false;
       const target = resolveMarkdownFileLinkPath(props.cwd, markdownDirectory, fileLink.path);
+
       if (target === null) return false;
-      const params = {
-        environmentId: String(props.environmentId),
-        path: fileRoutePathSegments(target),
-        ...(fileLink.line ? { line: String(fileLink.line) } : {}),
-      };
+
+      const params = fileLink.line
+        ? {
+            environmentId: String(props.environmentId),
+            path: fileRoutePathSegments(target),
+            line: String(fileLink.line),
+          }
+        : { environmentId: String(props.environmentId), path: fileRoutePathSegments(target) };
+
       if (props.threadId) {
         navigation.navigate("ThreadFile", { ...params, threadId: String(props.threadId) });
       } else {
         navigation.dispatch(StackActions.push("NewTaskFile", { ...params, cwd: props.cwd }));
       }
+
       return true;
     }
+
     if (media.kind === "video") setExpandedVideo(media.source);
     else setExpandedFile(media.source);
+
     return true;
   };
+
   const onImagePress = (href: string) => {
     openMedia(href, true);
   };
+
   const onLinkPress = (href: string) => {
     if (!openMedia(href)) void tryOpenWebLink(href, "markdown-link");
   };
@@ -240,6 +268,7 @@ export function FileMarkdownPreview(props: {
   const refreshControl = props.onRefresh ? (
     <RefreshControl refreshing={isPullRefreshing} onRefresh={() => void handlePullToRefresh()} />
   ) : undefined;
+
   const renderMarkdown = (markdown: string) => (
     <SelectableMarkdownText
       markdown={markdown}
@@ -262,16 +291,19 @@ export function FileMarkdownPreview(props: {
       textStyle={styles.nativeTextStyle}
     />
   );
+
   const modals = (
     <>
       <FilePreviewModal source={expandedFile} onRequestClose={() => setExpandedFile(null)} />
       <VideoPreviewModal source={expandedVideo} onRequestClose={() => setExpandedVideo(null)} />
     </>
   );
+
   const markdown = maskMarkdownFrontmatter(props.markdown);
 
   // Only chunks near the viewport mount, so only they pay for the JS rewrites and native parse.
   const { chunks, definitions } = splitMarkdown(markdown);
+
   if (chunks.some((chunk) => chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS)) {
     return (
       <SourceFileSurface
@@ -281,6 +313,7 @@ export function FileMarkdownPreview(props: {
       />
     );
   }
+
   return (
     <View className="flex-1 bg-sheet">
       <LegendList

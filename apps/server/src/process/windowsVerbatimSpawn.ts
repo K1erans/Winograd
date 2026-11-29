@@ -14,12 +14,15 @@ export type WindowsVerbatimSpawner = (
 export const awaitDetachedSpawn = (spawn: () => NodeChildProcess.ChildProcess) =>
   Effect.callback<void, Error>((resume) => {
     let child: NodeChildProcess.ChildProcess;
+
     try {
       child = spawn();
     } catch (error) {
       resume(Effect.fail(error instanceof Error ? error : new Cause.UnknownError(error)));
+
       return;
     }
+
     child.once("error", (error) => resume(Effect.fail(error)));
     child.once("spawn", () => {
       child.unref();

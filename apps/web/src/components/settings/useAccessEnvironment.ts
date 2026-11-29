@@ -12,12 +12,14 @@ import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 export function useAccessEnvironment(requested: EnvironmentId | null) {
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+
   const candidates = environments.filter(
     (environment) =>
       environment.environmentId === primaryEnvironmentId ||
       environment.environmentId === requested ||
       environment.entry.enabled,
   );
+
   const environmentId = resolveAccessEnvironmentId({
     primaryEnvironmentId,
     environments: candidates.map((environment) => ({
@@ -26,8 +28,10 @@ export function useAccessEnvironment(requested: EnvironmentId | null) {
     })),
     selected: requested,
   });
+
   const environment =
     candidates.find((candidate) => candidate.environmentId === environmentId) ?? null;
+
   return {
     candidates,
     environment,

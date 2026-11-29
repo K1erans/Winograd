@@ -17,6 +17,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -28,9 +29,18 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as CursorSdk from "./CursorSdk.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { Predicate } from "effect";
 
 export const CURSOR_AGENT_SDK_PROTOCOL = "cursor-agent-sdk.local" as const;
 export const CURSOR_PROVIDER = ProviderDriverKind.make("cursor");
+
+type SdkDeltaDeliveryState = Data.TaggedEnum<{
+  readonly Buffering: { readonly queue: Array<InteractionUpdate> };
+  readonly Draining: { readonly queue: Array<InteractionUpdate> };
+  readonly Live: {};
+}>;
+
+const SdkDeltaDeliveryState = Data.taggedEnum<SdkDeltaDeliveryState>();
 
 export class CursorAgentSdkRunnerError extends Schema.TaggedError<CursorAgentSdkRunnerError>()(
   "CursorAgentSdkRunnerError",
@@ -46,6 +56,7 @@ export class CursorAgentSdkRunnerError extends Schema.TaggedError<CursorAgentSdk
 
 export function cursorSdkFailureMessage(error: CursorAgentSdkRunnerError): string {
   const reason = sdkErrorReason(error.cause);
+
   return reason === undefined
     ? error.message
     : `Cursor Agent SDK ${error.method} failed: ${reason}`;
@@ -55,14 +66,23 @@ export function cursorSdkFailureMessage(error: CursorAgentSdkRunnerError): strin
 const CURSOR_USAGE_LIMIT_CODE =
   /^(?:resource_exhausted|rate_limited(?:_changeable)?|\w*_usage_limit|\w*_rate_limit(?:_exceeded)?)$/i;
 
+const decodeErrorCode = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.String }));
+const decodeErrorName = Schema.decodeUnknownOption(Schema.Struct({ name: Schema.String }));
+const decodeErrorStatus = Schema.decodeUnknownOption(Schema.Struct({ status: Schema.Number }));
+const decodeErrorCause = Schema.decodeUnknownOption(Schema.Struct({ cause: Schema.Unknown }));
+
 export function isCursorUsageLimitError(cause: unknown): boolean {
   const error = isCursorAgentSdkRunnerError(cause) ? cause.cause : cause;
-  if (typeof error !== "object" || error === null) return false;
-  const code = Reflect.get(error, "code");
+
+  if (!Predicate.isObjectOrArray(error)) return false;
+  const code = Option.getOrUndefined(decodeErrorCode(error))?.code;
+  const name = Option.getOrUndefined(decodeErrorName(error))?.name;
+  const status = Option.getOrUndefined(decodeErrorStatus(error))?.status;
+
   return (
-    Reflect.get(error, "name") === "RateLimitError" ||
-    Reflect.get(error, "status") === 429 ||
-    (typeof code === "string" && CURSOR_USAGE_LIMIT_CODE.test(code))
+    name === "RateLimitError" ||
+    status === 429 ||
+    (code !== undefined && CURSOR_USAGE_LIMIT_CODE.test(code))
   );
 }
 
@@ -71,15 +91,18 @@ const GENERIC_SDK_ERROR_CODES = new Set(["", "error", "unknown"]);
 function sdkErrorReason(cause: unknown): string | undefined {
   if (!(cause instanceof Error)) return undefined;
   const message = cause.message.trim();
+
   if (message.length === 0) return undefined;
-  const code = Reflect.get(cause, "code");
-  const status = Reflect.get(cause, "status");
+  const code = Option.getOrUndefined(decodeErrorCode(cause))?.code;
+  const status = Option.getOrUndefined(decodeErrorStatus(cause))?.status;
+
   const details = [
-    ...(typeof code === "string" && !GENERIC_SDK_ERROR_CODES.has(code) && !message.includes(code)
+    ...(code !== undefined && !GENERIC_SDK_ERROR_CODES.has(code) && !message.includes(code)
       ? [code]
       : []),
-    ...(typeof status === "number" ? [`HTTP ${status}`] : []),
+    ...(status !== undefined ? [`HTTP ${status}`] : []),
   ];
+
   return details.length === 0 ? message : `${message} (${details.join(", ")})`;
 }
 
@@ -147,6 +170,7 @@ export interface CursorContextUsage {
 const CursorCheckpoint = Schema.Struct({
   tokenDetails: Schema.Struct({ usedTokens: NonNegativeInt, maxTokens: NonNegativeInt }),
 });
+
 const decodeCursorCheckpoint = Schema.decodeUnknownOption(CursorCheckpoint);
 
 export interface CursorAgentSdkSession {
@@ -369,44 +393,78 @@ export function isCursorCancellationError(cause: unknown): boolean {
   let current = cause;
   const seen = new Set<object>();
 
-  while (typeof current === "object" && current !== null && !seen.has(current)) {
-    if (Reflect.get(current, "name") === "AbortError") {
+  while (Predicate.isObjectOrArray(current) && !seen.has(current)) {
+    const name = Option.getOrUndefined(decodeErrorName(current))?.name;
+
+    if (name === "AbortError") {
       return true;
     }
+
     seen.add(current);
-    current = Reflect.get(current, "cause");
+    current =
+      current instanceof Error
+        ? current.cause
+        : Option.getOrUndefined(decodeErrorCause(current))?.cause;
   }
 
   return false;
 }
 
+type MutableLoggedLocalAgentOptions = {
+  -readonly [K in keyof NonNullable<CursorAgentSdkLoggedAgentOptions["local"]>]: NonNullable<
+    CursorAgentSdkLoggedAgentOptions["local"]
+  >[K];
+};
+
+type MutableLoggedAgentOptions = {
+  -readonly [K in keyof CursorAgentSdkLoggedAgentOptions]: CursorAgentSdkLoggedAgentOptions[K];
+};
+
+type MutableLoggedLocalSendOptions = {
+  -readonly [K in keyof NonNullable<CursorAgentSdkLoggedSendOptions["local"]>]: NonNullable<
+    CursorAgentSdkLoggedSendOptions["local"]
+  >[K];
+};
+
+type MutableLoggedSendOptions = {
+  -readonly [K in keyof CursorAgentSdkLoggedSendOptions]: CursorAgentSdkLoggedSendOptions[K];
+};
+
 export function loggedCursorAgentOptions(options: AgentOptions): CursorAgentSdkLoggedAgentOptions {
-  return {
-    ...(options.model === undefined ? {} : { model: options.model }),
-    ...(options.name === undefined ? {} : { hasName: true }),
-    ...(options.mode === undefined ? {} : { mode: options.mode }),
-    ...(options.local === undefined
-      ? {}
-      : {
-          local: {
-            ...(options.local.cwd === undefined ? {} : { hasCwd: true }),
-            ...(options.local.autoReview === undefined
-              ? {}
-              : { autoReview: options.local.autoReview }),
-            ...(options.local.settingSources === undefined
-              ? {}
-              : { settingSources: options.local.settingSources }),
-            ...(options.local.sandboxOptions === undefined
-              ? {}
-              : { sandboxEnabled: options.local.sandboxOptions.enabled }),
-            ...(options.local.enableAgentRetries === undefined
-              ? {}
-              : { enableAgentRetries: options.local.enableAgentRetries }),
-            ...(options.local.customTools === undefined ? {} : { hasCustomTools: true }),
-          },
-        }),
-    ...(options.agents === undefined ? {} : { agents: Object.keys(options.agents).toSorted() }),
-  };
+  const logged: MutableLoggedAgentOptions = {};
+
+  if (options.model !== undefined) logged.model = options.model;
+
+  if (options.name !== undefined) logged.hasName = true;
+
+  if (options.mode !== undefined) logged.mode = options.mode;
+
+  if (options.local !== undefined) {
+    const local: MutableLoggedLocalAgentOptions = {};
+
+    if (options.local.cwd !== undefined) local.hasCwd = true;
+
+    if (options.local.autoReview !== undefined) local.autoReview = options.local.autoReview;
+
+    if (options.local.settingSources !== undefined) {
+      local.settingSources = options.local.settingSources;
+    }
+
+    if (options.local.sandboxOptions !== undefined) {
+      local.sandboxEnabled = options.local.sandboxOptions.enabled;
+    }
+
+    if (options.local.enableAgentRetries !== undefined) {
+      local.enableAgentRetries = options.local.enableAgentRetries;
+    }
+
+    if (options.local.customTools !== undefined) local.hasCustomTools = true;
+    logged.local = local;
+  }
+
+  if (options.agents !== undefined) logged.agents = Object.keys(options.agents).toSorted();
+
+  return logged;
 }
 
 export function loggedCursorSendOptions(
@@ -415,22 +473,33 @@ export function loggedCursorSendOptions(
   if (options === undefined) {
     return {};
   }
+
   const mcpServerNames =
     options.mcpServers === undefined ? undefined : Object.keys(options.mcpServers).toSorted();
-  return {
-    ...(options.model === undefined ? {} : { model: options.model }),
-    ...(options.mode === undefined ? {} : { mode: options.mode }),
-    ...(mcpServerNames === undefined ? {} : { hasMcpServers: true, mcpServerNames }),
-    ...(options.local === undefined
-      ? {}
-      : {
-          local: {
-            ...(options.local.force === undefined ? {} : { force: options.local.force }),
-            ...(options.local.customTools === undefined ? {} : { hasCustomTools: true }),
-          },
-        }),
-    ...(options.idempotencyKey === undefined ? {} : { idempotencyKey: options.idempotencyKey }),
-  };
+
+  const logged: MutableLoggedSendOptions = {};
+
+  if (options.model !== undefined) logged.model = options.model;
+
+  if (options.mode !== undefined) logged.mode = options.mode;
+
+  if (mcpServerNames !== undefined) {
+    logged.hasMcpServers = true;
+    logged.mcpServerNames = mcpServerNames;
+  }
+
+  if (options.local !== undefined) {
+    const local: MutableLoggedLocalSendOptions = {};
+
+    if (options.local.force !== undefined) local.force = options.local.force;
+
+    if (options.local.customTools !== undefined) local.hasCustomTools = true;
+    logged.local = local;
+  }
+
+  if (options.idempotencyKey !== undefined) logged.idempotencyKey = options.idempotencyKey;
+
+  return logged;
 }
 
 export function makeCursorAgentSdkProtocolLogger(input: {
@@ -441,7 +510,9 @@ export function makeCursorAgentSdkProtocolLogger(input: {
   if (input.nativeEventLogger === undefined) {
     return undefined;
   }
+
   const nativeEventLogger = input.nativeEventLogger;
+
   return (event) =>
     nativeEventLogger
       .write(
@@ -465,14 +536,13 @@ interface DisposableCursorLocalStore extends CursorLocalStore {
 
 function isDisposableCursorLocalStore(value: unknown): value is DisposableCursorLocalStore {
   return (
-    typeof value === "object" &&
-    value !== null &&
+    Predicate.isObjectOrArray(value) &&
     "agents" in value &&
     "runs" in value &&
     "checkpoints" in value &&
     "runEvents" in value &&
     "dispose" in value &&
-    typeof value.dispose === "function"
+    Predicate.isFunction(value.dispose)
   );
 }
 
@@ -498,45 +568,75 @@ interface CursorBackgroundShell {
 const STARTUP_PHASE_HOOK = Symbol.for("@cursor/sdk.startupPhase");
 const startupPhaseListener = new NodeAsyncHooks.AsyncLocalStorage<(phase: string) => void>();
 
-function listeningForStartupPhases<A>(listener: (phase: string) => void, start: () => A): A {
-  const hooks = globalThis as Record<symbol, unknown>;
-  hooks[STARTUP_PHASE_HOOK] ??= (phase: unknown) => {
-    if (typeof phase === "string") startupPhaseListener.getStore()?.(phase);
-  };
-  return startupPhaseListener.run(listener, start);
-}
-
 // The SDK kills an agent's background shells when its run ends and reports their exit to no one.
 // The @cursor/sdk patch offers each new one to this hook; true keeps it past the run.
 const BACKGROUND_SHELL_HOOK = Symbol.for("@cursor/sdk.backgroundShell");
 const backgroundShellListeners = new Map<string, (event: CursorBackgroundShellEvent) => void>();
 
+interface CursorLocalRunOptions {
+  runtime: "local";
+  cwd?: string;
+  store?: CursorLocalStore;
+}
+
+interface CursorPlatformOptions {
+  workspaceRef?: string;
+  localStore?: CursorLocalStore;
+}
+
+function listeningForStartupPhases<A>(listener: (phase: string) => void, start: () => A): A {
+  if (Object.getOwnPropertyDescriptor(globalThis, STARTUP_PHASE_HOOK) === undefined) {
+    Object.defineProperty(globalThis, STARTUP_PHASE_HOOK, {
+      value: (phase: string) => {
+        if (Predicate.isString(phase)) startupPhaseListener.getStore()?.(phase);
+      },
+      configurable: true,
+      writable: true,
+    });
+  }
+
+  return startupPhaseListener.run(listener, start);
+}
+
 function listenForBackgroundShells(
   agentId: string,
   listener: (event: CursorBackgroundShellEvent) => void,
 ) {
-  const hooks = globalThis as Record<symbol, unknown>;
-  hooks[BACKGROUND_SHELL_HOOK] ??= ({ conversationId, command, shell }: CursorBackgroundShell) => {
-    const notify =
-      typeof conversationId === "string" ? backgroundShellListeners.get(conversationId) : undefined;
-    if (notify === undefined) return false;
-    const ref = {
-      id: String(shell.id),
-      pid: typeof shell.pid === "number" ? shell.pid : undefined,
-      command: typeof command === "string" ? command : "",
-    };
-    notify({ ...ref, type: "started", stop: () => shell.abort() });
-    shell.onComplete((completion) =>
-      notify({
-        ...ref,
-        type: "ended",
-        stopped: completion.aborted === true,
-        exitCode: typeof completion.code === "number" ? completion.code : undefined,
-        outputPath: typeof completion.outputPath === "string" ? completion.outputPath : undefined,
-      }),
-    );
-    return true;
-  };
+  if (Object.getOwnPropertyDescriptor(globalThis, BACKGROUND_SHELL_HOOK) === undefined) {
+    Object.defineProperty(globalThis, BACKGROUND_SHELL_HOOK, {
+      value: ({ conversationId, command, shell }: CursorBackgroundShell) => {
+        const notify = Predicate.isString(conversationId)
+          ? backgroundShellListeners.get(conversationId)
+          : undefined;
+
+        if (notify === undefined) return false;
+
+        const ref = {
+          id: String(shell.id),
+          pid: Predicate.isNumber(shell.pid) ? shell.pid : undefined,
+          command: Predicate.isString(command) ? command : "",
+        };
+
+        notify({ ...ref, type: "started", stop: () => shell.abort() });
+        shell.onComplete((completion) =>
+          notify({
+            ...ref,
+            type: "ended",
+            stopped: completion.aborted === true,
+            exitCode: Predicate.isNumber(completion.code) ? completion.code : undefined,
+            outputPath: Predicate.isString(completion.outputPath)
+              ? completion.outputPath
+              : undefined,
+          }),
+        );
+
+        return true;
+      },
+      configurable: true,
+      writable: true,
+    });
+  }
+
   backgroundShellListeners.set(agentId, listener);
 }
 
@@ -548,25 +648,38 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
   // Prime with cursorsandbox before any Full access run; the SDK caches sandbox support per process.
   const sandboxSupportPrimeStarted = yield* Ref.make(false);
   const sandboxSupportPrimed = yield* Deferred.make<void>();
+
   const primeCursorSandboxSupport = Effect.fn("CursorAgentSdkRunner.primeSandboxSupport")(
     function* (options: AgentOptions) {
       if (yield* Ref.getAndSet(sandboxSupportPrimeStarted, true)) {
         return yield* Deferred.await(sandboxSupportPrimed);
       }
+
       yield* Effect.tryPromise({
         try: async () => {
-          const cwd = typeof options.local?.cwd === "string" ? options.local.cwd : undefined;
+          const cwd = Predicate.isString(options.local?.cwd) ? options.local.cwd : undefined;
+
           const platform = await sdk
             .load()
             .createAgentPlatform(cwd === undefined ? {} : { workspaceRef: cwd });
-          const release = await platform.prewarmLocalWorkspace({
-            ...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),
-            local: {
-              ...(cwd === undefined ? {} : { cwd }),
-              settingSources: [],
-              sandboxOptions: { enabled: true },
-            },
-          });
+
+          const release = await platform.prewarmLocalWorkspace(
+            options.apiKey === undefined
+              ? {
+                  local:
+                    cwd === undefined
+                      ? { settingSources: [], sandboxOptions: { enabled: true } }
+                      : { cwd, settingSources: [], sandboxOptions: { enabled: true } },
+                }
+              : {
+                  apiKey: options.apiKey,
+                  local:
+                    cwd === undefined
+                      ? { settingSources: [], sandboxOptions: { enabled: true } }
+                      : { cwd, settingSources: [], sandboxOptions: { enabled: true } },
+                },
+          );
+
           await release();
         },
         catch: (cause) => runnerError(cause, "prewarmLocalWorkspace"),
@@ -580,44 +693,57 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
     readonly store: DisposableCursorLocalStore;
     users: number;
   }
+
   const workspaceStores = new Map<string, WorkspaceStoreLease>();
   const workspaceStoreLock = yield* Semaphore.make(1);
+
   const acquireWorkspaceStore = (workspaceRef: string, method: string) =>
     workspaceStoreLock.withPermits(1)(
       Effect.suspend(() => {
         const existing = workspaceStores.get(workspaceRef);
+
         if (existing !== undefined) {
           existing.users += 1;
+
           return Effect.succeed(existing);
         }
+
         return Effect.tryPromise({
           try: async () => {
             const candidate = await sdk.loadSqlite().SqliteLocalAgentStore.open({ workspaceRef });
+
             return isDisposableCursorLocalStore(candidate) ? candidate : undefined;
           },
           catch: (cause) => runnerError(cause, method),
         }).pipe(
           Effect.map((opened) => {
             if (opened === undefined) return undefined;
+
             const lease: WorkspaceStoreLease = {
               // T3 persists its own event log and does not tail SDK run events.
               store: Object.assign(opened, { persistRunEvents: false }),
               users: 1,
             };
+
             workspaceStores.set(workspaceRef, lease);
+
             return lease;
           }),
         );
       }),
     );
+
   const releaseWorkspaceStore = (workspaceRef: string, lease: WorkspaceStoreLease) =>
     workspaceStoreLock.withPermits(1)(
       Effect.suspend(() => {
         lease.users -= 1;
+
         if (lease.users > 0) return Effect.void;
+
         if (workspaceStores.get(workspaceRef) === lease) {
           workspaceStores.delete(workspaceRef);
         }
+
         return Effect.tryPromise({
           try: () => lease.store.dispose(),
           catch: () => undefined,
@@ -631,47 +757,64 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         try: sdk.load,
         catch: (cause) => runnerError(cause, `agent.${input.operation}`),
       });
+
       if (input.options.local?.sandboxOptions?.enabled === false) {
         yield* primeCursorSandboxSupport(input.options);
       }
+
       const protocolLogger = protocolLoggerFor(input);
+
       const log = (event: CursorAgentSdkProtocolLogEvent) =>
         protocolLogger === undefined ? Effect.void : protocolLogger(event);
 
       yield* log({
         direction: "outgoing",
         stage: "decoded",
-        payload: {
-          type: "agent.open",
-          operation: input.operation,
-          ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
-          options: loggedCursorAgentOptions(input.options),
-        },
+        payload:
+          input.agentId === undefined
+            ? {
+                type: "agent.open",
+                operation: input.operation,
+                options: loggedCursorAgentOptions(input.options),
+              }
+            : {
+                type: "agent.open",
+                operation: input.operation,
+                agentId: input.agentId,
+                options: loggedCursorAgentOptions(input.options),
+              },
       });
 
       // Cursor uses cwd for both execution and store lookup; a moved thread keeps its original store.
-      const cwd =
-        typeof input.options.local?.cwd === "string"
-          ? input.options.local.cwd
-          : input.options.local?.cwd?.[0];
+      const cwd = Predicate.isString(input.options.local?.cwd)
+        ? input.options.local.cwd
+        : input.options.local?.cwd?.[0];
+
       const storeCwd = input.storeCwd;
+
       const storeWorkspace =
         input.operation === "resume" && storeCwd !== undefined ? storeCwd : cwd;
+
       const ownedStoreLease =
         input.options.local?.store === undefined && storeWorkspace !== undefined
           ? yield* acquireWorkspaceStore(storeWorkspace, `agent.${input.operation}`)
           : undefined;
+
       let storeReleased = false;
+
       const disposeOwnedStore =
         ownedStoreLease === undefined || storeWorkspace === undefined
           ? Effect.void
           : Effect.suspend(() => {
               if (storeReleased) return Effect.void;
               storeReleased = true;
+
               return releaseWorkspaceStore(storeWorkspace, ownedStoreLease);
             });
+
       const effectiveStore =
         ownedStoreLease === undefined ? input.options.local?.store : ownedStoreLease.store;
+
       const effectiveOptions: AgentOptions =
         effectiveStore === undefined || effectiveStore === input.options.local?.store
           ? input.options
@@ -690,13 +833,15 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           storeCwd !== input.options.local?.cwd
             ? yield* Effect.tryPromise({
                 try: () =>
-                  createAgentPlatform({
-                    workspaceRef: storeCwd,
-                    ...(effectiveStore === undefined ? {} : { localStore: effectiveStore }),
-                  }),
+                  createAgentPlatform(
+                    effectiveStore === undefined
+                      ? { workspaceRef: storeCwd }
+                      : { workspaceRef: storeCwd, localStore: effectiveStore },
+                  ),
                 catch: (cause) => runnerError(cause, "agent.resume"),
               })
             : undefined;
+
         const openedAgent = yield* Effect.tryPromise({
           try: () =>
             input.operation === "create"
@@ -706,6 +851,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                 : resolvedStorePlatform.resumeAgent(input.agentId!, effectiveOptions),
           catch: (cause) => runnerError(cause, `agent.${input.operation}`),
         });
+
         yield* log({
           direction: "incoming",
           stage: "decoded",
@@ -714,22 +860,30 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             agentId: openedAgent.agentId,
           },
         });
+
         return { storePlatform: resolvedStorePlatform, agent: openedAgent };
       }).pipe(Effect.onExit((exit) => (Exit.isFailure(exit) ? disposeOwnedStore : Effect.void)));
+
       let shellListener: ((event: CursorBackgroundShellEvent) => void) | undefined;
 
-      const runOptions = {
-        runtime: "local" as const,
-        ...(cwd === undefined ? {} : { cwd }),
-        ...(effectiveStore === undefined ? {} : { store: effectiveStore }),
-      };
+      const runOptions: CursorLocalRunOptions = { runtime: "local" };
+
+      if (cwd !== undefined) runOptions.cwd = cwd;
+
+      if (effectiveStore !== undefined) runOptions.store = effectiveStore;
+
       let abandonedRunRecoveryAvailable = input.operation === "resume";
-      const storeView = async () =>
-        storePlatform ??
-        (await createAgentPlatform({
-          ...(cwd === undefined ? {} : { workspaceRef: cwd }),
-          ...(effectiveStore === undefined ? {} : { localStore: effectiveStore }),
-        }));
+
+      const storeView = async () => {
+        if (storePlatform !== undefined) return storePlatform;
+        const platformOptions: CursorPlatformOptions = {};
+
+        if (cwd !== undefined) platformOptions.workspaceRef = cwd;
+
+        if (effectiveStore !== undefined) platformOptions.localStore = effectiveStore;
+
+        return createAgentPlatform(platformOptions);
+      };
 
       return {
         agentId: agent.agentId,
@@ -749,6 +903,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               });
 
           const onBackgroundShell = sendInput.onBackgroundShell;
+
           if (onBackgroundShell !== undefined) {
             let delivered = Promise.resolve();
             shellListener = (event) => {
@@ -756,20 +911,22 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                 .then(() => Effect.runPromiseWith(context)(onBackgroundShell(event)))
                 .catch(() => undefined);
             };
+
             listenForBackgroundShells(agent.agentId, shellListener);
           }
 
-          let callbacksReady = false;
-          const pendingUpdates: Array<InteractionUpdate> = [];
+          let deltaDelivery: SdkDeltaDeliveryState = SdkDeltaDeliveryState.Buffering({ queue: [] });
           let callbackFailure: { readonly cause: unknown } | undefined;
           let callbackChain = Promise.resolve();
           let runId = "";
+
           const dispatchUpdate = (update: InteractionUpdate): Promise<void> => {
             callbackChain = callbackChain
               .then(() => {
                 if (callbackFailure !== undefined) {
                   return;
                 }
+
                 return Effect.runPromiseWith(context)(
                   log({
                     direction: "incoming",
@@ -785,28 +942,37 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               .catch((cause) => {
                 callbackFailure ??= { cause };
               });
+
             return callbackChain;
           };
 
           const startSdkRun = () => {
             if (sendInput.summarize === true) return agent.summarize();
+
             const options: SendOptions = {
               ...sendInput.options,
               onDelta: async ({ update }) => {
-                if (!callbacksReady) {
-                  pendingUpdates.push(update);
+                if (!SdkDeltaDeliveryState.$is("Live")(deltaDelivery)) {
+                  deltaDelivery.queue.push(update);
+
                   return;
                 }
+
                 await dispatchUpdate(update);
               },
             };
+
             if (sendInput.resume !== true) return agent.send(sendInput.message, options);
+
             if (agent.resume === undefined) {
               throw new Error("This Cursor SDK agent cannot resume.");
             }
+
             return agent.resume(options);
           };
+
           const onStartupPhase = sendInput.onStartupPhase;
+
           const startRun = () =>
             Effect.tryPromise({
               try: () =>
@@ -818,6 +984,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               catch: (cause) =>
                 runnerError(cause, sendInput.resume === true ? "run.resume" : "run.start"),
             });
+
           const run = yield* startRun().pipe(
             Effect.catchIf(
               (error) => abandonedRunRecoveryAvailable && isActiveRunConflict(error.cause),
@@ -828,28 +995,32 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                   // last page and every page has to be read to reach it.
                   let activeRun: Run | undefined;
                   let cursor: string | undefined;
+
                   do {
                     const page = yield* Effect.tryPromise({
                       try: () =>
                         storePlatform === undefined
-                          ? Agent.listRuns(agent.agentId, {
-                              ...runOptions,
-                              ...(cursor === undefined ? {} : { cursor }),
-                            })
+                          ? Agent.listRuns(
+                              agent.agentId,
+                              cursor === undefined ? { ...runOptions } : { ...runOptions, cursor },
+                            )
                           : storePlatform.listRuns(
                               agent.agentId,
                               cursor === undefined ? {} : { cursor },
                             ),
                       catch: (cause) => runnerError(cause, "agent.listRuns"),
                     });
+
                     activeRun =
                       page.items.findLast((candidate) => candidate.status === "running") ??
                       activeRun;
                     cursor = page.nextCursor;
                   } while (cursor !== undefined);
+
                   if (activeRun === undefined) {
                     return yield* error;
                   }
+
                   yield* log({
                     direction: "outgoing",
                     stage: "decoded",
@@ -862,10 +1033,12 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                         : storePlatform.cancelRun(activeRun.id),
                     catch: (cause) => runnerError(cause, "agent.cancelRun"),
                   });
+
                   return yield* startRun();
                 }),
             ),
           );
+
           abandonedRunRecoveryAvailable = false;
           runId = run.id;
           yield* log({
@@ -877,12 +1050,20 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               agentId: run.agentId,
             },
           });
-          callbacksReady = true;
-          for (const update of pendingUpdates) {
-            yield* Effect.tryPromise({
-              try: () => dispatchUpdate(update),
-              catch: (cause) => runnerError(cause, "run.onDelta"),
-            });
+
+          if (SdkDeltaDeliveryState.$is("Buffering")(deltaDelivery)) {
+            const queue = deltaDelivery.queue;
+            deltaDelivery = SdkDeltaDeliveryState.Draining({ queue });
+
+            while (queue.length > 0) {
+              const update = queue.shift()!;
+              yield* Effect.tryPromise({
+                try: () => dispatchUpdate(update),
+                catch: (cause) => runnerError(cause, "run.onDelta"),
+              });
+            }
+
+            deltaDelivery = SdkDeltaDeliveryState.Live();
           }
 
           return {
@@ -892,9 +1073,11 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               try: async () => {
                 const result = await run.wait();
                 await callbackChain;
+
                 if (callbackFailure !== undefined) {
                   throw callbackFailure.cause;
                 }
+
                 return result;
               },
               catch: (cause) => runnerError(cause, "run.wait"),
@@ -976,11 +1159,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             Effect.tryPromise({
               try: () =>
                 storePlatform === undefined
-                  ? Agent.messages.list(agent.agentId, {
-                      runtime: "local",
-                      ...(cwd === undefined ? {} : { cwd }),
-                      ...(effectiveStore === undefined ? {} : { store: effectiveStore }),
-                    })
+                  ? Agent.messages.list(agent.agentId, runOptions)
                   : storePlatform.getAgentMessages(agent.agentId),
               catch: (cause) => runnerError(cause, "agent.messages.list"),
             }),
@@ -1003,6 +1182,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         }).pipe(
           Effect.map((checkpoint) => {
             const usage = Option.getOrUndefined(decodeCursorCheckpoint(checkpoint))?.tokenDetails;
+
             // An unset protobuf message reads as zeros.
             return usage === undefined || usage.maxTokens === 0 ? undefined : usage;
           }),
@@ -1012,22 +1192,28 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             try: async () => {
               const { store } = await storeView();
               let run: RunRecord | null | undefined;
+
               if (runId !== undefined) {
                 run = await store.getRun(agent.agentId, runId);
               } else {
                 let cursor: string | undefined;
+
                 do {
                   const page = await store.listRuns(
                     agent.agentId,
                     cursor === undefined ? {} : { cursor },
                   );
+
                   for (const candidate of page.items) {
                     if (!run || candidate.turnNumber >= run.turnNumber) run = candidate;
                   }
+
                   cursor = page.nextCursor;
                 } while (cursor !== undefined);
               }
+
               const checkpoint = run?.latestCheckpointRef?.blobId;
+
               return checkpoint !== undefined && checkpoint !== run?.startCheckpointRef?.blobId;
             },
             catch: (cause) => runnerError(cause, "agent.run.get"),
@@ -1044,42 +1230,53 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                   const { store, checkpointStore } = await storeView();
                   const runs: Array<RunRecord> = [];
                   let cursor: string | undefined;
+
                   do {
                     const page = await store.listRuns(
                       agent.agentId,
                       cursor === undefined ? {} : { cursor },
                     );
+
                     runs.push(...page.items);
                     cursor = page.nextCursor;
                   } while (cursor !== undefined);
+
                   const kept = runs.find((candidate) => candidate.runId === runId);
+
                   if (kept === undefined) {
                     throw new Error(`Cursor agent ${agent.agentId} has no run ${runId}.`);
                   }
+
                   const unwound = runs
                     .filter((candidate) => candidate.turnNumber > kept.turnNumber)
                     .toSorted((a, b) => a.turnNumber - b.turnNumber)[0];
+
                   if (unwound === undefined) return;
                   const anchor = unwound.startCheckpointRef?.blobId;
+
                   if (anchor === undefined) {
                     throw new Error(`Cursor run ${unwound.runId} has no starting checkpoint.`);
                   }
+
                   const blobStore = await checkpointStore.getBlobStore(agent.agentId);
-                  const getBlob =
-                    typeof blobStore === "object" && blobStore !== null
-                      ? Reflect.get(blobStore, "getBlob")
-                      : undefined;
-                  if (typeof getBlob !== "function") {
+
+                  if (
+                    !Predicate.isObjectOrArray(blobStore) ||
+                    !("getBlob" in blobStore) ||
+                    !Predicate.isFunction(blobStore.getBlob)
+                  ) {
                     throw new Error("Cursor's checkpoint store cannot read blobs.");
                   }
-                  const bytes: unknown = await getBlob.call(
-                    blobStore,
+
+                  const bytes: unknown = await blobStore.getBlob(
                     undefined,
                     Buffer.from(anchor, "hex"),
                   );
+
                   if (!(bytes instanceof Uint8Array)) {
                     throw new Error(`Cursor checkpoint ${anchor} is missing.`);
                   }
+
                   // Checkpoints are content-addressed, so re-saving the anchor's bytes moves the
                   // agent's head back to that exact root, like cursor-agent's latestRootBlobId reset.
                   await checkpointStore.saveCheckpoint(agent.agentId, { toBinary: () => bytes });
@@ -1103,6 +1300,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                 if (backgroundShellListeners.get(agent.agentId) === shellListener) {
                   backgroundShellListeners.delete(agent.agentId);
                 }
+
                 agent.close();
               },
               catch: (cause) => runnerError(cause, "agent.close"),
@@ -1120,6 +1318,7 @@ export const layer = Layer.effect(
   CursorAgentSdkRunner,
   Effect.gen(function* () {
     const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
+
     return yield* makeCursorAgentSdkRunner((input) =>
       makeCursorAgentSdkProtocolLogger({
         nativeEventLogger,

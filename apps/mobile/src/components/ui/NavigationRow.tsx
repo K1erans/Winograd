@@ -28,6 +28,7 @@ export function NavigationRow({
 }) {
   const { themeVariables } = useAppearancePreferences();
   const { smallIconSize } = useAndroidControlSizing();
+
   return (
     <Pressable
       accessibilityRole="button"

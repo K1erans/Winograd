@@ -8,8 +8,10 @@ import {
 
 function nativeHandle(value: bigint, bytes = 8): Buffer {
   const handle = Buffer.alloc(bytes);
+
   if (bytes === 8) handle.writeBigUInt64LE(value);
   else handle.writeUInt32LE(Number(value));
+
   return handle;
 }
 

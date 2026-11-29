@@ -8,12 +8,15 @@ import {
   settingsScopeCheckoutLabel,
 } from "./settingsScopeAxis";
 
+// SAFETY: the axis helpers read only these member fields.
 const member = (environmentId: string, physicalProjectKey: string, workspaceRoot = "") =>
   ({
     environmentId,
     physicalProjectKey,
     workspaceRoot,
   }) as SidebarProjectSnapshot["memberProjects"][number];
+
+// SAFETY: the axis helpers read only memberProjects from a group.
 const group = (...memberProjects: SidebarProjectSnapshot["memberProjects"]) =>
   ({ memberProjects }) as SidebarProjectSnapshot;
 

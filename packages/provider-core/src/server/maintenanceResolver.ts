@@ -1,9 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Synchronous hashing keeps env values out of cache keys.
 import * as NodeCrypto from "node:crypto";
+
 export type {
   ProviderMaintenanceCapabilities,
   ProviderMaintenanceCommandAction,
 } from "@t3tools/provider-core/server/maintenance";
+
 import type {
   ProviderMaintenanceCapabilities,
   ProviderMaintenanceCommandAction,
@@ -37,9 +39,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { collectUint8StreamText } from "./collectStreamText.ts";
 import * as ProviderLatestVersions from "./ProviderLatestVersions.ts";
+import { Predicate } from "effect";
 
 const LATEST_VERSION_TIMEOUT_MS = 4_000;
 const PROBE_TIMEOUT_MS = 10_000;
+
 // npm leaves a killed packument download in its cache's tmp dir, so registry probes are
 // bounded by npm's own fetch-timeout instead of being killed.
 const NPM_REGISTRY_PROBE_TIMEOUT = null;
@@ -113,13 +117,15 @@ const NpmLatestVersionResponse = Schema.Struct({
   version: Schema.optional(Schema.String),
 });
 
-function nonEmptyString(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+function nonEmptyString(value: string | null | undefined): string | null {
+  return Predicate.isString(value) && value.trim().length > 0 ? value.trim() : null;
 }
 
 function quoteShellWord(word: string, platform: NodeJS.Platform): string {
   const safeWord = platform === "win32" ? /^[\w./:\\@=-]+$/ : /^[\w./:@=-]+$/;
+
   if (safeWord.test(word)) return word;
+
   return platform === "win32"
     ? `'${word.replace(/['\u2018\u2019]/g, "$&$&")}'`
     : `'${word.replaceAll("'", "'\\''")}'`;
@@ -127,6 +133,7 @@ function quoteShellWord(word: string, platform: NodeJS.Platform): string {
 
 function quoteUpdateExecutable(executable: string, platform: NodeJS.Platform): string {
   const quoted = quoteShellWord(executable, platform);
+
   // Windows terminals default to PowerShell, where a quoted executable needs &.
   return platform === "win32" && quoted !== executable ? `& ${quoted}` : quoted;
 }
@@ -144,28 +151,45 @@ export function makeProviderMaintenanceCapabilities(input: {
   readonly lookupLatestVersion?: Effect.Effect<string | null>;
 }): ProviderMaintenanceCapabilities {
   const platform = input.platform ?? HostProcess.Platform.defaultValue();
+
   const update =
     input.updateExecutable === null || input.updateLockKey === null
       ? null
-      : {
-          command:
-            input.updateCommand ??
-            [
-              quoteUpdateExecutable(input.updateExecutable, platform),
-              ...input.updateArgs.map((arg) => quoteShellWord(arg, platform)),
-            ].join(" "),
-          executable: input.updateExecutable,
-          args: input.updateArgs,
-          lockKey: input.updateLockKey,
-          ...(input.env ? { env: input.env } : {}),
-        };
-  return {
-    provider: input.provider,
-    packageName: input.packageName,
-    update,
-    ...("latestVersion" in input ? { latestVersion: input.latestVersion } : {}),
-    ...(input.lookupLatestVersion ? { lookupLatestVersion: input.lookupLatestVersion } : {}),
-  };
+      : input.env
+        ? {
+            command:
+              input.updateCommand ??
+              [
+                quoteUpdateExecutable(input.updateExecutable, platform),
+                ...input.updateArgs.map((arg) => quoteShellWord(arg, platform)),
+              ].join(" "),
+            executable: input.updateExecutable,
+            args: input.updateArgs,
+            lockKey: input.updateLockKey,
+            env: input.env,
+          }
+        : {
+            command:
+              input.updateCommand ??
+              [
+                quoteUpdateExecutable(input.updateExecutable, platform),
+                ...input.updateArgs.map((arg) => quoteShellWord(arg, platform)),
+              ].join(" "),
+            executable: input.updateExecutable,
+            args: input.updateArgs,
+            lockKey: input.updateLockKey,
+          };
+
+  const capabilities = { provider: input.provider, packageName: input.packageName, update };
+
+  const withLatestVersion =
+    "latestVersion" in input
+      ? { ...capabilities, latestVersion: input.latestVersion }
+      : capabilities;
+
+  return input.lookupLatestVersion
+    ? { ...withLatestVersion, lookupLatestVersion: input.lookupLatestVersion }
+    : withLatestVersion;
 }
 
 export function makeTargetedProviderUpdateAction(
@@ -175,26 +199,34 @@ export function makeTargetedProviderUpdateAction(
   if (!/^\d+\.\d+\.\d+$/.test(version)) return null;
   const update = capabilities.update;
   const packageName = capabilities.packageName;
+
   if (!update || !packageName) return null;
+
   if (
     !/^(?:npm-global:|bun-global$|pnpm-global$|vite-plus-global$|yarn-global$|volta$)/.test(
       update.lockKey,
     )
   )
     return null;
+
   const packageIndex = update.args.findIndex(
     (arg) => arg === `${packageName}@latest` || arg === packageName,
   );
+
   if (packageIndex < 0) return null;
+
   const args = update.args.map((arg, index) =>
     index === packageIndex ? `${packageName}@${version}` : arg,
   );
+
   const previous = update.args[packageIndex]!;
   const commandIndex = update.command.lastIndexOf(previous);
+
   const command =
     commandIndex < 0
       ? update.command
       : `${update.command.slice(0, commandIndex)}${packageName}@${version}${update.command.slice(commandIndex + previous.length)}`;
+
   return { ...update, args, command };
 }
 
@@ -206,7 +238,9 @@ export function resolveLatestProviderUpdateAction(
   latestVersion: string | null,
 ): ProviderMaintenanceCommandAction | null {
   const update = capabilities.update;
+
   if (update?.lockKey !== "pnpm-global" || latestVersion === null) return update;
+
   return makeTargetedProviderUpdateAction(capabilities, latestVersion) ?? update;
 }
 
@@ -217,20 +251,33 @@ export function makeManualOnlyProviderMaintenanceCapabilities(input: {
   readonly lookupLatestVersion?: Effect.Effect<string | null>;
   readonly manualCommand?: string;
 }): ProviderMaintenanceCapabilities {
-  return {
-    ...makeProviderMaintenanceCapabilities({
-      provider: input.provider,
-      packageName: input.packageName,
-      updateExecutable: null,
-      updateArgs: [],
-      updateLockKey: null,
-      ...(input.lookupLatestVersion
-        ? { latestVersion: null, lookupLatestVersion: input.lookupLatestVersion }
-        : {}),
-    }),
-    ...(input.installPath ? { installPath: input.installPath } : {}),
-    ...(input.manualCommand ? { manualCommand: input.manualCommand } : {}),
-  };
+  const capabilities = makeProviderMaintenanceCapabilities(
+    input.lookupLatestVersion
+      ? {
+          provider: input.provider,
+          packageName: input.packageName,
+          updateExecutable: null,
+          updateArgs: [],
+          updateLockKey: null,
+          latestVersion: null,
+          lookupLatestVersion: input.lookupLatestVersion,
+        }
+      : {
+          provider: input.provider,
+          packageName: input.packageName,
+          updateExecutable: null,
+          updateArgs: [],
+          updateLockKey: null,
+        },
+  );
+
+  const withInstallPath = input.installPath
+    ? { ...capabilities, installPath: input.installPath }
+    : capabilities;
+
+  return input.manualCommand
+    ? { ...withInstallPath, manualCommand: input.manualCommand }
+    : withInstallPath;
 }
 
 export function normalizeCommandPath(commandPath: string): string {
@@ -262,8 +309,10 @@ function isYarnGlobalCommandPath(commandPath: string): boolean {
  */
 function isMiseCommandPath(commandPath: string, env: NodeJS.ProcessEnv): boolean {
   const normalized = normalizeCommandPath(commandPath);
+
   const dir = (root: string | undefined, ...segments: ReadonlyArray<string>) =>
     root ? [normalizeCommandPath(root).replace(/\/+$/, ""), ...segments].join("/") : undefined;
+
   // `MISE_DATA_DIR` and friends move mise's layout off its usual `/mise/` paths.
   const installRoots = [
     dir(env.MISE_DATA_DIR, "installs"),
@@ -273,13 +322,16 @@ function isMiseCommandPath(commandPath: string, env: NodeJS.ProcessEnv): boolean
     dir(env.MISE_INSTALL_STORE_DIR),
     dir(env.MISE_SYSTEM_INSTALLS_DIR),
   ];
+
   const otherRoots = [
     dir(env.MISE_DATA_DIR, "shims"),
     dir(env.MISE_DATA_DIR, "command-wrappers"),
     dir(env.MISE_SYSTEM_DATA_DIR, "shims"),
   ];
+
   const under = (root: string | undefined) =>
     root !== undefined && normalized.startsWith(`${root}/`);
+
   return (
     (normalized.includes("/mise/installs/") && !normalized.includes("/mise/installs/node/")) ||
     normalized.includes("/mise/shims/") ||
@@ -313,10 +365,13 @@ const chocolateyClaudeCommandPath = /\/chocolatey\/(?:bin|lib\/claude-code\/tool
 
 function isChocolateyClaudeCommandPath(commandPath: string, env: NodeJS.ProcessEnv): boolean {
   const normalized = normalizeCommandPath(commandPath);
+
   if (chocolateyClaudeCommandPath.test(normalized)) return true;
   const root = nonEmptyString(env.ChocolateyInstall);
+
   if (!root) return false;
   const prefix = normalizeCommandPath(root.replace(/[\\/]+$/, ""));
+
   return (
     normalized === `${prefix}/bin/claude.exe` ||
     normalized === `${prefix}/lib/claude-code/tools/claude.exe`
@@ -327,13 +382,16 @@ function isChocolateyClaudeCommandPath(commandPath: string, env: NodeJS.ProcessE
 export function parseChocolateyLatestVersion(output: string, packageId: string): string | null {
   for (const line of output.split(/\r?\n/)) {
     const [id, version] = line.trim().split("|", 2);
+
     if (id?.toLowerCase() === packageId.toLowerCase()) return nonEmptyString(version);
   }
+
   return null;
 }
 
 function isPnpmGlobalCommandPath(commandPath: string): boolean {
   const normalized = normalizeCommandPath(commandPath);
+
   return (
     normalized.includes("/.local/share/pnpm/") ||
     normalized.includes("/library/pnpm/") ||
@@ -351,14 +409,18 @@ export function npmGlobalPrefixFromCommandPath(
   const normalized = slashPath.toLowerCase();
   const packageSegment = `/lib/node_modules/${packageName.toLowerCase()}/`;
   const packageIndex = normalized.lastIndexOf(packageSegment);
+
   if (packageIndex < 0 || normalized.slice(0, packageIndex).includes("/node_modules/")) {
     return null;
   }
+
   // Mise tool layouts resemble npm globals; only globals under its Node install belong to npm.
   const miseTool = /\/mise\/installs\/([^/]+)\/[^/]+$/.exec(normalized.slice(0, packageIndex))?.[1];
+
   if (miseTool && miseTool !== "node") {
     return null;
   }
+
   return packageIndex === 0 ? "/" : slashPath.slice(0, packageIndex);
 }
 
@@ -374,9 +436,11 @@ export function homebrewOwnershipFromCommandPath(
   realCommandPath: string,
 ): HomebrewOwnership | null {
   const match = HOMEBREW_KEG_PATTERN.exec(realCommandPath.replaceAll("\\", "/"));
+
   if (!match) {
     return null;
   }
+
   return {
     kind: match[2]!.toLowerCase() === "cellar" ? "formula" : "cask",
     name: match[3]!,
@@ -402,14 +466,18 @@ export function parseHomebrewLatestVersion(
   ownership: HomebrewOwnership,
 ): string | null {
   const decoded = decodeHomebrewInfo(infoJson);
+
   if (Option.isNone(decoded)) {
     return null;
   }
+
   const raw =
     ownership.kind === "formula"
       ? decoded.value.formulae?.[0]?.versions?.stable
       : decoded.value.casks?.[0]?.version?.split(",", 1)[0];
+
   const version = nonEmptyString(raw);
+
   return version === "latest" ? null : version;
 }
 
@@ -421,9 +489,11 @@ const runProbe = Effect.fn("runProbe")(function* (
   timeoutMs: number | null = PROBE_TIMEOUT_MS,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   const collect = Effect.gen(function* () {
     // Windows package managers are `.cmd` shims that need the shell.
     const resolved = yield* resolveSpawnCommand(command, args, { env, extendEnv: true });
+
     const child = yield* spawner.spawn(
       ChildProcess.make(resolved.command, resolved.args, {
         env,
@@ -431,7 +501,9 @@ const runProbe = Effect.fn("runProbe")(function* (
         shell: resolved.shell,
       }),
     );
+
     yield* Effect.addFinalizer(() => child.kill().pipe(Effect.ignore));
+
     // stderr is drained so a chatty tool cannot block on a full pipe.
     const [stdout, exitCode] = yield* Effect.all(
       [
@@ -441,8 +513,10 @@ const runProbe = Effect.fn("runProbe")(function* (
       ],
       { concurrency: "unbounded" },
     );
+
     return !okExitCodes.includes(Number(exitCode)) || stdout.truncated ? null : stdout.text;
   });
+
   return yield* collect.pipe(
     Effect.scoped,
     (scoped) =>
@@ -467,14 +541,17 @@ const decodeOutdated = Schema.decodeUnknownOption(
     Schema.Record(Schema.String, Schema.Struct({ latest: Schema.optional(Schema.String) })),
   ),
 );
+
 const GlobalPackageList = Schema.Struct({
   dependencies: Schema.optional(
     Schema.Record(Schema.String, Schema.Struct({ version: Schema.optional(Schema.String) })),
   ),
 });
+
 const decodePnpmList = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(GlobalPackageList)),
 );
+
 const decodeNpmList = Schema.decodeUnknownOption(Schema.fromJsonString(GlobalPackageList));
 
 // Unlike the registry's latest tag, pnpm outdated respects minimumReleaseAge and its excludes.
@@ -486,7 +563,9 @@ const resolvePnpmGlobalLatestVersion = Effect.fn("resolvePnpmGlobalLatestVersion
   const pnpmPath = yield* resolveCommandPath("pnpm", {
     env: { ...(yield* HostProcess.Environment), ...env },
   });
+
   if (!pnpmPath) return null;
+
   // Silent reporting keeps project package-manager warnings out of the JSON.
   const outdated = yield* runProbe(
     pnpmPath,
@@ -495,17 +574,23 @@ const resolvePnpmGlobalLatestVersion = Effect.fn("resolvePnpmGlobalLatestVersion
     // pnpm outdated exits 1 when updates are available.
     [0, 1],
   );
+
   const outdatedEntries = outdated ? Option.getOrUndefined(decodeOutdated(outdated)) : undefined;
+
   if (!outdatedEntries) return null;
   const latest = nonEmptyString(outdatedEntries[packageName]?.latest);
+
   if (latest) return latest;
+
   // An empty result means the installed version is still the eligible release.
   const listed = yield* runProbe(
     pnpmPath,
     ["ls", "-g", "--reporter=silent", "--depth", "0", "--json", packageName],
     env,
   );
+
   const listedEntries = listed ? Option.getOrUndefined(decodePnpmList(listed)) : undefined;
+
   return nonEmptyString(listedEntries?.[0]?.dependencies?.[packageName]?.version);
 });
 
@@ -513,7 +598,9 @@ const resolvePnpmGlobalLatestVersion = Effect.fn("resolvePnpmGlobalLatestVersion
 // Windows, the same as naming one, so providers sharing a global prefix share a run.
 const npmProviderPackageNames = new Set<string>();
 const NPM_IGNORED_VARIABLE = /^(?:CLAUDE|ELECTRON_RUN_AS_NODE$)/i;
+
 type NpmGlobalLatestVersions = ReadonlyMap<string, string | null>;
+
 const npmGlobalLatestVersionRuns = new Map<
   string,
   Deferred.Deferred<Option.Option<NpmGlobalLatestVersions>>
@@ -528,6 +615,7 @@ const runNpmGlobalLatestVersions = Effect.fn("runNpmGlobalLatestVersions")(funct
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   // Only installed packages, so a missing one cannot force the `ls` fallback.
   const others = yield* Effect.filter(
     Array.from(npmProviderPackageNames).filter((name) => name !== packageName),
@@ -538,8 +626,10 @@ const runNpmGlobalLatestVersions = Effect.fn("runNpmGlobalLatestVersions")(funct
           .pipe(Effect.orElseSucceed(() => false)),
       ).pipe(Effect.map((found) => found.includes(true))),
   );
+
   const packageNames = [packageName, ...others];
   const versions = new Map<string, string | null>(packageNames.map((name) => [name, null]));
+
   const outdated = yield* runProbe(
     npmPath,
     ["outdated", "-g", "--prefix", npmPrefix, "--json", ...packageNames],
@@ -548,15 +638,21 @@ const runNpmGlobalLatestVersions = Effect.fn("runNpmGlobalLatestVersions")(funct
     [0, 1],
     NPM_REGISTRY_PROBE_TIMEOUT,
   );
+
   const outdatedEntries = outdated ? Option.getOrUndefined(decodeOutdated(outdated)) : undefined;
+
   // npm prints failures such as an unreachable registry as `{"error": ...}`, also exiting 1.
   if (!outdatedEntries || "error" in outdatedEntries) return versions;
+
   for (const name of packageNames) {
     versions.set(name, nonEmptyString(outdatedEntries[name]?.latest));
   }
+
   // An empty result means the installed version is still the eligible release.
   const current = packageNames.filter((name) => versions.get(name) === null);
+
   if (current.length === 0) return versions;
+
   const listed = yield* runProbe(
     npmPath,
     ["ls", "-g", "--prefix", npmPrefix, "--depth", "0", "--json", ...current],
@@ -564,10 +660,13 @@ const runNpmGlobalLatestVersions = Effect.fn("runNpmGlobalLatestVersions")(funct
     // npm ls still prints the tree but exits 1 when other globals have problems.
     [0, 1],
   );
+
   const listedEntries = listed ? Option.getOrUndefined(decodeNpmList(listed)) : undefined;
+
   for (const name of current) {
     versions.set(name, nonEmptyString(listedEntries?.dependencies?.[name]?.version));
   }
+
   return versions;
 });
 
@@ -580,16 +679,20 @@ const resolveNpmGlobalLatestVersion = Effect.fn("resolveNpmGlobalLatestVersion")
   const npmPath = yield* resolveCommandPath("npm", {
     env: { ...(yield* HostProcess.Environment), ...env },
   });
+
   if (!npmPath) return null;
   // Claude's driver sets its own variables and drops ELECTRON_RUN_AS_NODE; npm reads neither.
   const npmEnv = Object.entries(env).filter(([name]) => !NPM_IGNORED_VARIABLE.test(name));
   const key = [npmPath, npmPrefix, environmentCacheKey(Object.fromEntries(npmEnv))].join("\0");
+
   const versions = yield* Effect.acquireUseRelease(
     Effect.sync(() => {
       const running = npmGlobalLatestVersionRuns.get(key);
+
       if (running) return { running };
       const own = Deferred.makeUnsafe<Option.Option<NpmGlobalLatestVersions>>();
       npmGlobalLatestVersionRuns.set(key, own);
+
       return { own };
     }),
     (claim) =>
@@ -609,10 +712,12 @@ const resolveNpmGlobalLatestVersion = Effect.fn("resolveNpmGlobalLatestVersion")
           )
         : Effect.void,
   );
+
   // A run interrupted before answering, or one started before this package was known, retries.
   if (Option.isSome(versions) && versions.value.has(packageName)) {
     return versions.value.get(packageName) ?? null;
   }
+
   return yield* resolveNpmGlobalLatestVersion(packageName, npmPrefix, env);
 });
 
@@ -620,8 +725,10 @@ const resolveNpmGlobalLatestVersion = Effect.fn("resolveNpmGlobalLatestVersion")
 function parseNpmPackVersion(stdout: string, packageName: string): string | null {
   const prefix = `${packageName.replace(/^@/, "").replace("/", "-")}-`;
   const filename = stdout.trim();
+
   if (!filename.startsWith(prefix) || !filename.endsWith(".tgz")) return null;
   const version = filename.slice(prefix.length, -".tgz".length);
+
   return version && !/\s/.test(version) ? version : null;
 }
 
@@ -647,15 +754,19 @@ const resolveVitePlusInstallableLatestVersion = Effect.fn(
   const path = yield* Path.Path;
   const current = yield* runProbe("vp", ["env", "current", "--json"], env);
   const node = current ? Option.getOrUndefined(decodeVitePlusCurrentEnv(current))?.node : undefined;
+
   if (!node?.installed || node.source === "system PATH" || !path.isAbsolute(node.bin_path)) {
     return null;
   }
+
   const npmPath = path.join(path.dirname(node.bin_path), platform === "win32" ? "npm.cmd" : "npm");
+
   const packed = yield* runProbe(
     npmPath,
     ["pack", "--dry-run", "--json=false", "--global", `${packageName}@latest`],
     env,
   );
+
   return packed ? parseNpmPackVersion(packed, packageName) : null;
 });
 
@@ -664,10 +775,12 @@ const resolveVitePlusInstallableLatestVersion = Effect.fn(
 function parseBunOutdatedLatestVersion(output: string, packageName: string): string | null {
   for (const line of output.split("\n")) {
     const cells = line.split("|").map((cell) => cell.trim());
+
     if (cells.length === 6 && cells[1] === packageName) {
       return nonEmptyString(cells[4]?.replace(/ \*$/, ""));
     }
   }
+
   return null;
 }
 
@@ -680,12 +793,15 @@ const resolveBunGlobalLatestVersion = Effect.fn("resolveBunGlobalLatestVersion")
   const bunPath = yield* resolveCommandPath("bun", {
     env: { ...(yield* HostProcess.Environment), ...env },
   });
+
   if (!bunPath) return null;
+
   // FORCE_COLOR=1 draws the table with box characters and splits versions with ANSI codes.
   const outdated = yield* runProbe(bunPath, ["outdated", "-g", packageName], {
     ...env,
     FORCE_COLOR: "0",
   });
+
   // A missing row reads the same whether bun is current or its registry failed, so npm decides.
   return outdated ? parseBunOutdatedLatestVersion(outdated, packageName) : null;
 });
@@ -695,9 +811,11 @@ const MiseInstall = Schema.Struct({
   requested_version: Schema.optional(Schema.NullOr(Schema.String)),
   active: Schema.optional(Schema.Boolean),
 });
+
 const decodeMiseToolInstalls = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(MiseInstall)),
 );
+
 const decodeMiseInstalls = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Array(MiseInstall))),
 );
@@ -708,8 +826,10 @@ function miseToolInstalls(
   miseTool: string,
 ): ReadonlyArray<typeof MiseInstall.Type> {
   const installs = decodeMiseToolInstalls(listing);
+
   if (Option.isSome(installs)) return installs.value;
   const byTool = Option.getOrUndefined(decodeMiseInstalls(listing));
+
   return byTool && Object.keys(byTool).every((tool) => tool === miseTool)
     ? (byTool[miseTool] ?? [])
     : [];
@@ -728,78 +848,103 @@ export const resolveMiseProviderMaintenance = Effect.fn("resolveMiseProviderMain
   ) {
     const commandPaths = [context.resolvedCommandPath, context.realCommandPath];
     const isShim = isMiseExecutablePath(context.realCommandPath);
+
     const looksMise =
       isShim ||
       commandPaths.some((commandPath) => isMiseCommandPath(commandPath, context.env)) ||
       (yield* isMiseWrapperScript(context));
+
     const manual = (installPath: string) =>
       makeManualOnlyProviderMaintenanceCapabilities({ ...owner, installPath });
+
     const notOwned = (installPath: string) => (looksMise ? manual(installPath) : null);
+
     const commandName = normalizeCommandPath(context.resolvedCommandPath)
       .split("/")
       .at(-1)
       ?.replace(/\.(?:exe|cmd|bat|ps1)$/, "");
+
     if (!mise) return notOwned(context.realCommandPath);
     const miseTool = mise.tool;
+
     // A shim runs whatever mise resolves for its own name, which must be the mapped tool's.
     if (isShim && commandName !== miseTool) return manual(context.realCommandPath);
 
     const fileSystem = yield* FileSystem.FileSystem;
+
     const realPath = (target: string) =>
       fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+
     const misePath =
       (yield* resolveCommandPath("mise", { env: context.env })) ??
       (isShim ? context.realCommandPath : null);
+
     if (!misePath) return notOwned(context.realCommandPath);
     // Asked even off mise's usual paths, since `MISE_DATA_DIR` can put installs anywhere.
     const which = nonEmptyString(yield* runProbe(misePath, ["which", miseTool], context.env));
     const resolvedPath = which ? yield* realPath(which) : null;
     // Through a shim Winograd runs whatever mise resolves; otherwise the configured binary.
     const binaryPath = isShim ? resolvedPath : context.realCommandPath;
+
     if (!binaryPath) return manual(context.realCommandPath);
     const binary = normalizeCommandPath(binaryPath);
     const runsBinary = resolvedPath !== null && normalizeCommandPath(resolvedPath) === binary;
+
     const listing = yield* runProbe(
       misePath,
       ["ls", "--json", "--installed", miseTool],
       context.env,
     );
+
     if (!listing) return runsBinary ? manual(binaryPath) : notOwned(binaryPath);
+
     const isUnder = (path: string, dir: string) =>
       path.startsWith(`${normalizeCommandPath(dir).replace(/\/+$/, "")}/`);
+
     // An inactive or shadowed install is still mise's, even when `mise which` resolves another.
     const owning = yield* Effect.filter(miseToolInstalls(listing, miseTool), (install) =>
       realPath(install.install_path).pipe(
         Effect.map((installPath) => isUnder(binary, installPath)),
       ),
     );
+
     // `mise which` also resolves binaries from other tools, such as npm globals under mise's Node.
     if (owning.length === 0) return notOwned(binaryPath);
+
     if (!runsBinary) return manual(binaryPath);
+
     const install = owning.find(
       (candidate) => candidate.active === true && candidate.requested_version === "latest",
     );
+
     if (!install || mise.upgrade === false) return manual(binaryPath);
+
     if (!isShim) {
       // Keep the path's case: `realPath` needs it on case-sensitive filesystems.
       const toolDir = install.install_path
         .replaceAll("\\", "/")
         .replace(/\/+$/, "")
         .replace(/\/[^/]+$/, "");
+
       const latestDirs = [toolDir, yield* realPath(toolDir)].map((dir) => `${dir}/latest`);
       const resolved = normalizeCommandPath(context.resolvedCommandPath);
+
       if (!latestDirs.some((dir) => isUnder(resolved, dir))) return manual(binaryPath);
     }
+
     // `mise upgrade <short name>` skips a tool configured by its backend name, like `npm:<pkg>`.
     const configured = Option.getOrUndefined(
       decodeMiseInstalls(yield* runProbe(misePath, ["ls", "--json", "--installed"], context.env)),
     );
+
     const configuredTool =
       Object.entries(configured ?? {}).find(([, installs]) =>
         installs.some((candidate) => candidate.install_path === install.install_path),
       )?.[0] ?? miseTool;
+
     const args = ["upgrade", configuredTool];
     const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
+
     const capabilities = makeProviderMaintenanceCapabilities({
       ...owner,
       updateExecutable: misePath,
@@ -815,11 +960,13 @@ export const resolveMiseProviderMaintenance = Effect.fn("resolveMiseProviderMain
       lookupLatestVersion: runProbe(misePath, ["latest", miseTool], context.env).pipe(
         Effect.map((latest) => {
           const version = nonEmptyString(latest);
+
           return version && /^\S+$/.test(version) ? version : null;
         }),
         Effect.provideContext(services),
       ),
     });
+
     return {
       ...capabilities,
       latestVersionCacheKey: ["mise", misePath, miseTool, environmentCacheKey(context.env)].join(
@@ -842,25 +989,31 @@ const followVitePlusSystemFirstShim = Effect.fn("followVitePlusSystemFirstShim")
   const path = yield* Path.Path;
   const shimDir = path.dirname(context.resolvedCommandPath);
   const dataDir = path.dirname(shimDir);
+
   // Without VP_HOME, the XDG layout keeps shims in `~/.local/share/vite-plus` and config in `$XDG_CONFIG_HOME/vite-plus`.
   const home = context.env.VP_HOME
     ? undefined
     : /^(.*)\/\.local\/share\/vite-plus$/.exec(dataDir.replaceAll("\\", "/"))?.[1];
+
   const configPaths = [
     ...(home !== undefined
       ? [path.join(context.env.XDG_CONFIG_HOME || path.join(home, ".config"), "vite-plus")]
       : []),
     dataDir,
   ].map((dir) => path.join(dir, "config.json"));
+
   const config = yield* Effect.firstSuccessOf(
     configPaths.map((configPath) => fileSystem.readFileString(configPath)),
   ).pipe(Effect.orElseSucceed(() => ""));
+
   if (Option.getOrUndefined(decodeVitePlusConfig(config))?.shimMode !== "system_first") {
     return context;
   }
+
   const delimiter = context.platform === "win32" ? ";" : ":";
   const dirKey = (dir: string) => normalizeCommandPath(dir).replace(/\/+$/, "");
   const shimDirKey = dirKey(shimDir);
+
   const env = Object.fromEntries(
     Object.entries(context.env).map(([name, value]) => [
       name,
@@ -872,12 +1025,16 @@ const followVitePlusSystemFirstShim = Effect.fn("followVitePlusSystemFirstShim")
         : value,
     ]),
   );
+
   const command = path.basename(context.resolvedCommandPath).replace(/\.(?:exe|cmd|bat|ps1)$/i, "");
   const resolvedCommandPath = yield* resolveCommandPath(command, { env });
+
   if (!resolvedCommandPath) return context;
+
   const realCommandPath = yield* fileSystem
     .realPath(resolvedCommandPath)
     .pipe(Effect.orElseSucceed(() => resolvedCommandPath));
+
   return { ...context, resolvedCommandPath, realCommandPath };
 });
 
@@ -893,14 +1050,18 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
       packageName: definition.npmPackageName,
     });
   }
+
   const context = yield* followVitePlusSystemFirstShim(configuredContext);
+
   const manual = makeManualOnlyProviderMaintenanceCapabilities({
     provider: definition.provider,
     packageName: definition.npmPackageName,
     installPath: context.realCommandPath,
   });
+
   const commandPaths = [context.resolvedCommandPath, context.realCommandPath];
   const packageName = definition.npmPackageName;
+
   // WinGet-managed claude update exits 0 without updating; T3 does not run winget upgrade.
   if (
     definition.provider === "claudeAgent" &&
@@ -909,6 +1070,7 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
   ) {
     return manual;
   }
+
   // Chocolatey's package directory is writable only by administrators, so an
   // unelevated server cannot run `choco upgrade`; `claude update` through the
   // shim installs a native copy elsewhere and leaves the shim's version alone.
@@ -918,6 +1080,7 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
     commandPaths.some((commandPath) => isChocolateyClaudeCommandPath(commandPath, context.env))
   ) {
     const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
+
     return makeManualOnlyProviderMaintenanceCapabilities({
       provider: definition.provider,
       packageName,
@@ -941,36 +1104,55 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
     definition.mise,
     context,
   );
+
   if (mise) return mise;
+
   // After mise: a shim of a Nix-installed mise resolves into the store, yet its installs are writable.
   if (commandPaths.some(isNixStoreCommandPath)) {
     return manual;
   }
+
   const macPortsName = yield* resolveMacPortsOwner(context);
+
   if (macPortsName !== null) {
-    return makeManualOnlyProviderMaintenanceCapabilities({
-      provider: definition.provider,
-      packageName,
-      installPath: context.realCommandPath,
-      ...(macPortsName ? { manualCommand: `sudo port upgrade ${macPortsName}` } : {}),
-    });
+    return makeManualOnlyProviderMaintenanceCapabilities(
+      macPortsName
+        ? {
+            provider: definition.provider,
+            packageName,
+            installPath: context.realCommandPath,
+            manualCommand: `sudo port upgrade ${macPortsName}`,
+          }
+        : { provider: definition.provider, packageName, installPath: context.realCommandPath },
+    );
   }
 
   const nativeUpdate = definition.nativeUpdate;
   const nativeEnv = nativeUpdate?.env;
+
   const native = nativeUpdate
-    ? makeProviderMaintenanceCapabilities({
-        provider: definition.provider,
-        packageName,
-        updateExecutable: context.resolvedCommandPath,
-        updateArgs: nativeUpdate.args,
-        updateLockKey: `${definition.provider}-native`,
-        platform: context.platform,
-        ...(nativeEnv
-          ? { env: typeof nativeEnv === "function" ? nativeEnv(context) : nativeEnv }
-          : {}),
-      })
+    ? makeProviderMaintenanceCapabilities(
+        nativeEnv
+          ? {
+              provider: definition.provider,
+              packageName,
+              updateExecutable: context.resolvedCommandPath,
+              updateArgs: nativeUpdate.args,
+              updateLockKey: `${definition.provider}-native`,
+              platform: context.platform,
+              env: Predicate.isFunction(nativeEnv) ? nativeEnv(context) : nativeEnv,
+            }
+          : {
+              provider: definition.provider,
+              packageName,
+              updateExecutable: context.resolvedCommandPath,
+              updateArgs: nativeUpdate.args,
+              updateLockKey: `${definition.provider}-native`,
+              platform: context.platform,
+            },
+      )
     : manual;
+
   // A native-looking launcher can still delegate to an npm-owned install.
   if (
     nativeUpdate?.isCommandPath &&
@@ -979,6 +1161,7 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
   ) {
     return native;
   }
+
   // A `node_modules` path not proven below belongs to another package or a
   // project, so the provider's own updater could act on the wrong install.
   const fallback =
@@ -986,8 +1169,10 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
     commandPaths.some((commandPath) => normalizeCommandPath(commandPath).includes("/node_modules/"))
       ? manual
       : native;
+
   if (commandPaths.some(isVitePlusGlobalCommandPath)) {
     const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
+
     const capabilities = makeProviderMaintenanceCapabilities({
       provider: definition.provider,
       packageName,
@@ -1001,6 +1186,7 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
         context.platform,
       ).pipe(Effect.provideContext(services)),
     });
+
     return {
       ...capabilities,
       latestVersionCacheKey: [
@@ -1010,8 +1196,10 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
       ].join("\0"),
     };
   }
+
   if (commandPaths.some(isBunGlobalCommandPath)) {
     const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
+
     return makeProviderMaintenanceCapabilities({
       provider: definition.provider,
       packageName,
@@ -1024,14 +1212,18 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
       ),
     });
   }
+
   if (commandPaths.some(isPnpmGlobalCommandPath)) {
     // pnpm 10 skips unapproved scripts; the approval flag requires 10.4+.
     const pnpmVersion = yield* runProbe("pnpm", ["--version"], context.env);
+
     const allowBuild =
       pnpmVersion !== null && satisfiesSemverRange(pnpmVersion, ">=10.4.0")
         ? [`--allow-build=${packageName}`]
         : [];
+
     const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
+
     return makeProviderMaintenanceCapabilities({
       provider: definition.provider,
       packageName,
@@ -1055,6 +1247,7 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
       env: context.env,
     });
   }
+
   if (yield* isVoltaPackageInstall(context, packageName)) {
     return makeProviderMaintenanceCapabilities({
       provider: definition.provider,
@@ -1068,9 +1261,11 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
 
   // npm proof outranks a containing Homebrew keg; Homebrew Node globals still belong to npm.
   const npmPrefix = yield* resolveNpmGlobalPrefix(context, packageName);
+
   if (npmPrefix) {
     npmProviderPackageNames.add(packageName);
     const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
+
     // npm 12 requires script approval to install native binaries; older npm only warns about the flag.
     const capabilities = makeProviderMaintenanceCapabilities({
       provider: definition.provider,
@@ -1093,6 +1288,7 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
         Effect.provideContext(services),
       ),
     });
+
     return {
       ...capabilities,
       latestVersionCacheKey: [
@@ -1105,6 +1301,7 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
   }
 
   const homebrew = homebrewOwnershipFromCommandPath(context.realCommandPath);
+
   if (homebrew) {
     return (
       (yield* resolveHomebrewProviderMaintenance(
@@ -1133,25 +1330,33 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
     const path = yield* Path.Path;
     // GUI servers may lack Homebrew on PATH; use the keg brew with the same prefix check.
     const kegBrewPath = path.join(homebrew.prefix, "bin", "brew");
+
     const brewPath = (yield* fileSystem.exists(kegBrewPath).pipe(Effect.orElseSucceed(() => false)))
       ? kegBrewPath
       : yield* resolveCommandPath("brew", { env: context.env });
+
     if (!brewPath) {
       return null;
     }
+
     const brewPrefix = nonEmptyString(yield* runProbe(brewPath, ["--prefix"], context.env));
+
     const realBrewPrefix = brewPrefix
       ? yield* fileSystem.realPath(brewPrefix).pipe(Effect.orElseSucceed(() => brewPrefix))
       : null;
+
     if (
       !realBrewPrefix ||
       normalizeCommandPath(realBrewPrefix) !== normalizeCommandPath(homebrew.prefix)
     ) {
       return null;
     }
+
     const args =
       homebrew.kind === "cask" ? ["upgrade", "--cask", homebrew.name] : ["upgrade", homebrew.name];
+
     const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
+
     return makeProviderMaintenanceCapabilities({
       provider: input.provider,
       packageName: input.packageName,
@@ -1176,11 +1381,14 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
 /** The command's text when it is small enough to be a wrapper script, else "". */
 const readWrapperScript = Effect.fn("readWrapperScript")(function* (commandPath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
+
   const size = yield* fileSystem.stat(commandPath).pipe(
     Effect.map((info) => Number(info.size)),
     Effect.orElseSucceed(() => Infinity),
   );
+
   if (size > WRAPPER_SCRIPT_MAX_BYTES) return "";
+
   return yield* fileSystem.readFileString(commandPath).pipe(Effect.orElseSucceed(() => ""));
 });
 
@@ -1188,6 +1396,7 @@ const isMiseWrapperScript = Effect.fn("isMiseWrapperScript")(function* (
   context: ProviderMaintenanceResolutionContext,
 ) {
   const script = yield* readWrapperScript(context.realCommandPath);
+
   return script.startsWith("#!") && /\bmise\s+(?:x|exec)\b/.test(script);
 });
 
@@ -1206,25 +1415,33 @@ export const resolveMacPortsOwner = Effect.fn("resolveMacPortsOwner")(function* 
   const commandPaths = [...new Set([context.resolvedCommandPath, context.realCommandPath])];
   // A MacPorts prefix holds `bin/port`, so every prefix containing a command path is an ancestor.
   const portPaths = new Set<string>();
+
   for (const commandPath of commandPaths) {
     for (let dir = path.dirname(commandPath); ; dir = path.dirname(dir)) {
       portPaths.add(path.join(dir, "bin", "port"));
+
       if (path.dirname(dir) === dir) break;
     }
   }
+
   for (const portPath of portPaths) {
     if (!(yield* fileSystem.exists(portPath).pipe(Effect.orElseSucceed(() => false)))) continue;
     const prefix = `${normalizeCommandPath(path.dirname(path.dirname(portPath)))}/`;
+
     const owned = commandPaths.filter((commandPath) =>
       normalizeCommandPath(commandPath).startsWith(prefix),
     );
+
     if (owned.length === 0) continue;
     const output = yield* runProbe(portPath, ["provides", ...owned], context.env);
+
     // A failed registry lookup is no proof that the files are free to update.
     if (output === null) return "";
     const name = /\bis provided by: (\S+)/.exec(output)?.[1];
+
     if (name !== undefined) return /^[\w.+-]+$/.test(name) ? name : "";
   }
+
   return null;
 });
 
@@ -1238,15 +1455,19 @@ const isVoltaPackageInstall = Effect.fn("isVoltaPackageInstall")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const voltaHome = path.dirname(path.dirname(context.resolvedCommandPath));
   const packageDir = path.join(voltaHome, "tools", "image", "packages", ...packageName.split("/"));
+
   if (!(yield* fileSystem.exists(packageDir).pipe(Effect.orElseSucceed(() => false)))) {
     return false;
   }
+
   if (/^volta-shim(?:\.exe)?$/.test(path.basename(normalizeCommandPath(context.realCommandPath)))) {
     return true;
   }
+
   const script = (yield* readWrapperScript(context.realCommandPath))
     .replace(/\r\n/g, "\n")
     .replace(/\n$/, "");
+
   return (
     script === "@echo off\nvolta run %~n0 %*" ||
     script === '#!/bin/bash\nvolta run "$(basename $0)" "$@"'
@@ -1258,25 +1479,31 @@ const resolveNpmGlobalPrefix = Effect.fn("resolveNpmGlobalPrefix")(function* (
   packageName: string,
 ) {
   const fromRealPath = npmGlobalPrefixFromCommandPath(context.realCommandPath, packageName);
+
   if (fromRealPath) {
     return fromRealPath;
   }
+
   if ((yield* HostProcess.Platform) !== "win32") {
     return null;
   }
+
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const shimDir = path.dirname(context.resolvedCommandPath);
+
   const manifestPath = path.join(
     shimDir,
     "node_modules",
     ...packageName.split("/"),
     "package.json",
   );
+
   // Windows npm shims sit beside node_modules; POSIX project checkouts can mimic this layout.
   const hasManifest = yield* fileSystem
     .exists(manifestPath)
     .pipe(Effect.orElseSucceed(() => false));
+
   return hasManifest ? shimDir : null;
 });
 
@@ -1284,6 +1511,7 @@ export function makePackageManagedProviderMaintenanceResolver(
   definition: PackageManagedProviderMaintenanceDefinition,
 ): ProviderMaintenanceCapabilitiesResolver {
   npmProviderPackageNames.add(definition.npmPackageName);
+
   return {
     resolve: (context) => resolvePackageManagedProviderMaintenance(definition, context),
   };
@@ -1315,11 +1543,14 @@ const withConfiguredNpmVersionLookup = Effect.fn("withConfiguredNpmVersionLookup
   npmCacheDir: string | undefined,
 ) {
   const packageName = capabilities.packageName;
+
   if (!packageName || capabilities.latestVersion !== undefined) {
     return capabilities;
   }
+
   const env = { ...(yield* HostProcess.Environment), ...capabilities.update?.env };
   const npmPath = yield* resolveCommandPath("npm", { env });
+
   if (!npmPath) return capabilities;
   const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
   const path = yield* Path.Path;
@@ -1327,8 +1558,10 @@ const withConfiguredNpmVersionLookup = Effect.fn("withConfiguredNpmVersionLookup
   // leaves it there. A cache only T3 writes to can drop that directory without touching another
   // npm run's files, and lasting across lookups lets npm revalidate instead of re-downloading.
   const cacheDir = npmCacheDir && path.join(npmCacheDir, encodeURIComponent(packageName));
+
   const lookup = Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
+
     return yield* runProbe(
       npmPath,
       ["view", "--global", "--json", `${packageName}@latest`, "version"],
@@ -1350,7 +1583,8 @@ const withConfiguredNpmVersionLookup = Effect.fn("withConfiguredNpmVersionLookup
   }).pipe(
     Effect.map((stdout) => {
       const value = stdout ? Option.getOrNull(decodeNpmViewVersion(stdout.trim())) : null;
-      return nonEmptyString(typeof value === "string" ? value : value?.[0]);
+
+      return nonEmptyString(Predicate.isString(value) ? value : value?.[0]);
     }),
     Effect.tap((version) =>
       version === null
@@ -1359,6 +1593,7 @@ const withConfiguredNpmVersionLookup = Effect.fn("withConfiguredNpmVersionLookup
     ),
     Effect.provideContext(services),
   );
+
   return {
     ...capabilities,
     // npm owns registry, scoped auth and proxy configuration; failure must not retry public npm.
@@ -1394,23 +1629,28 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
     },
   ) {
     const binaryPath = nonEmptyString(options?.binaryPath);
+
     if (!binaryPath) {
       return yield* resolver.resolve(null);
     }
 
     const env = options?.env ?? (yield* readCommandLookupEnv);
     const resolvedCommandPath = yield* resolveCommandPath(binaryPath, { env });
+
     if (!resolvedCommandPath) {
       return yield* resolver.resolve(null);
     }
 
     const fileSystem = yield* FileSystem.FileSystem;
+
     const realCommandPath = yield* fileSystem
       .realPath(resolvedCommandPath)
       .pipe(Effect.orElseSucceed(() => null));
+
     if (!realCommandPath) {
       return yield* resolver.resolve(null);
     }
+
     return yield* resolver.resolve({
       binaryPath,
       resolvedCommandPath,
@@ -1433,7 +1673,9 @@ export const makeCachedProviderMaintenanceResolution = Effect.fn(
     timeToLive: MAINTENANCE_CAPABILITIES_CACHE_TTL,
     lookup: () => resolve,
   });
+
   const cached = Cache.get(cache, undefined);
+
   return (options?: { readonly fresh?: boolean }) =>
     options?.fresh ? Cache.invalidate(cache, undefined).pipe(Effect.andThen(cached)) : cached;
 });
@@ -1452,9 +1694,11 @@ function deriveVersionAdvisory(input: {
   if (!input.currentVersion) {
     return { status: "unknown", message: null };
   }
+
   if (!input.latestVersion) {
     return { status: "unknown", message: null };
   }
+
   if (
     (input.capabilities.compareVersions ?? compareSemverVersions)(
       input.currentVersion,
@@ -1469,6 +1713,7 @@ function deriveVersionAdvisory(input: {
           : PROVIDER_UPDATE_ACTION_TOAST_MESSAGE,
     };
   }
+
   return { status: "current", message: null };
 }
 
@@ -1481,7 +1726,9 @@ export function createProviderVersionAdvisory(input: {
 }): ServerProviderVersionAdvisory {
   const capabilities =
     input.maintenanceCapabilities ?? makeManualProviderMaintenanceCapabilities(input.driver);
+
   const latestVersion = input.latestVersion ?? null;
+
   const advisory = deriveVersionAdvisory({
     currentVersion: input.currentVersion,
     latestVersion,
@@ -1505,9 +1752,11 @@ export function createProviderVersionAdvisory(input: {
 
 const fetchNpmLatestVersion = Effect.fn("fetchNpmLatestVersion")(function* (packageName: string) {
   const client = yield* HttpClient.HttpClient;
+
   const request = HttpClientRequest.get(
     `https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`,
   ).pipe(HttpClientRequest.setHeader("accept", "application/json"));
+
   // The deadline covers the body too: headers can arrive before the JSON stalls.
   const payload = yield* client.execute(request).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
@@ -1515,6 +1764,7 @@ const fetchNpmLatestVersion = Effect.fn("fetchNpmLatestVersion")(function* (pack
     Effect.timeoutOption(LATEST_VERSION_TIMEOUT_MS),
     Effect.orElseSucceed(() => Option.none()),
   );
+
   return Option.isSome(payload) ? nonEmptyString(payload.value.version) : null;
 });
 
@@ -1524,9 +1774,12 @@ const fetchNpmLatestVersion = Effect.fn("fetchNpmLatestVersion")(function* (pack
  */
 function installerLatestVersionKey(capabilities: ProviderMaintenanceCapabilities) {
   if (!capabilities.lookupLatestVersion) return null;
+
   if (capabilities.latestVersionCacheKey) return capabilities.latestVersionCacheKey;
   const update = capabilities.update;
+
   if (update) return [update.lockKey, update.executable, ...update.args].join("\0");
+
   return capabilities.installPath
     ? ["manual", capabilities.installPath].join("\0")
     : capabilities.packageName && `npm-registry\0${capabilities.packageName}`;
@@ -1545,17 +1798,22 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
 ) {
   const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
   const installerKey = installerLatestVersionKey(maintenanceCapabilities);
+
   if (installerKey && maintenanceCapabilities.lookupLatestVersion) {
     const installable = yield* latestVersions.cached(
       installerKey,
       maintenanceCapabilities.lookupLatestVersion,
     );
+
     if (installable !== null) return installable;
   }
+
   if (maintenanceCapabilities.latestVersion !== undefined) {
     return maintenanceCapabilities.latestVersion;
   }
+
   const packageName = maintenanceCapabilities.packageName;
+
   if (!packageName) {
     return null;
   }
@@ -1585,13 +1843,16 @@ export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
 ) {
   const capabilities =
     maintenanceCapabilities ?? makeManualProviderMaintenanceCapabilities(snapshot.driver);
+
   const currentVersion =
     snapshot.installedVersion !== undefined ? snapshot.installedVersion : snapshot.version;
+
   const shouldResolveLatestVersion =
     options?.enableProviderUpdateChecks !== false &&
     snapshot.enabled &&
     snapshot.installed &&
     Boolean(currentVersion);
+
   if (!shouldResolveLatestVersion) {
     return {
       ...snapshot,
@@ -1605,6 +1866,7 @@ export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
   }
 
   const latestVersion = yield* resolveLatestProviderVersion(capabilities);
+
   return {
     ...snapshot,
     versionAdvisory: createProviderVersionAdvisory({

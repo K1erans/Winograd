@@ -4,6 +4,7 @@ import { isChunkLoadError, reloadOnceForChunkLoadError } from "./chunkReloadGuar
 
 function createStorageStub(): Storage {
   const store = new Map<string, string>();
+
   return {
     getItem: (key) => store.get(key) ?? null,
     setItem: (key, value) => {
@@ -44,6 +45,7 @@ describe("reloadOnceForChunkLoadError", () => {
 
   it("never reloads when storage is blocked, so a persistent failure cannot loop", () => {
     const reload = vi.fn();
+
     const blocked = () => {
       throw new DOMException("blocked", "SecurityError");
     };

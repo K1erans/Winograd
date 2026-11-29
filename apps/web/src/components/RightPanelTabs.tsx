@@ -1,4 +1,5 @@
 import { msg, T, useGT, useMessages } from "gt-react";
+import { Predicate } from "effect";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { m, type MessageResolver } from "../i18n/messages";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -264,6 +265,7 @@ function previewTabIdOf(
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
 ): string | null {
   if (surface.kind !== "preview" || !surface.resourceId) return null;
+
   return sessions[surface.resourceId]?.tabId ?? null;
 }
 
@@ -272,14 +274,20 @@ function previewTabIdOf(
  * resolve while the preview manager's createTab is still in flight, and muting
  * then fails with a PreviewTabNotFoundError nothing surfaces to the user.
  */
+interface TabMuteMenuItem {
+  label: string;
+  disabled: boolean;
+}
+
 function tabMuteMenuItem(
   input: {
     overlay: DesktopPreviewOverlay | null;
     canResolveRuntimeTabId: boolean;
   },
   resolve: MessageResolver = m,
-): { label: string; disabled: boolean } {
+): TabMuteMenuItem {
   const muted = input.overlay?.audioMuted ?? false;
+
   return {
     label: muted ? resolve(msg("Unmute tab")) : resolve(msg("Mute tab")),
     disabled: input.overlay === null || !input.canResolveRuntimeTabId,
@@ -290,6 +298,7 @@ type TabAudioState = "none" | "audible" | "muted";
 
 function tabAudioState(overlay: DesktopPreviewOverlay | null): TabAudioState {
   if (!overlay?.audible) return "none";
+
   return overlay.audioMuted ? "muted" : "audible";
 }
 
@@ -303,8 +312,10 @@ export function surfaceShortcutActionForKey<
   const Action extends { available: boolean; shortcut: string },
 >(actions: readonly Action[], event: SurfaceShortcutEvent): Action | null {
   if (event.defaultPrevented || event.isComposing) return null;
+
   if (event.metaKey || event.ctrlKey || event.altKey) return null;
   const key = surfaceShortcutKey(event);
+
   return (
     actions.find((action) => action.available && action.shortcut.toLowerCase() === key) ?? null
   );
@@ -312,7 +323,7 @@ export function surfaceShortcutActionForKey<
 
 /** Skip contenteditable=false islands to find their editable host, matching the composer typing guard. */
 export function surfaceShortcutTargetsTypingContext(
-  target: { closest(selectors: string): unknown } | null,
+  target: { closest(selectors: string): object | null } | null,
 ): boolean {
   return (
     target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !=
@@ -342,7 +353,9 @@ function SurfaceMenuItem(props: {
       <MenuShortcut>{props.shortcut}</MenuShortcut>
     </MenuItem>
   );
+
   if (props.available || !props.disabledReason) return item;
+
   return <DisabledReasonTooltip reason={props.disabledReason} trigger={item} />;
 }
 
@@ -449,34 +462,44 @@ function RightPanelEmptyState(props: {
   type SurfaceAction = (typeof actions)[number];
 
   const availableActions = actions.filter((action) => action.available);
+
   const highlightIndex =
     availableActions.length === 0 ? -1 : Math.min(highlight, availableActions.length - 1);
 
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     const action = surfaceShortcutActionForKey(availableActions, event);
+
     if (!action) return;
+
     if (document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS)) return;
     const target = event.composedPath()[0] ?? event.target;
+
     if (target instanceof Element && surfaceShortcutTargetsTypingContext(target)) return;
     event.preventDefault();
     event.stopPropagation();
     action.onClick();
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a capture-phase window keydown listener for surface shortcuts while the menu is mounted
   useEffect(() => {
     const handler = (event: KeyboardEvent) => handleShortcut(event);
     window.addEventListener("keydown", handler, true);
+
     return () => window.removeEventListener("keydown", handler, true);
   }, []);
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+
     if (availableActions.length === 0) return;
+
     if (event.key === "ArrowDown" || event.key === "ArrowRight") {
       event.preventDefault();
       setHighlight((highlightIndex + 1) % availableActions.length);
+
       return;
     }
+
     if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
       event.preventDefault();
       setHighlight(
@@ -484,11 +507,14 @@ function RightPanelEmptyState(props: {
           ? availableActions.length - 1
           : (highlightIndex - 1 + availableActions.length) % availableActions.length,
       );
+
       return;
     }
+
     if (event.key === "Enter") {
       if (event.target !== event.currentTarget) return;
       const action = availableActions[highlightIndex];
+
       if (!action) return;
       event.preventDefault();
       action.onClick();
@@ -500,6 +526,7 @@ function RightPanelEmptyState(props: {
 
   const actionIcon = (action: SurfaceAction, iconClassName = "size-4") => {
     const Icon = action.icon;
+
     return (
       <span className="relative inline-flex shrink-0">
         <Icon className={iconClassName} />
@@ -645,8 +672,14 @@ function surfaceTitle(
       );
     case "preview": {
       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
-      if (!snapshot || snapshot.navStatus._tag === "Idle") return resolve(msg("Browser"));
+
+      // Idle is the only navigation status without a URL.
+      if (!snapshot || !Predicate.hasProperty(snapshot.navStatus, "url")) {
+        return resolve(msg("Browser"));
+      }
+
       if (snapshot.navStatus.title.trim().length > 0) return snapshot.navStatus.title;
+
       try {
         return new URL(snapshot.navStatus.url).host || resolve(msg("Browser"));
       } catch {
@@ -658,6 +691,7 @@ function surfaceTitle(
 
 function PreviewFavicon({ capturedUrl, url }: { capturedUrl: string | null; url: string | null }) {
   const publicProviderUrl = faviconUrlForOrigin(url, 32);
+
   return (
     <FaviconImage
       sources={[capturedUrl, publicProviderUrl]}
@@ -675,16 +709,25 @@ function sameOrigin(left: string, right: string): boolean {
   }
 }
 
+interface PreviewFaviconSources {
+  url: string | null;
+  capturedUrl: string | null;
+}
+
 function previewFaviconOf(
   surface: RightPanelSurface,
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
   desktopByTabId: Readonly<Record<string, DesktopPreviewOverlay>>,
-): { url: string | null; capturedUrl: string | null } {
+): PreviewFaviconSources {
   const snapshot =
     surface.kind === "preview" && surface.resourceId ? sessions[surface.resourceId] : null;
-  const url = !snapshot || snapshot.navStatus._tag === "Idle" ? null : snapshot.navStatus.url;
+
+  const url =
+    !snapshot || !Predicate.hasProperty(snapshot.navStatus, "url") ? null : snapshot.navStatus.url;
+
   const favicon = snapshot ? (desktopByTabId[snapshot.tabId]?.favicon ?? null) : null;
   const capturedUrl = favicon && url && sameOrigin(favicon.pageUrl, url) ? favicon.dataUrl : null;
+
   return { url, capturedUrl };
 }
 
@@ -738,13 +781,14 @@ function SurfaceIcon({
     case "linked-thread":
       return <MessagesSquare className="size-3 shrink-0" />;
     case "device":
-      return surface.target?.platform === "ios" ? (
-        <AppleIcon className="size-3 shrink-0" />
-      ) : surface.target?.platform === "android" ? (
-        <AndroidIcon className="size-3 shrink-0" />
-      ) : (
-        <Smartphone className="size-3 shrink-0" />
-      );
+      switch (surface.target?.platform) {
+        case "ios":
+          return <AppleIcon className="size-3 shrink-0" />;
+        case "android":
+          return <AndroidIcon className="size-3 shrink-0" />;
+        default:
+          return <Smartphone className="size-3 shrink-0" />;
+      }
   }
 }
 
@@ -757,12 +801,15 @@ const SIDE_CHAT_STATE_LABELS = {
 /** What a side chat tab's dot shows and its title's accessible name says. */
 function sideChatTabState(shell: EnvironmentThreadShell | null) {
   if (shell === null) return null;
+
   if (shell.hasPendingApprovals || shell.pendingSubagentRequest === "approval") {
     return "needs approval";
   }
+
   if (shell.hasPendingUserInput || shell.pendingSubagentRequest === "user_input") {
     return "needs input";
   }
+
   return threadRuntimeIsActive(shell.runtime) ? "running" : null;
 }
 
@@ -771,8 +818,10 @@ function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId:
   const shell = useQuietThreadShell(
     props.environmentId === null ? null : scopeThreadRef(props.environmentId, props.threadId),
   );
+
   const state = sideChatTabState(shell);
   const Icon = shell !== null && shell.lineage.sideChat !== true ? Bot : MessagesSquare;
+
   return (
     <>
       <Icon className="size-3 shrink-0" />
@@ -799,10 +848,13 @@ export function resolvePullRequestTabLink(
   // Keys are cached per object, so one target normalizes once instead of once per link.
   const target = { host, repository: reference.repository, number: reference.number };
   let newest: EnvironmentThreadShell["pullRequests"][number] | undefined;
+
   for (const thread of threads) {
     if (thread.environmentId !== environmentId) continue;
+
     for (const link of visibleThreadPullRequests(thread.pullRequests)) {
       if (!threadPullRequestKeysEqual(link, target)) continue;
+
       if (
         newest === undefined ||
         (link.snapshot?.syncedAt ?? "") > (newest.snapshot?.syncedAt ?? "")
@@ -810,6 +862,7 @@ export function resolvePullRequestTabLink(
         newest = link;
     }
   }
+
   return newest;
 }
 
@@ -821,24 +874,30 @@ function IssueSurfaceIcon({
   surface: Extract<RightPanelSurface, { kind: "issue" }>;
   environmentId: EnvironmentId | null;
 }) {
+  // SAFETY: issue surfaces store environment ids copied from EnvironmentId values.
   const resolvedEnvironmentId =
     (surface.environmentId as EnvironmentId | undefined) ?? environmentId;
+
+  // SAFETY: issue surfaces store ids and tracker kinds copied from typed contract values.
+  const issueInput = {
+    projectId: surface.projectId as ProjectId,
+    tracker: surface.tracker as IssueTrackerKind,
+    scope: surface.scope,
+    key: surface.key,
+  };
+
   const detail = useEnvironmentQuery(
     resolvedEnvironmentId === null
       ? null
       : issueEnvironment.detail({
           environmentId: resolvedEnvironmentId,
-          input: {
-            projectId: surface.projectId as ProjectId,
-            tracker: surface.tracker as IssueTrackerKind,
-            ...(surface.host ? { host: surface.host } : {}),
-            scope: surface.scope,
-            key: surface.key,
-          },
+          input: surface.host ? { ...issueInput, host: surface.host } : issueInput,
         }),
   ).data;
+
   if (detail === null) return <CircleDotIcon className="size-3 shrink-0" />;
   const presentation = issueStatePresentation(detail.state);
+
   return (
     <presentation.Icon
       role="img"
@@ -857,80 +916,105 @@ function PullRequestSurfaceIcon({
   environmentId: EnvironmentId | null;
   seed: PullRequestTabStatusSeed | undefined;
 }) {
+  // SAFETY: pull request surfaces store environment ids copied from EnvironmentId values.
   const resolvedEnvironmentId =
     (surface.environmentId as EnvironmentId | undefined) ?? environmentId;
+
   const projects = useProjects();
   const threads = useThreadShells();
+
   const project = projects.find(
     (entry) => entry.environmentId === resolvedEnvironmentId && entry.id === surface.projectId,
   );
+
   const identity = project?.repositoryIdentity;
+
   const host =
     surface.host ??
     (identity?.provider
       ? sourceControlClients.changeRequestHost(identity, identity.provider)
       : null);
+
   const configs = useServerConfigs();
+
   const capabilities =
     resolvedEnvironmentId === null
       ? undefined
       : configs.get(resolvedEnvironmentId)?.environment.capabilities;
+
   const linkedSnapshot =
     capabilities !== undefined
       ? (resolvePullRequestTabLink(threads, resolvedEnvironmentId, host, surface)?.snapshot ?? null)
       : null;
+
+  // SAFETY: pull request surfaces store project ids copied from ProjectId values.
+  const detailInput = {
+    projectId: surface.projectId as ProjectId,
+    repository: surface.repository,
+    number: surface.number,
+    allowStale: false,
+  };
+
   const detail = useEnvironmentQuery(
     resolvedEnvironmentId === null || capabilities === undefined || linkedSnapshot !== null
       ? null
       : pullRequestEnvironment.detail({
           environmentId: resolvedEnvironmentId,
-          input: {
-            projectId: surface.projectId as ProjectId,
-            ...(capabilities !== undefined && surface.host !== undefined
-              ? { host: surface.host }
-              : {}),
-            repository: surface.repository,
-            number: surface.number,
-            allowStale: false,
-          },
+          input:
+            capabilities !== undefined && surface.host !== undefined
+              ? { ...detailInput, host: surface.host }
+              : detailInput,
         }),
   ).data;
+
   const reference = {
+    // SAFETY: pull request surfaces store project ids copied from ProjectId values.
     projectId: surface.projectId as ProjectId,
     repository: surface.repository,
     number: surface.number,
   };
+
   const sharedSummary = useSharedPullRequestSummary(resolvedEnvironmentId, reference);
   const status = linkedSnapshot ?? newestPullRequestSummary(detail, sharedSummary) ?? seed ?? null;
+
   if (status === null) {
     return <PullRequestGlyph.pullRequest className="size-3 shrink-0 text-muted-foreground" />;
   }
+
   const presentation = resolvePullRequestState({
     state: status.state,
     isDraft: status.isDraft ?? detail?.isDraft ?? seed?.isDraft ?? false,
   });
+
   return <presentation.Icon className={cn("size-3 shrink-0", presentation.toneClassName)} />;
 }
 
 function tabSortingStrategy(selectionStart: number, selectionLength: number): SortingStrategy {
   if (selectionLength < 2) return horizontalListSortingStrategy;
   const selectionEnd = selectionStart + selectionLength - 1;
+
   return (input) => {
     const { activeIndex, overIndex, index, rects } = input;
+
     if (activeIndex < selectionStart || activeIndex > selectionEnd) {
       return horizontalListSortingStrategy(input);
     }
+
     const first = rects[selectionStart];
     const last = rects[selectionEnd];
     const second = rects[selectionStart + 1];
+
     if (!first || !last || !second) return null;
     const stride = last.right - first.left + (second.left - first.right);
+
     if (index > selectionEnd && index <= overIndex) {
       return { x: -stride, y: 0, scaleX: 1, scaleY: 1 };
     }
+
     if (index < selectionStart && index >= overIndex) {
       return { x: stride, y: 0, scaleX: 1, scaleY: 1 };
     }
+
     return null;
   };
 }
@@ -945,17 +1029,21 @@ function SortableTabList(props: {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const surfaceIds = props.surfaces.map((surface) => surface.id);
   const { onMove, selectedIds } = props;
+
   const strategy = tabSortingStrategy(
     surfaceIds.findIndex((id) => id === selectedIds[0]),
     selectedIds.length,
   );
+
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over) return;
     const activeId = String(active.id);
     const targetId = String(over.id);
     const movingIds = selectedIds.includes(activeId) ? selectedIds : [activeId];
+
     if (!movingIds.includes(targetId)) onMove?.(movingIds, targetId);
   };
+
   return (
     <DndContext
       sensors={sensors}
@@ -1012,6 +1100,7 @@ function RightPanelTab(
 ) {
   const gt = useGT();
   const messages = useMessages();
+
   const {
     surface,
     audio,
@@ -1023,10 +1112,12 @@ function RightPanelTab(
     onStartRename,
     onFinishRename,
   } = props;
+
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: surface.id,
     disabled: props.dragDisabled,
   });
+
   const translation = CSS.Translate.toString(transform);
   const { tabListRef } = props;
   const groupTranslation = props.selected && isDragging ? translation : undefined;
@@ -1034,26 +1125,32 @@ function RightPanelTab(
   useLayoutEffect(() => {
     if (groupTranslation === undefined) return;
     const strip = tabListRef.current;
+
     if (!strip) return;
     strip.setAttribute("data-dragging-selection", "");
     strip.style.setProperty("--selected-tab-drag-transform", groupTranslation);
+
     return () => {
       strip.removeAttribute("data-dragging-selection");
       strip.style.removeProperty("--selected-tab-drag-transform");
     };
   }, [groupTranslation, tabListRef]);
+
   const sideChatShell = useQuietThreadShell(
     surface.kind === "thread" && props.environmentId !== null
       ? scopeThreadRef(props.environmentId, surface.threadId)
       : null,
   );
+
   const title =
     sideChatShell === null
       ? props.title
       : sideChatShell.lineage.sideChat === true
         ? sideChatShell.title
         : formatSubagentDisplayTitle(sideChatShell.title);
+
   const sideChatState = sideChatTabState(sideChatShell);
+
   const content = (
     <>
       <PanelTabCloseButton label={gt("Close {title}", { title })} onClick={() => onClose(surface)}>
@@ -1110,8 +1207,11 @@ function RightPanelTab(
           onBlur={(event) => onFinishRename(surface.id, event.currentTarget.value)}
           onKeyDown={(event) => {
             event.stopPropagation();
+
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
             if (event.key === "Enter") event.currentTarget.blur();
+
             if (event.key === "Escape") {
               event.currentTarget.value = title;
               event.currentTarget.blur();
@@ -1158,6 +1258,7 @@ function RightPanelTab(
       )}
     </>
   );
+
   return (
     <div
       data-active-tab={props.active}
@@ -1201,23 +1302,29 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const tabListRef = useRef<HTMLDivElement>(null);
   const addSurfaceTriggerRef = useRef<HTMLButtonElement>(null);
   const [renamingDevice, setRenamingDevice] = useState<string | null>(null);
+
   const [selection, setSelection] = useState<{
     scope: RightPanelTabsProps["selectionScope"];
     anchorId: string;
     endId: string;
   } | null>(null);
+
   const [addSurfaceMenuOpen, setAddSurfaceMenuOpen] = useState(false);
+
   const [tabScrollState, setTabScrollState] = useState({
     hasOverflow: false,
     canScrollLeft: false,
     canScrollRight: false,
   });
+
   const anchorIndex = selection
     ? props.surfaces.findIndex((surface) => surface.id === selection.anchorId)
     : -1;
+
   const endIndex = selection
     ? props.surfaces.findIndex((surface) => surface.id === selection.endId)
     : -1;
+
   const hasSelection =
     selection !== null &&
     props.open !== false &&
@@ -1225,16 +1332,20 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     selection.anchorId === props.activeSurfaceId &&
     anchorIndex >= 0 &&
     endIndex >= 0;
+
   if (selection !== null && !hasSelection) setSelection(null);
+
   const selectedSurfaces = hasSelection
     ? props.surfaces.slice(Math.min(anchorIndex, endIndex), Math.max(anchorIndex, endIndex) + 1)
     : [];
+
   const selectedIds = selectedSurfaces.map((surface) => surface.id);
   const clearSelection = useStableCallback(() => setSelection(null));
   useImperativeHandle(ref, () => ({
     closeSelectedTabs: () => {
       if (!hasSelection) return false;
       props.onCloseSelectedSurfaces(selectedSurfaces);
+
       return true;
     },
   }));
@@ -1242,9 +1353,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const updateTabScrollState = (viewport: HTMLDivElement) => {
     const hasOverflow = viewport.scrollWidth - viewport.clientWidth > TAB_SCROLL_EDGE_TOLERANCE;
     const canScrollLeft = hasOverflow && viewport.scrollLeft > TAB_SCROLL_EDGE_TOLERANCE;
+
     const canScrollRight =
       hasOverflow &&
       viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - TAB_SCROLL_EDGE_TOLERANCE;
+
     setTabScrollState((current) => {
       if (
         current.hasOverflow === hasOverflow &&
@@ -1253,12 +1366,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       ) {
         return current;
       }
+
       return { hasOverflow, canScrollLeft, canScrollRight };
     });
   };
 
   const scrollTabs = (direction: -1 | 1) => {
     const viewport = tabScrollViewport(tabListRef.current);
+
     if (!viewport) return;
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     viewport.scrollBy({
@@ -1338,38 +1453,46 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ]
       : []),
   ] as const;
+
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
 
   const addSurfaceMenuBlocked = () =>
     !addSurfaceMenuOpen && document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS) !== null;
+
   const onNewSurfaceKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing) return;
+
     if (
       resolveShortcutCommand(event, props.keybindings, {
         context: { ...props.getShortcutContext(), rightPanelOpen: true },
       }) !== "rightPanel.new"
     )
       return;
+
     if (addSurfaceMenuBlocked()) return;
     event.preventDefault();
     event.stopPropagation();
+
     if (!event.repeat) {
       addSurfaceTriggerRef.current?.focus();
       setAddSurfaceMenuOpen(true);
     }
   });
+
   // Forwarded from a focused browser page. Focusing the trigger here would let ChatView's
   // window-focus handler see a plain button and refocus the composer, closing the menu.
   const onMenuAction = useEffectEvent((action: string) => {
     if (action === "rightPanel.new" && !addSurfaceMenuBlocked()) setAddSurfaceMenuOpen(true);
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes document keydown and the desktop menu action (forwarded from a focused browser page) for the new surface shortcut while the panel is open and can add a surface
   useEffect(() => {
     if (props.open === false || !canAddSurface) return;
     document.addEventListener("keydown", onNewSurfaceKeyDown, true);
     const unsubscribe = window.desktopBridge?.onMenuAction(onMenuAction);
+
     return () => {
       document.removeEventListener("keydown", onNewSurfaceKeyDown, true);
       unsubscribe?.();
@@ -1378,6 +1501,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
 
   const handleAddSurfaceMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const action = surfaceShortcutActionForKey(addSurfaceActions, event.nativeEvent);
+
     if (!action) return;
     event.preventDefault();
     event.stopPropagation();
@@ -1390,23 +1514,30 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     event.stopPropagation();
 
     const api = readLocalApi();
+
     if (!api) return;
 
     const surfaceIndex = props.surfaces.findIndex((entry) => entry.id === surface.id);
+
     if (surfaceIndex < 0) return;
 
     const items: ContextMenuItem<TabContextMenuAction>[] = [];
+
     if ((surface.kind === "thread" || surface.kind === "linked-thread") && props.onOpenInMainView) {
       items.push({ id: "open-in-main-view", label: gt("Open in main view") });
     }
+
     if (surface.kind === "device" && props.onRenameDevice)
       items.push({ id: "rename", label: gt("Rename") });
+
     if (surface.kind === "file" && surface.attachment === undefined) {
       items.push({ id: "copy-path", label: gt("Copy path") });
     }
+
     const menuPreviewTabId = previewTabIdOf(surface, props.previewSessions);
     const menuOverlay = menuPreviewTabId ? (props.desktopByTabId[menuPreviewTabId] ?? null) : null;
     const menuMuted = menuOverlay?.audioMuted ?? false;
+
     if (surface.kind === "preview") {
       items.push({
         id: "duplicate",
@@ -1424,6 +1555,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ),
       });
     }
+
     items.push(
       selectedIds.includes(surface.id)
         ? { id: "close-selected", label: gt("Close selected tabs") }
@@ -1450,11 +1582,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       { x: event.clientX, y: event.clientY },
       contextMenuSourceOf(event),
     );
+
     switch (action) {
       case "open-in-main-view":
         if (surface.kind === "thread" || surface.kind === "linked-thread") {
           props.onOpenInMainView?.(surface);
         }
+
         break;
       case "rename":
         setRenamingDevice(surface.id);
@@ -1463,6 +1597,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         if (surface.kind === "file" && surface.attachment === undefined) {
           props.onCopyFilePath(surface.relativePath);
         }
+
         break;
       case "duplicate":
         props.onDuplicateBrowser?.(surface);
@@ -1472,11 +1607,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           menuPreviewTabId && menuOverlay
             ? (props.previewRuntimeTabId?.(menuPreviewTabId) ?? null)
             : null;
+
         if (runtimeTabId) {
           void previewBridge?.setAudioMuted(runtimeTabId, !menuMuted).catch(() => undefined);
         }
+
         break;
       }
+
       case "close":
         props.onCloseSurface(surface);
         break;
@@ -1496,12 +1634,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         break;
     }
   };
+
   const handleTabAuxClick = (event: ReactMouseEvent, surface: RightPanelSurface) => {
     if (event.button !== 1) return;
     event.preventDefault();
     event.stopPropagation();
     props.onCloseSurface(surface);
   };
+
   const onActivateTab = useStableCallback(
     (surface: RightPanelSurface, extendSelection: boolean) => {
       if (extendSelection && focusedSurface) {
@@ -1510,20 +1650,26 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             ? null
             : { scope: props.selectionScope, anchorId: focusedSurface.id, endId: surface.id },
         );
+
         return;
       }
+
       setSelection(null);
       props.onActivate(surface);
     },
   );
+
   const onCloseTab = useStableCallback(props.onCloseSurface);
   const onTabAuxClick = useStableCallback(handleTabAuxClick);
+
   const onTabContextMenu = useStableCallback(
     (event: ReactMouseEvent, surface: RightPanelSurface) => {
       void handleTabContextMenu(event, surface);
     },
   );
+
   const onStartRenameTab = useStableCallback((surfaceId: string) => setRenamingDevice(surfaceId));
+
   const onFinishRenameTab = useStableCallback((surfaceId: string, title: string) => {
     props.onRenameDevice?.(surfaceId, title);
     setRenamingDevice(null);
@@ -1540,19 +1686,24 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const attachTabList = (root: HTMLDivElement | null) => {
     tabListRef.current = root;
     const viewport = tabScrollViewport(root);
+
     if (!viewport) return;
 
     const update = () => updateTabScrollState(viewport);
+
     // Only a vertical mouse wheel is translated. Horizontal input scrolls natively, since
     // consuming it keeps Chromium from starting the gesture scroll that swipe navigation tracks.
     const handleWheel = (event: WheelEvent) => {
       if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
       let delta = event.deltaY;
+
       if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
+
       if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= viewport.clientWidth;
 
       const previousScrollLeft = viewport.scrollLeft;
       viewport.scrollLeft += delta;
+
       if (viewport.scrollLeft === previousScrollLeft) return;
       event.preventDefault();
       update();
@@ -1638,11 +1789,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             >
               {props.surfaces.map((surface) => {
                 const previewTabId = previewTabIdOf(surface, props.previewSessions);
+
                 const favicon = previewFaviconOf(
                   surface,
                   props.previewSessions,
                   props.desktopByTabId,
                 );
+
                 return (
                   <RightPanelTab
                     key={surface.id}
@@ -1705,6 +1858,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                 >
                   {addSurfaceActions.map((action) => {
                     const Icon = action.icon;
+
                     if (action.label === "Browser" && action.available) {
                       return (
                         <MenuSub key={action.label}>
@@ -1714,9 +1868,10 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                             onClick={(event) => {
                               const pointerType =
                                 "pointerType" in event.nativeEvent &&
-                                typeof event.nativeEvent.pointerType === "string"
+                                Predicate.isString(event.nativeEvent.pointerType)
                                   ? event.nativeEvent.pointerType
                                   : undefined;
+
                               if (!shouldOpenDefaultBrowserProfileFromMenuClick(pointerType))
                                 return;
                               setAddSurfaceMenuOpen(false);
@@ -1740,6 +1895,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         </MenuSub>
                       );
                     }
+
                     return (
                       <SurfaceMenuItem
                         key={action.label}
@@ -1856,10 +2012,13 @@ function DeviceTabTooltip(props: {
   const gt = useGT();
   const target = props.surface.target;
   const { state } = useDeviceState(target ? props.environmentId : null);
+
   const device = target
     ? state.devices.find((entry) => entry.hostId === target.hostId && entry.id === target.deviceId)
     : undefined;
+
   const host = target ? state.hosts.find((entry) => entry.id === target.hostId) : undefined;
+
   return (
     <div className="flex flex-col gap-0.5">
       <span>{props.title}</span>

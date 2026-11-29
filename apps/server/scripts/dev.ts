@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 
 const serverDir = NodePath.resolve(import.meta.dirname, "..");
 const entry = "src/bin.ts";
+
 const packageDirs = [
   serverDir,
   ...NodeFS.globSync("../../packages/*/package.json", { cwd: serverDir }).map((file) =>
@@ -26,6 +27,7 @@ const changedPaths = new Set<string>();
 const isWrittenSinceStart = (path: string) => {
   try {
     const stats = NodeFS.statSync(path);
+
     return !stats.isDirectory() && Math.max(stats.mtimeMs, stats.ctimeMs) >= startedAt;
   } catch {
     return true;
@@ -42,10 +44,13 @@ const start = () => {
   child.on("error", (error) => console.error(error));
   child.on("exit", (code, signal) => {
     child = undefined;
+
     if (stopping) {
       process.exitCode = code ?? (signal === null ? 1 : 128 + NodeOS.constants.signals[signal]);
+
       return;
     }
+
     if (restartPending) return start();
     console.log(
       `[dev] '${entry}' exited (${signal ?? code}). Waiting for file changes before restarting...`,
@@ -57,8 +62,10 @@ const flush = () => {
   debounce = undefined;
   const changed = [...changedPaths].find(isWrittenSinceStart);
   changedPaths.clear();
+
   if (changed === undefined || stopping || restartPending) return;
   console.log(`[dev] Restarting '${entry}': ${NodePath.relative(serverDir, changed)} changed`);
+
   if (!child) return start();
   restartPending = true;
   child.kill("SIGTERM");
@@ -72,6 +79,7 @@ const onChange = (path: string) => {
 // Watch only each workspace package's src and package.json, never its node_modules.
 const watchers = packageDirs.flatMap((dir) => {
   const src = NodePath.join(dir, "src");
+
   return [
     NodeFS.watch(dir, (_event, name) => {
       if (name === "package.json") onChange(NodePath.join(dir, name));
@@ -89,11 +97,16 @@ const watchers = packageDirs.flatMap((dir) => {
 const stop = (signal: NodeJS.Signals) => {
   stopping = true;
   clearTimeout(debounce);
+
   for (const watcher of watchers) watcher.close();
+
   if (child) child.kill(signal);
 };
+
 process.on("SIGINT", () => stop("SIGINT"));
+
 process.on("SIGTERM", () => stop("SIGTERM"));
+
 process.on("SIGHUP", () => stop("SIGTERM"));
 
 start();

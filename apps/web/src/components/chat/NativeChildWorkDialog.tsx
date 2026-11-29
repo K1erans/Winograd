@@ -24,6 +24,7 @@ import {
 
 const stepLabel = (type: string) => {
   const words = type.toLowerCase().replaceAll("_", " ");
+
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
@@ -33,6 +34,7 @@ export function NativeChildWorkDialog(props: {
   readonly threadId: ThreadId;
 }) {
   const [open, setOpen] = useState(false);
+
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
@@ -66,7 +68,9 @@ function NativeChildWorkContent(props: {
       input: { threadId: props.threadId },
     }),
   );
+
   const children = query.data?.children;
+
   return (
     <>
       <DialogPanel>
@@ -97,6 +101,7 @@ function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) 
   const { child } = props;
   const gt = useGT();
   const role = child.role || gt("Subagent");
+
   return (
     <section aria-label={role} className="flex min-w-0 flex-col gap-2">
       <h3 className="text-sm font-medium text-foreground">{role}</h3>
@@ -125,6 +130,7 @@ function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) 
 
 function NativeChildStep(props: { readonly step: OrchestrationV2NativeChildStep }) {
   const { step } = props;
+
   return (
     <li className="flex min-w-0 flex-col gap-1">
       <span className="text-xs font-medium text-muted-foreground">

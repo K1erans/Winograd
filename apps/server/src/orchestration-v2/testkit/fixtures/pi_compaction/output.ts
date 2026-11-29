@@ -6,20 +6,20 @@ import {
   assertBaseProjection,
   assertSemanticProjectionIntegrity,
   projectionFor,
+  field,
+  replayFrame,
 } from "../shared.ts";
 import { PI_COMPACTION_MARKER } from "./input.ts";
-
-function field(value: unknown, key: string): unknown {
-  return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
-}
+import { Predicate } from "effect";
 
 export function assertPiCompactionOutput(
   result: OrchestratorV2ScenarioResult,
   transcript: ProviderReplayTranscript,
 ) {
   const outbound = transcript.entries.flatMap((entry) =>
-    entry.type === "expect_outbound" ? [entry.frame] : [],
+    entry.type === "expect_outbound" ? [replayFrame(entry)] : [],
   );
+
   assert.isFalse(
     outbound.some(
       (frame) =>
@@ -34,13 +34,15 @@ export function assertPiCompactionOutput(
       { type: "compact" },
     ],
   );
+
   const compactionEnds = transcript.entries
-    .flatMap((entry) => (entry.type === "emit_inbound" ? [entry.frame] : []))
+    .flatMap((entry) => (entry.type === "emit_inbound" ? [replayFrame(entry)] : []))
     .filter((frame) => field(frame, "type") === "compaction_end");
+
   assert.lengthOf(compactionEnds, 2);
   const [refused, compacted] = compactionEnds;
   // Pi omits `result` on failure rather than sending null.
-  assert.isFalse(typeof refused === "object" && refused !== null && "result" in refused);
+  assert.isFalse(Predicate.isObjectOrArray(refused) && "result" in refused);
   const compactionResult = field(compacted, "result");
   assert.isDefined(compactionResult, "the second compaction must succeed");
 
@@ -72,10 +74,12 @@ export function assertPiCompactionOutput(
     ),
     "compaction must not run a model turn",
   );
+
   // Pi reports tokens null after compaction; retain its post-compaction estimate.
   const compactionTurn = projection.providerTurns.find(
     (turn) => turn.runAttemptId === compactionRuns[1]?.activeAttemptId,
   );
+
   assert.equal(
     compactionTurn?.tokenUsage?.usedTokens,
     field(compactionResult, "estimatedTokensAfter"),

@@ -38,6 +38,8 @@ beforeEach(() => {
   getPassword.mockReset();
 });
 
+const NOT_FOUND_TAG: PlatformError.SystemErrorTag = "NotFound";
+
 type CapturedCommand = {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
@@ -78,7 +80,12 @@ const layerHelper = (input: {
                 getOutputFd: () => Stream.empty,
               }),
             ).pipe(
-              Effect.tap(() => Effect.sync(() => input.capture?.(command as CapturedCommand))),
+              Effect.tap(() =>
+                Effect.sync(() =>
+                  // SAFETY: ChromiumKeys spawns only standard commands, which carry command, args and options.
+                  input.capture?.(command as CapturedCommand),
+                ),
+              ),
             ),
       ),
     ),
@@ -91,6 +98,7 @@ describe("macOS Chromium secrets", () => {
     keychainAccount: "Chrome",
     linuxSecretApplication: undefined,
   } as const;
+
   const layerNoProcesses = Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
     ChildProcessSpawner.make(() => Effect.die("must not spawn")),
@@ -132,6 +140,7 @@ describe("Linux Chromium secrets", () => {
         keychainAccount: undefined,
         linuxSecretApplication: "chromium",
       });
+
       expect(keys.cbcV10).toHaveLength(16);
       expect(keys.cbcV11).toBeUndefined();
       expect(keys.cbcV11Error?.reason).toBe("keychainUnavailable");
@@ -139,7 +148,7 @@ describe("Linux Chromium secrets", () => {
       Effect.provide(
         layerHelper({
           spawnError: PlatformError.systemError({
-            _tag: "NotFound",
+            _tag: NOT_FOUND_TAG,
             module: "ChildProcess",
             method: "spawn",
           }),
@@ -162,14 +171,17 @@ describe("Linux Chromium secrets", () => {
 
   it.effect("derives Vivaldi's Linux key while preserving whitespace in the stored secret", () => {
     let captured: CapturedCommand | undefined;
+
     return Effect.gen(function* () {
       const source = BROWSER_IMPORT_SOURCES.find((source) => source.id === "vivaldi")!;
+
       const keys = yield* resolveChromiumKeys({
         platform: "linux",
         keychainService: source.keychainService,
         keychainAccount: source.keychainAccount,
         linuxSecretApplication: source.linuxSecretApplication,
       });
+
       expect(captured?.args).toEqual(["chrome"]);
       expect(keys.cbcV11?.toString("hex")).toBe("95aa769d6a5beca14d5d90ae655db112");
     }).pipe(
@@ -182,9 +194,11 @@ describe("Linux Chromium secrets", () => {
   it.effect("drains stdout and stderr concurrently", () =>
     Effect.gen(function* () {
       const stderrDrainStarted = yield* Deferred.make<void>();
+
       const stdout = Stream.fromEffect(Deferred.await(stderrDrainStarted)).pipe(
         Stream.flatMap(() => Stream.encodeText(Stream.make("linux-secret"))),
       );
+
       const stderr = Stream.fromEffect(Deferred.succeed(stderrDrainStarted, undefined)).pipe(
         Stream.drain,
       );
@@ -201,6 +215,7 @@ describe("Linux Chromium secrets", () => {
     "preserves the desktop environment and identifies denial without parsing stderr",
     () => {
       let captured: CapturedCommand | undefined;
+
       return Effect.gen(function* () {
         const error = yield* readLinuxSecret("brave").pipe(Effect.flip);
         expect(error).toBeInstanceOf(ChromiumKeyError);
@@ -237,11 +252,13 @@ describe("Windows Chromium secrets", () => {
       const appBound = yield* decodeWindowsWrappedKey(
         `{"os_crypt":{"encrypted_key":"${encoded}","app_bound_encrypted_key":"present"}}`,
       ).pipe(Effect.flip);
+
       expect(appBound.reason).toBe("unsupportedPlatform");
 
       const malformed = yield* decodeWindowsWrappedKey(
         `{"os_crypt":{"encrypted_key":"${wrapped.toString("base64")}"}}`,
       ).pipe(Effect.flip);
+
       expect(malformed.reason).toBe("readFailed");
     }),
   );
@@ -250,6 +267,7 @@ describe("Windows Chromium secrets", () => {
     let captured: CapturedCommand | undefined;
     const wrapped = Buffer.from("wrapped-key");
     const key = Buffer.from("0123456789abcdef0123456789abcdef");
+
     return Effect.gen(function* () {
       expect(yield* unwrapWindowsDpapiKey(wrapped)).toEqual(key);
       expect(captured?.command).toBe(

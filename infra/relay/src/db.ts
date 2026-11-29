@@ -28,6 +28,7 @@ export class RelayTransactions extends Context.Service<
     RelayTransactions,
     Effect.gen(function* () {
       const db = yield* RelayDb;
+
       return RelayTransactions.of({
         withTransaction: db.$client.withTransaction,
       });
@@ -37,6 +38,7 @@ export class RelayTransactions extends Context.Service<
 
 export const PlanetscaleDatabase = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
+
   const schema = yield* Drizzle.Schema("RelaySchema", {
     schema: "./src/persistence/schema.ts",
     out: "./migrations/postgres",
@@ -44,6 +46,7 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
   });
 
   const mode = relayDatabaseMode(stage);
+
   const database =
     mode === "shared-database"
       ? yield* Planetscale.PostgresDatabase("RelayPostgresDatabase", {
@@ -56,6 +59,7 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
       : yield* Planetscale.PostgresDatabase.ref("RelayPostgresDatabase", {
           stage: "prod",
         });
+
   const branch =
     mode === "stage-branch"
       ? yield* Planetscale.PostgresBranch("RelayPostgresBranch", {
@@ -64,17 +68,19 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
         })
       : undefined;
 
-  const runtimeRole = yield* Planetscale.PostgresRole("RelayPostgresRuntimeRole", {
-    database,
-    ...(branch ? { branch } : {}),
-    inheritedRoles: ["pg_read_all_data", "pg_write_all_data"],
-  });
+  const runtimeRole = yield* Planetscale.PostgresRole(
+    "RelayPostgresRuntimeRole",
+    branch
+      ? { database, branch, inheritedRoles: ["pg_read_all_data", "pg_write_all_data"] }
+      : { database, inheritedRoles: ["pg_read_all_data", "pg_write_all_data"] },
+  );
 
   return { branch, database, runtimeRole };
 });
 
 export const RelayHyperdrive = Effect.gen(function* () {
   const { runtimeRole } = yield* PlanetscaleDatabase;
+
   return yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
     origin: runtimeRole.origin,
     caching: {

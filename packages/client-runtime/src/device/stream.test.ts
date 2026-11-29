@@ -7,9 +7,33 @@ import {
   parseSemuPacket,
   scanAccessUnit,
 } from "./stream.ts";
+import { Predicate } from "effect";
+import type * as Schema from "effect/Schema";
+
+type CanvasFake = { readonly getContext: (...args: never[]) => object | null };
+
+function fakeCanvas(canvas: CanvasFake): HTMLCanvasElement {
+  // SAFETY: the stream client only calls getContext on its canvas.
+  return canvas as HTMLCanvasElement;
+}
+
+function fakeImage(
+  image: Pick<HTMLImageElement, "naturalWidth" | "naturalHeight" | "src" | "removeAttribute">,
+): HTMLImageElement {
+  // SAFETY: the MJPEG path only reads natural size, sets src, removes it, and listens for load/error.
+  return image as HTMLImageElement;
+}
+
+function fakeVideoFrame(
+  frame: Pick<VideoFrame, "displayWidth" | "displayHeight" | "close">,
+): VideoFrame {
+  // SAFETY: the client reads only the display size of a decoded frame before presenting and closing it.
+  return frame as VideoFrame;
+}
 
 const envelope = (tag: number, payload: number[]) => {
   const length = 1 + payload.length;
+
   return [
     (length >>> 24) & 0xff,
     (length >>> 16) & 0xff,
@@ -23,12 +47,14 @@ const envelope = (tag: number, payload: number[]) => {
 describe("AvccDemuxer", () => {
   it("reassembles envelopes split across reads", () => {
     const demuxer = new AvccDemuxer();
+
     const bytes = new Uint8Array([
       ...envelope(1, [1, 0x64, 0x00, 0x1f]),
       ...envelope(2, [9, 9, 9]),
       ...envelope(0x7f, [0]),
       ...envelope(3, [4]),
     ]);
+
     const first = demuxer.push(bytes.subarray(0, 7));
     const rest = demuxer.push(bytes.subarray(7));
     const chunks = [...first, ...rest];
@@ -54,11 +80,14 @@ describe("native device stream transport", () => {
     vi.stubGlobal("VideoDecoder", vi.fn());
     vi.stubGlobal("EncodedVideoChunk", vi.fn());
     let resolveOpened!: (socket: FakeSocket) => void;
+
     const waitForSocket = () =>
       new Promise<FakeSocket>((resolve) => {
         resolveOpened = resolve;
       });
+
     const opened = waitForSocket();
+
     class FakeSocket {
       static OPEN = 1;
       readyState = 1;
@@ -74,9 +103,11 @@ describe("native device stream transport", () => {
         resolveOpened(this);
       }
     }
+
     vi.stubGlobal("WebSocket", FakeSocket);
     const fetch = vi.fn(() => Promise.resolve(Response.json({})));
     vi.stubGlobal("fetch", fetch);
+
     const events = {
       onStatus: vi.fn(),
       onScreen: vi.fn(),
@@ -84,6 +115,7 @@ describe("native device stream transport", () => {
       onMjpegFallback: vi.fn(),
       onInputConnected: vi.fn(),
     };
+
     const client = createDeviceStreamClient(
       {
         platform,
@@ -96,9 +128,10 @@ describe("native device stream transport", () => {
           query: { wsTicket: "stream-ticket", hostId: "ssh-host" },
         },
       },
-      { getContext: () => null } as unknown as HTMLCanvasElement,
+      fakeCanvas({ getContext: () => null }),
       events,
     );
+
     return { client, opened, waitForSocket, events, fetch };
   }
 
@@ -123,6 +156,7 @@ describe("native device stream transport", () => {
       client.start();
       const replacement = await reopened;
       replacement.onopen?.();
+
       if (platform === "ios") replacement.onmessage?.({ data: Uint8Array.of(0x83).buffer });
       replacement.send.mockClear();
       events.onInputConnected.mockClear();
@@ -150,6 +184,7 @@ describe("native device stream transport", () => {
       client.start();
       const socket = await opened;
       socket.onopen?.();
+
       if (platform === "ios") socket.onmessage?.({ data: Uint8Array.of(0x83).buffer });
       socket.send.mockClear();
 
@@ -161,9 +196,10 @@ describe("native device stream transport", () => {
 
       const sent = socket.send.mock.calls.map(([payload]) =>
         JSON.parse(
-          typeof payload === "string" ? payload : new TextDecoder().decode(payload.subarray(1)),
+          Predicate.isString(payload) ? payload : new TextDecoder().decode(payload.subarray(1)),
         ),
       );
+
       expect(sent).toEqual([home, switcher, home, home]);
       client.stop();
     },
@@ -191,9 +227,11 @@ describe("iOS keypad protocol", () => {
   it("encodes keypad presses and releases as HID key packets", async () => {
     const packets: Uint8Array[] = [];
     let opened!: (socket: Socket) => void;
+
     const connected = new Promise<Socket>((resolve) => {
       opened = resolve;
     });
+
     class Socket {
       static OPEN = 1;
       readyState = 1;
@@ -207,8 +245,10 @@ describe("iOS keypad protocol", () => {
       }
       close() {}
     }
+
     vi.stubGlobal("WebSocket", Socket);
     vi.stubGlobal("fetch", async () => new Response("frame"));
+
     const client = createDeviceStreamClient(
       {
         platform: "ios",
@@ -221,7 +261,7 @@ describe("iOS keypad protocol", () => {
           query: {},
         },
       },
-      { getContext: () => null } as unknown as HTMLCanvasElement,
+      fakeCanvas({ getContext: () => null }),
       {
         onStatus() {},
         onScreen() {},
@@ -230,10 +270,12 @@ describe("iOS keypad protocol", () => {
         onInputConnected() {},
       },
     );
+
     try {
       client.start();
       const socket = await connected;
       socket.onmessage?.({ data: Uint8Array.of(0x83).buffer });
+
       const keys = [
         ["NumpadDivide", 0x54],
         ["NumpadMultiply", 0x55],
@@ -255,11 +297,14 @@ describe("iOS keypad protocol", () => {
         ["Digit1", 0x1e],
         ["Enter", 0x28],
       ] as const;
+
       for (const [code] of keys) {
         for (const phase of ["down", "up"] as const) {
+          // SAFETY: on iOS, sendKey reads only the physical key code.
           client.sendKey({ code } as KeyboardEvent, phase);
         }
       }
+
       const decoder = new TextDecoder();
       expect(
         packets.map((packet) => [packet[0], JSON.parse(decoder.decode(packet.subarray(1)))]),
@@ -325,6 +370,7 @@ function recoveryFixture(
 ) {
   vi.useFakeTimers();
   const sockets: Socket[] = [];
+
   class Socket {
     static OPEN = 1;
     readyState = 1;
@@ -340,8 +386,10 @@ function recoveryFixture(
       sockets.push(this);
     }
   }
+
   vi.stubGlobal("WebSocket", Socket);
   const decoders: Decoder[] = [];
+
   class Decoder {
     static isConfigSupported = vi.fn(async () => ({ supported: true }));
     state = "unconfigured";
@@ -363,15 +411,20 @@ function recoveryFixture(
       decoders.push(this);
     }
   }
+
   vi.stubGlobal("VideoDecoder", Decoder);
   vi.stubGlobal("EncodedVideoChunk", vi.fn());
   const videoBodies: ReadableStreamDefaultController<Uint8Array>[] = [];
   const signals: AbortSignal[] = [];
+
   const fetch = vi.fn((url: string, init: RequestInit) => {
     const signal = init.signal!;
     signals.push(signal);
+
     if (url.includes("/api?")) return Promise.resolve(Response.json({}));
+
     if (!url.includes("stream.avcc")) return Promise.resolve(new Response("prime"));
+
     return Promise.resolve(
       new Response(
         new ReadableStream<Uint8Array>({
@@ -385,7 +438,9 @@ function recoveryFixture(
       ),
     );
   });
+
   vi.stubGlobal("fetch", fetch);
+
   const events = {
     onStatus: vi.fn(),
     onScreen: vi.fn(),
@@ -393,8 +448,10 @@ function recoveryFixture(
     onMjpegFallback: vi.fn(),
     onInputConnected: vi.fn(),
   };
+
   const drawImage = vi.fn();
   const image = new MjpegImage();
+
   const client = createDeviceStreamClient(
     {
       platform,
@@ -408,25 +465,29 @@ function recoveryFixture(
         query: {},
       },
     },
-    { getContext: () => ({ drawImage }) } as unknown as HTMLCanvasElement,
+    fakeCanvas({ getContext: () => ({ drawImage }) }),
     events,
   );
-  client.setMjpegImage(image as unknown as HTMLImageElement);
+
+  client.setMjpegImage(fakeImage(image));
+
   const imageReady = () => {
     image.naturalWidth = 400;
     image.naturalHeight = 800;
     image.dispatchEvent(new Event("load"));
   };
+
   const decodedFrame = (index = decoders.length - 1) => {
     const close = vi.fn();
-    decoders[index]!.callbacks.output({
-      displayWidth: 400,
-      displayHeight: 800,
-      close,
-    } as unknown as VideoFrame);
+    decoders[index]!.callbacks.output(
+      fakeVideoFrame({ displayWidth: 400, displayHeight: 800, close }),
+    );
+
     return close;
   };
+
   const sps = new Uint8Array([0, 0, 0, 1, 0x67, 0x64, 0, 0x1f, 0, 0, 1, 0x65]).buffer;
+
   return {
     client,
     events,
@@ -456,6 +517,7 @@ describe("shared device stream readiness and recovery", () => {
       false,
       true,
     );
+
     client.start();
     await vi.advanceTimersByTimeAsync(0);
     // No MJPEG priming: Simlock serves only the AVCC stream and the input socket.
@@ -489,10 +551,14 @@ describe("shared device stream readiness and recovery", () => {
     expect(events.onInputConnected).toHaveBeenLastCalledWith(true, undefined);
     client.sendTouch("begin", 0.25, 0.5);
     client.pressButton("back");
+
     const sent = input.send.mock.calls.map(([payload]) => {
+      // SAFETY: once input is admitted, this client sends only tagged binary control frames.
       const bytes = payload as Uint8Array;
+
       return [bytes[0], JSON.parse(new TextDecoder().decode(bytes.subarray(1)))];
     });
+
     expect(sent).toEqual([
       [0x03, { type: "begin", x: 0.25, y: 0.5 }],
       [0x04, { button: "back" }],
@@ -520,6 +586,7 @@ describe("shared device stream readiness and recovery", () => {
       "ios",
       false,
     );
+
     client.start();
     await vi.advanceTimersByTimeAsync(0);
     videoBodies[0]!.enqueue(
@@ -537,9 +604,7 @@ describe("shared device stream readiness and recovery", () => {
     decodedFrame();
     expect(events.onStatus).toHaveBeenLastCalledWith("streaming", undefined);
     const panel = { present: vi.fn(() => true) };
-    client.setDuoPanels({ cover: panel, inner: panel } as unknown as Parameters<
-      typeof client.setDuoPanels
-    >[0]);
+    client.setDuoPanels({ cover: panel, inner: panel });
     await vi.advanceTimersByTimeAsync(0);
     // The restarted feed's response headers never arrive.
     fetch.mockImplementation(() => new Promise<Response>(() => {}));
@@ -571,7 +636,7 @@ describe("shared device stream readiness and recovery", () => {
     await vi.advanceTimersByTimeAsync(0);
     decodedFrame();
     const close = vi.fn();
-    resolveBitmap({ width: 400, height: 800, close } as unknown as ImageBitmap);
+    resolveBitmap({ width: 400, height: 800, close });
     await vi.advanceTimersByTimeAsync(0);
     expect(drawImage).toHaveBeenCalledOnce();
     expect(close).toHaveBeenCalledOnce();
@@ -581,6 +646,7 @@ describe("shared device stream readiness and recovery", () => {
   it("discards decoder support results and output from a previous Android socket", async () => {
     const { client, sockets, sps, events, Decoder, decoders, decodedFrame, drawImage } =
       recoveryFixture("android");
+
     let resolveSupport!: (support: { supported: boolean }) => void;
     Decoder.isConfigSupported.mockImplementationOnce(
       () =>
@@ -641,12 +707,13 @@ describe("WebRTC device streams", () => {
 
   function setup(
     platform: "ios" | "android" = "android",
-    stream: unknown = { transport: "webrtc" },
+    stream: Schema.Json = { transport: "webrtc" },
   ) {
     vi.useFakeTimers();
     // The iOS cases model an Android WebView on a plain-http origin: no WebCodecs.
     expect("VideoDecoder" in globalThis).toBe(false);
     const sockets: Socket[] = [];
+
     class Socket {
       static OPEN = 1;
       readyState = 1;
@@ -662,12 +729,14 @@ describe("WebRTC device streams", () => {
         sockets.push(this);
       }
     }
+
     const videos: Video[] = [];
+
     class Video {
       muted = false;
       playsInline = false;
       style = { cssText: "" };
-      srcObject: unknown = null;
+      srcObject: MediaStream | null = null;
       videoWidth = 400;
       videoHeight = 800;
       setAttribute = vi.fn();
@@ -676,13 +745,16 @@ describe("WebRTC device streams", () => {
       callback: (() => void) | null = null;
       requestVideoFrameCallback(callback: () => void) {
         this.callback = callback;
+
         return 0;
       }
       constructor() {
         videos.push(this);
       }
     }
+
     const peers: Peer[] = [];
+
     class Peer {
       iceGatheringState = "complete";
       connectionState = "connected";
@@ -696,16 +768,18 @@ describe("WebRTC device streams", () => {
       addTransceiver = vi.fn(() => ({ setCodecPreferences: vi.fn() }));
       addEventListener = vi.fn();
       removeEventListener = vi.fn();
-      readonly config: unknown;
-      constructor(config: unknown) {
+      readonly config: RTCConfiguration;
+      constructor(config: RTCConfiguration) {
         this.config = config;
         peers.push(this);
       }
     }
+
     vi.stubGlobal("WebSocket", Socket);
     vi.stubGlobal("RTCPeerConnection", Peer);
     vi.stubGlobal("RTCRtpReceiver", { getCapabilities: () => ({ codecs: [] }) });
     vi.stubGlobal("document", { createElement: () => new Video(), body: { append: vi.fn() } });
+
     const fetch = vi.fn((url: string, _init?: RequestInit) =>
       Promise.resolve(
         url.includes("/api?")
@@ -713,7 +787,9 @@ describe("WebRTC device streams", () => {
           : Response.json({ type: "answer", sdp: "answer-sdp" }),
       ),
     );
+
     vi.stubGlobal("fetch", fetch);
+
     const events = {
       onStatus: vi.fn(),
       onScreen: vi.fn(),
@@ -722,7 +798,9 @@ describe("WebRTC device streams", () => {
       onCanvasVideo: vi.fn(),
       onInputConnected: vi.fn(),
     };
+
     const present = vi.fn(() => true);
+
     const client = createDeviceStreamClient(
       {
         platform,
@@ -737,8 +815,10 @@ describe("WebRTC device streams", () => {
       { present },
       events,
     );
+
     const image = new MjpegImage();
-    client.setMjpegImage(image as unknown as HTMLImageElement);
+    client.setMjpegImage(fakeImage(image));
+
     return { client, events, fetch, peers, videos, sockets, present, image };
   }
 
@@ -781,12 +861,14 @@ describe("WebRTC device streams", () => {
   it("streams an iOS simulator over WebRTC instead of MJPEG when WebCodecs is missing", async () => {
     // Winograd's own device hub reports "http" and still answers WebRTC offers.
     const iceServers = [{ urls: "turn:turn.test:3478", username: "u", credential: "c" }];
+
     const { client, events, fetch, peers, videos, present, image } = setup("ios", {
       transport: "http",
       h264Fps: 60,
       iceServers,
       iceTransportPolicy: "relay",
     });
+
     client.start();
     await vi.advanceTimersByTimeAsync(0);
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
@@ -826,11 +908,13 @@ describe("WebRTC device streams", () => {
   it("falls back to MJPEG once when an iOS WebRTC attempt shows no video", async () => {
     const stream = { transport: "http" };
     const { client, events, peers, image } = setup("ios", stream);
+
     const imageReady = () => {
       image.naturalWidth = 400;
       image.naturalHeight = 800;
       image.dispatchEvent(new Event("load"));
     };
+
     client.start();
     await vi.advanceTimersByTimeAsync(0);
     peers[0]!.connectionState = "failed";
@@ -959,8 +1043,10 @@ describe("WebRTC device streams", () => {
       const { client, events, fetch, sockets, peers, videos, present } = setup("ios", {
         transport,
       });
+
       client.start();
       await vi.advanceTimersByTimeAsync(0);
+
       // A screen config (tag 0x82) with a hinge lets the viewer enter Duo.
       const sendScreen = (supportsPhysicalOrientation: boolean) => {
         const config = new TextEncoder().encode(
@@ -972,16 +1058,18 @@ describe("WebRTC device streams", () => {
             supportsPhysicalOrientation,
           }),
         );
+
         const message = new Uint8Array(1 + config.length);
         message[0] = 0x82;
         message.set(config, 1);
-        sockets[0]!.onmessage?.({ data: message.buffer } as unknown as { data: string });
+        sockets[0]!.onmessage?.({ data: message.buffer });
       };
+
       sendScreen(false);
       const panel = { present: vi.fn(() => true) };
-      const panels = { cover: panel, inner: panel } as unknown as Parameters<
-        typeof client.setDuoPanels
-      >[0];
+
+      const panels: Parameters<typeof client.setDuoPanels>[0] = { cover: panel, inner: panel };
+
       client.setDuoPanels(panels);
       const mainOffer = `${serveSim}/helper/session-1/webrtc/offer?hostId=eas`;
       const offers = () => fetch.mock.calls.filter(([url]) => url === mainOffer).length;
@@ -1009,12 +1097,14 @@ describe("WebRTC device streams", () => {
       client.setDuoPanels(panels);
       await vi.advanceTimersByTimeAsync(0);
       peers.at(-1)!.ontrack?.({ streams: [{}], track: {} });
+
       for (let i = 0; i < 4; i++) {
         present.mockClear();
         videos.at(-1)!.callback?.();
         expect(present).toHaveBeenCalledWith(videos.at(-1), 400, 800);
         await vi.advanceTimersByTimeAsync(5_000);
       }
+
       expect(events.onMjpegFallback).not.toHaveBeenCalled();
       expect(events.onStatus).not.toHaveBeenCalledWith("error", expect.anything());
       // Duo's frames are the viewer's frames, so the status does not stay connecting.

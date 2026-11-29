@@ -4,6 +4,7 @@ export type LinuxPasswordStorePreference =
   | "kwallet"
   | "kwallet5"
   | "kwallet6";
+
 export type LinuxPasswordStoreSwitch = Exclude<LinuxPasswordStorePreference, "auto">;
 
 export const DEFAULT_LINUX_PASSWORD_STORE: LinuxPasswordStorePreference = "auto";
@@ -18,8 +19,10 @@ const ELECTRON_LIBSECRET_DESKTOPS = new Set([
   "X-Cinnamon",
   "XFCE",
 ]);
+
 // Chromium selects a KWallet generation for KDE from KDE_SESSION_VERSION, so it needs no help.
 const ELECTRON_KDE_DESKTOP = "KDE";
+
 // Chromium recognizes LXQt and still selects basic text for it, so it does need a forced backend.
 const ELECTRON_UNPROTECTED_DESKTOPS = new Set(["LXQt"]);
 
@@ -50,12 +53,15 @@ export function resolveLinuxPasswordStoreSwitch(input: {
 function electronSelectsProtectedBackend(env: NodeJS.ProcessEnv): boolean {
   for (const name of splitDesktopNameList(env.XDG_CURRENT_DESKTOP)) {
     const trimmed = name.trim();
+
     if (trimmed.length === 0) {
       continue;
     }
+
     if (trimmed === ELECTRON_KDE_DESKTOP || ELECTRON_LIBSECRET_DESKTOPS.has(trimmed)) {
       return true;
     }
+
     if (ELECTRON_UNPROTECTED_DESKTOPS.has(trimmed)) {
       return false;
     }

@@ -34,16 +34,21 @@ export const make = Effect.gen(function* () {
   // Create account locks atomically so concurrent first redemptions cannot use separate locks.
   const stateFor = Effect.fn("ResetCreditCoordinator.stateFor")(function* (accountKey: string) {
     const existing = (yield* Ref.get(statesRef)).get(accountKey);
+
     if (existing) return existing;
+
     const candidate = {
       lock: yield* Semaphore.make(1),
       pendingKey: yield* Ref.make<string | null>(null),
     };
+
     return yield* Ref.modify(statesRef, (states) => {
       const current = states.get(accountKey);
+
       if (current) return [current, states] as const;
       const next = new Map(states);
       next.set(accountKey, candidate);
+
       return [candidate, next] as const;
     });
   });
@@ -52,17 +57,21 @@ export const make = Effect.gen(function* () {
     "resetCreditCoordinator.redeem",
   )(function* (accountKey, consume, isSettled) {
     const state = yield* stateFor(accountKey);
+
     return yield* state.lock.withPermits(1)(
       Effect.gen(function* () {
         const existing = yield* Ref.get(state.pendingKey);
         const idempotencyKey = existing ?? (yield* random.uuidV4());
         yield* Ref.set(state.pendingKey, idempotencyKey);
+
         const outcome = yield* consume(idempotencyKey).pipe(
           Effect.tapError((error) =>
             isSettled?.(error) ? Ref.set(state.pendingKey, null) : Effect.void,
           ),
         );
+
         yield* Ref.set(state.pendingKey, null);
+
         return outcome;
       }),
     );
@@ -85,11 +94,13 @@ export const refreshAfterRedemption = Effect.fn("resetCreditCoordinator.refreshA
     readonly refresh: Effect.Effect<UsageSnapshot, never, R>;
   }) {
     const before = (yield* input.getSnapshot).usageLimits?.checkedAt;
+
     const confirmed = ({ usageLimits }: UsageSnapshot) =>
       input.outcome !== "reset" ||
       (usageLimits !== undefined &&
         usageLimits.checkedAt !== before &&
         usageLimits.unavailable?.reason !== "probeFailed");
+
     return yield* input.refresh.pipe(
       Effect.map(confirmed),
       Effect.repeat({
@@ -107,11 +118,13 @@ export const layerTest = Layer.effect(
   ResetCreditCoordinator,
   Effect.gen(function* () {
     let counter = 0;
+
     return yield* make.pipe(
       Effect.provideService(
         SecureRandom.SecureRandom,
         SecureRandom.make((size) => {
           counter += 1;
+
           return new Uint8Array(size).fill(counter);
         }),
       ),

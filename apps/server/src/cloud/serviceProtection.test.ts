@@ -16,6 +16,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServiceProtection from "./serviceProtection.ts";
+import { Predicate } from "effect";
 
 const temporaryDirectory = () =>
   NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-service-protection-"));
@@ -24,8 +25,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("renderPrivileg
   it("writes and removes only its drop-ins and gives running main processes their score", () => {
     const root = temporaryDirectory();
     const target = NodeChildProcess.spawn("sleep", ["60"], { stdio: "ignore" });
+
     try {
       const systemUnitDir = NodePath.join(root, "system");
+
       const plan = (uid: number, remoteAccessUnits: ReadonlyArray<string>) =>
         ServiceProtection.protectionPlan({
           uid,
@@ -33,6 +36,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("renderPrivileg
           remoteAccessUnits,
           systemUnitDir,
         });
+
       const theo = plan(1000, ["tailscaled.service", "ssh.service"]);
       expect(theo.system.find((dropIn) => dropIn.unit === "user@1000.service")?.contents).toBe(
         "[Service]\nMemoryLow=2G\nOOMScoreAdjust=-900\n",
@@ -62,6 +66,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("renderPrivileg
         { mode: 0o755 },
       );
       const calls = NodePath.join(root, "calls");
+
       const runScript = (protection: ServiceProtection.ProtectionPlan, mode: "apply" | "undo") => {
         const result = NodeChildProcess.spawnSync(
           "/bin/sh",
@@ -75,17 +80,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("renderPrivileg
             },
           },
         );
+
         expect(result.stderr).toBe("");
         expect(result.status).toBe(0);
       };
+
       const exists = (unit: string) =>
         NodeFS.existsSync(NodePath.join(systemUnitDir, `${unit}.d`, "90-t3code-protect.conf"));
 
       runScript(theo, "apply");
       runScript(plan(1001, []), "apply");
+
       for (const { path, contents } of theo.system) {
         expect(NodeFS.readFileSync(path, "utf8")).toBe(contents);
       }
+
       expect(NodeFS.readFileSync(`/proc/${target.pid}/oom_score_adj`, "utf8").trim()).toBe("900");
       expect(NodeFS.readFileSync(calls, "utf8").split("\n")[0]).toBe("daemon-reload");
 
@@ -98,6 +107,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("renderPrivileg
       ).toBe(true);
 
       runScript(undo(1001), "undo");
+
       for (const { path } of undo(1001).system) expect(NodeFS.existsSync(path)).toBe(false);
       expect(NodeFS.existsSync(NodePath.join(systemUnitDir, "user.slice.d"))).toBe(false);
       expect(NodeFS.readFileSync(unrelated, "utf8")).toBe("[Service]\nNice=1\n");
@@ -126,10 +136,12 @@ it.each([
 const fakeSudo = (exitCode: number, onRun: (command: ChildProcess.StandardCommand) => void) =>
   ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
-      if (command._tag !== "StandardCommand" || command.command !== "sudo") {
+      if (!Predicate.isTagged(command, "StandardCommand") || command.command !== "sudo") {
         return yield* Effect.die("Unexpected command");
       }
+
       onRun(command);
+
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(123),
         stdout: Stream.empty,
@@ -163,6 +175,7 @@ const runner = (stdout: string) =>
 
 it.effect("lowers no score before the manager default is in place, and undoes in reverse", () => {
   const home = temporaryDirectory();
+
   return Effect.gen(function* () {
     const plan = ServiceProtection.protectionPlan({
       uid: 1000,
@@ -170,11 +183,14 @@ it.effect("lowers no score before the manager default is in place, and undoes in
       remoteAccessUnits: [],
       systemUnitDir: NodePath.join(home, "system"),
     });
+
     const managerDropIn = plan.system.find(({ unit }) => unit === "user@1000.service")!.path;
+
     const present = () => ({
       managerDefaults: NodeFS.existsSync(plan.managerDefaults.path),
       user: plan.user.filter(({ path }) => NodeFS.existsSync(path)).length,
     });
+
     const withSudo = <A, E, R>(
       effect: Effect.Effect<A, E, R>,
       exitCode: number,
@@ -182,12 +198,14 @@ it.effect("lowers no score before the manager default is in place, and undoes in
     ) => {
       let atSudo: ReturnType<typeof present> | undefined;
       let sudoOptions: ChildProcess.CommandOptions | undefined;
+
       return effect.pipe(
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
           fakeSudo(exitCode, (command) => {
             atSudo = present();
             sudoOptions = command.options;
+
             if (writesManagerDropIn) {
               NodeFS.mkdirSync(NodePath.dirname(managerDropIn), { recursive: true });
               NodeFS.writeFileSync(managerDropIn, "[Service]\nOOMScoreAdjust=-900\n");
@@ -198,6 +216,7 @@ it.effect("lowers no score before the manager default is in place, and undoes in
         Effect.map((exit) => ({ exit, atSudo, sudoOptions })),
       );
     };
+
     const refused = yield* withSudo(ServiceProtection.applyProtection(plan), 1);
     expect(refused.exit._tag).toBe("Failure");
     expect(refused.atSudo).toEqual({ managerDefaults: true, user: 0 });
@@ -228,6 +247,7 @@ it.effect("lowers no score before the manager default is in place, and undoes in
 
 it.effect("counts memory.min as protection and names the first cgroup that grants none", () => {
   const root = temporaryDirectory();
+
   const controlGroup = [
     "user.slice",
     "user-1000.slice",
@@ -235,11 +255,13 @@ it.effect("counts memory.min as protection and names the first cgroup that grant
     "app.slice",
     "t3code.service",
   ];
+
   const write = (depth: number, file: string, value: string) => {
     const directory = NodePath.join(root, ...controlGroup.slice(0, depth));
     NodeFS.mkdirSync(directory, { recursive: true });
     NodeFS.writeFileSync(NodePath.join(directory, file), `${value}\n`);
   };
+
   write(1, "memory.low", "0");
   write(1, "memory.min", "805306368");
   write(2, "memory.low", "2147483648");
@@ -247,8 +269,10 @@ it.effect("counts memory.min as protection and names the first cgroup that grant
   write(4, "memory.low", "0");
   write(4, "memory.min", "0");
   write(5, "memory.low", "1610612736");
+
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
+
     const read = ServiceProtection.readProtection("/home/theo/.config/systemd/user").pipe(
       Effect.provideService(FileSystem.FileSystem, {
         ...fs,
@@ -256,6 +280,7 @@ it.effect("counts memory.min as protection and names the first cgroup that grant
           fs.readFileString(path.replace("/sys/fs/cgroup", root), encoding),
       }),
     );
+
     expect((yield* read)?.unprotected).toBe("app.slice");
     write(4, "memory.low", "1610612736");
     expect((yield* read)?.unprotected).toBeUndefined();
@@ -275,8 +300,10 @@ it.effect(
     const root = temporaryDirectory();
     NodeFS.mkdirSync(NodePath.join(root, "user.slice"), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(root, "cgroup.controllers"), "cpuset cpu io pids\n");
+
     return Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+
       const state = yield* ServiceProtection.readProtection("/home/theo/.config/systemd/user").pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
@@ -284,6 +311,7 @@ it.effect(
             fs.readFileString(path.replace("/sys/fs/cgroup", root), encoding),
         }),
       );
+
       expect(state).toMatchObject({ memoryControllerAvailable: false });
     }).pipe(
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),

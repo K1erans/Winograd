@@ -28,6 +28,7 @@ export const layerNoTaskFolders = Layer.mock(TaskFolders.TaskFolders)({
   find: () => Effect.succeed(null),
 });
 
+// SAFETY: stub for a mocked dependency; the code under test reads only the fields supplied here.
 export const layer = Layer.mergeAll(
   Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
     runForThread: () => Effect.succeed({ status: "no-script" }),

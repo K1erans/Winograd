@@ -1,10 +1,13 @@
 import { EnvironmentId, ProjectId, type PullRequestSummary } from "@t3tools/contracts";
+import { Predicate } from "effect";
+import type { AsyncResult, Atom } from "effect/reactivity";
 import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 const known = vi.hoisted(
   () =>
+    // SAFETY: a complete summary fixture; hoisted code cannot reach the id constructors, so ids are plain strings.
     ({
       provider: "github",
       projectId: "project",
@@ -18,15 +21,24 @@ const known = vi.hoisted(
       updatedAt: "2026-09-01T00:00:00Z",
     }) as PullRequestSummary,
 );
-const state = vi.hoisted(() => ({ restoredPreview: null as unknown, activity: null as unknown }));
+
+// Each test sets the partial fixture the preview and activity reads return.
+interface ReadFixtures {
+  restoredPreview: unknown;
+  activity: unknown;
+}
+
+const state: ReadFixtures = vi.hoisted(() => ({ restoredPreview: null, activity: null }));
+
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
   // The host has not answered the preview read yet.
-  useEnvironmentQuery: ((atom: unknown) => ({
+  // SAFETY: the preview only reads these fields of the query view.
+  useEnvironmentQuery: (<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null) => ({
     data:
       atom === null
         ? null
-        : typeof atom === "object" && "activity" in atom
+        : Predicate.hasProperty(atom, "activity")
           ? state.activity
           : state.restoredPreview,
     dataUpdatedAt: 0,
@@ -37,14 +49,20 @@ vi.mock(import("~/state/query"), async (original) => ({
     refresh: () => undefined,
   })) as never,
 }));
+
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
+
   return {
     ...actual,
+    // SAFETY: the preview only reads the shared summary this hook returns.
     useSharedPullRequestSummary: (() => known) as never,
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
-      activity: ((target: unknown) => ({ activity: target })) as never,
+      // SAFETY: a stand-in atom the mocked query recognizes by its `activity` key.
+      activity: ((target: Parameters<typeof actual.pullRequestEnvironment.activity>[0]) => ({
+        activity: target,
+      })) as never,
     },
   };
 });
@@ -97,6 +115,7 @@ it("keeps a refreshing preview's state and title over an older known summary", a
 
 it("shows the known summary while the preview loads", async () => {
   setup();
+
   await using screen = await render(
     <PullRequestLinkPreview
       link={<a href={known.url}>#1</a>}
@@ -134,6 +153,7 @@ it("shows who commented on a linked comment in the active language", async () =>
     },
   });
   const translations = await getTranslationsSnapshot("ja");
+
   await using screen = await render(
     <GTProvider locale="ja" translations={translations}>
       <PullRequestLinkPreview
@@ -168,6 +188,7 @@ it("shows when a pull request was opened in the active language", async () => {
   });
   const translations = await getTranslationsSnapshot("de");
   using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-08-03T00:00:00Z"));
+
   await using screen = await render(
     <GTProvider locale="de" translations={translations}>
       <PullRequestLinkPreview

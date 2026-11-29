@@ -12,21 +12,28 @@ import {
 } from "../deploymentConfig.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
+import { Predicate } from "effect";
 
 const MANAGED_ENDPOINT_GRACE_PERIOD_MINUTES = 5;
+
 // Never-connected tunnels may still be pairing; allow an hour.
 const MANAGED_ENDPOINT_INACTIVE_GRACE_PERIOD_MINUTES = 60;
 const MANAGED_ENDPOINT_SWEEP_PAGE_SIZE = 100;
+
 // Down tunnels arrive at ~66k/day, about what 250 per sweep removed; the delete budget caps a sweep below this.
 export const MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT = 500;
 const MANAGED_ENDPOINT_SWEEP_LIST_REQUEST_LIMIT = 10;
+
 // Cloudflare's filtered list over a large backlog can outlast the 8 s limit request paths use.
 const MANAGED_ENDPOINT_SWEEP_LIST_TIMEOUT = "30 seconds";
 const MANAGED_ENDPOINT_LEGACY_AGE_BUCKET_DAYS = [7, 30, 90] as const;
+
 // Hosts without recovery cannot replace deleted tunnels; allow a longer absence.
 const MANAGED_ENDPOINT_LEGACY_GRACE_PERIOD_DAYS = 7;
+
 // Each delete holds a Hyperdrive connection for ~2s; stay well below the 40 request handlers share.
 const MANAGED_ENDPOINT_SWEEP_DELETE_CONCURRENCY = 8;
+
 // Leave time under the cron's two-minute limit to finish deletions and record counters.
 const MANAGED_ENDPOINT_SWEEP_DELETE_BUDGET_MS = 90_000;
 
@@ -76,20 +83,25 @@ function isExpiredManagedTunnel(input: {
   };
 } {
   const { tunnel, status, prefix, cutoff } = input;
+
   if (
-    typeof tunnel.id !== "string" ||
-    typeof tunnel.name !== "string" ||
+    !Predicate.isString(tunnel.id) ||
+    !Predicate.isString(tunnel.name) ||
     tunnel.status !== status ||
     !tunnel.name.startsWith(prefix) ||
     !/^[a-f0-9]{16}$/u.test(tunnel.name.slice(prefix.length))
   ) {
     return false;
   }
+
   const inactiveAt = status === "down" ? tunnel.connsInactiveAt : tunnel.createdAt;
-  if (typeof inactiveAt !== "string") {
+
+  if (!Predicate.isString(inactiveAt)) {
     return false;
   }
+
   const timestamp = DateTime.make(inactiveAt);
+
   return Option.isSome(timestamp) && timestamp.value.epochMilliseconds <= cutoff.epochMilliseconds;
 }
 
@@ -99,9 +111,12 @@ function inactiveDaysAt(
   now: DateTime.Utc,
 ): number | null {
   const since = status === "down" ? tunnel.connsInactiveAt : tunnel.createdAt;
-  if (typeof since !== "string") return null;
+
+  if (!Predicate.isString(since)) return null;
   const timestamp = DateTime.make(since);
+
   if (Option.isNone(timestamp)) return null;
+
   return (now.epochMilliseconds - timestamp.value.epochMilliseconds) / 86_400_000;
 }
 
@@ -111,16 +126,20 @@ function rotatedPages(input: {
   readonly limit: number;
 }): ReadonlyArray<number> {
   if (input.limit <= 0) return [];
+
   if (input.totalCount === undefined) {
     return Array.from({ length: input.limit }, (_, index) => index + 2);
   }
+
   const laterPageCount = Math.max(
     0,
     Math.ceil(input.totalCount / MANAGED_ENDPOINT_SWEEP_PAGE_SIZE) - 1,
   );
+
   if (laterPageCount === 0) return [];
   const count = Math.min(input.limit, laterPageCount);
   const start = input.slot % laterPageCount;
+
   return Array.from({ length: count }, (_, index) => 2 + ((start + index) % laterPageCount));
 }
 
@@ -160,18 +179,23 @@ const make = Effect.gen(function* () {
     const mode = config.managedEndpointCleanupMode ?? "off";
     const legacyMode = config.legacyManagedEndpointCleanupMode ?? "off";
     const namespace = config.managedEndpointNamespace;
+
     if ((mode === "off" && legacyMode === "off") || !namespace) {
       return emptyResult(mode, legacyMode);
     }
+
     const sweepStartedAtMillis = yield* Clock.currentTimeMillis;
+
     const legacyGraceMinutes =
       namespace !== MANAGED_ENDPOINT_ZONE_OWNER_STAGE &&
       config.legacyTunnelGraceMinutes !== undefined
         ? config.legacyTunnelGraceMinutes
         : MANAGED_ENDPOINT_LEGACY_GRACE_PERIOD_DAYS * 24 * 60;
+
     const legacyCutoff = DateTime.subtract(yield* DateTime.now, { minutes: legacyGraceMinutes });
 
     const now = yield* DateTime.now;
+
     const cutoffFor = (status: "down" | "inactive") =>
       DateTime.subtract(now, {
         minutes:
@@ -179,13 +203,17 @@ const make = Effect.gen(function* () {
             ? MANAGED_ENDPOINT_GRACE_PERIOD_MINUTES
             : MANAGED_ENDPOINT_INACTIVE_GRACE_PERIOD_MINUTES,
       });
+
     const prefix = managedEndpointTunnelNamePrefix(namespace);
+
     const slot = Math.floor(
       now.epochMilliseconds / (MANAGED_ENDPOINT_GRACE_PERIOD_MINUTES * 60 * 1_000),
     );
+
     let listRequests = 0;
     let truncated = false;
     const totals: Record<"down" | "inactive", number | null> = { down: null, inactive: null };
+
     const expired: Array<{
       readonly tunnel: ManagedEndpointProvider.ManagedEndpointTunnel & {
         readonly id: string;
@@ -198,31 +226,49 @@ const make = Effect.gen(function* () {
     for (const status of ["down", "inactive"] as const) {
       const cutoff = cutoffFor(status);
       const cutoffIso = DateTime.formatIso(cutoff);
+
       const listPage = (page: number) => {
         listRequests += 1;
+
         return tunnels.list(
-          {
-            isDeleted: false,
-            includePrefix: prefix,
-            status,
-            existedAt: cutoffIso,
-            ...(status === "down" ? { wasInactiveAt: cutoffIso } : {}),
-            page,
-            perPage: MANAGED_ENDPOINT_SWEEP_PAGE_SIZE,
-          },
+          status === "down"
+            ? {
+                isDeleted: false,
+                includePrefix: prefix,
+                status,
+                existedAt: cutoffIso,
+                wasInactiveAt: cutoffIso,
+                page,
+                perPage: MANAGED_ENDPOINT_SWEEP_PAGE_SIZE,
+              }
+            : {
+                isDeleted: false,
+                includePrefix: prefix,
+                status,
+                existedAt: cutoffIso,
+                page,
+                perPage: MANAGED_ENDPOINT_SWEEP_PAGE_SIZE,
+              },
           { timeout: MANAGED_ENDPOINT_SWEEP_LIST_TIMEOUT },
         );
       };
+
       const first = yield* listPage(1);
-      const totalCount =
-        typeof first.resultInfo?.totalCount === "number" ? first.resultInfo.totalCount : undefined;
+
+      const totalCount = Predicate.isNumber(first.resultInfo?.totalCount)
+        ? first.resultInfo.totalCount
+        : undefined;
+
       totals[status] = totalCount ?? null;
+
       const pages = rotatedPages({
         totalCount,
         slot,
         limit: Math.floor(MANAGED_ENDPOINT_SWEEP_LIST_REQUEST_LIMIT / 2) - 1,
       });
+
       const responses = [first, ...(yield* Effect.forEach(pages, listPage, { concurrency: 1 }))];
+
       if (
         totalCount !== undefined &&
         Math.ceil(totalCount / MANAGED_ENDPOINT_SWEEP_PAGE_SIZE) > responses.length
@@ -234,6 +280,7 @@ const make = Effect.gen(function* () {
       ) {
         truncated = true;
       }
+
       for (const response of responses) {
         expired.push(
           ...response.result
@@ -245,19 +292,25 @@ const make = Effect.gen(function* () {
     }
 
     const collected = [...new Map(expired.map((entry) => [entry.tunnel.id, entry])).values()];
+
     // Rotate the start offset so repeatedly failing candidates cannot starve later ones.
     const offset =
       collected.length === 0 ? 0 : (slot * MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT) % collected.length;
+
     const uniqueExpired = [...collected.slice(offset), ...collected.slice(0, offset)];
+
     const recorded = yield* allocations.listByTunnelNames(
       uniqueExpired.map(({ tunnel }) => tunnel.name),
     );
+
     const recordedByTunnelName = new Map(
       recorded.map((allocation) => [allocation.tunnelName, allocation]),
     );
+
     let attempted = 0;
     let deleted = 0;
     let wouldDelete = 0;
+
     const candidates: Array<{
       readonly owner: ManagedEndpointAllocations.ManagedEndpointTunnelAllocation;
       readonly tunnel: ManagedEndpointProvider.ManagedEndpointTunnel & {
@@ -268,12 +321,15 @@ const make = Effect.gen(function* () {
       readonly legacy: boolean;
       readonly inactiveBefore: string;
     }> = [];
+
     let wouldDeleteLegacy = 0;
     let deletedLegacy = 0;
     let skippedLegacy = 0;
+
     const legacyOverDays = new Map<number, number>(
       MANAGED_ENDPOINT_LEGACY_AGE_BUCKET_DAYS.map((days) => [days, 0]),
     );
+
     let skippedOrphan = 0;
     let skippedReplaced = 0;
     let skippedUnrecorded = 0;
@@ -281,6 +337,7 @@ const make = Effect.gen(function* () {
 
     for (const { tunnel, status, cutoff } of uniqueExpired) {
       const allocation = recordedByTunnelName.get(tunnel.name);
+
       if (
         allocation !== undefined &&
         allocation.tunnelId !== null &&
@@ -289,42 +346,54 @@ const make = Effect.gen(function* () {
         skippedReplaced += 1;
         continue;
       }
+
       const owner = allocation?.tunnelId === tunnel.id ? allocation : undefined;
+
       if (allocation !== undefined && owner === undefined) {
         skippedUnrecorded += 1;
         continue;
       }
+
       // Without an allocation claim, deletion can race relinking by name; leave orphans for manual sweeps.
       if (owner === undefined) {
         skippedOrphan += 1;
         continue;
       }
+
       const legacy = !owner.recoveryEnabled;
+
       if (legacy) {
         skippedLegacy += 1;
         const inactiveDays = inactiveDaysAt(tunnel, status, now);
+
         for (const days of MANAGED_ENDPOINT_LEGACY_AGE_BUCKET_DAYS) {
           if (inactiveDays !== null && inactiveDays > days) {
             legacyOverDays.set(days, (legacyOverDays.get(days) ?? 0) + 1);
           }
         }
+
         if (
           legacyMode === "off" ||
           !isExpiredManagedTunnel({ tunnel, status, prefix, cutoff: legacyCutoff })
         ) {
           continue;
         }
+
         wouldDeleteLegacy += 1;
+
         if (legacyMode === "dry-run") continue;
       } else {
         if (mode === "off") continue;
         wouldDelete += 1;
+
         if (mode === "dry-run") continue;
       }
+
       if (candidates.length >= MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT) {
         truncated = true;
         break;
       }
+
       candidates.push({
         owner,
         tunnel,
@@ -343,20 +412,34 @@ const make = Effect.gen(function* () {
           if (stopDeleting || (yield* Clock.currentTimeMillis) >= deleteDeadline) {
             stopDeleting = true;
             truncated = true;
+
             return;
           }
+
           attempted += 1;
+
           const result = yield* provider
-            .release({
-              userId: candidate.owner.userId,
-              environmentId: candidate.owner.environmentId,
-              expectedTunnelId: candidate.tunnel.id,
-              expectedInactiveBefore: candidate.inactiveBefore,
-              expectedStatus: candidate.status,
-              ...(candidate.legacy ? { markReleased: true } : {}),
-            })
+            .release(
+              candidate.legacy
+                ? {
+                    userId: candidate.owner.userId,
+                    environmentId: candidate.owner.environmentId,
+                    expectedTunnelId: candidate.tunnel.id,
+                    expectedInactiveBefore: candidate.inactiveBefore,
+                    expectedStatus: candidate.status,
+                    markReleased: true,
+                  }
+                : {
+                    userId: candidate.owner.userId,
+                    environmentId: candidate.owner.environmentId,
+                    expectedTunnelId: candidate.tunnel.id,
+                    expectedInactiveBefore: candidate.inactiveBefore,
+                    expectedStatus: candidate.status,
+                  },
+            )
             .pipe(Effect.result);
-          if (result._tag === "Failure") {
+
+          if (Predicate.isTagged(result, "Failure")) {
             failed += 1;
             yield* Effect.logWarning("Failed to delete an inactive managed tunnel", {
               tunnelId: candidate.tunnel.id,
@@ -364,12 +447,14 @@ const make = Effect.gen(function* () {
               legacy: candidate.legacy,
               cause: result.failure,
             });
+
             if (ManagedEndpointProvider.isCloudflareRateLimited(result.failure)) {
               stopDeleting = true;
               truncated = true;
             }
           } else if (result.success) {
             deleted += 1;
+
             if (candidate.legacy) deletedLegacy += 1;
             yield* Effect.logInfo("Deleted an inactive managed tunnel", {
               tunnelId: candidate.tunnel.id,

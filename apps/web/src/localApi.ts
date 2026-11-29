@@ -19,6 +19,7 @@ export function createLocalApi(): LocalApi {
     dialogs: {
       pickFolder: async (options) => {
         if (!window.desktopBridge) return null;
+
         return window.desktopBridge.pickFolder(options);
       },
       confirm: async (message, options?: ConfirmDialogOptions) => {
@@ -29,9 +30,11 @@ export function createLocalApi(): LocalApi {
       openExternal: async (url) => {
         if (window.desktopBridge) {
           const opened = await window.desktopBridge.openExternal(url);
+
           if (!opened) {
             throw new Error(m(msg("Unable to open link.")));
           }
+
           return;
         }
 
@@ -42,7 +45,9 @@ export function createLocalApi(): LocalApi {
         if (!window.desktopBridge) {
           throw new Error(m(msg("Unable to open System Settings.")));
         }
+
         const opened = await window.desktopBridge.openSystemSettings(pane);
+
         if (!opened) {
           throw new Error(m(msg("Unable to open System Settings.")));
         }
@@ -55,8 +60,9 @@ export function createLocalApi(): LocalApi {
         source?: ContextMenuSource,
       ): Promise<T | null> => {
         if (window.desktopBridge) {
-          return window.desktopBridge.showContextMenu(items, position, source) as Promise<T | null>;
+          return window.desktopBridge.showContextMenu(items, position, source);
         }
+
         return showContextMenuFallback(items, position, source);
       },
       // Unlike native menus, the DOM fallback needs dismissal when underlying state disappears.
@@ -71,12 +77,14 @@ export function createLocalApi(): LocalApi {
         if (window.desktopBridge) {
           return window.desktopBridge.getClientSettings();
         }
+
         return readBrowserClientSettings();
       },
       setClientSettings: async (settings) => {
         if (window.desktopBridge) {
           return window.desktopBridge.setClientSettings(settings);
         }
+
         writeBrowserClientSettings(settings);
       },
     },
@@ -85,16 +93,20 @@ export function createLocalApi(): LocalApi {
 
 export function readLocalApi(): LocalApi | undefined {
   if (typeof window === "undefined") return undefined;
+
   if (cachedApi) return cachedApi;
 
   cachedApi = createLocalApi();
+
   return cachedApi;
 }
 
 export function ensureLocalApi(): LocalApi {
   const api = readLocalApi();
+
   if (!api) {
     throw new Error("Local API not found");
   }
+
   return api;
 }

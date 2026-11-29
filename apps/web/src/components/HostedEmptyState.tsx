@@ -76,8 +76,10 @@ function T3ConnectSteps() {
   const [autoAddedComputers] = useState(() => new Set<EnvironmentId>());
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
   const discovered = [...useRelayEnvironmentDiscovery().environments.values()];
+
   const discoverySettled =
     discovered.length > 0 && discovered.every(({ availability }) => availability !== "checking");
+
   return (
     <>
       <SetupStep number={1}>
@@ -104,17 +106,34 @@ function T3ConnectSteps() {
               primaryEnvironmentId={null}
               savedEnvironments={[]}
               refreshWhileEmpty
-              selection={{
-                ...(discoverySettled ? { autoSelectedComputers: autoAddedComputers } : {}),
-                selectedIds,
-                onChange: (environmentId, selected) =>
-                  setSelectedIds((current) => {
-                    const next = new Set(current);
-                    if (selected) next.add(environmentId);
-                    else next.delete(environmentId);
-                    return next;
-                  }),
-              }}
+              selection={
+                discoverySettled
+                  ? {
+                      autoSelectedComputers: autoAddedComputers,
+                      selectedIds,
+                      onChange: (environmentId, selected) =>
+                        setSelectedIds((current) => {
+                          const next = new Set(current);
+
+                          if (selected) next.add(environmentId);
+                          else next.delete(environmentId);
+
+                          return next;
+                        }),
+                    }
+                  : {
+                      selectedIds,
+                      onChange: (environmentId, selected) =>
+                        setSelectedIds((current) => {
+                          const next = new Set(current);
+
+                          if (selected) next.add(environmentId);
+                          else next.delete(environmentId);
+
+                          return next;
+                        }),
+                    }
+              }
               empty={
                 <p className="text-xs text-muted-foreground">
                   <T>Waiting for your computer…</T>

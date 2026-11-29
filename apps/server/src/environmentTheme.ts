@@ -7,6 +7,7 @@ import {
   type DefaultAppearancePreference,
   EnvironmentTheme,
   type ServerSettingsError,
+  type ServerSettingsPatch,
   EnvironmentThemeFile,
   EnvironmentThemeId,
   environmentThemeFileHasColors,
@@ -36,28 +37,34 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import type * as Types from "effect/Types";
 import { lock } from "proper-lockfile";
 
 import * as ServerConfig from "./config.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { watchDirectoryPath } from "./watchDirectoryReplacements.ts";
+import { Predicate } from "effect";
 
 const decodeEnvironmentThemeFileJsonExit = Schema.decodeUnknownExit(
   Schema.fromJsonString(EnvironmentThemeFile),
 );
+
 const encodeEnvironmentThemeFileJson = Schema.encodeEffect(
   fromJsonStringPretty(EnvironmentThemeFile),
 );
+
 const isEnvironmentThemeId = Schema.is(EnvironmentThemeId);
 
 const THEME_FILE_SUFFIX = ".json";
 
 const MAX_THEME_FILES = 32;
+
 /**
  * Shared with publishing so it cannot accept files the watcher skips. Fits the longest CSS in any
  * JSON encoding, at up to 6 bytes per character for a `\uXXXX` escape, plus the colors.
  */
 export const MAX_THEME_FILE_BYTES = 6 * THEME_CSS_MAX_LENGTH + 16 * 1024;
+
 // Clients cache every published theme in localStorage, which holds about 5 MB per origin.
 const MAX_THEME_TOTAL_BYTES = 2 * 1024 * 1024;
 
@@ -72,6 +79,7 @@ interface PublishedThemes {
 
 const INVALID_ID =
   "is not a valid theme id. Use lowercase letters, digits, and hyphens, and not a built-in name.";
+
 const NOT_PUBLISHED = "could not be published. The themes directory may be full or not writable.";
 
 /** A theme the service will not publish or select. `problem` ends the sentence naming it. */
@@ -86,6 +94,7 @@ export class EnvironmentThemeRefusedError extends Schema.TaggedError<Environment
 ) {
   override get message(): string {
     const known = this.known ? ` Available: ${this.known.join(", ")}.` : "";
+
     return `Theme "${this.themeId}" ${this.problem}${known}`;
   }
 }
@@ -121,7 +130,7 @@ export const acquireThemePublishLock = Effect.fn("EnvironmentTheme.acquirePublis
         new EnvironmentThemeRefusedError({
           themeId,
           problem:
-            (cause as { code?: unknown } | null)?.code === "ELOCKED"
+            Predicate.hasProperty(cause, "code") && cause.code === "ELOCKED"
               ? "could not be published because the themes directory is busy. Try again."
               : NOT_PUBLISHED,
           cause,
@@ -129,6 +138,7 @@ export const acquireThemePublishLock = Effect.fn("EnvironmentTheme.acquirePublis
     }),
     (release) => Effect.promise(() => release().catch(() => undefined)),
   );
+
   return (rollback: Effect.Effect<void>) =>
     Effect.suspend(() => (compromised ? Effect.void : rollback));
 });
@@ -144,6 +154,7 @@ export class EnvironmentThemeNotSelectedError extends Schema.TaggedError<Environ
 ) {
   override get message(): string {
     const subject = this.themeId === undefined ? "The appearance" : `Theme "${this.themeId}"`;
+
     return `${subject} was not applied, because the settings could not be saved.`;
   }
 }
@@ -189,6 +200,7 @@ export class EnvironmentThemeService extends Context.Service<
 const pathIsTaken = (filePath: string): boolean => {
   try {
     NodeFS.lstatSync(filePath);
+
     return true;
   } catch {
     return false;
@@ -203,10 +215,12 @@ export const readThemeFileGuarded = (
   onMissing?: () => void,
 ): string | null => {
   let fd: number;
+
   try {
     if (NodeFS.constants.O_NOFOLLOW === undefined && NodeFS.lstatSync(filePath).isSymbolicLink()) {
       return null;
     }
+
     fd = NodeFS.openSync(
       filePath,
       NodeFS.constants.O_RDONLY |
@@ -214,19 +228,25 @@ export const readThemeFileGuarded = (
         (NodeFS.constants.O_NONBLOCK ?? 0),
     );
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") onMissing?.();
+    if (Predicate.hasProperty(error, "code") && error.code === "ENOENT") onMissing?.();
+
     return null;
   }
+
   try {
     const info = NodeFS.fstatSync(fd);
+
     if (!info.isFile() || info.size > maxBytes) return null;
     const contents = Buffer.alloc(info.size);
     let offset = 0;
+
     while (offset < contents.length) {
       const read = NodeFS.readSync(fd, contents, offset, contents.length - offset, offset);
+
       if (read <= 0) break;
       offset += read;
     }
+
     // Unlike Buffer#toString, TextDecoder drops a UTF-8 BOM, which JSON.parse rejects.
     return new TextDecoder().decode(contents.subarray(0, offset));
   } catch {
@@ -247,21 +267,26 @@ export function findThemeBackground(
 ): { readonly path: string; readonly revision: string } | null {
   for (const extension of THEME_BACKGROUND_EXTENSIONS) {
     const name = `${themeId}.${extension}`;
+
     if (entries !== undefined && !entries.has(name)) continue;
     // Native separators: the asset route refuses a path that differs from its canonical form.
     const filePath = NodePath.join(themesDir, name);
     let info: NodeFS.BigIntStats;
+
     try {
       info = NodeFS.lstatSync(filePath, { bigint: true });
     } catch {
       continue;
     }
+
     if (!info.isFile() || info.size > MAX_THEME_BACKGROUND_BYTES) continue;
+
     return {
       path: filePath,
       revision: [info.ino, info.size, info.mtimeNs].map((part) => part.toString(36)).join("-"),
     };
   }
+
   return null;
 }
 
@@ -271,10 +296,18 @@ export const readPublishedThemes = Effect.fn(function* (
   onPathMissing: Effect.Effect<void> = Effect.void,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const entries = yield* Effect.catch(fs.readDirectory(themesDir), (error) =>
-    Effect.as(error.reason._tag === "NotFound" ? onPathMissing : Effect.void, []),
+
+  const entries = yield* fs.readDirectory(themesDir).pipe(
+    Effect.catchReason(
+      "PlatformError",
+      "NotFound",
+      () => Effect.as(onPathMissing, []),
+      () => Effect.succeed([]),
+    ),
   );
+
   let listedFileMissing = false;
+
   const markListedFileMissing = () => {
     listedFileMissing = true;
   };
@@ -283,14 +316,17 @@ export const readPublishedThemes = Effect.fn(function* (
   const entryNames = new Set(entries);
   let examined = 0;
   let totalBytes = 0;
+
   for (const entry of entries.toSorted()) {
     if (!entry.endsWith(THEME_FILE_SUFFIX)) continue;
     const id = entry.slice(0, -THEME_FILE_SUFFIX.length);
+
     // Reserved ids shadow built-ins or capture clients that never chose them.
     if (!isEnvironmentThemeId(id) || UNPUBLISHABLE_THEME_IDS.has(id)) continue;
 
     // Cap examined files, not accepted themes, to bound work on malformed directories.
     examined += 1;
+
     if (examined > MAX_THEME_FILES) {
       yield* Effect.logWarning("ignoring environment theme files past the limit", {
         path: themesDir,
@@ -301,6 +337,7 @@ export const readPublishedThemes = Effect.fn(function* (
 
     const filePath = `${themesDir}/${entry}`;
     const raw = readThemeFileGuarded(filePath, MAX_THEME_FILE_BYTES, markListedFileMissing);
+
     if (raw === null) {
       yield* Effect.logWarning("ignoring unusable environment theme file", {
         path: filePath,
@@ -308,23 +345,28 @@ export const readPublishedThemes = Effect.fn(function* (
       });
       continue;
     }
+
     if (raw.trim().length === 0) continue;
 
     const decoded = decodeEnvironmentThemeFileJsonExit(raw);
-    if (decoded._tag === "Failure") {
+
+    if (Predicate.isTagged(decoded, "Failure")) {
       yield* Effect.logWarning("ignoring invalid environment theme", {
         path: filePath,
         detail: Cause.pretty(decoded.cause),
       });
       continue;
     }
+
     const file = decoded.value;
+
     if (!environmentThemeFileHasColors(file)) {
       yield* Effect.logWarning("ignoring environment theme without colors", { path: filePath });
       continue;
     }
 
     totalBytes += Buffer.byteLength(raw);
+
     if (totalBytes > MAX_THEME_TOTAL_BYTES) {
       yield* Effect.logWarning("ignoring environment themes past the total size limit", {
         path: themesDir,
@@ -334,9 +376,11 @@ export const readPublishedThemes = Effect.fn(function* (
     }
 
     const background = findThemeBackground(themesDir, id, entryNames);
-    themes.push({ id, ...file, ...(background ? { background: background.revision } : {}) });
+    themes.push(background ? { id, ...file, background: background.revision } : { id, ...file });
   }
+
   if (listedFileMissing) yield* onPathMissing;
+
   return themes;
 });
 
@@ -359,16 +403,20 @@ const make = Effect.gen(function* () {
         environmentThemesDir,
         Ref.set(pathMissing, true),
       ).pipe(Effect.provideService(FileSystem.FileSystem, fs));
+
       // Compare the whole value so new fields cannot silently miss republishes.
       const [changed, next] = yield* Ref.modify(
         published,
         (previous): readonly [readonly [boolean, PublishedThemes], PublishedThemes] => {
           if (Equal.equals(previous.themes, themes)) return [[false, previous], previous];
           const updated: PublishedThemes = { seq: previous.seq + 1, themes };
+
           return [[true, updated], updated];
         },
       );
+
       if (changed) yield* PubSub.publish(changes, next).pipe(Effect.asVoid);
+
       return next;
     }),
   );
@@ -382,15 +430,17 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const ready = yield* Deferred.make<void>();
         const markReady = () => Deferred.doneUnsafe(ready, Exit.void);
+
         const events = fs.watch(directory, { onReady: markReady }).pipe(
           Stream.as(undefined),
           Stream.catchIf(
-            (error) => error.reason._tag === "NotFound",
+            (error) => Predicate.isTagged(error.reason, "NotFound"),
             () => Stream.empty,
           ),
           Stream.ignoreCause({ log: true }),
           Stream.ensuring(Effect.sync(markReady)),
         );
+
         return Stream.merge(events, Stream.fromEffect(Deferred.await(ready)));
       }),
     );
@@ -420,12 +470,14 @@ const make = Effect.gen(function* () {
     if (UNPUBLISHABLE_THEME_IDS.has(themeId)) {
       return yield* new EnvironmentThemeRefusedError({ themeId, problem: INVALID_ID });
     }
+
     if (!environmentThemeFileHasColors(file)) {
       return yield* new EnvironmentThemeRefusedError({
         themeId,
         problem: "has no colors. Give canvas and accent, or at least one color role.",
       });
     }
+
     if (file.css !== undefined && themeCssLoadsRemoteFiles(file.css)) {
       return yield* new EnvironmentThemeRefusedError({
         themeId,
@@ -433,11 +485,13 @@ const make = Effect.gen(function* () {
           "has CSS that loads files. Remove @import, image-set(), and url() that is not data: or #id.",
       });
     }
+
     const contents = yield* encodeEnvironmentThemeFileJson(file).pipe(
       Effect.mapError(
         (cause) => new EnvironmentThemeRefusedError({ themeId, problem: NOT_PUBLISHED, cause }),
       ),
     );
+
     if (Buffer.byteLength(contents) > MAX_THEME_FILE_BYTES) {
       return yield* new EnvironmentThemeRefusedError({
         themeId,
@@ -448,9 +502,11 @@ const make = Effect.gen(function* () {
     const whileLocked = yield* acquireThemePublishLock(environmentThemesDir, themeId).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
     );
+
     const destination = `${environmentThemesDir}/${themeId}${THEME_FILE_SUFFIX}`;
     // The watcher reads only .json names, so it never sees a half-written file.
     const staging = `${destination}.staging-${process.pid}`;
+
     // Exclusive create: a link left at the staging path is removed, never written through.
     const replace = (next: string) =>
       fs.remove(staging, { force: true }).pipe(
@@ -461,6 +517,7 @@ const make = Effect.gen(function* () {
 
     // The guarded reader does not block on a FIFO and does not follow a symlink.
     const previous = Option.fromNullOr(readThemeFileGuarded(destination, MAX_THEME_FILE_BYTES));
+
     // A file it cannot read back, such as one over the size limit, could not be restored.
     if (Option.isNone(previous) && pathIsTaken(destination)) {
       return yield* new EnvironmentThemeRefusedError({
@@ -468,7 +525,9 @@ const make = Effect.gen(function* () {
         problem: "would replace a file that could not be backed up. Use another theme id.",
       });
     }
+
     const servedBefore = (yield* refresh).themes.map((theme) => theme.id);
+
     // Puts back what was there, so a failed apply does not take a working theme away.
     const revert = Option.match(previous, {
       onNone: () => fs.remove(destination, { force: true }),
@@ -483,8 +542,10 @@ const make = Effect.gen(function* () {
     // The reader stops at its count and size limits, so this file can go unserved, or it can
     // push another theme out. Both count as a failed publish.
     const served = new Set((yield* refresh).themes.map((theme) => theme.id));
+
     if (served.has(themeId) && servedBefore.every((id) => served.has(id))) return revert;
     yield* revert;
+
     return yield* new EnvironmentThemeRefusedError({ themeId, problem: NOT_PUBLISHED });
   });
 
@@ -494,31 +555,44 @@ const make = Effect.gen(function* () {
     const themeId = "themeId" in input ? input.themeId : undefined;
     const theme = "theme" in input ? input.theme : undefined;
     const { appearance } = input;
+
     if (themeId !== undefined && !isEnvironmentThemeId(themeId)) {
       return yield* new EnvironmentThemeRefusedError({ themeId, problem: INVALID_ID });
     }
+
     // Timestamps make clients apply a set again when its value did not change. Theme and
     // appearance have one each, so setting one does not undo a later local choice of the other.
     // The stock theme is an empty default with a set time, which clients adopt as stock.
     const defaultTheme = themeId === MOBILE_DEFAULT_THEME_ID ? "" : themeId;
+
     const select = Effect.gen(function* () {
       const setAt = DateTime.formatIso(yield* DateTime.now);
+      const patch: Types.Mutable<ServerSettingsPatch> = {};
+
+      if (defaultTheme !== undefined) {
+        patch.defaultTheme = defaultTheme;
+        patch.defaultThemeSetAt = setAt;
+      }
+
+      if (appearance !== undefined) {
+        patch.defaultAppearance = appearance;
+        patch.defaultAppearanceSetAt = setAt;
+      }
+
       yield* settings
-        .updateSettings({
-          ...(defaultTheme === undefined ? {} : { defaultTheme, defaultThemeSetAt: setAt }),
-          ...(appearance === undefined
-            ? {}
-            : { defaultAppearance: appearance, defaultAppearanceSetAt: setAt }),
-        })
+        .updateSettings(patch)
         .pipe(Effect.mapError((cause) => new EnvironmentThemeNotSelectedError({ themeId, cause })));
     });
+
     // One at a time, so a selection never sees a file that a failed publish then takes back.
     // If the theme cannot be selected, the file it replaced comes back.
     yield* publishSemaphore.withPermits(1)(
       Effect.gen(function* () {
         if (themeId === undefined) return yield* select;
+
         if (theme === undefined) {
           const known = [...MOBILE_THEME_IDS, ...(yield* refresh).themes.map(({ id }) => id)];
+
           if (!known.includes(themeId)) {
             return yield* new EnvironmentThemeRefusedError({
               themeId,
@@ -526,8 +600,10 @@ const make = Effect.gen(function* () {
               known,
             });
           }
+
           return yield* select;
         }
+
         const revert = yield* publish(themeId, theme);
         yield* select.pipe(Effect.tapError(() => revert));
       }).pipe(Effect.scoped),
@@ -540,8 +616,10 @@ const make = Effect.gen(function* () {
     const { themes } = yield* refresh;
     const { defaultTheme } = yield* settings.getSettings;
     const themesDir = environmentThemesDir;
+
     if (themeId === undefined) return { current: defaultTheme, themesDir, themes };
     const theme = themes.find((candidate) => candidate.id === themeId);
+
     if (theme === undefined) {
       return yield* new EnvironmentThemeRefusedError({
         themeId,
@@ -549,6 +627,7 @@ const make = Effect.gen(function* () {
         known: themes.map(({ id }) => id),
       });
     }
+
     return { current: defaultTheme, themesDir, themes, theme };
   });
 
@@ -561,6 +640,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const subscription = yield* PubSub.subscribe(changes);
           const snapshot = yield* refresh;
+
           return Stream.concat(
             Stream.make(snapshot.themes),
             Stream.fromSubscription(subscription).pipe(

@@ -30,17 +30,21 @@ export function assertOpenCode2ResumeAfterRestartOutput(
     OPENCODE2_RESTART_RECALL_PROMPT,
   ]);
   const [first, second] = projection.runs;
+
   const shell = projection.turnItems.find(
     (item) => item.type === "command_execution" && item.runId === first?.id,
   );
+
   assert.deepInclude(shell, { status: "failed", input: "sleep 25 && echo RESUMED" });
   assert.deepEqual(
     projection.providerTurns.map((turn) => turn.status),
     ["interrupted", "completed"],
   );
+
   const reply = projection.turnItems.find(
     (item) => item.type === "assistant_message" && item.runId === second?.id,
   );
+
   assert.include(reply?.type === "assistant_message" ? reply.text : "", "sleep 25");
   assert.lengthOf(projection.providerThreads, 1);
 }

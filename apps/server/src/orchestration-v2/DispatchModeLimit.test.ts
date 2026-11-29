@@ -21,8 +21,11 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { Predicate } from "effect";
 
 const instanceId = ProviderInstanceId.make("codex");
+
+// SAFETY: metadata commands call only these adapter methods.
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
@@ -30,7 +33,9 @@ const adapter = {
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for metadata commands"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
+
 const layerDatabase = SqlitePersistence.layerMemory;
+
 const layerTest = Layer.mergeAll(
   layerDatabase,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
@@ -74,15 +79,18 @@ it.layer(layerTest)("DispatchModeLimit", (it) => {
         threadId,
         runtimeMode: "full-access",
       });
+
       const rename = {
         type: "thread.metadata.update",
         commandId: CommandId.make("rename"),
         threadId,
         title: "After",
       } as const;
+
       const refused = yield* orchestrator
         .dispatch(rename)
         .pipe(Effect.provideService(DispatchModeLimit, supervised), Effect.flip);
+
       assert.equal(refused._tag, "OrchestratorThreadAboveModeLimitError");
       assert.equal((yield* projections.getThreadShell(threadId))?.title, "Before");
 
@@ -112,6 +120,7 @@ it.layer(layerTest)("DispatchModeLimit", (it) => {
         threadId: sourceThreadId,
         runtimeMode: "full-access",
       });
+
       const fork = {
         type: "thread.fork",
         commandId: CommandId.make("fork"),
@@ -121,10 +130,12 @@ it.layer(layerTest)("DispatchModeLimit", (it) => {
         createdBy: "agent",
         creationSource: "mcp",
       } as const;
+
       const refused = yield* orchestrator
         .dispatch(fork)
         .pipe(Effect.provideService(DispatchModeLimit, supervised), Effect.flip);
-      assert.ok(refused._tag === "OrchestratorThreadAboveModeLimitError");
+
+      assert.ok(Predicate.isTagged(refused, "OrchestratorThreadAboveModeLimitError"));
       assert.equal(refused.threadId, sourceThreadId);
       assert.isNull(yield* projections.getThreadShell(targetThreadId));
 
@@ -134,15 +145,18 @@ it.layer(layerTest)("DispatchModeLimit", (it) => {
         threadId: sourceThreadId,
         runtimeMode: "approval-required",
       });
+
       const retried = yield* orchestrator
         .dispatch(fork)
         .pipe(Effect.provideService(DispatchModeLimit, supervised), Effect.flip);
+
       assert.equal(retried._tag, "OrchestratorDispatchError");
     }),
   );
 });
 
 const layerPolicyDatabase = SqlitePersistence.layerMemory;
+
 const layerWithCeiling = Layer.mergeAll(
   layerPolicyDatabase,
   ProjectionStore.layer.pipe(
@@ -202,6 +216,7 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const threadId = ThreadId.make("thread:ceiling-user");
+
       const create = {
         type: "thread.create",
         commandId: CommandId.make("create:ceiling-user:full"),
@@ -216,13 +231,15 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
         createdBy: "user",
         creationSource: "web",
       } as const;
+
       const refusedCreate = yield* orchestrator.dispatch(create).pipe(Effect.flip);
-      assert.ok(refusedCreate._tag === "OrchestratorRuntimeModeAboveCeilingError");
+      assert.ok(Predicate.isTagged(refusedCreate, "OrchestratorRuntimeModeAboveCeilingError"));
       assert.equal(refusedCreate.refused, "mode");
       assert.equal(refusedCreate.message, "Example Corp limits threads to Auto-accept edits.");
       assert.isNull(yield* projections.getThreadShell(threadId));
 
       yield* createThread(threadId);
+
       const raise = yield* orchestrator
         .dispatch({
           type: "thread.runtime-mode.set",
@@ -231,6 +248,7 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
           runtimeMode: "auto",
         })
         .pipe(Effect.flip);
+
       assert.equal(raise._tag, "OrchestratorRuntimeModeAboveCeilingError");
       yield* orchestrator.dispatch({
         type: "thread.runtime-mode.set",
@@ -249,6 +267,7 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
       const threadId = ThreadId.make("thread:ceiling-mcp");
       yield* createThread(threadId);
       const fullAccessCaller = { runtimeMode: "full-access", interactionMode: "default" } as const;
+
       const raise = yield* orchestrator
         .dispatch({
           type: "thread.runtime-mode.set",
@@ -257,10 +276,12 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
           runtimeMode: "full-access",
         })
         .pipe(Effect.provideService(DispatchModeLimit, fullAccessCaller), Effect.flip);
+
       assert.equal(raise._tag, "OrchestratorRuntimeModeAboveCeilingError");
 
       const raisedThreadId = ThreadId.make("thread:ceiling-mcp-raised");
       yield* raiseBehindPolicy(raisedThreadId);
+
       const rename = yield* orchestrator
         .dispatch({
           type: "thread.metadata.update",
@@ -269,6 +290,7 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
           title: "After",
         })
         .pipe(Effect.provideService(DispatchModeLimit, fullAccessCaller), Effect.flip);
+
       assert.equal(rename._tag, "OrchestratorThreadAboveModeLimitError");
       assert.equal((yield* projections.getThreadShell(raisedThreadId))?.title, "Before");
     }),
@@ -284,7 +306,8 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
       const refused = yield* orchestrator
         .dispatch(sendMessage(threadId, "first"))
         .pipe(Effect.flip);
-      assert.ok(refused._tag === "OrchestratorRuntimeModeAboveCeilingError");
+
+      assert.ok(Predicate.isTagged(refused, "OrchestratorRuntimeModeAboveCeilingError"));
       assert.equal(refused.refused, "turn");
       assert.equal(
         refused.message,
@@ -354,9 +377,11 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
         threadId,
         runtimeMode: "approval-required",
       });
+
       const started = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs.find(
         (run) => run.id === waiting!.id,
       );
+
       assert.notEqual(started?.status, "queued");
     }),
   );

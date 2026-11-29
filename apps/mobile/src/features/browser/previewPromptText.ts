@@ -11,5 +11,6 @@ export function previewPromptText(previous: Dialog, next: Dialog, draft: string)
   ) {
     return next?.defaultValue ?? "";
   }
+
   return draft;
 }

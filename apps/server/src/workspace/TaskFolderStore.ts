@@ -47,6 +47,7 @@ const make = Effect.gen(function* () {
     fileSystem.realPath(target).pipe(
       Effect.catch(() => {
         const parent = path.dirname(target);
+
         return parent === target
           ? Effect.succeed(target)
           : Effect.map(realLocation(parent), (real) => path.join(real, path.basename(target)));
@@ -55,8 +56,10 @@ const make = Effect.gen(function* () {
 
   const ancestors = (target: string) => {
     const result = [target];
+
     for (let parent = path.dirname(target); parent !== result.at(-1); parent = path.dirname(parent))
       result.push(parent);
+
     return result;
   };
 
@@ -98,10 +101,13 @@ const make = Effect.gen(function* () {
   )(function* (target) {
     if (!path.isAbsolute(target)) return null;
     const named = path.resolve(target);
+
     const candidates = [
       ...new Set([...ancestors(named), ...ancestors(yield* realLocation(named))]),
     ];
+
     const rows = yield* findRows(candidates).pipe(Effect.mapError(failed));
+
     return rows[0] ?? null;
   });
 

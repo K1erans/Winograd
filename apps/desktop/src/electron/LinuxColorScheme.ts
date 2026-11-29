@@ -9,12 +9,16 @@ const KEY = "color-scheme";
 
 export type LinuxColorScheme = "dark" | "light" | null;
 
+type PortalSettingValue = Variant | number | string | boolean | null | undefined;
+
 // The portal reports 1 for prefer-dark, 2 for prefer-light and 0 for no preference. GNOME's
 // light mode is 0, and the spec asks apps to use their default then, so only 1 is dark.
 // The deprecated Read method nests the value in a second variant.
-function decodeColorScheme(value: unknown): LinuxColorScheme {
-  let scheme = value;
+function decodeColorScheme(value: PortalSettingValue): LinuxColorScheme {
+  let scheme: PortalSettingValue = value;
+
   while (scheme instanceof Variant) scheme = scheme.value;
+
   return scheme === 1 ? "dark" : scheme === 0 || scheme === 2 ? "light" : null;
 }
 
@@ -38,9 +42,11 @@ export function watchLinuxColorScheme(
 ) {
   let closed = false;
   let changed = false;
-  const report = (value: unknown) => {
+
+  const report = (value: PortalSettingValue) => {
     if (!closed) onChange(decodeColorScheme(value));
   };
+
   const onMessage = (message: Message) => {
     if (
       message.type !== MessageType.SIGNAL ||
@@ -50,14 +56,17 @@ export function watchLinuxColorScheme(
     )
       return;
     const [namespace, key, value] = message.body;
+
     if (namespace !== NAMESPACE || key !== KEY) return;
     changed = true;
     report(value);
   };
+
   const ignore = () => undefined;
 
   bus.on("error", ignore);
   bus.on("message", onMessage);
+
   const ready = (async () => {
     await bus.call(
       new Message({
@@ -71,10 +80,12 @@ export function watchLinuxColorScheme(
         ],
       }),
     );
+
     // ReadOne needs Settings portal version 2; older portals only offer Read.
     const reply = await bus
       .call(settingsCall("ReadOne"))
       .catch(() => bus.call(settingsCall("Read")));
+
     // The portal answers reads through its backend asynchronously, so a change signal can
     // overtake this reply; the reply then carries the older value.
     if (reply && !changed) report(reply.body[0]);

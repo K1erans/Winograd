@@ -31,6 +31,7 @@ export class ServerLifecycleEvents extends Context.Service<
 const make = Effect.gen(function* () {
   const pubsub = yield* PubSub.unbounded<ServerLifecycleStreamEvent>();
   const ready = yield* Deferred.make<void>();
+
   const state = yield* Ref.make<SnapshotState>({
     sequence: 0,
     events: [],
@@ -40,14 +41,17 @@ const make = Effect.gen(function* () {
     publish: (event) =>
       Ref.modify(state, (current) => {
         const nextSequence = current.sequence + 1;
+
         const nextEvent = {
           ...event,
           sequence: nextSequence,
         } satisfies ServerLifecycleStreamEvent;
+
         const nextEvents = [
           nextEvent,
           ...current.events.filter((entry) => entry.type !== nextEvent.type),
         ];
+
         return [nextEvent, { sequence: nextSequence, events: nextEvents }] as const;
       }).pipe(
         Effect.tap((event) => PubSub.publish(pubsub, event)),

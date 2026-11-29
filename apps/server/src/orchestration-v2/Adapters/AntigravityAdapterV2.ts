@@ -13,6 +13,7 @@ import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
+import type * as Types from "effect/Types";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -60,8 +61,10 @@ import {
   AcpProviderCapabilitiesV2,
   makeAcpAdapterV2,
   type AcpAdapterV2Flavor,
+  type AcpAdapterV2Options,
   type AcpAdapterV2RuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
+import { Predicate, Match } from "effect";
 
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
 
@@ -123,10 +126,16 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterV2Flavor["extractS
   if (classifyAntigravitySubagentToolCall(toolCall) !== "subagent") {
     return undefined;
   }
-  const status =
-    toolCall.status === "failed" ? "failed" : toolCall.status === "pending" ? "pending" : "running";
+
+  const status = Match.value(toolCall.status).pipe(
+    Match.when("failed", () => "failed" as const),
+    Match.when("pending", () => "pending" as const),
+    Match.orElse(() => "running" as const),
+  );
+
   const launches = antigravitySubagentLaunches(toolCall.data.rawInput);
   const launch = launches === undefined ? undefined : describeAntigravitySubagentLaunches(launches);
+
   return {
     nativeTaskId: toolCall.toolCallId,
     prompt:
@@ -154,11 +163,14 @@ export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterV2Options & AntigravityFlavorServices,
 ): AcpAdapterV2Flavor {
   const { profileDirectory } = options;
+
   const antigravityClientFileRoots = (cwd: string | null) =>
     cwd === null ? [options.host.paths.attachmentsDir] : [cwd, options.host.paths.attachmentsDir];
+
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
+
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
@@ -169,12 +181,14 @@ export function makeAntigravityAcpAdapterFlavor(
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
+
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+
       return {
         ...runtime,
         handleReadTextFile: (handler) =>
@@ -182,7 +196,9 @@ export function makeAntigravityAcpAdapterFlavor(
             handler(request, context).pipe(
               Effect.onExit((exit) => {
                 const served = reads.attempted(request.path, Exit.isSuccess(exit));
+
                 if (served === undefined || projectUpdate === undefined) return Effect.void;
+
                 return updates
                   .withPermit(
                     projectUpdate({
@@ -202,8 +218,10 @@ export function makeAntigravityAcpAdapterFlavor(
           Effect.sync(reads.reset).pipe(Effect.andThen(runtime.prompt(payload, promptOptions))),
         handleSessionUpdate: (handler) => {
           projectUpdate = handler;
+
           return runtime.handleSessionUpdate((notification) => {
             const update = plans(reads.repair(notification));
+
             return update === undefined ? Effect.void : updates.withPermit(handler(update));
           });
         },
@@ -222,13 +240,13 @@ export function makeAntigravityAcpAdapterFlavor(
     },
     Effect.provideService(SecureRandom.SecureRandom, options.random),
     Effect.mapError((cause): EffectAcpErrors.AcpError =>
-      cause._tag === "ProviderSetupError"
+      Predicate.isTagged(cause, "ProviderSetupError")
         ? new EffectAcpErrors.AcpTransportError({ detail: cause.detail, cause })
         : cause,
     ),
   );
 
-  return {
+  const flavor: Types.Mutable<AcpAdapterV2Flavor> = {
     driver: ANTIGRAVITY_PROVIDER,
     runtimeHarness: "Antigravity",
     capabilities: AntigravityProviderCapabilitiesV2,
@@ -270,12 +288,12 @@ export function makeAntigravityAcpAdapterFlavor(
     preserveRuntimeOnSettledInterrupt: true,
     // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
     steersWithPrompt: antigravitySteersWithPrompt,
-    ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     applyModelSelection: Effect.fn("AntigravityAdapterV2.applyModelSelection")(function* ({
       runtime,
       modelSelection,
     }) {
       const defaultModel = yield* options.defaultModel;
+
       return yield* applyAntigravityAcpModelSelection({
         runtime,
         model:
@@ -299,7 +317,9 @@ export function makeAntigravityAcpAdapterFlavor(
     approvalOptions: antigravityApprovalOptions,
     extractPermissionQuestion: (request) => {
       const question = extractAntigravityUserInputQuestion(request);
+
       if (question === undefined) return undefined;
+
       return {
         question,
         respond: (answers) => makeAntigravityUserInputResponse(request, answers),
@@ -316,43 +336,46 @@ export function makeAntigravityAcpAdapterFlavor(
     promptInactivityTimeout: "15 minutes",
     reportsPerTurnPromptUsage: true,
     geminiPromptUsage: true,
-    ...(profileDirectory === undefined
-      ? {}
-      : {
-          watchPromptOutcome: (sessionId: string) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId),
-          subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds }) =>
-            readAntigravityChildrenAtWork({
-              profileDirectory,
-              rootSessionId: sessionId,
-              toolCallIds: nativeTaskIds,
-            }),
-          readSubagentTranscript: ({
-            sessionId,
-            nativeTaskId,
-            childSessionId,
-            launch,
-            siblings,
-            finalize,
-          }) =>
-            readAntigravitySubagentTranscript({
-              profileDirectory,
-              rootSessionId: sessionId,
-              nativeTaskId,
-              childSessionId,
-              launch,
-              siblings,
-              finalize,
-            }),
-          hasPendingReply: (sessionId: string) =>
-            readAntigravityPendingReply({
-              profileDirectory,
-              sessionId,
-            }),
-          executedModel: (sessionId: string) =>
-            readAntigravityExecutedModel({ profileDirectory, sessionId }),
-        }),
   };
+
+  if (options.onSessionEvent !== undefined) flavor.onSessionEvent = options.onSessionEvent;
+
+  if (profileDirectory !== undefined) {
+    flavor.watchPromptOutcome = (sessionId: string) =>
+      watchAntigravityPromptOutcome(profileDirectory, sessionId);
+    flavor.subagentsOutlivingPrompt = ({ sessionId, nativeTaskIds }) =>
+      readAntigravityChildrenAtWork({
+        profileDirectory,
+        rootSessionId: sessionId,
+        toolCallIds: nativeTaskIds,
+      });
+    flavor.readSubagentTranscript = ({
+      sessionId,
+      nativeTaskId,
+      childSessionId,
+      launch,
+      siblings,
+      finalize,
+    }) =>
+      readAntigravitySubagentTranscript({
+        profileDirectory,
+        rootSessionId: sessionId,
+        nativeTaskId,
+        childSessionId,
+        launch,
+        siblings,
+        finalize,
+      });
+    flavor.hasPendingReply = (sessionId: string) =>
+      readAntigravityPendingReply({
+        profileDirectory,
+        sessionId,
+      });
+    flavor.executedModel = (sessionId: string) =>
+      readAntigravityExecutedModel({ profileDirectory, sessionId });
+  }
+
+  return flavor;
 }
 
 export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(function* (
@@ -364,13 +387,18 @@ export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(fu
     path: yield* Path.Path,
     host: yield* ProviderHost.ProviderHost,
   };
-  return yield* makeAcpAdapterV2({
+
+  const adapterOptions: Types.Mutable<AcpAdapterV2Options> = {
     instanceId: options.instanceId,
     flavor: makeAntigravityAcpAdapterFlavor({ ...options, ...services }),
     selfInvocation: options.selfInvocation,
-    ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
-    ...(options.continuationRequests === undefined
-      ? {}
-      : { continuationRequests: options.continuationRequests }),
-  });
+  };
+
+  if (options.nativeLogging !== undefined) adapterOptions.nativeLogging = options.nativeLogging;
+
+  if (options.continuationRequests !== undefined) {
+    adapterOptions.continuationRequests = options.continuationRequests;
+  }
+
+  return yield* makeAcpAdapterV2(adapterOptions);
 });

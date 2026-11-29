@@ -26,9 +26,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 
@@ -51,8 +54,8 @@ import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeI
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   decodeAcpReplayTranscript,
-  makeAcpReplayCompletenessAssertion,
-  makeAcpReplayRuntime,
+  createAcpReplayCompletenessAssertion,
+  createAcpReplayRuntime,
   makeTurnInput,
 } from "./AcpAdapterV2.testkit.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -151,7 +154,7 @@ const claudeFrames = {
       },
     },
   ],
-  update: (sessionId: string, sessionUpdate: Record<string, unknown>) => ({
+  update: (sessionId: string, sessionUpdate: Schema.JsonObject) => ({
     type: "emit_inbound",
     frame: {
       kind: "notification",
@@ -210,7 +213,7 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
   entries: ReadonlyArray<unknown>,
   replayGate?: ProviderReplayGate,
   continuationEnabled = true,
-  agentId: string | Record<string, unknown> = "claude-acp",
+  agentId: string | Schema.JsonObject = "claude-acp",
   replacementEntries?: ReadonlyArray<unknown>,
   runtimeMode: "approval-required" | "full-access" = "approval-required",
 ) {
@@ -218,13 +221,16 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
   const path = yield* Path.Path;
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const replayDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-lifecycle-" });
+
   const scriptPath = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-replay-agent.ts", import.meta.url),
   );
+
   const makeReplay = Effect.fn("openClaudeReplaySession.makeReplay")(function* (
     entries: ReadonlyArray<unknown>,
     name: string,
   ) {
+    // SAFETY: decodeAcpReplayTranscript validates the fixture entries against the replay schema.
     const transcript = yield* decodeAcpReplayTranscript(
       {
         provider: ACP_REGISTRY_PROVIDER,
@@ -235,82 +241,105 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
       },
       ACP_REGISTRY_PROVIDER,
     );
-    return makeAcpReplayRuntime({
+
+    const replayInput: Types.Mutable<Parameters<typeof createAcpReplayRuntime>[0]> = {
       transcript,
       statusPath: path.join(replayDir, `${name}.json`),
       scriptPath,
       childProcessSpawner,
       fileSystem,
-      ...(replayGate === undefined ? {} : { replayGate }),
-    });
+    };
+
+    if (replayGate !== undefined) replayInput.replayGate = replayGate;
+
+    return createAcpReplayRuntime(replayInput);
   });
+
   const offers: Array<ProviderContinuationRequest> = [];
   const offered = yield* Queue.unbounded<void>();
+
   const continuationRequests = {
     offer: (request: ProviderContinuationRequest) =>
       Effect.sync(() => {
         offers.push(request);
       }).pipe(Effect.andThen(Queue.offer(offered, undefined)), Effect.asVoid),
   };
+
   const instanceId = ProviderInstanceId.make("claude-lifecycle");
   const outgoing = yield* Queue.unbounded<unknown>();
+
   let onTermination: NonNullable<
     AcpSessionRuntime.AcpSessionRuntimeOptions["onTermination"]
   > = () => Effect.die("Runtime has not started");
+
   const replayRuntime = yield* makeReplay(entries, "claude-lifecycle");
+
   const replacementRuntime =
     replacementEntries === undefined
       ? replayRuntime
       : yield* makeReplay(replacementEntries, "replacement");
+
   let started = false;
-  const adapterOptions = {
+
+  const baseAdapterOptions = {
     selfInvocation: yield* resolveSelfInvocation(),
     instanceId,
     settings: yield* decodeAcpRegistryAdapterSettings(
-      typeof agentId === "string" ? { agentId } : agentId,
+      Predicate.isString(agentId) ? { agentId } : agentId,
     ),
     environment: {},
-    ...(continuationEnabled ? { continuationRequests } : {}),
     makeRuntime: (runtimeInput: Parameters<typeof replayRuntime>[0]) => {
       onTermination = runtimeInput.onTermination;
       const replay = started ? replacementRuntime : replayRuntime;
       started = true;
+
       return replay({
         ...runtimeInput,
         protocolLogging: {
           logIncoming: false,
           logOutgoing: true,
           logger: (event) =>
-            event.stage === "raw" && typeof event.payload === "string"
+            event.stage === "raw" && Predicate.isString(event.payload)
               ? Queue.offer(outgoing, JSON.parse(event.payload)).pipe(Effect.asVoid)
               : Effect.void,
         },
       });
     },
   };
+
+  const adapterOptions = continuationEnabled
+    ? { ...baseAdapterOptions, continuationRequests }
+    : baseAdapterOptions;
+
   const adapter = yield* makeAcpRegistryAdapterV2(adapterOptions).pipe(
     Effect.provide(layerInjectedRuntimeCatalog),
   );
+
   const threadId = ThreadId.make("thread-claude-lifecycle");
   const modelSelection = { instanceId, model: "default" } as const;
+
   const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
     runtimeMode,
     interactionMode: "default",
     cwd: replayDir,
   });
+
   const runtime = yield* adapter.openSession({
     threadId,
     providerSessionId: ProviderSessionId.make("session-claude-lifecycle"),
     modelSelection,
     runtimePolicy,
   });
+
   yield* Effect.addFinalizer(() => Effect.sync(() => replayGate?.releaseAll()));
+
   if (continuationEnabled && agentId === "claude-acp") {
     assert.isDefined(
       runtime.hasPendingBackgroundWork,
       "Claude ACP v2 must report background work after foreground idle",
     );
   }
+
   const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
   yield* runtime.events.pipe(
     Stream.runForEach((event) => Queue.offer(events, event)),
@@ -318,6 +347,7 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
   );
   const providerThread = yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
   const now = yield* DateTime.now;
+
   const turnInput = (
     ordinal: number,
     options: { readonly continuation?: boolean } = {},
@@ -363,28 +393,36 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
     modelSelection,
     runtimePolicy,
   });
+
   const until = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
     Effect.gen(function* () {
       const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+
       while (true) {
         const event = yield* Queue.take(events);
         seen.push(event);
+
         if (predicate(event)) return seen;
       }
     });
+
   const throughMarker = (title: string) =>
     until(
       (event) =>
         event.type === "provider_thread.updated" &&
         event.providerThread.nativeMetadata?.title === title,
     );
+
   const terminal = until((event) => event.type === "turn.terminal").pipe(
     Effect.map((seen) => {
       const event = seen.at(-1)!;
+
       if (event.type !== "turn.terminal") throw new Error("Missing terminal");
+
       return event;
     }),
   );
+
   return {
     runtime,
     providerThread,
@@ -410,6 +448,7 @@ const claudeMarker = (title: string) =>
     sessionUpdate: "session_info_update",
     title,
   });
+
 const claudeChild = [
   claudeFrames.update(CLAUDE_ROOT_SESSION, {
     sessionUpdate: "tool_call_update",
@@ -459,8 +498,10 @@ describe("AcpRegistryAdapterV2", () => {
   ])("continues late output only for agy ($commandPath)", ({ commandPath, offers }) =>
     Effect.gen(function* () {
       const gate = makeProviderReplayGate(["wake"]);
-      const update = (sessionUpdate: Record<string, unknown>) =>
+
+      const update = (sessionUpdate: Schema.JsonObject) =>
         claudeFrames.update(CLAUDE_ROOT_SESSION, sessionUpdate);
+
       const session = yield* openClaudeReplaySession(
         [
           {
@@ -506,11 +547,13 @@ describe("AcpRegistryAdapterV2", () => {
         true,
         { source: "local", commandPath, commandArgs: ["acp"] },
       );
+
       yield* session.runtime.startTurn(session.turnInput(1));
       assert.equal((yield* session.terminal).status, "completed");
       gate.release("wake");
       yield* session.throughMarker("late output received");
       assert.lengthOf(session.offers, offers, "late output must only wake agy");
+
       if (offers === 0) return;
       yield* session.offers[0]!.dispatchIfCurrent!(Effect.void);
       yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
@@ -518,6 +561,7 @@ describe("AcpRegistryAdapterV2", () => {
       const continued = yield* session.until((event) => event.type === "turn.terminal");
       assert.include(JSON.stringify(continued), "Background work finished.");
       const terminal = continued.at(-1)!;
+
       if (terminal.type !== "turn.terminal") throw new Error("Missing continuation terminal");
       assert.equal(terminal.status, "completed");
     }).pipe(Effect.provide(layerTest)),
@@ -528,6 +572,7 @@ describe("AcpRegistryAdapterV2", () => {
     (runtimeMode) =>
       Effect.gen(function* () {
         const gate = makeProviderReplayGate(["wake", "reply"]);
+
         const session = yield* openClaudeReplaySession(
           [
             {
@@ -605,6 +650,7 @@ describe("AcpRegistryAdapterV2", () => {
           undefined,
           runtimeMode,
         );
+
         yield* session.runtime.startTurn(session.turnInput(1));
         assert.equal((yield* session.terminal).status, "completed");
         gate.release("wake");
@@ -612,12 +658,15 @@ describe("AcpRegistryAdapterV2", () => {
         assert.lengthOf(session.offers, 1, "a permission request must offer a continuation");
         yield* session.offers[0]!.dispatchIfCurrent!(Effect.void);
         yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
+
         if (runtimeMode === "approval-required") {
           const events = yield* session.until(
             (event) =>
               event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
           );
+
           const request = events.at(-1)!;
+
           if (request.type !== "runtime_request.updated") throw new Error("Missing approval");
           yield* TestClock.adjust("5 seconds");
           yield* session.runtime.respondToRuntimeRequest({
@@ -625,6 +674,7 @@ describe("AcpRegistryAdapterV2", () => {
             decision: "accept",
           });
         }
+
         // The model can be silent longer than the finalize debounce before it goes on.
         yield* TestClock.adjust("10 seconds");
         gate.release("reply");
@@ -647,6 +697,7 @@ describe("AcpRegistryAdapterV2", () => {
       code: -31001,
       errorMessage: "Rate limit exceeded for mistral (model: mistral-vibe-cli-latest).",
     });
+
     assert.deepEqual(acpRegistryPromptFailure("mistral-vibe", limit), {
       class: "usage_limit",
       message: limit.errorMessage,
@@ -658,6 +709,7 @@ describe("AcpRegistryAdapterV2", () => {
       acpRegistryPromptFailure("mistral-vibe", new Error("private defect")).message,
       "Provider turn failed.",
     );
+
     const rejected = acpRegistryPromptFailure(
       "any-agent",
       new EffectAcpErrors.AcpRequestError({
@@ -665,21 +717,25 @@ describe("AcpRegistryAdapterV2", () => {
         errorMessage: "Request rejected. api_key=private-key https://example.test/?token=secret",
       }),
     );
+
     assert.include(rejected.message, "Request rejected.");
     assert.notInclude(rejected.message, "private-key");
     assert.notInclude(rejected.message, "token=secret");
   });
 
   describe("the agent's own pickers", () => {
-    type Frame = Record<string, unknown>;
-    const outbound = (method: string, params: unknown = "<any>"): Frame => ({
+    type Frame = Schema.JsonObject;
+
+    const outbound = (method: string, params: Schema.Json = "<any>") => ({
       type: "expect_outbound",
       frame: { kind: "request", method, params },
     });
-    const answer = (method: string, result: unknown): Frame => ({
+
+    const answer = (method: string, result: Schema.Json) => ({
       type: "emit_inbound",
       frame: { kind: "response", method, result },
     });
+
     const permissionModeOption = (currentValue: string) => ({
       id: "permission-mode",
       name: "Permission mode",
@@ -690,13 +746,13 @@ describe("AcpRegistryAdapterV2", () => {
     });
 
     const openWithStoredPicks = Effect.fn("openWithStoredPicks")(function* (input: {
-      readonly setup: unknown;
+      readonly setup: Schema.JsonObject;
       readonly pickFrames: ReadonlyArray<Frame>;
       readonly agentId?: string;
       readonly customModels?: ReadonlyArray<string>;
       readonly storedModel?: string;
-      readonly storedModePick?: string;
-      readonly turnModels?: ReadonlyArray<string>;
+      readonly storedModePick?: string | undefined;
+      readonly turnModels?: ReadonlyArray<string> | undefined;
       readonly rejectedModel?: string;
       readonly storedOptions?: ReadonlyArray<{ readonly id: string; readonly value: string }>;
       readonly failsConfiguration?: boolean;
@@ -706,6 +762,7 @@ describe("AcpRegistryAdapterV2", () => {
       // Scope release gives the replay agent at most a second to exit, so the status
       // read below waits for the agent itself instead of racing its last write.
       const agentExits: Array<Effect.Effect<void>> = [];
+
       const childProcessSpawner = ChildProcessSpawner.make((command) =>
         spawner
           .spawn(command)
@@ -715,12 +772,17 @@ describe("AcpRegistryAdapterV2", () => {
             ),
           ),
       );
+
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const replayDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-acp-registry-stored-picks-",
       });
+
       const statusPath = path.join(replayDir, "status.json");
+
+      // SAFETY: decodeAcpReplayTranscript validates the fixture entries against the replay schema.
       const transcript = yield* decodeAcpReplayTranscript(
         {
           provider: ACP_REGISTRY_PROVIDER,
@@ -735,14 +797,16 @@ describe("AcpRegistryAdapterV2", () => {
               authMethods: [{ id: "test", name: "Test" }],
             }),
             outbound("session/new"),
-            answer("session/new", { sessionId: "agent-session", ...(input.setup as object) }),
+            answer("session/new", { sessionId: "agent-session", ...input.setup }),
             ...input.pickFrames,
           ] as never,
         },
         ACP_REGISTRY_PROVIDER,
       );
+
       const instanceId = ProviderInstanceId.make("acp-registry-stored-picks");
       let published: AcpRegistryLiveConfiguration | undefined;
+
       const adapter = yield* makeAcpRegistryAdapterV2({
         selfInvocation: yield* resolveSelfInvocation(),
         instanceId,
@@ -752,7 +816,7 @@ describe("AcpRegistryAdapterV2", () => {
           customModels: input.customModels ?? [],
         }),
         environment: {},
-        makeRuntime: makeAcpReplayRuntime({
+        makeRuntime: createAcpReplayRuntime({
           customModels: input.customModels,
           transcript,
           statusPath,
@@ -778,20 +842,27 @@ describe("AcpRegistryAdapterV2", () => {
           ),
         ),
       );
+
       const threadId = ThreadId.make("thread-acp-registry-stored-picks");
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "approval-required",
         interactionMode: "default",
         cwd: replayDir,
       });
-      const stored: ModelSelection = {
+
+      const storedDraft: Types.Mutable<ModelSelection> = {
         instanceId,
         model: input.storedModel ?? "default",
-        ...(input.storedModePick === undefined
-          ? {}
-          : { options: [{ id: ACP_SESSION_MODE_OPTION_ID, value: input.storedModePick }] }),
-        ...(input.storedOptions === undefined ? {} : { options: input.storedOptions }),
       };
+
+      if (input.storedModePick !== undefined) {
+        storedDraft.options = [{ id: ACP_SESSION_MODE_OPTION_ID, value: input.storedModePick }];
+      }
+
+      if (input.storedOptions !== undefined) storedDraft.options = input.storedOptions;
+      const stored: ModelSelection = storedDraft;
+
       const configurations: Array<AcpRegistryLiveConfiguration | undefined> = [];
       yield* Effect.gen(function* () {
         const runtime = yield* adapter.openSession({
@@ -800,22 +871,29 @@ describe("AcpRegistryAdapterV2", () => {
           modelSelection: stored,
           runtimePolicy,
         });
+
         configurations.push(published);
+
         if (input.turnModels === undefined) return;
+
         const providerThread = yield* runtime.ensureThread({
           threadId,
           modelSelection: stored,
           runtimePolicy,
         });
+
         const now = yield* DateTime.now;
         let current = stored;
+
         for (const [index, model] of input.turnModels.entries()) {
           const target: ModelSelection = { instanceId, model };
+
           const plan = yield* adapter.planSelectionTransition({
             current,
             target,
             sessionCapabilities: runtime.providerSession.capabilities,
           });
+
           assert.equal(plan.type, "apply_on_next_turn");
           yield* runtime.startTurn(
             makeTurnInput({
@@ -859,7 +937,8 @@ describe("AcpRegistryAdapterV2", () => {
         Effect.scoped,
       );
       yield* Effect.all(agentExits, { discard: true });
-      yield* makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
+      yield* createAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
+
       return { configurations };
     });
 
@@ -904,7 +983,8 @@ describe("AcpRegistryAdapterV2", () => {
         ? [{ group: "models", name: "Models", options: [{ value: "default", name: "Default" }] }]
         : [{ value: "auto", name: "Auto" }],
     });
-    const configOptionUpdate = (configOptions: ReadonlyArray<unknown>): Frame => ({
+
+    const configOptionUpdate = (configOptions: ReadonlyArray<Schema.Json>) => ({
       type: "emit_inbound",
       frame: {
         kind: "notification",
@@ -915,11 +995,13 @@ describe("AcpRegistryAdapterV2", () => {
         },
       },
     });
+
     const prompt = (...updates: ReadonlyArray<Frame>): ReadonlyArray<Frame> => [
       outbound("session/prompt"),
       ...updates,
       answer("session/prompt", { stopReason: "end_turn" }),
     ];
+
     const setModel = (modelId: string): ReadonlyArray<Frame> => [
       outbound("session/set_model", { sessionId: "agent-session", modelId }),
       answer("session/set_model", {}),
@@ -930,8 +1012,10 @@ describe("AcpRegistryAdapterV2", () => {
       () =>
         Effect.gen(function* () {
           const flatOption = (current: string) => modelOption("live-model", current);
+
           const groupedOption = (current: string) =>
             modelOption("replacement-model", current, true);
+
           const { configurations } = yield* openWithStoredPicks({
             setup: {
               models: {
@@ -1002,6 +1086,7 @@ describe("AcpRegistryAdapterV2", () => {
               ...prompt(),
             ],
           });
+
           assert.deepEqual(
             configurations.map((configuration) => ({
               models: configuration?.models.map((model) => model.id),
@@ -1037,6 +1122,7 @@ describe("AcpRegistryAdapterV2", () => {
             name: value,
           })),
         });
+
         const effort = (currentValue: string) => ({
           id: "reasoning_effort",
           name: "Reasoning effort",
@@ -1045,6 +1131,7 @@ describe("AcpRegistryAdapterV2", () => {
           currentValue,
           options: ["medium", "xhigh"].map((value) => ({ value, name: value })),
         });
+
         return openWithStoredPicks({
           agentId: "github-copilot-cli",
           setup: { configOptions: [copilotModel("claude-sonnet-5.5"), effort("medium")] },
@@ -1115,37 +1202,42 @@ describe("AcpRegistryAdapterV2", () => {
       (catalog) => {
         const duringTurn = catalog === "updated-config" || catalog === "removed-config";
         const duringConfiguration = catalog === "configuration-update";
+
         const changesOptions =
           duringConfiguration || catalog === "unavailable-before-configuration";
+
         const model = duringTurn || duringConfiguration ? "hermes" : "missing";
+
         const restrictedOption = {
           ...modelOption("model", "other"),
           options: [{ value: "other", name: "Other" }],
         };
+
+        const configOptions =
+          catalog === "legacy"
+            ? []
+            : [
+                {
+                  ...modelOption("model", "hermes"),
+                  options: [{ value: "hermes", name: "Hermes" }],
+                },
+                ...(changesOptions ? [permissionModeOption("ask")] : []),
+              ];
+
         return openWithStoredPicks({
-          setup: {
-            ...(catalog === "legacy" || catalog === "removed-config"
+          setup:
+            catalog === "legacy" || catalog === "removed-config"
               ? {
                   models: {
                     currentModelId: "other",
                     availableModels: [{ modelId: "other", name: "Other" }],
                   },
+                  configOptions,
                 }
-              : {}),
-            configOptions:
-              catalog === "legacy"
-                ? []
-                : [
-                    {
-                      ...modelOption("model", "hermes"),
-                      options: [{ value: "hermes", name: "Hermes" }],
-                    },
-                    ...(changesOptions ? [permissionModeOption("ask")] : []),
-                  ],
-          },
+              : { configOptions },
           storedModel: model,
-          ...(duringTurn ? { turnModels: [model, model] } : {}),
-          ...(changesOptions ? { storedModePick: "auto" } : {}),
+          turnModels: duringTurn ? [model, model] : undefined,
+          storedModePick: changesOptions ? "auto" : undefined,
           rejectedModel: model,
           pickFrames: duringTurn
             ? prompt(configOptionUpdate(catalog === "removed-config" ? [] : [restrictedOption]))
@@ -1208,6 +1300,7 @@ describe("AcpRegistryAdapterV2", () => {
             ...prompt(),
           ],
         });
+
         assert.deepEqual(
           configurations.map((configuration) => configuration?.currentModelId),
           ["hermes", "hermes", "hermes", "other", "other", "other", "other", "other"],
@@ -1221,6 +1314,7 @@ describe("AcpRegistryAdapterV2", () => {
           ...modelOption("model", currentValue),
           options: ["default", "named"].map((value) => ({ value, name: value })),
         });
+
         const thinking = {
           id: "thinking",
           name: "Thinking",
@@ -1229,6 +1323,7 @@ describe("AcpRegistryAdapterV2", () => {
           currentValue: "low",
           options: ["low", "high"].map((value) => ({ value, name: value })),
         };
+
         return openWithStoredPicks({
           setup: { configOptions: [sessionModel("default")] },
           storedModel: "named",
@@ -1263,6 +1358,7 @@ describe("AcpRegistryAdapterV2", () => {
         }).pipe(Effect.provide(layerTest));
       },
     );
+
     const modelOptions = [
       { id: "fast", name: "Fast", category: "model", type: "boolean", currentValue: false },
       {
@@ -1303,6 +1399,7 @@ describe("AcpRegistryAdapterV2", () => {
     it.effect("opens a model from the catalog by writing the first usable model select", () =>
       Effect.gen(function* () {
         const setup = { sessionId: "agent-session", configOptions: modelOptions };
+
         const catalog = acpRegistryProbeResult(ProviderInstanceId.make("acp-registry-mode-pick"), {
           sessionId: setup.sessionId,
           initializeResult: { protocolVersion: 1 },
@@ -1320,6 +1417,7 @@ describe("AcpRegistryAdapterV2", () => {
           },
           modelConfigId: "provider",
         });
+
         assert.deepEqual(catalog.models, [
           { id: "gateway", name: "Gateway", description: null },
           { id: "codex", name: "Codex", description: null },
@@ -1327,6 +1425,7 @@ describe("AcpRegistryAdapterV2", () => {
         assert.equal(catalog.currentModelId, "gateway");
         const model = catalog.models[1]?.id;
         assert.isDefined(model);
+
         const opened = yield* openWithStoredPicks({
           setup,
           pickFrames: [
@@ -1343,6 +1442,7 @@ describe("AcpRegistryAdapterV2", () => {
           ],
           storedModel: model,
         });
+
         assert.equal(opened.configurations.at(-1)?.currentModelId, "codex");
       }).pipe(Effect.provide(layerTest)),
     );
@@ -1352,11 +1452,12 @@ describe("AcpRegistryAdapterV2", () => {
   it.effect("launches Claude Agent on ACP v2 unless its instance environment decides", () =>
     Effect.gen(function* () {
       const launchSwitch = Effect.fn("launchSwitch")(function* (
-        config: Record<string, unknown>,
+        config: Schema.JsonObject,
         environment: NodeJS.ProcessEnv = {},
       ) {
         let launched: NodeJS.ProcessEnv | undefined;
         const instanceId = ProviderInstanceId.make("acp-registry-launch-environment");
+
         const adapter = yield* makeAcpRegistryAdapterV2({
           selfInvocation: yield* resolveSelfInvocation(),
           instanceId,
@@ -1367,6 +1468,7 @@ describe("AcpRegistryAdapterV2", () => {
             Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
               resolve: (_settings, _cwd, launchEnvironment) => {
                 launched = launchEnvironment;
+
                 return Effect.fail(
                   new AcpRegistrySupport.AcpRegistryError({
                     reason: "runner_unavailable",
@@ -1377,6 +1479,7 @@ describe("AcpRegistryAdapterV2", () => {
             }),
           ),
         );
+
         yield* adapter
           .openSession({
             threadId: ThreadId.make("thread-acp-registry-launch-environment"),
@@ -1389,6 +1492,7 @@ describe("AcpRegistryAdapterV2", () => {
             }),
           })
           .pipe(Effect.flip);
+
         return launched?.CLAUDE_AGENT_ACP_EXPERIMENTAL_V2;
       });
 
@@ -1405,6 +1509,7 @@ describe("AcpRegistryAdapterV2", () => {
         "0",
       );
       assert.isUndefined(yield* launchSwitch({ agentId: "gemini" }));
+
       const fallback = yield* openClaudeReplaySession(
         [
           ...claudeFrames.open,
@@ -1423,6 +1528,7 @@ describe("AcpRegistryAdapterV2", () => {
         undefined,
         false,
       );
+
       assert.isUndefined(
         fallback.runtime.hasPendingBackgroundWork,
         "an adapter without a continuation dispatcher must use ordinary prompt completion",
@@ -1438,6 +1544,7 @@ describe("AcpRegistryAdapterV2", () => {
         ),
       );
       const terminal = completed.at(-1)!;
+
       if (terminal.type !== "turn.terminal") throw new Error("Missing fallback terminal");
       assert.equal(terminal.status, "completed");
     }).pipe(Effect.provide(layerTest)),
@@ -1446,21 +1553,25 @@ describe("AcpRegistryAdapterV2", () => {
   // regression: #26695 cancelling a Copilot prompt kills its background agents
   it.effect("never steers Copilot by cancelling its prompt", () =>
     Effect.gen(function* () {
-      const steering = Effect.fn("steering")(function* (config: Record<string, unknown>) {
+      const steering = Effect.fn("steering")(function* (config: Schema.JsonObject) {
         const instanceId = ProviderInstanceId.make("acp-registry-steering");
+
         const adapter = yield* makeAcpRegistryAdapterV2({
           selfInvocation: yield* resolveSelfInvocation(),
           instanceId,
           settings: yield* decodeAcpRegistryAdapterSettings(config),
           environment: {},
         }).pipe(Effect.provide(layerInjectedRuntimeCatalog));
+
         const { turns } = yield* adapter.getCapabilities();
+
         return {
           supportsInterrupt: turns.supportsInterrupt,
           supportsActiveSteering: turns.supportsActiveSteering,
           supportsSteeringByInterruptRestart: turns.supportsSteeringByInterruptRestart,
         };
       });
+
       const copilot = {
         supportsInterrupt: true,
         supportsActiveSteering: false,
@@ -1482,18 +1593,22 @@ describe("AcpRegistryAdapterV2", () => {
   it.effect("gives HTTP-capable agents T3's MCP server over HTTP", () =>
     Effect.gen(function* () {
       const selfInvocation = yield* resolveSelfInvocation();
+
       const mockAgentPath = yield* (yield* Path.Path).fromFileUrl(
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
+
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       const endpoint = "http://127.0.0.1:43123/mcp";
+
       const sessionMcpServers = Effect.fn("sessionMcpServers")(function* (
-        config: Record<string, unknown>,
+        config: Schema.JsonObject,
         agentEnvironment: Record<string, string> = {},
       ) {
         const requests: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
         const instanceId = ProviderInstanceId.make("acp-registry-mcp-transport");
         const threadId = ThreadId.make("thread-acp-registry-mcp-transport");
+
         const mcpSession = {
           environmentId: EnvironmentId.make("environment-acp-registry-mcp-transport"),
           threadId,
@@ -1502,7 +1617,9 @@ describe("AcpRegistryAdapterV2", () => {
           endpoint,
           browserToolsAvailable: false,
         };
+
         yield* mcpSessions.set({ ...mcpSession, authorizationHeader: "Bearer opened-token" });
+
         const adapter = yield* makeAcpRegistryAdapterV2({
           selfInvocation,
           instanceId,
@@ -1529,23 +1646,28 @@ describe("AcpRegistryAdapterV2", () => {
             }),
           ),
         );
+
         const modelSelection = { instanceId, model: "default" } as const;
+
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: process.cwd(),
         });
+
         const runtime = yield* adapter.openSession({
           threadId,
           providerSessionId: ProviderSessionId.make("provider-session-acp-registry-mcp-transport"),
           modelSelection,
           runtimePolicy,
         });
+
         const providerThread = yield* runtime.ensureThread({
           threadId,
           modelSelection,
           runtimePolicy,
         });
+
         yield* mcpSessions.set({ ...mcpSession, authorizationHeader: "Bearer rotated-token" });
         yield* runtime.resumeThread({
           providerThread: {
@@ -1557,14 +1679,16 @@ describe("AcpRegistryAdapterV2", () => {
             },
           },
         });
+
         const sent = (method: string) => {
           const payload = requests.find((event) => event.method === method)?.payload;
-          return typeof payload === "object" && payload !== null
-            ? Reflect.get(payload, "mcpServers")
-            : undefined;
+
+          return Predicate.hasProperty(payload, "mcpServers") ? payload.mcpServers : undefined;
         };
+
         return { new: sent("session/new"), load: sent("session/load") };
       });
+
       const plainHttp = (authorization: string) => [
         {
           type: "http",
@@ -1573,6 +1697,7 @@ describe("AcpRegistryAdapterV2", () => {
           headers: [{ name: "Authorization", value: authorization }],
         },
       ];
+
       const http = (authorization: string) => [
         {
           type: "http",
@@ -1584,6 +1709,7 @@ describe("AcpRegistryAdapterV2", () => {
           ],
         },
       ];
+
       const stdio = (authorization: string) => [
         {
           name: "t3-code",
@@ -1619,12 +1745,14 @@ describe("AcpRegistryAdapterV2", () => {
       });
       // Local agy / antigravity commands defer optional tools through tool_call, as the Antigravity provider does.
       const agyStdio = stdio("Bearer opened-token");
+
       const expectedAgyStdio = [
         {
           ...agyStdio[0],
           env: [...agyStdio[0]!.env, { name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" }],
         },
       ];
+
       assert.deepEqual(
         (yield* sessionMcpServers({ source: "local", commandPath: "agy", commandArgs: ["acp"] }))
           .new,
@@ -1638,6 +1766,7 @@ describe("AcpRegistryAdapterV2", () => {
         })).new,
         expectedAgyStdio,
       );
+
       // Command Code cannot start the stdio bridge on Windows: it spawns MCP commands through
       // cmd.exe, which splits the unquoted T3 executable path at the space.
       const commandCode = {
@@ -1645,6 +1774,7 @@ describe("AcpRegistryAdapterV2", () => {
         commandPath: "C:\\tools\\cmdc.exe",
         commandArgs: ["acp"],
       };
+
       // Command Code is not Copilot: no deferred tool-exposure header.
       assert.deepEqual(yield* sessionMcpServers(commandCode, { T3_ACP_MCP_HTTP: "1" }), {
         new: plainHttp("Bearer opened-token"),
@@ -1668,9 +1798,11 @@ describe("AcpRegistryAdapterV2", () => {
   it.effect("the agent process env names the thread it serves", () =>
     Effect.gen(function* () {
       const selfInvocation = yield* resolveSelfInvocation();
+
       const mockAgentPath = yield* (yield* Path.Path).fromFileUrl(
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
+
       const endpoint = "http://127.0.0.1:43123/mcp";
       const instanceId = ProviderInstanceId.make("acp-registry-thread-env");
       const threadId = ThreadId.make("thread-acp-registry-thread-env");
@@ -1687,16 +1819,19 @@ describe("AcpRegistryAdapterV2", () => {
       // a process the agent starts (an MCP server, a shell tool) finds its own
       // T3 thread, the same way Claude and Codex sessions do.
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const spawnEnvironments: Array<Record<string, unknown> | undefined> = [];
+      const spawnEnvironments: Array<ChildProcess.StandardCommand["options"]["env"]> = [];
+
       const capturingSpawner = ChildProcessSpawner.make((command) =>
         Effect.sync(() => {
-          if (command._tag === "StandardCommand") spawnEnvironments.push(command.options.env);
+          if (ChildProcess.isStandardCommand(command)) spawnEnvironments.push(command.options.env);
         }).pipe(Effect.andThen(spawner.spawn(command))),
       );
+
       const withCapturedSpawns = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         effect.pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, capturingSpawner),
         );
+
       const adapter = yield* withCapturedSpawns(
         makeAcpRegistryAdapterV2({
           selfInvocation,
@@ -1719,12 +1854,15 @@ describe("AcpRegistryAdapterV2", () => {
           ),
         ),
       );
+
       const modelSelection = { instanceId, model: "default" } as const;
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: process.cwd(),
       });
+
       const runtime = yield* withCapturedSpawns(
         adapter.openSession({
           threadId,
@@ -1733,10 +1871,13 @@ describe("AcpRegistryAdapterV2", () => {
           runtimePolicy,
         }),
       );
+
       yield* withCapturedSpawns(runtime.ensureThread({ threadId, modelSelection, runtimePolicy }));
+
       const agentEnvironment = spawnEnvironments.find(
         (environment) => environment?.T3_ACP_SESSION_LIFECYCLE === "1",
       );
+
       assert.isDefined(agentEnvironment, "the agent itself must have been spawned");
       assert.equal(agentEnvironment?.T3CODE_THREAD_ID, "thread-acp-registry-thread-env");
       assert.equal(agentEnvironment?.T3_ACP_MCP_ENDPOINT, endpoint);
@@ -1752,6 +1893,7 @@ describe("AcpRegistryAdapterV2", () => {
           type: "text",
           text: buildRuntimeInstructions({ harness: "acpRegistry", model: "default" }),
         };
+
         const promptBlocks = (ordinal: number) => [
           {
             type: "text",
@@ -1765,19 +1907,23 @@ describe("AcpRegistryAdapterV2", () => {
           },
           ...(ordinal === 1 ? [runtimeInstructions] : []),
         ];
-        const echo = (messageId: string, content: ReadonlyArray<unknown>) =>
+
+        const echo = (messageId: string, content: ReadonlyArray<Schema.Json>) =>
           claudeFrames.update(CLAUDE_ROOT_SESSION, {
             sessionUpdate: "user_message",
             messageId,
             content,
           });
+
         const promptText = (ordinal: number) =>
           promptBlocks(ordinal)
             .map((block) => block.text)
             .join("\n");
+
         const frames = (ordinal: number) => {
           const [request, , acknowledgment] = claudeFrames.prompt(ordinal);
           const matching = echo(`echo-${ordinal}`, promptBlocks(ordinal));
+
           return [
             request,
             echo("different-blocks", [
@@ -1799,6 +1945,7 @@ describe("AcpRegistryAdapterV2", () => {
             claudeFrames.idle("end_turn"),
           ];
         };
+
         const session = yield* openClaudeReplaySession(
           [
             ...claudeFrames.open,
@@ -1810,23 +1957,28 @@ describe("AcpRegistryAdapterV2", () => {
           undefined,
           false,
         );
+
         for (const ordinal of [1, 2]) {
           yield* session.runtime.startTurn(session.turnInput(ordinal));
           const events = yield* session.until((event) => event.type === "turn.terminal");
+
           const messages = events.flatMap((event) =>
             event.type === "message.updated" && event.message.role === "user"
               ? [event.message]
               : [],
           );
+
           const items = events.flatMap((event) =>
             event.type === "turn_item.updated" && event.turnItem.type === "user_message"
               ? [event.turnItem]
               : [],
           );
+
           const expected = new Set([promptText(ordinal), "Continue the review."]);
           assert.deepEqual(new Set(messages.map((message) => message.text)), expected);
           assert.equal(new Set(messages.map((message) => message.id)).size, 3);
           assert.equal(new Set(items.map((item) => item.id)).size, 3);
+
           for (const id of ["different-blocks", "second-id", "unmatched"]) {
             assert.isTrue(
               items.some((item) => item.nativeItemRef?.nativeId?.endsWith(`:user:message:${id}`)),
@@ -1841,6 +1993,7 @@ describe("AcpRegistryAdapterV2", () => {
     Effect.gen(function* () {
       const gate = makeProviderReplayGate(["accepted", "child-output", "wake"]);
       const { update, idle, prompt } = claudeFrames;
+
       const session = yield* openClaudeReplaySession(
         [
           ...claudeFrames.open,
@@ -1933,46 +2086,58 @@ describe("AcpRegistryAdapterV2", () => {
         ],
         gate,
       );
+
       yield* session.runtime.startTurn(session.turnInput(1));
       const beforeAcceptance = yield* session.throughMarker("before acceptance");
       assert.isFalse(beforeAcceptance.some((event) => event.type === "turn.terminal"));
       gate.release("accepted");
       const foreground = yield* session.until((event) => event.type === "turn.terminal");
       const foregroundTerminal = foreground.at(-1)!;
+
       if (foregroundTerminal.type !== "turn.terminal")
         throw new Error("Missing foreground terminal");
       assert.equal(foregroundTerminal.status, "completed");
+
       const earlyResult = foreground.findLast(
         (event) => event.type === "subagent.updated" && event.subagent.status === "completed",
       );
+
       assert.isDefined(earlyResult, "a child can finish before its spawn acknowledgement");
+
       if (earlyResult?.type !== "subagent.updated") throw new Error("Missing early result");
       assert.equal(earlyResult.subagent.result, "First review result.");
+
       const earlyItem = foreground.findLast(
         (event) =>
           event.type === "turn_item.updated" &&
           event.turnItem.type === "subagent" &&
           event.turnItem.status === "completed",
       );
+
       if (earlyItem?.type !== "turn_item.updated" || earlyItem.turnItem.type !== "subagent")
         throw new Error("Missing early parent item");
       assert.equal(earlyItem.turnItem.result, "First review result.");
       assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
       gate.release("child-output");
       const childOutput = yield* session.throughMarker("child output");
+
       const message = childOutput.find(
         (event) =>
           event.type === "message.updated" && event.message.text === "Found the regression.",
       );
+
       assert.isDefined(message, "child output survives foreground completion");
+
       if (message?.type !== "message.updated") throw new Error("Missing child output");
       assert.notEqual(message.message.threadId, session.turnInput(1).threadId);
+
       const childThreads = childOutput.flatMap((event) =>
         event.type === "provider_thread.updated" &&
         event.providerThread.appThreadId === message.message.threadId
           ? [event.providerThread]
           : [],
       );
+
       assert.deepEqual(
         childThreads.map((thread) => thread.contextUsage),
         [
@@ -1991,8 +2156,10 @@ describe("AcpRegistryAdapterV2", () => {
         ),
       );
       const latestChild = childOutput.findLast((event) => event.type === "subagent.updated");
+
       if (latestChild?.type !== "subagent.updated") throw new Error("Missing current child result");
       assert.equal(latestChild.subagent.result, "Found the regression.");
+
       const rootItems = new Map(
         [...foreground, ...childOutput].flatMap((event) =>
           event.type === "turn_item.updated" &&
@@ -2001,6 +2168,7 @@ describe("AcpRegistryAdapterV2", () => {
             : [],
         ),
       );
+
       const generic = [...rootItems.values()].filter((item) => item.type === "dynamic_tool");
       assert.isFalse(
         generic.some((item) => item.nativeItemRef?.nativeId === "agent-1"),
@@ -2026,6 +2194,7 @@ describe("AcpRegistryAdapterV2", () => {
       yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
       const continuation = yield* session.until((event) => event.type === "turn.terminal");
       const terminal = continuation.at(-1)!;
+
       if (terminal.type !== "turn.terminal") throw new Error("Missing continuation terminal");
       assert.equal(
         terminal.status,
@@ -2046,6 +2215,7 @@ describe("AcpRegistryAdapterV2", () => {
   it.effect("settles Copilot's reply on assistant.idle while an async shell holds the prompt", () =>
     Effect.gen(function* () {
       const sessionId = "copilot-session";
+
       const sessionEvent = (type: string) => ({
         type: "emit_inbound",
         frame: {
@@ -2054,8 +2224,10 @@ describe("AcpRegistryAdapterV2", () => {
           params: { sessionId, type, data: {} },
         },
       });
-      const update = (sessionUpdate: Record<string, unknown>) =>
+
+      const update = (sessionUpdate: Schema.JsonObject) =>
         claudeFrames.update(sessionId, sessionUpdate);
+
       const session = yield* openClaudeReplaySession(
         [
           {
@@ -2116,6 +2288,7 @@ describe("AcpRegistryAdapterV2", () => {
         false,
         "github-copilot-cli",
       );
+
       yield* session.runtime.startTurn(session.turnInput(1));
       const stale = yield* session.throughMarker("after stale idle");
       assert.isFalse(stale.some((event) => event.type === "turn.terminal"));
@@ -2134,6 +2307,7 @@ describe("AcpRegistryAdapterV2", () => {
   it.effect("does not drop Copilot's root reply when a finished background agent wakes it", () =>
     Effect.gen(function* () {
       const sessionId = "copilot-session";
+
       const sessionEvent = (type: string) => ({
         type: "emit_inbound",
         frame: {
@@ -2142,8 +2316,10 @@ describe("AcpRegistryAdapterV2", () => {
           params: { sessionId, type, data: {} },
         },
       });
-      const update = (sessionUpdate: Record<string, unknown>) =>
+
+      const update = (sessionUpdate: Schema.JsonObject) =>
         claudeFrames.update(sessionId, sessionUpdate);
+
       const session = yield* openClaudeReplaySession(
         [
           {
@@ -2211,6 +2387,7 @@ describe("AcpRegistryAdapterV2", () => {
         true,
         "github-copilot-cli",
       );
+
       yield* session.runtime.startTurn(session.turnInput(1));
       const foreground = yield* session.throughMarker("after foreground idle");
       assert.isDefined(foreground.find((event) => event.type === "turn.terminal"));
@@ -2234,8 +2411,10 @@ describe("AcpRegistryAdapterV2", () => {
     Effect.gen(function* () {
       const gate = makeProviderReplayGate(["process-exit"]);
       const sessionId = "hermes-session";
-      const update = (sessionUpdate: Record<string, unknown>) =>
+
+      const update = (sessionUpdate: Schema.JsonObject) =>
         claudeFrames.update(sessionId, sessionUpdate);
+
       const session = yield* openClaudeReplaySession(
         [
           {
@@ -2292,6 +2471,7 @@ describe("AcpRegistryAdapterV2", () => {
         true,
         { source: "local", commandPath: launch.commandPath, commandArgs: launch.commandArgs },
       );
+
       yield* session.runtime.startTurn(session.turnInput(1));
       const foreground = yield* session.until((event) => event.type === "turn.terminal");
       assert.include(JSON.stringify(foreground.at(-1)), '"status":"completed"');
@@ -2310,21 +2490,26 @@ describe("AcpRegistryAdapterV2", () => {
   it.effect("protects Hermes background work when a wrapper launches it on replacement", () =>
     Effect.gen(function* () {
       const gate = makeProviderReplayGate(["process-exit"]);
+
       const request = (method: string) => ({
         type: "expect_outbound",
         frame: { kind: "request", method, params: "<any>" },
       });
-      const respond = (method: string, result: object) => ({
+
+      const respond = (method: string, result: Schema.JsonObject) => ({
         type: "emit_inbound",
         frame: { kind: "response", method, result },
       });
+
       const open = (sessionId: string, name: string) => [
         request("initialize"),
         respond("initialize", { protocolVersion: 1, agentInfo: { name, version: "1.0.0" } }),
         request("session/new"),
         respond("session/new", { sessionId }),
       ];
+
       const sessionId = "hermes-replacement";
+
       const session = yield* openClaudeReplaySession(
         open("initial-session", "generic-agent"),
         gate,
@@ -2343,13 +2528,16 @@ describe("AcpRegistryAdapterV2", () => {
           },
         ],
       );
+
       const { threadId, modelSelection, runtimePolicy } = session.turnInput(1);
+
       const replaceThread = {
         threadId,
         modelSelection,
         runtimePolicy,
         forceNewNativeThread: true,
       };
+
       const pendingWork = session.runtime.hasPendingBackgroundWork ?? Effect.succeed(false);
       assert.isFalse(yield* pendingWork);
       const providerThread = yield* session.runtime.ensureThread(replaceThread);
@@ -2369,7 +2557,8 @@ describe("AcpRegistryAdapterV2", () => {
   it.effect.each(["glob", "rg"])("keeps Copilot's MCP and %s identity", (toolName) =>
     Effect.gen(function* () {
       const sessionId = "copilot-session";
-      const executionStart = (data: Record<string, unknown>) => ({
+
+      const executionStart = (data: Schema.JsonObject) => ({
         type: "emit_inbound",
         frame: {
           kind: "notification",
@@ -2377,8 +2566,10 @@ describe("AcpRegistryAdapterV2", () => {
           params: { sessionId, type: "tool.execution_start", data },
         },
       });
-      const update = (sessionUpdate: Record<string, unknown>) =>
+
+      const update = (sessionUpdate: Schema.JsonObject) =>
         claudeFrames.update(sessionId, sessionUpdate);
+
       const session = yield* openClaudeReplaySession(
         [
           {
@@ -2444,8 +2635,10 @@ describe("AcpRegistryAdapterV2", () => {
         false,
         "github-copilot-cli",
       );
+
       yield* session.runtime.startTurn(session.turnInput(1));
       const events = yield* session.throughMarker("after tools");
+
       const lastItem = (nativeId: string) =>
         events
           .flatMap((event) =>
@@ -2455,6 +2648,7 @@ describe("AcpRegistryAdapterV2", () => {
               : [],
           )
           .at(-1);
+
       const mcp = lastItem("mcp-call");
       const search = lastItem("native-search");
       assert.deepEqual(
@@ -2473,8 +2667,10 @@ describe("AcpRegistryAdapterV2", () => {
   ] as const)("continues Claude's background $kind and preserves $status idle", (testCase) =>
     Effect.gen(function* () {
       const gate = makeProviderReplayGate(["wake", "stop-request", "refused-response"]);
+
       const method =
         testCase.kind === "approval" ? "session/request_permission" : "elicitation/create";
+
       const params =
         testCase.kind === "approval"
           ? {
@@ -2503,6 +2699,13 @@ describe("AcpRegistryAdapterV2", () => {
                 required: ["file"],
               },
             };
+
+      const idleUpdate = {
+        sessionUpdate: "state_update",
+        state: "idle",
+        stopReason: testCase.stopReason,
+      };
+
       const session = yield* openClaudeReplaySession(
         [
           ...claudeFrames.open,
@@ -2545,14 +2748,12 @@ describe("AcpRegistryAdapterV2", () => {
           },
           claudeFrames.childState(CLAUDE_ROOT_SESSION, "child-1", "idle"),
           ...claudeUnrelatedChildren,
-          claudeFrames.update(CLAUDE_ROOT_SESSION, {
-            sessionUpdate: "state_update",
-            state: "idle",
-            stopReason: testCase.stopReason,
-            ...(testCase.status === "failed"
-              ? { error: { code: -32603, message: "API Error: 529 overloaded" } }
-              : {}),
-          }),
+          claudeFrames.update(
+            CLAUDE_ROOT_SESSION,
+            testCase.status === "failed"
+              ? { ...idleUpdate, error: { code: -32603, message: "API Error: 529 overloaded" } }
+              : idleUpdate,
+          ),
           {
             type: "emit_inbound",
             label: "stop-request",
@@ -2575,6 +2776,7 @@ describe("AcpRegistryAdapterV2", () => {
         ],
         gate,
       );
+
       yield* session.runtime.startTurn(session.turnInput(1));
       assert.equal((yield* session.terminal).status, "completed");
       assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
@@ -2584,12 +2786,16 @@ describe("AcpRegistryAdapterV2", () => {
       assert.isDefined(offer.dispatchIfCurrent);
       yield* offer.dispatchIfCurrent!(Effect.void);
       yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
+
       const started = yield* session.until(
         (event) =>
           event.type === "provider_turn.updated" && event.providerTurn.status === "running",
       );
+
       const running = started.at(-1)!;
+
       if (running.type !== "provider_turn.updated") throw new Error("Missing active continuation");
+
       const closing = yield* session.runtime
         .interruptTurn({
           providerThread: session.providerThread,
@@ -2597,17 +2803,21 @@ describe("AcpRegistryAdapterV2", () => {
           requestRuntimeRestart: true,
         })
         .pipe(Effect.exit, Effect.forkScoped);
+
       yield* Effect.addFinalizer(() => Effect.sync(() => gate.releaseAll()));
+
       const seen = yield* session.until(
         (event) =>
           event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
       );
+
       assert.isFalse(
         seen.some(
           (event) => event.type === "turn_item.updated" && event.turnItem.type === "user_message",
         ),
       );
       const request = seen.at(-1)!;
+
       if (request.type !== "runtime_request.updated") throw new Error("Missing request");
       assert.isTrue(
         seen.some(
@@ -2629,11 +2839,13 @@ describe("AcpRegistryAdapterV2", () => {
       });
       const terminal = yield* session.terminal;
       assert.equal(terminal.status, testCase.status);
+
       if (terminal.status === "failed") {
         assert.include(terminal.failure?.message ?? "", "529 overloaded");
         assert.isUndefined(terminal.childTurnsContinue);
         assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
       }
+
       gate.release("stop-request");
       yield* Queue.take(session.offered);
       yield* session.runtime.interruptTurn({
@@ -2655,6 +2867,7 @@ describe("AcpRegistryAdapterV2", () => {
   it.effect("retains streamed child tool output through the generic Devin route", () =>
     Effect.gen(function* () {
       const { update } = claudeFrames;
+
       const session = yield* openClaudeReplaySession(
         [
           ...claudeFrames.open,
@@ -2681,19 +2894,26 @@ describe("AcpRegistryAdapterV2", () => {
             status: "in_progress",
             _meta: { "cognition.ai/subagent_started": { agentId: "child-1", task: "Review" } },
           }),
-          ...[CLAUDE_ROOT_SESSION, "child-1"].map((sessionId) =>
-            update(sessionId, {
+          ...[CLAUDE_ROOT_SESSION, "child-1"].map((sessionId) => {
+            const sharedToolUpdate = {
               sessionUpdate: "tool_call_update",
               toolCallId: "shared-tool",
               title: "Read package",
               kind: "execute",
               status: "in_progress",
               rawInput: { command: "cat package.json" },
-              ...(sessionId === "child-1"
-                ? { content: [{ type: "content", content: { type: "text", text: "one" } }] }
-                : {}),
-            }),
-          ),
+            };
+
+            return update(
+              sessionId,
+              sessionId === "child-1"
+                ? {
+                    ...sharedToolUpdate,
+                    content: [{ type: "content", content: { type: "text", text: "one" } }],
+                  }
+                : sharedToolUpdate,
+            );
+          }),
           update("child-1", {
             sessionUpdate: "tool_call_content_chunk",
             toolCallId: "shared-tool",
@@ -2743,15 +2963,19 @@ describe("AcpRegistryAdapterV2", () => {
         false,
         "devin",
       );
+
       yield* session.runtime.startTurn(session.turnInput(1));
       const events = yield* session.throughMarker("tools complete");
       const child = events.find((event) => event.type === "subagent.updated");
+
       if (child?.type !== "subagent.updated") throw new Error("Missing child");
+
       const tools = events.flatMap((event) =>
         event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool"
           ? [event.turnItem]
           : [],
       );
+
       const childTools = tools.filter((item) => item.threadId === child.subagent.childThreadId);
       assert.deepEqual(
         childTools.map((item) => item.output),
@@ -2771,6 +2995,7 @@ describe("AcpRegistryAdapterV2", () => {
       assert.equal(childTools.at(-1)?.nativeItemRef?.nativeId, "child-1:tool:shared-tool");
       assert.equal(childTools.at(-1)?.status, "completed");
       assert.deepEqual(childTools.at(-1)?.input, { command: "cat package.json" });
+
       const parentTools = events.flatMap((event) =>
         event.type === "turn_item.updated" &&
         event.turnItem.type === "command_execution" &&
@@ -2779,6 +3004,7 @@ describe("AcpRegistryAdapterV2", () => {
           ? [event.turnItem]
           : [],
       );
+
       assert.lengthOf(parentTools, 1);
       assert.isUndefined(parentTools[0]?.output);
       assert.isFalse(
@@ -2793,6 +3019,7 @@ describe("AcpRegistryAdapterV2", () => {
     Effect.gen(function* () {
       const { update } = claudeFrames;
       const text = (value: string) => [{ type: "content", content: { type: "text", text: value } }];
+
       const session = yield* openClaudeReplaySession([
         ...claudeFrames.open,
         ...claudeFrames.prompt(1),
@@ -2833,8 +3060,10 @@ describe("AcpRegistryAdapterV2", () => {
         claudeFrames.closeRequest,
         claudeFrames.closed,
       ]);
+
       yield* session.runtime.startTurn(session.turnInput(1));
       const events = yield* session.throughMarker("tools complete");
+
       const outputs = events.flatMap((event) =>
         event.type === "turn_item.updated" &&
         event.turnItem.nativeItemRef?.nativeId === "root-tool" &&
@@ -2842,6 +3071,7 @@ describe("AcpRegistryAdapterV2", () => {
           ? [event.turnItem.output]
           : [],
       );
+
       assert.deepEqual(outputs, [
         text("one"),
         text("onetwo"),
@@ -2926,24 +3156,32 @@ describe("AcpRegistryAdapterV2", () => {
         false,
         "devin",
       );
+
       yield* session.runtime.startTurn(session.turnInput(1)).pipe(Effect.forkScoped);
+
       const seen = yield* session.until(
         (event) =>
           event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
       );
+
       const request = seen.at(-1)!;
+
       if (request.type !== "runtime_request.updated") throw new Error("Missing request");
       yield* session.runtime.respondToRuntimeRequest({
         requestId: request.runtimeRequest.id,
         decision: "accept",
       });
       let answer: unknown;
+
       while (answer === undefined) {
+        // SAFETY: outgoing holds parsed JSON-RPC frames the adapter wrote; every field read is optional.
         const frame = (yield* Queue.take(session.outgoing)) as {
           readonly result?: { readonly outcome?: { readonly optionId?: string } };
         };
+
         answer = frame.result?.outcome;
       }
+
       assert.deepEqual(answer, { outcome: "selected", optionId: "plan_accept_edits" });
       assert.equal((yield* session.terminal).status, "completed");
     }).pipe(Effect.provide(layerTest), Effect.scoped),
@@ -2987,12 +3225,15 @@ describe("AcpRegistryAdapterV2", () => {
         false,
         { source: "local", commandPath: "/opt/glm/bin/glm" },
       );
+
       yield* session.runtime.startTurn(session.turnInput(1)).pipe(Effect.forkScoped);
       const events = yield* session.until((event) => event.type === "turn.terminal");
+
       const completed = events.findLast(
         (event) =>
           event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
       );
+
       assert.deepEqual(
         completed?.type === "provider_turn.updated" ? completed.providerTurn.turnTokenUsage : null,
         {
@@ -3004,6 +3245,7 @@ describe("AcpRegistryAdapterV2", () => {
         },
       );
       const terminal = events.at(-1)!;
+
       if (terminal.type !== "turn.terminal") throw new Error("Missing terminal");
       assert.equal(terminal.status, "completed");
     }).pipe(Effect.provide(layerTest), Effect.scoped),
@@ -3056,11 +3298,14 @@ describe("AcpRegistryAdapterV2", () => {
         false,
         { source: "local", commandPath: "/opt/vibe/bin/vibe-acp" },
       );
+
       yield* session.runtime.startTurn(session.turnInput(1));
       const events = yield* session.throughMarker("retry noticed");
+
       const retry = events.find(
         (event) => event.type === "turn_item.updated" && event.turnItem.type === "error",
       );
+
       if (retry?.type !== "turn_item.updated" || retry.turnItem.type !== "error")
         throw new Error("Missing provider retry item");
       assert.equal(retry.turnItem.title, "Provider retry");
@@ -3074,6 +3319,7 @@ describe("AcpRegistryAdapterV2", () => {
   it.effect("keeps stopped child tools interrupted when a late output chunk arrives", () =>
     Effect.gen(function* () {
       const { update } = claudeFrames;
+
       const session = yield* openClaudeReplaySession(
         [
           ...claudeFrames.open.map((entry) =>
@@ -3148,26 +3394,33 @@ describe("AcpRegistryAdapterV2", () => {
         false,
         "devin",
       );
+
       const starting = yield* session.runtime
         .startTurn(session.turnInput(1))
         .pipe(Effect.forkScoped);
+
       const started = yield* session.throughMarker("before cancel");
       const running = started.findLast((event) => event.type === "provider_turn.updated");
+
       if (running?.type !== "provider_turn.updated") throw new Error("Missing active turn");
+
       const closing = yield* session.runtime
         .interruptTurn({
           providerThread: session.providerThread,
           providerTurnId: running.providerTurn.id,
         })
         .pipe(Effect.forkScoped);
+
       const events = yield* session.throughMarker("late output");
       yield* Fiber.join(closing);
       yield* Fiber.join(starting);
+
       const tools = events.flatMap((event) =>
         event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool"
           ? [event.turnItem]
           : [],
       );
+
       assert.deepEqual(
         tools.map((item) => item.status),
         ["interrupted", "interrupted", "interrupted"],
@@ -3181,6 +3434,7 @@ describe("AcpRegistryAdapterV2", () => {
   it.effect("keeps native child tools interrupted after idle and late output", () =>
     Effect.gen(function* () {
       const { update, childState } = claudeFrames;
+
       const session = yield* openClaudeReplaySession([
         ...claudeFrames.open,
         ...claudeFrames.prompt(1),
@@ -3201,13 +3455,16 @@ describe("AcpRegistryAdapterV2", () => {
         claudeFrames.closeRequest,
         claudeFrames.closed,
       ]);
+
       yield* session.runtime.startTurn(session.turnInput(1));
       const events = yield* session.throughMarker("late native output");
+
       const tools = events.flatMap((event) =>
         event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool"
           ? [event.turnItem]
           : [],
       );
+
       assert.deepEqual(
         tools.map((tool) => tool.status),
         ["running", "interrupted", "interrupted"],
@@ -3224,6 +3481,7 @@ describe("AcpRegistryAdapterV2", () => {
       Effect.gen(function* () {
         const { update, childState, idle, prompt } = claudeFrames;
         const gate = makeProviderReplayGate(["nested-output", "nested-idle"]);
+
         const session = yield* openClaudeReplaySession(
           [
             ...claudeFrames.open,
@@ -3359,14 +3617,17 @@ describe("AcpRegistryAdapterV2", () => {
           ],
           gate,
         );
+
         yield* session.runtime.startTurn(session.turnInput(1));
         const settled = yield* session.terminal;
         assert.equal(settled.status, stopReason === "error" ? "failed" : "completed");
+
         if (settled.status === "failed") assert.isTrue(settled.childTurnsContinue);
         yield* session.runtime.startTurn(session.turnInput(2));
         const resumed = yield* session.throughMarker("resumed");
         const row = resumed.find((event) => event.type === "subagent.updated");
         assert.isDefined(row);
+
         if (row?.type !== "subagent.updated") throw new Error("Missing resumed child");
         assert.equal(row.subagent.runId, session.turnInput(2).runId);
         assert.equal(
@@ -3385,12 +3646,14 @@ describe("AcpRegistryAdapterV2", () => {
           1,
           "child resume prompts remain visible once",
         );
+
         const openTools = resumed.filter(
           (event) =>
             event.type === "turn_item.updated" &&
             event.turnItem.type === "dynamic_tool" &&
             event.turnItem.status === "running",
         );
+
         assert.lengthOf(openTools, 1, "handoff announces each open child tool once");
         const foreground = yield* session.until((event) => event.type === "turn.terminal");
         assert.isTrue(
@@ -3408,16 +3671,21 @@ describe("AcpRegistryAdapterV2", () => {
         yield* session.runtime.startTurn(session.turnInput(3, { continuation: true }));
         const continued = yield* session.until((event) => event.type === "turn.terminal");
         const terminal = continued.at(-1)!;
+
         if (terminal.type !== "turn.terminal") throw new Error("Missing continuation terminal");
         assert.equal(terminal.status, "completed");
         const nested = [...childOutput, ...continued];
+
         const messages = nested.filter(
           (event) => event.type === "message.updated" && event.message.text === "Nested output",
         );
+
         assert.lengthOf(messages, 1);
+
         if (messages[0]?.type === "message.updated") {
           assert.equal(messages[0].message.threadId, row.subagent.childThreadId);
         }
+
         const nestedTool = nested.findLast(
           (event) =>
             event.type === "turn_item.updated" &&
@@ -3425,13 +3693,17 @@ describe("AcpRegistryAdapterV2", () => {
             event.turnItem.nativeItemRef?.nativeId ===
               "agent-1:session:grandchild:tool:nested-tool",
         );
+
         assert.isDefined(nestedTool);
+
         if (nestedTool?.type === "turn_item.updated") {
           assert.equal(nestedTool.turnItem.threadId, row.subagent.childThreadId);
+
           if (nestedTool.turnItem.type === "dynamic_tool") {
             assert.deepEqual(nestedTool.turnItem.input, { command: "cat nested/package.json" });
             assert.equal(nestedTool.turnItem.status, "completed");
           }
+
           const toolUpdates = nested.flatMap((event) =>
             event.type === "turn_item.updated" &&
             event.turnItem.type === "dynamic_tool" &&
@@ -3439,6 +3711,7 @@ describe("AcpRegistryAdapterV2", () => {
               ? [event.turnItem]
               : [],
           );
+
           assert.deepEqual(
             toolUpdates.map((item) => item.output),
             [
@@ -3449,6 +3722,7 @@ describe("AcpRegistryAdapterV2", () => {
             ],
           );
         }
+
         assert.isFalse(
           nested.some(
             (event) =>
@@ -3481,6 +3755,7 @@ describe("AcpRegistryAdapterV2", () => {
         assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
         assert.lengthOf(session.offers, 1, "nested frames make progress in one continuation");
         const firstResult = finished.findLast((event) => event.type === "subagent.updated");
+
         if (firstResult?.type !== "subagent.updated")
           throw new Error("Missing first review result");
         assert.equal(
@@ -3491,14 +3766,17 @@ describe("AcpRegistryAdapterV2", () => {
         yield* session.runtime.startTurn(session.turnInput(4));
         const reviewed = yield* session.until((event) => event.type === "turn.terminal");
         const currentResult = reviewed.findLast((event) => event.type === "subagent.updated");
+
         if (currentResult?.type !== "subagent.updated")
           throw new Error("Missing second review result");
         assert.equal(currentResult.subagent.id, row.subagent.id);
         assert.equal(currentResult.subagent.childThreadId, row.subagent.childThreadId);
         assert.equal(currentResult.subagent.result, "The fix is correct.");
+
         const currentItem = reviewed.findLast(
           (event) => event.type === "turn_item.updated" && event.turnItem.type === "subagent",
         );
+
         if (currentItem?.type !== "turn_item.updated" || currentItem.turnItem.type !== "subagent")
           throw new Error("Missing current parent item");
         assert.equal(currentItem.turnItem.result, "The fix is correct.");
@@ -3517,12 +3795,14 @@ describe("AcpRegistryAdapterV2", () => {
   it.effect("writes a child's coalesced text before a restart resets it", () =>
     Effect.gen(function* () {
       const { update, childState, idle, prompt } = claudeFrames;
+
       const reply = (text: string) =>
         update("child-1", {
           sessionUpdate: "agent_message_chunk",
           messageId: "reply",
           content: { type: "text", text },
         });
+
       const session = yield* openClaudeReplaySession([
         ...claudeFrames.open,
         ...prompt(1),
@@ -3537,6 +3817,7 @@ describe("AcpRegistryAdapterV2", () => {
         claudeFrames.closeRequest,
         claudeFrames.closed,
       ]);
+
       yield* session.runtime.startTurn(session.turnInput(1));
       const events = yield* session.until((event) => event.type === "turn.terminal");
       assert.isTrue(
@@ -3558,6 +3839,7 @@ describe("AcpRegistryAdapterV2", () => {
         ...claudeChild,
         claudeMarker("child ready"),
       ]);
+
       yield* session.runtime.startTurn(session.turnInput(1));
       yield* session.throughMarker("child ready");
       yield* session.terminate();
@@ -3565,6 +3847,7 @@ describe("AcpRegistryAdapterV2", () => {
       assert.equal(terminal.status, "failed");
       assert.equal(terminal.failure?.class, "transport_error");
       assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+
       const settled = yield* openClaudeReplaySession([
         ...claudeFrames.open,
         ...claudeFrames.prompt(1),
@@ -3581,9 +3864,11 @@ describe("AcpRegistryAdapterV2", () => {
         claudeFrames.childState(CLAUDE_ROOT_SESSION, "child-1", "idle"),
         claudeFrames.idle("end_turn"),
       ]);
+
       yield* settled.runtime.startTurn(settled.turnInput(1));
       const foreground = yield* settled.until((event) => event.type === "turn.terminal");
       const completed = foreground.at(-1)!;
+
       if (completed.type !== "turn.terminal") throw new Error("Missing settled root terminal");
       assert.equal(completed.status, "completed");
       assert.isTrue(yield* settled.runtime.hasPendingBackgroundWork!);
@@ -3592,22 +3877,26 @@ describe("AcpRegistryAdapterV2", () => {
         yield* settled.runtime.hasPendingBackgroundWork!,
         "exit releases visible owners held open by nested work",
       );
+
       const exited = yield* settled.until(
         (event) =>
           event.type === "turn_item.updated" &&
           event.turnItem.type === "subagent" &&
           event.turnItem.status === "failed",
       );
+
       assert.isTrue(
         exited.some(
           (event) => event.type === "subagent.updated" && event.subagent.status === "failed",
         ),
       );
+
       const items = new Map(
         [...foreground, ...exited].flatMap((event) =>
           event.type === "turn_item.updated" ? [[event.turnItem.id, event.turnItem] as const] : [],
         ),
       );
+
       assert.deepEqual(pendingBackgroundTurnItems({ turnItems: [...items.values()] }), []);
       assert.isTrue(
         exited.some(
@@ -3628,6 +3917,7 @@ describe("AcpRegistryAdapterV2", () => {
     ({ stopReason, childUpdate }) =>
       Effect.gen(function* () {
         const { update, idle, prompt } = claudeFrames;
+
         const session = yield* openClaudeReplaySession([
           ...claudeFrames.open,
           ...prompt(1),
@@ -3651,13 +3941,16 @@ describe("AcpRegistryAdapterV2", () => {
               }),
           idle(stopReason),
         ]);
+
         yield* session.runtime.startTurn(session.turnInput(1));
         const events = yield* session.until((event) => event.type === "turn.terminal");
         const terminal = events.at(-1)!;
+
         if (terminal.type !== "turn.terminal") throw new Error("Missing root terminal");
         assert.equal(terminal.status, "failed");
         assert.equal(terminal.failure?.code, stopReason);
         const child = events.findLast((event) => event.type === "subagent.updated");
+
         if (child?.type !== "subagent.updated") throw new Error("Missing child update");
         assert.equal(child.subagent.status, "failed");
         assert.isNotNull(child.subagent.result, "the child shows why it stopped");
@@ -3670,10 +3963,12 @@ describe("AcpRegistryAdapterV2", () => {
           ),
           "the child's conversation has no reply it didn't send",
         );
+
         const tool = events.findLast(
           (event) =>
             event.type === "turn_item.updated" && event.turnItem.type === "command_execution",
         );
+
         if (tool?.type !== "turn_item.updated") throw new Error("Missing tool update");
         assert.equal(tool.turnItem.status, "failed");
       }).pipe(Effect.provide(layerTest), Effect.scoped),
@@ -3682,6 +3977,7 @@ describe("AcpRegistryAdapterV2", () => {
   it.effect("keeps Claude activity after a refused Stop and closes it on retry", () =>
     Effect.gen(function* () {
       const gate = makeProviderReplayGate(["close-response", "queued-close-response"]);
+
       const session = yield* openClaudeReplaySession(
         [
           ...claudeFrames.open,
@@ -3714,18 +4010,23 @@ describe("AcpRegistryAdapterV2", () => {
         ],
         gate,
       );
+
       yield* session.runtime.startTurn(session.turnInput(1));
       const started = yield* session.throughMarker("before Stop");
       const running = started.findLast((event) => event.type === "provider_turn.updated");
+
       if (running?.type !== "provider_turn.updated") throw new Error("Missing active turn");
+
       const stop = {
         providerThread: session.providerThread,
         providerTurnId: running.providerTurn.id,
         requestRuntimeRestart: true,
       };
+
       const closing = yield* session.runtime
         .interruptTurn(stop)
         .pipe(Effect.exit, Effect.forkScoped);
+
       yield* Effect.addFinalizer(() => Effect.sync(() => gate.releaseAll()));
       const idle = yield* session.throughMarker("idle during close");
       gate.release("close-response");
@@ -3738,6 +4039,7 @@ describe("AcpRegistryAdapterV2", () => {
         "idle during a refused close must settle the foreground turn",
       );
       const result = idle.findLast((event) => event.type === "subagent.updated");
+
       if (result?.type !== "subagent.updated") throw new Error("Missing child close-time result");
       assert.equal(result.subagent.status, "completed");
       assert.equal(result.subagent.result, "Finished during close.");
@@ -3745,6 +4047,7 @@ describe("AcpRegistryAdapterV2", () => {
       yield* session.runtime.startTurn(session.turnInput(2));
       const retry = yield* session.throughMarker("before retry");
       const retryRunning = retry.findLast((event) => event.type === "provider_turn.updated");
+
       if (retryRunning?.type !== "provider_turn.updated")
         throw new Error("Missing active retry turn");
       yield* session.runtime.interruptTurn({
@@ -3775,11 +4078,14 @@ describe("AcpRegistryAdapterV2", () => {
         ],
         gate,
       );
+
       yield* queued.runtime.startTurn(queued.turnInput(3));
       const pending = yield* queued.throughMarker("before queued Stop");
       const queuedRunning = pending.findLast((event) => event.type === "provider_turn.updated");
+
       if (queuedRunning?.type !== "provider_turn.updated")
         throw new Error("Missing queued provider turn");
+
       const queuedClosing = yield* queued.runtime
         .interruptTurn({
           providerThread: queued.providerThread,
@@ -3787,6 +4093,7 @@ describe("AcpRegistryAdapterV2", () => {
           requestRuntimeRestart: true,
         })
         .pipe(Effect.forkScoped);
+
       const queuedTerminal = yield* queued.terminal;
       gate.release("queued-close-response");
       yield* Fiber.join(queuedClosing);
@@ -3854,17 +4161,21 @@ describe("AcpRegistryAdapterV2", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const replayDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-copilot-lost-" });
+
       const scriptPath = yield* path.fromFileUrl(
         new URL("../../../scripts/acp-replay-agent.ts", import.meta.url),
       );
-      const request = (method: string, params: unknown = "<any>") => ({
+
+      const request = (method: string, params: Schema.Json = "<any>") => ({
         type: "expect_outbound",
         frame: { kind: "request", method, params },
       });
-      const respond = (method: string, response: object) => ({
+
+      const respond = (method: string, response: Schema.JsonObject) => ({
         type: "emit_inbound",
         frame: { kind: "response", method, ...response },
       });
+
       const start = (sessionId: string) => [
         request("initialize"),
         respond("initialize", {
@@ -3873,15 +4184,18 @@ describe("AcpRegistryAdapterV2", () => {
         request("session/new"),
         respond("session/new", { result: { sessionId } }),
       ];
+
       const failedPrompt = [
         ...start("copilot-session"),
         request("session/prompt"),
         respond("session/prompt", { error }),
       ];
+
       const completedPrompt = [
         request("session/prompt"),
         respond("session/prompt", { result: { stopReason: "end_turn" } }),
       ];
+
       const processes = restarts
         ? [
             failedPrompt,
@@ -3897,8 +4211,10 @@ describe("AcpRegistryAdapterV2", () => {
             ],
           ]
         : [[...failedPrompt, ...completedPrompt]];
+
       let spawned = 0;
       const instanceId = ProviderInstanceId.make("copilot-lost-session");
+
       const adapter = yield* makeAcpRegistryAdapterV2({
         selfInvocation: yield* resolveSelfInvocation(),
         instanceId,
@@ -3907,6 +4223,8 @@ describe("AcpRegistryAdapterV2", () => {
         makeRuntime: (runtimeInput) =>
           Effect.gen(function* () {
             const index = spawned++;
+
+            // SAFETY: decodeAcpReplayTranscript validates the fixture entries against the replay schema.
             const transcript = yield* decodeAcpReplayTranscript(
               {
                 provider: ACP_REGISTRY_PROVIDER,
@@ -3917,7 +4235,8 @@ describe("AcpRegistryAdapterV2", () => {
               },
               ACP_REGISTRY_PROVIDER,
             ).pipe(Effect.orDie);
-            return yield* makeAcpReplayRuntime({
+
+            return yield* createAcpReplayRuntime({
               transcript,
               statusPath: path.join(replayDir, `status-${index}.json`),
               scriptPath,
@@ -3926,25 +4245,31 @@ describe("AcpRegistryAdapterV2", () => {
             })(runtimeInput);
           }),
       }).pipe(Effect.provide(layerInjectedRuntimeCatalog));
+
       const threadId = ThreadId.make("thread-copilot-lost-session");
       const modelSelection = { instanceId, model: "default" } as const;
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "approval-required",
         interactionMode: "default",
         cwd: replayDir,
       });
+
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("session-copilot-lost-session"),
         modelSelection,
         runtimePolicy,
       });
+
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
       });
+
       const now = yield* DateTime.now;
+
       const runTurn = (ordinal: number) =>
         runtime
           .startTurn(
@@ -3960,6 +4285,7 @@ describe("AcpRegistryAdapterV2", () => {
             ),
             Effect.map(([terminal]) => terminal?.status),
           );
+
       assert.equal(yield* runTurn(1), "failed");
       assert.equal(yield* runTurn(2), "completed");
       assert.equal(spawned, restarts ? 2 : 1);

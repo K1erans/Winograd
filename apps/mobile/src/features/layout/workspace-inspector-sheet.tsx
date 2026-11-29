@@ -21,6 +21,7 @@ export function WorkspaceInspectorSheet(props: {
   readonly content: InspectorContent | undefined;
 }) {
   const insets = useSafeAreaInsets();
+
   // Stays mounted until the sheet has finished closing, so it doesn't empty as it slides away.
   // Each opening gets a fresh native sheet, even one that starts while the last is closing.
   const [presented, setPresented] = useState({
@@ -28,6 +29,7 @@ export function WorkspaceInspectorSheet(props: {
     mounted: props.open,
     session: 0,
   });
+
   if (presented.open !== props.open) {
     setPresented({
       open: props.open,
@@ -35,18 +37,23 @@ export function WorkspaceInspectorSheet(props: {
       session: props.open ? presented.session + 1 : presented.session,
     });
   }
+
   const afterClose = useRef<(() => void) | null>(null);
+
   const closed = () => {
     setPresented((current) => ({ ...current, mounted: false }));
     const then = afterClose.current;
     afterClose.current = null;
     then?.();
   };
+
   const close = (then?: () => void) => {
     afterClose.current = then ?? null;
     props.onClose();
   };
+
   if (!presented.mounted) return null;
+
   return (
     <PaneSheet
       key={presented.session}

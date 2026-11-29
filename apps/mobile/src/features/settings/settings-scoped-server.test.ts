@@ -1,7 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
-  type EnvironmentId,
-  type ProjectId,
+  EnvironmentId,
+  ProjectId,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -15,10 +15,10 @@ import {
   uniformMobileSetting,
 } from "./settings-scoped-server";
 
-const firstId = "first" as EnvironmentId;
-const secondId = "second" as EnvironmentId;
-const firstProject = "first-project" as ProjectId;
-const secondProject = "second-project" as ProjectId;
+const firstId = EnvironmentId.make("first");
+const secondId = EnvironmentId.make("second");
+const firstProject = ProjectId.make("first-project");
+const secondProject = ProjectId.make("second-project");
 
 describe("mobile usage-limit settings across environments", () => {
   it.each(["autoResumeLimitedThreads", "snoozeLimitedThreads"] as const)(
@@ -38,6 +38,7 @@ describe("mobile usage-limit settings across environments", () => {
         { environmentId: firstId, patch: { [key]: true } },
         { environmentId: secondId, patch: { [key]: true } },
       ]);
+
       const updatedTargets = targets.map((target) => ({
         ...target,
         settings: {
@@ -48,6 +49,7 @@ describe("mobile usage-limit settings across environments", () => {
             ] ?? target.settings[key],
         },
       }));
+
       expect(uniformMobileSetting(updatedTargets, key)).toBe(true);
       expect(uniformMobileSetting(targets.slice(0, 1), key)).toBe(true);
       expect(uniformMobileSetting(targets.slice(1), key)).toBe(false);
@@ -57,6 +59,7 @@ describe("mobile usage-limit settings across environments", () => {
 });
 
 function environment(environmentId: EnvironmentId, settings: ServerSettings): SettingsTarget {
+  // SAFETY: settings scoping only reads the environment id, settings and capabilities.
   return {
     environmentId,
     serverConfig: {
@@ -73,11 +76,13 @@ describe("mobile project settings scope", () => {
       responseStreamingMode: "paragraph",
       projectSettingsOverrides: { [firstProject]: { defaultAutoPull: true } },
     };
+
     const secondSettings: ServerSettings = {
       ...DEFAULT_SERVER_SETTINGS,
       responseStreamingMode: "turn",
       projectSettingsOverrides: {},
     };
+
     const targets = resolveMobileSettingsTargets(
       [environment(firstId, firstSettings), environment(secondId, secondSettings)],
       [
@@ -89,6 +94,7 @@ describe("mobile project settings scope", () => {
     const writes = planMobileScopedSettingsPatch(targets, true, {
       responseStreamingMode: "turn",
     });
+
     expect(writes).toEqual([
       {
         environmentId: firstId,
@@ -114,10 +120,12 @@ describe("mobile project settings scope", () => {
         [firstProject]: { defaultThreadEnvMode: "worktree", defaultAutoPull: true },
       },
     };
+
     const targets = resolveMobileSettingsTargets(
       [environment(firstId, settings)],
       [{ environmentId: firstId, id: firstProject }],
     );
+
     expect(planMobileScopedSettingsPatch(targets, true, { defaultThreadEnvMode: null })).toEqual([
       {
         environmentId: firstId,
@@ -147,6 +155,7 @@ describe("mobile project settings scope", () => {
         [firstProject]: { defaultAutoPull: true, responseStreamingMode: "turn" },
       },
     };
+
     const targets = resolveMobileSettingsTargets(
       [environment(firstId, settings)],
       [{ environmentId: firstId, id: firstProject }],
@@ -166,6 +175,7 @@ describe("mobile project settings scope", () => {
 
 describe("managed settings across environments", () => {
   it("names the manager when any selected environment locks the setting", () => {
+    // SAFETY: adds a managed policy to an otherwise complete fake target.
     const managed = {
       ...environment(secondId, DEFAULT_SERVER_SETTINGS),
       serverConfig: {
@@ -173,6 +183,7 @@ describe("managed settings across environments", () => {
         managedPolicy: { organization: "Example Corp", lockedSettings: ["storageCleanup"] },
       },
     } as SettingsTarget;
+
     const targets = resolveMobileSettingsTargets(
       [environment(firstId, DEFAULT_SERVER_SETTINGS), managed],
       null,

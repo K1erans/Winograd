@@ -6,6 +6,7 @@ import {
   isSecretReference,
   isSecretSetting,
   type EnvironmentId,
+  type ProviderInstanceConfig,
   type ProviderSettingsFormAnnotation,
   type ProviderSettingsFormControl,
   type ProviderSettingsFormOption,
@@ -30,7 +31,19 @@ import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 export type SettingsFormDefinition = Pick<ProviderClientDefinition, "settingsSchema"> & {
   readonly driverKind?: ProviderClientDefinition["driverKind"];
 };
+
 import { SettingsRow } from "./settingsLayout";
+import { Predicate, type Types } from "effect";
+
+/** Opaque driver config as an instance stores it; each driver decodes its own fields. */
+type ProviderConfig = ProviderInstanceConfig["config"];
+
+/** An edited provider config; keys a form does not own (or a newer driver added) pass through. */
+export type ProviderConfigDraft = Record<string, unknown>;
+
+function readProviderConfigValue(config: ProviderConfig, key: string) {
+  return Predicate.isObject(config) ? config[key] : undefined;
+}
 
 export interface ProviderSettingsFieldModel {
   readonly key: string;
@@ -69,13 +82,15 @@ function readFieldAnnotationString(
 ): string | undefined {
   const annotations = readFieldAnnotations(fieldSchema);
   const value = annotations?.[key];
-  return typeof value === "string" ? value : undefined;
+
+  return Predicate.isString(value) ? value : undefined;
 }
 
 function readProviderSettingsFormAnnotation(
   fieldSchema: ProviderClientDefinition["settingsSchema"]["fields"][string],
 ): ProviderSettingsFormAnnotation {
   const annotation = readFieldAnnotations(fieldSchema)?.providerSettingsForm;
+
   return annotation ?? {};
 }
 
@@ -88,15 +103,19 @@ function readProviderSettingsFormSchemaAnnotation(
 function readFieldBooleanDefault(
   fieldSchema: ProviderClientDefinition["settingsSchema"]["fields"][string],
 ): boolean | undefined {
+  // SAFETY: provider settings field schemas decode without services; only the decoding side is used.
   const decodeDefault = Schema.decodeUnknownOption(fieldSchema as Schema.Decoder<unknown>);
   const decoded = decodeDefault(undefined);
-  return Option.isSome(decoded) && typeof decoded.value === "boolean" ? decoded.value : undefined;
+
+  return Option.isSome(decoded) && Predicate.isBoolean(decoded.value) ? decoded.value : undefined;
 }
 
 function fieldAcceptsString(
   fieldSchema: ProviderClientDefinition["settingsSchema"]["fields"][string],
 ): (value: string) => boolean {
+  // SAFETY: provider settings field schemas decode without services; only the decoding side is used.
   const decode = Schema.decodeUnknownOption(fieldSchema as Schema.Decoder<unknown>);
+
   return (value) => Option.isSome(decode(value));
 }
 
@@ -258,21 +277,22 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
 
 function packageFieldText(text: string, resolve: MessageResolver): string {
   const entry = PACKAGE_FIELD_TEXT.get(text);
+
   return entry === undefined ? text : resolve(entry);
 }
 
 /** An unset select shows, and acts as, its first option. */
 function readSelectValue(
-  config: unknown,
+  config: ProviderConfig,
   key: string,
   options: ReadonlyArray<ProviderSettingsFormOption> | undefined,
 ): string {
   return readProviderConfigString(config, key) || (options?.[0]?.value ?? "");
 }
 
-function hasConfiguredValue(config: unknown, key: string): boolean {
-  if (config === null || typeof config !== "object") return false;
-  const value = (config as Record<string, unknown>)[key];
+function hasConfiguredValue(config: ProviderConfig, key: string): boolean {
+  const value = readProviderConfigValue(config, key);
+
   return value !== undefined && value !== "";
 }
 
@@ -282,16 +302,19 @@ function hasConfiguredValue(config: unknown, key: string): boolean {
  */
 export function deriveProviderSettingsFields(
   definition: SettingsFormDefinition,
-  value?: unknown,
+  value?: ProviderConfig,
   resolve: MessageResolver = m,
 ): ReadonlyArray<ProviderSettingsFieldModel> {
   const isLocalAcp =
     definition.driverKind === "acpRegistry" &&
     readProviderConfigString(value, "source") === "local";
+
   const schemaAnnotation = readProviderSettingsFormSchemaAnnotation(definition);
+
   const orderedKeys = new Map(
     (schemaAnnotation.order ?? []).map((key, index) => [key, index] as const),
   );
+
   const orderFallbackOffset = orderedKeys.size;
 
   return Object.keys(definition.settingsSchema.fields)
@@ -305,10 +328,13 @@ export function deriveProviderSettingsFields(
     .flatMap(({ key }) => {
       const fieldSchema = definition.settingsSchema.fields[key]!;
       const formAnnotation = readProviderSettingsFormAnnotation(fieldSchema);
+
       if (formAnnotation.hidden) return [];
       const visibleWhen = formAnnotation.visibleWhen;
+
       const controller =
         visibleWhen === undefined ? undefined : definition.settingsSchema.fields[visibleWhen.field];
+
       if (
         visibleWhen !== undefined &&
         value !== undefined &&
@@ -323,51 +349,60 @@ export function deriveProviderSettingsFields(
       ) {
         return [];
       }
+
       if (isLocalAcp && key !== "source" && key !== "commandPath") return [];
 
       const annotatedTitle = readFieldAnnotationString(fieldSchema, "title");
       const annotatedDescription = readFieldAnnotationString(fieldSchema, "description");
-      return [
-        {
-          key,
-          control: formAnnotation.control ?? "text",
-          label:
-            isLocalAcp && key === "commandPath"
-              ? resolve(msg("Executable"))
-              : annotatedTitle !== undefined
-                ? packageFieldText(annotatedTitle, resolve)
-                : titleizeFieldKey(key),
-          ...(isLocalAcp && key === "commandPath"
-            ? { description: resolve(msg("Executable name or path on this environment.")) }
-            : annotatedDescription !== undefined
-              ? { description: packageFieldText(annotatedDescription, resolve) }
-              : {}),
-          ...(isLocalAcp && key === "commandPath"
-            ? { placeholder: resolve(msg("e.g. dsh")) }
-            : formAnnotation.placeholder !== undefined
-              ? { placeholder: packageFieldText(formAnnotation.placeholder, resolve) }
-              : {}),
-          clearWhenEmpty: formAnnotation.clearWhenEmpty ?? "omit",
-          ...(isSecretSetting(fieldSchema) ? { secret: true } : {}),
-          ...(acceptsSecretReference(fieldSchema) ? { acceptsSecretReference: true } : {}),
-          ...(formAnnotation.control === "switch"
-            ? { defaultBooleanValue: readFieldBooleanDefault(fieldSchema) }
-            : {}),
-          accepts: fieldAcceptsString(fieldSchema),
-          ...(formAnnotation.control === "select" && formAnnotation.options
-            ? {
-                options: formAnnotation.options.map((option) => ({
-                  ...option,
-                  label: packageFieldText(option.label, resolve),
-                })),
-              }
-            : {}),
-        } satisfies ProviderSettingsFieldModel,
-      ];
+
+      const isLocalCommandPath = isLocalAcp && key === "commandPath";
+
+      const field: Types.Mutable<ProviderSettingsFieldModel> = {
+        key,
+        control: formAnnotation.control ?? "text",
+        label: isLocalCommandPath
+          ? resolve(msg("Executable"))
+          : annotatedTitle !== undefined
+            ? packageFieldText(annotatedTitle, resolve)
+            : titleizeFieldKey(key),
+        clearWhenEmpty: formAnnotation.clearWhenEmpty ?? "omit",
+      };
+
+      if (isLocalCommandPath) {
+        field.description = resolve(msg("Executable name or path on this environment."));
+      } else if (annotatedDescription !== undefined) {
+        field.description = packageFieldText(annotatedDescription, resolve);
+      }
+
+      if (isLocalCommandPath) {
+        field.placeholder = resolve(msg("e.g. dsh"));
+      } else if (formAnnotation.placeholder !== undefined) {
+        field.placeholder = packageFieldText(formAnnotation.placeholder, resolve);
+      }
+
+      if (isSecretSetting(fieldSchema)) field.secret = true;
+
+      if (acceptsSecretReference(fieldSchema)) field.acceptsSecretReference = true;
+
+      if (formAnnotation.control === "switch") {
+        field.defaultBooleanValue = readFieldBooleanDefault(fieldSchema);
+      }
+
+      field.accepts = fieldAcceptsString(fieldSchema);
+
+      if (formAnnotation.control === "select" && formAnnotation.options) {
+        field.options = formAnnotation.options.map((option) => ({
+          ...option,
+          label: packageFieldText(option.label, resolve),
+        }));
+      }
+
+      return [field];
     });
 }
 
 let commandArgumentDraftId = 0;
+
 /**
  * Editable rows seeded from a configured value. `seen` is the value the rows
  * were last reconciled against; `lastPublished` is what the rows last sent to
@@ -395,6 +430,7 @@ export function reconcileRowsDraft<V, R>(
 ): RowsDraft<V, R> {
   if (draft.seen === incoming || equal(draft.seen, incoming)) return draft;
   const echo = draft.lastPublished !== undefined && equal(draft.lastPublished, incoming);
+
   return { rows: echo ? draft.rows : toRows(incoming), seen: incoming, lastPublished: undefined };
 }
 
@@ -411,12 +447,10 @@ function commandArgumentsEqual(left: ReadonlyArray<string>, right: ReadonlyArray
 }
 
 function configuredCommandArgs(value: ProviderSettingsFormProps["value"]) {
-  const configured =
-    value !== null && typeof value === "object"
-      ? (value as Record<string, unknown>).commandArgs
-      : undefined;
+  const configured = readProviderConfigValue(value, "commandArgs");
+
   return Array.isArray(configured)
-    ? configured.filter((argument): argument is string => typeof argument === "string")
+    ? configured.filter((argument): argument is string => Predicate.isString(argument))
     : [];
 }
 
@@ -431,15 +465,15 @@ function ProviderCommandArguments({
   const args = configuredCommandArgs(value);
   const [storedDraft, setDraft] = useState(() => seedRowsDraft(args, toCommandArgumentRows));
   const draft = reconcileRowsDraft(storedDraft, args, commandArgumentsEqual, toCommandArgumentRows);
+
   if (draft !== storedDraft) setDraft(draft);
   const rows = draft.rows;
 
   const updateArguments = (nextRows: typeof rows) => {
     const next = nextRows.map((row) => row.value);
     setDraft({ rows: nextRows, seen: draft.seen, lastPublished: next });
-    const config =
-      value !== null && typeof value === "object" ? { ...(value as Record<string, unknown>) } : {};
-    onChange({ ...config, commandArgs: next });
+
+    onChange({ ...(Predicate.isObject(value) ? value : undefined), commandArgs: next });
   };
 
   return (
@@ -502,48 +536,56 @@ function ProviderCommandArguments({
   );
 }
 
-function readProviderConfigString(config: unknown, key: string): string {
-  if (config === null || typeof config !== "object") return "";
-  const value = (config as Record<string, unknown>)[key];
-  return typeof value === "string" ? value : "";
+function readProviderConfigString(config: ProviderConfig, key: string): string {
+  const value = readProviderConfigValue(config, key);
+
+  return Predicate.isString(value) ? value : "";
 }
 
-function readProviderConfigBoolean(config: unknown, key: string, defaultValue = false): boolean {
-  if (config === null || typeof config !== "object") return defaultValue;
-  const value = (config as Record<string, unknown>)[key];
-  return typeof value === "boolean" ? value : defaultValue;
+function readProviderConfigBoolean(
+  config: ProviderConfig,
+  key: string,
+  defaultValue = false,
+): boolean {
+  const value = readProviderConfigValue(config, key);
+
+  return Predicate.isBoolean(value) ? value : defaultValue;
 }
 
 export function nextProviderConfigWithFieldValue(
-  config: unknown,
+  config: ProviderConfig,
   field: ProviderSettingsFieldModel,
   value: string | boolean | SecretReference,
-): Record<string, unknown> | undefined {
-  const base: Record<string, unknown> =
-    config !== null && typeof config === "object" ? { ...(config as Record<string, unknown>) } : {};
+) {
+  const base = { ...(Predicate.isObject(config) ? config : undefined) };
 
-  if (typeof value === "object") {
-    base[field.key] = value;
-    return base;
-  }
-
-  if (typeof value === "boolean") {
+  if (Predicate.isBoolean(value)) {
     const emptyBooleanValue = field.defaultBooleanValue ?? false;
+
     if (field.clearWhenEmpty === "omit" && value === emptyBooleanValue) {
       delete base[field.key];
     } else {
       base[field.key] = value;
     }
+
     return Object.keys(base).length > 0 ? base : undefined;
   }
 
-  const trimmed = value.trim();
-  if (field.clearWhenEmpty === "omit" && trimmed.length === 0) {
-    delete base[field.key];
-  } else if (field.accepts?.(value) !== false) {
-    base[field.key] = value;
+  if (Predicate.isString(value)) {
+    const trimmed = value.trim();
+
+    if (field.clearWhenEmpty === "omit" && trimmed.length === 0) {
+      delete base[field.key];
+    } else if (field.accepts?.(value) !== false) {
+      base[field.key] = value;
+    }
+
+    return Object.keys(base).length > 0 ? base : undefined;
   }
-  return Object.keys(base).length > 0 ? base : undefined;
+
+  base[field.key] = value;
+
+  return base;
 }
 
 interface ProviderSettingsFormProps {
@@ -551,7 +593,7 @@ interface ProviderSettingsFormProps {
   readonly value: unknown;
   readonly idPrefix: string;
   readonly variant: "card" | "dialog" | "settings";
-  readonly onChange: (nextConfig: Record<string, unknown> | undefined) => void;
+  readonly onChange: (nextConfig: ProviderConfigDraft | undefined) => void;
   /** Config keys an administrator's policy pins, shown inert with the reason. */
   readonly managed?: { readonly keys: ReadonlySet<string>; readonly reason: string } | undefined;
   /** Where the secret providers offered for `SettingsSecretValue` fields are configured. */
@@ -575,12 +617,12 @@ function SecretSettingsControl({
 }) {
   const gt = useGT();
   const sources = useSecretSources(environmentId);
-  const saved =
-    value !== null && typeof value === "object"
-      ? (value as Record<string, unknown>)[field.key]
-      : undefined;
+
+  const saved = readProviderConfigValue(value, field.key);
+
   const reference = isSecretReference(saved) ? saved : undefined;
-  const configured = reference !== undefined || (typeof saved === "string" && saved.length > 0);
+  const configured = reference !== undefined || (Predicate.isString(saved) && saved.length > 0);
+
   return (
     <div className="flex w-full min-w-0 items-start gap-2 @min-[32rem]/settings-row:w-80">
       <SecretSourceInput
@@ -632,11 +674,12 @@ function ProviderSettingsSelect({
   const fallback = options[0]?.value ?? "";
   const current = readSelectValue(value, field.key, options);
   const label = options.find((option) => option.value === current)?.label ?? current;
+
   return (
     <Select
       value={current}
       onValueChange={(next) => {
-        if (typeof next !== "string") return;
+        if (!Predicate.isString(next)) return;
         onChange(nextProviderConfigWithFieldValue(value, field, next === fallback ? "" : next));
       }}
     >
@@ -668,6 +711,7 @@ function ProviderSettingsTextInput({
   readonly onChange: ProviderSettingsFormProps["onChange"];
 }) {
   const [rejected, setRejected] = useState<string | null>(null);
+
   return (
     <div className="flex w-full min-w-0 flex-col gap-1 @min-[32rem]/settings-row:w-56">
       <DraftInput
@@ -681,10 +725,13 @@ function ProviderSettingsTextInput({
         placeholder={field.placeholder}
         onCommit={(next) => {
           const clears = field.clearWhenEmpty === "omit" && next.trim().length === 0;
+
           if (!clears && field.accepts?.(next) === false) {
             setRejected(next);
+
             return;
           }
+
           setRejected(null);
           onChange(nextProviderConfigWithFieldValue(value, field, next));
         }}
@@ -707,6 +754,7 @@ function FieldFrame(props: {
   if (props.variant === "card") {
     return <div>{props.children}</div>;
   }
+
   return <div className="grid gap-1.5">{props.children}</div>;
 }
 
@@ -731,19 +779,24 @@ function ProviderSettingsFieldRow({
 }: ProviderSettingsFieldRowProps) {
   const gt = useGT();
   const inputId = `${idPrefix}-${field.key}`;
+
   const descriptionClassName =
     variant === "dialog"
       ? "text-2xs text-muted-foreground"
       : "mt-1 block text-xs text-muted-foreground";
+
   const label = <span className="text-xs font-medium text-foreground">{field.label}</span>;
+
   const description = field.description ? (
     <span className={descriptionClassName}>{field.description}</span>
   ) : null;
 
   if (variant === "settings") {
     const descriptionId = field.description ? `${inputId}-description` : undefined;
+
     const secretConfigured =
       field.secret === true && readProviderConfigString(value, field.key).length > 0;
+
     const control =
       field.control === "switch" ? (
         <Switch
@@ -894,6 +947,7 @@ function ProviderSettingsFieldRow({
   const type = field.control === "password" ? "password" : undefined;
   const BufferedInput = field.secret ? SecretInput : DraftInput;
   const ControlledInput = field.secret ? SecretInput : Input;
+
   return (
     <FieldFrame variant={variant}>
       <label htmlFor={inputId} className={cn(variant === "card" && "block")}>
@@ -940,6 +994,7 @@ export function ProviderSettingsForm({
 }: ProviderSettingsFormProps) {
   const resolve = useMessages();
   const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve);
+
   const isLocalAcp =
     definition.driverKind === "acpRegistry" &&
     readProviderConfigString(value, "source") === "local";

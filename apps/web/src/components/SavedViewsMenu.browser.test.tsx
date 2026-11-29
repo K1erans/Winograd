@@ -8,6 +8,7 @@ import { SavedViewsMenu, type SavedView } from "./SavedViewsMenu";
 const PULL_REQUEST_SAVED_VIEWS_KEY = PULL_REQUEST_SAVED_VIEWS.storageKey;
 
 const { toastAdd } = vi.hoisted(() => ({ toastAdd: vi.fn() }));
+
 vi.mock("./ui/toast", () => ({ toastManager: { add: toastAdd } }));
 
 const reviewing = {
@@ -22,6 +23,7 @@ function setup() {
   localStorage.clear();
   const onApply = vi.fn();
   toastAdd.mockClear();
+
   return {
     onApply,
     menu: (preferences: PullRequestListPreferences = reviewing) => (
@@ -46,6 +48,7 @@ async function choose(label: string) {
   const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
     (element) => element.textContent === label,
   );
+
   expect(item, label).toBeDefined();
   await act(() => item!.click());
 }
@@ -123,11 +126,13 @@ describe("SavedViewsMenu", () => {
   it("keeps an inferred view as the update target when edits match another view", async () => {
     using fixture = setup();
     const { menu } = fixture;
+
     const other = {
       id: "other",
       name: "Other queue",
       preferences: { ...reviewing, checks: "passing" },
     } as const;
+
     localStorage.setItem(
       PULL_REQUEST_SAVED_VIEWS_KEY,
       JSON.stringify([{ id: "reviewing", name: "Review queue", preferences: reviewing }, other]),

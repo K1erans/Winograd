@@ -24,6 +24,7 @@ import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
+import { Option, Predicate, Schema } from "effect";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
@@ -36,6 +37,7 @@ export function htmlRenderRowHeight(frameHeight: number) {
 function useHtmlRenderTheme() {
   const { themeId, themeAppearance, themeVariables, systemColorsActive } =
     useAppearancePreferences();
+
   return mobileHtmlRenderTheme({
     themeId,
     appearance: themeAppearance,
@@ -59,36 +61,29 @@ type Overflow = { readonly x: boolean; readonly y: boolean };
 
 const NO_OVERFLOW: Overflow = { x: false, y: false };
 
-function readOverflowMessage(message: unknown): Overflow | null {
-  return typeof message === "object" &&
-    message !== null &&
-    "type" in message &&
-    message.type === OVERFLOW_MESSAGE_TYPE &&
-    "x" in message &&
-    typeof message.x === "boolean" &&
-    "y" in message &&
-    typeof message.y === "boolean"
-    ? { x: message.x, y: message.y }
-    : null;
-}
+const decodeOverflowMessage = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.Literal(OVERFLOW_MESSAGE_TYPE),
+    x: Schema.Boolean,
+    y: Schema.Boolean,
+  }),
+);
 
-function parseMessage(data: string): unknown {
-  try {
-    return JSON.parse(data);
-  } catch {
-    return null;
-  }
-}
+const decodeJsonMessage = Schema.decodeOption(Schema.fromJsonString(Schema.Unknown));
 
-function imagePreviewSource(message: unknown): FilePreviewSource | null {
-  const request = readHtmlRenderImageRequest(message);
+function imagePreviewSource(
+  request: ReturnType<typeof readHtmlRenderImageRequest>,
+): FilePreviewSource | null {
   if (request === undefined) return null;
+
   const gallery = request.images.map((image) => ({
     kind: "image" as const,
     uri: image.src,
     name: image.name,
   }));
+
   const selected = gallery[request.index];
+
   return selected ? { ...selected, gallery } : null;
 }
 
@@ -117,18 +112,24 @@ export function HtmlRenderWebView(props: {
     shownTheme.current = theme;
     postTheme(webView.current, theme);
   }, [theme]);
+
   const restart = () => {
     crashes.current += 1;
+
     if (crashes.current > 1) {
       props.onLoadError?.();
+
       return;
     }
+
     shownTheme.current = null;
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
     setGeneration((value) => value + 1);
   };
+
   const scrollable = !props.nested || overflow.x || overflow.y;
+
   return (
     <View
       style={
@@ -164,11 +165,13 @@ export function HtmlRenderWebView(props: {
         }
         onOpenWindow={(event) => {
           const url = event.nativeEvent.targetUrl;
+
           if (/^https?:/i.test(url)) void openLink(url);
         }}
         onLoadEnd={() => {
           setLoaded(true);
           shownTheme.current = theme;
+
           if (theme !== initialTheme) postTheme(webView.current, theme);
         }}
         onError={props.onLoadError}
@@ -181,13 +184,21 @@ export function HtmlRenderWebView(props: {
             : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
         }
         onMessage={(event: WebViewMessageEvent) => {
-          const message = parseMessage(event.nativeEvent.data);
-          const image = imagePreviewSource(message);
+          const message = Option.getOrNull(decodeJsonMessage(event.nativeEvent.data));
+          const image = imagePreviewSource(readHtmlRenderImageRequest(message));
+
           if (image !== null) {
             setPreview(image);
+
             return;
           }
-          const next = props.nested ? readOverflowMessage(message) : null;
+
+          const next = props.nested
+            ? Option.getOrNull(
+                Option.map(decodeOverflowMessage(message), ({ x, y }): Overflow => ({ x, y })),
+              )
+            : null;
+
           if (next !== null) setOverflow(next);
         }}
       />
@@ -213,6 +224,7 @@ export function ThreadHtmlRender(props: {
   const { attachmentId, title } = props.render;
   const height = htmlRenderFrameHeight(props.render, props.frameWidth);
   const fileName = htmlRenderFileName(title);
+
   const resource = {
     _tag: "attachment" as const,
     attachmentId,
@@ -220,19 +232,24 @@ export function ThreadHtmlRender(props: {
     mimeType: "text/html",
     disposition: "inline" as const,
   };
+
   const asset = useAssetUrlState(props.environmentId, resource);
   const refresh = useRefreshAssetUrl(props.environmentId, resource);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
-  if (uri === null && asset._tag === "Success") setUri(asset.url);
+
+  if (uri === null && Predicate.isTagged(asset, "Success")) setUri(asset.url);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retried = useRef(false);
+
   const handleLoadError = () => {
     if (retried.current) {
       setFailed(true);
+
       return;
     }
+
     retried.current = true;
     void refresh().then((next) => {
       if (next === null) setFailed(true);
@@ -280,7 +297,7 @@ export function ThreadHtmlRender(props: {
             nested
             onLoadError={handleLoadError}
           />
-        ) : failed || asset._tag === "Failure" ? (
+        ) : failed || Predicate.isTagged(asset, "Failure") ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt("Reload {title}", { title })}
@@ -288,6 +305,7 @@ export function ThreadHtmlRender(props: {
             onPress={() => {
               retried.current = false;
               setFailed(false);
+
               if (uri === null) void refresh().then((next) => next !== null && setUri(next));
             }}
           >

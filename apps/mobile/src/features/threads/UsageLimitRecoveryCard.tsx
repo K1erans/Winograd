@@ -34,15 +34,19 @@ export function UsageLimitRecoveryCard({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const resetAt = thread.runtime?.usageLimitResetAt ?? null;
+
   const canSchedule =
     thread.settledOverride !== "settled" &&
     resetAt !== null &&
     Date.parse(resetAt) > Date.parse(thread.latestRun?.completedAt ?? thread.updatedAt);
+
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
   const runId = thread.latestRun?.runId;
   const recovery = thread.limitRecovery;
+
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
+
   const displayAt =
     canSchedule &&
     scheduled &&
@@ -51,6 +55,7 @@ export function UsageLimitRecoveryCard({
     Date.parse(thread.snoozedUntil) > Date.parse(resetAt)
       ? thread.snoozedUntil
       : resetAt;
+
   const displayPassed = useDeadlinePassed(displayAt === null ? null : Date.parse(displayAt));
   const [copied, setCopied] = useState(false);
   const [actionPending, setActionPending] = useState(false);
@@ -58,6 +63,7 @@ export function UsageLimitRecoveryCard({
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || code === CHATGPT_USAGE_LIMIT_CODE;
+
   if (
     thread.runtime?.status !== "failed" ||
     // Older servers report ChatGPT sharing limits as provider errors.
@@ -68,6 +74,7 @@ export function UsageLimitRecoveryCard({
   const resumes = canSchedule && scheduled;
   const resumesUpcoming = resumes && !displayPassed;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
+
   const resetDate = shownAt
     ? new Date(shownAt).toLocaleString(undefined, {
         month: "short",
@@ -76,6 +83,7 @@ export function UsageLimitRecoveryCard({
         minute: "2-digit",
       })
     : null;
+
   const resetText =
     resetDate === null
       ? null
@@ -84,6 +92,7 @@ export function UsageLimitRecoveryCard({
         : resetPassed
           ? gt("Reset {date}.", { date: resetDate })
           : gt("Resets {date}.", { date: resetDate });
+
   const snoozed =
     limitRecoveryOwnsSnooze({
       runId,
@@ -91,14 +100,19 @@ export function UsageLimitRecoveryCard({
       recovery,
       snoozedUntil: thread.snoozedUntil,
     }) && !resetPassed;
+
   async function toggle(action: "resume" | "snooze") {
     if (!resetAt || !runId || !canSchedule) return;
+
     if (action === "snooze" && !snoozed && Date.parse(resetAt) <= Date.now()) {
       setError(gt("The reset time has passed. Retry the thread manually."));
+
       return;
     }
+
     setPending(true);
     setError(null);
+
     const result = await updateMetadata({
       environmentId,
       input: {
@@ -110,12 +124,15 @@ export function UsageLimitRecoveryCard({
         },
       },
     });
+
     setPending(false);
+
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       setError(errorDisplayMessage(cause, m) ?? gt("Could not change limit recovery."));
     }
   }
+
   const action = workspaceLimit
     ? {
         label: gt("Copy request for admin"),
@@ -146,6 +163,7 @@ export function UsageLimitRecoveryCard({
             .finally(() => setActionPending(false));
         },
       };
+
   return (
     <View
       accessibilityRole={chatGptLimit ? "alert" : undefined}

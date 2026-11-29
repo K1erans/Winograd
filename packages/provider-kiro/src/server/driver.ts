@@ -24,7 +24,7 @@ import {
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import { type KiroAdapterV2DriverEnv, makeKiroAdapterV2Driver } from "./adapter.ts";
+import { type KiroAdapterV2DriverEnv, createKiroAdapterV2Driver } from "./adapter.ts";
 import {
   buildInitialKiroProviderSnapshot,
   checkKiroProviderStatus,
@@ -33,6 +33,7 @@ import {
 
 const DRIVER_KIND = ProviderDriverKind.make("kiro");
 const decodeKiroSettings = Schema.decodeSync(KiroSettings);
+
 // Kiro updates itself in the background (`kiro-cli update` reports only), so
 // T3 offers no one-click update.
 const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
@@ -48,6 +49,7 @@ const unsupportedTextGeneration: ProviderTextGeneration = (() => {
         detail: "Kiro does not provide application text generation.",
       }),
     );
+
   return {
     generateCommitMessage: () => unsupported("generateCommitMessage"),
     generatePrContent: () => unsupported("generatePrContent"),
@@ -82,14 +84,17 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
   }) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const crypto = yield* SecureRandom.SecureRandom;
+
     const processEnv = yield* mergeProviderInstanceEnvironment(
       environment,
       yield* HostProcess.Environment,
     );
+
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
     });
+
     const stampIdentity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
@@ -97,12 +102,15 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+
     const effectiveConfig = {
       ...config,
       enabled,
       binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     } satisfies KiroSettings;
+
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
+
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<KiroSettings>>({
       resolveMaintenance: () => Effect.succeed(MAINTENANCE),
       getSettings: snapshotSettings.getSettings,
@@ -129,7 +137,7 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
     );
 
     // "Kiro default" selects the default the snapshot read from Kiro's model list.
-    const orchestrationAdapter = yield* makeKiroAdapterV2Driver(
+    const orchestrationAdapter = yield* createKiroAdapterV2Driver(
       snapshot.getSnapshot.pipe(Effect.map((current) => kiroDefaultModelId(current.models))),
     )
       .create({

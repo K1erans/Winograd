@@ -18,15 +18,19 @@ import {
   promptLinkNotice,
   promptLinkSearchFromParams,
   stepPendingPromptLink,
+  type RouteParamRecord,
+  type RouteParamValue,
 } from "./prompt-link-model";
+import { Predicate } from "effect";
 
 const THREAD_LINK_KEYS = ["prompt"];
 
 type PendingThreadLink = { readonly ref: ScopedThreadRef; readonly prompt: LinkedPrompt };
 
-function firstString(value: unknown): string | null {
+function firstString(value: RouteParamValue): string | null {
   const first = Array.isArray(value) ? value[0] : value;
-  return typeof first === "string" && first.length > 0 ? first : null;
+
+  return Predicate.isString(first) && first.length > 0 ? first : null;
 }
 
 let pendingLink: PendingThreadLink | null = null;
@@ -45,8 +49,10 @@ export function takeThreadPromptLink(
   if (!state) return state;
   const index = state.routes.findIndex((route) => route.name === "Thread");
   const route = state.routes[index];
-  const params = route?.params as Readonly<Record<string, unknown>> | undefined;
+  // SAFETY: React Navigation params are serializable route values.
+  const params = route?.params as RouteParamRecord | undefined;
   const search = promptLinkSearchFromParams(params, THREAD_LINK_KEYS);
+
   if (!route || !params || search === null) return state;
   // A newer link replaces a waiting one even when it turns out to be invalid.
   dropPendingLink();
@@ -57,18 +63,23 @@ export function takeThreadPromptLink(
 
   const environmentId = firstString(params.environmentId);
   const threadId = firstString(params.threadId);
+
   if (environmentId === null || threadId === null) return nextState;
   const parsed = parseThreadLinkPrompt(search, m);
+
   if (!parsed.ok) {
     Dialog.alert(m(msg("Could not open link")), parsed.error);
+
     return nextState;
   }
+
   if (parsed.value !== null) {
     pendingLink = {
       ref: { environmentId: EnvironmentId.make(environmentId), threadId: ThreadId.make(threadId) },
       prompt: parsed.value,
     };
   }
+
   return nextState;
 }
 
@@ -83,6 +94,7 @@ export function resolvePendingThreadPromptLink(state: NavigationState | undefine
   // Read detail only while the screen holds it: opening it here for an unknown thread would keep
   // retrying with no screen to close it.
   const screenHoldsDetail = appAtomRegistry.getNodes().has(detailAtom);
+
   const step = stepPendingPromptLink(pendingLink, {
     screenOnStack:
       findStackRoute(
@@ -96,7 +108,9 @@ export function resolvePendingThreadPromptLink(state: NavigationState | undefine
       appAtomRegistry.get(shellAtom) !== null ||
       (screenHoldsDetail && detailLoaded(appAtomRegistry.get(detailAtom))),
   });
+
   if (step.pending === null) dropPendingLink();
+
   if (step.resolve !== null) {
     const { prompt } = step.resolve;
     void applyLinkedPromptToThreadDraft(
@@ -108,6 +122,7 @@ export function resolvePendingThreadPromptLink(state: NavigationState | undefine
     stopWaitingForShell ??= appAtomRegistry.subscribe(shellAtom, (shell) => {
       if (shell !== null) resolvePendingThreadPromptLink(rootNavigationRef.getRootState());
     });
+
     if (screenHoldsDetail) {
       stopWaitingForDetail ??= appAtomRegistry.subscribe(detailAtom, (detail) => {
         if (detailLoaded(detail)) resolvePendingThreadPromptLink(rootNavigationRef.getRootState());

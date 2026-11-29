@@ -31,6 +31,7 @@ describe("scheduleDraftForTask", () => {
       coalesceKey: "{{body.id}}",
       coalesceWindowSeconds: 3600,
     };
+
     const draft = scheduleDraftForTask({ schedule: { type: "webhook", signature: null, dedupe } });
     expect(scheduleFromDraft(draft)).toMatchObject({ dedupe });
     expect(
@@ -51,6 +52,7 @@ describe("scheduleDraftForTask", () => {
     expect(
       scheduleFromDraft({ ...draft, replayKey: "", coalesceKey: "", coalesceWindowSeconds: "" }),
     ).toMatchObject({ dedupe: {} });
+
     for (const coalesceWindowSeconds of ["9", "3601", "1.5", "abc"]) {
       expect(scheduleFromDraft({ ...draft, coalesceWindowSeconds })).toBeNull();
     }
@@ -62,9 +64,11 @@ describe("scheduleDraftForTask", () => {
       encoding: "hex" as const,
       prefix: "sha256=",
     };
+
     const saved = scheduleFromDraft(
       scheduleDraftForTask({ schedule: { type: "webhook", signature } }),
     );
+
     expect(saved).toEqual({ type: "webhook", signature, maxDeliveryAgeMinutes: null, dedupe: {} });
     expect(saved?.type === "webhook" && saved.signature && "secret" in saved.signature).toBe(false);
   });
@@ -74,6 +78,7 @@ describe("scheduleDraftForTask", () => {
       { path: "headers.x-github-event", op: "equals", value: "pull_request" },
       { path: "body.label.name", op: "in", value: ["needs review", "agent:fix"] },
     ] as const;
+
     const draft = scheduleDraftForTask({ schedule: { type: "webhook", signature: null, filters } });
     // Untouched rows are left out, so the server keeps whatever is stored now.
     expect(scheduleFromDraft(draft)).not.toHaveProperty("filters");
@@ -117,22 +122,29 @@ describe("scheduleFromDraft", () => {
 describe("scheduled task model defaults", () => {
   const instanceId = ProviderInstanceId.make("codex");
   const projectId = ProjectId.make("project");
+
   const environmentSelection = {
     instanceId,
     model: "environment-model",
     options: [{ id: "reasoning", value: "high" }],
   };
+
   const projectSelection = { instanceId, model: "project-model" };
-  const config = {
+
+  const configFields: Partial<ServerConfig> = {
     settings: { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: environmentSelection },
     providers: [
       {
         instanceId,
-        driver: "codex",
+        driver: ProviderDriverKind.make("codex"),
         displayName: "Codex",
         enabled: true,
         installed: true,
         status: "ready",
+        version: null,
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        slashCommands: [],
+        skills: [],
         auth: { status: "authenticated" },
         models: [
           { slug: "first-model", name: "First", isCustom: false, capabilities: null },
@@ -148,7 +160,11 @@ describe("scheduled task model defaults", () => {
         ],
       },
     ],
-  } as unknown as ServerConfig;
+  };
+
+  // SAFETY: model resolution only reads `settings` and each provider's instance, status and models.
+  const config = configFields as ServerConfig;
+
   const resolve = scheduledTaskDefaultModel;
   it("prefers the project's configured model", () => {
     expect(resolve(config, { id: projectId, defaultModelSelection: projectSelection })).toEqual(
@@ -248,10 +264,12 @@ describe("scheduled task worktree base", () => {
 
   it("clears the old project's base branch and checkout when the project changes", () => {
     const other = ProjectId.make("other");
+
     const worktree = editDraft({
       ...rootTask,
       workspaceStrategy: { type: "worktree", baseRef: "release", startFromOrigin: false },
     });
+
     expect(changeDraftProject(worktree, rootTask.projectId)).toBe(worktree);
     expect(changeDraftProject(worktree, other)).toMatchObject({
       projectId: other,
@@ -259,10 +277,12 @@ describe("scheduled task worktree base", () => {
       baseRef: "",
       startFromOrigin: false,
     });
+
     const checkout = editDraft({
       ...rootTask,
       workspaceStrategy: { type: "existing_worktree", worktreePath: "/work/project-a" },
     });
+
     expect(changeDraftProject(checkout, other)).toMatchObject({
       workspace: "existing_worktree",
       checkoutPath: "",

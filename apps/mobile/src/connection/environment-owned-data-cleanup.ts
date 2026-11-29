@@ -36,6 +36,7 @@ export const layer = Layer.succeed(
             }),
           ),
         );
+
       return Effect.all(
         [
           settle("outbox", clearThreadOutboxEnvironment),

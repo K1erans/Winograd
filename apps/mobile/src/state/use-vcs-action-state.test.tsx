@@ -16,6 +16,7 @@ vi.mock("expo-haptics", () => ({
 vi.mock("./vcs", async () => {
   const { Atom } = await import("effect/reactivity");
   const idle = Atom.make({ isRunning: false });
+
   return { vcsActionManager: { stateAtom: () => idle } };
 });
 
@@ -39,6 +40,7 @@ function mountGitBanner() {
       { environmentId: threadRef?.environmentId ?? null, cwd: "/repo" },
       threadRef,
     );
+
     return progress.label;
   }
 

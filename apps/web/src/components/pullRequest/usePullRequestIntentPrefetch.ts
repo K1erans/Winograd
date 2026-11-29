@@ -29,11 +29,14 @@ export function usePullRequestIntentPrefetch(
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // A removed row fires no leave event.
   const listed = target !== null && isListed(target);
+
   if (target !== null && !listed) setTarget(null);
+
   const reference =
     target === null || !listed
       ? null
       : pullRequestPanelReference({ ...target, host: target.host.toLowerCase() });
+
   useEnvironmentQuery(
     target === null || reference === null
       ? null
@@ -47,12 +50,16 @@ export function usePullRequestIntentPrefetch(
       ? null
       : pullRequestEnvironment.activity({ environmentId: target.environmentId, input: reference }),
   );
+
   return useStableCallback((next: PullRequestIntentTarget | null) => {
     clearTimeout(timer.current);
+
     if (next === null) {
       setTarget(null);
+
       return;
     }
+
     timer.current = setTimeout(() => setTarget(next), INTENT_DELAY_MS);
   });
 }

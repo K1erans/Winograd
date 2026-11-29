@@ -16,6 +16,7 @@ export function CodeBlockFrame(props: {
   readonly children: ReactNode;
 }) {
   const { textStyle } = props;
+
   return (
     <View
       style={[

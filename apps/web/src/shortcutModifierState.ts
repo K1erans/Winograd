@@ -35,8 +35,10 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
   const updateState = (next: ShortcutModifierState) => {
     if (areShortcutModifierStatesEqual(state, next)) return;
     state = next;
+
     for (const listener of listeners) listener();
   };
+
   const onKeyboardEvent = (event: KeyboardEvent) => {
     updateState(
       ignoreEditable && isEditableFocused(event.target)
@@ -44,19 +46,23 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
         : shortcutModifierStateAfterKeyboardEvent(state, event),
     );
   };
+
   // Dictation tools can omit Meta keyup after synthetic paste, leaving jump hints stuck.
   const onResetEvent = () => {
     updateState(EMPTY_SHORTCUT_MODIFIER_STATE);
   };
+
   const onFocus = (event: FocusEvent) => {
     if (ignoreEditable && isEditableFocused(event.target)) onResetEvent();
   };
+
   const startTracking = () => {
     window.addEventListener("focusin", onFocus);
     window.addEventListener("keydown", onKeyboardEvent, true);
     window.addEventListener("keyup", onKeyboardEvent, true);
     window.addEventListener("paste", onResetEvent, true);
     window.addEventListener("blur", onResetEvent);
+
     return () => {
       window.removeEventListener("focusin", onFocus);
       window.removeEventListener("keydown", onKeyboardEvent, true);
@@ -71,8 +77,10 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       stopTracking ??= startTracking();
+
       return () => {
         listeners.delete(listener);
+
         if (listeners.size > 0) return;
         stopTracking?.();
         stopTracking = null;
@@ -88,6 +96,7 @@ const editableIgnoringShortcutModifierStore = createShortcutModifierStore(true);
 
 export function useShortcutModifierState(ignoreEditable = false): ShortcutModifierState {
   const store = ignoreEditable ? editableIgnoringShortcutModifierStore : shortcutModifierStore;
+
   return useSyncExternalStore(store.subscribe, store.getSnapshot);
 }
 
@@ -115,6 +124,7 @@ export function shortcutModifierStateAfterKeyboardEvent(
 ): ShortcutModifierState {
   const normalizedModifierKey = normalizeModifierKey(event.key);
   let nextState: ShortcutModifierState;
+
   if (normalizedModifierKey) {
     nextState = {
       ...currentState,

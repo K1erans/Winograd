@@ -30,6 +30,7 @@ export function pageText(page: DisplayPage, measure: TextMeasure): WordSpan[] {
   const body = page.primitives.slice(
     Math.min(page.watermarkPrimitiveCount ?? 0, page.primitives.length),
   );
+
   const notes = (page.noteAreas ?? []).map((area) => area.primitives ?? []);
 
   return [page.header?.primitives ?? [], body, ...notes, page.footer?.primitives ?? []].flatMap(
@@ -53,6 +54,7 @@ export function positionTarget(
         ? build(index)
         : undefined
       : listed;
+
     const first =
       page && bodyAfter(page, position).toSorted((left, right) => left.start - right.start)[0];
 

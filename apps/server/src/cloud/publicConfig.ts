@@ -25,6 +25,7 @@ const CLOUD_CLI_OAUTH_SCOPES = CONNECT_OAUTH_SCOPES;
 
 function validateRelayUrl(value: string) {
   const relayUrl = normalizeSecureRelayUrl(value);
+
   return relayUrl === null
     ? Effect.fail(
         new Config.ConfigError(
@@ -45,6 +46,7 @@ function readBuildTimeValue(value: string | undefined): string {
 function normalizeSecureUrl(value: string): string | null {
   try {
     const url = new URL(value);
+
     return url.protocol === "https:" ? url.toString() : null;
   } catch {
     return null;
@@ -55,16 +57,19 @@ const buildTimeRelayUrl =
   typeof __T3CODE_BUILD_RELAY_URL__ === "undefined"
     ? ""
     : (normalizeSecureRelayUrl(__T3CODE_BUILD_RELAY_URL__) ?? "");
+
 const buildTimeClerkPublishableKey = readBuildTimeValue(
   typeof __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
     ? undefined
     : __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
 );
+
 const buildTimeClerkCliOAuthClientId = readBuildTimeValue(
   typeof __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__ === "undefined"
     ? undefined
     : __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__,
 );
+
 const buildTimeRelayClientTracing = {
   tracesUrl: readBuildTimeValue(
     typeof __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__ === "undefined"
@@ -92,10 +97,13 @@ export function resolveRelayClientTracingConfig(
   }
 
   const tracesUrl = env.T3CODE_RELAY_CLIENT_OTLP_TRACES_URL?.trim() || fallback.tracesUrl;
+
   const tracesDataset =
     env.T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET?.trim() || fallback.tracesDataset;
+
   const tracesToken = env.T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN?.trim() || fallback.tracesToken;
   const normalizedTracesUrl = normalizeSecureUrl(tracesUrl);
+
   return normalizedTracesUrl && tracesDataset && tracesToken
     ? { tracesUrl: normalizedTracesUrl, tracesDataset, tracesToken }
     : null;
@@ -103,6 +111,7 @@ export function resolveRelayClientTracingConfig(
 
 export function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
   const runtimeConfig = Config.NonEmptyString("T3CODE_RELAY_URL");
+
   return (fallback ? runtimeConfig.pipe(Config.withDefault(fallback)) : runtimeConfig).pipe(
     Config.mapEffect(validateRelayUrl),
   );
@@ -131,9 +140,11 @@ export const agentApprovalAppUrlConfig = makePublicValueConfig(
 function validateHostedAppUrl(value: string) {
   try {
     const url = new URL(value);
+
     const isLoopbackHttp =
       url.protocol === "http:" &&
       (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]");
+
     if (
       (url.protocol !== "https:" && !isLoopbackHttp) ||
       url.pathname !== "/" ||
@@ -142,6 +153,7 @@ function validateHostedAppUrl(value: string) {
     ) {
       throw new Error("invalid hosted app origin");
     }
+
     return Effect.succeed(url.origin);
   } catch {
     return Effect.fail(
@@ -158,6 +170,7 @@ function validateHostedAppUrl(value: string) {
 
 function makePublicValueConfig(name: string, fallback: string) {
   const runtimeConfig = Config.NonEmptyString(name);
+
   return (fallback ? runtimeConfig.pipe(Config.withDefault(fallback)) : runtimeConfig).pipe(
     Config.map((value) => value.trim()),
   );

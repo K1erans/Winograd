@@ -35,14 +35,17 @@ function resolveConfirmDialogCopy(message: string, resolve: MessageResolver): Co
 
   if (questionLineIndex >= 0) {
     const title = lines[questionLineIndex]!.trim();
+
     const description = lines
       .filter((_, index) => index !== questionLineIndex)
       .join("\n")
       .trim();
+
     return { title, description: description || null };
   }
 
   const questionMarkIndex = normalizedMessage.search(QUESTION_MARK);
+
   if (questionMarkIndex >= 0) {
     return {
       title: normalizedMessage.slice(0, questionMarkIndex + 1).trim(),
@@ -58,6 +61,7 @@ function resolveConfirmDialogCopy(message: string, resolve: MessageResolver): Co
 
 export function ConfirmDialogHost() {
   const m = useMessages();
+
   const state = useSyncExternalStore(
     subscribeConfirmDialogHost,
     readConfirmDialogState,

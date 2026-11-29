@@ -42,6 +42,7 @@ export const AuthPairingLinkRecord = Schema.Struct({
   connectApproved: SqliteFlag,
   requestedClient: Schema.NullOr(Schema.fromJsonString(AuthClientMetadata)),
 });
+
 export type AuthPairingLinkRecord = typeof AuthPairingLinkRecord.Type;
 
 export const CreateAuthPairingLinkInput = Schema.Struct({
@@ -56,6 +57,7 @@ export const CreateAuthPairingLinkInput = Schema.Struct({
   createdAt: Schema.DateTimeUtcFromString,
   expiresAt: Schema.DateTimeUtcFromString,
 });
+
 export type CreateAuthPairingLinkInput = typeof CreateAuthPairingLinkInput.Type;
 
 export const ConsumeAuthPairingLinkInput = Schema.Struct({
@@ -68,34 +70,40 @@ export const ConsumeAuthPairingLinkInput = Schema.Struct({
   consumedAt: Schema.DateTimeUtcFromString,
   now: Schema.DateTimeUtcFromString,
 });
+
 export type ConsumeAuthPairingLinkInput = typeof ConsumeAuthPairingLinkInput.Type;
 
 export const ListActiveAuthPairingLinksInput = Schema.Struct({
   now: Schema.DateTimeUtcFromString,
 });
+
 export type ListActiveAuthPairingLinksInput = typeof ListActiveAuthPairingLinksInput.Type;
 
 export const RevokeAuthPairingLinkInput = Schema.Struct({
   id: Schema.String,
   revokedAt: Schema.DateTimeUtcFromString,
 });
+
 export type RevokeAuthPairingLinkInput = typeof RevokeAuthPairingLinkInput.Type;
 
 export const GetAuthPairingLinkByCredentialInput = Schema.Struct({
   credential: Schema.String,
 });
+
 export type GetAuthPairingLinkByCredentialInput = typeof GetAuthPairingLinkByCredentialInput.Type;
 
 export const GetActiveAuthPairingLinkByIdInput = Schema.Struct({
   id: Schema.String,
   now: Schema.DateTimeUtcFromString,
 });
+
 export type GetActiveAuthPairingLinkByIdInput = typeof GetActiveAuthPairingLinkByIdInput.Type;
 
 export const FindPendingConnectPairingLinkInput = Schema.Struct({
   proofKeyThumbprint: Schema.String,
   now: Schema.DateTimeUtcFromString,
 });
+
 export type FindPendingConnectPairingLinkInput = typeof FindPendingConnectPairingLinkInput.Type;
 
 /**
@@ -108,12 +116,14 @@ export const RevokeUnspentByProofKeyInput = Schema.Struct({
   includeUnbound: Schema.Boolean,
   revokedAt: Schema.DateTimeUtcFromString,
 });
+
 export type RevokeUnspentByProofKeyInput = typeof RevokeUnspentByProofKeyInput.Type;
 
 export const RecordConnectRequestClientInput = Schema.Struct({
   id: Schema.String,
   client: Schema.fromJsonString(AuthClientMetadata),
 });
+
 export type RecordConnectRequestClientInput = typeof RecordConnectRequestClientInput.Type;
 
 const AuthPairingLinkRawDbRow = Schema.Struct({
@@ -178,11 +188,11 @@ function toPersistenceSqlOrDecodeError(
   return (cause: unknown): AuthPairingLinkRepositoryError =>
     Schema.isSchemaError(cause)
       ? PersistenceDecodeError.fromSchemaError(decodeOperation, cause, correlation)
-      : new PersistenceSqlError({
-          operation: sqlOperation,
-          ...(correlation === undefined ? {} : { correlation }),
-          cause,
-        });
+      : new PersistenceSqlError(
+          correlation === undefined
+            ? { operation: sqlOperation, cause }
+            : { operation: sqlOperation, correlation, cause },
+        );
 }
 
 /** @public */

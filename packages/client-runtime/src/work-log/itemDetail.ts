@@ -1,7 +1,7 @@
-import type {
+import {
   AssetResource,
-  OrchestrationV2FileSearchResult,
-  OrchestrationV2TurnItem,
+  type OrchestrationV2FileSearchResult,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { commandItemOutput } from "@t3tools/shared/commandOutput";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
@@ -11,15 +11,24 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
+import type * as Schema from "effect/Schema";
+import { Predicate } from "effect";
+
+const ToolOutputImageResource = AssetResource.members[4];
 
 const MAX_TEXT_BLOCK_DEPTH = 4;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  return Predicate.isObject(value);
 }
 
-function isSummarizedValue(value: unknown): boolean {
-  return isRecord(value) && value.truncated === true && typeof value.summary === "string";
+interface SummarizedValue {
+  readonly truncated: true;
+  readonly summary: string;
+}
+
+function isSummarizedValue(value: unknown): value is SummarizedValue {
+  return isRecord(value) && value.truncated === true && Predicate.isString(value.summary);
 }
 
 function textFromBlocks(
@@ -28,41 +37,60 @@ function textFromBlocks(
   imageBlocks: ReadonlyArray<unknown>,
 ): string | null {
   if (depth > MAX_TEXT_BLOCK_DEPTH) return null;
-  if (typeof value === "string") return value;
+
+  if (Predicate.isString(value)) return value;
+
   if (Array.isArray(value)) {
     const parts = value.map((block) => textFromBlocks(block, depth + 1, imageBlocks));
+
     return parts.every((part) => part !== null)
       ? parts.filter((part) => part !== "").join("\n")
       : null;
   }
+
   if (!isRecord(value)) return null;
-  if (value.type === "text" && typeof value.text === "string") return value.text;
+
+  if (value.type === "text" && Predicate.isString(value.text)) return value.text;
+
   if (value.type === "image") return imageBlocks.includes(value) ? "" : "[image]";
-  if (value.type === "resource_link" && typeof value.uri === "string") return value.uri;
+
+  if (value.type === "resource_link" && Predicate.isString(value.uri)) return value.uri;
+
   if (value.type === "resource" && isRecord(value.resource)) {
     const resource = value.resource;
-    if (typeof resource.text === "string") return resource.text;
-    if (typeof resource.uri === "string") return resource.uri;
+
+    if (Predicate.isString(resource.text)) return resource.text;
+
+    if (Predicate.isString(resource.uri)) return resource.uri;
   }
+
   const keys = Object.keys(value).filter((key) => key !== "isError" && key !== "is_error");
+
   if (keys.length === 1 && keys[0] === "content")
     return textFromBlocks(value.content, depth + 1, imageBlocks);
+
   if (keys.length === 2 && keys.includes("content") && keys.includes("structuredContent")) {
     const text = textFromBlocks(value.content, depth + 1, imageBlocks);
+
     const images = Array.isArray(value.content)
       ? value.content.filter((block) => isRecord(block) && block.type === "image")
       : [];
+
     const structured = formatJsonValue(value.structuredContent);
+
     if (structured !== null && (images.length > 0 || !text?.trim())) {
       const markers = textFromBlocks(images, depth + 1, imageBlocks);
+
       return [structured, markers].filter(Boolean).join("\n");
     }
+
     return text?.trim() ? text : null;
   }
+
   return null;
 }
 
-function parseJson(text: string): unknown {
+function parseJson(text: string): Schema.Json | undefined {
   try {
     return JSON.parse(text);
   } catch {
@@ -74,9 +102,11 @@ export function isJsonToolText(text: string): boolean {
   if (parseJson(text) !== undefined) return true;
   const trimmed = text.trim();
   const documents = trimmed.split(/\n\s*\n/);
+
   if (documents.length > 1 && documents.every((document) => parseJson(document) !== undefined)) {
     return true;
   }
+
   return trimmed
     .split(/\n\s*/)
     .every((line) => /^[[{]/.test(line) && parseJson(line) !== undefined);
@@ -90,6 +120,7 @@ function hasLossyJsonNumber(json: string): boolean {
   for (const [token, mantissa] of json.matchAll(JSON_STRING_OR_NUMBER)) {
     if (mantissa === undefined) continue;
     const value = Number(token);
+
     if (
       !Number.isFinite(value) ||
       (Number.isInteger(value) && !Number.isSafeInteger(value)) ||
@@ -98,34 +129,44 @@ function hasLossyJsonNumber(json: string): boolean {
       return true;
     }
   }
+
   return false;
 }
 
 function prettyJsonText(text: string): string {
   const trimmed = text.trim();
+
   if (!/^[[{]/.test(trimmed)) return text;
   const whole = parseJson(trimmed);
+
   if (whole !== undefined) {
     return hasLossyJsonNumber(trimmed) ? text : JSON.stringify(whole, null, 2);
   }
+
   const lines = trimmed.split("\n").filter((line) => line.trim());
   const documents = lines.map((line) => parseJson(line.trim()));
+
   if (documents.some((document) => document === undefined) || hasLossyJsonNumber(trimmed)) {
     return text;
   }
+
   return documents.map((document) => JSON.stringify(document, null, 2)).join("\n\n");
 }
 
 function formatJsonValue(value: unknown): string | null {
   if (value === undefined || value === null) return null;
-  if (typeof value === "string" && !value.trim()) return null;
+
+  if (Predicate.isString(value) && !value.trim()) return null;
   let json: string | undefined;
+
   try {
     json = JSON.stringify(value, null, 2);
   } catch {
     return String(value);
   }
+
   if (json === undefined || json === "{}" || json === "[]") return null;
+
   return json;
 }
 
@@ -135,42 +176,53 @@ function formatToolValue(
   previewedImageBlocks = toolOutputImageBlocks(value),
 ): string | null {
   if (value === undefined || value === null) return null;
+
   if (hasImagePreview && isRecord(value) && value.type === "image") return null;
   const text = textFromBlocks(value, 0, previewedImageBlocks);
+
   if (text !== null) return text.trim() ? prettyJsonText(text) : null;
+
   return formatJsonValue(value);
+}
+
+interface ToolCallLines {
+  readonly command: string | null;
+  readonly args: ReadonlyArray<readonly [string, string]> | null;
+  readonly argsText: string | null;
 }
 
 export function toolCallLines(input: {
   readonly command?: string | undefined;
   readonly args?: unknown;
-}): {
-  readonly command: string | null;
-  readonly args: ReadonlyArray<readonly [string, string]> | null;
-  readonly argsText: string | null;
-} {
+}): ToolCallLines {
   if (input.command !== undefined) {
     const command = input.command.trim();
+
     return { command: command || null, args: null, argsText: null };
   }
+
   const args = input.args;
+
   if (isRecord(args) && !isSummarizedValue(args)) {
     const entries = Object.entries(args).flatMap(
       ([key, value]): Array<readonly [string, string]> => {
         if (value === undefined) return [];
+
         // An empty string or null can be the point of a call (a clear or reset), so show it.
         return [
           [
             key,
-            typeof value === "string" && value !== ""
+            Predicate.isString(value) && value !== ""
               ? value
               : (JSON.stringify(value) ?? String(value)),
           ],
         ];
       },
     );
+
     return { command: null, args: entries.length > 0 ? entries : null, argsText: null };
   }
+
   return { command: null, args: null, argsText: formatToolValue(args) };
 }
 
@@ -209,10 +261,13 @@ function dynamicToolOutputText(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
 ): string | null {
   const output = item.output;
+
   if (!isRecord(output) || !(MCP_APP_OUTPUT_KEY in output) || !("result" in output)) {
     return formatToolValue(output, item.viewedImagePath !== undefined);
   }
+
   const result = output.result;
+
   return formatToolValue(isRecord(result) ? mcpToolResultOutput(result) : result, false, []);
 }
 
@@ -226,11 +281,14 @@ export function groupFileSearchResults(
   results: ReadonlyArray<OrchestrationV2FileSearchResult>,
 ): ReadonlyArray<FileSearchResultGroup> {
   const groups = new Map<string, OrchestrationV2FileSearchResult[]>();
+
   for (const result of results) {
     const group = groups.get(result.fileName);
+
     if (group) group.push(result);
     else groups.set(result.fileName, [result]);
   }
+
   return Array.from(groups, ([fileName, grouped]) => ({ fileName, results: grouped }));
 }
 
@@ -239,11 +297,14 @@ function fileSearchResultsText(results: ReadonlyArray<OrchestrationV2FileSearchR
     group.fileName,
     ...group.results.flatMap((result) => {
       const preview = result.preview?.trimEnd() ?? "";
+
       if (result.line === undefined) return preview.trim() ? [preview] : [];
       const position = `${result.line}${result.column === undefined ? "" : `:${result.column}`}`;
+
       return [`${position}: ${preview}`.trimEnd()];
     }),
   ]);
+
   // A plain file list stays one path per line; files with matches get a blank line between them.
   return groups.every((lines) => lines.length === 1)
     ? groups.map(([fileName]) => fileName).join("\n")
@@ -254,8 +315,10 @@ export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null
   switch (item.type) {
     case "command_execution": {
       const output = commandItemOutput(item);
+
       return output?.trim() ? output : null;
     }
+
     case "dynamic_tool":
       return item.outputOmitted === true ? null : dynamicToolOutputText(item);
     case "file_search":
@@ -283,12 +346,10 @@ export function turnItemOutputImages(
   item: OrchestrationV2TurnItem,
 ): ReadonlyArray<Extract<AssetResource, { readonly _tag: "tool-output-image" }>> {
   if (item.type !== "dynamic_tool" || item.outputOmitted === true) return [];
-  return toolOutputImages(item.output).map((_, index) => ({
-    _tag: "tool-output-image",
-    threadId: item.threadId,
-    itemId: item.id,
-    index,
-  }));
+
+  return toolOutputImages(item.output).map((_, index) =>
+    ToolOutputImageResource.make({ threadId: item.threadId, itemId: item.id, index }),
+  );
 }
 
 export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {

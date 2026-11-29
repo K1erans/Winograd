@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { classifyCodexManagedError } from "./CodexManagedErrors.ts";
+
 it("maps streamed failures to safe actionable messages and reconnect decisions", () => {
   assert.deepEqual(
     classifyCodexManagedError({
@@ -33,11 +34,13 @@ it("maps streamed failures to safe actionable messages and reconnect decisions",
 
 it("distinguishes unsupported tools from input items without exposing the raw response", () => {
   const code = "subscription_sharing_unsupported_capability";
+
   for (const [detail, expected] of [
     ["tool 'namespace' is not supported", "tool namespace"],
     ["input item 'additional_tools' is not supported", "input item"],
   ]) {
     const response = { error: { code, message: `${detail}; dummy-sensitive` } };
+
     for (const value of [response, JSON.stringify(response)]) {
       const failure = classifyCodexManagedError(value);
       assert.isDefined(failure);
@@ -80,6 +83,7 @@ it("treats only ChatGPT sharing allowance limits as usage limits", () => {
 
 it("does not infer sharing codes from incidental mentions in turn errors", () => {
   const mention = "Transport unavailable; this is not subscription_sharing_usage_limit_exceeded.";
+
   for (const value of [
     mention,
     { message: mention },
@@ -88,6 +92,7 @@ it("does not infer sharing codes from incidental mentions in turn errors", () =>
   ]) {
     assert.isUndefined(classifyCodexManagedError(value));
   }
+
   assert.deepInclude(
     classifyCodexManagedError({
       error: { code: "subscription_sharing_usage_unavailable", message: mention },
@@ -99,6 +104,7 @@ it("does not infer sharing codes from incidental mentions in turn errors", () =>
 it("reads sharing codes from structured errors and exact turn details", () => {
   const code = "subscription_sharing_usage_limit_exceeded";
   const response = { error: { code } };
+
   for (const value of [
     response,
     JSON.stringify(response),

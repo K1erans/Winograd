@@ -15,6 +15,7 @@ import { useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
+import { Predicate } from "effect";
 
 export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRuntime);
 
@@ -35,7 +36,10 @@ export function sessionHasScope(
   scope: AuthEnvironmentScope,
 ): boolean {
   const session = AsyncResult.getOrElse(result, () => null);
-  return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
+
+  return (
+    !Predicate.isTagged(result, "Failure") && session !== null && sessionGrantsScope(session, scope)
+  );
 }
 
 function sessionStateAtomFor(environmentId: EnvironmentId | null) {
@@ -73,15 +77,18 @@ export function useEnvironmentsWithScope(
     () =>
       Atom.make((get) => {
         const permitted = new Set<EnvironmentId>();
+
         for (const { environmentId } of environments) {
           if (sessionHasScope(get(environmentSession.sessionStateAtom(environmentId)), scope)) {
             permitted.add(environmentId);
           }
         }
+
         return permitted;
       }),
     [environments, scope],
   );
+
   return useAtomValue(permittedEnvironments);
 }
 
@@ -90,6 +97,7 @@ export function readEnvironmentScope(
   scope: AuthEnvironmentScope,
 ): boolean {
   const result = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
+
   return sessionHasScope(result, scope);
 }
 

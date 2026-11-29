@@ -82,12 +82,16 @@ function hub(
     label,
     origin,
     checkedAt,
-    accounts: accounts.map((account) => ({
-      id: account.id,
-      driver: account.driver ?? claude,
-      ...(account.models ? { models: account.models } : {}),
-      usageLimits: account.limits,
-    })),
+    accounts: accounts.map((account) =>
+      account.models
+        ? {
+            id: account.id,
+            driver: account.driver ?? claude,
+            models: account.models,
+            usageLimits: account.limits,
+          }
+        : { id: account.id, driver: account.driver ?? claude, usageLimits: account.limits },
+    ),
   };
 }
 
@@ -103,7 +107,9 @@ function shown(
     sources,
     now,
   );
+
   if (resolved?.kind !== "pool") return resolved;
+
   return {
     kind: resolved.kind,
     rows: resolved.windows.map((window) => ({
@@ -122,6 +128,7 @@ describe("resolveThreadDetailsLimits", () => {
       windows: [],
       unavailable: { reason: "probeFailed" },
     };
+
     const direct = { ...claudeInstance(failed), auth: { status: "authenticated" as const } };
     const elsewhere = claudeInstance(unsupported);
     const readableHub = hub("Hub", [{ id: "a.json", limits: limitsAt(20) }]);
@@ -143,6 +150,7 @@ describe("resolveThreadDetailsLimits", () => {
         { id: "c.json", driver: codex, models: ["gpt-5.6-sol"], limits: limitsAt(30) },
       ]),
     ];
+
     expect(shown(unsupported, sources, "gpt-5.6-sol[1m]")).toEqual({
       kind: "pool",
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
@@ -153,6 +161,7 @@ describe("resolveThreadDetailsLimits", () => {
 describe("resolveThreadHttpQuotas", () => {
   it("shows only the quota accounts bound to the thread's provider instance", () => {
     const window = { id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 35 } as const;
+
     const source: UsageLimitSourceSnapshot = {
       id: UsageLimitSourceId.make("quota"),
       kind: "http",
@@ -170,6 +179,7 @@ describe("resolveThreadHttpQuotas", () => {
         },
       ],
     };
+
     expect(
       resolveThreadHttpQuotas(instanceId, [source]).map((quota) => quota.accountLabel),
     ).toEqual(["Work plan"]);

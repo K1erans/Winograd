@@ -44,6 +44,7 @@ export const collectUint8StreamChunks = <E>(input: CollectUint8StreamInput<E>) =
         }
 
         const remainingBytes = maxBytes - state.bytes;
+
         if (remainingBytes <= 0) {
           return {
             ...state,
@@ -53,6 +54,7 @@ export const collectUint8StreamChunks = <E>(input: CollectUint8StreamInput<E>) =
 
         const nextChunk =
           chunk.byteLength > remainingBytes ? chunk.slice(0, remainingBytes) : chunk;
+
         state.chunks.push(nextChunk);
         const bytes = state.bytes + nextChunk.byteLength;
         const truncated = chunk.byteLength > remainingBytes;
@@ -74,6 +76,7 @@ export const collectUint8StreamText = <E>(
     Effect.map(({ chunks, bytes, truncated }) => {
       const decoded = decodeUtf8(Buffer.concat(chunks, bytes));
       const marker = input.truncatedMarker ?? "";
+
       return {
         text: truncated ? decoded.text + marker : decoded.text,
         bytes,

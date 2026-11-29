@@ -23,12 +23,38 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { RELAY_HTTP_ROUTER_CONFIG } from "../http/Api.ts";
 import * as RelayHttpApi from "../http/Api.ts";
 import * as MobileTelemetry from "./MobileTelemetry.ts";
+import { Predicate } from "effect";
 
 const PROJECT_ID = "d763fcb8-d37c-41ea-a773-b54a0ab4a454";
 const UPDATE_ID = "0198e8a4-1111-7000-8000-000000000001";
 const BUILD_ID = "0198e8a4-2222-7000-8000-000000000002";
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+
+const ForwardedLogsPayload = Schema.Struct({
+  resourceLogs: Schema.Array(
+    Schema.Struct({
+      scopeLogs: Schema.Array(
+        Schema.Struct({
+          logRecords: Schema.Array(
+            Schema.Struct({
+              attributes: Schema.Array(
+                Schema.Struct({
+                  key: Schema.String,
+                  value: Schema.Struct({
+                    stringValue: Schema.optional(Schema.String),
+                    boolValue: Schema.optional(Schema.Boolean),
+                  }),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+});
+
+const decodeForwardedLogs = Schema.decodeUnknownSync(Schema.fromJsonString(ForwardedLogsPayload));
 
 const destinations = {
   traces: { url: "https://axiom.test/v1/traces", dataset: "mobile-traces" },
@@ -50,6 +76,7 @@ interface Harness {
 
 const makeHarness = (options: Harness = {}) => {
   const sent: Array<HttpClientRequest.HttpClientRequest> = [];
+
   const execute =
     options.execute ??
     ((request: HttpClientRequest.HttpClientRequest) =>
@@ -59,6 +86,7 @@ const makeHarness = (options: Harness = {}) => {
           new Response("{}", { status: 200, headers: { "content-type": "application/json" } }),
         ),
       ));
+
   const layerTelemetry = MobileTelemetry.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -75,6 +103,7 @@ const makeHarness = (options: Harness = {}) => {
               get: (key) =>
                 Effect.sync(() => {
                   const object = options.objects?.[key];
+
                   return object === undefined
                     ? undefined
                     : { size: object.length, text: Effect.succeed(object) };
@@ -86,12 +115,14 @@ const makeHarness = (options: Harness = {}) => {
           HttpClient.HttpClient,
           HttpClient.make((request) => {
             sent.push(request);
+
             return execute(request);
           }),
         ),
       ),
     ),
   );
+
   const httpEffect = HttpRouter.toHttpEffect(
     Layer.mergeAll(
       HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.mobileTelemetry)).pipe(
@@ -101,6 +132,7 @@ const makeHarness = (options: Harness = {}) => {
       RelayHttpApi.layerNotFoundRoute,
     ),
   ).pipe(Effect.provideService(HttpRouter.RouterConfig, RELAY_HTTP_ROUTER_CONFIG));
+
   const send = (request: Request) =>
     Effect.gen(function* () {
       const handler = yield* httpEffect;
@@ -113,8 +145,10 @@ const makeHarness = (options: Harness = {}) => {
           HttpServerRequest.fromWeb(request),
         ),
       );
+
       return yield* Deferred.await(response);
     });
+
   return { sent, send };
 };
 
@@ -126,7 +160,7 @@ const ingest = (signal: string, body: string) =>
   });
 
 const sentText = (request: HttpClientRequest.HttpClientRequest) =>
-  request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
+  Predicate.isTagged(request.body, "Uint8Array") ? new TextDecoder().decode(request.body.body) : "";
 
 const str = (key: string, value: string) => ({ key, value: { stringValue: value } });
 
@@ -146,13 +180,8 @@ const exceptionResource = (resource: ReadonlyArray<ReturnType<typeof str>>) => (
 
 /** Each forwarded exception record's string attributes. */
 const forwardedExceptions = (request: HttpClientRequest.HttpClientRequest) => {
-  const payload = decodeJson(sentText(request)) as {
-    resourceLogs: Array<{
-      scopeLogs: Array<{
-        logRecords: Array<{ attributes: Array<{ key: string; value: { stringValue: string } }> }>;
-      }>;
-    }>;
-  };
+  const payload = decodeForwardedLogs(sentText(request));
+
   return payload.resourceLogs.map((resourceLogs) =>
     Object.fromEntries(
       resourceLogs.scopeLogs[0]!.logRecords[0]!.attributes.map(({ key, value }) => [
@@ -168,10 +197,12 @@ describe("MobileTelemetry", () => {
     Effect.gen(function* () {
       const harness = makeHarness();
       const body = encodeJson({ resourceMetrics: [] });
+
       for (const signal of ["metrics", "traces", "logs"] as const) {
         const response = yield* harness.send(ingest(signal, body));
         expect(response.status).toBe(200);
       }
+
       expect(
         harness.sent.map((request) => ({
           url: request.url,
@@ -204,6 +235,7 @@ describe("MobileTelemetry", () => {
             ),
           ),
       });
+
       const response = yield* harness.send(ingest("metrics", "{}"));
       expect(response.status).toBe(429);
       expect(response.headers["retry-after"]).toBe("30");
@@ -218,6 +250,7 @@ describe("MobileTelemetry", () => {
           [`ios/build/${BUILD_ID}.map`]: SOURCE_MAP,
         },
       });
+
       const body = encodeJson({
         resourceLogs: [
           exceptionResource([
@@ -228,7 +261,9 @@ describe("MobileTelemetry", () => {
           exceptionResource([str("os.type", "darwin"), str("expo.eas_build.id", BUILD_ID)]),
         ],
       });
+
       expect((yield* harness.send(ingest("logs", body))).status).toBe(200);
+
       const symbolicated = (key: string) => ({
         "expo.error.source": "global",
         "exception.stacktrace": "Error: x\n    at render (src/App.tsx:1:3)",
@@ -236,6 +271,7 @@ describe("MobileTelemetry", () => {
         "relay.symbolication.status": "symbolicated",
         "relay.symbolication.raw_stacktrace": STACK,
       });
+
       expect(forwardedExceptions(harness.sent[0]!)).toEqual([
         symbolicated(`android/ota/${UPDATE_ID}.map`),
         symbolicated(`ios/build/${BUILD_ID}.map`),
@@ -249,6 +285,7 @@ describe("MobileTelemetry", () => {
       const harness = makeHarness({
         objects: { [`android/build/${BUILD_ID}.map`]: SOURCE_MAP },
       });
+
       const body = encodeJson({
         resourceLogs: [
           exceptionResource([
@@ -258,6 +295,7 @@ describe("MobileTelemetry", () => {
           ]),
         ],
       });
+
       expect((yield* harness.send(ingest("logs", body))).status).toBe(200);
       expect(forwardedExceptions(harness.sent[0]!)).toEqual([
         {
@@ -272,12 +310,15 @@ describe("MobileTelemetry", () => {
   it.effect("says why a stack stayed minified, without the iOS install path", () =>
     Effect.gen(function* () {
       const harness = makeHarness({ objects: { [`ios/build/${BUILD_ID}.map`]: "{}" } });
+
       const iosStack =
         "Error: x\n    at render (address at /private/var/containers/Bundle/Application/" +
         "0C1D/T3Code.app/main.jsbundle:1:12)";
+
       const record = (stack: string) => ({
         scopeLogs: [{ logRecords: [{ attributes: [str("exception.stacktrace", stack)] }] }],
       });
+
       const body = encodeJson({
         resourceLogs: [
           { resource: { attributes: [str("os.type", "linux")] }, ...record(STACK) },
@@ -289,6 +330,7 @@ describe("MobileTelemetry", () => {
           },
         ],
       });
+
       expect((yield* harness.send(ingest("logs", body))).status).toBe(200);
       expect(forwardedExceptions(harness.sent[0]!)).toEqual([
         { "exception.stacktrace": STACK, "relay.symbolication.status": "no_bundle_id" },
@@ -304,9 +346,11 @@ describe("MobileTelemetry", () => {
     Effect.gen(function* () {
       const harness = makeHarness();
       const fatal = { key: "expo.error.is_fatal", value: { boolValue: true } };
+
       const crash = (session: string, source: string) => ({
         attributes: [str("expo.error.source", source), str("session.id", session), fatal],
       });
+
       const body = encodeJson({
         resourceLogs: [
           {
@@ -323,14 +367,12 @@ describe("MobileTelemetry", () => {
           },
         ],
       });
+
       expect((yield* harness.send(ingest("logs", body))).status).toBe(200);
-      const records = (
-        decodeJson(sentText(harness.sent[0]!)) as {
-          resourceLogs: Array<{
-            scopeLogs: Array<{ logRecords: Array<{ attributes: Array<{ key: string }> }> }>;
-          }>;
-        }
-      ).resourceLogs[0]!.scopeLogs[0]!.logRecords;
+
+      const records = decodeForwardedLogs(sentText(harness.sent[0]!)).resourceLogs[0]!.scopeLogs[0]!
+        .logRecords;
+
       expect(
         records.map((record) =>
           record.attributes.some((attribute) => attribute.key === "relay.crash.js_fatal"),
@@ -354,6 +396,7 @@ describe("MobileTelemetry", () => {
       const firstStarted = yield* Deferred.make<void>();
       let firstDone = false;
       let secondSawFirstDone: boolean | undefined;
+
       const sourceMaps = yield* MobileTelemetry.SourceMaps.pipe(
         Effect.provide(MobileTelemetry.layerSourceMaps),
         Effect.provideService(MobileTelemetry.SourceMapObjects, {
@@ -366,10 +409,12 @@ describe("MobileTelemetry", () => {
                 )
               : Effect.sync(() => {
                   secondSawFirstDone = firstDone;
+
                   return { size: SOURCE_MAP.length, text: Effect.succeed(SOURCE_MAP) };
                 }),
         }),
       );
+
       const first = yield* Effect.forkChild(sourceMaps.find("first"));
       yield* Deferred.await(firstStarted);
       const second = yield* Effect.forkChild(sourceMaps.find("second"), { startImmediately: true });

@@ -41,6 +41,7 @@ describe("compatibility banners", () => {
     expect(shouldShowProviderStatusBanner(provider, false)).toBe(true);
     expect(shownAfterDismissing(provider, provider)).toBe(false);
     expect(shownAfterDismissing(provider, { ...provider, version: "1.0.1" })).toBe(true);
+
     const relaxed: ServerProvider = {
       ...provider,
       compatibilityAdvisory: {
@@ -49,6 +50,7 @@ describe("compatibility banners", () => {
         message: null,
       },
     };
+
     expect(getProviderStatusBannerKey(relaxed)).toBeNull();
     expect(getProviderStatusBannerKey({ ...provider, status: "disabled" })).toBeNull();
     expect(
@@ -61,6 +63,7 @@ describe("compatibility banners", () => {
 
   it("shows downgrade guidance instead of a broken OpenCode inventory timeout", () => {
     const message = "This provider version is known to be incompatible. Use 1.14.19.";
+
     const broken: ServerProvider = {
       ...provider,
       driver: ProviderDriverKind.make("opencode"),
@@ -75,7 +78,9 @@ describe("compatibility banners", () => {
         recommendedRange: ">=1.14.19 <2.0.0",
       },
     };
+
     expect(shouldShowProviderStatusBanner(broken, false)).toBe(true);
+
     const timeoutOnly: ServerProvider = {
       ...broken,
       compatibilityAdvisory: {
@@ -84,6 +89,7 @@ describe("compatibility banners", () => {
         message: null,
       },
     };
+
     expect(shownAfterDismissing(timeoutOnly, broken)).toBe(true);
     expect(shownAfterDismissing(broken, broken)).toBe(false);
     expect(
@@ -111,6 +117,7 @@ describe("compatibility banners", () => {
 
 describe("banner dismissal", () => {
   const { compatibilityAdvisory: _advisory, ...healthy } = provider;
+
   const failing: ServerProvider = {
     ...healthy,
     instanceId: ProviderInstanceId.make("codex-dismissal"),

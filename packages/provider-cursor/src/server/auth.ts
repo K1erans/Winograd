@@ -29,10 +29,12 @@ const loginFailureDetail = (cause: unknown) => {
     if (cause.message.startsWith("Login succeeded, but creating an SDK API key failed")) {
       return "Cursor signed you in but could not create an API key. Your team's settings may restrict API keys: ask a team admin, or add CURSOR_API_KEY in provider settings.";
     }
+
     if (cause.message.startsWith("Login failed or timed out")) {
       return "Cursor sign-in failed or timed out. Check that this machine can reach Cursor, then start sign-in again.";
     }
   }
+
   return "Cursor sign-in failed. Start sign-in again.";
 };
 
@@ -63,11 +65,19 @@ export interface CursorAuthOptions {
   readonly login?: (options: SdkLoginOptions) => Promise<SdkLoginResult>;
 }
 
-export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: CursorAuthOptions) {
+interface AuthSnapshot {
+  readonly owner: string | null;
+  readonly state: ProviderAuthState;
+}
+
+export const createCursorAuth = Effect.fn("createCursorAuth")(function* (
+  options: CursorAuthOptions,
+) {
   const scope = yield* Scope.Scope;
   const random = yield* SecureRandom.SecureRandom;
   const lock = yield* Semaphore.make(1);
   const configuredKey = options.apiKey?.trim() || undefined;
+
   const emptyState: ProviderAuthState = {
     instanceId: options.instanceId,
     phase: "idle",
@@ -76,7 +86,8 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
     expiresAt: null,
     message: null,
   };
-  const snapshot = yield* SubscriptionRef.make({ owner: null as string | null, state: emptyState });
+
+  const snapshot = yield* SubscriptionRef.make<AuthSnapshot>({ owner: null, state: emptyState });
   let active: AuthFlow | undefined;
   let operation: "idle" | "login" | "stopping" | "closed" = "idle";
   const sessions = new Set<Scope.Closeable>();
@@ -89,6 +100,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
 
   const readApiKey = Effect.gen(function* () {
     if (configuredKey) return configuredKey;
+
     const credentials = yield* Effect.tryPromise({
       try: () => options.store.load(),
       catch: (cause) =>
@@ -99,7 +111,9 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
           cause,
         }),
     });
+
     const now = yield* Clock.currentTimeMillis;
+
     return credentials &&
       (credentials.apiKeyExpiresAtMs === undefined || credentials.apiKeyExpiresAtMs > now)
       ? credentials.apiKey
@@ -114,7 +128,9 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
         detail: "Cursor sign-in or sign-out is in progress. Try again after it finishes.",
       });
     }
+
     const apiKey = yield* readApiKey;
+
     if (!apiKey) {
       return yield* new ProviderSetupError({
         instanceId: options.instanceId,
@@ -122,6 +138,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
         detail: "Sign in with Cursor or add CURSOR_API_KEY in provider settings.",
       });
     }
+
     return apiKey;
   });
 
@@ -130,6 +147,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const parent = yield* Scope.Scope;
+
         const child = yield* lock.withPermits(1)(
           Effect.gen(function* () {
             if (operation !== "idle")
@@ -147,13 +165,16 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
               }),
             );
             yield* Scope.addFinalizer(parent, Scope.close(child, Exit.void));
+
             return child;
           }),
         );
+
         const fiber = yield* restore(task).pipe(
           Effect.provideService(Scope.Scope, child),
           Effect.forkIn(child),
         );
+
         return yield* restore(Fiber.await(fiber)).pipe(
           Effect.flatten,
           Effect.onExit((result) =>
@@ -162,6 +183,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
         );
       }),
     );
+
   const stopSessionsWithCredentials = Effect.suspend(() =>
     Effect.forEach(Array.from(sessions), (session) => Scope.close(session, Exit.void), {
       discard: true,
@@ -172,6 +194,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
   const runLogin = Effect.fn("CursorAuth.runLogin")(
     function* (flow: AuthFlow, stopSessions: Effect.Effect<void, ProviderSetupError>) {
       yield* stopSessions.pipe(Effect.ensuring(stopSessionsWithCredentials));
+
       // The SDK first writes into memory. Cancellation must not save a late login result.
       const { Cursor, InMemoryCredentialStore } = yield* Effect.try({
         try: loadCursorSdk,
@@ -183,6 +206,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
             cause,
           }),
       });
+
       const pendingStore = new InMemoryCredentialStore();
       const urls = yield* Queue.unbounded<string>();
       yield* Queue.take(urls).pipe(
@@ -233,6 +257,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
           yield* Effect.tryPromise({
             try: async () => {
               const credentials = await pendingStore.load();
+
               if (!credentials) throw new Error("Cursor login did not return credentials");
               await options.store.save(credentials);
             },
@@ -245,6 +270,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
               }),
           });
           const verified = yield* options.onChanged(true).pipe(Effect.exit);
+
           if (Exit.isFailure(verified)) {
             yield* Effect.tryPromise({
               try: () => options.store.clear(),
@@ -256,8 +282,10 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
                   cause,
                 }),
             });
+
             return yield* Effect.failCause(verified.cause);
           }
+
           active = undefined;
           operation = "idle";
           yield* publish(flow, {
@@ -320,6 +348,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
         detail: "This sign-in is no longer active in this client.",
       });
     }
+
     return active;
   });
 
@@ -339,6 +368,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
                 operation: "start",
                 detail: "Enable Cursor before signing in.",
               });
+
             if (configuredKey)
               return yield* new ProviderSetupError({
                 instanceId: options.instanceId,
@@ -346,13 +376,16 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
                 detail:
                   "Remove CURSOR_API_KEY from this provider's environment before using browser sign-in.",
               });
+
             if (active?.owner === owner && operation === "login") return snapshot.value.state;
+
             if (operation !== "idle")
               return yield* new ProviderSetupError({
                 instanceId: options.instanceId,
                 operation: "start",
                 detail: "Cursor setup is already in progress.",
               });
+
             const id = yield* random.uuidV4().pipe(
               Effect.mapError(
                 (cause) =>
@@ -364,12 +397,15 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
                   }),
               ),
             );
+
             const expiresAt = DateTime.formatIso(
               DateTime.makeUnsafe((yield* Clock.currentTimeMillis) + AUTH_TIMEOUT_MS),
             );
+
             const flow: AuthFlow = { id, owner };
             active = flow;
             operation = "login";
+
             const state: ProviderAuthState = {
               ...emptyState,
               phase: "starting",
@@ -377,11 +413,13 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
               expiresAt,
               message: "Starting Cursor sign-in.",
             };
+
             yield* SubscriptionRef.set(snapshot, { owner, state });
             flow.fiber = yield* runLogin(flow, stopSessions).pipe(
               Effect.interruptible,
               Effect.forkIn(scope),
             );
+
             return state;
           }),
         ),
@@ -408,11 +446,14 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
                 expiresAt: null,
                 message: "Cursor sign-in was cancelled.",
               });
+
               return flow;
             }),
           );
+
           if (flow.fiber) yield* Fiber.interrupt(flow.fiber);
           operation = "idle";
+
           return snapshot.value.state;
         }),
       ),
@@ -428,6 +469,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
                   detail:
                     "Remove CURSOR_API_KEY from this provider's environment to disconnect it.",
                 });
+
               if (operation !== "idle" && operation !== "login")
                 return yield* new ProviderSetupError({
                   instanceId: options.instanceId,
@@ -437,9 +479,11 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
               operation = "stopping";
               const flow = active;
               active = undefined;
+
               return flow;
             }),
           );
+
           const result = yield* Effect.gen(function* () {
             if (flow?.fiber) yield* Fiber.interrupt(flow.fiber);
             yield* stopSessions.pipe(Effect.ensuring(stopSessionsWithCredentials));
@@ -455,7 +499,9 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
             });
             yield* options.onChanged(false);
           }).pipe(Effect.exit);
+
           operation = "idle";
+
           const state: ProviderAuthState = {
             ...emptyState,
             phase: Exit.isSuccess(result) ? "idle" : "failed",
@@ -463,8 +509,11 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
               ? "Signed out of Cursor."
               : "Cursor sign-out failed. Try again.",
           };
+
           yield* SubscriptionRef.set(snapshot, { owner: null, state });
+
           if (Exit.isFailure(result)) return yield* Effect.failCause(result.cause);
+
           return state;
         }),
       ),
@@ -494,7 +543,9 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
                   }
                 : null,
           };
+
           if (current.owner === null || current.owner === owner) return state;
+
           return {
             ...state,
             interaction: null,
@@ -513,6 +564,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
       operation = "closed";
       const flow = active;
       active = undefined;
+
       if (flow?.fiber) yield* Fiber.interrupt(flow.fiber);
       yield* stopSessionsWithCredentials;
     }),

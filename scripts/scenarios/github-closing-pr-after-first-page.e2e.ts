@@ -12,7 +12,7 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { APP_DIR, T3_HOME } from "../e2e.config.ts";
 import { run, ScenarioError } from "./shell.ts";
 import { prepareHome, start } from "./start-app.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { createState, runPromise, test, WEB } from "./t3.ts";
 
 const HOST = "github.scenario.invalid";
 const SCOPE = "scenario/demo";
@@ -102,6 +102,7 @@ globalThis.fetch = async (input, init) => {
 
 function startFixtureServer(webOrigin: string) {
   const ready = Promise.withResolvers<{ origin: string; token: string }>();
+
   const server = Effect.runFork(
     Effect.gen(function* () {
       yield* prepareHome(HOME);
@@ -111,6 +112,7 @@ function startFixtureServer(webOrigin: string) {
       const path = yield* Path.Path;
       const searchPath = (yield* HostProcess.Environment).PATH ?? "";
       const node = yield* HostProcess.ExecutablePath;
+
       const child = yield* start({
         cwd: APP_DIR,
         command: node,
@@ -136,21 +138,27 @@ function startFixtureServer(webOrigin: string) {
         },
         onLine: (line) => {
           const value = /^Token:\s*(\S+)/.exec(line)?.[1];
+
           return value === undefined
             ? Effect.void
             : Deferred.succeed(token, value).pipe(Effect.asVoid);
         },
       });
+
       const exited = child.exitCode.pipe(
         Effect.flatMap(
           (code) => new ScenarioError({ message: `Fixture server exited (${code}).` }),
         ),
       );
+
       ready.resolve({ origin, token: yield* Effect.raceFirst(Deferred.await(token), exited) });
+
       return yield* exited;
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, NetService.layer])),
   );
+
   void Effect.runPromise(Fiber.join(server)).catch(ready.reject);
+
   return { ready: ready.promise, stop: () => Effect.runPromise(Fiber.interrupt(server)) };
 }
 
@@ -160,20 +168,25 @@ test(
   async ({ t3, app, browser, screen }) => {
     const workspace = await t3.project("Release");
     const server = startFixtureServer(app.baseUrl ?? "");
+
     try {
       const { origin, token } = await server.ready;
+
       const repository = await runPromise(
         Effect.map(Path.Path, (path) => path.join(HOME, "release")),
       );
+
       await runPromise(run("git", ["clone", "--quiet", workspace, repository]));
       await runPromise(
         run("git", ["remote", "set-url", "origin", `https://${HOST}/${SCOPE}.git`], {
           cwd: repository,
         }),
       );
-      const added = await runPromise(makeState(HOME).cli(["project", "add", repository]));
+      const added = await runPromise(createState(HOME).cli(["project", "add", repository]));
       const projectId = /Added project (\S+) /.exec(added.stdout)?.[1];
+
       if (!projectId) throw new Error("The fixture project was not added.");
+
       const { environmentId } = await runPromise(
         HttpClient.get(`${origin}/.well-known/t3/environment`).pipe(
           Effect.flatMap(HttpClientResponse.filterStatusOk),
@@ -183,6 +196,7 @@ test(
           Effect.provide(FetchHttpClient.layer),
         ),
       );
+
       const link = new URLSearchParams({
         key: "42",
         tracker: "github",
@@ -202,15 +216,19 @@ test(
       await app.open(`/issues?${link}`);
 
       await screen.getByRole("button", /Fix release check 20/).waitFor();
+
       try {
         await expect(screen.getByRole("button", /Backfill release metadata/)).toBeVisible();
       } finally {
         await browser.evaluate(() => {
           const rows = document.querySelectorAll("button");
+
           const row =
             [...rows].find((button) => button.textContent?.includes("Backfill release metadata")) ??
             [...rows].find((button) => button.textContent?.includes("Fix release check 20"));
+
           row?.scrollIntoView({ block: "center" });
+
           return null;
         });
         await app.screenshot("last-linked-pull-request");

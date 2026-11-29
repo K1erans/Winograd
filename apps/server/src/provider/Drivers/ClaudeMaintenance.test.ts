@@ -27,7 +27,8 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Sink from "effect/Sink";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
+import { createClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
+import { Match } from "effect";
 
 const snapshot: ServerProvider = {
   instanceId: ProviderInstanceId.make("claude"),
@@ -51,10 +52,12 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* fs.makeTempDirectoryScoped();
+
   const binaryPath =
     install === "npm"
       ? path.join(directory, "lib/node_modules/@anthropic-ai/claude-code/cli.js")
       : path.join(directory, ".local/bin", platform === "win32" ? "claude.exe" : "claude");
+
   // Unix native installs link the launcher to a versioned binary; Windows places a real .exe.
   const realBinaryPath =
     install === "native" && platform !== "win32"
@@ -62,35 +65,43 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
       : install === "xdgNative"
         ? path.join(directory, "xdg/data/claude/versions/2.1.314")
         : binaryPath;
+
   yield* fs.makeDirectory(path.dirname(realBinaryPath), { recursive: true });
   yield* fs.writeFileString(realBinaryPath, "#!/bin/sh\n");
   yield* fs.chmod(realBinaryPath, 0o755);
+
   if (realBinaryPath !== binaryPath) {
     yield* fs.makeDirectory(path.dirname(binaryPath), { recursive: true });
     yield* fs.symlink(realBinaryPath, binaryPath);
   }
+
   const configDirectory = path.join(directory, "config");
   yield* fs.makeDirectory(configDirectory);
   const settingsPath = path.join(configDirectory, "settings.json");
   const managed = new Map<string, string>();
-  const managedDirectory =
-    platform === "win32"
-      ? `${programFiles ?? "C:/Program Files"}/ClaudeCode`
-      : platform === "darwin"
-        ? "/Library/Application Support/ClaudeCode"
-        : "/etc/claude-code";
+
+  const managedDirectory = Match.value(platform).pipe(
+    Match.when("win32", () => `${programFiles ?? "C:/Program Files"}/ClaudeCode`),
+    Match.when("darwin", () => "/Library/Application Support/ClaudeCode"),
+    Match.orElse(() => "/etc/claude-code"),
+  );
+
   const npmPath = path.join(directory, "bin/npm");
+
   if (install === "npm") {
     yield* fs.makeDirectory(path.dirname(npmPath), { recursive: true });
     yield* fs.writeFileString(npmPath, "#!/bin/sh\n");
     yield* fs.chmod(npmPath, 0o755);
   }
+
   const npmProbes: Array<ReadonlyArray<string>> = [];
   let installationReads = 0;
+
   const testFs = FileSystem.makeNoop({
     ...fs,
     realPath: (file) => {
       if (file === binaryPath) installationReads++;
+
       return fs.realPath(file);
     },
     readFileString: (file, ...args) =>
@@ -102,12 +113,13 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
     readDirectory: (file) =>
       file.replaceAll("\\", "/") === `${managedDirectory}/managed-settings.d`
         ? Effect.succeed(
-            [...managed.keys()]
-              .filter((key) => key.includes("/managed-settings.d/"))
-              .map((key) => path.basename(key)),
+            [...managed.keys()].flatMap((key) =>
+              key.includes("/managed-settings.d/") ? [path.basename(key)] : [],
+            ),
           )
         : fs.readDirectory(file),
   });
+
   return {
     directory,
     fs,
@@ -116,7 +128,7 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
     settingsPath,
     npmProbes,
     installationReads: () => installationReads,
-    makeResolution: makeClaudeMaintenanceResolution({
+    makeResolution: createClaudeMaintenanceResolution({
       binaryPath,
       env: { PATH: install === "npm" ? path.dirname(npmPath) : "" },
     }).pipe(
@@ -126,7 +138,9 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
           if (!ChildProcess.isStandardCommand(command) || command.command !== npmPath) {
             return Effect.die("version checks may only ask npm");
           }
+
           npmProbes.push(command.args.map(String));
+
           return Effect.succeed(
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
@@ -148,11 +162,12 @@ const fixture = Effect.fn("ClaudeMaintenance.test.fixture")(function* (
       ),
       Effect.provideService(FileSystem.FileSystem, testFs),
       Effect.provideService(HostProcess.Platform, platform),
-      Effect.provideService(HostProcess.Environment, {
-        PATH: "",
-        CLAUDE_CONFIG_DIR: configDirectory,
-        ...(programFiles ? { PROGRAMFILES: programFiles } : {}),
-      }),
+      Effect.provideService(
+        HostProcess.Environment,
+        programFiles
+          ? { PATH: "", CLAUDE_CONFIG_DIR: configDirectory, PROGRAMFILES: programFiles }
+          : { PATH: "", CLAUDE_CONFIG_DIR: configDirectory },
+      ),
     ),
   };
 });
@@ -242,10 +257,13 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
   ])("advertises the installable version for $name", (row) =>
     Effect.gen(function* () {
       const f = yield* fixture(row.npm ? "npm" : "native");
+
       if (row.settings) yield* f.fs.writeFileString(f.settingsPath, row.settings);
       const requests: string[] = [];
+
       const client = HttpClient.make((request) => {
         requests.push(request.url);
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -255,15 +273,19 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
           ),
         );
       });
+
       const resolve = yield* f.makeResolution.pipe(
         Effect.provideService(HttpClient.HttpClient, client),
       );
+
       const maintenance = yield* resolve();
       const versions = yield* ProviderLatestVersions.make();
+
       const enrich = enrichProviderSnapshotWithVersionAdvisory(snapshot, maintenance).pipe(
         Effect.provideService(HttpClient.HttpClient, client),
         Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, versions),
       );
+
       expect((yield* enrich).versionAdvisory).toMatchObject({
         status: row.advisory,
         latestVersion: row.expected,
@@ -271,12 +293,14 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
       // npm installs ask `npm outdated`, which applies npm's release-age settings.
       const lookups = row.npm ? f.npmProbes : requests;
       expect(lookups).toHaveLength(1);
+
       if (row.npm) {
         expect(requests).toEqual([]);
         expect(f.npmProbes[0]?.[0]).toBe("outdated");
       } else {
         expect(requests[0]).toMatch(new RegExp(`claude-code-releases/${row.channel}$`));
       }
+
       yield* enrich;
       expect(lookups).toHaveLength(1);
     }),
@@ -293,8 +317,10 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
       Effect.gen(function* () {
         const f = yield* fixture("native", row.platform, row.programFiles);
         const requests: string[] = [];
+
         const client = HttpClient.make((request) => {
           requests.push(request.url);
+
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -302,17 +328,22 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
             ),
           );
         });
+
         const versions = yield* ProviderLatestVersions.make();
+
         const resolve = yield* f.makeResolution.pipe(
           Effect.provideService(HttpClient.HttpClient, client),
         );
+
         const check = Effect.gen(function* () {
           const capabilities = yield* resolve();
+
           return yield* enrichProviderSnapshotWithVersionAdvisory(snapshot, capabilities);
         }).pipe(
           Effect.provideService(HttpClient.HttpClient, client),
           Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, versions),
         );
+
         expect((yield* check).versionAdvisory?.latestVersion).toBe("2.1.314");
         yield* f.fs.writeFileString(f.settingsPath, '{"autoUpdatesChannel":"stable"}');
         expect((yield* check).versionAdvisory?.latestVersion).toBe("2.1.308");
@@ -350,12 +381,14 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
   ] as const)("resolves the native launcher path for $name", (row) =>
     Effect.gen(function* () {
       const f = yield* fixture(row.install);
+
       const resolve = yield* f.makeResolution.pipe(
         Effect.provideService(
           HttpClient.HttpClient,
           HttpClient.make(() => Effect.die("resolution must not look up a version")),
         ),
       );
+
       expect((yield* resolve()).update?.lockKey).toBe(row.lockKey);
     }),
   );
@@ -364,8 +397,10 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
     Effect.gen(function* () {
       const f = yield* fixture();
       const requests: string[] = [];
+
       const client = HttpClient.make((request) => {
         requests.push(request.url);
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -373,9 +408,11 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
           ),
         );
       });
+
       const resolveMaintenance = yield* f.makeResolution.pipe(
         Effect.provideService(HttpClient.HttpClient, client),
       );
+
       const versions = yield* ProviderLatestVersions.make();
       const publications = yield* Queue.unbounded<ServerProvider>();
       yield* makeManagedServerProvider({
@@ -451,16 +488,21 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
     Effect.gen(function* () {
       const f = yield* fixture();
       let requests = 0;
+
       const client = HttpClient.make((request) => {
         requests++;
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(request, new Response(new ReadableStream())),
         );
       });
+
       const resolve = yield* f.makeResolution.pipe(
         Effect.provideService(HttpClient.HttpClient, client),
       );
+
       const capabilities = yield* resolve();
+
       const enrich = (enabled: boolean) =>
         enrichProviderSnapshotWithVersionAdvisory(snapshot, capabilities, {
           enableProviderUpdateChecks: enabled,
@@ -468,6 +510,7 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
           Effect.provide(ProviderLatestVersions.layer),
           Effect.provideService(HttpClient.HttpClient, client),
         );
+
       expect((yield* enrich(false)).versionAdvisory?.status).toBe("unknown");
       expect(requests).toBe(0);
       const pending = yield* enrich(true).pipe(Effect.forkChild({ startImmediately: true }));

@@ -43,6 +43,7 @@ import { UsageLimitsPooled } from "./UsageLimitsPooled";
 import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate } from "effect";
 
 const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof GaugeIcon }> = {
   ahead: {
@@ -60,12 +61,14 @@ export function barColor(driver: ServerProvider["driver"]): string {
   const presentation = Object.values(PROVIDER_PRESENTATION).find(
     (entry) => entry.driverKind === driver,
   );
+
   return presentation?.color ?? "var(--foreground)";
 }
 
 export function PaceIcon({ pace }: { readonly pace: LimitPace }) {
   const Icon = PACE[pace].icon;
   const m = useMessages();
+
   return (
     <SharedTooltipTrigger
       render={
@@ -90,6 +93,7 @@ function paceMarkStyles(timeLeft: number | null) {
   const at = `clamp(3px, ${timeLeft}%, calc(100% - 3px))`;
   const [left, right] = [`calc(${at} - 3px)`, `calc(${at} + 3px)`];
   const [near, far] = ["-1px", "calc(100% + 1px)"];
+
   return {
     tick: { left: at },
     gap: {
@@ -115,8 +119,10 @@ export function usePaceMark(timeLeft: number | null) {
     if (!bar) return;
     const measure = () => setRoomy(bar.getBoundingClientRect().width >= 6);
     measure();
+
     return observeResize(bar, measure);
   }, [bar]);
+
   return [setBar, roomy ? paceMarkStyles(timeLeft) : null] as const;
 }
 
@@ -136,10 +142,13 @@ function WindowBar({
   const timeLeft = paceRemainingPercent(window, now);
   const [barRef, paceMark] = usePaceMark(timeLeft);
   const resetsIn = formatResetsIn(window, now, m);
+
   const resetsAt = window.resetsAt
     ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)
     : null;
+
   const label = window.label;
+
   const summary =
     timeLeft === null
       ? resetsIn
@@ -230,6 +239,7 @@ export function LimitWindows({
   const color = normalizeProviderAccentColor(accentColor) ?? barColor(driver);
   const gt = useGT();
   const m = useMessages();
+
   return (
     <div
       className={
@@ -241,6 +251,7 @@ export function LimitWindows({
       {windows.map((window) => {
         const pace = paceOf(window, now);
         const resetsIn = formatResetsIn(window, now, m);
+
         return (
           <Fragment key={window.id}>
             <span className="flex min-w-0 items-center gap-2 text-xs">
@@ -280,15 +291,19 @@ export function useResetCredit(environmentId: EnvironmentId) {
 
   const redeem = async () => {
     setConfirming(false);
+
     if (!choice || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     setBusy(true);
     setStatus(null);
     const result = await consume({ environmentId, input: choice.input });
     setBusy(false);
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       setStatus(result.value.warning ?? m(OUTCOME_TEXT[result.value.outcome]));
+
       return;
     }
+
     setStatus(resetCreditFailureText(result, m));
   };
 
@@ -351,9 +366,12 @@ export function ResetCredits({
 }) {
   const { canManageProviders, choice, confirming, setConfirming, confirm, busy, status, redeem } =
     useResetCredit(environmentId);
+
   const gt = useGT();
   const m = useMessages();
+
   if (credits.availableCount === 0 && status === null) return null;
+
   return (
     <div className="flex flex-col gap-1 text-xs text-muted-foreground">
       {resetCreditChoices(credits, input, now, false, m).map((choice) => (
@@ -394,15 +412,20 @@ export function UsageLimitsSection({
   readonly now: number;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+
   const hiddenDrivers = new Set<ServerProvider["driver"]>(
     [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
   );
+
   const isVisible = (driver: ServerProvider["driver"]) => !hiddenDrivers.has(driver);
+
   const selected = new Map(
     [...presentations].flatMap(([id, presentation]) => {
       if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(id)) return [];
       const config = presentation.serverConfig;
+
       if (hiddenDrivers.size === 0 || config === null) return [[id, presentation] as const];
+
       return [
         [
           id,
@@ -413,6 +436,7 @@ export function UsageLimitsSection({
               providers: config.providers.filter((provider) => isVisible(provider.driver)),
               usageLimitSources: config.usageLimitSources?.flatMap((source) => {
                 const accounts = source.accounts.filter((account) => isVisible(account.driver));
+
                 return accounts.length === 0 && source.accounts.length > 0
                   ? []
                   : [{ ...source, accounts }];
@@ -423,5 +447,6 @@ export function UsageLimitsSection({
       ];
     }),
   );
+
   return <UsageLimitsPooled presentations={selected} now={now} />;
 }

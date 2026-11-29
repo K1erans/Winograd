@@ -90,6 +90,7 @@ export function t3AcpPromptWithInstructions(input: {
 }): string {
   // Native slash commands must remain at the start of the prompt.
   if (input.prompt.trimStart().startsWith("/")) return input.prompt;
+
   if (
     input.previousState?.interactionMode === input.state.interactionMode &&
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
@@ -98,6 +99,7 @@ export function t3AcpPromptWithInstructions(input: {
   ) {
     return input.prompt;
   }
+
   const instructions = [
     input.state.interactionMode === "plan"
       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
@@ -114,6 +116,7 @@ export function t3AcpPromptWithInstructions(input: {
         ]
       : []),
   ];
+
   return `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
@@ -138,6 +141,7 @@ export function t3OrchestrationPrompt(input: {
   readonly providerInstructionsDelivered?: boolean;
 }): string {
   if (!input.hasT3Mcp) return input.prompt;
+
   const instructions = [
     !input.orchestrationDelivered
       ? orchestrationInstructions(input.hasDeviceTools)
@@ -146,6 +150,7 @@ export function t3OrchestrationPrompt(input: {
         : undefined,
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
+
   return instructions.length === 0
     ? input.prompt
     : prependT3OrchestrationInstructions(input.prompt, instructions.join("\n\n"));

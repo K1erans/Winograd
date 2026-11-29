@@ -36,11 +36,13 @@ function compactMenuStatus(gitStatus: VcsStatusResult | null, resolve: MessageRe
   if (!gitStatus) {
     return resolve(msg("Checking status"));
   }
+
   if (!gitStatus.isRepo) {
     return resolve(msg("Not a repo"));
   }
 
   const parts: string[] = [];
+
   if (gitStatus.hasWorkingTreeChanges) {
     parts.push(
       resolve(
@@ -52,6 +54,7 @@ function compactMenuStatus(gitStatus: VcsStatusResult | null, resolve: MessageRe
   } else if (gitStatus.aheadCount === 0 && gitStatus.behindCount === 0) {
     parts.push(resolve(msg("Clean", { $context: "git working tree has no changes" })));
   }
+
   if (gitStatus.aheadCount > 0) {
     parts.push(
       resolve(
@@ -61,6 +64,7 @@ function compactMenuStatus(gitStatus: VcsStatusResult | null, resolve: MessageRe
       ),
     );
   }
+
   if (gitStatus.behindCount > 0) {
     parts.push(
       resolve(
@@ -70,10 +74,12 @@ function compactMenuStatus(gitStatus: VcsStatusResult | null, resolve: MessageRe
       ),
     );
   }
+
   if (gitStatus.pr?.state === "open") {
     const { shortLabel } = sourceControlClients.get(
       gitStatus.sourceControlProvider?.kind,
     ).changeRequest;
+
     parts.push(`${shortLabel} #${gitStatus.pr.number}`);
   }
 
@@ -119,10 +125,12 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   const messages = useMessages();
   const openPullRequest = useOpenPullRequest();
   const environmentId = props.environmentId;
+
   const canWriteSourceControl = useEnvironmentScope(
     environmentId ? EnvironmentId.make(String(environmentId)) : null,
     AuthSourceControlWriteScope,
   );
+
   const threadId = props.threadId;
   const { gitStatus, gitOperationLabel, onPull, onRunAction } = props;
 
@@ -141,7 +149,9 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
         hint: gt("This workspace is not a git repository."),
       };
     }
+
     const action = resolveQuickAction(gitStatus, busy, isDefaultRef, hasPrimaryRemote, messages);
+
     return !canWriteSourceControl && (action.kind === "run_pull" || action.kind === "run_action")
       ? {
           ...action,
@@ -157,12 +167,16 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
 
   const quickActionIcon: QuickActionIcon = (() => {
     if (quickAction.kind === "run_pull") return "arrow.down.circle";
+
     if (quickAction.kind === "open_pr") return "arrow.up.right.circle";
+
     if (quickAction.kind === "run_action") {
       if (quickAction.action === "commit") return "checkmark.circle";
+
       if (quickAction.action === "push" || quickAction.action === "commit_push")
         return "arrow.up.circle";
     }
+
     return "arrow.up.right.circle";
   })();
 
@@ -170,7 +184,9 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
     const term = changeRequestTermKind(
       sourceControlClients.get(gitStatus?.sourceControlProvider?.kind).changeRequest,
     );
+
     const prUrl = gitStatus?.pr?.state === "open" ? gitStatus.pr.url : null;
+
     if (!prUrl) {
       Dialog.alert(
         gt("{term, select, mr {No open MR} cr {No open change request} other {No open PR}}", {
@@ -181,8 +197,10 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
           { term },
         ),
       );
+
       return;
     }
+
     if (!(await openPullRequest(prUrl))) {
       Dialog.alert(
         gt(
@@ -199,6 +217,7 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
 
   const runActionWithPrompt = async (input: GitActionRequestInput) => {
     if (!canWriteSourceControl) return;
+
     const confirmableAction =
       input.action === "push" ||
       input.action === "create_pr" ||
@@ -206,7 +225,9 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
       input.action === "commit_push_pr"
         ? input.action
         : null;
+
     const branchName = gitStatus?.refName;
+
     if (
       branchName &&
       confirmableAction &&
@@ -218,13 +239,16 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
           gt("Choose a feature branch"),
           gt("Switch branches before publishing changes from this draft."),
         );
+
         return;
       }
+
       navigation.navigate("GitConfirm", {
         environmentId: String(environmentId),
         threadId: String(threadId),
         confirmAction: confirmableAction,
       });
+
       return;
     }
 
@@ -233,14 +257,19 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
 
   const runQuickAction = async () => {
     if (quickAction.disabled) return;
+
     if (quickAction.kind === "open_pr") {
       await openExistingPr();
+
       return;
     }
+
     if (quickAction.kind === "run_pull") {
       await onPull();
+
       return;
     }
+
     if (quickAction.kind === "run_action" && quickAction.action) {
       await runActionWithPrompt({ action: quickAction.action });
     }
@@ -256,8 +285,10 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   const openGitInspector = () => {
     if (props.onOpenGitInspector) {
       props.onOpenGitInspector();
+
       return;
     }
+
     navigation.navigate("GitOverview", {
       environmentId: String(environmentId),
       threadId: String(threadId),
@@ -281,6 +312,7 @@ export function threadTerminalMenu(
   resolve: MessageResolver = m,
 ): AppBarMenu | null {
   if (!props.canOpenTerminal) return null;
+
   return {
     title: resolve(msg("Terminal")),
     icon: "terminal",
@@ -342,6 +374,7 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
   const messages = useMessages();
   // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
   const repositoriesOnly = !model.isRepo && props.tracksRepositories === true;
+
   return {
     title: gt("Git controls"),
     icon: "point.topleft.down.curvedto.point.bottomright.up",

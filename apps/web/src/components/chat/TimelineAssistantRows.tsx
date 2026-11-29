@@ -28,12 +28,15 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
+
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
     row.message.streaming ? ctx.threadRef : null,
     row.projectedItem?.item.id,
   );
+
   const text = liveText ?? row.message.text;
+
   const messageText =
     text || (row.message.streaming || row.suppressEmptyResponse ? "" : gt("(empty response)"));
 
@@ -132,17 +135,20 @@ function AssistantForkButton({
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const [busy, setBusy] = useState(false);
+
   const support = useV2ItemSupport({
     environmentId: ctx.activeThreadEnvironmentId,
     sourceThreadId: projectedItem.sourceThreadId,
     sourceItemId: projectedItem.sourceItemId,
   });
+
   const canFork = canForkProjectedAssistantItem({
     projectedItem,
     capabilities: support.providerSession?.capabilities,
   });
 
   const onForkFromRun = ctx.onForkFromRun;
+
   if (!canFork || onForkFromRun === undefined || projectedItem.item.runId === null) return null;
   const runId = projectedItem.item.runId;
 
@@ -251,6 +257,7 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const { threadRef, onReplyToResponse } = ctx;
+
   if (!threadRef || !onReplyToResponse || !message.text.trim()) return null;
 
   const reply = () => {
@@ -263,7 +270,9 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
         element.dataset.assistantCitationThread === threadRef.threadId &&
         element.dataset.assistantCitationEnvironment === threadRef.environmentId,
     );
+
     const opening = captureAssistantMessageOpening(source ?? null, message.text);
+
     if (!opening) return;
     onReplyToResponse(
       responseContextRecord({
@@ -359,6 +368,7 @@ export function HtmlRenderTimelineRow({
   if (ctx.renderHtmlRender) {
     return <div className="min-w-0 px-1">{ctx.renderHtmlRender(row)}</div>;
   }
+
   return (
     <div className="html-preview-lane min-w-0 px-1">
       <HtmlRenderFrame

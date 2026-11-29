@@ -51,19 +51,26 @@ export function hasQueuedTurnStart(
   ) {
     return true;
   }
+
   if (shell.latestUserMessageAt == null) return false;
+
   if (shell.session?.status === "error") return false;
   const messageAt = Date.parse(shell.latestUserMessageAt);
+
   if (Number.isNaN(messageAt)) return false;
   const nowMs = Date.parse(options.now);
+
   if (Number.isNaN(nowMs)) return false;
+
   // Bounded on both sides: message timestamps originate on whichever device
   // sent the message, so a clock ahead of this one yields a negative age
   // that would otherwise hold the queued state for the whole skew. Mirrors
   // the decider's guard.
   if (Math.abs(nowMs - messageAt) > QUEUED_TURN_START_GRACE_MS) return false;
   const turn = shell.latestRun ?? shell.latestTurn ?? null;
+
   if (turn === null) return true;
+
   return [turn.requestedAt, turn.startedAt, turn.completedAt].every(
     (candidate) => candidate == null || Date.parse(candidate) < messageAt,
   );
@@ -82,6 +89,7 @@ export interface ThreadSnoozeShell extends QueuedThreadShell {
 
 function pendingQuestionAt(shell: ThreadSnoozeShell): string | null {
   const request = shell.source?.pendingRuntimeRequest;
+
   return (
     shell.pendingUserInputAt ??
     (request?.kind === "user_input" ? DateTime.formatIso(request.createdAt) : null)
@@ -95,8 +103,10 @@ function pendingQuestionAt(shell: ThreadSnoozeShell): string | null {
  */
 export function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
   const request = shell.source?.pendingRuntimeRequest;
+
   if (shell.hasPendingApprovals || (request != null && request.kind !== "user_input")) return true;
   const questionAt = pendingQuestionAt(shell);
+
   // Snoozing an existing question means "ask me later". Only a new question
   // wakes it early; missing or invalid timestamps keep the request visible.
   if (
@@ -107,9 +117,12 @@ export function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean 
   ) {
     return true;
   }
+
   if (shell.pendingSubagentRequest != null) return true;
+
   if ((shell.pendingGuestMessageCount ?? 0) > 0) return true;
   const failedAt = failureEdgeAt(shell);
+
   return (
     failedAt !== undefined &&
     (shell.snoozedAt == null ||
@@ -121,11 +134,14 @@ export function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean 
 // Legacy sessions only expose the runtime timestamp.
 function failureEdgeAt(shell: ThreadSnoozeShell): string | null | undefined {
   const runtime = shell.runtime ?? shell.session ?? null;
+
   if (runtime?.status !== "error" && runtime?.status !== "failed") return undefined;
   const latestRun = shell.latestRun ?? shell.latestTurn ?? null;
+
   if (latestRun?.status === "failed") {
     return latestRun.completedAt ?? null;
   }
+
   return runtime.updatedAt ?? null;
 }
 
@@ -147,11 +163,16 @@ export function canSnooze(
 ): boolean {
   if (shell.hasPendingApprovals) return false;
   const request = shell.source?.pendingRuntimeRequest;
+
   if (request != null && request.kind !== "user_input") return false;
+
   if (shell.pendingSubagentRequest != null) return false;
+
   // A waiting guest message would wake it at once.
   if ((shell.pendingGuestMessageCount ?? 0) > 0) return false;
+
   if (hasQueuedTurnStart(shell, options)) return false;
+
   return true;
 }
 
@@ -161,8 +182,11 @@ export function effectiveSnoozed(
 ): boolean {
   if (shell.snoozedUntil == null) return false;
   const wakeAtMs = Date.parse(shell.snoozedUntil);
+
   if (Number.isNaN(wakeAtMs)) return false;
+
   if (wakeAtMs <= Date.parse(options.now)) return false;
+
   return !threadRaisedHandWhileSnoozed(shell);
 }
 
@@ -172,7 +196,9 @@ export function threadWokeAt(
 ): string | null {
   if (shell.snoozedUntil == null) return null;
   const wakeAtMs = Date.parse(shell.snoozedUntil);
+
   if (Number.isNaN(wakeAtMs)) return null;
+
   // An early hand-raise wake stays authoritative even after the scheduled
   // wake time passes: reporting snoozedUntil then would resurface a Woke
   // indicator the user already cleared by visiting (snoozedUntil is newer
@@ -180,20 +206,26 @@ export function threadWokeAt(
   if (threadRaisedHandWhileSnoozed(shell)) {
     const failedAt = failureEdgeAt(shell);
     const questionAt = pendingQuestionAt(shell);
+
     const freshFailure =
       failedAt != null &&
       (shell.snoozedAt == null || Date.parse(failedAt) > Date.parse(shell.snoozedAt));
+
     const freshQuestion =
       questionAt != null &&
       shell.snoozedAt != null &&
       Date.parse(questionAt) > Date.parse(shell.snoozedAt);
+
     if (freshFailure && (!freshQuestion || Date.parse(failedAt) >= Date.parse(questionAt))) {
       return failedAt;
     }
+
     if (freshQuestion) return questionAt;
     const runtime = shell.runtime ?? shell.session ?? null;
+
     return runtime?.updatedAt ?? shell.snoozedAt ?? null;
   }
+
   return wakeAtMs <= Date.parse(options.now) ? shell.snoozedUntil : null;
 }
 
@@ -232,6 +264,7 @@ function snoozeTimeOfDayLabel(date: Date): string {
 function addSnoozeDays(base: Date, days: number): Date {
   const next = DateTime.toDate(DateTime.makeUnsafe(base));
   next.setDate(next.getDate() + days);
+
   return next;
 }
 
@@ -244,6 +277,7 @@ function snoozeDurationLabel(minutes: number, resolve: MFunctionType): string {
       }),
     );
   }
+
   if (minutes % 60 === 0) {
     return resolve(
       msg("{count, plural, one {In {count} hour} other {In {count} hours}}", {
@@ -251,6 +285,7 @@ function snoozeDurationLabel(minutes: number, resolve: MFunctionType): string {
       }),
     );
   }
+
   return resolve(
     msg("{count, plural, one {In {count} minute} other {In {count} minutes}}", { count: minutes }),
   );
@@ -281,7 +316,9 @@ function snoozePresetDaysAhead(
   now: Date,
 ): number {
   if (setting.day === "today") return 0;
+
   if (setting.day === "tomorrow") return 1;
+
   return (WEEKDAY_INDEX[setting.day] - now.getDay() + 7) % 7 || 7;
 }
 
@@ -292,17 +329,23 @@ function snoozePresetLabel(
   resolve: MFunctionType,
 ): string {
   if (setting.kind === "after") return snoozeDurationLabel(setting.minutes, resolve);
+
   if (daysAhead === 0) {
     const hour = Number(setting.time.slice(0, 2));
+
     return hour < 12
       ? resolve(msg("This morning"))
       : hour < 17
         ? resolve(msg("This afternoon"))
         : resolve(msg("This evening"));
   }
+
   if (daysAhead === 1) return resolve(msg("Tomorrow"));
+
   if (setting.day === "monday") return resolve(msg("Next week"));
+
   if (setting.day === "today" || setting.day === "tomorrow") return "";
+
   return resolve(daysAhead === 7 ? NEXT_WEEKDAY_LABELS[setting.day] : WEEKDAY_LABELS[setting.day]);
 }
 
@@ -321,19 +364,23 @@ export function resolveSnoozePreset(
 ): SnoozePreset | null {
   let wake: Date;
   let daysAhead = 0;
+
   if (setting.kind === "after") {
     wake = DateTime.toDate(DateTime.makeUnsafe(now.getTime() + setting.minutes * 60_000));
   } else {
     daysAhead = snoozePresetDaysAhead(setting, now);
     wake = addSnoozeDays(now, daysAhead);
     wake.setHours(Number(setting.time.slice(0, 2)), Number(setting.time.slice(3)), 0, 0);
+
     // A today option whose time has passed is left out until tomorrow.
     if (wake.getTime() <= now.getTime()) return null;
   }
+
   const label = snoozePresetLabel(setting, daysAhead, resolve);
   // Durations and "Next week" don't name the wake day, so a wake on another day shows it.
   const labelNamesDay = setting.kind === "at" && !(daysAhead > 1 && setting.day === "monday");
   const time = formatTime(wake);
+
   return {
     id: snoozePresetId(setting),
     label,
@@ -355,6 +402,7 @@ export function resolveSnoozePresets(
   // minute tie, and the stable sort keeps whichever comes first in settings.
   const wakeMinute = (preset: SnoozePreset) => Math.floor(Date.parse(preset.snoozedUntil) / 60_000);
   const seen = new Set<number>();
+
   return (
     (options.presets ?? DEFAULT_SNOOZE_PRESETS)
       .flatMap(
@@ -366,6 +414,7 @@ export function resolveSnoozePresets(
       .filter((preset) => {
         if (seen.has(wakeMinute(preset))) return false;
         seen.add(wakeMinute(preset));
+
         return true;
       })
   );
@@ -385,11 +434,14 @@ export function pickSnoozePreset(input: {
   readonly resolve?: MFunctionType;
 }): SnoozePreset | undefined {
   const original = input.shown.find((preset) => preset.id === input.id);
+
   const ahead =
     original && Date.parse(original.snoozedUntil) > input.now.getTime() ? original : undefined;
+
   const setting = (input.presets ?? DEFAULT_SNOOZE_PRESETS).find(
     (candidate) => candidate.kind === "after" && snoozePresetId(candidate) === input.id,
   );
+
   return (
     (setting &&
       resolveSnoozePreset(setting, input.now, input.formatTime, input.resolve, input.locale)) ??
@@ -405,14 +457,19 @@ export function snoozeWakeLabel(
   const wakeMs = Date.parse(snoozedUntil);
   const nowMs = Date.parse(options.now);
   const now = () => resolve(msg("now", { $context: "a snoozed thread wakes now" }));
+
   if (Number.isNaN(wakeMs) || Number.isNaN(nowMs)) return now();
+
   if (wakeMs <= nowMs) return now();
   // Count clock minutes: callers pass a minute-floored or live `now`, and durations keep seconds.
   const minutes = Math.max(1, Math.floor(wakeMs / 60_000) - Math.floor(nowMs / 60_000));
+
   if (minutes < 60) return resolve(msg("{minutes}m", { minutes: String(minutes) }));
+
   if (minutes < 24 * 60) {
     return resolve(msg("{hours}h", { hours: String(Math.ceil(minutes / 60)) }));
   }
+
   return resolve(msg("{days}d", { days: String(Math.ceil(minutes / (24 * 60))) }));
 }
 
@@ -426,17 +483,21 @@ export type CustomSnoozeInput =
 
 export function resolveCustomSnooze(input: CustomSnoozeInput, now: Date): string | null {
   let wake: Date;
+
   if (input.mode === "duration") {
     const amount = Number(input.amount);
+
     if (!Number.isFinite(amount) || amount <= 0) return null;
     const unitMs = { minutes: 60_000, hours: HOUR_MS, days: 24 * HOUR_MS }[input.unit];
     wake = new Date(now.getTime() + amount * unitMs);
   } else {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date) || !/^\d{2}:\d{2}$/.test(input.time)) return null;
     wake = new Date(`${input.date}T${input.time}:00`);
+
     // Reject rolled-over dates and nonexistent local times during DST changes.
     if (localSnoozeDate(wake) !== input.date || localSnoozeTime(wake) !== input.time) return null;
   }
+
   return Number.isFinite(wake.getTime()) && wake.getTime() > now.getTime()
     ? wake.toISOString()
     : null;
@@ -462,10 +523,15 @@ export function isThreadWokeUnseen(input: {
 }): boolean {
   if (input.wokeAt === null || input.settled) return false;
   const wokeAtMs = Date.parse(input.wokeAt);
+
   if (Number.isNaN(wokeAtMs)) return false;
-  const seenAt = [input.lastVisitedAt, input.latestRunCompletedAt]
-    .map((value) => (value ? Date.parse(value) : NaN))
-    .filter((ms) => !Number.isNaN(ms));
+
+  const seenAt = [input.lastVisitedAt, input.latestRunCompletedAt].flatMap((value) => {
+    const ms = value ? Date.parse(value) : NaN;
+
+    return !Number.isNaN(ms) ? [ms] : [];
+  });
+
   return seenAt.every((ms) => ms < wokeAtMs);
 }
 
@@ -480,10 +546,14 @@ export function hasUnseenRunFailure(
   },
 ): boolean {
   const run = thread.latestRun;
+
   if (run?.status !== "failed") return false;
+
   if (!thread.lastVisitedAt) return true;
   const failedAtMs = Date.parse(run.completedAt ?? run.startedAt ?? run.requestedAt ?? "");
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
+
   if (Number.isNaN(failedAtMs) || Number.isNaN(lastVisitedAtMs)) return true;
+
   return failedAtMs > lastVisitedAtMs;
 }

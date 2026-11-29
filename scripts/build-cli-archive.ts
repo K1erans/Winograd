@@ -32,10 +32,13 @@ import { selectCliRuntimeExternalDependencies } from "./lib/cli-external-package
 import { signWithJsign } from "./lib/windows-jsign.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
+import { Match } from "effect";
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
 const BuildArch = Schema.Literals(["arm64", "x64"]);
+
 type BuildPlatform = typeof BuildPlatform.Type;
+
 type BuildArch = typeof BuildArch.Type;
 
 const WorkspaceConfig = Schema.Struct({
@@ -44,8 +47,10 @@ const WorkspaceConfig = Schema.Struct({
   patchedDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   allowBuilds: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
 });
+
 const decodeWorkspaceConfig = Schema.decodeEffect(fromYaml(WorkspaceConfig));
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
 const StageWorkspaceConfig = Schema.Struct({
   supportedArchitectures: Schema.Struct({
     os: Schema.Array(Schema.String),
@@ -57,6 +62,7 @@ const StageWorkspaceConfig = Schema.Struct({
   overrides: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   nodeLinker: Schema.optional(Schema.Literals(["hoisted"])),
 });
+
 const encodeStageWorkspaceConfig = Schema.encodeEffect(fromYaml(StageWorkspaceConfig));
 
 const RepoRoot = Effect.service(Path.Path).pipe(
@@ -91,7 +97,12 @@ export class CliArchiveInputMissingError extends Schema.TaggedError<CliArchiveIn
 }
 
 export function cliArchivePlatformKey(platform: BuildPlatform, arch: BuildArch): string {
-  const nodePlatform = platform === "mac" ? "darwin" : platform === "win" ? "win32" : "linux";
+  const nodePlatform = Match.value(platform).pipe(
+    Match.when("mac", () => "darwin"),
+    Match.when("win", () => "win32"),
+    Match.orElse(() => "linux"),
+  );
+
   return `${nodePlatform}-${arch}`;
 }
 
@@ -109,6 +120,7 @@ const runCommand = Effect.fn("runCommand")(function* (
   label: string,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   const child = yield* spawner.spawn(
     ChildProcess.isStandardCommand(command)
       ? ChildProcess.make(command.command, command.args, {
@@ -118,7 +130,9 @@ const runCommand = Effect.fn("runCommand")(function* (
         })
       : command,
   );
+
   const exitCode = Number(yield* child.exitCode);
+
   if (exitCode !== 0) {
     return yield* new CliArchiveCommandFailedError({ command: label, exitCode });
   }
@@ -126,6 +140,7 @@ const runCommand = Effect.fn("runCommand")(function* (
 
 const requireInput = Effect.fn("requireInput")(function* (inputPath: string, hint: string) {
   const fs = yield* FileSystem.FileSystem;
+
   if (!(yield* fs.exists(inputPath))) {
     return yield* new CliArchiveInputMissingError({ inputPath, hint });
   }
@@ -141,26 +156,33 @@ const stageRuntimeExternals = Effect.fn("stageRuntimeExternals")(function* (inpu
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const workspace = yield* decodeWorkspaceConfig(
     yield* fs.readFileString(path.join(input.repoRoot, "pnpm-workspace.yaml")),
   );
+
   const catalog = workspace.catalog ?? {};
+
   const serverDependencies = resolveCatalogDependencies(
     serverPackageJson.dependencies,
     catalog,
     "apps/server",
   );
+
   const fffNodeVersion = serverDependencies["@ff-labs/fff-node"];
+
   if (fffNodeVersion === undefined) {
     return yield* new CliArchiveInputMissingError({
       inputPath: "apps/server/package.json#dependencies['@ff-labs/fff-node']",
       hint: "The archive stages fff's platform binary from this version.",
     });
   }
+
   const dependencies = {
     ...selectCliRuntimeExternalDependencies(serverDependencies),
     ...resolveFffNativeDependencies(input.platform, input.arch, fffNodeVersion),
   };
+
   const patchedDependencies = createStagePatchedDependencies(
     workspace.patchedDependencies ?? {},
     dependencies,
@@ -179,16 +201,34 @@ const stageRuntimeExternals = Effect.fn("stageRuntimeExternals")(function* (inpu
   yield* fs.writeFileString(
     path.join(input.stageDir, "pnpm-workspace.yaml"),
     yield* encodeStageWorkspaceConfig({
-      ...createStageWorkspaceConfig({
-        platform: input.platform,
-        arch: input.arch,
-        ...(workspace.allowBuilds ? { allowBuilds: workspace.allowBuilds } : {}),
-        patchedDependencies,
-        overrides: resolveCatalogDependencies(workspace.overrides ?? {}, catalog, "apps/server"),
-      }),
+      ...createStageWorkspaceConfig(
+        workspace.allowBuilds
+          ? {
+              platform: input.platform,
+              arch: input.arch,
+              allowBuilds: workspace.allowBuilds,
+              patchedDependencies,
+              overrides: resolveCatalogDependencies(
+                workspace.overrides ?? {},
+                catalog,
+                "apps/server",
+              ),
+            }
+          : {
+              platform: input.platform,
+              arch: input.arch,
+              patchedDependencies,
+              overrides: resolveCatalogDependencies(
+                workspace.overrides ?? {},
+                catalog,
+                "apps/server",
+              ),
+            },
+      ),
       nodeLinker: "hoisted",
     }),
   );
+
   if (Object.keys(patchedDependencies).length > 0) {
     yield* fs.copy(path.join(input.repoRoot, "patches"), path.join(input.stageDir, "patches"));
   }
@@ -206,11 +246,13 @@ const stageRuntimeExternals = Effect.fn("stageRuntimeExternals")(function* (inpu
 
   const platformKey = cliArchivePlatformKey(input.platform, input.arch);
   const prebuildsDir = path.join(input.stageDir, "node_modules/node-pty/prebuilds");
+
   const foreignPrebuilds = (yield* fs
     .readDirectory(prebuildsDir)
     .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))).filter(
     (entry) => entry !== platformKey,
   );
+
   for (const entry of [
     "package.json",
     "pnpm-workspace.yaml",
@@ -224,6 +266,7 @@ const stageRuntimeExternals = Effect.fn("stageRuntimeExternals")(function* (inpu
   ]) {
     yield* fs.remove(path.join(input.stageDir, entry), { recursive: true, force: true });
   }
+
   // Nested .bin shims are unused symlinks, which the npm registry rejects in tarballs.
   yield* removeNestedBinDirectories(fs, path, path.join(input.stageDir, "node_modules"));
 });
@@ -235,13 +278,17 @@ const removeNestedBinDirectories = Effect.fn("build-cli-archive.removeNestedBinD
     root: string,
   ): Effect.fn.Return<void, PlatformError.PlatformError> {
     const entries = yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []));
+
     for (const entry of entries) {
       const child = path.join(root, entry);
+
       if (entry === ".bin") {
         yield* fs.remove(child, { recursive: true, force: true });
         continue;
       }
+
       const info = yield* fs.stat(child).pipe(Effect.option);
+
       if (Option.isSome(info) && info.value.type === "Directory") {
         yield* removeNestedBinDirectories(fs, path, child);
       }
@@ -253,9 +300,11 @@ const stageWebClient = Effect.fn("stageWebClient")(function* (source: string, ta
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* fs.copy(source, target);
+
   const maps = (yield* fs.readDirectory(target, { recursive: true })).filter((entry) =>
     entry.endsWith(".map"),
   );
+
   for (const entry of maps) {
     yield* fs.remove(path.join(target, entry), { force: true });
   }
@@ -272,12 +321,14 @@ const bundleLinuxLibatomic = Effect.fn("bundleLinuxLibatomic")(function* (input:
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const ldd = yield* spawner.string(ChildProcess.make("ldd", [input.executablePath]));
   const source = /libatomic\.so\.1 => (\/\S+)/.exec(ldd)?.[1];
+
   if (source === undefined) {
     return yield* new CliArchiveInputMissingError({
       inputPath: "libatomic.so.1",
       hint: `ldd did not resolve it for ${input.executablePath}. Install libatomic1 on the build host.`,
     });
   }
+
   yield* fs.makeDirectory(path.join(input.contentDir, "lib"));
   yield* fs.copyFile(source, path.join(input.contentDir, "lib/libatomic.so.1"));
 
@@ -285,8 +336,10 @@ const bundleLinuxLibatomic = Effect.fn("bundleLinuxLibatomic")(function* (input:
   const owner = yield* spawner.string(
     ChildProcess.make("dpkg-query", ["-S", yield* fs.realPath(source)]),
   );
+
   // Keep the arch qualifier so a second installed arch cannot add its own line.
   const [, qualifiedPkg, pkg] = /^(([^:\s]+)(?::[^:\s]+)?): /.exec(owner) ?? [];
+
   const versions = qualifiedPkg
     ? yield* spawner.string(
         ChildProcess.make("dpkg-query", [
@@ -296,21 +349,26 @@ const bundleLinuxLibatomic = Effect.fn("bundleLinuxLibatomic")(function* (input:
         ]),
       )
     : "";
+
   const [version, sourcePackage, sourceVersion] = versions.trim().split(" ");
+
   if (!pkg || !version || !sourcePackage || !sourceVersion) {
     return yield* new CliArchiveInputMissingError({
       inputPath: `dpkg package for ${source}`,
       hint: "The archive copies libatomic's license and source reference from its Ubuntu package.",
     });
   }
+
   const header = [
     `libatomic.so.1 is copied from the Ubuntu package ${pkg} ${version}.`,
     `Source: https://launchpad.net/ubuntu/+source/${sourcePackage}/${sourceVersion}`,
   ].join("\n");
+
   // Vendored because CI runner images strip /usr/share/doc.
   const license = yield* fs.readFileString(
     path.join(input.repoRoot, "scripts/licenses/libatomic.LICENSE"),
   );
+
   yield* fs.writeFileString(
     path.join(input.contentDir, "lib/libatomic.so.1.LICENSE"),
     `${header}\n\n${license}`,
@@ -344,6 +402,7 @@ const NotarySubmission = Schema.Struct({
   id: Schema.NonEmptyString,
   status: Schema.optional(Schema.String),
 });
+
 // Final failures from Apple's Notary API. "In Progress" is pending and has no log yet.
 const rejectedNotaryStatuses: ReadonlySet<string> = new Set(["Invalid", "Rejected"]);
 const decodeNotarySubmission = Schema.decodeEffect(Schema.fromJsonString(NotarySubmission));
@@ -355,10 +414,12 @@ const resolveNotaryCredentials = Effect.fn("resolveNotaryCredentials")(function*
   const key = Option.getOrUndefined(signing.appleApiKey);
   const keyId = Option.getOrUndefined(signing.appleApiKeyId);
   const issuer = Option.getOrUndefined(signing.appleApiIssuer);
+
   const credentials =
     identity !== "-" && key && keyId && issuer
       ? Option.some(["--key", key, "--key-id", keyId, "--issuer", issuer])
       : Option.none<ReadonlyArray<string>>();
+
   return { identity, credentials };
 });
 
@@ -367,35 +428,42 @@ const notarytool = Effect.fn("notarytool")(function* (
   credentials: ReadonlyArray<string>,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   const child = yield* spawner.spawn(
     ChildProcess.make("xcrun", ["notarytool", ...args, ...credentials, "--output-format", "json"], {
       stdout: "pipe",
       stderr: "inherit",
     }),
   );
+
   const [stdout, exitCode] = yield* Effect.all(
     [Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode],
     { concurrency: "unbounded" },
   );
+
   const submission = yield* decodeNotarySubmission(stdout).pipe(Effect.option);
   const status = Option.getOrUndefined(submission)?.status;
+
   // A finished submission reports its status even when notarytool exits non-zero for it.
   if (Option.isSome(submission) && status !== undefined && rejectedNotaryStatuses.has(status)) {
     yield* runCommand(
       ChildProcess.make("xcrun", ["notarytool", "log", submission.value.id, ...credentials]),
       "notarytool log",
     ).pipe(Effect.ignore);
+
     return yield* new CliArchiveNotarizationRejectedError({
       submissionId: submission.value.id,
       status,
     });
   }
+
   if (Number(exitCode) !== 0 || Option.isNone(submission)) {
     return yield* new CliArchiveCommandFailedError({
       command: `notarytool ${args[0]}`,
       exitCode: Number(exitCode),
     });
   }
+
   return submission.value;
 }, Effect.scoped);
 
@@ -408,6 +476,7 @@ const requireAccepted = Effect.fn("requireAccepted")(function* (
       status: submission.status ?? "without a status",
     });
   }
+
   yield* Effect.log(`[cli-archive] Notarized t3 (${submission.id}).`);
 });
 
@@ -422,10 +491,12 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
   const path = yield* Path.Path;
   const { identity, credentials } = yield* resolveNotaryCredentials();
   const deferred = Option.getOrUndefined(input.notarySubmissionFile);
+
   // A stale id would let await-notarization approve bytes from an earlier build.
   if (deferred !== undefined) yield* fs.remove(deferred, { force: true });
 
   const entitlements = path.join(input.repoRoot, "apps/server/resources/cli-entitlements.plist");
+
   const libraries = (yield* fs.readDirectory(input.contentDir, { recursive: true }))
     .filter(
       (entry) =>
@@ -449,30 +520,39 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
       `codesign ${path.relative(input.contentDir, target)}`,
     );
   }
+
   if (identity === "-") {
     yield* Effect.log("[cli-archive] Signed ad hoc (no T3CODE_CLI_MAC_SIGN_IDENTITY).");
+
     return;
   }
+
   if (Option.isNone(credentials)) {
     yield* Effect.logWarning(
       "[cli-archive] Developer ID signed but not notarized (missing APPLE_API_KEY*).",
     );
+
     return;
   }
+
   // notarytool requires an archive; bare executables rely on online tickets because they cannot be stapled.
   const notarizeZip = path.join(path.dirname(input.executablePath), ".notarize-t3.zip");
   yield* runCommand(
     ChildProcess.make("ditto", ["-c", "-k", "--keepParent", input.executablePath, notarizeZip]),
     "ditto (notarization zip)",
   );
+
   const submission = yield* notarytool(
     ["submit", notarizeZip, ...(deferred === undefined ? ["--wait"] : [])],
     credentials.value,
   ).pipe(Effect.ensuring(fs.remove(notarizeZip, { force: true }).pipe(Effect.ignore)));
+
   if (deferred === undefined) {
     yield* requireAccepted(submission);
+
     return;
   }
+
   // The ticket lives with Apple, not in the archive, so the archive bytes are final before approval.
   yield* fs.writeFileString(deferred, submission.id);
   yield* Effect.log(
@@ -487,6 +567,7 @@ export const awaitCliNotarization = Effect.fn("awaitCliNotarization")(function* 
   const fs = yield* FileSystem.FileSystem;
   const { credentials } = yield* resolveNotaryCredentials();
   const submitted = yield* fs.exists(submissionFile);
+
   if (Option.isNone(credentials)) {
     if (submitted) {
       return yield* new CliArchiveInputMissingError({
@@ -494,15 +575,19 @@ export const awaitCliNotarization = Effect.fn("awaitCliNotarization")(function* 
         hint: `${submissionFile} names a submission, but its credentials are not set.`,
       });
     }
+
     yield* Effect.log("[cli-archive] No notarization to await (signing or APPLE_API_KEY* unset).");
+
     return;
   }
+
   if (!submitted) {
     return yield* new CliArchiveInputMissingError({
       inputPath: submissionFile,
       hint: "Notarization is configured, but build-cli-archive recorded no submission.",
     });
   }
+
   const id = (yield* fs.readFileString(submissionFile)).trim();
   yield* requireAccepted(yield* notarytool(["wait", id], credentials.value));
 });
@@ -523,23 +608,28 @@ const stripStaleAuthenticodeEntry = Effect.fn("stripStaleAuthenticodeEntry")(fun
   const bytes = yield* fs.readFile(executablePath);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const peOffset = view.getUint32(0x3c, true);
+
   if (view.getUint32(peOffset, true) !== 0x00004550) {
     return yield* new CliArchiveInputMissingError({
       inputPath: executablePath,
       hint: "Expected a PE executable to strip the stale signature entry from.",
     });
   }
+
   const optionalHeader = peOffset + 24;
   const magic = view.getUint16(optionalHeader, true);
   // PE data directories start at +112 (PE32+) or +96 (PE32); index 4 holds the certificate offset and size.
   const securityEntry = optionalHeader + (magic === 0x20b ? 112 : 96) + 4 * 8;
   const offset = view.getUint32(securityEntry, true);
   const size = view.getUint32(securityEntry + 4, true);
+
   if (offset === 0 && size === 0) return;
+
   if (offset + size === bytes.byteLength) {
     // Let signtool replace intact certificate tables ending at EOF.
     return;
   }
+
   view.setUint32(securityEntry, 0, true);
   view.setUint32(securityEntry + 4, 0, true);
   yield* fs.writeFile(executablePath, bytes);
@@ -555,17 +645,24 @@ const signWindowsExecutable = Effect.fn("signWindowsExecutable")(function* (
   const endpoint = Option.getOrUndefined(signing.endpoint);
   const accountName = Option.getOrUndefined(signing.accountName);
   const profile = Option.getOrUndefined(signing.certificateProfileName);
+
   if (!endpoint || !accountName || !profile) {
     yield* Effect.log("[cli-archive] Windows signing disabled (missing Azure Trusted Signing).");
+
     return;
   }
+
   yield* stripStaleAuthenticodeEntry(executablePath);
+
   if ((yield* HostProcess.Platform) !== "win32") {
     yield* signWithJsign(executablePath);
     yield* Effect.log("[cli-archive] Signed wino.exe (Azure Trusted Signing via jsign).");
+
     return;
   }
+
   const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
+
   const script = [
     "$ErrorActionPreference = 'Stop';",
     "Invoke-TrustedSigning",
@@ -577,6 +674,7 @@ const signWindowsExecutable = Effect.fn("signWindowsExecutable")(function* (
     "-TimestampDigest 'SHA256'",
     `-Files ${quote(executablePath)}`,
   ].join(" ");
+
   yield* runCommand(
     ChildProcess.make("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script]),
     "Invoke-TrustedSigning wino.exe",
@@ -599,20 +697,25 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   const executableName = input.platform === "win" ? "wino.exe" : "wino";
   // tsdown suffixes cross-built executables; prefer the exact target over the plain host build.
   const targetKey = `${input.platform === "mac" ? "darwin" : input.platform}-${input.arch}`;
+
   const targetExecutable = path.join(
     serverDir,
     "dist-exe",
     `wino-${targetKey}${input.platform === "win" ? ".exe" : ""}`,
   );
+
   // The unsuffixed executable is valid only for the host platform and architecture.
   const hostPlatform = yield* HostProcess.Platform;
   const hostKey = `${hostPlatform === "win32" ? "win" : hostPlatform}-${yield* HostProcess.Architecture}`;
+
   const builtExecutable = (yield* fs.exists(targetExecutable))
     ? targetExecutable
     : targetKey === hostKey
       ? path.join(serverDir, "dist-exe", executableName)
       : targetExecutable;
+
   const webClient = path.join(serverDir, "dist/client");
+
   const resourceMonitorDir = Option.getOrElse(input.resourceMonitorDir, () =>
     path.join(serverDir, "dist/resource-monitor"),
   );
@@ -648,9 +751,11 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   });
 
   const executablePath = path.join(contentDir, executableName);
+
   if (input.platform === "linux") {
     yield* bundleLinuxLibatomic({ repoRoot, contentDir, executablePath });
   }
+
   // TEMPORARY one-time Node fix. Remove when fixed: https://github.com/nodejs/node/issues/67048
   if (input.platform === "linux" && input.arch === "arm64") {
     const bytes = yield* fs.readFile(executablePath);
@@ -659,6 +764,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
       catch: (cause) => new CliArchiveLinuxArm64PageError({ executablePath, cause }),
     });
   }
+
   if (input.platform === "mac") {
     yield* signMacArchiveContents({
       repoRoot,
@@ -669,16 +775,20 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   } else if (input.platform === "win") {
     yield* signWindowsExecutable(executablePath);
   }
+
   if (input.platform !== "win") {
     yield* fs.chmod(executablePath, 0o755);
   }
 
   yield* fs.makeDirectory(input.outputDir, { recursive: true });
+
   const archivePath = path.join(
     input.outputDir,
     cliArchiveFileName(input.version, input.platform, input.arch),
   );
+
   yield* fs.remove(archivePath, { force: true });
+
   if (input.platform === "win" && hostPlatform !== "win32") {
     yield* runCommand(
       ChildProcess.make("zip", ["-q", "-r", "-X", path.resolve(archivePath), stem], {
@@ -708,8 +818,10 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
       "tar (gzip)",
     );
   }
+
   const stat = yield* fs.stat(archivePath);
   yield* Effect.log(`[cli-archive] Wrote ${archivePath} (${String(stat.size)} bytes).`);
+
   return archivePath;
 });
 

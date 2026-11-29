@@ -4,6 +4,7 @@ import {
   ThreadId,
   type AcpRegistryImportSessionInput,
   type AcpRegistryImportSessionResult,
+  type OrchestrationV2ProviderThreadNativeMetadata,
   type Project,
   type ProjectId,
   type ProviderDriverKind,
@@ -17,6 +18,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import type { Mutable } from "effect/Types";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -101,6 +103,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+
     return rows[0] ? ThreadId.make(rows[0].thread_id) : null;
   });
 
@@ -115,6 +118,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+
     return yield* Effect.fromOption(
       found,
       () =>
@@ -129,18 +133,21 @@ const make = Effect.gen(function* () {
     instanceId: ProviderInstanceId,
   ) {
     const instance = yield* providerInstances.getInstance(instanceId);
+
     if (instance === undefined) {
       return yield* new AcpRegistryOperationError({
         reason: "instance_not_found",
         message: `Provider instance ${instanceId} was not found.`,
       });
     }
+
     if (instance.acpSessionManagement === undefined) {
       return yield* new AcpRegistryOperationError({
         reason: "session_list_unsupported",
         message: `Provider instance ${instanceId} does not expose ACP session management.`,
       });
     }
+
     return { instance, manager: instance.acpSessionManagement };
   });
 
@@ -150,6 +157,7 @@ const make = Effect.gen(function* () {
     const { workspaceRoot } = yield* project(input.projectId);
     const { instance } = yield* sessionManager(input.instanceId);
     const providerSnapshot = yield* instance.snapshot.getSnapshot;
+
     if (
       providerSnapshot.nativeSessions?.canLoad !== true &&
       providerSnapshot.nativeSessions?.canResume !== true
@@ -159,17 +167,21 @@ const make = Effect.gen(function* () {
         message: "The ACP agent cannot load or resume native sessions.",
       });
     }
+
     const threadId = importedThreadId({
       driver: instance.driverKind,
       instanceId: input.instanceId,
       sessionId: input.sessionId,
     });
+
     const owner = yield* findOwner({
       driver: instance.driverKind,
       instanceId: input.instanceId,
       sessionId: input.sessionId,
     });
+
     if (owner !== null && owner !== threadId) return { threadId: owner, imported: false } as const;
+
     const existing = yield* threadManagement.getThreadShell(threadId).pipe(
       Effect.mapError(
         (cause) =>
@@ -180,11 +192,13 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+
     if (existing !== null) {
       const repairing = AgentSessionImporter.isNativeHistoryPending({
         historyOrigin: existing.historyOrigin,
         hasRun: existing.latestRunId !== null,
       });
+
       yield* agentSessionImporter.importNativeHistory({ threadId, workspaceRoot }).pipe(
         Effect.mapError(
           (cause) =>
@@ -195,17 +209,29 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+
       return { threadId, imported: repairing } as const;
     }
 
     const provider = (yield* providerRegistry.getProviders).find(
       (candidate) => candidate.instanceId === input.instanceId,
     );
+
     const model =
       provider?.models.find((candidate) => candidate.isDefault)?.slug ??
       provider?.models[0]?.slug ??
       "default";
+
     const commandId = CommandId.make(yield* random.uuidV4());
+
+    const metadata: Mutable<OrchestrationV2ProviderThreadNativeMetadata> = {
+      itemIdentityVersion: 2,
+    };
+
+    if (input.title !== undefined) metadata.title = input.title;
+
+    if (input.updatedAt !== undefined) metadata.updatedAt = input.updatedAt;
+
     const launched = yield* Effect.result(
       startup.enqueueCommand(
         threadLaunch.launch({
@@ -223,17 +249,14 @@ const make = Effect.gen(function* () {
               nativeId: input.sessionId,
               strength: "strong",
             },
-            metadata: {
-              itemIdentityVersion: 2,
-              ...(input.title === undefined ? {} : { title: input.title }),
-              ...(input.updatedAt === undefined ? {} : { updatedAt: input.updatedAt }),
-            },
+            metadata,
           },
           createdBy: "user",
           creationSource: "web",
         }),
       ),
     );
+
     if (Result.isFailure(launched)) {
       const racedImport = yield* threadManagement.getThreadShell(threadId).pipe(
         Effect.mapError(
@@ -245,13 +268,16 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+
       if (racedImport !== null) return { threadId, imported: false } as const;
+
       return yield* new AcpRegistryOperationError({
         reason: "session_import_failed",
         message: "Could not create a T3 thread for the ACP session.",
         cause: launched.failure,
       });
     }
+
     // The thread is usable without its history, so a failed read only logs.
     yield* agentSessionImporter.importNativeHistory({ threadId, workspaceRoot }).pipe(
       Effect.catch((cause) =>
@@ -262,6 +288,7 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
+
     return { threadId, imported: true } as const;
   }, coordinator.withSessionMutation);
 

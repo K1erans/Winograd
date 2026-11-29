@@ -13,12 +13,15 @@ export function filterDiscoveredSshHosts(
   query: string,
 ): ReadonlyArray<DesktopDiscoveredSshHost> {
   const normalizedQuery = query.trim().toLowerCase();
+
   if (normalizedQuery.length === 0) return hosts;
 
   const prefixMatches: Array<DesktopDiscoveredSshHost> = [];
   const substringMatches: Array<DesktopDiscoveredSshHost> = [];
+
   for (const host of hosts) {
     const alias = host.alias.toLowerCase();
+
     if (alias.startsWith(normalizedQuery)) {
       prefixMatches.push(host);
     } else if (
@@ -57,9 +60,11 @@ function getDesktopSshDiscoveryBridge(): DesktopSshDiscoveryBridge | undefined {
 function createDesktopSshHostsStateAtom(getBridge: () => DesktopSshDiscoveryBridge | undefined) {
   const discoverDesktopSshHosts = Effect.fn("discoverDesktopSshHosts")(function* () {
     const bridge = getBridge();
+
     if (!bridge) {
       return yield* new DesktopSshDiscoveryUnavailableError();
     }
+
     return yield* Effect.tryPromise({
       try: (): Promise<ReadonlyArray<DesktopDiscoveredSshHost>> => bridge.discoverSshHosts(),
       catch: (cause) => new DesktopSshDiscoveryError({ cause }),

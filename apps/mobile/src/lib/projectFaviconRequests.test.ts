@@ -47,14 +47,17 @@ describe("project favicon requests", () => {
 
   it("restores the remaining active URL when a newer request ends", () => {
     const cacheKey = "environment-1:/workspace:v4-favicon.svg";
+
     const firstRequest = createProjectFaviconRequest(
       cacheKey,
       "https://environment.example/api/assets/first/v4-favicon.svg",
     );
+
     const secondRequest = createProjectFaviconRequest(
       cacheKey,
       "https://environment.example/api/assets/second/v4-favicon.svg",
     );
+
     const endFirstRequest = beginProjectFaviconRequest(firstRequest);
     const endSecondRequest = beginProjectFaviconRequest(secondRequest);
 
@@ -71,10 +74,12 @@ describe("project favicon requests", () => {
 
     for (let revision = 0; revision < 300; revision++) {
       lastCacheKey = `environment-1:/workspace:revision-${revision}`;
+
       const request = createProjectFaviconRequest(
         lastCacheKey,
         `https://environment.example/api/assets/revision-${revision}/favicon.svg`,
       );
+
       const endRequest = beginProjectFaviconRequest(request);
       markProjectFaviconLoaded(request);
       endRequest();

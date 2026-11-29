@@ -16,6 +16,7 @@ import {
 import type { NativeReviewDiffFile, NativeReviewDiffSource } from "../diffs/nativeReviewDiffTypes";
 import type { ReviewParsedDiff, ReviewRenderableFile } from "../review/reviewModel";
 import type { pullRequestTarget } from "./usePullRequestDiff";
+import { Predicate } from "effect";
 
 type FetchContents<E> = (request: {
   readonly environmentId: ReturnType<typeof pullRequestTarget>["environmentId"];
@@ -34,7 +35,11 @@ interface SourceSnapshot {
   >;
 }
 
-export function createPullRequestDiffHighlightCache(): { snapshot?: SourceSnapshot } {
+export interface PullRequestDiffHighlightCache {
+  snapshot?: SourceSnapshot;
+}
+
+export function createPullRequestDiffHighlightCache(): PullRequestDiffHighlightCache {
   return {};
 }
 
@@ -57,6 +62,7 @@ export function createPullRequestDiffHighlightFiles<E>(
     pr: target.input.number,
     gitcafe: target.input.host === "git.cafe",
   });
+
   const scope = JSON.stringify([
     target.environmentId,
     target.input.projectId,
@@ -65,9 +71,11 @@ export function createPullRequestDiffHighlightFiles<E>(
     target.input.host,
     commit,
   ]);
+
   const firstFile = parsed.files[0];
   // Appended pages share one loader budget; a new first file starts a new snapshot.
   let snapshot = cache.snapshot;
+
   if (!snapshot || snapshot.firstFile !== firstFile || snapshot.scope !== scope) {
     snapshot = {
       firstFile,
@@ -77,14 +85,19 @@ export function createPullRequestDiffHighlightFiles<E>(
     };
     cache.snapshot = snapshot;
   }
+
   const { load, requests } = snapshot;
+
   return files.map((nativeFile) => {
     const file = byId.get(nativeFile.id);
+
     if (!file) return nativeFile;
     const completePatch = parsed.notice === null && !!file.completePatchSource;
     const cached = requests.get(file);
+
     if (cached?.completePatch === completePatch)
       return { ...nativeFile, loadContents: (signal) => load(cached.request, signal) };
+
     const request: SourceRequest = async () => {
       if (completePatch && file.completePatchSource) return file.completePatchSource();
       traceDiffHighlight("source-params", {
@@ -94,20 +107,32 @@ export function createPullRequestDiffHighlightFiles<E>(
         changeType: file.changeType,
         hasCommit: !!commit,
       });
+
       const result = await fetchContents({
         ...target,
-        input: {
-          ...target.input,
-          ...(commit ? { commit } : {}),
-          changeType: file.changeType,
-          oldPath: file.previousPath ?? file.path,
-          newPath: file.path,
-        },
+        input: commit
+          ? {
+              ...target.input,
+              commit,
+              changeType: file.changeType,
+              oldPath: file.previousPath ?? file.path,
+              newPath: file.path,
+            }
+          : {
+              ...target.input,
+              changeType: file.changeType,
+              oldPath: file.previousPath ?? file.path,
+              newPath: file.path,
+            },
       });
-      if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+
+      if (!Predicate.isTagged(result, "Success")) throw squashAtomCommandFailure(result);
+
       return result.value;
     };
+
     requests.set(file, { completePatch, request });
+
     return { ...nativeFile, loadContents: (signal) => load(request, signal) };
   });
 }

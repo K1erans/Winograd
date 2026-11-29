@@ -30,6 +30,7 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { SettingsRow } from "./settingsLayout";
+import { Predicate } from "effect";
 
 interface AcpSessionProject {
   readonly id: ProjectId;
@@ -42,7 +43,7 @@ function needsImport(session: AcpRegistrySession) {
 }
 
 function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
-  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+  if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);
   toastManager.add({
     type: "error",
@@ -61,6 +62,7 @@ function parseProviderHeaders(
   | { readonly ok: false; readonly error: string } {
   if (text.trim().length === 0) return { ok: true, headers: undefined };
   let parsed: unknown;
+
   try {
     parsed = JSON.parse(text);
   } catch (error) {
@@ -72,14 +74,15 @@ function parseProviderHeaders(
           : m(msg("Headers must be valid JSON.")),
     };
   }
+
   if (
-    typeof parsed !== "object" ||
-    parsed === null ||
-    Array.isArray(parsed) ||
-    !Object.values(parsed).every((value) => typeof value === "string")
+    !Predicate.isObject(parsed) ||
+    !Object.values(parsed).every((value) => Predicate.isString(value))
   ) {
     return { ok: false, error: m(msg("Headers must be a JSON object with string values.")) };
   }
+
+  // SAFETY: the guard above returned unless parsed is a plain object whose values are all strings.
   return { ok: true, headers: parsed as Record<string, string> };
 }
 
@@ -93,10 +96,12 @@ interface AcpSessionManagementProps {
 
 export function AcpSessionManagementSection(props: AcpSessionManagementProps) {
   const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | null>(null);
+
   const projectId =
     props.projects.find((project) => project.id === selectedProjectId)?.id ??
     props.projects[0]?.id ??
     null;
+
   if (selectedProjectId !== projectId) setSelectedProjectId(projectId);
 
   return (
@@ -138,10 +143,13 @@ function InstanceSessionManagement(
   const [providers, setProviders] = useState<ReadonlyArray<AcpRegistryConfigurableProvider>>([]);
   const [loadingProviders, setLoadingProviders] = useState(false);
   const [savingProviderId, setSavingProviderId] = useState<string | null>(null);
+
   const [providerDrafts, setProviderDrafts] = useState<
     Readonly<Record<string, { apiType: string; baseUrl: string; headers: string }>>
   >({});
+
   const [previousProjectId, setPreviousProjectId] = useState(projectId);
+
   if (previousProjectId !== projectId) {
     setPreviousProjectId(projectId);
     setSessions([]);
@@ -154,33 +162,44 @@ function InstanceSessionManagement(
     setSavingProviderId(null);
     setProviderDrafts({});
   }
+
   const listSessions = useAtomCommand(serverEnvironment.listAcpRegistrySessions, {
     reportFailure: false,
   });
+
   const importSession = useAtomCommand(serverEnvironment.importAcpRegistrySession, {
     reportFailure: false,
   });
+
   const deleteSession = useAtomCommand(serverEnvironment.deleteAcpRegistrySession, {
     reportFailure: false,
   });
+
   const listProviders = useAtomCommand(serverEnvironment.listAcpRegistryProviders, {
     reportFailure: false,
   });
+
   const setProvider = useAtomCommand(serverEnvironment.setAcpRegistryProvider, {
     reportFailure: false,
   });
+
   const disableProvider = useAtomCommand(serverEnvironment.disableAcpRegistryProvider, {
     reportFailure: false,
   });
+
   const logout = useAtomCommand(serverEnvironment.logoutAcpRegistry, { reportFailure: false });
   const canList = props.provider.nativeSessions?.canList === true;
+
   const canImport =
     props.provider.nativeSessions?.canLoad === true ||
     props.provider.nativeSessions?.canResume === true;
+
   const canLogout =
     props.provider.auth.canLogout === true && !props.provider.setup?.canAuthenticate;
+
   const canDelete = props.provider.nativeSessions?.canDelete === true;
   const canConfigureProviders = props.provider.configurableProviders === true;
+
   const projectOperationPending =
     loading ||
     importingSessionId !== null ||
@@ -192,37 +211,44 @@ function InstanceSessionManagement(
 
   const loadSessions = async (cursor?: string) => {
     const generation = projectGeneration.current;
+
     if (projectId === null || loading) return;
     const deletedSessionIds = new Set<string>();
     deletionsDuringList.current = deletedSessionIds;
     setLoading(true);
+
     const result = await listSessions({
       environmentId: props.environmentId,
-      input: {
-        instanceId: props.instanceId,
-        projectId,
-        ...(cursor === undefined ? {} : { cursor }),
-      },
+      input:
+        cursor === undefined
+          ? { instanceId: props.instanceId, projectId }
+          : { instanceId: props.instanceId, projectId, cursor },
     });
+
     if (generation !== projectGeneration.current) return;
     deletionsDuringList.current = null;
     setLoading(false);
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       // A pending list can return a snapshot taken before a deletion completed.
       const listedSessions = result.value.sessions.filter(
         (session) => !deletedSessionIds.has(session.sessionId),
       );
+
       setSessions((current) =>
         cursor === undefined ? listedSessions : [...current, ...listedSessions],
       );
       setNextCursor(result.value.nextCursor);
+
       return;
     }
+
     reportFailure(gt("Could not list ACP sessions"), result);
   };
 
   const importNativeSession = async (session: AcpRegistrySession) => {
     const generation = projectGeneration.current;
+
     if (
       !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope) ||
       projectId === null ||
@@ -230,6 +256,7 @@ function InstanceSessionManagement(
     )
       return;
     setImportingSessionId(session.sessionId);
+
     const result = await importSession({
       environmentId: props.environmentId,
       input: {
@@ -240,9 +267,11 @@ function InstanceSessionManagement(
         updatedAt: session.updatedAt,
       },
     });
+
     if (generation !== projectGeneration.current) return;
     setImportingSessionId(null);
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       setSessions((current) =>
         current.map((candidate) =>
           candidate.sessionId === session.sessionId
@@ -256,21 +285,26 @@ function InstanceSessionManagement(
           ? gt("ACP session imported")
           : gt("ACP session already imported"),
       });
+
       return;
     }
+
     reportFailure(gt("Could not import ACP session"), result);
   };
 
   const deleteNativeSession = async (session: AcpRegistrySession) => {
     const generation = projectGeneration.current;
+
     if (projectId === null || deletingSessionId !== null || session.importedThreadId !== null)
       return;
+
     const confirmed = await ensureLocalApi().dialogs.confirm(
       gt('Permanently delete native ACP session "{session}"?', {
         session: session.title ?? session.sessionId,
       }),
       { variant: "destructive" },
     );
+
     if (
       generation !== projectGeneration.current ||
       !confirmed ||
@@ -278,33 +312,42 @@ function InstanceSessionManagement(
     )
       return;
     setDeletingSessionId(session.sessionId);
+
     const result = await deleteSession({
       environmentId: props.environmentId,
       input: { instanceId: props.instanceId, projectId, sessionId: session.sessionId },
     });
+
     if (generation !== projectGeneration.current) return;
     setDeletingSessionId(null);
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       deletionsDuringList.current?.add(session.sessionId);
       setSessions((current) =>
         current.filter((candidate) => candidate.sessionId !== session.sessionId),
       );
+
       return;
     }
+
     reportFailure(gt("Could not delete ACP session"), result);
   };
 
   const loadProviders = async (resetProviderId?: string) => {
     const generation = projectGeneration.current;
+
     if (projectId === null || loadingProviders) return;
     setLoadingProviders(true);
+
     const result = await listProviders({
       environmentId: props.environmentId,
       input: { instanceId: props.instanceId, projectId },
     });
+
     if (generation !== projectGeneration.current) return;
     setLoadingProviders(false);
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       setProviders(result.value.providers);
       setProviderDrafts((current) =>
         Object.fromEntries(
@@ -320,13 +363,16 @@ function InstanceSessionManagement(
           ]),
         ),
       );
+
       return;
     }
+
     reportFailure(gt("Could not list ACP providers"), result);
   };
 
   const saveProvider = async (provider: AcpRegistryConfigurableProvider) => {
     const generation = projectGeneration.current;
+
     if (
       !readEnvironmentScope(props.environmentId, AuthProvidersManageScope) ||
       projectId === null ||
@@ -335,46 +381,67 @@ function InstanceSessionManagement(
     )
       return;
     const draft = providerDrafts[provider.providerId];
+
     if (draft === undefined || draft.apiType.length === 0 || draft.baseUrl.length === 0) return;
     const parsedHeaders = parseProviderHeaders(draft.headers);
+
     if (!parsedHeaders.ok) {
       toastManager.add({
         type: "error",
         title: gt("Invalid provider headers"),
         description: parsedHeaders.error,
       });
+
       return;
     }
+
     const headers = parsedHeaders.headers;
     setSavingProviderId(provider.providerId);
+
     const result = await setProvider({
       environmentId: props.environmentId,
-      input: {
-        instanceId: props.instanceId,
-        projectId,
-        providerId: provider.providerId,
-        apiType: draft.apiType,
-        baseUrl: draft.baseUrl,
-        ...(headers === undefined ? {} : { headers }),
-      },
+      input:
+        headers === undefined
+          ? {
+              instanceId: props.instanceId,
+              projectId,
+              providerId: provider.providerId,
+              apiType: draft.apiType,
+              baseUrl: draft.baseUrl,
+            }
+          : {
+              instanceId: props.instanceId,
+              projectId,
+              providerId: provider.providerId,
+              apiType: draft.apiType,
+              baseUrl: draft.baseUrl,
+              headers,
+            },
     });
+
     if (generation !== projectGeneration.current) return;
     setSavingProviderId(null);
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       await loadProviders(provider.providerId);
+
       return;
     }
+
     reportFailure(gt("Could not configure ACP provider"), result);
   };
 
   const disableConfiguredProvider = async (provider: AcpRegistryConfigurableProvider) => {
     const generation = projectGeneration.current;
+
     if (projectId === null || savingProviderId !== null || loadingProviders || provider.required)
       return;
+
     const confirmed = await ensureLocalApi().dialogs.confirm(
       gt('Disable ACP provider "{provider}"?', { provider: provider.providerId }),
       { variant: "destructive" },
     );
+
     if (
       generation !== projectGeneration.current ||
       !confirmed ||
@@ -382,32 +449,42 @@ function InstanceSessionManagement(
     )
       return;
     setSavingProviderId(provider.providerId);
+
     const result = await disableProvider({
       environmentId: props.environmentId,
       input: { instanceId: props.instanceId, projectId, providerId: provider.providerId },
     });
+
     if (generation !== projectGeneration.current) return;
     setSavingProviderId(null);
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       await loadProviders(provider.providerId);
+
       return;
     }
+
     reportFailure(gt("Could not disable ACP provider"), result);
   };
 
   const logoutProvider = async () => {
     if (loggingOut || !readEnvironmentScope(props.environmentId, AuthProvidersManageScope)) return;
     setLoggingOut(true);
+
     const result = await logout({
       environmentId: props.environmentId,
       input: { instanceId: props.instanceId },
     });
+
     setLoggingOut(false);
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       setSessions([]);
       setNextCursor(null);
+
       return;
     }
+
     reportFailure(gt("Could not log out of ACP agent"), result);
   };
 
@@ -441,6 +518,7 @@ function InstanceSessionManagement(
                   disabled={!canRead || projectOperationPending}
                   onValueChange={(value) => {
                     if (value === null) return;
+                    // SAFETY: every SelectItem value in this select is a ProjectId.
                     props.onProjectChange(value as ProjectId);
                   }}
                 >
@@ -588,6 +666,7 @@ function InstanceSessionManagement(
               disabled={!canRead || projectOperationPending}
               onValueChange={(value) => {
                 if (value === null) return;
+                // SAFETY: every SelectItem value in this select is a ProjectId.
                 props.onProjectChange(value as ProjectId);
               }}
             >
@@ -618,11 +697,13 @@ function InstanceSessionManagement(
                   baseUrl: provider.current?.baseUrl ?? "",
                   headers: "",
                 };
+
                 const updateDraft = (update: Partial<typeof draft>) =>
                   setProviderDrafts((current) => ({
                     ...current,
                     [provider.providerId]: { ...draft, ...update },
                   }));
+
                 return (
                   <div key={provider.providerId} className="grid gap-2 py-3">
                     <div className="flex items-center justify-between gap-2">

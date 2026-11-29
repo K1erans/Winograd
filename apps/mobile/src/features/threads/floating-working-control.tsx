@@ -32,11 +32,13 @@ const COMPOSER_CAPSULE_INSET = 6;
 const GLASS_MERGE_SPACING = 12;
 const CONTROL_ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
 const CONTROL_EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
+
 const CONTROL_TIMING = {
   duration: 240,
   easing: Easing.out(Easing.cubic),
   reduceMotion: ReduceMotion.System,
 } as const;
+
 const CONTROL_ROW_GAP = 14;
 const CONTROL_SEPARATION = (CONTROL_ROW_GAP + CONTROL_HEIGHT) / 2;
 const LABEL_ENTERING = FadeIn.duration(160).delay(80).reduceMotion(ReduceMotion.System);
@@ -46,9 +48,11 @@ const LABEL_EXITING = FadeOut.duration(100).reduceMotion(ReduceMotion.System);
 const UniwindGlassView = withUniwind(GlassView, {
   style: { fromClassName: "className" },
 });
+
 const UniwindGlassContainer = withUniwind(GlassContainer, {
   style: { fromClassName: "className" },
 });
+
 const AnimatedGlassView = Animated.createAnimatedComponent(UniwindGlassView);
 
 // Segment widths feed back into labelWidth; ignore sub-point changes to avoid rounding-driven ellipsis loops.
@@ -83,12 +87,14 @@ export function FloatingWorkingControl(props: {
   const extensionStatus = props.extensionStatus ?? null;
   const extensionOnly = props.status?.kind === "extension";
   const useGlass = NATIVE_LIQUID_GLASS_SUPPORTED && !extensionOnly;
+
   const actions: ReadonlyArray<FloatingStatusAction> =
     props.status?.kind === "goal"
       ? props.status.actions
       : props.status?.kind === "stop" && props.status.action !== null
         ? [props.status.action]
         : [];
+
   const [agentsWidth, setAgentsWidth] = useState(0);
   const hasQueue = props.queuedCount > 0;
   const hasPreview = props.devicePreview !== null || props.browserPreview !== null;
@@ -97,6 +103,7 @@ export function FloatingWorkingControl(props: {
   const hasAgents = agents !== null;
   // Only reserve the scroll button's slot while it is visible.
   const reservedWidth = props.showScrollToEnd ? CONTROL_HEIGHT + 32 : 16;
+
   const availableLabelWidth = Math.max(
     0,
     Math.min(overlayWidth, windowWidth) -
@@ -106,10 +113,12 @@ export function FloatingWorkingControl(props: {
       (hasAgents ? agentsWidth : 0) -
       (hasPreview ? previewWidth : 0),
   );
+
   const labelWidth = Math.max(
     0,
     availableLabelWidth - (extensionStatus === null ? 0 : extensionWidth),
   );
+
   const separationProgress = useSharedValue(props.showScrollToEnd ? 1 : 0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated separation value when scroll-to-end visibility changes
@@ -118,12 +127,15 @@ export function FloatingWorkingControl(props: {
   }, [props.showScrollToEnd, separationProgress]);
 
   const lift = props.lift;
+
   const liftStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: -(lift?.value ?? 0) }],
   }));
+
   const arrowTransformStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: -CONTROL_SEPARATION * (1 - separationProgress.value) }],
   }));
+
   const arrowContentStyle = useAnimatedStyle(() => ({
     opacity: separationProgress.value,
   }));
@@ -131,15 +143,19 @@ export function FloatingWorkingControl(props: {
   // Animate an in-flow sizer for native glass layout. Measure labels at fixed width to avoid repeated animation retargeting.
   const capsuleWidth = useSharedValue<number | null>(null);
   const measuredWidthRef = useRef<number | null>(null);
+
   const handleLabelLayout = (event: LayoutChangeEvent) => {
     const width = event.nativeEvent.layout.width;
+
     if (width === measuredWidthRef.current) {
       return;
     }
+
     const first = measuredWidthRef.current === null;
     measuredWidthRef.current = width;
     capsuleWidth.set(first ? width : withTiming(width, CONTROL_TIMING));
   };
+
   const hasStatus = props.status !== null;
   const hasCapsule = hasStatus || hasQueue || hasAgents || hasPreview;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the Reanimated capsule width value and measured width when the status goes away
@@ -149,9 +165,11 @@ export function FloatingWorkingControl(props: {
       capsuleWidth.set(null);
     }
   }, [capsuleWidth, hasStatus]);
+
   const capsuleStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: CONTROL_SEPARATION * (1 - separationProgress.value) }],
   }));
+
   const capsuleSizerStyle = useAnimatedStyle(() => ({
     width: capsuleWidth.value ?? 0,
   }));
@@ -165,10 +183,12 @@ export function FloatingWorkingControl(props: {
     hasAgents ||
     hasQueue ||
     (props.devicePreview !== null && props.browserPreview !== null);
+
   const statusInteractive =
     props.status?.kind === "connection" ||
     props.status?.kind === "extension" ||
     props.status?.kind === "child-input";
+
   const capsuleInteractive =
     statusInteractive ||
     extensionStatus !== null ||
@@ -176,6 +196,7 @@ export function FloatingWorkingControl(props: {
     hasQueue ||
     hasAgents ||
     hasPreview;
+
   const statusContent =
     props.status !== null ? (
       <View
@@ -408,6 +429,7 @@ function FloatingStatusLabel(props: {
       </StatusLabelRow>
     );
   }
+
   if (props.status.kind === "child-input") {
     return (
       <StatusLabelRow
@@ -425,6 +447,7 @@ function FloatingStatusLabel(props: {
       </StatusLabelRow>
     );
   }
+
   if (props.status.kind === "connection") {
     return (
       <StatusLabelRow
@@ -445,6 +468,7 @@ function FloatingStatusLabel(props: {
       </StatusLabelRow>
     );
   }
+
   if (props.status.kind === "stop") {
     return (
       <StatusLabelRow
@@ -469,6 +493,7 @@ function FloatingStatusLabel(props: {
       </StatusLabelRow>
     );
   }
+
   if (props.status.kind === "goal") {
     return (
       <StatusLabelRow
@@ -489,6 +514,7 @@ function FloatingStatusLabel(props: {
       </StatusLabelRow>
     );
   }
+
   return (
     <StatusLabelRow
       key="preparing"
@@ -526,6 +552,7 @@ function StatusLabelRow(props: {
 }) {
   const reducedMotion = useReducedMotion();
   const rowClassName = `h-11 flex-row items-center px-4 ${props.className ?? ""}`;
+
   return (
     <Animated.View
       className="absolute max-w-full"
@@ -553,6 +580,7 @@ function StatusLabelRow(props: {
 
 function ScrollToEndButton(props: { readonly disabled?: boolean; readonly onPress: () => void }) {
   const gt = useGT();
+
   return (
     <ControlPill
       accessibilityLabel={gt("Scroll to end")}

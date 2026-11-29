@@ -44,6 +44,7 @@ export function resolveFilesystemReadAccess(
   if (input.sessionError !== null) {
     return { canReadFiles: false, isPending: false, error: input.sessionError };
   }
+
   if (input.session === null) {
     // Wait for the catalog before interpreting a missing presentation as offline.
     // Once ready, an offline environment cannot finish its session check.
@@ -52,6 +53,7 @@ export function resolveFilesystemReadAccess(
       input.connection?.phase === "connected" ||
       input.connection?.phase === "connecting" ||
       input.connection?.phase === "reconnecting";
+
     return {
       canReadFiles: false,
       isPending,
@@ -61,6 +63,7 @@ export function resolveFilesystemReadAccess(
           resolve(msg("This environment is not connected."))),
     };
   }
+
   return {
     canReadFiles: sessionGrantsScope(input.session, AuthFilesystemReadScope),
     isPending: false,
@@ -73,10 +76,12 @@ export function getFilesystemBrowsePath(query: string, platform = "", enabled = 
   // A bare drive has no separator, so it would otherwise filter its own listing by "D:".
   const browseQuery = /^[a-zA-Z]:$/.test(query) ? `${query}\\` : query;
   const directoryPath = isBrowsing ? getBrowseDirectoryPath(browseQuery) : "";
+
   const filterQuery =
     isBrowsing && !hasTrailingPathSeparator(browseQuery)
       ? getBrowseLeafPathSegment(browseQuery)
       : "";
+
   const parentPath = isBrowsing ? getBrowseParentPath(directoryPath) : null;
 
   return {
@@ -98,11 +103,12 @@ export function filterFilesystemBrowseEntries(
   const lowerNormalizedQuery = normalizedQuery.toLowerCase();
   const showHidden = query.startsWith(".");
   const candidates = entries.filter((entry) => showHidden || !entry.name.startsWith("."));
+
   const visibleEntries =
     lowerQuery.length === 0
       ? candidates
       : candidates
-          .map((entry) => {
+          .flatMap((entry) => {
             const options = {
               // Position penalties stay under 1000 for 255-character names, so tiers never overlap.
               query: lowerNormalizedQuery,
@@ -113,31 +119,34 @@ export function filterFilesystemBrowseEntries(
               fuzzyBase: 4000,
               boundaryMarkers: [" ", "-", "_", "."],
             };
+
             const rawScore = scoreQueryMatch({
               ...options,
               value: entry.name.toLowerCase(),
               query: lowerQuery,
             });
+
             const normalizedScore = scoreQueryMatch({
               ...options,
               value: entry.name.normalize("NFC").toLowerCase(),
             });
+
             const score =
               rawScore === null
                 ? normalizedScore
                 : normalizedScore === null
                   ? rawScore
                   : Math.min(rawScore, normalizedScore);
-            return { entry, score };
-          })
-          .filter((match): match is { entry: FilesystemBrowseEntry; score: number } => {
-            return match.score !== null;
+
+            return score === null ? [] : [{ entry, score }];
           })
           .sort((left, right) => left.score - right.score)
           .map((match) => match.entry);
+
   const normalizedMatches = visibleEntries.filter(
     (entry) => entry.name.normalize("NFC") === normalizedQuery,
   );
+
   const exactEntry =
     query.length > 0
       ? (visibleEntries.find((entry) => entry.name === query) ??
@@ -154,21 +163,28 @@ export function getFilesystemBrowseTabCompletion(
 ): { readonly name: string; readonly isComplete: boolean } | null {
   const lowerQuery = filterQuery.toLowerCase();
   const lowerNormalizedQuery = filterQuery.normalize("NFC").toLowerCase();
+
   const prefixEntries = visibleEntries.filter(
     (entry) =>
       entry.name.toLowerCase().startsWith(lowerQuery) ||
       entry.name.normalize("NFC").toLowerCase().startsWith(lowerNormalizedQuery),
   );
+
   const [first, ...rest] = prefixEntries;
+
   if (first === undefined) return null;
+
   if (rest.length === 0) return { name: first.name, isComplete: true };
   const rawName = sharedNamePrefix(prefixEntries, lowerQuery, (entryName) => entryName);
+
   if (rawName !== null) return { name: rawName, isComplete: false };
+
   // A shared accented prefix spelled decomposed (macOS) and composed has no raw match;
   // compare composed forms, which must still extend the composed query.
   const composedName = sharedNamePrefix(prefixEntries, lowerNormalizedQuery, (entryName) =>
     entryName.normalize("NFC"),
   );
+
   return composedName?.toLowerCase().startsWith(lowerNormalizedQuery)
     ? { name: composedName, isComplete: false }
     : null;
@@ -180,21 +196,27 @@ function sharedNamePrefix(
   spell: (name: string) => string,
 ): string | null {
   const [first, ...rest] = entries;
+
   if (first === undefined) return null;
   let prefix = Array.from(spell(first.name));
+
   for (const entry of rest) {
     const characters = Array.from(spell(entry.name));
     let length = 0;
+
     while (
       length < prefix.length &&
       prefix[length]?.toLowerCase() === characters[length]?.toLowerCase()
     )
       length += 1;
     prefix = prefix.slice(0, length);
+
     if (prefix.length === 0) return null;
   }
+
   const name = prefix.join("");
   const lowerName = name.toLowerCase();
+
   return lowerName.length > lowerQuery.length &&
     entries.every((entry) => spell(entry.name).toLowerCase().startsWith(lowerName))
     ? name
@@ -211,10 +233,13 @@ export function createBrowseNavigationCoordinator() {
     run: async (load: () => Promise<void>, commit: () => void) => {
       const navigationGeneration = ++generation;
       await load();
+
       if (navigationGeneration !== generation) {
         return false;
       }
+
       commit();
+
       return true;
     },
   };

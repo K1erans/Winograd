@@ -1,4 +1,6 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as AcpSchema from "effect-acp/compat";
 import * as AcpErrors from "effect-acp/errors";
@@ -37,30 +39,62 @@ const COPILOT_LOST_SESSION_MARKERS = [
   "session lock unavailable during is_session_generation_current: acquisition timed out",
 ];
 
-export function isCopilotLostSessionError(error: unknown): boolean {
-  if (!isAcpRequestError(error) || error.method !== "session/prompt" || error.code !== -32603) {
+const decodeErrorDetails = Schema.decodeUnknownOption(Schema.Struct({ details: Schema.String }));
+
+export function isCopilotLostSessionError(cause: unknown): boolean {
+  if (!isAcpRequestError(cause) || cause.method !== "session/prompt" || cause.code !== -32603) {
     return false;
   }
+
   // Older Copilot reports the cause in data.details; its native ACP layer (1.0.105) in the message.
-  return [error.errorMessage, record(error.data)?.details].some(
+  return [cause.errorMessage, Option.getOrUndefined(decodeErrorDetails(cause.data))?.details].some(
     (text) =>
-      typeof text === "string" &&
+      Predicate.isString(text) &&
       COPILOT_LOST_SESSION_MARKERS.some((marker) => text.includes(marker)),
   );
 }
+
+const CopilotSessionEventData = Schema.Struct({
+  deltaContent: Schema.optional(Schema.Unknown),
+  parentToolCallId: Schema.optional(Schema.Unknown),
+  toolCallId: Schema.optional(Schema.Unknown),
+  mcpServerName: Schema.optional(Schema.Unknown),
+  mcpToolName: Schema.optional(Schema.Unknown),
+  toolName: Schema.optional(Schema.Unknown),
+  error: Schema.optional(Schema.Unknown),
+  success: Schema.optional(Schema.Unknown),
+  outcome: Schema.optional(Schema.Unknown),
+  aborted: Schema.optional(Schema.Unknown),
+});
+
+type CopilotSessionEventData = typeof CopilotSessionEventData.Type;
 
 const CopilotSessionEvent = Schema.Struct({
   sessionId: Schema.String,
   type: Schema.String,
   agentId: Schema.optionalKey(Schema.String),
-  data: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  data: Schema.optionalKey(CopilotSessionEventData),
 });
 
-function record(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
+const decodeCopilotMeta = Schema.decodeUnknownOption(
+  Schema.Struct({
+    [COPILOT_META_KEY]: Schema.Struct({ agentId: Schema.String }),
+  }),
+);
+
+const decodeCopilotSubagentInput = Schema.decodeUnknownOption(
+  Schema.Struct({
+    agent_type: Schema.String,
+    prompt: Schema.String,
+    mode: Schema.optional(Schema.Unknown),
+    description: Schema.optional(Schema.Unknown),
+    model: Schema.optional(Schema.Unknown),
+  }),
+);
+
+const decodeCopilotSubagentOutput = Schema.decodeUnknownOption(
+  Schema.Struct({ content: Schema.String }),
+);
 
 const childSessionId = (taskToolCallId: string) => `copilot-task:${taskToolCallId}`;
 
@@ -77,25 +111,31 @@ interface CopilotSessionAttribution {
   readonly toolIdentityByCallId: Map<string, CopilotToolIdentity>;
 }
 
-function copilotToolIdentity(data: Record<string, unknown>): CopilotToolIdentity | undefined {
-  const server = typeof data.mcpServerName === "string" ? data.mcpServerName.trim() : "";
-  const tool = typeof data.mcpToolName === "string" ? data.mcpToolName.trim() : "";
+function copilotToolIdentity(data: CopilotSessionEventData): CopilotToolIdentity | undefined {
+  const server = Predicate.isString(data.mcpServerName) ? data.mcpServerName.trim() : "";
+  const tool = Predicate.isString(data.mcpToolName) ? data.mcpToolName.trim() : "";
+
   if (server.length > 0 && tool.length > 0) return { kind: "mcp", server, tool };
-  return typeof data.toolName === "string" && COPILOT_SEARCH_TOOLS.has(data.toolName)
+
+  return Predicate.isString(data.toolName) && COPILOT_SEARCH_TOOLS.has(data.toolName)
     ? { kind: "search" }
     : undefined;
 }
 
-export function makeCopilotSubagentRouting() {
+export function createCopilotSubagentRouting() {
   const sessions = new Map<string, CopilotSessionAttribution>();
+
   const session = (sessionId: string) => {
     let current = sessions.get(sessionId);
+
     if (current === undefined) {
       current = { delta: undefined, taskByAgentId: new Map(), toolIdentityByCallId: new Map() };
       sessions.set(sessionId, current);
     }
+
     return current;
   };
+
   const release = (sessionId: string, current: CopilotSessionAttribution) => {
     if (
       current.delta === undefined &&
@@ -109,54 +149,66 @@ export function makeCopilotSubagentRouting() {
   const registerExtensions = (context: AcpAdapterV2ExtensionContext) =>
     context.runtime.handleExtNotification(COPILOT_SESSION_EVENT, CopilotSessionEvent, (event) => {
       const data = event.data ?? {};
+
       switch (event.type) {
         case "assistant.message_delta":
         case "assistant.reasoning_delta": {
-          if (typeof data.deltaContent !== "string") return Effect.void;
+          if (!Predicate.isString(data.deltaContent)) return Effect.void;
           const current = session(event.sessionId);
+
           // Copilot 1.0.114+ names a subagent's deltas only by agentId, without parentToolCallId.
-          const task =
-            typeof data.parentToolCallId === "string"
-              ? data.parentToolCallId
-              : event.agentId === undefined
-                ? undefined
-                : current.taskByAgentId.get(event.agentId);
-          current.delta = {
-            kind: event.type,
-            text: data.deltaContent,
-            ...(task === undefined ? {} : { task }),
-          };
+          const task = Predicate.isString(data.parentToolCallId)
+            ? data.parentToolCallId
+            : event.agentId === undefined
+              ? undefined
+              : current.taskByAgentId.get(event.agentId);
+
+          current.delta =
+            task === undefined
+              ? { kind: event.type, text: data.deltaContent }
+              : { kind: event.type, text: data.deltaContent, task };
+
           return Effect.void;
         }
+
         case "subagent.started": {
-          if (event.agentId !== undefined && typeof data.toolCallId === "string") {
+          if (event.agentId !== undefined && Predicate.isString(data.toolCallId)) {
             session(event.sessionId).taskByAgentId.set(event.agentId, data.toolCallId);
           }
+
           return Effect.void;
         }
+
         case "tool.execution_start": {
           const identity = copilotToolIdentity(data);
-          if (identity !== undefined && typeof data.toolCallId === "string") {
+
+          if (identity !== undefined && Predicate.isString(data.toolCallId)) {
             session(event.sessionId).toolIdentityByCallId.set(data.toolCallId, identity);
           }
+
           return Effect.void;
         }
+
         case "subagent.completed":
         case "subagent.failed": {
           const current = sessions.get(event.sessionId);
+
           if (current !== undefined && event.agentId !== undefined) {
             current.taskByAgentId.delete(event.agentId);
             release(event.sessionId, current);
           }
-          if (typeof data.toolCallId !== "string") return Effect.void;
+
+          if (!Predicate.isString(data.toolCallId)) return Effect.void;
+
           // Background tasks end only here; their tool call settles at launch.
           return context.finishSubagent({
             sessionId: event.sessionId,
             childSessionId: childSessionId(data.toolCallId),
             status: event.type === "subagent.failed" ? "failed" : "completed",
-            result: typeof data.error === "string" ? data.error : null,
+            result: Predicate.isString(data.error) ? data.error : null,
           });
         }
+
         // Copilot sends no ACP compaction_update; agentId marks a subagent's own compaction.
         // Older Copilot builds report a successful compaction without `outcome`.
         case "session.compaction_complete": {
@@ -167,17 +219,21 @@ export function makeCopilotSubagentRouting() {
           ) {
             return Effect.void;
           }
+
           return context.markSessionCompacted(event.sessionId);
         }
+
         // Copilot holds session/prompt while an attached async shell runs (github/copilot-cli#5293).
         case "assistant.turn_start":
         case "assistant.idle": {
           if (event.agentId !== undefined || data.aborted === true) return Effect.void;
+
           return context.reportForegroundWork({
             sessionId: event.sessionId,
             state: event.type === "assistant.idle" ? "idle" : "running",
           });
         }
+
         default:
           return Effect.void;
       }
@@ -188,9 +244,11 @@ export function makeCopilotSubagentRouting() {
   ): AcpSchema.SessionNotification => {
     const update = notification.update;
     const current = sessions.get(notification.sessionId);
+
     if (current === undefined) return notification;
     let task: string | undefined;
     let normalized = notification;
+
     if (
       update.sessionUpdate === "agent_message_chunk" ||
       update.sessionUpdate === "agent_thought_chunk"
@@ -198,10 +256,12 @@ export function makeCopilotSubagentRouting() {
       const delta = current.delta;
       current.delta = undefined;
       release(notification.sessionId, current);
+
       const kind =
         update.sessionUpdate === "agent_message_chunk"
           ? "assistant.message_delta"
           : "assistant.reasoning_delta";
+
       if (
         delta?.kind === kind &&
         update.content.type === "text" &&
@@ -213,14 +273,18 @@ export function makeCopilotSubagentRouting() {
       update.sessionUpdate === "tool_call" ||
       update.sessionUpdate === "tool_call_update"
     ) {
-      const agentId = record(record(update._meta)?.[COPILOT_META_KEY])?.agentId;
-      task = typeof agentId === "string" ? current.taskByAgentId.get(agentId) : undefined;
+      const agentId = Option.getOrUndefined(decodeCopilotMeta(update._meta))?.[COPILOT_META_KEY]
+        .agentId;
+
+      task = agentId !== undefined ? current.taskByAgentId.get(agentId) : undefined;
       const identity = current.toolIdentityByCallId.get(update.toolCallId);
+
       if (identity !== undefined) {
         if (update.status === "completed" || update.status === "failed") {
           current.toolIdentityByCallId.delete(update.toolCallId);
           release(notification.sessionId, current);
         }
+
         normalized = {
           ...notification,
           update:
@@ -233,6 +297,7 @@ export function makeCopilotSubagentRouting() {
         };
       }
     }
+
     return task === undefined ? normalized : { ...normalized, sessionId: childSessionId(task) };
   };
 
@@ -242,23 +307,26 @@ export function makeCopilotSubagentRouting() {
 export function extractCopilotSubagentUpdate(
   tool: AcpToolCallState,
 ): AcpAdapterV2SubagentUpdate | undefined {
-  const input = record(tool.data.rawInput);
-  if (typeof input?.agent_type !== "string" || typeof input.prompt !== "string") return undefined;
-  const output = record(tool.data.rawOutput)?.content;
+  const input = Option.getOrUndefined(decodeCopilotSubagentInput(tool.data.rawInput));
+
+  if (input === undefined) return undefined;
+  const output = Option.getOrUndefined(decodeCopilotSubagentOutput(tool.data.rawOutput))?.content;
   const background = input.mode === "background";
+
   const status =
     tool.status === "failed"
       ? "failed"
       : tool.status === "completed" && !background
         ? "completed"
         : "running";
+
   return {
     nativeTaskId: tool.toolCallId,
     childSessionId: childSessionId(tool.toolCallId),
     prompt: input.prompt,
-    title: typeof input.description === "string" ? input.description : null,
-    model: typeof input.model === "string" ? input.model : null,
+    title: Predicate.isString(input.description) ? input.description : null,
+    model: Predicate.isString(input.model) ? input.model : null,
     status,
-    result: status !== "running" && typeof output === "string" ? output : null,
+    result: status !== "running" && Predicate.isString(output) ? output : null,
   };
 }

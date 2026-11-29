@@ -12,7 +12,8 @@ import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotPro
 import { checkMuseProviderStatus } from "./status.ts";
 
 const settings = Schema.decodeSync(MuseSettings);
-const makeHost = (catalog: Record<string, unknown>) => {
+
+const makeHost = (catalog: Record<string, Schema.Json>) => {
   const host: MuseSdkHost = {
     initializeResult: { grantedCapabilities: [] },
     connection: {
@@ -27,8 +28,10 @@ const makeHost = (catalog: Record<string, unknown>) => {
     exited: new Promise(() => {}),
     close: vi.fn(async () => {}),
   };
+
   return host;
 };
+
 const metaCatalog = {
   providerId: "meta",
   models: [
@@ -51,6 +54,7 @@ const fakeCli = (source = 'process.stdout.write("muse 1.0.3-R2198.1\\n");') =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "muse-status-test-" });
+
     return writeFakeCli({ directory, name: "muse", source });
   });
 
@@ -60,13 +64,16 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       const binaryPath = yield* fakeCli(
         'process.stderr.write("secret-test-value");process.exit(2);',
       );
+
       const createHost = vi.fn(async () => makeHost(metaCatalog));
+
       const snapshot = yield* checkMuseProviderStatus(
         settings({ enabled: true, binaryPath }),
         undefined,
         undefined,
         createHost,
       );
+
       expect(snapshot.installed).toBe(true);
       expect(snapshot.status).toBe("error");
       expect(snapshot.message).not.toContain("secret-test-value");
@@ -80,6 +87,7 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       const binaryPath = yield* fakeCli(
         'process.stderr.write("muse: installed binary is missing; rerun the installer\\n");process.exit(1);',
       );
+
       const snapshot = yield* checkMuseProviderStatus(settings({ enabled: true, binaryPath }));
       expect(snapshot.status).toBe("error");
       expect(snapshot.message).toContain("muse --version");
@@ -90,12 +98,14 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
     Effect.gen(function* () {
       const binaryPath = yield* fakeCli();
       const host = makeHost(metaCatalog);
+
       const snapshot = yield* checkMuseProviderStatus(
         settings({ enabled: true, binaryPath, customModels: ["muse-custom"] }),
         undefined,
         undefined,
         async () => host,
       );
+
       expect(snapshot.status).toBe("ready");
       expect(snapshot.message).toBeUndefined();
       expect(snapshot.slashCommands).toEqual([COMPACT_SLASH_COMMAND]);
@@ -123,12 +133,14 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
     Effect.gen(function* () {
       const binaryPath = yield* fakeCli();
       const host = makeHost({ providerId: "meta", models: [] });
+
       const snapshot = yield* checkMuseProviderStatus(
         settings({ enabled: true, binaryPath }),
         undefined,
         undefined,
         async () => host,
       );
+
       expect(snapshot.status).toBe("warning");
       expect(snapshot.models).toEqual([]);
       expect(host.close).toHaveBeenCalledOnce();

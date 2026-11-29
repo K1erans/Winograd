@@ -58,6 +58,7 @@ describe("pickWorkspaceBasenameMatch", () => {
 
 describe("chat file links an agent shortened", () => {
   const cwd = "/home/user/acme";
+
   const entries = [
     { path: "packages/server/src/cloud/http.ts", kind: "file" as const },
     { path: "packages/server/src/cloud", kind: "directory" as const },

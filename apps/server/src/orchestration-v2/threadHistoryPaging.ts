@@ -6,6 +6,7 @@ import type {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { Predicate } from "effect";
 
 /**
  * Every window stops at the byte budget. A window that holds a user turn also
@@ -27,9 +28,11 @@ export const OLDER_THREAD_USER_TURN_LIMIT = 20;
 export function isConversationHistoryItem(item: Pick<OrchestrationV2TurnItem, "type">): boolean {
   return !["command_execution", "reasoning", "file_change", "dynamic_tool"].includes(item.type);
 }
+
 export const THREAD_HISTORY_MAX_RAW_TURNS = 150;
 
 export const THREAD_HISTORY_SNAPSHOT_ROW_LIMIT = THREAD_HISTORY_PAGE_POLICY.maxItems + 2;
+
 /** The snapshot query's row limit once the history has a user turn. */
 export const THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT = THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 2;
 
@@ -72,6 +75,7 @@ type HistoryRow = Pick<
     readonly deferredWork?: OrchestrationV2TurnItem["deferredWork"];
   };
 };
+
 /** What a caller that passes only the newest part of a history knows about the rows it left out. */
 export type ThreadHistoryPrefix = {
   readonly hasUserTurn: boolean;
@@ -106,7 +110,7 @@ export class InvalidThreadHistoryCursorError extends Schema.TaggedError<InvalidT
   }
 }
 
-function bytesOfJson(value: unknown): number {
+function bytesOfJson<Value>(value: Value): number {
   return Buffer.byteLength(JSON.stringify(value), "utf8");
 }
 
@@ -120,9 +124,11 @@ export function projectedRowBoundedSnapshotEncodedBytes(
   threadId: ThreadId | string,
 ): number {
   const rowBytes = projectedRowEncodedBytes(row);
+
   if (row.visibility === "local" || String(row.sourceThreadId) === String(threadId)) {
     return rowBytes + bytesOfJson(row.item);
   }
+
   return rowBytes;
 }
 
@@ -141,50 +147,64 @@ export function encodeThreadHistoryCursor(input: {
   readonly position: number;
   readonly inclusive?: boolean;
 }): string {
-  return encodeCursorPayload({
-    v: 1,
-    seq: input.snapshotSequence,
-    st: String(input.sourceThreadId),
-    si: String(input.sourceItemId),
-    p: input.position,
-    ...(input.inclusive ? { inclusive: true } : {}),
-  });
+  return encodeCursorPayload(
+    input.inclusive
+      ? {
+          v: 1,
+          seq: input.snapshotSequence,
+          st: String(input.sourceThreadId),
+          si: String(input.sourceItemId),
+          p: input.position,
+          inclusive: true,
+        }
+      : {
+          v: 1,
+          seq: input.snapshotSequence,
+          st: String(input.sourceThreadId),
+          si: String(input.sourceItemId),
+          p: input.position,
+        },
+  );
 }
 
 export function decodeThreadHistoryCursor(cursor: string): ThreadHistoryCursorPayload {
   if (cursor.length === 0 || cursor.length > THREAD_HISTORY_CURSOR_MAX_LENGTH) {
     throw new InvalidThreadHistoryCursorError();
   }
+
   let parsed: unknown;
+
   try {
     const json = Buffer.from(cursor, "base64url").toString("utf8");
-    parsed = JSON.parse(json) as unknown;
+    parsed = JSON.parse(json);
   } catch {
     throw new InvalidThreadHistoryCursorError();
   }
+
   if (
-    typeof parsed !== "object" ||
-    parsed === null ||
+    !Predicate.isObjectOrArray(parsed) ||
     !("v" in parsed) ||
     parsed.v !== 1 ||
     !("seq" in parsed) ||
-    typeof parsed.seq !== "number" ||
+    !Predicate.isNumber(parsed.seq) ||
     !Number.isInteger(parsed.seq) ||
     parsed.seq < 0 ||
     !("st" in parsed) ||
-    typeof parsed.st !== "string" ||
+    !Predicate.isString(parsed.st) ||
     parsed.st.length === 0 ||
     !("si" in parsed) ||
-    typeof parsed.si !== "string" ||
+    !Predicate.isString(parsed.si) ||
     parsed.si.length === 0 ||
     !("p" in parsed) ||
-    typeof parsed.p !== "number" ||
+    !Predicate.isNumber(parsed.p) ||
     !Number.isInteger(parsed.p) ||
     parsed.p < 0 ||
-    ("inclusive" in parsed && typeof parsed.inclusive !== "boolean")
+    ("inclusive" in parsed && !Predicate.isBoolean(parsed.inclusive))
   ) {
     throw new InvalidThreadHistoryCursorError();
   }
+
+  // SAFETY: the checks above establish every required cursor field and its type.
   return parsed as ThreadHistoryCursorPayload;
 }
 
@@ -232,24 +252,32 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(items: ReadonlyArra
         : [],
     ),
   );
+
   const segments = new Map<string, number>();
   const groups = new Map<string, Row[]>();
+
   for (const row of items) {
     const item = row.item;
+
     if (item.runId == null) continue;
+
     if (item.type === "user_message") segments.set(item.runId, (segments.get(item.runId) ?? 0) + 1);
+
     if (blocked.has(item.runId) || !isFoldableWorkItem(item)) continue;
     const key = `${row.sourceThreadId}:${item.runId}:${segments.get(item.runId) ?? 0}:${item.attemptId ?? ""}`;
     const group = groups.get(key) ?? [];
     group.push(row);
     groups.set(key, group);
   }
+
   const omitted = new Set<Row>();
   const anchors = new Map<Row, Row>();
+
   for (const group of groups.values()) {
     if (group.length <= THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT) continue;
     const first = group[0]!;
     const last = group.at(-1)!;
+
     for (const row of group.slice(1)) omitted.add(row);
     anchors.set(first, {
       ...first,
@@ -269,6 +297,7 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(items: ReadonlyArra
       },
     });
   }
+
   return items.flatMap((row) => (omitted.has(row) ? [] : [anchors.get(row) ?? row]));
 }
 
@@ -282,8 +311,10 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
   const cursor = decodeThreadHistoryCursor(input.cursor);
   const end = findCursorEndIndex(input.items, cursor);
   const start = input.items.findIndex((row) => row.sourceItemId === input.throughEntryId);
+
   if (start < 0 || start >= end) throw new InvalidThreadHistoryCursorError();
   const anchor = input.items[start]!;
+
   const items = input.items
     .slice(start, end)
     .filter(
@@ -293,6 +324,7 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
         row.item.attemptId === anchor.item.attemptId &&
         isDeferrableWorkItem(row.item),
     );
+
   return selectOlderTimelinePage({
     items,
     exclusiveEndIndex: items.length,
@@ -308,10 +340,13 @@ function threadHistoryTurnStarts(
   earlierRuns?: ReadonlySet<string>,
 ): ReadonlyArray<boolean> {
   const startedRuns = new Set<string>(earlierRuns);
+
   return items.map((item) => {
     if (item.type !== "user_message" && item.type !== "notification") return false;
     const firstInput = item.runId != null && !startedRuns.has(item.runId);
+
     if (item.runId != null) startedRuns.add(item.runId);
+
     return item.type === "notification" ? firstInput : isThreadHistoryTurnStart(item);
   });
 }
@@ -336,6 +371,7 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const rowCost = input.rowEncodedBytes ?? projectedRowEncodedBytes;
   const end = Math.min(Math.max(input.exclusiveEndIndex, 0), input.items.length);
+
   if (end <= 0) {
     return { items: [], nextCursor: null, hasMoreHistory: false };
   }
@@ -345,19 +381,24 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
   let userTurns = 0;
   let rawTurns = 0;
   const candidates = input.items.slice(0, end);
+
   const turnStarts = threadHistoryTurnStarts(
     candidates.map((row) => row.item),
     input.prefix?.startedRuns,
   );
+
   const turnLimit =
     input.prefix?.hasUserTurn === true ||
     candidates.some((row) => isThreadHistoryUserTurn(row.item))
       ? policy.maxUserTurns
       : undefined;
+
   const maxItems =
     turnLimit === undefined ? policy.maxItems : (policy.maxTurnItems ?? policy.maxItems);
+
   for (let index = end - 1; index >= 0; index -= 1) {
     const row = input.items[index]!;
+
     if (
       selected.length > 0 &&
       (selected.length >= maxItems ||
@@ -366,28 +407,37 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
     ) {
       break;
     }
+
     const rowBytes = rowCost(row);
+
     if (selected.length > 0 && encodedBytes + rowBytes > policy.maxEncodedBytes) break;
     selected.push(row);
     encodedBytes += rowBytes;
+
     if (isThreadHistoryUserTurn(row.item)) userTurns += 1;
+
     if (turnStarts[index]) rawTurns += 1;
   }
+
   // Inside a turn longer than the window, no selected row starts a user turn.
   // Later pages and the snapshot query see only such rows and use `maxItems`,
   // so this page uses it too.
   const oldestScanned = selected.at(-1);
+
   if (userTurns === 0) selected.splice(policy.maxItems);
   selected.reverse();
 
   const oldest = selected[0];
+
   const oldestIndex = oldest
     ? input.items.findIndex(
         (row) =>
           row.sourceThreadId === oldest.sourceThreadId && row.sourceItemId === oldest.sourceItemId,
       )
     : -1;
+
   const hasMoreHistory = oldestIndex > 0;
+
   const nextCursor =
     hasMoreHistory && oldest
       ? encodeThreadHistoryCursor({
@@ -398,12 +448,9 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
         })
       : null;
 
-  return {
-    items: renumberPositions(selected),
-    nextCursor,
-    hasMoreHistory,
-    ...(input.prefix === undefined ? {} : { oldestScanned }),
-  };
+  return input.prefix === undefined
+    ? { items: renumberPositions(selected), nextCursor, hasMoreHistory }
+    : { items: renumberPositions(selected), nextCursor, hasMoreHistory, oldestScanned };
 }
 
 export function selectRecentTimelineWindow(input: {
@@ -416,8 +463,8 @@ export function selectRecentTimelineWindow(input: {
     items: input.items,
     exclusiveEndIndex: input.items.length,
     snapshotSequence: input.snapshotSequence,
-    ...(input.policy === undefined ? {} : { policy: input.policy }),
-    ...(input.rowEncodedBytes === undefined ? {} : { rowEncodedBytes: input.rowEncodedBytes }),
+    policy: input.policy,
+    rowEncodedBytes: input.rowEncodedBytes,
   });
 }
 
@@ -428,15 +475,18 @@ export function findCursorEndIndex(
   const byIdentity = items.findIndex(
     (row) => String(row.sourceThreadId) === cursor.st && String(row.sourceItemId) === cursor.si,
   );
+
   if (byIdentity !== -1) {
     return byIdentity + (cursor.inclusive ? 1 : 0);
   }
+
   // Inclusive deferred cursors carry source ordinals; ordinary cursors carry visible positions.
   const byPosition = items.findIndex((row) =>
     cursor.inclusive
       ? String(row.sourceThreadId) === cursor.st && (row.item.ordinal ?? row.position) > cursor.p
       : row.position >= cursor.p,
   );
+
   return byPosition === -1 ? items.length : byPosition;
 }
 
@@ -455,15 +505,20 @@ export function olderHistoryPagePolicy<Row extends HistoryRow>(input: {
     ...THREAD_HISTORY_PAGE_POLICY,
     maxUserTurns: OLDER_THREAD_USER_TURN_LIMIT,
   };
+
   if (input.throughEntryId === undefined) return policy;
   const anchorIndex = findCursorEndIndex(input.items, decodeThreadHistoryCursor(input.cursor));
+
   const targetIndex = input.items.findIndex(
     (row) => (row.item.messageId ?? row.item.id) === input.throughEntryId,
   );
+
   if (targetIndex < 0 || targetIndex >= anchorIndex) return policy;
+
   const turns = input.items
     .slice(targetIndex, anchorIndex)
     .filter((row) => isThreadHistoryUserTurn(row.item)).length;
+
   return {
     ...policy,
     maxUserTurns: Math.min(
@@ -491,14 +546,25 @@ export function selectHistoryPageFromCursor<Row extends HistoryRow>(input: {
   readonly prefix?: ThreadHistoryPrefix | undefined;
 }): SelectTimelinePageResult<Row> {
   const decoded = decodeThreadHistoryCursor(input.cursor);
-  return selectOlderTimelinePage({
-    items: input.items,
-    exclusiveEndIndex: input.exclusiveEndIndex ?? findCursorEndIndex(input.items, decoded),
-    snapshotSequence: input.snapshotSequence,
-    ...(input.rowEncodedBytes === undefined ? {} : { rowEncodedBytes: input.rowEncodedBytes }),
-    policy: olderHistoryPagePolicy(input),
-    prefix: input.prefix,
-  });
+
+  return selectOlderTimelinePage(
+    input.rowEncodedBytes === undefined
+      ? {
+          items: input.items,
+          exclusiveEndIndex: input.exclusiveEndIndex ?? findCursorEndIndex(input.items, decoded),
+          snapshotSequence: input.snapshotSequence,
+          policy: olderHistoryPagePolicy(input),
+          prefix: input.prefix,
+        }
+      : {
+          items: input.items,
+          exclusiveEndIndex: input.exclusiveEndIndex ?? findCursorEndIndex(input.items, decoded),
+          snapshotSequence: input.snapshotSequence,
+          rowEncodedBytes: input.rowEncodedBytes,
+          policy: olderHistoryPagePolicy(input),
+          prefix: input.prefix,
+        },
+  );
 }
 
 /**
@@ -511,15 +577,19 @@ export function missingInterruptRequests<Row extends HistoryRow>(
   page: ReadonlyArray<Pick<HistoryRow, "item" | "sourceThreadId" | "sourceItemId" | "position">>,
 ): Row[] {
   const runs = new Set<string>();
+
   for (const row of page) {
     if (row.item.type === "run_interrupt_result" && row.item.runId != null)
       runs.add(row.item.runId);
   }
+
   for (const row of page) {
     if (row.item.type === "run_interrupt_request" && row.item.runId != null)
       runs.delete(row.item.runId);
   }
+
   if (runs.size === 0) return [];
+
   return items.filter(
     (row) =>
       row.item.type === "run_interrupt_request" &&
@@ -539,9 +609,9 @@ function pendingRequestIdsOf(
   projection: Pick<OrchestrationV2ThreadProjection, "runtimeRequests">,
 ): ReadonlySet<string> {
   return new Set(
-    projection.runtimeRequests
-      .filter((request) => request.status === "pending")
-      .map((request) => String(request.id)),
+    projection.runtimeRequests.flatMap((request) =>
+      request.status === "pending" ? [String(request.id)] : [],
+    ),
   );
 }
 
@@ -564,6 +634,7 @@ function retainedInterruptRequestTurnItems(
   visible: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
 ): OrchestrationV2TurnItem[] {
   const visibleLocalIds = new Set<string>();
+
   for (const row of visible) {
     if (isLocalProjectedRow(projection, row)) {
       visibleLocalIds.add(String(row.sourceItemId));
@@ -572,15 +643,19 @@ function retainedInterruptRequestTurnItems(
 
   const pendingRequestIds = pendingRequestIdsOf(projection);
   const retained: OrchestrationV2TurnItem[] = [];
+
   for (const item of projection.turnItems) {
     if (!isRetainedDependency(item, pendingRequestIds)) {
       continue;
     }
+
     if (visibleLocalIds.has(String(item.id))) {
       continue;
     }
+
     retained.push(item);
   }
+
   return retained;
 }
 
@@ -588,7 +663,7 @@ function localTurnItemsForVisibleWindow(
   projection: OrchestrationV2ThreadProjection,
   visible: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
 ): OrchestrationV2TurnItem[] {
-  return visible.filter((row) => isLocalProjectedRow(projection, row)).map((row) => row.item);
+  return visible.flatMap((row) => (isLocalProjectedRow(projection, row) ? [row.item] : []));
 }
 
 function messagesForBoundedProjection(
@@ -596,6 +671,7 @@ function messagesForBoundedProjection(
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
 ): OrchestrationV2ThreadProjection["messages"] {
   const retainedMessageIds = new Set<string>();
+
   for (const item of turnItems) {
     if ("messageId" in item) {
       retainedMessageIds.add(String(item.messageId));
@@ -606,7 +682,9 @@ function messagesForBoundedProjection(
     (latest, run) => (latest === null || run.ordinal > latest.ordinal ? run : latest),
     null,
   );
+
   const retainedRunIds = new Set<string>();
+
   for (const run of projection.runs) {
     if (
       run.id === latestRun?.id ||
@@ -636,11 +714,13 @@ export function computeLatestLocalTurnOrdinal(
   turnItems: ReadonlyArray<{ readonly ordinal: number }>,
 ): number | null {
   let latest: number | null = null;
+
   for (const item of turnItems) {
     if (latest === null || item.ordinal > latest) {
       latest = item.ordinal;
     }
   }
+
   return latest;
 }
 
@@ -649,12 +729,15 @@ export function boundedTimelineEncodedBytes(input: {
   readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
 }): number {
   let total = 0;
+
   for (const row of input.visibleTurnItems) {
     total += projectedRowEncodedBytes(row);
   }
+
   for (const item of input.turnItems) {
     total += bytesOfJson(item);
   }
+
   return total;
 }
 
@@ -668,8 +751,10 @@ export function buildBoundedThreadProjection(input: {
   const runOrdinals = new Map(input.projection.runs.map((run) => [run.id, run.ordinal]));
   let latestTodoList: (typeof input.projection.plans)[number] | undefined;
   let latestTodoListOrdinal = -1;
+
   for (const plan of input.projection.plans) {
     const ordinal = plan.runId === null ? undefined : runOrdinals.get(plan.runId);
+
     if (
       plan.kind === "todo_list" &&
       plan.status !== "superseded" &&
@@ -680,6 +765,7 @@ export function buildBoundedThreadProjection(input: {
       latestTodoListOrdinal = ordinal;
     }
   }
+
   const controlProjection = {
     ...input.projection,
     plans: input.projection.plans.filter(
@@ -689,29 +775,35 @@ export function buildBoundedThreadProjection(input: {
       (handoff) => handoff.status === "pending" || handoff.status === "ready",
     ),
   };
+
   const latestLocalTurnOrdinal = computeLatestLocalTurnOrdinal(input.projection.turnItems);
 
   const dependencyReserve = (() => {
     let reserve = 0;
     const pendingRequestIds = pendingRequestIdsOf(controlProjection);
+
     for (const item of controlProjection.turnItems) {
       if (isRetainedDependency(item, pendingRequestIds)) {
         reserve += bytesOfJson(item);
       }
     }
+
     return reserve;
   })();
+
   const controlBytes = bytesOfJson({
     ...controlProjection,
     messages: [],
     turnItems: [],
     visibleTurnItems: [],
   });
+
   // Control state cannot be paged, so the window keeps half the budget; dependency cards take their reserve from that half.
   const windowBudget = Math.max(
     Math.max(policy.maxEncodedBytes / 2 - dependencyReserve, 0),
     policy.maxEncodedBytes - dependencyReserve - controlBytes - 1_024,
   );
+
   const windowPolicy: ThreadHistoryPagePolicy = { ...policy, maxEncodedBytes: windowBudget };
 
   const window = selectRecentTimelineWindow({
@@ -720,19 +812,25 @@ export function buildBoundedThreadProjection(input: {
     policy: windowPolicy,
     rowEncodedBytes: (row) => projectedRowBoundedSnapshotEncodedBytes(row, threadId),
   });
+
   const visibleTurnItems = renumberPositions(window.items);
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
+
   const dependencyTurnItems = retainedInterruptRequestTurnItems(
     controlProjection,
     visibleTurnItems,
   );
+
   const turnItemById = new Map<string, OrchestrationV2TurnItem>();
+
   for (const item of windowTurnItems) {
     turnItemById.set(String(item.id), item);
   }
+
   for (const item of dependencyTurnItems) {
     turnItemById.set(String(item.id), item);
   }
+
   const turnItems = [...turnItemById.values()];
 
   const visiblePlanIds = new Set(
@@ -740,35 +838,36 @@ export function buildBoundedThreadProjection(input: {
       item.type === "proposed_plan" || item.type === "todo_list" ? [String(item.planId)] : [],
     ),
   );
+
   const visibleHandoffIds = new Set(
     turnItems.flatMap((item) => (item.type === "handoff" ? [String(item.contextHandoffId)] : [])),
   );
-  const plans = input.projection.plans
-    .filter(
-      (plan) =>
-        plan.status === "active" ||
-        plan.id === latestTodoList?.id ||
-        visiblePlanIds.has(String(plan.id)),
-    )
-    .map((plan) =>
-      plan.status === "active" || plan.id === latestTodoList?.id
-        ? plan
-        : plan.kind === "proposed_plan"
-          ? { ...plan, markdown: "", detailInTurnItem: true as const }
-          : { ...plan, explanation: undefined, detailInTurnItem: true as const },
-    );
-  const contextHandoffs = input.projection.contextHandoffs
-    .filter(
-      (handoff) =>
-        handoff.status === "pending" ||
-        handoff.status === "ready" ||
-        visibleHandoffIds.has(String(handoff.id)),
-    )
-    .map((handoff) =>
-      handoff.status === "pending" || handoff.status === "ready"
-        ? handoff
-        : { ...handoff, summaryText: "", detailInTurnItem: true as const },
-    );
+
+  const plans = input.projection.plans.flatMap((plan) =>
+    plan.status === "active" ||
+    plan.id === latestTodoList?.id ||
+    visiblePlanIds.has(String(plan.id))
+      ? [
+          plan.status === "active" || plan.id === latestTodoList?.id
+            ? plan
+            : plan.kind === "proposed_plan"
+              ? { ...plan, markdown: "", detailInTurnItem: true as const }
+              : { ...plan, explanation: undefined, detailInTurnItem: true as const },
+        ]
+      : [],
+  );
+
+  const contextHandoffs = input.projection.contextHandoffs.flatMap((handoff) =>
+    handoff.status === "pending" ||
+    handoff.status === "ready" ||
+    visibleHandoffIds.has(String(handoff.id))
+      ? [
+          handoff.status === "pending" || handoff.status === "ready"
+            ? handoff
+            : { ...handoff, summaryText: "", detailInTurnItem: true as const },
+        ]
+      : [],
+  );
 
   const projection = {
     ...controlProjection,
@@ -778,6 +877,7 @@ export function buildBoundedThreadProjection(input: {
     turnItems,
     visibleTurnItems,
   };
+
   return {
     projection,
     historyCursor: window.nextCursor,

@@ -8,6 +8,7 @@ import { CommandDialog, CommandDialogPopup, CommandItem, CommandList } from "./u
 
 function SubmenuPalette() {
   const [open, setOpen] = useState(false);
+
   return (
     <>
       <button type="button" onClick={() => setOpen(true)}>

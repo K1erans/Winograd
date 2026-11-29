@@ -38,6 +38,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+import { Predicate } from "effect";
 
 export function SettingsProviderAccountsRouteScreen() {
   const gt = useGT();
@@ -46,6 +47,7 @@ export function SettingsProviderAccountsRouteScreen() {
   const permittedEnvironments = useEnvironmentsWithScope(selectedTargets, AuthProvidersManageScope);
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   const insets = useSafeAreaInsets();
+
   return (
     <SettingsScreen title={gt("Providers")} menus={[environmentMenu]}>
       <ScreenScrollView
@@ -95,14 +97,17 @@ function EnvironmentProviders({
   readonly providers: ReadonlyArray<ServerProvider>;
 }) {
   const accounts = providers.filter(canManageProvider);
+
   // Claude has no in-app sign-in; each account is its own instance on a signed-in config folder.
   const claudeAccounts = providers.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
   );
+
   const canAddClaude = isManagedDriverAllowed(
     environment.serverConfig.managedPolicy,
     CLAUDE_DRIVER,
   );
+
   return (
     <>
       {accounts.map((provider, index) => (
@@ -163,40 +168,50 @@ function ProviderAccount({
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, options);
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, options);
   const removeMethod = useAtomCommand(serverEnvironment.removeProviderAuthMethod, options);
+
   const canRemoveMethod = useAtomValue(
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
   );
+
   // Matches ListRowLayout: large text stacks the action below instead of squeezing the status.
   const stacked = useWindowDimensions().fontScale >= 1.5;
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  // SAFETY: an empty field-value map; the form only stores string inputs in it.
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const state = auth.data;
   const interaction = state?.interaction;
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
+
   const active =
     state?.phase === "starting" || state?.phase === "waiting" || state?.phase === "verifying";
+
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && state?.phase === "succeeded");
+
   const isDiscovering =
     provider.driver === "acpRegistry" &&
     !active &&
     !signedIn &&
     !auth.error &&
     state?.methods === undefined;
+
   const needsExternalSetup =
     !active &&
     !signedIn &&
     (provider.setup?.canAuthenticate === false ||
       (provider.driver === "acpRegistry" && state?.methods?.length === 0));
+
   const url =
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : state?.authorizationUrl;
+
   const disabled = pending || auth.error !== null || isDiscovering;
+
   async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
@@ -205,7 +220,9 @@ function ProviderAccount({
     const result = await command();
     pendingRef.current = false;
     setPending(false);
-    if (result._tag === "Success") return true;
+
+    if (Predicate.isTagged(result, "Success")) return true;
+
     if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       setError(
@@ -214,10 +231,13 @@ function ProviderAccount({
           : gt("Could not update provider sign-in."),
       );
     }
+
     return false;
   }
+
   function send(response: ProviderAuthResponse) {
     if (!state?.flowId || !interaction) return Promise.resolve(false);
+
     return run(() =>
       respond({
         environmentId,
@@ -225,6 +245,7 @@ function ProviderAccount({
       }),
     );
   }
+
   function field(name: string, label: string, secret: boolean) {
     return (
       <TextInput
@@ -242,9 +263,11 @@ function ProviderAccount({
       />
     );
   }
+
   const name = provider.displayName ?? provider.driver;
   const email = signedIn && !active && provider.enabled ? provider.auth.email?.trim() : undefined;
   const methods = state?.methods ?? [];
+
   // The status line says why a provider that is missing or turned off can't sign in.
   const canSignIn =
     !active &&
@@ -252,14 +275,19 @@ function ProviderAccount({
     provider.setup?.canAuthenticate !== false &&
     provider.enabled &&
     provider.installed;
+
   const signInDisabled = disabled || state === null;
+
   const canSignOut =
     !active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate);
+
   const showCallback =
     Boolean(url) && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction);
+
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
+
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
@@ -276,12 +304,15 @@ function ProviderAccount({
                 : usesCredentials
                   ? gt("Connect to load models")
                   : gt("Not signed in");
+
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,
     title: method.name,
   }));
+
   const removableMethods = methods.filter((method) => method.canRemove);
+
   const removeActions: MenuAction[] = removableMethods.length
     ? [
         {
@@ -296,9 +327,11 @@ function ProviderAccount({
         },
       ]
     : [];
+
   function startSignIn(methodId?: string) {
     void run(() => start(methodId ? { environmentId, input: { instanceId, methodId } } : target));
   }
+
   function signOut() {
     Dialog.alert(
       gt("Sign out?"),
@@ -318,6 +351,7 @@ function ProviderAccount({
       ],
     );
   }
+
   function onMenuAction(id: string) {
     if (id === "signOut") signOut();
     // iOS keeps a disabled submenu's children selectable, so sign-in guards here too.
@@ -325,29 +359,34 @@ function ProviderAccount({
     else if (id.startsWith("remove:")) {
       if (active || !canRemoveMethod) return;
       const methodId = id.slice("remove:".length);
+
       if (!removableMethods.some((method) => method.id === methodId)) return;
       void run(() => removeMethod({ environmentId, input: { instanceId, methodId } }));
     } else if (id.startsWith("method:")) startSignIn(id.slice("method:".length));
     else if (id === "change") startSignIn();
   }
+
   const accountActions: MenuAction[] = [
     ...removeActions,
     ...(canSignIn
       ? [
-          {
-            id: "change",
-            title: gt("Change account"),
-            image: "person.crop.circle",
-            attributes: { disabled: signInDisabled },
-            ...(methodActions.length > 1
-              ? {
-                  subactions: methodActions.map((action) => ({
-                    ...action,
-                    attributes: { disabled: signInDisabled },
-                  })),
-                }
-              : {}),
-          },
+          methodActions.length > 1
+            ? {
+                id: "change",
+                title: gt("Change account"),
+                image: "person.crop.circle",
+                attributes: { disabled: signInDisabled },
+                subactions: methodActions.map((action) => ({
+                  ...action,
+                  attributes: { disabled: signInDisabled },
+                })),
+              }
+            : {
+                id: "change",
+                title: gt("Change account"),
+                image: "person.crop.circle",
+                attributes: { disabled: signInDisabled },
+              },
         ]
       : []),
     ...(canSignOut
@@ -361,6 +400,7 @@ function ProviderAccount({
         ]
       : []),
   ];
+
   const trailing = pending ? (
     <View className="h-11 w-11 items-center justify-center">
       <AppActivityIndicator colorClassName="accent-icon" />
@@ -427,6 +467,7 @@ function ProviderAccount({
       onPress={() => startSignIn()}
     />
   ) : null;
+
   return (
     <View className={divider ? "border-t border-border-subtle" : undefined}>
       <View
@@ -531,6 +572,7 @@ function ProviderAccount({
                 !(await send({ type: "browser", action: "accept" }))
               )
                 return;
+
               if (!(await tryOpenExternalUrl(url, "provider-auth")))
                 setError(gt("Could not open the sign-in page."));
             })().catch(() => setError(gt("Could not open the sign-in page.")));
@@ -552,6 +594,7 @@ function ProviderAccountSummary({
 }) {
   const gt = useGT();
   const [revealed, setRevealed] = useState(false);
+
   const content = (
     <>
       <Text textRole="body" className="text-foreground" numberOfLines={1}>
@@ -562,6 +605,7 @@ function ProviderAccountSummary({
       </Text>
     </>
   );
+
   if (!email) {
     return (
       <View
@@ -573,6 +617,7 @@ function ProviderAccountSummary({
       </View>
     );
   }
+
   return (
     <Pressable
       accessibilityRole="button"

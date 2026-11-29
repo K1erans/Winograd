@@ -28,4 +28,5 @@ export const OrchestrationProjectShell = Schema.Struct({
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
+
 export type OrchestrationProjectShell = typeof OrchestrationProjectShell.Type;

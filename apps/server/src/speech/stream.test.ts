@@ -12,6 +12,7 @@ import { SpeechStreamEvent, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tool
 import type { SpeechService, SpeechStream } from "./SpeechService.ts";
 import { runSpeechSocket } from "./stream.ts";
 import type * as NetAddress from "effect/net/NetAddress";
+import { Predicate } from "effect";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamEvent));
 
@@ -24,6 +25,7 @@ function client(url: string) {
   let waiter: ReturnType<typeof Promise.withResolvers<SpeechStreamEvent>> | undefined;
   socket.addEventListener("message", ({ data }) => {
     const event = decodeEvent(data);
+
     if (waiter) {
       waiter.resolve(event);
       waiter = undefined;
@@ -31,12 +33,15 @@ function client(url: string) {
   });
   socket.addEventListener("error", () => waiter?.reject(new Error("Speech socket failed.")));
   socket.addEventListener("close", () => waiter?.reject(new Error("Speech socket closed.")));
+
   return {
     socket,
     next: () => {
       const event = events.shift();
+
       if (event) return Promise.resolve(event);
       waiter = Promise.withResolvers<SpeechStreamEvent>();
+
       return waiter.promise;
     },
   };
@@ -53,13 +58,16 @@ const withServer = Effect.fn("test.speech.withServer")(function* (
       const request = yield* HttpServerRequest.HttpServerRequest;
       const socket = yield* request.upgrade;
       yield* runSpeechSocket(socket, { startStream }).pipe(Effect.scoped);
+
       return HttpServerResponse.empty();
     }),
   );
+
   yield* Layer.build(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }));
   const server = yield* HttpServer.HttpServer;
+  // SAFETY: the test server listens on a TCP port, so its address is an internet address.
   const address = server.address as NetAddress.InetAddress;
-  const host = address._tag === "InetAddressV6" ? "[::1]" : "127.0.0.1";
+  const host = Predicate.isTagged(address, "InetAddressV6") ? "[::1]" : "127.0.0.1";
   const url = `ws://${host}:${address.port}/ws/voice`;
   yield* Effect.promise(() => run(url));
 });
@@ -67,25 +75,31 @@ const withServer = Effect.fn("test.speech.withServer")(function* (
 it.live("acknowledges binary audio and returns the finalized transcript over a real socket", () => {
   const closed = Promise.withResolvers<void>();
   const received: number[] = [];
+
   const stream: SpeechStream = {
     feed: (bytes) =>
       Effect.sync(() => {
         received.push(
           new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getFloat32(0, true),
         );
+
         return { revision: received.length, text: { committed: "hello ", tentative: "world" } };
       }),
     finish: Effect.sync(() => {
       expect(received).toEqual([0.25, 0.5]);
+
       return "hello world";
     }),
   };
+
   return withServer(
     () => Effect.acquireRelease(Effect.succeed(stream), () => Effect.sync(() => closed.resolve())),
     async (url) => {
       const connection = client(url);
+
       try {
         expect(await connection.next()).toEqual({ type: "ready" });
+
         for (const value of [0.25, 0.5]) {
           connection.socket.send(new Float32Array([value]));
           expect(await connection.next()).toMatchObject({
@@ -93,6 +107,7 @@ it.live("acknowledges binary audio and returns the finalized transcript over a r
             text: { tentative: "world" },
           });
         }
+
         connection.socket.send(JSON.stringify({ type: "finish" }));
         expect(await connection.next()).toEqual({ type: "finished", text: "hello world" });
         await closed.promise;
@@ -106,14 +121,17 @@ it.live("acknowledges binary audio and returns the finalized transcript over a r
 it.live("releases in-flight inference after disconnect", () => {
   const feeding = Promise.withResolvers<void>();
   const closed = Promise.withResolvers<void>();
+
   const stream: SpeechStream = {
     feed: () => Effect.sync(() => feeding.resolve()).pipe(Effect.andThen(Effect.never)),
     finish: Effect.succeed("unexpected"),
   };
+
   return withServer(
     () => Effect.acquireRelease(Effect.succeed(stream), () => Effect.sync(() => closed.resolve())),
     async (url) => {
       const connection = client(url);
+
       try {
         await connection.next();
         connection.socket.send(new Float32Array([0.25]));
@@ -131,6 +149,7 @@ it.live("processes pipelined audio before the finish command", () => {
   const firstFeed = Promise.withResolvers<void>();
   const releaseFirst = Promise.withResolvers<void>();
   const received: number[] = [];
+
   const stream: SpeechStream = {
     feed: (bytes) =>
       Effect.promise(async () => {
@@ -138,22 +157,28 @@ it.live("processes pipelined audio before the finish command", () => {
           0,
           true,
         );
+
         received.push(value);
+
         if (received.length === 1) {
           firstFeed.resolve();
           await releaseFirst.promise;
         }
+
         return { revision: received.length, text: null };
       }),
     finish: Effect.sync(() => {
       expect(received).toEqual([0.25, 0.5]);
+
       return "done";
     }),
   };
+
   return withServer(
     () => Effect.succeed(stream),
     async (url) => {
       const connection = client(url);
+
       try {
         expect(await connection.next()).toEqual({ type: "ready" });
         connection.socket.send(new Float32Array([0.25]));
@@ -175,6 +200,7 @@ it.effect("releases the stream when a started client goes silent", () =>
   Effect.gen(function* () {
     const released = yield* Deferred.make<void>();
     let pulls = 0;
+
     const socket = Socket.make({
       reader: Effect.succeed({
         pull: Effect.suspend(() =>
@@ -188,6 +214,7 @@ it.effect("releases the stream when a started client goes silent", () =>
       }),
       writer: Effect.succeed({ write: () => Effect.void, writeAll: () => Effect.void }),
     });
+
     const stream: SpeechStream = { feed: () => Effect.never, finish: Effect.never };
     yield* runSpeechSocket(socket, {
       startStream: () =>

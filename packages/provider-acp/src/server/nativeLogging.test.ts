@@ -19,20 +19,25 @@ nodeServicesIt("ACP native logging", (it) => {
   it.effect("records bounded request diagnostics without raw payloads", () =>
     Effect.gen(function* () {
       const records: Array<unknown> = [];
+
       const nativeEventLogger: ProviderEventLoggers.EventNdjsonLogger = {
         filePath: "/tmp/provider-native.ndjson",
         write: (event) => Effect.sync(() => void records.push(event)),
         close: () => Effect.void,
       };
+
       const makeLogger = yield* makeAcpNativeLoggerFactory();
+
       const logger = makeLogger({
         nativeEventLogger,
         provider: ProviderDriverKind.make("cursor"),
         threadId: ThreadId.make("thread-1"),
       });
+
       const secret = "secret-token-value";
       const requestLogger = logger.requestLogger;
       assert.exists(requestLogger);
+
       if (!requestLogger) return;
 
       yield* requestLogger({
@@ -52,6 +57,7 @@ nodeServicesIt("ACP native logging", (it) => {
   it.effect("preserves native writer interruption", () =>
     Effect.gen(function* () {
       const makeLogger = yield* makeAcpNativeLoggerFactory();
+
       const logger = makeLogger({
         nativeEventLogger: {
           filePath: "/tmp/provider-native.ndjson",
@@ -61,8 +67,10 @@ nodeServicesIt("ACP native logging", (it) => {
         provider: ProviderDriverKind.make("cursor"),
         threadId: ThreadId.make("thread-1"),
       });
+
       const requestLogger = logger.requestLogger;
       assert.exists(requestLogger);
+
       if (!requestLogger) return;
 
       const exit = yield* requestLogger({
@@ -72,6 +80,7 @@ nodeServicesIt("ACP native logging", (it) => {
       }).pipe(Effect.exit);
 
       assert.isTrue(Exit.isFailure(exit));
+
       if (Exit.isFailure(exit)) {
         assert.isTrue(Cause.hasInterruptsOnly(exit.cause));
       }

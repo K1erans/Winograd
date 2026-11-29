@@ -20,6 +20,7 @@ const makeWorker = () =>
   });
 
 let worker = makeWorker();
+
 const target = {
   windowId: 7,
   processId: 42,

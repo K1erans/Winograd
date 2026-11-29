@@ -37,8 +37,10 @@ function createResizeDrag<T extends HTMLElement>() {
 
   const flush = () => {
     const active = drag;
+
     if (!active) return;
     const delta = (active.pendingX - active.startX) * (active.session.edge === "left" ? -1 : 1);
+
     if (Math.abs(delta) > 2) active.moved = true;
     const rawWidth = active.session.width + delta;
     active.width = active.session.resize(clampToBounds(rawWidth, active.session.bounds), rawWidth);
@@ -46,27 +48,35 @@ function createResizeDrag<T extends HTMLElement>() {
 
   const finish = (commit: boolean) => {
     const active = drag;
+
     if (!active) return;
+
     if (active.frame !== null) cancelAnimationFrame(active.frame);
     window.removeEventListener("blur", active.onBlur);
+
     if (commit) flush();
     // Release can synchronously dispatch lostpointercapture.
     drag = null;
+
     try {
       if (active.target.hasPointerCapture(active.pointerId)) {
         active.target.releasePointerCapture(active.pointerId);
       }
     } catch {}
+
     document.body.style.removeProperty("cursor");
     document.body.style.removeProperty("user-select");
     active.session.cleanup?.(commit);
+
     if (commit) active.session.finish(active.width, active.moved);
   };
 
   const end = (event: PointerEvent<T>, usePosition: boolean) => {
     const active = drag;
+
     if (!active || active.pointerId !== event.pointerId) return;
     event.preventDefault();
+
     if (usePosition) active.pendingX = event.clientX;
     finish(usePosition || !active.session.cancelOnInterrupt);
   };
@@ -76,19 +86,24 @@ function createResizeDrag<T extends HTMLElement>() {
     cancel: () => finish(false),
     refresh(bounds?: ResizeBounds) {
       if (!drag) return;
+
       if (bounds) drag.session.bounds = bounds;
       flush();
     },
     begin(event: PointerEvent<T>, start: (event: PointerEvent<T>) => ResizeSession | null) {
       if (event.button !== 0 || drag) return;
       const session = start(event);
+
       if (!session) return;
+
       try {
         event.currentTarget.setPointerCapture(event.pointerId);
       } catch {
         session.cleanup?.(false);
+
         return;
       }
+
       event.preventDefault();
       event.stopPropagation();
       const onBlur = () => finish(!session.cancelOnInterrupt);
@@ -109,10 +124,13 @@ function createResizeDrag<T extends HTMLElement>() {
     },
     onPointerMove(event: PointerEvent<T>) {
       const active = drag;
+
       if (!active || active.pointerId !== event.pointerId) return;
       event.preventDefault();
       active.pendingX = event.clientX;
+
       if (Math.abs(event.clientX - active.startX) > 2) active.moved = true;
+
       if (active.frame !== null) return;
       active.frame = requestAnimationFrame(() => {
         active.frame = null;
@@ -136,5 +154,6 @@ export function useResizeDrag<T extends HTMLElement>(
   // Created once: `ref` must keep its identity, or a re-render mid-drag would run its cleanup.
   const [drag] = useState(createResizeDrag<T>);
   const { begin, ...rest } = drag;
+
   return { ...rest, onPointerDown: (event: PointerEvent<T>) => begin(event, start) };
 }

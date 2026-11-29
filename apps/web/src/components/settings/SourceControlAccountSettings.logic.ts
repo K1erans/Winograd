@@ -15,10 +15,12 @@ export function groupHostAccounts(
   accounts: ReadonlyArray<DiscoveredAccount>,
 ): ReadonlyArray<HostAccountGroup> {
   const hosts = [...new Set(accounts.map((entry) => entry.host))];
+
   return hosts.map((host) => {
     const entries = accounts.filter((entry) => entry.host === host);
     const stored = entries.filter((entry) => entry.environmentVariable === undefined);
     const selectable = stored.filter((entry) => entry.authenticated);
+
     return {
       host,
       activeAccount: (selectable.find((entry) => entry.active) ?? selectable[0])?.account ?? null,
@@ -39,6 +41,8 @@ export function nextHostAccountChoices(
   const enabled = change.enabled ?? previous?.enabled ?? true;
   const account = change.account === undefined ? previous?.account : (change.account ?? undefined);
   const { [host]: _replaced, ...rest } = current;
+
   if (enabled && account === undefined) return rest;
-  return { ...rest, [host]: { enabled, ...(account === undefined ? {} : { account }) } };
+
+  return { ...rest, [host]: account === undefined ? { enabled } : { enabled, account } };
 }

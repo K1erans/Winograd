@@ -37,14 +37,17 @@ function normalizeRanges(match: ProjectContentMatch): Range[] {
     .toSorted((left, right) => left.start - right.start);
 
   const merged: Array<{ start: number; end: number }> = [];
+
   for (const range of ranges) {
     const previous = merged.at(-1);
+
     if (previous && range.start <= previous.end) {
       previous.end = Math.max(previous.end, range.end);
     } else {
       merged.push({ ...range });
     }
   }
+
   return merged;
 }
 
@@ -55,9 +58,11 @@ function splitToken(line: string, token: CodeToken, ranges: ReadonlyArray<Range>
 
   for (const range of ranges) {
     if (range.end <= cursor) continue;
+
     if (range.start >= tokenEnd) break;
 
     const matchStart = Math.max(cursor, range.start);
+
     if (matchStart > cursor) {
       segments.push({
         content: line.slice(cursor, matchStart),
@@ -88,17 +93,24 @@ function splitToken(line: string, token: CodeToken, ranges: ReadonlyArray<Range>
       token,
     });
   }
+
   return segments;
 }
 
 function tokenStyle(token: CodeToken): CSSProperties {
   const fontStyle = token.fontStyle ?? 0;
-  return {
-    ...(token.color ? { color: token.color } : {}),
-    ...(fontStyle & 1 ? { fontStyle: "italic" } : {}),
-    ...(fontStyle & 2 ? { fontWeight: 700 } : {}),
-    ...(fontStyle & 4 ? { textDecoration: "underline" } : {}),
-  };
+
+  const style: CSSProperties = {};
+
+  if (token.color) style.color = token.color;
+
+  if (fontStyle & 1) style.fontStyle = "italic";
+
+  if (fontStyle & 2) style.fontWeight = 700;
+
+  if (fontStyle & 4) style.textDecoration = "underline";
+
+  return style;
 }
 
 function HighlightedTokens(props: {
@@ -165,6 +177,7 @@ export const HighlightedSearchLine = memo(function HighlightedSearchLine(props: 
   readonly theme: "light" | "dark";
 }) {
   const ranges = normalizeRanges(props.match);
+
   const fallback = (
     <HighlightedTokens
       line={props.match.lineContent}

@@ -14,16 +14,20 @@ export function SliderRow(props: SliderRowProps) {
   const { colors } = useControlTheme();
   // The value of the drag in progress; null between drags.
   const draft = useRef<number | null>(null);
+
   const commit = (value: number) => {
     if (props.disabled) return;
+
     const next = Math.min(
       props.max,
       Math.max(props.min, props.min + Math.round((value - props.min) / props.step) * props.step),
     );
+
     if (next === props.value) return;
     void Haptics.selectionAsync().catch(() => undefined);
     props.onChange(next);
   };
+
   return (
     <View className={props.disabled ? "gap-2 p-4 opacity-45" : "gap-2 p-4"}>
       <View className="flex-row items-center gap-4">
@@ -68,6 +72,7 @@ export function SliderRow(props: SliderRowProps) {
               onValueChangeFinished={() => {
                 const value = draft.current;
                 draft.current = null;
+
                 if (value !== null) commit(value);
               }}
             />

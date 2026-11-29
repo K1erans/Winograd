@@ -276,10 +276,12 @@ const RPC_AGGREGATES = {
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";
+
 const DEFAULT_RPC_SPAN_ATTRIBUTES = {
   "rpc.transport": "websocket",
   "rpc.system": "effect-rpc",
 } as const;
+
 const RPC_METHODS_WITH_TRACING_DISABLED: ReadonlySet<string> = new Set([
   WS_METHODS.serverGetTraceDiagnostics,
   WS_METHODS.serverGetProcessDiagnostics,
@@ -294,6 +296,7 @@ export class RpcInstrumentation extends RpcMiddleware.Service<RpcInstrumentation
 
 export const rpcInstrumentationLayer = Layer.succeed(RpcInstrumentation)((effect, { rpc }) => {
   const method = rpc._tag;
+
   const measured = effect.pipe(
     withMetrics({ counter: rpcRequestsTotal, timer: rpcRequestDuration, attributes: { method } }),
   );
@@ -301,6 +304,7 @@ export const rpcInstrumentationLayer = Layer.succeed(RpcInstrumentation)((effect
   if (RPC_METHODS_WITH_TRACING_DISABLED.has(method)) {
     return measured.pipe(Effect.provideService(References.TracerEnabled, false));
   }
+
   // The ambient span is the socket's `GET /ws` request, open for the whole connection. Parenting
   // every call to it grows one trace past the collector's per-trace limit, which then drops it.
   return Effect.currentParentSpan.pipe(
@@ -316,6 +320,7 @@ export const rpcInstrumentationLayer = Layer.succeed(RpcInstrumentation)((effect
           attributes: {
             ...DEFAULT_RPC_SPAN_ATTRIBUTES,
             "rpc.method": method,
+            // SAFETY: RPC_AGGREGATES lists every WsRpcMethod and only RPC group methods reach this span.
             "rpc.aggregate": RPC_AGGREGATES[method as WsRpcMethod],
           },
         }),

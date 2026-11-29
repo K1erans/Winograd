@@ -56,14 +56,17 @@ export function QuestionAttachments(props: {
   useEffect(() => {
     const scope = { active: true };
     pickerScope.current = scope;
+
     return () => {
       scope.active = false;
     };
   }, []);
+
   // Unmounted inputs never emit onBlur; explicitly release keyboard ownership.
   const releaseFocus = useEffectEvent(() => {
     if (focusedRef.current) onInputFocusChange?.(false);
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases keyboard ownership on unmount, since an unmounted native input never emits blur
   useEffect(() => () => releaseFocus(), []);
   // A controlled value makes Fabric rebuild the native text on every keystroke, which discards
@@ -78,12 +81,14 @@ export function QuestionAttachments(props: {
     nativeText.current = "";
     inputRef.current?.clear();
   }, [props.value]);
+
   const append = (
     key: string,
     attachments: Parameters<typeof appendComposerDraftAttachments>[1],
   ) => {
     if (!selectedThread) return 0;
     const current = appAtomRegistry.get(composerDraftsAtom);
+
     const otherCount = props.questions.reduce((count, question) => {
       const target = questionAttachmentDraftKey(
         selectedThread.environmentId,
@@ -91,21 +96,27 @@ export function QuestionAttachments(props: {
         props.requestId,
         question.id,
       );
+
       return target === key ? count : count + (current[target]?.attachments.length ?? 0);
     }, 0);
+
     return appendComposerDraftAttachments(key, attachments, {
       maxAttachments: Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - otherCount),
     });
   };
+
   const paste = useNativePaste((uris) => {
     const scope = pickerScope.current;
+
     if (!selectedThread || props.disabled || !configs.get(selectedThread.environmentId)) return;
+
     const key = questionAttachmentDraftKey(
       selectedThread.environmentId,
       selectedThread.id,
       props.requestId,
       props.question.id,
     );
+
     const preparation = startQuestionImagePreparation(key);
     void convertPastedImagesToAttachments({ uris })
       .then((result) =>
@@ -119,6 +130,7 @@ export function QuestionAttachments(props: {
           ...(error ? [error] : []),
           ...(rejected > 0 ? [gt("Too many attachments.")] : []),
         ];
+
         if (problems.length) Dialog.alert(gt("Could not paste image"), problems.join("\n\n"));
       })
       .catch((error) =>
@@ -129,19 +141,24 @@ export function QuestionAttachments(props: {
       )
       .finally(preparation.finish);
   });
+
   if (!selectedThread || props.question.allowCustomAnswer === false) return null;
   const { environmentId, id: threadId } = selectedThread;
   const capabilities = configs.get(environmentId)?.environment.capabilities;
   const canAttach = capabilities !== undefined;
+
   const key = questionAttachmentDraftKey(
     environmentId,
     threadId,
     props.requestId,
     props.question.id,
   );
+
   const attachments = drafts[key]?.attachments ?? [];
+
   const pick = async (kind: "media" | "files") => {
     const scope = pickerScope.current;
+
     const picked = await settlePromise(async () => {
       const result = await pickQuestionAttachments({
         key,
@@ -150,14 +167,17 @@ export function QuestionAttachments(props: {
         isActive: () => scope.active,
         append: (attachments) => append(key, attachments),
       });
+
       if (result.error || result.rejected > 0)
         Dialog.alert(gt("Could not attach file"), result.error ?? gt("Too many attachments."));
     });
+
     if (AsyncResult.isFailure(picked)) {
       const error = squashAtomCommandFailure(picked);
       Dialog.alert(gt("Could not attach file"), errorDisplayMessage(error, m) ?? gt("Try again."));
     }
   };
+
   return (
     <View className="gap-2">
       {canAttach ? (

@@ -9,6 +9,7 @@ describe("previewRuntimeTabId", () => {
       environmentId: EnvironmentId.make("environment-a"),
       threadId: ThreadId.make("thread-a"),
     };
+
     const runtimeTabId = previewRuntimeTabId(ref, "epoch-a", "tab_1");
 
     expect(previewRuntimeTabId(ref, "epoch-a", "tab_1")).toBe(runtimeTabId);

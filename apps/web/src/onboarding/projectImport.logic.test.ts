@@ -46,6 +46,7 @@ describe("partitionOnboardingProjects", () => {
 
   it("keeps projects older than 30 days out of the default selection", () => {
     const recent = candidate("/projects/recent");
+
     const older = candidate("/projects/older", {
       lastActiveAt: "2026-07-01T12:00:00.000Z",
     });
@@ -78,16 +79,19 @@ describe("groupOnboardingProjects", () => {
       threadCount: 79,
       lastActiveAt: "2026-08-21T12:00:00.000Z",
     });
+
     const clone = candidate("/code/clones/t3code-2", {
       git: github("pingdotgg/t3code"),
       threadCount: 13,
       lastActiveAt: "2026-08-10T12:00:00.000Z",
     });
+
     const older = candidate("/code/fleet", {
       git: github("t3dotgg/fleet"),
       threadCount: 295,
       lastActiveAt: "2026-08-22T00:00:00.000Z",
     });
+
     const local = candidate("/code/scratch-repo", { title: "scratch-repo" });
     const folder = candidate("/tmp/notes", { git: null });
 
@@ -172,6 +176,7 @@ describe("resolveOnboardingProjectId", () => {
         workspaceRoot: "C:\\Work\\Repo\\",
       },
     ];
+
     expect(
       resolveOnboardingProjectId(projects, localEnvironmentId, candidate("c:/work/repo")),
     ).toBe(localProjectId);
@@ -188,6 +193,7 @@ describe("resolveOnboardingProjectId", () => {
         workspaceRoot: "/projects/repo",
       },
     ];
+
     expect(
       resolveOnboardingProjectId(projects, localEnvironmentId, candidate("/projects/repo")),
     ).toBeNull();

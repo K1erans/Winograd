@@ -16,6 +16,7 @@ export async function stageShowcaseAgentActivity(
   const permission = await Notifications.requestPermissionsAsync({
     ios: { allowAlert: true, allowBadge: true, allowSound: true },
   });
+
   if (!permission.granted) return `notification permission ${permission.status}`;
   await Notifications.dismissAllNotificationsAsync();
 
@@ -25,9 +26,11 @@ export async function stageShowcaseAgentActivity(
       "native showShowcaseActivity missing"
     );
   }
+
   if (Platform.OS !== "ios") return `unsupported platform ${Platform.OS}`;
 
   await Promise.all(getAgentLiveActivities().map((existing) => existing.end("immediate")));
+
   // ActivityKit needs foreground startup; the runner locks only after this scene is ready.
   // oxlint-disable-next-line t3code/no-untranslated-copy -- showcase runner failure, read by the screenshot runner
   return startAgentLiveActivity(activity) !== null || "Live Activity did not start";

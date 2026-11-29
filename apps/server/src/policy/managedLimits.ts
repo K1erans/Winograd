@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as NetService from "@t3tools/shared/Net";
 
 import { loopbackBindAddress } from "../auth/utils.ts";
+import { Predicate } from "effect";
 
 type PolicyDocument = { readonly document: ManagedPolicyDocument | undefined };
 
@@ -61,8 +62,10 @@ const AUTH_POLICY_ACTION: Record<ServerAuthPolicy, string> = {
 /** Whether the server may run with `authPolicy`. Any policy file rules out `unsafe-no-auth`. */
 export function allowsAuthPolicy(policy: PolicyDocument, authPolicy: ServerAuthPolicy): boolean {
   if (policy.document === undefined) return true;
+
   if (authPolicy === "unsafe-no-auth") return false;
   const clients = policy.document.limits?.clients;
+
   return (
     clients === undefined || clients.some((client) => CLIENT_AUTH_POLICY[client] === authPolicy)
   );
@@ -77,17 +80,17 @@ export const allowsConnect = (policy: PolicyDocument) =>
   policy.document?.limits?.connect !== false && allowsRemoteClients(policy);
 
 const refuse = (policy: PolicyDocument, action: string, detail?: string) =>
-  new ManagedPolicyRefusedError({
-    organization: policy.document?.organization ?? "Your organization",
-    action,
-    ...(detail === undefined ? {} : { detail }),
-  });
+  new ManagedPolicyRefusedError(
+    detail === undefined
+      ? { organization: policy.document?.organization ?? "Your organization", action }
+      : { organization: policy.document?.organization ?? "Your organization", action, detail },
+  );
 
 export const refuseConnect = (policy: PolicyDocument) => refuse(policy, "T3 Connect");
 
 // Node throws ENOTDIR, outside the spawner's error mapping, when PATH ends in a file.
 const isMissingCli = (cause: unknown) =>
-  (PlatformError.isPlatformError(cause) && cause.reason._tag === "NotFound") ||
+  (PlatformError.isPlatformError(cause) && Predicate.isTagged(cause.reason, "NotFound")) ||
   (cause instanceof Error && "code" in cause && cause.code === "ENOTDIR");
 
 const NOTHING_FORWARDED: ReadonlyArray<TailscaleServeRoute> = [];
@@ -109,6 +112,7 @@ export const closeTailscaleServeTo = Effect.fn("managedLimits.closeTailscaleServ
   target: { readonly host: string; readonly port: number },
 ) {
   if (allowsRemoteClients(policy)) return;
+
   // Another app holds the port, so its routes are not ours to remove. It could let go before the
   // bind, which would then take over those routes, so the server does not start.
   if (!(yield* (yield* NetService.NetService).canListenOnHost(target.port, target.host))) {
@@ -117,6 +121,7 @@ export const closeTailscaleServeTo = Effect.fn("managedLimits.closeTailscaleServ
       `so the server does not start while it cannot bind ${target.host}:${target.port}; if another app holds that port, the server would take over its Tailscale Serve routes`,
     );
   }
+
   const readRoutes = readTailscaleServeRoutesTo(target).pipe(
     Effect.catchTags({
       // Only a CLI that is not there; one that will not run might still front a daemon.
@@ -134,15 +139,18 @@ export const closeTailscaleServeTo = Effect.fn("managedLimits.closeTailscaleServ
     Effect.mapError((error) =>
       refuseRemoteClients(
         policy,
-        error._tag === "TailscaleCommandTimeoutError"
+        Predicate.isTagged(error, "TailscaleCommandTimeoutError")
           ? // Seen on a Mac where Tailscale is installed but was never set up.
             "so the server does not start until Tailscale Serve can be checked, and Tailscale did not answer; open Tailscale and finish setting it up, or remove it"
           : "so the server does not start until Tailscale Serve can be checked",
       ),
     ),
   );
+
   const found = yield* readRoutes;
+
   if (found.length === 0) return;
+
   // `off` acts on the machine's current name, so a web route under a former name stays.
   const currentName = found.some((route) => route.mount !== undefined && route.owner === undefined)
     ? yield* readTailscaleStatus.pipe(
@@ -150,16 +158,19 @@ export const closeTailscaleServeTo = Effect.fn("managedLimits.closeTailscaleServ
         Effect.orElseSucceed(() => null),
       )
     : null;
+
   const formerName = (route: TailscaleServeRoute) =>
     route.owner === undefined &&
     route.host !== undefined &&
     currentName !== null &&
     route.host.toLowerCase() !== currentName;
+
   // A Service is shared across the tailnet, and a foreground route lives as long as its command.
   const removable = (route: TailscaleServeRoute) =>
     route.owner === undefined &&
     route.ambiguous === undefined &&
     (route.mount === undefined || (currentName !== null && !formerName(route)));
+
   for (const route of found.filter(removable)) {
     yield* (
       route.mount === undefined
@@ -171,29 +182,38 @@ export const closeTailscaleServeTo = Effect.fn("managedLimits.closeTailscaleServ
       ),
     );
   }
+
   const left = yield* readRoutes;
+
   if (left.length > 0) {
     const describe = (route: TailscaleServeRoute) => {
       const where = `port ${route.servePort}${route.mount === undefined ? "" : ` at ${route.mount}`} here`;
       const off = tailscaleServeOffArgs(route);
+
       if (off === undefined) return `${where}; stop the "tailscale serve" command that runs it`;
+
       if (formerName(route)) {
         return `${where} under ${route.host}, a former name of this machine, which "tailscale serve ... off" cannot reach; run "tailscale serve reset" and set up your other routes again`;
       }
+
       const command = `"tailscale ${off.join(" ")}"`;
+
       // Without the current name, `off` might act on another name's route at this path.
       if (currentName === null && route.owner === undefined && route.host !== undefined) {
         return `${where} under ${route.host}; if that is this machine's current name, turn it off with ${command}`;
       }
+
       return route.ambiguous !== undefined
         ? `${where}, and its target ${route.ambiguous} might be another service on this port; check it, then turn it off with ${command}`
         : `${where}; turn it off with ${command}`;
     };
+
     return yield* refuseRemoteClients(
       policy,
       `so the server does not start while Tailscale Serve forwards ${left.map(describe).join(", and ")}`,
     );
   }
+
   yield* Effect.logInfo("Turned off Tailscale Serve the managed policy does not allow", {
     routes: found,
   });
@@ -225,15 +245,19 @@ export const checkServerReachability = Effect.fn("managedLimits.checkServerReach
           ? "so the background service cannot listen on private networks; set T3CODE_HOST=127.0.0.1 in its service.env"
           : `so the server cannot listen on ${input.host === "" ? "every interface" : (input.host ?? "this host")}`,
       );
+
     if (!allowsAuthPolicy(policy, input.authPolicy)) {
       return yield* input.authPolicy === "remote-reachable"
         ? cannotListen()
         : refuse(policy, AUTH_POLICY_ACTION[input.authPolicy]);
     }
+
     if (allowsRemoteClients(policy)) return input.host ?? "127.0.0.1";
+
     if (input.tailscaleServeEnabled) {
       return yield* refuseRemoteClients(policy, "so Tailscale Serve cannot be turned on");
     }
+
     return loopbackBindAddress(input.host) ?? (yield* cannotListen());
   },
 );

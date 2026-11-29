@@ -65,6 +65,7 @@ describe("device tool helpers", () => {
       ["--session", "thread-1", "--config", "/tmp/host.json"],
       "/tmp/t3 tools/agent-device",
     );
+
     expect(text).toContain(
       "'/tmp/t3 tools/agent-device' snapshot -i --session thread-1 --config /tmp/host.json",
     );

@@ -16,10 +16,24 @@ export function producerIdFromComposerContextId(
   contextId: string,
 ): string {
   const prefix = `${kind}_`;
+
   return contextId.startsWith(prefix) ? contextId.slice(prefix.length) : contextId;
 }
 
+export interface InlineContextReferenceEdit {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface PromptWithCursor {
+  prompt: string;
+  cursor: number;
+}
+
 export function formatInlineContextReference(reference: ComposerContextReference): string {
+  // SAFETY: references are only built from composer context records, whose ids are
+  // ComposerContextIds; formatting only interpolates the id into the prompt token.
   return formatComposerContextReference({
     kind: reference.kind,
     contextId: reference.contextId as ComposerContextId,
@@ -45,10 +59,11 @@ export function inlineContextReferenceReplacement(
   prompt: string,
   selection: { start: number; end: number },
   references: ReadonlyArray<ComposerContextReference>,
-): { start: number; end: number; text: string } {
+): InlineContextReferenceEdit {
   const start = Math.max(0, Math.min(prompt.length, Math.floor(selection.start)));
   const end = Math.max(start, Math.min(prompt.length, Math.floor(selection.end)));
   const needsLeadingSpace = !isBoundaryWhitespace(prompt[start - 1]);
+
   return {
     start,
     end: prompt[end] === " " ? end + 1 : end,
@@ -60,10 +75,11 @@ export function insertInlineContextReference(
   prompt: string,
   cursorInput: number,
   reference: ComposerContextReference,
-): { prompt: string; cursor: number } {
+): PromptWithCursor {
   const edit = inlineContextReferenceReplacement(prompt, { start: cursorInput, end: cursorInput }, [
     reference,
   ]);
+
   return {
     prompt: `${prompt.slice(0, edit.start)}${edit.text}${prompt.slice(edit.end)}`,
     cursor: edit.start + edit.text.length,
@@ -80,24 +96,29 @@ export function appendInlineContextReference(
 export function removeInlineContextReference(
   prompt: string,
   contextId: string,
-): { prompt: string; cursor: number } {
+): PromptWithCursor {
   const occurrences = collectComposerContextReferences(prompt).filter(
     (candidate) => candidate.contextId === contextId,
   );
+
   if (occurrences.length === 0) return { prompt, cursor: prompt.length };
   let result = prompt;
   let cursor = prompt.length;
+
   for (const occurrence of occurrences.reverse()) {
     let { start, end } = occurrence;
+
     if (result[end] === " ") end += 1;
     else if (result[start - 1] === " ") start -= 1;
     result = `${result.slice(0, start)}${result.slice(end)}`;
     cursor = start;
   }
+
   if (cursor >= result.length) {
     result = result.trimEnd();
     cursor = result.length;
   }
+
   return { prompt: result, cursor };
 }
 
@@ -107,10 +128,12 @@ export function ensureInlineContextReferences(
 ): string {
   const referenced = new Set(collectInlineContextIds(prompt));
   let result = prompt;
+
   for (const reference of references) {
     if (referenced.has(reference.contextId)) continue;
     referenced.add(reference.contextId);
     result = appendInlineContextReference(result, reference);
   }
+
   return result;
 }

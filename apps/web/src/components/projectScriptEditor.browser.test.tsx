@@ -23,11 +23,13 @@ const onClose = vi.fn();
 const onDelete = vi.fn();
 
 function request(name: string, error?: string): ProjectScriptEditorRequest {
-  return {
-    scriptId: name,
-    initial: { ...EMPTY_PROJECT_SCRIPT_INPUT, name, command: `run-${name}` },
-    ...(error === undefined ? {} : { error }),
-  };
+  return error === undefined
+    ? { scriptId: name, initial: { ...EMPTY_PROJECT_SCRIPT_INPUT, name, command: `run-${name}` } }
+    : {
+        scriptId: name,
+        initial: { ...EMPTY_PROJECT_SCRIPT_INPUT, name, command: `run-${name}` },
+        error,
+      };
 }
 
 const open = (screen: Screen, nextRequest: ProjectScriptEditorRequest) =>
@@ -50,10 +52,12 @@ const saveButton = () => document.querySelector<HTMLButtonElement>('button[type=
 function deferredSave() {
   let resolve!: (result: ProjectScriptActionResult) => void;
   let reject!: (error: Error) => void;
+
   const promise = new Promise<ProjectScriptActionResult>((resolveResult, rejectResult) => {
     resolve = resolveResult;
     reject = rejectResult;
   });
+
   return { promise, resolve, reject };
 }
 
@@ -126,6 +130,7 @@ describe("project action editor keybinding capture", () => {
         bubbles: true,
         cancelable: true,
       });
+
       await act(() => {
         field.element().dispatchEvent(keydown);
       });

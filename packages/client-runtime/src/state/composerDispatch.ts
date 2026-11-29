@@ -4,6 +4,7 @@ import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { parseCodexFeedbackCommand } from "./threadFeedback.ts";
 
 export type ComposerDispatchMode = "auto" | "queue" | "steer" | "restart";
+
 export type ActiveTurnComposerAction = Exclude<ComposerDispatchMode, "auto">;
 
 export function resolveComposerDispatchMode(input: {
@@ -14,9 +15,12 @@ export function resolveComposerDispatchMode(input: {
   readonly canSteer?: boolean;
 }): ComposerDispatchMode {
   if (!input.running) return "auto";
+
   if (input.canSteer === false) return "queue";
   const defaultAction = input.activeTurnDefault ?? "steer";
+
   if (input.alternateModifier) return defaultAction === "queue" ? "steer" : "queue";
+
   return defaultAction;
 }
 
@@ -35,10 +39,14 @@ export function compactionBlocksSteering(input: {
     | undefined;
 }): boolean {
   if (input.compactCommandIsActive) return true;
+
   if (!input.compactionRunning) return false;
+
   if (!input.steersDuringCompaction) return true;
+
   if (input.run === undefined) return false;
   const message = input.messages?.find((message) => message.id === input.run?.userMessageId);
+
   return (
     (message?.attachments?.length ?? 0) === 0 &&
     /^\/compact(?:\s|$)/i.test(message?.text.trim() ?? "")
@@ -48,11 +56,12 @@ export function compactionBlocksSteering(input: {
 export function alternateComposerDispatchAction(
   activeTurnDefault?: ActiveTurnComposerAction,
 ): ActiveTurnComposerAction {
-  return resolveComposerDispatchMode({
-    running: true,
-    alternateModifier: true,
-    ...(activeTurnDefault === undefined ? {} : { activeTurnDefault }),
-  }) as ActiveTurnComposerAction;
+  // SAFETY: resolveComposerDispatchMode only returns "auto" when `running` is false.
+  return resolveComposerDispatchMode(
+    activeTurnDefault === undefined
+      ? { running: true, alternateModifier: true }
+      : { running: true, alternateModifier: true, activeTurnDefault },
+  ) as ActiveTurnComposerAction;
 }
 
 /** The composer runs these drafts itself, so they never queue for or steer a running turn. */
@@ -65,7 +74,9 @@ export function composerRunsDraftLocally(input: {
   readonly freshSession: boolean;
 }): boolean {
   if (input.sideChat && parseSideChatCommand(input.text) !== null) return true;
+
   if (!input.holdsOnlyText) return false;
+
   return (
     (input.usageLimits && isUsageLimitsCommand(input.text)) ||
     (input.codexFeedback && parseCodexFeedbackCommand(input.text) !== null) ||

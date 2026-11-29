@@ -13,6 +13,7 @@ import {
   selectIncomingShareAttachments,
   selectIncomingShareAttachmentsForServer,
 } from "./incoming-share-model";
+import { Predicate } from "effect";
 
 const nativeImage = vi.hoisted(() => ({
   resize: vi.fn(),
@@ -22,11 +23,13 @@ vi.mock("expo-image-manipulator", () => ({
   SaveFormat: { PNG: "png", JPEG: "jpeg" },
   ImageManipulator: {
     manipulate: (source: string | { width: number; height: number }) => {
-      let size = typeof source === "string" ? { width: 3000, height: 1500 } : source;
+      let size = Predicate.isString(source) ? { width: 3000, height: 1500 } : source;
+
       const context = {
         resize: (next: { width: number; height: number }) => {
           nativeImage.resize(next);
           size = next;
+
           return context;
         },
         renderAsync: async () => ({
@@ -35,6 +38,7 @@ vi.mock("expo-image-manipulator", () => ({
           saveAsync: async () => ({ uri: "file:///cache/resized.png", base64: "YWJj" }),
         }),
       };
+
       return context;
     },
   },
@@ -47,12 +51,14 @@ describe("incoming native shares", () => {
       value: "file:///shared/Screenshot.png",
       mimeType: "image/png",
     };
+
     const payloads: SharePayload[] = [
       { shareType: "text", value: "Please explain this error" },
       { shareType: "url", value: "https://example.com/issue/1" },
       { shareType: "text", value: "Please explain this error" },
       image,
     ];
+
     const resolvedImage: ResolvedSharePayload = {
       ...image,
       contentUri: image.value,
@@ -61,6 +67,7 @@ describe("incoming native shares", () => {
       contentSize: 3,
       originalName: "Screenshot.png",
     };
+
     const removeOwnedFile = vi.fn(() => Promise.resolve());
     const readBase64 = vi.fn(async () => "YWJj");
     const persistedUri = "file:///documents/t3-composer-attachments/Screenshot.png";
@@ -150,8 +157,10 @@ describe("incoming native shares", () => {
       value: "file:///shared/photo.png",
       mimeType: "image/png",
     };
+
     const persistedUri = "file:///documents/t3-composer-attachments/photo.png";
     const removeOwnedFile = vi.fn(async (_uri: string) => undefined);
+
     const result = await buildIncomingShareDraft({
       id: "share-unmeasured",
       createdAt: "2026-07-15T10:00:00.000Z",
@@ -186,6 +195,7 @@ describe("incoming native shares", () => {
       value: "file:///shared/huge.png",
       mimeType: "image/png",
     };
+
     const readBase64 = vi.fn(async () => "unused");
     const removeOwnedFile = vi.fn(() => Promise.resolve());
 
@@ -219,6 +229,7 @@ describe("incoming native shares", () => {
       value: "file:///shared/report.pdf",
       mimeType: "application/pdf",
     };
+
     const readBase64 = vi.fn(async () => "unused");
     const persistFile = vi.fn(async () => "file:///documents/report.pdf");
     const removeOwnedFile = vi.fn(async (_uri: string) => undefined);
@@ -332,6 +343,7 @@ describe("incoming native shares", () => {
       value: "content://shared/report",
       mimeType: "application/pdf",
     };
+
     const persistFile = vi.fn(async () => "file:///documents/report.pdf");
     const readSize = vi.fn(async (uri: string) => (uri.startsWith("content:") ? null : 42));
 
@@ -370,6 +382,7 @@ describe("incoming native shares", () => {
       value: "content://shared/report",
       mimeType: "application/pdf",
     };
+
     const persistedUri = "file:///documents/report.pdf";
     const removeOwnedFile = vi.fn(async (_uri: string) => undefined);
 
@@ -496,6 +509,7 @@ describe("incoming native shares", () => {
       value: `file:///shared/${index}.png`,
       mimeType: "image/png",
     }));
+
     const removeOwnedFile = vi.fn(() => Promise.resolve());
     const readBase64 = vi.fn(async () => "YWJj");
 
@@ -521,6 +535,7 @@ describe("incoming native shares", () => {
       value: "content://shared/screenshot",
       mimeType: "image/png",
     };
+
     const resolvedPayloads: ResolvedSharePayload[] = [
       {
         ...duplicate,
@@ -539,9 +554,11 @@ describe("incoming native shares", () => {
         originalName: "second.png",
       },
     ];
+
     const readBase64 = vi.fn(async (uri: string) =>
       uri.includes("first") ? "Zmlyc3Q=" : "c2Vjb25k",
     );
+
     const removeOwnedFile = vi.fn(async () => undefined);
 
     const result = await buildIncomingShareDraft({
@@ -594,6 +611,7 @@ describe("incoming native shares", () => {
       value: "content://shared/report",
       mimeType: "application/pdf",
     };
+
     const persistedUri = "file:///documents/t3-composer-attachments/report.pdf";
     const removeOwnedFile = vi.fn(async (_uri: string) => undefined);
 
@@ -609,6 +627,7 @@ describe("incoming native shares", () => {
           if (uri === persistedUri) {
             throw new Error("read failed");
           }
+
           return null;
         },
         removeOwnedFile,
@@ -674,12 +693,14 @@ describe("share cleanup ownership", () => {
 
   it("deletes only the resolver's share copies on Android", () => {
     const data = "file:///data/user/0/codes.t3.app";
+
     const owned = (uri: string, platform = "android") =>
       isOwnedShareFileUri(uri, {
         platform,
         cacheUri: `${data}/cache/`,
         otherRootUris: [`${data}/files/`],
       });
+
     const copy = `${data}/cache/expo-sharing/0b0e3f0c-6c1d-4b53-9d0a-2f6f1c3a9e11`;
     expect(owned(`file:${copy.slice("file://".length)}/report.pdf`)).toBe(true);
     expect(
@@ -687,6 +708,7 @@ describe("share cleanup ownership", () => {
         "file:///data/data/codes.t3.app/cache/expo-sharing/0b0e3f0c-6c1d-4b53-9d0a-2f6f1c3a9e11/a.png",
       ),
     ).toBe(true);
+
     for (const uri of [
       `${data}/files/t3-composer-attachments/id-report.pdf`,
       `${data}/files/SQLite/state.db`,
@@ -697,6 +719,7 @@ describe("share cleanup ownership", () => {
     ]) {
       expect(owned(uri)).toBe(false);
     }
+
     expect(owned(`${data}/files/SQLite/state.db`, "ios")).toBe(true);
   });
 

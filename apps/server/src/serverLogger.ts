@@ -4,6 +4,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Predicate from "effect/Predicate";
 import * as Redactable from "effect/Redactable";
 import * as References from "effect/References";
 import * as OtlpExporter from "effect/observability/OtlpExporter";
@@ -21,6 +22,7 @@ const redactingCredentials = <Output>(logger: Logger.Logger<unknown, Output>) =>
 // consolePretty collapses Cause fields via util.inspect; render them with Cause.pretty like standalone arguments.
 const consolePretty = (): Logger.Logger<unknown, void> => {
   const pretty = redactingCredentials(Logger.consolePretty());
+
   return Logger.make((options) =>
     pretty.log({
       ...options,
@@ -31,21 +33,25 @@ const consolePretty = (): Logger.Logger<unknown, void> => {
   );
 };
 
-function prettyCauseFields(value: unknown): unknown {
-  if (typeof value !== "object" || value === null) return value;
+function prettyCauseFields<A>(value: A): A {
+  if (!Predicate.isObjectOrArray(value)) return value;
   const prototype: unknown = Object.getPrototypeOf(value);
+
   if (prototype !== Object.prototype && prototype !== null) return value;
+
   // A message with its own redaction hook already decides how it prints.
   if (Redactable.isRedactable(value)) return value;
   // Copy descriptors to preserve symbols without invoking getters.
-  const descriptors = Object.getOwnPropertyDescriptors(value);
+  const descriptors = Object.getOwnPropertyDescriptors<object>(value);
   let changed = false;
+
   for (const descriptor of Object.values(descriptors)) {
     if ("value" in descriptor && Cause.isCause(descriptor.value)) {
       descriptor.value = Cause.pretty(descriptor.value);
       changed = true;
     }
   }
+
   return changed ? Object.create(prototype, descriptors) : value;
 }
 
@@ -55,6 +61,7 @@ export const layer = Effect.gen(function* () {
   const layerMinimumLogLevel = Layer.succeed(References.MinimumLogLevel, config.logLevel);
 
   const logs = config.otlpLogsExport;
+
   const otlpLogger =
     config.otlpLogsUrl === undefined
       ? undefined

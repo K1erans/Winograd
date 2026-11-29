@@ -33,6 +33,7 @@ import { withImplicitFastModeSelection } from "../lib/providerOptions";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { scopedThreadKey } from "../lib/scopedEntities";
+import { Predicate } from "effect";
 
 // v4 file-backed writes require native baselines with embedded readers and storage guards.
 const THREAD_OUTBOX_SCHEMA_VERSION = 4;
@@ -140,9 +141,11 @@ export function resolveQueuedThreadSettings(
     message.modelSelection ?? thread.modelSelection,
     providers,
   );
+
   const provider = providers.find(
     (candidate) => candidate.instanceId === modelSelection.instanceId,
   );
+
   return {
     modelSelection,
     runtimeMode: message.runtimeMode ?? thread.runtimeMode,
@@ -161,15 +164,18 @@ export function modelSelectionsEqual(left: ModelSelectionType, right: ModelSelec
   );
 }
 
-export function encodeQueuedThreadMessage(message: QueuedThreadMessage): unknown {
+export type EncodedQueuedThreadMessage = typeof QueuedThreadMessageSchema.Encoded;
+
+export function encodeQueuedThreadMessage(message: QueuedThreadMessage) {
   return encodeStoredQueuedThreadMessage({
     schemaVersion: THREAD_OUTBOX_SCHEMA_VERSION,
     ...message,
   });
 }
 
-export function decodeQueuedThreadMessage(value: unknown): QueuedThreadMessage {
+export function decodeQueuedThreadMessage(value: EncodedQueuedThreadMessage): QueuedThreadMessage {
   const { schemaVersion: _, ...message } = decodeStoredQueuedThreadMessage(value);
+
   return message;
 }
 
@@ -177,19 +183,26 @@ export function groupQueuedThreadMessages(
   messages: ReadonlyArray<QueuedThreadMessage>,
 ): Record<string, ReadonlyArray<QueuedThreadMessage>> {
   const deduplicated = new Map<MessageId, QueuedThreadMessage>();
+
   for (const message of messages) {
     deduplicated.set(message.messageId, message);
   }
 
-  const grouped: Record<string, Array<QueuedThreadMessage>> = {};
+  const grouped = new Map<string, Array<QueuedThreadMessage>>();
+
   for (const message of deduplicated.values()) {
     const threadKey = scopedThreadKey(message.environmentId, message.threadId);
-    (grouped[threadKey] ??= []).push(message);
+    const queue = grouped.get(threadKey);
+
+    if (queue) queue.push(message);
+    else grouped.set(threadKey, [message]);
   }
-  for (const queue of Object.values(grouped)) {
+
+  for (const queue of grouped.values()) {
     queue.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
   }
-  return grouped;
+
+  return Object.fromEntries(grouped);
 }
 
 export function flattenQueuedThreadMessages(
@@ -219,15 +232,18 @@ export function resolveThreadOutboxDeliveryAction(input: {
     if (input.threadExists) {
       return "remove";
     }
+
     // Wait for live shells; an unsynchronized list can hide delivered creations and cause duplicate re-issuance.
     return input.environmentConnected && input.shellStatus === "live" ? "send" : "wait";
   }
+
   if (!input.threadExists) {
     return input.shellStatus === "live" &&
       (input.familyRead === undefined || input.familyRead === "settled")
       ? "remove"
       : "wait";
   }
+
   return input.environmentConnected ? "send" : "wait";
 }
 
@@ -246,20 +262,27 @@ export function resolveThreadOutboxDispatchStep(input: {
   if (input.deliveryAction !== "send") {
     return { step: input.deliveryAction };
   }
+
   if (input.serverConfig === null) {
     return { step: "retry" };
   }
+
   if (input.fileAttachments.length === 0) {
     return { step: "send" };
   }
+
   const maxBytes = input.serverConfig.maxFileUploadBytes;
+
   if (maxBytes === undefined) {
     return { step: "restore", reason: m(msg("This server does not support file attachments.")) };
   }
+
   const effectiveMaxBytes = clampFileAttachmentUploadBytes(maxBytes);
+
   const oversized = input.fileAttachments.find(
     (attachment) => attachment.sizeBytes > effectiveMaxBytes,
   );
+
   return oversized
     ? { step: "restore", reason: fileAttachmentTooLargeMessage(oversized.name, effectiveMaxBytes) }
     : { step: "send" };
@@ -269,10 +292,13 @@ export function isQueuedThreadCreationSendable(message: QueuedThreadMessage): bo
   if (!message.creation) {
     return false;
   }
+
   const hasContent = message.text.trim().length > 0 || message.attachments.length > 0;
+
   if (!hasContent || message.modelSelection === undefined) {
     return false;
   }
+
   return (
     message.creation.workspaceMode !== "worktree" ||
     Boolean(message.creation.branch) ||
@@ -280,39 +306,46 @@ export function isQueuedThreadCreationSendable(message: QueuedThreadMessage): bo
   );
 }
 
-function errorMessage(error: unknown): string | null {
-  if (error instanceof Error) {
-    return error.message;
+function errorMessage(cause: unknown): string | null {
+  if (cause instanceof Error) {
+    return cause.message;
   }
-  if (typeof error === "object" && error !== null && "message" in error) {
-    return typeof error.message === "string" ? error.message : null;
+
+  if (Predicate.isObjectOrArray(cause) && "message" in cause) {
+    return Predicate.isString(cause.message) ? cause.message : null;
   }
-  return typeof error === "string" ? error : null;
+
+  return Predicate.isString(cause) ? cause : null;
 }
 
 /** Dispatch/auth rejections invalidate payloads; other typed failures may be disconnected transports and must retry. */
-export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
-  if (typeof error === "object" && error !== null && "_tag" in error) {
-    switch (error._tag) {
-      case "OrchestrationDispatchCommandError":
-      case "EnvironmentAuthorizationError":
-        return false;
-      case "ConnectionTransientError":
-      case "RpcClientError":
-      case "EnvironmentRpcUnavailableError":
-      case "EnvironmentNotRegisteredError":
-        return true;
-      // A shared upload's failure decides by what made the upload fail.
-      case "AttachmentUploadError":
-        return "cause" in error && shouldRetryThreadOutboxDelivery(error.cause);
-      default:
-        break;
-    }
+export function shouldRetryThreadOutboxDelivery(cause: unknown): boolean {
+  if (
+    Predicate.isTagged(cause, "OrchestrationDispatchCommandError") ||
+    Predicate.isTagged(cause, "EnvironmentAuthorizationError")
+  ) {
+    return false;
   }
-  return isTransportConnectionErrorMessage(errorMessage(error));
+
+  if (
+    Predicate.isTagged(cause, "ConnectionTransientError") ||
+    Predicate.isTagged(cause, "RpcClientError") ||
+    Predicate.isTagged(cause, "EnvironmentRpcUnavailableError") ||
+    Predicate.isTagged(cause, "EnvironmentNotRegisteredError")
+  ) {
+    return true;
+  }
+
+  // A shared upload's failure decides by what made the upload fail.
+  if (Predicate.isTagged(cause, "AttachmentUploadError")) {
+    return Predicate.hasProperty(cause, "cause") && shouldRetryThreadOutboxDelivery(cause.cause);
+  }
+
+  return isTransportConnectionErrorMessage(errorMessage(cause));
 }
 
 export type ThreadOutboxCommandStage = "settings-sync" | "start-turn";
+
 export type ThreadOutboxFailureAction = "retry" | "restore";
 
 export function resolveThreadOutboxFailureAction(input: {
@@ -327,6 +360,7 @@ export function resolveThreadOutboxFailureAction(input: {
   ) {
     return "retry";
   }
+
   return "restore";
 }
 

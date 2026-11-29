@@ -8,6 +8,7 @@ const pngHeader = (width: number, height: number) => {
   contents.write("IHDR", 12, "ascii");
   contents.writeUInt32BE(width, 16);
   contents.writeUInt32BE(height, 20);
+
   return contents;
 };
 
@@ -15,6 +16,7 @@ describe("icon export", () => {
   it("encodes PNG renditions into an ICO directory", () => {
     const small = pngHeader(16, 16);
     const large = pngHeader(256, 256);
+
     const ico = encodePngIco([
       { size: 16, contents: small },
       { size: 256, contents: large },

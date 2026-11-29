@@ -5,11 +5,14 @@ import * as Path from "effect/Path";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
+import { Predicate } from "effect";
 
 const parseGitfileTarget = (contents: string): string | undefined => {
   const prefix = "gitdir: ";
+
   if (!contents.startsWith(prefix)) return undefined;
   const target = contents.slice(prefix.length).replace(/[\r\n]+$/u, "");
+
   return target === "" ? undefined : target;
 };
 
@@ -26,14 +29,17 @@ export const makeIsWorktreeContainer = Effect.gen(function* () {
   const path = yield* Path.Path;
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const platform = yield* HostProcess.Platform;
+
   const env = {
     ...unsetInheritedRepositoryEnv(process.env, platform),
     ...explicitBareRepositoryEnv(process.env, platform),
   };
 
   const realPath = (target: string) => fileSystem.realPath(target).pipe(Effect.option);
+
   const isInside = (parent: string, child: string) => {
     const relative = path.relative(parent, child);
+
     return (
       relative !== "" &&
       relative !== ".." &&
@@ -48,10 +54,13 @@ export const makeIsWorktreeContainer = Effect.gen(function* () {
       Effect.map(parseGitfileTarget),
       Effect.orElseSucceed(() => undefined),
     );
+
     if (gitfileTarget === undefined) return false;
     const root = yield* realPath(workspaceRoot);
     const gitDir = yield* realPath(path.resolve(workspaceRoot, gitfileTarget));
-    if (root._tag === "None" || gitDir._tag === "None") return false;
+
+    if (Predicate.isTagged(root, "None") || Predicate.isTagged(gitDir, "None")) return false;
+
     if (!isInside(root.value, gitDir.value)) return false;
 
     const git = (args: ReadonlyArray<string>) =>
@@ -69,13 +78,18 @@ export const makeIsWorktreeContainer = Effect.gen(function* () {
 
     // Initializing Git in a bare container clears core.bare, so it is refused while still bare.
     const isBare = yield* git(["rev-parse", "--is-bare-repository"]);
+
     if (isBare === null) return false;
+
     if (isBare.trim() !== "true") {
       const hasCommit = yield* git(["rev-parse", "--quiet", "--verify", "HEAD^{commit}"]);
+
       if (hasCommit === null) return false;
+
       const hasIndex = yield* fileSystem
         .exists(path.join(gitDir.value, "index"))
         .pipe(Effect.orElseSucceed(() => true));
+
       if (hasIndex) return false;
     }
 
@@ -84,16 +98,21 @@ export const makeIsWorktreeContainer = Effect.gen(function* () {
       (yield* git(["worktree", "list", "--porcelain", "-z"])) ??
       (yield* git(["worktree", "list", "--porcelain"]))?.replaceAll("\n", "\0") ??
       null;
+
     if (worktrees === null) return false;
+
     // The first entry is the main worktree, which Git reports as the metadata directory here.
     const linkedWorktreePaths = splitNul(worktrees)
       .filter((field) => field.startsWith("worktree "))
       .slice(1)
       .map((field) => field.slice("worktree ".length));
+
     for (const worktreePath of linkedWorktreePaths) {
       const worktree = yield* realPath(worktreePath);
-      if (worktree._tag === "Some" && isInside(root.value, worktree.value)) return true;
+
+      if (Predicate.isTagged(worktree, "Some") && isInside(root.value, worktree.value)) return true;
     }
+
     return false;
   });
 });

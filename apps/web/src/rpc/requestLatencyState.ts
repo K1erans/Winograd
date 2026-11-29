@@ -4,6 +4,7 @@ import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "./atomRegistry";
 
 const SLOW_RPC_ACK_THRESHOLD_MS = 15_000;
+
 /**
  * Updates wait for package installs; VCS refreshes may wait for background work and network calls.
  * Give these requests longer than the normal 15s warning threshold.
@@ -26,6 +27,7 @@ interface PendingRpcAckRequest {
 }
 
 const pendingRpcAckRequests = new Map<string, PendingRpcAckRequest>();
+
 // Background reports nobody waits on. A busy host delays them first, and warning
 // about a request the user never made does not say what is wrong. A sign-in wait
 // lasts as long as the user takes on the forge.
@@ -34,6 +36,7 @@ const untrackedRpcAckMethods = new Set<string>([
   WS_METHODS.serverReportClientActivity,
   WS_METHODS.sourceControlSignInWait,
 ]);
+
 const longRunningRpcAckMethods = new Set<string>([
   WS_METHODS.serverUpdateProvider,
   WS_METHODS.serverRefreshProviders,
@@ -78,6 +81,7 @@ export function trackRpcRequestSent(requestId: string, method: string, tag = met
 
   const startedAtMs = Date.now();
   const thresholdMs = rpcAckThresholdMs(method);
+
   const request: SlowRpcAckRequest = {
     requestId,
     startedAt: new Date(startedAtMs).toISOString(),
@@ -85,6 +89,7 @@ export function trackRpcRequestSent(requestId: string, method: string, tag = met
     tag,
     thresholdMs,
   };
+
   const timeoutId = setTimeout(() => {
     pendingRpcAckRequests.delete(requestId);
     appendSlowRpcAckRequest(request);
@@ -99,6 +104,7 @@ export function trackRpcRequestSent(requestId: string, method: string, tag = met
 export function acknowledgeRpcRequest(requestId: string): void {
   clearTrackedRpcRequest(requestId);
   const slowRequests = getSlowRpcAckRequestsValue();
+
   if (!slowRequests.some((request) => request.requestId === requestId)) {
     return;
   }
@@ -108,6 +114,7 @@ export function acknowledgeRpcRequest(requestId: string): void {
 
 function clearTrackedRpcRequest(requestId: string): void {
   const pending = pendingRpcAckRequests.get(requestId);
+
   if (!pending) {
     return;
   }
@@ -118,8 +125,10 @@ function clearTrackedRpcRequest(requestId: string): void {
 
 function appendSlowRpcAckRequest(request: SlowRpcAckRequest): void {
   const requests = [...getSlowRpcAckRequestsValue(), request];
+
   if (requests.length <= MAX_TRACKED_RPC_ACK_REQUESTS) {
     setSlowRpcAckRequests(requests);
+
     return;
   }
 
@@ -129,6 +138,7 @@ function appendSlowRpcAckRequest(request: SlowRpcAckRequest): void {
 function evictOldestPendingRpcRequestIfNeeded(): void {
   while (pendingRpcAckRequests.size >= MAX_TRACKED_RPC_ACK_REQUESTS) {
     const oldestRequestId = pendingRpcAckRequests.keys().next().value;
+
     if (oldestRequestId === undefined) {
       return;
     }

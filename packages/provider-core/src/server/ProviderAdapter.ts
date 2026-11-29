@@ -1,4 +1,4 @@
-import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
+import type { McpAppCallToolInput, OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
 import {
   type AgentFeedbackMode,
   ChatAttachment,
@@ -60,6 +60,7 @@ export const ProviderAdapterV2RuntimeWorkspace = Schema.Struct({
   /** Folder paths outside `cwd`. Adapters grant them as writable roots where the provider can. */
   extraRoots: Schema.Array(Schema.String),
 });
+
 export type ProviderAdapterV2RuntimeWorkspace = typeof ProviderAdapterV2RuntimeWorkspace.Type;
 
 export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
@@ -75,6 +76,7 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
 });
+
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 
 export const ProviderAdapterV2TurnMessage = Schema.Struct({
@@ -86,6 +88,7 @@ export const ProviderAdapterV2TurnMessage = Schema.Struct({
   scheduledTaskId: OrchestrationV2ConversationMessage.fields.scheduledTaskId,
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
 });
+
 export type ProviderAdapterV2TurnMessage = typeof ProviderAdapterV2TurnMessage.Type;
 
 export const ProviderAdapterV2SessionStatus = Schema.Literals([
@@ -96,6 +99,7 @@ export const ProviderAdapterV2SessionStatus = Schema.Literals([
   "stopped",
   "error",
 ]);
+
 export type ProviderAdapterV2SessionStatus = typeof ProviderAdapterV2SessionStatus.Type;
 
 export const ProviderAdapterV2Event = Schema.Union([
@@ -248,6 +252,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     retainedRuntimeRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   }),
 ]);
+
 export type ProviderAdapterV2Event = typeof ProviderAdapterV2Event.Type;
 
 export class ProviderAdapterCapabilitiesError extends Schema.TaggedError<ProviderAdapterCapabilitiesError>()(
@@ -514,6 +519,7 @@ const ProviderAdapterFailureReason = Schema.Literals([
   "previous_turn_active",
   "attachment_unreadable",
 ]);
+
 export type ProviderAdapterFailureReason = typeof ProviderAdapterFailureReason.Type;
 
 export class ProviderAdapterProtocolError extends Schema.TaggedError<ProviderAdapterProtocolError>()(
@@ -562,6 +568,7 @@ export const ProviderAdapterV2Error = Schema.Union([
   ProviderAdapterProtocolError,
   ProviderAdapterSessionStoppedError,
 ]);
+
 export type ProviderAdapterV2Error = typeof ProviderAdapterV2Error.Type;
 
 export interface ProviderAdapterV2OpenSessionInput {
@@ -623,6 +630,7 @@ export function resumeTurnInput(
   input: ProviderAdapterV2ResumeTurnInput,
 ): ProviderAdapterV2TurnInput {
   const { messageId, ...turn } = input;
+
   return {
     ...turn,
     resume: true,
@@ -732,7 +740,7 @@ export interface ProviderAdapterV2McpApps {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly server: string;
     readonly tool: string;
-    readonly arguments: Record<string, unknown>;
+    readonly arguments: McpAppCallToolInput["arguments"];
   }) => Effect.Effect<ProviderAdapterV2McpCallToolResult, ProviderAdapterV2Error>;
   readonly readResource: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;

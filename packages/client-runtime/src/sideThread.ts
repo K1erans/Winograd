@@ -18,10 +18,13 @@ export function sideThreadKindOf(
     | undefined,
 ): Exclude<SideThreadKind, "linked"> | null {
   if (!thread) return null;
+
   if (thread.lineage.sideChat === true && thread.lineage.parentThreadId !== null) {
     return "side-chat";
   }
+
   if (thread.lineage.relationshipToParent !== "subagent") return null;
+
   return thread.creationSource === "provider" ? "provider-subagent" : "subagent";
 }
 
@@ -62,6 +65,7 @@ export function resolveSideThreadOpenTarget(input: {
   readonly panelAvailable: boolean;
 }): SideThreadOpenTarget {
   if (!input.panelAvailable) return "main";
+
   switch (input.intent) {
     case "primary":
       return input.preference;
@@ -83,6 +87,7 @@ export function sideThreadOpenIntentOf(
   mac: boolean,
 ): Extract<SideThreadOpenIntent, "primary" | "alternate"> {
   if (event.button === 1) return "alternate";
+
   return (mac ? event.metaKey : event.ctrlKey) ? "alternate" : "primary";
 }
 

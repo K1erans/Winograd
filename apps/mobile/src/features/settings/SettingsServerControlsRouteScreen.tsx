@@ -156,9 +156,12 @@ function planServerSettingsWrites(
 ) {
   const capable = targets.filter((target) => supportsSharedSettingsSync(target.environment));
   const others = targets.filter((target) => !supportsSharedSettingsSync(target.environment));
+
+  // SAFETY: a subset of a ServerSettingsPatch's own entries is still a ServerSettingsPatch.
   const othersPatch = Object.fromEntries(
     Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
   ) as ServerSettingsPatch;
+
   return [
     ...planMobileScopedSettingsPatch(capable, projectSelected, patch),
     ...(Object.keys(othersPatch).length > 0
@@ -193,33 +196,43 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
   const projectSelected = selectedProjectKey !== null;
+
   const targets = resolveMobileSettingsTargets(
     selectedTargets,
     projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
   );
+
   const [pendingWrites, setPendingWrites] = useState(0);
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
   const queuedPatch = useRef<{ key: string; patch: ServerSettingsPatch } | null>(null);
+
   const targetsKey = targets
     .map((target) => `${target.environment.environmentId}:${target.projectId}`)
     .join(",");
+
   const [pendingTargets, setPendingTargets] = useState<
     readonly ScopedMobileSettingsTarget[] | null
   >(null);
+
   const canWriteSettings =
     targets.length > 0 &&
     targets.every((target) => writableEnvironments.has(target.environment.environmentId));
+
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const hasConnectedSelection = targets.length > 0;
   const reference = displayTargets[0] ?? null;
+
   const uniform = <K extends keyof ServerSettings>(key: K) =>
     uniformMobileSetting(displayTargets, key);
+
   // `uniform` folds a real null into "mixed"; nullable keys need the distinction.
   const isMixed = (key: keyof ServerSettings) =>
     reference === null ||
     displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
+
   const writeSettings = useSettingsWriter();
+
   const write = (patch: ServerSettingsPatch) => {
     if (writeInFlight.current) {
       const queued = queuedPatch.current;
@@ -227,8 +240,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         key: targetsKey,
         patch: queued?.key === targetsKey ? { ...queued.patch, ...patch } : patch,
       };
+
       return;
     }
+
     if (
       !hasConnectedSelection ||
       !targets.every((target) =>
@@ -237,6 +252,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     )
       return;
     const writes = planServerSettingsWrites(targets, projectSelected, patch);
+
     if (writes.length === 0) return;
     writeInFlight.current = true;
     setPendingTargets(targets);
@@ -247,11 +263,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       setPendingWrites((count) => count - 1);
       const queued = queuedPatch.current;
       queuedPatch.current = null;
+
       // These targets may not show this write yet, so send it again with the
       // queued patch; project overrides are replaced whole.
       if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
     });
   };
+
   const clearProjectOverrides = () => {
     if (
       writeInFlight.current ||
@@ -261,6 +279,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     )
       return;
     const writes = planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[props.page]);
+
     if (writes.length === 0) return;
     writeInFlight.current = true;
     setPendingTargets(targets);
@@ -273,25 +292,35 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       setPendingWrites((count) => count - 1);
     });
   };
+
   const disabled = !canWriteSettings || pendingWrites > 0 || !hasConnectedSelection;
   const managed = (...keys: string[]) => managedSettingReason(targets, keys, m);
+
   // A locked row keeps its explanation and says who manages it.
   const managedSubtitle = (key: string, subtitle: string) => {
     const reason = managed(key);
+
     return reason === undefined ? subtitle : gt("{subtitle} {reason}", { subtitle, reason });
   };
+
   const runtimeModeChoices = withManagedRuntimeModeLimits(
     RUNTIME_MODE_CHOICES,
     targets.map((target) => target.environment.serverConfig.managedPolicy),
     m,
   );
+
+  const workspaceChoices = WORKSPACE_CHOICES.filter(
+    (choice) => choice.mode !== null || !projectSelected,
+  );
+
+  const submoduleChoices = SUBMODULE_CHOICES.filter(
+    (choice) => choice.mode !== null || !projectSelected,
+  );
+
   const disabledFor = (key: string) =>
     disabled ||
     managed(key) !== undefined ||
-    (projectSelected &&
-      !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(
-        key as (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number],
-      ));
+    (projectSelected && !PROJECT_SCOPED_SERVER_SETTING_KEYS.some((scopedKey) => scopedKey === key));
 
   return (
     <SettingsScreen title={m(PAGE_TITLES[props.page])} menus={[environmentMenu]}>
@@ -333,9 +362,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     ) : null
                   }
                 >
-                  {WORKSPACE_CHOICES.filter(
-                    (choice) => choice.mode !== null || !projectSelected,
-                  ).map((choice, index) => (
+                  {workspaceChoices.map((choice, index) => (
                     <SettingsChoiceRow
                       key={choice.mode ?? "inherit"}
                       label={m(choice.label)}
@@ -490,9 +517,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     ) : null
                   }
                 >
-                  {SUBMODULE_CHOICES.filter(
-                    (choice) => choice.mode !== null || !projectSelected,
-                  ).map((choice, index) => (
+                  {submoduleChoices.map((choice, index) => (
                     <SettingsChoiceRow
                       key={choice.mode ?? "inherit"}
                       label={m(choice.label)}
@@ -607,6 +632,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
 
 function MixedValuesLabel(props: { readonly projectSelected: boolean }) {
   const gt = useGT();
+
   return (
     <Text
       accessibilityLabel={
@@ -627,13 +653,16 @@ function ManagedPolicyNotice(props: { readonly targets: readonly ScopedMobileSet
     ...new Set(
       props.targets.flatMap((target) => {
         const policy = target.environment.serverConfig.managedPolicy;
+
         return policy !== undefined && policy.lockedSettings.length > 0
           ? [policy.organization]
           : [];
       }),
     ),
   ];
+
   if (organizations.length === 0) return null;
+
   return (
     <Text className="px-2 text-sm text-foreground-muted android:px-4">
       <T>

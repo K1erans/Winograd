@@ -13,10 +13,12 @@ describe("draftSupportedRuntimeModes", () => {
     instanceId: "fx",
     supportedRuntimeModes: ["approval-required"],
   } as const;
+
   const noAuto = {
     instanceId: "muse",
     supportedRuntimeModes: ["approval-required", "full-access"],
   } as const;
+
   const everyMode = { instanceId: "codex" };
   const providers = [supervisedOnly, noAuto, everyMode];
 
@@ -29,6 +31,7 @@ describe("draftSupportedRuntimeModes", () => {
       selections,
       providers,
     );
+
     expect(resolveCompatibleRuntimeMode("full-access", modes).mode).toBe("full-access");
   });
 
@@ -58,6 +61,7 @@ describe("resolveRuntimeModeOptions", () => {
     const options = resolveRuntimeModeOptions(runtimeModeOptions, undefined, undefined, [
       { mode: "auto", reason: "project-settings" },
     ]);
+
     expect(options.map((option) => [option.mode, option.disabledReason])).toEqual([
       ["approval-required", undefined],
       ["auto-accept-edits", undefined],

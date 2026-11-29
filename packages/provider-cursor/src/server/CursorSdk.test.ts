@@ -12,7 +12,11 @@ import { vi } from "vite-plus/test";
 
 import * as CursorSdk from "./CursorSdk.ts";
 
-const sdkDefaults = vi.hoisted(() => ({ useHttp1ForAgent: undefined as boolean | undefined }));
+interface SdkDefaults {
+  useHttp1ForAgent: boolean | undefined;
+}
+
+const sdkDefaults = vi.hoisted((): SdkDefaults => ({ useHttp1ForAgent: undefined }));
 
 // Holds the SDK's process-wide default the way it does: only keys present change, null clears.
 vi.mock("./sdk.ts", () => ({
@@ -44,20 +48,24 @@ class o extends Error {
 }
 
 // Calls the guard directly, with Vitest's own listener detached so the guard does not defer to it.
-const rejectThroughGuard = (reason: unknown) =>
+const rejectThroughGuard = (reason: Error) =>
   Effect.gen(function* () {
     const others = process.listeners("unhandledRejection");
     yield* Layer.build(CursorSdk.layer);
     const guard = process.listeners("unhandledRejection").find((l) => !others.includes(l));
     assert.isDefined(guard);
+    // SAFETY: Mocked process.exit intentionally returns without terminating the test runner.
     using exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
     using _log = vi.spyOn(console, "error").mockImplementation(() => {});
+
     for (const listener of others) process.off("unhandledRejection", listener);
+
     try {
       guard(reason, Promise.resolve());
     } finally {
       for (const listener of others) process.on("unhandledRejection", listener);
     }
+
     return exit.mock.calls;
   }).pipe(Effect.scoped, withHost({}, "/nonexistent-home"));
 
@@ -90,11 +98,13 @@ describe("CursorSdk unhandled rejection guard", () => {
       const cause = Object.assign(new Error("write after end"), {
         code: "ERR_STREAM_WRITE_AFTER_END",
       });
+
       const reason = Object.assign(new Error("[aborted] write after end", { cause }), {
         name: "ConnectError",
         code: 10,
         rawMessage: "write after end",
       });
+
       assert.deepStrictEqual(yield* rejectThroughGuard(reason), []);
     }),
   );
@@ -110,10 +120,12 @@ describe("CursorSdk unhandled rejection guard", () => {
   it.effect("still exits on aborted requests other than a write after end", () =>
     Effect.gen(function* () {
       const cause = Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+
       const reason = Object.assign(new Error("[aborted] socket hang up", { cause }), {
         name: "ConnectError",
         code: 10,
       });
+
       assert.deepStrictEqual(yield* rejectThroughGuard(reason), [[1]]);
     }),
   );
@@ -165,17 +177,22 @@ describe("CursorSdk agent transport", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-cursor-cli-config-" });
+
       if (file !== undefined) {
         yield* fileSystem.makeDirectory(path.dirname(path.join(root, file)), { recursive: true });
         yield* fileSystem.writeFileString(path.join(root, file), text);
       }
+
       const environment = Object.fromEntries(
         Object.entries(env).map(([key, directory]) => [key, path.join(root, directory)]),
       );
+
       const warnings: Array<unknown> = [];
+
       const captureWarnings = Logger.make(({ logLevel, message }) => {
         if (logLevel === "Warn") warnings.push(message);
       });
+
       yield* Effect.gen(function* () {
         const sdk = Context.get(yield* Layer.build(CursorSdk.layer), CursorSdk.CursorSdk);
         assert.isUndefined(sdkDefaults.useHttp1ForAgent);

@@ -30,8 +30,10 @@ export function ProviderSubagentBar(props: {
   const gt = useGT();
   const messages = useMessages();
   const live = status !== null && isOrchestrationV2WorkActive(status.status);
+
   const modelDescription =
     props.effortLabel === null ? props.modelLabel : `${props.modelLabel}, ${props.effortLabel}`;
+
   const announcement = formatProviderSubagentStatus(
     status === null ? null : { ...status, startedAt: null },
     0,

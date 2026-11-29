@@ -52,6 +52,7 @@ export const IdAllocatorV2Kind = Schema.Literals([
   "context_transfer",
   "plan",
 ]);
+
 export type IdAllocatorV2Kind = typeof IdAllocatorV2Kind.Type;
 
 export class IdAllocatorV2AllocationError extends Schema.TaggedError<IdAllocatorV2AllocationError>()(
@@ -68,6 +69,7 @@ export class IdAllocatorV2AllocationError extends Schema.TaggedError<IdAllocator
 }
 
 export const IdAllocatorV2Error = Schema.Union([IdAllocatorV2AllocationError]);
+
 export type IdAllocatorV2Error = typeof IdAllocatorV2Error.Type;
 
 export interface IdAllocatorV2Allocate {
@@ -227,8 +229,10 @@ const makeDeriveSubagentThread =
   (legacyThreadIds: ReadonlySet<string>): IdAllocatorV2Derive["subagentThread"] =>
   (input) => {
     const legacy = deriveThreadFromProviderThread(input);
+
     if (legacyThreadIds.has(legacy)) return legacy;
     const digest = NodeCrypto.createHash("sha256").update(legacy).digest("hex").slice(0, 16);
+
     return ThreadId.make(`thread:subagent:${digest}`);
   };
 
@@ -465,6 +469,7 @@ export const layerWithLegacySubagentThreads = (
     IdAllocatorV2,
     Effect.gen(function* () {
       const base = yield* IdAllocatorV2;
+
       return IdAllocatorV2.of({
         allocate: base.allocate,
         derive: { ...base.derive, subagentThread: makeDeriveSubagentThread(legacyThreadIds) },

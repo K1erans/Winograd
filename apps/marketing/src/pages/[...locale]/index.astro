@@ -422,47 +422,59 @@ const mobileEndorsementRows = [
     if (platform.os === "win") {
       return assets.find((a) => a.name.endsWith("-x64.exe"))?.browser_download_url ?? null;
     }
+
     if (platform.os === "mac") {
       return assets.find((a) => a.name.endsWith("-arm64.dmg"))?.browser_download_url ?? null;
     }
+
     if (platform.os === "linux") {
       return assets.find((a) => a.name.endsWith("-x86_64.AppImage"))?.browser_download_url ?? null;
     }
+
     return null;
   }
 
   async function init() {
-    const btn = document.getElementById("download-btn") as HTMLAnchorElement | null;
+    const btn = document.querySelector<HTMLAnchorElement>("#download-btn");
     const label = document.getElementById("download-label");
-    const ctaBtn = document.getElementById("cta-download-btn") as HTMLAnchorElement | null;
+    const ctaBtn = document.querySelector<HTMLAnchorElement>("#cta-download-btn");
     const ctaLabel = document.getElementById("cta-download-label");
     const kbd = document.getElementById("pr-button-kbd");
 
     const platform = detectPlatform(navigator.userAgent, navigator.maxTouchPoints);
+
     if (!platform) return;
     document.documentElement.dataset.platform = platform.os;
     // Localized labels are rendered onto the hero button; the CTA reuses them.
     const platformLabel = btn?.getAttribute(`data-label-${platform.os}`);
+
     if (platformLabel && label) label.textContent = platformLabel;
+
     if (platformLabel && ctaLabel) ctaLabel.textContent = platformLabel;
+
     if (kbd && platform.os !== "mac" && platform.os !== "ios") kbd.textContent = "Ctrl ⏎";
 
     const storeUrl = getMobileStoreUrl(platform);
+
     if (storeUrl) {
       if (btn) btn.href = storeUrl;
+
       if (ctaBtn) ctaBtn.href = storeUrl;
+
       return;
     }
 
     try {
       const release = await fetchLatestRelease();
       const url = pickAsset(release.assets ?? [], platform);
+
       if (url) {
         if (btn) {
           btn.href = url;
           btn.removeAttribute("target");
           btn.removeAttribute("rel");
         }
+
         if (ctaBtn) {
           ctaBtn.href = url;
           ctaBtn.removeAttribute("target");
@@ -471,6 +483,7 @@ const mobileEndorsementRows = [
       }
     } catch {
       if (btn) btn.href = RELEASES_URL;
+
       if (ctaBtn) ctaBtn.href = RELEASES_URL;
     }
   }
@@ -481,6 +494,7 @@ const mobileEndorsementRows = [
   const field = document.querySelector<HTMLElement>(".hero-float");
   const tracks = Array.from(document.querySelectorAll<HTMLElement>(".endorsement-track"));
   const caret = document.querySelector<HTMLElement>(".caret");
+
   if (hero && field && caret) {
     startHomeMotion({ hero, field, tracks, caret });
   }

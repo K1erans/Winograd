@@ -22,6 +22,7 @@ export interface ElementContextSelection {
 function truncateString(value: string, limit: number): string {
   if (value.length <= limit) return value;
   const cut = Math.max(0, limit - 1);
+
   return `${value.slice(0, splitsSurrogatePair(value, cut) ? cut - 1 : cut)}…`;
 }
 
@@ -35,10 +36,13 @@ export function normalizeElementContextSelection(
 ): ElementContextSelection | null {
   const pageUrl = raw.pageUrl.trim();
   const tagName = raw.tagName.trim().toLowerCase();
+
   if (pageUrl.length === 0 || tagName.length === 0) {
     return null;
   }
+
   const stackFrame = raw.source ?? raw.stack[0] ?? null;
+
   return {
     pageUrl,
     pageTitle: raw.pageTitle?.trim() ?? null,

@@ -17,6 +17,7 @@ describe("ProviderSendTurnInput", () => {
         mimeType: "image/png",
         sizeBytes: 10 * 1024 * 1024,
       };
+
       const video = {
         type: "file",
         id: "video",
@@ -24,6 +25,7 @@ describe("ProviderSendTurnInput", () => {
         mimeType: "video/mp4",
         sizeBytes: 50 * 1024 * 1024,
       };
+
       expect(
         decodeProviderSendTurnInput({
           threadId: "thread-1",
@@ -43,6 +45,7 @@ describe("ProviderSendTurnInput", () => {
 describe("provider feedback", () => {
   it("keeps the failed thread and original cause without exposing upstream text", () => {
     const cause = new Error("provider request secret");
+
     const error = new ProviderUploadFeedbackError({
       threadId: ThreadId.make("thread-1"),
       cause,

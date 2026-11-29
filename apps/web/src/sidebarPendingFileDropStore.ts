@@ -29,6 +29,7 @@ export const useSidebarPendingFileDropStore = create<SidebarPendingFileDropStore
     queuePendingFileDrop: (entry) => {
       const id = `sidebar-file-drop-${(nextPendingFileDropId += 1)}`;
       set((state) => ({ pending: [...state.pending, { ...entry, id }] }));
+
       return id;
     },
     clearPendingFileDrop: (id) => {
@@ -43,11 +44,14 @@ export const useSidebarPendingFileDropStore = create<SidebarPendingFileDropStore
       const matches = get().pending.filter((drop) =>
         isSameSidebarThreadRef(drop.threadRef, threadRef),
       );
+
       if (matches.length === 0) {
         return null;
       }
+
       const matchedIds = new Set(matches.map((drop) => drop.id));
       set((state) => ({ pending: state.pending.filter((drop) => !matchedIds.has(drop.id)) }));
+
       return matches.flatMap((drop) => drop.files);
     },
   }),

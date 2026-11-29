@@ -8,6 +8,7 @@ import { ColorHueSlider, ColorSaturationValuePlane } from "../ui/color-picker";
 import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
 const THEME_ROLE_LABELS: Partial<Record<ThemeColorRole, string>> = {
   canvas: msg("Background"),
   toolbar: msg("Toolbar background"),
@@ -27,13 +28,16 @@ const THEME_ROLE_LABELS: Partial<Record<ThemeColorRole, string>> = {
 
 export function getThemeRoleLabel(role: ThemeColorRole, resolve: MessageResolver = m): string {
   const label = THEME_ROLE_LABELS[role];
+
   if (label) return resolve(label);
+
   return role.replace(/([A-Z])/g, " $1").replace(/^./, (character) => character.toUpperCase());
 }
 
 function themePickerAlphaSuffix(value: string): string {
   const normalized = themeColorToHex(value) ?? "";
   const alpha = normalized.length === 9 ? normalized.slice(7) : "";
+
   return alpha === "ff" ? "" : alpha;
 }
 
@@ -43,6 +47,7 @@ function normalizeThemePickerColor(value: string): string {
 
 function themeHexToRgb(hex: string) {
   const numeric = Number.parseInt(normalizeThemePickerColor(hex).slice(1), 16);
+
   return [numeric >> 16, (numeric >> 8) & 255, numeric & 255] as const;
 }
 
@@ -51,10 +56,12 @@ function themeRgbToHex(value: string): string | null {
     .trim()
     .replace(/^rgb\(\s*/i, "")
     .replace(/\s*\)$/, "");
+
   const channels = normalized
     .split(/[,\s]+/)
     .filter(Boolean)
     .map(Number);
+
   if (
     channels.length !== 3 ||
     channels.some((channel) => !Number.isInteger(channel) || channel < 0 || channel > 255)
@@ -80,18 +87,22 @@ function themeRgbValue(hex: string) {
 function createFrameCommitter() {
   let pending: { readonly color: string; readonly commit: (color: string) => void } | null = null;
   let frame: number | null = null;
+
   const flush = () => {
     if (frame !== null) {
       cancelAnimationFrame(frame);
       frame = null;
     }
+
     const next = pending;
     pending = null;
     next?.commit(next.color);
   };
+
   return {
     schedule(color: string, commit: (color: string) => void) {
       pending = { color, commit };
+
       if (frame !== null) return;
       frame = requestAnimationFrame(() => {
         frame = null;
@@ -128,12 +139,14 @@ function ThemeColorPickerPanel({
 
   if (syncedValue !== normalizedValue) {
     setSyncedValue(normalizedValue);
+
     // Ignore readability-adjusted echoes while typing so drafts keep keystrokes; hsv still updates the
     // swatch.
     if (!isEditingText) {
       setHexDraft(normalizedValue);
       setRgbDraft(themeRgbValue(normalizedValue));
     }
+
     // Preserve hue/saturation for echoed changes; hex-to-HSV loses them for greys, white, and black.
     if (currentColor !== normalizedValue) setHsv(hexToHsv(normalizedValue));
   }
@@ -148,6 +161,7 @@ function ThemeColorPickerPanel({
 
   const handleHexChange = (nextValue: string) => {
     setHexDraft(nextValue);
+
     if (!/^#[0-9a-f]{6}$/i.test(nextValue)) return;
     const nextHsv = hexToHsv(nextValue);
     setHsv(nextHsv);
@@ -158,6 +172,7 @@ function ThemeColorPickerPanel({
   const handleRgbChange = (nextValue: string) => {
     setRgbDraft(nextValue);
     const nextColor = themeRgbToHex(nextValue);
+
     if (!nextColor) return;
     setHsv(hexToHsv(nextColor));
     setHexDraft(nextColor);
@@ -269,6 +284,7 @@ function ThemeColorPicker({
   // Unmounting with the popover open (the editor closes mid-drag) never fires onOpenChange.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flushes the frame committer on unmount, since an open popover never fires onOpenChange
   useEffect(() => committer.flush, [committer]);
+
   return (
     <Popover
       onOpenChange={(open, eventDetails) => {
@@ -281,12 +297,17 @@ function ThemeColorPicker({
         ) {
           return eventDetails.cancel();
         }
+
         cancelledRef.current = !open && eventDetails.reason === "escape-key";
+
         if (open) {
           onEditStart?.();
+
           return;
         }
+
         committer.flush();
+
         if (cancelledRef.current) onEditCancel?.();
       }}
     >
@@ -357,9 +378,11 @@ export const ThemeColorField = memo(function ThemeColorField({
   const label = customLabel ?? getThemeRoleLabel(role, messages);
   const isColorValue = isThemeColor(value);
   const swatchValue = isColorValue ? value : "#000000";
+
   const editorValue = value.trim().toLowerCase().startsWith("oklch(")
     ? (themeColorToHex(value) ?? value)
     : value;
+
   // While focused the input shows the typed text, not the committed value: a guided palette
   // rewrites the committed color, and echoing that mid-edit would replace the user's keystrokes.
   const [hexDraft, setHexDraft] = useState<string | null>(null);
@@ -416,6 +439,7 @@ export const ThemeColorField = memo(function ThemeColorField({
           onChange={(event) => {
             const nextValue = event.currentTarget.value;
             setHexDraft(nextValue);
+
             // Shorthand is usually a longer hex mid-deletion, so commit it on blur instead.
             if (!isShortHexColor(nextValue)) onChange(role, nextValue);
           }}

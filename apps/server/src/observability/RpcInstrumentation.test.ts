@@ -13,12 +13,14 @@ it.effect("starts each RPC in its own trace, linked to the connection span", () 
   Effect.gen(function* () {
     const middleware = yield* RpcInstrumentation;
     let rpcSpan: Tracer.Span | undefined;
+
     const handler = Effect.gen(function* () {
       rpcSpan = yield* Effect.currentSpan;
     }).pipe(Effect.orDie, Effect.asVoid);
 
     const connection = yield* Effect.gen(function* () {
       const span = yield* Effect.currentSpan;
+      // SAFETY: the middleware only forwards the handler, so its exact request type is irrelevant.
       yield* middleware(handler as never, {
         client: new Rpc.ServerClient(0),
         requestId: RequestId(1),
@@ -27,6 +29,7 @@ it.effect("starts each RPC in its own trace, linked to the connection span", () 
         payload: {},
         headers: Headers.empty,
       });
+
       return span;
     }).pipe(Effect.withSpan("GET /ws"), Effect.orDie);
 

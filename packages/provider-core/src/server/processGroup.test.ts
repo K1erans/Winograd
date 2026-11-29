@@ -3,15 +3,19 @@ import * as NodeChildProcess from "node:child_process";
 
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Predicate from "effect/Predicate";
 
 import { signalProcessGroup } from "./processGroup.ts";
 
 const errorCode = (run: () => void) => {
   try {
     run();
+
     return undefined;
   } catch (cause) {
-    return (cause as NodeJS.ErrnoException).code;
+    return Predicate.hasProperty(cause, "code") && Predicate.isString(cause.code)
+      ? cause.code
+      : undefined;
   }
 };
 
@@ -31,9 +35,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("signalProcessG
       detached: true,
       stdio: "ignore",
     });
+
     const exited = new Promise<NodeJS.Signals | null>((resolve) =>
       child.once("exit", (_code, signal) => resolve(signal)),
     );
+
     const pid = child.pid!;
 
     expect(errorCode(() => signalProcessGroup(pid, 0))).toBeUndefined();

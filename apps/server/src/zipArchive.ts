@@ -23,8 +23,10 @@ export const openZipArchive = Effect.fn("zipArchive.open")(function* <E>(
         (error, zip) => {
           if (error || !zip) {
             resume(Effect.fail(makeError("Could not open the verified archive.", error)));
+
             return;
           }
+
           let closed = false;
           let archiveError: E | undefined;
           zip.on("close", () => {
@@ -40,16 +42,20 @@ export const openZipArchive = Effect.fn("zipArchive.open")(function* <E>(
               close: Effect.callback<void>((finish) => {
                 if (closed) {
                   finish(Effect.void);
+
                   return;
                 }
+
                 const onClose = () => {
                   zip.removeListener("error", onError);
                   finish(Effect.void);
                 };
+
                 const onError = (cause: unknown) => {
                   zip.removeListener("close", onClose);
                   finish(Effect.die(makeError("Could not close the archive.", cause)));
                 };
+
                 zip.once("close", onClose);
                 zip.once("error", onError);
                 zip.close();
@@ -64,31 +70,39 @@ export const openZipArchive = Effect.fn("zipArchive.open")(function* <E>(
 
   const next = Effect.callback<Yauzl.Entry | null, E>((resume) => {
     const existingError = opened.error();
+
     if (existingError) {
       resume(Effect.fail(existingError));
+
       return;
     }
+
     const cleanup = () => {
       opened.zip.removeListener("entry", onEntry);
       opened.zip.removeListener("end", onEnd);
       opened.zip.removeListener("error", onError);
     };
+
     const onEntry = (entry: Yauzl.Entry) => {
       cleanup();
       resume(Effect.succeed(entry));
     };
+
     const onEnd = () => {
       cleanup();
       resume(Effect.succeed(null));
     };
+
     const onError = (cause: unknown) => {
       cleanup();
       resume(Effect.fail(makeError("The archive could not be read.", cause)));
     };
+
     opened.zip.once("entry", onEntry);
     opened.zip.once("end", onEnd);
     opened.zip.once("error", onError);
     opened.zip.readEntry();
+
     return Effect.sync(cleanup);
   });
 
@@ -108,5 +122,6 @@ export const openZipArchive = Effect.fn("zipArchive.open")(function* <E>(
           readable.destroy();
         }),
     );
+
   return { entryCount: opened.zip.entryCount, next, streamEntry };
 });

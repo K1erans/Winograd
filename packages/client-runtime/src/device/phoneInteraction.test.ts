@@ -4,10 +4,12 @@ import { createPhoneInteraction, phoneWheelNavigation } from "./phoneInteraction
 it("keeps a captured screen gesture separate from orbit and ends it once on cancellation", () => {
   const touch = vi.fn();
   const orbit = vi.fn();
+
   const screenPoint = vi
     .fn()
     .mockReturnValueOnce({ x: 0.2, y: 0.3 })
     .mockReturnValueOnce({ x: 1, y: 0.6 });
+
   const input = createPhoneInteraction({ screenPoint, touch, orbit, zoomBy: vi.fn() });
   expect(input.begin(1, { x: 0.4, y: 0.3 })).toBe(true);
   expect(input.begin(2, { x: 0.2, y: 0.2 })).toBe(false);
@@ -29,12 +31,14 @@ it("blocks navigation during either captured gesture, then resumes without sendi
   const touch = vi.fn();
   const orbit = vi.fn();
   const zoomBy = vi.fn();
+
   const input = createPhoneInteraction({
     screenPoint: () => ({ x: 0.5, y: 0.5 }),
     touch,
     orbit,
     zoomBy,
   });
+
   input.begin(1, { x: 0.5, y: 0.5 });
   expect(input.navigate({ type: "zoom", delta: 0.2 })).toBe(false);
   expect(input.navigate({ type: "orbit", x: 0.1, y: 0.2 })).toBe(false);
@@ -51,6 +55,7 @@ it("blocks navigation during either captured gesture, then resumes without sendi
 
 it("ends wheel orbit without ending a captured screen touch", () => {
   const onInteractionActive = vi.fn();
+
   const input = createPhoneInteraction({
     screenPoint: () => ({ x: 0.5, y: 0.5 }),
     touch: vi.fn(),
@@ -58,6 +63,7 @@ it("ends wheel orbit without ending a captured screen touch", () => {
     zoomBy: vi.fn(),
     onInteractionActive,
   });
+
   input.endWheel();
   expect(onInteractionActive).toHaveBeenCalledWith(false, "orbit");
   input.begin(1, { x: 0.5, y: 0.5 });

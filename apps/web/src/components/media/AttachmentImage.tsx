@@ -11,6 +11,7 @@ export function AttachmentImage({ name, mimeType, ...props }: AttachmentImagePro
     isHeicImageFile({ name, type: mimeType ?? "" }) ||
     /\.tiff?$/i.test(name) ||
     /^image\/tiff$/i.test(mimeType ?? "");
+
   return fallback ? (
     <DecodedImage key={props.src} {...props} name={name} mimeType={mimeType} />
   ) : (
@@ -34,11 +35,13 @@ function DecodedImage({ name, mimeType, src, onError, ...props }: AttachmentImag
     void loadImageDecoder()
       .then(async ({ decodeImagePreview }) => {
         if (signal.aborted) return;
+
         const blob = await decodeImagePreview(
           src,
           /\.hei[cf]$/i.test(name) || /^image\/hei[cf]$/i.test(mimeType ?? ""),
           signal,
         );
+
         if (signal.aborted) return;
         attempt.objectUrl = URL.createObjectURL(blob);
         setPreviewUrl(attempt.objectUrl);
@@ -52,8 +55,10 @@ function DecodedImage({ name, mimeType, src, onError, ...props }: AttachmentImag
   useEffect(
     () => () => {
       const attempt = decodeRef.current;
+
       if (attempt === null) return;
       attempt.controller.abort();
+
       if (attempt.objectUrl) URL.revokeObjectURL(attempt.objectUrl);
     },
     [],

@@ -3,12 +3,24 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as RelayConfiguration from "../Config.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "./ManagedEndpointReaper.ts";
+import { Predicate } from "effect";
+
+class TestNotFoundError extends Schema.TaggedError<TestNotFoundError>()("NotFound", {}) {}
+
+class TestTooManyRequestsError extends Schema.TaggedError<TestTooManyRequestsError>()(
+  "TooManyRequests",
+  {
+    message: Schema.String,
+    retryAfter: Schema.Number,
+  },
+) {}
 
 const NOW = "2026-08-25T12:00:00.000Z";
 const NOW_MILLIS = DateTime.makeUnsafe(NOW).epochMilliseconds;
@@ -21,16 +33,16 @@ function tunnel(input: {
   readonly timestamp?: string | null;
   readonly prefix?: string;
 }): ManagedEndpointProvider.ManagedEndpointTunnel {
-  return {
-    id: input.id,
-    name: `${input.prefix ?? PREFIX}${input.suffix}`,
-    status: input.status,
-    ...(input.timestamp === undefined
-      ? {}
-      : input.status === "inactive"
-        ? { createdAt: input.timestamp }
-        : { connsInactiveAt: input.timestamp }),
-  };
+  return input.timestamp === undefined
+    ? { id: input.id, name: `${input.prefix ?? PREFIX}${input.suffix}`, status: input.status }
+    : {
+        id: input.id,
+        name: `${input.prefix ?? PREFIX}${input.suffix}`,
+        status: input.status,
+        ...(input.status === "inactive"
+          ? { createdAt: input.timestamp }
+          : { connsInactiveAt: input.timestamp }),
+      };
 }
 
 function recoverableOwners(
@@ -81,14 +93,19 @@ function harness(input?: {
 }) {
   const listRequests: ManagedEndpointProvider.ManagedEndpointTunnelListRequest[] = [];
   const deleted: string[] = [];
+
   const releases: Array<
     Parameters<ManagedEndpointProvider.ManagedEndpointProvider["Service"]["release"]>[0]
   > = [];
+
   const remaining = [...(input?.tunnels ?? [])];
+
   const recorded = (input?.allocations ?? []).map((entry) => {
     const matching = remaining.find((candidate) => candidate.id === entry.tunnelId);
-    return typeof matching?.name === "string" ? { ...entry, tunnelName: matching.name } : entry;
+
+    return Predicate.isString(matching?.name) ? { ...entry, tunnelName: matching.name } : entry;
   });
+
   const tunnelClient = ManagedEndpointProvider.ManagedEndpointTunnelClient.of({
     get: (tunnelId) =>
       Effect.suspend(() => {
@@ -97,28 +114,32 @@ function harness(input?: {
             new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
               operation: "get",
               tunnelId,
-              cause: { _tag: "NotFound" },
+              cause: new TestNotFoundError(),
             }),
           );
         }
+
         const found =
           input?.refreshedTunnels?.get(tunnelId) ??
           remaining.find((candidate) => candidate.id === tunnelId);
+
         if (found === undefined) {
           return Effect.fail(
             new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
               operation: "get",
               tunnelId,
-              cause: { _tag: "NotFound" },
+              cause: new TestNotFoundError(),
             }),
           );
         }
-        if (tunnelId === input?.reserveOnGetTunnelId && typeof found.name === "string") {
+
+        if (tunnelId === input?.reserveOnGetTunnelId && Predicate.isString(found.name)) {
           recorded.push({
             ...allocation({ tunnelId, recoveryEnabled: false }),
             tunnelName: found.name,
           });
         }
+
         return Effect.succeed(found);
       }),
     list: (request) =>
@@ -126,9 +147,11 @@ function harness(input?: {
         if (input?.listDelayMs !== undefined) {
           yield* TestClock.adjust(input.listDelayMs);
         }
+
         listRequests.push(request);
         const matching = remaining.filter((entry) => entry.status === request.status);
         const start = ((request.page ?? 1) - 1) * (request.perPage ?? 100);
+
         return {
           result: matching.slice(start, start + (request.perPage ?? 100)),
           resultInfo: {
@@ -154,14 +177,13 @@ function harness(input?: {
               tunnelId,
               cause:
                 tunnelId === input?.missingOnDeleteTunnelId
-                  ? { _tag: "NotFound" }
+                  ? new TestNotFoundError()
                   : tunnelId === input?.rateLimitedTunnelId
                     ? (input.rateLimitCause ?? {
-                        cause: {
-                          _tag: "TooManyRequests",
+                        cause: new TestTooManyRequestsError({
                           message: "Cloudflare rate limit exceeded",
                           retryAfter: 60,
-                        },
+                        }),
                       })
                     : "Cloudflare refused the deletion",
             }),
@@ -169,12 +191,14 @@ function harness(input?: {
         : Effect.sync(() => {
             deleted.push(tunnelId);
             const index = remaining.findIndex((candidate) => candidate.id === tunnelId);
+
             if (index !== -1) {
               remaining.splice(index, 1);
             }
           }),
     disconnect: () => Effect.die("the reaper never force-disconnects"),
   });
+
   const allocationService = ManagedEndpointAllocations.ManagedEndpointAllocations.of({
     getByTunnelName: () => Effect.die("unused"),
     get: () => Effect.die("unused"),
@@ -190,6 +214,7 @@ function harness(input?: {
     claimDeprovision: () => Effect.die("unused"),
     removeClaimed: () => Effect.die("unused"),
   });
+
   const provider = ManagedEndpointProvider.ManagedEndpointProvider.of({
     provision: () => Effect.die("unused"),
     reconcileOrigin: () => Effect.die("unused"),
@@ -198,12 +223,15 @@ function harness(input?: {
     release: (request) =>
       Effect.gen(function* () {
         releases.push(request);
+
         if (input?.releaseDelayMs !== undefined) {
           yield* TestClock.adjust(input.releaseDelayMs);
         }
+
         if (request.expectedTunnelId === input?.skipTunnelId) {
           return false;
         }
+
         if (request.expectedTunnelId !== undefined) {
           yield* tunnelClient.delete(request.expectedTunnelId).pipe(
             Effect.mapError(
@@ -218,10 +246,12 @@ function harness(input?: {
             ),
           );
         }
+
         return true;
       }),
   });
-  const config = RelayConfiguration.RelayConfiguration.of({
+
+  const baseConfig = {
     relayIssuer: "https://relay.example.test",
     apns: {
       environment: "sandbox",
@@ -240,10 +270,13 @@ function harness(input?: {
     managedEndpointNamespace: input?.namespace ?? "prod",
     managedEndpointCleanupMode: input?.cleanupMode ?? "enabled",
     legacyManagedEndpointCleanupMode: input?.legacyCleanupMode ?? "off",
-    ...(input?.legacyTunnelGraceMinutes === undefined
-      ? {}
-      : { legacyTunnelGraceMinutes: input.legacyTunnelGraceMinutes }),
-  });
+  } as const;
+
+  const config = RelayConfiguration.RelayConfiguration.of(
+    input?.legacyTunnelGraceMinutes === undefined
+      ? baseConfig
+      : { ...baseConfig, legacyTunnelGraceMinutes: input.legacyTunnelGraceMinutes },
+  );
 
   return {
     listRequests,
@@ -452,12 +485,14 @@ describe("ManagedEndpointReaper", () => {
         timestamp: "2026-07-16T12:00:00.000Z",
       }),
     ];
+
     const legacyOwners = legacyTunnels.map((entry) =>
       allocation({ tunnelId: entry.id!, recoveryEnabled: false }),
     );
 
     it.effect("leaves legacy tunnels alone while legacy cleanup is off", () => {
       const state = harness({ tunnels: legacyTunnels, allocations: legacyOwners });
+
       return Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MILLIS);
         const reaper = yield* ManagedEndpointReaper.ManagedEndpointReaper;
@@ -476,6 +511,7 @@ describe("ManagedEndpointReaper", () => {
         allocations: legacyOwners,
         legacyCleanupMode: "enabled",
       });
+
       return Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MILLIS);
         const reaper = yield* ManagedEndpointReaper.ManagedEndpointReaper;
@@ -486,6 +522,7 @@ describe("ManagedEndpointReaper", () => {
         });
         expect([...state.deleted].sort()).toEqual(["legacy-never", "legacy-old"]);
         expect(state.releases.every((release) => release.markReleased === true)).toBe(true);
+
         for (const release of state.releases) {
           expect(release.expectedInactiveBefore).toBe("2026-08-18T12:00:00.000Z");
         }
@@ -502,6 +539,7 @@ describe("ManagedEndpointReaper", () => {
           ...entry,
           name: entry.name!.replace(PREFIX, `t3coderelay-managedendpoint-${stage}-`),
         }));
+
         const state = harness({
           namespace: stage,
           tunnels: stageLegacyTunnels,
@@ -509,6 +547,7 @@ describe("ManagedEndpointReaper", () => {
           legacyCleanupMode: "dry-run",
           legacyTunnelGraceMinutes: 10,
         });
+
         return Effect.gen(function* () {
           yield* TestClock.setTime(NOW_MILLIS);
           const reaper = yield* ManagedEndpointReaper.ManagedEndpointReaper;
@@ -524,6 +563,7 @@ describe("ManagedEndpointReaper", () => {
         status: "down",
         timestamp: "2026-08-25T11:00:00.000Z",
       });
+
       const state = harness({
         tunnels: [...legacyTunnels, recoverable],
         allocations: [
@@ -533,6 +573,7 @@ describe("ManagedEndpointReaper", () => {
         cleanupMode: "off",
         legacyCleanupMode: "enabled",
       });
+
       return Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MILLIS);
         const reaper = yield* ManagedEndpointReaper.ManagedEndpointReaper;
@@ -594,6 +635,7 @@ describe("ManagedEndpointReaper", () => {
         timestamp: "2026-08-25T11:00:00.000Z",
       }),
     );
+
     const state = harness({
       tunnels: entries,
       allocations: entries.map((entry, index) =>
@@ -628,6 +670,7 @@ describe("ManagedEndpointReaper", () => {
         timestamp: "2026-08-25T11:00:00.000Z",
       }),
     );
+
     const state = harness({
       tunnels: entries,
       allocations: entries.map((entry, index) =>
@@ -679,6 +722,7 @@ describe("ManagedEndpointReaper", () => {
 
   it.effect("rotates the deletion order so persistent failures do not starve later tunnels", () => {
     const limit = ManagedEndpointReaper.MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT;
+
     const entries = Array.from({ length: limit * 2 }, (_, index) =>
       tunnel({
         id: `tunnel-${index}`,
@@ -687,6 +731,7 @@ describe("ManagedEndpointReaper", () => {
         timestamp: "2026-08-25T11:00:00.000Z",
       }),
     );
+
     const state = harness({
       tunnels: entries,
       allocations: recoverableOwners(entries),
@@ -706,6 +751,7 @@ describe("ManagedEndpointReaper", () => {
 
   it.effect("rotates the attempt budget across both statuses over consecutive sweeps", () => {
     const limit = ManagedEndpointReaper.MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT;
+
     const entries = (["down", "inactive"] as const).flatMap((status) =>
       Array.from({ length: limit }, (_, index) =>
         tunnel({
@@ -716,6 +762,7 @@ describe("ManagedEndpointReaper", () => {
         }),
       ),
     );
+
     const state = harness({ tunnels: entries, allocations: recoverableOwners(entries) });
 
     return Effect.gen(function* () {

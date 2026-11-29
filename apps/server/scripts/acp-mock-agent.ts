@@ -5,6 +5,8 @@ import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Deferred from "effect/Deferred";
+import * as Predicate from "effect/Predicate";
+import type * as Types from "effect/Types";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -20,40 +22,54 @@ const requestLogPath = process.env.T3_ACP_REQUEST_LOG_PATH;
 const antigravityProfile = process.env.T3_ACP_ANTIGRAVITY === "1";
 const antigravityThoughtLevel = process.env.T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL === "1";
 const antigravityResumeThoughtLevel = process.env.T3_ACP_RESUME_THOUGHT_LEVEL;
+
 // GitHub Copilot CLI advertises URL-shaped session mode ids.
 const copilotModesProfile = process.env.T3_ACP_COPILOT_MODES === "1";
+
 const copilotModeId = (name: string) =>
   `https://agentclientprotocol.com/protocol/session-modes#${name}`;
+
 const modeOptionCategory = process.env.T3_ACP_MODE_OPTION_CATEGORY ?? "mode";
+
 // Comma-separated command names the mock advertises, so `/compact` support is testable.
 const advertisedCommandNames = (process.env.T3_ACP_AVAILABLE_COMMANDS ?? "")
   .split(",")
   .map((name) => name.trim())
   .filter((name) => name.length > 0);
+
 const loadedCommandNames = process.env.T3_ACP_LOADED_COMMANDS?.split(",").filter(Boolean);
+
 // omp advertises a loaded session's commands only after it answers session/load.
 const loadedCommandsDelayMs = Number(process.env.T3_ACP_LOADED_COMMANDS_DELAY_MS ?? "");
 const emitToolCalls = process.env.T3_ACP_EMIT_TOOL_CALLS === "1";
+
 const emitInterleavedAssistantToolCalls =
   process.env.T3_ACP_EMIT_INTERLEAVED_ASSISTANT_TOOL_CALLS === "1";
+
 const emitV2Fidelity = process.env.T3_ACP_EMIT_V2_FIDELITY === "1";
 const emitNotice = process.env.T3_ACP_EMIT_NOTICE === "1";
 const hangCloseSession = process.env.T3_ACP_HANG_CLOSE_SESSION === "1";
 const vibeRetryOutcome = process.env.T3_ACP_VIBE_RETRY_OUTCOME;
 const emitGenericToolPlaceholders = process.env.T3_ACP_EMIT_GENERIC_TOOL_PLACEHOLDERS === "1";
+
 const emitInTurnTaskOutputThenLateDuplicate =
   process.env.T3_ACP_EMIT_IN_TURN_TASKOUTPUT_THEN_LATE_DUPLICATE === "1";
+
 const emitBackgroundToolDuringAnswer =
   process.env.T3_ACP_EMIT_BACKGROUND_TOOL_DURING_ANSWER === "1";
+
 const emitMcpToolApprovalElicitation =
   process.env.T3_ACP_EMIT_MCP_TOOL_APPROVAL_ELICITATION === "1";
+
 const emitElicitation = process.env.T3_ACP_EMIT_ELICITATION === "1";
 const elicitationSchema = process.env.T3_ACP_ELICITATION_SCHEMA;
+
 const decodeElicitationSchema = Schema.decodeUnknownSync(
   Schema.fromJsonString(AcpSchema.ElicitationSchema),
 );
+
 const elicitationResponseLogPath = process.env.T3_ACP_ELICITATION_RESPONSE_LOG_PATH;
-const grokKillTaskShape = process.env.T3_ACP_GROK_KILL_TASK_SHAPE;
+const grokKillTaskScenario = process.env.T3_ACP_GROK_KILL_TASK_SHAPE;
 const emitGrokBackgroundTaskPoll = process.env.T3_ACP_GROK_BACKGROUND_TASK_COMPLETION === "poll";
 const emitForeignSessionUpdates = process.env.T3_ACP_EMIT_FOREIGN_SESSION_UPDATES === "1";
 const omitInitializeModelState = process.env.T3_ACP_OMIT_INITIALIZE_MODEL_STATE === "1";
@@ -64,33 +80,42 @@ const agentVersion = process.env.T3_ACP_AGENT_VERSION ?? "0.0.0";
 const geminiApiKey = process.env.GEMINI_API_KEY;
 const idleError = process.env.T3_ACP_IDLE_ERROR;
 const emitTrackedToolCallKindThenHang = process.env.T3_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG;
+
 // A JSON array of `update` objects written as they are, valid or not, for the tool call
 // "edit-tracked"; an edit permission request naming only that id follows them.
 const editUpdatesThenRequest =
   process.env.T3_ACP_EMIT_EDIT_UPDATES_THEN_REQUEST === undefined
     ? undefined
-    : Schema.decodeSync(Schema.fromJsonString(Schema.Array(Schema.Unknown)))(
+    : Schema.decodeSync(Schema.fromJsonString(Schema.Array(Schema.Json)))(
         process.env.T3_ACP_EMIT_EDIT_UPDATES_THEN_REQUEST,
       );
+
 const clientFsProbePath = process.env.T3_ACP_CLIENT_FS_PROBE_PATH;
 const clientFsProbeLogPath = process.env.T3_ACP_CLIENT_FS_PROBE_LOG_PATH;
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const emitEmptySuccessfulBash = process.env.T3_ACP_EMIT_EMPTY_SUCCESSFUL_BASH === "1";
+
 const emitEmptySuccessfulBashThenHang =
   process.env.T3_ACP_EMIT_EMPTY_SUCCESSFUL_BASH_THEN_HANG === "1";
+
 const failLoadSession = process.env.T3_ACP_FAIL_LOAD_SESSION === "1";
+
 const failLoadSessionAfterConfigReplay =
   process.env.T3_ACP_FAIL_LOAD_SESSION_AFTER_CONFIG_REPLAY === "1";
+
 const emitLoadReplay = process.env.T3_ACP_EMIT_LOAD_REPLAY === "1";
 const delayLoadSessionAfterReplay = process.env.T3_ACP_DELAY_LOAD_SESSION_AFTER_REPLAY === "1";
 const loadSessionDelayMs = Number(process.env.T3_ACP_LOAD_SESSION_DELAY_MS ?? "5000");
 const modeNotifiedBeforeDelayedLoadReply = process.env.T3_ACP_NOTIFY_MODE_BEFORE_LOAD_REPLY;
+
 const holdSetConfigOptionUntilLoadReply =
   process.env.T3_ACP_HOLD_SET_CONFIG_OPTION_UNTIL_LOAD_REPLY === "1";
+
 const loadReplyDelayMs = Number(process.env.T3_ACP_LOAD_REPLY_DELAY_MS ?? "0");
 const loadNeverReplies = process.env.T3_ACP_LOAD_NEVER_REPLIES === "1";
 const rejectPromptUntilLoaded = process.env.T3_ACP_REJECT_PROMPT_UNTIL_LOADED === "1";
 const failPrompt = process.env.T3_ACP_FAIL_PROMPT === "1";
+
 // JSON for the `data` of an "Internal error" response to `session/new`, as
 // Antigravity sends when its runtime cannot reach its local harness.
 const newSessionErrorData =
@@ -99,14 +124,18 @@ const newSessionErrorData =
     : Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(
         process.env.T3_ACP_NEW_SESSION_ERROR_DATA,
       );
+
 const failPromptOrdinal = Number(process.env.T3_ACP_FAIL_PROMPT_ORDINAL);
+
 const compactionPromptOrdinals = new Set(
   (process.env.T3_ACP_COMPACTION_PROMPT_ORDINALS ?? "").split(",").map(Number),
 );
+
 // These prompts end while their compaction is still in progress.
 const openCompactionPromptOrdinals = new Set(
   (process.env.T3_ACP_OPEN_COMPACTION_PROMPT_ORDINALS ?? "").split(",").map(Number),
 );
+
 const failSetModeConfigOption = process.env.T3_ACP_FAIL_SET_MODE_CONFIG_OPTION === "1";
 const emitEmptyDefaultAgentOption = process.env.T3_ACP_EMIT_EMPTY_DEFAULT_AGENT_OPTION === "1";
 const promptResponseText = process.env.T3_ACP_PROMPT_RESPONSE_TEXT;
@@ -118,14 +147,18 @@ const supportsHttpMcp = process.env.T3_ACP_MCP_HTTP === "1";
 const supportsV2Management = process.env.T3_ACP_V2_MANAGEMENT === "1";
 const failDeleteSession = process.env.T3_ACP_FAIL_DELETE_SESSION === "1";
 const advertisedAuthMethodId = process.env.T3_ACP_AUTH_METHOD_ID?.trim();
+
 const initializeAuthMethodId =
   advertisedAuthMethodId ?? (supportsSessionLifecycle ? "test" : undefined);
+
 const requiresAuthentication = process.env.T3_ACP_REQUIRE_AUTH === "1";
+
 const permissionOptionIds = {
   allowOnce: "allow-once",
   allowAlways: "allow-always",
   rejectOnce: "reject-once",
 };
+
 const sessionId = "mock-session-1";
 
 let currentModeId = antigravityProfile
@@ -133,6 +166,7 @@ let currentModeId = antigravityProfile
   : copilotModesProfile
     ? copilotModeId("agent")
     : "ask";
+
 let currentModelId = antigravityProfile ? "gemini-test-low" : "default";
 let currentAntigravityThoughtLevel = "high";
 let parameterizedModelPicker = false;
@@ -150,14 +184,45 @@ function promptIdFromRequestMeta(
   request: Pick<AcpSchema.PromptRequest, "_meta">,
 ): string | undefined {
   const meta = request._meta;
-  if (meta === null || typeof meta !== "object") {
+
+  if (meta === null || meta === undefined) {
     return undefined;
   }
+
   const promptId = meta.promptId ?? meta.requestId;
-  return typeof promptId === "string" && promptId.length > 0 ? promptId : undefined;
+
+  return Predicate.isString(promptId) && promptId.length > 0 ? promptId : undefined;
 }
 
-function writeJsonRpcNotification(method: string, params: unknown): void {
+// JSON.stringify drops undefined-valued fields, which lets notifications omit optional ids.
+type NotificationValue =
+  | Schema.Json
+  | undefined
+  | ReadonlyArray<NotificationValue>
+  | { readonly [key: string]: NotificationValue };
+
+type NotificationParams = { readonly [key: string]: NotificationValue };
+
+type GrokKillRawInput = { task_id: string; variant?: string };
+
+type GrokKillToolCallUpdate = {
+  sessionUpdate: string;
+  toolCallId: string;
+  title: string;
+  kind: string;
+  status: string;
+  rawInput: GrokKillRawInput;
+  rawOutput?: { type: string; outcome: string };
+};
+
+type IdleErrorStateUpdate = {
+  sessionUpdate: string;
+  state: string;
+  stopReason: string;
+  error?: { code: number; message: string };
+};
+
+function writeJsonRpcNotification(method: string, params: NotificationParams): void {
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`);
 }
 
@@ -173,6 +238,7 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
   if (process.env.T3_ACP_OMIT_MODEL_OPTIONS === "1") {
     return [];
   }
+
   if (antigravityProfile) {
     return [
       {
@@ -217,6 +283,7 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
         : []),
     ];
   }
+
   if (parameterizedModelPicker) {
     const baseOptions: Array<AcpSchema.SessionConfigOption> = [
       {
@@ -225,11 +292,7 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
         category: "mode",
         type: "select",
         currentValue: currentModeId,
-        options: availableModes.map((mode) => ({
-          value: mode.id,
-          name: mode.name,
-          ...(mode.description ? { description: mode.description } : {}),
-        })),
+        options: availableModes.map(modeSelectOption),
       },
       {
         configId: "model",
@@ -353,11 +416,7 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
       category: modeOptionCategory,
       type: "select" as const,
       currentValue: currentModeId,
-      options: availableModes.map((mode) => ({
-        value: mode.id,
-        name: mode.name,
-        ...(mode.description ? { description: mode.description } : {}),
-      })),
+      options: availableModes.map(modeSelectOption),
     },
     {
       configId: "model",
@@ -375,10 +434,20 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
   ];
 }
 
+function modeSelectOption(mode: AcpCompat.SessionMode): AcpSchema.SessionConfigSelectOption {
+  if (!mode.description) {
+    return { value: mode.id, name: mode.name };
+  }
+
+  return { value: mode.id, name: mode.name, description: mode.description };
+}
+
 function modelConfigOptionsFor(modelId: string): ReadonlyArray<AcpSchema.SessionConfigOption> {
   const previousModelId = currentModelId;
+
   try {
     currentModelId = modelId;
+
     return configOptions().filter(
       (option) => option.category !== "mode" && option.category !== "model",
     );
@@ -470,9 +539,11 @@ function modelState(): AcpCompat.SessionModelState {
   if (antigravityProfile) {
     return { currentModelId, availableModels: antigravityModels };
   }
+
   const modelId = grokAcpModels.some((model) => model.modelId === currentModelId)
     ? currentModelId
     : "grok-4.6";
+
   return {
     currentModelId: modelId,
     availableModels: grokAcpModels,
@@ -482,11 +553,13 @@ function modelState(): AcpCompat.SessionModelState {
 function emitGrokKillTaskScenario(
   sessionId: string,
   promptId: string | undefined,
-  shape: string,
+  scenario: string,
 ): void {
   const taskId = "call-fb9d0000-0000-0000-0000-000000000026-29";
+
   const outcome =
-    shape === "already_exited" || shape === "known_failure" ? "already_exited" : "killed";
+    scenario === "already_exited" || scenario === "known_failure" ? "already_exited" : "killed";
+
   writeJsonRpcNotification("session/update", {
     sessionId,
     update: {
@@ -512,7 +585,8 @@ function emitGrokKillTaskScenario(
       },
     },
   });
-  if (shape === "known_failure") {
+
+  if (scenario === "known_failure") {
     writeJsonRpcNotification("_x.ai/task_completed", {
       sessionId,
       update: {
@@ -521,21 +595,27 @@ function emitGrokKillTaskScenario(
       },
     });
   }
-  writeJsonRpcNotification("session/update", {
-    sessionId,
-    update: {
-      sessionUpdate: "tool_call_update",
-      toolCallId: "kill-command",
-      title: `kill ${taskId} (${outcome})`,
-      kind: "other",
-      status: "completed",
-      rawInput: {
-        task_id: taskId,
-        ...(shape === "output_only" ? {} : { variant: "KillTask" }),
-      },
-      ...(shape === "variant_only" ? {} : { rawOutput: { type: "KillTask", outcome } }),
-    },
-  });
+
+  const killRawInput: GrokKillRawInput = { task_id: taskId };
+
+  if (scenario !== "output_only") {
+    killRawInput.variant = "KillTask";
+  }
+
+  const killUpdate: GrokKillToolCallUpdate = {
+    sessionUpdate: "tool_call_update",
+    toolCallId: "kill-command",
+    title: `kill ${taskId} (${outcome})`,
+    kind: "other",
+    status: "completed",
+    rawInput: killRawInput,
+  };
+
+  if (scenario !== "variant_only") {
+    killUpdate.rawOutput = { type: "KillTask", outcome };
+  }
+
+  writeJsonRpcNotification("session/update", { sessionId, update: killUpdate });
   writeJsonRpcNotification("_x.ai/session/prompt_complete", {
     sessionId,
     promptId,
@@ -549,6 +629,7 @@ const program = Effect.gen(function* () {
   const nativeCancelRequested = yield* Deferred.make<void>();
   const nativeCancelRelease = yield* Deferred.make<void>();
   const delayedLoadReplied = yield* Deferred.make<void>();
+
   const publishAntigravityCommands = (targetSessionId: string) =>
     agent.client.sessionUpdate({
       sessionId: targetSessionId,
@@ -565,18 +646,16 @@ const program = Effect.gen(function* () {
     targetSessionId: string,
     stopReason: AcpSchema.StopReason,
     _meta?: NonNullable<AcpSchema.PromptResponse["_meta"]>,
-  ) =>
-    agent.client
+  ) => {
+    const idleUpdate = { sessionUpdate: "state_update", state: "idle", stopReason } as const;
+
+    return agent.client
       .sessionUpdate({
         sessionId: targetSessionId,
-        update: {
-          sessionUpdate: "state_update",
-          state: "idle",
-          stopReason,
-          ...(_meta === undefined ? {} : { _meta }),
-        },
+        update: _meta === undefined ? idleUpdate : { ...idleUpdate, _meta },
       })
       .pipe(Effect.as(_meta === undefined ? {} : { _meta }));
+  };
 
   yield* agent.handleInitialize((request) =>
     Effect.gen(function* () {
@@ -588,38 +667,63 @@ const program = Effect.gen(function* () {
             }),
         );
       }
+
       parameterizedModelPicker = request.capabilities?._meta?.parameterizedModelPicker === true;
-      return {
+
+      const sessionCapabilities: Types.Mutable<AcpSchema.SessionCapabilities> = {};
+
+      if (supportsSessionLifecycle) {
+        sessionCapabilities.fork = {};
+        sessionCapabilities.additionalDirectories = {};
+      }
+
+      if (supportsV2Management) {
+        sessionCapabilities.delete = {};
+      }
+
+      if (supportsAcpMcp || supportsHttpMcp) {
+        const mcpCapabilities: Types.Mutable<AcpSchema.McpCapabilities> = {};
+
+        if (supportsAcpMcp) {
+          mcpCapabilities.acp = {};
+        }
+
+        if (supportsHttpMcp) {
+          mcpCapabilities.http = {};
+        }
+
+        sessionCapabilities.mcp = mcpCapabilities;
+      }
+
+      const capabilities: Types.Mutable<AcpSchema.AgentCapabilities> = {
+        session: sessionCapabilities,
+      };
+
+      if (supportsV2Management) {
+        capabilities.providers = {};
+      }
+
+      const response: Types.Mutable<AcpSchema.InitializeResponse> = {
         protocolVersion: 2,
         info: { name: "t3-acp-mock-agent", version: agentVersion },
-        ...(omitInitializeModelState ? {} : { _meta: { modelState: modelState() } }),
-        capabilities: {
-          session: {
-            ...(supportsSessionLifecycle ? { fork: {}, additionalDirectories: {} } : {}),
-            ...(supportsV2Management ? { delete: {} } : {}),
-            ...(supportsAcpMcp || supportsHttpMcp
-              ? {
-                  mcp: {
-                    ...(supportsAcpMcp ? { acp: {} } : {}),
-                    ...(supportsHttpMcp ? { http: {} } : {}),
-                  },
-                }
-              : {}),
-          },
-          ...(supportsV2Management ? { providers: {} } : {}),
-        },
-        ...(initializeAuthMethodId
-          ? {
-              authMethods: [
-                {
-                  type: "agent" as const,
-                  methodId: initializeAuthMethodId,
-                  name: "Mock agent authentication",
-                },
-              ],
-            }
-          : {}),
+        capabilities,
       };
+
+      if (!omitInitializeModelState) {
+        response._meta = { modelState: modelState() };
+      }
+
+      if (initializeAuthMethodId) {
+        response.authMethods = [
+          {
+            type: "agent",
+            methodId: initializeAuthMethodId,
+            name: "Mock agent authentication",
+          },
+        ];
+      }
+
+      return response;
     }),
   );
 
@@ -640,10 +744,13 @@ const program = Effect.gen(function* () {
           `Unknown mock authentication method: ${request.methodId}`,
         );
       }
+
       authenticated = true;
+
       return {};
     }),
   );
+
   if (antigravityProfile) {
     yield* agent.handleLogout(() => Effect.succeed({}));
   }
@@ -651,6 +758,7 @@ const program = Effect.gen(function* () {
   yield* agent.handleLogout(() =>
     Effect.sync(() => {
       authenticated = false;
+
       return {};
     }),
   );
@@ -664,12 +772,15 @@ const program = Effect.gen(function* () {
   yield* agent.handleCreateSession(() =>
     Effect.gen(function* () {
       yield* requireAuthentication();
+
       if (newSessionErrorData !== undefined) {
         return yield* AcpError.AcpRequestError.internalError("Internal error", newSessionErrorData);
       }
+
       if (antigravityProfile) {
         yield* publishAntigravityCommands(sessionId);
       }
+
       if (advertisedCommandNames.length > 0) {
         yield* agent.client.sessionUpdate({
           sessionId,
@@ -682,6 +793,7 @@ const program = Effect.gen(function* () {
           },
         });
       }
+
       return {
         sessionId,
         configOptions: configOptions(),
@@ -699,12 +811,15 @@ const program = Effect.gen(function* () {
           content: { type: "text", text: "native-resume-started" },
         },
       });
+
       if (antigravityProfile) {
         if (antigravityResumeThoughtLevel) {
           currentAntigravityThoughtLevel = antigravityResumeThoughtLevel;
         }
+
         yield* publishAntigravityCommands(request.sessionId);
       }
+
       return {
         modes: modeState(),
         models: modelState(),
@@ -741,6 +856,7 @@ const program = Effect.gen(function* () {
     Effect.gen(function* () {
       const requestedSessionId = String(request.sessionId ?? sessionId);
       sessionsLoading.add(requestedSessionId);
+
       if (loadedCommandNames !== undefined) {
         const publishLoadedCommands = agent.client.sessionUpdate({
           sessionId: requestedSessionId,
@@ -749,6 +865,7 @@ const program = Effect.gen(function* () {
             availableCommands: loadedCommandNames.map((name) => ({ name, description: name })),
           },
         });
+
         if (Number.isFinite(loadedCommandsDelayMs)) {
           yield* Effect.sleep(`${loadedCommandsDelayMs} millis`).pipe(
             Effect.andThen(publishLoadedCommands),
@@ -758,9 +875,11 @@ const program = Effect.gen(function* () {
           yield* publishLoadedCommands;
         }
       }
+
       if (failLoadSession) {
         return yield* AcpError.AcpRequestError.internalError("Mock load session failure");
       }
+
       if (failLoadSessionAfterConfigReplay) {
         yield* agent.client.sessionUpdate({
           sessionId: requestedSessionId,
@@ -776,10 +895,12 @@ const program = Effect.gen(function* () {
             ],
           },
         });
+
         return yield* AcpError.AcpRequestError.internalError(
           "Mock load session failure after config replay",
         );
       }
+
       if (delayLoadSessionAfterReplay) {
         emitLoadReplayNotifications(requestedSessionId);
         yield* agent.client.sessionUpdate({
@@ -793,6 +914,7 @@ const program = Effect.gen(function* () {
         // Answer with the configuration as of the load, like an agent whose
         // response was built before later selections landed.
         const loadedConfigOptions = configOptions();
+
         if (modeNotifiedBeforeDelayedLoadReply !== undefined) {
           yield* Effect.sleep(loadSessionDelayMs / 2);
           currentModeId = modeNotifiedBeforeDelayedLoadReply;
@@ -801,15 +923,19 @@ const program = Effect.gen(function* () {
             update: { sessionUpdate: "current_mode_update", currentModeId },
           });
         }
+
         yield* Effect.sleep(loadSessionDelayMs);
         yield* Deferred.succeed(delayedLoadReplied, undefined);
+
         return {
           configOptions: loadedConfigOptions,
         };
       }
+
       if (emitLoadReplay) {
         emitLoadReplayNotifications(requestedSessionId);
       }
+
       yield* agent.client.sessionUpdate({
         sessionId: requestedSessionId,
         update: {
@@ -818,13 +944,17 @@ const program = Effect.gen(function* () {
           content: { type: "text", text: "replay" },
         },
       });
+
       if (loadNeverReplies) {
         return yield* Effect.never;
       }
+
       if (Number.isFinite(loadReplyDelayMs) && loadReplyDelayMs > 0) {
         yield* Effect.sleep(`${loadReplyDelayMs} millis`);
       }
+
       sessionsLoading.delete(requestedSessionId);
+
       return {
         configOptions: configOptions(),
       };
@@ -834,6 +964,7 @@ const program = Effect.gen(function* () {
   yield* agent.handleListSessions((request) =>
     Effect.gen(function* () {
       yield* requireAuthentication();
+
       return {
         sessions: [
           {
@@ -850,6 +981,7 @@ const program = Effect.gen(function* () {
   yield* agent.handleForkSession((request) =>
     Effect.gen(function* () {
       yield* requireAuthentication();
+
       return {
         sessionId: `${request.sessionId}-fork`,
         configOptions: configOptions(),
@@ -860,9 +992,11 @@ const program = Effect.gen(function* () {
   yield* agent.handleCloseSession(() =>
     Effect.gen(function* () {
       yield* requireAuthentication();
+
       if (hangCloseSession) {
         return yield* Effect.never;
       }
+
       return {};
     }),
   );
@@ -870,9 +1004,11 @@ const program = Effect.gen(function* () {
   yield* agent.handleDeleteSession(() =>
     Effect.gen(function* () {
       yield* requireAuthentication();
+
       if (failDeleteSession) {
         return yield* AcpError.AcpRequestError.internalError("delete failed");
       }
+
       return {};
     }),
   );
@@ -880,6 +1016,7 @@ const program = Effect.gen(function* () {
   yield* agent.handleListProviders(() =>
     Effect.gen(function* () {
       yield* requireAuthentication();
+
       return {
         providers: [
           {
@@ -897,6 +1034,7 @@ const program = Effect.gen(function* () {
     Effect.gen(function* () {
       yield* requireAuthentication();
       configuredProvider = { apiType: request.apiType, baseUrl: request.baseUrl };
+
       return {};
     }),
   );
@@ -905,6 +1043,7 @@ const program = Effect.gen(function* () {
     Effect.gen(function* () {
       yield* requireAuthentication();
       configuredProvider = null;
+
       return {};
     }),
   );
@@ -917,6 +1056,7 @@ const program = Effect.gen(function* () {
         yield* Deferred.await(delayedLoadReplied);
         yield* Effect.sleep(100);
       }
+
       if (failSetModeConfigOption && request.configId === "mode") {
         return yield* AcpError.AcpRequestError.invalidParams(
           "Mock invalid params for session/set_config_option",
@@ -926,30 +1066,39 @@ const program = Effect.gen(function* () {
           },
         );
       }
-      if (request.configId === "mode" && typeof request.value === "string") {
+
+      if (request.configId === "mode" && Predicate.isString(request.value)) {
         currentModeId = request.value;
       }
-      if (request.configId === "model" && typeof request.value === "string") {
+
+      if (request.configId === "model" && Predicate.isString(request.value)) {
         currentModelId = request.value;
+
         if (antigravityProfile && antigravityThoughtLevel) {
           currentAntigravityThoughtLevel = request.value === "gemini-test-high" ? "medium" : "high";
         }
       }
-      if (request.configId === "thought_level" && typeof request.value === "string") {
+
+      if (request.configId === "thought_level" && Predicate.isString(request.value)) {
         currentAntigravityThoughtLevel = request.value;
       }
-      if (request.configId === "agent" && typeof request.value === "string") {
+
+      if (request.configId === "agent" && Predicate.isString(request.value)) {
         currentAgent = request.value;
       }
-      if (request.configId === "reasoning" && typeof request.value === "string") {
+
+      if (request.configId === "reasoning" && Predicate.isString(request.value)) {
         currentReasoning = request.value;
       }
-      if (request.configId === "context" && typeof request.value === "string") {
+
+      if (request.configId === "context" && Predicate.isString(request.value)) {
         currentContext = request.value;
       }
+
       if (request.configId === "fast") {
         currentFast = request.value === true || request.value === "true";
       }
+
       return {
         configOptions: configOptions(),
       };
@@ -960,6 +1109,7 @@ const program = Effect.gen(function* () {
     Effect.gen(function* () {
       const cancelledSessionId = String(sessionId ?? "mock-session-1");
       cancelledSessions.add(cancelledSessionId);
+
       if (completeFirstPromptOnCancel) {
         yield* Deferred.succeed(nativeCancelRequested, undefined);
         yield* agent.client.sessionUpdate({
@@ -976,14 +1126,17 @@ const program = Effect.gen(function* () {
   yield* agent.handlePrompt((request) =>
     Effect.gen(function* () {
       const requestedSessionId = String(request.sessionId ?? sessionId);
+
       if (rejectPromptUntilLoaded && sessionsLoading.has(requestedSessionId)) {
         return yield* new AcpError.AcpRequestError({
           code: -32002,
           errorMessage: `Resource not found: ${requestedSessionId}`,
         });
       }
+
       beginAcpMockPrompt(cancelledSessions, requestedSessionId);
       promptCount += 1;
+
       if (idleError === "grok-background" && promptCount === 1) {
         // The structured completion lands before the prompt settles, so it is buffered.
         const taskId = "call-idle-error-background";
@@ -1024,8 +1177,10 @@ const program = Effect.gen(function* () {
           sessionId: requestedSessionId,
           update: { sessionUpdate: "state_update", state: "idle", stopReason: "error" },
         });
+
         return {};
       }
+
       if (idleError !== undefined && promptCount === 1) {
         const toolCallId = "tool-call-idle-error-1";
         writeJsonRpcNotification("session/update", {
@@ -1072,16 +1227,15 @@ const program = Effect.gen(function* () {
             rawInput: { command: ["child-tool"] },
           },
         });
+        const idleUpdate: IdleErrorStateUpdate = { sessionUpdate: "state_update", state: "idle", stopReason: "error" };
+
+        if (idleError === "details") {
+          idleUpdate.error = { code: -32000, message: "Missing Authentication header" };
+        }
+
         writeJsonRpcNotification("session/update", {
           sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "state_update",
-            state: "idle",
-            stopReason: "error",
-            ...(idleError === "details"
-              ? { error: { code: -32000, message: "Missing Authentication header" } }
-              : {}),
-          },
+          update: idleUpdate,
         });
         // The agent outlives the failed prompt, so its subagent finishes afterwards.
         yield* Effect.sleep("50 millis").pipe(
@@ -1099,8 +1253,10 @@ const program = Effect.gen(function* () {
           ),
           Effect.forkDetach,
         );
+
         return {};
       }
+
       if (clientFsProbePath !== undefined && clientFsProbeLogPath !== undefined) {
         const probes = [
           [
@@ -1109,16 +1265,16 @@ const program = Effect.gen(function* () {
           ],
           ["fs/read_text_file", { sessionId: requestedSessionId, path: clientFsProbePath }],
         ] as const;
+
         for (const [method, params] of probes) {
           const outcome = yield* agent.raw.request(method, params).pipe(
             Effect.map((result) => ({ method, result })),
-            Effect.catch((error) =>
-              Effect.succeed({
-                method,
-                errorCode: error._tag === "AcpRequestError" ? error.code : error._tag,
-              }),
-            ),
+            Effect.catchTags({
+              AcpRequestError: (error) => Effect.succeed({ method, errorCode: error.code }),
+            }),
+            Effect.catch((error) => Effect.succeed({ method, errorCode: error._tag })),
           );
+
           NodeFS.appendFileSync(clientFsProbeLogPath, `${encodeJson(outcome)}\n`, "utf8");
         }
       }
@@ -1138,6 +1294,7 @@ const program = Effect.gen(function* () {
             }),
           );
         }
+
         for (const [index, noticeSessionId] of [
           "unrelated-session",
           requestedSessionId,
@@ -1156,6 +1313,7 @@ const program = Effect.gen(function* () {
               }),
             );
           }
+
           yield* Effect.sync(() =>
             writeJsonRpcNotification("_session/retrying", {
               sessionId: noticeSessionId,
@@ -1164,18 +1322,22 @@ const program = Effect.gen(function* () {
             }),
           );
         }
+
         if (vibeRetryOutcome === "failed") {
           return yield* new AcpError.AcpRequestError({
             code: -31001,
             errorMessage: "Rate limit exceeded for mistral (model: mistral-vibe-cli-latest).",
           });
         }
+
         if (vibeRetryOutcome === "completed") {
           return yield* finishPrompt(requestedSessionId, "end_turn");
         }
+
         if (vibeRetryOutcome === "cancelled") {
           return yield* finishPrompt(requestedSessionId, "cancelled");
         }
+
         yield* agent.client.sessionUpdate({
           sessionId: requestedSessionId,
           update: {
@@ -1183,6 +1345,7 @@ const program = Effect.gen(function* () {
             content: { type: "text", text: "Recovered answer" },
           },
         });
+
         return yield* finishPrompt(requestedSessionId, "end_turn");
       }
 
@@ -1192,12 +1355,15 @@ const program = Effect.gen(function* () {
           sessionId: requestedSessionId,
           update: { sessionUpdate: "terminal_update", terminalId, command: "print long output" },
         });
+
         // 4 KiB chunks of 64-char numbered lines, like a long build log.
         for (let line = 0; line * 64 < terminalOutputBytes; line += 64) {
           let chunk = "";
+
           for (let i = line + 1; i <= line + 64; i++) {
             chunk += `${String(i).padStart(8, "0")} ${"x".repeat(54)}\n`;
           }
+
           yield* agent.client.sessionUpdate({
             sessionId: requestedSessionId,
             update: {
@@ -1209,10 +1375,12 @@ const program = Effect.gen(function* () {
             },
           });
         }
+
         yield* agent.client.sessionUpdate({
           sessionId: requestedSessionId,
           update: { sessionUpdate: "terminal_update", terminalId, exitStatus: { exitCode: 0 } },
         });
+
         return yield* finishPrompt(requestedSessionId, "end_turn");
       }
 
@@ -1227,6 +1395,7 @@ const program = Effect.gen(function* () {
               content: { type: "text", text },
             },
           });
+
         chunk("before the notice, ");
         writeJsonRpcNotification("session/update", {
           sessionId: requestedSessionId,
@@ -1236,6 +1405,7 @@ const program = Effect.gen(function* () {
             title: "skill discovery warning: candidate was skipped because its metadata is invalid",
           },
         });
+
         // One notice per remaining severity, including one the protocol doesn't define.
         for (const severity of ["warning", "error", "_mock.custom"]) {
           writeJsonRpcNotification("session/update", {
@@ -1243,7 +1413,9 @@ const program = Effect.gen(function* () {
             update: { sessionUpdate: "notice", severity, title: `${severity} notice` },
           });
         }
+
         chunk("after the notice");
+
         return yield* finishPrompt(requestedSessionId, "end_turn");
       }
 
@@ -1257,6 +1429,7 @@ const program = Effect.gen(function* () {
             output: { data: Buffer.from("child").toString("base64") },
           },
         });
+
         const updates: ReadonlyArray<AcpSchema.SessionUpdate> = [
           {
             sessionUpdate: "user_message_chunk",
@@ -1534,9 +1707,11 @@ const program = Effect.gen(function* () {
             summary: [{ type: "text", text: "Retained decisions." }],
           },
         ];
+
         for (const update of updates) {
           yield* agent.client.sessionUpdate({ sessionId: requestedSessionId, update });
         }
+
         return yield* finishPrompt(requestedSessionId, "end_turn");
       }
 
@@ -1608,6 +1783,7 @@ const program = Effect.gen(function* () {
             content: { type: "text", text: "Request cancelled." },
           },
         });
+
         return yield* finishPrompt(requestedSessionId, "cancelled", { nativeCancel: true });
       }
 
@@ -1625,6 +1801,7 @@ const program = Effect.gen(function* () {
           },
         });
       }
+
       if (compactionPromptOrdinals.has(promptCount)) {
         for (const status of ["in_progress", "completed"] as const) {
           yield* agent.client.sessionUpdate({
@@ -1645,11 +1822,13 @@ const program = Effect.gen(function* () {
             sessionUpdate: "tool_call_update",
             toolCallId: "tracked-tool-call",
             title: "git status",
+            // SAFETY: tests set this env var only to valid ACP tool kinds.
             kind: emitTrackedToolCallKindThenHang as AcpSchema.ToolKind,
             status: "pending",
             rawInput: { command: "git status" },
           },
         });
+
         if (!failPrompt && promptCount !== failPromptOrdinal) return yield* Effect.never;
       }
 
@@ -1657,6 +1836,7 @@ const program = Effect.gen(function* () {
         for (const update of editUpdatesThenRequest) {
           writeJsonRpcNotification("session/update", { sessionId: requestedSessionId, update });
         }
+
         const permission = yield* agent.client.requestPermission({
           sessionId: requestedSessionId,
           title: "Edit file",
@@ -1669,6 +1849,7 @@ const program = Effect.gen(function* () {
             { optionId: permissionOptionIds.rejectOnce, name: "Reject", kind: "reject_once" },
           ],
         });
+
         // The answer is reported as a tool call so a test can read it from the turn's items.
         yield* agent.client.sessionUpdate({
           sessionId: requestedSessionId,
@@ -1684,6 +1865,7 @@ const program = Effect.gen(function* () {
             status: "completed",
           },
         });
+
         return yield* Effect.never;
       }
 
@@ -1695,12 +1877,13 @@ const program = Effect.gen(function* () {
         return yield* Effect.never;
       }
 
-      if (grokKillTaskShape !== undefined) {
+      if (grokKillTaskScenario !== undefined) {
         emitGrokKillTaskScenario(
           requestedSessionId,
           promptIdFromRequestMeta(request),
-          grokKillTaskShape,
+          grokKillTaskScenario,
         );
+
         // Keep the prompt RPC and peer alive after the kill result.
         return yield* Effect.never;
       }
@@ -1718,9 +1901,11 @@ const program = Effect.gen(function* () {
             rawOutput: { type: "Bash", exit_code: 0 },
           },
         } as const;
+
         yield* agent.client.sessionUpdate(update);
         yield* Effect.sleep("25 millis");
         yield* agent.client.sessionUpdate(update);
+
         return yield* finishPrompt(requestedSessionId, "end_turn");
       }
 
@@ -1789,17 +1974,20 @@ const program = Effect.gen(function* () {
             stop_reason: "end_turn",
           },
         });
+
         // Neither the prompt RPC nor the process ends, matching the Grok incident.
         return yield* Effect.never;
       }
 
       if (emitBackgroundToolDuringAnswer) {
         const toolCallId = "background-1";
+
         const say = (text: string) =>
           agent.client.sessionUpdate({
             sessionId: requestedSessionId,
             update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
           });
+
         const progress = (status: "in_progress" | "completed", stdout: string) =>
           agent.client.sessionUpdate({
             sessionId: requestedSessionId,
@@ -1810,6 +1998,7 @@ const program = Effect.gen(function* () {
               rawOutput: { stdout },
             },
           });
+
         yield* agent.client.sessionUpdate({
           sessionId: requestedSessionId,
           update: {
@@ -1828,6 +2017,7 @@ const program = Effect.gen(function* () {
         yield* say("| 2 | y |\n");
         yield* progress("completed", "done");
         yield* say("| 3 | z |");
+
         return yield* finishPrompt(requestedSessionId, "end_turn");
       }
 
@@ -1884,7 +2074,7 @@ const program = Effect.gen(function* () {
       }
 
       if (emitElicitation || emitMcpToolApprovalElicitation) {
-        const response = yield* agent.client.elicit({
+        const elicitation: Types.Mutable<AcpSchema.CreateElicitationRequest> = {
           sessionId: requestedSessionId,
           message: "Approve this request?",
           mode: "form",
@@ -1896,12 +2086,17 @@ const program = Effect.gen(function* () {
                   approved: { type: "boolean", title: "Approved" },
                 },
               },
-          ...(emitMcpToolApprovalElicitation
-            ? { _meta: { codex_approval_kind: "mcp_tool_call" } }
-            : {}),
-        });
+        };
+
+        if (emitMcpToolApprovalElicitation) {
+          elicitation._meta = { codex_approval_kind: "mcp_tool_call" };
+        }
+
+        const response = yield* agent.client.elicit(elicitation);
+
         if (elicitationResponseLogPath)
           NodeFS.appendFileSync(elicitationResponseLogPath, `${encodeJson(response)}\n`, "utf8");
+
         return yield* finishPrompt(requestedSessionId, "end_turn");
       }
 
@@ -1943,6 +2138,7 @@ const program = Effect.gen(function* () {
 
         let cancelled = cancelledSessions.delete(requestedSessionId);
         const command = "cat server/package.json";
+
         const permission = yield* agent.client.requestPermission({
           sessionId: requestedSessionId,
           title: `\`${command}\``,
@@ -1971,6 +2167,7 @@ const program = Effect.gen(function* () {
           },
           options: permissionOptions,
         });
+
         cancelled =
           cancelled ||
           cancelledSessions.delete(requestedSessionId) ||
@@ -2108,6 +2305,7 @@ const program = Effect.gen(function* () {
             });
           });
         }).pipe(Effect.forkDetach);
+
         return yield* finishPrompt(requestedSessionId, "end_turn");
       }
 
@@ -2147,6 +2345,7 @@ const program = Effect.gen(function* () {
             content: { type: "text", text: " root after child" },
           },
         });
+
         return yield* finishPrompt(requestedSessionId, "end_turn");
       }
 
@@ -2193,14 +2392,18 @@ const program = Effect.gen(function* () {
         explicit: process.env.T3_ACP_RUNTIME_EXPLICIT === "kept",
       });
     }
+
     if (method === "_test/finish-cancel") {
       return Deferred.succeed(nativeCancelRelease, undefined).pipe(Effect.as({}));
     }
+
     if (method === "_test/emit-update") {
+      // SAFETY: tests send only well-formed SessionNotification payloads to _test/emit-update.
       return agent.client
         .sessionUpdate(params as AcpSchema.SessionNotification)
         .pipe(Effect.as({}));
     }
+
     if (method === "_test/startup-metadata") {
       return Effect.gen(function* () {
         for (const [metadataSessionId, commandName, modeId] of [
@@ -2237,9 +2440,11 @@ const program = Effect.gen(function* () {
             },
           });
         }
+
         return {};
       });
     }
+
     if (method === "cursor/list_available_models") {
       return Effect.succeed({
         models: availableModels(),
@@ -2251,27 +2456,20 @@ const program = Effect.gen(function* () {
     }
 
     const nextModeId =
-      typeof params === "object" &&
-      params !== null &&
-      "modeId" in params &&
-      typeof params.modeId === "string"
+      Predicate.hasProperty(params, "modeId") && Predicate.isString(params.modeId)
         ? params.modeId
-        : typeof params === "object" &&
-            params !== null &&
-            "mode" in params &&
-            typeof params.mode === "string"
+        : Predicate.hasProperty(params, "mode") && Predicate.isString(params.mode)
           ? params.mode
           : undefined;
+
     const requestedSessionId =
-      typeof params === "object" &&
-      params !== null &&
-      "sessionId" in params &&
-      typeof params.sessionId === "string"
+      Predicate.hasProperty(params, "sessionId") && Predicate.isString(params.sessionId)
         ? params.sessionId
         : sessionId;
 
-    if (typeof nextModeId === "string" && nextModeId.trim()) {
+    if (nextModeId !== undefined && nextModeId.trim()) {
       currentModeId = nextModeId.trim();
+
       return agent.client
         .sessionUpdate({
           sessionId: requestedSessionId,
@@ -2289,9 +2487,9 @@ const program = Effect.gen(function* () {
   yield* agent.handleUnknownExtNotification((method, params) =>
     method === "_test/exit"
       ? Effect.sync(() => {
-          const code =
-            typeof params === "object" && params !== null ? Reflect.get(params, "code") : undefined;
-          process.exit(typeof code === "number" ? code : 19);
+          const code = Predicate.hasProperty(params, "code") ? params.code : undefined;
+
+          process.exit(Predicate.isNumber(code) ? code : 19);
         })
       : Effect.void,
   );
@@ -2307,10 +2505,13 @@ const program = Effect.gen(function* () {
               if (event.direction !== "incoming" || event.stage !== "raw") {
                 return Effect.void;
               }
-              if (typeof event.payload !== "string") {
+
+              if (!Predicate.isString(event.payload)) {
                 return Effect.void;
               }
+
               const payload = event.payload;
+
               return Effect.sync(() => {
                 NodeFS.appendFileSync(
                   requestLogPath,

@@ -26,6 +26,7 @@ function collectingTracer(spans: Array<string>): Tracer.Tracer {
         end(endTime, exit);
         spans.push(span.name);
       };
+
       return span;
     },
   });
@@ -57,6 +58,7 @@ describe("nonInterferingTracer", () => {
   it.effect("exports failure types without messages or frames", () =>
     Effect.gen(function* () {
       const exits: Array<Exit.Exit<unknown, unknown>> = [];
+
       const delegate = Tracer.make({
         span: (options) => {
           const span = new Tracer.NativeSpan(options);
@@ -65,9 +67,11 @@ describe("nonInterferingTracer", () => {
             end(endTime, exit);
             exits.push(exit);
           };
+
           return span;
         },
       });
+
       const failure = Object.assign(
         new Error("studio-mac could not establish a WebSocket connection.", {
           cause: new Error("connect ECONNREFUSED studio-mac.local"),
@@ -84,6 +88,7 @@ describe("nonInterferingTracer", () => {
       );
 
       const exit = exits[0];
+
       if (exit === undefined || !Exit.isFailure(exit)) throw new Error("expected a failed span");
       const exported = Cause.prettyErrors(exit.cause);
       expect(exported.map((error) => error.name)).toEqual(["ConnectionTransientError"]);
@@ -98,6 +103,7 @@ describe("nonInterferingTracer", () => {
 it.effect.each([true, false])("filters relay exports at flush (%s)", (enabledAtFlush) => {
   const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }));
   let enabled = true;
+
   return Effect.logWarning("private error detail").pipe(
     Effect.withSpan("relay.request", {
       attributes: {
@@ -130,8 +136,16 @@ it.effect.each([true, false])("filters relay exports at flush (%s)", (enabledAtF
     Effect.andThen(
       Effect.sync(() => {
         expect(fetchFn).toHaveBeenCalledTimes(Number(enabledAtFlush));
+
         if (!enabledAtFlush) return;
-        const sent = new TextDecoder().decode(fetchFn.mock.calls[0]?.[1]?.body as Uint8Array);
+        const body = fetchFn.mock.calls[0]?.[1]?.body;
+        expect(body).toBeInstanceOf(Uint8Array);
+
+        if (!(body instanceof Uint8Array)) {
+          expect.unreachable("expected Uint8Array request body");
+        }
+
+        const sent = new TextDecoder().decode(body);
         expect(sent).toContain("/api/threads");
         expect(sent).not.toMatch(
           /studio-mac|cursor=secret|server\.port|private error detail|private-host/,

@@ -12,27 +12,32 @@ import * as CodexError from "../errors.ts";
 import * as CodexProtocol from "../protocol.ts";
 import {
   appendStderrTail,
-  makeTerminationError,
-  stderrExcerpt,
+  createChildStdio,
+  createStderrTail,
+  createTerminationError,
   makeInMemoryStdio,
-  makeStderrTail,
-  makeChildStdio,
+  stderrExcerpt,
 } from "./stdio.ts";
+
+const UNKNOWN_SYSTEM_ERROR_TAG: PlatformError.SystemErrorTag = "Unknown";
 
 describe("Codex App Server child process termination", () => {
   it.effect("retains exit diagnostics when stderr stays open after stdout ends", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
       const captured = yield* Deferred.make<void>();
+
       const stderr = Stream.make(new TextEncoder().encode("Error: invalid config\n")).pipe(
         Stream.concat(Stream.fromEffect(Deferred.succeed(captured, undefined)).pipe(Stream.drain)),
         Stream.concat(Stream.never),
       );
-      const tail = yield* makeStderrTail(stderr);
+
+      const tail = yield* createStderrTail(stderr);
       const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+
       const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
-        stdio: makeChildStdio({ stdout: stdio.stdin, stdin: stdio.stdout() }, tail.awaitDrained),
-        terminationError: makeTerminationError(
+        stdio: createChildStdio({ stdout: stdio.stdin, stdin: stdio.stdout() }, tail.awaitDrained),
+        terminationError: createTerminationError(
           {
             pid: ChildProcessSpawner.ProcessId(55),
             exitCode: Deferred.await(exited),
@@ -40,6 +45,7 @@ describe("Codex App Server child process termination", () => {
           tail.read,
         ),
       });
+
       const pending = yield* transport.request("thread/read", {}).pipe(
         Effect.match({
           onFailure: (error) => error,
@@ -47,6 +53,7 @@ describe("Codex App Server child process termination", () => {
         }),
         Effect.forkScoped,
       );
+
       yield* Queue.take(output);
       yield* Deferred.await(captured);
       yield* Queue.end(input);
@@ -65,13 +72,15 @@ describe("Codex App Server child process termination", () => {
   it.effect("retains the process identifier and exact exit-status cause", () =>
     Effect.gen(function* () {
       const rootCause = new Error("private process diagnostics");
+
       const cause = PlatformError.systemError({
-        _tag: "Unknown",
+        _tag: UNKNOWN_SYSTEM_ERROR_TAG,
         module: "ChildProcess",
         method: "exitCode",
         cause: rootCause,
       });
-      const error = yield* makeTerminationError(
+
+      const error = yield* createTerminationError(
         {
           pid: ChildProcessSpawner.ProcessId(52),
           exitCode: Effect.fail(cause),
@@ -92,7 +101,7 @@ describe("Codex App Server child process termination", () => {
 
   it.effect("names the stderr error line when the process exits", () =>
     Effect.gen(function* () {
-      const error = yield* makeTerminationError(
+      const error = yield* createTerminationError(
         {
           pid: ChildProcessSpawner.ProcessId(53),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
@@ -111,7 +120,7 @@ describe("Codex App Server child process termination", () => {
 
   it.effect("keeps the bare exit message when stderr is empty", () =>
     Effect.gen(function* () {
-      const error = yield* makeTerminationError(
+      const error = yield* createTerminationError(
         {
           pid: ChildProcessSpawner.ProcessId(54),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),

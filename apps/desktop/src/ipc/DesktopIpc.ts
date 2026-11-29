@@ -16,12 +16,29 @@ export interface DesktopIpcSyncEvent extends DesktopIpcInvokeEvent {
   returnValue: unknown;
 }
 
+export type DesktopIpcPayload =
+  | Schema.Json
+  | Uint8Array
+  | undefined
+  | { readonly [key: string]: DesktopIpcPayload }
+  | ReadonlyArray<DesktopIpcPayload>;
+
+export type DesktopIpcResult =
+  | string
+  | number
+  | boolean
+  | bigint
+  | null
+  | undefined
+  | void
+  | object;
+
 export type DesktopIpcSenderGuard = (event: DesktopIpcInvokeEvent) => Effect.Effect<boolean>;
 
 export type DesktopIpcHandleListener = (
   event: DesktopIpcInvokeEvent,
-  raw: unknown,
-) => unknown | Promise<unknown>;
+  raw: DesktopIpcPayload,
+) => DesktopIpcResult | Promise<DesktopIpcResult>;
 
 export type DesktopIpcSyncListener = (event: DesktopIpcSyncEvent) => void;
 
@@ -71,11 +88,15 @@ export const DesktopIpcError = Schema.Union([
   DesktopIpcRegistrationError,
   DesktopIpcUnregistrationError,
 ]);
+
 export type DesktopIpcError = typeof DesktopIpcError.Type;
 
 export interface DesktopIpcMethod<E, R> {
   readonly channel: string;
-  readonly handler: (raw: unknown, event?: DesktopIpcInvokeEvent) => Effect.Effect<unknown, E, R>;
+  readonly handler: (
+    raw: DesktopIpcPayload,
+    event?: DesktopIpcInvokeEvent,
+  ) => Effect.Effect<DesktopIpcResult, E, R>;
 }
 
 export interface DesktopSyncIpcMethod<E, R> {
@@ -117,9 +138,11 @@ export const make = (
               runPromise(
                 Effect.gen(function* () {
                   yield* Effect.annotateCurrentSpan({ channel });
+
                   if (!(yield* isTrustedSender(event))) {
                     return yield* new DesktopIpcUntrustedSenderError({ channel });
                   }
+
                   return yield* handler(raw, event);
                 }).pipe(Effect.annotateLogs({ channel }), Effect.withSpan("desktop.ipc.invoke")),
               ),
@@ -153,11 +176,14 @@ export const make = (
               event.returnValue = runSync(
                 Effect.gen(function* () {
                   yield* Effect.annotateCurrentSpan({ channel });
+
                   // Throwing here would surface as an uncaught main-process exception.
                   if (!(yield* isTrustedSender(event))) {
                     yield* Effect.logWarning("Rejected sync IPC from an untrusted sender.");
+
                     return undefined;
                   }
+
                   return yield* handler();
                 }).pipe(
                   Effect.annotateLogs({ channel }),
@@ -184,6 +210,7 @@ export const layer = (ipcMain: DesktopIpcMain) =>
     DesktopIpc,
     Effect.gen(function* () {
       const electronWindow = yield* ElectronWindow.ElectronWindow;
+
       return make(ipcMain, (event) =>
         Effect.map(
           electronWindow.main,
@@ -234,7 +261,7 @@ export const makeIpcMethod = <
   Payload,
   EncodedPayload,
   Result,
-  EncodedResult,
+  EncodedResult extends DesktopIpcResult,
   E,
   R,
   PayloadDecodingServices = never,
@@ -259,7 +286,7 @@ export const makeIpcMethod = <
   R | PayloadDecodingServices | ResultEncodingServices
 > => {
   const decode = Schema.decodeUnknownEffect(method.payload);
-  const encode = Schema.encodeUnknownEffect(method.result);
+  const encode = Schema.encodeEffect(method.result);
 
   return {
     channel: method.channel,

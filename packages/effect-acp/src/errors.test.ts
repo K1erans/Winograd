@@ -9,11 +9,13 @@ import * as AcpError from "./errors.ts";
 const decodeNestedNumberPayload = Schema.decodeUnknownEffect(
   Schema.Struct({ profile: Schema.Struct({ token: Schema.Number }) }),
 );
+
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 describe("effect-acp errors", () => {
   it.effect("retains RPC method and cause without deriving the message from the cause", () => {
     const rootCause = new Error("connection details that must not become the public message");
+
     const failure = new RpcClientError.RpcClientError({
       reason: new RpcClientError.RpcClientDefect({
         message: rootCause.message,
@@ -24,8 +26,8 @@ describe("effect-acp errors", () => {
     return Effect.gen(function* () {
       const error = yield* callRpc("session/new", Effect.fail(failure)).pipe(Effect.flip);
 
+      expect(error).toBeInstanceOf(AcpError.AcpTransportError);
       expect(error).toMatchObject({
-        _tag: "AcpTransportError",
         operation: "call-rpc",
         method: "session/new",
         cause: failure,
@@ -40,6 +42,7 @@ describe("effect-acp errors", () => {
       detail: "Sign in to the agent.",
       cause: undefined,
     });
+
     const failure = new RpcClientError.RpcClientError({
       reason: new RpcClientError.RpcClientDefect({
         message: "ACP protocol terminated.",
@@ -55,6 +58,7 @@ describe("effect-acp errors", () => {
 
   it("includes the authored detail but not the cause in the transport message", () => {
     const cause = new Error("connection refused at a private endpoint");
+
     const error = new AcpError.AcpTransportError({
       detail: "ACP replay did not consume all frames",
       cause,
@@ -71,6 +75,7 @@ describe("effect-acp errors", () => {
       operation: "read-input-stream",
       cause: new Error("private transport diagnostics"),
     });
+
     const error = AcpError.AcpRequestError.fromExtensionHandlerError(cause, "x/test");
 
     expect(error).toMatchObject({
@@ -86,9 +91,11 @@ describe("effect-acp errors", () => {
   it.effect("keeps invalid extension payload values only in the exact schema cause", () =>
     Effect.gen(function* () {
       const secret = "acp-schema-payload-secret";
+
       const cause = yield* decodeNestedNumberPayload({ profile: { token: secret } }).pipe(
         Effect.flip,
       );
+
       const error = AcpError.AcpRequestError.invalidExtensionPayload("x/private", cause);
       const { cause: directCause, ...directDiagnostics } = error;
 
@@ -110,6 +117,7 @@ describe("effect-acp errors", () => {
         "x/private",
         cause,
       );
+
       const { cause: protocolCause, ...protocolDiagnostics } = protocolError;
       expect(protocolCause).toBe(cause);
       expect(protocolError).toMatchObject({
@@ -126,6 +134,7 @@ describe("effect-acp errors", () => {
   it.effect("summarizes schema issues by path without payload values", () =>
     Effect.gen(function* () {
       const secret = "acp-summary-secret";
+
       const decodeStruct = Schema.decodeUnknownEffect(
         Schema.Struct({
           update: Schema.Struct({ used: Schema.Number, size: Schema.Number }),
@@ -137,6 +146,7 @@ describe("effect-acp errors", () => {
         { update: { size: secret }, env: { [`${secret} key`]: secret } },
         { errors: "all" },
       ).pipe(Effect.flip);
+
       const error = AcpError.AcpProtocolParseError.fromSchemaError(
         "decode-notification-payload",
         "session/update",

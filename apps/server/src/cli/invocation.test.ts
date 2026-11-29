@@ -36,6 +36,7 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
     const path = yield* Path.Path;
     const bin = yield* fs.makeTempDirectoryScoped();
     yield* fs.writeFileString(path.join(bin, "wino"), "#!/bin/sh\n", { mode: 0o755 });
+
     return bin;
   });
 
@@ -88,6 +89,7 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
       const shim = path.join(home, ".local bin", "wino");
       yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
       yield* fs.writeFileString(shim, "#!/bin/sh\n", { mode: 0o755 });
+
       const desktop = {
         node: "/tmp/.mount_T3abc/t3code",
         entry: "/tmp/.mount_T3abc/resources/app.asar/apps/server/dist/bin.mjs",
@@ -162,6 +164,7 @@ it.layer(NodeServices.layer)("host CLI commands", (it) => {
       const home = yield* fs.makeTempDirectoryScoped();
       const shim = path.join(home, "t3.cmd");
       yield* fs.writeFileString(shim, "@echo off\r\n");
+
       const hostCommand = (platform: NodeJS.Platform, env: Record<string, string>) =>
         resolveHostCliCommand("doctor", ["--base-dir", "C:\\Users\\Jane Doe\\.t3"]).pipe(
           Effect.provideService(HostProcess.ExecutablePath, "C:\\Program Files\\Winograd\\t3.exe"),
@@ -173,6 +176,7 @@ it.layer(NodeServices.layer)("host CLI commands", (it) => {
           Effect.provideService(HostProcess.Platform, platform),
           Effect.provideService(HostProcess.Environment, { PATH: "", ...env }),
         );
+
       expect((yield* hostCommand("win32", { T3CODE_CLI_PATH: shim })).command).toBe(
         `& "${shim}" doctor "--base-dir" "C:\\Users\\Jane Doe\\.t3"`,
       );
@@ -202,6 +206,7 @@ it.layer(NodeServices.layer)("host CLI commands", (it) => {
         const path = yield* Path.Path;
         const bin = yield* fs.makeTempDirectoryScoped();
         yield* fs.writeFileString(path.join(bin, "wino"), "#!/bin/sh\n", { mode: 0o755 });
+
         const hostCommand = (searchPath: string) =>
           resolveHostCliCommand("doctor").pipe(
             Effect.provideService(HostProcess.ExecutablePath, "/usr/bin/node"),
@@ -238,6 +243,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       const executable = path.join(root, ".t3/runtime/versions/1.0.0/wino");
       yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
       yield* fs.writeFileString(executable, "");
+
       for (const [relative, kind] of [
         ["npm/_npx/hash/node_modules/wino/dist/bin.mjs", "npx"],
         ["npm/_npx/hash/node_modules/wino/bin/wino.mjs", "npx"],
@@ -252,6 +258,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
           `{"name":"wino","version":"${packageJson.version}","bin":{"wino":"./bin/wino.mjs"}}`,
         );
         const launchedBy = entry.endsWith("wino.mjs");
+
         const installation = yield* resolveServerInstallation.pipe(
           Effect.provideService(HostProcess.Arguments, [launchedBy ? executable : "node", entry]),
           Effect.provideService(HostProcess.ExecutablePath, executable),
@@ -261,6 +268,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
             launchedBy ? { T3CODE_NPM_LAUNCHER_PATH: entry } : {},
           ),
         );
+
         expect(installation).toEqual({ kind });
       }
     }),
@@ -282,11 +290,13 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
         path.join(packageRoot, "package.json"),
         '{"name":"wino","version":"0.0.45","bin":{"wino":"./dist/bin.mjs"}}',
       );
+
       const resolve = resolveServerInstallation.pipe(
         Effect.provideService(HostProcess.Arguments, ["node", entry]),
         Effect.provideService(HostProcess.IsExecutable, false),
         Effect.provideService(HostProcess.Platform, "linux"),
       );
+
       expect(yield* resolve).toBeNull();
       yield* fs.symlink(entry, globalBin);
       expect(yield* resolve).toEqual({ kind: "npm-global", prefix });
@@ -312,6 +322,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       yield* fs.writeFileString(launcher, "");
       yield* fs.writeFileString(executable, "");
       yield* fs.symlink(launcher, path.join(prefix, "bin/wino"));
+
       const resolve = resolveServerInstallation.pipe(
         Effect.provideService(HostProcess.ExecutablePath, executable),
         Effect.provideService(HostProcess.Arguments, [executable, executable]),
@@ -319,6 +330,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HostProcess.Environment, { T3CODE_NPM_LAUNCHER_PATH: launcher }),
       );
+
       for (const [version, expected] of [
         ["0.0.1", null],
         [packageJson.version, { kind: "npm-global", prefix }],
@@ -351,6 +363,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       yield* fs.makeDirectory(path.join(root, "shadow-dir/wino"), { recursive: true });
       yield* fs.makeDirectory(path.join(root, "shadow-file"));
       yield* fs.writeFileString(path.join(root, "shadow-file/wino"), "");
+
       const resolve = (invokedAs: string, PATH = "shadow-dir:shadow-file:bin") =>
         resolveServerInstallation.pipe(
           Effect.provideService(HostProcess.ExecutablePath, executable),
@@ -361,6 +374,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
           Effect.provideService(HostProcess.HomeDirectory, root),
           Effect.provideService(HostProcess.Platform, "linux"),
         );
+
       const baseDir = path.join(root, ".t3");
 
       expect(yield* resolve("wino")).toEqual({ kind: "t3-launcher", launcher, baseDir });
@@ -388,6 +402,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped();
+
       for (const relative of [
         "project/node_modules/t3/dist/bin.mjs",
         "project/apps/server/dist/bin.mjs",
@@ -395,10 +410,12 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
         "missing/dist/bin.mjs",
       ]) {
         const entry = path.join(root, relative);
+
         if (!relative.startsWith("missing")) {
           yield* fs.makeDirectory(path.dirname(entry), { recursive: true });
           yield* fs.writeFileString(entry, "");
         }
+
         expect(
           yield* resolveServerInstallation.pipe(
             Effect.provideService(HostProcess.Arguments, ["node", entry]),

@@ -4,6 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as GitLabCli from "./GitLabCli.ts";
@@ -18,6 +19,7 @@ it.effect.each(["merge", "disable-auto-merge"] as const)(
       const otherHost = "other.gitlab.example.test";
       const readHosts: string[] = [];
       const mergedHosts: string[] = [];
+
       const native = yield* GitLabCli.make.pipe(
         Effect.provide(
           TestSourceControlHost.layer({
@@ -27,10 +29,13 @@ it.effect.each(["merge", "disable-auto-merge"] as const)(
                 // selected repository must still own every request and mutation.
                 const host = input.env?.GITLAB_HOST ?? otherHost;
                 const path = input.args[1];
+
                 const mutation =
                   input.args[0] === "mr" || (input.args.includes("POST") && path !== "graphql");
+
                 if (mutation) mergedHosts.push(host);
                 else readHosts.push(host);
+
                 const response = mutation
                   ? {}
                   : path === "graphql"
@@ -71,6 +76,7 @@ it.effect.each(["merge", "disable-auto-merge"] as const)(
                         : path?.includes("/labels?") || path?.includes("/users?")
                           ? []
                           : { merge_method: "merge", squash_option: "default_off" };
+
                 return Effect.succeed(
                   TestSourceControlHost.processOutput(JSON.stringify(response)),
                 );
@@ -79,18 +85,22 @@ it.effect.each(["merge", "disable-auto-merge"] as const)(
           }).pipe(Layer.merge(FileSystem.layerNoop({}))),
         ),
       );
+
       const cli = yield* GitLabPullRequestCli.make.pipe(
         Effect.provideService(GitLabCli.GitLabCli, native),
       );
+
       const provider = yield* make.pipe(
         Effect.provideService(GitLabPullRequestCli.GitLabPullRequestCli, cli),
       );
+
       const reference = {
         cwd: "/repo",
         repository: "acme/web",
         host: selectedHost,
         number: 7,
       };
+
       const detail = yield* provider.getChangeRequest(reference);
       expect({ additions: detail.additions, deletions: detail.deletions }).toEqual({
         additions: 2,
@@ -199,11 +209,13 @@ describe("getChangeRequest base freshness", () => {
     (operation) =>
       Effect.gen(function* () {
         const detailInputs: Array<{ readonly maintainerEdits?: boolean }> = [];
+
         const provider = yield* make.pipe(
           Effect.provide(
             Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
               getMergeRequestDetail: (input) => {
                 detailInputs.push(input);
+
                 return Effect.succeed(detail);
               },
               getListStates: () => Effect.succeed(new Map()),
@@ -212,6 +224,7 @@ describe("getChangeRequest base freshness", () => {
             }),
           ),
         );
+
         const read = provider[operation];
         assert.isDefined(read);
         expect(
@@ -228,6 +241,7 @@ describe("getChangeRequest base freshness", () => {
   ) =>
     Effect.gen(function* () {
       const provider = yield* make;
+
       return yield* provider.getChangeRequest({
         cwd: "/w",
         repository: "acme/web",
@@ -276,7 +290,7 @@ describe("getChangeRequest base freshness", () => {
 
   it.effect("reports an unauthenticated line count read instead of a detail without counts", () =>
     Effect.gen(function* () {
-      const result = yield* Effect.result(
+      const failure = yield* Effect.flip(
         readWith({}, () =>
           Effect.fail(
             new GitLabCli.GitLabCliAuthenticationError({
@@ -289,10 +303,8 @@ describe("getChangeRequest base freshness", () => {
         ),
       );
 
-      expect(result).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "PullRequestProviderError", reason: "unauthenticated" },
-      });
+      expect(failure).toBeInstanceOf(PullRequestProviderError);
+      expect(failure.reason).toBe("unauthenticated");
     }),
   );
 
@@ -301,7 +313,9 @@ describe("getChangeRequest base freshness", () => {
       const summary = yield* Effect.gen(function* () {
         const provider = yield* make;
         const read = provider.getChangeRequestSummary;
+
         if (read === undefined) return yield* Effect.die("summary read missing");
+
         return yield* read({ cwd: "/w", repository: "acme/web", host: "gitlab.com", number: 7 });
       }).pipe(
         Effect.provide(
@@ -323,6 +337,7 @@ describe("getChangeRequest base freshness", () => {
 
 describe("merge request reads", () => {
   const reference = { cwd: "/w", repository: "acme/web", host: "gitlab.com", number: 7 };
+
   const detail = {
     number: 7,
     title: "Merge request 7",
@@ -353,6 +368,7 @@ describe("merge request reads", () => {
   const countingProvider = Effect.gen(function* () {
     const calls = { detail: 0, mergeCapabilities: 0 };
     const host = { viewerCanMerge: true };
+
     const provider = yield* make.pipe(
       Effect.provide(
         Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
@@ -361,11 +377,13 @@ describe("merge request reads", () => {
           getMergeRequestDetail: (input) =>
             Effect.sync(() => {
               calls.detail += 1;
+
               return { ...detail, number: input.number, viewerCanMerge: host.viewerCanMerge };
             }),
           getProjectMergeCapabilities: () =>
             Effect.sync(() => {
               calls.mergeCapabilities += 1;
+
               return { merge: true, squash: true, rebase: true };
             }),
           runMergeRequestAction: () => Effect.void,
@@ -373,11 +391,14 @@ describe("merge request reads", () => {
         }),
       ),
     );
+
     const checks = provider.getChangeRequestChecks;
     const forget = provider.forgetChangeRequestReads;
+
     if (checks === undefined || forget === undefined) {
       return yield* Effect.die("GitLab answers checks and forgets its reads");
     }
+
     return { provider, checks, forget, calls, host };
   });
 
@@ -498,6 +519,7 @@ describe("merge request reads", () => {
 
 describe("optional activity reads", () => {
   const reference = { cwd: "/w", repository: "acme/web", host: "gitlab.com", number: 7 };
+
   const comment = {
     id: "42",
     kind: "issue-comment" as const,
@@ -508,13 +530,16 @@ describe("optional activity reads", () => {
     path: null,
     reviewState: null,
   };
+
   const commit = {
     oid: "abc",
     messageHeadline: "Keep this commit",
     committedDate: "2026-07-01T00:00:00Z",
   };
+
   const webUrl = "https://git.acme.dev/acme/web/-/merge_requests/7";
   const currentRefs = { baseSha: "base2", startSha: "start2", headSha: "head2" };
+
   const reads = {
     getMergeRequestDetail: () =>
       Effect.succeed({
@@ -561,6 +586,7 @@ describe("optional activity reads", () => {
         botLogins: new Set<string>(),
       }),
   };
+
   const context = {
     operation: "execute" as const,
     command: "glab" as const,
@@ -592,16 +618,14 @@ describe("optional activity reads", () => {
           ),
         );
 
-        expect(yield* Effect.result(provider.getChangeRequestActivity(reference))).toMatchObject({
-          _tag: "Failure",
-          failure: {
-            _tag: "PullRequestProviderError",
-            provider: "gitlab",
-            operation: "getChangeRequestActivity",
-            reason,
-            detail: error.detail,
-            cause: error,
-          },
+        const failure = yield* Effect.flip(provider.getChangeRequestActivity(reference));
+        expect(failure).toBeInstanceOf(PullRequestProviderError);
+        expect(failure).toMatchObject({
+          provider: "gitlab",
+          operation: "getChangeRequestActivity",
+          reason,
+          detail: error.detail,
+          cause: error,
         });
       }),
   );
@@ -612,12 +636,14 @@ describe("optional activity reads", () => {
       Effect.gen(function* () {
         const finding = { ...comment, id: "10", body: "Mention the flag in the README" };
         const reply = { ...comment, id: "11", body: "Will do" };
+
         const thread = {
           side: "right",
           isResolved: false,
           isOutdated: false,
           comments: [],
         } as const;
+
         const provider = yield* make.pipe(
           Effect.provide(
             Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
@@ -656,6 +682,7 @@ describe("optional activity reads", () => {
   it.effect("dates edited comments in the conversation and in threads", () =>
     Effect.gen(function* () {
       const editedAt = "2026-07-02T00:00:00Z";
+
       const provider = yield* make.pipe(
         Effect.provide(
           Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
@@ -732,6 +759,7 @@ describe("optional activity reads", () => {
   it.effect("marks a thread outdated once the merge request's diff moves past it", () =>
     Effect.gen(function* () {
       let detailReads = 0;
+
       const thread = (id: string) => ({
         id,
         path: "src/a.ts",
@@ -741,6 +769,7 @@ describe("optional activity reads", () => {
         isOutdated: false,
         comments: [],
       });
+
       const provider = yield* make.pipe(
         Effect.provide(
           Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
@@ -765,6 +794,7 @@ describe("optional activity reads", () => {
       );
 
       const checks = provider.getChangeRequestChecks;
+
       if (!checks) throw new Error("missing getChangeRequestChecks");
       yield* checks(reference);
       const { reviewThreads } = yield* provider.getChangeRequestActivity(reference);
@@ -813,6 +843,7 @@ describe("optional activity reads", () => {
     Effect.gen(function* () {
       const bot = { login: "project_1_bot_abc", name: "Review bot", avatarUrl: null };
       const human = { login: "julius", name: null, avatarUrl: null };
+
       const provider = yield* make.pipe(
         Effect.provide(
           Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
@@ -864,6 +895,7 @@ describe("optional activity reads", () => {
 
 describe("review decisions", () => {
   const reference = { cwd: "/w", repository: "acme/web", host: "gitlab.com", number: 7 };
+
   const item = {
     number: 7,
     title: "Merge request 7",
@@ -881,6 +913,7 @@ describe("review decisions", () => {
     reviewRequestLogins: [],
     labels: [],
   };
+
   const detail = {
     ...item,
     body: "",
@@ -893,6 +926,7 @@ describe("review decisions", () => {
     reviewerIds: [],
     reviewerUsers: [],
   };
+
   const providerWith = (
     getListStates: GitLabPullRequestCli.GitLabPullRequestCli["Service"]["getListStates"],
     overrides: Partial<GitLabPullRequestCli.GitLabPullRequestCli["Service"]> = {},
@@ -915,6 +949,7 @@ describe("review decisions", () => {
         }),
       ),
     );
+
   const listing = {
     cwd: "/w",
     repository: "acme/web",
@@ -931,6 +966,7 @@ describe("review decisions", () => {
       Effect.gen(function* () {
         const provider = yield* providerWith((input) => {
           expect(input.host).toBe(reference.host);
+
           return Effect.succeed(
             new Map([
               [7, { reviewDecision: "approved" as const, checksState: "failing" as const }],
@@ -938,6 +974,7 @@ describe("review decisions", () => {
             ]),
           );
         });
+
         const listed = yield* provider.listChangeRequests(listing);
         assert.isDefined(provider.getChangeRequestSummary);
         const summary = yield* provider.getChangeRequestSummary(reference);
@@ -960,6 +997,7 @@ describe("review decisions", () => {
       Effect.gen(function* () {
         const graphqlFlags: Array<boolean | undefined> = [];
         let versionReads = 0;
+
         const providerReading = (
           supportsGraphqlList: Effect.Effect<
             boolean,
@@ -969,10 +1007,12 @@ describe("review decisions", () => {
           providerWith(() => Effect.die("a GraphQL page carries its own states"), {
             supportsGraphqlList: () => {
               versionReads += 1;
+
               return supportsGraphqlList;
             },
             listMergeRequests: (input) => {
               graphqlFlags.push(input.graphql);
+
               return Effect.succeed({
                 items: [item],
                 truncated: true,
@@ -984,6 +1024,7 @@ describe("review decisions", () => {
               });
             },
           });
+
         const listedWith = (
           supportsGraphqlList: Effect.Effect<
             boolean,
@@ -1010,6 +1051,7 @@ describe("review decisions", () => {
             }),
           ),
         );
+
         versionReads = 0;
         yield* unreadable.listChangeRequests(listing);
         yield* unreadable.listChangeRequests(listing);

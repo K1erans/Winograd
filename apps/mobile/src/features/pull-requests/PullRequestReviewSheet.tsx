@@ -25,6 +25,7 @@ import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
 import { m as resolveMessage } from "../../i18n/messages";
+import { Predicate } from "effect";
 
 function useActionSubmission(params: PullRequestParams) {
   const navigation = useNavigation();
@@ -34,19 +35,23 @@ function useActionSubmission(params: PullRequestParams) {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
   const submit = async (operation: () => Promise<void>) => {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
     setError(null);
+
     const result = await settlePromise(async () => {
       await operation();
       refreshDetail();
       refreshActivity();
       navigation.goBack();
     });
+
     pending.current = false;
     setBusy(false);
+
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       setError(
@@ -56,6 +61,7 @@ function useActionSubmission(params: PullRequestParams) {
       );
     }
   };
+
   return { busy, error, submit };
 }
 
@@ -91,11 +97,13 @@ export function PullRequestReviewSheet({
   const navigation = useNavigation();
   const store = usePullRequestReviewDraft(params);
   const body = params.mode === "review" ? store.draft.summary : store.draft.comment;
+
   const setBody = (body: string) =>
     store.update((draft) => ({
       ...draft,
       ...(params.mode === "review" ? { summary: body } : { comment: body }),
     }));
+
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
     projectId: params.projectId,
@@ -103,6 +111,7 @@ export function PullRequestReviewSheet({
     onChangeValue: setBody,
     support: result.data?.capabilities ?? null,
   });
+
   const reviewedHeadSha = params.reviewedHeadSha ?? result.data?.headSha;
   const stale = store.draft.comments.some((comment) => comment.headSha !== result.data?.headSha);
   const [requestedVerdict, setRequestedVerdict] = useState<PullRequestReviewVerdict>("comment");
@@ -110,11 +119,13 @@ export function PullRequestReviewSheet({
   const verdict = offered.find((option) => option.value === requestedVerdict) ?? offered[0];
   const reviewing = params.mode === "review";
   const canSubmitComments = !store.draft.comments.length || permissions.canInlineComment;
+
   // Forgejo requires a summary when requesting changes, even with inline comments.
   const summaryRequired =
     verdict !== undefined && result.data
       ? sourceControlClients.get(result.data.provider).reviewSummaryRequired(verdict.value)
       : false;
+
   const canSubmit =
     store.ready &&
     (!reviewing || (!stale && canSubmitComments)) &&
@@ -126,27 +137,39 @@ export function PullRequestReviewSheet({
             body.trim().length > 0 ||
             store.draft.comments.length > 0)
       : permissions.canComment && body.trim().length > 0);
+
   const perform = () =>
     submission.submit(async () => {
       if (!canSubmit)
         throw new Error(gt("Add your feedback and check your permissions before submitting."));
       const submitted = store.draft;
+
       const response =
         reviewing && verdict
           ? await review({
               ...target,
-              input: {
-                ...target.input,
-                ...(reviewedHeadSha ? { expectedHeadSha: reviewedHeadSha } : {}),
-                verdict: verdict.value,
-                body,
-                comments: submitted.comments.map(
-                  ({ id: _id, headSha: _sha, code: _code, ...comment }) => comment,
-                ),
-              },
+              input: reviewedHeadSha
+                ? {
+                    ...target.input,
+                    expectedHeadSha: reviewedHeadSha,
+                    verdict: verdict.value,
+                    body,
+                    comments: submitted.comments.map(
+                      ({ id: _id, headSha: _sha, code: _code, ...comment }) => comment,
+                    ),
+                  }
+                : {
+                    ...target.input,
+                    verdict: verdict.value,
+                    body,
+                    comments: submitted.comments.map(
+                      ({ id: _id, headSha: _sha, code: _code, ...comment }) => comment,
+                    ),
+                  },
             })
           : await comment({ ...target, input: { ...target.input, body } });
-      if (response._tag === "Failure") throw squashAtomCommandFailure(response);
+
+      if (Predicate.isTagged(response, "Failure")) throw squashAtomCommandFailure(response);
       store.update((current) =>
         reviewing
           ? clearSubmittedReview(current, submitted)
@@ -154,6 +177,7 @@ export function PullRequestReviewSheet({
       );
       await store.flush();
     });
+
   return (
     <SheetContent
       title={reviewing ? gt("Submit review") : gt("Add comment")}
@@ -236,6 +260,7 @@ export function PullRequestReviewSheet({
               disabled={submission.busy}
               onPress={() => {
                 const outdated = draft.headSha !== result.data?.headSha;
+
                 if (outdated)
                   navigation.dispatch(
                     StackActions.replace("PullRequestFile", {

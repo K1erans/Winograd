@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   ProjectId,
   ThreadId,
+  type ScopedProjectRef,
   type ScopedThreadRef,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -14,7 +15,7 @@ const SCRATCH_ROOT = "/home/user/.t3/scratch";
 const state = vi.hoisted(() => ({
   workspaceRoot: "",
   folder: "",
-  pullRequests: [] as unknown[],
+  pullRequests: new Array<ThreadPullRequestLink>(),
   configLoaded: true,
 }));
 
@@ -28,24 +29,35 @@ const t3File = vi.hoisted(() => ({
 vi.mock(import("~/components/files/projectFilesQueryState"), async (importOriginal) => {
   const actual = await importOriginal();
   const { useSyncExternalStore } = await import("react");
+
+  // SAFETY: the mock returns every field of the query view the panel reads.
   return {
     ...actual,
-    useProjectFileQuery: ((_environmentId: unknown, _cwd: string, relativePath: string | null) => {
+    useProjectFileQuery: ((
+      _environmentId: EnvironmentId,
+      _cwd: string,
+      relativePath: string | null,
+    ) => {
       const contents = useSyncExternalStore(
         (listener) => {
           t3File.listeners.add(listener);
+
           return () => t3File.listeners.delete(listener);
         },
         () => t3File.cached,
       );
+
       const refresh = () => {
         t3File.cached = t3File.disk;
+
         for (const listener of t3File.listeners) listener();
       };
+
       const data =
         relativePath === "t3.json" && contents !== ""
           ? { relativePath, contents, byteLength: contents.length, truncated: false }
           : null;
+
       return {
         data,
         error: null,
@@ -59,9 +71,10 @@ vi.mock(import("~/components/files/projectFilesQueryState"), async (importOrigin
   };
 });
 
+// SAFETY: each mock returns the fields of the hook result the panel reads.
 vi.mock(import("~/state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useProject: ((ref: unknown) =>
+  useProject: ((ref: ScopedProjectRef | null) =>
     ref === null
       ? null
       : {
@@ -72,7 +85,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
           scripts: [],
         }) as never,
   useProjects: (() => []) as never,
-  useQuietThreadShell: ((ref: unknown) =>
+  useQuietThreadShell: ((ref: ScopedThreadRef | null) =>
     ref === null
       ? null
       : {
@@ -98,9 +111,11 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
         : [],
     )) as never,
 }));
+
 // Neither folder is a repository, which is what the server reports for both.
 vi.mock(import("~/state/vcs"), async (importOriginal) => {
   const actual = await importOriginal();
+
   const notARepo = Atom.make(
     AsyncResult.success({
       isRepo: false,
@@ -116,6 +131,8 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
       pr: null,
     }),
   );
+
+  // SAFETY: the panel reads the status atom only through useAtomValue.
   return {
     ...actual,
     vcsEnvironment: { ...actual.vcsEnvironment, status: (() => notARepo) as never },
@@ -133,8 +150,10 @@ const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
   threadId: ThreadId.make("thread"),
 };
+
 const container = { width: 1200, height: 800 };
 const placement = { x: 908, y: 0, right: 12, width: 280, height: 400 } as const;
+
 const linkedPullRequest: ThreadPullRequestLink = {
   host: "github.com",
   repository: "pingdotgg/t3code",
@@ -159,6 +178,7 @@ function setup(input: {
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
   const anchor = document.createElement("div");
   document.body.append(anchor);
+
   return {
     anchor: { current: anchor },
     handle: PopoverCreateHandle(),
@@ -187,7 +207,11 @@ function Panel({
   withScripts?: boolean;
 }) {
   const noop = () => {};
+
+  // SAFETY: the panel only awaits script results, never reads them.
   const scriptResult = async () => ({ ok: true }) as never;
+
+  // SAFETY: the panel only forwards usage to the composer, which these tests do not render.
   return (
     <ChatCanvasContext
       value={{
@@ -246,6 +270,7 @@ it("offers no git controls in a No project thread, but shows its linked pull req
     folder: `${SCRATCH_ROOT}/thread`,
     pullRequests: [linkedPullRequest],
   });
+
   await using _screen = await render(<Panel fixture={fixture} />);
   await expect.element(page.getByText("#27513")).toBeVisible();
   await expect
@@ -262,9 +287,11 @@ it("shows Current checkout where no worktree can come from, even when New worktr
 
 it("offers only machines where no worktree can come from and several machines exist", async () => {
   using fixture = setup({ workspaceRoot: SCRATCH_ROOT, folder: SCRATCH_ROOT });
+
   await using _screen = await render(
     <Panel fixture={fixture} draftEnvMode="worktree" onMachines />,
   );
+
   await page.getByRole("button", { name: "Run context: This Mac, Current checkout" }).click();
   await expect.element(page.getByText("Run on")).toBeVisible();
   await expect.element(page.getByText("New worktree")).not.toBeInTheDocument();
@@ -276,6 +303,7 @@ it("shows a linked pull request in a folder that is not a git repository", async
     folder: "/work/plain",
     pullRequests: [linkedPullRequest],
   });
+
   await using _screen = await render(<Panel fixture={fixture} />);
   await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
   await expect.element(page.getByText("#27513")).toBeVisible();
@@ -288,6 +316,7 @@ it("offers no Initialize Git before the server config says where No project live
     folder: `${SCRATCH_ROOT}/thread`,
     configLoaded: false,
   });
+
   await using _screen = await render(<Panel fixture={fixture} />);
   await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
   await expect
@@ -297,8 +326,10 @@ it("offers no Initialize Git before the server config says where No project live
 
 it("lists the t3.json actions on disk when the actions menu opens again after the file changed", async () => {
   using fixture = setup({ workspaceRoot: "/work/plain", folder: "/work/plain" });
+
   const t3Json = (name: string) =>
     JSON.stringify({ scripts: [{ name, command: `npm run dev -- --port ${name.slice(-4)}` }] });
+
   t3File.disk = t3Json("Dev 4100");
   t3File.cached = t3File.disk;
   await using _screen = await render(<Panel fixture={fixture} withScripts />);

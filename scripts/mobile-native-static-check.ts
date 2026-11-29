@@ -74,6 +74,7 @@ export class NativeStaticCheckMissingToolError extends Schema.TaggedError<Native
   override get message(): string {
     const names = this.commands.join(" and ");
     const verb = this.commands.length === 1 ? "is" : "are";
+
     return `${names} ${verb} not installed; cannot run Kotlin static analysis. Install via \`brew bundle install --file apps/mobile/Brewfile\` or put the JVM tools on PATH.`;
   }
 }
@@ -94,6 +95,7 @@ const tools = [
 ] as const satisfies ReadonlyArray<NativeStaticTool>;
 
 const sourceExtensions = new Set([".swift", ".kt", ".kts"]);
+
 const excludedDirectories = new Set([
   ".expo",
   ".git",
@@ -104,9 +106,11 @@ const excludedDirectories = new Set([
   "Pods",
   "Vendor",
 ]);
+
 const generatedNativeProjectDirectories = new Set(["android", "ios"]);
 
 const mobileAppRootUrl = new URL("../apps/mobile", import.meta.url);
+
 const appRoot = Effect.service(Path.Path).pipe(
   Effect.flatMap((path) => path.fromFileUrl(mobileAppRootUrl)),
   Effect.mapError(
@@ -138,6 +142,7 @@ export const requireKotlinTools = Effect.fn("requireKotlinTools")(function* (ava
   readonly detekt: boolean;
 }) {
   const missing = kotlinToolCommands.filter((command) => !available[command]);
+
   if (missing.length > 0) {
     return yield* new NativeStaticCheckMissingToolError({ commands: missing });
   }
@@ -151,12 +156,14 @@ export const runCommand = Effect.fn("runCommand")(function* (
   yield* Console.log(`$ ${[command, ...args].join(" ")}`);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const spawnCommand = yield* resolveSpawnCommand(command, args);
+
   const processContext = {
     command,
     argumentCount: args.length,
     cwd,
     shell: spawnCommand.shell,
   } as const;
+
   const child = yield* spawner
     .spawn(
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
@@ -175,6 +182,7 @@ export const runCommand = Effect.fn("runCommand")(function* (
           }),
       ),
     );
+
   const exitCode = Number(
     yield* child.exitCode.pipe(
       Effect.mapError(
@@ -206,6 +214,7 @@ export const collectSources = Effect.fn("mobile-native-static-check.collectSourc
 > {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const entries = yield* fs.readDirectory(directory).pipe(
     Effect.mapError(
       (cause) =>
@@ -216,10 +225,12 @@ export const collectSources = Effect.fn("mobile-native-static-check.collectSourc
         }),
     ),
   );
+
   const sources: Array<string> = [];
 
   for (const entry of entries) {
     const entryPath = path.join(directory, entry);
+
     const stat = yield* fs.stat(entryPath).pipe(
       Effect.mapError(
         (cause) =>
@@ -256,10 +267,13 @@ const runNativeStaticChecks = Effect.fn("runNativeStaticChecks")(function* () {
   const root = yield* appRoot;
   const sources = yield* collectSources(root, root);
   const swiftSources = sources.filter((source) => path.extname(source) === ".swift");
+
   const kotlinSources = sources.filter((source) => {
     const extension = path.extname(source);
+
     return extension === ".kt" || extension === ".kts";
   });
+
   const availableTools = new Map<string, boolean>();
 
   for (const tool of tools) {

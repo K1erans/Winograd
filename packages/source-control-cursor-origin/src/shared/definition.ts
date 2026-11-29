@@ -20,11 +20,14 @@ const KIND = SourceControlProviderKind.make("cursor-origin");
 /** A cursor.com page names a repository on Origin's git host, which is what projects key under. */
 export function parseChangeRequestUrl(url: URL): ParsedChangeRequestUrl | null {
   const hostname = url.hostname.toLowerCase();
+
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+
   if (hostname !== "cursor.com" && hostname !== "www.cursor.com") return null;
   const match = CHANGE_REQUEST_PATH.exec(url.pathname);
   const repository = match?.[1];
   const number = Number(match?.[2]);
+
   return repository && Number.isSafeInteger(number) && number > 0
     ? {
         host: CURSOR_ORIGIN_GIT_HOST,

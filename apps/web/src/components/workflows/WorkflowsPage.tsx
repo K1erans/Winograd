@@ -56,15 +56,19 @@ export function WorkflowsPage() {
   const connectedIds = useConnectedEnvironmentIds();
   const { environments } = useEnvironments();
   const workflowIds = useWorkflowEnvironmentIds();
+
   // Only servers with workflows on in Labs can be picked; a connected one with them off says so.
   const connected = environments.filter((environment) =>
     workflowIds.includes(environment.environmentId),
   );
+
   const asked = search.env === undefined ? null : EnvironmentId.make(search.env);
+
   const turnedOff =
     asked === null
       ? workflowIds.length === 0 && connectedIds.length > 0
       : connectedIds.includes(asked) && !workflowIds.includes(asked);
+
   // An environment the address names is kept while it is away: its run and file mean nothing on
   // another server.
   const environmentId =
@@ -75,33 +79,43 @@ export function WorkflowsPage() {
           ?.environmentId ??
         connected[0]?.environmentId ??
         null);
+
   const select = (next: WorkflowsSearch) =>
     void navigate({ to: "/workflows", search: next, replace: true });
+
   // A level of the page, which the browser's Back should step out of again.
   const go = (next: WorkflowsSearch) => void navigate({ to: "/workflows", search: next });
   // Opening a run or file pins the environment it is on, so the same address never means another.
   const pinned = environmentId ?? search.env;
   const env = pinned === undefined ? {} : { env: pinned };
+
   const away =
     asked !== null && environmentId === null && !turnedOff
       ? (environments.find((environment) => environment.environmentId === asked)?.label ?? asked)
       : null;
+
   const run = search.run === undefined ? {} : { run: search.run };
   const editing = search.definitions === true || search.file !== undefined;
+
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
     environmentId ?? (search.file === undefined || turnedOff ? null : asked);
+
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
+
   const definitions = useEnvironmentQuery(
     fileEnvironmentId === null || search.file === undefined
       ? null
       : serverEnvironment.workflowDefinition({ environmentId: fileEnvironmentId, input: {} }),
   );
+
   const fileMenu = useFileContextMenu(fileEnvironmentId);
+
   /** What a right click on the open file's name offers: its path, and the editors on that machine. */
   const showFileMenu = (event: MouseEvent) => {
     const api = readLocalApi();
     const directory = definitions.data?.directory;
+
     if (api === undefined || directory === undefined || search.file === undefined) return;
     event.preventDefault();
     const path = `${directory}/${search.file}`;
@@ -113,13 +127,22 @@ export function WorkflowsPage() {
       })
       .then((picked) => {
         if (picked === null) return;
+
         if (picked === COPY_PATH) return void navigator.clipboard.writeText(path);
+
+        // SAFETY: besides COPY_PATH, handled above, the menu only holds buildItems' action ids.
         return fileMenu.activate(picked as FileContextMenuAction, target);
       });
   };
+
   // The run stays in the address, so the breadcrumb back to the runs reopens it.
   const openDefinitions = (file: string | null) =>
-    go({ ...env, ...run, definitions: true, ...(file === null ? {} : { file }) });
+    go(
+      file === null
+        ? { ...env, ...run, definitions: true }
+        : { ...env, ...run, definitions: true, file },
+    );
+
   // What is open beside the run, which belongs to the run: picking another one closes it.
   const pane: WorkflowPaneState =
     environmentId === null || editing || search.pane === undefined
@@ -127,8 +150,10 @@ export function WorkflowsPage() {
       : search.tab === undefined
         ? { pane: search.pane }
         : { pane: search.pane, tab: search.tab };
+
   const paneOpen = pane.pane !== undefined;
   const shownTab = activeWorkflowPaneTab(pane);
+
   // Opening something pins the run it is from, so the address keeps naming the run it belongs to.
   // A tab of another run's starts a pane of that run's own.
   const togglePane = (runId: string, tab: Parameters<typeof toggleWorkflowPaneTab>[1]) =>
@@ -302,12 +327,14 @@ export function WorkflowsPage() {
               selectedRunId={search.run ?? null}
               paneOpen={paneOpen}
               shownTab={shownTab}
-              onSelect={(runId) => select({ ...env, ...(runId === null ? {} : { run: runId }) })}
+              onSelect={(runId) => select(runId === null ? { ...env } : { ...env, run: runId })}
               onOpenThread={(runId, thread) =>
-                togglePane(runId, {
-                  thread: thread.threadId,
-                  ...(thread.environmentId === null ? {} : { env: thread.environmentId }),
-                })
+                togglePane(
+                  runId,
+                  thread.environmentId === null
+                    ? { thread: thread.threadId }
+                    : { thread: thread.threadId, env: thread.environmentId },
+                )
               }
               onOpenReference={(runId, reference: WorkflowRunSubject) => {
                 // A thread opens as an agent's does, as its transcript.

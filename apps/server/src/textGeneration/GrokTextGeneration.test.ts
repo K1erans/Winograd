@@ -19,6 +19,7 @@ import * as ServerConfig from "../config.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import { makeGrokTextGeneration } from "@t3tools/provider-grok/testing";
 import { execScriptSource, writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+
 const decodeGrokSettings = Schema.decodeSync(GrokSettings);
 
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
@@ -54,22 +55,26 @@ function withFakeAcpGrok<A, E, R>(
     const binaryPath = makeAcpGrokWrapper(tempDir, env);
     const config = decodeGrokSettings({ binaryPath });
     const textGeneration = yield* makeGrokTextGeneration(config);
+
     return yield* effectFn(textGeneration);
   }).pipe(Effect.scoped);
 }
 
-function readJsonRpcRequests(filePath: string): ReadonlyArray<{
+interface RecordedJsonRpcRequest {
   readonly id?: unknown;
   readonly method?: string;
-  readonly params?: Record<string, unknown>;
-}> {
+  readonly params?: Schema.JsonObject;
+}
+
+function readJsonRpcRequests(filePath: string): ReadonlyArray<RecordedJsonRpcRequest> {
   return NodeFS.readFileSync(filePath, "utf8")
     .trim()
     .split("\n")
     .filter((line) => line.length > 0)
     .map(
       (line) =>
-        JSON.parse(line) as { id?: unknown; method?: string; params?: Record<string, unknown> },
+        // SAFETY: the fake Grok agent logs each JSON-RPC request it receives as one JSON line.
+        JSON.parse(line) as RecordedJsonRpcRequest,
     );
 }
 
@@ -78,6 +83,7 @@ it.layer(layerGrokTextGenerationTest)("GrokTextGeneration", (it) => {
     const requestLogDir = NodeFS.mkdtempSync(
       NodePath.join(NodeOS.tmpdir(), "t3code-grok-text-log-"),
     );
+
     const requestLogPath = NodePath.join(requestLogDir, "requests.ndjson");
 
     return withFakeAcpGrok(
@@ -138,6 +144,7 @@ it.layer(layerGrokTextGenerationTest)("GrokTextGeneration", (it) => {
             message: "the lint job is red",
             modelSelection: createModelSelection(ProviderInstanceId.make("grok"), "grok-mock-alt"),
           });
+
           expect(generated.title).toBe("Investigate failing CI");
         }),
     ),

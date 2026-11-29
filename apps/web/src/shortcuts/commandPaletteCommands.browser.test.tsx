@@ -9,6 +9,7 @@ import {
   useCommandPaletteMount,
   useCommandPaletteStore,
 } from "../commandPaletteStore";
+import { CommandPaletteUiAction } from "../components/CommandPalette.logic";
 import { useThemeEditorStore } from "../components/settings/themeEditorStore";
 import { installCommandPaletteCommands } from "./commandPaletteCommands";
 
@@ -20,6 +21,7 @@ const keybindings = compileResolvedKeybindingsConfig([
 
 function MountedPalette() {
   useCommandPaletteMount();
+
   return null;
 }
 
@@ -62,6 +64,7 @@ describe("command palette shortcuts", () => {
       bubbles: true,
       cancelable: true,
     });
+
     document.body.dispatchEvent(repeatEvent);
     expect(repeatEvent.defaultPrevented).toBe(true);
     expect(useCommandPaletteStore.getState().open).toBe(true);
@@ -72,6 +75,7 @@ describe("command palette shortcuts", () => {
 
   it("keep a child search open on a composing Escape", async () => {
     setup();
+
     await using screen = await render(
       <>
         <MountedPalette />
@@ -79,11 +83,12 @@ describe("command palette shortcuts", () => {
       </>,
       { router: "/" },
     );
+
     using commands = new DisposableStack();
     commands.defer(
       installCommandPaletteCommands(screen.router!, { keybindings: () => keybindings }),
     );
-    dispatchCommandPalette({ _tag: "ToggleMode", mode: "files" });
+    dispatchCommandPalette(CommandPaletteUiAction.ToggleMode({ mode: "files" }));
     const input = page.getByRole("textbox", { name: "Search files" });
     await input.fill("にほん");
 
@@ -96,6 +101,7 @@ describe("command palette shortcuts", () => {
         bubbles: true,
         cancelable: true,
       });
+
       input.element().dispatchEvent(event);
       expect(event.defaultPrevented, JSON.stringify(composition)).toBe(false);
       expect(useCommandPaletteStore.getState()).toMatchObject({ open: true, mode: "files" });
@@ -109,12 +115,14 @@ describe("command palette shortcuts", () => {
       bubbles: true,
       cancelable: true,
     });
+
     input.element().dispatchEvent(escape);
     expect(escape.defaultPrevented).toBe(true);
   });
 
   it("keeps a child search open on a repeated Escape", async () => {
     setup();
+
     await using screen = await render(
       <>
         <MountedPalette />
@@ -122,11 +130,12 @@ describe("command palette shortcuts", () => {
       </>,
       { router: "/" },
     );
+
     using commands = new DisposableStack();
     commands.defer(
       installCommandPaletteCommands(screen.router!, { keybindings: () => keybindings }),
     );
-    dispatchCommandPalette({ _tag: "ToggleMode", mode: "files" });
+    dispatchCommandPalette(CommandPaletteUiAction.ToggleMode({ mode: "files" }));
     const input = page.getByRole("textbox", { name: "Search files" });
     await input.click();
 
@@ -137,6 +146,7 @@ describe("command palette shortcuts", () => {
       bubbles: true,
       cancelable: true,
     });
+
     input.element().dispatchEvent(repeatEscape);
     expect(repeatEscape.defaultPrevented).toBe(true);
     expect(useCommandPaletteStore.getState()).toMatchObject({ open: true, mode: "files" });
@@ -148,6 +158,7 @@ describe("command palette shortcuts", () => {
       bubbles: true,
       cancelable: true,
     });
+
     input.element().dispatchEvent(freshEscape);
     expect(freshEscape.defaultPrevented).toBe(true);
     expect(useCommandPaletteStore.getState()).toMatchObject({ open: true, mode: "command" });
@@ -173,9 +184,11 @@ describe("command palette shortcuts", () => {
         bubbles: true,
         cancelable: true,
       });
+
       document.body.dispatchEvent(event);
       expect(event.defaultPrevented, keys.key).toBe(true);
     }
+
     expect(useThemeEditorStore.getState().session).toBeNull();
     expect(navigate).not.toHaveBeenCalled();
   });

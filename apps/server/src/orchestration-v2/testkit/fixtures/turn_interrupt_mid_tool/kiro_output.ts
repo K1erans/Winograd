@@ -9,6 +9,8 @@ import {
   assertUserMessagesInclude,
   projectionFor,
   TURN_INTERRUPT_MID_TOOL_PROMPT,
+  field,
+  replayFrame,
 } from "../shared.ts";
 import { kiroFailedAfterCancel } from "../kiro_subagent_interrupt/output.ts";
 
@@ -17,13 +19,13 @@ function kiroRunningBeforeCancel(transcript: ProviderReplayTranscript): Set<stri
   const cancelIndex = transcript.entries.findIndex(
     (entry) => entry.type === "expect_outbound" && entry.label === "notification:session/cancel",
   );
+
   return new Set(
     transcript.entries.slice(0, Math.max(cancelIndex, 0)).flatMap((entry) => {
       if (entry.type !== "emit_inbound") return [];
-      const update = Reflect.get(Object(Reflect.get(Object(entry.frame), "params")), "update");
-      return Reflect.get(Object(update), "status") === "in_progress"
-        ? [String(Reflect.get(Object(update), "toolCallId"))]
-        : [];
+      const update = field(field(replayFrame(entry), "params"), "update");
+
+      return field(update, "status") === "in_progress" ? [String(field(update, "toolCallId"))] : [];
     }),
   );
 }

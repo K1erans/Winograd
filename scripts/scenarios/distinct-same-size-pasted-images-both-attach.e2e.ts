@@ -6,6 +6,7 @@ import { test, WEB } from "./t3.ts";
 // Two 1x1 PNGs, one red and one blue, that encode to the same number of bytes.
 const RED_PIXEL =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AP8AAAMBAQCNHeWCAAAAAElFTkSuQmCC";
+
 const BLUE_PIXEL =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAAA/wEDAQB8wnTbAAAAAElFTkSuQmCC";
 
@@ -16,7 +17,9 @@ const pastePng = (browser: Browser, base64: string) =>
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([bytes], "image.png", { type: "image/png" }));
     const editor = document.querySelector('[contenteditable="true"]');
+
     if (!editor) throw new Error("No composer editor to paste into");
+
     return editor.dispatchEvent(
       new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
     );

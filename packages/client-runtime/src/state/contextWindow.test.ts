@@ -23,6 +23,14 @@ const claudeWork = ProviderInstanceId.make("claude_work");
 const claudeOtherHome = ProviderInstanceId.make("claude_other_home");
 const codex = ProviderInstanceId.make("codex");
 const lastTurnAt = "2026-10-30T14:23:02.000Z";
+
+type Fixture<T> = T extends object ? { readonly [K in keyof T]?: Fixture<T[K]> } : T;
+
+function fixture<T>(value: Fixture<T>): T {
+  // SAFETY: fixtures set only the fields compactBeforeSendTokens reads; the rest stay unread.
+  return value as T;
+}
+
 const returnedAt = "2026-10-30T23:03:21.000Z";
 
 function sendInput(
@@ -46,21 +54,26 @@ function sendInput(
   } = {},
 ) {
   const source = overrides.source ?? claude;
+
   const sourceSelection = {
     instanceId: source,
     model: source === codex ? "gpt-5.4" : "claude-opus-4-6",
   };
-  const providers = [
-    { instanceId: claude, driver: "claudeAgent", groupKey: "claude:~/.claude" },
-    { instanceId: claudeWork, driver: "claudeAgent", groupKey: "claude:~/.claude" },
-    { instanceId: claudeOtherHome, driver: "claudeAgent", groupKey: "claude:~/.claude-other" },
-    { instanceId: codex, driver: "codex", groupKey: "codex:~/.codex" },
-  ].map(({ instanceId, driver, groupKey }) => ({
-    instanceId,
-    driver: ProviderDriverKind.make(driver),
-    continuation: { groupKey },
-    slashCommands: (overrides.slashCommands ?? ["compact"]).map((name) => ({ name })),
-  })) as unknown as ReadonlyArray<ServerProvider>;
+
+  const providers = fixture<ReadonlyArray<ServerProvider>>(
+    [
+      { instanceId: claude, driver: "claudeAgent", groupKey: "claude:~/.claude" },
+      { instanceId: claudeWork, driver: "claudeAgent", groupKey: "claude:~/.claude" },
+      { instanceId: claudeOtherHome, driver: "claudeAgent", groupKey: "claude:~/.claude-other" },
+      { instanceId: codex, driver: "codex", groupKey: "codex:~/.codex" },
+    ].map(({ instanceId, driver, groupKey }) => ({
+      instanceId,
+      driver: ProviderDriverKind.make(driver),
+      continuation: { groupKey },
+      slashCommands: (overrides.slashCommands ?? ["compact"]).map((name) => ({ name })),
+    })),
+  );
+
   const providerThread = (id: string) => ({
     id: ProviderThreadId.make(id),
     driver: providers.find((provider) => provider.instanceId === source)!.driver,
@@ -68,20 +81,22 @@ function sendInput(
     contextUsage: null,
     updatedAt: DateTime.makeUnsafe(lastTurnAt),
   });
+
   const visibleTurnItems =
     overrides.promptOutsideWindow === true
-      ? [{ item: { type: "assistant_message", text: "Build fixed" } }]
+      ? [{ item: { type: "assistant_message" as const, text: "Build fixed" } }]
       : [
           {
             item: {
-              type: "user_message",
+              type: "user_message" as const,
               runId: RunId.make("run-1"),
               text: overrides.onlyCompactMessages === true ? "/compact" : "Fix the build",
               attachments: [],
             },
           },
         ];
-  const projection = {
+
+  const projection = fixture<ThreadStructure>({
     ...v2Projection,
     thread: {
       ...v2Projection.thread,
@@ -100,13 +115,14 @@ function sendInput(
             ? "provider-thread-earlier"
             : "provider-thread-current",
         ),
-        tokenUsage: {
-          usedTokens: overrides.usedTokens ?? 293_611,
-          updatedAt: lastTurnAt,
-          ...(overrides.promptCacheTtlMs === undefined
-            ? {}
-            : { promptCacheTtlMs: overrides.promptCacheTtlMs }),
-        },
+        tokenUsage:
+          overrides.promptCacheTtlMs === undefined
+            ? { usedTokens: overrides.usedTokens ?? 293_611, updatedAt: lastTurnAt }
+            : {
+                usedTokens: overrides.usedTokens ?? 293_611,
+                updatedAt: lastTurnAt,
+                promptCacheTtlMs: overrides.promptCacheTtlMs,
+              },
       },
     ],
     runs: [
@@ -120,15 +136,22 @@ function sendInput(
         contextHandoffId: null,
       },
       ...(overrides.heldQueue === true
-        ? [{ id: RunId.make("queued-run"), status: "queued", queueHeld: true, startedAt: null }]
+        ? [
+            {
+              id: RunId.make("queued-run"),
+              status: "queued" as const,
+              queueHeld: true,
+              startedAt: null,
+            },
+          ]
         : []),
     ],
     runtimeRequests: [
       ...(overrides.dismissed === true
         ? [
             {
-              kind: "user_input",
-              status: "resolved",
+              kind: "user_input" as const,
+              status: "resolved" as const,
               answers: {
                 [formatClaudeResumeCompactionQuestion({
                   ageMinutes: 90,
@@ -138,10 +161,13 @@ function sendInput(
             },
           ]
         : []),
-      ...(overrides.pendingRequest === true ? [{ kind: "approval", status: "pending" }] : []),
+      ...(overrides.pendingRequest === true
+        ? [{ kind: "permission" as const, status: "pending" as const }]
+        : []),
     ],
     visibleTurnItems,
-  } as unknown as ThreadStructure;
+  });
+
   if (overrides.unstartedFork === true) {
     Object.assign(projection, {
       thread: {
@@ -165,9 +191,12 @@ function sendInput(
       ],
     });
   }
+
   const selected = overrides.selected ?? claude;
+
   return {
     projection,
+    // SAFETY: partial turn items; only their type, run, text and attachments are read.
     visibleTurnItems: visibleTurnItems as never,
     selection: {
       instanceId: selected,
@@ -257,6 +286,7 @@ describe("compactBeforeSendTokens", () => {
     { name: "with no conversation but /compact", onlyCompactMessages: true, expected: false },
     { name: "for a typed /compact", text: "/compact keep the plan", expected: false },
   ] as const)("$name", ({ name: _name, expected, ...overrides }) => {
+    // SAFETY: every row's remaining fields are sendInput overrides, just narrowed by `as const`.
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
       expected ? 293_611 : null,
     );

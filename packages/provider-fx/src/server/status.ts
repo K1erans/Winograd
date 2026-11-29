@@ -46,6 +46,7 @@ const fxPresentation = (fullAccess: boolean) => ({
     ? [...FX_SUPPORTED_RUNTIME_MODES, "full-access" as const]
     : FX_SUPPORTED_RUNTIME_MODES,
 });
+
 const FX_MODEL_CAPABILITIES = createModelCapabilities({
   optionDescriptors: [FX_EFFORT_OPTION_DESCRIPTOR],
 });
@@ -119,20 +120,22 @@ const snapshot = (
   defaultModel?: string,
   backends: ReadonlyArray<FxBackendProbe> = [],
   fullAccess = false,
-): ServerProviderDraft => ({
-  ...buildServerProvider({
+): ServerProviderDraft => {
+  const base = buildServerProvider({
     driver: FX_DRIVER_KIND,
     presentation: fxPresentation(fullAccess),
     enabled: settings.enabled,
     checkedAt,
     models: fxModels(settings, defaultModel, backends),
     probe,
-  }),
-  ...(backends.length > 0 ? { subProviders: fxSubProviders(backends) } : {}),
+  });
+
   // Every `fx acp` session is saved under `~/.fx` and ACP has no session
   // delete, so a throwaway text-generation session would stay on disk.
-  supportsTextGeneration: false,
-});
+  return backends.length > 0
+    ? { ...base, subProviders: fxSubProviders(backends), supportsTextGeneration: false }
+    : { ...base, supportsTextGeneration: false };
+};
 
 export const buildInitialFxProviderSnapshot = (
   settings: FxSettings,
@@ -157,13 +160,16 @@ const runFxCli = Effect.fn("runFxCli")(function* (
 ) {
   const command = settings.binaryPath || "fx";
   const spawnCommand = yield* resolveSpawnCommand(command, args, { env: environment });
+
   return yield* spawnAndCollect(
     command,
-    ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-      env: environment,
-      shell: spawnCommand.shell,
-      ...(cwd === undefined ? {} : { cwd }),
-    }),
+    ChildProcess.make(
+      spawnCommand.command,
+      spawnCommand.args,
+      cwd === undefined
+        ? { env: environment, shell: spawnCommand.shell }
+        : { env: environment, shell: spawnCommand.shell, cwd },
+    ),
   );
 });
 
@@ -196,21 +202,26 @@ const FxStatus = Schema.fromJsonString(
     modes: Schema.optional(Schema.Array(Schema.Struct({ id: Schema.String }))),
   }),
 );
+
 const decodeFxStatus = Schema.decodeUnknownOption(FxStatus);
 const FxModels = Schema.fromJsonString(Schema.Struct({ ids: Schema.Array(Schema.String) }));
 const decodeFxModels = Schema.decodeUnknownOption(FxModels);
+
 const FxProfileSettings = Schema.fromJsonString(
   Schema.Struct({
     providers: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   }),
 );
+
 const decodeFxProfileSettings = Schema.decodeUnknownOption(FxProfileSettings);
 
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
 
 function fxAuth(auth: string | undefined): ServerProviderAuth {
   const method = nonEmptyTrimmed(auth);
+
   if (method === undefined) return { status: "unknown" };
+
   return method === "missing"
     ? { status: "unauthenticated" }
     : { status: "authenticated", label: method };
@@ -218,7 +229,9 @@ function fxAuth(auth: string | undefined): ServerProviderAuth {
 
 const fxStatusBackend = (modelSource: string | undefined) => {
   const source = nonEmptyTrimmed(modelSource);
+
   if (source === undefined) return "gateway";
+
   return FX_BUILT_IN_BACKENDS.find((backend) => backend.name === source)?.id ?? source;
 };
 
@@ -231,12 +244,16 @@ const readFxConfiguredBackends = Effect.fn("readFxConfiguredBackends")(function*
   const fxHome = environment.FX_HOME?.trim();
   const home = environment.HOME?.trim();
   const profile = fxHome ? fxHome : home ? path.join(home, ".fx") : undefined;
+
   if (profile === undefined) return [];
   const fileSystem = yield* FileSystem.FileSystem;
+
   const text = yield* fileSystem
     .readFileString(path.join(profile, "settings.json"))
     .pipe(Effect.orElseSucceed(() => ""));
+
   const providers = Option.getOrUndefined(decodeFxProfileSettings(text))?.providers ?? {};
+
   // fx's own id rule; the built-in names are reserved.
   return Object.keys(providers).filter(
     (id) =>
@@ -256,17 +273,21 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
   backend: { readonly id: string; readonly name: string; readonly login?: string },
 ) {
   const env = { ...environment, FX_PROVIDER: backend.id, FX_MODEL: FX_DEFAULT_MODEL_SLUG };
+
   const status = Option.getOrUndefined(
     Option.flatMap(yield* readFxCli(settings, ["status", "--json"], env), decodeFxStatus),
   );
+
   const auth = fxAuth(status?.auth).status;
   const signedIn = auth === "unknown" ? undefined : auth === "authenticated";
+
   const models =
     signedIn === false
       ? undefined
       : Option.getOrUndefined(
           Option.flatMap(yield* readFxCli(settings, ["models", "--json"], env), decodeFxModels),
         )?.ids.flatMap((id) => nonEmptyTrimmed(id) ?? []);
+
   return {
     id: backend.id,
     name: backend.name,
@@ -292,6 +313,7 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
+
   if (!settings.enabled) {
     return snapshot(settings, checkedAt, {
       installed: false,
@@ -303,14 +325,17 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
   }
 
   const probeEnvironment = providerProbeEnvironment(environment);
+
   const versionResult = yield* runFxCli(settings, ["--version"], probeEnvironment).pipe(
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs("fx", VERSION_PROBE_TIMEOUT_MS, environment),
     ),
     Effect.result,
   );
+
   if (Result.isFailure(versionResult) || Option.isNone(versionResult.success)) {
     const missing = Result.isFailure(versionResult) && isCommandMissingCause(versionResult.failure);
+
     return snapshot(settings, checkedAt, {
       installed: !missing,
       version: null,
@@ -319,8 +344,10 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
       message: missing ? "fx is not installed or not on PATH." : "Failed to run `fx --version`.",
     });
   }
+
   const versionOutput = versionResult.success.value;
   const version = parseCliVersionResult(versionOutput);
+
   if (versionOutput.code !== 0) {
     return snapshot(settings, checkedAt, {
       installed: true,
@@ -337,6 +364,7 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
       decodeFxStatus,
     ),
   );
+
   const backends = yield* Effect.forEach(
     [
       ...FX_BUILT_IN_BACKENDS,
@@ -345,20 +373,27 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
     (backend) => probeFxBackend(settings, probeEnvironment, backend),
     { concurrency: "unbounded" },
   );
+
   const defaultModel = nonEmptyTrimmed(status?.model);
+
   const defaultBackend = backends.find(
     (backend) => backend.id === fxStatusBackend(status?.model_source),
   );
+
   // A ready snapshot replaces the model list, so every backend that may be signed in must have listed.
   const listed = backends.filter((backend) => backend.signedIn !== false);
+
   const listingFailed =
     listed.length === 0 || listed.some((backend) => backend.models === undefined);
+
   const signedIn = backends.find((backend) => backend.signedIn === true);
   const statusAuth = fxAuth(status?.auth);
+
   const auth: ServerProviderAuth =
     statusAuth.status !== "authenticated" && signedIn !== undefined
       ? { status: "authenticated", label: signedIn.name }
       : statusAuth;
+
   const probe =
     auth.status === "unauthenticated"
       ? { status: "error" as const, message: "Run `fx login` to sign in." }
@@ -379,6 +414,7 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
                   "fx is installed but model listing failed. Model options may be incomplete.",
               }
             : { status: "ready" as const };
+
   return snapshot(
     settings,
     checkedAt,
@@ -404,7 +440,9 @@ export const readFxDefaultChoice = Effect.fn("readFxDefaultChoice")(function* (
       decodeFxStatus,
     ),
   );
+
   const model = nonEmptyTrimmed(status?.model);
+
   return model === undefined
     ? undefined
     : { backend: fxStatusBackend(status?.model_source), model };

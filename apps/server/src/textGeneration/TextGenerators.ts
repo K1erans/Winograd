@@ -49,6 +49,7 @@ interface CachedModels {
 /** The generator's name for messages: its label, else the host it reaches. */
 const generatorLabel = (config: TextGeneratorConfig) => {
   if (config.label) return config.label;
+
   try {
     return new URL(config.baseUrl).host;
   } catch {
@@ -62,6 +63,7 @@ export const make = Effect.gen(function* () {
   const secrets = yield* SecretResolver.SecretResolver;
   const http = yield* HttpClient.HttpClient;
   const modelCache = yield* Ref.make(new Map<ProviderInstanceId, CachedModels>());
+
   // Settings already drop saved generators under an allow-list; this stops unsaved ones too.
   const allowListed =
     settingsService.managedPolicy?.limits?.providers?.allowedDrivers !== undefined;
@@ -73,14 +75,17 @@ export const make = Effect.gen(function* () {
           new TextGeneratorRequestError({ detail: "Couldn't read this environment's settings." }),
       ),
     );
+
     return textGeneratorForSelection(settings, id);
   });
 
   const connect = Effect.fn("TextGenerators.connect")(function* (config: TextGeneratorConfig) {
     const label = generatorLabel(config);
+
     const apiKey = yield* requireSettingsSecret(secrets, config.apiKey).pipe(
       Effect.mapError((cause) => new TextGeneratorRequestError({ detail: cause.message, cause })),
     );
+
     return { baseUrl: config.baseUrl, apiKey, label } satisfies TextGeneratorConnection;
   });
 
@@ -89,6 +94,7 @@ export const make = Effect.gen(function* () {
     (request) => {
       const driver = TEXT_GENERATOR_DRIVERS[config.kind];
       const label = generatorLabel(config);
+
       return connect(config).pipe(
         Effect.flatMap((connection) =>
           driver.generate(connection, request.modelSelection.model, request.prompt),
@@ -108,8 +114,10 @@ export const make = Effect.gen(function* () {
 
   const runner = Effect.fn("TextGenerators.runner")(function* (id: ProviderInstanceId) {
     const config = yield* readConfig(id).pipe(Effect.orElseSucceed(() => undefined));
+
     if (config === undefined) return undefined;
     const label = generatorLabel(config);
+
     if (!config.enabled) {
       return ((request) =>
         Effect.fail(
@@ -119,6 +127,7 @@ export const make = Effect.gen(function* () {
           }),
         )) satisfies TextGenerationOperations.Runner;
     }
+
     return TextGenerationOperations.withoutInvestigation(label, runnerFor(config));
   });
 
@@ -129,7 +138,9 @@ export const make = Effect.gen(function* () {
           detail: "Your organization's provider policy turns off text generators.",
         });
       }
+
       const saved = yield* readConfig(input.id);
+
       const config =
         input.config === undefined
           ? saved
@@ -140,14 +151,17 @@ export const make = Effect.gen(function* () {
                 apiKey: saved?.baseUrl === input.config.baseUrl ? saved.apiKey : "",
               }
             : input.config;
+
       if (config === undefined) {
         return yield* new TextGeneratorRequestError({
           detail: "That text generator no longer exists.",
         });
       }
+
       // Checking unsaved settings, or testing, must reach the API rather than trust the cache.
       const fresh = input.config !== undefined || input.test === true;
       const cached = (yield* Ref.get(modelCache)).get(input.id);
+
       // Keyed on the whole config so a changed URL or key never serves another API's list.
       if (
         !fresh &&
@@ -157,30 +171,38 @@ export const make = Effect.gen(function* () {
       ) {
         return { models: cached.models };
       }
+
       const connection = yield* connect(config);
       const driver = TEXT_GENERATOR_DRIVERS[config.kind];
+
       const models = yield* driver
         .listModels(connection)
         .pipe(Effect.provideService(HttpClient.HttpClient, http));
+
       if (input.test === true) {
         // An explicit test sends one tiny request: some APIs list models without checking the key.
         const model =
           input.model ??
           (models.find((candidate) => /haiku|mini|flash|nano/i.test(candidate.id)) ?? models[0])
             ?.id;
+
         if (model === undefined) {
           return yield* new TextGeneratorRequestError({
             detail: `${connection.label} lists no models to test with.`,
           });
         }
+
         yield* driver
           .generate(connection, model, "Reply with OK.")
           .pipe(Effect.provideService(HttpClient.HttpClient, http));
+
         return { models, testedModel: model };
       }
+
       yield* Ref.update(modelCache, (current) =>
         new Map(current).set(input.id, { config, models }),
       );
+
       return { models };
     },
     Effect.mapError((error) => new TextGeneratorError({ detail: error.detail })),

@@ -23,6 +23,7 @@ it.each([
   },
 ])("$name", async ({ source, outputs, remainder }) => {
   const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-notebook-budget-"));
+
   try {
     const path = NodePath.join(folder, "output.ipynb");
     await NodeFSP.writeFile(

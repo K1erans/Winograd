@@ -11,12 +11,15 @@ test(
       "[release]:\n  https://example.com/current\n\n" +
       "Background for this release. ".repeat(180) +
       "\n\n## Appendix\n\n[release]: https://example.com/previous\n";
+
     const project = await t3.project("documentation", { "release.md": markdown });
+
     const thread = await t3.thread({
       project,
       title: "Release",
       messages: ['See :codex-file-citation{path="release.md"}'],
     });
+
     await t3.open(thread);
 
     await screen.getByRole("button", /^Agent See/).tap();

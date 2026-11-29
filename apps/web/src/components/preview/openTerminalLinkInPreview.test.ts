@@ -1,5 +1,7 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, type PreviewViewportSetting, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
 import { AsyncResult } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -36,16 +38,13 @@ vi.mock("~/browser/browserLinkTarget", () => ({
 }));
 
 const hydratedDefaults = {
-  viewport: { _tag: "fixed", width: 1280, height: 720 } as const,
+  viewport: Data.taggedEnum<PreviewViewportSetting>().freeform({ width: 1280, height: 720 }),
   profileId: "work",
   zoomFactor: 0.8,
   appearance: "dark",
 };
 
-const threadRef = {
-  environmentId: "local" as ScopedThreadRef["environmentId"],
-  threadId: "thread-1" as ScopedThreadRef["threadId"],
-};
+const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread-1"));
 
 beforeEach(() => {
   browserDefaultsMocks.resolve.mockReset();
@@ -76,6 +75,7 @@ describe("openTerminalLinkInPreview", () => {
 
   it("opens a server tab with the default zoom and appearance", async () => {
     vi.spyOn(previewRuntime, "previewRuntimeFor").mockReturnValue("server");
+
     const openPreview = vi.fn<OpenPreviewMutation>(async () =>
       AsyncResult.failure(Cause.interrupt()),
     );

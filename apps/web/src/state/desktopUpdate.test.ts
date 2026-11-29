@@ -32,6 +32,7 @@ describe("desktopUpdateStateAtom", () => {
   it("does not let a slower initial read overwrite a newer update event", async () => {
     let resolveInitial: ((state: DesktopUpdateState) => void) | undefined;
     let listener: ((state: DesktopUpdateState) => void) | undefined;
+
     const atom = createDesktopUpdateStateAtom(() => ({
       getUpdateState: () =>
         new Promise<DesktopUpdateState>((resolve) => {
@@ -39,9 +40,11 @@ describe("desktopUpdateStateAtom", () => {
         }),
       onUpdateState: (nextListener) => {
         listener = nextListener;
+
         return () => undefined;
       },
     }));
+
     const registry = AtomRegistry.make();
     registry.mount(atom);
 

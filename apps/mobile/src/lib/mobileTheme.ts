@@ -14,14 +14,20 @@ import {
   STANDARD_THEME_PREVIEW_COLORS,
   type ThemePreviewColors,
 } from "@t3tools/shared/themePreview";
+import { Predicate } from "effect";
 
 export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;
 export const MOBILE_THEME_IDS = [...SHARED_MOBILE_THEME_IDS, "material-you"] as const;
+
 export type MobileThemeId = SharedMobileThemeId | "material-you";
+
 export type MobileThemeAppearance = ThemeAppearance;
+
 export type MobileThemeMode = MobileThemeAppearance | "system";
+
 export type MobileThemeIds = Readonly<Record<MobileThemeAppearance, MobileThemeId>>;
 
+// SAFETY: BUILT_IN_THEMES holds exactly the themes named by BUILT_IN_THEME_IDS, a subset of MobileThemeId.
 export const MOBILE_THEME_OPTIONS: ReadonlyArray<{
   readonly id: MobileThemeId;
   readonly label: string;
@@ -32,24 +38,24 @@ export const MOBILE_THEME_OPTIONS: ReadonlyArray<{
 ];
 
 export type MobileThemeVariable = keyof ReturnType<typeof createMobileThemeVariables>;
+
 export type MobileThemeVariables = Readonly<Record<MobileThemeVariable, string>>;
 
-function normalizeMobileThemeId(value: unknown): MobileThemeId {
-  return typeof value === "string" && (MOBILE_THEME_IDS as readonly string[]).includes(value)
-    ? (value as MobileThemeId)
-    : DEFAULT_MOBILE_THEME_ID;
+function normalizeMobileThemeId(value: string | undefined): MobileThemeId {
+  return MOBILE_THEME_IDS.find((id) => id === value) ?? DEFAULT_MOBILE_THEME_ID;
 }
 
-export function normalizeMobileThemeMode(value: unknown): MobileThemeMode {
+export function normalizeMobileThemeMode(value: string | undefined): MobileThemeMode {
   return value === "light" || value === "dark" || value === "system" ? value : "system";
 }
 
 export function resolveMobileThemeIds(preferences: {
-  readonly themeId?: unknown;
-  readonly lightThemeId?: unknown;
-  readonly darkThemeId?: unknown;
+  readonly themeId?: string;
+  readonly lightThemeId?: string;
+  readonly darkThemeId?: string;
 }): MobileThemeIds {
   const legacyThemeId = normalizeMobileThemeId(preferences.themeId);
+
   return {
     light:
       preferences.lightThemeId === undefined
@@ -72,6 +78,7 @@ export function createMobileThemeSelectionPatch(
     light: selectedAppearance === "light" ? value : themeIds.light,
     dark: selectedAppearance === "dark" ? value : themeIds.dark,
   };
+
   return {
     lightThemeId: nextThemeIds.light,
     darkThemeId: nextThemeIds.dark,
@@ -91,6 +98,7 @@ const OKLCH_PATTERN = /^oklch\(\s*([\d.]+)\s+([\d.]+)\s+(-?[\d.]+)(?:\s*\/\s*([\
 
 function linearToSrgb(value: number): number {
   const converted = value <= 0.0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055;
+
   return Math.round(Math.min(1, Math.max(0, converted)) * 255);
 }
 
@@ -98,6 +106,7 @@ function oklabToLinearSrgb(lightness: number, a: number, b: number) {
   const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
   const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
   const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3;
+
   return [
     4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
     -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
@@ -107,12 +116,14 @@ function oklabToLinearSrgb(lightness: number, a: number, b: number) {
 
 function oklabToSrgb(lightness: number, a: number, b: number) {
   const [red, green, blue] = oklabToLinearSrgb(lightness, a, b);
+
   return [linearToSrgb(red), linearToSrgb(green), linearToSrgb(blue)] as const;
 }
 
 /** React Native does not accept OKLCH ColorValues, so palettes cross the app boundary as sRGB. */
 export function themeColorToNativeColor(value: string): string {
   const match = OKLCH_PATTERN.exec(value);
+
   if (!match) return value;
 
   const lightness = Number(match[1]);
@@ -127,6 +138,7 @@ export function themeColorToNativeColor(value: string): string {
 }
 
 export function nativeColors(colors: ThemeColors): ThemeColors {
+  // SAFETY: mapping every entry of a ThemeColors keeps exactly its role keys, each still a color string.
   return Object.fromEntries(
     Object.entries(colors).map(([role, color]) => [role, themeColorToNativeColor(color)]),
   ) as ThemeColors;
@@ -134,44 +146,56 @@ export function nativeColors(colors: ThemeColors): ThemeColors {
 
 function withAlpha(color: string, alpha: number): string {
   const hex = color.startsWith("#") ? color.slice(1) : "";
+
   if (hex.length !== 6) return color;
+
   const [red, green, blue] = [0, 2, 4].map((offset) =>
     Number.parseInt(hex.slice(offset, offset + 2), 16),
   );
+
   return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
 }
 
 function rgbChannels(color: string): readonly [number, number, number] | null {
   const match = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})(?:[\da-f]{2})?$/i.exec(color);
+
   if (!match) return null;
   const [, red = "0", green = "0", blue = "0"] = match;
+
   return [Number.parseInt(red, 16), Number.parseInt(green, 16), Number.parseInt(blue, 16)];
 }
 
 /** Native chips require opaque hex; flatten translucent roles. */
 export function flattenThemeColor(color: string, surface: string): string {
   const alphaHex = /^#([\da-f]{6})([\da-f]{2})$/i.exec(color);
+
   if (alphaHex) {
     const channels = rgbChannels(color)!;
+
     return flattenThemeColor(
       `rgba(${channels[0]}, ${channels[1]}, ${channels[2]}, ${Number.parseInt(alphaHex[2]!, 16) / 255})`,
       surface,
     );
   }
+
   const match = /^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+))?\s*\)$/i.exec(
     color.trim(),
   );
+
   if (!match) return color;
   const alpha = match[4] === undefined ? 1 : Number(match[4]);
   const behind = rgbChannels(surface) ?? [0, 0, 0];
+
   const channels = [match[1], match[2], match[3]].map((channel, index) =>
     Math.max(0, Math.min(255, Math.round(Number(channel) * alpha + behind[index]! * (1 - alpha)))),
   );
+
   return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
 function srgbToLinear(channel: number): number {
   const value = channel / 255;
+
   return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
 }
 
@@ -180,6 +204,7 @@ function srgbToOklab(channels: readonly [number, number, number]) {
   const l = Math.cbrt(0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue);
   const m = Math.cbrt(0.2119034982 * red + 0.6806995451 * green + 0.1073969566 * blue);
   const s = Math.cbrt(0.0883024619 * red + 0.2817188376 * green + 0.6299787005 * blue);
+
   return [
     0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
     1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
@@ -189,11 +214,13 @@ function srgbToOklab(channels: readonly [number, number, number]) {
 
 function relativeLuminance(channels: readonly [number, number, number]): number {
   const [red, green, blue] = channels.map(srgbToLinear);
+
   return 0.2126 * red! + 0.7152 * green! + 0.0722 * blue!;
 }
 
 export function isDarkThemeColor(color: string): boolean {
   const channels = rgbChannels(color);
+
   return channels !== null && relativeLuminance(channels) < 0.18;
 }
 
@@ -203,6 +230,7 @@ function contrastRatio(
 ): number {
   const firstLuminance = relativeLuminance(first);
   const secondLuminance = relativeLuminance(second);
+
   return (
     (Math.max(firstLuminance, secondLuminance) + 0.05) /
     (Math.min(firstLuminance, secondLuminance) + 0.05)
@@ -212,6 +240,7 @@ function contrastRatio(
 export function themeColorContrastRatio(first: string, second: string): number {
   const firstChannels = rgbChannels(first);
   const secondChannels = rgbChannels(second);
+
   return firstChannels && secondChannels ? contrastRatio(firstChannels, secondChannels) : 1;
 }
 
@@ -221,11 +250,14 @@ export function themeColorWithContrast(
   minimum = 4.5,
 ): string {
   const accentChannels = rgbChannels(accent);
-  const surfaceChannels = (typeof surface === "string" ? [surface] : surface)
+
+  const surfaceChannels = (Predicate.isString(surface) ? [surface] : surface)
     .map(rgbChannels)
     .filter((channels) => channels !== null);
+
   const minimumContrast = (channels: readonly [number, number, number]) =>
     Math.min(...surfaceChannels.map((surface) => contrastRatio(channels, surface)));
+
   if (
     !accentChannels ||
     surfaceChannels.length === 0 ||
@@ -240,13 +272,16 @@ export function themeColorWithContrast(
   let readable: readonly [number, number, number] = target;
   let lowerAmount = 0;
   let upperAmount = 1;
+
   for (let index = 0; index < 12; index += 1) {
     const amount = (lowerAmount + upperAmount) / 2;
+
     const candidate: readonly [number, number, number] = [
       Math.round(accentChannels[0] + (target[0] - accentChannels[0]) * amount),
       Math.round(accentChannels[1] + (target[1] - accentChannels[1]) * amount),
       Math.round(accentChannels[2] + (target[2] - accentChannels[2]) * amount),
     ];
+
     if (minimumContrast(candidate) >= minimum) {
       readable = candidate;
       upperAmount = amount;
@@ -254,6 +289,7 @@ export function themeColorWithContrast(
       lowerAmount = amount;
     }
   }
+
   return `#${readable.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
@@ -268,9 +304,16 @@ export function themeAccentWithContrast(
   minimum = 4.5,
 ): string {
   const accentChannels = rgbChannels(accent);
-  const surfaceChannels = surfaces.map(rgbChannels).filter((channels) => channels !== null);
+
+  const surfaceChannels = surfaces.flatMap((surface) => {
+    const channels = rgbChannels(surface);
+
+    return channels === null ? [] : [channels];
+  });
+
   const minimumContrast = (channels: readonly [number, number, number]) =>
     Math.min(...surfaceChannels.map((surface) => contrastRatio(channels, surface)));
+
   if (
     !accentChannels ||
     surfaceChannels.length === 0 ||
@@ -281,14 +324,18 @@ export function themeAccentWithContrast(
 
   const [lightness, a, b] = srgbToOklab(accentChannels);
   const hue = Math.atan2(b, a);
+
   const inGamut = (channels: ReadonlyArray<number>) =>
     channels.every((channel) => channel >= -1e-4 && channel <= 1 + 1e-4);
+
   const mostVivid = (stepLightness: number) => {
     let chroma = 0;
     let lower = 0;
     let upper = Math.max(Math.hypot(a, b), 0.2);
+
     for (let index = 0; index < 20; index += 1) {
       const candidate = (lower + upper) / 2;
+
       if (
         inGamut(
           oklabToLinearSrgb(stepLightness, candidate * Math.cos(hue), candidate * Math.sin(hue)),
@@ -300,26 +347,33 @@ export function themeAccentWithContrast(
         upper = candidate;
       }
     }
+
     return oklabToSrgb(stepLightness, chroma * Math.cos(hue), chroma * Math.sin(hue));
   };
 
   const lighten = minimumContrast([255, 255, 255]) >= minimumContrast([0, 0, 0]);
   const step = lighten ? 0.002 : -0.002;
+
   for (let next = lightness; lighten ? next <= 1 : next >= 0; next += step) {
     const candidate = mostVivid(next);
+
     if (minimumContrast(candidate) >= minimum) {
       return `#${candidate.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
     }
   }
+
   return lighten ? "#ffffff" : "#000000";
 }
 
 export function themeColorWithAlpha(color: string, alpha: number): string {
   const channels = rgbChannels(color);
+
   if (channels) {
     return `rgba(${channels[0]}, ${channels[1]}, ${channels[2]}, ${alpha})`;
   }
+
   const rgb = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/.exec(color);
+
   return rgb ? `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, ${alpha})` : color;
 }
 
@@ -331,6 +385,7 @@ export function createMobileThemeVariables(
 ) {
   const c = nativeColors(colors);
   const groupedCard = themeColorToNativeColor(groupedCardColor);
+
   const textSurfaces = [
     c.canvas,
     c.surface,
@@ -340,6 +395,7 @@ export function createMobileThemeVariables(
     c.secondary,
     groupedCard,
   ];
+
   return {
     "--color-screen": c.canvas,
     "--color-sheet": withAlpha(c.chrome, 0.98),
@@ -455,7 +511,9 @@ export function getMobileThemeColors(
   if (themeId === DEFAULT_MOBILE_THEME_ID) {
     return appearance === "dark" ? T3_CODE_DARK_THEME_COLORS : T3_CODE_LIGHT_THEME_COLORS;
   }
+
   const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T3_CHAT_THEME;
+
   return getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
 }
 
@@ -465,6 +523,7 @@ export function getMobileThemeVariables(
   overrides: Partial<MobileThemeVariables> | null = null,
 ): MobileThemeVariables {
   const colors = getMobileThemeColors(themeId, appearance);
+
   const groupedCard =
     themeId === DEFAULT_MOBILE_THEME_ID
       ? appearance === "light"
@@ -475,6 +534,7 @@ export function getMobileThemeVariables(
           ? colors.toolbarControl
           : colors.surface
         : colors.muted;
+
   const mobileColors =
     themeId === DEFAULT_MOBILE_THEME_ID
       ? {
@@ -488,6 +548,7 @@ export function getMobileThemeVariables(
           ),
         }
       : colors;
+
   const baseVariables = createMobileThemeVariables(
     mobileColors,
     appearance,
@@ -499,6 +560,7 @@ export function getMobileThemeVariables(
         : undefined,
   );
 
+  // SAFETY: overrides only replace keys that baseVariables already defines, so every variable stays present.
   return overrides ? ({ ...baseVariables, ...overrides } as MobileThemeVariables) : baseVariables;
 }
 
@@ -510,6 +572,7 @@ export function getMobileThemePreviewColors(
     return STANDARD_THEME_PREVIEW_COLORS[appearance];
   const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T3_CHAT_THEME;
   const colors = getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
+
   return {
     canvas: themeColorToNativeColor(colors.canvas),
     accent: themeColorToNativeColor(colors.accent),

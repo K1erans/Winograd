@@ -40,6 +40,7 @@ export function SettingsNavigationRouteScreen() {
   const customizable = navigationCustomizationAvailable();
   const ready = customizable && AsyncResult.isSuccess(preferences) && !preferences.waiting;
   const save = useAtomCommand(saveMobilePreferences);
+
   return (
     <SettingsScreen title={gt("Navigation tabs")}>
       <ScreenScrollView

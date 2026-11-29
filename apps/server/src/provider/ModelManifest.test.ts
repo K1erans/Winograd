@@ -30,12 +30,9 @@ describe("resolveProviderCatalog", () => {
         synthetic: {
           profiles: {},
           models: [
-            {
-              slug: "model-next",
-              name: "Model Next",
-              status: "current",
-              ...(releasedAt === undefined ? {} : { releasedAt }),
-            },
+            releasedAt === undefined
+              ? { slug: "model-next", name: "Model Next", status: "current" }
+              : { slug: "model-next", name: "Model Next", status: "current", releasedAt },
             {
               slug: "model-legacy",
               name: "Model Legacy",
@@ -46,11 +43,13 @@ describe("resolveProviderCatalog", () => {
         },
       },
     };
+
     const catalog = ModelManifest.resolveProviderCatalog(
       manifest,
       ProviderDriverKind.make("synthetic"),
       Date.parse(now),
     );
+
     assert.strictEqual(catalog?.models[0]?.badge, badge);
     assert.strictEqual(catalog?.models[1]?.badge, undefined);
   });
@@ -73,6 +72,7 @@ describe("resolveProviderCatalog", () => {
         },
       },
     };
+
     return Effect.gen(function* () {
       const service = yield* ModelCatalog.ModelCatalog;
       const readCatalog = service.current(ProviderDriverKind.make("synthetic"));
@@ -104,11 +104,9 @@ describe("resolveProviderCatalog", () => {
       version: 1,
       currentModels: {},
       providers: {
-        synthetic: {
-          ...(input.defaultChat ? { defaults: { chat: input.defaultChat } } : {}),
-          profiles: {},
-          models: input.models,
-        },
+        synthetic: input.defaultChat
+          ? { defaults: { chat: input.defaultChat }, profiles: {}, models: input.models }
+          : { profiles: {}, models: input.models },
       },
     });
 
@@ -175,8 +173,8 @@ const REMOTE_CLAUDE_MANIFEST: ModelManifest.ModelManifestData = {
   },
 };
 
-const remoteClaudeManifestWithCompatibility = (
-  compatibility: unknown,
+const remoteClaudeManifestWithCompatibility = <Compatibility>(
+  compatibility: Compatibility,
 ): ModelManifest.ModelManifestData => ({
   ...REMOTE_CLAUDE_MANIFEST,
   providers: {
@@ -289,6 +287,7 @@ describe("ModelManifest service", () => {
     "ignores older remote edits without replacing the current manifest or disk cache",
     () => {
       let remote = { ...REMOTE_MANIFEST, updatedAt: "2000-01-01T00:00:00Z" };
+
       return Effect.gen(function* () {
         const service = yield* ModelManifest.make;
         assert.deepStrictEqual(yield* service.refresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
@@ -341,6 +340,7 @@ describe("ModelManifest service", () => {
 
   it.effect("refetches for an opened model picker after five minutes, not an hour", () => {
     let fetches = 0;
+
     return Effect.gen(function* () {
       const service = yield* ModelManifest.make;
       yield* service.refresh;
@@ -360,6 +360,7 @@ describe("ModelManifest service", () => {
           prefix: "model-manifest-on-demand-test",
           response: () => {
             fetches += 1;
+
             return Response.json(REMOTE_MANIFEST);
           },
         }),
@@ -374,6 +375,7 @@ describe("ModelManifest service", () => {
       const config = yield* ServerConfig.ServerConfig;
       const cachePath = path.join(config.stateDir, "model-manifest.json");
       const { updatedAt: _undated, ...undatedManifest } = REMOTE_MANIFEST;
+
       for (const stale of [
         undatedManifest,
         { ...REMOTE_MANIFEST, updatedAt: "2000-01-01T00:00:00Z" },
@@ -408,14 +410,17 @@ describe("ModelManifest service", () => {
   it.effect("does not fetch when provider update checks are disabled", () =>
     Effect.gen(function* () {
       let fetchCount = 0;
+
       const service = yield* ModelManifest.make.pipe(
         Effect.provide(
           layerHttpClient(() => {
             fetchCount += 1;
+
             return Response.json(REMOTE_MANIFEST);
           }),
         ),
       );
+
       assert.deepStrictEqual(yield* service.refresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
       assert.deepStrictEqual(yield* service.forceRefresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
       assert.strictEqual(fetchCount, 0);

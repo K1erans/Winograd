@@ -1,7 +1,10 @@
 /** Pure grading for the mobile behavior eval: frame and scroll math, checks, and the summary. */
 import type { FeedSample } from "./device.ts";
+import { Predicate } from "effect";
 
-export type Metrics = Readonly<Record<string, number | boolean | string | null>>;
+export interface Metrics {
+  readonly [name: string]: number | boolean | string | null;
+}
 
 export interface Check {
   readonly metric: string;
@@ -16,6 +19,7 @@ const percentile = (sorted: ReadonlyArray<number>, p: number) =>
 export function median(values: ReadonlyArray<number>): number {
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
+
   return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
 }
 
@@ -33,13 +37,16 @@ export function frameStats(
   refreshMs?: number,
 ): Metrics {
   const gaps = timestamps.slice(1).map((time, index) => time - timestamps[index]!);
+
   if (gaps.length < 10) return { [`${prefix}Frames`]: gaps.length };
   const sorted = [...gaps].sort((a, b) => a - b);
   const refresh = refreshMs ?? (percentile(sorted, 0.05) < 12 ? 1000 / 120 : 1000 / 60);
+
   const dropped = gaps.reduce(
     (total, gap) => total + Math.max(0, Math.round(gap / refresh) - 1),
     0,
   );
+
   return {
     [`${prefix}Frames`]: gaps.length,
     [`${prefix}RefreshHz`]: Math.round(1000 / refresh),
@@ -64,26 +71,34 @@ export function feedMotion(samples: ReadonlyArray<FeedSample>, direction: 1 | -1
   let largest = 0;
   let teleports = 0;
   let moved = 0;
+
   for (let index = 1; index < samples.length; index++) {
     const before = samples[index - 1]!;
     const after = samples[index]!;
     const shared = Object.keys(before.rows ?? {}).filter((key) => after.rows?.[key] !== undefined);
     let step = 0;
+
     for (const key of shared) {
       const rowStep = after.rows![key]! - before.rows![key]!;
+
       if (Math.abs(rowStep) > Math.abs(step)) step = rowStep;
     }
+
     // A jump can replace every visible row; with the same content, the offset change is the move.
     if (shared.length === 0 && before.content === after.content)
       step = (before.scroll ?? 0) - (after.scroll ?? 0);
     moved += Math.abs(step);
     largest = Math.max(largest, Math.abs(step));
+
     if (Math.abs(step) > TELEPORT_PX) teleports++;
+
     if (direction !== 0) backward = Math.max(backward, -step * direction);
   }
+
   const fromEnd = samples.flatMap((sample) =>
     sample.fromEnd === undefined ? [] : [sample.fromEnd],
   );
+
   return {
     samples: samples.length,
     movedPx: Math.round(moved),
@@ -97,14 +112,20 @@ export function feedMotion(samples: ReadonlyArray<FeedSample>, direction: 1 | -1
 
 export function checkFails(check: Check, metrics: Metrics): string | null {
   const value = metrics[check.metric];
+
   if (value === undefined) return `${check.metric} missing`;
+
   if (check.equals !== undefined)
     return value === check.equals ? null : `${check.metric}=${value}, want ${check.equals}`;
-  if (typeof value !== "number") return `${check.metric}=${value}, want a number`;
+
+  if (!Predicate.isNumber(value)) return `${check.metric}=${value}, want a number`;
+
   if (check.max !== undefined && value > check.max)
     return `${check.metric}=${value} > ${check.max}`;
+
   if (check.min !== undefined && value < check.min)
     return `${check.metric}=${value} < ${check.min}`;
+
   return null;
 }
 
@@ -143,7 +164,8 @@ export function caseResult(
   const errors = rows.filter((row) => row.error !== undefined).length;
   const passed = graded.filter((row) => row.pass).length;
   const values = graded.map((row) => row.metrics[key]);
-  const numbers = values.filter((value): value is number => typeof value === "number");
+  const numbers = values.filter((value): value is number => Predicate.isNumber(value));
+
   return {
     id,
     device,
@@ -174,31 +196,38 @@ export function summarize(input: {
   readonly header: string;
 }): string {
   const devices = [...new Set(input.results.map((result) => result.device))];
+
   const cell = (result: CaseResult | undefined) =>
     result ? `${mark(result)} (${result.key ?? "-"})` : "-";
+
   const lines = [
     input.header,
     "",
     `| Case | Kind | Source | Key metric | ${devices.join(" | ")} |`,
     `| --- | --- | --- | --- | ${devices.map(() => "---").join(" | ")} |`,
   ];
+
   for (const testCase of input.cases) {
     const cells = devices.map((device) => {
       const now = input.results.find((r) => r.id === testCase.id && r.device === device);
       const before = input.baseline?.find((r) => r.id === testCase.id && r.device === device);
+
       return before ? `${cell(now)} was ${cell(before)}` : cell(now);
     });
+
     if (cells.every((value) => value === "-")) continue;
     lines.push(
       `| \`${testCase.id}\` | ${testCase.kind} | ${testCase.source} | ${testCase.key} | ${cells.join(" | ")} |`,
     );
   }
+
   const ran = input.results.filter((result) => result.pass !== null);
   const incomplete = input.results.length - ran.length;
   lines.push(
     "",
     `${ran.filter((r) => r.pass).length} of ${ran.length} case runs pass${incomplete ? `, ${incomplete} incomplete` : ""}.`,
   );
+
   return `${lines.join("\n")}\n`;
 }
 
@@ -207,8 +236,11 @@ export function resultsFor(
   cases: ReadonlyArray<{ readonly id: string; readonly key: string }>,
 ): ReadonlyArray<CaseResult> {
   const keys = [...new Set(rows.map((row) => `${row.id}\u0000${row.device}`))];
+
   return keys.map((key) => {
+    // SAFETY: every key is a case id and a device joined by NUL, neither containing NUL.
     const [id, device] = key.split("\u0000") as [string, string];
+
     return caseResult(
       id,
       device,

@@ -12,17 +12,18 @@ import { PULL_REQUEST_STATE_PRESENTATION } from "../pullRequest/pullRequestIcons
 export const IssueGlyph = { issue: CircleDotIcon } as const;
 
 /** Name and mark per standalone tracker kind; one missing here falls back to its kind and a ticket. */
-const STANDALONE_TRACKERS: Partial<Record<string, { providerName: string; Icon: Icon }>> = {
-  linear: { providerName: "Linear", Icon: LinearIcon },
-  jira: { providerName: "Jira", Icon: JiraIcon },
-};
+const STANDALONE_TRACKERS: ReadonlyMap<string, { providerName: string; Icon: Icon }> = new Map([
+  ["linear", { providerName: "Linear", Icon: LinearIcon }],
+  ["jira", { providerName: "Jira", Icon: JiraIcon }],
+]);
 
 /** A git host's tracker wears the host's own icon and name; a standalone tracker wears its kind. */
 export function issueTrackerPresentation(tracker: IssueTrackerKind | string) {
   if (sourceControlClients.find(tracker) !== undefined) {
     return getSourceControlPresentationForKind(tracker);
   }
-  return STANDALONE_TRACKERS[tracker] ?? { providerName: tracker, Icon: TicketIcon };
+
+  return STANDALONE_TRACKERS.get(tracker) ?? { providerName: tracker, Icon: TicketIcon };
 }
 
 /**
@@ -39,6 +40,7 @@ export function issueStatePresentation(state: IssueState) {
       Icon: CircleDotIcon,
     };
   }
+
   if (state.closeReason !== undefined && state.closeReason !== "completed") {
     return {
       ...PULL_REQUEST_STATE_PRESENTATION.draft,
@@ -46,6 +48,7 @@ export function issueStatePresentation(state: IssueState) {
       Icon: CircleSlashIcon,
     };
   }
+
   return {
     ...PULL_REQUEST_STATE_PRESENTATION.merged,
     label: state.name,
@@ -55,6 +58,7 @@ export function issueStatePresentation(state: IssueState) {
 
 export function IssueStateGlyph({ state, className }: { state: IssueState; className?: string }) {
   const presentation = issueStatePresentation(state);
+
   return (
     <Tooltip>
       {/* The list row is itself a button, so the trigger stays a span. */}

@@ -1,17 +1,43 @@
 import { AuthFilesystemReadScope, EnvironmentId, type AuthSessionState } from "@t3tools/contracts";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({
-  session: null as Pick<AuthSessionState, "authenticated" | "scopes"> | null,
-  sessionError: null as string | null,
+type RecordRequest = <Target>(target: Target) => void;
+
+type RequestRecorder = ReturnType<typeof vi.fn<RecordRequest>>;
+
+interface FilesystemQueryFixture {
+  session: Pick<AuthSessionState, "authenticated" | "scopes"> | null;
+  sessionError: string | null;
+  sessionWaiting: boolean;
+  phase: "connected" | "offline";
+  sessionAtom: object;
+  searchAtom: object;
+  searchRequests: RequestRecorder;
+  contentAtom: object;
+  contentRequests: RequestRecorder;
+  contentError: string | null;
+  contentData: {
+    matches: Array<{
+      path: string;
+      lineNumber: number;
+      lineContent: string;
+      matchRanges: Array<never>;
+    }>;
+    truncated: boolean;
+  };
+}
+
+const state = vi.hoisted((): FilesystemQueryFixture => ({
+  session: null,
+  sessionError: null,
   sessionWaiting: false,
-  phase: "connected" as "connected" | "offline",
+  phase: "connected",
   sessionAtom: {},
   searchAtom: {},
-  searchRequests: vi.fn(),
+  searchRequests: vi.fn<RecordRequest>(),
   contentAtom: {},
-  contentRequests: vi.fn(),
-  contentError: null as string | null,
+  contentRequests: vi.fn<RecordRequest>(),
+  contentError: null,
   contentData: {
     matches: [{ path: "src/index.ts", lineNumber: 3, lineContent: "a match", matchRanges: [] }],
     truncated: false,
@@ -25,33 +51,43 @@ vi.mock("react", async (importOriginal) => ({
   useMemo: <A>(factory: () => A) => factory(),
   useState: <A>(value: A) => [value, vi.fn()],
 }));
+
 vi.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => state.sessionAtom },
 }));
+
 vi.mock("./presentation", () => ({
   useEnvironmentPresentation: () => ({
     isReady: true,
     presentation: { connection: { phase: state.phase, error: null } },
   }),
 }));
+
 vi.mock("./projects", () => ({
   projectEnvironment: {
-    searchEntries: (target: unknown) => {
+    searchEntries: <Target>(target: Target) => {
       state.searchRequests(target);
+
       return state.searchAtom;
     },
   },
-  projectContentSearch: (target: unknown) => {
+  projectContentSearch: <Target>(target: Target) => {
     state.contentRequests(target);
+
     return state.contentAtom;
   },
 }));
+
 vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
+
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
+
 vi.mock("./threads", () => ({ useEnvironmentThread: vi.fn() }));
+
 vi.mock("./vcs", () => ({ vcsEnvironment: {} }));
+
 vi.mock("./query", () => ({
-  useEnvironmentQuery: (atom: unknown) => ({
+  useEnvironmentQuery: <Atom>(atom: Atom) => ({
     data:
       atom === state.sessionAtom
         ? state.session
@@ -137,6 +173,7 @@ it("explains an overlong content query instead of sending it", () => {
 
 it("shows content-search denial before typing and never issues an unauthorized request", () => {
   state.session = { authenticated: true, scopes: [] };
+
   for (const query of ["", contentTarget.query]) {
     const result = useProjectContentSearch({ ...contentTarget, query });
     expect(state.contentRequests).not.toHaveBeenCalled();
@@ -148,6 +185,7 @@ it("shows content-search denial before typing and never issues an unauthorized r
       isPending: false,
     });
   }
+
   expect(state.contentRequests).not.toHaveBeenCalled();
 });
 

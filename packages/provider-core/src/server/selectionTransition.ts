@@ -28,5 +28,6 @@ export function acpSelectionTransition(
       reason: "The active ACP session does not expose a model-switch capability.",
     };
   }
+
   return { type: "apply_on_next_turn" };
 }

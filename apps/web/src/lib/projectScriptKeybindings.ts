@@ -4,10 +4,12 @@ import {
   type KeybindingRule,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
+import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
+import { Predicate } from "effect";
 
 export const PROJECT_SCRIPT_KEYBINDING_INVALID_MESSAGE = msg("Invalid keybinding.");
 
@@ -17,6 +19,7 @@ function normalizeProjectScriptKeybindingInput(
   keybinding: string | null | undefined,
 ): string | null {
   const trimmed = keybinding?.trim() ?? "";
+
   return trimmed.length > 0 ? trimmed : null;
 }
 
@@ -25,6 +28,7 @@ export function decodeProjectScriptKeybindingRule(input: {
   command: KeybindingCommand | null;
 }): KeybindingRule | null {
   const normalizedKey = normalizeProjectScriptKeybindingInput(input.keybinding);
+
   if (!normalizedKey) return null;
 
   if (input.command === null) {
@@ -35,9 +39,11 @@ export function decodeProjectScriptKeybindingRule(input: {
     key: normalizedKey,
     command: input.command,
   });
-  if (decoded._tag === "None") {
+
+  if (Predicate.isTagged(decoded, "None")) {
     throw new Error(m(PROJECT_SCRIPT_KEYBINDING_INVALID_MESSAGE));
   }
+
   return decoded.value;
 }
 
@@ -46,24 +52,34 @@ export function keybindingValueForCommand(
   command: KeybindingCommand | null,
 ): string | null {
   if (command === null) return null;
+
   for (let index = keybindings.length - 1; index >= 0; index -= 1) {
     const binding = keybindings[index];
+
     if (!binding || binding.command !== command) continue;
 
     const parts: string[] = [];
+
     if (binding.shortcut.modKey) parts.push("mod");
+
     if (binding.shortcut.ctrlKey) parts.push("ctrl");
+
     if (binding.shortcut.metaKey) parts.push("meta");
+
     if (binding.shortcut.altKey) parts.push("alt");
+
     if (binding.shortcut.shiftKey) parts.push("shift");
-    const keyToken =
-      binding.shortcut.key === " "
-        ? "space"
-        : binding.shortcut.key === "escape"
-          ? "esc"
-          : binding.shortcut.key;
+
+    const keyToken = Match.value(binding.shortcut.key).pipe(
+      Match.when(" ", () => "space"),
+      Match.when("escape", () => "esc"),
+      Match.orElse((key) => key),
+    );
+
     parts.push(keyToken);
+
     return parts.join("+");
   }
+
   return null;
 }

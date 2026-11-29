@@ -9,7 +9,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
-import { makeRotatingLogFileWriter } from "../app/DesktopObservability.ts";
+import * as DesktopObservability from "../app/DesktopObservability.ts";
 
 export interface RendererIdentity {
   readonly surface: "main" | "preview" | "splash" | "picture-in-picture" | "devtools";
@@ -82,7 +82,8 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
   const records = yield* Queue.sliding<RendererRecord>(256);
   const active = new Map<number, TrackedRenderer>();
   let accepting = true;
-  const writer = yield* makeRotatingLogFileWriter({
+
+  const writer = yield* DesktopObservability.makeRotatingLogFileWriter({
     filePath: path.join(environment.logDir, "renderer-history.ndjson"),
     maxBytes: 256 * 1024,
     maxFiles: 2,
@@ -96,6 +97,7 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
 
   const writeRecord = (record: RendererRecord) =>
     writer.writeText(`${JSON.stringify(record)}\n`).pipe(Effect.ignore);
+
   const writerFiber = yield* Effect.forever(
     Effect.uninterruptibleMask((restore) =>
       restore(Queue.take(records)).pipe(Effect.flatMap(writeRecord)),
@@ -121,57 +123,76 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
     try {
       if (!renderer.gone && !renderer.webContents.isDestroyed()) {
         const pid = renderer.webContents.getOSProcessId();
+
         if (Number.isInteger(pid) && pid > 0) {
           if (pid !== renderer.pid) {
             renderer.pid = pid;
             renderer.creationTimeMs = null;
             renderer.memory = null;
           }
+
           return "current";
         }
       }
     } catch {
       // Electron can remove a guest before its destruction callback runs.
     }
+
     return renderer.pid === null ? "unavailable" : "last-known";
   };
+
   const record = (
     renderer: TrackedRenderer,
     event: RendererRecord["event"],
     details?: Electron.RenderProcessGoneDetails,
   ): void => {
     const rendererPidSource = readPid(renderer);
-    Queue.offerUnsafe(records, {
-      version: 1,
-      mainPid: process.pid,
-      mainSessionStartedAtUnixMs,
-      timestampUnixMs: clock.currentTimeMillisUnsafe(),
-      event,
-      webContentsId: renderer.webContents.id,
-      ...renderer.identity,
-      rendererPid: renderer.pid,
-      rendererPidSource,
-      rendererCreationTimeMs: renderer.creationTimeMs,
-      memory: renderer.memory,
-      ...(details === undefined
-        ? {}
+    Queue.offerUnsafe(
+      records,
+      details === undefined
+        ? {
+            version: 1,
+            mainPid: process.pid,
+            mainSessionStartedAtUnixMs,
+            timestampUnixMs: clock.currentTimeMillisUnsafe(),
+            event,
+            webContentsId: renderer.webContents.id,
+            ...renderer.identity,
+            rendererPid: renderer.pid,
+            rendererPidSource,
+            rendererCreationTimeMs: renderer.creationTimeMs,
+            memory: renderer.memory,
+          }
         : {
-            reason: details.reason,
+            version: 1,
+            mainPid: process.pid,
+            mainSessionStartedAtUnixMs,
+            timestampUnixMs: clock.currentTimeMillisUnsafe(),
+            event,
+            webContentsId: renderer.webContents.id,
+            ...renderer.identity,
+            rendererPid: renderer.pid,
+            rendererPidSource,
+            rendererCreationTimeMs: renderer.creationTimeMs,
+            memory: renderer.memory,
             ...(Number.isFinite(details.exitCode)
-              ? { exitCode: Math.round(details.exitCode) }
-              : {}),
-          }),
-    });
+              ? { reason: details.reason, exitCode: Math.round(details.exitCode) }
+              : { reason: details.reason }),
+          },
+    );
   };
 
   const register = (webContents: Electron.WebContents, identity: RendererIdentity) =>
     Effect.sync(() => {
       if (!accepting || webContents.isDestroyed()) return;
-      const boundedIdentity: RendererIdentity = {
-        surface: identity.surface,
-        ...(identity.tabId === undefined ? {} : { tabId: identity.tabId.slice(0, 128) }),
-      };
+
+      const boundedIdentity: RendererIdentity =
+        identity.tabId === undefined
+          ? { surface: identity.surface }
+          : { surface: identity.surface, tabId: identity.tabId.slice(0, 128) };
+
       const existing = active.get(webContents.id);
+
       if (existing !== undefined) {
         if (
           existing.identity.surface !== boundedIdentity.surface ||
@@ -180,8 +201,10 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
           existing.identity = boundedIdentity;
           record(existing, "identified");
         }
+
         return;
       }
+
       const onDomReady = () => {
         if (renderer.gone) {
           renderer.pid = null;
@@ -189,28 +212,36 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
           renderer.memory = null;
           renderer.gone = false;
         }
+
         record(renderer, "dom-ready");
       };
+
       const onDevToolsOpened = () => {
         const tools = webContents.devToolsWebContents;
+
         if (tools)
           runFork(
-            register(tools, {
-              surface: "devtools",
-              ...(renderer.identity.tabId === undefined ? {} : { tabId: renderer.identity.tabId }),
-            }),
+            register(
+              tools,
+              renderer.identity.tabId === undefined
+                ? { surface: "devtools" }
+                : { surface: "devtools", tabId: renderer.identity.tabId },
+            ),
           );
       };
+
       const onGone = (_event: Electron.Event, details: Electron.RenderProcessGoneDetails) => {
         readPid(renderer);
         renderer.gone = true;
         record(renderer, "render-process-gone", details);
       };
+
       const onDestroyed = () => {
         record(renderer, "destroyed");
         active.delete(webContents.id);
         renderer.removeListeners();
       };
+
       const renderer: TrackedRenderer = {
         webContents,
         identity: boundedIdentity,
@@ -225,6 +256,7 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
           webContents.removeListener("destroyed", onDestroyed);
         },
       };
+
       active.set(webContents.id, renderer);
       webContents.on("dom-ready", onDomReady);
       webContents.on("devtools-opened", onDevToolsOpened);
@@ -239,18 +271,23 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
     );
 
   let lastSampledAtUnixMs = -Infinity;
+
   const recordMetrics = (metrics: ReadonlyArray<Electron.ProcessMetric>) =>
     Effect.sync(() => {
       if (!accepting) return;
       const sampledAtUnixMs = clock.currentTimeMillisUnsafe();
+
       if (sampledAtUnixMs - lastSampledAtUnixMs < 30_000) return;
       lastSampledAtUnixMs = sampledAtUnixMs;
       const byPid = new Map(metrics.map((metric) => [metric.pid, metric]));
+
       for (const renderer of active.values()) {
         const pidSource = readPid(renderer);
+
         // A last-known PID may already have been reused by another process.
         const metric =
           pidSource !== "current" || renderer.pid === null ? undefined : byPid.get(renderer.pid);
+
         if (metric !== undefined) {
           renderer.creationTimeMs = nonnegative(metric.creationTime);
           renderer.memory = {
@@ -260,6 +297,7 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
             peakWorkingSetBytes: nonnegative(metric.memory.peakWorkingSetSize * 1024) ?? 0,
           };
         }
+
         // A process can host multiple contents; these rows must not be summed.
         record(renderer, "sample");
       }
@@ -269,8 +307,10 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
         () => Effect.void,
       ),
     );
+
   const shutdown = Effect.sync(() => {
     accepting = false;
+
     for (const renderer of active.values()) renderer.removeListeners();
     active.clear();
   }).pipe(
@@ -278,6 +318,7 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
     Effect.asVoid,
     Effect.withSpan("desktop.rendererHistory.shutdown"),
   );
+
   yield* Effect.addFinalizer(() => shutdown);
 
   return DesktopRendererHistory.of({ register, recordMetrics, shutdown });

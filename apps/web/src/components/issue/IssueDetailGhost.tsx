@@ -20,6 +20,7 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
   const gt = useGT();
   const messages = useMessages();
   const tracker = seed ? issueTrackerPresentation(seed.tracker) : null;
+
   return (
     <div
       role="status"

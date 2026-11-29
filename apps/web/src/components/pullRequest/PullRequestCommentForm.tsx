@@ -21,6 +21,7 @@ import { pullRequestReviewKey } from "./pullRequestReviewStore";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
+import { Predicate } from "effect";
 
 export function PullRequestCommentForm({
   environmentId,
@@ -51,6 +52,7 @@ export function PullRequestCommentForm({
   const [body, setBody] = useState("");
   const [submitting, setSubmitting] = useState<"comment" | "close" | "reopen" | null>(null);
   const locked = submitting !== null || actionPending;
+
   const speech = useTextFieldSpeech({
     environmentId,
     projectId: reference.projectId,
@@ -60,15 +62,19 @@ export function PullRequestCommentForm({
     onTextChange: setBody,
     disabled: !active || locked,
   });
+
   const { cancel } = speech;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discards a recording when the hidden form can no longer be submitted
   useEffect(() => {
     if (!active) cancel();
   }, [active, cancel]);
+
   const postComment = useAtomCommand(pullRequestEnvironment.comment, {
     reportFailure: false,
   });
+
   const inlineConfirm = useInlineActionConfirm(pullRequestReviewKey(reference));
+
   const followUpAction =
     detail.state === "open" &&
     detail.capabilities.actions.includes("close") &&
@@ -82,17 +88,23 @@ export function PullRequestCommentForm({
 
   const submit = async (action: "comment" | "close" | "reopen", text: string) => {
     const trimmed = text.trim();
+
     if (trimmed.length === 0 || submitting !== null || actionPending) return;
     setSubmitting(action);
+
     if (action !== "comment") {
       const result = await onCommentAction(trimmed, action);
+
       if (result.commentPosted) {
         setBody("");
         onClose();
       }
+
       setSubmitting(null);
+
       return;
     }
+
     const result = await postComment({
       environmentId,
       input: {
@@ -100,18 +112,23 @@ export function PullRequestCommentForm({
         body: trimmed,
       },
     });
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       setSubmitting(null);
       toastManager.add({ type: "error", title: m(msg("Could not post the comment")) });
+
       return;
     }
+
     setBody("");
     setSubmitting(null);
     onClose();
     onCommented();
   };
+
   const submitAfterDictation = (action: "comment" | "close" | "reopen") =>
     speech.submitAfterDictation((text) => void submit(action, text));
+
   const submitDisabled =
     speech.preparing || (body.trim().length === 0 && !speech.blocksSubmission) || locked;
 
@@ -135,6 +152,7 @@ export function PullRequestCommentForm({
         onValueChange={setBody}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
           if (
             event.key === "Enter" &&
             (event.metaKey || event.ctrlKey) &&
@@ -143,6 +161,7 @@ export function PullRequestCommentForm({
           ) {
             event.preventDefault();
             event.stopPropagation();
+
             if (!event.repeat) submitAfterDictation("comment");
           }
         }}

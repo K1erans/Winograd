@@ -16,14 +16,20 @@ import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
 vi.mock("electron", () => ({}));
+
 vi.mock("@clerk/electron", () => ({ createClerkBridge: vi.fn() }));
+
 vi.mock("@clerk/electron/storage", () => ({ storage: vi.fn() }));
+
 vi.mock("../ipc/DesktopIpcHandlers.ts", () => ({
   installDesktopIpcHandlers: () => Effect.void,
 }));
+
 vi.mock("../updates/DesktopRemoteUpdates.ts", () => ({ listen: Effect.void }));
+
 vi.mock("./DesktopStartupRecovery.ts", () => ({ listen: Effect.void }));
 
+import type { DesktopServerExposureState } from "@t3tools/contracts";
 import * as DesktopApp from "./DesktopApp.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
@@ -36,6 +42,7 @@ import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
+import type * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
@@ -74,6 +81,7 @@ import * as MacPermissions from "../permissions/MacPermissions.ts";
 import * as LoopbackTunnel from "../preview/LoopbackTunnel.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as AppleSpeech from "../speech/AppleSpeech.ts";
+import { partialFake } from "../testing/partialFake.ts";
 
 interface StubbedDesktop {
   readonly localEnvironmentEnabled: boolean;
@@ -91,29 +99,43 @@ interface StubbedDesktop {
 const runStubbedDesktop = (stub: StubbedDesktop) =>
   Effect.gen(function* () {
     const desktopState = yield* DesktopState.make;
+
     const runApp = DesktopApp.program
       .pipe(
         Effect.provide(NodeCrypto.layer),
+        // SAFETY: the code under test only uses the DesktopAppIdentity members this fake implements.
         Effect.provideService(DesktopAppIdentity.DesktopAppIdentity, {
           resolveUserDataPath: Effect.succeed("/isolated/userdata"),
           configure: stub.record("identity"),
         } as DesktopAppIdentity.DesktopAppIdentity["Service"]),
-        Effect.provideService(ElectronApp.ElectronApp, {
-          setPath: () => Effect.void,
-          whenReady: stub.record("ready"),
-        } as unknown as ElectronApp.ElectronApp["Service"]),
-        Effect.provideService(ElectronDialog.ElectronDialog, {
-          showErrorBox: () => Effect.die("unexpected fatal startup error"),
-        } as unknown as ElectronDialog.ElectronDialog["Service"]),
-        Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
-          platform: "linux",
-          isDevelopment: false,
-          isPackaged: true,
-          stateDir: "/isolated/userdata",
-          configuredBackendPort: Option.some(3773),
-          defaultDesktopSettings: { serverExposureMode: "local-only" },
-          ...stub.environment,
-        } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+        Effect.provideService(
+          ElectronApp.ElectronApp,
+          partialFake<ElectronApp.ElectronApp["Service"]>({
+            setPath: () => Effect.void,
+            whenReady: stub.record("ready"),
+          }),
+        ),
+        Effect.provideService(
+          ElectronDialog.ElectronDialog,
+          partialFake<ElectronDialog.ElectronDialog["Service"]>({
+            showErrorBox: () => Effect.die("unexpected fatal startup error"),
+          }),
+        ),
+        Effect.provideService(
+          DesktopEnvironment.DesktopEnvironment,
+          partialFake<DesktopEnvironment.DesktopEnvironment["Service"]>({
+            platform: "linux",
+            isDevelopment: false,
+            isPackaged: true,
+            stateDir: "/isolated/userdata",
+            configuredBackendPort: Option.some(3773),
+            defaultDesktopSettings: {
+              ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+              serverExposureMode: "local-only",
+            },
+            ...stub.environment,
+          }),
+        ),
         Effect.provideService(DesktopPreReadyPlatform.DesktopPreReadyElectronOptions, {
           linux: null,
           linuxPasswordStoreCommandLine: "basic",
@@ -125,78 +147,130 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           discoveryFinished: Effect.succeed(true),
           updates: Stream.empty,
         }),
-        Effect.provideService(DesktopAppSettings.DesktopAppSettings, {
-          load: Effect.void,
-          get: Effect.succeed({
-            localEnvironmentEnabled: stub.localEnvironmentEnabled,
-            serverExposureMode: "local-only",
+        Effect.provideService(
+          DesktopAppSettings.DesktopAppSettings,
+          partialFake<DesktopAppSettings.DesktopAppSettings["Service"]>({
+            load: Effect.succeed(DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS),
+            get: Effect.succeed({
+              ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+              localEnvironmentEnabled: stub.localEnvironmentEnabled,
+              serverExposureMode: "local-only",
+            }),
           }),
-        } as unknown as DesktopAppSettings.DesktopAppSettings["Service"]),
+        ),
         Effect.provideService(DesktopLifecycle.DesktopLifecycle, {
           register: Effect.void,
           relaunch: () => Effect.void,
         }),
+        // SAFETY: the code under test only uses the DesktopClerk members this fake implements.
         Effect.provideService(DesktopClerk.DesktopClerk, {
           configure: Effect.void,
         } as DesktopClerk.DesktopClerk["Service"]),
-        Effect.provideService(ElectronSafeStorage.ElectronSafeStorage, {
-          selectedStorageBackend: Effect.succeedNone,
-        } as unknown as ElectronSafeStorage.ElectronSafeStorage["Service"]),
+        Effect.provideService(
+          ElectronSafeStorage.ElectronSafeStorage,
+          partialFake<ElectronSafeStorage.ElectronSafeStorage["Service"]>({
+            selectedStorageBackend: Effect.succeedNone,
+          }),
+        ),
+        // SAFETY: the code under test only uses the PreviewPasskeys members this fake implements.
         Effect.provideService(PreviewPasskeys.PreviewPasskeys, {
           configure: Effect.void,
         } as PreviewPasskeys.PreviewPasskeys["Service"]),
         Effect.provideService(DesktopApplicationMenu.DesktopApplicationMenu, {
           configure: stub.record("menu"),
         }),
-        Effect.provideService(DesktopUpdates.DesktopUpdates, {
-          configure: Effect.void,
-        } as unknown as DesktopUpdates.DesktopUpdates["Service"]),
+        Effect.provideService(
+          DesktopUpdates.DesktopUpdates,
+          partialFake<DesktopUpdates.DesktopUpdates["Service"]>({
+            configure: Effect.void,
+          }),
+        ),
         Effect.provideService(DesktopLinuxUrlHandler.DesktopLinuxUrlHandler, {
           register: stub.registerLinuxUrlHandler,
         }),
       )
       .pipe(
-        Effect.provideService(ElectronProtocol.ElectronProtocol, {
-          registerDesktopProtocol: () => Effect.void,
-        } as unknown as ElectronProtocol.ElectronProtocol["Service"]),
-        Effect.provideService(DesktopLegacyLocalStorage.DesktopLegacyLocalStorage, {
-          load: () => Effect.void,
-        } as unknown as DesktopLegacyLocalStorage.DesktopLegacyLocalStorage["Service"]),
+        Effect.provideService(
+          ElectronProtocol.ElectronProtocol,
+          partialFake<ElectronProtocol.ElectronProtocol["Service"]>({
+            registerDesktopProtocol: () => Effect.void,
+          }),
+        ),
+        Effect.provideService(
+          DesktopLegacyLocalStorage.DesktopLegacyLocalStorage,
+          partialFake<DesktopLegacyLocalStorage.DesktopLegacyLocalStorage["Service"]>({
+            load: () => Effect.void,
+          }),
+        ),
+        // SAFETY: the code under test only uses the DesktopSnapShot members this fake implements.
         Effect.provideService(DesktopSnapShot.DesktopSnapShot, {
           initialize: Effect.void,
         } as DesktopSnapShot.DesktopSnapShot["Service"]),
         Effect.provideService(DesktopState.DesktopState, desktopState),
-        Effect.provideService(DesktopWindow.DesktopWindow, {
-          ensureMain: stub
-            .record("window")
-            .pipe(Effect.andThen(Deferred.succeed(stub.windowStarted, undefined))),
-          createMainIfBackendReady: stub
-            .record("window")
-            .pipe(Effect.andThen(Deferred.succeed(stub.windowStarted, undefined))),
-        } as unknown as DesktopWindow.DesktopWindow["Service"]),
-        Effect.provideService(DesktopBackendPool.DesktopBackendPool, {
-          primary: Effect.succeed({
-            start: stub.record("backend"),
-            currentConfig: Effect.succeedSome({ preflightFailure: Option.none() }),
+        Effect.provideService(
+          DesktopWindow.DesktopWindow,
+          partialFake<DesktopWindow.DesktopWindow["Service"]>({
+            ensureMain: stub
+              .record("window")
+              .pipe(
+                Effect.andThen(Deferred.succeed(stub.windowStarted, undefined)),
+                Effect.as(partialFake<Electron.BrowserWindow>({})),
+              ),
+            createMainIfBackendReady: stub
+              .record("window")
+              .pipe(Effect.andThen(Deferred.succeed(stub.windowStarted, undefined))),
           }),
-          list: Effect.succeed(stub.backends ?? []),
-        } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]),
-        Effect.provideService(DesktopServerExposure.DesktopServerExposure, {
-          configureFromSettings: () => Effect.succeed({ mode: "local-only" }),
-          backendConfig: Effect.succeed({ httpBaseUrl: new URL("http://127.0.0.1:3773") }),
-        } as unknown as DesktopServerExposure.DesktopServerExposure["Service"]),
+        ),
+        Effect.provideService(
+          DesktopBackendPool.DesktopBackendPool,
+          partialFake<DesktopBackendPool.DesktopBackendPool["Service"]>({
+            primary: Effect.succeed(
+              partialFake<DesktopBackendManager.DesktopBackendInstance>({
+                start: stub.record("backend"),
+                currentConfig: Effect.succeedSome(
+                  partialFake<DesktopBackendManager.DesktopBackendStartConfig>({
+                    preflightFailure: Option.none(),
+                  }),
+                ),
+              }),
+            ),
+            list: Effect.succeed(
+              (stub.backends ?? []).map((backend) =>
+                partialFake<DesktopBackendManager.DesktopBackendInstance>(backend),
+              ),
+            ),
+          }),
+        ),
+        Effect.provideService(
+          DesktopServerExposure.DesktopServerExposure,
+          partialFake<DesktopServerExposure.DesktopServerExposure["Service"]>({
+            configureFromSettings: () =>
+              Effect.succeed(partialFake<DesktopServerExposureState>({ mode: "local-only" })),
+            backendConfig: Effect.succeed(
+              partialFake<DesktopServerExposure.DesktopServerExposureBackendConfig>({
+                httpBaseUrl: new URL("http://127.0.0.1:3773"),
+              }),
+            ),
+          }),
+        ),
+        // SAFETY: the code under test only uses the DesktopWslBackend members this fake implements.
         Effect.provideService(DesktopWslBackend.DesktopWslBackend, {
           reconcile: Effect.void,
         } as DesktopWslBackend.DesktopWslBackend["Service"]),
-        Effect.provideService(DesktopAppActivation.DesktopAppActivation, {
-          start: stub.activationStarted
-            ? Deferred.succeed(stub.activationStarted, undefined)
-            : Effect.void,
-        } as unknown as DesktopAppActivation.DesktopAppActivation["Service"]),
+        Effect.provideService(
+          DesktopAppActivation.DesktopAppActivation,
+          partialFake<DesktopAppActivation.DesktopAppActivation["Service"]>({
+            start: stub.activationStarted
+              ? Deferred.succeed(stub.activationStarted, undefined)
+              : Effect.void,
+          }),
+        ),
+        // SAFETY: the code under test only uses the DesktopRendererHistory members this fake implements.
         Effect.provideService(DesktopRendererHistory.DesktopRendererHistory, {
           shutdown: stub.flushRendererHistory ?? Effect.void,
         } as DesktopRendererHistory.DesktopRendererHistory["Service"]),
       );
+
     return yield* runApp.pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -266,6 +340,7 @@ it.effect.each([false, true])(
       const releaseHistory = yield* Deferred.make<void>();
       const tokenRequested = yield* Deferred.make<void>();
       const events: string[] = [];
+
       const app = yield* runStubbedDesktop({
         localEnvironmentEnabled: true,
         environment: {},
@@ -300,6 +375,7 @@ it.effect.each([false, true])(
           Effect.asVoid,
         ),
       });
+
       yield* Deferred.await(registrationStarted);
       yield* Deferred.await(windowStarted);
       yield* Deferred.await(tokenRequested);
@@ -334,11 +410,14 @@ it.effect(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-app-" });
+
+      // SAFETY: the code under test only uses the DesktopEnvironment members this fake implements.
       const launcher = DesktopCliShim.launcherPath({
         path,
         baseDir,
         platform: "linux",
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
+
       const removedAppImage = path.join(baseDir, "T3-Code-0.1.6-x86_64.AppImage");
       const updatedAppImage = path.join(baseDir, "T3-Code-0.1.7-x86_64.AppImage");
       yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
@@ -368,6 +447,7 @@ it.effect(
         windowStarted,
         registerLinuxUrlHandler: Effect.void,
       });
+
       yield* Deferred.await(windowStarted);
       yield* (yield* DesktopShutdown.DesktopShutdown).request;
       yield* Fiber.join(app);

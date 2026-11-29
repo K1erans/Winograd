@@ -13,6 +13,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 vi.mock(import("../ChatMarkdown"), async (importOriginal) => ({
   ...(await importOriginal()),
+  // SAFETY: the panel passes only text to the markdown renderer.
   default: (({ text }: { text: string }) => <p>{text}</p>) as never,
 }));
 
@@ -40,6 +41,7 @@ const prompt = {
 
 function questionProjection(threadId: ThreadId, requestIds = ["first", "second"]) {
   const projection = makeThreadProjectionFixture();
+
   return {
     ...projection,
     thread: { ...projection.thread, id: threadId },
@@ -86,6 +88,7 @@ interface ProbeProps {
 function useProbeRequests({ environmentId, projection, loading = false, draftTarget }: ProbeProps) {
   const promptRef = useRef("");
   const composerRef = useRef(null);
+
   const requests = usePendingThreadRequests({
     environmentId,
     activeThreadId: projection.thread.id,
@@ -98,12 +101,14 @@ function useProbeRequests({ environmentId, projection, loading = false, draftTar
     composerRef,
     setThreadError: () => {},
   });
+
   const draft = usePendingUserInputDraft({
     environmentId,
     activeThreadId: projection.thread.id,
     activePendingUserInput: requests.activePendingUserInput,
     supportsQuestionAttachments: false,
   });
+
   return { ...requests, ...draft };
 }
 
@@ -114,6 +119,7 @@ function PendingRequestsProbe(props: ProbeProps) {
   useLayoutEffect(() => {
     requests = state;
   });
+
   return null;
 }
 
@@ -121,9 +127,11 @@ it("retains answers, selections and question position after leaving chat, includ
   using _timers = fakeTimers();
   const environmentId = EnvironmentId.make("remount-environment");
   const projection = questionProjection(threadRef.threadId);
+
   const probe = (loading = false) => (
     <PendingRequestsProbe environmentId={environmentId} projection={projection} loading={loading} />
   );
+
   await using screen = await render(probe());
   await act(() =>
     requests.onChangeActivePendingUserInputCustomAnswer("question-0", "Keep my text"),
@@ -131,6 +139,7 @@ it("retains answers, selections and question position after leaving chat, includ
   await act(() => requests.onAdvanceActivePendingUserInput());
   await act(() => requests.onSelectActivePendingUserInputOption("question-1", "Incremental"));
   await act(() => requests.onAdvanceActivePendingUserInput());
+
   const expected = {
     activePendingQuestionIndex: 2,
     activePendingDraftAnswers: {
@@ -138,6 +147,7 @@ it("retains answers, selections and question position after leaving chat, includ
       "question-1": { selectedOptionValues: ["Incremental"] },
     },
   };
+
   expect(requests).toMatchObject(expected);
 
   // New thread and Settings both unmount the chat that owns this hook.
@@ -158,9 +168,11 @@ it("tells the user when an option click moves their typed answer into the hidden
   const draftTarget = { environmentId, threadId: threadRef.threadId };
   const draftPrompt = () => useComposerDraftStore.getState().getComposerDraft(draftTarget)?.prompt;
   using toast = vi.spyOn(toastManager, "add");
+
   const probe = (threadId: ThreadId) => (
     <PendingRequestsProbe environmentId={environmentId} projection={questionProjection(threadId)} />
   );
+
   await using screen = await render(probe(threadRef.threadId));
 
   await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
@@ -214,6 +226,7 @@ it("tells the user when an option click moves their typed answer into the hidden
 
 function QuestionPositionProbe(props: ProbeProps) {
   const state = useProbeRequests(props);
+
   return (
     <>
       <output>Question {state.activePendingQuestionIndex + 1}</output>
@@ -237,6 +250,7 @@ it("stays on an unanswered question when the composer submits", async () => {
       projection={questionProjection(threadRef.threadId)}
     />,
   );
+
   const submit = screen.getByRole("button", { name: "Submit" });
   await userEvent.click(submit);
   await expect.element(screen.getByRole("status")).toHaveTextContent("Question 1");
@@ -250,15 +264,19 @@ it("isolates drafts by environment, thread and request and discards only resolve
   using _timers = fakeTimers();
   const environmentId = EnvironmentId.make("scope-environment");
   const projection = questionProjection(threadRef.threadId);
+
   const scopes = [
     { environmentId, projection },
     { environmentId: EnvironmentId.make("other-environment"), projection },
     { environmentId, projection: questionProjection(ThreadId.make("other-thread")) },
     { environmentId, projection: questionProjection(threadRef.threadId, ["second", "first"]) },
   ];
+
   await using screen = await render(null);
+
   const show = (scope: ComponentProps<typeof PendingRequestsProbe>) =>
     screen.rerender(<PendingRequestsProbe {...scope} />);
+
   for (const [index, scope] of scopes.entries()) {
     await show(scope);
     expect(requests.activePendingQuestionIndex).toBe(0);
@@ -291,6 +309,7 @@ it("isolates drafts by environment, thread and request and discards only resolve
       { id: RuntimeRequestId.make("second"), status: "pending" },
     ]),
   );
+
   for (const [index, scope] of scopes.entries()) {
     await show(scope);
     expect(requests.activePendingQuestionIndex).toBe(index === 0 ? 0 : 1);

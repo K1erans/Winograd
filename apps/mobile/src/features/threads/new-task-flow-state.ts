@@ -20,7 +20,9 @@ export function newTaskFlowKey(route: {
   readonly key: string;
   readonly params?: object;
 }): string | undefined {
+  // SAFETY: a Thread route's optional `draft` param is always NewTaskDraftRouteParams.
   const draft = (route.params as { draft?: NewTaskDraftRouteParams } | undefined)?.draft;
+
   return draft ? `${route.key}:${draftRouteIdentity(draft)}` : undefined;
 }
 
@@ -94,17 +96,23 @@ export function resolveRouteDraft(input: {
   readonly stampedEnvironmentLoading: boolean;
 }): RouteDraftResolution {
   const { routeDraftId, stamp } = input;
+
   if (routeDraftId === undefined || input.flow.draftKey !== null) return { kind: "none" };
+
   if (!input.draftsLoaded) return { kind: "pending" };
+
   if (!isNewTaskDraftKey(routeDraftId) || stamp === undefined) return { kind: "missing" };
+
   // The stamped project must be loaded: the composer falls back to the
   // environment's first project otherwise, and the draft would be sent
   // somewhere the user never chose.
   const loaded = input.projects.some(
     (project) => project.environmentId === stamp.environmentId && project.id === stamp.projectId,
   );
+
   if (!loaded)
     return input.stampedEnvironmentLoading ? { kind: "pending" } : { kind: "pickProject" };
+
   return {
     kind: "open",
     flow: {
@@ -129,13 +137,19 @@ export function stampedEnvironmentProjectsLoading(input: {
   readonly shellHasError: boolean;
 }): boolean {
   if (input.shellHasError) return false;
+
   if (!input.connectionsReady) return true;
+
   if (input.connectionState === null) return false;
+
   if (!input.shellCacheRead) return true;
+
   // Only a first attempt is worth waiting out; a reconnecting environment's
   // retries leave its shell synchronizing.
   if (input.connectionState === "connecting") return true;
+
   if (input.connectionState !== "connected") return false;
+
   return input.shellStatus === "synchronizing" || input.shellStatus === "empty";
 }
 
@@ -152,6 +166,7 @@ export function liveNewTaskFlowKeys(state: NavigationRoutes): ReadonlySet<string
   return new Set(
     state.routes.flatMap((route) => {
       const flowKey = isDraftThreadRoute(route) ? newTaskFlowKey(route) : undefined;
+
       return flowKey === undefined ? [] : [flowKey];
     }),
   );
@@ -165,6 +180,7 @@ export function pruneNewTaskFlowStates(state: NavigationRoutes): void {
   const flows = appAtomRegistry.get(flowStatesAtom);
   const live = liveNewTaskFlowKeys(state);
   const kept = Object.entries(flows).filter(([flowKey]) => live.has(flowKey));
+
   if (kept.length === Object.keys(flows).length) return;
   appAtomRegistry.set(flowStatesAtom, Object.fromEntries(kept));
 }

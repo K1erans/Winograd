@@ -7,6 +7,7 @@ import {
   IssueListState,
   ProjectId,
 } from "@t3tools/contracts";
+import { Predicate, type Types } from "effect";
 
 /**
  * What the issues page remembers between visits; the selection in the URL is not part of it.
@@ -35,6 +36,7 @@ const DEFAULT_ISSUE_LIST_PREFERENCES = {
 const STORAGE_KEY = "t3.issues.preferences";
 
 const BoundedPreference = Schema.String.check(Schema.isMaxLength(200));
+
 export const IssueListPreferencesSchema = Schema.Struct({
   who: IssueInvolvement,
   status: IssueListState,
@@ -49,6 +51,7 @@ export const IssueListPreferencesSchema = Schema.Struct({
   assignee: Schema.optional(BoundedPreference),
   order: Schema.optional(Schema.Literal("created")),
 });
+
 const decodePreferences = Schema.decodeUnknownOption(IssueListPreferencesSchema);
 
 type PreferenceStorage = Pick<Storage, "getItem" | "setItem">;
@@ -68,26 +71,36 @@ export function issueListPreferences(search: {
   readonly assignee?: string | undefined;
   readonly order?: "created" | undefined;
 }): IssueListPreferences {
-  return {
+  const preferences: Types.Mutable<IssueListPreferences> = {
     who: search.who,
     status: search.status,
-    ...(search.hideProjects?.length
-      ? { hideProjects: search.hideProjects.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS) }
-      : {}),
-    ...(search.host ? { host: search.host } : {}),
-    ...(search.q ? { q: search.q } : {}),
-    ...(search.label?.length ? { label: search.label } : {}),
-    ...(search.assignee ? { assignee: search.assignee } : {}),
-    ...(search.order ? { order: search.order } : {}),
   };
+
+  if (search.hideProjects?.length) {
+    preferences.hideProjects = search.hideProjects.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS);
+  }
+
+  if (search.host) preferences.host = search.host;
+
+  if (search.q) preferences.q = search.q;
+
+  if (search.label?.length) preferences.label = search.label;
+
+  if (search.assignee) preferences.assignee = search.assignee;
+
+  if (search.order) preferences.order = search.order;
+
+  return preferences;
 }
 
 export function readIssueListPreferences(): IssueListPreferences {
   try {
     const raw = storage()?.getItem(STORAGE_KEY);
+
     if (!raw) return DEFAULT_ISSUE_LIST_PREFERENCES;
     const decoded = decodePreferences(JSON.parse(raw));
-    return decoded._tag === "Some"
+
+    return Predicate.isTagged(decoded, "Some")
       ? issueListPreferences(decoded.value)
       : DEFAULT_ISSUE_LIST_PREFERENCES;
   } catch {

@@ -18,6 +18,7 @@ import { readEnvironment } from "../state/environments";
 import { projectEnvironment } from "../state/projects";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { Predicate } from "effect";
 
 export type ProjectGroupUpdate = Partial<{
   title: string;
@@ -38,6 +39,7 @@ type ProjectGroupMember = Pick<
  */
 export function useProjectGroupUpdate() {
   const serverConfigs = useServerConfigs();
+
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     reportFailure: false,
   });
@@ -48,11 +50,15 @@ export function useProjectGroupUpdate() {
     failureTitle: string,
   ): Promise<AtomCommandResult<void, unknown>> => {
     const denied = checkProjectAccess(members, failureTitle);
+
     if (denied) return denied;
+
     const unavailable = members.find((member) => {
       const environment = readEnvironment(member.environmentId);
+
       return environment?.connection.phase !== "connected" || !environment.serverConfig;
     });
+
     if (unavailable) {
       return failWith(
         failureTitle,
@@ -65,21 +71,25 @@ export function useProjectGroupUpdate() {
             ),
       );
     }
+
     for (const member of members) {
       // Access can be revoked between writes.
       const revoked = checkProjectAccess([member], failureTitle);
+
       if (revoked) return revoked;
+
       const result = mapAtomCommandResult(
         await updateProject({
           environmentId: member.environmentId,
           input: {
             projectId: member.id,
-            ...(typeof input === "function" ? input(member) : input),
+            ...(Predicate.isFunction(input) ? input(member) : input),
           },
         }),
         () => undefined,
       );
-      if (result._tag === "Failure") {
+
+      if (Predicate.isTagged(result, "Failure")) {
         reportProjectFailure(
           members.length > 1
             ? member.environmentLabel == null
@@ -93,9 +103,11 @@ export function useProjectGroupUpdate() {
             : failureTitle,
           result,
         );
+
         return result;
       }
     }
+
     return AsyncResult.success(undefined);
   };
 
@@ -113,20 +125,25 @@ export function useProjectGroupUpdate() {
 /** Pin state for a project group, shared by every list that can pin or unpin a project. */
 export function useProjectPin() {
   const { updateProjectGroup, canOrganizeProjectGroup } = useProjectGroupUpdate();
+
   const environments = [...new Set(useProjects().map((project) => project.environmentId))].map(
     (environmentId) => ({ environmentId }),
   );
+
   const operableEnvironmentIds = useEnvironmentsWithScope(
     environments,
     AuthOrchestrationOperateScope,
   );
+
   type PinnableGroup = {
     readonly memberProjects: ReadonlyArray<ProjectGroupMember>;
     readonly pinned: boolean;
   };
+
   const canPinProjectGroup = (group: PinnableGroup) =>
     canOrganizeProjectGroup(group.memberProjects) &&
     group.memberProjects.every((member) => operableEnvironmentIds.has(member.environmentId));
+
   const setProjectGroupPinned = (group: PinnableGroup, pinned: boolean) => {
     void updateProjectGroup(
       group.memberProjects,
@@ -134,6 +151,7 @@ export function useProjectPin() {
       pinned ? m(msg("Failed to pin project")) : m(msg("Failed to unpin project")),
     );
   };
+
   return {
     canPinProjectGroup,
     setProjectGroupPinned,
@@ -149,6 +167,7 @@ export function checkProjectAccess(
   const denied = members.find(
     (member) => !readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope),
   );
+
   return denied
     ? failWith(
         failureTitle,
@@ -164,7 +183,7 @@ export function checkProjectAccess(
 }
 
 export function reportProjectFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
-  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+  if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);
   toastManager.add(
     stackedThreadToast({
@@ -178,5 +197,6 @@ export function reportProjectFailure(title: string, result: AtomCommandResult<un
 function failWith(title: string, message: string): AtomCommandResult<void, unknown> {
   const result = AsyncResult.failure<void, Error>(Cause.fail(new Error(message)));
   reportProjectFailure(title, result);
+
   return result;
 }

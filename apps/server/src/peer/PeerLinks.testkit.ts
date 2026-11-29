@@ -38,6 +38,7 @@ import * as PeerLinks from "./PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { Predicate } from "effect";
 
 class PeerTestApi extends HttpApi.make("environment")
   .add(EnvironmentHttpApi.groups.metadata)
@@ -93,31 +94,41 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     const asleep = yield* Ref.make(false);
     const unanswered = yield* Queue.unbounded<void>();
     const wake = yield* Deferred.make<void>();
+
     const layerEnvironment = Layer.succeed(ServerEnvironment.ServerEnvironment, {
       getEnvironmentId: Ref.get(descriptor).pipe(Effect.map((current) => current.environmentId)),
       getDescriptor: Ref.get(descriptor),
     });
+
     const authContext = yield* Layer.build(layerEnvironmentAuth("t3-peer-link-peer-"));
+
     const layerRecordBearers = HttpRouter.middleware(
       (httpEffect) =>
         Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest;
+
           if (request.url.startsWith("/.well-known/t3/environment")) {
             yield* Ref.update(probes, (count) => count + 1);
+
             if (yield* Ref.get(asleep)) {
               yield* Queue.offer(unanswered, undefined);
               yield* Deferred.await(wake);
+
               return yield* Effect.die("the peer was closed while asleep");
             }
           }
+
           const authorization = request.headers.authorization;
+
           if (authorization !== undefined) {
             yield* Ref.update(bearers, (seen) => [...seen, authorization]);
           }
+
           return yield* httpEffect;
         }),
       { global: true },
     );
+
     const layerRoutes = Layer.mergeAll(
       HttpApiBuilder.layer(PeerTestApi).pipe(
         Layer.provide(
@@ -155,6 +166,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       Layer.provide(layerEnvironment),
       Layer.provide(Layer.succeedContext(authContext)),
     );
+
     // Fresh, so the peer never shares a toolkit or MCP server with the
     // environment that links to it in the same test.
     yield* HttpRouter.serve(layerRoutes, { disableListenLog: true, disableLogger: true }).pipe(
@@ -165,9 +177,12 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     // An unanswered request would hold the server open past the test.
     yield* Effect.addFinalizer(() => Deferred.succeed(wake, undefined));
     const address = (yield* HttpServer.HttpServer).address;
-    if (address._tag === "UnixPathAddress") return yield* Effect.die("expected a TCP address");
+
+    if (Predicate.isTagged(address, "UnixPathAddress"))
+      return yield* Effect.die("expected a TCP address");
     const url = `http://127.0.0.1:${address.port}`;
     const auth = Context.get(authContext, EnvironmentAuth.EnvironmentAuth);
+
     return {
       url,
       auth,

@@ -1,3 +1,4 @@
+import { Match } from "effect";
 import {
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,
@@ -35,6 +36,7 @@ function TimelineEvent(props: {
   children: ReactNode;
 }) {
   const { themeVariables: colors } = useAppearancePreferences();
+
   return (
     <PullRequestEntryRow
       leading={
@@ -53,13 +55,11 @@ function TimelineEvent(props: {
               <SymbolView
                 name={props.icon}
                 size={15}
-                tintColorClassName={
-                  props.tone === "success"
-                    ? "accent-adaptive-emerald-600-400"
-                    : props.tone === "danger"
-                      ? "accent-danger-foreground"
-                      : "accent-icon-muted"
-                }
+                tintColorClassName={Match.value(props.tone).pipe(
+                  Match.when("success", () => "accent-adaptive-emerald-600-400"),
+                  Match.when("danger", () => "accent-danger-foreground"),
+                  Match.orElse(() => "accent-icon-muted"),
+                )}
               />
             )}
           </View>
@@ -86,21 +86,26 @@ function TimelineComment({
   actions: CommentActions;
 }) {
   const target = parsePullRequestAnchor(params.navigationUrl);
+
   const linked =
     target?.kind === "timeline" && pullRequestAnchorMatchesUrl(target.anchor, comment.url);
+
   const [expanded, setExpanded] = useState(linked);
   const gt = useGT();
   const messages = useMessages();
   const { themeVariables: colors } = useAppearancePreferences();
   const long = comment.body.length > 450 || comment.body.split("\n").length > 8;
+
   const content = useMemo(
     () => pullRequestDescriptionContent(parseMarkdownDocument(comment.body), [], messages),
     [comment.body, messages],
   );
+
   const preview = content.preview;
   const state = normalizedReviewState(comment.reviewState);
   const approved = state === "APPROVED";
   const changes = state === "CHANGES_REQUESTED";
+
   return (
     <TimelineEvent
       icon={approved ? "checkmark" : changes ? "doc.text" : "text.bubble"}
@@ -250,9 +255,11 @@ export function pullRequestTimelineRows(
 ) {
   const linkTarget = parsePullRequestAnchor(params.navigationUrl);
   const threads = pullRequestConversationThreads(activity);
+
   const discussionIds = new Set(
     threads.flatMap((thread) => thread.comments.map((comment) => comment.id)),
   );
+
   const events = [
     ...activity.comments
       .filter((comment) => !discussionIds.has(comment.id))
@@ -372,6 +379,7 @@ export function pullRequestTimelineRows(
       ),
     })),
   ].sort(byTimestamp(newestFirst));
+
   if (activity.commentsTruncated || activity.reviewThreadsTruncated)
     events.push({
       key: "truncated",
@@ -382,5 +390,6 @@ export function pullRequestTimelineRows(
         </Text>
       ),
     });
+
   return events;
 }

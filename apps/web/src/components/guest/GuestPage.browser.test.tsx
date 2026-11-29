@@ -155,6 +155,7 @@ const threadEvent = (
     providerInstanceId: fixture.thread.providerInstanceId,
     occurredAt: finished,
   };
+
   return {
     type: "thread",
     item: {
@@ -194,9 +195,11 @@ function fakeEventSource(
     constructor(readonly url: string) {
       super();
       sources.push(this);
+
       const frames = url.startsWith(GUEST_COMMAND_OUTPUT_ROUTE)
         ? [finalOutput]
         : events.map((event) => encodeEvent(event));
+
       queueMicrotask(() => {
         for (const data of frames) this.dispatchEvent(new MessageEvent("message", { data }));
       });
@@ -210,6 +213,7 @@ function fakeEventSource(
 function visit(path: string): Disposable {
   const previous = `${window.location.pathname}${window.location.search}`;
   window.history.replaceState(window.history.state, "", path);
+
   return {
     [Symbol.dispose]: () => window.history.replaceState(window.history.state, "", previous),
   };
@@ -218,12 +222,16 @@ function visit(path: string): Disposable {
 describe("GuestPage", () => {
   it("shows the shared thread in the real timeline without opening an environment connection", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
+
     using _session = vi
       .spyOn(window, "fetch")
       .mockImplementation(async () => new Response(null, { status: 204 }));
+
+    // SAFETY: the fake implements the EventSource members GuestPage uses: event listeners, readyState, and CLOSED.
     using _stream = vi
       .spyOn(window, "EventSource")
       .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+
     using socket = vi.spyOn(window, "WebSocket");
     const container = document.createElement("div");
     container.style.cssText = "height: 900px; width: 900px; display: flex; flex-direction: column;";
@@ -251,12 +259,16 @@ describe("GuestPage", () => {
 
   it("sends attached files with the message, as form data", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
+
     using fetchSpy = vi
       .spyOn(window, "fetch")
       .mockImplementation(async () => new Response(null, { status: 204 }));
+
+    // SAFETY: the fake implements the EventSource members GuestPage uses: event listeners, readyState, and CLOSED.
     using _stream = vi
       .spyOn(window, "EventSource")
       .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+
     await using screen = await render(<GuestPage />);
 
     await expect.element(screen.getByLabelText("Attach files")).toBeVisible();
@@ -270,13 +282,17 @@ describe("GuestPage", () => {
         expect.objectContaining({ method: "POST" }),
       ),
     );
+
     const body = fetchSpy.mock.calls.find(
       ([url]) => url === `/api/guest/messages?share=${SHARE_ID}`,
     )?.[1]?.body;
+
     expect(body).toBeInstanceOf(FormData);
+    // SAFETY: the instanceof assertion above has already passed.
     const form = body as FormData;
     expect(form.get("shareId")).toBe(SHARE_ID);
     expect(form.get("text")).toBe("");
+    // SAFETY: the test attached notes.txt as a File, and FormData returns File entries as File.
     expect((form.get("file") as File).name).toBe("notes.txt");
     // Sent files leave the composer.
     await expect.element(screen.getByText("notes.txt")).not.toBeInTheDocument();
@@ -284,10 +300,13 @@ describe("GuestPage", () => {
 
   it("follows the end as replies stream, and shows the guest's own message even after they scrolled up", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
+
     using _session = vi
       .spyOn(window, "fetch")
       .mockImplementation(async () => new Response(null, { status: 204 }));
+
     const sources: Array<EventTarget> = [];
+
     // Enough turns that the thread overflows the page.
     const longItems = Array.from({ length: 12 }, (_, index) =>
       reply(
@@ -296,24 +315,31 @@ describe("GuestPage", () => {
         `Reply ${index}\n\n${"A long paragraph about the change. ".repeat(20)}`,
       ),
     );
+
+    // SAFETY: the fake implements the EventSource members GuestPage uses: event listeners, readyState, and CLOSED.
     using _stream = vi
       .spyOn(window, "EventSource")
       .mockImplementation(
         fakeEventSource(opening([run("run-1", 1, "running")], longItems), sources) as never,
       );
+
     const send = (event: GuestStreamEvent) =>
       sources.at(-1)!.dispatchEvent(new MessageEvent("message", { data: encodeEvent(event) }));
+
     const container = document.createElement("div");
     container.style.cssText = "height: 600px; width: 900px; display: flex; flex-direction: column;";
     await using screen = await render(<GuestPage />, { container });
     await expect.element(screen.getByText("Reply 11")).toBeInTheDocument();
+
     const scroller = () =>
       screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+
     const expectAtEnd = () =>
       vi.waitFor(() => {
         const node = scroller();
         expect(node.scrollHeight - node.scrollTop - node.clientHeight).toBeLessThan(2);
       });
+
     await expectAtEnd();
 
     // A new reply streams in at the end.
@@ -348,6 +374,7 @@ describe("GuestPage", () => {
       status: "pending" as const,
       submittedAt: "2026-10-23T10:01:00.000Z",
     };
+
     await userEvent.type(screen.getByRole("textbox", { name: "Message" }), waiting.text);
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     send({ type: "view", view: { ...view, messages: [waiting] } });
@@ -380,6 +407,7 @@ describe("GuestPage", () => {
       }),
     );
     await expectAtEnd();
+
     for (const [index, words] of [10, 40, 120].entries()) {
       send(
         threadEvent(6 + index, {

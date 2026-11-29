@@ -32,6 +32,7 @@ describe("preview annotation capture", () => {
     vi.stubGlobal("fetch", fetch);
     const capture = capturePreviewAnnotationScreenshot(annotation);
     expect(capture.status).toBe("captured");
+
     if (capture.status !== "captured") throw new Error("Expected a screenshot file");
     expect(capture.file.name).toBe("preview-annotation-annotation_1.png");
     expect(capture.file.type).toBe("image/png");

@@ -58,9 +58,11 @@ export interface ServerBrowserHandle {
 }
 
 const RESIZE_THROTTLE_MS = 150;
+
 // Reuse nearby probes when a slow link would return the tap's answer after it ends.
 const PROBE_REUSE_PX = 24;
 const PROBE_REUSE_MS = 10_000;
+
 // Android keyboards report Backspace as text deletion, so keep a deletable sentinel.
 const INPUT_SENTINEL = "\u200b";
 const BACKSPACE = { key: "Backspace", code: "Backspace", keyCode: 8 } as const;
@@ -73,10 +75,12 @@ const TAP_SLOP_PX = 8;
 const MULTI_CLICK_MS = 500;
 const MULTI_CLICK_SLOP_PX = 4;
 const WHEEL_LINE_PX = 16;
+
 // The server answers a new viewer with a still within seconds, so silence means Chromium is not painting.
 const NO_FRAME_TIMEOUT_MS = 10_000;
 
 type MouseInput = Extract<PreviewStreamInput, { type: "mouse" }>;
+
 type WheelInput = Extract<PreviewStreamInput, { type: "wheel" }>;
 
 interface PagePoint {
@@ -102,15 +106,21 @@ interface TouchProbe {
   tapped: boolean;
 }
 
-const buttonOf = (button: number): PreviewStreamMouseButton =>
-  button === 0 ? "left" : button === 1 ? "middle" : button === 2 ? "right" : "none";
+const MOUSE_BUTTONS = ["left", "middle", "right"] as const;
+
+const buttonOf = (button: number): PreviewStreamMouseButton => MOUSE_BUTTONS[button] ?? "none";
 
 const pressedButtonOf = (buttons: number): PreviewStreamMouseButton =>
   buttons & 1 ? "left" : buttons & 2 ? "right" : buttons & 4 ? "middle" : "none";
 
 // Mouse thumb buttons: `button === 3` is Back, `button === 4` is Forward.
+const HISTORY_DELTA_BY_BUTTON = new Map<number, -1 | 1>([
+  [3, -1],
+  [4, 1],
+]);
+
 const historyDeltaOf = (button: number): -1 | 1 | null =>
-  button === 3 ? -1 : button === 4 ? 1 : null;
+  HISTORY_DELTA_BY_BUTTON.get(button) ?? null;
 
 /** Browsers may refuse a write that arrives after the key press; a toast button is a fresh gesture. */
 async function copyPageText(text: string) {
@@ -180,6 +190,7 @@ export function ServerBrowserSurface(props: {
     pdfUrl = null,
     ref,
   } = props;
+
   const gt = useGT();
   const resolve = useMessages();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -197,8 +208,10 @@ export function ServerBrowserSurface(props: {
   const [agentCursor, setAgentCursor] = useState<AgentCursorPlacement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
+
   const answerFileChooser = (files: ReadonlyArray<File>) => {
     const chooser = fileChooser;
+
     if (!chooser) return;
     setFileChooser(null);
     void uploadPreviewStreamFiles(chooser, files).catch((cause: unknown) =>
@@ -209,6 +222,7 @@ export function ServerBrowserSurface(props: {
       }),
     );
   };
+
   const unauthorizedRef = useRef(0);
   const [accessDenied, setAccessDenied] = useState(false);
   const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied });
@@ -218,6 +232,7 @@ export function ServerBrowserSurface(props: {
   const inputFrameRef = useRef<number | null>(null);
   const mouseButtonsRef = useRef(0);
   const mouseClicksRef = useRef({ left: 1, middle: 1, right: 1, none: 1 });
+
   const lastClickRef = useRef<{
     button: PreviewStreamMouseButton;
     time: number;
@@ -225,15 +240,18 @@ export function ServerBrowserSurface(props: {
     y: number;
     count: number;
   } | null>(null);
+
   const touchRef = useRef<TouchGesture | null>(null);
   const probeRef = useRef<TouchProbe | null>(null);
   const lastProbeRef = useRef<{ x: number; y: number; editable: boolean; at: number } | null>(null);
   const firstFrame = useEffectEvent(() => onFirstFrame?.());
   const noFrames = useEffectEvent(() => onNoFrames?.());
   const [framesStalled, setFramesStalled] = useState(false);
+
   const viewportChanged = useEffectEvent((viewport: PreviewStreamViewport) =>
     onViewport?.(viewport),
   );
+
   const controlChanged = useEffectEvent((next: PreviewStreamControl | null) => onControl?.(next));
   const popupOpened = useEffectEvent((popupTabId: string) => onPopup?.(popupTabId));
   const [cap, setCap] = useState<{ width: number; height: number } | null>(null);
@@ -252,6 +270,7 @@ export function ServerBrowserSurface(props: {
     lastClickRef.current = null;
     touchRef.current = probeRef.current = lastProbeRef.current = null;
     keySentRef.current = false;
+
     if (inputRef.current) inputRef.current.value = INPUT_SENTINEL;
     inputRef.current?.blur();
   };
@@ -263,7 +282,9 @@ export function ServerBrowserSurface(props: {
     const wheel = pendingWheelRef.current;
     pendingMoveRef.current = null;
     pendingWheelRef.current = null;
+
     if (move) send(move);
+
     if (wheel) send(wheel);
   };
 
@@ -287,18 +308,22 @@ export function ServerBrowserSurface(props: {
   const pagePoint = (clientX: number, clientY: number, clamp: boolean): PagePoint | null => {
     const canvas = canvasRef.current;
     const viewport = viewportRef.current;
+
     if (!canvas || !viewport || !hasFrameRef.current || controlRef.current?.controller !== "you")
       return null;
     const rect = canvas.getBoundingClientRect();
     const fit = Math.min(rect.width / canvas.width, rect.height / canvas.height);
     const width = canvas.width * fit;
     const height = canvas.height * fit;
+
     if (!(width > 0 && height > 0)) return null;
     const scale = viewport.width / width;
     const x = (clientX - rect.left - (rect.width - width) / 2) * scale;
     const y = (clientY - rect.top - (rect.height - height) / 2) * (viewport.height / height);
     const inside = x >= 0 && y >= 0 && x <= viewport.width && y <= viewport.height;
+
     if (!inside && !clamp) return null;
+
     return {
       x: Math.min(Math.max(x, 0), viewport.width),
       y: Math.min(Math.max(y, 0), viewport.height),
@@ -308,6 +333,7 @@ export function ServerBrowserSurface(props: {
 
   const countClick = (button: PreviewStreamMouseButton, x: number, y: number, time: number) => {
     const last = lastClickRef.current;
+
     const count =
       last &&
       last.button === button &&
@@ -315,11 +341,14 @@ export function ServerBrowserSurface(props: {
       Math.hypot(x - last.x, y - last.y) < MULTI_CLICK_SLOP_PX
         ? last.count + 1
         : 1;
+
     lastClickRef.current = { button, time, x, y, count };
+
     return count;
   };
 
   const focusInput = () => inputRef.current?.focus({ preventScroll: true });
+
   const focusAuthUsername = useStableCallback((field: HTMLInputElement | null) => {
     if (field && document.activeElement === inputRef.current) {
       field.focus({ preventScroll: true });
@@ -332,7 +361,7 @@ export function ServerBrowserSurface(props: {
       navigate: (url) => send({ type: "navigate", url }),
       history: (delta) => send({ type: "history", delta }),
       reload: (options) =>
-        send({ type: "reload", ...(options?.ignoreCache ? { ignoreCache: true } : {}) }),
+        send(options?.ignoreCache ? { type: "reload", ignoreCache: true } : { type: "reload" }),
       stopLoading: () => send({ type: "stopLoading" }),
       viewport: (setting) => send({ type: "viewport", setting }),
       canvas: () => (!pdfUrl && hasFrameRef.current ? canvasRef.current : null),
@@ -343,12 +372,15 @@ export function ServerBrowserSurface(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the canvas container's size, sends resizes to the stream and grows the frame cap
   useEffect(() => {
     const element = canvasRef.current?.parentElement;
+
     if (!element) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let capTimer: ReturnType<typeof setTimeout> | null = null;
+
     const growCap = () => {
       capTimer = null;
       const size = sizeRef.current;
+
       if (!size) return;
       const ratio = window.devicePixelRatio || 1;
       const width = Math.round(size.width * ratio);
@@ -362,26 +394,35 @@ export function ServerBrowserSurface(props: {
             },
       );
     };
+
     const measure = () => {
       timer = null;
       const rect = element.getBoundingClientRect();
+
       if (rect.width < 1 || rect.height < 1) return;
       const size = { width: Math.round(rect.width), height: Math.round(rect.height) };
       const previous = sizeRef.current;
+
       if (previous?.width === size.width && previous.height === size.height) return;
       sizeRef.current = size;
+
       if (followSize) clientRef.current?.send({ type: "resize", ...size });
+
       // Growing the cap reconnects the stream; wait until resizing settles.
       if (capTimer !== null) clearTimeout(capTimer);
       capTimer = setTimeout(growCap, previous === null ? 0 : RESIZE_THROTTLE_MS * 2);
     };
+
     const stopObserving = observeResize(element, () => {
       if (timer !== null) return;
       timer = setTimeout(measure, sizeRef.current === null ? 0 : RESIZE_THROTTLE_MS);
     });
+
     return () => {
       stopObserving();
+
       if (timer !== null) clearTimeout(timer);
+
       if (capTimer !== null) clearTimeout(capTimer);
     };
   }, [followSize]);
@@ -389,6 +430,7 @@ export function ServerBrowserSurface(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the preview stream client and paints its frames onto the canvas while visible
   useEffect(() => {
     const canvas = canvasRef.current;
+
     if (!visible || accessDenied || hostSetup || !access || !cap || !canvas) return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     let noFrameTimer: ReturnType<typeof setTimeout> | null = null;
@@ -402,6 +444,7 @@ export function ServerBrowserSurface(props: {
       if (noFrameTimer !== null) clearTimeout(noFrameTimer);
       noFrameTimer = null;
     };
+
     const painter = createPreviewFramePainter(canvas, () => {
       if (hasFrameRef.current) return;
       hasFrameRef.current = true;
@@ -409,6 +452,7 @@ export function ServerBrowserSurface(props: {
       setFramesStalled(false);
       firstFrame();
     });
+
     const client = createPreviewStreamClient(
       { access, threadId, tabId, maxWidth: cap.width, maxHeight: cap.height },
       {
@@ -420,16 +464,20 @@ export function ServerBrowserSurface(props: {
           if (controlRef.current?.controller !== "you") return;
           lastProbeRef.current = { ...result, at: performance.now() };
           const probe = probeRef.current;
+
           if (!probe || probe.x !== result.x || probe.y !== result.y) return;
           probe.editable = result.editable;
           probe.answered = true;
+
           if (!probe.tapped) return;
           probeRef.current = null;
+
           if (result.editable) inputRef.current?.focus({ preventScroll: true });
           else inputRef.current?.blur();
         },
         onPointer: (pointer) => {
           const placed = placeAgentCursor(pointer, canvasRef.current, viewportRef.current);
+
           if (placed) setAgentCursor(placed);
         },
         onClipboard: (text) => void copyPageText(text),
@@ -446,6 +494,7 @@ export function ServerBrowserSurface(props: {
           controlRef.current = next;
           setControl(next);
           controlChanged(next);
+
           if (
             next.dialog?.type !== previous?.dialog?.type ||
             next.dialog?.authChallengeId !== previous?.dialog?.authChallengeId ||
@@ -455,22 +504,26 @@ export function ServerBrowserSurface(props: {
             setPromptText(next.dialog?.defaultValue ?? "");
             setPassword("");
           }
+
           if (next.controller !== "you") {
             clearPageOverlays();
             clearInput();
           } else if (previous?.controller !== "you") {
             const size = sizeRef.current;
+
             if (followSize && size) client.send({ type: "resize", ...size });
           }
         },
         onConnectedChange: (connected) => {
           clearNoFrameTimer();
+
           if (connected) {
             if (!hasFrameRef.current)
               noFrameTimer = setTimeout(() => {
                 setFramesStalled(true);
                 noFrames();
               }, NO_FRAME_TIMEOUT_MS);
+
             return;
           }
 
@@ -484,9 +537,11 @@ export function ServerBrowserSurface(props: {
         onHostSetup: setHostSetup,
         onUnauthorized: () => {
           const refusals = ++unauthorizedRef.current;
+
           if (refusals >= MAX_UNAUTHORIZED_REFUSALS) {
             inputRef.current?.blur();
             setAccessDenied(true);
+
             return;
           }
 
@@ -498,12 +553,16 @@ export function ServerBrowserSurface(props: {
         },
       },
     );
+
     clientRef.current = client;
+
     return () => {
       painter.stop();
       clearNoFrameTimer();
+
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       client.stop();
+
       if (clientRef.current === client) clientRef.current = null;
       hasFrameRef.current = false;
       setFramesStalled(false);
@@ -528,21 +587,28 @@ export function ServerBrowserSurface(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers a non-passive wheel listener on the canvas so it can stop the panel scrolling
   useEffect(() => {
     const canvas = canvasRef.current;
+
     if (!canvas) return;
+
     // Registered natively: React's wheel listener is passive and cannot stop the panel scrolling.
     const onWheel = (event: WheelEvent) => {
       const point = pagePoint(event.clientX, event.clientY, false);
+
       if (!point) return;
       event.preventDefault();
+
       const unit =
         event.deltaMode === WheelEvent.DOM_DELTA_LINE
           ? WHEEL_LINE_PX
           : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
             ? (viewportRef.current?.height ?? 0)
             : 1;
+
       queueWheel(point, event.deltaX * unit, event.deltaY * unit, previewStreamModifiers(event));
     };
+
     canvas.addEventListener("wheel", onWheel, { passive: false });
+
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [pagePoint, queueWheel]);
 
@@ -556,17 +622,22 @@ export function ServerBrowserSurface(props: {
 
   const handlePointer = (event: PointerEvent<HTMLCanvasElement>) => {
     if (controlRef.current?.controller !== "you") return;
+
     // Thumb buttons drive this tab's history in handleMouseUp, never the page.
     if (historyDeltaOf(event.button) !== null) return;
     const { type, pointerId, clientX, clientY } = event;
     const cancelled = type === "pointercancel";
     const touch = touchRef.current;
+
     if (cancelled && touch?.pointerId === pointerId) {
       touchRef.current = probeRef.current = null;
+
       return;
     }
+
     if (event.pointerType === "touch" && !cancelled) {
       const point = pagePoint(clientX, clientY, type === "pointermove");
+
       if (type === "pointerdown") {
         if (!event.isPrimary) return;
         touchRef.current = {
@@ -578,11 +649,13 @@ export function ServerBrowserSurface(props: {
           panning: false,
         };
         const last = lastProbeRef.current;
+
         const reusable =
           point &&
           last &&
           performance.now() - last.at < PROBE_REUSE_MS &&
           Math.hypot(point.x - last.x, point.y - last.y) < PROBE_REUSE_PX;
+
         probeRef.current = point
           ? {
               x: point.x,
@@ -592,10 +665,14 @@ export function ServerBrowserSurface(props: {
               tapped: false,
             }
           : null;
+
         if (point) send({ type: "probe", x: point.x, y: point.y });
+
         return;
       }
+
       if (!touch || touch.pointerId !== pointerId) return;
+
       if (type === "pointermove") {
         if (
           !touch.panning &&
@@ -603,6 +680,7 @@ export function ServerBrowserSurface(props: {
         )
           return;
         touch.panning = true;
+
         if (point)
           queueWheel(
             point,
@@ -612,18 +690,25 @@ export function ServerBrowserSurface(props: {
           );
         touch.lastX = clientX;
         touch.lastY = clientY;
+
         return;
       }
+
       touchRef.current = null;
       const probe = probeRef.current;
+
       if (touch.panning) {
         probeRef.current = null;
+
         return;
       }
+
       if (!point) return;
+
       // iOS requires focus during the tap; late probe replies only raise Android's keyboard.
       if (probe?.editable === true) focusInput();
       else if (probe?.editable === false) inputRef.current?.blur();
+
       if (probe && !probe.answered) probe.tapped = true;
       else probeRef.current = null;
       flushInput();
@@ -632,20 +717,27 @@ export function ServerBrowserSurface(props: {
       send({ type: "mouse", action: "move", ...at, button: "none", buttons: 0, clickCount: 0 });
       send({ type: "mouse", action: "down", ...at, button: "left", buttons: 1, clickCount });
       send({ type: "mouse", action: "up", ...at, button: "left", buttons: 0, clickCount });
+
       return;
     }
+
     const previous = mouseButtonsRef.current;
+
     if ((cancelled || type === "pointerup") && previous === 0) return;
+
     if (cancelled || type === "pointerup")
       mouseButtonsRef.current = cancelled ? 0 : event.buttons & 7;
+
     const point = pagePoint(
       clientX,
       clientY,
       type !== "pointerdown" &&
         (cancelled || type === "pointerup" || previous !== 0 || event.buttons !== 0),
     );
+
     if (!point) return;
     const at = { x: point.x, y: point.y, modifiers: previewStreamModifiers(event) };
+
     const mouse = (action: "down" | "up", button: PreviewStreamMouseButton, buttons: number) => {
       if (action === "down")
         mouseClicksRef.current[button] = countClick(button, clientX, clientY, event.timeStamp);
@@ -658,6 +750,7 @@ export function ServerBrowserSurface(props: {
         clickCount: mouseClicksRef.current[button],
       });
     };
+
     if (type === "pointerdown") {
       focusInput();
       event.currentTarget.setPointerCapture(pointerId);
@@ -671,16 +764,20 @@ export function ServerBrowserSurface(props: {
       // Chords arrive as pointermove. Cancellation releases every held button.
       const next = cancelled ? 0 : event.buttons & 7;
       const changed = previous ^ next;
+
       if (previous !== 0 && changed !== 0) {
         flushInput();
         let buttons = previous;
+
         for (const bit of [1, 2, 4]) {
           if (!(changed & bit)) continue;
           buttons ^= bit;
           mouse(next & bit ? "down" : "up", pressedButtonOf(bit), buttons);
         }
+
         mouseButtonsRef.current = next;
       }
+
       if (cancelled) return;
       pendingMoveRef.current = {
         type: "mouse",
@@ -699,6 +796,7 @@ export function ServerBrowserSurface(props: {
   // the toolbar does.
   const handleMouseUp = (event: MouseEvent<HTMLDivElement>) => {
     const delta = historyDeltaOf(event.button);
+
     if (delta === null) return;
     event.preventDefault();
     send({ type: "history", delta });
@@ -722,6 +820,7 @@ export function ServerBrowserSurface(props: {
   const handleClipboard = (key: typeof COPY | typeof CUT, event: ClipboardEvent) => {
     // Keep the sentinel off the clipboard.
     event.preventDefault();
+
     if (controlRef.current?.controller !== "you") return;
     sendKeyPress(key, CTRL);
   };
@@ -729,6 +828,7 @@ export function ServerBrowserSurface(props: {
   const handleKey = (action: "down" | "up", event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (controlRef.current?.controller !== "you") return;
     keySentRef.current = false;
+
     if (
       event.nativeEvent.isComposing ||
       event.keyCode === 229 ||
@@ -737,15 +837,22 @@ export function ServerBrowserSurface(props: {
     ) {
       return;
     }
+
     if (event.key === "Escape" && event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
+
       if (action === "down") event.currentTarget.blur();
+
       return;
     }
+
     const shortcut = event.ctrlKey || event.metaKey;
+
     if (shortcut && event.key.toLowerCase() === "v") return;
+
     if (event.shiftKey && event.key === "Insert") return;
+
     // Enter carries "\r" like Puppeteer's key table, so forms submit and textareas break lines.
     const text = shortcut
       ? undefined
@@ -754,20 +861,23 @@ export function ServerBrowserSurface(props: {
         : event.key === "Enter"
           ? "\r"
           : undefined;
-    send({
-      type: "key",
+
+    const keyInput = {
+      type: "key" as const,
       action,
       key: event.key,
       code: event.code,
       keyCode: event.keyCode,
-      ...(action === "down" && text !== undefined ? { text } : {}),
       modifiers: previewStreamModifiers(event),
-    });
+    };
+
+    send(action === "down" && text !== undefined ? { ...keyInput, text } : keyInput);
     // Some Android keyboards edit the textarea even when keydown is prevented.
     keySentRef.current =
       action === "down" &&
       !shortcut &&
       (text !== undefined || event.key === "Backspace" || event.key === "Delete");
+
     // The key copies or cuts in the page, so stop the browser's own copy or cut repeating it.
     if (
       event.ctrlKey !== event.metaKey &&
@@ -777,6 +887,7 @@ export function ServerBrowserSurface(props: {
     ) {
       event.preventDefault();
     }
+
     if (shortcut) return;
     event.preventDefault();
     event.stopPropagation();
@@ -784,16 +895,20 @@ export function ServerBrowserSurface(props: {
 
   const handleInput = (event: FormEvent<HTMLTextAreaElement>) => {
     const native = event.nativeEvent;
+
     if (native instanceof InputEvent && native.isComposing) return;
     const textarea = event.currentTarget;
     const inputType = native instanceof InputEvent ? native.inputType : "";
+
     if (keySentRef.current) keySentRef.current = false;
     else if (inputType === "deleteContentBackward") sendKeyPress(BACKSPACE);
     else if (inputType === "deleteContentForward") sendKeyPress(DELETE);
     else {
       const text = textarea.value.replace(/^\u200b/, "");
+
       if (text) send({ type: "text", text });
     }
+
     resetInput(textarea);
   };
 
@@ -868,6 +983,7 @@ export function ServerBrowserSurface(props: {
           onInput={handleInput}
           onCompositionEnd={(event) => {
             const text = event.data.replace(/^\u200b/, "");
+
             if (text) send({ type: "text", text });
             resetInput(event.currentTarget);
           }}
@@ -876,6 +992,7 @@ export function ServerBrowserSurface(props: {
           onPaste={(event) => {
             event.preventDefault();
             const text = event.clipboardData.getData("text/plain");
+
             if (text) send({ type: "text", text });
           }}
         />
@@ -943,6 +1060,7 @@ export function ServerBrowserSurface(props: {
               onChange={(event) => {
                 const files = [...(event.currentTarget.files ?? [])];
                 event.currentTarget.value = "";
+
                 if (files.length > 0) answerFileChooser(files);
               }}
             />
@@ -1009,20 +1127,22 @@ export function ServerBrowserSurface(props: {
                   </Button>
                   <Button
                     size="sm"
-                    onClick={() =>
-                      send({
-                        type: "dialog",
-                        accept: true,
-                        ...(control.dialog?.type === "prompt" ? { promptText } : {}),
-                        ...(control.dialog?.type === "auth"
-                          ? {
-                              authChallengeId: control.dialog.authChallengeId,
-                              username: promptText,
-                              password,
-                            }
-                          : {}),
-                      })
-                    }
+                    onClick={() => {
+                      const accept = { type: "dialog" as const, accept: true };
+
+                      if (control.dialog?.type === "prompt") {
+                        send({ ...accept, promptText });
+                      } else if (control.dialog?.type === "auth") {
+                        send({
+                          ...accept,
+                          authChallengeId: control.dialog.authChallengeId,
+                          username: promptText,
+                          password,
+                        });
+                      } else {
+                        send(accept);
+                      }
+                    }}
                   >
                     <T>Accept</T>
                   </Button>
@@ -1076,12 +1196,14 @@ function selectMenuAnchor(
   viewport: PreviewStreamViewport | null,
 ) {
   if (!canvas || !viewport || canvas.width < 1 || canvas.height < 1) return null;
+
   return {
     getBoundingClientRect: () => {
       const rect = canvas.getBoundingClientRect();
       const fit = Math.min(rect.width / canvas.width, rect.height / canvas.height);
       const scaleX = (canvas.width * fit) / viewport.width;
       const scaleY = (canvas.height * fit) / viewport.height;
+
       return DOMRect.fromRect({
         x: rect.left + (rect.width - canvas.width * fit) / 2 + menu.x * scaleX,
         y: rect.top + (rect.height - canvas.height * fit) / 2 + menu.y * scaleY,
@@ -1109,6 +1231,7 @@ function placeAgentCursor(
   const fit = Math.min(box.width / canvas.width, box.height / canvas.height);
   const width = canvas.width * fit;
   const height = canvas.height * fit;
+
   return {
     phase: pointer.phase,
     sequence: pointer.sequence,

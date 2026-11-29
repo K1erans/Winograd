@@ -1,16 +1,20 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
 import { threadKey } from "./entities.ts";
 
-export type ThreadHistoryLoadEarlierResult =
-  | { readonly _tag: "loaded" }
-  | { readonly _tag: "noop" }
-  | { readonly _tag: "busy" }
-  | { readonly _tag: "error"; readonly message: string };
+export type ThreadHistoryLoadEarlierResult = Data.TaggedEnum<{
+  loaded: {};
+  noop: {};
+  busy: {};
+  error: { readonly message: string };
+}>;
+
+export const ThreadHistoryLoadEarlierResult = Data.taggedEnum<ThreadHistoryLoadEarlierResult>();
 
 export type ThreadHistoryHandler = {
   readonly loadEarlier: (
@@ -52,12 +56,14 @@ export const layer: Layer.Layer<ThreadHistoryController> = Layer.effect(
   ThreadHistoryController,
   Effect.gen(function* () {
     const handlers = yield* Ref.make(new Map<string, ThreadHistoryHandler>());
+
     return ThreadHistoryController.of({
       register: Effect.fn("ThreadHistoryController.register")(
         function (environmentId, threadId, handler) {
           return Ref.update(handlers, (current) => {
             const next = new Map(current);
             next.set(threadKey({ environmentId, threadId }), handler);
+
             return next;
           }).pipe(
             Effect.as({
@@ -74,13 +80,16 @@ export const layer: Layer.Layer<ThreadHistoryController> = Layer.effect(
             environmentId: registration.environmentId,
             threadId: registration.threadId,
           });
+
           // Only remove when this registration still owns the slot. An older
           // fiber finalizer must not delete a newer handler for the same key.
           if (current.get(key) !== registration.handler) {
             return current;
           }
+
           const next = new Map(current);
           next.delete(key);
+
           return next;
         });
       }),
@@ -89,9 +98,11 @@ export const layer: Layer.Layer<ThreadHistoryController> = Layer.effect(
           return Ref.get(handlers).pipe(
             Effect.flatMap((current) => {
               const handler = current.get(threadKey({ environmentId, threadId }));
+
               if (handler === undefined) {
-                return Effect.succeed({ _tag: "noop" } satisfies ThreadHistoryLoadEarlierResult);
+                return Effect.succeed(ThreadHistoryLoadEarlierResult.noop());
               }
+
               return handler.loadEarlier(throughEntryId, workAnchorId);
             }),
           );

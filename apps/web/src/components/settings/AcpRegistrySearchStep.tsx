@@ -33,14 +33,16 @@ import { ProviderDriverKind } from "@t3tools/contracts";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "./providerDriverMeta";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate } from "effect";
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error && error.message.trim()
-    ? error.message
+function errorMessage(cause: unknown): string {
+  return cause instanceof Error && cause.message.trim()
+    ? cause.message
     : m(msg("The ACP could not be prepared."));
 }
 
 const ACP_REGISTRY_SEARCH_DEBOUNCE_MS = 300;
+
 const FIRST_CLASS_REGISTRY_AGENT_IDS = new Set(
   providerClients.definitions.flatMap((definition) => definition.acpRegistryAgentIds ?? []),
 );
@@ -69,12 +71,15 @@ export function useAcpRegistrySearch(environmentId: EnvironmentId, enabled: bool
     readonly submitted: string;
     readonly typedAt: number | null;
   }>({ text: "", submitted: "", typedAt: null });
+
   const typingSettled = useDeadlinePassed(
     input.typedAt === null ? null : input.typedAt + ACP_REGISTRY_SEARCH_DEBOUNCE_MS,
   );
+
   const submittedQuery = typingSettled ? input.text.trim() : input.submitted;
   const [preparingId, setPreparingId] = useState<string | null>(null);
   const [prepareError, setPrepareError] = useState<string | null>(null);
+
   const search = useEnvironmentQuery(
     enabled
       ? serverEnvironment.searchAcpRegistry({
@@ -86,6 +91,7 @@ export function useAcpRegistrySearch(environmentId: EnvironmentId, enabled: bool
       : null,
     useMessages(),
   );
+
   const prepareAgent = useAtomCommand(serverEnvironment.prepareAcpRegistryAgent, {
     reportFailure: false,
   });
@@ -107,6 +113,7 @@ export function useAcpRegistrySearch(environmentId: EnvironmentId, enabled: bool
       const trimmed = input.text.trim();
       setPrepareError(null);
       setInput({ text: trimmed, submitted: trimmed, typedAt: null });
+
       if (trimmed === submittedQuery) search.refresh();
     },
     prepare: async (
@@ -118,10 +125,13 @@ export function useAcpRegistrySearch(environmentId: EnvironmentId, enabled: bool
       setPreparingId(agent.id);
       const result = await prepareAgent({ environmentId, input: { agentId: agent.id } });
       setPreparingId(null);
-      if (result._tag === "Success") {
+
+      if (Predicate.isTagged(result, "Success")) {
         onPrepared(applyAcpRegistryPrepareResult(agent, result.value));
+
         return;
       }
+
       if (!isAtomCommandInterrupted(result)) {
         pipe(squashAtomCommandFailure(result), errorMessage, setPrepareError);
       }
@@ -163,6 +173,7 @@ export function AcpRegistrySearchStep({
 
   const results =
     search.data?.agents.filter((agent) => !FIRST_CLASS_REGISTRY_AGENT_IDS.has(agent.id)) ?? null;
+
   const isInitialSearch = search.isPending && results === null;
   const isRefreshing = search.isPending && results !== null;
   const resultCount = results?.length ?? 0;
@@ -187,12 +198,16 @@ export function AcpRegistrySearchStep({
             onChange={(event) => registry.type(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (event.key !== "Escape" || event.defaultPrevented) return;
+
               if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
               const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+
               if (!composing && !query && !event.repeat) return;
               event.stopPropagation();
+
               if (composing) return;
               event.preventDefault();
+
               if (query) registry.type("");
             }}
             placeholder={gt("Search agents…")}
@@ -296,6 +311,7 @@ function AcpRegistryAgentRow({
   const gt = useGT();
   const progressLabel = agent.distribution === "binary" ? gt("Downloading") : gt("Preparing");
   const aboutUrl = agent.website || agent.repository;
+
   return (
     <article className="min-w-0 py-2.5">
       <div className="flex min-w-0 items-center justify-between gap-3">

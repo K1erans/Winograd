@@ -4,9 +4,13 @@ import { Tool } from "effect/ai";
 
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
+import { Predicate } from "effect";
+
+const decodeJson = Schema.decodeUnknownSync(Schema.Json);
 
 it("drops JSON noise, merges tagged unions, and keeps null where it is required", () => {
   const Every = Schema.Struct({ ms: Schema.Int });
+
   const tool = Tool.make("example", {
     parameters: Schema.Struct({
       threadId: Schema.optional(Schema.NullOr(Schema.String)),
@@ -47,15 +51,25 @@ it("drops JSON noise, merges tagged unions, and keeps null where it is required"
 
 it("advertises only string enum values, which Gemini requires", () => {
   const enumValues: Array<unknown> = [];
-  const collect = (node: unknown): void => {
+
+  const collect = (node: Schema.Json): void => {
     if (Array.isArray(node)) return node.forEach(collect);
-    if (typeof node !== "object" || node === null) return;
+
+    if (
+      node === null ||
+      Predicate.isString(node) ||
+      Predicate.isNumber(node) ||
+      Predicate.isBoolean(node)
+    )
+      return;
+
     for (const [key, value] of Object.entries(node)) {
       if (key === "enum" && Array.isArray(value)) enumValues.push(...value);
       else collect(value);
     }
   };
-  collect(advertisedJsonSchema(ThemeToolkit.tools.t3_theme_set));
 
-  expect(enumValues.filter((value) => typeof value !== "string")).toEqual([]);
+  collect(decodeJson(advertisedJsonSchema(ThemeToolkit.tools.t3_theme_set)));
+
+  expect(enumValues.filter((value) => !Predicate.isString(value))).toEqual([]);
 });

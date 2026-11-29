@@ -52,10 +52,12 @@ const runDelegation = (input: {
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace(input.name);
     let armed = false;
+
     const turns: Array<{
       readonly turn: ProviderAdapter.ProviderAdapterV2TurnInput;
       readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
     }> = [];
+
     const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
       instanceId,
       driver,
@@ -65,6 +67,7 @@ const runDelegation = (input: {
         Effect.gen(function* () {
           const now = yield* DateTime.now;
           const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+
           return {
             instanceId,
             driver,
@@ -137,6 +140,7 @@ const runDelegation = (input: {
           };
         }),
     };
+
     const layerTest = ProviderReplayHarness.layerWithRegistry(
       { name: input.name },
       ProviderAdapterRegistry.layerSingle(adapter),
@@ -153,8 +157,10 @@ const runDelegation = (input: {
                 (yield* input.failRead({ store, threadId, fields, filter }))
               ) {
                 armed = false;
+
                 return yield* new ProjectionStore.ProjectionStoreReadError({ threadId });
               }
+
               return yield* store.getThreadRecords(threadId, fields, filter);
             }),
           getRunMessage: (threadId, runId) => {
@@ -165,7 +171,9 @@ const runDelegation = (input: {
             ) {
               return store.getRunMessage(threadId, runId);
             }
+
             armed = false;
+
             return Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId }));
           },
         }),
@@ -175,6 +183,7 @@ const runDelegation = (input: {
     return yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+
       const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
         orchestrator.streamDomainEvents.pipe(
           Stream.filter(predicate),
@@ -182,6 +191,7 @@ const runDelegation = (input: {
           Stream.runDrain,
           Effect.forkScoped,
         );
+
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("create-parent"),
@@ -196,9 +206,11 @@ const runDelegation = (input: {
         createdBy: "user",
         creationSource: "web",
       });
+
       const parentRunning = yield* watch(
         (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
       );
+
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make("start-parent"),
@@ -234,6 +246,7 @@ const runDelegation = (input: {
       const endParentTurn = Effect.gen(function* () {
         const parentTurn = (yield* orchestrator.getThreadProjection(parentThreadId))
           .providerTurns[0]!;
+
         const parentEvents = turns.find((entry) => entry.turn.threadId === parentThreadId)!.events;
         const now = yield* DateTime.now;
         yield* Queue.offer(parentEvents, {
@@ -260,24 +273,29 @@ const runDelegation = (input: {
             event.payload.id === parentRun.id &&
             event.payload.status !== "running",
         );
+
         yield* endParentTurn;
         yield* Fiber.join(parentEnded);
       }
 
       armed = true;
+
       const childFailed = yield* watch(
         (event) =>
           event.type === "run.updated" &&
           event.payload.threadId === childThreadId &&
           event.payload.status === "failed",
       );
+
       for (let attempt = 0; attempt < 5; attempt++) {
         yield* worker.drain();
         yield* TestClock.adjust("1 second");
       }
+
       yield* Fiber.join(childFailed);
 
       if (!input.parentEndsFirst) yield* endParentTurn;
+
       for (let attempt = 0; attempt < 5; attempt++) {
         yield* worker.drain();
         yield* TestClock.adjust("30 seconds");
@@ -331,10 +349,12 @@ it.effect("a delegated child reaches its parent after its own delivery read fail
 it.effect("stopping a delegated child with a queued message does not report the task ended", () =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("delegated-stop-race");
+
     const turns: Array<{
       readonly turn: ProviderAdapter.ProviderAdapterV2TurnInput;
       readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
     }> = [];
+
     const terminal = (entry: (typeof turns)[number], status: "completed" | "interrupted") =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
@@ -365,6 +385,7 @@ it.effect("stopping a delegated child with a queued message does not report the 
           threadDisposition: "reusable",
         });
       });
+
     const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
       instanceId,
       driver,
@@ -374,6 +395,7 @@ it.effect("stopping a delegated child with a queued message does not report the 
         Effect.gen(function* () {
           const now = yield* DateTime.now;
           const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+
           return {
             instanceId,
             driver,
@@ -437,6 +459,7 @@ it.effect("stopping a delegated child with a queued message does not report the 
                     ProviderTurnId.make(`provider-turn:${candidate.turn.attemptId}`) ===
                     providerTurnId,
                 );
+
                 if (entry !== undefined) yield* terminal(entry, "interrupted");
               }),
             respondToRuntimeRequest: () => Effect.die("unused"),
@@ -446,6 +469,7 @@ it.effect("stopping a delegated child with a queued message does not report the 
           };
         }),
     };
+
     const layerTest = ProviderReplayHarness.layerWithRegistry(
       { name: "delegated-stop-race" },
       ProviderAdapterRegistry.layerSingle(adapter),
@@ -455,6 +479,7 @@ it.effect("stopping a delegated child with a queued message does not report the 
     return yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+
       const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
         orchestrator.streamDomainEvents.pipe(
           Stream.filter(predicate),
@@ -462,12 +487,14 @@ it.effect("stopping a delegated child with a queued message does not report the 
           Stream.runDrain,
           Effect.forkScoped,
         );
+
       const settle = Effect.gen(function* () {
         for (let attempt = 0; attempt < 5; attempt++) {
           yield* worker.drain();
           yield* TestClock.adjust("1 second");
         }
       });
+
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("create-parent"),
@@ -482,9 +509,11 @@ it.effect("stopping a delegated child with a queued message does not report the 
         createdBy: "user",
         creationSource: "web",
       });
+
       const parentRunning = yield* watch(
         (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
       );
+
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make("start-parent"),
@@ -556,9 +585,11 @@ it.effect("stopping a delegated child with a queued message does not report the 
         ],
       );
       const parent = yield* orchestrator.getThreadProjection(stopRaceParentId);
+
       const wakes = parent.messages.filter(
         (message) => message.delegatedCompletion?.taskIds.includes(task.id) === true,
       );
+
       // The user's message still waits to run in the child's checkout, so the task has not ended.
       assert.deepEqual(
         wakes.map((message) => message.text),

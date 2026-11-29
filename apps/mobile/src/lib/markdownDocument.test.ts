@@ -8,8 +8,10 @@ import {
 } from "./markdownDocument";
 
 const BOM = "\uFEFF";
+
 const render = (markdown: string) =>
   markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
+
 const embed = (markdown: string) =>
   markdownWithFileEmbeds(markdown, (href) => (href.endsWith(".pdf") ? "report.pdf" : null))
     .markdown;

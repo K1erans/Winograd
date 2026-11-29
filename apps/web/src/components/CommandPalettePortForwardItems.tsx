@@ -37,8 +37,10 @@ export const PORT_FORWARD_GROUP_PREFIX = "port-forwards:";
 
 const parsePort = (query: string) => {
   const trimmed = query.trim();
+
   if (!/^\d{1,5}$/.test(trimmed)) return null;
   const port = Number(trimmed);
+
   return port >= 1 && port <= 65_535 ? port : null;
 };
 
@@ -53,25 +55,32 @@ export function useCommandPalettePortForwardItem(input: {
   const gt = useGT();
   const forwards = usePortForwards();
   const { environments } = useEnvironments();
+
   const reachable = environments.filter(
     (environment) => environment.connection.phase === "connected" && canForwardPorts(environment),
   );
+
   const tunnelling = useEnvironmentsWithScope(reachable, AuthTerminalOperateScope);
   const tunnelled = reachable.filter((environment) => tunnelling.has(environment.environmentId));
+
   const localities = useAtomValue(
     forwardLocalitiesAtom(environmentIdsKey(tunnelled.map(({ environmentId }) => environmentId))),
   );
+
   const sources = tunnelled.filter((_, index) => localities[index] === "remote");
+
   // Only a forwardable thread's servers are listed, so other clients never subscribe to them.
   const threadEnvironmentId = sources.some(
     (environment) => environment.environmentId === input.activeThread?.environmentId,
   )
     ? (input.activeThread?.environmentId ?? null)
     : null;
+
   const threadServers = useThreadDiscoveredPorts({
     environmentId: threadEnvironmentId,
     threadId: threadEnvironmentId === null ? null : (input.activeThread?.id ?? null),
   });
+
   if (forwards.length === 0 && sources.length === 0) return null;
 
   const labelOf = (environmentId: EnvironmentId) =>
@@ -92,6 +101,7 @@ export function useCommandPalettePortForwardItem(input: {
   const forwardedItem = (forward: DesktopPortForward): CommandPaletteSubmenuItem => {
     const address = `localhost:${forward.localPort}`;
     const environment = labelOf(forward.environmentId);
+
     return {
       kind: "submenu",
       value: `port-forward:${forward.environmentId}:${forward.remotePort}`,
@@ -140,9 +150,12 @@ export function useCommandPalettePortForwardItem(input: {
   };
 
   const startItems: CommandPaletteActionItem[] = [];
+
   for (const server of threadServers) {
     const environmentId = threadEnvironmentId;
+
     if (environmentId === null) break;
+
     if (findPortForward(forwards, environmentId, server.port)) continue;
     startItems.push({
       kind: "action",
@@ -154,10 +167,13 @@ export function useCommandPalettePortForwardItem(input: {
       run: () => start(environmentId, server.port),
     });
   }
+
   const typedPort = parsePort(input.query);
+
   if (typedPort !== null) {
     for (const environment of sources) {
       if (findPortForward(forwards, environment.environmentId, typedPort)) continue;
+
       if (
         startItems.some((item) => item.value.endsWith(`:${environment.environmentId}:${typedPort}`))
       )
@@ -177,6 +193,7 @@ export function useCommandPalettePortForwardItem(input: {
   }
 
   const groups: CommandPaletteGroup[] = [];
+
   if (forwards.length > 0) {
     groups.push({
       value: `${PORT_FORWARD_GROUP_PREFIX}forwarded`,
@@ -184,6 +201,7 @@ export function useCommandPalettePortForwardItem(input: {
       items: forwards.map(forwardedItem),
     });
   }
+
   if (startItems.length === 0 && sources.length > 0) {
     startItems.push({
       kind: "action",
@@ -195,6 +213,7 @@ export function useCommandPalettePortForwardItem(input: {
       run: async () => {},
     });
   }
+
   // Always present, so the open submenu keeps a group to be recognized by.
   groups.push({
     value: `${PORT_FORWARD_GROUP_PREFIX}start`,

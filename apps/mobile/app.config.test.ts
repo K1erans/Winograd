@@ -16,6 +16,7 @@ afterEach(() => {
 async function loadConfig(variant: string | undefined) {
   vi.resetModules();
   vi.stubEnv("APP_VARIANT", variant);
+
   return (await import("./app.config.ts")).default;
 }
 

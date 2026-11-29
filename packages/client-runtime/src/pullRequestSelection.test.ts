@@ -19,6 +19,7 @@ function pick(draft: SelectionDraft<string>, key: string) {
 describe("pull request selection draft", () => {
   it("collapses several picks into one add and one remove", () => {
     let draft = emptySelection<string>();
+
     for (const key of ["docs", "bug", "feature", "chore", "chore"]) draft = pick(draft, key);
     expect(isSelected(draft, "bug", true)).toBe(false);
     expect(isSelected(draft, "docs", false)).toBe(true);

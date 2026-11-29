@@ -13,13 +13,21 @@ export function buildThreadTitleRegenerationMenuItems(
   if (!input.supported) return [];
 
   return [
-    {
-      id: "regenerate-title",
-      title: input.isRegenerating
-        ? resolve(msg("Regenerating…"))
-        : resolve(msg("Regenerate title")),
-      image: "arrow.clockwise",
-      ...(input.isRegenerating ? { attributes: { disabled: true } } : {}),
-    },
+    input.isRegenerating
+      ? {
+          id: "regenerate-title",
+          title: input.isRegenerating
+            ? resolve(msg("Regenerating…"))
+            : resolve(msg("Regenerate title")),
+          image: "arrow.clockwise",
+          attributes: { disabled: true },
+        }
+      : {
+          id: "regenerate-title",
+          title: input.isRegenerating
+            ? resolve(msg("Regenerating…"))
+            : resolve(msg("Regenerate title")),
+          image: "arrow.clockwise",
+        },
   ];
 }

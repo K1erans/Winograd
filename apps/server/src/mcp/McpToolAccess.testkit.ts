@@ -25,6 +25,7 @@ export const liveThreadShell = (
   } = {},
 ): OrchestrationV2ThreadShell => {
   const providerInstanceId = ProviderInstanceId.make("codex");
+
   return {
     id,
     projectId: ProjectId.make("project:mcp-test"),
@@ -79,6 +80,7 @@ export const idleThreadProjection = (
     lastVisitedAt,
     ...thread
   } = shell;
+
   return {
     thread: { ...thread, lastVisitedAt: lastVisitedAt ?? null },
     runs: [],

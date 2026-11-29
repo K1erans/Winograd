@@ -102,10 +102,9 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
 
   const requirements = decodeFontRequirements(
     session.layoutFontRequirementsJson(JSON.stringify(request)),
-  ).map(({ scripts, ...requirement }) => ({
-    ...requirement,
-    ...(scripts ? { scripts: scripts.filter(isBundledWordScript) } : {}),
-  }));
+  ).map(({ scripts, ...requirement }) =>
+    scripts ? { ...requirement, scripts: scripts.filter(isBundledWordScript) } : { ...requirement },
+  );
 
   await Promise.all([
     measure.prepareFontRequirements(requirements),
@@ -133,16 +132,24 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
 
     session.setDisplayWindow(0, firstPages);
 
-    const extras = encodeDisplayListFrameExtras({
-      measured: [],
-      options: {},
-      layout,
-      fontChains: measurement.fontChains,
-      ...(getLayoutKernelInputs(layout)?.headersFooters
-        ? { headersFooters: getLayoutKernelInputs(layout)!.headersFooters! }
-        : {}),
-      resolvedCommentIds,
-    });
+    const extras = encodeDisplayListFrameExtras(
+      getLayoutKernelInputs(layout)?.headersFooters
+        ? {
+            measured: [],
+            options: {},
+            layout,
+            fontChains: measurement.fontChains,
+            headersFooters: getLayoutKernelInputs(layout)!.headersFooters!,
+            resolvedCommentIds,
+          }
+        : {
+            measured: [],
+            options: {},
+            layout,
+            fontChains: measurement.fontChains,
+            resolvedCommentIds,
+          },
+    );
 
     return applyFrameDelta(
       previous,
@@ -223,6 +230,7 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
       return session.outlineGlyphJson(font, glyph);
     },
   });
+
   const images = createBitmapImageResolver((token) => session.mediaSource(token));
   const surface = new OffscreenCanvas(1, 1);
   const fitting = new OffscreenCanvas(1, 1).getContext("2d");
@@ -384,6 +392,7 @@ async function addCanvasFaces(
 /** Each picture's drawn size on a page in device pixels at `density`, up to `maxImageSide`. */
 function pictureSizes(page: DisplayPage, density: number) {
   const sizes = new Map<string, { width: number; height: number }>();
+
   const primitives = [
     ...page.primitives,
     ...(page.header?.primitives ?? []),

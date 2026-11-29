@@ -26,6 +26,7 @@ const citation = {
   prefix: "",
   suffix: "",
 };
+
 const promptBefore = `See ${serializeAssistantCitation(citation)} `;
 
 function Composer({
@@ -43,6 +44,7 @@ function Composer({
 }) {
   const [prompt, setPrompt] = useState(initialPrompt);
   const [answer, setAnswer] = useState("");
+
   return (
     <>
       <div data-assistant-citation-viewport="">
@@ -69,7 +71,9 @@ function Composer({
         }}
         onCitationSubmitAndSend={() => {
           if (send === "blocked") return false;
+
           if (send === "clears") setPrompt("");
+
           return true;
         }}
         onPaste={() => {}}
@@ -84,6 +88,7 @@ it("keeps an unsaved citation comment when a question takes the composer", async
   const drafts = () => screen.container.querySelector("output")?.dataset;
 
   const sourceAnchor = findAssistantCitationSourceAnchor(document, citation);
+
   if (!sourceAnchor) throw new Error("Citation source did not resolve");
   await act(async () =>
     editorRef.current?.requestCitationComment({
@@ -114,6 +119,7 @@ it("clears the sent prompt when an empty citation comment sends it", async () =>
   await using screen = await render(<Composer question={false} editorRef={editorRef} />);
 
   const sourceAnchor = findAssistantCitationSourceAnchor(document, citation);
+
   if (!sourceAnchor) throw new Error("Citation source did not resolve");
   await act(async () =>
     editorRef.current?.requestCitationComment({
@@ -137,11 +143,13 @@ it.each(["blocked", "refusedLater"] as const)(
   "keeps the caret after the citation when save-and-send is %s",
   async (send) => {
     const editorRef = createRef<ComposerPromptEditorHandle>();
+
     await using screen = await render(
       <Composer question={false} editorRef={editorRef} send={send} />,
     );
 
     const sourceAnchor = findAssistantCitationSourceAnchor(document, citation);
+
     if (!sourceAnchor) throw new Error("Citation source did not resolve");
     await act(async () =>
       editorRef.current?.requestCitationComment({
@@ -167,11 +175,13 @@ it.each(["blocked", "refusedLater"] as const)(
 it("keeps the following word whole when typing after a citation saved mid-text", async () => {
   const editorRef = createRef<ComposerPromptEditorHandle>();
   const promptMidText = `See ${serializeAssistantCitation(citation)} world`;
+
   await using screen = await render(
     <Composer question={false} editorRef={editorRef} initialPrompt={promptMidText} />,
   );
 
   const sourceAnchor = findAssistantCitationSourceAnchor(document, citation);
+
   if (!sourceAnchor) throw new Error("Citation source did not resolve");
   await act(async () =>
     editorRef.current?.requestCitationComment({
@@ -217,6 +227,7 @@ it("cancels a new citation while dictation makes the composer read-only", async 
   await using screen = await render(<Composer question={false} editorRef={editorRef} disabled />);
 
   const sourceAnchor = findAssistantCitationSourceAnchor(document, citation);
+
   if (!sourceAnchor) throw new Error("Citation source did not resolve");
   await act(async () =>
     editorRef.current?.requestCitationComment({

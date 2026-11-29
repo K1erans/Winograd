@@ -27,8 +27,10 @@ export function NumberField(props: NumberFieldProps) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(props.value);
   const values = Array.from({ length: props.max - props.min + 1 }, (_, index) => props.min + index);
+
   if (!values.includes(draft)) values.push(draft);
   values.sort((a, b) => a - b);
+
   return (
     <NativeThemeHost matchContents>
       <Popover isPresented={open} onIsPresentedChange={setOpen}>
@@ -94,6 +96,7 @@ export function NumberField(props: NumberFieldProps) {
                 systemImage="checkmark"
                 onPress={() => {
                   setOpen(false);
+
                   if (!props.disabled && draft !== props.value) props.onValueChange(draft);
                 }}
                 modifiers={[

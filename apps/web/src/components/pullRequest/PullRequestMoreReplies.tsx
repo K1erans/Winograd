@@ -13,7 +13,9 @@ export function PullRequestMoreReplies({
 }: PullRequestReplyAvailability & { threadRef: ScopedThreadRef | null }) {
   const gt = useGT();
   const openLink = useOpenLink(threadRef);
+
   if (!hasMoreReplies) return null;
+
   return (
     <div className="flex flex-wrap items-baseline gap-2 py-1 text-xs text-muted-foreground">
       <span>

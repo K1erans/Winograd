@@ -115,6 +115,8 @@ import { useAssetUrl } from "../../state/assets";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { startShimmerSteps } from "./work-shimmer-steps";
+import { Match, Predicate } from "effect";
+import { nativeAppIconResource } from "./assetResources";
 
 const SHIMMER_WIDTH = 72;
 const SHIMMER_ICON_AND_GAP_WIDTH = 30;
@@ -122,6 +124,7 @@ export const THREAD_DISCLOSURE_TRANSITION_MS = 180;
 const WORK_LOG_LAYOUT_TRANSITION = LinearTransition.duration(THREAD_DISCLOSURE_TRANSITION_MS);
 const WORK_LOG_DETAIL_ENTER_TRANSITION = FadeIn.duration(140);
 const WORK_LOG_DETAIL_EXIT_TRANSITION = FadeOut.duration(120);
+
 type WorkContentIcon =
   | AppSymbolName
   | "browser"
@@ -137,11 +140,13 @@ function WorkLogIcon(props: {
   readonly highlighted?: boolean;
 }) {
   const colorClassName = props.highlighted ? "accent-foreground" : props.colorClassName;
+
   if (props.icon === "t3-code") {
     return (
       <T3Wordmark height={10} {...(colorClassName ? { colorClassName } : { color: props.color })} />
     );
   }
+
   if (props.icon === "computer") {
     return (
       <BrowserAppIcon
@@ -150,17 +155,15 @@ function WorkLogIcon(props: {
       />
     );
   }
+
   return (
     <SymbolView
-      name={
-        props.icon === "pull-request"
-          ? PullRequestGlyph.pullRequest
-          : props.icon === "browser"
-            ? { ios: "globe", android: "public" }
-            : props.icon === "device"
-              ? { ios: "iphone", android: "smartphone" }
-              : props.icon
-      }
+      name={Match.value(props.icon).pipe(
+        Match.when("pull-request", () => PullRequestGlyph.pullRequest),
+        Match.when("browser", () => ({ ios: "globe", android: "public" }) as const),
+        Match.when("device", () => ({ ios: "iphone", android: "smartphone" }) as const),
+        Match.orElse((icon) => icon),
+      )}
       size={14}
       weight="medium"
       {...(colorClassName ? { tintColorClassName: colorClassName } : { tintColor: props.color })}
@@ -284,6 +287,7 @@ export function ShimmeringWorkContent(props: {
   // Native from creation, so each setValue updates the view without a React render.
   const progress = useAnimatedValue(0, { useNativeDriver: true });
   const gradientId = `work-shimmer-${useId().replaceAll(":", "")}`;
+
   const contentWidth = Math.min(
     availableWidth,
     (props.showIcon ? SHIMMER_ICON_AND_GAP_WIDTH : 0) + Math.ceil(textWidth),
@@ -295,7 +299,9 @@ export function ShimmeringWorkContent(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- steps the native shimmer value on timers while visible and active, and stops them on cleanup
   useEffect(() => {
     progress.setValue(0);
+
     if (contentWidth <= 0 || reducedMotion || !appIsActive || !screenIsFocused) return;
+
     return startShimmerSteps(progress);
   }, [appIsActive, contentWidth, progress, reducedMotion, screenIsFocused]);
 
@@ -305,6 +311,7 @@ export function ShimmeringWorkContent(props: {
     inputRange: [0, 1],
     outputRange: [-SHIMMER_WIDTH, contentWidth],
   });
+
   const counterSweepTranslateX = progress.interpolate({
     inputRange: [0, 1],
     outputRange: [SHIMMER_WIDTH, -contentWidth],
@@ -431,8 +438,10 @@ function workRowSymbolName(icon: ThreadFeedActivity["icon"]): WorkContentIcon {
 
 // Animate only fresh rows; virtualization remounts old rows during scrolling.
 const FRESH_ROW_WINDOW_MS = 3_000;
+
 function isFreshRow(createdAt: string): boolean {
   const timestamp = Date.parse(createdAt);
+
   return Number.isFinite(timestamp) && Date.now() - timestamp < FRESH_ROW_WINDOW_MS;
 }
 
@@ -457,13 +466,17 @@ export function collapsedWorkLogHeight(
   continues = false,
 ): number {
   const bottomMargin = continues ? 0 : WORK_LOG_BOTTOM_MARGIN;
+
   if (activities.length === 0) {
     return 0;
   }
+
   if (activities[0]?.projectedItem.item.type === "subagent") {
     return bottomMargin + WORK_ROW_HEIGHT;
   }
+
   const height = workLogRowsHeight(activities);
+
   return (
     bottomMargin +
     (activities[0]?.groupedToolDetail ? Math.min(height, WORK_GROUP_MAX_HEIGHT) : height)
@@ -515,6 +528,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
   }
 
   const plan = props.activities[0]?.projectedItem.item;
+
   if (plan?.type === "proposed_plan") {
     return (
       <ProposedPlanCard
@@ -572,9 +586,11 @@ function ThreadReasoningGroup(props: {
   const scrollOffset = useSharedValue(0);
   const contentHeight = useSharedValue(0);
   const viewportHeight = useSharedValue(0);
+
   const onScroll = useAnimatedScrollHandler((event) => {
     scrollOffset.set(event.contentOffset.y);
   });
+
   const bottomFadeStyle = useAnimatedStyle(() => ({
     opacity: Math.min(
       1,
@@ -631,10 +647,13 @@ function ThreadWorkGroupList(props: {
     props.activities,
     props.rowSizing.estimatedRowHeight,
   );
+
   const savedPosition = props.scrollPositions.get(props.groupId);
+
   const initialPosition = props.activities.some((row) => row.id === savedPosition?.rowId)
     ? savedPosition
     : undefined;
+
   const initialScrollIndex = resolveThreadWorkGroupInitialScroll(props.activities, initialPosition);
   const listRef = useRef<LegendListRef>(null);
   const previousTextSize = useRef(props.rowSizing.textSizeKey);
@@ -655,15 +674,18 @@ function ThreadWorkGroupList(props: {
   const topFadeStyle = useAnimatedStyle(() => ({
     opacity: Math.min(1, Math.max(0, scrollOffset.value) / WORK_GROUP_EDGE_FADE_HEIGHT),
   }));
+
   const bottomFadeStyle = useAnimatedStyle(() => ({
     opacity: Math.min(
       1,
       Math.max(0, contentHeight - height - scrollOffset.value) / WORK_GROUP_EDGE_FADE_HEIGHT,
     ),
   }));
+
   const rememberPosition = (scroll: number) => {
     if (!loadedRef.current) return;
     const position = listRef.current?.anchorVisibleContent({ hold: false });
+
     if (!position) return;
     props.scrollPositions.set(props.groupId, {
       rowId: position.key,
@@ -671,34 +693,43 @@ function ThreadWorkGroupList(props: {
       scrollOffset: scroll,
     });
   };
+
   const handleMetricsChange = () => {
     const metrics = listRef.current?.getState();
+
     if (!metrics) return;
     setContentHeight(Math.max(1, metrics.contentLength));
     rememberPosition(metrics.scroll);
   };
+
   const handleReady = () => {
     loadedRef.current = true;
     handleMetricsChange();
   };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to LegendList's totalSize state to report content height in the same commit
   useLayoutEffect(() => {
     const state = listRef.current?.getState();
+
     if (!state) return;
     handleMetricsChange();
+
     const stops = [
       state.listen("totalSize", handleMetricsChange),
       state.listen("footerSize", handleMetricsChange),
       state.listen("headerSize", handleMetricsChange),
     ];
+
     return () => {
       for (const stop of stops) stop();
     };
   }, [handleMetricsChange]);
+
   const getFixedItemSize = (row: ThreadFeedActivity, index: number) =>
     props.expandedRows[row.id] || props.rowSizing.fixedRowHeight === undefined
       ? undefined
       : props.rowSizing.fixedRowHeight + (index < props.activities.length - 1 ? WORK_ROW_GAP : 0);
+
   const renderItem = ({ item, index }: { item: ThreadFeedActivity; index: number }) => (
     <View className={index < props.activities.length - 1 ? "pb-px" : undefined}>
       {props.renderRow(item)}
@@ -755,6 +786,7 @@ function ThreadWorkGroupList(props: {
 /** A screen-colored gradient painted over the list edge that still has content past it. */
 function EdgeFade(props: { readonly color: string; readonly direction: "up" | "down" }) {
   const gradientId = `work-group-fade-${useId().replaceAll(":", "")}`;
+
   return (
     <Svg width="100%" height="100%">
       <Defs>
@@ -789,13 +821,17 @@ function WorkspacePreparationRetryButton(props: {
     environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
     (thread) => {
       const run = thread?.projection.runs.find((candidate) => candidate.id === props.runId);
+
       return run?.status === "failed" && run.workspacePreparation !== undefined;
     },
   );
+
   const gt = useGT();
   const retry = useAtomCommand(threadEnvironment.retryWorkspacePreparation, "retry setup");
   const [busy, setBusy] = useState(false);
+
   if (!retryable) return null;
+
   return (
     <View className="ml-7 mt-2">
       <Button
@@ -827,6 +863,7 @@ function ToolCodeText({
   readonly theme: "light" | "dark";
 }) {
   const lines = useMarkdownCodeHighlight({ code, language, theme, enabled: true });
+
   return <HighlightedCodeText code={code} lines={lines} />;
 }
 
@@ -838,10 +875,12 @@ function CommandCodeText({
   readonly theme: "light" | "dark";
 }) {
   const code = withVisibleControlCharacters(command.trim());
+
   const lines = useMemo(
     () => highlightCommand(code, commandHighlightLanguage(code), theme),
     [code, theme],
   );
+
   return <HighlightedCodeText code={code} lines={lines} />;
 }
 
@@ -854,6 +893,7 @@ function HighlightedCodeText({
 }) {
   const highlighted = (lines ? withTokenStarts(lines) : undefined)?.flatMap((line, lineIndex) => {
     const separator = lineIndex > 0 ? "\n" : "";
+
     return [
       separator,
       ...line.map(({ token, start }) => {
@@ -866,6 +906,7 @@ function HighlightedCodeText({
       }),
     ];
   });
+
   return (
     <Text selectable className="font-mono text-2xs leading-normal text-foreground">
       {highlighted ?? code}
@@ -896,11 +937,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const gt = useGT();
   const messages = useMessages();
   const openLinkedThread = useOpenLinkedThread();
+
   const canSignInToMcp = useAtomValue(
     threadEnvironment.mcpSignInStart.permissionAtom(props.environmentId),
   );
+
   const [mcpSignInOpen, setMcpSignInOpen] = useState(false);
   const signInNotice = row.projectedItem.item;
+
   const mcpSignedIn = useAtomValue(
     signInNotice.type === "system_notice" && signInNotice.mcpSignIn !== undefined
       ? threadEnvironment.mcpSignedInAtom(props.environmentId, {
@@ -910,19 +954,24 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         })
       : NOT_SIGNED_IN,
   );
+
   const streamsOutput =
     useCommandOutputStreaming(props.environmentId) &&
     row.projectedItem.item.type === "command_execution";
+
   const fetchedDetail = useTurnItemDetail(
     expanded && row.fetchesDetail && !streamsOutput
       ? { environmentId: props.environmentId, row: row.projectedItem }
       : null,
   );
+
   const failureItem = row.projectedItem.item;
+
   if (failureItem.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
     const timestamp = new Date(row.createdAt);
     const resetAt = failureItem.failure.resetAt;
+
     // The reset time is the viewer's local time; naming the zone keeps it unambiguous.
     const resetTime = resetAt
       ? `${new Date(resetAt).toLocaleString(undefined, {
@@ -932,11 +981,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           minute: "2-digit",
         })} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
       : null;
+
     const label = warning
       ? resetTime
         ? gt("Usage limit reached. Retry after {resetTime}.", { resetTime })
         : gt("Usage limit reached.")
       : row.summary;
+
     const errorRow = (
       <WorkLogPressable
         accessibilityLabel={
@@ -1001,7 +1052,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         </View>
       </WorkLogPressable>
     );
+
     const verificationUrl = failureItem.failure.verificationUrl;
+
     return verificationUrl === undefined ? (
       errorRow
     ) : (
@@ -1018,11 +1071,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       </View>
     );
   }
+
   const notifiedSubagentThreadId =
     row.projectedItem.item.type === "notification"
       ? notificationChildThreadId(row.projectedItem.item.source)
       : undefined;
+
   const notice = row.projectedItem.item;
+
   const mcpSignInTarget: McpSignInTarget | null =
     canSignInToMcp &&
     notice.type === "system_notice" &&
@@ -1034,6 +1090,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           server: notice.mcpSignIn.server,
         }
       : null;
+
   // Signed in, the notice is an ordinary row again.
   const opensMcpSignIn = mcpSignInTarget !== null && !mcpSignedIn;
   // A sign-in notice opens its sheet instead; a nested button would be out of VoiceOver's reach.
@@ -1042,6 +1099,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const fetchedItem = fetchedDetail.data?.item ?? null;
   const isRead = toolGroupAction(row.workEntry) === "read";
   const shownItem = fetchedItem ?? row.projectedItem.item;
+
   const call =
     expanded && !isRead && shownItem.type === "command_execution"
       ? toolCallLines({ command: shownItem.input })
@@ -1052,18 +1110,22 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           : expanded && shownItem.type === "web_search"
             ? toolCallLines({ args: { query: shownItem.patterns?.join(", ") } })
             : null;
+
   const failedExitCode =
     call && shownItem.type === "command_execution" && shownItem.exitCode
       ? shownItem.exitCode
       : null;
+
   const fullDetail =
     expanded && !reasoning && !call && !row.workEntry.questionAnswer
       ? fetchedItem && !isRead
         ? formatItemFullDetail(row.projectedItem, fetchedItem)
         : row.getFullDetail()
       : null;
+
   const outputImages = expanded && fetchedItem ? turnItemOutputImages(fetchedItem) : [];
   const viewedImagePath = workEntryViewedImagePath(row.workEntry);
+
   const fetchedOutput =
     !expanded || streamsOutput
       ? null
@@ -1079,27 +1141,36 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 ? gt("Output is no longer available.")
                 : gt("Loading output…")
               : null;
+
   const exitLine =
     failedExitCode === null ? null : (
       <Text className="mt-1.5 font-mono text-2xs leading-normal text-danger-foreground">
         exit {failedExitCode}
       </Text>
     );
+
   const toolPresentation = resolveWorkEntryToolPresentation(row.workEntry, undefined, messages);
   const previewText = row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, false, messages);
+
   const answerPreview = row.workEntry.questionAnswer
     ? getQuestionAnswerPreview(row.workEntry.questionAnswer)
     : null;
+
   const accessiblePreview = [previewText, answerPreview].filter(Boolean).join(": ");
+
   const displayText =
     row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, messages);
+
   const isSystemNotice = row.projectedItem.item.type === "system_notice";
+
   const isUsageLimit =
     row.projectedItem.item.type === "error" &&
     row.projectedItem.item.failure.class === "usage_limit" &&
     row.projectedItem.item.status !== "completed";
+
   const iconIsDestructive =
     !isSystemNotice && !isUsageLimit && (row.icon === "alert" || row.icon === "warning");
+
   const failed = row.status === "failure";
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon;
   const icon = reasoning ? "brain" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
@@ -1143,13 +1214,17 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               environmentId: String(props.environmentId),
               threadId: String(notifiedSubagentThreadId),
             });
+
             return;
           }
+
           if (opensMcpSignIn) {
             void Haptics.selectionAsync();
             setMcpSignInOpen(true);
+
             return;
           }
+
           if (canExpand) {
             void Haptics.selectionAsync();
             props.onToggleRow(row.id, props.anchorKey, row.groupStandIn?.groupId);
@@ -1334,6 +1409,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                         : isJsonToolText(value)
                           ? "json"
                           : null;
+
                   return language ? (
                     <View key={key}>
                       <Text className="font-mono text-2xs leading-normal text-foreground-muted">
@@ -1350,27 +1426,28 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   );
                 }),
                 call.argsText,
-              ]
-                .filter((line) => Boolean(line))
-                .map(
-                  (line, index) =>
-                    /* oxlint-disable react/no-array-index-key -- Log lines are stateless positions within this output. */ typeof line ===
-                    "string" ? (
-                      <Text
-                        key={`${index}:${line}`}
-                        selectable
-                        className="font-mono text-2xs leading-normal text-foreground"
-                      >
-                        {isJsonToolText(line) ? (
-                          <ToolCodeText code={line} language="json" theme={props.themeAppearance} />
-                        ) : (
-                          line
-                        )}
-                      </Text>
-                    ) : (
-                      line
-                    ) /* oxlint-enable react/no-array-index-key */,
-                )
+              ].flatMap(
+                (line, index) =>
+                  !line ? (
+                    []
+                  ) : /* oxlint-disable react/no-array-index-key -- Log lines are stateless positions within this output. */ Predicate.isString(
+                      line,
+                    ) ? (
+                    <Text
+                      key={`${index}:${line}`}
+                      selectable
+                      className="font-mono text-2xs leading-normal text-foreground"
+                    >
+                      {isJsonToolText(line) ? (
+                        <ToolCodeText code={line} language="json" theme={props.themeAppearance} />
+                      ) : (
+                        line
+                      )}
+                    </Text>
+                  ) : (
+                    line
+                  ) /* oxlint-enable react/no-array-index-key */,
+              )
             ) : fullDetail ? (
               <Text selectable className="font-mono text-2xs leading-normal text-foreground-muted">
                 {isJsonToolText(fullDetail) ? (
@@ -1436,10 +1513,13 @@ export function ThreadWorkGroupToggle(props: {
   readonly onToggle: () => void;
 }) {
   const gt = useGT();
+
   const statusLabel = props.hasFailure
     ? gt("{preview}, tool call failed", { preview: props.summary })
     : props.summary;
+
   const accessibilityLabel = props.thought ? `${props.thought} ${statusLabel}` : statusLabel;
+
   const icon =
     props.summaryToolIcon ??
     (props.toolSurface
@@ -1539,6 +1619,7 @@ export function ThreadThinkingRow(props: {
   const gt = useGT();
   const label = props.providerStartingLabel ?? props.label ?? gt("Thinking");
   const driver = props.providerStartingDriver;
+
   return (
     <View
       accessible
@@ -1573,8 +1654,10 @@ function ToolActivityIconView(props: {
   if (!props.icon) {
     return <WorkLogIcon icon={props.fallback} color={props.fallbackColor} />;
   }
-  if (props.icon._tag === "website") {
+
+  if (Predicate.isTagged(props.icon, "website")) {
     const source = toolActivityFaviconUrl(props.icon, props.themeAppearance, 32);
+
     return source ? (
       <ToolActivityImage
         key={source}
@@ -1587,11 +1670,13 @@ function ToolActivityIconView(props: {
       <WorkLogIcon icon={props.fallback} color={props.fallbackColor} />
     );
   }
-  if (props.icon._tag === "themed-logo") {
+
+  if (Predicate.isTagged(props.icon, "themed-logo")) {
     const source =
       props.themeAppearance === "dark"
         ? (props.icon.logoUrlDark ?? props.icon.logoUrl)
         : props.icon.logoUrl;
+
     return (
       <ToolActivityImage
         key={source}
@@ -1602,6 +1687,7 @@ function ToolActivityIconView(props: {
       />
     );
   }
+
   return (
     <NativeAppToolActivityIcon
       environmentId={props.environmentId}
@@ -1620,10 +1706,8 @@ function NativeAppToolActivityIcon(props: {
   readonly color: ColorValue;
   readonly themeAppearance: "light" | "dark";
 }) {
-  const source = useAssetUrl(props.environmentId, {
-    _tag: "native-app-icon",
-    app: props.app,
-  });
+  const source = useAssetUrl(props.environmentId, nativeAppIconResource({ app: props.app }));
+
   return source ? (
     <ToolActivityImage
       key={source}
@@ -1645,6 +1729,7 @@ function ToolActivityImage(props: {
 }) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+
   return (
     <View className="h-4 w-4 items-center justify-center overflow-hidden rounded-[3px] bg-screen">
       {!loaded || failed ? <WorkLogIcon icon={props.fallback} color={props.color} /> : null}

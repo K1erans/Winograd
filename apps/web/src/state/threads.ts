@@ -25,25 +25,31 @@ export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
 );
+
 export const olderSettledThreads = createOlderSettledThreadAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
 );
+
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
   environmentShell.statusAtom,
 );
+
 const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadStateAtom = environmentThreads.stateAtom;
+
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
+
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
 });
+
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
@@ -62,7 +68,9 @@ export function useEnvironmentThread(
       ? environmentThreads.stateAtom(environmentId, threadId)
       : EMPTY_THREAD_STATE_ATOM,
   );
+
   const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
+
   return state;
 }
 
@@ -74,7 +82,9 @@ type KeptThreads = ReadonlyMap<EnvironmentId, ReadonlySet<ThreadId>>;
 function isDetailDone<E>(result: AsyncResult.AsyncResult<EnvironmentThreadState, E>): boolean {
   if (!AsyncResult.isSuccess(result)) return true;
   const { status, data, error } = result.value;
+
   if (status === "deleted" || Option.isSome(error)) return true;
+
   return (
     status === "live" &&
     !Option.exists(data, (thread) => thread.runs.some((run) => isRunning(run.status)))
@@ -94,12 +104,15 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
 }) {
   const runningThreadIdsAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: ReadonlyArray<ThreadId> = [];
+
     return Atom.make((get) => {
       const running = get(input.threadsAtom(environmentId)).flatMap((thread) =>
         isRunning(thread.status) ? [thread.id] : [],
       );
+
       if (arrayElementsEqual(previous, running)) return previous;
       previous = running;
+
       return running;
     }).pipe(Atom.withLabel(`web-running-thread-ids:${environmentId}`));
   });
@@ -107,11 +120,14 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
   return Atom.make((get): KeptThreads => {
     const previous = Option.getOrUndefined(get.self<KeptThreads>());
     const kept = new Map<EnvironmentId, ReadonlySet<ThreadId>>();
+
     for (const environmentId of get(input.environmentIdsAtom)) {
       const threadIds = new Set(get(runningThreadIdsAtom(environmentId)));
+
       for (const threadId of previous?.get(environmentId) ?? []) {
         if (threadIds.has(threadId)) continue;
         const stateAtom = input.stateAtom(environmentId, threadId);
+
         // A get dependency would hold stopped streams open until another change rebuilds this atom.
         if (isDetailDone(get.once(stateAtom))) continue;
         threadIds.add(threadId);
@@ -119,9 +135,11 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
           if (isDetailDone(state)) get.refreshSelf();
         });
       }
+
       for (const threadId of threadIds) get.mount(input.stateAtom(environmentId, threadId));
       kept.set(environmentId, threadIds);
     }
+
     return kept;
   }).pipe(Atom.withLabel("web-running-thread-keep-alive"));
 }

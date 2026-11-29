@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { checkoutNewTaskBranch } from "./checkout-new-task-branch";
+import { Predicate } from "effect";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 let directory: string;
@@ -39,6 +40,7 @@ afterEach(async () => {
 });
 
 type CheckoutInput = Parameters<typeof checkoutNewTaskBranch>[0];
+
 const decodeListRefsInput = Schema.decodeUnknownSync(VcsListRefsInput);
 const REF_PAGE_SIZE = 2;
 
@@ -46,12 +48,14 @@ const readRefs: CheckoutInput["readRefs"] = (request) =>
   settlePromise(async () => {
     expect(request.environmentId).toBe(environmentId);
     const input = decodeListRefsInput(request.input);
+
     const { stdout: rootPath } = await exec("git", [
       "-C",
       input.cwd,
       "rev-parse",
       "--show-toplevel",
     ]);
+
     const { stdout: head } = await exec("git", [
       "-C",
       input.cwd,
@@ -59,6 +63,7 @@ const readRefs: CheckoutInput["readRefs"] = (request) =>
       "--symbolic-full-name",
       "HEAD",
     ]);
+
     const { stdout } = await exec("git", [
       "-C",
       input.cwd,
@@ -67,22 +72,34 @@ const readRefs: CheckoutInput["readRefs"] = (request) =>
       "--format=%(refname:short)%09%(worktreepath)%09%(upstream)",
       "refs/heads",
     ]);
+
     const refs = stdout
       .trimEnd()
       .split("\n")
       .map((line) => {
         const [name = "", path, upstreamRef] = line.split("\t");
-        return {
-          name,
-          current: head.trim() === `refs/heads/${name}`,
-          isDefault: name === "main",
-          isRemote: false,
-          worktreePath: path || null,
-          ...(upstreamRef ? { upstreamRef } : {}),
-        };
+
+        return upstreamRef
+          ? {
+              name,
+              current: head.trim() === `refs/heads/${name}`,
+              isDefault: name === "main",
+              isRemote: false,
+              worktreePath: path || null,
+              upstreamRef,
+            }
+          : {
+              name,
+              current: head.trim() === `refs/heads/${name}`,
+              isDefault: name === "main",
+              isRemote: false,
+              worktreePath: path || null,
+            };
       })
       .filter((ref) => ref.name.includes(input.query ?? ""));
+
     const cursor = input.cursor ?? 0;
+
     return {
       isAtRepositoryRoot: (await NodeFSP.realpath(input.cwd)) === rootPath.trim(),
       refs: refs.slice(cursor, cursor + REF_PAGE_SIZE),
@@ -112,6 +129,7 @@ const switchRef: CheckoutInput["switchRef"] = (request) =>
     expect(request.environmentId).toBe(environmentId);
     await exec("git", ["-C", request.input.cwd, "checkout", request.input.refName]);
     const { stdout } = await exec("git", ["-C", request.input.cwd, "branch", "--show-current"]);
+
     return { refName: stdout.trim() || null };
   });
 
@@ -120,12 +138,14 @@ async function addRemote(remoteName: string, sourceRef = branch.name) {
   await exec("git", ["init", "--bare", remotePath]);
   await git("remote", "add", remoteName, remotePath);
   await git("push", remoteName, `${sourceRef}:refs/heads/${branch.name}`);
+
   const { stdout } = await git(
     "rev-parse",
     "--verify",
     "--symbolic-full-name",
     `refs/remotes/${remoteName}/${branch.name}`,
   );
+
   return {
     ...branch,
     name: stdout.trim().replace("refs/remotes/", ""),
@@ -139,6 +159,7 @@ describe("new-task branch checkout", () => {
     const previousWorktree = NodePath.join(directory, "previous-worktree");
     await git("worktree", "add", previousWorktree, branch.name);
     await exec("git", ["-C", previousWorktree, "checkout", "-b", "other-branch"]);
+
     const result = await checkoutNewTaskBranch({
       branch: { ...branch, current: true, worktreePath: previousWorktree },
       project: { environmentId, workspaceRoot: cwd },
@@ -146,8 +167,10 @@ describe("new-task branch checkout", () => {
       readRefs,
       switchRef,
     });
+
     expect(result._tag).toBe("Success");
-    if (result._tag !== "Success") throw new Error("Checkout failed");
+
+    if (!Predicate.isTagged(result, "Success")) throw new Error("Checkout failed");
     expect(result.value.name).toBe("feature/a");
     expect(result.value.current).toBe(true);
     expect(result.value.worktreePath).toBeNull();
@@ -159,14 +182,18 @@ describe("new-task branch checkout", () => {
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     let completed = false;
+
     const selection = selectBranch(async (request) => {
       entered.resolve();
       await release.promise;
+
       return switchRef(request);
     }).then((result) => {
       completed = true;
+
       return result;
     });
+
     await entered.promise;
     expect(completed).toBe(false);
     expect((await git("branch", "--show-current")).stdout.trim()).toBe("main");
@@ -179,7 +206,8 @@ describe("new-task branch checkout", () => {
     await NodeFSP.writeFile(NodePath.join(cwd, "file.txt"), "unsaved local changes\n");
     const result = await selectBranch(switchRef);
     expect(result._tag).toBe("Failure");
-    if (result._tag !== "Failure") throw new Error("Expected checkout to fail");
+
+    if (!Predicate.isTagged(result, "Failure")) throw new Error("Expected checkout to fail");
     expect(String(squashAtomCommandFailure(result))).toContain("would be overwritten");
     expect((await git("branch", "--show-current")).stdout.trim()).toBe("main");
     expect(await NodeFSP.readFile(NodePath.join(cwd, "file.txt"), "utf8")).toBe(
@@ -190,6 +218,7 @@ describe("new-task branch checkout", () => {
   it("reuses an existing worktree without switching the project checkout", async () => {
     const worktreePath = NodePath.join(directory, "worktree");
     await git("worktree", "add", worktreePath, "feature/a");
+
     const result = await checkoutNewTaskBranch({
       branch: { ...branch, worktreePath },
       project: { environmentId, workspaceRoot: cwd },
@@ -199,8 +228,10 @@ describe("new-task branch checkout", () => {
         throw new Error("Existing worktrees must not switch the project checkout");
       },
     });
+
     expect(result._tag).toBe("Success");
-    if (result._tag !== "Success") throw new Error("Worktree selection failed");
+
+    if (!Predicate.isTagged(result, "Success")) throw new Error("Worktree selection failed");
     expect(result.value.worktreePath).toBe(worktreePath);
     expect((await git("branch", "--show-current")).stdout.trim()).toBe("main");
     expect(await NodeFSP.readFile(NodePath.join(worktreePath, "file.txt"), "utf8")).toBe(
@@ -232,9 +263,11 @@ describe("new-task branch checkout", () => {
     );
     expect(
       result._tag,
-      result._tag === "Failure" ? String(squashAtomCommandFailure(result)) : undefined,
+      Predicate.isTagged(result, "Failure") ? String(squashAtomCommandFailure(result)) : undefined,
     ).toBe("Success");
-    if (result._tag !== "Success") throw new Error("Symlink-root worktree selection failed");
+
+    if (!Predicate.isTagged(result, "Success"))
+      throw new Error("Symlink-root worktree selection failed");
     expect(result.value.worktreePath).toBe(worktreePath);
   });
 
@@ -256,7 +289,9 @@ describe("new-task branch checkout", () => {
     });
 
     expect(result._tag).toBe("Success");
-    if (result._tag !== "Success") throw new Error("Historical branch selection failed");
+
+    if (!Predicate.isTagged(result, "Success"))
+      throw new Error("Historical branch selection failed");
     expect(result.value).toMatchObject({
       name,
       worktreePath,
@@ -282,7 +317,8 @@ describe("new-task branch checkout", () => {
     });
 
     expect(result._tag).toBe("Success");
-    if (result._tag !== "Success") throw new Error("Remote branch selection failed");
+
+    if (!Predicate.isTagged(result, "Success")) throw new Error("Remote branch selection failed");
     expect(result.value).toMatchObject({
       name: branch.name,
       isRemote: false,
@@ -313,7 +349,8 @@ describe("new-task branch checkout", () => {
     });
 
     expect(result._tag).toBe("Success");
-    if (result._tag !== "Success") throw new Error("Remote checkout failed");
+
+    if (!Predicate.isTagged(result, "Success")) throw new Error("Remote checkout failed");
     expect(result.value.worktreePath).toBeNull();
     expect((await git("rev-parse", "HEAD")).stdout.trim()).toBe(selectedCommit);
     expect(await NodeFSP.readFile(NodePath.join(cwd, "file.txt"), "utf8")).toBe(
@@ -333,10 +370,12 @@ describe("new-task branch checkout", () => {
       const projectRoot = cwd;
       const worktreePath = NodePath.join(directory, "worktree");
       await git("worktree", "add", worktreePath, branch.name);
+
       if (nested) {
         cwd = NodePath.join(projectRoot, "packages", "app");
         await NodeFSP.mkdir(cwd, { recursive: true });
       }
+
       let checkoutAttempted = false;
 
       const result = await checkoutNewTaskBranch({
@@ -345,15 +384,19 @@ describe("new-task branch checkout", () => {
         workspaceMode: "local",
         readRefs: async (request) => {
           const result = await readRefs(request);
-          if (!nested && result._tag === "Success") {
+
+          if (!nested && Predicate.isTagged(result, "Success")) {
             // Older servers cannot prove whether this project is at the repository root.
             const { isAtRepositoryRoot: _isAtRepositoryRoot, ...value } = result.value;
+
             return { ...result, value };
           }
+
           return result;
         },
         switchRef: (request) => {
           checkoutAttempted = true;
+
           return refuseSwitch(request);
         },
       });
@@ -368,7 +411,10 @@ describe("new-task branch checkout", () => {
         "feature\n",
       );
       expect(result._tag).toBe("Failure");
-      if (result._tag !== "Failure") throw new Error("Expected unsafe worktree reuse to fail");
+
+      if (!Predicate.isTagged(result, "Failure"))
+        throw new Error("Expected unsafe worktree reuse to fail");
+
       if (nested) {
         expect(String(squashAtomCommandFailure(result))).toMatch(/subdirectory/i);
       }
@@ -383,7 +429,8 @@ describe("new-task branch checkout", () => {
     const result = await selectBranch(refuseSwitch);
 
     expect(result._tag).toBe("Success");
-    if (result._tag !== "Success") throw new Error("Current branch selection failed");
+
+    if (!Predicate.isTagged(result, "Success")) throw new Error("Current branch selection failed");
     expect(result.value).toMatchObject({
       name: branch.name,
       current: true,

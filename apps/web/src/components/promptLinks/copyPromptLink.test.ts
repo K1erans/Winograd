@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId, type ComposerContextId } from "@t3tools/contracts";
+import { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { parseNewThreadLink } from "@t3tools/shared/promptLinks";
 import { describe, expect, it } from "vite-plus/test";
@@ -11,11 +11,13 @@ import { composerPromptLink } from "./copyPromptLink";
 describe("composerPromptLink", () => {
   it("shares a draft's context chips as their labels, as a sent message's link does", () => {
     const target = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));
+
     const image = formatComposerContextReference({
       kind: "image",
-      contextId: "image_abc" as ComposerContextId,
+      contextId: ComposerContextId.make("image_abc"),
       label: "screenshot.png",
     });
+
     useComposerDraftStore.getState().setPrompt(target, `Why does ${image} look wrong?`);
 
     const link = composerPromptLink({

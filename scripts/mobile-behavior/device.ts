@@ -16,6 +16,7 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { Socket } from "effect/socket";
 
 import { poolError } from "../mobile-e2e/device.ts";
+import { Predicate } from "effect";
 
 const InspectorTargets = Schema.Array(
   Schema.Struct({
@@ -35,7 +36,7 @@ export const SCHEME = "t3code-dev";
 export interface ProbeState {
   readonly route: {
     readonly name: string | null;
-    readonly params: Record<string, unknown>;
+    readonly params: Schema.JsonObject;
     readonly columns: boolean;
   } | null;
   readonly feed: FeedSample | null;
@@ -105,7 +106,7 @@ export interface DeviceOptions {
   readonly deviceName: string;
 }
 
-export function makeDevice(options: DeviceOptions) {
+export function createDevice(options: DeviceOptions) {
   const run = (args: ReadonlyArray<string>, timeoutMs = 90_000) =>
     Effect.try({
       try: () =>
@@ -116,8 +117,10 @@ export function makeDevice(options: DeviceOptions) {
         }),
       catch: (cause) => {
         // The thrown message starts with the full command line; the reason is in its output.
+        // SAFETY: execFileSync throws an Error that carries the child's stdout and stderr.
         const output = cause as { readonly stdout?: string; readonly stderr?: string };
         const reason = `${output.stderr ?? ""}${output.stdout ?? ""}`.trim() || String(cause);
+
         return new DeviceError({
           message: `agent-device ${args.join(" ")} failed: ${reason.slice(-400)}`,
         });
@@ -141,21 +144,25 @@ export function makeDevice(options: DeviceOptions) {
           () => new DeviceError({ message: `Metro at ${options.metro} did not answer.` }),
         ),
       );
+
       // Pool simulators carry generated names; a run's own Metro then serves only its device.
       const target = targets.findLast(
         (entry) =>
           entry.appId === APP_ID &&
           (!options.deviceName || entry.deviceName === options.deviceName),
       );
+
       if (!target)
         return yield* new DeviceError({
           message: `No app on ${options.deviceName} is attached to Metro.`,
         });
+
       // Expo drops inspector sockets whose Origin is not the URL Metro advertises.
       const socket = yield* Socket.makeWebSocket(target.webSocketDebuggerUrl, {
         headers: { origin: new URL(options.metro).origin },
         openTimeout: "10 seconds",
       });
+
       const writer = yield* socket.writer;
       const reader = yield* socket.reader;
       yield* writer.write(
@@ -165,19 +172,24 @@ export function makeDevice(options: DeviceOptions) {
           params: { expression, returnByValue: true, awaitPromise: true },
         }),
       );
+
       while (true) {
         for (const frame of yield* reader.pull) {
+          // SAFETY: Chrome DevTools Protocol frames are JSON replies of this shape.
           const reply = JSON.parse(
-            typeof frame === "string" ? frame : new TextDecoder().decode(frame),
+            Predicate.isString(frame) ? frame : new TextDecoder().decode(frame),
           ) as {
             id?: number;
             result?: { result?: { value?: unknown }; exceptionDetails?: unknown };
           };
+
           if (reply.id !== 1) continue;
+
           if (reply.result?.exceptionDetails)
             return yield* new DeviceError({
               message: `${expression} threw ${JSON.stringify(reply.result.exceptionDetails).slice(0, 400)}`,
             });
+
           return reply.result?.result?.value;
         }
       }
@@ -189,13 +201,14 @@ export function makeDevice(options: DeviceOptions) {
       orElse: () => Effect.fail(new DeviceError({ message: "The inspector did not answer." })),
     }),
     Effect.mapError((error) =>
-      error._tag === "DeviceError"
+      Predicate.isTagged(error, "DeviceError")
         ? error
         : new DeviceError({ message: `Inspector: ${error.message}` }),
     ),
   );
 
   const state = evaluate("__t3Behavior.state()").pipe(
+    // SAFETY: the behavior probe's state() returns a JSON-encoded ProbeState.
     Effect.map((value) => JSON.parse(String(value)) as ProbeState),
   );
 
@@ -207,17 +220,21 @@ export function makeDevice(options: DeviceOptions) {
   ) {
     const deadline = (yield* Clock.currentTimeMillis) + timeoutMs;
     let last: ProbeState | null = null;
+
     while ((yield* Clock.currentTimeMillis) < deadline) {
       last = yield* state.pipe(Effect.orElseSucceed(() => null));
+
       if (last && predicate(last)) return last;
       yield* Effect.sleep("250 millis");
     }
+
     return yield* new DeviceError({
       message: `Timed out waiting for ${description}. Last route: ${JSON.stringify(last?.route ?? null)}`,
     });
   });
 
   const nodes = run(["snapshot", "--json"]).pipe(
+    // SAFETY: agent-device snapshot --json prints its accessibility nodes under data.nodes.
     Effect.map((out) => (JSON.parse(out) as { data: { nodes: ReadonlyArray<AxNode> } }).data.nodes),
   );
 
@@ -232,7 +249,9 @@ export function makeDevice(options: DeviceOptions) {
     "--json",
   ]).pipe(
     Effect.map((out) => {
+      // SAFETY: agent-device screenshot --json reports the logical screen size under data.
       const { data } = JSON.parse(out) as { data: { logicalWidth: number; logicalHeight: number } };
+
       return { width: data.logicalWidth, height: data.logicalHeight };
     }),
   );
@@ -257,7 +276,9 @@ export function makeDevice(options: DeviceOptions) {
       // Split layouts may keep a thread beside Home, so they get a short wait for the Home route.
       const home = (value: ProbeState) => ready(value) && value.route?.name === "Home";
       const state = yield* waitFor("Home", home, 5_000).pipe(Effect.option);
-      if (state._tag === "Some") return state.value;
+
+      if (Predicate.isTagged(state, "Some")) return state.value;
+
       return yield* waitFor(
         "the split layout",
         (value) => ready(value) && value.route?.columns === true,
@@ -265,6 +286,7 @@ export function makeDevice(options: DeviceOptions) {
     }),
     recordStart: (withFeed: boolean) => evaluate(`__t3Behavior.recordStart(${withFeed})`),
     recordStop: evaluate("__t3Behavior.recordStop()").pipe(
+      // SAFETY: the behavior probe's recordStop() returns a JSON-encoded Recording.
       Effect.map((value) => JSON.parse(String(value)) as Recording),
     ),
     press: (selector: string) => run(["press", selector]),
@@ -304,4 +326,4 @@ export function makeDevice(options: DeviceOptions) {
   };
 }
 
-export type Device = ReturnType<typeof makeDevice>;
+export type Device = ReturnType<typeof createDevice>;

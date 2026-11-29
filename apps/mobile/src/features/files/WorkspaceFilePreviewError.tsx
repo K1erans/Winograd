@@ -17,6 +17,7 @@ export function WorkspaceFilePreviewError(props: {
   const gt = useGT();
   const environment = useEnvironmentPresentation(environmentId);
   const retryEnvironment = useRetryEnvironment();
+
   const retryConnection = () => {
     if (environmentId !== null) void retryEnvironment(environmentId);
     onRetry();

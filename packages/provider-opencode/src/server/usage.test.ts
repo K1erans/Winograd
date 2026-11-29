@@ -27,19 +27,19 @@ const readerWorkers = vi.hoisted(() => ({ started: 0, enabled: false }));
 // Statement spies only see the main thread, so reader workers fail to start unless a test enables them.
 vi.mock("node:worker_threads", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeWorkerThreads>();
+
   class ReaderWorker extends actual.Worker {
     constructor(...args: ConstructorParameters<typeof actual.Worker>) {
-      super(
-        ...((readerWorkers.enabled
-          ? args
-          : [
-              "throw new Error('reader workers disabled');",
-              { eval: true },
-            ]) as ConstructorParameters<typeof actual.Worker>),
-      );
+      if (readerWorkers.enabled) {
+        super(...args);
+      } else {
+        super("throw new Error('reader workers disabled');", { eval: true });
+      }
+
       readerWorkers.started++;
     }
   }
+
   return { ...actual, Worker: ReaderWorker };
 });
 
@@ -65,7 +65,9 @@ const recordedForkDatabase = Effect.fn(function* (
   const path = yield* Path.Path;
   const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-fork-test-" });
   const db = yield* openDatabase(path.join(dir, "opencode.db"));
+
   for (const statement of openCodeForkSchema) yield* db.unsafe(statement);
+
   for (const session of sessions) {
     yield* db.unsafe(
       "INSERT INTO session_v2 (id, project_id, fork_session_id, fork_boundary, slug, directory, version, time_created, time_updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -82,6 +84,7 @@ const recordedForkDatabase = Effect.fn(function* (
       ],
     );
   }
+
   for (const message of openCodeForkMessages) {
     yield* db.unsafe(
       "INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -96,6 +99,7 @@ const recordedForkDatabase = Effect.fn(function* (
       ],
     );
   }
+
   return { dir, db };
 });
 
@@ -111,6 +115,7 @@ describe("readOpenCodeUsage", () => {
         "CREATE TABLE message (id TEXT, session_id TEXT, data TEXT, time_created INTEGER)",
       );
       const sinceMs = 1780000000000;
+
       const message = {
         role: "assistant",
         modelID: "claude-sonnet-4-5",
@@ -118,17 +123,22 @@ describe("readOpenCodeUsage", () => {
         tokens: { input: 100, output: 20 },
         body: "x".repeat(256 * 1024),
       };
+
       const data = JSON.stringify(message);
+
       const insert = (rowId: number, id: string, payload: string, created = sinceMs) =>
         db.unsafe(
           "INSERT INTO message (rowid, id, session_id, data, time_created) VALUES (?, ?, ?, ?, ?)",
           [rowId, id, "session-1", payload, created],
         );
+
       for (let index = 0; index < 130; index++) {
         yield* insert(index * 2 - 10, `msg-${index}`, data);
       }
+
       yield* insert(300, "old", data, sinceMs - 1);
       yield* insert(301, "user", JSON.stringify({ ...message, role: "user" }));
+
       for (let index = 0; index < 32; index++) {
         yield* insert(
           400 + index,
@@ -139,6 +149,7 @@ describe("readOpenCodeUsage", () => {
           }),
         );
       }
+
       yield* insert(302, "invalid", "{invalid");
       yield* insert(303, "msg-0", data);
 
@@ -146,6 +157,7 @@ describe("readOpenCodeUsage", () => {
         Effect.sync(() => new NodeSqlite.DatabaseSync(path.join(dir, "opencode.db"))),
         (database) => Effect.sync(() => database.close()),
       );
+
       let changed = false;
       let largestRawResult = 0;
       const originalAll = NodeSqlite.StatementSync.prototype.all;
@@ -156,17 +168,21 @@ describe("readOpenCodeUsage", () => {
             ...params
           ) {
             const rows = originalAll.apply(this, params);
+
             const rawSize = rows.reduce(
-              (size, row) => size + (typeof row.data === "string" ? row.data.length : 0),
+              (size, row) => size + (Predicate.isString(row.data) ? row.data.length : 0),
               0,
             );
+
             largestRawResult = Math.max(largestRawResult, rawSize);
+
             if (!changed && rawSize > 0) {
               changed = true;
               writer
                 .prepare("UPDATE message SET data = ? WHERE id = ?")
                 .run(JSON.stringify({ ...message, tokens: { input: 900, output: 20 } }), "msg-129");
             }
+
             return rows;
           }),
         ),
@@ -211,6 +227,7 @@ describe("readOpenCodeUsage", () => {
         INSERT INTO message SELECT 'old-' || i, 's', ?, ? FROM n`,
         [data, sinceMs - 1],
       );
+
       for (const [rowid, id] of [
         [-10, "a"],
         [10000, "b"],
@@ -221,6 +238,7 @@ describe("readOpenCodeUsage", () => {
           [rowid, id, data, sinceMs],
         );
       }
+
       let statements = 0;
       let bodyReads = 0;
       const originalAll = NodeSqlite.StatementSync.prototype.all;
@@ -231,7 +249,9 @@ describe("readOpenCodeUsage", () => {
             ...params
           ) {
             statements++;
+
             if (this.sourceSQL.includes("data ->")) bodyReads++;
+
             return originalAll.apply(this, params);
           }),
         ),
@@ -261,6 +281,7 @@ describe("readOpenCodeUsage", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-replaced-" });
+
       const write = (name: string, input: number) =>
         Effect.scoped(
           Effect.gen(function* () {
@@ -275,10 +296,12 @@ describe("readOpenCodeUsage", () => {
             );
           }),
         );
+
       const input = Effect.map(
         readOpenCodeUsage(dir, 0),
         (result) => result.files[0]?.records[0]?.totals.uncachedInputTokens,
       );
+
       yield* write("opencode.db", 100);
       assert.strictEqual(yield* input, 100);
       yield* write("replacement.db", 900);
@@ -301,6 +324,7 @@ describe("readOpenCodeUsage", () => {
       yield* db.unsafe("PRAGMA journal_mode = WAL");
       yield* db.unsafe("PRAGMA wal_autocheckpoint = 0");
       yield* db.unsafe("CREATE TABLE message (id TEXT, session_id TEXT, data TEXT)");
+
       const message = {
         id: "msg-1",
         sessionID: "session-1",
@@ -310,8 +334,10 @@ describe("readOpenCodeUsage", () => {
         cost: 0.25,
         tokens: { input: 100, output: 20, reasoning: 5, cache: { read: 30, write: 10 } },
       };
+
       const insert = (id: string, sessionId: string, data: string) =>
         db.unsafe("INSERT INTO message VALUES (?, ?, ?)", [id, sessionId, data]);
+
       yield* insert(message.id, message.sessionID, JSON.stringify(message));
       const legacy = path.join(dir, "storage", "message", message.sessionID);
       yield* fileSystem.makeDirectory(legacy, { recursive: true });
@@ -332,6 +358,7 @@ describe("readOpenCodeUsage", () => {
             ...params
           ) {
             if (this.sourceSQL.includes("data ->")) mainThreadBodyReads++;
+
             return originalAll.apply(this, params);
           }),
         ),
@@ -418,14 +445,17 @@ describe("readOpenCodeUsage", () => {
       const [source, fork] = openCodeForkSessions;
       const sibling = { ...fork, id: "ses_siblingfork00000000000000", slug: "quiet-river" };
       const { dir, db } = yield* recordedForkDatabase([...openCodeForkSessions, sibling]);
+
       const insert = (id: string, sessionId: string, seq: number, created: number, data: string) =>
         db.unsafe(
           "INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, ?, 'assistant', ?, ?, ?, ?)",
           [id, sessionId, seq, created, created, data],
         );
+
       const copied = openCodeForkMessages.find(
         (message) => message.id === openCodeForkSourceAssistantId,
       )!;
+
       yield* insert("msg_siblingcopy_2", sibling.id, copied.seq, copied.time_created, copied.data);
       // Sibling forks send identical replies at the same seq and millisecond.
       const created = 1792620090000;
@@ -465,7 +495,26 @@ describe("readOpenCodeUsage", () => {
       );
       const created = 1780000000000;
       const model = { id: "big-pickle", providerID: "opencode" };
-      const insert = (seq: number, id: string, type: string, data: object) =>
+
+      interface SessionMessagePayload {
+        readonly text?: string;
+        readonly agent?: string;
+        readonly model?: { readonly id: string; readonly providerID: string };
+        readonly content?: ReadonlyArray<never>;
+        readonly cost?: number;
+        readonly tokens?: {
+          readonly input: number;
+          readonly output: number;
+          readonly reasoning: number;
+          readonly cache: { readonly read: number; readonly write: number };
+        };
+        readonly status?: string;
+        readonly reason?: string;
+        readonly summary?: string;
+        readonly recent?: string;
+      }
+
+      const insert = (seq: number, id: string, type: string, data: SessionMessagePayload) =>
         db.unsafe("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)", [
           id,
           "session-1",
@@ -474,6 +523,7 @@ describe("readOpenCodeUsage", () => {
           created + seq,
           JSON.stringify({ time: { created: created + seq }, ...data }),
         ]);
+
       yield* insert(1, "user-1", "user", { text: "hello" });
       yield* insert(2, "assistant-1", "assistant", {
         agent: "build",
@@ -528,6 +578,7 @@ describe("readOpenCodeUsage", () => {
         const db = yield* openDatabase(path.join(dir, "opencode.db"));
         const sinceMs = 1780000000000;
         const message = { model: { id: "m" }, tokens: { input: 10 }, time: { created: sinceMs } };
+
         const cases = [
           ["assistant", JSON.stringify({ ...message, role: "assistant", cost: 0.25 }), true],
           ["absent-role", JSON.stringify(message), true],
@@ -539,10 +590,12 @@ describe("readOpenCodeUsage", () => {
           ["blob", new Uint8Array(Buffer.from(JSON.stringify(message))), false],
           ["fallback", JSON.stringify({ modelID: "fallback-model", tokens: { output: 5 } }), true],
         ] as const;
+
         for (const table of ["message", "session_message"]) {
           yield* db.unsafe(
             `CREATE TABLE ${table} (id TEXT, session_id TEXT, data, type TEXT, time_created INTEGER)`,
           );
+
           for (const [id, data] of cases) {
             yield* db.unsafe(`INSERT INTO ${table} VALUES (?, 's', ?, 'assistant', ?)`, [
               `${table}-${id}`,
@@ -550,21 +603,23 @@ describe("readOpenCodeUsage", () => {
               sinceMs,
             ]);
           }
+
           yield* db.unsafe(`INSERT INTO ${table} VALUES (?, 's', ?, 'user', ?)`, [
             `${table}-type-user`,
             JSON.stringify(message),
             sinceMs,
           ]);
         }
+
         const result = yield* readOpenCodeUsage(dir, sinceMs);
         assert.isFalse(result.error);
         const records = result.files.flatMap((file) => file.records);
         assert.deepStrictEqual(
           records.map((record) => record.dedupeKey),
           [
-            ...cases.filter(([, , valid]) => valid).map(([id]) => `opencode:message-${id}`),
+            ...cases.flatMap(([id, , valid]) => (valid ? [`opencode:message-${id}`] : [])),
             "opencode:message-type-user",
-            ...cases.filter(([, , valid]) => valid).map(([id]) => `opencode:session_message-${id}`),
+            ...cases.flatMap(([id, , valid]) => (valid ? [`opencode:session_message-${id}`] : [])),
           ],
         );
         assert.strictEqual(records[0]?.reportedCostUsd, 0.25);
@@ -581,6 +636,7 @@ describe("readOpenCodeUsage", () => {
       const sinceMs = 1780000000000;
       const legacy = path.join(dir, "storage", "message", "session-1");
       yield* fileSystem.makeDirectory(legacy, { recursive: true });
+
       const write = Effect.fn(function* (id: string, mtimeMs: number) {
         const file = path.join(legacy, `${id}.json`);
         yield* fileSystem.writeFileString(
@@ -595,8 +651,10 @@ describe("readOpenCodeUsage", () => {
           }),
         );
         yield* fileSystem.utimes(file, mtimeMs / 1000, mtimeMs / 1000);
+
         return file;
       });
+
       yield* write("msg-old", sinceMs - 60_000);
 
       const stale = yield* readOpenCodeUsage(dir, sinceMs);
@@ -622,6 +680,7 @@ describe("readOpenCodeUsage", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-test-" });
+
       const base = {
         sessionID: "session-1",
         role: "assistant",
@@ -629,6 +688,7 @@ describe("readOpenCodeUsage", () => {
         cost: 0,
         tokens: { input: 100, output: 20 },
       };
+
       const db = yield* openDatabase(path.join(dir, "opencode.db"));
       yield* db.unsafe("CREATE TABLE message (id TEXT, session_id TEXT, data TEXT)");
       yield* db.unsafe("INSERT INTO message VALUES ('msg-top', 'session-1', ?)", [
@@ -673,6 +733,7 @@ describe("readOpenCodeUsage", () => {
       const store = path.join(dir, "storage", "message");
       const session = path.join(store, "session-1");
       yield* fileSystem.makeDirectory(session, { recursive: true });
+
       const write = Effect.fn(function* (directory: string, id: string, mtimeMs: number) {
         const file = path.join(directory, `${id}.json`);
         yield* fileSystem.writeFileString(
@@ -687,8 +748,10 @@ describe("readOpenCodeUsage", () => {
           }),
         );
         yield* fileSystem.utimes(file, mtimeMs / 1000, mtimeMs / 1000);
+
         return file;
       });
+
       const target = yield* write(outside, "msg-linked", sinceMs + 60_000);
       const stale = yield* write(outside, "msg-stale", sinceMs - 60_000);
       yield* fileSystem.symlink(target, path.join(session, "msg-linked.json"));
@@ -716,7 +779,9 @@ describe("readOpenCodeUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
+
 import * as NodeSqlite from "node:sqlite";
+import { Predicate } from "effect";
 
 describe("openCodeUsageReader", () => {
   it.effect("scans canonical instance roots once, including XDG and home defaults", () =>
@@ -730,10 +795,13 @@ describe("openCodeUsageReader", () => {
       const dataHome = path.join(home, "xdg");
       const xdgRoot = path.join(dataHome, "opencode");
       const alias = path.join(home, "default-alias");
+
       for (const root of [defaultRoot, instanceRoot, xdgRoot]) {
         yield* fileSystem.makeDirectory(root, { recursive: true });
       }
+
       yield* fileSystem.symlink(defaultRoot, alias);
+
       const instances = [
         { id: "opencode", environment: {}, configured: false },
         {
@@ -747,7 +815,9 @@ describe("openCodeUsageReader", () => {
           configured: true,
         },
       ];
+
       if (openCodeUsageReader.kind !== "scan") throw new Error("Expected an OpenCode scan reader");
+
       const sources = yield* openCodeUsageReader
         .scan({
           instances: instances.map(({ id, environment, configured }) => ({
@@ -765,6 +835,7 @@ describe("openCodeUsageReader", () => {
           Effect.provideService(HostProcess.Environment, {}),
           Effect.provideService(HostProcess.HomeDirectory, home),
         );
+
       assert.deepStrictEqual(
         sources.map((source) => source.dir).sort(),
         [defaultRoot, instanceRoot, xdgRoot].sort(),

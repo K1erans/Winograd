@@ -16,6 +16,9 @@ import type {
   CursorContextUsage,
 } from "./CursorAgentSdk.ts";
 import { type CursorSdkErrorKind, getCursorSdkErrorKind, tagCursorSdkError } from "./sdk.ts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { Predicate } from "effect";
 
 export type SerializedBackgroundShellEvent =
   | {
@@ -133,15 +136,23 @@ export type CursorWorkerRequest =
       readonly type: "textGenerate";
     } & CursorAgentSdkTextGenerateInput);
 
-export type CursorWorkerResponsePayload =
-  | { readonly agentId: string }
-  | { readonly runId: string; readonly agentId: string }
-  | SteerAckOutcome
-  | ReadonlyArray<AgentMessage>
-  | CursorContextUsage
-  | SerializedRunResult
-  | boolean
-  | null;
+export interface CursorWorkerResponseMap {
+  readonly open: { readonly agentId: string };
+  readonly send: { readonly runId: string; readonly agentId: string };
+  readonly stopBackgroundShell: null;
+  readonly steer: SteerAckOutcome;
+  readonly cancel: null;
+  readonly listMessages: ReadonlyArray<AgentMessage>;
+  readonly readContextUsage: CursorContextUsage | null;
+  readonly runCheckpointed: boolean;
+  readonly rewindAfterRun: null;
+  readonly closeSession: null;
+  readonly cancelTextGenerate: null;
+  readonly close: null;
+  readonly textGenerate: SerializedRunResult;
+}
+
+export type CursorWorkerResponsePayload = CursorWorkerResponseMap[keyof CursorWorkerResponseMap];
 
 export type CursorWorkerMessage =
   | {
@@ -192,21 +203,42 @@ export type CursorWorkerMessage =
 
 const MAX_ERROR_CAUSE_DEPTH = 8;
 
-function safeGetProperty(target: object, key: string): unknown {
+const decodeErrorName = Schema.decodeUnknownOption(Schema.Struct({ name: Schema.String }));
+const decodeErrorMessage = Schema.decodeUnknownOption(Schema.Struct({ message: Schema.String }));
+const decodeErrorStack = Schema.decodeUnknownOption(Schema.Struct({ stack: Schema.String }));
+const decodeErrorCode = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.String }));
+const decodeErrorStatus = Schema.decodeUnknownOption(Schema.Struct({ status: Schema.Number }));
+const decodeErrorCause = Schema.decodeUnknownOption(Schema.Struct({ cause: Schema.Unknown }));
+
+function safeDecodeField<A>(
+  decode: (cause: unknown) => Option.Option<A>,
+  cause: unknown,
+): A | undefined {
   try {
-    return Reflect.get(target, key);
+    return Option.getOrUndefined(decode(cause));
   } catch {
     return undefined;
   }
 }
 
-function safeErrorString(value: unknown): string {
-  if (typeof value === "string") return value;
+function safeErrorString(cause: unknown): string {
+  if (Predicate.isString(cause)) return cause;
+
   try {
-    return String(value);
+    return String(cause);
   } catch {
     return "[Unserializable error]";
   }
+}
+
+interface MutableSerializedWorkerError {
+  name: string;
+  message: string;
+  stack?: string;
+  code?: string;
+  status?: number;
+  sdkErrorKind?: CursorSdkErrorKind;
+  cause?: SerializedWorkerError;
 }
 
 export function serializeWorkerError(
@@ -214,33 +246,49 @@ export function serializeWorkerError(
   depth = 0,
   seen = new Set<object>(),
 ): SerializedWorkerError {
-  if (typeof cause === "object" && cause !== null) {
+  if (Predicate.isObjectOrArray(cause)) {
     if (seen.has(cause)) {
       return { name: "Error", message: "[Circular error cause]" };
     }
+
     seen.add(cause);
-    const rawName = safeGetProperty(cause, "name");
-    const rawMessage = safeGetProperty(cause, "message");
-    const rawStack = safeGetProperty(cause, "stack");
-    const rawCode = safeGetProperty(cause, "code");
-    const rawStatus = safeGetProperty(cause, "status");
-    const rawCause = depth < MAX_ERROR_CAUSE_DEPTH ? safeGetProperty(cause, "cause") : undefined;
+    const rawName = safeDecodeField(decodeErrorName, cause)?.name;
+    const rawMessage = safeDecodeField(decodeErrorMessage, cause)?.message;
+    const rawStack = safeDecodeField(decodeErrorStack, cause)?.stack;
+    const rawCode = safeDecodeField(decodeErrorCode, cause)?.code;
+    const rawStatus = safeDecodeField(decodeErrorStatus, cause)?.status;
+
+    const rawCause =
+      depth < MAX_ERROR_CAUSE_DEPTH ? safeDecodeField(decodeErrorCause, cause)?.cause : undefined;
+
     let sdkErrorKind: CursorSdkErrorKind | undefined;
+
     try {
       sdkErrorKind = getCursorSdkErrorKind(cause);
     } catch {
       sdkErrorKind = undefined;
     }
-    return {
-      name: typeof rawName === "string" && rawName.length > 0 ? rawName : "Error",
-      message: typeof rawMessage === "string" ? rawMessage : safeErrorString(cause),
-      ...(typeof rawStack === "string" ? { stack: rawStack } : {}),
-      ...(typeof rawCode === "string" ? { code: rawCode } : {}),
-      ...(typeof rawStatus === "number" ? { status: rawStatus } : {}),
-      ...(sdkErrorKind === undefined ? {} : { sdkErrorKind }),
-      ...(rawCause === undefined ? {} : { cause: serializeWorkerError(rawCause, depth + 1, seen) }),
+
+    const serialized: MutableSerializedWorkerError = {
+      name: rawName !== undefined && rawName.length > 0 ? rawName : "Error",
+      message: rawMessage !== undefined ? rawMessage : safeErrorString(cause),
     };
+
+    if (rawStack !== undefined) serialized.stack = rawStack;
+
+    if (rawCode !== undefined) serialized.code = rawCode;
+
+    if (rawStatus !== undefined) serialized.status = rawStatus;
+
+    if (sdkErrorKind !== undefined) serialized.sdkErrorKind = sdkErrorKind;
+
+    if (rawCause !== undefined) {
+      serialized.cause = serializeWorkerError(rawCause, depth + 1, seen);
+    }
+
+    return serialized;
   }
+
   return {
     name: "Error",
     message: safeErrorString(cause),
@@ -254,26 +302,34 @@ export function deserializeWorkerError(serialized: SerializedWorkerError): Error
       ? undefined
       : { cause: deserializeWorkerError(serialized.cause) },
   );
+
   error.name = serialized.name;
+
   if (serialized.stack !== undefined) {
     error.stack = serialized.stack;
   }
+
   if (serialized.code !== undefined) {
     Reflect.set(error, "code", serialized.code);
   }
+
   if (serialized.status !== undefined) {
     Reflect.set(error, "status", serialized.status);
   }
+
   if (serialized.sdkErrorKind !== undefined) {
     tagCursorSdkError(error, serialized.sdkErrorKind);
   }
+
   return error;
 }
 
 export function serializeRunResult(result: RunResult): SerializedRunResult {
   if (result.error === undefined) {
+    // SAFETY: error is undefined so RunResult is structurally compatible with SerializedRunResult.
     return result as SerializedRunResult;
   }
+
   return {
     ...result,
     error: serializeWorkerError(result.error),
@@ -282,28 +338,39 @@ export function serializeRunResult(result: RunResult): SerializedRunResult {
 
 export function deserializeRunResult(result: SerializedRunResult): RunResult {
   if (result.error === undefined) {
+    // SAFETY: error is undefined so SerializedRunResult is structurally compatible with RunResult.
     return result as RunResult;
   }
+
+  // SAFETY: SerializedRunResult carries all RunResult fields with a deserialized Error value.
   return {
     ...result,
     error: deserializeWorkerError(result.error),
   } as RunResult;
 }
 
-function jsonReplacer(_key: string, value: unknown): unknown {
-  if (typeof value === "bigint") {
-    return value.toString();
-  }
-  if (value instanceof Uint8Array) {
-    return Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("base64");
-  }
-  return value;
-}
-
 export function encodeWorkerFrame(frame: CursorWorkerRequest | CursorWorkerMessage): string {
-  return `${JSON.stringify(frame, jsonReplacer)}\n`;
+  const encoded = JSON.stringify(frame, (_key, value) => {
+    if (Predicate.isBigInt(value)) {
+      return value.toString();
+    }
+
+    if (value instanceof Uint8Array) {
+      return Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("base64");
+    }
+
+    return value;
+  });
+
+  return `${encoded}\n`;
 }
 
-export function decodeWorkerFrame(line: string): unknown {
-  return JSON.parse(line);
+export function decodeWorkerRequest(line: string): CursorWorkerRequest {
+  // SAFETY: Worker stdin NDJSON frames are emitted exclusively by encodeWorkerFrame.
+  return JSON.parse(line) as CursorWorkerRequest;
+}
+
+export function decodeWorkerMessage(line: string): CursorWorkerMessage {
+  // SAFETY: Worker stdout NDJSON frames are emitted exclusively by encodeWorkerFrame.
+  return JSON.parse(line) as CursorWorkerMessage;
 }

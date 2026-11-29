@@ -15,9 +15,11 @@ const sdkLoad = vi.hoisted(() =>
     throw new Error("Catalog must not load the SDK");
   }),
 );
+
 vi.mock("./sdk.ts", () => ({ loadCursorSdk: sdkLoad, isCursorSdkError: () => false }));
 
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
+import { Predicate } from "effect";
 
 const user = {
   apiKeyName: "test-key",
@@ -65,6 +67,7 @@ describe("CursorSdkCatalog", () => {
       Effect.gen(function* () {
         sdkLoad.mockClear();
         const requests: Array<string> = [];
+
         const models = [
           {
             ...model,
@@ -80,22 +83,26 @@ describe("CursorSdkCatalog", () => {
             ],
           },
         ];
+
         const client = HttpClient.make((request) => {
           expect(request.headers.authorization).toBe("Bearer test-key");
           expect(request.method).toBe("GET");
           requests.push(request.url);
           const matches = request.url === `https://api.cursor.com/v1/${route}`;
+
           const responseBody = matches
             ? body
             : request.url.endsWith("/me")
               ? user
               : { items: models };
-          const response =
-            typeof responseBody === "string"
-              ? new Response(responseBody, { status: matches ? status : 200 })
-              : Response.json(responseBody, { status: matches ? status : 200 });
+
+          const response = Predicate.isString(responseBody)
+            ? new Response(responseBody, { status: matches ? status : 200 })
+            : Response.json(responseBody, { status: matches ? status : 200 });
+
           return Effect.succeed(HttpClientResponse.fromWeb(request, response));
         });
+
         const catalog = yield* CursorSdkCatalog.CursorSdkCatalog.pipe(
           Effect.provide(
             CursorSdkCatalog.layer.pipe(
@@ -103,11 +110,14 @@ describe("CursorSdkCatalog", () => {
             ),
           ),
         );
+
         expect(sdkLoad).not.toHaveBeenCalled();
         const result = yield* catalog.read("test-key").pipe(Effect.exit);
         expect(requests).toContain(`https://api.cursor.com/v1/${route}`);
+
         if (expected === "ready" || expected === "no-user") {
           expect(Exit.isSuccess(result)).toBe(true);
+
           if (Exit.isSuccess(result))
             expect(result.value).toEqual({
               user: expected === "no-user" ? undefined : user,
@@ -115,6 +125,7 @@ describe("CursorSdkCatalog", () => {
             });
         } else {
           expect(Exit.isFailure(result)).toBe(true);
+
           if (Exit.isFailure(result))
             expect(Cause.squash(result.cause)).toMatchObject({
               authenticationFailure: expected === "unauthenticated",
@@ -122,6 +133,7 @@ describe("CursorSdkCatalog", () => {
               accountBlocked: expected === "blocked",
             });
         }
+
         expect(sdkLoad).not.toHaveBeenCalled();
       }),
   );
@@ -133,20 +145,25 @@ describe("CursorSdkCatalog", () => {
       const response = yield* Deferred.make<ReadonlyArray<SDKModel>>();
       let userCalls = 0;
       let modelCalls = 0;
+
       const catalog = yield* CursorSdkCatalog.makeCursorSdkCatalog({
         readUser: () =>
           Effect.gen(function* () {
             userCalls += 1;
+
             if (userCalls === 2) yield* Deferred.succeed(secondUserEntered, undefined);
+
             return user;
           }),
         readModels: () =>
           Effect.gen(function* () {
             modelCalls += 1;
             yield* Deferred.succeed(modelsEntered, undefined);
+
             return yield* Deferred.await(response);
           }),
       });
+
       expect(modelCalls).toBe(0);
       const first = yield* catalog.read("test-key").pipe(Effect.forkChild);
       yield* Deferred.await(modelsEntered);
@@ -162,13 +179,17 @@ describe("CursorSdkCatalog", () => {
   it.effect("does not cache failed or empty model discovery", () =>
     Effect.gen(function* () {
       let modelCalls = 0;
+
       const catalog = yield* CursorSdkCatalog.makeCursorSdkCatalog({
         readUser: () => Effect.succeed(user),
         readModels: () =>
           Effect.suspend(() => {
             modelCalls += 1;
+
             if (modelCalls === 1) return Effect.fail(catalogError());
+
             if (modelCalls === 2) return Effect.succeed([]);
+
             return Effect.succeed([model]);
           }),
       });

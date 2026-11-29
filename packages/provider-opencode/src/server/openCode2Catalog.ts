@@ -16,6 +16,8 @@ const listProviders = (client: OpenCodeClient, directory: string | undefined) =>
     Effect.map((list) => list.data),
   );
 
+type MutableOpenCode2Model = { -readonly [K in keyof OpenCode2Model]: OpenCode2Model[K] };
+
 const readCatalog = <E>(
   client: OpenCodeClient,
   directory: string | undefined,
@@ -31,20 +33,26 @@ const readCatalog = <E>(
   ).pipe(
     Effect.map(({ models, providers }) => {
       const providerNames = new Map(providers.map((provider) => [provider.id, provider.name]));
-      return models.map((model) => {
+
+      return models.map((model): OpenCode2Model => {
         const providerName = providerNames.get(model.providerID);
         const baseCost = model.cost.find((cost) => cost.tier === undefined);
-        return {
+
+        const entry: MutableOpenCode2Model = {
           providerID: model.providerID,
           id: model.id,
           name: model.name,
-          ...(providerName ? { providerName } : {}),
           variants: model.variants.map((variant) => ({ id: variant.id })),
           family: model.family,
           released: model.time.released,
           deprecated: model.status === "deprecated",
-          ...(baseCost ? { price: openCodePrice(baseCost) } : {}),
         };
+
+        if (providerName) entry.providerName = providerName;
+
+        if (baseCost) entry.price = openCodePrice(baseCost);
+
+        return entry;
       });
     }),
     Effect.mapError(

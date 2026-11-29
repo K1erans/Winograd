@@ -18,6 +18,7 @@ const ProcessIdentity = Schema.Struct({
   pid: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: Number.MAX_SAFE_INTEGER })),
   startTime: Schema.String,
 });
+
 const OwnershipRecord = Schema.Struct({
   version: Schema.Literal(1),
   instanceId: Schema.String,
@@ -26,6 +27,7 @@ const OwnershipRecord = Schema.Struct({
   owner: ProcessIdentity,
   processes: Schema.Array(Schema.Struct({ ...ProcessIdentity.fields, pgid: Schema.Int })),
 });
+
 const decodeRecord = Schema.decodeUnknownSync(Schema.fromJsonString(OwnershipRecord));
 
 // A concurrent exit can remove the record. Incomplete/unknown records never authorize a signal.
@@ -44,6 +46,7 @@ export const ProviderProcesses = Context.Reference<{
 
 const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
+
   if (platform !== "linux") return { hasOtherLiveOwner: false };
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const processLauncher = yield* ProcessLauncher.ProcessLauncher;
@@ -52,20 +55,27 @@ const make = Effect.gen(function* () {
   const hostname = NodeOS.hostname();
   const boot = NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
   const controller = AcpSessionRuntime.makePosixProcessTreeController(platform);
+
   const identity = (pid: number) => {
     const observed = controller.identity(pid);
+
     if (observed === undefined || AcpSessionRuntime.posixProcessIsZombie(observed))
       return undefined;
+
     return { ...observed, startTime: `${boot}:${observed.startTime}` };
   };
+
   const matches = (expected: typeof ProcessIdentity.Type) =>
     identity(expected.pid)?.startTime === expected.startTime;
+
   const kill = (survivor: typeof ProcessIdentity.Type) => {
     try {
       controller.signalProcess(survivor.pid, "SIGKILL");
     } catch {}
   };
+
   const owner = identity(process.pid);
+
   if (owner === undefined) return yield* Effect.die(new Error("Cannot identify provider owner"));
   NodeFS.mkdirSync(directory, { recursive: true });
 
@@ -85,8 +95,10 @@ const make = Effect.gen(function* () {
       } satisfies typeof OwnershipRecord.Type),
     );
     NodeFS.renameSync(pendingPath, recordPath);
+
     return () => NodeFS.rmSync(recordPath, { force: true });
   };
+
   // Publish the server identity even before its first provider. Another server
   // using this home must not stop the shared systemd slice while we are alive.
   const forgetOwner = writeRecord([]);
@@ -99,30 +111,39 @@ const make = Effect.gen(function* () {
     if (!file.endsWith(".json")) continue;
     const recordPath = NodePath.join(directory, file);
     const record = readRecord(recordPath);
+
     if (record === undefined) continue;
+
     if (record.hostname !== hostname || record.stateDir !== stateDir) continue;
+
     if (matches(record.owner)) {
       if (record.owner.pid !== process.pid) hasOtherLiveOwner = true;
       continue;
     }
+
     let survived = false;
+
     for (const survivor of record.processes) {
       if (survivor.pid === process.pid || !matches(survivor)) continue;
       // Never infer ownership from argv, executable names, or group membership.
       // As in the ACP controller, starttime blocks reuse between observations.
       // Node has no pidfd_send_signal, so the final read-to-signal race remains.
       kill(survivor);
+
       for (let attempt = 0; matches(survivor) && !survived; attempt++) {
         survived = attempt === 100;
+
         if (!survived) yield* Effect.sleep("10 millis");
       }
     }
+
     // Like a failed slice stop, an unkillable CLI must not keep the server down;
     // its record stays so the next start retries.
     if (survived) {
       yield* Effect.logWarning("Could not stop a provider left by a previous server", { file });
       continue;
     }
+
     NodeFS.rmSync(recordPath, { force: true });
   }
 
@@ -135,9 +156,11 @@ const make = Effect.gen(function* () {
     hasOtherLiveOwner,
     register: (pid: number) => {
       const provider = identity(pid);
+
       if (provider === undefined || !isOwnedParent(provider.ppid)) {
         throw new Error("Cannot identify spawned provider");
       }
+
       // A rename keeps startup from seeing a partial write. The child is gated
       // until this returns, so an abrupt death cannot leave an unrecorded CLI.
       return writeRecord([{ pid, startTime: provider.startTime, pgid: provider.pgid }]);

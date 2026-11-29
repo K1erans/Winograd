@@ -23,9 +23,13 @@ export const GitStackedAction = Schema.Literals([
   "commit_push",
   "commit_push_pr",
 ]);
+
 export type GitStackedAction = typeof GitStackedAction.Type;
+
 export const GitActionProgressPhase = Schema.Literals(["branch", "commit", "push", "pr"]);
+
 export type GitActionProgressPhase = typeof GitActionProgressPhase.Type;
+
 export const GitActionProgressKind = Schema.Literals([
   "action_started",
   "phase_started",
@@ -35,29 +39,38 @@ export const GitActionProgressKind = Schema.Literals([
   "action_finished",
   "action_failed",
 ]);
+
 export type GitActionProgressKind = typeof GitActionProgressKind.Type;
+
 export const GitActionProgressStream = Schema.Literals(["stdout", "stderr"]);
+
 export type GitActionProgressStream = typeof GitActionProgressStream.Type;
+
 const GitCommitStepStatus = Schema.Literals([
   "created",
   "skipped_no_changes",
   "skipped_not_requested",
 ]);
+
 const GitPushStepStatus = Schema.Literals([
   "pushed",
   "skipped_not_requested",
   "skipped_up_to_date",
 ]);
+
 const GitBranchStepStatus = Schema.Literals(["created", "skipped_not_requested"]);
 const GitPrStepStatus = Schema.Literals(["created", "opened_existing", "skipped_not_requested"]);
 const VcsStatusChangeRequestState = Schema.Literals(["open", "closed", "merged"]);
 const GitPullRequestReference = TrimmedNonEmptyStringSchema;
 const GitPullRequestState = Schema.Literals(["open", "closed", "merged"]);
 const GitPreparePullRequestThreadMode = Schema.Literals(["local", "worktree"]);
+
 export const GitRunStackedActionToastRunAction = Schema.Struct({
   kind: GitStackedAction,
 });
+
 export type GitRunStackedActionToastRunAction = typeof GitRunStackedActionToastRunAction.Type;
+
 const GitRunStackedActionToastCta = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("none"),
@@ -73,12 +86,15 @@ const GitRunStackedActionToastCta = Schema.Union([
     action: GitRunStackedActionToastRunAction,
   }),
 ]);
+
 export type GitRunStackedActionToastCta = typeof GitRunStackedActionToastCta.Type;
+
 const GitRunStackedActionToast = Schema.Struct({
   title: TrimmedNonEmptyStringSchema,
   description: Schema.optional(TrimmedNonEmptyStringSchema),
   cta: GitRunStackedActionToastCta,
 });
+
 export type GitRunStackedActionToast = typeof GitRunStackedActionToast.Type;
 
 export const VcsRef = Schema.Struct({
@@ -91,12 +107,14 @@ export const VcsRef = Schema.Struct({
   isDefault: Schema.Boolean,
   worktreePath: TrimmedNonEmptyStringSchema.pipe(Schema.NullOr),
 });
+
 export type VcsRef = typeof VcsRef.Type;
 
 const VcsWorktree = Schema.Struct({
   path: TrimmedNonEmptyStringSchema,
   refName: GitRefName,
 });
+
 const GitResolvedPullRequest = Schema.Struct({
   number: PositiveInt,
   title: TrimmedNonEmptyStringSchema,
@@ -105,11 +123,13 @@ const GitResolvedPullRequest = Schema.Struct({
   headBranch: GitRefName,
   state: GitPullRequestState,
 });
+
 export type GitResolvedPullRequest = typeof GitResolvedPullRequest.Type;
 
 export const VcsStatusInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
 });
+
 export type VcsStatusInput = typeof VcsStatusInput.Type;
 
 export const VcsBranchStatus = Schema.Struct({
@@ -117,6 +137,7 @@ export const VcsBranchStatus = Schema.Struct({
   /** Absent from older servers, where a removed checkout looks like a detached HEAD. */
   isRepo: Schema.optional(Schema.Boolean),
 });
+
 export type VcsBranchStatus = typeof VcsBranchStatus.Type;
 
 export const VcsStatusSubscriptionInput = Schema.Struct({
@@ -124,11 +145,13 @@ export const VcsStatusSubscriptionInput = Schema.Struct({
   /** Passive observers receive cached remote status without retaining its refresh loop. */
   includeRemote: Schema.optional(Schema.Boolean),
 });
+
 export type VcsStatusSubscriptionInput = typeof VcsStatusSubscriptionInput.Type;
 
 export const VcsPullInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
 });
+
 export type VcsPullInput = typeof VcsPullInput.Type;
 
 export const GitRunStackedActionInput = Schema.Struct({
@@ -141,6 +164,7 @@ export const GitRunStackedActionInput = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   projectId: Schema.optional(ProjectId),
 });
+
 export type GitRunStackedActionInput = typeof GitRunStackedActionInput.Type;
 
 export const VcsListRefsInput = Schema.Struct({
@@ -154,6 +178,7 @@ export const VcsListRefsInput = Schema.Struct({
     PositiveInt.check(Schema.isLessThanOrEqualTo(GIT_LIST_BRANCHES_MAX_LIMIT)),
   ),
 });
+
 export type VcsListRefsInput = typeof VcsListRefsInput.Type;
 
 export const VcsCreateWorktreeInput = Schema.Struct({
@@ -163,12 +188,14 @@ export const VcsCreateWorktreeInput = Schema.Struct({
   baseRefName: Schema.optional(GitRefName),
   path: Schema.NullOr(TrimmedNonEmptyStringSchema),
 });
+
 export type VcsCreateWorktreeInput = typeof VcsCreateWorktreeInput.Type;
 
 export const GitPullRequestRefInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
   reference: GitPullRequestReference,
 });
+
 export type GitPullRequestRefInput = typeof GitPullRequestRefInput.Type;
 
 export const GitPreparePullRequestThreadInput = Schema.Struct({
@@ -177,6 +204,7 @@ export const GitPreparePullRequestThreadInput = Schema.Struct({
   mode: GitPreparePullRequestThreadMode,
   threadId: Schema.optional(ThreadId),
 });
+
 export type GitPreparePullRequestThreadInput = typeof GitPreparePullRequestThreadInput.Type;
 
 export const VcsRemoveWorktreeInput = Schema.Struct({
@@ -184,6 +212,7 @@ export const VcsRemoveWorktreeInput = Schema.Struct({
   path: TrimmedNonEmptyStringSchema,
   force: Schema.optional(Schema.Boolean),
 });
+
 export type VcsRemoveWorktreeInput = typeof VcsRemoveWorktreeInput.Type;
 
 export const VcsCreateRefInput = Schema.Struct({
@@ -191,23 +220,27 @@ export const VcsCreateRefInput = Schema.Struct({
   refName: GitRefName,
   switchRef: Schema.optional(Schema.Boolean),
 });
+
 export type VcsCreateRefInput = typeof VcsCreateRefInput.Type;
 
 export const VcsCreateRefResult = Schema.Struct({
   refName: GitRefName,
 });
+
 export type VcsCreateRefResult = typeof VcsCreateRefResult.Type;
 
 export const VcsSwitchRefInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
   refName: GitRefName,
 });
+
 export type VcsSwitchRefInput = typeof VcsSwitchRefInput.Type;
 
 export const VcsInitInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
   kind: Schema.optional(VcsDriverKind),
 });
+
 export type VcsInitInput = typeof VcsInitInput.Type;
 
 const VcsStatusChangeRequest = Schema.Struct({
@@ -221,7 +254,7 @@ const VcsStatusChangeRequest = Schema.Struct({
   updatedAt: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
-const VcsStatusLocalShape = {
+const VcsStatusLocalFields = {
   isRepo: Schema.Boolean,
   sourceControlProvider: Schema.optional(SourceControlProviderInfo),
   hasPrimaryRemote: Schema.Boolean,
@@ -251,7 +284,7 @@ const VcsStatusLocalShape = {
   ),
 };
 
-const VcsStatusRemoteShape = {
+const VcsStatusRemoteFields = {
   hasUpstream: Schema.Boolean,
   aheadCount: NonNegativeInt,
   behindCount: NonNegativeInt,
@@ -259,16 +292,19 @@ const VcsStatusRemoteShape = {
   pr: Schema.NullOr(VcsStatusChangeRequest),
 };
 
-export const VcsStatusLocalResult = Schema.Struct(VcsStatusLocalShape);
+export const VcsStatusLocalResult = Schema.Struct(VcsStatusLocalFields);
+
 export type VcsStatusLocalResult = typeof VcsStatusLocalResult.Type;
 
-export const VcsStatusRemoteResult = Schema.Struct(VcsStatusRemoteShape);
+export const VcsStatusRemoteResult = Schema.Struct(VcsStatusRemoteFields);
+
 export type VcsStatusRemoteResult = typeof VcsStatusRemoteResult.Type;
 
 export const VcsStatusResult = Schema.Struct({
-  ...VcsStatusLocalShape,
-  ...VcsStatusRemoteShape,
+  ...VcsStatusLocalFields,
+  ...VcsStatusRemoteFields,
 });
+
 export type VcsStatusResult = typeof VcsStatusResult.Type;
 
 export const VcsRefreshStatusResult = Schema.Struct({
@@ -276,6 +312,7 @@ export const VcsRefreshStatusResult = Schema.Struct({
   // Digest of the repository's refs after the refresh; absent when they could not be read.
   refsDigest: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type VcsRefreshStatusResult = typeof VcsRefreshStatusResult.Type;
 
 export const VcsStatusStreamEvent = Schema.Union([
@@ -290,6 +327,7 @@ export const VcsStatusStreamEvent = Schema.Union([
     remote: Schema.NullOr(VcsStatusRemoteResult),
   }),
 ]);
+
 export type VcsStatusStreamEvent = typeof VcsStatusStreamEvent.Type;
 
 export const VcsListRefsResult = Schema.Struct({
@@ -300,16 +338,19 @@ export const VcsListRefsResult = Schema.Struct({
   nextCursor: NonNegativeInt.pipe(Schema.NullOr),
   totalCount: NonNegativeInt,
 });
+
 export type VcsListRefsResult = typeof VcsListRefsResult.Type;
 
 export const VcsCreateWorktreeResult = Schema.Struct({
   worktree: VcsWorktree,
 });
+
 export type VcsCreateWorktreeResult = typeof VcsCreateWorktreeResult.Type;
 
 export const GitResolvePullRequestResult = Schema.Struct({
   pullRequest: GitResolvedPullRequest,
 });
+
 export type GitResolvePullRequestResult = typeof GitResolvePullRequestResult.Type;
 
 export const GitPreparePullRequestThreadResult = Schema.Struct({
@@ -319,11 +360,13 @@ export const GitPreparePullRequestThreadResult = Schema.Struct({
   /** False when local commits or edits prevented a reused worktree from reaching the PR head. */
   isOnPullRequestHead: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
 });
+
 export type GitPreparePullRequestThreadResult = typeof GitPreparePullRequestThreadResult.Type;
 
 export const VcsSwitchRefResult = Schema.Struct({
   refName: Schema.NullOr(GitRefName),
 });
+
 export type VcsSwitchRefResult = typeof VcsSwitchRefResult.Type;
 
 export const GitRunStackedActionResult = Schema.Struct({
@@ -353,6 +396,7 @@ export const GitRunStackedActionResult = Schema.Struct({
   }),
   toast: GitRunStackedActionToast,
 });
+
 export type GitRunStackedActionResult = typeof GitRunStackedActionResult.Type;
 
 export const VcsPullResult = Schema.Struct({
@@ -360,6 +404,7 @@ export const VcsPullResult = Schema.Struct({
   refName: GitRefName,
   upstreamRef: GitRefName.pipe(Schema.NullOr),
 });
+
 export type VcsPullResult = typeof VcsPullResult.Type;
 
 // Git stderr can echo credentials from argv and remote URLs. Only a fixed
@@ -380,6 +425,7 @@ export const GitCommandFailureReason = Schema.Literals([
   "remote_unreachable",
   "tag_would_be_clobbered",
 ]);
+
 export type GitCommandFailureReason = typeof GitCommandFailureReason.Type;
 
 export class GitCommandError extends Schema.TaggedError<GitCommandError>()("GitCommandError", {
@@ -397,6 +443,7 @@ export class GitCommandError extends Schema.TaggedError<GitCommandError>()("GitC
 }) {
   override get message(): string {
     const reason = this.reason === undefined ? "" : ` (${this.reason})`;
+
     return `Git command failed in ${this.operation} (${this.cwd}): ${this.detail}${reason}`;
   }
 }
@@ -448,6 +495,7 @@ export const GitManagerServiceError = Schema.Union([
   SourceControlProviderError,
   TextGenerationError,
 ]);
+
 export type GitManagerServiceError = typeof GitManagerServiceError.Type;
 
 const GitActionProgressBase = Schema.Struct({
@@ -461,17 +509,20 @@ const GitActionStartedEvent = Schema.Struct({
   kind: Schema.Literal("action_started"),
   phases: Schema.Array(GitActionProgressPhase),
 });
+
 const GitActionPhaseStartedEvent = Schema.Struct({
   ...GitActionProgressBase.fields,
   kind: Schema.Literal("phase_started"),
   phase: GitActionProgressPhase,
   label: TrimmedNonEmptyStringSchema,
 });
+
 const GitActionHookStartedEvent = Schema.Struct({
   ...GitActionProgressBase.fields,
   kind: Schema.Literal("hook_started"),
   hookName: TrimmedNonEmptyStringSchema,
 });
+
 const GitActionHookOutputEvent = Schema.Struct({
   ...GitActionProgressBase.fields,
   kind: Schema.Literal("hook_output"),
@@ -479,6 +530,7 @@ const GitActionHookOutputEvent = Schema.Struct({
   stream: GitActionProgressStream,
   text: TrimmedNonEmptyStringSchema,
 });
+
 const GitActionHookFinishedEvent = Schema.Struct({
   ...GitActionProgressBase.fields,
   kind: Schema.Literal("hook_finished"),
@@ -486,11 +538,13 @@ const GitActionHookFinishedEvent = Schema.Struct({
   exitCode: Schema.NullOr(Schema.Int),
   durationMs: Schema.NullOr(NonNegativeInt),
 });
+
 const GitActionFinishedEvent = Schema.Struct({
   ...GitActionProgressBase.fields,
   kind: Schema.Literal("action_finished"),
   result: GitRunStackedActionResult,
 });
+
 const GitActionFailedEvent = Schema.Struct({
   ...GitActionProgressBase.fields,
   kind: Schema.Literal("action_failed"),
@@ -508,4 +562,5 @@ export const GitActionProgressEvent = Schema.Union([
   GitActionFinishedEvent,
   GitActionFailedEvent,
 ]);
+
 export type GitActionProgressEvent = typeof GitActionProgressEvent.Type;

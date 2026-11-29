@@ -41,6 +41,7 @@ describe("mobile environment settings sections", () => {
       environmentId: "environment-local",
       isRelayManaged: false,
     });
+
     const cloud = connectedEnvironment({
       environmentId: "environment-cloud",
       isRelayManaged: true,

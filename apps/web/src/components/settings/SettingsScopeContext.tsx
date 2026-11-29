@@ -24,17 +24,23 @@ type ProjectFileMember = readonly [
 ];
 
 const memberProjectFilesAtom = Atom.family((membersKey: string) => {
+  // SAFETY: the only caller builds membersKey with JSON.stringify of ProjectFileMember tuples.
   const members = JSON.parse(membersKey) as ReadonlyArray<ProjectFileMember>;
+
   return Atom.make((get) => {
     const files = new Map<string, T3ProjectFile | null>();
+
     for (const [environmentId, workspaceRoot, physicalProjectKey] of members) {
       const result = get(
         getProjectFileQueryAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME),
       );
+
       if (result.waiting) continue;
+
       const data =
         get(optimisticFileAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME))?.data ??
         AsyncResult.getOrElse(result, () => null);
+
       files.set(
         physicalProjectKey,
         data === null || data.exists === false || data.truncated
@@ -42,12 +48,14 @@ const memberProjectFilesAtom = Atom.family((membersKey: string) => {
           : parseT3ProjectFile(data.contents),
       );
     }
+
     return files;
   }).pipe(Atom.withLabel(`web-settings-member-project-files:${membersKey}`));
 });
 
 function useMemberProjectFiles(scope: ReturnType<typeof resolveSettingsScope>) {
   const members = scope.kind === "project" || scope.kind === "checkout" ? scope.members : [];
+
   return useAtomValue(
     memberProjectFilesAtom(
       JSON.stringify(
@@ -66,6 +74,7 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
   const { environments: availableEnvironments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const m = useMessages();
+
   const search = singleEnvironment
     ? selectSingleEnvironmentScope(
         rawSearch,
@@ -74,23 +83,28 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
         primaryEnvironmentId,
       )
     : rawSearch;
+
   const scope = resolveSettingsScope(search, groups, availableEnvironments, m);
   const projectFiles = useMemberProjectFiles(scope);
   const pendingWrites = useAtomValue(pendingScopedWritesAtom);
+
   const selected = selectScopedSettingsEnvironments(
     scope,
     availableEnvironments,
     primaryEnvironmentId,
   );
+
   const targets = resolveScopedSettingsTargets(
     scope,
     applyPendingScopedWrites(selected.connectedEnvironments, pendingWrites),
     projectFiles,
   );
+
   const target =
     targets.find((candidate) => candidate.environmentId === selected.environment?.environmentId) ??
     targets[0] ??
     null;
+
   return { scope, groups, search, ...selected, targets, target };
 }
 
@@ -120,6 +134,7 @@ export function SettingsScopeProvider({
 }) {
   const resolved = useResolvedSettingsScope(search, singleEnvironment);
   const value = { ...resolved, singleEnvironment, deviceOnly, selectScope: onChange };
+
   return <SettingsScopeContext value={value}>{children}</SettingsScopeContext>;
 }
 
@@ -129,6 +144,8 @@ export function useOptionalSettingsScope() {
 
 export function useSettingsScope() {
   const scope = useOptionalSettingsScope();
+
   if (scope === null) throw new Error("Settings scope must be read inside SettingsScopeProvider.");
+
   return scope;
 }

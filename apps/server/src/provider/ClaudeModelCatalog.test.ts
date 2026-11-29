@@ -79,6 +79,7 @@ describe("Claude model catalog", () => {
   it("resolves capacity from selected options and fixed catalog windows without guessing custom models", () => {
     const source = manifest();
     const profile = source.providers!.claudeAgent!.profiles.synthetic!;
+
     const catalog = catalogFromManifest({
       ...source,
       providers: {
@@ -106,6 +107,7 @@ describe("Claude model catalog", () => {
         },
       },
     });
+
     const selection = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "synthetic" };
     assert.equal(resolveClaudeCatalogContextWindowTokens(catalog, selection), 1_000_000);
     assert.equal(
@@ -139,12 +141,14 @@ describe("Claude model catalog", () => {
       formatClaudeVersionUpgradeMessage(catalog, "3.1.9"),
       "Claude Code v3.1.9 is too old for Claude Synthetic Next. Upgrade to v3.2.0 or newer to access it.",
     );
+
     // A Homebrew cask that still ships 3.1.9 cannot deliver the upgrade the check asked for.
     const probed = {
       version: "3.1.9",
       message: formatClaudeVersionUpgradeMessage(catalog, "3.1.9"),
       versionAdvisory: { latestVersion: "3.1.9", updateCommand: "brew upgrade --cask claude-code" },
     };
+
     assert.strictEqual(
       scopeClaudeUpgradeMessageToChannel(catalog, probed).message,
       "Claude Code v3.1.9 is too old for Claude Synthetic Next, which needs v3.2.0 or newer, but the claude-code Homebrew cask only has v3.1.9. Switch to the claude-code@latest cask: brew uninstall --cask claude-code && brew install --cask claude-code@latest",
@@ -174,6 +178,7 @@ describe("Claude model catalog", () => {
 
   it("resolves aliases and declarative adapter mappings", () => {
     const base = manifest();
+
     const input: ModelManifestData = {
       ...base,
       providers: {
@@ -192,6 +197,7 @@ describe("Claude model catalog", () => {
         },
       },
     };
+
     const catalog = catalogFromManifest(input);
     assert.strictEqual(resolveClaudeModelSlug(catalog, "synthetic"), "claude-synthetic-next");
     assert.strictEqual(
@@ -210,6 +216,7 @@ describe("Claude model catalog", () => {
 
   it("counts a configured gateway alias as reported even when it resolves to a catalog model", () => {
     const catalog = catalogFromManifest(manifest());
+
     const reported = [
       {
         value: "gateway/current[1m]",
@@ -245,6 +252,7 @@ describe("Claude model catalog", () => {
     (value, resolvedModel, customModels, hasNonCatalogModels) => {
       const catalog =
         value === "sonnet" ? BUNDLED_CLAUDE_MODEL_CATALOG : catalogFromManifest(manifest());
+
       const reported = [{ value, resolvedModel, displayName: "", description: "" }];
 
       assert.deepStrictEqual(claudeReportedModels(catalog, customModels, reported), {
@@ -321,11 +329,12 @@ describe("Claude model catalog", () => {
       model: string,
       options?: ModelSelection["options"],
     ) =>
-      resolveClaudeCatalogApiModelId(catalog, {
-        instanceId: ProviderInstanceId.make("claudeAgent"),
-        model,
-        ...(options ? { options } : {}),
-      });
+      resolveClaudeCatalogApiModelId(
+        catalog,
+        options
+          ? { instanceId: ProviderInstanceId.make("claudeAgent"), model, options }
+          : { instanceId: ProviderInstanceId.make("claudeAgent"), model },
+      );
 
     // Bedrock with ANTHROPIC_DEFAULT_*_MODEL and an availableModels allowlist of their ids.
     const configuredBedrock = withClaudeCodeModelRoutes(BUNDLED_CLAUDE_MODEL_CATALOG, [
@@ -334,6 +343,7 @@ describe("Claude model catalog", () => {
       { value: "opus", resolvedModel: "global.anthropic.claude-opus-5-5" },
       { value: "haiku", resolvedModel: "global.anthropic.claude-haiku-5-5" },
     ]);
+
     assert.strictEqual(apiModel(configuredBedrock, "claude-haiku-5-5"), "haiku");
     assert.strictEqual(apiModel(configuredBedrock, "haiku-5.5"), "haiku");
     assert.strictEqual(apiModel(configuredBedrock, "claude-sonnet-5-5"), "sonnet");
@@ -352,6 +362,7 @@ describe("Claude model catalog", () => {
       },
       { value: "haiku", resolvedModel: "us.anthropic.claude-haiku-4-5-20251001-v1:0" },
     ]);
+
     assert.strictEqual(
       apiModel(defaultBedrock, "claude-opus-4-6", [{ id: "contextWindow", value: "1m" }]),
       "us.anthropic.claude-opus-4-6-v1[1m]",
@@ -370,6 +381,7 @@ describe("Claude model catalog", () => {
       { value: "claude-fable-5-1[1m]", resolvedModel: "claude-fable-5-1[1m]" },
       { value: "haiku", resolvedModel: "claude-haiku-4-5-20251001" },
     ]);
+
     assert.strictEqual(firstParty, BUNDLED_CLAUDE_MODEL_CATALOG);
   });
 
@@ -396,7 +408,9 @@ describe("Claude model catalog", () => {
         ],
       },
     });
+
     const models = [effortModel("claude-plain"), effortModel("claude-remapped")];
+
     const catalog: ClaudeModelCatalog = {
       models: [
         {
@@ -411,9 +425,11 @@ describe("Claude model catalog", () => {
         },
       ],
     };
+
     const options = (cap: "high" | "xhigh") =>
       capClaudeCatalogEffort(catalog, models, [{ maxEffortLevel: cap }]).map((model) => {
         const effort = model.capabilities?.optionDescriptors?.[0];
+
         return effort?.type === "select" ? effort.options : undefined;
       });
 
@@ -451,6 +467,7 @@ describe("Claude model catalog", () => {
         { modelMaxEffortLevels: new Map([["claude-plain", "high"]]) },
       ]).map((model) => {
         const effort = model.capabilities?.optionDescriptors?.[0];
+
         return effort?.type === "select" ? effort.options.map((option) => option.label) : [];
       }),
       [
@@ -487,11 +504,13 @@ describe("Claude model catalog", () => {
         ],
       },
     };
+
     const [capped] = capClaudeCatalogEffort(
       { models: [] },
       [noXhigh],
       [{ maxEffortLevel: "xhigh" }],
     );
+
     const cappedEffort = capped?.capabilities?.optionDescriptors?.[0];
     assert.deepStrictEqual(
       cappedEffort?.type === "select" ? cappedEffort.options.map((option) => option.label) : [],
@@ -547,6 +566,7 @@ describe("Claude model catalog", () => {
         ],
       },
     };
+
     const catalog: ClaudeModelCatalog = {
       models: [
         { model: opus, runtime: {}, compatibility: {} },
@@ -562,11 +582,14 @@ describe("Claude model catalog", () => {
         },
       ],
     };
+
     const maxLabel = (sources: Parameters<typeof capClaudeCatalogEffort>[2]) => {
       const effort = capClaudeCatalogEffort(catalog, [opus], sources)[0]?.capabilities
         ?.optionDescriptors?.[0];
+
       return effort?.type === "select" ? effort.options.at(-1)?.label : undefined;
     };
+
     const perModel = (entries: Record<string, "low" | "medium" | "high" | "max">) => ({
       modelMaxEffortLevels: new Map(Object.entries(entries)),
     });
@@ -578,6 +601,7 @@ describe("Claude model catalog", () => {
       "Max (capped to Medium)",
     );
     assert.strictEqual(maxLabel([perModel({ " OPUS[1m] ": "medium" })]), "Max (capped to Medium)");
+
     // Other keys name the most specific model id they contain, so dated and provider-prefixed ids
     // match while the catalog's dotted aliases and a less specific model id do not.
     for (const key of [
@@ -588,9 +612,11 @@ describe("Claude model catalog", () => {
     ]) {
       assert.strictEqual(maxLabel([perModel({ [key]: "medium" })]), "Max (capped to Medium)", key);
     }
+
     for (const key of ["claude-opus-5.5", "opus-5.5", "opus-5-5", "opus [1m]", "claude-opus-5"]) {
       assert.strictEqual(maxLabel([perModel({ [key]: "medium" })]), "Max", key);
     }
+
     // Keys naming the same model keep the lowest cap, and a `max` key does not exempt it.
     assert.strictEqual(
       maxLabel([perModel({ opus: "max", "claude-opus-5-5": "low" })]),

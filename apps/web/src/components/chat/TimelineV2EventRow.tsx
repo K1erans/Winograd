@@ -21,9 +21,11 @@ import { subagentGroupTiming } from "./TimelineV2EventRow.logic";
 export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event" }> }) {
   const ctx = use(TimelineRowCtx);
   const { item, visibility } = row.projectedItem;
+
   if (item.type === "subagent" && (row.subagents?.length ?? 1) > 1) {
     return <V2SubagentGroup key={row.id} row={row} />;
   }
+
   if (item.type === "secret_request") {
     return (
       <SecretRequestCard
@@ -33,6 +35,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       />
     );
   }
+
   if (item.type === "feedback_request") {
     return (
       <FeedbackRequestCard
@@ -42,6 +45,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       />
     );
   }
+
   if (item.type === "link_request") {
     return (
       <LinkRequestCard
@@ -51,6 +55,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       />
     );
   }
+
   return (
     <V2LifecycleRow
       environmentId={ctx.activeThreadEnvironmentId}
@@ -71,20 +76,25 @@ const V2SubagentGroup = memo(function V2SubagentGroup({
   const gt = useGT();
   const m = useMessages();
   const groupId = `subagent-group:${row.id}`;
+
   const [expanded, setExpanded] = useState(() =>
     ctx.workGroupViewState.expandedEntries.has(groupId),
   );
+
   const members = (row.subagents ?? [row.projectedItem]).flatMap(({ item }) =>
     item.type === "subagent" ? [item] : [],
   );
+
   const liveAgents = useAtomValue(
     environmentThreadDetails.threadAtom(
       scopeThreadRef(ctx.activeThreadEnvironmentId, row.projectedItem.item.threadId),
     ),
     (thread) => thread?.projection.subagents,
   );
+
   const agents = members.map((item) => {
     const live = liveAgents?.find((agent) => agent.id === item.subagentId);
+
     return {
       item,
       status: live?.status ?? item.status,
@@ -92,20 +102,26 @@ const V2SubagentGroup = memo(function V2SubagentGroup({
       completedAt: live?.completedAt ?? item.completedAt,
     };
   });
+
   const summary = subagentGroupSummary(agents, m);
+
   const label = gt("{count, plural, one {{count} subagent} other {{count} subagents}}", {
     count: members.length,
   });
+
   const statusSummary = summarizeSubagentStatuses(
     agents.map(({ status }) => status),
     m,
   );
+
   const toggleExpanded = (open: boolean) => {
     ctx.onToggleWorkEntry(row.id, expanded);
+
     if (open) ctx.workGroupViewState.expandedEntries.add(groupId);
     else ctx.workGroupViewState.expandedEntries.delete(groupId);
     setExpanded(open);
   };
+
   return (
     <WorkLogBlock continues={row.continuesWorkLog}>
       <Collapsible open={expanded} onOpenChange={toggleExpanded} data-subagent-group>

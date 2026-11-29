@@ -30,15 +30,27 @@ export const IssueTrackerAccount = Context.Reference<IssueTrackerAccountId | nul
   { defaultValue: () => null },
 );
 
+type MutableIssueTrackerApi = {
+  -readonly [K in keyof IssueTrackerApi]: IssueTrackerApi[K];
+};
+
 /** The tracker with every call made as one account, so no call site can forget to name it. */
 export function asIssueTrackerAccount(
   api: IssueTrackerApi,
   accountId: IssueTrackerAccountId | null,
 ): IssueTrackerApi {
   if (accountId === null) return api;
+
   const as = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.provideService(effect, IssueTrackerAccount, accountId);
+
   const {
+    kind,
+    capabilities,
+    getViewer,
+    listIssues,
+    getIssue,
+    getComments,
     getIssueLink,
     create,
     comment,
@@ -47,26 +59,37 @@ export function asIssueTrackerAccount(
     setReaction,
     listTemplates,
     listCandidates,
+    ...unwrapped
   } = api;
-  // Every key is required here, so a method added to IssueTrackerApi fails to compile until it
-  // is wrapped instead of silently running as the first account.
-  const wrapped: { readonly [K in keyof IssueTrackerApi]-?: IssueTrackerApi[K] | undefined } = {
-    kind: api.kind,
-    capabilities: api.capabilities,
-    getViewer: (input) => as(api.getViewer(input)),
-    listIssues: (input) => as(api.listIssues(input)),
-    getIssue: (input) => as(api.getIssue(input)),
-    getComments: (input) => as(api.getComments(input)),
-    getIssueLink: getIssueLink && ((input) => as(getIssueLink(input))),
-    create: create && ((input) => as(create(input))),
-    comment: comment && ((input) => as(comment(input))),
-    update: update && ((input) => as(update(input))),
-    setState: setState && ((input) => as(setState(input))),
-    setReaction: setReaction && ((input) => as(setReaction(input))),
-    listTemplates: listTemplates && ((input) => as(listTemplates(input))),
-    listCandidates: listCandidates && ((input) => as(listCandidates(input))),
+
+  // Every key is destructured above, so a method added to IssueTrackerApi fails to compile until
+  // it is wrapped instead of silently running as the first account.
+  unwrapped satisfies Record<string, never>;
+
+  const wrapped: MutableIssueTrackerApi = {
+    kind,
+    capabilities,
+    getViewer: (input) => as(getViewer(input)),
+    listIssues: (input) => as(listIssues(input)),
+    getIssue: (input) => as(getIssue(input)),
+    getComments: (input) => as(getComments(input)),
   };
-  return Object.fromEntries(
-    Object.entries(wrapped).filter(([, value]) => value !== undefined),
-  ) as unknown as IssueTrackerApi;
+
+  if (getIssueLink !== undefined) wrapped.getIssueLink = (input) => as(getIssueLink(input));
+
+  if (create !== undefined) wrapped.create = (input) => as(create(input));
+
+  if (comment !== undefined) wrapped.comment = (input) => as(comment(input));
+
+  if (update !== undefined) wrapped.update = (input) => as(update(input));
+
+  if (setState !== undefined) wrapped.setState = (input) => as(setState(input));
+
+  if (setReaction !== undefined) wrapped.setReaction = (input) => as(setReaction(input));
+
+  if (listTemplates !== undefined) wrapped.listTemplates = (input) => as(listTemplates(input));
+
+  if (listCandidates !== undefined) wrapped.listCandidates = (input) => as(listCandidates(input));
+
+  return wrapped;
 }

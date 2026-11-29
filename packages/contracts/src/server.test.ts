@@ -32,6 +32,7 @@ const baseProviderSnapshot = {
 describe("ServerProvider", () => {
   it("preserves installed-version presence through the provider wire codec", () => {
     const encode = Schema.encodeSync(ServerProvider);
+
     for (const installation of [{}, { installedVersion: null }, { installedVersion: "1.2.3" }]) {
       const decoded = decodeServerProvider({ ...baseProviderSnapshot, ...installation });
       const wire = JSON.parse(JSON.stringify(encode(decoded)));
@@ -52,8 +53,10 @@ describe("provider status deltas", () => {
       slashCommands: [{ name: "compact" }],
       skills: [{ name: "review", path: "/skills/review", enabled: true }],
     });
+
     const claude = decodeServerProvider({ ...baseProviderSnapshot, instanceId: "claudeAgent" });
     const previous = [codex];
+
     const next = [
       claude,
       { ...codex, checkedAt: "2026-04-10T00:05:00.000Z", skills: [], message: "Checked" },
@@ -128,7 +131,8 @@ describe("ServerObservability", () => {
 describe("resolveEnvironmentMachineKind", () => {
   const decodeDescriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor);
   const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
-  const descriptor = (platform: Record<string, unknown>) =>
+
+  const descriptor = (platform: { readonly machine?: string }) =>
     decodeDescriptor({
       environmentId: "env-1",
       label: "Box",
@@ -163,6 +167,7 @@ describe("OtlpEndpointCheckInput", () => {
     expect(decode({ signal: "traces", url: "https://collector.example.com/v1/traces" }).url).toBe(
       "https://collector.example.com/v1/traces",
     );
+
     for (const url of ["data:text/plain,ok", "file:///etc/hosts", "collector:4318/v1/traces"]) {
       expect(() => decode({ signal: "traces", url })).toThrow();
     }

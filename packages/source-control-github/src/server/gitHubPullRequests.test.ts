@@ -35,6 +35,7 @@ it("reads lowercase closed and merged states", () => {
     headRefName: "feature/status-lowercase-state",
     state,
   });
+
   const decoded = decodeGitHubPullRequestListJson(
     JSON.stringify([row(16, "closed"), row(17, "merged"), row(18, "open")]),
   );

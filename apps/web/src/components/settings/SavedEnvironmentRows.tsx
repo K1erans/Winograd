@@ -22,6 +22,7 @@ import {
   connectionStatusText,
   environmentMcpUrl,
 } from "@t3tools/client-runtime/connection";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -72,6 +73,7 @@ import {
 } from "../ServerUpdateAction";
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
+import { Predicate } from "effect";
 
 type SavedBackendListRowProps = {
   environment: EnvironmentPresentation;
@@ -83,17 +85,20 @@ type SavedBackendListRowProps = {
   initialRoutesOpen?: boolean;
 };
 
+interface SavedBackendStatus {
+  readonly text: string;
+  readonly tone: "muted" | "error";
+}
+
 export function savedBackendStatus(
   environment: EnvironmentPresentation,
   resolve: MessageResolver = m,
-): {
-  readonly text: string;
-  readonly tone: "muted" | "error";
-} {
+): SavedBackendStatus {
   if (!environment.entry.enabled && environment.connection.phase !== "unsupported")
     return { text: resolve(msg("Off", { $context: "environment switched off" })), tone: "muted" };
   const { connection } = environment;
   const error = connectionErrorText(connection, resolve);
+
   switch (connection.phase) {
     case "connected":
       return { text: resolve(msg("Connected")), tone: "muted" };
@@ -103,6 +108,7 @@ export function savedBackendStatus(
       if (connection.awaitingApproval) {
         return { text: error ?? resolve(msg("Waiting for approval")), tone: "muted" };
       }
+
       return {
         text: error
           ? resolve(msg("Reconnecting: {error}", { error }))
@@ -145,6 +151,7 @@ export function SavedBackendListRow({
   const isConnected = environment.connection.phase === "connected";
   const isRemoving = removingEnvironmentId === environmentId;
   const errorTraceId = environment.connection.traceId;
+
   const { copyToClipboard: copyTraceIdToClipboard } = useCopyToClipboard<{ traceId: string }>({
     target: {
       target: "trace ID",
@@ -161,9 +168,11 @@ export function SavedBackendListRow({
       );
     },
   });
+
   const copyTraceId = (traceId: string) => {
     copyTraceIdToClipboard(traceId, { traceId });
   };
+
   const { copyToClipboard: copyMcpUrl } = useCopyToClipboard<{ url: string }>({
     target: {
       target: "MCP URL",
@@ -189,50 +198,68 @@ export function SavedBackendListRow({
       );
     },
   });
+
   const versionMismatch = resolveServerConfigVersionMismatch(environment.serverConfig, messages);
   const serverUpdateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
+
   const resumingServerUpdate =
     serverUpdateState.status === "running" && serverUpdateState.stage === "resuming";
+
   const status = savedBackendStatus(environment, messages);
   const serverVersion = environment.serverConfig?.environment.serverVersion ?? null;
   // Discovery empties its map on every refresh, so hold the last descriptor
   // seen or the glyph would blink back to the generic one each time.
   const relayDiscovery = useRelayEnvironmentDiscovery();
+
   const discoveredDescriptor = Option.getOrNull(
     relayDiscovery.environments.get(environmentId)?.status ?? Option.none(),
   )?.descriptor;
+
   const [lastDescriptor, setLastDescriptor] = useState(discoveredDescriptor);
+
   if (discoveredDescriptor !== undefined && discoveredDescriptor !== lastDescriptor) {
     setLastDescriptor(discoveredDescriptor);
   }
+
   const discoveredRelayHttpBaseUrl =
     relayDiscovery.environments.get(environmentId)?.environment.endpoint.httpBaseUrl;
+
   const [lastRelayHttpBaseUrl, setLastRelayHttpBaseUrl] = useState(discoveredRelayHttpBaseUrl);
+
   if (
     discoveredRelayHttpBaseUrl !== undefined &&
     discoveredRelayHttpBaseUrl !== lastRelayHttpBaseUrl
   ) {
     setLastRelayHttpBaseUrl(discoveredRelayHttpBaseUrl);
   }
+
   const retryNow = useAtomCommand(environmentCatalog.retryNow);
+
   const {
     diagnosis: currentDiagnosis,
     state: connectionState,
     relayOnly,
   } = useConnectionDiagnosis(environment);
+
   const diagnosis = resumingServerUpdate ? null : currentDiagnosis;
   const prepared = usePreparedConnection(environmentId);
-  const connectedTarget = isConnected && prepared._tag === "Some" ? prepared.value.target : null;
+
+  const connectedTarget =
+    isConnected && Predicate.isTagged(prepared, "Some") ? prepared.value.target : null;
+
   const mcpUrl = environmentMcpUrl({
     entry: environment.entry,
     relayHttpBaseUrl: discoveredRelayHttpBaseUrl ?? lastRelayHttpBaseUrl,
     connectedTarget,
   });
+
   const machineKind = resolveEnvironmentMachineKind(
     environment.serverConfig ??
       (lastDescriptor === undefined ? null : { environment: lastDescriptor }),
   );
+
   const routeCount = connectionRoutes(environment.entry).length;
+
   const subtitleText = [
     environmentTransportLabel(environment, connectedTarget, messages),
     // The headline below names the failure in full.
@@ -489,6 +516,7 @@ function CloudLinkSwitch({
   readonly ariaLabel?: string;
 }) {
   const gt = useGT();
+
   const control = (
     <Switch
       aria-label={ariaLabel ?? gt("Enable T3 Connect")}
@@ -497,6 +525,7 @@ function CloudLinkSwitch({
       {...(onCheckedChange ? { onCheckedChange } : {})}
     />
   );
+
   return disabledReason ? (
     <SharedTooltipTrigger
       render={<span className="inline-flex">{control}</span>}
@@ -515,15 +544,18 @@ function T3ConnectTunnelUsage({ tunnelLimit }: { readonly tunnelLimit: number | 
   // Usage when the relay refused. The relay also counts tunnels still being set up, so only
   // a freed tunnel or a higher cap clears the alert, not a meter that merely shows room.
   const [usedAtRefusal, setUsedAtRefusal] = useState<number | null>(null);
+
   if (tunnelLimit === null) {
     if (usedAtRefusal !== null) setUsedAtRefusal(null);
   } else if (usedAtRefusal === null && usage.used !== null) {
     setUsedAtRefusal(usage.used);
   }
+
   const showLimitAlert =
     tunnelLimit !== null &&
     !(usedAtRefusal !== null && usage.used !== null && usage.used < usedAtRefusal) &&
     !(usage.limit !== null && usage.limit > tunnelLimit);
+
   const meter =
     usage.used !== null && usage.limit !== null ? (
       <TunnelUsageMeter
@@ -545,6 +577,7 @@ function T3ConnectTunnelUsage({ tunnelLimit }: { readonly tunnelLimit: number | 
     ) : usage.loading ? (
       <TunnelUsageMeterSkeleton />
     ) : null;
+
   return (
     <>
       {meter || showLimitAlert ? (
@@ -577,6 +610,7 @@ function ConfiguredCloudLinkRow({
   const setting = useSearchableSetting();
   const gt = useGT();
   const updateEnvironmentSettings = useUpdateEnvironmentSettings(environmentId);
+
   const {
     isSignedIn,
     linkState: cloudLinkState,
@@ -590,14 +624,17 @@ function ConfiguredCloudLinkRow({
     needsRelayConfiguration,
     reconcileCloudState,
   } = useCloudLinkController(environmentId);
+
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
   // The server unlinks and refuses relay changes under such a policy; unlinking stays possible.
   const messages = useMessages();
+
   const connectDenial = managedCapabilityDenial(
     useManagedPolicy(environmentId),
     "connect",
     messages,
   );
+
   const turnOn = useT3ConnectTurnOn(environmentId);
   // Turning on needs relay configuration permission; turning off works from anywhere.
   const showSwitch = turnOn.kind !== "on-host" || managedTunnelActive;
@@ -607,52 +644,61 @@ function ConfiguredCloudLinkRow({
   const disabledReason = canManageRelay
     ? null
     : gt("Your session does not have permission to manage T3 Connect access.");
+
   const isBusy = isUpdating || isUpdatingPreference;
+
   const switchDisabled =
     !canManageRelay ||
     !isSignedIn ||
     cloudLinkState.data === null ||
     cloudLinkState.isPending ||
     isBusy;
+
   const configureReason = gt(
     "This connection needs the relay configuration permission to configure T3 Connect.",
   );
+
   const tunnelNeedsConfigure = needsRelayConfiguration({
     managedTunnel: !managedTunnelActive,
     publish: publishAgentActivity,
   });
+
   const publishNeedsConfigure = needsRelayConfiguration({
     managedTunnel: managedTunnelActive,
     publish: !publishAgentActivity,
   });
+
   // `isSignedIn` is undefined until Clerk loads. Signed out, one row shows a
   // sign-in button instead of its switch; the onboarding dialog that opens after
   // a fresh sign-in offers both linking and publishing.
   const signedOut = isSignedIn === false;
+
   const signInButton = (
     <Button size="sm" variant="outline" onClick={openAuthPrompt}>
       <T>Sign in</T>
     </Button>
   );
+
   const refreshLinkState = useEffectEvent(cloudLinkState.refresh);
   // The server rechecks reachability when the tunnel's 30 s readiness poll changes.
   // Poll while mounted, so a failed read does not stop later ones.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 30 s interval that refreshes the cloud link reachability while mounted
   useEffect(() => {
     const interval = window.setInterval(() => refreshLinkState(), 30_000);
+
     return () => window.clearInterval(interval);
   }, []);
   const reachability = managedTunnelActive ? cloudLinkState.data?.reachability : undefined;
-  const reachabilityStatus =
-    reachability?.status === "reachable" ? (
-      formatConnectReachable(reachability)
-    ) : reachability?.status === "unreachable" ? (
+
+  const reachabilityStatus = Match.value(reachability).pipe(
+    Match.when({ status: "reachable" }, (reachable) => formatConnectReachable(reachable)),
+    Match.when({ status: "unreachable" }, (unreachable) => (
       <span className="block text-destructive">
-        {[reachability.reason, reachability.hint, gt("Fix: {fix}", { fix: reachability.fix })]
+        {[unreachable.reason, unreachable.hint, gt("Fix: {fix}", { fix: unreachable.fix })]
           .filter(Boolean)
           .join(" ")}{" "}
         <a
-          href={connectReachabilityHelpUrl(reachability.cause)}
+          href={connectReachabilityHelpUrl(unreachable.cause)}
           target="_blank"
           rel="noreferrer"
           className="underline underline-offset-2"
@@ -660,12 +706,15 @@ function ConfiguredCloudLinkRow({
           <T>More info</T>
         </a>
       </span>
-    ) : null;
+    )),
+    Match.orElse(() => null),
+  );
 
   const updateManagedTunnel = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
     setIsUpdating(true);
     const ok = await reconcileCloudState({ managedTunnel: enabled, publish: publishAgentActivity });
+
     if (ok) {
       toastManager.add({
         type: "success",
@@ -681,6 +730,7 @@ function ConfiguredCloudLinkRow({
             : gt("This environment is no longer available through T3 Connect."),
       });
     }
+
     setIsUpdating(false);
   };
 
@@ -688,6 +738,7 @@ function ConfiguredCloudLinkRow({
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
     setIsUpdatingPreference(true);
     const ok = await reconcileCloudState({ managedTunnel: managedTunnelActive, publish: enabled });
+
     if (ok) {
       toastManager.add({
         type: "success",
@@ -697,16 +748,19 @@ function ConfiguredCloudLinkRow({
           : gt("This environment will stop publishing agent activity."),
       });
     }
+
     setIsUpdatingPreference(false);
   };
 
   const updateHoldWebhooks = async (enabled: boolean) => {
     setIsUpdatingPreference(true);
+
     const ok = await reconcileCloudState({
       managedTunnel: managedTunnelActive,
       publish: publishAgentActivity,
       holdWebhooksWhileOffline: enabled,
     });
+
     if (ok) {
       toastManager.add({
         type: "success",
@@ -720,6 +774,7 @@ function ConfiguredCloudLinkRow({
             ),
       });
     }
+
     setIsUpdatingPreference(false);
   };
 
@@ -873,7 +928,9 @@ export function CloudLinkRow({
   readonly connectDeviceApproval: ConnectDeviceApprovalControl | null;
 }) {
   const gt = useGT();
+
   if (!hasCloudPublicConfig()) return null;
+
   if (!canReadRelay) {
     return (
       <SettingsRow
@@ -884,6 +941,7 @@ export function CloudLinkRow({
       />
     );
   }
+
   return (
     <ConfiguredCloudLinkRow
       environmentId={environmentId}
@@ -895,6 +953,7 @@ export function CloudLinkRow({
 
 function EmptyRemoteEnvironments({ cloudEnabled = true }: { readonly cloudEnabled?: boolean }) {
   const gt = useGT();
+
   return (
     <Empty className="min-h-52">
       <EmptyMedia variant="icon">
@@ -934,6 +993,7 @@ export function CloudRemoteEnvironmentRows({
       />
     );
   }
+
   return hasCloudPublicConfig() ? (
     <CloudEnvironmentConnectRows
       primaryEnvironmentId={primaryEnvironmentId}

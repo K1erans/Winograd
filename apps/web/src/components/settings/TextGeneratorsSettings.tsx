@@ -62,10 +62,12 @@ import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } fro
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { useSearchableSetting } from "./settingsSearch";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsRow, SettingsSection } from "./settingsLayout";
+import { Predicate } from "effect";
 
 const decodeTextGenerator = Schema.decodeUnknownOption(TextGeneratorConfig);
 
 type Saved = { readonly id: ProviderInstanceId; readonly config: TextGeneratorConfig };
+
 type Editing = Saved | "new";
 
 /** Rows that list, add, edit, and remove one environment's text generators. */
@@ -88,9 +90,12 @@ export function TextGeneratorsSettings({
   const [editing, setEditing] = useState<Editing | null>(null);
   const [removing, setRemoving] = useState<ProviderInstanceId | null>(null);
   const [viewing, setViewing] = useState<Saved | null>(null);
+
+  // SAFETY: textGenerators is keyed by decoded ProviderInstanceIds; Object.entries widens keys to string.
   const generators = Object.entries(settings.textGenerators) as Array<
     [ProviderInstanceId, TextGeneratorConfig]
   >;
+
   const removingConfig = removing === null ? undefined : settings.textGenerators[removing];
 
   return (
@@ -116,6 +121,7 @@ export function TextGeneratorsSettings({
         ) : null}
         {generators.map(([id, config]) => {
           const name = textGeneratorDisplayName(config, messages);
+
           return (
             <SettingsRow
               key={id}
@@ -287,36 +293,48 @@ function TextGeneratorWizard({
   const [baseUrl, setBaseUrl] = useState(existing?.baseUrl ?? preset.baseUrl);
   const [label, setLabel] = useState(existing?.label ?? "");
   const secretSources = useSecretSources(environmentId);
+
   const [keyDraft, setKeyDraft] = useState<string | SecretReference>(
     isSecretReference(existing?.apiKey) ? existing.apiKey : "",
   );
+
   const [keyValid, setKeyValid] = useState(true);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [modelCount, setModelCount] = useState(0);
+
   // Fixed once saved, so editing the form again after Back updates the same generator.
   const [savedId, setSavedId] = useState<ProviderInstanceId | null>(
     editing === "new" ? null : editing.id,
   );
 
   // A saved literal key arrives redacted; sending the marker back keeps it.
-  const storedKey = typeof existing?.apiKey === "string" ? existing.apiKey : "";
-  const apiKey = typeof keyDraft === "string" ? keyDraft.trim() || storedKey : keyDraft;
+  const storedKey = Predicate.isString(existing?.apiKey) ? existing.apiKey : "";
+  const apiKey = Predicate.isString(keyDraft) ? keyDraft.trim() || storedKey : keyDraft;
   const kind = existing?.kind ?? preset.kind;
-  const config = decodeTextGenerator({
-    kind,
-    ...(label.trim() ? { label: label.trim() } : {}),
-    baseUrl: baseUrl.trim(),
-    apiKey,
-    enabled: existing?.enabled ?? true,
-  });
+
+  const config = decodeTextGenerator(
+    label.trim()
+      ? {
+          kind,
+          label: label.trim(),
+          baseUrl: baseUrl.trim(),
+          apiKey,
+          enabled: existing?.enabled ?? true,
+        }
+      : { kind, baseUrl: baseUrl.trim(), apiKey, enabled: existing?.enabled ?? true },
+  );
+
   const keyRequired = existing === null && preset.id !== "custom";
+
   // Presets know their URL; only a custom endpoint, or one already saved as such, asks for it.
   const showBaseUrl =
     existing === null
       ? preset.id === "custom"
       : !["openai", "anthropic", "openrouter"].includes(textGeneratorBrand(existing));
+
   const canConnect = keyValid && Option.isSome(config) && (!keyRequired || apiKey !== "");
+
   const name = Option.isSome(config)
     ? textGeneratorDisplayName(config.value, messages)
     : messages(preset.label);
@@ -329,10 +347,13 @@ function TextGeneratorWizard({
     // The form is disabled while this runs, so the checked config is the one saved below.
     const result = await checkTextGeneratorConfig(environmentId, id, config.value);
     setChecking(false);
+
     if ("error" in result) {
       setCheckError(result.error);
+
       return;
     }
+
     onSave(id, config.value);
     setSavedId(id);
     setModelCount(result.models.length);
@@ -387,6 +408,7 @@ function TextGeneratorWizard({
                     >
                       {TEXT_GENERATOR_PRESETS.map((candidate) => {
                         const selected = candidate.id === preset.id;
+
                         return (
                           <button
                             key={candidate.id}
@@ -552,6 +574,7 @@ function TextGenerationTaskPicker({
   const own = settings[settingKey];
   // Source control and voice follow the text generation model until they get their own.
   const selection = own ?? settings.textGenerationModelSelection;
+
   const targets = useTextGenerationTargets({
     environmentId,
     settings,
@@ -559,25 +582,32 @@ function TextGenerationTaskPicker({
     projectId: null,
     selections: [selection],
   });
+
   // Only a text generator's model can be tried cheaply; agents start a whole session.
   const testable = Object.hasOwn(settings.textGenerators, selection.instanceId);
   const testKey = `${selection.instanceId}:${selection.model}`;
   const [testing, setTesting] = useState(false);
+
   const [result, setResult] = useState<{
     readonly key: string;
     readonly error: string | null;
   } | null>(null);
+
   const shown = result?.key === testKey ? result : null;
+
   const test = async () => {
     setTesting(true);
+
     const error = await testTextGeneratorModel(
       environmentId,
       selection.instanceId,
       selection.model,
     );
+
     setTesting(false);
     setResult({ key: testKey, error });
   };
+
   return (
     <>
       <div className="grid min-w-0 gap-0.5 pe-2">
@@ -657,12 +687,14 @@ function TextGeneratorModelList({
   const gt = useGT();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
+
   const shown = needle
     ? models.filter(
         (model) =>
           model.id.toLowerCase().includes(needle) || model.name.toLowerCase().includes(needle),
       )
     : models;
+
   return (
     <div className="grid gap-2">
       {models.length > 8 ? (
@@ -678,6 +710,7 @@ function TextGeneratorModelList({
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
             if (event.key === "Escape" && (query || event.repeat)) {
               event.preventDefault();
               event.stopPropagation();
@@ -695,6 +728,7 @@ function TextGeneratorModelList({
           <ul role={onSelect ? "listbox" : "list"} aria-label={gt("Models")}>
             {shown.map((model) => {
               const isSelected = model.id === selected;
+
               const label = (
                 <>
                   <span className="grid min-w-0 flex-1">
@@ -708,6 +742,7 @@ function TextGeneratorModelList({
                   {isSelected ? <CheckIcon className="size-4 shrink-0 text-primary" /> : null}
                 </>
               );
+
               return (
                 <li
                   key={model.id}
@@ -750,10 +785,12 @@ function TextGeneratorModelsDialog({
   const name = textGeneratorDisplayName(saved.config, messages);
   const result = useTextGeneratorModels(environmentId, saved.id, saved.config);
   const [refreshing, setRefreshing] = useState(false);
+
   const refresh = async () => {
     setRefreshing(true);
     const outcome = await refreshTextGeneratorModels(environmentId, saved.id);
     setRefreshing(false);
+
     if ("error" in outcome) {
       toastManager.add({
         type: "error",
@@ -762,8 +799,10 @@ function TextGeneratorModelsDialog({
       });
     }
   };
+
   const models = AsyncResult.isSuccess(result) ? result.value : null;
   const error = Option.getOrUndefined(AsyncResult.error(result));
+
   return (
     <Dialog
       open

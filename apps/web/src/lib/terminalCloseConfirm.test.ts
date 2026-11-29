@@ -1,14 +1,17 @@
+import type { ConfirmDialogOptions } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const { confirmMock, readLocalApiMock, settingsMock, hydrateMock } = vi.hoisted(() => {
-  const confirmMock = vi.fn<(message: string, options?: unknown) => Promise<boolean>>();
+  const confirmMock = vi.fn<(message: string, options?: ConfirmDialogOptions) => Promise<boolean>>();
+
   const readLocalApiMock = vi.fn<
     () =>
       | {
-          dialogs: { confirm: (message: string, options?: unknown) => Promise<boolean> };
+          dialogs: { confirm: (message: string, options?: ConfirmDialogOptions) => Promise<boolean> };
         }
       | undefined
   >();
+
   return {
     confirmMock,
     readLocalApiMock,
@@ -85,7 +88,7 @@ describe("terminal close confirmation", () => {
   });
 
   it("clears pending state and resolves false when the dialog rejects", async () => {
-    let reject: (reason?: unknown) => void = () => undefined;
+    let reject: (reason: Error) => void = () => undefined;
     confirmMock.mockImplementation(
       () =>
         new Promise<boolean>((_resolve, rejectPromise) => {

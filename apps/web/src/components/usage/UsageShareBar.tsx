@@ -23,6 +23,7 @@ export function UsageShareBar({
   const m = useMessages();
   const visible = segments.filter((segment) => segment.value > 0);
   const total = visible.reduce((sum, segment) => sum + segment.value, 0);
+
   if (total <= 0) return null;
 
   return (

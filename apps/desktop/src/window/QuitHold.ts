@@ -4,10 +4,12 @@ import type { QuitConfirmationMode, QuitShortcutHintEvent } from "@t3tools/contr
 
 export const QUIT_HOLD_DURATION_MS = 1200;
 export const QUIT_DOUBLE_PRESS_MS = 500;
+
 // Auto-repeat keydowns prove the hold: macOS drops a letter keyUp while Command is down,
 // so a release-based timer would quit anyway. Once held, quitting waits for Q keyUp or a
 // quiet grace period so trailing repeats cannot reach the next app.
 const QUIT_HOLD_RELEASE_GRACE_MS = 600;
+
 // A slow repeat rate can exceed the fixed grace. Waiting for two observed
 // cadences keeps the timer behind the next repeat without slowing normal rates.
 const QUIT_HOLD_REPEAT_CADENCE_MULTIPLIER = 2;
@@ -56,6 +58,7 @@ export function makeQuitShortcutHandler(
 
   const release = (cancelPendingMode = true, keepDoublePressHint = false) => {
     if (cancelPendingMode) generation += 1;
+
     if (!holding && !notified) return;
     const keepHint = keepDoublePressHint && mode === "double-click" && notified;
     holding = false;
@@ -63,10 +66,12 @@ export function makeQuitShortcutHandler(
     quitOnRelease = false;
     lastRepeatAt = 0;
     repeatCadenceMs = 0;
+
     if (keepHint) return;
 
     mode = undefined;
     clearWatchdog();
+
     if (notified) {
       notified = false;
       options.notify({ state: "up" });
@@ -81,19 +86,23 @@ export function makeQuitShortcutHandler(
 
   const quitAfterQuietPeriod = () => {
     clearWatchdog();
+
     const quietPeriodMs = Math.max(
       QUIT_HOLD_RELEASE_GRACE_MS,
       repeatCadenceMs * QUIT_HOLD_REPEAT_CADENCE_MULTIPLIER,
     );
+
     watchdog = setTimeout(quitNow, quietPeriodMs);
   };
 
   return (event, input) => {
     const key = input.key.toLowerCase();
+
     if (input.type === "keyUp") {
       if (key === "q") {
         const shouldQuit = quitOnRelease;
         release(false, true);
+
         if (shouldQuit) options.quit();
       } else if (key === modifierKey) {
         if (!quitOnRelease) {
@@ -102,19 +111,25 @@ export function makeQuitShortcutHandler(
           quitAfterQuietPeriod();
         }
       }
+
       return;
     }
+
     if (input.type !== "keyDown") return;
 
     const modifierDown = options.platform === "darwin" ? input.meta : input.control;
+
     if (input.isAutoRepeat && modifierDown && key === "q") {
       const now = Date.now();
       repeatCadenceMs = now - (lastRepeatAt === 0 ? heldSince : lastRepeatAt);
       lastRepeatAt = now;
     }
+
     if (quitOnRelease) {
       event.preventDefault();
+
       if (key === "q") quitAfterQuietPeriod();
+
       return;
     }
 
@@ -126,6 +141,7 @@ export function makeQuitShortcutHandler(
         lastPressAt = 0;
         release();
       }
+
       return;
     }
 
@@ -138,17 +154,21 @@ export function makeQuitShortcutHandler(
         options.concealWindow();
         quitAfterQuietPeriod();
       }
+
       return;
     }
 
     const now = Date.now();
     const previousPressAt = lastPressAt;
     lastPressAt = now;
+
     if (holding || notified) release();
 
     generation += 1;
+
     if (previousPressAt !== 0 && now - previousPressAt <= QUIT_DOUBLE_PRESS_MS) {
       quitNow();
+
       return;
     }
 
@@ -158,20 +178,27 @@ export function makeQuitShortcutHandler(
     void options.getMode().then(
       (resolvedMode) => {
         if (generation !== pressGeneration) return;
+
         if (resolvedMode === "direct") {
           quitNow();
+
           return;
         }
+
         if (resolvedMode === "double-click") {
           const remainingMs = QUIT_DOUBLE_PRESS_MS - (Date.now() - now);
+
           if (remainingMs <= 0) {
             release();
+
             return;
           }
+
           mode = resolvedMode;
           notified = true;
           options.notify({ state: "down", mode: resolvedMode });
           watchdog = setTimeout(release, remainingMs);
+
           return;
         }
 

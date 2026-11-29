@@ -21,11 +21,15 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { Predicate } from "effect";
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
+
 // Holds model-selection planning until both racing commands have read no receipt.
 let capabilityGate: Effect.Effect<void> | undefined;
+
+// SAFETY: receipt commands call only these adapter methods.
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
@@ -34,7 +38,9 @@ const adapter = {
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for metadata controls"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
+
 const layerDatabase = SqlitePersistence.layerMemory;
+
 const layerTest = Layer.mergeAll(
   layerDatabase,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
@@ -50,6 +56,7 @@ it.effect("a command id reused concurrently for two threads succeeds for only on
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const threadIds = [ThreadId.make("thread:race-a"), ThreadId.make("thread:race-b")];
+
     for (const threadId of threadIds) {
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -73,8 +80,10 @@ it.effect("a command id reused concurrently for two threads succeeds for only on
       if ((yield* Ref.updateAndGet(arrived, (count) => count + 1)) === 2) {
         yield* Deferred.succeed(bothArrived, undefined);
       }
+
       yield* Deferred.await(bothArrived);
     });
+
     const setModel = (threadId: ThreadId) =>
       orchestrator.dispatch({
         type: "thread.model-selection.set",
@@ -82,6 +91,7 @@ it.effect("a command id reused concurrently for two threads succeeds for only on
         threadId,
         modelSelection: { ...modelSelection, model: "gpt-6" },
       });
+
     const exits = yield* Effect.forEach(threadIds, (threadId) => Effect.exit(setModel(threadId)), {
       concurrency: "unbounded",
     }).pipe(Effect.ensuring(Effect.sync(() => (capabilityGate = undefined))));
@@ -93,12 +103,15 @@ it.effect("a command id reused concurrently for two threads succeeds for only on
     const winnerExit = exits[winner]!;
     const loserExit = exits[loser]!;
     assert.isTrue(Exit.isSuccess(winnerExit) && Exit.isFailure(loserExit));
+
     if (Exit.isFailure(loserExit)) {
       const error = Cause.findErrorOption(loserExit.cause);
-      assert.isTrue(error._tag === "Some");
-      if (error._tag === "Some") {
+      assert.isTrue(Predicate.isTagged(error, "Some"));
+
+      if (Predicate.isTagged(error, "Some")) {
         assert.equal(error.value._tag, "OrchestratorCommandIdConflictError");
-        if (error.value._tag === "OrchestratorCommandIdConflictError") {
+
+        if (Predicate.isTagged(error.value, "OrchestratorCommandIdConflictError")) {
           assert.equal(error.value.receiptThreadId, threadIds[winner]);
           assert.equal(error.value.commandThreadId, threadIds[loser]);
         }
@@ -108,27 +121,33 @@ it.effect("a command id reused concurrently for two threads succeeds for only on
     const models = yield* Effect.forEach(threadIds, (threadId) =>
       projections.getThreadShell(threadId).pipe(Effect.map((shell) => shell?.modelSelection.model)),
     );
+
     assert.equal(models[winner], "gpt-6");
     assert.equal(models[loser], "gpt-5.1-codex");
 
     const noOpArrived = yield* Ref.make(0);
     const bothNoOpsArrived = yield* Deferred.make<void>();
     const getThreadRecords = projections.getThreadRecords;
+
     using _records = vi.spyOn(projections, "getThreadRecords").mockImplementation((...args) =>
       Effect.gen(function* () {
         if ((yield* Ref.updateAndGet(noOpArrived, (count) => count + 1)) === 2) {
           yield* Deferred.succeed(bothNoOpsArrived, undefined);
         }
+
         yield* Deferred.await(bothNoOpsArrived);
+
         return yield* getThreadRecords(...args);
       }),
     );
+
     const closeShare = (threadId: ThreadId) =>
       orchestrator.dispatch({
         type: "thread.guest-share.close",
         commandId: CommandId.make("command:shared-noop"),
         threadId,
       });
+
     const noOpExits = yield* Effect.forEach(
       threadIds,
       (threadId) => Effect.exit(closeShare(threadId)),
@@ -136,20 +155,25 @@ it.effect("a command id reused concurrently for two threads succeeds for only on
         concurrency: "unbounded",
       },
     );
+
     const noOpWinner = noOpExits.findIndex(Exit.isSuccess);
     const noOpLoser = noOpExits.findIndex(Exit.isFailure);
     assert.isAtLeast(noOpWinner, 0);
     assert.isAtLeast(noOpLoser, 0);
     const noOpFailure = noOpExits[noOpLoser]!;
+
     if (Exit.isFailure(noOpFailure)) {
       const error = Cause.findErrorOption(noOpFailure.cause);
-      assert.isTrue(error._tag === "Some");
-      if (error._tag === "Some") {
+      assert.isTrue(Predicate.isTagged(error, "Some"));
+
+      if (Predicate.isTagged(error, "Some")) {
         assert.equal(error.value._tag, "OrchestratorCommandIdConflictError");
       }
     }
+
     const noOpReplay = yield* closeShare(threadIds[noOpWinner]!);
     const noOpSuccess = noOpExits[noOpWinner]!;
+
     if (Exit.isSuccess(noOpSuccess)) {
       assert.equal(noOpReplay.sequence, noOpSuccess.value.sequence);
       assert.deepEqual(noOpReplay.storedEvents, []);
@@ -157,6 +181,7 @@ it.effect("a command id reused concurrently for two threads succeeds for only on
 
     // The winner's own thread still replays its receipt.
     const replay = yield* setModel(threadIds[winner]!);
+
     if (Exit.isSuccess(winnerExit)) {
       assert.equal(replay.sequence, winnerExit.value.sequence);
       assert.isAbove(replay.storedEvents.length, 0);

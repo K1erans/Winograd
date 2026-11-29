@@ -5,6 +5,8 @@ import { RpcClientError } from "effect/rpc";
 
 import * as AcpSchema from "../_generated/schema.gen.ts";
 import * as AcpError from "../errors.ts";
+import { Predicate } from "effect";
+
 const isError = Schema.is(AcpSchema.Error);
 const isAcpError = Schema.is(AcpError.AcpError);
 
@@ -19,7 +21,7 @@ export const callRpc = <A>(
     Effect.catchTags({
       RpcClientError: (cause) =>
         Effect.fail(
-          cause.reason._tag === "RpcClientDefect" && isAcpError(cause.reason.cause)
+          Predicate.isTagged(cause.reason, "RpcClientDefect") && isAcpError(cause.reason.cause)
             ? cause.reason.cause
             : new AcpError.AcpTransportError({
                 operation: "call-rpc",
@@ -48,6 +50,7 @@ export const runHandler = Effect.fnUntraced(function* <A, B, Args extends Readon
   if (!handler) {
     return yield* Effect.fail(AcpError.AcpRequestError.methodNotFound(method).toProtocolError());
   }
+
   return yield* handler(payload, ...args).pipe(
     Effect.tapDefect((defect) =>
       Effect.logError(`ACP request handler failed for '${method}'`, defect),
@@ -66,8 +69,8 @@ export function decodeExtRequestRegistration<A, I>(
     context: { readonly requestId: string; readonly method: string },
   ) => Effect.Effect<unknown, AcpError.AcpError>,
 ) {
-  return (
-    params: unknown,
+  return <Params>(
+    params: Params,
     context: { readonly requestId: string; readonly method: string },
   ): Effect.Effect<unknown, AcpError.AcpError> =>
     Schema.decodeUnknownEffect(payload)(params).pipe(
@@ -81,7 +84,7 @@ export function decodeExtNotificationRegistration<A, I>(
   payload: Schema.Codec<A, I>,
   handler: (payload: A) => Effect.Effect<void, AcpError.AcpError>,
 ) {
-  return (params: unknown): Effect.Effect<void, AcpError.AcpError> =>
+  return <Params>(params: Params): Effect.Effect<void, AcpError.AcpError> =>
     Schema.decodeUnknownEffect(payload)(params).pipe(
       Effect.mapError((error) =>
         AcpError.AcpProtocolParseError.fromSchemaError(

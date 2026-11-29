@@ -8,9 +8,11 @@ let nextPreviewTabSequence = 0;
 
 export function previewPdfAssetUrl(rawUrl: string, httpBaseUrl: string | null): string | null {
   if (httpBaseUrl === null) return null;
+
   try {
     const url = new URL(rawUrl);
     const baseUrl = new URL(httpBaseUrl);
+
     if (
       (url.protocol !== "http:" && url.protocol !== "https:") ||
       !url.pathname.startsWith("/api/assets/") ||
@@ -18,6 +20,7 @@ export function previewPdfAssetUrl(rawUrl: string, httpBaseUrl: string | null): 
     ) {
       return null;
     }
+
     // Any site can serve a page at this path; one the client embedded would run in the user's
     // own browser instead of the preview's. Only this environment's assets are loaded here.
     if (
@@ -27,6 +30,7 @@ export function previewPdfAssetUrl(rawUrl: string, httpBaseUrl: string | null): 
     ) {
       return null;
     }
+
     // The browser may run on the host's loopback address. Fetch signed bytes
     // through this client's environment connection, including remote routes.
     return new URL(`${url.pathname}${url.search}${url.hash}`, baseUrl).href;
@@ -37,6 +41,7 @@ export function previewPdfAssetUrl(rawUrl: string, httpBaseUrl: string | null): 
 
 export function newPreviewTabId(): string {
   nextPreviewTabSequence += 1;
+
   return `${TAB_ID_PREFIX}${nextPreviewTabSequence.toString(36)}`;
 }
 
@@ -53,7 +58,9 @@ const LOOPBACK_PREFIX_PATTERN = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])
 
 export function isLoopbackHost(host: string): boolean {
   if (LOOPBACK_HOSTS.has(host)) return true;
+
   if (host === "[::1]") return true;
+
   return false;
 }
 
@@ -68,6 +75,7 @@ export class PreviewUrlNormalizationError extends Schema.TaggedError<PreviewUrlN
 ) {
   override get message(): string {
     const protocol = this.protocol === undefined ? "" : `: ${this.protocol}`;
+
     return `Invalid preview URL (${this.reason}${protocol}; input length ${this.inputLength}). Use an http(s) URL or a schemeless host such as localhost:5173. With preview_open, omit url when creating a new tab to open a blank tab.`;
   }
 }
@@ -81,6 +89,7 @@ function previewUrlProtocol(rawUrl: string): string | undefined {
 const ADDRESS_HOST_PATTERN = /^(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$/i;
 const BARE_HOST_PORT_PATTERN = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
 const URL_SCHEME_WITH_AUTHORITY_PATTERN = /^[a-z][a-z\d+.-]*:\/\//i;
+
 const KNOWN_NON_WEB_SCHEMES: ReadonlySet<string> = new Set([
   "about:",
   "blob:",
@@ -119,11 +128,13 @@ function fillSearchUrlTemplate(template: string, query: string): string {
  */
 export function isValidSearchUrlTemplate(template: string): boolean {
   if (!template.includes("%s")) return false;
+
   try {
     // Two queries land on different authorities only when `%s` sits before the path.
     const authority = (url: URL) => `${url.username}:${url.password}@${url.host}`;
     const url = new URL(fillSearchUrlTemplate(template, "a"));
     const other = new URL(fillSearchUrlTemplate(template, "b"));
+
     return (
       (url.protocol === "http:" || url.protocol === "https:") && authority(url) === authority(other)
     );
@@ -143,7 +154,9 @@ export function resolveSearchUrlTemplate(settings: {
   if (settings.browserSearchEngine !== "custom") {
     return BROWSER_SEARCH_URL_TEMPLATES[settings.browserSearchEngine];
   }
+
   const custom = settings.browserCustomSearchUrl.trim();
+
   return isValidSearchUrlTemplate(custom) ? custom : BROWSER_SEARCH_URL_TEMPLATES.duckduckgo;
 }
 
@@ -152,11 +165,14 @@ export function resolveAddressBarInput(
   searchUrlTemplate: string = BROWSER_SEARCH_URL_TEMPLATES.duckduckgo,
 ): string {
   const trimmed = rawInput.trim();
+
   if (URL_SCHEME_WITH_AUTHORITY_PATTERN.test(trimmed) || trimmed.length === 0)
     return normalizePreviewUrl(trimmed);
+
   if (!/\s/.test(trimmed)) {
     // Reject explicit schemes before URL normalization can misread mailto as bare-host credentials.
     const protocol = previewUrlProtocol(trimmed);
+
     if (
       protocol !== undefined &&
       (KNOWN_NON_WEB_SCHEMES.has(protocol) || !BARE_HOST_PORT_PATTERN.test(trimmed))
@@ -168,26 +184,33 @@ export function resolveAddressBarInput(
           protocol,
         });
       }
+
       return normalizePreviewUrl(trimmed);
     }
+
     const authority = trimmed.split(/[/?#]/, 1)[0] ?? "";
     const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
     const hasPort = host.length < authority.replace(/^[^@]*@/, "").length;
+
     if (hasPort || ADDRESS_HOST_PATTERN.test(host) || /^[^.]+(?:\.[^.]+)+\.?$/.test(host)) {
       try {
         return normalizePreviewUrl(trimmed);
       } catch {}
     }
   }
+
   return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
 }
 
 export function normalizePreviewUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
+
   if (trimmed.length === 0) {
     throw new PreviewUrlNormalizationError({ inputLength: rawUrl.length, reason: "empty" });
   }
+
   const explicitProtocol = previewUrlProtocol(trimmed);
+
   if (explicitProtocol !== undefined && KNOWN_NON_WEB_SCHEMES.has(explicitProtocol)) {
     throw new PreviewUrlNormalizationError({
       inputLength: rawUrl.length,
@@ -195,10 +218,12 @@ export function normalizePreviewUrl(rawUrl: string): string {
       protocol: explicitProtocol,
     });
   }
+
   const useHttp = LOOPBACK_PREFIX_PATTERN.test(trimmed);
   const hasExplicitScheme = URL_SCHEME_WITH_AUTHORITY_PATTERN.test(trimmed);
   const candidate = hasExplicitScheme ? trimmed : `${useHttp ? "http" : "https"}://${trimmed}`;
   let parsed: URL;
+
   try {
     parsed = new URL(candidate);
   } catch (cause) {
@@ -209,6 +234,7 @@ export function normalizePreviewUrl(rawUrl: string): string {
       cause,
     });
   }
+
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new PreviewUrlNormalizationError({
       inputLength: rawUrl.length,
@@ -216,13 +242,16 @@ export function normalizePreviewUrl(rawUrl: string): string {
       protocol: parsed.protocol,
     });
   }
+
   // RFC 6761 keeps every *.localhost name on loopback, and Chromium resolves them there.
   const loopback =
     isLocalLoopbackHost(parsed.hostname) ||
     normalizeHostname(parsed.hostname).endsWith(".localhost");
+
   // Re-parse rather than swap the protocol so an explicit :443 survives as a non-default HTTP port.
   if (!hasExplicitScheme && !useHttp && loopback) {
     return new URL(`http://${trimmed}`).href;
   }
+
   return parsed.href;
 }

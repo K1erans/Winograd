@@ -3,6 +3,8 @@ import {
   CheckpointScopeId,
   MessageId,
   NodeId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
   TurnItemId,
@@ -25,7 +27,9 @@ const THREAD = ThreadId.make("thread:bodies");
 const PARENT = ThreadId.make("thread:bodies-parent");
 const at = "2026-10-01T00:00:00.000Z";
 
-function item(id: string, fields: Record<string, unknown>, threadId = THREAD) {
+function item(id: string, fields: Partial<OrchestrationV2TurnItem>, threadId = THREAD) {
+  // SAFETY: wire-form fixture (ISO string timestamps) standing in for a decoded item; dedupe
+  // only reads ids, type, and body fields, and tests compare it structurally.
   return {
     id: TurnItemId.make(id),
     threadId,
@@ -59,12 +63,14 @@ const message = (id: string, role: "user" | "assistant", text: string) => ({
   createdAt: at,
   updatedAt: at,
 });
+
 const files = [{ path: "src/a.ts", kind: "modified", additions: 3, deletions: 1 }];
+
 const subagent = {
   id: NodeId.make("node:task"),
   prompt: "do the task",
   result: "final result",
-} as Partial<OrchestrationV2Subagent>;
+} satisfies Partial<OrchestrationV2Subagent>;
 
 const userMessage = (id: string, messageId: string, text: string) =>
   item(id, {
@@ -76,12 +82,14 @@ const userMessage = (id: string, messageId: string, text: string) =>
     createdBy: "user",
     creationSource: "web",
   });
+
 const assistantMessage = (id: string, messageId: string, text: string, threadId = THREAD) =>
   item(
     id,
     { type: "assistant_message", messageId: MessageId.make(messageId), text, streaming: false },
     threadId,
   );
+
 const checkpoint = (id: string, checkpointId: string, itemFiles: typeof files) =>
   item(id, {
     type: "checkpoint",
@@ -102,16 +110,19 @@ const local: OrchestrationV2TurnItem[] = [
     type: "subagent",
     subagentId: subagent.id,
     origin: "app_owned",
-    driver: "codex",
-    providerInstanceId: "codex",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
     childThreadId: null,
     prompt: "do the task",
     result: "partial result",
   }),
 ];
+
 // A fork's inherited row may name a message id this thread also has; its record lives elsewhere.
 const inherited = assistantMessage("inherited", "m-assistant", "hi there", PARENT);
 
+// SAFETY: wire-form partial projection (string timestamps); body dedupe reads only messages,
+// checkpoints, subagents, turnItems, and visibleTurnItems.
 const projection = {
   thread: { id: THREAD },
   messages: [
@@ -150,6 +161,7 @@ function markers(value: OrchestrationV2ThreadProjection) {
       const marked = ["textOmitted", "filesOmitted", "promptOmitted", "resultOmitted"].filter(
         (key) => key in item,
       );
+
       return marked.length === 0 ? [] : [[String(item.id), marked]];
     }),
   );
@@ -185,6 +197,7 @@ describe("deduped snapshot bodies", () => {
       promptOmitted: true as const,
       resultOmitted: true as const,
     };
+
     const previous = { prompt: "", result: "done", promptOmitted: true as const };
 
     expect(restoreSubagentBodies(marked, previous)).toEqual({

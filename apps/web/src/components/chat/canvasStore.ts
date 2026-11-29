@@ -83,7 +83,9 @@ export const createChatCanvasStore = () =>
         const key = rightPanelOpen ? "open" : "closed";
         const known = state.measurementsByRightPanel[key];
         const measurements = known && sameMeasurements(known, next) ? known : next;
+
         if (measurements === known && measurements === state.measurements) return state;
+
         return {
           measurements,
           measurementsByRightPanel: { ...state.measurementsByRightPanel, [key]: measurements },
@@ -92,6 +94,7 @@ export const createChatCanvasStore = () =>
     measureDetailsCard: (next) =>
       set((state) => {
         const current = state.detailsCardMeasurement;
+
         return current?.threadRef.environmentId === next.threadRef.environmentId &&
           current.threadRef.threadId === next.threadRef.threadId &&
           current.width === next.width &&
@@ -124,6 +127,7 @@ export function resolveChatCanvasModel({
   const { findBar } = measurements;
   const detailsCardTopInset = findBar?.bottom ?? 0;
   const lane = { padding: measurements.padding, minChatWidth: measurements.minChatWidth };
+
   // The preview avoids where an open inline card would sit, whether or not a
   // preview overlap has pushed the card itself into popover mode.
   const preferredDetailsCard = resolveThreadDetailsCardLayout({
@@ -133,6 +137,7 @@ export function resolveChatCanvasModel({
     frame: null,
     topInset: detailsCardTopInset,
   });
+
   // The canvas outlives thread switches, so a measurement only counts for the
   // thread whose card is shown now.
   const detailsCardMeasured =
@@ -142,6 +147,7 @@ export function resolveChatCanvasModel({
     detailsCardMeasurement.threadRef.threadId === threadRef.threadId
       ? detailsCardMeasurement
       : null;
+
   const detailsCard =
     detailsCardInlineOpen &&
     preferredDetailsCard &&
@@ -155,6 +161,7 @@ export function resolveChatCanvasModel({
             Math.min(detailsCardMeasured.fullContentHeight, preferredDetailsCard.height),
         }
       : null;
+
   const layout = resolveChatCanvasLayout({
     container,
     preview,
@@ -166,6 +173,7 @@ export function resolveChatCanvasModel({
     detailsCard,
     findBar,
   });
+
   const detailsCardPlacement = resolveThreadDetailsCardLayout({
     container,
     narrowestWidth: measurements.narrowestWidth ?? measurements.width,
@@ -174,7 +182,9 @@ export function resolveChatCanvasModel({
     overlapsDetailsCard: layout.overlapsDetailsCard,
     topInset: detailsCardTopInset,
   });
+
   const detailsCardMode: ThreadPanelPresentation = detailsCardPlacement ? "inline" : "popover";
+
   return {
     container,
     lane,

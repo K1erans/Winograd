@@ -8,22 +8,31 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
+import { Predicate } from "effect";
 
 const MODEL = "eval/scripted";
 
-type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+type Json = null | boolean | number | string | Json[] | JsonObject;
+
+type JsonObject = { [key: string]: Json };
+
 interface Message {
   readonly id?: number | string;
   readonly method?: string;
-  readonly params?: { [key: string]: Json };
+  readonly params?: JsonObject;
   readonly result?: Json;
   readonly error?: Json;
 }
 
 const controlDir = process.env.T3_EVAL_FX_CONTROL_DIR ?? "";
-const send = (message: object) => process.stdout.write(`${JSON.stringify(message)}\n`);
+
+// JSON.stringify drops the undefined id of a notification.
+const send = (message: { [key: string]: Json | undefined }) =>
+  process.stdout.write(`${JSON.stringify(message)}\n`);
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-const update = (sessionId: string, value: object) =>
+
+const update = (sessionId: string, value: JsonObject) =>
   send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: value } });
 
 const select = (id: string, category: string, currentValue: string, values: string[]) => ({
@@ -34,12 +43,14 @@ const select = (id: string, category: string, currentValue: string, values: stri
   currentValue,
   options: values.map((value) => ({ value, name: value })),
 });
+
 // The Fx adapter needs a mode option and the modes list; it sets mode and effort per session.
 const configOptions = [
   select("model", "model", MODEL, [MODEL]),
   select("mode", "mode", "full-access", ["auto", "ask", "full-access"]),
   select("effort", "thought_level", "auto", ["auto", "low", "medium", "high"]),
 ];
+
 const modes = {
   currentModeId: "full-access",
   availableModes: ["auto", "ask", "full-access"].map((id) => ({ id, name: id })),
@@ -50,9 +61,10 @@ const pendingReplies = new Map<number, (message: Message) => void>();
 const cancelled = new Set<string>();
 let sessionCount = 0;
 
-function request(method: string, params: object): Promise<Message> {
+function request(method: string, params: JsonObject): Promise<Message> {
   const id = nextOutgoingId++;
   send({ jsonrpc: "2.0", id, method, params });
+
   return new Promise((resolve) => pendingReplies.set(id, resolve));
 }
 
@@ -62,16 +74,20 @@ export function fillerText(words: number, seed = 0): string {
     "the agent reads the file then edits the module and runs the focused test before it writes a short summary of what changed and why the change is safe".split(
       " ",
     );
+
   const out: string[] = [];
   let paragraph: string[] = [];
+
   for (let index = 0; index < words; index++) {
     paragraph.push(vocabulary[(index * 7 + seed) % vocabulary.length]!);
+
     if (paragraph.length === 60 || index === words - 1) {
       const count = out.length;
       out.push(`${count % 5 === 0 ? `## Part ${count / 5 + 1}\n\n` : ""}${paragraph.join(" ")}.`);
       paragraph = [];
     }
   }
+
   return out.join("\n\n");
 }
 
@@ -86,6 +102,7 @@ interface Script {
 export function scriptOf(prompt: string): Script {
   const marker = /\[\[eval:([a-z]+)(?::([^\]:]+))?(?::([^\]:]+))?\]\]/.exec(prompt);
   const kind = marker?.[1];
+
   if (kind === "stream")
     return {
       kind,
@@ -93,19 +110,24 @@ export function scriptOf(prompt: string): Script {
       chunkMs: Number(marker?.[3] ?? 40),
       key: "",
     };
+
   if (kind === "hold" || kind === "subagents" || kind === "question")
     return { kind, words: 40, chunkMs: 0, key: marker?.[2] ?? kind };
+
   if (kind === "fail") return { kind, words: 0, chunkMs: 0, key: "" };
+
   return { kind: "reply", words: 40, chunkMs: 0, key: "" };
 }
 
 async function waitForRelease(sessionId: string, key: string) {
   const file = NodePath.join(controlDir, `release-${key}`);
+
   while (!cancelled.has(sessionId) && !NodeFS.existsSync(file)) await sleep(100);
 }
 
 async function streamText(sessionId: string, text: string, chunkMs: number, messageId: string) {
   const tokens = text.split(/(?<= )/);
+
   for (let index = 0; index < tokens.length; index += 4) {
     if (cancelled.has(sessionId)) return;
     update(sessionId, {
@@ -113,15 +135,19 @@ async function streamText(sessionId: string, text: string, chunkMs: number, mess
       messageId,
       content: { type: "text", text: tokens.slice(index, index + 4).join("") },
     });
+
     if (chunkMs > 0) await sleep(chunkMs);
   }
 }
 
-async function runPrompt(sessionId: string, prompt: string, turn: number): Promise<object> {
+async function runPrompt(sessionId: string, prompt: string, turn: number): Promise<JsonObject> {
   const script = scriptOf(prompt);
   const messageId = `${sessionId}-m${turn}`;
+
   if (script.kind === "fail") throw new Error("Scripted provider failure.");
+
   if (script.kind === "hold") await waitForRelease(sessionId, script.key);
+
   if (script.kind === "question") {
     const reply = await request("elicitation/create", {
       sessionId,
@@ -140,8 +166,10 @@ async function runPrompt(sessionId: string, prompt: string, turn: number): Promi
         required: ["choice"],
       },
     });
+
     if (reply.error) return { stopReason: "cancelled" };
   }
+
   if (script.kind === "subagents") {
     for (const name of ["one", "two"]) {
       const toolCallId = `${sessionId}-sub-${name}-${turn}`;
@@ -156,7 +184,9 @@ async function runPrompt(sessionId: string, prompt: string, turn: number): Promi
       });
       update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "in_progress" });
     }
+
     await waitForRelease(sessionId, script.key);
+
     for (const name of ["one", "two"])
       update(sessionId, {
         sessionUpdate: "tool_call_update",
@@ -174,8 +204,10 @@ async function runPrompt(sessionId: string, prompt: string, turn: number): Promi
         ],
       });
   }
+
   if (cancelled.has(sessionId)) return { stopReason: "cancelled" };
   await streamText(sessionId, fillerText(script.words, turn), script.chunkMs, messageId);
+
   return { stopReason: cancelled.has(sessionId) ? "cancelled" : "end_turn" };
 }
 
@@ -183,12 +215,15 @@ const turns = new Map<string, number>();
 
 async function handle(message: Message) {
   if (message.method === undefined) {
-    if (typeof message.id === "number") pendingReplies.get(message.id)?.(message);
+    if (Predicate.isNumber(message.id)) pendingReplies.get(message.id)?.(message);
+
     return;
   }
-  const reply = (result: object) => send({ jsonrpc: "2.0", id: message.id, result });
+
+  const reply = (result: JsonObject) => send({ jsonrpc: "2.0", id: message.id, result });
   const params = message.params ?? {};
-  const sessionId = typeof params.sessionId === "string" ? params.sessionId : "";
+  const sessionId = Predicate.isString(params.sessionId) ? params.sessionId : "";
+
   switch (message.method) {
     case "initialize":
       return reply({
@@ -205,8 +240,10 @@ async function handle(message: Message) {
     case "session/new": {
       sessionCount += 1;
       const sessionId = `eval-session-${process.pid}-${sessionCount}`;
+
       return reply({ sessionId, configOptions, modes });
     }
+
     case "session/load":
     case "session/resume":
       return reply({ configOptions, modes });
@@ -214,18 +251,19 @@ async function handle(message: Message) {
       return reply({ configOptions });
     case "session/cancel":
       cancelled.add(sessionId);
+
       return;
     case "session/prompt": {
       cancelled.delete(sessionId);
       const turn = (turns.get(sessionId) ?? 0) + 1;
       turns.set(sessionId, turn);
       const blocks = Array.isArray(params.prompt) ? params.prompt : [];
+
       const text = blocks
-        .map((block) =>
-          block && typeof block === "object" && !Array.isArray(block) ? block.text : "",
-        )
-        .filter((value) => typeof value === "string")
+        .map((block) => (Predicate.isObject(block) ? block.text : ""))
+        .filter((value) => Predicate.isString(value))
         .join("\n");
+
       try {
         return reply(await runPrompt(sessionId, text, turn));
       } catch (error) {
@@ -236,26 +274,35 @@ async function handle(message: Message) {
         });
       }
     }
+
     default:
       if (message.id !== undefined) return reply({});
   }
 }
 
 function main(args: ReadonlyArray<string>) {
-  const probes: Record<string, string> = {
-    "--version": "fx 0.0.14",
-    status: JSON.stringify({ auth: "eval", model: MODEL }),
-    models: JSON.stringify({ ids: [MODEL] }),
-  };
-  const probe = probes[args[0] ?? ""];
+  const probes = new Map([
+    ["--version", "fx 0.0.14"],
+    ["status", JSON.stringify({ auth: "eval", model: MODEL })],
+    ["models", JSON.stringify({ ids: [MODEL] })],
+  ]);
+
+  const probe = probes.get(args[0] ?? "");
+
   if (probe !== undefined) return console.log(probe);
+
   if (args[0] !== "acp") {
     console.error(`fake-fx: unsupported command ${args.join(" ")}`);
     process.exitCode = 2;
+
     return;
   }
+
   NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
-    if (line.trim()) void handle(JSON.parse(line) as Message);
+    if (line.trim()) {
+      // SAFETY: the server speaks JSON-RPC over stdio, one Message per line.
+      void handle(JSON.parse(line) as Message);
+    }
   });
 }
 

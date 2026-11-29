@@ -34,21 +34,24 @@ export class ThreadOutboxManagerError extends Schema.TaggedError<ThreadOutboxMan
 export interface ThreadOutboxManagerOptions {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly storage: ThreadOutboxStorage;
-  readonly warn?: (message: string, error: unknown) => void;
+  readonly warn?: (message: string, cause: unknown) => void;
 }
 
 export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
   const queuedMessagesByThreadKeyAtom = Atom.make<
     Record<string, ReadonlyArray<QueuedThreadMessage>>
   >({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-outbox:queued-messages"));
+
   const warn =
     options.warn ??
-    ((message: string, error: unknown) => {
-      console.warn(message, error);
+    ((message: string, cause: unknown) => {
+      console.warn(message, cause);
     });
+
   let loadPromise: Promise<boolean> | null = null;
   let mutationQueue: Promise<void> = Promise.resolve();
   const revisions = new Map<MessageId, number>();
+
   const bumpRevision = (messageId: MessageId): void => {
     revisions.set(messageId, (revisions.get(messageId) ?? 0) + 1);
   };
@@ -59,6 +62,7 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
       () => undefined,
       () => undefined,
     );
+
     return result;
   };
 
@@ -74,17 +78,22 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
     if (loadPromise !== null) {
       return loadPromise;
     }
+
     loadPromise = serialize(async () => {
       const result = await options.storage.load();
       const current = currentMessages();
       const currentIds = new Set(current.map((message) => message.messageId));
+
       const recovered = result.messages.filter(
         (message) => !currentIds.has(message.messageId) && !revisions.has(message.messageId),
       );
+
       if (recovered.length > 0) setMessages([...recovered, ...current]);
+
       if (result.errors.length > 0) {
         throw new AggregateError(result.errors, "Some queued messages could not be read.");
       }
+
       return true;
     }).catch((cause) => {
       loadPromise = null;
@@ -98,8 +107,10 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
           cause,
         }),
       );
+
       return false;
     });
+
     return loadPromise;
   };
 
@@ -109,18 +120,21 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
       ...currentMessages().filter((candidate) => candidate.messageId !== message.messageId),
       message,
     ]);
+
     return serialize(async () => {
       try {
         await options.storage.write(message);
       } catch (cause) {
         // Rollback by reference: a retry with the same id may already own a newer optimistic entry.
         setMessages(currentMessages().filter((candidate) => candidate !== message));
+
         // Remove compensating persisted copies after rollback unless a same-id entry survives, or restart resurrects rejected messages.
         if (!currentMessages().some((candidate) => candidate.messageId === message.messageId)) {
           try {
             await options.storage.remove(message);
           } catch {}
         }
+
         throw new ThreadOutboxManagerError({
           operation: "enqueue",
           environmentId: message.environmentId,
@@ -143,9 +157,11 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
         !currentMessages().some((candidate) => candidate.messageId === message.messageId) ||
         (expectedRevision !== undefined &&
           (revisions.get(message.messageId) ?? 0) !== expectedRevision);
+
       if (staleOrMissing()) {
         return false;
       }
+
       try {
         await options.storage.write(message);
       } catch (cause) {
@@ -157,22 +173,27 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
           cause,
         });
       }
+
       if (staleOrMissing()) {
         const winner = currentMessages().find(
           (candidate) => candidate.messageId === message.messageId,
         );
+
         if (winner !== undefined) {
           try {
             await options.storage.write(winner);
           } catch {}
         }
+
         return false;
       }
+
       bumpRevision(message.messageId);
       setMessages([
         ...currentMessages().filter((candidate) => candidate.messageId !== message.messageId),
         message,
       ]);
+
       return true;
     });
 
@@ -187,8 +208,10 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
     serialize(async () => {
       const current = currentMessages().find((candidate) => candidate.messageId === messageId);
       const next = current === undefined ? null : change(current);
+
       if (current === undefined || next === null) return false;
       const revision = revisions.get(messageId) ?? 0;
+
       try {
         await options.storage.write(next);
       } catch (cause) {
@@ -200,19 +223,24 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
           cause,
         });
       }
+
       // An enqueue publishes without waiting its turn; when one replaced the message during the
       // write, it wins and stays durable.
       if ((revisions.get(messageId) ?? 0) !== revision || !currentMessages().includes(current)) {
         const winner = currentMessages().find((candidate) => candidate.messageId === messageId);
+
         if (winner !== undefined) {
           try {
             await options.storage.write(winner);
           } catch {}
         }
+
         return false;
       }
+
       bumpRevision(messageId);
       setMessages(currentMessages().map((candidate) => (candidate === current ? next : candidate)));
+
       return true;
     });
 
@@ -227,11 +255,14 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
         (expectedRevision !== undefined &&
           (revisions.get(message.messageId) ?? 0) !== expectedRevision) ||
         canRemove?.() === false;
+
       if (removalCanceled()) {
         return null;
       }
+
       const removed =
         currentMessages().find((candidate) => candidate.messageId === message.messageId) ?? message;
+
       try {
         await options.storage.remove(message);
       } catch (cause) {
@@ -243,11 +274,13 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
           cause,
         });
       }
+
       if (removalCanceled()) {
         // Enqueue or editor locks can win during removal; persist the live winner before the next queued mutation.
         const winner = currentMessages().find(
           (candidate) => candidate.messageId === message.messageId,
         );
+
         if (winner !== undefined) {
           try {
             await options.storage.write(winner);
@@ -261,13 +294,16 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
             });
           }
         }
+
         return null;
       }
+
       setMessages(
         currentMessages().filter((candidate) => candidate.messageId !== message.messageId),
       );
       // Tombstone revisions: restarting a same-id retry at one would match stale pre-removal writers (ABA).
       bumpRevision(message.messageId);
+
       return removed;
     });
 
@@ -276,6 +312,7 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
   ): Promise<ReadonlyArray<QueuedThreadMessage>> => {
     // Capture revisions now but read messages after prior mutations; later changes must escape this clear request.
     const revisionsAtRequest = new Map(revisions);
+
     return serialize(async () => {
       const persisted = await options.storage
         .load()
@@ -283,6 +320,7 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
           if (result.errors.length > 0) {
             throw new AggregateError(result.errors, "Some queued messages could not be read.");
           }
+
           return result.messages;
         })
         .catch((cause) => {
@@ -294,20 +332,24 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
             cause,
           });
         });
+
       const allMessages = flattenQueuedThreadMessages(
         groupQueuedThreadMessages([...persisted, ...currentMessages()]),
       );
+
       const candidates = allMessages.filter(
         (message) =>
           message.environmentId === environmentId &&
           (revisions.get(message.messageId) ?? 0) ===
             (revisionsAtRequest.get(message.messageId) ?? 0),
       );
+
       const candidateRevisions = new Map(
         candidates.map(
           (message) => [message.messageId, revisions.get(message.messageId) ?? 0] as const,
         ),
       );
+
       const removedFromStorage = new Set<MessageId>();
 
       await Promise.all(
@@ -338,12 +380,15 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
           ) {
             return;
           }
+
           const retained = currentMessages().find(
             (candidate) => candidate.messageId === message.messageId,
           );
+
           if (retained === undefined) {
             return;
           }
+
           try {
             await options.storage.write(retained);
           } catch (cause) {
@@ -366,14 +411,19 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
           removedFromStorage.has(message.messageId) &&
           (revisions.get(message.messageId) ?? 0) === candidateRevisions.get(message.messageId),
       );
+
       const removedMessageIds = new Set(removed.map((message) => message.messageId));
+
       const reconciledMessages = flattenQueuedThreadMessages(
         groupQueuedThreadMessages([...allMessages, ...currentMessages()]),
       ).filter((message) => !removedMessageIds.has(message.messageId));
+
       for (const message of removed) {
         bumpRevision(message.messageId);
       }
+
       setMessages(reconciledMessages);
+
       // Report the actual removed messages so caller-owned attachment cleanup includes records loaded here.
       return removed;
     });

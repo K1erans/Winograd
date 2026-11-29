@@ -48,6 +48,7 @@ import { workspaceHasColumns } from "../layout/workspace/workspace-selection-sto
 import { DEFAULT_SETTINGS_PAGE } from "../layout/workspace/workspace-tab-navigation";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
 import { m } from "../../i18n/messages";
+import { Predicate } from "effect";
 
 export function SettingsProjectOverviewRouteScreen() {
   const gt = useGT();
@@ -55,16 +56,21 @@ export function SettingsProjectOverviewRouteScreen() {
   const insets = useSafeAreaInsets();
   const [isRemoving, setIsRemoving] = useState(false);
   const removalPending = useRef(false);
+
   const startRemoval = () => {
     if (removalPending.current) return false;
     removalPending.current = true;
+
     return true;
   };
+
   const finishRemoval = () => {
     removalPending.current = false;
     setIsRemoving(false);
   };
+
   const navigation = useNavigation();
+
   const {
     availableTargets,
     selectedTargets,
@@ -73,16 +79,20 @@ export function SettingsProjectOverviewRouteScreen() {
     selectProject,
     getSelectedProjectKey,
   } = useSettingsEnvironmentFilter();
+
   // The filter can move to another project while a removal is still running.
   const finishProjectRemoval = (projectKey: string | null) => {
     if (getSelectedProjectKey() !== projectKey) return;
+
     if (navigation.isFocused())
       leaveSettingsPage(navigation, workspaceHasColumns(), DEFAULT_SETTINGS_PAGE);
     // Otherwise the filter keeps pointing at the removed project as an unavailable one.
     selectProject(null);
   };
+
   const group = projectGroups.find((entry) => entry.key === selectedProjectKey);
   const selectedEnvironmentIds = new Set(selectedTargets.map((entry) => entry.environmentId));
+
   const members =
     group?.members
       .map((entry) => entry.project)
@@ -146,33 +156,43 @@ function ProjectOverviewContent(props: {
   const gt = useGT();
   const { isRemoving, setIsRemoving, startRemoval, finishRemoval } = props;
   const representative = props.members[0]!;
+
   const displayName = deriveProjectGroupLabel({
     groupKey: props.group.key,
     representative,
     members: props.members,
   });
+
   const [draftName, setDraftName] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const threads = useThreadShells();
   const allMembers = props.group.members.map((member) => member.project);
   const removableEnvironments = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
+
   const canRemoveGroup = props.members.every((member) =>
     removableEnvironments.has(member.environmentId),
   );
+
   const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
+
   const updateProject = useAtomCommand(projectEnvironment.update, {
     label: "project name update",
     reportFailure: true,
   });
+
   const organizeProject = useAtomCommand(projectEnvironment.update, {
     label: "project update",
     reportFailure: true,
   });
+
   const [isOrganizing, setIsOrganizing] = useState(false);
+
   const memberTargets = allMembers.map((member) =>
     props.connectedTargets.find((entry) => entry.environmentId === member.environmentId),
   );
+
   const offline = memberTargets.some((target) => target === undefined);
+
   // Older servers drop pin and archive, so their projects do not offer them.
   // Offline members are checked when the write runs, so their reason can show.
   const canOrganize =
@@ -185,9 +205,11 @@ function ProjectOverviewContent(props: {
         target === undefined ||
         target.serverConfig.environment.capabilities.projectOrganization === true,
     );
+
   // One machine at a time, stopping at the first failure, as web does.
   const organize = async (input: { readonly pinned?: boolean; readonly archived?: boolean }) => {
     setIsOrganizing(true);
+
     for (const member of allMembers) {
       if (!readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope)) {
         Dialog.alert(
@@ -196,11 +218,13 @@ function ProjectOverviewContent(props: {
         );
         break;
       }
+
       const result = await organizeProject({
         environmentId: member.environmentId,
         input: { projectId: member.id, ...input },
       });
-      if (result._tag === "Failure") {
+
+      if (Predicate.isTagged(result, "Failure")) {
         if (!isAtomCommandInterrupted(result)) {
           const error = squashAtomCommandFailure(result);
           Dialog.alert(
@@ -210,11 +234,14 @@ function ProjectOverviewContent(props: {
               : gt("An error occurred."),
           );
         }
+
         break;
       }
     }
+
     setIsOrganizing(false);
   };
+
   const nextName = (draftName ?? displayName).trim();
   const canSave = !isSaving && nextName.length > 0 && nextName !== displayName;
 
@@ -222,10 +249,13 @@ function ProjectOverviewContent(props: {
     const denied = members.find(
       (member) => !readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope),
     );
+
     if (!denied) return true;
+
     const environment = props.environments.find(
       (entry) => entry.environmentId === denied.environmentId,
     );
+
     Dialog.alert(
       gt("Failed to remove project"),
       environment
@@ -234,12 +264,14 @@ function ProjectOverviewContent(props: {
           })
         : gt("This connection cannot change projects in this environment."),
     );
+
     return false;
   };
 
   const removeMembers = (members: readonly EnvironmentProject[]) => {
     if (!checkRemovalAccess(members) || !startRemoval()) return;
     const projectKey = props.projectKey;
+
     const plan = planProjectRemoval(
       {
         members: members.map((member) => ({
@@ -256,6 +288,7 @@ function ProjectOverviewContent(props: {
       },
       m,
     );
+
     Dialog.confirm({
       title: plan.targetKind === "checkout" ? gt("Remove checkout") : gt("Remove project"),
       message: plan.confirmationMessage,
@@ -265,14 +298,18 @@ function ProjectOverviewContent(props: {
       onConfirm: () => {
         void (async () => {
           setIsRemoving(true);
+
           if (!checkRemovalAccess(members)) return;
+
           for (const member of members) {
             if (!checkRemovalAccess([member])) return;
+
             const result = await deleteProject({
               environmentId: member.environmentId,
               input: { projectId: member.id, force: true },
             });
-            if (result._tag === "Failure") {
+
+            if (Predicate.isTagged(result, "Failure")) {
               if (!isAtomCommandInterrupted(result)) {
                 const error = squashAtomCommandFailure(result);
                 Dialog.alert(
@@ -282,8 +319,10 @@ function ProjectOverviewContent(props: {
                     : gt("An error occurred."),
                 );
               }
+
               return;
             }
+
             await waitForComposerDraftsLoaded()
               .then(() => {
                 for (const draftKey of findNewTaskDraftKeys(
@@ -300,6 +339,7 @@ function ProjectOverviewContent(props: {
                 console.warn("[project-removal] could not clear composer drafts", error);
               });
           }
+
           // Nothing is left to show once the whole project is gone.
           if (plan.targetKind === "project") props.onProjectRemoved(projectKey);
         })().finally(finishRemoval);
@@ -319,8 +359,10 @@ function ProjectOverviewContent(props: {
           }),
         ),
       );
+
       setIsSaving(false);
-      if (results.every((result) => result._tag !== "Failure")) setDraftName(null);
+
+      if (results.every((result) => !Predicate.isTagged(result, "Failure"))) setDraftName(null);
     })();
   };
 
@@ -407,6 +449,7 @@ function ProjectOverviewContent(props: {
           const environment = props.environments.find(
             (entry) => entry.environmentId === member.environmentId,
           );
+
           return (
             <View
               key={`${member.environmentId}:${member.id}`}
@@ -444,6 +487,7 @@ function ProjectOverviewContent(props: {
         const environment = props.environments.find(
           (entry) => entry.environmentId === member.environmentId,
         )?.label;
+
         return (
           <ProjectRepositoriesSection
             key={`${member.environmentId}:${member.id}`}
@@ -499,6 +543,7 @@ function RemoveCheckoutAction(props: {
 }) {
   const gt = useGT();
   const canRemove = useEnvironmentScope(props.member.environmentId, AuthOrchestrationOperateScope);
+
   return (
     <Pressable
       accessibilityRole="button"

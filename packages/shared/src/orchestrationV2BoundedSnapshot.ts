@@ -16,13 +16,17 @@ export function omitLocalVisibleTurnItems(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection | null {
   let omitted = 0;
+
   for (const row of projection.visibleTurnItems) {
     if (!isLocalTimelineRow(projection, row)) continue;
+
     // Require object identity so row restoration reproduces the exact entry.
     if (projection.turnItems[omitted] !== row.item) return null;
     omitted += 1;
   }
+
   if (omitted === 0) return null;
+
   return { ...projection, turnItems: projection.turnItems.slice(omitted) };
 }
 
@@ -33,7 +37,9 @@ export function restoreLocalVisibleTurnItems(
   const local = projection.visibleTurnItems
     .filter((row) => isLocalTimelineRow(projection, row))
     .map((row) => row.item);
+
   if (local.length === 0) return projection;
+
   return { ...projection, turnItems: [...local, ...projection.turnItems] };
 }
 

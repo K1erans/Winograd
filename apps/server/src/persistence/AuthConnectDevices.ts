@@ -15,6 +15,7 @@ export const AuthConnectDeviceRecord = Schema.Struct({
   client: Schema.NullOr(Schema.fromJsonString(AuthClientMetadata)),
   approvedAt: Schema.DateTimeUtcFromString,
 });
+
 export type AuthConnectDeviceRecord = typeof AuthConnectDeviceRecord.Type;
 
 const TrustInput = Schema.Struct({

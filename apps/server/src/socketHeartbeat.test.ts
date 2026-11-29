@@ -15,6 +15,7 @@ describe("withSocketHeartbeat", () => {
   it.effect("writes a heartbeat each interval until the writer's scope closes", () =>
     Effect.gen(function* () {
       const written: Array<string | Uint8Array | Socket.CloseEvent> = [];
+
       const socket = withSocketHeartbeat(
         Socket.make({
           reader: Effect.never,
@@ -24,6 +25,7 @@ describe("withSocketHeartbeat", () => {
           }),
         }),
       );
+
       const scope = yield* Scope.make();
       yield* Scope.provide(socket.writer, scope);
 

@@ -1,4 +1,5 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
+import * as Match from "effect/Match";
 
 export default defineRule({
   meta: {
@@ -10,14 +11,18 @@ export default defineRule({
   create(context) {
     const isEffectImport = (identifier: ESTree.IdentifierReference, member: string) => {
       let scope = context.sourceCode.getScope(identifier);
+
       while (true) {
         const variable = scope.set.get(identifier.name);
+
         if (variable !== undefined) {
           return variable.defs.some((def) => {
             if (def.type !== "ImportBinding" || def.parent?.type !== "ImportDeclaration") {
               return false;
             }
+
             const source = def.parent.source.value;
+
             if (source === "effect/Effect") {
               if (member === "") {
                 return (
@@ -27,8 +32,10 @@ export default defineRule({
                     : def.node.imported.value) === "gen"
                 );
               }
+
               return def.node.type === "ImportNamespaceSpecifier";
             }
+
             return (
               source === "effect" &&
               def.node.type === "ImportSpecifier" &&
@@ -38,6 +45,7 @@ export default defineRule({
             );
           });
         }
+
         if (scope.upper === null) return false;
         scope = scope.upper;
       }
@@ -46,10 +54,15 @@ export default defineRule({
     const isGeneratorCall = (expression: ESTree.Expression): boolean => {
       if (expression.type !== "CallExpression") return false;
       const callee = expression.callee;
+
       if (callee.type === "Identifier") return isEffectImport(callee, "");
+
       if (callee.type !== "MemberExpression" || callee.computed) return false;
+
       if (callee.property.type !== "Identifier") return false;
+
       if (callee.property.name === "pipe") return isGeneratorCall(callee.object);
+
       return (
         callee.property.name === "gen" &&
         callee.object.type === "Identifier" &&
@@ -60,21 +73,26 @@ export default defineRule({
     const check = (node: ESTree.ArrowFunctionExpression | ESTree.Function) => {
       if (node.async || node.generator) return;
       const parent = node.parent;
+
       if (node.type !== "FunctionDeclaration") {
         if (parent.type === "MethodDefinition") {
           if (parent.kind !== "method") return;
         } else if (parent.type === "Property") {
           if (parent.kind !== "init") return;
-          const name =
-            parent.key.type === "Identifier"
-              ? parent.key.name
-              : parent.key.type === "Literal"
-                ? parent.key.value
-                : undefined;
+
+          const name = Match.value(parent.key).pipe(
+            Match.when({ type: "Identifier" }, (key) => key.name),
+            Match.when({ type: "Literal" }, (key) => key.value),
+            Match.orElse(() => undefined),
+          );
+
           const call = parent.parent.parent;
+
           if (call?.type === "CallExpression") {
             let callee = call.callee;
+
             while (callee.type === "CallExpression") callee = callee.callee;
+
             if (callee.type === "MemberExpression" && callee.property.type === "Identifier") {
               if (
                 ["catchTags", "match", "matchEffect", "matchCauseEffect"].includes(
@@ -90,15 +108,19 @@ export default defineRule({
           return;
         }
       }
+
       const body = node.body;
+
       if (body === null) return;
       let expression: ESTree.Expression | null;
+
       if (body.type === "BlockStatement") {
         if (body.body.length !== 1 || body.body[0]?.type !== "ReturnStatement") return;
         expression = body.body[0].argument;
       } else {
         expression = body;
       }
+
       if (expression === null || !isGeneratorCall(expression)) return;
       context.report({
         node,

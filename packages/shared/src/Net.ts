@@ -41,7 +41,7 @@ const closeServer = (server: NodeNet.Server) => {
   } catch {}
 };
 
-export interface NetServiceShape {
+export interface NetServiceApi {
   readonly canListenOnHost: (port: number, host: string) => Effect.Effect<boolean>;
 
   /** Like `canListenOnHost`, but only EADDRINUSE yields `false`; other bind errors fail. */
@@ -59,7 +59,7 @@ export interface NetServiceShape {
   readonly findAvailablePort: (preferred: number, host?: string) => Effect.Effect<number, NetError>;
 }
 
-export class NetService extends Context.Service<NetService, NetServiceShape>()(
+export class NetService extends Context.Service<NetService, NetServiceApi>()(
   "@t3tools/shared/Net/NetService",
 ) {}
 
@@ -80,15 +80,20 @@ export const make = () => {
 
       server.once("error", (cause) => {
         const code = isErrnoExceptionWithCode(cause) ? cause.code : "UNKNOWN";
+
         // Missing IPv6 addresses or kernel support do not mean the port is occupied.
         if (code === "EADDRNOTAVAIL" || code === "EAFNOSUPPORT") {
           settle(Effect.succeed(true));
+
           return;
         }
+
         if (code === "EADDRINUSE") {
           settle(Effect.succeed(false));
+
           return;
         }
+
         settle(Effect.fail(new NetListenError({ host, port, code, cause })));
       });
 
@@ -147,6 +152,7 @@ export const make = () => {
       hasListenerOnHost(port, "::1"),
       (ipv4, ipv6) => ipv4 || ipv6,
     );
+
     if (hasListener) {
       return false;
     }
@@ -165,9 +171,11 @@ export const make = () => {
     if (host === undefined || listensOnLoopback(host)) {
       return yield* isPortAvailableOnLoopback(port);
     }
+
     if (yield* hasListenerOnHost(port, host)) {
       return false;
     }
+
     return yield* canListenOnHost(port, host);
   });
 
@@ -188,12 +196,14 @@ export const make = () => {
 
       probe.listen(0, host, () => {
         const address = probe.address();
-        const port = typeof address === "object" && address !== null ? address.port : 0;
+        const port = address === null || Predicate.isString(address) ? 0 : address.port;
         probe.close(() => {
           if (port > 0) {
             settle(Effect.succeed(port));
+
             return;
           }
+
           settle(Effect.fail(new NetError({ message: "Failed to reserve loopback port" })));
         });
       });
@@ -214,6 +224,7 @@ export const make = () => {
         host !== undefined && (host === "" || isWildcardHost(host))
           ? normalizeHostname(host)
           : undefined;
+
       if (
         preferred > 0 &&
         (yield* isPortAvailableForHost(preferred, host)) &&
@@ -221,6 +232,7 @@ export const make = () => {
       ) {
         return preferred;
       }
+
       if (wildcardHost === undefined) {
         return yield* reserveLoopbackPort(listensOnLoopback(host) ? undefined : host);
       }
@@ -228,11 +240,13 @@ export const make = () => {
       // A wildcard bind can succeed while another address family owns the localhost port.
       for (let attempt = 0; attempt < WILDCARD_PORT_ATTEMPTS; attempt += 1) {
         const port = yield* reserveLoopbackPort(wildcardHost);
+
         if (yield* isPortAvailableOnLoopback(port)) return port;
       }
+
       return yield* new NetError({ message: "Failed to find an available wildcard port" });
     }),
-  } satisfies NetServiceShape;
+  } satisfies NetServiceApi;
 };
 
 export const layer = Layer.sync(NetService, make);

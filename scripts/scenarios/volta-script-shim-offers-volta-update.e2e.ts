@@ -28,10 +28,12 @@ const installVoltaOpenCode = Effect.gen(function* () {
   const path = yield* Path.Path;
   const voltaHome = path.join(T3_HOME, "Volta");
   const shim = path.join(voltaHome, "bin", "opencode");
+
   const executable = (file: string, text: string) =>
     fs
       .makeDirectory(path.dirname(file), { recursive: true })
       .pipe(Effect.andThen(fs.writeFileString(file, text)), Effect.andThen(fs.chmod(file, 0o755)));
+
   yield* executable(shim, VOLTA_SCRIPT_SHIM);
   yield* fs.makeDirectory(path.join(voltaHome, "tools", "image", "packages", "@opencode", "cli"), {
     recursive: true,
@@ -68,9 +70,11 @@ test(
     // Capture the settled popover, not its fade-in.
     await browser.evaluate(() => {
       const popover = document.querySelector('[role="dialog"][aria-label="Update available"]');
+
       for (const animation of popover?.getAnimations({ subtree: true }) ?? []) {
         if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
       }
+
       return null;
     });
     await app.screenshot("update-details");

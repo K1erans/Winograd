@@ -52,16 +52,19 @@ vi.mock("../components/settings/settingsLayout", () => ({
 }));
 
 vi.mock("../state/environments", () => ({ usePrimaryEnvironment: () => null }));
+
 vi.mock("../state/session", () => ({
   readEnvironmentScope: () => true,
   useEnvironmentScope: () => true,
 }));
+
 vi.mock("../state/server", () => ({
   serverEnvironment: {
     resourceTelemetry: monitor.telemetry,
     resourceTelemetryHistory: monitor.history,
   },
 }));
+
 vi.mock("../state/use-atom-command", () => ({ useAtomCommand: () => monitor.retry }));
 
 import { ResourceTelemetryDiagnostics } from "../components/settings/ResourceTelemetryDiagnostics";
@@ -78,6 +81,7 @@ function setup({ retryFails = false, holdRetry = false } = {}) {
   // GTProvider leaves its locale in a cookie; this sets it back to English.
   initializeI18n(() => {});
   const readAt = DateTime.makeUnsafe(0);
+
   const aggregate = {
     processCount: 0,
     currentCpuPercent: 0,
@@ -91,11 +95,13 @@ function setup({ retryFails = false, holdRetry = false } = {}) {
     processStarts: 0,
     processExits: 0,
   };
+
   const source = {
     status: "healthy" as const,
     lastSampleAt: Option.some(readAt),
     lastError: Option.none<string>(),
   };
+
   const snapshot: ResourceTelemetrySnapshot = {
     readAt,
     sampleIntervalMs: 1000,
@@ -127,6 +133,7 @@ function setup({ retryFails = false, holdRetry = false } = {}) {
       inaccessibleProcessCount: 0,
     },
   };
+
   const history: ResourceTelemetryHistory = {
     readAt,
     windowMs: 900000,
@@ -137,7 +144,9 @@ function setup({ retryFails = false, holdRetry = false } = {}) {
     topProcesses: [],
     health: snapshot.health,
   };
+
   let running = false;
+
   const telemetryQueries = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make(
       Effect.suspend(() =>
@@ -145,36 +154,45 @@ function setup({ retryFails = false, holdRetry = false } = {}) {
       ),
     ).pipe(Atom.keepAlive),
   );
+
   monitor.telemetry.mockReset();
   monitor.telemetry.mockImplementation(({ environmentId }) => telemetryQueries(environmentId));
   const historyReads = vi.fn<(key: string) => void>();
+
   const historyQueries = Atom.family((key: string) =>
     Atom.make(
       Effect.suspend(() => {
         historyReads(key);
+
         return running
           ? Effect.succeed(history)
           : Effect.fail(new MonitorError({ message: historyError }));
       }),
     ).pipe(Atom.keepAlive),
   );
+
   monitor.history.mockReset();
   monitor.history.mockImplementation(({ environmentId, input }) =>
     historyQueries(`${environmentId}:${input.windowMs}`),
   );
   let releaseRetry = () => {};
+
   const retryRelease = new Promise<void>((resolve) => {
     releaseRetry = resolve;
   });
+
   monitor.retry.mockReset();
   monitor.retry.mockImplementation(async () => {
     if (holdRetry) await retryRelease;
+
     if (retryFails)
       return AsyncResult.failure(Cause.fail(new MonitorError({ message: "Restart failed." })));
     running = true;
+
     return AsyncResult.success({ accepted: true, snapshot });
   });
   const registry = AtomRegistry.make();
+
   return {
     registry,
     snapshot,
@@ -188,11 +206,13 @@ function setup({ retryFails = false, holdRetry = false } = {}) {
 describe("resource monitor retry", () => {
   it("clears the settings and history errors after a successful retry without remounting", async () => {
     using fixture = setup();
+
     await using screen = await render(
       <RegistryContext.Provider value={fixture.registry}>
         <ResourceTelemetryDiagnostics environmentId={environmentId} />
       </RegistryContext.Provider>,
     );
+
     await expect.element(screen.getByText(startError, { exact: true })).toBeVisible();
     await expect.element(screen.getByText(historyError, { exact: true })).toBeVisible();
 
@@ -210,16 +230,19 @@ describe("resource monitor retry", () => {
     "refreshes the changed history window only in the retry environment (switch environment: %s)",
     async (switchEnvironment) => {
       using fixture = setup({ holdRetry: true });
+
       const view = (selectedEnvironment: EnvironmentId) => (
         <RegistryContext.Provider value={fixture.registry}>
           <ResourceTelemetryDiagnostics environmentId={selectedEnvironment} />
         </RegistryContext.Provider>
       );
+
       await using screen = await render(view(environmentId));
       await expect.element(screen.getByText(historyError, { exact: true })).toBeVisible();
       await screen.getByRole("button", { name: "Retry monitor" }).click();
       await expect.element(screen.getByRole("button", { name: "Retry monitor" })).toBeDisabled();
       const selectedEnvironment = switchEnvironment ? EnvironmentId.make("other") : environmentId;
+
       if (switchEnvironment) await screen.rerender(view(selectedEnvironment));
       await screen.getByRole("button", { name: "5m", exact: true }).click();
       await expect.element(screen.getByText(historyError, { exact: true })).toBeVisible();
@@ -246,6 +269,7 @@ describe("resource monitor retry", () => {
           .element(screen.getByText(historyError, { exact: true }))
           .not.toBeInTheDocument();
       }
+
       expect(fixture.registry.get(fixture.historyQueries(`${environmentId}:900000`))._tag).toBe(
         "Success",
       );
@@ -255,11 +279,13 @@ describe("resource monitor retry", () => {
 
   it("keeps the failed monitor and history errors visible when retry fails", async () => {
     using fixture = setup({ retryFails: true });
+
     await using screen = await render(
       <RegistryContext.Provider value={fixture.registry}>
         <ResourceTelemetryDiagnostics environmentId={environmentId} />
       </RegistryContext.Provider>,
     );
+
     await expect.element(screen.getByText(startError, { exact: true })).toBeVisible();
     await expect.element(screen.getByText(historyError, { exact: true })).toBeVisible();
 
@@ -273,9 +299,11 @@ describe("resource monitor retry", () => {
 
   it("stops showing refresh as pending after the first live snapshot arrives", async () => {
     using fixture = setup();
+
     const liveTelemetry = Atom.make<
       AsyncResult.AsyncResult<ResourceTelemetrySnapshot, MonitorError>
     >(AsyncResult.initial(true)).pipe(Atom.keepAlive);
+
     monitor.telemetry.mockImplementation(() => liveTelemetry);
 
     await using screen = await render(
@@ -283,6 +311,7 @@ describe("resource monitor retry", () => {
         <ResourceTelemetryDiagnostics environmentId={environmentId} />
       </RegistryContext.Provider>,
     );
+
     const refreshButton = screen.getByRole("button", { name: "Refresh resource telemetry" });
     await expect.element(refreshButton).toBeDisabled();
 
@@ -297,11 +326,13 @@ describe("resource monitor retry", () => {
 
   it("stops showing refresh as pending after a live subscription error", async () => {
     using fixture = setup();
+
     const liveTelemetry = Atom.make<
       AsyncResult.AsyncResult<ResourceTelemetrySnapshot, MonitorError>
     >(AsyncResult.waiting(AsyncResult.fail(new MonitorError({ message: startError })))).pipe(
       Atom.keepAlive,
     );
+
     monitor.telemetry.mockImplementation(() => liveTelemetry);
 
     await using screen = await render(
@@ -309,6 +340,7 @@ describe("resource monitor retry", () => {
         <ResourceTelemetryDiagnostics environmentId={environmentId} />
       </RegistryContext.Provider>,
     );
+
     await expect.element(screen.getByText(startError, { exact: true })).toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "Refresh resource telemetry" }))
@@ -324,6 +356,7 @@ it.each([
   async (processStarts, processExits, detail) => {
     using fixture = setup();
     const { groups } = fixture.snapshot;
+
     const liveTelemetry = Atom.make<
       AsyncResult.AsyncResult<ResourceTelemetrySnapshot, MonitorError>
     >(
@@ -332,6 +365,7 @@ it.each([
         groups: { ...groups, allT3: { ...groups.allT3, processStarts, processExits } },
       }),
     ).pipe(Atom.keepAlive);
+
     monitor.telemetry.mockImplementation(() => liveTelemetry);
 
     await using screen = await render(
@@ -339,6 +373,7 @@ it.each([
         <ResourceTelemetryDiagnostics environmentId={environmentId} />
       </RegistryContext.Provider>,
     );
+
     const processDetail = screen.getByText(/^\d+ starts? · \d+ exits?$/);
     await expect.element(processDetail).toBeVisible();
     expect(processDetail.element().textContent).toBe(detail);
@@ -348,6 +383,7 @@ it.each([
 it("shows process counts, I/O totals and the process scan in German", async () => {
   using fixture = setup();
   const { groups, health } = fixture.snapshot;
+
   const liveTelemetry = Atom.make<AsyncResult.AsyncResult<ResourceTelemetrySnapshot, MonitorError>>(
     AsyncResult.success({
       ...fixture.snapshot,
@@ -360,6 +396,7 @@ it("shows process counts, I/O totals and the process scan in German", async () =
       health: { ...health, scannedProcessCount: 40, retainedProcessCount: 12 },
     }),
   ).pipe(Atom.keepAlive);
+
   monitor.telemetry.mockImplementation(() => liveTelemetry);
   const translations = await getTranslationsSnapshot("de");
 
@@ -370,6 +407,7 @@ it("shows process counts, I/O totals and the process scan in German", async () =
       </RegistryContext.Provider>
     </GTProvider>,
   );
+
   await expect.element(screen.getByText("3 Prozesse", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("1 Prozess", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("512 B beobachtet", { exact: true })).toBeVisible();

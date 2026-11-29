@@ -9,28 +9,51 @@ const isoMillis = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 /** Muse's account-wide report as Limits windows, with its tier as the plan. */
 export function museUsageToLimits(usage: MuseSubscriptionUsage): ProviderUsageLimitsReport {
   const tier = usage.tier.trim();
-  return {
-    checkedAt: isoMillis(usage.observedAtMs),
-    windows: [
-      {
-        id: "session",
-        kind: "session",
-        label: "Session",
-        usedPercent: clampPercent(usage.window.usedPercent),
-        resetsAt: isoMillis(usage.window.resetsAtMs),
-        windowDurationMins: usage.window.windowDurationMins,
-      },
-      {
-        id: "weekly",
-        kind: "weekly",
-        label: "Weekly",
-        usedPercent: clampPercent(usage.weekly.usedPercent),
-        resetsAt: isoMillis(usage.weekly.resetsAtMs),
-        windowDurationMins: 7 * 24 * 60,
-      },
-    ],
-    ...(tier ? { authLabel: tier } : {}),
-  };
+
+  return tier
+    ? {
+        checkedAt: isoMillis(usage.observedAtMs),
+        windows: [
+          {
+            id: "session",
+            kind: "session",
+            label: "Session",
+            usedPercent: clampPercent(usage.window.usedPercent),
+            resetsAt: isoMillis(usage.window.resetsAtMs),
+            windowDurationMins: usage.window.windowDurationMins,
+          },
+          {
+            id: "weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: clampPercent(usage.weekly.usedPercent),
+            resetsAt: isoMillis(usage.weekly.resetsAtMs),
+            windowDurationMins: 7 * 24 * 60,
+          },
+        ],
+        authLabel: tier,
+      }
+    : {
+        checkedAt: isoMillis(usage.observedAtMs),
+        windows: [
+          {
+            id: "session",
+            kind: "session",
+            label: "Session",
+            usedPercent: clampPercent(usage.window.usedPercent),
+            resetsAt: isoMillis(usage.window.resetsAtMs),
+            windowDurationMins: usage.window.windowDurationMins,
+          },
+          {
+            id: "weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: clampPercent(usage.weekly.usedPercent),
+            resetsAt: isoMillis(usage.weekly.resetsAtMs),
+            windowDurationMins: 7 * 24 * 60,
+          },
+        ],
+      };
 }
 
 /** Credential proxies may omit error.quota from 429 refusals; inspect text too. */
@@ -51,6 +74,7 @@ export function museUsageLimitResetAt(
   },
 ): string | null {
   const named = refusal?.message?.match(NAMED_RESET)?.[1];
+
   const resets = [
     ...[usage?.window, usage?.weekly].map((window) =>
       window && window.usedPercent >= 100 ? window.resetsAtMs : undefined,
@@ -61,5 +85,6 @@ export function museUsageLimitResetAt(
     (ms): ms is number =>
       ms !== undefined && Number.isFinite(ms) && ms > nowMs && ms <= LATEST_DATE_MS,
   );
+
   return resets.length > 0 ? isoMillis(Math.max(...resets)) : null;
 }

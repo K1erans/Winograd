@@ -31,6 +31,7 @@ describe("cursorAccountCache", () => {
       fetchedAtMs: 10 * DAY_MS,
       records: [record(5 * DAY_MS)],
     };
+
     assert.isTrue(isCursorCacheFresh(cache, 10 * DAY_MS, 0));
     const narrow = { ...cache, sinceMs: DAY_MS };
     assert.isFalse(isCursorCacheFresh(narrow, 10 * DAY_MS, 0));
@@ -54,6 +55,7 @@ describe("cursorAccountCache", () => {
       nowMs,
       10 * DAY_MS,
     );
+
     assert.deepStrictEqual(
       merged.records.map((entry) => entry.timestampMs),
       [50 * DAY_MS],
@@ -72,10 +74,12 @@ describe("cursorAccountCache", () => {
       fetchedAtMs: 10 * DAY_MS,
       records: [record(DAY_MS), record(10 * DAY_MS)],
     };
+
     const range = cursorFetchRange(cache, 0, 11 * DAY_MS);
     assert.isFalse(
       mergeCursorFetch(cache, "a", range, [record(10 * DAY_MS)], 11 * DAY_MS, 0).changed,
     );
+
     const pruned = mergeCursorFetch(
       cache,
       "a",
@@ -84,6 +88,7 @@ describe("cursorAccountCache", () => {
       11 * DAY_MS,
       2 * DAY_MS,
     );
+
     assert.isTrue(pruned.changed);
     assert.deepStrictEqual(pruned.cache.records, [record(10 * DAY_MS)]);
     assert.isTrue(

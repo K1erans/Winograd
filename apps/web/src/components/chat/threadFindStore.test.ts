@@ -23,6 +23,7 @@ function setup() {
   closeThreadFind();
   const navigate = vi.fn();
   const readPosition = vi.fn(() => ({ entryId: "entry-9", occurrence: 1 }));
+
   return { navigate, readPosition, timeline: { threadKey, navigate, readPosition } };
 }
 

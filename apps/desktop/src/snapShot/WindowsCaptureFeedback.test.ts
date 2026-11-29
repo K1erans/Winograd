@@ -1,7 +1,7 @@
-import type * as Electron from "electron";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const switches = vi.hoisted(() => new Set<string>());
+
 vi.mock("electron", () => ({
   app: {
     commandLine: {
@@ -17,7 +17,7 @@ import { showWindowsCaptureOverlay } from "./WindowsCaptureFeedback.ts";
 const animationSwitch = "wm-window-animations-disabled";
 
 function overlay(showInactive: () => void) {
-  return { showInactive } as Electron.BaseWindow;
+  return { showInactive };
 }
 
 beforeEach(() => {

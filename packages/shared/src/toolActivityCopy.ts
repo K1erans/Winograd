@@ -11,6 +11,7 @@ export function dynamicToolTitle(
   resolve: MFunctionType = mFallback,
 ): string | undefined {
   const title = describeDynamicToolTitle(toolName, input, retainedTitle);
+
   switch (title?.kind) {
     case undefined:
       return undefined;
@@ -31,11 +32,17 @@ export function formatSearchToolLabel(
   resolve: MFunctionType = mFallback,
 ): string | undefined {
   const { query, glob, target } = searchToolLabelParts(data);
+
   if (query && target) return resolve(msg("Searched {query} in {target}", { query, target }));
+
   if (glob && target) return resolve(msg("Searched files {glob} in {target}", { glob, target }));
+
   if (glob) return resolve(msg("Searched files {glob}", { glob }));
+
   if (query) return resolve(msg("Searched {query}", { query }));
+
   if (target) return resolve(msg("Searched in {target}", { target }));
+
   return undefined;
 }
 
@@ -46,11 +53,13 @@ export function formatReadToolLabel(
   resolve: MFunctionType = mFallback,
 ): string {
   const trimmed = path.trim();
+
   if (!trimmed) {
     return extraCount > 0
       ? resolve(msg("Read file +{count} more", { count: extraCount }))
       : resolve(msg("Read file"));
   }
+
   return extraCount > 0
     ? resolve(msg("Read {path} +{count} more", { path: trimmed, count: extraCount }))
     : resolve(msg("Read {path}", { path: trimmed }));

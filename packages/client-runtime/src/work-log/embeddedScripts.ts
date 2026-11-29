@@ -7,6 +7,8 @@ import {
   type Word,
   type WordPart,
 } from "unbash";
+import { Predicate } from "effect";
+import type * as Types from "effect/Types";
 
 /** starts[i]..ends[i] spans the original spelling of text[i], including escapes. */
 export interface EmbeddedScript {
@@ -86,125 +88,138 @@ const SQL_SHELL = {
   repeatable: true,
 } satisfies Omit<Interpreter, "inline">;
 
-const INTERPRETERS: Record<string, Interpreter> = {
-  sh: SHELL,
-  bash: SHELL,
-  zsh: SHELL,
-  dash: SHELL,
-  ash: SHELL,
-  ksh: SHELL,
-  fish: { language: "fish", inline: flagIn("-c", "--command"), stdin: "without-script-file" },
-  node: {
-    language: "javascript",
-    inline: flagIn("-e", "--eval", "-p", "--print", "-pe"),
-    valueOptions: new Set([
-      "-r",
-      "--require",
-      "--import",
-      "--loader",
-      "-C",
-      "--conditions",
-      "--input-type",
-      "--env-file",
-      "--env-file-if-exists",
-      "--experimental-loader",
-    ]),
-    stdin: "without-script-file",
-  },
-  bun: { language: "typescript", inline: flagIn("-e", "--eval", "-p", "--print"), stdin: "never" },
-  deno: {
-    language: "typescript",
-    inline: () => false,
-    // `--env-file` takes its optional path only as `--env-file=path`.
-    valueOptions: new Set(["-c", "--config", "--import-map", "--ext"]),
-    stdin: "never",
-    subcommand: "eval",
-  },
-  ruby: {
-    language: "ruby",
-    // Bundles like -ne and -lane; -i, -I, -r and -C take a value, so an e after them is that value.
-    inline: (flag) => /^-[acdlnpsvwyW]*e$/u.test(flag),
-    valueOptions: new Set(["-r", "-I", "-C"]),
-    stdin: "without-script-file",
-  },
-  perl: {
-    language: "perl",
-    // Bundles like -pe and -0777ne; in -pie or -Me the e is the value of -i or -M.
-    inline: (flag) => /^-[0-7acdfglnpsStTuUwWX]*[eE]$/u.test(flag),
-    // -M and -m take their module only attached (`-Mstrict`).
-    valueOptions: new Set(["-I"]),
-    stdin: "without-script-file",
-  },
-  osascript: {
-    language: "applescript",
-    inline: flagIn("-e"),
-    valueOptions: new Set(["-l", "-s"]),
-    stdin: "without-script-file",
-  },
-  pwsh: {
-    language: "powershell",
-    inline: flagIn("-c", "-command"),
-    valueOptions: new Set(["-executionpolicy", "-workingdirectory", "-windowstyle"]),
-    scriptFileOptions: new Set(["-f", "-file", "-encodedcommand"]),
-    stdin: "never",
-    ignoreCase: true,
-  },
-  psql: {
-    ...SQL_SHELL,
-    inline: flagIn("-c", "--command"),
-    scriptFileOptions: new Set(["-f", "--file"]),
-  },
-  mysql: { ...SQL_SHELL, inline: flagIn("-e", "--execute") },
-  sqlite3: { ...SQL_SHELL, inline: flagIn("-cmd"), positionalScript: 1 },
-  duckdb: {
-    ...SQL_SHELL,
-    inline: flagIn("-c", "-cmd"),
-    scriptFileOptions: new Set(["-f"]),
-    positionalScript: 1,
-  },
-};
-INTERPRETERS.powershell = INTERPRETERS.pwsh!;
-INTERPRETERS.mariadb = INTERPRETERS.mysql!;
+const INTERPRETERS = new Map<string, Interpreter>(
+  Object.entries({
+    sh: SHELL,
+    bash: SHELL,
+    zsh: SHELL,
+    dash: SHELL,
+    ash: SHELL,
+    ksh: SHELL,
+    fish: { language: "fish", inline: flagIn("-c", "--command"), stdin: "without-script-file" },
+    node: {
+      language: "javascript",
+      inline: flagIn("-e", "--eval", "-p", "--print", "-pe"),
+      valueOptions: new Set([
+        "-r",
+        "--require",
+        "--import",
+        "--loader",
+        "-C",
+        "--conditions",
+        "--input-type",
+        "--env-file",
+        "--env-file-if-exists",
+        "--experimental-loader",
+      ]),
+      stdin: "without-script-file",
+    },
+    bun: {
+      language: "typescript",
+      inline: flagIn("-e", "--eval", "-p", "--print"),
+      stdin: "never",
+    },
+    deno: {
+      language: "typescript",
+      inline: () => false,
+      // `--env-file` takes its optional path only as `--env-file=path`.
+      valueOptions: new Set(["-c", "--config", "--import-map", "--ext"]),
+      stdin: "never",
+      subcommand: "eval",
+    },
+    ruby: {
+      language: "ruby",
+      // Bundles like -ne and -lane; -i, -I, -r and -C take a value, so an e after them is that value.
+      inline: (flag) => /^-[acdlnpsvwyW]*e$/u.test(flag),
+      valueOptions: new Set(["-r", "-I", "-C"]),
+      stdin: "without-script-file",
+    },
+    perl: {
+      language: "perl",
+      // Bundles like -pe and -0777ne; in -pie or -Me the e is the value of -i or -M.
+      inline: (flag) => /^-[0-7acdfglnpsStTuUwWX]*[eE]$/u.test(flag),
+      // -M and -m take their module only attached (`-Mstrict`).
+      valueOptions: new Set(["-I"]),
+      stdin: "without-script-file",
+    },
+    osascript: {
+      language: "applescript",
+      inline: flagIn("-e"),
+      valueOptions: new Set(["-l", "-s"]),
+      stdin: "without-script-file",
+    },
+    pwsh: {
+      language: "powershell",
+      inline: flagIn("-c", "-command"),
+      valueOptions: new Set(["-executionpolicy", "-workingdirectory", "-windowstyle"]),
+      scriptFileOptions: new Set(["-f", "-file", "-encodedcommand"]),
+      stdin: "never",
+      ignoreCase: true,
+    },
+    psql: {
+      ...SQL_SHELL,
+      inline: flagIn("-c", "--command"),
+      scriptFileOptions: new Set(["-f", "--file"]),
+    },
+    mysql: { ...SQL_SHELL, inline: flagIn("-e", "--execute") },
+    sqlite3: { ...SQL_SHELL, inline: flagIn("-cmd"), positionalScript: 1 },
+    duckdb: {
+      ...SQL_SHELL,
+      inline: flagIn("-c", "-cmd"),
+      scriptFileOptions: new Set(["-f"]),
+      positionalScript: 1,
+    },
+  }),
+);
 
-const PROGRAM_WRAPPERS: Record<string, ReadonlySet<string>> = {
-  env: new Set(["-u", "--unset", "-C", "--chdir"]),
-  sudo: new Set(["-u", "--user", "-g", "--group", "-C", "-D", "--chdir"]),
-  nice: new Set(["-n", "--adjustment"]),
-  nohup: new Set(),
-  exec: new Set(["-a"]),
-  command: new Set(),
-  builtin: new Set(),
-};
+INTERPRETERS.set("powershell", INTERPRETERS.get("pwsh")!);
 
-const DELIMITER_LANGUAGES: Record<string, string> = {
-  py: "python",
-  python: "python",
-  js: "javascript",
-  javascript: "javascript",
-  ts: "typescript",
-  typescript: "typescript",
-  sql: "sql",
-  json: "json",
-  yaml: "yaml",
-  yml: "yaml",
-  toml: "toml",
-  sh: "shellscript",
-  bash: "shellscript",
-  shell: "shellscript",
-  rb: "ruby",
-  ruby: "ruby",
-  html: "html",
-  css: "css",
-  md: "markdown",
-  markdown: "markdown",
-  xml: "xml",
-  diff: "diff",
-  patch: "diff",
-};
+INTERPRETERS.set("mariadb", INTERPRETERS.get("mysql")!);
+
+const PROGRAM_WRAPPERS = new Map<string, ReadonlySet<string>>(
+  Object.entries({
+    env: new Set(["-u", "--unset", "-C", "--chdir"]),
+    sudo: new Set(["-u", "--user", "-g", "--group", "-C", "-D", "--chdir"]),
+    nice: new Set(["-n", "--adjustment"]),
+    nohup: new Set(),
+    exec: new Set(["-a"]),
+    command: new Set(),
+    builtin: new Set(),
+  }),
+);
+
+const DELIMITER_LANGUAGES = new Map<string, string>(
+  Object.entries({
+    py: "python",
+    python: "python",
+    js: "javascript",
+    javascript: "javascript",
+    ts: "typescript",
+    typescript: "typescript",
+    sql: "sql",
+    json: "json",
+    yaml: "yaml",
+    yml: "yaml",
+    toml: "toml",
+    sh: "shellscript",
+    bash: "shellscript",
+    shell: "shellscript",
+    rb: "ruby",
+    ruby: "ruby",
+    html: "html",
+    css: "css",
+    md: "markdown",
+    markdown: "markdown",
+    xml: "xml",
+    diff: "diff",
+    patch: "diff",
+  }),
+);
 
 /** Returns nothing for commands that do not parse cleanly. */
 export function embeddedScripts(command: string): EmbeddedScript[] {
   const identity = Array.from({ length: command.length }, (_, index) => index);
+
   return scriptsIn(
     { text: command, starts: identity, ends: identity.map((index) => index + 1) },
     0,
@@ -213,28 +228,33 @@ export function embeddedScripts(command: string): EmbeddedScript[] {
 
 function scriptsIn(source: MappedText, depth: number): EmbeddedScript[] {
   const script = parse(source.text);
+
   if (script.errors?.length) return [];
   const found: EmbeddedScript[] = [];
   forEachCommand(script.commands, (command) => {
     for (const { language, mapped } of commandScripts(command, source.text)) {
       if (mapped.text.trim() === "") continue;
+
       const embedded: EmbeddedScript = {
         language,
         text: mapped.text,
         starts: mapped.starts.map((start) => source.starts[start]!),
         ends: mapped.ends.map((end) => source.ends[end - 1]!),
       };
+
       found.push(embedded);
+
       if (language === "shellscript" && depth + 1 < MAX_DEPTH) {
         found.push(...scriptsIn(embedded, depth + 1));
       }
     }
   });
+
   return found;
 }
 
 function isNode(value: unknown): value is { readonly type: string } {
-  return typeof value === "object" && value !== null && "type" in value;
+  return Predicate.isObjectOrArray(value) && "type" in value;
 }
 
 function forEachCommand(
@@ -244,53 +264,70 @@ function forEachCommand(
 ): void {
   if (Array.isArray(node)) {
     for (const child of node) forEachCommand(child, visit, seen);
+
     return;
   }
+
   if (!isNode(node) || seen.has(node)) return;
   seen.add(node);
+
   switch (node.type) {
     case "Command":
+      // SAFETY: the shell parser gives every node of type "Command" the Command structure.
       visit(node as Command);
       break;
     case "CommandExpansion":
     case "ProcessSubstitution": {
+      // SAFETY: both node types carry the parsed `script` of a command expansion.
       const { script } = node as Extract<WordPart, { type: "CommandExpansion" }>;
+
       if (script && !script.errors?.length && script.source === undefined) {
         forEachCommand(script.commands, visit, seen);
       }
+
       return;
     }
   }
+
   // Word parts are lazy getters, which Object.values skips.
   if ("parts" in node) forEachCommand(node.parts, visit, seen);
+
   for (const value of Object.values(node)) {
-    if (typeof value === "object") forEachCommand(value, visit, seen);
+    if (Predicate.isObjectOrArray(value)) forEachCommand(value, visit, seen);
   }
 }
 
 function programName(word: Word): string {
   // Bash reads `C:\Python312\python.exe` unquoted as escapes; Windows meant a path.
   const path = /\\/u.test(word.text) ? word.text.replace(/^["']|["']$/gu, "") : word.value;
+
   return (path.split(/[\\/]/u).at(-1) ?? "").toLowerCase().replace(/\.exe$/u, "");
 }
 
 function interpreterFor(name: string): Interpreter | undefined {
   if (/^python(?:\d+(?:\.\d+)?)?$|^pypy3?$|^py$/u.test(name)) return PYTHON;
-  return Object.hasOwn(INTERPRETERS, name) ? INTERPRETERS[name] : undefined;
+
+  return INTERPRETERS.get(name);
 }
 
 function programIndex(words: ReadonlyArray<Word>): number {
   let index = 0;
+
   while (index < words.length) {
     const name = programName(words[index]!);
-    if (!Object.hasOwn(PROGRAM_WRAPPERS, name)) return index;
-    const valueOptions = PROGRAM_WRAPPERS[name]!;
+
+    const valueOptions = PROGRAM_WRAPPERS.get(name);
+
+    if (valueOptions === undefined) return index;
     index += 1;
     let optionsEnded = false;
+
     while (index < words.length) {
       const value = words[index]!.value;
       const isOption = !optionsEnded && value.startsWith("-");
+
       if (isOption && value === "--") optionsEnded = true;
+
       // `env -- FOO=1 cmd` still takes assignments after the options end.
       if (isOption || /^[A-Za-z_]\w*=/u.test(value)) {
         index += isOption && valueOptions.has(value) ? 2 : 1;
@@ -299,6 +336,7 @@ function programIndex(words: ReadonlyArray<Word>): number {
       }
     }
   }
+
   return index;
 }
 
@@ -310,6 +348,7 @@ function commandScripts(
   const words = [command.name, ...command.args.filter((arg): arg is Word => arg.type === "Word")];
   const index = programIndex(words);
   const program = words[index];
+
   if (!program) return [];
   const name = programName(program);
   const interpreter = interpreterFor(name);
@@ -317,32 +356,42 @@ function commandScripts(
   const scripts: Array<{ language: string; mapped: MappedText }> = [];
 
   let readsStdinScript = false;
+
   if (interpreter) {
     const found = interpreterArgs(interpreter, args);
+
     for (const script of found.scripts) {
       const mapped = wordText(script.word, source);
+
       if (!mapped) continue;
       const start = script.inValue ? mapped.text.indexOf("=") + 1 : 0;
       scripts.push({ language: interpreter.language, mapped: sliceMapped(mapped, start) });
     }
+
     readsStdinScript =
       interpreter.stdin !== "never" && found.scripts.length === 0 && !found.scriptFromFile;
   }
 
   const stdinLanguage = readsStdinScript ? interpreter?.language : undefined;
   const writtenLanguage = writtenFileLanguage(name, command, args);
+
   for (const redirect of command.redirects) {
     const toStdin = isDescriptor(redirect.descriptor, 0);
+
     if (redirect.type === "HereString" && toStdin && stdinLanguage && redirect.target) {
       const mapped = wordText(redirect.target, source);
+
       if (mapped) scripts.push({ language: stdinLanguage, mapped });
     }
+
     if (redirect.type === "HereDoc") {
       const language =
         (toStdin ? (stdinLanguage ?? writtenLanguage) : undefined) ?? delimiterLanguage(redirect);
+
       if (language) scripts.push({ language, mapped: hereDocText(redirect, source) });
     }
   }
+
   return scripts;
 }
 
@@ -357,46 +406,58 @@ interface ScriptArgument {
   readonly inValue: boolean;
 }
 
-function interpreterArgs(
-  interpreter: Interpreter,
-  args: ReadonlyArray<Word>,
-): { scripts: ScriptArgument[]; scriptFromFile: boolean } {
+interface InterpreterArgs {
+  scripts: ScriptArgument[];
+  scriptFromFile: boolean;
+}
+
+function interpreterArgs(interpreter: Interpreter, args: ReadonlyArray<Word>): InterpreterArgs {
   const positionals: Word[] = [];
   const scripts: ScriptArgument[] = [];
   const whole = (word: Word): ScriptArgument => ({ word, inValue: false });
   let optionsEnded = false;
   let scriptFromFile = false;
+
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
     const flag = interpreter.ignoreCase ? arg.value.toLowerCase() : arg.value;
+
     if (!optionsEnded && flag === "--") {
       optionsEnded = true;
       continue;
     }
+
     if (
       !optionsEnded &&
       (flag.startsWith("-") || (interpreter === SHELL && flag.startsWith("+"))) &&
       flag !== "-"
     ) {
       const [name = flag, value] = flag.startsWith("--") ? flag.split(/=(.*)/su) : [flag];
+
       if (interpreter.scriptFileOptions?.has(name)) {
         if (!interpreter.repeatable) return { scripts, scriptFromFile: true };
         // SQL shells run `-f` files and `-c` statements alike, in order.
         scriptFromFile = true;
+
         if (value === undefined) index += 1;
         continue;
       }
+
       if (interpreter.inline(name)) {
         // Only POSIX shells skip a `--` after `-c`, and they never read a missing `-c` script from stdin.
         const next =
           args[index + (interpreter === SHELL && args[index + 1]?.value === "--" ? 2 : 1)];
+
         if (value !== undefined) scripts.push({ word: arg, inValue: true });
         else if (next) scripts.push(whole(next));
         else if (interpreter === SHELL) scriptFromFile = true;
+
         if (!interpreter.repeatable) return { scripts, scriptFromFile };
+
         if (value === undefined) index += 1;
         continue;
       }
+
       if (
         value === undefined &&
         (interpreter.valueOptions?.has(flag) ||
@@ -404,27 +465,35 @@ function interpreterArgs(
       ) {
         index += 1;
       }
+
       continue;
     }
+
     positionals.push(arg);
+
     if (interpreter.stdin === "without-script-file" && !interpreter.subcommand) break;
   }
 
   if (interpreter.subcommand) {
     if (positionals[0]?.value !== interpreter.subcommand) return { scripts, scriptFromFile: true };
+
     return { scripts: positionals.slice(1, 2).map(whole), scriptFromFile: false };
   }
+
   if (interpreter.positionalScript !== undefined) {
     scripts.push(...positionals.slice(interpreter.positionalScript).map(whole));
   }
+
   // SQL shells take databases as positional arguments, not script files.
   if (interpreter.stdin === "always") return { scripts, scriptFromFile };
   const first = positionals[0];
+
   return { scripts, scriptFromFile: first !== undefined && first.value !== "-" };
 }
 
 function sliceMapped(mapped: MappedText, start: number): MappedText {
   if (start === 0) return mapped;
+
   return {
     text: mapped.text.slice(start),
     starts: mapped.starts.slice(start),
@@ -438,6 +507,7 @@ function writtenFileLanguage(
   args: ReadonlyArray<Word>,
 ): string | undefined {
   let path: string | undefined;
+
   if (name === "cat") {
     for (const redirect of command.redirects) {
       if (
@@ -451,19 +521,23 @@ function writtenFileLanguage(
   } else if (name === "tee") {
     path = args.find((arg) => !arg.value.startsWith("-"))?.value;
   }
+
   if (!path) return undefined;
   const language = getFiletypeFromFileName(path);
+
   return language === "text" ? undefined : language;
 }
 
 function delimiterLanguage(hereDoc: HereDoc): string | undefined {
   const name = hereDoc.delimiter?.value.toLowerCase();
-  return name && Object.hasOwn(DELIMITER_LANGUAGES, name) ? DELIMITER_LANGUAGES[name] : undefined;
+
+  return name ? DELIMITER_LANGUAGES.get(name) : undefined;
 }
 
 function hereDocText(hereDoc: HereDoc, source: string): MappedText {
   const { pos, end } = hereDoc.body;
   const starts = Array.from({ length: end - pos }, (_, index) => pos + index);
+
   return {
     text: source.slice(pos, end),
     starts,
@@ -474,9 +548,11 @@ function hereDocText(hereDoc: HereDoc, source: string): MappedText {
 // Preserve literal expansions; return undefined for unmappable spellings.
 function wordText(word: Word, source: string): MappedText | undefined {
   const builder = new MappedTextBuilder();
+
   const parts: ReadonlyArray<WordPart> = word.parts ?? [
     { type: "Literal", pos: word.pos, end: word.end, text: word.text, value: word.value },
   ];
+
   for (const part of parts) {
     switch (part.type) {
       case "Literal":
@@ -490,6 +566,7 @@ function wordText(word: Word, source: string): MappedText | undefined {
         for (const child of part.parts) {
           if (!builder.addDoubleQuotedChild(child)) return undefined;
         }
+
         break;
       case "AnsiCQuoted":
         // $'…' escapes such as \x41 do not map character for character.
@@ -500,6 +577,7 @@ function wordText(word: Word, source: string): MappedText | undefined {
         builder.addRaw(source.slice(part.pos, part.end), part.pos);
     }
   }
+
   return builder.build();
 }
 
@@ -515,14 +593,17 @@ class MappedTextBuilder {
   addDoubleQuotedChild(child: DoubleQuotedChild): boolean {
     if (child.type === "Literal") return this.addEscaped(child, true);
     this.addRaw(child.text, child.pos);
+
     return true;
   }
 
   addEscaped(literal: { pos: number; text: string; value: string }, doubleQuoted: boolean) {
     const before = this.text.length;
     const { text, pos } = literal;
+
     for (let index = 0; index < text.length; index += 1) {
       const next = text[index + 1];
+
       if (
         text[index] === "\\" &&
         next !== undefined &&
@@ -535,6 +616,7 @@ class MappedTextBuilder {
         this.push(text[index]!, pos + index, 1);
       }
     }
+
     return this.text.slice(before) === literal.value;
   }
 
@@ -557,22 +639,27 @@ export function withEmbeddedScripts(
 ): TokenLines {
   if (embedded.length === 0) return lines;
   const styles = Array.from<SyntaxToken | undefined>({ length: code.length });
+
   for (const token of lines.flat()) {
     styles.fill(token, token.offset, token.offset + token.content.length);
   }
+
   for (const script of embedded) {
     let scriptLines: TokenLines;
+
     try {
       scriptLines = tokenize(script.text, script.language);
     } catch {
       continue;
     }
+
     for (const token of scriptLines.flat()) {
       if (token.content === "") continue;
       const last = token.offset + token.content.length - 1;
       styles.fill(token, script.starts[token.offset], script.ends[last]);
     }
   }
+
   return restyledLines(code, styles);
 }
 
@@ -582,12 +669,15 @@ function restyledLines(
 ): SyntaxToken[][] {
   const lines: SyntaxToken[][] = [];
   let start = 0;
+
   for (const lineBreak of [...code.matchAll(/\r?\n/gu), undefined]) {
     const end = lineBreak?.index ?? code.length;
     const tokens: SyntaxToken[] = [];
+
     for (let index = start; index < end;) {
       const style = styles[index];
       let next = index + 1;
+
       while (
         next < end &&
         styles[next]?.color === style?.color &&
@@ -595,16 +685,20 @@ function restyledLines(
       ) {
         next += 1;
       }
-      tokens.push({
-        content: code.slice(index, next),
-        offset: index,
-        ...(style?.color ? { color: style.color } : {}),
-        ...(style?.fontStyle ? { fontStyle: style.fontStyle } : {}),
-      });
+
+      const token: Types.Mutable<SyntaxToken> = { content: code.slice(index, next), offset: index };
+
+      if (style?.color) token.color = style.color;
+
+      if (style?.fontStyle) token.fontStyle = style.fontStyle;
+      tokens.push(token);
       index = next;
     }
+
     lines.push(tokens);
+
     if (lineBreak) start = lineBreak.index + lineBreak[0].length;
   }
+
   return lines;
 }

@@ -7,6 +7,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
+import * as Redacted from "effect/Redacted";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
@@ -47,10 +49,13 @@ const noSpawner = ChildProcessSpawner.make(() =>
 /** Answers every spawn with `onSpawn(command, args)` on stdout, like a stub `brew`. */
 function stdoutSpawner(onSpawn: (command: string, args: ReadonlyArray<string>) => string) {
   return ChildProcessSpawner.make((command) => {
-    const { command: executable, args } = command as unknown as {
-      readonly command: string;
-      readonly args: ReadonlyArray<string>;
-    };
+    if (!Predicate.isTagged(command, "StandardCommand")) {
+      return Effect.die("Expected StandardCommand");
+    }
+
+    const executable = command.command;
+    const args = command.args.map((arg) => (Redacted.isRedacted(arg) ? Redacted.value(arg) : arg));
+
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
@@ -128,12 +133,14 @@ it.layer(layerTest)("GrokDriver", (it) => {
     it.effect.skipIf(windowsHost)(testCase.name, () => {
       const brewArgs: Array<ReadonlyArray<string>> = [];
       let prefix = "";
+
       return Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         prefix = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-grok-brew-" }));
         const brewPath = path.join(prefix, "bin", "brew");
         const binaryPath = path.join(prefix, ...testCase.binary);
+
         for (const executable of [brewPath, binaryPath]) {
           yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
           yield* fs.writeFileString(executable, "#!/bin/sh\n");
@@ -147,11 +154,13 @@ it.layer(layerTest)("GrokDriver", (it) => {
           environment: [],
           config: { ...GrokDriver.defaultConfig(), binaryPath },
         });
+
         const capabilities = yield* instance.snapshot.resolveMaintenance();
 
         const update = testCase.update(brewPath, binaryPath);
         expect(brewArgs).toEqual(testCase.brewArgs);
         expect(capabilities.update).toEqual(update && expect.objectContaining(update));
+
         if (testCase.latestVersion !== undefined) {
           expect(yield* resolveLatestProviderVersion(capabilities)).toBe(testCase.latestVersion);
           expect(brewArgs).toEqual([...testCase.brewArgs, ["info", "--json=v2", "grok-build"]]);
@@ -162,9 +171,11 @@ it.layer(layerTest)("GrokDriver", (it) => {
           stdoutSpawner((command, args) => {
             expect(command).toBe(`${prefix}/bin/brew`);
             brewArgs.push(args);
+
             if (args[0] === "--prefix") {
               return `${testCase.reportedPrefix === "own" ? prefix : testCase.reportedPrefix}\n`;
             }
+
             return JSON.stringify({ casks: [{ version: "1.2.4,789" }] });
           }),
         ),
@@ -182,6 +193,7 @@ it.layer(layerTest)("GrokDriver", (it) => {
     { target: null, downloads: true, owner: ".grok" },
     { target: null, downloads: false, owner: ".grok-hub" },
   ] as const;
+
   for (const { target, downloads, owner } of scriptInstallCases) {
     it.effect.skipIf(windowsHost)(
       `runs grok update with GROK_HOME=${owner} for bin/grok -> ${target ?? "copy"}${downloads ? " beside downloads" : ""}`,
@@ -189,18 +201,23 @@ it.layer(layerTest)("GrokDriver", (it) => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
+
           const home = yield* fs.realPath(
             yield* fs.makeTempDirectoryScoped({ prefix: "t3-grok-home-" }),
           );
+
           const scriptHome = path.join(home, ".grok");
           const binaryPath = path.join(scriptHome, "bin", "grok");
           const targetPath = path.resolve(path.dirname(binaryPath), target ?? "grok");
           yield* fs.makeDirectory(path.dirname(binaryPath), { recursive: true });
+
           if (downloads) {
             yield* fs.makeDirectory(path.join(scriptHome, "downloads"), { recursive: true });
           }
+
           yield* fs.writeFileString(targetPath, "#!/bin/sh\n");
           yield* fs.chmod(targetPath, 0o755);
+
           if (target) yield* fs.symlink(target, binaryPath);
 
           const instance = yield* GrokDriver.create({
@@ -212,6 +229,7 @@ it.layer(layerTest)("GrokDriver", (it) => {
             ],
             config: { ...GrokDriver.defaultConfig(), binaryPath },
           });
+
           const { update } = yield* instance.snapshot.resolveMaintenance();
 
           expect(update).toEqual(
@@ -252,12 +270,15 @@ it.layer(layerTest)("GrokDriver", (it) => {
         ],
         config: { ...GrokDriver.defaultConfig(), binaryPath },
       });
+
       const updateEnv = (yield* instance.snapshot.resolveMaintenance()).update?.env ?? {};
+
       // The maintenance runner spawns with extendEnv, layering this over the server's process.env.
       const env: NodeJS.ProcessEnv = {
         npm_config_user_agent: "npm/11.6.2 node/v24.11.0",
         ...updateEnv,
       };
+
       expect(env.GROK_INSTALLER === "internal" || env.npm_config_user_agent === undefined).toBe(
         true,
       );
@@ -269,6 +290,7 @@ it.layer(layerTest)("GrokDriver", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-grok-missing-" });
+
       const instance = yield* GrokDriver.create({
         instanceId: ProviderInstanceId.make("grok-missing"),
         displayName: "Grok test",
@@ -276,6 +298,7 @@ it.layer(layerTest)("GrokDriver", (it) => {
         environment: [],
         config: { ...GrokDriver.defaultConfig(), binaryPath: path.join(tempDir, "grok") },
       });
+
       expect((yield* instance.snapshot.resolveMaintenance()).update).toBeNull();
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawner)),
   );

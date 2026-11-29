@@ -17,17 +17,21 @@ import * as ApnsProviderTokens from "./ApnsProviderTokens.ts";
 export { ApnsJwtEncodingError, ApnsJwtSigningError } from "./apnsJwt.ts";
 
 const LIVE_ACTIVITY_NAME = "AgentActivity";
+
 // Bound sending and reading separately so neither stage can hold a batch open.
 const APNS_HTTP_STAGE_TIMEOUT = "10 seconds";
+
 // Event-only updates can leave healthy agents silent for minutes.
 const STALE_AFTER_SECONDS = 10 * 60;
 const DISMISS_AFTER_SECONDS = 5 * 60;
+
 // Without final content, the card freezes at stale state; dismiss it promptly.
 const CONTENTLESS_DISMISS_AFTER_SECONDS = 15;
 const MAX_LIVE_ACTIVITY_PAYLOAD_BYTES = 4096;
 const MIN_FITTED_TEXT_LENGTH = 8;
 
 const ApnsLiveActivityEventSchema = Schema.Literals(["update", "end"]);
+
 export type ApnsLiveActivityEvent = typeof ApnsLiveActivityEventSchema.Type;
 
 const ApnsRequestKindSchema = Schema.Literals(["live-activity", "push-notification"]);
@@ -79,6 +83,7 @@ const decodeApnsErrorResponseJson = Schema.decodeUnknownOption(
     }),
   ),
 );
+
 function contentState(state: RelayAgentActivityAggregateState) {
   return {
     name: LIVE_ACTIVITY_NAME,
@@ -122,9 +127,11 @@ function liveActivityAlertPayload(alert: ApnsLiveActivityAlert) {
 function makeLiveActivityRequest(input: MakeLiveActivityRequestInput): ApnsLiveActivityRequest {
   let request = buildLiveActivityRequest(input);
   const state = input.state;
+
   if (state === null) {
     return request;
   }
+
   const fit = (maxTextLength: number, rowCount: number) =>
     buildLiveActivityRequest({
       ...input,
@@ -144,8 +151,10 @@ function makeLiveActivityRequest(input: MakeLiveActivityRequestInput): ApnsLiveA
           }
         : null,
     });
+
   let rowCount = state.activities.length;
   let maxTextLength = MAX_SUMMARY_TEXT_LENGTH;
+
   while (
     !fitsLiveActivityLimit(request) &&
     (rowCount > 0 || maxTextLength > MIN_FITTED_TEXT_LENGTH)
@@ -156,8 +165,10 @@ function makeLiveActivityRequest(input: MakeLiveActivityRequestInput): ApnsLiveA
       rowCount -= 1;
       maxTextLength = MAX_SUMMARY_TEXT_LENGTH;
     }
+
     request = fit(maxTextLength, rowCount);
   }
+
   return request;
 }
 
@@ -168,39 +179,63 @@ function fitsLiveActivityLimit(request: ApnsLiveActivityRequest): boolean {
   );
 }
 
+interface EndLiveActivityApsPayload {
+  readonly timestamp: number;
+  readonly event: "end";
+  "content-state"?: ReturnType<typeof contentState>;
+  alert?: ReturnType<typeof liveActivityAlertPayload>["alert"];
+  readonly "dismissal-date": number;
+}
+
 function buildLiveActivityRequest(input: MakeLiveActivityRequestInput): ApnsLiveActivityRequest {
   const timestamp = input.nowEpochSeconds;
+
   if (input.event === "end") {
+    const aps: EndLiveActivityApsPayload = {
+      timestamp,
+      event: "end",
+      "dismissal-date":
+        timestamp + (input.state ? DISMISS_AFTER_SECONDS : CONTENTLESS_DISMISS_AFTER_SECONDS),
+    };
+
+    if (input.state) {
+      aps["content-state"] = contentState(input.state);
+    }
+
+    if (input.alert) {
+      aps.alert = liveActivityAlertPayload(input.alert).alert;
+    }
+
     return {
       token: input.token,
       event: input.event,
       priority: "10",
-      payload: {
-        aps: {
-          timestamp,
-          event: "end",
-          ...(input.state ? { "content-state": contentState(input.state) } : {}),
-          ...(input.alert ? liveActivityAlertPayload(input.alert) : {}),
-          "dismissal-date":
-            timestamp + (input.state ? DISMISS_AFTER_SECONDS : CONTENTLESS_DISMISS_AFTER_SECONDS),
-        },
-      },
+      payload: { aps },
     };
   }
 
   const state = input.state;
+
   return {
     token: input.token,
     event: input.event,
     priority: input.event === "update" && !input.alert ? "5" : "10",
     payload: {
-      aps: {
-        timestamp,
-        event: input.event,
-        ...(input.event === "update" && input.alert ? liveActivityAlertPayload(input.alert) : {}),
-        "content-state": contentState(state),
-        "stale-date": timestamp + STALE_AFTER_SECONDS,
-      },
+      aps:
+        input.event === "update" && input.alert
+          ? {
+              timestamp,
+              event: input.event,
+              ...liveActivityAlertPayload(input.alert),
+              "content-state": contentState(state),
+              "stale-date": timestamp + STALE_AFTER_SECONDS,
+            }
+          : {
+              timestamp,
+              event: input.event,
+              "content-state": contentState(state),
+              "stale-date": timestamp + STALE_AFTER_SECONDS,
+            },
     },
   };
 }
@@ -241,7 +276,7 @@ function makePushNotificationRequest(input: {
 // and so does an HTTP client error's message, so neither reaches telemetry.
 const withoutClientSpan = Effect.provideService(HttpClient.TracerDisabledWhen, () => true);
 
-function causeWithoutRequestUrl(cause: unknown): unknown {
+function causeWithoutRequestUrl<E>(cause: E): E | Error {
   return HttpClientError.isHttpClientError(cause)
     ? new Error(cause.reason._tag, { cause: cause.reason.cause })
     : cause;
@@ -251,6 +286,7 @@ function apnsReasonFromBody(body: string): string | undefined {
   if (body.trim().length === 0) {
     return undefined;
   }
+
   return Option.match(decodeApnsErrorResponseJson(body), {
     onNone: () => body,
     onSome: (parsed) => parsed.reason ?? body,
@@ -283,14 +319,17 @@ const make = Effect.gen(function* () {
     "relay.apns.send_live_activity_request",
   )(function* (input) {
     yield* Effect.annotateCurrentSpan({ "relay.apns.event": input.request.event });
+
     const jwt = yield* providerTokens.getJwt({
       ...input.credentials,
       issuedAtUnixSeconds: input.issuedAtUnixSeconds,
     });
+
     const host =
       input.credentials.environment === "production"
         ? "https://api.push.apple.com"
         : "https://api.sandbox.push.apple.com";
+
     const response = yield* HttpClientRequest.post(`${host}/3/device/${input.request.token}`).pipe(
       HttpClientRequest.setHeaders({
         authorization: `bearer ${jwt}`,
@@ -316,6 +355,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+
     const responseText = yield* response.text.pipe(
       Effect.timeout(APNS_HTTP_STAGE_TIMEOUT),
       Effect.mapError(
@@ -332,26 +372,37 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+
     const reason = apnsReasonFromBody(responseText);
-    return {
-      ok: response.status >= 200 && response.status < 300,
-      status: response.status,
-      ...(reason === undefined ? {} : { reason }),
-      apnsId: Option.getOrNull(Headers.get(response.headers, "apns-id")),
-    };
+
+    return reason === undefined
+      ? {
+          ok: response.status >= 200 && response.status < 300,
+          status: response.status,
+          apnsId: Option.getOrNull(Headers.get(response.headers, "apns-id")),
+        }
+      : {
+          ok: response.status >= 200 && response.status < 300,
+          status: response.status,
+          reason,
+          apnsId: Option.getOrNull(Headers.get(response.headers, "apns-id")),
+        };
   });
 
   const sendPushNotificationRequest: ApnsClient["Service"]["sendPushNotificationRequest"] =
     Effect.fn("relay.apns.send_push_notification_request")(function* (input) {
       yield* Effect.annotateCurrentSpan({ "relay.apns.event": "push_notification" });
+
       const jwt = yield* providerTokens.getJwt({
         ...input.credentials,
         issuedAtUnixSeconds: input.issuedAtUnixSeconds,
       });
+
       const host =
         input.credentials.environment === "production"
           ? "https://api.push.apple.com"
           : "https://api.sandbox.push.apple.com";
+
       const response = yield* HttpClientRequest.post(
         `${host}/3/device/${input.request.token}`,
       ).pipe(
@@ -379,6 +430,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+
       const responseText = yield* response.text.pipe(
         Effect.timeout(APNS_HTTP_STAGE_TIMEOUT),
         Effect.mapError(
@@ -395,13 +447,21 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+
       const reason = apnsReasonFromBody(responseText);
-      return {
-        ok: response.status >= 200 && response.status < 300,
-        status: response.status,
-        ...(reason === undefined ? {} : { reason }),
-        apnsId: Option.getOrNull(Headers.get(response.headers, "apns-id")),
-      };
+
+      return reason === undefined
+        ? {
+            ok: response.status >= 200 && response.status < 300,
+            status: response.status,
+            apnsId: Option.getOrNull(Headers.get(response.headers, "apns-id")),
+          }
+        : {
+            ok: response.status >= 200 && response.status < 300,
+            status: response.status,
+            reason,
+            apnsId: Option.getOrNull(Headers.get(response.headers, "apns-id")),
+          };
     });
 
   return ApnsClient.of({

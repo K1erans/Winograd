@@ -5,9 +5,11 @@ import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchema
 const TrimmedNonEmptyStringSchema = TrimmedNonEmptyString;
 
 const RuntimeTurnState = Schema.Literals(["completed", "failed", "interrupted", "cancelled"]);
+
 export type RuntimeTurnState = typeof RuntimeTurnState.Type;
 
 const RuntimeItemStatus = Schema.Literals(["inProgress", "completed", "failed", "declined"]);
+
 export type RuntimeItemStatus = typeof RuntimeItemStatus.Type;
 
 const TOOL_LIFECYCLE_ITEM_TYPES = [
@@ -21,10 +23,13 @@ const TOOL_LIFECYCLE_ITEM_TYPES = [
 ] as const;
 
 export const ToolLifecycleItemType = Schema.Literals(TOOL_LIFECYCLE_ITEM_TYPES);
+
 export type ToolLifecycleItemType = typeof ToolLifecycleItemType.Type;
 
+const TOOL_LIFECYCLE_ITEM_TYPE_SET: ReadonlySet<string> = new Set(TOOL_LIFECYCLE_ITEM_TYPES);
+
 export function isToolLifecycleItemType(value: string): value is ToolLifecycleItemType {
-  return TOOL_LIFECYCLE_ITEM_TYPES.includes(value as ToolLifecycleItemType);
+  return TOOL_LIFECYCLE_ITEM_TYPE_SET.has(value);
 }
 
 export const ThreadTokenUsageSnapshot = Schema.Struct({
@@ -51,6 +56,7 @@ export const ThreadTokenUsageSnapshot = Schema.Struct({
     }),
   ),
 });
+
 export type ThreadTokenUsageSnapshot = typeof ThreadTokenUsageSnapshot.Type;
 
 // Input includes cache reads/writes; output includes the optional reasoningTokens subset.
@@ -69,6 +75,7 @@ const TurnTokenUsageCommonFields = {
     Schema.Struct({ inputTokens: NonNegativeInt, outputTokens: NonNegativeInt }),
   ),
 };
+
 export const TurnTokenUsage = Schema.Union([
   Schema.Struct({
     ...TurnTokenUsageCommonFields,
@@ -83,9 +90,11 @@ export const TurnTokenUsage = Schema.Union([
     outputTokens: Schema.optional(NonNegativeInt),
   }),
 ]);
+
 export type TurnTokenUsage = typeof TurnTokenUsage.Type;
 
 export const ToolActivitySurface = Schema.Literals(["browser", "computer"]);
+
 export type ToolActivitySurface = typeof ToolActivitySurface.Type;
 
 export const ToolActivityNativeAppReference = Schema.Union([
@@ -99,6 +108,7 @@ export const ToolActivityNativeAppReference = Schema.Union([
     displayName: TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(160)),
   }),
 ]);
+
 export type ToolActivityNativeAppReference = typeof ToolActivityNativeAppReference.Type;
 
 export const ToolActivityIcon = Schema.Union([
@@ -115,6 +125,7 @@ export const ToolActivityIcon = Schema.Union([
     logoUrlDark: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(4096))),
   }),
 ]);
+
 export type ToolActivityIcon = typeof ToolActivityIcon.Type;
 
 export const ToolActivitySource = Schema.Struct({
@@ -123,6 +134,7 @@ export const ToolActivitySource = Schema.Struct({
   kind: Schema.Literals(["browser", "computer", "integration"]),
   icon: Schema.optional(ToolActivityIcon),
 });
+
 export type ToolActivitySource = typeof ToolActivitySource.Type;
 
 const UserInputQuestionOption = Schema.Struct({
@@ -142,4 +154,5 @@ export const UserInputQuestion = Schema.Struct({
     Schema.withConstructorDefault(Effect.succeed(false)),
   ),
 });
+
 export type UserInputQuestion = typeof UserInputQuestion.Type;

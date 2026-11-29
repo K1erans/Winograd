@@ -15,8 +15,10 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { PiSettings } from "../settings.ts";
 import { PI_ARGUMENTS_WITH_VALUES, resolvePiLaunchArgs } from "./mcpInjection.ts";
+import { Predicate } from "effect";
 
 const PiScanState = Schema.Struct({ sessionId: Schema.mutableKey(Schema.String) });
+
 const Usage = Schema.Struct({
   input: Schema.optional(Schema.Unknown),
   output: Schema.optional(Schema.Unknown),
@@ -25,8 +27,10 @@ const Usage = Schema.Struct({
   reasoning: Schema.optional(Schema.Unknown),
   cost: Schema.optional(Schema.Struct({ total: Schema.Unknown })),
 });
+
 const Identity = { id: Schema.NonEmptyString, timestamp: Schema.String };
 const Model = { provider: Schema.NonEmptyString, model: Schema.NonEmptyString };
+
 const Entry = Schema.Union([
   Schema.Struct({ type: Schema.Literal("session"), id: Schema.NonEmptyString }),
   Schema.Struct({
@@ -49,20 +53,26 @@ const Entry = Schema.Union([
     usage: Usage,
   }),
 ]);
-const decodeEntry = Schema.decodeUnknownOption(Entry);
 
-function parseRecord(parsed: unknown, state: typeof PiScanState.Type): readonly UsageRecord[] {
-  const decoded = decodeEntry(parsed);
-  if (Option.isNone(decoded)) return [];
-  const entry = decoded.value;
+const decodeEntry = Schema.decodeUnknownOption(Entry);
+const decodeEntryFromJson = Schema.decodeOption(Schema.fromJsonString(Entry));
+
+function parseEntry(
+  entry: typeof Entry.Type,
+  state: typeof PiScanState.Type,
+): readonly UsageRecord[] {
   if (entry.type === "session") {
     state.sessionId = entry.id;
+
     return [];
   }
+
   const timestampMs = parseTimestampMs(entry.timestamp);
+
   if (timestampMs === null) return [];
   const source = entry.type === "message" ? entry.message : entry;
   const usage = source.usage;
+
   // Auxiliary tool/summary records lack model attribution; match Pi's breakdown.
   const rateModel =
     "model" in source
@@ -70,8 +80,10 @@ function parseRecord(parsed: unknown, state: typeof PiScanState.Type): readonly 
         ? (source.responseModel ?? source.model)
         : source.model
       : undefined;
+
   const model = "provider" in source ? `${source.provider}/${rateModel}` : "Tools/summaries";
   const outputTokens = tokenCount(usage.output);
+
   const totals = {
     // Pi's input/cache counters are already disjoint.
     uncachedInputTokens: tokenCount(usage.input),
@@ -80,25 +92,28 @@ function parseRecord(parsed: unknown, state: typeof PiScanState.Type): readonly 
     outputTokens,
     reasoningTokens: Math.min(outputTokens, tokenCount(usage.reasoning)),
   };
+
   const cost = usage.cost?.total;
+
   // Omitted Pi rates default to zero; use shared estimates without positive transcript cost.
   const reportedCostUsd =
-    typeof cost === "number" && Number.isFinite(cost) && cost > 0 ? cost : null;
+    Predicate.isNumber(cost) && Number.isFinite(cost) && cost > 0 ? cost : null;
+
   if (totalTokens(totals) === 0 && reportedCostUsd === null) return [];
-  return [
-    {
-      provider: "pi",
-      timestampMs,
-      model,
-      ...(rateModel === undefined ? {} : { rateModel }),
-      sessionId: state.sessionId,
-      totals,
-      reportedCostUsd,
-      speed: "standard",
-      // Forks preserve IDs/timestamps; short random IDs need timestamp/model to avoid cross-session collisions.
-      dedupeKey: JSON.stringify(["pi", entry.id, entry.timestamp, model]),
-    },
-  ];
+
+  const baseRecord = {
+    provider: "pi",
+    timestampMs,
+    model,
+    sessionId: state.sessionId,
+    totals,
+    reportedCostUsd,
+    speed: "standard",
+    // Forks preserve IDs/timestamps; short random IDs need timestamp/model to avoid cross-session collisions.
+    dedupeKey: JSON.stringify(["pi", entry.id, entry.timestamp, model]),
+  } as const;
+
+  return [rateModel === undefined ? baseRecord : { ...baseRecord, rateModel }];
 }
 
 export const piUsageFormat: TranscriptUsageFormat<typeof PiScanState.Type> = {
@@ -113,15 +128,15 @@ export const piUsageFormat: TranscriptUsageFormat<typeof PiScanState.Type> = {
   },
   usageMarkers: ['"usage"', '"session"'],
   parseLine: (line, state) => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      return [];
-    }
-    return parseRecord(parsed, state);
+    const decoded = decodeEntryFromJson(line);
+
+    return Option.isNone(decoded) ? [] : parseEntry(decoded.value, state);
   },
-  parseProjected: parseRecord,
+  parseProjected: (projected, state) => {
+    const decoded = decodeEntry(projected);
+
+    return Option.isNone(decoded) ? [] : parseEntry(decoded.value, state);
+  },
   state: { initial: () => ({ sessionId: "" }), schema: PiScanState },
 };
 
@@ -137,8 +152,10 @@ export const piUsageReader: ProviderUsageReader<PiSettings, Path.Path> = {
     const platform = yield* HostProcess.Platform;
     const launchHome = piHome(environment, home, platform);
     const sessionDirArg = config === undefined ? undefined : piLaunchSessionDir(config.launchArgs);
+
     const launchDir =
       sessionDirArg === undefined ? undefined : expandHomePath(sessionDirArg, launchHome);
+
     // --session-dir moves only T3-launched sessions; terminal sessions stay in Pi's own directory.
     return [
       ...(launchDir !== undefined && path.isAbsolute(launchDir)
@@ -151,14 +168,19 @@ export const piUsageReader: ProviderUsageReader<PiSettings, Path.Path> = {
 
 function piLaunchSessionDir(launchArgs: string): string | undefined {
   const resolved = resolvePiLaunchArgs(launchArgs);
+
   if (!resolved.ok) return undefined;
   let sessionDir: string | undefined;
+
   for (let index = 0; index < resolved.args.length; index += 1) {
     const arg = resolved.args[index];
+
     if (arg === undefined || !PI_ARGUMENTS_WITH_VALUES.has(arg)) continue;
     index += 1;
+
     if (arg === "--session-dir") sessionDir = resolved.args[index] || undefined;
   }
+
   return sessionDir;
 }
 
@@ -178,8 +200,10 @@ export function resolvePiSessionsDir(
   path: Path.Path,
 ): string {
   const sessionDir = environment.PI_CODING_AGENT_SESSION_DIR?.trim();
+
   if (sessionDir) return path.resolve(expandHomePath(sessionDir, home));
   const agentDir = environment.PI_CODING_AGENT_DIR?.trim();
+
   return path.resolve(
     agentDir ? expandHomePath(agentDir, home) : path.join(home, ".pi", "agent"),
     "sessions",

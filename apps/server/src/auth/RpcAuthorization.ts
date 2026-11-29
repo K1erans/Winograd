@@ -39,6 +39,7 @@ import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 import { isProviderSignOutPrompt } from "../orchestration-v2/CommandPolicy.ts";
+import { Predicate } from "effect";
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
@@ -257,10 +258,14 @@ export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope 
   if (!Object.hasOwn(RPC_REQUIRED_SCOPES, method)) {
     throw new Error(`RPC method ${method} has no declared authorization scope.`);
   }
+
+  // SAFETY: the Object.hasOwn guard above proved `method` is a key of RPC_REQUIRED_SCOPES.
   const requiredScope = RPC_REQUIRED_SCOPES[method as WsRpcMethod];
+
   if (requiredScope === undefined) {
     throw new Error(`RPC method ${method} has no declared authorization scope.`);
   }
+
   return requiredScope;
 }
 
@@ -274,13 +279,16 @@ const SettingsUpdate = Schema.Struct({
   patch: ServerSettingsPatch,
   providerInstanceMutation: Schema.optionalKey(ProviderInstanceMutation),
 });
+
 // Middleware receives the payload already decoded, so it is checked against the decoded shape.
 const decodeSettingsUpdate = Schema.decodeUnknownSync(Schema.toType(SettingsUpdate));
 
 const requiredScopesForSettingsUpdate = (payload: unknown) => {
   const input = decodeSettingsUpdate(payload);
   const scopes = requiredScopesForServerSettingsPatch(input.patch);
+
   if (input.providerInstanceMutation === undefined) return scopes;
+
   return Object.values(input.patch).every((value) => value === undefined)
     ? [AuthProvidersManageScope]
     : [...new Set([...scopes, AuthProvidersManageScope])];
@@ -296,11 +304,16 @@ const decodeSecretRequestAnswer = Schema.decodeUnknownSync(SecretRequestAnswerIn
  */
 const sendsProviderSignOutPrompt = (method: string, payload: unknown): boolean => {
   if (method === ORCHESTRATION_V2_WS_METHODS.launchThread) {
+    // SAFETY: the RPC layer decoded this payload with the launchThread schema before middleware.
     const message = (payload as OrchestrationV2ThreadLaunchInput).initialMessage;
+
     return message !== undefined && isProviderSignOutPrompt(message);
   }
+
   if (method !== ORCHESTRATION_V2_WS_METHODS.dispatchCommand) return false;
+  // SAFETY: the RPC layer decoded this payload with the dispatchCommand schema before middleware.
   const command = payload as OrchestrationV2Command;
+
   switch (command.type) {
     case "message.dispatch":
       return isProviderSignOutPrompt(command);
@@ -323,18 +336,23 @@ const requiredScopesForRpcCall = (
   if (method === WS_METHODS.serverRetryResourceTelemetry) {
     return [AuthEnvironmentMaintainScope, AuthDiagnosticsReadScope];
   }
+
   if (method === WS_METHODS.assetsCreateUrl) {
     const { resource } = decodeAssetCreateUrlInput(payload);
+
     return [
-      resource._tag === "workspace-file" ||
-      resource._tag === "media-file" ||
-      resource._tag === "draft-workspace-file" ||
-      (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
+      Predicate.isTagged(resource, "workspace-file") ||
+      Predicate.isTagged(resource, "media-file") ||
+      Predicate.isTagged(resource, "draft-workspace-file") ||
+      (Predicate.isTagged(resource, "native-app-icon") &&
+        Predicate.isTagged(resource.app, "app-path"))
         ? AuthFilesystemReadScope
         : AuthOrchestrationReadScope,
     ];
   }
+
   if (method === WS_METHODS.serverUpdateSettings) return requiredScopesForSettingsUpdate(payload);
+
   // These send the credential they are given to a URL the caller names, as a saved setting would.
   if (
     (method === WS_METHODS.deviceSimlockIdentity ||
@@ -344,6 +362,7 @@ const requiredScopesForRpcCall = (
   ) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
+
   // A reference answer has the server read a secret the caller names, as a saved reference does.
   // Typed values can use any field names, so the answer's type decides, not its shape.
   if (
@@ -352,11 +371,14 @@ const requiredScopesForRpcCall = (
   ) {
     return [AuthOrchestrationOperateScope, AuthProvidersManageScope];
   }
+
   if (method === WS_METHODS.projectsMutate) {
     return requiredScopesForProjectMutation(decodeProjectMutation(payload));
   }
+
   const guarded = clientRpcRequiredScopes(method, payload);
   const scopes = guarded.length > 0 ? guarded : [requiredScopeForRpcMethod(method)];
+
   return sendsProviderSignOutPrompt(method, payload)
     ? [...scopes, AuthProvidersManageScope]
     : scopes;
@@ -374,7 +396,9 @@ export const layer = (
   Layer.succeed(RpcScopeAuthorization)((effect, { rpc, payload }) => {
     const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
     const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
+
     if (requiredScope !== undefined) return Effect.fail(rpcAuthorizationError(requiredScope));
+
     return onAuthorized === undefined
       ? effect
       : Effect.tap(effect, () => onAuthorized(rpc._tag, payload));

@@ -25,6 +25,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { Predicate } from "effect";
 
 // Host in chat to survive command palette dismissal.
 const linkPullRequestDialogThreadAtom = Atom.make<ScopedThreadRef | null>(null).pipe(
@@ -47,7 +48,9 @@ export function LinkPullRequestDialogHost() {
   const threadRef = useAtomValue(linkPullRequestDialogThreadAtom);
   const thread = useThreadShell(threadRef);
   const linking = usePullRequestLinking(threadRef?.environmentId);
+
   if (threadRef === null || linking.mode === "unsupported") return null;
+
   return (
     <LinkPullRequestDialog
       open
@@ -74,17 +77,21 @@ function LinkPullRequestDialog({
   const [dirty, setDirty] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const projects = useProjects();
+
   const ownProject = pullRequestLinkProject(
     projects.find(
       (project) => project.environmentId === threadRef.environmentId && project.id === projectId,
     )?.repositoryIdentity,
   );
+
   const linking = usePullRequestLinking(threadRef.environmentId);
   const [pending, setPending] = useState(false);
 
   const [openSeen, setOpenSeen] = useState(open);
+
   if (openSeen !== open) {
     setOpenSeen(open);
+
     if (open) {
       setReference("");
       setDirty(false);
@@ -104,20 +111,26 @@ function LinkPullRequestDialog({
   const submit = async () => {
     if (submittingRef.current) return;
     setDirty(true);
+
     if (resolved === null || "error" in resolved) return;
     submittingRef.current = true;
     setSubmitError(null);
     setPending(true);
+
     const result = await settlePromise(() =>
       linking.changeLink(threadRef, resolved.link.url, true),
     );
+
     submittingRef.current = false;
     setPending(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       const error = squashAtomCommandFailure(result);
       setSubmitError(thrownErrorMessage(error, m) ?? m(msg("Could not link the pull request.")));
+
       return;
     }
+
     onOpenChange(false);
   };
 
@@ -164,6 +177,7 @@ function LinkPullRequestDialog({
               ) {
                 return;
               }
+
               event.preventDefault();
               void submit();
             }}

@@ -39,6 +39,7 @@ import {
 import { Input } from "./ui/input";
 import { Spinner } from "./ui/spinner";
 import { toastManager } from "./ui/toast";
+import { Predicate } from "effect";
 
 interface PullRequestThreadDialogProps {
   open: boolean;
@@ -81,14 +82,17 @@ export function PullRequestThreadDialog({
   const [reference, setReference] = useState(initialReference ?? "");
   const [referenceDirty, setReferenceDirty] = useState(false);
   const [preparingMode, setPreparingMode] = useState<"local" | "worktree" | null>(null);
+
   const [checkoutError, setCheckoutError] = useState<{ target: string; message: string } | null>(
     null,
   );
+
   const [debouncedReference, referenceDebouncer] = useDebouncedValue(
     reference,
     { wait: 450 },
     (debouncerState) => ({ isPending: debouncerState.isPending }),
   );
+
   const { data: gitStatus } = useEnvironmentQuery(
     cwd === null
       ? null
@@ -97,6 +101,7 @@ export function PullRequestThreadDialog({
           input: { cwd },
         }),
   );
+
   const sourceControlPresentation = getSourceControlPresentation(gitStatus?.sourceControlProvider);
   const terminology = sourceControlPresentation.terminology;
   const term = changeRequestTermKind(terminology);
@@ -104,17 +109,20 @@ export function PullRequestThreadDialog({
 
   const parsedReference = parsePullRequestReference(reference);
   const parsedDebouncedReference = parsePullRequestReference(debouncedReference);
+
   const pullRequestResolution = usePullRequestResolutionState({
     environmentId,
     cwd,
     reference: open ? parsedDebouncedReference : null,
   });
+
   const cachedPullRequest =
     readCachedPullRequestResolution({
       environmentId,
       cwd,
       reference: parsedReference,
     })?.pullRequest ?? null;
+
   const preparePullRequestThreadAction = usePreparePullRequestThreadAction({ environmentId, cwd });
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
 
@@ -122,8 +130,10 @@ export function PullRequestThreadDialog({
     parsedReference !== null && parsedReference === parsedDebouncedReference
       ? (pullRequestResolution.data?.pullRequest ?? null)
       : null;
+
   const resolvedPullRequest = liveResolvedPullRequest ?? cachedPullRequest;
   const checkoutTarget = JSON.stringify([environmentId, cwd, threadId, parsedReference]);
+
   const isResolving =
     open &&
     parsedReference !== null &&
@@ -132,32 +142,41 @@ export function PullRequestThreadDialog({
       parsedReference !== parsedDebouncedReference ||
       pullRequestResolution.isPending ||
       pullRequestResolution.isFetching);
+
   const statusTone = pullRequestStatusTone(resolvedPullRequest?.state);
 
   const handleConfirm = async (mode: "local" | "worktree") => {
     if (!preparePullRequestThreadAction.isAllowed) return;
+
     if (
       mode === "worktree" &&
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     ) {
       return;
     }
+
     if (!parsedReference) {
       setReferenceDirty(true);
+
       return;
     }
+
     if (!parsedReference || !resolvedPullRequest || !cwd) {
       return;
     }
+
     setCheckoutError(null);
     setPreparingMode(mode);
-    const result = await preparePullRequestThreadAction.run({
-      reference: parsedReference,
-      mode,
-      ...(mode === "worktree" ? { threadId } : {}),
-    });
+
+    const result = await preparePullRequestThreadAction.run(
+      mode === "worktree"
+        ? { reference: parsedReference, mode, threadId }
+        : { reference: parsedReference, mode },
+    );
+
     setPreparingMode(null);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         setCheckoutError({
@@ -170,16 +189,20 @@ export function PullRequestThreadDialog({
             ),
         });
       }
+
       return;
     }
+
     await onPrepared({
       branch: result.value.branch,
       worktreePath: result.value.worktreePath,
       pullRequestUrl: result.value.pullRequest.url,
     });
+
     if (!result.value.isOnPullRequestHead) {
       toastManager.add(offHeadPullRequestCheckoutToast(terminology));
     }
+
     onOpenChange(false);
   };
 
@@ -196,6 +219,7 @@ export function PullRequestThreadDialog({
             { term },
           )
         : null;
+
   const errorMessage =
     validationMessage ??
     (checkoutError?.target === checkoutTarget ? checkoutError.message : null) ??
@@ -215,6 +239,7 @@ export function PullRequestThreadDialog({
         initialFocus={() => {
           referenceInputRef.current?.focus();
           referenceInputRef.current?.select();
+
           return false;
         }}
       >
@@ -258,10 +283,13 @@ export function PullRequestThreadDialog({
                 if (event.key !== "Enter") {
                   return;
                 }
+
                 if (event.nativeEvent.isComposing || event.keyCode === 229) {
                   return;
                 }
+
                 event.preventDefault();
+
                 if (!isResolving && !preparePullRequestThreadAction.isPending) {
                   void handleConfirm("worktree");
                 }

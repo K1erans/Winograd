@@ -12,8 +12,10 @@ export function resolveWorkspaceTabOrder(saved: readonly unknown[] | undefined) 
 }
 
 export type WorkspaceTab = NavigationTab;
+
 /** Lists with their own search: the searchable tabs and the Settings list. */
 export type WorkspaceSearchTab = WorkspaceTab | "settings";
+
 export type WorkspaceSearchMode = "resting" | "active" | "expanded";
 
 /** Settings, Chats, pull requests and issues pair a list with a detail column; the others are one page. */
@@ -41,6 +43,7 @@ function emptyTab(): WorkspaceTabState {
 /** The list a workspace page belongs to. */
 export function workspaceTabOf(routeName: string | undefined): WorkspaceTab {
   if (routeName === "Issue") return "issues";
+
   return routeName === "PullRequest" ? "pullRequests" : "threads";
 }
 
@@ -82,9 +85,11 @@ export function workspaceTabsReducer(
           selectionRevision: state.selectionRevision + 1,
         };
   const tab = action.tab ?? state.selectedTab;
+
   if (tab === "usage" || tab === "workflows") return state;
   const current = state.tabs[tab];
   let next: WorkspaceTabState;
+
   switch (action.type) {
     case "search":
       next = {
@@ -115,6 +120,7 @@ export function workspaceTabsReducer(
       next = { ...current, scrollOffset: action.offset };
       break;
   }
+
   return { ...state, tabs: { ...state.tabs, [tab]: next } };
 }
 
@@ -124,6 +130,7 @@ export function workspaceTabsReducer(
  */
 export function shouldRestoreNativeSearch(tab: WorkspaceTabState, keepsEmptySearchOpen: boolean) {
   if (tab.searchMode === "resting") return false;
+
   return tab.searchMode === "active" || tab.query !== "" || keepsEmptySearchOpen;
 }
 
@@ -143,6 +150,7 @@ export function workspaceSearchBottomClearance(input: {
   readonly keyboardHeight: number;
 }) {
   const bottom = input.bottomBarInset ?? Math.max(input.bottomInset, 12);
+
   // AboveKeyboard lifts the field to an 8-point gap above the keyboard.
   return (
     Math.max(bottom, input.keyboardHeight > 0 ? input.keyboardHeight + 8 : 0) +
@@ -168,5 +176,6 @@ export const NATIVE_WORKSPACE_TAB_SLOTS = [
 export function workspaceTabForNativeSlot(order: readonly WorkspaceTab[], slot: string) {
   if (slot === "settings") return "settings";
   const index = NATIVE_WORKSPACE_TAB_SLOTS.findIndex((candidate) => candidate === slot);
+
   return order[index] ?? null;
 }

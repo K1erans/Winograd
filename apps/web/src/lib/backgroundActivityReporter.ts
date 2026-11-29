@@ -20,9 +20,11 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { randomUUID } from "./utils";
+import { Predicate } from "effect";
 
 const CLIENT_ID_STORAGE_KEY = "t3.backgroundActivity.clientId";
 const REPORT_INTERVAL_MS = 25_000;
+
 // Shorter than the interval, so a report that never settles cannot hold up the next one.
 const REPORT_TIMEOUT_MS = 15_000;
 const LEASE_TTL_MS = 45_000;
@@ -64,9 +66,11 @@ function stableScopeKey(environmentId: EnvironmentId, scope: BackgroundScope): s
 function getClientId(): string {
   try {
     const existing = window.localStorage.getItem(CLIENT_ID_STORAGE_KEY);
+
     if (existing) return existing;
     const next = randomUUID();
     window.localStorage.setItem(CLIENT_ID_STORAGE_KEY, next);
+
     return next;
   } catch {
     return "ephemeral-browser-client";
@@ -90,11 +94,13 @@ function createActivityReport(
   observedAtMs: number,
 ): ClientActivityReportInput {
   const scopes = [...BASELINE_SCOPES];
+
   for (const entry of retainedScopes.values()) {
     if (entry.environmentId === environmentId) {
       scopes.push(entry.scope);
     }
   }
+
   return {
     environmentId,
     clientId: getClientId(),
@@ -115,17 +121,24 @@ function scopeForSubscription(
   if (observation.method === WS_METHODS.subscribeResourceTelemetry) {
     return { type: "diagnostics" };
   }
+
   if (observation.method !== WS_METHODS.subscribeVcsStatus) {
     return null;
   }
-  const input = observation.input as { readonly cwd?: unknown; readonly includeRemote?: unknown };
-  if (input.includeRemote === false) return null;
-  return typeof input.cwd === "string" ? { type: "vcs-status", cwd: input.cwd } : null;
+
+  const { input } = observation;
+
+  if (Predicate.hasProperty(input, "includeRemote") && input.includeRemote === false) return null;
+
+  return Predicate.hasProperty(input, "cwd") && Predicate.isString(input.cwd)
+    ? { type: "vcs-status", cwd: input.cwd }
+    : null;
 }
 
 function retainBackgroundScope(environmentId: EnvironmentId, scope: BackgroundScope): () => void {
   const key = stableScopeKey(environmentId, scope);
   const existing = retainedScopes.get(key);
+
   if (existing) {
     existing.refCount += 1;
   } else {
@@ -135,8 +148,10 @@ function retainBackgroundScope(environmentId: EnvironmentId, scope: BackgroundSc
 
   return () => {
     const current = retainedScopes.get(key);
+
     if (!current) return;
     current.refCount -= 1;
+
     if (current.refCount <= 0) {
       retainedScopes.delete(key);
       notifyRetainedScopesChanged();
@@ -148,11 +163,16 @@ export function observeBackgroundActivitySubscription(
   observation: EnvironmentRpcSubscriptionObservation,
 ): Effect.Effect<Effect.Effect<void>> {
   const scope = scopeForSubscription(observation);
+
   if (scope === null) {
     return Effect.succeed(Effect.void);
   }
+
   return Effect.sync(() => {
+    // SAFETY: the RPC client stamps observations with the EnvironmentId of the
+    // registry entry that opened the subscription.
     const release = retainBackgroundScope(observation.environmentId as EnvironmentId, scope);
+
     return Effect.sync(release);
   });
 }
@@ -183,14 +203,17 @@ export const layer = Layer.effectDiscard(
     const reportRequests = yield* Queue.sliding<void>(1);
     const requestReport = () => Queue.offerUnsafe(reportRequests, undefined);
     let lastInteractionAtMs = clock.currentTimeMillisUnsafe();
+
     const recordInteraction = () => {
       const observedAtMs = clock.currentTimeMillisUnsafe();
       const wasRecent = wasRecentlyInteracted(lastInteractionAtMs, observedAtMs);
       lastInteractionAtMs = observedAtMs;
+
       if (!wasRecent) {
         requestReport();
       }
     };
+
     const passiveListenerOptions = { passive: true } as const;
 
     const report = Effect.gen(function* () {

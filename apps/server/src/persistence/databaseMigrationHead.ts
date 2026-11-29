@@ -12,18 +12,22 @@ export function recordedMigrations(
   databasePath: string,
 ): ReadonlyArray<{ readonly id: number; readonly name: string }> | null {
   let db: NodeSqlite.DatabaseSync;
+
   try {
     db = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
   } catch {
     return NodeFS.existsSync(databasePath) ? null : [];
   }
+
   try {
     const hasTable = db
       .prepare(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'",
       )
       .get();
+
     if (hasTable === undefined) return [];
+
     return db
       .prepare("SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id")
       .all()
@@ -43,6 +47,7 @@ export function recordedMigrations(
  * build may have recorded more than this build knows. Undefined when the database is unreadable. */
 export function databaseMigrationHead(databasePath: string): number | undefined {
   const recorded = recordedMigrations(databasePath);
+
   return recorded === null
     ? undefined
     : Math.max(BUILD_MIGRATION_HEAD, ...recorded.map(({ id }) => id));

@@ -13,9 +13,11 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const authorizationMocks = vi.hoisted(() => ({
+  // SAFETY: widens the initial null to the slot's type; each test installs its session atom.
   sessionAtom: null as Atom.Atom<
     AsyncResult.AsyncResult<Pick<AuthSessionState, "authenticated" | "scopes">, Error>
   > | null,
+  // SAFETY: widens the initial phase so tests can switch the connection offline.
   phase: "connected" as "connected" | "offline",
 }));
 
@@ -37,10 +39,8 @@ const projectMocks = vi.hoisted(() => ({
 }));
 
 const atomHooks = vi.hoisted(() => ({
-  registry: null as {
-    get(atom: object): unknown;
-    refresh(atom: object): void;
-  } | null,
+  // SAFETY: widens the initial null to the slot's type; each test installs its registry.
+  registry: null as AtomRegistry.AtomRegistry | null,
 }));
 
 const reactHooks = vi.hoisted(() => {
@@ -58,6 +58,7 @@ const reactHooks = vi.hoisted(() => {
     },
     useCallback<A>(callback: A): A {
       nextIndex();
+
       return callback;
     },
     useEffect(effect: () => void): void {
@@ -67,20 +68,25 @@ const reactHooks = vi.hoisted(() => {
     useRef<A>(initialValue: A): { current: A } {
       const index = nextIndex();
       refs[index] ??= { current: initialValue };
+
+      // SAFETY: a hook slot is created with the value its call site passes on every render.
       return refs[index] as { current: A };
     },
   };
 });
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomRefresh: (atom: object) => () => {
-    atomHooks.registry?.refresh(atom);
-  },
-  useAtomValue: (atom: object) => atomHooks.registry?.get(atom),
+  useAtomRefresh:
+    <A,>(atom: Atom.Atom<A>) =>
+    () => {
+      atomHooks.registry?.refresh(atom);
+    },
+  useAtomValue: <A,>(atom: Atom.Atom<A>) => atomHooks.registry?.get(atom),
 }));
 
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
+
   return {
     ...actual,
     useCallback: reactHooks.useCallback,
@@ -105,9 +111,11 @@ const environmentId = EnvironmentId.make("environment-1");
 
 function deferred<A>() {
   let resolve!: (value: A) => void;
+
   const promise = new Promise<A>((complete) => {
     resolve = complete;
   });
+
   return { promise, resolve };
 }
 
@@ -145,6 +153,7 @@ describe("project query refresh", () => {
     const registry = AtomRegistry.make();
     atomHooks.registry = registry;
     projectMocks.optimisticFile.mockReturnValue(Atom.make({ data: file("cached contents") }));
+
     try {
       const query = useProjectFileQuery(environmentId, "/repo", "src/preview.ts");
       expect(projectMocks.readFile).not.toHaveBeenCalled();
@@ -164,13 +173,17 @@ describe("project query refresh", () => {
 
   it("refetches a listing when the workspace mutation changes, not when it is first read", async () => {
     let fetches = 0;
+
     const listing = Atom.make(() => {
       fetches += 1;
+
       return AsyncResult.success({ entries: [], truncated: false });
     }).pipe(Atom.keepAlive);
+
     projectMocks.listEntries.mockReturnValue(listing);
     const registry = AtomRegistry.make();
     atomHooks.registry = registry;
+
     const read = (mutationId: string | null) =>
       useProjectEntriesQuery(environmentId, "/repo", "src", mutationId);
 
@@ -193,13 +206,16 @@ describe("project query refresh", () => {
 
   it("replaces an in-flight initial read when a workspace mutation arrives", async () => {
     const requests: Array<ReturnType<typeof deferred<ProjectReadFileResult>>> = [];
+
     const readAtom = Atom.make(
       Effect.promise(() => {
         const request = deferred<ProjectReadFileResult>();
         requests.push(request);
+
         return request.promise;
       }),
     ).pipe(Atom.swr({ staleTime: 30_000, revalidateOnMount: true }));
+
     const registry = AtomRegistry.make();
     const unmount = registry.mount(readAtom);
     projectMocks.readFile.mockReturnValue(readAtom);
@@ -247,6 +263,7 @@ describe("project query refresh", () => {
   it("confirms files from reads and preserves that identity until a definitive folder result", () => {
     const contents = file("# readme");
     const success = AsyncResult.success(contents);
+
     const failure = (kind: ProjectFileFailure, cached = false) =>
       AsyncResult.failure(
         Cause.fail(
@@ -254,6 +271,7 @@ describe("project query refresh", () => {
         ),
         { previousSuccess: cached ? Option.some(success) : Option.none() },
       );
+
     const states = [
       ["initial read", AsyncResult.initial(true), false, false, null],
       ["unknown path", failure("operation_failed"), false, false, null],
@@ -263,9 +281,11 @@ describe("project query refresh", () => {
       ["transient refresh failure", failure("operation_failed", true), true, false, contents],
       ["became a folder", failure("path_not_file", true), false, true, contents],
     ] as const;
+
     const readAtom = Atom.make<
       AsyncResult.AsyncResult<ProjectReadFileResult, ProjectReadFileError>
     >(AsyncResult.initial(true));
+
     const registry = AtomRegistry.make();
     const unmount = registry.mount(readAtom);
     projectMocks.readFile.mockReturnValue(readAtom);

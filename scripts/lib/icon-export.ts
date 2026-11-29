@@ -7,10 +7,12 @@ export interface PngIconImage {
   readonly contents: Buffer;
 }
 
-export function readPngDimensions(contents: Buffer): {
+export interface PngDimensions {
   readonly width: number;
   readonly height: number;
-} {
+}
+
+export function readPngDimensions(contents: Buffer): PngDimensions {
   if (
     contents.length < 24 ||
     !contents.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE) ||
@@ -31,16 +33,20 @@ export function encodePngIco(images: ReadonlyArray<PngIconImage>): Buffer {
   }
 
   const seenSizes = new Set<number>();
+
   for (const image of images) {
     if (!Number.isInteger(image.size) || image.size < 1 || image.size > 256) {
       throw new Error(`ICO rendition size must be an integer from 1 to 256, got ${image.size}.`);
     }
+
     if (seenSizes.has(image.size)) {
       throw new Error(`ICO rendition size ${image.size} was provided more than once.`);
     }
+
     if (image.contents.length === 0) {
       throw new Error(`ICO rendition ${image.size}x${image.size} is empty.`);
     }
+
     seenSizes.add(image.size);
   }
 

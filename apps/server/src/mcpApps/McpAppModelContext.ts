@@ -9,6 +9,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 export const MCP_APP_MODEL_CONTEXT_MAX_BYTES = 16 * 1024;
 
+const NO_ENTRIES: ReadonlyArray<McpAppModelContextEntry> = [];
+
 export class McpAppModelContextError extends Schema.TaggedError<McpAppModelContextError>()(
   "McpAppModelContextError",
   { cause: Schema.optional(Schema.Defect()) },
@@ -50,10 +52,11 @@ export const forProvider = Effect.fn("McpAppModelContext.forProvider")(function*
     .pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Failed to read MCP app model context.", { cause }).pipe(
-          Effect.as([] as ReadonlyArray<McpAppModelContextEntry>),
+          Effect.as(NO_ENTRIES),
         ),
       ),
     );
+
   return entries.map((entry) => ({
     // The item id alone is unique and needs no escaping; server and
     // tool names are free text that would break the tag Codex wraps
@@ -82,8 +85,10 @@ export const layer = Layer.effect(
           DELETE FROM mcp_app_model_context
           WHERE thread_id = ${input.threadId} AND item_id = ${input.itemId}
         `.pipe(Effect.mapError(fail));
+
         return;
       }
+
       const updatedAt = DateTime.formatIso(yield* DateTime.now);
       yield* sql`
         INSERT INTO mcp_app_model_context (thread_id, item_id, server, tool, text, updated_at)

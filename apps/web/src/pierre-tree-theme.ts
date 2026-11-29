@@ -20,12 +20,13 @@ export const PIERRE_TREE_UNSAFE_CSS = `
 `;
 
 export function pierreTreeStyle(colorScheme: "light" | "dark"): CSSProperties {
+  // SAFETY: besides colorScheme the style holds only CSS custom properties, which CSSProperties does not list.
   return {
     colorScheme,
-    ["--trees-fg-override" as string]: "var(--contrast-foreground)",
-    ["--trees-fg-muted-override" as string]: "var(--contrast-muted-foreground)",
-    ["--trees-status-ignored-override" as string]: "var(--contrast-muted-foreground)",
-  };
+    "--trees-fg-override": "var(--contrast-foreground)",
+    "--trees-fg-muted-override": "var(--contrast-muted-foreground)",
+    "--trees-status-ignored-override": "var(--contrast-muted-foreground)",
+  } as CSSProperties;
 }
 
 // Clipped labels are unreadable and the tree cannot scroll sideways, so a clipped row gets its full name as a native tooltip.
@@ -36,11 +37,14 @@ export function titleClippedPierreTreeRow(event: PointerEvent<HTMLElement>) {
       (node): node is HTMLElement =>
         node instanceof HTMLElement && node.matches("button[data-type='item']"),
     );
+
   if (!row) return;
   const label = row.getAttribute("aria-label");
+
   const clipped = Array.from(
     row.querySelectorAll<HTMLElement>("[data-truncate-content='visible']"),
   ).some((element) => element.scrollWidth > element.clientWidth);
+
   if (label && clipped) row.title = label;
   else row.removeAttribute("title");
 }

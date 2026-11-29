@@ -132,7 +132,9 @@ export function ComposerControlsBar(props: {
     modelPickerIconClassName,
     getModelDisabledReason,
   } = props;
+
   const accessMatchesDefault = compatibleRuntimeMode === defaultRuntimeMode;
+
   const {
     accessDisplay,
     showModeBlock,
@@ -145,26 +147,37 @@ export function ComposerControlsBar(props: {
     collapsed: composerControlsCollapsed,
     measuredHiddenBlockCount,
   });
+
   const controlSize = composerControlsCollapsed ? "xs" : "sm";
   const gt = useGT();
   const m = useMessages();
   const applyThreadModelPick = useApplyThreadModelPick();
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
-  const traitsInput = resolveComposerTraitsInput({
+
+  let traitsTarget: Parameters<typeof resolveComposerTraitsInput>[0] = {
     provider: selectedProvider,
     instanceId: selectedInstanceId,
-    ...(routeKind === "server"
-      ? { threadRef: routeThreadRef, onDraftModelOptionsChange: applyRouteThreadModelPick }
-      : {}),
-    ...(routeKind === "draft" && draftId ? { draftId } : {}),
     model: selectedModel,
     models: selectedProviderModels,
     modelOptions: composerModelOptions?.[selectedInstanceId],
     reportedModelSelection,
     promptUltrathink,
     onPromptEdit,
-  });
+  };
+
+  if (routeKind === "server") {
+    traitsTarget = {
+      ...traitsTarget,
+      threadRef: routeThreadRef,
+      onDraftModelOptionsChange: applyRouteThreadModelPick,
+    };
+  }
+
+  if (routeKind === "draft" && draftId) traitsTarget = { ...traitsTarget, draftId };
+  const traitsInput = resolveComposerTraitsInput(traitsTarget);
+
   const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
+
   const restingBlockDefs = showModeBlock
     ? [
         {
@@ -183,6 +196,7 @@ export function ComposerControlsBar(props: {
         },
       ]
     : [];
+
   // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
   const composerModelPicker = (
     <ComposerModelPicker
@@ -248,6 +262,7 @@ export function ComposerControlsBar(props: {
       onOpenProviderSetup={onOpenProviderSetup}
     />
   );
+
   return showProviderUnavailable ? (
     <ComposerControl
       type="button"
@@ -270,6 +285,7 @@ export function ComposerControlsBar(props: {
       <>
         {restingBlockDefs.map((def, index) => {
           const hidden = index >= restingBlockDefs.length - restingHiddenBlockCount;
+
           return (
             <div
               key={def.id}

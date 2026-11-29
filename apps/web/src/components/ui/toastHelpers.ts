@@ -19,10 +19,9 @@ export function stackedThreadToast(
 ): ToastManagerAddOptions<ThreadToastData> {
   const { type, title, description, timeout, priority, actionProps, actionVariant, data } = options;
 
-  const mergedData: ThreadToastData = {
-    ...(data !== undefined ? data : {}),
-    actionLayout: "stacked-end",
-  };
+  const mergedData: ThreadToastData =
+    data !== undefined ? { ...data, actionLayout: "stacked-end" } : { actionLayout: "stacked-end" };
+
   if (actionVariant !== undefined) {
     mergedData.actionVariant = actionVariant;
   }
@@ -36,12 +35,15 @@ export function stackedThreadToast(
   if (description !== undefined) {
     payload.description = description;
   }
+
   if (timeout !== undefined) {
     payload.timeout = timeout;
   }
+
   if (priority !== undefined) {
     payload.priority = priority;
   }
+
   if (actionProps !== undefined) {
     payload.actionProps = actionProps;
   }

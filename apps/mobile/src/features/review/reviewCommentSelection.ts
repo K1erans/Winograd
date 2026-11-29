@@ -78,6 +78,7 @@ function setSelection(next: ReviewCommentSelection) {
 
 function subscribeReviewCommentSelection(listener: () => void): () => void {
   listeners.add(listener);
+
   return () => {
     listeners.delete(listener);
   };
@@ -92,6 +93,7 @@ let lastReviewSheetId = 0;
 /** A fresh id per mounted review sheet, so reopening the sheet starts without a selection. */
 export function nextReviewSheetId(): number {
   lastReviewSheetId += 1;
+
   return lastReviewSheetId;
 }
 
@@ -186,7 +188,9 @@ export function getReviewUnifiedLineNumber(line: ReviewRenderableLineRow): numbe
 
 function getReviewChangeMarker(change: ReviewRenderableLineRow["change"]): string {
   if (change === "add") return "+";
+
   if (change === "delete") return "-";
+
   return " ";
 }
 
@@ -217,6 +221,7 @@ export function formatReviewSelectedRangeLabel(target: ReviewCommentTarget): str
   }
 
   const firstMarker = getReviewChangeMarker(firstLine.change).trim();
+
   const consistentMarker =
     lines.every((line) => line.change === firstLine.change) && firstMarker.length > 0
       ? getReviewChangeMarker(firstLine.change)
@@ -232,11 +237,9 @@ export function formatReviewSelectedRangeLabel(target: ReviewCommentTarget): str
 function getDiffHunkRange(
   selectedLines: ReadonlyArray<ReviewRenderableLineRow>,
   key: "oldLineNumber" | "newLineNumber",
-): {
-  readonly start: number;
-  readonly count: number;
-} {
+) {
   const numberedLines = selectedLines.filter((line) => line[key] !== null);
+
   if (numberedLines.length === 0) {
     return { start: 0, count: 0 };
   }
@@ -251,6 +254,7 @@ function formatReviewSelectedDiff(target: ReviewCommentTarget): string {
   const selectedLines = getSelectedReviewCommentLines(target);
   const oldRange = getDiffHunkRange(selectedLines, "oldLineNumber");
   const newRange = getDiffHunkRange(selectedLines, "newLineNumber");
+
   const diffBody = selectedLines
     .map((line) => `${getReviewChangeMarker(line.change)}${line.content}`)
     .join("\n");
@@ -277,11 +281,13 @@ function unescapeReviewCommentAttribute(value: string): string {
     .replace(/&amp;/g, "&");
 }
 
-function readReviewCommentAttributes(rawAttributes: string): Record<string, string> {
+function readReviewCommentAttributes(rawAttributes: string) {
   const attributes: Record<string, string> = {};
+
   for (const match of rawAttributes.matchAll(REVIEW_COMMENT_ATTRIBUTE_PATTERN)) {
     attributes[match[1]!] = unescapeReviewCommentAttribute(match[2] ?? "");
   }
+
   return attributes;
 }
 
@@ -289,17 +295,15 @@ function readNonNegativeInteger(value: string | undefined): number | null {
   if (value === undefined || !/^\d+$/.test(value)) {
     return null;
   }
+
   return Number(value);
 }
 
-function extractReviewCommentBody(rawBody: string): {
-  text: string;
-  language: string;
-  contents: string;
-} {
+function extractReviewCommentBody(rawBody: string) {
   const matches = Array.from(rawBody.matchAll(REVIEW_COMMENT_FENCE_PATTERN));
   const match = matches.at(-1);
   const fenceIndex = match?.index;
+
   return {
     text: rawBody.slice(0, fenceIndex ?? rawBody.length).trim(),
     language: match?.[2]?.trim() || "diff",
@@ -310,6 +314,7 @@ function extractReviewCommentBody(rawBody: string): {
 /** A stored "12 to 18" range label in the UI language, as the web chip shows it. */
 export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResolver): string {
   const range = /^([+-]?L?\d+) to ([+-]?L?\d+)$/u.exec(rangeLabel);
+
   return range === null
     ? rangeLabel
     : resolve(
@@ -343,9 +348,11 @@ function parseReviewInlineComment(
   const endIndex = readNonNegativeInteger(attributes.endIndex);
   const filePath = attributes.filePath;
   const sectionId = attributes.sectionId;
+
   if (!filePath || !sectionId || startIndex === null || endIndex === null) {
     return null;
   }
+
   const body = extractReviewCommentBody(rawBody);
 
   return {
@@ -369,11 +376,14 @@ function parseReviewInlineComment(
 export function formatReviewCommentContext(target: ReviewCommentTarget, comment: string): string {
   const rangeLabel = formatReviewSelectedRangeLabel(target);
   const diff = formatReviewSelectedDiff(target);
+
   const longestBacktickRun = Math.max(
     0,
     ...Array.from(diff.matchAll(/`+/g), (match) => match[0].length),
   );
+
   const fence = "`".repeat(Math.max(3, longestBacktickRun + 1));
+
   return [
     [
       "<review_comment",
@@ -399,10 +409,12 @@ export function parseReviewInlineComments(
   resolve: MessageResolver = m,
 ): ReadonlyArray<ReviewInlineComment> {
   const comments: ReviewInlineComment[] = [];
+
   // Mask chip delimiters: labels containing </review_comment> would otherwise truncate the block.
   const masked = replaceComposerContextReferences(value, (reference) =>
     " ".repeat(reference.source.length),
   );
+
   for (const [index, match] of Array.from(
     masked.matchAll(REVIEW_COMMENT_BLOCK_PATTERN),
   ).entries()) {
@@ -410,23 +422,27 @@ export function parseReviewInlineComments(
     const raw = value.slice(matchIndex, matchIndex + match[0].length);
     const attributeStart = "<review_comment".length;
     const attributeEnd = attributeStart + (match[1]?.length ?? 0);
+
     const comment = parseReviewInlineComment(
       raw.slice(attributeStart, attributeEnd),
       raw.slice(attributeEnd + 1, -"</review_comment>".length),
       index,
       resolve,
     );
+
     if (!comment) {
       continue;
     }
 
     comments.push(comment);
   }
+
   const referencedIds = new Set(
     collectComposerContextReferences(value)
       .filter((reference) => reference.kind === "review-comment")
       .map((reference) => reference.contextId),
   );
+
   for (const record of context?.records ?? []) {
     if (
       record.kind !== "review-comment" ||
@@ -436,19 +452,35 @@ export function parseReviewInlineComments(
     ) {
       continue;
     }
-    comments.push({
-      id: record.contextId,
-      sectionId: record.sectionId,
-      sectionTitle: record.sectionTitle,
-      filePath: record.filePath,
-      startIndex: record.startIndex,
-      endIndex: record.endIndex,
-      rangeLabel: reviewCommentRangeText(record.rangeLabel, resolve),
-      text: record.text,
-      diff: record.diff,
-      ...(record.fenceLanguage !== undefined ? { fenceLanguage: record.fenceLanguage } : {}),
-    });
+
+    comments.push(
+      record.fenceLanguage !== undefined
+        ? {
+            id: record.contextId,
+            sectionId: record.sectionId,
+            sectionTitle: record.sectionTitle,
+            filePath: record.filePath,
+            startIndex: record.startIndex,
+            endIndex: record.endIndex,
+            rangeLabel: reviewCommentRangeText(record.rangeLabel, resolve),
+            text: record.text,
+            diff: record.diff,
+            fenceLanguage: record.fenceLanguage,
+          }
+        : {
+            id: record.contextId,
+            sectionId: record.sectionId,
+            sectionTitle: record.sectionTitle,
+            filePath: record.filePath,
+            startIndex: record.startIndex,
+            endIndex: record.endIndex,
+            rangeLabel: reviewCommentRangeText(record.rangeLabel, resolve),
+            text: record.text,
+            diff: record.diff,
+          },
+    );
   }
+
   return comments;
 }
 
@@ -459,12 +491,15 @@ export function parseReviewCommentMessageSegments(
   const segments: ReviewCommentMessageSegment[] = [];
   let cursor = 0;
   let parsedCommentIndex = 0;
+
   const masked = replaceComposerContextReferences(value, (reference) =>
     " ".repeat(reference.source.length),
   );
+
   for (const match of masked.matchAll(REVIEW_COMMENT_BLOCK_PATTERN)) {
     const matchIndex = match.index;
     const beforeText = value.slice(cursor, matchIndex);
+
     if (beforeText.length > 0) {
       segments.push({
         kind: "text",
@@ -476,12 +511,14 @@ export function parseReviewCommentMessageSegments(
     const raw = value.slice(matchIndex, matchIndex + match[0].length);
     const attributeStart = "<review_comment".length;
     const attributeEnd = attributeStart + (match[1]?.length ?? 0);
+
     const comment = parseReviewInlineComment(
       raw.slice(attributeStart, attributeEnd),
       raw.slice(attributeEnd + 1, -"</review_comment>".length),
       parsedCommentIndex,
       resolve,
     );
+
     if (comment) {
       segments.push({ kind: "review-comment", comment });
       parsedCommentIndex += 1;
@@ -497,6 +534,7 @@ export function parseReviewCommentMessageSegments(
   }
 
   const rest = value.slice(cursor);
+
   if (rest.length > 0) {
     segments.push({
       kind: "text",

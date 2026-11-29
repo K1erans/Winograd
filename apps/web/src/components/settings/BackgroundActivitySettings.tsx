@@ -103,15 +103,19 @@ function BackgroundActivityAdvancedDialog({
   const updateSettings = useUpdateScopedSettings();
   const resolvedBackgroundActivity = resolveServerBackgroundActivitySettings(settings);
   const activeProfile = resolvedBackgroundActivity.profile;
+
   const automaticGitFetchIntervalSeconds = durationToSeconds(
     resolvedBackgroundActivity.automaticGitFetchInterval,
   );
+
   const providerHealthRefreshIntervalSeconds = durationToSeconds(
     resolvedBackgroundActivity.providerHealthRefreshInterval,
   );
+
   const hostPowerMonitorActiveIntervalSeconds = durationToSeconds(
     resolvedBackgroundActivity.hostPowerMonitorActiveInterval,
   );
+
   const hostPowerMonitorIdleIntervalSeconds = durationToSeconds(
     resolvedBackgroundActivity.hostPowerMonitorIdleInterval,
   );
@@ -381,12 +385,14 @@ export function BackgroundActivitySettingsRow() {
   const resolvedBackgroundActivity = resolveServerBackgroundActivitySettings(settings);
   const activeBackgroundActivityProfile = resolvedBackgroundActivity.profile;
   const backgroundActivityProfileOption = resolveBackgroundActivityProfileOption(settings);
+
   const backgroundActivityDescription =
     backgroundActivityProfileOption === "advanced"
       ? gt("Uses custom intervals. Shared policy: {profile}.", {
           profile: m(BACKGROUND_ACTIVITY_PROFILE_LABELS[activeBackgroundActivityProfile]),
         })
       : m(BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS[resolvedBackgroundActivity.profile]);
+
   const canResetBackgroundActivity = !Equal.equals(
     settings.backgroundActivity,
     DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
@@ -423,8 +429,10 @@ export function BackgroundActivitySettingsRow() {
             onValueChange={(value) => {
               if (value === "advanced") {
                 if (isEnvironmentScope) setBackgroundActivityDialogOpen(true);
+
                 return;
               }
+
               if (value === "balanced" || value === "performance" || value === "battery-saver") {
                 updateSettings(backgroundActivityProfileSettings(value));
               }

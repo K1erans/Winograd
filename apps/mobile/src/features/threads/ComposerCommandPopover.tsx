@@ -26,6 +26,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import type { ModelOption } from "../../lib/modelOptions";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
+
 export type ComposerCommandItem =
   | {
       readonly id: string;
@@ -169,6 +170,7 @@ function emptyText(
   if (isLoading) {
     return triggerKind === "path" ? resolve(msg("Searching files…")) : resolve(msg("Loading…"));
   }
+
   switch (triggerKind) {
     case "pull-request":
       return resolve(msg("No matching pull requests."));

@@ -67,6 +67,7 @@ describe("composer rich text markdown", () => {
     ]) {
       expect(parseInlineMarkdown(text)).toEqual([{ text, marks: [] }]);
     }
+
     for (const [text, styled, mark, rest] of [
       ["_see src/a_b.ts_ now", "see src/a_b.ts", "italic", " now"],
       ["_read/write access_ now", "read/write access", "italic", " now"],
@@ -85,6 +86,7 @@ describe("composer rich text markdown", () => {
         { text: rest, marks: [] },
       ]);
     }
+
     for (const [text, first, second, mark] of [
       ["_yes_/_no_", "yes", "no", "italic"],
       ["__yes__/__no__.", "yes", "no", "bold"],
@@ -96,6 +98,7 @@ describe("composer rich text markdown", () => {
         { text: second, marks: [mark] },
       ]);
     }
+
     expect(parseInlineMarkdown("and/_or_")).toEqual([
       { text: "and/", marks: [] },
       { text: "or", marks: ["italic"] },

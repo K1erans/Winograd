@@ -14,6 +14,7 @@ import { PASSKEY_CREATE_CHANNEL, PASSKEY_GET_CHANNEL } from "./GuestProtocol.ts"
 import type { PasskeyBackend, PasskeyCeremonyContext } from "./PasskeyBackend.ts";
 import { macPasskeyBackend } from "./PasskeyBackendMac.ts";
 import type { PasskeyCeremonyResult } from "./PasskeyBridge.ts";
+import { Predicate } from "effect";
 
 const PasskeyPackageMetadata = Schema.Struct({
   t3codeWebAuthn: Schema.optional(
@@ -23,6 +24,7 @@ const PasskeyPackageMetadata = Schema.Struct({
     }),
   ),
 });
+
 const decodePasskeyPackageMetadata = Schema.decodeEffect(
   Schema.fromJsonString(PasskeyPackageMetadata),
 );
@@ -60,13 +62,16 @@ const accountLabel = (account: Electron.WebAuthnAccount) =>
 const ownerWindow = (frame: WebFrameMain | null) => {
   const contents = frame ? electronWebContents.fromFrame(frame) : undefined;
   const owner = contents?.hostWebContents ?? contents;
+
   return owner ? BrowserWindow.fromWebContents(owner) : null;
 };
 
 const chooseAccount = async (details: Electron.SelectWebauthnAccountDetails) => {
   const [onlyAccount] = details.accounts;
+
   // The Touch ID prompt that follows already asks the user to confirm.
   if (details.accounts.length === 1) return onlyAccount?.credentialId;
+
   const options: Electron.MessageBoxOptions = {
     type: "none",
     message: m(msg("Choose a passkey")),
@@ -76,10 +81,13 @@ const chooseAccount = async (details: Electron.SelectWebauthnAccountDetails) => 
     defaultId: 0,
     noLink: true,
   };
+
   const parent = ownerWindow(details.frame);
+
   const { response } = parent
     ? await dialog.showMessageBox(parent, options)
     : await dialog.showMessageBox(options);
+
   return details.accounts[response]?.credentialId;
 };
 
@@ -87,16 +95,18 @@ const NATIVE_DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const NATIVE_MAX_TIMEOUT_MS = 60 * 60 * 1000;
 
 // Native ceremonies can remain unsettled; match its deadline clamp with a margin.
-const ceremonyDeadline = (timeout: unknown) =>
-  (typeof timeout === "number" && timeout > 0
+const ceremonyDeadline = (timeout: number | undefined) =>
+  (Predicate.isNumber(timeout) && timeout > 0
     ? Math.min(timeout, NATIVE_MAX_TIMEOUT_MS)
     : NATIVE_DEFAULT_TIMEOUT_MS) + 5_000;
 
 const withDeadline = (ceremony: Promise<PasskeyCeremonyResult>, milliseconds: number) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
+
   const deadline = new Promise<PasskeyCeremonyResult>((resolve) => {
     timer = setTimeout(() => resolve(notAllowed), milliseconds);
   });
+
   return Promise.race([ceremony, deadline]).finally(() => clearTimeout(timer));
 };
 
@@ -104,6 +114,7 @@ const withDeadline = (ceremony: Promise<PasskeyCeremonyResult>, milliseconds: nu
 const isTrustworthyOrigin = (origin: string) => {
   if (!URL.canParse(origin)) return false;
   const { protocol, hostname } = new URL(origin);
+
   return (
     protocol === "https:" ||
     (protocol === "http:" &&
@@ -129,6 +140,7 @@ const make = Effect.gen(function* () {
             Effect.orElseSucceed(() => undefined),
           )
       : undefined;
+
   const keychainAccessGroup = metadata?.touchIdKeychainAccessGroup;
   const backend = metadata?.browserPasskeys === true ? backendFor(environment.platform) : undefined;
   const bridgeEnabled = backend !== undefined;
@@ -156,37 +168,47 @@ const make = Effect.gen(function* () {
     },
     attachGuest: (guest) => {
       if (backend === undefined) return () => {};
+
       let ceremonyPending = false;
+
       const serve = async (
         event: IpcMainInvokeEvent,
-        publicKey: { readonly timeout?: unknown } | undefined,
+        publicKey: { readonly timeout?: number } | undefined,
         ceremony: (context: PasskeyCeremonyContext) => Promise<PasskeyCeremonyResult>,
       ): Promise<PasskeyCeremonyResult> => {
         // Only the guest's main frame runs the bridge preload.
         const frame = event.senderFrame;
+
         if (!frame || frame !== guest.mainFrame) return notAllowed;
         // The page shares the preload's JS world; read the frame's committed origin before any await/navigation.
         const origin = frame.origin;
+
         if (!isTrustworthyOrigin(origin) || ceremonyPending || !guest.isFocused()) {
           return notAllowed;
         }
-        if (typeof publicKey !== "object" || publicKey === null) {
+
+        if (!Predicate.isObjectOrArray(publicKey)) {
           return { success: false, error: "TypeError" };
         }
+
         const host = guest.hostWebContents
           ? BrowserWindow.fromWebContents(guest.hostWebContents)
           : null;
+
         if (!host || host.isDestroyed()) return notAllowed;
 
         ceremonyPending = true;
+
         try {
           const result = await withDeadline(
             ceremony({ origin, nativeWindowHandle: host.getNativeWindowHandle() }),
             ceremonyDeadline(publicKey.timeout),
           );
+
           // A credential minted for a document that navigated away belongs to nobody.
           const sameDocument =
             !frame.isDestroyed() && frame === guest.mainFrame && frame.origin === origin;
+
           return sameDocument ? result : notAllowed;
         } catch {
           return notAllowed;
@@ -194,10 +216,12 @@ const make = Effect.gen(function* () {
           ceremonyPending = false;
         }
       };
+
       const detach = () => {
         guest.ipc.removeHandler(PASSKEY_CREATE_CHANNEL);
         guest.ipc.removeHandler(PASSKEY_GET_CHANNEL);
       };
+
       detach();
       guest.ipc.handle(
         PASSKEY_CREATE_CHANNEL,
@@ -207,6 +231,7 @@ const make = Effect.gen(function* () {
       guest.ipc.handle(PASSKEY_GET_CHANNEL, (event, publicKey: PublicKeyCredentialRequestOptions) =>
         serve(event, publicKey, (context) => backend.get(publicKey, context)),
       );
+
       return detach;
     },
   });

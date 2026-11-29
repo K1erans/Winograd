@@ -54,6 +54,7 @@ function ThreadDetailsPrLinkRow({
   const m = useMessages();
   const projects = useProjects();
   const parsed = sourceControlClients.parseChangeRequestUrl(link.url)?.link;
+
   const project =
     parsed === undefined
       ? null
@@ -61,8 +62,10 @@ function ThreadDetailsPrLinkRow({
           projects.filter((candidate) => candidate.environmentId === environmentId),
           parsed,
         ) ?? null);
+
   const linked = linkedPullRequestSnapshotStatus(link);
   const pr = linked?.pr ?? null;
+
   return (
     <ThreadDetailsPrRow
       environmentId={environmentId}
@@ -94,6 +97,7 @@ function ThreadDetailsPrRows({
 }) {
   const [expanded, setExpanded] = useState(false);
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
+
   const stopWatching = (link: ThreadPullRequestLink | null) =>
     link?.watch === undefined
       ? undefined
@@ -108,13 +112,16 @@ function ThreadDetailsPrRows({
               watching: false,
             },
           });
+
   const currentRow = <ThreadDetailsPrRow {...row} onStopWatching={stopWatching(currentLink)} />;
+
   const rest =
     currentLink === null
       ? []
       : pipe(visibleThreadPullRequests(links), resolveThreadPullRequestChains, pullRequestListLines)
           .map((line) => line.link)
           .filter((link) => threadPullRequestKeyOf(link) !== threadPullRequestKeyOf(currentLink));
+
   if (rest.length === 0) return currentRow;
 
   return (
@@ -161,19 +168,23 @@ export function ThreadDetailsThreadPrRows({
   composerTarget?: ComposerThreadTarget | undefined;
 }) {
   const thread = useQuietThreadShell(threadRef);
+
   const displayed = useThreadDisplayedPullRequest(
     threadRef.environmentId,
     thread,
     branchPr,
     branchSourceControlProvider,
   );
+
   const openPrLink = useOpenPrLink(threadRef);
   const { currentLink, pr, number, url } = displayed;
   const projects = useProjects();
+
   const parsed =
     currentLink === null
       ? undefined
       : sourceControlClients.parseChangeRequestUrl(currentLink.url)?.link;
+
   // Merge settings belong to the project holding the linked repository, the thread's own first.
   const rowProject =
     parsed === undefined || (project !== null && findProjectForChangeRequest([project], parsed))
@@ -182,7 +193,9 @@ export function ThreadDetailsThreadPrRows({
           projects.filter((candidate) => candidate.environmentId === threadRef.environmentId),
           parsed,
         ) ?? project);
+
   if (number === undefined || url === undefined) return null;
+
   return (
     <ThreadDetailsPrRows
       threadRef={threadRef}

@@ -23,9 +23,11 @@ export function assertQueuedCancelledWhileActiveOutput(
   assert.isDefined(activeRun);
   assert.isDefined(cancelledRun);
   assert.isNull(cancelledRun.startedAt);
+
   const cancelledMessage = projection.messages.find(
     (message) => message.id === cancelledRun.userMessageId,
   );
+
   assert.isDefined(cancelledMessage);
   assert.equal(cancelledMessage.createdBy, "agent");
   assert.equal(cancelledMessage.creationSource, "server");
@@ -33,6 +35,7 @@ export function assertQueuedCancelledWhileActiveOutput(
   const capturedShell = result.capturedShellSnapshots
     .get(ACTIVE_RUN_SHELL_SNAPSHOT_KEY)
     ?.threads.find((thread) => thread.id === projection.thread.id);
+
   assert.isDefined(capturedShell);
   // The cancelled queued run never started, so the active run presents as the latest.
   assert.equal(capturedShell.latestRunId, activeRun.id);

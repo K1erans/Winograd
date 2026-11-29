@@ -18,6 +18,7 @@ import {
   sanitizePrTitle,
   sanitizeThreadTitle,
 } from "./textGenerationUtils.ts";
+import { Predicate } from "effect";
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
 
@@ -65,6 +66,7 @@ export const decodeJsonReply = <S extends Schema.Top>(
   text: string,
 ) => {
   const decodeOutput = Schema.decodeEffect(Schema.fromJsonString(request.outputSchema));
+
   return decodeOutput(extractJsonObject(text)).pipe(
     Effect.mapError(
       (cause) =>
@@ -79,6 +81,7 @@ export const decodeJsonReply = <S extends Schema.Top>(
 
 export const generatedThreadTitle = (raw: string) => {
   const title = sanitizeThreadTitle(raw);
+
   // Some models echo the output schema's key instead of a title.
   return title.toLowerCase() === "title"
     ? Effect.fail(
@@ -106,13 +109,14 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
         policy: input.policy,
       }),
     });
-    return {
-      subject: sanitizeCommitSubject(generated.subject),
-      body: generated.body.trim(),
-      ...("branch" in generated && typeof generated.branch === "string"
-        ? { branch: sanitizeFeatureBranchName(generated.branch) }
-        : {}),
-    };
+
+    return "branch" in generated && Predicate.isString(generated.branch)
+      ? {
+          subject: sanitizeCommitSubject(generated.subject),
+          body: generated.body.trim(),
+          branch: sanitizeFeatureBranchName(generated.branch),
+        }
+      : { subject: sanitizeCommitSubject(generated.subject), body: generated.body.trim() };
   });
 
   const generatePrContent: ProviderTextGeneration["generatePrContent"] = Effect.fn(
@@ -134,6 +138,7 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
         producedBy: input.producedBy,
       }),
     });
+
     return { title: sanitizePrTitle(generated.title), body: generated.body.trim() };
   });
 
@@ -151,6 +156,7 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
         naming: input.naming,
       }),
     });
+
     return { branch: formatGeneratedBranchName(generated.branch, input.naming) };
   });
 
@@ -172,10 +178,10 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
         instructions: input.instructions,
       }),
     });
-    return {
-      title: yield* generatedThreadTitle(generated.title),
-      ...(generated.needsRefinement ? { needsRefinement: true } : {}),
-    };
+
+    return generated.needsRefinement
+      ? { title: yield* generatedThreadTitle(generated.title), needsRefinement: true }
+      : { title: yield* generatedThreadTitle(generated.title) };
   });
 
   const generateTranscriptionPostProcessing: ProviderTextGeneration["generateTranscriptionPostProcessing"] =

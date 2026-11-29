@@ -1,4 +1,5 @@
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
+import { Predicate } from "effect";
 import type { DevicePlatform, DeviceServiceState, EnvironmentId } from "@t3tools/contracts";
 import { Check, CircleAlert } from "lucide-react";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
@@ -22,6 +23,7 @@ const platformName = (platform: DevicePlatform) => (platform === "ios" ? "iOS" :
 const deviceHubDescription = msg(
   "Enable this environment to open simulators and emulators, whether they run here or on a remote device host.",
 );
+
 const agentDeviceDescription = msg(
   "Allow new agent sessions in this environment to start and control local and remote devices, with required tools set up automatically.",
 );
@@ -49,11 +51,13 @@ export const isAndroidDiscoveryUncertain = (state: DeviceServiceState) =>
 export function deviceHubReadiness(state: DeviceServiceState) {
   const statuses = Object.values(state.hostStatuses).map((host) => host.status);
   const ready = state.hostStatus === "ready" || statuses.includes("ready");
+
   const busy =
     !ready &&
     [state.hostStatus, ...statuses].some(
       (status) => status === "installing" || status === "starting",
     );
+
   return { ready, busy };
 }
 
@@ -64,6 +68,7 @@ function deviceHostDiagnostics(
 ) {
   return hosts.flatMap((host) => {
     const status = hostStatuses[host.id];
+
     return status?.status === "ready" && status.detail
       ? [{ hostId: host.id, label: host.label, detail: status.detail }]
       : [];
@@ -76,7 +81,9 @@ function DeviceHostDiagnostics(props: {
   readonly className?: string;
 }) {
   const diagnostics = deviceHostDiagnostics(props.hosts, props.hostStatuses);
+
   if (diagnostics.length === 0) return null;
+
   return (
     <div role="status" className={cn("space-y-1 text-xs text-muted-foreground", props.className)}>
       {diagnostics.map(({ hostId, label, detail }) => (
@@ -97,6 +104,7 @@ export function platformSetupStatus(
   resolve: MessageResolver = m,
 ) {
   const hasDevices = state.devices.some((device) => device.platform === platform);
+
   if (platform === "android" && !hasDevices && isAndroidDiscoveryUncertain(state)) {
     return {
       ready: false,
@@ -105,14 +113,17 @@ export function platformSetupStatus(
       ),
     };
   }
+
   const availabilities = state.hosts.flatMap((host) =>
     host.platforms
       .filter((candidate) => candidate.platform === platform)
       .map((candidate) => ({ ...candidate, host })),
   );
+
   const supportingHosts = availabilities
     .filter((candidate) => candidate.available)
     .map((candidate) => candidate.host);
+
   if (supportingHosts.length === 0) {
     return {
       ready: false,
@@ -121,11 +132,13 @@ export function platformSetupStatus(
         resolve(msg("{platform} support was not detected.", { platform: platformName(platform) })),
     };
   }
+
   const readyHosts = supportingHosts.filter(
     (host) =>
       state.hostStatuses[host.id]?.status === "ready" ||
       (host.kind === "local" && state.hostStatus === "ready"),
   );
+
   if (readyHosts.length > 0 && !hasDevices) {
     if (
       readyHosts.some((host) =>
@@ -141,6 +154,7 @@ export function platformSetupStatus(
         ),
       };
     }
+
     return {
       ready: false,
       message:
@@ -157,10 +171,13 @@ export function platformSetupStatus(
             ),
     };
   }
+
   const remoteHost = supportingHosts.every((host) => host.kind !== "local")
     ? supportingHosts[0]
     : undefined;
+
   const host = remoteHost?.label;
+
   return {
     ready: true,
     message:
@@ -196,6 +213,7 @@ export function DeviceSetup(props: {
   const [step, setStep] = useState(0);
   const enabled = props.state.hostStatus !== "disabled";
   const { ready, busy } = deviceHubReadiness(props.state);
+
   const localPlatformsUnavailable = props.state.hosts.some(
     (host) => host.kind === "local" && !host.platforms.some((platform) => platform.available),
   );
@@ -210,7 +228,8 @@ export function DeviceSetup(props: {
     setPending(kind);
     const result = await configure({ environmentId: props.environmentId, input });
     setPending(null);
-    if (kind === "complete" && result._tag === "Success") props.onComplete?.();
+
+    if (kind === "complete" && Predicate.isTagged(result, "Success")) props.onComplete?.();
   };
 
   return (
@@ -243,10 +262,12 @@ export function DeviceSetup(props: {
                 disabled={!canConfigure || busy || pending !== null}
                 aria-label={gt("Enable device hub")}
                 onCheckedChange={(checked) =>
-                  void update("hub", {
-                    enabled: Boolean(checked),
-                    ...(checked ? {} : { agentAccessEnabled: false }),
-                  })
+                  void update(
+                    "hub",
+                    checked
+                      ? { enabled: Boolean(checked) }
+                      : { enabled: Boolean(checked), agentAccessEnabled: false },
+                  )
                 }
               />
             </div>
@@ -346,7 +367,9 @@ export function DeviceHubSetupStatus({
   readonly compact?: boolean;
 }) {
   const gt = useGT();
+
   if (!pending && !deviceHubReadiness(state).ready) return null;
+
   return (
     <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
       {pending ? <Spinner size="xs" /> : <Check className="size-3 text-success" />}
@@ -375,6 +398,7 @@ function DevicePlatformSetup(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+
   return (
     <div className="space-y-3">
       <PlatformStatus platform="iOS" status={platformSetupStatus(props.state, "ios", m)} />
@@ -397,6 +421,7 @@ export function AgentDeviceSetupStatus(props: {
   readonly compact?: boolean;
 }) {
   const gt = useGT();
+
   if (props.pending) {
     const label =
       props.state.hostStatus === "installing"
@@ -410,6 +435,7 @@ export function AgentDeviceSetupStatus(props: {
           : props.compact
             ? gt("Updating…")
             : gt("Updating agent access…");
+
     return (
       <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
         <Spinner size="xs" />
@@ -417,6 +443,7 @@ export function AgentDeviceSetupStatus(props: {
       </p>
     );
   }
+
   if (
     props.state.agentAccessEnabled &&
     deviceHubReadiness(props.state).ready &&
@@ -429,6 +456,7 @@ export function AgentDeviceSetupStatus(props: {
       </p>
     );
   }
+
   return null;
 }
 
@@ -438,6 +466,7 @@ function PlatformStatus(props: {
   readonly compact?: boolean;
 }) {
   const gt = useGT();
+
   return (
     <div
       className={cn("flex gap-2", !props.compact && "rounded-md border border-border/60 px-3 py-2")}

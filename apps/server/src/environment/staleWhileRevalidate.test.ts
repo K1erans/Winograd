@@ -7,12 +7,13 @@ import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
-import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
+import { staleWhileRevalidate } from "./staleWhileRevalidate.ts";
 
 it.effect("computes once, then answers from memory until the ttl lapses", () =>
   Effect.gen(function* () {
     const calls = yield* Ref.make(0);
-    const read = yield* makeStaleWhileRevalidate(
+
+    const read = yield* staleWhileRevalidate(
       Ref.updateAndGet(calls, (count) => count + 1),
       "60 seconds",
     );
@@ -30,14 +31,17 @@ it.effect("serves the stale value while one background refresh replaces it", () 
     const release = yield* Deferred.make<void>();
     const started = yield* Deferred.make<void>();
     const refreshed = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
-    const read = yield* makeStaleWhileRevalidate(
+
+    const read = yield* staleWhileRevalidate(
       Effect.gen(function* () {
         const call = yield* Ref.updateAndGet(calls, (count) => count + 1);
+
         if (call > 1) {
           yield* Deferred.succeed(started, undefined);
           yield* Deferred.await(release);
           yield* Deferred.succeed(refreshed, yield* Effect.fiber);
         }
+
         return call;
       }),
       "60 seconds",
@@ -63,7 +67,8 @@ it.effect("shares one first scan that an interrupted caller does not cancel", ()
     const calls = yield* Ref.make(0);
     const release = yield* Deferred.make<void>();
     const started = yield* Deferred.make<void>();
-    const read = yield* makeStaleWhileRevalidate(
+
+    const read = yield* staleWhileRevalidate(
       Ref.updateAndGet(calls, (count) => count + 1).pipe(
         Effect.tap(() => Deferred.succeed(started, undefined)),
         Effect.tap(() => Deferred.await(release)),
@@ -86,7 +91,8 @@ it.effect("shares one first scan that an interrupted caller does not cancel", ()
 it.effect("starts over after a failed first scan", () =>
   Effect.gen(function* () {
     const calls = yield* Ref.make(0);
-    const read = yield* makeStaleWhileRevalidate(
+
+    const read = yield* staleWhileRevalidate(
       Ref.updateAndGet(calls, (count) => count + 1).pipe(
         Effect.filterOrElse(
           (call) => call !== 1,
@@ -107,7 +113,8 @@ it.effect("abandons a hung refresh so a later call can start another", () =>
     const started = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
     const interrupted = yield* Deferred.make<void>();
     const refreshed = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
-    const read = yield* makeStaleWhileRevalidate(
+
+    const read = yield* staleWhileRevalidate(
       Ref.updateAndGet(calls, (count) => count + 1).pipe(
         Effect.flatMap((call) =>
           call === 2
@@ -153,7 +160,8 @@ it.effect("interrupts a background refresh when the owning scope closes", () =>
     const started = yield* Deferred.make<void>();
     const scope = yield* Scope.make();
     const calls = yield* Ref.make(0);
-    const read = yield* makeStaleWhileRevalidate(
+
+    const read = yield* staleWhileRevalidate(
       Ref.updateAndGet(calls, (count) => count + 1).pipe(
         Effect.filterOrElse(
           (call) => call === 1,

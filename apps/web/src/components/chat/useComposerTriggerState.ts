@@ -25,8 +25,10 @@ export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | 
   const setTrigger = (candidate: ComposerTrigger | null) => {
     if (isSameTrigger(dismissedTriggerRef.current, candidate)) {
       activate(null);
+
       return;
     }
+
     dismissedTriggerRef.current = null;
     activate(candidate);
   };
@@ -36,6 +38,7 @@ export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | 
     if (!isSameTrigger(dismissedTriggerRef.current, candidate)) {
       dismissedTriggerRef.current = null;
     }
+
     activate(resolveTrigger(candidate));
   };
 

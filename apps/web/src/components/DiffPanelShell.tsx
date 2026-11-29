@@ -9,6 +9,7 @@ export type DiffPanelMode = "inline" | "sheet" | "sidebar" | "embedded";
 
 function getDiffPanelHeaderRowClassName(mode: DiffPanelMode) {
   const shouldUseDragRegion = isElectron && mode !== "sheet" && mode !== "embedded";
+
   return cn(
     "@container/diff-header flex items-center justify-between gap-2",
     mode === "embedded" ? "px-2" : "px-4",
@@ -58,18 +59,16 @@ export function DiffFileHeaderSkeleton({
       </div>
       <Skeleton className="size-5 shrink-0" />
       <Skeleton
-        shape="pill"
-        className={
-          titleWidth === "short"
-            ? "h-3 w-2/5 max-w-52"
-            : titleWidth === "medium"
-              ? "h-3 w-1/2 max-w-64"
-              : "h-3 w-3/5 max-w-72"
-        }
+        variant="pill"
+        className={cn(
+          titleWidth === "short" && "h-3 w-2/5 max-w-52",
+          titleWidth === "medium" && "h-3 w-1/2 max-w-64",
+          titleWidth === "long" && "h-3 w-3/5 max-w-72",
+        )}
       />
       <div className="ml-auto flex shrink-0 items-center gap-2">
-        <Skeleton shape="pill" className="h-3 w-5" />
-        <Skeleton shape="pill" className="h-3 w-5" />
+        <Skeleton variant="pill" className="h-3 w-5" />
+        <Skeleton variant="pill" className="h-3 w-5" />
       </div>
     </div>
   );
@@ -78,12 +77,14 @@ export function DiffFileHeaderSkeleton({
 function DiffCodeLineSkeleton({ width }: { width: "short" | "medium" | "long" }) {
   return (
     <div className="flex items-center gap-3">
-      <Skeleton shape="pill" className="h-2.5 w-5 shrink-0" />
+      <Skeleton variant="pill" className="h-2.5 w-5 shrink-0" />
       <Skeleton
-        shape="pill"
-        className={
-          width === "short" ? "h-2.5 w-3/5" : width === "medium" ? "h-2.5 w-2/3" : "h-2.5 w-4/5"
-        }
+        variant="pill"
+        className={cn(
+          width === "short" && "h-2.5 w-3/5",
+          width === "medium" && "h-2.5 w-2/3",
+          width === "long" && "h-2.5 w-4/5",
+        )}
       />
     </div>
   );
@@ -100,7 +101,7 @@ export function DiffPanelLoadingState(props: { label: string }) {
       <DiffFileHeaderSkeleton titleWidth="medium" />
       <div className="flex h-6 items-center gap-2 px-2 pr-3">
         <div className="h-px flex-1 bg-border/40" />
-        <Skeleton shape="pill" className="h-2.5 w-24" />
+        <Skeleton variant="pill" className="h-2.5 w-24" />
         <div className="h-px flex-1 bg-border/40" />
       </div>
       <div className="space-y-2 px-3 py-2">

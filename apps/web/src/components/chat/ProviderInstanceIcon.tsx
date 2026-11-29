@@ -55,22 +55,30 @@ const BUNDLED_LOGO_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>
 /** The logo's own color, or null for logos that swap between black and white per theme. */
 export function providerLogoColor(driverKind: ProviderDriverKind): string | null {
   const fill = providerClients.get(driverKind)?.icon?.fill;
+
   if (fill) return fill.light === fill.dark ? fill.light : null;
+
   return BUNDLED_LOGO_COLOR_BY_PROVIDER[driverKind] ?? null;
 }
 
-export function providerTextColor(driverKind: ProviderDriverKind): {
+interface ProviderTextColor {
   readonly className?: string;
   readonly style?: CSSProperties;
-} {
+}
+
+export function providerTextColor(driverKind: ProviderDriverKind): ProviderTextColor {
   const icon = providerClients.get(driverKind)?.icon;
+
   if (icon) {
     return {
       className: "text-(--icon-light) dark:text-(--icon-dark)",
+      // SAFETY: CSSProperties declares no custom properties; both keys are CSS variables.
       style: { "--icon-light": icon.fill.light, "--icon-dark": icon.fill.dark } as CSSProperties,
     };
   }
+
   const className = PROVIDER_TEXT_COLOR_BY_PROVIDER[driverKind];
+
   return className ? { className } : {};
 }
 
@@ -80,6 +88,7 @@ export function resolveProviderInstanceAcpRegistryIconUrl(input: {
   readonly iconUrl?: string | undefined;
 }): string | null {
   if (input.driverKind !== "acpRegistry") return null;
+
   return (
     resolveOfficialAcpRegistryIconUrl(input.iconUrl ?? null) ??
     officialAcpRegistryIconUrlForAgentId(input.agentId?.trim() || null)
@@ -104,17 +113,21 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const packageIcon = providerClients.get(props.driverKind)?.icon;
   const indicatorBackground = props.indicatorBackground ?? "var(--card)";
   const accentColor = normalizeProviderAccentColor(props.accentColor);
+
+  // SAFETY: CSSProperties declares no custom properties; both keys are CSS variables.
   const accentStyle = accentColor
     ? ({
         "--provider-accent": accentColor,
         "--provider-accent-foreground": providerAccentForegroundColor(accentColor),
       } as CSSProperties)
     : undefined;
+
   const badgeContent = props.badgeContent ?? "initials";
   const iconClassName = cn(props.size === "compact" && "size-3.5", props.iconClassName);
   const isAcpRegistry = props.driverKind === "acpRegistry";
   // A custom OpenAI-compatible endpoint has no brand: show its name, marked with the protocol.
   const isCustomEndpoint = props.driverKind === "openaiCompatible";
+
   const acpRegistryIconUrl = resolveProviderInstanceAcpRegistryIconUrl({
     driverKind: props.driverKind,
     agentId: props.acpRegistryAgentId,

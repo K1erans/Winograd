@@ -30,6 +30,7 @@ it("counts each person once and leaves out bots", () => {
     { subject: "fix: direct push by a PR author with no profile name", authorName: "Linus T" },
     { subject: "fix(web): five, whose PR did not resolve (#5)", authorName: "Ken T" },
   ];
+
   const pullRequests = new Map([
     [1, pullRequest({ __typename: "User", login: "ada", name: "Ada Lovelace" })],
     [2, pullRequest({ __typename: "User", login: "ada", name: "Ada Lovelace" })],
@@ -49,6 +50,7 @@ it("leaves mobile-only scopes out and keeps shared ones", () => {
     "feat(mobile,web): f": true,
     "fix(server): e": true,
   };
+
   for (const [subject, kept] of Object.entries(subjects)) {
     assert.equal(isReleaseNoteCommit({ subject, authorName: "" }), kept, subject);
   }
@@ -58,6 +60,7 @@ it("reads highlights only from a completed JSON response", () => {
   const output = [
     { type: "message", content: [{ type: "output_text", text: ' {"highlights":[]} ' }] },
   ];
+
   assert.deepStrictEqual(readReleaseHighlights({ status: "completed", output }), Option.some([]));
   assert.deepStrictEqual(readReleaseHighlights({ status: "incomplete", output }), Option.none());
 });
@@ -70,9 +73,11 @@ it("counts fixes and performance changes once, outside the selected highlights",
     "fix(mobile): restore the chat position",
     "docs: update instructions",
   ].map((subject) => ({ subject, authorName: "" }));
+
   const selected = [
     { label: "One-time tasks", detail: "Schedule a task for a specific time.", commits: [1, 2] },
   ] as const;
+
   assert.deepStrictEqual(
     formatReleaseSummary(commits, selected),
     Option.some(
@@ -96,11 +101,13 @@ it("counts fixes beyond the seven displayed highlights in the footer", () => {
     subject: `fix: change ${i + 1}`,
     authorName: "",
   }));
+
   const highlights = commits.map((_, i) => ({
     label: `Fix ${i + 1}`,
     detail: "A fix.",
     commits: [i + 1] as const,
   }));
+
   const summary = Option.getOrThrow(formatReleaseSummary(commits, highlights));
   assert.lengthOf(summary.match(/^- /gm) ?? [], 7);
   assert.include(summary, "Plus 1 more bug fix.");

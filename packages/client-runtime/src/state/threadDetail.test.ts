@@ -29,6 +29,7 @@ import {
 } from "./threadDetail.ts";
 import { mergeOlderHistoryIntoProjection } from "./threadHistoryMerge.ts";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "./threadState.ts";
+import { Predicate } from "effect";
 
 const later = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");
 
@@ -99,6 +100,7 @@ describe("sameThreadStructure", () => {
       text: "Hello",
       updatedAt: later,
     });
+
     expect(sameThreadStructure(before, next)).toBe(true);
   });
 
@@ -137,9 +139,11 @@ describe("sameThreadStructure", () => {
 describe("lastVisitedAtAtom", () => {
   it("follows a visit mark the quiet thread holds through", () => {
     const projection = withItem(assistant);
+
     const state = Atom.make(
       AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) }),
     );
+
     const details = createEnvironmentThreadDetailAtoms(() => state);
     const ref = { environmentId: EnvironmentId.make("env"), threadId: v2ThreadId };
     const registry = AtomRegistry.make();
@@ -168,9 +172,11 @@ describe("quietThreadAtom", () => {
     const stateAtom = Atom.make(
       AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(initial) }),
     );
+
     const quietAtom = createEnvironmentThreadDetailAtoms(() => stateAtom).quietThreadAtom(ref);
     const registry = AtomRegistry.make();
     registry.mount(quietAtom);
+
     return {
       read: () => registry.get(quietAtom),
       [Symbol.dispose]: () => registry.dispose(),
@@ -245,12 +251,14 @@ describe("timelineVisibleTurnItemsAtom", () => {
         data: Option.some<OrchestrationV2ThreadProjection>(withItem(assistant)),
       }),
     );
+
     const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
     const timelineAtom = details.timelineVisibleTurnItemsAtom(ref);
     const textAtom = details.assistantMessageTextAtom(ref, assistant.id);
     const registry = AtomRegistry.make();
     registry.mount(timelineAtom);
     registry.mount(textAtom);
+
     const push = (item: OrchestrationV2TurnItem) =>
       registry.set(
         stateAtom,
@@ -259,6 +267,7 @@ describe("timelineVisibleTurnItemsAtom", () => {
           data: Option.some(withItem(item, later)),
         }),
       );
+
     const first = registry.get(timelineAtom);
 
     push({ ...assistant, text: "Hello", updatedAt: later });
@@ -274,18 +283,24 @@ describe("timelineVisibleTurnItemsAtom", () => {
 it("only compares replaced entries in a streamed reducer delta", () => {
   const size = 100;
   let slotReads = 0;
+
   const countReads = <T>(items: ReadonlyArray<T>): ReadonlyArray<T> =>
     new Proxy(items, {
-      get(target, key, receiver) {
-        if (typeof key === "string" && /^\d+$/.test(key)) slotReads++;
-        return Reflect.get(target, key, receiver);
+      get(target, key) {
+        if (Predicate.isString(key) && /^\d+$/.test(key)) slotReads++;
+
+        // SAFETY: `key` is a property of the proxied array, and arrays have no accessors, so
+        // this plain read returns what Reflect.get would.
+        return target[key as keyof typeof target];
       },
     });
+
   const items = Array.from({ length: size }, (_, index) => ({
     ...assistant,
     id: TurnItemId.make(`item-${index}`),
     ordinal: index,
   }));
+
   const before = {
     ...v2Projection,
     turnItems: countReads(items),
@@ -299,6 +314,7 @@ it("only compares replaced entries in a streamed reducer delta", () => {
       })),
     ),
   };
+
   const next = applyOrchestrationV2ProjectionEvent(before, {
     id: EventId.make("text-delta"),
     type: "turn-item.updated",
@@ -306,6 +322,7 @@ it("only compares replaced entries in a streamed reducer delta", () => {
     occurredAt: later,
     payload: { ...items.at(-1)!, text: "Hello", updatedAt: later },
   });
+
   slotReads = 0;
 
   expect(sameThreadStructure(before, next!)).toBe(true);
@@ -315,6 +332,7 @@ it("only compares replaced entries in a streamed reducer delta", () => {
 describe("derived thread state through a streamed message", () => {
   const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
   const runId = RunId.make("run-1");
+
   const streamed: OrchestrationV2ConversationMessage = {
     id: MessageId.make("message-assistant"),
     threadId: v2ThreadId,
@@ -329,6 +347,7 @@ describe("derived thread state through a streamed message", () => {
     createdAt: v2Now,
     updatedAt: v2Now,
   };
+
   const queuedMessage: OrchestrationV2ConversationMessage = {
     ...streamed,
     id: MessageId.make("message-queued"),
@@ -339,6 +358,7 @@ describe("derived thread state through a streamed message", () => {
     createdBy: "user",
     creationSource: "mobile",
   };
+
   const queuedRun: OrchestrationV2Run = {
     id: RunId.make("run-2"),
     threadId: v2ThreadId,
@@ -356,6 +376,7 @@ describe("derived thread state through a streamed message", () => {
     checkpointId: null,
     contextHandoffId: null,
   };
+
   const checkpoint = (ordinal: number): OrchestrationV2Checkpoint => ({
     id: CheckpointId.make(`checkpoint-${ordinal}`),
     threadId: v2ThreadId,
@@ -370,6 +391,7 @@ describe("derived thread state through a streamed message", () => {
     files: [],
     capturedAt: v2Now,
   });
+
   const initial: OrchestrationV2ThreadProjection = {
     ...v2Projection,
     runs: [queuedRun],
@@ -381,6 +403,7 @@ describe("derived thread state through a streamed message", () => {
     const stateAtom = Atom.make(
       AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(initial) }),
     );
+
     const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
     const queue = details.queueWorkflowAtom(ref);
     const checkpoints = details.checkpointSummariesAtom(ref);
@@ -388,6 +411,7 @@ describe("derived thread state through a streamed message", () => {
     registry.mount(queue);
     registry.mount(checkpoints);
     let projection = initial;
+
     return {
       queue: () => registry.get(queue),
       checkpoints: () => registry.get(checkpoints),
@@ -457,15 +481,18 @@ function replaceItem(projection: OrchestrationV2ThreadProjection, item: Orchestr
 
 it("matches full structure comparisons across streamed, batched, and reordered updates", () => {
   const message = { ...assistant, ordinal: 2 };
+
   const reasoning = {
     ...assistant,
     id: TurnItemId.make("reasoning"),
     type: "reasoning" as const,
     ordinal: 1,
   };
+
   const initial = mergeOlderHistoryIntoProjection(withItem(message), [
     withItem(reasoning).visibleTurnItems[0]!,
   ]);
+
   const updates = [
     { ...message, text: "Hello", updatedAt: later },
     { ...reasoning, text: "Thinking", updatedAt: later },
@@ -476,23 +503,29 @@ it("matches full structure comparisons across streamed, batched, and reordered u
     { ...message, text: "More text", ordinal: 2 },
     { ...message, text: "More text", runId: RunId.make("another-run") },
   ];
+
   const projections = [initial];
+
   const withoutHints = (projection: OrchestrationV2ThreadProjection) => ({
     ...projection,
     turnItems: projection.turnItems.slice(),
     visibleTurnItems: projection.visibleTurnItems.slice(),
   });
+
   const consecutive: boolean[] = [];
+
   for (const item of updates) {
     const previous = projections.at(-1)!;
     const next = replaceItem(previous, item);
     consecutive.push(sameThreadStructure(previous, next));
+
     // All earlier snapshots include readers that skip one or several updates in a batch.
     for (const before of projections) {
       expect(sameThreadStructure(before, next)).toBe(
         sameThreadStructure(withoutHints(before), withoutHints(next)),
       );
     }
+
     projections.push(next);
   }
 
@@ -501,11 +534,13 @@ it("matches full structure comparisons across streamed, batched, and reordered u
   const resumed = replaceItem(snapshot, { ...reasoning, title: "Restored reasoning" });
   const sibling = replaceItem(initial, { ...message, text: "Another stream" });
   const reconnected = replaceItem(resumed, { ...message, text: "Resumed stream" });
+
   for (const before of [initial, sibling, projections[1]!, resumed]) {
     expect(sameThreadStructure(before, reconnected)).toBe(
       sameThreadStructure(withoutHints(before), withoutHints(reconnected)),
     );
   }
+
   expect(sameThreadStructure(sibling, reconnected)).toBe(false);
   expect(sameThreadStructure(resumed, reconnected)).toBe(true);
 
@@ -522,10 +557,11 @@ it("matches full structure comparisons across streamed, batched, and reordered u
 });
 
 describe("deriveWorkspaceMutationId", () => {
+  // SAFETY: partial row with only the item fields the mutation id reads.
   const item = (id: string, type: string, status: string) =>
     ({
       item: { id: TurnItemId.make(id), type, status },
-    }) as unknown as ThreadStructureVisibleTurnItem;
+    }) as ThreadStructureVisibleTurnItem;
 
   it("keys on the latest finished command or file change and the latest checkpoint", () => {
     expect(

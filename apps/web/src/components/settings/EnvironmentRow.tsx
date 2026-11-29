@@ -15,11 +15,13 @@ import { usePreparedConnection } from "~/state/session";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { m, type MessageResolver } from "../../i18n/messages";
+import { Predicate } from "effect";
 
 const T3_CONNECT_NAME = "T3 Connect";
 
 export function formatDesktopSshTarget(target: DesktopSshEnvironmentTarget): string {
   const authority = target.username ? `${target.username}@${target.hostname}` : target.hostname;
+
   return target.port ? `${authority}:${target.port}` : authority;
 }
 
@@ -29,8 +31,11 @@ export function environmentTransportLabel(
   resolve: MessageResolver = m,
 ): string {
   const { entry } = environment;
-  if (entry.target._tag === "PrimaryConnectionTarget") return resolve(msg("This machine"));
+
+  if (Predicate.isTagged(entry.target, "PrimaryConnectionTarget"))
+    return resolve(msg("This machine"));
   const routes = connectionRoutes(entry);
+
   if (routes.length > 1) {
     const active =
       activeTarget === null
@@ -38,28 +43,34 @@ export function environmentTransportLabel(
         : routes.find(
             (route) => connectionRouteId(route.target) === connectionRouteId(activeTarget),
           );
+
     return active === undefined
       ? connectionRouteLabelText(routes[0]!, resolve)
       : resolve(msg("via {route}", { route: connectionRouteLabelText(active, resolve) }));
   }
+
   if (environment.relayManaged) return T3_CONNECT_NAME;
+
   if (isDesktopLocalConnectionTarget(entry.target)) return "WSL";
+
   if (
-    entry.target._tag === "SshConnectionTarget" &&
+    Predicate.isTagged(entry.target, "SshConnectionTarget") &&
     Option.isSome(entry.profile) &&
-    entry.profile.value._tag === "SshConnectionProfile"
+    Predicate.isTagged(entry.profile.value, "SshConnectionProfile")
   ) {
     return `SSH ${formatDesktopSshTarget(entry.profile.value.target)}`;
   }
+
   return environment.displayUrl ?? resolve(msg("Remote link"));
 }
 
 export function useEnvironmentTransportLabel(environment: EnvironmentPresentation): string {
   const prepared = usePreparedConnection(environment.environmentId);
   const resolve = useMessages();
+
   return environmentTransportLabel(
     environment,
-    environment.connection.phase === "connected" && prepared._tag === "Some"
+    environment.connection.phase === "connected" && Predicate.isTagged(prepared, "Some")
       ? prepared.value.target
       : null,
     resolve,

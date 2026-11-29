@@ -100,6 +100,7 @@ import type {
   ProviderFileStats,
   ProviderListCursor,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { Predicate, Match } from "effect";
 
 export class GitLabMergeRequestReadError extends Schema.TaggedError<GitLabMergeRequestReadError>()(
   "GitLabMergeRequestReadError",
@@ -338,22 +339,27 @@ export type GitLabPullRequestCliError =
 /** GitLab's `per_page` limit. */
 const MAX_PAGE_SIZE = 100;
 const COMMIT_PAGE_SIZE = 100;
+
 /**
  * GitLab 15.7 through 17.10 answer the merge request `/diffs` endpoint with a 500 for any
  * `per_page` above 30 (fixed in 17.11), so those pages stay at a size every version accepts.
  * A commit's own diff endpoint never had that bug and keeps the full page.
  */
 const MERGE_REQUEST_DIFF_PAGE_SIZE = 30;
+
 const diffPageSize = (commit: string | undefined) =>
   commit === undefined ? MERGE_REQUEST_DIFF_PAGE_SIZE : MAX_PAGE_SIZE;
+
 const CONVERSATION_PAGES = 10;
 const DIFF_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const DIFF_TIMEOUT_MS = 60_000;
 const WITHHELD_FILE_DIFF_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
+
 // Withheld files are often generated or minified, where one line can be megabytes.
 const WITHHELD_FILE_MAX_LINE_LENGTH = 1_000;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 const DIFF_FILE_MAX_OUTPUT_BYTES = 1024 * 1024;
+
 // REST list rows carry full descriptions, so a page can pass the 1 MB default output cap.
 const MERGE_REQUEST_LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
@@ -730,15 +736,19 @@ function gitLabLineCounters(
 ): { readonly old: number; readonly new: number } | undefined {
   if (position.kind === "context") return { old: position.oldLine, new: position.newLine };
   const start = `\n${patch}`.indexOf(`\n${header}`);
+
   if (start === -1) return undefined;
   const end = patch.indexOf("\ndiff --git ", start + header.length - 1);
   const section = patch.slice(start, end === -1 ? undefined : end);
   const firstHunk = section.indexOf("\n@@ ");
+
   if (firstHunk === -1) return undefined;
   let oldLine = 0;
   let newLine = 0;
+
   for (const line of section.slice(firstHunk + 1).split("\n")) {
     const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/u.exec(line);
+
     if (hunk) {
       oldLine = Number(hunk[1]);
       newLine = Number(hunk[2]);
@@ -746,17 +756,20 @@ function gitLabLineCounters(
       if (position.kind === "added" && newLine === position.newLine) {
         return { old: oldLine, new: newLine };
       }
+
       newLine += 1;
     } else if (line.startsWith("-")) {
       if (position.kind === "deleted" && oldLine === position.oldLine) {
         return { old: oldLine, new: newLine };
       }
+
       oldLine += 1;
     } else if (line.startsWith(" ")) {
       oldLine += 1;
       newLine += 1;
     }
   }
+
   return undefined;
 }
 
@@ -773,9 +786,14 @@ function gitLabLineRangeEnd(
   const lines = gitLabReviewPositionLines(position);
   const oldLine = counters?.old ?? ("old_line" in lines ? lines.old_line : 0);
   const newLine = counters?.new ?? ("new_line" in lines ? lines.new_line : 0);
+
   return {
     line_code: `${fileHash}_${oldLine}_${newLine}`,
-    type: position.kind === "added" ? "new" : position.kind === "deleted" ? "old" : null,
+    type: Match.value(position.kind).pipe(
+      Match.when("added", () => "new"),
+      Match.when("deleted", () => "old"),
+      Match.orElse(() => null),
+    ),
     ...lines,
   };
 }
@@ -785,16 +803,19 @@ const gitLabLineRange = Effect.fn("GitLabPullRequestCli.lineRange")(function* (
   comment: PullRequestReviewCommentDraft,
 ) {
   const start = comment.startPosition;
+
   if (start === undefined) return {};
   const digest = yield* Digest.Digest;
   const fileHash = yield* digest.digestHex(Digest.sha1, new TextEncoder().encode(comment.path));
   const header = gitLabDiffHeader(comment.oldPath ?? comment.path, comment.path);
   const first = gitLabLineRangeEnd(fileHash, start, gitLabLineCounters(patch, header, start));
+
   const last = gitLabLineRangeEnd(
     fileHash,
     comment.position,
     gitLabLineCounters(patch, header, comment.position),
   );
+
   return first.line_code === last.line_code ? {} : { line_range: { start: first, end: last } };
 }, Effect.provide(Digest.layerWebCrypto));
 
@@ -825,6 +846,7 @@ function involvementParams(input: {
 function listableLabels(filters: PullRequestListFilters) {
   const listable = (names: ReadonlyArray<string>) =>
     names.filter((name) => !name.includes(",") && !/^(?:none|any)$/iu.test(name.trim()));
+
   return {
     required: listable(
       (filters.labels ?? []).flatMap((group) => (group.length === 1 ? group : [])),
@@ -839,8 +861,10 @@ function filterParams(input: {
   readonly viewer: string;
 }): ReadonlyArray<readonly [string, string]> {
   const filters = input.filters;
+
   if (filters === undefined) return [];
   const { required, excluded } = listableLabels(filters);
+
   return [
     ...(required.length === 0 ? [] : [["labels", required.join(",")] as const]),
     ...(excluded.length === 0 ? [] : [["not[labels]", excluded.join(",")] as const]),
@@ -855,12 +879,39 @@ function filterParams(input: {
     ...(filters.draft === undefined
       ? []
       : [["wip", filters.draft === "only" ? "yes" : "no"] as const]),
-    ...(filters.review === "approved"
-      ? [["approved_by_usernames[]", "Any"] as const]
-      : filters.review === "none"
-        ? [["approved_by_ids[]", "None"] as const]
-        : []),
+    ...Match.value(filters.review).pipe(
+      Match.when("approved", () => [["approved_by_usernames[]", "Any"] as const]),
+      Match.when("none", () => [["approved_by_ids[]", "None"] as const]),
+      Match.orElse(() => []),
+    ),
   ];
+}
+
+type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | ReadonlyArray<JsonValue>
+  | { readonly [key: string]: JsonValue };
+
+type GraphqlVariables = Readonly<Record<string, JsonValue>>;
+
+interface GraphqlQueryRequest {
+  readonly query: string;
+  readonly variables: GraphqlVariables;
+}
+
+type MutableGitLabExecuteInput = {
+  -readonly [K in keyof Parameters<GitLabCli.GitLabCli["Service"]["execute"]>[0]]: Parameters<
+    GitLabCli.GitLabCli["Service"]["execute"]
+  >[0][K];
+};
+
+interface GitLabMergeRequestUpdateBody {
+  title?: string;
+  description?: string;
+  allow_collaboration?: boolean;
 }
 
 /**
@@ -877,17 +928,19 @@ function graphqlListQuery(input: {
   readonly filters?: PullRequestListFilters | undefined;
   readonly first: number;
   readonly after: string | undefined;
-}): { readonly query: string; readonly variables: Record<string, unknown> } {
+}): GraphqlQueryRequest {
   const filters = input.filters ?? {};
   const { required, excluded } = listableLabels(filters);
   const search = input.query?.trim() ?? "";
+
   const author =
     input.involvement === "authored"
       ? input.viewer
       : filters.author === undefined
         ? undefined
         : resolvePullRequestAuthorFilter(filters.author, input.viewer);
-  const args: ReadonlyArray<readonly [name: string, type: string, value: unknown]> = [
+
+  const args: ReadonlyArray<readonly [name: string, type: string, value: JsonValue]> = [
     ["state", "MergeRequestState", stateParam(input.state)],
     ...(author === undefined ? [] : [["authorUsername", "String", author] as const]),
     ...(input.involvement === "reviewing"
@@ -904,6 +957,7 @@ function graphqlListQuery(input: {
       ? [["reviewStates", "[MergeRequestReviewState!]", ["REQUESTED_CHANGES"]] as const]
       : []),
   ];
+
   const declarations = [
     "$fullPath: ID!",
     "$first: Int!",
@@ -911,6 +965,7 @@ function graphqlListQuery(input: {
     ...args.map(([name, type]) => `$${name}: ${type}`),
     ...(excluded.length === 0 ? [] : ["$notLabels: [String!]"]),
   ];
+
   const usages = [
     "sort: UPDATED_DESC",
     "first: $first",
@@ -918,6 +973,7 @@ function graphqlListQuery(input: {
     ...args.map(([name]) => `${name}: $${name}`),
     ...(excluded.length === 0 ? [] : ["not: { labels: $notLabels }"]),
   ];
+
   return {
     query: `query(${declarations.join(", ")}) {
   metadata { enterprise }
@@ -928,13 +984,21 @@ function graphqlListQuery(input: {
     }
   }
 }`,
-    variables: {
-      fullPath: input.repository.trim(),
-      first: input.first,
-      after: input.after ?? null,
-      ...Object.fromEntries(args.map(([name, , value]) => [name, value])),
-      ...(excluded.length === 0 ? {} : { notLabels: excluded }),
-    },
+    variables:
+      excluded.length === 0
+        ? {
+            fullPath: input.repository.trim(),
+            first: input.first,
+            after: input.after ?? null,
+            ...Object.fromEntries(args.map(([name, , value]) => [name, value])),
+          }
+        : {
+            fullPath: input.repository.trim(),
+            first: input.first,
+            after: input.after ?? null,
+            ...Object.fromEntries(args.map(([name, , value]) => [name, value])),
+            notLabels: excluded,
+          },
   };
 }
 
@@ -947,6 +1011,7 @@ function diffCursorPage(cursor: string): number | null {
 
 function searchParams(search: string | undefined): ReadonlyArray<readonly [string, string]> {
   const trimmed = search?.trim() ?? "";
+
   return trimmed.length === 0 ? [] : [["search", trimmed]];
 }
 
@@ -971,6 +1036,7 @@ export function referenceSearches(
 }> {
   const text = search?.trim() ?? "";
   const numeric = /^\d+$/.test(text);
+
   const recent: ReadonlyArray<readonly [string, string]> = [
     ["order_by", "updated_at"],
     ["sort", "desc"],
@@ -978,12 +1044,13 @@ export function referenceSearches(
       ? []
       : ([...hostSearchParams(text), ["in", "title"]] as const)),
   ];
-  const kinds =
-    sigil === "#"
-      ? (["issue"] as const)
-      : sigil === "!"
-        ? (["change-request"] as const)
-        : (["issue", "change-request"] as const);
+
+  const kinds = Match.value(sigil).pipe(
+    Match.when("#", () => ["issue"] as const),
+    Match.when("!", () => ["change-request"] as const),
+    Match.orElse(() => ["issue", "change-request"] as const),
+  );
+
   return [
     ...(numeric ? kinds.map((kind) => ({ kind, params: [["iids[]", text]] as const })) : []),
     ...kinds.map((kind) => ({ kind, params: recent })),
@@ -1013,6 +1080,7 @@ function colourLabels(
 ): ReadonlyArray<PullRequestLabel> {
   if (graphql === null) return rest;
   const byName = new Map(graphql.map((label) => [label.name, label]));
+
   return rest.map((label) => byName.get(label.name) ?? label);
 }
 
@@ -1069,8 +1137,8 @@ export const make = Effect.gen(function* () {
     readonly headers?: ReadonlyArray<string>;
     readonly maxOutputBytes?: number;
     readonly timeoutMs?: number;
-  }) =>
-    gitlab.execute({
+  }) => {
+    const request: MutableGitLabExecuteInput = {
       cwd: input.cwd,
       host: input.host,
       args: [
@@ -1083,10 +1151,16 @@ export const make = Effect.gen(function* () {
           : ["--input", "-", "--header", "Content-Type: application/json"]),
         ...(input.headers ?? []).flatMap((header) => ["--header", header]),
       ],
-      ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
-      ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
-      ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
-    });
+    };
+
+    if (input.stdin !== undefined) request.stdin = input.stdin;
+
+    if (input.maxOutputBytes !== undefined) request.maxOutputBytes = input.maxOutputBytes;
+
+    if (input.timeoutMs !== undefined) request.timeoutMs = input.timeoutMs;
+
+    return gitlab.execute(request);
+  };
 
   const listPage = (input: {
     readonly cwd: string;
@@ -1110,6 +1184,7 @@ export const make = Effect.gen(function* () {
     const skipOnFirstPage = input.page === firstPage ? delivered % perPage : 0;
     // Bound raw pages to stop recursion on entirely malformed results.
     const lastPage = Math.floor((delivered + input.limit) / perPage) + 1;
+
     return api({
       cwd: input.cwd,
       host: input.host,
@@ -1128,6 +1203,7 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.flatMap((result) => {
         const raw = result.stdout.trim();
+
         if (raw.length === 0) {
           return Effect.succeed({
             items: input.collected,
@@ -1135,7 +1211,9 @@ export const make = Effect.gen(function* () {
             cursorAdvance: input.cursorAdvance,
           });
         }
+
         const decoded = decodeMergeRequestListJson(raw);
+
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
             new GitLabMergeRequestReadError({
@@ -1146,18 +1224,24 @@ export const make = Effect.gen(function* () {
             }),
           );
         }
+
         const pageItems: GitLabMergeRequestListItem[] = [];
         const pageRawIndexes: number[] = [];
+
         for (const [index, item] of decoded.success.items.entries()) {
           const rawIndex = decoded.success.rawIndexes[index]!;
+
           if (rawIndex < skipOnFirstPage) continue;
           pageItems.push(item);
           pageRawIndexes.push(rawIndex);
         }
+
         const remaining = input.limit - input.collected.length;
         const lastItemRawIndex = pageRawIndexes[remaining - 1];
+
         if (lastItemRawIndex !== undefined) {
           const consumed = lastItemRawIndex + 1 - skipOnFirstPage;
+
           return Effect.succeed({
             items: [...input.collected, ...pageItems.slice(0, remaining)],
             truncated:
@@ -1166,10 +1250,12 @@ export const make = Effect.gen(function* () {
             cursorAdvance: input.cursorAdvance + consumed,
           });
         }
+
         const collected = [...input.collected, ...pageItems];
         const consumed = Math.max(0, decoded.success.rawCount - skipOnFirstPage);
         // Count malformed rows to avoid ending pagination early.
         const exhausted = decoded.success.rawCount < perPage;
+
         if (exhausted) {
           return Effect.succeed({
             items: collected,
@@ -1177,6 +1263,7 @@ export const make = Effect.gen(function* () {
             cursorAdvance: input.cursorAdvance + consumed,
           });
         }
+
         if (input.page >= lastPage) {
           return Effect.succeed({
             items: collected,
@@ -1184,6 +1271,7 @@ export const make = Effect.gen(function* () {
             cursorAdvance: input.cursorAdvance + consumed,
           });
         }
+
         return listPage({
           ...input,
           page: input.page + 1,
@@ -1233,6 +1321,7 @@ export const make = Effect.gen(function* () {
           ) {
             return Effect.fail(error);
           }
+
           // GitLab before 15.7 has no /diffs endpoint. /changes returns one complete slice.
           return api({
             cwd: input.cwd,
@@ -1257,9 +1346,11 @@ export const make = Effect.gen(function* () {
             }),
           );
         }
+
         const decoded = (legacy ? decodeMergeRequestChangesJson : decodeMergeRequestDiffsJson)(
           result.stdout.trim(),
         );
+
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
             new GitLabMergeRequestReadError({
@@ -1270,10 +1361,12 @@ export const make = Effect.gen(function* () {
             }),
           );
         }
+
         const patch = decoded.success.patch;
         // Counted before decoding, so a page whose files all failed to decode still moves on
         // rather than pointing the reader back at the page it just read.
         const morePages = !legacy && decoded.success.rawCount >= diffPageSize(input.commit);
+
         return Effect.succeed({
           // Terminate slices so a hunkless header cannot run into the next slice.
           patch: patch.length === 0 ? patch : patch.replace(/\n?$/, "\n"),
@@ -1332,6 +1425,7 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.flatMap((result) => {
         const decoded = decodeNotesJson(result.stdout.trim());
+
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
             new GitLabMergeRequestReadError({
@@ -1342,10 +1436,13 @@ export const make = Effect.gen(function* () {
             }),
           );
         }
+
         const collected = [...input.collected, ...decoded.success.comments];
+
         if (decoded.success.rawCount < MAX_PAGE_SIZE) {
           return Effect.succeed({ comments: collected, truncated: false });
         }
+
         return input.page >= CONVERSATION_PAGES
           ? Effect.succeed({ comments: collected, truncated: true })
           : notesPage({ ...input, page: input.page + 1, collected });
@@ -1374,6 +1471,7 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.flatMap((result) => {
         const decoded = decodeDiscussionsJson(result.stdout.trim());
+
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
             new GitLabMergeRequestReadError({
@@ -1384,23 +1482,29 @@ export const make = Effect.gen(function* () {
             }),
           );
         }
+
         const collected = [...input.collected, ...decoded.success.threads];
+
         const collectedDiffRefs = new Map([
           ...input.collectedDiffRefs,
           ...decoded.success.diffRefsByThreadId,
         ]);
+
         const collectedFindingIds = [
           ...input.collectedFindingIds,
           ...decoded.success.overviewFindingIds,
         ];
+
         const read = (truncated: boolean) => ({
           threads: collected,
           diffRefsByThreadId: collectedDiffRefs,
           overviewFindingIds: collectedFindingIds,
           truncated,
         });
+
         // Plain notes count toward the page size even when no positioned threads survive decoding.
         if (decoded.success.rawCount < MAX_PAGE_SIZE) return Effect.succeed(read(false));
+
         return input.page >= CONVERSATION_PAGES
           ? Effect.succeed(read(true))
           : discussionsPage({
@@ -1427,6 +1531,7 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.flatMap((result) => {
         const decoded = decodeCommitsJson(result.stdout.trim());
+
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
             new GitLabMergeRequestReadError({
@@ -1437,7 +1542,9 @@ export const make = Effect.gen(function* () {
             }),
           );
         }
+
         const [only, ...rest] = decoded.success;
+
         return Effect.succeed(only !== undefined && rest.length === 0 ? only.oid : null);
       }),
     );
@@ -1451,7 +1558,8 @@ export const make = Effect.gen(function* () {
       readonly number: number;
     }) {
       const project = `projects/${projectPath(input.repository)}`;
-      const write = (path: string, body: object) =>
+
+      const write = (path: string, body: Readonly<Record<string, JsonValue>>) =>
         api({
           cwd: input.cwd,
           host: input.host,
@@ -1459,12 +1567,15 @@ export const make = Effect.gen(function* () {
           method: "POST",
           stdin: JSON.stringify(body),
         });
+
       const raw = yield* api({
         cwd: input.cwd,
         host: input.host,
         path: `${project}/merge_requests/${input.number}`,
       });
+
       const decoded = decodeRevertTargetJson(raw.stdout.trim());
+
       if (!Result.isSuccess(decoded)) {
         return yield* new GitLabMergeRequestReadError({
           command: "glab",
@@ -1473,7 +1584,9 @@ export const make = Effect.gen(function* () {
           cause: decoded.failure,
         });
       }
+
       const target = decoded.success;
+
       if (!target.merged) {
         return yield* new GitLabRevertUnavailableError({
           command: "glab",
@@ -1482,7 +1595,9 @@ export const make = Effect.gen(function* () {
           reason: "not-merged",
         });
       }
+
       const commitSha = target.commitSha ?? (yield* soleCommitSha(input));
+
       if (commitSha === null) {
         return yield* new GitLabRevertUnavailableError({
           command: "glab",
@@ -1491,6 +1606,7 @@ export const make = Effect.gen(function* () {
           reason: "several-commits",
         });
       }
+
       const branch = `revert-${commitSha.slice(0, 8)}`;
       yield* write("repository/branches", { branch, ref: target.targetBranch });
       yield* Effect.andThen(
@@ -1530,6 +1646,7 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.flatMap((result): Effect.Effect<GitLabDiffRefs, GitLabPullRequestCliError> => {
         const decoded = decodeDiffRefsJson(result.stdout.trim());
+
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
             new GitLabMergeRequestReadError({
@@ -1540,6 +1657,7 @@ export const make = Effect.gen(function* () {
             }),
           );
         }
+
         return decoded.success === null
           ? Effect.fail(
               new GitLabDiffRefsUnavailableError({
@@ -1566,6 +1684,7 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.flatMap((result): Effect.Effect<GitLabDiffRefs, GitLabPullRequestCliError> => {
         const decoded = decodeCommitDiffRefsJson(result.stdout.trim());
+
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
             new GitLabMergeRequestReadError({
@@ -1576,6 +1695,7 @@ export const make = Effect.gen(function* () {
             }),
           );
         }
+
         return decoded.success === null
           ? input.allowRoot
             ? Effect.succeed({
@@ -1609,6 +1729,7 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.flatMap((result) => {
         const decoded = decodeMergeRequestDetailJson(result.stdout.trim());
+
         return Result.isSuccess(decoded)
           ? Effect.succeed(decoded.success)
           : Effect.fail(
@@ -1638,6 +1759,7 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.map((result) => {
         const decoded = decodeTriggerJobChecksJson(result.stdout.trim());
+
         return Result.isSuccess(decoded) && decoded.success.rawCount < MAX_PAGE_SIZE
           ? decoded.success.checks
           : [];
@@ -1680,6 +1802,7 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.flatMap((result) => {
         const decoded = decodeProjectUsersJson(result.stdout.trim());
+
         return Result.isSuccess(decoded)
           ? Effect.succeed(decoded.success)
           : Effect.fail(
@@ -1709,6 +1832,7 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.flatMap((result) => {
         const decoded = decodeReferenceCandidatesJson(result.stdout.trim(), input.kind);
+
         return Result.isSuccess(decoded)
           ? Effect.succeed(decoded.success)
           : Effect.fail(
@@ -1728,6 +1852,7 @@ export const make = Effect.gen(function* () {
     readonly noteId?: string | undefined;
   }) => {
     const mergeRequest = `projects/${projectPath(input.repository)}/merge_requests/${input.number}`;
+
     return input.noteId === undefined
       ? `${mergeRequest}/award_emoji`
       : `${mergeRequest}/notes/${encodeURIComponent(input.noteId)}/award_emoji`;
@@ -1771,6 +1896,7 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.flatMap((result) => {
         const decoded = decodeAwardEmojiJson(result.stdout.trim());
+
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
             new GitLabMergeRequestReadError({
@@ -1781,17 +1907,22 @@ export const make = Effect.gen(function* () {
             }),
           );
         }
+
         const collected = input.collected ?? {
           reactions: decoded.success.reactions,
           reactionsByNoteId: new Map<string, ReadonlyArray<PullRequestReaction>>(),
           editedAtByNoteId: new Map<string, string>(),
           botLogins: new Set<string>(),
         };
+
         for (const [id, reactions] of decoded.success.reactionsByNoteId)
           collected.reactionsByNoteId.set(id, reactions);
+
         for (const [id, editedAt] of decoded.success.editedAtByNoteId)
           collected.editedAtByNoteId.set(id, editedAt);
+
         for (const login of decoded.success.botLogins) collected.botLogins.add(login);
+
         return decoded.success.nextCursor === null || input.page >= CONVERSATION_PAGES
           ? Effect.succeed(collected)
           : awardsPage({
@@ -1823,6 +1954,7 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.flatMap((result) => {
         const decoded = decodeProjectLabelsJson(result.stdout.trim());
+
         return Result.isSuccess(decoded)
           ? Effect.succeed({
               labels: decoded.success.labels,
@@ -1844,7 +1976,7 @@ export const make = Effect.gen(function* () {
     readonly host?: string | undefined;
     readonly operation: string;
     readonly query: string;
-    readonly variables: Record<string, unknown>;
+    readonly variables: GraphqlVariables;
     readonly decode: (raw: string) => Result.Result<A, unknown>;
   }) =>
     api({
@@ -1856,6 +1988,7 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.flatMap((result) => {
         const decoded = input.decode(result.stdout.trim());
+
         return Result.isSuccess(decoded)
           ? Effect.succeed(decoded.success)
           : Effect.fail(
@@ -1872,9 +2005,9 @@ export const make = Effect.gen(function* () {
   // A read GitLab could not answer (an older host, a field it rejects) is not worth failing the
   // surrounding operation for. An unusable CLI or account still reaches the caller.
   const isOptionalReadFailure = (cause: GitLabPullRequestCliError) =>
-    cause._tag !== "GitLabCliUnavailableError" &&
-    cause._tag !== "GitLabCliAuthenticationError" &&
-    cause._tag !== "GitLabCliRateLimitError";
+    !Predicate.isTagged(cause, "GitLabCliUnavailableError") &&
+    !Predicate.isTagged(cause, "GitLabCliAuthenticationError") &&
+    !Predicate.isTagged(cause, "GitLabCliRateLimitError");
 
   const orWhenUnanswered = <A>(
     read: Effect.Effect<A, GitLabPullRequestCliError>,
@@ -1914,9 +2047,11 @@ export const make = Effect.gen(function* () {
         operation: "getMergeRequestDiff",
         cause: new Error(message),
       });
+
     if (input.commit !== undefined) {
       return Effect.fail(readError("A commit's withheld files cannot be read one at a time."));
     }
+
     return api({
       cwd: input.cwd,
       host: input.host,
@@ -1926,6 +2061,7 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.flatMap((result) => {
         const section = result.stdoutTruncated ? null : diffFileSection(result.stdout, input.path);
+
         return section === null
           ? Effect.fail(
               readError(
@@ -1948,7 +2084,7 @@ export const make = Effect.gen(function* () {
     readonly host?: string | undefined;
     readonly operation: string;
     readonly query: string;
-    readonly variables: Record<string, unknown>;
+    readonly variables: GraphqlVariables;
   }) =>
     graphqlRead({ ...input, decode: decodeMutationErrorsJson }).pipe(
       Effect.flatMap((reasons) =>
@@ -1996,10 +2132,12 @@ export const make = Effect.gen(function* () {
         const collected = [...input.collected, ...page.items];
         const states = new Map([...input.states, ...page.states]);
         const cursorAdvance = input.cursorAdvance + page.rawCount;
+
         const resumeAfter =
           page.endCursor !== null && RESUME_AFTER_PATTERN.test(page.endCursor)
             ? page.endCursor
             : undefined;
+
         if (
           page.hasNextPage &&
           resumeAfter !== undefined &&
@@ -2015,13 +2153,18 @@ export const make = Effect.gen(function* () {
             reads: input.reads - 1,
           });
         }
-        return Effect.succeed({
-          items: collected,
-          truncated: page.hasNextPage,
-          cursorAdvance,
-          ...(resumeAfter === undefined ? {} : { resumeAfter }),
-          listStates: states,
-        });
+
+        return Effect.succeed(
+          resumeAfter === undefined
+            ? { items: collected, truncated: page.hasNextPage, cursorAdvance, listStates: states }
+            : {
+                items: collected,
+                truncated: page.hasNextPage,
+                cursorAdvance,
+                resumeAfter,
+                listStates: states,
+              },
+        );
       }),
     );
 
@@ -2072,7 +2215,9 @@ export const make = Effect.gen(function* () {
           number: input.number,
           reason,
         });
+
       const source = yield* sourceBranch(input);
+
       if (source === null) {
         return yield* new GitLabMergeRequestReadError({
           command: "glab",
@@ -2081,15 +2226,21 @@ export const make = Effect.gen(function* () {
           cause: new Error("GitLab reported no merge request."),
         });
       }
+
       if (source.open) return yield* refuse("open");
+
       if (!source.canDelete) return yield* refuse("not-allowed");
+
       if (source.sourceProject === null || source.headSha === null) {
         return yield* refuse("source-unavailable");
       }
+
       const path = `projects/${projectPath(source.sourceProject)}/repository/branches/${encodeURIComponent(source.branch)}`;
+
       const branch = yield* api({ cwd: input.cwd, host: input.host, path }).pipe(
         Effect.flatMap((result) => {
           const decoded = decodeBranchJson(result.stdout.trim());
+
           return Result.isSuccess(decoded)
             ? Effect.succeed(decoded.success)
             : Effect.fail(
@@ -2102,26 +2253,30 @@ export const make = Effect.gen(function* () {
               );
         }),
       );
+
       if (branch.isDefault) return yield* refuse("default-branch");
+
       if (branch.headSha !== source.headSha) return yield* refuse("head-changed");
+
       // GitLab's branch delete takes no expected SHA. It answers 412 when the head's authored
       // date is newer than If-Unmodified-Since, which catches a commit pushed after this read but
       // not a force-push of an older-dated commit (a rebase keeps author dates).
       const authoredAt =
         branch.headAuthoredDate === null ? Option.none() : DateTime.make(branch.headAuthoredDate);
-      yield* api({
-        cwd: input.cwd,
-        host: input.host,
-        path,
-        method: "DELETE",
-        ...(Option.isNone(authoredAt)
-          ? {}
+
+      yield* api(
+        Option.isNone(authoredAt)
+          ? { cwd: input.cwd, host: input.host, path, method: "DELETE" }
           : {
+              cwd: input.cwd,
+              host: input.host,
+              path,
+              method: "DELETE",
               headers: [
                 `If-Unmodified-Since: ${DateTime.toDateUtc(authoredAt.value).toUTCString()}`,
               ],
-            }),
-      });
+            },
+      );
     },
   );
 
@@ -2146,19 +2301,24 @@ export const make = Effect.gen(function* () {
     input,
   ) => {
     const byRepository = new Map<string, Set<number>>();
+
     for (const { repository, number } of input.changeRequests) {
       const numbers = byRepository.get(repository) ?? new Set<number>();
       numbers.add(number);
       byRepository.set(repository, numbers);
     }
+
     const reads: Array<{ readonly repository: string; readonly numbers: ReadonlyArray<number> }> =
       [];
+
     for (const [repository, numberSet] of byRepository) {
       const numbers = [...numberSet];
+
       for (let start = 0; start < numbers.length; start += STAT_IIDS_PER_REQUEST) {
         reads.push({ repository, numbers: numbers.slice(start, start + STAT_IIDS_PER_REQUEST) });
       }
     }
+
     return Effect.forEach(
       reads,
       (read) =>
@@ -2166,6 +2326,7 @@ export const make = Effect.gen(function* () {
           Effect.map((stats) =>
             read.numbers.flatMap((number) => {
               const stat = stats.get(number);
+
               return stat === undefined ? [] : [{ repository: read.repository, number, ...stat }];
             }),
           ),
@@ -2204,6 +2365,7 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         (result): Effect.Effect<ReadonlyMap<string, string> | null, GitLabPullRequestCliError> => {
           const decoded = decodeRepositoryBlobsJson(result.stdout.trim());
+
           return Result.isSuccess(decoded)
             ? Effect.succeed(decoded.success)
             : Effect.fail(
@@ -2230,9 +2392,11 @@ export const make = Effect.gen(function* () {
       : getDiffRefs(input).pipe(
           Effect.flatMap((refs) => {
             const batches: Array<ReadonlyArray<string>> = [];
+
             for (let at = 0; at < input.paths.length; at += BLOB_PATHS_PER_REQUEST) {
               batches.push(input.paths.slice(at, at + BLOB_PATHS_PER_REQUEST));
             }
+
             return Effect.forEach(
               batches,
               (paths) =>
@@ -2243,15 +2407,19 @@ export const make = Effect.gen(function* () {
             ).pipe(
               Effect.map((pages) => {
                 const revisions = new Map<string, string>();
+
                 for (const { paths, page } of pages) {
                   // Unanswered paths are unknown; omit them to preserve viewed marks.
                   if (page === null) continue;
+
                   for (const [path, oid] of page) revisions.set(path, oid);
+
                   for (const path of paths) {
                     if (!revisions.has(path)) revisions.set(path, "");
                   }
                 }
-                return revisions as ReadonlyMap<string, string>;
+
+                return revisions;
               }),
             );
           }),
@@ -2276,6 +2444,7 @@ export const make = Effect.gen(function* () {
     api({ cwd: input.cwd, host: input.host, path: "user" }).pipe(
       Effect.flatMap((result): Effect.Effect<string, GitLabPullRequestCliError> => {
         const decoded = decodeViewerJson(result.stdout.trim());
+
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
             new GitLabMergeRequestReadError({
@@ -2286,6 +2455,7 @@ export const make = Effect.gen(function* () {
             }),
           );
         }
+
         return decoded.success === null
           ? Effect.fail(new GitLabViewerUnavailableError({ command: "glab", cwd: input.cwd }))
           : Effect.succeed(decoded.success);
@@ -2298,15 +2468,19 @@ export const make = Effect.gen(function* () {
     listMergeRequests: Effect.fn("GitLabPullRequestCli.listMergeRequests")(function (input) {
       const perPage = Math.min(input.limit + 1, MAX_PAGE_SIZE);
       const page = Math.floor((input.cursor?.delivered ?? 0) / perPage) + 1;
+
       const rest = Effect.suspend(() =>
         listPage({ ...input, page, collected: [], cursorAdvance: 0 }),
       );
+
       // A cursor's offset means something only to the API that handed it out.
       const viaGraphql =
         input.cursor === undefined
           ? input.graphql === true
           : input.cursor.resumeAfter !== undefined;
+
       if (!viaGraphql) return rest;
+
       const graphql = graphqlListPage({
         ...input,
         after: input.cursor?.resumeAfter,
@@ -2315,19 +2489,16 @@ export const make = Effect.gen(function* () {
         cursorAdvance: 0,
         reads: Math.ceil(input.limit / MAX_PAGE_SIZE) + 1,
       });
+
       // GraphQL counts only filtered rows, so its `delivered` is no REST offset once resumed.
       if (input.cursor !== undefined) return graphql;
+
       return graphql.pipe(
-        Effect.catchIf(
-          (cause) =>
-            cause._tag !== "GitLabCliUnavailableError" &&
-            cause._tag !== "GitLabCliAuthenticationError" &&
-            cause._tag !== "GitLabCliRateLimitError",
-          (cause) =>
-            Effect.logWarning("GitLab GraphQL merge request list failed; reading REST instead", {
-              repository: input.repository,
-              reason: cause._tag,
-            }).pipe(Effect.andThen(rest)),
+        Effect.catchIf(isOptionalReadFailure, (cause) =>
+          Effect.logWarning("GitLab GraphQL merge request list failed; reading REST instead", {
+            repository: input.repository,
+            reason: cause._tag,
+          }).pipe(Effect.andThen(rest)),
         ),
       );
     }),
@@ -2349,8 +2520,10 @@ export const make = Effect.gen(function* () {
           [mergeRequestDetail(input), labelPermission(input)],
           { concurrency: 2 },
         );
+
         const labeled = { ...read, labels: colourLabels(read.labels, extras.labels) };
         const viewerCanEditLabels = extras.viewerCanEditLabels;
+
         // Only a closed or merged merge request offers its branch for deletion, and only an open
         // fork's has maintainer edits to change, so each extra read is skipped elsewhere.
         const detail =
@@ -2380,14 +2553,18 @@ export const make = Effect.gen(function* () {
                   false,
                 ),
               };
+
         if (input.downstreamChecks === false || detail.headPipeline === undefined) return detail;
         // The stages already carry each trigger job's downstream pipeline.
         const stages = yield* pipelineStageChecks({ ...input, url: detail.url });
+
         if (stages !== null) return { ...detail, checks: stages };
+
         const downstream = yield* triggerJobChecks({
           cwd: input.cwd,
           pipeline: detail.headPipeline,
         });
+
         return downstream.length === 0
           ? detail
           : { ...detail, checks: [...detail.checks, ...downstream] };
@@ -2396,9 +2573,11 @@ export const make = Effect.gen(function* () {
 
     getListStates: Effect.fn("GitLabPullRequestCli.getListStates")(function (input) {
       const batches: Array<ReadonlyArray<number>> = [];
+
       for (let at = 0; at < input.numbers.length; at += MAX_PAGE_SIZE) {
         batches.push(input.numbers.slice(at, at + MAX_PAGE_SIZE));
       }
+
       return Effect.forEach(batches, (numbers) => listStatesOf({ ...input, numbers }), {
         concurrency: 2,
       }).pipe(Effect.map((pages) => new Map(pages.flatMap((page) => [...page]))));
@@ -2435,6 +2614,7 @@ export const make = Effect.gen(function* () {
 
     setReaction: Effect.fn("GitLabPullRequestCli.setReaction")(function* (input) {
       const subject = awardSubjectPath(input);
+
       if (input.reacted) {
         yield* api({
           cwd: input.cwd,
@@ -2442,11 +2622,14 @@ export const make = Effect.gen(function* () {
           path: `${subject}?${query([["name", gitLabAwardName(input.content)]])}`,
           method: "POST",
         });
+
         return;
       }
+
       // GitLab deletes an award by its id and takes no emoji name there, so the reader's own
       // award of that name is looked up first.
       const viewer = yield* viewerUsername(input);
+
       for (let page = 1; ; page++) {
         const listed = yield* api({
           cwd: input.cwd,
@@ -2456,10 +2639,12 @@ export const make = Effect.gen(function* () {
             ["page", String(page)],
           ])}`,
         });
+
         const own = decodeOwnAwardIdJson(listed.stdout.trim(), {
           content: input.content,
           viewer,
         });
+
         if (!Result.isSuccess(own)) {
           return yield* new GitLabMergeRequestReadError({
             command: "glab",
@@ -2468,6 +2653,7 @@ export const make = Effect.gen(function* () {
             cause: own.failure,
           });
         }
+
         if (own.success.id !== null) {
           yield* api({
             cwd: input.cwd,
@@ -2475,8 +2661,10 @@ export const make = Effect.gen(function* () {
             path: `${subject}/${own.success.id}`,
             method: "DELETE",
           });
+
           return;
         }
+
         // An empty raw page establishes exhaustion even when the host caps page size.
         if (own.success.empty) return;
       }
@@ -2495,6 +2683,7 @@ export const make = Effect.gen(function* () {
       }).pipe(
         Effect.flatMap((result) => {
           const decoded = decodeCommitsJson(result.stdout.trim());
+
           return Result.isSuccess(decoded)
             ? Effect.succeed(decoded.success)
             : Effect.fail(
@@ -2513,40 +2702,52 @@ export const make = Effect.gen(function* () {
       if (input.commit !== undefined && !isCommitSha(input.commit)) {
         return yield* new GitLabDiffCommitError({ command: "glab", cwd: input.cwd });
       }
-      const target = {
-        cwd: input.cwd,
-        host: input.host,
-        repository: input.repository,
-        number: input.number,
-        ...(input.commit === undefined ? {} : { commit: input.commit }),
-      };
+
+      const target =
+        input.commit === undefined
+          ? { cwd: input.cwd, host: input.host, repository: input.repository, number: input.number }
+          : {
+              cwd: input.cwd,
+              host: input.host,
+              repository: input.repository,
+              number: input.number,
+              commit: input.commit,
+            };
+
       if (input.path !== undefined) {
         return yield* withheldFileDiff({ ...target, path: input.path });
       }
+
       const page = input.cursor === undefined ? 1 : diffCursorPage(input.cursor);
+
       if (page === null)
         return yield* new GitLabDiffCursorError({ command: "glab", cwd: input.cwd });
       const { withheldPaths, legacy, ...slice } = yield* diffPage({ ...target, page });
+
       // A commit's diff has no per-file counts or raw diff to read a withheld file from.
       if (input.commit !== undefined) return slice;
       const readable = page === 1 && !legacy ? { withheldFilesReadable: true } : {};
+
       if (withheldPaths.length === 0) return { ...slice, ...readable };
+
       const stats = yield* orWhenUnanswered(mergeRequestFileStats(target), {
         files: [],
         truncated: true,
       });
+
       const statsByPath = new Map(stats.files.map((file) => [file.path, file]));
+
       const omittedFileStats = withheldPaths.flatMap((path) => {
         const stat = statsByPath.get(path);
+
         return stat === undefined
           ? []
           : [{ path, additions: stat.additions, deletions: stat.deletions }];
       });
-      return {
-        ...slice,
-        ...readable,
-        ...(omittedFileStats.length === 0 ? {} : { omittedFileStats }),
-      };
+
+      return omittedFileStats.length === 0
+        ? { ...slice, ...readable }
+        : { ...slice, ...readable, omittedFileStats };
     }),
 
     getMergeRequestDiffFileContents: Effect.fn(
@@ -2555,6 +2756,7 @@ export const make = Effect.gen(function* () {
       if (input.commit !== undefined && !isCommitSha(input.commit)) {
         return yield* new GitLabDiffCommitError({ command: "glab", cwd: input.cwd });
       }
+
       const refs = yield* input.commit === undefined
         ? getDiffRefs(input)
         : getCommitDiffRefs({
@@ -2600,6 +2802,7 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: 2 },
       );
+
       return { oldContents, newContents };
     }),
 
@@ -2612,6 +2815,7 @@ export const make = Effect.gen(function* () {
         }).pipe(
           Effect.flatMap((result) => {
             const decoded = decodeProjectMergeCapabilitiesJson(result.stdout.trim());
+
             return Result.isSuccess(decoded)
               ? Effect.succeed(decoded.success)
               : Effect.fail(
@@ -2641,8 +2845,10 @@ export const make = Effect.gen(function* () {
         [mergeRequestDetail(input), projectLabels(input)],
         { concurrency: 2 },
       );
+
       const applied = new Set(mergeRequest.labels.map((label) => label.name));
       const listed = new Set(project.labels.map((label) => label.name));
+
       return {
         // GitLab's own picker hides archived labels. Applied ones stay so they can be removed,
         // as do applied labels past the project's first page.
@@ -2677,6 +2883,7 @@ export const make = Effect.gen(function* () {
               // The lookup also matches a numeric id, so the returned name must be the one asked for.
               Effect.map((result) => {
                 const decoded = decodeLabelNameJson(result.stdout.trim());
+
                 return Result.isSuccess(decoded) && decoded.success === label;
               }),
               Effect.catchTags({
@@ -2688,7 +2895,9 @@ export const make = Effect.gen(function* () {
             ),
           { concurrency: 4 },
         );
+
         const unknown = input.labels.filter((_, index) => !found[index]);
+
         if (unknown.length > 0) {
           return yield* new GitLabUnknownLabelError({
             command: "glab",
@@ -2697,6 +2906,7 @@ export const make = Effect.gen(function* () {
           });
         }
       }
+
       yield* api({
         cwd: input.cwd,
         host: input.host,
@@ -2727,17 +2937,12 @@ export const make = Effect.gen(function* () {
             projectReferences({ ...input, kind, params }).pipe(
               // A project with issues turned off answers 403 for issues; its merge requests still
               // complete. An unusable CLI or account still reaches the caller.
-              Effect.catchIf(
-                (cause) =>
-                  cause._tag !== "GitLabCliUnavailableError" &&
-                  cause._tag !== "GitLabCliAuthenticationError" &&
-                  cause._tag !== "GitLabCliRateLimitError",
-                (cause) =>
-                  Effect.logWarning("GitLab reference search failed", {
-                    repository: input.repository,
-                    kind,
-                    reason: cause._tag,
-                  }).pipe(Effect.as({ items: [], rawCount: 0 })),
+              Effect.catchIf(isOptionalReadFailure, (cause) =>
+                Effect.logWarning("GitLab reference search failed", {
+                  repository: input.repository,
+                  kind,
+                  reason: cause._tag,
+                }).pipe(Effect.as({ items: [], rawCount: 0 })),
               ),
             ),
           { concurrency: "unbounded" },
@@ -2755,6 +2960,7 @@ export const make = Effect.gen(function* () {
         ).pipe(
           Effect.map(([mergeRequest, users]) => {
             const author = mergeRequest.author?.login;
+
             const requested = (input.query?.trim() ? [] : mergeRequest.reviewerUsers).map(
               ({ id, ...actor }) => ({
                 ...actor,
@@ -2763,11 +2969,13 @@ export const make = Effect.gen(function* () {
                 isRequested: true,
               }),
             );
+
             const listed = new Set(requested.map((reviewer) => reviewer.id));
             // Every reviewer id, not just the ones shown above: a reviewer GitLab sent without a
             // username can still turn up on the users page, and must read as requested there or
             // choosing them would ask again instead of taking the request back.
             const requestedIds = new Set(mergeRequest.reviewerIds.map(String));
+
             return {
               // The reviewers lead, and come from the merge request rather than the users page:
               // that page stops at a hundred, and somebody missing from it could not be taken off.
@@ -2795,12 +3003,16 @@ export const make = Effect.gen(function* () {
         Effect.flatMap((mergeRequest) => {
           // GitLab replaces reviewer_ids wholesale.
           const ids = new Set(mergeRequest.reviewerIds);
+
           for (const reviewer of input.reviewers) {
             const id = Number(reviewer.id);
+
             if (!Number.isSafeInteger(id) || id <= 0) continue;
+
             if (input.requested) ids.add(id);
             else ids.delete(id);
           }
+
           return api({
             cwd: input.cwd,
             host: input.host,
@@ -2819,6 +3031,7 @@ export const make = Effect.gen(function* () {
         // no flag for is asked of GitLab directly through the same `api` passthrough the rest of
         // this module writes with.
         if (input.action === "delete-branch") return yield* deleteSourceBranch(input);
+
         if (input.action === "disable-auto-merge") {
           const result = yield* api({
             cwd: input.cwd,
@@ -2826,9 +3039,12 @@ export const make = Effect.gen(function* () {
             path: `projects/${projectPath(input.repository)}/merge_requests/${input.number}/cancel_merge_when_pipeline_succeeds`,
             method: "POST",
           });
+
           // The other actions run `glab mr`, which prints prose rather than the merge request.
           const decoded = decodeMergeRequestDetailJson(result.stdout.trim());
+
           if (Result.isFailure(decoded)) return;
+
           // The decoder fills absent counts with zeros, which would be guesses here.
           const {
             additions: _additions,
@@ -2836,21 +3052,27 @@ export const make = Effect.gen(function* () {
             changedFiles: _changedFiles,
             ...summary
           } = decoded.success;
+
           return summary;
         }
+
         if (input.action === "revert") return yield* revertMergeRequest(input);
+
         const executeMr = (subcommand: string, ...flags: ReadonlyArray<string>) =>
           gitlab.execute({
             cwd: input.cwd,
             host: input.host,
             args: ["mr", subcommand, String(input.number), "--repo", input.repository, ...flags],
           });
+
         const [subcommand, ...flags] = actionArgs(input.action, input.mergeMethod);
+
         if (input.action === "merge" || input.action === "enable-auto-merge") {
           if (input.mergeMethod === "rebase") {
             // GitLab's rebase takes no SHA, so the reviewed head is checked just before it.
             if (input.expectedHeadSha !== undefined) {
               const current = yield* getDiffRefs(input);
+
               if (current.headSha !== input.expectedHeadSha) {
                 return yield* new GitLabMutationRefusedError({
                   command: "glab",
@@ -2860,15 +3082,18 @@ export const make = Effect.gen(function* () {
                 });
               }
             }
+
             // A rebase changes the source SHA, so wait for it before reading the merge guard.
             yield* executeMr("rebase");
           }
+
           const refs = yield* getDiffRefs(input);
           // After a rebase, the head checked above is replaced by its rebased commits.
           flags.push(
             "--sha",
             input.mergeMethod === "rebase" ? refs.headSha : (input.expectedHeadSha ?? refs.headSha),
           );
+
           if (input.removeAgentCreditsOnMerge === true) {
             // Read after the SHA guard, so a push since then fails the merge instead of
             // merging commits whose credits these messages don't cover.
@@ -2880,15 +3105,20 @@ export const make = Effect.gen(function* () {
               variables: { fullPath: input.repository, iid: String(input.number) },
               decode: decodeMergeMessagesJson,
             });
+
             // glab drops an empty message, which would bring the credits back.
             const clean = (message: string) => {
               const cleaned = removeAgentCredits(message);
+
               return cleaned.trim() === "" ? (messages.title ?? message) : cleaned;
             };
+
             const merge = messages.merge === null ? null : clean(messages.merge);
+
             if (merge !== null && merge !== messages.merge) flags.push("--message", merge);
             const squashes = input.mergeMethod === "squash" || messages.squashOnMerge;
             const squash = messages.squash === null || !squashes ? null : clean(messages.squash);
+
             if (squash !== null && squash !== messages.squash) {
               // glab takes a squash message only alongside --squash, which changes nothing here.
               if (!flags.includes("--squash")) flags.push("--squash");
@@ -2896,24 +3126,29 @@ export const make = Effect.gen(function* () {
             }
           }
         }
+
         yield* executeMr(subcommand!, ...flags);
       },
     ),
 
     updateMergeRequest: Effect.fn("GitLabPullRequestCli.updateMergeRequest")(function (input) {
+      // Omitted fields remain unchanged; empty values clear them.
+      const body: GitLabMergeRequestUpdateBody = {};
+
+      if (input.title !== undefined) body.title = input.title;
+
+      if (input.description !== undefined) body.description = input.description;
+
+      if (input.allowCollaboration !== undefined) {
+        body.allow_collaboration = input.allowCollaboration;
+      }
+
       return api({
         cwd: input.cwd,
         host: input.host,
         path: `projects/${projectPath(input.repository)}/merge_requests/${input.number}`,
         method: "PUT",
-        // Omitted fields remain unchanged; empty values clear them.
-        stdin: JSON.stringify({
-          ...(input.title === undefined ? {} : { title: input.title }),
-          ...(input.description === undefined ? {} : { description: input.description }),
-          ...(input.allowCollaboration === undefined
-            ? {}
-            : { allow_collaboration: input.allowCollaboration }),
-        }),
+        stdin: JSON.stringify(body),
       }).pipe(Effect.asVoid);
     }),
 
@@ -2955,6 +3190,7 @@ export const make = Effect.gen(function* () {
     submitReview: Effect.fn("GitLabPullRequestCli.submitReview")(function* (input) {
       const project = projectPath(input.repository);
       const mergeRequest = `projects/${project}/merge_requests/${input.number}`;
+
       // GitLab has no pending review, so a review is replayed as separate requests and a failure
       // leaves earlier ones posted. Requesting changes (GitLab 18.9+) goes first so an older
       // server fails before any comment lands; approval goes last so a half-sent review never
@@ -2978,8 +3214,10 @@ export const make = Effect.gen(function* () {
           variables: target,
         });
       }
+
       if (input.comments.length > 0) {
         const refs = yield* getDiffRefs(input);
+
         // Line comments are placed on the head read here, so it must be the one reviewed.
         if (input.expectedHeadSha !== undefined && refs.headSha !== input.expectedHeadSha) {
           return yield* new GitLabMutationRefusedError({
@@ -2989,17 +3227,20 @@ export const make = Effect.gen(function* () {
             reasons: [`the head is now ${refs.headSha}, not ${input.expectedHeadSha}`],
           });
         }
+
         const rangedFileHeaders = input.comments.flatMap((comment) =>
           comment.startPosition !== undefined &&
           (comment.startPosition.kind !== "context" || comment.position.kind !== "context")
             ? [gitLabDiffHeader(comment.oldPath ?? comment.path, comment.path)]
             : [],
         );
+
         // Line codes only steer GitLab's highlight of a range, so an unreadable diff falls back
         // to codes without the other side's counter rather than blocking the review.
         const patch = yield* patchCovering(input, rangedFileHeaders, 1, "").pipe(
           Effect.orElseSucceed(() => ""),
         );
+
         yield* Effect.forEach(
           input.comments,
           (comment) =>
@@ -3032,6 +3273,7 @@ export const make = Effect.gen(function* () {
           { discard: true },
         );
       }
+
       if (input.body.trim().length > 0) {
         yield* api({
           cwd: input.cwd,
@@ -3042,18 +3284,26 @@ export const make = Effect.gen(function* () {
           stdin: JSON.stringify({ body: input.body }),
         });
       }
+
       if (input.verdict === "approve") {
-        yield* api({
-          cwd: input.cwd,
-          host: input.host,
-          path: `${mergeRequest}/approve`,
-          method: "POST",
-          // GitLab answers 409 when `sha` is no longer the merge request's head.
-          ...(input.expectedHeadSha === undefined
-            ? {}
-            : // @effect-diagnostics-next-line globalJsonInEffect:off
-              { stdin: JSON.stringify({ sha: input.expectedHeadSha }) }),
-        });
+        // GitLab answers 409 when `sha` is no longer the merge request's head.
+        yield* api(
+          input.expectedHeadSha === undefined
+            ? {
+                cwd: input.cwd,
+                host: input.host,
+                path: `${mergeRequest}/approve`,
+                method: "POST",
+              }
+            : {
+                cwd: input.cwd,
+                host: input.host,
+                path: `${mergeRequest}/approve`,
+                method: "POST",
+                // @effect-diagnostics-next-line globalJsonInEffect:off
+                stdin: JSON.stringify({ sha: input.expectedHeadSha }),
+              },
+        );
       }
     }),
 

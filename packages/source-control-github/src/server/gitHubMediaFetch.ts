@@ -21,6 +21,7 @@ import * as GitHubRest from "./GitHubRest.ts";
  */
 const isCredentialedHost = (url: string) => {
   const target = URL.parse(url);
+
   return (
     target !== null &&
     target.protocol === "https:" &&
@@ -32,10 +33,13 @@ const isCredentialedHost = (url: string) => {
 const MAX_REDIRECTS = 3;
 const MANUAL_REDIRECT: RequestInit = { redirect: "manual" };
 const MEDIA_CONTENT_TYPE_PATTERN = /^(?:image|video|audio)\/[\w!#$&^.+-]+$/i;
+
 const ATTACHMENT_PATH_PATTERN =
   /^\/(?:user-attachments\/assets\/[\w-]+|[^/]+\/[^/]+\/assets\/\d+\/[\w-]+)$/u;
+
 const LEGACY_ATTACHMENT_REPOSITORY_PATTERN = /^\/([^/]+\/[^/]+)\/assets\//u;
 const REPOSITORY_PATTERN = /^[\w.-]+\/[\w.-]+$/u;
+
 // GitHub's signed upload links last about five minutes.
 const SIGNED_URL_CACHE_TTL_MS = 4 * 60_000;
 const SIGNED_URL_CACHE_MAX_ENTRIES = 64;
@@ -46,6 +50,7 @@ const contentTypeOf = (response: HttpClientResponse.HttpClientResponse) =>
 /** The repository an upload has to be rendered in, or `undefined` when it is not an upload. */
 const uploadRepository = (request: SourceControlMediaRequest) => {
   const target = URL.parse(request.url);
+
   if (
     target === null ||
     target.protocol !== "https:" ||
@@ -57,9 +62,11 @@ const uploadRepository = (request: SourceControlMediaRequest) => {
   ) {
     return undefined;
   }
+
   // A legacy upload names its repository; one the caller supplies cannot override that.
   const repository =
     LEGACY_ATTACHMENT_REPOSITORY_PATTERN.exec(target.pathname)?.[1] ?? request.repository;
+
   // An unusable explicit context must not fall back to an unrelated checkout.
   return repository !== undefined && REPOSITORY_PATTERN.test(repository) ? repository : undefined;
 };
@@ -82,32 +89,41 @@ export const make = Effect.gen(function* () {
     token: Redacted.Redacted<string> | null,
   ) {
     let target = url;
+
     for (let hop = 0; ; hop += 1) {
       const authorization =
         token !== null && isCredentialedHost(target) ? `Bearer ${Redacted.value(token)}` : null;
+
+      const baseRequest = HttpClientRequest.get(target).pipe(
+        HttpClientRequest.setHeaders(headers),
+        // The bytes are streamed straight through, so never let an encoding layer in.
+        HttpClientRequest.setHeader("accept-encoding", "identity"),
+      );
+
+      const httpRequest =
+        authorization === null
+          ? baseRequest
+          : HttpClientRequest.setHeader(baseRequest, "authorization", authorization);
+
       const response: HttpClientResponse.HttpClientResponse = yield* httpClient
-        .execute(
-          HttpClientRequest.get(target).pipe(
-            HttpClientRequest.setHeaders({
-              ...headers,
-              // The bytes are streamed straight through, so never let an encoding layer in.
-              "accept-encoding": "identity",
-              ...(authorization === null ? {} : { authorization }),
-            }),
-          ),
-        )
+        .execute(httpRequest)
         .pipe(
           Effect.provideService(FetchHttpClient.RequestInit, MANUAL_REDIRECT),
           // A signed URL's query string is a bearer capability; keep it out of tracing spans.
           Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
         );
+
       const location = response.headers.location;
+
       if (response.status < 300 || response.status >= 400) return response;
+
       if (!location || hop >= MAX_REDIRECTS) return null;
       const next = URL.parse(location, target);
+
       if (next === null || next.protocol !== "https:" || next.username || next.password) {
         return null;
       }
+
       target = next.toString();
     }
   });
@@ -125,9 +141,12 @@ export const make = Effect.gen(function* () {
         body: { text: `![](${url})`, mode: "gfm", context: repository },
       })
       .pipe(Effect.orElseSucceed(() => null));
+
     if (rendered === null || rendered.status !== 200 || rendered.truncated) return null;
+
     for (const match of rendered.body.matchAll(/<img\b[^>]*\ssrc\s*=\s*(["'])(.*?)\1/giu)) {
       const signed = URL.parse(match[2]?.replaceAll("&amp;", "&") ?? "");
+
       if (
         signed?.protocol === "https:" &&
         signed.hostname === "private-user-images.githubusercontent.com" &&
@@ -139,22 +158,28 @@ export const make = Effect.gen(function* () {
         return signed.toString();
       }
     }
+
     return null;
   });
 
   return Effect.fn("GitHubMediaFetch.fetchMedia")(function* (request: SourceControlMediaRequest) {
     const signedIn = yield* credential;
     const repository = signedIn === null ? undefined : uploadRepository(request);
+
     const cacheKey =
       signedIn === null || repository === undefined
         ? null
         : [signedIn.fingerprint, repository, request.url].map(encodeURIComponent).join("|");
+
     const now = yield* Clock.currentTimeMillis;
     const cached = cacheKey === null ? undefined : signedUrls.get(cacheKey);
     let response: HttpClientResponse.HttpClientResponse | null;
+
     if (cacheKey !== null && cached !== undefined && now - cached.at < SIGNED_URL_CACHE_TTL_MS) {
       response = yield* fetchFollowingRedirects(cached.url, request.headers, null);
+
       if (response === null || response.status >= 400) signedUrls.delete(cacheKey);
+
       // A signed URL can expire before its TTL; only then is a fresh one worth rendering.
       if (response?.status !== 403) return response;
     } else {
@@ -165,12 +190,14 @@ export const make = Effect.gen(function* () {
         signedIn?.token ?? null,
       );
       const lfsUrl = gitHubLfsMediaUrl(request.url);
+
       if (lfsUrl !== null && response !== null && contentTypeOf(response) === "text/plain") {
         const lfs = yield* fetchFollowingRedirects(
           lfsUrl,
           request.headers,
           signedIn?.token ?? null,
         );
+
         if (
           (lfs?.status === 200 || lfs?.status === 206) &&
           MEDIA_CONTENT_TYPE_PATTERN.test(contentTypeOf(lfs))
@@ -178,26 +205,34 @@ export const make = Effect.gen(function* () {
           return lfs;
         }
       }
+
       if (response === null || contentTypeOf(response) !== "text/html") return response;
     }
+
     if (cacheKey === null || repository === undefined || signedIn === null) return response;
     const signed = yield* renderSignedUrl(request.url, repository);
+
     if (signed === null) return response;
     const media = yield* fetchFollowingRedirects(signed, request.headers, null);
+
     if (
       (media?.status === 200 || media?.status === 206) &&
       MEDIA_CONTENT_TYPE_PATTERN.test(contentTypeOf(media))
     ) {
       // The render can run under another account if the user switched mid-request.
       const current = yield* credential;
+
       if (current?.fingerprint === signedIn.fingerprint) {
         if (signedUrls.size >= SIGNED_URL_CACHE_MAX_ENTRIES) {
           const oldest = signedUrls.keys().next().value;
+
           if (oldest !== undefined) signedUrls.delete(oldest);
         }
+
         signedUrls.set(cacheKey, { at: now, url: signed });
       }
     }
+
     return media;
   });
 });

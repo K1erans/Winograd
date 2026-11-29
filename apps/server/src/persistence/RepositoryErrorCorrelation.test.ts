@@ -17,9 +17,11 @@ const now = DateTime.makeUnsafe("2026-06-21T00:00:00.000Z");
 const scopes: ReadonlyArray<AuthEnvironmentScope> = ["access:read"];
 
 const layerAuthSession = AuthSessions.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+
 const layerAuthPairingLink = AuthPairingLinks.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
+
 const layerProviderSessionRuntime = ProviderSessionRuntime.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
@@ -67,6 +69,7 @@ describe("persistence error correlation", () => {
       assert.notInclude(decodeError.message, subject);
 
       yield* sql`DROP TABLE auth_sessions`;
+
       const createError = yield* Effect.flip(
         sessions.create({
           sessionId,
@@ -85,6 +88,7 @@ describe("persistence error correlation", () => {
           expiresAt,
         }),
       );
+
       assert.instanceOf(createError, PersistenceErrors.PersistenceSqlError);
       assert.deepStrictEqual(createError.correlation, { sessionId });
       assert.equal(createError.message, "SQL error in AuthSessionRepository.create:query");
@@ -94,6 +98,7 @@ describe("persistence error correlation", () => {
       const revokeOtherError = yield* Effect.flip(
         sessions.revokeAllExcept({ currentSessionId, revokedAt: now }),
       );
+
       assert.instanceOf(revokeOtherError, PersistenceErrors.PersistenceSqlError);
       assert.deepStrictEqual(revokeOtherError.correlation, { currentSessionId });
       assert.equal(
@@ -155,6 +160,7 @@ describe("persistence error correlation", () => {
       assert.notInclude(decodeError.message, DateTime.formatIso(issuedAt));
 
       yield* sql`DROP TABLE auth_pairing_links`;
+
       const createError = yield* Effect.flip(
         pairingLinks.create({
           id,
@@ -168,6 +174,7 @@ describe("persistence error correlation", () => {
           expiresAt,
         }),
       );
+
       assert.instanceOf(createError, PersistenceErrors.PersistenceSqlError);
       assert.deepStrictEqual(createError.correlation, { pairingLinkId: id });
       assert.notInclude(createError.message, credential);
@@ -235,6 +242,7 @@ describe("persistence error correlation", () => {
       );
 
       yield* sql`DROP TABLE provider_session_runtime`;
+
       const sqlFailure = yield* Effect.flip(
         runtimes.upsert({
           threadId,
@@ -248,6 +256,7 @@ describe("persistence error correlation", () => {
           runtimePayload: { secret: runtimePayload },
         }),
       );
+
       assert.instanceOf(sqlFailure, PersistenceErrors.PersistenceSqlError);
       assert.deepStrictEqual(sqlFailure.correlation, { threadId });
       assert.equal(

@@ -8,7 +8,9 @@ export function fitVideoFrame(video: Size, bounds: Size, maxWidth: number): Size
   if (video.width <= 0 || video.height <= 0 || bounds.width <= 0 || bounds.height <= 0) {
     return null;
   }
+
   const ratio = video.width / video.height;
   const width = Math.min(bounds.width, maxWidth, bounds.height * ratio);
+
   return { width, height: width / ratio };
 }

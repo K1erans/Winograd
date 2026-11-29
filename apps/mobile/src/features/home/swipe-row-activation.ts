@@ -11,14 +11,18 @@ export function createSwipeRowActivation() {
   const listTouches = new Set<string>();
   let pendingKeys: ReadonlyArray<string> | null = null;
   const listeners = new Set<() => void>();
+
   const apply = (keys: ReadonlyArray<string>) => {
     if (keys.length === activeKeys.size && keys.every((key) => activeKeys.has(key))) return;
     activeKeys = new Set(keys);
+
     for (const listener of listeners) listener();
   };
+
   return {
     subscribe(listener: () => void) {
       listeners.add(listener);
+
       return () => void listeners.delete(listener);
     },
     isActive: (key: string) => activeKeys.has(key),
@@ -28,7 +32,9 @@ export function createSwipeRowActivation() {
     },
     trackTouches(started: ReadonlyArray<string>, onScreen: ReadonlyArray<string>) {
       for (const id of started) listTouches.add(id);
+
       for (const id of listTouches) if (!onScreen.includes(id)) listTouches.delete(id);
+
       if (listTouches.size > 0 || pendingKeys === null) return;
       const keys = pendingKeys;
       pendingKeys = null;
@@ -45,6 +51,7 @@ const subscribeNever = () => () => {};
 
 export function useSwipeRowDormant(key: string | undefined): boolean {
   const activation = use(SwipeRowActivationContext);
+
   return useSyncExternalStore(
     activation?.subscribe ?? subscribeNever,
     () => activation !== null && key !== undefined && !activation.isActive(key),

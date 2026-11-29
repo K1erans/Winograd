@@ -26,6 +26,7 @@ function endpointRequestPort(url: URL): number {
 
 export function parseManagedEndpointLocalOrigin(localOrigin: string) {
   const url = new URL(localOrigin);
+
   if (
     localOrigin !== localOrigin.trim() ||
     (url.protocol !== "http:" && url.protocol !== "https:") ||
@@ -39,8 +40,10 @@ export function parseManagedEndpointLocalOrigin(localOrigin: string) {
   ) {
     throw new Error("Invalid local origin");
   }
+
   const wsUrl = new URL(url.origin);
   wsUrl.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+
   return {
     httpBaseUrl: url.origin,
     wsBaseUrl: wsUrl.origin,

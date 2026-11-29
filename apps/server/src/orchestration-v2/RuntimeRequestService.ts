@@ -10,6 +10,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -48,7 +50,7 @@ export class RuntimeRequestResponseExecutionError extends Schema.TaggedError<Run
 
 const isRuntimeRequestResponseExecutionError = Schema.is(RuntimeRequestResponseExecutionError);
 
-export interface RuntimeRequestServiceV2Shape {
+export interface RuntimeRequestServiceV2Api {
   readonly respond: (input: {
     readonly threadId: ThreadId;
     readonly providerSessionId: ProviderSessionId;
@@ -61,7 +63,7 @@ export interface RuntimeRequestServiceV2Shape {
 
 export class RuntimeRequestServiceV2 extends Context.Service<
   RuntimeRequestServiceV2,
-  RuntimeRequestServiceV2Shape
+  RuntimeRequestServiceV2Api
 >()("wino/orchestration-v2/RuntimeRequestService/RuntimeRequestServiceV2") {}
 
 export const layer: Layer.Layer<
@@ -78,6 +80,7 @@ export const layer: Layer.Layer<
       respond: Effect.fn("RuntimeRequestService.respond")(
         function* (input) {
           const request = yield* projections.getRuntimeRequest(input.threadId, input.requestId);
+
           if (request === undefined) {
             return yield* new RuntimeRequestResponseExecutionError({
               reason: "request-missing",
@@ -86,6 +89,7 @@ export const layer: Layer.Layer<
               requestId: input.requestId,
             });
           }
+
           // Dispatch persists resolution before this effect runs; pending requests are not executable.
           if (request.status !== "resolved") {
             return yield* new RuntimeRequestResponseExecutionError({
@@ -95,6 +99,7 @@ export const layer: Layer.Layer<
               requestId: input.requestId,
             });
           }
+
           if (
             request.responseCapability.type !== "live" ||
             request.responseCapability.providerSessionId !== input.providerSessionId
@@ -106,7 +111,9 @@ export const layer: Layer.Layer<
               requestId: input.requestId,
             });
           }
+
           const session = yield* sessions.get(input.providerSessionId);
+
           if (Option.isNone(session)) {
             return yield* new RuntimeRequestResponseExecutionError({
               reason: "provider-session-not-active",
@@ -115,12 +122,16 @@ export const layer: Layer.Layer<
               requestId: input.requestId,
             });
           }
-          yield* session.value.respondToRuntimeRequest({
-            requestId: input.requestId,
-            ...(input.decision === undefined ? {} : { decision: input.decision }),
-            ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
-            ...(input.answers === undefined ? {} : { answers: input.answers }),
-          });
+
+          const response: Types.Mutable<ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput> =
+            { requestId: input.requestId };
+
+          if (input.decision !== undefined) response.decision = input.decision;
+
+          if (input.feedback !== undefined) response.feedback = input.feedback;
+
+          if (input.answers !== undefined) response.answers = input.answers;
+          yield* session.value.respondToRuntimeRequest(response);
         },
         (effect, input) =>
           effect.pipe(

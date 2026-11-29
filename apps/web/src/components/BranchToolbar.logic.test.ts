@@ -213,6 +213,7 @@ describe("dedupeRemoteBranchesWithLocalMatches", () => {
     const result = dedupeRemoteBranchesWithLocalMatches(input);
     const expected = hidden ? [input[0], input[2]] : input;
     expect(result).toEqual(expected);
+
     for (const [index, ref] of result.entries()) {
       expect(ref).toBe(expected[index]);
     }
@@ -379,11 +380,13 @@ describe("shouldIncludeBranchPickerItem", () => {
 
 describe("isBranchHoldCurrent", () => {
   const environmentId = EnvironmentId.make("env-a");
+
   const hold = {
     branch: "feature",
     environmentId,
     checkouts: [{ cwd: "/repo", replaces: "main" }],
   };
+
   const current = { canonicalBranch: "main", environmentId, cwd: "/repo" };
 
   it("keeps showing the checked-out branch while status still reports the old one", () => {
@@ -409,6 +412,7 @@ describe("isBranchHoldCurrent", () => {
         { cwd: "/repo", replaces: "dev" },
       ],
     };
+
     expect(
       isBranchHoldCurrent(moveHold, {
         environmentId,

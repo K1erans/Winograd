@@ -1,11 +1,14 @@
 import * as NodeOS from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "vite-plus/test";
+import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Result from "effect/Result";
 import type * as Scope from "effect/Scope";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
@@ -26,18 +29,21 @@ describe("Cursor skills", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const userHome = yield* fileSystem
           .makeTempDirectoryScoped({
             directory: NodeOS.tmpdir(),
             prefix: "cursor-skills-home-",
           })
           .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
+
         const workspace = yield* fileSystem
           .makeTempDirectoryScoped({
             directory: NodeOS.tmpdir(),
             prefix: "cursor-skills-workspace-",
           })
           .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
+
         const writeSkill = Effect.fn("writeCursorSkill")(function* (
           root: string,
           name: string,
@@ -120,17 +126,22 @@ describe("Cursor skills", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const tempDirectory = (prefix: string) =>
           fileSystem
             .makeTempDirectoryScoped({ directory: NodeOS.tmpdir(), prefix })
             .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
+
         const userHome = yield* tempDirectory("cursor-skills-home-");
         const workspace = yield* tempDirectory("cursor-skills-workspace-");
+
         const writeSkill = Effect.fn("writeCursorSkill")(function* (directory: string) {
           yield* fileSystem.makeDirectory(directory, { recursive: true });
           yield* fileSystem.writeFileString(path.join(directory, "SKILL.md"), "---\n---\n");
         });
+
         const userRoot = path.join(userHome, ".claude", "skills");
+
         const atLimit = path.join(
           userRoot,
           "deep",
@@ -170,6 +181,7 @@ describe("Cursor skills", () => {
             enabled: true,
           },
         ];
+
         expect(yield* discoverCursorSkills(workspace, { HOME: userHome })).toEqual(expected);
         expect(yield* probeCursorSkills(workspace, { HOME: userHome })).toEqual(expected);
       }),
@@ -180,10 +192,12 @@ describe("Cursor skills", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const tempDirectory = (prefix: string) =>
           fileSystem
             .makeTempDirectoryScoped({ directory: NodeOS.tmpdir(), prefix })
             .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
+
         const userHome = yield* tempDirectory("cursor-skills-home-");
         const workspace = yield* tempDirectory("cursor-skills-workspace-");
         const root = path.join(workspace, ".cursor", "skills");
@@ -213,6 +227,7 @@ describe("Cursor skills", () => {
             enabled: true,
           },
         ];
+
         expect(yield* discoverCursorSkills(workspace, { HOME: userHome })).toEqual(expected);
         expect(yield* probeCursorSkills(workspace, { HOME: userHome })).toEqual(expected);
       }),
@@ -221,6 +236,26 @@ describe("Cursor skills", () => {
   it("stops a scan of a huge file tree instead of statting every file", async () => {
     const root = "/workspace/.cursor/skills";
     let stats = 0;
+
+    const makeFileInfo = (type: FileSystem.File.Type): FileSystem.File.Info => ({
+      type,
+      mtime: Option.none(),
+      atime: Option.none(),
+      birthtime: Option.none(),
+      dev: 0n,
+      ino: Option.none(),
+      mode: 0,
+      nlink: Option.none(),
+      uid: Option.none(),
+      gid: Option.none(),
+      rdev: Option.none(),
+      size: ByteSize.bytes(0),
+      blksize: Option.none(),
+      blocks: Option.none(),
+    });
+
+    const notFoundTag: PlatformError.SystemErrorTag = "NotFound";
+
     const fileSystem = FileSystem.layerNoop({
       realPath: (path) => Effect.succeed(path),
       readDirectory: (path) =>
@@ -229,12 +264,15 @@ describe("Cursor skills", () => {
           : Effect.succeed([]),
       stat: (path) => {
         stats += 1;
-        if (path === root) return Effect.succeed({ type: "Directory" } as FileSystem.File.Info);
+
+        if (path === root) return Effect.succeed(makeFileInfo("Directory"));
+
         if (path.startsWith(`${root}/file-`)) {
-          return Effect.succeed({ type: "File" } as FileSystem.File.Info);
+          return Effect.succeed(makeFileInfo("File"));
         }
+
         return Effect.fail(
-          PlatformError.systemError({ _tag: "NotFound", module: "FileSystem", method: "stat" }),
+          PlatformError.systemError({ _tag: notFoundTag, module: "FileSystem", method: "stat" }),
         );
       },
     });
@@ -245,10 +283,12 @@ describe("Cursor skills", () => {
       Effect.runPromise,
     );
 
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: { reason: "scan-budget-exhausted" },
-    });
+    expect(Result.isFailure(result)).toBe(true);
+
+    if (Result.isFailure(result)) {
+      expect(result.failure.reason).toBe("scan-budget-exhausted");
+    }
+
     expect(stats).toBeGreaterThanOrEqual(100_000);
     expect(stats).toBeLessThanOrEqual(100_000);
   });
@@ -260,20 +300,24 @@ describe("Cursor skills", () => {
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
+
           const userHome = yield* fileSystem.makeTempDirectoryScoped({
             directory: NodeOS.tmpdir(),
             prefix: "cursor-skills-home-",
           });
+
           const workspace = yield* fileSystem
             .makeTempDirectoryScoped({
               directory: NodeOS.tmpdir(),
               prefix: "cursor-skills-workspace-",
             })
             .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
+
           const library = yield* fileSystem.makeTempDirectoryScoped({
             directory: NodeOS.tmpdir(),
             prefix: "cursor-skills-library-",
           });
+
           const writeSkill = Effect.fn("writeCursorSkill")(function* (
             directory: string,
             contents: string,
@@ -321,6 +365,7 @@ describe("Cursor skills", () => {
     expect(hasCursorSkillMention("use $2spec here")).toBe(true);
     expect(rewriteCursorSkillMentions("use $2spec here", names)).toBe("use /2spec here");
     expect(rewriteCursorSkillMentions("use $2spec here", new Set())).toBe("use $2spec here");
+
     for (const text of [
       "pay $20 tomorrow",
       "budget $20k here",

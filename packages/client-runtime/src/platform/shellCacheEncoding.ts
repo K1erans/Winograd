@@ -9,6 +9,7 @@ const ROWS_PER_CHUNK = 32;
 
 const encodeThreadChunk = Schema.encodeEffect(Schema.Array(OrchestrationV2ThreadShellJson));
 const EncodedRows = Schema.Array(Schema.Unknown);
+
 const encodeEnvelope = Schema.encodeEffect(
   Schema.fromJsonString(
     StoredOrchestrationShellSnapshot.mapFields((fields) => ({
@@ -37,11 +38,14 @@ export function makeStoredShellSnapshotEncoder(
 
   return Effect.fnUntraced(function* (stored: typeof StoredOrchestrationShellSnapshot.Type) {
     let hasWorked = false;
+
     const yieldBetweenChunks = Effect.suspend(() => {
       if (hasWorked) return yieldToHost;
       hasWorked = true;
+
       return Effect.void;
     });
+
     const encodeMisses =
       /* Cache encoding runs for shell update batches; avoid tracing each batch. */
       Effect.fnUntraced(function* (misses: ReadonlyArray<OrchestrationV2ThreadShellJson>) {
@@ -49,26 +53,33 @@ export function makeStoredShellSnapshotEncoder(
         const chunk = yield* encodeThreadChunk(misses);
         chunk.forEach((row, index) => encodedRows.set(misses[index]!, row));
       });
+
     const encodeRows =
       /* Cache encoding runs for shell update batches; avoid tracing each batch. */
       Effect.fnUntraced(function* (rows: ReadonlyArray<OrchestrationV2ThreadShellJson>) {
         let misses: Array<OrchestrationV2ThreadShellJson> = [];
+
         for (const row of rows) {
           if (encodedRows.has(row)) continue;
           misses.push(row);
+
           if (misses.length === ROWS_PER_CHUNK) {
             yield* encodeMisses(misses);
             misses = [];
           }
         }
+
         if (misses.length > 0) yield* encodeMisses(misses);
+
         return rows.map((row) => encodedRows.get(row));
       });
 
     const { snapshot } = stored;
     const threads = yield* encodeRows(snapshot.threads);
     const archivedThreads = yield* encodeRows(snapshot.archivedThreads);
+
     if (hasWorked) yield* yieldToHost;
+
     return yield* encodeEnvelope({
       ...stored,
       snapshot: { ...snapshot, threads, archivedThreads },

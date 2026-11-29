@@ -6,11 +6,14 @@ export function resolvePullRequestDetailChecks(
   checksAreNewer: boolean,
 ): PullRequestDetail | null {
   if (detail === null || checks === null) return detail;
+
   const newer =
     detail.observedAt !== undefined && checks.observedAt !== undefined
       ? checks.observedAt >= detail.observedAt
       : checksAreNewer;
+
   if (!newer) return detail;
+
   // Older servers omit the count. Their check rows can still confirm that nothing needs approval.
   const workflowApprovalsRequired =
     checks.workflowApprovalsRequired ??
@@ -18,12 +21,19 @@ export function resolvePullRequestDetailChecks(
     !checks.checks.some((check) => check.status === "action-required")
       ? 0
       : detail.workflowApprovalsRequired);
-  return {
-    ...detail,
-    state: detail.state === "merged" ? "merged" : checks.state,
-    checks: checks.checks,
-    ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
-  };
+
+  return workflowApprovalsRequired === undefined
+    ? {
+        ...detail,
+        state: detail.state === "merged" ? "merged" : checks.state,
+        checks: checks.checks,
+      }
+    : {
+        ...detail,
+        state: detail.state === "merged" ? "merged" : checks.state,
+        checks: checks.checks,
+        workflowApprovalsRequired,
+      };
 }
 
 /** Checks still running are worth a tighter poll than a settled head. */

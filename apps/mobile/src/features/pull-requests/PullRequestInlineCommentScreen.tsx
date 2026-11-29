@@ -27,6 +27,7 @@ export type InlineCommentParams = PullRequestParams & {
   readonly headSha: string;
   readonly code: string;
 };
+
 export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<InlineCommentParams>) {
   const params = route.params;
   const navigation = useNavigation();
@@ -40,6 +41,7 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
   const body = editedBody ?? saved?.body ?? "";
   const detail = useEnvironmentQuery(composerPullRequests.detail(pullRequestTarget(params)));
   const { refresh: refreshDetail } = detail;
+
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
     projectId: params.projectId,
@@ -47,11 +49,13 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
     onChangeValue: setBody,
     support: detail.data?.capabilities ?? null,
   });
+
   useFocusEffect(refreshDetail);
   const permissions = usePullRequestPermissions(params, detail.data);
   const stale = detail.data && detail.data.headSha !== params.headSha;
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
+
   const save = async () => {
     if (
       pending.current ||
@@ -69,23 +73,34 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
       ...draft,
       comments: [
         ...draft.comments.filter((comment) => comment.id !== commentId),
-        {
-          id: commentId,
-          path: params.path,
-          ...(params.oldPath ? { oldPath: params.oldPath } : {}),
-          position: params.position,
-          headSha: params.headSha,
-          code: params.code,
-          body,
-        },
+        params.oldPath
+          ? {
+              id: commentId,
+              path: params.path,
+              oldPath: params.oldPath,
+              position: params.position,
+              headSha: params.headSha,
+              code: params.code,
+              body,
+            }
+          : {
+              id: commentId,
+              path: params.path,
+              position: params.position,
+              headSha: params.headSha,
+              code: params.code,
+              body,
+            },
       ],
     }));
     // flush resolves false when the write fails; the draft store's error field says why.
     const result = await settlePromise(() => store.flush());
     pending.current = false;
     setBusy(false);
+
     if (AsyncResult.isSuccess(result) && result.value) navigation.goBack();
   };
+
   return (
     <PullRequestSheetContent
       busy={busy}

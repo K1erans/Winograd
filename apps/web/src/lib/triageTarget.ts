@@ -11,6 +11,8 @@ export function pickTriageEnvironment<Id extends string>(input: {
   readonly supportsTriage: (environmentId: Id) => boolean;
 }): Id | null {
   if (input.onScreen !== null) return input.onScreen;
+
   if (input.primary !== null && input.supportsTriage(input.primary)) return input.primary;
+
   return input.connected.find(input.supportsTriage) ?? null;
 }

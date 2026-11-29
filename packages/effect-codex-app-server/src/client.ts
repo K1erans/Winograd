@@ -17,7 +17,7 @@ import {
   encodeOptionalPayload,
   runHandler,
 } from "./_internal/shared.ts";
-import { makeChildStdio, makeStderrTail, makeTerminationError } from "./_internal/stdio.ts";
+import { createChildStdio, createStderrTail, createTerminationError } from "./_internal/stdio.ts";
 
 export interface CodexAppServerClientOptions {
   readonly logIncoming?: boolean;
@@ -67,24 +67,57 @@ export class CodexAppServerClient extends Context.Service<
     readonly handleUnknownServerRequest: (
       handler: (
         method: string,
-        params: unknown,
+        params: Schema.Json | undefined,
       ) => Effect.Effect<unknown, CodexError.CodexAppServerError>,
     ) => Effect.Effect<void>;
     readonly handleUnknownServerNotification: (
       handler: (
         method: string,
-        params: unknown,
+        params: Schema.Json | undefined,
       ) => Effect.Effect<void, CodexError.CodexAppServerError>,
     ) => Effect.Effect<void>;
   }
 >()("effect-codex-app-server/client/CodexAppServerClient") {}
 
+type AnyServerNotificationParams =
+  CodexRpc.ServerNotificationParamsByMethod[CodexRpc.ServerNotificationMethod];
+
 type ServerRequestHandler = (
-  payload: unknown,
+  rawParams: Schema.Json | undefined,
 ) => Effect.Effect<unknown, CodexError.CodexAppServerError>;
+
 type ServerNotificationHandler = (
-  payload: unknown,
+  payload: AnyServerNotificationParams,
 ) => Effect.Effect<void, CodexError.CodexAppServerError>;
+
+type UndecodableNotificationAnnotations = {
+  operation: CodexError.CodexAppServerProtocolParseOperation;
+  method?: string;
+  issueCount?: number;
+  issueKinds?: ReadonlyArray<string>;
+  maximumPathDepth?: number;
+};
+
+interface MutablePatchedProtocolOptions {
+  stdio: Stdio.Stdio;
+  terminationError?: Effect.Effect<CodexError.CodexAppServerError>;
+  logIncoming?: boolean;
+  logOutgoing?: boolean;
+  logger?: (event: CodexProtocol.CodexAppServerProtocolLogEvent) => Effect.Effect<void, never>;
+  onNotification: (
+    notification: CodexProtocol.CodexAppServerIncomingNotification,
+  ) => Effect.Effect<void, never>;
+  onRequest: (
+    request: CodexProtocol.CodexAppServerIncomingRequest,
+  ) => Effect.Effect<unknown, CodexError.CodexAppServerError>;
+  onTermination: (error: CodexError.CodexAppServerError) => Effect.Effect<void, never>;
+}
+
+const isServerNotificationMethod = (method: string): method is CodexRpc.ServerNotificationMethod =>
+  Object.hasOwn(CodexRpc.SERVER_NOTIFICATION_PARAMS, method);
+
+const isServerRequestMethod = (method: string): method is CodexRpc.ServerRequestMethod =>
+  Object.hasOwn(CodexRpc.SERVER_REQUEST_PARAMS, method);
 
 /** The generated `turn/start` schema omits these fields; this is what the wire accepts. */
 export const V2TurnStartParams = CodexSchema.V2TurnStartParams.pipe(
@@ -105,18 +138,29 @@ export const make = Effect.fn("effect-codex-app-server/CodexAppServerClient.make
   const requestHandlers = new Map<string, ServerRequestHandler>();
   const termination = yield* Deferred.make<never, CodexError.CodexAppServerError>();
   const notificationHandlers = new Map<string, Array<ServerNotificationHandler>>();
+
   let unknownRequestHandler:
-    | ((method: string, params: unknown) => Effect.Effect<unknown, CodexError.CodexAppServerError>)
+    | ((
+        method: string,
+        params: Schema.Json | undefined,
+      ) => Effect.Effect<unknown, CodexError.CodexAppServerError>)
     | undefined;
+
   let unknownNotificationHandler:
-    | ((method: string, params: unknown) => Effect.Effect<void, CodexError.CodexAppServerError>)
+    | ((
+        method: string,
+        params: Schema.Json | undefined,
+      ) => Effect.Effect<void, CodexError.CodexAppServerError>)
     | undefined;
 
   const getServerRequestParamSchema = <M extends CodexRpc.ServerRequestMethod>(
     method: M,
   ):
     | Schema.Codec<CodexRpc.ServerRequestParamsByMethod[M], CodexRpc.ServerRequestParamsByMethod[M]>
-    | undefined => CodexRpc.SERVER_REQUEST_PARAMS[method] as never;
+    | undefined => {
+    // SAFETY: Generated schema map entries match ServerRequestParamsByMethod for each method key.
+    return CodexRpc.SERVER_REQUEST_PARAMS[method] as never;
+  };
 
   const getServerRequestResponseSchema = <M extends CodexRpc.ServerRequestMethod>(
     method: M,
@@ -125,16 +169,24 @@ export const make = Effect.fn("effect-codex-app-server/CodexAppServerClient.make
         CodexRpc.ServerRequestResponsesByMethod[M],
         CodexRpc.ServerRequestResponsesByMethod[M]
       >
-    | undefined => CodexRpc.SERVER_REQUEST_RESPONSES[method] as never;
+    | undefined => {
+    // SAFETY: Generated schema map entries match ServerRequestResponsesByMethod for each key.
+    return CodexRpc.SERVER_REQUEST_RESPONSES[method] as never;
+  };
 
   const getClientRequestParamSchema = <M extends CodexRpc.ClientRequestMethod>(
     method: M,
   ):
     | Schema.Codec<CodexRpc.ClientRequestParamsByMethod[M], CodexRpc.ClientRequestParamsByMethod[M]>
-    | undefined =>
-    method === "turn/start"
-      ? (V2TurnStartParams as never)
-      : (CodexRpc.CLIENT_REQUEST_PARAMS[method] as never);
+    | undefined => {
+    if (method === "turn/start") {
+      // SAFETY: V2TurnStartParams extends the generated schema for the turn/start request method.
+      return V2TurnStartParams as never;
+    }
+
+    // SAFETY: Generated schema map entries match ClientRequestParamsByMethod for each method key.
+    return CodexRpc.CLIENT_REQUEST_PARAMS[method] as never;
+  };
 
   const getClientRequestResponseSchema = <M extends CodexRpc.ClientRequestMethod>(
     method: M,
@@ -143,7 +195,10 @@ export const make = Effect.fn("effect-codex-app-server/CodexAppServerClient.make
         CodexRpc.ClientRequestResponsesByMethod[M],
         CodexRpc.ClientRequestResponsesByMethod[M]
       >
-    | undefined => CodexRpc.CLIENT_REQUEST_RESPONSES[method] as never;
+    | undefined => {
+    // SAFETY: Generated schema map entries match ClientRequestResponsesByMethod for each key.
+    return CodexRpc.CLIENT_REQUEST_RESPONSES[method] as never;
+  };
 
   const getClientNotificationParamSchema = <M extends CodexRpc.ClientNotificationMethod>(
     method: M,
@@ -152,40 +207,51 @@ export const make = Effect.fn("effect-codex-app-server/CodexAppServerClient.make
         CodexRpc.ClientNotificationParamsByMethod[M],
         CodexRpc.ClientNotificationParamsByMethod[M]
       >
-    | undefined => CodexRpc.CLIENT_NOTIFICATION_PARAMS[method] as never;
+    | undefined => {
+    // SAFETY: Generated schema map entries match ClientNotificationParamsByMethod for each key.
+    return CodexRpc.CLIENT_NOTIFICATION_PARAMS[method] as never;
+  };
 
   // A notification the schema rejects has no reply to fail, so it is dropped.
   // A Codex build that drifted from the generated schema repeats the bad shape
   // on every frame, so each distinct failure is warned about once per client.
   const warnedDecodeFailures = new Set<string>();
-  const warnUndecodableNotification = (error: CodexError.CodexAppServerProtocolParseError) => {
+
+  const warnUndecodableNotification = Effect.fnUntraced(function* (
+    error: CodexError.CodexAppServerProtocolParseError,
+  ) {
     const key = `${error.method}\n${error.issueKinds?.join(",")}`;
+
     if (warnedDecodeFailures.has(key)) {
-      return Effect.void;
+      return;
     }
+
     warnedDecodeFailures.add(key);
-    return Effect.logWarning("Dropped a Codex App Server notification that failed to decode").pipe(
-      Effect.annotateLogs({
-        operation: error.operation,
-        ...(error.method === undefined ? {} : { method: error.method }),
-        ...(error.issueCount === undefined ? {} : { issueCount: error.issueCount }),
-        ...(error.issueKinds === undefined ? {} : { issueKinds: error.issueKinds }),
-        ...(error.maximumPathDepth === undefined
-          ? {}
-          : { maximumPathDepth: error.maximumPathDepth }),
-      }),
+
+    const annotations: UndecodableNotificationAnnotations = { operation: error.operation };
+
+    if (error.method !== undefined) annotations.method = error.method;
+
+    if (error.issueCount !== undefined) annotations.issueCount = error.issueCount;
+
+    if (error.issueKinds !== undefined) annotations.issueKinds = error.issueKinds;
+
+    if (error.maximumPathDepth !== undefined) {
+      annotations.maximumPathDepth = error.maximumPathDepth;
+    }
+
+    yield* Effect.logWarning("Dropped a Codex App Server notification that failed to decode").pipe(
+      Effect.annotateLogs(annotations),
     );
-  };
+  });
 
   const dispatchNotification = (
     notification: CodexProtocol.CodexAppServerIncomingNotification,
   ): Effect.Effect<void, never> => {
-    const schema =
-      notification.method in CodexRpc.SERVER_NOTIFICATION_PARAMS
-        ? CodexRpc.SERVER_NOTIFICATION_PARAMS[
-            notification.method as CodexRpc.ServerNotificationMethod
-          ]
-        : undefined;
+    const schema = isServerNotificationMethod(notification.method)
+      ? CodexRpc.SERVER_NOTIFICATION_PARAMS[notification.method]
+      : undefined;
+
     const handlers = notificationHandlers.get(notification.method) ?? [];
 
     if (schema) {
@@ -206,15 +272,18 @@ export const make = Effect.fn("effect-codex-app-server/CodexAppServerClient.make
   const dispatchRequest = (
     request: CodexProtocol.CodexAppServerIncomingRequest,
   ): Effect.Effect<unknown, CodexError.CodexAppServerError> => {
-    if (request.method in CodexRpc.SERVER_REQUEST_PARAMS) {
-      const method = request.method as CodexRpc.ServerRequestMethod;
-      const payloadSchema = getServerRequestParamSchema(method);
-      const responseSchema = getServerRequestResponseSchema(method);
+    if (isServerRequestMethod(request.method)) {
+      const method = request.method;
       const handler = requestHandlers.get(method);
 
+      if (handler) {
+        return handler(request.params);
+      }
+
+      const payloadSchema = getServerRequestParamSchema(method);
+
       return decodeOptionalPayload(method, payloadSchema, request.params).pipe(
-        Effect.flatMap((decoded) => runHandler(handler, decoded, method)),
-        Effect.flatMap((result) => encodeOptionalPayload(method, responseSchema, result)),
+        Effect.flatMap(() => CodexError.CodexAppServerRequestError.methodNotFound(method)),
       );
     }
 
@@ -223,16 +292,22 @@ export const make = Effect.fn("effect-codex-app-server/CodexAppServerClient.make
       : Effect.fail(CodexError.CodexAppServerRequestError.methodNotFound(request.method));
   };
 
-  const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
+  const protocolOptions: MutablePatchedProtocolOptions = {
     stdio,
-    ...(terminationError ? { terminationError } : {}),
-    ...(options.logIncoming !== undefined ? { logIncoming: options.logIncoming } : {}),
-    ...(options.logOutgoing !== undefined ? { logOutgoing: options.logOutgoing } : {}),
-    ...(options.logger ? { logger: options.logger } : {}),
     onNotification: dispatchNotification,
     onRequest: dispatchRequest,
     onTermination: (error) => Deferred.fail(termination, error).pipe(Effect.asVoid),
-  });
+  };
+
+  if (terminationError !== undefined) protocolOptions.terminationError = terminationError;
+
+  if (options.logIncoming !== undefined) protocolOptions.logIncoming = options.logIncoming;
+
+  if (options.logOutgoing !== undefined) protocolOptions.logOutgoing = options.logOutgoing;
+
+  if (options.logger !== undefined) protocolOptions.logger = options.logger;
+
+  const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol(protocolOptions);
 
   const request = <M extends CodexRpc.ClientRequestMethod>(
     method: M,
@@ -273,7 +348,15 @@ export const make = Effect.fn("effect-codex-app-server/CodexAppServerClient.make
     handleServerRequest: Effect.fn("CodexAppServerClient.handleServerRequest")(
       function (method, handler) {
         return Effect.sync(() => {
-          requestHandlers.set(method, handler as ServerRequestHandler);
+          const payloadSchema = getServerRequestParamSchema(method);
+          const responseSchema = getServerRequestResponseSchema(method);
+
+          requestHandlers.set(method, (rawParams) =>
+            decodeOptionalPayload(method, payloadSchema, rawParams).pipe(
+              Effect.flatMap((decoded) => runHandler(handler, decoded, method)),
+              Effect.flatMap((result) => encodeOptionalPayload(method, responseSchema, result)),
+            ),
+          );
         });
       },
     ),
@@ -281,6 +364,7 @@ export const make = Effect.fn("effect-codex-app-server/CodexAppServerClient.make
       function (method, handler) {
         return Effect.sync(() => {
           const current = notificationHandlers.get(method) ?? [];
+          // SAFETY: Dispatch decodes notification params with method's schema before calling handlers.
           current.push(handler as ServerNotificationHandler);
           notificationHandlers.set(method, current);
         });
@@ -312,10 +396,11 @@ export const layerChildProcess = (
 const makeChildProcessClient = Effect.fn(
   "effect-codex-app-server/CodexAppServerClient.makeChildProcessClient",
 )(function* (handle: ChildProcessSpawner.ChildProcessHandle, options: CodexAppServerClientOptions) {
-  const stderrTail = yield* makeStderrTail(handle.stderr);
+  const stderrTail = yield* createStderrTail(handle.stderr);
+
   return yield* make(
-    makeChildStdio(handle, stderrTail.awaitDrained),
+    createChildStdio(handle, stderrTail.awaitDrained),
     options,
-    makeTerminationError(handle, stderrTail.read),
+    createTerminationError(handle, stderrTail.read),
   );
 });

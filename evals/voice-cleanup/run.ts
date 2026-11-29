@@ -15,10 +15,10 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ServerConfig from "../../apps/server/src/config.ts";
-import { makeCodexTextGeneration } from "../../apps/server/src/textGeneration/CodexTextGeneration.ts";
+import * as CodexTextGeneration from "../../apps/server/src/textGeneration/CodexTextGeneration.ts";
 import { buildTranscriptionPostProcessingPrompt } from "../../apps/server/src/textGeneration/TranscriptionPostProcessing.ts";
 import { cases } from "./cases.ts";
-import { makeOpenCodeTextGeneration } from "./opencode.ts";
+import { createOpenCodeTextGeneration } from "./opencode.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -30,9 +30,11 @@ const { values } = NodeUtil.parseArgs({
     samples: { type: "string", default: "3" },
   },
 });
+
 const { out, model, provider } = values;
 const samples = Number(values.samples);
 const fixtures = cases.filter((fixture) => !values.case || fixture.id === values.case);
+
 if (
   !out ||
   !model ||
@@ -45,6 +47,7 @@ if (
     "Use --out <directory> --model <configured model> [--provider codex|opencode] [--case <id>] [--samples <count>].",
   );
 }
+
 const Results = Schema.fromJsonString(
   Schema.Array(
     Schema.Struct({
@@ -56,25 +59,32 @@ const Results = Schema.fromJsonString(
     }),
   ),
 );
+
 const decodeSettings = Schema.decodeEffect(CodexSettings);
 const decodeResults = Schema.decodeEffect(Results);
 const encodeRows = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
 await Effect.runPromise(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-eval-" });
+
     const service = yield* provider === "opencode"
-      ? makeOpenCodeTextGeneration(cwd)
-      : makeCodexTextGeneration(yield* decodeSettings({}));
+      ? createOpenCodeTextGeneration(cwd)
+      : CodexTextGeneration.makeCodexTextGeneration(yield* decodeSettings({}));
+
     const baseline = values.baseline
       ? yield* fs.readFileString(values.baseline).pipe(Effect.flatMap(decodeResults))
       : [];
+
     const results = [];
     const review = [];
     const key = [];
+
     for (const fixture of fixtures) {
       const start = fixture.before.length;
+
       const prompt = buildTranscriptionPostProcessingPrompt(
         "instructions" in fixture ? fixture.instructions : DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
         fixture.transcript,
@@ -84,15 +94,19 @@ await Effect.runPromise(
         },
         fixture.cue,
       );
+
       for (let sample = 1; sample <= samples; sample++) {
         const previous = baseline.find((row) => row.id === fixture.id && row.sample === sample);
+
         if (values.baseline && !previous)
           throw new Error(`Missing baseline for ${fixture.id} sample ${sample}.`);
+
         const previousOutput = previous && {
           text: previous.text,
           error: previous.error,
           passed: previous.passed,
         };
+
         const generated = yield* service
           .generateTranscriptionPostProcessing({
             cwd,
@@ -100,9 +114,11 @@ await Effect.runPromise(
             modelSelection: { instanceId: ProviderInstanceId.make(provider), model },
           })
           .pipe(Effect.result);
+
         const output = Result.isSuccess(generated)
           ? { text: generated.success.transcription, passed: true }
           : { error: generated.failure.message, passed: false };
+
         results.push({ id: fixture.id, sample, ...output });
         yield* Effect.log(
           `${fixture.id} sample ${sample}: ${output.passed ? "decoded" : "failed"}`,
@@ -117,10 +133,12 @@ await Effect.runPromise(
         key.push({ id: fixture.id, sample, candidate: first ? "A" : "B" });
       }
     }
+
     yield* Effect.log(
       `${results.filter((row) => row.passed).length}/${results.length} replies decoded; grade meaning in review.json.`,
     );
     yield* fs.makeDirectory(out, { recursive: true });
+
     for (const [name, rows] of [
       ["results", results],
       ["review", review],

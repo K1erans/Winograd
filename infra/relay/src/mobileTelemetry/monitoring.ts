@@ -14,6 +14,7 @@ const RUNBOOK_URL =
 // A new dataset has none of these fields until a report carries them, and an
 // unknown field fails the whole query, so every one has a default.
 const field = (name: string, fallback: string) => `column_ifexists('${name}', ${fallback})`;
+
 const reports = (dataset: string) =>
   [
     `['${dataset}']`,
@@ -30,10 +31,13 @@ const reports = (dataset: string) =>
     // Android reports every OS kill (low memory, swiped away, background limits) as SIGKILL on next launch.
     `| extend kind = case(source == 'nativeCrash' and js_fatal, 'abort after JS crash', source == 'nativeCrash' and platform == 'Android' and error_type == 'SIGKILL', 'OS kill', source == 'nativeCrash', 'native crash', fatal, 'JS crash', 'handled error')`,
   ].join("\n");
+
 const crashes = (dataset: string) =>
   `${reports(dataset)}\n| where kind in ('JS crash', 'native crash')`;
+
 const osKills = (dataset: string) => `${reports(dataset)}\n| where kind == 'OS kill'`;
 const handledErrors = (dataset: string) => `${reports(dataset)}\n| where kind == 'handled error'`;
+
 const ingest = (traces: string) =>
   `['${traces}']\n| where name == 'relay.mobile_telemetry.ingest'\n| extend signal = tostring(['attributes.custom']['relay.mobile_telemetry.signal']), outcome = tostring(['attributes.custom']['relay.mobile_telemetry.outcome'])`;
 
@@ -257,16 +261,20 @@ function layout(charts: ReadonlyArray<QueryChart>) {
   let x = 0;
   let y = 0;
   let rowHeight = 0;
+
   return charts.map((chart) => {
     const h = chart.type === "Statistic" ? 3 : 6;
+
     if (x + chart.width > 12) {
       x = 0;
       y += rowHeight;
       rowHeight = 0;
     }
+
     const cell = { i: chart.id, x, y, w: chart.width, h };
     x += chart.width;
     rowHeight = Math.max(rowHeight, h);
+
     return cell;
   });
 }
@@ -282,7 +290,9 @@ export const MobileMonitoring = Effect.fn("MobileMonitoring")(function* (
 ) {
   const { stage } = yield* Alchemy.Stack;
   const page = yield* notifierConfig("RELAY_ALERT_NOTIFIER_ID");
+
   if (Option.isNone(page) && !isPreviewStage(stage)) return;
+
   const datasets = Output.map(Output.all(logs.name, traces.name), ([logs, traces]) => ({
     logs,
     traces,
@@ -293,6 +303,7 @@ export const MobileMonitoring = Effect.fn("MobileMonitoring")(function* (
       page,
       warn: yield* notifierConfig("RELAY_WARNING_NOTIFIER_ID"),
     };
+
     for (const monitor of mobileMonitors) {
       yield* Axiom.Monitor(monitor.id, {
         ...monitor.props,
@@ -309,6 +320,7 @@ export const MobileMonitoring = Effect.fn("MobileMonitoring")(function* (
   yield* Axiom.Dashboard("MobileHealthDashboard", {
     dashboard: Output.map(datasets, (names) => {
       const charts = mobileDashboardCharts(names);
+
       return {
         name: relayResourceNameForStage("t3-code-mobile-health", stage),
         owner: "X-AXIOM-EVERYONE",

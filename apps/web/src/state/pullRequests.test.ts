@@ -15,6 +15,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const listAnswers = vi.hoisted(() => new Map<string, unknown>());
+
 const registry = await vi.hoisted(async () =>
   (await import("effect/reactivity")).AtomRegistry.make(),
 );
@@ -23,10 +24,13 @@ vi.mock("@effect/atom-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@effect/atom-react")>()),
   useAtomValue: (atom: Atom.Atom<unknown>) => registry.get(atom),
 }));
+
 vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: registry }));
+
 vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@t3tools/client-runtime/state/pull-requests")>();
+
   return {
     ...actual,
     createPullRequestEnvironmentAtoms: (
@@ -63,7 +67,9 @@ it("observes both typed list failures without changing their status or replaying
     truncated: false,
     nextCursors: {},
   };
+
   using clock = vi.spyOn(Date, "now").mockReturnValue(100);
+
   for (const error of [
     new PullRequestUnavailableError({ reason: "cli-unauthenticated", listResult }),
     new PullRequestOperationError({ operation: "list", detail: "HTTP 403", listResult }),
@@ -76,6 +82,7 @@ it("observes both typed list failures without changing their status or replaying
     expect(failure._tag).toBe("Failure");
     expect(observeFailedPullRequestList({ ...failure, waiting: true })).toBeUndefined();
   }
+
   expect(
     observeFailedPullRequestList(
       AsyncResult.failure(Cause.fail(new PullRequestUnavailableError({ reason: "cli-missing" }))),
@@ -111,10 +118,12 @@ const observed = (value: PullRequestSummary, observedAt: number) => ({
 describe("pull request summary cache", () => {
   it("orders same-dated snapshots by the server's read time, not by arrival", () => {
     const stale = observed(summary({ observedAt: 200 }), 500);
+
     const held = observed(
       summary({ mergeability: "conflicting", checksState: "failing", observedAt: 300 }),
       100,
     );
+
     expect(newestPullRequestObservation(stale, held)?.summary).toMatchObject({
       mergeability: "conflicting",
       checksState: "failing",
@@ -136,10 +145,12 @@ describe("pull request summary cache", () => {
 
   it("keeps known status when a newer snapshot omits it, and clears it when told to", () => {
     const list = observed(summary({ reviewDecision: "approved", observedAt: 100 }), 100);
+
     const sparse = observed(
       summary({ checksState: undefined, reviewDecision: undefined, observedAt: 200 }),
       200,
     );
+
     expect(newestPullRequestObservation(list, sparse)?.summary).toMatchObject({
       checksState: "passing",
       reviewDecision: "approved",
@@ -169,6 +180,7 @@ describe("pull request summary cache", () => {
 
   it("reuses saved thread state while detail is stale and lets newer detail replace it", () => {
     const stale = summary();
+
     const link = {
       host: "github.com",
       repository: stale.repository,
@@ -185,6 +197,7 @@ describe("pull request summary cache", () => {
         syncedAt: "2026-09-12T00:00:00Z",
       },
     };
+
     const saved = threadPullRequestLinkToSummary(link, stale.projectId);
     expect(newestPullRequestSummary(stale, saved)?.state).toBe("closed");
     const fresh = summary({ isDraft: true, updatedAt: "2026-09-13T00:00:00Z" });
@@ -202,6 +215,7 @@ describe("pull request summary cache", () => {
 describe("pull request observations", () => {
   const fromSummary = (value: PullRequestSummary, observedAt: number) =>
     observePullRequestMetadata({ metadata: null, checks: null }, observed(value, observedAt));
+
   const checksRead = (
     checksState: "passing" | "failing" | "pending" | null,
     readAt: number | undefined,
@@ -214,6 +228,7 @@ describe("pull request observations", () => {
       checksState: "pending",
       observedAt: 100,
     });
+
     let state = fromSummary(detail, 1);
     state = observePullRequestMetadata(
       state,
@@ -231,6 +246,7 @@ describe("pull request observations", () => {
       summary({ mergeability: "conflicting", checksState: "pending", observedAt: 100 }),
       1,
     );
+
     state = observePullRequestChecks(state, checksRead("passing", 300, 2));
     state = observePullRequestMetadata(
       state,
@@ -275,6 +291,7 @@ describe("pull request observations", () => {
       { metadata: null, checks: null },
       checksRead("failing", 1, 1),
     );
+
     expect(observedPullRequestSummary(state)).toBeNull();
   });
 });
@@ -282,6 +299,7 @@ describe("pull request observations", () => {
 describe("pull request list answers across a reload", () => {
   const makeStorage = () => {
     const held = new Map<string, string>();
+
     return {
       held,
       getItem: (key: string) => held.get(key) ?? null,
@@ -293,6 +311,8 @@ describe("pull request list answers across a reload", () => {
       },
     };
   };
+
+  // SAFETY: the fixture fills every field the list reads; the rest stay unset.
   const listEntry = (number: number, updatedAt = "2026-07-02T00:00:00Z") =>
     ({
       provider: SourceControlProviderKind.make("github"),
@@ -316,6 +336,8 @@ describe("pull request list answers across a reload", () => {
       viewerReviewRequested: false,
       labels: [],
     }) as PullRequestListEntry;
+
+  // SAFETY: as above, the answer carries every field the merge reads.
   const answer = (entries: ReadonlyArray<PullRequestListEntry>, host = "github.com") =>
     ({
       entries,
@@ -334,6 +356,7 @@ describe("pull request list answers across a reload", () => {
       truncated: true,
       nextCursors: { "pingdotgg/t3code": "cursor-1" },
     }) as PullRequestListResult;
+
   const local = EnvironmentId.make("env-local");
   const remote = EnvironmentId.make("env-remote");
   const input: PullRequestListInput = { state: "open", involvement: "all", limit: 99 };
@@ -350,10 +373,12 @@ describe("pull request list answers across a reload", () => {
       { environmentId: remote, input },
       answer([listEntry(2, "2026-07-03T00:00:00Z")], "gitlab.com"),
     );
+
     const restored = restorePullRequestList(storage, [
       { environmentId: local, input },
       { environmentId: remote, input },
     ]);
+
     expect(restored?.entries.map((row) => [row.environmentId, row.number])).toEqual([
       [remote, 2],
       [local, 1],
@@ -376,6 +401,7 @@ describe("pull request list answers across a reload", () => {
         throw new DOMException("The operation is insecure.", "SecurityError");
       },
     });
+
     try {
       expect(restoredPullRequestList([{ environmentId: local, input }])).toBeNull();
     } finally {
@@ -422,10 +448,12 @@ describe("pull request list answers across a reload", () => {
       },
       answer([listEntry(2, "2026-07-03T00:00:00Z")]),
     );
+
     const restored = restorePullRequestList(storage, [
       { environmentId: local, input },
       { environmentId: remote, input },
     ]);
+
     expect(restored?.entries.map((row) => [row.environmentId, row.number])).toEqual([
       [remote, 2],
       [local, 1],
@@ -444,10 +472,12 @@ describe("pull request list answers across a reload", () => {
       { environmentId: remote, input },
       answer([listEntry(1, "2026-07-03T00:00:00Z")]),
     );
+
     const restored = restorePullRequestList(storage, [
       { environmentId: local, input },
       { environmentId: remote, input },
     ]);
+
     expect(restored?.entries.map((row) => [row.environmentId, row.updatedAt])).toEqual([
       [local, "2026-07-01T00:00:00Z"],
     ]);
@@ -473,10 +503,12 @@ describe("pull request list answers across a reload", () => {
       { environmentId: local, input: { ...input, projectIds: [own] } },
       answer([{ ...listEntry(1), projectId: own }]),
     );
+
     const restored = restorePullRequestList(storage, [
       { environmentId: local, input },
       { environmentId: remote, input },
     ]);
+
     expect(restored?.entries.map((row) => row.number).toSorted()).toEqual([1, 2, 3]);
   });
 
@@ -484,8 +516,10 @@ describe("pull request list answers across a reload", () => {
     const storage = makeStorage();
     const own = ProjectId.make("project-own");
     const shared = ProjectId.make("project-shared");
+
     const rows = (projectId: ProjectId, first: number) =>
       Array.from({ length: 99 }, (_, index) => ({ ...listEntry(first + index), projectId }));
+
     rememberPullRequestListAnswer(
       storage,
       { environmentId: local, input },
@@ -510,10 +544,12 @@ describe("pull request list answers across a reload", () => {
 
   it("forgets whole scopes, never one environment of a scope that is kept", () => {
     const storage = makeStorage();
+
     const scoped = (projectIndex: number) => ({
       ...input,
       projectId: ProjectId.make(`p-${projectIndex}`),
     });
+
     for (let projectIndex = 0; projectIndex < 9; projectIndex++) {
       for (const [offset, environmentId] of [local, remote].entries()) {
         rememberPullRequestListAnswer(
@@ -523,12 +559,15 @@ describe("pull request list answers across a reload", () => {
         );
       }
     }
+
     const restore = (projectIndex: number) =>
       restorePullRequestList(storage, [
         { environmentId: local, input: scoped(projectIndex) },
         { environmentId: remote, input: scoped(projectIndex) },
       ]);
+
     expect(restore(0)).toBeNull();
+
     for (let projectIndex = 1; projectIndex < 9; projectIndex++) {
       expect(restore(projectIndex)?.entries.map((row) => row.environmentId)).toEqual([
         local,
@@ -564,24 +603,29 @@ describe("pull request list answers across a reload", () => {
 
   it("retries only the environment whose list failed, leaving one still loading to finish", () => {
     const requests: string[] = [];
+
     const read = (environmentId: string, answer: Effect.Effect<never, string>) =>
       Atom.make(
         Effect.suspend(() => {
           requests.push(environmentId);
+
           return answer;
         }),
       );
+
     const slow = EnvironmentId.make("env-slow");
     const failing = EnvironmentId.make("env-failing");
     const reads = [read(slow, Effect.never), read(failing, Effect.fail("Unreachable"))];
     listAnswers.set(slow, reads[0]);
     listAnswers.set(failing, reads[1]);
     const unmounts = reads.map((atom) => registry.mount(atom));
+
     try {
       const view = usePullRequestList([
         { environmentId: slow, input },
         { environmentId: failing, input },
       ]);
+
       expect(view).toMatchObject({ isPending: true, error: { environmentId: failing } });
 
       view.retry();

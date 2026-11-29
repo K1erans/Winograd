@@ -13,6 +13,7 @@ describe("fx replay fixtures", () => {
       ...input,
       buildInput: () => {
         const fixtureInput = input.buildInput();
+
         return {
           ...fixtureInput,
           runtimeMode: providerRuntimeMode(

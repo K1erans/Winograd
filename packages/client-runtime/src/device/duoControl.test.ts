@@ -6,6 +6,7 @@ import {
   duoHoldOrientation,
   type DuoCommand,
 } from "./duoControl.ts";
+
 afterEach(() => vi.useRealTimers());
 
 it("keeps a failed send visible, including a disconnect while draining queued motion", () => {
@@ -57,11 +58,13 @@ it("coalesces hinge edits behind acknowledgements and lets a preset replace queu
 it("pinches only a hit device, accumulates independently of native readback, clamps and cancels", () => {
   let confirmed = 90;
   const change = vi.fn();
+
   const pinch = createDuoPinch({
     angle: () => confirmed,
     contains: (x, y) => x > 0.2 && y > 0.2,
     change,
   });
+
   expect(pinch.begin(0.1, 0.5)).toBe(false);
   pinch.move(1);
   expect(change).not.toHaveBeenCalled();
@@ -122,6 +125,7 @@ it("marks a display handoff unsettled while the cover reports the inner display'
     { screenId: 1, orientation: "landscape_left", hingeAngle: 90 },
     { screenId: 3, orientation: "landscape_left", hingeAngle: 90 },
   ] as const;
+
   expect(handoff.map((screen) => duoFoldState(screen).settled)).toEqual([false, false, true]);
   expect(duoFoldState({ screenId: 3, orientation: "landscape_left", hingeAngle: 0 }).settled).toBe(
     false,
@@ -153,6 +157,7 @@ it("rotates a stand back to how the phone was held, in the frame of the display 
   expect(duoHoldOrientation(true, 1)).toBe("portrait");
   expect(duoHoldOrientation(false, 1)).toBe("landscape_left");
   expect(duoHoldOrientation(false, 3)).toBe("portrait_upside_down");
+
   for (const screenId of [1, 3])
     for (const vertical of [true, false])
       expect(

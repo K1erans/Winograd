@@ -22,6 +22,7 @@ describe("isFileDiffCollapsed", () => {
       ["a.ts", false],
       ["b.ts", true],
     ]);
+
     expect(isFileDiffCollapsed("a.ts", null, overrides, true)).toBe(false);
     expect(isFileDiffCollapsed("b.ts", null, overrides, false)).toBe(true);
     expect(isFileDiffCollapsed("c.ts", null, overrides, true)).toBe(true);
@@ -55,17 +56,21 @@ describe("foldAllPullRequestDiffs", () => {
     { override: "folded", testsHidden: true },
   ] as const)("$override with tests hidden: $testsHidden", ({ override, testsHidden }) => {
     const bulk = override === "folded";
+
     let folds = withPullRequestDiffFold(EMPTY_PULL_REQUEST_DIFF_FOLDS, false, (choices) =>
       withFileDiffFold(choices, "source", !bulk),
     );
+
     folds = withPullRequestDiffFold(folds, true, (choices) =>
       withFileDiffFold(withFileDiffFold(choices, "hidden-test", !bulk), "revealed-test", !bulk),
     );
+
     const next = foldAllPullRequestDiffs(
       folds,
       override,
       testsHidden ? { shownKeys: ["revealed-test"] } : null,
     );
+
     const collapsed = (group: DiffFoldGroup, key: string, viewed = false) =>
       isFileDiffCollapsed(key, group.override, group.choices, viewed);
 

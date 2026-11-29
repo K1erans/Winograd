@@ -23,6 +23,7 @@ function resolveRequestedKind(
   if (kind === undefined) {
     return Effect.succeed("git");
   }
+
   if (kind === "unknown") {
     return Effect.fail(
       new VcsUnsupportedOperationError({
@@ -32,6 +33,7 @@ function resolveRequestedKind(
       }),
     );
   }
+
   return Effect.succeed(kind);
 }
 
@@ -44,6 +46,7 @@ export const make = Effect.gen(function* () {
   )(function* (input) {
     const kind = yield* resolveRequestedKind(input.kind);
     const driver = yield* registry.get(kind);
+
     return yield* driver.initRepository(input);
   });
 

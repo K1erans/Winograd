@@ -5,6 +5,7 @@ import {
   TerminalAttachStreamEvent as TerminalAttachStreamEventSchema,
   WS_METHODS,
 } from "@t3tools/contracts";
+import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -14,6 +15,10 @@ import * as TestClock from "effect/testing/TestClock";
 import { Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 
 import { terminalOutputStream, withOutputWindow } from "./OutputProtocol.ts";
+import { Predicate } from "effect";
+
+const ClientMessage = Data.taggedEnum<RpcMessage.FromClientEncoded>();
+const ServerMessage = Data.taggedEnum<RpcMessage.FromServerEncoded>();
 
 const eventWith = (
   field: "data" | "message" | "threadId",
@@ -47,13 +52,16 @@ describe("terminal output window", () => {
         const group = RpcGroup.make(
           Rpc.make(tag, { success: TerminalAttachStreamEventSchema, stream: true }),
         );
+
         const output = yield* Queue.unbounded<TerminalAttachStreamEvent>();
         const responses = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
         const receive = yield* Deferred.make<Parameters<RpcServer.Protocol["Service"]["run"]>[0]>();
+
         const protocol = yield* RpcServer.Protocol.make((write) =>
           Effect.gen(function* () {
             yield* Deferred.succeed(receive, write);
             const serialization = yield* RpcSerialization.RpcSerialization;
+
             return {
               disconnects: yield* Queue.unbounded<number>(),
               send: (_clientId, response) => Queue.offer(responses, response),
@@ -68,38 +76,40 @@ describe("terminal output window", () => {
             };
           }),
         );
+
         yield* RpcServer.make(group).pipe(
           Effect.provide(group.toLayerHandler(tag, () => Stream.fromQueue(output))),
           Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol)),
           Effect.forkScoped,
         );
         const write = yield* Deferred.await(receive);
-        yield* write(0, { _tag: "Request", id: "1", tag, payload: null, headers: [] });
+        yield* write(0, ClientMessage.Request({ id: "1", tag, payload: null, headers: [] }));
 
         for (let index = 0; index < limit; index++) {
           const value = eventWith(field, String(index).repeat(size));
           yield* Queue.offer(output, value);
           yield* TestClock.adjust(0);
           assert.equal(yield* Queue.size(responses), 1);
-          assert.deepEqual(yield* Queue.take(responses), {
-            _tag: "Chunk",
-            requestId: "1",
-            values: [value],
-          });
+          assert.deepEqual(
+            yield* Queue.take(responses),
+            ServerMessage.Chunk({ requestId: "1", values: [value] }),
+          );
         }
+
         const resumedValue = eventWith(field, "i".repeat(size));
         yield* Queue.offer(output, resumedValue);
         yield* TestClock.adjust(0);
         assert.equal(yield* Queue.size(responses), 0);
-        yield* write(0, { _tag: "Ack", requestId: "1" });
+        yield* write(0, ClientMessage.Ack({ requestId: "1" }));
         const resumed = yield* Queue.take(responses);
         assert.equal(resumed._tag, "Chunk");
-        if (resumed._tag === "Chunk") assert.deepEqual(resumed.values, [resumedValue]);
+
+        if (Predicate.isTagged(resumed, "Chunk")) assert.deepEqual(resumed.values, [resumedValue]);
 
         yield* Queue.offer(output, eventWith(field, "j"));
         yield* TestClock.adjust(0);
         assert.equal(yield* Queue.size(responses), 0);
-        yield* write(0, { _tag: "Interrupt", requestId: "1" });
+        yield* write(0, ClientMessage.Interrupt({ requestId: "1" }));
         assert.equal((yield* Queue.take(responses))._tag, "Exit");
       }).pipe(Effect.provide(RpcSerialization.layerJson)),
   );
@@ -133,6 +143,7 @@ const snapshot = (history: string): TerminalAttachStreamEvent => ({
 // may release themselves while it iterates.
 const makePublisher = () => {
   const listeners = new Set<(event: TerminalAttachStreamEvent) => Effect.Effect<void>>();
+
   return {
     listeners,
     subscribe: (
@@ -141,10 +152,13 @@ const makePublisher = () => {
     ) =>
       Effect.sync(() => {
         listeners.add(listener);
+
         const stop = () => {
           listeners.delete(listener);
         };
+
         registerCleanup?.(stop);
+
         return stop;
       }),
     publish: (event: TerminalAttachStreamEvent) =>
@@ -177,14 +191,17 @@ describe("terminal output stream", () => {
             stream: true,
           }),
         );
+
         const publisher = makePublisher();
         const stalled = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
         const healthy = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
         const receive = yield* Deferred.make<Parameters<RpcServer.Protocol["Service"]["run"]>[0]>();
+
         const protocol = yield* RpcServer.Protocol.make((write) =>
           Effect.gen(function* () {
             yield* Deferred.succeed(receive, write);
             const serialization = yield* RpcSerialization.RpcSerialization;
+
             return {
               disconnects: yield* Queue.unbounded<number>(),
               send: (clientId, response) =>
@@ -200,6 +217,7 @@ describe("terminal output stream", () => {
             };
           }),
         );
+
         const initial = snapshot("");
         yield* RpcServer.make(group).pipe(
           Effect.provide(
@@ -218,21 +236,26 @@ describe("terminal output stream", () => {
           Effect.forkScoped,
         );
         const write = yield* Deferred.await(receive);
+
         // Each event arrives after the batching window, so it is sent on its own.
         const publish = (event: TerminalAttachStreamEvent) =>
           TestClock.adjust("2 millis").pipe(Effect.andThen(publisher.publish(event)));
+
         const takeChunk = Effect.fnUntraced(function* (queue: typeof stalled) {
           const response = yield* Queue.take(queue);
           assert.equal(response._tag, "Chunk");
-          if (response._tag !== "Chunk") throw new Error("Expected an RPC chunk");
+
+          if (!Predicate.isTagged(response, "Chunk")) throw new Error("Expected an RPC chunk");
           assert.isAtMost(chunkBytes(response), 70 * 1024);
+
           return response.values;
         });
-        yield* write(0, { _tag: "Request", id: "1", tag, payload: null, headers: [] });
+
+        yield* write(0, ClientMessage.Request({ id: "1", tag, payload: null, headers: [] }));
         assert.deepEqual(yield* takeChunk(stalled), [initial]);
-        yield* write(1, { _tag: "Request", id: "2", tag, payload: null, headers: [] });
+        yield* write(1, ClientMessage.Request({ id: "2", tag, payload: null, headers: [] }));
         assert.deepEqual(yield* takeChunk(healthy), [initial]);
-        yield* write(1, { _tag: "Ack", requestId: "2" });
+        yield* write(1, ClientMessage.Ack({ requestId: "2" }));
 
         // Eight unacknowledged chunks fill only client 0's output window.
         for (let index = 0; index < 7; index++) {
@@ -240,25 +263,31 @@ describe("terminal output stream", () => {
           yield* publish(event);
           assert.deepEqual(yield* takeChunk(stalled), [event]);
           assert.deepEqual(yield* takeChunk(healthy), [event]);
-          yield* write(1, { _tag: "Ack", requestId: "2" });
+          yield* write(1, ClientMessage.Ack({ requestId: "2" }));
         }
+
         assert.equal(publisher.listeners.size, 2);
+
         for (let index = 0; index < 100; index++) {
           const event = output(index + ":" + "界".repeat(1365));
           yield* publish(event);
           assert.deepEqual(yield* takeChunk(healthy), [event]);
-          yield* write(1, { _tag: "Ack", requestId: "2" });
+          yield* write(1, ClientMessage.Ack({ requestId: "2" }));
+
           if (index === 31) assert.equal(publisher.listeners.size, 2);
         }
+
         assert.equal(yield* Queue.size(stalled), 0);
         assert.equal(publisher.listeners.size, 1);
 
-        yield* write(0, { _tag: "Ack", requestId: "1" });
+        yield* write(0, ClientMessage.Ack({ requestId: "1" }));
         assert.deepEqual(yield* takeChunk(stalled), [snapshot("fresh history")]);
         assert.equal(publisher.listeners.size, 2);
+
         for (let index = 0; index < 7; index++) {
-          yield* write(0, { _tag: "Ack", requestId: "1" });
+          yield* write(0, ClientMessage.Ack({ requestId: "1" }));
         }
+
         const after = output("unique output after recovery");
         yield* publish(after);
         assert.deepEqual(yield* takeChunk(healthy), [after]);
@@ -272,6 +301,7 @@ describe("terminal output stream", () => {
       const publisher = makePublisher();
       const recovering = yield* Deferred.make<void>();
       const interrupted = yield* Deferred.make<void>();
+
       const pull = yield* Stream.toPull(
         terminalOutputStream(
           attach(publisher, ""),
@@ -283,6 +313,7 @@ describe("terminal output stream", () => {
           1024,
         ),
       );
+
       yield* pull;
       yield* publisher.publish(output("x".repeat(1024)));
       yield* publisher.publish(output("x".repeat(1024)));
@@ -299,9 +330,11 @@ describe("terminal output stream", () => {
   it.effect("cleans listeners when cancelled during a successful acquisition handoff", () =>
     Effect.gen(function* () {
       const publisher = makePublisher();
+
       for (const recovering of [false, true, false, true]) {
         const handoff = yield* Deferred.make<void>();
         const complete = yield* Deferred.make<void>();
+
         const acquire: ReturnType<typeof attach> = (listener, registerCleanup) =>
           attach(publisher, "")(listener, registerCleanup).pipe(
             // Hold the successful exit before its cleanup handle reaches the caller.
@@ -309,20 +342,25 @@ describe("terminal output stream", () => {
               Deferred.succeed(handoff, undefined).pipe(Effect.andThen(Deferred.await(complete))),
             ),
           );
+
         const consumer = yield* Effect.gen(function* () {
           const pull = yield* Stream.toPull(
             terminalOutputStream(recovering ? attach(publisher, "") : acquire, acquire, 1024),
           );
+
           yield* pull;
           yield* publisher.publish(output("x".repeat(1024)));
           yield* publisher.publish(output("x".repeat(1024)));
           yield* pull;
         }).pipe(Effect.scoped, Effect.forkChild({ startImmediately: true }));
+
         yield* Deferred.await(handoff);
         assert.equal(publisher.listeners.size, 1);
+
         const cancellation = yield* Fiber.interrupt(consumer).pipe(
           Effect.forkChild({ startImmediately: true }),
         );
+
         yield* Deferred.succeed(complete, undefined);
         yield* Fiber.join(cancellation);
         assert.equal(publisher.listeners.size, 0);
@@ -361,11 +399,13 @@ describe("terminal output stream", () => {
       yield* publisher.publish(output("last words"));
       const waiting = yield* pull.pipe(Effect.forkChild({ startImmediately: true }));
       assert.isUndefined(waiting.pollUnsafe());
+
       const closed: TerminalAttachStreamEvent = {
         type: "closed",
         threadId: "thread-1",
         terminalId: "default",
       };
+
       yield* publisher.publish(closed);
       assert.deepEqual(yield* Fiber.join(waiting), [output("last words"), closed]);
     }).pipe(Effect.scoped),
@@ -378,10 +418,12 @@ describe("terminal output stream", () => {
       assert.deepEqual(yield* pull, [snapshot("")]);
       // 1,024 code units but 3 KiB of UTF-8.
       const data = "界".repeat(1024);
+
       for (let index = 0; index < 1024; index++) yield* publisher.publish(output(data));
 
       // Twenty 3 KiB events fill a 64 KiB batch, so full batches skip the deadline.
       let delivered = 0;
+
       while (delivered < 1020) {
         const batch = yield* pull;
         assert.isAtMost(
@@ -393,6 +435,7 @@ describe("terminal output stream", () => {
         );
         delivered += batch.length;
       }
+
       assert.equal(delivered, 1020);
       const tail = yield* pull.pipe(Effect.forkChild({ startImmediately: true }));
       assert.isUndefined(tail.pollUnsafe());

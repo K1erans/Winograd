@@ -16,6 +16,7 @@ function replay(initial: string, steps: ReadonlyArray<Step>) {
   let stored = initial;
   let saves: ReadonlyArray<CustomModelSave> = [];
   const sent: Array<CustomModelSave> = [];
+
   for (const step of steps) {
     if ("send" in step) {
       const save: CustomModelSave = { models: [], key: step.send };
@@ -30,6 +31,7 @@ function replay(initial: string, steps: ReadonlyArray<Step>) {
       saves = pendingCustomModelSaves(saves, stored);
     }
   }
+
   return saves.map((entry) => entry.key);
 }
 

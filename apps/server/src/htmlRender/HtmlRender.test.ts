@@ -7,6 +7,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Exit from "effect/Exit";
 import * as Base64 from "effect/encoding/Base64";
 import * as Fiber from "effect/Fiber";
@@ -50,6 +51,7 @@ const layerHtmlRender = (
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-html-render-" })),
     Layer.provideMerge(NodeServices.layer),
   );
+
 const layerTest = layerHtmlRender();
 
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -66,6 +68,7 @@ describe("HtmlRender", () => {
       const commented = `<!-- 📸\r\n<img src="/t3-missing/shot.png"> -->`;
       yield* fileSystem.writeFile(png, PNG_BYTES);
       yield* fileSystem.writeFileString(svg, "<svg/>");
+
       const kept = [
         "https://example.com/a.png",
         "//cdn.example.com/b.png",
@@ -91,6 +94,7 @@ describe("HtmlRender", () => {
       expect(prepared).toContain(`url(${svgUri})`);
       expect(prepared).toContain(`['${pngUri}', \`${svgUri}\`]`);
       expect(prepared).not.toContain(directory);
+
       for (const src of kept) expect(prepared).toContain(`<img src="${src}">`);
       expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="t3-theme">'));
       expect(prepared.indexOf('<style id="t3-theme">')).toBeLessThan(prepared.indexOf("<title>"));
@@ -100,6 +104,7 @@ describe("HtmlRender", () => {
   it.effect("rejects viewport height units, which make the fitted frame grow without end", () =>
     Effect.gen(function* () {
       const htmlRender = yield* HtmlRender.HtmlRender;
+
       for (const page of [
         "<style>main{min-height:100vh}</style>",
         "<style media=screen>main{height: calc(100dvh - 2rem)}",
@@ -113,6 +118,7 @@ describe("HtmlRender", () => {
         const error = yield* htmlRender.prepare(page).pipe(Effect.flip);
         expect(error).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
       }
+
       yield* htmlRender.prepare(
         '<style>main{width:100vw;height:320px}</style><img src="data:image/png;base64,AB1vh+2vh/3vhC">',
       );
@@ -133,12 +139,14 @@ describe("HtmlRender", () => {
       const htmlRender = yield* HtmlRender.HtmlRender;
       const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-images-" });
       const svg = path.join(directory, "styled.svg");
+
       const source = [
         '<?xml version="1.0"?>',
         '<?xml-stylesheet href="theme.css"?>',
         '<!DOCTYPE svg [ <!ENTITY fill "red"> ]>',
         '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>',
       ].join("\n");
+
       yield* fileSystem.writeFileString(svg, source);
 
       const prepared = yield* htmlRender.prepare(`<img src="${svg}">`);
@@ -181,7 +189,7 @@ describe("HtmlRender", () => {
         .pipe(Effect.flip);
 
       expect(error).toBeInstanceOf(HtmlRender.HtmlRenderImagesNotFoundError);
-      expect(error._tag === "HtmlRenderImagesNotFoundError" && error.paths).toEqual([
+      expect(Predicate.isTagged(error, "HtmlRenderImagesNotFoundError") && error.paths).toEqual([
         missing,
         folder,
         "C:\\nope\\shot.webp",
@@ -203,6 +211,7 @@ describe("HtmlRender", () => {
       const htmlRender = yield* HtmlRender.HtmlRender;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       const threadId = ThreadId.make("thread-html-render");
+
       const session = {
         environmentId: EnvironmentId.make("html-render-environment"),
         threadId,
@@ -212,6 +221,7 @@ describe("HtmlRender", () => {
         authorizationHeader: "Bearer first-token",
         browserToolsAvailable: false,
       };
+
       yield* mcpSessions.set(session);
 
       const reference = yield* htmlRender.publish({
@@ -226,14 +236,17 @@ describe("HtmlRender", () => {
         title: "Revenue",
         height: 2_000,
       });
+
       const stored = resolveAttachmentPathById({
         attachmentsDir: config.attachmentsDir,
         attachmentId: reference.attachmentId,
       });
+
       expect(stored?.endsWith(".html")).toBe(true);
       const html = yield* fileSystem.readFileString(stored ?? "");
       expect(html).toContain('<style id="t3-theme">');
       expect(html).toContain("<p>Quarterly revenue</p>");
+
       // Antigravity reports the call without its result, so the thread's
       // provider session keeps the page for one call with these arguments.
       const page = {
@@ -241,6 +254,7 @@ describe("HtmlRender", () => {
         title: "  Revenue  ",
         height: 9_000,
       };
+
       expect(
         yield* mcpSessions.takeHtmlRender(threadId, {
           ...page,
@@ -300,13 +314,16 @@ describe("HtmlRender", () => {
           attachmentId: first.attachmentId,
         }) ?? "",
       );
+
       expect(stored).toContain("<p>First draft</p>");
       expect(yield* mcpSessions.takeHtmlRender(threadId, { ...page, path: `${file}x` })).toBe(
         undefined,
       );
+
       for (const html of [inline.html, false]) {
         expect(yield* mcpSessions.takeHtmlRender(threadId, { ...page, html })).toBe(undefined);
       }
+
       expect(yield* mcpSessions.takeHtmlRender(threadId, { ...inline, path: null })).toEqual(
         inlineReference,
       );
@@ -352,14 +369,18 @@ describe("HtmlRender", () => {
         const error = yield* htmlRender
           .publish({ threadId, path: file, title: "X", height: 200 })
           .pipe(Effect.flip);
+
         expect(error, file).toBeInstanceOf(HtmlRender.HtmlRenderFileError);
       }
+
       const huge = path.join(directory, "huge.html");
       yield* fileSystem.writeFileString(huge, "");
       yield* fileSystem.truncate(huge, 25 * 1024 * 1024 + 1);
+
       const tooLarge = yield* htmlRender
         .publish({ threadId, path: huge, title: "X", height: 200 })
         .pipe(Effect.flip);
+
       expect(tooLarge).toBeInstanceOf(HtmlRender.HtmlRenderFileTooLargeError);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -398,6 +419,7 @@ describe("HtmlRender", () => {
         const config = yield* ServerConfig.ServerConfig;
         const htmlRender = yield* HtmlRender.HtmlRender;
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+
         const storedPages = fileSystem
           .readDirectory(config.attachmentsDir, { recursive: true })
           .pipe(Effect.map((names) => names.filter((name) => name.endsWith(".html"))));
@@ -428,12 +450,14 @@ describe("HtmlRender", () => {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const file = yield* fileSystem.makeTempFileScoped({ prefix: "t3-browser-spawn-" });
+
           const outcome = yield* HtmlRender.HtmlRender.use((htmlRender) =>
             htmlRender.preview({ html: "<p>x</p>" }).pipe(Effect.flip),
           ).pipe(
             Effect.provide(layerHtmlRender(path.join(file, "chrome-headless-shell"))),
             Effect.exit,
           );
+
           assert(Exit.isSuccess(outcome), "Expected a typed preview error.");
           const error = outcome.value;
           expect(error).toBeInstanceOf(HtmlRenderBrowserError);
@@ -455,9 +479,11 @@ describe("HtmlRender", () => {
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
+
           const directory = yield* fileSystem.makeTempDirectoryScoped({
             prefix: "t3-fake-browser-",
           });
+
           const executable = path.join(directory, "chrome-headless-shell");
           const exitRecord = path.join(directory, "exited");
           yield* fileSystem.writeFileString(
@@ -496,6 +522,7 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
           const preview = yield* HtmlRender.HtmlRender.use((htmlRender) =>
             htmlRender.preview({ html: "<p>x</p>" }),
           ).pipe(Effect.provide(layerHtmlRender(executable)));
+
           const logged = preview.consoleMessages[0]?.text ?? "";
           expect(logged.isWellFormed()).toBe(true);
           expect(logged).toHaveLength(500);
@@ -509,9 +536,11 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
+
           const directory = yield* fileSystem.makeTempDirectoryScoped({
             prefix: "t3-fake-browser-",
           });
+
           const executable = path.join(directory, "chrome-headless-shell");
           yield* fileSystem.writeFileString(
             executable,
@@ -523,11 +552,13 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
             const { baseDir } = yield* ServerConfig.ServerConfig;
             const htmlRender = yield* HtmlRender.HtmlRender;
             const error = yield* htmlRender.preview({ html: "<p>x</p>" }).pipe(Effect.flip);
+
             return { error, baseDir };
           }).pipe(
             Effect.provide(layerHtmlRender(executable)),
             Effect.provideService(HostProcess.UserId, 1000),
           );
+
           expect(error).toBeInstanceOf(PreviewBrowserHost.PreviewBrowserSandboxError);
           expect(error.message).toContain(`browser setup --base-dir ${baseDir}`);
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -537,12 +568,16 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
+
           const directory = yield* fileSystem.makeTempDirectoryScoped({
             prefix: "t3-fake-browser-",
           });
+
           const executable = path.join(directory, "chrome-headless-shell");
+
           const refusal =
             "[1123/040735.447156:ERROR:content/browser/zygote_host/zygote_host_impl_linux.cc:103] Running as root without --no-sandbox is not supported. See https://crbug.com/638180.\n";
+
           yield* fileSystem.writeFileString(
             executable,
             `#!${process.execPath}\nprocess.stderr.write(${JSON.stringify(refusal)});\nprocess.exit(1);\n`,
@@ -556,6 +591,7 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
             Effect.provide(layerHtmlRender(executable)),
             Effect.provideService(HostProcess.UserId, 0),
           );
+
           expect(error).toBeInstanceOf(PreviewBrowserHost.PreviewBrowserRootError);
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
       );
@@ -565,9 +601,11 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
   it.live("matches preview media queries and text colors to the requested appearance", (ctx) =>
     Effect.gen(function* () {
       const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
+
       if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
       yield* Effect.gen(function* () {
         const htmlRender = yield* HtmlRender.HtmlRender;
+
         for (const appearance of [undefined, "dark", "light"] as const) {
           const preview = yield* htmlRender.preview({
             appearance,
@@ -578,6 +616,7 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
               'getComputedStyle(document.querySelector("h1")).color);</script>',
             ].join(""),
           });
+
           expect(preview.consoleMessages).toContainEqual({
             level: "log",
             text: appearance === "light" ? "false rgb(24, 24, 27)" : "true rgb(250, 250, 250)",
@@ -590,6 +629,7 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
   it.live("keeps every local file but the page itself out of the browser", (ctx) =>
     Effect.gen(function* () {
       const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
+
       if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
       yield* Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -618,14 +658,17 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
   it.live("keeps the page off this machine's local network", (ctx) =>
     Effect.gen(function* () {
       const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
+
       if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
       const requests: Array<string> = [];
+
       const server = yield* Effect.acquireRelease(
         Effect.callback<NodeHttp.Server>((resume) => {
           const listening = NodeHttp.createServer((request, response) => {
             requests.push(`${request.url} ${request.headers["sec-purpose"] ?? ""}`);
             response.end("<p>LOCAL</p>");
           });
+
           listening.listen(0, "127.0.0.1", () => resume(Effect.succeed(listening)));
         }),
         (listening) =>
@@ -633,7 +676,9 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
             listening.close(() => resume(Effect.void));
           }),
       );
+
       const datagrams: Array<string> = [];
+
       const udp = yield* Effect.acquireRelease(
         Effect.callback<NodeDgram.Socket>((resume) => {
           const socket = NodeDgram.createSocket("udp4");
@@ -645,8 +690,9 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
             socket.close(() => resume(Effect.void));
           }),
       );
+
       const address = server.address();
-      const origin = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+      const origin = `http://127.0.0.1:${address === null || Predicate.isString(address) ? 0 : address.port}`;
       const stun = `stun:127.0.0.1:${udp.address().port}`;
       yield* Effect.gen(function* () {
         const htmlRender = yield* HtmlRender.HtmlRender;

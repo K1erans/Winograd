@@ -21,12 +21,15 @@ it("keeps each registry image when adding a model from another ACP agent", async
     "https://cdn.agentclientprotocol.com/registry/icons/picker-explicit.svg",
     "https://cdn.agentclientprotocol.com/registry/v1/latest/picker-by-id.svg",
   ];
+
   const cache = await caches.open("t3-acp-registry-icons-v1");
+
   await using _cachedIcons = {
     async [Symbol.asyncDispose]() {
       await Promise.all(icons.map((url) => cache.delete(url)));
     },
   };
+
   for (const [index, url] of icons.entries()) {
     await cache.put(
       url,
@@ -36,6 +39,7 @@ it("keeps each registry image when adding a model from another ACP agent", async
       ),
     );
   }
+
   const entries = deriveProviderInstanceEntries(
     ["First", "Second"].map((name) => ({
       instanceId: ProviderInstanceId.make(name.toLowerCase()),
@@ -57,11 +61,13 @@ it("keeps each registry image when adding a model from another ACP agent", async
     ...entry,
     ...(index === 0 ? { acpRegistryIconUrl: icons[0] } : { acpRegistryAgentId: "picker-by-id" }),
   }));
+
   const first = { instanceId: entries[0]!.instanceId, model: "first" };
   const options = new Map(entries.map((entry) => [entry.instanceId, entry.models]));
 
   function Picker() {
     const [selection, setSelection] = useState<ReadonlyArray<ModelSelection>>([first]);
+
     return (
       <ProviderModelPicker
         environmentId={null}
@@ -78,26 +84,31 @@ it("keeps each registry image when adding a model from another ACP agent", async
   }
 
   await using screen = await render(<Picker />);
+
   const imageWidths = () =>
     Array.from(
       screen.container.querySelectorAll<HTMLImageElement>("[data-chat-provider-model-picker] img"),
       (image) => image.naturalWidth,
     );
+
   await vi.waitFor(() => expect(imageWidths()).toEqual([11]));
   await screen.getByRole("button", { name: "First model", exact: true }).click();
   await page.getByRole("button", { name: "Second agent", exact: true }).click();
   await userEvent.keyboard("{Shift>}");
+
   try {
     await page.getByRole("option", { name: /Second model/ }).click();
   } finally {
     await userEvent.keyboard("{/Shift}");
   }
+
   await userEvent.keyboard("{Escape}");
   await vi.waitFor(() => expect(imageWidths()).toEqual([11, 17]));
 });
 
 it("keeps a docked picker open after a pick and hands focus to that model's effort", async () => {
   const instanceId = ProviderInstanceId.make("codex");
+
   const entries = deriveProviderInstanceEntries([
     {
       instanceId,
@@ -113,6 +124,7 @@ it("keeps a docked picker open after a pick and hands focus to that model's effo
       skills: [],
     },
   ]);
+
   const options = new Map([
     [
       instanceId,
@@ -123,15 +135,17 @@ it("keeps a docked picker open after a pick and hands focus to that model's effo
       ],
     ],
   ]);
+
   // The last level is the selected one; "plain" has no effort to pick.
-  const levels: Record<string, ReadonlyArray<string>> = {
-    original: ["Low", "High"],
-    second: ["Medium"],
-    plain: [],
-  };
+  const levels = new Map<string, ReadonlyArray<string>>([
+    ["original", ["Low", "High"]],
+    ["second", ["Medium"]],
+    ["plain", []],
+  ]);
 
   function Picker() {
     const [model, setModel] = useState("original");
+
     return (
       <ProviderModelPicker
         environmentId={null}
@@ -142,7 +156,7 @@ it("keeps a docked picker open after a pick and hands focus to that model's effo
         modelOptionsByInstance={options}
         triggerAriaLabel="Choose model"
         onInstanceModelChange={(_, selected) => setModel(selected)}
-        effortColumn={(levels[model] ?? []).map((level, index, all) => (
+        effortColumn={(levels.get(model) ?? []).map((level, index, all) => (
           <button
             key={level}
             type="button"
@@ -179,6 +193,7 @@ it("keeps a docked picker open after a pick and hands focus to that model's effo
 
 it("lists a model reported twice by one provider once, with contiguous jump shortcuts", async () => {
   const instanceId = ProviderInstanceId.make("claude");
+
   const entries = deriveProviderInstanceEntries([
     {
       instanceId,
@@ -194,6 +209,7 @@ it("lists a model reported twice by one provider once, with contiguous jump shor
       skills: [],
     },
   ]);
+
   const options = new Map([
     [
       instanceId,
@@ -203,6 +219,7 @@ it("lists a model reported twice by one provider once, with contiguous jump shor
       })),
     ],
   ]);
+
   const keybindings = compileResolvedKeybindingsConfig(
     ([1, 2, 3, 4, 5, 6] as const).map((index) => ({
       key: `mod+${index}`,
@@ -224,6 +241,7 @@ it("lists a model reported twice by one provider once, with contiguous jump shor
       onInstanceModelChange={() => {}}
     />,
   );
+
   await screen.getByRole("button", { name: "Choose model" }).click();
   await expect.element(page.getByRole("option", { name: /Model A/ })).toBeVisible();
   await vi.waitFor(() =>
@@ -262,11 +280,13 @@ it("opens on the active provider when every favorite belongs to a disabled provi
       skills: [],
     })),
   );
+
   const [codex, claude] = entries;
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     favorites: [{ provider: claude!.instanceId, model: "claude" }],
   });
+
   using _settings = {
     [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
   };
@@ -283,6 +303,7 @@ it("opens on the active provider when every favorite belongs to a disabled provi
       onInstanceModelChange={() => {}}
     />,
   );
+
   await screen.getByRole("button", { name: "Choose model" }).click();
   await expect.element(page.getByRole("option", { name: /Codex model/ })).toBeVisible();
 });
@@ -305,8 +326,10 @@ it("keeps the touch keyboard down while choosing a provider", async () => {
       skills: [],
     })),
   );
+
   const [codex] = entries;
   const matchMedia = window.matchMedia.bind(window);
+
   using _touch = vi.spyOn(window, "matchMedia").mockImplementation((query) =>
     query === "(pointer: coarse)"
       ? ({
@@ -318,7 +341,7 @@ it("keeps the touch keyboard down while choosing a provider", async () => {
           addListener: () => {},
           removeListener: () => {},
           dispatchEvent: () => false,
-        } as MediaQueryList)
+        } satisfies MediaQueryList)
       : matchMedia(query),
   );
 
@@ -334,6 +357,7 @@ it("keeps the touch keyboard down while choosing a provider", async () => {
       onInstanceModelChange={() => {}}
     />,
   );
+
   await screen.getByRole("button", { name: "Choose model" }).click();
   const search = page.getByPlaceholder("Search models...");
   const popup = search.element().closest('[data-slot="popover-popup"]');

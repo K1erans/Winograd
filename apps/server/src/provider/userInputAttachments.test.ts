@@ -30,6 +30,7 @@ const layer = Layer.merge(
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-answer-paths-" }),
   DocumentText.layer,
 ).pipe(Layer.provideMerge(NodeServices.layer));
+
 const attachment = {
   type: "file" as const,
   id: "thread-1-00000000-0000-4000-8000-0000000000aa-txt",
@@ -37,6 +38,7 @@ const attachment = {
   mimeType: "text/plain",
   sizeBytes: 4,
 };
+
 describe("question answer paths", () => {
   it.effect.each([false, true])(
     "keeps unrelated files available during extraction (failure: %s)",
@@ -66,6 +68,7 @@ describe("question answer paths", () => {
           expect(yield* Fiber.join(duplicate)).toBe(expected);
           expect(yield* documents.ensure(path)).toBe(expected);
           expect(reads).toBe(1);
+
           if (failure) {
             NodeFS.writeFileSync(path + ".txt", "Recovered text");
             expect(yield* documents.ensure(path)).toBe(path + ".txt");
@@ -81,6 +84,7 @@ describe("question answer paths", () => {
                     reads++;
                     yield* Deferred.succeed(started, undefined);
                     yield* Deferred.await(release);
+
                     return yield* fs.stat(file);
                   })
                 : fs.stat(file),
@@ -95,14 +99,17 @@ describe("question answer paths", () => {
       Effect.gen(function* () {
         const config = yield* ServerConfig.ServerConfig;
         const fs = yield* FileSystem.FileSystem;
+
         const [first, second, third] = ["first", "second", "third"].map((name) =>
           NodePath.join(config.attachmentsDir, `${name}.rtf`),
         );
+
         NodeFS.writeFileSync(first!, String.raw`{\rtf1 First}`);
         NodeFS.writeFileSync(second!, "invalid document");
         NodeFS.writeFileSync(third!, String.raw`{\rtf1 Third}`);
         const started = yield* Queue.unbounded<string>();
         const releases = new Map<string, Deferred.Deferred<void>>();
+
         for (const path of [first!, second!, third!])
           releases.set(path, yield* Deferred.make<void>());
         yield* Effect.gen(function* () {
@@ -115,11 +122,13 @@ describe("question answer paths", () => {
           );
           const waiting = yield* documents.ensure(third!).pipe(Effect.forkChild);
           yield* Fiber.interrupt(leaving);
+
           if (outcome === "interrupted") yield* Fiber.interrupt(freed);
           else {
             yield* Deferred.succeed(releases.get(second!)!, undefined);
             expect(yield* Fiber.join(freed)).toBeUndefined();
           }
+
           expect(yield* Queue.take(started)).toBe(third);
           yield* Deferred.succeed(releases.get(first!)!, undefined);
           yield* Deferred.succeed(releases.get(third!)!, undefined);
@@ -140,6 +149,7 @@ describe("question answer paths", () => {
               Effect.gen(function* () {
                 yield* Queue.offer(started, file);
                 yield* Deferred.await(releases.get(file)!);
+
                 return yield* fs.stat(file);
               }),
           }),
@@ -184,6 +194,7 @@ describe("question answer paths", () => {
                 yield* Deferred.succeed(writing, undefined);
                 yield* Deferred.await(writeReleased);
               }
+
               return yield* fs.writeFileString(file, data);
             }),
           rename: (from, to) =>
@@ -192,6 +203,7 @@ describe("question answer paths", () => {
                 yield* Deferred.succeed(renaming, undefined);
                 yield* Deferred.await(renameReleased);
               }
+
               return yield* fs.rename(from, to);
             }),
         }),
@@ -204,6 +216,7 @@ describe("question answer paths", () => {
       Effect.promise(async () => {
         const { execFile } = await vi.importActual<typeof NodeChildProcess>("node:child_process");
         const worker = vi.spyOn(NodeChildProcess, "execFile");
+        // SAFETY: the worker calls execFile only in its (file, args, options, callback) overload.
         worker.mockImplementationOnce(((
           file: string,
           args: readonly string[],
@@ -217,10 +230,12 @@ describe("question answer paths", () => {
           if (failure === "spawn") {
             throw Object.assign(new Error("spawn EAGAIN"), { code: "EAGAIN" });
           }
+
           const preload = `import fs from 'node:fs/promises';
             import { syncBuiltinESMExports } from 'node:module';
             fs.readFile = async () => { throw Object.assign(new Error('read EAGAIN'), { code: 'EAGAIN' }); };
             syncBuiltinESMExports();`;
+
           return execFile(
             file,
             ["--import", `data:text/javascript,${encodeURIComponent(preload)}`, ...args],
@@ -228,6 +243,7 @@ describe("question answer paths", () => {
             callback,
           );
         }) as typeof NodeChildProcess.execFile);
+
         return worker;
       }),
       (worker) =>
@@ -265,6 +281,7 @@ describe("question answer paths", () => {
           const path = NodePath.join(config.attachmentsDir, `invalid.${extension}`);
           NodeFS.writeFileSync(path, source);
           const documents = yield* DocumentText.DocumentText;
+
           for (const seconds of [0, 1, 60]) {
             yield* TestClock.adjust(`${seconds} seconds`);
             expect(yield* documents.ensure(path)).toBeUndefined();
@@ -503,6 +520,7 @@ describe("question answer paths", () => {
       Effect.promise(async () => {
         const { execFile } = await vi.importActual<typeof NodeChildProcess>("node:child_process");
         const probe = vi.spyOn(NodeChildProcess, "execFile");
+        // SAFETY: the worker calls execFile only in its (file, args, options, callback) overload.
         probe.mockImplementation(((
           file: string,
           _args: readonly string[],
@@ -522,6 +540,7 @@ describe("question answer paths", () => {
             options,
             callback,
           )) as typeof NodeChildProcess.execFile);
+
         return probe;
       }),
       () =>
@@ -529,6 +548,7 @@ describe("question answer paths", () => {
           const config = yield* ServerConfig.ServerConfig;
           const path = NodePath.join(config.attachmentsDir, "heap.rtf");
           NodeFS.writeFileSync(path, String.raw`{\rtf1 hello}`);
+
           const extracted = yield* Effect.gen(function* () {
             return yield* (yield* DocumentText.DocumentText).ensure(path);
           }).pipe(
@@ -539,6 +559,7 @@ describe("question answer paths", () => {
               NODE_OPTIONS: "--max-old-space-size=1024",
             }),
           );
+
           expect(extracted).toBe(path + ".txt");
           const heapLimit = Number(NodeFS.readFileSync(path + ".txt", "utf8"));
           expect(heapLimit).toBeGreaterThan(192 * 1024 * 1024);
@@ -552,14 +573,17 @@ describe("question answer paths", () => {
   it.effect("extracts notebook cells and outputs once and keeps both readable paths", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
+
       const file = {
         ...attachment,
         id: attachment.id.replace(/txt$/, "ipynb"),
         name: "survey.ipynb",
         mimeType: "application/x-ipynb+json",
       };
+
       const path = NodePath.join(config.attachmentsDir, `${file.id}.ipynb`);
       const rawSource = String.raw`\begin{tabular}{lr} North & 120 \\ \end{tabular}`;
+
       const notebook = JSON.stringify({
         cells: [
           { cell_type: "markdown", source: ["# Survey\n", "Vessel: Larkspur"] },
@@ -644,13 +668,16 @@ describe("question answer paths", () => {
           },
         ],
       });
+
       const notebookWithBom = `\uFEFF${notebook}`;
       NodeFS.writeFileSync(path, notebookWithBom);
+
       const answers = yield* appendUserInputAttachmentPaths({
         answers: { q: "Read this" },
         attachmentsDir: config.attachmentsDir,
         attachmentsByQuestionId: { q: [file] },
       });
+
       expect(answers.q).toContain(`text extracted to: ${JSON.stringify(path + ".txt")}`);
       expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("Vessel: Larkspur");
       const extracted = NodeFS.readFileSync(`${path}.txt`, "utf8");
@@ -680,9 +707,11 @@ describe("question answer paths", () => {
       // A changed binary would fail parsing if the cached extraction were not reused.
       NodeFS.writeFileSync(path, "invalid notebook");
       const documents = yield* DocumentText.DocumentText;
+
       const results = yield* Effect.all([documents.ensure(path), documents.ensure(path)], {
         concurrency: "unbounded",
       });
+
       expect(results).toEqual([path + ".txt", path + ".txt"]);
       expect(NodeFS.statSync(path + ".txt").mtimeMs).toBe(before);
       yield* Effect.gen(function* () {
@@ -715,19 +744,23 @@ describe("question answer paths", () => {
     () =>
       Effect.gen(function* () {
         const config = yield* ServerConfig.ServerConfig;
+
         for (const extension of ["docx", "ipynb", "zip", "pdf"]) {
           const file = {
             ...attachment,
             id: attachment.id.replace(/txt$/, extension),
             name: `broken.${extension}`,
           };
+
           const path = NodePath.join(config.attachmentsDir, `${file.id}.${extension}`);
           NodeFS.writeFileSync(path, "invalid document");
+
           const answers = yield* appendUserInputAttachmentPaths({
             answers: {},
             attachmentsDir: config.attachmentsDir,
             attachmentsByQuestionId: { q: [file] },
           });
+
           expect(answers.q).toContain(JSON.stringify(path));
           expect(answers.q).not.toContain("text extracted");
           expect(NodeFS.existsSync(`${path}.txt`)).toBe(false);
@@ -739,6 +772,7 @@ describe("question answer paths", () => {
   it.effect("preserves office structure and EPUB reading order with bounded archives", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
+
       const cases = [
         {
           ext: "epub",
@@ -1185,8 +1219,10 @@ describe("question answer paths", () => {
           [false, true].map((bigEndian) => {
             const encode = (source: string) => {
               const data = Buffer.from(`${bom ? "\ufeff" : ""}${source}`, "utf16le");
+
               return bigEndian ? data.swap16() : data;
             };
+
             return {
               ext: "epub",
               parts: {
@@ -2326,10 +2362,12 @@ describe("question answer paths", () => {
           ],
         },
       ];
+
       for (const [caseIndex, item] of cases.entries()) {
         const local: Buffer[] = [];
         const central: Buffer[] = [];
         let offset = 0;
+
         for (const [name, content] of Object.entries(item.parts)) {
           const data = Buffer.from(content!);
           const compressed = /\.(bmp|bin)$/.test(name) ? NodeZlib.deflateRawSync(data) : data;
@@ -2356,6 +2394,7 @@ describe("question answer paths", () => {
           central.push(directory, filename);
           offset += header.length + filename.length + compressed.length;
         }
+
         const end = Buffer.alloc(22);
         end.writeUInt32LE(0x06054b50);
         end.writeUInt16LE(central.length / 2, 8);
@@ -2366,6 +2405,7 @@ describe("question answer paths", () => {
         NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
         const extracted = yield* Effect.promise(() => extractDocumentText(path, `.${item.ext}`));
         let previous = -1;
+
         for (const expected of item.expected) {
           const index = extracted.indexOf(expected);
           expect(index, `${item.ext}: ${expected} in ${extracted.slice(0, 500)}`).toBeGreaterThan(
@@ -2373,11 +2413,15 @@ describe("question answer paths", () => {
           );
           previous = index;
         }
+
         if ("occurrences" in item)
           expect(extracted.split(item.occurrences.text).length - 1).toBe(item.occurrences.count);
+
         if ("absent" in item)
           for (const absent of item.absent) expect(extracted).not.toContain(absent);
+
         if ("exact" in item) expect(extracted).toBe(item.exact);
+
         if (("bounded" in item && item.bounded) || item.ext === "epub") {
           expect(extracted.length).toBeLessThan(1_000_100);
           expect(extracted.match(/\[Extracted text truncated/g)?.length ?? 0).toBeLessThanOrEqual(
@@ -2387,6 +2431,7 @@ describe("question answer paths", () => {
           expect(yield* documents.ensure(path)).toBe(path + ".txt");
           expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe(extracted);
         }
+
         if (item.ext === "docx") {
           end.writeUInt16LE(2049, 8);
           end.writeUInt16LE(2049, 10);
@@ -2404,6 +2449,7 @@ describe("question answer paths", () => {
           });
         }
       }
+
       const path = NodePath.join(config.attachmentsDir, "unicode.rtf");
       NodeFS.writeFileSync(
         path,
@@ -2438,14 +2484,17 @@ describe("question answer paths", () => {
         expect(yield* documents.ensure(encodedPath)).toBe(encodedPath + ".txt");
         expect(NodeFS.readFileSync(encodedPath + ".txt", "utf8")).toBe(expected);
       }
+
       const notebookPath = NodePath.join(config.attachmentsDir, "limited.ipynb");
       NodeFS.writeFileSync(
         notebookPath,
         JSON.stringify({ cells: Array.from({ length: 10_001 }, () => ({ source: "Kept" })) }),
       );
+
       const notebookLimited = yield* Effect.promise(() =>
         extractDocumentText(notebookPath, ".ipynb"),
       );
+
       expect(notebookLimited).toContain("## Cell 10000");
       expect(notebookLimited).not.toContain("## Cell 10001");
       expect(notebookLimited.match(/\[Extracted text truncated/g)).toHaveLength(1);
@@ -2473,9 +2522,11 @@ describe("question answer paths", () => {
           ],
         }),
       );
+
       const progressExtracted = yield* Effect.promise(() =>
         extractDocumentText(progressPath, ".ipynb"),
       );
+
       expect(progressExtracted).toContain("100%|################|");
       expect(progressExtracted).not.toContain("1%|#");
       expect(progressExtracted).toContain("Later cell survived");
@@ -2550,11 +2601,13 @@ describe("question answer paths", () => {
       const path = NodePath.join(config.attachmentsDir, `${attachment.id}.txt`);
       NodeFS.writeFileSync(path, "spec");
       const original = { q: ["First", "Second"], other: "No file" };
+
       const answers = yield* appendUserInputAttachmentPaths({
         answers: original,
         attachmentsDir: config.attachmentsDir,
         attachmentsByQuestionId: { q: [attachment] },
       });
+
       expect(answers.q).toEqual([
         "First",
         "Second",
@@ -2563,11 +2616,13 @@ describe("question answer paths", () => {
       expect(answers.other).toBe("No file");
       expect(original.q).toEqual(["First", "Second"]);
       expect(NodeFS.readFileSync(path, "utf8")).toBe("spec");
+
       const specialKey = yield* appendUserInputAttachmentPaths({
         answers: {},
         attachmentsDir: config.attachmentsDir,
         attachmentsByQuestionId: { ["__proto__"]: [attachment] },
       });
+
       expect(Object.keys(specialKey)).toEqual(["__proto__"]);
       expect(specialKey["__proto__"]).toContain(JSON.stringify(path));
     }).pipe(Effect.provide(layer)),
@@ -2575,11 +2630,13 @@ describe("question answer paths", () => {
   it.effect("does not send an unavailable attachment path", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
+
       const result = yield* appendUserInputAttachmentPaths({
         answers: { q: "" },
         attachmentsDir: config.attachmentsDir,
         attachmentsByQuestionId: { q: [attachment] },
       }).pipe(Effect.result);
+
       expect(result._tag).toBe("Failure");
     }).pipe(Effect.provide(layer)),
   );

@@ -14,25 +14,29 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 
-const fixture = vi.hoisted(() => ({
-  environment: undefined as
+interface Fixture {
+  environment:
     | Pick<
         EnvironmentRegistry.EnvironmentRegistry["Service"],
         "entries" | "retryNow" | "setEnabled"
       >
-    | undefined,
-}));
+    | undefined;
+}
+
+const fixture = vi.hoisted((): Fixture => ({ environment: undefined }));
 
 vi.mock("../../connection/runtime", async () => {
   const { Atom } = await import("effect/reactivity");
   const Layer = await import("effect/Layer");
   const { EnvironmentRegistry } = await import("@t3tools/client-runtime/connection");
+
   return {
     connectionAtomRuntime: Atom.runtime(
       Layer.suspend(() =>
         Layer.succeed(
           EnvironmentRegistry.EnvironmentRegistry,
-          fixture.environment as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"],
+          // SAFETY: each test installs the methods useRetryEnvironment calls before it renders.
+          fixture.environment as EnvironmentRegistry.EnvironmentRegistry["Service"],
         ),
       ),
     ),
@@ -49,16 +53,20 @@ describe("useRetryEnvironment", () => {
     { enabled: true, retries: 1 },
   ])("Retry now with the environment enabled: $enabled", ({ enabled, retries }) =>
     Effect.gen(function* () {
+      // SAFETY: React reads this optional flag from the global object in test environments.
       (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
       const target = new PrimaryConnectionTarget({
         environmentId,
         label: "Retry",
         httpBaseUrl: "https://retry.test",
         wsBaseUrl: "wss://retry.test",
       });
+
       const entries = yield* SubscriptionRef.make<
         ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
       >(new Map([[environmentId, { target, profile: Option.none(), enabled }]]));
+
       let retryCount = 0;
       fixture.environment = {
         entries,
@@ -74,20 +82,25 @@ describe("useRetryEnvironment", () => {
 
       const registry = AtomRegistry.make();
       const root = createRoot(document.createElement("div"));
+
       using _mounted = {
         [Symbol.dispose]() {
           act(() => root.unmount());
           registry.dispose();
         },
       };
+
       let retryEnvironment!: ReturnType<typeof useRetryEnvironment>;
+
       function Probe() {
         const value = useRetryEnvironment();
         useLayoutEffect(() => {
           retryEnvironment = value;
         });
+
         return null;
       }
+
       yield* Effect.promise(async () => {
         await act(async () =>
           root.render(

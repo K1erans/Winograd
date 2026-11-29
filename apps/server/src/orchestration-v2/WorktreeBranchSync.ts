@@ -17,6 +17,7 @@ export const makeReconcile = Effect.gen(function* () {
   const git = yield* GitWorkflowService.GitWorkflowService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fs = yield* FileSystem.FileSystem;
+
   return Effect.fn("WorktreeBranchSync.reconcile")(function* (input: {
     readonly cwd: string;
     readonly refName: string | null;
@@ -24,27 +25,35 @@ export const makeReconcile = Effect.gen(function* () {
     if (input.refName === null) return;
     const paths = yield* projections.getThreadWorktreePaths({ includeArchived: true });
     const matchingPaths = new Set<string>();
+
     for (const worktreePath of new Set(paths.map((thread) => thread.worktreePath))) {
       const realPath =
         worktreePath === input.cwd
           ? worktreePath
           : yield* fs.realPath(worktreePath).pipe(Effect.orElseSucceed(() => null));
+
       if (realPath === input.cwd) matchingPaths.add(worktreePath);
     }
+
     const matchingThreads = new Map(
       paths
         .filter((thread) => matchingPaths.has(thread.worktreePath))
         .map((thread) => [thread.threadId, thread.worktreePath]),
     );
+
     if (matchingThreads.size === 0) return;
     const snapshot = yield* threads.getShellSnapshot({ threadIds: [...matchingThreads.keys()] });
+
     const sharing = [...snapshot.threads, ...snapshot.archivedThreads].filter(
       (thread) =>
         thread.worktreePath === matchingThreads.get(thread.id) && thread.branch !== input.refName,
     );
+
     if (sharing.length === 0) return;
+
     // Status events may queue behind a generated rename or another checkout.
     if ((yield* git.currentBranch(input.cwd)) !== input.refName) return;
+
     for (const thread of sharing) {
       yield* threads
         .dispatch({

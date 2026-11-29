@@ -39,23 +39,29 @@ export function SecretProviderDialog({
   const messages = useMessages();
   const gt = useGT();
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
+
   const [draft, setDraft] = useState<SecretProviderDraft>(
     existing ? draftFromSecretProvider(existing.config) : { name: "", account: "" },
   );
+
   const [submitted, setSubmitted] = useState(false);
+
   const result = secretProviderFromDraft(
     draft,
     existingIds,
     existing ? { mode: "edit", id: existing.id } : { mode: "add" },
     messages,
   );
+
   const issues = Result.isFailure(result) ? result.failure : {};
   const nameError = submitted ? issues.name : undefined;
   const accountError = submitted ? issues.account : undefined;
 
   const update = (patch: Partial<SecretProviderDraft>) => setDraft({ ...draft, ...patch });
+
   const save = () => {
     setSubmitted(true);
+
     if (Result.isFailure(result)) return;
     updateSettings({ secretProviders: { [result.success.id]: result.success.config } });
     onClose();

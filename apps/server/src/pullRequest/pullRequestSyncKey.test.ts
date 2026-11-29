@@ -9,6 +9,7 @@ describe("pullRequestSyncKey", () => {
   // which the Azure DevOps package tests.
   it("resolves hostless and checkout-host references named by the bare repository", () => {
     const canonicalKey = "ssh.dev.azure.com/v3/org/project/web";
+
     const identity = {
       canonicalKey,
       provider: SourceControlProviderKind.make("azure-devops"),
@@ -20,6 +21,7 @@ describe("pullRequestSyncKey", () => {
         remoteUrl: `https://${canonicalKey}`,
       },
     };
+
     const expected = { host: "dev.azure.com", repository: "org/project/_git/web", number: 7 };
     expect(pullRequestSyncKey(reference, identity)).toEqual(expected);
     expect(

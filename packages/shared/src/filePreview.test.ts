@@ -37,6 +37,7 @@ describe("workspace file previews", () => {
     ["db", "sqlite", "application/vnd.sqlite3"],
   ])("recognizes binary preview %s", (extension, kind, mimeType) => {
     const name = `files#draft/sample.${extension.toUpperCase()}`;
+
     for (const genericMime of [
       "",
       "application/octet-stream",
@@ -47,6 +48,7 @@ describe("workspace file previews", () => {
     ]) {
       expect(filePreviewKind({ name, mimeType: genericMime })).toBe(kind);
     }
+
     expect(filePreviewKind({ name: "download", mimeType })).toBe(kind);
     expect(isWorkspacePreviewEntryPath(name)).toBe(true);
     expect(isWorkspacePreviewEntryPath(`${name}?download=1`)).toBe(false);
@@ -101,6 +103,7 @@ describe("workspace file previews", () => {
     ["analysis.ipynb", "ipynb", "application/x-ipynb+json"],
   ])("recognizes Office assets at literal path %s", (name, kind, mimeType) => {
     expect(officePreviewKind({ name })).toBe(kind);
+
     for (const genericMime of [
       "",
       "application/octet-stream",
@@ -111,6 +114,7 @@ describe("workspace file previews", () => {
     ]) {
       expect(filePreviewKind({ name, mimeType: genericMime })).toBe(kind);
     }
+
     expect(isWorkspacePreviewEntryPath(name)).toBe(true);
     expect(hostPreviewMimeTypeFromExtension(`.${kind}`)).toBe(mimeType);
     expect(filePreviewKind({ name: "download", mimeType })).toBe(kind);
@@ -218,6 +222,7 @@ describe("attachment preview classification", () => {
       0x2f, 0x2f, 0x20, 0xd6, 0xd0, 0xce, 0xc4, 0xd7, 0xa2, 0xca, 0xcd, 0x0a, 0x69, 0x6e, 0x74,
       0x20, 0x61, 0x20, 0x3d, 0x20, 0x31, 0x3b, 0x0a,
     ]);
+
     expect(decodeFilePreviewText(gbk)).toEqual({
       text: "// 中文注释\nint a = 1;\n",
       truncated: false,

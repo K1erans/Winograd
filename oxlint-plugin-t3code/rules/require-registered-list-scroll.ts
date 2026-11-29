@@ -1,11 +1,11 @@
 import { defineRule } from "@oxlint/plugins";
 
 // LegendList takes a render function; KeyboardAwareLegendList takes the component itself.
-const SCROLL_COMPONENT_PROP: Readonly<Record<string, string>> = {
-  LegendList: "renderScrollComponent",
-  AnimatedLegendList: "renderScrollComponent",
-  KeyboardAwareLegendList: "ScrollViewComponent",
-};
+const SCROLL_COMPONENT_PROP = new Map([
+  ["LegendList", "renderScrollComponent"],
+  ["AnimatedLegendList", "renderScrollComponent"],
+  ["KeyboardAwareLegendList", "ScrollViewComponent"],
+]);
 
 // A screen's list must scroll in a scroll view registered with its header, or the header loses
 // its scroll-edge blur (and, on the iPhone Duo, the blur's reach under the vertical bar).
@@ -21,14 +21,17 @@ export default defineRule({
     return {
       JSXOpeningElement(node) {
         if (node.name.type !== "JSXIdentifier") return;
-        const prop = SCROLL_COMPONENT_PROP[node.name.name];
+        const prop = SCROLL_COMPONENT_PROP.get(node.name.name);
+
         if (!prop) return;
+
         const registered = node.attributes.some(
           (attribute) =>
             attribute.type === "JSXAttribute" &&
             attribute.name.type === "JSXIdentifier" &&
             attribute.name.name === prop,
         );
+
         if (registered) return;
         context.report({
           node,

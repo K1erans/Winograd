@@ -1,13 +1,11 @@
+import type { Properties } from "hast";
 import { describe, expect, it } from "vite-plus/test";
 
 import { rehypeTextDirection } from "./markdownTextDirection";
 
 const text = (value: string) => ({ type: "text", value });
-const element = (
-  tagName: string,
-  children: object[],
-  properties: Record<string, unknown> = {},
-) => ({
+
+const element = (tagName: string, children: object[], properties: Properties = {}) => ({
   type: "element",
   tagName,
   properties,
@@ -16,6 +14,7 @@ const element = (
 
 function directed(...blocks: ReturnType<typeof element>[]) {
   rehypeTextDirection()({ type: "root", children: blocks });
+
   return blocks;
 }
 
@@ -24,6 +23,7 @@ describe("rehypeTextDirection", () => {
     const [list] = directed(
       element("ul", [element("li", [text("مرحبا")]), element("li", [text("hello world")])]),
     );
+
     expect(list!.properties.dir).toBe("ltr");
   });
 
@@ -49,6 +49,7 @@ describe("rehypeTextDirection", () => {
       ["auto", "مرحبا بالعالم", "rtl"],
       [" rtl", "مرحبا بالعالم", "rtl"],
     ] as const;
+
     for (const [authored, sample, expected] of cases) {
       const [block] = directed(element("p", [text(sample)], { dir: authored }));
       expect(block!.properties.dir, `dir=${JSON.stringify(authored)}`).toBe(expected);

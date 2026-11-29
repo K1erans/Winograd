@@ -10,6 +10,7 @@ const snaps = ["portrait", "landscape_left", "portrait_upside_down", "landscape_
     yawLimit: Math.PI / 3,
   }),
 );
+
 const rotation = (x: number, y: number, z = 0) =>
   new Quaternion().setFromAxisAngle(new Vector3(x, y, z).normalize(), Math.hypot(x, y, z));
 

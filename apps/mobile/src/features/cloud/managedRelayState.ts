@@ -43,11 +43,14 @@ const EMPTY_ENVIRONMENTS_ATOM = Atom.make(
 export function useManagedRelayEnvironments() {
   const session = useAtomValue(managedRelaySessionAtom);
   const accountId = session?.accountId ?? null;
+
   const atom = accountId
     ? managedRelayQueryManager.environmentsAtom(accountId)
     : EMPTY_ENVIRONMENTS_ATOM;
+
   const result = useAtomValue(atom);
   const snapshot = readManagedRelaySnapshotState(result);
+
   const refresh = () => {
     if (accountId) {
       managedRelayQueryManager.refreshEnvironments(appAtomRegistry, accountId);
@@ -63,6 +66,7 @@ export function useManagedRelayEnvironments() {
 
 export function refreshManagedRelayEnvironments(): void {
   const session = appAtomRegistry.get(managedRelaySessionAtom);
+
   if (session) {
     managedRelayQueryManager.refreshEnvironments(appAtomRegistry, session.accountId);
   }

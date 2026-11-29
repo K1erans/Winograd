@@ -22,10 +22,13 @@ export function SettingsVoiceModelsRouteScreen({
 }: StaticScreenProps<{ readonly environmentId: EnvironmentId }>) {
   const gt = useGT();
   const { environments } = useEnvironments();
+
   const label =
     environments.find((environment) => environment.environmentId === route.params.environmentId)
       ?.label ?? gt("This environment");
+
   const voice = useVoiceModels(route.params.environmentId, label);
+
   const benchmarks = new Map(
     (
       AsyncResult.getOrElse(
@@ -34,13 +37,16 @@ export function SettingsVoiceModelsRouteScreen({
       )?.models ?? []
     ).map((model) => [model.id, model.benchmark]),
   );
+
   const language = new Intl.DateTimeFormat().resolvedOptions().locale.split("-")[0]!.toLowerCase();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
+
   // Catalog order, not state order: re-sorting when a download finishes would move rows under a tap.
   const models = voice.models
     .map((model) => {
       const benchmark = benchmarks.get(model.id);
+
       return benchmark ? { ...model, benchmark } : model;
     })
     .filter((model) =>
@@ -48,6 +54,7 @@ export function SettingsVoiceModelsRouteScreen({
         .toLowerCase()
         .includes(needle),
     );
+
   return (
     <PullRequestSearchSheet
       title={gt("Transcription models")}

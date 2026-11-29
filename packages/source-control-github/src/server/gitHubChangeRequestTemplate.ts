@@ -1,8 +1,10 @@
 import type { GitCommandError } from "@t3tools/contracts";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import { Predicate } from "effect";
 
 const TEMPLATE_MAX_BYTES = 8_000;
 const TREE_LIST_MAX_BYTES = 100_000;
@@ -41,17 +43,20 @@ interface TemplateTreeEntry {
 
 function parseTemplateTreeEntries(output: string): ReadonlyArray<TemplateTreeEntry> {
   const entries: TemplateTreeEntry[] = [];
+
   for (const record of output.split("\0")) {
     if (record.length === 0) {
       continue;
     }
 
     const separator = record.indexOf("\t");
+
     if (separator < 0) {
       continue;
     }
 
     const [mode, type, objectId] = record.slice(0, separator).split(" ");
+
     if (
       type !== "blob" ||
       (mode !== "100644" && mode !== "100755") ||
@@ -63,6 +68,7 @@ function parseTemplateTreeEntries(output: string): ReadonlyArray<TemplateTreeEnt
 
     entries.push({ objectId, path: record.slice(separator + 1) });
   }
+
   return entries;
 }
 
@@ -82,9 +88,11 @@ function readTemplateBlob(input: {
     .pipe(
       Effect.map((result) => {
         const template = result.stdout.trim();
+
         if (template.length === 0) {
           return Option.none();
         }
+
         return Option.some(
           result.stdoutTruncated && !template.endsWith(TRUNCATION_MARKER)
             ? `${template}\n\n${TRUNCATION_MARKER}`
@@ -94,10 +102,13 @@ function readTemplateBlob(input: {
     );
 }
 
-type DirectoryTemplateResult =
-  | { readonly _tag: "None" }
-  | { readonly _tag: "Ambiguous" }
-  | { readonly _tag: "Template"; readonly template: string };
+type DirectoryTemplateResult = Data.TaggedEnum<{
+  readonly None: {};
+  readonly Ambiguous: {};
+  readonly Template: { readonly template: string };
+}>;
+
+const DirectoryTemplateResult = Data.taggedEnum<DirectoryTemplateResult>();
 
 const readTemplateDirectory = Effect.fn("gitHubChangeRequestTemplate.readTemplateDirectory")(
   function* (input: {
@@ -107,28 +118,34 @@ const readTemplateDirectory = Effect.fn("gitHubChangeRequestTemplate.readTemplat
     readonly directory: string;
   }): Effect.fn.Return<DirectoryTemplateResult, GitCommandError> {
     const prefix = `${input.directory}/`;
+
     const candidates = input.entries.filter((entry) => {
       if (!entry.path.startsWith(prefix)) {
         return false;
       }
+
       const relativePath = entry.path.slice(prefix.length);
+
       return !relativePath.includes("/") && /\.(?:md|txt)$/i.test(relativePath);
     });
 
     const templates: string[] = [];
+
     for (const entry of candidates) {
       const template = yield* readTemplateBlob({ ...input, entry });
+
       if (Option.isSome(template)) {
         templates.push(template.value);
+
         if (templates.length > 1) {
-          return { _tag: "Ambiguous" } as const;
+          return DirectoryTemplateResult.Ambiguous();
         }
       }
     }
 
     return templates[0]
-      ? ({ _tag: "Template", template: templates[0] } as const)
-      : ({ _tag: "None" } as const);
+      ? DirectoryTemplateResult.Template({ template: templates[0] })
+      : DirectoryTemplateResult.None();
   },
 );
 
@@ -170,6 +187,7 @@ export const detect = Effect.fn("gitHubChangeRequestTemplate.detect")(function* 
       // grep exits with status 1 when no nonempty templates match.
       Effect.orElseSucceed(() => []),
     );
+
     const result = yield* executeGit({
       operation: "gitHubChangeRequestTemplate.listTemplates",
       cwd,
@@ -186,15 +204,18 @@ export const detect = Effect.fn("gitHubChangeRequestTemplate.detect")(function* 
       maxOutputBytes: TREE_LIST_MAX_BYTES,
       appendTruncationMarker: true,
     });
+
     if (result.stdoutTruncated) {
       return Option.none();
     }
 
     const entries = parseTemplateTreeEntries(result.stdout);
+
     const candidates = [".github/", "", "docs/"].flatMap((location) => {
       const paths = TEMPLATE_PATHS.filter(
         (path) => path.slice(0, path.lastIndexOf("/") + 1) === location,
       );
+
       return [
         ...paths.flatMap((path) => entries.filter((entry) => entry.path === path)),
         ...entries.filter(
@@ -204,8 +225,10 @@ export const detect = Effect.fn("gitHubChangeRequestTemplate.detect")(function* 
         ),
       ];
     });
+
     for (const entry of candidates) {
       const template = yield* readTemplateBlob({ cwd, executeGit, entry });
+
       if (Option.isSome(template)) {
         return template;
       }
@@ -218,10 +241,12 @@ export const detect = Effect.fn("gitHubChangeRequestTemplate.detect")(function* 
         entries,
         directory,
       });
-      if (directoryTemplate._tag === "Template") {
+
+      if (Predicate.isTagged(directoryTemplate, "Template")) {
         return Option.some(directoryTemplate.template);
       }
-      if (directoryTemplate._tag === "Ambiguous") {
+
+      if (Predicate.isTagged(directoryTemplate, "Ambiguous")) {
         return Option.none();
       }
     }

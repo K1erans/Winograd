@@ -50,19 +50,24 @@ function ResizablePreviewPanelShell(props: PreviewPanelShellProps) {
     widthStorageKey: props.widthStorageKey,
     defaultWidth: props.defaultWidth,
   });
+
   return <PreviewPanelShellFrame {...props} inlineSize={inlineSize} />;
 }
 
 // Prefers the element focus entered the panel from, falling back to the panel toggle.
 function returnFocus(host: HTMLElement, origin: HTMLElement | null) {
   const { ownerDocument } = host;
+
   // focus() is a no-op on a disabled origin, so activeElement says whether it took.
   if (origin?.isConnected && !host.contains(origin) && canReturnFocusTo(origin)) {
     origin.focus({ preventScroll: true });
+
     if (ownerDocument.activeElement === origin) return true;
   }
+
   const toggle = ownerDocument.querySelector<HTMLButtonElement>("[data-right-panel-toggle]");
   toggle?.focus();
+
   return toggle !== null && ownerDocument.activeElement === toggle;
 }
 
@@ -80,6 +85,7 @@ function PreviewPanelShellFrame(
   const focusOrigin = useRef<HTMLElement | null>(null);
   const lastBlurred = useRef<EventTarget | null>(null);
   const { width, handlers, observeRow } = props.inlineSize;
+
   // Width animates only for an open or close. Any other width change disables
   // the transition in the same commit that changes the width, so the browser
   // never starts one; the next open or close re-enables it in its own commit,
@@ -90,6 +96,7 @@ function PreviewPanelShellFrame(
     maximized,
     enabled: true,
   }));
+
   if (
     widthTransition.open !== open ||
     widthTransition.width !== width ||
@@ -102,27 +109,35 @@ function PreviewPanelShellFrame(
       enabled: widthTransition.open !== open,
     });
   }
+
   const suppressWidthTransition = collapsible && !widthTransition.enabled;
+
   const attachHost = (host: HTMLDivElement) => {
     hostRef.current = host;
     const stopObservingRow = observeRow(host);
+
     return () => {
       hostRef.current = null;
       stopObservingRow();
     };
   };
+
   // React focus events, unlike a listener added in attachHost, also see content that focuses
   // itself while mounting (a terminal does, from a ref that attaches before the host's).
   // Focus moving within the panel, portalled menus included, first blurs an element of it.
   const rememberFocusOrigin = (event: FocusEvent<HTMLDivElement>) => {
     const from = event.relatedTarget;
+
     if (from === null || from === lastBlurred.current) return;
     focusOrigin.current = from instanceof HTMLElement ? from : null;
   };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- on unmount, returns DOM focus to where it came from if removal dropped it on the body
   useLayoutEffect(() => {
     const host = hostRef.current;
+
     if (!host || !collapsible) return;
+
     return () => {
       if (!host.contains(host.ownerDocument.activeElement) && !returnedFocus.current) return;
       const origin = focusOrigin.current;
@@ -137,17 +152,22 @@ function PreviewPanelShellFrame(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves focus out of the host and sets inert on it before a collapse paints
   useLayoutEffect(() => {
     const host = hostRef.current;
+
     if (!host) return;
     const collapsed = collapsible && !open;
+
     if (!collapsed) returnedFocus.current = false;
+
     // Move focus before making its current owner inert, while the toggle is reachable.
     if (collapsed && host.contains(host.ownerDocument.activeElement)) {
       returnedFocus.current = returnFocus(host, focusOrigin.current);
     }
+
     // An origin belongs to one open; the next one records its own.
     if (collapsed) focusOrigin.current = null;
     host.toggleAttribute("inert", collapsed);
   }, [collapsible, open, hostRef]);
+
   return (
     <div
       ref={attachHost}
@@ -174,6 +194,7 @@ function PreviewPanelShellFrame(
         collapsible && !open && "pointer-events-none",
       )}
       style={
+        // SAFETY: CSSProperties has no index signature for the custom width property; every other key is a valid CSS property.
         isInline
           ? ({
               [RESIZABLE_WIDTH_PROPERTY]: `${width}px`,

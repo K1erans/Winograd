@@ -26,10 +26,13 @@ function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
       () => {
         timer = undefined;
         const next = read();
+
         if (next !== value) {
           value = next;
+
           for (const listener of listeners) listener();
         }
+
         // Listeners may unsubscribe (stopping the clock) or resubscribe (arming
         // a fresh timer) while notified; only continue a clock nobody re-armed.
         if (listeners.size > 0 && timer === undefined) schedule();
@@ -44,9 +47,12 @@ function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
         value = read();
         schedule();
       }
+
       listeners.add(listener);
+
       return () => {
         listeners.delete(listener);
+
         if (listeners.size === 0) {
           clearTimeout(timer);
           timer = undefined;
@@ -55,6 +61,7 @@ function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
     },
     getSnapshot: () => {
       if (timer === undefined) value = read();
+
       return value;
     },
   };
@@ -90,10 +97,13 @@ export function recordServerClock(
   },
 ): void {
   const { serverTimeMs, requestedAtMs, receivedAtMs } = sample;
+
   if (serverTimeMs === undefined || !Number.isFinite(serverTimeMs)) {
     serverClockOffsets.delete(environmentId);
+
     return;
   }
+
   serverClockOffsets.set(
     environmentId,
     serverTimeMs > receivedAtMs
@@ -116,6 +126,7 @@ export function observeServerTime(
   receivedAtMs: number,
 ): void {
   const currentOffset = serverClockOffsets.get(environmentId);
+
   if (
     currentOffset === undefined ||
     !Number.isFinite(serverTimeMs) ||
@@ -123,6 +134,7 @@ export function observeServerTime(
   ) {
     return;
   }
+
   if (receivedAtMs + currentOffset >= serverTimeMs) return;
   serverClockOffsets.set(environmentId, serverTimeMs - receivedAtMs);
 }
@@ -162,15 +174,19 @@ function passDeadline(entry: DeadlineEntry) {
   clearTimeout(entry.timer);
   entry.timer = undefined;
   entry.passed = true;
+
   for (const listener of entry.listeners) listener();
 }
 
 function armDeadline(entry: DeadlineEntry, deadlineMs: number) {
   const delay = deadlineMs - Date.now();
+
   if (delay <= 0) {
     passDeadline(entry);
+
     return;
   }
+
   entry.timer = setTimeout(() => armDeadline(entry, deadlineMs), Math.min(delay, MAX_TIMEOUT_MS));
 }
 
@@ -188,31 +204,40 @@ export function deadlineAfter(delayMs: number): number {
 export function deadlineStore(deadlineMs: number | null): DeadlineStore {
   if (deadlineMs === null || !Number.isFinite(deadlineMs)) return neverPassed;
   const existing = deadlines.get(deadlineMs);
+
   if (existing !== undefined) return existing.store;
 
   const store: DeadlineStore = {
     subscribe: (listener) => {
       let entry = deadlines.get(deadlineMs);
+
       if (entry === undefined) {
         entry = { store, listeners: new Set(), passed: Date.now() >= deadlineMs, timer: undefined };
         deadlines.set(deadlineMs, entry);
+
         if (!entry.passed) armDeadline(entry, deadlineMs);
       }
+
       const joined = entry;
       joined.listeners.add(listener);
+
       return () => {
         joined.listeners.delete(listener);
+
         if (joined.listeners.size > 0) return;
         clearTimeout(joined.timer);
         joined.timer = undefined;
+
         if (deadlines.get(deadlineMs) === joined) deadlines.delete(deadlineMs);
       };
     },
     getSnapshot: () => deadlines.get(deadlineMs)?.passed ?? Date.now() >= deadlineMs,
     refresh: () => {
       const entry = deadlines.get(deadlineMs);
+
       if (entry !== undefined && !entry.passed && Date.now() >= deadlineMs) passDeadline(entry);
     },
   };
+
   return store;
 }

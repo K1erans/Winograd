@@ -53,6 +53,7 @@ it("distinguishes saved shortcuts from observed delivery without making users re
     message: null,
     gnomeExtension: { status: "enabled", message: "Running" },
   };
+
   expect(snapShotSetupSummary(state, true)).toBe("Shortcut saved");
   expect(snapShotSetupButtonLabel(state)).toBe("Manage capture");
   expect(snapShotSetupSummary({ ...state, shortcutVerified: true }, true)).toBe("Ready to capture");
@@ -112,16 +113,19 @@ it("reports pending, denied, and assigned shortcuts without inferring consent fr
     shortcutMessage: null,
     message: null,
   };
+
   expect(snapShotStatus(state, true)).toContain("Waiting for shortcut permission");
   expect(snapShotShortcutStatus(state)).toContain("Approve the shortcut permission prompt");
   const denied = { ...state, shortcutPending: false, shortcutMessage: "Permission wasn't granted" };
   expect(snapShotShortcutStatus(denied)).toBe("Permission wasn't granted");
+
   const approved = {
     ...denied,
     shortcutRegistered: true,
     shortcutLabel: "Press <Shift><Control>2",
     shortcutMessage: "Desktop shortcut: Press <Shift><Control>2",
   };
+
   expect(snapShotStatus(approved, true)).toBe("Ready to capture");
   expect(snapShotShortcutStatus(approved)).toBeNull();
   expect(snapShotShortcutStatus({ ...approved, shortcutPending: true })).toContain(
@@ -145,14 +149,17 @@ it("hides macOS setup only while permissions and the shortcut are all in place",
     message: null,
     macPermissions: { screenRecording: true, accessibility: true },
   };
+
   expect(snapShotSetupComplete(ready, true)).toBe(true);
   expect(snapShotSetupComplete({ ...ready, macPermissions: undefined }, true)).toBe(false);
   expect(snapShotSetupComplete({ ...ready, shortcutRegistered: false }, true)).toBe(false);
+
   const revoked = {
     ...ready,
     macPermissions: { screenRecording: true, accessibility: false },
     message: "Allow Accessibility in System Settings, then restart Winograd.",
   };
+
   expect(snapShotSetupComplete(revoked, true)).toBe(false);
   expect(snapShotStatus(revoked, true)).toBe("Capture needs attention");
   expect(snapShotSetupButtonLabel(revoked)).toBe("Continue setup");

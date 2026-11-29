@@ -2,6 +2,7 @@ import Constants from "expo-constants";
 import { relayClerkTokenOptions } from "@t3tools/shared/relayAuth";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
+import { Predicate } from "effect";
 
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
   "CloudPublicConfigMissingError",
@@ -29,8 +30,17 @@ export interface CloudPublicConfig {
   };
 }
 
+/** Expo serializes `extra` from the app config as JSON, so any field holds a JSON value. */
+type ExpoConfigValue =
+  | string
+  | number
+  | boolean
+  | null
+  | ReadonlyArray<ExpoConfigValue>
+  | { readonly [key: string]: ExpoConfigValue };
+
 type UntrustedSection<T> = {
-  readonly [Key in keyof T]?: unknown;
+  readonly [Key in keyof T]?: ExpoConfigValue;
 };
 
 type ExpoExtra =
@@ -39,17 +49,20 @@ type ExpoExtra =
     }
   | undefined;
 
-function trimNonEmpty(value: unknown): string | null {
-  return typeof value === "string" && value.trim() ? value.trim() : null;
+function trimNonEmpty(value: ExpoConfigValue | undefined): string | null {
+  return Predicate.isString(value) && value.trim() ? value.trim() : null;
 }
 
-function normalizeSecureUrl(value: unknown): string | null {
+function normalizeSecureUrl(value: ExpoConfigValue | undefined): string | null {
   const raw = trimNonEmpty(value);
+
   if (raw === null) {
     return null;
   }
+
   try {
     const url = new URL(raw);
+
     return url.protocol === "https:" ? url.toString() : null;
   } catch {
     return null;
@@ -75,6 +88,7 @@ export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig
 
 export function hasCloudPublicConfig(): boolean {
   const config = resolveCloudPublicConfig();
+
   return Boolean(config.clerk.publishableKey && config.clerk.jwtTemplate && config.relay.url);
 }
 
@@ -98,8 +112,10 @@ export function hasTracingPublicConfig(
 
 export function resolveRelayClerkTokenOptions() {
   const { jwtTemplate } = resolveCloudPublicConfig().clerk;
+
   if (!jwtTemplate) {
     throw new CloudPublicConfigMissingError({ key: "T3CODE_CLERK_JWT_TEMPLATE" });
   }
+
   return relayClerkTokenOptions(jwtTemplate);
 }

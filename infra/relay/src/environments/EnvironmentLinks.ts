@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import type {
   RelayClientEnvironmentRecord,
   RelayEnvironmentLinkProofPayload,
@@ -158,6 +159,10 @@ export class EnvironmentLinks extends Context.Service<
   }
 >()("t3code-relay/environments/EnvironmentLinks") {}
 
+function toEndpointProviderKind(value: string): RelayManagedEndpoint["providerKind"] {
+  return value === "cloudflare_tunnel" ? "cloudflare_tunnel" : "manual";
+}
+
 function agentAwarenessDeliveryUserKeyCondition(input: {
   readonly environmentId: string;
   readonly environmentPublicKey: string;
@@ -184,6 +189,7 @@ const make = Effect.gen(function* () {
       const now = DateTime.formatIso(yield* DateTime.now);
       const { request, proof } = input;
       const environmentId = proof.environmentId;
+
       // Inherit opt-in only from links proven by the same key; anyone can claim the public environment id.
       const inheritedHoldWebhooks = sql<boolean>`EXISTS (
         SELECT 1 FROM ${relayEnvironmentLinks} AS other
@@ -192,6 +198,7 @@ const make = Effect.gen(function* () {
           AND other.revoked_at IS NULL
           AND other.hold_webhooks_while_offline
       )`;
+
       const { endpoint } = input;
       yield* db.$client
         .withTransaction(
@@ -252,12 +259,11 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.mapError(
             (cause) =>
-              new EnvironmentLinkUpsertPersistenceError({
-                userId: input.userId,
-                environmentId,
-                ...(request.deviceId === undefined ? {} : { deviceId: request.deviceId }),
-                cause,
-              }),
+              new EnvironmentLinkUpsertPersistenceError(
+                request.deviceId === undefined
+                  ? { userId: input.userId, environmentId, cause }
+                  : { userId: input.userId, environmentId, deviceId: request.deviceId, cause },
+              ),
           ),
         );
     }),
@@ -266,6 +272,7 @@ const make = Effect.gen(function* () {
       "relay.environment_links.list_delivery_users_for_environment",
     )(function* (input) {
       yield* Effect.annotateCurrentSpan({ "relay.environment_id": input.environmentId });
+
       return yield* db
         .select({
           userId: relayEnvironmentLinks.userId,
@@ -312,14 +319,13 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.map((rows) =>
             rows.map((row) => ({
-              environmentId: row.environmentId as RelayClientEnvironmentRecord["environmentId"],
+              environmentId: EnvironmentId.make(row.environmentId),
               label:
                 row.environmentLabel.trim().length > 0 ? row.environmentLabel : row.environmentId,
               endpoint: {
                 httpBaseUrl: row.endpointHttpBaseUrl,
                 wsBaseUrl: row.endpointWsBaseUrl,
-                providerKind:
-                  row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
+                providerKind: toEndpointProviderKind(row.endpointProviderKind),
               },
               linkedAt: row.createdAt,
             })),
@@ -338,6 +344,7 @@ const make = Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({
         "relay.environment_id": input.environmentId,
       });
+
       return yield* db
         .select({
           environmentId: relayEnvironmentLinks.environmentId,
@@ -360,9 +367,10 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.map((rows) => {
             const row = rows[0];
+
             return row
               ? {
-                  environmentId: row.environmentId as RelayClientEnvironmentRecord["environmentId"],
+                  environmentId: EnvironmentId.make(row.environmentId),
                   label:
                     row.environmentLabel.trim().length > 0
                       ? row.environmentLabel
@@ -370,8 +378,7 @@ const make = Effect.gen(function* () {
                   endpoint: {
                     httpBaseUrl: row.endpointHttpBaseUrl,
                     wsBaseUrl: row.endpointWsBaseUrl,
-                    providerKind:
-                      row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
+                    providerKind: toEndpointProviderKind(row.endpointProviderKind),
                   },
                   environmentPublicKey: row.environmentPublicKey,
                   linkedAt: row.createdAt,
@@ -393,6 +400,7 @@ const make = Effect.gen(function* () {
       "relay.environment_links.find_active_managed_for_environment",
     )(function* (input) {
       yield* Effect.annotateCurrentSpan({ "relay.environment_id": input.environmentId });
+
       return yield* db
         .select({
           userId: relayEnvironmentLinks.userId,
@@ -422,14 +430,13 @@ const make = Effect.gen(function* () {
           Effect.map((rows) =>
             rows.map((row) => ({
               userId: row.userId,
-              environmentId: row.environmentId as RelayClientEnvironmentRecord["environmentId"],
+              environmentId: EnvironmentId.make(row.environmentId),
               label:
                 row.environmentLabel.trim().length > 0 ? row.environmentLabel : row.environmentId,
               endpoint: {
                 httpBaseUrl: row.endpointHttpBaseUrl,
                 wsBaseUrl: row.endpointWsBaseUrl,
-                providerKind:
-                  row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
+                providerKind: toEndpointProviderKind(row.endpointProviderKind),
               },
               environmentPublicKey: row.environmentPublicKey,
               linkedAt: row.createdAt,
@@ -498,6 +505,7 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+
       return rows.length > 0;
     }),
 
@@ -506,6 +514,7 @@ const make = Effect.gen(function* () {
         "relay.environment_id": input.environmentId,
       });
       const revokedAt = DateTime.formatIso(yield* DateTime.now);
+
       const rows = yield* db
         .update(relayEnvironmentLinks)
         .set({
@@ -530,6 +539,7 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+
       return rows.length > 0;
     }),
   });

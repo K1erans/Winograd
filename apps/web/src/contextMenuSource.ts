@@ -10,6 +10,7 @@ export function contextMenuSourceOf(
   if (event.nativeEvent !== undefined && keyboardContextMenus.has(event.nativeEvent)) {
     return "keyboard";
   }
+
   return (event.type === "click" ? event.detail === 0 : event.button === -1) ? "keyboard" : "mouse";
 }
 
@@ -27,12 +28,14 @@ export function openContextMenuFromKeyboard(
   if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
   event.preventDefault();
   const bounds = event.currentTarget.getBoundingClientRect();
+
   const menu = new MouseEvent("contextmenu", {
     bubbles: true,
     cancelable: true,
     clientX: bounds.left,
     clientY: bounds.bottom,
   });
+
   keyboardContextMenus.add(menu);
   event.currentTarget.dispatchEvent(menu);
 }

@@ -10,5 +10,6 @@ export function ComposerServerUpdateIcon({
   if (status === "failed") {
     return <CircleAlertIcon aria-hidden className="text-error" />;
   }
+
   return <DownloadIcon aria-hidden />;
 }

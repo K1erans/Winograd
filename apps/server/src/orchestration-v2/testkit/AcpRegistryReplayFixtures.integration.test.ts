@@ -37,17 +37,22 @@ describe("ACP registry replay fixtures", () => {
       const name = `acp_model_write_${testCase.name}`;
       const sessionId = "grok-replay-session-1";
       const rejectedModel = "replay-model-b";
+
       const modelSelection = {
         instanceId: ProviderInstanceId.make("acpRegistry"),
         model: rejectedModel,
       };
+
       const recorded = yield* readReplayFixtureTranscript(
         new URL("./fixtures/simple/registry_transcript.ndjson", import.meta.url),
       );
+
       const sessionIndex = recorded.entries.findIndex(
         (entry) => "label" in entry && entry.label === "session.created",
       );
+
       assert.isAtLeast(sessionIndex, 0);
+
       const transcript = {
         ...recorded,
         scenario: name,
@@ -105,6 +110,7 @@ describe("ACP registry replay fixtures", () => {
           },
         ],
       } satisfies ProviderReplayTranscript;
+
       const materialized = yield* materializeFixtureInput({
         scenario: name,
         fixtureInput: {
@@ -119,6 +125,7 @@ describe("ACP registry replay fixtures", () => {
           model: testCase.firstTurn ? "replay-model-a" : rejectedModel,
         },
       });
+
       const scenario = {
         ...materialized,
         name,
@@ -130,18 +137,23 @@ describe("ACP registry replay fixtures", () => {
         ),
         runtimePolicyOverride: { cwd: yield* checkpointWorkspace(name) },
       };
+
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+
         if (testCase.firstTurn) yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
+
         for (const [index, command] of materialized.commands.entries()) {
           const isFirstTurn =
             testCase.firstTurn && command.type === "message.dispatch" && index === 1;
+
           yield* orchestrator.dispatch(
             command.type === "message.dispatch" && !isFirstTurn
               ? { ...command, modelSelection }
               : command,
           );
+
           if (isFirstTurn) {
             // Wait for the committed terminal event before switching models.
             yield* orchestrator.streamStoredEvents.pipe(
@@ -152,6 +164,7 @@ describe("ACP registry replay fixtures", () => {
             );
           }
         }
+
         if (testCase.firstTurn) {
           yield* orchestrator.streamStoredEvents.pipe(
             Stream.filter(
@@ -165,6 +178,7 @@ describe("ACP registry replay fixtures", () => {
           for (let attempt = 0; attempt < 10; attempt++) {
             yield* worker.drain();
             const next = yield* worker.nextClaimableAt();
+
             if (Option.isNone(next)) break;
             const now = yield* DateTime.now;
             yield* TestClock.adjust(
@@ -172,9 +186,11 @@ describe("ACP registry replay fixtures", () => {
             );
           }
         }
+
         const projection = yield* orchestrator.getThreadProjection(
           materialized.projectionThreadIds[0]!,
         );
+
         assert.deepEqual(
           projection.runs.map((run) => run.status),
           testCase.firstTurn ? ["completed", "failed"] : ["failed"],

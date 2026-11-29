@@ -23,42 +23,43 @@ export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMai
   },
 ) {}
 
-export interface ProjectionMaintenanceV2Shape {
-  /**
-   * Deletes events the projections already cover once they are older than the retained history,
-   * then purges any deleted thread that still holds conversation content.
-   */
-  readonly pruneEventStore: (betweenPages?: Effect.Effect<void>) => Effect.Effect<
-    {
-      readonly deletedEventCount: number;
-      readonly deletedReceiptCount: number;
-      readonly purgedRowCount: number;
-      readonly reclaimableBytes: number;
-    },
-    ProjectionMaintenanceError
-  >;
-  /**
-   * Removes a deleted thread's conversation, and that of deleted run-fork sources it alone kept.
-   * Returns the number of rows removed.
-   */
-  readonly purgeDeletedThread: (
-    threadId: ThreadId,
-  ) => Effect.Effect<number, ProjectionMaintenanceError>;
-}
-
 export class ProjectionMaintenanceV2 extends Context.Service<
   ProjectionMaintenanceV2,
-  ProjectionMaintenanceV2Shape
+  {
+    /**
+     * Deletes events the projections already cover once they are older than the retained history,
+     * then purges any deleted thread that still holds conversation content.
+     */
+    readonly pruneEventStore: (betweenPages?: Effect.Effect<void>) => Effect.Effect<
+      {
+        readonly deletedEventCount: number;
+        readonly deletedReceiptCount: number;
+        readonly purgedRowCount: number;
+        readonly reclaimableBytes: number;
+      },
+      ProjectionMaintenanceError
+    >;
+    /**
+     * Removes a deleted thread's conversation, and that of deleted run-fork sources it alone kept.
+     * Returns the number of rows removed.
+     */
+    readonly purgeDeletedThread: (
+      threadId: ThreadId,
+    ) => Effect.Effect<number, ProjectionMaintenanceError>;
+  }
 >()("wino/orchestration-v2/ProjectionMaintenance/ProjectionMaintenanceV2") {}
 
 // Reconnect replay and command-id retries read this tail; older cursors resync from a snapshot.
 const RETAINED_EVENT_HISTORY = Duration.days(1);
+
 // Small pages bound work on the reader worker and synchronous fallback.
 const PAGE_SIZE = 50;
 const REFERENCE_SCAN_WINDOW = 1000;
+
 // Bounds how long one purge statement holds the writer: on a real database a 500-row batch of
 // turn items took about 400 ms, index and count-trigger work included.
 const PURGE_BATCH_SIZE = 50;
+
 // Titles default to the first message, so a tombstone cannot keep the real one.
 export const DELETED_THREAD_TITLE = "Deleted thread";
 
@@ -113,8 +114,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       betweenPages: Effect.Effect<void>,
     ) {
       const referenced = new Set<number>();
+
       for (let cursor = afterSequence; cursor < throughSequence;) {
         const windowEnd = Math.min(cursor + REFERENCE_SCAN_WINDOW, throughSequence);
+
         const rows = yield* sql<{ readonly prompt_sequence: number }>`
           SELECT json_extract(payload_json, '$.promptSequence') AS prompt_sequence
           FROM orchestration_events
@@ -123,10 +126,12 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             AND event_type IN ('subagent.updated', 'turn-item.updated')
             AND json_type(payload_json, '$.promptSequence') = 'integer'
         `.pipe(NodeSqliteClient.readOnly);
+
         for (const row of rows) referenced.add(row.prompt_sequence);
         cursor = windowEnd;
         yield* betweenPages;
       }
+
       return referenced;
     });
 
@@ -136,6 +141,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       betweenPages: Effect.Effect<void>,
     ) {
       const referenced = yield* readPromptReferences(throughSequence, head, betweenPages);
+
       // Stream heads at or below the boundary are kept, so the anchors they borrow must stay too.
       const keptHeadReferences = yield* sql<{ readonly prompt_sequence: number }>`
         SELECT json_extract(event.payload_json, '$.promptSequence') AS prompt_sequence
@@ -148,11 +154,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           AND event.event_type IN ('subagent.updated', 'turn-item.updated')
           AND json_type(event.payload_json, '$.promptSequence') = 'integer'
       `.pipe(NodeSqliteClient.readOnly);
+
       for (const row of keptHeadReferences) referenced.add(row.prompt_sequence);
       yield* betweenPages;
       let referencesThrough = head;
       let deleted = 0;
       let cursor = 0;
+
       while (cursor < throughSequence) {
         const rows = yield* sql<{ readonly sequence: number; readonly prunable: number }>`
           SELECT
@@ -178,9 +186,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           ORDER BY event.sequence ASC
           LIMIT ${PAGE_SIZE}
         `.pipe(NodeSqliteClient.readOnly);
+
         const candidates = rows.filter((row) => row.prunable === 1).map((row) => row.sequence);
         // Never hold a transaction or the reader lock across a yield or a rest.
         yield* Effect.yieldNow;
+
         if (candidates.length > 0) {
           deleted += yield* sql.withTransaction(
             Effect.gen(function* () {
@@ -199,23 +209,30 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 FROM orchestration_events
                 WHERE sequence > ${referencesThrough}
               `;
+
               for (const row of appended) {
                 if (row.prompt_sequence !== null) referenced.add(row.prompt_sequence);
                 referencesThrough = Math.max(referencesThrough, row.sequence);
               }
+
               const obsolete = candidates.filter((sequence) => !referenced.has(sequence));
+
               if (obsolete.length === 0) return 0;
               yield* sql`DELETE FROM orchestration_events WHERE sequence IN ${sql.in(obsolete)}`;
+
               return obsolete.length;
             }),
           );
           yield* Effect.yieldNow;
         }
+
         // Rest after every page, including the last, so the next loop starts a fresh slice.
         yield* betweenPages;
+
         if (rows.length < PAGE_SIZE) break;
         cursor = rows.at(-1)?.sequence ?? throughSequence;
       }
+
       return deleted;
     });
 
@@ -227,6 +244,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     ) {
       let deletedEventCount = 0;
       let deletedReceiptCount = 0;
+
       for (let cursor = 0; ;) {
         const rows = yield* sql<{ readonly sequence: number; readonly imported: number }>`
           SELECT
@@ -244,17 +262,22 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           ORDER BY event.sequence ASC
           LIMIT ${PAGE_SIZE}
         `.pipe(NodeSqliteClient.readOnly);
+
         const obsolete = rows.filter((row) => row.imported === 1).map((row) => row.sequence);
         yield* Effect.yieldNow;
+
         if (obsolete.length > 0) {
           yield* sql`DELETE FROM orchestration_events WHERE sequence IN ${sql.in(obsolete)}`;
           deletedEventCount += obsolete.length;
           yield* Effect.yieldNow;
         }
+
         yield* betweenPages;
+
         if (rows.length < PAGE_SIZE) break;
         cursor = rows.at(-1)?.sequence ?? cursor;
       }
+
       for (let cursor = 0; ;) {
         const rows = yield* sql<{
           readonly row_id: number;
@@ -274,17 +297,22 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           ORDER BY receipt.rowid ASC
           LIMIT ${PAGE_SIZE}
         `.pipe(NodeSqliteClient.readOnly);
+
         const obsolete = rows.filter((row) => row.imported === 1).map((row) => row.command_id);
         yield* Effect.yieldNow;
+
         if (obsolete.length > 0) {
           yield* sql`DELETE FROM orchestration_command_receipts WHERE command_id IN ${sql.in(obsolete)}`;
           deletedReceiptCount += obsolete.length;
           yield* Effect.yieldNow;
         }
+
         yield* betweenPages;
+
         if (rows.length < PAGE_SIZE) break;
         cursor = rows.at(-1)?.row_id ?? cursor;
       }
+
       return { deletedEventCount, deletedReceiptCount };
     });
 
@@ -400,6 +428,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       const threads = yield* purgeableThreads(deletedThreadId);
       const now = DateTime.formatIso(yield* DateTime.now);
       let purged = 0;
+
       // Each statement commits on its own, so a huge thread never holds the writer for long.
       const drain = Effect.fnUntraced(function* (
         deleteBatch: Effect.Effect<ReadonlyArray<unknown>, SqlError.SqlError>,
@@ -409,14 +438,17 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           purged += rows.length;
           yield* Effect.yieldNow;
           yield* betweenPages;
+
           if (rows.length < PURGE_BATCH_SIZE) return;
         }
       });
+
       for (const { thread_id: threadId } of threads) {
         const tombstone = sql`(
           SELECT json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare')
           FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
         )`;
+
         yield* sql`
           UPDATE orchestration_events
           SET payload_json = json_remove(
@@ -444,6 +476,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
             )
         `;
+
         for (const table of DELETED_THREAD_CONTENT_TABLES) {
           yield* drain(sql`
             DELETE FROM ${sql(table)}
@@ -453,6 +486,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             RETURNING 1 AS purged
           `);
         }
+
         // Keep only what the pruner keeps for any stream: replay still delivers the deletion.
         yield* drain(sql`
           DELETE FROM orchestration_events
@@ -510,10 +544,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           WHERE thread_id = ${threadId}
         `;
       }
+
       return purged;
     });
 
-    const purgeDeletedThread: ProjectionMaintenanceV2Shape["purgeDeletedThread"] = (threadId) =>
+    const purgeDeletedThread: ProjectionMaintenanceV2["Service"]["purgeDeletedThread"] = (
+      threadId,
+    ) =>
       purgeThreads(threadId, Effect.void).pipe(
         Effect.withSpan("ProjectionMaintenance.purgeDeletedThread"),
         Effect.mapError(
@@ -526,6 +563,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     const pruneEventStore = Effect.fn("ProjectionMaintenance.pruneEventStore")(
       function* (betweenPages: Effect.Effect<void> = Effect.void) {
         const now = yield* DateTime.now;
+
         const metadata = yield* sql<MetadataRow>`
           SELECT projection_name, last_sequence, updated_at
           FROM orchestration_v2_projection_metadata
@@ -533,31 +571,39 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH}
           )
         `.pipe(NodeSqliteClient.readOnly);
+
         const read = (name: string) => metadata.find((row) => row.projection_name === name);
         const projected = read("thread-projections")?.last_sequence ?? 0;
         const mark = read(EVENT_LOG_PRUNE_MARK);
         const prunedThrough = read(EVENT_LOG_PRUNED_THROUGH)?.last_sequence ?? 0;
+
         // Fixed bounds: foreground commits during the pass wait for the next one.
         const bounds = yield* sql<{ readonly sequence: number; readonly receipt_row_id: number }>`
           SELECT
             COALESCE((SELECT MAX(sequence) FROM orchestration_events), 0) AS sequence,
             COALESCE((SELECT MAX(rowid) FROM orchestration_command_receipts), 0) AS receipt_row_id
         `.pipe(NodeSqliteClient.readOnly);
+
         const head = bounds[0]?.sequence ?? 0;
 
         let deletedEventCount = 0;
+
         const markIsDue =
           mark !== undefined &&
           DateTime.toEpochMillis(now) - Date.parse(mark.updated_at) >=
             Duration.toMillis(RETAINED_EVENT_HISTORY);
+
         if (mark !== undefined && markIsDue) {
           const throughSequence = Math.max(Math.min(mark.last_sequence, projected), prunedThrough);
+
           if (throughSequence > prunedThrough) {
             // Publish the boundary first so resuming clients take a snapshot, never a partial replay.
             yield* writeMetadata(EVENT_LOG_PRUNED_THROUGH, throughSequence, now);
           }
+
           deletedEventCount += yield* pruneEvents(throughSequence, head, betweenPages);
         }
+
         if (mark === undefined || markIsDue) yield* writeMetadata(EVENT_LOG_PRUNE_MARK, head, now);
 
         // Catches threads deleted before purging existed, and any purge a crash interrupted.
@@ -569,10 +615,12 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           bounds[0]?.receipt_row_id ?? 0,
           betweenPages,
         );
+
         deletedEventCount += legacy.deletedEventCount;
 
         const freelistRows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
         const pageSizeRows = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`;
+
         const reclaimableBytes =
           (freelistRows[0]?.freelist_count ?? 0) * (pageSizeRows[0]?.page_size ?? 0);
 

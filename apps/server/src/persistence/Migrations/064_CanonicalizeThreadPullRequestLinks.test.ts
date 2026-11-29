@@ -16,12 +16,14 @@ import { runMigrations } from "../Migrations.ts";
 
 const decodeThread = Schema.decodeSync(Schema.fromJsonString(OrchestrationV2AppThreadJson));
 const updatedAt = "2026-09-01T00:00:00.000Z";
+
 const linked = {
   projectId: "project-1",
   repository: "Acme/Web",
   number: 42,
   url: "https://github.com/acme/web/pull/42",
 };
+
 const currentLink = {
   host: "github.com",
   repository: "acme/web",
@@ -32,6 +34,7 @@ const currentLink = {
   snapshot: null,
   stack: null,
 };
+
 const thread = (id: string) => ({
   id,
   projectId: "project-1",
@@ -69,6 +72,7 @@ layer("064_CanonicalizeThreadPullRequestLinks", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 63 });
+
       const fixtures = [
         { ...thread("github"), linkedPullRequest: linked },
         {
@@ -95,6 +99,7 @@ layer("064_CanonicalizeThreadPullRequestLinks", (it) => {
           },
         })),
       ];
+
       for (const fixture of fixtures) {
         const payload = JSON.stringify(fixture);
         yield* sql`
@@ -116,6 +121,7 @@ layer("064_CanonicalizeThreadPullRequestLinks", (it) => {
           )
         `;
       }
+
       const v1Payload = JSON.stringify({ linkedPullRequest: linked });
       yield* sql`
         INSERT INTO orchestration_events (
@@ -145,20 +151,25 @@ layer("064_CanonicalizeThreadPullRequestLinks", (it) => {
       assert.deepEqual(yield* runMigrations({ toMigrationInclusive: 64 }), [
         [64, "CanonicalizeThreadPullRequestLinks"],
       ]);
+
       const [damagedThread] = yield* sql<{ readonly payload_json: string }>`
         SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = 'damaged'
       `;
+
       const [damagedEvent] = yield* sql<{ readonly payload_json: string }>`
         SELECT payload_json FROM orchestration_events WHERE event_id = 'event:damaged'
       `;
+
       assert.equal(damagedThread?.payload_json, "");
       assert.equal(damagedEvent?.payload_json, "");
       yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id = 'damaged'`;
       yield* sql`DELETE FROM orchestration_events WHERE event_id = 'event:damaged'`;
       assert.deepEqual(yield* runMigrations({ toMigrationInclusive: 64 }), []);
+
       const rows = yield* sql<{ readonly thread_id: string; readonly payload_json: string }>`
         SELECT thread_id, payload_json FROM orchestration_v2_projection_threads
       `;
+
       const migrated = new Map(rows.map((row) => [row.thread_id, decodeThread(row.payload_json)]));
       assert.deepEqual(migrated.get("github")?.pullRequests, [
         { ...currentLink, number: 42, url: linked.url, source: "manual" },
@@ -173,20 +184,25 @@ layer("064_CanonicalizeThreadPullRequestLinks", (it) => {
       assert.isTrue(
         [...migrated.values()].every((value) => DateTime.formatIso(value.updatedAt) === updatedAt),
       );
+
       const events = yield* sql<{ readonly stream_id: string; readonly payload_json: string }>`
         SELECT stream_id, payload_json FROM orchestration_events WHERE application_event_version = 2
       `;
+
       assert.deepEqual(
         new Map(events.map((event) => [event.stream_id, decodeThread(event.payload_json)])),
         migrated,
       );
+
       const [v1] = yield* sql<{ readonly payload_json: string }>`
         SELECT payload_json FROM orchestration_events WHERE event_id = 'event:v1'
       `;
+
       assert.equal(v1?.payload_json, v1Payload);
 
       const maintenance = yield* ProjectionReplay.ProjectionReplay;
       assert.isTrue((yield* maintenance.rebuild).valid);
+
       for (const [host, repository, id] of [
         ["github.com", "acme/web", "github"],
         ["forge.example:3000", "acme/web", "forgejo"],

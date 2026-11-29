@@ -46,6 +46,7 @@ describe("ThemeImportDialog", () => {
   it("searches Open VSX under StrictMode", async () => {
     searchOpenVsxThemes.mockReset();
     searchOpenVsxThemes.mockResolvedValue([extension]);
+
     await using _screen = await render(
       <StrictMode>
         <ThemeImportDialog
@@ -72,6 +73,7 @@ describe("ThemeImportDialog", () => {
     new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(
       count,
     );
+
   it.each([
     ["en", 1, "acme · 1 download"],
     ["ru", 475_001, `acme · Скачиваний: ${compact(475_001)}`],
@@ -79,12 +81,14 @@ describe("ThemeImportDialog", () => {
     searchOpenVsxThemes.mockReset();
     searchOpenVsxThemes.mockResolvedValue([{ ...extension, downloadCount }]);
     const translations = await getTranslationsSnapshot(locale);
+
     using _locale = {
       [Symbol.dispose]() {
         // GTProvider leaves its locale in a cookie; this sets it back to English.
         initializeI18n(() => {});
       },
     };
+
     await using _screen = await render(
       <GTProvider locale={locale} translations={translations}>
         <ThemeImportDialog
@@ -105,6 +109,7 @@ describe("ThemeImportDialog", () => {
     searchOpenVsxThemes.mockReset();
     searchOpenVsxThemes.mockResolvedValue([]);
     const onOpenChange = vi.fn();
+
     await using _screen = await render(
       <ThemeImportDialog
         open
@@ -113,6 +118,7 @@ describe("ThemeImportDialog", () => {
         onImportedMany={() => {}}
       />,
     );
+
     const search = page.getByRole("searchbox", { name: "Search Open VSX themes" });
     await expect.element(search).toHaveAttribute("type", "text");
     await userEvent.fill(search, "nord");
@@ -133,13 +139,10 @@ describe("ThemeImportDialog", () => {
   });
 });
 
-const theme = (name: string, accent = "#3b82f6", css?: string) => ({
-  version: THEME_FILE_VERSION,
-  name,
-  appearance: "dark",
-  colors: { accent },
-  ...(css ? { css } : {}),
-});
+const theme = (name: string, accent = "#3b82f6", css?: string) =>
+  css
+    ? { version: THEME_FILE_VERSION, name, appearance: "dark", colors: { accent }, css }
+    : { version: THEME_FILE_VERSION, name, appearance: "dark", colors: { accent } };
 
 const themeFile = (name: string, accent?: string, css?: string) =>
   new File([JSON.stringify(theme(name, accent, css))], `${name}.json`, {
@@ -157,8 +160,10 @@ it.each(["Update existing", "Keep both"])(
         invalidateCustomThemes();
       },
     };
+
     installCustomTheme(parseThemeFile(theme("Dusk")));
     const onOpenChange = vi.fn();
+
     await using _screen = await render(
       <ThemeImportDialog
         open
@@ -167,6 +172,7 @@ it.each(["Update existing", "Keep both"])(
         onImportedMany={() => {}}
       />,
     );
+
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
     await userEvent.upload(input, [
       themeFile("Dawn"),
@@ -193,6 +199,7 @@ function isolateThemes() {
   const previous = localStorage.getItem(CUSTOM_THEMES_STORAGE_KEY);
   localStorage.removeItem(CUSTOM_THEMES_STORAGE_KEY);
   invalidateCustomThemes();
+
   return {
     [Symbol.dispose]() {
       if (previous === null) localStorage.removeItem(CUSTOM_THEMES_STORAGE_KEY);
@@ -207,6 +214,7 @@ it("keeps a numbered copy when the theme name expands in its ID", async () => {
   const name = "İstanbul İncisi İzmir İskenderun İnegöl İpsala";
   const original = installCustomTheme(parseThemeFile(theme(name)));
   const updated = theme(name, "#f97316");
+
   await using _screen = await render(
     <ThemeImportDialog
       open
@@ -258,6 +266,7 @@ it.each([
     using _themes = isolateThemes();
     const original = installCustomTheme(parseThemeFile(installed));
     const json = JSON.stringify(imported);
+
     await using _screen = await render(
       <ThemeImportDialog
         open
@@ -266,6 +275,7 @@ it.each([
         onImportedMany={() => {}}
       />,
     );
+
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
     await userEvent.upload(input, new File([json], fileName, { type: "application/json" }));
     await expect.element(page.getByRole("textbox", { name: "Theme JSON" })).toHaveValue(json);
@@ -279,6 +289,7 @@ it.each([
 
 it("sizes an oversized theme file just under 1 MB as 1.00 MB", async () => {
   using _themes = isolateThemes();
+
   await using _screen = await render(
     <ThemeImportDialog
       open
@@ -287,6 +298,7 @@ it("sizes an oversized theme file just under 1 MB as 1.00 MB", async () => {
       onImportedMany={() => {}}
     />,
   );
+
   const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
   await userEvent.upload(
     input,
@@ -305,6 +317,7 @@ it("names an oversized file in a batch import in the UI language", async () => {
   const translations = await getTranslationsSnapshot("de");
   // Mirrors the runtime: `m()` reads the active locale once its catalog is loaded.
   setActiveLocale("de");
+
   using _locale = {
     [Symbol.dispose]() {
       setActiveLocale("en");
@@ -312,6 +325,7 @@ it("names an oversized file in a batch import in the UI language", async () => {
       initializeI18n(() => {});
     },
   };
+
   await using _screen = await render(
     <GTProvider locale="de" translations={translations}>
       <ThemeImportDialog
@@ -322,6 +336,7 @@ it("names an oversized file in a batch import in the UI language", async () => {
       />
     </GTProvider>,
   );
+
   const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
   await userEvent.upload(input, [
     themeFile("Dawn"),
@@ -339,6 +354,7 @@ it.each(["failed read", "batch install"])(
   "keeps the oversized replacement warning after a superseded %s",
   async (earlierImport) => {
     using _themes = isolateThemes();
+
     await using _screen = await render(
       <ThemeImportDialog
         open
@@ -347,16 +363,21 @@ it.each(["failed read", "batch install"])(
         onImportedMany={() => {}}
       />,
     );
+
     const earlierRead = Promise.withResolvers<string>();
     const readStarted = Promise.withResolvers<void>();
+
     const earlierFile = Object.assign(themeFile("Dusk"), {
       text() {
         readStarted.resolve();
+
         return earlierRead.promise;
       },
     });
+
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
     const files = new DataTransfer();
+
     if (earlierImport === "batch install") files.items.add(themeFile("Dawn"));
     files.items.add(earlierFile);
     await act(async () => {
@@ -378,6 +399,7 @@ it.each(["failed read", "batch install"])(
       } else {
         earlierRead.reject(new Error("Could not read Dusk"));
       }
+
       await earlierRead.promise.catch(() => {});
     });
 
@@ -401,6 +423,7 @@ function themeJsonc(name: string, background: string) {
 describe("ThemeImportDialog JSONC imports", () => {
   it.each(["paste", "file"])("imports a VS Code JSONC theme from %s", async (source) => {
     using _themes = isolateThemes();
+
     await using _screen = await render(
       <ThemeImportDialog
         open
@@ -409,7 +432,9 @@ describe("ThemeImportDialog JSONC imports", () => {
         onImportedMany={() => {}}
       />,
     );
+
     const json = themeJsonc("JSONC Night", "#002b36");
+
     if (source === "paste") {
       await page.getByRole("textbox", { name: "Theme JSON" }).fill(json);
     } else {
@@ -417,6 +442,7 @@ describe("ThemeImportDialog JSONC imports", () => {
       await userEvent.upload(input, new File([json], "night.json", { type: "application/json" }));
       await expect.element(page.getByRole("textbox", { name: "Theme JSON" })).toHaveValue(json);
     }
+
     await page.getByRole("button", { name: "Add theme", exact: true }).click();
 
     expect(getCustomThemes().map((theme) => theme.label)).toEqual(["JSONC Night"]);
@@ -425,6 +451,7 @@ describe("ThemeImportDialog JSONC imports", () => {
 
   it("imports each VS Code JSONC theme in a file batch", async () => {
     using _themes = isolateThemes();
+
     await using _screen = await render(
       <ThemeImportDialog
         open
@@ -433,6 +460,7 @@ describe("ThemeImportDialog JSONC imports", () => {
         onImportedMany={() => {}}
       />,
     );
+
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
     await userEvent.upload(input, [
       new File([themeJsonc("JSONC Night", "#002b36")], "night.json", {
@@ -460,6 +488,7 @@ it("does not install a pending community theme after leaving Appearance", async 
   const download = Promise.withResolvers<ReturnType<typeof parseThemeFile>[]>();
   vi.mocked(importOpenVsxThemeExtension).mockReset();
   vi.mocked(importOpenVsxThemeExtension).mockReturnValue(download.promise);
+
   await using screen = await render(
     <ThemeImportDialog
       open
@@ -468,6 +497,7 @@ it("does not install a pending community theme after leaving Appearance", async 
       onImportedMany={() => {}}
     />,
   );
+
   await userEvent.fill(page.getByLabelText("Search Open VSX themes"), "night");
   await page.getByRole("button", { name: "Install Nightfall" }).click();
   await screen.unmount();

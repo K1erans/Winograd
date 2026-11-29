@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The SDK must load from disk beside its Webpack chunks.
 import * as NodeModule from "node:module";
+import { Predicate } from "effect";
 
 // createRequire preserves adjacent Webpack chunks and native modules in bundled/SEA builds.
 const requireCursorSdk = NodeModule.createRequire(import.meta.url);
@@ -9,20 +10,26 @@ let sqlite: typeof import("@cursor/sdk/sqlite") | undefined;
 export function loadCursorSdk(): typeof import("@cursor/sdk") {
   if (sdk !== undefined) return sdk;
   const start = performance.now();
+  // SAFETY: "@cursor/sdk" CJS exports match the package type declarations.
   sdk = requireCursorSdk("@cursor/sdk") as typeof import("@cursor/sdk");
+
   if (process.env.T3CODE_STARTUP_PROFILE_DIR) {
     performance.measure("provider.cursor.importSdk", { start });
   }
+
   return sdk;
 }
 
 export function loadCursorSqlite(): typeof import("@cursor/sdk/sqlite") {
   if (sqlite !== undefined) return sqlite;
   const start = performance.now();
+  // SAFETY: "@cursor/sdk/sqlite" CJS exports match the package type declarations.
   sqlite = requireCursorSdk("@cursor/sdk/sqlite") as typeof import("@cursor/sdk/sqlite");
+
   if (process.env.T3CODE_STARTUP_PROFILE_DIR) {
     performance.measure("provider.cursor.importSqliteStore", { start });
   }
+
   return sqlite;
 }
 
@@ -32,12 +39,14 @@ const CURSOR_SDK_ERROR_KIND = Symbol.for("@t3tools/provider-cursor/sdkErrorKind"
 
 export function tagCursorSdkError(error: Error, kind: CursorSdkErrorKind): Error {
   Reflect.set(error, CURSOR_SDK_ERROR_KIND, kind);
+
   return error;
 }
 
-export function getCursorSdkErrorKind(cause: unknown): CursorSdkErrorKind | undefined {
-  if (typeof cause !== "object" || cause === null) return undefined;
-  const tagged = Reflect.get(cause, CURSOR_SDK_ERROR_KIND);
+function readTaggedCursorSdkErrorKind(cause: unknown): CursorSdkErrorKind | undefined {
+  if (!Predicate.isObjectOrArray(cause)) return undefined;
+  const tagged: unknown = Object.getOwnPropertyDescriptor(cause, CURSOR_SDK_ERROR_KIND)?.value;
+
   if (
     tagged === "AuthenticationError" ||
     tagged === "ConfigurationError" ||
@@ -45,9 +54,23 @@ export function getCursorSdkErrorKind(cause: unknown): CursorSdkErrorKind | unde
   ) {
     return tagged;
   }
+
+  return undefined;
+}
+
+export function getCursorSdkErrorKind(cause: unknown): CursorSdkErrorKind | undefined {
+  const tagged = readTaggedCursorSdkErrorKind(cause);
+
+  if (tagged !== undefined) {
+    return tagged;
+  }
+
   if (isCursorSdkError(cause, "AuthenticationError")) return "AuthenticationError";
+
   if (isCursorSdkError(cause, "ConfigurationError")) return "ConfigurationError";
+
   if (isCursorSdkError(cause, "CursorSdkError")) return "CursorSdkError";
+
   return undefined;
 }
 
@@ -56,15 +79,15 @@ export function isCursorSdkError<K extends CursorSdkErrorKind>(
   cause: unknown,
   kind: K,
 ): cause is InstanceType<(typeof import("@cursor/sdk"))[K]> {
-  if (typeof cause === "object" && cause !== null) {
-    const tagged = Reflect.get(cause, CURSOR_SDK_ERROR_KIND);
-    if (
-      tagged === kind ||
-      (kind === "CursorSdkError" &&
-        (tagged === "AuthenticationError" || tagged === "ConfigurationError"))
-    ) {
-      return true;
-    }
+  const tagged = readTaggedCursorSdkErrorKind(cause);
+
+  if (
+    tagged === kind ||
+    (kind === "CursorSdkError" &&
+      (tagged === "AuthenticationError" || tagged === "ConfigurationError"))
+  ) {
+    return true;
   }
+
   return sdk !== undefined && cause instanceof sdk[kind];
 }

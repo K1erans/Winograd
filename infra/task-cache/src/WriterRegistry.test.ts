@@ -26,9 +26,11 @@ it.effect("loads the private writer registry as deployment configuration", () =>
       `${home}/.config/t3-task-cache/readers.json`,
       '{"ci-reader":"digest"}',
     );
+
     const keys = yield* readKeys.pipe(
       Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ HOME: home }))),
     );
+
     expect(JSON.parse(Redacted.value(keys))).toEqual({ maria: "digest" });
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -42,6 +44,7 @@ it.effect("uses explicit deployment credentials without requiring a local regist
         ),
       ),
     );
+
     expect(JSON.parse(Redacted.value(keys))).toEqual({ theo: "digest" });
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -50,10 +53,12 @@ it.effect("fails instead of deploying an empty registry when credentials are mis
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped();
+
     const result = yield* readKeys.pipe(
       Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ HOME: home }))),
       Effect.exit,
     );
+
     expect(Exit.isFailure(result)).toBe(true);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -69,6 +74,7 @@ it.live("rejects reserved writer names without modifying credential stores", () 
     const credentials = '{"https://cache.example":{"name":"maria","token":"secret"}}';
     yield* fs.writeFileString(`${state}/writers.json`, writers);
     yield* fs.writeFileString(`${state}/credentials.json`, credentials);
+
     for (const name of ["writers", "credentials", "readers", "ci-reader"]) {
       const code = yield* spawner.exitCode(
         ChildProcess.make(
@@ -82,6 +88,7 @@ it.live("rejects reserved writer names without modifying credential stores", () 
           },
         ),
       );
+
       expect(code).not.toBe(0);
       expect(yield* fs.readFileString(`${state}/writers.json`)).toBe(writers);
       expect(yield* fs.readFileString(`${state}/credentials.json`)).toBe(credentials);
@@ -94,6 +101,7 @@ it.effect("writes credentials for the supplied deployed worker endpoint", () =>
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped();
     const endpoint = "https://preview-cache.example/projects/t3code";
+
     const file = yield* WriterRegistry.WriterRegistry.pipe(
       Effect.flatMap((registry) => registry.update("maria", false, endpoint, true)),
       Effect.provide(
@@ -102,7 +110,9 @@ it.effect("writes credentials for the supplied deployed worker endpoint", () =>
         ),
       ),
     );
+
     expect(file).toBe(`${home}/.config/t3-task-cache/maria.json`);
+
     if (!file) return yield* Effect.die("Expected a credential file");
     const credential = JSON.parse(yield* fs.readFileString(file));
     expect(credential.endpoint).toBe(endpoint);
@@ -117,6 +127,7 @@ it.effect("refuses a concurrent registry update without changing committed crede
     const state = `${home}/.config/t3-task-cache`;
     yield* fs.makeDirectory(`${state}/writers.lock`, { recursive: true });
     yield* fs.writeFileString(`${state}/writers.json`, '{"maria":"digest"}');
+
     const result = yield* WriterRegistry.WriterRegistry.pipe(
       Effect.flatMap((registry) => registry.update("theo", false, "https://cache.example")),
       Effect.provide(
@@ -126,6 +137,7 @@ it.effect("refuses a concurrent registry update without changing committed crede
       ),
       Effect.exit,
     );
+
     expect(Exit.isFailure(result)).toBe(true);
     expect(yield* fs.readFileString(`${state}/writers.json`)).toBe('{"maria":"digest"}');
     expect(yield* fs.exists(`${state}/theo.json`)).toBe(false);
@@ -140,6 +152,7 @@ it.effect("keeps the committed registry intact if a replacement write fails", ()
     yield* fs.makeDirectory(state, { recursive: true });
     const original = '{"maria":"digest"}';
     yield* fs.writeFileString(`${state}/writers.json`, original);
+
     const result = yield* WriterRegistry.WriterRegistry.pipe(
       Effect.flatMap((registry) => registry.update("theo", false, "https://cache.example")),
       Effect.provide(
@@ -158,6 +171,7 @@ it.effect("keeps the committed registry intact if a replacement write fails", ()
       ),
       Effect.exit,
     );
+
     expect(Exit.isFailure(result)).toBe(true);
     expect(yield* fs.readFileString(`${state}/writers.json`)).toBe(original);
     expect(yield* fs.exists(`${state}/writers.lock`)).toBe(false);
@@ -168,11 +182,15 @@ it.effect("preserves filesystem errors when acquiring the registry lock", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped();
+
+    const permissionDeniedTag: PlatformError.SystemErrorTag = "PermissionDenied";
+
     const denied = PlatformError.systemError({
-      _tag: "PermissionDenied",
+      _tag: permissionDeniedTag,
       module: "FileSystem",
       method: "makeDirectory",
     });
+
     const error = yield* WriterRegistry.WriterRegistry.pipe(
       Effect.flatMap((registry) => registry.update("theo", false, "https://cache.example")),
       Effect.provide(
@@ -191,6 +209,7 @@ it.effect("preserves filesystem errors when acquiring the registry lock", () =>
       ),
       Effect.flip,
     );
+
     expect(error).toBe(denied);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -199,6 +218,7 @@ it.effect("refuses to initialize a missing writer registry implicitly", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped();
+
     const result = yield* WriterRegistry.WriterRegistry.pipe(
       Effect.flatMap((registry) => registry.update("theo", false, "https://cache.example")),
       Effect.provide(
@@ -208,6 +228,7 @@ it.effect("refuses to initialize a missing writer registry implicitly", () =>
       ),
       Effect.exit,
     );
+
     expect(Exit.isFailure(result)).toBe(true);
     expect(yield* fs.exists(`${home}/.config/t3-task-cache/writers.json`)).toBe(false);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
@@ -221,11 +242,15 @@ it.effect("keeps existing authorization if credential publication fails", () =>
     yield* fs.makeDirectory(state, { recursive: true });
     const original = '{"maria":"old-digest"}';
     yield* fs.writeFileString(`${state}/writers.json`, original);
+
+    const permissionDeniedTag: PlatformError.SystemErrorTag = "PermissionDenied";
+
     const error = PlatformError.systemError({
-      _tag: "PermissionDenied",
+      _tag: permissionDeniedTag,
       module: "FileSystem",
       method: "rename",
     });
+
     const result = yield* WriterRegistry.WriterRegistry.pipe(
       Effect.flatMap((registry) => registry.update("maria", false, "https://cache.example")),
       Effect.provide(
@@ -242,6 +267,7 @@ it.effect("keeps existing authorization if credential publication fails", () =>
       ),
       Effect.exit,
     );
+
     expect(Exit.isFailure(result)).toBe(true);
     expect(yield* fs.readFileString(`${state}/writers.json`)).toBe(original);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),

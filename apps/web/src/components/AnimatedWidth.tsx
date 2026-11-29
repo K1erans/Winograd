@@ -16,9 +16,12 @@ export function AnimatedWidth({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the content element's width before paint to animate width
   useLayoutEffect(() => {
     const element = contentRef.current;
+
     if (!element) return;
+
     return observeResize(element, (entries) => {
       const nextWidth = Math.ceil(entries.at(-1)?.contentRect.width ?? 0);
+
       if (nextWidth > 0) setWidth(nextWidth);
     });
   }, []);

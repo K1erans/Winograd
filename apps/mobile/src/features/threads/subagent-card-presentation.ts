@@ -13,12 +13,17 @@ export function subagentCardElapsed(
   const starts = agents.flatMap((agent) =>
     agent.startedAt ? [DateTime.toEpochMillis(agent.startedAt)] : [],
   );
+
   if (starts.length === 0) return null;
   const live = agents.some((agent) => isActiveSubagentStatus(agent.status));
+
   if (!live && agents.some((agent) => agent.completedAt === null)) return null;
+
   const ends = agents.flatMap((agent) =>
     agent.completedAt ? [DateTime.toEpochMillis(agent.completedAt)] : [],
   );
+
   const duration = (live ? nowMs : Math.max(...ends)) - Math.min(...starts);
+
   return duration > 0 ? formatDuration(duration, resolve) : null;
 }

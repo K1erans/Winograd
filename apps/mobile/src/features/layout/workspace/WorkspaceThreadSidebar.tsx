@@ -13,6 +13,7 @@ import { openSettings } from "../../settings/settings-navigation";
 import { ThreadNavigationSidebar } from "../../threads/ThreadNavigationSidebar";
 import { useOpenThreadPullRequests } from "../../threads/use-open-thread-pull-requests";
 import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
+import { Predicate } from "effect";
 
 type Route = { readonly name: string; readonly params?: object };
 
@@ -20,15 +21,17 @@ function selectedThreadKey(state: { readonly index: number; readonly routes: rea
   const params = state.routes
     .slice(0, state.index + 1)
     .findLast((route) => route.name.startsWith("Thread"))?.params;
+
   if (
     !params ||
     !("environmentId" in params) ||
     !("threadId" in params) ||
-    typeof params.environmentId !== "string" ||
-    typeof params.threadId !== "string"
+    !Predicate.isString(params.environmentId) ||
+    !Predicate.isString(params.threadId)
   ) {
     return null;
   }
+
   try {
     return scopedThreadKey(
       EnvironmentId.make(params.environmentId),
@@ -42,15 +45,20 @@ function selectedThreadKey(state: { readonly index: number; readonly routes: rea
 /** The thread list in the workspace's sidebar column. */
 export function WorkspaceThreadSidebar() {
   const navigation = useNavigation();
+
   const { layout, setPrimarySidebarSearchQuery, revealPrimarySidebar, openWorkspaceTab } =
     useAdaptiveWorkspaceLayout();
+
   const { panes, primarySidebarSearchQuery } = useWorkspacePaneState();
   const selectDetail = useSelectWorkspaceDetail();
   const openThreadPullRequests = useOpenThreadPullRequests();
   const selectedThread = useNavigationState(selectedThreadKey);
+
   const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) =>
     selectDetail({ name: "Thread", params });
+
   const { openPendingTask } = usePendingTaskListActions(selectThreadRoute);
+
   return (
     <ThreadNavigationSidebar
       width={layout.listPaneWidth ?? 0}

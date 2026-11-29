@@ -56,11 +56,13 @@ it.effect.each([
     const checkpointId = CheckpointId.make("restore-checkpoint");
     const scopeId = CheckpointScopeId.make("restore-scope");
     const calls: string[] = [];
+
     const providerThread = {
       id: providerThreadId,
       providerSessionId,
       providerInstanceId: instanceId,
     };
+
     const otherThread = {
       id: otherId,
       projectId,
@@ -73,7 +75,9 @@ it.effect.each([
             ? nested
             : sibling,
     };
-    const projection = {
+
+    // SAFETY: a fake rollback context with only the fields the restore check reads.
+    const projection: ProjectionCheckpointRollbackContext = {
       thread: {
         id: threadId,
         projectId,
@@ -92,11 +96,13 @@ it.effect.each([
       checkpoint: { id: checkpointId, scopeId, status: "ready", appRunOrdinal: null },
       scope: { id: scopeId, cwd },
       runsToRollback: [{ id: "later-run", ordinal: 1, status: "completed", rootNodeId: null }],
-    } as unknown as ProjectionCheckpointRollbackContext;
+    } as never;
+
     const layerTest = CheckpointRollbackService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           NodeServices.layer,
+          // SAFETY: rollback reads only worktreesDir from the server config.
           Layer.mock(ServerConfig.ServerConfig)({ worktreesDir: "/synthetic-worktrees" } as never),
           ServerSettings.layerTest(),
           ThreadCommandExecutor.layer,
@@ -104,6 +110,7 @@ it.effect.each([
           layerNoTaskFolders,
           Layer.mock(GitWorkflowService.GitWorkflowService)({}),
           Layer.mock(ProjectStore.ProjectStoreV2)({
+            // SAFETY: rollback reads only the project's workspaceRoot, which this fake supplies.
             get: () => Effect.succeedSome({ workspaceRoot: parent } as never),
           }),
           Layer.mock(ProjectionStoreV2)({
@@ -113,6 +120,7 @@ it.effect.each([
               Effect.succeed({
                 schemaVersion: 1,
                 snapshotSequence: 0,
+                // SAFETY: the restore check reads only each thread's id, workspace and lineage.
                 threads: [otherThread] as never,
                 archivedThreads: [],
               }),
@@ -124,9 +132,11 @@ it.effect.each([
               }),
             getThreadProviderContext: () =>
               Effect.succeed({
+                // SAFETY: the restore check reads only the thread's id and workspace.
                 thread: otherThread as never,
                 providerThreads: [],
                 providerSessions:
+                  // SAFETY: the restore check reads only each session's ownership fields.
                   owner === "provider" || owner === "shared-provider"
                     ? ([
                         {
@@ -154,27 +164,34 @@ it.effect.each([
           Layer.mock(EventSinkV2)({ write: () => Effect.succeed([]) }),
           Layer.mock(ProviderSessionManagerV2)({
             open: () =>
+              // SAFETY: rollback calls only rollbackThread on the opened session.
               Effect.succeed({
                 rollbackThread: () =>
                   Effect.sync(() => {
                     calls.push("provider");
+
                     return { providerThread };
                   }),
               } as never),
           }),
+          // SAFETY: this rollback never reads a field of the resolved policy.
           Layer.mock(RuntimePolicyV2)({ resolve: () => Effect.succeed({} as never) }),
         ),
       ),
     );
+
     const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
       Effect.provide(layerTest),
     );
+
     const restoreFiles = owner !== "conversation";
     const rejected = !["sibling", "shared-provider", "conversation"].includes(owner);
+
     if (rejected) {
       const error = yield* service
         .execute({ threadId, providerThreadId, checkpointId, scopeId, restoreFiles })
         .pipe(Effect.flip);
+
       assert.equal(error.reason, "shared-workspace");
       assert.deepEqual(calls, []);
       assert.equal(yield* fs.readFileString(otherFile), "other thread's uncommitted work");
@@ -192,6 +209,7 @@ it.effect("lets rollback recreate a worktree storage cleanup removed", () =>
     const path = yield* Path.Path;
     const parent = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-removed-" });
     const worktreePath = path.join(parent, "worktree");
+
     const isolated = yield* isCheckpointRestoreIsolated(
       { id: ThreadId.make("restore-removed"), worktreePath },
       { cwd: worktreePath },
@@ -199,12 +217,15 @@ it.effect("lets rollback recreate a worktree storage cleanup removed", () =>
       {
         fileSystem,
         path,
+        // SAFETY: the restore check calls only the projection methods this fake defines.
         projections: {
           getShellSnapshot: () => Effect.succeed({ threads: [], archivedThreads: [] }),
         } as never,
+        // SAFETY: the restore check never reads the project store on this path.
         projects: {} as never,
       },
     );
+
     assert.isTrue(isolated);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
@@ -213,9 +234,11 @@ it.effect("counts a task folder's repository worktrees as part of what a restore
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+
     const parent = yield* fileSystem.realPath(
       yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-task-folder-" }),
     );
+
     // The worktrees directory is reached through a symlink; the other thread holds the real path.
     const real = path.join(parent, "real", "task");
     const named = path.join(parent, "linked", "task");
@@ -223,6 +246,7 @@ it.effect("counts a task folder's repository worktrees as part of what a restore
     yield* fileSystem.makeDirectory(path.join(real, "web"));
     yield* fileSystem.symlink(path.join(parent, "real"), path.join(parent, "linked"));
     const worktreePath = path.join(named, "shop");
+
     const other = {
       id: ThreadId.make("restore-task-folder-other"),
       projectId: ProjectId.make("restore-project"),
@@ -231,6 +255,7 @@ it.effect("counts a task folder's repository worktrees as part of what a restore
       activeRunId: null,
       lineage: {},
     };
+
     const isolated = (repositories: ReadonlyArray<string>) =>
       isCheckpointRestoreIsolated(
         { id: ThreadId.make("restore-task-folder"), worktreePath },
@@ -245,11 +270,13 @@ it.effect("counts a task folder's repository worktrees as part of what a restore
         {
           fileSystem,
           path,
+          // SAFETY: the restore check calls only the projection methods this fake defines.
           projections: {
             getShellSnapshot: () => Effect.succeed({ threads: [other], archivedThreads: [] }),
             getCheckpointContext: () => Effect.succeed({ checkpointScopes: [] }),
             getThreadProviderContext: () => Effect.succeed({ providerSessions: [] }),
           } as never,
+          // SAFETY: the restore check never reads the project store on this path.
           projects: {} as never,
         },
       );
@@ -269,10 +296,13 @@ it.effect.each([
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const worktreePath = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-v2-restore-side-chat-",
       });
+
       const parentId = ThreadId.make("restore-side-chat-parent");
+
       const sideChat = {
         id: ThreadId.make("restore-side-chat"),
         projectId: ProjectId.make("restore-project"),
@@ -286,6 +316,7 @@ it.effect.each([
           sideChat: true,
         },
       };
+
       const result = yield* isCheckpointRestoreIsolated(
         { id: parentId, worktreePath },
         { cwd: worktreePath },
@@ -293,6 +324,7 @@ it.effect.each([
         {
           fileSystem,
           path,
+          // SAFETY: the restore check calls only the projection methods this fake defines.
           projections: {
             getShellSnapshot: () => Effect.succeed({ threads: [sideChat], archivedThreads: [] }),
             getThreadRecords: () =>
@@ -302,9 +334,11 @@ it.effect.each([
             getCheckpointContext: () => Effect.succeed({ checkpointScopes: [] }),
             getThreadProviderContext: () => Effect.succeed({ providerSessions: [] }),
           } as never,
+          // SAFETY: the restore check never reads the project store on this path.
           projects: {} as never,
         },
       );
+
       assert.equal(result, isolated);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
@@ -335,6 +369,7 @@ it.effect.each([
     const parentId = ThreadId.make("restore-parent");
     const childId = ThreadId.make("restore-child");
     const ancestorId = ThreadId.make("restore-ancestor");
+
     const child = {
       id: childId,
       projectId: ProjectId.make("restore-project"),
@@ -368,6 +403,7 @@ it.effect.each([
         rootThreadId: parentId,
       },
     };
+
     const ancestor = {
       ...child,
       id: ancestorId,
@@ -378,6 +414,7 @@ it.effect.each([
         parentThreadId: name === "cyclic ancestry" ? childId : parentId,
       },
     };
+
     const children =
       name === "completed grandchild" ||
       name === "native child grandchild with root background task" ||
@@ -385,6 +422,7 @@ it.effect.each([
       name === "cyclic ancestry"
         ? [child, ancestor]
         : [child];
+
     const projections = {
       getShellSnapshot: () =>
         Effect.succeed({
@@ -398,7 +436,7 @@ it.effect.each([
         }),
       getThreadProviderContext: () => Effect.succeed({ providerSessions: [] }),
       getThreadRecords: (
-        _threadId: unknown,
+        _threadId: ThreadId,
         _fields: readonly string[],
         filter: { subagentIds?: string[]; turnItemStatuses?: string[] } = {},
       ) =>
@@ -445,12 +483,15 @@ it.effect.each([
                 ],
         }),
     };
+
     const result = yield* isCheckpointRestoreIsolated(
       { id: parentId, worktreePath },
       { cwd: worktreePath },
       null,
+      // SAFETY: the projection fake defines every method the restore check calls, and it never reads projects.
       { fileSystem, path, projections: projections as never, projects: {} as never },
     );
+
     assert.equal(result, isolated);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

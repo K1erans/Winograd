@@ -82,6 +82,7 @@ import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
 import { withSpanAttributes } from "../observability.ts";
 import { isRelayHookPath, redactRelayHookUrl } from "../hooks/HookForwarder.ts";
 import * as RelayDb from "../db.ts";
+import { Predicate } from "effect";
 
 // Delegated IDs exceed the router's default 100-character limit; match the environment server.
 export const RELAY_HTTP_ROUTER_CONFIG = {
@@ -100,10 +101,12 @@ const appendRelayCredentialResponseHeaders = HttpEffect.appendPreResponseHandler
 
 // T3 Code hosts never retry sooner than Retry-After, so during a Cloudflare
 // rate limit they wait out the pause instead of retrying into it.
-const appendCloudflareRetryAfter = (error: unknown) => {
+const appendCloudflareRetryAfter = <E>(error: E) => {
   const retryAfterMillis = ManagedEndpointProvider.cloudflareRetryAfterMillis(error);
+
   if (retryAfterMillis === undefined) return Effect.void;
   const seconds = String(Math.max(1, Math.ceil(retryAfterMillis / 1000)));
+
   return HttpEffect.appendPreResponseHandler((_request, response) =>
     Effect.succeed(HttpServerResponse.setHeader(response, "retry-after", seconds)),
   );
@@ -119,13 +122,17 @@ const appendRelayDpopChallengeHeader = HttpEffect.appendPreResponseHandler((_req
 
 const appendRelayTraceContextResponseHeader = Effect.gen(function* () {
   const span = yield* Effect.currentParentSpan;
-  if (span._tag !== "Span") {
+
+  if (!Predicate.isTagged(span, "Span")) {
     return;
   }
+
   const traceparent = HttpTraceContext.toHeaders(span).traceparent;
+
   if (traceparent === undefined) {
     return;
   }
+
   yield* HttpEffect.appendPreResponseHandler((_request, response) =>
     Effect.succeed(HttpServerResponse.setHeader(response, "traceparent", traceparent)),
   );
@@ -147,9 +154,11 @@ export const layerCors = HttpRouter.middleware(
     >,
   ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
+
     if (isRelayHookPath(request.url)) {
       return yield* httpEffect;
     }
+
     return yield* relayCorsMiddleware(httpEffect);
   }),
   { global: true },
@@ -169,6 +178,7 @@ export const layerDocsRedirectRoute = HttpRouter.add(
 
 // Finish before the mobile client's 10 s timeout so request cancellation cannot discard unexported spans.
 const RELAY_REQUEST_DEADLINE_MS = 9_000;
+
 /** Allow body reading, upstream wait, and inbox hold; an API-sized deadline would drop held webhooks. */
 const RELAY_HOOK_REQUEST_DEADLINE_MS = 25_000;
 
@@ -195,6 +205,7 @@ const relayRequestDeadline = <E, R>(
           yield* Effect.annotateCurrentSpan({
             "relay.request.deadline_exceeded": true,
           });
+
           return HttpServerResponse.jsonUnsafe(
             { error: "relay_request_deadline_exceeded" },
             { status: 504 },
@@ -207,18 +218,35 @@ const relayRequestDeadline = <E, R>(
 
 const SENDER_TRACE_HEADER = /^(traceparent|tracestate|b3|x-b3-.*)$/i;
 
+const CloudflareRequestEdgeSchema = Schema.Struct({
+  cf: Schema.Struct({
+    colo: Schema.optional(Schema.String),
+    country: Schema.optional(Schema.String),
+    continent: Schema.optional(Schema.String),
+  }),
+});
+
+const decodeCloudflareRequestEdge = Schema.decodeUnknownOption(CloudflareRequestEdgeSchema);
+
 // Where the request entered Cloudflare's network. The Worker runs near its
 // database, not at this edge, so these are the only way to split relay
 // latency by where users are.
 const annotateRelayEdgeLocation = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
-  const cf: unknown = request.source instanceof Request ? Reflect.get(request.source, "cf") : null;
-  if (typeof cf !== "object" || cf === null) return;
+
+  const decoded =
+    request.source instanceof Request ? decodeCloudflareRequestEdge(request.source) : Option.none();
+
+  if (Option.isNone(decoded)) return;
+  const { cf } = decoded.value;
   const attributes: Record<string, string> = {};
-  for (const key of ["colo", "country", "continent"] as const) {
-    const value: unknown = Reflect.get(cf, key);
-    if (typeof value === "string" && value) attributes[`relay.edge.${key}`] = value;
-  }
+
+  if (cf.colo) attributes["relay.edge.colo"] = cf.colo;
+
+  if (cf.country) attributes["relay.edge.country"] = cf.country;
+
+  if (cf.continent) attributes["relay.edge.continent"] = cf.continent;
+
   yield* Effect.annotateCurrentSpan(attributes);
 });
 
@@ -232,20 +260,36 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
 ) {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const isHook = isRelayHookPath(request.url);
+
   // The span sees a copy of the request without the caller's address or user agent: the edge
   // location above is enough to tell where users are. Hook URLs carry a secret token, so their
   // copy is redacted too, and a webhook sender's trace context is dropped so it cannot pick the
   // trace our relay and environment spans land in. The route still receives the original.
-  const spanRequest = request.modify({
-    remoteAddress: Option.none(),
-    headers: Headers.removeMany(
-      request.headers,
-      Object.keys(request.headers).filter(
-        (name) => name.toLowerCase() === "user-agent" || (isHook && SENDER_TRACE_HEADER.test(name)),
-      ),
-    ),
-    ...(isHook ? { url: redactRelayHookUrl(request.url) } : {}),
-  });
+  const spanRequest = request.modify(
+    isHook
+      ? {
+          remoteAddress: Option.none(),
+          headers: Headers.removeMany(
+            request.headers,
+            Object.keys(request.headers).filter(
+              (name) =>
+                name.toLowerCase() === "user-agent" || (isHook && SENDER_TRACE_HEADER.test(name)),
+            ),
+          ),
+          url: redactRelayHookUrl(request.url),
+        }
+      : {
+          remoteAddress: Option.none(),
+          headers: Headers.removeMany(
+            request.headers,
+            Object.keys(request.headers).filter(
+              (name) =>
+                name.toLowerCase() === "user-agent" || (isHook && SENDER_TRACE_HEADER.test(name)),
+            ),
+          ),
+        },
+  );
+
   return yield* HttpMiddleware.tracer(
     annotateRelayEdgeLocation.pipe(
       Effect.andThen(appendRelayTraceContextResponseHeader),
@@ -300,6 +344,7 @@ export const withoutCapturedParentSpan = <A, E, R>(
     const context = fiber.context;
     // HttpApiBuilder captures its build context for route handlers; an event parent would outlive export.
     fiber.setContext(Context.omit(Tracer.ParentSpan)(context));
+
     return effect.pipe(Effect.ensuring(Effect.sync(() => fiber.setContext(context))));
   });
 
@@ -307,9 +352,11 @@ export const layerClientAuth = Layer.effect(
   RelayClientAuth,
   Effect.gen(function* () {
     const config = yield* RelayConfiguration.RelayConfiguration;
+
     return {
       clientBearer: Effect.fn("relay.auth.client.bearer")(function* (httpEffect, { credential }) {
         const token = readHttpAuthorizationCredential(credential);
+
         const verified = yield* verifyRelayClientBearerToken(config, token).pipe(
           Effect.tapError((error) =>
             Effect.annotateCurrentSpan(
@@ -319,12 +366,15 @@ export const layerClientAuth = Layer.effect(
           ),
           Effect.catch(() => relayAuthInvalidError("invalid_bearer")),
         );
+
         if (!verified.sub) {
           yield* Effect.annotateCurrentSpan({
             "relay.auth.clerk_verification_failure": "missing_subject",
           });
+
           return yield* relayAuthInvalidError("invalid_bearer");
         }
+
         yield* Effect.annotateCurrentSpan({
           "relay.auth.mode": verified.mode,
           "relay.auth.subject": verified.sub,
@@ -346,24 +396,29 @@ export const layerEnvironmentAuth = Layer.effect(
   RelayEnvironmentAuth,
   Effect.gen(function* () {
     const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
+
     return {
       environmentBearer: Effect.fn("relay.auth.environment.bearer")(function* (
         httpEffect,
         { credential },
       ) {
         const token = readHttpAuthorizationCredential(credential);
+
         const principal = yield* credentials.authenticate(token).pipe(
           Effect.catchTags({
             EnvironmentCredentialAuthenticatePersistenceError: () =>
               relayInternalErrorResponse("persistence_failed"),
           }),
         );
-        if (principal._tag === "None") {
+
+        if (Predicate.isTagged(principal, "None")) {
           return yield* relayAuthInvalidError("not_authorized");
         }
+
         yield* Effect.annotateCurrentSpan({
           "relay.auth.mode": "environment_credential",
         });
+
         return yield* httpEffect.pipe(
           withSpanAttributes({
             "relay.environment_id": principal.value.environmentId,
@@ -379,22 +434,28 @@ export const layerDpopClientAuth = Layer.effect(
   RelayDpopClientAuth,
   Effect.gen(function* () {
     const relayTokens = yield* RelayTokens.RelayTokens;
+
     return {
       relayDpop: Effect.fn("relay.auth.dpop_client")(function* (httpEffect, { credential }) {
         yield* appendRelayDpopChallengeHeader;
         const request = yield* HttpServerRequest.HttpServerRequest;
+
         if (!isDpopAuthorizationHeader(request.headers.authorization)) {
           return yield* relayAuthInvalidError("invalid_bearer");
         }
+
         const token = readHttpAuthorizationCredential(credential);
         const verified = yield* relayTokens.verifyDpopAccessToken({ token });
+
         if (!verified) {
           return yield* relayAuthInvalidError("invalid_bearer");
         }
+
         yield* Effect.annotateCurrentSpan({
           "relay.auth.mode": "dpop",
           "relay.auth.subject": verified.sub,
         });
+
         return yield* httpEffect.pipe(
           withSpanAttributes({ "user.id": verified.sub }),
           Effect.provideService(RelayClientPrincipal, {
@@ -424,11 +485,13 @@ export const layerMetadataApi = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const settings = yield* RelayConfiguration.RelayConfiguration;
     const issuer = normalizeRelayIssuer(settings.relayIssuer);
+
     const scopes = [
       RelayEnvironmentConnectScope,
       RelayEnvironmentStatusScope,
       RelayMobileRegistrationScope,
     ] as const;
+
     return handlers
       .handle("authorizationServer", () =>
         Effect.succeed({
@@ -457,11 +520,13 @@ export const layerHealthApi = HttpApiBuilder.group(
   "health",
   Effect.fnUntraced(function* (handlers) {
     const db = yield* RelayDb.RelayDb;
+
     return handlers.handle(
       "health",
       Effect.fn("relay.api.health")(
         function* () {
           yield* db.execute(drizzleSql`SELECT 1`);
+
           return { ok: true, service: "relay" as const };
         },
         Effect.catch(() => relayInternalErrorResponse("database_unavailable")),
@@ -479,18 +544,21 @@ const revokeEnvironmentLinkRecord = Effect.fn("relay.api.client.revokeEnvironmen
     const transactions = yield* RelayDb.RelayTransactions;
     const links = yield* EnvironmentLinks.EnvironmentLinks;
     const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
+
     return yield* transactions.withTransaction(
       Effect.gen(function* () {
         const revoked = yield* links.revokeForUser({
           userId: input.userId,
           environmentId: input.environmentId,
         });
+
         if (revoked) {
           yield* credentials.revokeForEnvironmentPublicKey({
             environmentId: input.environmentId,
             environmentPublicKey: input.environmentPublicKey,
           });
         }
+
         return revoked;
       }),
     );
@@ -506,14 +574,17 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
   }) {
     const links = yield* EnvironmentLinks.EnvironmentLinks;
     const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+
     const deprovisionTarget = yield* managedEndpointProvider.prepareDeprovision({
       userId: input.userId,
       environmentId: input.environmentId,
     });
+
     const link = yield* links.getForUser({
       userId: input.userId,
       environmentId: input.environmentId,
     });
+
     const unlinked =
       link === null
         ? false
@@ -522,6 +593,7 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
             environmentId: link.environmentId,
             environmentPublicKey: link.environmentPublicKey,
           });
+
     // Cleared before teardown, which can fail: a later link under another key shares this inbox.
     const endpointKey =
       deprovisionTarget && input.managedEndpointNamespace
@@ -530,6 +602,7 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
             deprovisionTarget.tunnelName,
           )
         : null;
+
     if (endpointKey !== null) {
       const inbox = yield* HookInbox.HookInbox;
       yield* inbox.clear({ endpointKey }).pipe(
@@ -541,17 +614,21 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
         ),
       );
     }
+
     // Deprovision after revocation commits; retry even if already revoked to finish failed Cloudflare cleanup.
     const forceDisconnect = input.forceDisconnect === true;
+
     const deprovisioned = yield* managedEndpointProvider.deprovision({
       userId: input.userId,
       environmentId: input.environmentId,
       target: deprovisionTarget,
       forceDisconnect,
     });
+
     if (!deprovisioned) {
       const key = { userId: input.userId, environmentId: input.environmentId };
       const retryTarget = yield* managedEndpointProvider.prepareDeprovision(key);
+
       if (retryTarget !== null && (yield* links.getForUser(key)) === null) {
         yield* managedEndpointProvider.deprovision({
           ...key,
@@ -560,6 +637,7 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
         });
       }
     }
+
     return unlinked;
   },
 );
@@ -582,6 +660,7 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
   "relay.api.server.verifyEnvironmentTunnelRecoveryProof",
 )(function* (input: EnvironmentTunnelRecoveryProofInput) {
   const config = yield* RelayConfiguration.RelayConfiguration;
+
   const verified = yield* verifyRelayJwt(RelayManagedEndpointRecoveryProofPayload, {
     publicKey: input.environmentPublicKey,
     token: input.proof,
@@ -598,6 +677,7 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
   ) {
     return yield* new HttpApiError.Unauthorized({});
   }
+
   if (input.action === "register") {
     if (
       verified.action !== "register" ||
@@ -607,8 +687,10 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
     ) {
       return yield* new HttpApiError.Unauthorized({});
     }
+
     return;
   }
+
   if (
     verified.action !== "recover" ||
     verified.origin.localHttpHost !== input.origin.localHttpHost ||
@@ -630,10 +712,12 @@ export const registerEnvironmentTunnelRecovery = Effect.fn(
   const links = yield* EnvironmentLinks.EnvironmentLinks;
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
   const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+
   const link = yield* links.getForUser({
     userId: input.userId,
     environmentId: input.environmentId,
   });
+
   if (
     link === null ||
     link.environmentPublicKey !== input.environmentPublicKey ||
@@ -641,6 +725,7 @@ export const registerEnvironmentTunnelRecovery = Effect.fn(
   ) {
     return yield* new HttpApiError.Unauthorized({});
   }
+
   const status = yield* managedEndpointProvider.reconcileOrigin({
     userId: input.userId,
     environmentId: input.environmentId,
@@ -648,12 +733,15 @@ export const registerEnvironmentTunnelRecovery = Effect.fn(
     origin: input.origin,
     endpoint: link.endpoint,
   });
+
   if (status === "recovery_required") {
     return { status };
   }
+
   if (!(yield* allocations.enableRecovery(input))) {
     return yield* new HttpApiError.Unauthorized({});
   }
+
   return { status };
 });
 
@@ -668,10 +756,12 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
   const links = yield* EnvironmentLinks.EnvironmentLinks;
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
   const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+
   const link = yield* links.getForUser({
     userId: input.userId,
     environmentId: input.environmentId,
   });
+
   if (
     link === null ||
     link.environmentPublicKey !== input.environmentPublicKey ||
@@ -686,7 +776,9 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
     origin: input.origin,
     reuseReadyTunnel: true,
   });
+
   const recoveredTunnelId = recovered.runtime.tunnelId;
+
   if (
     recoveredTunnelId === undefined ||
     recovered.endpoint.httpBaseUrl !== link.endpoint.httpBaseUrl ||
@@ -710,6 +802,7 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
           ),
         );
     }
+
     return yield* new HttpApiError.Unauthorized({});
   }
 
@@ -720,10 +813,12 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
     environmentPublicKey: input.environmentPublicKey,
     origin: input.origin,
   });
+
   if (!enabled) {
     const owner = { userId: input.userId, environmentId: input.environmentId };
     const target = yield* managedEndpointProvider.prepareDeprovision(owner);
     const currentLink = target === null ? null : yield* links.getForUser(input);
+
     if (
       target !== null &&
       (currentLink === null || currentLink.endpoint.providerKind !== "cloudflare_tunnel")
@@ -738,8 +833,10 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
         ),
       );
     }
+
     return yield* new HttpApiError.Unauthorized({});
   }
+
   return {
     endpoint: recovered.endpoint,
     endpointRuntime: recovered.runtime,
@@ -752,6 +849,7 @@ export const layerMobileApi = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const registrations = yield* MobileRegistrations.MobileRegistrations;
     const dpopProofs = yield* DpopProofs.DpopProofReplay;
+
     return handlers
       .handle(
         "registerDevice",
@@ -762,6 +860,7 @@ export const layerMobileApi = HttpApiBuilder.group(
           yield* requireDpopThumbprint(proofKeyThumbprint, {
             expectedAccessToken: token,
           }).pipe(Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs));
+
           return yield* registrations.registerDevice({ userId, payload });
         }, mapRelayCommonApiErrors("invalid_dpop")),
       )
@@ -774,6 +873,7 @@ export const layerMobileApi = HttpApiBuilder.group(
           yield* requireDpopThumbprint(proofKeyThumbprint, {
             expectedAccessToken: token,
           }).pipe(Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs));
+
           return yield* registrations.registerLiveActivity({ userId, payload });
         }, mapRelayCommonApiErrors("invalid_dpop")),
       )
@@ -785,6 +885,7 @@ export const layerMobileApi = HttpApiBuilder.group(
           yield* requireDpopThumbprint(proofKeyThumbprint, {
             expectedAccessToken: token,
           }).pipe(Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs));
+
           return yield* registrations.getAgentActivitySnapshot({ userId });
         }, mapRelayCommonApiErrors("invalid_dpop")),
       )
@@ -797,6 +898,7 @@ export const layerMobileApi = HttpApiBuilder.group(
           yield* requireDpopThumbprint(proofKeyThumbprint, {
             expectedAccessToken: token,
           }).pipe(Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs));
+
           return yield* registrations.unregisterDevice({ userId, deviceId: params.deviceId });
         }, mapRelayCommonApiErrors("invalid_dpop")),
       );
@@ -816,12 +918,14 @@ export const layerClientApi = HttpApiBuilder.group(
     const devices = yield* Devices.Devices;
     const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
     const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
+
     return handlers
       .handle(
         "listEnvironments",
         Effect.fn("relay.api.client.listEnvironments")(function* () {
           const { userId } = yield* RelayClientPrincipal;
           const environments = yield* links.listForUser({ userId });
+
           return { environments };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
@@ -831,6 +935,7 @@ export const layerClientApi = HttpApiBuilder.group(
           yield* appendRelayCredentialResponseHeaders;
           const { userId } = yield* RelayClientPrincipal;
           const registered = yield* devices.listForUser({ userId });
+
           return {
             devices: registered.flatMap((device) =>
               device.platform === "ios" && device.iosMajorVersion !== null
@@ -845,6 +950,7 @@ export const layerClientApi = HttpApiBuilder.group(
         Effect.fn("relay.api.client.listDevicesV2")(function* () {
           yield* appendRelayCredentialResponseHeaders;
           const { userId } = yield* RelayClientPrincipal;
+
           return { devices: yield* devices.listForUser({ userId }) };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
@@ -856,6 +962,7 @@ export const layerClientApi = HttpApiBuilder.group(
             yield* appendRelayCredentialResponseHeaders;
             const { userId } = yield* RelayClientPrincipal;
             const result = yield* linker.link({ userId, request: payload });
+
             return {
               ok: true,
               cloudUserId: userId,
@@ -941,6 +1048,7 @@ export const layerClientApi = HttpApiBuilder.group(
           const now = yield* DateTime.now;
           const expiresAt = DateTime.add(now, { minutes: 5 });
           const jti = yield* random.uuidV4();
+
           const challenge = yield* relayTokens
             .issueLinkChallenge({
               userId,
@@ -950,6 +1058,7 @@ export const layerClientApi = HttpApiBuilder.group(
               expiresAtEpochSeconds: Math.floor(expiresAt.epochMilliseconds / 1_000),
             })
             .pipe(Effect.catch(() => relayInternalErrorResponse("internal_error")));
+
           return { challenge, expiresAt: DateTime.formatIso(expiresAt) };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
@@ -958,6 +1067,7 @@ export const layerClientApi = HttpApiBuilder.group(
         Effect.fn("relay.api.client.unlinkEnvironment")(function* (args) {
           const { params } = args;
           const { userId } = yield* RelayClientPrincipal;
+
           const unlinked = yield* unlinkEnvironmentRecord({
             userId,
             environmentId: params.environmentId,
@@ -969,6 +1079,7 @@ export const layerClientApi = HttpApiBuilder.group(
                 relayInternalErrorResponse("upstream_unavailable"),
             }),
           );
+
           return { ok: unlinked };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
@@ -977,6 +1088,7 @@ export const layerClientApi = HttpApiBuilder.group(
         Effect.fn("relay.api.client.releaseEnvironmentTunnel")(function* (args) {
           const { params } = args;
           const { userId } = yield* RelayClientPrincipal;
+
           // False means concurrent provisioning retained the tunnel; the caller must keep its runtime config.
           const released = yield* managedEndpointProvider
             .release({
@@ -984,6 +1096,7 @@ export const layerClientApi = HttpApiBuilder.group(
               environmentId: params.environmentId,
             })
             .pipe(Effect.catch(() => relayInternalErrorResponse("upstream_unavailable")));
+
           return { ok: released };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
@@ -992,31 +1105,34 @@ export const layerClientApi = HttpApiBuilder.group(
         Effect.fn("relay.api.client.getT3ChatLink")(function* () {
           yield* appendRelayCredentialResponseHeaders;
           const { userId } = yield* RelayClientPrincipal;
+
           const link = t3Chat.available
             ? yield* t3Chat
                 .getLink({ userId })
                 .pipe(Effect.catch(() => relayInternalErrorResponse("upstream_unavailable")))
             : null;
+
           const maxTunnelsOverride = yield* tunnelLimits
             .getOverride({ userId })
             .pipe(Effect.catch(() => relayInternalErrorResponse("internal_error")));
-          return {
-            available: t3Chat.available,
-            link,
-            ...(maxTunnelsOverride === null ? {} : { maxTunnelsOverride }),
-          };
+
+          return maxTunnelsOverride === null
+            ? { available: t3Chat.available, link }
+            : { available: t3Chat.available, link, maxTunnelsOverride };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
         "createT3ChatLinkRequest",
         Effect.fn("relay.api.client.createT3ChatLinkRequest")(function* () {
           const { userId } = yield* RelayClientPrincipal;
+
           const url = yield* t3Chat.createLinkUrl({ userId }).pipe(
             Effect.catchTags({
               T3ChatNotConfigured: () => relayInternalErrorResponse("internal_error"),
               ClerkUserLookupFailed: () => relayInternalErrorResponse("upstream_unavailable"),
             }),
           );
+
           return { url };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
@@ -1027,6 +1143,7 @@ export const layerClientApi = HttpApiBuilder.group(
           yield* t3Chat
             .unlink({ userId })
             .pipe(Effect.catch(() => relayInternalErrorResponse("upstream_unavailable")));
+
           return { ok: true };
         }, mapRelayCommonApiErrors("not_authorized")),
       );
@@ -1041,20 +1158,24 @@ export const layerTokenApi = HttpApiBuilder.group(
     const random = yield* SecureRandom.SecureRandom;
     const dpopProofs = yield* DpopProofs.DpopProofReplay;
     const relayTokens = yield* RelayTokens.RelayTokens;
+
     return handlers.handle(
       "exchangeDpopAccessToken",
       Effect.fn("relay.api.token.exchangeDpopAccessToken")(function* (args) {
         yield* appendRelayCredentialResponseHeaders;
         const issuer = normalizeRelayIssuer(config.relayIssuer);
+
         const requestedScopes = relayTokens.resolveDpopAccessTokenScopes({
           clientId: args.payload.client_id,
           scope: args.payload.scope,
         });
+
         yield* Effect.annotateCurrentSpan({
           "relay.auth.mode": "clerk_bearer_token_exchange",
           "relay.oauth.client_id": args.payload.client_id,
           "relay.oauth.scopes": args.payload.scope,
         });
+
         if (args.payload.resource !== issuer || requestedScopes === null) {
           return yield* new HttpApiError.Unauthorized({});
         }
@@ -1062,15 +1183,19 @@ export const layerTokenApi = HttpApiBuilder.group(
         const verified = yield* verifyClerkBearerToken(config, args.payload.subject_token).pipe(
           Effect.catch(() => relayAuthInvalidError("invalid_bearer")),
         );
-        if (!verified.sub || !hasExpectedClerkAudience(verified.aud, config.clerkJwtAudience)) {
+
+        if (!verified.sub || !hasExpectedClerkAudience(verified, config.clerkJwtAudience)) {
           return yield* relayAuthInvalidError("invalid_bearer");
         }
+
         const proofKeyThumbprint = yield* requireDpopProof().pipe(
           Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs),
         );
+
         const now = yield* DateTime.now;
         const expiresAt = DateTime.addDuration(now, RelayTokens.RELAY_DPOP_ACCESS_TOKEN_TTL);
         const jti = yield* random.uuidV4();
+
         return {
           access_token: yield* relayTokens
             .issueDpopAccessToken({
@@ -1093,12 +1218,55 @@ export const layerTokenApi = HttpApiBuilder.group(
   }),
 );
 
+const endpointRequestFailedError = (
+  error: {
+    readonly endpointFailure?: RelayEnvironmentEndpointUnavailableError["endpointFailure"];
+    readonly endpointStatus?: number;
+  },
+  traceId: string,
+) => {
+  if (error.endpointFailure && error.endpointStatus) {
+    return new RelayEnvironmentEndpointUnavailableError({
+      code: "environment_endpoint_unavailable",
+      reason: "endpoint_request_failed",
+      endpointFailure: error.endpointFailure,
+      endpointStatus: error.endpointStatus,
+      traceId,
+    });
+  }
+
+  if (error.endpointFailure) {
+    return new RelayEnvironmentEndpointUnavailableError({
+      code: "environment_endpoint_unavailable",
+      reason: "endpoint_request_failed",
+      endpointFailure: error.endpointFailure,
+      traceId,
+    });
+  }
+
+  if (error.endpointStatus) {
+    return new RelayEnvironmentEndpointUnavailableError({
+      code: "environment_endpoint_unavailable",
+      reason: "endpoint_request_failed",
+      endpointStatus: error.endpointStatus,
+      traceId,
+    });
+  }
+
+  return new RelayEnvironmentEndpointUnavailableError({
+    code: "environment_endpoint_unavailable",
+    reason: "endpoint_request_failed",
+    traceId,
+  });
+};
+
 export const layerDpopClientApi = HttpApiBuilder.group(
   RelayApi,
   "dpopClient",
   Effect.fnUntraced(function* (handlers) {
     const connector = yield* EnvironmentConnector.EnvironmentConnector;
     const dpopProofs = yield* DpopProofs.DpopProofReplay;
+
     return handlers
       .handle(
         "connectEnvironment",
@@ -1109,18 +1277,25 @@ export const layerDpopClientApi = HttpApiBuilder.group(
             const { userId, token } = yield* RelayClientPrincipal;
             const proofKeyThumbprint = yield* requireDpopPrincipalScope("environment:connect");
             const requestedThumbprint = resolveConnectClientKeyThumbprint(payload);
+
             if (!requestedThumbprint || requestedThumbprint !== proofKeyThumbprint) {
               return yield* new HttpApiError.Unauthorized({});
             }
+
             const clientProofKeyThumbprint = yield* requireDpopThumbprint(proofKeyThumbprint, {
               expectedAccessToken: token,
             }).pipe(Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs));
-            return yield* connector.connect({
-              userId,
-              environmentId: params.environmentId,
-              clientProofKeyThumbprint,
-              ...(payload.deviceId ? { deviceId: payload.deviceId } : {}),
-            });
+
+            return yield* connector.connect(
+              payload.deviceId
+                ? {
+                    userId,
+                    environmentId: params.environmentId,
+                    clientProofKeyThumbprint,
+                    deviceId: payload.deviceId,
+                  }
+                : { userId, environmentId: params.environmentId, clientProofKeyThumbprint },
+            );
           },
           mapRelayCommonApiErrors("invalid_dpop"),
           mapErrorTags({
@@ -1131,13 +1306,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
                 traceId,
               }),
             EnvironmentMintRequestFailed: (error, traceId) =>
-              new RelayEnvironmentEndpointUnavailableError({
-                code: "environment_endpoint_unavailable",
-                reason: "endpoint_request_failed",
-                ...(error.endpointFailure ? { endpointFailure: error.endpointFailure } : {}),
-                ...(error.endpointStatus ? { endpointStatus: error.endpointStatus } : {}),
-                traceId,
-              }),
+              endpointRequestFailedError(error, traceId),
             EnvironmentMintRequestTimedOut: (_error, traceId) =>
               new RelayEnvironmentEndpointTimedOutError({
                 code: "environment_endpoint_timed_out",
@@ -1162,6 +1331,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
             yield* requireDpopThumbprint(proofKeyThumbprint, {
               expectedAccessToken: token,
             }).pipe(Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs));
+
             return yield* connector.status({
               userId,
               environmentId: params.environmentId,
@@ -1176,13 +1346,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
                 traceId,
               }),
             EnvironmentMintRequestFailed: (error, traceId) =>
-              new RelayEnvironmentEndpointUnavailableError({
-                code: "environment_endpoint_unavailable",
-                reason: "endpoint_request_failed",
-                ...(error.endpointFailure ? { endpointFailure: error.endpointFailure } : {}),
-                ...(error.endpointStatus ? { endpointStatus: error.endpointStatus } : {}),
-                traceId,
-              }),
+              endpointRequestFailedError(error, traceId),
             EnvironmentMintRequestTimedOut: (_error, traceId) =>
               new RelayEnvironmentEndpointTimedOutError({
                 code: "environment_endpoint_timed_out",
@@ -1207,29 +1371,35 @@ export const layerServerApi = HttpApiBuilder.group(
     const publisher = yield* AgentActivityPublisher.AgentActivityPublisher;
     const publishSignatures = yield* EnvironmentPublishSignatures.EnvironmentPublishSignatures;
     const heldHooks = yield* HeldHooks.HeldHooks;
+
     const requireOwnEnvironment =
       /* Request instrumentation already owns the span; keep this helper in that context. */
       Effect.fnUntraced(function* (environmentId: string) {
         const principal = yield* RelayEnvironmentPrincipal;
+
         if (principal.environmentId !== environmentId) {
           return yield* new HttpApiError.Unauthorized({});
         }
       });
+
     const activityHandlers = handlers.handle(
       "publishAgentActivity",
       Effect.fn("relay.api.server.publishAgentActivity")(
         function* (args) {
           const { params, payload } = args;
           const principal = yield* RelayEnvironmentPrincipal;
+
           if (principal.environmentId !== params.environmentId) {
             return yield* new HttpApiError.Unauthorized({});
           }
+
           yield* publishSignatures.verify({
             environmentId: params.environmentId,
             environmentPublicKey: principal.environmentPublicKey,
             threadId: params.threadId,
             request: payload,
           });
+
           return yield* publisher.publish({
             environmentId: params.environmentId,
             environmentPublicKey: principal.environmentPublicKey,
@@ -1350,9 +1520,11 @@ export const layerServerApi = HttpApiBuilder.group(
         Effect.fn("relay.api.server.registerManagedEndpointRecovery")(
           function* ({ params, payload }) {
             const principal = yield* RelayEnvironmentPrincipal;
+
             if (principal.environmentId !== params.environmentId) {
               return yield* new HttpApiError.Unauthorized({});
             }
+
             yield* verifyEnvironmentTunnelRecoveryProof({
               action: "register",
               proof: payload.proof,
@@ -1363,6 +1535,7 @@ export const layerServerApi = HttpApiBuilder.group(
               origin: payload.origin,
             });
             yield* appendRelayCredentialResponseHeaders;
+
             return yield* registerEnvironmentTunnelRecovery({
               userId: payload.cloudUserId,
               environmentId: params.environmentId,
@@ -1388,9 +1561,11 @@ export const layerServerApi = HttpApiBuilder.group(
         Effect.fn("relay.api.server.recoverManagedEndpoint")(
           function* ({ params, payload }) {
             const principal = yield* RelayEnvironmentPrincipal;
+
             if (principal.environmentId !== params.environmentId) {
               return yield* new HttpApiError.Unauthorized({});
             }
+
             yield* verifyEnvironmentTunnelRecoveryProof({
               action: "recover",
               proof: payload.proof,
@@ -1400,6 +1575,7 @@ export const layerServerApi = HttpApiBuilder.group(
               origin: payload.origin,
             });
             yield* appendRelayCredentialResponseHeaders;
+
             return yield* recoverEnvironmentTunnelRecord({
               userId: payload.cloudUserId,
               environmentId: params.environmentId,
@@ -1431,6 +1607,7 @@ export const layerServerApi = HttpApiBuilder.group(
             environmentPublicKey: principal.environmentPublicKey,
             holdWebhooksWhileOffline: payload.holdWebhooksWhileOffline,
           });
+
           return payload;
         }, mapRelayCommonApiErrors("not_authorized")),
       )
@@ -1440,12 +1617,14 @@ export const layerServerApi = HttpApiBuilder.group(
           yield* requireOwnEnvironment(params.environmentId);
           const principal = yield* RelayEnvironmentPrincipal;
           const links = yield* EnvironmentLinks.EnvironmentLinks;
+
           const ok = yield* links.updateLiveActivityPreference({
             userId: payload.cloudUserId,
             environmentId: params.environmentId,
             environmentPublicKey: principal.environmentPublicKey,
             liveActivitiesEnabled: payload.liveActivitiesEnabled,
           });
+
           return { ok };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
@@ -1454,10 +1633,12 @@ export const layerServerApi = HttpApiBuilder.group(
         Effect.fn("relay.api.server.wakeHeldHooks")(function* ({ params }) {
           yield* requireOwnEnvironment(params.environmentId);
           const principal = yield* RelayEnvironmentPrincipal;
+
           const pending = yield* heldHooks.wake({
             environmentId: params.environmentId,
             environmentPublicKey: principal.environmentPublicKey,
           });
+
           return { pending };
         }, mapRelayCommonApiErrors("not_authorized")),
       );
@@ -1505,7 +1686,9 @@ const RelayCommonPersistenceError = Schema.Union([
   EnvironmentLinks.EnvironmentLinkEnvironmentLookupPersistenceError,
   HookInbox.HookInboxError,
 ]);
+
 type RelayCommonPersistenceError = typeof RelayCommonPersistenceError.Type;
+
 const isRelayCommonPersistenceError = Schema.is(RelayCommonPersistenceError);
 
 type MapRelayCommonApiError<E> =
@@ -1551,37 +1734,51 @@ function relayInternalErrorResponse(reason: RelayInternalError["reason"]) {
 function mapRelayCommonApiErrors(authReason: RelayAuthInvalidReason) {
   const mapError = Effect.fnUntraced(function* <E>(error: E) {
     const traceId = yield* currentTraceId;
+
     if (isDpopProofRejected(error)) {
       yield* Effect.annotateCurrentSpan({
         "relay.dpop.failure_code": error.code,
       });
+
+      // SAFETY: DpopProofRejected is mapped to RelayAuthInvalidError in MapRelayCommonApiError<E>.
       return yield* Effect.fail(
-        new RelayAuthInvalidError({
-          code: "auth_invalid",
-          reason: authReason,
-          ...(authReason === "invalid_dpop"
-            ? { dpopFailureReason: relayDpopFailureReason(error.code) }
-            : {}),
-          traceId,
-        }) as MapRelayCommonApiError<E>,
+        new RelayAuthInvalidError(
+          authReason === "invalid_dpop"
+            ? {
+                code: "auth_invalid",
+                reason: authReason,
+                dpopFailureReason: relayDpopFailureReason(error.code),
+                traceId,
+              }
+            : { code: "auth_invalid", reason: authReason, traceId },
+        ) as MapRelayCommonApiError<E>,
       );
     }
+
     if (isHttpUnauthorized(error)) {
       if (authReason === "invalid_dpop") {
         yield* Effect.annotateCurrentSpan({
           "relay.dpop.failure_code": "invalid_proof",
         });
       }
+
+      // SAFETY: HttpApiError.Unauthorized is mapped to RelayAuthInvalidError in MapRelayCommonApiError<E>.
       return yield* Effect.fail(
-        new RelayAuthInvalidError({
-          code: "auth_invalid",
-          reason: authReason,
-          ...(authReason === "invalid_dpop" ? { dpopFailureReason: "invalid_proof" } : {}),
-          traceId,
-        }) as MapRelayCommonApiError<E>,
+        new RelayAuthInvalidError(
+          authReason === "invalid_dpop"
+            ? {
+                code: "auth_invalid",
+                reason: authReason,
+                dpopFailureReason: "invalid_proof",
+                traceId,
+              }
+            : { code: "auth_invalid", reason: authReason, traceId },
+        ) as MapRelayCommonApiError<E>,
       );
     }
+
     if (isRelayCommonPersistenceError(error)) {
+      // SAFETY: RelayCommonPersistenceError is mapped to RelayInternalError in MapRelayCommonApiError<E>.
       return yield* Effect.fail(
         new RelayInternalError({
           code: "internal_error",
@@ -1591,6 +1788,7 @@ function mapRelayCommonApiErrors(authReason: RelayAuthInvalidReason) {
       );
     }
 
+    // SAFETY: All mapped error branches returned above; remaining E stays in Exclude<E, ...>.
     return yield* Effect.fail(error as MapRelayCommonApiError<E>);
   });
 
@@ -1605,7 +1803,7 @@ type MapErrorTagCases<E> = {
   readonly [K in TaggedErrorTag<E>]+?: (
     error: Extract<E, { readonly _tag: K }>,
     traceId: string,
-  ) => unknown;
+  ) => { readonly _tag: string };
 };
 
 type MappedTagError<Cases> = Cases[keyof Cases] extends (
@@ -1625,11 +1823,15 @@ function mapErrorTags<
   Cases extends MapErrorTagCases<E> &
     (unknown extends E ? {} : { readonly [K in Exclude<keyof Cases, TaggedErrorTag<E>>]: never }),
 >(cases: Cases) {
+  // SAFETY: Generic tag handler map preserves each tag's narrowed error and mapped failure type.
+  const caseRecord = cases as Record.ReadonlyRecord<
+    string,
+    (error: never, traceId: string) => MappedTagError<Cases>
+  >;
+
+  // SAFETY: Record.map preserves keys and wraps each handler to fail with MappedTagError<Cases>.
   const catchCases = Record.map(
-    cases as Record.ReadonlyRecord<
-      string,
-      (error: never, traceId: string) => MappedTagError<Cases>
-    >,
+    caseRecord,
     (makeError) => (error: never) =>
       currentTraceId.pipe(Effect.flatMap((traceId) => Effect.fail(makeError(error, traceId)))),
   ) as CatchTagCases<E, Cases>;
@@ -1637,6 +1839,7 @@ function mapErrorTags<
   return <A, R>(
     self: Effect.Effect<A, E, R>,
   ): Effect.Effect<A, Exclude<E, { readonly _tag: keyof Cases }> | MappedTagError<Cases>, R> =>
+    // SAFETY: Effect.catchTags removes handled tag keys and unions in MappedTagError<Cases>.
     // @effect-diagnostics-next-line unsafeEffectTypeAssertion:off
     Effect.catchTags(self, catchCases) as Effect.Effect<
       A,
@@ -1647,9 +1850,11 @@ function mapErrorTags<
 
 function resolveConnectClientKeyThumbprint(payload: RelayEnvironmentConnectRequest): string | null {
   const requestedThumbprint = payload.clientKeyThumbprint ?? payload.clientProofKeyThumbprint;
+
   if (!requestedThumbprint) {
     return null;
   }
+
   if (
     payload.clientKeyThumbprint &&
     payload.clientProofKeyThumbprint &&
@@ -1657,12 +1862,16 @@ function resolveConnectClientKeyThumbprint(payload: RelayEnvironmentConnectReque
   ) {
     return null;
   }
+
   return requestedThumbprint;
 }
 
 function safeAuthFailureReason(value: string): string {
   return /^[a-z0-9._-]+$/i.test(value) ? value : "unknown";
 }
+
+const ErrorReasonSchema = Schema.Struct({ reason: Schema.NonEmptyString });
+const decodeErrorReason = Schema.decodeUnknownOption(ErrorReasonSchema);
 
 function clerkVerificationFailureReason(cause: unknown): string {
   if (
@@ -1672,23 +1881,35 @@ function clerkVerificationFailureReason(cause: unknown): string {
   ) {
     return "audience_mismatch";
   }
-  if (typeof cause === "object" && cause !== null && "reason" in cause) {
-    const reason = (cause as { readonly reason?: unknown }).reason;
-    if (typeof reason === "string" && reason.length > 0) {
-      return safeAuthFailureReason(reason);
-    }
+
+  const decodedReason = decodeErrorReason(cause);
+
+  if (Option.isSome(decodedReason)) {
+    return safeAuthFailureReason(decodedReason.value.reason);
   }
+
   if (cause instanceof Error && cause.name) {
     return safeAuthFailureReason(cause.name);
   }
+
   return "unknown";
 }
 
-function hasExpectedClerkAudience(audience: unknown, expectedAudience: string): boolean {
-  return typeof audience === "string"
-    ? audience === expectedAudience
-    : Array.isArray(audience) &&
-        audience.some((entry) => typeof entry === "string" && entry === expectedAudience);
+const decodeClerkAudience = Schema.decodeUnknownOption(
+  Schema.Union([Schema.String, Schema.Array(Schema.String)]),
+);
+
+function hasExpectedClerkAudience(
+  payload: Awaited<ReturnType<typeof verifyToken>>,
+  expectedAudience: string,
+): boolean {
+  return Option.match(decodeClerkAudience(payload.aud), {
+    onNone: () => false,
+    onSome: (audience) =>
+      Predicate.isString(audience)
+        ? audience === expectedAudience
+        : audience.includes(expectedAudience),
+  });
 }
 
 function verifyClerkBearerToken(
@@ -1719,16 +1940,20 @@ function verifyClerkOAuthBearerToken(
         secretKey: Redacted.value(config.clerkSecretKey),
         publishableKey: config.clerkPublishableKey,
       });
+
       const state = await client.authenticateRequest(
         new Request(config.relayIssuer, {
           headers: { authorization: `Bearer ${token}` },
         }),
         { acceptsToken: "oauth_token" },
       );
+
       const auth = state.toAuth();
+
       if (!state.isAuthenticated || !auth.userId) {
         throw new Error("Clerk OAuth token is not authenticated.");
       }
+
       return { sub: auth.userId };
     },
     catch: (cause) => new ClerkTokenVerificationFailed({ cause }),
@@ -1741,7 +1966,7 @@ export function verifyRelayClientBearerToken(
 ) {
   return verifyClerkBearerToken(config, token).pipe(
     Effect.flatMap((verified) =>
-      verified.sub && hasExpectedClerkAudience(verified.aud, config.clerkJwtAudience)
+      verified.sub && hasExpectedClerkAudience(verified, config.clerkJwtAudience)
         ? Effect.succeed({ sub: verified.sub, mode: "clerk_session_bearer" as const })
         : Effect.fail(new ClerkTokenVerificationFailed({ cause: "missing_relay_audience" })),
     ),
@@ -1758,9 +1983,11 @@ const requireDpopPrincipalScope = Effect.fn("relay.api.require_dpop_principal_sc
 ) {
   yield* Effect.annotateCurrentSpan({ "relay.dpop.required_scope": scope });
   const principal = yield* RelayClientPrincipal;
+
   if (!principal.proofKeyThumbprint || !principal.dpopScopes?.includes(scope)) {
     return yield* new HttpApiError.Unauthorized({});
   }
+
   return principal.proofKeyThumbprint;
 });
 
@@ -1773,18 +2000,31 @@ const requireDpopThumbprint = Effect.fn("relay.api.require_dpop_thumbprint")(fun
   const request = yield* HttpServerRequest.HttpServerRequest;
   const now = yield* DateTime.now;
   const url = HttpServerRequest.toURL(request);
-  if (url._tag === "None") {
+
+  if (Predicate.isTagged(url, "None")) {
     return yield* new HttpApiError.Unauthorized({});
   }
+
   const dpopProofs = yield* DpopProofs.DpopProofReplay;
-  return yield* dpopProofs.verifyAndConsume({
-    proof: request.headers.dpop,
-    method: request.method,
-    url: url.value.href,
-    now,
-    expectedThumbprint,
-    ...(options?.expectedAccessToken ? { expectedAccessToken: options.expectedAccessToken } : {}),
-  });
+
+  return yield* dpopProofs.verifyAndConsume(
+    options?.expectedAccessToken
+      ? {
+          proof: request.headers.dpop,
+          method: request.method,
+          url: url.value.href,
+          now,
+          expectedThumbprint,
+          expectedAccessToken: options.expectedAccessToken,
+        }
+      : {
+          proof: request.headers.dpop,
+          method: request.method,
+          url: url.value.href,
+          now,
+          expectedThumbprint,
+        },
+  );
 });
 
 const requireDpopProof = Effect.fn("relay.api.require_dpop_proof")(function* (options?: {
@@ -1793,17 +2033,24 @@ const requireDpopProof = Effect.fn("relay.api.require_dpop_proof")(function* (op
   const request = yield* HttpServerRequest.HttpServerRequest;
   const now = yield* DateTime.now;
   const url = HttpServerRequest.toURL(request);
-  if (url._tag === "None") {
+
+  if (Predicate.isTagged(url, "None")) {
     return yield* new HttpApiError.Unauthorized({});
   }
+
   const dpopProofs = yield* DpopProofs.DpopProofReplay;
-  return yield* dpopProofs.verifyAndConsume({
-    proof: request.headers.dpop,
-    method: request.method,
-    url: url.value.href,
-    now,
-    ...(options?.expectedAccessToken ? { expectedAccessToken: options.expectedAccessToken } : {}),
-  });
+
+  return yield* dpopProofs.verifyAndConsume(
+    options?.expectedAccessToken
+      ? {
+          proof: request.headers.dpop,
+          method: request.method,
+          url: url.value.href,
+          now,
+          expectedAccessToken: options.expectedAccessToken,
+        }
+      : { proof: request.headers.dpop, method: request.method, url: url.value.href, now },
+  );
 });
 
 const relayAuthInvalidError = Effect.fnUntraced(function* (reason: RelayAuthInvalidReason) {
@@ -1813,5 +2060,6 @@ const relayAuthInvalidError = Effect.fnUntraced(function* (reason: RelayAuthInva
     "relay.error.outbound_tag": "RelayAuthInvalidError",
     "relay.error.outbound_reason": reason,
   });
+
   return yield* new RelayAuthInvalidError({ code: "auth_invalid", reason, traceId });
 });

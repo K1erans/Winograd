@@ -75,6 +75,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
           }),
       ),
     );
+
     return deriveProviderInstanceConfigMap(current);
   });
 
@@ -85,6 +86,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   ) {
     const instance = yield* instances.getInstance(instanceId);
     const isCodex = instance?.driverKind === ProviderDriverKind.make("codex");
+
     if (instance?.driverKind !== ANTIGRAVITY && !isCodex) {
       return yield* new ProviderSetupError({
         instanceId,
@@ -92,14 +94,17 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         detail: "Managed installation is not available for this provider instance.",
       });
     }
+
     const installation = isCodex ? codexInstallation : antigravityInstallation;
     const entries = yield* readEntries(instanceId, operation);
+
     const invalidConfig = () =>
       new ProviderSetupError({
         instanceId,
         operation,
         detail: "The provider instance configuration is invalid.",
       });
+
     const config = isCodex
       ? yield* decodeCodexSettings(entries[instanceId]?.config ?? {}).pipe(
           Effect.mapError(invalidConfig),
@@ -107,6 +112,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       : yield* decodeAntigravitySettings(entries[instanceId]?.config ?? {}).pipe(
           Effect.mapError(invalidConfig),
         );
+
     if (isCodex && (!("setupMode" in config) || config.setupMode !== "managed")) {
       return yield* new ProviderSetupError({
         instanceId,
@@ -114,6 +120,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         detail: "Choose managed setup to install Codex in Winograd.",
       });
     }
+
     if (managedOnly && config.binaryPath && (!isCodex || config.binaryPath !== "codex")) {
       return yield* new ProviderSetupError({
         instanceId,
@@ -122,6 +129,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
           "This instance uses a custom executable. Clear its binary path to manage installation in Winograd.",
       });
     }
+
     return { installation, driver: instance.driverKind };
   });
 
@@ -140,13 +148,16 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     "ProviderInstallation.checkManagedRuntimeInstances",
   )(function* (instanceId: ProviderInstanceId) {
     const entries = yield* readEntries(instanceId, "install");
+
     for (const instance of yield* instances.listInstances) {
       if (instance.driverKind !== ANTIGRAVITY || !instance.enabled || !instance.refreshModels) {
         continue;
       }
+
       const config = yield* decodeAntigravitySettings(
         entries[instance.instanceId]?.config ?? {},
       ).pipe(Effect.option);
+
       if (Option.isNone(config) || config.value.binaryPath) continue;
       yield* instance.refreshModels().pipe(Effect.ignore({ log: true }));
       yield* providers.refreshInstance(instance.instanceId);
@@ -156,6 +167,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   const start = Effect.fn("ProviderInstallation.start")(function* (input: ProviderSetupInput) {
     const { installation, driver } = yield* requireInstance(input.instanceId, "install", true);
     const started = yield* installation.start.pipe(Effect.mapError(failure(input.instanceId)));
+
     if (
       driver === ANTIGRAVITY &&
       started.operationId !== null &&
@@ -183,6 +195,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         Effect.forkIn(scope),
       );
     }
+
     return started;
   });
 
@@ -190,6 +203,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     input: ProviderInstallCancelInput,
   ) {
     const { installation } = yield* requireInstance(input.instanceId, "cancel-install");
+
     return yield* installation
       .cancel(input.operationId)
       .pipe(Effect.mapError(failure(input.instanceId)));
@@ -220,23 +234,29 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       "remove-install",
       true,
     );
+
     const entries = yield* readEntries(input.instanceId, "remove-install");
+
     const protectedPaths = yield* Effect.forEach(
       Object.values(entries),
       Effect.fnUntraced(function* (entry) {
         if (!hasBinaryPath(entry.config) || !entry.config.binaryPath.trim()) {
           return [];
         }
+
         const binaryPath = entry.config.binaryPath.trim();
+
         const resolved = yield* resolveCommandPath(binaryPath, {
           env: yield* mergeProviderInstanceEnvironment(entry.environment),
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
+
         return resolved === null ? [binaryPath] : [binaryPath, resolved];
       }),
     );
+
     yield* installation
       .remove(protectedPaths.flat())
       .pipe(Effect.mapError(failure(input.instanceId)));
@@ -246,6 +266,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       (instance) => providers.refreshInstance(instance.instanceId),
       { discard: true },
     );
+
     return yield* installation.state;
   });
 

@@ -8,10 +8,9 @@ export interface TerminalCloseShortcutEvent extends ShortcutEventLike {
 }
 
 function terminalCloseShortcutOptions(platform?: string) {
-  return {
-    ...(platform === undefined ? {} : { platform }),
-    context: { terminalFocus: true, terminalOpen: true },
-  };
+  return platform === undefined
+    ? { context: { terminalFocus: true, terminalOpen: true } }
+    : { platform, context: { terminalFocus: true, terminalOpen: true } };
 }
 
 export function preventTerminalCloseShortcut(
@@ -22,7 +21,9 @@ export function preventTerminalCloseShortcut(
   if (!isTerminalCloseShortcut(event, keybindings, terminalCloseShortcutOptions(platform))) {
     return false;
   }
+
   event.preventDefault();
+
   return true;
 }
 
@@ -32,5 +33,6 @@ export function preventRepeatedTerminalCloseShortcut(
   platform?: string,
 ): boolean {
   if (!event.repeat) return false;
+
   return preventTerminalCloseShortcut(event, keybindings, platform);
 }

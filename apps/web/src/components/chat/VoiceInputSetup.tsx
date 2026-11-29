@@ -60,11 +60,13 @@ export function VoiceInputSetup(props: {
   const [loadingMicrophones, setLoadingMicrophones] = useState(false);
   const [microphoneError, setMicrophoneError] = useState<string | null>(null);
   const microphoneRefreshId = useRef(0);
+
   const refreshMicrophones = useStableCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
     const requestId = ++microphoneRefreshId.current;
     setLoadingMicrophones(true);
     const devices = await listBrowserMicrophones().catch(() => null);
+
     if (requestId !== microphoneRefreshId.current) return;
 
     if (devices === null) {
@@ -73,29 +75,37 @@ export function VoiceInputSetup(props: {
       setMicrophones(devices);
       setMicrophoneError(null);
     }
+
     setLoadingMicrophones(false);
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to native microphone changes while the device setup step is visible
   useEffect(() => {
     if (!props.open || props.step !== 1) return;
     queueMicrotask(() => void refreshMicrophones());
     const mediaDevices = navigator.mediaDevices;
     mediaDevices?.addEventListener?.("devicechange", refreshMicrophones);
+
     return () => mediaDevices?.removeEventListener?.("devicechange", refreshMicrophones);
   }, [props.open, props.step, refreshMicrophones]);
+
   const selectedIsUnavailable = Boolean(
     selectedMicrophone && !microphones.some((device) => device.deviceId === selectedMicrophone),
   );
+
   const selectedMicrophoneLabel = selectedMicrophone
     ? (microphones.find((device) => device.deviceId === selectedMicrophone)?.label ??
       gt("Selected microphone (Unavailable)"))
     : gt("System default");
+
   const status = props.status?.supported ? props.status : null;
   const model = props.model;
+
   const progress =
     model?.downloaded === undefined
       ? null
       : speechModelDownloadPercent(model.downloaded, model.size);
+
   const openSettings = (hash: string) => {
     props.onOpenChange(false);
     void navigate({ to: "/settings/voice", hash });
@@ -188,8 +198,10 @@ export function VoiceInputSetup(props: {
                   onValueChange={(value) => {
                     if (!value) return;
                     const deviceId = value.slice("device:".length);
+
                     const label =
                       microphones.find((device) => device.deviceId === deviceId)?.label ?? "";
+
                     updateMicrophoneOrder((order) =>
                       preferMicrophone(
                         order,

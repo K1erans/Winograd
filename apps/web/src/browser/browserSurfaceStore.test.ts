@@ -25,6 +25,7 @@ describe("browserSurfaceStore", () => {
   it("freezes the source content dimensions for a fitted presentation", () => {
     const tabId = "fitted-browser-surface";
     const sourceOwner = Symbol("source");
+
     const sourceContent = {
       x: 10,
       y: 20,
@@ -34,6 +35,7 @@ describe("browserSurfaceStore", () => {
       scrollLeft: 0,
       scrollTop: 0,
     };
+
     useBrowserSurfaceStore.getState().claim(tabId, sourceOwner, false);
     useBrowserSurfaceStore.getState().presentContent(tabId, sourceContent);
 

@@ -65,12 +65,14 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
     set((state) => {
       const threadKey = scopedThreadKey(ref);
       const current = state.byThreadKey[threadKey];
+
       if (
         current &&
         previewMiniPlayerSourceKey(current.source) === previewMiniPlayerSourceKey(source)
       ) {
         return state;
       }
+
       return {
         byThreadKey: {
           ...state.byThreadKey,
@@ -86,21 +88,26 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
   close: (ref) =>
     set((state) => {
       const threadKey = scopedThreadKey(ref);
+
       if (!(threadKey in state.byThreadKey)) return state;
       const { [threadKey]: _closed, ...byThreadKey } = state.byThreadKey;
+
       return { byThreadKey };
     }),
   move: (ref, sourceKey, position) =>
     set((state) => {
       const threadKey = scopedThreadKey(ref);
       const current = state.byThreadKey[threadKey];
+
       if (!current || previewMiniPlayerSourceKey(current.source) !== sourceKey) return state;
+
       if (
         current.position?.x === position.x &&
         current.position.y === position.y &&
         current.lastInteraction === "drag"
       )
         return state;
+
       return {
         byThreadKey: {
           ...state.byThreadKey,
@@ -112,6 +119,7 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
     set((state) => {
       const threadKey = scopedThreadKey(ref);
       const current = state.byThreadKey[threadKey];
+
       if (
         !current ||
         previewMiniPlayerSourceKey(current.source) !== sourceKey ||
@@ -121,6 +129,7 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
       ) {
         return state;
       }
+
       return {
         byThreadKey: {
           ...state.byThreadKey,
@@ -136,8 +145,10 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
   removeThread: (ref) =>
     set((state) => {
       const threadKey = scopedThreadKey(ref);
+
       if (!(threadKey in state.byThreadKey)) return state;
       const { [threadKey]: _removed, ...byThreadKey } = state.byThreadKey;
+
       return { byThreadKey };
     }),
 }));
@@ -147,6 +158,7 @@ export function selectThreadPreviewMiniPlayer(
   ref: ScopedThreadRef | null | undefined,
 ): PreviewMiniPlayerState | null {
   if (!ref) return null;
+
   return byThreadKey[scopedThreadKey(ref)] ?? null;
 }
 
@@ -155,5 +167,6 @@ export function selectThreadPreviewMiniPlayerTabId(
   ref: ScopedThreadRef | null | undefined,
 ): string | null {
   const source = selectThreadPreviewMiniPlayer(byThreadKey, ref)?.source;
+
   return source?.kind === "browser" ? source.tabId : null;
 }

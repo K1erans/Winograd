@@ -7,6 +7,7 @@ export const SourceControlProviderKind = TrimmedNonEmptyString.check(
   Schema.isMaxLength(64),
   Schema.isPattern(/^[a-z][a-z0-9-]*$/),
 ).pipe(Schema.brand("SourceControlProviderKind"));
+
 export type SourceControlProviderKind = typeof SourceControlProviderKind.Type;
 
 export const SourceControlProviderInfo = Schema.Struct({
@@ -14,9 +15,11 @@ export const SourceControlProviderInfo = Schema.Struct({
   name: TrimmedNonEmptyString,
   baseUrl: Schema.String,
 });
+
 export type SourceControlProviderInfo = typeof SourceControlProviderInfo.Type;
 
 export const ChangeRequestState = Schema.Literals(["open", "closed", "merged"]);
+
 export type ChangeRequestState = typeof ChangeRequestState.Type;
 
 export const ChangeRequest = Schema.Struct({
@@ -36,6 +39,7 @@ export const ChangeRequest = Schema.Struct({
   headRepositoryNameWithOwner: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   headRepositoryOwnerLogin: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
 });
+
 export type ChangeRequest = typeof ChangeRequest.Type;
 
 export const SourceControlRepositoryCloneUrls = Schema.Struct({
@@ -43,12 +47,15 @@ export const SourceControlRepositoryCloneUrls = Schema.Struct({
   url: TrimmedNonEmptyString,
   sshUrl: TrimmedNonEmptyString,
 });
+
 export type SourceControlRepositoryCloneUrls = typeof SourceControlRepositoryCloneUrls.Type;
 
 export const SourceControlRepositoryVisibility = Schema.Literals(["private", "public"]);
+
 export type SourceControlRepositoryVisibility = typeof SourceControlRepositoryVisibility.Type;
 
 export const SourceControlCloneProtocol = Schema.Literals(["auto", "ssh", "https"]);
+
 export type SourceControlCloneProtocol = typeof SourceControlCloneProtocol.Type;
 
 export const SourceControlRepositoryInfo = Schema.Struct({
@@ -57,6 +64,7 @@ export const SourceControlRepositoryInfo = Schema.Struct({
   url: TrimmedNonEmptyString,
   sshUrl: TrimmedNonEmptyString,
 });
+
 export type SourceControlRepositoryInfo = typeof SourceControlRepositoryInfo.Type;
 
 export const SourceControlRepositoryLookupInput = Schema.Struct({
@@ -64,6 +72,7 @@ export const SourceControlRepositoryLookupInput = Schema.Struct({
   repository: TrimmedNonEmptyString,
   cwd: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type SourceControlRepositoryLookupInput = typeof SourceControlRepositoryLookupInput.Type;
 
 export const SourceControlCloneRepositoryInput = Schema.Struct({
@@ -73,6 +82,7 @@ export const SourceControlCloneRepositoryInput = Schema.Struct({
   destinationPath: TrimmedNonEmptyString,
   protocol: Schema.optional(SourceControlCloneProtocol),
 });
+
 export type SourceControlCloneRepositoryInput = typeof SourceControlCloneRepositoryInput.Type;
 
 export const SourceControlCloneRepositoryResult = Schema.Struct({
@@ -80,6 +90,7 @@ export const SourceControlCloneRepositoryResult = Schema.Struct({
   remoteUrl: TrimmedNonEmptyString,
   repository: Schema.NullOr(SourceControlRepositoryInfo),
 });
+
 export type SourceControlCloneRepositoryResult = typeof SourceControlCloneRepositoryResult.Type;
 
 export const SourceControlPublishRepositoryInput = Schema.Struct({
@@ -90,9 +101,11 @@ export const SourceControlPublishRepositoryInput = Schema.Struct({
   remoteName: Schema.optional(TrimmedNonEmptyString),
   protocol: Schema.optional(SourceControlCloneProtocol),
 });
+
 export type SourceControlPublishRepositoryInput = typeof SourceControlPublishRepositoryInput.Type;
 
 export const SourceControlPublishStatus = Schema.Literals(["pushed", "remote_added"]);
+
 export type SourceControlPublishStatus = typeof SourceControlPublishStatus.Type;
 
 export const SourceControlPublishRepositoryResult = Schema.Struct({
@@ -102,9 +115,11 @@ export const SourceControlPublishRepositoryResult = Schema.Struct({
   branch: GitRefName,
   status: SourceControlPublishStatus,
 });
+
 export type SourceControlPublishRepositoryResult = typeof SourceControlPublishRepositoryResult.Type;
 
 export const SourceControlDiscoveryStatus = Schema.Literals(["available", "missing"]);
+
 export type SourceControlDiscoveryStatus = typeof SourceControlDiscoveryStatus.Type;
 
 export const SourceControlProviderAuthStatus = Schema.Literals([
@@ -112,6 +127,7 @@ export const SourceControlProviderAuthStatus = Schema.Literals([
   "unauthenticated",
   "unknown",
 ]);
+
 export type SourceControlProviderAuthStatus = typeof SourceControlProviderAuthStatus.Type;
 
 export const SourceControlProviderAuth = Schema.Struct({
@@ -133,6 +149,7 @@ export const SourceControlProviderAuth = Schema.Struct({
     ),
   ),
 });
+
 export type SourceControlProviderAuth = typeof SourceControlProviderAuth.Type;
 
 const SourceControlDiscoverySharedFields = {
@@ -149,6 +166,7 @@ export const VcsDiscoveryItem = Schema.Struct({
   implemented: Schema.Boolean,
   ...SourceControlDiscoverySharedFields,
 });
+
 export type VcsDiscoveryItem = typeof VcsDiscoveryItem.Type;
 
 export const SourceControlProviderDiscoveryItem = Schema.Struct({
@@ -158,12 +176,14 @@ export const SourceControlProviderDiscoveryItem = Schema.Struct({
   /** The server is configured to sign in through the host's app; clients offer it only then. */
   appSignIn: Schema.optionalKey(Schema.Boolean),
 });
+
 export type SourceControlProviderDiscoveryItem = typeof SourceControlProviderDiscoveryItem.Type;
 
 export const SourceControlDiscoveryResult = Schema.Struct({
   versionControlSystems: Schema.Array(VcsDiscoveryItem),
   sourceControlProviders: Schema.Array(SourceControlProviderDiscoveryItem),
 });
+
 export type SourceControlDiscoveryResult = typeof SourceControlDiscoveryResult.Type;
 
 export class SourceControlProviderError extends Schema.TaggedError<SourceControlProviderError>()(
@@ -188,6 +208,7 @@ export const SourceControlSignInInput = Schema.Struct({
   provider: SourceControlProviderKind,
   host: TrimmedNonEmptyString,
 });
+
 export type SourceControlSignInInput = typeof SourceControlSignInInput.Type;
 
 /** A device-flow code the user enters at `verificationUri` in any browser. */
@@ -196,11 +217,13 @@ export const SourceControlSignInPrompt = Schema.Struct({
   verificationUri: TrimmedNonEmptyString,
   expiresAt: Schema.Number,
 });
+
 export type SourceControlSignInPrompt = typeof SourceControlSignInPrompt.Type;
 
 export const SourceControlSignInResult = Schema.Struct({
   account: TrimmedNonEmptyString,
 });
+
 export type SourceControlSignInResult = typeof SourceControlSignInResult.Type;
 
 export const SourceControlSignInFailure = Schema.Literals([
@@ -211,6 +234,7 @@ export const SourceControlSignInFailure = Schema.Literals([
   "expired",
   "failed",
 ]);
+
 export type SourceControlSignInFailure = typeof SourceControlSignInFailure.Type;
 
 export const SourceControlAppAccessInput = Schema.Struct({
@@ -218,12 +242,14 @@ export const SourceControlAppAccessInput = Schema.Struct({
   host: TrimmedNonEmptyString,
   repository: TrimmedNonEmptyString,
 });
+
 export type SourceControlAppAccessInput = typeof SourceControlAppAccessInput.Type;
 
 /** Whether the server's forge app sign-in reaches a repository; `signed-out` when not in use. */
 export const SourceControlAppAccess = Schema.Struct({
   status: Schema.Literals(["covered", "not-covered", "signed-out"]),
 });
+
 export type SourceControlAppAccess = typeof SourceControlAppAccess.Type;
 
 export const SourceControlStarredInput = Schema.Struct({
@@ -231,6 +257,7 @@ export const SourceControlStarredInput = Schema.Struct({
   host: TrimmedNonEmptyString,
   repository: TrimmedNonEmptyString,
 });
+
 export type SourceControlStarredInput = typeof SourceControlStarredInput.Type;
 
 export class SourceControlSignInError extends Schema.TaggedError<SourceControlSignInError>()(

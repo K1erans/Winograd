@@ -5,10 +5,12 @@ import type {
   UsageSpeed,
 } from "@t3tools/provider-core/server/usage";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 
 import { CLAUDE_SYNTHETIC_MODEL } from "../provider/Drivers/claudeUsage.ts";
 import { mergeUsageCopies } from "./usageAggregation.ts";
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
+import { Predicate } from "effect";
 
 const USAGE_SCAN_CACHE_VERSION = 18 as const;
 const SPEED_COMPATIBLE_SINCE_VERSION = 4;
@@ -19,6 +21,7 @@ const SPEED_COMPATIBLE_SINCE_VERSION = 4;
  * the newer one; older files are removed once it is saved.
  */
 export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v18.json";
+
 export const LEGACY_SCAN_CACHE_FILE_NAMES = [
   "usage-scan-cache-v17.json",
   "usage-scan-cache-v16.json",
@@ -104,10 +107,12 @@ function makeInternTables(): InternTables {
 
 function intern(table: string[], index: Map<string, number>, value: string): number {
   const existing = index.get(value);
+
   if (existing !== undefined) return existing;
   const next = table.length;
   table.push(value);
   index.set(value, next);
+
   return next;
 }
 
@@ -139,32 +144,55 @@ function serializeFile(entry: CachedFile, tables: InternTables): SerializedFile 
           ? ([record.unresolvedServiceTierTurnId] as const)
           : ([] as const)),
   ];
-  return {
-    s: entry.size,
-    m: entry.mtimeMs,
-    p: entry.provider,
-    r: entry.records.map(serializeRecord),
-    t: entry.tailRecords.map(serializeRecord),
-    mr: entry.malformedRecords.length,
-    ...(entry.malformedRecords.length === 0 ? {} : { mt: entry.malformedRecords }),
-    o: entry.position.resumeOffset,
-    gl: entry.position.guardLength,
-    gh: entry.position.guardHash,
-    cs: entry.position.state,
-  };
+
+  return entry.malformedRecords.length === 0
+    ? {
+        s: entry.size,
+        m: entry.mtimeMs,
+        p: entry.provider,
+        r: entry.records.map(serializeRecord),
+        t: entry.tailRecords.map(serializeRecord),
+        mr: entry.malformedRecords.length,
+        o: entry.position.resumeOffset,
+        gl: entry.position.guardLength,
+        gh: entry.position.guardHash,
+        cs: entry.position.state,
+      }
+    : {
+        s: entry.size,
+        m: entry.mtimeMs,
+        p: entry.provider,
+        r: entry.records.map(serializeRecord),
+        t: entry.tailRecords.map(serializeRecord),
+        mr: entry.malformedRecords.length,
+        mt: entry.malformedRecords,
+        o: entry.position.resumeOffset,
+        gl: entry.position.guardLength,
+        gh: entry.position.guardHash,
+        cs: entry.position.state,
+      };
 }
 
+/** Top-level fields saved beside the files, such as the sources the files were read from. */
+type ScanCacheExtraFields = { readonly [field: string]: Schema.Json };
+
 /** Yields the document in pieces so large caches never become one string; growing intern tables preserve indexes, retaining unused strings until restart. */
-export function makeScanCacheWriter(): (
+export function createScanCacheWriter(): (
   cache: ScanCache,
-  extra: Readonly<Record<string, unknown>>,
+  extra: ScanCacheExtraFields,
 ) => Iterable<string> {
   const tables = makeInternTables();
-  function* encode(entries: readonly (readonly [string, CachedFile])[], extra: object) {
+
+  function* encode(
+    entries: readonly (readonly [string, CachedFile])[],
+    extra: ScanCacheExtraFields,
+  ) {
     yield '{"files":{';
+
     for (const [index, [path, entry]] of entries.entries()) {
       yield `${index === 0 ? "" : ","}${JSON.stringify(path)}:${JSON.stringify(serializeFile(entry, tables))}`;
     }
+
     // Encoded after the files, which may have added to the intern tables.
     const tail = JSON.stringify({
       ...extra,
@@ -172,8 +200,10 @@ export function makeScanCacheWriter(): (
       models: tables.models,
       sessions: tables.sessions,
     });
+
     yield `},${tail.slice(1)}`;
   }
+
   // Snapshot now: the encoding runs later, while the file is written.
   return (cache, extra) => encode([...cache], extra);
 }
@@ -183,28 +213,36 @@ function isRecordArray(value: unknown): value is readonly unknown[] {
 }
 
 export function decodeScanCache(
-  document: unknown,
+  document: Schema.Json,
   formats: ReadonlyMap<UsageProviderKind, TranscriptUsageFormat<unknown>>,
 ): ScanCache {
   const cache: ScanCache = new Map();
   const isValidState = makeStateValidators(formats);
-  if (typeof document !== "object" || document === null) return cache;
 
+  if (!Predicate.isObjectOrArray(document)) return cache;
+
+  // SAFETY: every field is read as possibly absent and checked below before it is used.
   const root = document as Partial<SerializedCache>;
   const version = root.version;
+
   if (
-    typeof version !== "number" ||
+    !Predicate.isNumber(version) ||
     version < SPEED_COMPATIBLE_SINCE_VERSION ||
     version > USAGE_SCAN_CACHE_VERSION
   ) {
     return cache;
   }
-  if (!isRecordArray(root.models) || !isRecordArray(root.sessions)) return cache;
-  if (typeof root.files !== "object" || root.files === null) return cache;
 
-  if (!root.models.every((value) => typeof value === "string")) return cache;
-  if (!root.sessions.every((value) => typeof value === "string")) return cache;
+  if (!isRecordArray(root.models) || !isRecordArray(root.sessions)) return cache;
+
+  if (!Predicate.isObjectOrArray(root.files)) return cache;
+
+  if (!root.models.every((value) => Predicate.isString(value))) return cache;
+
+  if (!root.sessions.every((value) => Predicate.isString(value))) return cache;
+  // SAFETY: both arrays were just checked to hold only strings.
   const models = root.models as readonly string[];
+  // SAFETY: both arrays were just checked to hold only strings.
   const sessions = root.sessions as readonly string[];
 
   // Reject entire corrupt entries; partial survivors would appear warm and hide usage until the file changes.
@@ -213,8 +251,11 @@ export function decodeScanCache(
     provider: UsageProviderKind,
   ): UsageRecord[] | null => {
     const records: UsageRecord[] = [];
+
     for (const row of rows) {
       if (!isRecordArray(row) || row.length < 11) return null;
+
+      // SAFETY: each field is checked below before the record is kept; a bad row rejects its file.
       const [
         timestampMs,
         modelIndex,
@@ -232,17 +273,19 @@ export function decodeScanCache(
         cacheCreation1h = 0,
         modelCalls = 1,
       ] = row as SerializedRecord;
-      const speed = typeof speedIndex === "number" ? SPEEDS[speedIndex] : undefined;
 
-      const model = typeof modelIndex === "number" ? models[modelIndex] : undefined;
-      const rateModel = typeof rateModelIndex === "number" ? models[rateModelIndex] : undefined;
+      const speed = Predicate.isNumber(speedIndex) ? SPEEDS[speedIndex] : undefined;
+
+      const model = Predicate.isNumber(modelIndex) ? models[modelIndex] : undefined;
+      const rateModel = Predicate.isNumber(rateModelIndex) ? models[rateModelIndex] : undefined;
+
       if (
-        typeof timestampMs !== "number" ||
+        !Predicate.isNumber(timestampMs) ||
         !Number.isFinite(timestampMs) ||
         model === undefined ||
-        (unresolvedServiceTierTurnId != null && typeof unresolvedServiceTierTurnId !== "string") ||
+        (unresolvedServiceTierTurnId != null && !Predicate.isString(unresolvedServiceTierTurnId)) ||
         !Number.isFinite(cacheCreation1h) ||
-        typeof modelCalls !== "number" ||
+        !Predicate.isNumber(modelCalls) ||
         !Number.isFinite(modelCalls) ||
         modelCalls < 0 ||
         (rateModelIndex != null && rateModel === undefined) ||
@@ -261,12 +304,12 @@ export function decodeScanCache(
       if (provider === "claude" && model === CLAUDE_SYNTHETIC_MODEL) continue;
 
       const calls = Math.trunc(modelCalls);
-      records.push({
+
+      const record: Types.Mutable<UsageRecord> = {
         provider,
         timestampMs,
         model,
-        ...(rateModel === undefined ? {} : { rateModel }),
-        sessionId: (typeof sessionIndex === "number" ? sessions[sessionIndex] : undefined) ?? "",
+        sessionId: (Predicate.isNumber(sessionIndex) ? sessions[sessionIndex] : undefined) ?? "",
         totals: {
           uncachedInputTokens: uncached,
           cachedInputTokens: cached,
@@ -274,39 +317,53 @@ export function decodeScanCache(
           outputTokens: output,
           reasoningTokens: reasoning,
         },
-        ...(cacheCreation1h > 0 ? { cacheCreation1hTokens: cacheCreation1h } : {}),
-        reportedCostUsd: typeof reportedCostUsd === "number" ? reportedCostUsd : null,
+        reportedCostUsd: Predicate.isNumber(reportedCostUsd) ? reportedCostUsd : null,
         speed,
-        ...(calls > 1 ? { modelCalls: calls } : {}),
-        ...(version >= 7 && unresolvedServiceTierTurnId != null
-          ? { unresolvedServiceTierTurnId }
-          : {}),
-        dedupeKey:
-          typeof dedupeKey !== "string"
-            ? null
-            : // Saved copies of moved transcripts must still match the re-parsed v17 key.
-              provider === "grok" &&
-                version < 17 &&
-                dedupeKey.endsWith(`:${model}`) &&
-                !dedupeKey.endsWith(`:${timestampMs}:${model}`)
-              ? `${dedupeKey.slice(0, -model.length)}${timestampMs}:${model}`
-              : dedupeKey,
-      });
+        dedupeKey: !Predicate.isString(dedupeKey)
+          ? null
+          : // Saved copies of moved transcripts must still match the re-parsed v17 key.
+            provider === "grok" &&
+              version < 17 &&
+              dedupeKey.endsWith(`:${model}`) &&
+              !dedupeKey.endsWith(`:${timestampMs}:${model}`)
+            ? `${dedupeKey.slice(0, -model.length)}${timestampMs}:${model}`
+            : dedupeKey,
+      };
+
+      if (rateModel !== undefined) record.rateModel = rateModel;
+
+      if (cacheCreation1h > 0) record.cacheCreation1hTokens = cacheCreation1h;
+
+      if (calls > 1) record.modelCalls = calls;
+
+      if (version >= 7 && unresolvedServiceTierTurnId != null) {
+        record.unresolvedServiceTierTurnId = unresolvedServiceTierTurnId;
+      }
+
+      records.push(record);
     }
+
     return records;
   };
 
   for (const [path, raw] of Object.entries(root.files)) {
-    if (typeof raw !== "object" || raw === null) continue;
+    if (!Predicate.isObjectOrArray(raw)) continue;
+    // SAFETY: every field is read as possibly absent and checked before it is used.
     const entry = raw as Partial<SerializedFile>;
-    if (typeof entry.s !== "number" || typeof entry.m !== "number") continue;
+
+    if (!Predicate.isNumber(entry.s) || !Predicate.isNumber(entry.m)) continue;
+
     if (entry.p === undefined) continue;
     const format = formats.get(entry.p);
+
     if (format === undefined) continue;
+
     if (!isRecordArray(entry.r) || !isRecordArray(entry.t)) continue;
     const malformedCount = entry.mr === undefined ? 0 : entry.mr;
+
     if (!Number.isSafeInteger(malformedCount) || malformedCount < 0) continue;
     const malformedRecords = entry.mt ?? (malformedCount === 0 ? [] : undefined);
+
     if (
       malformedRecords !== undefined &&
       (!Array.isArray(malformedRecords) ||
@@ -316,24 +373,26 @@ export function decodeScanCache(
       continue;
     // A count saved without dates cannot be limited to a window, so the file re-parses whole.
     const undated = malformedRecords === undefined;
+
     // Position fields feed byte offsets and a Buffer allocation in the reader,
     // so anything outside their real ranges must reject the entry: a bogus
     // guard length would otherwise fail every parse of the file, silently
     // dropping its usage instead of costing the documented cold re-parse.
     if (
-      typeof entry.o !== "number" ||
+      !Predicate.isNumber(entry.o) ||
       !Number.isSafeInteger(entry.o) ||
       entry.o < 0 ||
-      typeof entry.gl !== "number" ||
+      !Predicate.isNumber(entry.gl) ||
       !Number.isSafeInteger(entry.gl) ||
       entry.gl < 0 ||
       entry.gl > GUARD_LENGTH ||
       entry.gl > entry.o ||
-      typeof entry.gh !== "number" ||
+      !Predicate.isNumber(entry.gh) ||
       !Number.isFinite(entry.gh)
     ) {
       continue;
     }
+
     // Keep history for deleted rollouts, but re-parse incompatible reducer state:
     // v13 1h cache writes, v14 Codex ledgers, v15 rewound Codex counters,
     // v17 time-keyed Grok turns, v18 Grok modelCalls for per-call context tiers.
@@ -343,6 +402,7 @@ export function decodeScanCache(
       (format.state !== undefined &&
         (version < 6 ||
           (entry.p === "codex" && (version < 14 || (version < 15 && malformedCount > 0)))));
+
     // A corrupt state disqualifies the entry: resuming with it would attach
     // appended usage to the wrong model or replay fork-copied history.
     if (!legacy && !isValidState.get(entry.p)?.(entry.cs)) continue;
@@ -354,6 +414,7 @@ export function decodeScanCache(
     const provider = entry.p;
     const records = decodeRecords(entry.r, provider);
     const tailRecords = decodeRecords(entry.t, provider);
+
     if (records === null || tailRecords === null) continue;
 
     cache.set(path, {
@@ -383,6 +444,7 @@ function makeStateValidators(
   return new Map(
     [...formats].map(([provider, format]) => {
       const isState = format.state === undefined ? undefined : Schema.is(format.state.schema);
+
       return [
         provider,
         (value: unknown) => value === null || (isState !== undefined && isState(value)),
@@ -393,12 +455,14 @@ function makeStateValidators(
 
 export function pruneScanCache(cache: ScanCache, retentionCutoffMs: number): number {
   let removed = 0;
+
   for (const [path, entry] of cache) {
     if (entry.mtimeMs < retentionCutoffMs) {
       cache.delete(path);
       removed += 1;
     }
   }
+
   return removed;
 }
 
@@ -406,16 +470,21 @@ export function pruneScanCache(cache: ScanCache, retentionCutoffMs: number): num
 export function dedupeWithinFile(records: readonly UsageRecord[]): readonly UsageRecord[] {
   const kept: UsageRecord[] = [];
   const firstIndex = new Map<string, number>();
+
   for (const record of records) {
     if (record.dedupeKey !== null) {
       const index = firstIndex.get(record.dedupeKey);
+
       if (index !== undefined) {
         kept[index] = mergeUsageCopies(kept[index]!, record);
         continue;
       }
+
       firstIndex.set(record.dedupeKey, kept.length);
     }
+
     kept.push(record);
   }
+
   return kept;
 }

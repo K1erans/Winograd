@@ -61,6 +61,7 @@ describe("WorktreeSetupTracker", () => {
         Stream.runCollect,
         Effect.forkChild,
       );
+
       yield* Effect.yieldNow;
       yield* tracker.stageStatus(threadId, "agent", "running");
       yield* tracker.appendTail(threadId, "agent", "line 1");
@@ -91,6 +92,7 @@ describe("WorktreeSetupTracker", () => {
         Stream.runCollect,
         Effect.forkChild,
       );
+
       yield* Effect.yieldNow;
       yield* tracker.begin({
         threadId,
@@ -111,10 +113,12 @@ describe("WorktreeSetupTracker", () => {
     Effect.gen(function* () {
       const tracker = yield* WorktreeSetupTracker.make;
       const started = yield* Deferred.make<void>();
+
       const fiber = yield* Deferred.succeed(started, undefined).pipe(
         Effect.andThen(Effect.never),
         Effect.forkChild,
       );
+
       yield* Deferred.await(started);
       yield* tracker.begin({ threadId, branch: null, baseRef: null, stages: ["agent"], fiber });
 

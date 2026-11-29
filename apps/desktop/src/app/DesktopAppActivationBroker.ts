@@ -47,6 +47,7 @@ export class DesktopAppActivationBroker {
         failure(request.requestId, "renderer-unavailable", "Winograd is shutting down."),
       );
     }
+
     if (this.#pending.has(request.requestId)) {
       return Promise.resolve(
         failure(request.requestId, "invalid-request", "The request id is already in use."),
@@ -63,6 +64,7 @@ export class DesktopAppActivationBroker {
           ),
         );
       }, this.#requestTimeoutMs);
+
       this.#pending.set(request.requestId, {
         request,
         resolve,
@@ -73,6 +75,7 @@ export class DesktopAppActivationBroker {
 
     this.#activate();
     this.#flush();
+
     return response;
   }
 
@@ -83,6 +86,7 @@ export class DesktopAppActivationBroker {
 
   clearRenderer(): void {
     this.#renderer = null;
+
     for (const pending of this.#pending.values()) {
       if (pending.dispatched) {
         this.#settle(
@@ -109,6 +113,7 @@ export class DesktopAppActivationBroker {
   close(): void {
     this.#closed = true;
     this.#renderer = null;
+
     for (const pending of this.#pending.values()) {
       this.#settle(
         failure(pending.request.requestId, "renderer-unavailable", "Winograd is shutting down."),
@@ -118,11 +123,14 @@ export class DesktopAppActivationBroker {
 
   #flush(): void {
     const renderer = this.#renderer;
+
     if (renderer === null) return;
+
     if ([...this.#pending.values()].some((pending) => pending.dispatched)) return;
 
     for (const pending of this.#pending.values()) {
       if (pending.dispatched) continue;
+
       try {
         pending.dispatched = true;
         renderer(pending.request);
@@ -130,12 +138,14 @@ export class DesktopAppActivationBroker {
         pending.dispatched = false;
         this.#renderer = null;
       }
+
       return;
     }
   }
 
   #settle(response: DesktopAppActivationResponse): void {
     const pending = this.#pending.get(response.requestId);
+
     if (!pending) return;
     clearTimeout(pending.timeout);
     this.#pending.delete(response.requestId);

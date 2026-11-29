@@ -1,4 +1,4 @@
-import type { RunResult } from "@cursor/sdk";
+import type { AgentOptions, RunResult } from "@cursor/sdk";
 import { ProviderInstanceId, TextGenerationError } from "@t3tools/contracts";
 import { CursorSettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
@@ -12,17 +12,38 @@ import * as TestClock from "effect/testing/TestClock";
 import { createModelSelection } from "@t3tools/shared/model";
 import { beforeEach, vi } from "vite-plus/test";
 
-import { makeCursorTextGeneration } from "./textGeneration.ts";
+import { createCursorTextGeneration } from "./textGeneration.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 
+interface MockCursorRun {
+  status: RunResult["status"] | "running";
+  readonly cancel: () => Promise<void>;
+  readonly wait: () => Promise<RunResult>;
+}
+
+interface MockCursorAgent {
+  readonly close: () => void;
+  readonly [Symbol.asyncDispose]: () => Promise<void>;
+  readonly send: (prompt: string) => Promise<MockCursorRun>;
+}
+
+interface MockStoreOpenOptions {
+  readonly workspaceRef: string;
+  readonly stateRoot: string;
+}
+
+interface MockStore {
+  readonly dispose: () => Promise<void>;
+}
+
 const cursorSdkMock = vi.hoisted(() => ({
-  create: vi.fn<(options: unknown) => Promise<unknown>>(),
-  send: vi.fn<(prompt: string) => Promise<unknown>>(),
+  create: vi.fn<(options: AgentOptions) => Promise<MockCursorAgent>>(),
+  send: vi.fn<(prompt: string) => Promise<MockCursorRun>>(),
   close: vi.fn(),
   cancel: vi.fn(async () => {}),
-  storeOpen: vi.fn<(options: unknown) => Promise<unknown>>(),
+  storeOpen: vi.fn<(options: MockStoreOpenOptions) => Promise<MockStore>>(),
   storeDispose: vi.fn(async () => {}),
-  prompt: vi.fn<(prompt: string, options: unknown) => Promise<RunResult>>(async () => ({
+  prompt: vi.fn<(prompt: string, options: AgentOptions) => Promise<RunResult>>(async () => ({
     id: "run-cursor-text-generation-test",
     status: "finished",
     result:
@@ -39,10 +60,12 @@ vi.mock("./sdk.ts", () => ({
 }));
 
 let hasCustomPolicy = false;
+
 const layerFs = FileSystem.layerNoop({
   exists: () => Effect.succeed(hasCustomPolicy),
   makeTempDirectoryScoped: () => Effect.succeed("/isolated-text-generation"),
 });
+
 const layerTest = CursorSdk.layer.pipe(Layer.provideMerge(Layer.merge(layerFs, Path.layer)));
 
 const decodeCursorSettings = Schema.decodeSync(CursorSettings);
@@ -54,17 +77,20 @@ beforeEach(() => {
   cursorSdkMock.send.mockReset();
   cursorSdkMock.create.mockImplementation(async (options) => {
     cursorSdkMock.send.mockImplementation(async (prompt) => {
-      const run = {
+      const run: MockCursorRun = {
         status: "running",
         cancel: cursorSdkMock.cancel,
         wait: async () => {
           const result = await cursorSdkMock.prompt(prompt, options);
           run.status = result.status;
+
           return result;
         },
       };
+
       return run;
     });
+
     return {
       close: cursorSdkMock.close,
       [Symbol.asyncDispose]: async () => {
@@ -91,11 +117,13 @@ describe("CursorTextGeneration", () => {
   it.effect("resolves the browser credential for every request after an account change", () =>
     Effect.gen(function* () {
       let apiKey = "first-browser-key";
-      const generation = yield* makeCursorTextGeneration(
+
+      const generation = yield* createCursorTextGeneration(
         cursorSettings,
         {},
         Effect.sync(() => apiKey),
       );
+
       const input = {
         cwd: process.cwd(),
         branch: "feature/cursor",
@@ -103,6 +131,7 @@ describe("CursorTextGeneration", () => {
         stagedPatch: "diff",
         modelSelection: createModelSelection(ProviderInstanceId.make("cursor"), "auto"),
       };
+
       yield* generation.generateCommitMessage(input);
       expect(cursorSdkMock.create).toHaveBeenLastCalledWith(
         expect.objectContaining({ apiKey: "first-browser-key" }),
@@ -134,7 +163,8 @@ describe("CursorTextGeneration", () => {
         status: "finished",
         result: "Not JSON",
       });
-      const textGeneration = yield* makeCursorTextGeneration(cursorSettings, {
+
+      const textGeneration = yield* createCursorTextGeneration(cursorSettings, {
         CURSOR_API_KEY: "test-cursor-key",
       });
 
@@ -148,9 +178,11 @@ describe("CursorTextGeneration", () => {
 
       expect(generated.subject).toBe("Add generated commit message");
       expect(cursorSdkMock.create).toHaveBeenCalledTimes(3);
+
       for (const [options] of cursorSdkMock.create.mock.calls) {
         expect(options).toMatchObject({ mode: "agent", tools: [] });
       }
+
       expect(cursorSdkMock.prompt).toHaveBeenCalledTimes(2);
       expect(cursorSdkMock.close).toHaveBeenCalledTimes(3);
       expect(cursorSdkMock.create.mock.calls[0]?.[0]).toMatchObject({
@@ -177,7 +209,8 @@ describe("CursorTextGeneration", () => {
         result:
           'Sure, here is the JSON:\n```json\n{\n  "subject": "Update README dummy comment with attribution and date",\n  "body": ""\n}\n```\nDone.',
       });
-      const textGeneration = yield* makeCursorTextGeneration(cursorSettings, {
+
+      const textGeneration = yield* createCursorTextGeneration(cursorSettings, {
         CURSOR_API_KEY: "test-cursor-key",
       });
 
@@ -210,15 +243,18 @@ describe("CursorTextGeneration", () => {
         .mockResolvedValueOnce({ id: "invalid-output", status: "finished", result })
         .mockImplementationOnce(async () => {
           expect(cursorSdkMock.close).toHaveBeenCalledOnce();
+
           return {
             id: "valid-output",
             status: "finished",
             result: '{"subject":"Add generated commit message","body":""}',
           };
         });
-      const generation = yield* makeCursorTextGeneration(cursorSettings, {
+
+      const generation = yield* createCursorTextGeneration(cursorSettings, {
         CURSOR_API_KEY: "test-cursor-key",
       });
+
       const generated = yield* generation.generateCommitMessage({
         cwd: process.cwd(),
         branch: "feature/cursor",
@@ -244,9 +280,11 @@ describe("CursorTextGeneration", () => {
         status: "finished",
         result: '{"subject":"Add generated commit message","body":null}',
       });
-      const generation = yield* makeCursorTextGeneration(cursorSettings, {
+
+      const generation = yield* createCursorTextGeneration(cursorSettings, {
         CURSOR_API_KEY: "test-cursor-key",
       });
+
       const failure = yield* Effect.flip(
         generation.generateCommitMessage({
           cwd: process.cwd(),
@@ -272,15 +310,19 @@ describe("CursorTextGeneration", () => {
       cursorSdkMock.prompt
         .mockImplementationOnce(() => {
           firstStarted.resolve();
+
           return firstResult.promise;
         })
         .mockImplementationOnce(() => {
           retryStarted.resolve();
+
           return new Promise(() => {});
         });
-      const generation = yield* makeCursorTextGeneration(cursorSettings, {
+
+      const generation = yield* createCursorTextGeneration(cursorSettings, {
         CURSOR_API_KEY: "test-cursor-key",
       });
+
       const request = yield* generation
         .generateThreadTitle({
           cwd: process.cwd(),
@@ -310,7 +352,8 @@ describe("CursorTextGeneration", () => {
         status: "finished",
         result: '{"title":"\\"Trim reconnect spinner status after resume.\\""}',
       });
-      const textGeneration = yield* makeCursorTextGeneration(cursorSettings, {
+
+      const textGeneration = yield* createCursorTextGeneration(cursorSettings, {
         CURSOR_API_KEY: "test-cursor-key",
       });
 
@@ -345,16 +388,28 @@ describe("CursorTextGeneration", () => {
     "does not retry an unsuccessful or empty $status Cursor SDK run ($error.code)",
     ({ status, error, detail }) =>
       Effect.gen(function* () {
-        const promptResult = {
-          id: "run-cursor-partial-title-test",
-          status,
-          result: status === "finished" ? "   " : '{"title":"Partial title from a failed run."}',
-          ...(error ? { error } : {}),
-        } satisfies RunResult;
+        const resultText =
+          status === "finished" ? "   " : '{"title":"Partial title from a failed run."}';
+
+        const promptResult: RunResult = error
+          ? {
+              id: "run-cursor-partial-title-test",
+              status,
+              result: resultText,
+              error,
+            }
+          : {
+              id: "run-cursor-partial-title-test",
+              status,
+              result: resultText,
+            };
+
         cursorSdkMock.prompt.mockResolvedValueOnce(promptResult);
-        const generation = yield* makeCursorTextGeneration(cursorSettings, {
+
+        const generation = yield* createCursorTextGeneration(cursorSettings, {
           CURSOR_API_KEY: "test-cursor-key",
         });
+
         const failure = yield* Effect.flip(
           generation.generateThreadTitle({
             cwd: process.cwd(),
@@ -365,6 +420,7 @@ describe("CursorTextGeneration", () => {
             },
           }),
         );
+
         expect(failure).toBeInstanceOf(TextGenerationError);
         expect(failure.operation).toBe("generateThreadTitle");
         expect(failure.detail).toBe(detail);
@@ -378,7 +434,11 @@ describe("CursorTextGeneration", () => {
   it.effect("fails closed when ambient sandbox policy can expand write access", () =>
     Effect.gen(function* () {
       hasCustomPolicy = true;
-      const generation = yield* makeCursorTextGeneration(cursorSettings, { CURSOR_API_KEY: "key" });
+
+      const generation = yield* createCursorTextGeneration(cursorSettings, {
+        CURSOR_API_KEY: "key",
+      });
+
       const failure = yield* Effect.flip(
         generation.generateThreadTitle({
           cwd: "/real-workspace",
@@ -386,6 +446,7 @@ describe("CursorTextGeneration", () => {
           modelSelection: { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2" },
         }),
       );
+
       expect(failure.detail).toContain("custom ~/.cursor/sandbox.json");
       expect(cursorSdkMock.prompt).not.toHaveBeenCalled();
     }).pipe(Effect.provide(layerTest)),
@@ -393,7 +454,7 @@ describe("CursorTextGeneration", () => {
 
   it.effect("requires CURSOR_API_KEY before calling the SDK", () =>
     Effect.gen(function* () {
-      const textGeneration = yield* makeCursorTextGeneration(cursorSettings, {});
+      const textGeneration = yield* createCursorTextGeneration(cursorSettings, {});
 
       const error = yield* Effect.flip(
         textGeneration.generateCommitMessage({
@@ -422,7 +483,8 @@ describe("CursorTextGeneration", () => {
           result: JSON.stringify({ title: "Worker title" }),
         } satisfies RunResult),
       );
-      const generation = yield* makeCursorTextGeneration(
+
+      const generation = yield* createCursorTextGeneration(
         cursorSettings,
         { CURSOR_API_KEY: "test-cursor-key" },
         undefined,
@@ -435,6 +497,7 @@ describe("CursorTextGeneration", () => {
           textGenerate,
         },
       );
+
       const result = yield* generation.generateThreadTitle({
         cwd: process.cwd(),
         message: "Run text generation out of process",
@@ -443,6 +506,7 @@ describe("CursorTextGeneration", () => {
           model: "composer-2",
         },
       });
+
       expect(result.title).toBe("Worker title");
       expect(textGenerate).toHaveBeenCalledOnce();
       expect(cursorSdkMock.create).not.toHaveBeenCalled();

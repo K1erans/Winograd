@@ -40,6 +40,7 @@ import { toastManager } from "../ui/toast";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { closeThreadFindIn } from "./threadFindStore";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate } from "effect";
 
 /**
  * A side chat or a subagent as a tab: the thread's own chat, which decides its bottom, the
@@ -61,6 +62,7 @@ export default function SideThreadPane(props: {
   useEffect(() => {
     const ref = scopeThreadRef(parentRef.environmentId, threadId);
     const unhost = hostRightPanel(ref, parentRef);
+
     return () => {
       unhost();
       // Crossing the sheet breakpoint remounts the pane in the same commit, which re-hosts it.
@@ -70,15 +72,19 @@ export default function SideThreadPane(props: {
     };
   }, [parentRef, threadId]);
   const shell = useQuietThreadShell(threadRef);
+
   const bootstrapComplete = isThreadRouteSnapshotAuthoritative(
     useEnvironmentShellStatus(parentRef.environmentId),
   );
+
   // The shell can leave an idle subagent out, so its own detail says whether it still exists.
   const unlistedDetail = useEnvironmentThread(
     shell === null ? parentRef.environmentId : null,
     shell === null ? threadId : null,
   );
+
   useOpenThreadFamily(threadRef, bootstrapComplete && shell === null);
+
   const renderState = resolveThreadRouteRenderState({
     bootstrapComplete,
     serverThreadExists: shell !== null,
@@ -86,6 +92,7 @@ export default function SideThreadPane(props: {
     unlistedThreadDetail: unlistedDetail,
     draftThreadExists: false,
   });
+
   const projection = useQuietThreadProjection(threadRef)?.projection;
   const thread = shell ?? projection?.thread ?? null;
   // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
@@ -97,6 +104,7 @@ export default function SideThreadPane(props: {
   const [deleting, setDeleting] = useState(false);
   // Closing an unused side chat deletes it, which would leave the link unreadable.
   const canAddToChat = shell !== null && shell.latestUserMessageAt !== null;
+
   const addToChat = () => {
     if (!canAddToChat) return;
     useComposerDraftStore
@@ -108,9 +116,12 @@ export default function SideThreadPane(props: {
 
   const deleteSideChat = async () => {
     if (!canOperate || shell === null || deleting) return;
+
     if (confirmThreadDelete) {
       const api = readLocalApi();
+
       if (!api) return;
+
       const confirmed = await settlePromise(() =>
         api.dialogs.confirm(
           [
@@ -120,25 +131,34 @@ export default function SideThreadPane(props: {
           { variant: "destructive" },
         ),
       );
-      if (confirmed._tag === "Failure" || !confirmed.value) return;
+
+      if (Predicate.isTagged(confirmed, "Failure") || !confirmed.value) return;
     }
+
     setDeleting(true);
+
     const result = await deleteThread({
       environmentId: parentRef.environmentId,
       input: { threadId },
     });
+
     setDeleting(false);
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       releaseComposerDraftUploads(threadRef);
       useComposerDraftStore.getState().clearDraftThread(threadRef);
       useRightPanelStore.getState().closeSurface(parentRef, surface.id);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      toastManager.add({
-        type: "error",
-        title: gt("Could not delete the side chat"),
-        ...(error instanceof Error ? { description: error.message } : {}),
-      });
+      toastManager.add(
+        error instanceof Error
+          ? {
+              type: "error",
+              title: gt("Could not delete the side chat"),
+              description: error.message,
+            }
+          : { type: "error", title: gt("Could not delete the side chat") },
+      );
     }
   };
 

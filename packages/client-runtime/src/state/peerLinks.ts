@@ -44,17 +44,20 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
     // Listing probes every linked environment, so a list stays fresh briefly.
     staleTimeMs: 10_000,
   });
+
   // Names only, for opening linked threads with thread read access; it probes nothing.
   const names = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:peer-links:names",
     tag: WS_METHODS.peerLinksNames,
     staleTimeMs: 10_000,
   });
+
   const refreshLinks = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
     Effect.sync(() => {
       registry.refresh(list({ environmentId, input: {} }));
       registry.refresh(names({ environmentId, input: {} }));
     });
+
   /**
    * What a view of the thread last showed. It outlives the subscription for a while, so coming
    * back to the view shows the thread at once while the stream starts again.
@@ -65,13 +68,16 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:peer-links:last-thread-view:${key}`),
     ),
   );
+
   /**
    * A linked environment's thread, streamed while a view reads it. The subscription ends with its
    * last reader, which closes the stream at the linked environment too.
    */
   const threadView = Atom.family((key: string) => {
+    // SAFETY: keys only come from threadViewKey, which serializes a LinkedThreadViewTarget.
     const { environmentId, input } = JSON.parse(key) as LinkedThreadViewTarget;
     const kept = lastThreadView(key);
+
     const stream = runtime
       .atom(({ registry }) =>
         followStreamInEnvironment(
@@ -87,17 +93,21 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
         ),
       )
       .pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-data:peer-links:thread-stream:${key}`));
+
     return Atom.readable(
       (get) => {
         const live = get(stream);
+
         if (AsyncResult.isSuccess(live)) {
           get.set(kept, keepLinkedThreadView(get.once(kept), live.value));
         }
+
         return live;
       },
       (refresh) => refresh(stream),
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-data:peer-links:thread-view:${key}`));
   });
+
   return {
     list,
     names,
@@ -113,8 +123,10 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
     ) => {
       const atom = names({ environmentId, input: {} });
       const result = registry.get(atom);
+
       if (!AsyncResult.isSuccess(result) || result.waiting) return;
       const known = new Set(result.value.links.map((link) => link.environmentId));
+
       if (wanted.every((id) => known.has(id))) return;
       registry.refresh(atom);
     },
@@ -186,9 +198,12 @@ export function peerLinkHealth(link: PeerLinkSummary, now: DateTime.Utc): PeerLi
   if (link.status === "expired" || DateTime.isLessThanOrEqualTo(link.expiresAt, now)) {
     return { kind: "expired" };
   }
+
   if (link.status === "unreachable") return { kind: "unreachable", detail: link.lastError };
+
   if (link.lastError !== null) return { kind: "failing", detail: link.lastError };
   const days = Math.ceil(Duration.toDays(DateTime.distance(now, link.expiresAt)));
+
   return { kind: "reachable", expiresInDays: days <= EXPIRY_WARNING_DAYS ? days : null };
 }
 
@@ -214,8 +229,10 @@ export function linkThroughRoutes(input: {
   readonly now: DateTime.Utc;
 }): ReadonlyMap<EnvironmentId, LinkThroughRoute> {
   const routes = new Map<EnvironmentId, LinkThroughRoute>();
+
   for (const host of input.hosts) {
     if (host.environmentId === input.sourceEnvironmentId) continue;
+
     for (const link of host.links) {
       if (
         link.environmentId === input.sourceEnvironmentId ||
@@ -225,6 +242,7 @@ export function linkThroughRoutes(input: {
       ) {
         continue;
       }
+
       routes.set(link.environmentId, {
         viaEnvironmentId: host.environmentId,
         environmentId: link.environmentId,
@@ -233,5 +251,6 @@ export function linkThroughRoutes(input: {
       });
     }
   }
+
   return routes;
 }

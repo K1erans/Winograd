@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import type * as Schema from "effect/Schema";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -21,6 +22,7 @@ import {
   managedRelaySessionAtom,
   setManagedRelaySession,
 } from "./managedRelayState.ts";
+import { Predicate } from "effect";
 
 let registry = AtomRegistry.make();
 
@@ -95,8 +97,9 @@ function setSession() {
 }
 
 function clerkToken(expiresAtSeconds: number): string {
-  const encode = (value: unknown) =>
+  const encode = (value: Schema.Json) =>
     btoa(JSON.stringify(value)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
+
   return `${encode({ alg: "RS256" })}.${encode({ exp: expiresAtSeconds })}.c2lnbmF0dXJl`;
 }
 
@@ -106,6 +109,7 @@ describe("createManagedRelayQueryManager", () => {
   it.effect("logs a failed device listing once however many readers mount it", () =>
     Effect.gen(function* () {
       const logs: Array<unknown> = [];
+
       const runtime = Atom.runtime(
         Layer.mergeAll(
           Layer.succeed(
@@ -125,21 +129,25 @@ describe("createManagedRelayQueryManager", () => {
           }),
         ),
       );
+
       const manager = createManagedRelayQueryManager(runtime);
       setSession();
       const atom = manager.devicesAtom("account-1");
 
       const failed = Promise.withResolvers<void>();
+
       const readers = [0, 1].map(() =>
         registry.subscribe(
           atom,
           (result) => {
-            if (result._tag === "Failure") failed.resolve();
+            if (Predicate.isTagged(result, "Failure")) failed.resolve();
           },
           { immediate: true },
         ),
       );
+
       yield* Effect.promise(() => failed.promise);
+
       for (const unsubscribe of readers) unsubscribe();
 
       expect(logs).toEqual([["[t3-cloud] Relay device listing failed"]]);
@@ -168,12 +176,14 @@ describe("createManagedRelayQueryManager", () => {
     Effect.gen(function* () {
       const token = clerkToken(4_102_444_800);
       let resolveToken!: (value: string) => void;
+
       const readClerkToken = vi.fn(
         () =>
           new Promise<string>((resolve) => {
             resolveToken = resolve;
           }),
       );
+
       const session = createManagedRelaySession({
         accountId: "account-1",
         readClerkToken,
@@ -182,6 +192,7 @@ describe("createManagedRelayQueryManager", () => {
       const readsFiber = yield* Effect.all([session.readClerkToken(), session.readClerkToken()], {
         concurrency: "unbounded",
       }).pipe(Effect.forkChild);
+
       yield* Effect.yieldNow;
       expect(readClerkToken).toHaveBeenCalledTimes(1);
 
@@ -195,15 +206,18 @@ describe("createManagedRelayQueryManager", () => {
   it.effect("replaces a Clerk token read that has not answered after 4 seconds", () =>
     Effect.gen(function* () {
       const token = clerkToken(4_102_444_800);
+
       const readClerkToken = vi
         .fn<() => Promise<string | null>>()
         .mockReturnValueOnce(new Promise(() => {}))
         .mockResolvedValue(token);
+
       const session = createManagedRelaySession({ accountId: "account-1", readClerkToken });
 
       const readsFiber = yield* Effect.all([session.readClerkToken(), session.readClerkToken()], {
         concurrency: "unbounded",
       }).pipe(Effect.forkChild);
+
       yield* TestClock.adjust("3999 millis");
       expect(readClerkToken).toHaveBeenCalledTimes(1);
 

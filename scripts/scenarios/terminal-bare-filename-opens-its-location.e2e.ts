@@ -20,7 +20,9 @@ const readLines = (file: string) =>
   runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+
       if (!(yield* fs.exists(file))) return [];
+
       return (yield* fs.readFileString(file)).trim().split("\n");
     }),
   );
@@ -32,11 +34,13 @@ test(
     await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) => fs.remove(EDITOR_ARGS, { force: true })),
     );
+
     const project = await t3.project("demo", {
       "main.c": "int main(void) { return missing; }\n",
       // Enough rows that the middle of the terminal shows the diagnostic, whatever its height.
       "build.log": `${DIAGNOSTIC}\n`.repeat(200),
     });
+
     const thread = await t3.thread({ project, title: "Build", messages: ["Build it"] });
     await t3.open(thread);
 
@@ -55,8 +59,10 @@ test(
         .querySelector('[aria-label="Terminal input"]')
         ?.parentElement?.querySelector("canvas")
         ?.getBoundingClientRect();
+
       return box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null;
     });
+
     if (!canvas) throw new Error("The terminal canvas is not on the page.");
     await browser.mouse.move(canvas.x + 16, canvas.y + canvas.height / 2);
     await browser.keyboard.down("Control");

@@ -1,4 +1,5 @@
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { AsyncResult } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -48,9 +49,12 @@ function repositoryRowDescription(
   resolve: MessageResolver,
 ): string {
   if (summary === null) return error ?? resolve(msg("Checking status"));
+
   if (!summary.isRepository) return resolve(msg("Not a Git repository"));
   const branch = summary.branch ?? resolve(msg("Detached HEAD"));
+
   if (summary.changedFiles === 0) return resolve(msg("{branch} · Clean", { branch }));
+
   return resolve(
     msg(
       "{branch} · {count, plural, one {{count} file} other {{count} files}} · +{insertions} −{deletions}",
@@ -77,8 +81,10 @@ const RepositoryRow = memo(function RepositoryRow(props: {
       input: { cwd: props.section.cwd, includeRemote: false },
     }),
   );
+
   const summary = repositorySectionSummary(status.data);
   const resolve = useMessages();
+
   return (
     <ListRow
       icon="folder"
@@ -102,12 +108,14 @@ function OtherRepositoryRows(props: {
   readonly onPick: (repository: PinnedThreadRepository) => void;
 }) {
   const gt = useGT();
+
   const folders = useEnvironmentQuery(
     filesystemEnvironment.listFolders({
       environmentId: props.environmentId,
       input: { projectId: props.projectId },
     }),
   );
+
   if (folders.data === null) {
     return (
       <Text textRole="footnote" className="px-4 py-3 text-foreground-muted">
@@ -115,6 +123,7 @@ function OtherRepositoryRows(props: {
       </Text>
     );
   }
+
   const repositories =
     props.taskFolder === null
       ? pinnableThreadRepositories({
@@ -126,6 +135,7 @@ function OtherRepositoryRows(props: {
           folders: folders.data.folders,
           taskFolder: props.taskFolder,
         });
+
   if (repositories.length === 0) {
     return (
       <Text textRole="footnote" className="px-4 py-3 text-foreground-muted">
@@ -133,6 +143,7 @@ function OtherRepositoryRows(props: {
       </Text>
     );
   }
+
   return repositories.map((repository) => (
     <ListRow
       key={repository.repositoryPath}
@@ -171,12 +182,15 @@ export function ThreadRepositoryRows(props: {
   const canReadFiles = useEnvironmentScope(threadRef.environmentId, AuthFilesystemReadScope);
   const [showAll, setShowAll] = useState(false);
   const [isPickerOpen, setIsPickerOpen] = useState(false);
+
   const canAddWorktree = useAtomValue(
     filesystemEnvironment.addTaskFolderRepository.permissionAtom(threadRef.environmentId),
   );
+
   const addTaskFolderRepository = useAtomCommand(filesystemEnvironment.addTaskFolderRepository, {
     reportFailure: false,
   });
+
   const [addingName, setAddingName] = useState<string | null>(null);
 
   const sections = threadRepositorySections({
@@ -187,32 +201,42 @@ export function ThreadRepositoryRows(props: {
     taskFolder,
     reachesTracked: props.reachesTracked,
   });
+
   const addWorktree = async (repository: PinnedThreadRepository) => {
     if (addingName !== null) return;
     setAddingName(repository.name);
     setIsPickerOpen(false);
+
     const result = await addTaskFolderRepository({
       environmentId: threadRef.environmentId,
       input: { threadId: threadRef.threadId, repositoryPath: repository.repositoryPath },
     });
+
     setAddingName(null);
-    if (result._tag === "Failure") {
+
+    if (AsyncResult.isFailure(result)) {
       if (isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
         gt("Could not add {name}", { name: repository.name }),
         error instanceof Error ? error.message : String(error),
       );
+
       return;
     }
+
     props.onTaskFolderChange();
     setShowAll(true);
   };
+
   const offersPicker =
     props.reachesTracked && canReadFiles && (taskFolder === null || canAddWorktree);
+
   const explainsEmpty =
     sections.visible.length === 0 && props.explainsEmpty && props.reachesTracked;
+
   if (sections.visible.length === 0 && !explainsEmpty && !offersPicker) return null;
+
   const foldable =
     sections.hidden.length > 0 ||
     (showAll && sections.visible.length > THREAD_REPOSITORY_SECTIONS_VISIBLE);
@@ -272,9 +296,12 @@ export function ThreadRepositoryRows(props: {
           onPick={(repository) => {
             if (taskFolder !== null) {
               void addWorktree(repository);
+
               return;
             }
+
             pinRepositoryToThread(threadRef, repository);
+
             // Pins beyond the visible few would land folded away, out of sight.
             if (pinned.length >= THREAD_REPOSITORY_SECTIONS_VISIBLE) setShowAll(true);
             setIsPickerOpen(false);

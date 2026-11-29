@@ -1,3 +1,4 @@
+import * as Match from "effect/Match";
 import { describe, expect, it } from "vite-plus/test";
 import {
   ASSISTANT_CITATION_CONTEXT_LENGTH,
@@ -61,6 +62,7 @@ class SelectionNode {
     const getComputedStyle = (element: SelectionNode) => ({
       userSelect: element.closest("[data-select-none]") ? "none" : "auto",
     });
+
     return { defaultView: { getComputedStyle } };
   }
   get length() {
@@ -74,15 +76,18 @@ class SelectionNode {
   }
   get previousSibling(): SelectionNode | null {
     const siblings = this.parentElement?.childNodes;
+
     return siblings?.[siblings.indexOf(this) - 1] ?? null;
   }
   get nextSibling(): SelectionNode | null {
     const siblings = this.parentElement?.childNodes;
+
     return siblings?.[siblings.indexOf(this) + 1] ?? null;
   }
   append(...children: SelectionNode[]) {
     for (const child of children) child.parentElement = this;
     this.childNodes.push(...children);
+
     return this;
   }
   contains(node: SelectionNode): boolean {
@@ -92,6 +97,7 @@ class SelectionNode {
     return selector.split(", ").some((part) => {
       if (!part.startsWith("[")) return part === this.tagName.toLowerCase();
       const [attribute, value] = part.slice(1, -1).split("=");
+
       return (
         Object.hasOwn(this.attributes, attribute!) &&
         (value === undefined || this.attributes[attribute!] === value)
@@ -117,14 +123,17 @@ function nativeSelection(
   start: [SelectionNode, number],
   end: [SelectionNode, number],
   backwards = false,
-) {
+): Selection {
   let root = start[0];
+
   while (root.parentElement !== null) root = root.parentElement;
   const positions = new Map<SelectionNode, number[]>();
   let position = 0;
+
   const index = (node: SelectionNode) => {
     const offsets = [position++];
     positions.set(node, offsets);
+
     if (node.nodeType === 3) {
       for (let offset = 0; offset < node.length; offset++) offsets.push(position++);
     } else {
@@ -134,6 +143,7 @@ function nativeSelection(
       }
     }
   };
+
   index(root);
   const at = (node: SelectionNode, offset: number) => positions.get(node)![offset]!;
 
@@ -149,7 +159,9 @@ function nativeSelection(
     }
     get commonAncestorContainer() {
       let ancestor = this.startContainer;
+
       while (!ancestor.contains(this.endContainer)) ancestor = ancestor.parentElement!;
+
       return ancestor;
     }
     cloneRange() {
@@ -170,8 +182,10 @@ function nativeSelection(
     }
     intersectsNode(node: SelectionNode) {
       const parent = node.parentElement;
+
       if (parent === null) return true;
       const offset = parent.childNodes.indexOf(node);
+
       return (
         at(parent, offset) < at(this.endContainer, this.endOffset) &&
         at(parent, offset + 1) > at(this.startContainer, this.startOffset)
@@ -182,6 +196,9 @@ function nativeSelection(
   const range = new SelectionRange(...start, ...end);
   const anchor = backwards ? end : start;
   const focus = backwards ? start : end;
+
+  // SAFETY: captureAssistantTextSelection reads only these Selection members, and the
+  // SelectionNode fakes implement every Node member it touches.
   return {
     isCollapsed: range.collapsed,
     rangeCount: 1,
@@ -190,11 +207,12 @@ function nativeSelection(
     focusNode: focus[0],
     focusOffset: focus[1],
     getRangeAt: () => range,
-  } as unknown as Selection;
+  } as never;
 }
 
 function capture(viewport: SelectionNode, selection: Selection) {
-  return captureAssistantTextSelection(viewport as unknown as HTMLElement, selection);
+  // SAFETY: SelectionNode implements every HTMLElement member the capture walk reads.
+  return captureAssistantTextSelection(viewport as never, selection);
 }
 
 describe("captureAssistantTextSelection", () => {
@@ -213,12 +231,13 @@ describe("captureAssistantTextSelection", () => {
       const nextText = textNode("Another response.");
       const nextBlock = assistantSource(new SelectionNode("P").append(nextText));
       const viewport = new SelectionNode("MAIN").append(source, nextBlock);
-      const end: [SelectionNode, number] =
-        boundary === "next text"
-          ? [nextText, 0]
-          : boundary === "next block"
-            ? [nextBlock, 0]
-            : [viewport, 1];
+
+      const end = Match.value(boundary).pipe(
+        Match.when("next text", (): [SelectionNode, number] => [nextText, 0]),
+        Match.when("next block", (): [SelectionNode, number] => [nextBlock, 0]),
+        Match.orElse((): [SelectionNode, number] => [viewport, 1]),
+      );
+
       const selection = nativeSelection([quote, 0], end, backwards);
       const captured = capture(viewport, selection);
 
@@ -233,10 +252,12 @@ describe("captureAssistantTextSelection", () => {
 
   it("captures the final paragraph when Chromium extends to the timestamp paragraph boundary", () => {
     const quote = textNode("The final paragraph.");
+
     const source = assistantSource(
       new SelectionNode("P").append(textNode("Earlier answer.")),
       new SelectionNode("P").append(quote),
     );
+
     const timestampText = textNode("1:50 AM");
     const timestamp = new SelectionNode("P").append(timestampText);
     new SelectionNode("MAIN").append(
@@ -259,6 +280,7 @@ describe("captureAssistantTextSelection", () => {
     const quote = textNode("Recording your answers in the session note:");
     const source = assistantSource(new SelectionNode("P").append(quote));
     const nextParagraph = new SelectionNode("P").append(textNode("1. What it means."));
+
     const viewport = new SelectionNode("MAIN").append(
       source,
       new SelectionNode("DIV", "", { "data-select-none": "" }).append(textNode("echo ok")),
@@ -276,10 +298,12 @@ describe("captureAssistantTextSelection", () => {
     const quote = textNode("Selected response.");
     const source = assistantSource(quote);
     const viewport = new SelectionNode("MAIN").append(assistantSource(previous), source);
+
     const captured = capture(
       viewport,
       nativeSelection([previous, previous.length], [quote, quote.length]),
     );
+
     expect(captured?.source).toBe(source);
     expect(captured?.selector).toEqual(selector(quote.data));
   });
@@ -289,10 +313,12 @@ describe("captureAssistantTextSelection", () => {
     (backwards) => {
       const first = textNode("Repeated quote.");
       const second = textNode(first.data);
+
       const viewport = new SelectionNode("MAIN").append(
         assistantSource(first),
         assistantSource(second),
       );
+
       expect(capture(viewport, nativeSelection([first, 0], [second, 1], backwards))).toBeNull();
     },
   );
@@ -300,10 +326,12 @@ describe("captureAssistantTextSelection", () => {
   it("accepts a control endpoint only when none of its text is selected", () => {
     const quote = textNode("A paragraph.");
     const control = textNode("Copy");
+
     const source = assistantSource(
       new SelectionNode("P").append(quote),
       new SelectionNode("BUTTON").append(control),
     );
+
     expect(capture(source, nativeSelection([quote, 0], [control, 0]))?.selector).toEqual(
       selector(quote.data),
     );
@@ -327,12 +355,14 @@ describe("captureAssistantTextSelection", () => {
   it("keeps exact multiline Unicode text and omits interior controls and hidden text", () => {
     const first = textNode("Before 😀 ");
     const code = textNode("first line\r\n  second line\t🚀");
+
     const source = assistantSource(
       new SelectionNode("P").append(first, new SelectionNode("EM").append(textNode("cafe\u0301"))),
       new SelectionNode("BUTTON").append(textNode("Copy")),
       new SelectionNode("SPAN", "", { hidden: "" }).append(textNode("Hidden")),
       new SelectionNode("PRE").append(new SelectionNode("CODE").append(code)),
     );
+
     expect(
       capture(source, nativeSelection([first, 0], [code, code.length], true))?.selector,
     ).toEqual(selector("Before 😀 cafe\u0301\nfirst line\r\n  second line\t🚀"));
@@ -399,8 +429,10 @@ describe("createAssistantTextSelector", () => {
     (side) => {
       const prefix = "x".repeat(ASSISTANT_CITATION_CONTEXT_LENGTH - (side === "prefix" ? 1 : 0));
       const suffix = "y".repeat(ASSISTANT_CITATION_CONTEXT_LENGTH - (side === "suffix" ? 1 : 0));
+
       const occurrence = (character: string) =>
         `${side === "prefix" ? character : ""}${prefix}quote${suffix}${side === "suffix" ? character : ""}`;
+
       const text = `${occurrence("😀")} / ${occurrence("\uFFFD")}`;
       const start = text.indexOf("quote");
       const captured = createAssistantTextSelector(text, start, start + 5);

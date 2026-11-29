@@ -23,9 +23,11 @@ export function LinkedEnvironmentsSection(props: {
   const config = useEnvironmentServerConfig(props.environmentId);
   const canRead = useEnvironmentScope(props.environmentId, AuthAccessReadScope);
   const supported = canRead && offersLinkedEnvironments(config);
+
   const listAtom = supported
     ? peerLinkEnvironment.list({ environmentId: props.environmentId, input: {} })
     : null;
+
   const links = useEnvironmentQuery(listAtom);
   const registry = useContext(RegistryContext);
   // Links change outside this client, and the shared list only revalidates when built, so
@@ -33,13 +35,17 @@ export function LinkedEnvironmentsSection(props: {
   useFocusEffect(
     useCallback(() => {
       if (listAtom === null) return;
+
       const askAgain = () => {
         if (!registry.get(listAtom).waiting) registry.refresh(listAtom);
       };
+
       askAgain();
+
       const subscription = AppState.addEventListener("change", (state) => {
         if (state === "active") askAgain();
       });
+
       return () => subscription.remove();
     }, [listAtom, registry]),
   );
@@ -51,17 +57,21 @@ export function LinkedEnvironmentsSection(props: {
       const updateNow = () => setNowMs(Date.now());
       updateNow();
       const timer = setInterval(updateNow, 60_000);
+
       const subscription = AppState.addEventListener("change", (state) => {
         if (state === "active") updateNow();
       });
+
       return () => {
         clearInterval(timer);
         subscription.remove();
       };
     }, [hasLinks]),
   );
+
   if (!supported || links.error || !links.data || links.data.links.length === 0) return null;
   const now = DateTime.makeUnsafe(nowMs);
+
   return (
     <View className="mt-5 gap-3">
       <SettingsSection
@@ -69,6 +79,7 @@ export function LinkedEnvironmentsSection(props: {
       >
         {links.data.links.map((link) => {
           const health = peerLinkHealth(link, now);
+
           const status =
             health.kind === "expired"
               ? gt("Expired. Link it again with a new pairing code.")
@@ -82,6 +93,7 @@ export function LinkedEnvironmentsSection(props: {
                         { count: health.expiresInDays },
                       )
                     : gt("Reachable");
+
           return (
             <View key={link.environmentId} className="gap-0.5 p-4">
               <Text className="text-base font-t3-bold text-foreground">{link.label}</Text>

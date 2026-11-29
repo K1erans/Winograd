@@ -11,6 +11,7 @@ export const SecretProviderSlug = TrimmedNonEmptyString.check(
 );
 
 export const SecretProviderId = SecretProviderSlug.pipe(Schema.brand("SecretProviderId"));
+
 export type SecretProviderId = typeof SecretProviderId.Type;
 
 // Provider-specific syntax is the secret provider driver's to check.
@@ -24,4 +25,5 @@ export const SecretReference = Schema.Struct({
   provider: SecretProviderId,
   reference: SecretReferencePath,
 });
+
 export type SecretReference = typeof SecretReference.Type;

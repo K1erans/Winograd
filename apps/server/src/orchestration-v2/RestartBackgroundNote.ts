@@ -15,27 +15,37 @@ import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentP
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { Predicate } from "effect";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
+
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
 
 const MAX_LABEL_LENGTH = 160;
 
-function compactLabel(value: unknown, maxLength = MAX_LABEL_LENGTH): string | undefined {
-  if (typeof value !== "string") return undefined;
+function compactLabel(
+  value: string | null | undefined,
+  maxLength = MAX_LABEL_LENGTH,
+): string | undefined {
+  if (!Predicate.isString(value)) return undefined;
   const text = value.replaceAll(/\s+/g, " ").trim();
+
   if (text.length === 0) return undefined;
+
   if (text.length <= maxLength) return text;
   // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
   const last = text.charCodeAt(maxLength - 2);
   const end = last >= 0xd800 && last <= 0xdbff ? maxLength - 2 : maxLength - 1;
+
   return `${text.slice(0, end)}…`;
 }
 
 /** A bounded label that keeps its id suffix whole whenever it fits. */
-function labelWithId(name: unknown, fallback: string, suffix: string): string {
+function labelWithId(name: string | null | undefined, fallback: string, suffix: string): string {
   const budget = MAX_LABEL_LENGTH - suffix.length;
+
   if (budget < 2) return compactLabel(`${fallback}${suffix}`) ?? fallback;
+
   return `${compactLabel(name, budget) ?? compactLabel(fallback, budget)}${suffix}`;
 }
 
@@ -48,6 +58,7 @@ export function cancelledTurnItemWork(
     case "subagent": {
       const nativeId =
         item.origin === "provider_native" ? (resumeId ?? item.nativeItemRef?.nativeId) : undefined;
+
       return {
         kind: "subagent",
         label: labelWithId(
@@ -62,24 +73,31 @@ export function cancelledTurnItemWork(
         id: item.id,
       };
     }
+
     case "command_execution":
-      return {
-        kind: item.monitor === true ? "monitor" : "shell",
-        label: compactLabel(item.input) ?? compactLabel(item.title) ?? "background command",
-        id: item.id,
-        ...(item.completionWake === "always" ? { awaited: true as const } : {}),
-      };
+      return item.completionWake === "always"
+        ? {
+            kind: item.monitor === true ? "monitor" : "shell",
+            label: compactLabel(item.input) ?? compactLabel(item.title) ?? "background command",
+            id: item.id,
+            awaited: true as const,
+          }
+        : {
+            kind: item.monitor === true ? "monitor" : "shell",
+            label: compactLabel(item.input) ?? compactLabel(item.title) ?? "background command",
+            id: item.id,
+          };
     case "dynamic_tool": {
       const monitor =
-        item.input !== null &&
-        typeof item.input === "object" &&
-        Reflect.get(item.input, "persistent") === true;
+        Predicate.hasProperty(item.input, "persistent") && item.input.persistent === true;
+
       return {
         kind: monitor ? "monitor" : "task",
         label: compactLabel(item.title) ?? compactLabel(item.toolName) ?? "background tool",
         id: item.id,
       };
     }
+
     default:
       return undefined;
   }
@@ -91,6 +109,7 @@ export function awaitingProviderThreadId(
   runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "providerThreadId">>,
 ): OrchestrationV2Run["providerThreadId"] | undefined {
   const runProviderThreadId = runs.find((run) => run.id === item.runId)?.providerThreadId;
+
   return item.type === "subagent" && item.origin === "provider_native"
     ? (runProviderThreadId ?? item.providerThreadId)
     : (item.providerThreadId ?? runProviderThreadId);
@@ -108,6 +127,7 @@ function restartWorkKind(task: OrchestrationV2PendingBackgroundTask): Work["kind
       return "task";
     default:
       task satisfies never;
+
       return "task";
   }
 }
@@ -120,17 +140,28 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
       id: task.parentTaskId,
     };
   }
+
   const kind = restartWorkKind(task);
   const description = compactLabel(task.description);
-  return {
-    kind,
-    label:
-      compactLabel(
-        description === undefined ? task.taskId : `${description} (id ${task.taskId})`,
-      ) ?? "background task",
-    id: task.taskId,
-    ...(task.awaited === true ? { awaited: true as const } : {}),
-  };
+
+  return task.awaited === true
+    ? {
+        kind,
+        label:
+          compactLabel(
+            description === undefined ? task.taskId : `${description} (id ${task.taskId})`,
+          ) ?? "background task",
+        id: task.taskId,
+        awaited: true as const,
+      }
+    : {
+        kind,
+        label:
+          compactLabel(
+            description === undefined ? task.taskId : `${description} (id ${task.taskId})`,
+          ) ?? "background task",
+        id: task.taskId,
+      };
 }
 
 const MAX_NOTE_ENTRIES = 10;
@@ -144,6 +175,7 @@ export function restartCancelledBackgroundWorkNote(
   cause: BackgroundWorkLossCause = "server_restart",
 ): string {
   const omitted = work.length - MAX_NOTE_ENTRIES;
+
   return [
     `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
     ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
@@ -177,12 +209,15 @@ export function pendingStoppedDelegatedTasks(input: {
       .filter((run) => run.providerThreadId === input.providerThreadId && cohortWasStopped(run))
       .map((run) => run.id),
   );
+
   if (stoppedRunIds.size === 0) return [];
+
   const completedAttemptIds = new Set(
     input.providerTurns
       .filter((turn) => turn.status === "completed")
       .map((turn) => turn.runAttemptId),
   );
+
   const toldRunRequests = input.runs
     .filter(
       (run) =>
@@ -193,6 +228,7 @@ export function pendingStoppedDelegatedTasks(input: {
         ),
     )
     .map((run) => DateTime.toEpochMillis(run.requestedAt));
+
   return input.subagents.filter(
     (task) =>
       task.origin === "app_owned" &&
@@ -210,6 +246,7 @@ export function pendingStoppedDelegatedTasks(input: {
 
 export function stoppedDelegatedTasksNote(tasks: ReadonlyArray<OrchestrationV2Subagent>): string {
   const omitted = tasks.length - MAX_NOTE_ENTRIES;
+
   return [
     "Note: Stop on this thread also stopped these delegated tasks before they finished. They will not report back on their own, so check them with task_status and start again what you still need:",
     ...tasks
@@ -317,11 +354,14 @@ export function delegatedTaskRuns(
   const owned = new Set(
     projection.runs.filter((run) => run.delegatedTaskId === taskId).map((run) => run.id),
   );
+
   const untagged = new Set(
     projection.runs.filter((run) => run.delegatedTaskId === undefined).map((run) => run.id),
   );
+
   for (let grew = owned.size > 0; grew;) {
     grew = false;
+
     for (const { runId, delegatedCompletion } of projection.messages) {
       if (
         runId === null ||
@@ -335,6 +375,7 @@ export function delegatedTaskRuns(
       grew = true;
     }
   }
+
   return projection.runs.filter((run) => owned.has(run.id));
 }
 
@@ -354,6 +395,7 @@ export function delegatedTaskAwaitsWork(
   },
 ): boolean {
   const runIds = new Set<string | null>(runs.map((run) => run.id));
+
   return (
     child.subagents.some((task) => runIds.has(task.runId) && subagentHoldsCompletion(task)) ||
     child.providerThreads.some((thread) =>
@@ -371,13 +413,16 @@ export function delegatedTaskResultRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): OrchestrationV2Run | undefined {
   const taskRuns = runs.toSorted((a, b) => b.ordinal - a.ordinal);
+
   const awaited = taskRuns.filter(
     (run) => !cancelledBeforeStart(run) && !(run.status === "queued" && run.queueHeld === true),
   );
+
   // Executing work reports the task's state; a reordered queue can finish a newer run before an older one.
   const executing = awaited.find((run) =>
     ["preparing", "starting", "running", "waiting"].includes(run.status),
   );
+
   return executing ?? awaited.find((run) => run.status === "queued") ?? awaited[0] ?? taskRuns[0];
 }
 
@@ -411,6 +456,7 @@ export function continuationStartRetryDelayMs(
   if (!continuationFailedBeforePrompt(run, projection.providerTurns)) return;
   // These fail the same way however often they start.
   const failureClass = latestRootProviderFailure(run, projection.turnItems)?.class;
+
   if (
     failureClass === "usage_limit" ||
     failureClass === "permission_error" ||
@@ -418,6 +464,7 @@ export function continuationStartRetryDelayMs(
   )
     return;
   let failedStarts = 0;
+
   for (
     let current: OrchestrationV2Run | undefined = run;
     current !== undefined && continuationFailedBeforePrompt(current, projection.providerTurns);
@@ -426,6 +473,7 @@ export function continuationStartRetryDelayMs(
     )
   )
     failedStarts += 1;
+
   return CONTINUATION_START_RETRY_DELAYS_MS[failedStarts - 1];
 }
 
@@ -445,20 +493,27 @@ function continuationLookup(
   attempts: ReadonlyArray<Attempt>,
 ) {
   const runsById = new Map<string, OrchestrationV2Run>();
+
   for (const run of runs) if (!runsById.has(run.id)) runsById.set(run.id, run);
   const completedAttempts = new Set<string | null>();
   const cancelledAttempts = new Set<string | null>();
+
   for (const turn of providerTurns) {
     if (turn.status === "completed") completedAttempts.add(turn.runAttemptId);
     else if (turn.status === "cancelled") cancelledAttempts.add(turn.runAttemptId);
   }
+
   const completedRuns = new Set<string>();
+
   for (const attempt of attempts)
     if (completedAttempts.has(attempt.id)) completedRuns.add(attempt.runId);
+
   return { runsById, completedAttempts, cancelledAttempts, completedRuns };
 }
 
 type ContinuationLookup = ReturnType<typeof continuationLookup>;
+
+type ContinuationNote = { readonly work: ReadonlyArray<Work>; readonly settled: boolean };
 
 /** Running does not prove prompt acceptance; carry continuation notes until a completed turn proves delivery. */
 export function restartContinuationNote(
@@ -466,28 +521,31 @@ export function restartContinuationNote(
   runs: ReadonlyArray<OrchestrationV2Run>,
   providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>,
   attempts: ReadonlyArray<Attempt>,
-): { readonly work: ReadonlyArray<Work>; readonly settled: boolean } {
+): ContinuationNote {
   return continuationNote(source, continuationLookup(runs, providerTurns, attempts));
 }
 
 function continuationNote(
   source: OrchestrationV2Run,
   { runsById, completedAttempts, cancelledAttempts, completedRuns }: ContinuationLookup,
-): { readonly work: ReadonlyArray<Work>; readonly settled: boolean } {
+): ContinuationNote {
   let current = source;
   let work = current.restartCancelledBackgroundWork ?? [];
   const visited = new Set([current.id]);
+
   while (
     current.restartContinuationOfRunId !== undefined &&
     !completedRuns.has(current.id) &&
     !(current.activeAttemptId !== null && completedAttempts.has(current.activeAttemptId))
   ) {
     const previous = runsById.get(current.restartContinuationOfRunId);
+
     if (previous === undefined || visited.has(previous.id)) break;
     visited.add(previous.id);
     current = previous;
     work = mergeRestartCancelledBackgroundWork(current.restartCancelledBackgroundWork ?? [], work);
   }
+
   return {
     work,
     settled: isNoteSource(current, (attemptId) => cancelledAttempts.has(attemptId)),
@@ -514,6 +572,7 @@ function isNoteContinuation(
     run.restartContinuationOfRunId === undefined
       ? undefined
       : lookup.runsById.get(run.restartContinuationOfRunId);
+
   return source !== undefined && continuationNote(source, lookup).work.length > 0;
 }
 
@@ -540,20 +599,25 @@ export function pendingRestartCancelledBackgroundWork(input: {
     return [];
   const providerThreadId = input.run.providerThreadId;
   const sameThread = input.runs.filter((run) => run.providerThreadId === providerThreadId);
+
   const sources = sameThread.filter(
     (source) =>
       (source.restartCancelledBackgroundWork?.length ?? 0) > 0 && runRanAfter(input.run, source),
   );
+
   // Threads whose server never restarted carry no notes; skip every other lookup for them.
   if (sources.length === 0) return [];
   const compactionMessageIds = input.compactionMessageIds();
   const isCompaction = (run: typeof input.run) => compactionMessageIds.has(run.userMessageId);
+
   if (isCompaction(input.run)) return [];
+
   const deliveredAttemptIds = new Set(
     input.providerTurns
       .filter((turn) => turn.providerThreadId === providerThreadId && turn.status === "completed")
       .map((turn) => turn.runAttemptId),
   );
+
   // Earlier attempts may already have delivered the note; a steer's replacement attempt must not repeat it.
   const alreadyDelivered = input.attempts.some(
     (attempt) =>
@@ -561,13 +625,16 @@ export function pendingRestartCancelledBackgroundWork(input: {
       attempt.id !== input.run.activeAttemptId &&
       deliveredAttemptIds.has(attempt.id),
   );
+
   if (alreadyDelivered) return [];
   const deliveredRunIds = new Set<string>();
+
   for (const attempt of input.attempts)
     if (deliveredAttemptIds.has(attempt.id)) deliveredRunIds.add(attempt.runId);
   let lookup: ContinuationLookup | undefined;
   // runRanAfter is a total order, so a source precedes some prompted run iff it precedes the latest one.
   let latestPrompted: OrchestrationV2Run | undefined;
+
   for (const candidate of sameThread) {
     if (
       candidate.id !== input.run.id &&
@@ -584,6 +651,7 @@ export function pendingRestartCancelledBackgroundWork(input: {
     )
       latestPrompted = candidate;
   }
+
   return sources
     .filter((source) => latestPrompted === undefined || !runRanAfter(latestPrompted, source))
     .reduce<ReadonlyArray<Work>>(
@@ -600,11 +668,14 @@ export function mergeRestartCancelledBackgroundWork(
   const identity = (entry: Work) => entry.id ?? `${entry.kind}\u0000${entry.label}`;
   const seen = new Set(current.map(identity));
   const merged = [...current];
+
   for (const entry of added) {
     const key = identity(entry);
+
     if (seen.has(key)) continue;
     seen.add(key);
     merged.push(entry);
   }
+
   return merged;
 }

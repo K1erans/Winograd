@@ -38,6 +38,7 @@ import { projectEnvironment } from "~/state/projects";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
+import { Predicate } from "effect";
 
 export const ProposedPlanCard = memo(function ProposedPlanCard({
   planMarkdown,
@@ -61,9 +62,11 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
   const [lastSavePath, setLastSavePath] = useState("");
   const [isSavingToWorkspace, setIsSavingToWorkspace] = useState(false);
+
   const writeProjectFile = useAtomCommand(projectEnvironment.writeFile, {
     reportFailure: false,
   });
+
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: {
       target: "plan",
@@ -81,13 +84,16 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
       );
     },
   });
+
   const title = proposedPlanTitle(planMarkdown) ?? gt("Proposed plan");
   const lineCount = planMarkdown.split("\n").length;
   const canCollapse = planMarkdown.length > 900 || lineCount > 20;
   const displayedPlanMarkdown = stripDisplayedPlanMarkdown(planMarkdown);
+
   const collapsedPreview = canCollapse
     ? buildCollapsedProposedPlanPreviewMarkdown(planMarkdown, { maxLines: 10 }, messages)
     : null;
+
   const isCollapsed = canCollapse && !expanded;
   // Mount clipped plans during find to count hidden matches without revealing them.
   const showPreview = isCollapsed && !findActive;
@@ -105,6 +111,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
 
   const openSaveDialog = () => {
     if (!canWriteFiles) return;
+
     if (!workspaceRoot) {
       toastManager.add(
         stackedThreadToast({
@@ -113,21 +120,26 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           description: gt("This thread does not have a workspace path to save into."),
         }),
       );
+
       return;
     }
+
     setIsSaveDialogOpen(true);
   };
 
   const handleSaveToWorkspace = (savePath: string) => {
     const relativePath = savePath.trim();
+
     if (!workspaceRoot || !readEnvironmentScope(environmentId, AuthFilesystemWriteScope)) {
       return;
     }
+
     if (!relativePath) {
       toastManager.add({
         type: "warning",
         title: gt("Enter a workspace path"),
       });
+
       return;
     }
 
@@ -142,16 +154,20 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           contents: saveContents,
         },
       });
+
       setIsSavingToWorkspace(false);
-      if (result._tag === "Success") {
+
+      if (Predicate.isTagged(result, "Success")) {
         setIsSaveDialogOpen(false);
         toastManager.add({
           type: "success",
           title: gt("Plan saved to workspace"),
           description: result.value.relativePath,
         });
+
         return;
       }
+
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add(
@@ -286,6 +302,7 @@ function SavePlanToWorkspaceForm({
   const gt = useGT();
   const [savePath, setSavePath] = useState(initialPath);
   const savePathInputId = useId();
+
   return (
     <>
       <DialogHeader>

@@ -23,6 +23,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { subscribeOrchestrationV2Thread } from "../ws.ts";
+import { Predicate } from "effect";
 
 /** How soon an open stream ends after its link is revoked here or the beta is turned off. */
 const ACCESS_RECHECK_INTERVAL = Duration.seconds(30);
@@ -32,6 +33,7 @@ const NO_STORE = { "cache-control": "no-store" };
 const encodeStreamItem = Schema.encodeEffect(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadStreamItem)),
 );
+
 const encodeHistoryPage = Schema.encodeEffect(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
 const encodeItem = Schema.encodeEffect(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
 
@@ -44,28 +46,38 @@ const refusal = (status: number, error: string) =>
  */
 const admitLink = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
+
   if (request.headers.origin !== undefined) return refusal(403, "origin_not_allowed");
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
   const settings = yield* ServerSettings.ServerSettingsService;
+
   const linksEnabled = settings.getSettings.pipe(
     Effect.map((current) => current.linkedEnvironmentsEnabled),
     Effect.orElseSucceed(() => false),
   );
+
   // Verifying renews the link's session, as each `/mcp` call does.
   const verify = auth.authenticateMcpClient(request).pipe(Effect.option);
   const client = yield* verify;
-  if (client._tag === "None") return refusal(401, "unauthorized");
+
+  if (Predicate.isTagged(client, "None")) return refusal(401, "unauthorized");
+
   if (!client.value.peerLink) return refusal(403, "not_a_link_session");
+
   if (!(yield* linksEnabled)) return refusal(403, "linked_environments_off");
   const params = new URLSearchParams(request.url.split("?", 2)[1] ?? "");
   const threadId = params.get("thread");
+
   if (!threadId) return refusal(400, "invalid_request");
   const threads = yield* ThreadManagement.ThreadManagementService;
   const shell = yield* threads.getThreadShell(ThreadId.make(threadId)).pipe(Effect.option);
-  if (shell._tag === "None") return refusal(500, "thread_read_failed");
+
+  if (Predicate.isTagged(shell, "None")) return refusal(500, "thread_read_failed");
+
   if (shell.value === null || shell.value.deletedAt !== null) {
     return refusal(404, "thread_not_found");
   }
+
   return {
     threadId: shell.value.id,
     params,
@@ -74,7 +86,7 @@ const admitLink = Effect.gen(function* () {
     revoked: Effect.all([verify, linksEnabled]).pipe(
       Effect.repeat({
         schedule: Schedule.spaced(ACCESS_RECHECK_INTERVAL),
-        until: ([current, enabled]) => current._tag === "None" || !enabled,
+        until: ([current, enabled]) => Predicate.isTagged(current, "None") || !enabled,
       }),
     ),
   };
@@ -98,12 +110,16 @@ const streamRoute = HttpRouter.add(
   PEER_LINK_THREAD_STREAM_ROUTE,
   Effect.gen(function* () {
     const admitted = yield* admitLink;
+
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+
     const items = yield* subscribeOrchestrationV2Thread({
       threadId: admitted.threadId,
       acceptBoundedSnapshot: true,
     }).pipe(Effect.option);
-    if (items._tag === "None") return refusal(500, "thread_read_failed");
+
+    if (Predicate.isTagged(items, "None")) return refusal(500, "thread_read_failed");
+
     return withLinkExpiry(
       eventStreamResponse(
         items.value.pipe(
@@ -123,14 +139,19 @@ const historyRoute = HttpRouter.add(
   PEER_LINK_THREAD_HISTORY_ROUTE,
   Effect.gen(function* () {
     const admitted = yield* admitLink;
+
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
     const cursor = admitted.params.get("cursor");
+
     if (!cursor) return refusal(400, "invalid_request");
     const threads = yield* ThreadManagement.ThreadManagementService;
+
     const body = yield* threads
       .getThreadHistoryPage(admitted.threadId, cursor)
       .pipe(Effect.flatMap(encodeHistoryPage), Effect.option);
-    if (body._tag === "None") return refusal(500, "thread_read_failed");
+
+    if (Predicate.isTagged(body, "None")) return refusal(500, "thread_read_failed");
+
     return withLinkExpiry(
       HttpServerResponse.jsonUnsafe(body.value, { headers: NO_STORE }),
       admitted.linkExpiresAt,
@@ -143,14 +164,19 @@ const itemRoute = HttpRouter.add(
   PEER_LINK_THREAD_ITEM_ROUTE,
   Effect.gen(function* () {
     const admitted = yield* admitLink;
+
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
     const itemId = admitted.params.get("item");
+
     if (!itemId) return refusal(400, "invalid_request");
     const threads = yield* ThreadManagement.ThreadManagementService;
+
     const body = yield* threads
       .getTurnItem({ threadId: admitted.threadId, itemId: TurnItemId.make(itemId) })
       .pipe(Effect.flatMap(encodeItem), Effect.option);
-    if (body._tag === "None") return refusal(500, "thread_read_failed");
+
+    if (Predicate.isTagged(body, "None")) return refusal(500, "thread_read_failed");
+
     return withLinkExpiry(
       HttpServerResponse.jsonUnsafe(body.value, { headers: NO_STORE }),
       admitted.linkExpiresAt,

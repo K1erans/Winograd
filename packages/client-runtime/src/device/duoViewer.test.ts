@@ -1,27 +1,30 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { Scene, PerspectiveCamera, Box3, Quaternion } from "three";
+import type { DeviceAssetSource } from "./model.ts";
 
 const gpu = vi.hoisted(() => ({
-  instances: [] as {
+  instances: new Array<{
     blank: boolean;
     allocations: number;
     frames: Scene[];
     views: { camera: PerspectiveCamera; bounds: Box3; quaternion: Quaternion }[];
     dispose: ReturnType<typeof vi.fn>;
     forceContextLoss: ReturnType<typeof vi.fn>;
-  }[],
+  }>(),
   environmentDispose: vi.fn(),
 }));
+
 vi.mock("three", async () => {
   const actual = await vi.importActual<typeof import("three")>("three");
+
   return {
     ...actual,
     WebGLRenderer: class {
       state = {
         blank: true,
         allocations: 0,
-        frames: [] as Scene[],
-        views: [] as { camera: PerspectiveCamera; bounds: Box3; quaternion: Quaternion }[],
+        frames: new Array<Scene>(),
+        views: new Array<{ camera: PerspectiveCamera; bounds: Box3; quaternion: Quaternion }>(),
         dispose: vi.fn(),
         forceContextLoss: vi.fn(),
       };
@@ -59,18 +62,23 @@ vi.mock("three", async () => {
     },
   };
 });
+
 const models = vi.hoisted(() => ({
   resolve: (_model: { asset: import("three").Group; dispose: () => void }) => {},
+  // SAFETY: widens the initial null so the model mock can store its signal later.
   signal: null as AbortSignal | null,
 }));
+
 vi.mock("./modelScene.ts", () => ({
-  loadDeviceModel: (_source: unknown, signal: AbortSignal) => {
+  loadDeviceModel: (_source: DeviceAssetSource, signal: AbortSignal) => {
     models.signal = signal;
+
     return new Promise((resolve) => {
       models.resolve = resolve;
     });
   },
 }));
+
 import { Group, Mesh, MeshBasicMaterial, PlaneGeometry } from "three";
 import { createDuoViewer } from "./duoViewer.ts";
 
@@ -90,6 +98,7 @@ function fixture(
   let id = 0;
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
     pending.set(++id, callback);
+
     return id;
   });
   vi.stubGlobal("cancelAnimationFrame", (id: number) => pending.delete(id));
@@ -110,36 +119,57 @@ function fixture(
       }),
     }),
   });
+  // SAFETY: the renderer is mocked, so the viewer only adds and removes listeners on its canvas.
   const canvas = new EventTarget() as HTMLCanvasElement;
-  const viewer = createDuoViewer({
-    canvas,
-    sources: {
-      1: { width: 1398, height: 2034 } as HTMLCanvasElement,
-      3: { width: 2007, height: 2853 } as HTMLCanvasElement,
-    },
-    model: { id: "iphone-duo", url: "/duo.glb" },
-    onUnavailable: vi.fn(),
-    onOrientationRequested,
-    ...(onPanelRequested ? { onPanelRequested } : {}),
-  });
+
+  // SAFETY: the viewer reads only width and height from panel sources before drawing them.
+  const viewer = createDuoViewer(
+    onPanelRequested
+      ? {
+          canvas,
+          sources: {
+            1: { width: 1398, height: 2034 } as HTMLCanvasElement,
+            3: { width: 2007, height: 2853 } as HTMLCanvasElement,
+          },
+          model: { id: "iphone-duo", url: "/duo.glb" },
+          onUnavailable: vi.fn(),
+          onOrientationRequested,
+          onPanelRequested,
+        }
+      : {
+          canvas,
+          sources: {
+            1: { width: 1398, height: 2034 } as HTMLCanvasElement,
+            3: { width: 2007, height: 2853 } as HTMLCanvasElement,
+          },
+          model: { id: "iphone-duo", url: "/duo.glb" },
+          onUnavailable: vi.fn(),
+          onOrientationRequested,
+        },
+  );
+
   const draw = () => {
     const callbacks = [...pending.values()];
     pending.clear();
     callbacks.forEach((callback) => callback(0));
   };
+
   return { viewer, draw, pending, state: gpu.instances[0]!, onOrientationRequested, drawImage };
 }
 
 function asset() {
   const group = new Group();
+
   for (const [name, names] of [
     ["left-half", ["cover-display", "inner-display-left"]],
     ["right-half", ["inner-display-right"]],
   ] as const) {
     const leaf = new Group();
     leaf.name = name;
+
     for (const name of names) {
       const mesh = new Mesh(new PlaneGeometry(1, 2), new MeshBasicMaterial());
+
       if (name === "cover-display") mesh.geometry.rotateY(Math.PI);
       mesh.geometry.translate(
         name === "inner-display-right" ? 0.5 : -0.5,
@@ -149,8 +179,10 @@ function asset() {
       mesh.name = name;
       leaf.add(mesh);
     }
+
     group.add(leaf);
   }
+
   return group;
 }
 
@@ -169,6 +201,7 @@ it("cancels loading and disposes a late model after unmount without installing o
 
 it("uses the elected primary frame during handoff and never lets a stale fixed-panel feed overwrite it", async () => {
   const { viewer, drawImage } = fixture();
+
   const cover = {
     width: 1398,
     height: 2034,
@@ -176,7 +209,9 @@ it("uses the elected primary frame during handoff and never lets a stale fixed-p
     screenId: 1,
     hingeAngle: 90,
   };
+
   viewer.setScreen(cover);
+  // SAFETY: the viewer reads only width and height from a frame before drawing it.
   const primary = { width: 1398, height: 2034 } as HTMLCanvasElement;
   viewer.frameUpdated(1, primary);
   expect(drawImage.mock.calls.at(-1)?.[0]).toBe(primary);
@@ -186,6 +221,7 @@ it("uses the elected primary frame during handoff and never lets a stale fixed-p
   viewer.frameUpdated(3, primary);
   expect(drawImage).toHaveBeenCalledTimes(uploads);
   viewer.setScreen({ ...cover, width: 2007, height: 2853, screenId: 3 });
+  // SAFETY: the viewer reads only width and height from a frame before drawing it.
   const inner = { width: 2007, height: 2853 } as HTMLCanvasElement;
   viewer.frameUpdated(3, inner);
   expect(drawImage.mock.calls.at(-1)?.[0]).toBe(inner);

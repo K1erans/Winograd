@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { NativeSyntheticEvent } from "react-native";
+import type { NativeReviewDiffDebugEvent } from "../diffs/nativeReviewDiffSurface";
 
 import { createNativeReviewDiffTheme, type NativeReviewDiffData } from "./nativeReviewDiffAdapter";
 import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCodeSurface";
@@ -7,6 +8,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { useNativeReviewDiffHighlighting } from "./useNativeReviewDiffHighlighting";
 import { buildNativeReviewTokensResetKey } from "./reviewDiffBridgeKeys";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
+import { Predicate } from "effect";
 
 export function useNativeReviewDiffBridge(input: {
   readonly threadKey: string | null;
@@ -28,11 +30,13 @@ export function useNativeReviewDiffBridge(input: {
     threadKey,
     viewedFileIds,
   } = input;
+
   const { nativeReviewDiffStyle } = useAppearanceCodeSurface();
   const { themeAppearance: scheme, themeId } = useAppearancePreferences();
   const appTheme = useUniwindTheme();
   const [surfaceGeneration, setSurfaceGeneration] = useState(0);
   const hasMountedContentRef = useRef(false);
+
   const [collapsedCommentIds, setCollapsedCommentIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -41,17 +45,21 @@ export function useNativeReviewDiffBridge(input: {
     () => createNativeReviewDiffTheme(scheme, themeId, appTheme),
     [appTheme, scheme, themeId],
   );
+
   const collapsedFileIdsSet = useMemo(() => new Set(collapsedFileIds), [collapsedFileIds]);
   const rowsJson = useMemo(() => JSON.stringify(data.rows), [data.rows]);
   const collapsedFileIdsJson = useMemo(() => JSON.stringify(collapsedFileIds), [collapsedFileIds]);
   const viewedFileIdsJson = useMemo(() => JSON.stringify(viewedFileIds), [viewedFileIds]);
   const selectedRowIdsJson = useMemo(() => JSON.stringify(selectedRowIds), [selectedRowIds]);
+
   const collapsedCommentIdsJson = useMemo(
     () => JSON.stringify(Array.from(collapsedCommentIds)),
     [collapsedCommentIds],
   );
+
   const themeJson = useMemo(() => JSON.stringify(theme), [theme]);
   const styleJson = JSON.stringify(nativeReviewDiffStyle);
+
   const tokensResetKey = useMemo(
     () =>
       `${buildNativeReviewTokensResetKey({
@@ -64,6 +72,7 @@ export function useNativeReviewDiffBridge(input: {
       })}:${surfaceGeneration}`,
     [data.files.length, data.rows.length, diff, scheme, sectionId, surfaceGeneration, threadKey],
   );
+
   const { acknowledgeTokenPatch, rejectTokenPatch, tokensPatchJson, updateVisibleRange } =
     useNativeReviewDiffHighlighting({
       files: data.files,
@@ -74,20 +83,24 @@ export function useNativeReviewDiffBridge(input: {
       enabled: canHighlight,
     });
 
-  const onDebug = (event: NativeSyntheticEvent<Record<string, unknown>>) => {
+  const onDebug = (event: NativeReviewDiffDebugEvent) => {
     const payload = event.nativeEvent;
     const message = payload.message;
+
     if (message === "surface-content-mounted") {
       // The initial content already has a fresh hook; replacements lose accepted tokens.
       if (hasMountedContentRef.current) setSurfaceGeneration((generation) => generation + 1);
       hasMountedContentRef.current = true;
     }
+
     if (message === "tokens-patch-delivered") acknowledgeTokenPatch(payload);
+
     if (message === "tokens-patch-failed") rejectTokenPatch(payload);
+
     if (
       (message === "draw-metrics" || message === "visible-range") &&
-      typeof payload.firstRowIndex === "number" &&
-      typeof payload.lastRowIndex === "number"
+      Predicate.isNumber(payload.firstRowIndex) &&
+      Predicate.isNumber(payload.lastRowIndex)
     ) {
       updateVisibleRange({
         firstRowIndex: payload.firstRowIndex,
@@ -98,17 +111,20 @@ export function useNativeReviewDiffBridge(input: {
 
   const onToggleComment = (event: NativeSyntheticEvent<{ readonly commentId?: string }>) => {
     const { commentId } = event.nativeEvent;
+
     if (!commentId) {
       return;
     }
 
     setCollapsedCommentIds((current) => {
       const next = new Set(current);
+
       if (next.has(commentId)) {
         next.delete(commentId);
       } else {
         next.add(commentId);
       }
+
       return next;
     });
   };

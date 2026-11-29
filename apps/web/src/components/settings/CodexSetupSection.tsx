@@ -57,6 +57,7 @@ import {
   settleHandoffAuthorizationPage,
   settleProviderInstall,
 } from "./CodexSetupSection.logic";
+import { Predicate } from "effect";
 
 const noop = () => undefined;
 
@@ -75,6 +76,7 @@ function readSignInRouting(environmentId: EnvironmentId) {
   const local = isLoopbackUrl(readPreparedConnection(environmentId)?.httpBaseUrl ?? null);
   const clientCallback = prefersClientCallback(local);
   const primaryEnvironmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
+
   const primaryAuthEnvironmentId =
     !local &&
     primaryEnvironmentId !== null &&
@@ -84,6 +86,7 @@ function readSignInRouting(environmentId: EnvironmentId) {
     (window.desktopBridge !== undefined || isLoopbackHost(window.location.hostname))
       ? primaryEnvironmentId
       : null;
+
   return {
     clientCallback,
     remoteWeb: clientCallback && !window.desktopBridge,
@@ -112,18 +115,21 @@ export function CodexSetupSection(props: CodexSetupSectionProps) {
   const gt = useGT();
   const m = useMessages();
   const [requested, setRequested] = useState(false);
+
   // A policy that owns Codex's launch settings also rules out ChatGPT's own runtime.
   const codexLocks = managedInstanceLocks(
     useManagedPolicy(props.environmentId),
     ProviderDriverKind.make("codex"),
     m,
   );
+
   const chatGptDenial = codexLocks?.configKeys.has("setupMode") ? codexLocks.reason : undefined;
   const existingState = getOnboardingProviderState(props.provider);
   const existingReady = props.enabled && existingState === "ready";
   const existingAuthenticated = props.provider?.auth.status === "authenticated";
   const existingChecking = existingState === "checking";
   const existingSummary = getProviderSummary(props.provider, m);
+
   const content =
     props.mode === "existing" && props.presentation === "onboarding" ? (
       <CodexWelcomeCard
@@ -225,6 +231,7 @@ export function CodexSetupSection(props: CodexSetupSectionProps) {
         }}
       />
     );
+
   return content;
 }
 
@@ -240,6 +247,7 @@ export function AddManagedCodexAccountDialog({
     | undefined;
 }) {
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+
   return (
     <AddCodexAccountDialog
       environmentId={environmentId}
@@ -287,25 +295,31 @@ function ManagedCodexSetup({
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
   const authQuery = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
+
   const installQuery = useEnvironmentQuery(
     serverEnvironment.providerInstallState(target),
     useMessages(),
   );
+
   const [handoff, setHandoff] = useState<{
     environmentId: EnvironmentId;
     input: ChatGptHandoffInput;
   } | null>(null);
+
   const handoffQuery = useEnvironmentQuery(
     handoff ? serverEnvironment.chatGptHandoffState(handoff) : null,
     useMessages(),
   );
+
   const auth = handoffQuery.data?.phase === "auth" ? handoffQuery.data.state : authQuery.data;
   const [accountPickerOpen, setAccountPickerOpen] = useState(false);
   const [requestedMethodId, setRequestedMethodId] = useState("chatgpt");
   const reconnectEmail = auth?.methods?.find((method) => method.id === "chatgpt")?.accountEmail;
+
   const requestedAccountEmail = auth?.methods?.find(
     (method) => method.id === requestedMethodId,
   )?.accountEmail;
+
   const hasSavedAccount = auth?.methods?.some((method) => method.id.startsWith("chatgpt-profile:"));
   const url = auth?.interaction?.type === "browser" ? auth.interaction.url : auth?.authorizationUrl;
   const installation = installQuery.data;
@@ -318,9 +332,11 @@ function ManagedCodexSetup({
   const cancelAuth = useAtomCommand(serverEnvironment.cancelProviderAuth, options);
   const logoutAuth = useAtomCommand(serverEnvironment.logoutProviderAuth, options);
   const removeAuthMethod = useAtomCommand(serverEnvironment.removeProviderAuthMethod, options);
+
   const canRemoveAuthMethod = useAtomValue(
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
   );
+
   const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, options);
   const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, options);
   const reconnectProfile = useAtomCommand(serverEnvironment.chatGptReconnectProfile, options);
@@ -328,7 +344,9 @@ function ManagedCodexSetup({
   const clientCallback = !handoff && prefersClientCallback(local);
   const remoteWeb = clientCallback && !window.desktopBridge;
   const returnUrl = new URL(window.location.href);
+
   if (returnUrl.pathname === "/welcome") returnUrl.hash = `agents:${environmentId}`;
+
   if (returnUrl.pathname === "/settings/providers")
     returnUrl.searchParams.set("instanceId", instanceId);
   const needsManualCallback = remoteWeb;
@@ -344,12 +362,15 @@ function ManagedCodexSetup({
   // once the install lands, open the page once the flow waits) belong to it
   // alone, so Cancel, a new attempt, or unmounting abort them.
   const operation = useRef<AbortController | null>(null);
+
   const beginOperation = () => {
     operation.current?.abort();
     const controller = new AbortController();
     operation.current = controller;
+
     return controller.signal;
   };
+
   const abortOperation = () => operation.current?.abort();
   // Once the card unmounts, nothing may start a sign-in or open a page on its behalf.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight setup or sign-in AbortController on unmount
@@ -357,21 +378,25 @@ function ManagedCodexSetup({
   const [autoStartHandled, setAutoStartHandled] = useState(false);
   const installed = installation?.installedVersion != null;
   const authenticated = provider?.auth.status === "authenticated";
+
   const updateAvailable =
     installed &&
     installation?.source !== "local" &&
     installation?.version != null &&
     installation.version !== installation.installedVersion;
+
   const finishingSignIn =
     awaitingProvider !== null &&
     !authenticated &&
     (auth?.phase === "succeeded" || awaitingProvider === "handoff");
+
   if (
     awaitingProvider !== null &&
     (authenticated || auth?.phase === "failed" || auth?.phase === "cancelled")
   ) {
     setAwaitingProvider(null);
   }
+
   // The server does not refresh the provider snapshot when a sign-in flow
   // succeeds, and the flow can finish elsewhere (callback, pasted redirect URL).
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server to refresh the provider snapshot once the sign-in flow succeeds
@@ -381,8 +406,10 @@ function ManagedCodexSetup({
     }
   }, [awaitingProvider, auth?.phase, refreshProviders, environmentId, instanceId]);
   const startingAutomatically = autoStart && !autoStartHandled;
+
   const waitingForAuthState =
     awaitingProvider === "sign-in" && !authenticated && (auth === null || auth.phase === "idle");
+
   const authInProgress =
     finishingSignIn ||
     waitingForAuthState ||
@@ -390,13 +417,17 @@ function ManagedCodexSetup({
     auth?.phase === "starting" ||
     auth?.phase === "waiting" ||
     auth?.phase === "verifying";
+
   const installActive =
     installation?.phase === "downloading" ||
     installation?.phase === "extracting" ||
     installation?.phase === "verifying";
+
   const authActive = startingAutomatically || authInProgress || (pending && !installActive);
+
   const unavailable =
     readOnly || !enabled || pending || authQuery.error !== null || installQuery.error !== null;
+
   const busy = pending || authInProgress || installActive;
 
   const run = async <A, E>(
@@ -408,9 +439,11 @@ function ManagedCodexSetup({
     setPending(true);
     setError(null);
     let succeeded = false;
+
     try {
       const result = await request();
-      if (result._tag === "Failure") {
+
+      if (Predicate.isTagged(result, "Failure")) {
         if (!isAtomCommandInterrupted(result)) {
           const failure = squashAtomCommandFailure(result);
           setError(
@@ -426,8 +459,10 @@ function ManagedCodexSetup({
     } catch {
       setError(gt("Codex setup failed. Try again."));
     }
+
     pendingRef.current = false;
     setPending(false);
+
     return succeeded;
   };
 
@@ -435,27 +470,34 @@ function ManagedCodexSetup({
   const handoffSequence = useRef(0);
   const importedAttempt = useRef<string | null>(null);
   const [transferFailed, setTransferFailed] = useState(false);
+
   const transferProfile = async (profile: ChatGptTransferredProfile) => {
     const succeeded = await run(() =>
       importProfile({ environmentId, input: { instanceId, profile } }),
     );
+
     if (succeeded) {
       setAwaitingProvider("handoff");
       setHandoff(null);
     }
+
     setTransferFailed(!succeeded);
   };
+
   const transferFinishedProfile = useEffectEvent((profile: ChatGptTransferredProfile) =>
     transferProfile(profile),
   );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- imports the finished handoff profile to the server once per attempt when the handoff query completes
   useEffect(() => {
     if (!handoff || handoffQuery.data?.phase !== "finished") return;
     const attemptId = handoff.input.attemptId;
+
     if (importedAttempt.current === attemptId) return;
     importedAttempt.current = attemptId;
     void transferFinishedProfile(handoffQuery.data.profile);
   }, [handoff, handoffQuery.data]);
+
   if (
     handoff &&
     (handoffQuery.error ||
@@ -469,16 +511,21 @@ function ManagedCodexSetup({
     );
     setHandoff(null);
   }
+
   const cancelSignIn = () => {
     setAwaitingProvider(null);
+
     if (handoff) {
       setHandoff(null);
+
       return Promise.resolve();
     }
+
     return run(() => cancelAuth({ environmentId, input: { instanceId, flowId: auth!.flowId! } }));
   };
 
   const receivingCallback = useRef<string | null>(null);
+
   const openPage = async (
     authorizationUrl: string,
     flowId: string | null,
@@ -486,13 +533,17 @@ function ManagedCodexSetup({
   ) => {
     try {
       const receive = window.desktopBridge?.receiveProviderAuthCallback;
+
       if (receive && viaClientCallback && flowId) {
         if (receivingCallback.current === authorizationUrl) {
           await ensureLocalApi().shell.openExternal(authorizationUrl);
+
           return;
         }
+
         receivingCallback.current = authorizationUrl;
         const callbackUrl = await receive(authorizationUrl);
+
         if (receivingCallback.current !== authorizationUrl) return;
         receivingCallback.current = null;
         await run(() =>
@@ -512,11 +563,15 @@ function ManagedCodexSetup({
     setTransferFailed(false);
     setRequestedMethodId(methodId);
     const returnUrl = new URL(window.location.href);
+
     if (returnUrl.pathname === "/welcome") returnUrl.hash = `agents:${environmentId}`;
+
     if (returnUrl.pathname === "/settings/providers")
       returnUrl.searchParams.set("instanceId", instanceId);
+
     const { clientCallback, remoteWeb, primaryAuthEnvironmentId } =
       readSignInRouting(environmentId);
+
     if (primaryAuthEnvironmentId) {
       const attemptId = `${handoffId}:${++handoffSequence.current}`;
       await run(
@@ -532,6 +587,7 @@ function ManagedCodexSetup({
               profile,
             },
           };
+
           setHandoff(nextHandoff);
           void waitForQuerySettled({
             registry: appAtomRegistry,
@@ -543,8 +599,10 @@ function ManagedCodexSetup({
           });
         },
       );
+
       return;
     }
+
     await run(
       () =>
         startAuth({
@@ -559,6 +617,7 @@ function ManagedCodexSetup({
       (started) => {
         setAwaitingProvider("sign-in");
         const startedFlowId = started.flowId;
+
         // A remote browser cannot receive the callback, so the user opens the page from the card.
         if (remoteWeb || startedFlowId === null) return;
         const startedPage = settleAuthorizationPage(started, startedFlowId);
@@ -581,10 +640,13 @@ function ManagedCodexSetup({
   const setup = async (methodId = "chatgpt") => {
     if (unavailable || busy) return;
     const signal = beginOperation();
+
     if (installed && !updateAvailable) {
       await signIn(methodId, signal);
+
       return;
     }
+
     await run(
       () => startInstall({ environmentId, input: { instanceId } }),
       (started) => {
@@ -610,10 +672,12 @@ function ManagedCodexSetup({
   ) {
     setAutoStartHandled(true);
   }
+
   const startAutomatically = useEffectEvent(() => {
     onAutoStartConsumed();
     void setup();
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dispatches the automatic setup server command after the auto-start flag commits
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- Starting setup dispatches a server command, which marks itself pending before it awaits.
@@ -623,6 +687,7 @@ function ManagedCodexSetup({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the desktop bridge provider auth callback when the URL changes or the card unmounts
   useEffect(() => {
     if (!clientCallback || !url || !window.desktopBridge) return;
+
     return () => {
       if (receivingCallback.current === url) receivingCallback.current = null;
       void window.desktopBridge?.cancelProviderAuthCallback(url).catch(() => undefined);
@@ -656,6 +721,7 @@ function ManagedCodexSetup({
                 ? gt("Using your installed Codex.")
                 : gt("Managed by Winograd.")
             : (installation?.message ?? gt("Winograd downloads and manages Codex for you."));
+
   const accountDescription = finishingSignIn ? (
     gt("Finishing sign-in...")
   ) : installActive ? (
@@ -700,6 +766,7 @@ function ManagedCodexSetup({
           import.meta.env.DEV,
         )
       : null;
+
   const waitingControl = (
     <Button
       size="sm"
@@ -731,6 +798,7 @@ function ManagedCodexSetup({
               : gt("Signing in...")}
     </Button>
   );
+
   const callbackCompletion =
     !handoff && auth?.phase === "waiting" && url ? (
       <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
@@ -741,6 +809,7 @@ function ManagedCodexSetup({
           className="flex flex-col gap-2 sm:flex-row sm:items-center"
           onSubmit={(event) => {
             event.preventDefault();
+
             if (!auth.flowId || !callbackUrl.trim()) return;
             const value = callbackUrl.trim();
             const submittedFlowId = auth.flowId;
@@ -800,12 +869,14 @@ function ManagedCodexSetup({
         ) : null}
       </div>
     ) : null;
+
   const callbackHelpContent =
     callbackCompletion && callbackHelpOpen ? (
       <div id={callbackHelpId} className="w-full border-t border-border/50 pt-3">
         {callbackCompletion}
       </div>
     ) : null;
+
   const callbackFallback = needsManualCallback ? (
     callbackCompletion
   ) : callbackCompletion ? (
@@ -854,6 +925,7 @@ function ManagedCodexSetup({
         : installation?.phase === "failed"
           ? installation.message
           : null);
+
     return (
       <>
         {accountPicker}
@@ -935,6 +1007,7 @@ function ManagedCodexSetup({
                 disabled={pending || readOnly}
                 onClick={() => {
                   abortOperation();
+
                   if (handoff || (authActive && auth?.flowId)) void cancelSignIn();
                   else if (installation?.operationId)
                     void run(() =>
@@ -1133,6 +1206,7 @@ export function CodexManagedRuntimeFields({
   readonly provider: ServerProvider | undefined;
 }) {
   const gt = useGT();
+
   const installation = useEnvironmentQuery(
     serverEnvironment.providerInstallState({
       environmentId,
@@ -1140,7 +1214,9 @@ export function CodexManagedRuntimeFields({
     }),
     useMessages(),
   );
+
   const executablePath = installation.data?.executablePath ?? "";
+
   return (
     <>
       <SettingsRow
@@ -1215,7 +1291,9 @@ function CodexSignInDescription({
 }) {
   const gt = useGT();
   const label = labelOverride ?? gt("Complete sign-in in your browser.");
+
   if (!onToggle) return <div className="leading-relaxed">{label}</div>;
+
   return (
     <button
       type="button"
@@ -1245,6 +1323,7 @@ function CodexWelcomeCard({
   readonly children?: ReactNode;
 }) {
   const footer = Children.toArray(children);
+
   return (
     <div className="rounded-lg border border-border bg-background px-4 py-4">
       <div className="flex flex-wrap items-center gap-3">

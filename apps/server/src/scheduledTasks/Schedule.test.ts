@@ -20,6 +20,7 @@ describe("scheduled task schedule calculation", () => {
         { timeZone: "America/Los_Angeles", adjustForTimeZone: true },
       ),
     );
+
     const parts = next ? DateTime.toParts(next) : null;
     expect(parts?.weekDay).toBe(1);
     expect(parts?.hour).toBe(9);

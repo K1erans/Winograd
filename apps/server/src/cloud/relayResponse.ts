@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { isHttpClientError } from "effect/http/HttpClientError";
+import { Match, Predicate } from "effect";
 
 /** Only unavailable is retryable. Descriptions expose relay explanations and trace IDs, never request details. */
 export class RelayRequestError extends Schema.TaggedError<RelayRequestError>()(
@@ -32,60 +33,77 @@ export function relayRequestError(cause: unknown): RelayRequestError {
       });
 }
 
-export const shouldRetryRelayRequest = (error: unknown): boolean =>
-  !isRelayRequestError(error) || error.rejection === "unavailable";
+export const shouldRetryRelayRequest = (cause: unknown): boolean =>
+  !isRelayRequestError(cause) || cause.rejection === "unavailable";
 
 /** The relay answered and asked to be retried later; nothing local is wrong. */
-export const isRelayUnavailable = (error: unknown): boolean =>
-  isRelayRequestError(error) && error.rejection === "unavailable";
+export const isRelayUnavailable = (cause: unknown): boolean =>
+  isRelayRequestError(cause) && cause.rejection === "unavailable";
 
 // Retry-After is either delay-seconds or an HTTP date (RFC 9110 §10.2.3).
 const MAX_RELAY_RETRY_AFTER_MILLIS = 15 * 60 * 1000;
+
 function parseRetryAfterMillis(value: string | undefined, nowMillis: number): number | undefined {
   if (value === undefined) return undefined;
   const trimmed = value.trim();
   const millis = /^\d+$/.test(trimmed) ? Number(trimmed) * 1000 : Date.parse(trimmed) - nowMillis;
+
   if (!Number.isFinite(millis) || millis <= 0) return undefined;
+
   return Math.min(millis, MAX_RELAY_RETRY_AFTER_MILLIS);
 }
 
 /** The relay's requested wait, found anywhere in a failure's cause chain. */
-export function relayRetryAfterMillis(error: unknown): number | undefined {
-  for (let current = error, depth = 0; depth < 8; depth++) {
+export function relayRetryAfterMillis(cause: unknown): number | undefined {
+  for (let current = cause, depth = 0; depth < 8; depth++) {
     if (isRelayRequestError(current)) return current.retryAfterMillis;
-    if (typeof current !== "object" || current === null || !("cause" in current)) return undefined;
+
+    if (!Predicate.isObjectOrArray(current) || !("cause" in current)) return undefined;
     current = current.cause;
   }
+
   return undefined;
 }
 
 function recoveryHint(error: RelayProtectedError): string {
-  switch (error._tag) {
-    case "RelayEnvironmentLinkLimitExceededError":
-      return "Unlink an unused environment in T3 Connect, then restart Winograd on this machine.";
-    case "RelayAuthInvalidError":
-      return "Run `wino connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `wino connect logout`, then run `wino connect` again. Restart Winograd after signing in.";
-    case "RelayEnvironmentLinkProofInvalidError":
-      if (error.reason === "environment_key_mismatch") {
-        return "T3 Connect already has this environment linked with a different key. Unlink it in T3 Connect, then restart Winograd on this machine.";
-      }
-      return "Check this machine's date and time, update Winograd, then restart it.";
-    case "RelayEnvironmentLinkProofExpiredError":
-      return "Check this machine's date and time, update Winograd, then restart it.";
-    default:
-      return "Retry when the relay is available. If this continues, include the trace ID when reporting it.";
-  }
+  return Match.value(error).pipe(
+    Match.tag(
+      "RelayEnvironmentLinkLimitExceededError",
+      () => "Unlink an unused environment in T3 Connect, then restart Winograd on this machine.",
+    ),
+    Match.tag(
+      "RelayAuthInvalidError",
+      () =>
+        "Run `wino connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `wino connect logout`, then run `wino connect` again. Restart Winograd after signing in.",
+    ),
+    Match.tag("RelayEnvironmentLinkProofInvalidError", (invalid) =>
+      invalid.reason === "environment_key_mismatch"
+        ? "T3 Connect already has this environment linked with a different key. Unlink it in T3 Connect, then restart Winograd on this machine."
+        : "Check this machine's date and time, update Winograd, then restart it.",
+    ),
+    Match.tag(
+      "RelayEnvironmentLinkProofExpiredError",
+      () => "Check this machine's date and time, update Winograd, then restart it.",
+    ),
+    Match.orElse(
+      () =>
+        "Retry when the relay is available. If this continues, include the trace ID when reporting it.",
+    ),
+  );
 }
 
 export const filterRelayResponse = Effect.fn("cloud.filter_relay_response")(function* (
   response: HttpClientResponse.HttpClientResponse,
 ) {
   if (response.status >= 200 && response.status < 300) return response;
+
   const decoded = yield* HttpClientResponse.schemaBodyJson(RelayProtectedError)(response).pipe(
     Effect.option,
   );
+
   const ray = response.headers["cf-ray"];
   const requestId = ray && /^[a-zA-Z0-9-]{1,128}$/.test(ray) ? ` Cloudflare Ray ID: ${ray}.` : "";
+
   const description = Option.isSome(decoded)
     ? `T3 Connect: ${decoded.value.message}. ${recoveryHint(decoded.value)} Trace ID: ${decoded.value.traceId}.`
     : `T3 Connect relay returned HTTP ${response.status} without a recognized error response. Check relay access and any proxy or firewall restrictions, then restart Winograd.${requestId}`;
@@ -94,16 +112,19 @@ export const filterRelayResponse = Effect.fn("cloud.filter_relay_response")(func
   if (
     response.status === 401 &&
     Option.isSome(decoded) &&
-    decoded.value._tag === "RelayEnvironmentLinkProofExpiredError"
+    Predicate.isTagged(decoded.value, "RelayEnvironmentLinkProofExpiredError")
   ) {
     return yield* new RelayRequestError({ rejection: "unavailable", description });
   }
+
   if (response.status === 401) {
     return yield* new RelayRequestError({ rejection: "unauthorized", description });
   }
+
   if (response.status === 403) {
     return yield* new RelayRequestError({ rejection: "forbidden", description });
   }
+
   if (
     response.status >= 400 &&
     response.status < 500 &&
@@ -112,13 +133,15 @@ export const filterRelayResponse = Effect.fn("cloud.filter_relay_response")(func
   ) {
     return yield* new RelayRequestError({ rejection: "rejected", description });
   }
+
   const retryAfterMillis = parseRetryAfterMillis(
     response.headers["retry-after"],
     yield* Clock.currentTimeMillis,
   );
-  return yield* new RelayRequestError({
-    rejection: "unavailable",
-    description,
-    ...(retryAfterMillis === undefined ? {} : { retryAfterMillis }),
-  });
+
+  return yield* new RelayRequestError(
+    retryAfterMillis === undefined
+      ? { rejection: "unavailable", description }
+      : { rejection: "unavailable", description, retryAfterMillis },
+  );
 });

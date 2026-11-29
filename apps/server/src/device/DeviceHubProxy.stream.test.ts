@@ -6,6 +6,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import { HttpRouter, HttpServer } from "effect/http";
 import * as Socket from "effect/socket/Socket";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -32,10 +33,12 @@ it.effect("preserves binary input and admission frames through the real socket p
             }),
         ),
     );
+
     if (!hub.address())
       yield* Effect.promise(() => new Promise<void>((resolve) => hub.once("listening", resolve)));
     const address = hub.address();
-    if (typeof address !== "object" || !address) throw new Error("Missing hub port");
+
+    if (address === null || Predicate.isString(address)) throw new Error("Missing hub port");
     const upstreamClosed = Promise.withResolvers<void>();
     hub.on("connection", (socket) => {
       socket.once("close", upstreamClosed.resolve);
@@ -43,6 +46,7 @@ it.effect("preserves binary input and admission frames through the real socket p
       socket.on("message", (data, binary) => socket.send(data, { binary }));
     });
     const invalidated = yield* Deferred.make<void>();
+
     const services = yield* Layer.build(
       HttpRouter.serve(DeviceHubProxy.layer, { disableListenLog: true }).pipe(
         Layer.provideMerge(NodeHttpServer.layerTest),
@@ -54,7 +58,7 @@ it.effect("preserves binary input and admission frames through the real socket p
           }),
         ),
         Layer.provide(
-          Layer.succeed(EnvironmentAuth.EnvironmentAuth, {
+          Layer.mock(EnvironmentAuth.EnvironmentAuth, {
             authenticateWebSocketUpgrade: () =>
               Effect.succeed({
                 sessionId: AuthSessionId.make("test"),
@@ -62,9 +66,10 @@ it.effect("preserves binary input and admission frames through the real socket p
                 method: "bearer-access-token",
                 scopes: [AuthOrchestrationOperateScope],
               }),
-          } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]),
+          }),
         ),
         Layer.provide(
+          // SAFETY: the proxy only calls currentReadiness on DeviceService in this test.
           Layer.succeed(DeviceService.DeviceService, {
             currentReadiness: () =>
               Effect.succeed({
@@ -75,9 +80,11 @@ it.effect("preserves binary input and admission frames through the real socket p
         ),
       ),
     );
+
     const origin = HttpServer.formatAddress(
       Context.get(services, HttpServer.HttpServer).address,
     ).replace(/^http/, "ws");
+
     const client = yield* Effect.acquireRelease(
       Effect.sync(
         () =>
@@ -87,12 +94,15 @@ it.effect("preserves binary input and admission frames through the real socket p
       ),
       (socket) => Effect.sync(() => socket.close()),
     );
+
     client.binaryType = "arraybuffer";
     const frames: number[][] = [];
     const received = Promise.withResolvers<void>();
     client.addEventListener("error", () => received.reject(new Error("Proxy failed")));
     client.addEventListener("message", ({ data }) => {
+      // SAFETY: binaryType is "arraybuffer", so binary frames arrive as ArrayBuffer.
       frames.push(Array.from(new Uint8Array(data as ArrayBuffer)));
+
       if (frames.length === 1) {
         client.send(Uint8Array.of(0x03, 1));
         client.send(Uint8Array.of(0x03, 2));
@@ -104,6 +114,7 @@ it.effect("preserves binary input and admission frames through the real socket p
     const closed = new Promise<void>((resolve) =>
       client.addEventListener("close", () => resolve(), { once: true }),
     );
+
     yield* Deferred.succeed(invalidated, undefined);
     yield* Effect.promise(() => Promise.all([closed, upstreamClosed.promise]));
   }),
@@ -112,6 +123,7 @@ it.effect("preserves binary input and admission frames through the real socket p
 it.live("closes an upstream socket that is still connecting without an unhandled error", () =>
   Effect.gen(function* () {
     const dialed = Promise.withResolvers<NodeNet.Socket>();
+
     // Accepts the connection and never answers the WebSocket handshake.
     const hub = yield* Effect.acquireRelease(
       Effect.promise(
@@ -124,15 +136,20 @@ it.live("closes an upstream socket that is still connecting without an unhandled
       (server) =>
         Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
     );
+
     const address = hub.address();
-    if (typeof address !== "object" || !address) throw new Error("Missing hub port");
+
+    if (address === null || Predicate.isString(address)) throw new Error("Missing hub port");
+
     // Handshake headers, as Simlock's routes send, select the `ws` package over the global WebSocket.
     const upstream = yield* Socket.makeWebSocket(`ws://127.0.0.1:${address.port}`, {
       headers: { authorization: "Bearer test" },
     }).pipe(Effect.provide(DeviceHubProxy.upstreamWebSocketConstructor));
+
     const reading = yield* Effect.forkChild(
       Effect.scoped(Effect.flatMap(upstream.reader, ({ pull }) => pull)),
     );
+
     const connection = yield* Effect.promise(() => dialed.promise);
     const abandoned = new Promise<void>((resolve) => connection.once("close", () => resolve()));
     connection.resume();

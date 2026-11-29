@@ -1,14 +1,17 @@
 import { msg } from "gt-react-native";
 
 export const NAVIGATION_TAB_ORDER = ["threads", "pullRequests", "issues", "usage"] as const;
+
 /** Built, but left out of the tab bar while workflows are a soft launch on web. */
 type UnlistedTab = "workflows";
+
 export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number] | UnlistedTab;
 
 const SHARED_SLOT_TABS = ["pullRequests", "issues"] as const;
+
 export type SharedSlotTab = (typeof SHARED_SLOT_TABS)[number];
 
-export function isSharedSlotTab(value: unknown): value is SharedSlotTab {
+export function isSharedSlotTab(value: string): value is SharedSlotTab {
   return SHARED_SLOT_TABS.some((tab) => tab === value);
 }
 
@@ -16,8 +19,12 @@ export function isSharedSlotTab(value: unknown): value is SharedSlotTab {
  * Pull requests and issues share one slot in the tab bar. The open one holds it, or else the one
  * opened last; this returns the other, which the bar leaves out.
  */
-export function sharedSlotAbsentee(selected: NavigationTab, last: unknown): SharedSlotTab {
+export function sharedSlotAbsentee(
+  selected: NavigationTab,
+  last: SharedSlotTab | undefined,
+): SharedSlotTab {
   const holder = isSharedSlotTab(selected) ? selected : last === "issues" ? last : "pullRequests";
+
   return holder === "issues" ? "pullRequests" : "issues";
 }
 
@@ -42,6 +49,7 @@ function isNavigationTab(value: unknown): value is NavigationTab {
 /** Complete older preferences without losing their order or retaining removed sections. */
 export function resolveNavigationTabOrder(saved?: readonly unknown[]): readonly NavigationTab[] {
   if (!saved?.length) return NAVIGATION_TAB_ORDER;
+
   return [...new Set([...saved.filter(isNavigationTab), ...NAVIGATION_TAB_ORDER])];
 }
 
@@ -55,6 +63,7 @@ export function moveNavigationTab(
   const to = Math.max(0, Math.min(order.length - 1, position));
   order.splice(from, 1);
   order.splice(to, 0, tab);
+
   return order;
 }
 
@@ -67,11 +76,13 @@ export function toggleNavigationTabVisibility(
   tab: NavigationTab,
 ) {
   const hidden = resolveHiddenNavigationTabs(saved);
+
   return hidden.includes(tab) ? hidden.filter((candidate) => candidate !== tab) : [...hidden, tab];
 }
 
 export function enabledNavigationTabs(saved?: readonly unknown[], hidden?: readonly unknown[]) {
   const excluded = resolveHiddenNavigationTabs(hidden);
+
   return resolveNavigationTabOrder(saved).filter((tab) => !excluded.includes(tab));
 }
 
@@ -105,5 +116,6 @@ export function resolveSelectedNavigationTab(
   selected: NavigationTab,
 ) {
   const enabled = enabledNavigationTabs(saved, hidden);
+
   return enabled.includes(selected) ? selected : enabled[0];
 }

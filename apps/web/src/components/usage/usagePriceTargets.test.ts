@@ -1,4 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -8,6 +9,7 @@ import {
 } from "./usagePriceTargets";
 
 const price = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
+
 const target = (id: string, overrides: Partial<UsagePriceTarget> = {}): UsagePriceTarget => ({
   environmentId: EnvironmentId.make(id),
   label: id,
@@ -44,28 +46,37 @@ describe("model price writes", () => {
 
   it("saves independently, skips unavailable targets, and retries failures without rewriting successes", async () => {
     let resolveSlow!: (result: { _tag: "Success" | "Failure" }) => void;
+
     const slow = new Promise<{ _tag: "Success" | "Failure" }>((resolve) => {
       resolveSlow = resolve;
     });
+
     let resolveFastSaved!: () => void;
+
     const fastSaved = new Promise<void>((resolve) => {
       resolveFastSaved = resolve;
     });
+
     const targets = [target("fast"), target("slow"), target("offline", { unavailable: "Offline" })];
     const results = new Map<EnvironmentId, UsagePriceWriteResult>();
+
     const write = vi.fn(async ({ environmentId }: { environmentId: EnvironmentId }) =>
       environmentId === "slow" ? slow : { _tag: "Success" as const },
     );
+
     const change = { model: "example", price };
+
     const running = writeUsagePrices({
       targets,
       changes: new Map(targets.map((target) => [target.environmentId, [change]])),
       write,
       onResult: (id, result) => {
         results.set(id, result);
+
         if (id === "fast") resolveFastSaved();
       },
     });
+
     await fastSaved;
     expect(results.get(EnvironmentId.make("fast"))).toEqual({ status: "saved" });
     expect(results.get(EnvironmentId.make("offline"))).toEqual({
@@ -73,7 +84,7 @@ describe("model price writes", () => {
       error: "Offline",
     });
     expect(results.has(EnvironmentId.make("slow"))).toBe(false);
-    resolveSlow({ _tag: "Failure" });
+    resolveSlow(AsyncResult.fail("Slow write failed"));
     await running;
     expect(write).toHaveBeenCalledTimes(2);
     expect(write).toHaveBeenCalledWith({
@@ -82,9 +93,11 @@ describe("model price writes", () => {
     });
     const retry = vi.fn(async () => ({ _tag: "Success" as const }));
     await writeUsagePrices({
-      targets: targets
-        .filter((entry) => results.get(entry.environmentId)?.status === "failed")
-        .map((entry) => ({ ...entry, unavailable: null })),
+      targets: targets.flatMap((entry) =>
+        results.get(entry.environmentId)?.status === "failed"
+          ? [{ ...entry, unavailable: null }]
+          : [],
+      ),
       changes: new Map(targets.map((target) => [target.environmentId, [change]])),
       write: retry,
       onResult: (id, result) => {
@@ -99,10 +112,12 @@ describe("model price writes", () => {
   it("sends mappings beside prices and fails servers that cannot store them", async () => {
     const write = vi.fn(async () => ({ _tag: "Success" as const }));
     const onResult = vi.fn();
+
     const changes = [
       { model: "example", alias: "example-model" },
       { model: "example", price: null },
     ];
+
     await writeUsagePrices({
       targets: [target("current"), target("old", { aliases: null })],
       changes: new Map([

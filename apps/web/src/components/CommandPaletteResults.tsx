@@ -28,6 +28,7 @@ import {
 import { getVirtualizedScrollFadeClassName } from "./ui/scroll-area";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { SearchMatchHintLine, ThreadSearchMatchExcerpt } from "./ThreadSearchMatch";
+import { Predicate } from "effect";
 
 interface CommandPaletteResultsProps {
   emptyStateMessage?: string;
@@ -89,8 +90,10 @@ export function scrollCommandPaletteRowIntoView(
 ) {
   if (isFirstItem) {
     void list?.scrollToOffset({ offset: 0, animated: false });
+
     return;
   }
+
   void list?.scrollIndexIntoView({
     index: rowIndex,
     animated: false,
@@ -109,6 +112,7 @@ function commandPaletteRowsAreEqual(previous: CommandPaletteRow, next: CommandPa
       previous.first === next.first
     );
   }
+
   return previous.item === next.item && previous.itemIndex === next.itemIndex;
 }
 
@@ -124,8 +128,10 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
   // The palette rebuilds its handler every render; a stable one keeps rows from re-rendering.
   const onExecuteItem = useStableCallback(props.onExecuteItem);
   const [scrollFade, setScrollFade] = useState({ top: false, bottom: false });
+
   const updateScrollFade = () => {
     const metrics = listRef.current?.getState();
+
     if (!metrics) return;
     const top = !metrics.isAtStart;
     const bottom = !metrics.isAtEnd;
@@ -133,7 +139,9 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
       current.top === top && current.bottom === bottom ? current : { top, bottom },
     );
   };
+
   const scrollRef = useLegendListRef(listRef, updateScrollFade);
+
   // Kept rows re-render only when this changes, so it holds everything rows read besides their item.
   const rowInputs = {
     highlightedItemValue: props.highlightedItemValue,
@@ -198,8 +206,9 @@ function CommandPaletteTitle({
   item: Pick<CommandPaletteActionItem | CommandPaletteSubmenuItem, "title">;
 }) {
   const { title } = item;
+
   return (
-    <span className="truncate" dir={typeof title === "string" ? textDirection(title) : undefined}>
+    <span className="truncate" dir={Predicate.isString(title) ? textDirection(title) : undefined}>
       {title}
     </span>
   );
@@ -215,10 +224,12 @@ function ThreadRowContext({
   item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
 }) {
   if (!item.threadSearch || !(item.threadContentMatch || item.matchHint)) return null;
+
   // A "Project: …" hint already names the project.
   const context = [item.threadSearch.projectTitle, item.threadSearch.environmentLabel]
     .filter((part) => part && part !== item.matchHint?.text)
     .join(" · ");
+
   return context ? (
     <span className="max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
       {context}
@@ -285,7 +296,7 @@ function CommandPaletteResultRow(props: {
             event.nativeEvent,
             props.item.threadRef,
             props.item.searchTitle ??
-              (typeof props.item.title === "string" ? props.item.title : "Thread"),
+              (Predicate.isString(props.item.title) ? props.item.title : "Thread"),
           );
         }
       }}

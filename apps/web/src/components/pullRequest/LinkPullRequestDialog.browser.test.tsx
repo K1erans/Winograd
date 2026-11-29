@@ -9,12 +9,14 @@ const linking = vi.hoisted(() => ({
 
 vi.mock(import("~/hooks/usePullRequestLinking"), async (original) => ({
   ...(await original()),
+  // SAFETY: the dialog reads only these fields of the linking hook's result.
   usePullRequestLinking: (() => ({
     mode: "multiple",
     canLink: () => true,
     changeLink: linking.changeLink,
   })) as never,
 }));
+
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => [],
@@ -38,6 +40,7 @@ async function openDialog() {
   appAtomRegistry.reset();
   await using stack = new AsyncDisposableStack();
   stack.defer(() => appAtomRegistry.reset());
+
   const screen = stack.use(
     await render(
       <RegistryContext.Provider value={appAtomRegistry}>
@@ -45,6 +48,7 @@ async function openDialog() {
       </RegistryContext.Provider>,
     ),
   );
+
   await act(() =>
     openLinkPullRequestDialog({
       environmentId: EnvironmentId.make("environment"),
@@ -52,6 +56,7 @@ async function openDialog() {
     }),
   );
   const owned = stack.move();
+
   return {
     ...screen,
     input: page.getByPlaceholder("Pull request URL or #42"),
@@ -116,6 +121,7 @@ it("shows the number error in the UI language when the thread has no repository"
   linking.changeLink.mockReset().mockResolvedValue(undefined);
   appAtomRegistry.reset();
   const translations = await getTranslationsSnapshot("de");
+
   await using _screen = await render(
     <RegistryContext.Provider value={appAtomRegistry}>
       <GTProvider locale="de" translations={translations}>
@@ -123,6 +129,7 @@ it("shows the number error in the UI language when the thread has no repository"
       </GTProvider>
     </RegistryContext.Provider>,
   );
+
   await act(() =>
     openLinkPullRequestDialog({
       environmentId: EnvironmentId.make("environment"),

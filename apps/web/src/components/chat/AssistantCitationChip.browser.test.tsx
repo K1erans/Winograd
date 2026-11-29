@@ -20,36 +20,47 @@ const mocks = vi.hoisted(() => ({
   observeSource: vi.fn(),
   dispose: vi.fn(),
   transcribeCalls: 0,
+  // SAFETY: widens the null default so tests can install a pending transcript promise.
   transcript: null as Promise<string> | null,
 }));
+
 const environment = vi.hoisted(() => ({
   environmentId: "environment",
   serverConfig: {
     environment: { capabilities: { voiceTranscription: true, cloudVoiceTranscription: false } },
   },
 }));
+
 const preparedConnection = vi.hoisted(() => ({
   environmentId: "environment",
   label: "environment",
 }));
+
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => true,
+  // SAFETY: the stub keeps the hook's call shape with a plain string environment id.
   usePreparedConnection: ((environmentId: string | null) =>
     environmentId === preparedConnection.environmentId
       ? Option.some(preparedConnection)
       : Option.none()) as never,
 }));
+
 vi.mock(import("../../state/environments"), async (importOriginal) => ({
   ...(await importOriginal()),
+  // SAFETY: the stub keeps the hook's call shape with a plain string environment id.
   useEnvironment: ((environmentId: string | null) =>
     environmentId === environment.environmentId ? environment : null) as never,
 }));
+
 vi.mock(import("../../speech/runEnvironmentSpeech"), () => ({
+  // SAFETY: the test layer has no requirements, so running the effect directly matches the real runner.
   runEnvironmentSpeech: Effect.runPromise as never,
 }));
+
 vi.mock(import("@t3tools/client-runtime/voice-input"), async (importOriginal) => ({
   ...(await importOriginal()),
+  // SAFETY: the chip reads only these status fields.
   getEnvironmentSpeechStatus: (() =>
     Effect.succeed({
       supported: true,
@@ -65,8 +76,11 @@ vi.mock(import("@t3tools/client-runtime/voice-input"), async (importOriginal) =>
       gpuDevices: [],
     })) as never,
 }));
+
 vi.mock(import("../../speech/browserVoiceInput"), () => ({
+  // SAFETY: the chip never uses Apple speech in a browser test.
   createAppleSpeechVoiceInputPlatform: vi.fn() as never,
+  // SAFETY: the dictation flow uses only these recorder and transcriber members.
   createBrowserVoiceInputPlatform: (() => ({
     recorder: {
       uri: "blob:recording",
@@ -79,6 +93,7 @@ vi.mock(import("../../speech/browserVoiceInput"), () => ({
         locale: "en",
         transcribe: async () => {
           mocks.transcribeCalls += 1;
+
           return mocks.transcript ?? "dictated comment";
         },
       }),
@@ -87,13 +102,16 @@ vi.mock(import("../../speech/browserVoiceInput"), () => ({
     deleteRecording() {},
   })) as never,
 }));
+
 vi.mock(import("./AssistantCitationSource"), async (importOriginal) => ({
   ...(await importOriginal()),
   observeAssistantCitationCommentSource: mocks.observeSource,
 }));
+
 vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
   ...(await importOriginal()),
   useNavigate: () => vi.fn(),
+  // SAFETY: a plain anchor stands in for the router Link, which these tests never navigate.
   Link: (({ children }: { children: ReactNode }) => <a>{children}</a>) as never,
 }));
 
@@ -120,7 +138,8 @@ function setup() {
   document.body.append(source);
   const range = document.createRange();
   range.selectNodeContents(source);
-  const sourceAnchor = { source, range, viewport: document.body } as AssistantCitationSourceAnchor;
+  const sourceAnchor: AssistantCitationSourceAnchor = { source, range, viewport: document.body };
+
   return { sourceAnchor, [Symbol.dispose]: () => source.remove() };
 }
 
@@ -138,6 +157,7 @@ function mount(
 ) {
   function Composer() {
     const [open, setOpen] = useState(true);
+
     return (
       <AssistantCitationChip
         citation={chipCitation}
@@ -145,6 +165,7 @@ function mount(
       />
     );
   }
+
   return render(
     <>
       <Composer />
@@ -176,6 +197,7 @@ async function clickButton(label: string) {
   const button = [...document.querySelectorAll("button")].find(
     (element) => element.textContent?.trim() === label,
   );
+
   expect(button, `button ${label}`).toBeDefined();
   await act(async () => button!.click());
 }
@@ -237,11 +259,13 @@ describe("citation comment caret", () => {
   it("opens a saved comment with the caret after its end, scrolled into view", async () => {
     using _source = setup();
     const comment = `${"line\n".repeat(40)}end`;
+
     await using _screen = await mount(
       undefined,
       vi.fn(() => true),
       { ...citation, comment },
     );
+
     await vi.waitFor(() => expect(document.activeElement).toBe(textarea()));
     const input = textarea()!;
 
@@ -268,12 +292,15 @@ describe("citation comment caret", () => {
 describe("citation comment popup position", () => {
   it("opens at its anchor instead of sliding in from the window corner", async () => {
     using source = setup();
+
     await using _screen = await mount(
       source.sourceAnchor,
       vi.fn(() => true),
     );
+
     const positioner = () =>
       document.querySelector<HTMLElement>('[data-slot="popover-positioner"]');
+
     await vi.waitFor(() => expect(positioner()?.style.opacity).not.toBe("0"));
 
     const moves = positioner()!
@@ -283,6 +310,7 @@ describe("citation comment popup position", () => {
           animation instanceof CSSTransition &&
           ["transform", "top", "left"].includes(animation.transitionProperty),
       );
+
     expect(moves).toEqual([]);
   });
 
@@ -293,6 +321,7 @@ describe("citation comment popup position", () => {
     message.style.width = "240px";
     const pre = document.createElement("pre");
     const code = document.createElement("code");
+
     // Highlighted code is split into token spans, so the range's last client rect
     // covers only the final token, wholly inside the hidden overflow.
     for (let index = 0; index < 40; index += 1) {
@@ -300,6 +329,7 @@ describe("citation comment popup position", () => {
       token.textContent = `token${index} `;
       code.append(token);
     }
+
     pre.append(code);
     message.append(pre);
     document.body.prepend(message);
@@ -308,16 +338,18 @@ describe("citation comment popup position", () => {
     range.selectNodeContents(code);
     const rects = range.getClientRects();
     expect(rects.item(rects.length - 1)!.left).toBeGreaterThan(window.innerWidth);
-    const sourceAnchor = {
+
+    const sourceAnchor: AssistantCitationSourceAnchor = {
       source: message,
       range,
       viewport: document.body,
-    } as AssistantCitationSourceAnchor;
+    };
 
     await using _screen = await mount(
       sourceAnchor,
       vi.fn(() => true),
     );
+
     const popup = () => document.querySelector<HTMLElement>('[data-slot="popover-popup"]');
     await vi.waitFor(() => expect(popup()?.getBoundingClientRect().width).toBeGreaterThan(0));
     // Typing scrolls ancestors to reveal the caret, which shifts the whole app
@@ -340,6 +372,7 @@ describe("citation comment dictation", () => {
     const screen = await mount(undefined, onSave);
     await page.getByRole("button", { name: "Start voice input" }).click();
     await expect.element(page.getByRole("button", { name: "Finish voice input" })).toBeVisible();
+
     return screen;
   }
 

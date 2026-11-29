@@ -15,10 +15,12 @@ async function referenceDestinations(reply: string, pick: number) {
   const segment = splitMarkdownDetails(reply)[pick];
   const fragment = segment?.kind === "details" ? segment.body : (segment?.markdown ?? "");
   const urls: Array<string | undefined> = [];
+
   const visit = (node: NativeNode) => {
     if (node.type === "Link" || node.type === "Image") urls.push(node.attributes?.url);
     node.children?.forEach(visit);
   };
+
   visit(
     await parseMarkdown(
       markdownForNativeParsing(
@@ -26,6 +28,7 @@ async function referenceDestinations(reply: string, pick: number) {
       ),
     ),
   );
+
   return urls;
 }
 
@@ -34,6 +37,7 @@ describe("splitMarkdownDetails", () => {
   it("splits a top-level fold into its summary and hidden body", () => {
     const markdown =
       "Short answer.\n\n<details>\n<summary>Long details</summary>\n\nA long paragraph.\n\n</details>\n\nAfter.";
+
     expect(splitMarkdownDetails(markdown)).toEqual([
       { kind: "markdown", markdown: "Short answer.\n\n", sourceOffset: 0 },
       {
@@ -50,6 +54,7 @@ describe("splitMarkdownDetails", () => {
   it("splits a fold after a leading byte-order mark at its source offsets", () => {
     const markdown =
       "\uFEFFShort answer.\n\n<details>\n<summary>Long details</summary>\n\nA long paragraph.\n\n</details>\n\nAfter.";
+
     expect(splitMarkdownDetails(markdown)).toEqual([
       { kind: "markdown", markdown: "\uFEFFShort answer.\n\n", sourceOffset: 0 },
       {
@@ -66,6 +71,7 @@ describe("splitMarkdownDetails", () => {
   it("keeps nested folds in the body and honours the open attribute", () => {
     const markdown =
       "<details open>\n<summary>Outer &amp; <code>more</code></summary>\n\n<details>\n<summary>Inner</summary>\n\nx\n\n</details>\n\n</details>";
+
     const [fold] = splitMarkdownDetails(markdown);
     expect(fold).toMatchObject({ kind: "details", summary: "Outer & more", open: true });
     expect(fold?.kind === "details" && splitMarkdownDetails(fold.body)).toMatchObject([
@@ -91,6 +97,7 @@ describe("splitMarkdownDetails", () => {
   it("ignores a closing tag inside a code example in the fold", () => {
     const markdown =
       "<details>\n<summary>Example</summary>\n```html\n</details>\n```\n</details>\n\nAfter.";
+
     expect(splitMarkdownDetails(markdown)).toMatchObject([
       { kind: "details", summary: "Example", body: "\n```html\n</details>\n```\n" },
       { kind: "markdown", markdown: "\n\nAfter." },
@@ -136,6 +143,7 @@ describe("withReferenceDefinitions", () => {
 
   it("resolves a fragment's references from the whole reply, its own definitions first", async () => {
     const fold = "\n\n<details><summary>A</summary>a</details>\n\n";
+
     for (const [reply, pick, expected] of [
       // Into a fold, with an escaped label and a Windows destination kept as written.
       [

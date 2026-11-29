@@ -1,10 +1,19 @@
 import type { SearchMiddleware } from "@tanstack/react-router";
 
-import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
+import {
+  validateSettingsScopeSearch,
+  type SettingsScopeSearch,
+  type SettingsScopeUrlSearch,
+} from "./settingsScope";
+import { Predicate } from "effect";
 
-export function validateSettingsRouteSearch(raw: Record<string, unknown>) {
+interface SettingsRouteUrlSearch extends SettingsScopeUrlSearch {
+  readonly environmentId?: unknown;
+}
+
+export function validateSettingsRouteSearch(raw: SettingsRouteUrlSearch) {
   return validateSettingsScopeSearch(
-    typeof raw.environmentId === "string" && raw.machine === undefined && raw.project === undefined
+    Predicate.isString(raw.environmentId) && raw.machine === undefined && raw.project === undefined
       ? { ...raw, machine: raw.environmentId }
       : raw,
   );
@@ -15,13 +24,17 @@ const SCOPE_KEYS = [
   "machine",
   "checkout",
 ] as const satisfies readonly (keyof SettingsScopeSearch)[];
+
 const TARGET_INPUT_KEYS = [...SCOPE_KEYS, "environmentId"];
 
 export const retainSettingsScope: SearchMiddleware<SettingsScopeSearch> = ({ search, next }) => {
   const result = next(search);
+
   if (TARGET_INPUT_KEYS.some((key) => Object.hasOwn(result, key))) return result;
+
   const previousScope = Object.fromEntries(
-    SCOPE_KEYS.filter((key) => search[key] !== undefined).map((key) => [key, search[key]]),
+    SCOPE_KEYS.flatMap((key) => (search[key] !== undefined ? [[key, search[key]]] : [])),
   );
+
   return { ...previousScope, ...result };
 };

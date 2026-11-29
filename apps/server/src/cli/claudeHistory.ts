@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import { Argument, Command } from "effect/cli";
+import { Predicate } from "effect";
 
 /** Single-executable builds lack Node, so they use this subcommand instead of claudeHistoryWorker.mjs. */
 export const claudeHistoryCommand = Command.make("__claude-history", {
@@ -16,7 +17,7 @@ export const claudeHistoryCommand = Command.make("__claude-history", {
           runClaudeHistoryWorker(
             method,
             sessionId,
-            options._tag === "Some" ? options.value : undefined,
+            Predicate.isTagged(options, "Some") ? options.value : undefined,
           ),
         ),
       ),

@@ -11,15 +11,20 @@ it("preserves the live scroll position across Activity reconnections and restore
   let liveOffset = 0;
   let connections = 0;
   let disconnections = 0;
+
   const scroll = vi.fn((offset: number) => {
     liveOffset = offset;
   });
+
   type ListHandle = { scrollToOffset: (offset: number) => void };
+
   function List({ ref }: { ref: Ref<ListHandle> }) {
     useImperativeHandle(ref, () => {
       connections += 1;
+
       return { scrollToOffset: scroll };
     });
+
     return (
       <div
         ref={(node) => {
@@ -30,6 +35,7 @@ it("preserves the live scroll position across Activity reconnections and restore
       </div>
     );
   }
+
   function Screen(props: {
     searchMode: WorkspaceSearchMode | undefined;
     savedOffset: number;
@@ -39,15 +45,19 @@ it("preserves the live scroll position across Activity reconnections and restore
     useSearchScrollRestoration(props.searchMode, () => {
       list.current?.scrollToOffset(props.savedOffset - props.inset);
     });
+
     return <List ref={list} />;
   }
+
   const root = createRoot(document.createElement("div"));
   using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
   const input: Parameters<typeof Screen>[0] = {
     searchMode: "resting",
     savedOffset: 0,
     inset: 0,
   };
+
   const render = async (visible: boolean) => {
     await act(async () =>
       root.render(

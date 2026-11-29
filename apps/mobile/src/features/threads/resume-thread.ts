@@ -14,6 +14,7 @@ import type {
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
+import { Predicate } from "effect";
 
 type Command<Input, E> = (request: {
   readonly environmentId: EnvironmentId;
@@ -42,6 +43,7 @@ export async function resumeThread<E>(input: {
 }): Promise<AtomCommandResult<unknown, E>> {
   const { thread, runtimeMode, interactionMode, createdAt } = input;
   const environmentId = thread.environmentId;
+
   // The server holds the queue behind a stopped or usage-limited run until that run is continued.
   if (input.resumableRunId !== null) {
     // A turn on an existing thread runs with the thread's saved modes, not the turn's.
@@ -50,34 +52,55 @@ export async function resumeThread<E>(input: {
         environmentId,
         input: { threadId: thread.id, runtimeMode, createdAt },
       });
-      if (saved._tag === "Failure") return saved;
+
+      if (Predicate.isTagged(saved, "Failure")) return saved;
     }
+
     if (interactionMode !== thread.interactionMode) {
       const saved = await input.setInteractionMode({
         environmentId,
         input: { threadId: thread.id, interactionMode, createdAt },
       });
-      if (saved._tag === "Failure") return saved;
+
+      if (Predicate.isTagged(saved, "Failure")) return saved;
     }
+
     const continued = await input.startTurn({
       environmentId,
-      input: {
-        creationSource: "mobile",
-        threadId: thread.id,
-        manualContinuationOfRunId: input.resumableRunId,
-        ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
-        message: {
-          messageId: input.messageId,
-          role: "user",
-          text: "",
-          attachments: [],
-        },
-        runtimeMode,
-        interactionMode,
-        dispatchMode: "start",
-      },
+      input: input.modelSelection
+        ? {
+            creationSource: "mobile",
+            threadId: thread.id,
+            manualContinuationOfRunId: input.resumableRunId,
+            modelSelection: input.modelSelection,
+            message: {
+              messageId: input.messageId,
+              role: "user",
+              text: "",
+              attachments: [],
+            },
+            runtimeMode,
+            interactionMode,
+            dispatchMode: "start",
+          }
+        : {
+            creationSource: "mobile",
+            threadId: thread.id,
+            manualContinuationOfRunId: input.resumableRunId,
+            message: {
+              messageId: input.messageId,
+              role: "user",
+              text: "",
+              attachments: [],
+            },
+            runtimeMode,
+            interactionMode,
+            dispatchMode: "start",
+          },
     });
-    if (continued._tag === "Failure" || !input.queueHeld) return continued;
+
+    if (Predicate.isTagged(continued, "Failure") || !input.queueHeld) return continued;
   }
+
   return input.resumeQueue({ environmentId, input: { threadId: thread.id } });
 }

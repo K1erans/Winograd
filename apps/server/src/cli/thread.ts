@@ -37,6 +37,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { Match } from "effect";
 
 /**
  * Short enough that a run which stops to ask the user something is noticed
@@ -45,6 +46,7 @@ import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 const WAIT_SLICE_MS = 15_000;
 const WAKE_GRACE_MS = 10_000;
 const WAKE_POLL_MS = 500;
+
 const TERMINAL_RUN_STATUSES = new Set<OrchestratorMcpThreadRun["status"]>([
   "completed",
   "failed",
@@ -52,6 +54,7 @@ const TERMINAL_RUN_STATUSES = new Set<OrchestratorMcpThreadRun["status"]>([
   "interrupted",
   "rolled_back",
 ]);
+
 const READ_PAGE_LIMIT = 100;
 const READ_ITEM_MAX_CHARS = 20_000;
 const TITLE_MAX_CHARS = 80;
@@ -73,6 +76,7 @@ export class ThreadServerUnreachableError extends Schema.TaggedError<ThreadServe
   override readonly [Runtime.errorReported] = false;
   override get message(): string {
     const reason = this.cause instanceof Error ? ` ${this.cause.message}` : "";
+
     return `Could not reach the Winograd server at ${this.origin}.${reason}`;
   }
 }
@@ -137,6 +141,7 @@ export class ThreadRunEndedError extends Schema.TaggedError<ThreadRunEndedError>
   override readonly [Runtime.errorReported] = false;
   override get message(): string {
     const reason = this.error === undefined ? "." : `: ${this.error}`;
+
     return `Thread ${this.threadId} stopped with status ${this.status}${reason}`;
   }
 }
@@ -151,6 +156,7 @@ const ThreadCliError = Schema.Union([
   ThreadNeedsInputError,
   ThreadRunEndedError,
 ]);
+
 const isThreadCliError = Schema.is(ThreadCliError);
 
 /**
@@ -167,6 +173,17 @@ export const reportThreadErrors = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 const decodeFailureText = Schema.decodeUnknownOption(Schema.fromJsonString(OrchestratorMcpFailure));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 export const printJson = (value: unknown) => Console.log(encodeJson(value));
+
+/** The arguments of a T3 MCP tool call, as they go over the wire. */
+export type ToolArguments = { readonly [name: string]: Schema.Json };
+
+/** Tool arguments without the ones left unset, which the tool would read as absent anyway. */
+export const definedArguments = (args: {
+  readonly [name: string]: Schema.Json | undefined;
+}): ToolArguments =>
+  Object.fromEntries(
+    Object.entries(args).filter((entry): entry is [string, Schema.Json] => entry[1] !== undefined),
+  );
 
 const ToolResult = Schema.Struct({
   isError: Schema.optional(Schema.Boolean),
@@ -193,6 +210,7 @@ const ThreadLaunchResult = Schema.Struct({
 
 const toolFailureDetail = (result: typeof ToolResult.Type) => {
   const text = result.content?.find((part) => part.text !== undefined)?.text ?? "";
+
   return Option.match(decodeFailureText(text), {
     onNone: () => text || "The tool call failed.",
     onSome: (failure) => failure.message,
@@ -201,8 +219,10 @@ const toolFailureDetail = (result: typeof ToolResult.Type) => {
 
 /** JSON-RPC's invalid params: the arguments failed the tool's schema. */
 const INVALID_PARAMS = -32602;
+
 const rpcErrorDetail = (error: { readonly code: number; readonly message: string }) => {
   const message = error.message.replaceAll(/\s*\n\s*/g, " ");
+
   return error.code === INVALID_PARAMS
     ? `The server refused the arguments: ${message}`
     : `The server refused the request: ${message}`;
@@ -214,10 +234,11 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
       tool,
       detail: `The server sent an unexpected ${tool} result. Update the t3 CLI to match the server.`,
     });
+
   return {
     call: Effect.fn("cli.thread.callTool")(function* <S extends Schema.Decoder<unknown>>(
       tool: string,
-      args: Readonly<Record<string, unknown>>,
+      args: ToolArguments,
       schema: S,
     ): Effect.fn.Return<
       S["Type"],
@@ -234,16 +255,20 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
               : new ThreadToolFailedError({ tool, detail: rpcErrorDetail(cause.rpcError) }),
         ),
       );
+
       const result = yield* decodeToolResult(raw).pipe(Effect.mapError(() => unexpected(tool)));
+
       if (result.isError === true) {
         return yield* new ThreadToolFailedError({ tool, detail: toolFailureDetail(result) });
       }
+
       return yield* Schema.decodeUnknownEffect(schema)(result.structuredContent).pipe(
         Effect.mapError(() => unexpected(tool)),
       );
     }),
   };
 };
+
 export type ThreadTools = ReturnType<typeof makeThreadTools>;
 
 /**
@@ -261,13 +286,17 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
   const minimumLogLevel = flags.json ? "Error" : config.logLevel;
+
   return yield* Effect.gen(function* () {
     const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+
     if (Option.isNone(runtimeState)) {
       return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
     }
+
     const origin = runtimeState.value.origin;
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+
     const issued = yield* Effect.acquireRelease(
       environmentAuth.issueMcpClientSession({
         label: flags.clientLabel ?? "wino thread cli",
@@ -280,11 +309,13 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
       (session) =>
         environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
     );
+
     const session = yield* mcpToolSession({
       endpoint: new URL("/mcp", origin).href,
       authorization: `Bearer ${issued.token}`,
       clientName: "t3-thread-cli",
     }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
+
     return yield* run(makeThreadTools(session, origin));
   }).pipe(
     Effect.scoped,
@@ -305,24 +336,29 @@ const readMessageArgument = Effect.fn("cli.thread.readMessage")(function* (argum
           Effect.flatMap((stdio) => stdio.stdin.pipe(Stream.decodeText(), Stream.mkString)),
         )
       : argument;
+
   if (text.trim().length === 0) {
     return yield* new ThreadUsageError({ detail: "The message is empty." });
   }
+
   return text;
 });
 
 const listAllProjects = Effect.fn("cli.thread.listAllProjects")(function* (tools: ThreadTools) {
   const projects: Array<(typeof ProjectListResult.Type)["projects"][number]> = [];
   let cursor: number | null = 0;
+
   while (cursor !== null) {
     const page: typeof ProjectListResult.Type = yield* tools.call(
       "t3_project_list",
       { cursor, limit: 100 },
       ProjectListResult,
     );
+
     projects.push(...page.projects);
     cursor = page.nextCursor;
   }
+
   return projects;
 });
 
@@ -330,6 +366,7 @@ const listAllProjects = Effect.fn("cli.thread.listAllProjects")(function* (tools
 const listGitCheckouts = Effect.fn("cli.thread.listGitCheckouts")(function* (directory: string) {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const env = unsetInheritedRepositoryEnv(process.env, yield* HostProcess.Platform);
+
   const list = (args: ReadonlyArray<string>) =>
     processRunner
       .run({
@@ -344,11 +381,14 @@ const listGitCheckouts = Effect.fn("cli.thread.listGitCheckouts")(function* (dir
           Option.isSome(result) && result.value.code === 0 ? result.value.stdout : undefined,
         ),
       );
+
   // Pre-2.36 Git rejects worktree list -z; normalize its line output to NUL records.
   const stdout = (yield* list(["-z"])) ?? (yield* list([]))?.replaceAll("\n", "\0") ?? "";
+
   return stdout.split("\0\0").flatMap((record) => {
     const [first = "", ...attributes] = record.split("\0");
     const prunable = attributes.some((attribute) => attribute.startsWith("prunable"));
+
     return first.startsWith("worktree ") && !attributes.includes("bare") && !prunable
       ? [first.slice("worktree ".length)]
       : [];
@@ -366,37 +406,47 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
 ) {
   const projects = yield* listAllProjects(tools);
   const byId = projects.find((project) => project.id === identifier);
+
   if (byId !== undefined) return byId;
 
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
+
   // Stored roots keep the path the project was added with, which may pass
   // through a symlink (macOS /tmp), so both sides compare as real paths.
   const realPath = (value: string) =>
     fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => value));
+
   const requestedPath = path.resolve(
     yield* HostProcess.WorkingDirectory,
     yield* expandHomePath(identifier),
   );
+
   const resolvedTarget = yield* fileSystem.realPath(requestedPath).pipe(
     Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
     Effect.orElseSucceed(() => requestedPath),
   );
+
   const target = resolvedTarget ?? requestedPath;
+
   const roots = yield* Effect.forEach(projects, (project) =>
     Effect.map(realPath(project.workspaceRoot), (root) => ({ project, root })),
   );
+
   const contains = (root: string, candidate: string) => {
     const relative = path.relative(root, candidate);
+
     return (
       relative === "" ||
       (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
     );
   };
+
   const containingRoots = (candidate: string, originalPath?: string) => {
     // Projects can register the same directory through separate symlinks.
     const matchingPathLength = (root: string) =>
       originalPath !== undefined && contains(root, originalPath) ? root.length : 0;
+
     return roots
       .filter(({ root }) => contains(root, candidate))
       .toSorted(
@@ -409,75 +459,97 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
 
   const containingMatch = containingRoots(target, requestedPath)[0];
   const containing = containingMatch?.project;
+
   if (resolvedTarget !== undefined && containing !== undefined) return containing;
   const projectNotFound = () => new ThreadProjectNotFoundError({ identifier });
+
   const statIfExists = (value: string) =>
     fileSystem.stat(value).pipe(
       Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
       Effect.mapError(projectNotFound),
     );
+
   // Git needs an existing cwd, so a path that doesn't exist yet resolves
   // through its nearest existing ancestor.
   let existing = target;
   let info = yield* statIfExists(existing);
+
   while (info === undefined) {
     const parent = path.dirname(existing);
+
     if (parent === existing) return yield* projectNotFound();
     existing = parent;
     info = yield* statIfExists(existing);
   }
+
   let gitDirectory = info.type === "File" ? path.dirname(target) : target;
   let checkoutTarget = target;
+
   if (existing !== target) {
     if (info.type !== "Directory") return yield* projectNotFound();
     gitDirectory = yield* realPath(existing);
     checkoutTarget = path.join(gitDirectory, path.relative(existing, target));
     const canonical = containingRoots(checkoutTarget, requestedPath)[0];
+
     if (canonical !== undefined) {
       // A registration whose own root is absent only matches by spelling; keep it unless the
       // canonical match is closer.
       const depth = (root: string, candidate: string) => {
         const relative = path.relative(root, candidate);
+
         return relative === "" ? 0 : relative.split(path.sep).length;
       };
+
       return containingMatch !== undefined &&
         depth(containingMatch.root, target) <= depth(canonical.root, checkoutTarget)
         ? containingMatch.project
         : canonical.project;
     }
   }
+
   if (containing !== undefined) return containing;
+
   const listed = yield* listGitCheckouts(gitDirectory).pipe(
     Effect.flatMap((paths) => Effect.forEach(paths, realPath)),
     Effect.provide(ProcessRunner.layer),
   );
+
   const ownCheckout = listed
     .filter((checkout) => contains(checkout, checkoutTarget))
     .toSorted((left, right) => right.length - left.length)[0];
+
   if (ownCheckout === undefined) {
     return yield* projectNotFound();
   }
+
   const relative = path.relative(ownCheckout, checkoutTarget);
   const matches = new Map<ProjectId, (typeof projects)[number]>();
+
   for (const checkout of listed) {
     if (checkout === ownCheckout) continue;
     const checkoutMatches = containingRoots(path.join(checkout, relative));
     const deepestLength = checkoutMatches[0]?.root.length;
+
     for (const { project, root } of checkoutMatches) {
       if (root.length !== deepestLength) break;
       matches.set(project.id, project);
     }
   }
+
   const [match, ...others] = matches.values();
+
   if (match === undefined) {
     return yield* projectNotFound();
   }
+
   if (others.length > 0) {
     const names = [match, ...others].map((project) => `${project.title} (${project.id})`);
+
     return yield* new ThreadUsageError({
       detail: `'${identifier}' is in a git worktree shared by several projects: ${names.join(", ")}. Pass a project id instead.`,
     });
   }
+
   return match;
 });
 
@@ -490,6 +562,7 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
   const items: Array<OrchestratorMcpThreadTimelineItem> = [];
   let afterPosition: number | null = -1;
   let page: OrchestratorMcpThreadReadResult;
+
   do {
     page = yield* tools.call(
       "t3_thread_read",
@@ -506,6 +579,7 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
     items.push(...page.items);
     afterPosition = page.nextPosition;
   } while (page.hasMore && afterPosition !== null);
+
   return { thread: page.thread, items };
 });
 
@@ -524,18 +598,21 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
     { threadId, limit: 1, runLimit: 1 },
     OrchestratorMcpThreadReadResult,
   );
+
   let messages: Array<OrchestratorMcpThreadTimelineItem> = [];
   // The newest window has no upper bound, so items added since the first
   // read are still shown.
   let before: number | undefined;
   let start = thread.itemCount;
   let span = Math.max(count, READ_PAGE_LIMIT);
+
   do {
     const end = before;
     start = Math.max(0, start - span);
     const window: Array<OrchestratorMcpThreadTimelineItem> = [];
     let afterPosition = start - 1;
     let page: OrchestratorMcpThreadReadResult;
+
     do {
       page = yield* tools.call(
         "t3_thread_read",
@@ -558,6 +635,7 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
       );
       afterPosition = page.nextPosition ?? Number.POSITIVE_INFINITY;
     } while (page.hasMore && afterPosition < (end ?? Number.POSITIVE_INFINITY) - 1);
+
     // Only the first read carries pull request previews; later pages omit them.
     thread = Object.assign({}, thread, page.thread);
     // A window can hold the whole --messages count, too many to spread as arguments.
@@ -565,6 +643,7 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
     before = start;
     span *= 2;
   } while (messages.length < count && start > 0);
+
   return { thread, messages: messages.slice(Math.max(0, messages.length - count)) };
 });
 
@@ -576,6 +655,7 @@ const readFullText = Effect.fn("cli.thread.readFullText")(function* (
 ) {
   let text = item.text ?? "";
   let nextTextOffset = item.textTruncated ? (item.nextTextOffset ?? null) : null;
+
   while (nextTextOffset !== null) {
     const page = yield* tools.call(
       "t3_thread_read",
@@ -588,11 +668,14 @@ const readFullText = Effect.fn("cli.thread.readFullText")(function* (
       },
       OrchestratorMcpThreadReadResult,
     );
+
     const chunk = page.items.find((candidate) => candidate.itemId === item.itemId);
+
     if (chunk === undefined) break;
     text += chunk.text ?? "";
     nextTextOffset = chunk.textTruncated ? (chunk.nextTextOffset ?? null) : null;
   }
+
   return text;
 });
 
@@ -608,7 +691,9 @@ const runResultText = Effect.fn("cli.thread.runResultText")(function* (
     threadId,
     type === "assistant_message" ? "messages" : "activity",
   );
+
   const item = items.findLast((candidate) => candidate.runId === runId && candidate.type === type);
+
   return item === undefined ? null : yield* readFullText(tools, threadId, item);
 });
 
@@ -618,8 +703,11 @@ export const latestRunError = Effect.fn("cli.thread.latestRunError")(function* (
   thread: Pick<OrchestratorMcpThreadDetail, "threadId" | "status" | "latestRunId">,
 ) {
   const { status, latestRunId } = thread;
+
   if (latestRunId === null || status === "idle" || status === "completed") return null;
+
   if (!TERMINAL_RUN_STATUSES.has(status)) return null;
+
   return yield* runResultText(tools, thread.threadId, latestRunId, "error");
 });
 
@@ -646,6 +734,7 @@ const threadIsIdle = Effect.fn("cli.thread.threadIsIdle")(function* (
     { threadId, timeoutMs: 1, untilDelegatedWorkSettled: true },
     OrchestratorMcpThreadWaitResult,
   );
+
   return !waited.timedOut;
 });
 
@@ -664,14 +753,19 @@ const runsAfter = Effect.fn("cli.thread.runsAfter")(function* (
     { threadId, limit: 1, runLimit: 50 },
     OrchestratorMcpThreadReadResult,
   );
+
   const own = recentRuns.find((run) => run.runId === runId);
+
   if (own === undefined) return { later: [], sent: true };
   const later = recentRuns.filter((run) => run.ordinal > own.ordinal);
+
   if (later.length === 0) return { later, sent: false };
   const { items } = yield* readTimeline(tools, threadId, "messages");
+
   const sent = items.some(
     (item) => item.type === "user_message" && later.some((run) => run.runId === item.runId),
   );
+
   return { later, sent };
 });
 
@@ -690,25 +784,28 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
   const waitSlice = (timeoutMs: number, untilDelegatedWorkSettled?: true) =>
     tools.call(
       "t3_thread_wait",
-      {
-        threadId,
-        runId,
-        timeoutMs,
-        ...(untilDelegatedWorkSettled ? { untilDelegatedWorkSettled } : {}),
-      },
+      untilDelegatedWorkSettled
+        ? { threadId, runId, timeoutMs, untilDelegatedWorkSettled }
+        : { threadId, runId, timeoutMs },
       OrchestratorMcpThreadWaitResult,
     );
+
   const ended = (waited: OrchestratorMcpThreadWaitResult) =>
-    ({
-      type: "ended",
-      runId: waited.runId,
-      status: waited.status,
-      ...(waited.output === undefined ? {} : { output: waited.output }),
-    }) satisfies WaitOutcome;
+    (waited.output === undefined
+      ? { type: "ended", runId: waited.runId, status: waited.status }
+      : {
+          type: "ended",
+          runId: waited.runId,
+          status: waited.status,
+          output: waited.output,
+        }) satisfies WaitOutcome;
+
   const ownRun = Effect.gen(function* () {
     while (true) {
       const waited = yield* waitSlice(WAIT_SLICE_MS);
+
       if (!waited.timedOut) return ended(waited);
+
       // A pending request on this run, or on an earlier run this one is queued
       // behind, blocks it until someone answers.
       const { thread } = yield* tools.call(
@@ -716,29 +813,39 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
         { threadId, limit: 1, runLimit: 1 },
         OrchestratorMcpThreadReadResult,
       );
+
       if (thread.pendingRequestCount > 0) {
         // The count is thread-wide: if this run ended since the slice, the
         // request belongs to a later run.
         const recheck = yield* waitSlice(1);
+
         return recheck.timedOut ? ({ type: "needs_input" } satisfies WaitOutcome) : ended(recheck);
       }
     }
   });
+
   const outcome = yield* ownRun;
+
   if (!followWakes || outcome.type !== "ended" || outcome.status !== "completed") return outcome;
   const finalRunId = outcome.runId ?? runId;
+
   // A provider records the run that background work wakes only after that
   // work has ended, so the thread briefly looks settled in between.
   const wakeRunRecorded = Effect.gen(function* () {
     for (let waited = 0; waited < WAKE_GRACE_MS; waited += WAKE_POLL_MS) {
       yield* Effect.sleep(WAKE_POLL_MS);
       const after = yield* runsAfter(tools, threadId, finalRunId);
+
       if (after.sent) return false;
+
       if (after.later.length > 0) return true;
     }
+
     return false;
   });
+
   let workOutlivedRun = false;
+
   while (true) {
     const waited = yield* waitSlice(WAIT_SLICE_MS, true);
     // `resultRun` is the thread's latest finished run, whoever sent it.
@@ -746,28 +853,36 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
     // A later run can submit the result the asked run owes, so read it again.
     const settled = waited.output === undefined ? outcome : { ...outcome, output: waited.output };
     const after = yield* runsAfter(tools, threadId, finalRunId);
+
     if (after.sent) return settled;
+
     if (!waited.timedOut) {
       if (result !== undefined && after.later.some((run) => run.runId === result.runId)) {
         // A run that work woke was not asked for the result; the run before it holds it.
-        return {
-          type: "ended",
-          runId: result.runId,
-          status: result.status,
-          ...(settled.output === undefined ? {} : { output: settled.output }),
-        } satisfies WaitOutcome;
+        return (
+          settled.output === undefined
+            ? { type: "ended", runId: result.runId, status: result.status }
+            : { type: "ended", runId: result.runId, status: result.status, output: settled.output }
+        ) satisfies WaitOutcome;
       }
+
       if (!workOutlivedRun) return settled;
+
       if (after.later.some((run) => !TERMINAL_RUN_STATUSES.has(run.status))) continue;
+
       if (after.later.length === 0 && (yield* wakeRunRecorded)) continue;
+
       return settled;
     }
+
     workOutlivedRun = true;
+
     const { thread } = yield* tools.call(
       "t3_thread_read",
       { threadId, limit: 1, runLimit: 1 },
       OrchestratorMcpThreadReadResult,
     );
+
     // Earlier runs have ended, so the request is on a run this one's work woke.
     if (thread.pendingRequestCount > 0) return { type: "needs_input" } satisfies WaitOutcome;
   }
@@ -789,36 +904,38 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
   const outcome = yield* waitForRun(tools, input.threadId, input.runId, input.followWakes);
   const runId = outcome.type === "ended" ? (outcome.runId ?? input.runId) : input.runId;
   const status = outcome.type === "ended" ? outcome.status : "waiting";
+
   const reply =
     status === "completed"
       ? yield* runResultText(tools, input.threadId, runId, "assistant_message")
       : null;
+
   const error =
     status === "completed" || status === "waiting"
       ? null
       : yield* runResultText(tools, input.threadId, runId, "error");
+
   if (input.json) {
     const output = outcome.type === "ended" ? outcome.output : undefined;
-    yield* printJson({
-      threadId: input.threadId,
-      runId,
-      status,
-      reply,
-      error,
-      ...(output === undefined ? {} : { output }),
-    });
+    yield* printJson(
+      output === undefined
+        ? { threadId: input.threadId, runId, status, reply, error }
+        : { threadId: input.threadId, runId, status, reply, error, output },
+    );
   } else if (reply !== null) {
     yield* Console.log(reply);
   }
+
   if (outcome.type === "needs_input") {
     return yield* new ThreadNeedsInputError({ threadId: input.threadId });
   }
+
   if (status !== "completed") {
-    return yield* new ThreadRunEndedError({
-      threadId: input.threadId,
-      status,
-      ...(error === null ? {} : { error }),
-    });
+    return yield* new ThreadRunEndedError(
+      error === null
+        ? { threadId: input.threadId, status }
+        : { threadId: input.threadId, status, error },
+    );
   }
 });
 
@@ -828,13 +945,16 @@ export const titleFromMessage = (message: string) => {
       .trim()
       .split(/[\r\n\u2028\u2029]/, 1)[0]
       ?.trim() ?? "";
+
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
   let end = TITLE_MAX_CHARS - 1;
   const previous = firstLine.charCodeAt(end - 1);
   const next = firstLine.charCodeAt(end);
+
   if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
     end -= 1;
   }
+
   return `${firstLine.slice(0, end).trimEnd()}…`;
 };
 
@@ -846,7 +966,7 @@ const launchWorkspaceStrategy = (input: {
     onNone: () =>
       Option.isSome(input.branch)
         ? Effect.fail(new ThreadUsageError({ detail: "--branch needs --worktree <base-ref>." }))
-        : Effect.void,
+        : Effect.undefined,
     onSome: (baseRef) =>
       Effect.succeed({
         type: "worktree" as const,
@@ -868,70 +988,93 @@ export const launchModelSelection = Effect.fn("cli.thread.launchModelSelection")
   if (Option.isSome(input.provider) !== Option.isSome(input.model)) {
     return yield* new ThreadUsageError({ detail: "--provider and --model go together." });
   }
+
   if (Option.isNone(input.provider) || Option.isNone(input.model)) {
     if (input.option.length > 0) {
       return yield* new ThreadUsageError({ detail: "--option needs --provider and --model." });
     }
+
     return undefined;
   }
+
   const options: Array<{ readonly id: string; readonly value: string | boolean }> = [];
+
   for (const entry of input.option) {
     const separator = entry.indexOf("=");
     const id = separator < 0 ? "" : entry.slice(0, separator).trim();
     const value = separator < 0 ? "" : entry.slice(separator + 1).trim();
+
     if (id.length === 0 || value.length === 0) {
       return yield* new ThreadUsageError({ detail: `--option '${entry}' is not id=value.` });
     }
+
     if (options.some((option) => option.id === id)) {
       return yield* new ThreadUsageError({ detail: `--option ${id} is given more than once.` });
     }
-    options.push({ id, value: value === "true" ? true : value === "false" ? false : value });
+
+    options.push({
+      id,
+      value: Match.value(value).pipe(
+        Match.when("true", () => true),
+        Match.when("false", () => false),
+        Match.orElse(() => value),
+      ),
+    });
   }
-  return {
-    instanceId: input.provider.value,
-    model: input.model.value,
-    ...(options.length === 0 ? {} : { options }),
-  };
+
+  return options.length === 0
+    ? { instanceId: input.provider.value, model: input.model.value }
+    : { instanceId: input.provider.value, model: input.model.value, options };
 });
 
 export const jsonFlag = Flag.Boolean("json").pipe(
   Flag.withDescription("Print JSON instead of text."),
   Flag.withDefault(false),
 );
+
 const waitFlag = Flag.Boolean("wait").pipe(
   Flag.withDescription(
     "Wait for the agent to finish and print its reply. Exits 1 if the run fails and 2 if it waits for an answer.",
   ),
   Flag.withDefault(false),
 );
+
 const outputSchemaFlag = Flag.String("output-schema").pipe(
   Flag.withDescription(
     "File holding a JSON Schema. The agent must return data matching it; --wait --json prints it as `output`.",
   ),
   Flag.optional,
 );
+
 const decodeOutputSchema = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
 );
+
 export const readOutputSchema = Effect.fn("cli.thread.readOutputSchema")(function* (
   path: Option.Option<string>,
 ) {
   if (Option.isNone(path)) return {};
   const fileSystem = yield* FileSystem.FileSystem;
+
   const usage = () =>
     new ThreadUsageError({ detail: `${path.value} does not hold a JSON Schema object.` });
+
   const text = yield* fileSystem
     .readFileString(yield* expandHomePath(path.value))
     .pipe(Effect.mapError(usage));
+
   return { outputSchema: yield* decodeOutputSchema(text).pipe(Effect.mapError(usage)) };
 });
+
 const messageArgument = Argument.String("message").pipe(
   Argument.withDescription("Message for the agent, or - to read it from stdin."),
 );
+
 const threadArgument = Argument.String("thread").pipe(Argument.withDescription("Thread id."));
 
 const decodeThreadIdValue = Schema.decodeUnknownEffect(ThreadId);
 const decodeTitle = Schema.decodeUnknownEffect(TrimmedNonEmptyString);
+
 const decodeThreadId = (value: string) =>
   decodeThreadIdValue(value.trim()).pipe(
     Effect.mapError(() => new ThreadUsageError({ detail: `'${value}' is not a thread id.` })),
@@ -953,20 +1096,24 @@ const threadListCommand = Command.make("list", {
         const project = yield* resolveProject(tools, flags.project);
         const threads: Array<OrchestratorMcpThreadListItem> = [];
         let cursor: number | null = 0;
+
         while (cursor !== null) {
           const page: OrchestratorMcpThreadListResult = yield* tools.call(
             "t3_thread_list",
             { projectId: project.id, includeSubagents: true, limit: 100, cursor },
             OrchestratorMcpThreadListResult,
           );
+
           threads.push(
             ...page.threads.filter((thread) => thread.relationshipToParent !== "subagent"),
           );
           cursor = page.nextCursor;
         }
+
         if (flags.json) {
           return yield* printJson(threads);
         }
+
         for (const thread of threads) {
           yield* Console.log(`${thread.threadId}  ${thread.status.padEnd(11)}  ${thread.title}`);
         }
@@ -1026,28 +1173,33 @@ const threadStartCommand = Command.make("start", {
       const output = yield* readOutputSchema(flags.outputSchema);
       const workspaceStrategy = yield* launchWorkspaceStrategy(flags);
       const modelSelection = yield* launchModelSelection(flags);
+
       const title = yield* decodeTitle(
         Option.getOrElse(flags.title, () => titleFromMessage(message)),
       ).pipe(Effect.mapError(() => new ThreadUsageError({ detail: "The title is empty." })));
+
       yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.start")(function* (tools) {
           const project = yield* resolveProject(tools, flags.project);
+
           const launched = yield* tools.call(
             "t3_thread_launch",
-            {
+            definedArguments({
               projectId: project.id,
               title,
-              ...(flags.generateTitle ? { generateTitle: true } : {}),
+              generateTitle: flags.generateTitle ? true : undefined,
               message,
               ...output,
-              ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
-              ...(modelSelection === undefined ? {} : { modelSelection }),
-            },
+              workspaceStrategy,
+              modelSelection,
+            }),
             ThreadLaunchResult,
           );
+
           if (flags.wait && launched.runId !== null) {
             if (!flags.json) yield* Console.error(`Thread ${launched.threadId}`);
+
             return yield* finishRun(tools, {
               threadId: launched.threadId,
               runId: launched.runId,
@@ -1055,6 +1207,7 @@ const threadStartCommand = Command.make("start", {
               followWakes: true,
             });
           }
+
           yield* flags.json ? printJson(launched) : Console.log(launched.threadId);
         }),
       );
@@ -1083,11 +1236,13 @@ const threadSendCommand = Command.make("send", {
         Effect.fn("cli.thread.send")(function* (tools) {
           // Work already running when this is sent is not this message's to wait for.
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
+
           const sent = yield* tools.call(
             "t3_thread_send",
             { threadId, message, mode: "queue", ...output },
             OrchestratorMcpThreadSendResult,
           );
+
           if (flags.wait) {
             return yield* finishRun(tools, {
               threadId,
@@ -1096,6 +1251,7 @@ const threadSendCommand = Command.make("send", {
               followWakes,
             });
           }
+
           yield* flags.json
             ? printJson(sent)
             : Console.log(sent.delivery === "queued" ? "Queued." : "Sent.");
@@ -1127,6 +1283,7 @@ const threadShowCommand = Command.make("show", {
             threadId,
             flags.messages,
           );
+
           const messages = yield* Effect.forEach(latest, (item) =>
             readFullText(tools, threadId, item).pipe(
               Effect.map((text) => ({
@@ -1141,25 +1298,32 @@ const threadShowCommand = Command.make("show", {
               })),
             ),
           );
+
           const error = yield* latestRunError(tools, thread);
+
           if (flags.json) {
             return yield* printJson({ thread, messages, error });
           }
+
           yield* Console.log(thread.title);
           yield* Console.log(
             [thread.threadId, thread.status, `${thread.providerInstanceId}/${thread.model}`].join(
               "  ",
             ),
           );
+
           if (thread.worktreePath !== null) {
             yield* Console.log(`${thread.branch ?? "(no branch)"}  ${thread.worktreePath}`);
           }
+
           if (thread.pendingRequestCount > 0) {
             yield* Console.log(`Waiting for ${thread.pendingRequestCount} answer(s).`);
           }
+
           if (error !== null) {
             yield* Console.log(`Error: ${error}`);
           }
+
           for (const entry of messages) {
             yield* Console.log(`\n[${entry.role}]\n${entry.text}`);
           }

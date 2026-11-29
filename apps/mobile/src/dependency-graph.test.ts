@@ -13,6 +13,7 @@ const PLATFORM_EXTENSION_ORDER = {
 
 type Platform = keyof typeof PLATFORM_EXTENSION_ORDER;
 
+// SAFETY: Object.keys of a literal object returns exactly its declared keys.
 const PLATFORMS = Object.keys(PLATFORM_EXTENSION_ORDER) as ReadonlyArray<Platform>;
 
 const isGraphFile = (filePath: string): boolean =>
@@ -23,21 +24,25 @@ const isGraphFile = (filePath: string): boolean =>
 
 function isRelevantForPlatform(filePath: string, platform: Platform): boolean {
   const name = NodePath.basename(filePath);
+
   if (platform === "android") {
     return !name.includes(".ios.");
   }
+
   return !name.includes(".android.");
 }
 
 function collectSourceFiles(dir: string, out: string[] = []): string[] {
   for (const entry of NodeFS.readdirSync(dir)) {
     const filePath = NodePath.join(dir, entry);
+
     if (NodeFS.statSync(filePath).isDirectory()) {
       collectSourceFiles(filePath, out);
     } else if (isGraphFile(filePath)) {
       out.push(filePath);
     }
   }
+
   return out;
 }
 
@@ -49,17 +54,21 @@ function resolveRelative(
   if (!specifier.startsWith(".")) {
     return null;
   }
+
   const base = NodePath.resolve(NodePath.dirname(fromFile), specifier);
+
   for (const ext of extensionOrder) {
     for (const candidate of [base + ext, NodePath.join(base, `index${ext}`)]) {
       try {
         if (NodeFS.statSync(candidate).isFile()) {
           const resolved = NodePath.resolve(candidate);
+
           return resolved.startsWith(SOURCE_ROOT + NodePath.sep) ? resolved : null;
         }
       } catch {}
     }
   }
+
   return null;
 }
 
@@ -73,15 +82,19 @@ function parseImports(source: string): ParsedImport[] {
   const staticRe = /(?:^|\n)\s*(?:import|export)[\s\S]*?from\s+["']([^"']+)["']/g;
   const bareRe = /(?:^|\n)\s*import\s+["']([^"']+)["']/g;
   const dynamicRe = /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
+
   for (const match of source.matchAll(staticRe)) {
     parsed.push({ specifier: match[1]!, isDynamic: false });
   }
+
   for (const match of source.matchAll(bareRe)) {
     parsed.push({ specifier: match[1]!, isDynamic: false });
   }
+
   for (const match of source.matchAll(dynamicRe)) {
     parsed.push({ specifier: match[1]!, isDynamic: true });
   }
+
   return parsed;
 }
 
@@ -89,9 +102,11 @@ type Layer = "state" | "lib" | "components" | "native" | "features" | "other";
 
 function layerOf(relativePath: string): Layer {
   const top = relativePath.split(NodePath.sep)[0]!;
+
   if (top === "features") return "features";
+
   return top === "state" || top === "lib" || top === "components" || top === "native"
-    ? (top as Layer)
+    ? top
     : "other";
 }
 
@@ -104,37 +119,48 @@ interface PlatformGraph {
 
 function buildPlatformGraph(platform: Platform): PlatformGraph {
   const extensionOrder = PLATFORM_EXTENSION_ORDER[platform];
+
   const files = collectSourceFiles(SOURCE_ROOT)
     .filter((file) => isRelevantForPlatform(file, platform))
     .sort();
+
   const staticEdges = new Map<string, string[]>();
   const crossLayerEdges = new Set<string>();
+
   for (const file of files) {
     const targets = new Set<string>();
+
     for (const { specifier, isDynamic } of parseImports(NodeFS.readFileSync(file, "utf8"))) {
       const resolved = resolveRelative(file, specifier, extensionOrder);
+
       if (resolved === null || resolved === file) {
         continue;
       }
+
       const from = NodePath.relative(SOURCE_ROOT, file);
       const to = NodePath.relative(SOURCE_ROOT, resolved);
       const fromLayer = layerOf(from);
       const toLayer = layerOf(to);
+
       const upward =
         (fromLayer === "state" ||
           fromLayer === "lib" ||
           fromLayer === "components" ||
           fromLayer === "native") &&
         (toLayer === "features" || (fromLayer === "lib" && toLayer === "state"));
+
       if (upward) {
         crossLayerEdges.add(`${from} -> ${to}`);
       }
+
       if (!isDynamic) {
         targets.add(resolved);
       }
     }
+
     staticEdges.set(file, [...targets]);
   }
+
   return { platform, files, staticEdges, crossLayerEdges };
 }
 
@@ -158,13 +184,17 @@ function findCycles(graph: PlatformGraph): ReadonlyArray<ReadonlyArray<string>> 
     if (index.has(root)) continue;
     const work: Array<[string, number]> = [[root, 0]];
     enter(root);
+
     while (work.length > 0) {
       const frame = work[work.length - 1]!;
       const neighbors = graph.staticEdges.get(frame[0]) ?? [];
       let advanced = false;
+
       for (let i = frame[1]; i < neighbors.length; i += 1) {
         const child = neighbors[i]!;
+
         if (!graph.staticEdges.has(child)) continue;
+
         if (!index.has(child)) {
           work[work.length - 1] = [frame[0], i + 1];
           work.push([child, 0]);
@@ -175,26 +205,32 @@ function findCycles(graph: PlatformGraph): ReadonlyArray<ReadonlyArray<string>> 
           low.set(frame[0], Math.min(low.get(frame[0])!, index.get(child)!));
         }
       }
+
       if (advanced) continue;
       work.pop();
       const parent = work[work.length - 1];
+
       if (parent) {
         low.set(parent[0], Math.min(low.get(parent[0])!, low.get(frame[0])!));
       }
+
       if (low.get(frame[0]) === index.get(frame[0])) {
         const component: string[] = [];
         let member: string;
+
         do {
           member = stack.pop()!;
           onStack.delete(member);
           component.push(member);
         } while (member !== frame[0]);
+
         if (component.length > 1) {
           cycles.push(component.sort().map((file) => NodePath.relative(SOURCE_ROOT, file)));
         }
       }
     }
   }
+
   return cycles;
 }
 

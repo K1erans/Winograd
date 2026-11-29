@@ -29,6 +29,7 @@ export function EnvironmentMachineSymbol(props: {
   readonly tintColorClassName: string;
 }) {
   const m = useMessages();
+
   return (
     <SymbolView
       accessibilityLabel={m(ENVIRONMENT_MACHINE_KIND_LABELS[props.kind])}

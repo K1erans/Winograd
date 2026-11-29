@@ -25,6 +25,7 @@ vi.mock("node:child_process", { spy: true });
 
 function fakePtyProcess(): PtyProcess {
   const exitListeners = new Set<(event: PtyExitEvent) => void>();
+
   return {
     pid: 42,
     write: () => {},
@@ -35,6 +36,7 @@ function fakePtyProcess(): PtyProcess {
     onData: () => () => {},
     onExit: (listener) => {
       exitListeners.add(listener);
+
       return () => exitListeners.delete(listener);
     },
   };
@@ -56,36 +58,46 @@ it.layer(services, { excludeTestServices: true })("terminal startup deadlines", 
         const fallback = path.join(root, "local-shell");
         yield* fs.writeFileString(fallback, "#!/bin/sh\nexit 0\n");
         yield* fs.chmod(fallback, 0o755);
+
         const real = yield* Effect.promise(() =>
           vi.importActual<typeof NodeChildProcess>("node:child_process"),
         );
+
         const probe = vi.mocked(NodeChildProcess.execFile);
         yield* Effect.addFinalizer(() => Effect.sync(() => probe.mockRestore()));
         probe.mockImplementation((file, args, options, callback) => {
           if (!args?.includes(configured) && !args?.includes(preferred)) {
             return real.execFile(file, args, options, callback);
           }
+
           const child = real.execFile(file, ["-c", "exec /bin/sleep 60"], options, callback);
           stalled.push(child);
+
           if (stalled.length === 2) Deferred.doneUnsafe(first, Effect.void);
+
           if (stalled.length === 4) Deferred.doneUnsafe(second, Effect.void);
+
           return child;
         });
+
         const manager = yield* makeWithOptions({
           logsDir: path.join(root, "logs"),
           env: { T3CODE_TERMINAL_SHELL: configured, SHELL: fallback },
           shellResolver: () => preferred,
           ptyAdapter: { spawn: () => Effect.sync(fakePtyProcess) },
         });
+
         const openings = yield* Effect.forEach(["first", "second"], (threadId) =>
           Effect.gen(function* () {
             const cwd = path.join(root, threadId);
             yield* fs.makeDirectory(cwd);
+
             return yield* manager
               .open({ cwd, threadId, terminalId: DEFAULT_TERMINAL_ID })
               .pipe(Effect.forkChild({ startImmediately: true }));
           }),
         );
+
         yield* Deferred.await(first);
         yield* TestClock.adjust("2 seconds");
         yield* Deferred.await(second);
@@ -117,27 +129,46 @@ it.layer(services, { excludeTestServices: true })("terminal startup deadlines", 
       const waiting = yield* Deferred.make<void>();
       const spawned: Array<{ shell: string; path: string | undefined }> = [];
       let lookupRecovered = false;
-      const manager = yield* makeWithOptions({
-        logsDir: path.join(cwd, "logs"),
-        env: { PATH: "/usr/bin" },
-        shellResolver: () => "local-shell",
-        ...(stalled === "scan"
-          ? { managedBinaryCacheDir: cacheDir, managedBinaryToolsDir: path.join(cwd, "tools") }
-          : {}),
-        ptyAdapter: {
-          spawn: (input) =>
-            Effect.sync(() => {
-              spawned.push({ shell: input.shell, path: input.env.PATH });
-              return fakePtyProcess();
-            }),
-        },
-      }).pipe(
+
+      const manager = yield* makeWithOptions(
+        stalled === "scan"
+          ? {
+              logsDir: path.join(cwd, "logs"),
+              env: { PATH: "/usr/bin" },
+              shellResolver: () => "local-shell",
+              managedBinaryCacheDir: cacheDir,
+              managedBinaryToolsDir: path.join(cwd, "tools"),
+              ptyAdapter: {
+                spawn: (input) =>
+                  Effect.sync(() => {
+                    spawned.push({ shell: input.shell, path: input.env.PATH });
+
+                    return fakePtyProcess();
+                  }),
+              },
+            }
+          : {
+              logsDir: path.join(cwd, "logs"),
+              env: { PATH: "/usr/bin" },
+              shellResolver: () => "local-shell",
+              ptyAdapter: {
+                spawn: (input) =>
+                  Effect.sync(() => {
+                    spawned.push({ shell: input.shell, path: input.env.PATH });
+
+                    return fakePtyProcess();
+                  }),
+              },
+            },
+      ).pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(SpawnExecutableResolution, (command) => {
           if (stalled === "lookup" && command === "stalled-shell" && !lookupRecovered) {
             Deferred.doneUnsafe(waiting, Effect.void);
+
             return new Promise(() => {});
           }
+
           return command === "local-shell" && (fallback || lookupRecovered) ? command : undefined;
         }),
         Effect.provideService(FileSystem.FileSystem, {
@@ -149,26 +180,34 @@ it.layer(services, { excludeTestServices: true })("terminal startup deadlines", 
         }),
       );
 
-      const input = {
-        cwd,
-        threadId: "thread",
-        terminalId: DEFAULT_TERMINAL_ID,
-        ...(stalled === "lookup" ? { env: { T3CODE_TERMINAL_SHELL: "stalled-shell" } } : {}),
-      };
+      const input =
+        stalled === "lookup"
+          ? {
+              cwd,
+              threadId: "thread",
+              terminalId: DEFAULT_TERMINAL_ID,
+              env: { T3CODE_TERMINAL_SHELL: "stalled-shell" },
+            }
+          : { cwd, threadId: "thread", terminalId: DEFAULT_TERMINAL_ID };
+
       const opening = yield* manager.open(input).pipe(Effect.forkChild({ startImmediately: true }));
       yield* Deferred.await(waiting);
+
       const disconnect = yield* Fiber.interrupt(opening).pipe(
         Effect.forkChild({ startImmediately: true }),
       );
+
       yield* TestClock.adjust("16 seconds");
       yield* Fiber.join(disconnect);
 
       const snapshots: TerminalSessionSnapshot[] = [];
+
       const stop = yield* manager.attachStream(input, (event) =>
         Effect.sync(() => {
           if (event.type === "snapshot") snapshots.push(event.snapshot);
         }),
       );
+
       stop();
 
       if (fallback) {

@@ -23,9 +23,11 @@ const blank: GhosttyCell = {
 function pixelsOffBackground(context: CanvasRenderingContext2D): number {
   const { data } = context.getImageData(0, 0, context.canvas.width, context.canvas.height);
   let count = 0;
+
   for (let index = 0; index < data.length; index += 4) {
     if (data[index] !== 255 || data[index + 1] !== 255 || data[index + 2] !== 255) count += 1;
   }
+
   return count;
 }
 
@@ -33,6 +35,7 @@ function pixelsOffBackground(context: CanvasRenderingContext2D): number {
 function isDarkAt(context: CanvasRenderingContext2D, x: number, y: number): boolean {
   const { a, d } = context.getTransform();
   const { data } = context.getImageData(Math.floor(x * a), Math.floor(y * d), 1, 1);
+
   return data[0]! < 128 && data[1]! < 128 && data[2]! < 128;
 }
 
@@ -42,8 +45,10 @@ function scaledContext(scale: number): CanvasRenderingContext2D {
   canvas.width = Math.round(40 * scale);
   canvas.height = Math.round(60 * scale);
   const context = canvas.getContext("2d");
+
   if (!context) throw new Error("2D canvas unavailable");
   context.setTransform(scale, 0, 0, scale, 0, 0);
+
   return context;
 }
 
@@ -63,6 +68,7 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
     ["hollow block", 3],
   ])("erases a %s cursor completely when it blinks off", (_name, cursorStyle) => {
     const context = scaledContext(scale);
+
     const snapshot: GhosttySnapshot = {
       cols: 3,
       rows: 3,
@@ -82,6 +88,7 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
         wrapsToNext: false,
       })),
     };
+
     const options = { ...layout, context, snapshot };
 
     renderGhosttySnapshot({ ...options, forceFull: true, cursorOn: true });
@@ -93,6 +100,7 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
 
   it("erases a Powerline separator completely when only its row repaints", () => {
     const context = scaledContext(scale);
+
     const firstRow = (cell: GhosttyCell): GhosttySnapshot => ({
       cols: 3,
       rows: 3,
@@ -112,6 +120,7 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
         wrapsToNext: false,
       })),
     });
+
     const options = { ...layout, context, forceFull: false, cursorOn: false };
 
     renderGhosttySnapshot({ ...options, snapshot: firstRow(blank), forceFull: true });
@@ -125,6 +134,7 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
   it("keeps concealed text and its decorations hidden, under a block cursor too", () => {
     const context = scaledContext(scale);
     const concealed = { ...blank, text: "█", invisible: true, underline: true };
+
     const snapshot = (cursorVisible: boolean): GhosttySnapshot => ({
       cols: 3,
       rows: 1,
@@ -146,6 +156,7 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
         },
       ],
     });
+
     const options = { ...layout, context, forceFull: true };
 
     renderGhosttySnapshot({ ...options, snapshot: snapshot(false), cursorOn: false });
@@ -164,6 +175,7 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
     const segment = { ...blank, background: { r: 0, g: 0, b: 0 } };
     const cells = [blank, { ...blank, text }, blank];
     cells[x.neighbour] = segment;
+
     const snapshot = (cursorVisible: boolean): GhosttySnapshot => ({
       cols: 3,
       rows: 1,

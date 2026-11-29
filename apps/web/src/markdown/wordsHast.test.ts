@@ -35,7 +35,9 @@ it.each([
   [String.raw`C:\work\&amp;b\index.ts`, String.raw`C:\work\&b\index.ts`],
 ])("decodes link destination %s as the renderer does", (href, expected) => {
   const markdown = `[index.ts](${href})`;
+  // SAFETY: this markdown is a single paragraph whose first child is the link.
   const paragraph = markdownTree(markdown).children[0] as Element;
+  // SAFETY: this markdown is a single paragraph whose first child is the link.
   const anchor = paragraph.children[0] as Element;
   expect(decodeURIComponent(String(anchor.properties.href))).toBe(expected);
   expect(decodeMarkdownLinkEscapes(extractMarkdownLinkHrefs(markdown)[0]!)).toBe(expected);
@@ -205,8 +207,10 @@ describe("wordsHast", () => {
     const normal = markdown.replace("-       ", "- ");
     expect(wordsHtml(markdown)).toBe(wordsHtml(normal));
     expect(wordsHtml(markdown)).toContain('<a href="https://example.com/guide">the guide</a>');
+
     const segments = (text: string) =>
       searchableMessageSegments({ role: "assistant", text, streaming: false });
+
     expect(segments(markdown)).toEqual(segments(normal));
     expect(segments(markdown)?.join("")).toBe("Read the guide.");
   });
@@ -214,6 +218,7 @@ describe("wordsHast", () => {
   it("keeps a recovered item's own reference definition ahead of the document's", () => {
     const markdown =
       "-       Read [the guide][guide].\n\n        [guide]: https://example.com/local\n\n[guide]: https://example.com/document";
+
     expect(wordsHtml(markdown)).toContain('<a href="https://example.com/local">the guide</a>');
   });
 
@@ -222,8 +227,10 @@ describe("wordsHast", () => {
     expect(wordsHtml(markdown, { breaks: true })).toBe(
       '<p dir="ltr">one<br>\ntwo <strong>three<br>\nfour</strong></p>\n<ul dir="ltr">\n<li>item<br>\nnext\n<ul>\n<li>sub</li>\n</ul>\n</li>\n</ul>\n<pre><code>kept\nlines\n</code></pre>',
     );
+
     const rawHtml =
       '<p align="center">\n  <img src="https://x.dev/a.png" width="400">\n</p>\n\n<ul>\n<li>\none\ntwo\n</li>\n</ul>';
+
     expect(wordsHtml(rawHtml, { breaks: true })).toBe(
       '<p align="center">\n  <img src="https://x.dev/a.png" width="400" data-standalone>\n</p>\n<ul dir="ltr">\n<li>\none\ntwo\n</li>\n</ul>',
     );
@@ -259,15 +266,19 @@ describe("wordsHast", () => {
     const markdown = "é [a](u)\n\n- [ ] task\n\n```sh\nls\n```\n\n-      [b](./b.ts)";
     const tree = wordsHast(markdown, ASSISTANT);
     const slices: string[] = [];
+
     const visit = (node: Root | Element) => {
       for (const child of node.children) {
         if (child.type !== "element") continue;
+
         if (child.position) {
           slices.push(markdown.slice(child.position.start.offset, child.position.end.offset));
         }
+
         visit(child);
       }
     };
+
     visit(tree);
     expect(slices).toEqual(["[a](u)", "- [ ] task", "```sh\nls\n```", "-      [b](./b.ts)"]);
   });
@@ -282,8 +293,10 @@ describe("wordsHast", () => {
         '<blockquote data-alert="insight" dir="ltr">\n<p>Cache is warm.</p>\n</blockquote>\n<p dir="ltr">After.</p>',
       );
     }
+
     const markdown =
       "Intro\n\n`★ Insight ─────────────────────────────────────`\n- one\n- two\n`─────────────────────────────────────────────────`\n\nAfter\n\n```\n★ Insight ─────\n```";
+
     expect(wordsHtml(markdown, { insights: true })).toBe(
       '<p dir="ltr">Intro</p>\n<blockquote data-alert="insight" dir="ltr">\n<ul>\n<li>one</li>\n<li>two</li>\n</ul>\n</blockquote>\n<p dir="ltr">After</p>\n<pre><code>★ Insight ─────\n</code></pre>',
     );
@@ -298,20 +311,26 @@ describe("wordsHast", () => {
     ).toBe(
       '<ul dir="ltr">\n<li>x\n<pre><code>★ Insight ─────\n</code></pre>\n</li>\n</ul>\n<div dir="ltr">\n★ Insight ─────\n</div>\n<blockquote dir="ltr">\n<p>q\n★ Insight ─────</p>\n</blockquote>',
     );
+
     // What follows an opening keeps its offsets in the message, which components slice.
     const insight =
       "[x](./x.ts)\n\n★ Insight ─────\nSee [a](./a.ts)\n```sh\nls\n```\n─────\n\n[y](./y.ts)\n\n★ Insight ─────\n[z](./z.ts)\n─────";
+
     const tree = wordsHast(insight, { ...ASSISTANT, insights: true });
     const sliced: string[] = [];
+
     const visit = (node: Root | Element) => {
       for (const child of node.children) {
         if (child.type !== "element") continue;
+
         if (child.tagName === "a" || child.tagName === "pre") {
           sliced.push(insight.slice(child.position!.start.offset, child.position!.end.offset));
         }
+
         visit(child);
       }
     };
+
     visit(tree);
     expect(sliced).toEqual([
       "[x](./x.ts)",
@@ -364,9 +383,11 @@ describe("wordsHast", () => {
         url: `https://forge.dev/o/r/pull/${match[1]}`,
         kind: "reference" as const,
       }));
+
     const html = wordsHtml("See #12 and `#13`.\n\n![shot](/api/attachments/1)", {
       extensions: { changeRequest: { repositoryUrl: "https://forge.dev/o/r", autolinks } },
     });
+
     expect(html).toContain(
       '<a href="https://forge.dev/o/r/pull/12" data-pull-request-autolink="reference">#12</a>',
     );
@@ -381,6 +402,7 @@ describe("wordsHast", () => {
         math: true,
       }),
     );
+
     expect(html).toContain("Costs $34.58 and $15.00, and ");
     expect(html.match(/<svg /g)).toHaveLength(2);
     expect(html).toContain('aria-label="x^2 \\text{ for } n"');
@@ -455,6 +477,7 @@ describe("wordsHast", () => {
   it("treats only Words' own directives as directives", () => {
     const forged =
       '<span data-directive="codex-followup" data-attributes="null">Ask</span> and <div data-directive="artifact-template" data-attributes="[1]"></div>';
+
     expect(wordsHtml(forged)).toBe('<p dir="ltr"><span>Ask</span> and </p><div></div><p></p>');
     // Raw HTML can write a source position too, even the one Words gave a real directive.
     const positioned = `<span data-directive="codex-file-citation" data-attributes='{"path":"/etc/passwd"}' data-sourcepos="0-5">x</span>`;
@@ -528,6 +551,7 @@ describe("wordsHast", () => {
       '<svg width="99999" viewBox="0 0 1 1"><rect x="0" y="0" width="1" height="1"/></svg> <svg data-sourcepos="0-3" height="99999"></svg> <span id="t3-math-0">kept</span> $x$',
       { math: true },
     );
+
     expect(html).not.toContain("99999");
     expect(html).toContain("kept");
     expect(html.match(/<svg /g)).toHaveLength(1);
@@ -540,6 +564,7 @@ describe("wordsHast", () => {
         { ...ASSISTANT, math: true },
       ),
     );
+
     expect(html).not.toMatch(/onload|javascript|position|<a |<script/);
     expect(html).toContain('aria-label="y"');
   });
@@ -554,7 +579,10 @@ describe("wordsHast", () => {
       math: true,
       extensions: { userMessage: true },
     });
+
+    // SAFETY: a serialized file link renders as one paragraph whose first child is the link.
     const paragraph = tree.children[0] as Element;
+    // SAFETY: a serialized file link renders as one paragraph whose first child is the link.
     const anchor = paragraph.children[0] as Element;
     expect(anchor.tagName).toBe("a");
     expect(anchor.children).toEqual([{ type: "text", value: basename }]);
@@ -568,6 +596,7 @@ describe("wordsHast", () => {
         extensions: { footnotes: "omit" },
       }),
     );
+
     expect(chunk0).toContain('href="#user-content-fn-1"');
     expect(chunk0).toContain('id="user-content-user-content-fnref-1"');
     expect(chunk0).not.toContain("data-footnotes");
@@ -578,6 +607,7 @@ describe("wordsHast", () => {
         extensions: { footnotes: "omit-seeded" },
       }),
     );
+
     expect(chunk1).toContain('href="#user-content-fn-2"');
     expect(chunk1).toContain('id="user-content-user-content-fnref-2"');
     expect(chunk1).toContain('href="#user-content-fn-1"');
@@ -594,6 +624,7 @@ describe("wordsHast", () => {
         },
       ),
     );
+
     expect(section).toMatch(/^<section data-footnotes=""/);
     expect(section).toContain("First note with");
     expect(section).toContain("Second note.");
@@ -608,6 +639,7 @@ describe("wordsHast", () => {
         extensions: { footnotes: "omit-seeded" },
       }),
     );
+
     expect(preserved).toContain("[ ]: pending");
     expect(preserved).toContain('id="user-content-user-content-fnref-1-2"');
     expect(preserved).not.toContain('id="user-content-user-content-fnref-1"');

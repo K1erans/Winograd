@@ -21,12 +21,13 @@ const B = EnvironmentId.make("b");
 const SWAPPED: KeybindingRule[] = [{ key: "mod+n", command: "chat.newLocal" }];
 const STALE: KeybindingRule[] = [{ key: "mod+n", command: "chat.newWithoutProject" }];
 
-function config(rules: readonly KeybindingRule[], relayTracingAllowed?: boolean) {
+function config(rules: readonly KeybindingRule[], relayTracingAllowed?: boolean): ServerConfig {
+  // SAFETY: the server state reads only keybindings, providers, and observability here.
   return {
     keybindings: compileResolvedKeybindingsConfig(rules),
     providers: [],
     observability: { relayTracingAllowed },
-  } as unknown as ServerConfig;
+  } as never;
 }
 
 function environment(phase: EnvironmentConnectionPhase, serverConfig: ServerConfig | null) {
@@ -42,18 +43,22 @@ function makeHarness(input: {
 }) {
   const primaryEnvironmentIdAtom = Atom.make(input.primaryEnvironmentId ?? null);
   const primaryConfigAtom = Atom.make(input.primaryConfig ?? null);
+
   const environmentsAtom = Atom.make<ReadonlyMap<EnvironmentId, Environment>>(
     new Map(input.environments ?? []),
   );
+
   const keybindingsAtom = createShortcutKeybindingsAtom({
     primaryEnvironmentIdAtom,
     primaryConfigAtom,
     environmentsAtom,
   });
+
   const registry = AtomRegistry.make();
   registries.push(registry);
   // Keep the atom mounted, like the shortcut handlers do.
   registry.subscribe(keybindingsAtom, () => {});
+
   return {
     registry,
     primaryEnvironmentIdAtom,
@@ -70,6 +75,7 @@ function makeHarness(input: {
 }
 
 const registries: AtomRegistry.AtomRegistry[] = [];
+
 afterEach(() => {
   for (const registry of registries.splice(0)) registry.dispose();
 });
@@ -116,6 +122,7 @@ describe("createShortcutKeybindingsAtom", () => {
     const harness = makeHarness({
       environments: [[B, environment("connected", config(SWAPPED))]],
     });
+
     expect(harness.cmdN()).toBe("chat.newLocal");
 
     harness.registry.set(harness.primaryEnvironmentIdAtom, PRIMARY);
@@ -135,11 +142,14 @@ describe("createShortcutKeybindingsAtom", () => {
 it("clears relay tracing permission when the primary session ends", () => {
   const allowed = config([], true);
   const sessionConfig = Atom.make<ServerConfig | null>(allowed);
+
   using _session = vi
     .spyOn(environmentSession, "initialConfigValueAtom")
     .mockReturnValue(sessionConfig);
+
   // The previous session's config stream can retain its last live value across disconnect.
   const lastProjection = serverEnvironment.configProjection({ environmentId: PRIMARY, input: {} });
+
   const registry = AtomRegistry.make({
     initialValues: [
       [primaryEnvironmentIdAtom, PRIMARY],
@@ -153,6 +163,7 @@ it("clears relay tracing permission when the primary session ends", () => {
       ],
     ],
   });
+
   registries.push(registry);
   const answers: Array<boolean | null> = [];
   registry.subscribe(primaryRelayTracingAllowedAtom, (answer) => answers.push(answer), {

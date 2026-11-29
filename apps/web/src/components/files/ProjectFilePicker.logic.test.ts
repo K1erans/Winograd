@@ -40,8 +40,10 @@ describe("getProjectFilePickerMatches", () => {
 
   it("maps highlights back to original characters when lowercasing expands them", () => {
     const entries = [{ kind: "file", path: "icons/İ-logo.svg" }] as const;
+
     const indices = (query: string) => {
       const match = getProjectFilePickerMatches(entries, query)[0];
+
       return [match?.nameMatchIndices, match?.pathMatchIndices];
     };
 

@@ -118,6 +118,7 @@ if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
 }
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
+
 void hydrateWorkspaceSelections();
 
 const linkingConfig = {
@@ -154,8 +155,9 @@ const appLinking = {
     options: Parameters<typeof getActionFromState>[1],
   ): ReturnType<typeof getActionFromState> => {
     const current = rootNavigationRef.isReady() ? rootNavigationRef.getRootState() : undefined;
+
     return (
-      // Our router handles the selection; React Navigation's type only lists its own actions.
+      // SAFETY: our router handles the selection; React Navigation's type only lists its own actions.
       (workspaceDetailLinkAction(state) as ReturnType<typeof getActionFromState>) ??
       pairingFormLinkAction(state, current) ??
       settingsLinkAction(state, current) ??
@@ -167,7 +169,9 @@ const appLinking = {
 
 function appLinkAction(href: string): NavigationAction {
   const state = getAppStateFromPath(href, linkingConfig);
+
   if (!state) throw new Error(`Failed to parse the href to a navigation state (${href}).`);
+
   return appLinking.getActionFromState(state, linkingConfig) ?? CommonActions.reset(state);
 }
 
@@ -182,7 +186,9 @@ function handleNavigationStateChange(state: NavigationState | undefined): void {
   presentPendingIncomingShare();
   resolvePendingNewTaskPromptLink(state);
   resolvePendingThreadPromptLink(state);
+
   if (!state) return;
+
   // A launch that opens another route has no Home rows for the splash to wait for.
   if (state.routes[state.index]?.name !== "Home") settleLaunchSplashHomeRows();
   setAgentNotificationPathname(workspaceLocationFromState(state).pathname);
@@ -219,6 +225,7 @@ const appServiceDisposers = [
   installAppUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),
 ];
+
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of appServiceDisposers) dispose();
 });
@@ -237,6 +244,7 @@ function SplashScreenCoordinator() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the limit on how long the native splash screen waits for cached shells and their rows
   useEffect(() => {
     const timer = setTimeout(() => setWaitEnded(true), SPLASH_WAIT_MS);
+
     return () => clearTimeout(timer);
   }, []);
 
@@ -250,6 +258,7 @@ function SplashScreenCoordinator() {
       homeRowsPending: homeRowsPending || launchSplashHomeRowsPending(),
       waitEnded,
     });
+
     if (!canHide || hidden.current) return;
     hidden.current = true;
     settleLaunchSplashHomeRows();
@@ -269,6 +278,7 @@ function QuickActionsLanguage() {
     publishedLocale.current = locale;
     republishAppShortcuts();
   }, [locale]);
+
   return null;
 }
 

@@ -95,11 +95,13 @@ export function createProjectEnvironmentAtoms<R, E>(
   const fileMetadata = createFileMetadataAtoms(runtime);
   const projectScheduler = createAtomCommandScheduler();
   const fileScheduler = createAtomCommandScheduler();
+
   const optimisticFileFamily = Atom.family((key: string) =>
     Atom.make<OptimisticProjectFile | null>(null).pipe(
       Atom.withLabel(`environment-data:projects:optimistic-file:${key}`),
     ),
   );
+
   const readFile = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:projects:read-file",
     tag: WS_METHODS.projectsReadFile,
@@ -112,7 +114,9 @@ export function createProjectEnvironmentAtoms<R, E>(
         const atom = optimisticFileFamily(
           optimisticProjectFileKey({ environmentId: target.environmentId, ...target.input }),
         );
+
         const overlay = registry.get(atom);
+
         if (overlay?.saved && overlay.confirmingQuery === readFile(target))
           registry.set(atom, null);
       }),
@@ -123,11 +127,13 @@ export function createProjectEnvironmentAtoms<R, E>(
           : fileMetadata.rememberFile(input.cwd, result, isCurrent),
       ),
   });
+
   const projectConcurrency = {
     mode: "serial" as const,
     key: ({ environmentId, input }: { environmentId: string; input: { projectId: string } }) =>
       JSON.stringify([environmentId, input.projectId]),
   };
+
   return {
     fileMetadata: fileMetadata.metadata,
     fileMetadataThread: fileMetadata.retainThread,

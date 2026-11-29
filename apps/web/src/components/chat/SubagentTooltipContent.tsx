@@ -30,6 +30,7 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
 import { deriveProviderInstanceEntries, shouldShowInstanceBadge } from "../../providerInstances";
+import { Match, Predicate } from "effect";
 
 export function SubagentTooltipContent(props: {
   title: string;
@@ -53,20 +54,25 @@ export function SubagentTooltipContent(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+
   const childSelection =
     props.modelSelection ??
     (props.origin === "app_owned" ? props.childThread?.modelSelection : undefined);
+
   const {
     modelLabel,
     modelSlug,
     workspace: metadata,
   } = resolveSubagentMetadata({ ...props, modelSelection: childSelection }, messages);
+
   const hasProjectRow =
     props.parentThread !== undefined &&
     props.childProject !== undefined &&
     props.childProject.id !== props.parentThread.projectId;
+
   const preview = subagentDetailPreview(props);
   const providerModel = props.provider?.models.find((candidate) => candidate.slug === modelSlug);
+
   const childModel = props.provider
     ? (resolveSelectableModel(
         props.provider.driver,
@@ -74,23 +80,28 @@ export function SubagentTooltipContent(props: {
         props.provider.models,
       ) ?? childSelection?.model.trim())
     : childSelection?.model.trim();
+
   const provider = props.provider;
+
   const matchingSelection =
     childModel === modelSlug && childSelection?.instanceId === props.providerInstanceId
       ? childSelection
       : undefined;
+
   const effort = readSelectedEffortValue(
     matchingSelection,
     providerModel?.capabilities?.optionDescriptors,
   );
+
   const speed = provider
     ? providerModel?.capabilities?.optionDescriptors
         ?.map((descriptor) => {
           const saved = matchingSelection?.options?.find((option) => option.id === descriptor.id);
+
           if (
             descriptor.id === "fastMode" &&
             descriptor.type === "boolean" &&
-            typeof saved?.value === "boolean"
+            Predicate.isBoolean(saved?.value)
           ) {
             return getTraitsSpeedDisplay(
               {
@@ -100,10 +111,11 @@ export function SubagentTooltipContent(props: {
               messages,
             );
           }
+
           if (
             descriptor.id === "serviceTier" &&
             descriptor.type === "select" &&
-            typeof saved?.value === "string" &&
+            Predicate.isString(saved?.value) &&
             descriptor.options.some((option) => option.id === saved.value)
           ) {
             return getTraitsSpeedDisplay(
@@ -114,16 +126,19 @@ export function SubagentTooltipContent(props: {
               messages,
             );
           }
+
           return null;
         })
         .find(Boolean)
     : undefined;
+
   const driver = props.provider?.driver ?? props.driver;
   const entries = deriveProviderInstanceEntries(props.providers ?? []);
   const entry = entries.find((candidate) => candidate.instanceId === props.provider?.instanceId);
   const showInstanceBadge = entry !== undefined && shouldShowInstanceBadge(entry, entries);
   const working = ["running", "in_progress", "pending", "waiting"].includes(props.status);
   const failed = ["failed", "error"].includes(props.status);
+
   const StatusIcon = working
     ? CircleDashedIcon
     : failed
@@ -131,6 +146,7 @@ export function SubagentTooltipContent(props: {
       : props.status === "completed"
         ? CheckIcon
         : CircleDashedIcon;
+
   return (
     <ThreadHoverCard title={props.title}>
       <div className="flex min-w-0 items-center gap-2">
@@ -177,29 +193,24 @@ export function SubagentTooltipContent(props: {
           )}
         >
           <StatusIcon aria-hidden className="size-3 shrink-0" />
-          {props.status === "idle"
-            ? gt("idle", { $context: "subagent status" })
-            : props.status === "pending"
-              ? gt("pending", { $context: "subagent status" })
-              : props.status === "running"
-                ? gt("running", { $context: "subagent status" })
-                : props.status === "waiting"
-                  ? gt("waiting", { $context: "subagent status" })
-                  : props.status === "completed"
-                    ? gt("completed", { $context: "subagent status" })
-                    : props.status === "failed"
-                      ? gt("failed", { $context: "subagent status" })
-                      : props.status === "cancelled"
-                        ? gt("cancelled", { $context: "subagent status" })
-                        : props.status === "interrupted"
-                          ? gt("interrupted", { $context: "subagent status" })
-                          : (props.status as string).replaceAll("_", " ")}
+          {Match.value(props.status).pipe(
+            Match.when("idle", () => gt("idle", { $context: "subagent status" })),
+            Match.when("pending", () => gt("pending", { $context: "subagent status" })),
+            Match.when("running", () => gt("running", { $context: "subagent status" })),
+            Match.when("waiting", () => gt("waiting", { $context: "subagent status" })),
+            Match.when("completed", () => gt("completed", { $context: "subagent status" })),
+            Match.when("failed", () => gt("failed", { $context: "subagent status" })),
+            Match.when("cancelled", () => gt("cancelled", { $context: "subagent status" })),
+            Match.when("interrupted", () => gt("interrupted", { $context: "subagent status" })),
+            Match.orElse((status) => String(status).replaceAll("_", " ")),
+          )}
         </span>
         {props.elapsed}
       </div>
       {metadata.map(({ label, value }, index) => {
         const Icon =
           props.childThread?.branch && !(hasProjectRow && index === 0) ? GitBranchIcon : FolderIcon;
+
         return (
           <div key={label} className="flex min-w-0 items-center gap-2">
             <Icon aria-hidden className="size-3 shrink-0" />

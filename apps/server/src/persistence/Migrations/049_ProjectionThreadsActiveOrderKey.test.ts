@@ -24,12 +24,15 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
         )
       `;
         yield* runMigrations({ toMigrationInclusive: 49 });
+
         const migrated = yield* sql<{ readonly activeOrderKey: string | null }>`
         SELECT active_order_key AS "activeOrderKey" FROM projection_threads WHERE thread_id = 'thread-1'
       `;
+
         assert.deepEqual(migrated, [{ activeOrderKey: null }]);
         yield* sql`UPDATE projection_threads SET active_order_key = 'gm' WHERE thread_id = 'thread-1'`;
         yield* migrateActiveOrderKey;
+
         const rows = yield* sql<{
           readonly activeOrderKey: string | null;
           readonly createdAt: string;
@@ -38,6 +41,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
         SELECT active_order_key AS "activeOrderKey", created_at AS "createdAt", updated_at AS "updatedAt"
         FROM projection_threads WHERE thread_id = 'thread-1'
       `;
+
         assert.deepEqual(rows, [{ activeOrderKey: "gm", createdAt: now, updatedAt: now }]);
       }),
     );

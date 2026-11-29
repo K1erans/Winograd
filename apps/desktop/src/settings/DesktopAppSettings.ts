@@ -26,6 +26,7 @@ import {
 } from "../linuxSecretStorage.ts";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { isValidDistroName } from "../wsl/wslPathParsing.ts";
+import { Predicate } from "effect";
 
 export interface DesktopSettings {
   readonly localEnvironmentEnabled: boolean;
@@ -49,6 +50,7 @@ export interface DesktopSettingsChange {
 }
 
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
+
 // Fits half and third tiles of common scaled displays (down to 480x432 DIP) on
 // Wayland, where Electron's client-side frame adds 32x42 DIP to the enforced
 // minimum. The web layout already handles phone widths.
@@ -56,13 +58,16 @@ export const MIN_MAIN_WINDOW_SIZE = {
   width: 400,
   height: 360,
 } as const;
+
 export const DesktopWindowBoundsSchema = Schema.Struct({
   x: Schema.Int,
   y: Schema.Int,
   width: Schema.Int.check(Schema.isGreaterThanOrEqualTo(MIN_MAIN_WINDOW_SIZE.width)),
   height: Schema.Int.check(Schema.isGreaterThanOrEqualTo(MIN_MAIN_WINDOW_SIZE.height)),
 });
+
 export type DesktopWindowBounds = typeof DesktopWindowBoundsSchema.Type;
+
 export const DEFAULT_MAIN_WINDOW_SIZE = {
   width: 1100,
   height: 780,
@@ -112,6 +117,7 @@ const DesktopSettingsDocument = Schema.Struct({
 });
 
 type DesktopSettingsDocument = typeof DesktopSettingsDocument.Type;
+
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
 const DesktopSettingsJson = fromLenientJson(DesktopSettingsDocument);
@@ -133,6 +139,7 @@ const DesktopSettingsWriteOperation = Schema.Literals([
   "write-temporary-file",
   "replace-settings-file",
 ]);
+
 type DesktopSettingsWriteOperation = typeof DesktopSettingsWriteOperation.Type;
 
 export class DesktopSettingsWriteError extends Schema.TaggedError<DesktopSettingsWriteError>()(
@@ -195,13 +202,13 @@ export function resolveDefaultDesktopSettings(appVersion: string): DesktopSettin
 }
 
 function normalizeTailscaleServePort(value: unknown): number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65_535
+  return Predicate.isNumber(value) && Number.isInteger(value) && value >= 1 && value <= 65_535
     ? value
     : DEFAULT_TAILSCALE_SERVE_PORT;
 }
 
 function normalizeWslDistro(value: unknown): string | null {
-  return typeof value === "string" && isValidDistroName(value) ? value : null;
+  return Predicate.isString(value) && isValidDistroName(value) ? value : null;
 }
 
 export function normalizeMainWindowBounds(value: unknown): DesktopWindowBounds | null {
@@ -216,6 +223,7 @@ function normalizeDesktopSettingsDocument(
   const mainWindowBounds = normalizeMainWindowBounds(parsed.mainWindowBounds);
   const parsedUpdateChannel = Option.fromNullishOr(parsed.updateChannel);
   const isLegacySettings = parsed.updateChannelConfiguredByUser === undefined;
+
   const updateChannelConfiguredByUser =
     parsed.updateChannelConfiguredByUser === true ||
     (isLegacySettings && Option.contains(parsedUpdateChannel, "nightly"));
@@ -256,33 +264,43 @@ function toDesktopSettingsDocument(
   if (settings.linuxPasswordStore !== defaults.linuxPasswordStore) {
     document.linuxPasswordStore = settings.linuxPasswordStore;
   }
+
   if (settings.mainWindowBounds !== null) {
     document.mainWindowBounds = settings.mainWindowBounds;
   }
+
   if (settings.mainWindowMaximized) {
     document.mainWindowMaximized = true;
   }
+
   if (settings.serverExposureMode !== defaults.serverExposureMode) {
     document.serverExposureMode = settings.serverExposureMode;
   }
+
   if (settings.tailscaleServeEnabled !== defaults.tailscaleServeEnabled) {
     document.tailscaleServeEnabled = settings.tailscaleServeEnabled;
   }
+
   if (settings.tailscaleServePort !== defaults.tailscaleServePort) {
     document.tailscaleServePort = settings.tailscaleServePort;
   }
+
   if (settings.updateChannel !== defaults.updateChannel) {
     document.updateChannel = settings.updateChannel;
   }
+
   if (settings.updateChannelConfiguredByUser !== defaults.updateChannelConfiguredByUser) {
     document.updateChannelConfiguredByUser = settings.updateChannelConfiguredByUser;
   }
+
   if (settings.wslBackendEnabled !== defaults.wslBackendEnabled) {
     document.wslBackendEnabled = settings.wslBackendEnabled;
   }
+
   if (settings.wslDistro !== defaults.wslDistro) {
     document.wslDistro = settings.wslDistro;
   }
+
   if (settings.wslOnly !== defaults.wslOnly) {
     document.wslOnly = settings.wslOnly;
   }
@@ -326,6 +344,7 @@ function setTailscaleServe(
     onNone: () => settings.tailscaleServePort,
     onSome: normalizeTailscaleServePort,
   });
+
   return settings.tailscaleServeEnabled === input.enabled && settings.tailscaleServePort === port
     ? settings
     : {
@@ -359,6 +378,7 @@ function setWslBackendEnabled(settings: DesktopSettings, enabled: boolean): Desk
 
 function setWslDistro(settings: DesktopSettings, distro: string | null): DesktopSettings {
   const normalized = normalizeWslDistro(distro);
+
   return settings.wslDistro === normalized
     ? settings
     : {
@@ -396,10 +416,7 @@ function readSettings(
 
   return fileSystem.readFileString(settingsPath).pipe(
     Effect.asSome,
-    Effect.catchIf(
-      (cause) => cause.reason._tag === "NotFound",
-      () => Effect.succeed(Option.none<string>()),
-    ),
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(Option.none<string>())),
     Effect.flatMap(
       Option.match({
         onNone: () => Effect.succeed(defaultSettings),
@@ -433,8 +450,10 @@ const writeSettings = Effect.fn("desktop.settings.writeSettings")(function* (inp
         }),
     ),
   );
+
   const directory = input.path.dirname(targetPath);
   const tempPath = `${targetPath}.${process.pid}.${input.suffix}.tmp`;
+
   const encoded = yield* encodeDesktopSettingsJson(
     toDesktopSettingsDocument(input.settings, input.defaultSettings),
   ).pipe(
@@ -447,6 +466,7 @@ const writeSettings = Effect.fn("desktop.settings.writeSettings")(function* (inp
         }),
     ),
   );
+
   yield* input.fileSystem.makeDirectory(directory, { recursive: true }).pipe(
     Effect.mapError(
       (cause) =>
@@ -494,6 +514,7 @@ export const make = Effect.gen(function* () {
   const updateInMemory = (update: (settings: DesktopSettings) => DesktopSettings) =>
     SynchronizedRef.modify(settingsRef, (settings) => {
       const nextSettings = update(settings);
+
       return [settingsChange(nextSettings, nextSettings !== settings), nextSettings] as const;
     });
 
@@ -502,6 +523,7 @@ export const make = Effect.gen(function* () {
   ): Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError> =>
     SynchronizedRef.modifyEffect(settingsRef, (settings) => {
       const nextSettings = update(settings);
+
       if (nextSettings === settings) {
         return Effect.succeed([settingsChange(settings, false), settings] as const);
       }
@@ -547,6 +569,7 @@ export const make = Effect.gen(function* () {
           ),
         ),
       );
+
       return yield* SynchronizedRef.setAndGet(settingsRef, settings);
     }).pipe(Effect.withSpan("desktop.settings.load")),
     setMainWindowBounds: Effect.fn("desktop.settings.setMainWindowBounds")(
@@ -615,9 +638,11 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
     DesktopAppSettings,
     Effect.gen(function* () {
       const settingsRef = yield* SynchronizedRef.make(initialSettings);
+
       const update = (f: (settings: DesktopSettings) => DesktopSettings) =>
         SynchronizedRef.modify(settingsRef, (settings) => {
           const nextSettings = f(settings);
+
           return [
             {
               settings: nextSettings,

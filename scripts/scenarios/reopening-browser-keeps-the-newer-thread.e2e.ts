@@ -38,28 +38,36 @@ test(
       const setItem = Storage.prototype.setItem;
       Storage.prototype.setItem = function (key, value) {
         setItem.call(this, key, value);
+
         if (key !== "t3code:closed-views:v2") return;
         const hasBrowser = value.includes('"kind":"browser"');
+
         if (hasBrowser) closed.resolve();
         else if (hasClosedBrowser) restored.resolve();
         hasClosedBrowser = hasBrowser;
       };
+
       const send = WebSocket.prototype.send;
       WebSocket.prototype.send = function (data) {
         if (!armed || typeof data !== "string") return send.call(this, data);
         const parsed = JSON.parse(data);
         const messages = [parsed].flat();
+
         const isOpen = (message: { _tag?: string; tag?: string }) =>
           message._tag === "Request" && message.tag === "preview.open";
+
         const previewOpens = messages.filter(isOpen);
+
         if (previewOpens.length === 0) return send.call(this, data);
         armed = false;
         const others = messages.filter((message) => !isOpen(message));
+
         if (others.length > 0) send.call(this, JSON.stringify(others));
         sendHeld = () =>
           send.call(this, Array.isArray(parsed) ? JSON.stringify(previewOpens) : data);
         requested.resolve();
       };
+
       window.reopenGate = {
         closed: closed.promise,
         requested: requested.promise,
@@ -68,6 +76,7 @@ test(
         },
         release: () => {
           sendHeld();
+
           return restored.promise;
         },
       };
@@ -80,12 +89,14 @@ test(
     await browser.evaluate(async () => {
       await window.reopenGate.closed;
       window.reopenGate.arm();
+
       return null;
     });
 
     await browser.keyboard.press("Control+Shift+t");
     await browser.evaluate(async () => {
       await window.reopenGate.requested;
+
       return null;
     });
     await screen.getByRole("button", "Newer conversation", { exact: false }).tap();
@@ -94,6 +105,7 @@ test(
     const newerUrl = await browser.url();
     await browser.evaluate(async () => {
       await window.reopenGate.release();
+
       return null;
     });
 

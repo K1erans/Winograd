@@ -37,6 +37,7 @@ const layerSupport = Layer.mergeAll(
   NodeServices.layer,
   Layer.succeed(HostProcess.Platform, "linux"),
 );
+
 const layer = Layer.mergeAll(AzureDevOpsCli.layer.pipe(Layer.provide(layerSupport)), layerSupport);
 
 afterEach(() => {
@@ -69,6 +70,7 @@ describe("AzureDevOpsCli.layer", () => {
       );
 
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+
       const result = yield* az.getPullRequest({
         cwd: "/repo",
         reference: "#42",
@@ -176,6 +178,7 @@ describe("AzureDevOpsCli.layer", () => {
       );
 
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+
       const result = yield* az.getPullRequest({
         cwd: "/repo",
         reference: "863",
@@ -207,6 +210,7 @@ describe("AzureDevOpsCli.layer", () => {
       );
 
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+
       const result = yield* az.getRepositoryCloneUrls({
         cwd: "/repo",
         repository: "repo",
@@ -261,27 +265,34 @@ describe("AzureDevOpsCli.layer", () => {
         remoteUrl: "https://dev.azure.com/acme/project/_git/repo",
         sshUrl: "git@ssh.dev.azure.com:v3/acme/project/repo",
       });
+
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+
       const callsFor = (
         outputs: ReadonlyArray<string>,
         run: Effect.Effect<unknown, AzureDevOpsCli.AzureDevOpsCliError>,
       ) =>
         Effect.gen(function* () {
           mockRun.mockReset();
+
           for (const stdout of outputs) {
             mockRun.mockReturnValueOnce(Effect.succeed(processOutput(stdout)));
           }
+
           yield* run;
+
           return mockRun.mock.calls.map(([call]) => ({
             args: call.args.slice(0, -3),
             stdin: call.stdin,
           }));
         });
+
       const show = (specifier: string) =>
         callsFor(
           [repository],
           az.getRepositoryCloneUrls({ cwd: "/somewhere", repository: specifier }),
         );
+
       const repos = ["repos", "show", "--detect", "true"];
 
       assert.deepStrictEqual(yield* show("project/@repo"), [
@@ -293,12 +304,15 @@ describe("AzureDevOpsCli.layer", () => {
 
       // az has one stdin: the project is read first and named by its ID in the lookup.
       const projectId = "d18445d6-86b1-4b1d-88aa-bc6d45d8b9b0";
+
       const withProjectId = (run: Effect.Effect<unknown, AzureDevOpsCli.AzureDevOpsCliError>) =>
         callsFor([JSON.stringify({ id: projectId }), repository], run);
+
       const project = {
         args: ["devops", "project", "show", "--detect", "true", "--project=@-"],
         stdin: "@project",
       };
+
       assert.deepStrictEqual(
         yield* withProjectId(
           az.getDefaultBranch({ cwd: "/somewhere", repository: "@project/@repo" }),
@@ -330,11 +344,13 @@ describe("AzureDevOpsCli.layer", () => {
   it.effect("runs az only for a reference that holds a pull request number", () =>
     Effect.gen(function* () {
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+
       // az would read `@notes.txt` as a file and `--help` as an option.
       for (const reference of ["@notes.txt", "--help", "feature"]) {
         const error = yield* az.getPullRequest({ cwd: "/repo", reference }).pipe(Effect.flip);
         assert.strictEqual(error._tag, "AzureDevOpsPullRequestNotFoundError");
       }
+
       expect(mockRun).not.toHaveBeenCalled();
     }).pipe(Effect.provide(layer)),
   );
@@ -374,6 +390,7 @@ describe("AzureDevOpsCli.layer", () => {
   it.effect("sends a title that looks like `@path` as text, not as a file for az to read", () =>
     Effect.gen(function* () {
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+
       for (const title of ["@notes.txt", "a=@notes.txt"]) {
         mockRun.mockReturnValueOnce(Effect.succeed(processOutput("{}")));
         yield* az.createPullRequest({
@@ -387,10 +404,12 @@ describe("AzureDevOpsCli.layer", () => {
         // az replaces an argument that starts with `@`, or whose text after the first `=` does, with that file's contents.
         const fileReads = (mockRun.mock.calls.at(-1)?.[0].args ?? []).flatMap((arg) => {
           const value = arg.startsWith("@") ? arg : arg.slice(arg.indexOf("=") + 1);
+
           return (arg.startsWith("@") || arg.includes("=")) && value.startsWith("@")
             ? [value.slice(1)]
             : [];
         });
+
         expect(fileReads).not.toContain("notes.txt");
         expect(mockRun.mock.calls.at(-1)?.[0].stdin).toBe(
           title.startsWith("@") ? title : undefined,
@@ -421,6 +440,7 @@ describe("AzureDevOpsCli.layer", () => {
         exitCode: 1,
         detail: "sensitive-upstream-detail",
       });
+
       mockRun.mockReturnValueOnce(Effect.fail(cause));
 
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
@@ -440,13 +460,17 @@ describe("AzureDevOpsCli.layer", () => {
   it.effect("does not report a missing working directory as a missing Azure CLI", () =>
     Effect.gen(function* () {
       const cwd = "/missing/repo";
+
+      const notFoundTag: PlatformError.SystemErrorTag = "NotFound";
+
       const platformCause = PlatformError.systemError({
-        _tag: "NotFound",
+        _tag: notFoundTag,
         module: "ChildProcess",
         method: "spawn",
         syscall: "chdir",
         pathOrDescriptor: cwd,
       });
+
       const cause = new VcsProcessSpawnError({
         operation: "AzureDevOpsCli.execute",
         command: "az",
@@ -454,6 +478,7 @@ describe("AzureDevOpsCli.layer", () => {
         argumentCount: 2,
         cause: platformCause,
       });
+
       mockRun.mockReturnValueOnce(Effect.fail(cause));
 
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
@@ -476,6 +501,7 @@ describe("AzureDevOpsCli.layer", () => {
         detail: "API rate limit exceeded.",
         failureKind: "rate-limited",
       });
+
       mockRun.mockReturnValueOnce(Effect.fail(cause));
 
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
@@ -489,6 +515,7 @@ describe("AzureDevOpsCli.layer", () => {
 
 describe("azureCliInvocation", () => {
   const launcher = "C:\\Program Files\\Microsoft SDKs\\Azure\\CLI2\\wbin\\az.cmd";
+
   const msi: AzureCliInstall = {
     interpreter: "C:\\Program Files\\Microsoft SDKs\\Azure\\CLI2\\python.exe",
     installer: "MSI",
@@ -657,6 +684,7 @@ describe("scopeAzureCliArgs", () => {
 describe("primaryRemoteUrl", () => {
   const remotes = (...entries: ReadonlyArray<readonly [string, string]>) =>
     entries.map(([name, url]) => `${name}\t${url} (fetch)\n${name}\tpush-url (push)\n`).join("");
+
   const azure = (name: string) => [name, `https://dev.azure.com/${name}/P/_git/R`] as const;
 
   it.each([

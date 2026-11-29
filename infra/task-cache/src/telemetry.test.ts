@@ -2,15 +2,17 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import type * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { flushTelemetry, observeSummaries, summarize } from "./telemetry.ts";
 
 vi.mock("node:fs", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs")>();
+
   return { ...fs, rmdirSync: vi.fn(fs.rmdirSync) };
 });
 
-const task = (result: unknown) => ({
+const task = (result: Schema.Json) => ({
   package_name: "@team/server",
   task_name: "typecheck",
   command: "SECRET",
@@ -43,6 +45,7 @@ it("deduplicates shared summaries and retries delivery without credentials in qu
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "cache-observer-"));
   const home = NodePath.join(root, "home");
   const endpoint = "https://cache.example/projects/t3code";
+
   try {
     const stopA = observeSummaries(root, endpoint, { T3_TASK_CACHE_HOST: "test-host" }, home);
     const stopB = observeSummaries(root, endpoint, { T3_TASK_CACHE_HOST: "test-host" }, home);
@@ -67,6 +70,7 @@ it("deduplicates shared summaries and retries delivery without credentials in qu
       NodePath.join(home, ".config/t3-task-cache/credentials.json"),
       JSON.stringify({ [endpoint]: { name: "alice", token: "secret-token" } }),
     );
+
     using request = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
@@ -74,9 +78,11 @@ it("deduplicates shared summaries and retries delivery without credentials in qu
         const late = JSON.parse(serialized);
         late.event.id = "b".repeat(64);
         NodeFS.writeFileSync(NodePath.join(queue, "late.json"), JSON.stringify(late));
+
         return new Response(null, { status: 204 });
       })
       .mockResolvedValue(new Response(null, { status: 204 }));
+
     await flushTelemetry(home, {});
     expect(NodeFS.readdirSync(queue)).toEqual(files);
     await flushTelemetry(home, {});
@@ -91,10 +97,12 @@ it("deduplicates shared summaries and retries delivery without credentials in qu
 it("skips unauthenticated endpoints without consuming the delivery budget", async () => {
   const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "cache-queue-"));
   const endpoint = "https://cache.example/projects/t3code";
+
   try {
     const queue = NodePath.join(home, ".cache/t3-task-cache/telemetry");
     NodeFS.mkdirSync(queue, { recursive: true });
     const skipped = Array.from({ length: 101 }, (_, i) => `a${i}.json`);
+
     for (const file of skipped)
       NodeFS.writeFileSync(
         NodePath.join(queue, file),
@@ -109,9 +117,11 @@ it("skips unauthenticated endpoints without consuming the delivery budget", asyn
       NodePath.join(home, ".config/t3-task-cache/credentials.json"),
       JSON.stringify({ [endpoint]: { name: "alice", token: "secret-token" } }),
     );
+
     using request = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response(null, { status: 204 }));
+
     await flushTelemetry(home, {});
     expect(NodeFS.readdirSync(queue).sort()).toEqual(skipped.sort());
     expect(request).toHaveBeenCalledOnce();
@@ -134,6 +144,7 @@ it("excludes tasks that explicitly disable caching from the hit-rate denominator
 
 it("drops revoked credentials and continues delivering other queued endpoints", async () => {
   const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "cache-revoked-"));
+
   try {
     const queue = NodePath.join(home, ".cache/t3-task-cache/telemetry");
     const state = NodePath.join(home, ".config/t3-task-cache");
@@ -146,6 +157,7 @@ it("drops revoked credentials and continues delivering other queued endpoints", 
         "https://current.example": { name: "a", token: "new" },
       }),
     );
+
     for (const [file, endpoint] of [
       ["a.json", "https://revoked.example"],
       ["b.json", "https://current.example"],
@@ -154,10 +166,12 @@ it("drops revoked credentials and continues delivering other queued endpoints", 
         NodePath.join(queue, file!),
         JSON.stringify({ endpoint, event: { id: file } }),
       );
+
     using request = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(new Response(null, { status: 403 }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
     await flushTelemetry(home, {});
     expect(request).toHaveBeenCalledTimes(2);
     expect(NodeFS.readdirSync(queue)).toEqual([]);
@@ -169,6 +183,7 @@ it("drops revoked credentials and continues delivering other queued endpoints", 
 it("delivers an event queued while the previous flusher releases its lock", async () => {
   const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "cache-handoff-"));
   const endpoint = "https://cache.example/projects/t3code";
+
   try {
     const queue = NodePath.join(home, ".cache/t3-task-cache/telemetry");
     const state = NodePath.join(home, ".config/t3-task-cache");
@@ -178,9 +193,11 @@ it("delivers an event queued while the previous flusher releases its lock", asyn
       NodePath.join(state, "credentials.json"),
       JSON.stringify({ [endpoint]: { name: "alice", token: "secret-token" } }),
     );
+
     using request = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => new Response(null, { status: 204 }));
+
     const rmdirSync = vi.mocked(NodeFS.rmdirSync);
     const release = rmdirSync.getMockImplementation()!;
     let competing: Promise<void> | undefined;

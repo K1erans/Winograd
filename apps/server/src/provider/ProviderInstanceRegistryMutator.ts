@@ -7,7 +7,7 @@ import type {
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 
-export interface ProviderInstanceRegistryMutatorShape {
+export interface ProviderInstanceRegistryMutatorApi {
   readonly reconcile: (configMap: ProviderInstanceConfigMap) => Effect.Effect<void>;
   /** Re-reads the secrets of every instance, or one, and rebuilds those whose secrets changed. */
   readonly reloadSecrets: (instanceId?: ProviderInstanceId) => Effect.Effect<void>;
@@ -25,5 +25,5 @@ export interface ProviderInstanceRegistryMutatorShape {
 
 export class ProviderInstanceRegistryMutator extends Context.Service<
   ProviderInstanceRegistryMutator,
-  ProviderInstanceRegistryMutatorShape
+  ProviderInstanceRegistryMutatorApi
 >()("wino/provider/ProviderInstanceRegistryMutator") {}

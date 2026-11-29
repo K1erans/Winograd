@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { gitHubReferenceAutolinks } from "./referenceAutolinks.ts";
 
 const repositoryUrl = "https://github.com/team/repo";
+
 const linked = (text: string) =>
   gitHubReferenceAutolinks(text, repositoryUrl).map(({ label, url, kind }) => [label, url, kind]);
 

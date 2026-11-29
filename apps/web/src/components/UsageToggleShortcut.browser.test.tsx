@@ -14,21 +14,27 @@ const keybindings = compileResolvedKeybindingsConfig([
 
 vi.mock(import("@effect/atom-react"), async (original) => ({
   ...(await original()),
+  // SAFETY: the palette reads only the keybindings atom through useAtomValue.
   useAtomValue: (() => keybindings) as never,
 }));
+
 vi.mock(import("../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const { compileResolvedKeybindingsConfig: compile } = await import("@t3tools/shared/keybindings");
+
   // Factories are hoisted above the module's own constants.
   const compiled = compile([
     { key: "mod+u", command: "navigation.back", when: "usagePageOpen" },
     { key: "mod+u", command: "usage.open", when: "!usagePageOpen" },
   ]);
+
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(compiled) };
 });
+
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
+  // SAFETY: navigate is a vi.fn standing in for the router's navigate.
   useNavigate: (() => state.navigate) as never,
 }));
 
@@ -38,6 +44,7 @@ import { registerNavigationHistoryCommands } from "./AppSidebarLayout";
 
 function MountedPalette() {
   useCommandPaletteMount();
+
   return null;
 }
 

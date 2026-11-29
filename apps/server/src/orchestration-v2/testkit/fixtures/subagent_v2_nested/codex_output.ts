@@ -23,6 +23,7 @@ function projectionById(
 ): OrchestrationV2ThreadProjection {
   const projection = result.projections.get(threadId);
   assert.isDefined(projection, `missing projection for ${threadId}`);
+
   return projection;
 }
 
@@ -49,6 +50,7 @@ function assertCompletedProviderNativeSubagent(input: {
   assert.isNotNull(subagent.providerThreadId);
   assert.isNotNull(subagent.nativeTaskRef);
   assert.isNotNull(subagent.completedAt);
+
   return subagent;
 }
 
@@ -76,6 +78,7 @@ export function assertSubagentV2NestedOutput(
     parentPath: "/root",
     result: "Hello.",
   });
+
   if (first.childThreadId === null) {
     throw new Error("first nested fixture subagent is missing its child thread");
   }
@@ -93,6 +96,7 @@ export function assertSubagentV2NestedOutput(
     parentPath: first.title ?? "",
     result: "Hello.",
   });
+
   if (second.childThreadId === null) {
     throw new Error("second nested fixture subagent is missing its child thread");
   }
@@ -110,6 +114,7 @@ export function assertSubagentV2NestedOutput(
     parentPath: second.title ?? "",
     result: "Hello.",
   });
+
   if (third.childThreadId === null) {
     throw new Error("third nested fixture subagent is missing its child thread");
   }

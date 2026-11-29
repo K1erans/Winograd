@@ -8,6 +8,7 @@ const ENVIRONMENT_ID = vi.hoisted(() => "workstation");
 vi.mock(import("~/state/presentation"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
+
   const presentation = {
     entry: { target: { label: "workstation" } },
     connection: { phase: "connected" },
@@ -15,47 +16,59 @@ vi.mock(import("~/state/presentation"), async (original) => {
       environment: { capabilities: { usagePriceOverrides: true, usageModelAliases: true } },
     },
   };
+
   return {
     ...actual,
     environmentPresentations: {
       ...actual.environmentPresentations,
+      // SAFETY: the page reads only this environment's presentation from the map atom.
       presentationsAtom: Atom.make(new Map([[ENVIRONMENT_ID, presentation]])) as never,
     },
   };
 });
+
 vi.mock(import("~/state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
+
   const settings = Atom.make({
     usagePriceOverrides: {
       "priced-model": { inputCostPerMillionTokens: 1, outputCostPerMillionTokens: 4 },
     },
     usageModelAliases: { "my-preview": "gpt-4o" },
   });
+
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
+      // SAFETY: the page reads only the settings value from this per-environment atom family.
       settingsValueAtom: (() => settings) as never,
     },
   };
 });
+
 vi.mock(import("~/state/session"), async (original) => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const actual = await original();
+
   const session = Atom.make(
     AsyncResult.success({ authenticated: true, scopes: ["settings:write"] }),
   );
+
   return {
     ...actual,
     environmentSession: {
       ...actual.environmentSession,
+      // SAFETY: the page reads only the session state from this per-environment atom family.
       sessionStateAtom: (() => session) as never,
     },
   };
 });
+
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
+  // SAFETY: the page only calls the returned command; this test never saves.
   useAtomCommand: (() => vi.fn()) as never,
 }));
 

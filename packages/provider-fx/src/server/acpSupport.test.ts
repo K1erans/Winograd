@@ -47,6 +47,7 @@ describe("fx permission prompts", () => {
       interactionMode: "default",
       cwd: "/work",
     } as const;
+
     assert.equal(
       fxPermissionDisposition(ProviderAdapterV2RuntimePolicy.make(fullAccess), editRequest),
       "allow",
@@ -59,6 +60,7 @@ describe("fx permission prompts", () => {
       ),
       "ask",
     );
+
     for (const confined of [
       { approvalPolicy: "on-request" },
       { sandboxPolicy: { type: "readOnly" } },
@@ -78,6 +80,7 @@ describe("fx model selection", () => {
       Effect.gen(function* () {
         let backend = "codex";
         let model = "codex-custom";
+
         const configOptions = (): ReadonlyArray<EffectAcpSchema.SessionConfigOption> => [
           {
             id: "provider",
@@ -97,6 +100,7 @@ describe("fx model selection", () => {
             ).map((value) => ({ value, name: value })),
           },
         ];
+
         const runtime = {
           getConfigOptions: Effect.sync(configOptions),
           setConfigOption: (id: string, value: string | boolean) =>
@@ -111,17 +115,22 @@ describe("fx model selection", () => {
                     errorMessage: "Model rejected",
                   });
                 }
+
                 model = String(value);
               }
+
               return { configOptions: configOptions() };
             }),
         };
+
         const result = yield* applyFxModelSelection(
           runtime,
           { instanceId: ProviderInstanceId.make("fx"), model: "default" },
           Effect.succeed({ backend: "gateway", model: "gateway-default" }),
         ).pipe(Effect.exit);
+
         assert.isTrue(Exit.isFailure(result));
+
         if (Exit.isFailure(result)) {
           assert.include(
             Cause.pretty(result.cause),
@@ -130,6 +139,7 @@ describe("fx model selection", () => {
               : "Model rejected",
           );
         }
+
         assert.equal(backend, "codex");
         assert.equal(model, "codex-custom");
       }),

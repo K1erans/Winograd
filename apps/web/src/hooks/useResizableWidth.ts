@@ -28,34 +28,43 @@ export interface ResizableWidthHandlers {
 }
 
 /** Uses the current default until a width is chosen; persists on drag end, not every frame. */
-export function useResizableWidth(options: UseResizableWidthOptions): {
+export interface ResizableWidth {
   readonly width: number;
   readonly setWidth: (width: number) => void;
   readonly handlers: ResizableWidthHandlers;
-} {
+}
+
+export function useResizableWidth(options: UseResizableWidthOptions): ResizableWidth {
   const { storageKey, defaultWidth, minWidth, maxWidth, edge } = options;
 
   const clamp = (value: number): number => {
     if (!Number.isFinite(value)) return defaultWidth;
+
     return Math.max(minWidth, Math.min(maxWidth, value));
   };
 
   const readWidth = (): number | null => {
     if (typeof window === "undefined") return null;
+
     try {
       const stored = getLocalStorageItem(storageKey, WidthSchema);
+
       return stored === null ? null : clamp(stored);
     } catch (error) {
       console.error("Could not read persisted panel width.", error);
+
       return null;
     }
   };
+
   const [widthState, setWidthState] = useState(() => ({ storageKey, width: readWidth() }));
+
   if (widthState.storageKey !== storageKey) {
     setWidthState({ storageKey, width: readWidth() });
   }
 
   const clampedWidth = clamp(widthState.width ?? defaultWidth);
+
   const restoreWidth = useStableCallback((host: HTMLElement | null) => {
     host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${clampedWidth}px`);
   });
@@ -63,6 +72,7 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
   const commitWidth = (nextStorageKey: string, nextWidth: number) => {
     // Resizing remains usable for this session when browser storage is unavailable.
     setWidthState({ storageKey: nextStorageKey, width: nextWidth });
+
     try {
       setLocalStorageItem(nextStorageKey, nextWidth, WidthSchema);
     } catch (error) {
@@ -78,12 +88,14 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
     // switches keys before the pointer is released.
     const startStorageKey = storageKey;
     const startWidth = clampedWidth;
+
     return {
       width: startWidth,
       edge,
       bounds: { min: minWidth, max: maxWidth },
       resize(nextWidth) {
         host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${nextWidth}px`);
+
         return nextWidth;
       },
       finish(finalWidth, moved) {
@@ -92,6 +104,7 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
       },
       cleanup(committed) {
         host?.style.removeProperty("transition-property");
+
         if (!committed) host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${startWidth}px`);
       },
     };

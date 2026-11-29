@@ -16,15 +16,19 @@ export function threadRouteIsHydrating(input: {
   if (input.detailStatus === "deleted" || input.shellHasError || input.detailHasError) {
     return false;
   }
+
   if (input.isLoadingConnections) {
     return true;
   }
+
   if (!input.environmentRegistered) {
     return false;
   }
+
   if (!input.localCacheRead) {
     return true;
   }
+
   // Only a first attempt is worth waiting out; a reconnecting environment has already failed.
   if (
     input.connectionState === "available" ||
@@ -34,6 +38,7 @@ export function threadRouteIsHydrating(input: {
   ) {
     return false;
   }
+
   return (
     input.connectionState === "connecting" ||
     input.shellStatus === "synchronizing" ||
@@ -55,6 +60,7 @@ export function threadRouteOpensDraft(input: {
   if (input.detailStatus === "deleted") {
     return true;
   }
+
   return input.connectionState !== "reconnecting" && input.connectionState !== "connecting";
 }
 

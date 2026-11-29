@@ -7,6 +7,7 @@ import { MCP_APP_DOCUMENT_MESSAGE } from "@t3tools/shared/mcpApp";
 export function mcpAppRelayDocument(src: string, allow: string, secret: string) {
   const attribute = (value: string) =>
     value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+
   // The frame's window outlives its document, so the relay trusts only the port the app
   // document's bootstrap sends first, and relays a message once that document confirms it is
   // alive. A frame whose first message is anything else was served without the bootstrap: the

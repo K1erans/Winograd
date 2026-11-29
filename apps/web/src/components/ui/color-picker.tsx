@@ -22,12 +22,14 @@ function useColorDrag(
 ) {
   const [isDragging, setIsDragging] = useState(false);
   const pointerId = useRef<number | null>(null);
+
   const stopDragging = (event: PointerEvent<HTMLDivElement>) => {
     if (pointerId.current !== event.pointerId) return;
     pointerId.current = null;
     setIsDragging(false);
     onInteractionEnd?.();
   };
+
   return {
     thumbTransition: isDragging
       ? undefined
@@ -70,9 +72,11 @@ export function ColorSaturationValuePlane({
   const gt = useGT();
   const instructionsId = useId();
   const saturationRef = useRef<HTMLInputElement>(null);
+
   const { handlers, thumbTransition } = useColorDrag(
     (event) => {
       const bounds = event.currentTarget.getBoundingClientRect();
+
       if (!bounds.width || !bounds.height) return;
       onChange({
         ...value,
@@ -87,6 +91,7 @@ export function ColorSaturationValuePlane({
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>, axis: "s" | "v") => {
     const step = event.shiftKey ? 0.1 : 0.02;
     let nextValue: number;
+
     switch (event.key) {
       case "ArrowRight":
       case "ArrowUp":
@@ -105,6 +110,7 @@ export function ColorSaturationValuePlane({
       default:
         return;
     }
+
     event.preventDefault();
     onChange({ ...value, [axis]: nextValue });
   };
@@ -189,6 +195,7 @@ export function ColorHueSlider({
 }: ColorControlProps<number>) {
   const { handlers, thumbTransition } = useColorDrag((event) => {
     const bounds = event.currentTarget.getBoundingClientRect();
+
     if (!bounds.width) return;
     onChange(clamp((event.clientX - bounds.left) / bounds.width) * 360);
   }, onInteractionEnd);
@@ -197,8 +204,10 @@ export function ColorHueSlider({
     if (event.key === "Home" || event.key === "End") {
       event.preventDefault();
       onChange(event.key === "Home" ? 0 : 360);
+
       return;
     }
+
     if (!["ArrowDown", "ArrowLeft", "ArrowRight", "ArrowUp"].includes(event.key)) return;
     event.preventDefault();
     const step = event.shiftKey ? 10 : 1;

@@ -12,19 +12,25 @@ import * as Schema from "effect/Schema";
 import * as Ref from "effect/Ref";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import { Predicate } from "effect";
 
 const ClientSettingsJson = fromLenientJson(ClientSettingsSchema);
+
 const decodeClientSettingsDocument = Schema.decodeEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
 );
+
 const decodeClientSettingsValue = Schema.decodeUnknownEffect(ClientSettingsSchema);
+
 const decodeClientSettingsJson = Effect.fnUntraced(function* (raw: string) {
   const document = yield* decodeClientSettingsDocument(raw);
+
   // Select the shape before validation so invalid legacy settings cannot become defaults.
   return yield* decodeClientSettingsValue(
     Object.hasOwn(document, "settings") ? document.settings : document,
   );
 });
+
 const encodeClientSettingsJson = Schema.encodeEffect(ClientSettingsJson);
 
 export class DesktopClientSettingsReadError extends Schema.TaggedError<DesktopClientSettingsReadError>()(
@@ -80,7 +86,7 @@ const readClientSettings = (
     Effect.asSome,
     Effect.catchTags({
       PlatformError: (cause) =>
-        cause.reason._tag === "NotFound"
+        Predicate.isTagged(cause.reason, "NotFound")
           ? Effect.succeed(Option.none<string>())
           : Effect.logWarning("Could not read desktop client settings.", cause).pipe(
               Effect.annotateLogs({ settingsPath }),
@@ -140,8 +146,10 @@ const writeClientSettings = Effect.fnUntraced(function* (input: {
         }),
     ),
   );
+
   const directory = input.path.dirname(targetPath);
   const tempPath = `${targetPath}.${process.pid}.${input.suffix}.tmp`;
+
   const encoded = yield* encodeClientSettingsJson(input.settings).pipe(
     Effect.mapError(
       (cause) =>
@@ -152,6 +160,7 @@ const writeClientSettings = Effect.fnUntraced(function* (input: {
         }),
     ),
   );
+
   yield* input.fileSystem.makeDirectory(directory, { recursive: true }).pipe(
     Effect.mapError(
       (cause) =>
@@ -220,6 +229,7 @@ export const layerTest = (initialSettings: Option.Option<ClientSettings> = Optio
     DesktopClientSettings,
     Effect.gen(function* () {
       const settingsRef = yield* Ref.make(initialSettings);
+
       return DesktopClientSettings.of({
         get: Ref.get(settingsRef),
         set: Effect.fn("DesktopClientSettings.set")(function (settings) {

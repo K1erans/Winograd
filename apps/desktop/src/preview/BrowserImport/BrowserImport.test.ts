@@ -67,11 +67,14 @@ const withImporter = Effect.fnUntraced(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-import-" });
   const layerEnvironment = Layer.succeed(HostProcess.Environment, { HOME: home });
+
   const context = yield* sourcePathContext.pipe(
     Effect.provideService(HostProcess.Environment, { HOME: home }),
     Effect.provideService(HostProcess.Platform, "darwin"),
   );
+
   const root = helium.userDataDirectory(context);
+
   if (root === undefined) throw new Error("Helium has no macOS user-data directory");
   yield* fileSystem.makeDirectory(`${root}/Default`, { recursive: true });
   yield* fileSystem.writeFileString(`${root}/Default/Cookies`, "db");
@@ -88,6 +91,7 @@ const withImporter = Effect.fnUntraced(function* () {
       ),
     ),
   );
+
   return { importer, home, root };
 });
 
@@ -102,10 +106,12 @@ describe("BrowserImport.importCookies", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-chromium-" });
+
         const root =
           platform === "darwin"
             ? `${home}/Library/Application Support/Chromium`
             : `${home}/.config/chromium`;
+
         yield* fileSystem.makeDirectory(`${root}/Default/Network`, { recursive: true });
         yield* fileSystem.writeFileString(
           `${root}/Local State`,
@@ -113,15 +119,19 @@ describe("BrowserImport.importCookies", () => {
         );
         const kdf = yield* Kdf.Kdf;
         const cipher = yield* Cipher.Cipher;
+
         const keyBytes = yield* kdf.derive(
           Kdf.pbkdf2({ hash: Digest.sha1, iterations: platform === "darwin" ? 1003 : 1 }),
           Buffer.from(platform === "darwin" ? chromiumKeychainSecret : "peanuts"),
           { salt: Buffer.from("saltysalt"), length: 16 },
         );
+
         const key = yield* Cipher.key(Cipher.aes128Cbc, keyBytes);
+
         const ciphertext = yield* cipher.encrypt(key, Buffer.from("fixture-session"), {
           iv: Buffer.alloc(16, 0x20),
         });
+
         const value = Buffer.concat([Buffer.from("v10"), ciphertext]);
         yield* Effect.sync(() => {
           using database = new NodeSqlite.DatabaseSync(`${root}/Default/${cookiePath}`);
@@ -141,18 +151,28 @@ describe("BrowserImport.importCookies", () => {
 
         const written: Electron.CookiesSetDetails[] = [];
         let flushed = false;
-        const session = {
-          cookies: {
-            set: (cookie: Electron.CookiesSetDetails) => {
-              written.push(cookie);
-              return Promise.resolve();
-            },
-            flushStore: () => {
-              flushed = true;
-              return Promise.resolve();
-            },
+
+        const fakeCookies: Partial<Electron.Cookies> = {
+          set: (cookie: Electron.CookiesSetDetails) => {
+            written.push(cookie);
+
+            return Promise.resolve();
           },
-        } as unknown as Session;
+          flushStore: () => {
+            flushed = true;
+
+            return Promise.resolve();
+          },
+        };
+
+        const fakeSession: Partial<Session> = {
+          // SAFETY: BrowserImport.writeCookies only calls cookies.set and cookies.flushStore.
+          cookies: fakeCookies as Electron.Cookies,
+        };
+
+        // SAFETY: BrowserImport only accesses session.cookies on the target Electron session.
+        const session = fakeSession as Session;
+
         const importer = yield* BrowserImport.BrowserImport.pipe(
           Effect.provide(
             BrowserImport.layer.pipe(
@@ -174,9 +194,11 @@ describe("BrowserImport.importCookies", () => {
             ),
           ),
         );
+
         const source = (yield* importer.listSources).find(
           (candidate) => candidate.id === "chromium",
         );
+
         assert.isDefined(source);
         assert.deepEqual(yield* decodeImportSource(source!), {
           id: "chromium",
@@ -270,19 +292,29 @@ describe("BrowserImport.checkBrowserImportPolicy", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-import-policy-" });
+
       const outcome = (contents: string | undefined) =>
         Effect.gen(function* () {
           const policyPath = `${dir}/policy.json`;
           yield* fileSystem.remove(policyPath, { force: true });
+
           if (contents !== undefined) yield* fileSystem.writeFileString(policyPath, contents);
+
           const readPolicy = readManagedPolicyFile(policyPath).pipe(
             Effect.map((document) => document && { source: policyPath, document }),
           );
+
           return yield* BrowserImport.checkBrowserImportPolicy(readPolicy).pipe(
             Effect.match({ onFailure: (error) => error.message, onSuccess: () => "allowed" }),
           );
         });
-      const policy = (limits?: object) =>
+
+      interface PolicyLimitsFixture {
+        readonly browserCookieImport?: boolean;
+        readonly notALimit?: boolean;
+      }
+
+      const policy = (limits?: PolicyLimitsFixture) =>
         JSON.stringify({ schemaVersion: 1, organization: "Example Corp", limits });
 
       assert.equal(yield* outcome(undefined), "allowed");
@@ -292,6 +324,7 @@ describe("BrowserImport.checkBrowserImportPolicy", () => {
         yield* outcome(policy({ browserCookieImport: false })),
         "Example Corp's policy does not allow importing browser cookies.",
       );
+
       for (const unreadable of ["{ not json", policy({ notALimit: false })]) {
         assert.include(yield* outcome(unreadable), "could not be read");
       }
@@ -303,15 +336,18 @@ describe("BrowserImport.writeCookies", () => {
   it.effect("flushes the store after writing, and reports success if the flush fails", () =>
     Effect.gen(function* () {
       const events: Array<string> = [];
+
       const result = yield* BrowserImport.writeCookies(
         {
           cookies: {
             set: () => {
               events.push("set");
+
               return Promise.resolve();
             },
             flushStore: () => {
               events.push("flush");
+
               return Promise.reject(new Error("fixture flush failure"));
             },
           },

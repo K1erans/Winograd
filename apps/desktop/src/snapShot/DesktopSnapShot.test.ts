@@ -5,6 +5,7 @@ import {
   DesktopPendingSnapShot,
   type ClientSettings,
   type DesktopSnapShotEvent,
+  type SnapShotShortcut,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -18,7 +19,13 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import type * as Electron from "electron";
 import type { PortalShortcutState } from "./PortalCaptureShortcut.ts";
+import type { ActiveWindow } from "./ActiveWindow.ts";
+import type { LinuxWindowMetadata } from "./LinuxSnapShot.ts";
 import { beforeEach, vi } from "vite-plus/test";
+
+type FakeChildValue = string | number | null | undefined;
+
+const PERMISSION_DENIED_TAG: PlatformError.SystemErrorTag = "PermissionDenied";
 
 beforeEach(() => {
   portalShortcutInstances.length = 0;
@@ -93,11 +100,13 @@ const {
   accessibilityTrustedMock: vi.fn((_prompt = false) => true),
   allWindowsMock: vi.fn(
     () =>
+      // SAFETY: the collection starts empty, so it holds no value of another type.
       [] as Array<{
         getBounds: () => Electron.Rectangle;
         isDestroyed: () => boolean;
       }>,
   ),
+  // SAFETY: the collection starts empty, so it holds no value of another type.
   flashWindows: [] as Array<{
     bounds: Electron.Rectangle | null;
     destroyed: boolean;
@@ -127,7 +136,9 @@ const {
   openExternalMock: vi.fn(() => Promise.resolve()),
   registerShortcutMock: vi.fn(),
   unregisterShortcutMock: vi.fn(),
+  // SAFETY: widening undefined to an optional state; tests assign a real state before reads use it.
   nextPortalState: { value: undefined as PortalShortcutState | undefined },
+  // SAFETY: the collection starts empty, so it holds no value of another type.
   portalShortcutInstances: [] as Array<{
     state: PortalShortcutState;
     onCapture: () => Promise<void>;
@@ -141,15 +152,21 @@ const {
     vi.fn<
       (region: Electron.Rectangle) => Promise<{ width: number; height: number; png: Buffer }>
     >(),
-  screenToDipRectMock: vi.fn((_window: unknown, bounds: Electron.Rectangle) => bounds),
+  screenToDipRectMock: vi.fn(
+    (_window: Electron.BrowserWindow | null, bounds: Electron.Rectangle) => bounds,
+  ),
+  // SAFETY: the collection starts empty, so it holds no value of another type.
   shortcutForkArgs: [] as Array<ReadonlyArray<string>>,
+  // SAFETY: the collection starts empty, so it holds no value of another type.
   shortcutForkOptions: [] as Array<{ env?: NodeJS.ProcessEnv }>,
+  // SAFETY: the collection starts empty, so it holds no value of another type.
   shortcutProcesses: [] as Array<{
-    emit: (event: string, value?: unknown) => void;
+    emit: (event: string, value?: FakeChildValue) => void;
     kill: ReturnType<typeof vi.fn>;
-    on: (event: string, listener: (value: unknown) => void) => unknown;
-    once: (event: string, listener: (value: unknown) => void) => unknown;
+    on: (event: string, listener: (value: FakeChildValue) => void) => void;
+    once: (event: string, listener: (value: FakeChildValue) => void) => void;
   }>,
+  // SAFETY: the collection starts empty, so it holds no value of another type.
   spawnedPollers: [] as Array<{
     args: ReadonlyArray<string>;
     kill: ReturnType<typeof vi.fn>;
@@ -160,6 +177,7 @@ const {
   transitionCapturePageMock: vi.fn<() => Promise<void>>(),
   transitionScriptState: {
     rejectFlight: false,
+    // SAFETY: widening null to the nullable list type that tests assign later.
     heldFlights: null as Array<() => void> | null,
   },
   transitionShowMock: vi.fn(),
@@ -174,7 +192,9 @@ vi.mock("./SnapShotAccessibilityProcess.ts", () => ({
     close: accessibilityProcessCloseMock,
   }),
 }));
+
 vi.mock("./ActiveWindow.ts", () => ({ activeWindow: activeWindowMock }));
+
 vi.mock("./RegionSnapShot.ts", async (original) => ({
   ...(await original<typeof import("./RegionSnapShot.ts")>()),
   makeRegionSnapShotPool: () => ({
@@ -184,10 +204,13 @@ vi.mock("./RegionSnapShot.ts", async (original) => ({
     capture: regionCaptureMock,
   }),
 }));
+
 vi.mock("./WindowsCaptureFeedback.ts", () => ({
   showWindowsCaptureOverlay: (window: Electron.BaseWindow) => window.showInactive(),
 }));
+
 vi.mock("./MacSnapShot.ts", () => ({ captureMacWindowSnapshot: macCaptureMock }));
+
 vi.mock("./LinuxSnapShot.ts", () => ({
   captureLinuxWindow: linuxCaptureMock,
   getLinuxCaptureSupport: async () => ({
@@ -195,10 +218,12 @@ vi.mock("./LinuxSnapShot.ts", () => ({
     linuxFeedbackAvailable: false,
   }),
 }));
+
 vi.mock("./NiriCaptureShortcut.ts", async (original) => ({
   ...(await original<typeof import("./NiriCaptureShortcut.ts")>()),
   startNiriCaptureShortcut: niriShortcutMock,
 }));
+
 vi.mock("./PortalCaptureShortcut.ts", async (original) => ({
   ...(await original<typeof import("./PortalCaptureShortcut.ts")>()),
   PortalCaptureShortcut: class {
@@ -215,7 +240,7 @@ vi.mock("./PortalCaptureShortcut.ts", async (original) => ({
     onStateChanged: () => void;
     constructor(
       _appId: string,
-      _shortcut: unknown,
+      _shortcut: SnapShotShortcut,
       onCapture: () => Promise<void>,
       onStateChanged: () => void,
     ) {
@@ -225,10 +250,12 @@ vi.mock("./PortalCaptureShortcut.ts", async (original) => ({
     }
   },
 }));
+
 vi.mock("node:child_process", () => ({
   spawn: (_command: string, args: ReadonlyArray<string>) => {
     const stderrListeners: Array<(chunk: Buffer) => void> = [];
-    const onceListeners = new Map<string, Array<(value?: unknown) => void>>();
+    const onceListeners = new Map<string, Array<(value?: FakeChildValue) => void>>();
+
     const record = {
       args,
       kill: vi.fn(() => true),
@@ -239,53 +266,66 @@ vi.mock("node:child_process", () => ({
         for (const listener of onceListeners.get("exit") ?? []) listener(code);
       },
     };
+
     spawnedPollers.push(record);
+
     const child = {
       stderr: {
         on: (_event: "data", listener: (chunk: Buffer) => void) => {
           stderrListeners.push(listener);
+
           return child;
         },
       },
-      once: (event: string, listener: (value?: unknown) => void) => {
+      once: (event: string, listener: (value?: FakeChildValue) => void) => {
         onceListeners.set(event, [...(onceListeners.get(event) ?? []), listener]);
+
         return child;
       },
       kill: record.kill,
     };
+
     queueMicrotask(() => record.emitStderr("ready\n"));
+
     return child;
   },
   fork: (_path: string, args: ReadonlyArray<string>, options: { env?: NodeJS.ProcessEnv }) => {
-    const listeners = new Map<string, Array<(value: unknown) => void>>();
+    const listeners = new Map<string, Array<(value: FakeChildValue) => void>>();
+
     const process = {
-      emit: (event: string, value?: unknown) => {
+      emit: (event: string, value?: FakeChildValue) => {
         for (const listener of listeners.get(event) ?? []) listener(value);
       },
       kill: vi.fn(() => true),
-      on: (event: string, listener: (value: unknown) => void) => {
+      on: (event: string, listener: (value: FakeChildValue) => void) => {
         listeners.set(event, [...(listeners.get(event) ?? []), listener]);
+
         return process;
       },
-      once: (event: string, listener: (value: unknown) => void) => {
-        const wrapped = (value: unknown) => {
+      once: (event: string, listener: (value: FakeChildValue) => void) => {
+        const wrapped = (value: FakeChildValue) => {
           listeners.set(
             event,
             (listeners.get(event) ?? []).filter((candidate) => candidate !== wrapped),
           );
           listener(value);
         };
+
         listeners.set(event, [...(listeners.get(event) ?? []), wrapped]);
+
         return process;
       },
     };
+
     shortcutForkArgs.push(args);
     shortcutForkOptions.push(options);
     shortcutProcesses.push(process);
     queueMicrotask(() => process.emit("message", "ready"));
+
     return process;
   },
 }));
+
 vi.mock("electron", () => {
   class BaseWindow {
     protected readonly state: (typeof flashWindows)[number];
@@ -343,6 +383,7 @@ vi.mock("electron", () => {
 
     showInactive() {
       const shownBounds = transitionShowMock(this.state.bounds);
+
       if (shownBounds !== undefined) this.state.bounds = shownBounds;
       this.state.showCount += 1;
     }
@@ -365,15 +406,20 @@ vi.mock("electron", () => {
       this.webContents = {
         executeJavaScript: async (script: string) => {
           this.state.scripts.push(script);
+
           if (script.startsWith("window.setCaptureSnapshot")) {
             await transitionSnapshotMock();
           }
+
           if (script !== "window.playCaptureTransition()") return;
+
           if (transitionScriptState.rejectFlight) {
             transitionScriptState.rejectFlight = false;
             throw new Error("transition failed");
           }
+
           const held = transitionScriptState.heldFlights;
+
           if (held) await new Promise<void>((resolve) => held.push(resolve));
         },
         capturePage: async (bounds: Electron.Rectangle) => {
@@ -386,6 +432,7 @@ vi.mock("electron", () => {
     loadURL(url: string) {
       this.state.loadCount += 1;
       this.state.loadedUrls.push(url);
+
       return Promise.resolve();
     }
   }
@@ -429,11 +476,19 @@ import * as DesktopSnapShot from "./DesktopSnapShot.ts";
 import * as SnapShotAccessibility from "./SnapShotAccessibility.ts";
 import { CaptureSetupRequiredError } from "./linuxCaptureSession.ts";
 
-const accessibilityApp = {
+const accessibilityAppFake = {
   byPid: accessibilityByPidMock,
   list: accessibilityListMock,
   foreground: accessibilityForegroundMock,
-} as unknown as Parameters<typeof SnapShotAccessibility.readAccessibleWindowContextWithApp>[0];
+};
+
+type AccessibilityApp = Parameters<
+  typeof SnapShotAccessibility.readAccessibleWindowContextWithApp
+>[0];
+
+// SAFETY: readAccessibleWindowContextWithApp only calls byPid, list and foreground.
+const accessibilityApp = accessibilityAppFake as typeof accessibilityAppFake & AccessibilityApp;
+
 const readAccessibleWindowContext = (
   active: SnapShotAccessibility.AccessibleWindowIdentity,
   platform: NodeJS.Platform,
@@ -449,11 +504,13 @@ const readAccessibleWindowContext = (
     sourceTitle,
     imageSize,
   });
+
 const readAccessibleWindowText = async (
   active: SnapShotAccessibility.AccessibleWindowIdentity,
   platform: NodeJS.Platform,
   sourceTitle: string,
 ) => (await readAccessibleWindowContext(active, platform, sourceTitle))?.accessibleText;
+
 accessibilityProcessReadMock.mockImplementation((request) => ({
   started: Promise.resolve(),
   result: readAccessibleWindowContext(
@@ -463,6 +520,7 @@ accessibilityProcessReadMock.mockImplementation((request) => ({
     request.imageSize,
   ),
 }));
+
 vi.mock("./GnomeCaptureSetup.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./GnomeCaptureSetup.ts")>()),
   GnomeCaptureSetup: class {
@@ -477,6 +535,7 @@ const decodePendingMetadata = Schema.decodeUnknownEffect(
 );
 
 import { SnapShotTransition, snapShotAnimationDisplayBounds } from "./SnapShotTransition.ts";
+
 const layerTest = (
   platform: NodeJS.Platform,
   fileSystemOverrides: Parameters<typeof FileSystem.layerNoop>[0] = {},
@@ -491,6 +550,7 @@ const layerTest = (
       Layer.mergeAll(
         Layer.succeed(
           DesktopEnvironment.DesktopEnvironment,
+          // SAFETY: DesktopSnapShot reads only these environment fields.
           DesktopEnvironment.DesktopEnvironment.of({
             platform,
             displayName: "Winograd (Dev)",
@@ -509,12 +569,7 @@ const layerTest = (
         ),
         Layer.succeed(
           DesktopWindow.DesktopWindow,
-          DesktopWindow.DesktopWindow.of({
-            activate: Effect.void,
-            prepareCaptureReveal: Effect.sync(prepareCaptureRevealMock),
-            dispatchMenuAction: () => Effect.void,
-            dispatchSnapShotEvent: () => Effect.void,
-          } as unknown as DesktopWindow.DesktopWindow["Service"]),
+          DesktopWindow.DesktopWindow.of(desktopWindowFake),
         ),
         FileSystem.layerNoop(fileSystemOverrides),
         Path.layer,
@@ -525,6 +580,18 @@ const layerTest = (
       ),
     ),
   );
+
+const desktopWindowFake = (() => {
+  const fake = {
+    activate: Effect.void,
+    prepareCaptureReveal: Effect.sync(prepareCaptureRevealMock),
+    dispatchMenuAction: () => Effect.void,
+    dispatchSnapShotEvent: () => Effect.void,
+  };
+
+  // SAFETY: DesktopSnapShot uses only these DesktopWindow members.
+  return fake as typeof fake & DesktopWindow.DesktopWindow["Service"];
+})();
 
 const enabledSettings = (overrides: Partial<ClientSettings> = {}): ClientSettings => ({
   ...DEFAULT_CLIENT_SETTINGS,
@@ -543,6 +610,7 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
     shouldRenderRichAnimation: true,
   });
   flashWindows.length = 0;
+
   const captures = ["Discord", "File Explorer", "Terminal"].map((title, index) => ({
     title,
     id: index + 42,
@@ -562,9 +630,11 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
       close: vi.fn(),
     },
   }));
+
   const [first, second, extra] = captures;
   extra!.pixels.resolve();
   extra!.context.resolve({ accessibleText: extra!.title });
+
   const state = {
     snapshots: 0,
     handoffs: 0,
@@ -572,11 +642,13 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
     preparedWithoutOverlay: true,
     failFirstPersistence: false,
   };
+
   const images = new Map<string, Uint8Array>();
   const metadata = new Map<string, string>();
   const readyIds: string[] = [];
   const requestedIds: string[] = [];
   const bounds = { x: 10, y: 20, width: 800, height: 600 };
+
   const takeSnapshot = async () => {
     const index = state.snapshots++;
     const capture = captures[Math.min(index, captures.length - 1)]!;
@@ -586,10 +658,13 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
       .every((previous) => previous.feedback.close.mock.calls.length > 0);
     capture.started.resolve();
     await capture.pixels.promise;
+
     return capture;
   };
+
   activeWindowMock.mockReset().mockImplementation(async () => {
     const capture = captures[Math.min(state.snapshots, captures.length - 1)]!;
+
     return {
       platform: platform === "darwin" ? "macos" : "windows",
       id: capture.id,
@@ -600,15 +675,20 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
   });
   regionCaptureMock.mockReset().mockImplementation(async () => {
     const capture = await takeSnapshot();
+
     return { width: bounds.width, height: bounds.height, png: capture.png };
   });
-  macCaptureMock.mockReset().mockImplementation(async (_active: unknown, imagePath: string) => {
-    const capture = await takeSnapshot();
-    images.set(imagePath, capture.png);
-    return { source: { name: capture.title }, png: capture.png };
-  });
+  macCaptureMock
+    .mockReset()
+    .mockImplementation(async (_active: ActiveWindow, imagePath: string) => {
+      const capture = await takeSnapshot();
+      images.set(imagePath, capture.png);
+
+      return { source: { name: capture.title }, png: capture.png };
+    });
   linuxCaptureMock.mockReset().mockImplementation(async () => {
     const capture = await takeSnapshot();
+
     return {
       png: capture.png,
       window: {
@@ -629,6 +709,36 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
   }));
   const handoff = Effect.sync(() => captures[state.handoffs++]!.handoff.resolve());
   let randomByte = 0;
+
+  const concurrentWindowFakeMembers = {
+    activate: handoff,
+    prepareCaptureReveal: Effect.sync(() => {
+      state.preparations++;
+      state.preparedWithoutOverlay &&= flashWindows.every((window) => window.destroyed);
+    }),
+    dispatchMenuAction: () => Effect.void,
+    dispatchSnapShotEvent: (event: DesktopSnapShotEvent) => {
+      switch (event.type) {
+        case "requested":
+          return Effect.sync(() => {
+            requestedIds.push(event.id);
+          });
+        case "started":
+          return handoff;
+        case "ready":
+          return Effect.sync(() => {
+            readyIds.push(event.id);
+          });
+        default:
+          return Effect.void;
+      }
+    },
+  };
+
+  // SAFETY: DesktopSnapShot uses only these DesktopWindow members.
+  const concurrentWindowFake = concurrentWindowFakeMembers as typeof concurrentWindowFakeMembers &
+    DesktopWindow.DesktopWindow["Service"];
+
   const layer = Layer.mergeAll(
     layerTest(platform, {
       makeDirectory: () => Effect.void,
@@ -637,11 +747,13 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
           images.set(path, bytes);
         }),
       writeFileString: (path, text) => {
+        // SAFETY: DesktopSnapShot writes only encoded DesktopPendingSnapShot JSON here.
         const pending = JSON.parse(text) as { source: { windowTitle: string } };
+
         return state.failFirstPersistence && pending.source.windowTitle === first!.title
           ? Effect.fail(
               PlatformError.systemError({
-                _tag: "PermissionDenied",
+                _tag: PERMISSION_DENIED_TAG,
                 module: "FileSystem",
                 method: "writeFileString",
               }),
@@ -653,11 +765,14 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
       rename: (from, to) =>
         Effect.sync(() => {
           const image = images.get(from);
+
           if (image) {
             images.set(to, image);
             images.delete(from);
           }
+
           const text = metadata.get(from);
+
           if (text) {
             metadata.set(to, text);
             metadata.delete(from);
@@ -677,32 +792,10 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
     ),
     Layer.succeed(
       DesktopWindow.DesktopWindow,
-      DesktopWindow.DesktopWindow.of({
-        activate: handoff,
-        prepareCaptureReveal: Effect.sync(() => {
-          state.preparations++;
-          state.preparedWithoutOverlay &&= flashWindows.every((window) => window.destroyed);
-        }),
-        dispatchMenuAction: () => Effect.void,
-        dispatchSnapShotEvent: (event: DesktopSnapShotEvent) => {
-          switch (event.type) {
-            case "requested":
-              return Effect.sync(() => {
-                requestedIds.push(event.id);
-              });
-            case "started":
-              return handoff;
-            case "ready":
-              return Effect.sync(() => {
-                readyIds.push(event.id);
-              });
-            default:
-              return Effect.void;
-          }
-        },
-      } as unknown as DesktopWindow.DesktopWindow["Service"]),
+      DesktopWindow.DesktopWindow.of(concurrentWindowFake),
     ),
   );
+
   return {
     first: first!,
     second: second!,
@@ -728,7 +821,8 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
     trigger: () =>
       platform === "linux"
         ? portalShortcutInstances.at(-1)!.onCapture()
-        : (registerShortcutMock.mock.calls.at(-1)![1] as () => Promise<void>)(),
+        : // SAFETY: globalShortcut.register receives the capture trigger as its second argument.
+          (registerShortcutMock.mock.calls.at(-1)![1] as () => Promise<void>)(),
     releaseAll: () => {
       for (const capture of captures) {
         capture.pixels.resolve();
@@ -760,15 +854,18 @@ it.effect.each(["darwin", "win32"] as const)(
     vi.spyOn(heldFlights, "push").mockImplementation((...resolvers) => {
       const count = push(...resolvers);
       flying.resolve();
+
       return count;
     });
     transitionScriptState.heldFlights = heldFlights;
+
     return Effect.scoped(
       Effect.gen(function* () {
         const service = yield* DesktopSnapShot.make;
         yield* service.configure(fixture.settings);
         yield* Effect.promise(fixture.trigger);
         const firstId = fixture.readyIds[0]!;
+
         const landing = yield* service
           .setAnimationDestination(firstId, {
             frame: { x: 100, y: 400, width: 208, height: 112 },
@@ -779,6 +876,7 @@ it.effect.each(["darwin", "win32"] as const)(
             scaleFactor: 1,
           })
           .pipe(Effect.forkChild({ startImmediately: true }));
+
         yield* Effect.promise(() => flying.promise);
         const overlayCount = flashWindows.length;
 
@@ -786,6 +884,7 @@ it.effect.each(["darwin", "win32"] as const)(
           yield* TestClock.adjust("200 millis");
           yield* Effect.promise(fixture.trigger);
         }
+
         assert.equal(fixture.state.snapshots, 1);
         assert.lengthOf(fixture.readyIds, 1);
         assert.lengthOf(flashWindows, overlayCount);
@@ -837,6 +936,7 @@ it.effect.each([
       result: Promise.resolve(undefined),
     });
     let metadata = "";
+
     const layer = layerTest("darwin", {
       makeDirectory: () => Effect.void,
       rename: () => Effect.void,
@@ -848,6 +948,7 @@ it.effect.each([
       readFileString: () => Effect.succeed(metadata),
       readFile: () => Effect.succeed(png),
     });
+
     return Effect.scoped(
       Effect.gen(function* () {
         const service = yield* DesktopSnapShot.make;
@@ -873,13 +974,16 @@ it.effect.each([
   "captures again while accessibility is pending on $platform (animations: $animations)",
   ({ platform, animations }) => {
     const fixture = concurrentCaptureFixture(platform, animations);
+
     return Effect.scoped(
       Effect.gen(function* () {
         const service = yield* DesktopSnapShot.make;
         yield* service.configure(fixture.settings);
+
         const first = yield* Effect.promise(fixture.trigger).pipe(
           Effect.forkChild({ startImmediately: true }),
         );
+
         yield* Effect.promise(() => fixture.first.started.promise);
         assert.lengthOf(fixture.requestedIds, 1);
         assert.lengthOf(fixture.readyIds, 0);
@@ -889,16 +993,20 @@ it.effect.each([
 
         yield* TestClock.adjust("200 millis");
         fixture.second.pixels.resolve();
+
         const second = yield* Effect.promise(fixture.trigger).pipe(
           Effect.forkChild({ startImmediately: true }),
         );
+
         yield* Effect.promise(() => fixture.second.handoff.promise);
         assert.equal(fixture.state.snapshots, 2);
         assert.isTrue(fixture.second.oldOverlaysCleared);
         assert.equal(fixture.state.preparations, platform === "win32" ? 2 : 0);
         assert.isTrue(fixture.state.preparedWithoutOverlay);
+
         if (platform === "linux") assert.isTrue(fixture.second.oldNativeFeedbackClosed);
         const secondOverlays = flashWindows.filter((window) => !window.destroyed);
+
         if (platform !== "linux") assert.isNotEmpty(secondOverlays);
 
         fixture.second.context.resolve({ accessibleText: "Explorer accessibility" });
@@ -926,6 +1034,7 @@ it.effect.each([
 
         yield* service.acknowledge(fixture.readyIds[1]!);
         assert.isTrue(secondOverlays.every((window) => !window.destroyed));
+
         if (platform === "linux") {
           assert.lengthOf(fixture.second.feedback.close.mock.calls, 0);
           assert.lengthOf(fixture.second.feedback.complete.mock.calls, 0);
@@ -940,19 +1049,24 @@ it.effect.each(["succeeds", "fails"] as const)(
   (outcome) => {
     const fixture = concurrentCaptureFixture("win32", true);
     fixture.state.failFirstPersistence = outcome === "fails";
+
     return Effect.scoped(
       Effect.gen(function* () {
         const service = yield* DesktopSnapShot.make;
         yield* service.configure(fixture.settings);
         fixture.first.pixels.resolve();
+
         const first = yield* Effect.promise(fixture.trigger).pipe(
           Effect.forkChild({ startImmediately: true }),
         );
+
         yield* Effect.promise(() => fixture.first.handoff.promise);
         yield* TestClock.adjust("200 millis");
+
         const second = yield* Effect.promise(fixture.trigger).pipe(
           Effect.forkChild({ startImmediately: true }),
         );
+
         yield* Effect.promise(() => fixture.second.started.promise);
 
         yield* TestClock.adjust("200 millis");
@@ -980,6 +1094,7 @@ it.effect.each(["succeeds", "fails"] as const)(
 
 it.effect("captures and reads Windows windows in physical pixels on a scaled display", () => {
   const png = Buffer.from([1, 2, 3]);
+
   const active = {
     platform: "windows",
     id: 42,
@@ -987,6 +1102,7 @@ it.effect("captures and reads Windows windows in physical pixels on a scaled dis
     owner: { name: "Editor", processId: 123 },
     bounds: { x: 10, y: 20, width: 800, height: 600 },
   } as const;
+
   const window = (name: string, value: string) => ({
     role: "window",
     name,
@@ -1001,6 +1117,7 @@ it.effect("captures and reads Windows windows in physical pixels on a scaled dis
     ],
     tree: async () => ({ name, value, children: [] }),
   });
+
   activeWindowMock.mockReset().mockResolvedValue(active);
   screenToDipRectMock.mockImplementation(() => ({ x: 5, y: 10, width: 400, height: 300 }));
   regionCaptureMock.mockReset().mockResolvedValue({ width: 800, height: 600, png });
@@ -1009,6 +1126,7 @@ it.effect("captures and reads Windows windows in physical pixels on a scaled dis
     children: async () => [window("Settings", "Wrong window"), window("Editor", "Scaled text")],
   });
   let metadata = "";
+
   return Effect.scoped(
     Effect.gen(function* () {
       const service = yield* DesktopSnapShot.make;
@@ -1054,7 +1172,8 @@ it.effect.each([
   ({ backend, screenshot }) => {
     vi.stubEnv("XDG_SESSION_TYPE", "wayland");
     flashWindows.length = 0;
-    const window = {
+
+    const baseWindow = {
       title: "Editor",
       appName: "Text Editor",
       appIdentifier: "org.gnome.TextEditor.desktop",
@@ -1065,11 +1184,19 @@ it.effect.each([
         width: 700,
         height: backend === "kde" ? 549 : 520,
       },
-      ...(backend === "niri" ? { accessibilityBoundsReliable: false } : {}),
-      ...(backend === "kde" ? { clientBounds: { x: 479, y: 371, width: 700, height: 520 } } : {}),
     };
+
+    let window: LinuxWindowMetadata = baseWindow;
+
+    if (backend === "niri") window = { ...baseWindow, accessibilityBoundsReliable: false };
+
+    if (backend === "kde") {
+      window = { ...baseWindow, clientBounds: { x: 479, y: 371, width: 700, height: 520 } };
+    }
+
     // The captured pixels differ from the compositor's logical window bounds.
     const imageSize = screenshot === "PNG" ? { width: 1400, height: 1040 } : window.bounds;
+
     const png =
       screenshot === "PNG"
         ? Buffer.from(
@@ -1077,6 +1204,7 @@ it.effect.each([
             "base64",
           )
         : Buffer.from([1, 2, 3]);
+
     linuxCaptureMock.mockResolvedValueOnce({ png, window });
     activeWindowMock.mockClear();
     getSourcesMock.mockClear();
@@ -1102,6 +1230,7 @@ it.effect.each([
       ],
     });
     let metadata = "";
+
     return Effect.scoped(
       Effect.gen(function* () {
         const service = yield* DesktopSnapShot.make;
@@ -1162,6 +1291,7 @@ it("covers straddling captures and intervening monitors without spanning unrelat
     { bounds: { x: 1_440, y: 0, width: 1_280, height: 720 } },
     { bounds: { x: 0, y: -1_080, width: 1_920, height: 1_080 } },
   ];
+
   const source = { x: -200, y: 100, width: 800, height: 600 };
   assert.deepEqual(
     snapShotAnimationDisplayBounds(displays, source, source),
@@ -1192,6 +1322,7 @@ it("cancels a late display while its snapshot is still decoding", async () => {
     );
     transitionSnapshotMock.mockImplementationOnce(() => {
       decoding.resolve();
+
       return decoded.promise;
     });
     transition.animateTo("capture-1", {
@@ -1211,6 +1342,7 @@ it("cancels a late display while its snapshot is still decoding", async () => {
 
     assert.lengthOf(flashWindows, 2);
     assert.strictEqual(flashWindows[1]?.showCount, 0);
+
     for (const window of flashWindows) {
       assert.isTrue(window.destroyed);
     }
@@ -1227,6 +1359,7 @@ it("does not flash a dismissed overlay after its initial compositor receipt arri
   const frame = Promise.withResolvers<void>();
   transitionCapturePageMock.mockImplementation(() => {
     readingFrame.resolve();
+
     return frame.promise;
   });
 
@@ -1237,6 +1370,7 @@ it("does not flash a dismissed overlay after its initial compositor receipt arri
       "data:image/png;base64,",
       true,
     );
+
     await readingFrame.promise;
     assert.isFalse(transition.isAnimating);
     transition.dismiss("capture-1");
@@ -1258,6 +1392,7 @@ it("does not start a dismissed transition after its compositor receipt arrives",
   const transition = new SnapShotTransition({ waitForCompositorFrame: true });
   const readingFrame = Promise.withResolvers<void>();
   const frame = Promise.withResolvers<void>();
+
   try {
     await transition.begin(
       "capture-1",
@@ -1267,6 +1402,7 @@ it("does not start a dismissed transition after its compositor receipt arrives",
     );
     transitionCapturePageMock.mockImplementation(() => {
       readingFrame.resolve();
+
       return frame.promise;
     });
     transition.animateTo("capture-1", {
@@ -1348,6 +1484,7 @@ it.each(["client", "frame"] as const)(
         },
       ],
     });
+
     try {
       const context = await readAccessibleWindowContext(
         { title: "Editor", bounds, clientBounds, owner: { processId: 123 } },
@@ -1355,6 +1492,7 @@ it.each(["client", "frame"] as const)(
         "Editor",
         { width: 1600, height: 1200 },
       );
+
       assert.equal(context?.accessibility?.format, "element-tree");
       assert.deepEqual(
         context?.accessibility?.format === "element-tree"
@@ -1372,6 +1510,7 @@ it.each(["darwin", "win32", "linux"] as const)(
   "extracts the same structured accessibility tree on %s",
   async (platform) => {
     const bounds = { x: 100, y: 200, width: 800, height: 600 };
+
     const window = {
       role: "window",
       name: "Editor",
@@ -1399,6 +1538,7 @@ it.each(["darwin", "win32", "linux"] as const)(
         },
       ],
     };
+
     accessibilityByPidMock.mockReset().mockResolvedValue({ children: async () => [window] });
     accessibilityForegroundMock
       .mockReset()
@@ -1434,15 +1574,18 @@ it.each(["darwin", "win32"] as const)(
   async (platform) => {
     vi.stubEnv("XDG_SESSION_TYPE", "wayland");
     const tree = vi.fn(async () => ({ value: "Wrong window", children: [] }));
+
     const window = {
       name: "Editor",
       bounds: { x: 0, y: 0, width: 700, height: 520 },
       tree,
     };
+
     accessibilityByPidMock.mockReset().mockResolvedValue({ children: async () => [window] });
     accessibilityForegroundMock
       .mockReset()
       .mockResolvedValue({ pid: 123, children: async () => [window] });
+
     try {
       assert.isUndefined(
         await readAccessibleWindowText(
@@ -1472,6 +1615,7 @@ it.each([
     const text = `${"Document line\n".repeat(lines)}End of document`;
     vi.stubEnv("XDG_SESSION_TYPE", session);
     const bounds = { x: 0, y: 0, width: 800, height: 600 };
+
     const window = {
       role: "window",
       name: "Editor",
@@ -1481,16 +1625,19 @@ it.each([
         { role: "text_area", [field]: text, bounds, children: async () => [] },
       ],
     };
+
     accessibilityByPidMock.mockReset().mockResolvedValue({ children: async () => [window] });
     accessibilityForegroundMock
       .mockReset()
       .mockResolvedValue({ pid: 123, children: async () => [window] });
+
     try {
       const result = await readAccessibleWindowContext(
         { title: "Editor", bounds, owner: { processId: 123 } },
         platform,
         "Editor",
       );
+
       assert.deepEqual(result?.accessibility, {
         format: "flat-text",
         text: `Editor\n${text}`,
@@ -1516,6 +1663,7 @@ it.each([
         tree,
       })),
   });
+
   try {
     assert.strictEqual(
       await readAccessibleWindowText(
@@ -1542,6 +1690,7 @@ it.each([
 ])("reads macOS %s page context with an accessibility title suffix", async (bundleId, suffix) => {
   const title = "Issues · pingdotgg/t3code";
   const bounds = { x: 0, y: 33, width: 1470, height: 857 };
+
   const window = {
     role: "window",
     name: `${title} - ${suffix}`,
@@ -1549,6 +1698,7 @@ it.each([
     tree: async () => ({ name: title, children: [{ name: "New issue", children: [] }] }),
     children: async () => [{ role: "button", name: "New issue", bounds, children: async () => [] }],
   };
+
   accessibilityByPidMock.mockReset().mockImplementation(async (pid: number) => ({
     children: async () => (pid === 42 ? [window] : []),
   }));
@@ -1572,6 +1722,7 @@ it.each([
 it("does not borrow another Chrome process context when the captured PID has no windows", async () => {
   const title = "Issues · pingdotgg/t3code";
   const bounds = { x: 0, y: 33, width: 1470, height: 857 };
+
   const otherWindow = {
     role: "window",
     name: `${title} - Google Chrome – Profile`,
@@ -1582,6 +1733,7 @@ it("does not borrow another Chrome process context when the captured PID has no 
     }),
     children: async () => [],
   };
+
   accessibilityByPidMock.mockReset().mockResolvedValue({
     pid: 42,
     children: async () => [],
@@ -1602,10 +1754,12 @@ it("does not borrow another Chrome process context when the captured PID has no 
 it("reads Flatpak app text from the AT-SPI proxy when the compositor PID misses", async () => {
   vi.stubEnv("XDG_SESSION_TYPE", "wayland");
   const bounds = { x: 0, y: 0, width: 1_920, height: 1_048 };
+
   const tree = vi.fn(async () => ({
     name: "Issue — Zen Browser",
     children: [{ name: "New Tab", children: [] }],
   }));
+
   const proxyWindow = {
     role: "window",
     name: "Issue — Zen Browser",
@@ -1613,6 +1767,7 @@ it("reads Flatpak app text from the AT-SPI proxy when the compositor PID misses"
     tree,
     children: async () => [],
   };
+
   accessibilityByPidMock
     .mockReset()
     .mockRejectedValue(
@@ -1632,6 +1787,7 @@ it("reads Flatpak app text from the AT-SPI proxy when the compositor PID misses"
     },
     { pid: 207646, children: async () => [proxyWindow] },
   ]);
+
   try {
     assert.strictEqual(
       await readAccessibleWindowText(
@@ -1657,10 +1813,12 @@ it("reads Flatpak app text from the AT-SPI proxy when the compositor PID misses"
 it("reads GTK4 app text from one unnamed PID-scoped window of the captured size", async () => {
   vi.stubEnv("XDG_SESSION_TYPE", "wayland");
   const bounds = { x: 0, y: 0, width: 1_920, height: 1_048 };
+
   const tree = vi.fn(async () => ({
     name: "System Monitor",
     children: [{ name: "CPU", children: [] }],
   }));
+
   accessibilityByPidMock.mockReset().mockResolvedValue({
     children: async () => [
       {
@@ -1675,6 +1833,7 @@ it("reads GTK4 app text from one unnamed PID-scoped window of the captured size"
     ],
   });
   accessibilityListMock.mockReset().mockResolvedValue([]);
+
   try {
     assert.strictEqual(
       await readAccessibleWindowText(
@@ -1713,6 +1872,7 @@ it("does not guess GTK4 app text when two unnamed PID windows share the captured
       children: async () => [{ role: "window", name: "System Monitor", bounds, tree }],
     },
   ]);
+
   try {
     assert.isUndefined(
       await readAccessibleWindowText(
@@ -1761,6 +1921,7 @@ it("keeps a truncated element tree when the flat text read fails", async () => {
     "darwin",
     "Editor",
   );
+
   assert.equal(result?.accessibility?.format, "element-tree");
   assert.isTrue(result?.accessibility?.truncated);
   assert.deepEqual(
@@ -1814,6 +1975,7 @@ it.effect("flags revoked macOS permissions on read and re-registers once they re
 it.effect("an unrelated client-setting change keeps the registered shortcut", () => {
   registerShortcutMock.mockReset().mockReturnValue(true);
   unregisterShortcutMock.mockReset();
+
   const settings = enabledSettings({
     snapShotShortcut: {
       key: "k",
@@ -1875,6 +2037,7 @@ it.effect("points capture setup failures at SnapShot settings", () => {
   linuxCaptureMock.mockRejectedValueOnce(
     new CaptureSetupRequiredError({ state: "Install the helper." }),
   );
+
   return Effect.scoped(
     Effect.gen(function* () {
       const service = yield* DesktopSnapShot.make;
@@ -1897,6 +2060,7 @@ it.effect(
     vi.stubEnv("SNAP", "");
     registerShortcutMock.mockReset().mockReturnValue(true);
     niriShortcutMock.mockReset().mockResolvedValue(niriShortcutStopMock);
+
     const settings: ClientSettings = {
       ...DEFAULT_CLIENT_SETTINGS,
       snapShotEnabled: true,
@@ -1911,6 +2075,7 @@ it.effect(
       snapShotPlaySound: false,
       snapShotAnimations: false,
     };
+
     return Effect.gen(function* () {
       for (const [desktop, backend] of [
         ["GNOME", "gnome-extension"],
@@ -1940,10 +2105,12 @@ it.effect(
               Boolean(state.shortcutBinding),
               desktop === "niri" || desktop === "Hyprland",
             );
+
             const trigger =
               desktop === "niri"
                 ? niriShortcutMock.mock.calls.at(-1)![1]
                 : portalShortcutInstances.at(-1)!.onCapture;
+
             yield* Effect.promise(async () => {
               await trigger();
             });
@@ -1976,6 +2143,7 @@ it.effect("verifies only native shortcut delivery and captures normally", () => 
       bounds: { x: 0, y: 0, width: 700, height: 520 },
     },
   });
+
   const settings = {
     ...DEFAULT_CLIENT_SETTINGS,
     snapShotEnabled: true,
@@ -1989,6 +2157,7 @@ it.effect("verifies only native shortcut delivery and captures normally", () => 
       modKey: false,
     },
   };
+
   return Effect.scoped(
     Effect.gen(function* () {
       const service = yield* DesktopSnapShot.make;
@@ -2029,6 +2198,7 @@ it.effect(
   "preserves an approved portal session for cosmetic changes and retires it when keys change",
   () => {
     vi.stubEnv("XDG_SESSION_TYPE", "wayland");
+
     const settings = {
       ...DEFAULT_CLIENT_SETTINGS,
       snapShotEnabled: true,
@@ -2041,6 +2211,7 @@ it.effect(
         modKey: false,
       },
     };
+
     return Effect.scoped(
       Effect.gen(function* () {
         const service = yield* DesktopSnapShot.make;
@@ -2094,6 +2265,7 @@ it.effect(
       shortcutMessage: "Managed by Hyprland",
     };
     const settings = { ...DEFAULT_CLIENT_SETTINGS, snapShotEnabled: true };
+
     return Effect.scoped(
       Effect.gen(function* () {
         const service = yield* DesktopSnapShot.make;
@@ -2136,6 +2308,7 @@ it.effect("waits to apply settings while permissions are pending", () => {
       const enabled = { ...DEFAULT_CLIENT_SETTINGS, snapShotEnabled: true };
       const permissionFiber = yield* service.requestPermissions(true).pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
+
       if (!finishPermissionRequest) throw new Error("Permission request did not start");
       const finishPermission = finishPermissionRequest;
 
@@ -2162,15 +2335,19 @@ it.effect.each([false, true])(
       owner: { name: "Winograd", processId: 123, path: "/Applications/Winograd.app" },
       bounds: { x: 0, y: 0, width: 800, height: 600 },
     };
+
     activeWindowMock.mockReset().mockResolvedValue(active);
     macCaptureMock.mockReset();
+
     if (fails) macCaptureMock.mockRejectedValue(new Error("Capture denied"));
     else macCaptureMock.mockResolvedValue({ source: { name: "Setup" }, png: Buffer.from("png") });
     accessibilityProcessReadMock.mockClear();
     const cleanup = vi.fn();
+
     return Effect.scoped(
       Effect.gen(function* () {
         const service = yield* DesktopSnapShot.make;
+
         if (fails) {
           const error = yield* service.setup("test-mac-capture").pipe(Effect.flip);
           assert.equal(error.reason, "setup-failed");
@@ -2211,5 +2388,6 @@ it.each([
     reason: "setup-failed",
     cause: new Error(reason),
   });
+
   assert.include(error.message, reason);
 });

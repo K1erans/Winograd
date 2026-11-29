@@ -9,17 +9,26 @@ import * as Effect from "effect/Effect";
 import { afterAll, assert, describe } from "vite-plus/test";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { readWorkflowScript } from "./workflowScriptQuery.ts";
+import { Predicate } from "effect";
 
 const root = NodePath.join(NodeOS.homedir(), ".claude", "projects", "__wf_script_test__");
+
 NodeFS.mkdirSync(root, { recursive: true });
+
 const scriptPath = NodePath.join(root, "run.js");
+
 NodeFS.writeFileSync(scriptPath, "export const meta = {};\n");
+
 const outside = NodePath.join(NodeOS.tmpdir(), "wf-outside.js");
+
 NodeFS.writeFileSync(outside, "evil\n");
+
 const link = NodePath.join(root, "sneaky.js");
+
 if (symlinksSupported) {
   NodeFS.rmSync(link, { force: true });
   NodeFS.symlinkSync(outside, link);
+
   if (!NodeFS.lstatSync(link).isSymbolicLink()) {
     throw new Error("test setup: sneaky.js must be a symlink");
   }
@@ -56,14 +65,17 @@ describe("workflow script containment", () => {
       Effect.gen(function* () {
         const escaped = yield* Effect.exit(readWorkflowScript({ scriptPath: outside }));
         assert.equal(escaped._tag, "Failure");
+
         const sneaky = yield* Effect.exit(
           readWorkflowScript({ scriptPath: link }).pipe(
             Effect.flip,
             Effect.map((error) => error.reason),
           ),
         );
+
         assert.equal(sneaky._tag, "Success");
-        if (sneaky._tag === "Success") {
+
+        if (Predicate.isTagged(sneaky, "Success")) {
           assert.equal(sneaky.value, "outside-root");
         }
       }),

@@ -8,6 +8,7 @@ import { videoMimeType } from "@t3tools/shared/video";
 
 import type { DraftComposerFileAttachment } from "./composerImages";
 import type { MediaActionsSource } from "./mediaActionsSource";
+import { Predicate } from "effect";
 
 export type MediaVideoPreviewSource = {
   readonly type: "media";
@@ -38,6 +39,7 @@ export function mediaVideoPreviewUri(
   assetUrl: string | null,
 ): string | null {
   if ("uri" in source) return source.uri;
+
   return assetUrl === null ? null : assetUrl + (source.srcFragment ?? "");
 }
 
@@ -45,9 +47,9 @@ export function mediaVideoThumbnailKey(source: MediaVideoPreviewSource): string 
   return JSON.stringify(
     "uri" in source
       ? ["media-video", source.uri]
-      : source.resource._tag === "attachment"
+      : Predicate.isTagged(source.resource, "attachment")
         ? ["media-video", source.environmentId, "attachment", source.resource.attachmentId]
-        : source.resource._tag === "media-file"
+        : Predicate.isTagged(source.resource, "media-file")
           ? [
               "media-video",
               "media-file",
@@ -90,25 +92,34 @@ export function attachmentVideoPreviewSource(
   sourceIdentifier?: string,
 ): MediaVideoPreviewSource {
   const mimeType = videoMimeType(attachment) ?? attachment.mimeType;
+
   const resource = {
     _tag: "attachment" as const,
     attachmentId: attachment.id,
     fileName: attachment.name,
     mimeType,
   };
-  return {
-    type: "media",
-    name: attachment.name,
-    mimeType,
-    ...(sourceIdentifier ? { sourceIdentifier } : {}),
-    environmentId,
-    resource,
-    actionsSource: {
-      name: attachment.name,
-      mimeType,
-      ...(sourceIdentifier ? { sourceIdentifier } : {}),
-      environmentId,
-      resource,
-    },
-  };
+
+  return sourceIdentifier
+    ? {
+        type: "media",
+        name: attachment.name,
+        mimeType,
+        sourceIdentifier,
+        environmentId,
+        resource,
+        actionsSource: sourceIdentifier
+          ? { name: attachment.name, mimeType, sourceIdentifier, environmentId, resource }
+          : { name: attachment.name, mimeType, environmentId, resource },
+      }
+    : {
+        type: "media",
+        name: attachment.name,
+        mimeType,
+        environmentId,
+        resource,
+        actionsSource: sourceIdentifier
+          ? { name: attachment.name, mimeType, sourceIdentifier, environmentId, resource }
+          : { name: attachment.name, mimeType, environmentId, resource },
+      };
 }

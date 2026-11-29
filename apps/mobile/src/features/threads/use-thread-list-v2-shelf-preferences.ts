@@ -8,11 +8,15 @@ export function useThreadListV2ShelfPreferences() {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const loaded = AsyncResult.isSuccess(preferencesResult);
+
   const snoozedShelfExpanded =
     loaded && preferencesResult.value.threadListSnoozedShelfExpanded === true;
+
   const settledShelfExpanded =
     loaded && preferencesResult.value.threadListSettledShelfExpanded === true;
+
   const workingShelfEnabled = loaded && preferencesResult.value.workingShelfEnabled !== false;
+
   const workingShelfExpanded =
     loaded && preferencesResult.value.threadListWorkingShelfExpanded === true;
 
@@ -25,6 +29,7 @@ export function useThreadListV2ShelfPreferences() {
       }),
     });
   };
+
   const toggleSettledShelf = () => {
     if (!loaded) return;
     void savePreferences({
@@ -33,6 +38,7 @@ export function useThreadListV2ShelfPreferences() {
       }),
     });
   };
+
   const toggleWorkingShelf = () => {
     if (!loaded) return;
     void savePreferences({

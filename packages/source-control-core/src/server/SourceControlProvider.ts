@@ -11,6 +11,7 @@ import type {
   SourceControlRepositoryCloneUrls,
   SourceControlRepositoryVisibility,
 } from "@t3tools/contracts";
+import { Predicate } from "effect";
 
 export interface SourceControlLinkSubject {
   readonly title: string;
@@ -43,10 +44,9 @@ const MAX_ERROR_TRANSPORT_VALUE_LENGTH = 256;
  * detail may be upstream response text, so callers show a generic message instead.
  */
 export function userFacingSourceControlDetail(cause: unknown): string | undefined {
-  return typeof cause === "object" &&
-    cause !== null &&
+  return Predicate.isObjectOrArray(cause) &&
     "userFacingDetail" in cause &&
-    typeof cause.userFacingDetail === "string"
+    Predicate.isString(cause.userFacingDetail)
     ? cause.userFacingDetail
     : undefined;
 }
@@ -57,13 +57,16 @@ export function repositoryNotFoundDetail(repository: string): string {
 
 export function transportSafeSourceControlErrorValue(value: string): string {
   let printable = "";
+
   for (const character of value) {
     const codePoint = character.codePointAt(0);
     printable += codePoint !== undefined && (codePoint < 32 || codePoint === 127) ? " " : character;
   }
+
   const normalized = printable.trim().replace(/\s+/gu, " ");
 
   let safe = normalized;
+
   try {
     const url = new URL(normalized);
     url.username = "";
@@ -82,6 +85,7 @@ export function parseSourceControlOwnerRef(
   const match = /^([^:/\s]+):(.+)$/u.exec(headSelector.trim());
   const owner = match?.[1]?.trim();
   const refName = match?.[2]?.trim();
+
   return owner && refName ? { owner, refName } : undefined;
 }
 
@@ -106,6 +110,7 @@ export function sourceControlRefFromInput(input: {
 export function repositoryPathFromRemoteUrl(url: string | null): string | null {
   const remote = url?.trim() ?? "";
   const trimmed = /^(?:ssh|https?|git):\/\//iu.test(remote) ? remote.split(/[?#]/u, 1)[0]! : remote;
+
   if (trimmed.length === 0) {
     return null;
   }
@@ -114,7 +119,9 @@ export function repositoryPathFromRemoteUrl(url: string | null): string | null {
     /^(?:[^@/:\s]+@[^:/\s]+:\/?|[^@:/\\\s]{2,}:(?!:)\/?|(?:ssh|https?|git):\/\/[^/]+\/)((?:[^/\s]+\/)+[^/\s]+?)(?:\.git)?\/?$/iu.exec(
       trimmed,
     );
+
   const path = match?.[1]?.trim() ?? "";
+
   return path.length > 0 ? path : null;
 }
 

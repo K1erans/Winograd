@@ -1,5 +1,6 @@
 import { msg } from "gt-react";
 import type { UsageModelPriceOverride } from "@t3tools/contracts";
+import type { Types } from "effect";
 
 export const USAGE_PRICE_FIELDS = [
   { key: "inputCostPerMillionTokens", label: msg("Input"), optional: false },
@@ -27,9 +28,12 @@ export function usagePriceForm(model = "", price?: UsageModelPriceOverride): Usa
  * the result. */
 export function isUsagePriceEdit(previous: string, next: string): boolean {
   if (/^\s*(?:\d*[.,]?\d*|(?:\d+[.,]?\d*|[.,]\d+)e[+-]?\d*)\s*$/i.test(next)) return true;
+
   if (next.length >= previous.length) return false;
   let start = 0;
+
   while (start < next.length && next[start] === previous[start]) start++;
+
   return next.slice(start) === previous.slice(previous.length - (next.length - start));
 }
 
@@ -38,36 +42,45 @@ export function parseUsagePriceForm(
   form: UsagePriceForm,
 ): { model: string; price: UsageModelPriceOverride } | null {
   const model = form.model.trim();
+
   if (model.length === 0) return null;
   const rates: Partial<Record<(typeof USAGE_PRICE_FIELDS)[number]["key"], number>> = {};
+
   for (const field of USAGE_PRICE_FIELDS) {
     const raw = form[field.key].trim().replace(",", ".");
+
     if (raw === "") {
       if (field.optional) continue;
+
       return null;
     }
+
     if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
     const value = Number(raw);
+
     if (!Number.isFinite(value) || value < 0) return null;
     rates[field.key] = value;
   }
+
   if (
     rates.inputCostPerMillionTokens === undefined ||
     rates.outputCostPerMillionTokens === undefined
   ) {
     return null;
   }
-  return {
-    model,
-    price: {
-      inputCostPerMillionTokens: rates.inputCostPerMillionTokens,
-      outputCostPerMillionTokens: rates.outputCostPerMillionTokens,
-      ...(rates.cacheReadCostPerMillionTokens === undefined
-        ? {}
-        : { cacheReadCostPerMillionTokens: rates.cacheReadCostPerMillionTokens }),
-      ...(rates.cacheWriteCostPerMillionTokens === undefined
-        ? {}
-        : { cacheWriteCostPerMillionTokens: rates.cacheWriteCostPerMillionTokens }),
-    },
+
+  const price: Types.Mutable<UsageModelPriceOverride> = {
+    inputCostPerMillionTokens: rates.inputCostPerMillionTokens,
+    outputCostPerMillionTokens: rates.outputCostPerMillionTokens,
   };
+
+  if (rates.cacheReadCostPerMillionTokens !== undefined) {
+    price.cacheReadCostPerMillionTokens = rates.cacheReadCostPerMillionTokens;
+  }
+
+  if (rates.cacheWriteCostPerMillionTokens !== undefined) {
+    price.cacheWriteCostPerMillionTokens = rates.cacheWriteCostPerMillionTokens;
+  }
+
+  return { model, price };
 }

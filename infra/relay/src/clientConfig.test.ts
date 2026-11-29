@@ -81,6 +81,7 @@ describe("PublishClientConfig", () => {
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-relay-client-config-" });
       const target = path.join(dir, "client.env");
       yield* fs.writeFileString(target, "KEEP=yes\n");
+
       const configured = Effect.provide(
         ConfigProvider.layer(
           ConfigProvider.fromUnknown({ T3CODE_RELAY_CLIENT_CONFIG_ENV: target }),
@@ -112,6 +113,7 @@ describe("PublishClientConfig", () => {
       const path = yield* Path.Path;
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-relay-client-config-" });
       const target = path.join(dir, "client.env");
+
       const exit = yield* stack
         .deploy(PublishClientConfig({ ...clientConfig("v1"), url: undefined }))
         .pipe(
@@ -122,6 +124,7 @@ describe("PublishClientConfig", () => {
           ),
           Effect.exit,
         );
+
       expect(exit._tag).toBe("Failure");
       expect(String(exit)).toContain("RelayUrlUnavailableError");
       expect(yield* fs.exists(target)).toBe(false);
@@ -134,6 +137,7 @@ describe("PublishClientConfig", () => {
       const path = yield* Path.Path;
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-relay-client-config-" });
       const target = path.join(dir, "client.env");
+
       const exit = yield* stack
         .deploy(
           PublishClientConfig({
@@ -149,6 +153,7 @@ describe("PublishClientConfig", () => {
           ),
           Effect.exit,
         );
+
       expect(exit._tag).toBe("Failure");
       expect(yield* fs.exists(target)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

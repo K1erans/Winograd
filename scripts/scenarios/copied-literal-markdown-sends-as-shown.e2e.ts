@@ -21,11 +21,13 @@ test(
     // Select the rendered paragraph as a drag across it would.
     await browser.evaluate(() => {
       const paragraph = document.querySelector("[data-user-message-body] p");
+
       if (!paragraph) throw new Error("No rendered user message");
       const range = document.createRange();
       range.selectNodeContents(paragraph);
       window.getSelection()?.removeAllRanges();
       window.getSelection()?.addRange(range);
+
       return null;
     });
     await browser.keyboard.press("ControlOrMeta+C");

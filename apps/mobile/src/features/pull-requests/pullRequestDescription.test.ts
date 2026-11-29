@@ -36,6 +36,7 @@ describe("pull request description content", () => {
         ].join("\n\n"),
       ),
     );
+
     expect(result.attachments).toEqual([
       { uri: "https://example.com/before.png", caption: "Before", kind: "image" },
       { uri: "https://example.com/after.png", caption: "After", kind: "image" },

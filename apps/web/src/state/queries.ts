@@ -46,6 +46,7 @@ import { isPaginatedBranchesNextPagePending } from "./paginatedBranches";
 import { projectContentSearch, projectEnvironment } from "./projects";
 import { useEnvironmentQuery } from "./query";
 import { vcsEnvironment } from "./vcs";
+import { Predicate } from "effect";
 
 const PROJECT_PATH_SEARCH_DEBOUNCE_MS = 120;
 const COMPOSER_PATH_SEARCH_LIMIT = 80;
@@ -60,6 +61,7 @@ const EMPTY_PROJECT_ENTRIES: ReadonlyArray<ProjectEntry> = [];
 const EMPTY_CONTENT_MATCHES: ReadonlyArray<ProjectContentMatch> = [];
 const INITIAL_BRANCH_CURSORS = [undefined] as const;
 const EMPTY_THREAD_SEARCH_MATCHES: ReadonlyArray<EnvironmentThreadSearchMatch> = Object.freeze([]);
+
 const EMPTY_THREAD_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
   matches: EMPTY_THREAD_SEARCH_MATCHES,
   isLoading: false,
@@ -72,7 +74,9 @@ const olderSettledBeforeAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.withLabel(`web:older-settled-before:${environmentId}`),
   ),
 );
+
 // Whether any of these environments leaves older settled threads out, so short queries matter.
+// SAFETY: family keys are JSON.stringify of an EnvironmentId array.
 const anyOlderSettledAtom = Atom.family((environmentIdsKey: string) =>
   Atom.make((get) =>
     (JSON.parse(environmentIdsKey) as ReadonlyArray<EnvironmentId>).some(
@@ -80,6 +84,7 @@ const anyOlderSettledAtom = Atom.family((environmentIdsKey: string) =>
     ),
   ).pipe(Atom.withLabel(`web:any-older-settled:${environmentIdsKey}`)),
 );
+
 const threadSearch = createThreadSearchResultsAtomFamily({
   getSearchAtom: (environmentId, input) =>
     input.olderSettledBefore === undefined
@@ -97,6 +102,7 @@ export function useDebouncedValue<A>(value: A, delayMs: number): A {
     const timer = window.setTimeout(() => {
       setDebounced(value);
     }, delayMs);
+
     return () => {
       window.clearTimeout(timer);
     };
@@ -110,35 +116,44 @@ export function useDebouncedValue<A>(value: A, delayMs: number): A {
  * threads out of the shell, the rows of the best older matches, mounted into the thread list while
  * they show so the caller's own ranking finds them.
  */
-export function useThreadSearch(
-  environmentIds: ReadonlyArray<EnvironmentId>,
-  query: string,
-  scope: ThreadSearchScope = {},
-): {
+export interface ThreadSearchResults {
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
   readonly query: string;
   readonly isPending: boolean;
   /** No environment could run the search for the current query, so an empty result is not "no matches". */
   readonly failed: boolean;
-} {
+}
+
+export function useThreadSearch(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  query: string,
+  scope: ThreadSearchScope = {},
+): ThreadSearchResults {
   // A pasted wall of text searches by its start rather than failing the request.
   const normalizedQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
   const debouncedQuery = useDebouncedValue(normalizedQuery, THREAD_SEARCH_DEBOUNCE_MS);
   const anyOlderSettled = useAtomValue(anyOlderSettledAtom(JSON.stringify(environmentIds)));
+
   // Messages need a word of three or more letters; older settled titles match from two.
   const canSearch =
     environmentIds.length > 0 &&
     ((scope.titlesOnly !== true && messageSearchTokens(normalizedQuery).long.length > 0) ||
       (anyOlderSettled && normalizedQuery.length >= 2));
+
   const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
+
   const searchKeyOf = (searchQuery: string) =>
     makeThreadSearchKey(environmentIds, searchQuery, scope);
+
   const searchKey = settledQuery === null ? null : searchKeyOf(settledQuery);
+
   const result = useAtomValue(
     searchKey === null ? EMPTY_THREAD_SEARCH_ATOM : threadSearch.results(searchKey),
   );
+
   const isPending = canSearch && (normalizedQuery !== debouncedQuery || result.isLoading);
   const failed = settledQuery !== null && !result.isLoading && result.failed;
+
   // What fast environments returned shows without waiting for a slow one;
   // callers keep shown rows in place with `nextShownOrder`.
   const ready =
@@ -146,18 +161,24 @@ export function useThreadSearch(
     (!result.isLoading || result.matches.length > 0 || result.rows.length > 0)
       ? { query: settledQuery, matches: result.matches }
       : null;
+
   // Kept from earlier renders: React's pattern for information from previous renders.
   const [previous, setPrevious] = useState<SettledThreadSearch | null>(null);
+
   if (ready !== null && previous?.matches !== ready.matches) setPrevious(ready);
+
   const visible = canSearch
     ? visibleThreadSearch(normalizedQuery, ready, previous)
     : { query: "", matches: EMPTY_THREAD_SEARCH_MATCHES };
+
   // The shown results' rows stay mounted until newer results replace them.
   const shownKey = visible.query === "" ? null : searchKeyOf(visible.query);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the shown search results' rows into the thread family registry until newer results replace them
   useEffect(() => {
     if (shownKey === null) return;
+    // SAFETY: search keys are JSON tuples whose first item is the EnvironmentId list.
     const environments = (JSON.parse(shownKey) as [ReadonlyArray<EnvironmentId>])[0];
+
     const releases = environments.map((environmentId) =>
       threadFamilies.mountRows(
         appAtomRegistry,
@@ -166,10 +187,12 @@ export function useThreadSearch(
         threadSearch.rows(shownKey, environmentId),
       ),
     );
+
     return () => {
       for (const release of releases) release();
     };
   }, [shownKey]);
+
   return {
     matches: visible.matches,
     query: visible.query,
@@ -179,15 +202,14 @@ export function useThreadSearch(
 }
 
 function vcsRefPageAtom(targetKey: string, cursor: number | undefined) {
+  // SAFETY: target keys are JSON.stringify of an [EnvironmentId, cwd, query] tuple.
   const [environmentId, cwd, query] = JSON.parse(targetKey) as [EnvironmentId, string, string];
+  const input = { cwd, limit: VCS_REF_LIST_LIMIT };
+  const withQuery = query.length > 0 ? { ...input, query } : input;
+
   return vcsEnvironment.listRefs({
     environmentId,
-    input: {
-      cwd,
-      ...(query.length > 0 ? { query } : {}),
-      ...(cursor === undefined ? {} : { cursor }),
-      limit: VCS_REF_LIST_LIMIT,
-    },
+    input: cursor === undefined ? withQuery : { ...withQuery, cursor },
   });
 }
 
@@ -196,8 +218,10 @@ const EMPTY_VCS_REF_PAGES_ATOM = Atom.make<
 >([]).pipe(Atom.withLabel("web:vcs-ref-pages:empty"));
 
 const vcsRefPagesAtom = Atom.family((pagesKey: string) => {
+  // SAFETY: page keys are JSON.stringify of a [targetKey, cursors] tuple.
   const [targetKey, cursors] = JSON.parse(pagesKey) as [string, Array<number | null>];
   const pageAtoms = cursors.map((cursor) => vcsRefPageAtom(targetKey, cursor ?? undefined));
+
   return Atom.make((get) => pageAtoms.map((atom) => get(atom))).pipe(
     Atom.withLabel(`web:vcs-ref-pages:${pagesKey}`),
   );
@@ -212,27 +236,37 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
     targetKey: null,
     cursors: INITIAL_BRANCH_CURSORS,
   });
+
   const { environmentId, cwd } = target;
   const query = target.query?.trim() ?? "";
+
   const targetKey =
     environmentId !== null && cwd !== null ? JSON.stringify([environmentId, cwd, query]) : null;
+
   const cursors = pagination.targetKey === targetKey ? pagination.cursors : INITIAL_BRANCH_CURSORS;
   const pagesKey = targetKey === null ? null : JSON.stringify([targetKey, cursors]);
+
   const results = useAtomValue(
     pagesKey === null ? EMPTY_VCS_REF_PAGES_ATOM : vcsRefPagesAtom(pagesKey),
   );
+
   const values = results.flatMap((result) => {
     const value = AsyncResult.getOrElse(result, () => null);
+
     return value === null ? [] : [value];
   });
+
   const refs = new Map<string, VcsRef>();
+
   for (const value of values) {
     for (const ref of value.refs) {
       refs.set(ref.name, ref);
     }
   }
+
   const first = values[0] ?? null;
   const last = values.at(-1) ?? null;
+
   const data: VcsListRefsResult | null =
     first === null || last === null
       ? null
@@ -243,32 +277,41 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
           nextCursor: last.nextCursor,
           totalCount: Math.max(...values.map((value) => value.totalCount)),
         };
-  const failed = results.find((result) => result._tag === "Failure");
+
+  const failed = results.find((result) => Predicate.isTagged(result, "Failure"));
   const isFetchingNextPage = isPaginatedBranchesNextPagePending(results);
+
   const error =
     failed?._tag === "Failure"
       ? (() => {
           const cause = Cause.squash(failed.cause);
+
           return (
             (cause instanceof Error ? errorDisplayMessage(cause, resolve) : null) ??
             resolve(msg("Failed to load refs."))
           );
         })()
       : null;
+
   const refresh = () => {
     setPagination({ targetKey, cursors: INITIAL_BRANCH_CURSORS });
+
     if (targetKey !== null) {
       appAtomRegistry.refresh(vcsRefPageAtom(targetKey, undefined));
     }
   };
+
   const nextCursor = data?.nextCursor;
+
   const loadNext = () => {
     if (targetKey === null || nextCursor === null || nextCursor === undefined) {
       return;
     }
+
     setPagination((current) => {
       const currentCursors =
         current.targetKey === targetKey ? current.cursors : INITIAL_BRANCH_CURSORS;
+
       return currentCursors.includes(nextCursor)
         ? { targetKey, cursors: currentCursors }
         : { targetKey, cursors: [...currentCursors, nextCursor] };
@@ -304,6 +347,19 @@ function areProjectPathSearchTargetsEqual(
   );
 }
 
+function projectPathSearchInput(
+  cwd: string,
+  query: string,
+  limit: number,
+  kind: ProjectEntryKind | undefined,
+  imageOnly: boolean | undefined,
+) {
+  const input = { cwd, query, limit };
+  const withKind = kind ? { ...input, kind } : input;
+
+  return imageOnly ? { ...withKind, imageOnly: true } : withKind;
+}
+
 export function useProjectPathSearch(
   target: ProjectPathSearchTarget,
   limit: number,
@@ -311,6 +367,7 @@ export function useProjectPathSearch(
   resolve: MessageResolver = m,
 ) {
   const allowEmptyQuery = options?.allowEmptyQuery === true;
+
   const normalizedTarget = {
     environmentId: target.environmentId,
     cwd: target.cwd,
@@ -318,9 +375,11 @@ export function useProjectPathSearch(
     kind: target.kind,
     imageOnly: target.imageOnly,
   };
+
   const debouncedTarget = useDebouncedValue(normalizedTarget, PROJECT_PATH_SEARCH_DEBOUNCE_MS);
   const fileAccess = useFilesystemReadAccess(debouncedTarget.environmentId, resolve);
   const { canReadFiles } = fileAccess;
+
   const searchTarget =
     debouncedTarget.environmentId !== null &&
     debouncedTarget.cwd !== null &&
@@ -328,19 +387,21 @@ export function useProjectPathSearch(
     (allowEmptyQuery || debouncedTarget.query.length > 0)
       ? {
           environmentId: debouncedTarget.environmentId,
-          input: {
-            cwd: debouncedTarget.cwd,
-            query: debouncedTarget.query.slice(0, 256).replace(/[\uD800-\uDBFF]$/, ""),
+          input: projectPathSearchInput(
+            debouncedTarget.cwd,
+            debouncedTarget.query.slice(0, 256).replace(/[\uD800-\uDBFF]$/, ""),
             limit,
-            ...(debouncedTarget.kind ? { kind: debouncedTarget.kind } : {}),
-            ...(debouncedTarget.imageOnly ? { imageOnly: true } : {}),
-          },
+            debouncedTarget.kind,
+            debouncedTarget.imageOnly,
+          ),
         }
       : null;
+
   const result = useEnvironmentQuery(
     canReadFiles && searchTarget !== null ? projectEnvironment.searchEntries(searchTarget) : null,
     resolve,
   );
+
   const hasTarget = searchTarget !== null;
 
   return {
@@ -395,6 +456,7 @@ export function useProjectContentSearch(
   const hasQuery = query.trim().length > 0;
   const queryTooLong = query.length > PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH;
   const debouncedQuery = useDebouncedValue(query, PROJECT_CONTENT_SEARCH_DEBOUNCE_MS);
+
   const result = useEnvironmentQuery(
     canReadFiles &&
       target.environmentId !== null &&
@@ -417,6 +479,7 @@ export function useProjectContentSearch(
       : null,
     resolve,
   );
+
   // Only once the timeout has come back: a refresh restarts a search still in flight.
   const settledScanTimeout =
     !result.isPending &&
@@ -424,11 +487,13 @@ export function useProjectContentSearch(
     result.failure.failure === "search_index_scan_timed_out"
       ? result.failure
       : null;
+
   const { refresh } = result;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retry timer: nothing tells the client when the server's first scan ends
   useEffect(() => {
     if (settledScanTimeout === null) return;
     const timer = window.setTimeout(refresh, PROJECT_CONTENT_SEARCH_SCAN_RETRY_MS);
+
     return () => {
       window.clearTimeout(timer);
     };
@@ -469,6 +534,7 @@ export function useCheckpointDiff(
     target.threadId !== null &&
     target.fromTurnCount !== null &&
     target.toTurnCount !== null;
+
   const fullThreadTarget =
     enabled && target.fromTurnCount === 0
       ? {
@@ -480,6 +546,7 @@ export function useCheckpointDiff(
           },
         }
       : null;
+
   const turnTarget =
     enabled && target.fromTurnCount !== 0
       ? {
@@ -492,12 +559,15 @@ export function useCheckpointDiff(
           },
         }
       : null;
+
   const fullThread = useEnvironmentQuery(
     fullThreadTarget === null ? null : orchestrationEnvironment.fullThreadDiff(fullThreadTarget),
   );
+
   const turn = useEnvironmentQuery(
     turnTarget === null ? null : orchestrationEnvironment.turnDiff(turnTarget),
   );
+
   return fullThreadTarget === null ? turn : fullThread;
 }
 
@@ -521,6 +591,7 @@ export function useTurnItemDetail(
     target === null
       ? null
       : { threadId: target.threadId, itemId: target.itemId, revision: target.revision };
+
   return useEnvironmentQuery<OrchestrationV2GetTurnItemResult, unknown>(
     target === null || input === null
       ? null

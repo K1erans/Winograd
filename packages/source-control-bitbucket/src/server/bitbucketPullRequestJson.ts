@@ -21,6 +21,7 @@ import { TrimmedNonEmptyString } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
 import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
+import { Predicate } from "effect";
 
 /** Unknown enum values must not fail the whole payload. */
 const RawUserSchema = Schema.Struct({
@@ -180,6 +181,7 @@ export interface BitbucketPullRequest {
 
 function toActor(raw: Schema.Schema.Type<typeof RawUserSchema> | null | undefined) {
   const login = trimmed(raw?.nickname) ?? trimmed(raw?.display_name);
+
   return login === null
     ? null
     : {
@@ -222,9 +224,12 @@ function toReviews(
   return (raw.participants ?? []).flatMap((participant): ReadonlyArray<PullRequestComment> => {
     const author = toActor(participant.user);
     const votedAt = trimmed(participant.participated_on);
+
     const reviewState =
       trimmed(participant.state) ?? (participant.approved === true ? "approved" : null);
+
     if (author === null || votedAt === null || reviewState === null) return [];
+
     return [
       {
         id: `${raw.id}:${author.login}`,
@@ -243,8 +248,10 @@ function toReviews(
 function toPullRequest(raw: Schema.Schema.Type<typeof RawPullRequestSchema>): BitbucketPullRequest {
   const reviewers = (raw.reviewers ?? []).flatMap((reviewer) => {
     const actor = toActor(reviewer);
+
     return actor === null ? [] : [actor];
   });
+
   return {
     number: raw.id,
     title: raw.title,
@@ -291,16 +298,21 @@ export function decodePullRequestPageJson(
   raw: string,
 ): Result.Result<BitbucketPage<BitbucketPullRequest>, DecodeFailure> {
   const decoded = decodePage(raw);
+
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
+
   const items: BitbucketPullRequest[] = [];
+
   for (const entry of decoded.success.values) {
     const item = decodePullRequestEntry(entry);
+
     if (Exit.isSuccess(item)) {
       items.push(toPullRequest(item.value));
     }
   }
+
   return Result.succeed({ items, next: trimmed(decoded.success.next) });
 }
 
@@ -308,6 +320,7 @@ export function decodePullRequestJson(
   raw: string,
 ): Result.Result<BitbucketPullRequest, DecodeFailure> {
   const decoded = decodePullRequest(raw);
+
   return Result.isSuccess(decoded)
     ? Result.succeed(toPullRequest(decoded.success))
     : Result.fail(decoded.failure);
@@ -315,6 +328,7 @@ export function decodePullRequestJson(
 
 export function decodeViewerJson(raw: string): Result.Result<string | null, DecodeFailure> {
   const decoded = decodeViewer(raw);
+
   return Result.isSuccess(decoded)
     ? Result.succeed(trimmed(decoded.success.nickname) ?? trimmed(decoded.success.display_name))
     : Result.fail(decoded.failure);
@@ -322,10 +336,13 @@ export function decodeViewerJson(raw: string): Result.Result<string | null, Deco
 
 export function decodeRepositoryPermissionJson(raw: string): Result.Result<boolean, DecodeFailure> {
   const decoded = decodeRepositoryPermissions(raw);
+
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
+
   const permission = trimmed(decoded.success.values?.[0]?.permission)?.toLowerCase() ?? null;
+
   return Result.succeed(permission === null || permission === "admin" || permission === "write");
 }
 
@@ -334,18 +351,24 @@ export function decodeWorkspaceMembersJson(
   raw: string,
 ): Result.Result<BitbucketPage<PullRequestReviewerCandidate>, DecodeFailure> {
   const decoded = decodePage(raw);
+
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
+
   const items: PullRequestReviewerCandidate[] = [];
+
   for (const entry of decoded.success.values) {
     const member = decodeMemberEntry(entry);
+
     if (Exit.isFailure(member)) continue;
     const uuid = trimmed(member.value.user?.uuid);
     const actor = toActor(member.value.user);
+
     if (uuid === null || actor === null) continue;
     items.push({ ...actor, id: uuid, kind: "user", isRequested: false });
   }
+
   return Result.succeed({ items, next: trimmed(decoded.success.next) });
 }
 
@@ -362,37 +385,46 @@ export function buildReviewThreads(
   comments: ReadonlyArray<BitbucketRawComment>,
 ): ReadonlyArray<PullRequestReviewThread> {
   const byId = new Map(comments.map((comment) => [comment.id, comment]));
+
   const rootOf = (comment: Schema.Schema.Type<typeof RawCommentSchema>) => {
     let current = comment;
+
     for (let step = 0; step < byId.size; step += 1) {
       const parent = current.parent === null ? undefined : byId.get(current.parent?.id ?? -1);
+
       if (parent === undefined) return current;
       current = parent;
     }
+
     return current;
   };
 
   const threads = new Map<number, PullRequestReviewThread>();
   const replies = new Map<number, Array<Schema.Schema.Type<typeof RawCommentSchema>>>();
+
   for (const comment of comments) {
     const root = rootOf(comment);
     const inline = root.inline;
     const path = trimmed(inline?.path);
+
     if (path === null) continue;
+
     if (root.id === comment.id) {
       const side = inline?.to === null || inline?.to === undefined ? "left" : "right";
       const line = side === "left" ? inline?.from : inline?.to;
       threads.set(root.id, {
         id: String(root.id),
         path,
-        line: typeof line === "number" && line > 0 ? line : null,
+        line: Predicate.isNumber(line) && line > 0 ? line : null,
         side,
         isResolved: root.resolution !== null && root.resolution !== undefined,
         isOutdated: inline?.outdated === true,
         comments: [],
       });
     }
+
     const bucket = replies.get(root.id);
+
     if (bucket === undefined) replies.set(root.id, [comment]);
     else bucket.push(comment);
   }
@@ -407,23 +439,30 @@ export function buildReviewThreads(
         createdAt: toIsoUtc(comment.created_on),
         url: trimmed(comment.links?.html?.href),
       }));
+
     return entries.length === 0 ? [] : [{ ...thread, comments: entries }];
   });
 }
 
 export function decodeCommentsJson(raw: string): Result.Result<BitbucketComments, DecodeFailure> {
   const decoded = decodePage(raw);
+
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
+
   const comments: PullRequestComment[] = [];
   const kept: Array<BitbucketRawComment> = [];
+
   for (const entry of decoded.success.values) {
     const decodedComment = decodeCommentEntry(entry);
+
     if (Exit.isFailure(decodedComment)) continue;
     const comment = decodedComment.value;
+
     if (comment.deleted === true || comment.pending === true) continue;
     const body = comment.content?.raw ?? "";
+
     if (body.trim().length === 0) continue;
     kept.push(comment);
     const path = trimmed(comment.inline?.path);
@@ -438,6 +477,7 @@ export function decodeCommentsJson(raw: string): Result.Result<BitbucketComments
       reviewState: null,
     });
   }
+
   return Result.succeed({ comments, entries: kept, next: trimmed(decoded.success.next) });
 }
 
@@ -445,15 +485,20 @@ export function decodeCommitsJson(
   raw: string,
 ): Result.Result<BitbucketPage<PullRequestCommit>, DecodeFailure> {
   const decoded = decodePage(raw);
+
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
+
   const commits: PullRequestCommit[] = [];
+
   for (const entry of decoded.success.values) {
     const decodedCommit = decodeCommitEntry(entry);
+
     if (Exit.isFailure(decodedCommit)) continue;
     const commit = decodedCommit.value;
     const committedDate = trimmed(commit.date);
+
     if (committedDate === null) continue;
     const linkedAuthor = toActor(commit.author?.user);
     const rawAuthor = trimmed(commit.author?.raw);
@@ -469,6 +514,7 @@ export function decodeCommitsJson(
             : [{ login: rawAuthor, name: rawAuthor, avatarUrl: null }],
     });
   }
+
   // Bitbucket lists a pull request's commits newest first; the timeline reads oldest first.
   return Result.succeed({ items: commits.toReversed(), next: trimmed(decoded.success.next) });
 }
@@ -477,19 +523,24 @@ export function decodeStatusesJson(
   raw: string,
 ): Result.Result<BitbucketPage<PullRequestCheck>, DecodeFailure> {
   const decoded = decodePage(raw);
+
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
+
   const checks: Array<{
     readonly check: PullRequestCheck;
     readonly workflowName: string | null;
     readonly at: string | null;
   }> = [];
+
   for (const entry of decoded.success.values) {
     const decodedStatus = decodeStatusEntry(entry);
+
     if (Exit.isFailure(decodedStatus)) continue;
     const status = decodedStatus.value;
     const name = trimmed(status.name) ?? trimmed(status.key);
+
     if (name === null) continue;
     // Reruns reuse keys; later entries win. Keys distinguish same-named pipelines.
     checks.push({
@@ -503,6 +554,7 @@ export function decodeStatusesJson(
       at: null,
     });
   }
+
   return Result.succeed({ items: dedupeChecks(checks), next: trimmed(decoded.success.next) });
 }
 
@@ -520,19 +572,24 @@ export function decodeDiffstatJson(
   raw: string,
 ): Result.Result<BitbucketDiffStatPage, DecodeFailure> {
   const decoded = decodePage(raw);
+
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
+
   let additions = 0;
   let deletions = 0;
   let changedFiles = 0;
+
   for (const entry of decoded.success.values) {
     const decodedStat = decodeDiffstatEntry(entry);
+
     if (Exit.isFailure(decodedStat)) continue;
     additions += decodedStat.value.lines_added ?? 0;
     deletions += decodedStat.value.lines_removed ?? 0;
     changedFiles += 1;
   }
+
   return Result.succeed({
     additions,
     deletions,
@@ -545,6 +602,7 @@ export function decodeConflictsJson(
   raw: string,
 ): Result.Result<PullRequestMergeability, DecodeFailure> {
   const decoded = decodeConflicts(raw);
+
   return Result.isSuccess(decoded)
     ? Result.succeed(decoded.success.values.length === 0 ? "mergeable" : "conflicting")
     : Result.fail(decoded.failure);

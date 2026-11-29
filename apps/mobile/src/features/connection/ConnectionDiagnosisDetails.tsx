@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts";
 import Constants from "expo-constants";
+import * as Match from "effect/Match";
 import { AsyncResult } from "effect/reactivity";
 import { View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -29,15 +30,20 @@ export function useConnectionDiagnosis(
   presentation: EnvironmentPresentation | null,
 ) {
   const messages = useMessages();
+
   const state = AsyncResult.getOrElse(
     useAtomValue(environmentCatalog.stateAtom(environmentId)),
     () => AVAILABLE_CONNECTION_STATE,
   );
+
   if (presentation === null || !presentation.entry.enabled) return { diagnosis: null, state };
   const phase = presentation.connection.phase;
+
   if (phase === "connected" || phase === "unsupported") return { diagnosis: null, state };
+
   const relayOnly =
     connectionRoutes(presentation.entry).length === 1 && hasRelayRoute(presentation.entry);
+
   const diagnosis = presentConnectionDiagnosis(
     {
       hostLabel: presentation.entry.target.label,
@@ -48,6 +54,7 @@ export function useConnectionDiagnosis(
     },
     messages,
   );
+
   return { diagnosis, state };
 }
 
@@ -58,6 +65,7 @@ export function ConnectionDiagnosisDetails(props: {
   const gt = useGT();
   const { diagnosis } = props;
   const { moreInfoUrl } = diagnosis;
+
   return (
     <View className="gap-3">
       <View className="gap-0.5">
@@ -69,11 +77,15 @@ export function ConnectionDiagnosisDetails(props: {
               hop.result === "failed" ? "text-danger-foreground" : "text-foreground-muted",
             )}
           >
-            {hop.result === "failed"
-              ? gt("{mark}  {hop} · Failed", { mark: HOP_MARK[hop.result], hop: hop.label })
-              : hop.result === "unchecked"
-                ? gt("{mark}  {hop} · Not checked", { mark: HOP_MARK[hop.result], hop: hop.label })
-                : `${HOP_MARK[hop.result]}  ${hop.label}`}
+            {Match.value(hop.result).pipe(
+              Match.when("failed", (result) =>
+                gt("{mark}  {hop} · Failed", { mark: HOP_MARK[result], hop: hop.label }),
+              ),
+              Match.when("unchecked", (result) =>
+                gt("{mark}  {hop} · Not checked", { mark: HOP_MARK[result], hop: hop.label }),
+              ),
+              Match.orElse((result) => `${HOP_MARK[result]}  ${hop.label}`),
+            )}
           </Text>
         ))}
       </View>

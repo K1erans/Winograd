@@ -7,17 +7,21 @@ import { SshPasswordPromptDialog, startSshPasswordPromptQueue } from "./SshPassw
 function stubPromptBridge() {
   const listeners: Array<(request: DesktopSshPasswordPromptRequest) => void> = [];
   const settledListeners: Array<(requestId: string) => void> = [];
+
   const bridge = stubGlobal("desktopBridge", {
     onSshPasswordPrompt: (listener: (request: DesktopSshPasswordPromptRequest) => void) => {
       listeners.push(listener);
+
       return () => listeners.splice(listeners.indexOf(listener), 1);
     },
     onSshPasswordPromptSettled: (listener: (requestId: string) => void) => {
       settledListeners.push(listener);
+
       return () => settledListeners.splice(settledListeners.indexOf(listener), 1);
     },
     resolveSshPasswordPrompt: async () => undefined,
   });
+
   return {
     prompt: (requestId: string, destination: string) => {
       for (const listener of listeners) {

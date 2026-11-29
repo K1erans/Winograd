@@ -18,10 +18,13 @@ export function useActiveThreadRef(
   const environmentId = thread?.environmentId ?? null;
   const threadId = thread?.id ?? null;
   const [ref, setRef] = useState(() => toThreadRef(environmentId, threadId));
+
   if ((ref?.environmentId ?? null) !== environmentId || (ref?.threadId ?? null) !== threadId) {
     const next = toThreadRef(environmentId, threadId);
     setRef(next);
+
     return next;
   }
+
   return ref;
 }

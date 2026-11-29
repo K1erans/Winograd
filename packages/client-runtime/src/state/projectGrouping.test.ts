@@ -18,6 +18,7 @@ const environmentId = EnvironmentId.make("environment");
 
 describe("load balancing shared project machines", () => {
   const now = 100_000;
+
   const resources = {
     sampledAt: now,
     cpuUtilization: 0.2,
@@ -32,6 +33,7 @@ describe("load balancing shared project machines", () => {
       { environmentId: "idle", resources, weight: 1 },
       { environmentId: "preferred", resources: { ...resources, cpuCount: 4 }, weight: 3 },
     ];
+
     expect(chooseLoadBalancedEnvironment(candidates, now)).toBe("preferred");
     expect(chooseLoadBalancedEnvironment(candidates.slice(0, 2), now)).toBe("idle");
   });
@@ -75,10 +77,12 @@ describe("load balancing shared project machines", () => {
       receivedAt: now,
       weight: 1,
     };
+
     expect(chooseLoadBalancedEnvironment([candidate], now)).toBe("different-clock");
     expect(chooseLoadBalancedEnvironment([candidate], now + 15_001)).toBeNull();
   });
 });
+
 const repositoryIdentity = {
   canonicalKey: "github.com/t3tools/t3code",
   locator: {
@@ -136,6 +140,7 @@ describe("buildProjectGroups", () => {
           repositoryIdentity: null,
         }),
       ];
+
       const groups = buildProjectGroups({ projects, settings: settings(mode) });
       expect(groups.map((group) => group.key)).toEqual(projects.map(derivePhysicalProjectKey));
       expect(groups.map((group) => group.memberProjectRefs)).toEqual(
@@ -155,24 +160,29 @@ describe("buildProjectGroups", () => {
       const local = makeProject("scratch-local", "/local/repo/scratch", {
         repositoryIdentity: { ...repositoryIdentity, rootPath: "/local/repo" },
       });
+
       const remote = makeProject("scratch-remote", "/remote/scratch", {
         environmentId: EnvironmentId.make("remote"),
         repositoryIdentity: null,
         isScratch: true,
       });
+
       const groupingSettings = settings(mode);
       const selectedBeforeConfig = deriveLogicalProjectKeyFromSettings(local, groupingSettings);
       const loaded = [{ ...local, isScratch: true as const }, remote];
+
       const migrated = resolveScratchProjectScopeKey(
         selectedBeforeConfig,
         loaded,
         groupingSettings,
       );
+
       const scratchKey = buildProjectGroups({
         projects: loaded,
         settings: groupingSettings,
         groupScratchProjects: true,
       })[0]!.key;
+
       expect(migrated).toBe(scratchKey);
       expect(resolveScratchProjectScopeKey(migrated, [remote], groupingSettings)).toBe(scratchKey);
       expect(
@@ -196,6 +206,7 @@ describe("buildProjectGroups", () => {
     "coalesces scratch homes in %s mode without merging ordinary same-title projects",
     (mode) => {
       const remoteEnvironmentId = EnvironmentId.make("remote");
+
       const projects = [
         makeProject("scratch-local", "/local/scratch", {
           title: "No project",
@@ -220,12 +231,14 @@ describe("buildProjectGroups", () => {
           repositoryIdentity: { ...repositoryIdentity, canonicalKey: "\0no-project" },
         }),
       ];
+
       const groups = buildProjectGroups({
         projects,
         groupScratchProjects: true,
         settings: settings(mode, { [derivePhysicalProjectKey(projects[0]!)]: "separate" }),
         preferredEnvironmentId: remoteEnvironmentId,
       });
+
       expect(groups).toHaveLength(3);
       const scratch = groups.find((group) => group.representative.isScratch)!;
       expect(scratch.label).toBe("No project");
@@ -270,19 +283,25 @@ describe("buildProjectGroups", () => {
     const remoteEnvironmentId = EnvironmentId.make("remote");
     const local = { ...repositoryIdentity, rootPath: "/work/workspace" };
     const remote = { ...repositoryIdentity, rootPath: "/srv/workspace" };
+
     const archivedTool = makeProject("old-tool", "/work/workspace/_archive/old-tool", {
       repositoryIdentity: local,
     });
+
     const app = makeProject("app-a", "/work/workspace/app-a", { repositoryIdentity: local });
+
     const remoteApp = makeProject("remote-app", "/srv/workspace/app-a", {
       environmentId: remoteEnvironmentId,
       repositoryIdentity: remote,
     });
+
     const remoteRoot = makeProject("remote-root", "/srv/workspace", {
       environmentId: remoteEnvironmentId,
       repositoryIdentity: remote,
     });
+
     const root = makeProject("workspace", "/work/workspace", { repositoryIdentity: local });
+
     const representativeOf = (
       projects: ReadonlyArray<EnvironmentProject>,
       preferredEnvironmentId: EnvironmentId | null = null,
@@ -324,9 +343,11 @@ describe("buildProjectGroups", () => {
         },
       },
     });
+
     const forkWorktree = makeProject("fork-2", "/work/t3code-fork-2", {
       repositoryIdentity: fork.repositoryIdentity,
     });
+
     const projects = [makeProject("t3code", "/work/t3code"), fork, forkWorktree];
 
     const groups = buildProjectGroups({ projects, settings: settings("repository") });
@@ -344,10 +365,12 @@ describe("buildProjectGroups", () => {
       makeProject("t3code", "/work/t3code", { title: "t3code" }),
       makeProject("t3code-2", "/work/t3code-2", { title: "t3code" }),
     ];
+
     const renamed = folderTitles.map((project) => ({ ...project, hasCustomTitle: true }));
 
     const label = (projects: ReadonlyArray<EnvironmentProject>) =>
       buildProjectGroups({ projects, settings: settings("repository") })[0]?.label;
+
     expect(label(folderTitles)).toBe("Winograd");
     expect(label(renamed)).toBe("t3code");
   });
@@ -359,10 +382,13 @@ describe("buildProjectGroups", () => {
         repositoryIdentity: { ...repositoryIdentity, rootPath: root },
         ...overrides,
       });
+
     const renamed = checkout("renamed", "/work/t3code", { title: "T3", hasCustomTitle: true });
+
     const joined = checkout("joined", "/remote/t3code", {
       environmentId: EnvironmentId.make("remote"),
     });
+
     const renamedSubfolder = makeProject("web", "/remote/t3code/apps/web", {
       title: "Web",
       hasCustomTitle: true,
@@ -371,6 +397,7 @@ describe("buildProjectGroups", () => {
 
     const label = (projects: ReadonlyArray<EnvironmentProject>) =>
       buildProjectGroups({ projects, settings: settings("repository") })[0]?.label;
+
     expect(label([renamed, joined])).toBe("T3");
     expect(label([joined, renamedSubfolder])).toBe("Winograd");
     // An older server may not send the repository root; like grouping, read that as the root.
@@ -380,10 +407,12 @@ describe("buildProjectGroups", () => {
       title: "web",
       repositoryIdentity: { ...repositoryIdentity, rootPath: "/work/t3code" },
     });
+
     const folderGroupLabel = buildProjectGroups({
       projects: [renamedSubfolder, joinedSubfolder],
       settings: settings("repository_path"),
     })[0]?.label;
+
     expect(folderGroupLabel).toBe("Web");
   });
 
@@ -392,6 +421,7 @@ describe("buildProjectGroups", () => {
     // lowercased: no shared title or display name, but one repository.
     const subfolder = makeProject("design-study", "/work/NewCo/reference/design-study");
     const root = makeProject("NewCo", "/work/NewCo");
+
     const lowercasedClone = makeProject("NewCo", "/remote/NewCo", {
       environmentId: EnvironmentId.make("remote"),
       repositoryIdentity: { ...repositoryIdentity, name: "T3CODE", displayName: "t3 code" },
@@ -402,11 +432,13 @@ describe("buildProjectGroups", () => {
       settings: settings("repository"),
       preferredEnvironmentId: environmentId,
     });
+
     expect(groups).toHaveLength(1);
     expect(groups[0]?.label).toBe("Winograd");
 
     // A subfolder group in repository_path mode keeps its own title.
     const localIdentity = { ...repositoryIdentity, rootPath: "/work/t3code" };
+
     const pathGroups = buildProjectGroups({
       projects: [
         makeProject("design", "/work/t3code/design", {
@@ -428,6 +460,7 @@ describe("buildProjectGroups", () => {
       settings: settings("repository_path"),
       preferredEnvironmentId: environmentId,
     });
+
     expect(pathGroups.map((group) => group.label)).toEqual(["Design docs", "t3code"]);
   });
 
@@ -436,6 +469,7 @@ describe("buildProjectGroups", () => {
     ["D:\\", ["D:/", "D:/app", "D:/tools"]],
   ] as const)("keeps folder groups apart in a repository checked out at %s", (rootPath, paths) => {
     const identity = { ...repositoryIdentity, rootPath };
+
     const groups = buildProjectGroups({
       projects: paths.map((path, index) =>
         makeProject(`project-${index}`, path, { repositoryIdentity: identity }),
@@ -449,6 +483,7 @@ describe("buildProjectGroups", () => {
 
   it("keeps a POSIX folder name ending in a backslash as part of the repository root", () => {
     const identity = { ...repositoryIdentity, rootPath: "/work/repo\\" };
+
     const groups = buildProjectGroups({
       projects: [
         makeProject("app", "/work/repo\\/app", { repositoryIdentity: identity }),
@@ -465,6 +500,7 @@ describe("buildProjectGroups", () => {
     const first = makeProject("t3code", "/work/t3code");
     const second = makeProject("t3code-2", "/work/t3code-2");
     const third = makeProject("t3code-3", "/work/t3code-3");
+
     const groups = buildProjectGroups({
       projects: [first, second, third],
       settings: settings("repository", {
@@ -485,6 +521,7 @@ describe("buildProjectGroups", () => {
       repositoryIdentity: null,
       updatedAt: "2026-07-01T00:00:00.000Z",
     });
+
     const fresh = makeProject("fresh", "/work/t3code/", {
       updatedAt: "2026-07-02T00:00:00.000Z",
     });
@@ -493,6 +530,7 @@ describe("buildProjectGroups", () => {
       projects: [stale, fresh],
       settings: settings("repository"),
     });
+
     expect(groups).toHaveLength(1);
     expect(groups[0]?.members).toHaveLength(1);
     expect(groups[0]?.representative.id).toBe("fresh");
@@ -506,19 +544,23 @@ describe("buildProjectGroups", () => {
       name: "old-repository",
       displayName: "Old Repository",
     };
+
     const stale = makeProject("stale", "/work/t3code", {
       repositoryIdentity: staleIdentity,
       updatedAt: "2026-07-01T00:00:00.000Z",
     });
+
     const fresh = makeProject("fresh", "/work/t3code/", {
       updatedAt: "2026-07-02T00:00:00.000Z",
     });
+
     const sibling = makeProject("sibling", "/work/t3code-2");
 
     const groups = buildProjectGroups({
       projects: [stale, fresh, sibling],
       settings: settings("repository"),
     });
+
     expect(groups).toHaveLength(1);
     expect(groups[0]?.members.map((member) => member.project.id)).toEqual(["fresh", "sibling"]);
   });
@@ -530,23 +572,28 @@ describe("buildProjectGroups", () => {
       name: "old-repository",
       displayName: "Old Repository",
     };
+
     const staleIdentified = makeProject("stale-identified", "/work/t3code", {
       repositoryIdentity: staleIdentity,
       updatedAt: "2026-07-01T00:00:00.000Z",
     });
+
     const freshIdentified = makeProject("fresh-identified", "/work/t3code/", {
       updatedAt: "2026-07-02T00:00:00.000Z",
     });
+
     const winner = makeProject("winner", "/work/t3code", {
       repositoryIdentity: null,
       updatedAt: "2026-07-03T00:00:00.000Z",
     });
+
     const sibling = makeProject("sibling", "/work/t3code-2");
 
     const groups = buildProjectGroups({
       projects: [staleIdentified, freshIdentified, winner, sibling],
       settings: settings("repository"),
     });
+
     expect(groups).toHaveLength(1);
     expect(groups[0]?.members.map((member) => member.project.id)).toEqual(["winner", "sibling"]);
   });
@@ -555,6 +602,7 @@ describe("buildProjectGroups", () => {
 describe("project pins and archives", () => {
   const at = "2026-07-02T00:00:00.000Z";
   const remote = EnvironmentId.make("remote");
+
   const group = (...projects: EnvironmentProject[]) =>
     buildProjectGroups({ projects, settings: settings("repository") })[0]!;
 
@@ -573,16 +621,19 @@ describe("project pins and archives", () => {
       { key: "c", pinned: true, archived: false },
       { key: "d", pinned: false, archived: true },
     ]);
+
     expect(pickable.map((entry) => entry.key)).toEqual(["c", "a"]);
   });
 });
 
 describe("sortProjectsByGroupOrder", () => {
   const remote = EnvironmentId.make("remote");
+
   const ref = (projectId: string, env = environmentId) => ({
     environmentId: env,
     projectId: ProjectId.make(projectId),
   });
+
   const project = (id: string, env: string = environmentId) => ({ id, environmentId: env });
 
   it("tells the same project id on two environments apart", () => {
@@ -593,6 +644,7 @@ describe("sortProjectsByGroupOrder", () => {
         { memberProjectRefs: [ref("shared")], pinned: false, archived: false },
       ],
     );
+
     expect(sorted.map((entry) => entry.environmentId)).toEqual([remote, environmentId]);
   });
 
@@ -605,6 +657,7 @@ describe("sortProjectsByGroupOrder", () => {
         { memberProjectRefs: [ref("pinned")], pinned: true, archived: false },
       ],
     );
+
     expect(sorted.map((entry) => entry.id)).toEqual(["pinned", "recent", "archived", "unlisted"]);
   });
 });

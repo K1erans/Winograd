@@ -22,9 +22,16 @@ export function toggleSelection<T>(
 ): SelectionDraft<T> {
   const next = new Map(draft);
   const selected = !isSelected(draft, key, hostSelected);
+
   if (selected === hostSelected) next.delete(key);
   else next.set(key, { item, selected });
+
   return next;
+}
+
+interface SelectionChanges<T> {
+  readonly add: ReadonlyArray<T>;
+  readonly remove: ReadonlyArray<T>;
 }
 
 /**
@@ -34,21 +41,25 @@ export function toggleSelection<T>(
 export function selectionChanges<T>(
   draft: SelectionDraft<T>,
   hostSelected: (key: string, item: T) => boolean,
-): { readonly add: ReadonlyArray<T>; readonly remove: ReadonlyArray<T> } {
+): SelectionChanges<T> {
   const add: T[] = [];
   const remove: T[] = [];
+
   for (const [key, { item, selected }] of draft) {
     if (selected === hostSelected(key, item)) continue;
     (selected ? add : remove).push(item);
   }
+
   return { add, remove };
 }
 
 /** Splits a change into writes the contract accepts. */
 export function changeBatches<T>(items: ReadonlyArray<T>): ReadonlyArray<ReadonlyArray<T>> {
   const batches: Array<ReadonlyArray<T>> = [];
+
   for (let start = 0; start < items.length; start += PULL_REQUEST_CHANGE_BATCH_LIMIT) {
     batches.push(items.slice(start, start + PULL_REQUEST_CHANGE_BATCH_LIMIT));
   }
+
   return batches;
 }

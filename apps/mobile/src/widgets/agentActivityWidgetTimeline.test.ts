@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
 
 import {
@@ -14,8 +14,8 @@ type Row = RelayAgentActivityAggregateState["activities"][number];
 
 function row(phase: Row["phase"], status: string): Row {
   return {
-    environmentId: "env-1" as EnvironmentId,
-    threadId: `thread-${phase}` as ThreadId,
+    environmentId: EnvironmentId.make("env-1"),
+    threadId: ThreadId.make(`thread-${phase}`),
     projectTitle: "t3code",
     threadTitle: `Thread ${phase}`,
     modelTitle: "GPT-5.5",

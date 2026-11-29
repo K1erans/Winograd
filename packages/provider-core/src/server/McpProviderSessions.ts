@@ -4,6 +4,7 @@ import type { ProviderApprovalPushHooks, ProviderInstanceId, ThreadId } from "@t
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import type { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -16,8 +17,10 @@ import { randomUuidV4 } from "./randomUuid.ts";
 // Other providers may never consume these references.
 const MAX_KEPT_HTML_RENDERS = 64;
 const MAX_KEPT_TOOL_RESULTS = 64;
+
 // Screenshots make kept results large; a thread keeps at most this much until its turn ends.
 const MAX_KEPT_TOOL_RESULT_BYTES = 32 * 1024 * 1024;
+
 // A request whose call never comes back for its answer stays until the session ends.
 const MAX_KEPT_APPROVAL_REQUESTS = 8;
 
@@ -35,11 +38,13 @@ interface KeptHtmlRender {
   readonly reference: HtmlRenderReference;
 }
 
+type KeptToolResultOutput = NonNullable<ReturnType<typeof compactT3McpToolOutput>>;
+
 interface KeptToolResult {
   readonly toolName: string;
   readonly inputHash: string;
   readonly outputJson: string;
-  readonly output: Record<string, unknown>;
+  readonly output: KeptToolResultOutput;
 }
 
 /** What one of T3's own MCP tools is asking the person behind a thread to approve. */
@@ -64,8 +69,9 @@ interface ToolResultState {
 
 const hashText = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 
-export const hashToolInput = (input: unknown): string => {
+export const hashToolInput = <Input>(input: Input): string => {
   const normalized = Predicate.isObject(input) && !Array.isArray(input) ? input : {};
+
   return hashText(stableStringify(normalized));
 };
 
@@ -93,11 +99,11 @@ export class McpProviderSessions extends Context.Service<
       reported?: HtmlRenderReference,
     ) => Effect.Effect<HtmlRenderReference | undefined>;
     readonly toolResultEpoch: (threadId: ThreadId) => Effect.Effect<number>;
-    readonly recordToolResult: (
+    readonly recordToolResult: <Input>(
       threadId: ThreadId,
       toolName: string,
-      input: unknown,
-      output: Record<string, unknown>,
+      input: Input,
+      output: KeptToolResultOutput,
       options?: {
         readonly providerSessionId?: string | undefined;
         readonly epoch?: number | undefined;
@@ -105,12 +111,12 @@ export class McpProviderSessions extends Context.Service<
     ) => Effect.Effect<void>;
     // A reported output consumes only an exact (tool, input, output) match; input-only recovery
     // consumes a match only when all matching candidates carry the same output.
-    readonly takeToolResult: (
+    readonly takeToolResult: <Input>(
       threadId: ThreadId,
       toolName: string,
-      input: unknown,
-      reported?: Record<string, unknown>,
-    ) => Effect.Effect<Record<string, unknown> | undefined>;
+      input: Input,
+      reported?: KeptToolResultOutput,
+    ) => Effect.Effect<KeptToolResultOutput | undefined>;
     readonly clearToolResults: (threadId: ThreadId) => Effect.Effect<void>;
     // The provider's client hands an adapter a server name and the message. This is how the
     // adapter learns a request is T3's own, and what it names, from T3 itself: kept from when
@@ -163,28 +169,36 @@ interface PageInput {
 
 const matchingPageIndex = (kept: ReadonlyArray<KeptHtmlRender>, input: PageInput): number => {
   const height =
-    typeof input.height === "string" && input.height.trim() !== ""
+    Predicate.isString(input.height) && input.height.trim() !== ""
       ? Number(input.height)
       : input.height;
+
   const sameFrame = (page: KeptHtmlRender) => page.title === input.title && page.height === height;
   const path = input.path;
+
   // The handler refuses a call with both sources, so it published nothing to recover. Its decoder
   // reads null as an omitted source.
   if (path !== undefined && path !== null && input.html !== undefined && input.html !== null) {
     return -1;
   }
-  if (typeof path === "string" && path.length > 0) {
+
+  if (Predicate.isString(path) && path.length > 0) {
     // An edited file is published again under the same path; completions arrive in publish order.
     return kept.findIndex((page) => page.path === path && sameFrame(page));
   }
+
   const html = input.html;
-  if (typeof html !== "string" || html.length === 0) {
+
+  if (!Predicate.isString(html) || html.length === 0) {
     return -1;
   }
+
   const htmlHash = hashText(html);
+
   const tail = html.startsWith(BOUNDED_TEXT_MARKER)
     ? html.slice(BOUNDED_TEXT_MARKER.length)
     : undefined;
+
   const matches = kept.flatMap((page, index) =>
     page.path === undefined &&
     sameFrame(page) &&
@@ -196,22 +210,26 @@ const matchingPageIndex = (kept: ReadonlyArray<KeptHtmlRender>, input: PageInput
       ? [index]
       : [],
   );
+
   // Identical pages are interchangeable, so repeats are taken in publish order.
   if (matches.length > 1 && matches.every((index) => kept[index]!.htmlHash === htmlHash)) {
     return matches[0]!;
   }
+
   return matches.length === 1 ? matches[0]! : -1;
 };
 
-const matchingToolResultIndex = (
+const matchingToolResultIndex = <Input>(
   kept: ReadonlyArray<KeptToolResult>,
   toolName: string,
-  input: unknown,
-  reported?: Record<string, unknown>,
+  input: Input,
+  reported?: KeptToolResultOutput,
 ): number => {
   const inputHash = hashToolInput(input);
+
   if (reported !== undefined) {
     const reportedJson = stableStringify(reported);
+
     return kept.findIndex(
       (entry) =>
         entry.toolName === toolName &&
@@ -219,14 +237,18 @@ const matchingToolResultIndex = (
         entry.outputJson === reportedJson,
     );
   }
+
   const matches = kept.flatMap((entry, index) =>
     entry.toolName === toolName && entry.inputHash === inputHash ? [index] : [],
   );
+
   if (matches.length === 0) return -1;
+
   if (matches.length === 1) return matches[0]!;
   // Identical outputs (e.g. repeated send_to_user calls) are interchangeable; differing outputs
   // (e.g. parallel identical-input delegate_task calls) stay unclaimed to avoid misattribution.
   const firstOutput = kept[matches[0]!]!.outputJson;
+
   return matches.every((index) => kept[index]!.outputJson === firstOutput) ? matches[0]! : -1;
 };
 
@@ -237,14 +259,18 @@ const matchingToolResultIndex = (
 const withinByteLimit = (kept: ReadonlyArray<KeptToolResult>): ReadonlyArray<KeptToolResult> => {
   let rest = kept;
   let bytes = rest.reduce((total, entry) => total + entry.outputJson.length, 0);
+
   while (bytes > MAX_KEPT_TOOL_RESULT_BYTES && rest.length > 0) {
     const oldest = rest[0]!;
+
     const dropped = rest.filter(
       (entry) => entry.toolName === oldest.toolName && entry.inputHash === oldest.inputHash,
     );
+
     rest = rest.filter((entry) => !dropped.includes(entry));
     bytes -= dropped.reduce((total, entry) => total + entry.outputJson.length, 0);
   }
+
   return rest;
 };
 
@@ -253,42 +279,53 @@ const clearThreadToolResults = (state: ToolResultState, threadId: ThreadId): Too
   entries.delete(threadId);
   const epochs = new Map(state.epochs);
   epochs.set(threadId, (state.epochs.get(threadId) ?? 0) + 1);
+
   return { entries, epochs };
 };
 
 const make = Effect.gen(function* () {
   const sessions = yield* Ref.make(new Map<ThreadId, McpProviderSessionConfig>());
   const htmlRenders = yield* Ref.make(new Map<ThreadId, ReadonlyArray<KeptHtmlRender>>());
+
   const toolResultState = yield* Ref.make<ToolResultState>({
     entries: new Map(),
     epochs: new Map(),
   });
+
   const approvalRequests = yield* Ref.make(new Map<ThreadId, ReadonlyArray<KeptApprovalRequest>>());
   const approvalRequestsShownBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
   const toolResultImagesRecoveredBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
+
   const withoutThread = <A>(kept: ReadonlyMap<ThreadId, A>, threadId: ThreadId) => {
     const next = new Map(kept);
     next.delete(threadId);
+
     return next;
   };
+
   const takeApprovalRequest = (threadId: ThreadId, id: string) =>
     Ref.modify(approvalRequests, (current) => {
       const kept = current.get(threadId);
       const taken = kept?.find((candidate) => candidate.id === id);
+
       if (kept === undefined || taken === undefined) return [undefined, current];
       const rest = kept.filter((candidate) => candidate !== taken);
+
       return [
         taken,
         rest.length === 0 ? withoutThread(current, threadId) : new Map(current).set(threadId, rest),
       ];
     });
+
   return McpProviderSessions.of({
     set: Effect.fn("McpProviderSessions.set")(function* (config) {
       const current = yield* Ref.get(sessions);
+
       if (current.get(config.threadId)?.providerSessionId !== config.providerSessionId) {
         yield* Ref.update(htmlRenders, (kept) => {
           const next = new Map(kept);
           next.delete(config.threadId);
+
           return next;
         });
         yield* Ref.update(toolResultState, (state) =>
@@ -296,6 +333,7 @@ const make = Effect.gen(function* () {
         );
         yield* Ref.update(approvalRequests, (kept) => withoutThread(kept, config.threadId));
       }
+
       yield* Ref.update(sessions, (current) => new Map(current).set(config.threadId, config));
     }),
     read: Effect.fn("McpProviderSessions.read")(function (threadId) {
@@ -305,12 +343,14 @@ const make = Effect.gen(function* () {
       return Ref.update(sessions, (current) => {
         const next = new Map(current);
         next.delete(threadId);
+
         return next;
       }).pipe(
         Effect.andThen(
           Ref.update(htmlRenders, (current) => {
             const next = new Map(current);
             next.delete(threadId);
+
             return next;
           }),
         ),
@@ -348,20 +388,25 @@ const make = Effect.gen(function* () {
       function (threadId, input, reported) {
         return Ref.modify(htmlRenders, (current) => {
           const kept = current.get(threadId) ?? [];
+
           const index =
             reported === undefined
               ? matchingPageIndex(kept, input)
               : kept.findIndex((page) => page.reference.attachmentId === reported.attachmentId);
+
           if (index === -1) {
             return [undefined, current];
           }
+
           const rest = kept.filter((_, keptIndex) => keptIndex !== index);
           const next = new Map(current);
+
           if (rest.length === 0) {
             next.delete(threadId);
           } else {
             next.set(threadId, rest);
           }
+
           return [kept[index]!.reference, next];
         });
       },
@@ -372,8 +417,10 @@ const make = Effect.gen(function* () {
     recordToolResult: Effect.fn("McpProviderSessions.recordToolResult")(
       function* (threadId, toolName, input, output, options) {
         const providerSessionId = options?.providerSessionId;
+
         if (providerSessionId !== undefined) {
           const activeSession = (yield* Ref.get(sessions)).get(threadId);
+
           // A handler finishing after session replacement must not populate the new session.
           if (
             activeSession !== undefined &&
@@ -382,19 +429,23 @@ const make = Effect.gen(function* () {
             return;
           }
         }
+
         const canonicalTool = resolveT3McpToolId(toolName) ?? toolName;
+
         const entry: KeptToolResult = {
           toolName: canonicalTool,
           inputHash: hashToolInput(input),
           outputJson: stableStringify(output),
           output,
         };
+
         const expectedEpoch = options?.epoch;
         yield* Ref.update(toolResultState, (state) => {
           // A handler finishing after its turn closed must not populate the next turn.
           if (expectedEpoch !== undefined && (state.epochs.get(threadId) ?? 0) !== expectedEpoch) {
             return state;
           }
+
           const entries = new Map(state.entries);
           entries.set(
             threadId,
@@ -402,6 +453,7 @@ const make = Effect.gen(function* () {
               [...(entries.get(threadId) ?? []), entry].slice(-MAX_KEPT_TOOL_RESULTS),
             ),
           );
+
           return { ...state, entries };
         });
       },
@@ -409,19 +461,24 @@ const make = Effect.gen(function* () {
     takeToolResult: Effect.fn("McpProviderSessions.takeToolResult")(
       function (threadId, toolName, input, reported) {
         const canonicalTool = resolveT3McpToolId(toolName) ?? toolName;
+
         return Ref.modify(toolResultState, (state) => {
           const kept = state.entries.get(threadId) ?? [];
           const index = matchingToolResultIndex(kept, canonicalTool, input, reported);
+
           if (index === -1) {
             return [undefined, state];
           }
+
           const rest = kept.filter((_, keptIndex) => keptIndex !== index);
           const entries = new Map(state.entries);
+
           if (rest.length === 0) {
             entries.delete(threadId);
           } else {
             entries.set(threadId, rest);
           }
+
           return [kept[index]!.output, { ...state, entries }];
         });
       },
@@ -489,10 +546,13 @@ const make = Effect.gen(function* () {
       function (threadId, message, approved) {
         return Ref.update(approvalRequests, (current) => {
           const kept = current.get(threadId);
+
           // A request's first answer stands.
           const waits = (request: KeptApprovalRequest) =>
             request.message === message && request.approved === undefined;
+
           if (kept === undefined || !kept.some(waits)) return current;
+
           return new Map(current).set(
             threadId,
             kept.map((request) => (waits(request) ? { ...request, approved } : request)),

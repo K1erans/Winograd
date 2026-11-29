@@ -2,14 +2,16 @@
 import * as NodeCrypto from "node:crypto";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
+import { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
@@ -23,6 +25,16 @@ import {
 } from "./agentActivityPayloads.ts";
 import * as ApnsProviderTokens from "./ApnsProviderTokens.ts";
 
+const LiveActivityPayloadSchema = Schema.Struct({
+  aps: Schema.Struct({
+    "content-state": Schema.Struct({
+      props: Schema.fromJsonString(RelayAgentActivityAggregateState),
+    }),
+  }),
+});
+
+const decodeLiveActivityPayload = Schema.decodeUnknownSync(LiveActivityPayloadSchema);
+
 const layerTest = ApnsClient.layer.pipe(
   Layer.provide(ApnsProviderTokens.layer),
   Layer.provide(
@@ -35,6 +47,7 @@ const layerTest = ApnsClient.layer.pipe(
 
 describe("ApnsClient", () => {
   const now = DateTime.makeUnsafe(0);
+
   const state: RelayAgentActivityAggregateState = {
     title: "T3 Code",
     subtitle: "Agent work in progress",
@@ -58,6 +71,7 @@ describe("ApnsClient", () => {
   it.effect("builds a high-priority alerting update payload when an alert is attached", () =>
     Effect.gen(function* () {
       const apns = yield* ApnsClient.ApnsClient;
+
       const request = apns.makeLiveActivityRequest({
         event: "update",
         token: "token",
@@ -84,6 +98,7 @@ describe("ApnsClient", () => {
   it.effect("builds an end payload with a dismissal date", () =>
     Effect.gen(function* () {
       const apns = yield* ApnsClient.ApnsClient;
+
       const request = apns.makeLiveActivityRequest({
         event: "end",
         token: "token",
@@ -107,6 +122,7 @@ describe("ApnsClient", () => {
         nowEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
         nowIso: DateTime.formatIso(now),
       });
+
       expect(contentless.payload).toMatchObject({
         aps: {
           event: "end",
@@ -119,6 +135,7 @@ describe("ApnsClient", () => {
   it.effect("puts remote routing metadata only in Expo's body field", () =>
     Effect.gen(function* () {
       const apns = yield* ApnsClient.ApnsClient;
+
       const request = apns.makePushNotificationRequest({
         token: "push-token",
         notification: {
@@ -154,6 +171,7 @@ describe("ApnsClient", () => {
       const apns = yield* ApnsClient.ApnsClient;
       const environmentId = "é".repeat(191);
       const threadId = "t".repeat(512);
+
       const notification = sanitizeApnsNotificationPayload({
         title: "😀".repeat(120),
         body: "界".repeat(120),
@@ -161,6 +179,7 @@ describe("ApnsClient", () => {
         threadId,
         deepLink: `/threads/${encodeURIComponent(environmentId)}/${threadId}`,
       });
+
       const request = apns.makePushNotificationRequest({ token: "push-token", notification });
 
       expect(notification.title).toBe(`${"😀".repeat(58)}...`);
@@ -181,6 +200,7 @@ describe("ApnsClient", () => {
   it.effect("shortens multibyte row titles so Live Activity updates fit within 4096 bytes", () =>
     Effect.gen(function* () {
       const apns = yield* ApnsClient.ApnsClient;
+
       const longState = sanitizeAgentActivityAggregateState({
         ...state,
         activeCount: 5,
@@ -191,6 +211,7 @@ describe("ApnsClient", () => {
           threadTitle: "界".repeat(200),
         })),
       });
+
       const request = apns.makeLiveActivityRequest({
         event: "update",
         token: "token",
@@ -203,8 +224,7 @@ describe("ApnsClient", () => {
       expect(
         new TextEncoder().encode(JSON.stringify(request.payload)).byteLength,
       ).toBeLessThanOrEqual(4096);
-      const payload = request.payload as { aps: { "content-state": { props: string } } };
-      const sent = JSON.parse(payload.aps["content-state"].props) as typeof longState;
+      const sent = decodeLiveActivityPayload(request.payload).aps["content-state"].props;
       expect(sent.activities.map((row) => row.threadId)).toEqual(["a", "b", "c", "d", "e"]);
       expect(sent.activities[0]?.threadTitle).toMatch(/^界+\.\.\.$/);
     }).pipe(Effect.provide(layerTest)),
@@ -214,6 +234,7 @@ describe("ApnsClient", () => {
     Effect.gen(function* () {
       const apns = yield* ApnsClient.ApnsClient;
       const ids = ["a", "b", "c", "d", "e"];
+
       const cappedState = sanitizeAgentActivityAggregateState({
         ...state,
         activeCount: 5,
@@ -225,6 +246,7 @@ describe("ApnsClient", () => {
           deepLink: `/${"d".repeat(511)}`,
         })),
       });
+
       const alert = {
         title: "界".repeat(120),
         body: `Working: ${"界".repeat(120)}`,
@@ -243,8 +265,7 @@ describe("ApnsClient", () => {
         expect(
           new TextEncoder().encode(JSON.stringify(request.payload)).byteLength,
         ).toBeLessThanOrEqual(4096);
-        const payload = request.payload as { aps: { "content-state": { props: string } } };
-        const sent = JSON.parse(payload.aps["content-state"].props) as typeof cappedState;
+        const sent = decodeLiveActivityPayload(request.payload).aps["content-state"].props;
         expect(sent.activities.length).toBeGreaterThan(0);
         expect(sent.activities.map((row) => row.threadId)).toEqual(
           ids.slice(0, sent.activities.length),
@@ -255,11 +276,13 @@ describe("ApnsClient", () => {
 
   it.effect("reuses the signed provider JWT across pushes within the reuse window", () => {
     ApnsProviderTokens.__resetApnsProviderTokenCacheForTest();
+
     const { privateKey } = NodeCrypto.generateKeyPairSync("ec", {
       namedCurve: "prime256v1",
       privateKeyEncoding: { type: "pkcs8", format: "pem" },
       publicKeyEncoding: { type: "spki", format: "pem" },
     });
+
     const credentials = {
       teamId: "team-jwt-cache",
       keyId: "key-jwt-cache",
@@ -267,9 +290,12 @@ describe("ApnsClient", () => {
       bundleId: "com.t3tools.test",
       environment: "sandbox",
     } satisfies ApnsCredentials;
+
     const authorizations: Array<string> = [];
+
     const capturingHttpClient = HttpClient.make((request) => {
       authorizations.push(request.headers.authorization ?? "");
+
       return Effect.succeed(
         HttpClientResponse.fromWeb(
           request,
@@ -277,6 +303,7 @@ describe("ApnsClient", () => {
         ),
       );
     });
+
     const layer = ApnsClient.layer.pipe(
       Layer.provide(ApnsProviderTokens.layer),
       Layer.provide(Layer.succeed(HttpClient.HttpClient, capturingHttpClient)),
@@ -284,6 +311,7 @@ describe("ApnsClient", () => {
 
     return Effect.gen(function* () {
       const apns = yield* ApnsClient.ApnsClient;
+
       const request = apns.makePushNotificationRequest({
         token: "push-token",
         notification: {
@@ -294,6 +322,7 @@ describe("ApnsClient", () => {
           deepLink: "/threads/env/thread",
         },
       });
+
       const send = (issuedAtUnixSeconds: number) =>
         apns.sendPushNotificationRequest({ credentials, request, issuedAtUnixSeconds });
 
@@ -311,11 +340,13 @@ describe("ApnsClient", () => {
 
   it.effect("keeps device tokens out of spans, for delivered and failed requests", () => {
     ApnsProviderTokens.__resetApnsProviderTokenCacheForTest();
+
     const { privateKey } = NodeCrypto.generateKeyPairSync("ec", {
       namedCurve: "prime256v1",
       privateKeyEncoding: { type: "pkcs8", format: "pem" },
       publicKeyEncoding: { type: "spki", format: "pem" },
     });
+
     const credentials = {
       teamId: "team-spans",
       keyId: "key-spans",
@@ -323,18 +354,24 @@ describe("ApnsClient", () => {
       bundleId: "com.t3tools.test",
       environment: "sandbox",
     } satisfies ApnsCredentials;
+
     const spans: Array<Tracer.NativeSpan> = [];
+
     const tracer = Tracer.make({
       span: (options) => {
         const span = new Tracer.NativeSpan(options);
         spans.push(span);
+
         return span;
       },
     });
+
     const urls: Array<string> = [];
     let reachable = true;
+
     const httpClient = HttpClient.make((request) => {
       urls.push(request.url);
+
       return reachable
         ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 200 })))
         : Effect.fail(
@@ -343,6 +380,7 @@ describe("ApnsClient", () => {
             }),
           );
     });
+
     const layer = ApnsClient.layer.pipe(
       Layer.provide(ApnsProviderTokens.layer),
       Layer.provide(Layer.succeed(HttpClient.HttpClient, httpClient)),
@@ -351,6 +389,7 @@ describe("ApnsClient", () => {
 
     return Effect.gen(function* () {
       const apns = yield* ApnsClient.ApnsClient;
+
       const sendBoth = Effect.all(
         [
           apns.sendLiveActivityRequest({
@@ -389,15 +428,17 @@ describe("ApnsClient", () => {
       expect(urls).toHaveLength(4);
       expect(urls[0]).toContain("live-activity-device-token");
       expect(urls[1]).toContain("push-notification-device-token");
+
       const recorded = spans
         .flatMap((span) => [
           span.name,
           ...Array.from(span.attributes.values(), String),
-          ...(span.status._tag === "Ended" && Exit.isFailure(span.status.exit)
+          ...(Predicate.isTagged(span.status, "Ended") && Exit.isFailure(span.status.exit)
             ? [Cause.pretty(span.status.exit.cause)]
             : []),
         ])
         .join("\n");
+
       expect(recorded).toContain("relay.apns.send_live_activity_request");
       expect(recorded).toContain("ApnsHttpRequestError");
       expect(recorded).not.toContain("device-token");

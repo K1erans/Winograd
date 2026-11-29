@@ -3,30 +3,58 @@ import type { EnvironmentId, ProjectId, RuntimeMode } from "@t3tools/contracts";
 
 const testState = vi.hoisted(() => {
   type ProjectFile = { readonly defaultThreadEnvMode?: "local" | "worktree" } | null;
+
   let completeProjectFileRead: (value: ProjectFile) => void = () => undefined;
   let projectFileRead = Promise.resolve<ProjectFile>(null);
-  let draftSession = {
+
+  interface DraftSessionFixture {
+    environmentId: string;
+    projectId: string;
+    envMode: string;
+    worktreePath: null;
+    branch: string | null;
+    environmentSelection: "manual" | undefined;
+  }
+
+  interface TargetSettingsFixture {
+    defaultThreadEnvMode: "local" | "worktree" | null;
+    newWorktreesStartFromOrigin: boolean;
+    defaultModelSelection: null;
+    defaultRuntimeMode: RuntimeMode;
+  }
+
+  interface WorkspaceDefaultsFixture {
+    envMode: "local" | "worktree" | null;
+    startFromOrigin: boolean;
+  }
+
+  let draftSession: DraftSessionFixture = {
     environmentId: "environment-ssh",
     projectId: "project-remote",
     envMode: "local",
     worktreePath: null,
-    branch: null as string | null,
-    environmentSelection: undefined as "manual" | undefined,
+    branch: null,
+    environmentSelection: undefined,
   };
+
   let connectedEnvironmentIds = ["environment-primary", "environment-ssh"];
-  let targetSettings = {
-    defaultThreadEnvMode: "local" as "local" | "worktree" | null,
+
+  let targetSettings: TargetSettingsFixture = {
+    defaultThreadEnvMode: "local",
     newWorktreesStartFromOrigin: false,
     defaultModelSelection: null,
-    defaultRuntimeMode: "full-access" as RuntimeMode,
+    defaultRuntimeMode: "full-access",
   };
+
   let storedDraft: {
     readonly draftId: string;
     readonly environmentId: string;
     readonly promotedTo: null;
     readonly threadId: string;
   } | null = null;
+
   let openDraftRoute: { readonly kind: "draft"; readonly draftId: string } | null = null;
+
   const router = {
     state: {
       location: { href: "/" },
@@ -39,6 +67,7 @@ const testState = vi.hoisted(() => {
       href: `/draft/${request.params.draftId}`,
     }),
   };
+
   const draftStore = {
     getComposerDraft: vi.fn((draftId: string) => ({ draftId })),
     getDraftSessionByLogicalProjectKey: vi.fn(() => storedDraft),
@@ -97,8 +126,8 @@ const testState = vi.hoisted(() => {
     },
     reset(
       nextStoredDraft: typeof storedDraft,
-      workspaceDefaults = {
-        envMode: "local" as "local" | "worktree" | null,
+      workspaceDefaults: WorkspaceDefaultsFixture = {
+        envMode: "local",
         startFromOrigin: false,
       },
     ) {
@@ -148,7 +177,7 @@ const testServerConfigs = () =>
 
 vi.mock("../rpc/atomRegistry", () => ({
   appAtomRegistry: {
-    get: (atom: unknown) =>
+    get: (atom: string) =>
       atom === "connected-environment-ids"
         ? testState.connectedEnvironmentIds
         : testServerConfigs(),
@@ -156,26 +185,29 @@ vi.mock("../rpc/atomRegistry", () => ({
 }));
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: (atom: unknown) =>
+  useAtomValue: (atom: string) =>
     atom === "primary-settings"
       ? { newWorktreesStartFromOrigin: !testState.targetSettings.newWorktreesStartFromOrigin }
       : testServerConfigs(),
 }));
+
 vi.mock("@t3tools/client-runtime/environment", () => ({
   scopedProjectKey: (ref: { environmentId: string; projectId: string }) =>
     `${ref.environmentId}:${ref.projectId}`,
   scopeProjectRef: (environmentId: string, projectId: string) => ({ environmentId, projectId }),
   scopeThreadRef: (environmentId: string, threadId: string) => ({ environmentId, threadId }),
 }));
+
 vi.mock("@t3tools/contracts", () => ({
   DEFAULT_RUNTIME_MODE: "default",
   DEFAULT_SERVER_SETTINGS: {},
 }));
+
 vi.mock("@t3tools/shared/projectSettings", () => ({
   resolveProjectSettings: (
-    settings: Record<string, unknown>,
-    _projectId: unknown,
-    _project: unknown,
+    settings: typeof testState.targetSettings,
+    _projectId: string,
+    _project: { readonly id: string } | undefined,
     projectFile?: { defaultThreadEnvMode?: "local" | "worktree" } | null,
   ) => ({
     settings:
@@ -193,47 +225,59 @@ vi.mock("@t3tools/shared/projectSettings", () => ({
     projectSettings: { settings: { defaultThreadEnvMode: "local" | "worktree" } };
   }) => input.projectSettings.settings.defaultThreadEnvMode,
 }));
+
 vi.mock("@tanstack/react-router", () => ({
   useParams: () => null,
   useRouter: () => testState.router,
 }));
+
 vi.mock("react-dom", () => ({ flushSync: (update: () => void) => update() }));
+
 vi.mock("react", () => ({
   useCallback: <T>(callback: T) => callback,
   useMemo: <T>(factory: () => T) => factory(),
 }));
+
 vi.mock("../components/Sidebar.logic", () => ({
   orderItemsByPreferredIds: ({ items }: { items: unknown[] }) => items,
 }));
+
 vi.mock("../composerDraftStore", () => {
   const useComposerDraftStore = Object.assign(() => null, {
     getState: () => testState.draftStore,
   });
+
   return {
     composerDraftHasUserContent: () => false,
     markPromotedDraftThreadByRef: vi.fn(),
     useComposerDraftStore,
   };
 });
+
 vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/chatThreadActions")>()),
   hasExplicitComposerModelSelection: () => false,
   resolveNewThreadModelSelectionOverride: () => null,
 }));
+
 vi.mock("../providerInstances", () => ({ resolveDefaultProviderModelSelection: () => null }));
+
 vi.mock("../lib/t3ProjectFileDefaults", () => ({
   readT3ProjectFile: () => testState.projectFileRead,
   peekT3ProjectFile: () => undefined,
 }));
+
 vi.mock("../lib/utils", () => ({
   newDraftId: () => "draft-delayed",
   newThreadId: () => "thread-delayed",
 }));
+
 vi.mock("@t3tools/client-runtime/state/project-grouping", () => ({
   deriveLogicalProjectKeyFromSettings: () => "remote-project",
   getProjectOrderKey: () => "remote-project",
   selectProjectGroupingSettings: () => ({}),
 }));
+
 vi.mock("../state/entities", () => {
   const project = {
     id: "project-remote",
@@ -242,6 +286,7 @@ vi.mock("../state/entities", () => {
     defaultThreadEnvMode: null,
     defaultModelSelection: null,
   };
+
   return {
     readProjects: () => [project],
     readThreadShell: () => null,
@@ -250,22 +295,29 @@ vi.mock("../state/entities", () => {
     useThread: () => null,
   };
 });
+
 vi.mock("../state/projects", () => ({ defaultProjectFallbackReadyAtom: () => true }));
+
 vi.mock("../state/olderSettledShelf", () => ({ readUnloadedThreadCount: () => 0 }));
+
 vi.mock("../state/presentation", () => ({
   environmentSummaries: { connectedEnvironmentIdsAtom: "connected-environment-ids" },
 }));
+
 vi.mock("../state/server", () => ({
   environmentServerConfigsAtom: {},
   primaryServerSettingsAtom: "primary-settings",
 }));
+
 vi.mock("../threadRoutes", () => ({
   resolveThreadRouteTarget: () => testState.openDraftRoute,
 }));
+
 vi.mock("../uiStateStore", () => ({
   legacyProjectCwdPreferenceKey: () => "remote-project",
   useUiStateStore: () => [],
 }));
+
 vi.mock("./useSettings", () => ({ getClientSettings: () => ({}) }));
 
 import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
@@ -285,6 +337,8 @@ describe.each([
 ])("useNewThreadHandler with a %s draft", (_, draft) => {
   it("opens the draft before the project file is read, then applies its workspace default", async () => {
     testState.reset(draft, { envMode: null, startFromOrigin: false });
+
+    // SAFETY: contracts is mocked here, so refs keep plain string ids; the handler only reads them.
     const opened = await useNewThreadHandler()({
       environmentId: "environment-ssh",
       projectId: "project-remote",
@@ -316,10 +370,13 @@ describe.each([
   it("applies the project file's default to a draft chosen manually before it opened", async () => {
     testState.reset(draft, { envMode: null, startFromOrigin: false });
     testState.keepEarlierManualChoice();
+
+    // SAFETY: contracts is mocked here, so refs keep plain string ids; the handler only reads them.
     const opened = await useNewThreadHandler()({
       environmentId: "environment-ssh",
       projectId: "project-remote",
     } as never);
+
     testState.draftStore.setDraftThreadContext.mockClear();
 
     const pendingDefault = readPendingWorkspaceDefault(opened!.draftId);
@@ -335,10 +392,13 @@ describe.each([
 
   it("keeps a branch the user picked while the project file loaded", async () => {
     testState.reset(draft, { envMode: null, startFromOrigin: false });
+
+    // SAFETY: contracts is mocked here, so refs keep plain string ids; the handler only reads them.
     const opened = await useNewThreadHandler()({
       environmentId: "environment-ssh",
       projectId: "project-remote",
     } as never);
+
     testState.draftStore.setDraftThreadContext.mockClear();
 
     testState.pickBranch("feature");
@@ -351,10 +411,13 @@ describe.each([
 
   it("ignores the original project's workspace default after the draft moves machines", async () => {
     testState.reset(draft, { envMode: null, startFromOrigin: false });
+
+    // SAFETY: contracts is mocked here, so refs keep plain string ids; the handler only reads them.
     const opened = await useNewThreadHandler()({
       environmentId: "environment-ssh",
       projectId: "project-remote",
     } as never);
+
     testState.draftStore.setDraftThreadContext.mockClear();
     const pendingDefault = readPendingWorkspaceDefault(opened!.draftId);
     expect(pendingDefault).not.toBeNull();
@@ -369,6 +432,8 @@ describe.each([
 
   it("sets the prompt before the draft shows", async () => {
     testState.reset(draft);
+
+    // SAFETY: contracts is mocked here, so refs keep plain string ids; the handler only reads them.
     const opened = await useNewThreadHandler()(
       { environmentId: "environment-ssh", projectId: "project-remote" } as never,
       { prompt: "Read the playbook. " },
@@ -389,6 +454,7 @@ describe("useNewThreadHandler", () => {
     testState.reset(null);
     testState.openEmptyDraft("draft-open");
 
+    // SAFETY: contracts is mocked here, so refs keep plain string ids; the handler only reads them.
     const opened = await useNewThreadHandler()(
       { environmentId: "environment-ssh", projectId: "project-remote" } as never,
       { prompt: "Read the playbook. " },
@@ -405,6 +471,7 @@ describe("useNewThreadHandler", () => {
     testState.reset(null, { envMode: null, startFromOrigin: false });
     testState.disconnect("environment-ssh");
 
+    // SAFETY: contracts is mocked here, so refs keep plain string ids; the handler only reads them.
     const opened = await useNewThreadHandler()({
       environmentId: "environment-ssh",
       projectId: "project-remote",
@@ -422,7 +489,9 @@ describe("default project selection", () => {
       { id: "project", environmentId: "last-used", workspaceRoot: "/last-used" },
     ].map((project) => ({
       ...project,
+      // SAFETY: contracts is mocked here, so fixture ids stay plain strings.
       id: project.id as ProjectId,
+      // SAFETY: as above, fixture environment ids stay plain strings.
       environmentId: project.environmentId as EnvironmentId,
       title: project.environmentId,
       defaultModelSelection: null,
@@ -430,6 +499,7 @@ describe("default project selection", () => {
       createdAt: "2026-11-09T00:00:00.000Z",
       updatedAt: "2026-11-09T00:00:00.000Z",
     }));
+
     expect(resolveDefaultProjectRef(projects, [], "last-used:project")).toEqual({
       environmentId: "last-used",
       projectId: "project",

@@ -20,12 +20,15 @@ export function PullRequestStackCard(props: {
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
   const stack = props.state.stack;
+
   if (!stack) {
     const summary =
       props.params.initialSummary?.number === props.params.number
         ? props.params.initialSummary.stack
         : undefined;
+
     if (!summary) return null;
+
     return (
       <PullRequestCardGroup>
         <PullRequestCardRow
@@ -37,7 +40,9 @@ export function PullRequestStackCard(props: {
       </PullRequestCardGroup>
     );
   }
+
   const position = stack.layers.findIndex((layer) => layer.number === props.params.number) + 1;
+
   return (
     <PullRequestCardGroup>
       <PullRequestCardRow
@@ -60,10 +65,12 @@ export function PullRequestStackCard(props: {
         <View>
           {stack.layers.map((layer, index) => {
             const selected = layer.number === props.params.number;
+
             const status = pullRequestStatus(
               { state: layer.state, isDraft: layer.isDraft === true },
               m,
             );
+
             return (
               <View key={layer.number} className={selected ? "bg-thread-selected" : undefined}>
                 <PullRequestCardRow

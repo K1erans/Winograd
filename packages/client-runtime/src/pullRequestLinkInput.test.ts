@@ -59,6 +59,7 @@ describe("resolveLinkPullRequestInput", () => {
   it("validates the full Azure repository when resolving a browser URL", () => {
     const hasProject = (reference: { host: string; repository: string }) =>
       reference.host === "dev.azure.com" && reference.repository === "org-a/project/_git/web";
+
     expect(
       resolveLinkPullRequestInput({
         reference: "https://dev.azure.com/org-a/project/_git/web/pullrequest/42",
@@ -150,6 +151,7 @@ describe("resolveLinkPullRequestInput", () => {
       project,
       hasProject: () => false,
     });
+
     expect(result).toMatchObject({ error: expect.stringContaining("gitlab.com") });
   });
 });

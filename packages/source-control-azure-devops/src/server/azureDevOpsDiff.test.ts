@@ -125,6 +125,7 @@ describe("azureDevOpsFilePatch", () => {
   it("lists a file too far apart to diff without its hunks", () => {
     const lines = (prefix: string) =>
       Array.from({ length: MAX_FILE_DIFF_EDITS }, (_, line) => `${prefix} ${line}`).join("\n");
+
     const patch = azureDevOpsFilePatch({
       change: change({ path: "generated.ts", oldPath: "generated.ts" }),
       texts: texts(`${lines("old")}\n`, `${lines("new")}\n`),
@@ -144,6 +145,7 @@ describe("azureDevOpsFilePatch", () => {
 
   it("keeps a wholly new file too heavy to write out listed without its hunks", () => {
     const contents = `${Array.from({ length: 200_000 }, () => "x").join("\n")}\n`;
+
     const patch = azureDevOpsFilePatch({
       change: change({ path: "bundle.min.js", oldPath: "bundle.min.js", changeKind: "new" }),
       texts: texts("", contents),
@@ -222,10 +224,12 @@ describe("a file Azure names something a patch header cannot carry plainly", () 
 
   it("hands a reader of the header back the name Azure gave", () => {
     const path = 'every\t\n"kind"\\of.md';
+
     const patch = azureDevOpsFilePatch({
       change: change({ path, oldPath: path }),
       texts: texts("one\n", "two\n"),
     });
+
     const [header, oldLine, newLine] = patch.section.split("\n");
 
     expect(header).not.toContain("\t");

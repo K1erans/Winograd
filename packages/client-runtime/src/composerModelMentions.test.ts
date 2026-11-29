@@ -91,8 +91,10 @@ describe("collectComposerModelMentions", () => {
     const { mentions, rescans } = (() => {
       using split = vi.spyOn(String.prototype, "split");
       const mentions = collectComposerModelMentions(text);
+
       return { mentions, rescans: split.mock.calls.length };
     })();
+
     expect(mentions.map(({ instanceId, model }) => `${instanceId}/${model}`)).toEqual(expected);
     expect(rescans).toBeLessThanOrEqual(expected.length * 4);
   });

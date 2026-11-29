@@ -12,6 +12,7 @@ const setWordWrap = (wordWrap: boolean) =>
 it("follows a changed word wrap default while mounted", async () => {
   await ensureClientSettingsHydrated();
   await setWordWrap(false);
+
   await using screen = await render(
     <MarkdownCodeBlock
       code="a long line"
@@ -26,6 +27,7 @@ it("follows a changed word wrap default while mounted", async () => {
     </MarkdownCodeBlock>,
     { router: false }, // The code block reads no route state.
   );
+
   const block = () => screen.container.querySelector(".chat-markdown-codeblock");
   expect(block()?.getAttribute("data-wrap")).toBe("false");
 
@@ -36,6 +38,7 @@ it("follows a changed word wrap default while mounted", async () => {
 
 it("copies a fenced command without the fence's closing newline", async () => {
   await ensureClientSettingsHydrated();
+
   await using screen = await render(
     <MarkdownCodeBlock
       code={"sudo pacman -S patchelf\n"}
@@ -50,6 +53,7 @@ it("copies a fenced command without the fence's closing newline", async () => {
     </MarkdownCodeBlock>,
     { router: false }, // The code block reads no route state.
   );
+
   using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   await screen.getByRole("button", { name: "Copy code" }).click();
   await vi.waitFor(() => expect(write).toHaveBeenCalledWith("sudo pacman -S patchelf"));

@@ -26,6 +26,7 @@ const sessionLabels: Array<string> = [];
 
 vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
+
   return {
     ...actual,
     layerRuntime: Layer.mock(actual.EnvironmentAuth)({
@@ -81,15 +82,18 @@ const runCli = (
         port: 3_773,
       }),
     });
-    const calls: Array<Readonly<Record<string, unknown>>> = [];
+    const calls: Array<Parameters<McpBridge.McpToolSession["call"]>[1]> = [];
+
     using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
       Effect.succeed({
         call: (tool, input) => {
           calls.push(input);
+
           return call(tool, input);
         },
       }),
     );
+
     const error = yield* Command.runWith(workflowCommand, { version: "0.0.0" })([
       ...args,
       "--base-dir",
@@ -98,6 +102,7 @@ const runCli = (
       Effect.flip,
       Effect.orElseSucceed(() => undefined),
     );
+
     return { error, calls, errors: yield* TestConsole.errorLines };
   }).pipe(
     Effect.scoped,
@@ -125,6 +130,7 @@ it.effect("cancel sends --reason, and steers nothing when the run cannot take it
       ["cancel", "run-1", "--reason", "superseded"],
       serving("running"),
     );
+
     assert.deepStrictEqual(cancelled.calls.at(-1), {
       action: "cancel",
       runId: "run-1",
@@ -153,6 +159,7 @@ it.effect("reports what the server refused instead of calling it unreachable", (
     const blank = yield* runCli(["start", "review", "--key", " "], () =>
       Effect.die("the server is not asked"),
     );
+
     assert.strictEqual(blank.error?.message, "--key cannot be blank.");
 
     const refused = yield* runCli(["start", "review", "--key", "r1"], () =>
@@ -166,6 +173,7 @@ it.effect("reports what the server refused instead of calling it unreachable", (
         }),
       ),
     );
+
     assert.strictEqual(refused.error?._tag, "ThreadToolFailedError");
     assert.strictEqual(
       refused.error?.message,
@@ -175,6 +183,7 @@ it.effect("reports what the server refused instead of calling it unreachable", (
     const unreachable = yield* runCli(["start", "review", "--key", "pr-1"], () =>
       Effect.fail(new McpBridge.AcpMcpBridgeError({ message: "fetch failed" })),
     );
+
     assert.strictEqual(unreachable.error?._tag, "ThreadServerUnreachableError");
   }),
 );
@@ -183,6 +192,7 @@ it.effect("signal sends only one complete address to the server", () =>
   Effect.gen(function* () {
     const byRun = ["--run", "run-1", "--wait", "approve"];
     const byChannel = ["--workflow", "review", "--channel", "pr-1"];
+
     for (const [address, sent] of [
       [byRun, true],
       [byChannel, true],
@@ -196,6 +206,7 @@ it.effect("signal sends only one complete address to the server", () =>
       const { error, calls } = yield* runCli(["signal", "{}", ...address], () =>
         Effect.succeed({ structuredContent: { delivery: "delivered" } }),
       );
+
       assert.strictEqual(error?._tag, sent ? undefined : "ThreadUsageError");
       assert.lengthOf(calls, sent ? 1 : 0);
     }
@@ -206,6 +217,7 @@ it.effect("signal from an agent's shell answers in the name of the agent's threa
   Effect.gen(function* () {
     const answer = ["signal", '{"choice":"Ship"}', "--run", "run-1", "--wait", "approve"];
     const delivered = Effect.succeed({ structuredContent: { delivery: "delivered" } });
+
     const read = (tool: string) =>
       tool === "t3_thread_read"
         ? Effect.succeed({ structuredContent: { thread: { title: "Release reviewer agent" } } })
@@ -243,7 +255,9 @@ it.effect("list --tag and questions --kind ask the server for only those", () =>
         structuredContent: { runs: [{ ...makeRun("waiting"), tags: ["backlog"] }] },
       }),
     );
+
     assert.deepStrictEqual(listed.calls, [{ action: "list", tag: "backlog" }]);
+
     const asked = yield* runCli(["questions", "--kind", "feature"], () =>
       Effect.succeed({
         structuredContent: {
@@ -260,6 +274,7 @@ it.effect("list --tag and questions --kind ask the server for only those", () =>
         },
       }),
     );
+
     assert.deepStrictEqual(asked.calls, [{ action: "questions", kind: "feature" }]);
     assert.include((yield* TestConsole.logLines).join("\n"), "run-1  wanted  feature");
   }),

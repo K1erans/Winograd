@@ -22,6 +22,7 @@ export interface TunnelNavigation {
 }
 
 const TUNNEL_FAILURE_CAUSES = ["environment", "port", "outdated"] as const;
+
 type TunnelFailureCause = (typeof TUNNEL_FAILURE_CAUSES)[number];
 
 export interface TunnelWebViewRef {
@@ -96,6 +97,7 @@ export function TunnelWebView({
   readonly onScrollDirection?: (direction: "up" | "down") => void;
 }) {
   const scrollY = useRef(0);
+
   // Styling goes on a plain View: a native view from `requireNativeView` ignores className.
   return (
     <View {...props}>

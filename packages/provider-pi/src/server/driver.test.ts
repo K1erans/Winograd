@@ -18,6 +18,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import type { PiSettings } from "../settings.ts";
 import { PiDriver } from "./driver.ts";
+import { Match } from "effect";
 
 const layerTest = Layer.mergeAll(
   TestProviderHost.layer({
@@ -37,7 +38,9 @@ const layerTest = Layer.mergeAll(
 const decodeRequest = Schema.decodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
+
 const encoder = new TextEncoder();
+
 const personalSkill = {
   name: "skill:personal",
   source: "skill",
@@ -49,14 +52,17 @@ const makePiSpawner = Effect.fnUntraced(function* (
 ) {
   const pendingCommand = yield* Deferred.make<void>();
   const launches: Array<ChildProcess.StandardCommand> = [];
+
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
       assert.isTrue(ChildProcess.isStandardCommand(command));
+
       if (!ChildProcess.isStandardCommand(command)) return yield* Effect.die("Unexpected pipeline");
       launches.push(command);
       const version = command.args.includes("--version");
       const stdout = yield* Queue.unbounded<Uint8Array>();
       const cwd = command.options.cwd;
+
       return ChildProcessSpawner.makeHandle({
         // Outside the valid PID range, so transport cleanup cannot signal a real process.
         pid: ChildProcessSpawner.ProcessId(999_999_999),
@@ -66,39 +72,43 @@ const makePiSpawner = Effect.fnUntraced(function* (
         unref: Effect.succeed(Effect.void),
         stdin: Sink.forEach((chunk: Uint8Array) => {
           const request = decodeRequest(new TextDecoder().decode(chunk).trim());
+
           if (cwd === "/pending" && request.type === "get_commands") {
             return Deferred.succeed(pendingCommand, undefined).pipe(Effect.asVoid);
           }
+
           const failed = cwd === "/failed" && request.type === "get_commands";
-          const data =
-            request.type === "get_commands"
-              ? {
-                  commands: [
-                    personalSkill,
-                    ...(cwd?.endsWith("/pi-status-probe")
-                      ? []
-                      : [
-                          {
-                            name: `skill:${cwd?.slice(1)}`,
-                            source: "skill",
-                            sourceInfo: {
-                              scope: "project",
-                              path: `${cwd}/.agents/skills/SKILL.md`,
-                            },
-                          },
-                          { name: `prompt-${cwd?.slice(1)}`, source: "prompt" },
-                        ]),
-                  ],
-                }
-              : request.type === "get_available_models"
-                ? { models: discovery.models ?? [{ provider: "test", id: "model" }] }
-                : request.type === "get_state"
-                  ? (discovery.state ?? {})
-                  : {};
+
+          const data = Match.value(request.type).pipe(
+            Match.when("get_commands", () => ({
+              commands: [
+                personalSkill,
+                ...(cwd?.endsWith("/pi-status-probe")
+                  ? []
+                  : [
+                      {
+                        name: `skill:${cwd?.slice(1)}`,
+                        source: "skill",
+                        sourceInfo: {
+                          scope: "project",
+                          path: `${cwd}/.agents/skills/SKILL.md`,
+                        },
+                      },
+                      { name: `prompt-${cwd?.slice(1)}`, source: "prompt" },
+                    ]),
+              ],
+            })),
+            Match.when("get_available_models", () => ({
+              models: discovery.models ?? [{ provider: "test", id: "model" }],
+            })),
+            Match.when("get_state", () => discovery.state ?? {}),
+            Match.orElse(() => ({})),
+          );
+
           return Queue.offer(
             stdout,
             encoder.encode(
-              `${JSON.stringify({ type: "response", id: request.id, success: !failed, data, ...(failed ? { error: "commands unavailable" } : {}) })}\n`,
+              `${JSON.stringify(failed ? { type: "response", id: request.id, success: !failed, data, error: "commands unavailable" } : { type: "response", id: request.id, success: !failed, data })}\n`,
             ),
           ).pipe(Effect.asVoid);
         }),
@@ -110,6 +120,7 @@ const makePiSpawner = Effect.fnUntraced(function* (
       });
     }),
   );
+
   return { spawner, launches, pendingCommand };
 });
 
@@ -127,15 +138,19 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
   it.effect("keeps each workspace's skills and commands separate from the machine catalog", () =>
     Effect.gen(function* () {
       const { spawner, launches } = yield* makePiSpawner();
+
       const instance = yield* create({ launchArgs: '--approve --skill "extra skill"' }).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
+
       yield* instance.snapshot.refresh;
       assert.isDefined(instance.snapshotForCwd);
+
       const [first, second] = yield* Effect.all(
         [instance.snapshotForCwd!("/first"), instance.snapshotForCwd!("/second")],
         { concurrency: "unbounded" },
       );
+
       assert.deepEqual(
         first.skills.map((skill) => skill.name),
         ["personal", "first"],
@@ -172,6 +187,7 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
       // Discovery processes are stopped as soon as they answer, so neither may start Pi's
       // network refresh at launch.
       assert.isFalse(launches.some((launch) => launch.options.cwd === "/machine"));
+
       for (const isLaunch of [
         (cwd: string | undefined) => cwd?.endsWith("/pi-status-probe") === true,
         (cwd: string | undefined) => cwd === "/first",
@@ -179,6 +195,7 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
         const discovery = launches.find(
           (launch) => isLaunch(launch.options.cwd) && launch.args.includes("--mode"),
         );
+
         assert.deepEqual(
           discovery?.args.filter((arg) => arg === "--offline"),
           ["--offline"],
@@ -195,6 +212,7 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
           ChildProcessSpawner.make(() => Effect.die("Disabled Pi must not spawn")),
         ),
       );
+
       assert.isDefined(instance.snapshotForCwd);
       const workspace = yield* instance.snapshotForCwd!("/first");
       assert.isFalse(workspace.enabled);
@@ -207,19 +225,20 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
     (known) =>
       Effect.gen(function* () {
         const { spawner } = yield* makePiSpawner({
-          state: {
-            thinkingLevel: "high",
-            ...(known ? { model: { provider: "test", id: "model" } } : {}),
-          },
+          state: known
+            ? { thinkingLevel: "high", model: { provider: "test", id: "model" } }
+            : { thinkingLevel: "high" },
           models: [
             { provider: "test", id: "model", reasoning: true },
             { provider: "other", id: "model", reasoning: true },
             { provider: "test", id: "other", reasoning: true },
           ],
         });
+
         const instance = yield* create().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
+
         yield* instance.snapshot.refresh;
         const snapshot = yield* instance.snapshot.getSnapshot;
         assert.deepEqual(
@@ -246,9 +265,11 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
     () =>
       Effect.gen(function* () {
         const { spawner } = yield* makePiSpawner();
+
         const instance = yield* create().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
+
         yield* instance.snapshot.refresh;
         assert.isDefined(instance.snapshotForCwd);
         const error = yield* Effect.flip(instance.snapshotForCwd!("/failed"));

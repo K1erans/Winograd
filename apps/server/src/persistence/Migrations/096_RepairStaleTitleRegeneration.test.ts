@@ -9,6 +9,7 @@ import { runMigrations } from "../Migrations.ts";
 
 const layer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
 const createdAt = "2026-10-05T08:45:02.809Z";
+
 const decodeThreadPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
 );
@@ -19,7 +20,11 @@ layer("096_RepairStaleTitleRegeneration", (it) => {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 95 });
 
-      const insertThread = (id: string, titleRegeneration: unknown, parentThreadId?: string) => {
+      const insertThread = (
+        id: string,
+        titleRegeneration: Schema.Json | undefined,
+        parentThreadId?: string,
+      ) => {
         const payload = {
           id,
           projectId: "project-1",
@@ -45,6 +50,7 @@ layer("096_RepairStaleTitleRegeneration", (it) => {
           deletedAt: null,
           titleRegeneration,
         };
+
         return sql`
           INSERT INTO orchestration_v2_projection_threads (
             thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
@@ -55,6 +61,7 @@ layer("096_RepairStaleTitleRegeneration", (it) => {
           )
         `;
       };
+
       const insertTitleJob = (threadId: string, commandId: string, status: string) =>
         sql`
           INSERT INTO orchestration_v2_effect_outbox (
@@ -65,6 +72,7 @@ layer("096_RepairStaleTitleRegeneration", (it) => {
             'thread-title.generate', '{}', ${status}, ${createdAt}, ${createdAt}, ${createdAt}
           )
         `;
+
       const marker = (requestId: string) => ({ requestId, startedAt: createdAt });
 
       // A subagent copied its parent's marker, and only the parent had a title job.
@@ -91,19 +99,23 @@ layer("096_RepairStaleTitleRegeneration", (it) => {
       const rows = sql<{ readonly thread_id: string; readonly payload_json: string }>`
         SELECT thread_id, payload_json FROM orchestration_v2_projection_threads ORDER BY thread_id
       `;
+
       const before = new Map((yield* rows).map((row) => [row.thread_id, row.payload_json]));
 
       yield* runMigrations({ toMigrationInclusive: 96 });
       const after = new Map((yield* rows).map((row) => [row.thread_id, row.payload_json]));
+
       for (const id of ["parent", "queued-parent", "running-job", "absent"]) {
         assert.strictEqual(after.get(id), before.get(id));
       }
+
       const markers = yield* sql`
         SELECT thread_id, json_type(payload_json, '$.titleRegeneration') AS type
         FROM orchestration_v2_projection_threads
         WHERE thread_id NOT IN ('parent', 'queued-parent', 'running-job', 'absent')
         ORDER BY thread_id
       `;
+
       assert.deepStrictEqual(markers, [
         { thread_id: "cancelled-job", type: "null" },
         { thread_id: "failed-job", type: "null" },

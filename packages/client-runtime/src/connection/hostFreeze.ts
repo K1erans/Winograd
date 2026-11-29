@@ -18,6 +18,7 @@ export function hostFreezeNotice(
 ): HostFreezeNotice | null {
   if (stall === undefined) return null;
   const { loadAverage, cpuCount } = stall;
+
   return {
     title: resolve(
       msg("{host} froze for {seconds}s", {

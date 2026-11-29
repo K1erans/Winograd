@@ -13,6 +13,7 @@ import { useSidebarRowThreadKey } from "./useSidebarRowThreadKey";
 
 vi.mock("../../state/threads", async () => {
   const { Atom: ReactivityAtom } = await import("effect/reactivity");
+
   return {
     environmentThreadShells: {
       quietThreadShellsAtom: ReactivityAtom.make<readonly EnvironmentThreadShell[]>([]).pipe(
@@ -22,6 +23,7 @@ vi.mock("../../state/threads", async () => {
   };
 });
 
+// SAFETY: the mocked shells module defines this atom as a writable atom of shell arrays.
 const quietThreadShellsAtom = environmentThreadShells.quietThreadShellsAtom as Atom.Writable<
   readonly EnvironmentThreadShell[]
 >;
@@ -38,33 +40,39 @@ describe("useSidebarRowThreadKey", () => {
     const childId = ThreadId.make("thread-child");
     const parentKey = scopedThreadKey(envId, parentId);
     const childKey = scopedThreadKey(envId, childId);
+
     const parentThread = makeThreadShellFixture({
       environmentId: envId,
       id: parentId,
       title: "Parent",
     });
+
     const childThread = makeThreadShellFixture({
       environmentId: envId,
       id: childId,
       title: "Delegated child",
       delegatedFrom: { environmentId: envId, threadId: parentId, title: "Parent" },
     });
+
     const otherThread = (title: string) =>
       makeThreadShellFixture({ environmentId: envId, id: ThreadId.make("thread-other"), title });
 
     registry.set(quietThreadShellsAtom, [parentThread, childThread, otherThread("v1")]);
 
     const seen: Array<string | null> = [];
+
     function Probe(props: { openThreadKey: string | null }) {
       const value = useSidebarRowThreadKey(props.openThreadKey);
       useLayoutEffect(() => {
         seen.push(value);
       });
+
       return null;
     }
 
     const root = createRoot(document.createElement("div"));
     using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
     const renderKey = (openThreadKey: string | null) =>
       act(async () =>
         root.render(
@@ -73,6 +81,7 @@ describe("useSidebarRowThreadKey", () => {
           </RegistryContext>,
         ),
       );
+
     const setShells = (shells: readonly EnvironmentThreadShell[]) =>
       act(async () => registry.set(quietThreadShellsAtom, shells));
 

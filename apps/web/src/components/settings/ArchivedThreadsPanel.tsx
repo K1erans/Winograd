@@ -28,6 +28,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate } from "effect";
 
 const ARCHIVE_ACTIONS = [
   {
@@ -45,6 +46,7 @@ const ARCHIVE_ACTIONS = [
     Icon: Trash2Icon,
   },
 ] as const;
+
 type ArchiveAction = (typeof ARCHIVE_ACTIONS)[number]["action"];
 
 const ARCHIVED_ROW_CHUNK_SIZE = 50;
@@ -58,14 +60,17 @@ function ArchivedThreadChunk(props: {
   readonly renderRows: () => ReactNode;
 }) {
   const { rowCount } = props;
+
   const [view, setView] = useState({
     near: props.initiallyMounted,
     rowHeight: ESTIMATED_ARCHIVED_ROW_PX,
   });
+
   return (
     <div
       ref={(node) => {
         if (!node) return;
+
         return observeIntersection(
           node,
           (entry) =>
@@ -92,6 +97,7 @@ export function ArchivedThreadsPanel() {
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
   const pendingActionsRef = useRef(new Set<string>());
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
+
   const {
     snapshots: archivedSnapshots,
     error: archiveError,
@@ -104,6 +110,7 @@ export function ArchivedThreadsPanel() {
       scope.kind === "project" || scope.kind === "checkout"
         ? new Set(scope.members.map((member) => `${member.environmentId}:${member.id}`))
         : null;
+
     const projectsByEnvironmentAndId = new Map(
       archivedSnapshots.flatMap(({ environmentId, snapshot }) =>
         snapshot.projects
@@ -117,18 +124,22 @@ export function ArchivedThreadsPanel() {
           ),
       ),
     );
+
     const environmentLabels = new Map(
       environments.map((environment) => {
         const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
+
         return [environment.environmentId, secondary ? `${primary} (${secondary})` : primary];
       }),
     );
+
     const threads = archivedSnapshots.flatMap(({ environmentId, snapshot }) =>
       snapshot.threads.map((thread) => ({
         ...presentThreadShell(environmentId, thread),
         environmentLabel: environmentLabels.get(environmentId) ?? environmentId,
       })),
     );
+
     const hasMultipleEnvironments =
       new Set(
         threads
@@ -137,6 +148,7 @@ export function ArchivedThreadsPanel() {
           )
           .map((thread) => thread.environmentId),
       ).size > 1;
+
     const logicalGroupsByProjectKey = new Map(
       projectGroups.flatMap((group) =>
         group.memberProjectRefs.map(
@@ -146,6 +158,7 @@ export function ArchivedThreadsPanel() {
     );
 
     const archivedProjects = Array.from(projectsByEnvironmentAndId.values());
+
     const groups = new Map<
       string,
       {
@@ -154,20 +167,26 @@ export function ArchivedThreadsPanel() {
         readonly threads: Array<(typeof threads)[number]>;
       }
     >();
+
     for (const project of archivedProjects) {
       const projectThreads: Array<(typeof threads)[number]> = [];
+
       for (const thread of threads) {
         if (thread.projectId === project.id && thread.environmentId === project.environmentId) {
           projectThreads.push(thread);
         }
       }
+
       if (projectThreads.length > 0) {
         const physicalProjectKey = `${project.environmentId}:${project.id}` as const;
+
         const logicalGroup = hasMultipleEnvironments
           ? logicalGroupsByProjectKey.get(physicalProjectKey)
           : undefined;
+
         const groupKey = logicalGroup?.projectKey ?? physicalProjectKey;
         const group = groups.get(groupKey);
+
         if (group) {
           group.threads.push(...projectThreads);
         } else {
@@ -179,8 +198,10 @@ export function ArchivedThreadsPanel() {
         }
       }
     }
+
     const sortedGroups = [];
     let firstRow = 0;
+
     for (const [key, group] of groups) {
       sortedGroups.push({
         ...group,
@@ -189,11 +210,13 @@ export function ArchivedThreadsPanel() {
         threads: group.threads.toSorted((left, right) => {
           const leftKey = left.archivedAt ?? left.createdAt;
           const rightKey = right.archivedAt ?? right.createdAt;
+
           return rightKey.localeCompare(leftKey) || right.id.localeCompare(left.id);
         }),
       });
       firstRow += group.threads.length;
     }
+
     return { groups: sortedGroups, hasMultipleEnvironments };
   })();
 
@@ -219,21 +242,26 @@ export function ArchivedThreadsPanel() {
     const key = scopedThreadKey(target);
     // Context menus can outlive their render, so checks and cleanup use the live set.
     const pending = pendingActionsRef.current;
+
     if (pending.has(key)) return;
     pending.add(key);
     setPendingKeys(new Set(pending));
+
     const result = await settlePromise(async () => {
       const result = await (action === "unarchive"
         ? unarchiveThread(target)
         : confirmAndDeleteThread(target, thread.title));
-      if (result._tag === "Success") refreshArchivedThreads();
+
+      if (Predicate.isTagged(result, "Success")) refreshArchivedThreads();
+
       return result;
     }).finally(() => {
       pending.delete(key);
       setPendingKeys(new Set(pending));
     });
+
     reportFailure(
-      result._tag === "Failure" ? result : result.value,
+      Predicate.isTagged(result, "Failure") ? result : result.value,
       m(ARCHIVE_ACTIONS.find((entry) => entry.action === action)!.failureTitle),
     );
   };
@@ -244,7 +272,9 @@ export function ArchivedThreadsPanel() {
     source: ContextMenuSource,
   ) => {
     const pending = pendingActionsRef.current;
+
     if (pending.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)))) return;
+
     const result = await settlePromise(async () => {
       const clicked = await readLocalApi()?.contextMenu.show(
         ARCHIVE_ACTIONS.map(({ action, label }) => ({
@@ -255,14 +285,17 @@ export function ArchivedThreadsPanel() {
         position,
         source,
       );
+
       if (clicked === "unarchive" || clicked === "delete")
         await handleThreadAction(clicked, thread);
     });
+
     reportFailure(result, gt("Archived thread action failed"));
   };
 
   const renderRow = (thread: ArchivedThread) => {
     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+
     return (
       <SettingsRow
         key={`${thread.environmentId}:${thread.id}`}
@@ -354,6 +387,7 @@ export function ArchivedThreadsPanel() {
               (_, chunkIndex) => {
                 const start = chunkIndex * ARCHIVED_ROW_CHUNK_SIZE;
                 const rows = projectThreads.slice(start, start + ARCHIVED_ROW_CHUNK_SIZE);
+
                 return (
                   <ArchivedThreadChunk
                     key={chunkIndex}

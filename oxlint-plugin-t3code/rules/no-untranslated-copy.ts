@@ -1,7 +1,9 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 
-import { getPropertyName, unwrapExpression } from "../utils.ts";
+import { getPropertyName, unwrapExpression, type MaybeAstNode } from "../utils.ts";
 
 const MESSAGE =
   "Untranslated copy. Wrap JSX text in <T>, props in gt(), and strings outside React in m(msg()). See docs/internals/14_i18n.md.";
@@ -33,8 +35,10 @@ const COPY_NAMES = new Set([
   "title",
   "tooltip",
 ]);
+
 const COPY_NAME_SUFFIX =
   /(?:Label|Title|Tooltip|Description|Placeholder|Hint|Heading|Message|Reason|Text)$/u;
+
 const COPY_ATTRIBUTES = new Set([
   "alt",
   "aria-description",
@@ -54,6 +58,7 @@ const COPY_CALLS = new Map([
   ["alert", 2],
   ["prompt", 2],
 ]);
+
 // Setters and reporters whose every string argument ends up on screen.
 const COPY_CALL_NAME =
   /^(?:set\w*(?:Error|Message|Notice|Status|Label|Title|Hint)|(?:report|show)\w*(?:Failure|Error|Notice)|on(?:Error|Failure))$/u;
@@ -67,7 +72,9 @@ const LOG_LABEL_CALLS = new Set([
   "useAtomQueryRunner",
   "useOrchestrationCommand",
 ]);
+
 const LOG_LABEL_SIBLINGS = new Set(["reportDefect", "reportFailure", "refresh"]);
+
 // Error payloads are data for logs and callers; the screen translates at the call site.
 const ERROR_CLASS_NAME = /(?:Error|Refusal|Failure|Exception|Defect)$/u;
 
@@ -193,7 +200,9 @@ const PROPER_NOUNS = [
   "PageUp",
   "PageDown",
 ];
+
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+
 const PROPER_NOUN_PATTERN = new RegExp(
   `(?<![\\p{L}\\d])(?:${PROPER_NOUNS.toSorted((left, right) => right.length - left.length)
     .map(escapeRegExp)
@@ -203,10 +212,13 @@ const PROPER_NOUN_PATTERN = new RegExp(
 
 const HAS_WORD = /\p{L}\p{L}/u;
 const URL_OR_PATH = /^(?:[a-z][a-z0-9+.-]*:\/\/|mailto:|data:|\/|\.\.?\/|~\/|#)/u;
+
 // One lowercase token is an id, key, command, or icon name, not a sentence.
 const CODE_TOKEN = /^[a-z0-9@$_.:/=-][^\s]*$/u;
+
 // One all-caps token is an acronym or format name: HEX, PDF, SSH, JSON.
 const ACRONYM = /^[\p{Lu}\d][\p{Lu}\d+#.]*$/u;
+
 // One token with a capital after a lowercase letter is an identifier or brand: PageUp, OpenAI.
 const CAMEL_TOKEN = /^[\p{L}\d.]*\p{Ll}\p{Lu}[\p{L}\d.]*$/u;
 const TEMPLATE_PLACEHOLDER = /\{\{[^}]*\}\}/gu;
@@ -220,19 +232,26 @@ const normalize = (raw: string) => raw.replace(/\s+/gu, " ").trim();
 
 const isCopy = (raw: string) => {
   const text = normalize(raw);
+
   if (!HAS_WORD.test(text) || URL_OR_PATH.test(text) || CODE_TOKEN.test(text)) return false;
+
   if (text === "OK") return true;
+
   if (WHOLE_TEXT_NAMES.has(text) || ACRONYM.test(text) || CAMEL_TOKEN.test(text)) return false;
+
   if (isClassList(text)) return false;
+
   return HAS_WORD.test(text.replace(TEMPLATE_PLACEHOLDER, " ").replace(PROPER_NOUN_PATTERN, " "));
 };
 
-const leafText = (leaf: ESTree.Node) =>
-  leaf.type === "Literal"
-    ? String(leaf.value)
-    : leaf.type === "TemplateLiteral"
-      ? leaf.quasis.map((quasi) => quasi.value.cooked ?? "").join(" ")
-      : "";
+const leafText = (leaf: ESTree.Node): string =>
+  Match.value(leaf).pipe(
+    Match.when({ type: "Literal" }, (node) => String(node.value)),
+    Match.when({ type: "TemplateLiteral" }, (node) =>
+      node.quasis.map((quasi) => quasi.value.cooked ?? "").join(" "),
+    ),
+    Match.orElse(() => ""),
+  );
 
 // Returned strings are often CSS, commands, or class lists; sentences start with a capital.
 const hasCapitalizedWord = (text: string) => /(?:^|\s)\p{Lu}\p{Ll}/u.test(text.trim());
@@ -246,6 +265,7 @@ const isErrorMessageGetter = (node: ESTree.Node) => {
       );
     }
   }
+
   return false;
 };
 
@@ -269,36 +289,47 @@ const enclosingFunction = (node: ESTree.Node) => {
       return current;
     }
   }
+
   return undefined;
 };
 
 const isCopyName = (name: string) => COPY_NAMES.has(name) || COPY_NAME_SUFFIX.test(name);
 
-const calleeName = (callee: unknown) => {
+const calleeName = (callee: MaybeAstNode) => {
   const node = unwrapExpression(callee);
+
   if (Option.isNone(node)) return undefined;
+
   if (node.value.type === "Identifier") return node.value.name;
+
   if (node.value.type === "MemberExpression") {
     return Option.getOrUndefined(getPropertyName(node.value.property));
   }
+
   return undefined;
 };
 
 const elementName = (node: ESTree.JSXElement): string | undefined => {
   const name = node.openingElement.name;
+
   if (name.type === "JSXIdentifier") return name.name;
+
   if (name.type === "JSXMemberExpression") return name.property.name;
+
   return undefined;
 };
 
 const nonCopyAncestors = (node: ESTree.Node) => {
   const names = new Set<string>();
+
   for (let current = node.parent; current; current = current.parent) {
     if (current.type === "JSXElement") {
       const name = elementName(current);
+
       if (name !== undefined && NON_COPY_ELEMENTS.has(name)) names.add(name);
     }
   }
+
   return names;
 };
 
@@ -307,6 +338,7 @@ const insideNonCopyElement = (node: ESTree.Node) => nonCopyAncestors(node).size 
 // Inside only <code>, a plain sentence is copy: capitalized words, no code punctuation.
 const isPlainSentenceInCode = (ancestors: ReadonlySet<string>, raw: string) => {
   const text = normalize(raw);
+
   return (
     ancestors.size === 1 &&
     ancestors.has("code") &&
@@ -317,13 +349,15 @@ const isPlainSentenceInCode = (ancestors: ReadonlySet<string>, raw: string) => {
 };
 
 /** String and template literals an expression can evaluate to, through ternaries and fallbacks. */
-const literalLeaves = (expression: unknown): ReadonlyArray<ESTree.Node> => {
+const literalLeaves = (expression: MaybeAstNode): ReadonlyArray<ESTree.Node> => {
   const node = unwrapExpression(expression);
+
   if (Option.isNone(node)) return [];
   const value = node.value;
+
   switch (value.type) {
     case "Literal":
-      return typeof value.value === "string" && isCopy(value.value) ? [value] : [];
+      return Predicate.isString(value.value) && isCopy(value.value) ? [value] : [];
     case "TemplateLiteral":
       return isCopy(value.quasis.map((quasi) => quasi.value.cooked ?? "").join(" ")) ? [value] : [];
     case "ConditionalExpression":
@@ -339,16 +373,21 @@ const literalLeaves = (expression: unknown): ReadonlyArray<ESTree.Node> => {
 
 const isNonCopyProperty = (object: ESTree.ObjectExpression, name: string) => {
   const owner = object.parent;
+
   if (owner?.type === "NewExpression" && object === owner.arguments[0]) {
     if (ERROR_CLASS_NAME.test(calleeName(owner.callee) ?? "")) return true;
   }
+
   if (name !== "label") return false;
+
   if (owner?.type === "CallExpression" && LOG_LABEL_CALLS.has(calleeName(owner.callee) ?? "")) {
     return true;
   }
+
   return object.properties.some((property) => {
     if (property.type !== "Property") return false;
     const key = getPropertyName(property.key);
+
     return Option.isSome(key) && LOG_LABEL_SIBLINGS.has(key.value);
   });
 };
@@ -363,16 +402,20 @@ export default defineRule({
   },
   create(context) {
     const report = (node: ESTree.Node) => context.report({ node, message: MESSAGE });
-    const reportLeaves = (expression: unknown) => {
+
+    const reportLeaves = (expression: MaybeAstNode) => {
       for (const leaf of literalLeaves(expression)) report(leaf);
     };
+
     // Type aliases in this file that are unions of literals: returning a member is not copy.
     const literalUnionAliases = new Set<string>();
+
     return {
       Program(node) {
         for (const statement of node.body) {
           const declaration =
             statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
+
           if (
             declaration?.type === "TSTypeAliasDeclaration" &&
             isLiteralUnion(declaration.typeAnnotation)
@@ -383,6 +426,7 @@ export default defineRule({
       },
       JSXText(node) {
         const ancestors = nonCopyAncestors(node);
+
         if (
           ancestors.size === 0 ? isCopy(node.value) : isPlainSentenceInCode(ancestors, node.value)
         ) {
@@ -391,39 +435,49 @@ export default defineRule({
       },
       JSXExpressionContainer(node) {
         const parent = node.parent;
+
         if (parent?.type !== "JSXElement" && parent?.type !== "JSXFragment") return;
+
         if (insideNonCopyElement(node)) return;
         reportLeaves(node.expression);
       },
       JSXAttribute(node) {
         if (node.name.type !== "JSXIdentifier" || !isCopyName(node.name.name)) return;
         const value = node.value;
+
         if (value?.type === "Literal") reportLeaves(value);
         else if (value?.type === "JSXExpressionContainer") reportLeaves(value.expression);
       },
       CallExpression(node) {
         const name = calleeName(node.callee);
+
         if (name === undefined) return;
+
         if (name === "setAttribute") {
           const attribute = unwrapExpression(node.arguments[0]);
+
           if (
             Option.isSome(attribute) &&
             attribute.value.type === "Literal" &&
-            typeof attribute.value.value === "string" &&
+            Predicate.isString(attribute.value.value) &&
             COPY_ATTRIBUTES.has(attribute.value.value)
           ) {
             reportLeaves(node.arguments[1]);
           }
+
           return;
         }
+
         const copyArguments =
           COPY_CALLS.get(name) ?? (COPY_CALL_NAME.test(name) ? node.arguments.length : 0);
+
         for (const argument of node.arguments.slice(0, copyArguments)) reportLeaves(argument);
       },
       // Label helpers: a function returning a sentence returns copy.
       ReturnStatement(node) {
         if (isErrorMessageGetter(node)) return;
         const returnType = enclosingFunction(node)?.returnType?.typeAnnotation;
+
         if (
           returnType !== undefined &&
           (isLiteralUnion(returnType) ||
@@ -433,6 +487,7 @@ export default defineRule({
         ) {
           return;
         }
+
         for (const leaf of literalLeaves(node.argument)) {
           if (hasCapitalizedWord(leafText(leaf))) report(leaf);
         }
@@ -440,7 +495,9 @@ export default defineRule({
       Property(node) {
         if (node.parent?.type !== "ObjectExpression" || node.computed) return;
         const name = getPropertyName(node.key);
+
         if (Option.isNone(name) || !isCopyName(name.value)) return;
+
         if (isNonCopyProperty(node.parent, name.value)) return;
         reportLeaves(node.value);
       },

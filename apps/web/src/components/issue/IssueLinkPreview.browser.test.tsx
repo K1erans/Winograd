@@ -1,11 +1,29 @@
 import { EnvironmentId, IssueTrackerKind, ProjectId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import type { AsyncResult, Atom } from "effect/reactivity";
 
-const state = vi.hoisted(() => ({ detail: null as unknown, error: null as unknown }));
+/** The fields of an issue the hover card shows. */
+interface HoverDetail {
+  readonly scope: string;
+  readonly displayKey: string;
+  readonly title: string;
+  readonly state: { readonly category: string; readonly name: string; readonly closeReason?: string };
+  readonly author: { readonly login: string };
+  readonly createdAt: string;
+}
+
+interface QueryState {
+  detail: HoverDetail | null;
+  error: Error | null;
+}
+
+const state = vi.hoisted((): QueryState => ({ detail: null, error: null }));
+
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: ((atom: unknown) => ({
+  // SAFETY: the preview reads only these fields of the query view.
+  useEnvironmentQuery: (<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null) => ({
     data: atom === null ? null : state.detail,
     dataUpdatedAt: 0,
     error: atom === null ? null : state.error,
@@ -21,9 +39,9 @@ import { IssueLinkPreview } from "./IssueLinkPreview";
 
 const url = "https://github.com/owner/repo/issues/7";
 
-function setup({ detail = null as unknown, error = null as unknown } = {}) {
-  state.detail = detail;
-  state.error = error;
+function setup(next: Partial<QueryState>) {
+  state.detail = next.detail ?? null;
+  state.error = next.error ?? null;
 }
 
 function renderPreview() {

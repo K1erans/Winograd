@@ -26,29 +26,39 @@ export function useLinkedEnvironments(
   wanted: ReadonlyArray<EnvironmentId> = [],
 ): ReadonlyMap<EnvironmentId, string> {
   const { environments } = useEnvironments();
+
   const offered = offersLinkedEnvironments(
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig,
   );
+
   const queried = offered ? environmentId : null;
+
   const links = useEnvironmentQuery(
     queried === null ? null : peerLinkEnvironment.names({ environmentId: queried, input: {} }),
   );
+
   const connected = new Set(
     environments
       .filter((environment) => environment.connection.phase === "connected")
       .map((environment) => environment.environmentId),
   );
+
   const missing = [...new Set(wanted)].filter((id) => id !== environmentId && !connected.has(id));
+
   const refreshKey =
     queried === null || missing.length === 0 ? "" : [queried, ...[...missing].sort()].join(" ");
+
   const registry = useContext(RegistryContext);
+
   const refreshLacking = useEffectEvent(() => {
     if (queried !== null) peerLinkEnvironment.refreshNamesLacking(registry, queried, missing);
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- links made outside this app are not pushed, so meeting an unknown machine asks the server again
   useEffect(() => {
     if (refreshKey !== "") refreshLacking();
   }, [refreshKey]);
+
   return useMemo(
     () => linkedEnvironmentNames({ links: offered ? (links.data?.links ?? []) : [], environments }),
     [environments, links.data, offered],
@@ -64,20 +74,25 @@ export function useLinkedEnvironments(
 export function useLinkableMachines(environmentId: EnvironmentId, enabled: boolean) {
   const { environments } = useEnvironments();
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
+
   const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
+
   // Connect hosts are listed only once something asked for them, so ask on open.
   const discoverIfUnasked = useEffectEvent(() => {
     if (discovery.environments.size === 0 && !discovery.refreshing) void refreshDiscovery();
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discovery follows the picker's visibility, which a card's mount or a dialog's open sets
   useEffect(() => {
     if (enabled) discoverIfUnasked();
   }, [enabled]);
+
   const links = useEnvironmentQuery(
     enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
   );
+
   return linkableMachines({
     environments,
     threadEnvironmentId: environmentId,

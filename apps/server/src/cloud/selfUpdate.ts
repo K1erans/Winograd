@@ -12,6 +12,7 @@ import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -50,6 +51,7 @@ export function resolveServerSelfUpdateCapability(input: {
   readonly launcherManaged: boolean;
 }): ServerSelfUpdateCapability | null {
   if (input.desktopManaged) return "desktop-managed" as const;
+
   return input.launcherManaged ? ("boot-service" as const) : null;
 }
 
@@ -84,16 +86,21 @@ export const pruneRuntimesOnStart = Effect.fn("cloud.server_self_update.prune_on
     const { entryPath } = pinnedRuntimePaths(path, input.baseDir, packageJson.version, platform);
     // The executable path is resolved, so it names the real path of a symlinked T3 home.
     const realEntryPath = yield* fs.realPath(entryPath).pipe(Effect.orElseSucceed(() => entryPath));
+
     if (!input.managed && executablePath !== entryPath && executablePath !== realEntryPath) {
       return [];
     }
+
     const unitPath = yield* bootServiceUnitPath();
+
     // A stopped service's unit still names the launcher runtime it will start.
     const unit =
       unitPath === undefined
         ? Option.none<string>()
         : yield* fs.readFile(unitPath).pipe(Effect.map(decodeServiceUnit), Effect.option);
+
     const program = Option.flatMapNullishOr(unit, bootServiceProgramOf);
+
     // The unit may name it through another spelling of a symlinked T3 home.
     const references = Option.isNone(program)
       ? []
@@ -101,14 +108,17 @@ export const pruneRuntimesOnStart = Effect.fn("cloud.server_self_update.prune_on
           program.value,
           yield* fs.realPath(program.value).pipe(Effect.orElseSucceed(() => program.value)),
         ];
+
     const removed = yield* prunePinnedRuntimes({
       baseDir: input.baseDir,
       keep: [packageJson.version],
       references,
     });
+
     if (removed.length > 0) {
       yield* Effect.logInfo("Removed unused t3 runtimes.", { versions: removed });
     }
+
     return removed;
   },
 );
@@ -125,9 +135,11 @@ export function trackSwitchBlockReason(input: {
 }): string | null {
   if (!crossesReleaseTrack(input.serverVersion, input.targetVersion)) return null;
   const databaseMigration = input.databaseMigration();
+
   if (input.targetDatabaseMigration === undefined || databaseMigration === undefined) {
     return `Cannot confirm this database works with t3@${input.targetVersion}. Switch tracks from Settings → About → Update track, which checks it first.`;
   }
+
   return input.targetDatabaseMigration < databaseMigration
     ? `This database has changes t3@${input.targetVersion} does not support yet; it stays on this release.`
     : null;
@@ -145,9 +157,11 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const arch = yield* HostProcess.Architecture;
   const httpClient = yield* HttpClient.HttpClient;
   const mirror = managedUpdateMirror(policy.document);
+
   const releaseBaseUrl =
     mirror?.feedUrl ??
     Option.getOrUndefined(yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option));
+
   const inFlight = yield* Ref.make(false);
 
   yield* pruneRuntimesOnStart({ baseDir: serverConfig.baseDir, managed: launcher.managed }).pipe(
@@ -156,6 +170,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
 
   const capability: ServerSelfUpdateCapability | null =
     serverConfig.mode === "desktop" ? "desktop-managed" : launcher.managed ? "boot-service" : null;
+
   const failWith = (reason: string, cause?: unknown) =>
     cause === undefined
       ? new ServerSelfUpdateError({ reason })
@@ -176,12 +191,16 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       policy.document,
       capability === "boot-service" ? cliReleaseChannelOf(input.targetVersion.trim()) : undefined,
     );
+
     if (policyRefusal !== undefined) {
       return yield* failWith(policyRefusal);
     }
+
     if (capability === "desktop-managed") {
       const unsafeCrossing = input.channel === undefined ? null : crossesTrackUnsafely(input);
+
       if (unsafeCrossing !== null) return yield* failWith(unsafeCrossing);
+
       if (desktopAppUpdate.available) {
         return yield* desktopAppUpdate.run(
           reportProgress,
@@ -190,12 +209,15 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
             : { channel: input.channel, targetVersion: input.targetVersion },
         );
       }
+
       return yield* failWith(
         "This server is managed by the Winograd desktop app on its machine; update the desktop app to update it.",
       );
     }
+
     // The target must accept the launcher that will run it, which can be older than this server.
     const launcherProtocol = launcher.protocol;
+
     if (capability === null || launcherProtocol === undefined) {
       return yield* failWith(
         "Remote updates require the Winograd background service. Run `wino service install` on the server machine.",
@@ -203,17 +225,21 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     }
 
     const unsafeCrossing = crossesTrackUnsafely(input);
+
     if (unsafeCrossing !== null) return yield* failWith(unsafeCrossing);
     const targetVersion = input.targetVersion.trim();
+
     if (!isExactServiceVersion(targetVersion)) {
       return yield* failWith(`'${targetVersion}' is not an exact t3 version.`);
     }
+
     if (yield* Ref.getAndSet(inFlight, true)) {
       return yield* failWith("A server update is already in progress.");
     }
 
     return yield* Effect.gen(function* () {
       yield* reportProgress("downloading");
+
       const paths = yield* ensurePinnedRuntimeInstalled({
         baseDir: serverConfig.baseDir,
         version: targetVersion,
@@ -235,21 +261,24 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
           }),
       }).pipe(
         Effect.mapError((error) => {
-          if (error._tag === "PinnedRuntimePreflightBlockedError") {
+          if (Predicate.isTagged(error, "PinnedRuntimePreflightBlockedError")) {
             return failWith(error.reason, error);
           }
+
           if (mirror !== undefined && isUnpublishedRelease(error)) {
             return failWith(
               `${mirror.organization}'s update mirror has no t3@${targetVersion} for this machine.`,
               error,
             );
           }
+
           const downloadFailure = [
             error.httpStatus === undefined ? undefined : `HTTP ${error.httpStatus}`,
             error.downloadHost === undefined ? undefined : `from ${error.downloadHost}`,
           ]
             .filter((part) => part !== undefined)
             .join(" ");
+
           return failWith(
             `Could not prepare t3@${targetVersion} while ${error.step}${downloadFailure ? ` (${downloadFailure})` : ""}.`,
             error,
@@ -259,14 +288,17 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
 
       if (input.stageOnly === true) {
         yield* Ref.set(inFlight, false);
+
         return { targetVersion, method: "boot-service" as const };
       }
+
       yield* reportProgress("installing");
+
       const updateId = yield* Effect.uninterruptible(
         launcher.requestUpdate({ targetVersion, dbPath: serverConfig.dbPath }).pipe(
           Effect.mapError((error) =>
             failWith(
-              error._tag === "ServiceLauncherRejectedError"
+              Predicate.isTagged(error, "ServiceLauncherRejectedError")
                 ? error.reason
                 : "Could not ask the service launcher to activate the prepared update.",
               error,
@@ -288,6 +320,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         targetVersion,
         runtimePath: paths.entryPath,
       });
+
       return { targetVersion, method: "boot-service" as const, updateId };
     }).pipe(Effect.onError(() => Ref.set(inFlight, false)));
   });

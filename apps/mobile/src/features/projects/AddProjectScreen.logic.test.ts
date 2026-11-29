@@ -27,10 +27,12 @@ describe("chooserDraftKey", () => {
   const home = { key: "home", name: "Home" };
   const draftRoute = { key: "thread", name: "Thread", params: { draft: { requestId: "r1" } } };
   const chooser = { key: "chooser", name: "NewTaskProject" };
+
   const addProject = [
     { key: "add", name: "AddProject" },
     { key: "local", name: "AddProjectLocal" },
   ];
+
   const flowDraftKeys = new Map([[newTaskFlowKey(draftRoute), "new-task:typed"]]);
   const readFlowDraftKey = (flowKey: string) => flowDraftKeys.get(flowKey) ?? null;
 

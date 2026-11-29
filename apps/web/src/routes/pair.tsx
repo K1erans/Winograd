@@ -9,6 +9,7 @@ import {
 export const Route = createFileRoute("/pair")({
   beforeLoad: async ({ context }) => {
     const { authGateState } = context;
+
     if (authGateState.status === "hosted-pairing") {
       return {
         authGateState,
@@ -22,6 +23,7 @@ export const Route = createFileRoute("/pair")({
     ) {
       throw redirect({ to: "/", replace: true });
     }
+
     return {
       authGateState,
     };

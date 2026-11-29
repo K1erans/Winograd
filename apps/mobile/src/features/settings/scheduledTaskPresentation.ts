@@ -30,13 +30,17 @@ const INTERVAL_UNITS = [
 export function formatScheduledTaskInterval(everyMs: number, resolve: MessageResolver = m): string {
   let remaining = everyMs;
   const parts: string[] = [];
+
   for (const [size, every, amount] of INTERVAL_UNITS) {
     const count = Math.floor(remaining / size);
+
     if (count === 0) continue;
+
     if (count === 1 && remaining === everyMs && remaining === size) return resolve(every);
     parts.push(resolve(amount, { count }));
     remaining %= size;
   }
+
   return resolve(msg("Every {duration}", { duration: parts.join(" ") }));
 }
 
@@ -63,13 +67,17 @@ export function formatNextScheduledTaskRun(
   const next = new Date(nextRunAt);
   const current = new Date(now);
   const remaining = next.getTime() - now;
+
   if (!Number.isFinite(remaining)) return resolve(msg("Next run unavailable"));
+
   if (remaining <= 0) return resolve(msg("Next run due"));
 
   const days = localCalendarDay(next) - localCalendarDay(current);
+
   if (days === 0) {
     if (remaining < MINUTE) return resolve(msg("Next run in less than a minute"));
     const minutes = Math.round(remaining / MINUTE);
+
     if (minutes < 60) {
       return resolve(
         msg(
@@ -78,6 +86,7 @@ export function formatNextScheduledTaskRun(
         ),
       );
     }
+
     return resolve(
       msg("{count, plural, one {Next run in {count} hour} other {Next run in {count} hours}}", {
         count: Math.round(remaining / HOUR),
@@ -86,7 +95,9 @@ export function formatNextScheduledTaskRun(
   }
 
   const time = next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
   if (days === 1) return resolve(msg("Next run tomorrow at {time}", { time }));
+
   if (days <= 7) {
     return resolve(
       msg(
@@ -95,10 +106,13 @@ export function formatNextScheduledTaskRun(
       ),
     );
   }
-  const date = next.toLocaleDateString([], {
-    month: "short",
-    day: "numeric",
-    ...(next.getFullYear() !== current.getFullYear() ? { year: "numeric" as const } : {}),
-  });
+
+  const date = next.toLocaleDateString(
+    [],
+    next.getFullYear() !== current.getFullYear()
+      ? { month: "short", day: "numeric", year: "numeric" as const }
+      : { month: "short", day: "numeric" },
+  );
+
   return resolve(msg("Next run {date} at {time}", { date, time }));
 }

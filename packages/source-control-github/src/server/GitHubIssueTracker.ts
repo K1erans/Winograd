@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { GraphQLClient, GraphQLClientError, GraphQLGroup } from "effect/graphql";
@@ -36,6 +37,13 @@ import {
 } from "./gitHubIssueJson.ts";
 
 const KIND = IssueTrackerKind.make("github");
+
+interface GitHubIssueUpdateBody {
+  title?: string;
+  body?: string;
+  labels?: ReadonlyArray<string>;
+  assignees?: ReadonlyArray<string>;
+}
 
 const CAPABILITIES: IssueCapabilities = {
   create: true,
@@ -109,21 +117,18 @@ function searchQuery(
 function reasonFor(
   error: GitHubRequestPolicy.GitHubApiError | GraphQLClientError.GraphQLClientError,
 ): IssueTrackerError["reason"] {
-  switch (error._tag) {
-    case "GitHubCliMissingError":
-      return "missing-tool";
-    case "GitHubNotSignedInError":
-    case "GitHubHostDisabledError":
-    case "GitHubApiAuthenticationError":
-      return "unauthenticated";
-    case "GitHubApiRateLimitError":
-    case "SourceControlRateLimitPausedError":
-      return "rate-limited";
-    case "GitHubApiNotFoundError":
-      return "not-found";
-    default:
-      return "failed";
-  }
+  return Match.value(error).pipe(
+    Match.tag("GitHubCliMissingError", () => "missing-tool" as const),
+    Match.tags({
+      GitHubNotSignedInError: () => "unauthenticated" as const,
+      GitHubHostDisabledError: () => "unauthenticated" as const,
+      GitHubApiAuthenticationError: () => "unauthenticated" as const,
+      GitHubApiRateLimitError: () => "rate-limited" as const,
+      SourceControlRateLimitPausedError: () => "rate-limited" as const,
+      GitHubApiNotFoundError: () => "not-found" as const,
+    }),
+    Match.orElse(() => "failed" as const),
+  );
 }
 
 const FAILURE_DETAIL: Record<IssueTrackerError["reason"], string> = {
@@ -146,16 +151,28 @@ export const make = Effect.gen(function* () {
   const fail =
     (operation: string) =>
     (error: GitHubRequestPolicy.GitHubApiError | GraphQLClientError.GraphQLClientError) =>
-      new IssueTrackerError({
-        tracker: KIND,
-        operation,
-        reason: reasonFor(error),
-        detail: GraphQLClientError.isGraphQLClientError(error)
-          ? `GitHub returned an unreadable ${operation} response.`
-          : FAILURE_DETAIL[reasonFor(error)],
-        ...("retryAt" in error && error.retryAt !== undefined ? { retryAt: error.retryAt } : {}),
-        cause: error,
-      });
+      new IssueTrackerError(
+        "retryAt" in error && error.retryAt !== undefined
+          ? {
+              tracker: KIND,
+              operation,
+              reason: reasonFor(error),
+              detail: GraphQLClientError.isGraphQLClientError(error)
+                ? `GitHub returned an unreadable ${operation} response.`
+                : FAILURE_DETAIL[reasonFor(error)],
+              retryAt: error.retryAt,
+              cause: error,
+            }
+          : {
+              tracker: KIND,
+              operation,
+              reason: reasonFor(error),
+              detail: GraphQLClientError.isGraphQLClientError(error)
+                ? `GitHub returned an unreadable ${operation} response.`
+                : FAILURE_DETAIL[reasonFor(error)],
+              cause: error,
+            },
+      );
 
   const invalid = (operation: string, detail: string, reason: "failed" | "not-found" = "failed") =>
     new IssueTrackerError({ tracker: KIND, operation, reason, detail });
@@ -170,7 +187,9 @@ export const make = Effect.gen(function* () {
     if (!REPOSITORY.test(scope) || scope.endsWith("/.") || scope.endsWith("/..")) {
       return yield* invalid(operation, "A repository was named that GitHub cannot address.");
     }
+
     const [owner = "", name = ""] = scope.split("/");
+
     return { owner, name };
   });
 
@@ -180,9 +199,11 @@ export const make = Effect.gen(function* () {
   ) {
     const repo = yield* repository(input.scope, operation);
     const number = Number(input.key);
+
     if (!/^[1-9]\d*$/.test(input.key) || !Number.isSafeInteger(number) || number > 2_147_483_647) {
       return yield* notFound(operation);
     }
+
     return { ...repo, number, path: `repos/${repo.owner}/${repo.name}/issues/${number}` };
   });
 
@@ -199,12 +220,16 @@ export const make = Effect.gen(function* () {
   ) {
     const target = yield* issue(input, operation);
     const { owner, name, number } = target;
+
     // REST issue endpoints also accept pull requests; resolve an Issue before writing.
     const result = yield* client
       .IssueNodeId({ owner, name, number })
       .pipe(graphql(input.host, operation));
+
     const found = result.repository?.issue;
+
     if (found == null) return yield* notFound(operation);
+
     return { ...target, id: found.id, state: found.state, stateReason: found.stateReason };
   });
 
@@ -217,6 +242,7 @@ export const make = Effect.gen(function* () {
     operation: string,
   ) {
     if (!asksStatuses(input.host)) return null;
+
     return yield* client.IssueStatuses({ owner, name, number }).pipe(
       graphql(input.host, operation),
       Effect.map((result) => result.repository),
@@ -227,6 +253,7 @@ export const make = Effect.gen(function* () {
   // As sets: GitHub applies a name asked for twice once.
   const sameNames = (wanted: ReadonlyArray<string>, applied: ReadonlyArray<string>) => {
     const names = new Set(wanted.map((name) => name.trim().toLowerCase()));
+
     return (
       names.size === new Set(applied).size && [...names].every((name) => applied.includes(name))
     );
@@ -250,9 +277,11 @@ export const make = Effect.gen(function* () {
             cursor: input.cursor,
             rows: Math.min(Math.max(Math.trunc(input.limit), 1), 100),
           };
+
           const legacy = client
             .IssueSearch(variables)
             .pipe(graphql(input.host, "listIssues"), Effect.map(toIssueSearch));
+
           return asksStatuses(input.host)
             ? client.IssueSearchWithStatus(variables).pipe(
                 graphql(input.host, "listIssues"),
@@ -265,10 +294,12 @@ export const make = Effect.gen(function* () {
 
     getIssue: Effect.fn("GitHubIssueTracker.getIssue")(function* (input) {
       const { owner, name, number } = yield* issue(input, "getIssue");
+
       const legacy = client.IssueDetail({ owner, name, number }).pipe(
         graphql(input.host, "getIssue"),
         Effect.map((result) => ({ result, statusRead: null })),
       );
+
       const { result, statusRead } = yield* asksStatuses(input.host)
         ? client.IssueDetailWithStatus({ owner, name, number }).pipe(
             graphql(input.host, "getIssue"),
@@ -276,8 +307,10 @@ export const make = Effect.gen(function* () {
             Effect.catchIf(statusesRefused, () => legacy),
           )
         : legacy;
+
       const repository = result.repository;
       const raw = repository?.issue;
+
       if (repository == null || raw == null) return yield* notFound("getIssue");
       // Editing replaces labels and assignees, and a closing reference can sit past the first
       // page. Finish their pages before handing the issue to a client.
@@ -288,19 +321,24 @@ export const make = Effect.gen(function* () {
       const moreLabels: IssueLabel[] = [];
       const moreAssignees: IssueActor[] = [];
       const allClosing = [...(closing?.nodes ?? [])];
+
       while (
         labels?.pageInfo.hasNextPage === true ||
         assignees.pageInfo.hasNextPage ||
         closing?.pageInfo.hasNextPage === true
       ) {
         const labelsCursor = labels?.pageInfo.hasNextPage ? labels.pageInfo.endCursor : null;
+
         const assigneesCursor = assignees.pageInfo.hasNextPage
           ? assignees.pageInfo.endCursor
           : null;
+
         const closingPullRequestsCursor = closing?.pageInfo.hasNextPage
           ? closing.pageInfo.endCursor
           : null;
+
         const key = `${labelsCursor ?? ""} ${assigneesCursor ?? ""} ${closingPullRequestsCursor ?? ""}`;
+
         if (
           (labels?.pageInfo.hasNextPage && labelsCursor === null) ||
           (assignees.pageInfo.hasNextPage && assigneesCursor === null) ||
@@ -312,7 +350,9 @@ export const make = Effect.gen(function* () {
             "GitHub did not return complete issue labels, assignees or linked pull requests.",
           );
         }
+
         seen.add(key);
+
         const page = yield* client
           .IssueCollections({
             owner,
@@ -326,12 +366,16 @@ export const make = Effect.gen(function* () {
             withClosingPullRequests: closingPullRequestsCursor !== null,
           })
           .pipe(graphql(input.host, "getIssue"));
+
         const next = page.repository?.issue;
+
         if (next == null) return yield* notFound("getIssue");
+
         if (labelsCursor !== null) {
           if (next.labels == null) {
             return yield* invalid("getIssue", "GitHub did not return complete issue labels.");
           }
+
           labels = next.labels;
           moreLabels.push(
             ...(next.labels.nodes ?? []).flatMap((node) =>
@@ -339,10 +383,12 @@ export const make = Effect.gen(function* () {
             ),
           );
         }
+
         if (assigneesCursor !== null) {
           if (next.assignees === undefined) {
             return yield* invalid("getIssue", "GitHub did not return complete issue assignees.");
           }
+
           assignees = next.assignees;
           moreAssignees.push(
             ...(next.assignees.nodes ?? []).flatMap((node) =>
@@ -352,6 +398,7 @@ export const make = Effect.gen(function* () {
             ),
           );
         }
+
         if (closingPullRequestsCursor !== null) {
           if (next.closedByPullRequestsReferences == null) {
             return yield* invalid(
@@ -359,10 +406,12 @@ export const make = Effect.gen(function* () {
               "GitHub did not return complete linked pull requests.",
             );
           }
+
           closing = next.closedByPullRequestsReferences;
           allClosing.push(...(closing.nodes ?? []));
         }
       }
+
       const detail = toIssueDetail(
         {
           ...result,
@@ -379,7 +428,9 @@ export const make = Effect.gen(function* () {
         },
         statusRead,
       );
+
       if (detail === null) return yield* notFound("getIssue");
+
       return {
         ...detail,
         labels: [...detail.labels, ...moreLabels],
@@ -389,11 +440,15 @@ export const make = Effect.gen(function* () {
 
     getIssueLink: Effect.fn("GitHubIssueTracker.getIssueLink")(function* (input) {
       const { owner, name, number } = yield* issue(input, "getIssue");
+
       const result = yield* client
         .IssueLinkMetadata({ owner, name, number })
         .pipe(graphql(input.host, "getIssue"));
+
       const found = result.repository?.issue;
+
       if (found == null) return yield* notFound("getIssue");
+
       return { displayKey: `#${found.number}`, title: found.title, url: found.url };
     }),
 
@@ -431,6 +486,7 @@ export const make = Effect.gen(function* () {
         ),
         Effect.flatMap((response) => {
           const decoded = decodeCreatedIssueJson(response.body);
+
           return Result.isSuccess(decoded)
             ? Effect.succeed({
                 key: String(decoded.success.number),
@@ -466,22 +522,30 @@ export const make = Effect.gen(function* () {
 
     update: Effect.fn("GitHubIssueTracker.update")(function* (input) {
       const { path } = yield* verifiedIssue(input, "update");
+
+      const body: GitHubIssueUpdateBody = {};
+
+      if (input.title !== undefined) body.title = input.title;
+
+      if (input.body !== undefined) body.body = input.body;
+
+      if (input.labels !== undefined) body.labels = input.labels;
+
+      if (input.assignees !== undefined) body.assignees = input.assignees;
+
       const response = yield* api
         .rest({
           host: input.host,
           operation: "update",
           method: "PATCH",
           path,
-          body: {
-            ...(input.title === undefined ? {} : { title: input.title }),
-            ...(input.body === undefined ? {} : { body: input.body }),
-            ...(input.labels === undefined ? {} : { labels: input.labels }),
-            ...(input.assignees === undefined ? {} : { assignees: input.assignees }),
-          },
+          body,
         })
         .pipe(Effect.mapError(fail("update")));
+
       // Without triage access GitHub drops labels and assignees and still answers with success.
       const applied = decodeIssueMetadataJson(response.body);
+
       if (
         Result.isSuccess(applied) &&
         ((input.labels !== undefined && !sameNames(input.labels, applied.success.labels)) ||
@@ -499,10 +563,13 @@ export const make = Effect.gen(function* () {
         input,
         "setState",
       );
+
       const statuses = planningStatusesOf(
         (yield* issueStatuses(input, owner, name, number, "setState"))?.planningStatuses,
       );
+
       const status = statuses.find((candidate) => candidate.name === input.state);
+
       // Closing as a duplicate through a status needs the original issue, which nothing here
       // names; closing it over REST leaves GitHub to pick the duplicate status.
       if (status !== undefined && status.category.key !== "duplicate") {
@@ -510,17 +577,22 @@ export const make = Effect.gen(function* () {
           .SetIssueStatus({ issueId: id, statusId: status.id })
           .pipe(graphql(input.host, "setState"), Effect.asVoid);
       }
+
       if (status === undefined && statuses.length > 0) {
         return yield* invalid("setState", `This repository has no "${input.state}" issue status.`);
       }
+
       const wanted =
         status === undefined
           ? ISSUE_STATES.find((candidate) => candidate.name === input.state)
           : toPlanningState(status);
+
       if (wanted === undefined) {
         return yield* invalid("setState", `A GitHub issue has no "${input.state}" state.`);
       }
+
       const reason = wanted.closeReason?.replace("-", "_");
+
       // GitHub ignores `state_reason` unless the state changes, and would answer with success.
       if (reason !== undefined && state === "CLOSED" && stateReason?.toLowerCase() !== reason) {
         return yield* invalid(
@@ -528,32 +600,37 @@ export const make = Effect.gen(function* () {
           "GitHub cannot change why a closed issue was closed. Reopen it, then close it again.",
         );
       }
+
       yield* api
         .rest({
           host: input.host,
           operation: "setState",
           method: "PATCH",
           path,
-          body: {
-            state: wanted.category,
-            ...(reason === undefined ? {} : { state_reason: reason }),
-          },
+          body:
+            reason === undefined
+              ? { state: wanted.category }
+              : { state: wanted.category, state_reason: reason },
         })
         .pipe(Effect.mapError(fail("setState")));
     }),
 
     setReaction: Effect.fn("GitHubIssueTracker.setReaction")(function* (input) {
       let subjectId: string;
+
       if (input.subjectId === undefined) {
         const target = yield* verifiedIssue(input, "setReaction");
         subjectId = target.id;
       } else {
         const { owner, name, number } = yield* issue(input, "setReaction");
+
         // Node ids are global: prove the comment belongs to this issue before writing.
         const result = yield* client
           .IssueCommentScope({ owner, name, number, commentId: input.subjectId })
           .pipe(graphql(input.host, "setReaction"));
+
         const expected = result.repository?.issue?.id;
+
         if (
           expected === undefined ||
           result.node?.__typename !== "IssueComment" ||
@@ -564,8 +641,10 @@ export const make = Effect.gen(function* () {
             "The comment does not belong to the selected issue.",
           );
         }
+
         subjectId = input.subjectId;
       }
+
       const variables = { subjectId, content: gitHubReactionContent(input.content) };
       yield* (
         input.reacted

@@ -19,6 +19,7 @@ export function ListChoiceRow(props: {
   readonly onPress: () => void;
 }) {
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
+
   return (
     <RowPressable
       accessibilityRole="radio"

@@ -25,6 +25,8 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 
+type ToolArguments = (typeof McpSchema.CallTool.payloadSchema.Type)["arguments"];
+
 const supervisedThreadId = ThreadId.make("thread:supervised");
 const planThreadId = ThreadId.make("thread:plan");
 const fullAccessThreadId = ThreadId.make("thread:full-access");
@@ -113,6 +115,7 @@ const probe = {
     ThreadManagement.ThreadManagementService,
   ],
 };
+
 const ProbeToolkit = Toolkit.make(
   Tool.make("reads", probe),
   Tool.make("reads_as_caller", probe).annotate(
@@ -139,7 +142,9 @@ const ProbeToolkit = Toolkit.make(
   Tool.make("writes_environment", probe),
   Tool.make("writes_owner_work", probe),
 );
+
 const ran = Effect.succeed({ ran: "ran" });
+
 const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
   reads: McpToolAccess.reads(() => ran),
   reads_as_caller: McpToolAccess.readsAsCaller(() => ran),
@@ -158,6 +163,7 @@ const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
   writes_environment: McpToolAccess.writesEnvironment(() => ran),
   writes_owner_work: McpToolAccess.writesOwnerWork("drive owner work", () => ran),
 };
+
 const layerProbeHandlers = McpToolAccess.toLayer(ProbeToolkit, probeHandlers);
 
 const unchecked = () => ran;
@@ -216,7 +222,7 @@ const decodeOutcome = Schema.decodeUnknownEffect(
 const call = (
   tool: string,
   scope: McpInvocationContext.McpInvocationScope,
-  args: Record<string, unknown> = {},
+  args: ToolArguments = {},
 ) =>
   McpServer.McpServer.pipe(
     Effect.flatMap((server) => server.callTool({ name: tool, arguments: args })),
@@ -236,22 +242,27 @@ const background = threadCaller(backgroundThreadId);
 const oldProviderBackground = threadCaller(oldProviderThreadId);
 const archivedBackground = threadCaller(archivedThreadId);
 const unknownOwnerBackground = threadCaller(unknownOwnerThreadId);
+
 const mismatchedProvider = {
   ...background,
   thread: { ...background.thread!, providerInstanceId: ProviderInstanceId.make("claude") },
 };
+
 const supervisedClient = clientCaller("approval-required");
 const fullAccessClient = clientCaller("full-access");
 const readOnlyClient = clientCaller("read-only");
+
 const linkedClient: McpInvocationContext.McpInvocationScope = {
   ...supervisedClient,
   client: { ...supervisedClient.client!, linked: true },
 };
+
 // A full-access link's agents can do anything this environment's user can.
 const fullAccessLinkedClient: McpInvocationContext.McpInvocationScope = {
   ...fullAccessClient,
   client: { ...fullAccessClient.client!, linked: true },
 };
+
 // An administrator's ceiling narrows every client to it.
 const atCeilingClient: McpInvocationContext.McpInvocationScope = {
   ...fullAccessClient,
@@ -261,6 +272,7 @@ const atCeilingClient: McpInvocationContext.McpInvocationScope = {
     narrowedTo: { runtimeMode: "auto", interactionMode: "default" },
   },
 };
+
 const previewOnly = { ...fullAccess, capabilities: new Set(["preview"] as const) };
 
 it.effect.each([
@@ -363,6 +375,7 @@ it("refuses a declaration or handlers layer that only wears another's fields", (
     unchecked,
     McpToolAccess.reads(() => ran),
   );
+
   expect(() =>
     McpToolAccess.toLayer(ProbeToolkit, {
       ...probeHandlers,
@@ -390,6 +403,7 @@ it.effect("refuses a change when the calling thread cannot be read", () =>
 
 const box = EnvironmentId.make("environment-box");
 const here = EnvironmentId.make("environment");
+
 const linkedProbe = {
   ...probe,
   parameters: Schema.Struct({
@@ -399,6 +413,7 @@ const linkedProbe = {
     interactionMode: Schema.optional(ProviderInteractionMode),
   }),
 };
+
 const LinkedProbeToolkit = Toolkit.make(
   Tool.make("reads", linkedProbe),
   Tool.make("writes", linkedProbe),
@@ -407,6 +422,7 @@ const LinkedProbeToolkit = Toolkit.make(
   Tool.make("starts_threads", linkedProbe),
   Tool.make("writes_environment", linkedProbe),
 );
+
 /** Runs here, and tells whether `environmentId` reached the handler. */
 const ranHere = <P extends object>(params: P) =>
   Effect.succeed({ ran: "environmentId" in params ? "saw environmentId" : "here" });
@@ -432,6 +448,7 @@ const linkedProbeServer = McpHttpServer.toolkitRegistration(
   Layer.provide(
     Layer.mock(PeerForwarding.PeerForwarding)({
       call: (_scope, tool, environmentId) =>
+        // SAFETY: the probe tools succeed with `{ ran }`, which the outcome decoder reads from the forwarded result.
         Effect.succeed({ ran: `${tool.name} in ${environmentId}` } as never),
     }),
   ),
@@ -491,6 +508,7 @@ it.effect("refuses a linked environment to a tool that acts as its calling threa
         McpInvocationContext.hiddenFromOutsideClients,
       ),
     );
+
     const built = yield* Layer.build(
       McpToolAccess.HandlersLayer.layer(
         McpToolAccess.toLayer(CallerToolkit, {
@@ -498,6 +516,7 @@ it.effect("refuses a linked environment to a tool that acts as its calling threa
         }),
       ),
     ).pipe(Effect.scoped, Effect.exit);
+
     expect(Exit.isFailure(built) && Cause.hasDies(built.cause)).toBe(true);
   }),
 );
@@ -508,9 +527,11 @@ it.effect.each(["reads_as_caller", "acts_as_caller"] as const)(
   (tool) =>
     Effect.gen(function* () {
       const built = yield* ProbeToolkit;
+
       const { result } = yield* built
         .handle(tool, {})
         .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
+
       expect(result).toMatchObject({ code: "thread_credential_required" });
     }).pipe(
       Effect.provide(McpToolAccess.HandlersLayer.layer(layerProbeHandlers)),
@@ -522,6 +543,7 @@ it.effect.each(["reads_as_caller", "acts_as_caller"] as const)(
 it.effect("refuses to build a thread-bound tool that outside clients would be offered", () =>
   Effect.gen(function* () {
     const CallerToolkit = Toolkit.make(Tool.make("reads_as_caller", probe));
+
     const built = yield* Layer.build(
       McpToolAccess.HandlersLayer.layer(
         McpToolAccess.toLayer(CallerToolkit, {
@@ -529,6 +551,7 @@ it.effect("refuses to build a thread-bound tool that outside clients would be of
         }),
       ),
     ).pipe(Effect.scoped, Effect.exit);
+
     expect(Exit.isFailure(built) && Cause.pretty(built.cause)).toContain(
       "reads_as_caller acts as its calling thread",
     );

@@ -3,51 +3,78 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-const fixture = vi.hoisted(() => ({
-  applied: [] as { draftKey: string; text: string }[],
-  root: undefined as NavigationState | undefined,
+type DetailResult = AsyncResult.AsyncResult<{ data: Option.Option<object> }>;
+
+interface ThreadAtoms {
+  readonly shell: Atom.Writable<object | null>;
+  readonly detail: Atom.Atom<DetailResult>;
+  readonly detailSource: Atom.Writable<DetailResult>;
+}
+
+interface Fixture {
+  applied: { draftKey: string; text: string }[];
+  root: NavigationState | undefined;
+  detailOpens: number;
+  /** Set by the state/threads mock once that module loads. */
+  threadAtoms: ThreadAtoms | undefined;
+}
+
+const fixture = vi.hoisted((): Fixture => ({
+  applied: [],
+  root: undefined,
   detailOpens: 0,
+  threadAtoms: undefined,
 }));
 
 vi.mock("../../components/ui/Dialog", () => ({ alert: () => {} }));
+
 vi.mock("./prompt-link-actions", () => ({
   applyLinkedPromptToThreadDraft: async (draftKey: string, prompt: { text: string }) => {
     fixture.applied.push({ draftKey, text: prompt.text });
   },
 }));
+
 vi.mock("../../lib/rootNavigation", () => ({
   rootNavigationRef: { getRootState: () => fixture.root },
 }));
+
 vi.mock("../../state/atom-registry", async () => {
   const { AtomRegistry } = await import("effect/reactivity");
+
   return { appAtomRegistry: AtomRegistry.make() };
 });
+
 vi.mock("../../state/threads", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const Option = await import("effect/Option");
   const shell = Atom.make<object | null>(null);
-  const detailSource = Atom.make(AsyncResult.success({ data: Option.none() }));
+  const detailSource = Atom.make<DetailResult>(AsyncResult.success({ data: Option.none() }));
+
   // Computing the real detail atom opens the thread's server stream.
   const detail = Atom.make((get) => {
     fixture.detailOpens += 1;
+
     return get(detailSource);
   });
+
+  fixture.threadAtoms = { shell, detail, detailSource };
+
   return {
     environmentThreadShells: { threadShellAtom: () => shell },
     environmentThreads: { stateAtom: () => detail },
-    fixtureShell: shell,
-    fixtureDetail: detail,
-    fixtureDetailSource: detailSource,
   };
 });
 
 const { appAtomRegistry } = await import("../../state/atom-registry");
-const { fixtureDetail, fixtureDetailSource, fixtureShell } =
-  (await import("../../state/threads")) as unknown as {
-    fixtureShell: Atom.Writable<object | null>;
-    fixtureDetail: Atom.Atom<unknown>;
-    fixtureDetailSource: Atom.Writable<AsyncResult.AsyncResult<{ data: Option.Option<object> }>>;
-  };
+
+await import("../../state/threads");
+
+const {
+  detail: fixtureDetail,
+  detailSource: fixtureDetailSource,
+  shell: fixtureShell,
+} = fixture.threadAtoms!;
+
 const { resolvePendingThreadPromptLink, takeThreadPromptLink } = await import("./threadPromptLink");
 
 function setup() {

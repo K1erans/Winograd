@@ -44,6 +44,7 @@ import {
   type BitbucketRawComment,
 } from "./bitbucketPullRequestJson.ts";
 import type { ProviderListCursor } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { Predicate } from "effect";
 
 export class BitbucketPullRequestReadError extends Schema.TaggedError<BitbucketPullRequestReadError>()(
   "BitbucketPullRequestReadError",
@@ -113,7 +114,7 @@ function isRepositoryPermissionUnavailableError(
   error: BitbucketPullRequestApiError,
 ): error is BitbucketApi.BitbucketResponseError {
   return (
-    error._tag === "BitbucketResponseError" &&
+    Predicate.isTagged(error, "BitbucketResponseError") &&
     (error.status === 403 || error.status === 404 || error.status === 410)
   );
 }
@@ -124,12 +125,15 @@ const MAX_LIST_PAGES = 10;
 const CONVERSATION_PAGE_SIZE = 50;
 const CONVERSATION_PAGES = 10;
 const DIFF_MAX_BYTES = 8 * 1024 * 1024;
+
 /** Must expire before the caller's version cache so refreshes reach Bitbucket. */
 const REVISION_PATCH_TTL = Duration.seconds(5);
 const REVISION_PATCH_CAPACITY = 16;
+
 const encodeRevisionKey = Schema.encodeSync(
   Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Number])),
 );
+
 export interface BitbucketPullRequestBatch {
   readonly items: ReadonlyArray<BitbucketPullRequest>;
   readonly truncated: boolean;
@@ -284,10 +288,13 @@ function repositorySegments(
     .split("/")
     .map((segment) => segment.trim())
     .filter((segment) => segment.length > 0);
+
   const [workspace, slug] = segments;
+
   if (segments.length !== 2 || workspace === undefined || slug === undefined) {
     return Result.fail(new BitbucketRepositoryUnsupportedError({ repository }));
   }
+
   return Result.succeed({ workspace, slug });
 }
 
@@ -312,11 +319,13 @@ function stateParams(state: PullRequestListState): ReadonlyArray<string> {
 
 function searchFilter(query: string): string {
   const literal = filterLiteral(query);
+
   return `(title ~ "${literal}" OR description ~ "${literal}")`;
 }
 
 function authorFilter(login: string): string {
   const literal = filterLiteral(login);
+
   return `(author.nickname = "${literal}" OR author.display_name = "${literal}")`;
 }
 
@@ -374,6 +383,7 @@ export const make = Effect.gen(function* () {
     ) => Effect.Effect<A, BitbucketPullRequestApiError>,
   ): Effect.Effect<A, BitbucketPullRequestApiError> => {
     const segments = repositorySegments(repository);
+
     return Result.isSuccess(segments)
       ? use(repositoryPathOf(segments.success), segments.success.workspace, segments.success.slug)
       : Effect.fail(segments.failure);
@@ -388,6 +398,7 @@ export const make = Effect.gen(function* () {
     bitbucket.request({ method: "GET", url: input.url }).pipe(
       Effect.flatMap((response) => {
         const decoded = decodePullRequestPageJson(response.body);
+
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
             new BitbucketPullRequestReadError({
@@ -396,14 +407,17 @@ export const make = Effect.gen(function* () {
             }),
           );
         }
+
         const collected = [...input.collected, ...decoded.success.items];
         const next = decoded.success.next;
+
         if (next === null || collected.length >= input.limit || input.page >= MAX_LIST_PAGES) {
           return Effect.succeed({
             items: collected.slice(0, input.limit),
             truncated: next !== null || collected.length > input.limit,
           });
         }
+
         return listPage({ ...input, url: next, page: input.page + 1, collected });
       }),
     );
@@ -416,6 +430,7 @@ export const make = Effect.gen(function* () {
     bitbucket.request({ method: "GET", url: input.url }).pipe(
       Effect.flatMap((response) => {
         const decoded = input.decode(response.body);
+
         return Result.isSuccess(decoded)
           ? Effect.succeed(decoded.success)
           : Effect.fail(
@@ -445,9 +460,11 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((page) => {
         const comments = [...input.comments, ...page.comments];
         const entries = [...input.entries, ...page.entries];
+
         if (page.next !== null && input.page < CONVERSATION_PAGES) {
           return commentsPage({ url: page.next, page: input.page + 1, comments, entries });
         }
+
         return Effect.succeed({
           comments,
           threads: buildReviewThreads(entries),
@@ -471,6 +488,7 @@ export const make = Effect.gen(function* () {
         const items = input.prepend
           ? [...page.items, ...input.items]
           : [...input.items, ...page.items];
+
         return page.next === null
           ? Effect.succeed(items)
           : itemPages({ ...input, url: page.next, items });
@@ -488,6 +506,7 @@ export const make = Effect.gen(function* () {
           deletions: input.totals.deletions + page.deletions,
           changedFiles: input.totals.changedFiles + page.changedFiles,
         };
+
         return page.next === null
           ? Effect.succeed(totals)
           : diffStatPages({ url: page.next, totals });
@@ -519,17 +538,21 @@ export const make = Effect.gen(function* () {
             ),
         );
 
+  const revisionPatchKeySchema = Schema.fromJsonString(
+    Schema.Tuple([Schema.String, Schema.Number]),
+  );
+
   // Cache revisions, not large patch bodies that need reparsing.
   const revisionPatches = yield* Cache.makeWith(
-    (key: string) => {
-      const [repository, number] = JSON.parse(key) as [string, number];
-      return pullRequestDiff({ repository, number }).pipe(
+    (key: string) =>
+      Schema.decodeEffect(revisionPatchKeySchema)(key).pipe(
+        Effect.orDie,
+        Effect.flatMap(([repository, number]) => pullRequestDiff({ repository, number })),
         Effect.map((diff) => ({
           revisions: parseDiffFileRevisions(diff.patch),
           truncated: diff.truncated,
         })),
-      );
-    },
+      ),
     {
       capacity: REVISION_PATCH_CAPACITY,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? REVISION_PATCH_TTL : Duration.zero),
@@ -541,11 +564,13 @@ export const make = Effect.gen(function* () {
       return bitbucket.request({ method: "GET", url: "/user" }).pipe(
         Effect.flatMap((response): Effect.Effect<string, BitbucketPullRequestApiError> => {
           const decoded = decodeViewerJson(response.body);
+
           if (!Result.isSuccess(decoded)) {
             return Effect.fail(
               new BitbucketPullRequestReadError({ operation: "getViewer", cause: decoded.failure }),
             );
           }
+
           return decoded.success === null
             ? Effect.fail(new BitbucketViewerUnavailableError())
             : Effect.succeed(decoded.success);
@@ -556,6 +581,7 @@ export const make = Effect.gen(function* () {
     listPullRequests: Effect.fn("BitbucketPullRequestApi.listPullRequests")(function (input) {
       return withRepository(input.repository, (path) => {
         const search = input.query?.trim() ?? "";
+
         // Exclude already-sent IDs in the boundary millisecond before applying the page limit.
         const predicates = [
           ...(search.length === 0 ? [] : [searchFilter(search)]),
@@ -564,6 +590,7 @@ export const make = Effect.gen(function* () {
           ...(input.cursor === undefined ? [] : [updatedBeforeFilter(input.cursor.updatedBefore)]),
           ...(input.cursor?.seenAt ?? []).map((number) => `id != ${number}`),
         ];
+
         return listPage({
           // Listings omit reviewers needed by `viewerReviewRequested`.
           url: `${path}/pullrequests?${stateParams(input.state)
@@ -609,18 +636,21 @@ export const make = Effect.gen(function* () {
     getFileRevisions: Effect.fn("BitbucketPullRequestApi.getFileRevisions")(function* (input) {
       if (input.paths.length === 0)
         return { revisions: new Map<string, string>(), complete: false };
+
       return yield* Cache.get(
         revisionPatches,
         encodeRevisionKey([input.repository, input.number]),
       ).pipe(
         Effect.map((diff) => {
           const revisions = new Map(diff.revisions);
+
           // A truncated patch cannot identify absent paths as deleted.
           if (!diff.truncated) {
             for (const path of input.paths) {
               if (!revisions.has(path)) revisions.set(path, "");
             }
           }
+
           return { revisions, complete: !diff.truncated };
         }),
       );
@@ -701,6 +731,7 @@ export const make = Effect.gen(function* () {
             Effect.map(([pullRequest, members]) => {
               const requested = new Set(pullRequest.reviewerIds);
               const author = pullRequest.author?.login;
+
               return {
                 // Bitbucket forbids requesting a review from the PR author.
                 candidates: members.items.flatMap((candidate) =>
@@ -719,6 +750,7 @@ export const make = Effect.gen(function* () {
     setReviewerRequest: Effect.fn("BitbucketPullRequestApi.setReviewerRequest")(function (input) {
       return withRepository(input.repository, (path) => {
         const pullRequest = `${path}/pullrequests/${input.number}`;
+
         return readPage({
           operation: "getPullRequest",
           url: pullRequest,
@@ -727,10 +759,12 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((current) => {
             // Bitbucket replaces the entire reviewer list.
             const uuids = new Set(current.reviewerIds);
+
             for (const reviewer of input.reviewers) {
               if (input.requested) uuids.add(reviewer.id);
               else uuids.delete(reviewer.id);
             }
+
             return bitbucket.request({
               method: "PUT",
               url: pullRequest,
@@ -745,11 +779,14 @@ export const make = Effect.gen(function* () {
     runAction: Effect.fn("BitbucketPullRequestApi.runAction")(function (input) {
       return withRepository(input.repository, (path) => {
         const pullRequest = `${path}/pullrequests/${input.number}`;
+
         // Both reply with the pull request; a merge that runs long replies with a task instead.
         const reply = Effect.map((response: { readonly body: string }) => {
           const decoded = decodePullRequestJson(response.body);
+
           return Result.isSuccess(decoded) ? decoded.success : undefined;
         });
+
         if (input.action === "merge") {
           return bitbucket
             .request({
@@ -759,24 +796,37 @@ export const make = Effect.gen(function* () {
             })
             .pipe(reply);
         }
+
         return bitbucket.request({ method: "POST", url: `${pullRequest}/decline` }).pipe(reply);
       });
     }),
 
     updateChangeRequest: Effect.fn("BitbucketPullRequestApi.updateChangeRequest")(function (input) {
-      return withRepository(input.repository, (path) =>
+      return withRepository(input.repository, (path) => {
+        interface UpdatePullRequestBody {
+          title?: string;
+          description?: string;
+        }
+
+        const payload: UpdatePullRequestBody = {};
+
+        if (input.title !== undefined) {
+          payload.title = input.title;
+        }
+
+        if (input.body !== undefined) {
+          payload.description = input.body;
+        }
+
         // Partial PUTs preserve concurrent edits to unchanged fields.
-        bitbucket
+        return bitbucket
           .request({
             method: "PUT",
             url: `${path}/pullrequests/${input.number}`,
-            body: JSON.stringify({
-              ...(input.title === undefined ? {} : { title: input.title }),
-              ...(input.body === undefined ? {} : { description: input.body }),
-            }),
+            body: JSON.stringify(payload),
           })
-          .pipe(Effect.asVoid),
-      );
+          .pipe(Effect.asVoid);
+      });
     }),
 
     comment: Effect.fn("BitbucketPullRequestApi.comment")(function (input) {
@@ -826,6 +876,7 @@ export const make = Effect.gen(function* () {
               }),
             { discard: true },
           );
+
           if (input.body.trim().length > 0) {
             yield* bitbucket.request({
               method: "POST",
@@ -834,9 +885,11 @@ export const make = Effect.gen(function* () {
               body: JSON.stringify({ content: { raw: input.body } }),
             });
           }
+
           if (input.verdict === "approve") {
             yield* bitbucket.request({ method: "POST", url: `${pullRequest}/approve` });
           }
+
           if (input.verdict === "request-changes") {
             yield* bitbucket.request({ method: "POST", url: `${pullRequest}/request-changes` });
           }

@@ -28,9 +28,11 @@ export function visibilityParentKey(
   thread: Pick<FilterableThread, "lineage" | "delegatedFrom">,
 ): string | null {
   const parentId = thread.lineage.parentThreadId;
+
   if (!isListedThreadLineage(thread.lineage) && parentId !== null) {
     return threadKey({ environmentId, threadId: parentId });
   }
+
   return thread.delegatedFrom === undefined ? null : threadKey(thread.delegatedFrom);
 }
 
@@ -48,6 +50,7 @@ export function visibleLinkedThreads<Row extends { readonly id: ThreadId }>(
 ): ReadonlyArray<Row> {
   if (!hidingAnywhere && hiddenKeys.size === 0) return rows;
   const loaded = new Set(loadedThreadRefs.map((ref) => ref.threadId));
+
   return rows.filter((row) =>
     loaded.has(row.id)
       ? !hiddenKeys.has(threadKey({ environmentId, threadId: row.id }))
@@ -75,10 +78,12 @@ export function hiddenThreadKeys(
   hidingAnywhere: boolean = environments.some((environment) => environment.hiddenTags !== null),
 ): ReadonlySet<string> {
   if (alreadyHidden.size === 0 && !hidingAnywhere) return NO_HIDDEN_THREADS;
+
   const byKey = new Map<
     string,
     { thread: FilterableThread; environment: TagFilteredEnvironment }
   >();
+
   for (const environment of environments) {
     for (const thread of environment.threads) {
       byKey.set(threadKey({ environmentId: environment.environmentId, threadId: thread.id }), {
@@ -87,39 +92,55 @@ export function hiddenThreadKeys(
       });
     }
   }
+
   const hiddenByKey = new Map<string, boolean>();
+
   const isHidden = (key: string): boolean => {
     if (alreadyHidden.has(key)) return true;
     const known = hiddenByKey.get(key);
+
     if (known !== undefined) return known;
     const entry = byKey.get(key);
+
     if (entry === undefined) return false;
     const { thread, environment } = entry;
     const parentKey = visibilityParentKey(environment.environmentId, thread);
+
     const followsParent =
       parentKey !== null && (byKey.has(parentKey) || alreadyHidden.has(parentKey));
+
     if (parentKey !== null && !followsParent && loadedElsewhere.has(parentKey)) {
       hiddenByKey.set(key, false);
+
       return false;
     }
+
     if (parentKey !== null && !followsParent && hidingAnywhere) {
       hiddenByKey.set(key, true);
+
       return true;
     }
+
     if (!followsParent) {
       const hidden = hasHiddenTag(thread.tags, environment.hiddenTags);
       hiddenByKey.set(key, hidden);
+
       return hidden;
     }
+
     // Seed before following the parent so a malformed cycle ends visible.
     hiddenByKey.set(key, false);
     const hidden = isHidden(parentKey);
     hiddenByKey.set(key, hidden);
+
     return hidden;
   };
+
   const hidden = new Set<string>();
+
   for (const key of byKey.keys()) {
     if (isHidden(key)) hidden.add(key);
   }
+
   return hidden.size === 0 ? NO_HIDDEN_THREADS : hidden;
 }

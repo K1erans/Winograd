@@ -37,6 +37,13 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createServerEnvironmentAtoms } from "./server.ts";
 
+type FakeRpcMethods = {
+  readonly [Method in keyof WsRpcProtocolClient]?: (...args: never) => object;
+};
+
+// SAFETY: each test stubs only the RPC methods the code under test calls on this client.
+const fakeRpcClient = (methods: FakeRpcMethods) => methods as WsRpcProtocolClient;
+
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("usage-environment"),
   label: "Usage environment",
@@ -50,6 +57,7 @@ const INPUT: UsageSummaryInput = {
   timeZone: "UTC",
 };
 
+// SAFETY: config fixture with only the fields the code under test reads.
 const CONFIG = {
   settings: DEFAULT_SERVER_SETTINGS,
   environment: { serverVersion: "0.0.1", capabilities: {} },
@@ -57,21 +65,37 @@ const CONFIG = {
 
 const PRICING = { status: "unavailable" as const, source: "test", fetchedAt: null, knownModels: 0 };
 
-const cursorSource = (refreshing: boolean): UsageSource => ({
-  fingerprint: {
-    hostId: "cursor.com",
-    provider: "cursor",
-    resolvedHomePath: "cursor-account:abc",
-    volumeId: "abc",
-  },
-  status: "ok",
-  scannedFiles: 1,
-  skippedFiles: 0,
-  malformedRecords: 0,
-  distinctSessions: 1,
-  message: null,
-  ...(refreshing ? { refreshing: true as const } : {}),
-});
+const cursorSource = (refreshing: boolean): UsageSource =>
+  refreshing
+    ? {
+        fingerprint: {
+          hostId: "cursor.com",
+          provider: "cursor",
+          resolvedHomePath: "cursor-account:abc",
+          volumeId: "abc",
+        },
+        status: "ok",
+        scannedFiles: 1,
+        skippedFiles: 0,
+        malformedRecords: 0,
+        distinctSessions: 1,
+        message: null,
+        refreshing: true as const,
+      }
+    : {
+        fingerprint: {
+          hostId: "cursor.com",
+          provider: "cursor",
+          resolvedHomePath: "cursor-account:abc",
+          volumeId: "abc",
+        },
+        status: "ok",
+        scannedFiles: 1,
+        skippedFiles: 0,
+        malformedRecords: 0,
+        distinctSessions: 1,
+        message: null,
+      };
 
 const sameServerSettings = Schema.toEquivalence(ServerSettings);
 
@@ -86,7 +110,8 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
   let settings = DEFAULT_SERVER_SETTINGS;
   let requests = 0;
   const inputs: UsageSummaryInput[] = [];
-  const client = {
+
+  const client = fakeRpcClient({
     [WS_METHODS.serverRefreshUsageRates]: () => Effect.succeed(PRICING),
     [WS_METHODS.subscribeServerConfig]: () =>
       Stream.concat(
@@ -99,6 +124,7 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
         inputs.push(input);
         const price = settings.usagePriceOverrides["custom-model"]?.inputCostPerMillionTokens ?? 0;
         yield* beforeRead(requests, input);
+
         return {
           contractVersion: USAGE_CONTRACT_VERSION,
           readAt: "2026-09-04T12:00:00Z",
@@ -128,7 +154,8 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
           scanDurationMs: 0,
         } satisfies UsageSummary;
       }),
-  } as unknown as WsRpcProtocolClient;
+  });
+
   const session: RpcSession = {
     client,
     initialConfig: Effect.succeed(CONFIG),
@@ -138,6 +165,7 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
     inboundFrames: Effect.succeed(0),
     closed: Effect.never,
   };
+
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
     state: yield* SubscriptionRef.make<SupervisorConnectionState>({
@@ -150,12 +178,15 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
     disconnect: Effect.void,
     retryNow: Effect.void,
   });
+
+  // SAFETY: registry fake implementing only the methods the code under test calls.
   const environments = EnvironmentRegistry.EnvironmentRegistry.of({
     run: (_environmentId, effect) =>
       Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
     followStream: (_environmentId, stream) =>
       Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
   } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
   const cache = Persistence.EnvironmentCacheStore.of({
     loadShell: () => Effect.succeedNone,
     saveShell: () => Effect.void,
@@ -170,19 +201,24 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
     clearVcsRefs: () => Effect.void,
     clear: () => Effect.void,
   });
+
   const runtime = Atom.runtime(
     Layer.merge(
       Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
       Layer.succeed(Persistence.EnvironmentCacheStore, cache),
     ),
   );
+
   const initialConfigValueAtom = Atom.make(CONFIG);
+
   const atoms = createServerEnvironmentAtoms(runtime, {
     initialConfigValueAtom: () => initialConfigValueAtom,
   });
+
   const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
     Effect.sync(() => registry.dispose()),
   );
+
   const updateSettings = Effect.fn("ServerUsageTest.updateSettings")(function* (
     next: ServerSettings,
   ) {
@@ -198,6 +234,7 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
       Stream.runHead,
     );
   });
+
   return {
     registry,
     atoms,
@@ -227,6 +264,7 @@ const makeRefreshingHarness = Effect.fn("ServerUsageTest.makeRefreshingHarness")
   followUp: Effect.Effect<void, UsageReadError>,
 ) {
   const followUpStarted = yield* Deferred.make<void>();
+
   const harness = yield* makeHarness(
     (_request, input) =>
       input.awaitRefresh === true
@@ -234,12 +272,12 @@ const makeRefreshingHarness = Effect.fn("ServerUsageTest.makeRefreshingHarness")
         : Effect.void,
     // The saved answer differs from the plain one, so a test can tell which was kept.
     (input) => [
-      {
-        ...cursorSource(input.awaitRefresh !== true),
-        ...(input.provisional === true ? { scannedFiles: 0 } : {}),
-      },
+      input.provisional === true
+        ? { ...cursorSource(input.awaitRefresh !== true), scannedFiles: 0 }
+        : { ...cursorSource(input.awaitRefresh !== true) },
     ],
   );
+
   return { ...harness, followUpStarted };
 });
 
@@ -263,6 +301,7 @@ it.effect("restarts a pending usage read after a price change", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
     const interrupted = yield* Deferred.make<void>();
+
     const harness = yield* makeHarness((request) =>
       request === 1
         ? Deferred.succeed(started, undefined).pipe(
@@ -271,6 +310,7 @@ it.effect("restarts a pending usage read after a price change", () =>
           )
         : Effect.void,
     );
+
     const summary = harness.summary();
     const unmount = harness.registry.mount(summary);
     yield* Deferred.await(started);
@@ -292,6 +332,7 @@ it.effect("keeps the cached usage summary when the awaited refresh fails", () =>
     const harness = yield* makeRefreshingHarness(
       Effect.fail(new UsageReadError({ reason: "scanFailed", detail: "Cursor is down" })),
     );
+
     const summary = harness.summary();
     const unmount = harness.registry.mount(summary);
     expect((yield* settledSummary(harness.registry, summary)).sources).toEqual([
@@ -326,6 +367,7 @@ it.effect("reads usage in full when the saved answer cannot be read", () =>
         ? Effect.fail(new UsageReadError({ reason: "scanFailed", detail: "saved scan unreadable" }))
         : Effect.void,
     );
+
     const summary = harness.summary();
     const unmount = harness.registry.mount(summary);
     yield* settledSummary(harness.registry, summary);

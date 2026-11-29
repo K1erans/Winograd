@@ -41,6 +41,7 @@ function ContextField(props: {
   language?: "html" | "css";
 }) {
   if (!props.value) return null;
+
   return (
     <View className="gap-1">
       <Text className="text-xs text-foreground-muted">{props.label}</Text>
@@ -70,10 +71,13 @@ function ContextField(props: {
 function ContextSource(props: { source: ElementContextSource | null }) {
   const gt = useGT();
   const source = props.source;
+
   if (!source) return null;
+
   const location = source.fileName
     ? `${source.fileName}${source.lineNumber !== null ? `:${source.lineNumber}${source.columnNumber !== null ? `:${source.columnNumber}` : ""}` : ""}`
     : null;
+
   return (
     <ContextField
       label={gt("Source", { $context: "where an element is defined in source code" })}
@@ -104,6 +108,7 @@ export function ComposerContextSheet(props: {
         ? { environmentId: props.environmentId, projectId: props.projectId }
         : undefined,
   });
+
   const gt = useGT();
   const messages = useMessages();
   const reviewColors = useReviewCommentColors();
@@ -111,26 +116,32 @@ export function ComposerContextSheet(props: {
   const { themeId, themeAppearance } = useAppearancePreferences();
   const terminalTheme = getMobileTerminalTheme(themeId, themeAppearance);
   const record = props.record;
+
   const localAttachment =
     record && "attachmentId" in record
       ? props.attachments?.find((entry) => entry.id === record.attachmentId)
       : undefined;
+
   const localFile =
     localAttachment && isFileBackedComposerAttachment(localAttachment)
       ? localAttachment
       : undefined;
+
   if (record && !("payload" in record) && (record.kind === "image" || record.kind === "file")) {
     const mimeType = videoMimeType(record) ?? record.mimeType;
     const previewKind = filePreviewKind(record, { richDocuments: false });
+
     const resource = {
       _tag: "attachment" as const,
       attachmentId: record.attachmentId,
       fileName: record.name,
       mimeType,
     };
+
     const remoteSource = props.environmentId
       ? { environmentId: props.environmentId, resource }
       : null;
+
     if (videoMimeType(record)) {
       if (localFile?.type === "file") {
         return (
@@ -140,6 +151,7 @@ export function ComposerContextSheet(props: {
           />
         );
       }
+
       if (remoteSource && !localFile) {
         return (
           <VideoPreviewModal
@@ -156,11 +168,13 @@ export function ComposerContextSheet(props: {
       }
     } else if (record.kind === "image" || previewKind === "image" || previewKind === "pdf") {
       const inlineUri = composerAttachmentInlineUri(localAttachment);
+
       const source = localFile
         ? { attachment: localFile }
         : inlineUri
           ? { uri: inlineUri }
           : remoteSource;
+
       if (source) {
         return (
           <FilePreviewModal
@@ -181,6 +195,7 @@ export function ComposerContextSheet(props: {
       }
     }
   }
+
   const attachmentRecord =
     record && "attachmentId" in record
       ? record
@@ -189,17 +204,21 @@ export function ComposerContextSheet(props: {
             (entry) => entry.contextId === record.screenshotContextId && "attachmentId" in entry,
           )
         : undefined;
+
   const pullRequestUrl =
     record?.kind === "review-comment" && "pullRequest" in record
       ? record.pullRequest?.url
       : undefined;
+
   const term = changeRequestTermKind(
     (
       (pullRequestUrl ? sourceControlClients.findByChangeRequestUrl(pullRequestUrl) : undefined) ??
       sourceControlClients.get(undefined)
     ).changeRequest,
   );
+
   const terminal = record?.kind === "terminal" && !("payload" in record) ? record : null;
+
   return (
     <Sheet title={terminal?.terminalLabel ?? props.label} onClose={props.onClose}>
       <ScrollView

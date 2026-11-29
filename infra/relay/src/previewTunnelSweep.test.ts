@@ -10,6 +10,11 @@ import { sweepPreviewStage } from "./previewTunnelSweep.ts";
 const KEY = "0123456789abcdef";
 const TUNNEL_NAME = `t3coderelay-managedendpoint-pr-42-${KEY}`;
 
+type CloudflareReplyBody =
+  | { readonly success: boolean }
+  | { readonly result: ReadonlyArray<{ readonly id: string; readonly name?: string }> }
+  | Readonly<Record<string, never>>;
+
 // Answers the Cloudflare endpoints the sweep calls and records each request.
 const fakeCloudflare = (options: {
   readonly tunnels: ReadonlyArray<{ readonly id: string; readonly name: string }>;
@@ -17,10 +22,12 @@ const fakeCloudflare = (options: {
   readonly deleteStatus?: number;
 }) => {
   const seen: Array<string> = [];
+
   const client = HttpClient.make((request) => {
     const url = new URL(request.url);
     seen.push(`${request.method} ${url.pathname}`);
-    const reply = (status: number, body: unknown) =>
+
+    const reply = (status: number, body: CloudflareReplyBody) =>
       Effect.succeed(
         HttpClientResponse.fromWeb(
           request,
@@ -30,16 +37,22 @@ const fakeCloudflare = (options: {
           }),
         ),
       );
+
     if (request.method === "DELETE") {
       return reply(options.deleteStatus ?? 200, { success: true });
     }
+
     if (url.pathname.endsWith("/cfd_tunnel")) return reply(200, { result: options.tunnels });
+
     if (url.pathname.endsWith("/zones")) {
       return reply(200, { result: options.zoneExists ? [{ id: "zone-1" }] : [] });
     }
+
     if (url.pathname.endsWith("/dns_records")) return reply(200, { result: [] });
+
     return reply(404, {});
   });
+
   return { client, seen };
 };
 
@@ -66,6 +79,7 @@ describe("sweepPreviewStage", () => {
         tunnels: [{ id: "tunnel-1", name: TUNNEL_NAME }],
         zoneExists: false,
       });
+
       yield* sweep(cloudflare);
       expect(cloudflare.seen).toContain(
         "DELETE /client/v4/accounts/account-1/cfd_tunnel/tunnel-1/connections",
@@ -82,6 +96,7 @@ describe("sweepPreviewStage", () => {
         zoneExists: false,
         deleteStatus: 404,
       });
+
       const exit = yield* Effect.exit(sweep(cloudflare));
       expect(Exit.isSuccess(exit)).toBe(true);
     }),
@@ -94,6 +109,7 @@ describe("sweepPreviewStage", () => {
         zoneExists: false,
         deleteStatus: 429,
       });
+
       const exit = yield* Effect.exit(sweep(cloudflare));
       expect(Exit.isFailure(exit)).toBe(true);
     }),

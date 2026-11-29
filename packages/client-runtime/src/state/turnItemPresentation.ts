@@ -26,8 +26,11 @@ export function workspacePreparationRetryRunIds(
       run.status === "failed" && run.workspacePreparation !== undefined ? [run.id] : [],
     ),
   );
+
   const retryable = new Set<OrchestrationV2Run["id"]>();
+
   if (failedRuns.size === 0) return retryable;
+
   for (const item of items) {
     if (
       item.type === "error" &&
@@ -38,5 +41,6 @@ export function workspacePreparationRetryRunIds(
     )
       retryable.add(item.runId);
   }
+
   return retryable;
 }

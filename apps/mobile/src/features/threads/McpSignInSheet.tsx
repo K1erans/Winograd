@@ -17,6 +17,7 @@ import { Sheet } from "../../components/ui/Sheet";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { Predicate } from "effect";
 
 export interface McpSignInTarget {
   readonly threadId: ThreadId;
@@ -38,22 +39,26 @@ export function McpSignInSheet(props: {
   const m = useMessages();
   const insets = useSafeAreaInsets();
   const { server } = props.target;
+
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, {
     label: "start MCP sign-in",
     reportFailure: false,
     reportDefect: false,
   });
+
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, {
     label: "finish MCP sign-in",
     reportFailure: false,
     reportDefect: false,
   });
+
   const [url, setUrl] = useState<string | null>(null);
   const [callbackUrl, setCallbackUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A result that lands after the sheet closed must not open a browser or report anything.
   const closed = useRef(false);
+
   const close = () => {
     closed.current = true;
     props.onClose();
@@ -66,48 +71,64 @@ export function McpSignInSheet(props: {
         m(msg("The sign-in couldn't continue. Try again.")),
     );
   };
+
   // The command marks the server signed in for the thread, which every notice about it shows.
   const signedIn = () => {
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     close();
   };
+
   const openSignInPage = async () => {
     setBusy(true);
     setError(null);
     let page = url;
+
     if (page === null) {
       const result = await start({ environmentId: props.environmentId, input: props.target });
+
       if (closed.current) return;
-      if (result._tag === "Failure") {
+
+      if (Predicate.isTagged(result, "Failure")) {
         setBusy(false);
         failed(result);
+
         return;
       }
+
       if (result.value.authorizationUrl === null) {
         setBusy(false);
         signedIn();
+
         return;
       }
+
       page = result.value.authorizationUrl;
       setUrl(page);
     }
+
     setBusy(false);
+
     if (!(await tryOpenExternalUrl(page, "provider-auth"))) {
       setError(gt("Could not open the sign-in page."));
     }
   };
+
   const finish = async () => {
     const pasted = callbackUrl.trim();
+
     if (pasted.length === 0) return;
     setBusy(true);
     setError(null);
+
     const result = await complete({
       environmentId: props.environmentId,
       input: { ...props.target, callbackUrl: pasted },
     });
+
     if (closed.current) return;
     setBusy(false);
-    if (result._tag === "Success") signedIn();
+
+    if (Predicate.isTagged(result, "Success")) signedIn();
     else failed(result);
   };
 

@@ -1,5 +1,6 @@
 import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
+import type { NavigationAction } from "@react-navigation/native";
 import {
   selectWorkspaceDetail,
   setNativelyPoppingWorkspaceRoute,
@@ -9,12 +10,16 @@ import {
 } from "./workspace-detail-selection";
 
 const require = NodeModule.createRequire(import.meta.url);
+
 const requireFromNative = NodeModule.createRequire(
   require.resolve("@react-navigation/native/package.json"),
 );
+
 const requireFromCore = NodeModule.createRequire(
   requireFromNative.resolve("@react-navigation/core/package.json"),
 );
+
+// SAFETY: this is the same routers package @react-navigation/native re-exports these from.
 const { StackActions, StackRouter } = requireFromCore("@react-navigation/routers") as {
   readonly StackActions: typeof import("@react-navigation/native").StackActions;
   readonly StackRouter: typeof import("@react-navigation/native").StackRouter;
@@ -22,6 +27,7 @@ const { StackActions, StackRouter } = requireFromCore("@react-navigation/routers
 
 const base = StackRouter({});
 const router = { ...base, ...workspaceDetailRouter(base) };
+
 const options = {
   routeNames: [
     "Home",
@@ -36,11 +42,14 @@ const options = {
   routeParamList: {},
   routeGetIdList: {},
 };
+
 type State = ReturnType<typeof base.getInitialState>;
+
 type RouterAction = Parameters<typeof base.getStateForAction>[1];
 
 const threadA = { name: "Thread", params: { environmentId: "env", threadId: "a" } } as const;
 const threadB = { name: "Thread", params: { environmentId: "env", threadId: "b" } } as const;
+
 const pullRequest = {
   name: "PullRequest",
   params: { environmentId: "env", projectId: "p", repository: "o/r", number: 1, host: "h" },
@@ -48,8 +57,11 @@ const pullRequest = {
 
 function apply(state: State, action: Parameters<typeof base.getStateForAction>[1]) {
   const next = router.getStateForAction(state, action, options);
+
   if (!next) throw new Error(`Router rejected ${action.type}`);
+
   // React Navigation rehydrates every state a router returns, as a stale RESET needs.
+  // SAFETY: the stack router returns full stack states for the stack states it is given.
   return base.getRehydratedState(next as State, options);
 }
 
@@ -58,14 +70,18 @@ function select(
   detail: WorkspaceDetail,
   sheet?: Parameters<typeof selectWorkspaceDetail>[1],
 ) {
-  return apply(state, selectWorkspaceDetail(detail, sheet) as unknown as RouterAction);
+  const action: NavigationAction = selectWorkspaceDetail(detail, sheet);
+
+  // SAFETY: workspaceDetailRouter intercepts this custom action before the stack router sees it.
+  return apply(state, action as RouterAction);
 }
 
-function push(state: State, name: string, params?: object) {
+function push(state: State, name: string, params?: Parameters<typeof StackActions.push>[1]) {
   return apply(state, StackActions.push(name, params));
 }
 
 const home = () => base.getInitialState(options);
+
 const page = (state: State) => ({
   names: state.routes.map((route) => route.name),
   index: state.index,
@@ -101,10 +117,12 @@ describe("selectWorkspaceDetail", () => {
 
   it("puts Home under a cold-linked page and a sheet over the selection", () => {
     const cold = apply(home(), { type: "RESET", payload: { index: 0, routes: [pullRequest] } });
+
     const selected = select(cold, pullRequest, {
       name: "PullRequestReviewers",
       params: pullRequest.params,
     });
+
     expect(page(selected)).toEqual({
       names: ["Home", "PullRequest", "PullRequestReviewers"],
       index: 2,
@@ -114,6 +132,7 @@ describe("selectWorkspaceDetail", () => {
   it("never reuses the page native Back is popping", () => {
     const thread = select(home(), threadA);
     setNativelyPoppingWorkspaceRoute(thread.routes[1]!.key);
+
     try {
       const selected = select(thread, threadA);
       expect(page(selected)).toEqual({ names: ["Home", "Thread"], index: 1 });

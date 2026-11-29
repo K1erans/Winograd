@@ -17,6 +17,7 @@ export function useReviewGuidesEnabled(params: PullRequestParams) {
   const settings = useAtomValue(
     serverEnvironment.settingsValueAtom(pullRequestTarget(params).environmentId),
   );
+
   return settings?.reviewGuidesEnabled === true;
 }
 
@@ -25,13 +26,17 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   const enabled = useReviewGuidesEnabled(params);
   const query = useEnvironmentQuery(enabled ? composerPullRequests.reviewGuide(target) : null);
   const connected = usePullRequestConnected(target.environmentId);
+
   const permitted = useAtomValue(
     composerPullRequests.generateReviewGuide.permissionAtom(target.environmentId),
   );
+
   const canWrite = connected && permitted;
+
   const generate = useAtomCommand(composerPullRequests.generateReviewGuide, {
     reportFailure: false,
   });
+
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
@@ -40,10 +45,13 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   useFocusEffect(() => {
     if (!enabled || !visible) return;
     refresh();
+
     if (!running) return;
     const timer = setInterval(refresh, 5_000);
+
     return () => clearInterval(timer);
   });
+
   const write = async () => {
     if (!enabled || !canWrite || running || pending.current) return;
     pending.current = true;
@@ -52,6 +60,7 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
     const result = await generate(target);
     pending.current = false;
     setStarting(false);
+
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       setError(
@@ -61,5 +70,6 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
       );
     }
   };
+
   return { ...query, enabled, canWrite, running, write, startError: error };
 }

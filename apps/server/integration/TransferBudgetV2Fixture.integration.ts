@@ -30,13 +30,16 @@ import {
 } from "./fixtures/transferBudget.ts";
 
 export const THREAD_ID = ThreadId.make("transfer-budget-thread");
+
 type ThreadCreatedEvent = Extract<OrchestrationV2DomainEvent, { readonly type: "thread.created" }>;
+
 export function threadCreated(
   provider: ProviderDriverKind,
   threadId: ThreadId = THREAD_ID,
   overrides: Partial<ThreadCreatedEvent["payload"]> = {},
 ): ThreadCreatedEvent {
   const now = DateTime.makeUnsafe("2026-06-01T00:00:00Z");
+
   return {
     id: EventId.make(`thread-created:${threadId}`),
     type: "thread.created",
@@ -71,6 +74,7 @@ export function threadCreated(
     },
   };
 }
+
 export function turnEvents(
   provider: ProviderDriverKind,
   index: number,
@@ -81,6 +85,7 @@ export function turnEvents(
   const nodeId = NodeId.make(`node-${index}`);
   const userMessageId = MessageId.make(`user-${index}`);
   const providerInstanceId = ProviderInstanceId.make(provider);
+
   const run = {
     id: runId,
     threadId: THREAD_ID,
@@ -101,6 +106,7 @@ export function turnEvents(
     checkpointId: null,
     contextHandoffId: null,
   };
+
   const common = {
     threadId: THREAD_ID,
     runId,
@@ -109,12 +115,15 @@ export function turnEvents(
     providerInstanceId,
     occurredAt: now,
   };
+
   const events: OrchestrationV2DomainEvent[] = [
     { ...common, id: EventId.make(`run-${index}`), type: "run.created", payload: run },
   ];
+
   const answer =
     `Completed ${provider} inspection ${index}. ` +
     "The projection preserves transcript text and bounds tool output. ".repeat(60);
+
   for (const role of ["user", "assistant"] as const) {
     events.push({
       ...common,
@@ -136,7 +145,9 @@ export function turnEvents(
       },
     });
   }
+
   const toolCount = measured ? TRANSFER_MEASURED_TOOLS : TRANSFER_HISTORY_TOOLS_PER_TURN;
+
   const item = (id: string, ordinal: number, title: string | null) => ({
     id: TurnItemId.make(id),
     threadId: THREAD_ID,
@@ -153,8 +164,10 @@ export function turnEvents(
     completedAt: now,
     updatedAt: now,
   });
+
   for (let tool = 0; tool <= toolCount; tool++) {
     const mcp = tool === toolCount;
+
     const output = diagnosticOutput({
       provider,
       turnIndex: index,
@@ -165,11 +178,13 @@ export function turnEvents(
           : TRANSFER_HISTORY_MCP_RESULT_BYTES
         : 4096,
     });
+
     const base = item(
       `item-${index}-${tool}`,
       tool + 1,
       mcp ? "MCP search" : `Inspect source ${tool}`,
     );
+
     events.push({
       ...common,
       id: EventId.make(`tool-${index}-${tool}`),
@@ -191,6 +206,7 @@ export function turnEvents(
           },
     });
   }
+
   // The live turn repeats its answer in a turn item, as adapters do, so live dedupe has work.
   // History turns skip it to keep the fallback thread snapshot under its wire ceiling.
   if (measured)
@@ -212,6 +228,7 @@ export function turnEvents(
     type: "run.updated",
     payload: { ...run, status: "completed", completedAt: now },
   });
+
   return events;
 }
 
@@ -229,11 +246,14 @@ export function longTurnThreadBatches(
 ): ReadonlyArray<ReadonlyArray<OrchestrationV2DomainEvent>> {
   const threadId = LONG_TURN_THREAD_ID;
   const providerInstanceId = ProviderInstanceId.make(provider);
+
   const modelSelection = {
     instanceId: providerInstanceId,
     model: provider === "codex" ? "gpt-5.4" : "claude-sonnet-4-6",
   };
+
   let ordinal = 0;
+
   const text = (turn: number, row: number, targetBytes: number) =>
     diagnosticOutput({ provider, turnIndex: 100 + turn, toolIndex: row, targetBytes });
 
@@ -241,12 +261,15 @@ export function longTurnThreadBatches(
     const now = DateTime.makeUnsafe(`2026-06-02T00:${String(index).padStart(2, "0")}:00Z`);
     const runId = RunId.make(`run:thread:${threadId}:ordinal:${index + 1}`);
     const nodeId = NodeId.make(`node:run:${encodeURIComponent(runId)}:root`);
+
     const providerThreadId = ProviderThreadId.make(
       `provider-thread:provider:${provider}:native-thread:${encodeURIComponent(`pending:${runId}`)}`,
     );
+
     const providerTurnId = ProviderTurnId.make(
       `provider-turn:provider:${provider}:native-turn:${encodeURIComponent(`turn:run-attempt:${encodeURIComponent(runId)}:attempt:1`)}`,
     );
+
     const common = {
       threadId,
       runId,
@@ -255,10 +278,12 @@ export function longTurnThreadBatches(
       providerInstanceId,
       occurredAt: now,
     };
+
     const messageId = (role: "user" | "assistant", row: string) =>
       MessageId.make(
         `message:provider:${provider}:native-item:msg_01LongTurn${role}${index}x${row}`,
       );
+
     const run = {
       id: runId,
       threadId,
@@ -276,9 +301,11 @@ export function longTurnThreadBatches(
       checkpointId: null,
       contextHandoffId: null,
     };
+
     const base = (row: string, title: string | null) => {
       ordinal += 1;
       const nativeId = `toolu_01LongTurn${index}x${row}`;
+
       return {
         id: TurnItemId.make(`turn-item:provider:${provider}:native-item:${nativeId}`),
         threadId,
@@ -296,9 +323,11 @@ export function longTurnThreadBatches(
         updatedAt: now,
       };
     };
+
     const events: OrchestrationV2DomainEvent[] = [
       { ...common, id: EventId.make(`long-turn-run-${index}`), type: "run.created", payload: run },
     ];
+
     const message = (role: "user" | "assistant", row: string, messageText: string) => {
       const id = messageId(role, row);
       const createdBy = role === "user" ? ("user" as const) : ("agent" as const);
@@ -348,6 +377,7 @@ export function longTurnThreadBatches(
         },
       );
     };
+
     const workItem = (row: number): OrchestrationV2TurnItem => {
       if (row % 100 === 50) {
         return {
@@ -363,6 +393,7 @@ export function longTurnThreadBatches(
           })),
         };
       }
+
       if (row % 100 === 99) {
         return {
           ...base(String(row), "Subagent"),
@@ -376,6 +407,7 @@ export function longTurnThreadBatches(
           result: text(index, row + 1, 3_072),
         };
       }
+
       switch (row % 8) {
         case 0:
         case 7:
@@ -414,11 +446,13 @@ export function longTurnThreadBatches(
     };
 
     message("user", "prompt", `Continue the feature work, step ${index}.`);
+
     for (let row = 0; row < workRows; row++) {
       if (row % 8 === 5) {
         message("assistant", String(row), text(index, row, 1_500));
         continue;
       }
+
       events.push({
         ...common,
         id: EventId.make(`long-turn-work-${index}-${row}`),
@@ -426,6 +460,7 @@ export function longTurnThreadBatches(
         payload: workItem(row),
       });
     }
+
     message("assistant", "answer", text(index, workRows, 1_200));
     events.push({
       ...common,
@@ -433,10 +468,12 @@ export function longTurnThreadBatches(
       type: "run.updated",
       payload: { ...run, status: "completed", completedAt: now },
     });
+
     return events;
   };
 
   const longTurn = turn(3, LONG_TURN_WORK_ROWS);
+
   return [
     [threadCreated(provider, threadId)],
     turn(0, 4),
@@ -452,14 +489,18 @@ export const STALE_TODO_SETTLED_RUNS = 40;
 export const STALE_TODO_SUBAGENTS_PER_RUN = 2;
 export const STALE_TODO_LIVE_ROWS = 600;
 const STALE_TODO_HANDOFF_HISTORY_BYTES = 256 * 1024;
+
 const staleTodoCheckpointId = (index: number) =>
   CheckpointId.make(`checkpoint:thread:${STALE_TODO_THREAD_ID}:ordinal:${index + 1}`);
+
 /** The checkpoint clients read the last finished turn's diff from. */
 export const STALE_TODO_LAST_FINISHED_CHECKPOINT_ID = staleTodoCheckpointId(
   STALE_TODO_SETTLED_RUNS - 1,
 );
+
 const staleTodoRunId = (index: number) =>
   RunId.make(`run:thread:${STALE_TODO_THREAD_ID}:ordinal:${index + 1}`);
+
 export const STALE_TODO_LIVE_RUN_ID = staleTodoRunId(STALE_TODO_SETTLED_RUNS);
 
 /**
@@ -472,15 +513,19 @@ export function staleTodoListThreadBatches(
 ): ReadonlyArray<ReadonlyArray<OrchestrationV2DomainEvent>> {
   const threadId = STALE_TODO_THREAD_ID;
   const providerInstanceId = ProviderInstanceId.make(provider);
+
   const modelSelection = {
     instanceId: providerInstanceId,
     model: provider === "codex" ? "gpt-5.4" : "claude-sonnet-4-6",
   };
+
   const providerThreadId = ProviderThreadId.make(
     `provider-thread:provider:${provider}:native-thread:stale-todo-lists`,
   );
+
   const scopeId = CheckpointScopeId.make(`checkpoint-scope:thread:${threadId}:root`);
   let ordinal = 0;
+
   const text = (run: number, row: number, targetBytes: number) =>
     diagnosticOutput({ provider, turnIndex: 200 + run, toolIndex: row, targetBytes });
 
@@ -491,11 +536,14 @@ export function staleTodoListThreadBatches(
     const rootNodeId = NodeId.make(`node:run:${runKey}:root`);
     const todoNodeId = NodeId.make(`node:run:${runKey}:todo-list`);
     const planId = PlanId.make(`plan:run:${runKey}:todo-list`);
+
     const providerTurnId = ProviderTurnId.make(
       `provider-turn:provider:${provider}:native-turn:${encodeURIComponent(`turn:run-attempt:${runKey}:attempt:1`)}`,
     );
+
     const status = live ? ("running" as const) : ("completed" as const);
     const completedAt = live ? null : now;
+
     const common = {
       threadId,
       runId,
@@ -504,8 +552,10 @@ export function staleTodoListThreadBatches(
       providerInstanceId,
       occurredAt: now,
     };
+
     const messageId = (role: "user" | "assistant") =>
       MessageId.make(`message:provider:${provider}:native-item:msg_01StaleTodo${role}${index}`);
+
     const run = {
       id: runId,
       threadId,
@@ -523,9 +573,11 @@ export function staleTodoListThreadBatches(
       checkpointId: null,
       contextHandoffId: null,
     };
+
     const base = (row: string, title: string | null, nodeId: NodeId = rootNodeId) => {
       ordinal += 1;
       const nativeId = `toolu_01StaleTodo${index}x${row}`;
+
       return {
         id: TurnItemId.make(`turn-item:provider:${provider}:native-item:${nativeId}`),
         threadId,
@@ -543,9 +595,11 @@ export function staleTodoListThreadBatches(
         updatedAt: now,
       };
     };
+
     const events: OrchestrationV2DomainEvent[] = [
       { ...common, id: EventId.make(`stale-todo-run-${index}`), type: "run.created", payload: run },
     ];
+
     const node = (
       id: NodeId,
       kind: "root_turn" | "todo_list" | "subagent",
@@ -574,6 +628,7 @@ export function staleTodoListThreadBatches(
           completedAt: nodeStatus === "running" ? null : now,
         },
       });
+
     const message = (role: "user" | "assistant", messageText: string) => {
       const id = messageId(role);
       const createdBy = role === "user" ? ("user" as const) : ("agent" as const);
@@ -668,6 +723,7 @@ export function staleTodoListThreadBatches(
       text: `Migrate module group ${index}.${step + 1} and run its checks`,
       status: live && step > 2 ? ("pending" as const) : ("completed" as const),
     }));
+
     node(todoNodeId, "todo_list", "running");
     events.push(
       {
@@ -727,6 +783,7 @@ export function staleTodoListThreadBatches(
     }
 
     const workRows = live ? STALE_TODO_LIVE_ROWS : 6;
+
     for (let row = 0; row < workRows; row++)
       events.push({
         ...common,
@@ -748,6 +805,7 @@ export function staleTodoListThreadBatches(
                 exitCode: 0,
               },
       });
+
     if (live) {
       // A ready handoff rides along with every window. Its history and delivery are for the
       // provider turn start and must not reach a client.
@@ -790,6 +848,7 @@ export function staleTodoListThreadBatches(
           updatedAt: now,
         },
       });
+
       return events;
     }
 
@@ -829,6 +888,7 @@ export function staleTodoListThreadBatches(
         payload: { ...run, status: "completed", completedAt: now, checkpointId },
       },
     );
+
     return events;
   };
 
@@ -840,6 +900,7 @@ export function staleTodoListThreadBatches(
 }
 
 const FLEET_PROJECT_ID = ProjectId.make("transfer-project");
+
 export const FLEET_PROJECT_IDENTITY: RepositoryIdentity = {
   canonicalKey: "github.com/t3/transfer-budget",
   locator: {
@@ -890,6 +951,7 @@ export function shellFleetEvents(
   return Array.from({ length: SHELL_SETTLED_THREADS }, (_, index) => {
     const threadId = ThreadId.make(`transfer-budget-settled-${index}`);
     const settledAt = DateTime.makeUnsafe(Date.UTC(2026, 5, 3, 0, index));
+
     const settled = threadCreated(provider, threadId, {
       title: `Settled transfer thread ${index}`,
       branch: `feature/settled-${index}`,
@@ -897,8 +959,10 @@ export function shellFleetEvents(
       settledAt,
       updatedAt: settledAt,
     });
+
     if (index < SHELL_SETTLED_THREADS - SHELL_IDLE_SUBAGENTS) return [settled];
     const childId = ThreadId.make(`transfer-budget-settled-${index}-subagent`);
+
     return [
       settled,
       threadCreated(provider, childId, {

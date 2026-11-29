@@ -13,6 +13,7 @@ vi.mock("./useAvailableSettingsSearchItems", () => ({
   ],
   useHasSecretProvidersEnvironment: () => false,
 }));
+
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
 it("ignores composing keys in the search", async () => {
@@ -22,6 +23,7 @@ it("ignores composing keys in the search", async () => {
     </SidebarProvider>,
     { router: "/settings/general" },
   );
+
   const search = page.getByRole("combobox", { name: "Search settings" });
   await search.fill("theme");
   await expect.element(page.getByRole("option", { name: /Theme/ })).toBeVisible();
@@ -56,6 +58,7 @@ it("Esc clears a search of spaces and a held Esc keeps Settings open", async () 
     </AppRouteModal>,
     { router: "/settings/general" },
   );
+
   const settings = page.getByRole("dialog", { name: "Settings" });
   const search = page.getByRole("combobox", { name: "Search settings" });
   await expect.element(settings).toHaveFocus();
@@ -105,6 +108,7 @@ it("opens search from the physical Slash and F keys on non-US layouts", async ()
     const event = new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true });
     await act(() => document.body.dispatchEvent(event));
     expect(event.defaultPrevented, JSON.stringify(init)).toBe(opens);
+
     if (opens) await expect.element(search).toHaveFocus();
   }
 });
@@ -117,13 +121,17 @@ it("moves Tab through every settings section", async () => {
   const sections = settingsNavGroups(false)
     .flatMap((group) => group.paths)
     .map((to) => SETTINGS_SECTION_LABELS[to]);
+
   const tabbed: string[] = [];
+
   for (let step = 0; step < sections.length; step += 1) {
     await userEvent.tab();
     const section = document.activeElement?.closest("[data-settings-section]");
+
     if (!section) break;
     tabbed.push(section.textContent ?? "");
   }
+
   expect(tabbed).toEqual(sections);
 });
 
@@ -140,12 +148,15 @@ it.each([1280, 390])("names each group by a heading outside it at %ipx wide", as
       false,
     );
   }
+
   const groups = page.getByRole("group").elements();
   expect(groups).toHaveLength(settingsNavGroups(false).length);
+
   for (const group of groups) {
     const first = group.querySelector("[data-settings-section]")?.textContent;
     const heading = document.getElementById(group.getAttribute("aria-labelledby") ?? "");
     expect(heading?.tagName, `the group starting at ${first} has no heading`).toBe("H3");
   }
+
   expect(page.getByRole("tree").query()).toBeNull();
 });

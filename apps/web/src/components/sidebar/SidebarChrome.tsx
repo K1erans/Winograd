@@ -51,10 +51,12 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const gt = useGT();
+
   const backdropVariant = resolveSidebarStageBackdropVariant(
     stageLabel,
     environmentIdentificationMode,
   );
+
   const pillLabel =
     environmentIdentificationMode === "pill"
       ? resolveEnvironmentIdentificationPillLabel(stageLabel)
@@ -135,11 +137,14 @@ function HistoryNavigationButton({
   const enabled = useCanNavigateHistory(direction);
   const gt = useGT();
   const label = direction === "back" ? gt("Go back") : gt("Go forward");
+
   const shortcutLabel = shortcutLabelForCommand(
     keybindings,
     direction === "back" ? "navigation.back" : "navigation.forward",
   );
+
   const Icon = direction === "back" ? ArrowLeftIcon : ArrowRightIcon;
+
   return (
     <SharedTooltipTrigger
       render={
@@ -170,6 +175,7 @@ function HistoryNavigationButton({
 
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
+
   return (
     <Link
       aria-label={gt("Winograd home")}
@@ -228,16 +234,20 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebar();
+
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
+
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
+
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
     }
   };
+
   const handlePullRequestsClick = () => {
     closeMobileSidebar();
     void navigate({
@@ -245,10 +255,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       search: readPullRequestListPreferences(),
     });
   };
+
   const handleIssuesClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/issues", search: readIssueListPreferences() });
   };
+
   const handleSettingsClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/settings" });
@@ -258,6 +270,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     if (isMobile) {
       setOpenMobile(false);
     }
+
     void navigate({ to: "/usage" });
   };
 

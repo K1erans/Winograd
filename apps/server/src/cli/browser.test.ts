@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestConsole from "effect/testing/TestConsole";
@@ -15,13 +16,15 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 import { browserCommand } from "./browser.ts";
 
+const NOT_FOUND_TAG: PlatformError.SystemErrorTag = "NotFound";
+
 const USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 const BROWSER_ROOT = "/home/me/.t3/tools/chrome-headless-shell";
 const BROWSER = `${BROWSER_ROOT}/linux64/154/chrome-headless-shell`;
 
 const notFound = (method: string, path: string) =>
   PlatformError.systemError({
-    _tag: "NotFound",
+    _tag: NOT_FOUND_TAG,
     module: "FileSystem",
     method,
     pathOrDescriptor: path,
@@ -33,39 +36,47 @@ const runSetupAsRoot = (input: { readonly profile: string | undefined }) => {
     [USERNS_RESTRICTION, "1\n"],
     [BROWSER, ""],
   ]);
+
   if (input.profile !== undefined) {
     files.set(PreviewBrowserHost.APPARMOR_PROFILE_PATH, input.profile);
   }
+
   const directories = new Map([
     [BROWSER_ROOT, ["linux64"]],
     [`${BROWSER_ROOT}/linux64`, ["154"]],
   ]);
+
   const commands: Array<string> = [];
+
   const fileSystem = FileSystem.makeNoop({
     exists: (path) => Effect.succeed(files.has(path)),
     readFileString: (path) => {
       const content = files.get(path);
+
       return content === undefined
         ? Effect.fail(notFound("readFileString", path))
         : Effect.succeed(content);
     },
     readDirectory: (path) => {
       const entries = directories.get(path);
+
       return entries === undefined
         ? Effect.fail(notFound("readDirectory", path))
         : Effect.succeed(entries);
     },
     writeFileString: (path, content) => Effect.sync(() => void files.set(path, content)),
   });
+
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.sync(() => {
-      const { command: name, args } = command as unknown as {
-        readonly command: string;
-        readonly args: ReadonlyArray<string>;
-      };
+      if (!Predicate.isTagged(command, "StandardCommand")) throw new Error("Unexpected command");
+      const { command: name, args } = command;
+
       commands.push([name, ...args].join(" "));
+
       const output =
         name === "fc-match" ? "/usr/share/fonts/sans.ttf" : name === BROWSER ? "Chrome 154\n" : "";
+
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
@@ -81,12 +92,14 @@ const runSetupAsRoot = (input: { readonly profile: string | undefined }) => {
       });
     }),
   );
+
   return Effect.gen(function* () {
     yield* Command.runWith(browserCommand, { version: packageJson.version })([
       "setup",
       "--base-dir",
       "/home/me/.t3",
     ]);
+
     return {
       output: (yield* TestConsole.logLines).join("\n"),
       profile: files.get(PreviewBrowserHost.APPARMOR_PROFILE_PATH),

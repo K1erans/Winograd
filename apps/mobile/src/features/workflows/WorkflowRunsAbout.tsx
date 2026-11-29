@@ -27,6 +27,7 @@ export function WorkflowRunsAbout(props: {
   const m = useMessages();
   const navigation = useNavigation();
   const enabled = useServerConfigs().get(props.environmentId)?.settings.workflowsEnabled === true;
+
   const about = useEnvironmentQuery(
     enabled
       ? serverEnvironment.workflowRunsAbout({
@@ -35,14 +36,17 @@ export function WorkflowRunsAbout(props: {
         })
       : null,
   );
+
   if (!about.data || about.data.runs.length === 0) return null;
   const nodes = allWorkflowRunNodes(groupWorkflowRuns([], about.data.runs, about.data.questions));
+
   return (
     <View className="gap-2">
       <PullRequestSectionHeading>{gt("Workflow runs")}</PullRequestSectionHeading>
       {nodes.map((node) => {
         const state = workflowRunState(node, m);
         const question = node.questions[0];
+
         return (
           <Pressable
             key={node.run.runId}

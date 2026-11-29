@@ -14,6 +14,7 @@ describe("isSvgAttachment", () => {
       expect(isSvgAttachment(attachment)).toBe(true);
       expect(imageMimeType(attachment)).toBeNull();
     }
+
     expect(isSvgAttachment({ name: "diagram.svg", mimeType: "application/pdf" })).toBe(false);
     expect(isSvgAttachment({ name: "photo.png", mimeType: "image/png" })).toBe(false);
   });

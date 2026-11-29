@@ -11,6 +11,7 @@ import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 
 const run = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();
+
 const layer = it.layer(
   GitLabPullRequestCli.layer.pipe(
     Layer.provide(GitLabCli.layer),
@@ -18,7 +19,9 @@ const layer = it.layer(
     Layer.provide(FileSystem.layerNoop({})),
   ),
 );
+
 const input = { cwd: "/repo", repository: "acme/nested/web", number: 7 };
+
 const file = {
   old_path: "src/old.ts",
   new_path: "src/new.ts",
@@ -29,7 +32,17 @@ const file = {
   b_mode: "100644",
   diff: "@@ -1 +1 @@\n-before\n+after\n",
 };
-function output(body: unknown, stdoutTruncated = false) {
+
+type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | ReadonlyArray<JsonValue>
+  | { readonly [key: string]: JsonValue };
+
+function output(body: JsonValue, stdoutTruncated = false) {
   return Effect.succeed({
     exitCode: ChildProcessSpawner.ExitCode(0),
     stdout: JSON.stringify(body),
@@ -38,6 +51,7 @@ function output(body: unknown, stdoutTruncated = false) {
     stderrTruncated: false,
   });
 }
+
 function failure(failureKind: "not-found" | "authentication" | "rate-limited" | "command-failed") {
   return Effect.fail(
     new VcsProcessExitError({
@@ -50,6 +64,7 @@ function failure(failureKind: "not-found" | "authentication" | "rate-limited" | 
     }),
   );
 }
+
 afterEach(() => run.mockReset());
 
 layer("legacy GitLab diff requests through GitLabCli", (it) => {
@@ -80,6 +95,7 @@ layer("legacy GitLab diff requests through GitLabCli", (it) => {
   it.effect.each([false, true])("marks skipped file entries truncated (legacy: %s)", (legacy) =>
     Effect.gen(function* () {
       const entries = [file, { new_path: "missing-old-path.ts" }];
+
       if (legacy) run.mockReturnValueOnce(failure("not-found"));
       run.mockReturnValueOnce(output(legacy ? { changes: entries } : entries));
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
@@ -113,6 +129,7 @@ layer("legacy GitLab diff requests through GitLabCli", (it) => {
   it.effect("does not fall back for a missing commit or later MR page", () =>
     Effect.gen(function* () {
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
       for (const target of [
         { ...input, commit: "abc1234" },
         { ...input, cursor: "2" },
@@ -120,6 +137,7 @@ layer("legacy GitLab diff requests through GitLabCli", (it) => {
         run.mockReturnValueOnce(failure("not-found"));
         yield* cli.getMergeRequestDiff(target).pipe(Effect.flip);
       }
+
       expect(run).toHaveBeenCalledTimes(2);
     }),
   );

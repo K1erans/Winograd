@@ -1,4 +1,5 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
+import * as Predicate from "effect/Predicate";
 
 const MAX_LENGTH = 200;
 
@@ -9,9 +10,10 @@ type Node = ESTree.Node | ESTree.JSXElement["children"][number] | null | undefin
 
 const staticText = (node: Node): string => {
   if (!node) return "";
+
   switch (node.type) {
     case "Literal":
-      return typeof node.value === "string" ? node.value : "";
+      return Predicate.isString(node.value) ? node.value : "";
     case "TemplateLiteral":
       return node.quasis.map((quasi) => quasi.value.cooked ?? "").join("");
     case "JSXText":
@@ -19,6 +21,7 @@ const staticText = (node: Node): string => {
         .split(/\r\n|\n|\r/u)
         .map((line, index, lines) => {
           const start = index > 0 ? line.trimStart() : line;
+
           return index < lines.length - 1 ? start.trimEnd() : start;
         })
         .filter(Boolean)
@@ -31,8 +34,10 @@ const staticText = (node: Node): string => {
     case "ConditionalExpression": {
       const consequent = staticText(node.consequent);
       const alternate = staticText(node.alternate);
+
       return consequent.length >= alternate.length ? consequent : alternate;
     }
+
     default:
       return "";
   }
@@ -49,12 +54,16 @@ export default defineRule({
     return {
       JSXOpeningElement(node) {
         if (node.name.type !== "JSXIdentifier" || node.name.name !== "SettingsRow") return;
+
         for (const attribute of node.attributes) {
           if (attribute.type !== "JSXAttribute") continue;
+
           if (attribute.name.type !== "JSXIdentifier" || attribute.name.name !== "description") {
             continue;
           }
+
           const length = staticText(attribute.value).replace(/\s+/gu, " ").trim().length;
+
           if (length > MAX_LENGTH) context.report({ node: attribute, message: MESSAGE(length) });
         }
       },

@@ -1,5 +1,6 @@
 import type { ESTree } from "@oxlint/plugins";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 
 type ExpressionWrapper =
   | ESTree.ChainExpression
@@ -8,12 +9,12 @@ type ExpressionWrapper =
   | ESTree.TSAsExpression
   | ESTree.TSTypeAssertion;
 
-type AstNode = ESTree.Node;
+export type AstNode = ESTree.Node;
 
-const asAstNode = (node: unknown): Option.Option<AstNode> =>
-  typeof node === "object" && node !== null && "type" in node && typeof node.type === "string"
-    ? Option.some(node as AstNode)
-    : Option.none();
+export type MaybeAstNode = AstNode | null | undefined;
+
+const isAstNode = (value: unknown): value is AstNode =>
+  Predicate.isObject(value) && "type" in value && Predicate.isString(value.type);
 
 const isExpressionWrapper = (node: AstNode): node is ExpressionWrapper =>
   node.type === "ChainExpression" ||
@@ -22,37 +23,52 @@ const isExpressionWrapper = (node: AstNode): node is ExpressionWrapper =>
   node.type === "TSAsExpression" ||
   node.type === "TSTypeAssertion";
 
-export function unwrapExpression(node: unknown): Option.Option<AstNode> {
-  let current = asAstNode(node);
+export function unwrapExpression(node: MaybeAstNode): Option.Option<AstNode> {
+  if (node == null) return Option.none();
+  let current: AstNode = node;
 
-  while (Option.isSome(current) && isExpressionWrapper(current.value)) {
-    current = asAstNode(current.value.expression);
+  while (isExpressionWrapper(current)) {
+    current = current.expression;
   }
 
-  return current;
+  return Option.some(current);
 }
 
-export function getPropertyName(node: unknown): Option.Option<string> {
-  return Option.flatMap(asAstNode(node), (expression) => {
-    if (expression.type === "Identifier" && typeof expression.name === "string") {
-      return Option.some(expression.name);
-    }
-    if (expression.type === "PrivateIdentifier" && typeof expression.name === "string") {
-      return Option.some(expression.name);
-    }
-    if (expression.type === "Literal" && typeof expression.value === "string") {
-      return Option.some(expression.value);
-    }
-    return Option.none();
-  });
+export function getPropertyName(node: MaybeAstNode): Option.Option<string> {
+  if (node == null) return Option.none();
+
+  if (node.type === "Identifier" || node.type === "PrivateIdentifier") {
+    return Option.some(node.name);
+  }
+
+  if (node.type === "Literal" && Predicate.isString(node.value)) {
+    return Option.some(node.value);
+  }
+
+  return Option.none();
 }
 
 export function isIdentifier(node: Option.Option<AstNode>, name?: string): boolean {
   if (Option.isNone(node)) return false;
   const expression = node.value;
-  return (
-    expression.type === "Identifier" &&
-    typeof expression.name === "string" &&
-    (name === undefined || expression.name === name)
-  );
+
+  return expression.type === "Identifier" && (name === undefined || expression.name === name);
+}
+
+export function getAstChildren(node: AstNode): ReadonlyArray<AstNode> {
+  const children: Array<AstNode> = [];
+
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "parent") continue;
+
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (isAstNode(item)) children.push(item);
+      }
+    } else if (isAstNode(value)) {
+      children.push(value);
+    }
+  }
+
+  return children;
 }

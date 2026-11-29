@@ -91,6 +91,7 @@ export const matchAgentAnswer = <Agent extends { readonly id: string }>(
   answer: string,
 ) => {
   const trimmed = answer.trim();
+
   return (
     agents.find((_, index) => String(index + 1) === trimmed) ??
     agents.find((agent) => agent.id === trimmed.toLowerCase())
@@ -108,15 +109,19 @@ export const pickAgent = <Agent extends { readonly id: string; readonly label: s
     // close throws, so closing aborts every question.
     const closed = new AbortController();
     readline.once("close", () => closed.abort());
+
     try {
       const menu = agents
         .map((agent, index) => `  [${String(index + 1)}] ${agent.label}`)
         .join("\n");
+
       for (;;) {
         const answer = await readline.question(`Run triage with:\n${menu}\n> `, {
           signal: closed.signal,
         });
+
         const picked = matchAgentAnswer(agents, answer);
+
         if (picked !== undefined) {
           return picked;
         }
@@ -125,6 +130,7 @@ export const pickAgent = <Agent extends { readonly id: string; readonly label: s
       if (error instanceof Error && error.name === "AbortError") {
         return undefined;
       }
+
       throw error;
     } finally {
       readline.close();
@@ -144,6 +150,7 @@ const runInteractiveSession = (input: {
       stdio: [interactiveStdin(), "inherit", "inherit"],
       shell: input.shell,
     });
+
     child.once("error", (cause) =>
       resume(Effect.fail(new TriageAgentSpawnError({ command: input.command, cause }))),
     );
@@ -197,6 +204,7 @@ export const triageCommand = Command.make("triage", {
       });
 
       const installed: Array<TriageAgent> = [];
+
       for (const agent of TRIAGE_AGENTS) {
         if (yield* isCommandAvailable(agent.command)) {
           installed.push(agent);
@@ -205,8 +213,10 @@ export const triageCommand = Command.make("triage", {
 
       const requested = Option.getOrUndefined(flags.agent);
       let selected: TriageAgent | undefined;
+
       if (requested !== undefined) {
         selected = installed.find((agent) => agent.id === requested);
+
         if (selected === undefined) {
           return yield* new TriageAgentUnavailableError({
             agent: TRIAGE_AGENTS.find((agent) => agent.id === requested)?.command ?? requested,
@@ -219,11 +229,15 @@ export const triageCommand = Command.make("triage", {
         if (!process.stdin.isTTY || !process.stdout.isTTY) {
           return yield* new TriageAgentChoiceRequiredError();
         }
+
         const picked = yield* pickAgent(installed);
+
         if (picked === undefined) {
           yield* Console.log("\nNo agent started.");
+
           return;
         }
+
         selected = picked;
       }
 
@@ -240,25 +254,31 @@ export const triageCommand = Command.make("triage", {
             "Paste the prompt file into any coding agent to run triage by hand.",
           ].join("\n"),
         );
+
         return;
       }
 
       const model = Option.getOrUndefined(flags.model);
       const launchPrompt = buildTriageLaunchPrompt(promptFilePath);
+
       // The agent starts in the session directory, so a PATH match relative to this one would
       // be searched from there. Windows keeps the bare name for its .cmd shim handling.
       const onPath =
         (yield* HostProcess.Platform) === "win32"
           ? null
           : yield* resolveCommandPath(selected.command);
+
       const command = onPath === null ? selected.command : NodePath.resolve(onPath);
+
       const spawnSpec = yield* resolveSpawnCommand(command, [
         ...(model === undefined ? [] : ["--model", model]),
         ...(selected.promptArgs ?? []),
         launchPrompt,
       ]);
+
       yield* Console.log(`Starting ${selected.label}. It will ask what went wrong.\n`);
       const exitCode = yield* runInteractiveSession({ ...spawnSpec, cwd: sessionDir });
+
       if (exitCode !== 0) {
         process.exitCode = exitCode;
         yield* Console.log(

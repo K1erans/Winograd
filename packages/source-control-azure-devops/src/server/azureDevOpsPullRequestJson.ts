@@ -172,6 +172,7 @@ export interface AzureDevOpsPullRequest {
 /** Logins must match the email from `az account show`. */
 function toActor(raw: Schema.Schema.Type<typeof RawIdentitySchema> | null | undefined) {
   const login = trimmed(raw?.uniqueName) ?? trimmed(raw?.displayName);
+
   return login === null
     ? null
     : { login, name: trimmed(raw?.displayName), avatarUrl: trimmed(raw?.imageUrl) };
@@ -182,6 +183,7 @@ function toLabels(
 ): ReadonlyArray<PullRequestLabel> {
   return (raw ?? []).flatMap((label) => {
     const name = trimmed(label.name);
+
     return name === null ? [] : [{ name, color: null }];
   });
 }
@@ -215,7 +217,9 @@ function toLocation(
 ): AzureDevOpsRepositoryLocation | null {
   const project = trimmed(raw.repository?.project?.name);
   const repository = trimmed(raw.repository?.name);
+
   if (project === null || repository === null) return null;
+
   return { project, repository };
 }
 
@@ -223,6 +227,7 @@ function toAutoMergeMethod(
   raw: Schema.Schema.Type<typeof RawPullRequestSchema>,
 ): PullRequestMergeMethod | undefined {
   if (raw.autoCompleteSetBy == null) return undefined;
+
   switch (raw.completionOptions?.mergeStrategy?.trim().toLowerCase()) {
     case "squash":
       return "squash";
@@ -240,11 +245,15 @@ function toPullRequest(
   raw: Schema.Schema.Type<typeof RawPullRequestSchema>,
 ): AzureDevOpsPullRequest | null {
   const autoMergeMethod = toAutoMergeMethod(raw);
+
   const reviewers = (raw.reviewers ?? []).flatMap((reviewer) => {
     const actor = toActor(reviewer);
+
     return actor === null ? [] : [actor];
   });
+
   const closedAt = trimmed(raw.closedDate);
+
   const url = trimmed(
     azureDevOpsPullRequestWebUrl({
       pullRequestId: raw.pullRequestId,
@@ -255,30 +264,54 @@ function toPullRequest(
       repositoryName: raw.repository?.name,
     }),
   );
+
   const headBranch = trimmed(normalizeRefName(raw.sourceRefName));
   const baseBranch = trimmed(normalizeRefName(raw.targetRefName));
+
   if (url === null || headBranch === null || baseBranch === null) return null;
-  return {
-    number: raw.pullRequestId,
-    title: raw.title,
-    url,
-    author: toActor(raw.createdBy),
-    headBranch,
-    baseBranch,
-    state: toState(raw),
-    isDraft: raw.isDraft ?? false,
-    mergeability: toMergeability(raw.mergeStatus),
-    createdAt: raw.creationDate,
-    updatedAt: closedAt ?? raw.creationDate,
-    closedAt,
-    body: raw.description ?? "",
-    reviewRequestLogins: reviewers.map((reviewer) => reviewer.login),
-    reviewers,
-    labels: toLabels(raw.labels),
-    location: toLocation(raw),
-    autoMergeEnabled: (raw.autoCompleteSetBy ?? null) !== null,
-    ...(autoMergeMethod === undefined ? {} : { autoMergeMethod }),
-  };
+
+  return autoMergeMethod === undefined
+    ? {
+        number: raw.pullRequestId,
+        title: raw.title,
+        url,
+        author: toActor(raw.createdBy),
+        headBranch,
+        baseBranch,
+        state: toState(raw),
+        isDraft: raw.isDraft ?? false,
+        mergeability: toMergeability(raw.mergeStatus),
+        createdAt: raw.creationDate,
+        updatedAt: closedAt ?? raw.creationDate,
+        closedAt,
+        body: raw.description ?? "",
+        reviewRequestLogins: reviewers.map((reviewer) => reviewer.login),
+        reviewers,
+        labels: toLabels(raw.labels),
+        location: toLocation(raw),
+        autoMergeEnabled: (raw.autoCompleteSetBy ?? null) !== null,
+      }
+    : {
+        number: raw.pullRequestId,
+        title: raw.title,
+        url,
+        author: toActor(raw.createdBy),
+        headBranch,
+        baseBranch,
+        state: toState(raw),
+        isDraft: raw.isDraft ?? false,
+        mergeability: toMergeability(raw.mergeStatus),
+        createdAt: raw.creationDate,
+        updatedAt: closedAt ?? raw.creationDate,
+        closedAt,
+        body: raw.description ?? "",
+        reviewRequestLogins: reviewers.map((reviewer) => reviewer.login),
+        reviewers,
+        labels: toLabels(raw.labels),
+        location: toLocation(raw),
+        autoMergeEnabled: (raw.autoCompleteSetBy ?? null) !== null,
+        autoMergeMethod,
+      };
 }
 
 const decodeUnknownList = decodeJsonResult(Schema.Array(Schema.Unknown));
@@ -304,20 +337,26 @@ export function decodePullRequestListJson(
   raw: string,
 ): Result.Result<AzureDevOpsPullRequestBatch, DecodeFailure> {
   const decoded = decodeUnknownList(raw);
+
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
+
   const items: AzureDevOpsPullRequest[] = [];
   const rawIndexes: number[] = [];
+
   for (const [rawIndex, entry] of decoded.success.entries()) {
     const item = decodePullRequestEntry(entry);
+
     if (Exit.isFailure(item)) continue;
     const pullRequest = toPullRequest(item.value);
+
     if (pullRequest !== null) {
       items.push(pullRequest);
       rawIndexes.push(rawIndex);
     }
   }
+
   return Result.succeed({ items, rawIndexes, rawCount: decoded.success.length });
 }
 
@@ -326,6 +365,7 @@ export function decodePullRequestJson(
   raw: string,
 ): Result.Result<AzureDevOpsPullRequest | null, DecodeFailure> {
   const decoded = decodePullRequest(raw);
+
   return Result.isSuccess(decoded)
     ? Result.succeed(toPullRequest(decoded.success))
     : Result.fail(decoded.failure);
@@ -333,6 +373,7 @@ export function decodePullRequestJson(
 
 export function decodeViewerJson(raw: string): Result.Result<string | null, DecodeFailure> {
   const decoded = decodeViewer(raw);
+
   return Result.isSuccess(decoded)
     ? Result.succeed(trimmed(decoded.success.user?.name))
     : Result.fail(decoded.failure);
@@ -342,11 +383,14 @@ export function decodeLabelsJson(
   raw: string,
 ): Result.Result<ReadonlyArray<PullRequestLabel>, DecodeFailure> {
   const decoded = decodeLabelPage(raw);
+
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+
   return Result.succeed(
     toLabels(
       decoded.success.value.flatMap((entry) => {
         const label = decodeLabelEntry(entry);
+
         return Exit.isFailure(label) ? [] : [label.value];
       }),
     ),
@@ -357,18 +401,25 @@ export function decodeThreadsJson(
   raw: string,
 ): Result.Result<ReadonlyArray<PullRequestComment>, DecodeFailure> {
   const decoded = decodeThreadPage(raw);
+
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
+
   const comments: PullRequestComment[] = [];
+
   for (const entry of decoded.success.value) {
     const decodedThread = decodeThreadEntry(entry);
+
     if (Exit.isFailure(decodedThread)) continue;
     const thread = decodedThread.value;
+
     if (thread.isDeleted === true) continue;
     const path = toRepositoryPath(thread.threadContext?.filePath);
+
     for (const comment of thread.comments ?? []) {
       const publishedDate = trimmed(comment.publishedDate);
+
       if (
         comment.isDeleted === true ||
         comment.commentType?.trim().toLowerCase() === "system" ||
@@ -377,6 +428,7 @@ export function decodeThreadsJson(
       ) {
         continue;
       }
+
       comments.push({
         id: `${thread.id}:${comment.id ?? 0}`,
         kind: path === null ? "issue-comment" : "review-comment",
@@ -389,6 +441,7 @@ export function decodeThreadsJson(
       });
     }
   }
+
   return Result.succeed(
     comments.toSorted((left, right) => left.createdAt.localeCompare(right.createdAt)),
   );
@@ -398,6 +451,7 @@ type RawPolicyEvaluation = Schema.Schema.Type<typeof RawPolicyEvaluationSchema>;
 
 const BUILD_POLICY_TYPE = "0609b952-1397-4640-95ec-e00a01b2c241";
 const STATUS_POLICY_TYPE = "cbdc66da-9728-4af8-aada-9a5a32e4a226";
+
 // Other policy types wait on people or restrict pushes, so they would read as checks that never end.
 const CHECK_POLICY_TYPES = new Set([BUILD_POLICY_TYPE, STATUS_POLICY_TYPE]);
 
@@ -406,6 +460,7 @@ function toPolicyCheckProgress(
   raw: RawPolicyEvaluation,
 ): Pick<PullRequestCheck, "status" | "description"> {
   const settled = (status: PullRequestCheck["status"]) => ({ status, description: null });
+
   switch (raw.status.trim().toLowerCase()) {
     case "approved":
       return settled("success");
@@ -422,8 +477,11 @@ function toPolicyCheckProgress(
       // A watch counts anything settled as passed, so an unknown status cannot be.
       return settled("pending");
   }
+
   const expired = raw.context?.isExpired === true;
+
   if (!expired && raw.configuration.settings?.manualQueueOnly !== true) return settled("pending");
+
   // Only a blocking build holds the pull request; an optional one nobody queues never runs.
   return {
     status: raw.configuration.isBlocking === true ? "action-required" : "skipped",
@@ -435,6 +493,7 @@ function toPolicyCheckProgress(
 function toPolicyCheckUrl(raw: RawPolicyEvaluation): string | null {
   const buildId = raw.context?.buildId;
   const [projectUrl, rest] = (raw.configuration.url ?? "").split("/_apis/", 2);
+
   return buildId == null || rest === undefined
     ? null
     : `${projectUrl}/_build/results?buildId=${buildId}`;
@@ -442,6 +501,7 @@ function toPolicyCheckUrl(raw: RawPolicyEvaluation): string | null {
 
 function toPolicyCheck(raw: RawPolicyEvaluation, isDraft: boolean): PullRequestCheck | null {
   const { configuration, context } = raw;
+
   if (
     !CHECK_POLICY_TYPES.has(configuration.type.id.toLowerCase()) ||
     configuration.isEnabled === false ||
@@ -449,10 +509,12 @@ function toPolicyCheck(raw: RawPolicyEvaluation, isDraft: boolean): PullRequestC
   ) {
     return null;
   }
+
   // A build Azure holds back on a draft stays out, as nothing would ever finish it.
   if (isDraft && raw.status.trim().toLowerCase() === "queued" && context?.buildId == null) {
     return null;
   }
+
   return {
     name:
       trimmed(configuration.settings?.displayName) ??
@@ -479,10 +541,13 @@ export function decodePolicyChecksJson(
   input: { readonly isDraft: boolean },
 ): Result.Result<AzureDevOpsPolicyCheckPage, DecodeFailure> {
   const decoded = decodePolicyEvaluations(raw);
+
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+
   return Result.succeed({
     checks: decoded.success.flatMap((evaluation) => {
       const check = toPolicyCheck(evaluation, input.isDraft);
+
       return check === null ? [] : [check];
     }),
     rawCount: decoded.success.length,
@@ -564,6 +629,7 @@ const decodeItemContent = decodeJsonResult(RawItemContentSchema);
 function toRepositoryPath(value: string | null | undefined): string | null {
   if (value === undefined || value === null) return null;
   const path = value.replace(/^\/+/, "");
+
   return path.length === 0 ? null : path;
 }
 
@@ -578,9 +644,13 @@ function toChangeKind(
       .map((part) => part.trim())
       .filter((part) => part.length > 0),
   );
+
   if (parts.has("delete")) return "deleted";
+
   if (renamed || parts.has("rename")) return parts.has("edit") ? "rename-changed" : "rename-pure";
+
   if (parts.has("add")) return "new";
+
   return "change";
 }
 
@@ -588,17 +658,22 @@ export function decodeIterationsJson(
   raw: string,
 ): Result.Result<ReadonlyArray<AzureDevOpsIteration>, DecodeFailure> {
   const decoded = decodeIterationPage(raw);
+
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
   const iterations: AzureDevOpsIteration[] = [];
+
   for (const entry of decoded.success.value) {
     const decodedIteration = decodeIterationEntry(entry);
+
     if (Exit.isFailure(decodedIteration)) continue;
     const iteration = decodedIteration.value;
     const headCommit = trimmed(iteration.sourceRefCommit?.commitId);
     const mergeBaseCommit = trimmed(iteration.commonRefCommit?.commitId);
+
     if (headCommit === null || mergeBaseCommit === null) continue;
     iterations.push({ id: iteration.id, headCommit, mergeBaseCommit });
   }
+
   return Result.succeed(iterations.toSorted((left, right) => left.id - right.id));
 }
 
@@ -606,20 +681,28 @@ export function decodeIterationChangesJson(
   raw: string,
 ): Result.Result<AzureDevOpsChangePage, DecodeFailure> {
   const decoded = decodeChangePage(raw);
+
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
   const changes: AzureDevOpsChangeEntry[] = [];
+
   for (const entry of decoded.success.changeEntries) {
     const decodedChange = decodeChangeEntry(entry);
+
     if (Exit.isFailure(decodedChange)) continue;
     const change = decodedChange.value;
+
     // Azure uses either field for renames, depending on route/version.
     const sourcePath =
       toRepositoryPath(change.sourceServerItem) ?? toRepositoryPath(change.originalPath);
+
     const deleted = toChangeKind(change.changeType, false) === "deleted";
     // A deleted file has no `item.path`; only the source fields name it.
     const path = toRepositoryPath(change.item?.path) ?? (deleted ? sourcePath : null);
+
     if (path === null) continue;
+
     if (change.item?.isFolder === true) continue;
+
     if ((change.item?.gitObjectType ?? "blob").toLowerCase() !== "blob") continue;
     const oldPath = sourcePath ?? path;
     changes.push({
@@ -631,7 +714,9 @@ export function decodeIterationChangesJson(
       originalObjectId: trimmed(change.item?.originalObjectId),
     });
   }
+
   const nextSkip = decoded.success.nextSkip ?? null;
+
   return Result.succeed({
     changes,
     nextSkip: nextSkip !== null && Number.isSafeInteger(nextSkip) && nextSkip > 0 ? nextSkip : null,
@@ -643,6 +728,7 @@ export function decodeItemContentJson(
   raw: string,
 ): Result.Result<AzureDevOpsItemContent, DecodeFailure> {
   const decoded = decodeItemContent(raw);
+
   return Result.isSuccess(decoded)
     ? Result.succeed({
         contents: decoded.success.content ?? "",

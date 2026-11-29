@@ -61,17 +61,21 @@ export function reconcileEnvFile(
   const assignment = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/u;
   const pending = new Map(Object.entries(entries));
   const out: string[] = [];
+
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]!;
     const match = assignment.exec(line);
     const name = match?.[1];
+
     if (match === null || name === undefined || !(name in entries)) {
       out.push(line);
       continue;
     }
+
     // Multiline assignments end at their closing quote; parseEnv consumes only the opening line if it is unclosed.
     const rawValue = match[2] ?? "";
     const quote = /^(['"`])/u.exec(rawValue)?.[1];
+
     if (quote !== undefined && !closesQuote(rawValue, quote)) {
       for (let closing = index + 1; closing < lines.length; closing += 1) {
         if (lines[closing]!.includes(quote)) {
@@ -80,13 +84,17 @@ export function reconcileEnvFile(
         }
       }
     }
+
     const value = pending.get(name);
+
     if (value !== undefined) {
       out.push(`${name}=${value}`);
       pending.delete(name);
     }
   }
+
   for (const [name, value] of pending) out.push(`${name}=${value}`);
+
   return out.length === 0 ? "" : `${out.join("\n")}\n`;
 }
 
@@ -104,17 +112,22 @@ export const PublishClientConfig = Alchemy.Action(
     const override = yield* Config.String("T3CODE_RELAY_CLIENT_CONFIG_ENV").pipe(Config.option);
     const repoRootEnv = path.fromFileUrl(new URL("../../../.env", import.meta.url));
     const target = Option.isSome(override) ? override.value : yield* repoRootEnv;
+
     return Effect.fn(function* (input: RelayClientConfig) {
       const url = input.url;
+
       if (url === undefined) return yield* new RelayUrlUnavailableError();
       const entries = relayClientConfigEnv({ ...input, url });
+
       // Reject line breaks in provider values to prevent injected assignments.
       for (const [name, value] of Object.entries(entries)) {
         if (/[\r\n]/u.test(value)) return yield* new EnvValueNotSingleLineError({ key: name });
       }
+
       const existing = (yield* fs.exists(target)) ? yield* fs.readFileString(target) : "";
       yield* fs.writeFileString(target, reconcileEnvFile(existing, entries));
       yield* Console.log(`Wrote relay client configuration to ${target}`);
+
       return { path: target };
     });
   }),

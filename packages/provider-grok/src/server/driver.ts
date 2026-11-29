@@ -11,7 +11,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { makeGrokTextGeneration } from "./textGeneration.ts";
+import { createGrokTextGeneration } from "./textGeneration.ts";
 import { GrokAdapterV2Driver, type GrokAdapterV2DriverEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
@@ -46,11 +46,14 @@ import {
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
+
 const decodeGrokSettings = Schema.decodeSync(GrokSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("grok");
+
 // npm latest matches the stable channel installed by grok update.
 const GROK_NPM_PACKAGE = "@xai-official/grok";
+
 // npm 12 blocks the postinstall that moves the new binary in, yet exits 0, so allow it by env.
 // Mise and Homebrew casks upgrade through their manager; `grok update` would install a second
 // copy, so a cask its brew cannot vouch for stays manual, as does a Nix store install.
@@ -62,12 +65,15 @@ const UPDATE: ProviderMaintenanceCapabilitiesResolver = {
         packageName: GROK_NPM_PACKAGE,
       });
     }
+
     const mise = yield* resolveMiseProviderMaintenance(
       { provider: DRIVER_KIND, packageName: GROK_NPM_PACKAGE },
       { tool: "grok" },
       context,
     );
+
     if (mise) return mise;
+
     if ([context.resolvedCommandPath, context.realCommandPath].some(isNixStoreCommandPath)) {
       return makeManualOnlyProviderMaintenanceCapabilities({
         provider: DRIVER_KIND,
@@ -75,7 +81,9 @@ const UPDATE: ProviderMaintenanceCapabilitiesResolver = {
         installPath: context.realCommandPath,
       });
     }
+
     const homebrew = homebrewOwnershipFromCommandPath(context.realCommandPath);
+
     // Only a cask is Grok's: a formula keg such as `node` holding an npm global is not.
     if (homebrew?.kind === "cask") {
       return (
@@ -91,12 +99,14 @@ const UPDATE: ProviderMaintenanceCapabilitiesResolver = {
         })
       );
     }
+
     const path = yield* Path.Path;
     const fileSystem = yield* FileSystem.FileSystem;
     const name = path.basename(context.realCommandPath).toLowerCase();
     const installDir = path.dirname(context.realCommandPath);
     const installDirName = path.basename(installDir).toLowerCase();
     const home = path.dirname(installDir);
+
     // `grok update` installs under `$GROK_HOME`, so a script install keeps its own home even if the
     // instance sets another: `<home>/bin/grok` links into `<home>/downloads`, or on Windows is a copy
     // beside it. Only an install script creates `downloads`, so a bare `bin/grok` elsewhere is not one.
@@ -108,7 +118,9 @@ const UPDATE: ProviderMaintenanceCapabilitiesResolver = {
             (yield* fileSystem
               .exists(path.join(home, "downloads"))
               .pipe(Effect.orElseSucceed(() => false))))));
+
     const scriptHome = isScriptInstall ? { GROK_HOME: home } : {};
+
     return makeProviderMaintenanceCapabilities({
       provider: DRIVER_KIND,
       packageName: GROK_NPM_PACKAGE,
@@ -165,10 +177,12 @@ export const GrokDriver: ProviderDriver<GrokSettings, GrokDriverEnv, Path.Path> 
     const host = yield* ProviderHost.ProviderHost;
     const { cwd } = host.paths;
     const processEnv = yield* mergeProviderInstanceEnvironment(environment);
+
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
     });
+
     const stampIdentity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
@@ -176,7 +190,9 @@ export const GrokDriver: ProviderDriver<GrokSettings, GrokDriverEnv, Path.Path> 
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+
     const effectiveConfig = { ...config, enabled } satisfies GrokSettings;
+
     const resolveMaintenance = yield* makeCachedProviderMaintenanceResolution(
       resolveProviderMaintenanceCapabilitiesEffect(UPDATE, {
         binaryPath: effectiveConfig.binaryPath,
@@ -188,6 +204,7 @@ export const GrokDriver: ProviderDriver<GrokSettings, GrokDriverEnv, Path.Path> 
         Effect.provideService(Path.Path, path),
       ),
     );
+
     const orchestrationAdapter = yield* GrokAdapterV2Driver.create({
       instanceId,
       displayName,
@@ -206,7 +223,8 @@ export const GrokDriver: ProviderDriver<GrokSettings, GrokDriverEnv, Path.Path> 
           }),
       ),
     );
-    const textGeneration = yield* makeGrokTextGeneration(effectiveConfig, processEnv);
+
+    const textGeneration = yield* createGrokTextGeneration(effectiveConfig, processEnv);
 
     const checkProvider = checkGrokProviderStatus(effectiveConfig, processEnv, cwd).pipe(
       Effect.filterOrElse(
@@ -234,16 +252,16 @@ export const GrokDriver: ProviderDriver<GrokSettings, GrokDriverEnv, Path.Path> 
     );
 
     const checkUsageLimits = readGrokAccount(processEnv).pipe(
-      Effect.map(({ email, usageLimits }) => ({
-        usageLimits,
-        ...(email ? { auth: { email } } : {}),
-      })),
+      Effect.map(({ email, usageLimits }) =>
+        email ? { usageLimits, auth: { email } } : { usageLimits },
+      ),
       Effect.provideService(HttpClient.HttpClient, httpClient),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
 
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
+
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<GrokSettings>>({
       resolveMaintenance,
       getSettings: snapshotSettings.getSettings,
@@ -280,6 +298,7 @@ export const GrokDriver: ProviderDriver<GrokSettings, GrokDriverEnv, Path.Path> 
           }),
       ),
     );
+
     const snapshotForCwd = (workspaceCwd: string) =>
       !effectiveConfig.enabled
         ? snapshot.getSnapshot

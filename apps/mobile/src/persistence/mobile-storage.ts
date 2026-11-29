@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as MobileSecureStorage from "./mobile-secure-storage";
+import { Predicate } from "effect";
 
 const AGENT_AWARENESS_DEVICE_ID_KEY = "t3code.agent-awareness.device-id";
 const ANALYTICS_DEVICE_ID_KEY = "t3code.analytics.device-id";
@@ -108,26 +109,32 @@ export const make = Effect.fn("MobileStorage.make")(function* () {
 
   const parseJson = <A>(key: string, raw: string): A | null => {
     if (!raw.trim()) return null;
+
     try {
+      // SAFETY: storage holds only what writeJson encoded for this key; every reader still checks
+      // each field before using it.
       return JSON.parse(raw) as A;
     } catch (cause) {
       console.warn(
         "[mobile-storage] ignored invalid JSON",
         new MobileStorageDecodeError({ key, cause }),
       );
+
       return null;
     }
   };
 
   const readJson = Effect.fn("MobileStorage.readJson")(function* <A>(key: string) {
     const raw = (yield* secureStorage.getItem(key)) ?? "";
+
     return parseJson<A>(key, raw);
   });
 
-  const writeJson = Effect.fn("MobileStorage.writeJson")(function* (key: string, value: unknown) {
+  const writeJson = Effect.fn("MobileStorage.writeJson")(function* <A>(key: string, value: A) {
     const encoded = yield* encodeJson(value).pipe(
       Effect.mapError((cause) => new MobileStorageEncodeError({ key, cause })),
     );
+
     yield* secureStorage.setItem(key, encoded);
   });
 
@@ -135,14 +142,19 @@ export const make = Effect.fn("MobileStorage.make")(function* () {
     key: string,
   ) {
     const existing = yield* secureStorage.getItem(key);
+
     if (existing?.trim()) return existing;
+
     const created = yield* Effect.tryPromise({
       try: () => import("../lib/uuid").then(({ uuidv4 }) => uuidv4()),
       catch: (cause) => new MobileDeviceIdGenerationError({ cause }),
     });
+
     yield* secureStorage.setItem(key, created);
+
     return created;
   }, deviceIdLock.withPermits(1));
+
   const loadOrCreateAgentAwarenessDeviceId = loadOrCreateRandomId(AGENT_AWARENESS_DEVICE_ID_KEY);
 
   const loadAgentAwarenessDeviceId = secureStorage
@@ -155,19 +167,20 @@ export const make = Effect.fn("MobileStorage.make")(function* () {
     Effect.map((parsed) => {
       if (
         !parsed ||
-        typeof parsed !== "object" ||
-        typeof parsed.identity !== "string" ||
-        typeof parsed.signature !== "string"
+        !Predicate.isObjectOrArray(parsed) ||
+        !Predicate.isString(parsed.identity) ||
+        !Predicate.isString(parsed.signature)
       ) {
         return null;
       }
-      return {
-        identity: parsed.identity,
-        signature: parsed.signature,
-        ...(typeof parsed.pushToStartToken === "string" && parsed.pushToStartToken
-          ? { pushToStartToken: parsed.pushToStartToken }
-          : {}),
-      };
+
+      return Predicate.isString(parsed.pushToStartToken) && parsed.pushToStartToken
+        ? {
+            identity: parsed.identity,
+            signature: parsed.signature,
+            pushToStartToken: parsed.pushToStartToken,
+          }
+        : { identity: parsed.identity, signature: parsed.signature };
     }),
   );
 
@@ -179,11 +192,11 @@ export const make = Effect.fn("MobileStorage.make")(function* () {
         parsed?.threads ?? [],
         Arr.filter(
           (thread) =>
-            typeof thread?.environmentId === "string" &&
+            Predicate.isString(thread?.environmentId) &&
             thread.environmentId.length > 0 &&
-            typeof thread.threadId === "string" &&
+            Predicate.isString(thread.threadId) &&
             thread.threadId.length > 0 &&
-            typeof thread.title === "string",
+            Predicate.isString(thread.title),
         ),
       ),
     ),

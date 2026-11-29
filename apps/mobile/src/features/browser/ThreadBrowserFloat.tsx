@@ -14,6 +14,7 @@ import { browserTabTitle } from "./browserTabs";
 import { PreviewStreamWebView } from "./PreviewStreamWebView";
 import { useThreadServerBrowserTabs } from "../../state/preview";
 import { usePreparedConnection } from "../../state/session";
+import { Predicate } from "effect";
 
 const PLAYER_LONG_SIDE = 184;
 const PLAYER_ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
@@ -30,18 +31,21 @@ export function ThreadBrowserFloat(props: {
   // Read here rather than by the thread screen, so a list read re-renders only the float.
   const { tabs, loaded } = useThreadServerBrowserTabs(props);
   const [tabId, setTabId] = useState<string | null>(null);
+
   // The reveal requests already seen, so only a tab revealed after the first
   // list pops the player.
   const [seen, setSeen] = useState<{
     readonly tabs: ReadonlyArray<PreviewSessionSnapshot>;
     readonly reveals: ReadonlyMap<string, string | undefined>;
   } | null>(null);
+
   if (loaded && seen?.tabs !== tabs) {
     setSeen({
       tabs,
       reveals: new Map(tabs.map((tab) => [tab.tabId, tab.revealRequest?.id])),
     });
     const previous = seen?.reveals;
+
     const opened =
       previous === undefined
         ? undefined
@@ -52,19 +56,25 @@ export function ThreadBrowserFloat(props: {
                 ? previous.get(tab.tabId) !== tab.revealRequest.id
                 : !previous.has(tab.tabId)),
           );
+
     if (opened !== undefined) setTabId(opened.tabId);
   }
+
   const focused = useIsFocused();
   const foreground = useAppForeground();
   const tab = tabs.find((entry) => entry.tabId === tabId) ?? null;
   const onOpen = props.onOpen;
+
   const open = () => {
     if (tabId === null) return;
     setTabId(null);
     onOpen(tabId);
   };
+
   const close = () => setTabId(null);
+
   if (!tab || !focused) return null;
+
   return (
     <FloatingBrowserPlayer
       environmentId={props.environmentId}
@@ -97,6 +107,7 @@ function FloatingBrowserPlayer(props: {
   const width = aspect >= 1 ? PLAYER_LONG_SIDE : Math.round(PLAYER_LONG_SIDE * aspect);
   const height = Math.round(width / aspect);
   const background = themeVariables["--color-sheet-solid"];
+
   return (
     <Animated.View
       entering={PLAYER_ENTERING}
@@ -119,7 +130,7 @@ function FloatingBrowserPlayer(props: {
             threadId={props.threadId}
             tabId={props.tab.tabId}
             pdfUri={
-              props.tab.navStatus._tag === "Success"
+              Predicate.isTagged(props.tab.navStatus, "Success")
                 ? previewPdfAssetUrl(props.tab.navStatus.url, httpBaseUrl)
                 : null
             }

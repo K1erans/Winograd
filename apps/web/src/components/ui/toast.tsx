@@ -35,6 +35,7 @@ import {
 } from "./toast.logic";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { SharedTooltipTrigger } from "./shared-tooltip";
+import { Predicate } from "effect";
 
 export type ThreadToastData = {
   threadRef?: ScopedThreadRef | null;
@@ -72,7 +73,9 @@ export type ThreadToastData = {
 };
 
 type BaseToastManager = ReturnType<typeof Toast.createToastManager<ThreadToastData>>;
+
 type ToastManagerListener = Parameters<BaseToastManager[" subscribe"]>[0];
+
 type ToastManagerEvent = Parameters<ToastManagerListener>[0];
 
 /**
@@ -87,15 +90,20 @@ function createBufferedToastManager(): BaseToastManager {
   manager[" subscribe"]((event) => {
     if (listeners.size === 0) {
       pending.push(event);
+
       return;
     }
+
     for (const listener of listeners) listener(event);
   });
+
   return {
     ...manager,
     " subscribe"(listener) {
       listeners.add(listener);
+
       for (const event of pending.splice(0)) listener(event);
+
       return () => {
         listeners.delete(listener);
       };
@@ -105,7 +113,9 @@ function createBufferedToastManager(): BaseToastManager {
 
 const toastManager = createBufferedToastManager();
 const anchoredToastManager = createBufferedToastManager();
+
 type ToastId = ReturnType<typeof toastManager.add>;
+
 const threadToastVisibleTimeoutRemainingMs = new Map<ToastId, number>();
 
 const TOAST_ICONS = {
@@ -117,17 +127,24 @@ const TOAST_ICONS = {
 } as const;
 
 const ERROR_DESCRIPTION_CLAMP_MIN_CHARS = 180;
-function errorDescriptionClampClass(type: unknown, description: unknown): string | undefined {
-  if (type !== "error" || typeof description !== "string") {
+
+function errorDescriptionClampClass(
+  type: string | undefined,
+  description: ReactNode,
+): string | undefined {
+  if (type !== "error" || !Predicate.isString(description)) {
     return undefined;
   }
+
   if (description.length < ERROR_DESCRIPTION_CLAMP_MIN_CHARS) {
     return undefined;
   }
+
   return "line-clamp-4";
 }
 
 const toastCornerDismissClass = "absolute z-20 -top-1.5 -right-1.5";
+
 const toastCornerOrbClass = cn(
   "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/60 bg-popover/92 text-muted-foreground shadow-sm outline-none backdrop-blur-sm",
   "transition-[color,background-color,box-shadow] hover:bg-popover hover:text-foreground",
@@ -151,6 +168,7 @@ function CopyErrorButton({ text }: { text: string }) {
       failureMessage: msg("Failed to copy error-message to the clipboard."),
     },
   });
+
   const gt = useGT();
   const label = isCopied ? gt("Copied error") : gt("Copy error");
 
@@ -213,17 +231,19 @@ function ToastDescriptionAndExpandable({
   toastType,
 }: {
   toastData: ThreadToastData | undefined;
-  toastDescription: unknown;
-  toastType: unknown;
+  toastDescription: ReactNode;
+  toastType: string | undefined;
 }) {
   const expandableContent = toastData?.expandableContent;
   const labels = toastData?.expandableLabels ?? {};
   const descriptionTrigger = toastData?.expandableDescriptionTrigger ?? false;
   const gt = useGT();
+
   const descriptionClassName = cn(
     "min-w-0 select-text wrap-break-word text-muted-foreground",
     errorDescriptionClampClass(toastType, toastDescription),
   );
+
   const [open, setOpen] = useState(false);
 
   if (!expandableContent) {
@@ -243,6 +263,7 @@ function ToastDescriptionAndExpandable({
   const collapseLabel = labels.collapse ?? gt("Hide details");
 
   const toggle = () => setOpen((v) => !v);
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -313,29 +334,38 @@ interface ToastBodyDescriptor {
 
 function deriveToastBodyDescriptor(toast: {
   readonly type?: string | undefined;
-  readonly description?: unknown;
-  readonly actionProps?: unknown;
+  readonly description?: ReactNode;
+  readonly actionProps?: { readonly children?: ReactNode } | undefined;
   readonly data?: ThreadToastData | undefined;
 }): ToastBodyDescriptor {
+  // SAFETY: toasts are created with TOAST_ICONS types; any other type reads undefined and renders no icon.
   const Icon = toast.type ? TOAST_ICONS[toast.type as keyof typeof TOAST_ICONS] : null;
+
   const stackedActionLayout =
     hasVisibleToastAction(toast.actionProps) && toast.data?.actionLayout === "stacked-end";
+
   const actionVariant: NonNullable<ThreadToastData["actionVariant"]> =
     toast.data?.actionVariant ?? "default";
+
   const secondaryActionVariant: NonNullable<ThreadToastData["secondaryActionVariant"]> =
     toast.data?.secondaryActionVariant ?? "outline";
+
   const copyErrorText =
-    toast.type === "error" && typeof toast.description === "string" && !toast.data?.hideCopyButton
+    toast.type === "error" && Predicate.isString(toast.description) && !toast.data?.hideCopyButton
       ? toast.description
       : null;
+
   const hasAdditionalActions = (toast.data?.additionalActions?.length ?? 0) > 0;
   const hasSecondaryAction = toast.data?.secondaryActionProps !== undefined;
+
   const hasTrailingControls =
     copyErrorText !== null ||
     hasVisibleToastAction(toast.actionProps) ||
     hasAdditionalActions ||
     hasSecondaryAction;
+
   const inlineContentEndPad = hasTrailingControls ? "pr-6" : "pr-3.5";
+
   return {
     Icon,
     stackedActionLayout,
@@ -350,8 +380,8 @@ function deriveToastBodyDescriptor(toast: {
 interface ToastBodyContentProps extends ToastBodyDescriptor {
   readonly actionProps: { readonly children?: ReactNode } | undefined;
   readonly toastData: ThreadToastData | undefined;
-  readonly toastDescription: unknown;
-  readonly toastType: unknown;
+  readonly toastDescription: ReactNode;
+  readonly toastType: string | undefined;
 }
 
 function ToastBodyContent({
@@ -369,6 +399,7 @@ function ToastBodyContent({
   const additionalActions = toastData?.additionalActions ?? [];
   const secondaryActionProps = toastData?.secondaryActionProps;
   const leadingIcon = toastData?.leadingIcon;
+
   const { className: secondaryActionClassName, ...secondaryActionRest } =
     secondaryActionProps ?? {};
 
@@ -464,6 +495,7 @@ interface ToastProviderProps extends Toast.Provider.Props {
 
 function useActiveThreadRefFromRoute(): ScopedThreadRef | null {
   const routeTarget = useThreadRouteTarget();
+
   const activeDraftSession = useComposerDraftStore((store) =>
     routeTarget?.kind === "draft" ? store.getDraftSession(routeTarget.draftId) : null,
   );
@@ -471,12 +503,14 @@ function useActiveThreadRefFromRoute(): ScopedThreadRef | null {
   if (routeTarget?.kind === "server") {
     return routeTarget.threadRef;
   }
+
   if (routeTarget?.kind === "draft" && activeDraftSession) {
     return {
       environmentId: activeDraftSession.environmentId,
       threadId: activeDraftSession.threadId,
     };
   }
+
   return null;
 }
 
@@ -490,6 +524,7 @@ function ThreadToastVisibleAutoDismiss({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismiss timer that pauses on visibilitychange, focus and blur so it only counts visible time
   useEffect(() => {
     if (!dismissAfterVisibleMs || dismissAfterVisibleMs <= 0) return;
+
     if (typeof window === "undefined" || typeof document === "undefined") return;
 
     let remainingMs = threadToastVisibleTimeoutRemainingMs.get(toastId) ?? dismissAfterVisibleMs;
@@ -520,10 +555,13 @@ function ThreadToastVisibleAutoDismiss({
 
     const start = () => {
       if (closed || startedAtMs !== null) return;
+
       if (remainingMs <= 0) {
         closeToast();
+
         return;
       }
+
       startedAtMs = Date.now();
       clearTimer();
       timeoutId = window.setTimeout(() => {
@@ -535,10 +573,13 @@ function ThreadToastVisibleAutoDismiss({
 
     const syncTimer = () => {
       const shouldRun = document.visibilityState === "visible" && document.hasFocus();
+
       if (shouldRun) {
         start();
+
         return;
       }
+
       pause();
     };
 
@@ -573,14 +614,17 @@ function Toasts({ position }: { position: ToastPosition }) {
   const activeThreadRef = useActiveThreadRefFromRoute();
   const gt = useGT();
   const isTop = position.startsWith("top");
+
   const visibleToasts = toasts.filter((toast) =>
     shouldRenderThreadScopedToast(toast.data, activeThreadRef),
   );
+
   const visibleToastLayout = buildVisibleToastLayout(visibleToasts);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes the module-level remaining-time map of toasts the manager has dropped
   useEffect(() => {
     const activeToastIds = new Set(toasts.map((toast) => toast.id));
+
     for (const toastId of threadToastVisibleTimeoutRemainingMs.keys()) {
       if (!activeToastIds.has(toastId)) {
         threadToastVisibleTimeoutRemainingMs.delete(toastId);
@@ -602,6 +646,7 @@ function Toasts({ position }: { position: ToastPosition }) {
         )}
         data-position={position}
         data-slot="toast-viewport"
+        // SAFETY: CSS custom properties are absent from CSSProperties; React forwards them to the element.
         style={
           {
             "--toast-frontmost-height": `${visibleToastLayout.frontmostHeight}px`,
@@ -613,6 +658,7 @@ function Toasts({ position }: { position: ToastPosition }) {
             visibleIndex,
             visibleToastLayout.items.length,
           );
+
           const bodyDescriptor = deriveToastBodyDescriptor(toast);
           const { stackedActionLayout, inlineContentEndPad } = bodyDescriptor;
 
@@ -659,6 +705,7 @@ function Toasts({ position }: { position: ToastPosition }) {
               )}
               data-position={position}
               key={toast.id}
+              // SAFETY: CSS custom properties are absent from CSSProperties; React forwards them to the element.
               style={
                 {
                   "--toast-index": visibleIndex,
@@ -824,6 +871,7 @@ function AnchoredToasts() {
 }
 
 export { stackedThreadToast } from "./toastHelpers";
+
 export type { StackedThreadToastOptions } from "./toastHelpers";
 
 export {

@@ -24,11 +24,13 @@ import {
   isRejectedSecondaryBootstrap,
   nextRejectedSecondaryBootstrap,
   primaryRegistrationToRetainAfterTopologyRead,
+  PrimaryEnvironmentTargetRead,
   prepareDesktopSshEnvironment,
   provisionDesktopSshEnvironment,
   secondaryRegistrationsToRetainAfterTopologyRead,
 } from "./platform.ts";
 import { APP_VERSION } from "../branding.ts";
+import { DesktopSecondaryBootstrapsRead } from "./desktopLocal.ts";
 
 const TARGET: DesktopSshEnvironmentTarget = {
   alias: "devbox",
@@ -47,10 +49,12 @@ const SSH_BOOTSTRAP = {
 function pendingSetup() {
   let resolve!: (bootstrap: DesktopSshEnvironmentBootstrap) => void;
   let reject!: (cause: unknown) => void;
+
   const promise = new Promise<DesktopSshEnvironmentBootstrap>((onResolve, onReject) => {
     resolve = onResolve;
     reject = onReject;
   });
+
   return { promise, resolve, reject };
 }
 
@@ -58,6 +62,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+type Fixture<T> = T extends object ? { readonly [K in keyof T]?: Fixture<T[K]> } : T;
+
+function fixture<T>(value: Fixture<T>): T {
+  // SAFETY: fixtures set only the fields the code under test reads; the rest stay unread.
+  return value as T;
+}
 
 function makeBridge(
   calls: string[],
@@ -67,7 +78,7 @@ function makeBridge(
     readonly savedTokenPermissions?: ReadonlyArray<string>;
   },
 ): DesktopBridge {
-  return {
+  return fixture<DesktopBridge>({
     getClientPlatform: () => "linux",
     getLocalEnvironmentEnabled: () => true,
     ensureSshEnvironment: async (
@@ -75,6 +86,7 @@ function makeBridge(
       ensureOptions?: { issuePairingToken?: boolean },
     ) => {
       calls.push("ensure");
+
       return {
         target,
         httpBaseUrl: "http://127.0.0.1:3201/",
@@ -87,6 +99,7 @@ function makeBridge(
     },
     fetchSshSessionState: async () => {
       calls.push("session");
+
       return {
         authenticated: options?.savedTokenRejected !== true,
         permissions: options?.savedTokenPermissions ?? AuthStandardClientScopes,
@@ -94,9 +107,11 @@ function makeBridge(
     },
     fetchSshEnvironmentDescriptor: async () => {
       calls.push("descriptor");
+
       if (options?.failDescriptor === true) {
         throw new Error("descriptor unavailable");
       }
+
       return {
         environmentId: EnvironmentId.make("environment-ssh"),
         label: "SSH environment",
@@ -112,6 +127,7 @@ function makeBridge(
     },
     bootstrapSshBearerSession: async () => {
       calls.push("token");
+
       return {
         access_token: "bearer-token",
         issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
@@ -120,7 +136,7 @@ function makeBridge(
         scope: AuthStandardClientScopes.join(" "),
       };
     },
-  } as unknown as DesktopBridge;
+  });
 }
 
 describe("desktop SSH pairing", () => {
@@ -145,17 +161,20 @@ describe("desktop SSH pairing", () => {
       const setup = pendingSetup();
       const ensure = vi.spyOn(bridge, "ensureSshEnvironment").mockReturnValue(setup.promise);
       const exchange = vi.spyOn(bridge, "bootstrapSshBearerSession");
+
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const interrupted = yield* Effect.forkChild(
           provisionDesktopSshEnvironment(bridge, TARGET),
           { startImmediately: true },
         );
+
         yield* Fiber.interrupt(interrupted);
       }
 
       const retry = yield* Effect.forkChild(provisionDesktopSshEnvironment(bridge, TARGET), {
         startImmediately: true,
       });
+
       setup.resolve(SSH_BOOTSTRAP);
       const provisioned = yield* Fiber.join(retry);
 
@@ -175,11 +194,14 @@ describe("desktop SSH pairing", () => {
         const setup = pendingSetup();
         const ensure = vi.spyOn(bridge, "ensureSshEnvironment").mockReturnValueOnce(setup.promise);
         const exchange = vi.spyOn(bridge, "bootstrapSshBearerSession");
+
         const interrupted = yield* Effect.forkChild(
           provisionDesktopSshEnvironment(bridge, TARGET),
           { startImmediately: true },
         );
+
         yield* Fiber.interrupt(interrupted);
+
         if (outcome === "success") setup.resolve(SSH_BOOTSTRAP);
         else setup.reject(new Error("remote launch failed"));
         yield* Effect.promise(() =>
@@ -210,9 +232,11 @@ describe("desktop SSH pairing", () => {
       const exchange = vi.spyOn(bridge, "bootstrapSshBearerSession");
       vi.stubGlobal("window", { desktopBridge: bridge });
       const ssh = yield* ClientCapabilities.SshEnvironmentGateway.pipe(Effect.provide(layer));
+
       const interrupted = yield* Effect.forkChild(ssh.provision(TARGET), {
         startImmediately: true,
       });
+
       yield* ssh.disconnect(TARGET);
       yield* Fiber.interrupt(interrupted);
 
@@ -235,8 +259,10 @@ describe("desktop SSH pairing", () => {
       serverVersion,
     }));
     vi.spyOn(bridge, "bootstrapSshBearerSession").mockRejectedValue(new Error(message));
+
     return provisionDesktopSshEnvironment(bridge, TARGET).pipe(Effect.flip);
   };
+
   const PAIRING_500 =
     "[ssh_http:500] SSH remote API request failed during bootstrap-bearer-session.";
 
@@ -268,6 +294,7 @@ describe("desktop SSH pairing", () => {
 
       const bridge = makeBridge(calls);
       const ensure = vi.spyOn(bridge, "ensureSshEnvironment");
+
       const prepared = yield* prepareDesktopSshEnvironment(bridge, {
         target: TARGET,
         expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
@@ -335,6 +362,7 @@ describe("desktop SSH pairing", () => {
 });
 
 describe("desktop-local bearer cache", () => {
+  // SAFETY: retention logic only compares and returns registrations, never reads their fields.
   const registration = {} as never;
 
   it("retains only unexpired secondaries after a topology read failure", () => {
@@ -344,6 +372,7 @@ describe("desktop-local bearer cache", () => {
       registration,
       refreshAtEpochMs: 15_000,
     };
+
     const previous = new Map([
       ["valid-secondary", valid],
       [
@@ -360,7 +389,7 @@ describe("desktop-local bearer cache", () => {
     expect(
       secondaryRegistrationsToRetainAfterTopologyRead(
         previous,
-        { _tag: "Failure", cause: new Error("IPC unavailable") },
+        DesktopSecondaryBootstrapsRead.Failure({ cause: new Error("IPC unavailable") }),
         10_000,
       ),
     ).toEqual(new Map([["valid-secondary", valid]]));
@@ -382,7 +411,7 @@ describe("desktop-local bearer cache", () => {
     expect(
       secondaryRegistrationsToRetainAfterTopologyRead(
         previous,
-        { _tag: "Success", bootstraps: [] },
+        DesktopSecondaryBootstrapsRead.Success({ bootstraps: [] }),
         10_000,
       ),
     ).toEqual(new Map());
@@ -420,6 +449,7 @@ describe("desktop-local bearer cache across token changes", () => {
   it("keeps a live bearer when only the bootstrap token rotates", () => {
     const cached = {
       signature: "http://a|ws://a",
+      // SAFETY: cache reuse checks never read the registration's fields.
       registration: {} as never,
       expiresAtEpochMs: 20_000,
       refreshAtEpochMs: 15_000,
@@ -434,19 +464,22 @@ describe("desktop-local bearer cache across token changes", () => {
 });
 
 describe("primary topology cache", () => {
+  // SAFETY: retention logic only compares and returns registrations, never reads their fields.
   const registration = {} as never;
+
   const cached = {
     signature: "primary|http://127.0.0.1:3773/|ws://127.0.0.1:3773/",
     registration,
   };
+
   const previous = new Map([[PRIMARY_LOCAL_ENVIRONMENT_ID, cached]]);
 
   it("retains the cached primary after a transient topology read failure", () => {
     expect(
-      primaryRegistrationToRetainAfterTopologyRead(previous, {
-        _tag: "Failure",
-        cause: new Error("IPC unavailable"),
-      }),
+      primaryRegistrationToRetainAfterTopologyRead(
+        previous,
+        PrimaryEnvironmentTargetRead.Failure({ cause: new Error("IPC unavailable") }),
+      ),
     ).toBe(cached);
   });
 });

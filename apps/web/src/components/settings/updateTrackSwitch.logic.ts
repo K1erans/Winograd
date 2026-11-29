@@ -23,6 +23,7 @@ export async function prepareLocalTrackSwitch(
   | { readonly ok: false; readonly message: string }
 > {
   let local: DesktopUpdateState;
+
   try {
     // A build on another track re-checks the feed, older releases allowed down to the checked one.
     local = await bridge.setUpdateChannel(
@@ -38,8 +39,10 @@ export async function prepareLocalTrackSwitch(
           : m(msg("The update track did not change.")),
     };
   }
+
   if (!input.reinstall) return { ok: true, local: null };
   const found = local.downloadedVersion ?? local.availableVersion;
+
   if (
     (local.status === "available" || local.status === "downloaded") &&
     found !== null &&
@@ -47,6 +50,7 @@ export async function prepareLocalTrackSwitch(
   ) {
     return { ok: true, local };
   }
+
   return {
     ok: false,
     message:
@@ -60,6 +64,11 @@ export async function prepareLocalTrackSwitch(
         : (local.message ??
           m(msg("This app found no build of {version} to install.", { version: input.version }))),
   };
+}
+
+interface NothingToMove {
+  readonly note: string | null;
+  readonly disabledReason: string | null;
 }
 
 /** When no machine moves, confirming only saves the track; when that track is already saved too,
@@ -76,12 +85,14 @@ export function nothingToMove(
     readonly hasTargets: boolean;
   },
   resolve: MessageResolver = m,
-): { readonly note: string | null; readonly disabledReason: string | null } {
+): NothingToMove {
   if (input.switchesLocal || input.rows.some((row) => row.skipped === null)) {
     return { note: null, disabledReason: null };
   }
+
   const label = input.label;
   const allOnTrack = input.rows.length === 0 && !input.crossesLocal;
+
   if (!input.hasTargets && input.savedChannel === input.channel) {
     return {
       note: null,
@@ -90,6 +101,7 @@ export function nothingToMove(
         : resolve(msg("No machine can switch to {label} now.", { label })),
     };
   }
+
   return {
     note: allOnTrack
       ? resolve(

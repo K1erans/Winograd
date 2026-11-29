@@ -7,8 +7,10 @@ import { useUniwindTheme } from "./useUniwindTheme";
 export function useMobileNavigationTheme(surface: "screen" | "sidebar" = "screen"): Theme {
   const { themeAppearance: appearance } = useAppearancePreferences();
   const variables = useUniwindTheme();
+
   return useMemo(() => {
     const base = appearance === "dark" ? DarkTheme : DefaultTheme;
+
     return {
       ...base,
       colors: {

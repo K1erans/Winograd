@@ -5,6 +5,7 @@ import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contract
 
 import { m } from "../../i18n/messages";
 import type { RecentThreadShortcut } from "../../persistence/imperative";
+import { Predicate } from "effect";
 
 const MAX_RECENT_THREAD_SHORTCUTS = 3;
 
@@ -30,19 +31,23 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
 /** Never throw: malformed deep-link or restored ids can fail schema constructors during root-stack render. */
 export function activeThreadRef(state: NavigationState): ScopedThreadRef | null {
   const route = state.routes[state.index];
+
   if (route?.name !== "Thread") {
     return null;
   }
 
   try {
+    // SAFETY: Thread routes carry environmentId and threadId as string route params.
     const params = route.params as
       | {
           readonly environmentId?: string | string[];
           readonly threadId?: string | string[];
         }
       | undefined;
+
     const environmentId = firstRouteParam(params?.environmentId)?.trim();
     const threadId = firstRouteParam(params?.threadId)?.trim();
+
     if (!environmentId || !threadId) {
       return null;
     }
@@ -58,6 +63,7 @@ export function activeThreadRef(state: NavigationState): ScopedThreadRef | null 
 
 function threadShortcutLabel(thread: RecentThreadShortcut): string {
   const title = thread.title.trim();
+
   return title.length > 0
     ? title
     : m(msg("Thread", { $context: "fallback name for an untitled thread" }));
@@ -66,7 +72,8 @@ function threadShortcutLabel(thread: RecentThreadShortcut): string {
 /** Launcher shortcuts survive updates; allowlist destinations so malformed or stale paths cannot navigate. */
 export function shortcutHref(action: Action): string | null {
   const href = action.params?.href;
-  if (typeof href !== "string") {
+
+  if (!Predicate.isString(href)) {
     return null;
   }
 
@@ -81,7 +88,9 @@ export function withRecentThreadShortcut(
     (thread) =>
       thread.environmentId === opened.environmentId && thread.threadId === opened.threadId,
   );
+
   const title = opened.title.trim().length > 0 ? opened.title : (existing?.title ?? opened.title);
+
   if (current[0] === existing && existing !== undefined && existing.title === title) {
     return current;
   }

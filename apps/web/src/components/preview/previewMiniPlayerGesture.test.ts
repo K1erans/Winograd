@@ -9,6 +9,7 @@ import {
 
 const container = { width: 1_440, height: 900 };
 const frame = { x: 996, y: 433, width: 268, height: 179 };
+
 const gesture: PreviewMiniPlayerGesture = {
   pointerId: 1,
   pointerType: "mouse",
@@ -19,6 +20,7 @@ const gesture: PreviewMiniPlayerGesture = {
   source: { width: 1_200, height: 800 },
   moved: true,
 };
+
 const pointer = { pointerId: 1, buttons: 1, clientX: 936, clientY: 393 };
 
 describe("stepPreviewMiniPlayerGesture", () => {
@@ -44,6 +46,7 @@ describe("stepPreviewMiniPlayerGesture", () => {
 describe("settlePreviewMiniPlayerResize", () => {
   it("keeps the corner opposite the handle when the source changed shape mid-resize", () => {
     const source = { width: 1_200, height: 1_000 };
+
     const settled = settlePreviewMiniPlayerResize({
       frame,
       direction: "northwest",
@@ -51,6 +54,7 @@ describe("settlePreviewMiniPlayerResize", () => {
       source,
       container,
     });
+
     expect(settled).toEqual({ x: 1_018, y: 407, width: 246, height: 205 });
     expect(
       resolveChatCanvasLayout({

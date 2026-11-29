@@ -15,7 +15,6 @@ import {
   type EnvironmentAuthInvalidError,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
@@ -48,7 +47,7 @@ export interface EnvironmentHttpTestCalls {
 const unexpectedEndpoint = (endpoint: string) =>
   Effect.die(new Error(`Unexpected environment HTTP endpoint: ${endpoint}`));
 
-const authenticatedAuth: Context.Service.Shape<typeof EnvironmentAuthenticatedAuth> = (
+const authenticatedAuth: (typeof EnvironmentAuthenticatedAuth)["Service"] = (
   httpEffect,
 ) =>
   httpEffect.pipe(
@@ -79,6 +78,7 @@ export async function installEnvironmentHttpTest(scenario: EnvironmentHttpTestSc
             "descriptor",
             Effect.fn("test.environment.metadata.descriptor")(function* () {
               calls.descriptor += 1;
+
               return yield* scenario.descriptor?.() ?? unexpectedEndpoint("metadata.descriptor");
             }),
           ),
@@ -89,6 +89,7 @@ export async function installEnvironmentHttpTest(scenario: EnvironmentHttpTestSc
               "session",
               Effect.fn("test.environment.auth.session")(function* () {
                 calls.session += 1;
+
                 return yield* scenario.session?.() ?? unexpectedEndpoint("auth.session");
               }),
             )
@@ -96,6 +97,7 @@ export async function installEnvironmentHttpTest(scenario: EnvironmentHttpTestSc
               "browserSession",
               Effect.fn("test.environment.auth.browserSession")(function* ({ payload }) {
                 calls.browserSession.push(payload);
+
                 return yield* (
                   scenario.browserSession?.(payload) ?? unexpectedEndpoint("auth.browserSession")
                 );
@@ -108,6 +110,7 @@ export async function installEnvironmentHttpTest(scenario: EnvironmentHttpTestSc
               "pairingCredential",
               Effect.fn("test.environment.auth.pairingCredential")(function* ({ payload }) {
                 calls.pairingCredential.push(payload);
+
                 return yield* (
                   scenario.pairingCredential?.(payload) ??
                   unexpectedEndpoint("auth.pairingCredential")

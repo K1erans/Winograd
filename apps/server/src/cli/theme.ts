@@ -34,13 +34,16 @@ import {
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { baseDirFlag } from "./config.ts";
+import { Predicate } from "effect";
 
 const SparseSettings = Schema.Record(Schema.String, Schema.Unknown);
 const decodeSettingsJson = Schema.decodeUnknownEffect(fromLenientJson(SparseSettings));
 const encodeSettingsJson = Schema.encodeEffect(fromJsonStringPretty(SparseSettings));
+
 const decodeThemeFileJsonExit = Schema.decodeUnknownExit(
   Schema.fromJsonString(EnvironmentThemeFile),
 );
+
 const isEnvironmentThemeId = Schema.is(EnvironmentThemeId);
 const THEME_JSON_SUFFIX = /\.json$/i;
 
@@ -197,19 +200,24 @@ const resolveThemePaths = Effect.fn(function* (explicitBaseDir: Option.Option<st
   const envHome = Option.filter(yield* envT3Home, (value) => value.trim().length > 0);
   const configuredBaseDir = Option.orElse(explicitBaseDir, () => envHome);
   const baseDir = yield* resolveBaseDir(Option.getOrUndefined(configuredBaseDir));
+
   const userdataPaths = yield* ServerConfig.deriveServerPaths(baseDir, undefined, {
     baseDirIsExplicit: Option.isSome(configuredBaseDir),
   });
+
   // A dev server with an implicit home keeps its state in `dev`; follow it unless a
   // `userdata` server is running too, the same order `wino pair` checks.
   let derivedPaths = userdataPaths;
+
   if (
     Option.isNone(configuredBaseDir) &&
     !(yield* hasLiveServer(userdataPaths.serverRuntimeStatePath))
   ) {
     const devPaths = yield* ServerConfig.deriveServerPaths(baseDir, DEV_STATE_PLACEHOLDER_URL);
+
     if (yield* hasLiveServer(devPaths.serverRuntimeStatePath)) derivedPaths = devPaths;
   }
+
   return {
     settingsPath: derivedPaths.settingsPath,
     themesDir: derivedPaths.environmentThemesDir,
@@ -219,19 +227,23 @@ const resolveThemePaths = Effect.fn(function* (explicitBaseDir: Option.Option<st
 /** Propagate read errors to avoid overwriting unread settings with a sparse file. */
 const readSettingsObject = Effect.fn(function* (settingsPath: string) {
   const fs = yield* FileSystem.FileSystem;
+
   const exists = yield* fs
     .exists(settingsPath)
     .pipe(Effect.mapError((cause) => new ThemeSettingsUnreadableError({ settingsPath, cause })));
+
   if (!exists) return { raw: "", settings: {} };
 
   const raw = yield* fs
     .readFileString(settingsPath)
     .pipe(Effect.mapError((cause) => new ThemeSettingsUnreadableError({ settingsPath, cause })));
+
   if (raw.trim().length === 0) return { raw, settings: {} };
 
   const settings = yield* decodeSettingsJson(raw).pipe(
     Effect.mapError((cause) => new ThemeSettingsMalformedError({ settingsPath, cause })),
   );
+
   return { raw, settings };
 });
 
@@ -247,6 +259,7 @@ const writeDefaultTheme = Effect.fn(function* (input: {
   for (let attempt = 1; ; attempt++) {
     const { raw, settings } = yield* readSettingsObject(input.settingsPath);
     const setAt = DateTime.formatIso(yield* DateTime.now);
+
     const next =
       input.themeId.length > 0
         ? // The timestamp lets clients reapply the same theme.
@@ -258,9 +271,11 @@ const writeDefaultTheme = Effect.fn(function* (input: {
           );
 
     const contents = yield* encodeSettingsJson(next);
+
     const current = yield* fs
       .readFileString(input.settingsPath)
       .pipe(Effect.orElseSucceed(() => ""));
+
     if (current !== raw) {
       if (attempt >= CONCURRENT_WRITE_ATTEMPTS) {
         return yield* new ThemeSettingsBusyError({
@@ -268,6 +283,7 @@ const writeDefaultTheme = Effect.fn(function* (input: {
           attempts: CONCURRENT_WRITE_ATTEMPTS,
         });
       }
+
       continue;
     }
 
@@ -279,6 +295,7 @@ const writeDefaultTheme = Effect.fn(function* (input: {
         (cause) => new ThemeSettingsWriteError({ settingsPath: input.settingsPath, cause }),
       ),
     );
+
     return;
   }
 });
@@ -290,14 +307,17 @@ const publishThemeFile = Effect.fn(function* (input: {
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const info = yield* fs
     .stat(input.filePath)
     .pipe(
       Effect.mapError((cause) => new ThemeFileUnreadableError({ filePath: input.filePath, cause })),
     );
+
   if (info.type !== "File") {
     return yield* new ThemeFileUnreadableError({ filePath: input.filePath });
   }
+
   if (Number(info.size) > MAX_THEME_FILE_BYTES) {
     return yield* new ThemeFileTooLargeError({
       filePath: input.filePath,
@@ -310,21 +330,26 @@ const publishThemeFile = Effect.fn(function* (input: {
     .pipe(
       Effect.mapError((cause) => new ThemeFileUnreadableError({ filePath: input.filePath, cause })),
     );
+
   const raw = readThemeFileGuarded(resolvedSource, MAX_THEME_FILE_BYTES);
+
   if (raw === null) {
     return yield* new ThemeFileUnreadableError({ filePath: input.filePath });
   }
 
   const decoded = decodeThemeFileJsonExit(raw);
-  if (decoded._tag === "Failure") {
+
+  if (Predicate.isTagged(decoded, "Failure")) {
     return yield* new ThemeFileInvalidError({ filePath: input.filePath, cause: decoded.cause });
   }
+
   if (!environmentThemeFileHasColors(decoded.value)) {
     return yield* new ThemeFileColorlessError({ filePath: input.filePath });
   }
 
   const fileBasename = path.basename(input.filePath).replace(THEME_JSON_SUFFIX, "");
   const themeId = Option.getOrElse(input.explicitId, () => fileBasename);
+
   // Match watcher validation so published files will not be skipped.
   if (!isEnvironmentThemeId(themeId) || UNPUBLISHABLE_THEME_IDS.has(themeId)) {
     return yield* new ThemeFileIdInvalidError({ themeId, filePath: input.filePath });
@@ -341,6 +366,7 @@ const publishThemeFile = Effect.fn(function* (input: {
     try: () => NodeFS.lstatSync(destinationPath, { throwIfNoEntry: false })?.isDirectory() ?? false,
     catch: publishFailure,
   });
+
   if (destinationIsDirectory) {
     return yield* new ThemeDestinationDirectoryError({ themeId, destinationPath });
   }
@@ -354,13 +380,16 @@ const publishThemeFile = Effect.fn(function* (input: {
       try {
         NodeFS.unlinkSync(stagingPath);
       } catch {}
+
       const fd = NodeFS.openSync(
         stagingPath,
         NodeFS.constants.O_WRONLY | NodeFS.constants.O_CREAT | NodeFS.constants.O_EXCL,
         0o644,
       );
+
       try {
         NodeFS.writeFileSync(fd, raw);
+
         return NodeFS.fstatSync(fd).ino;
       } finally {
         NodeFS.closeSync(fd);
@@ -376,16 +405,20 @@ const publishThemeFile = Effect.fn(function* (input: {
       // A rename onto a regular file rejects a directory even if it appeared after lstat.
       const fd = NodeFS.openSync(rollbackPath, "wx", 0o600);
       let saved = false;
+
       try {
         NodeFS.closeSync(fd);
         NodeFS.renameSync(destinationPath, rollbackPath);
         saved = true;
+
         return rollbackPath;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+        if (Predicate.hasProperty(error, "code") && error.code === "ENOENT") return null;
+
         if (NodeFS.lstatSync(destinationPath, { throwIfNoEntry: false })?.isDirectory()) {
           throw new ThemeDestinationDirectoryError({ themeId, destinationPath });
         }
+
         throw error;
       } finally {
         if (!saved) {
@@ -411,6 +444,7 @@ const publishThemeFile = Effect.fn(function* (input: {
       try {
         NodeFS.unlinkSync(stagingPath);
       } catch {}
+
       try {
         // Only replace this process's inode or an empty destination; concurrent publishers win.
         const destinationIno = (() => {
@@ -420,6 +454,7 @@ const publishThemeFile = Effect.fn(function* (input: {
             return null;
           }
         })();
+
         if (backupPath !== null) {
           if (destinationIno === null || destinationIno === stagedIno) {
             NodeFS.renameSync(backupPath, destinationPath);
@@ -432,6 +467,7 @@ const publishThemeFile = Effect.fn(function* (input: {
       } catch {}
     }),
   );
+
   const cleanup = Effect.sync(() => {
     try {
       if (backupPath !== null) NodeFS.unlinkSync(backupPath);
@@ -446,6 +482,7 @@ const publishThemeFile = Effect.fn(function* (input: {
       Effect.gen(function* () {
         const published = yield* readPublishedThemes(input.themesDir);
         const ids = new Set(published.map(({ id }) => id));
+
         if (!ids.has(themeId) || publishedBefore.some(({ id }) => !ids.has(id))) {
           return yield* new EnvironmentThemeRefusedError({
             themeId,
@@ -463,6 +500,7 @@ const publishThemeFile = Effect.fn(function* (input: {
 /** Web and desktop cannot resolve the mobile default, and mobile does not follow this setting. */
 const resolvableThemeIds = Effect.fn(function* (themesDir: string) {
   const published = yield* readPublishedThemes(themesDir);
+
   return [...BUILT_IN_THEME_IDS, ...published.map((theme) => theme.id)].toSorted();
 });
 
@@ -485,9 +523,11 @@ const themeSetCommand = Command.make("set", {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       let target = yield* expandHomePath(flags.theme.trim());
+
       if (target.length === 0) {
         return yield* new ThemeTargetMissingError();
       }
+
       const paths = yield* resolveThemePaths(flags.baseDir);
 
       // A bare theme id must not publish a same-named file that happens to exist in cwd.
@@ -496,29 +536,38 @@ const themeSetCommand = Command.make("set", {
         target.includes("/") ||
         target.includes("\\") ||
         target.startsWith("~");
+
       if (looksLikePath) {
         // Spaces stay part of the path when the argument names a file as typed. Win32 drops
         // trailing spaces from ordinary paths, so only leading ones can name another file there.
         const expanded = yield* expandHomePath(flags.theme);
+
         const asTyped =
           (yield* HostProcess.Platform) === "win32" && !expanded.startsWith("\\\\?\\")
             ? expanded.replace(/ +$/, "")
             : expanded;
+
         const info = yield* fs.stat(asTyped).pipe(Effect.option);
+
         if (Option.isSome(info) && info.value.type === "File") target = asTyped;
       }
+
       const targetIsFile =
         looksLikePath && (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => false)));
+
       let themeId: string;
       let revertPublish: Effect.Effect<void> = Effect.void;
       let cleanupPublish: Effect.Effect<void> = Effect.void;
+
       if (targetIsFile) {
         yield* readSettingsObject(paths.settingsPath);
+
         const published = yield* publishThemeFile({
           themesDir: paths.themesDir,
           filePath: target,
           explicitId: flags.id,
         });
+
         themeId = published.themeId;
         revertPublish = published.revert;
         cleanupPublish = published.cleanup;
@@ -528,9 +577,11 @@ const themeSetCommand = Command.make("set", {
         return yield* new ThemeIdFlagUnusedError({ themeId: target });
       } else if (isEnvironmentThemeId(target)) {
         const known = yield* resolvableThemeIds(paths.themesDir);
+
         if (!known.includes(target)) {
           return yield* new ThemeIdUnknownError({ themeId: target, known });
         }
+
         themeId = target;
       } else {
         return yield* new ThemeIdInvalidError({ themeId: target });
@@ -566,8 +617,9 @@ const themeShowCommand = Command.make("show", { baseDir: baseDirFlag }).pipe(
     Effect.gen(function* () {
       const paths = yield* resolveThemePaths(flags.baseDir);
       const { settings } = yield* readSettingsObject(paths.settingsPath);
+
       const defaultTheme =
-        typeof settings.defaultTheme === "string" && settings.defaultTheme.length > 0
+        Predicate.isString(settings.defaultTheme) && settings.defaultTheme.length > 0
           ? settings.defaultTheme
           : null;
 

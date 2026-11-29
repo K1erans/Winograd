@@ -13,16 +13,20 @@ const localId = EnvironmentId.make("local");
 const serviceId = EnvironmentId.make("service");
 
 const state = vi.hoisted(() => ({
+  // SAFETY: widens the empty initial value to the type the test assigns later.
   primaryEnvironmentId: null as string | null,
   policies: new Map<string, unknown>(),
 }));
 
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   usePrimaryEnvironmentId: (() => state.primaryEnvironmentId) as never,
 }));
+
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   useServerConfigs: (() =>
     new Map(
       [...state.policies].map(([environmentId, managedPolicy]) => [
@@ -31,8 +35,10 @@ vi.mock(import("../../state/entities"), async (original) => ({
       ]),
     )) as never,
 }));
+
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   useAtomCommand: (() => vi.fn()) as never,
 }));
 

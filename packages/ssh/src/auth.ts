@@ -37,16 +37,17 @@ export interface SshAuthOptions {
   readonly interactiveAuth?: boolean;
 }
 
-export interface SshPasswordPromptShape {
+export interface SshPasswordPromptService {
   readonly isAvailable: boolean;
   readonly request: (
     request: SshPasswordRequest,
   ) => Effect.Effect<string | null, SshPasswordPromptError>;
 }
 
-export class SshPasswordPrompt extends Context.Service<SshPasswordPrompt, SshPasswordPromptShape>()(
-  "@t3tools/ssh/auth/SshPasswordPrompt",
-) {
+export class SshPasswordPrompt extends Context.Service<
+  SshPasswordPrompt,
+  SshPasswordPromptService
+>()("@t3tools/ssh/auth/SshPasswordPrompt") {
   static readonly disabledLayer = Layer.succeed(
     SshPasswordPrompt,
     SshPasswordPrompt.of({
@@ -73,6 +74,7 @@ function joinSshAskpassPath(
   platform: NodeJS.Platform,
 ): string {
   const trimmed = directory.replace(/[\\/]+$/u, "");
+
   return platform === "win32" ? `${trimmed}\\${fileName}` : `${trimmed}/${fileName}`;
 }
 
@@ -113,6 +115,7 @@ const buildSshAskpassHelperDescriptor = Effect.fn("ssh/auth.buildSshAskpassHelpe
 
     if (platform === "win32") {
       const helperPath = joinSshAskpassPath(directory, "ssh-askpass.cjs", platform);
+
       return {
         helperPath,
         files: [
@@ -151,9 +154,11 @@ const ensureSshAskpassHelpers = Effect.fn("ssh/auth.ensureSshAskpassHelpers")(fu
   for (const file of descriptor.files) {
     const existing = yield* fs.exists(file.path);
     const current = existing ? yield* fs.readFileString(file.path) : null;
+
     if (current !== file.contents) {
       yield* fs.writeFileString(file.path, file.contents);
     }
+
     if (file.mode !== undefined && platform !== "win32") {
       yield* fs.chmod(file.path, file.mode);
     }
@@ -172,8 +177,10 @@ const ensureDefaultSshAskpassHelpers = Effect.fn("ssh/auth.ensureDefaultSshAskpa
     const path = yield* Path.Path;
     const userId = yield* HostProcess.UserId;
     let runtimeDirectory = defaultSshAskpassRuntimeDirectory;
+
     if (runtimeDirectory !== undefined) {
       const cached = runtimeDirectory;
+
       const reusable = yield* Effect.all([fs.realPath(cached), fs.stat(cached)]).pipe(
         Effect.map(
           ([resolved, info]) =>
@@ -183,17 +190,22 @@ const ensureDefaultSshAskpassHelpers = Effect.fn("ssh/auth.ensureDefaultSshAskpa
         ),
         Effect.orElseSucceed(() => false),
       );
+
       if (!reusable) {
         runtimeDirectory = undefined;
       }
     }
+
     runtimeDirectory ??= yield* fs.realPath(
       yield* fs.makeTempDirectory({ prefix: "t3code-ssh-runtime-" }),
     );
+
     const helperPath = yield* ensureSshAskpassHelpers({
       directory: path.join(runtimeDirectory, SSH_ASKPASS_DIR_NAME),
     });
+
     defaultSshAskpassRuntimeDirectory = runtimeDirectory;
+
     return helperPath;
   },
   (effect) => defaultSshAskpassLock.withPermit(Effect.uninterruptible(effect)),
@@ -206,6 +218,7 @@ const isWin32OpenSsh = Effect.fn("ssh/auth.isWin32OpenSsh")(
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const handle = yield* spawner.spawn(ChildProcess.make("ssh.exe", ["-V"]));
     const banner = yield* handle.stderr.pipe(Stream.decodeText(), Stream.mkString);
+
     return banner.includes("OpenSSH_for_Windows");
   },
   Effect.scoped,
@@ -220,11 +233,13 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const baseEnv = { ...input.baseEnv };
+
   if (!input.interactiveAuth) {
     return baseEnv;
   }
 
   const platform = yield* HostProcess.Platform;
+
   const hostDisplay = input.baseEnv
     ? input.baseEnv.DISPLAY
     : yield* Config.String("DISPLAY").pipe(
@@ -232,6 +247,7 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
         Effect.orElseSucceed(() => Option.none<string>()),
         Effect.map(Option.getOrUndefined),
       );
+
   const helperPath =
     input.askpassDirectory === undefined
       ? yield* ensureDefaultSshAskpassHelpers()
@@ -249,13 +265,16 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
         ...authSecretEnv,
       };
     }
+
     // Win32-OpenSSH uses a value that starts with a quote as the command line as written; an
     // unquoted one is split after a lower-case ".exe" only. The single-executable t3.exe ignores
     // a script argument, so it loads the helper through NODE_OPTIONS instead.
     const execPath = yield* HostProcess.ExecutablePath;
+
     const preload = (yield* HostProcess.IsExecutable)
       ? { NODE_OPTIONS: `--require "${helperPath.replaceAll("\\", "/")}"` }
       : {};
+
     return {
       ...baseEnv,
       SSH_ASKPASS: `"${execPath}" "${helperPath}"`,
@@ -266,18 +285,21 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
     };
   }
 
-  return {
-    ...baseEnv,
-    SSH_ASKPASS: helperPath,
-    SSH_ASKPASS_REQUIRE: "force",
-    ...authSecretEnv,
-    ...(baseEnv.DISPLAY || hostDisplay ? {} : { DISPLAY: "t3code" }),
-  };
+  return baseEnv.DISPLAY || hostDisplay
+    ? { ...baseEnv, SSH_ASKPASS: helperPath, SSH_ASKPASS_REQUIRE: "force", ...authSecretEnv }
+    : {
+        ...baseEnv,
+        SSH_ASKPASS: helperPath,
+        SSH_ASKPASS_REQUIRE: "force",
+        ...authSecretEnv,
+        DISPLAY: "t3code",
+      };
 });
 
-export function isSshAuthFailure(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
+export function isSshAuthFailure(cause: unknown): boolean {
+  const message = cause instanceof Error ? cause.message : String(cause);
   const normalized = message.toLowerCase();
+
   return (
     /permission denied \((?:publickey|password|keyboard-interactive|hostbased|gssapi-with-mic)[^)]*\)/u.test(
       normalized,
@@ -288,8 +310,9 @@ export function isSshAuthFailure(error: unknown): boolean {
 }
 
 // A local agent signing failure cannot be remedied by the remote account password.
-export function isSshAgentSigningFailure(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
+export function isSshAgentSigningFailure(cause: unknown): boolean {
+  const message = cause instanceof Error ? cause.message : String(cause);
+
   return /sign_and_send_pubkey: signing failed(?: for [^\n]* from agent:|: (?:agent refused operation|communication with agent failed))/u.test(
     message,
   );

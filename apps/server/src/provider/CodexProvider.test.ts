@@ -18,32 +18,48 @@ import {
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
 } from "./CodexProvider.ts";
+import { Predicate } from "effect";
+
+interface SkillsListParams {
+  readonly cwds: ReadonlyArray<string>;
+  readonly forceReload?: boolean;
+}
+
+interface FakeCodexAppServer {
+  readonly codexHome: unknown;
+  readonly crash: Effect.Effect<void>;
+  readonly requests: Array<SkillsListParams | undefined>;
+  closed: boolean;
+}
 
 function makeFakeCodexAppServers() {
-  const helpers: Array<{
-    readonly codexHome: unknown;
-    readonly crash: Effect.Effect<void>;
-    readonly requests: Array<unknown>;
-    closed: boolean;
-  }> = [];
+  const helpers: Array<FakeCodexAppServer> = [];
+
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
       const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
       const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+
       const crash = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(1)).pipe(
         Effect.andThen(Queue.end(output)),
         Effect.asVoid,
       );
-      const helper = {
-        codexHome: command._tag === "StandardCommand" ? command.options.env?.CODEX_HOME : undefined,
+
+      const helper: FakeCodexAppServer = {
+        codexHome: Predicate.isTagged(command, "StandardCommand")
+          ? command.options.env?.CODEX_HOME
+          : undefined,
         crash,
-        requests: [] as Array<unknown>,
+        requests: [],
         closed: false,
       };
+
       helpers.push(helper);
       yield* Effect.addFinalizer(() => Effect.sync(() => (helper.closed = true)));
-      const respond = (id: unknown, result: unknown) =>
+
+      const respond = <Result>(id: number, result: Result) =>
         Queue.offer(output, new TextEncoder().encode(`${JSON.stringify({ id, result })}\n`));
+
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(900_000_000 + helpers.length),
         exitCode: Deferred.await(exited),
@@ -52,16 +68,19 @@ function makeFakeCodexAppServers() {
         unref: Effect.succeed(Effect.void),
         stdin: Sink.forEach((chunk: string | Uint8Array) =>
           Effect.forEach(
-            (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
+            (Predicate.isString(chunk) ? chunk : new TextDecoder().decode(chunk))
               .split("\n")
               .filter(Boolean),
             (line) => {
+              // SAFETY: the client under test only writes JSON-RPC frames of this shape.
               const frame = JSON.parse(line) as {
                 readonly id?: number;
                 readonly method: string;
-                readonly params?: { readonly cwds: ReadonlyArray<string> };
+                readonly params?: SkillsListParams;
               };
+
               if (frame.id === undefined) return Effect.void;
+
               if (frame.method === "initialize") {
                 return respond(frame.id, {
                   codexHome: "/codex-home",
@@ -70,7 +89,9 @@ function makeFakeCodexAppServers() {
                   userAgent: "codex/0.0.0",
                 });
               }
+
               helper.requests.push(frame.params);
+
               return respond(frame.id, {
                 data: (frame.params?.cwds ?? []).map((cwd) => ({
                   cwd,
@@ -98,6 +119,7 @@ function makeFakeCodexAppServers() {
       });
     }),
   );
+
   return { helpers, spawner };
 }
 
@@ -105,10 +127,12 @@ it.effect("reuses one Codex skills helper per launch until it idles out", () =>
   Effect.gen(function* () {
     const { helpers, spawner } = makeFakeCodexAppServers();
     const providerScope = yield* Scope.make();
+
     const probe = yield* makeCodexSkillsProbe().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Scope.provide(providerScope),
     );
+
     const read = (cwd: string, homePath = "/home-a") =>
       probe({ binaryPath: "codex", homePath, cwd, environment: {} }).pipe(
         Effect.map((skills) => skills.map((skill) => skill.name)),
@@ -293,6 +317,7 @@ it("ranks qualified Codex models while preserving their wire ids", () => {
     },
     { slug: "openai.gpt-5.6-sol", name: "Sol", isCustom: false, capabilities: null },
   ]);
+
   assert.deepStrictEqual(
     models.filter((model) => model.isDefault).map((model) => model.slug),
     ["openai.gpt-5.6-sol"],
@@ -310,10 +335,12 @@ it("ignores custom models that shadow a preferred slug", () => {
 
 it("reports native quota only for an OpenAI login on a native route", () => {
   const chatgpt = { type: "chatgpt", email: "a@example.com", planType: "pro" } as const;
+
   const hub = {
     model_provider: "hub",
     model_providers: { hub: { base_url: "https://hub.example.com/v1" } },
   };
+
   const cases = [
     ["default route", chatgpt, true, {}, true],
     ["openai base url", chatgpt, true, { openai_base_url: "https://chatgpt.com/x" }, true],
@@ -324,6 +351,7 @@ it("reports native quota only for an OpenAI login on a native route", () => {
     ["login not required", chatgpt, false, {}, false],
     ["api key", { type: "apiKey" }, true, {}, false],
   ] as const;
+
   for (const [name, account, requiresOpenaiAuth, config, expected] of cases) {
     assert.strictEqual(
       codexRoutesSpendNativeQuota({ account, requiresOpenaiAuth }, config),
@@ -331,6 +359,7 @@ it("reports native quota only for an OpenAI login on a native route", () => {
       name,
     );
   }
+
   // The custom endpoint is what a usage-limit hub is matched against.
   assert.strictEqual(codexCustomEndpoint(hub), "https://hub.example.com");
   assert.strictEqual(

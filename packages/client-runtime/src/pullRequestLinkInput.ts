@@ -9,6 +9,7 @@ const PULL_REQUEST_NUMBER_PATTERN = /^#?(\d+)$/;
 
 export function parsePullRequestReference(input: string): string | null {
   const trimmed = input.trim();
+
   if (trimmed.length === 0) {
     return null;
   }
@@ -17,6 +18,7 @@ export function parsePullRequestReference(input: string): string | null {
     sourceControlClients.definitions
       .map((definition) => definition.checkoutCommandArgument(trimmed))
       .find((argument) => argument !== null) ?? trimmed;
+
   if (normalizedInput.length === 0) {
     return null;
   }
@@ -30,6 +32,7 @@ export function parsePullRequestReference(input: string): string | null {
   }
 
   const numberMatch = PULL_REQUEST_NUMBER_PATTERN.exec(normalizedInput);
+
   if (numberMatch?.[1]) {
     return numberMatch[1];
   }
@@ -40,12 +43,15 @@ export function parsePullRequestReference(input: string): string | null {
 /** The thread project's repository, so a bare number resolves to one of its pull requests. */
 export function pullRequestLinkProject(identity: RepositoryIdentity | null | undefined) {
   if (!identity) return null;
+
   const repository =
     identity.displayName ??
     (identity.owner && identity.name ? `${identity.owner}/${identity.name}` : null);
+
   if (repository === null) return null;
   const definition = sourceControlClients.get(identity.provider ?? "unknown");
   const host = sourceControlClients.changeRequestHost(identity, definition.kind);
+
   return {
     host,
     repository,
@@ -85,8 +91,10 @@ export function resolveLinkPullRequestInput(
     sourceControlClients.parseChangeRequestUrl(input.reference.trim()) !== null
       ? input.reference.trim()
       : parsePullRequestReference(input.reference);
+
   if (parsed === null) return null;
   const url = sourceControlClients.parseChangeRequestUrl(parsed)?.link;
+
   if (url !== undefined) {
     if (!input.hasProject({ ...url, url: parsed })) {
       return {
@@ -98,6 +106,7 @@ export function resolveLinkPullRequestInput(
         ),
       };
     }
+
     return {
       link: {
         host: url.host,
@@ -107,8 +116,11 @@ export function resolveLinkPullRequestInput(
       },
     };
   }
+
   const number = Number(parsed);
+
   if (!Number.isSafeInteger(number) || number < 1) return null;
+
   if (input.project === null) {
     return {
       error: resolve(
@@ -118,9 +130,12 @@ export function resolveLinkPullRequestInput(
       ),
     };
   }
+
   const webUrl = input.project.webUrl(number);
+
   const webReference =
     webUrl === null ? undefined : sourceControlClients.parseChangeRequestUrl(webUrl)?.link;
+
   if (webUrl === null || webReference === undefined) {
     return {
       error: resolve(
@@ -130,6 +145,7 @@ export function resolveLinkPullRequestInput(
       ),
     };
   }
+
   return {
     link: {
       host: webReference.host,

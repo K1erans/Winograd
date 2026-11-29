@@ -20,21 +20,26 @@ const fixture = Effect.gen(function* () {
   const path = yield* Path.Path;
   const mobile = yield* fs.makeTempDirectoryScoped({ prefix: "mobile-native-client-" });
   const android = path.join(mobile, "android");
+
   for (const cache of caches) {
     yield* fs.makeDirectory(path.dirname(path.join(android, cache)), { recursive: true });
     yield* fs.writeFileString(path.join(android, cache), cache);
   }
+
   const cleanPrebuild = Effect.gen(function* () {
     yield* fs.remove(android, { recursive: true });
     yield* fs.makeDirectory(path.join(android, "app"), { recursive: true });
     yield* fs.writeFileString(path.join(android, "app/build.gradle"), "regenerated");
   });
+
   const assertCachesRestored = Effect.gen(function* () {
     for (const cache of caches) {
       assert.strictEqual(yield* fs.readFileString(path.join(android, cache)), cache);
     }
+
     assert.deepStrictEqual(yield* fs.readDirectory(mobile), ["android"]);
   });
+
   return { fs, path, mobile, android, cleanPrebuild, assertCachesRestored };
 });
 
@@ -96,6 +101,7 @@ it("finds a Blacksmith build by its run title and reads its state", () => {
   const title = buildRunTitle("android", "x86_64", fingerprint);
   assert.strictEqual(title, `Dev client android x86_64 ${fingerprint}`);
   assert.strictEqual(buildRunTitle("ios", null, fingerprint), `Dev client ios ${fingerprint}`);
+
   const run = (
     createdAt: string,
     status: string,
@@ -107,6 +113,7 @@ it("finds a Blacksmith build by its run title and reads its state", () => {
     conclusion,
     createdAt,
   });
+
   const since = Date.parse("2026-11-09T12:00:00Z");
   assert.strictEqual(remoteBuildState([], title, since), "none");
   // Another client's run, and a run from before this wait, say nothing about this build.

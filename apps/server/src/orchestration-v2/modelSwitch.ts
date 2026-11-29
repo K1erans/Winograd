@@ -44,12 +44,17 @@ export function modelSwitchSince(
       item.type === "user_message" && isShownUserMessageItem(item) ? [item.messageId] : [],
     ),
   );
+
   let previous: ModelSwitchRun | undefined;
+
   for (const run of projection.runs) {
     // A wake shows as a notification, but its context handoff row still shows the swap.
     if (!anchorsModelSwitch(run, shown)) continue;
+
     if (previous === undefined || runRanAfter(run, previous)) previous = run;
   }
+
   const from = previous?.modelSelection ?? baseline;
+
   return from === undefined || modelSelectionsEqual(from, to) ? {} : { modelSwitch: { from, to } };
 }

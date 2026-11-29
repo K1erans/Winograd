@@ -15,6 +15,7 @@ function requireConfirmation(confirmation: Promise<boolean> | undefined): Promis
   if (!confirmation) {
     throw new Error("Expected a registered confirmation host.");
   }
+
   return confirmation;
 }
 
@@ -25,9 +26,11 @@ describe("confirm dialog coordinator", () => {
 
   it("serializes concurrent confirmations", async () => {
     const unregister = mountHost();
+
     const first = requireConfirmation(
       requestConfirmDialog("Delete the project?", { initialFocus: "confirm" }),
     );
+
     const second = requireConfirmation(requestConfirmDialog("Delete the worktree too?"));
 
     respondToConfirmDialog(false);
@@ -82,6 +85,7 @@ describe("confirm dialog coordinator", () => {
 
     expect(readConfirmDialogState()).toEqual({ status: "idle" });
     unregister();
+
     return expect(confirmation).resolves.toBe(true);
   });
 });

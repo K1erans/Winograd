@@ -20,12 +20,21 @@ import * as GitLabSourceControlProvider from "./GitLabSourceControlProvider.ts";
 
 const onPath = (command: string) => `/usr/bin/${command}`;
 
+const spawnSystemError = (tag: PlatformError.SystemErrorTag, command: string) =>
+  PlatformError.systemError({
+    _tag: tag,
+    module: "ChildProcess",
+    method: "spawn",
+    pathOrDescriptor: command,
+  });
+
 it("reads the account from glab output without status marks", () => {
   const auth = GitLabSourceControlProvider.discovery.parseAuth(
     processOutput(`gitlab.com
 Logged in to gitlab.com as gitlab-user
 `),
   );
+
   assert.strictEqual(auth.status, "authenticated");
   assert.deepStrictEqual(auth.account, Option.some("gitlab-user"));
 });
@@ -36,9 +45,11 @@ it.effect("reports a signed-in host when glab's default host is signed out", () 
     const defaultHostOnly = `gitlab.gnome.org
   x gitlab.gnome.org: API call failed: GET https://gitlab.gnome.org/api/v4/user: 401 {message: 401 Unauthorized}
 `;
+
     const allHosts = `gitlab.com
   ✓ Logged in to gitlab.com as gitlab-user (/home/user/.config/glab-cli/config.yml)
 ${defaultHostOnly}`;
+
     const item = yield* probeSourceControlProvider({
       spec: GitLabSourceControlProvider.discovery,
       cwd: "/repo",
@@ -53,6 +64,7 @@ ${defaultHostOnly}`;
           ),
       },
     });
+
     assert.strictEqual(item.auth.status, "authenticated");
     assert.deepStrictEqual(item.auth.account, Option.some("gitlab-user"));
     assert.deepStrictEqual(item.auth.host, Option.some("gitlab.com"));
@@ -62,28 +74,26 @@ ${defaultHostOnly}`;
 it.effect("reports a glab on PATH that fails to start as missing, ignoring its auth answer", () =>
   Effect.gen(function* () {
     const spawned: Array<string> = [];
+
     const item = yield* probeSourceControlProvider({
       spec: GitLabSourceControlProvider.discovery,
       cwd: "/repo",
       process: {
         run: ({ operation, command, args, cwd }) => {
           spawned.push([command, ...args].join(" "));
+
           return Effect.fail(
             new VcsProcessSpawnError({
               operation,
               command,
               cwd,
-              cause: PlatformError.systemError({
-                _tag: "NotFound",
-                module: "ChildProcess",
-                method: "spawn",
-                pathOrDescriptor: command,
-              }),
+              cause: spawnSystemError("NotFound", command),
             }),
           );
         },
       },
     });
+
     assert.strictEqual(item.status, "missing");
     assert.strictEqual(item.auth.status, "unknown");
     assert.include(spawned, "glab --version");
@@ -93,16 +103,19 @@ it.effect("reports a glab on PATH that fails to start as missing, ignoring its a
 it.effect("spawns nothing for a glab that is not on PATH", () =>
   Effect.gen(function* () {
     const spawned: Array<string> = [];
+
     const item = yield* probeSourceControlProvider({
       spec: GitLabSourceControlProvider.discovery,
       cwd: "/repo",
       process: {
         run: ({ command, args }) => {
           spawned.push([command, ...args].join(" "));
+
           return Effect.succeed(processOutput("glab 1.124.0\n"));
         },
       },
     });
+
     assert.strictEqual(item.status, "missing");
     assert.strictEqual(item.auth.status, "unknown");
     assert.deepStrictEqual(spawned, []);
@@ -112,12 +125,14 @@ it.effect("spawns nothing for a glab that is not on PATH", () =>
 it.effect("skips --all when the current glab host is signed in", () =>
   Effect.gen(function* () {
     const asked: Array<ReadonlyArray<string>> = [];
+
     const item = yield* probeSourceControlProvider({
       spec: GitLabSourceControlProvider.discovery,
       cwd: "/repo",
       process: {
         run: ({ args }) => {
           asked.push(args);
+
           return Effect.succeed(
             args[0] === "--version"
               ? processOutput("glab 1.124.0\n")
@@ -128,6 +143,7 @@ it.effect("skips --all when the current glab host is signed in", () =>
         },
       },
     });
+
     assert.strictEqual(item.auth.status, "authenticated");
     assert.isFalse(asked.some((args) => args.includes("--all")));
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
@@ -155,6 +171,7 @@ it.effect("keeps glab's own sign-out detail when glab predates --all", () =>
           ),
       },
     });
+
     assert.strictEqual(item.auth.status, "unauthenticated");
     assert.deepStrictEqual(
       item.auth.detail,
@@ -167,9 +184,11 @@ it.effect("sends the environment token only to glab's default host while probing
   Effect.gen(function* () {
     const withheld = { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" };
     const probes: Array<readonly [string, unknown]> = [];
+
     const process: Parameters<typeof probeSourceControlProvider>[0]["process"] = {
       run: ({ args, env }) => {
         if (args[0] !== "--version") probes.push([args.join(" "), env]);
+
         return Effect.succeed(
           processOutput("", {
             stderr: "No GitLab instances have been authenticated with glab.\n",
@@ -178,6 +197,7 @@ it.effect("sends the environment token only to glab's default host while probing
         );
       },
     };
+
     const remoteUrl = "https://self-hosted.example.test/group/project.git";
     const remote = parseGitRemoteHost(remoteUrl);
     assert.ok(remote);
@@ -233,6 +253,7 @@ self-hosted.example.test
     const remote = parseGitRemoteHost(scenario.remoteUrl);
     assert.ok(remote);
     const asked: Array<ReadonlyArray<string>> = [];
+
     const verdict = yield* refineUnknownRemoteProvider({
       specs: [GitLabSourceControlProvider.discovery],
       cwd: "/repo",
@@ -244,6 +265,7 @@ self-hosted.example.test
       process: {
         run: ({ command, args }) => {
           asked.push([command, ...args]);
+
           return Effect.succeed(
             processOutput(scenario.stdout, {
               exitCode: ChildProcessSpawner.ExitCode(scenario.exitCode),
@@ -252,6 +274,7 @@ self-hosted.example.test
         },
       },
     });
+
     assert.deepStrictEqual(asked, [["glab", "auth", "status", "--hostname", scenario.host]]);
     assert.strictEqual(verdict.provider?.kind, "gitlab");
     assert.strictEqual(verdict.settled, true);

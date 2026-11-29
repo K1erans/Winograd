@@ -44,6 +44,7 @@ export function assertOpenCodeSubagentOutput(
   assert.isNotNull(subagent.providerThreadId);
   assert.isNotNull(subagent.nativeTaskRef);
   assert.isNotNull(subagent.completedAt);
+
   if (subagent.childThreadId === null || subagent.providerThreadId === null) {
     throw new Error("OpenCode subagent is missing its child thread identity");
   }
@@ -51,6 +52,7 @@ export function assertOpenCodeSubagentOutput(
   const providerThread = projection.providerThreads.find(
     (thread) => thread.id === subagent.providerThreadId,
   );
+
   assert.isDefined(providerThread);
   assert.equal(providerThread.appThreadId, subagent.childThreadId);
   assert.equal(providerThread.ownerNodeId, subagent.id);

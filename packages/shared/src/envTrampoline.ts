@@ -25,6 +25,7 @@ export function envTrampoline<Arg>(
   cwd: string | undefined,
 ): { readonly command: string; readonly args: Array<Arg | string> } | undefined {
   if (command === "" || command === "-" || command.includes("=")) return undefined;
+
   return {
     command: ENV,
     args: [...(cwd === undefined ? [] : ["-C", cwd]), "--", command, ...args],

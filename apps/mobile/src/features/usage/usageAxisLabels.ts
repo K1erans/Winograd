@@ -8,7 +8,9 @@ const HOUR_MS = 60 * 60 * 1000;
 export function usageAxisDayLabel(day: string, locale: string): string {
   if (locale === DEFAULT_LOCALE) return formatDayShort(day);
   const [year, month, dayOfMonth] = day.split("-").map((part) => Number(part));
+
   if (year === undefined || month === undefined || dayOfMonth === undefined) return day;
+
   return new Intl.DateTimeFormat(locale, {
     month: "short",
     day: "numeric",
@@ -20,8 +22,10 @@ export function usageAxisDayLabel(day: string, locale: string): string {
 export function usageAxisHourLabel(hourStart: string, locale: string, timeZone?: string): string {
   if (locale === DEFAULT_LOCALE) return formatHourShort(hourStart, timeZone);
   const instant = new Date(hourStart);
+
   if (Number.isNaN(instant.getTime())) return hourStart;
   const zone = timeZone === undefined ? {} : { timeZone };
+
   const wallHourFormat = new Intl.DateTimeFormat("en-CA", {
     ...zone,
     year: "numeric",
@@ -30,13 +34,17 @@ export function usageAxisHourLabel(hourStart: string, locale: string, timeZone?:
     hour: "2-digit",
     hourCycle: "h23",
   });
+
   const wallHour = wallHourFormat.format(instant);
+
   const isRepeatedHour = [-HOUR_MS, HOUR_MS].some(
     (offset) => wallHourFormat.format(new Date(instant.getTime() + offset)) === wallHour,
   );
-  return new Intl.DateTimeFormat(locale, {
-    ...zone,
-    hour: "numeric",
-    ...(isRepeatedHour ? { timeZoneName: "short" as const } : {}),
-  }).format(instant);
+
+  return new Intl.DateTimeFormat(
+    locale,
+    isRepeatedHour
+      ? { ...zone, hour: "numeric", timeZoneName: "short" as const }
+      : { ...zone, hour: "numeric" },
+  ).format(instant);
 }

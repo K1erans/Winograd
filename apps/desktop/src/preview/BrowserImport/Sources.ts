@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as SqlClient from "effect/sql/SqlClient";
+import { Predicate } from "effect";
 
 export type BrowserImportEngine = "chromium" | "firefox" | "safari";
 
@@ -48,27 +49,22 @@ const chromiumSource = (input: {
   readonly linuxSegments?: ReadonlyArray<string>;
   readonly linuxSecretApplication?: string;
   readonly windowsSegments?: ReadonlyArray<string>;
-}): BrowserImportSourceDefinition => ({
-  id: input.id,
-  name: input.name,
-  engine: "chromium",
-  platforms: [
-    "darwin" as NodeJS.Platform,
-    ...(input.linuxSegments ? ["linux" as NodeJS.Platform] : []),
-    ...(input.windowsSegments ? ["win32" as NodeJS.Platform] : []),
-  ],
-  keychainService: input.keychainService,
-  keychainAccount: input.keychainAccount,
-  ...(input.linuxSecretApplication === undefined
-    ? {}
-    : { linuxSecretApplication: input.linuxSecretApplication }),
-  userDataDirectory: (context) => {
+}): BrowserImportSourceDefinition => {
+  const platforms: Array<NodeJS.Platform> = ["darwin"];
+
+  if (input.linuxSegments) platforms.push("linux");
+
+  if (input.windowsSegments) platforms.push("win32");
+
+  const userDataDirectory: BrowserImportSourceDefinition["userDataDirectory"] = (context) => {
     if (context.platform === "darwin") return macApplicationSupport(context, ...input.macSegments);
+
     if (context.platform === "win32") {
       return input.windowsSegments && context.localAppData
         ? context.path.join(context.localAppData, ...input.windowsSegments)
         : undefined;
     }
+
     return input.linuxSegments
       ? context.path.join(
           input.id === "chrome" || input.id === "chromium"
@@ -77,8 +73,31 @@ const chromiumSource = (input: {
           ...input.linuxSegments,
         )
       : undefined;
-  },
-});
+  };
+
+  if (input.linuxSecretApplication === undefined) {
+    return {
+      id: input.id,
+      name: input.name,
+      engine: "chromium",
+      platforms,
+      keychainService: input.keychainService,
+      keychainAccount: input.keychainAccount,
+      userDataDirectory,
+    };
+  }
+
+  return {
+    id: input.id,
+    name: input.name,
+    engine: "chromium",
+    platforms,
+    keychainService: input.keychainService,
+    keychainAccount: input.keychainAccount,
+    linuxSecretApplication: input.linuxSecretApplication,
+    userDataDirectory,
+  };
+};
 
 export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition> = [
   // Chrome 127+ App-Bound Encryption prevents other processes from reading Windows Chromium cookies.
@@ -180,11 +199,13 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     platforms: ["darwin", "win32", "linux"],
     userDataDirectory: (context) => {
       if (context.platform === "darwin") return macApplicationSupport(context, "Firefox");
+
       if (context.platform === "win32") {
         return context.appData
           ? context.path.join(context.appData, "Mozilla", "Firefox")
           : undefined;
       }
+
       return context.path.join(context.home, ".mozilla", "firefox");
     },
     alternateLinuxRoots: (context) => [
@@ -198,9 +219,11 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     platforms: ["darwin", "win32", "linux"],
     userDataDirectory: (context) => {
       if (context.platform === "darwin") return macApplicationSupport(context, "zen");
+
       if (context.platform === "win32") {
         return context.appData ? context.path.join(context.appData, "zen") : undefined;
       }
+
       return context.path.join(context.linuxConfigHome, "zen");
     },
     alternateLinuxRoots: (context) => [
@@ -216,16 +239,21 @@ const cookieDatabaseCandidatePaths = (
   profileDirectory: string,
 ): ReadonlyArray<string> => {
   const root = definition.userDataDirectory(context);
+
   if (root === undefined) return [];
+
   const profilePath = context.path.isAbsolute(profileDirectory)
     ? profileDirectory
     : context.path.join(root, profileDirectory);
+
   if (definition.engine === "firefox") {
     return [context.path.join(profilePath, "cookies.sqlite")];
   }
+
   if (definition.engine === "safari") {
     return [context.path.join(profilePath, "Cookies.binarycookies")];
   }
+
   // Prefer Chromium 96+'s Network/Cookies; upgrades leave the pre-96 Cookies file behind.
   return [
     context.path.join(profilePath, "Network", "Cookies"),
@@ -241,6 +269,7 @@ export const resolveCookieDatabase = Effect.fnUntraced(function* (
   for (const candidate of cookieDatabaseCandidatePaths(definition, context, profileDirectory)) {
     if (yield* databaseFileExists(candidate)) return candidate;
   }
+
   return undefined;
 });
 
@@ -258,18 +287,23 @@ export function parseFirefoxProfiles(
       const candidate = current.path;
       const isRelative = current.isRelative === undefined || current.isRelative === "1";
       const validIsRelative = current.isRelative === undefined || /^[01]$/.test(current.isRelative);
+
       if (!validIsRelative || candidate.includes("\u0000")) {
         current = null;
+
         return;
       }
 
       let directory: string | undefined;
+
       if (isRelative) {
         if (!path.isAbsolute(candidate)) {
           const resolved = path.resolve(root, candidate);
           const relative = path.relative(root, resolved);
+
           const escapesRoot =
             relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+
           if (!escapesRoot) directory = path.normalize(candidate);
         }
       } else if (path.isAbsolute(candidate)) {
@@ -281,26 +315,35 @@ export function parseFirefoxProfiles(
         profiles.push({ directory, name: current.name?.trim() || directory });
       }
     }
+
     current = null;
   };
 
   for (const rawLine of ini.split(/\r?\n/)) {
     const line = rawLine.trim();
+
     if (line.startsWith("[")) {
       flush();
       current = /^\[Profile\d+\]$/i.test(line) ? {} : null;
       continue;
     }
+
     if (!current) continue;
     const separator = line.indexOf("=");
+
     if (separator === -1) continue;
     const key = line.slice(0, separator).trim().toLowerCase();
     const value = line.slice(separator + 1).trim();
+
     if (key === "name") current.name = value;
+
     if (key === "path") current.path = value;
+
     if (key === "isrelative") current.isRelative = value;
   }
+
   flush();
+
   return profiles;
 }
 
@@ -310,9 +353,12 @@ export const sourcePathContext = Effect.gen(function* () {
   const environment = yield* HostProcess.Environment;
   const home = environment.HOME ?? environment.USERPROFILE ?? "";
   const xdgConfigHome = environment.XDG_CONFIG_HOME;
+
   const linuxConfigHome =
     xdgConfigHome && path.isAbsolute(xdgConfigHome) ? xdgConfigHome : path.join(home, ".config");
+
   const chromeConfigHome = environment.CHROME_CONFIG_HOME;
+
   return {
     path,
     platform,
@@ -334,6 +380,7 @@ const LocalState = Schema.Struct({
     }),
   ),
 });
+
 const decodeLocalState = Schema.decodeUnknownEffect(Schema.fromJsonString(LocalState));
 
 const isSafeProfileDirectory = (directory: string): boolean =>
@@ -353,20 +400,27 @@ const countProfileCookies = Effect.fnUntraced(function* (
   directory: string,
 ): Effect.fn.Return<number | undefined, never, FileSystem.FileSystem> {
   const database = yield* resolveCookieDatabase(definition, context, directory);
+
   if (database === undefined) return undefined;
+
   return yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+
     // readChromiumCookieDatabase imports a razed jar as empty; Firefox has no such reader guard.
     if (definition.engine !== "firefox") {
       const tables =
         yield* sql`select 1 from sqlite_master where type = 'table' and name = 'cookies'`;
+
       if (tables.length === 0) return 0;
     }
+
     const rows =
       definition.engine === "firefox"
         ? yield* sql`select count(*) as count from moz_cookies where originAttributes = ''`
         : yield* sql`select count(*) as count from cookies`;
+
     const [row] = yield* decodeCookieCount(rows);
+
     return row?.count;
   }).pipe(
     Effect.provide(NodeSqliteClient.layer({ filename: database, readonly: true })),
@@ -390,7 +444,9 @@ const withCookieCounts = (
 const SafariProfileRows = Schema.Array(
   Schema.Struct({ title: Schema.NullOr(Schema.String), external_uuid: Schema.String }),
 );
+
 const decodeSafariProfiles = Schema.decodeUnknownEffect(SafariProfileRows);
+
 const isSafariProfileUuid = (value: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
@@ -401,8 +457,10 @@ const listSafariProfiles = Effect.fnUntraced(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const library = context.path.dirname(root);
   const metadata = context.path.join(library, "Safari", "SafariTabs.db");
+
   const declared = yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+
     return yield* decodeSafariProfiles(
       yield* sql`
       select title, external_uuid from bookmarks
@@ -414,16 +472,21 @@ const listSafariProfiles = Effect.fnUntraced(function* (
     Effect.provide(NodeSqliteClient.layer({ filename: metadata, readonly: true })),
     Effect.orElseSucceed(() => []),
   );
+
   const defaultProfile = declared.find((profile) => profile.external_uuid === "DefaultProfile");
+
   const profiles: Array<BrowserImportSourceProfile> = [
     {
       directory: ".",
       name: defaultProfile ? defaultProfile.title?.trim() || "Personal" : "Safari",
     },
   ];
+
   const stores = context.path.join(library, "WebKit", "WebsiteDataStore");
+
   const profileDirectory = (uuid: string) =>
     context.path.join(stores, uuid.toLowerCase(), "Cookies");
+
   for (const profile of declared) {
     if (!isSafariProfileUuid(profile.external_uuid)) continue;
     profiles.push({
@@ -431,16 +494,20 @@ const listSafariProfiles = Effect.fnUntraced(function* (
       name: profile.title?.trim() || profile.external_uuid,
     });
   }
+
   // With readable metadata, avoid resurrecting deleted profiles left on disk.
   if (declared.length === 0) {
     const entries = yield* fileSystem.readDirectory(stores).pipe(Effect.orElseSucceed(() => []));
+
     for (const entry of entries.filter(isSafariProfileUuid).sort()) {
       const directory = context.path.join(stores, entry, "Cookies");
+
       if (yield* databaseFileExists(context.path.join(directory, "Cookies.binarycookies"))) {
         profiles.push({ directory, name: entry });
       }
     }
   }
+
   return profiles;
 });
 
@@ -450,6 +517,7 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
 ): Effect.fn.Return<ReadonlyArray<BrowserImportSourceProfile>, never, FileSystem.FileSystem> {
   const fileSystem = yield* FileSystem.FileSystem;
   const root = definition.userDataDirectory(context);
+
   if (root === undefined) return [];
 
   if (definition.engine === "safari") {
@@ -459,8 +527,9 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
   if (definition.engine === "firefox") {
     const declared = yield* fileSystem.readFileString(context.path.join(root, "profiles.ini")).pipe(
       Effect.map((ini) => parseFirefoxProfiles(ini, context.path, root)),
-      Effect.orElseSucceed(() => [] as ReadonlyArray<BrowserImportSourceProfile>),
+      Effect.orElseSucceed((): ReadonlyArray<BrowserImportSourceProfile> => []),
     );
+
     // Declared profiles may be stale or never launched; scan for unlisted stores if none has a cookie database.
     if (declared.length > 0) {
       const found = yield* Effect.forEach(declared, (profile) =>
@@ -469,7 +538,9 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
           (candidate) => databaseFileExists(candidate),
         ).pipe(Effect.map((results) => (results.some(Boolean) ? profile : undefined))),
       );
+
       const withDatabase = found.filter((profile) => profile !== undefined);
+
       if (withDatabase.length > 0) {
         return yield* withCookieCounts(definition, context, withDatabase);
       }
@@ -477,15 +548,19 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
 
     const fallbackDirectory =
       context.platform === "linux" ? root : context.path.join(root, "Profiles");
+
     const scanned = yield* fileSystem
       .readDirectory(fallbackDirectory)
-      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+
     const found = yield* Effect.forEach(scanned, (entry) => {
       const directory = context.platform === "linux" ? entry : context.path.join("Profiles", entry);
+
       return resolveCookieDatabase(definition, context, directory).pipe(
         Effect.map((database) => (database === undefined ? undefined : { directory, name: entry })),
       );
     });
+
     return yield* withCookieCounts(
       definition,
       context,
@@ -501,13 +576,15 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
     Effect.map((entries) =>
       entries.map(([directory, info]) => ({ directory, name: info.name?.trim() || directory })),
     ),
-    Effect.orElseSucceed(() => [] as ReadonlyArray<BrowserImportSourceProfile>),
+    Effect.orElseSucceed((): ReadonlyArray<BrowserImportSourceProfile> => []),
   );
+
   if (declared.length > 0) return yield* withCookieCounts(definition, context, declared);
 
   const entries = yield* fileSystem
     .readDirectory(root)
-    .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+
   const found = yield* Effect.forEach(entries.filter(isSafeProfileDirectory), (directory) =>
     resolveCookieDatabase(definition, context, directory).pipe(
       Effect.map((database) =>
@@ -515,6 +592,7 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
       ),
     ),
   );
+
   return yield* withCookieCounts(
     definition,
     context,
@@ -532,26 +610,32 @@ export const listSourceProfiles = Effect.fn("BrowserImportSources.listSourceProf
   }
 
   const root = definition.userDataDirectory(context);
+
   if (root === undefined) return [];
   const roots = [root, ...(definition.alternateLinuxRoots?.(context) ?? [])];
   const profiles = new Map<string, BrowserImportSourceProfile>();
+
   for (const directory of roots) {
     const found = yield* listSourceProfilesInDirectory(
       { ...definition, userDataDirectory: () => directory },
       context,
     );
+
     for (const profile of found) {
       const absolute = context.path.resolve(directory, profile.directory);
+
       if (!profiles.has(absolute)) {
         profiles.set(absolute, directory === root ? profile : { ...profile, directory: absolute });
       }
     }
   }
+
   return [...profiles.values()];
 });
 
 const databaseFileExists = Effect.fnUntraced(function* (path: string) {
   const fileSystem = yield* FileSystem.FileSystem;
+
   return yield* fileSystem.stat(path).pipe(
     Effect.map((info) => info.type === "File"),
     Effect.orElseSucceed(() => false),
@@ -562,20 +646,16 @@ type ProcessLivenessProbe = (pid: number) => Effect.Effect<boolean>;
 
 export const chromiumProcessIsAlive = (
   pid: number,
-  signalProcess: (pid: number, signal: 0) => unknown = process.kill.bind(process),
+  signalProcess: (pid: number, signal: 0) => void = process.kill.bind(process),
 ) =>
   Effect.sync(() => {
     try {
       signalProcess(pid, 0);
+
       return true;
     } catch (cause) {
       // Only ESRCH proves a stale lock; permission and unknown failures may still hide an active browser.
-      return !(
-        typeof cause === "object" &&
-        cause !== null &&
-        "code" in cause &&
-        cause.code === "ESRCH"
-      );
+      return !(Predicate.isObjectOrArray(cause) && "code" in cause && cause.code === "ESRCH");
     }
   });
 
@@ -587,25 +667,31 @@ export const chromiumSingletonLockIsHeld = Effect.fnUntraced(function* (
   isProcessAlive: ProcessLivenessProbe,
 ) {
   const separator = target.lastIndexOf("-");
+
   if (separator <= 0) return true;
   const host = target.slice(0, separator);
   const pidText = target.slice(separator + 1);
+
   if (!/^\d+$/.test(pidText)) return true;
   const pid = Number(pidText);
+
   if (!Number.isSafeInteger(pid) || pid <= 0) return true;
+
   // Foreign-host PIDs may come from a shared home; never declare them stale here.
   if (host !== currentHost) return true;
+
   return yield* isProcessAlive(pid);
 });
 
 /** Windows sharing and lock violations are translated by libuv to `Busy`. */
 const isWindowsLockHeldError = (error: PlatformError.PlatformError): boolean =>
-  error.reason._tag === "Busy";
+  Predicate.isTagged(error.reason, "Busy");
 
 /** Windows leaves parent.lock after exit; only opening it for write reveals a live holder as Busy. */
 const windowsLockIsHeld = Effect.fnUntraced(function* (lockPath: string) {
   // Permission failures do not prove a running browser owns the lock.
   const fileSystem = yield* FileSystem.FileSystem;
+
   return yield* fileSystem.open(lockPath, { flag: "r+" }).pipe(
     Effect.as(false),
     Effect.catchIf(isWindowsLockHeldError, () => Effect.succeed(true)),
@@ -623,6 +709,7 @@ export const windowsChromiumCookiesAreHeld = Effect.fnUntraced(function* (
   lockIsHeld: WindowsLockProbe = windowsLockIsHeld,
 ) {
   const profiles = yield* listSourceProfiles(definition, context);
+
   const held = yield* Effect.forEach(profiles, (profile) =>
     resolveCookieDatabase(definition, context, profile.directory).pipe(
       Effect.flatMap((database) =>
@@ -630,6 +717,7 @@ export const windowsChromiumCookiesAreHeld = Effect.fnUntraced(function* (
       ),
     ),
   );
+
   return held.some(Boolean);
 });
 
@@ -639,15 +727,20 @@ export const firefoxSymlinkLockIsHeld = Effect.fnUntraced(function* (
   isProcessAlive: ProcessLivenessProbe,
 ) {
   const separator = target.lastIndexOf(":");
+
   if (separator < 0) return true;
   // Firefox resolves the hostname to loopback or LAN addresses; only local owners' PIDs are meaningful.
   const owner = target.slice(0, separator);
+
   if (!localAddresses.has(owner)) return true;
   // A `+` marks an fcntl-holding owner; the pid follows either way.
   const pidText = target.slice(separator + 1).replace(/^\+/, "");
+
   if (!/^\d+$/.test(pidText)) return true;
   const pid = Number(pidText);
+
   if (!Number.isSafeInteger(pid) || pid <= 0) return true;
+
   return yield* isProcessAlive(pid);
 });
 
@@ -676,6 +769,7 @@ const posixLockIsHeld = Effect.fnUntraced(function* (
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const environment = yield* HostProcess.Environment;
+
   for (const interpreter of interpreters) {
     const verdict = yield* Effect.scoped(
       Effect.gen(function* () {
@@ -685,16 +779,21 @@ const posixLockIsHeld = Effect.fnUntraced(function* (
             env: environment,
           }),
         );
+
         const [stdout] = yield* Effect.all(
           [handle.stdout.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
           { concurrency: "unbounded" },
         );
+
         return stdout.trim();
       }),
     ).pipe(Effect.orElseSucceed(() => ""));
+
     if (verdict === "held") return true;
+
     if (verdict === "free") return false;
   }
+
   return false;
 });
 
@@ -705,20 +804,26 @@ const firefoxProfileIsHeld = Effect.fnUntraced(function* (
   localAddresses: ReadonlySet<string>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
+
   if (context.platform === "win32") {
     return yield* windowsLockIsHeld(context.path.join(directory, "parent.lock"));
   }
+
   const symlinkHeld = yield* fileSystem.readLink(context.path.join(directory, "lock")).pipe(
     Effect.flatMap((target) => firefoxSymlinkLockIsHeld(target, localAddresses, processIsAlive)),
     Effect.orElseSucceed(() => false),
   );
+
   if (symlinkHeld) return true;
   const parentLock = context.path.join(directory, ".parentlock");
+
   const present = yield* fileSystem.stat(parentLock).pipe(
     Effect.map((info) => info.type === "File"),
     Effect.orElseSucceed(() => false),
   );
+
   if (!present) return false;
+
   return yield* posixLockIsHeld(parentLock);
 });
 
@@ -732,30 +837,40 @@ export const isSourceRunning = Effect.fn("BrowserImportSources.isSourceRunning")
 > {
   const fileSystem = yield* FileSystem.FileSystem;
   const root = definition.userDataDirectory(context);
+
   if (root === undefined) return false;
+
   // Safari writes its jar atomically and needs no lock, even while running.
   if (definition.engine === "safari") return false;
+
   if (definition.engine !== "firefox") {
     if (context.platform === "win32") {
       return yield* windowsChromiumCookiesAreHeld(definition, context);
     }
+
     const currentHost = yield* HostProcess.Hostname;
     const lock = context.path.join(root, "SingletonLock");
+
     return yield* fileSystem.readLink(lock).pipe(
       Effect.flatMap((target) => chromiumSingletonLockIsHeld(target, currentHost, processIsAlive)),
-      Effect.catch((error) => Effect.succeed(error.reason._tag !== "NotFound")),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+      Effect.orElseSucceed(() => true),
     );
   }
 
   const profiles = yield* listSourceProfiles(definition, context);
+
   const localAddresses: ReadonlySet<string> =
     context.platform === "win32" ? new Set() : yield* yield* HostProcess.Addresses;
+
   const found = yield* Effect.forEach(profiles, (profile) => {
     const directory = context.path.isAbsolute(profile.directory)
       ? profile.directory
       : context.path.join(root, profile.directory);
+
     return firefoxProfileIsHeld(directory, context, localAddresses);
   });
+
   return found.some(Boolean);
 });
 
@@ -765,10 +880,12 @@ export const isSourceInstalled = Effect.fn("BrowserImportSources.isSourceInstall
   context: BrowserImportPathContext,
 ): Effect.fn.Return<boolean, never, FileSystem.FileSystem> {
   const profiles = yield* listSourceProfiles(definition, context);
+
   const found = yield* Effect.forEach(profiles, (profile) =>
     resolveCookieDatabase(definition, context, profile.directory).pipe(
       Effect.map((database) => database !== undefined),
     ),
   );
+
   return found.some(Boolean);
 });

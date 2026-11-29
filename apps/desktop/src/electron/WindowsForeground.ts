@@ -27,6 +27,7 @@ const WINDOWS_SHELL_HOSTED_WINDOW_CLASSES = new Set(["ApplicationFrameWindow"]);
 
 function nativeWindowHandle(buffer: Buffer): bigint {
   if (buffer.length === 8) return buffer.readBigUInt64LE();
+
   if (buffer.length === 4) return BigInt(buffer.readUInt32LE());
   throw new Error(`Unsupported Windows window handle size: ${String(buffer.length)} bytes.`);
 }
@@ -37,12 +38,15 @@ export function activateWindowsForegroundWithApi(
 ): boolean {
   const targetWindow = nativeWindowHandle(handleBuffer);
   const foregroundWindow = api.getForegroundWindow();
+
   if (targetWindow === foregroundWindow) return true;
 
   const currentThreadId = api.getCurrentThreadId();
   const foregroundThreadId = foregroundWindow === 0n ? 0 : api.getWindowThreadId(foregroundWindow);
+
   const shouldAttach =
     currentThreadId !== 0 && foregroundThreadId !== 0 && currentThreadId !== foregroundThreadId;
+
   const attached = shouldAttach && api.attachThreadInput(currentThreadId, foregroundThreadId, true);
 
   try {
@@ -56,6 +60,7 @@ export function activateWindowsForegroundWithApi(
 
 function isWindowsShellHostedForegroundWithApi(api: WindowsForegroundApi): boolean {
   const foregroundWindow = api.getForegroundWindow();
+
   return (
     foregroundWindow !== 0n &&
     WINDOWS_SHELL_HOSTED_WINDOW_CLASSES.has(api.getWindowClassName(foregroundWindow))
@@ -83,6 +88,7 @@ export function loadWindowsForegroundApi(): Promise<WindowsForegroundApi> {
           paramsValue: [],
         }),
       getForegroundWindow: () =>
+        // SAFETY: ffi-rs returns a bigint when retType is DataType.BigInt.
         load({
           library: user32,
           funcName: "GetForegroundWindow",
@@ -92,6 +98,7 @@ export function loadWindowsForegroundApi(): Promise<WindowsForegroundApi> {
         }) as bigint,
       getWindowClassName: (windowHandle) => {
         const buffer = Buffer.alloc(512);
+
         const length = load({
           library: user32,
           funcName: "GetClassNameW",
@@ -99,6 +106,7 @@ export function loadWindowsForegroundApi(): Promise<WindowsForegroundApi> {
           paramsType: [DataType.BigInt, DataType.U8Array, DataType.I32],
           paramsValue: [windowHandle, buffer, buffer.byteLength / 2],
         });
+
         return length > 0 ? buffer.subarray(0, length * 2).toString("utf16le") : "";
       },
       getWindowThreadId: (windowHandle) =>
@@ -111,6 +119,7 @@ export function loadWindowsForegroundApi(): Promise<WindowsForegroundApi> {
         }),
       getWindowThreadAndProcessId: (windowHandle) => {
         const out = Buffer.alloc(4);
+
         const threadId = load({
           library: user32,
           funcName: "GetWindowThreadProcessId",
@@ -118,10 +127,12 @@ export function loadWindowsForegroundApi(): Promise<WindowsForegroundApi> {
           paramsType: [DataType.BigInt, DataType.U8Array],
           paramsValue: [windowHandle, out],
         });
+
         return { threadId, processId: out.readUInt32LE(0) };
       },
       getWindowText: (windowHandle) => {
         const buffer = Buffer.alloc(2 * 1024);
+
         const length = load({
           library: user32,
           funcName: "GetWindowTextW",
@@ -129,10 +140,12 @@ export function loadWindowsForegroundApi(): Promise<WindowsForegroundApi> {
           paramsType: [DataType.BigInt, DataType.U8Array, DataType.I32],
           paramsValue: [windowHandle, buffer, buffer.byteLength / 2],
         });
+
         return length > 0 ? buffer.subarray(0, length * 2).toString("utf16le") : "";
       },
       getWindowRect: (windowHandle) => {
         const rect = Buffer.alloc(16);
+
         const ok = load({
           library: user32,
           funcName: "GetWindowRect",
@@ -140,9 +153,11 @@ export function loadWindowsForegroundApi(): Promise<WindowsForegroundApi> {
           paramsType: [DataType.BigInt, DataType.U8Array],
           paramsValue: [windowHandle, rect],
         });
+
         if (!ok) return undefined;
         const left = rect.readInt32LE(0);
         const top = rect.readInt32LE(4);
+
         return {
           x: left,
           y: top,
@@ -151,6 +166,7 @@ export function loadWindowsForegroundApi(): Promise<WindowsForegroundApi> {
         };
       },
       getProcessImagePath: (processId) => {
+        // SAFETY: ffi-rs returns a bigint when retType is DataType.BigInt.
         const handle = load({
           library: kernel32,
           funcName: "OpenProcess",
@@ -158,11 +174,14 @@ export function loadWindowsForegroundApi(): Promise<WindowsForegroundApi> {
           paramsType: [DataType.U32, DataType.Boolean, DataType.U32],
           paramsValue: [PROCESS_QUERY_LIMITED_INFORMATION, false, processId],
         }) as bigint;
+
         if (handle === 0n) return "";
+
         try {
           const buffer = Buffer.alloc(2 * 32_768);
           const size = Buffer.alloc(4);
           size.writeUInt32LE(buffer.byteLength / 2, 0);
+
           const ok = load({
             library: kernel32,
             funcName: "QueryFullProcessImageNameW",
@@ -170,6 +189,7 @@ export function loadWindowsForegroundApi(): Promise<WindowsForegroundApi> {
             paramsType: [DataType.BigInt, DataType.U32, DataType.U8Array, DataType.U8Array],
             paramsValue: [handle, 0, buffer, size],
           });
+
           return ok ? buffer.subarray(0, size.readUInt32LE(0) * 2).toString("utf16le") : "";
         } finally {
           load({
@@ -209,11 +229,13 @@ export function loadWindowsForegroundApi(): Promise<WindowsForegroundApi> {
         }),
     } satisfies WindowsForegroundApi;
   });
+
   return windowsForegroundApiPromise;
 }
 
 export async function activateWindowsForeground(handleBuffer: Buffer): Promise<void> {
   const api = await loadWindowsForegroundApi();
+
   if (activateWindowsForegroundWithApi(handleBuffer, api)) return;
   throw new Error("Windows refused to activate the Winograd window.");
 }

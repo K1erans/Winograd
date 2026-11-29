@@ -23,9 +23,12 @@ test(
             }
           }
         }
+
         return send.call(this, data);
       };
+
       const addEventListener = WebSocket.prototype.addEventListener;
+      // SAFETY: Overloaded DOM method signature cannot be implemented directly without narrowing.
       WebSocket.prototype.addEventListener = function (
         this: WebSocket,
         type: string,
@@ -35,20 +38,25 @@ test(
         if (type !== "message" || typeof listener !== "function") {
           return addEventListener.call(this, type, listener, options);
         }
+
         return addEventListener.call(
           this,
           type,
           (event: Event) => {
+            // SAFETY: A WebSocket dispatches only MessageEvents to its "message" listeners.
             const data = (event as MessageEvent).data;
+
             if (typeof data !== "string") return listener.call(this, event);
             const parsed = JSON.parse(data);
             let changed = false;
+
             for (const message of [parsed].flat()) {
               if (
                 message?._tag !== "Chunk" ||
                 String(message.requestId) !== configRequests.get(this)
               )
                 continue;
+
               for (const value of message.values) {
                 if (value.type === "snapshot") {
                   value.config.scratchWorkspaceRoot = scratchWorkspaceRoot;
@@ -56,6 +64,7 @@ test(
                 }
               }
             }
+
             return listener.call(
               this,
               changed ? new MessageEvent("message", { data: JSON.stringify(parsed) }) : event,

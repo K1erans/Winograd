@@ -51,10 +51,12 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
   const borderRadius = Platform.OS === "ios" ? 28 : MOBILE_SHAPE.toast;
   // Explicit single-line notices reserve the action's width and truncate the text.
   const inlineAction = props.singleLine || (!props.description && fontScale < 1.5);
+
   const message =
     props.singleLine && props.description
       ? `${props.message}: ${props.description}`
       : props.message;
+
   const action = props.action ? (
     <Button
       label={props.action.label}
@@ -62,10 +64,12 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
       size={Platform.OS === "ios" ? "compact" : "default"}
     />
   ) : null;
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the toast message to VoiceOver through AccessibilityInfo
   useEffect(() => {
     if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(props.message);
   }, [props.message]);
+
   const surface = (
     <GlassSurface
       key={props.glassReady === false ? "entering" : "settled"}
@@ -119,6 +123,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
       {action && !inlineAction ? <View className="mt-2 self-end">{action}</View> : null}
     </GlassSurface>
   );
+
   return Platform.OS === "ios" ? (
     <View
       style={{
@@ -141,19 +146,24 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
 }
 
 const SWIPE_TIMING = { duration: 160, reduceMotion: ReduceMotion.System };
+
 const ENTER_TIMING = {
   duration: MOBILE_MOTION.enter,
   easing: Easing.out(Easing.cubic),
   reduceMotion: ReduceMotion.System,
 };
+
 const TOAST_EXITING = FadeOut.duration(MOBILE_MOTION.exit).reduceMotion(ReduceMotion.System);
+
 function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) {
   const gt = useGT();
   const [glassReady, setGlassReady] = useState(Platform.OS !== "ios");
   const finishEntering = useCallback(() => setGlassReady(true), []);
+
   // UIKit can skip glass on a moving host; remount the surface after entry so its blur installs.
   const toastEntering = (values: EntryAnimationsValues) => {
     "worklet";
+
     return {
       initialValues: { originY: values.targetOriginY + values.targetHeight + 12 },
       animations: { originY: withTiming(values.targetOriginY, ENTER_TIMING) },
@@ -162,6 +172,7 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
       },
     };
   };
+
   const { onDismiss } = props;
   const translation = useSharedValue(0);
   const width = useSharedValue(0);
@@ -172,6 +183,7 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
     },
     [translation],
   );
+
   const gesture = usePanGesture({
     activeOffsetX: [-10, 10],
     failOffsetY: [-12, 12],
@@ -195,9 +207,11 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
       }
     },
   });
+
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translation.value }],
   }));
+
   return (
     <Animated.View
       className={Platform.OS === "android" ? "overflow-hidden" : undefined}

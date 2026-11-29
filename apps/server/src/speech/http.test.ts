@@ -2,7 +2,7 @@ import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
 // @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalFetchInEffect:off - real HTTP streaming boundary test.
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it as effectIt } from "@effect/vitest";
+import { assert, it as effectIt } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
 import {
   AuthSessionId,
@@ -35,6 +35,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { speechHttpApiLayer } from "./http.ts";
+import { Predicate } from "effect";
 
 const decodeSessionId = Schema.decodeUnknownSync(AuthSessionId);
 
@@ -49,6 +50,7 @@ const principalWith = (scopes: ReadonlySet<AuthEnvironmentScope>) =>
       }),
     ),
   );
+
 const principal = (...scopes: AuthEnvironmentScope[]) => principalWith(new Set(scopes));
 
 const dependencies = Layer.mergeAll(
@@ -73,6 +75,7 @@ const dependencies = Layer.mergeAll(
 effectIt.live("rejects oversized chunked audio without invoking transcription", () =>
   Effect.gen(function* () {
     const transcribe = vi.fn(() => Effect.succeed("unexpected"));
+
     const routes = HttpApiBuilder.layer(
       HttpApi.make("environment").add(EnvironmentVoiceHttpApi),
     ).pipe(
@@ -96,12 +99,15 @@ effectIt.live("rejects oversized chunked audio without invoking transcription", 
         }),
       ),
     );
+
     yield* Effect.gen(function* () {
       yield* Layer.build(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }));
       const server = yield* HttpServer.HttpServer;
+      // SAFETY: the test server listens on a TCP port, so its address is an internet address.
       const address = server.address as NetAddress.InetAddress;
-      const host = address._tag === "InetAddressV6" ? "[::1]" : "127.0.0.1";
+      const host = Predicate.isTagged(address, "InetAddressV6") ? "[::1]" : "127.0.0.1";
       const url = `http://${host}:${address.port}/api/voice/transcribe`;
+
       const select = yield* Effect.promise(() =>
         fetch(new URL("models/select", url), {
           method: "POST",
@@ -109,7 +115,9 @@ effectIt.live("rejects oversized chunked audio without invoking transcription", 
           body: JSON.stringify({ modelId: "test" }),
         }),
       );
+
       expect(select.status).toBe(403);
+
       const changeKey = yield* Effect.promise(() =>
         fetch(new URL("cloud/xai/key", url), {
           method: "POST",
@@ -117,6 +125,7 @@ effectIt.live("rejects oversized chunked audio without invoking transcription", 
           body: JSON.stringify({ key: "fixture" }),
         }),
       );
+
       expect(changeKey.status).toBe(403);
       yield* Effect.promise(() =>
         expect(
@@ -147,12 +156,15 @@ effectIt.effect(
     Effect.gen(function* () {
       let stored = false;
       const reference = { provider: "work", reference: "op://Work/Voice/key" };
+
       const scopes = new Set<AuthEnvironmentScope>([
         AuthOrchestrationOperateScope,
         AuthSettingsWriteScope,
       ]);
+
       const save = vi.fn();
       const transcribe = vi.fn();
+
       const cloud = Layer.mock(CloudSpeech.CloudSpeech)({
         configured: Effect.sync(() => ({ openai: stored, xai: false })),
         models: Effect.succeed([{ id: "acme/transcribe-1", name: "Acme Transcribe" }]),
@@ -166,9 +178,11 @@ effectIt.effect(
           }),
         transcribe: (provider, _pcm, _options, model) => {
           transcribe(provider, model);
+
           return Effect.fail(new CloudSpeechError({ provider, reason: "rejected-key" }));
         },
       });
+
       const linkedModel: EnvironmentSpeechModel = {
         id: "fixture/model",
         name: "Fixture",
@@ -185,6 +199,7 @@ effectIt.effect(
         state: "installed",
         linkedFrom: "/home/someone/models/fixture.gguf",
       };
+
       const { handler, dispose } = HttpRouter.toWebHandler(
         HttpApiBuilder.layer(HttpApi.make("environment").add(EnvironmentVoiceHttpApi)).pipe(
           Layer.provide(speechHttpApiLayer),
@@ -202,17 +217,21 @@ effectIt.effect(
         ),
         { disableLogger: true },
       );
+
       yield* Effect.addFinalizer(() => Effect.promise(dispose));
       const context = yield* Layer.build(NodeServices.layer);
+
       const call = (path: string, init?: RequestInit) =>
         Effect.promise(() =>
           handler(new Request(`http://localhost/api/voice/cloud/${path}`, init), context),
         );
+
       const saved = yield* call("openai/key", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ key: "fixture" }),
       });
+
       expect(saved.status).toBe(204);
       expect(yield* Effect.promise(() => saved.text())).toBe("");
       const keys = yield* call("keys");
@@ -220,12 +239,14 @@ effectIt.effect(
         openai: true,
         xai: false,
       });
-      const setReference = (key: unknown) =>
+
+      const setReference = (key: typeof reference | typeof reference.reference) =>
         call("xai/key", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ key }),
         });
+
       // A reference needs the scope that saving it through settings would.
       const refused = yield* setReference(reference);
       expect(refused.status).toBe(403);
@@ -238,27 +259,30 @@ effectIt.effect(
       expect(save).toHaveBeenLastCalledWith("xai", reference);
       expect((yield* setReference(reference.reference)).status).toBe(400);
       expect(save).toHaveBeenCalledTimes(2);
+
       const failed = yield* call("openai/transcribe", {
         method: "POST",
         headers: { "content-type": "application/octet-stream" },
         body: encodeSpeechPcmRequest(new Uint8Array(4), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
       });
+
       expect(failed.status).toBe(422);
-      expect(yield* Effect.promise(() => failed.json())).toEqual({
-        _tag: "CloudSpeechError",
-        provider: "openai",
-        reason: "rejected-key",
-      });
+      const failure = yield* Effect.promise(() => failed.json());
+      assert(Predicate.isTagged(failure, "CloudSpeechError"));
+      const { _tag: _failureTag, ...failureFields } = failure;
+      expect(failureFields).toEqual({ provider: "openai", reason: "rejected-key" });
       expect(transcribe).toHaveBeenLastCalledWith("openai", undefined);
       const catalog = yield* call("openrouter/models");
       expect(yield* Effect.promise(() => catalog.json())).toEqual({
         models: [{ id: "acme/transcribe-1", name: "Acme Transcribe" }],
       });
+
       const audio = {
         method: "POST",
         headers: { "content-type": "application/octet-stream" },
         body: encodeSpeechPcmRequest(new Uint8Array(4), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
       };
+
       expect((yield* call("openrouter/transcribe?model=openrouter%2Fauto", audio)).status).toBe(
         400,
       );
@@ -266,6 +290,7 @@ effectIt.effect(
         422,
       );
       expect(transcribe).toHaveBeenLastCalledWith("openrouter", "acme/transcribe-1");
+
       // Naming a path on the environment needs filesystem access, not only settings access.
       const link = yield* Effect.promise(() =>
         handler(
@@ -277,11 +302,15 @@ effectIt.effect(
           context,
         ),
       );
+
       expect(link.status).toBe(403);
+
       const listed = yield* Effect.promise(() =>
         handler(new Request("http://localhost/api/voice/models"), context),
       );
+
       expect(yield* Effect.promise(() => listed.text())).not.toContain("/home/someone");
+
       const downloaded = yield* Effect.promise(() =>
         handler(
           new Request("http://localhost/api/voice/models/download", {
@@ -292,6 +321,7 @@ effectIt.effect(
           context,
         ),
       );
+
       expect(downloaded.status).toBe(200);
       const { linkedFrom: _, ...publicModel } = linkedModel;
       expect(yield* Effect.promise(() => downloaded.json())).toEqual({
@@ -333,6 +363,7 @@ effectIt.effect.each([
     Effect.gen(function* () {
       // Only authentication and the native service are replaced; exercise the actual HTTP handlers and codecs.
       const transcribe = vi.fn(() => Effect.fail(error));
+
       const service = Layer.succeed(SpeechService.SpeechService, {
         status: Effect.succeed({ supported: false as const, reason: "test" }),
         prepareModel: Effect.void,
@@ -347,7 +378,9 @@ effectIt.effect.each([
         startStream: () => Effect.fail(error),
         removeModel: () => Effect.fail(error),
       });
+
       const api = HttpApi.make("environment").add(EnvironmentVoiceHttpApi);
+
       const { handler, dispose } = HttpRouter.toWebHandler(
         HttpApiBuilder.layer(api).pipe(
           Layer.provide(speechHttpApiLayer),
@@ -359,7 +392,9 @@ effectIt.effect.each([
         ),
         { disableLogger: true },
       );
+
       yield* Effect.addFinalizer(() => Effect.promise(dispose));
+
       const request = new Request("http://localhost/api/voice/transcribe", {
         method: "POST",
         headers: { "content-type": "application/octet-stream" },
@@ -368,7 +403,9 @@ effectIt.effect.each([
             ? new Uint8Array([255, 255, 255, 255])
             : encodeSpeechPcmRequest(new Uint8Array(3), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
       });
+
       const decode = vi.spyOn(request, "arrayBuffer");
+
       if ("oversized" in options)
         request.headers.set(
           "content-length",
@@ -376,7 +413,9 @@ effectIt.effect.each([
         );
       const context = yield* Layer.build(Layer.mergeAll(dependencies, NodeServices.layer));
       const response = yield* Effect.promise(() => handler(request, context));
+
       if ("oversized" in options) expect(decode).not.toHaveBeenCalled();
+
       if ("malformedOptions" in options || "oversized" in options) {
         expect(transcribe).not.toHaveBeenCalled();
       } else {
@@ -385,6 +424,7 @@ effectIt.effect.each([
           DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
         );
       }
+
       expect(response.status).toBe(400);
       expect(yield* Effect.promise(() => response.json())).toMatchObject({
         code: "invalid_request",
@@ -396,6 +436,7 @@ effectIt.effect.each([
 effectIt.effect("tells the client why transcript cleanup failed", () =>
   Effect.gen(function* () {
     const detail = "OpenCode returned invalid structured output.";
+
     const failingCleanup = Layer.mergeAll(
       dependencies,
       Layer.succeed(
@@ -416,6 +457,7 @@ effectIt.effect("tells the client why transcript cleanup failed", () =>
         }),
       ),
     );
+
     const { handler, dispose } = HttpRouter.toWebHandler(
       HttpApiBuilder.layer(HttpApi.make("environment").add(EnvironmentVoiceHttpApi)).pipe(
         Layer.provide(speechHttpApiLayer),
@@ -428,8 +470,10 @@ effectIt.effect("tells the client why transcript cleanup failed", () =>
       ),
       { disableLogger: true },
     );
+
     yield* Effect.addFinalizer(() => Effect.promise(dispose));
     const context = yield* Layer.build(Layer.mergeAll(failingCleanup, NodeServices.layer));
+
     const response = yield* Effect.promise(() =>
       handler(
         new Request("http://localhost/api/voice/post-process", {
@@ -447,6 +491,7 @@ effectIt.effect("tells the client why transcript cleanup failed", () =>
         context,
       ),
     );
+
     expect(response.ok).toBe(false);
     expect(yield* Effect.promise(() => response.text())).toContain(detail);
   }),

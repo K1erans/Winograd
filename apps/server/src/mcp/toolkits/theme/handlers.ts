@@ -3,6 +3,8 @@ import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { MOBILE_THEME_IDS } from "@t3tools/shared/themePalettes";
 import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
+import type * as Types from "effect/Types";
+import type { Tool } from "effect/ai";
 import * as EnvironmentTheme from "../../../environmentTheme.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -14,6 +16,7 @@ export const layer = McpToolAccess.toLayer(ThemeToolkit, {
   t3_theme_read: McpToolAccess.reads(({ themeId }) =>
     Effect.gen(function* () {
       const themes = yield* EnvironmentTheme.EnvironmentThemeService;
+
       const {
         current,
         themesDir,
@@ -28,19 +31,33 @@ export const layer = McpToolAccess.toLayer(ThemeToolkit, {
           ServerSettingsError: () => Effect.fail(unavailable()),
         }),
       );
-      return {
-        current,
-        builtIn: MOBILE_THEME_IDS,
-        published: published.map(({ id, name, css, background }) => ({
-          id,
-          name,
-          hasCss: Boolean(css),
-          hasBackground: background !== undefined,
-        })),
-        ...(theme === undefined ? {} : { theme: Struct.omit(theme, ["id", "background"]) }),
-        themesDir,
-        guide: THEME_GUIDE,
-      };
+
+      return theme === undefined
+        ? {
+            current,
+            builtIn: MOBILE_THEME_IDS,
+            published: published.map(({ id, name, css, background }) => ({
+              id,
+              name,
+              hasCss: Boolean(css),
+              hasBackground: background !== undefined,
+            })),
+            themesDir,
+            guide: THEME_GUIDE,
+          }
+        : {
+            current,
+            builtIn: MOBILE_THEME_IDS,
+            published: published.map(({ id, name, css, background }) => ({
+              id,
+              name,
+              hasCss: Boolean(css),
+              hasBackground: background !== undefined,
+            })),
+            theme: Struct.omit(theme, ["id", "background"]),
+            themesDir,
+            guide: THEME_GUIDE,
+          };
     }),
   ),
   t3_theme_set: McpToolAccess.writesEnvironment(({ themeId, theme, appearance }, check) =>
@@ -51,15 +68,18 @@ export const layer = McpToolAccess.toLayer(ThemeToolkit, {
           : theme === undefined && appearance !== undefined
             ? { appearance }
             : undefined;
+
       if (input === undefined) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: "Give `themeId`, `appearance`, or both. `theme` needs a `themeId`.",
         });
       }
+
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const themes = yield* EnvironmentTheme.EnvironmentThemeService;
+
       const set = Effect.gen(function* () {
         // The turn may have ended, or the thread's modes changed, while this waited for the lock.
         yield* check;
@@ -72,12 +92,18 @@ export const layer = McpToolAccess.toLayer(ThemeToolkit, {
             EnvironmentThemeNotSelectedError: () => Effect.fail(unavailable()),
           }),
         );
-        return {
-          ...(themeId === undefined ? {} : { themeId }),
-          ...(appearance === undefined ? {} : { appearance }),
+
+        const result: Types.Mutable<Tool.Success<typeof ThemeToolkit.tools.t3_theme_set>> = {
           published: theme !== undefined,
         };
+
+        if (themeId !== undefined) result.themeId = themeId;
+
+        if (appearance !== undefined) result.appearance = appearance;
+
+        return result;
       });
+
       return yield* scope.thread === undefined
         ? set
         : executor.withLock(scope.thread.threadId, set);

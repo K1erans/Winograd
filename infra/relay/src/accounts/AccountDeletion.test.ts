@@ -12,6 +12,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
+import { fakeRelayDb } from "../testing/fakeRelayDb.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
@@ -22,16 +23,26 @@ import * as AccountDeletion from "./AccountDeletion.ts";
 const signingKey = new TextEncoder().encode("clerk-webhook-test-signing-key");
 const signingSecret = `whsec_${Base64.encode(signingKey)}`;
 
+// SAFETY: AccountDeletion reads only the Clerk signing secret and managed endpoint namespace.
 const config = {
   clerkWebhookSigningSecret: Redacted.make(signingSecret),
   managedEndpointNamespace: "dev",
-} as unknown as RelayConfiguration.RelayConfiguration["Service"];
+} as RelayConfiguration.RelayConfiguration["Service"];
+
+interface AccountDeletionUpdateValues {
+  readonly completedAt?: string;
+}
 
 const SIGNED_AT_SECONDS = 1_800_000_000;
 const OWN_TUNNEL = "t3coderelay-managedendpoint-dev-0123456789abcdef";
 
+interface ClerkTestEvent {
+  readonly type: string;
+  readonly data: { readonly id: string; readonly deleted?: boolean };
+}
+
 const clerkRequest = Effect.fn(function* (
-  event: unknown,
+  event: ClerkTestEvent,
   options: { readonly key?: Uint8Array } = {},
 ) {
   const body = JSON.stringify(event);
@@ -40,6 +51,7 @@ const clerkRequest = Effect.fn(function* (
   const mac = yield* Mac.Mac;
   const key = yield* Mac.key(Mac.hmacSha256, options.key ?? signingKey);
   const signature = yield* mac.sign(key, new TextEncoder().encode(`${id}.${timestamp}.${body}`));
+
   return HttpServerRequest.fromWeb(
     new Request("https://relay.test/v1/webhooks/clerk", {
       method: "POST",
@@ -57,11 +69,13 @@ const clerkRequest = Effect.fn(function* (
 describe("Clerk webhook", () => {
   it.effect("records a deletion only for a signed user.deleted event", () => {
     const requested: Array<string> = [];
+
     const respond = (request: ReturnType<typeof clerkRequest>) =>
       request.pipe(
         Effect.flatMap(AccountDeletion.handleClerkWebhook),
         Effect.map((response) => response.status),
       );
+
     return Effect.gen(function* () {
       yield* TestClock.setTime(SIGNED_AT_SECONDS * 1_000);
       const userDeleted = { type: "user.deleted", data: { id: "user_1", deleted: true } };
@@ -99,6 +113,7 @@ const layerAccountDeletionTest = (fakeDb: RelayDb.RelayDb["Service"], calls: Arr
         Layer.succeed(RelayConfiguration.RelayConfiguration, config),
         Layer.mock(T3ChatAccounts.T3ChatAccounts, {
           available: true,
+          // SAFETY: account deletion never reads the T3 Chat link it looks up.
           getLink: () => Effect.succeed({} as never),
           unlink: ({ userId }) =>
             userId === "user_broken"
@@ -122,6 +137,7 @@ const layerAccountDeletionTest = (fakeDb: RelayDb.RelayDb["Service"], calls: Arr
           deprovision: ({ environmentId }) =>
             Effect.sync(() => {
               calls.push(`deprovision ${environmentId}`);
+
               return true;
             }),
         }),
@@ -130,6 +146,7 @@ const layerAccountDeletionTest = (fakeDb: RelayDb.RelayDb["Service"], calls: Arr
   );
 
 const dialect = new PgDialect();
+
 const params = (condition: SQL | undefined) =>
   condition === undefined ? [] : dialect.sqlToQuery(condition).params;
 
@@ -138,13 +155,16 @@ describe("AccountDeletion", () => {
     "tears down tunnels, then locks each environment identity before deleting its rows",
     () => {
       const calls: Array<string> = [];
+
       let linksAtDelete: ReadonlyArray<{ environmentId: string; environmentPublicKey: string }> =
         [];
+
       const ownLinks = [
         { environmentId: "env-shared", environmentPublicKey: "key-b" },
         { environmentId: "env-own", environmentPublicKey: "key-a" },
       ];
-      const fakeDb = {
+
+      const fakeDb = fakeRelayDb({
         execute: (query: SQL) =>
           Effect.sync(() => {
             calls.push(`lock ${params(query).join(",")}`);
@@ -153,14 +173,18 @@ describe("AccountDeletion", () => {
           from: (table: Table) => ({
             where: (condition: SQL | undefined) => {
               const name = getTableName(table);
+
               const rows = Effect.sync(() => {
                 calls.push(`select ${name} ${params(condition).join(",")}`);
+
                 if (name === "relay_environment_links") return ownLinks;
+
                 // Teardown removed the allocation, so the remaining-allocation check finds none.
                 return calls.some((call) => call.startsWith("deprovision"))
                   ? []
                   : [{ environmentId: "env-own", tunnelName: OWN_TUNNEL }];
               });
+
               // The per-identity check after the user's links are deleted: another account
               // still links env-shared under the same key.
               return Object.assign(rows, {
@@ -179,14 +203,16 @@ describe("AccountDeletion", () => {
             const done = Effect.sync(() => {
               calls.push(`delete ${getTableName(table)} ${params(condition).join(",")}`);
             });
+
             return Object.assign(done, {
               returning: () => Effect.as(done, linksAtDelete),
             });
           },
         }),
-      } as unknown as RelayDb.RelayDb["Service"];
+      });
 
       linksAtDelete = ownLinks;
+
       return Effect.gen(function* () {
         const accounts = yield* AccountDeletion.AccountDeletion;
         yield* accounts.deleteAccount({ userId: "user_1" });
@@ -224,12 +250,14 @@ describe("AccountDeletion", () => {
 
   it.effect("keeps retrying a deletion until a pass succeeds after relay tokens expire", () => {
     const calls: Array<string> = [];
+
     const pending = [
       { userId: "user_settled", requestedAt: "2026-11-24T11:00:00.000Z", attempts: 0 },
       { userId: "user_fresh", requestedAt: "2026-11-24T11:59:00.000Z", attempts: 0 },
       { userId: "user_broken", requestedAt: "2026-11-24T11:00:00.000Z", attempts: 2 },
     ];
-    const fakeDb = {
+
+    const fakeDb = fakeRelayDb({
       select: () => ({
         from: () => ({
           where: () =>
@@ -239,7 +267,7 @@ describe("AccountDeletion", () => {
         }),
       }),
       update: (table: Table) => ({
-        set: (values: Record<string, unknown>) => ({
+        set: (values: AccountDeletionUpdateValues) => ({
           where: (condition: SQL | undefined) =>
             Effect.sync(() => {
               const action = "completedAt" in values ? "complete" : "retry";
@@ -252,10 +280,11 @@ describe("AccountDeletion", () => {
           const done = Effect.sync(() => {
             calls.push(`delete ${getTableName(table)} ${params(condition).join(",")}`);
           });
+
           return Object.assign(done, { returning: () => Effect.as(done, []) });
         },
       }),
-    } as unknown as RelayDb.RelayDb["Service"];
+    });
 
     return Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-11-24T12:00:00.000Z"));

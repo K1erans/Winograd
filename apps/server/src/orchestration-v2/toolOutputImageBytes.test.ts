@@ -32,7 +32,9 @@ const itemBase = {
   updatedAt: now,
 } as const;
 
-function toolItem(output: unknown, toolName = "Read"): OrchestrationV2TurnItem {
+type DynamicToolOutput = Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>["output"];
+
+function toolItem(output: DynamicToolOutput, toolName = "Read"): OrchestrationV2TurnItem {
   return {
     ...itemBase,
     type: "dynamic_tool",
@@ -42,7 +44,7 @@ function toolItem(output: unknown, toolName = "Read"): OrchestrationV2TurnItem {
   };
 }
 
-function outputOf(item: OrchestrationV2TurnItem): unknown {
+function outputOf(item: OrchestrationV2TurnItem): DynamicToolOutput {
   return item.type === "dynamic_tool" ? item.output : undefined;
 }
 
@@ -106,7 +108,9 @@ describe("stripUnservedToolOutputImageBytes", () => {
       type: "image",
       source: { type: "base64", media_type: "image/png", data: PNG_BASE64 },
     };
+
     const mcpImage = { type: "image", data: PADDED_BASE64, mimeType: "image/jpeg" };
+
     const item = toolItem(
       { content: [{ type: "text", text: "captured" }, claudeImage, mcpImage] },
       "mcp__t3-code__device_screenshot",
@@ -142,6 +146,7 @@ describe("stripUnservedToolOutputImageBytes", () => {
   it("strips a served-position image larger than an asset may serve", () => {
     const oversized = "A".repeat(MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH + 4);
     const servable = { type: "image", data: PNG_BASE64, mimeType: "image/png" };
+
     const item = toolItem({
       content: [
         { type: "image", source: { type: "base64", media_type: "image/png", data: oversized } },
@@ -149,6 +154,7 @@ describe("stripUnservedToolOutputImageBytes", () => {
       ],
     });
 
+    // SAFETY: Stripping keeps the input's object structure, which has a content array.
     const output = outputOf(stripUnservedToolOutputImageBytes(item)) as {
       content: ReadonlyArray<unknown>;
     };
@@ -200,13 +206,16 @@ describe("stripUnservedToolOutputImageBytes", () => {
 
   it("does not mutate the provider's item and shares untouched siblings", () => {
     const untouched = { type: "text", text: "captured" };
+
     const output = {
       error: "partial result",
       result: [untouched, { type: "image", data: PNG_BASE64, mimeType: "image/png" }],
     };
+
     const item = toolItem(output);
     const snapshot = structuredClone(output);
 
+    // SAFETY: Stripping only replaces image bodies, so the result keeps the input's structure.
     const stripped = outputOf(stripUnservedToolOutputImageBytes(item)) as typeof output;
 
     expect(outputOf(item)).toEqual(snapshot);

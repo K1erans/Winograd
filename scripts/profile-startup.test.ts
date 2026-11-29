@@ -36,8 +36,10 @@ const decodeRunner = Schema.decodeUnknownSync(
 
 it("attributes ESM and CommonJS imports without changing module execution", () => {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-startup-profile-"));
+
   try {
     NodeFS.writeFileSync(NodePath.join(directory, "package.json"), '{"type":"module"}');
+
     const fixtures = {
       "root.mjs": `
         import { value } from './dependency.mjs';
@@ -54,13 +56,17 @@ it("attributes ESM and CommonJS imports without changing module execution", () =
       "interop.cjs": "module.exports = require('./required.js').value;",
       "required.js": "export const value = 9;",
     };
+
     for (const [name, source] of Object.entries(fixtures)) {
       NodeFS.writeFileSync(NodePath.join(directory, name), source);
     }
+
     const output = NodePath.join(directory, "capture");
+
     const root = NodeURL.pathToFileURL(
       NodeFS.realpathSync(NodePath.join(directory, "root.mjs")),
     ).href;
+
     NodeChildProcess.execFileSync(
       process.execPath,
       [
@@ -73,12 +79,15 @@ it("attributes ESM and CommonJS imports without changing module execution", () =
       ],
       { env: { ...process.env, NODE_OPTIONS: "", T3CODE_STARTUP_PROFILE_DIR: output } },
     );
+
     const spans = NodeFS.readdirSync(output)
       .filter((name) => name.endsWith(".modules.json"))
       .flatMap(
         (name) => decodeTrace(NodeFS.readFileSync(NodePath.join(output, name), "utf8")).traceEvents,
       );
+
     expect(spans.some((span) => span.args?.installed === true)).toBe(true);
+
     for (const name of Object.keys(fixtures)) {
       const url = NodeURL.pathToFileURL(NodeFS.realpathSync(NodePath.join(directory, name))).href;
       const stages = spans.filter((span) => span.args?.url === url).map((span) => span.args?.stage);
@@ -88,15 +97,20 @@ it("attributes ESM and CommonJS imports without changing module execution", () =
         ),
       );
     }
+
     const prepared = spans.find(
       (span) => span.args?.url === root && span.args?.stage === "prepare",
     );
+
     const linked = spans.find((span) => span.args?.url === root && span.args?.stage === "link");
+
     if (!prepared || !linked) throw Error("Missing root module preparation/link boundaries");
     expect(prepared.ts + prepared.dur).toBeLessThanOrEqual(linked.ts);
+
     const dependency = NodeURL.pathToFileURL(
       NodeFS.realpathSync(NodePath.join(directory, "dependency.mjs")),
     ).href;
+
     expect(
       spans.find((span) => span.args?.url === dependency && span.args?.stage === "link")?.args
         ?.importedBy,
@@ -108,6 +122,7 @@ it("attributes ESM and CommonJS imports without changing module execution", () =
 
 it("captures only the dev runner and preserves its exit status", () => {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-startup-launcher-"));
+
   try {
     NodeFS.mkdirSync(NodePath.join(directory, "scripts"));
     NodeFS.writeFileSync(
@@ -115,6 +130,7 @@ it("captures only the dev runner and preserves its exit status", () => {
       "console.log(JSON.stringify({ pid: process.pid, args: process.argv.slice(2) }));",
     );
     const output = NodePath.join(directory, "capture");
+
     const stdout = NodeChildProcess.execFileSync(
       process.execPath,
       [NodePath.join(import.meta.dirname, "profile-startup.mjs"), "--no-seed"],
@@ -124,6 +140,7 @@ it("captures only the dev runner and preserves its exit status", () => {
         encoding: "utf8",
       },
     );
+
     const runner = decodeRunner(stdout.trim().split("\n").at(-1));
     expect(runner.args).toEqual(["dev", "--no-seed"]);
     expect(NodeFS.readdirSync(output).sort()).toEqual(
@@ -133,6 +150,7 @@ it("captures only the dev runner and preserves its exit status", () => {
       NodePath.join(directory, "scripts/dev-runner.ts"),
       "process.kill(process.pid, 'SIGTERM');",
     );
+
     const interrupted = NodeChildProcess.spawnSync(
       process.execPath,
       [NodePath.join(import.meta.dirname, "profile-startup.mjs")],
@@ -141,6 +159,7 @@ it("captures only the dev runner and preserves its exit status", () => {
         env: { ...process.env, NODE_OPTIONS: "", T3CODE_STARTUP_PROFILE_DIR: output },
       },
     );
+
     expect(interrupted.error).toBeUndefined();
     expect(interrupted.status).toBe(1);
   } finally {

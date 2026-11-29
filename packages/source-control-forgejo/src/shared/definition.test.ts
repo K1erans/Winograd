@@ -75,6 +75,7 @@ describe("Forgejo change request URLs", () => {
     const [atThree, atFour] = [3000, 4000].map((port) =>
       identity(`http://forge.example:${port}/git/team/repo.git`),
     );
+
     const link = parse("http://forge.example:4000/git/team/repo/pulls/42");
     expect(definition.isChangeRequestInRepository(atFour!, link)).toBe(true);
     expect(onHost(atFour!, { ...link, repository: "git/team/other" })).toBe(true);
@@ -87,13 +88,16 @@ describe("Forgejo change request URLs", () => {
     expect(
       definition.isChangeRequestInRepository(identity("git@forge.example:git/team/repo.git"), link),
     ).toBe(true);
+
     const aliased = identity("git@ssh.forge.example:team/repo.git", {
       canonicalKey: "ssh.forge.example/team/repo",
       displayName: "team/repo",
       webUrl: "http://forge.example:4000/git/team/repo",
     });
+
     expect(definition.isChangeRequestInRepository(aliased, link)).toBe(true);
     expect(onHost(aliased, { ...link, repository: "git/team/other" })).toBe(true);
+
     for (const url of [
       "http://other.example:4000/git/team/repo/pulls/42",
       "http://forge.example:3000/git/team/repo/pulls/42",
@@ -129,6 +133,7 @@ describe("Forgejo remotes", () => {
         baseUrl: `http://${host}:3000`,
       });
     }
+
     expect(
       recognizeRemoteWith(definition, "ssh://git@forgejo.example.test:2222/team/repo.git")?.baseUrl,
     ).toBe("https://forgejo.example.test");
@@ -149,6 +154,7 @@ describe("Forgejo CLI commands", () => {
     ]) {
       expect(definition.changeRequestCloseCommand.test(command), command).toBe(true);
     }
+
     expect(definition.changeRequestCloseCommand.test("tea pull checkout 7")).toBe(false);
     expect(definition.changeRequestCloseCommand.test("gt pr checkout 7")).toBe(false);
   });

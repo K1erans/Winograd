@@ -15,6 +15,7 @@ it("takes the plan title from headings outside code", () => {
     const code = `${open}\n# Back up database\n${inner}\n# Still code\n${close}\n`;
     expect(proposedPlanTitle(`${code}\n## Real Plan Title\n`)).toBe("Real Plan Title");
   }
+
   expect(proposedPlanTitle("```bash\n# Back up database\n")).toBeNull();
   expect(proposedPlanTitle("\t# Back up database\n\n## Real Plan Title")).toBe("Real Plan Title");
 });
@@ -26,6 +27,7 @@ it("takes the plan title from headings outside HTML comments", () => {
       "Body",
     );
   }
+
   expect(proposedPlanTitle("<!--\n# Hidden title\n# Release plan")).toBeNull();
   expect(stripDisplayedPlanMarkdown("<!--\n# Hidden title\n# Release plan")).toBe("");
 });
@@ -72,6 +74,7 @@ it("reads the plan title past a leading byte-order mark", () => {
     expect(proposedPlanTitle(markdown)).toBe("Rollout");
     expect(stripDisplayedPlanMarkdown(markdown)).toBe("Deploy");
   }
+
   expect(proposedPlanTitle("\uFEFF    # Indented code")).toBeNull();
 });
 

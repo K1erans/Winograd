@@ -16,6 +16,7 @@ import {
   ProviderInstanceId,
   type ProviderInteractionMode,
   type ProviderDriverKind,
+  type ProviderReplayEntry,
   type ProviderReplayTranscript,
   type ProviderUserInputAnswers,
   type RuntimeMode,
@@ -23,6 +24,8 @@ import {
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 
 import type {
   OrchestratorV2ScenarioResult,
@@ -34,92 +37,137 @@ import type { RuntimePolicyV2Override } from "../../RuntimePolicy.ts";
 export const SIMPLE_PROMPT = "Respond with the following text: fixture simple ok";
 export const MULTI_TURN_FIRST_PROMPT = "Respond with exactly: first fixture turn complete";
 export const MULTI_TURN_SECOND_PROMPT = "Respond with exactly: second fixture turn complete";
+
 export const PROVIDER_THREAD_RESUME_FIRST_PROMPT =
   "Respond with exactly: provider thread resume fixture first turn complete";
+
 export const PROVIDER_THREAD_RESUME_SECOND_PROMPT =
   "Using the conversation history available in this resumed thread, first repeat the exact final answer you gave in the previous turn. Then on a new line write exactly: provider thread resume fixture second turn complete";
+
 export const TOOL_CALL_READ_ONLY_WORKSPACE_ROOT = "/tmp/claude-replay-tool_call_read_only";
 export const TOOL_CALL_READ_ONLY_PROMPT = `Read ${TOOL_CALL_READ_ONLY_WORKSPACE_ROOT}/package.json and ${TOOL_CALL_READ_ONLY_WORKSPACE_ROOT}/tsconfig.json, then answer exactly: read only tool fixture complete`;
+
 export const CLAUDE_LOCAL_BASH_TASK_PROMPT =
   "Run a local Bash typecheck command, then answer exactly: claude local bash task fixture complete";
+
 export const CLAUDE_RESULT_IS_ERROR_PROMPT = "Say hello before the credentials expire.";
 export const CLAUDE_RESULT_IS_ERROR_FOLLOW_UP = "Try again now that auth is back.";
+
 export const TOOL_CALL_WRITE_PROMPT =
   "Create or overwrite .codex-probe-write-action.txt with exactly this text: codex app-server approval fixture. Use a local shell command or file edit only, then briefly report what happened. Do not read package metadata, use GitHub, use web, or use MCP.";
+
 export const MESSAGE_STEERING_INITIAL_PROMPT =
   "Respond with exactly: steering fixture initial response";
+
 export const SUBAGENT_PROMPT =
   "Spawn 2 subagents, one to read package.json and one to read tsconfig.json";
+
 export const SUBAGENT_V2_NESTED_PROMPT =
   "Spawn one subagent and tell it to spawn its own subagent, which must in turn spawn one more subagent whose only task is to reply with exactly: Hello. Each agent waits for its child and replies with exactly what the child said. Wait for your subagent, then reply with exactly what it said.";
+
 export const SUBAGENT_V2_PROMPT =
   "Spawn one subagent whose only task is to reply with exactly: Hello. Wait for it to finish, then reply with exactly what it said.";
+
 export const SUBAGENT_V2_APPROVAL_PROMPT =
   "Do not run any commands yourself. Spawn one subagent whose only task is to run this exact shell command: printf 'subagent approval fixture' > subagent-approval.txt and then reply with exactly: Written. Wait for it to finish, then reply with exactly what it said.";
+
 export const SUBAGENT_V2_NESTED_APPROVAL_PROMPT =
   "Do not run any commands yourself. Spawn one subagent and tell it not to run any commands itself but to spawn its own subagent, whose only task is to run this exact shell command: printf 'nested approval fixture' > nested-approval.txt and then reply with exactly: Written. Each agent waits for its child and replies with exactly what the child said. Wait for your subagent, then reply with exactly what it said.";
+
 export const OPENCODE_SUBAGENT_PROMPT =
   "Use the task tool exactly once. Delegate to the general subagent with this prompt: Respond exactly CHILD_OK. After the task completes, respond exactly PARENT_OK.";
+
 export const OPENCODE_BACKGROUND_WAKE_PROMPT =
   "Use the task tool once with background set to true to delegate to the general subagent with the prompt: Respond exactly CHILD_OK. As soon as it is launched, reply exactly PARENT_OK and end your turn without waiting for it.";
+
 export const SUBAGENT_CONTINUE_PROMPT =
   "Spawn one subagent and have it reply exactly: initial subagent response";
+
 export const SUBAGENT_CONTINUE_PARENT_PROMPT =
   "Have the same subagent you spawned earlier reply exactly: continued subagent response";
+
 export const SUBAGENT_CONTINUE_CHILD_PROMPT = "Reply exactly: continued subagent response";
+
 export const OPENCODE2_SIMPLE_PROMPT =
   "Think carefully step by step about whether 391 is prime, showing your reasoning, then answer in one short sentence.";
+
 export const OPENCODE2_TOOL_CALL_PROMPT =
   "Use the read tool to read hello.txt, then run the shell command `echo TOOL_OK` with the bash tool, then reply DONE.";
+
 export const OPENCODE2_INTERRUPT_PROMPT =
   "Run the shell command `sleep 60 && echo LATE` with the bash tool, then reply DONE.";
+
 export const OPENCODE2_PERMISSION_PROMPT =
   "Run the shell command `echo FIRST` with the bash tool. After it completes, run `echo SECOND` with the bash tool. Then reply with what happened.";
+
 export const OPENCODE2_STEER_PROMPT =
   "Run the shell command `sleep 12 && echo A` with the bash tool, then reply DONE_A.";
+
 export const OPENCODE2_STEER_TEXT = "Also mention the word STEERED in your final reply.";
 export const OPENCODE2_QUEUED_PROMPT = "Reply exactly QUEUED_B.";
 export const OPENCODE2_CANCELLED_PROMPT = "Reply exactly QUEUED_C.";
+
 export const OPENCODE2_REVERT_FIRST_PROMPT =
   "Create a file named reverted.txt containing the word ALPHA using the write tool, then reply DONE.";
+
 export const OPENCODE2_REVERT_SECOND_PROMPT =
   "Overwrite reverted.txt so it contains the word BETA using the write tool, then reply DONE.";
+
 export const OPENCODE2_QUESTION_PROMPT =
   "Before doing anything, use the question tool to ask me which color I prefer, offering the options red and blue. After I answer, reply with only the chosen color.";
+
 export const OPENCODE2_SUBAGENT_PROMPT =
   "Use the subagent tool to delegate to the explore subagent with the prompt: 'List the files in the current directory and report their names.' Wait for it, then summarize its answer in one line.";
+
 export const OPENCODE2_NESTED_BACKGROUND_PROMPT =
   "Use the subagent tool (foreground, do not set background) to delegate to the general subagent with this exact prompt: 'Use the subagent tool with background set to true to delegate to the general subagent with the prompt: Run the shell command `sleep 25` with the shell tool, then reply exactly GRANDCHILD_OK. As soon as it is launched, reply exactly MIDDLE_OK and end your turn without waiting for it.' Wait for that subagent to return, then reply exactly ROOT_OK.";
+
 export const OPENCODE2_BACKGROUND_PROMPT =
   "Use the subagent tool with background enabled to delegate to the general subagent with the prompt: 'Run the shell command `sleep 20` with the bash tool and then reply exactly CHILD_OK.' As soon as it is launched, reply exactly PARENT_OK and end your turn without waiting for it.";
+
 export const OPENCODE2_COMPACTION_FIRST_PROMPT = "Remember the codeword PAPAYA. Reply OK.";
 export const OPENCODE2_COMPACTION_RECALL_PROMPT = "What was the codeword? One word.";
+
 export const OPENCODE2_RESTART_PROMPT =
   "Run the shell command `sleep 25 && echo RESUMED` with the bash tool, then reply with its output.";
+
 export const OPENCODE2_RESTART_RECALL_PROMPT =
   "What did I last ask you to run? Answer in one short sentence.";
+
 export const OPENCODE2_COMMAND_PROMPT = "/hello WORLD";
 export const OPENCODE2_SKILL_PROMPT = "Use $greet to say hi in three words.";
+
 export const TURN_INTERRUPT_PROMPT =
   "Do not answer immediately. First run the local shell command `sleep 30`, then respond with exactly: interrupt fixture should not finish naturally.";
+
 export const FX_SUBAGENT_STOP_PROMPT =
   "Use exactly one subagent to create a file named stopped.txt containing STOP. Do not create the file yourself. Wait for the subagent, then reply DONE.";
+
 export const TURN_INTERRUPT_MID_TOOL_PROMPT =
   "Run this exact local command: `node -e \"console.log('interrupt fixture tool started'); setTimeout(() => {}, 30000)\"`. Do not answer until it completes, then respond exactly: interrupt fixture should not finish naturally.";
+
 const COMMAND_OUTPUT_STREAMING_COMMAND =
   "for i in 1 2 3 4; do printf '\\033[32mstream line %s\\033[0m\\n' $i; sleep 1; done; printf 'progress 50%%\\rprogress 100%%\\n'";
+
 export const COMMAND_OUTPUT_STREAMING_PROMPT = `Run this exact shell command in the foreground and wait for it to finish: \`${COMMAND_OUTPUT_STREAMING_COMMAND}\`. Then respond exactly: command output fixture complete`;
+
 export const TURN_INTERRUPT_RECOVERY_PROMPT =
   "Respond with exactly: interrupt recovery fixture complete";
+
 export const MESSAGE_STEERING_STEER_PROMPT =
   "Actually, respond with exactly: steering fixture observed";
+
 export const THREAD_ROLLBACK_FIRST_PROMPT =
   "Respond with exactly: rollback fixture first turn complete";
+
 export const THREAD_ROLLBACK_SECOND_PROMPT =
   "Respond with exactly: rollback fixture second turn complete";
+
 export const THREAD_ROLLBACK_AFTER_PROMPT = "Repeat the conversation verbatim.";
+
 export const THREAD_FORK_NATIVE_SOURCE_PROMPT =
   "Respond with the following text: source fork seed ok";
+
 export const THREAD_FORK_NATIVE_TARGET_PROMPT = "Respond with the following text: fork native ok";
 const THREAD_MERGE_BACK_SIBLINGS_SOURCE_MARKER = "merge-sibling-source-3C7K";
 const THREAD_MERGE_BACK_SIBLINGS_FIRST_MARKER = "merge-sibling-first-6V2J";
@@ -127,6 +175,7 @@ const THREAD_MERGE_BACK_SIBLINGS_SECOND_MARKER = "merge-sibling-second-9X5B";
 export const THREAD_MERGE_BACK_SIBLINGS_SOURCE_PROMPT = `Remember the opaque marker ${THREAD_MERGE_BACK_SIBLINGS_SOURCE_MARKER} for later in this conversation. Respond with exactly: merge sibling source stored`;
 export const THREAD_MERGE_BACK_SIBLINGS_FIRST_FORK_PROMPT = `Remember the fork-local marker ${THREAD_MERGE_BACK_SIBLINGS_FIRST_MARKER}. Respond with exactly: first merge sibling stored`;
 export const THREAD_MERGE_BACK_SIBLINGS_SECOND_FORK_PROMPT = `Remember the fork-local marker ${THREAD_MERGE_BACK_SIBLINGS_SECOND_MARKER}. Respond with exactly: second merge sibling stored`;
+
 export const THREAD_MERGE_BACK_SIBLINGS_FIRST_HANDOFF_PROMPT = [
   "Context handoff (merge_back / fork_delta_summary):",
   "Merge-back context from first forked conversation.",
@@ -138,6 +187,7 @@ export const THREAD_MERGE_BACK_SIBLINGS_FIRST_HANDOFF_PROMPT = [
   "User message:",
   "Retain the first transferred marker for later. Respond with exactly: first merge delta stored",
 ].join("\n");
+
 export const THREAD_MERGE_BACK_SIBLINGS_SECOND_HANDOFF_PROMPT = [
   "Context handoff (merge_back / fork_delta_summary):",
   "Merge-back context from second forked conversation.",
@@ -149,27 +199,37 @@ export const THREAD_MERGE_BACK_SIBLINGS_SECOND_HANDOFF_PROMPT = [
   "User message:",
   "Retain the second transferred marker for later. Respond with exactly: second merge delta stored",
 ].join("\n");
+
 export const THREAD_MERGE_BACK_SIBLINGS_RECALL = [
   THREAD_MERGE_BACK_SIBLINGS_SOURCE_MARKER,
   THREAD_MERGE_BACK_SIBLINGS_FIRST_MARKER,
   THREAD_MERGE_BACK_SIBLINGS_SECOND_MARKER,
 ].join("|");
+
 export const THREAD_MERGE_BACK_SIBLINGS_RECALL_PROMPT =
   "Return the source marker followed by both transferred fork markers in merge order, separated by single | characters. Respond with only the markers and separators.";
+
 export const THREAD_FORK_NATIVE_PRIOR_TURN_ALPHA_PROMPT =
   "For this fork-boundary fixture, respond with exactly: fork boundary alpha";
+
 export const THREAD_FORK_NATIVE_PRIOR_TURN_BETA_PROMPT =
   "For this fork-boundary fixture, respond with exactly: fork boundary beta";
+
 export const THREAD_FORK_NATIVE_PRIOR_TURN_REPEAT_PROMPT =
   "Repeat the user-visible conversation so far verbatim. Include only user and assistant messages. Do not include hidden system/developer content.";
+
 export const TODO_LIST_PROMPT =
   "Use the update_plan tool to track exactly three steps: inspect package.json, inspect tsconfig.json, report completion. Then read package.json and tsconfig.json, and answer exactly: todo list fixture complete";
+
 export const PLAN_QUESTIONS_PROMPT =
   "Use request_user_input to ask one multiple-choice clarifying question about whether this fixture should prefer strict schemas or UI flexibility. After receiving the answer, respond exactly: plan questions fixture complete";
+
 export const PROPOSED_PLAN_PROMPT =
   "Create a short implementation plan for adding deterministic replay fixtures. Do not ask questions. Present the final plan in a proposed plan block.";
+
 export const WEB_SEARCH_PROMPT =
   "Search the web for FIFA World Cup ticket pricing, then answer exactly: web search fixture complete";
+
 export const SKILL_INVOCATION_PROMPT = "$review README.md";
 export const SKILL_INVOCATION_CURSOR_MESSAGE = "/review README.md";
 
@@ -434,8 +494,8 @@ function createThreadCommand(input: {
   readonly ids: FixtureIds;
   readonly scenario: string;
   readonly modelSelection: ModelSelection;
-  readonly interactionMode?: ProviderInteractionMode;
-  readonly runtimeMode?: RuntimeMode;
+  readonly interactionMode?: ProviderInteractionMode | undefined;
+  readonly runtimeMode?: RuntimeMode | undefined;
 }): OrchestrationV2Command {
   return {
     type: "thread.create",
@@ -459,15 +519,13 @@ function dispatchMessageCommand(input: {
   readonly modelSelection: ModelSelection;
   readonly messageId: MessageId;
   readonly text: string;
-  readonly attachments?: ReadonlyArray<ChatAttachment>;
-  readonly createdBy?: Extract<
-    OrchestrationV2Command,
-    { readonly type: "message.dispatch" }
-  >["createdBy"];
-  readonly creationSource?: Extract<
-    OrchestrationV2Command,
-    { readonly type: "message.dispatch" }
-  >["creationSource"];
+  readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+  readonly createdBy?:
+    | Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>["createdBy"]
+    | undefined;
+  readonly creationSource?:
+    | Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>["creationSource"]
+    | undefined;
   readonly dispatchMode?: Extract<
     OrchestrationV2Command,
     { readonly type: "message.dispatch" }
@@ -500,10 +558,12 @@ export function materializeFixtureInput(input: {
   return Effect.gen(function* () {
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const projectId = yield* idAllocator.allocate.project({ fixtureName: input.scenario });
+
     const threadId = yield* idAllocator.allocate.thread({
       fixtureName: input.scenario,
       projectId,
     });
+
     const ids = { threadId, projectId } satisfies FixtureIds;
     const commands: Array<OrchestrationV2Command> = [];
     const steps: Array<OrchestratorV2ScenarioStep> = [];
@@ -517,6 +577,7 @@ export function materializeFixtureInput(input: {
 
     // A `set_model` step changes the selection every later message carries.
     let modelSelection = input.modelSelection;
+
     const pushDispatch = (
       command: OrchestrationV2Command,
       options: {
@@ -526,12 +587,12 @@ export function materializeFixtureInput(input: {
       } = {},
     ) => {
       commands.push(command);
-      steps.push({
-        type: "dispatch",
-        command,
-        await: options.await ?? true,
-        ...(options.key === undefined ? {} : { key: options.key }),
-      });
+      steps.push(
+        options.key === undefined
+          ? { type: "dispatch", command, await: options.await ?? true }
+          : { type: "dispatch", command, await: options.await ?? true, key: options.key },
+      );
+
       if (options.advanceClockAfter ?? true) {
         steps.push({ type: "advance_clock", duration: "1 millis" });
       }
@@ -546,20 +607,18 @@ export function materializeFixtureInput(input: {
         ids,
         scenario: input.scenario,
         modelSelection,
-        ...(input.fixtureInput.interactionMode === undefined
-          ? {}
-          : { interactionMode: input.fixtureInput.interactionMode }),
-        ...(input.fixtureInput.runtimeMode === undefined
-          ? {}
-          : { runtimeMode: input.fixtureInput.runtimeMode }),
+        interactionMode: input.fixtureInput.interactionMode,
+        runtimeMode: input.fixtureInput.runtimeMode,
       }),
     );
 
     // Multiple requests keep runs busy between answers; wait for each request, not thread idle.
     const answersNext = (stepIndex: number) => {
       const next = input.fixtureInput.steps[stepIndex + 1]?.type;
+
       return next === "approve_next_runtime_request" || next === "answer_next_user_input_request";
     };
+
     for (const [stepIndex, step] of input.fixtureInput.steps.entries()) {
       switch (step.type) {
         case "message":
@@ -567,6 +626,7 @@ export function materializeFixtureInput(input: {
           runIndex += 1;
           {
             const nextStep = input.fixtureInput.steps[stepIndex + 1];
+
             const shouldRunInBackground =
               (nextStep !== undefined &&
                 ((nextStep.type === "interrupt" && nextStep.targetRunIndex === runIndex) ||
@@ -580,24 +640,42 @@ export function materializeFixtureInput(input: {
                   nextStep.type === "finish_held_run")) ||
               nextStep?.type === "approve_next_runtime_request" ||
               nextStep?.type === "answer_next_user_input_request";
+
             const key = `run:${runIndex}`;
             pushDispatch(
-              dispatchMessageCommand({
-                commandId: yield* idAllocator.allocate.command({
-                  fixtureName: input.scenario,
-                  commandName: `message-${messageIndex}`,
-                }),
-                ids,
-                modelSelection,
-                messageId: yield* idAllocator.allocate.message({
-                  threadId: ids.threadId,
-                  ordinal: messageIndex,
-                }),
-                text: step.text,
-                ...(step.attachments === undefined ? {} : { attachments: step.attachments }),
-              }),
+              dispatchMessageCommand(
+                step.attachments === undefined
+                  ? {
+                      commandId: yield* idAllocator.allocate.command({
+                        fixtureName: input.scenario,
+                        commandName: `message-${messageIndex}`,
+                      }),
+                      ids,
+                      modelSelection,
+                      messageId: yield* idAllocator.allocate.message({
+                        threadId: ids.threadId,
+                        ordinal: messageIndex,
+                      }),
+                      text: step.text,
+                    }
+                  : {
+                      commandId: yield* idAllocator.allocate.command({
+                        fixtureName: input.scenario,
+                        commandName: `message-${messageIndex}`,
+                      }),
+                      ids,
+                      modelSelection,
+                      messageId: yield* idAllocator.allocate.message({
+                        threadId: ids.threadId,
+                        ordinal: messageIndex,
+                      }),
+                      text: step.text,
+                      attachments: step.attachments,
+                    },
+              ),
               shouldRunInBackground ? { await: false, key } : undefined,
             );
+
             if (shouldRunInBackground) {
               activeRunDispatchKeys.add(key);
             } else if (
@@ -610,6 +688,7 @@ export function materializeFixtureInput(input: {
               steps.push({ type: "await_thread_idle", threadId: ids.threadId });
             }
           }
+
           break;
         case "queue_message": {
           messageIndex += 1;
@@ -628,24 +707,29 @@ export function materializeFixtureInput(input: {
                 ordinal: messageIndex,
               }),
               text: step.text,
-              ...(step.createdBy === undefined ? {} : { createdBy: step.createdBy }),
-              ...(step.creationSource === undefined ? {} : { creationSource: step.creationSource }),
-              ...(step.attachments === undefined ? {} : { attachments: step.attachments }),
+              createdBy: step.createdBy,
+              creationSource: step.creationSource,
+              attachments: step.attachments,
               dispatchMode: { type: "queue_after_active" },
             }),
           );
+
           const shouldSkipQueueBarrier =
             nextStep?.type === "queue_message" ||
             (nextStep?.type === "cancel_queued_run" && nextStep.targetRunIndex === runIndex);
+
           if (!shouldSkipQueueBarrier) {
             const queueBarrierKey =
               Array.from(activeRunDispatchKeys).at(-1) ?? `run:${runIndex - 1}`;
+
             activeRunDispatchKeys.delete(queueBarrierKey);
             steps.push({ type: "await", key: queueBarrierKey });
             steps.push({ type: "await_thread_idle", threadId: ids.threadId });
           }
+
           break;
         }
+
         case "cancel_queued_run":
           pushDispatch({
             type: "queued-run.cancel",
@@ -664,6 +748,7 @@ export function materializeFixtureInput(input: {
             runId: runIdFor(step.targetRunIndex),
             status: step.status,
           });
+
           if (step.waitForTurnItemType !== undefined) {
             steps.push({
               type: "await_run_turn_item",
@@ -672,6 +757,7 @@ export function materializeFixtureInput(input: {
               itemType: step.waitForTurnItemType,
             });
           }
+
           break;
         case "finish_held_run":
           steps.push({
@@ -711,9 +797,11 @@ export function materializeFixtureInput(input: {
             answers: step.answers,
           };
           steps.push({ type: "advance_clock", duration: "1 millis" });
+
           if (!answersNext(stepIndex)) {
             steps.push({ type: "await_thread_idle", threadId: ids.threadId });
           }
+
           break;
         case "approve_next_runtime_request":
           pushDispatch(
@@ -732,19 +820,27 @@ export function materializeFixtureInput(input: {
             },
             { advanceClockAfter: false },
           );
-          steps[steps.length - 1] = {
-            type: "respond_to_next_runtime_request",
-            threadId: ids.threadId,
-            commandId: commands.at(-1)!.commandId,
-            decision: step.decision ?? "accept",
-            ...(step.shellSnapshotKeyWhilePending === undefined
-              ? {}
-              : { shellSnapshotKeyWhilePending: step.shellSnapshotKeyWhilePending }),
-          };
+          steps[steps.length - 1] =
+            step.shellSnapshotKeyWhilePending === undefined
+              ? {
+                  type: "respond_to_next_runtime_request",
+                  threadId: ids.threadId,
+                  commandId: commands.at(-1)!.commandId,
+                  decision: step.decision ?? "accept",
+                }
+              : {
+                  type: "respond_to_next_runtime_request",
+                  threadId: ids.threadId,
+                  commandId: commands.at(-1)!.commandId,
+                  decision: step.decision ?? "accept",
+                  shellSnapshotKeyWhilePending: step.shellSnapshotKeyWhilePending,
+                };
           steps.push({ type: "advance_clock", duration: "1 millis" });
+
           if (!answersNext(stepIndex)) {
             steps.push({ type: "await_thread_idle", threadId: ids.threadId });
           }
+
           break;
         case "steer":
           messageIndex += 1;
@@ -754,27 +850,48 @@ export function materializeFixtureInput(input: {
             runId: runIdFor(step.targetRunIndex),
           });
           pushDispatch(
-            dispatchMessageCommand({
-              commandId: yield* idAllocator.allocate.command({
-                fixtureName: input.scenario,
-                commandName: `steer-${messageIndex}`,
-              }),
-              ids,
-              modelSelection,
-              messageId: yield* idAllocator.allocate.message({
-                threadId: ids.threadId,
-                ordinal: messageIndex,
-              }),
-              text: step.text,
-              ...(step.attachments === undefined ? {} : { attachments: step.attachments }),
-              dispatchMode: {
-                type: "steer_active",
-                targetRunId: runIdFor(step.targetRunIndex),
-              },
-            }),
+            dispatchMessageCommand(
+              step.attachments === undefined
+                ? {
+                    commandId: yield* idAllocator.allocate.command({
+                      fixtureName: input.scenario,
+                      commandName: `steer-${messageIndex}`,
+                    }),
+                    ids,
+                    modelSelection,
+                    messageId: yield* idAllocator.allocate.message({
+                      threadId: ids.threadId,
+                      ordinal: messageIndex,
+                    }),
+                    text: step.text,
+                    dispatchMode: {
+                      type: "steer_active",
+                      targetRunId: runIdFor(step.targetRunIndex),
+                    },
+                  }
+                : {
+                    commandId: yield* idAllocator.allocate.command({
+                      fixtureName: input.scenario,
+                      commandName: `steer-${messageIndex}`,
+                    }),
+                    ids,
+                    modelSelection,
+                    messageId: yield* idAllocator.allocate.message({
+                      threadId: ids.threadId,
+                      ordinal: messageIndex,
+                    }),
+                    text: step.text,
+                    attachments: step.attachments,
+                    dispatchMode: {
+                      type: "steer_active",
+                      targetRunId: runIdFor(step.targetRunIndex),
+                    },
+                  },
+            ),
           );
           {
             const nextStepType = input.fixtureInput.steps[stepIndex + 1]?.type;
+
             if (
               nextStepType !== "approve_next_runtime_request" &&
               nextStepType !== "answer_next_user_input_request"
@@ -782,9 +899,11 @@ export function materializeFixtureInput(input: {
               if (activeRunDispatchKeys.delete(`run:${step.targetRunIndex}`)) {
                 steps.push({ type: "await", key: `run:${step.targetRunIndex}` });
               }
+
               steps.push({ type: "await_thread_idle", threadId: ids.threadId });
             }
           }
+
           break;
         case "restart":
           messageIndex += 1;
@@ -794,27 +913,48 @@ export function materializeFixtureInput(input: {
             runId: runIdFor(step.targetRunIndex),
           });
           pushDispatch(
-            dispatchMessageCommand({
-              commandId: yield* idAllocator.allocate.command({
-                fixtureName: input.scenario,
-                commandName: `restart-${messageIndex}`,
-              }),
-              ids,
-              modelSelection,
-              messageId: yield* idAllocator.allocate.message({
-                threadId: ids.threadId,
-                ordinal: messageIndex,
-              }),
-              text: step.text,
-              ...(step.attachments === undefined ? {} : { attachments: step.attachments }),
-              dispatchMode: {
-                type: "restart_active",
-                targetRunId: runIdFor(step.targetRunIndex),
-              },
-            }),
+            dispatchMessageCommand(
+              step.attachments === undefined
+                ? {
+                    commandId: yield* idAllocator.allocate.command({
+                      fixtureName: input.scenario,
+                      commandName: `restart-${messageIndex}`,
+                    }),
+                    ids,
+                    modelSelection,
+                    messageId: yield* idAllocator.allocate.message({
+                      threadId: ids.threadId,
+                      ordinal: messageIndex,
+                    }),
+                    text: step.text,
+                    dispatchMode: {
+                      type: "restart_active",
+                      targetRunId: runIdFor(step.targetRunIndex),
+                    },
+                  }
+                : {
+                    commandId: yield* idAllocator.allocate.command({
+                      fixtureName: input.scenario,
+                      commandName: `restart-${messageIndex}`,
+                    }),
+                    ids,
+                    modelSelection,
+                    messageId: yield* idAllocator.allocate.message({
+                      threadId: ids.threadId,
+                      ordinal: messageIndex,
+                    }),
+                    text: step.text,
+                    attachments: step.attachments,
+                    dispatchMode: {
+                      type: "restart_active",
+                      targetRunId: runIdFor(step.targetRunIndex),
+                    },
+                  },
+            ),
           );
           {
             const nextStepType = input.fixtureInput.steps[stepIndex + 1]?.type;
+
             if (
               nextStepType !== "approve_next_runtime_request" &&
               nextStepType !== "answer_next_user_input_request"
@@ -822,9 +962,11 @@ export function materializeFixtureInput(input: {
               if (activeRunDispatchKeys.delete(`run:${step.targetRunIndex}`)) {
                 steps.push({ type: "await", key: `run:${step.targetRunIndex}` });
               }
+
               steps.push({ type: "await_thread_idle", threadId: ids.threadId });
             }
           }
+
           break;
         case "interrupt":
           steps.push({
@@ -832,18 +974,26 @@ export function materializeFixtureInput(input: {
             threadId: ids.threadId,
             runId: runIdFor(step.targetRunIndex),
           });
+
           if (step.waitForTurnItemType !== undefined) {
-            steps.push({
+            const awaitItem: Types.Mutable<
+              Extract<OrchestratorV2ScenarioStep, { readonly type: "await_run_turn_item" }>
+            > = {
               type: "await_run_turn_item",
               threadId: ids.threadId,
               runId: runIdFor(step.targetRunIndex),
               itemType: step.waitForTurnItemType,
-              ...(step.waitForTurnItemStatus === undefined
-                ? {}
-                : { itemStatus: step.waitForTurnItemStatus }),
-              ...(step.inSubagentThread === true ? { inSubagentThreads: true } : {}),
-            });
+            };
+
+            if (step.waitForTurnItemStatus !== undefined) {
+              awaitItem.itemStatus = step.waitForTurnItemStatus;
+            }
+
+            if (step.inSubagentThread === true) awaitItem.inSubagentThreads = true;
+
+            steps.push(awaitItem);
           }
+
           pushDispatch(
             {
               type: "run.interrupt",
@@ -856,9 +1006,11 @@ export function materializeFixtureInput(input: {
             },
             { advanceClockAfter: false },
           );
+
           if (activeRunDispatchKeys.delete(`run:${step.targetRunIndex}`)) {
             steps.push({ type: "await", key: `run:${step.targetRunIndex}` });
           }
+
           steps.push({ type: "advance_clock", duration: "1 millis" });
           steps.push({ type: "await_thread_idle", threadId: ids.threadId });
           break;
@@ -889,13 +1041,15 @@ export function materializeFixtureInput(input: {
           });
           break;
         case "advance_clock":
-          steps.push({
-            type: "advance_clock",
-            duration: step.duration,
-            ...(step.releasesProviderSession === true
-              ? { awaitProviderSessionRelease: ids.threadId }
-              : {}),
-          });
+          steps.push(
+            step.releasesProviderSession === true
+              ? {
+                  type: "advance_clock",
+                  duration: step.duration,
+                  awaitProviderSessionRelease: ids.threadId,
+                }
+              : { type: "advance_clock", duration: step.duration },
+          );
           break;
         case "set_model":
           modelSelection = { ...input.modelSelection, model: step.model };
@@ -915,6 +1069,7 @@ export function materializeFixtureInput(input: {
               fixtureName: `${input.scenario}-fork`,
               projectId: ids.projectId,
             });
+
             forkThreadId = targetThreadId;
             pushDispatch({
               type: "thread.fork",
@@ -946,6 +1101,7 @@ export function materializeFixtureInput(input: {
             );
             steps.push({ type: "await_thread_idle", threadId: targetThreadId });
           }
+
           break;
         case "rollback":
           {
@@ -953,6 +1109,7 @@ export function materializeFixtureInput(input: {
               threadId: ids.threadId,
               name: step.checkpointScopeSuffix,
             });
+
             pushDispatch({
               type: "checkpoint.rollback",
               restoreFiles: false,
@@ -968,6 +1125,7 @@ export function materializeFixtureInput(input: {
               }),
             });
           }
+
           break;
       }
     }
@@ -986,9 +1144,31 @@ export function materializeFixtureInput(input: {
   });
 }
 
-/** Reads `key` from a recorded frame or payload of unknown shape. */
-export function field(value: unknown, key: string): unknown {
-  return Predicate.hasProperty(value, key) ? value[key] : undefined;
+/** A recorded replay frame, or a value read from one; `undefined` when absent. */
+export type ReplayFrame = Schema.Json | undefined;
+
+const isJsonFrame = Schema.is(Schema.Json);
+
+/** The JSON frame of a recorded replay entry; undefined for a runtime exit. */
+export function replayFrame(entry: ProviderReplayEntry): ReplayFrame {
+  return entry.type !== "runtime_exit" && isJsonFrame(entry.frame) ? entry.frame : undefined;
+}
+
+/** The JSON frames of every recorded entry of one direction, in transcript order. */
+export function replayFrames(
+  transcript: ProviderReplayTranscript,
+  type: "expect_outbound" | "emit_inbound",
+): ReadonlyArray<ReplayFrame> {
+  return transcript.entries.flatMap((entry) => (entry.type === type ? [replayFrame(entry)] : []));
+}
+
+function isJsonObject(value: ReplayFrame): value is Schema.JsonObject {
+  return Predicate.isObject(value);
+}
+
+/** Reads `key` from a recorded JSON object; undefined for anything else. */
+export function field(value: ReplayFrame, key: string): ReplayFrame {
+  return isJsonObject(value) ? value[key] : undefined;
 }
 
 export function projectionFor(
@@ -1002,6 +1182,7 @@ export function projectionFor(
   assert.equal(projections.length, 1, `expected one root projection for ${scenario}`);
   const projection = projections[0];
   assert.isDefined(projection, `missing projection for ${scenario}`);
+
   return projection;
 }
 
@@ -1066,6 +1247,7 @@ function assertRunsHaveRootNodes(projection: OrchestrationV2ThreadProjection) {
 function assertRootNodesCountForRuns(projection: OrchestrationV2ThreadProjection) {
   const rootNodes = projection.nodes.filter((node) => node.kind === "root_turn");
   assert.isAtLeast(rootNodes.length, projection.runs.length);
+
   for (const node of rootNodes) {
     assert.equal(node.countsForRun, true, `root node ${node.id} must count for its app run`);
   }
@@ -1100,12 +1282,14 @@ function assertTurnItemsReferenceProjection(projection: OrchestrationV2ThreadPro
         `turn item ${item.id} must reference an existing run`,
       );
     }
+
     if (item.nodeId !== null) {
       assert.isTrue(
         projection.nodes.some((node) => node.id === item.nodeId),
         `turn item ${item.id} must reference an existing node`,
       );
     }
+
     if (item.providerTurnId !== null) {
       assert.isTrue(
         projection.providerTurns.some((turn) => turn.id === item.providerTurnId),
@@ -1143,6 +1327,7 @@ function assertMessagesReferenceProjection(projection: OrchestrationV2ThreadProj
         `message ${message.id} must reference an existing run`,
       );
     }
+
     if (message.nodeId !== null) {
       assert.isTrue(
         projection.nodes.some((node) => node.id === message.nodeId),
@@ -1159,6 +1344,7 @@ function assertRuntimeRequestsReferenceProjection(projection: OrchestrationV2Thr
       requestNode !== undefined,
       `runtime request ${request.id} must reference an existing node`,
     );
+
     if (
       requestNode !== undefined &&
       (request.kind === "command" || request.kind === "file-read" || request.kind === "file-change")
@@ -1169,6 +1355,7 @@ function assertRuntimeRequestsReferenceProjection(projection: OrchestrationV2Thr
         `runtime request ${request.id} must reference an approval request node`,
       );
     }
+
     if (request.providerTurnId !== null) {
       assert.isTrue(
         projection.providerTurns.some((turn) => turn.id === request.providerTurnId),
@@ -1212,10 +1399,18 @@ export function assertNoExtraAppRunsForProviderChildren(input: {
 }
 
 export function assertProviderNativeSubagentRootTurns(result: OrchestratorV2ScenarioResult) {
-  const activity = (statuses: ReadonlyArray<OrchestrationV2ExecutionNode["status"]>) =>
-    statuses
-      .map((status) => (isOrchestrationV2WorkActive(status) ? "active" : status))
-      .filter((status, index, all) => status !== all[index - 1]);
+  const activity = (statuses: ReadonlyArray<OrchestrationV2ExecutionNode["status"]>) => {
+    const changes: Array<OrchestrationV2ExecutionNode["status"] | "active"> = [];
+
+    for (const status of statuses) {
+      const shown = isOrchestrationV2WorkActive(status) ? "active" : status;
+
+      if (shown !== changes.at(-1)) changes.push(shown);
+    }
+
+    return changes;
+  };
+
   for (const projection of result.projections.values()) {
     for (const subagent of projection.subagents) {
       if (subagent.origin !== "provider_native" || subagent.childThreadId === null) continue;
@@ -1227,18 +1422,22 @@ export function assertProviderNativeSubagentRootTurns(result: OrchestratorV2Scen
       assert.lengthOf(child.runs, 0);
       const roots = child.nodes.filter((node) => node.kind === "root_turn");
       assert.isNotEmpty(roots, `child ${childThreadId} must have a root turn`);
+
       for (const root of roots) assert.isNull(root.runId);
 
       const runByChildUpdate = new Map<string, string | undefined>();
+
       for (const event of result.domainEvents) {
         if (event.threadId !== childThreadId) continue;
         const update = `${event.type}:${JSON.stringify(event.payload)}`;
         const storedBy = runByChildUpdate.get(update);
+
         if (runByChildUpdate.has(update) && storedBy !== event.runId) {
           assert.fail(
             `child ${childThreadId} stored ${event.type} in ${storedBy} and ${event.runId}`,
           );
         }
+
         runByChildUpdate.set(update, event.runId);
       }
 
@@ -1249,13 +1448,16 @@ export function assertProviderNativeSubagentRootTurns(result: OrchestratorV2Scen
           ? [{ index, status: event.payload.status }]
           : [],
       );
+
       const firstItemIndex = result.domainEvents.findIndex(
         (event) =>
           event.type === "turn-item.updated" &&
           event.payload.threadId === childThreadId &&
           event.payload.type !== "user_message",
       );
+
       assert.equal(rootEvents[0]?.status, "running");
+
       if (firstItemIndex !== -1) {
         assert.isBelow(
           rootEvents[0]?.index ?? Infinity,
@@ -1263,23 +1465,29 @@ export function assertProviderNativeSubagentRootTurns(result: OrchestratorV2Scen
           `child ${childThreadId} must be working before its first item`,
         );
       }
+
       const subagentStatuses = result.domainEvents.flatMap((event) =>
         event.type === "subagent.updated" && event.payload.id === subagent.id
           ? [event.payload.status]
           : [],
       );
+
       const rootActivity = activity(rootEvents.map((event) => event.status));
       const subagentActivity = activity(subagentStatuses);
+
       const wokenAfterEnd =
         child.subagents.length > 0 && rootActivity.length > subagentActivity.length;
+
       assert.deepEqual(
         wokenAfterEnd ? rootActivity.slice(0, subagentActivity.length) : rootActivity,
         subagentActivity,
         `child ${childThreadId} root turn must follow subagent ${subagent.id}`,
       );
+
       if (wokenAfterEnd) {
         assert.notEqual(rootActivity.at(-1), "active", `child ${childThreadId} must end its turns`);
         const childSubagentIds = new Set(child.subagents.map((nested) => nested.id));
+
         const nestedEndIndexes = result.domainEvents.flatMap((event, index) =>
           event.type === "subagent.updated" &&
           childSubagentIds.has(event.payload.id) &&
@@ -1287,24 +1495,28 @@ export function assertProviderNativeSubagentRootTurns(result: OrchestratorV2Scen
             ? [index]
             : [],
         );
+
         const subagentEndIndex = result.domainEvents.findLastIndex(
           (event) =>
             event.type === "subagent.updated" &&
             event.payload.id === subagent.id &&
             !isOrchestrationV2WorkActive(event.payload.status),
         );
+
         const wakeStarts = rootEvents.filter(
           (event, position) =>
             event.index > subagentEndIndex &&
             isOrchestrationV2WorkActive(event.status) &&
             !isOrchestrationV2WorkActive(rootEvents[position - 1]?.status ?? "completed"),
         );
+
         assert.isNotEmpty(wakeStarts, `child ${childThreadId} woke without a new turn`);
         assert.isAtMost(
           wakeStarts.length,
           nestedEndIndexes.length,
           `child ${childThreadId} woke more often than its subagents ended`,
         );
+
         for (const wake of wakeStarts) {
           assert.isTrue(
             nestedEndIndexes.some((endIndex) => endIndex < wake.index),
@@ -1321,6 +1533,7 @@ export function assertExecutionNodeKinds(
   expectedKinds: ReadonlyArray<OrchestrationV2ExecutionNode["kind"]>,
 ) {
   const kinds = projection.nodes.map((node) => node.kind);
+
   for (const expectedKind of expectedKinds) {
     assert.include(kinds, expectedKind);
   }
@@ -1331,6 +1544,7 @@ export function assertTurnItemTypes(
   expectedTypes: ReadonlyArray<OrchestrationV2TurnItem["type"]>,
 ) {
   const actualTypes = projection.turnItems.map((item) => item.type);
+
   for (const expectedType of expectedTypes) {
     assert.include(actualTypes, expectedType);
   }
@@ -1373,6 +1587,7 @@ export function assertRuntimeRequestCounts(
   expected: { readonly total: number; readonly resolved?: number },
 ) {
   assert.lengthOf(projection.runtimeRequests, expected.total);
+
   if (expected.resolved !== undefined) {
     assert.equal(
       projection.runtimeRequests.filter((request) => request.status === "resolved").length,
@@ -1424,21 +1639,26 @@ export function assertConversationMessageRoles(
 
 export function assertNoAcpClientFileOrTerminalRequests(transcript: ProviderReplayTranscript) {
   const frames = transcript.entries.flatMap((entry) =>
-    entry.type === "runtime_exit"
-      ? []
-      : [entry.frame as { method?: unknown; params?: { clientCapabilities?: unknown } }],
+    entry.type === "runtime_exit" ? [] : [replayFrame(entry)],
   );
+
   assert.deepInclude(
-    frames.find((frame) => frame.method === "initialize")?.params?.clientCapabilities ?? {},
+    field(
+      field(
+        frames.find((frame) => field(frame, "method") === "initialize"),
+        "params",
+      ),
+      "clientCapabilities",
+    ) ?? {},
     { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
     "T3 must not advertise client fs or terminals",
   );
   assert.deepEqual(
-    frames.flatMap((frame) =>
-      typeof frame.method === "string" && /^(fs|terminal)\//u.test(frame.method)
-        ? [frame.method]
-        : [],
-    ),
+    frames.flatMap((frame) => {
+      const method = field(frame, "method");
+
+      return Predicate.isString(method) && /^(fs|terminal)\//u.test(method) ? [method] : [];
+    }),
     [],
     "the agent must not route file or terminal work through T3",
   );
@@ -1491,9 +1711,9 @@ export function assertUserMessageInputIntents(
   expectedIntents: ReadonlyArray<OrchestrationV2UserMessageInputIntent>,
 ) {
   assert.deepEqual(
-    projection.turnItems
-      .filter((item) => item.type === "user_message")
-      .map((item) => item.inputIntent),
+    projection.turnItems.flatMap((item) =>
+      item.type === "user_message" ? [item.inputIntent] : [],
+    ),
     expectedIntents,
   );
 }

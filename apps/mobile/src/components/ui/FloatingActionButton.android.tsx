@@ -21,15 +21,20 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
   const buttonSize = props.variant === "large" ? largeFabSize : fabSize;
   const primary = props.tone === "primary";
   const containerColor = colors[primary ? "--color-primary" : "--color-secondary"];
+
   const contentColor =
     colors[primary ? "--color-primary-foreground" : "--color-secondary-foreground"];
-  const Component =
-    props.variant === "extended"
-      ? ExtendedFloatingActionButton
-      : props.variant === "large"
-        ? LargeFloatingActionButton
-        : ComposeFloatingActionButton;
+
+  let Component:
+    | typeof ComposeFloatingActionButton
+    | typeof ExtendedFloatingActionButton
+    | typeof LargeFloatingActionButton = ComposeFloatingActionButton;
+
+  if (props.variant === "extended") Component = ExtendedFloatingActionButton;
+  else if (props.variant === "large") Component = LargeFloatingActionButton;
+
   const iconSize = props.variant === "large" ? Math.round(36 * scale) : standardIconSize;
+
   return (
     <View
       accessible

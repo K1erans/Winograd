@@ -7,6 +7,7 @@ import { isMacPlatform, isWindowsPlatform } from "./utils";
 const WCO_CLASS_NAME = "wco";
 const ELECTRON_CLASS_NAME = "electron";
 const ELECTRON_WINDOWS_CLASS_NAME = "electron-windows";
+
 // macOS has no overlay API; traffic lights stay inside this topbar at every zoom level.
 const MACOS_TITLEBAR_HEIGHT = 52;
 
@@ -26,22 +27,27 @@ function getWindowControlsOverlay(): WindowControlsOverlayLike | null {
     return null;
   }
 
+  // SAFETY: the DOM lib lacks Chromium's Window Controls Overlay API; the property is
+  // optional, so browsers without it read undefined.
   return (navigator as NavigatorWithWindowControlsOverlay).windowControlsOverlay ?? null;
 }
 
 /** Height of the native caption strip drawn over the page, or 0 when the window has none. */
 export function windowControlsOverlayHeight(): number {
   const overlay = getWindowControlsOverlay();
+
   return overlay?.visible ? overlay.getTitlebarAreaRect().height : 0;
 }
 
 export function onWindowControlsOverlayGeometryChange(listener: () => void): () => void {
   const overlay = getWindowControlsOverlay();
+
   if (!overlay) {
     return () => {};
   }
 
   overlay.addEventListener("geometrychange", listener);
+
   return () => {
     overlay.removeEventListener("geometrychange", listener);
   };
@@ -53,23 +59,27 @@ export function syncDocumentWindowControlsOverlayClass(): () => void {
   }
 
   const overlay = getWindowControlsOverlay();
+
   const update = () => {
     document.documentElement.classList.toggle(WCO_CLASS_NAME, overlay !== null && overlay.visible);
   };
 
   update();
+
   return onWindowControlsOverlayGeometryChange(update);
 }
 
 function subscribeTitlebarArea(listener: () => void): () => void {
   const overlay = getWindowControlsOverlay();
   overlay?.addEventListener("geometrychange", listener);
+
   return () => overlay?.removeEventListener("geometrychange", listener);
 }
 
 function getNativeTitlebarHeight(): number {
   if (isElectron && isMacPlatform(navigator.platform)) return MACOS_TITLEBAR_HEIGHT;
   const overlay = getWindowControlsOverlay();
+
   return overlay?.visible ? overlay.getTitlebarAreaRect().bottom : 0;
 }
 
@@ -94,6 +104,7 @@ export function syncDocumentElectronPlatformClasses(platform: string): () => voi
 
   const classNames = getElectronPlatformClassNames(platform);
   document.documentElement.classList.add(...classNames);
+
   return () => {
     document.documentElement.classList.remove(...classNames);
   };

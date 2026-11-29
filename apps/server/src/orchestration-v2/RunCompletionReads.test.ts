@@ -35,6 +35,7 @@ it.effect.each(["sqlite"] as const)(
       const runId = RunId.make("run:completion-reads");
       const messageId = MessageId.make("message:completion-reads");
       const instanceId = ProviderInstanceId.make("codex");
+
       const thread: OrchestrationV2AppThread = {
         id: threadId,
         projectId: ProjectId.make("project:completion-reads"),
@@ -58,6 +59,7 @@ it.effect.each(["sqlite"] as const)(
         lastVisitedAt: null,
         deletedAt: null,
       };
+
       const run: OrchestrationV2Run = {
         id: runId,
         threadId,
@@ -75,6 +77,7 @@ it.effect.each(["sqlite"] as const)(
         checkpointId: null,
         contextHandoffId: null,
       };
+
       const putThread = (value: OrchestrationV2AppThread) =>
         store.apply({
           id: EventId.make(`event:thread:${value.id}`),
@@ -83,6 +86,7 @@ it.effect.each(["sqlite"] as const)(
           occurredAt: now,
           payload: value,
         });
+
       const putRun = (value: OrchestrationV2Run) =>
         store.apply({
           id: EventId.make(`event:run:${value.id}:${value.status}`),
@@ -92,8 +96,10 @@ it.effect.each(["sqlite"] as const)(
           occurredAt: now,
           payload: value,
         });
+
       yield* putThread(thread);
       yield* putRun(run);
+
       const message = {
         id: messageId,
         threadId,
@@ -109,6 +115,7 @@ it.effect.each(["sqlite"] as const)(
         updatedAt: now,
         delegatedCompletion: { parentRunId: RunId.make("parent-run"), generation: 1, taskIds: [] },
       };
+
       yield* store.apply({
         id: EventId.make("event:input"),
         type: "message.updated",
@@ -117,6 +124,7 @@ it.effect.each(["sqlite"] as const)(
         occurredAt: now,
         payload: message,
       });
+
       if (storage === "sqlite") {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`INSERT INTO orchestration_v2_projection_messages
@@ -124,22 +132,27 @@ it.effect.each(["sqlite"] as const)(
         VALUES ('obsolete-history', ${threadId}, NULL, NULL, 'assistant', 0, ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{"obsolete":true}')`;
         assert.equal((yield* Effect.exit(store.getThreadProjection(threadId)))._tag, "Failure");
       }
+
       assert.deepEqual(yield* store.getRunMessage(threadId, runId), message);
       assert.isTrue(yield* store.canStartQueuedRun(threadId));
       yield* putRun({ ...run, queueHeld: true });
       assert.isFalse(yield* store.canStartQueuedRun(threadId));
       yield* putRun(run);
       const blocker = { ...run, id: RunId.make("blocker"), ordinal: 2 };
+
       for (const status of ["preparing", "starting", "running", "waiting"] as const) {
         yield* putRun({ ...blocker, status });
         assert.isFalse(yield* store.canStartQueuedRun(threadId));
       }
+
       yield* putRun({ ...blocker, status: "completed" });
       assert.isTrue(yield* store.canStartQueuedRun(threadId));
+
       for (const barrier of ["archivedAt", "deletedAt"] as const) {
         yield* putThread({ ...thread, [barrier]: now });
         assert.isFalse(yield* store.canStartQueuedRun(threadId));
       }
+
       yield* putThread(thread);
       yield* putRun({ ...run, status: "completed" });
       assert.isFalse(yield* store.canStartQueuedRun(threadId));

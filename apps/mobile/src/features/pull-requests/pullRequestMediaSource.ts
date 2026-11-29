@@ -11,15 +11,18 @@ export interface PullRequestMediaLocation {
 /** Keep the original resource identity so previewers can resolve and renew its capability. */
 export function pullRequestMediaSource(url: string, location: PullRequestMediaLocation | null) {
   const fetchUrl = sourceControlClients.mediaUrl(url)?.fetchUrl;
+
   return location && fetchUrl
     ? {
         environmentId: location.environmentId,
-        resource: {
-          _tag: SOURCE_CONTROL_MEDIA_ASSET,
-          cwd: location.cwd,
-          url: fetchUrl,
-          ...(location.repository ? { repository: location.repository } : {}),
-        },
+        resource: location.repository
+          ? {
+              _tag: SOURCE_CONTROL_MEDIA_ASSET,
+              cwd: location.cwd,
+              url: fetchUrl,
+              repository: location.repository,
+            }
+          : { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd: location.cwd, url: fetchUrl },
       }
     : { uri: url };
 }

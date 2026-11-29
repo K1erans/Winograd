@@ -16,6 +16,7 @@ function CommitOnBlurField({ onCommit }: { onCommit: (next: string) => void }) {
 describe("AppRouteModal", () => {
   it("commits a focused field when Esc closes it", async () => {
     const onCommit = vi.fn();
+
     await using _screen = await render(
       <AppRouteModal label="Settings">
         <CommitOnBlurField onCommit={onCommit} />
@@ -32,14 +33,17 @@ describe("AppRouteModal", () => {
   // regression: #42075. Navigation: Back (mod+[) leaves the Settings route without closing the dialog.
   it("commits a focused field when the route goes back", async () => {
     const onCommit = vi.fn();
+
     function SettingsRoute() {
       const pathname = useLocation({ select: (location) => location.pathname });
+
       return pathname.startsWith("/settings") ? (
         <AppRouteModal label="Settings">
           <CommitOnBlurField onCommit={onCommit} />
         </AppRouteModal>
       ) : null;
     }
+
     await using screen = await render(<SettingsRoute />, { router: "/" });
     // The app redirects /settings, and the router skips onBeforeNavigate after a redirect.
     screen.router!.routeTree.update({
@@ -60,6 +64,7 @@ describe("AppRouteModal", () => {
     const opener = <button type="button">Open usage</button>;
     await using screen = await render(opener, { router: "/" });
     const openerButton = screen.getByRole("button", { name: "Open usage" });
+    // SAFETY: the locator was found by the button role, so its element is an HTMLElement.
     (openerButton.element() as HTMLElement).focus();
 
     await screen.rerender(
@@ -84,6 +89,7 @@ describe("AppRouteModal", () => {
       </AppRouteModal>,
       { router: "/settings/general" },
     );
+
     const settings = page.getByRole("dialog", { name: "Settings" });
     // Base UI takes initial focus a frame after opening; let it land before Clerk's modal takes focus.
     await expect.element(settings).toHaveFocus();
@@ -109,10 +115,12 @@ describe("AppRouteModal", () => {
       </AppRouteModal>,
       { router: "/usage" },
     );
+
     const usage = page.getByRole("dialog", { name: "Usage" });
     const trigger = page.getByRole("button", { name: "All providers" });
     await expect.element(usage).toHaveFocus();
 
+    // SAFETY: the locator was found by the button role, so its element is an HTMLElement.
     (trigger.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("menu")).toBeVisible();

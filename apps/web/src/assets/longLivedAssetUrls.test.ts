@@ -1,17 +1,20 @@
-import { EnvironmentId, type AssetResource } from "@t3tools/contracts";
+import { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeLongLivedAssetUrlFamily } from "./longLivedAssetUrls";
+import { Predicate } from "effect";
 
 const environmentId = EnvironmentId.make("environment-1");
-const resource: AssetResource = {
-  _tag: "attachment",
+
+const AttachmentAssetResource = AssetResource.members[3];
+
+const resource: AssetResource = AttachmentAssetResource.make({
   attachmentId: "attachment-1",
   fileName: "page.html",
   mimeType: "text/html",
   disposition: "inline",
-};
+});
 
 type MintResult = AsyncResult.AsyncResult<{ relativeUrl: string; expiresAt: number }>;
 
@@ -21,13 +24,17 @@ const url = (relativeUrl: string, expiresAt: number): MintResult =>
 function setup(initial: MintResult) {
   let mints = 0;
   const tasks: Array<() => void> = [];
+
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
       tasks.push(task);
+
       return () => {};
     },
   });
+
   const server = Atom.make(initial).pipe(Atom.keepAlive);
+
   const query = Atom.readable(
     (get) => get(server),
     () => {
@@ -35,20 +42,25 @@ function setup(initial: MintResult) {
       registry.set(server, AsyncResult.waiting(registry.get(server)));
     },
   ).pipe(Atom.keepAlive);
+
   const family = makeLongLivedAssetUrlFamily(() => query, { minLifeMs: 100, now: () => 1_000 });
   const atom = family({ environmentId, input: { resource } });
   let unmount = registry.mount(atom);
+
   // Readers adopt any Success, waiting or not, as `assetUrlStateFromResult` does.
   const relativeUrl = () => {
     const value = registry.get(atom);
-    return value._tag === "Success" ? value.value.relativeUrl : null;
+
+    return Predicate.isTagged(value, "Success") ? value.value.relativeUrl : null;
   };
+
   return {
     relativeUrl,
     mints: () => mints,
     serve: (result: MintResult) => registry.set(server, result),
     remount: () => {
       unmount();
+
       // Runs the idle-TTL disposal, so the next mount builds a fresh node.
       for (const task of tasks.splice(0)) task();
       unmount = registry.mount(atom);

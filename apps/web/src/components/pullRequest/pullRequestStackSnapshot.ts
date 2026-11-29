@@ -9,26 +9,34 @@ export function savedPullRequestStack(
   reference: PullRequestRef,
 ): PullRequestStack | null {
   const host = reference.host?.toLowerCase();
+
   if (!host) return null;
+
   const matching = links.filter(
     (link) =>
       link.host.toLowerCase() === host &&
       link.repository.toLowerCase() === reference.repository.toLowerCase(),
   );
+
   const exact = matching.filter((link) => link.number === reference.number);
+
   const candidates =
     exact.length > 0
       ? exact
       : matching.filter((link) =>
           link.stack?.layers.some((layer) => layer.number === reference.number),
         );
+
   const newest = candidates.toSorted(
     (a, b) =>
       Date.parse(b.snapshot?.syncedAt ?? b.linkedAt) -
       Date.parse(a.snapshot?.syncedAt ?? a.linkedAt),
   )[0];
+
   const stack = newest?.stack;
+
   if (!stack || !stack.layers.some((layer) => layer.number === reference.number)) return null;
+
   return {
     id: stack.id,
     number: stack.number,
@@ -42,10 +50,10 @@ export function savedPullRequestStack(
             Date.parse(b.snapshot?.syncedAt ?? b.linkedAt) -
             Date.parse(a.snapshot?.syncedAt ?? a.linkedAt),
         )[0]?.snapshot;
-      return {
-        ...layer,
-        ...(snapshot ? { title: snapshot.title, isDraft: snapshot.isDraft } : {}),
-      };
+
+      return snapshot
+        ? { ...layer, title: snapshot.title, isDraft: snapshot.isDraft }
+        : { ...layer };
     }),
   };
 }
@@ -61,6 +69,7 @@ export function pullRequestStackView(
   resolve: MessageResolver = m,
 ) {
   const data = query.isSuccess ? query.data : (query.data ?? saved);
+
   return {
     data,
     // A settled read: one still out may be showing an answer restored from the device.

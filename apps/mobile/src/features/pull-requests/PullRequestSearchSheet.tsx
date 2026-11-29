@@ -18,6 +18,7 @@ export function PullRequestSearchSheet(props: {
   readonly children: (list: { readonly paddingBottom: number }) => ReactNode;
 }) {
   const navigation = useNavigation();
+
   const search: AppBarSearch = {
     mode: "inline",
     compactToolbar: true,
@@ -26,9 +27,11 @@ export function PullRequestSearchSheet(props: {
     placeholder: props.placeholder,
     clearAccessibilityLabel: props.clearAccessibilityLabel,
   };
+
   // The compact search toolbar floats over the end of the list.
   const searchToolbarInset = useSearchToolbarInset(search);
   const bottomInset = useUnadjustedBottomInset();
+
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
       <AppBar

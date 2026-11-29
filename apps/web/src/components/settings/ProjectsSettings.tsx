@@ -12,6 +12,7 @@ import { ALL_ENVIRONMENTS_VALUE, selectEnvironmentAxis } from "./settingsScopeAx
 export function ProjectsSettings() {
   const gt = useGT();
   const { search: value, scope, selectScope } = useSettingsScope();
+
   const unavailable =
     scope.kind === "unavailable" ? (
       <SettingsPageContainer>
@@ -30,12 +31,14 @@ export function ProjectsSettings() {
         </div>
       </SettingsPageContainer>
     ) : null;
+
   // Keep the panel mounted so it can follow members when regrouping changes the project key.
   const projectScope =
     scope.kind === "project" ||
     scope.kind === "checkout" ||
     (scope.kind === "unavailable" &&
       (scope.reason === "project-missing" || scope.reason === "checkout-missing"));
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {value.project && projectScope ? (

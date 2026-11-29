@@ -31,6 +31,7 @@ const isUnavailable = Schema.is(ConnectMcpApprovalUnavailableError);
 
 function readEnvironmentId(): EnvironmentId | null {
   const value = new URL(window.location.href).searchParams.get("environment");
+
   return value ? EnvironmentId.make(value) : null;
 }
 
@@ -43,6 +44,7 @@ function connectTransport(
     call: ConnectMcpApprovalCall,
   ): Promise<McpApprovalAnswer<AuthMcpApprovalDetails>> => {
     const result = await runConnectMcpApproval(environmentId, call);
+
     if (Result.isFailure(result)) {
       return {
         kind: "error",
@@ -51,11 +53,13 @@ function connectTransport(
           : m(msg("Could not reach this environment. Try again.")),
       };
     }
+
     onEnvironment({
       url: result.success.environmentUrl,
       label: result.success.environmentLabel,
     });
     const { answer } = result.success;
+
     switch (answer.kind) {
       case "details":
         return { kind: "ok", value: answer.details };
@@ -65,6 +69,7 @@ function connectTransport(
         return { kind: "error", message: answer.message };
     }
   };
+
   return {
     load: (authorization) => send({ kind: "approval", payload: authorization }),
     decide: (authorization, decision) =>
@@ -82,13 +87,16 @@ export function ApproveAgentSurface() {
   const [authorization] = useState(readAuthorizationRequest);
   // Another site could frame this page and steer a click onto Approve.
   const [framed] = useState(() => window.top !== window.self);
+
   const [environment, setEnvironment] = useState<{
     readonly url: string;
     readonly label: string;
   } | null>(null);
+
   const [transport] = useState(() =>
     environmentId === null ? null : connectTransport(environmentId, setEnvironment),
   );
+
   const clerk = useClerk();
   const { isLoaded, isSignedIn } = useAuth();
   const loadFailed = useClerkLoadFailed();
@@ -97,6 +105,7 @@ export function ApproveAgentSurface() {
 
   const openSignIn = () =>
     clerk.openSignIn(resolveClerkSignInProps(window.location.href, isElectron));
+
   const openSignInOnLoad = useEffectEvent(openSignIn);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens Clerk sign-in once Clerk has loaded and nobody is signed in
@@ -169,6 +178,7 @@ export function ApproveAgentSurface() {
 
   const search = new URLSearchParams(window.location.search);
   search.delete("environment");
+
   return (
     <McpConsent
       authorization={authorization}
@@ -212,6 +222,7 @@ function Message({
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
+
   return (
     <StandalonePage>
       <StandalonePageHeader context={gt("Agent sign-in")} title={title} description={description} />

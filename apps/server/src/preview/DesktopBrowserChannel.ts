@@ -25,6 +25,7 @@ import * as NodeNet from "node:net";
 
 import * as ServerConfig from "../config.ts";
 import { writeAllToFileDescriptor } from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
+import { Predicate } from "effect";
 
 const decodeEvent = Schema.decodeUnknownEffect(DesktopBrowserEvent);
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(DesktopBrowserCommand));
@@ -117,6 +118,7 @@ const make = Effect.gen(function* () {
     Effect.sync(() => new NodeNet.Socket({ fd: inputFd, readable: true, writable: false })),
     (stream) => Effect.sync(() => stream.destroy()),
   );
+
   yield* NodeStream.fromReadable<Uint8Array, Error>({
     evaluate: () => readable,
     closeOnDone: true,
@@ -129,13 +131,17 @@ const make = Effect.gen(function* () {
       const event = decoded.value;
       const key = { threadId: event.threadId, tabId: event.tabId };
       const id = keyOf(key);
+
       switch (event.type) {
         case "cdp": {
           const queue = inbound.get(id);
+
           return queue ? Queue.offer(queue, event.message).pipe(Effect.asVoid) : Effect.void;
         }
+
         case "attached":
           attachedTabs.add(id);
+
           return PubSub.publish(changes, { key, attached: true });
         case "loadFailed":
           loadFailures.set(id, {
@@ -143,18 +149,22 @@ const make = Effect.gen(function* () {
             code: event.code,
             description: event.description,
           });
+
           return Effect.void;
         case "detached": {
           attachedTabs.delete(id);
           shownTabs.delete(id);
           loadFailures.delete(id);
           const queue = inbound.get(id);
+
           return (queue ? Queue.shutdown(queue) : Effect.void).pipe(
             Effect.andThen(PubSub.publish(changes, { key, attached: false })),
           );
         }
+
         case "shown":
           shownTabs.set(id, event.shown);
+
           return event.shown ? PubSub.publish(shownReports, id) : Effect.void;
       }
     }),
@@ -171,18 +181,23 @@ const make = Effect.gen(function* () {
   const endpoint = Effect.fn("DesktopBrowserChannel.endpoint")(function* (key: DesktopTabKey) {
     const id = keyOf(key);
     const secret = NodeCrypto.randomBytes(24).toString("base64url");
+
     const server = yield* NodeSocketServer.makeWebSocket({
       host: "127.0.0.1",
       port: 0,
       path: `/${secret}`,
     }).pipe(Effect.orDie);
+
     const queue = yield* Queue.unbounded<string>();
     inbound.set(id, queue);
+
     // A detach before this registration shut down no queue, so check again.
     if (!attachedTabs.has(id)) {
       inbound.delete(id);
+
       return yield* Effect.die("The desktop tab detached before the server connected.");
     }
+
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
         if (inbound.get(id) === queue) inbound.delete(id);
@@ -199,13 +214,16 @@ const make = Effect.gen(function* () {
           connected = true;
           const writer = yield* socket.writer;
           const reader = yield* socket.reader;
+
           // A detach shuts the queue down. Ending here closes the socket, so Playwright's
           // pending commands fail instead of waiting forever for the tab to answer.
           const toPlaywright = Stream.fromQueue(queue).pipe(
             Stream.runForEach((message) => writer.write(message)),
             Effect.exit,
           );
+
           const decoder = new TextDecoder();
+
           const toDesktop = reader.pull.pipe(
             Effect.flatMap((frames) =>
               Effect.forEach(
@@ -214,19 +232,23 @@ const make = Effect.gen(function* () {
                   command({
                     type: "cdp",
                     ...key,
-                    message: typeof frame === "string" ? frame : decoder.decode(frame),
+                    message: Predicate.isString(frame) ? frame : decoder.decode(frame),
                   }),
                 { discard: true },
               ),
             ),
             Effect.forever,
           );
+
           return yield* Effect.raceFirst(toPlaywright, toDesktop);
         }).pipe(Effect.scoped, Effect.ignore),
       )
       .pipe(Effect.forkScoped);
     const address = server.address;
-    if (address._tag !== "InetAddressV4") return yield* Effect.die("Unexpected relay address.");
+
+    if (!Predicate.isTagged(address, "InetAddressV4"))
+      return yield* Effect.die("Unexpected relay address.");
+
     return `ws://127.0.0.1:${address.port}/${secret}`;
   });
 
@@ -238,7 +260,9 @@ const make = Effect.gen(function* () {
       return Effect.scoped(
         Effect.gen(function* () {
           const subscription = yield* PubSub.subscribe(changes);
+
           if (attachedTabs.has(keyOf(key))) return true;
+
           return yield* Stream.fromSubscription(subscription).pipe(
             Stream.filter((change) => change.attached && keyOf(change.key) === keyOf(key)),
             Stream.runHead,
@@ -265,7 +289,9 @@ const make = Effect.gen(function* () {
       return Effect.scoped(
         Effect.gen(function* () {
           const subscription = yield* PubSub.subscribe(shownReports);
+
           if (isShown(key)) return true;
+
           return yield* Stream.fromSubscription(subscription).pipe(
             Stream.filter((id) => id === keyOf(key)),
             Stream.runHead,

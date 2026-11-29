@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { OtlpSerialization, OtlpTracer } from "effect/observability";
+import { Predicate } from "effect";
 
 export interface RelayClientTracingConfig {
   readonly tracesUrl: string;
@@ -70,15 +71,17 @@ export const withLocalTracing = <A, E, R>(effect: Effect.Effect<A, E, R>): Effec
   );
 
 // Relay exports keep error types. Messages and stacks can contain customer data.
-function traceSafeError(value: unknown, seen = new WeakSet<object>()): Error {
+function traceSafeError<T>(value: T, seen = new WeakSet<object>()): Error {
   const name =
-    typeof value === "object" && value !== null && "name" in value && typeof value.name === "string"
+    Predicate.isObjectOrArray(value) && "name" in value && Predicate.isString(value.name)
       ? value.name
       : "Error";
 
   let cause: Error | undefined;
-  if (typeof value === "object" && value !== null && !seen.has(value)) {
+
+  if (Predicate.isObjectOrArray(value) && !seen.has(value)) {
     seen.add(value);
+
     if ("cause" in value && value.cause !== undefined) {
       cause = traceSafeError(value.cause, seen);
     }
@@ -87,6 +90,7 @@ function traceSafeError(value: unknown, seen = new WeakSet<object>()): Error {
   const error = new Error(name, cause ? { cause } : undefined);
   error.name = name;
   error.stack = cause ? `${name}\nCaused by: ${cause.stack}` : name;
+
   return error;
 }
 
@@ -94,15 +98,18 @@ function traceSafeExit(exit: Exit.Exit<unknown, unknown>): Exit.Exit<unknown, un
   if (Exit.isSuccess(exit)) {
     return exit;
   }
+
   return Exit.failCause(
     Cause.fromReasons(
       exit.cause.reasons.map((reason) => {
         if (Cause.isFailReason(reason)) {
           return Cause.makeFailReason(traceSafeError(reason.error));
         }
+
         if (Cause.isDieReason(reason)) {
           return Cause.makeDieReason(traceSafeError(reason.defect));
         }
+
         return reason;
       }),
     ),
@@ -118,25 +125,28 @@ const REQUEST_ADDRESS_ATTRIBUTES = new Set([
 ]);
 
 export function nonInterferingTracer(delegate: Tracer.Tracer): Tracer.Tracer {
-  return Tracer.make({
-    span(options) {
-      const span = delegate.span(options);
-      const end = span.end.bind(span);
-      const attribute = span.attribute.bind(span);
-      span.end = (endTime, exit) => {
-        try {
-          end(endTime, traceSafeExit(exit));
-        } catch {}
-      };
-      span.attribute = (key, value) => {
-        if (!REQUEST_ADDRESS_ATTRIBUTES.has(key)) attribute(key, value);
-      };
-      // Effect adds raw logs to span events.
-      span.event = () => {};
-      return span;
-    },
-    ...(delegate.context ? { context: delegate.context } : {}),
-  });
+  const span: Tracer.Tracer["span"] = (options) => {
+    const activeSpan = delegate.span(options);
+    const end = activeSpan.end.bind(activeSpan);
+    const attribute = activeSpan.attribute.bind(activeSpan);
+
+    activeSpan.end = (endTime, exit) => {
+      try {
+        end(endTime, traceSafeExit(exit));
+      } catch {}
+    };
+
+    activeSpan.attribute = (key, value) => {
+      if (!REQUEST_ADDRESS_ATTRIBUTES.has(key)) attribute(key, value);
+    };
+
+    // Effect adds raw logs to span events.
+    activeSpan.event = () => {};
+
+    return activeSpan;
+  };
+
+  return Tracer.make(delegate.context ? { span, context: delegate.context } : { span });
 }
 
 /** A batch queued before an opt-out is dropped when its turn to be sent comes. */
@@ -157,10 +167,18 @@ const layerSendWhile = (isEnabled: () => boolean) =>
 
 /** Spans started while `isEnabled` says no stay local instead of being exported. */
 function gatedTracer(delegate: Tracer.Tracer, isEnabled: () => boolean): Tracer.Tracer {
-  return Tracer.make({
-    span: (options) => (isEnabled() ? delegate.span(options) : Tracer.nativeTracer.span(options)),
-    ...(delegate.context ? { context: delegate.context } : {}),
-  });
+  return Tracer.make(
+    delegate.context
+      ? {
+          span: (options) =>
+            isEnabled() ? delegate.span(options) : Tracer.nativeTracer.span(options),
+          context: delegate.context,
+        }
+      : {
+          span: (options) =>
+            isEnabled() ? delegate.span(options) : Tracer.nativeTracer.span(options),
+        },
+  );
 }
 
 export function layer(

@@ -30,6 +30,7 @@ export function SettingsLegalDocumentRouteScreen({
   const [externalUrl, setExternalUrl] = useState(documentUrl);
   const navigation = useNavigation();
   const safeExternalUrl = isLegalDocumentUrl(externalUrl) ? externalUrl : LEGAL_URL;
+
   const headerOptions = (
     <SheetHeader
       title={documentName}
@@ -48,6 +49,7 @@ export function SettingsLegalDocumentRouteScreen({
   const openExternalUrl = (url: string) => {
     void tryOpenExternalUrl(url);
   };
+
   if (loadError) {
     return (
       <View className="flex-1 bg-sheet">
@@ -116,6 +118,7 @@ export function SettingsLegalDocumentRouteScreen({
           if (isLegalDocumentUrl(request.url)) return true;
 
           openExternalUrl(request.url);
+
           return false;
         }}
         onLoadProgress={(event) => {
@@ -129,6 +132,7 @@ export function SettingsLegalDocumentRouteScreen({
           if (isLegalDocumentUrl(event.nativeEvent.url)) {
             setExternalUrl(event.nativeEvent.url);
           }
+
           setLoadProgress(0);
         }}
         onError={(event) => {

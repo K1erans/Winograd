@@ -4,12 +4,13 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import { describe, expect } from "vite-plus/test";
 
 import {
   bufferLatestLiveStream,
-  makeLiveStreamBudget,
+  createLiveStreamBudget,
   replayAndBufferProjectedLiveEvents,
   type RetainedLiveItem,
 } from "./LiveStreamBudget.ts";
@@ -17,7 +18,7 @@ import {
 describe("LiveStreamBudget", () => {
   it.effect("closes the source without releasing a batch still waiting for an ACK", () =>
     Effect.gen(function* () {
-      const budget = yield* makeLiveStreamBudget({ maxItems: 3 });
+      const budget = yield* createLiveStreamBudget({ maxItems: 3 });
       const queue = yield* Queue.unbounded<RetainedLiveItem<{ text: string }>>();
       const sourceClosed = yield* Deferred.make<void>();
       const first = yield* budget.retain({ text: "first" });
@@ -34,6 +35,7 @@ describe("LiveStreamBudget", () => {
               ),
             ),
           );
+
           expect(yield* pull).toEqual([{ text: "first" }]);
           expect(yield* Queue.size(queue)).toBe(0);
           expect((yield* budget.usage).retainedItems).toBe(3);
@@ -60,6 +62,7 @@ describe("bufferLatestLiveStream", () => {
         const closed = yield* Deferred.make<void>();
         const first = { sequence: 1, text: "é".repeat(20) };
         const next = { ...first, sequence: 2 };
+
         const pull = yield* Stream.toPull(
           bufferLatestLiveStream(
             Stream.concat(
@@ -72,12 +75,14 @@ describe("bufferLatestLiveStream", () => {
               : { maxSerializedBytes: Buffer.byteLength(JSON.stringify(first)) },
           ),
         );
+
         expect(yield* pull).toEqual([first]);
         yield* Deferred.succeed(releaseUpdate, undefined);
         yield* Deferred.await(closed);
         const result = yield* pull.pipe(Effect.result);
         expect(result._tag).toBe("Failure");
-        if (result._tag === "Failure") expect(result.failure._tag).toBe("LiveStreamBufferError");
+
+        if (Result.isFailure(result)) expect(result.failure._tag).toBe("LiveStreamBufferError");
       }),
   );
 });
@@ -89,12 +94,15 @@ describe("replayAndBufferProjectedLiveEvents", () => {
       Effect.gen(function* () {
         const pubsub = yield* PubSub.unbounded<Event>();
         const subscribed = yield* Deferred.make<PubSub.Subscription<Event>>();
+
         const events = [
           { sequence: 1, text: "one" },
           { sequence: 2, text: "two" },
           { sequence: 3, text: "three" },
         ];
+
         const limits = limit === "items" ? { maxItems: 1 } : { maxSerializedBytes: 40 };
+
         const pull = yield* Stream.toPull(
           replayAndBufferProjectedLiveEvents(
             {
@@ -108,16 +116,18 @@ describe("replayAndBufferProjectedLiveEvents", () => {
             limits,
           ),
         );
+
         const received = [...(yield* pull)];
         // Hold the ACK while more durable events arrive.
         yield* PubSub.publishAll(pubsub, events.slice(1));
         yield* (yield* Deferred.await(subscribed)).shutdownHook.await;
         const overflow = yield* pull.pipe(Effect.result);
         expect(overflow._tag).toBe("Failure");
-        if (overflow._tag === "Failure")
-          expect(overflow.failure._tag).toBe("LiveStreamBufferError");
+
+        if (Result.isFailure(overflow)) expect(overflow.failure._tag).toBe("LiveStreamBufferError");
 
         const afterSequence = received.at(-1)!.sequence;
+
         const resumed = yield* replayAndBufferProjectedLiveEvents(
           {
             project: (event: Event) => event,
@@ -133,6 +143,7 @@ describe("replayAndBufferProjectedLiveEvents", () => {
           },
           limits,
         ).pipe(Stream.take(2), Stream.runCollect);
+
         expect([...received, ...resumed]).toEqual(events);
         expect(yield* PubSub.size(pubsub)).toBe(0);
       }),
@@ -146,10 +157,12 @@ describe("replayAndBufferProjectedLiveEvents", () => {
         const subscribed = yield* Deferred.make<PubSub.Subscription<Event>>();
         const readStarted = yield* Deferred.make<void>();
         const readClosed = yield* Deferred.make<void>();
+
         const blockedRead = Deferred.succeed(readStarted, undefined).pipe(
           Effect.andThen(Effect.never),
           Effect.ensuring(Deferred.succeed(readClosed, undefined)),
         );
+
         const pull = yield* Stream.toPull(
           replayAndBufferProjectedLiveEvents(
             {
@@ -164,6 +177,7 @@ describe("replayAndBufferProjectedLiveEvents", () => {
             { maxItems: 2 },
           ),
         );
+
         const reader = yield* pull.pipe(Effect.result, Effect.forkScoped);
         yield* Deferred.await(readStarted);
         yield* PubSub.publishAll(pubsub, [
@@ -175,7 +189,8 @@ describe("replayAndBufferProjectedLiveEvents", () => {
         yield* Deferred.await(readClosed);
         const result = yield* Fiber.join(reader);
         expect(result._tag).toBe("Failure");
-        if (result._tag === "Failure") expect(result.failure._tag).toBe("LiveStreamBufferError");
+
+        if (Result.isFailure(result)) expect(result.failure._tag).toBe("LiveStreamBufferError");
         expect(yield* PubSub.size(pubsub)).toBe(0);
         yield* PubSub.publish(pubsub, { sequence: 4, text: "after overflow" });
         expect(yield* PubSub.size(pubsub)).toBe(0);
@@ -185,10 +200,12 @@ describe("replayAndBufferProjectedLiveEvents", () => {
   it.effect("lets a fast reader replay a database page larger than both buffer limits", () =>
     Effect.gen(function* () {
       const pubsub = yield* PubSub.unbounded<Event>();
+
       const events = Array.from({ length: 20 }, (_, index) => ({
         sequence: index + 1,
         text: "historical event",
       }));
+
       const replayed = yield* replayAndBufferProjectedLiveEvents(
         {
           project: (event: Event) => event,
@@ -198,6 +215,7 @@ describe("replayAndBufferProjectedLiveEvents", () => {
         },
         { maxItems: 2, maxSerializedBytes: 100 },
       ).pipe(Stream.take(20), Stream.runCollect);
+
       expect(replayed).toEqual(events);
       expect(yield* PubSub.size(pubsub)).toBe(0);
     }),
@@ -214,6 +232,7 @@ describe("replayAndBufferProjectedLiveEvents", () => {
         const unrelatedReplay = { sequence: 0, text: "unrelated replay", threadId: "other" };
         const overlap = { sequence: 2, text: "overlap", threadId: "selected" };
         const last = { sequence: 10, text: "last", threadId: "selected" };
+
         const reader = yield* replayAndBufferProjectedLiveEvents(
           {
             project: (event: Event) => event,
@@ -226,6 +245,7 @@ describe("replayAndBufferProjectedLiveEvents", () => {
           },
           { maxItems: 4 },
         ).pipe(Stream.take(3), Stream.runCollect, Effect.forkScoped);
+
         yield* Deferred.await(highWaterStarted);
         yield* PubSub.publishAll(pubsub, [
           overlap,

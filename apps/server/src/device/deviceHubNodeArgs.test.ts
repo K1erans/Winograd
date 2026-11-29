@@ -15,6 +15,7 @@ import { syncBuiltinESMExports } from "node:module";
 childProcess.spawn = (...args) => console.log(JSON.stringify(args));
 syncBuiltinESMExports();
 `;
+
     const fixture = `
 import { spawn } from "node:child_process";
 import { join } from "node:path";
@@ -25,7 +26,9 @@ spawn("ffmpeg", ["-encoders"], { detached: true, stdio: "pipe" });
 spawn("emulator.exe", { detached: true, cwd: "sdk" });
 console.log(JSON.stringify(process.argv.slice(1)));
 `;
+
     const args = deviceHubNodeArgs("unused-entry.mjs", "win32");
+
     const { stdout } = await exec(
       process.execPath,
       [
@@ -41,10 +44,12 @@ console.log(JSON.stringify(process.argv.slice(1)));
       ],
       { encoding: "utf8", windowsHide: true },
     );
+
     const [emulator, ffmpeg, withoutArgs, argv] = stdout
       .trim()
       .split(/\r?\n/)
       .map((line) => JSON.parse(line));
+
     expect(emulator.slice(1)).toEqual([
       ["-avd", "Pixel"],
       { detached: false, stdio: "ignore", env: { TEST: "preserved" }, windowsHide: true },

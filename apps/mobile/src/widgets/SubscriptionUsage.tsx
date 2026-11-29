@@ -35,26 +35,39 @@ function SubscriptionUsage(
   // Gallery snapshots can render an old timeline entry after it has expired.
   const now = Math.max(widgetEnvironment.date?.getTime() ?? 0, Date.now());
   const accessory = family === "accessoryRectangular";
+
   const compact =
     family === "systemSmall" || accessory || widgetEnvironment.levelOfDetail === "simplified";
+
   const dense = family === "systemSmall" || family === "systemMedium";
-  const limit = family === "systemExtraLarge" ? 6 : family === "systemLarge" ? 4 : 2;
+
+  let limit = 2;
+
+  if (family === "systemLarge") limit = 4;
+
+  if (family === "systemExtraLarge") limit = 6;
+
   const monochrome =
     widgetEnvironment.widgetRenderingMode !== "fullColor" || widgetEnvironment.isLuminanceReduced;
+
   const mode = props.theme?.mode;
+
   const appearance =
     mode === "light" || mode === "dark"
       ? mode
       : widgetEnvironment.colorScheme === "dark"
         ? "dark"
         : "light";
+
   // StandBy can remove the card even in full color; text must then follow the host.
   const palette =
     !accessory && !monochrome && widgetEnvironment.showsContainerBackground !== false
       ? props.theme?.[appearance]
       : undefined;
+
   const primary = palette?.foreground ?? "primary";
   const secondary = palette?.secondary ?? "secondary";
+
   // English until the app publishes its first snapshot in the UI language.
   const text = props.text ?? {
     refresh: "Open T3 to refresh",
@@ -70,31 +83,39 @@ function SubscriptionUsage(
     tapToConnect: "Tap to connect in T3",
     providerAccessibility: "{provider}. {detail}.",
     windowAccessibility: "{provider}, {window}, {remaining} percent remaining. {reset}. {detail}.",
+    // SAFETY: the fallback has no per-count copy, so every lookup misses and uses its default.
     moreInApp: {} as Record<string, string>,
   };
+
   const providers = props.providers ?? [
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
     { name: "Codex", detail: "Open T3 to connect", windows: [], expiresAt: 0 },
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
     { name: "Claude", detail: "Open T3 to connect", windows: [], expiresAt: 0 },
   ];
+
   const columns = providers.map((provider) => {
     const stale = provider.windows.length > 0 && now >= provider.expiresAt;
+
     const period =
       widgetEnvironment.configuration?.[
         provider.name === "Claude" ? "claudePeriod" : "codexPeriod"
       ] ?? "auto";
+
     const windows = stale
       ? []
       : provider.windows.filter((window) => period === "auto" || window.kind === period);
+
     const tightest = windows.reduce<(typeof windows)[number] | undefined>(
       (result, window) => (!result || window.remaining < result.remaining ? window : result),
       undefined,
     );
+
     const compactWindows = [
       windows.find((window) => window.kind === "session"),
       windows.find((window) => window.kind === "weekly"),
     ].filter((window) => window !== undefined);
+
     const shown =
       accessory || widgetEnvironment.levelOfDetail === "simplified"
         ? tightest
@@ -108,6 +129,7 @@ function SubscriptionUsage(
                 ...windows.filter((window) => !compactWindows.includes(window)),
               ].slice(0, limit)
             : windows.slice(0, limit);
+
     const detail = stale
       ? text.refresh
       : period !== "auto" && windows.length === 0 && provider.windows.length > 0
@@ -115,13 +137,16 @@ function SubscriptionUsage(
           ? text.noSessionLimit
           : text.noWeeklyLimit
         : provider.detail;
+
     const hiddenCount =
       (period === "auto" ? (provider.totalWindows ?? windows.length) : windows.length) - limit;
+
     const barModifiers = [
       progressViewStyle("linear"),
       frame({ height: 4 }),
       ...(monochrome ? [] : [tint(provider.name === "Claude" ? "#d97757" : "#8e8e93")]),
     ];
+
     if (accessory) {
       return (
         <VStack
@@ -177,6 +202,7 @@ function SubscriptionUsage(
         </VStack>
       );
     }
+
     return (
       <VStack
         key={provider.name}
@@ -269,6 +295,7 @@ function SubscriptionUsage(
       </VStack>
     );
   });
+
   return (
     <VStack
       alignment="leading"

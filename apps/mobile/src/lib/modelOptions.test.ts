@@ -23,6 +23,9 @@ import {
 } from "./modelOptions";
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
 
+// SAFETY: each fixture carries only the server config fields modelOptions reads.
+const serverConfigFixture = <Fields>(fields: Fields): ServerConfig => fields as ServerConfig;
+
 describe("mobile model options", () => {
   it("distinguishes same-name OpenCode models without changing their routing", () => {
     const sources = [
@@ -30,7 +33,8 @@ describe("mobile model options", () => {
       { id: "github-copilot", label: "GitHub Copilot" },
       { id: "opencode", label: "OpenCode Zen" },
     ];
-    const config = {
+
+    const config = serverConfigFixture({
       providers: [
         {
           instanceId: "opencode_work",
@@ -48,7 +52,8 @@ describe("mobile model options", () => {
           })),
         },
       ],
-    } as unknown as ServerConfig;
+    });
+
     const selection = {
       instanceId: ProviderInstanceId.make("opencode_work"),
       model: "github-copilot/claude-fable-5",
@@ -78,7 +83,8 @@ describe("mobile model options", () => {
       { name: "Codex subscription" },
       { name: "Grok subscription", unavailableReason: "Signed out." },
     ];
-    const config = {
+
+    const config = serverConfigFixture({
       providers: [
         {
           instanceId: "fx",
@@ -100,15 +106,17 @@ describe("mobile model options", () => {
           ],
         },
       ],
-    } as unknown as ServerConfig;
+    });
 
     const [group] = groupByProvider(buildModelOptions(config, null, undefined, null));
     expect(group?.subProviders).toEqual(subProviders);
+
     const { ungrouped, groups } = groupModelsBySubProvider(
       group?.models ?? [],
       group?.subProviders ?? [],
       (option) => option.subtitle,
     );
+
     expect(ungrouped.map((option) => option.key)).toEqual(["fx:default"]);
     expect(groups.map(({ subProvider, models }) => [subProvider.name, models.length])).toEqual([
       ["Codex subscription", 1],
@@ -117,7 +125,7 @@ describe("mobile model options", () => {
   });
 
   it("does not materialize catalog defaults for missing stored options", () => {
-    const config = {
+    const config = serverConfigFixture({
       providers: [
         {
           instanceId: "codex",
@@ -149,7 +157,7 @@ describe("mobile model options", () => {
           ],
         },
       ],
-    } as unknown as ServerConfig;
+    });
 
     const [option] = buildModelOptions(
       config,
@@ -174,6 +182,7 @@ describe("mobile model options", () => {
       undefined,
       null,
     );
+
     expect(emptyOption?.selection).toEqual(option?.selection);
 
     const [explicitOption] = buildModelOptions(
@@ -186,25 +195,30 @@ describe("mobile model options", () => {
       undefined,
       null,
     );
+
     expect(explicitOption?.selection.options).toEqual([{ id: "serviceTier", value: "priority" }]);
   });
 
   it("carries a thread's stored options onto an optionless pick of its own model", () => {
     const claude = ProviderInstanceId.make("claudeAgent");
+
     const stored: ModelSelection = {
       instanceId: claude,
       model: "claude-opus-5-5",
       options: [{ id: "effort", value: "high" }],
     };
+
     expect(
       withStoredThreadModelOptions({ instanceId: claude, model: stored.model }, stored),
     ).toEqual(stored);
     const remembered: ModelSelection = { ...stored, options: [{ id: "effort", value: "low" }] };
     expect(withStoredThreadModelOptions(remembered, stored)).toBe(remembered);
+
     const otherInstance: ModelSelection = {
       instanceId: ProviderInstanceId.make("claude_work"),
       model: stored.model,
     };
+
     expect(withStoredThreadModelOptions(otherInstance, stored)).toBe(otherInstance);
     const otherModel: ModelSelection = { instanceId: claude, model: "claude-sonnet-5-5" };
     expect(withStoredThreadModelOptions(otherModel, stored)).toBe(otherModel);
@@ -219,7 +233,8 @@ describe("mobile model options", () => {
       auth: { status: "authenticated" },
       models: [{ slug: "test", name: instanceId, capabilities: null }],
     }));
-    const config = { providers } as unknown as ServerConfig;
+
+    const config = serverConfigFixture({ providers });
     const selection = { instanceId: ProviderInstanceId.make("codex"), model: "test" };
 
     expect(
@@ -233,7 +248,7 @@ describe("mobile model options", () => {
   });
 
   it("keeps accounts in the continuation group and excludes other providers", () => {
-    const config = {
+    const config = serverConfigFixture({
       providers: [
         { instanceId: "codex", driver: "codex", continuation: { groupKey: "shared" } },
         { instanceId: "codex_work", driver: "codex", continuation: { groupKey: "shared" } },
@@ -246,7 +261,8 @@ describe("mobile model options", () => {
         auth: { status: "authenticated" },
         models: [{ slug: "test", name: "Test", capabilities: null }],
       })),
-    } as unknown as ServerConfig;
+    });
+
     expect(
       buildModelOptions(config, null, ProviderInstanceId.make("codex"), null).map(
         (option) => option.providerKey,
@@ -255,7 +271,7 @@ describe("mobile model options", () => {
   });
 
   it("matches the web driver fallback without moving unknown Antigravity history", () => {
-    const config = {
+    const config = serverConfigFixture({
       providers: [
         { instanceId: "codex", driver: "codex" },
         { instanceId: "codex_work", driver: "codex" },
@@ -268,7 +284,8 @@ describe("mobile model options", () => {
         auth: { status: "authenticated" },
         models: [{ slug: "test", name: "Test", capabilities: null }],
       })),
-    } as unknown as ServerConfig;
+    });
+
     expect(
       buildModelOptions(config, null, ProviderInstanceId.make("codex"), null).map(
         (option) => option.providerKey,
@@ -282,7 +299,7 @@ describe("mobile model options", () => {
   });
 
   it("carries account badges into catalog and saved fallback models", () => {
-    const config = {
+    const config = serverConfigFixture({
       providers: [
         { instanceId: "codex", driver: "codex", displayName: "Personal" },
         { instanceId: "codex_work", driver: "codex", displayName: "Work", accentColor: "#123456" },
@@ -293,7 +310,8 @@ describe("mobile model options", () => {
         auth: { status: "authenticated" },
         models: [{ slug: "test", name: "Test", capabilities: null }],
       })),
-    } as unknown as ServerConfig;
+    });
+
     const selection = { instanceId: ProviderInstanceId.make("codex_work"), model: "saved" };
     const options = buildModelOptions(config, selection, undefined, null);
     expect(options[0]?.providerBadge).toEqual({ displayName: "Personal", showBadge: true });
@@ -314,7 +332,7 @@ describe("mobile model options", () => {
   });
 
   it("only badges ACP accounts that share the same agent", () => {
-    const config = {
+    const config = serverConfigFixture({
       settings: {
         ...DEFAULT_SERVER_SETTINGS,
         providerInstances: {
@@ -330,12 +348,14 @@ describe("mobile model options", () => {
         auth: { status: "authenticated" },
         models: [{ slug: "test", name: "Test", capabilities: null }],
       })),
-    } as unknown as ServerConfig;
+    });
+
     expect(
       buildModelOptions(config, null, undefined, null).map(
         (option) => option.providerBadge?.showBadge,
       ),
     ).toEqual([false, false]);
+
     const shared = {
       ...config,
       settings: {
@@ -346,6 +366,7 @@ describe("mobile model options", () => {
         },
       },
     };
+
     expect(
       buildModelOptions(shared, null, undefined, null).map(
         (option) => option.providerBadge?.showBadge,
@@ -361,6 +382,7 @@ describe("mobile model options", () => {
         model: "saved-model",
         options: [{ id: "native-option", value: "saved-choice" }],
       };
+
       const provider = {
         instanceId: selection.instanceId,
         driver: "antigravity",
@@ -371,10 +393,12 @@ describe("mobile model options", () => {
         auth: { status: "authenticated" },
         models: [{ slug: selection.model, name: "Saved model", capabilities: null }],
       };
-      const config = {
+
+      const config = serverConfigFixture({
         providers: state === "missing" ? [] : [provider],
         settings: { providerInstances: { google_work: { driver: "antigravity" } } },
-      } as unknown as ServerConfig;
+      });
+
       const options = buildModelOptions(config, selection, selection.instanceId, null);
       expect(options).toEqual(buildModelOptions(config, selection, undefined, null));
       expect(options).toHaveLength(1);
@@ -383,7 +407,7 @@ describe("mobile model options", () => {
   );
 
   it("rejects stored selections whose provider is not usable", () => {
-    const config = {
+    const config = serverConfigFixture({
       providers: [
         {
           instanceId: "codex",
@@ -402,16 +426,18 @@ describe("mobile model options", () => {
           models: [],
         },
       ],
-    } as unknown as ServerConfig;
+    });
 
     const usable = {
       instanceId: ProviderInstanceId.make("codex"),
       model: "gpt-5.6-sol",
     };
+
     const disabled = {
       instanceId: ProviderInstanceId.make("claudeAgent"),
       model: "claude-sonnet-5",
     };
+
     const removed = {
       instanceId: ProviderInstanceId.make("codex_personal"),
       model: "gpt-5.6-sol",
@@ -431,6 +457,7 @@ describe("mobile model options", () => {
       model: "gemini-3.1-pro-high",
       options: [{ id: "native-option", value: "saved/opaque-choice" }],
     };
+
     const model = {
       slug: selection.model,
       name: "Gemini 3.1 Pro High",
@@ -450,7 +477,8 @@ describe("mobile model options", () => {
         ],
       },
     };
-    const config = {
+
+    const config = serverConfigFixture({
       providers: [
         {
           instanceId: selection.instanceId,
@@ -462,7 +490,7 @@ describe("mobile model options", () => {
           models: [model],
         },
       ],
-    } as unknown as ServerConfig;
+    });
 
     it.each([
       ["disabled", { enabled: false }],
@@ -534,14 +562,14 @@ describe("mobile model options", () => {
     });
 
     it("uses configured instance metadata when provider status is missing", () => {
-      const missingStatusConfig = {
+      const missingStatusConfig = serverConfigFixture({
         providers: [],
         settings: {
           providerInstances: {
             [selection.instanceId]: { driver: "antigravity", displayName: "Google Work" },
           },
         },
-      } as unknown as ServerConfig;
+      });
 
       expect(resolveDefaultableModelSelection(missingStatusConfig, selection, null)).toBe(
         selection,
@@ -570,7 +598,7 @@ describe("mobile model options", () => {
   });
 
   it("keeps legacy models out of implicit defaults", () => {
-    const config = {
+    const config = serverConfigFixture({
       providers: [
         {
           instanceId: "codex",
@@ -591,7 +619,7 @@ describe("mobile model options", () => {
           ],
         },
       ],
-    } as unknown as ServerConfig;
+    });
 
     const current = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6-sol" };
     const legacy = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
@@ -605,10 +633,13 @@ describe("mobile model options", () => {
     const draft = { instanceId: ProviderInstanceId.make("codex"), model: "draft" };
     const project = { instanceId: ProviderInstanceId.make("codex"), model: "project" };
     const sticky = { instanceId: ProviderInstanceId.make("codex"), model: "sticky" };
+
+    // SAFETY: resolution only reads the default option's selection and isDefault flag.
     const providerDefault = {
       selection: { instanceId: ProviderInstanceId.make("codex"), model: "default" },
       isDefault: true,
     } as ModelOption;
+
     const resolve = (
       draftSelection: ModelSelection | null,
       projectDefaultSelection: ModelSelection | null,
@@ -642,7 +673,7 @@ describe("mobile model options", () => {
     const instanceId = ProviderInstanceId.make("codex_work");
 
     function configWith(settings: ServerSettings): ServerConfig {
-      return {
+      return serverConfigFixture({
         providers: [
           {
             instanceId,
@@ -655,7 +686,7 @@ describe("mobile model options", () => {
           },
         ],
         settings,
-      } as unknown as ServerConfig;
+      });
     }
 
     it("refuses to send a non-Antigravity model the project turned off", () => {
@@ -668,6 +699,7 @@ describe("mobile model options", () => {
           [projectId]: { providerInstances: { [instanceId]: { enabled: false } } },
         },
       };
+
       const selection = { instanceId, model: "model-a" };
 
       expect(isModelSelectionUnavailable(configWith(settings), selection, projectId)).toBe(true);
@@ -690,6 +722,7 @@ describe("mobile model options", () => {
 
     it("hides a machine-disabled instance for a project with no override, even though another project's keep-alive left it running", () => {
       const otherProjectId = ProjectId.make("project-b");
+
       const settings: ServerSettings = {
         ...DEFAULT_SERVER_SETTINGS,
         providerInstances: {
@@ -710,6 +743,7 @@ describe("mobile model options", () => {
           [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: false },
         },
       };
+
       const selection = { instanceId, model: "model-a" };
 
       expect(isModelSelectionUnavailable(configWith(settings), selection, projectId)).toBe(true);
@@ -729,6 +763,7 @@ describe("mobile model options", () => {
           [projectId]: { providerInstances: { [instanceId]: { enabled: false } } },
         },
       };
+
       const fallback = { instanceId, model: "model-a" };
 
       const options = buildModelOptions(configWith(settings), fallback, undefined, projectId);
@@ -739,7 +774,8 @@ describe("mobile model options", () => {
 
     it("rejects a project-disabled antigravity instance's selection instead of keeping it", () => {
       const antigravityInstanceId = ProviderInstanceId.make("antigravity_work");
-      const config = {
+
+      const config = serverConfigFixture({
         providers: [
           {
             instanceId: antigravityInstanceId,
@@ -764,7 +800,8 @@ describe("mobile model options", () => {
             [projectId]: { providerInstances: { [antigravityInstanceId]: { enabled: false } } },
           },
         },
-      } as unknown as ServerConfig;
+      });
+
       const selection = { instanceId: antigravityInstanceId, model: "model-a" };
 
       expect(resolveSelectableModelSelection(config, selection, projectId)).toBeNull();
@@ -779,13 +816,15 @@ describe("mobile model options", () => {
 describe("synchronized mobile model visibility", () => {
   const provider = ProviderInstanceId.make("codex_work");
   const other = ProviderInstanceId.make("codex_personal");
+
   const models = [
     { slug: "hidden", name: "Hidden", isCustom: false, capabilities: null },
     { slug: "first", name: "First", isCustom: false, capabilities: null },
     { slug: "second", name: "Second", isCustom: false, capabilities: null },
     { slug: "custom", name: "Custom", isCustom: true, capabilities: null },
   ];
-  const config = {
+
+  const config = serverConfigFixture({
     settings: {
       ...DEFAULT_SERVER_SETTINGS,
       providerInstances: {
@@ -808,7 +847,7 @@ describe("synchronized mobile model visibility", () => {
       auth: { status: "authenticated" },
       models,
     })),
-  } as unknown as ServerConfig;
+  });
 
   it("applies server visibility and ordering independently to each provider instance", () => {
     const options = buildModelOptions(config, null, undefined, null);
@@ -832,6 +871,7 @@ describe("synchronized mobile model visibility", () => {
       null,
       true,
     );
+
     expect(options.map((option) => option.selection.model)).toEqual([
       "second",
       "first",
@@ -870,7 +910,7 @@ describe("synchronized mobile model visibility", () => {
   });
 
   describe("managed provider policy", () => {
-    const config = {
+    const config = serverConfigFixture({
       providers: [
         {
           instanceId: "codex",
@@ -896,7 +936,8 @@ describe("synchronized mobile model visibility", () => {
         lockedSettings: [],
         limits: { providers: { allowedDrivers: [ProviderDriverKind.make("codex")] } },
       },
-    } as unknown as ServerConfig;
+    });
+
     const disallowed = {
       instanceId: ProviderInstanceId.make("claudeAgent"),
       model: "claude-sonnet-5",

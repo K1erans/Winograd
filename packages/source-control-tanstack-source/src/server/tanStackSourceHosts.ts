@@ -1,10 +1,12 @@
 import { TANSTACK_SOURCE_HOST, withoutOwnerMark } from "../shared/definition.ts";
 
 export const TANSTACK_SOURCE_HOSTS = [TANSTACK_SOURCE_HOST] as const;
+
 export type TanStackSourceHost = (typeof TANSTACK_SOURCE_HOSTS)[number];
 
 export function tanStackSourceHost(host: string): TanStackSourceHost | null {
   const normalized = host.trim().toLowerCase();
+
   return TANSTACK_SOURCE_HOSTS.find((candidate) => candidate === normalized) ?? null;
 }
 
@@ -18,6 +20,7 @@ export function tanStackSourceRepositoryPath(path: string): string | null {
       .replace(/^\/+|\/+$/gu, "")
       .replace(/\.git$/u, ""),
   ).split("/");
+
   return rest.length === 0 &&
     owner !== undefined &&
     name !== undefined &&
@@ -31,10 +34,13 @@ export function parseTanStackSourceRemote(
   url: string,
 ): { readonly host: TanStackSourceHost; readonly repository: string } | null {
   const parsed = URL.parse(url.trim());
+
   if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) return null;
   const host = tanStackSourceHost(parsed.hostname);
+
   if (host === null || !parsed.pathname.startsWith("/@")) return null;
   const repository = tanStackSourceRepositoryPath(parsed.pathname);
+
   return repository === null ? null : { host, repository };
 }
 

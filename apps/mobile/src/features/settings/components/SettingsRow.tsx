@@ -24,9 +24,11 @@ export function SettingsRow(props: {
   const sidebar = use(SettingsSidebarContext);
   // The Settings list opens pages in place of the detail column; a page's own rows push below.
   const inList = ["Home", "Settings"].includes(useRoute().name);
+
   const valueBelow =
     props.valuePosition === "below" ||
     (props.valuePosition === undefined && Platform.OS === "android");
+
   const content = {
     icon: props.icon,
     label: props.label,
@@ -34,6 +36,7 @@ export function SettingsRow(props: {
     detail: valueBelow ? undefined : props.value,
     disabled: props.disabled,
   };
+
   const onPress = () => {
     if (props.target) {
       if (inList) openSettings(navigation, props.target);
@@ -44,8 +47,10 @@ export function SettingsRow(props: {
       props.onPress?.();
     }
   };
+
   if (sidebar) {
     const selected = props.target !== undefined && props.target === sidebar.selected;
+
     return (
       <RowPressable
         accessibilityRole="button"
@@ -59,5 +64,6 @@ export function SettingsRow(props: {
       </RowPressable>
     );
   }
+
   return <ListRow {...content} onPress={onPress} />;
 }

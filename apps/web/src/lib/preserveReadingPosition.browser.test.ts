@@ -16,10 +16,12 @@ describe("preserveReadingPosition", () => {
     document.body.append(scroller);
     onTestFinished(() => scroller.remove());
     const markerText = [...scroller.querySelectorAll("p")][15]!.firstChild!;
+
     const markerTop = () => {
       const range = document.createRange();
       range.setStart(markerText, 0);
       range.collapse(true);
+
       return range.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     };
 

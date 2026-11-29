@@ -50,6 +50,7 @@ export function useEnvironments() {
 /** The user's machines as `@` mention candidates, drawn with their machine kind. */
 export function useMentionableEnvironments(): ReadonlyArray<ComposerEnvironmentCandidate> {
   const { environments } = useEnvironments();
+
   return environments.map((environment) => ({
     environmentId: environment.environmentId,
     label: environment.label,

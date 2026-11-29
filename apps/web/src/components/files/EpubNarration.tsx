@@ -20,12 +20,15 @@ export function EpubNarration(props: {
   function mark(cue: EpubNarrationCue | undefined) {
     const doc = props.frame.current?.contentDocument;
     const target = cue?.anchor ? doc?.getElementById(cue.anchor) : null;
+
     if (target === highlight.current) return;
     highlight.current?.classList.remove("t3-epub-narration-active");
     highlight.current = target ?? null;
+
     if (!target || !doc?.defaultView) return;
     target.classList.add("t3-epub-narration-active");
     const rect = target.getBoundingClientRect();
+
     if (rect.top < 0 || rect.bottom > doc.defaultView.innerHeight)
       target.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
@@ -40,16 +43,20 @@ export function EpubNarration(props: {
   function finish() {
     pause();
     index.current = 0;
+
     if (audio.current) audio.current.removeAttribute("src");
     mark(undefined);
   }
 
   function play(cue: EpubNarrationCue, resume: boolean) {
     const player = audio.current;
+
     if (!player) return;
     const command = ++request.current;
     const sameSource = player.getAttribute("src") === cue.src;
+
     if (!sameSource) player.src = cue.src;
+
     if (!resume || !sameSource) player.currentTime = cue.begin;
     void player.play().catch(() => {
       if (command !== request.current) return;
@@ -61,8 +68,10 @@ export function EpubNarration(props: {
   function advance() {
     const previous = props.cues[index.current];
     const next = props.cues[++index.current];
+
     if (!next) return finish();
     const player = audio.current;
+
     if (
       !player ||
       player.ended ||
@@ -77,10 +86,13 @@ export function EpubNarration(props: {
   function synchronize() {
     const player = audio.current;
     const cue = props.cues[index.current];
+
     if (!active.current || !player || !cue) return;
+
     if (!player.seeking && cue.end !== undefined && player.currentTime >= cue.end) {
       advance();
     }
+
     if (active.current) mark(props.cues[index.current]);
   }
 
@@ -89,16 +101,20 @@ export function EpubNarration(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel narration callbacks when the chapter is replaced.
   useEffect(() => {
     const player = audio.current;
+
     if (!player) return;
     let timer: number | undefined;
     const stop = () => window.clearInterval(timer);
+
     const start = () => {
       stop();
       synchronizeWhilePlaying();
       timer = window.setInterval(() => synchronizeWhilePlaying(), 50);
     };
+
     player.addEventListener("playing", start);
     player.addEventListener("pause", stop);
+
     return () => {
       active.current = false;
       request.current++;
@@ -113,6 +129,7 @@ export function EpubNarration(props: {
   const toggle = () => {
     if (active.current) return pause();
     const cue = props.cues[index.current];
+
     if (!cue) return;
     setFailed(false);
     setPlaying(true);

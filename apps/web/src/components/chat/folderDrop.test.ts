@@ -10,10 +10,12 @@ import { folderDropTarget } from "./folderDrop";
 
 const environmentId = EnvironmentId.make("saved-local");
 const base = { environmentId, label: "server" };
+
 const savedServer = (httpBaseUrl: string, connectionId = "saved-1") => ({
   target: new BearerConnectionTarget({ ...base, connectionId }),
   httpBaseUrl,
 });
+
 const thinClient = {
   localEnvironmentDisabled: true,
   environmentId,

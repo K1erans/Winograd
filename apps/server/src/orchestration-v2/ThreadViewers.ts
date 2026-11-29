@@ -14,6 +14,7 @@ export class ThreadViewers extends Context.Service<
 
 export const layer = Layer.sync(ThreadViewers, () => {
   const viewers = new Map<string, number>();
+
   return ThreadViewers.of({
     view: Effect.fn("ThreadViewers.view")(function* (threadId: string) {
       yield* Effect.acquireRelease(
@@ -23,6 +24,7 @@ export const layer = Layer.sync(ThreadViewers, () => {
         () =>
           Effect.sync(() => {
             const remaining = (viewers.get(threadId) ?? 1) - 1;
+
             if (remaining > 0) viewers.set(threadId, remaining);
             else viewers.delete(threadId);
           }),

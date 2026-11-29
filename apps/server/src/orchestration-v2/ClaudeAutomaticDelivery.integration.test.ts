@@ -54,15 +54,19 @@ import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 const sessionId = "automatic-delivery-session";
 const settings = Schema.decodeSync(ClaudeSettings)({});
 const decodeScheduledTask = Schema.decodeEffect(ScheduledTaskUpsertInput);
+
 const refusal =
   "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed.";
+
 const statusIds = ["status-1", "status-2", "status-3", "status-4"];
+
 const modelSelection = {
   instanceId: ProviderInstanceId.make("claudeAgent"),
   model: "claude-sonnet-4-6",
 };
 
 function frame(value: unknown): SDKMessage {
+  // SAFETY: fixtures spell out the SDK frame fields the Claude adapter reads from each message type.
   return value as SDKMessage;
 }
 
@@ -92,24 +96,52 @@ const batch = frame({
 });
 
 const toolResult = (id: string, cancelled: boolean) =>
-  frame({
-    type: "user",
-    uuid: `result-${id}`,
-    session_id: sessionId,
-    parent_tool_use_id: null,
-    message: {
-      role: "user",
-      content: [
-        {
-          type: "tool_result",
-          tool_use_id: id,
-          is_error: cancelled,
-          content: cancelled ? refusal : id === "build" ? "build OK" : "Task completed normally",
+  frame(
+    cancelled
+      ? {
+          type: "user",
+          uuid: `result-${id}`,
+          session_id: sessionId,
+          parent_tool_use_id: null,
+          message: {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: id,
+                is_error: cancelled,
+                content: cancelled
+                  ? refusal
+                  : id === "build"
+                    ? "build OK"
+                    : "Task completed normally",
+              },
+            ],
+          },
+          tool_result_meta: [{ id, non_execution_kind: "cancelled" }],
+        }
+      : {
+          type: "user",
+          uuid: `result-${id}`,
+          session_id: sessionId,
+          parent_tool_use_id: null,
+          message: {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: id,
+                is_error: cancelled,
+                content: cancelled
+                  ? refusal
+                  : id === "build"
+                    ? "build OK"
+                    : "Task completed normally",
+              },
+            ],
+          },
         },
-      ],
-    },
-    ...(cancelled ? { tool_result_meta: [{ id, non_execution_kind: "cancelled" }] } : {}),
-  });
+  );
 
 const result = (uuid: string, aborted: boolean) =>
   frame({
@@ -147,6 +179,7 @@ it.effect.each(deliveries)(
       const nativeQueue: SDKUserMessage[] = [];
       // @effect-diagnostics-next-line abortControllerInEffect:off - The fake SDK interrupts its batch independently of the test fiber.
       const batchAbort = new AbortController();
+
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
         instanceId: modelSelection.instanceId,
         settings,
@@ -165,6 +198,7 @@ it.effect.each(deliveries)(
                 Effect.sync(() => {
                   offers.push(message);
                   nativeQueue.push(message);
+
                   // Claude Code 2.1.289 aborts on now-priority commands even while Bash blocks reads.
                   if (nativeQueue.some((command) => command.priority === "now")) {
                     batchAbort.abort({ kind: "interrupt" });
@@ -192,11 +226,13 @@ it.effect.each(deliveries)(
           assertComplete: Effect.void,
         },
       });
+
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const threadId = ThreadId.make("thread:automatic-delivery");
         const projectId = ProjectId.make("project:automatic-delivery");
+
         const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
           orchestrator.streamDomainEvents.pipe(
             Stream.filter(predicate),
@@ -204,6 +240,7 @@ it.effect.each(deliveries)(
             Stream.runDrain,
             Effect.forkScoped,
           );
+
         yield* orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make("create"),
@@ -218,9 +255,11 @@ it.effect.each(deliveries)(
           createdBy: "user",
           creationSource: "web",
         });
+
         const running = yield* watch(
           (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
         );
+
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("first"),
@@ -234,18 +273,22 @@ it.effect.each(deliveries)(
         });
         yield* worker.drain();
         yield* Fiber.join(running);
+
         const pending = yield* watch(
           (event) =>
             event.type === "turn-item.updated" &&
             event.payload.nativeItemRef?.nativeId === "status-4",
         );
+
         yield* Queue.offer(sdkMessages, batch);
         yield* Fiber.join(pending);
         const before = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(before.turnItems.filter((item) => item.status === "running").length, 5);
         const parent = before.runs[0]!;
+
         if (parent.rootNodeId === null) return yield* Effect.die("parent has no root node");
         const messageId = MessageId.make("automatic-notice");
+
         if (delivery === "child completion") {
           const taskId = NodeId.make("completed-child");
           const now = yield* DateTime.now;
@@ -300,6 +343,7 @@ it.effect.each(deliveries)(
               },
             ],
           });
+
           const command = {
             type: "message.dispatch" as const,
             commandId: CommandId.make("completion"),
@@ -312,12 +356,14 @@ it.effect.each(deliveries)(
             creationSource: "server" as const,
             delegatedCompletion: { parentRunId: parent.id, generation: 1, taskIds: [taskId] },
           };
+
           yield* orchestrator.dispatch(command);
           yield* orchestrator.dispatch(command);
           yield* orchestrator.recoverDelegatedTasks;
         } else if (delivery === "scheduled message") {
           yield* Effect.gen(function* () {
             const service = yield* ScheduledTaskService.ScheduledTaskService;
+
             const { task } = yield* service.upsert(
               yield* decodeScheduledTask({
                 title: "Status check",
@@ -332,6 +378,7 @@ it.effect.each(deliveries)(
                 interactionMode: "default",
               }),
             );
+
             const ran = yield* service.runNow({ id: task.id });
             assert.equal(ran.task.lastRunStatus, "succeeded");
           }).pipe(
@@ -401,24 +448,31 @@ it.effect.each(deliveries)(
             promoted.messages.find((message) => message.id === messageId)?.runId,
             parent.id,
           );
+
           const steer = promoted.turnItems.find(
             (item) => item.type === "user_message" && item.messageId === messageId,
           );
+
           assert.ok(steer?.type === "user_message");
           assert.equal(steer.inputIntent, "promoted_queued_to_steer");
         }
+
         yield* worker.drain();
         const queuesBehindActiveTurn = delivery === "scheduled message";
         assert.equal(batchAbort.signal.aborted, false);
         assert.lengthOf(offers, queuesBehindActiveTurn ? 1 : 2);
+
         if (!queuesBehindActiveTurn) assert.equal(offers[1]?.priority, "next");
+
         const finished = yield* watch(
           (event) =>
             event.type === "run.updated" &&
             event.payload.id === parent.id &&
             event.payload.status === "completed",
         );
+
         yield* Queue.offer(sdkMessages, toolResult("build", false));
+
         for (const id of statusIds)
           yield* Queue.offer(sdkMessages, toolResult(id, batchAbort.signal.aborted));
         yield* Queue.offer(
@@ -431,30 +485,39 @@ it.effect.each(deliveries)(
         yield* worker.drain();
         yield* orchestrator.resumeQueuedRuns;
         yield* worker.drain();
+
         if (queuesBehindActiveTurn) {
           const queued = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+
           const noticeFinished = yield* watch(
             (event) =>
               event.type === "run.updated" &&
               event.payload.id === queued.id &&
               event.payload.status === "completed",
           );
+
           yield* Queue.offer(sdkMessages, result("notice-completed", false));
           yield* Fiber.join(noticeFinished);
           yield* worker.drain();
         }
+
         const after = yield* orchestrator.getThreadProjection(threadId);
+
         const reads = after.turnItems.filter((item) =>
           statusIds.includes(item.nativeItemRef?.nativeId ?? ""),
         );
+
         assert.equal(reads.length, 4);
+
         for (const read of reads) {
           assert.equal(read.status, "completed");
           assert.equal(read.toolNonExecutionKind, undefined);
           assert.equal(read.type === "dynamic_tool" && read.output === refusal, false);
         }
+
         assert.lengthOf(offers, 2);
         assert.equal(offers.filter((offer) => offer.priority === "now").length, 0);
+
         if (delivery === "child completion") {
           assert.lengthOf(after.runs, 1);
           assert.deepEqual(
@@ -471,6 +534,7 @@ it.effect.each(deliveries)(
             1,
           );
         }
+
         yield* orchestrator.recoverDelegatedTasks;
         yield* orchestrator.resumeQueuedRuns;
         yield* worker.drain();
@@ -501,6 +565,7 @@ it.effect("applies an effort change to the running Claude query without waiting 
     const cwd = yield* checkpointWorkspace("claude-live-effort");
     const sdkMessages = yield* Queue.unbounded<SDKMessage>();
     const flagSettings: unknown[] = [];
+
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: modelSelection.instanceId,
       settings,
@@ -541,11 +606,13 @@ it.effect("applies an effort change to the running Claude query without waiting 
         assertComplete: Effect.void,
       },
     });
+
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const threadId = ThreadId.make("thread:live-effort");
       const high = { ...modelSelection, options: [{ id: "effort", value: "high" }] };
+
       const running = yield* orchestrator.streamDomainEvents.pipe(
         Stream.filter(
           (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
@@ -554,6 +621,7 @@ it.effect("applies an effort change to the running Claude query without waiting 
         Stream.runDrain,
         Effect.forkScoped,
       );
+
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("create"),
@@ -620,6 +688,7 @@ const renamedClaudeSessionTitles = (options: { readonly renameDuringStartup: boo
     const renames: string[] = [];
     const startupEntered = yield* Deferred.make<void>();
     const startupReleased = yield* Deferred.make<void>();
+
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: modelSelection.instanceId,
       settings,
@@ -660,10 +729,12 @@ const renamedClaudeSessionTitles = (options: { readonly renameDuringStartup: boo
         assertComplete: Effect.void,
       },
     });
+
     return yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const threadId = ThreadId.make("thread:live-rename");
+
       const running = yield* orchestrator.streamDomainEvents.pipe(
         Stream.filter(
           (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
@@ -672,6 +743,7 @@ const renamedClaudeSessionTitles = (options: { readonly renameDuringStartup: boo
         Stream.runDrain,
         Effect.forkScoped,
       );
+
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("create"),
@@ -697,12 +769,14 @@ const renamedClaudeSessionTitles = (options: { readonly renameDuringStartup: boo
         createdBy: "user",
         creationSource: "web",
       });
+
       const rename = orchestrator.dispatch({
         type: "thread.metadata.update",
         commandId: CommandId.make("rename"),
         threadId,
         title: "Renamed title",
       });
+
       if (options.renameDuringStartup) {
         const starting = yield* worker.drain().pipe(Effect.forkScoped);
         yield* Deferred.await(startupEntered);
@@ -716,7 +790,9 @@ const renamedClaudeSessionTitles = (options: { readonly renameDuringStartup: boo
         assert.deepEqual(renames, []);
         yield* rename;
       }
+
       yield* worker.drain();
+
       return renames;
     }).pipe(
       Effect.provide(
@@ -812,24 +888,29 @@ it.effect("offers a continuation for a later wake after a queued continuation is
     const cwd = yield* checkpointWorkspace("claude-cancelled-continuation");
     const sdkMessages = yield* Queue.unbounded<SDKMessage>();
     const processed = new WeakMap<SDKMessage, Deferred.Deferred<void>>();
+
     const offerAndWait = Effect.fnUntraced(function* (message: SDKMessage) {
       const done = yield* Deferred.make<void>();
       processed.set(message, done);
       yield* Queue.offer(sdkMessages, message);
       yield* Deferred.await(done);
     });
+
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const continuations: ProviderContinuationRequests.ProviderContinuationRequest[] = [];
+
     const services =
       yield* Effect.context<
         Effect.Services<ReturnType<typeof ClaudeAdapterV2.makeClaudeAdapterV2>>
       >();
+
     const registry = ProviderAdapterRegistry.layerFromAdaptersEffect(
       Effect.gen(function* () {
         const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
           instanceId: modelSelection.instanceId,
           settings,
@@ -857,6 +938,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
                         Stream.fromEffect(
                           Effect.suspend(() => {
                             const done = processed.get(message);
+
                             return done === undefined
                               ? Effect.void
                               : Deferred.succeed(done, undefined);
@@ -889,13 +971,16 @@ it.effect("offers a continuation for a later wake after a queued continuation is
             assertComplete: Effect.void,
           },
         }).pipe(Effect.provideContext(services));
+
         return [adapter];
       }),
     );
+
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const threadId = ThreadId.make("thread:cancelled-continuation");
+
       const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
         orchestrator.streamDomainEvents.pipe(
           Stream.filter(predicate),
@@ -903,6 +988,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
           Stream.runDrain,
           Effect.forkScoped,
         );
+
       const runUpdated = (messageId: string, status: string) =>
         watch(
           (event) =>
@@ -910,6 +996,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
             event.payload.userMessageId === messageId &&
             event.payload.status === status,
         );
+
       // A user turn that leaves a background task running when it ends.
       const userTurnWithBackgroundTask = Effect.fnUntraced(function* (id: string, taskId: string) {
         const running = yield* runUpdated(id, "running");
@@ -931,6 +1018,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
         yield* Queue.offer(sdkMessages, result(`result-${id}`, false));
         yield* Fiber.join(waiting);
       });
+
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("create"),
@@ -948,16 +1036,20 @@ it.effect("offers a continuation for a later wake after a queued continuation is
 
       // The first run is still finalizing when its background task wakes Claude.
       yield* userTurnWithBackgroundTask("first", "build-1");
+
       const queued = yield* watch(
         (event) => event.type === "run.created" && event.payload.status === "queued",
       );
+
       yield* offerAndWait(backgroundTaskNotification("build-1"));
       yield* offerAndWait(wakeAssistant("wake-1"));
       yield* Fiber.join(queued);
       assert.lengthOf(continuations, 1);
+
       const continuationRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
         (run) => run.status === "queued",
       );
+
       assert.ok(continuationRun !== undefined);
       yield* orchestrator.dispatch({
         type: "queued-run.cancel",
@@ -975,6 +1067,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
 
       yield* userTurnWithBackgroundTask("second", "build-2");
       yield* worker.drain();
+
       // The second user run has completed, so this continuation starts without queueing.
       const isContinuationRun = (event: OrchestrationV2DomainEvent, type: string, status: string) =>
         (event.type === "run.created" || event.type === "run.updated") &&
@@ -982,12 +1075,15 @@ it.effect("offers a continuation for a later wake after a queued continuation is
         event.payload.status === status &&
         event.payload.userMessageId !== MessageId.make("first") &&
         event.payload.userMessageId !== MessageId.make("second");
+
       const secondCreated = yield* watch((event) =>
         isContinuationRun(event, "run.created", "starting"),
       );
+
       const secondRunning = yield* watch((event) =>
         isContinuationRun(event, "run.updated", "running"),
       );
+
       yield* offerAndWait(backgroundTaskNotification("build-2"));
       yield* offerAndWait(wakeAssistant("wake-2"));
       assert.lengthOf(
@@ -998,16 +1094,20 @@ it.effect("offers a continuation for a later wake after a queued continuation is
       yield* Fiber.join(secondCreated);
       yield* worker.drain();
       yield* Fiber.join(secondRunning);
+
       const secondContinuation = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
         (run) => run.status === "running",
       );
+
       assert.ok(secondContinuation !== undefined);
+
       const secondWaiting = yield* watch(
         (event) =>
           event.type === "run.updated" &&
           event.payload.id === secondContinuation.id &&
           event.payload.status === "completed",
       );
+
       yield* offerAndWait(result("wake-2-result", false));
       yield* Fiber.join(secondWaiting);
       yield* worker.drain();
@@ -1059,6 +1159,7 @@ it.effect.each([
     const cwd = yield* checkpointWorkspace("claude-unread-steer");
     const sdkMessages = yield* Queue.unbounded<SDKMessage>();
     const offers: SDKUserMessage[] = [];
+
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: modelSelection.instanceId,
       settings,
@@ -1096,11 +1197,13 @@ it.effect.each([
         assertComplete: Effect.void,
       },
     });
+
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const threadId = ThreadId.make("thread:unread-steer");
       const steerId = MessageId.make("steer");
+
       const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
         orchestrator.streamDomainEvents.pipe(
           Stream.filter(predicate),
@@ -1108,6 +1211,7 @@ it.effect.each([
           Stream.runDrain,
           Effect.forkScoped,
         );
+
       const settled = (runId: RunId, status: "completed") =>
         watch(
           (event) =>
@@ -1115,6 +1219,7 @@ it.effect.each([
             event.payload.id === runId &&
             event.payload.status === status,
         );
+
       const pending = () =>
         watch(
           (event) =>
@@ -1123,14 +1228,16 @@ it.effect.each([
             event.payload.messageId === steerId &&
             event.payload.status === "pending",
         );
+
       const answer = (offer: SDKUserMessage) =>
         Queue.offer(
           sdkMessages,
           frame({
-            ...(result(`result-${offer.uuid}`, false) as object),
+            ...result(`result-${offer.uuid}`, false),
             user_message_uuid: offer.uuid,
           }),
         );
+
       const cancel = (offer: SDKUserMessage) =>
         Queue.offer(
           sdkMessages,
@@ -1142,8 +1249,10 @@ it.effect.each([
             session_id: sessionId,
           }),
         );
+
       const offeredText = (offer: SDKUserMessage | undefined) =>
         JSON.stringify(offer?.message.content ?? null);
+
       const queued = Effect.map(orchestrator.getThreadProjection(threadId), (projection) =>
         projection.runs
           .filter((run) => run.status === "queued")
@@ -1152,9 +1261,11 @@ it.effect.each([
               (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
           ),
       );
+
       const queuedOrder = Effect.map(queued, (runs) =>
         runs.map((run) => [run.userMessageId, run.queueHeld === true]),
       );
+
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("create"),
@@ -1169,9 +1280,11 @@ it.effect.each([
         createdBy: "user",
         creationSource: "web",
       });
+
       const running = yield* watch(
         (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
       );
+
       const send = (
         id: string,
         dispatchMode:
@@ -1179,18 +1292,33 @@ it.effect.each([
           | { readonly type: "steer_active"; readonly targetRunId: RunId },
         model?: string,
       ) =>
-        orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(id),
-          threadId,
-          messageId: MessageId.make(id),
-          text: `Message ${id}`,
-          attachments: [],
-          ...(model === undefined ? {} : { modelSelection: { ...modelSelection, model } }),
-          dispatchMode,
-          createdBy: "user",
-          creationSource: "web",
-        });
+        orchestrator.dispatch(
+          model === undefined
+            ? {
+                type: "message.dispatch",
+                commandId: CommandId.make(id),
+                threadId,
+                messageId: MessageId.make(id),
+                text: `Message ${id}`,
+                attachments: [],
+                dispatchMode,
+                createdBy: "user",
+                creationSource: "web",
+              }
+            : {
+                type: "message.dispatch",
+                commandId: CommandId.make(id),
+                threadId,
+                messageId: MessageId.make(id),
+                text: `Message ${id}`,
+                attachments: [],
+                modelSelection: { ...modelSelection, model },
+                dispatchMode,
+                createdBy: "user",
+                creationSource: "web",
+              },
+        );
+
       yield* send("first", { type: "start_immediately" });
       yield* worker.drain();
       yield* Fiber.join(running);
@@ -1208,12 +1336,14 @@ it.effect.each([
 
       if (outcome === "Claude cancels it twice") {
         const ended = yield* settled(parent.id, "completed");
+
         const nextRunning = yield* watch(
           (event) =>
             event.type === "provider-turn.updated" &&
             event.payload.status === "running" &&
             event.payload.runAttemptId !== parent.activeAttemptId,
         );
+
         // The next run starts from an async reaction to the parent's capture, which drain does not await.
         const nextStarting = yield* watch(
           (event) =>
@@ -1221,6 +1351,7 @@ it.effect.each([
             event.payload.id !== parent.id &&
             event.payload.status === "starting",
         );
+
         yield* answer(offers[0]!);
         yield* cancel(offers[1]!);
         yield* Fiber.join(ended);
@@ -1236,10 +1367,12 @@ it.effect.each([
         );
         assert.deepEqual(behind[0]?.modelSelection, modelSelection);
         assert.include(offeredText(offers[2]), "Message before");
+
         // Promoted into that run, Claude drops it again; it is queued again, then reaches Claude.
         const before = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
           (run) => run.userMessageId === MessageId.make("before"),
         )!;
+
         yield* orchestrator.dispatch({
           type: "queued-message.promote-to-steer",
           commandId: CommandId.make("promote"),
@@ -1250,12 +1383,14 @@ it.effect.each([
         yield* worker.drain();
         assert.equal(offers[3]?.priority, "next");
         const beforeEnded = yield* settled(before.id, "completed");
+
         const steerStarting = yield* watch(
           (event) =>
             event.type === "run.updated" &&
             event.payload.userMessageId === steerId &&
             event.payload.status === "starting",
         );
+
         yield* answer(offers[2]!);
         yield* cancel(offers[3]!);
         yield* Fiber.join(beforeEnded);
@@ -1266,6 +1401,7 @@ it.effect.each([
         assert.equal(offers.length, 5);
         assert.equal(offers[4]?.priority, undefined);
         assert.include(offeredText(offers[4]), "Message steer");
+
         return;
       }
 
@@ -1276,6 +1412,7 @@ it.effect.each([
             event.payload.userMessageId === steerId &&
             event.payload.status === "queued",
         );
+
         yield* Queue.shutdown(sdkMessages);
         yield* Fiber.join(requeued);
         yield* worker.drain();
@@ -1286,11 +1423,13 @@ it.effect.each([
           [MessageId.make("after"), true],
         ]);
         assert.equal(offers.length, 2);
+
         return;
       }
 
       if (outcome === "Claude cancels it and the user stops") {
         yield* cancel(offers[1]!);
+
         const dropped = yield* watch(
           (event) =>
             event.type === "turn-item.updated" &&
@@ -1298,6 +1437,7 @@ it.effect.each([
             event.payload.messageId === steerId &&
             event.payload.status === "cancelled",
         );
+
         yield* orchestrator.dispatch({
           type: "run.interrupt",
           commandId: CommandId.make("stop"),
@@ -1322,6 +1462,7 @@ it.effect.each([
           [MessageId.make("before"), true],
           [MessageId.make("after"), true],
         ]);
+
         return;
       }
 
@@ -1384,6 +1525,7 @@ const exitWhileIdle = (options: {
       const processes: Array<Queue.Queue<SDKMessage, Cause.Done>> = [];
       const offers: SDKUserMessage[] = [];
       const taskId = "b8sleep180";
+
       const registry = Layer.unwrap(
         Effect.gen(function* () {
           const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
@@ -1402,6 +1544,7 @@ const exitWhileIdle = (options: {
                 Effect.gen(function* () {
                   const sdkMessages = yield* Queue.unbounded<SDKMessage, Cause.Done>();
                   processes.push(sdkMessages);
+
                   return {
                     messages: Stream.fromQueue(sdkMessages),
                     offer: (message: SDKUserMessage) =>
@@ -1429,16 +1572,19 @@ const exitWhileIdle = (options: {
               assertComplete: Effect.void,
             },
           });
+
           return ProviderAdapterRegistry.layerSingle(adapter);
         }),
       ).pipe(
         Layer.provide(Layer.mergeAll(IdAllocator.layer, NodeServices.layer, NodeCrypto.layer)),
       );
+
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const threadId = ThreadId.make("thread:idle-exit-awaited-task");
+
         const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
           orchestrator.streamDomainEvents.pipe(
             Stream.filter(predicate),
@@ -1446,6 +1592,7 @@ const exitWhileIdle = (options: {
             Stream.runDrain,
             Effect.forkScoped,
           );
+
         yield* orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make("create"),
@@ -1460,9 +1607,11 @@ const exitWhileIdle = (options: {
           createdBy: "user",
           creationSource: "web",
         });
+
         const running = yield* watch(
           (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
         );
+
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("first"),
@@ -1477,11 +1626,13 @@ const exitWhileIdle = (options: {
         yield* worker.drain();
         yield* Fiber.join(running);
         const firstProcess = processes[0]!;
+
         const rostered = yield* watch(
           (event) =>
             event.type === "provider-thread.updated" &&
             event.payload.pendingBackgroundTasks?.some((task) => task.taskId === taskId) === true,
         );
+
         yield* Queue.offer(
           firstProcess,
           frame({
@@ -1493,18 +1644,22 @@ const exitWhileIdle = (options: {
           }),
         );
         yield* Fiber.join(rostered);
+
         if (awaited) {
           const records = yield* orchestrator.getThreadRecords(threadId, ["providerThreads"]);
           const providerThread = records.providerThreads[0]!;
           const runtime = yield* sessions.get(providerThread.providerSessionId!);
+
           if (Option.isNone(runtime) || runtime.value.awaitBackgroundTasks === undefined) {
             return yield* Effect.die("Claude runtime must accept background waits");
           }
+
           const awaitedRoster = yield* watch(
             (event) =>
               event.type === "provider-thread.updated" &&
               event.payload.pendingBackgroundTasks?.some((task) => task.awaited === true) === true,
           );
+
           yield* runtime.value.awaitBackgroundTasks({
             providerThread,
             taskIds: [taskId],
@@ -1512,9 +1667,11 @@ const exitWhileIdle = (options: {
           });
           yield* Fiber.join(awaitedRoster);
         }
+
         const settled = yield* watch(
           (event) => event.type === "run.updated" && event.payload.status === "completed",
         );
+
         yield* Queue.offer(firstProcess, result("waiting-on-sleep", false));
         yield* Fiber.join(settled);
         yield* worker.drain();
@@ -1529,9 +1686,11 @@ const exitWhileIdle = (options: {
         );
 
         const recorded = yield* watch((event) => event.type === "run.background-work-cancelled");
+
         const woken = yield* watch(
           (event) => event.type === "run.updated" && event.payload.id !== firstRun.id,
         );
+
         if (signal !== "SIGKILL") {
           const notification = frame({
             type: "system",
@@ -1543,6 +1702,7 @@ const exitWhileIdle = (options: {
             uuid: "stopped",
             session_id: sessionId,
           });
+
           const emptyRoster = frame({
             type: "system",
             subtype: "background_tasks_changed",
@@ -1550,6 +1710,7 @@ const exitWhileIdle = (options: {
             uuid: "roster-empty",
             session_id: sessionId,
           });
+
           const killed = frame({
             type: "system",
             subtype: "task_updated",
@@ -1558,6 +1719,7 @@ const exitWhileIdle = (options: {
             uuid: "killed",
             session_id: sessionId,
           });
+
           yield* Queue.offerAll(
             firstProcess,
             signal === "SIGTERM"
@@ -1565,6 +1727,7 @@ const exitWhileIdle = (options: {
               : [emptyRoster, notification, killed],
           );
         }
+
         // The CLI exits while the thread is idle, after its last frames; the T3 server keeps running.
         yield* Queue.end(firstProcess);
         yield* Fiber.join(recorded);
@@ -1584,6 +1747,7 @@ const exitWhileIdle = (options: {
           awaited,
           "only awaited work wakes the agent without a user message",
         );
+
         if (!awaited) return;
         yield* Fiber.join(woken);
         yield* worker.drain();

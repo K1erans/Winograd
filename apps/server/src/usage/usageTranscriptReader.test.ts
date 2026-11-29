@@ -18,6 +18,7 @@ import {
   readTranscriptRecords,
   transcriptLineGate,
 } from "./usageTranscriptReader.ts";
+import { Predicate } from "effect";
 
 let dir: string;
 
@@ -108,16 +109,21 @@ describe("compressed transcripts", () => {
       await NodeFSP.writeFile(NodePath.join(nested, "a.jsonl"), "");
       await NodeFSP.writeFile(NodePath.join(nested, "..", "b.jsonl"), "");
     }
+
     // Usage that two transcripts share counts in the first one listed, so the order is part of the result.
     const inOrder = async (folder: string): Promise<string[]> => {
       const paths: string[] = [];
+
       for (const entry of await NodeFSP.readdir(folder, { withFileTypes: true })) {
         const child = NodePath.join(folder, entry.name);
+
         if (entry.isDirectory()) paths.push(...(await inOrder(child)));
         else paths.push(child);
       }
+
       return paths;
     };
+
     const listed = await listTranscriptFiles(dir, 0);
     assert.deepStrictEqual(
       listed.files.map((file) => file.path),
@@ -133,10 +139,12 @@ describe("compressed transcripts", () => {
     async ({ streamingThresholdBytes }) => {
       const plain = NodePath.join(dir, "rollout.jsonl");
       const compressed = plain + ".zst";
+
       const large = codexUsageLine(9, 5).replace(
         '"payload":',
         '"padding":' + JSON.stringify("日本語 é".repeat(128 * 1024)) + ',"payload":',
       );
+
       const content =
         codexMetaLine() +
         codexModelLine("gpt-6-astra") +
@@ -144,18 +152,22 @@ describe("compressed transcripts", () => {
         large +
         codexUsageLine(13, 6).replace('"output_tokens":13', '"output_tokens":"invalid"') +
         codexUsageLine(21, 8).trimEnd();
+
       await NodeFSP.writeFile(plain, content);
       await NodeFSP.writeFile(compressed, NodeZlib.zstdCompressSync(content));
 
       const options =
         streamingThresholdBytes === undefined ? undefined : { streamingThresholdBytes };
+
       const expected = await readTranscriptRecords(plain, TEST_FORMATS.codex, undefined, options);
+
       const actual = await readTranscriptRecords(
         compressed,
         TEST_FORMATS.codex,
         undefined,
         options,
       );
+
       assert.isNotNull(expected);
       assert.isNotNull(actual);
       assert.strictEqual(expected.records.length, 1);
@@ -215,19 +227,17 @@ describe("readTranscriptRecords resume", () => {
         return this.parseProjected(JSON.parse(line), state);
       },
       parseProjected(value, state) {
-        if (
-          typeof value === "object" &&
-          value !== null &&
-          "usage" in value &&
-          value.usage === "malformed"
-        ) {
+        if (Predicate.isObjectOrArray(value) && "usage" in value && value.usage === "malformed") {
           state.errors += 1;
+
           return [];
         }
+
         return TEST_FORMATS.claude.parseProjected(value, undefined);
       },
       readMalformedRecords: (state: { errors: number }) => Array(state.errors).fill(0),
     };
+
     const path = NodePath.join(dir, "diagnostics.jsonl");
     const malformed = JSON.stringify({ usage: "malformed" });
     // Completed lines enter the projected parser only when they cross a stream chunk.
@@ -355,11 +365,13 @@ describe("readTranscriptRecords resume", () => {
     "resumes an initial Codex carried-total tail without rebilling it ($mode)",
     async (options) => {
       const path = NodePath.join(dir, "continuation.jsonl");
+
       const usage = (input: number, output: number) => ({
         input_tokens: input,
         output_tokens: output,
       });
-      const event = (last: unknown, cumulative: unknown) =>
+
+      const event = (last: ReturnType<typeof usage>, cumulative: ReturnType<typeof usage>) =>
         JSON.stringify({
           type: "event_msg",
           timestamp: "2026-08-01T10:00:05Z",
@@ -368,6 +380,7 @@ describe("readTranscriptRecords resume", () => {
             info: { last_token_usage: last, total_token_usage: cumulative },
           },
         });
+
       const firstLine = event(usage(100, 20), usage(500, 60));
       await NodeFSP.writeFile(
         path,
@@ -383,12 +396,14 @@ describe("readTranscriptRecords resume", () => {
       assert.deepStrictEqual(first.malformedRecords, []);
 
       await NodeFSP.appendFile(path, `\n${firstLine}\n${event(usage(10, 2), usage(510, 62))}\n`);
+
       const resumed = await readTranscriptRecords(
         path,
         TEST_FORMATS.codex,
         JSON.parse(JSON.stringify(first.position)),
         options,
       );
+
       const full = await readTranscriptRecords(path, TEST_FORMATS.codex, undefined, options);
       assert.isNotNull(resumed);
       assert.isNotNull(full);
@@ -414,6 +429,7 @@ describe("readTranscriptRecords resume", () => {
     "bills a Codex request whose turn was interrupted before its token_count ($mode)",
     async (options) => {
       const path = NodePath.join(dir, "rollout.jsonl");
+
       const usage = (input: number, output: number) => ({
         input_tokens: input,
         cached_input_tokens: 0,
@@ -422,17 +438,29 @@ describe("readTranscriptRecords resume", () => {
         reasoning_output_tokens: 0,
         total_tokens: input + output,
       });
+
       const context = (turn: number) => ({
         type: "turn_context",
         timestamp: `2026-11-02T10:00:0${turn * 4 - 4}.000Z`,
         payload: { turn_id: `turn-${turn}`, model: "gpt-6-sol" },
       });
-      const request = (turn: number, id: number, timestamp: string, last: unknown) => ({
+
+      const request = (
+        turn: number,
+        id: number,
+        timestamp: string,
+        last: ReturnType<typeof usage>,
+      ) => ({
         type: "token_usage_record",
         timestamp,
         payload: { turn_id: `turn-${turn}`, response_id: `resp_${id}`, usage: last },
       });
-      const tokenCount = (timestamp: string, last: unknown, total: unknown) => ({
+
+      const tokenCount = (
+        timestamp: string,
+        last: ReturnType<typeof usage>,
+        total: ReturnType<typeof usage>,
+      ) => ({
         type: "event_msg",
         timestamp,
         payload: {
@@ -440,6 +468,7 @@ describe("readTranscriptRecords resume", () => {
           info: { last_token_usage: last, total_token_usage: total },
         },
       });
+
       const lines = [
         {
           type: "session_meta",
@@ -460,6 +489,7 @@ describe("readTranscriptRecords resume", () => {
         request(2, 3, "2026-11-02T10:00:05.000Z", usage(200, 30)),
         tokenCount("2026-11-02T10:00:05.001Z", usage(200, 30), usage(450, 60)),
       ];
+
       // Lines longer than a read chunk take the projected path when streaming.
       const padding = "x".repeat(256 * 1024);
       await NodeFSP.writeFile(
@@ -469,9 +499,11 @@ describe("readTranscriptRecords resume", () => {
 
       const result = await readTranscriptRecords(path, TEST_FORMATS.codex, undefined, options);
       assert.isNotNull(result);
+
       const requests = [...result.records, ...result.tailRecords]
         .map((record) => totalTokens(record.totals))
         .toSorted((a, b) => a - b);
+
       assert.deepStrictEqual(
         {
           billedTokens: requests.reduce((sum, tokens) => sum + tokens, 0),
@@ -517,6 +549,7 @@ describe("readTranscriptRecords resume", () => {
 
   it("parses a line larger than one stream chunk", async () => {
     const path = NodePath.join(dir, "claude.jsonl");
+
     const bigLine = `${JSON.stringify({
       type: "assistant",
       timestamp: "2026-08-01T10:00:00Z",
@@ -529,6 +562,7 @@ describe("readTranscriptRecords resume", () => {
         usage: { input_tokens: 10, output_tokens: 42 },
       },
     })}\n`;
+
     await NodeFSP.writeFile(path, bigLine + claudeLine(2, 7));
 
     const parsed = await readTranscriptRecords(path, TEST_FORMATS.claude);
@@ -544,8 +578,10 @@ describe("readTranscriptRecords resume", () => {
     const crlf = (line: string) => line.replace("\n", "\r\n");
     const modelLine = crlf(codexModelLine("gpt-5.2-codex"));
     const head = crlf(codexMetaLine());
+
     const fillerBytes =
       256 * 1024 - Buffer.byteLength(head) - modelLine.indexOf("turn_context") - 4;
+
     const fillerEnvelope = crlf(`${JSON.stringify({ type: "response_item", output: "" })}\n`);
     const padding = "é".repeat((fillerBytes - Buffer.byteLength(fillerEnvelope)) / 2);
     const filler = crlf(`${JSON.stringify({ type: "response_item", output: padding })}\n`);
@@ -566,10 +602,12 @@ describe("transcriptLineGate", () => {
     one: transcriptLineGate(['"usage"']),
     several: transcriptLineGate(['"token_count"', '"session_meta"', '"a.b(c)"']),
   };
+
   const markers = { one: ['"usage"'], several: ['"token_count"', '"session_meta"', '"a.b(c)"'] };
 
   it("matches markers beside multi-byte and malformed UTF-8", () => {
     const invalid = Buffer.from([0xff, 0xc3]);
+
     for (const kind of ["one", "several"] as const) {
       for (const marker of markers[kind]) {
         assert.isTrue(gates[kind](Buffer.from(`{"text":"日本語 é",${marker}:1}`)));
@@ -601,17 +639,20 @@ describe("readPhysicalSourceId", () => {
         extraMounts(escaped),
       ].join("\n"),
     );
+
     return { mountPoint, mountInfoPath };
   }
 
   it("names a drvfs directory as the Windows server names it, whatever its typed case", async () => {
     const { mountPoint, mountInfoPath } = await drvfsFixture();
+
     const wslId = await readPhysicalSourceId(
       `${mountPoint}/users/user/.claude/projects`,
       scope,
       "linux",
       mountInfoPath,
     );
+
     assert.strictEqual(wslId, physicalSourceIdOf(scope, windowsPath));
   });
 
@@ -619,6 +660,7 @@ describe("readPhysicalSourceId", () => {
     const { mountPoint, mountInfoPath } = await drvfsFixture(
       (escaped) => `90 81 8:48 / ${escaped}/Users rw,relatime - ext4 /dev/sdd rw`,
     );
+
     const projects = `${mountPoint}/Users/User/.claude/projects`;
     assert.isUndefined(await readPhysicalSourceId(projects, scope, "linux", mountInfoPath));
     assert.isUndefined(await readPhysicalSourceId(dir, scope, "linux", mountInfoPath));

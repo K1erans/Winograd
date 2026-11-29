@@ -18,6 +18,7 @@ export function fromProviders(
   providers: ReadonlyArray<PullRequestProviderApi>,
 ): PullRequestProviderRegistry["Service"] {
   const byKind = new Map(providers.map((provider) => [provider.kind, provider]));
+
   return {
     get: (kind) => byKind.get(kind) ?? null,
     kinds: providers.map((provider) => provider.kind),
@@ -27,6 +28,7 @@ export function fromProviders(
 /** @public */
 export const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
+
   return fromProviders(drivers.flatMap(({ instance }) => instance.pullRequests ?? []));
 });
 

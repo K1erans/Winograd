@@ -11,10 +11,12 @@ export async function waitForThreadShell(ref: ScopedThreadRef): Promise<boolean>
   const atom = environmentThreadShells.threadShellAtom(ref);
   const read = () => appAtomRegistry.get(atom) !== null;
   const deadline = Date.now() + TIMEOUT_MS;
+
   while (!read() && Date.now() < deadline) {
     await new Promise<void>((resolve) => {
       setTimeout(resolve, Math.min(POLL_INTERVAL_MS, deadline - Date.now()));
     });
   }
+
   return read();
 }

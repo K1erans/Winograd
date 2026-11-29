@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -9,11 +10,18 @@ import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllo
 import * as HeldHooks from "./HeldHooks.ts";
 import * as HookInbox from "./HookInbox.ts";
 
-const settings = {
+const settings: RelayConfiguration.RelayConfiguration["Service"] = {
+  relayIssuer: "https://relay.example.test",
+  apns: null,
+  clerkSecretKey: Redacted.make("clerk-secret-key"),
+  clerkPublishableKey: "pk_test_test",
+  clerkJwtAudience: "t3-code-relay",
+  apnsDeliveryJobSigningSecret: Redacted.make("apns-delivery-secret"),
+  cloudMintPrivateKey: Redacted.make("unused"),
+  cloudMintPublicKey: "unused-public-key",
   managedEndpointBaseDomain: "example.test",
   managedEndpointNamespace: "dev",
-  cloudMintPrivateKey: Redacted.make("unused"),
-} as RelayConfiguration.RelayConfiguration["Service"];
+};
 
 const environmentId = "env-hook";
 const ownKey = "0123456789abcdef";
@@ -39,7 +47,7 @@ const allocationFor = (
 
 const linkFor = (userId: string, key: string, environmentPublicKey: string) => ({
   userId,
-  environmentId: environmentId as never,
+  environmentId: EnvironmentId.make(environmentId),
   label: "Hook env",
   endpoint: {
     httpBaseUrl: `https://${key}.example.test/`,
@@ -62,10 +70,12 @@ const withService = <A, E>(
   const cleared: Array<string> = [];
   const woken: Array<string> = [];
   const links = [linkFor("user_1", ownKey, "own-key"), linkFor("user_2", otherKey, "other-key")];
+
   const allocations = [
     allocationFor("user_1", ownKey, options.ownReady ?? true),
     allocationFor("user_2", otherKey, true),
   ];
+
   const layerDependencies = Layer.mergeAll(
     Layer.succeed(RelayConfiguration.RelayConfiguration, settings),
     Layer.mock(EnvironmentLinks.EnvironmentLinks, {
@@ -97,12 +107,15 @@ const withService = <A, E>(
       wake: ({ endpointKey }) =>
         Effect.sync(() => {
           woken.push(endpointKey);
+
           return (options.pendingKeys ?? []).includes(endpointKey);
         }),
     }),
   );
+
   return Effect.gen(function* () {
     const heldHooks = yield* HeldHooks.HeldHooks;
+
     return yield* body({ heldHooks, cleared, woken });
   }).pipe(Effect.provide(HeldHooks.layer.pipe(Layer.provide(layerDependencies))));
 };

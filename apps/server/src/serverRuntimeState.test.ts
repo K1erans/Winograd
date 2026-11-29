@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Runtime from "effect/Runtime";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
@@ -40,17 +41,21 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-boot-service-" });
   const t3Home = path.join(root, ".t3");
   const serviceHome = input.unitServesOtherHome ? path.join(root, "other") : t3Home;
+
   for (const home of [t3Home, serviceHome]) {
     yield* fs.makeDirectory(path.join(home, "userdata"), { recursive: true });
   }
+
   yield* fs.makeDirectory(path.join(serviceHome, "runtime"));
   const activeVersion = input.activeVersion ?? "0.0.42";
+
   if (!input.missingServiceState) {
     yield* fs.writeFileString(
       path.join(serviceHome, "runtime", "service-state.json"),
       JSON.stringify({ protocol: input.npmRuntime ? 2 : 3, activeVersion }),
     );
   }
+
   if (input.npmRuntime) {
     const versionDir = path.join(serviceHome, "runtime", "versions", activeVersion);
     const entryPath = path.join(versionDir, "node_modules", "t3", "dist", "bin.mjs");
@@ -64,6 +69,7 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
       `${activeVersion}\n`,
     );
   }
+
   const plan = {
     program: input.npmRuntime
       ? ["/usr/bin/node", path.join(serviceHome, "runtime", "service-launcher.mjs")]
@@ -72,6 +78,7 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
     logPath: "",
     unitPath: "",
   };
+
   const [unitPath, unit] =
     input.platform === "darwin"
       ? [
@@ -82,16 +89,19 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
           path.join(root, ".config", "systemd", "user", "t3code.service"),
           renderBootServiceUnit(plan),
         ];
+
   yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
   yield* fs.writeFileString(unitPath, unit);
 
   const probes: string[] = [];
+
   const runner = ProcessRunner.ProcessRunner.of({
     run: (run) =>
       Effect.gen(function* () {
         const probe = `${path.basename(run.command)} ${run.args.find((arg) => !arg.startsWith("--"))}`;
         probes.push(probe);
         const output = input.outputs[probe];
+
         return yield* output === undefined
           ? Effect.fail(
               new ProcessRunner.ProcessSpawnError({
@@ -112,6 +122,7 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
             });
       }),
   });
+
   const result = yield* Effect.scoped(
     ServerOwnership.acquireServerOwnership(path.join(t3Home, "userdata", "server-runtime.json")),
   ).pipe(
@@ -128,10 +139,12 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
     }),
     Effect.result,
   );
+
   assert.includeMembers(
     ["launchctl print", "launchctl print-disabled", "systemctl is-active", "systemctl is-enabled"],
     probes,
   );
+
   return { result, t3Home };
 });
 
@@ -147,6 +160,7 @@ describe("server ownership", () => {
     ),
     Layer.succeed(HostProcess.Environment, {}),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
   const makeState = ServerRuntimeState.makePersistedServerRuntimeState({
     config: { host: undefined, devUrl: undefined },
     port: 3773,
@@ -158,6 +172,7 @@ describe("server ownership", () => {
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-race-" });
       const statePath = path.join(root, "server-runtime.json");
+
       const attempts = yield* Effect.all(
         [
           ServerOwnership.acquireServerOwnership(statePath).pipe(Effect.result),
@@ -165,8 +180,9 @@ describe("server ownership", () => {
         ],
         { concurrency: "unbounded" },
       );
-      assert.equal(attempts.filter((result) => result._tag === "Success").length, 1);
-      const refused = attempts.find((result) => result._tag === "Failure");
+
+      assert.equal(attempts.filter(Result.isSuccess).length, 1);
+      const refused = attempts.find(Result.isFailure);
       assert.equal(refused?.failure._tag, "ServerAlreadyRunningError");
     }).pipe(Effect.provide(layerOwnership)),
   );
@@ -183,9 +199,11 @@ describe("server ownership", () => {
           const owner = yield* ServerOwnership.acquireServerOwnership(statePath);
           yield* owner.publish(state);
           const before = yield* fs.readFileString(statePath);
+
           const refused = yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
             Effect.flip,
           );
+
           assert.equal(refused._tag, "ServerAlreadyRunningError");
           assert.include(refused.message, "do not delete it while a server is running");
           assert.equal(yield* fs.readFileString(statePath), before);
@@ -208,9 +226,11 @@ describe("server ownership", () => {
     ] as const)("monitors ownership after %s", (operation) => {
       const messages: unknown[] = [];
       const warnings: unknown[] = [];
+
       const logger = Logger.make(({ message, logLevel }) =>
         (logLevel === "Warn" ? warnings : messages).push(message),
       );
+
       return Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -218,6 +238,7 @@ describe("server ownership", () => {
         const statePath = path.join(root, "server-runtime.json");
         const lockPath = path.join(root, "server-owner.sqlite");
         const replacement = path.join(root, "replacement.sqlite");
+
         if (operation === "during acquisition" || operation === "first acquisition") {
           if (operation === "during acquisition") yield* fs.writeFileString(lockPath, "");
           yield* fs.writeFileString(replacement, "");
@@ -235,13 +256,16 @@ describe("server ownership", () => {
             (spy) => Effect.sync(() => spy.mockRestore()),
           );
         }
+
         yield* ServerOwnership.acquireServerOwnership(statePath);
+
         if (operation === "unlink") {
           yield* fs.remove(lockPath);
         } else if (operation === "replace") {
           yield* fs.writeFileString(replacement, "");
           yield* fs.rename(replacement, lockPath);
         }
+
         if (operation === "stat error") {
           yield* fs.chmod(root, 0);
           yield* TestClock.adjust("15 seconds").pipe(
@@ -254,7 +278,9 @@ describe("server ownership", () => {
           assert.deepEqual(messages, []);
           yield* fs.remove(lockPath);
         }
+
         yield* TestClock.adjust("5 seconds");
+
         const expected =
           operation === "unchanged"
             ? []
@@ -263,11 +289,14 @@ describe("server ownership", () => {
                   `Server ownership lock at ${lockPath} was deleted or replaced. Another server may now share this T3 home. Stop any other server using this home, then restart this server. Do not delete server-owner.sqlite while a server is running.`,
                 ],
               ];
+
         assert.deepEqual(messages, expected);
+
         if (operation !== "unchanged") {
           yield* fs.remove(`${lockPath}-journal`, { force: true });
           yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath));
         }
+
         yield* TestClock.adjust("15 seconds");
         assert.deepEqual(messages, expected);
         assert.lengthOf(warnings, operation === "stat error" ? 1 : 0);
@@ -291,9 +320,11 @@ describe("server ownership", () => {
         // Any record time after this process started proves the PID was not reused.
         state: { ...state, startedAt: "2100-01-01T00:00:00.000Z" },
       });
+
       const refused = yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath)).pipe(
         Effect.flip,
       );
+
       assert.equal(refused._tag, "ServerAlreadyRunningError");
       yield* ServerRuntimeState.persistServerRuntimeState({
         path: statePath,
@@ -366,7 +397,8 @@ describe("server ownership", () => {
         ] as const) {
           const { result, t3Home } = yield* startBesideBootService(fixture);
           assert.equal(result._tag, "Failure");
-          if (result._tag !== "Failure") return;
+
+          if (!Result.isFailure(result)) return;
           assert.equal(result.failure._tag, "OlderBootServiceError");
           assert.equal(Runtime.getErrorExitCode(result.failure), 78);
           assert.include(result.failure.message, t3Home);
@@ -389,8 +421,10 @@ describe("server ownership", () => {
               "systemctl is-active": { code: 0, stdout: "active\n" },
             },
           });
+
           assert.equal(result._tag, "Failure");
-          if (result._tag !== "Failure") return;
+
+          if (!Result.isFailure(result)) return;
           assert.equal(result.failure._tag, "OlderBootServiceError");
           assert.equal(Runtime.getErrorExitCode(result.failure), 78);
         }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
@@ -406,7 +440,8 @@ describe("server ownership", () => {
             "launchctl print": { code: 0 },
           },
         });
-        assert.equal(result._tag === "Failure" && result.failure._tag, "OlderBootServiceError");
+
+        assert.equal(Result.isFailure(result) && result.failure._tag, "OlderBootServiceError");
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     );
 
@@ -438,6 +473,7 @@ describe("server ownership", () => {
         const outputs = {
           "launchctl print": { code: 0 },
         };
+
         for (const fixture of [
           { platform: "darwin", outputs, unitServesOtherHome: true },
           {

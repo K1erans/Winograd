@@ -8,6 +8,7 @@ import { runPromise, test, WEB } from "./t3.ts";
 
 const PREFIX = "Codex CLI command failed: ";
 const KEPT = `${PREFIX}${"The title model refused this request. ".repeat(10)}`.slice(0, 298);
+
 // The emoji's two UTF-16 units straddle unit 299, where the server cuts the failure message.
 const FAKE_CODEX = `#!/bin/sh
 printf '%s\\n' '${KEPT.slice(PREFIX.length)}😀 and the rest of the error' >&2
@@ -22,6 +23,7 @@ test(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         return {
           fakeCodex: path.join(T3_HOME, "bin/fake-codex"),
           settingsPath: path.join(T3_HOME, "userdata/settings.json"),
@@ -29,6 +31,7 @@ test(
         };
       }),
     );
+
     const settings = JSON.parse(originalSettings);
     settings.providerInstances.codex = {
       driver: "codex",
@@ -36,6 +39,7 @@ test(
       config: { binaryPath: fakeCodex },
     };
     const nextSettings = JSON.stringify(settings);
+
     try {
       await runPromise(
         Effect.gen(function* () {

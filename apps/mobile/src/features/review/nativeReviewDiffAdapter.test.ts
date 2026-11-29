@@ -88,6 +88,7 @@ describe("buildNativeReviewSnippetRows", () => {
       ["delete", "-- /dev/null avoids disk writes"],
       ["delete", "-- 1\t2026-01-01\tAlice"],
     ]);
+
     for (const header of [
       "--- old.sql\n+++ new.sql\n-old\n+new",
       "--- /dev/null\n+++ b/foo.ts\n+new",
@@ -113,6 +114,7 @@ describe("buildNativeReviewDiffData languages", () => {
     ["tsx", "tsx"],
   ])("assigns %s files their syntax language when deleted", (extension, language) => {
     const path = `scripts/dev-runner.${extension}`;
+
     const data = buildNativeReviewDiffData(
       buildReviewParsedDiff(
         [
@@ -141,6 +143,7 @@ describe("getCachedNativeReviewDiffData", () => {
   it("keeps compact identities aligned through page append, filtering, comments, and source lookup", async () => {
     const scope = JSON.stringify({ remote: 'long-target\\"'.repeat(100) });
     const cache = new WeakMap<PullRequestDiffResult, ReviewParsedDiff>();
+
     const firstPage = {
       cursor: null,
       result: {
@@ -149,11 +152,14 @@ describe("getCachedNativeReviewDiffData", () => {
         nextCursor: "next",
       },
     };
+
     const terminology = sourceControlClients.get("github").changeRequest;
     const first = combinePullRequestDiffPages([firstPage], cache, scope, terminology);
+
     if (first.kind !== "files") throw new Error("Expected parsed first page");
     const before = getCachedNativeReviewDiffData({ parsedDiff: first });
     const selectedRowId = before.rows.find((row) => row.kind === "line")!.id;
+
     const combined = combinePullRequestDiffPages(
       [
         firstPage,
@@ -166,12 +172,15 @@ describe("getCachedNativeReviewDiffData", () => {
       scope,
       terminology,
     );
+
     if (combined.kind !== "files") throw new Error("Expected parsed appended pages");
     expect(combined.files[0]).toBe(first.files[0]);
+
     const filtered = {
       ...combined,
       files: combined.files.filter((file) => !file.path.includes(".test.")),
     };
+
     const input = { parsedDiff: filtered, comments: [makeComment("Feedback")] };
     const data = getCachedNativeReviewDiffData(input);
     expect(getCachedNativeReviewDiffData(input)).toBe(data);
@@ -181,10 +190,12 @@ describe("getCachedNativeReviewDiffData", () => {
     );
     // IDs used by native initialFileId/collapse and parsed source lookup share one namespace.
     expect(data.files.map((file) => file.id)).toEqual(filtered.files.map((file) => file.id));
+
     for (const file of filtered.files) {
       const header = data.rows.find((row) => row.kind === "file" && row.fileId === file.id)!;
       expect(header.filePath).toBe(file.path);
       const lines = file.rows.filter((row) => row.kind === "line");
+
       for (const [lineIndex, line] of lines.entries()) {
         const nativeId = data.rowIdByCommentLineId.get(line.id)!;
         const row = data.rows.find((row) => row.id === nativeId)!;
@@ -201,6 +212,7 @@ describe("getCachedNativeReviewDiffData", () => {
         ).toEqual([line.change === "delete" ? "before" : "after"]);
       }
     }
+
     const commentIndex = data.rows.findIndex((row) => row.id === "comment-1");
     expect(data.rows[commentIndex - 1]!.id).toBe(selectedRowId);
     expect(data.rows[commentIndex]!.fileId).toBe(first.files[0]!.id);
@@ -213,14 +225,17 @@ describe("getCachedNativeReviewDiffData", () => {
         number: 23,
       },
     };
+
     const contents = { oldContents: "old source", newContents: "new source" };
     const fetch = vi.fn(async () => AsyncResult.success(contents));
+
     const highlightFiles = createPullRequestDiffHighlightFiles(
       { target },
       filtered,
       data.files,
       fetch,
     );
+
     expect(await highlightFiles[1]!.loadContents!()).toBe(contents);
     expect(fetch).toHaveBeenCalledExactlyOnceWith({
       ...target,
@@ -255,7 +270,9 @@ describe("getCachedNativeReviewDiffData", () => {
       ].join("\n"),
       "credential-pinning",
     );
+
     expect(parsed.kind).toBe("files");
+
     if (parsed.kind !== "files") return;
     expect(
       parsed.files[0]?.rows.find((row) => row.kind === "line" && row.newLineNumber === 1242),
@@ -290,6 +307,7 @@ describe("getCachedNativeReviewDiffData", () => {
         "native-eof",
       ),
     );
+
     expect(data.rows.filter((row) => row.kind === "notice").map((row) => row.text)).toEqual(
       notice ? [notice] : [],
     );
@@ -299,6 +317,7 @@ describe("getCachedNativeReviewDiffData", () => {
 
   it("keeps cached IDs and targets local to each parsed section and file layout", () => {
     const original = filesPatch(["example.ts", "second.ts"]);
+
     const variants = [
       buildReviewParsedDiff(original, "first-section"),
       buildReviewParsedDiff(original, "second-section"),
@@ -313,6 +332,7 @@ describe("getCachedNativeReviewDiffData", () => {
         "first-section",
       ),
     ];
+
     for (const diff of [...variants, variants[0]!]) {
       const input = { parsedDiff: diff, comments: [makeComment("Coordinates")] };
       expect(getCachedNativeReviewDiffData(input)).toEqual(buildNativeReviewDiffData(input));
@@ -338,10 +358,13 @@ describe("buildNativeReviewDiffData row bound", () => {
         "native-review-row-bound",
       ),
     );
+
     const hugeHeader = data.rows.find((row) => row.kind === "file" && row.filePath === "huge.ts");
+
     const ordinaryHeader = data.rows.find(
       (row) => row.kind === "file" && row.filePath === "ordinary.ts",
     );
+
     expect(hugeHeader).toMatchObject({ additions: 200_000, deletions: 0 });
     expect(ordinaryHeader).toMatchObject({ additions: 1_000, deletions: 0 });
     expect(data).toMatchObject({ additions: 201_000, deletions: 0 });
@@ -368,6 +391,7 @@ describe("buildNativeReviewDiffData row bound", () => {
 describe("buildNativeReviewDiffData word comparison bound", () => {
   function modifiedFilePatch(pairCount: number, contextCount = 0) {
     const lineCount = pairCount + contextCount;
+
     return [
       "diff --git a/example.ts b/example.ts",
       "--- a/example.ts",
@@ -395,11 +419,13 @@ describe("buildNativeReviewDiffData word comparison bound", () => {
     const lines = data.rows.filter((row) => row.kind === "line");
     expect(lines).toHaveLength(40_000);
     expect(data.rows.some((row) => row.kind === "notice")).toBe(false);
+
     for (const offset of [0, 20_000]) {
       expect(lines[offset]?.wordDiffRanges?.length).toBeGreaterThan(0);
       expect(lines[offset + 999]?.wordDiffRanges?.length).toBeGreaterThan(0);
       expect(lines[offset + 1_000]?.wordDiffRanges).toBeUndefined();
     }
+
     expect(lines.at(-1)).toMatchObject({
       content: 'const value19999 = renderPanel({ label: "after", enabled: true });',
       newLineNumber: 20_000,
@@ -413,12 +439,14 @@ describe("buildNativeReviewDiffData word comparison bound", () => {
       modifiedFilePatch(2, contextCount),
       "native-word-context",
     );
+
     const comparisons = vi.mocked(diffWordsWithSpace).mockClear();
     const data = buildNativeReviewDiffData(parsedDiff);
 
     expect(comparisons).toHaveBeenCalledTimes(2);
     const changes = data.rows.filter((row) => row.kind === "line" && row.change !== "context");
     expect(changes).toHaveLength(4);
+
     for (const row of changes) {
       expect(
         row.wordDiffRanges?.map((range) => row.content!.slice(range.start, range.end)),

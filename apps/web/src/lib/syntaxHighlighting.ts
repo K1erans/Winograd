@@ -11,7 +11,9 @@ import { DIFF_THEME_NAMES } from "./diffRendering";
 
 // Highlights has no lexer for these dialects, so they use their base language's.
 setCustomExtension("luau", "lua");
+
 setCustomExtension("xsl", "xml");
+
 setCustomExtension("xslt", "xml");
 
 /**
@@ -25,8 +27,11 @@ const highlighterPromiseCache = new Map<string, Promise<DiffsHighlighter>>();
 
 export function getSyntaxHighlighterPromise(language: string): Promise<DiffsHighlighter> {
   const cached = highlighterPromiseCache.get(language);
+
   if (cached) return cached;
 
+  // SAFETY: an unsupported language makes the highlighter reject, and the catch below
+  // falls back to plain text.
   const promise = getSharedHighlighter({
     // Both palettes, so switching appearance never needs a new highlighter.
     themes: Object.values(DIFF_THEME_NAMES),
@@ -37,8 +42,11 @@ export function getSyntaxHighlighterPromise(language: string): Promise<DiffsHigh
       highlighterPromiseCache.delete(language);
       throw error;
     }
+
     return getSyntaxHighlighterPromise("text");
   });
+
   highlighterPromiseCache.set(language, promise);
+
   return promise;
 }

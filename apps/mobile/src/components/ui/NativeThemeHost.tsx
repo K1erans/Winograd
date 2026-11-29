@@ -6,5 +6,6 @@ export function NativeThemeHost(
   props: Omit<ComponentProps<typeof Host>, "colorScheme" | "seedColor">,
 ) {
   const { colors, colorScheme } = useControlTheme();
+
   return <Host {...props} colorScheme={colorScheme} seedColor={colors["--color-primary"]} />;
 }

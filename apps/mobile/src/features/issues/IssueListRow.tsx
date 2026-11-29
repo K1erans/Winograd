@@ -24,17 +24,21 @@ export const IssueListRow = memo(function IssueListRow(props: {
 }) {
   const gt = useGT();
   const { item } = props;
+
   const foreground = props.selected
     ? selectedThreadRowColors.foregroundClassName
     : props.sidebar
       ? "text-drawer-foreground"
       : "text-foreground";
+
   const muted = props.selected
     ? selectedThreadRowColors.mutedForegroundClassName
     : props.sidebar
       ? "text-drawer-foreground-muted"
       : "text-foreground-muted";
+
   const status = issueStatus(item.state);
+
   return (
     <View style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
       <Pressable

@@ -17,7 +17,9 @@ describe("thread relationships", () => {
   ])("keeps parent %s independent of child %s", (parentStatus, childStatus) => {
     const parent = ThreadId.make("parent");
     const child = ThreadId.make("child");
+
     const graph = deriveThreadRelationshipGraph({
+      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       threads: [
         {
           id: parent,
@@ -33,6 +35,7 @@ describe("thread relationships", () => {
       ] as never,
       projection: null,
     });
+
     expect(threadRelationshipRowStatus(graph, immediateThreadRelationships(graph, child)[0]!)).toBe(
       parentStatus,
     );
@@ -44,7 +47,9 @@ describe("thread relationships", () => {
   it("does not label a missing parent with its child's running status", () => {
     const parent = ThreadId.make("missing-parent");
     const child = ThreadId.make("child");
+
     const graph = deriveThreadRelationshipGraph({
+      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       threads: [
         {
           id: child,
@@ -54,6 +59,7 @@ describe("thread relationships", () => {
       ] as never,
       projection: null,
     });
+
     expect(
       threadRelationshipRowStatus(graph, immediateThreadRelationships(graph, child)[0]!),
     ).toBeNull();
@@ -64,6 +70,8 @@ describe("thread relationships", () => {
     (relationshipToParent) => {
       const parent = ThreadId.make("parent");
       const child = ThreadId.make("omitted-child");
+
+      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       const projection = {
         thread: {
           id: child,
@@ -76,6 +84,7 @@ describe("thread relationships", () => {
         subagents: [],
         contextTransfers: [],
       } as never;
+
       const graph = deriveThreadRelationshipGraph({ threads: [], projection });
       expect(immediateThreadRelationships(graph, child)).toEqual([
         expect.objectContaining({
@@ -96,7 +105,9 @@ describe("thread relationships", () => {
   it("keeps an older activity run visible over a newer cancelled run", () => {
     const parent = ThreadId.make("thread-parent");
     const child = ThreadId.make("thread-child");
+
     const graph = deriveThreadRelationshipGraph({
+      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       threads: [
         {
           id: child,
@@ -123,7 +134,9 @@ describe("thread relationships", () => {
     const root = ThreadId.make("thread-root");
     const child = ThreadId.make("thread-child");
     const missing = ThreadId.make("thread-missing");
+
     const graph = deriveThreadRelationshipGraph({
+      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       threads: [
         {
           id: root,
@@ -153,7 +166,9 @@ describe("thread relationships", () => {
     const parent = ThreadId.make("thread-parent");
     const child = ThreadId.make("thread-child");
     const transferTarget = ThreadId.make("thread-transfer");
+
     const graph = deriveThreadRelationshipGraph({
+      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       threads: [
         {
           id: parent,
@@ -176,6 +191,7 @@ describe("thread relationships", () => {
           },
         },
       ] as never,
+      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       projection: {
         thread: { id: parent },
         subagents: [{ childThreadId: child, status: "completed" }],
@@ -211,6 +227,7 @@ describe("thread relationships", () => {
     const parent = ThreadId.make("thread-parent");
     const staleParent = ThreadId.make("thread-stale-parent");
     const child = ThreadId.make("thread-child");
+
     const liveChild = {
       id: child,
       title: "Live child",
@@ -223,6 +240,7 @@ describe("thread relationships", () => {
         relationshipToParent: "fork",
       },
     } as const;
+
     const staleArchivedChild = {
       ...liveChild,
       title: "Stale archived child",
@@ -237,6 +255,7 @@ describe("thread relationships", () => {
     } as const;
 
     const graph = deriveThreadRelationshipGraph({
+      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       threads: [liveChild, staleArchivedChild] as never,
       projection: null,
     });
@@ -261,6 +280,7 @@ describe("thread relationships", () => {
     const fork = ThreadId.make("thread-fork");
 
     expect(
+      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       resolveMergeBackTargetThreadId({
         thread: {
           id: fork,
@@ -274,6 +294,7 @@ describe("thread relationships", () => {
       } as never),
     ).toBe(source);
     expect(
+      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       resolveMergeBackTargetThreadId({
         thread: {
           id: fork,
@@ -287,6 +308,7 @@ describe("thread relationships", () => {
       } as never),
     ).toBe(fallbackParent);
     expect(
+      // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
       resolveMergeBackTargetThreadId({
         thread: {
           id: fork,
@@ -336,9 +358,12 @@ function orderedLineageIds(input: {
   readonly projection?: unknown;
 }): ReadonlyArray<ThreadId> {
   const graph = deriveThreadRelationshipGraph({
+    // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
     threads: input.threads as never,
+    // SAFETY: partial thread fixtures with only the relationship fields the resolver reads.
     projection: (input.projection ?? null) as never,
   });
+
   return orderWebThreadLineageRows({
     graph,
     rows: immediateThreadRelationships(graph, current),
@@ -352,6 +377,7 @@ describe("web thread lineage ordering", () => {
     const first = ThreadId.make("thread-fork-a");
     const second = ThreadId.make("thread-fork-b");
     const third = ThreadId.make("thread-fork-c");
+
     const before = orderedLineageIds({
       threads: [
         forkShell({ id: current, parentThreadId: null, createdAt: "2026-06-01T00:00:00.000Z" }),

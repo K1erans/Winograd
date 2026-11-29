@@ -5,6 +5,15 @@ import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import { test, WEB } from "./t3.ts";
 
+declare global {
+  interface Window {
+    citationRequested: Promise<void>;
+    releaseCitation: () => void;
+    citationReplied: Promise<void>;
+    citationInput: ProjectSearchEntriesInput;
+  }
+}
+
 const CITED = "cited-note.txt";
 const PICKED = "picker-note.txt";
 
@@ -16,6 +25,7 @@ test(
       [`notes/${CITED}`]: "Text from the earlier citation",
       [PICKED]: "Text from the newer choice",
     });
+
     const thread = await t3.thread({
       project,
       title: "File preview order",
@@ -35,15 +45,13 @@ test(
       // Delay only the citation's real search, so the file picker can search in the meantime.
       const send = WebSocket.prototype.send;
       WebSocket.prototype.send = function (data) {
-        const request =
-          typeof data === "string"
-            ? (JSON.parse(data) as {
-                _tag?: string;
-                id?: string;
-                tag?: string;
-                payload?: { query?: string };
-              })
-            : null;
+        const request: {
+          _tag?: string;
+          id?: string;
+          tag?: string;
+          payload?: { query?: string };
+        } | null = typeof data === "string" ? JSON.parse(data) : null;
+
         if (
           request?._tag !== "Request" ||
           request.tag !== "projects.searchEntries" ||
@@ -55,6 +63,7 @@ test(
         const onReply = (event: MessageEvent) => {
           if (typeof event.data !== "string") return;
           const messages = [JSON.parse(event.data)].flat();
+
           if (
             !messages.some((message) => message._tag === "Exit" && message.requestId === request.id)
           )
@@ -62,6 +71,7 @@ test(
           this.removeEventListener("message", onReply);
           markReplied();
         };
+
         this.addEventListener("message", onReply);
         Object.assign(window, { citationInput: request.payload });
         markRequested();
@@ -74,7 +84,8 @@ test(
     await screen.getByRole("button", /^Agent See/).tap();
     await screen.getByRole("link", /^cited-note\.txt/).tap();
     await browser.evaluate(async () => {
-      await (window as unknown as { citationRequested: Promise<void> }).citationRequested;
+      await window.citationRequested;
+
       return null;
     });
 
@@ -84,17 +95,16 @@ test(
     await activeTab.getByText(PICKED, { exact: true }).waitFor();
 
     await browser.evaluate(async () => {
-      const test = window as unknown as {
-        releaseCitation: () => void;
-        citationReplied: Promise<void>;
-        citationInput: ProjectSearchEntriesInput;
-      };
       const registryModule = "/src/rpc/atomRegistry.ts";
       const projectsModule = "/src/state/projects.ts";
+
       const reactModule = performance
         .getEntriesByType("resource")
         .find(({ name }) => /\/\.vite\/deps\/react\.js(?:\?|$)/.test(name))?.name;
+
       if (!reactModule) throw new Error("The app's React module has not loaded");
+
+      // SAFETY: These are the app's own Vite modules, whose exports have these shapes.
       const [{ appAtomRegistry }, { projectEnvironment }, { default: react }] = await Promise.all([
         import(registryModule) as Promise<{
           appAtomRegistry: Pick<AtomRegistry.AtomRegistry, "subscribe">;
@@ -111,17 +121,22 @@ test(
           default: { act: (run: () => Promise<void>) => PromiseLike<void> };
         }>,
       ]);
+
       const atom = projectEnvironment.searchEntries({
+        // SAFETY: The open thread route starts with its environment id.
         environmentId: location.pathname.split("/")[1] as EnvironmentId,
-        input: test.citationInput,
+        input: window.citationInput,
       });
+
       // Wait for the query used by the citation and flush React before reading the selected tab.
       const settled = Promise.resolve(
         react.act(async () => {
           const { promise, resolve } = Promise.withResolvers<void>();
+
           const unsubscribe = appAtomRegistry.subscribe(atom, (result) => {
             if (result._tag !== "Initial" && !result.waiting) resolve();
           });
+
           try {
             await promise;
           } finally {
@@ -129,16 +144,20 @@ test(
           }
         }),
       );
-      test.releaseCitation();
-      await test.citationReplied;
+
+      window.releaseCitation();
+      await window.citationReplied;
       await settled;
+
       return null;
     });
     await app.screenshot("active-file-after-citation-search");
+
     const activeFile = await browser.evaluate(
       () =>
         document.querySelector('[data-active-tab="true"] button:last-of-type')?.textContent ?? null,
     );
+
     expect(activeFile).toBe(PICKED);
   },
 );

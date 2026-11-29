@@ -32,10 +32,12 @@ describe("nextOpenTerminalId", () => {
       listedTerminalIds: [],
       uniqueSuffix: "783c91cc-a413-47c7-8312-c2a5a1f05e40",
     });
+
     const nextVisit = nextOpenTerminalId({
       listedTerminalIds: [],
       uniqueSuffix: "102315fc-ceef-45c4-b978-c4d4947d3c26",
     });
+
     expect(first).not.toBe(DEFAULT_TERMINAL_ID);
     expect(nextVisit).not.toBe(first);
   });
@@ -86,6 +88,7 @@ describe("resolveProjectScriptTerminalId", () => {
       hasRunningTerminal: false,
       uniqueSuffix: "783c91cc-a413-47c7-8312-c2a5a1f05e40",
     });
+
     expect(terminalId).not.toBe(DEFAULT_TERMINAL_ID);
   });
 });

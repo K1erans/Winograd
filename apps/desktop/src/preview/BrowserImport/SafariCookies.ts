@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import { cookieScope, type ImportedCookie } from "./CookieDatabase.ts";
@@ -15,6 +16,7 @@ const FLAG_SECURE = 0x1;
 const FLAG_HTTP_ONLY = 0x4;
 
 export const SafariCookieReadFailure = Schema.Literals(["needsFullDiskAccess", "readFailed"]);
+
 export type SafariCookieReadFailure = typeof SafariCookieReadFailure.Type;
 
 export class SafariCookieReadError extends Schema.TaggedError<SafariCookieReadError>()(
@@ -36,6 +38,7 @@ const isSafariCookieReadError = Schema.is(SafariCookieReadError);
 
 function readCString(buffer: Buffer, start: number): string {
   const end = buffer.indexOf(0, start);
+
   return buffer.toString("utf8", start, end === -1 ? buffer.length : end);
 }
 
@@ -45,11 +48,14 @@ export function parseBinaryCookies(buffer: Buffer): ReadonlyArray<ImportedCookie
   }
 
   const pageCount = buffer.readUInt32BE(4);
+
   // Buffer.subarray silently clamps invalid bounds, so reject truncated pages and overlapping records.
   if (8 + pageCount * 4 > buffer.length) {
     throw new SafariCookieReadError({ reason: "readFailed" });
   }
+
   const pageSizes: number[] = [];
+
   for (let index = 0; index < pageCount; index += 1) {
     pageSizes.push(buffer.readUInt32BE(8 + index * 4));
   }
@@ -61,24 +67,31 @@ export function parseBinaryCookies(buffer: Buffer): ReadonlyArray<ImportedCookie
     if (pageSize < COOKIE_PAGE_HEADER_SIZE || pageStart + pageSize > buffer.length) {
       throw new SafariCookieReadError({ reason: "readFailed" });
     }
+
     const page = buffer.subarray(pageStart, pageStart + pageSize);
     pageStart += pageSize;
 
     // Page bodies switch to little-endian after the big-endian header.
     const cookieCount = page.readUInt32LE(4);
     const offsetTableEnd = COOKIE_PAGE_HEADER_SIZE + cookieCount * 4;
+
     if (offsetTableEnd > page.length) {
       throw new SafariCookieReadError({ reason: "readFailed" });
     }
+
     // Reject offsets into the header, table, or earlier records to avoid fabricated cookies.
     const accepted: Array<readonly [start: number, end: number]> = [];
+
     for (let index = 0; index < cookieCount; index += 1) {
       const cookieStart = page.readUInt32LE(8 + index * 4);
+
       if (cookieStart < offsetTableEnd || cookieStart + COOKIE_RECORD_HEADER_SIZE > page.length) {
         throw new SafariCookieReadError({ reason: "readFailed" });
       }
+
       const recordSize = page.readUInt32LE(cookieStart);
       const cookieEnd = cookieStart + recordSize;
+
       if (
         recordSize < COOKIE_RECORD_HEADER_SIZE ||
         cookieEnd > page.length ||
@@ -86,6 +99,7 @@ export function parseBinaryCookies(buffer: Buffer): ReadonlyArray<ImportedCookie
       ) {
         throw new SafariCookieReadError({ reason: "readFailed" });
       }
+
       accepted.push([cookieStart, cookieEnd]);
       const cookie = page.subarray(cookieStart, cookieEnd);
 
@@ -103,13 +117,16 @@ export function parseBinaryCookies(buffer: Buffer): ReadonlyArray<ImportedCookie
       ) {
         throw new SafariCookieReadError({ reason: "readFailed" });
       }
+
       const domain = readCString(cookie, urlOffset);
       const name = readCString(cookie, nameOffset);
       const path = readCString(cookie, pathOffset);
       const value = readCString(cookie, valueOffset);
+
       if (domain === "" || name === "") continue;
 
       const secure = (flags & FLAG_SECURE) !== 0;
+
       const expirationDate =
         expiry > 0 ? Math.floor(expiry) + APPLE_EPOCH_OFFSET_SECONDS : undefined;
 
@@ -129,10 +146,12 @@ export function parseBinaryCookies(buffer: Buffer): ReadonlyArray<ImportedCookie
 
   // Pages end with an 8-byte checksum and an optional length-prefixed plist.
   const trailer = buffer.length - pageStart;
+
   const validTrailer =
     trailer === 0 ||
     trailer === 8 ||
     (trailer >= 12 && trailer === 8 + 4 + buffer.readUInt32BE(pageStart + 8));
+
   if (!validTrailer) {
     throw new SafariCookieReadError({ reason: "readFailed" });
   }
@@ -142,13 +161,15 @@ export function parseBinaryCookies(buffer: Buffer): ReadonlyArray<ImportedCookie
 
 export const isPermissionDenied = (error: PlatformError.PlatformError): boolean => {
   // TCC returns EPERM (Effect Unknown); EACCES is a POSIX denial that Full Disk Access cannot fix.
-  const code = (error.reason as { cause?: { code?: unknown } }).cause?.code;
-  return code === "EPERM";
+  const cause = error.reason.cause;
+
+  return Predicate.hasProperty(cause, "code") && cause.code === "EPERM";
 };
 
 /** stat succeeds without Full Disk Access, so presence alone does not prove readable cookies. */
 export const safariAccessDenied = Effect.fnUntraced(function* (cookiePath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
+
   return yield* fileSystem.open(cookiePath, { flag: "r" }).pipe(
     Effect.as(false),
     Effect.catch((cause) => Effect.succeed(isPermissionDenied(cause))),
@@ -158,6 +179,7 @@ export const safariAccessDenied = Effect.fnUntraced(function* (cookiePath: strin
 
 export const safariAccessGranted = Effect.fnUntraced(function* (cookiePath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
+
   return yield* fileSystem.open(cookiePath, { flag: "r" }).pipe(
     Effect.as(true),
     Effect.orElseSucceed(() => false),
@@ -169,6 +191,7 @@ export const readSafariCookies = Effect.fn("SafariCookies.readSafariCookies")(fu
   cookiePath: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
+
   const contents = yield* fileSystem.readFile(cookiePath).pipe(
     Effect.mapError((cause) => {
       return new SafariCookieReadError({
@@ -178,6 +201,7 @@ export const readSafariCookies = Effect.fn("SafariCookies.readSafariCookies")(fu
       });
     }),
   );
+
   return yield* Effect.try({
     try: () => parseBinaryCookies(Buffer.from(contents)),
     catch: (cause) =>

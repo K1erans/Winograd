@@ -47,6 +47,7 @@ import {
   resolveNewTaskScratchOption,
 } from "./new-task-project-selection";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { Predicate } from "effect";
 
 type NewTaskRouteParams = {
   readonly incomingShareId?: string | string[];
@@ -59,14 +60,16 @@ type NewTaskRouteParams = {
   readonly model?: string | string[];
 };
 
-function deriveProjectEmptyState(
-  catalogState: WorkspaceState,
-  resolve: MessageResolver,
-): {
+interface ProjectEmptyState {
   readonly title: string;
   readonly detail: string;
   readonly loading: boolean;
-} {
+}
+
+function deriveProjectEmptyState(
+  catalogState: WorkspaceState,
+  resolve: MessageResolver,
+): ProjectEmptyState {
   if (catalogState.isLoadingConnections) {
     return {
       title: resolve(msg("Loading environments")),
@@ -134,10 +137,12 @@ function NewTaskHeader(props: {
 }) {
   const gt = useGT();
   const navigation = useNavigation();
+
   const goBack = () => {
     if (navigation.canGoBack()) navigation.goBack();
     else navigation.getParent()?.goBack();
   };
+
   return (
     <>
       <AppBar
@@ -178,13 +183,17 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
   const { getShare, releaseShareReservation } = useIncomingShare();
+
   const routeShareId = Array.isArray(route.params?.incomingShareId)
     ? route.params.incomingShareId[0]
     : route.params?.incomingShareId;
+
   const incomingShare = routeShareId ? getShare(routeShareId) : null;
+
   const routeDraftId = Array.isArray(route.params?.draftId)
     ? route.params.draftId[0]
     : route.params?.draftId;
+
   const incomingShareSubtitle = incomingShare
     ? incomingShare.attachments.length === 0
       ? gt("Choose a project for what you shared")
@@ -200,17 +209,21 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               count: incomingShare.attachments.length,
             })
     : null;
+
   const screenTitle = incomingShare ? gt("Start a task") : gt("Choose project");
   const projectEmptyState = deriveProjectEmptyState(catalogState, m);
   const serverConfigs = useServerConfigs();
+
   const listScopes = pickableProjectGroups(projectScopes).filter(
     (scope) =>
       !scope.projects.every((project) =>
         isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
       ),
   );
+
   const visibleScopes = filterProjectScopes(listScopes, searchText);
   const resumedDestinationKeyRef = useRef<string | null>(null);
+
   const reservedDestinationProject = incomingShare?.destination
     ? (projects.find(
         (project) =>
@@ -218,15 +231,19 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           project.id === incomingShare.destination?.projectId,
       ) ?? null)
     : null;
+
   const { connectedEnvironments } = useRemoteConnectionStatus();
+
   const connectedEnvironmentIds = new Set(
     connectedEnvironments
       .filter((environment) => environment.connectionState === "connected")
       .map((environment) => environment.environmentId),
   );
+
   const openScratch = useAtomCommand(projectEnvironment.openScratch, {
     reportFailure: false,
   });
+
   const scratchOption =
     reservedDestinationProject === null
       ? resolveNewTaskScratchOption({
@@ -235,12 +252,15 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           selectedEnvironmentId,
         })
       : null;
+
   const canStartScratch = scratchOption?.ready === true;
   const pendingScratchRef = useRef<AbortController | null>(null);
+
   const cancelPendingScratch = useCallback(() => {
     pendingScratchRef.current?.abort();
     pendingScratchRef.current = null;
   }, []);
+
   useFocusEffect(useCallback(() => cancelPendingScratch, [cancelPendingScratch]));
 
   async function selectProject(project: EnvironmentProject, signal?: AbortSignal): Promise<void> {
@@ -254,20 +274,27 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           errorDisplayMessage(error, m) ??
             gt("The shared content reservation could not be updated."),
         );
+
         return;
       }
+
       if (signal?.aborted) return;
     }
+
     const root = navigation.getState()?.routeNames.includes("NewTaskProject")
       ? navigation
       : navigation.getParent();
+
     const rootState = root?.getState();
     const threadRoute = rootState?.routes[rootState.index - 1];
+
     if (routeDraftId === undefined && isDraftThreadRoute(threadRoute)) {
       setProject(project);
       root?.goBack();
+
       return;
     }
+
     // Restamp only on choice, so backing out leaves the draft as it was.
     const retargeted =
       routeDraftId === undefined
@@ -280,14 +307,18 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
             (found) => found,
             () => null,
           );
+
     if (signal?.aborted) return;
+
     if (retargeted === null) {
       Dialog.alert(
         gt("Could not change project"),
         gt("Saved drafts could not be loaded. Try again."),
       );
+
       return;
     }
+
     const draftId = retargeted ? routeDraftId : undefined;
     selectDetail({
       name: "Thread",
@@ -313,9 +344,12 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     const request = new AbortController();
     pendingScratchRef.current = request;
     const result = await openScratch({ environmentId, input: {} });
+
     if (request.signal.aborted) return;
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       pendingScratchRef.current = null;
+
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
@@ -324,31 +358,42 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
             gt("The folder for threads without a project could not be created."),
         );
       }
+
       return;
     }
+
     await selectProject(result.value, request.signal);
+
     if (pendingScratchRef.current === request) pendingScratchRef.current = null;
   }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates to the incoming share's reserved destination draft once its project loads and the screen is focused
   useEffect(() => {
     const destination = incomingShare?.destination;
+
     if (!destination) {
       resumedDestinationKeyRef.current = null;
+
       return;
     }
+
     if (!isFocused) {
       // Reset on return so reserved-draft resume can retry without leaving project rows disabled.
       resumedDestinationKeyRef.current = null;
+
       return;
     }
+
     const destinationKey = `${incomingShare.id}:${destination.environmentId}:${destination.projectId}`;
+
     if (resumedDestinationKeyRef.current === destinationKey) {
       return;
     }
+
     if (!reservedDestinationProject) {
       return;
     }
+
     resumedDestinationKeyRef.current = destinationKey;
     selectDetail({
       name: "Thread",
@@ -380,15 +425,23 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           className="flex-1"
-          contentContainerStyle={{
-            gap: Platform.OS === "android" ? 8 : 12,
-            paddingBottom: Math.max(insets.bottom, 18) + 18,
-            paddingHorizontal: Platform.OS === "android" ? 16 : 20,
-            paddingTop: Platform.OS === "android" ? 16 : 8,
-            ...(Platform.OS === "android" && visibleScopes.length === 0
-              ? { flexGrow: 1, justifyContent: "center" as const }
-              : {}),
-          }}
+          contentContainerStyle={
+            Platform.OS === "android" && visibleScopes.length === 0
+              ? {
+                  gap: Platform.OS === "android" ? 8 : 12,
+                  paddingBottom: Math.max(insets.bottom, 18) + 18,
+                  paddingHorizontal: Platform.OS === "android" ? 16 : 20,
+                  paddingTop: Platform.OS === "android" ? 16 : 8,
+                  flexGrow: 1,
+                  justifyContent: "center" as const,
+                }
+              : {
+                  gap: Platform.OS === "android" ? 8 : 12,
+                  paddingBottom: Math.max(insets.bottom, 18) + 18,
+                  paddingHorizontal: Platform.OS === "android" ? 16 : 20,
+                  paddingTop: Platform.OS === "android" ? 16 : 8,
+                }
+          }
         >
           {scratchOption !== null && listScopes.length > 0 ? (
             Platform.OS === "android" ? (
@@ -540,11 +593,13 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
             >
               {visibleScopes.map((scope, scopeIndex) => {
                 const hasMultipleProjects = scope.projects.length > 1;
+
                 const selectionTarget = getProjectScopeSelectionTarget(
                   scope,
                   selectedEnvironmentId,
                   connectedEnvironmentIds,
                 );
+
                 if (Platform.OS === "android") {
                   return (
                     <NavigationRow
@@ -575,6 +630,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                     />
                   );
                 }
+
                 return (
                   <View
                     key={scope.key}

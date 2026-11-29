@@ -11,6 +11,7 @@ import { canShareWithGuest } from "./guestShareAvailability";
  */
 export function useCanShareWithGuest(environmentId: EnvironmentId | null): boolean {
   const permitted = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
+
   return useAtomValue(environmentServerConfigsAtom, (configs) =>
     canShareWithGuest(permitted, environmentId === null ? undefined : configs.get(environmentId)),
   );

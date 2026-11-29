@@ -2,8 +2,10 @@ import { useSyncExternalStore } from "react";
 
 const subscribeToViewport = (onChange: () => void) => {
   window.addEventListener("resize", onChange);
+
   return () => window.removeEventListener("resize", onChange);
 };
+
 const readViewportWidth = () => window.innerWidth;
 const readViewportHeight = () => window.innerHeight;
 
@@ -11,5 +13,6 @@ const readViewportHeight = () => window.innerHeight;
 export function useViewportSize() {
   const width = useSyncExternalStore(subscribeToViewport, readViewportWidth);
   const height = useSyncExternalStore(subscribeToViewport, readViewportHeight);
+
   return { width, height };
 }

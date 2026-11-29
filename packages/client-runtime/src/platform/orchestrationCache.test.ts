@@ -54,6 +54,7 @@ describe("orchestration cache envelopes", () => {
       type: "system_notice" as const,
       message: "Safeguards flagged this message. Switched to Opus 4.8.",
     };
+
     const projection = applyOrchestrationV2ProjectionEvent(v2Projection, {
       id: EventId.make("notice-cache-event"),
       type: "turn-item.updated",
@@ -61,14 +62,18 @@ describe("orchestration cache envelopes", () => {
       occurredAt: v2Now,
       payload: item,
     });
+
     expect(projection).not.toBeNull();
+
     if (projection === null) throw new Error("Expected live notice projection");
+
     const encoded = encodeStoredThreadSnapshotJson({
       schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
       environmentId,
       threadId: v2ThreadId,
       snapshot: { snapshotSequence: 5, projection },
     });
+
     const decoded = decodeStoredThreadSnapshotJson(encoded).snapshot.projection;
     expect(decoded.turnItems.find((entry) => entry.id === item.id)).toEqual(item);
     expect(decoded.visibleTurnItems.find((entry) => entry.item.id === item.id)?.item).toEqual(item);
@@ -81,29 +86,35 @@ describe("orchestration cache envelopes", () => {
       threadId: v2ThreadId,
       snapshot: { snapshotSequence: 4, projection: v2Projection },
     });
+
     for (const staleVersion of [3, 4]) {
       const staleThread = currentThread.replace(
         `"schemaVersion":${ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION}`,
         `"schemaVersion":${staleVersion}`,
       );
+
       expect(() => decodeStoredThreadSnapshotJson(staleThread)).toThrow();
     }
+
     const shell = encodeStoredShellSnapshot({
       schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
       environmentId,
       snapshot: v2ShellSnapshot,
     });
+
     expect(decodeStoredShellSnapshotSync(shell).schemaVersion).toBe(3);
   });
 
   it.effect("discards V1-versioned cache envelopes after a decode failure", () =>
     Effect.gen(function* () {
       let discardCount = 0;
+
       const encodedShell = encodeStoredShellSnapshot({
         schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
         environmentId,
         snapshot: v2ShellSnapshot,
       });
+
       const decoded = Effect.try({
         try: () => decodeStoredShellSnapshotSync({ ...encodedShell, schemaVersion: 1 }),
         catch: (cause) => new TestCacheDecodeError({ message: String(cause) }),

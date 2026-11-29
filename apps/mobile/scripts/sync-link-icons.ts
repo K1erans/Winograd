@@ -9,13 +9,16 @@ import {
   sourceControlClients,
   type SourceControlIcon,
 } from "@t3tools/client-runtime/source-control-clients";
+import { Predicate } from "effect";
 
 const appDirectory = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
   "..",
 );
+
 const outputDirectory = NodePath.join(appDirectory, "assets/link-icons");
 const generatedModulePath = NodePath.join(appDirectory, "src/lib/markdownLinkIcons.generated.ts");
+
 const sharp = NodeModule.createRequire(
   NodePath.resolve(appDirectory, "../../scripts/package.json"),
 )("sharp");
@@ -31,9 +34,10 @@ function svgMarkup(icon: SourceControlIcon): string {
   const paint = (value: SourceControlIcon["paths"][number]["fill"]) =>
     value === undefined
       ? "none"
-      : typeof value === "string"
+      : Predicate.isString(value)
         ? value.replace("currentColor", "#ffffff")
         : `url(#${value.gradient})`;
+
   const gradients = (icon.gradients ?? [])
     .map(
       (gradient) =>
@@ -45,19 +49,23 @@ function svgMarkup(icon: SourceControlIcon): string {
           .join("")}</linearGradient>`,
     )
     .join("");
+
   const paths = icon.paths
     .map(
       (path) =>
         `<path d="${path.d}" fill="${paint(path.fill)}"${attribute("fill-rule", path.fillRule)}${attribute("fill-opacity", path.fillOpacity)}${attribute("stroke", path.stroke === undefined ? undefined : paint(path.stroke))}${attribute("stroke-width", path.strokeWidth)}/>`,
     )
     .join("");
+
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="${icon.viewBox}" fill="none"><defs>${gradients}</defs>${paths}</svg>`;
 }
 
 NodeFS.rmSync(outputDirectory, { recursive: true, force: true });
+
 NodeFS.mkdirSync(outputDirectory, { recursive: true });
 
 const kinds: string[] = [];
+
 for (const definition of sourceControlClients.definitions) {
   if (definition.icon === null) continue;
   await sharp(Buffer.from(svgMarkup(definition.icon)), { density: 72 * 4 })

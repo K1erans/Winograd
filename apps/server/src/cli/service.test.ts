@@ -34,16 +34,19 @@ function makeTestService(
   const installOptions: Array<Parameters<BootService.BootService["Service"]["install"]>[0]> = [];
   const restarts: Array<true> = [];
   const uninstalls: Array<true> = [];
+
   const service = BootService.BootService.of({
     status: Effect.succeed(serviceStatus),
     withStopped: (operation) => operation,
     restart: Effect.sync(() => {
       restarts.push(true);
+
       return serviceStatus.installed ? restartOutcome : "skipped";
     }),
     install: (options) =>
       Effect.sync(() => {
         installOptions.push(options);
+
         return {
           program: ["/test/t3/runtime/versions/1.0.0/t3", "__service-launcher"],
           baseDir: "/test/t3",
@@ -53,9 +56,11 @@ function makeTestService(
       }),
     uninstall: Effect.sync(() => {
       uninstalls.push(true);
+
       return serviceStatus.installed;
     }),
   });
+
   return { service, installOptions, restarts, uninstalls };
 }
 
@@ -66,23 +71,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
         command,
         label: "a downgrade",
         status: newerServiceStatus,
-        error: {
-          _tag: "BootServiceDowngradeRefusedError",
-          installedVersion: "999.0.0",
-          targetVersion: packageJson.version,
-        },
+        errorTag: "BootServiceDowngradeRefusedError",
+        error: { installedVersion: "999.0.0", targetVersion: packageJson.version },
       },
       // This home's newer state must not ask for --allow-downgrade first.
       {
         command,
         label: "another home's service",
         status: { ...newerServiceStatus, otherBaseDir: "/srv/t3" },
-        error: { _tag: "BootServiceOtherBaseDirError", installedBaseDir: "/srv/t3" },
+        errorTag: "BootServiceOtherBaseDirError",
+        error: { installedBaseDir: "/srv/t3" },
       },
     ]),
   )(
     "$command refuses $label before changing the service",
-    ({ command, status: serviceStatus, error: expected }) =>
+    ({ command, status: serviceStatus, errorTag, error: expected }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
@@ -101,6 +104,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
           Effect.flip,
         );
 
+        expect(error).toHaveProperty("_tag", errorTag);
         expect(error).toMatchObject(expected);
         expect(installOptions).toEqual([]);
       }),
@@ -127,11 +131,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
       yield* fs.writeFileString(`${baseDir}/service.env`, input.env);
+
       const { service } = makeTestService({
         ...status,
         installed: input.installed,
         current: false,
       });
+
       vi.spyOn(BootService, "layer").mockReturnValue(
         Layer.succeed(BootService.BootService, service),
       );
@@ -152,6 +158,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
           ),
         ),
       );
+
       expect(yield* fs.readFileString(`${baseDir}/service.env`)).toBe(input.expected);
       expect(lines.map(String).filter((line) => line.includes("other devices"))).toEqual(
         input.installed ? [] : [`Run \`${up.command}\` to choose how your other devices reach it.`],
@@ -185,6 +192,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
           ),
         ),
       );
+
       expect(output).toContain("without sudo");
       expect(yield* fs.exists(baseDir)).toBe(false);
     }),
@@ -222,6 +230,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
             ),
           ),
         );
+
         expect(output).toContain(`t3@${packageJson.version}`);
         expect(output).toContain(script);
         expect(installOptions).toEqual([]);
@@ -273,6 +282,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
           ),
         ),
       );
+
       expect(lines.join("\n")).toContain(`\`${next.command}\``);
     }),
   );
@@ -285,11 +295,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
-      const { service, uninstalls } = makeTestService({
-        ...status,
-        installedBaseDir: input.otherHome ? "/home/me/.t3" : baseDir,
-        ...(input.otherHome ? { otherBaseDir: "/home/me/.t3" } : {}),
-      });
+
+      const { service, uninstalls } = makeTestService(
+        input.otherHome
+          ? {
+              ...status,
+              installedBaseDir: input.otherHome ? "/home/me/.t3" : baseDir,
+              otherBaseDir: "/home/me/.t3",
+            }
+          : { ...status, installedBaseDir: input.otherHome ? "/home/me/.t3" : baseDir },
+      );
+
       vi.spyOn(BootService, "layer").mockReturnValue(
         Layer.succeed(
           BootService.BootService,
@@ -317,6 +333,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
           ),
         ),
       );
+
       expect(uninstalls).toEqual(input.removed);
       expect(output).toContain(input.otherHome ? "--base-dir '/home/me/.t3'" : "Removed");
     }),

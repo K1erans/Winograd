@@ -102,9 +102,11 @@ export function migrateLegacyTerminalContextPlaceholders(
 ): string {
   if (!prompt.includes(INLINE_TERMINAL_CONTEXT_PLACEHOLDER)) return prompt;
   let index = 0;
+
   return prompt.replaceAll(INLINE_TERMINAL_CONTEXT_PLACEHOLDER, () => {
     const context = contexts[index];
     index += 1;
+
     return context ? formatTerminalContextReference(context) : "";
   });
 }

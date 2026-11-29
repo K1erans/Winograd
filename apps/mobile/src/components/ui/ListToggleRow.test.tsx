@@ -13,10 +13,13 @@ vi.mock("react-native", () => ({
     </button>
   ),
 }));
+
 vi.mock("./AppText", () => ({ AppText: (props: { children?: ReactNode }) => props.children }));
+
 vi.mock("./ListRowLayout", () => ({
   ListRowLayout: (props: { accessory?: ReactNode }) => props.accessory,
 }));
+
 vi.mock("./ThemedSwitch", () => ({ ThemedSwitch: () => null }));
 
 import { ListToggleRow } from "./ListToggleRow";
@@ -26,6 +29,7 @@ it("sets a mixed row on, then off when an older environment drops it", () => {
   const container = document.createElement("div");
   const root = createRoot(container);
   const saves: boolean[] = [];
+
   try {
     // The older environment dropped the unknown key, so the row stays mixed after every save.
     act(() =>

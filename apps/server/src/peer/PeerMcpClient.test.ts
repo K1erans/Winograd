@@ -27,8 +27,10 @@ import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
+import { Match } from "effect";
 
 const Result = Schema.Struct({ modes: Schema.String });
+
 const toolkit = Toolkit.make(
   Tool.make("probe", {
     description: "Returns this request's mode limits.",
@@ -51,6 +53,7 @@ const toolkit = Toolkit.make(
 /** One `probe` call to a linked peer at a remote address, answered by `http`. */
 const probeThrough = Effect.fn(function* (http: HttpClient.HttpClient) {
   const box = descriptorOf("environment-box", "Box");
+
   const context = yield* Layer.build(
     PeerMcpClient.layer.pipe(
       Layer.provide(
@@ -79,6 +82,7 @@ const probeThrough = Effect.fn(function* (http: HttpClient.HttpClient) {
       ),
     ),
   );
+
   return Context.get(context, PeerMcpClient.PeerMcpClient).call({
     environmentId: box.environmentId,
     tool: "probe",
@@ -115,20 +119,25 @@ it.effect("tells the peer which thread a call is made for", () =>
           ),
         ),
       });
+
       const box = descriptorOf("environment-box", "Box");
       const b = yield* servePeer(box, McpHttpServer.toolkitRegistration(senderToolkit, handlers));
+
       const context = yield* Layer.build(
         layerLinkingEnvironment(descriptorOf("environment-a", "A")),
       );
+
       const links = Context.get(context, PeerLinks.PeerLinks);
       const client = Context.get(context, PeerMcpClient.PeerMcpClient);
       yield* linkTo(links, b);
+
       // A thread id may hold any character; it arrives as sent.
       const sender = {
         environmentId: EnvironmentId.make("environment-a"),
         threadId: ThreadId.make("import:claude/orc lead"),
         title: "orc lead / opus → fable",
       };
+
       const call = (input: { readonly sender?: typeof sender }) =>
         client.call({
           environmentId: box.environmentId,
@@ -138,6 +147,7 @@ it.effect("tells the peer which thread a call is made for", () =>
           ...input,
           success: Schema.Struct({ senderThread: Schema.NullOr(OrchestrationV2LinkedSender) }),
         });
+
       expect(yield* call({ sender })).toEqual({ senderThread: sender });
       expect(yield* call({})).toEqual({ senderThread: null });
       // A long title is cut to whole characters rather than breaking the call.
@@ -157,12 +167,15 @@ it.effect.each([false, true])(
       Effect.gen(function* () {
         const entered = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
+
         const modes = McpInvocationContext.McpInvocationContext.pipe(
           Effect.map((scope) => {
             const ceiling = McpInvocationContext.clientModeCeiling(scope.client);
+
             return { modes: `${ceiling.runtimeMode}/${ceiling.interactionMode}` };
           }),
         );
+
         const handlers = McpToolAccess.toLayer(toolkit, {
           probe: McpToolAccess.reads(() => modes),
           refuse: McpToolAccess.reads(() => Effect.fail(refusal)),
@@ -173,14 +186,18 @@ it.effect.each([false, true])(
             ),
           ),
         });
+
         const box = descriptorOf("environment-box", "Box");
         const b = yield* servePeer(box, McpHttpServer.toolkitRegistration(toolkit, handlers));
+
         const context = yield* Layer.build(
           layerLinkingEnvironment(descriptorOf("environment-a", "A")),
         );
+
         const links = Context.get(context, PeerLinks.PeerLinks);
         const client = Context.get(context, PeerMcpClient.PeerMcpClient);
         yield* linkTo(links, b);
+
         const held = yield* client
           .call({
             environmentId: box.environmentId,
@@ -190,7 +207,9 @@ it.effect.each([false, true])(
             success: Result,
           })
           .pipe(Effect.forkScoped);
+
         yield* Deferred.await(entered);
+
         if (cancelFirst) yield* Fiber.interrupt(held);
         const before = (yield* Ref.get(b.bearers)).length;
         expect(
@@ -205,6 +224,7 @@ it.effect.each([false, true])(
         // One tool POST; no second initialize or initialized notification.
         expect((yield* Ref.get(b.bearers)).length - before).toBe(1);
         yield* Deferred.succeed(release, undefined);
+
         if (!cancelFirst) expect(yield* Fiber.join(held)).toEqual({ modes: "auto/default" });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -218,15 +238,19 @@ it.effect("keeps a link healthy when the peer refuses a call", () =>
         hold: McpToolAccess.reads(() => Effect.succeed({ modes: "" })),
         refuse: McpToolAccess.reads(() => Effect.fail(refusal)),
       });
+
       const box = descriptorOf("environment-box", "Box");
       const b = yield* servePeer(box, McpHttpServer.toolkitRegistration(toolkit, handlers));
+
       const context = yield* Layer.build(
         layerLinkingEnvironment(descriptorOf("environment-a", "A")),
       );
+
       const links = Context.get(context, PeerLinks.PeerLinks);
       const client = Context.get(context, PeerMcpClient.PeerMcpClient);
       yield* linkTo(links, b);
       yield* links.recordOutcome(box.environmentId, { error: "earlier outage" });
+
       const refused = yield* client
         .call({
           environmentId: box.environmentId,
@@ -236,10 +260,11 @@ it.effect("keeps a link healthy when the peer refuses a call", () =>
           success: Result,
         })
         .pipe(Effect.flip);
+
       // The agent hears the peer's own refusal; the link answered, so it is not failing.
       expect(refused).toMatchObject({ code: refusal.code, message: refusal.message });
       const link = yield* links.get(box.environmentId);
-      expect(link._tag === "Some" ? link.value.lastError : "missing").toBeNull();
+      expect(Option.isSome(link) ? link.value.lastError : "missing").toBeNull();
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -252,15 +277,19 @@ it.effect("keeps the expiry the peer answers with, so a used link outlives its f
         hold: McpToolAccess.reads(() => Effect.succeed({ modes: "" })),
         refuse: McpToolAccess.reads(() => Effect.fail(refusal)),
       });
+
       const box = descriptorOf("environment-box", "Box");
       const b = yield* servePeer(box, McpHttpServer.toolkitRegistration(toolkit, handlers));
+
       const context = yield* Layer.build(
         layerLinkingEnvironment(descriptorOf("environment-a", "A")),
       );
+
       const links = Context.get(context, PeerLinks.PeerLinks);
       const client = Context.get(context, PeerMcpClient.PeerMcpClient);
       const linked = yield* linkTo(links, b);
       const day = 24 * 60 * 60 * 1000;
+
       const call = client.call({
         environmentId: box.environmentId,
         tool: "probe",
@@ -268,14 +297,17 @@ it.effect("keeps the expiry the peer answers with, so a used link outlives its f
         limits: { runtimeMode: "full-access", interactionMode: "default" },
         success: Result,
       });
+
       const storedExpiry = links
         .get(box.environmentId)
         .pipe(
           Effect.map((link) => (Option.isSome(link) ? link.value.expiresAt.epochMilliseconds : 0)),
         );
+
       const expiryThere = b.linkedSessions.pipe(
         Effect.map((sessions) => sessions[0]?.expiresAt.epochMilliseconds),
       );
+
       const linkedAt = linked.linkedAt.epochMilliseconds;
       expect(yield* storedExpiry).toBe(linkedAt + 30 * day);
 
@@ -303,12 +335,15 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
     const statuses = [200, 202, 404, 200, 202, 200, 200, 200];
     const outcomes: Array<string | null> = [];
     const expiries: Array<string> = [];
+
     const http = HttpClient.make((request) =>
       Effect.sync(() => {
         const index = sessionHeaders.length;
         sessionHeaders.push(request.headers["mcp-session-id"]);
         const status = statuses[index];
+
         if (status === undefined) throw new Error("Unexpected retry");
+
         return HttpClientResponse.fromWeb(
           request,
           new Response(
@@ -323,21 +358,22 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
                 : "",
             {
               status,
-              headers:
-                index === 0
-                  ? {
-                      "mcp-session-id": "old",
-                      [McpInvocationContext.LINK_EXPIRES_AT_HEADER]: "1970-01-02T00:00:00.000Z",
-                    }
-                  : index === 3
-                    ? { "mcp-session-id": "renewed" }
-                    : {},
+              headers: Match.value(index).pipe(
+                Match.when(0, () => ({
+                  "mcp-session-id": "old",
+                  [McpInvocationContext.LINK_EXPIRES_AT_HEADER]: "1970-01-02T00:00:00.000Z",
+                })),
+                Match.when(3, () => ({ "mcp-session-id": "renewed" })),
+                Match.orElse(() => ({})),
+              ),
             },
           ),
         );
       }),
     );
+
     const box = descriptorOf("environment-box", "Box");
+
     const context = yield* Layer.build(
       PeerMcpClient.layer.pipe(
         Layer.provide(
@@ -368,7 +404,9 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
         ),
       ),
     );
+
     const client = Context.get(context, PeerMcpClient.PeerMcpClient);
+
     for (let call = 0; call < 2; call++) {
       expect(
         yield* client.call({
@@ -380,6 +418,7 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
         }),
       ).toEqual({ modes: "approval-required/plan" });
     }
+
     // An answer with neither a result nor an error is the link's problem, not the call's.
     const empty = yield* client
       .call({
@@ -390,6 +429,7 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
         success: Result,
       })
       .pipe(Effect.flip);
+
     expect(outcomes).toEqual([null, null, empty.message]);
     // Only the handshake answered with an expiry, and it is kept.
     expect(expiries).toEqual(["1970-01-02T00:00:00.000Z"]);
@@ -411,14 +451,18 @@ it.effect("bounds the session handshake, not a tool call that waits longer", () 
     const arrived = yield* Queue.unbounded<number>();
     const answer = yield* Deferred.make<void>();
     let requests = 0;
+
     const http = HttpClient.make((request) =>
       Effect.gen(function* () {
         const index = requests++;
         yield* Queue.offer(arrived, index);
+
         // The first initialize, then the next initialized notification, never answer;
         // the third session's tool call answers late.
         if (index === 0 || index === 2) return yield* Effect.never;
+
         if (index === 5) yield* Deferred.await(answer);
+
         return HttpClientResponse.fromWeb(
           request,
           new Response(index === 5 ? probeResult : "", {
@@ -428,6 +472,7 @@ it.effect("bounds the session handshake, not a tool call that waits longer", () 
         );
       }),
     );
+
     const probe = yield* probeThrough(http);
 
     for (const requestsBeforeStall of [1, 2]) {

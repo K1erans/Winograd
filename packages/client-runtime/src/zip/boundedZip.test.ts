@@ -7,16 +7,19 @@ import { boundedZip } from "./boundedZip.ts";
 // Writes each name as raw bytes with no UTF-8 flag, as legacy and macOS archivers do.
 async function zipWithRawNames(entries: ReadonlyArray<readonly [number[], string]>) {
   const placeholders = entries.map(([raw], index) => String(index).padStart(raw.length, "_"));
+
   const bytes = new Uint8Array(
     await entries
       .reduce((zip, [, content], index) => zip.file(placeholders[index]!, content), new JSZip())
       .generateAsync({ type: "arraybuffer", compression: "STORE" }),
   );
+
   const text = new TextDecoder("latin1").decode(bytes);
   entries.forEach(([raw], index) => {
     for (const match of text.matchAll(new RegExp(placeholders[index]!, "g")))
       bytes.set(raw, match.index);
   });
+
   return bytes.buffer;
 }
 
@@ -33,6 +36,7 @@ describe("boundedZip", () => {
         [ascii("a.txt"), "ASCII"],
       ]),
     );
+
     expect([...files].map(([name, file]) => [name, new TextDecoder().decode(file.bytes)])).toEqual([
       ["café.txt", "CP437 e-acute"],
       ["cafè.txt", "CP437 e-grave"],
@@ -44,15 +48,18 @@ describe("boundedZip", () => {
 
   it("enforces xmlLimit case-insensitively on unencrypted and encrypted ZIP entries", async () => {
     const payload = "x".repeat(200);
+
     const bytes = await new JSZip()
       .file("word/document.XML", payload)
       .generateAsync({ type: "arraybuffer", compression: "STORE" });
+
     await expect(boundedZip(bytes, 1000, { xmlLimit: 100 })).rejects.toMatchObject({
       code: "archive-expanded-too-large",
     });
 
     const { Uint8ArrayWriter, TextReader, ZipWriter } =
       await import("@zip.js/zip.js/index-native.js");
+
     const writer = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false });
     await writer.add("word/document.XML", new TextReader(payload), { password: "open me" });
     const encryptedBytes = (await writer.close()).buffer;
@@ -67,6 +74,7 @@ describe("boundedZip", () => {
 it.each([false, true])("opens a password-protected ZIP (ZipCrypto: %s)", async (zipCrypto) => {
   const { Uint8ArrayWriter, TextReader, ZipWriter } =
     await import("@zip.js/zip.js/index-native.js");
+
   const writer = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false });
   await writer.add("public.txt", new TextReader("Public"), {
     lastModDate: DateTime.toDateUtc(DateTime.makeUnsafe("2025-01-01T00:00:00.000Z")),
@@ -93,10 +101,12 @@ it.each([false, true])("opens a password-protected ZIP (ZipCrypto: %s)", async (
 it("rejects an encrypted ZIP whose Unicode path field exceeds the filename limit", async () => {
   const { Uint8ArrayWriter, TextReader, ZipWriter } =
     await import("@zip.js/zip.js/index-native.js");
+
   const writer = new ZipWriter(new Uint8ArrayWriter(), {
     useWebWorkers: false,
     useUnicodeFileNames: false,
   });
+
   const fallback = "name.txt";
   const name = new TextEncoder().encode("a".repeat(1025));
   const unicodePath = new Uint8Array(5 + name.length);

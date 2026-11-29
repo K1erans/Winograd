@@ -6,6 +6,7 @@ import type * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { discoverGrokSkills, leadingGrokSkillMention } from "./skills.ts";
+import { Predicate } from "effect";
 
 const inspectPayload = (skills: ReadonlyArray<unknown>) => JSON.stringify({ skills });
 
@@ -15,7 +16,10 @@ const makeInspectSpawner = (
   spawnOptions?: Array<ChildProcess.CommandOptions | undefined>,
 ) =>
   ChildProcessSpawner.make((command) => {
-    spawnOptions?.push(command._tag === "StandardCommand" ? command.options : undefined);
+    spawnOptions?.push(
+      Predicate.isTagged(command, "StandardCommand") ? command.options : undefined,
+    );
+
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
@@ -141,13 +145,16 @@ describe("discoverGrokSkills", () => {
             makeInspectSpawner(stdout),
           ),
         );
-        expect(error).toMatchObject({ _tag: "GrokSkillsProbeError", stage: "decode" });
+
+        expect(Predicate.isTagged(error, "GrokSkillsProbeError")).toBe(true);
+        expect(error.stage).toBe("decode");
       }
     }),
   );
 
   it.effect("spawns in the configured cwd and rejects a failed probe", () => {
     const spawnOptions: Array<ChildProcess.CommandOptions | undefined> = [];
+
     const stdout = inspectPayload([
       {
         name: "kept",
@@ -173,6 +180,7 @@ describe("discoverGrokSkills", () => {
           makeInspectSpawner(stdout, 1),
         ),
       );
+
       expect(failed._tag).toBe("Failure");
     });
   });

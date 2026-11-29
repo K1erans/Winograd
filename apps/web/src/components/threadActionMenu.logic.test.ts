@@ -37,6 +37,7 @@ describe("buildThreadActionMenuItems", () => {
         isSettled: reversed,
         isSnoozed: reversed,
       });
+
       const expected = reversed
         ? [
             "unpin",
@@ -58,6 +59,7 @@ describe("buildThreadActionMenuItems", () => {
             "archive",
             "delete",
           ];
+
       expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(expected);
       expect(
         items.find((item) => item.id === "snooze")?.children?.every((child) => child.disabled) ??
@@ -72,6 +74,7 @@ describe("buildThreadActionMenuItems", () => {
       isRunning: true,
       canTurnIntoProject: true,
     });
+
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
   });

@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
@@ -22,19 +23,24 @@ import { provideDeterministicTestRuntime } from "./DeterministicRuntime.ts";
 import { CLAUDE_BACKGROUND_SUBAGENT_AFTER_ROOT_PROMPT } from "./fixtures/claude_background_subagent_after_root/input.ts";
 import {
   CLAUDE_MODEL_SELECTION,
+  field,
   materializeFixtureInput,
   projectionFor,
+  type ReplayFrame,
+  replayFrame,
 } from "./fixtures/shared.ts";
 import { runOrchestratorV2ProviderReplayScenario } from "./ProviderReplayHarness.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import { runOrchestratorV2Scenario } from "./OrchestratorScenario.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { readProviderReplayTranscript } from "@t3tools/provider-testing/replayTranscript";
+import { Predicate } from "effect";
 
 const SCENARIO = "claude_background_subagent_after_root";
 const SESSION_ID = "cca274e4-25ae-4171-b972-bbb31118517e";
 const FIRST_AFTER_RESTART = "Is the background subagent done yet?";
 const SECOND_AFTER_RESTART = "Thanks. Anything else?";
+
 const NOTE = [
   "Note: the T3 server restarted, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:",
   "- subagent: Background subagent test (id a2995bfced8019363; resume it with SendMessage to 'a2995bfced8019363')",
@@ -46,20 +52,22 @@ const readRestartTranscript = Effect.fn("readRestartTranscript")(function* (
   const recorded = yield* readProviderReplayTranscript(
     new URL(`./fixtures/${SCENARIO}/claude_transcript.ndjson`, import.meta.url),
   );
+
   const rootResult = recorded.entries.findIndex(
     (entry) => entry.type === "emit_inbound" && entry.label === "result",
   );
 
   const queryOpen = recorded.entries[0];
-  const openFrame = queryOpen?.type === "expect_outbound" ? queryOpen.frame : undefined;
-  const queryOptions: unknown =
-    typeof openFrame === "object" && openFrame !== null
-      ? Reflect.get(openFrame, "options")
-      : undefined;
-  if (typeof queryOptions !== "object" || queryOptions === null) {
+
+  const queryOptions =
+    queryOpen?.type === "expect_outbound" ? field(replayFrame(queryOpen), "options") : undefined;
+
+  if (!isJsonObject(queryOptions)) {
     throw new Error(`${SCENARIO} must open with a recorded query.open frame.`);
   }
-  const { sessionId: _sessionId, ...resumeOptions } = queryOptions as Record<string, unknown>;
+
+  const { sessionId: _sessionId, ...resumeOptions } = queryOptions;
+
   const resumedTurn = (label: string, text: string): ReadonlyArray<ProviderReplayEntry> => [
     {
       type: "expect_outbound",
@@ -114,6 +122,7 @@ const readRestartTranscript = Effect.fn("readRestartTranscript")(function* (
       },
     },
   ];
+
   return yield* ClaudeOrchestratorReplayHarness.decodeTranscript({
     ...recorded,
     entries: [
@@ -138,10 +147,12 @@ const runRestart = Effect.fn("runRestart")(function* (input: {
   const workspace = yield* checkpointWorkspace(SCENARIO);
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const tempDir = yield* Effect.acquireRelease(
     fs.makeTempDirectory({ prefix: "t3-orchestration-v2-restart-note-" }),
     (directory) => fs.remove(directory, { recursive: true, force: true }).pipe(Effect.orDie),
   );
+
   const materialized = yield* materializeFixtureInput({
     scenario: SCENARIO,
     fixtureInput: {
@@ -158,10 +169,13 @@ const runRestart = Effect.fn("runRestart")(function* (input: {
   const phase1Steps = materialized.steps.slice(0, firstIdle + 1);
   const phase2Steps = materialized.steps.slice(firstIdle + 1);
   const { harness, assertComplete } = makeClaudeRestartReplayHarness(transcript);
+
   const layerDatabase = SqlitePersistence.layerFromPath(path.join(tempDir, "state.sqlite")).pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+
   const snapshotPath = path.join(tempDir, "restart-state.sqlite");
+
   const scenario = (name: string, steps: typeof materialized.steps) => ({
     name: `${SCENARIO}:${name}`,
     transcript,
@@ -172,6 +186,7 @@ const runRestart = Effect.fn("runRestart")(function* (input: {
   });
 
   const beforeScenario = scenario("before-restart", phase1Steps);
+
   const before = yield* Effect.scoped(
     Effect.gen(function* () {
       const result = yield* runOrchestratorV2Scenario(beforeScenario);
@@ -180,14 +195,18 @@ const runRestart = Effect.fn("runRestart")(function* (input: {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const threadId = materialized.projectionThreadIds[0];
+
       if (threadId === undefined) {
         return yield* Effect.die("restart scenario has no projection thread");
       }
+
       const projection = yield* orchestrator.getThreadProjection(threadId);
       const session = projection.providerSessions[0];
+
       if (session === undefined) {
         return yield* Effect.die("restart scenario has no provider session");
       }
+
       // Snapshot the legacy running task before exit cleanup settles it, then
       // seed the stopped session that older runtimes could leave after a crash.
       const now = yield* DateTime.now;
@@ -205,6 +224,7 @@ const runRestart = Effect.fn("runRestart")(function* (input: {
       });
       const sql = yield* SqlClient.SqlClient;
       yield* sql`VACUUM INTO ${snapshotPath}`;
+
       return result;
     }).pipe(
       Effect.provide(
@@ -217,18 +237,22 @@ const runRestart = Effect.fn("runRestart")(function* (input: {
       ),
     ),
   );
+
   const snapshotDatabase = SqlitePersistence.layerFromPath(snapshotPath).pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+
   const settled = projectionFor(before, SCENARIO);
   assert.equal(settled.runs[0]?.status, "completed");
   assert.equal(settled.subagents[0]?.status, "running");
 
   const restartScenario = scenario("restarted", []);
+
   const restarted = yield* Effect.scoped(
     Effect.gen(function* () {
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       yield* worker.drain();
+
       return yield* runOrchestratorV2Scenario(restartScenario);
     }).pipe(
       Effect.provide(
@@ -240,6 +264,7 @@ const runRestart = Effect.fn("runRestart")(function* (input: {
       ),
     ),
   );
+
   const recovered = projectionFor(restarted, SCENARIO);
   assert.deepEqual(
     recovered.runs.map((run) => run.status),
@@ -258,6 +283,7 @@ const runRestart = Effect.fn("runRestart")(function* (input: {
   yield* assertComplete;
   const projection = projectionFor(after, SCENARIO);
   assert.equal(projection.subagents[0]?.status, "cancelled");
+
   return projection;
 });
 
@@ -277,6 +303,7 @@ describe("restart-cancelled background work", () => {
           userMessagesAfterRestart: [FIRST_AFTER_RESTART, SECOND_AFTER_RESTART],
           continueThreadsAfterServerUpdate,
         });
+
         assert.deepEqual(
           projection.runs.map((run) => run.status),
           ["completed", "completed", "completed"],
@@ -300,11 +327,13 @@ describe("restart-cancelled background work", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const slashCommand = "/review the diff";
+
         const projection = yield* runRestart({
           resumedPrompts: [slashCommand, `${NOTE}\n\nUser message:\n${SECOND_AFTER_RESTART}`],
           userMessagesAfterRestart: [slashCommand, SECOND_AFTER_RESTART],
           continueThreadsAfterServerUpdate: false,
         });
+
         assert.deepEqual(
           projection.runs.map((run) => run.status),
           ["completed", "completed", "completed"],
@@ -318,3 +347,7 @@ describe("restart-cancelled background work", () => {
     ),
   );
 });
+
+function isJsonObject(value: ReplayFrame): value is Schema.JsonObject {
+  return Predicate.isObject(value);
+}

@@ -2,8 +2,11 @@ import { AuthFilesystemReadScope, EnvironmentId, type AuthSessionState } from "@
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
+  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   session: null as Pick<AuthSessionState, "authenticated" | "scopes"> | null,
+  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   sessionError: null as string | null,
+  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   phase: "connected" as "connected" | "offline",
   sessionAtom: {},
   searchAtom: {},
@@ -17,34 +20,46 @@ vi.mock("react", async (importOriginal) => ({
   useMemo: <A>(factory: () => A) => factory(),
   useState: <A>(value: A) => [value, vi.fn()],
 }));
+
 vi.mock("gt-react-native", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react-native")>();
+
   return { ...gt, useGT: () => gt.mFallback, useMessages: () => gt.mFallback };
 });
+
 vi.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => state.sessionAtom },
 }));
+
 vi.mock("./presentation", () => ({
   useEnvironmentPresentation: () => ({
     isReady: true,
     presentation: { connection: { phase: state.phase, error: null } },
   }),
 }));
+
 vi.mock("./pull-requests", () => ({ composerPullRequests: {} }));
+
 vi.mock("./projects", () => ({
   projectEnvironment: {
-    searchEntries: (target: unknown) => {
+    searchEntries: <Target>(target: Target) => {
       state.searchRequests(target);
+
       return state.searchAtom;
     },
   },
 }));
+
 vi.mock("./atom-registry", () => ({ appAtomRegistry: {} }));
+
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
+
 vi.mock("./threads", () => ({ useEnvironmentThread: vi.fn() }));
+
 vi.mock("./vcs", () => ({ vcsEnvironment: {} }));
+
 vi.mock("./query", () => ({
-  useEnvironmentQuery: (atom: unknown) => ({
+  useEnvironmentQuery: <QueryAtom>(atom: QueryAtom) => ({
     data:
       atom === state.sessionAtom
         ? state.session

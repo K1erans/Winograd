@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
+import type * as Types from "effect/Types";
 import { ChildProcessSpawner } from "effect/process";
 
 import {
@@ -24,6 +25,7 @@ import type { SourceControlProcessInput } from "@t3tools/source-control-core/ser
 
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { Predicate } from "effect";
 
 export interface VcsProcessInput {
   readonly operation: string;
@@ -66,6 +68,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
 const OUTPUT_TRUNCATED_MARKER = "\n\n[truncated]";
 const VCS_PROCESS_CONCURRENCY = 8;
+
 // Forge CLIs can take seconds per call; cap them together so git, checkpoints included, keeps slots.
 const NON_GIT_PROCESS_CONCURRENCY = VCS_PROCESS_CONCURRENCY / 2;
 
@@ -115,8 +118,10 @@ export const gitConfigEnv = (
   const countKeys = Object.keys(env).filter((name) =>
     platform === "win32" ? name.toUpperCase() === "GIT_CONFIG_COUNT" : name === "GIT_CONFIG_COUNT",
   );
+
   const countKey = countKeys.at(-1) ?? "GIT_CONFIG_COUNT";
   const inherited = env[countKey];
+
   if (
     inherited !== undefined &&
     inherited !== "" &&
@@ -125,7 +130,9 @@ export const gitConfigEnv = (
   ) {
     return {};
   }
+
   const count = inherited === undefined || inherited === "" ? 0 : Number.parseInt(inherited, 10);
+
   return {
     ...Object.fromEntries([...countKeys, countKey].map((name) => [name, String(count + 1)])),
     [`GIT_CONFIG_KEY_${count}`]: key,
@@ -150,9 +157,11 @@ const SERVER_GIT_CONFIG = [
 
 export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => {
   const added: NodeJS.ProcessEnv = {};
+
   for (const [key, value] of SERVER_GIT_CONFIG) {
     Object.assign(added, gitConfigEnv({ ...env, ...added }, key, value, platform));
   }
+
   return added;
 };
 
@@ -222,6 +231,7 @@ const isTransientGitExit = (stderr: string) =>
 const FULL_FSYNC_ARG = "core.fsyncMethod=fsync";
 const BATCH_FSYNC_ARG = "core.fsyncMethod=batch";
 const WRITEOUT_ONLY_FSYNC_ARG = "core.fsyncMethod=writeout-only";
+
 const canRetryFullFsync = (stderr: string) =>
   /fsync error on [^\r\n]+: operation not supported\r?$/im.test(stderr) ||
   /cannot update ref [^\r\n]+: couldn't write '[^\r\n]+\.lock'\r?$/im.test(stderr);
@@ -233,12 +243,15 @@ export const make = Effect.gen(function* () {
   const nonGitProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY);
   const backgroundProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY - 1);
   const keyedProcesses = new Map<string, Semaphore.Semaphore>();
+
   const keyedPermit = (concurrency: NonNullable<VcsProcessInput["concurrency"]>) => {
     let semaphore = keyedProcesses.get(concurrency.key);
+
     if (semaphore === undefined) {
       semaphore = Semaphore.makeUnsafe(concurrency.limit);
       keyedProcesses.set(concurrency.key, semaphore);
     }
+
     return semaphore.withPermits(1);
   };
 
@@ -247,64 +260,75 @@ export const make = Effect.gen(function* () {
     baseError: VcsProcessErrorContext,
   ) {
     let failedExit = false;
-    const execution = processRunner
-      .run({
-        command: input.command,
-        args: input.args,
-        cwd: input.cwd,
-        ...(input.spawnCwd !== undefined ? { spawnCwd: input.spawnCwd } : {}),
-        ...(input.stdin !== undefined ? { stdin: input.stdin } : {}),
-        ...(input.onStdoutChunk !== undefined ? { onStdoutChunk: input.onStdoutChunk } : {}),
-        ...(input.onSpawn !== undefined ? { onSpawn: input.onSpawn } : {}),
-        env: {
-          ...(input.command === "git"
-            ? unsetInheritedRepositoryEnv(process.env, hostPlatform)
-            : {}),
-          // Failures are read by English patterns; without LANG, macOS Git follows the system language.
-          // LANGUAGE leaves LC_CTYPE, which hooks inherit, alone.
-          ...(input.command === "git" ? { LANGUAGE: "C" } : {}),
-          ...input.env,
-          ...serverGitConfigEnv({ ...process.env, ...input.env }, hostPlatform),
-        },
-        timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-        maxOutputBytes: input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
-        outputMode: input.outputMode ?? "truncate",
-        truncatedMarker: input.appendTruncationMarker ? OUTPUT_TRUNCATED_MARKER : "",
-        timeoutBehavior: "error",
-      })
-      .pipe(
-        Effect.tap((result) => {
-          failedExit = result.code === null || (!input.allowNonZeroExit && result.code !== 0);
-          return Effect.void;
+
+    const gitOnlyEnv: NodeJS.ProcessEnv =
+      input.command === "git"
+        ? {
+            ...unsetInheritedRepositoryEnv(process.env, hostPlatform),
+            // Failures are read by English patterns; without LANG, macOS Git follows the system language.
+            // LANGUAGE leaves LC_CTYPE, which hooks inherit, alone.
+            LANGUAGE: "C",
+          }
+        : {};
+
+    const runInput: Types.Mutable<Parameters<typeof processRunner.run>[0]> = {
+      command: input.command,
+      args: input.args,
+      cwd: input.cwd,
+      env: {
+        ...gitOnlyEnv,
+        ...input.env,
+        ...serverGitConfigEnv({ ...process.env, ...input.env }, hostPlatform),
+      },
+      timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      maxOutputBytes: input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
+      outputMode: input.outputMode ?? "truncate",
+      truncatedMarker: input.appendTruncationMarker ? OUTPUT_TRUNCATED_MARKER : "",
+      timeoutBehavior: "error",
+    };
+
+    if (input.spawnCwd !== undefined) runInput.spawnCwd = input.spawnCwd;
+
+    if (input.stdin !== undefined) runInput.stdin = input.stdin;
+
+    if (input.onStdoutChunk !== undefined) runInput.onStdoutChunk = input.onStdoutChunk;
+
+    if (input.onSpawn !== undefined) runInput.onSpawn = input.onSpawn;
+
+    const execution = processRunner.run(runInput).pipe(
+      Effect.tap((result) => {
+        failedExit = result.code === null || (!input.allowNonZeroExit && result.code !== 0);
+
+        return Effect.void;
+      }),
+      Effect.mapError(
+        Match.valueTags({
+          ProcessSpawnError: (error) =>
+            VcsProcessSpawnError.fromProcessSpawnError(baseError, error),
+          ProcessOutputLimitError: (error) =>
+            new VcsProcessOutputLimitError({
+              ...baseError,
+              stream: error.stream,
+              maxBytes: error.maxBytes,
+              observedBytes: error.observedBytes,
+            }),
+          ProcessTimeoutError: (error) =>
+            VcsProcessTimeoutError.fromProcessTimeoutError(baseError, error),
+          ProcessStdinError: (error) =>
+            new VcsProcessStdinWriteError({
+              ...baseError,
+              stdinBytes: error.stdinBytes,
+              cause: error.cause,
+            }),
+          ProcessReadError: (error) =>
+            new VcsProcessOutputReadError({
+              ...baseError,
+              stream: error.stream,
+              cause: error.cause,
+            }),
         }),
-        Effect.mapError(
-          Match.valueTags({
-            ProcessSpawnError: (error) =>
-              VcsProcessSpawnError.fromProcessSpawnError(baseError, error),
-            ProcessOutputLimitError: (error) =>
-              new VcsProcessOutputLimitError({
-                ...baseError,
-                stream: error.stream,
-                maxBytes: error.maxBytes,
-                observedBytes: error.observedBytes,
-              }),
-            ProcessTimeoutError: (error) =>
-              VcsProcessTimeoutError.fromProcessTimeoutError(baseError, error),
-            ProcessStdinError: (error) =>
-              new VcsProcessStdinWriteError({
-                ...baseError,
-                stdinBytes: error.stdinBytes,
-                cause: error.cause,
-              }),
-            ProcessReadError: (error) =>
-              new VcsProcessOutputReadError({
-                ...baseError,
-                stream: error.stream,
-                cause: error.cause,
-              }),
-          }),
-        ),
-      );
+      ),
+    );
 
     return yield* input.command === "git"
       ? execution.pipe(
@@ -359,6 +383,7 @@ export const make = Effect.gen(function* () {
 
     if (!input.allowNonZeroExit && result.code !== 0) {
       const failureKind = classifyNonZeroExit(result.stderr, input.classifyFailure);
+
       const error = VcsProcessExitError.fromProcessExit(
         baseError,
         {
@@ -367,14 +392,22 @@ export const make = Effect.gen(function* () {
           stderrTruncated: result.stderrTruncated,
         },
         failureKind,
-        {
-          retryable:
-            input.command === "git" &&
-            failureKind === "command-failed" &&
-            isTransientGitExit(result.stderr),
-          ...(input.notFoundDetail === undefined ? {} : { notFoundDetail: input.notFoundDetail }),
-        },
+        input.notFoundDetail === undefined
+          ? {
+              retryable:
+                input.command === "git" &&
+                failureKind === "command-failed" &&
+                isTransientGitExit(result.stderr),
+            }
+          : {
+              retryable:
+                input.command === "git" &&
+                failureKind === "command-failed" &&
+                isTransientGitExit(result.stderr),
+              notFoundDetail: input.notFoundDetail,
+            },
       );
+
       if (
         input.command === "git" &&
         /^fatal: unable to create ['"][^\r\n]*[/\\]index\.lock['"]: file exists\.?$/im.test(
@@ -386,6 +419,7 @@ export const make = Effect.gen(function* () {
           detail: GIT_INDEX_LOCKED_DETAIL,
         });
       }
+
       return yield* error;
     }
 
@@ -402,6 +436,7 @@ export const make = Effect.gen(function* () {
 
   const run = Effect.fn("VcsProcess.run")(function* (input: VcsProcessInput) {
     const bounded = vcsProcesses.withPermits(1)(runUnbounded(input));
+
     if (
       input.command === "git" &&
       input.operation === CHECKPOINT_CAPTURE_OPERATION &&
@@ -416,13 +451,16 @@ export const make = Effect.gen(function* () {
         ),
         Effect.retry({
           times: 2,
-          while: (error) => error._tag === "VcsProcessExitError" && error.retryable === true,
+          while: (error) =>
+            Predicate.isTagged(error, "VcsProcessExitError") && error.retryable === true,
           schedule: Schedule.spaced(Duration.millis(75)),
         }),
       );
     }
+
     const shared = input.command === "git" ? bounded : nonGitProcesses.withPermits(1)(bounded);
     const keyed = input.concurrency === undefined ? shared : keyedPermit(input.concurrency)(shared);
+
     // Taken first, so a background call still waiting holds no permit another call needs.
     return yield* input.command !== "git" && (yield* Background)
       ? backgroundProcesses.withPermits(1)(keyed)

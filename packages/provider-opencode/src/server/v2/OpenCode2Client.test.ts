@@ -21,11 +21,13 @@ const INFO_BODY = '{"version":"2.0.18","pid":4242,"urls":[],"paths":{"tmp":"/tmp
 
 const authorizationFor = (password: string | Redacted.Redacted) => {
   const seen: Array<string | undefined> = [];
+
   const layerCapturing = Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
       Effect.sync(() => {
         seen.push(request.headers.authorization);
+
         return HttpClientResponse.fromWeb(
           request,
           new Response(INFO_BODY, { headers: { "content-type": "application/json" } }),
@@ -33,10 +35,12 @@ const authorizationFor = (password: string | Redacted.Redacted) => {
       }),
     ),
   );
+
   return Effect.gen(function* () {
     const opencode = yield* OpenCode2Client.OpenCode2Client;
     const { client } = yield* opencode.connect({ baseUrl: "http://127.0.0.1:4096", password });
     yield* client.server.info();
+
     return seen[0];
   }).pipe(Effect.provide(OpenCode2Client.layer.pipe(Layer.provide(layerCapturing))));
 };
@@ -59,20 +63,25 @@ describe("OpenCode2Client event subscription", () => {
   it.effect("times out and cancels a subscription with no response headers", () =>
     Effect.gen(function* () {
       const cancelled = yield* Deferred.make<void>();
+
       const transport = Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make((request) => {
           assert.strictEqual(request.url, "http://127.0.0.1:4096/api/event");
+
           return Effect.never.pipe(Effect.ensuring(Deferred.succeed(cancelled, undefined)));
         }),
       );
+
       const opencode = yield* OpenCode2Client.OpenCode2Client.pipe(
         Effect.provide(OpenCode2Client.layer.pipe(Layer.provide(transport))),
       );
+
       const { events } = yield* opencode.connect({
         baseUrl: "http://127.0.0.1:4096",
         password: "test-password",
       });
+
       const opening = yield* events.pipe(Effect.flip, Effect.forkScoped);
 
       yield* TestClock.adjust("10 seconds");
@@ -92,7 +101,14 @@ const previous = {
   time: { created: 1088 },
 };
 
-const compaction = (fields: Record<string, unknown>) => ({
+interface CompactionFixtureFields {
+  readonly status?: string;
+  readonly metadata?: { readonly keepID?: string; readonly recent?: string };
+  readonly recent?: string | number;
+  readonly reason?: string;
+}
+
+const compaction = (fields: CompactionFixtureFields) => ({
   type: "compaction",
   id: "msg_repro089",
   time: { created: 1089 },
@@ -108,6 +124,7 @@ const listHistory = (messages: ReadonlyArray<unknown>) =>
       HttpClient.make((request) =>
         Effect.sync(() => {
           assert.include(request.url, "/api/session/ses_repro/message");
+
           return HttpClientResponse.fromWeb(
             request,
             new Response(JSON.stringify({ data: messages, cursor: {} }), {
@@ -117,29 +134,36 @@ const listHistory = (messages: ReadonlyArray<unknown>) =>
         }),
       ),
     );
+
     const opencode = yield* OpenCode2Client.OpenCode2Client.pipe(
       Effect.provide(OpenCode2Client.layer.pipe(Layer.provide(transport))),
     );
+
     const { client } = yield* opencode.connect({
       baseUrl: "http://127.0.0.1:4096",
       password: "test-password",
     });
+
     return yield* client.message.list({ sessionID: Session.ID.make("ses_repro"), order: "asc" });
   });
 
 describe("OpenCode2Client message history", () => {
   it.effect.each([
-    { status: "running", shape: "native keepID", fields: { metadata: { keepID: previous.id } } },
-    { status: "completed", shape: "native keepID", fields: { metadata: { keepID: previous.id } } },
-    { status: "running", shape: "native without metadata", fields: {} },
-    { status: "completed", shape: "native without metadata", fields: {} },
+    { status: "running", encoding: "native keepID", fields: { metadata: { keepID: previous.id } } },
     {
       status: "completed",
-      shape: "legacy metadata",
+      encoding: "native keepID",
+      fields: { metadata: { keepID: previous.id } },
+    },
+    { status: "running", encoding: "native without metadata", fields: {} },
+    { status: "completed", encoding: "native without metadata", fields: {} },
+    {
+      status: "completed",
+      encoding: "legacy metadata",
       fields: { metadata: { recent: previous.id } },
     },
-    { status: "running", shape: "top-level", fields: { recent: previous.id } },
-  ] as const)("decodes a $status compaction in the $shape format", ({ status, fields }) =>
+    { status: "running", encoding: "top-level", fields: { recent: previous.id } },
+  ] as const)("decodes a $status compaction in the $encoding format", ({ status, fields }) =>
     Effect.gen(function* () {
       const history = yield* listHistory([previous, compaction({ status, ...fields })]);
 
@@ -170,12 +194,15 @@ describe("OpenCode2Client message history", () => {
     }),
   );
 });
+
 it.effect("closes an event subscription that recovery has not started reading", () =>
   Effect.gen(function* () {
     const signals: Array<AbortSignal> = [];
+
     const http = HttpClient.make((request, _url, signal) =>
       Effect.sync(() => {
         signals.push(signal);
+
         return HttpClientResponse.fromWeb(
           request,
           new Response(": connected\n\n", {
@@ -184,16 +211,20 @@ it.effect("closes an event subscription that recovery has not started reading", 
         );
       }),
     );
+
     const opencode = yield* OpenCode2Client.make.pipe(
       Effect.provideService(HttpClient.HttpClient, http),
     );
+
     const connection = yield* opencode.connect({
       baseUrl: "http://127.0.0.1:4096",
       password: "test",
     });
+
     const scope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
       Scope.close(scope, Exit.void),
     );
+
     yield* connection.events.pipe(Effect.provideService(Scope.Scope, scope), Effect.asVoid);
     assert.isFalse(signals[0]!.aborted);
     yield* Scope.close(scope, Exit.void);
@@ -213,15 +244,18 @@ describe("OpenCode2Client native image jobs", () => {
           assert.deepEqual(UrlParams.toRecord(request.urlParams), {
             "location[directory]": location,
           });
+
           return HttpClientResponse.fromWeb(
             request,
             new Response(Buffer.from("iVBORw0KGgo=", "base64")),
           );
         }),
       );
+
       const service = yield* OpenCode2Client.make.pipe(
         Effect.provideService(HttpClient.HttpClient, transport),
       );
+
       const api = yield* service.connect({ baseUrl: "http://remote.test", password: "secret" });
       assert.deepEqual(yield* api.readImage(path, "/work"), {
         uri: "data:image/png;base64,iVBORw0KGgo=",
@@ -237,9 +271,11 @@ describe("OpenCode2Client native image jobs", () => {
           HttpClientResponse.fromWeb(request, new Response(new Uint8Array(11 * 1024 * 1024))),
         ),
       );
+
       const service = yield* OpenCode2Client.make.pipe(
         Effect.provideService(HttpClient.HttpClient, transport),
       );
+
       const api = yield* service.connect({ baseUrl: "http://remote.test", password: "secret" });
       const result = yield* api.readImage("/work/image.png", "/work").pipe(Effect.result);
       assert.equal(result._tag, "Failure");
@@ -256,9 +292,11 @@ describe("OpenCode2Client native image jobs", () => {
         path: "/work/image",
         model: "test/image",
       } as const;
+
       const transport = HttpClient.make((request) =>
         Effect.sync(() => {
           assert.strictEqual(request.headers.authorization, utf8Basic("secret"));
+
           return HttpClientResponse.fromWeb(
             request,
             Response.json({
@@ -272,9 +310,11 @@ describe("OpenCode2Client native image jobs", () => {
           );
         }),
       );
+
       const service = yield* OpenCode2Client.make.pipe(
         Effect.provideService(HttpClient.HttpClient, transport),
       );
+
       const api = yield* service.connect({ baseUrl: "http://remote.test", password: "secret" });
       assert.deepEqual(yield* api.imageJobs("ses_owner"), [job]);
     }),
@@ -286,11 +326,13 @@ describe("OpenCode2Client usage limits", () => {
     Effect.gen(function* () {
       let workspace = "wrk_remote";
       let usageURL: string | undefined;
+
       const transport = HttpClient.make((request) => {
         assert.strictEqual(request.headers.authorization, utf8Basic("remote-password"));
         assert.deepStrictEqual(Array.from(request.urlParams), [
           ["location[directory]", "/remote/project"],
         ]);
+
         if (request.url === "https://remote.example/prefix/api/provider")
           return Effect.succeed(
             HttpClientResponse.fromWeb(
@@ -310,6 +352,7 @@ describe("OpenCode2Client usage limits", () => {
           request.url,
           "https://remote.example/prefix/api/experimental/usage/limits",
         );
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -386,13 +429,16 @@ describe("OpenCode2Client usage limits", () => {
           ),
         );
       });
+
       const opencode = yield* OpenCode2Client.make.pipe(
         Effect.provideService(HttpClient.HttpClient, transport),
       );
+
       const api = yield* opencode.connect({
         baseUrl: "https://remote.example/prefix",
         password: "remote-password",
       });
+
       const first = yield* api.usageLimits("/remote/project");
       assert.isDefined(first);
       assert.deepStrictEqual(
@@ -415,10 +461,12 @@ describe("OpenCode2Client usage limits", () => {
       const next = yield* api.usageLimits("/remote/project");
       assert.notStrictEqual(next?.credentialFingerprint, first?.credentialFingerprint);
       workspace = "wrk_remote";
+
       const otherEnvironment = yield* opencode.connect({
         baseUrl: "https://remote.example/prefix",
         password: "remote-password",
       });
+
       assert.strictEqual(
         (yield* otherEnvironment.usageLimits("/remote/project"))?.credentialFingerprint,
         first?.credentialFingerprint,
@@ -426,6 +474,7 @@ describe("OpenCode2Client usage limits", () => {
       workspace = "wrk_switched";
       assert.strictEqual(next?.externalUsage?.label, "wrk_switched");
       assert.strictEqual(next?.externalUsage?.url, "https://opencode.ai/console/wrk_switched");
+
       for (const url of [
         "not a URL",
         "javascript:alert(1)",
@@ -437,6 +486,7 @@ describe("OpenCode2Client usage limits", () => {
         assert.strictEqual(invalid?.externalUsage, undefined);
         assert.deepStrictEqual(invalid?.windows, next?.windows);
       }
+
       usageURL = "http://console.example/workspace/usage";
       assert.strictEqual((yield* api.usageLimits("/remote/project"))?.externalUsage?.url, usageURL);
     }),
@@ -459,6 +509,7 @@ describe("OpenCode2Client usage limits", () => {
           ),
         ),
       );
+
       const api = yield* opencode.connect({ baseUrl: "https://old.example", password: "secret" });
       assert.strictEqual(yield* api.usageLimits("/remote"), undefined);
     }),
@@ -481,12 +532,14 @@ describe("OpenCode2Client usage limits", () => {
         [503, {}, "probeFailed"],
         [
           503,
-          {
-            _tag: "ServiceUnavailableError",
+          Schema.TaggedStruct("ServiceUnavailableError", {
+            message: Schema.String,
+            service: Schema.String,
+          }).make({
             message:
               "OpenCode Console budgets are unavailable: StatusCode: non 2xx status code (401 GET https://opencode.ai/console/api/policies/current-budgets)",
             service: "opencode",
-          },
+          }),
           "probeFailed",
         ],
         [401, {}, "probeFailed"],
@@ -500,14 +553,19 @@ describe("OpenCode2Client usage limits", () => {
             ),
           ),
         );
+
         const api = yield* opencode.connect({
           baseUrl: "https://remote.example",
           password: "secret",
         });
+
         const result = yield* api.usageLimits("/remote");
+
         if (reason === undefined) assert.strictEqual(result, undefined);
         else assert.strictEqual(result?.unavailable?.reason, reason);
+
         if (reason === "unsupported") assert.strictEqual(result?.unavailable?.message, undefined);
+
         if ("message" in body)
           assert.include(result?.unavailable?.message ?? "", "OpenCode Console budgets");
       }

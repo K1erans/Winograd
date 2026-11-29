@@ -12,12 +12,15 @@ const RUNBOOK_URL =
 
 const LINK_ROUTE = `"/v1/client/environment-links"`;
 const TUNNEL_ROUTES = `"/v1/environments/:environmentId/tunnel", "/v1/environments/:environmentId/tunnel/recovery"`;
+
 // The Cloudflare SDK client spans record the host but not the full URL.
 const CLOUDFLARE_API = `['attributes.server.address'] == "api.cloudflare.com"`;
 const STATUS = `toint(['attributes.http.response.status_code'])`;
+
 // The tunnel reaper records its counters on this span every five minutes,
 // including while cleanup is off.
 const SWEEP = `name == "relay.managed_endpoint_reaper.sweep"`;
+
 const sweepCounter = (field: string) =>
   `toint(['attributes.custom']['relay.managed_endpoint_reaper.${field}'])`;
 
@@ -244,6 +247,7 @@ const relayDashboardCharts = (dataset: string): ReadonlyArray<QueryChart> => {
   const linkRequests = `${source}\n| where kind == "server" and ['attributes.http.request.method'] == "POST" and ['attributes.http.route'] == ${LINK_ROUTE}`;
   const tunnelRequests = `${source}\n| where kind == "server" and ['attributes.http.request.method'] == "POST" and ['attributes.http.route'] in (${TUNNEL_ROUTES})`;
   const clientConnections = `${source}\n| where name == "relay.connection.attempt" and error != true\n| extend surface = tostring(['resource.custom']['t3.client.surface'])\n| where isnotempty(surface)`;
+
   return [
     timeSeries(
       "traffic",
@@ -381,7 +385,9 @@ export const notifierConfig = (name: string) =>
 export const RelayMonitoring = Effect.fn("RelayMonitoring")(function* (traces: Axiom.Dataset) {
   const { stage } = yield* Alchemy.Stack;
   const page = yield* notifierConfig("RELAY_ALERT_NOTIFIER_ID");
+
   if (Option.isNone(page)) return;
+
   const notifiers: Record<Severity, Option.Option<string>> = {
     page,
     warn: yield* notifierConfig("RELAY_WARNING_NOTIFIER_ID"),
@@ -406,6 +412,7 @@ export const RelayMonitoring = Effect.fn("RelayMonitoring")(function* (traces: A
   yield* Axiom.Dashboard("RelayHealthDashboard", {
     dashboard: Output.map(traces.name, (dataset) => {
       const charts = relayDashboardCharts(dataset);
+
       return {
         name: relayResourceNameForStage("t3-code-relay-health", stage),
         // Shared with the whole org. An empty owner only means that for API

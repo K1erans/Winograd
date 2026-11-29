@@ -9,6 +9,7 @@ import * as Cause from "effect/Cause";
 import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { describe, expect } from "vite-plus/test";
@@ -32,6 +33,7 @@ describe("DesktopTelemetryReceiver", () => {
           certificatePath,
           [...NodeTls.getCACertificates("system"), ...NodeTls.rootCertificates].join("\n"),
         );
+
         const child = yield* spawner.spawn(
           ChildProcess.make(
             process.execPath,
@@ -67,6 +69,7 @@ NodeAssert.deepEqual(fingerprints(NodeTls.getCACertificates("default")), expecte
             },
           ),
         );
+
         const result = yield* Effect.all(
           {
             stderr: child.stderr.pipe(Stream.decodeText(), Stream.mkString),
@@ -74,6 +77,7 @@ NodeAssert.deepEqual(fingerprints(NodeTls.getCACertificates("default")), expecte
           },
           { concurrency: "unbounded" },
         );
+
         expect(result.exitCode, result.stderr).toBe(0);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -95,6 +99,7 @@ NodeAssert.deepEqual(fingerprints(NodeTls.getCACertificates("default")), expecte
       yield* fs.writeFileString(certificatePath, `${extra}\n${replacement}`);
       const environment: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };
       const applySnapshot = makeApplyDesktopShellEnvironmentSnapshot(environment, "darwin");
+
       const message = {
         version: 1,
         type: "shellEnvironment",
@@ -102,8 +107,10 @@ NodeAssert.deepEqual(fingerprints(NodeTls.getCACertificates("default")), expecte
         discovered: true,
         environment: { NODE_EXTRA_CA_CERTS: certificatePath },
       } as const;
+
       const fingerprints = (certificates: ReadonlyArray<string>) =>
         certificates.map((pem) => new NodeCrypto.X509Certificate(pem).fingerprint256).sort();
+
       yield* applySnapshot({ ...message, platform: "win32" });
       expect(fingerprints(NodeTls.getCACertificates("default"))).toEqual(fingerprints([baseline]));
       expect(environment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING).toBe("1");
@@ -139,7 +146,7 @@ NodeAssert.deepEqual(fingerprints(NodeTls.getCACertificates("default")), expecte
       );
       expect(warnings).toHaveLength(1);
       expect(warnings[0]!.message).toEqual(["Failed to update desktop shell TLS certificates."]);
-      expect(Cause.squash(warnings[0]!.cause)).toMatchObject({ _tag: "PlatformError" });
+      expect(Cause.squash(warnings[0]!.cause)).toBeInstanceOf(PlatformError.PlatformError);
       expect(fingerprints(NodeTls.getCACertificates("default"))).toEqual(
         fingerprints([baseline, replacement]),
       );
@@ -171,6 +178,7 @@ NodeAssert.deepEqual(fingerprints(NodeTls.getCACertificates("default")), expecte
           UNRELATED: "keep",
           T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         };
+
         yield* makeApplyDesktopShellEnvironmentSnapshot(
           environment,
           "darwin",
@@ -181,12 +189,16 @@ NodeAssert.deepEqual(fingerprints(NodeTls.getCACertificates("default")), expecte
           discovered,
           environment: { PATH: "/fresh/bin", JAVA_HOME: null },
         });
-        expect(environment).toEqual({
+
+        const expected: NodeJS.ProcessEnv = {
           PATH: applied ? "/fresh/bin" : "/old/bin",
-          ...(applied ? {} : { JAVA_HOME: "/old/java" }),
           UNRELATED: "keep",
-          ...(pending ? { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" } : {}),
-        });
+        };
+
+        if (!applied) expected.JAVA_HOME = "/old/java";
+
+        if (pending) expected.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING = "1";
+        expect(environment).toEqual(expected);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

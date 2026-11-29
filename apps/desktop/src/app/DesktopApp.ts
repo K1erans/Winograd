@@ -44,6 +44,7 @@ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts"
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { msg } from "gt-i18n";
 import { m } from "../i18n/messages.ts";
+import { Predicate } from "effect";
 
 const DEFAULT_DESKTOP_BACKEND_PORT = 3773;
 const MAX_TCP_PORT = 65_535;
@@ -98,6 +99,7 @@ const resolveDesktopBackendPort = Effect.fn("resolveDesktopBackendPort")(functio
   }
 
   const net = yield* NetService.NetService;
+
   for (let port = DEFAULT_DESKTOP_BACKEND_PORT; port <= MAX_TCP_PORT; port += 1) {
     let availableOnEveryHost = true;
 
@@ -139,13 +141,14 @@ const handleFatalStartupError = Effect.fn("desktop.startup.handleFatalStartupErr
   const electronApp = yield* ElectronApp.ElectronApp;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
   const message = error instanceof Error ? error.message : String(error);
+
   const detail =
-    error instanceof Error && typeof error.stack === "string" ? `\n${error.stack}` : "";
-  yield* logStartupError("fatal startup error", {
-    stage,
-    message,
-    ...(detail.length > 0 ? { detail } : {}),
-  });
+    error instanceof Error && Predicate.isString(error.stack) ? `\n${error.stack}` : "";
+
+  yield* logStartupError(
+    "fatal startup error",
+    detail.length > 0 ? { stage, message, detail } : { stage, message },
+  );
   const wasQuitting = yield* state.beginQuit;
 
   if (!wasQuitting) {
@@ -154,6 +157,7 @@ const handleFatalStartupError = Effect.fn("desktop.startup.handleFatalStartupErr
       `Stage: ${stage}\n${message}${detail}`,
     );
   }
+
   yield* shutdown.request;
   yield* electronApp.quit;
 });
@@ -225,6 +229,7 @@ const startLocalBackend = Effect.gen(function* () {
 
   if (!settings.localEnvironmentEnabled) {
     yield* logBootstrapInfo("bootstrap skipping local environment (disabled in settings)");
+
     return false;
   }
 
@@ -236,6 +241,7 @@ const startLocalBackend = Effect.gen(function* () {
   }
 
   yield* DesktopBackendPool.recoverLocalBackend;
+
   // A backend started while another server holds this home's lock can only exit with code 78.
   if (
     !(settings.wslOnly && settings.wslBackendEnabled) &&
@@ -250,6 +256,7 @@ const startLocalBackend = Effect.gen(function* () {
       DesktopHomeOwner.homeOwnedMessage(owner),
     );
     yield* (yield* ElectronApp.ElectronApp).quit;
+
     return false;
   }
 
@@ -259,10 +266,9 @@ const startLocalBackend = Effect.gen(function* () {
     backendPortSelection.selectedByScan
       ? "selected backend port via sequential scan"
       : "using configured backend port",
-    {
-      port: backendPort,
-      ...(backendPortSelection.selectedByScan ? { startPort: DEFAULT_DESKTOP_BACKEND_PORT } : {}),
-    },
+    backendPortSelection.selectedByScan
+      ? { port: backendPort, startPort: DEFAULT_DESKTOP_BACKEND_PORT }
+      : { port: backendPort },
   );
 
   if (settings.serverExposureMode !== environment.defaultDesktopSettings.serverExposureMode) {
@@ -270,11 +276,13 @@ const startLocalBackend = Effect.gen(function* () {
       mode: settings.serverExposureMode,
     });
   }
+
   const serverExposureState = yield* serverExposure.configureFromSettings({ port: backendPort });
   const backendConfig = yield* serverExposure.backendConfig;
   yield* logBootstrapInfo("bootstrap resolved backend endpoint", {
     baseUrl: backendConfig.httpBaseUrl.href,
   });
+
   if (serverExposureState.endpointUrl) {
     yield* logBootstrapInfo("bootstrap enabled network access", {
       endpointUrl: serverExposureState.endpointUrl,
@@ -291,9 +299,11 @@ const startLocalBackend = Effect.gen(function* () {
   if (yield* state.isQuitting) {
     return false;
   }
+
   if (settings.wslOnly === true && settings.wslBackendEnabled === true) {
     yield* desktopWindow.showConnectingSplash;
   }
+
   yield* primaryBackend.start;
   yield* logBootstrapInfo("bootstrap backend start requested");
   yield* Effect.forkScoped(restartOnFeatureFlagChange(primaryBackend));
@@ -303,6 +313,7 @@ const startLocalBackend = Effect.gen(function* () {
       Effect.ignore,
     ),
   );
+
   return true;
 }).pipe(Effect.withSpan("desktop.startLocalBackend"));
 
@@ -314,6 +325,7 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
   const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
   const appActivation = yield* DesktopAppActivation.DesktopAppActivation;
   const settings = yield* desktopSettings.get;
+
   const startAppActivation = appActivation.start.pipe(
     Effect.tap(() => logBootstrapInfo("desktop app control socket ready")),
     Effect.catch((error) => logStartupError("desktop app control socket unavailable", { error })),
@@ -344,13 +356,16 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
     if (!(yield* state.isQuitting)) {
       yield* desktopWindow.createMainIfBackendReady;
     }
+
     // `t3 <dir>` still reaches the renderer, which opens it on this machine's connected service.
     yield* startAppActivation;
+
     return;
   }
 
   const primaryBackend = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
   const config = yield* primaryBackend.currentConfig;
+
   if (
     !environment.isDevelopment &&
     Option.isSome(config) &&
@@ -358,6 +373,7 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
   ) {
     yield* desktopWindow.ensureMain;
   }
+
   yield* startAppActivation;
   yield* Effect.forkScoped((yield* DesktopWslBackend.DesktopWslBackend).reconcile);
 });
@@ -378,14 +394,17 @@ const startup = Effect.gen(function* () {
   const previewPasskeys = yield* PreviewPasskeys.PreviewPasskeys;
 
   yield* shellEnvironment.installIntoProcess;
+
   const hasCommandLinePasswordStore =
     preReadyElectronOptions.linuxPasswordStoreCommandLine !== null;
+
   const linuxElectronOptions =
     environment.platform === "linux" && !hasCommandLinePasswordStore
       ? DesktopPreReadyPlatform.resolveEarlyLinuxElectronOptionsFromProcess(
           yield* HostProcess.HomeDirectory,
         )
       : preReadyElectronOptions.linux;
+
   if (linuxElectronOptions !== null && !hasCommandLinePasswordStore) {
     if (
       linuxElectronOptions.passwordStore !== null ||
@@ -393,6 +412,7 @@ const startup = Effect.gen(function* () {
     ) {
       yield* electronApp.removeCommandLineSwitch("password-store");
     }
+
     if (linuxElectronOptions.passwordStore !== null) {
       yield* electronApp.appendCommandLineSwitch(
         "password-store",
@@ -400,6 +420,7 @@ const startup = Effect.gen(function* () {
       );
     }
   }
+
   const userDataPath = yield* appIdentity.resolveUserDataPath;
   yield* electronApp.setPath("userData", userDataPath);
   yield* logStartupInfo("runtime logging configured", { logDir: environment.logDir });
@@ -425,20 +446,24 @@ const startup = Effect.gen(function* () {
     Effect.catchCause((cause) => fatalStartupCause("whenReady", cause)),
   );
   yield* logStartupInfo("app ready");
+
   if (environment.platform === "linux") {
     const selectedBackend = yield* safeStorage.selectedStorageBackend;
     yield* logStartupInfo("safe storage ready", {
       backend: Option.getOrElse(selectedBackend, () => "unknown"),
     });
   }
+
   yield* appIdentity.configure;
   // Sets canInstallUpdates, which the backend bootstrap payload reads.
   yield* updates.configure;
   yield* DesktopRemoteUpdates.listen;
   yield* DesktopStartupRecovery.listen;
+
   const backendStarted = yield* startLocalBackend.pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
   );
+
   yield* previewPasskeys.configure;
   yield* applicationMenu.configure;
   // Portal identity is prepared pre-ready; MIME helpers must not gate the backend or window.

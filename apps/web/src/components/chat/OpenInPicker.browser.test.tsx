@@ -9,7 +9,9 @@ import type { RemoteOpenState } from "../../remoteOpen";
 
 const state = vi.hoisted(() => ({
   allowed: new Set<string>(),
+  // SAFETY: widens the literal to the full union so tests can switch remote modes.
   remote: { mode: "local-exec" } as RemoteOpenState,
+  // SAFETY: widens the literal to the editor id union so tests can swap editors.
   clientEditors: ["vscode"] as readonly EditorId[],
   run: vi.fn(),
   openUrl: vi.fn(),
@@ -20,43 +22,57 @@ const state = vi.hoisted(() => ({
 
 vi.mock(import("../../state/session"), async (importOriginal) => {
   const { useSyncExternalStore } = await import("react");
+
   const readEnvironmentScope = (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.allowed.has(environmentId);
+
   return {
     ...(await importOriginal()),
+    // SAFETY: the stub has the real signature with plain strings in place of branded ids.
     readEnvironmentScope: readEnvironmentScope as never,
+    // SAFETY: the stub has the real signature with plain strings in place of branded ids.
     useEnvironmentScope: ((environmentId: string, scope: string) =>
       useSyncExternalStore(
         (listener) => {
           state.listeners.add(listener);
+
           return () => state.listeners.delete(listener);
         },
         () => readEnvironmentScope(environmentId, scope),
       )) as never,
   };
 });
+
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
+  // SAFETY: the picker only calls the returned command runner, which this spy records.
   useAtomCommand: (() => state.run) as never,
 }));
+
 vi.mock(import("../../state/environments"), async (importOriginal) => ({
   ...(await importOriginal()),
+  // SAFETY: the picker reads only the environment label.
   useEnvironment: (() => ({ label: "Test host" })) as never,
 }));
+
 vi.mock(import("../../editorPreferences"), async (importOriginal) => {
   const actual = await importOriginal();
+
   return {
     ...actual,
     usePreferredEditor: (available: readonly EditorId[]) => {
       const [preferred, setPreferred] = actual.usePreferredEditor(available);
+
       const recordPreferred: typeof setPreferred = (editor) => {
         state.setPreferred(editor);
         setPreferred(editor);
       };
+
       return [preferred, recordPreferred] as const;
     },
   };
 });
+
 vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
   ...(await importOriginal()),
   useRemoteOpenState: () => state.remote,
@@ -96,13 +112,16 @@ async function setup() {
   const _openFavorite = { [Symbol.dispose]: registerOpenFavoriteEditorCommand() };
   stack.use(_openFavorite);
   const screen = stack.use(await renderUi(null));
+
   async function renderPicker(
     availableEditors: readonly EditorId[] = editors,
     panel = false,
+    // SAFETY: widens the default to the FileManagerAction union so callers can pass either action.
     { openInCwd = "/work/project", fileManagerAction = "open" as FileManagerAction } = {},
   ) {
     await act(async () => {
       for (const listener of state.listeners) listener();
+
       const node = (
         <OpenInPicker
           environmentId={selected}
@@ -114,6 +133,7 @@ async function setup() {
           compact={!panel}
         />
       );
+
       await screen.rerender(node);
     });
   }
@@ -121,6 +141,7 @@ async function setup() {
   function byLabel(label: string) {
     const element = document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
     expect(element, label).not.toBeNull();
+
     return element!;
   }
 
@@ -139,7 +160,9 @@ async function setup() {
       bubbles: true,
       cancelable: true,
     });
+
     await act(async () => document.body.dispatchEvent(event));
+
     return event;
   }
 
@@ -151,10 +174,12 @@ async function setup() {
       availableEditors: editors,
       openInCwd: "/work/project",
     });
+
     return null;
   }
 
   const environment = stack.move();
+
   return {
     screen,
     renderPicker,
@@ -260,12 +285,15 @@ describe("open in editor announcement", () => {
     await renderPicker();
     using _timers = fakeTimers();
     const regions = () => [...document.querySelectorAll('body > [aria-live="polite"]')];
+
     const spoken = async () => {
       await act(async () => vi.advanceTimersByTime(250));
+
       return regions()
         .map((region) => region.textContent)
         .join("");
     };
+
     const refuse = () =>
       state.run.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("No editor"))));
 

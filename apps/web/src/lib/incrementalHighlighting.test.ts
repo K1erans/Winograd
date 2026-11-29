@@ -18,6 +18,7 @@ const samples = {
   sql: "SELECT 'multi\nline'\nFROM table_name;\n",
 } as const;
 
+// SAFETY: `samples` is a const literal, so its keys are exactly its declared languages.
 const highlighterOptions = {
   langs: Object.keys(samples) as Array<keyof typeof samples>,
   themes: ["pierre-dark", "pierre-light"],
@@ -35,14 +36,17 @@ describe.each(["shiki-wasm", "highlights"] as const)(
           ...highlighterOptions,
           preferredHighlighter: engine,
         });
+
         for (const theme of ["pierre-dark", "pierre-light"] as const) {
           const highlight = createIncrementalHighlightedDocument(highlighter, language, theme);
+
           for (let end = 0; end <= code.length; end++) {
             const text = code.slice(0, end);
             expect(toHtml(highlight(text)), `${theme}, prefix ${end}`).toBe(
               highlighter.codeToHtml(text, { lang: language, theme }),
             );
           }
+
           highlight.dispose();
         }
       },
@@ -53,11 +57,13 @@ describe.each(["shiki-wasm", "highlights"] as const)(
         ...highlighterOptions,
         preferredHighlighter: engine,
       });
+
       const highlight = createIncrementalHighlightedDocument(
         highlighter,
         "typescript",
         "pierre-dark",
       );
+
       const inputs = [
         "/* open\ncomment\n",
         "/* open\ncomment\n*/\nconst x = 1;",
@@ -67,11 +73,13 @@ describe.each(["shiki-wasm", "highlights"] as const)(
         "",
         "\n\n\nconst fresh = true;\n",
       ];
+
       for (const text of inputs) {
         expect(toHtml(highlight(text))).toBe(
           highlighter.codeToHtml(text, { lang: "typescript", theme: "pierre-dark" }),
         );
       }
+
       highlight.dispose();
     });
 
@@ -81,6 +89,7 @@ describe.each(["shiki-wasm", "highlights"] as const)(
         ...highlighterOptions,
         preferredHighlighter: engine,
       });
+
       expect(() =>
         createIncrementalHighlightedDocument(highlighter, "cobol", "pierre-dark").dispose(),
       ).not.toThrow();
@@ -91,12 +100,15 @@ describe.each(["shiki-wasm", "highlights"] as const)(
         ...highlighterOptions,
         preferredHighlighter: engine,
       });
+
       const highlight = createIncrementalHighlightedDocument(
         highlighter,
         "typescript",
         "pierre-dark",
       );
+
       const code = "/* multi\r\nline */\r\nconst x = 1;\r\n";
+
       for (let end = 0; end <= code.length; end++) {
         const text = code.slice(0, end);
         expect(toHtml(highlight(text))).toBe(

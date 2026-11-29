@@ -10,6 +10,7 @@ import {
 } from "./sideThread.ts";
 
 const parentThreadId = ThreadId.make("parent");
+
 const lineage = (
   overrides: Partial<{
     parentThreadId: ThreadId | null;
@@ -40,6 +41,7 @@ describe("sideThreadKindOf", () => {
     // The flag alone does not make a tab: a side chat is beside some thread.
     ["a side chat with no parent", lineage({ parentThreadId: null, sideChat: true }), null],
   ])("classifies %s", (_name, thread, kind) => {
+    // SAFETY: each case builds the lineage fields sideThreadKindOf reads.
     expect(sideThreadKindOf(thread as Parameters<typeof sideThreadKindOf>[0])).toBe(kind);
   });
 

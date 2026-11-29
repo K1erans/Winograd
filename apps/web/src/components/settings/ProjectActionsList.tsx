@@ -19,14 +19,17 @@ export function ProjectActionsList({
   onEdit: (script: ProjectScript) => void;
 }) {
   const gt = useGT();
+
   if (scripts.length === 0)
     return (
       <p className="px-3 py-2 text-base text-muted-foreground sm:px-4 sm:text-sm">
         <T>No actions configured.</T>
       </p>
     );
+
   return scripts.map((script) => {
     const shortcutLabel = shortcutLabelForCommand(keybindings, commandForProjectScript(script.id));
+
     return (
       <SettingsRow
         key={script.id}

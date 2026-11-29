@@ -66,34 +66,45 @@ const NOT_ANSWERING: ReadonlySet<ConnectionFailureCause> = new Set([
 
 function locate(input: ConnectionDiagnosisInput): Located | null {
   const failure = input.state.lastFailure;
+
   if (input.state.network === "offline" || input.state.phase === "offline") {
     return { hop: "device", cause: "offline" };
   }
+
   if (failure?._tag === "ConnectionBlockedError" && failure.serverUpdateRequired) {
     return { hop: "server", cause: "outdated" };
   }
+
   if (failure?.reason === "session-pending") {
     return { hop: "device", cause: "session_pending" };
   }
+
   if (failure?.hop !== undefined) {
     return { hop: failure.hop, cause: failure.failureCause ?? null };
   }
+
   if (failure !== null) {
     const unreachable =
       failure.reason === "network" ||
       failure.reason === "timeout" ||
       failure.reason === "transport";
+
     const via = failure.via ?? input.via;
+
     return {
       hop: unreachable && via === "relay" ? "tunnel" : "server",
       cause: null,
       guessed: true,
     };
   }
+
   const status = input.relayStatus;
+
   if (status?.status !== "offline") return null;
+
   if (status.offlineReason === "tunnel_released") return { hop: "tunnel", cause: "released" };
   const cause = status.endpointFailure ?? null;
+
   return { hop: cause !== null && NOT_ANSWERING.has(cause) ? "server" : "tunnel", cause };
 }
 
@@ -141,6 +152,7 @@ function headline(
     case null:
       break;
   }
+
   switch (located.hop) {
     case "device":
       return resolve(msg("This device could not prepare the connection"));
@@ -171,6 +183,7 @@ function steps(
   const checkHost = resolve(
     msg("On {host}, check Settings > Sharing & access or run `wino connect status`.", { host }),
   );
+
   switch (located.cause) {
     case "offline":
       return [resolve(msg("Connect this device to the internet. Winograd reconnects on its own."))];
@@ -182,6 +195,7 @@ function steps(
     case "approval_pending": {
       const code =
         failure?._tag === "ConnectionTransientError" ? failure.verificationCode : undefined;
+
       return [
         code
           ? resolve(
@@ -204,6 +218,7 @@ function steps(
         ),
       ];
     }
+
     case "outdated":
       return [resolve(msg("Update Winograd on {host}.", { host }))];
     case "clock_skew":
@@ -261,6 +276,7 @@ function steps(
     case null:
       break;
   }
+
   switch (located.hop) {
     case "device":
       return [
@@ -336,10 +352,12 @@ function helpSection(
     case null:
       break;
   }
+
   const onThisDevice =
     failure?.reason === "network" ||
     failure?.reason === "transport" ||
     failure?.reason === "timeout";
+
   switch (located.hop) {
     case "device":
       return "this-device-cant-reach-t3-connect";
@@ -385,16 +403,20 @@ export function presentConnectionDiagnosis(
   resolve: MFunctionType = mFallback,
 ): ConnectionDiagnosis | null {
   const located = locate(input);
+
   if (located === null) return null;
   const host = input.hostLabel;
   const failure = input.state.lastFailure;
+
   const relayPath =
     located.hop === "relay" ||
     located.hop === "tunnel" ||
     (failure === null && input.relayStatus?.status === "offline") ||
     (failure?.via ?? input.via) === "relay";
+
   const order: ReadonlyArray<ConnectionHop> = HOP_ORDER[relayPath ? "relay" : "direct"];
   const failedIndex = order.indexOf(located.hop);
+
   const hops = order.map((hop, index): ConnectionDiagnosisHop => ({
     hop,
     label: hopLabel(hop, host, resolve),
@@ -409,9 +431,11 @@ export function presentConnectionDiagnosis(
   // The relay health check only explains the state when no attempt has failed yet.
   const httpStatus = failure !== null ? failure.httpStatus : input.relayStatus?.endpointStatus;
   const facts: Array<readonly [string, string]> = [];
+
   const add = (label: string, value: string | number | null | undefined) => {
     if (value !== null && value !== undefined && value !== "") facts.push([label, String(value)]);
   };
+
   add(
     resolve(msg("Cause", { $context: "diagnostics field label" })),
     located.cause ?? failure?.reason,

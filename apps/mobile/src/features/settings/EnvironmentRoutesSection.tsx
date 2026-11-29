@@ -37,6 +37,7 @@ import { connectionTone } from "../connection/connectionTone";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
 import { SettingsSection } from "./components/SettingsSection";
+import { Predicate } from "effect";
 
 const ICON_SIZE = Platform.OS === "android" ? 24 : 22;
 const REMOVE_SIZE = 20;
@@ -64,8 +65,10 @@ export function EnvironmentRoutesSection({
   const messages = useMessages();
   const entry = useAtomValue(environmentCatalog.catalogValueAtom).entries.get(environmentId);
   const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
+
   const refusedRouteIds =
     useAtomValue(environmentPresentations.presentationAtom(environmentId))?.refusedRouteIds ?? [];
+
   const sessionResult = useAtomValue(environmentSession.sessionStateAtom(environmentId));
   const session = AsyncResult.getOrElse(sessionResult, () => null);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
@@ -76,28 +79,34 @@ export function EnvironmentRoutesSection({
   const savedIds = saved.map((route) => connectionRouteId(route.target));
   const [pending, setPending] = useState<ReadonlyArray<string> | null>(null);
   const shownPending = pendingRouteOrder(pending, savedIds);
+
   // Dropped during render so a stale order never outlives the save it was for.
   if (pending !== null && shownPending === null) setPending(null);
   const order = shownPending ?? savedIds;
+
   const [drag, setDrag] = useState<{ readonly id: string; readonly translation: number } | null>(
     null,
   );
+
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => new Map());
   // Remount dropped rows so data order and cleared drag offsets change together without flashing.
   const [drops, setDrops] = useState(0);
+
   if (entry === undefined) return null;
 
   const byId = new Map(saved.map((route) => [connectionRouteId(route.target), route]));
   const routes = order.flatMap((id) => byId.get(id) ?? []);
+
   const activeRouteId =
     connected && Option.isSome(prepared) ? connectionRouteId(prepared.value.target) : null;
 
   const commit = (next: ReadonlyArray<string>) => {
     setPending(next);
     void reorder({ environmentId, routeIds: next }).then((result) => {
-      if (result._tag === "Failure") setPending(null);
+      if (Predicate.isTagged(result, "Failure")) setPending(null);
     });
   };
+
   const move = (from: number, to: number) => {
     if (to < 0 || to >= order.length || from === to) return;
     const next = [...order];
@@ -105,18 +114,23 @@ export function EnvironmentRoutesSection({
     next.splice(to, 0, moved!);
     commit(next);
   };
+
   const dropIndex = (from: number, translation: number) => {
     const step = translation > 0 ? 1 : -1;
     let to = from;
     let remaining = Math.abs(translation);
+
     while (to + step >= 0 && to + step < order.length) {
       const next = heights.get(order[to + step]!) ?? 0;
+
       if (next === 0 || remaining < next / 2) break;
       remaining -= next;
       to += step;
     }
+
     return to;
   };
+
   const confirmRemove = (route: ConnectionRoute) =>
     Dialog.alert(
       gt("Remove {route}?", { route: connectionRouteLabelText(route, messages) }),
@@ -156,7 +170,7 @@ export function EnvironmentRoutesSection({
       {permissionsOpen ? (
         <View className="gap-2 px-4 py-3">
           {activeRouteId !== null &&
-          sessionResult._tag !== "Failure" &&
+          !Predicate.isTagged(sessionResult, "Failure") &&
           !sessionResult.waiting &&
           session?.authenticated ? (
             <>
@@ -179,9 +193,9 @@ export function EnvironmentRoutesSection({
               {sessionPermissionsUnavailableMessage(
                 {
                   connected: activeRouteId !== null,
-                  failed: sessionResult._tag === "Failure",
+                  failed: Predicate.isTagged(sessionResult, "Failure"),
                   rejected:
-                    sessionResult._tag !== "Failure" &&
+                    !Predicate.isTagged(sessionResult, "Failure") &&
                     !sessionResult.waiting &&
                     session?.authenticated === false,
                 },
@@ -194,6 +208,7 @@ export function EnvironmentRoutesSection({
       {routes.map((route, index) => {
         const id = connectionRouteId(route.target);
         const lifted = drag === null ? 0 : (heights.get(drag.id) ?? 0);
+
         const shift =
           dragFrom === -1 || index === dragFrom
             ? 0
@@ -202,6 +217,7 @@ export function EnvironmentRoutesSection({
               : dragFrom > dragTo && index < dragFrom && index >= dragTo
                 ? lifted
                 : 0;
+
         return (
           <RouteRow
             key={`${id}:${drops}`}
@@ -223,6 +239,7 @@ export function EnvironmentRoutesSection({
             onDragEnd={(translation, cancelled) => {
               setDrag(null);
               setDrops((count) => count + 1);
+
               if (!cancelled) move(index, dropIndex(index, translation));
             }}
             onStep={(direction) => move(index, direction === "up" ? index - 1 : index + 1)}
@@ -256,10 +273,12 @@ function RouteRow(props: {
   const { route, lifted, offset } = props;
   const label = connectionRouteLabelText(route, messages);
   const address = connectionRouteAddress(route);
+
   const refusedHint =
     props.refused && address !== null
       ? gt("The host refused this device's sign-in. Pair this address again with Add route.")
       : null;
+
   const style = useAnimatedStyle(() => ({
     transform: [
       {
@@ -270,6 +289,7 @@ function RouteRow(props: {
     ],
     zIndex: lifted ? 1 : 0,
   }));
+
   return (
     <Reanimated.View
       style={style}

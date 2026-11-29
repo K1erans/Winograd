@@ -8,11 +8,9 @@ function getTimestampFormatOptions(
   timestampFormat: TimestampFormat,
   includeSeconds: boolean,
 ): Intl.DateTimeFormatOptions {
-  const baseOptions: Intl.DateTimeFormatOptions = {
-    hour: "numeric",
-    minute: "2-digit",
-    ...(includeSeconds ? { second: "2-digit" } : {}),
-  };
+  const baseOptions: Intl.DateTimeFormatOptions = includeSeconds
+    ? { hour: "numeric", minute: "2-digit", second: "2-digit" }
+    : { hour: "numeric", minute: "2-digit" };
 
   if (timestampFormat === "locale") {
     return baseOptions;
@@ -26,11 +24,13 @@ function getTimestampFormatOptions(
 
 function resolveTimestampLocale(systemLocale: string | null | undefined): string | undefined {
   const tag = systemLocale?.trim();
+
   if (!tag) return undefined;
 
   try {
     // Reject structurally invalid tags; let ICU fall back for valid tags it lacks data for.
     Intl.DateTimeFormat.supportedLocalesOf([tag]);
+
     return tag;
   } catch {
     return undefined;
@@ -39,12 +39,14 @@ function resolveTimestampLocale(systemLocale: string | null | undefined): string
 
 function readHostSystemLocale(): string | null {
   if (typeof window === "undefined") return null;
+
   return window.desktopBridge?.getSystemLocale() ?? null;
 }
 
 const timestampLocale = resolveTimestampLocale(readHostSystemLocale());
 
 const WEEKDAY_INDEXES = [0, 1, 2, 3, 4, 5, 6] as const;
+
 type WeekdayIndex = (typeof WEEKDAY_INDEXES)[number];
 
 type LocaleWithWeekInfo = Intl.Locale & {
@@ -62,8 +64,10 @@ function resolveWeekStartsOn(locale: string | undefined): WeekdayIndex | undefin
     const resolved: LocaleWithWeekInfo = new Intl.Locale(
       locale ?? Intl.DateTimeFormat().resolvedOptions().locale,
     );
+
     // Week info counts Monday as 1 and Sunday as 7.
     const firstDay = resolved.getWeekInfo?.().firstDay ?? resolved.weekInfo?.firstDay;
+
     return firstDay === undefined ? undefined : WEEKDAY_INDEXES[firstDay % 7];
   } catch {
     return undefined;
@@ -88,6 +92,7 @@ function getTimestampFormatter(
 ): Intl.DateTimeFormat {
   const cacheKey = `${timestampFormat}:${includeSeconds ? "seconds" : "minutes"}:${timeZone}:${locale ?? ""}`;
   const cachedFormatter = timestampFormatterCache.get(cacheKey);
+
   if (cachedFormatter) {
     return cachedFormatter;
   }
@@ -96,12 +101,16 @@ function getTimestampFormatter(
     timestampFormat === "locale" && locale !== timestampLocale
       ? getTimestampFormatter(timestampFormat, includeSeconds).resolvedOptions().hourCycle
       : undefined;
-  const formatter = new Intl.DateTimeFormat(locale, {
-    ...getTimestampFormatOptions(timestampFormat, includeSeconds),
-    ...(hourCycle === undefined ? {} : { hourCycle }),
-    timeZone,
-  });
+
+  const formatter = new Intl.DateTimeFormat(
+    locale,
+    hourCycle === undefined
+      ? { ...getTimestampFormatOptions(timestampFormat, includeSeconds), timeZone }
+      : { ...getTimestampFormatOptions(timestampFormat, includeSeconds), hourCycle, timeZone },
+  );
+
   timestampFormatterCache.set(cacheKey, formatter);
+
   return formatter;
 }
 
@@ -117,6 +126,7 @@ export function resolveHour12(timestampFormat: TimestampFormat): boolean {
 
 export function parseTimestampDate(isoDate: string): Date | null {
   const date = new Date(isoDate);
+
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
@@ -126,6 +136,7 @@ const longDateFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
 function getLongDateFormatter(locale: string): Intl.DateTimeFormat {
   let formatter = longDateFormatterCache.get(locale);
+
   if (!formatter) {
     formatter = new Intl.DateTimeFormat(locale, {
       day: "numeric",
@@ -135,12 +146,15 @@ function getLongDateFormatter(locale: string): Intl.DateTimeFormat {
     });
     longDateFormatterCache.set(locale, formatter);
   }
+
   return formatter;
 }
 
 function ordinalSuffix(day: number): string {
   const lastTwo = day % 100;
+
   if (lastTwo >= 11 && lastTwo <= 13) return "th";
+
   switch (day % 10) {
     case 1:
       return "st";
@@ -159,18 +173,23 @@ export function formatChatTimestampTooltip(
   resolve: MessageResolver = m,
 ): string {
   const date = parseTimestampDate(isoDate);
+
   if (!date) return "";
   const time = formatTime(date, timestampFormat);
   const locale = getActiveLocale();
+
   if (locale !== DEFAULT_LOCALE) {
     const longDate = getLongDateFormatter(locale).format(wallClockAsUtc(date));
+
     return resolve(
       msg("{time}, {date}", { time, date: longDate, $context: "message time, then its date" }),
     );
   }
+
   const day = date.getDate();
   const month = monthNameFormatter.format(wallClockAsUtc(date));
   const year = date.getFullYear();
+
   return `${time}, ${day}${ordinalSuffix(day)} ${month} ${year}`;
 }
 
@@ -187,7 +206,9 @@ export function formatShortTimestamp(
   locale?: string,
 ): string {
   const date = parseTimestampDate(isoDate);
+
   if (!date) return "";
+
   return getTimestampFormatter(timestampFormat, false, "UTC", locale).format(wallClockAsUtc(date));
 }
 
@@ -195,24 +216,34 @@ const dateTimeFormatterCache = new Map<TimestampFormat, Intl.DateTimeFormat>();
 
 export function formatDateTimeTimestamp(isoDate: string, timestampFormat: TimestampFormat): string {
   const date = parseTimestampDate(isoDate);
+
   if (!date) return "";
   let formatter = dateTimeFormatterCache.get(timestampFormat);
+
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(timestampLocale, {
-      dateStyle: "medium",
-      timeStyle: "short",
-      timeZone: "UTC",
-      ...(timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" }),
-    });
+    formatter = new Intl.DateTimeFormat(
+      timestampLocale,
+      timestampFormat === "locale"
+        ? { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }
+        : {
+            dateStyle: "medium",
+            timeStyle: "short",
+            timeZone: "UTC",
+            hour12: timestampFormat === "12-hour",
+          },
+    );
     dateTimeFormatterCache.set(timestampFormat, formatter);
   }
+
   return formatter.format(wallClockAsUtc(date));
 }
 
 /** A wall-clock `H:MM` or `HH:MM` that names no date or zone, such as a daily schedule's time. */
 export function formatTimeOfDay(timeOfDay: string, timestampFormat: TimestampFormat): string {
   const match = /^(\d{1,2}):(\d{2})$/.exec(timeOfDay);
+
   if (!match) return timeOfDay;
+
   // Default-zone formatters run in UTC, so the host zone cannot shift the wall time.
   return getTimestampFormatter(timestampFormat, false).format(
     Date.UTC(2000, 0, 1, Number(match[1]), Number(match[2])),
@@ -220,14 +251,17 @@ export function formatTimeOfDay(timeOfDay: string, timestampFormat: TimestampFor
 }
 
 const numericDateOptions: Intl.DateTimeFormatOptions = { month: "numeric", day: "numeric" };
+
 const numericDateWithYearOptions: Intl.DateTimeFormatOptions = {
   ...numericDateOptions,
   year: "numeric",
 };
+
 const numericDateFormatter = new Intl.DateTimeFormat(timestampLocale, {
   ...numericDateOptions,
   timeZone: "UTC",
 });
+
 const numericDateWithYearFormatter = new Intl.DateTimeFormat(timestampLocale, {
   ...numericDateWithYearOptions,
   timeZone: "UTC",
@@ -242,17 +276,22 @@ interface CalendarDay {
 function calendarDay(date: Date, timeZone: string | undefined): CalendarDay {
   if (!timeZone) {
     const year = date.getFullYear();
+
     return { year, index: Date.UTC(year, date.getMonth(), date.getDate()) / 86_400_000 };
   }
+
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone,
     year: "numeric",
     month: "numeric",
     day: "numeric",
   }).formatToParts(date);
+
   const part = (type: Intl.DateTimeFormatPartTypes) =>
     Number(parts.find((entry) => entry.type === type)?.value);
+
   const year = part("year");
+
   return { year, index: Date.UTC(year, part("month") - 1, part("day")) / 86_400_000 };
 }
 
@@ -262,6 +301,7 @@ function formatNumericDate(date: Date, sameYear: boolean, timeZone: string | und
       wallClockAsUtc(date),
     );
   }
+
   return new Intl.DateTimeFormat(timestampLocale, {
     ...(sameYear ? numericDateOptions : numericDateWithYearOptions),
     timeZone,
@@ -276,6 +316,7 @@ export function formatDayAwareTimestamp(
   resolve: MessageResolver = m,
 ): string {
   const date = parseTimestampDate(isoDate);
+
   if (!date) return "";
   const time = formatTime(date, timestampFormat, timeZone);
 
@@ -284,7 +325,9 @@ export function formatDayAwareTimestamp(
   const dayDiff = today.index - messageDay.index;
 
   if (dayDiff <= 0) return time;
+
   if (dayDiff === 1) return resolve(msg("yesterday at {time}", { time }));
+
   return `${formatNumericDate(date, messageDay.year === today.year, timeZone)} ${time}`;
 }
 
@@ -297,6 +340,7 @@ export function formatUpcomingTimestamp(
   resolve: MessageResolver = m,
 ): string {
   const date = parseTimestampDate(isoDate);
+
   if (!date) return "";
   const time = formatTime(date, timestampFormat, timeZone);
 
@@ -307,13 +351,17 @@ export function formatUpcomingTimestamp(
   if (dayDiff < 0) {
     return formatDayAwareTimestamp(isoDate, timestampFormat, nowMs, timeZone, resolve);
   }
+
   if (dayDiff === 0) return time;
+
   if (dayDiff === 1) return resolve(msg("tomorrow at {time}", { time }));
+
   return `${formatNumericDate(date, targetDay.year === today.year, timeZone)} ${time}`;
 }
 
 /** `label` is the whole phrase ("5m ago"); `value` and `suffix` split it for styled layouts. */
 type RelativeTimeParts = { value: string; suffix: string | null; label: string };
+
 export type RelativeTimeState =
   | { status: "missing" }
   | { status: "invalid" }
@@ -325,16 +373,20 @@ const DAY_MS = 86_400_000;
 
 function relativeTimeUnitMs(elapsedMs: number): number {
   if (elapsedMs < HOUR_MS) return MINUTE_MS;
+
   if (elapsedMs < DAY_MS) return HOUR_MS;
+
   return DAY_MS;
 }
 
 /** Elapsed time floored to formatRelativeTime precision; equal labels yield equal values. */
 export function relativeTimeElapsedMs(isoDate: string, nowMs: number = Date.now()): number | null {
   const date = parseTimestampDate(isoDate);
+
   if (!date) return null;
   const elapsedMs = Math.max(0, nowMs - date.getTime());
   const unitMs = relativeTimeUnitMs(elapsedMs);
+
   return Math.floor(elapsedMs / unitMs) * unitMs;
 }
 
@@ -343,30 +395,39 @@ export function msUntilRelativeTimeChange(
   nowMs: number = Date.now(),
 ): number | null {
   const date = parseTimestampDate(isoDate);
+
   if (!date) return null;
   const elapsedMs = Math.max(0, nowMs - date.getTime());
   const unitMs = relativeTimeUnitMs(elapsedMs);
   const nextChangeMs = date.getTime() + (Math.floor(elapsedMs / unitMs) + 1) * unitMs;
+
   // Delays above 2^31-1 fire immediately; cap safely and let callers reschedule.
   return Math.min(nextChangeMs - nowMs, DAY_MS);
 }
 
 const secondsLabel = (count: number, resolve: MessageResolver) =>
   resolve(msg("{count}s", { count, $context: "seconds, abbreviated" }));
+
 const minutesLabel = (count: number, resolve: MessageResolver) =>
   resolve(msg("{count}m", { count, $context: "minutes, abbreviated" }));
+
 const hoursLabel = (count: number, resolve: MessageResolver) =>
   resolve(msg("{count}h", { count, $context: "hours, abbreviated" }));
+
 const daysLabel = (count: number, resolve: MessageResolver) =>
   resolve(msg("{count}d", { count, $context: "days, abbreviated" }));
 
 function relativeElapsedLabel(elapsedMs: number, resolve: MessageResolver): string {
   const seconds = Math.floor(elapsedMs / 1000);
+
   if (seconds < 60) return resolve(msg("just now"));
   const minutes = Math.floor(seconds / 60);
+
   if (minutes < 60) return resolve(msg("{count}m ago", { count: minutes }));
   const hours = Math.floor(minutes / 60);
+
   if (hours < 24) return resolve(msg("{count}h ago", { count: hours }));
+
   return resolve(msg("{count}d ago", { count: Math.floor(hours / 24) }));
 }
 
@@ -376,13 +437,17 @@ export function formatRelativeElapsed(
 ): RelativeTimeParts {
   const label = relativeElapsedLabel(elapsedMs, resolve);
   const seconds = Math.floor(elapsedMs / 1000);
+
   if (seconds < 60) return { value: label, suffix: null, label };
   const ago = resolve(msg("ago", { $context: "follows an elapsed time such as 5m" }));
   const minutes = Math.floor(seconds / 60);
+
   if (minutes < 60) return { value: minutesLabel(minutes, resolve), suffix: ago, label };
   const hours = Math.floor(minutes / 60);
+
   if (hours < 24) return { value: hoursLabel(hours, resolve), suffix: ago, label };
   const days = Math.floor(hours / 24);
+
   return { value: daysLabel(days, resolve), suffix: ago, label };
 }
 
@@ -392,6 +457,7 @@ export function formatRelativeTime(
   resolve: MessageResolver = m,
 ): RelativeTimeParts | null {
   const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
+
   return elapsedMs === null ? null : formatRelativeElapsed(elapsedMs, resolve);
 }
 
@@ -401,6 +467,7 @@ export function formatRelativeTimeLabel(
   resolve: MessageResolver = m,
 ) {
   const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
+
   return elapsedMs === null ? "" : relativeElapsedLabel(elapsedMs, resolve);
 }
 
@@ -410,21 +477,28 @@ export function formatElapsedDurationLabel(
   resolve: MessageResolver = m,
 ): string {
   const date = parseTimestampDate(isoDate);
+
   if (!date) return "";
   const diffMs = nowMs - date.getTime();
+
   if (diffMs <= 0) return resolve(msg("just now"));
 
   const seconds = Math.floor(diffMs / 1000);
+
   if (seconds < 5) return resolve(msg("just now"));
+
   if (seconds < 60) return secondsLabel(seconds, resolve);
 
   const minutes = Math.floor(seconds / 60);
+
   if (minutes < 60) return minutesLabel(minutes, resolve);
 
   const hours = Math.floor(minutes / 60);
+
   if (hours < 24) return hoursLabel(hours, resolve);
 
   const days = Math.floor(hours / 24);
+
   return daysLabel(days, resolve);
 }
 
@@ -435,19 +509,25 @@ export function formatExpiresInLabel(
   resolve: MessageResolver = m,
 ): string {
   const date = parseTimestampDate(isoDate);
+
   if (!date) return "";
   const diffMs = date.getTime() - nowMs;
+
   if (diffMs <= 0) return resolve(msg("Expired"));
 
   const totalSeconds = Math.floor(diffMs / 1000);
+
   if (totalSeconds < 5) return resolve(msg("Expires in a moment"));
+
   const expiresIn = (parts: string[]) =>
     resolve(msg("Expires in {duration}", { duration: parts.join(" ") }));
+
   if (totalSeconds < 60) return expiresIn([secondsLabel(totalSeconds, resolve)]);
 
   if (totalSeconds < 3600) {
     const minutes = Math.floor(totalSeconds / 60);
     const seconds = totalSeconds % 60;
+
     return seconds === 0
       ? expiresIn([minutesLabel(minutes, resolve)])
       : expiresIn([minutesLabel(minutes, resolve), secondsLabel(seconds, resolve)]);
@@ -459,21 +539,29 @@ export function formatExpiresInLabel(
     const minutes = Math.floor(rem / 60);
     const seconds = rem % 60;
     const parts = [hoursLabel(hours, resolve)];
+
     if (minutes > 0) parts.push(minutesLabel(minutes, resolve));
+
     if (seconds > 0) parts.push(secondsLabel(seconds, resolve));
+
     return expiresIn(parts);
   }
 
   const days = Math.floor(totalSeconds / 86_400);
   const remAfterDays = totalSeconds % 86_400;
+
   if (remAfterDays === 0) return expiresIn([daysLabel(days, resolve)]);
   const hours = Math.floor(remAfterDays / 3600);
   const rem = remAfterDays % 3600;
   const minutes = Math.floor(rem / 60);
   const seconds = rem % 60;
   const parts = [daysLabel(days, resolve)];
+
   if (hours > 0) parts.push(hoursLabel(hours, resolve));
+
   if (minutes > 0) parts.push(minutesLabel(minutes, resolve));
+
   if (seconds > 0) parts.push(secondsLabel(seconds, resolve));
+
   return expiresIn(parts);
 }

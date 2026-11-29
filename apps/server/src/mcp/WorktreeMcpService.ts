@@ -31,6 +31,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
+import { Predicate } from "effect";
 
 export class WorktreeMcpService extends Context.Service<
   WorktreeMcpService,
@@ -55,17 +56,19 @@ function failure(code: WorktreeMcpFailure["code"], message: string): WorktreeMcp
   return new WorktreeMcpFailure({ code, message });
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "object" && error !== null && "message" in error) {
-    return String((error as { message: unknown }).message);
+function errorMessage(cause: unknown): string {
+  if (cause instanceof Error) return cause.message;
+
+  if (Predicate.isObjectOrArray(cause) && "message" in cause) {
+    return String(cause.message);
   }
-  return String(error);
+
+  return String(cause);
 }
 
 const asOperationFailed = (prefix: string) =>
-  Effect.mapError((error: unknown) =>
-    failure("operation_failed", `${prefix}: ${errorMessage(error)}`),
+  Effect.mapError((cause: unknown) =>
+    failure("operation_failed", `${prefix}: ${errorMessage(cause)}`),
   );
 
 const make = Effect.gen(function* () {
@@ -92,7 +95,8 @@ const make = Effect.gen(function* () {
             "Worktree handoff and status act as the calling T3 thread, so they need an agent running inside Winograd.",
           ),
         )
-      : Effect.succeed(scope as McpThreadInvocationScope);
+      : // SAFETY: the branch above handled `scope.thread === undefined`, so this scope carries a thread.
+        Effect.succeed(scope as McpThreadInvocationScope);
 
   const requireCapability = (scope: McpInvocationScope) =>
     scope.capabilities.has("worktree")
@@ -104,7 +108,7 @@ const make = Effect.gen(function* () {
   const loadThread = (scope: McpThreadInvocationScope) =>
     threadManagement.getThreadRecords(scope.thread.threadId, []).pipe(
       Effect.mapError((error) =>
-        error._tag === "OrchestratorProjectionError"
+        Predicate.isTagged(error, "OrchestratorProjectionError")
           ? failure("thread_not_found", `Thread '${scope.thread.threadId}' was not found.`)
           : failure(
               "operation_failed",
@@ -150,6 +154,7 @@ const make = Effect.gen(function* () {
           [kind, "mcp", encodeURIComponent(scope.thread.providerSessionId), operation, uuid].join(
             ":",
           );
+
         return {
           commandId: CommandId.make(part("command", "worktree-handoff")),
           continuationMessageId: MessageId.make(part("message", "worktree-continuation")),
@@ -169,9 +174,11 @@ const make = Effect.gen(function* () {
       );
 
     const projection = yield* loadThread(scope);
+
     if (projection.thread.worktreePath !== null) {
       return yield* alreadyInWorktree(projection.thread.worktreePath);
     }
+
     if (projection.thread.archivedAt !== null) {
       return yield* failure(
         "invalid_request",
@@ -181,6 +188,7 @@ const make = Effect.gen(function* () {
 
     const project = yield* loadProject(scope, projection.thread.projectId);
     const projectCwd = project.workspaceRoot;
+
     // The agent asks, so its thread's modes decide what of the project's own code runs for it:
     // as they are when each piece is about to run, since the fetch in between can take a while.
     const projectCommandsNow = loadThread(scope).pipe(
@@ -196,10 +204,13 @@ const make = Effect.gen(function* () {
     const taskPlan = yield* taskFolders
       .plan({ projectId: project.id })
       .pipe(asOperationFailed("Unable to read the project's repositories"));
+
     const projectIsRepository = taskPlan === null || taskPlan.projectIsRepository;
+
     const localStatus = yield* gitWorkflow
       .localStatus({ cwd: projectCwd })
       .pipe(asOperationFailed("Unable to read git status"));
+
     if (projectIsRepository && !localStatus.isRepo) {
       return yield* failure(
         "invalid_request",
@@ -212,6 +223,7 @@ const make = Effect.gen(function* () {
           .listLocalBranchNames(projectCwd)
           .pipe(asOperationFailed("Unable to list branches"))
       : [];
+
     if (localBranchNames.includes(input.branch)) {
       const existingRef = yield* gitWorkflow
         .listRefs({ cwd: projectCwd, query: input.branch, refKind: "local" })
@@ -221,7 +233,9 @@ const make = Effect.gen(function* () {
           ),
           Effect.orElseSucceed(() => undefined),
         );
+
       const checkoutPath = existingRef?.worktreePath ?? null;
+
       return yield* failure(
         "invalid_request",
         `Branch '${input.branch}' already exists${
@@ -233,6 +247,7 @@ const make = Effect.gen(function* () {
     }
 
     let baseRef = input.baseRef;
+
     if (baseRef === undefined && !projectIsRepository) {
       // Each repository starts from its own default branch.
       baseRef = "HEAD";
@@ -243,6 +258,7 @@ const make = Effect.gen(function* () {
           "Could not determine the current branch of the project workspace (detached HEAD?). Pass baseRef explicitly.",
         );
       }
+
       baseRef = localStatus.refName;
     }
 
@@ -252,10 +268,12 @@ const make = Effect.gen(function* () {
     let worktreeBaseRef = baseRef;
     let baseRefName = baseRef;
     let startedFromOrigin = false;
+
     if (startFromOrigin && projectIsRepository) {
       const resolvedRemoteBase = yield* gitWorkflow
         .fetchWorktreeBaseCommit({ cwd: projectCwd, refName: baseRef })
         .pipe(asOperationFailed(`Unable to fetch the remote base of '${baseRef}'`));
+
       if (resolvedRemoteBase !== null) {
         worktreeBaseRef = resolvedRemoteBase.commitSha;
         baseRefName = `refs/remotes/${resolvedRemoteBase.remoteRefName}`;
@@ -303,6 +321,7 @@ const make = Effect.gen(function* () {
                         startedFromOrigin =
                           !created.laidOutByProject &&
                           (startedFromOrigin || created.repositoriesStartedFromOrigin);
+
                         return {
                           path: created.taskFolder.projectPath,
                           refName: created.branch,
@@ -312,11 +331,13 @@ const make = Effect.gen(function* () {
                     ),
           ).pipe(asOperationFailed("Unable to create the worktree")),
         );
+
         const worktreePath = worktree.path;
 
         const reportFailed = (logMessage: string) =>
           Effect.catchCause((cause: Cause.Cause<unknown>) => {
             const detail = errorMessage(Cause.squash(cause));
+
             return Effect.logWarning(logMessage, {
               threadId: scope.thread.threadId,
               worktreePath,
@@ -325,6 +346,7 @@ const make = Effect.gen(function* () {
           });
 
         const createdTaskFolder = worktree.taskFolder;
+
         const removeCreatedWorktree = Effect.suspend(
           (): Effect.Effect<unknown, GitCommandError | TaskFolderError> =>
             createdTaskFolder === null
@@ -353,37 +375,45 @@ const make = Effect.gen(function* () {
         const recheckAndBind = Effect.gen(function* () {
           // A concurrent UI binding may have landed during git work; do not orphan a second worktree.
           const recheck = yield* loadThread(scope);
+
           if (recheck.thread.worktreePath !== null) {
             return yield* alreadyInWorktree(recheck.thread.worktreePath);
           }
+
           if (recheck.thread.archivedAt !== null) {
             return yield* failure(
               "invalid_request",
               `Thread '${scope.thread.threadId}' was archived while the worktree was being created; the handoff was rolled back.`,
             );
           }
+
+          const metadataUpdate = {
+            type: "thread.metadata.update" as const,
+            commandId: ids.commandId,
+            threadId: scope.thread.threadId,
+            branch: worktree.refName,
+            worktreePath,
+            expectedWorktreePath: null,
+          };
+
           return yield* threadManagement
-            .dispatch({
-              type: "thread.metadata.update",
-              commandId: ids.commandId,
-              threadId: scope.thread.threadId,
-              branch: worktree.refName,
-              worktreePath,
-              expectedWorktreePath: null,
+            .dispatch(
               // Binding detaches the session and ends the caller; a later send could lose the race.
-              ...(input.continuationPrompt === undefined
-                ? {}
+              input.continuationPrompt === undefined
+                ? metadataUpdate
                 : {
+                    ...metadataUpdate,
                     continuation: {
                       messageId: ids.continuationMessageId,
                       text: input.continuationPrompt,
                     },
-                  }),
-            })
+                  },
+            )
             .pipe(
               Effect.catchCause((cause) =>
                 Cause.hasInterruptsOnly(cause)
-                  ? Effect.failCause(cause as Cause.Cause<never>)
+                  ? // SAFETY: an interrupt-only cause holds no typed failure, so its error type is never.
+                    Effect.failCause(cause as Cause.Cause<never>)
                   : Effect.fail(
                       failure(
                         "operation_failed",
@@ -400,6 +430,7 @@ const make = Effect.gen(function* () {
         );
 
         const bound = yield* recheckAndBind;
+
         const continuation: WorktreeMcpContinuationStatus =
           input.continuationPrompt === undefined
             ? { status: "skipped" }
@@ -417,10 +448,12 @@ const make = Effect.gen(function* () {
           .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach);
 
         let setupScript: WorktreeMcpSetupScriptStatus = { status: "skipped" };
+
         // The saved setup script is the project's code too: below Full access it waits for a person.
         const setupWaitsForFullAccess =
           (input.runSetupScript ?? true) &&
           (yield* projectCommandsNow) === "agent-below-full-access";
+
         if ((input.runSetupScript ?? true) && !setupWaitsForFullAccess) {
           setupScript = yield* setupScriptRunner
             .runForThread({
@@ -435,17 +468,19 @@ const make = Effect.gen(function* () {
               },
             })
             .pipe(
-              Effect.map((result): WorktreeMcpSetupScriptStatus =>
-                result.status === "started"
-                  ? {
-                      status: "started",
-                      scriptName: result.scriptName,
-                      terminalId: result.terminalId,
-                    }
-                  : result.status === "skipped-for-link"
-                    ? { status: "skipped" }
-                    : { status: "no-script" },
-              ),
+              Effect.map((result): WorktreeMcpSetupScriptStatus => {
+                if (result.status === "started") {
+                  return {
+                    status: "started",
+                    scriptName: result.scriptName,
+                    terminalId: result.terminalId,
+                  };
+                }
+
+                return result.status === "skipped-for-link"
+                  ? { status: "skipped" }
+                  : { status: "no-script" };
+              }),
               reportFailed("worktree handoff setup script failed"),
             );
         }
@@ -467,6 +502,7 @@ const make = Effect.gen(function* () {
               : ""
           }`,
         };
+
         return result;
       }),
     );
@@ -476,6 +512,7 @@ const make = Effect.gen(function* () {
     function* (callerScope, input) {
       yield* requireCapability(callerScope);
       const scope = yield* requireThreadScope(callerScope);
+
       // Acquire and register cleanup atomically so cancellation cannot strand the guard until restart.
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.suspend(() => {
@@ -487,7 +524,9 @@ const make = Effect.gen(function* () {
               ),
             );
           }
+
           handoffThreadsInFlight.add(scope.thread.threadId);
+
           return restore(performHandoff(scope, input)).pipe(
             Effect.ensuring(
               Effect.sync(() => handoffThreadsInFlight.delete(scope.thread.threadId)),
@@ -514,6 +553,7 @@ const make = Effect.gen(function* () {
         projectWorkspaceRoot: project.workspaceRoot,
         defaultStartFromOrigin,
       };
+
       return result;
     },
   );
@@ -526,6 +566,7 @@ const make = Effect.gen(function* () {
       worktreePath !== null && (yield* fileSystem.exists(worktreePath))
         ? worktreePath
         : workspaceRoot;
+
     return yield* gitWorkflow.listRefs({ ...refs, cwd });
   });
 

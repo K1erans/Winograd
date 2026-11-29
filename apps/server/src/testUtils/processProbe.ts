@@ -3,18 +3,22 @@ import * as NodeNet from "node:net";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
+import { Predicate } from "effect";
 
 export const makeProcessProbe = Effect.gen(function* () {
   const started = yield* Deferred.make<number>();
   const exited = yield* Deferred.make<void>();
   const sockets = new Set<NodeNet.Socket>();
+
   const server = NodeNet.createServer((socket) => {
     sockets.add(socket);
     let output = "";
     socket.on("data", (chunk) => {
       output += chunk.toString();
+
       if (output.includes("\n")) {
         const pid = Number(output.trim());
+
         if (Number.isSafeInteger(pid) && pid > 0) {
           Deferred.doneUnsafe(started, Effect.succeed(pid));
         }
@@ -25,6 +29,7 @@ export const makeProcessProbe = Effect.gen(function* () {
       Deferred.doneUnsafe(exited, Effect.void);
     });
   });
+
   yield* Effect.acquireRelease(
     Effect.callback<void, Error>((resume) => {
       server.once("error", (error) => resume(Effect.fail(error)));
@@ -37,9 +42,11 @@ export const makeProcessProbe = Effect.gen(function* () {
       }),
   );
   const address = server.address();
-  if (address === null || typeof address === "string") {
+
+  if (address === null || Predicate.isString(address)) {
     return yield* Effect.die("Missing process probe port");
   }
+
   return {
     port: address.port,
     started: Deferred.await(started).pipe(
@@ -54,6 +61,7 @@ export const makeProcessProbe = Effect.gen(function* () {
               try {
                 process.kill(pid, "SIGKILL");
               } catch (error) {
+                // SAFETY: process.kill throws only Node system errors, which carry an errno code.
                 if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
               }
             });

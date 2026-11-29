@@ -10,9 +10,12 @@ export type ProgressProps = {
 export function resolveProgress({ value, percent }: ProgressProps) {
   if (percent !== undefined && Number.isFinite(percent)) {
     const now = Math.max(0, Math.min(100, percent));
+
     return { fraction: now / 100, now };
   }
+
   if (value === undefined || !Number.isFinite(value)) return undefined;
   const fraction = Math.max(0, Math.min(1, value));
+
   return { fraction, now: Math.floor(fraction * 100) };
 }

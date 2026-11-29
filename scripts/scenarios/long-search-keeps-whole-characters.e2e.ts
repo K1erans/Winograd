@@ -3,6 +3,7 @@ import { expect } from "e2e";
 import { test, WEB } from "./t3.ts";
 
 const KEPT = "a".repeat(199);
+
 // The emoji's two UTF-16 units straddle unit 200, where both pages cut the search.
 const QUERY = `${KEPT}😀 rest`;
 
@@ -11,11 +12,13 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     await t3.project("demo");
+
     // The search is wider than its box, so the capture needs the box scrolled to its end.
     const showSearchEnd = () =>
       browser.evaluate(() => {
         const input = document.querySelector<HTMLInputElement>('[role="searchbox"]')!;
         input.scrollLeft = input.scrollWidth;
+
         return null;
       });
 

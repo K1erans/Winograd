@@ -41,6 +41,7 @@ export function useOrchestrationCommand<W extends { readonly environmentId: Envi
   permitted: (environmentId: EnvironmentId) => boolean = hasLiveOperateGrant,
 ): (value: W) => Promise<AtomCommandResult<A, E | EnvironmentAuthorizationError>> {
   const run = useAtomCommand(command, options);
+
   return async (value: W): Promise<AtomCommandResult<A, E | EnvironmentAuthorizationError>> => {
     if (!permitted(value.environmentId)) {
       return AsyncResult.failure(
@@ -52,6 +53,7 @@ export function useOrchestrationCommand<W extends { readonly environmentId: Envi
         ),
       );
     }
+
     return run(value);
   };
 }

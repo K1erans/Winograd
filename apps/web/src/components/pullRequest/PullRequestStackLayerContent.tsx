@@ -11,6 +11,7 @@ export function PullRequestStackLayerContent({
   compact?: boolean;
 }) {
   const messages = useMessages();
+
   const state = resolvePullRequestState(
     {
       state: layer.state,
@@ -18,6 +19,7 @@ export function PullRequestStackLayerContent({
     },
     messages,
   );
+
   return (
     <>
       <state.Icon aria-hidden className={cn("size-4 shrink-0", state.toneClassName)} />

@@ -19,6 +19,7 @@ export const sweep = Effect.gen(function* () {
 
   const settings = yield* serverSettings.getSettings;
   const projects = yield* projectStore.list({ includeDeleted: true });
+
   const projectsById = new Map<string, ProjectStore.ProjectRow>(
     projects.map((project) => [project.projectId, project]),
   );
@@ -26,12 +27,16 @@ export const sweep = Effect.gen(function* () {
   const overrides = Object.entries(settings.projectSettingsOverrides).flatMap(
     ([projectId, entry]) => {
       const project = projectsById.get(projectId);
+
       if (project?.deletedAt === null) return [];
       const patch = project ? deletedProjectOverridePatch(entry) : null;
+
       if (NodeUtil.isDeepStrictEqual(entry, patch)) return [];
+
       return [[projectId, patch] as const];
     },
   );
+
   if (overrides.length === 0) return;
 
   yield* serverSettings.updateSettings({

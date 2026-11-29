@@ -17,11 +17,16 @@ type DownloadProgress = { downloaded: number; total: number } | null;
 const keepFocus = (event: PointerEvent) => event.preventDefault();
 
 /** One short status line per phase; also mirrored into the preview annotation editor. */
+interface SpeechPresentation {
+  status: string | null;
+  active: boolean;
+}
+
 export function resolveSpeechPresentation(
   state: VoiceInputState,
   progress: DownloadProgress,
   resolve: MessageResolver = m,
-): { status: string | null; active: boolean } {
+): SpeechPresentation {
   switch (state.phase) {
     case "idle":
       return { status: null, active: false };
@@ -64,6 +69,7 @@ function RecordingStatus(props: {
   recordingLimitSeconds?: number | undefined;
 }) {
   const { preparing, recordingStartedAt } = props;
+
   const [elapsedSeconds, setElapsedSeconds] = useState(() =>
     recordingStartedAt ? Math.max(0, Math.floor((Date.now() - recordingStartedAt) / 1_000)) : 0,
   );
@@ -72,10 +78,12 @@ function RecordingStatus(props: {
   useEffect(() => {
     if (preparing) return;
     const startedAt = recordingStartedAt ?? Date.now();
+
     const timer = window.setInterval(
       () => setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1_000)),
       250,
     );
+
     return () => window.clearInterval(timer);
   }, [preparing, recordingStartedAt]);
 
@@ -128,6 +136,7 @@ export function ComposerSpeechButton(props: {
   onStart(): void;
 }) {
   const gt = useGT();
+
   if (props.state.phase !== "idle") return null;
   const label = gt("Start voice input");
 
@@ -171,6 +180,7 @@ export function ComposerSpeechRecordingPill(props: {
   const m = useMessages();
   const { phase } = props.state;
   const compact = props.size === "compact";
+
   if (phase === "error") {
     return (
       <VoiceInputErrorPill
@@ -185,7 +195,9 @@ export function ComposerSpeechRecordingPill(props: {
       />
     );
   }
+
   const presentation = resolveSpeechPresentation(props.state, props.progress, m);
+
   if (!presentation.active) return null;
   const recording = phase === "recording";
   const starting = phase === "preparing" && props.progress === null;

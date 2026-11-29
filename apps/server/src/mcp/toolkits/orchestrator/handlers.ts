@@ -17,6 +17,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
       return yield* service.capabilities(scope, input);
     }),
   ),
@@ -24,6 +25,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
       return yield* service.delegateTask(scope, input);
     }),
   ),
@@ -31,6 +33,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
       return yield* service.taskStatus(scope, taskId);
     }),
   ),
@@ -38,6 +41,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
       return yield* service.cancelTask(scope, input);
     }),
   ),
@@ -46,6 +50,7 @@ const handlers = {
     (input) =>
       Effect.gen(function* () {
         const { threads } = yield* readCaller();
+
         return yield* threads.stopWorkflow(input).pipe(
           Effect.as({}),
           Effect.mapError(
@@ -66,6 +71,7 @@ const handlers = {
     Effect.gen(function* () {
       const { scope, threads } = yield* readCaller();
       const caller = yield* McpInvocationContext.requireThreadScope(scope, "t3_background_wait");
+
       return yield* threads
         .awaitBackgroundTasks({
           threadId: caller.thread.threadId,
@@ -98,8 +104,10 @@ const handlers = {
               message: "A new scheduled task needs `prompt` and `schedule`.",
             });
           }
+
           const scope = yield* McpInvocationContext.McpInvocationContext;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
           return yield* service.scheduleTask(scope, { ...input, prompt, schedule });
         }),
       // A scheduled run starts long after its caller, with nothing to carry the link.
@@ -111,6 +119,7 @@ const handlers = {
           if (scheduledTaskId === undefined) return yield* Effect.die("unreachable");
           const scope = yield* McpInvocationContext.McpInvocationContext;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
           return yield* service.updateScheduledTask(scope, {
             scheduledTaskId,
             prompt,
@@ -127,6 +136,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
       return yield* service.listScheduledTasks(scope, input);
     }),
   ),
@@ -134,6 +144,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
       return yield* service.deleteScheduledTask(scope, input);
     }),
   ),
@@ -141,6 +152,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
       return yield* service.requestSecret(scope, input);
     }),
   ),
@@ -148,6 +160,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
       return yield* service.createThreads(scope, input);
     }),
   ),
@@ -155,6 +168,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
       return yield* service.listThreads(scope, input);
     }),
   ),
@@ -162,6 +176,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
       return yield* service.readThread(scope, input);
     }),
   ),
@@ -171,6 +186,7 @@ const handlers = {
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const service = yield* ThreadMetadataMcpService.ThreadMetadataMcpService;
+
         return yield* service.update(scope, input);
       }),
   ),
@@ -181,6 +197,7 @@ const handlers = {
         Effect.gen(function* () {
           const scope = yield* McpInvocationContext.McpInvocationContext;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
           return yield* service.sendToThread(scope, input);
         }),
     ),
@@ -189,6 +206,7 @@ const handlers = {
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const remote = yield* RemoteDelegation.RemoteDelegation;
+
         return yield* remote.followUp(scope, environmentId, input, sent);
       }),
   ),
@@ -196,6 +214,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
       return yield* service.waitForThread(scope, input);
     }),
   ),
@@ -203,6 +222,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const forwarding = yield* PeerForwarding.PeerForwarding;
+
       return yield* forwarding.links(scope);
     }),
   ),
@@ -212,12 +232,14 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const requests = yield* PeerLinkRequests.PeerLinkRequests;
+
       return yield* requests.request(scope, input);
     }),
   ),
   t3_environment_unlink: McpToolAccess.writesEnvironment(({ environmentId }) =>
     Effect.gen(function* () {
       const links = yield* PeerLinks.PeerLinks;
+
       const result = yield* links
         .unlink(environmentId)
         .pipe(
@@ -226,6 +248,7 @@ const handlers = {
               new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
           ),
         );
+
       return { environmentId, ...result };
     }),
   ),
@@ -235,6 +258,7 @@ const handlers = {
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
         return yield* service.interruptThread(scope, input);
       }),
   ),

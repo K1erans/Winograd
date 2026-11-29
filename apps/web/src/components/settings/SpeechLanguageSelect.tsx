@@ -5,12 +5,15 @@ import { updateClientSettings, useClientSettings } from "../../hooks/useSettings
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
 const languageNamesByLocale = new Map<string, Intl.DisplayNames>();
+
 export function languageLabel(code: string, locale = "en"): string {
   let languageNames = languageNamesByLocale.get(locale);
+
   if (!languageNames) {
     languageNames = new Intl.DisplayNames([locale], { type: "language" });
     languageNamesByLocale.set(locale, languageNames);
   }
+
   return languageNames.of(code) ?? code;
 }
 
@@ -34,23 +37,28 @@ export function SpeechLanguageSelect({
   const locale = useLocale();
   const preference = useClientSettings((settings) => settings.speechLanguage);
   const languages = model?.languages ?? [];
+
   const resolved = model
     ? effectiveSpeechLanguage(
         { languages, supportsLanguageDetection: model.supportsLanguageDetection ?? false },
         preference,
       )
     : preference;
+
   const effectiveLabel =
     resolved === "auto" ? (automaticLabel ?? gt("Auto-detect")) : languageLabel(resolved, locale);
+
   const unavailable =
     preference !== "auto" && preference !== resolved
       ? gt("{language} unavailable", { language: languageLabel(preference, locale) })
       : null;
+
   const label = unavailable
     ? gt("{language} ({unavailable})", { language: effectiveLabel, unavailable })
     : preference === "auto" && resolved !== "auto"
       ? gt("Auto ({language})", { language: effectiveLabel })
       : effectiveLabel;
+
   return (
     <Select
       value={preference}

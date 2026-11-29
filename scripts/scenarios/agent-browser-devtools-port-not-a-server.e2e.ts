@@ -4,6 +4,7 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -19,9 +20,9 @@ const freePort = () =>
     const server = NodeNet.createServer().listen(0, "127.0.0.1", () => {
       const address = server.address();
       server.close(() =>
-        typeof address === "object" && address !== null
-          ? resolve(address.port)
-          : reject(new Error("no port")),
+        address === null || Predicate.isString(address)
+          ? reject(new Error("no port"))
+          : resolve(address.port),
       );
     });
   });
@@ -30,6 +31,7 @@ const freePort = () =>
 const listen = Effect.fn("scenario.listen")(function* (threadId: string, arg: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const hostEnvironment = yield* HostProcess.Environment;
+
   const child = yield* spawner.spawn(
     ChildProcess.make(yield* HostProcess.ExecutablePath, ["-e", LISTENER, "--", arg], {
       env: { PATH: hostEnvironment.PATH, T3CODE_THREAD_ID: threadId },
@@ -39,7 +41,9 @@ const listen = Effect.fn("scenario.listen")(function* (threadId: string, arg: st
       stderr: "ignore",
     }),
   );
+
   const output = yield* child.stdout.pipe(Stream.decodeText(), Stream.runHead);
+
   if (!Option.getOrElse(output, () => "").includes("listening")) {
     return yield* new ScenarioError({ message: `The listener for ${arg} exited before listening` });
   }
@@ -53,6 +57,7 @@ test(
     const thread = await t3.thread({ project, title: "Dev server", messages: ["Start"] });
     const [serverPort, devToolsPort] = [await freePort(), await freePort()];
     const scope = await runPromise(Scope.make());
+
     try {
       await runPromise(
         Effect.all([

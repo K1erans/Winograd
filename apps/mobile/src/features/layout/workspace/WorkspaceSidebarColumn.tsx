@@ -12,10 +12,12 @@ export function WorkspaceSidebarColumn(props: {
   readonly children: ReactNode;
 }) {
   const m = useMessages();
+
   const options = {
     ...pageRoute(),
     ...getCompactBrandHeaderOptions({ fontSize: 18, fontWeight: "800" }, m),
   };
+
   return (
     <View
       testID="thread-navigation-sidebar"

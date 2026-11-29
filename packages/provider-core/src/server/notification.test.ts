@@ -55,6 +55,7 @@ describe("backgroundWorkNotification", () => {
       { kind: "subagent", label: "Agent B", outcome: "cancelled", childThreadId },
       { kind: "command", label: "Sleep 60 seconds", outcome: "cancelled" },
     ]);
+
     assert.deepEqual(notification, {
       source: { kind: "background_task" },
       outcome: "cancelled",
@@ -78,6 +79,7 @@ describe("backgroundWorkNotification", () => {
       label,
       outcome: "completed" as const,
     }));
+
     assert.deepEqual(backgroundWorkNotification(reports), {
       source: { kind: "subagent" },
       outcome: "completed",
@@ -102,6 +104,7 @@ describe("notificationTurnItem", () => {
   const now = DateTime.makeUnsafe("2026-09-27T00:00:00.000Z");
   const threadId = ThreadId.make("thread:parent");
   const parentRunId = RunId.make("run:parent");
+
   const userMessage: OrchestrationV2TurnItem = {
     id: TurnItemId.make("item:delivery"),
     threadId,
@@ -125,16 +128,17 @@ describe("notificationTurnItem", () => {
     createdBy: "agent",
     creationSource: "server",
   };
-  const task = (id: string, title: string, status: OrchestrationV2Subagent["status"]) =>
-    ({
-      id: NodeId.make(id),
-      runId: parentRunId,
-      origin: "app_owned",
-      title,
-      prompt: `${title} prompt`,
-      status,
-      childThreadId: ThreadId.make(`thread:${id}`),
-    }) as OrchestrationV2Subagent;
+
+  const task = (id: string, title: string, status: OrchestrationV2Subagent["status"]) => ({
+    id: NodeId.make(id),
+    runId: parentRunId,
+    origin: "app_owned" as const,
+    title,
+    prompt: `${title} prompt`,
+    status,
+    childThreadId: ThreadId.make(`thread:${id}`),
+  });
+
   const delivery = (taskIds: ReadonlyArray<string>) => ({
     delegatedCompletion: {
       parentRunId,
@@ -142,6 +146,7 @@ describe("notificationTurnItem", () => {
       taskIds: taskIds.map((taskId) => NodeId.make(taskId)),
     },
   });
+
   const tasks = [
     task("a", "Review src/math.ts", "completed"),
     task("b", "Write tests", "completed"),

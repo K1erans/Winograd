@@ -6,6 +6,7 @@ const escapeHtml = (value: string) =>
 
 export const isPdfAssetUrl = (url: string) => {
   const { pathname } = new URL(url);
+
   return pathname.startsWith("/api/assets/") && /\.pdf$/i.test(pathname);
 };
 
@@ -21,7 +22,9 @@ export async function installPdfDocumentNavigation(
     expression: "navigator.pdfViewerEnabled",
     returnByValue: true,
   });
+
   const interceptPdfs = nativeViewer.result?.value !== true;
+
   if (!interceptPdfs && !handleAuthRequests) return;
   const { frameTree } = await cdp.send("Page.getFrameTree");
   // The shell cannot open PDFs. Commit a document at the original URL so the
@@ -37,26 +40,35 @@ export async function installPdfDocumentNavigation(
         !isPdfAssetUrl(request.url)
       ) {
         await proceed();
+
         return;
       }
+
       const status = event.responseStatusCode;
+
       if (status === undefined || (status >= 300 && status < 400)) {
         await proceed();
+
         return;
       }
+
       const contentType = event.responseHeaders
         ?.find((header) => header.name.toLowerCase() === "content-type")
         ?.value.split(";", 1)[0]
         ?.trim()
         .toLowerCase();
+
       if (status < 200 || status >= 300 || contentType !== "application/pdf") {
         // Reach the browser's requestfailed path instead of committing a successful PDF tab.
         await cdp.send("Fetch.failRequest", { requestId, errorReason: "Failed" });
+
         return;
       }
+
       const name = escapeHtml(
         decodeURIComponent(new URL(request.url).pathname.split("/").at(-1) ?? "PDF"),
       );
+
       await cdp.send("Fetch.fulfillRequest", {
         requestId,
         responseCode: 200,

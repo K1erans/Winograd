@@ -237,6 +237,7 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
   ...props
 }: StyledDiffCodeViewProps<LAnnotation>) {
   const gt = useGT();
+
   // The change bars are colour alone; this names each changed line for screen readers.
   const lineKindCss = `[data-indicators="bars"] [data-line][data-line-type="change-deletion"]::before {
   content: "" / ${JSON.stringify(gt("Removed", { $context: "diff line, read by screen readers" }))};
@@ -244,6 +245,7 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
 [data-indicators="bars"] [data-line][data-line-type="change-addition"]::before {
   content: "" / ${JSON.stringify(gt("Added", { $context: "diff line, read by screen readers" }))};
 }`;
+
   return (
     <DiffWorkerPoolProvider>
       <CodeView<LAnnotation>

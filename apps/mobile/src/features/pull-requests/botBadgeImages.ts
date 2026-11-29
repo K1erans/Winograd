@@ -42,5 +42,6 @@ const BOT_BADGE_PREFIXES = [
 
 export function isBotBadgeImage(href: string) {
   const path = href.replace(/^https?:\/\/(?:www\.)?/i, "").toLowerCase();
+
   return BOT_BADGE_PREFIXES.some((prefix) => path.startsWith(prefix));
 }

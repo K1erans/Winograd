@@ -35,21 +35,27 @@ vi.mock("react-native", () => ({
   ),
   ScrollView: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
 }));
+
 vi.mock("react-native-keyboard-controller", () => ({
   useKeyboardState: () => false,
 }));
+
 vi.mock("../../lib/backHandler", () => ({
   useHardwareBack: () => {},
 }));
+
 vi.mock("../../native/window-hinge-context", () => ({
   WindowHingeContext: createContext(null),
 }));
+
 vi.mock("./OverlayPortal", () => ({
   OverlayPortal: (props: { readonly children?: ReactNode }) => <>{props.children}</>,
 }));
+
 vi.mock("./useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ scale: 1, menuWidth: 200, menuItemHeight: 48 }),
 }));
+
 vi.mock("./MenuPopup", () => ({
   MenuPopup: () => null,
 }));
@@ -87,11 +93,11 @@ it("lifts trigger accessibility props onto the single outer button and hides inn
     ),
   );
 
-  const outer = container.firstElementChild as HTMLElement | null;
+  const outer = container.firstElementChild;
   expect(outer?.getAttribute("data-role")).toBe("button");
   expect(outer?.getAttribute("data-label")).toBe("Filter by state");
   expect(outer?.getAttribute("data-selected")).toBe("true");
-  const innerHidden = outer?.firstElementChild as HTMLElement | null;
+  const innerHidden = outer?.firstElementChild;
   expect(innerHidden?.getAttribute("data-important")).toBe("no-hide-descendants");
   expect(innerHidden?.getAttribute("data-hidden")).toBe("true");
   const innerButton = innerHidden?.querySelector("button");
@@ -123,7 +129,7 @@ it("resolves missing accessibility fields past hitSlop wrappers and across sibli
     ),
   );
 
-  const outer = container.firstElementChild as HTMLElement | null;
+  const outer = container.firstElementChild;
   expect(outer?.getAttribute("data-label")).toBe("Filter by state");
   expect(outer?.getAttribute("data-selected")).toBe("true");
   expect(outer?.getAttribute("data-hitslop")).toBe("8");

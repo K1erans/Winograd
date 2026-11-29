@@ -5,6 +5,24 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 
 import * as AcpAgent from "../../src/agent.ts";
+import type * as AcpSchema from "../../src/schema.ts";
+
+interface MutableMockSessionCapabilities {
+  delete?: Record<string, never>;
+  mcp?: { readonly acp: Record<string, never> };
+}
+
+interface MutableMockCapabilities {
+  session: MutableMockSessionCapabilities;
+  providers?: Record<string, never>;
+}
+
+interface MutableMockInitializeResponse {
+  protocolVersion: number;
+  capabilities: MutableMockCapabilities;
+  info: { readonly name: string; readonly version: string };
+  authMethods?: ReadonlyArray<AcpSchema.AuthMethod>;
+}
 
 if (process.env.ACP_MOCK_STDOUT_PREFIX !== undefined) {
   process.stdout.write(process.env.ACP_MOCK_STDOUT_PREFIX);
@@ -29,38 +47,44 @@ const badTypedRequest = process.env.ACP_MOCK_BAD_TYPED_REQUEST === "1";
 const program = Effect.gen(function* () {
   const agent = yield* AcpAgent.AcpAgent;
 
-  yield* agent.handleInitialize(() =>
-    Effect.succeed({
+  yield* agent.handleInitialize(() => {
+    const session: MutableMockSessionCapabilities = {};
+
+    if (v2Management) session.delete = {};
+
+    if (mcpOverAcp) session.mcp = { acp: {} };
+
+    const capabilities: MutableMockCapabilities = { session };
+
+    if (v2Management) capabilities.providers = {};
+
+    const response: MutableMockInitializeResponse = {
       protocolVersion: 2,
-      capabilities: {
-        session: {
-          ...(v2Management ? { delete: {} } : {}),
-          ...(mcpOverAcp ? { mcp: { acp: {} } } : {}),
-        },
-        ...(v2Management ? { providers: {} } : {}),
-      },
+      capabilities,
       info: {
         name: "mock-agent",
         version: "0.0.0",
       },
-      ...(process.env.ACP_MOCK_CUSTOM_AUTH === "1"
-        ? { authMethods: [{ type: "custom_future", methodId: "custom", name: "Future auth" }] }
-        : {}),
-      ...(process.env.ACP_MOCK_ENV_VAR_AUTH === "1"
-        ? {
-            authMethods: [
-              {
-                type: "env_var",
-                methodId: "api_key",
-                name: "API key",
-                vars: [{ name: "MOCK_API_KEY", label: "Mock API key" }],
-                link: "https://example.test/keys",
-              },
-            ],
-          }
-        : {}),
-    }),
-  );
+    };
+
+    if (process.env.ACP_MOCK_CUSTOM_AUTH === "1") {
+      response.authMethods = [{ type: "custom_future", methodId: "custom", name: "Future auth" }];
+    }
+
+    if (process.env.ACP_MOCK_ENV_VAR_AUTH === "1") {
+      response.authMethods = [
+        {
+          type: "env_var",
+          methodId: "api_key",
+          name: "API key",
+          vars: [{ name: "MOCK_API_KEY", label: "Mock API key" }],
+          link: "https://example.test/keys",
+        },
+      ];
+    }
+
+    return Effect.succeed(response);
+  });
 
   yield* agent.handleAuthenticate(() => Effect.succeed({}));
   yield* agent.handleLogout(() => Effect.succeed({}));
@@ -224,6 +248,7 @@ const program = Effect.gen(function* () {
         sessionId,
         update: { sessionUpdate: "state_update", state: "idle", stopReason: "end_turn" },
       });
+
       return {};
     }),
   );

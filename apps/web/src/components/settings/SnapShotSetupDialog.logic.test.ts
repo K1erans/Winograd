@@ -30,6 +30,7 @@ it("derives Hyprland setup from its own helper and registered action, not old GN
     shortcutRegistered: false,
     hyprlandHelper: { status: "not-installed", message: "Install" },
   };
+
   expect(captureSetupBackend(state)).toBe("hyprland");
   expect(captureSetupDesktopName(state)).toBe("Hyprland");
   expect(captureSetupAccessReady(state)).toBe(false);
@@ -52,6 +53,7 @@ it.each(["disabled", "error"] as const)(
       shortcutVerified: true,
       gnomeExtension: { status, message: "Needs setup" },
     };
+
     expect(captureSetupInitialStep(state)).toBe("access");
     expect(captureSetupInitialStep(state, "shortcut")).toBe("access");
     expect(captureSetupAccessReady(state)).toBe(false);
@@ -93,6 +95,7 @@ it("offers manual capture on an unsupported GNOME version instead of trapping se
     linuxBackend: "picker" as const,
     gnomeExtension: { status: "unsupported" as const, message: "New GNOME version" },
   };
+
   expect(captureSetupBackend(state)).toBe("picker");
   expect(captureSetupAccessReady(state)).toBe(true);
   expect(captureSetupInitialStep(state)).toBe("access");
@@ -109,6 +112,7 @@ it.each(["not-installed", "error"] as const)(
       kdeHelper: { status, message: "Needs setup" },
       shortcutVerified: true,
     };
+
     expect(captureSetupBackend(state)).toBe("kde");
     expect(captureSetupAccessReady(state)).toBe(false);
     expect(captureSetupInitialStep(state, "shortcut")).toBe("access");
@@ -123,6 +127,7 @@ it("resumes KDE setup after the helper passes its real permission check", () => 
     gnomeExtension: undefined,
     kdeHelper: { status: "ready" as const, message: "Ready" },
   };
+
   expect(captureSetupAccessReady(state)).toBe(true);
   expect(captureSetupInitialStep(state)).toBe("shortcut");
   expect(captureSetupInitialStep({ ...state, shortcutRegistered: false })).toBe("shortcut");
@@ -146,6 +151,7 @@ it("uses a capable portal without requiring the optional GNOME extension", () =>
     linuxBackend: "screenshot-portal" as const,
     gnomeExtension: { status: "not-installed" as const, message: "Not installed" },
   };
+
   expect(captureSetupBackend(state)).toBe("portal");
   expect(captureSetupAccessReady(state)).toBe(true);
   expect(captureSetupInitialStep(state)).toBe("shortcut");
@@ -164,6 +170,7 @@ it("lets Niri setup finish with configuration instructions without claiming the 
     gnomeExtension: undefined,
     shortcutRegistered: false,
   };
+
   expect(captureSetupBackend(niri)).toBe("niri");
   expect(captureSetupAccessReady(niri)).toBe(true);
   expect(captureSetupShortcutReady(niri, false)).toBe(false);
@@ -219,6 +226,7 @@ it("gates Continue on macOS permissions, requiring accessibility only when app t
     gnomeExtension: undefined,
     macPermissions: { screenRecording: true, accessibility: false },
   };
+
   expect(captureSetupMacPermissionsReady(mac, true)).toBe(false);
   expect(captureSetupMacPermissionsReady(mac, false)).toBe(true);
   expect(
@@ -237,6 +245,7 @@ it.each(["kde", "hyprland"] as const)("ignores errors from inactive helpers on %
     kdeHelper: { status: backend === "kde" ? "ready" : "error", message: "KDE" },
     hyprlandHelper: { status: backend === "hyprland" ? "ready" : "error", message: "Hyprland" },
   };
+
   expect(captureSetupAccessReady(state)).toBe(true);
   expect(captureSetupCheckMessage(state)).toBe("Ready. Continue to choose your shortcut.");
 });

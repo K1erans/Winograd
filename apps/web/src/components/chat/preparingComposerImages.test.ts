@@ -21,12 +21,14 @@ it("holds a message send until its images join the draft, and cancels on edit, c
   const draftTarget = scopeThreadRef(EnvironmentId.make("environment-held"), ThreadId.make("held"));
   const target = composerTargetKey(draftTarget);
   const drafts = useComposerDraftStore.getState();
+
   using _store = {
     [Symbol.dispose]: () => {
       cancelPreparingComposerImages(target);
       drafts.clearComposerContent(draftTarget);
     },
   };
+
   drafts.setPrompt(draftTarget, "check");
   expect(holdComposerSend(draftTarget)).toBeNull();
 
@@ -63,18 +65,22 @@ it("distinguishes draft edits from attachment progress while routing a send", ()
   const draftTarget = scopeThreadRef(environmentId, ThreadId.make("routing"));
   const target = composerTargetKey(draftTarget);
   const drafts = useComposerDraftStore.getState();
+
   using _store = {
     [Symbol.dispose]: () => {
       cancelPreparingComposerImages(target);
       drafts.clearComposerContent(draftTarget);
     },
   };
+
   const file = new File(["text"], "notes.txt", { type: "text/plain" });
   drafts.setPrompt(draftTarget, "read these");
+
   const setEffort = (value: string) =>
     drafts.setProviderModelOptions(draftTarget, ProviderDriverKind.make("codex"), [
       { id: "reasoningEffort", value },
     ]);
+
   setEffort("medium");
   const finishSameEffortSend = watchComposerSendEdits(draftTarget);
   setEffort("medium");

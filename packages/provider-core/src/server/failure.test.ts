@@ -11,6 +11,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -24,6 +25,43 @@ import {
 } from "./failure.ts";
 import * as IdAllocator from "./IdAllocator.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+
+// Errors raised by provider packages provider-core cannot import, reduced to the fields it reads.
+type ForeignProviderCause = Data.TaggedEnum<{
+  AcpProcessExitedError: {
+    readonly signal?: string;
+    readonly code?: number;
+    readonly pid?: number;
+    readonly stderr?: string;
+    readonly cause?: Error;
+  };
+  AcpRequestError: { readonly code: number; readonly errorMessage: string };
+  CodexAppServerProcessExitedError: { readonly code: number; readonly stderr: string };
+  CodexAppServerRequestError: {
+    readonly method: string;
+    readonly code?: number;
+    readonly message: string;
+  };
+  CodexAppServerUnresponsiveError: { readonly message: string };
+  CommandExecutionError: { readonly command: string; readonly message: string };
+  ProviderAdapterEventStreamError: { readonly cause: object };
+  ProviderAdapterOpenSessionError: {};
+  ProviderAdapterProtocolError: {
+    readonly detail?: string;
+    readonly reason?: string;
+    readonly cause?: Cause.Cause<ForeignProviderCause>;
+  };
+  ProviderAdapterTurnStartError: { readonly cause: string | object };
+  ProviderSessionOpenError: { readonly cause: object };
+  constructor: { readonly cause: string };
+}>;
+
+const Foreign = Data.taggedEnum<ForeignProviderCause>();
+
+interface CyclicCause {
+  message: string;
+  cause?: CyclicCause;
+}
 
 it("redacts credentials and URL secrets from provider failures", () => {
   const failure = makeProviderFailure({
@@ -74,6 +112,7 @@ it("reports an oversized provider request as not retryable instead of the gatewa
       "This thread's request is too large for the provider (HTTP 413), so retrying fails the same way. Start a fresh session with /clear, or continue in a new thread.",
     );
   }
+
   for (const message of [
     "Request too large for gpt-4o on tokens per min (TPM): Limit 30000, Requested 41300.",
     "Rate limited after 413 requests.",
@@ -99,6 +138,7 @@ it("does not expose arbitrary cause messages and preserves explicit messages", (
   const cause = new Error("Adapter failed", {
     cause: new Error("Session expired. Sign in again."),
   });
+
   for (const value of [
     cause,
     Cause.fail(cause),
@@ -130,15 +170,17 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
       runId: RunId.make("run:handoff-error"),
       cause: error,
     });
+
     assert.equal(makeProviderFailure({ cause: Cause.fail(cause) }).message, error.message);
   }
-  const unanswered = {
-    _tag: "CodexAppServerUnresponsiveError",
+
+  const unanswered = Foreign.CodexAppServerUnresponsiveError({
     message: "Codex app-server did not answer turn/start within 2 minutes.",
-  };
+  });
+
   assert.equal(
     makeProviderFailure({
-      cause: Cause.fail({ _tag: "ProviderAdapterEventStreamError", cause: unanswered }),
+      cause: Cause.fail(Foreign.ProviderAdapterEventStreamError({ cause: unanswered })),
     }).message,
     unanswered.message,
   );
@@ -151,35 +193,36 @@ it("names how the provider process exited and the stage it failed in, without it
     [{}, ""],
     [{ signal: "SIGILL Bearer signal-secret" }, ""],
   ] as const) {
-    const sessionOpenFailure = {
-      _tag: "ProviderSessionOpenError",
+    const sessionOpenFailure = Foreign.ProviderSessionOpenError({
       cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
         driver: ProviderDriverKind.make("antigravity"),
         providerSessionId: ProviderSessionId.make("provider-session:private-id"),
-        cause: {
-          _tag: "AcpProcessExitedError",
+        cause: Foreign.AcpProcessExitedError({
           ...exit,
           pid: 4242,
           stderr: "*** SIGILL *** token=stderr-secret",
           cause: new Error("Process interrupted with private-detail"),
-        },
+        }),
       }),
-    };
+    });
+
     const expected = `The provider session could not be opened: the provider process exited${status}. Check the server logs for the provider's output, then retry the turn.`;
     assert.equal(knownProviderFailureMessage(sessionOpenFailure), expected);
     assert.equal(makeProviderFailure({ cause: Cause.fail(sessionOpenFailure) }).message, expected);
   }
+
   assert.equal(
-    makeProviderFailure({ cause: { _tag: "AcpProcessExitedError", code: 1 } }).message,
+    makeProviderFailure({ cause: Foreign.AcpProcessExitedError({ code: 1 }) }).message,
     "The provider process exited with code 1. Check the server logs for the provider's output, then retry the turn.",
   );
+
   const denied = makeProviderFailure({
-    cause: {
-      _tag: "CodexAppServerProcessExitedError",
+    cause: Foreign.CodexAppServerProcessExitedError({
       code: 1,
       stderr: "Error: Operation not permitted (os error 1) at /Users/private/Desktop",
-    },
+    }),
   }).message;
+
   assert.include(denied, "The provider process exited with code 1. It was denied access");
   assert.include(denied, "Files and Folders");
   assert.notInclude(denied, "/Users/private");
@@ -187,14 +230,15 @@ it("names how the provider process exited and the stage it failed in, without it
 
 it("tells the user to sign in only when an ACP agent answers auth_required", () => {
   const providerSessionId = ProviderSessionId.make("provider-session:private-id");
-  const sessionOpenFailure = (code: number) => ({
-    _tag: "ProviderSessionOpenError",
-    cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
-      driver: ProviderDriverKind.make("acpRegistry"),
-      providerSessionId,
-      cause: Cause.fail({ _tag: "AcpRequestError", code, errorMessage: "Private agent text" }),
-    }),
-  });
+
+  const sessionOpenFailure = (code: number) =>
+    Foreign.ProviderSessionOpenError({
+      cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
+        driver: ProviderDriverKind.make("acpRegistry"),
+        providerSessionId,
+        cause: Cause.fail(Foreign.AcpRequestError({ code, errorMessage: "Private agent text" })),
+      }),
+    });
 
   assert.equal(
     makeProviderFailure({ cause: Cause.fail(sessionOpenFailure(-32000)) }).message,
@@ -206,35 +250,33 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
 it("keeps unrecognized reasons and provider text out of category messages", () => {
   for (const cause of [
     "Private launch command",
-    { _tag: "ProviderAdapterProtocolError", detail: "Pi model 'private-config' is invalid" },
-    { _tag: "ProviderAdapterProtocolError", reason: "private-config" },
-    { _tag: "ProviderAdapterProtocolError", reason: "constructor" },
-    { _tag: "constructor", cause: "private-config" },
-    {
-      _tag: "CodexAppServerRequestError",
+    Foreign.ProviderAdapterProtocolError({ detail: "Pi model 'private-config' is invalid" }),
+    Foreign.ProviderAdapterProtocolError({ reason: "private-config" }),
+    Foreign.ProviderAdapterProtocolError({ reason: "constructor" }),
+    Foreign.constructor({ cause: "private-config" }),
+    Foreign.CodexAppServerRequestError({
       method: "thread/goal/set",
       message: "thread not found: private-thread",
-    },
-    {
-      _tag: "CodexAppServerRequestError",
+    }),
+    Foreign.CodexAppServerRequestError({
       method: "turn/start",
       message: "goal objective must be at most 4000 characters",
-    },
-    { _tag: "CommandExecutionError", command: "goal", message: "private-goal-output" },
-    {
-      _tag: "CommandExecutionError",
+    }),
+    Foreign.CommandExecutionError({ command: "goal", message: "private-goal-output" }),
+    Foreign.CommandExecutionError({
       command: "review",
       message: "A goal objective is limited to 4000 characters (got 4001).",
-    },
+    }),
   ]) {
     assert.equal(
-      makeProviderFailure({ cause: { _tag: "ProviderAdapterTurnStartError", cause } }).message,
+      makeProviderFailure({ cause: Foreign.ProviderAdapterTurnStartError({ cause }) }).message,
       "The provider could not start this turn. Retry the turn; if it keeps failing, check the provider setup and server logs.",
     );
   }
+
   assert.equal(
     makeProviderFailure({
-      cause: { _tag: "ProviderAdapterProtocolError", reason: "previous_turn_active" },
+      cause: Foreign.ProviderAdapterProtocolError({ reason: "previous_turn_active" }),
     }).message,
     "Provider turn failed.",
   );
@@ -242,17 +284,16 @@ it("keeps unrecognized reasons and provider text out of category messages", () =
 
 it("names a managed Codex policy that refuses the thread's access mode", () => {
   const message = makeProviderFailure({
-    cause: {
-      _tag: "ProviderAdapterTurnStartError",
-      cause: {
-        _tag: "CodexAppServerRequestError",
+    cause: Foreign.ProviderAdapterTurnStartError({
+      cause: Foreign.CodexAppServerRequestError({
         method: "turn/start",
         code: -32600,
         message:
           "invalid thread settings override: invalid value for `sandbox_mode`: `DangerFullAccess` is not in the allowed set [ReadOnly, WorkspaceWrite] (set by /etc/codex/requirements.toml)",
-      },
-    },
+      }),
+    }),
   }).message;
+
   assert.notInclude(message, "Retry the turn");
   assert.match(message, /requirements|policy/iu);
 });
@@ -260,14 +301,12 @@ it("names a managed Codex policy that refuses the thread's access mode", () => {
 it("uses the innermost category without carrying an outer reason into it", () => {
   assert.equal(
     makeProviderFailure({
-      cause: {
-        _tag: "ProviderAdapterTurnStartError",
-        cause: {
-          _tag: "ProviderAdapterProtocolError",
+      cause: Foreign.ProviderAdapterTurnStartError({
+        cause: Foreign.ProviderAdapterProtocolError({
           reason: "previous_turn_active",
-          cause: Cause.fail({ _tag: "ProviderAdapterOpenSessionError" }),
-        },
-      },
+          cause: Cause.fail(Foreign.ProviderAdapterOpenSessionError()),
+        }),
+      }),
     }).message,
     "The provider session could not be opened. Check that the provider is installed and signed in, then retry the turn.",
   );
@@ -280,6 +319,7 @@ it("explains a native thread another client is writing to", () => {
     detail: "This conversation is open in another Codex client.",
     cause: new Error("thread provider-thread:in-use already has an active writer"),
   });
+
   const cause = new ProviderAdapter.ProviderAdapterTurnStartError({
     driver: ProviderDriverKind.make("codex"),
     threadId: ThreadId.make("thread:in-use"),
@@ -287,18 +327,19 @@ it("explains a native thread another client is writing to", () => {
     runId: RunId.make("run:in-use"),
     cause: inUse,
   });
+
   assert.equal(makeProviderFailure({ cause: Cause.fail(cause) }).message, inUse.message);
 });
 
 it("does not expose defect text nested inside a known error category", () => {
   const failure = makeProviderFailure({
-    cause: {
-      _tag: "ProviderAdapterEventStreamError",
+    cause: Foreign.ProviderAdapterEventStreamError({
       cause: new Error(
         `Session rejected: Bearer nested-secret https://user:pass@example.test/path?token=secret ${"x".repeat(5000)}`,
       ),
-    },
+    }),
   });
+
   assert.include(failure.message, "provider event stream closed unexpectedly");
   assert.notInclude(failure.message, "Session rejected:");
   assert.notInclude(failure.message, "nested-secret");
@@ -308,9 +349,10 @@ it("does not expose defect text nested inside a known error category", () => {
 });
 
 it("handles cyclic causes and throwing accessors", () => {
-  const cyclic: { message: string; cause?: unknown } = {
+  const cyclic: CyclicCause = {
     message: "Provider disconnected. Retry the turn.",
   };
+
   cyclic.cause = cyclic;
   assert.equal(makeProviderFailure({ cause: cyclic }).message, "Provider turn failed.");
   assert.equal(
@@ -350,9 +392,11 @@ it("keeps only trusted Google account verification URLs on provider failures", (
     "https://accounts.google.com/v3/signin/continue?plt=fixture&flowName=GlifWebSignIn",
     "https://accounts.google.com/signin/continue?sarp=1&scc=1&plt=fixture",
   ];
+
   for (const url of validUrls) {
     assert.equal(makeProviderFailure({ verificationUrl: url }).verificationUrl, url);
   }
+
   for (const invalid of [
     undefined,
     "",
@@ -372,6 +416,7 @@ it.effect("keys terminal failure items by provider turn across retries and fallb
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const driver = ProviderDriverKind.make("codex");
     const runId = RunId.make("run:provider-failure-id");
+
     const base = {
       idAllocator,
       driver,
@@ -383,6 +428,7 @@ it.effect("keys terminal failure items by provider turn across retries and fallb
       failure: makeProviderFailure({ message: "Provider failed" }),
       occurredAt: DateTime.makeUnsafe("2026-06-22T12:00:00.000Z"),
     } as const;
+
     const firstTurnId = ProviderTurnId.make("provider-turn:provider-failure-id:first");
     const secondTurnId = ProviderTurnId.make("provider-turn:provider-failure-id:second");
 
@@ -390,10 +436,12 @@ it.effect("keys terminal failure items by provider turn across retries and fallb
       ...base,
       providerTurnId: firstTurnId,
     });
+
     const retriedAttempt = makeProviderFailureTurnItem({
       ...base,
       providerTurnId: secondTurnId,
     });
+
     const ingestorFallback = makeProviderFailureTurnItem({
       ...base,
       runId: null,

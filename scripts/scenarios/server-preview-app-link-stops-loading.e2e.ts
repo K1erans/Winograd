@@ -4,6 +4,7 @@ import * as NodeHttp from "node:http";
 import { expect } from "e2e";
 
 import { test, WEB } from "./t3.ts";
+import { Predicate } from "effect";
 
 // One app link that fills the page. Its click renames the page a moment later, after the server
 // has seen the link's request.
@@ -20,10 +21,13 @@ test(
       response.writeHead(200, { "content-type": "text/html" });
       response.end(PAGE);
     });
+
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+
     try {
       const address = server.address();
-      if (address === null || typeof address === "string") throw new Error("No page port.");
+
+      if (address === null || Predicate.isString(address)) throw new Error("No page port.");
       const url = `http://127.0.0.1:${address.port}/`;
       const project = await t3.project("demo");
       const thread = await t3.thread({ project, title: "Note check", messages: ["first"] });
@@ -38,6 +42,7 @@ test(
 
       // The page draws on the canvas beside its input proxy.
       await browser.locator('canvas:has(~ textarea[aria-label="Browser page"])').tap();
+
       try {
         // Chromium hands the link to the OS and keeps the page, which goes on renaming itself.
         await expect(screen.getByText("Link clicked")).toBeVisible({ timeout: 2_000 });

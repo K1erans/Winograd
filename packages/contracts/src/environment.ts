@@ -17,8 +17,10 @@ export const ORCHESTRATION_PROTOCOL_HEADER = "x-t3-orchestration-protocol";
 
 /** Wire shapes a client understands, comma-separated; a client that omits one gets the older shape. */
 export const CLIENT_CAPABILITIES_QUERY_PARAM = "clientCapabilities";
+
 /** Secret fields may hold a secret provider reference instead of a string. */
 export const SETTINGS_SECRET_REFERENCES_CAPABILITY = "settingsSecretReferences";
+
 /** Usage limit sources may be of kind "http", not only "cliproxy". */
 export const HTTP_USAGE_LIMIT_SOURCES_CAPABILITY = "httpUsageLimitSources";
 
@@ -28,9 +30,11 @@ export const ExecutionEnvironmentPlatformOs = Schema.Literals([
   "windows",
   "unknown",
 ]);
+
 export type ExecutionEnvironmentPlatformOs = typeof ExecutionEnvironmentPlatformOs.Type;
 
 export const ExecutionEnvironmentPlatformArch = Schema.Literals(["arm64", "x64", "other"]);
+
 export type ExecutionEnvironmentPlatformArch = typeof ExecutionEnvironmentPlatformArch.Type;
 
 export const ENVIRONMENT_MACHINE_KINDS = [
@@ -42,8 +46,11 @@ export const ENVIRONMENT_MACHINE_KINDS = [
   "mac-mini",
   "mac-studio",
 ] as const;
+
 export const EnvironmentMachineKind = Schema.Literals(ENVIRONMENT_MACHINE_KINDS);
+
 export type EnvironmentMachineKind = typeof EnvironmentMachineKind.Type;
+
 export const isEnvironmentMachineKind = Schema.is(EnvironmentMachineKind);
 
 export const ExecutionEnvironmentPlatform = Schema.Struct({
@@ -54,13 +61,17 @@ export const ExecutionEnvironmentPlatform = Schema.Struct({
 
 // Kept outside settings.ts to avoid an orchestration import cycle.
 export const ThreadEnvMode = Schema.Literals(["local", "worktree"]);
+
 export type ThreadEnvMode = typeof ThreadEnvMode.Type;
 
 export const WorktreeSubmodules = Schema.Literals(["recursive", "top-level", "none"]);
+
 export type WorktreeSubmodules = typeof WorktreeSubmodules.Type;
+
 export type ExecutionEnvironmentPlatform = typeof ExecutionEnvironmentPlatform.Type;
 
 export const ServerSelfUpdateMethod = Schema.Literals(["boot-service", "respawn", "desktop-app"]);
+
 export type ServerSelfUpdateMethod = typeof ServerSelfUpdateMethod.Type;
 
 // Not trimmed: a path that differs from the installed one would update the wrong home.
@@ -76,6 +87,7 @@ export const ServerInstallation = Schema.Union([
     baseDir: InstalledPath,
   }),
 ]);
+
 export type ServerInstallation = typeof ServerInstallation.Type;
 
 export const ServerSelfUpdateCapability = Schema.Literals([
@@ -83,6 +95,7 @@ export const ServerSelfUpdateCapability = Schema.Literals([
   "respawn",
   "desktop-managed",
 ]);
+
 export type ServerSelfUpdateCapability = typeof ServerSelfUpdateCapability.Type;
 
 export const ExecutionEnvironmentCapabilities = Schema.Struct({
@@ -229,6 +242,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Keeps more than one account per standalone issue tracker; older servers keep one. */
   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
 });
+
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 
 export const ExecutionEnvironmentDescriptor = Schema.Struct({
@@ -241,6 +255,7 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
   databaseMigration: Schema.optionalKey(Schema.Int),
   capabilities: ExecutionEnvironmentCapabilities,
 });
+
 export type ExecutionEnvironmentDescriptor = typeof ExecutionEnvironmentDescriptor.Type;
 
 export const RepositoryIdentityLocator = Schema.Struct({
@@ -248,6 +263,7 @@ export const RepositoryIdentityLocator = Schema.Struct({
   remoteName: TrimmedNonEmptyString,
   remoteUrl: TrimmedNonEmptyString,
 });
+
 export type RepositoryIdentityLocator = typeof RepositoryIdentityLocator.Type;
 
 export const RepositoryOrigin = Schema.Struct({
@@ -255,6 +271,7 @@ export const RepositoryOrigin = Schema.Struct({
   remoteUrl: Schema.optionalKey(TrimmedNonEmptyString),
   displayName: Schema.optionalKey(TrimmedNonEmptyString),
 });
+
 export type RepositoryOrigin = typeof RepositoryOrigin.Type;
 
 export const RepositoryIdentity = Schema.Struct({
@@ -269,6 +286,7 @@ export const RepositoryIdentity = Schema.Struct({
   name: Schema.optionalKey(TrimmedNonEmptyString),
   origin: Schema.optionalKey(RepositoryOrigin),
 });
+
 export type RepositoryIdentity = typeof RepositoryIdentity.Type;
 
 export function repositoryGroupingKeyOf(identity: RepositoryIdentity): string {
@@ -285,10 +303,12 @@ export const ScopedProjectRef = Schema.Struct({
   environmentId: EnvironmentId,
   projectId: ProjectId,
 });
+
 export type ScopedProjectRef = typeof ScopedProjectRef.Type;
 
 export const ScopedThreadRef = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
 });
+
 export type ScopedThreadRef = typeof ScopedThreadRef.Type;

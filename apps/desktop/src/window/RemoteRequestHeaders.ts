@@ -42,9 +42,11 @@ function toHttpOrigin(url: URL): string {
   if (url.protocol === "ws:") {
     return `http://${url.host}`;
   }
+
   if (url.protocol === "wss:") {
     return `https://${url.host}`;
   }
+
   return url.origin;
 }
 
@@ -61,26 +63,33 @@ function hasExactDesktopOriginHeader(
   desktopOrigin: string,
 ): boolean {
   let matched = false;
+
   for (const [name, value] of Object.entries(requestHeaders)) {
     if (name.toLowerCase() !== "origin") continue;
+
     if (value !== desktopOrigin) return false;
     matched = true;
   }
+
   return matched;
 }
 
 function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: URL): boolean {
   const hostname = normalizeHostname(url.hostname);
+
   if (
     policy.clerkFrontendApiHostname !== undefined &&
     hostname === normalizeHostname(policy.clerkFrontendApiHostname)
   ) {
     return true;
   }
+
   if (!policy.isDevelopment) return false;
+
   if (policy.devServerOrigin !== undefined && toHttpOrigin(url) === policy.devServerOrigin) {
     return true;
   }
+
   return isLoopbackHostname(hostname);
 }
 
@@ -93,22 +102,28 @@ export function stripDesktopOriginHeaders(
   details: MainWindowRequestHeaderDetails,
 ): Record<string, string> | undefined {
   if (details.webContentsId !== policy.mainWebContentsId) return undefined;
+
   if (isSubframe(details)) return undefined;
+
   if (!hasExactDesktopOriginHeader(details.requestHeaders, policy.desktopOrigin)) {
     return undefined;
   }
 
   const parsedUrl = URL.parse(details.url);
+
   if (parsedUrl === null || shouldPreserveOriginHeader(policy, parsedUrl)) {
     return undefined;
   }
 
   const nextHeaders: Record<string, string> = {};
+
   for (const [name, value] of Object.entries(details.requestHeaders)) {
     const lowerName = name.toLowerCase();
+
     if (lowerName === "origin" || lowerName.startsWith("sec-fetch-")) continue;
     nextHeaders[name] = value;
   }
+
   return nextHeaders;
 }
 
@@ -123,6 +138,7 @@ export function installMainWindowRemoteRequestHeaderPolicy(
       callback(requestHeaders === undefined ? {} : { requestHeaders });
     },
   );
+
   return () => {
     session.webRequest.onBeforeSendHeaders(null);
   };

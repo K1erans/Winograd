@@ -180,6 +180,7 @@ export function DeviceToolsPanel(props: {
               disabled={disabled}
               onValueChange={(value) => {
                 const next = value[0];
+
                 if (next === "light" || next === "dark")
                   void act({ type: "setAppearance", value: next });
               }}
@@ -210,6 +211,7 @@ export function DeviceToolsPanel(props: {
                   disabled={disabled || settings?.liquidGlass === undefined}
                   onValueChange={(value) => {
                     const next = value[0];
+
                     if (next === "clear" || next === "tinted") {
                       void act({ type: "setLiquidGlass", value: next });
                     }
@@ -297,7 +299,8 @@ export function DeviceToolsPanel(props: {
             disabled={props.access === null}
             onChange={(value) => {
               props.onAxOverlayChange(value);
-              return Promise.resolve();
+
+              return Promise.resolve(true);
             }}
           />
         </Section>
@@ -367,7 +370,7 @@ function SwitchRow(props: {
   readonly label: string;
   readonly checked: boolean | undefined;
   readonly disabled: boolean;
-  readonly onChange: (value: boolean) => Promise<unknown>;
+  readonly onChange: (value: boolean) => Promise<boolean>;
 }) {
   return (
     <Row label={props.label}>
@@ -388,17 +391,20 @@ function ChoiceSelect<V extends string>(props: {
   readonly options: ReadonlyArray<{ readonly value: V; readonly label: string }>;
   readonly disabled: boolean;
   readonly placeholder?: string;
-  readonly onChange: (value: V) => Promise<unknown>;
+  readonly onChange: (value: V) => Promise<boolean>;
 }) {
   const gt = useGT();
   const m = useMessages();
   const current = props.options.find((option) => option.value === props.value);
+
   return (
     <Select
       value={props.value}
       disabled={props.disabled}
       onValueChange={(value) => {
-        if (value !== null && value !== props.value) void props.onChange(value as V);
+        const next = props.options.find((option) => option.value === value);
+
+        if (next && next.value !== props.value) void props.onChange(next.value);
       }}
     >
       <SelectTrigger size="xs" className="w-40" aria-label={props.ariaLabel}>
@@ -428,13 +434,16 @@ function SubmitRow(props: {
   readonly onSubmit: (value: string) => Promise<boolean>;
 }) {
   const [value, setValue] = useState("");
+
   const submit = () => {
     const trimmed = value.trim();
+
     if (!trimmed) return;
     void props.onSubmit(trimmed).then((sent) => {
       if (sent) setValue("");
     });
   };
+
   return (
     <form
       className="flex gap-1.5"
@@ -467,19 +476,21 @@ function SubmitRow(props: {
 function LocationSection(props: {
   readonly disabled: boolean;
   readonly canClear: boolean;
-  readonly onSet: (latitude: number, longitude: number) => Promise<unknown>;
-  readonly onClear: () => Promise<unknown>;
+  readonly onSet: (latitude: number, longitude: number) => Promise<boolean>;
+  readonly onClear: () => Promise<boolean>;
 }) {
   const gt = useGT();
   const m = useMessages();
   const [latitude, setLatitude] = useState("");
   const [longitude, setLongitude] = useState("");
   const parsed = { latitude: Number(latitude), longitude: Number(longitude) };
+
   const valid =
     latitude.trim() !== "" &&
     longitude.trim() !== "" &&
     Math.abs(parsed.latitude) <= 90 &&
     Math.abs(parsed.longitude) <= 180;
+
   return (
     <Section title={gt("Location")}>
       <div className="flex gap-1.5">
@@ -510,6 +521,7 @@ function LocationSection(props: {
           disabled={props.disabled}
           onValueChange={(value) => {
             const preset = LOCATION_PRESETS.find((candidate) => candidate.label === value);
+
             if (!preset) return;
             setLatitude(String(preset.latitude));
             setLongitude(String(preset.longitude));
@@ -567,14 +579,16 @@ function PermissionsSection(props: {
     appId: string,
     permission: DevicePermission,
     decision: "grant" | "revoke" | "reset",
-  ) => Promise<unknown>;
+  ) => Promise<boolean>;
 }) {
   const gt = useGT();
   const [appId, setAppId] = useState("");
   const [permission, setPermission] = useState<DevicePermission>("camera");
   const resolvedAppId = appId.trim() || props.defaultAppId;
+
   const decide = (decision: "grant" | "revoke" | "reset") =>
     void props.onDecide(resolvedAppId, permission, decision);
+
   return (
     <Section title={gt("Permissions")}>
       <Input
@@ -593,7 +607,8 @@ function PermissionsSection(props: {
           disabled={props.disabled}
           onChange={(value) => {
             setPermission(value);
-            return Promise.resolve();
+
+            return Promise.resolve(true);
           }}
         />
         <Button
@@ -660,6 +675,7 @@ function EventLogEntries(props: {
       deviceId: props.device.id,
     }),
   );
+
   return (
     <ol className="max-h-64 overflow-y-auto px-3 py-2 font-mono text-2xs leading-relaxed">
       {entries.length === 0 ? (

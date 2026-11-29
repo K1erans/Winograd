@@ -10,6 +10,7 @@ import {
   ANTIGRAVITY_AUTH_METHODS,
   type AntigravityAuthMethod,
   type EnvironmentId,
+  type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -25,6 +26,7 @@ import { Button } from "../ui/button";
 import { SettingsRow } from "./settingsLayout";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate } from "effect";
 
 interface ProviderSetupSectionProps {
   readonly environmentId: EnvironmentId;
@@ -38,11 +40,12 @@ interface ProviderSetupSectionProps {
   readonly onEnable: () => void;
 }
 
-export function readAntigravityAuthMethod(config: unknown): AntigravityAuthMethod {
+export function readAntigravityAuthMethod(
+  config: ProviderInstanceConfig["config"],
+): AntigravityAuthMethod {
   const value =
-    config !== null && typeof config === "object" && "authMethod" in config
-      ? config.authMethod
-      : undefined;
+    Predicate.isObjectOrArray(config) && "authMethod" in config ? config.authMethod : undefined;
+
   return (
     ANTIGRAVITY_AUTH_METHODS.find((method) => method.value === value)?.value ?? "oauth-personal"
   );
@@ -50,6 +53,7 @@ export function readAntigravityAuthMethod(config: unknown): AntigravityAuthMetho
 
 export function ProviderSetupSection(props: ProviderSetupSectionProps) {
   const gt = useGT();
+
   return (
     <section
       aria-label={gt("Antigravity setup")}
@@ -115,33 +119,43 @@ function ProviderSetupActions({
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
   const authQuery = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
+
   const installQuery = useEnvironmentQuery(
     serverEnvironment.providerInstallState(target),
     useMessages(),
   );
+
   const auth = authQuery.data;
   const installation = installQuery.data;
   const commandOptions = { reportFailure: false, reportDefect: false };
   const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, commandOptions);
   const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, commandOptions);
+
   const removeInstall = useAtomCommand(
     serverEnvironment.removeProviderInstallation,
     commandOptions,
   );
+
   const [pendingLabel, setPendingLabel] = useState<string | null>(null);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+
   const authActive =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
+
   const installActive =
     installation?.phase === "downloading" ||
     installation?.phase === "extracting" ||
     installation?.phase === "verifying";
+
   const usesCustomBinary = Boolean(binaryPath?.trim());
+
   const installed =
     provider.installed || (!usesCustomBinary && installation?.installedVersion != null);
+
   const queryError = authQuery.error ?? installQuery.error;
   const actionsDisabled = pendingLabel !== null || queryError !== null;
+
   const installationStatusMessage =
     installation === null
       ? gt("Checking the Antigravity runtime.")
@@ -181,12 +195,16 @@ function ProviderSetupActions({
     const settled = await settlePromise(request);
     pendingRef.current = false;
     setPendingLabel(null);
-    if (settled._tag === "Failure") {
+
+    if (Predicate.isTagged(settled, "Failure")) {
       setError(gt("Provider setup failed. Try again."));
+
       return false;
     }
+
     const result = settled.value;
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
         setError(
@@ -195,8 +213,10 @@ function ProviderSetupActions({
             : gt("Provider setup failed."),
         );
       }
+
       return false;
     }
+
     return true;
   }
 
@@ -207,6 +227,7 @@ function ProviderSetupActions({
         { environment: environmentLabel },
       ),
     );
+
     if (confirmed) {
       await runCommand(gt("Removing runtime"), () => removeInstall(target));
     }
@@ -276,6 +297,7 @@ function ProviderSetupActions({
                     disabled={actionsDisabled}
                     onClick={() => {
                       const operationId = installation.operationId;
+
                       if (!operationId) return;
                       void runCommand(gt("Cancelling installation"), () =>
                         cancelInstall({ environmentId, input: { instanceId, operationId } }),

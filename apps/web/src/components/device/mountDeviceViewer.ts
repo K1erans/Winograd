@@ -3,6 +3,7 @@ import { observeResize } from "../../lib/observeResize";
 import { bindPhoneTrackpad } from "./phoneTrackpad";
 
 type PhoneInteraction = ReturnType<typeof createPhoneInteraction>;
+
 type TrackpadPinch = NonNullable<Parameters<typeof bindPhoneTrackpad>[2]>;
 
 interface MountableViewer {
@@ -55,16 +56,21 @@ export function mountDeviceViewer<V extends MountableViewer>(
   let trackpad: ReturnType<typeof bindPhoneTrackpad> | null = null;
   let stopTrackpadEnd: (() => void) | undefined;
   let mounted: DeviceViewerReady | null = null;
+
   const resize = () => {
     const { width, height } = host.getBoundingClientRect();
     viewerRef.current?.resize(width, height, window.devicePixelRatio);
   };
+
   const stopObserving = observeResize(host, resize);
+
   const blur = () => {
     interactionRef.current?.end();
     trackpad?.cancel();
+
     if (viewerRef.current) options.cancelInput?.(viewerRef.current);
   };
+
   options.onInputCancel(blur);
   window.addEventListener("blur", blur);
   void options
@@ -74,6 +80,7 @@ export function mountDeviceViewer<V extends MountableViewer>(
       const viewer = create();
       viewerRef.current = viewer;
       options.onResetReady(viewer.resetPose);
+
       const interaction = createPhoneInteraction({
         screenPoint: (point, captured) => viewer.screenPoint(point.x, point.y, captured),
         touch: options.touch,
@@ -81,6 +88,7 @@ export function mountDeviceViewer<V extends MountableViewer>(
         zoomBy: () => {},
         onInteractionActive: viewer.setInteractionActive,
       });
+
       interactionRef.current = interaction;
       resize();
       mounted = options.ready({ viewer, cancelTrackpad: () => trackpad?.cancel() });
@@ -92,6 +100,7 @@ export function mountDeviceViewer<V extends MountableViewer>(
     .catch(() => {
       if (!disposed) options.onUnavailable();
     });
+
   return () => {
     disposed = true;
     stopTrackpadEnd?.();

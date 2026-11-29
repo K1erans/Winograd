@@ -13,6 +13,8 @@ import {
   THREAD_ROLLBACK_FIRST_PROMPT,
   THREAD_ROLLBACK_SECOND_PROMPT,
   TURN_INTERRUPT_MID_TOOL_PROMPT,
+  field,
+  replayFrame,
 } from "../shared.ts";
 
 export function assertThreadRollbackToStoppedTurnOutput(
@@ -30,20 +32,20 @@ export function assertThreadRollbackToStoppedTurnOutput(
   assertRunOrdinals(projection, [1, 2, 3, 4]);
 
   const stoppedRun = projection.runs.find((run) => run.ordinal === 2);
+
   const stoppedCheckpoint = projection.checkpoints.find(
     (checkpoint) => checkpoint.appRunOrdinal === 2,
   );
+
   assert.equal(stoppedCheckpoint?.status, "ready");
   assert.equal(stoppedCheckpoint?.runId, stoppedRun?.id);
   assert.equal(stoppedRun?.checkpointId, stoppedCheckpoint?.id);
 
   const revert = transcript.entries.find(
     (entry) =>
-      entry.type === "expect_outbound" &&
-      typeof entry.frame === "object" &&
-      entry.frame !== null &&
-      Reflect.get(entry.frame, "method") === "thread/revert",
+      entry.type === "expect_outbound" && field(replayFrame(entry), "method") === "thread/revert",
   );
+
   assert.isDefined(revert, "rollback must revert the Codex thread");
 
   assertVisibleUserMessagesInclude(projection, [

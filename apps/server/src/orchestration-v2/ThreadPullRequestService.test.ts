@@ -36,6 +36,18 @@ import { EventId } from "@t3tools/contracts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadPullRequestService from "./ThreadPullRequestService.ts";
 
+interface DomainEventFixture {
+  readonly type: OrchestrationV2DomainEvent["type"];
+  readonly threadId: ThreadId;
+  readonly occurredAt?: DateTime.Utc;
+  readonly payload?: object;
+}
+
+// SAFETY: test fixture; the service reads only an event's type, thread, time, and the payload fields each fixture sets.
+const domainEvent = (event: DomainEventFixture) => event as OrchestrationV2DomainEvent;
+
+const permissionDenied: PlatformError.SystemErrorTag = "PermissionDenied";
+
 describe("ThreadPullRequestServiceV2 project guard", () => {
   it("rejects a pull-request result when the project root changes before dispatch", () => {
     const currentProject = Option.some({
@@ -53,8 +65,10 @@ describe("ThreadPullRequestServiceV2 project guard", () => {
 
 describe("ThreadPullRequestServiceV2 reads", () => {
   const NOW = DateTime.makeUnsafe("2026-09-20T00:00:00.000Z");
+
   const threadShell = (id: string): OrchestrationV2ThreadShell => {
     const threadId = ThreadId.make(id);
+
     return {
       id: threadId,
       projectId: ProjectId.make("project-1"),
@@ -93,6 +107,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     Effect.gen(function* () {
       // Polling active branches without a connected client wastes GitHub requests.
       const thread = { ...threadShell("idle-branch-thread"), branch: "feature/idle" };
+
       const project: OrchestrationProjectShell = {
         id: thread.projectId,
         title: "Project",
@@ -102,10 +117,12 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         createdAt: "2026-08-01T00:00:00.000Z",
         updatedAt: "2026-08-01T00:00:00.000Z",
       };
+
       const activation = yield* Deferred.make<void>();
       const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
       const turnLookup = yield* Deferred.make<void>();
       const lookups: Array<{ readonly refresh: boolean }> = [];
+
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamDomainEvents: Stream.fromQueue(domainEvents),
@@ -126,7 +143,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             Effect.gen(function* () {
               const refresh = options?.refresh ?? false;
               lookups.push({ refresh });
+
               if (refresh) yield* Deferred.succeed(turnLookup, undefined);
+
               return null;
             }),
         }),
@@ -160,16 +179,20 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         FileSystem.layerNoop({}),
         Path.layer,
       );
+
       yield* Effect.gen(function* () {
         const service = yield* ThreadPullRequestService.make;
         yield* service.start();
         yield* Deferred.succeed(activation, undefined);
 
         // A finished turn still discovers the pull request for its branch.
-        yield* Queue.offer(domainEvents, {
-          type: "checkpoint.captured",
-          threadId: thread.id,
-        } as OrchestrationV2DomainEvent);
+        yield* Queue.offer(
+          domainEvents,
+          domainEvent({
+            type: "checkpoint.captured",
+            threadId: thread.id,
+          }),
+        );
         yield* Deferred.await(turnLookup);
         yield* service.drain;
         const lookupsBeforeIdle = lookups.length;
@@ -191,20 +214,24 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         url: "https://github.com/acme/web/pull/7",
         source: "agent",
       };
+
       const linked = (id: string) =>
-        ({
+        domainEvent({
           type: "thread.pull-request-synced",
           threadId: ThreadId.make(id),
           payload: { ...threadShell(id), pullRequests: [link] },
-        }) as unknown as OrchestrationV2DomainEvent;
+        });
+
       const activity = (id: string, second: number) =>
-        ({
+        domainEvent({
           type: "message.updated",
           threadId: ThreadId.make(id),
           occurredAt: DateTime.makeUnsafe(`2026-09-20T00:00:${String(second).padStart(2, "0")}Z`),
-        }) as unknown as OrchestrationV2DomainEvent;
+        });
+
       const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
       const notified = yield* Queue.unbounded<void>();
+
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamDomainEvents: Stream.fromQueue(domainEvents),
@@ -233,6 +260,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         FileSystem.layerNoop({}),
         Path.layer,
       );
+
       yield* Effect.gen(function* () {
         const service = yield* ThreadPullRequestService.make;
         yield* service.start();
@@ -260,10 +288,12 @@ describe("ThreadPullRequestServiceV2 reads", () => {
   it.effect("looks up a finished turn's branch once for all its turn-end events", () =>
     Effect.gen(function* () {
       const thread = { ...threadShell("turn-end-thread"), branch: "t3/turn-end" };
+
       const otherThread = {
         ...threadShell("other-turn-end-thread"),
         branch: "t3/other-turn-end",
       };
+
       const project: OrchestrationProjectShell = {
         id: thread.projectId,
         title: "Project",
@@ -273,27 +303,35 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         createdAt: "2026-08-01T00:00:00.000Z",
         updatedAt: "2026-08-01T00:00:00.000Z",
       };
+
       // A turn end commits its checkpoints and the run's end together. The queued
       // non-refresh request ahead of them must still become a refresh when they join it.
       const turnEnd = [
-        { type: "thread.metadata-updated", threadId: thread.id, payload: thread },
-        { type: "checkpoint.captured", threadId: thread.id },
-        { type: "checkpoint.captured", threadId: thread.id },
-        { type: "run.updated", threadId: thread.id, payload: { status: "completed" } },
-        { type: "checkpoint.captured", threadId: otherThread.id },
-        { type: "run.updated", threadId: otherThread.id, payload: { status: "completed" } },
-      ] as Array<OrchestrationV2DomainEvent>;
+        domainEvent({ type: "thread.metadata-updated", threadId: thread.id, payload: thread }),
+        domainEvent({ type: "checkpoint.captured", threadId: thread.id }),
+        domainEvent({ type: "checkpoint.captured", threadId: thread.id }),
+        domainEvent({ type: "run.updated", threadId: thread.id, payload: { status: "completed" } }),
+        domainEvent({ type: "checkpoint.captured", threadId: otherThread.id }),
+        domainEvent({
+          type: "run.updated",
+          threadId: otherThread.id,
+          payload: { status: "completed" },
+        }),
+      ];
+
       // Arrives during the thread's own lookup, which may already have read the old host state.
       const duringLookup = [
-        { type: "checkpoint.captured", threadId: thread.id },
-        { type: "thread.metadata-updated", threadId: thread.id, payload: thread },
-      ] as unknown as Array<OrchestrationV2DomainEvent>;
+        domainEvent({ type: "checkpoint.captured", threadId: thread.id }),
+        domainEvent({ type: "thread.metadata-updated", threadId: thread.id, payload: thread }),
+      ];
+
       const activation = yield* Deferred.make<void>();
       const sweepStarted = yield* Deferred.make<void>();
       const turnEndQueued = yield* Deferred.make<void>();
       const lookupStarted = yield* Deferred.make<void>();
       const followUpQueued = yield* Deferred.make<void>();
       const lookups: Array<{ readonly branch: string; readonly refresh: boolean }> = [];
+
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           // The batch arrives while the worker is busy with the startup sweep.
@@ -328,6 +366,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           branchPullRequest: (input, options) =>
             Effect.gen(function* () {
               lookups.push({ branch: input.branch, refresh: options?.refresh ?? false });
+
               if (!(yield* Deferred.isDone(turnEndQueued))) {
                 yield* Deferred.succeed(sweepStarted, undefined);
                 yield* Deferred.await(turnEndQueued);
@@ -338,6 +377,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                 yield* Deferred.succeed(lookupStarted, undefined);
                 yield* Deferred.await(followUpQueued);
               }
+
               return null;
             }),
         }),
@@ -370,6 +410,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         FileSystem.layerNoop({}),
         Path.layer,
       );
+
       yield* Effect.gen(function* () {
         const service = yield* ThreadPullRequestService.make;
         yield* service.start();
@@ -427,6 +468,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           branch: "feature/worktree",
           worktreePath: "/workspace/worktree",
         };
+
         const project: OrchestrationProjectShell = {
           id: thread.projectId,
           title: "Project",
@@ -436,9 +478,11 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           createdAt: "2026-08-01T00:00:00.000Z",
           updatedAt: "2026-08-01T00:00:00.000Z",
         };
+
         const activation = yield* Deferred.make<void>();
         const sweepStarted = yield* Deferred.make<void>();
         const lookupCwds: Array<string> = [];
+
         const dependencies = Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
             streamDomainEvents: Stream.never,
@@ -460,6 +504,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             branchPullRequest: (input) =>
               Effect.sync(() => {
                 lookupCwds.push(input.cwd);
+
                 return null;
               }),
           }),
@@ -491,7 +536,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
               unreadablePaths.some((entry) => entry === path)
                 ? Effect.fail(
                     PlatformError.systemError({
-                      _tag: "PermissionDenied",
+                      _tag: permissionDenied,
                       module: "FileSystem",
                       method: "exists",
                       pathOrDescriptor: path,
@@ -501,6 +546,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           }),
           Path.layer,
         );
+
         yield* Effect.gen(function* () {
           const service = yield* ThreadPullRequestService.make;
           yield* service.start();
@@ -528,6 +574,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             branch,
             worktreePath: branch === null ? null : checkouts,
           };
+
           const project: OrchestrationProjectShell = {
             id: thread.projectId,
             title: "Wrapper",
@@ -541,11 +588,13 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             createdAt: "2026-08-01T00:00:00.000Z",
             updatedAt: "2026-08-01T00:00:00.000Z",
           };
+
           const activation = yield* Deferred.make<void>();
           const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
           const lookedUp = yield* Queue.unbounded<void>();
           const lookups: Array<{ readonly cwd: string; readonly branch: string }> = [];
           const dispatched: Array<OrchestrationV2ServerCommand> = [];
+
           const dependencies = Layer.mergeAll(
             Layer.mock(Orchestrator.OrchestratorV2)({
               streamDomainEvents: Stream.fromQueue(domainEvents),
@@ -558,6 +607,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                 })),
               // The thread changed api and web, and a folder the project no longer tracks.
               getCheckpointContext: () =>
+                // SAFETY: test fixture; the service reads only the checkpoint scopes' cwd and repository paths.
                 Effect.succeed({
                   runs: [],
                   checkpoints: [],
@@ -571,7 +621,10 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                 } as never),
               dispatch: (command) =>
                 Effect.sync(() => {
+                  // SAFETY: the service dispatches only server commands through the orchestrator.
                   dispatched.push(command as OrchestrationV2ServerCommand);
+
+                  // SAFETY: test fixture; the service ignores the dispatch result.
                   return {} as never;
                 }),
             }),
@@ -581,6 +634,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             }),
             Layer.mock(GitManager.GitManager)({
               localStatus: ({ cwd }) =>
+                // SAFETY: test fixture; the service reads only isRepo, refName, and isDefaultRef from local status.
                 Effect.succeed({
                   isRepo: true,
                   refName: cwd.endsWith("/api")
@@ -594,6 +648,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                 Queue.offer(lookedUp, undefined).pipe(
                   Effect.map(() => {
                     lookups.push(input);
+
                     return {
                       number: 7,
                       title: "API change",
@@ -621,6 +676,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             FileSystem.layerNoop({}),
             Path.layer,
           );
+
           yield* Effect.gen(function* () {
             const service = yield* ThreadPullRequestService.make;
             yield* service.start();
@@ -629,10 +685,11 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             yield* service.drain;
             expect(lookups).toEqual([]);
 
-            const turnEnd = {
+            const turnEnd = domainEvent({
               type: "checkpoint.captured",
               threadId: thread.id,
-            } as OrchestrationV2DomainEvent;
+            });
+
             yield* Queue.offer(domainEvents, turnEnd);
             yield* Queue.take(lookedUp);
             yield* service.drain;
@@ -682,6 +739,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         branch: "feature/parent",
         worktreePath: "/workspace/parent",
       };
+
       const child: OrchestrationV2ThreadShell = {
         ...threadShell("child-thread"),
         branch: "t3/reply-ok",
@@ -692,6 +750,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           relationshipToParent: "subagent",
         },
       };
+
       const project: OrchestrationProjectShell = {
         id: parent.projectId,
         title: "Project",
@@ -701,11 +760,13 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         createdAt: "2026-08-01T00:00:00.000Z",
         updatedAt: "2026-08-01T00:00:00.000Z",
       };
+
       const activation = yield* Deferred.make<void>();
       const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
       const sweeps = yield* Queue.unbounded<void>();
       const childLookup = yield* Deferred.make<void>();
       const lookups: Array<{ readonly branch: string; readonly refresh: boolean }> = [];
+
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamDomainEvents: Stream.fromQueue(domainEvents),
@@ -730,9 +791,11 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             Effect.gen(function* () {
               const refresh = options?.refresh ?? false;
               lookups.push({ branch: input.branch, refresh });
+
               if (input.branch === child.branch && refresh) {
                 yield* Deferred.succeed(childLookup, undefined);
               }
+
               return null;
             }),
         }),
@@ -765,6 +828,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         FileSystem.layerNoop({}),
         Path.layer,
       );
+
       yield* Effect.gen(function* () {
         const service = yield* ThreadPullRequestService.make;
         yield* service.start();
@@ -774,11 +838,13 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         // is reread after half an hour, not on every sweep.
         yield* Queue.take(sweeps);
         yield* service.drain;
+
         for (let minute = 1; minute <= 29; minute += 1) {
           yield* TestClock.adjust("1 minute");
           yield* Queue.take(sweeps);
           yield* service.drain;
         }
+
         expect(lookups.map((lookup) => lookup.branch)).toEqual([parent.branch]);
         yield* TestClock.adjust("1 minute");
         yield* Queue.take(sweeps);
@@ -786,10 +852,13 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         const sweepLookups = lookups.map((lookup) => lookup.branch).toSorted();
 
         // The child's own turn still discovers its pull request.
-        yield* Queue.offer(domainEvents, {
-          type: "checkpoint.captured",
-          threadId: child.id,
-        } as OrchestrationV2DomainEvent);
+        yield* Queue.offer(
+          domainEvents,
+          domainEvent({
+            type: "checkpoint.captured",
+            threadId: child.id,
+          }),
+        );
         yield* Deferred.await(childLookup);
         yield* service.drain;
 
@@ -810,6 +879,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         worktreePath: `/workspace/worktrees/gone-${suffix}`,
         settledAt: NOW,
       }));
+
       // Every start repeats the backfill, so it reads only the most recently updated threads.
       const older = Array.from({ length: 100 }, (_, index) => ({
         ...threadShell(`old-${index}`),
@@ -818,7 +888,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         settledAt: NOW,
         updatedAt: DateTime.subtract(NOW, { minutes: index + 1 }),
       }));
+
       const threads = [...older.toReversed(), ...shared];
+
       const project: OrchestrationProjectShell = {
         id: threads[0]!.projectId,
         title: "Project",
@@ -828,9 +900,11 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         createdAt: "2026-08-01T00:00:00.000Z",
         updatedAt: "2026-08-01T00:00:00.000Z",
       };
+
       const activation = yield* Deferred.make<void>();
       const sweeps = yield* Queue.unbounded<void>();
       const lookups: Array<{ readonly cwd: string; readonly branch: string }> = [];
+
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamDomainEvents: Stream.never,
@@ -852,6 +926,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           branchPullRequest: (input) =>
             Effect.sync(() => {
               lookups.push({ cwd: input.cwd, branch: input.branch });
+
               return null;
             }),
         }),
@@ -884,6 +959,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         FileSystem.layerNoop({}),
         Path.layer,
       );
+
       yield* Effect.gen(function* () {
         const service = yield* ThreadPullRequestService.make;
         yield* service.start();
@@ -915,7 +991,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           number: 42,
           url: "https://github.com/acme/project/pull/42",
         };
+
         const terminalAt = "2026-09-19T00:00:00.000Z";
+
         const detected = {
           number: 42,
           url: reference.url,
@@ -928,6 +1006,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           mergedAt: state === "merged" ? terminalAt : null,
           repositoryKey: "github.com/acme/project",
         };
+
         const threads = [
           { ...threadShell("older"), createdAt: DateTime.makeUnsafe("2026-09-18T00:00:00Z") },
           { ...threadShell("same-time"), createdAt: DateTime.makeUnsafe(terminalAt) },
@@ -935,6 +1014,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           { ...threadShell("saved"), branchPullRequest: reference },
           { ...threadShell("explicit"), linkedPullRequest: reference },
         ].map((thread) => ({ ...thread, branch: "staging" }));
+
         const project: OrchestrationProjectShell = {
           id: reference.projectId,
           title: "Project",
@@ -944,9 +1024,11 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           createdAt: "2026-08-01T00:00:00.000Z",
           updatedAt: "2026-08-01T00:00:00.000Z",
         };
+
         const activation = yield* Deferred.make<void>();
         const sweepStarted = yield* Deferred.make<void>();
         const commands: Array<OrchestrationV2ServerCommand> = [];
+
         const dependencies = Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
             streamDomainEvents: Stream.never,
@@ -957,6 +1039,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             dispatch: (command) =>
               Effect.sync(() => {
                 commands.push(command);
+
                 return { sequence: 2, storedEvents: [] };
               }),
           }),
@@ -1001,6 +1084,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           FileSystem.layerNoop({}),
           Path.layer,
         );
+
         yield* Effect.gen(function* () {
           const service = yield* ThreadPullRequestService.make;
           yield* service.start();
@@ -1013,6 +1097,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           commands.map((command) => {
             if (command.type !== "thread.pull-request.sync") throw new Error(command.type);
             expect(command).not.toHaveProperty("linkedPullRequest");
+
             return [command.threadId, command.branchPullRequest];
           }),
         ).toEqual(
@@ -1039,12 +1124,14 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           number: 42,
           url: "https://github.com/acme/project/pull/42",
         };
+
         const thread = {
           ...threadShell("branch-pr-thread"),
           branch: "main",
           branchPullRequest: savedReference,
           linkedPullRequest: savedReference,
         };
+
         const project: OrchestrationProjectShell = {
           id: thread.projectId,
           title: "Project",
@@ -1054,10 +1141,12 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           createdAt: "2026-08-01T00:00:00.000Z",
           updatedAt: "2026-08-01T00:00:00.000Z",
         };
+
         const activation = yield* Deferred.make<void>();
         const sweepStarted = yield* Deferred.make<void>();
         const commands: Array<OrchestrationV2ServerCommand> = [];
         let snapshotThread: unknown;
+
         const dependencies = Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
             streamDomainEvents: Stream.never,
@@ -1077,6 +1166,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                     occurred_at, actor_kind, payload_json, metadata_json, application_event_version
                   ) VALUES (7, 'pr-discovery', 'thread', ${thread.id}, 1, 'thread.created',
                     '2026-09-20T00:00:00.000Z', 'system', '{}', '{}', 2)`;
+
                 for (const table of [
                   "orchestration_v2_projection_turn_items",
                   "orchestration_v2_projection_messages",
@@ -1087,6 +1177,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                 const snapshot = yield* store.getPullRequestSnapshot(options);
                 snapshotThread = snapshot.threads[0];
                 yield* Deferred.succeed(sweepStarted, undefined);
+
                 return snapshot;
               }).pipe(
                 Effect.provide(
@@ -1100,6 +1191,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             dispatch: (command) =>
               Effect.sync(() => {
                 commands.push(command);
+
                 return { sequence: 2, storedEvents: [] };
               }),
           }),
@@ -1145,6 +1237,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           FileSystem.layerNoop({}),
           Path.layer,
         );
+
         yield* Effect.gen(function* () {
           const service = yield* ThreadPullRequestService.make;
           yield* service.start();
@@ -1154,6 +1247,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         }).pipe(Effect.provide(dependencies));
 
         expect(snapshotThread).toHaveProperty("createdAt", NOW);
+
         if (sameBranch) {
           expect(commands).toEqual([]);
         } else {
@@ -1184,11 +1278,13 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         number: 42,
         url: "https://github.com/acme/project/pull/42",
       };
+
       const thread = {
         ...threadShell("merged-branch-thread"),
         branch: "feature/merged",
         branchPullRequest: savedReference,
       };
+
       const project: OrchestrationProjectShell = {
         id: thread.projectId,
         title: "Project",
@@ -1198,11 +1294,14 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         createdAt: "2026-08-01T00:00:00.000Z",
         updatedAt: "2026-08-01T00:00:00.000Z",
       };
+
       const activation = yield* Deferred.make<void>();
       const sweeps = yield* Queue.unbounded<void>();
       const commands: Array<OrchestrationV2ServerCommand> = [];
+
       const lookups: Array<Parameters<GitManager.GitManager["Service"]["branchPullRequest"]>[1]> =
         [];
+
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamDomainEvents: Stream.never,
@@ -1218,6 +1317,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           dispatch: (command) =>
             Effect.sync(() => {
               commands.push(command);
+
               return { sequence: 2, storedEvents: [] };
             }),
         }),
@@ -1229,6 +1329,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           branchPullRequest: (_input, options) =>
             Effect.sync(() => {
               lookups.push(options);
+
               return {
                 number: 42,
                 title: "Merged work",
@@ -1272,6 +1373,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         FileSystem.layerNoop({}),
         Path.layer,
       );
+
       yield* Effect.gen(function* () {
         const service = yield* ThreadPullRequestService.make;
         yield* service.start();
@@ -1322,12 +1424,14 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         number: 42,
         url: "https://github.com/acme/project/pull/42",
       };
+
       const thread = {
         ...threadShell("replaced-branch-thread"),
         createdAt: DateTime.makeUnsafe("2026-09-01T00:00:00.000Z"),
         branch: mergedPullRequest43.headRef,
         branchPullRequest: savedReference,
       };
+
       const project: OrchestrationProjectShell = {
         id: thread.projectId,
         title: "Project",
@@ -1337,9 +1441,11 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         createdAt: "2026-08-01T00:00:00.000Z",
         updatedAt: "2026-08-01T00:00:00.000Z",
       };
+
       const activation = yield* Deferred.make<void>();
       const sweeps = yield* Queue.unbounded<void>();
       const commands: Array<OrchestrationV2ServerCommand> = [];
+
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamDomainEvents: Stream.never,
@@ -1355,6 +1461,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           dispatch: (command) =>
             Effect.sync(() => {
               commands.push(command);
+
               return { sequence: 2, storedEvents: [] };
             }),
         }),
@@ -1395,6 +1502,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         FileSystem.layerNoop({}),
         Path.layer,
       );
+
       yield* Effect.gen(function* () {
         const service = yield* ThreadPullRequestService.make;
         yield* service.start();

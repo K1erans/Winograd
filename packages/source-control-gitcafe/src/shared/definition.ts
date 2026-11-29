@@ -45,6 +45,7 @@ export const settings = makeProviderSettingsSchema({
     }),
   ),
 });
+
 export type GitCafeSettings = typeof settings.Type;
 
 export const definition = defineSourceControl({
@@ -115,5 +116,6 @@ export function parsePullRequestUrl(value: string) {
 
 export function canonicalizePullRequestUrl(value: string): string {
   const link = parsePullRequestUrl(value);
+
   return link === null ? value : definition.changeRequestUrl(link);
 }

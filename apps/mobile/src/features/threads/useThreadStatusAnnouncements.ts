@@ -38,11 +38,13 @@ export function useThreadStatusAnnouncements({
   const focused = useIsFocused();
   const appActive = useAppActive();
   const activeKey = focused && appActive ? threadKey : null;
+
   const memoryRef = useRef<{
     threadKey: string;
     activity: ThreadActivityMemory;
     announcement: ThreadAnnouncementMemory;
   } | null>(null);
+
   const runId = run?.runId ?? null;
   const runStatus = run?.status ?? null;
 
@@ -50,10 +52,13 @@ export function useThreadStatusAnnouncements({
   useEffect(() => {
     if (activeKey === null) {
       memoryRef.current = null;
+
       return;
     }
+
     if (detailBehind) return;
     const previous = memoryRef.current?.threadKey === activeKey ? memoryRef.current : null;
+
     const activity = nextThreadActivitySnapshot(previous?.activity ?? null, {
       approvalRequestId,
       userInputRequestId,
@@ -62,8 +67,10 @@ export function useThreadStatusAnnouncements({
       working,
       run: runId === null || runStatus === null ? null : { runId, status: runStatus },
     });
+
     const next = nextThreadAnnouncement(previous?.announcement ?? null, activity.snapshot, m);
     memoryRef.current = { threadKey: activeKey, activity, announcement: next.memory };
+
     // Queued, like the web's polite region, so VoiceOver doesn't cut off what it is reading.
     if (next.announcement !== null) {
       AccessibilityInfo.announceForAccessibilityWithOptions(

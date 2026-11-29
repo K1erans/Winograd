@@ -32,9 +32,11 @@ function phaseElapsed(phase: SubagentWorkflowGroup["phases"][number]) {
       .map((member) => member[key])
       .filter((value) => value !== null)
       .sort();
+
   const running = phase.state === "running";
   const startedAt = instants("startedAt")[0] ?? null;
   const completedAt = running ? null : (instants("completedAt").at(-1) ?? null);
+
   return {
     status: running ? ("running" as const) : ("completed" as const),
     startedAt: running || completedAt !== null ? startedAt : null,
@@ -52,12 +54,15 @@ const PHASE_STATUS_LABEL = {
 
 function phaseStatusLabel(phase: SubagentWorkflowGroup["phases"][number]) {
   if (phase.state === "running") return "running";
+
   if (phase.members.some((member) => member.status === "failed")) return "failed";
+
   if (
     phase.members.some((member) => member.status === "cancelled" || member.status === "interrupted")
   ) {
     return "stopped";
   }
+
   return phase.state === "done" ? "done" : "not started";
 }
 
@@ -82,6 +87,7 @@ function WorkflowMemberRow({
   const trigger = useSideThreadTrigger();
   const threadId = member.childThreadId;
   const canOpen = threadId !== null;
+
   return (
     <li>
       <Tooltip>
@@ -162,6 +168,7 @@ export function ThreadLineageWorkflowRow({
   const [phaseOpen, setPhaseOpen] = useState<ReadonlyMap<number, boolean>>(() => new Map());
   const label = group.workflow.workflowName ?? group.workflow.title;
   const phases = group.phases.filter((phase) => phase.members.length > 0);
+
   return (
     <li className="group" data-workflow-expanded={expanded ? "" : undefined}>
       <div className={cn("relative", THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS)}>
@@ -220,6 +227,7 @@ export function ThreadLineageWorkflowRow({
           {phases.map((phase) => {
             const open = phaseOpen.get(phase.index) ?? phase.state === "running";
             const status = phaseStatusLabel(phase);
+
             return (
               <li key={phase.index}>
                 <CollapsibleSectionHeader

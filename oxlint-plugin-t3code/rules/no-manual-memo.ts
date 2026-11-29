@@ -1,24 +1,31 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 
 const MANUAL_MEMO_HOOKS = new Set(["useCallback", "useMemo"]);
+
 // "use no memo" and "use no forget" skip a component the compiler would bail on,
 // which hides the bailout from the coverage checks as much as "use memo" does.
 const MEMO_DIRECTIVES = new Set(["use memo", "use no memo", "use no forget"]);
 
-const readAllowMemoHooks = (options: ReadonlyArray<unknown>): boolean => {
-  const [first] = options;
-  return (
-    typeof first === "object" &&
-    first !== null &&
-    "allowMemoHooks" in first &&
-    first.allowMemoHooks === true
+const RuleOptions = Schema.Struct({
+  allowMemoHooks: Schema.optional(Schema.Boolean),
+});
+
+const decodeRuleOptions = Schema.decodeUnknownOption(RuleOptions);
+
+const readAllowMemoHooks = (options: ReadonlyArray<unknown>): boolean =>
+  Option.getOrElse(
+    Option.map(decodeRuleOptions(options[0]), (parsed) => parsed.allowMemoHooks === true),
+    () => false,
   );
-};
 
 function manualMemoHookName(callee: ESTree.Node): string | null {
   if (callee.type === "Identifier") {
     return MANUAL_MEMO_HOOKS.has(callee.name) ? callee.name : null;
   }
+
   if (
     callee.type === "MemberExpression" &&
     !callee.computed &&
@@ -29,6 +36,7 @@ function manualMemoHookName(callee: ESTree.Node): string | null {
   ) {
     return callee.property.name;
   }
+
   return null;
 }
 
@@ -56,11 +64,12 @@ export default defineRule({
   },
   create(context) {
     const allowMemoHooks = readAllowMemoHooks(context.options);
+
     return {
       // A "use memo" helper only exists to force a cache scope the compiler withheld,
       // which hides the ordering or structure problem that withheld it.
       ExpressionStatement(node) {
-        if (typeof node.directive !== "string" || !MEMO_DIRECTIVES.has(node.directive)) return;
+        if (!Predicate.isString(node.directive) || !MEMO_DIRECTIVES.has(node.directive)) return;
         context.report({
           node,
           message:
@@ -72,6 +81,7 @@ export default defineRule({
       CallExpression(node) {
         if (allowMemoHooks) return;
         const name = manualMemoHookName(node.callee);
+
         if (name === null) return;
         context.report({
           node: node.callee,

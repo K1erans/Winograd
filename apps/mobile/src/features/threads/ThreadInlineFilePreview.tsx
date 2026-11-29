@@ -32,6 +32,7 @@ type PreviewProps = {
 function FileCardHeader(props: PreviewProps) {
   const gt = useGT();
   const messages = useMessages();
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -60,6 +61,7 @@ function FileCardHeader(props: PreviewProps) {
 
 function timestamp(seconds: number) {
   const value = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
 }
 
@@ -81,18 +83,22 @@ function InlineAudio(
   const playRequested = useRef(false);
   const audioToken = useRef<ReturnType<typeof acquireAudioSession> | null>(null);
   const [playbackRequested, setPlaybackRequested] = useState(false);
+
   const requestPlayback = (requested: boolean) => {
     playRequested.current = requested;
     setPlaybackRequested(requested);
+
     if (!requested) {
       requestGeneration.current += 1;
       setLoading(false);
+
       if (audioToken.current) {
         void releaseAudioSession(audioToken.current).catch(() => {});
         audioToken.current = null;
       }
     }
   };
+
   useMediaAudioSessionHold(status.playing);
   const fullscreenVideoOpen = useFullscreenVideoOpen();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the play request on fullscreen video, finish or error, and pauses the player for fullscreen
@@ -101,7 +107,9 @@ function InlineAudio(
       // oxlint-disable-next-line react/set-state-in-effect -- Native completion and fullscreen takeover invalidate the pending playback request.
       requestPlayback(false);
     }
+
     if (status.didJustFinish || status.error) onPlaybackActivityChange?.(false);
+
     if (fullscreenVideoOpen) pauseAudioPlayer(player);
   }, [
     fullscreenVideoOpen,
@@ -114,28 +122,35 @@ function InlineAudio(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to AppState to pause audio in the background and releases the audio session on cleanup
   useEffect(() => {
     active.current = true;
+
     const subscription = AppState.addEventListener("change", (state) => {
       if (state !== "active") {
         requestPlayback(false);
         pauseAudioPlayer(player);
       }
     });
+
     return () => {
       active.current = false;
       playRequested.current = false;
       requestGeneration.current += 1;
+
       if (audioToken.current) {
         void releaseAudioSession(audioToken.current).catch(() => {});
         audioToken.current = null;
       }
+
       subscription.remove();
     };
   }, [player, requestPlayback]);
+
   const toggle = () => {
     if (status.playing || playRequested.current) {
       requestPlayback(false);
+
       return pauseAudioPlayer(player);
     }
+
     const token = acquireAudioSession(
       "playback",
       () => {
@@ -148,12 +163,14 @@ function InlineAudio(
         } catch {}
       },
     );
+
     if (!isAudioSessionOwner(token)) return;
     props.onPlaybackStart?.();
     onPlaybackActivityChange?.(true);
     audioToken.current = token;
     requestPlayback(true);
     const generation = ++requestGeneration.current;
+
     const isCurrentRequest = () =>
       active.current &&
       playRequested.current &&
@@ -176,6 +193,7 @@ function InlineAudio(
     void Promise.resolve()
       .then(async () => {
         if (!isCurrentRequest()) return;
+
         if (!status.isLoaded || status.error) {
           const uri = await props.resolveUri();
 
@@ -185,8 +203,10 @@ function InlineAudio(
             requestPlayback(false);
             onPlaybackActivityChange?.(false);
             setError(true);
+
             return;
           }
+
           player.replace({ uri });
         } else if (status.didJustFinish || status.currentTime >= status.duration) {
           await player.seekTo(0);
@@ -208,10 +228,13 @@ function InlineAudio(
         if (isCurrentRequest()) setLoading(false);
       });
   };
+
   const progress =
     status.duration > 0 ? Math.min(1, Math.max(0, status.currentTime / status.duration)) : 0;
+
   const playing = playbackRequested || status.playing;
   const busy = loading || (playbackRequested && status.isBuffering);
+
   return (
     <>
       <FileCardHeader
@@ -268,11 +291,14 @@ function VisibleFilePreview(
 ) {
   // Each mounted preview owns its source; feed streaming must not restart a fetch or player.
   const [source] = useState(props.source);
+
   const refresh = useRefreshAssetUrl(
     "environmentId" in source ? source.environmentId : null,
     "resource" in source ? source.resource : null,
   );
+
   const resolveUri = () => ("uri" in source ? Promise.resolve(source.uri) : refresh());
+
   return <InlineAudio {...props} resolveUri={resolveUri} />;
 }
 
@@ -284,11 +310,14 @@ export function ThreadInlineFilePreview(props: PreviewProps) {
   // (and its feed row out of recycling) until it finishes or fails. Leaving the screen
   // disposes it, so the latch resets too; the feed drops its row pin on blur itself.
   const [playbackActive, setPlaybackActive] = useState(false);
+
   if (!focused && playbackActive) setPlaybackActive(false);
+
   const onPlaybackActivityChange = (active: boolean) => {
     setPlaybackActive(active);
     retainRow(active);
   };
+
   return (
     <View
       className="my-1 overflow-hidden rounded-xl border border-border bg-card"

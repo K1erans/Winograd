@@ -26,6 +26,7 @@ export function MobileAppSettingsRow() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
+
   return (
     <SettingsRow
       {...searchableSetting("mobile-app")}

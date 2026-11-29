@@ -24,6 +24,7 @@ function quotaFromHeaders(
   const limit = Number(headers["x-ratelimit-limit"]);
   const remaining = Number(headers["x-ratelimit-remaining"]);
   const reset = Number(headers["x-ratelimit-reset"]);
+
   if (
     !resource ||
     !Number.isFinite(limit) ||
@@ -34,6 +35,7 @@ function quotaFromHeaders(
   ) {
     return null;
   }
+
   return { resource, limit, remaining, resetAtMs: reset * 1_000 };
 }
 
@@ -55,6 +57,7 @@ export class GitHubQuota extends Context.Service<
 
 const make = Effect.gen(function* () {
   const snapshots = yield* Ref.make<ReadonlyMap<string, QuotaSnapshot>>(new Map());
+
   const keyOf = (host: string, resource: string, scope: string) =>
     `${host.trim().toLowerCase()}\0${resource}\0${scope}`;
 
@@ -63,9 +66,12 @@ const make = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const key = keyOf(host, resource, yield* SourceControlRateLimit.CredentialScope);
       const snapshot = (yield* Ref.get(snapshots)).get(key);
+
       if (snapshot === undefined || snapshot.resetAtMs <= now) return;
       const floor = options?.allowReserve === true ? 1 : snapshot.limit * RESERVE_RATIO;
+
       if (snapshot.remaining >= floor) return;
+
       return yield* new SourceControlRateLimit.SourceControlRateLimitPausedError({
         provider: SourceControlProviderKind.make("github"),
         host: host.trim().toLowerCase(),
@@ -77,10 +83,12 @@ const make = Effect.gen(function* () {
   const observe: GitHubQuota["Service"]["observe"] = Effect.fn("GitHubQuota.observe")(
     function* (host, headers) {
       const quota = quotaFromHeaders(headers);
+
       if (quota === null) return;
       const key = keyOf(host, quota.resource, yield* SourceControlRateLimit.CredentialScope);
       yield* Ref.update(snapshots, (current) => {
         const previous = current.get(key);
+
         // Regional responses can increase the balance within a window.
         if (previous !== undefined && quota.resetAtMs < previous.resetAtMs) return current;
         const next = new Map(current);
@@ -89,6 +97,7 @@ const make = Effect.gen(function* () {
           remaining: quota.remaining,
           resetAtMs: quota.resetAtMs,
         });
+
         return next;
       });
     },

@@ -28,24 +28,24 @@ import {
 } from "./CommandPalette.logic";
 import type { ThreadActionMenuId } from "./threadActionMenu.logic";
 
-const ICONS: Record<string, LucideIcon> = {
-  archive: ArchiveIcon,
-  "circle-check": CircleCheckIcon,
-  clock: ClockIcon,
-  copy: CopyIcon,
-  folder: FolderIcon,
-  "folder-plus": FolderPlusIcon,
-  "git-branch": GitBranchIcon,
-  hash: HashIcon,
-  "mail-open": MailOpenIcon,
-  "message-square": MessageSquareIcon,
-  "message-square-plus": MessageSquarePlusIcon,
-  pin: PinIcon,
-  "pin-off": PinOffIcon,
-  "refresh-cw": RefreshCwIcon,
-  timer: TimerIcon,
-  trash: Trash2Icon,
-};
+const ICONS = new Map<string, LucideIcon>([
+  ["archive", ArchiveIcon],
+  ["circle-check", CircleCheckIcon],
+  ["clock", ClockIcon],
+  ["copy", CopyIcon],
+  ["folder", FolderIcon],
+  ["folder-plus", FolderPlusIcon],
+  ["git-branch", GitBranchIcon],
+  ["hash", HashIcon],
+  ["mail-open", MailOpenIcon],
+  ["message-square", MessageSquareIcon],
+  ["message-square-plus", MessageSquarePlusIcon],
+  ["pin", PinIcon],
+  ["pin-off", PinOffIcon],
+  ["refresh-cw", RefreshCwIcon],
+  ["timer", TimerIcon],
+  ["trash", Trash2Icon],
+]);
 
 // The palette has its own rows for these, and no inline title editor for rename.
 const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set(["rename", "project-settings"]);
@@ -65,27 +65,33 @@ export function useCommandPaletteThreadActions(input: {
 }): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
   const { readMenu } = useThreadActionMenu({ ...input, canShareWithGuest: false });
   const menu = readMenu();
+
   if (!menu) return [];
 
   const toPaletteItem = (
     item: ContextMenuItem<ThreadActionMenuId>,
   ): CommandPaletteActionItem | CommandPaletteSubmenuItem | null => {
     if (SKIPPED.has(item.id)) return null;
-    const Icon = item.icon ? ICONS[item.icon] : undefined;
-    const shared = {
+    const Icon = item.icon ? ICONS.get(item.icon) : undefined;
+
+    const base = {
       value: `thread-action:${item.id}`,
       searchTerms: [],
       title: item.label,
       icon: Icon ? <Icon className={ITEM_ICON_CLASS} /> : null,
-      ...(item.detail ? { description: item.detail } : {}),
-      ...(item.disabled ? { disabled: true } : {}),
     };
+
+    const described = item.detail ? { ...base, description: item.detail } : base;
+    const shared = item.disabled ? { ...described, disabled: true } : described;
+
     if (item.children) {
       // Palette search lists children directly, so they inherit the parent's disabled state.
       const children = item.children.flatMap(
         (child) => toPaletteItem(item.disabled ? { ...child, disabled: true } : child) ?? [],
       );
+
       if (children.length === 0) return null;
+
       return {
         ...shared,
         kind: "submenu",
@@ -93,14 +99,18 @@ export function useCommandPaletteThreadActions(input: {
         groups: [{ value: shared.value, label: item.label, items: children }],
       };
     }
+
     const shortcutCommand = SHORTCUTS[item.id];
-    return {
+
+    const action: CommandPaletteActionItem = {
       ...shared,
       kind: "action",
-      ...(shortcutCommand ? { shortcutCommand } : {}),
-      ...(item.checked !== undefined ? { checked: item.checked } : {}),
       run: () => menu.run(item.id),
     };
+
+    const withShortcut = shortcutCommand ? { ...action, shortcutCommand } : action;
+
+    return item.checked !== undefined ? { ...withShortcut, checked: item.checked } : withShortcut;
   };
 
   return menu.items.flatMap((item) => toPaletteItem(item) ?? []);

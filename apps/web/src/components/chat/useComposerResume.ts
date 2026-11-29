@@ -6,6 +6,7 @@ import {
   type ProviderInteractionMode,
   type RunId,
   type RuntimeMode,
+  type ThreadId,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -19,10 +20,10 @@ import type { ComposerHandleRef } from "../../composerHandleContext";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import type { makeThreadErrorSetter } from "../ChatView.logic";
 import { draftSendState } from "./chatViewSend";
 import type { useTimelineFollow } from "./useTimelineFollow";
 import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
+import { Predicate } from "effect";
 
 interface ComposerResumeInput {
   readonly environmentId: EnvironmentId;
@@ -48,7 +49,7 @@ interface ComposerResumeInput {
   }) => Promise<AtomCommandResult<void, unknown>>;
   readonly clearUsageLimitsFor: ReturnType<typeof useUsageLimitsPanel>["clearFor"];
   readonly scrollToEnd: ReturnType<typeof useTimelineFollow>["scrollToEnd"];
-  readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
+  readonly setThreadError: (threadId: ThreadId | null, error: string | null) => void;
 }
 
 /**
@@ -76,15 +77,19 @@ export function useComposerResume(input: ComposerResumeInput) {
     scrollToEnd,
     setThreadError,
   } = input;
+
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
+
   const resumeThreadQueue = useOrchestrationCommand(threadEnvironment.resumeThreadQueue, {
     reportFailure: false,
   });
+
   const [resumingThreadKeys, setResumingThreadKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+
   const isResuming = resumingThreadKeys.has(routeThreadKey);
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
 
@@ -101,52 +106,78 @@ export function useComposerResume(input: ComposerResumeInput) {
     ) {
       return;
     }
+
     const threadId = activeThread.id;
     sendInFlightRef.current = true;
     setResumingThreadKeys((current) => new Set(current).add(routeThreadKey));
     setThreadError(threadId, null);
+
     // Commands settle into a result, so this always runs.
     const resume = async () => {
       if (resumableRunId === null) {
         return resumeThreadQueue({ environmentId, input: { threadId } });
       }
+
       // Read before the first await: the composer follows the route, so after the user switches
       // threads it holds the other thread's model.
       const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
       const createdAt = new Date().toISOString();
-      const settingsResult = await persistThreadSettingsForNextTurn({
-        threadId,
-        createdAt,
-        ...(localCheckoutBranchMismatch
-          ? { branch: localCheckoutBranchMismatch.currentBranch }
-          : {}),
-        runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
-      });
-      if (settingsResult._tag === "Failure") return settingsResult;
+
+      const settingsResult = await persistThreadSettingsForNextTurn(
+        localCheckoutBranchMismatch
+          ? {
+              threadId,
+              createdAt,
+              branch: localCheckoutBranchMismatch.currentBranch,
+              runtimeMode,
+              interactionMode: DEFAULT_INTERACTION_MODE,
+            }
+          : { threadId, createdAt, runtimeMode, interactionMode: DEFAULT_INTERACTION_MODE },
+      );
+
+      if (Predicate.isTagged(settingsResult, "Failure")) return settingsResult;
+
       const turnResult = await startThreadTurn({
         environmentId,
-        input: {
-          threadId,
-          manualContinuationOfRunId: resumableRunId,
-          ...(modelSelection ? { modelSelection } : {}),
-          message: {
-            messageId: newMessageId(),
-            role: "user",
-            text: "",
-            attachments: [],
-          },
-          runtimeMode,
-          interactionMode: DEFAULT_INTERACTION_MODE,
-          dispatchMode: "start",
-        },
+        input: modelSelection
+          ? {
+              threadId,
+              manualContinuationOfRunId: resumableRunId,
+              modelSelection,
+              message: {
+                messageId: newMessageId(),
+                role: "user",
+                text: "",
+                attachments: [],
+              },
+              runtimeMode,
+              interactionMode: DEFAULT_INTERACTION_MODE,
+              dispatchMode: "start",
+            }
+          : {
+              threadId,
+              manualContinuationOfRunId: resumableRunId,
+              message: {
+                messageId: newMessageId(),
+                role: "user",
+                text: "",
+                attachments: [],
+              },
+              runtimeMode,
+              interactionMode: DEFAULT_INTERACTION_MODE,
+              dispatchMode: "start",
+            },
       });
-      if (turnResult._tag === "Failure" || !hasHeldQueuedRuns) return turnResult;
+
+      if (Predicate.isTagged(turnResult, "Failure") || !hasHeldQueuedRuns) return turnResult;
       clearUsageLimitsFor(routeThreadKey);
+
       return resumeThreadQueue({ environmentId, input: { threadId } });
     };
+
     const result = await resume();
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         setThreadError(
@@ -156,12 +187,15 @@ export function useComposerResume(input: ComposerResumeInput) {
       }
     } else {
       clearUsageLimitsFor(routeThreadKey);
+
       if (currentRouteThreadKeyRef.current === routeThreadKey) scrollToEnd();
     }
+
     sendInFlightRef.current = false;
     setResumingThreadKeys((current) => {
       const next = new Set(current);
       next.delete(routeThreadKey);
+
       return next;
     });
   };

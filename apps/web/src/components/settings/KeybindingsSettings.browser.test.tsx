@@ -1,4 +1,5 @@
 import { RegistryProvider } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent, type Locator } from "vite-plus/test/browser";
 
@@ -6,6 +7,7 @@ import { act, render } from "../../../test/render";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import * as atomCommands from "../../state/use-atom-command";
 
+// SAFETY: the scope fakes answer only the environment ids the panel asks about.
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
@@ -13,10 +15,14 @@ vi.mock(import("../../state/session"), async (original) => ({
     new Set(environments.map(({ environmentId }) => environmentId))) as never,
   readEnvironmentScope: () => true,
 }));
+
+// SAFETY: each test supplies the command spy it needs; the default does nothing.
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: vi.fn(() => vi.fn()) as never,
 }));
+
+// SAFETY: the panel reads only the scope kind and these environment fields.
 vi.mock(import("./SettingsScopeContext"), async (original) => ({
   ...(await original()),
   useSettingsScope: (() => {
@@ -31,6 +37,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
         availableEditors: [],
       },
     };
+
     return {
       scope: { kind: "environment" },
       environment,
@@ -48,6 +55,7 @@ import { KeybindingsSettingsPanel } from "./KeybindingsSettings";
 // The modal dialog's inert layer swallows pointer events in this harness, so drive the DOM.
 async function activate(locator: Locator, action: "click" | "focus") {
   await expect.element(locator).toBeVisible();
+  // SAFETY: getByRole/getByLabelText locators here resolve to HTML elements.
   (locator.element() as HTMLElement)[action]();
 }
 
@@ -86,6 +94,7 @@ describe("Esc in a shortcut recorder", () => {
     },
   ])("leaves the $name field without closing Settings", async ({ field, open, expectReset }) => {
     const onOpenChange = vi.fn();
+
     await using _screen = await render(
       <Dialog open onOpenChange={onOpenChange}>
         <DialogPopup>
@@ -124,6 +133,7 @@ describe("Esc in a shortcut recorder", () => {
     },
   ])("records Shift+Esc in the $name field", async ({ field, open }) => {
     const onOpenChange = vi.fn();
+
     await using _screen = await render(
       <Dialog open onOpenChange={onOpenChange}>
         <DialogPopup>
@@ -142,7 +152,8 @@ describe("Esc in a shortcut recorder", () => {
 });
 
 it("unassigns a default shortcut and restores its condition when one is assigned again", async () => {
-  const mutate = vi.fn(async () => ({ _tag: "Success", value: [] }));
+  const mutate = vi.fn(async () => AsyncResult.success([]));
+  // SAFETY: the keybinding commands settle with the success result this spy returns.
   await vi.mocked(atomCommands.useAtomCommand).withImplementation(
     () => mutate as never,
     async () => {
@@ -163,6 +174,7 @@ it("unassigns a default shortcut and restores its condition when one is assigned
       const unassigned = screen.getByRole("button", {
         name: "Edit shortcut for Composer: Start in Background: Unassigned",
       });
+
       const save = screen.getByRole("button", { name: "Save" });
       await unassigned.click();
       await userEvent.keyboard("{Control>}{Alt>}j{/Alt}{/Control}");
@@ -187,6 +199,7 @@ it("unassigns a default shortcut and restores its condition when one is assigned
 
 it("Esc in the keybindings search clears the query without closing Settings", async () => {
   const onOpenChange = vi.fn();
+
   await using _screen = await render(
     <Dialog open onOpenChange={onOpenChange}>
       <DialogPopup>
@@ -195,8 +208,10 @@ it("Esc in the keybindings search clears the query without closing Settings", as
       </DialogPopup>
     </Dialog>,
   );
+
   const search = page.getByRole("searchbox", { name: "Search keybindings" });
   await search.fill("sidebar");
+
   for (const composition of [
     { key: "Escape", isComposing: true, keyCode: 27 },
     { key: "Escape", isComposing: false, keyCode: 229 },
@@ -206,6 +221,7 @@ it("Esc in the keybindings search clears the query without closing Settings", as
       bubbles: true,
       cancelable: true,
     });
+
     await act(() => {
       // Safari ends the composition just before the Escape keydown.
       if (!composition.isComposing)
@@ -216,6 +232,7 @@ it("Esc in the keybindings search clears the query without closing Settings", as
     await expect.element(search).toHaveValue("sidebar");
     await expect.element(search).toHaveFocus();
   }
+
   expect(search.element().getAttribute("type")).toBe("text");
 
   await userEvent.keyboard("{Escape}");
@@ -249,6 +266,7 @@ it("re-enables Save when a When editor closes on an expression it could not pars
       <KeybindingsSettingsPanel />
     </RegistryProvider>,
   );
+
   const whenTrigger = screen.getByRole("button", { name: "Edit when clause for Terminal: Toggle" });
   const expression = screen.getByRole("textbox", { name: "When expression" });
 
@@ -339,10 +357,12 @@ it.each([
     for (const expected of [terminalPreviousMac, terminalPreviousCtrl, editQueued, focusNext]) {
       const button = screen.getByRole("button", { name: expected.ariaLabel, exact: true });
       await expect.element(button).toBeVisible();
+
       const kbdTexts = Array.from(
         button.element().querySelectorAll('[data-slot="kbd"]'),
         (el) => el.textContent,
       );
+
       expect(kbdTexts).toEqual(expected.keys);
     }
   },

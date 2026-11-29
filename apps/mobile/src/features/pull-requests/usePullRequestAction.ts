@@ -28,18 +28,23 @@ export function usePullRequestAction(params: PullRequestParams, pr: PullRequestD
   const refreshActivity = useAtomRefresh(composerPullRequests.activity(target));
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
+
   const available = (action: PullRequestAction) =>
     pr !== null && !busy && permissions.canWrite && canPerformPullRequestAction(pr, action);
+
   const perform = async (action: PullRequestAction, updateMethod?: PullRequestUpdateMethod) => {
     if (pending.current || !available(action)) return;
     pending.current = true;
     setBusy(true);
+
     const response = await run({
       ...target,
-      input: { ...target.input, action, ...(updateMethod ? { updateMethod } : {}) },
+      input: updateMethod ? { ...target.input, action, updateMethod } : { ...target.input, action },
     });
+
     pending.current = false;
     setBusy(false);
+
     if (AsyncResult.isFailure(response)) {
       const cause = squashAtomCommandFailure(response);
       Dialog.alert(
@@ -53,10 +58,13 @@ export function usePullRequestAction(params: PullRequestParams, pr: PullRequestD
           ? (errorDisplayMessage(cause, resolveMessage) ?? cause.message)
           : gt("Try again."),
       );
+
       return;
     }
+
     refreshActivity();
   };
+
   const confirm = (action: PullRequestAction, title: string, message: string) =>
     Dialog.alert(title, message, [
       { text: gt("Cancel"), style: "cancel" },
@@ -66,6 +74,7 @@ export function usePullRequestAction(params: PullRequestParams, pr: PullRequestD
         onPress: () => void perform(action),
       },
     ]);
+
   const confirmClose = () => {
     const terminology = sourceControlClients.get(pr?.provider).changeRequest;
     confirm(
@@ -79,5 +88,6 @@ export function usePullRequestAction(params: PullRequestParams, pr: PullRequestD
       ),
     );
   };
+
   return { available, perform, confirm, confirmClose, busy };
 }

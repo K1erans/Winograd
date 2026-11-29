@@ -1,21 +1,23 @@
 export const SYSTEM_LANGUAGE = "system";
 
 // Shown in their own language so a user can find theirs from any UI language.
-const NATIVE_LANGUAGE_NAMES: Readonly<Record<string, string>> = {
-  en: "English",
-  de: "Deutsch",
-  es: "Español",
-  fr: "Français",
-  ja: "日本語",
-  ko: "한국어",
-  "pt-BR": "Português (Brasil)",
-  ru: "Русский",
-  sv: "Svenska",
-  zh: "中文（简体）",
-};
+const NATIVE_LANGUAGE_NAMES = new Map<string, string>(
+  Object.entries({
+    en: "English",
+    de: "Deutsch",
+    es: "Español",
+    fr: "Français",
+    ja: "日本語",
+    ko: "한국어",
+    "pt-BR": "Português (Brasil)",
+    ru: "Русский",
+    sv: "Svenska",
+    zh: "中文（简体）",
+  }),
+);
 
 export function nativeLanguageName(locale: string): string {
-  return NATIVE_LANGUAGE_NAMES[locale] ?? locale;
+  return NATIVE_LANGUAGE_NAMES.get(locale) ?? locale;
 }
 
 // Our `zh` is Simplified, so Traditional tags only match an exact locale.
@@ -25,7 +27,9 @@ function matchSupportedLocale(tag: string, supported: ReadonlyArray<string>): st
   const normalized = tag.trim().toLowerCase();
   const language = normalized.split(/[-_]/)[0];
   const exact = supported.find((locale) => locale.toLowerCase() === normalized);
+
   if (exact || TRADITIONAL_CHINESE.test(normalized)) return exact;
+
   return supported.find((locale) => locale.toLowerCase() === language);
 }
 
@@ -39,17 +43,25 @@ export function resolveLocale(
   return resolveLocaleSelection(language, systemLocales, supported, fallback).catalogLocale;
 }
 
+interface LocaleSelection {
+  readonly catalogLocale: string;
+  readonly formattingLocale: string;
+}
+
 /** Keep the matching system tag for regional formats while loading a supported catalog. */
 export function resolveLocaleSelection(
   language: string,
   systemLocales: ReadonlyArray<string>,
   supported: ReadonlyArray<string>,
   fallback: string,
-): { readonly catalogLocale: string; readonly formattingLocale: string } {
+): LocaleSelection {
   if (supported.includes(language)) return { catalogLocale: language, formattingLocale: language };
+
   for (const tag of systemLocales) {
     const match = matchSupportedLocale(tag, supported);
+
     if (match) return { catalogLocale: match, formattingLocale: tag.trim().replaceAll("_", "-") };
   }
+
   return { catalogLocale: fallback, formattingLocale: fallback };
 }

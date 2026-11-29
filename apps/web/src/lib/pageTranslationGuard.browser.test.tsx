@@ -7,7 +7,12 @@ import { guardDomAgainstPageTranslation } from "./pageTranslationGuard";
 function translatePage(root: Element) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const textNodes: Text[] = [];
-  while (walker.nextNode()) textNodes.push(walker.currentNode as Text);
+
+  while (walker.nextNode()) {
+    // SAFETY: the walker only visits text nodes (NodeFilter.SHOW_TEXT).
+    textNodes.push(walker.currentNode as Text);
+  }
+
   for (const text of textNodes) {
     if (!text.nodeValue?.trim()) continue;
     const outer = document.createElement("font");

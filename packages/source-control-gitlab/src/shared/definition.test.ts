@@ -46,6 +46,7 @@ describe("GitLab change request URLs", () => {
       expect(definition.isChangeRequestReference(url), url).toBe(false);
       expect(parse(url), url).toBeNull();
     }
+
     for (const url of [
       "https://code.acme.test/a/b/c/-/merge_requests/7?tab=diffs",
       "http://git.internal/a/b/c/-/merge_requests/7#note_1",
@@ -108,6 +109,7 @@ describe("GitLab CLI commands", () => {
     for (const command of ["glab mr merge 7 --yes", "glab mr accept 7 --yes", "glab mr close 7"]) {
       expect(definition.changeRequestCloseCommand.test(command), command).toBe(true);
     }
+
     expect(definition.changeRequestCloseCommand.test("glab mr view 7")).toBe(false);
   });
 
@@ -115,6 +117,7 @@ describe("GitLab CLI commands", () => {
     for (const command of ["glab mr create --fill --yes", "glab mr new --fill --yes"]) {
       expect(definition.changeRequestCreateCommand.test(command), command).toBe(true);
     }
+
     expect(definition.changeRequestCreateCommand.test("glab mr view 7")).toBe(false);
   });
 });
@@ -190,6 +193,7 @@ describe("GitLab repository keys", () => {
   it("matches merge requests for a key saved under altssh.gitlab.com", () => {
     const canonicalKey = "altssh.gitlab.com/group/sub/project";
     expect(registry.canonicalRepositoryKey(canonicalKey)).toBe("gitlab.com/group/sub/project");
+
     const identity = {
       canonicalKey,
       displayName: "group/sub/project",
@@ -199,6 +203,7 @@ describe("GitLab repository keys", () => {
         remoteUrl: "ssh://git@altssh.gitlab.com:443/group/sub/project.git",
       },
     };
+
     const link = parse("https://gitlab.com/group/sub/project/-/merge_requests/5")!;
     expect(definition.isChangeRequestInRepository(identity, link)).toBe(true);
     expect(definition.canReadChangeRequestOnHost(identity, link)).toBe(true);

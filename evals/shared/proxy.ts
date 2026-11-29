@@ -10,6 +10,7 @@ const decodeProxyConfig = Schema.decodeUnknownSync(
     Schema.Struct({ url: Schema.String, headers: Schema.Record(Schema.String, Schema.String) }),
   ]),
 );
+
 /**
  * Reads the CLIProxyAPI provider from `$CODEX_HOME/config.toml` (default `~/.codex`): the one
  * `T3CODE_EVAL_MODEL_PROVIDER` names, else `model_provider` when it is custom, else `vibeproxy`.
@@ -51,6 +52,8 @@ print(json.dumps({'url': p['base_url'].rstrip('/'), 'headers': h}))
       ),
     ),
   );
+
   if ("error" in config) throw new Error(config.error);
+
   return config;
 };

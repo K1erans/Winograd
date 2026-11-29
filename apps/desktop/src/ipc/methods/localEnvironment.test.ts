@@ -25,6 +25,7 @@ const layerUnusedLifecycleRuntime = Layer.mergeAll(
   Layer.succeed(
     DesktopEnvironment.DesktopEnvironment,
     DesktopEnvironment.DesktopEnvironment.of(
+      // SAFETY: the code under test only uses the DesktopEnvironment members this fake implements.
       {} as DesktopEnvironment.DesktopEnvironment["Service"],
     ),
   ),
@@ -39,13 +40,17 @@ describe("local environment IPC", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const stateDir = yield* fs.makeTempDirectoryScoped();
+
+      // SAFETY: the code under test only uses the DesktopEnvironment members this fake implements.
       const environment = DesktopEnvironment.DesktopEnvironment.of({
         path,
         stateDir,
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
+
       const read = getHostEnvironmentId
         .handler(undefined)
         .pipe(Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment));
+
       assert.strictEqual(yield* read, null);
       assert.isFalse(yield* fs.exists(path.join(stateDir, "environment-id")));
       yield* fs.writeFileString(path.join(stateDir, "environment-id"), "  service-id\n");
@@ -56,6 +61,7 @@ describe("local environment IPC", () => {
   );
   it.effect("relaunches only when the setting changes and keeps other settings", () => {
     const relaunchReasons: Array<string> = [];
+
     const layer = Layer.mergeAll(
       DesktopAppSettings.layerTest({
         ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
@@ -69,6 +75,7 @@ describe("local environment IPC", () => {
       }),
       layerUnusedLifecycleRuntime,
     );
+
     return Effect.gen(function* () {
       yield* setLocalEnvironmentEnabled.handler(false);
       assert.isFalse(yield* getLocalEnvironmentEnabled.handler());

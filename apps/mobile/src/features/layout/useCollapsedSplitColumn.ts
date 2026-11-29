@@ -29,6 +29,7 @@ export function useCollapsedSplitColumn(input: {
     column.current = { ...column.current, visible: compactColumn };
     hostRef.current?.show(compactColumn);
   };
+
   // Every commit, not only when compactColumn changes: a thread picked while folded Back reveals
   // the list survives Back's pop, so the router keeps a detail while UIKit shows the list.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the native split host which column to show while collapsed
@@ -37,14 +38,17 @@ export function useCollapsedSplitColumn(input: {
   return {
     followAppearance: (type: Appearance, key: string) => {
       if (!collapsed.current || usesSplitView) return;
+
       const transition = collapsedSplitTransition(
         column.current,
         { type, key },
         input.navigation.getState(),
         input.primaryKey,
       );
+
       column.current = transition.column;
       setNativelyPoppingWorkspaceRoute(transition.column.leaving);
+
       // A pop re-renders and the effect above follows it; without one, nothing would re-render.
       if (transition.pop) input.navigation.dispatch(transition.pop);
       else showCompactColumn();

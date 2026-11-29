@@ -33,6 +33,9 @@ export interface PeerCallLimits {
   readonly interactionMode: ProviderInteractionMode;
 }
 
+/** A tool call's arguments as they go over the wire. */
+export type PeerToolArguments = { [name: string]: Schema.Json };
+
 /**
  * Calls a linked environment's T3 MCP tools as this environment's outside
  * agent. Each call carries the calling agent's limits in `T3-Mode-Limit`, so
@@ -45,7 +48,7 @@ export class PeerMcpClient extends Context.Service<
     readonly call: <S extends Schema.Decoder<unknown>>(input: {
       readonly environmentId: EnvironmentId;
       readonly tool: string;
-      readonly arguments: Record<string, unknown>;
+      readonly arguments: PeerToolArguments;
       readonly limits: PeerCallLimits;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
@@ -66,7 +69,9 @@ const ToolCallResponse = Schema.Struct({
   ),
   error: Schema.optional(Schema.Struct({ code: Schema.Number, message: Schema.String })),
 });
+
 const decodeToolCallResponse = Schema.decodeUnknownEffect(Schema.fromJsonString(ToolCallResponse));
+
 const decodeFailure = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({ code: OrchestratorMcpFailure.fields.code, message: Schema.String }),
@@ -114,7 +119,7 @@ const make = Effect.gen(function* () {
   // sessions in memory, so a restart there answers 404 and we start a new one.
   const sessions = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
 
-  const post = (url: string, token: string, body: unknown, headers: Record<string, string>) =>
+  const post = (url: string, token: string, body: Schema.Json, headers: Record<string, string>) =>
     httpClient.execute(
       HttpClientRequest.post(`${url}/mcp`).pipe(
         HttpClientRequest.setHeaders({
@@ -165,8 +170,11 @@ const make = Effect.gen(function* () {
         },
         limitHeader,
       );
+
       const sessionId = initialized.headers["mcp-session-id"];
+
       if (initialized.status === 403) return yield* linkedEnvironmentsOffThere;
+
       if (initialized.status !== 200 || sessionId === undefined) {
         return yield* new OrchestratorMcpFailure({
           code: initialized.status === 401 ? "capability_denied" : "orchestration_error",
@@ -176,6 +184,7 @@ const make = Effect.gen(function* () {
               : `The linked environment refused to start an MCP session (HTTP ${initialized.status}).`,
         });
       }
+
       yield* recordLinkExpiry(link, initialized.headers);
       yield* post(
         url,
@@ -183,6 +192,7 @@ const make = Effect.gen(function* () {
         { jsonrpc: "2.0", method: "notifications/initialized" },
         { ...limitHeader, "mcp-session-id": sessionId, "mcp-protocol-version": PROTOCOL_VERSION },
       );
+
       return sessionId;
     },
     // Only the handshake is bounded: a forwarded tool call may wait for minutes.
@@ -194,9 +204,11 @@ const make = Effect.gen(function* () {
       const resolved = yield* links
         .resolve(input.environmentId)
         .pipe(Effect.mapError(fromLinkError));
+
       const limitHeader = {
         [McpInvocationContext.MODE_LIMIT_HEADER]: `${input.limits.runtimeMode}/${input.limits.interactionMode}`,
       };
+
       const senderHeader =
         input.sender === undefined
           ? {}
@@ -211,7 +223,9 @@ const make = Effect.gen(function* () {
                 .map((part) => encodeURIComponent(part.toWellFormed()))
                 .join("/"),
             };
+
       const sessionKey = `${input.environmentId} ${resolved.url}`;
+
       const callOnce = (sessionId: string) =>
         post(
           resolved.url,
@@ -229,18 +243,23 @@ const make = Effect.gen(function* () {
             "mcp-protocol-version": PROTOCOL_VERSION,
           },
         );
+
       const existing = (yield* Ref.get(sessions)).get(sessionKey);
       const sessionId = existing ?? (yield* openSession(resolved, limitHeader));
+
       // The initialized session outlives a tool request, including a long wait or cancellation.
       if (existing === undefined) {
         yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, sessionId));
       }
+
       let response = yield* callOnce(sessionId);
+
       if (response.status === 404) {
         const renewed = yield* openSession(resolved, limitHeader);
         yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, renewed));
         response = yield* callOnce(renewed);
       }
+
       if (response.status === 401) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
@@ -248,14 +267,18 @@ const make = Effect.gen(function* () {
             "The linked environment no longer accepts this link. It may have been revoked there; link it again.",
         });
       }
+
       if (response.status === 403) return yield* linkedEnvironmentsOffThere;
+
       if (response.status !== 200) {
         return yield* new OrchestratorMcpFailure({
           code: "orchestration_error",
           message: `The linked environment answered HTTP ${response.status}.`,
         });
       }
+
       yield* recordLinkExpiry(resolved.link, response.headers);
+
       const body = yield* decodeToolCallResponse(
         responseJson(response.headers["content-type"], yield* response.text),
       ).pipe(
@@ -267,23 +290,28 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+
       if (body.error !== undefined) {
         return Result.fail(
           new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
         );
       }
+
       if (body.result === undefined) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: "The linked environment returned no result.",
         });
       }
+
       const text = body.result.content.map((part) => part.text ?? "").join("");
+
       if (body.result.isError === true) {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
         const refused = decodeFailure(text);
+
         return Result.fail(
-          refused._tag === "Some"
+          Option.isSome(refused)
             ? new OrchestratorMcpFailure({
                 code: refused.value.code,
                 message: refused.value.message,
@@ -294,7 +322,9 @@ const make = Effect.gen(function* () {
               }),
         );
       }
+
       const success = Schema.fromJsonString(input.success);
+
       return yield* Schema.decodeEffect(success)(text).pipe(
         Effect.map(Result.succeed),
         Effect.mapError(

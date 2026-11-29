@@ -35,11 +35,13 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import type { ThreadNowItem } from "./ThreadNow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate } from "effect";
 
 export function extensionStatusBannerItem(
   statuses: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>,
 ): ComposerBannerStackItem | null {
   if (statuses.length === 0) return null;
+
   return {
     id: "pi-extension-status",
     variant: "default",
@@ -60,7 +62,9 @@ export function childInputNowItem(
 ): (ThreadNowItem & { readonly waitingLabel: string }) | null {
   const { childThreadInputs, onOpenThread } = input;
   const first = childThreadInputs[0];
+
   if (!first || input.parentAwaitingUser) return null;
+
   return {
     id: `child-input:${first.id}`,
     // The only line at the end of the timeline that needs you gets the info color.
@@ -104,6 +108,7 @@ export function goalNowItem(
 ): ThreadNowItem {
   const { isWorking, onSendCommand } = input;
   const presentation = presentProviderGoal(input.goal, isWorking, resolve);
+
   return {
     id: `goal:${input.threadId}`,
     icon: <TargetIcon />,
@@ -160,6 +165,7 @@ export function runStopNowItem(input: {
 }): ThreadNowItem {
   const unresponsive = input.stop.state === "unresponsive";
   const requestedAtMs = Date.parse(input.stop.requestedAt);
+
   return {
     id: `run-stop:${input.threadId}`,
     icon: unresponsive ? (
@@ -210,15 +216,20 @@ export function backgroundWorkNowItem(
 ): ThreadNowItem | null {
   const { onOpenThread } = input;
   const presentation = presentPendingBackgroundWork(input.tasks, resolve);
+
   if (presentation === null) return null;
+
   const rows = presentation.items.map((task) => {
     const itemKey =
       input.tasks.find((pending) => pending.taskId === task.taskId)?.nativeItemId ?? task.taskId;
+
     // Same key derivePendingBackgroundWork gives turn-item tasks; subagent items carry progress.
     const item = input.turnItems.findLast(
       (candidate) => (candidate.nativeItemRef?.nativeId || candidate.id) === itemKey,
     );
+
     const subagent = item?.type === "subagent" ? item : undefined;
+
     return {
       task,
       label:
@@ -236,17 +247,21 @@ export function backgroundWorkNowItem(
       updatedAtMs: subagent ? DateTime.toEpochMillis(subagent.updatedAt) : 0,
     };
   });
+
   const [only] = rows.length === 1 ? rows : [];
+
   const newest = rows
     .filter((row) => row.activity)
     .toSorted((left, right) => right.updatedAtMs - left.updatedAtMs)[0];
+
   const isCommand = (row: (typeof rows)[number]) => row.task.kind !== "subagent";
   const startedAtMs = only?.startedAtMs ?? null;
+
   return {
     id: `background-work:${input.threadId}`,
     icon: rows.every(isCommand) ? <TerminalIcon /> : <CircleDashedIcon />,
     title:
-      only && typeof only.label !== "string" && only.task.label !== only.task.kind ? (
+      only && !Predicate.isString(only.label) && only.task.label !== only.task.kind ? (
         <>
           {presentation.waiting ? (
             <T>
@@ -314,6 +329,7 @@ export function branchMismatchBannerItem(
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem {
   const { mismatch } = input;
+
   const branchTooltip = (
     <SharedTooltipTrigger
       render={
@@ -331,6 +347,7 @@ export function branchMismatchBannerItem(
       }
     />
   );
+
   return {
     id: `branch-mismatch:${input.mismatchKey}`,
     variant: "info",

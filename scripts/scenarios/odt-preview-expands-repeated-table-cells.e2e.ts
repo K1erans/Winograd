@@ -7,6 +7,7 @@ import { test, WEB } from "./t3.ts";
 async function repeatedTableOdt() {
   const cell =
     '<table:table-cell table:number-columns-repeated="2"><text:p>Approved</text:p></table:table-cell>';
+
   return new JSZip()
     .file("mimetype", "application/vnd.oasis.opendocument.text", { compression: "STORE" })
     .file(

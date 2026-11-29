@@ -12,6 +12,7 @@ it("counts RAM and swap for the dev runner's descendants only", () => {
     parseProcStatusBytes("Name:\tnode\nVmRSS:\t   2048 kB\nVmSwap:\t  1024 kB\nThreads:\t9\n"),
     3 * 1024 * 1024,
   );
+
   // Listed before its parent, as /proc may order them.
   const processes = [
     { pid: 30, ppid: 20 },
@@ -19,5 +20,6 @@ it("counts RAM and swap for the dev runner's descendants only", () => {
     { pid: 11, ppid: 1 },
     { pid: 10, ppid: 1 },
   ];
+
   assert.deepStrictEqual([...processTreePids(10, processes)].sort(), [10, 20, 30]);
 });

@@ -44,6 +44,7 @@ export function startMacModifierPairShortcutProcess(
   onFailure: (error: Error) => void,
 ): Promise<() => void> {
   const [left, right] = MAC_MODIFIER_PAIR_DEVICE_MASKS[modifier];
+
   const poller = NodeChildProcess.spawn(
     "/usr/bin/osascript",
     ["-l", "JavaScript", "-e", POLLER_SCRIPT, String(left), String(right)],
@@ -54,18 +55,23 @@ export function startMacModifierPairShortcutProcess(
     let settled = false;
     let stopped = false;
     let buffered = "";
+
     const stop = () => {
       if (stopped) return;
       stopped = true;
       poller.kill();
     };
+
     const fail = (error: Error) => {
       if (stopped) return;
+
       if (settled) {
         stop();
         onFailure(error);
+
         return;
       }
+
       settled = true;
       stop();
       reject(error);
@@ -75,14 +81,18 @@ export function startMacModifierPairShortcutProcess(
       buffered += chunk.toString();
       const lines = buffered.split("\n");
       buffered = lines.pop() ?? "";
+
       for (const line of lines) {
         const message = line.trim();
+
         if (message === "ready" && !settled) {
           settled = true;
           resolve(stop);
           continue;
         }
+
         if (message !== "trigger" || !settled || stopped) continue;
+
         try {
           onTrigger();
         } catch {}

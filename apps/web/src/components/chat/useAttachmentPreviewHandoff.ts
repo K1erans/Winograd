@@ -34,6 +34,7 @@ export function useAttachmentPreviewHandoff(input: AttachmentPreviewHandoffInput
     blobPreviews,
     setOptimisticUserMessages,
   } = input;
+
   const handoffByMessageId = input.handoff;
 
   // Blob URLs are a browser resource owned per thread; leaving the thread or the view ends them.
@@ -50,10 +51,13 @@ export function useAttachmentPreviewHandoff(input: AttachmentPreviewHandoffInput
         ),
     handoffByMessageId,
   );
+
   const serverAttachmentUrls = useAssetUrls(environmentId, serverAttachmentResources);
+
   const serverAttachmentUrlById = new Map(
     serverAttachmentResources.flatMap((resource, index) => {
       const url = serverAttachmentUrls[index];
+
       return url ? [[resource.attachmentId, url] as const] : [];
     }),
   );
@@ -61,15 +65,20 @@ export function useAttachmentPreviewHandoff(input: AttachmentPreviewHandoffInput
   // Each handoff whose server previews are all minted, as [messageId, serverUrls, blobUrls].
   const pendingPreloads: Array<readonly [MessageId, ReadonlyArray<string>, ReadonlyArray<string>]> =
     [];
+
   for (const row of serverVisibleTurnItems) {
     if (row.item.type !== "user_message") continue;
     const handoffUrls = handoffByMessageId[row.item.messageId];
+
     if (handoffUrls === undefined || row.item.attachments.length === 0) continue;
+
     const serverPreviewUrls = row.item.attachments.flatMap((attachment) => {
       if (attachment.type !== "image") return [];
       const url = serverAttachmentUrlById.get(attachment.id);
+
       return url === undefined ? [] : [url];
     });
+
     if (
       serverPreviewUrls.length === 0 ||
       serverPreviewUrls.length !== handoffUrls.length ||
@@ -77,11 +86,14 @@ export function useAttachmentPreviewHandoff(input: AttachmentPreviewHandoffInput
     ) {
       continue;
     }
+
     pendingPreloads.push([row.item.messageId, serverPreviewUrls, handoffUrls]);
   }
+
   const loadedHandoffMessageIds = useAtomValue(
     loadedHandoffMessageIdsAtom(JSON.stringify(pendingPreloads)),
   );
+
   // The handoff is state of the rendering ChatView, so dropping a loaded one here is React's
   // adjust-state-while-rendering pattern; the preload atom has already revoked its blobs.
   if (loadedHandoffMessageIds.length > 0) {
@@ -95,19 +107,25 @@ export function useAttachmentPreviewHandoff(input: AttachmentPreviewHandoffInput
 
   const timelineAttachmentUrlById = (() => {
     const urls = new Map(serverAttachmentUrlById);
+
     for (const row of serverVisibleTurnItems) {
       if (row.item.type !== "user_message") continue;
       const handoffUrls = handoffByMessageId[row.item.messageId];
+
       if (handoffUrls === undefined) continue;
       let imageIndex = 0;
+
       for (const attachment of row.item.attachments) {
         if (attachment.type !== "image") continue;
         const handoffUrl = handoffUrls[imageIndex];
         imageIndex += 1;
+
         if (handoffUrl !== undefined) urls.set(attachment.id, handoffUrl);
       }
     }
+
     return urls;
   })();
+
   return { timelineAttachmentUrlById };
 }

@@ -11,6 +11,7 @@ import type { DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
 
 export const PREVIEW_MINI_PLAYER_EDGE_GAP = 12;
 export const PREVIEW_MINI_PLAYER_CORNER_RADIUS = 12;
+
 // The mini-player shell straddles this webview at 47 and 49: above --z-sheet, under dialogs (50).
 export const PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX = 48;
 const PREVIEW_MINI_PLAYER_DEFAULT_BOX = { width: 320, height: 320 } as const;
@@ -25,6 +26,7 @@ export function resolvePreviewMiniPlayerSourceSize(
 ): PreviewMiniPlayerSize {
   const normalizedZoomFactor = Number.isFinite(zoomFactor) && zoomFactor > 0 ? zoomFactor : 1;
   const fitted = resolveFittedBrowserViewport(viewport, fittedSourceContent, normalizedZoomFactor);
+
   return {
     width: fitted.width * normalizedZoomFactor,
     height: fitted.height * normalizedZoomFactor,
@@ -37,12 +39,16 @@ export function resolveDeviceMiniPlayerSourceSize(
 ): PreviewMiniPlayerSize {
   if (!screen) {
     const width = 1_000;
+
     return { width, height: width / (platform === "ios" ? 9 / 19.5 : 9 / 20) };
   }
+
   const landscape =
     screen.orientation === "landscape_left" || screen.orientation === "landscape_right";
+
   const long = Math.max(screen.width, screen.height);
   const short = Math.min(screen.width, screen.height);
+
   return landscape ? { width: long, height: short } : { width: short, height: long };
 }
 
@@ -53,6 +59,7 @@ export function resolveDeviceMiniPlayerCornerRadius(
   player: PreviewMiniPlayerSize,
 ): number {
   if (platform !== "android") return PREVIEW_MINI_PLAYER_CORNER_RADIUS;
+
   return Math.max(
     PREVIEW_MINI_PLAYER_CORNER_RADIUS,
     Math.round(Math.min(player.width, player.height) * 0.14),
@@ -84,6 +91,7 @@ function floorFor(
   obstacles: PreviewMiniPlayerObstacles,
 ): number {
   const { composer } = obstacles;
+
   return composer && spansOverlap(span, composer)
     ? container.height - Math.max(0, composer.height)
     : container.height;
@@ -91,6 +99,7 @@ function floorFor(
 
 function ceilingFor(span: HorizontalSpan, obstacles: PreviewMiniPlayerObstacles): number {
   const { detailsCard } = obstacles;
+
   return detailsCard && spansOverlap(span, detailsCard) ? Math.max(0, detailsCard.bottom) : 0;
 }
 
@@ -120,11 +129,13 @@ function fitPreviewMiniPlayerWidth(
   minimumWidth = minimumPreviewMiniPlayerWidth(source),
 ): PreviewMiniPlayerSize {
   const aspectRatio = source.width / source.height;
+
   const width = Math.min(
     Math.max(desiredWidth, minimumWidth),
     Math.max(1, max.width),
     Math.max(1, max.height * aspectRatio),
   );
+
   return { width: Math.round(width), height: Math.round(width / aspectRatio) };
 }
 
@@ -164,6 +175,7 @@ const overlapsObstacle = (
   obstacles: PreviewMiniPlayerObstacles,
 ): boolean => {
   const span = spanOf(position.x, player.width);
+
   return (
     position.y + player.height > floorFor(span, container, obstacles) ||
     position.y < ceilingFor(span, obstacles)
@@ -178,10 +190,13 @@ export function clampPreviewMiniPlayerPosition(
   minimumX = PREVIEW_MINI_PLAYER_EDGE_GAP,
 ): PreviewMiniPlayerPosition {
   const inside = clampToContainer(position, container, player, minimumX);
+
   if (!overlapsObstacle(inside, player, container, obstacles)) return inside;
   const gap = PREVIEW_MINI_PLAYER_EDGE_GAP;
+
   const fitRows = (x: number): PreviewMiniPlayerPosition => {
     const span = spanOf(x, player.width);
+
     return {
       x,
       y: Math.min(
@@ -194,33 +209,42 @@ export function clampPreviewMiniPlayerPosition(
       ),
     };
   };
+
   const fallback = fitRows(inside.x);
   const { composer, detailsCard } = obstacles;
   const span = spanOf(inside.x, player.width);
+
   const beside = [composer, detailsCard]
     .filter(
       (obstacle): obstacle is NonNullable<typeof obstacle> =>
         obstacle !== null && spansOverlap(span, obstacle),
     )
     .flatMap((obstacle) => [obstacle.left - gap - player.width, obstacle.right + gap]);
+
   let best = fallback;
+
   let bestDistance = overlapsObstacle(fallback, player, container, obstacles)
     ? Number.POSITIVE_INFINITY
     : Math.abs(fallback.y - inside.y);
+
   for (const x of beside) {
     const candidate = fitRows(x);
+
     if (
       clampToContainer(candidate, container, player, minimumX).x !== x ||
       overlapsObstacle(candidate, player, container, obstacles)
     ) {
       continue;
     }
+
     const distance = Math.abs(x - inside.x) + Math.abs(candidate.y - inside.y);
+
     if (distance < bestDistance) {
       best = candidate;
       bestDistance = distance;
     }
   }
+
   return best;
 }
 
@@ -239,6 +263,7 @@ export function resolvePreviewMiniPlayerFrame(input: {
     container,
     obstacles = NO_PREVIEW_MINI_PLAYER_OBSTACLES,
   } = input;
+
   const size = fitPreviewMiniPlayerWidth(
     width ?? defaultPreviewMiniPlayerWidth(source),
     source,
@@ -249,7 +274,9 @@ export function resolvePreviewMiniPlayerFrame(input: {
     ),
     width ?? undefined,
   );
+
   const { detailsCard } = obstacles;
+
   const anchored =
     position ??
     (detailsCard
@@ -258,6 +285,7 @@ export function resolvePreviewMiniPlayerFrame(input: {
           x: container.width - PREVIEW_MINI_PLAYER_EDGE_GAP - size.width,
           y: PREVIEW_MINI_PLAYER_EDGE_GAP,
         });
+
   return { ...clampPreviewMiniPlayerPosition(anchored, container, size, obstacles), ...size };
 }
 
@@ -277,6 +305,7 @@ export function resizePreviewMiniPlayer(input: {
     container,
     obstacles = NO_PREVIEW_MINI_PLAYER_OBSTACLES,
   } = input;
+
   const east = direction.includes("east");
   const west = direction.includes("west");
   const north = direction.includes("north");
@@ -286,6 +315,7 @@ export function resizePreviewMiniPlayer(input: {
   const span = spanOf(start.x, start.width);
   const floor = floorFor(span, container, obstacles);
   const ceiling = ceilingFor(span, obstacles);
+
   const max = {
     width: west
       ? right - PREVIEW_MINI_PLAYER_EDGE_GAP
@@ -298,11 +328,13 @@ export function resizePreviewMiniPlayer(input: {
         ? floor - PREVIEW_MINI_PLAYER_EDGE_GAP - start.y
         : floor - ceiling - PREVIEW_MINI_PLAYER_EDGE_GAP * 2,
   };
+
   const desiredWidth = start.width + (east ? delta.x : west ? -delta.x : 0);
   const desiredHeight = start.height + (south ? delta.y : north ? -delta.y : 0);
   const horizontal = east || west;
   const vertical = north || south;
   const aspectRatio = source.width / source.height;
+
   // Project onto the aspect-ratio diagonal; dominant-axis switching jumps when axes move in opposite
   // directions.
   const desired =
@@ -311,17 +343,20 @@ export function resizePreviewMiniPlayer(input: {
       : horizontal
         ? desiredWidth
         : desiredHeight * aspectRatio;
+
   const size = fitPreviewMiniPlayerWidth(
     desired,
     source,
     max,
     Math.min(start.width, minimumPreviewMiniPlayerWidth(source)),
   );
+
   const position = clampPreviewMiniPlayerPosition(
     { x: west ? right - size.width : start.x, y: north ? bottom - size.height : start.y },
     container,
     size,
     obstacles,
   );
+
   return { ...position, ...size };
 }

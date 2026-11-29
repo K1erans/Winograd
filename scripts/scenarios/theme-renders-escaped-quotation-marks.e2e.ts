@@ -32,6 +32,7 @@ test(
           () =>
             browser.evaluate(() => {
               const settings = document.querySelector("[data-settings-page-scroll]");
+
               return settings ? getComputedStyle(settings, "::before").content : "";
             }),
           { message: "The selected theme displays its custom text with quotation marks" },

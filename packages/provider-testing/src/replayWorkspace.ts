@@ -36,6 +36,7 @@ function runGit(
   return Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const env = unsetInheritedGitRepositoryEnv(process.env, yield* HostProcess.Platform);
+
     const exitCode = yield* spawner.exitCode(
       ChildProcess.make("git", [...NO_BACKGROUND_MAINTENANCE, ...args], {
         cwd,
@@ -43,6 +44,7 @@ function runGit(
         extendEnv: true,
       }),
     );
+
     if (Number(exitCode) !== 0) {
       return yield* new ReplayFixtureGitCommandError({
         command: `git ${args.join(" ")}`,
@@ -60,20 +62,25 @@ const makeCheckpointWorkspaceEffect = Effect.fn("makeCheckpointWorkspace")(funct
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const cwd = yield* fs.makeTempDirectory({
     prefix: `t3-orchestrator-v2-${fixtureName}-`,
   });
+
   yield* runGit(cwd, ["init"]);
   yield* runGit(cwd, ["config", "user.name", "Winograd Test"]);
   yield* runGit(cwd, ["config", "user.email", "t3code-test@example.com"]);
   yield* fs.writeFileString(path.join(cwd, "README.md"), `# ${fixtureName}\n`);
+
   for (const [relativePath, contents] of Object.entries(files)) {
     const filePath = path.join(cwd, relativePath);
     yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
     yield* fs.writeFileString(filePath, contents);
   }
+
   yield* runGit(cwd, ["add", "README.md", ...Object.keys(files)]);
   yield* runGit(cwd, ["commit", "-m", "initial"]);
+
   return cwd;
 });
 

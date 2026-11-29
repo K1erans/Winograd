@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { Predicate } from "effect";
 
 export class ScenarioError extends Schema.TaggedError<ScenarioError>()("ScenarioError", {
   message: Schema.String,
@@ -33,15 +34,14 @@ const collect = <E>(stream: Stream.Stream<Uint8Array, E>, echo: boolean) =>
 export const run = Effect.fn("scenario.run")(
   function* (program: string, args: ReadonlyArray<string>, options: RunOptions = {}) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const child = yield* spawner.spawn(
-      ChildProcess.make(program, [...args], {
-        ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-        ...(options.env === undefined ? {} : { env: options.env, extendEnv: false }),
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-      }),
-    );
+    const io = { stdin: "ignore", stdout: "pipe", stderr: "pipe" } as const;
+    const located = options.cwd === undefined ? io : { ...io, cwd: options.cwd };
+
+    const spawnOptions =
+      options.env === undefined ? located : { ...located, env: options.env, extendEnv: false };
+
+    const child = yield* spawner.spawn(ChildProcess.make(program, [...args], spawnOptions));
+
     const [stdout, stderr, exitCode] = yield* Effect.all(
       [
         collect(child.stdout, options.echo === true),
@@ -50,15 +50,19 @@ export const run = Effect.fn("scenario.run")(
       ],
       { concurrency: "unbounded" },
     );
+
     if (!(options.allowExit ?? [0]).includes(exitCode)) {
       return yield* new ScenarioError({
         message: `${program} ${args.slice(0, 3).join(" ")} exited with ${exitCode}: ${(stderr.trim() || stdout.trim()).slice(-600)}`,
       });
     }
+
     return { stdout, stderr, exitCode: Number(exitCode) };
   },
   Effect.scoped,
   Effect.mapError((error) =>
-    error._tag === "ScenarioError" ? error : new ScenarioError({ message: String(error) }),
+    Predicate.isTagged(error, "ScenarioError")
+      ? error
+      : new ScenarioError({ message: String(error) }),
   ),
 );

@@ -30,8 +30,10 @@ function thread(
     ...state,
   };
 }
+
 const login = (state?: Partial<BackgroundThreadSnapshot>) =>
   thread("env:login", "Fix login redirect", state);
+
 const docs = (state?: Partial<BackgroundThreadSnapshot>) =>
   thread("env:docs", "Update docs", state);
 
@@ -43,11 +45,14 @@ function speak(
 ) {
   let memory: BackgroundThreadMemory = new Map();
   const spoken: string[] = [];
+
   for (const frame of frames) {
     const result = nextBackgroundThreadAnnouncement(memory, frame.threads, frame.open ?? null);
     memory = result.memory;
+
     if (result.announcement !== null) spoken.push(result.announcement);
   }
+
   return spoken;
 }
 
@@ -166,6 +171,7 @@ describe("resolveBackgroundThreadRequest", () => {
     kind: "user_input" as const,
     createdAt: DateTime.makeUnsafe(0),
   });
+
   const childApproval = (parentQuestion: string | null) =>
     resolveBackgroundThreadRequest({
       hasPendingApprovals: false,
@@ -201,6 +207,7 @@ describe("resolveBackgroundThreadRunStatus", () => {
     readonly latestRunStopRequested?: boolean;
   }) => {
     const pendingBackgroundTasks = overrides?.pendingBackgroundTasks ?? [];
+
     return resolveBackgroundThreadRunStatus({
       latestRun: { status: overrides?.status ?? "completed" },
       pendingBackgroundTasks,
@@ -226,6 +233,7 @@ describe("resolveBackgroundThreadRunStatus", () => {
         pendingBackgroundTasks: [{ taskId: "mon-1", kind: "monitor" as const }],
       },
     ];
+
     for (const input of heldCases) {
       expect(threadStatus(input)).toBeNull();
     }

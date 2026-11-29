@@ -81,30 +81,43 @@ export class ElectronApp extends Context.Service<
   }
 >()("@t3tools/desktop/electron/ElectronApp") {}
 
+// Method syntax keeps parameters bivariant, so Electron's overloaded app events fit this string-keyed view.
+type AppEventTarget = {
+  on(eventName: string, listener: (...args: never) => void): void;
+  removeListener(eventName: string, listener: (...args: never) => void): void;
+};
+
 const addScopedAppListener = <Args extends ReadonlyArray<unknown>>(
   eventName: string,
   listener: (...args: Args) => void,
-): Effect.Effect<void, never, Scope.Scope> =>
-  Effect.acquireRelease(
+): Effect.Effect<void, never, Scope.Scope> => {
+  const appEvents: AppEventTarget = Electron.app;
+
+  return Effect.acquireRelease(
     Effect.sync(() => {
-      Electron.app.on(eventName as any, listener as any);
+      appEvents.on(eventName, listener);
     }),
     () =>
       Effect.sync(() => {
-        Electron.app.removeListener(eventName as any, listener as any);
+        appEvents.removeListener(eventName, listener);
       }),
   ).pipe(Effect.asVoid);
+};
 
 export function toSystemLocaleTag(identifier: string, hourCycle?: "h12" | "h23"): string {
   const [base = "", keywords = ""] = identifier.split("@");
   const languageTag = base.replace(/_/g, "-");
   // Intl ignores rg extensions, so the macOS region override must replace the region subtag.
   const region = /(?:^|;)rg=([a-z]{2}|\d{3})zzzz(?:;|$)/i.exec(keywords)?.[1]?.toUpperCase();
+
+  const options: Intl.LocaleOptions = {};
+
+  if (region) options.region = region;
+
+  if (hourCycle) options.hourCycle = hourCycle;
+
   try {
-    return new Intl.Locale(languageTag, {
-      ...(region ? { region } : {}),
-      ...(hourCycle ? { hourCycle } : {}),
-    }).toString();
+    return new Intl.Locale(languageTag, options).toString();
   } catch {
     return languageTag;
   }
@@ -121,6 +134,7 @@ export const make = ElectronApp.of({
           cause,
         }),
     });
+
     const appPath = yield* Effect.try({
       try: () => Electron.app.getAppPath(),
       catch: (cause) =>
@@ -143,9 +157,11 @@ export const make = ElectronApp.of({
     const platform = yield* HostProcess.Platform;
     let identifier = Electron.app.getSystemLocale();
     let hourCycle: "h12" | "h23" | undefined;
+
     if (platform === "linux") {
       const env = yield* HostProcess.Environment;
       const timeLocale = (env.LC_ALL || env.LC_TIME || env.LANG)?.split(".")[0];
+
       if (timeLocale && timeLocale !== "C" && timeLocale !== "POSIX") identifier = timeLocale;
     } else if (platform === "darwin") {
       if (Electron.systemPreferences.getUserDefault("AppleICUForce24HourTime", "boolean")) {
@@ -154,6 +170,7 @@ export const make = ElectronApp.of({
         hourCycle = "h12";
       }
     }
+
     return toSystemLocaleTag(identifier, hourCycle);
   }),
   preferredSystemLanguages: Effect.sync(() => Electron.app.getPreferredSystemLanguages()),
@@ -205,15 +222,18 @@ export const make = ElectronApp.of({
         if (path === undefined) {
           return Electron.app.setAsDefaultProtocolClient(protocol);
         }
+
         return Electron.app.setAsDefaultProtocolClient(protocol, path, [...(args ?? [])]);
       });
     },
   ),
   setDesktopName: Effect.fn("ElectronApp.setDesktopName")(function (desktopName) {
     return Effect.sync(() => {
+      // SAFETY: Electron defines setDesktopName only on Linux; the optional call covers other platforms.
       const linuxApp = Electron.app as Electron.App & {
         setDesktopName?: (desktopName: string) => void;
       };
+
       linuxApp.setDesktopName?.(desktopName);
     });
   }),
@@ -227,8 +247,10 @@ export const make = ElectronApp.of({
       return Effect.sync(() => {
         if (value === undefined) {
           Electron.app.commandLine.appendSwitch(switchName);
+
           return;
         }
+
         Electron.app.commandLine.appendSwitch(switchName, value);
       });
     },

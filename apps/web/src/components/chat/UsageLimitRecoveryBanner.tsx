@@ -42,6 +42,7 @@ type RecoveryProps = {
 function parseEpochMs(isoDate: string | null): number | null {
   if (isoDate === null) return null;
   const parsed = Date.parse(isoDate);
+
   return Number.isFinite(parsed) ? parsed : null;
 }
 
@@ -57,11 +58,13 @@ function limitRecoveryScheduleState(
     !props.requestPending &&
     props.resetAt !== null &&
     Date.parse(props.resetAt) > Date.parse(props.stoppedAt);
+
   const resumes =
     canSchedule &&
     props.recovery?.runId === props.runId &&
     props.recovery.resetAt === props.resetAt &&
     props.recovery.autoResume;
+
   const displayAt =
     resumes &&
     props.resetAt &&
@@ -69,6 +72,7 @@ function limitRecoveryScheduleState(
     Date.parse(props.snoozedUntil) > Date.parse(props.resetAt)
       ? props.snoozedUntil
       : props.resetAt;
+
   return { canSchedule, resumes, displayAt };
 }
 
@@ -79,7 +83,9 @@ export function useUsageLimitRecoveryBannerItem(
   const displayAt = props === null ? null : limitRecoveryScheduleState(props).displayAt;
   const resetPassed = useDeadlinePassed(props === null ? null : parseEpochMs(props.resetAt));
   const displayPassed = useDeadlinePassed(parseEpochMs(displayAt));
+
   if (props === null) return null;
+
   return usageLimitRecoveryBannerItem({ ...props, resetPassed, displayPassed }, resolve);
 }
 
@@ -95,14 +101,18 @@ export function usageLimitRecoveryBannerItem(
   const displayPassed = props.displayPassed ?? (displayAtMs !== null && displayAtMs <= Date.now());
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
+
   const recoveryActions = canSchedule ? (
     <RecoveryActions key={`${runId}:${resetAt}`} {...props} />
   ) : null;
+
   const resumesUpcoming = resumes && !displayPassed;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
+
   const formattedTime = shownAt
     ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
     : null;
+
   const resetDescription =
     formattedTime !== null
       ? resumesUpcoming
@@ -111,6 +121,7 @@ export function usageLimitRecoveryBannerItem(
           ? resolve(msg("Reset {time}", { time: formattedTime }))
           : resolve(msg("Resets {time}", { time: formattedTime }))
       : resolve(msg("Reset time unavailable; retry manually"));
+
   if (!chatGptLimit) {
     return {
       id: `usage-limit-recovery:${runId}`,
@@ -122,6 +133,7 @@ export function usageLimitRecoveryBannerItem(
       actions: recoveryActions,
     };
   }
+
   // OpenAI's partner guidelines specify this ChatGPT notice and its actions.
   return {
     id: `usage-limit-recovery:${runId}`,
@@ -155,13 +167,17 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
 
   const scheduled =
     recovery?.runId === runId && recovery.resetAt === resetAt && recovery.autoResume;
+
   // The server leaves snoozedUntil in place after the timer wakes the thread,
   // so a snooze whose reset has passed is no longer active.
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
+
   const snoozed =
     limitRecoveryOwnsSnooze({ runId, resetAt, recovery, snoozedUntil }) && !resetPassed;
+
   async function toggle(action: "resume" | "snooze") {
     if (resetAt === null) return;
+
     if (action === "snooze" && !snoozed && Date.parse(resetAt) <= Date.now()) {
       toastManager.add({
         type: "error",
@@ -170,9 +186,12 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
       });
       // The deadline timer can lag after a throttled tab or sleep; disable now.
       deadlineStore(Date.parse(resetAt)).refresh();
+
       return;
     }
+
     setPending(true);
+
     try {
       await onChange({
         runId,
@@ -189,8 +208,10 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
         description: thrownErrorMessage(cause, m) ?? m(msg("An error occurred.")),
       });
     }
+
     setPending(false);
   }
+
   // Inline errors would widen the actions column and crush the title.
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">

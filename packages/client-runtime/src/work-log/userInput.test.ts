@@ -21,6 +21,7 @@ const answerWithReviewComment = [
 describe("question answer display", () => {
   it("keeps the provider context envelope out of answer history and preview", () => {
     const history = getQuestionAnswerText(answerWithReviewComment);
+
     const preview = getQuestionAnswerPreview({
       requestId: "request-1",
       answers: { q1: answerWithReviewComment },
@@ -34,6 +35,7 @@ describe("question answer display", () => {
 
     const typedXml =
       'Use this XML literally: <t3_context version="1"><context kind="review-comment" id="example">keep me</context></t3_context>';
+
     expect(getQuestionAnswerText(typedXml)).toBe(typedXml);
   });
 });

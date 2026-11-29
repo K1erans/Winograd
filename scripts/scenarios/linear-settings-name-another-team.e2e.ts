@@ -34,7 +34,9 @@ test(
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify(VIEWER));
     });
+
     await new Promise<void>((resolve) => linear.listen(SCENARIO_LINEAR_PORT, "127.0.0.1", resolve));
+
     try {
       await t3.project("demo");
       await t3.open("/settings/source-control");

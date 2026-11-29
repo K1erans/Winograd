@@ -50,6 +50,7 @@ function runRemoteUpdatesTest(
       const commits = yield* Queue.unbounded<DesktopTelemetryCommitDesktopUpdate>();
       const cancellations = yield* Queue.unbounded<DesktopTelemetryCancelDesktopUpdate>();
       const reports: DesktopUpdateStatusReport[] = [];
+
       const publisher = DesktopTelemetryPublisher.DesktopTelemetryPublisher.of({
         latest: Effect.succeedNone,
         changes: Stream.empty,
@@ -135,6 +136,7 @@ describe("DesktopRemoteUpdates", () => {
         const statuses = reports
           .filter((report) => report.requestId === "req-1")
           .map((report) => report.state.status);
+
         assert.include(statuses, "available");
         assert.include(statuses, "downloaded");
       }),
@@ -458,6 +460,7 @@ describe("DesktopRemoteUpdates", () => {
   it.effect("joins an in-progress install on commit instead of failing the token", () => {
     const installStarted = Deferred.makeUnsafe<void>();
     const releaseInstall = Deferred.makeUnsafe<void>();
+
     const harness = makeHarness({
       stopBackend: Deferred.succeed(installStarted, undefined).pipe(
         Effect.andThen(Deferred.await(releaseInstall)),
@@ -531,9 +534,11 @@ describe("DesktopRemoteUpdates", () => {
 
   it.effect("does not misread a lingering install error as a failed retry", () => {
     let installAttempts = 0;
+
     const harness = makeHarness({
       quitAndInstall: Effect.suspend(() => {
         installAttempts += 1;
+
         return installAttempts === 1
           ? Effect.fail(
               new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
@@ -573,6 +578,7 @@ describe("DesktopRemoteUpdates", () => {
         const retryTerminals = terminalReports(reports).filter(
           (report) => report.requestId === "req-6",
         );
+
         assert.deepEqual(
           retryTerminals.map((report) => report.outcome),
           ["ready-to-install"],
@@ -585,6 +591,7 @@ describe("DesktopRemoteUpdates", () => {
   it.effect("ignores an unrelated updater event while an install is starting", () => {
     const stopStarted = Deferred.makeUnsafe<void>();
     const releaseStop = Deferred.makeUnsafe<void>();
+
     const harness = makeHarness({
       stopBackend: Deferred.succeed(stopStarted, undefined).pipe(
         Effect.andThen(Deferred.await(releaseStop)),
@@ -719,6 +726,7 @@ describe("DesktopRemoteUpdates", () => {
           type: "commitDesktopUpdate",
           requestId: "req-repeat",
         } as const;
+
         yield* Queue.offer(commits, commit);
         yield* settle;
         yield* Queue.offer(commits, commit);
@@ -733,6 +741,7 @@ describe("DesktopRemoteUpdates", () => {
     const backgroundCheckStarted = Deferred.makeUnsafe<void>();
     const releaseBackgroundCheck = Deferred.makeUnsafe<void>();
     let blockCheck = false;
+
     const harness = makeHarness({
       checkForUpdates: Effect.suspend(() =>
         blockCheck
@@ -777,6 +786,7 @@ describe("DesktopRemoteUpdates", () => {
   it.effect("rejects a new preparation while an install commit is active", () => {
     const installStarted = Deferred.makeUnsafe<void>();
     const releaseInstall = Deferred.makeUnsafe<void>();
+
     const harness = makeHarness({
       quitAndInstall: Deferred.succeed(installStarted, undefined).pipe(
         Effect.andThen(Deferred.await(releaseInstall)),
@@ -810,9 +820,11 @@ describe("DesktopRemoteUpdates", () => {
 
         yield* Queue.offer(requests, request("req-overlap"));
         yield* settle;
+
         const overlap = terminalReports(reports).find(
           (report) => report.requestId === "req-overlap",
         );
+
         assert.equal(overlap?.outcome, "failed");
         assert.equal(overlap?.reason, "A prepared desktop update is already in progress.");
 
@@ -824,6 +836,7 @@ describe("DesktopRemoteUpdates", () => {
 
   it.effect("cancels a track switch while its own feed check is still running", () => {
     const releaseCheck = Deferred.makeUnsafe<void>();
+
     const harness = makeHarness({
       beforeSetUpdateChannel: Effect.void,
       checkForUpdates: Deferred.await(releaseCheck),
@@ -942,6 +955,7 @@ describe("DesktopRemoteUpdates", () => {
   it.effect("retains an install failure after cancellation loses the commit claim", () => {
     const installStarted = Deferred.makeUnsafe<void>();
     const releaseInstall = Deferred.makeUnsafe<void>();
+
     const harness = makeHarness({
       quitAndInstall: Deferred.succeed(installStarted, undefined).pipe(
         Effect.andThen(Deferred.await(releaseInstall)),
@@ -966,11 +980,13 @@ describe("DesktopRemoteUpdates", () => {
         yield* settle;
         harness.emit("update-downloaded", { version: "1.2.4" });
         yield* settle;
+
         const commit = {
           version: 1,
           type: "commitDesktopUpdate",
           requestId: "req-cancel-after-commit",
         } as const;
+
         yield* Queue.offer(commits, commit);
         yield* Deferred.await(installStarted);
         yield* Queue.offer(cancellations, {

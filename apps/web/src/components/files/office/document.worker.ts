@@ -7,9 +7,11 @@ import { serveWorker, Transfer } from "./worker-rpc";
 // way the engine's memory is given back.
 
 /** The document this worker opened, once it has. */
-const opened: { value: Awaited<ReturnType<typeof openWordDocument>> | undefined } = {
-  value: undefined,
-};
+interface OpenedDocument {
+  value: Awaited<ReturnType<typeof openWordDocument>> | undefined;
+}
+
+const opened: OpenedDocument = { value: undefined };
 
 serveWorker<WordMethods>({
   open: async (input) => {

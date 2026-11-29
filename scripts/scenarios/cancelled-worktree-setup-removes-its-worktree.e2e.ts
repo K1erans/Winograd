@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import { APP_DIR, T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
 import { runPromise, test, WEB } from "./t3.ts";
+import { Predicate } from "effect";
 
 const decodeLaunched = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
@@ -17,26 +18,32 @@ test(
   WEB,
   async ({ t3, app, screen }) => {
     const project = await t3.project("demo");
+
     const git = (...args: ReadonlyArray<string>) =>
       runPromise(run("git", args, { cwd: project })).then(({ stdout }) => stdout);
+
     const connected = Promise.withResolvers<void>();
     const sockets = new Set<NodeNet.Socket>();
+
     const server = NodeNet.createServer((socket) => {
       sockets.add(socket);
       connected.resolve();
     });
+
     using _gateServer = {
       [Symbol.dispose]() {
         for (const socket of sockets) socket.destroy();
         server.close();
       },
     };
+
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
       server.listen(0, "127.0.0.1", resolve);
     });
     const address = server.address();
-    if (address === null || typeof address === "string") throw new Error("Missing hook gate port");
+
+    if (address === null || Predicate.isString(address)) throw new Error("Missing hook gate port");
     await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -53,6 +60,7 @@ test(
         yield* fs.chmod(hook, 0o755);
       }),
     );
+
     const started = await runPromise(
       run(
         process.execPath,

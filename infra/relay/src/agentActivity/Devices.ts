@@ -99,6 +99,7 @@ const make = Effect.gen(function* () {
             ),
           );
       }
+
       if (registration.pushToStartToken) {
         yield* db
           .update(relayMobileDevices)
@@ -233,6 +234,7 @@ const make = Effect.gen(function* () {
             (cause) => new DeviceListPersistenceError({ userId: input.userId, cause }),
           ),
         );
+
       return rows.map((row) => ({
         deviceId: row.deviceId,
         label: row.label,

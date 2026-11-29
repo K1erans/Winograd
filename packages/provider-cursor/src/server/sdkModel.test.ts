@@ -5,6 +5,7 @@ import { cursorSdkModelSelection } from "./sdkModel.ts";
 import { buildCursorDiscoveredModelsFromSdk } from "./status.ts";
 
 const instanceId = ProviderInstanceId.make("cursor");
+
 const models = buildCursorDiscoveredModelsFromSdk([
   {
     id: "grok-4.5",
@@ -53,9 +54,12 @@ describe("cursorSdkModelSelection", () => {
     },
   ])("$name", ({ options, params }) => {
     const selection = cursorSdkModelSelection(
-      { instanceId, model: "grok-4.5", ...(options === undefined ? {} : { options }) },
+      options === undefined
+        ? { instanceId, model: "grok-4.5" }
+        : { instanceId, model: "grok-4.5", options },
       models,
     );
+
     expect({
       ...selection,
       params: selection.params?.toSorted((a, b) => a.id.localeCompare(b.id)),
@@ -86,15 +90,19 @@ describe("cursorSdkModelSelection", () => {
         ],
       },
     ];
+
     const selection = cursorSdkModelSelection(
-      {
-        instanceId,
-        model: "gemini-4-neon",
-        ...(context === undefined ? {} : { options: [{ id: "contextWindow", value: context }] }),
-      },
+      context === undefined
+        ? { instanceId, model: "gemini-4-neon" }
+        : {
+            instanceId,
+            model: "gemini-4-neon",
+            options: [{ id: "contextWindow", value: context }],
+          },
       buildCursorDiscoveredModelsFromSdk(sdkModels),
       sdkModels,
     );
+
     expect(selection.maxMode).toBe(maxMode);
   });
 

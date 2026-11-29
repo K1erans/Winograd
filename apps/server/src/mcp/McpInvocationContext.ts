@@ -27,6 +27,7 @@ const ALL_MCP_CAPABILITIES = [
   "issues",
   "background-wait",
 ] as const;
+
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
 export interface McpThreadCaller {
@@ -91,6 +92,7 @@ const runtimeModeRank: Record<RuntimeMode, number> = {
   auto: 2,
   "full-access": 3,
 };
+
 const interactionModeRank: Record<ProviderInteractionMode, number> = { plan: 0, default: 1 };
 
 /**
@@ -105,8 +107,11 @@ export const clientModeCeiling = (client: McpClientCaller | undefined): ClientMo
       client === undefined || client.access === "read-only" ? "approval-required" : client.access,
     interactionMode: "default",
   };
+
   const asked = client?.narrowedTo;
+
   if (asked === undefined) return approved;
+
   return {
     runtimeMode:
       runtimeModeRank[asked.runtimeMode] < runtimeModeRank[approved.runtimeMode]
@@ -128,8 +133,10 @@ export const withRuntimeModeCeiling = (
   ceiling: RuntimeMode | undefined,
 ): McpInvocationScope => {
   if (ceiling === undefined) return scope;
+
   if (scope.client === undefined) return { ...scope, runtimeModeCeiling: ceiling };
   const asked = scope.client.narrowedTo;
+
   return {
     ...scope,
     runtimeModeCeiling: ceiling,
@@ -185,6 +192,7 @@ export const threadLinkFor = (
 ): string => {
   const hostedAppUrl = scope.client?.hostedAppUrl;
   const ref = { environmentId: scope.environmentId, threadId };
+
   return hostedAppUrl === undefined
     ? formatThreadLink(ref, title)
     : hostedThreadLink(ref, hostedAppUrl);
@@ -202,6 +210,7 @@ export class McpInvocationContext extends Context.Service<
 export const hiddenFromSubagents = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+
   return scope?.thread?.subagent !== true;
 };
 
@@ -213,6 +222,7 @@ export const hiddenFromSubagents = (): boolean => {
 export const hiddenFromOutsideClients = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+
   return scope === undefined || scope.thread !== undefined;
 };
 
@@ -220,6 +230,7 @@ export const hiddenFromOutsideClients = (): boolean => {
 export const hiddenWithoutBackgroundWait = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+
   return (
     scope === undefined || (scope.thread !== undefined && scope.capabilities.has("background-wait"))
   );
@@ -229,6 +240,7 @@ export const hiddenWithoutBackgroundWait = (): boolean => {
 export const hiddenFromThreads = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+
   return scope?.thread === undefined;
 };
 
@@ -236,6 +248,7 @@ export const hiddenFromThreads = (): boolean => {
 export const hiddenWhileLinksOff = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+
   return scope?.linkedEnvironments !== false;
 };
 
@@ -243,6 +256,7 @@ export const hiddenWhileLinksOff = (): boolean => {
 export const hiddenWhileFeedbackOff = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+
   return scope?.agentFeedback !== undefined && scope.agentFeedback !== "off";
 };
 
@@ -250,6 +264,7 @@ export const hiddenWhileFeedbackOff = (): boolean => {
 export const hiddenUnlessWorkflowEvents = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+
   return scope !== undefined && scope.thread === undefined && scope.workflows === true;
 };
 
@@ -257,6 +272,7 @@ export const hiddenUnlessWorkflowEvents = (): boolean => {
 export const hiddenWithoutForge = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+
   return scope?.forge !== false;
 };
 
@@ -268,16 +284,16 @@ const missingCapability = (
   invocation: McpInvocationScope,
   capability: McpCapability,
 ): PreviewAutomationUnavailableError | McpCapabilityUnavailableError => {
-  const fields = {
-    environmentId: invocation.environmentId,
-    ...(invocation.thread === undefined
-      ? {}
+  const fields =
+    invocation.thread === undefined
+      ? { environmentId: invocation.environmentId }
       : {
+          environmentId: invocation.environmentId,
           threadId: invocation.thread.threadId,
           providerSessionId: invocation.thread.providerSessionId,
           providerInstanceId: invocation.thread.providerInstanceId,
-        }),
-  };
+        };
+
   return capability === "preview"
     ? new PreviewAutomationUnavailableError({ capability, ...fields })
     : new McpCapabilityUnavailableError({ capability, ...fields });
@@ -289,6 +305,7 @@ export const requireMcpCapability = <const C extends McpCapability>(
   McpInvocationContext.pipe(
     Effect.filterOrFail(
       (invocation) => invocation.capabilities.has(capability),
+      // SAFETY: missingCapability returns the preview error exactly when `capability` is "preview".
       (invocation) => missingCapability(invocation, capability) as McpCapabilityError<C>,
     ),
     Effect.withSpan("mcp.requireCapability"),
@@ -301,6 +318,7 @@ export const requireThreadMcpCapability = <const C extends "preview" | "device">
     Effect.filterOrFail(
       (invocation): invocation is McpThreadInvocationScope =>
         invocation.capabilities.has(capability) && invocation.thread !== undefined,
+      // SAFETY: missingCapability returns the preview error exactly when `capability` is "preview".
       (invocation) => missingCapability(invocation, capability) as McpCapabilityError<C>,
     ),
     Effect.withSpan("mcp.requireCapability"),
@@ -317,4 +335,5 @@ export type McpThreadInvocationScope = McpInvocationScope & { readonly thread: M
 export const requireThreadScope = (scope: McpInvocationScope, operation: string) =>
   scope.thread === undefined
     ? Effect.fail(threadCallerRequired(operation))
-    : Effect.succeed(scope as McpThreadInvocationScope);
+    : // SAFETY: the branch above handled `scope.thread === undefined`, so this scope carries a thread.
+      Effect.succeed(scope as McpThreadInvocationScope);

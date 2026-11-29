@@ -15,9 +15,11 @@ export interface PageWorldHost {
  */
 export function installPageWorld(host: PageWorldHost) {
   if (host.invokePasskey) installPasskeyBridge(host.invokePasskey);
+
   return {
     elementContext: async (element: Element) => {
       const context = await getElementContext(element);
+
       return {
         selector: context.selector,
         htmlPreview: context.htmlPreview,

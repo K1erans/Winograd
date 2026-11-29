@@ -10,10 +10,13 @@ describe("Android fold scene", () => {
     const camera = new PerspectiveCamera(32, 1, 0.1, 30);
     camera.position.z = 6;
     camera.updateMatrixWorld(true);
+
     const project = (x: number) => {
       const point = new Vector3(x, 0, 0.041).project(camera);
+
       return scene.screenPoint((point.x + 1) / 2, (1 - point.y) / 2, camera);
     };
+
     expect(project(-0.52)?.x).toBeCloseTo(0.25, 1);
     expect(project(0.52)?.x).toBeCloseTo(0.75, 1);
     expect(scene.screenPoint(0.99, 0.5, camera, true)?.x).toBe(1);

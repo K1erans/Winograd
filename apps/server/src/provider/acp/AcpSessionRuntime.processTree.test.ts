@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
 
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
@@ -38,20 +39,21 @@ function makeController(input: {
 }) {
   const processes = new Map(input.processes.map((process) => [process.pid, process]));
   const signals: Array<string> = [];
+
   const controller: AcpSessionRuntime.AcpPosixProcessTreeController = {
     childPidsOf: (pid) =>
-      [...processes.values()]
-        .filter((process) => process.ppid === pid)
-        .map((process) => process.pid),
+      [...processes.values()].flatMap((process) => (process.ppid === pid ? [process.pid] : [])),
     childrenOf: (pid) => [...processes.values()].filter((process) => process.ppid === pid),
     identity: (pid) => processes.get(pid),
     snapshot: () => [...processes.values()],
     signalProcess: (pid, signal) => {
       signals.push(`process:${pid}:${signal}`);
+
       if (input.onProcess) return input.onProcess(processes, pid, signal);
       processes.delete(pid);
     },
   };
+
   return { controller, processes, signals };
 }
 
@@ -89,12 +91,16 @@ describe("terminatePosixOwnedProcessTree", () => {
       const parent = NodeFS.mkdtempSync(NodePath.join(scratchRoot, "acp-cgroup-stale-siblings-"));
       // Unlike cgroupfs, temp directories cannot rmdir with control files; inject populated/remove.
       const populatedByPath = new Map<string, "0" | "1">();
+
       const writeSibling = (name: string, populated: "0" | "1" | null) => {
         const path = NodePath.join(parent, name);
         NodeFS.mkdirSync(path);
+
         if (populated !== null) populatedByPath.set(path, populated);
+
         return path;
       };
+
       const deadPid = 2_147_483_646;
       const liveForeignPid = 2_147_483_645;
       const staleEmpty = writeSibling(`t3-acp-${deadPid}-aaaa`, "0");
@@ -103,6 +109,7 @@ describe("terminatePosixOwnedProcessTree", () => {
       const stalePopulated = writeSibling(`t3-acp-${deadPid}-dddd`, "1");
       const unrelated = writeSibling("other-lease", "0");
       const isProcessAlive = (pid: number) => pid === process.pid || pid === liveForeignPid;
+
       try {
         AcpSessionRuntime.sweepStaleLinuxCgroupSiblings(parent, {
           isProcessAlive,
@@ -138,6 +145,7 @@ describe("terminatePosixOwnedProcessTree", () => {
     Effect.gen(function* () {
       if ((yield* HostProcess.Platform) !== "linux") return;
       const lease = AcpSessionRuntime.makeLinuxCgroupController().create();
+
       if (lease === undefined) return;
       const scratchRoot = NodePath.join(process.cwd(), "tmp");
       NodeFS.mkdirSync(scratchRoot, { recursive: true });
@@ -178,6 +186,7 @@ describe("terminatePosixOwnedProcessTree", () => {
           PATH: `directory-bin${NodePath.delimiter}valid-bin`,
         }),
       ).toBe(NodePath.join(validBin, "grok"));
+
       const target = [
         'const fs = require("node:fs");',
         "fs.writeFileSync(process.argv[1], JSON.stringify({",
@@ -186,6 +195,7 @@ describe("terminatePosixOwnedProcessTree", () => {
         "  wrapper: process.env.T3_ACP_CGROUP_WRAPPER,",
         "}));",
       ].join("\n");
+
       const wrapped = AcpSessionRuntime.wrapCommandForLinuxCgroup(lease, linkedNode, [
         "-e",
         target,
@@ -194,6 +204,7 @@ describe("terminatePosixOwnedProcessTree", () => {
         "single'quote",
         'double"quote',
       ]);
+
       try {
         const result = NodeChildProcess.spawnSync(wrapped.command, wrapped.args, {
           encoding: "utf8",
@@ -203,6 +214,7 @@ describe("terminatePosixOwnedProcessTree", () => {
             T3_ACP_CGROUP_WRAPPER: "1",
           },
         });
+
         expect(result.status, result.stderr).toBe(0);
         expect(NodeFS.readFileSync(outputPath, "utf8")).toBe(
           '{"args":["space value","single\'quote","double\\"quote"]}',
@@ -223,10 +235,13 @@ describe("terminatePosixOwnedProcessTree", () => {
     const outputPath = NodePath.join(scratch, "argv output");
     NodeFS.mkdirSync(leasePath);
     NodeFS.writeFileSync(NodePath.join(leasePath, "cgroup.procs"), "");
+
     const relativePath = AcpSessionRuntime.parseUnifiedCgroupPath(
       NodeFS.readFileSync("/proc/self/cgroup", "utf8"),
     );
+
     expect(relativePath).toBeDefined();
+
     const lease: AcpSessionRuntime.AcpLinuxCgroupLease = {
       contains: () => false,
       exists: () => true,
@@ -236,7 +251,9 @@ describe("terminatePosixOwnedProcessTree", () => {
       populated: () => false,
       remove: () => undefined,
     };
+
     const packagedExecPath = vi.spyOn(process, "execPath", "get").mockReturnValue("/bin/sh");
+
     try {
       const wrapped = AcpSessionRuntime.wrapCommandForLinuxCgroup(lease, "/bin/sh", [
         "-c",
@@ -247,6 +264,7 @@ describe("terminatePosixOwnedProcessTree", () => {
         'double"quote',
         outputPath,
       ]);
+
       const result = NodeChildProcess.spawnSync(wrapped.command, wrapped.args, {
         encoding: "utf8",
         env: {
@@ -255,6 +273,7 @@ describe("terminatePosixOwnedProcessTree", () => {
           T3_ACP_CGROUP_WRAPPER: "1",
         },
       });
+
       expect(result.status, result.stderr).toBe(0);
       expect(NodeFS.readFileSync(outputPath, "utf8")).toBe(
         "packaged-target\nspace value\nsingle'quote\ndouble\"quote\n\n\n",
@@ -268,10 +287,13 @@ describe("terminatePosixOwnedProcessTree", () => {
         "/bin/sh",
         ["-c", 'printf executed > "$0"', outputPath],
       );
+
       NodeFS.rmSync(outputPath);
+
       const mismatchResult = NodeChildProcess.spawnSync(mismatch.command, mismatch.args, {
         encoding: "utf8",
       });
+
       expect(mismatchResult.status, mismatchResult.stderr).toBe(126);
       expect(NodeFS.existsSync(outputPath)).toBe(false);
 
@@ -280,6 +302,7 @@ describe("terminatePosixOwnedProcessTree", () => {
         "/nonexistent-t3-probe",
         [],
       );
+
       const missingTargetResult = NodeChildProcess.spawnSync(
         missingTarget.command,
         missingTarget.args,
@@ -287,11 +310,15 @@ describe("terminatePosixOwnedProcessTree", () => {
           encoding: "utf8",
         },
       );
+
       expect(missingTargetResult.status, missingTargetResult.stderr).toBe(125);
+
       // dash runs EXIT traps after failed exec; bash does not, so exercise both.
       const missingTargetBash = NodeChildProcess.spawnSync("bash", missingTarget.args, {
         encoding: "utf8",
       });
+
+      // SAFETY: spawnSync reports a failed launch as a Node system error, which carries `code`.
       if ((missingTargetBash.error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
         expect(missingTargetBash.status, missingTargetBash.stderr).toBe(125);
         expect(missingTargetBash.stderr).toContain("/nonexistent-t3-probe");
@@ -306,15 +333,18 @@ describe("terminatePosixOwnedProcessTree", () => {
     const fixture = makeController({
       processes: [server(), identity(100, process.pid, 100, 100, "owned")],
     });
+
     const ownedRoot: AcpSessionRuntime.AcpOwnedPosixProcess = {
       ...identity(100, process.pid, 100, 100, "owned"),
       parentExecutable: server().executable,
       parentStartTime: server().startTime,
     };
+
     const root: AcpSessionRuntime.AcpPosixOwnershipRoot = {
       captureAttempted: true,
       value: ownedRoot,
     };
+
     const lease: AcpSessionRuntime.AcpLinuxCgroupLease = {
       contains: () => true,
       exists: () => true,
@@ -324,18 +354,21 @@ describe("terminatePosixOwnedProcessTree", () => {
       populated: () => true,
       remove: () => undefined,
     };
+
     AcpSessionRuntime.signalLinuxCgroupRootTerm({ controller: fixture.controller, lease, root });
     expect(fixture.signals).toEqual(["process:100:SIGTERM"]);
 
     const reused = makeController({
       processes: [server(), identity(100, process.pid, 100, 100, "reused")],
     });
+
     AcpSessionRuntime.signalLinuxCgroupRootTerm({ controller: reused.controller, lease, root });
     expect(reused.signals).toEqual([]);
 
     const migrated = makeController({
       processes: [server(), identity(100, process.pid, 100, 100, "owned")],
     });
+
     AcpSessionRuntime.signalLinuxCgroupRootTerm({
       controller: migrated.controller,
       lease: { ...lease, contains: () => false },
@@ -347,9 +380,11 @@ describe("terminatePosixOwnedProcessTree", () => {
   it.live("keeps ownership across a fork-before-exec executable transition", () =>
     Effect.gen(function* () {
       const beforeExec = { ...identity(110, 100, 110, 110), executable: "/provider/fork" };
+
       const fixture = makeController({
         processes: [server(), identity(100, process.pid, 100, 100), beforeExec],
       });
+
       const frontier = new Map<number, AcpSessionRuntime.AcpOwnedPosixProcess>();
       const childQueues = new Map<number, Array<number>>();
       const ledger = new Map<string, AcpSessionRuntime.AcpOwnedPosixProcess>();
@@ -392,6 +427,7 @@ describe("terminatePosixOwnedProcessTree", () => {
     const childQueues = new Map<number, Array<number>>();
     const ledger = new Map<string, AcpSessionRuntime.AcpOwnedPosixProcess>();
     const root: AcpSessionRuntime.AcpPosixOwnershipRoot = { value: undefined };
+
     const capture = () => {
       try {
         AcpSessionRuntime.observePosixOwnershipLedger({
@@ -402,11 +438,13 @@ describe("terminatePosixOwnedProcessTree", () => {
           root,
           rootPid: 100,
         });
+
         return undefined;
       } catch (error) {
         return error;
       }
     };
+
     expect(capture()).toMatchObject({
       detail: "ACP process 100 exited before its ownership ledger was captured",
     });
@@ -421,34 +459,43 @@ describe("terminatePosixOwnedProcessTree", () => {
     Effect.gen(function* () {
       // Use a different synthetic parent group; the fixture shares the runner's real group, which cleanup skips.
       const parentPidBase = process.pid < 500_000 ? 500_000 : 1_000;
+
       const parents = Array.from({ length: 130 }, (_, index) =>
         identity(parentPidBase + index, 100, parentPidBase + index, parentPidBase + index),
       );
+
       let childListReads = 0;
       let identityCalls = 0;
       let snapshotCalls = 0;
+
       const fixture = makeController({
         processes: [server(), identity(100, process.pid, 100, 100)],
       });
+
       const controller: AcpSessionRuntime.AcpPosixProcessTreeController = {
         ...fixture.controller,
         childPidsOf: (pid) => {
           childListReads += 1;
+
           return fixture.controller.childPidsOf(pid);
         },
         identity: (pid) => {
           identityCalls += 1;
+
           return fixture.controller.identity(pid);
         },
         snapshot: () => {
           snapshotCalls += 1;
+
           return fixture.controller.snapshot();
         },
       };
+
       const frontier = new Map<number, AcpSessionRuntime.AcpOwnedPosixProcess>();
       const childQueues = new Map<number, Array<number>>();
       const ledger = new Map<string, AcpSessionRuntime.AcpOwnedPosixProcess>();
       const root: AcpSessionRuntime.AcpPosixOwnershipRoot = { value: undefined };
+
       for (let index = 0; index < 5_000; index += 1) {
         const tombstone = identity(100_000 + index, 1, 100_000 + index, 100_000 + index);
         ledger.set(`${tombstone.pid}:${tombstone.startTime}`, {
@@ -457,6 +504,7 @@ describe("terminatePosixOwnedProcessTree", () => {
           parentStartTime: "",
         });
       }
+
       AcpSessionRuntime.observePosixOwnershipLedger({
         childQueues,
         controller,
@@ -465,6 +513,7 @@ describe("terminatePosixOwnedProcessTree", () => {
         root,
         rootPid: 100,
       });
+
       for (const parent of parents) {
         fixture.processes.set(parent.pid, parent);
         fixture.processes.set(
@@ -472,7 +521,9 @@ describe("terminatePosixOwnedProcessTree", () => {
           identity(parent.pid + 10_000, parent.pid, parent.pgid, parent.sid),
         );
       }
+
       let passes = 0;
+
       while (
         !parents.every((parent) =>
           [...ledger.values()].some((owned) => owned.pid === parent.pid + 10_000),
@@ -497,6 +548,7 @@ describe("terminatePosixOwnedProcessTree", () => {
       const missing = parents.filter(
         (parent) => ![...ledger.values()].some((owned) => owned.pid === parent.pid + 10_000),
       );
+
       expect(missing, `missing after ${passes} passes`).toEqual([]);
       expect(passes).toBeGreaterThan(2);
       yield* AcpSessionRuntime.terminatePosixOwnedProcessTree({
@@ -513,6 +565,7 @@ describe("terminatePosixOwnedProcessTree", () => {
   it.live("terminates nested owned groups bottom-up and catches a TERM fork race", () =>
     Effect.gen(function* () {
       let forked = false;
+
       const fixture = makeController({
         processes: [
           server(),
@@ -527,6 +580,7 @@ describe("terminatePosixOwnedProcessTree", () => {
             forked = true;
             processes.set(122, identity(122, 110, 122, 122));
           }
+
           processes.delete(pid);
         },
       });
@@ -551,6 +605,7 @@ describe("terminatePosixOwnedProcessTree", () => {
   it.live("falls back to exact PIDs for unknown group members and a missing leader", () =>
     Effect.gen(function* () {
       const unrelated = identity(999, 1, 110, 110, "unrelated");
+
       const fixture = makeController({
         processes: [
           server(),
@@ -561,6 +616,7 @@ describe("terminatePosixOwnedProcessTree", () => {
         ],
         onProcess: (processes, pid) => {
           processes.delete(pid);
+
           if (pid === 111) processes.delete(110);
         },
       });
@@ -579,6 +635,7 @@ describe("terminatePosixOwnedProcessTree", () => {
   it.live("re-admits a still-owned child after PID reuse and never signals the T3 session", () =>
     Effect.gen(function* () {
       const reused = identity(110, 100, 110, 110, "reused");
+
       const fixture = makeController({
         processes: [
           server(),
@@ -617,6 +674,7 @@ describe("terminatePosixOwnedProcessTree", () => {
       expect(AcpSessionRuntime.posixProcessIsZombie({ ...identity(1, 0, 1, 1), state: "S" })).toBe(
         false,
       );
+
       const withoutState: AcpSessionRuntime.AcpPosixProcessIdentity = {
         executable: "/proc/1/exe",
         pgid: 1,
@@ -625,19 +683,23 @@ describe("terminatePosixOwnedProcessTree", () => {
         sid: 1,
         startTime: "1",
       };
+
       expect(AcpSessionRuntime.posixProcessIsZombie(withoutState)).toBe(false);
 
       const root = identity(100, process.pid, 100, 100);
       const zombieChild = identity(110, 100, 110, 110, "110", "Z");
+
       const fixture = makeController({
         processes: [server(), root, zombieChild],
         onProcess: (processes, pid) => {
           // Kill leaves a zombie with the same pid/starttime until reaped.
           const current = processes.get(pid);
+
           if (current === undefined) return;
           processes.set(pid, { ...current, state: "Z" });
         },
       });
+
       yield* AcpSessionRuntime.terminatePosixOwnedProcessTree({
         controller: fixture.controller,
         grace: 0,
@@ -654,17 +716,21 @@ describe("terminatePosixOwnedProcessTree", () => {
       parentExecutable: `/proc/100/exe`,
       parentStartTime: "100",
     };
+
     const liveChild = identity(200, 100, 200, 200, "live-child");
     const root = identity(100, process.pid, 100, 100);
+
     const ownedRoot: AcpSessionRuntime.AcpOwnedPosixProcess = {
       ...root,
       parentExecutable: `/proc/${process.pid}/exe`,
       parentStartTime: "server",
     };
+
     const ledger = new Map<string, AcpSessionRuntime.AcpOwnedPosixProcess>([
       [`100:${root.startTime}`, ownedRoot],
       [`200:${staleChild.startTime}`, staleChild],
     ]);
+
     const controller = makeController({
       processes: [server(), root],
     }).controller;
@@ -691,6 +757,7 @@ describe("terminatePosixOwnedProcessTree", () => {
   it.live("signals children forked under a still-live parent during the same pass", () =>
     Effect.gen(function* () {
       let forked = false;
+
       const fixture = makeController({
         processes: [
           server(),
@@ -703,6 +770,7 @@ describe("terminatePosixOwnedProcessTree", () => {
             forked = true;
             processes.set(112, identity(112, 110, 112, 112));
           }
+
           processes.delete(pid);
         },
       });
@@ -722,18 +790,23 @@ describe("terminatePosixOwnedProcessTree", () => {
   it.live("detects an owned child first observed in the final survivor snapshot", () =>
     Effect.gen(function* () {
       const lateChild = identity(111, 110, 111, 111);
+
       const fixture = makeController({
         processes: [server(), identity(100, process.pid, 100, 100), identity(110, 100, 110, 110)],
         onProcess: (processes, pid) => {
           if (pid !== 110) processes.delete(pid);
         },
       });
+
       let snapshotCalls = 0;
+
       const controller: AcpSessionRuntime.AcpPosixProcessTreeController = {
         ...fixture.controller,
         snapshot: () => {
           snapshotCalls += 1;
+
           if (snapshotCalls === 6) fixture.processes.set(lateChild.pid, lateChild);
+
           return fixture.controller.snapshot();
         },
       };
@@ -759,6 +832,7 @@ describe("terminatePosixOwnedProcessTree", () => {
       const frontier = new Map<number, AcpSessionRuntime.AcpOwnedPosixProcess>();
       const childQueues = new Map<number, Array<number>>();
       const root: AcpSessionRuntime.AcpPosixOwnershipRoot = { value: undefined };
+
       const fixture = makeController({
         processes: [
           server(),
@@ -768,9 +842,11 @@ describe("terminatePosixOwnedProcessTree", () => {
         ],
         onProcess: (processes, pid) => {
           if (ignoreSignals && pid === 100) processes.delete(100);
+
           if (!ignoreSignals) processes.delete(pid);
         },
       });
+
       AcpSessionRuntime.observePosixOwnershipLedger({
         childQueues,
         controller: fixture.controller,
@@ -788,6 +864,7 @@ describe("terminatePosixOwnedProcessTree", () => {
           rootPid: 100,
         }),
       );
+
       expect(Exit.isFailure(explicit)).toBe(true);
       expect(fixture.processes.has(100)).toBe(false);
       expect(fixture.processes.has(111)).toBe(true);
@@ -817,20 +894,26 @@ describe("terminatePosixOwnedProcessTree", () => {
   it.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "snapshots /proc when a process exits while its entry is being typed",
     () => {
+      // SAFETY: requiring "node:fs" returns the same module the static import types.
       const fs = NodeModule.createRequire(import.meta.url)("node:fs") as typeof NodeFS;
       const realReaddirSync = fs.readdirSync;
       // Node lstat()s a dirent of unknown type; a process that exits meanwhile makes it throw.
-      fs.readdirSync = ((path: NodeFS.PathLike, options?: unknown) => {
-        if (path === "/proc" && typeof options === "object" && options !== null) {
+      // SAFETY: the wrapper passes every overload's arguments through to the real readdirSync.
+      fs.readdirSync = ((...args: Parameters<typeof NodeFS.readdirSync>) => {
+        const [path, options] = args;
+
+        if (path === "/proc" && Predicate.isObjectOrArray(options)) {
           throw Object.assign(new Error("ENOENT: no such file or directory, lstat '/proc/4563'"), {
             code: "ENOENT",
             syscall: "lstat",
             path: "/proc/4563",
           });
         }
-        return Reflect.apply(realReaddirSync, fs, [path, options]);
+
+        return realReaddirSync.call(fs, ...args);
       }) as typeof NodeFS.readdirSync;
       NodeModule.syncBuiltinESMExports();
+
       try {
         const snapshot = AcpSessionRuntime.makePosixProcessTreeController("linux").snapshot();
         expect(snapshot.some((entry) => entry.pid === process.pid)).toBe(true);

@@ -16,16 +16,28 @@ function summary(refreshing: readonly UsageProviderKind[] = []): UsageSummary {
     sinceDay: UsageDay.make("2026-09-05"),
     untilDay: UsageDay.make("2026-09-05"),
     buckets: [],
-    sources: (["codex", ...refreshing] as const).map((provider) => ({
-      fingerprint: { hostId: "host", provider, resolvedHomePath: "/home", volumeId: "1:1" },
-      status: "ok" as const,
-      scannedFiles: 1,
-      skippedFiles: 0,
-      malformedRecords: 0,
-      distinctSessions: 1,
-      message: null,
-      ...(provider === "codex" ? {} : { refreshing: true as const }),
-    })),
+    sources: (["codex", ...refreshing] as const).map((provider) =>
+      provider === "codex"
+        ? {
+            fingerprint: { hostId: "host", provider, resolvedHomePath: "/home", volumeId: "1:1" },
+            status: "ok" as const,
+            scannedFiles: 1,
+            skippedFiles: 0,
+            malformedRecords: 0,
+            distinctSessions: 1,
+            message: null,
+          }
+        : {
+            fingerprint: { hostId: "host", provider, resolvedHomePath: "/home", volumeId: "1:1" },
+            status: "ok" as const,
+            scannedFiles: 1,
+            skippedFiles: 0,
+            malformedRecords: 0,
+            distinctSessions: 1,
+            message: null,
+            refreshing: true as const,
+          },
+    ),
     pricing: { status: "fresh", source: "test", fetchedAt: null, knownModels: 1 },
     scanDurationMs: 1,
   };
@@ -44,6 +56,7 @@ function environment(
     label,
     isConnected: true,
     isPending: false,
+    // SAFETY: widens the initial null so later writes can store a string.
     error: null as string | null,
     summary: summary(),
     ...overrides,
@@ -94,6 +107,7 @@ describe("usageProgress", () => {
       environment("reconnecting", { isPending: true, isConnected: false }),
       environment("failed", { error: "Offline", summary: null }),
     ];
+
     expect(usageProgress([environment("a"), ...ignored], options)).toEqual({
       dimmed: false,
       label: null,
@@ -115,6 +129,7 @@ describe("usageLoadingState", () => {
       environment("b", { summary: null, isConnected: false }),
       environment("c", { summary: null, error: "Offline" }),
     ]);
+
     expect(state).toEqual({ partial: false, everyProvider: false, providers: new Set() });
   });
 });

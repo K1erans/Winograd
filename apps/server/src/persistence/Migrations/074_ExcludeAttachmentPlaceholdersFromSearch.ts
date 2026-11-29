@@ -5,9 +5,11 @@ import { createMessageSearchTriggers } from "../../orchestration-v2/messageSearc
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+
   const index = yield* sql`
     SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
   `;
+
   if (index.length === 0) return;
 
   // Legacy placeholders stay indexed until rebuild; FTS deletes can overflow last_insert_rowid at commit.

@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
+
 export function DelimitedTablePreview(props: {
   readonly name: string;
   readonly text: string;

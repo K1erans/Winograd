@@ -19,13 +19,16 @@ const visibilityListeners = new Set<() => void>();
 function setHomeVisible(next: boolean) {
   if (next === homeVisible) return;
   homeVisible = next;
+
   for (const listener of visibilityListeners) listener();
 }
 
 function subscribeHomeVisibility(onChange: () => void) {
   visibilityListeners.add(onChange);
+
   return () => {
     visibilityListeners.delete(onChange);
+
     // The value describes one Home instance. A later Home can mount under a
     // Thread with no event of its own (Android activity replacement, a cold
     // deep link), so it must fall back to `isFocused()` instead of this one.
@@ -68,11 +71,14 @@ export function useHomeRouteVisible(): boolean {
   const primaryColumn = useContext(NativePrimaryColumnContext);
   const tabActive = useContext(NativeWorkspaceTabActivityContext)?.active ?? true;
   const visible = useSyncExternalStore(subscribeHomeVisibility, () => homeVisible);
+
   // Every tab slot's primary column reports to the one Home route, so a tab
   // switch can end on the leaving slot's disappear. Trust this column instead.
   if (primaryColumn) return primaryColumn.presented;
+
   // The store is true for the Home route of every tab; this list shows in one of them.
   if (!tabActive) return false;
+
   // Before Home's first navigation event: a cold deep link mounts Home under
   // its Thread without ever showing it.
   return visible ?? navigation.isFocused();
@@ -81,10 +87,13 @@ export function useHomeRouteVisible(): boolean {
 export function useAtomValueWhileVisible<A>(atom: Atom.Atom<A>, visible: boolean): A {
   const registry = useContext(RegistryContext);
   const held = useRef<{ readonly value: A } | null>(null);
+
   const subscribe = (onChange: () => void) =>
     visible ? registry.subscribe(atom, onChange) : () => undefined;
+
   return useSyncExternalStore(subscribe, () => {
     if (visible || held.current === null) held.current = { value: registry.get(atom) };
+
     return held.current.value;
   });
 }

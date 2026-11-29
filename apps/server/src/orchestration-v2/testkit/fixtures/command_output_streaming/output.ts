@@ -25,6 +25,7 @@ export function assertCommandOutputStreamingOutput(
   const command = projection.turnItems.find((item) => item.type === "command_execution");
   assert.isDefined(command);
   assert.equal(command?.type, "command_execution");
+
   if (command?.type !== "command_execution") return;
   assert.equal(command.status, "completed");
   assert.include(command.output ?? "", "progress 100%");
@@ -34,10 +35,12 @@ export function assertCommandOutputStreamingOutput(
   assert.isAbove(streamed?.chunks ?? 0, 0);
   const liveText = streamed?.output.text ?? "";
   const live = terminalOutputPlainText(liveText);
+
   // Codex omits pre-yield command output; the recording has no delta or aggregatedOutput for line 1.
   for (const line of ["stream line 2", "stream line 3", "stream line 4", "progress 100%"]) {
     assert.include(live, line);
   }
+
   assert.include(liveText, "\u001b[0;32mstream line 2\u001b[0m");
   assert.notInclude(live, "\u001b");
   assert.notInclude(live, "progress 50%");
@@ -51,6 +54,7 @@ export function assertCommandOutputStreamingOutput(
   const commandEvents = result.domainEvents.flatMap((event) =>
     event.type === "turn-item.updated" && event.payload.id === command.id ? [event.payload] : [],
   );
+
   for (const item of commandEvents) {
     if (item.type !== "command_execution" || item.status === "completed") continue;
     assert.isUndefined(item.output, "a running command item must not persist live output");

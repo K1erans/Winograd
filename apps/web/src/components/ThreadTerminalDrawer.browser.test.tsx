@@ -23,14 +23,52 @@ import { expect, it, vi } from "vite-plus/test";
 import { act, fakeTimers, render } from "../../test/render";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 
-const fixture = vi.hoisted(() => ({
-  statusByThreadId: new Map<string, "starting" | "running" | "exited">(),
+type FakeCommand = Readonly<Record<string, never>>;
+
+interface FakeCommandTarget {
+  input: { threadId: string; data?: string; expectedPid?: number };
+}
+
+interface TerminalDrawerFixture {
+  statusByThreadId: Map<string, "starting" | "running" | "exited">;
+  supportsConditionalWrites: boolean;
+  pendingSurfaces: Array<() => void>;
+  typeIntoSurface: ((data: string) => void) | null;
+  pressKey: ((event: KeyboardEvent) => boolean) | null;
+  writes: Array<{ threadId: string; data: string; expectedPid?: number }>;
+  messages: string[];
+  resetSessions: () => void;
+  terminalMetadata: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<ReadonlyArray<TerminalSummary>>>;
+  setMetadataPid: (thread: ScopedThreadRef, pid: number) => void;
+  setSession: (
+    thread: ScopedThreadRef,
+    status: "closed" | "starting" | "running",
+    version: number,
+    generation?: number,
+  ) => void;
+  sessionEvent: (
+    thread: ScopedThreadRef,
+    type: "snapshot" | "restarted" | "closed",
+    pid?: number,
+  ) => void;
+  surfaceOptions: GhosttyTerminalSurfaceOptions[];
+  reportedSize: { cols: number; rows: number } | null;
+  resizeCommand: FakeCommand;
+  runWrite: () => Promise<AsyncResult.AsyncResult<void, unknown>>;
+  runResize: (input: FakeCommandTarget) => Promise<AsyncResult.AsyncResult<unknown, unknown>>;
+  metadata: Map<string, Atom.Writable<AsyncResult.AsyncResult<FilesystemEntryMetadata | null>>>;
+}
+
+const fixture = vi.hoisted((): TerminalDrawerFixture => ({
+  statusByThreadId: new Map(),
   supportsConditionalWrites: true,
-  pendingSurfaces: [] as Array<() => void>,
-  typeIntoSurface: null as ((data: string) => void) | null,
-  pressKey: null as ((event: KeyboardEvent) => boolean) | null,
-  writes: [] as Array<{ threadId: string; data: string; expectedPid?: number }>,
-  messages: [] as string[],
+  pendingSurfaces: [],
+  typeIntoSurface: null,
+  pressKey: null,
+  writes: [],
+  messages: [],
   resetSessions: () => {},
   terminalMetadata: (
     _environmentId: EnvironmentId,
@@ -48,35 +86,37 @@ const fixture = vi.hoisted(() => ({
     _type: "snapshot" | "restarted" | "closed",
     _pid = 123,
   ) => {},
-  surfaceOptions: [] as GhosttyTerminalSurfaceOptions[],
-  reportedSize: null as { cols: number; rows: number } | null,
+  surfaceOptions: [],
+  reportedSize: null,
   resizeCommand: {},
-  runWrite: (): Promise<{ _tag: "Success" } | AsyncResult.Failure<void, unknown>> =>
-    Promise.resolve({ _tag: "Success" }),
-  runResize: (_input: unknown): Promise<AsyncResult.AsyncResult<unknown, unknown>> =>
-    Promise.resolve(AsyncResult.success(undefined)),
-  metadata: new Map<
-    string,
-    Atom.Writable<AsyncResult.AsyncResult<FilesystemEntryMetadata | null>>
-  >(),
+  runWrite: () => Promise.resolve(AsyncResult.success(undefined)),
+  runResize: () => Promise.resolve(AsyncResult.success(undefined)),
+  metadata: new Map(),
 }));
 
 // Every other surface method is a no-op; `then` stays undefined so awaiting the surface resolves to it.
-const fakeSurface: object = new Proxy(
+const fakeSurface = new Proxy(
   {
     input: document.createElement("textarea"),
     write: (data: string) => fixture.messages.push(data),
     // The real surface re-reports its measured grid.
     resendSize: () => {
       const size = fixture.reportedSize;
+
       if (size) fixture.surfaceOptions.at(-1)!.onResize(size.cols, size.rows);
     },
   },
   {
     get: (target, key) =>
-      key === "then" ? undefined : key in target ? Reflect.get(target, key) : () => undefined,
+      key === "then"
+        ? undefined
+        : key in target
+          ? // SAFETY: `key in target` just confirmed key names one of target's members.
+            target[key as keyof typeof target]
+          : () => undefined,
   },
 );
+
 vi.mock("~/terminal/ghostty/surface", () => ({
   GhosttyTerminalSurface: {
     create: (_mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) =>
@@ -90,8 +130,10 @@ vi.mock("~/terminal/ghostty/surface", () => ({
       }),
   },
 }));
+
 vi.mock("../state/terminalSessions", async () => {
   const Atom = await import("effect/reactivity/Atom");
+
   // A strong map, not Atom.family: a family holds weakly, so a GC could hand setSession a new atom.
   const summary = (threadId: ThreadId, pid: number) => ({
     threadId,
@@ -106,6 +148,7 @@ vi.mock("../state/terminalSessions", async () => {
     label: "Terminal 1",
     updatedAt: "2026-11-15T00:00:00.000Z",
   });
+
   const makeSession = (threadId: ThreadId) =>
     Atom.make<typeof EMPTY_TERMINAL_SESSION_STATE>({
       ...EMPTY_TERMINAL_SESSION_STATE,
@@ -115,21 +158,27 @@ vi.mock("../state/terminalSessions", async () => {
       status: fixture.statusByThreadId.get(threadId) ?? "closed",
       version: 1,
     });
+
   let sessions = new Map<string, ReturnType<typeof makeSession>>();
+
   const session = (environmentId: EnvironmentId, threadId: ThreadId) => {
     const key = JSON.stringify([environmentId, threadId]);
     const atom = sessions.get(key) ?? makeSession(threadId);
     sessions.set(key, atom);
+
     return atom;
   };
+
   fixture.resetSessions = () => {
     sessions = new Map();
   };
+
   const metadata = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<AsyncResult.AsyncResult<ReadonlyArray<TerminalSummary>>>(
       AsyncResult.waiting(AsyncResult.success([])),
     ).pipe(Atom.keepAlive),
   );
+
   fixture.terminalMetadata = metadata;
   fixture.setMetadataPid = (thread, pid) =>
     appAtomRegistry.set(
@@ -137,15 +186,19 @@ vi.mock("../state/terminalSessions", async () => {
       AsyncResult.waiting(AsyncResult.success([summary(thread.threadId, pid)])),
     );
   fixture.setSession = (thread, status, version, generation) => {
-    appAtomRegistry.set(session(thread.environmentId, thread.threadId), {
-      ...EMPTY_TERMINAL_SESSION_STATE,
-      status,
-      version,
-      ...(generation === undefined
-        ? {}
-        : { output: { ...EMPTY_TERMINAL_SESSION_STATE.output, generation } }),
-    });
+    appAtomRegistry.set(
+      session(thread.environmentId, thread.threadId),
+      generation === undefined
+        ? { ...EMPTY_TERMINAL_SESSION_STATE, status, version }
+        : {
+            ...EMPTY_TERMINAL_SESSION_STATE,
+            status,
+            version,
+            output: { ...EMPTY_TERMINAL_SESSION_STATE.output, generation },
+          },
+    );
   };
+
   fixture.sessionEvent = (thread, type, pid = 123) => {
     const atom = session(thread.environmentId, thread.threadId);
     const current = appAtomRegistry.get(atom);
@@ -176,38 +229,43 @@ vi.mock("../state/terminalSessions", async () => {
       }),
     });
   };
+
   return {
     attachedTerminalSessionAtom: (environmentId: EnvironmentId, terminal: { threadId: ThreadId }) =>
       session(environmentId, terminal.threadId),
   };
 });
+
 vi.mock("../state/session", () => ({
   useEnvironmentScope: () => true,
   readEnvironmentScope: () => true,
 }));
+
 vi.mock("../state/use-atom-command", () => ({
-  useAtomCommand:
-    (command: object) =>
-    async (args: { input: { threadId: string; data?: string; expectedPid?: number } }) => {
-      if (command === fixture.resizeCommand) return fixture.runResize(args);
-      if (args.input.data !== undefined) {
-        const { threadId, data, expectedPid } = args.input;
-        fixture.writes.push({
-          threadId,
-          data,
-          ...(expectedPid === undefined ? {} : { expectedPid }),
-        });
-        return fixture.runWrite();
-      }
-      return { _tag: "Success" };
-    },
+  useAtomCommand: (command: FakeCommand) => async (args: FakeCommandTarget) => {
+    if (command === fixture.resizeCommand) return fixture.runResize(args);
+
+    if (args.input.data !== undefined) {
+      const { threadId, data, expectedPid } = args.input;
+      fixture.writes.push(
+        expectedPid === undefined ? { threadId, data } : { threadId, data, expectedPid },
+      );
+
+      return fixture.runWrite();
+    }
+
+    return AsyncResult.success(undefined);
+  },
 }));
+
 // The commands are replaced above; importing their runtime would connect a client.
 vi.mock("../state/server", async () => {
   const Atom = await import("effect/reactivity/Atom");
   const config = Atom.make(null);
+
   return { serverEnvironment: { configValueAtom: () => config } };
 });
+
 vi.mock("../state/terminal", () => ({
   terminalEnvironment: {
     write: {},
@@ -216,9 +274,12 @@ vi.mock("../state/terminal", () => ({
       fixture.terminalMetadata(environmentId),
   },
 }));
+
 vi.mock("../state/preview", () => ({ previewEnvironment: { open: {} } }));
+
 vi.mock("../state/projects", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
+
   return {
     projectEnvironment: {
       fileMetadata: ({
@@ -230,22 +291,29 @@ vi.mock("../state/projects", async () => {
       }) => {
         const key = JSON.stringify([environmentId, input.path]);
         let atom = fixture.metadata.get(key);
+
         if (!atom) {
           atom = Atom.make<AsyncResult.AsyncResult<FilesystemEntryMetadata | null>>(
             AsyncResult.success(null),
           );
           fixture.metadata.set(key, atom);
         }
+
         return atom;
       },
     },
   };
 });
+
 vi.mock("../editorPreferences", () => ({ useOpenInPreferredEditor: () => () => {} }));
+
 vi.mock("./preview/openTerminalLinkInPreview", () => ({ openTerminalLinkInPreview: () => {} }));
+
 vi.mock("~/localApi", () => ({ readLocalApi: () => null }));
+
 vi.mock("../hooks/useSettings", async () => {
   const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
+
   return {
     useClientSettings: <T,>(select: (settings: typeof DEFAULT_CLIENT_SETTINGS) => T) =>
       select(DEFAULT_CLIENT_SETTINGS),
@@ -284,14 +352,17 @@ function Drawer(props: {
 
 function setup(originalStatus: "starting" | "exited" = "exited") {
   fixture.resetSessions();
+
   const original: ScopedThreadRef = {
     environmentId: EnvironmentId.make(`environment-a-${expect.getState().currentTestName}`),
     threadId: ThreadId.make("thread-a"),
   };
+
   const other: ScopedThreadRef = {
     environmentId: EnvironmentId.make(`environment-b-${expect.getState().currentTestName}`),
     threadId: ThreadId.make("thread-b"),
   };
+
   fixture.statusByThreadId = new Map([
     [original.threadId, originalStatus],
     [other.threadId, "running"],
@@ -304,11 +375,12 @@ function setup(originalStatus: "starting" | "exited" = "exited") {
   fixture.surfaceOptions = [];
   fixture.reportedSize = null;
   fixture.runResize = () => Promise.resolve(AsyncResult.success(undefined));
-  fixture.runWrite = () => Promise.resolve({ _tag: "Success" });
+  fixture.runWrite = () => Promise.resolve(AsyncResult.success(undefined));
   fixture.supportsConditionalWrites = true;
   fixture.metadata.clear();
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
   useTerminalUiStateStore.setState(useTerminalUiStateStore.getInitialState());
+
   return { original, other };
 }
 
@@ -341,9 +413,11 @@ it("drops input until the shell runs instead of failing a write for every key", 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {
   const { original, other } = setup();
   const onCloseTerminal = vi.fn();
+
   await using screen = await render(
     <Drawer threadRef={original} onCloseTerminal={onCloseTerminal} />,
   );
+
   using _timers = fakeTimers();
   // The exit is seen once the surface loads, and its close waits for the next task.
   await act(async () => {
@@ -361,6 +435,7 @@ it("hands thread navigation shortcuts from a focused terminal back to the app", 
   const { other: threadRef } = setup();
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   useRightPanelStore.getState().openBrowser(threadRef, null);
+
   await using _screen = await render(
     <Drawer
       threadRef={threadRef}
@@ -372,9 +447,11 @@ it("hands thread navigation shortcuts from a focused terminal back to the app", 
       ])}
     />,
   );
+
   await act(async () => {
     fixture.pendingSurfaces.shift()?.();
   });
+
   const terminalHandles = (key: string, code: string, shiftKey = true) =>
     fixture.surfaceOptions
       .at(-1)!
@@ -395,9 +472,11 @@ it("hands thread navigation shortcuts from a focused terminal back to the app", 
 it("only activates terminal paths confirmed to exist on their environment", async () => {
   const { other: threadRef } = setup();
   const key = (path: string) => JSON.stringify([threadRef.environmentId, path]);
+
   const pending = Atom.make<AsyncResult.AsyncResult<FilesystemEntryMetadata | null>>(
     AsyncResult.initial(),
   );
+
   fixture.metadata.set(key("/repo/src/main.ts"), pending);
   fixture.metadata.set(
     key("/repo/src/…notes.ts"),
@@ -411,23 +490,28 @@ it("only activates terminal paths confirmed to exist on their environment", asyn
       AsyncResult.success<FilesystemEntryMetadata | null>({ kind: "directory" }),
     ),
   );
+
   await using screen = await render(
     <AppAtomRegistryProvider>
       <Drawer threadRef={threadRef} onCloseTerminal={() => {}} />
     </AppAtomRegistryProvider>,
   );
+
   await act(async () => {
     fixture.pendingSurfaces.shift()?.();
   });
   const canActivate = (text: string) => fixture.surfaceOptions.at(-1)!.canActivateLink!(text);
   const validate = (text: string) => fixture.surfaceOptions.at(-1)!.validateLink!(text);
+
   const hover = (text: string | null, fallback?: string) =>
     act(() => fixture.surfaceOptions.at(-1)!.onLinkHover!(text, fallback));
 
   expect(canActivate("https://example.com")).toBe(true);
+
   for (const branch of ["t3/fix-html-image-details", "t3/fix-html-…mage-details"]) {
     const candidates = extractTerminalLinks(branch);
     expect(candidates.length).toBeGreaterThan(0);
+
     for (const candidate of candidates) {
       expect(canActivate(candidate.text)).toBe(false);
       await hover(candidate.text);
@@ -435,6 +519,7 @@ it("only activates terminal paths confirmed to exist on their environment", asyn
       expect(await validate(candidate.text)).toBe(false);
     }
   }
+
   const pressedValidation = validate("src/main.ts:12:7");
   await hover("src/main.ts:12:7");
   expect(canActivate("src/main.ts:12:7")).toBe(false);
@@ -446,13 +531,16 @@ it("only activates terminal paths confirmed to exist on their environment", asyn
   expect(canActivate("missing/file.ts")).toBe(false);
   await hover("missing/file.ts");
   expect(canActivate("missing/file.ts")).toBe(false);
+
   for (const path of ["/repo/src/…notes.ts", "/repo/src"]) {
     await hover(path);
     expect(canActivate(path)).toBe(true);
   }
+
   const grepHit = Atom.make<AsyncResult.AsyncResult<FilesystemEntryMetadata | null>>(
     AsyncResult.initial(),
   );
+
   fixture.metadata.set(key("/repo/src/a.js:1:function"), grepHit);
   fixture.metadata.set(
     key("/repo/src/a.js"),
@@ -500,9 +588,10 @@ it("only activates terminal paths confirmed to exist on their environment", asyn
 it("drops the rest of a split paste when the shell restarts mid-paste", async () => {
   const { other: threadRef } = setup();
   let settleWrite = () => {};
+
   fixture.runWrite = () =>
     new Promise((resolve) => {
-      settleWrite = () => resolve({ _tag: "Success" });
+      settleWrite = () => resolve(AsyncResult.success(undefined));
     });
   await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
   await act(async () => {
@@ -527,13 +616,15 @@ it.each([
   async ({ pid, guarded, recovers }) => {
     const { other: threadRef } = setup();
     fixture.supportsConditionalWrites = guarded;
+
     if (!guarded) fixture.setMetadataPid(threadRef, 123);
     let settleWrite = () => {};
+
     fixture.runWrite = () =>
       new Promise((resolve) => {
         settleWrite = () => {
-          fixture.runWrite = () => Promise.resolve({ _tag: "Success" });
-          resolve({ _tag: "Success" });
+          fixture.runWrite = () => Promise.resolve(AsyncResult.success(undefined));
+          resolve(AsyncResult.success(undefined));
         };
       });
     await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
@@ -568,10 +659,11 @@ it.each(["metadata first", "closed"] as const)(
     fixture.supportsConditionalWrites = false;
     fixture.setMetadataPid(threadRef, 123);
     let failWrite = () => {};
+
     fixture.runWrite = () =>
       new Promise((resolve) => {
         failWrite = () => {
-          fixture.runWrite = () => Promise.resolve({ _tag: "Success" });
+          fixture.runWrite = () => Promise.resolve(AsyncResult.success(undefined));
           resolve(AsyncResult.failure(Cause.die(new Error("acknowledgement lost"))));
         };
       });
@@ -601,7 +693,7 @@ it("stops a split paste on its original process once that process is replaced", 
   fixture.runWrite = async () =>
     fixture.writes.length >= 2 && fixture.writes.at(-1)?.expectedPid !== undefined
       ? AsyncResult.failure(Cause.fail(new TerminalProcessChangedError()))
-      : { _tag: "Success" };
+      : AsyncResult.success(undefined);
   await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
   await act(async () => {
     fixture.pendingSurfaces.shift()?.();
@@ -622,11 +714,12 @@ it("stops a split paste on its original process once that process is replaced", 
 it("closes an interrupted paste after disposal before input from a remounted view", async () => {
   const { other: threadRef } = setup();
   let settleWrite = () => {};
+
   fixture.runWrite = () =>
     new Promise((resolve) => {
       settleWrite = () => {
-        fixture.runWrite = () => Promise.resolve({ _tag: "Success" });
-        resolve({ _tag: "Success" });
+        fixture.runWrite = () => Promise.resolve(AsyncResult.success(undefined));
+        resolve(AsyncResult.success(undefined));
       };
     });
   await using screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
@@ -655,13 +748,17 @@ it("resends a failed resize once in each writable session", async () => {
   const resizes: unknown[] = [];
   const failure = AsyncResult.failure(Cause.die(new Error("resize rejected")));
   let failFirstResize = () => {};
+
   fixture.runResize = (input) => {
     resizes.push(input);
+
     if (resizes.length > 1) return Promise.resolve(failure);
+
     return new Promise((resolve) => {
       failFirstResize = () => resolve(failure);
     });
   };
+
   await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
   await act(async () => {
     fixture.pendingSurfaces.shift()?.();
@@ -679,9 +776,11 @@ it("resends a failed resize once in each writable session", async () => {
   await act(async () => {
     fixture.setSession(threadRef, "running", 1, 2);
   });
+
   const resize = {
     environmentId: threadRef.environmentId,
     input: { threadId: threadRef.threadId, terminalId: "term-1", cols: 57, rows: 41 },
   };
+
   expect(resizes).toEqual([resize, resize, resize]);
 });

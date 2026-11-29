@@ -22,9 +22,11 @@ export function useBarInset(): number {
   const columnMetrics = useNativeColumnLayoutMetrics();
   const insets = useSafeAreaInsets();
   const toolbar = useToolbarLayout();
+
   if (Platform.OS === "android") {
     return toolbar.paddingTop + toolbar.height + toolbar.paddingBottom;
   }
+
   return headerHeight ?? columnMetrics?.safeArea.top ?? insets.top + IOS_NAV_BAR_HEIGHT;
 }
 
@@ -34,6 +36,7 @@ export function useBarInset(): number {
  */
 export function useBarOverlap(): number {
   const barInset = useBarInset();
+
   return Platform.OS === "android" ? 0 : barInset;
 }
 
@@ -45,6 +48,7 @@ export function useBarOverlap(): number {
 export function useContentTopInset(): number {
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
+
   return Platform.OS === "ios" ? (columnMetrics?.safeArea.top ?? insets.top) : 0;
 }
 
@@ -52,6 +56,7 @@ export function useContentTopInset(): number {
 export function useContentBottomInset(): number {
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
+
   return Platform.OS === "ios" ? (columnMetrics?.safeArea.bottom ?? insets.bottom) : 0;
 }
 
@@ -59,6 +64,7 @@ export function useContentBottomInset(): number {
 export function useSearchToolbarInset(search: AppBarSearch | undefined): number {
   const { layout } = useAdaptiveWorkspaceLayout();
   const usesNativeMailSearchToolbar = useNativeMailSearchToolbar();
+
   return search !== undefined &&
     (search.compactToolbar ?? !layout.usesSplitView) &&
     usesNativeMailSearchToolbar
@@ -70,6 +76,7 @@ export function useSearchToolbarInset(search: AppBarSearch | undefined): number 
 export function useSheetContentBottomInset(): number {
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
+
   return Platform.OS === "ios"
     ? (columnMetrics?.safeArea.bottom ?? insets.bottom) + 8
     : Math.max(insets.bottom, 18) + 18;
@@ -78,5 +85,6 @@ export function useSheetContentBottomInset(): number {
 /** The bottom safe area a list in a sheet pads itself: Android's, which its sheets don't adjust for. */
 export function useUnadjustedBottomInset(): number {
   const insets = useSafeAreaInsets();
+
   return Platform.OS === "android" ? insets.bottom : 0;
 }

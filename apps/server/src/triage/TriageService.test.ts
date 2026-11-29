@@ -15,6 +15,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TriageService from "./TriageService.ts";
 import { pickSourceRef } from "./TriageService.ts";
+import { Match } from "effect";
 
 const MAIN = "a1dc856ee61278d0199c36d4bcdef5fdea4d21fe\trefs/heads/main";
 
@@ -49,16 +50,17 @@ const RELEASE_COMMIT = "7027b1f";
 const makeTriage = (
   answer: (command: string) => Effect.Effect<string, GitCommandError> = (command) =>
     Effect.succeed(
-      command === "ls-remote"
-        ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.version}\n`
-        : command === "rev-parse"
-          ? `${RELEASE_COMMIT}\n`
-          : "",
+      Match.value(command).pipe(
+        Match.when("ls-remote", () => `${RELEASE_COMMIT}\trefs/tags/v${packageJson.version}\n`),
+        Match.when("rev-parse", () => `${RELEASE_COMMIT}\n`),
+        Match.orElse(() => ""),
+      ),
     ),
 ) =>
   Effect.gen(function* () {
     const git = yield* GitVcsDriver.GitVcsDriver;
     const commands: string[] = [];
+
     const triage = yield* Layer.build(TriageService.layer).pipe(
       Effect.map(Context.get(TriageService.TriageService)),
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
@@ -66,6 +68,7 @@ const makeTriage = (
         execute: (input) => {
           const command = input.args[0] ?? "";
           commands.push(command);
+
           return answer(command).pipe(
             Effect.map((stdout) => ({
               exitCode: ChildProcessSpawner.ExitCode(0),
@@ -78,6 +81,7 @@ const makeTriage = (
         },
       }),
     );
+
     return { triage, commands };
   });
 
@@ -86,12 +90,14 @@ const readContext = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const sessions = `${config.stateDir}/triage`;
   const [session] = yield* fs.readDirectory(sessions);
+
   return yield* fs.readFileString(`${sessions}/${session}/context.md`);
 });
 
 it.effect("sessions started during a clone share it, and a release tag is looked up once", () =>
   Effect.gen(function* () {
     const fetches = yield* Queue.unbounded<void>();
+
     const { triage, commands } = yield* makeTriage((command) =>
       command === "fetch"
         ? Queue.offer(fetches, undefined).pipe(Effect.andThen(Effect.never))

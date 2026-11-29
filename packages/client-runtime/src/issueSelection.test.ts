@@ -36,20 +36,26 @@ describe("issue picker picks", () => {
 
   it("builds a second write on the first while the detail has not caught up", () => {
     type Label = ReturnType<typeof label>;
+
     const stale = { labels: [label("bug")] };
     const names = (detail: typeof stale) => detail.labels.map((entry) => entry.name);
+
     const pick = (picks: IssuePicks<Label>, detail: typeof stale, name: string) => {
       const current = issuePicksFor(picks, detail, true);
       const held = names(detail).includes(name);
+
       return { ...current, draft: toggleSelection(current.draft, name, label(name), held) };
     };
+
     const close = (picks: IssuePicks<Label>, detail: typeof stale) => {
       const current = issuePicksFor(picks, detail, true);
+
       const write = issueWriteAfterPicks(
         issueLabelsAfterPicks(detail, current.draft),
         names(detail),
         current.written,
       );
+
       return { write, picks: write === null ? current : { ...current, written: write } };
     };
 
@@ -77,11 +83,13 @@ describe("issue picker picks", () => {
   it("keeps picks made after a write that then fails, and forgets the failed ones otherwise", () => {
     const detail = { labels: [label("bug")] };
     const picked = issuePicksFor(noIssuePicks<ReturnType<typeof label>>(), detail, true);
+
     const sent = {
       ...picked,
       draft: toggleSelection(picked.draft, "docs", label("docs"), false),
       written: ["bug", "docs"],
     };
+
     expect(issuePicksAfterFailedWrite(sent, sent).draft.size).toBe(0);
 
     const later = { ...sent, draft: toggleSelection(sent.draft, "ui", label("ui"), false) };

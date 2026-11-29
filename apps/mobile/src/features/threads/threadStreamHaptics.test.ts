@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("expo-haptics", () => ({ selectionAsync: vi.fn() }));
+
 vi.mock("../../state/threads", () => ({ environmentThreadDetails: {} }));
 
 import { shouldTickStreamHaptic } from "./threadStreamHaptics";

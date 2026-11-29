@@ -66,12 +66,15 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
   const [editor, setEditor] = useState<{ id?: string; name: string } | null>(null);
   const inputId = useId();
   const errorId = useId();
+
   const selectedView =
     views.find((view) => view.id === selectedId) ??
     views.find((view) => kind.matches(view, preferences));
+
   if (selectedView && selectedId !== selectedView.id) setSelectedId(selectedView.id);
   const modified = selectedView !== undefined && !kind.matches(selectedView, preferences);
   const nameError = editor ? savedViewNameError(editor.name, views, editor.id, messages) : null;
+
   const savedViewsLabel = gt(
     "{list, select, pullRequest {Saved pull request views} other {Saved issue views}}",
     { list: kind.list },
@@ -83,8 +86,10 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
     let written: ReadonlyArray<SavedView<Stored>> | undefined;
     setViews((current) => {
       written = update(current);
+
       return written;
     });
+
     // The shared hook logs storage failures. Keep the editor open and explain when saving failed.
     try {
       if (
@@ -97,6 +102,7 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
     } catch {
       // A browser policy can deny reads as well as writes.
     }
+
     toastManager.add({
       type: "error",
       title: gt(
@@ -107,6 +113,7 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
         "Local storage is unavailable or full. Try again after freeing space or allowing storage.",
       ),
     });
+
     return false;
   }
 
@@ -116,15 +123,19 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
     const name = editor.name.trim();
     const editingId = editor.id;
     let missing = false;
+
     const saved = persist((current) => {
       if (editingId && !current.some((view) => view.id === editingId)) {
         missing = true;
+
         return current;
       }
+
       return editingId
         ? current.map((view) => (view.id === editingId ? { ...view, name } : view))
         : [...current, { id, name, preferences: kind.normalize(preferences) }];
     });
+
     if (missing) {
       setEditor((current) => (current ? { name: current.name } : null));
       toastManager.add({
@@ -132,8 +143,10 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
         title: gt("This saved view was removed"),
         description: gt("Your name has been kept. Save it as a new view or cancel."),
       });
+
       return;
     }
+
     if (!saved) return;
     setSelectedId(id);
     setEditor(null);

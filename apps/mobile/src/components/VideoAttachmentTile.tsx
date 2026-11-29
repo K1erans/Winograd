@@ -25,6 +25,7 @@ export function VideoAttachmentTile(props: {
   const gt = useGT();
   const mediaActions = useMediaActions(props.disabled ? undefined : props.actionsSource);
   const hasActions = mediaActions.actions.length > 0;
+
   return (
     <PresentationSource
       identifier={props.sourceIdentifier}

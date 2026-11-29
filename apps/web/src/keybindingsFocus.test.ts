@@ -8,9 +8,11 @@ function setupFocus() {
   const editor = new EventTarget();
   const other = new EventTarget();
   vi.stubGlobal("document", { activeElement: editor });
+
   const focus = vi
     .spyOn(editableFocus, "isEditableFocused")
     .mockImplementation((target) => target === editor);
+
   return {
     editor,
     other,
@@ -22,14 +24,9 @@ function setupFocus() {
 }
 
 function keydown(target?: EventTarget) {
-  return {
-    key: "k",
-    ctrlKey: true,
-    metaKey: false,
-    altKey: false,
-    shiftKey: false,
-    ...(target ? { target } : {}),
-  };
+  return target
+    ? { key: "k", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, target }
+    : { key: "k", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false };
 }
 
 function bindings(command: KeybindingCommand, when = "!editableFocus") {

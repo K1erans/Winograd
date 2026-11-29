@@ -41,6 +41,7 @@ function IssueRowImpl({
   onSelect: (entry: IssueRowTarget) => void;
 }) {
   const tracker = issueTrackerPresentation(entry.tracker);
+
   return (
     <div
       className={cn(

@@ -55,6 +55,7 @@ export const layer = Layer.unwrap(
               durationMs: stats.durationMs,
             }),
         });
+
         const delegate =
           config.otlpTracesUrl === undefined
             ? undefined
@@ -65,17 +66,30 @@ export const layer = Layer.unwrap(
                 resource,
               }).pipe(Effect.provide(OtlpExportFailures.layer("traces")));
 
-        const tracer = yield* makeLocalFileTracer({
-          filePath: config.serverTracePath,
-          maxBytes: config.traceMaxBytes,
-          maxFiles: config.traceMaxFiles,
-          batchWindowMs: config.traceBatchWindowMs,
-          sink,
-          sampleRoutineSpans:
-            config.traceTimingEnabled &&
-            LogLevel.isGreaterThanOrEqualTo(config.traceMinLevel, "Info"),
-          ...(delegate ? { delegate } : {}),
-        });
+        const tracer = yield* makeLocalFileTracer(
+          delegate
+            ? {
+                filePath: config.serverTracePath,
+                maxBytes: config.traceMaxBytes,
+                maxFiles: config.traceMaxFiles,
+                batchWindowMs: config.traceBatchWindowMs,
+                sink,
+                sampleRoutineSpans:
+                  config.traceTimingEnabled &&
+                  LogLevel.isGreaterThanOrEqualTo(config.traceMinLevel, "Info"),
+                delegate,
+              }
+            : {
+                filePath: config.serverTracePath,
+                maxBytes: config.traceMaxBytes,
+                maxFiles: config.traceMaxFiles,
+                batchWindowMs: config.traceBatchWindowMs,
+                sink,
+                sampleRoutineSpans:
+                  config.traceTimingEnabled &&
+                  LogLevel.isGreaterThanOrEqualTo(config.traceMinLevel, "Info"),
+              },
+        );
 
         const heapAttribution = yield* HeapAttribution.make(tracer);
         yield* heapAttribution.run;

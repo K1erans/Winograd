@@ -20,6 +20,7 @@ export function useWorkspaceMutationRefresh(input: {
   useEffect(() => {
     if (!enabled) return;
     const token = workspaceMutationRefreshToken(resourceKey, mutationId);
+
     if (token === null || token === handledTokenRef.current) return;
     handledTokenRef.current = token;
     refresh();

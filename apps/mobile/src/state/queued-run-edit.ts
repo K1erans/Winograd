@@ -65,6 +65,7 @@ export function activeComposerDraftKey(
   edit: QueuedRunEdit | null,
 ): string {
   if (requestedKey === threadKey) return threadKey;
+
   return edit !== null && queuedEditDraftKey(threadKey, edit.runId) === requestedKey
     ? requestedKey
     : threadKey;
@@ -72,6 +73,7 @@ export function activeComposerDraftKey(
 
 export function useQueuedRunEdit(threadKey: string | null): QueuedRunEdit | null {
   const edits = useAtomValue(queuedRunEdits.atom);
+
   return threadKey === null ? null : (edits[threadKey] ?? null);
 }
 
@@ -85,9 +87,11 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   const editDraft = getComposerDraftSnapshot(editDraftKey);
   const threadDraft = getComposerDraftSnapshot(threadKey);
   const editRestorable = editDraft.text.trim().length > 0 || editDraft.attachments.length > 0;
+
   const modelChanged =
     editDraft.modelSelection !== undefined &&
     !Equal.equals(editDraft.modelSelection, edit.modelSelection);
+
   const recovery = resolveQueuedEditExit({
     editChanged:
       modelChanged ||
@@ -100,19 +104,23 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
       threadDraft.text.trim().length === 0 &&
       threadDraft.attachments.length === 0,
   });
+
   if (recovery === "kept") {
     if (modelChanged)
       updateComposerDraftSettings(threadKey, { modelSelection: editDraft.modelSelection });
     // The merge publishes the draft before writing it, so a failed write only delays persistence to the next one.
-    mergeComposerDraftContent(threadKey, {
-      text: editDraft.text,
-      attachments: editDraft.attachments,
-      ...(editDraft.context ? { context: editDraft.context } : {}),
-    }).catch((error: unknown) => {
-      console.warn("[queued-run-edit] could not persist the recovered edit", error);
+    mergeComposerDraftContent(
+      threadKey,
+      editDraft.context
+        ? { text: editDraft.text, attachments: editDraft.attachments, context: editDraft.context }
+        : { text: editDraft.text, attachments: editDraft.attachments },
+    ).catch((cause: unknown) => {
+      console.warn("[queued-run-edit] could not persist the recovered edit", cause);
     });
   }
+
   clearComposerDraft(editDraftKey, { deferAttachmentCleanup: recovery === "kept" });
+
   if (recovery === "clean") return;
   setThreadComposerError(
     threadKey,
@@ -129,15 +137,18 @@ export function beginQueuedRunEdit(
   runs: QueuedRunsAtom,
 ): void {
   const previous = getQueuedRunEdit(threadKey);
+
   if (previous !== null && previous.runId !== edit.runId) {
     clearComposerDraft(queuedEditDraftKey(threadKey, previous.runId));
   }
+
   // The composer moves off the thread draft, so a paste or pick still running for it is dropped.
   abortComposerDraftOperations(threadKey);
   const draftKey = queuedEditDraftKey(threadKey, edit.runId);
   const originalText = stripAttachmentOnlyBootstrapPrompt(edit.originalText);
   clearComposerDraft(draftKey);
   setComposerDraftText(draftKey, originalText);
+
   if (edit.modelSelection && !edit.followsThreadSelection)
     updateComposerDraftSettings(draftKey, { modelSelection: edit.modelSelection });
   setComposerDraftContext(draftKey, edit.context);
@@ -163,6 +174,7 @@ export function endQueuedRunEdit(
   options?: { readonly deferAttachmentCleanup?: boolean },
 ): void {
   const edit = getQueuedRunEdit(threadKey);
+
   if (edit === null) return;
   clearComposerDraft(queuedEditDraftKey(threadKey, edit.runId), options);
   queuedRunEdits.end(threadKey);
@@ -174,31 +186,38 @@ export function endQueuedRunEdit(
  */
 export const startQueuedRunEditSave = queuedRunEdits.startSave;
 
+interface QueuedEditPayload {
+  readonly attachments: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
+  readonly context: OrchestrationMessageContext | undefined;
+}
+
 /** Attachments replace wholesale; resend kept server attachments with uploads in composer order. */
 export function resolveQueuedEditPayload(input: {
   readonly edit: QueuedRunEdit;
   readonly draftContext: OrchestrationMessageContext | undefined;
   readonly draftAttachments: ReadonlyArray<{ readonly id: string }>;
   readonly uploaded: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
-}): {
-  readonly attachments: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
-  readonly context: OrchestrationMessageContext | undefined;
-} {
+}): QueuedEditPayload {
   const attachments = [...input.edit.existingAttachments, ...input.uploaded];
+
   const rebound = uploadedComposerContext(
     input.draftContext,
     input.draftAttachments,
     input.uploaded,
   );
+
   if (rebound === undefined) return { attachments, context: undefined };
+
   const liveIds = new Set(
     attachments.flatMap((attachment) =>
       "id" in attachment && attachment.id ? [attachment.id] : [],
     ),
   );
+
   const records = rebound.records.filter(
     (record) => !("attachmentId" in record) || liveIds.has(record.attachmentId),
   );
+
   return {
     attachments,
     context: records.length > 0 ? { version: 1, records } : undefined,

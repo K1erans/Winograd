@@ -1,4 +1,9 @@
-import { EnvironmentId, type ServerSelfUpdateCapability } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type ExecutionEnvironmentCapabilities,
+  type ServerSelfUpdateCapability,
+} from "@t3tools/contracts";
+import type { Types } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -20,6 +25,17 @@ function machine(
   selfUpdate: ServerSelfUpdateCapability | undefined,
   overrides: Partial<UpdateEverythingMachine> = {},
 ): UpdateEverythingMachine {
+  const capabilities: Types.Mutable<ExecutionEnvironmentCapabilities> = {
+    repositoryIdentity: true,
+  };
+
+  if (selfUpdate) capabilities.serverSelfUpdate = selfUpdate;
+
+  if (selfUpdate === "desktop-managed") {
+    capabilities.desktopAppUpdate = true;
+    capabilities.desktopAppChannelSwitch = true;
+  }
+
   return {
     environmentId: EnvironmentId.make(id),
     label: id,
@@ -29,13 +45,7 @@ function machine(
         label: id,
         platform: { os: "linux", arch: "x64" },
         serverVersion,
-        capabilities: {
-          repositoryIdentity: true,
-          ...(selfUpdate ? { serverSelfUpdate: selfUpdate } : {}),
-          ...(selfUpdate === "desktop-managed"
-            ? { desktopAppUpdate: true, desktopAppChannelSwitch: true }
-            : {}),
-        },
+        capabilities,
       },
       settings: { continueThreadsAfterServerUpdate: false },
     },
@@ -106,6 +116,7 @@ describe("collectServerUpdateTargets", () => {
   it("says why a disconnected server was skipped when its connection says", () => {
     const replaced =
       "This address now runs a different Winograd install (b7a4, not 0359). Remove this connection and add it again.";
+
     const { skipped } = collectServerUpdateTargets(
       [
         machine("replaced", "0.0.40", "boot-service", {
@@ -149,6 +160,7 @@ describe("collectServerUpdateTargets", () => {
       selfUpdate: "boot-service" | "desktop-managed" = "boot-service",
     ) => {
       const base = machine(id, "0.0.40", selfUpdate);
+
       return {
         ...base,
         serverConfig: {
@@ -157,6 +169,7 @@ describe("collectServerUpdateTargets", () => {
         },
       };
     };
+
     const machines = [
       managed("off", { mode: "off" }),
       managed("no-nightly", { mode: "auto", allowNightly: false }),
@@ -192,6 +205,7 @@ describe("collectChannelSwitchTargets", () => {
   const NIGHTLY = "0.1.4-nightly.20261027.3796";
   const OLD_NIGHTLY = "0.1.3-nightly.20261001.3500";
   const NEWER_NIGHTLY = "0.1.4-nightly.20261020.3700";
+
   // What each server reports as its database's highest migration.
   const host = (
     base: UpdateEverythingMachine,
@@ -201,16 +215,16 @@ describe("collectChannelSwitchTargets", () => {
     ...base,
     serverConfig: {
       ...base.serverConfig!,
-      environment: {
-        ...base.serverConfig!.environment,
-        platform: { os, arch: "x64" },
-        ...(databaseMigration === undefined ? {} : { databaseMigration }),
-      },
+      environment:
+        databaseMigration === undefined
+          ? { ...base.serverConfig!.environment, platform: { os, arch: "x64" } }
+          : { ...base.serverConfig!.environment, platform: { os, arch: "x64" }, databaseMigration },
     },
   });
 
   it("moves nightly hosts to stable only when stable knows their database", () => {
     const stable = { channel: "latest" as const, version: "0.1.3", databaseMigration: 69 };
+
     const { targets, skipped } = collectChannelSwitchTargets(
       [
         host(machine("this-app", NIGHTLY, "desktop-managed", { hostedByThisApp: true }), 72),
@@ -270,6 +284,7 @@ describe("collectChannelSwitchTargets", () => {
 
   it("moves stable hosts to nightly only when nightly knows their database", () => {
     const nightly = { channel: "nightly" as const, version: NIGHTLY, databaseMigration: 72 };
+
     const { targets, skipped } = collectChannelSwitchTargets(
       [
         host(machine("service", "0.1.2", "boot-service"), 70),
@@ -353,6 +368,7 @@ describe("collectRestartingMachines", () => {
       enabled = false,
     ) => {
       const base = machine(id, "0.0.40", "boot-service", overrides);
+
       return {
         ...base,
         serverConfig: {
@@ -361,6 +377,7 @@ describe("collectRestartingMachines", () => {
         },
       };
     };
+
     const machines = [
       withContinuation("this-app", { hostedByThisApp: true }, true),
       withContinuation("alvin", {}, true),
@@ -368,6 +385,7 @@ describe("collectRestartingMachines", () => {
       machine("old", "0.0.40", "boot-service"),
       withContinuation("providers-only"),
     ];
+
     const servers = ["alvin", "opted-out", "old"].map((id) => ({
       environmentId: EnvironmentId.make(id),
     }));
@@ -387,6 +405,7 @@ describe("collectRestartingMachines", () => {
 describe("runUpdateEverything", () => {
   it("still updates remote machines when the local download fails", async () => {
     const calls: string[] = [];
+
     const result = await runUpdateEverything({
       downloadLocal: async () => false,
       updateProviders: async () => {
@@ -407,15 +426,18 @@ describe("runUpdateEverything", () => {
     let finishProviders = () => {};
     let failSlowStage = () => {};
     const providers = new Promise<void>((resolve) => (finishProviders = resolve));
+
     const run = runUpdateEverything({
       updateProviders: () => {
         calls.push("providers");
+
         return providers.then(() => {
           calls.push("providers done");
         });
       },
       stageServers: () => {
         calls.push("stage");
+
         return new Map([
           [slow, new Promise((_, reject) => (failSlowStage = () => reject(new Error("failed"))))],
           [fast, Promise.resolve()],
@@ -423,15 +445,18 @@ describe("runUpdateEverything", () => {
       },
       updateServers: (staged) => {
         calls.push("servers");
+
         return Promise.all(
           [slow, fast].map(async (id) => {
             await staged.get(id);
             calls.push(`server ${id}`);
+
             if (id === fast) failSlowStage();
           }),
         );
       },
     });
+
     finishProviders();
     await run;
 
@@ -449,6 +474,7 @@ describe("runUpdateEverything", () => {
 describe("describeUpdateEverything", () => {
   it("gives each machine one row with its Winograd and provider updates", () => {
     const id = EnvironmentId.make;
+
     const { rows } = describeUpdateEverything({
       localVersion: "1.1.0",
       localMachines: [
@@ -508,6 +534,7 @@ describe("describeUpdateCapsule", () => {
       status: "failed" as const,
       restoredRetry: null,
     };
+
     const run = { localVersion: null, phase: "servers" as const, restartAt: null, machines: [] };
 
     expect(describeUpdateCapsule(run, [failed], null, 0).action).toBe("retry");
@@ -536,6 +563,7 @@ describe("resolveRestoredRetry", () => {
       machine("other", "0.1.10", "boot-service"),
       machine("remote", "0.1.10", "boot-service"),
     ]);
+
     expect(retry).toEqual({
       environmentId: "remote",
       serverLabel: "remote",

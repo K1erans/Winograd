@@ -20,6 +20,7 @@ describe("FileExplorerPane", () => {
     async ({ expected, view: _, ...sizing }) => {
       const previous = localStorage.getItem(STORAGE_KEY);
       localStorage.removeItem(STORAGE_KEY);
+
       try {
         // This layout has no navigation or links.
         await using screen = await render(
@@ -30,6 +31,7 @@ describe("FileExplorerPane", () => {
           </div>,
           { router: false },
         );
+
         await expect
           .element(screen.getByRole("separator"))
           .toHaveAttribute("aria-valuenow", String(expected));

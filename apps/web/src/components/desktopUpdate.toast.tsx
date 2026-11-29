@@ -18,6 +18,7 @@ export async function openDesktopUpdateReleaseNotes(
   try {
     if (shell && (await shell.openExternal(releaseUrl))) return;
   } catch {}
+
   toastManager.add({ type: "error", title: m(msg("Unable to open release notes")) });
 }
 

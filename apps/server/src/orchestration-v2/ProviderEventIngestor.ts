@@ -23,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 import * as SqlError from "effect/sql/SqlError";
 
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -42,6 +43,7 @@ import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failu
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
+import { Predicate } from "effect";
 
 export class ProviderEventNormalizeError extends Schema.TaggedError<ProviderEventNormalizeError>()(
   "ProviderEventNormalizeError",
@@ -75,7 +77,8 @@ export class ProviderEventPublishError extends Schema.TaggedError<ProviderEventP
 // commits, and the sink publishes only after a commit, so repeating the whole
 // write is safe. Failing it would fail the run over a brief lock.
 const isLockTimeout = (error: EventSink.EventSinkV2Error) =>
-  SqlError.isSqlError(error.cause) && error.cause.reason._tag === "LockTimeoutError";
+  SqlError.isSqlError(error.cause) && Predicate.isTagged(error.cause.reason, "LockTimeoutError");
+
 const retryLockTimeout = <A, R>(write: Effect.Effect<A, EventSink.EventSinkV2Error, R>) =>
   Effect.retry(write, { while: isLockTimeout, times: 2 });
 
@@ -83,6 +86,7 @@ export const ProviderEventIngestorV2Error = Schema.Union([
   ProviderEventNormalizeError,
   ProviderEventPublishError,
 ]);
+
 export type ProviderEventIngestorV2Error = typeof ProviderEventIngestorV2Error.Type;
 
 type TodoListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
@@ -95,15 +99,20 @@ function withPlanStepDurations(
   const occurredAtIso = DateTime.formatIso(occurredAt);
   const occurredAtMs = DateTime.toEpochMillis(occurredAt);
   const previousById = new Map(previous?.steps.map((step) => [step.id, step]));
+
   // Provider step IDs may be positional. Changed text must not inherit another task's timing.
   const previousStep = (step: TodoListPlan["steps"][number]) => {
     const prior = previousById.get(step.id);
+
     return prior?.text === step.text ? prior : undefined;
   };
+
   const hasNewCompletion = plan.steps.some((step) => {
     const prior = previousStep(step);
+
     return step.status === "completed" && prior?.status !== "completed";
   });
+
   let fallbackCompletionConsumed = false;
 
   return {
@@ -111,26 +120,29 @@ function withPlanStepDurations(
     steps: plan.steps.map((step) => {
       const prior = previousStep(step);
       const baseStep = { id: step.id, text: step.text, status: step.status };
+
       if (step.status === "completed") {
         if (prior?.status === "completed") {
-          return {
-            ...baseStep,
-            ...(prior.durationMs === undefined ? {} : { durationMs: prior.durationMs }),
-          };
+          return prior.durationMs === undefined
+            ? { ...baseStep }
+            : { ...baseStep, durationMs: prior.durationMs };
         }
+
         const durationAnchorAt =
           prior?.status === "running" || !fallbackCompletionConsumed
             ? prior?.durationAnchorAt
             : occurredAtIso;
+
         fallbackCompletionConsumed = true;
+
         const anchorMs =
           durationAnchorAt === undefined ? occurredAtMs : Date.parse(durationAnchorAt);
+
         const durationMs = Number.isFinite(anchorMs) ? Math.max(0, occurredAtMs - anchorMs) : 0;
-        return {
-          ...baseStep,
-          ...(durationMs > 0 ? { durationMs } : {}),
-        };
+
+        return durationMs > 0 ? { ...baseStep, durationMs } : { ...baseStep };
       }
+
       if (step.status === "running") {
         return {
           ...baseStep,
@@ -138,6 +150,7 @@ function withPlanStepDurations(
             prior?.status === "running" ? (prior.durationAnchorAt ?? occurredAtIso) : occurredAtIso,
         };
       }
+
       return {
         ...baseStep,
         durationAnchorAt:
@@ -162,14 +175,19 @@ function runsOffNativeBranch(input: {
   readonly reportingRunId: RunId | undefined;
 }): ReadonlyArray<OrchestrationV2Run> {
   const { attempts, providerTurns, runs } = input.projection;
+
   const nativeTurnId = (run: OrchestrationV2Run) => {
     const attempt = attempts.find((candidate) => candidate.id === run.activeAttemptId);
+
     if (attempt === undefined) return null;
+
     const ref = providerTurns.find(
       (turn) => turn.id === attempt.providerTurnId || turn.runAttemptId === attempt.id,
     )?.nativeTurnRef;
+
     return ref?.strength === "strong" ? ref.nativeId : null;
   };
+
   const settled = runs.flatMap((run) =>
     run.providerThreadId === input.providerThreadId &&
     run.id !== input.reportingRunId &&
@@ -177,6 +195,7 @@ function runsOffNativeBranch(input: {
       ? [{ run, nativeTurnId: nativeTurnId(run) }]
       : [],
   );
+
   const lastRetainedOrdinal = settled.reduce(
     (last, { run, nativeTurnId }) =>
       nativeTurnId !== null && input.retainedNativeTurnIds.has(nativeTurnId)
@@ -184,6 +203,7 @@ function runsOffNativeBranch(input: {
         : last,
     0,
   );
+
   return settled
     .filter(({ run, nativeTurnId }) =>
       nativeTurnId === null
@@ -205,7 +225,7 @@ export interface ProviderEventIngestInput {
   readonly analyticsContext?: ProviderTurnAnalyticsContext;
 }
 
-export interface ProviderEventIngestorV2Shape {
+export interface ProviderEventIngestorV2Api {
   readonly normalize: (
     input: ProviderEventIngestInput,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2DomainEvent>, ProviderEventIngestorV2Error>;
@@ -228,10 +248,12 @@ export interface ProviderEventIngestorV2Shape {
 
 export class ProviderEventIngestorV2 extends Context.Service<
   ProviderEventIngestorV2,
-  ProviderEventIngestorV2Shape
+  ProviderEventIngestorV2Api
 >()("wino/orchestration-v2/ProviderEventIngestor/ProviderEventIngestorV2") {}
 
 function compactUndefined<T extends Record<string, unknown>>(record: T): T {
+  // SAFETY: dropping undefined-valued keys keeps every defined field, and T's optional fields
+  // read as undefined either way.
   return Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined)) as T;
 }
 
@@ -275,11 +297,14 @@ export const layer: Layer.Layer<
         },
       ) {
         const threadId = payloadInput.threadId ?? input.threadId;
+
         const eventId = yield* idAllocator.allocate.event({
           threadId,
           providerSessionId: input.providerSessionId,
         });
+
         const occurredAt = payloadInput.occurredAt ?? (yield* DateTime.now);
+
         return yield* decodeDomainEvent(
           compactUndefined({
             id: eventId,
@@ -307,6 +332,7 @@ export const layer: Layer.Layer<
         const now = yield* DateTime.now;
         const events: Array<OrchestrationV2DomainEvent> = [];
         const kept = new Set(retained);
+
         for (const request of pending.runtimeRequests) {
           if (kept.has(request.id)) continue;
           events.push(
@@ -318,6 +344,7 @@ export const layer: Layer.Layer<
             }),
           );
         }
+
         for (const node of pending.nodes) {
           if (node.runtimeRequestId !== null && kept.has(node.runtimeRequestId)) continue;
           events.push(
@@ -330,6 +357,7 @@ export const layer: Layer.Layer<
             }),
           );
         }
+
         for (const item of pending.turnItems) {
           if (item.type === "user_input_request" && kept.has(item.requestId)) continue;
           events.push(
@@ -342,6 +370,7 @@ export const layer: Layer.Layer<
             }),
           );
         }
+
         return events;
       },
     );
@@ -350,6 +379,7 @@ export const layer: Layer.Layer<
     const syncSubagentThreadModel = Effect.fn("ProviderEventIngestor.syncSubagentThreadModel")(
       function* (input: ProviderEventIngestInput, subagent: OrchestrationV2Subagent) {
         const { childThreadId, model } = subagent;
+
         if (
           subagent.origin !== "provider_native" ||
           childThreadId === null ||
@@ -357,24 +387,30 @@ export const layer: Layer.Layer<
         ) {
           return [];
         }
+
         const reportedSelection = ({ modelSelection }: { modelSelection: ModelSelection }) =>
           subagent.modelSelection ??
           (model === null || model === modelSelection.model
             ? modelSelection
             : { instanceId: modelSelection.instanceId, model });
+
         const staleThread = projections.getThread(childThreadId).pipe(
           Effect.map((thread) =>
             modelSelectionsEqual(thread.modelSelection, reportedSelection(thread)) ? null : thread,
           ),
           Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
         );
+
         if ((yield* staleThread) === null) return [];
+
         return yield* threadCommands.withLock(
           childThreadId,
           Effect.gen(function* () {
             const thread = yield* staleThread;
+
             if (thread === null) return [];
             const now = yield* DateTime.now;
+
             const event = yield* makeDomainEvent(input, {
               type: "thread.model-selection-updated",
               threadId: thread.id,
@@ -385,6 +421,7 @@ export const layer: Layer.Layer<
               },
               occurredAt: now,
             });
+
             return yield* eventSink.write({ events: [event] }).pipe(retryLockTimeout);
           }),
         );
@@ -407,23 +444,29 @@ export const layer: Layer.Layer<
         "nodes",
         "checkpoints",
       ]);
+
       const runs = runsOffNativeBranch({
         projection,
         providerThreadId: rewind.providerThreadId,
         retainedNativeTurnIds: rewind.retainedNativeTurnIds,
         reportingRunId: input.runId,
       });
+
       if (runs.length === 0) return [];
       const now = yield* DateTime.now;
+
       const eventId = () =>
         idAllocator.allocate.event({
           threadId: rewind.threadId,
           providerSessionId: input.providerSessionId,
         });
+
       const runIds = new Set(runs.map((run) => run.id));
       const events: Array<OrchestrationV2DomainEvent> = [];
+
       for (const checkpoint of projection.checkpoints) {
         if (checkpoint.status !== "ready" || checkpoint.runId === null) continue;
+
         if (!runIds.has(checkpoint.runId)) continue;
         events.push({
           id: yield* eventId(),
@@ -436,18 +479,32 @@ export const layer: Layer.Layer<
           payload: { ...checkpoint, status: "stale" },
         });
       }
+
       for (const run of runs) {
         const rootNode = projection.nodes.find((node) => node.id === run.rootNodeId);
-        events.push({
-          id: yield* eventId(),
-          type: "run.updated",
-          threadId: rewind.threadId,
-          runId: run.id,
-          ...(rootNode === undefined ? {} : { nodeId: rootNode.id }),
-          providerInstanceId: run.providerInstanceId,
-          occurredAt: now,
-          payload: { ...run, status: "rolled_back", completedAt: now },
-        });
+        events.push(
+          rootNode === undefined
+            ? {
+                id: yield* eventId(),
+                type: "run.updated",
+                threadId: rewind.threadId,
+                runId: run.id,
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: now,
+                payload: { ...run, status: "rolled_back", completedAt: now },
+              }
+            : {
+                id: yield* eventId(),
+                type: "run.updated",
+                threadId: rewind.threadId,
+                runId: run.id,
+                nodeId: rootNode.id,
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: now,
+                payload: { ...run, status: "rolled_back", completedAt: now },
+              },
+        );
+
         if (rootNode !== undefined) {
           events.push({
             id: yield* eventId(),
@@ -461,10 +518,11 @@ export const layer: Layer.Layer<
           });
         }
       }
+
       return events;
     });
 
-    const normalize: ProviderEventIngestorV2Shape["normalize"] =
+    const normalize: ProviderEventIngestorV2Api["normalize"] =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(
         function* (input) {
@@ -472,6 +530,7 @@ export const layer: Layer.Layer<
             case "app_thread.created": {
               const offered = input.event.appThread;
               const existing = yield* projections.findThread(offered.id);
+
               if (
                 existing !== null &&
                 (input.event.createOnly === true ||
@@ -480,6 +539,7 @@ export const layer: Layer.Layer<
               )
                 return [];
               const now = yield* DateTime.now;
+
               return [
                 yield* makeDomainEvent(input, {
                   type: existing === null ? "thread.created" : "thread.metadata-updated",
@@ -497,28 +557,38 @@ export const layer: Layer.Layer<
                 }),
               ];
             }
+
             case "thread_model_selection.updated": {
               const { instanceId, changes } = input.event;
+
               const thread = yield* projections.getThread(input.event.threadId).pipe(
                 Effect.catchTags({
                   ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
                 }),
               );
+
               const current = thread?.modelSelection;
+
               if (thread === null || current?.instanceId !== instanceId || !current.options) {
                 return [];
               }
+
               let changed = false;
+
               const options = current.options.map((option) => {
                 const change = changes.find(
                   (candidate) => candidate.id === option.id && candidate.from === option.value,
                 );
+
                 if (change === undefined) return option;
                 changed = true;
+
                 return { ...option, value: change.to };
               });
+
               if (!changed) return [];
               const now = yield* DateTime.now;
+
               return [
                 yield* makeDomainEvent(input, {
                   type: "thread.model-selection-updated",
@@ -528,6 +598,7 @@ export const layer: Layer.Layer<
                 }),
               ];
             }
+
             case "provider_session.updated":
               return [
                 yield* makeDomainEvent(input, {
@@ -537,11 +608,13 @@ export const layer: Layer.Layer<
               ];
             case "provider_thread.updated": {
               const threadId = input.event.providerThread.appThreadId ?? input.threadId;
+
               const updated = yield* makeDomainEvent(input, {
                 type: "provider-thread.updated",
                 threadId,
                 payload: input.event.providerThread,
               });
+
               return input.event.retainedNativeTurnIds === undefined
                 ? [updated]
                 : [
@@ -553,6 +626,7 @@ export const layer: Layer.Layer<
                     })),
                   ];
             }
+
             case "provider_turn.updated":
               return [
                 ...(["completed", "interrupted", "failed", "cancelled"].includes(
@@ -565,17 +639,27 @@ export const layer: Layer.Layer<
                       input.event.retainedRuntimeRequestIds,
                     )
                   : []),
-                yield* makeDomainEvent(input, {
-                  type: "provider-turn.updated",
-                  ...(input.event.threadId === undefined ? {} : { threadId: input.event.threadId }),
-                  payload: input.event.providerTurn,
-                  nodeId: input.event.providerTurn.nodeId,
-                }),
+                yield* makeDomainEvent(
+                  input,
+                  input.event.threadId === undefined
+                    ? {
+                        type: "provider-turn.updated",
+                        payload: input.event.providerTurn,
+                        nodeId: input.event.providerTurn.nodeId,
+                      }
+                    : {
+                        type: "provider-turn.updated",
+                        threadId: input.event.threadId,
+                        payload: input.event.providerTurn,
+                        nodeId: input.event.providerTurn.nodeId,
+                      },
+                ),
               ];
             case "node.updated":
               // Adapters send an unchanged node again with each text delta. Compare with the
               // stored node, not the last one sent, because the server also writes nodes.
               if (yield* projections.isNodeStored(input.event.node)) return [];
+
               return [
                 yield* makeDomainEvent(input, {
                   type: "node.updated",
@@ -619,20 +703,31 @@ export const layer: Layer.Layer<
               ];
             case "runtime_request.updated":
               return [
-                yield* makeDomainEvent(input, {
-                  type: "runtime-request.updated",
-                  ...(input.event.threadId === undefined ? {} : { threadId: input.event.threadId }),
-                  payload: input.event.runtimeRequest,
-                  nodeId: input.event.runtimeRequest.nodeId,
-                }),
+                yield* makeDomainEvent(
+                  input,
+                  input.event.threadId === undefined
+                    ? {
+                        type: "runtime-request.updated",
+                        payload: input.event.runtimeRequest,
+                        nodeId: input.event.runtimeRequest.nodeId,
+                      }
+                    : {
+                        type: "runtime-request.updated",
+                        threadId: input.event.threadId,
+                        payload: input.event.runtimeRequest,
+                        nodeId: input.event.runtimeRequest.nodeId,
+                      },
+                ),
               ];
             case "plan.updated": {
               const occurredAt = yield* DateTime.now;
               const plan = input.event.plan;
+
               const previous =
                 plan.kind === "todo_list"
                   ? yield* projections.getPlan(plan.threadId, plan.id)
                   : undefined;
+
               const payload =
                 plan.kind === "todo_list"
                   ? withPlanStepDurations(
@@ -641,6 +736,7 @@ export const layer: Layer.Layer<
                       occurredAt,
                     )
                   : plan;
+
               return [
                 yield* makeDomainEvent(input, {
                   type: "plan.updated",
@@ -652,11 +748,13 @@ export const layer: Layer.Layer<
                 }),
               ];
             }
+
             case "steer.updated": {
               const item = yield* projections.getTurnItem({
                 threadId: input.event.threadId,
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
+
               if (
                 item?.type !== "user_message" ||
                 item.status === input.event.status ||
@@ -664,7 +762,9 @@ export const layer: Layer.Layer<
               ) {
                 return [];
               }
+
               const occurredAt = yield* DateTime.now;
+
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
@@ -681,6 +781,7 @@ export const layer: Layer.Layer<
                 }),
               ];
             }
+
             case "background_work.updated":
               return [];
             case "background_work.lost":
@@ -695,13 +796,17 @@ export const layer: Layer.Layer<
                 undefined,
                 input.event.retainedRuntimeRequestIds,
               );
+
               if (input.event.status !== "failed") {
                 return dismissed;
               }
+
               const occurredAt = yield* DateTime.now;
+
               const reported = (yield* agentScope.oomKilled(input.threadId))
                 ? { ...input.event.failure, message: "Killed: out of memory.", code: "oom_kill" }
                 : input.event.failure;
+
               // A proxied CLI can drop the reset time; the hub still knows when its pool refills.
               const endpoint =
                 reported.class === "usage_limit" && reported.resetAt == null
@@ -710,6 +815,7 @@ export const layer: Layer.Layer<
                       (instance) => instance?.snapshot.getSnapshot ?? Effect.undefined,
                     ))?.auth.endpoint
                   : undefined;
+
               const hubResetAt =
                 endpoint === undefined
                   ? null
@@ -721,6 +827,7 @@ export const layer: Layer.Layer<
                           : yield* projections.getThreadRecords(input.threadId, ["runs"], {
                               runIds: [input.runId],
                             });
+
                       return (
                         runs[0]?.modelSelection ??
                         (yield* projections.getThread(input.threadId)).modelSelection
@@ -731,29 +838,36 @@ export const layer: Layer.Layer<
                         usageLimitResets.resetAt(input.event.driver, endpoint, model),
                       ),
                     );
+
               const failure = hubResetAt === null ? reported : { ...reported, resetAt: hubResetAt };
+
+              const failureItem: Types.Mutable<Parameters<typeof makeProviderFailureTurnItem>[0]> =
+                {
+                  driver: input.event.driver,
+                  threadId: input.threadId,
+                  runId: input.runId ?? null,
+                  nodeId: input.nodeId ?? null,
+                  providerThreadId: input.event.providerThreadId,
+                  providerTurnId: input.event.providerTurnId,
+                  itemOrdinal: input.event.failureItemOrdinal,
+                  failure,
+                  occurredAt,
+                };
+
+              if (input.event.failureItemId !== undefined)
+                failureItem.id = input.event.failureItemId;
+
+              if (input.event.retry !== undefined) failureItem.retry = input.event.retry;
+
+              if (input.event.retryStartedAt !== undefined) {
+                failureItem.retryStartedAt = input.event.retryStartedAt;
+              }
+
               return [
                 ...dismissed,
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
-                  payload: makeProviderFailureTurnItem({
-                    ...(input.event.failureItemId === undefined
-                      ? {}
-                      : { id: input.event.failureItemId }),
-                    driver: input.event.driver,
-                    threadId: input.threadId,
-                    runId: input.runId ?? null,
-                    nodeId: input.nodeId ?? null,
-                    providerThreadId: input.event.providerThreadId,
-                    providerTurnId: input.event.providerTurnId,
-                    itemOrdinal: input.event.failureItemOrdinal,
-                    failure,
-                    ...(input.event.retry === undefined ? {} : { retry: input.event.retry }),
-                    ...(input.event.retryStartedAt === undefined
-                      ? {}
-                      : { retryStartedAt: input.event.retryStartedAt }),
-                    occurredAt,
-                  }),
+                  payload: makeProviderFailureTurnItem(failureItem),
                 }),
               ];
           }
@@ -779,44 +893,72 @@ export const layer: Layer.Layer<
         Effect.fnUntraced(
           function* (input) {
             const events = yield* normalize(input);
+
             if (events.length === 0) {
               return [];
             }
+
             const mapWriteError = (cause: unknown) =>
               new ProviderEventPublishError({
                 providerSessionId: input.providerSessionId,
                 eventCount: events.length,
                 cause,
               });
+
             if (input.writeIfProviderThreadOwner !== undefined) {
               const ownerResult = yield* eventSink
-                .writeIfProviderThreadOwner({
-                  guardPendingUserInputCancellations: true,
-                  ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-                  ...input.writeIfProviderThreadOwner,
-                  events,
-                })
+                .writeIfProviderThreadOwner(
+                  input.commandId === undefined
+                    ? {
+                        guardPendingUserInputCancellations: true,
+                        ...input.writeIfProviderThreadOwner,
+                        events,
+                      }
+                    : {
+                        guardPendingUserInputCancellations: true,
+                        commandId: input.commandId,
+                        ...input.writeIfProviderThreadOwner,
+                        events,
+                      },
+                )
                 .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
+
               return ownerResult.storedEvents;
             }
+
             if (input.writeIfRunCurrent === undefined) {
               return yield* eventSink
-                .write({
-                  guardPendingUserInputCancellations: true,
-                  ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-                  events,
-                })
+                .write(
+                  input.commandId === undefined
+                    ? { guardPendingUserInputCancellations: true, events }
+                    : {
+                        guardPendingUserInputCancellations: true,
+                        commandId: input.commandId,
+                        events,
+                      },
+                )
                 .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
             }
+
             const result = yield* eventSink
-              .writeIfRunCurrent({
-                guardPendingUserInputCancellations: true,
-                ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-                threadId: input.threadId,
-                ...input.writeIfRunCurrent,
-                events,
-              })
+              .writeIfRunCurrent(
+                input.commandId === undefined
+                  ? {
+                      guardPendingUserInputCancellations: true,
+                      threadId: input.threadId,
+                      ...input.writeIfRunCurrent,
+                      events,
+                    }
+                  : {
+                      guardPendingUserInputCancellations: true,
+                      commandId: input.commandId,
+                      threadId: input.threadId,
+                      ...input.writeIfRunCurrent,
+                      events,
+                    },
+              )
               .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
+
             return result.storedEvents;
           },
           (effect, input) =>
@@ -831,6 +973,7 @@ export const layer: Layer.Layer<
                   )
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
+
                   if (!instance?.snapshot.refreshUsage) return;
                   yield* instance.snapshot.refreshUsage.pipe(
                     Effect.ignoreCause({ log: true }),
@@ -841,24 +984,31 @@ export const layer: Layer.Layer<
               Effect.flatMap((storedEvents) =>
                 Effect.gen(function* () {
                   if (input.event.type !== "app_thread.created") return storedEvents;
+
                   const created = storedEvents.find(
                     (stored) => stored.event.type === "thread.created",
                   );
+
                   if (created?.event.type !== "thread.created") return storedEvents;
                   const child = created.event.payload;
+
                   if (child.worktreePath === null || child.branch === null) return storedEvents;
                   // Git renames before scanning committed threads. If that scan missed this
                   // creation, HEAD already has the new name, even if the parent moved away.
                   const branch = yield* git.resolveBranchName(child.worktreePath, "HEAD");
+
                   if (branch === null || branch === child.branch) return storedEvents;
                   const now = yield* DateTime.now;
+
                   const event = yield* makeDomainEvent(input, {
                     type: "thread.metadata-updated",
                     threadId: child.id,
                     payload: { ...child, branch, updatedAt: now },
                     occurredAt: now,
                   });
+
                   const synced = yield* eventSink.write({ events: [event] });
+
                   return [...storedEvents, ...synced];
                 }).pipe(
                   Effect.catchCause((cause) =>
@@ -893,6 +1043,7 @@ export const layer: Layer.Layer<
                   if (storedEvents.length === 0 || input.event.type !== "provider_turn.updated")
                     return;
                   const providerTurn = input.event.providerTurn;
+
                   if (
                     providerTurn.status !== "completed" &&
                     providerTurn.status !== "failed" &&
@@ -901,27 +1052,38 @@ export const layer: Layer.Layer<
                   )
                     return;
                   const key = `${input.providerInstanceId}:${providerTurn.id}`;
+
                   if (completedTurnAnalytics.has(key)) return;
                   completedTurnAnalytics.add(key);
+
                   if (completedTurnAnalytics.size > 4096) {
                     const oldest = completedTurnAnalytics.values().next().value;
+
                     if (oldest !== undefined) completedTurnAnalytics.delete(oldest);
                   }
-                  yield* analytics.turnCompleted({
-                    driver: input.event.driver,
-                    providerTurn,
-                    ...(input.analyticsContext === undefined
-                      ? {}
-                      : { context: input.analyticsContext }),
-                  });
+
+                  yield* analytics.turnCompleted(
+                    input.analyticsContext === undefined
+                      ? { driver: input.event.driver, providerTurn }
+                      : {
+                          driver: input.event.driver,
+                          providerTurn,
+                          context: input.analyticsContext,
+                        },
+                  );
                 }),
               ),
-              (effect) =>
-                input.event.type === "app_thread.created"
-                  ? threadCommands.withLock(input.event.appThread.id, effect)
-                  : input.event.type === "thread_model_selection.updated"
-                    ? threadCommands.withLock(input.event.threadId, effect)
-                    : effect,
+              (effect) => {
+                if (input.event.type === "app_thread.created") {
+                  return threadCommands.withLock(input.event.appThread.id, effect);
+                }
+
+                if (input.event.type === "thread_model_selection.updated") {
+                  return threadCommands.withLock(input.event.threadId, effect);
+                }
+
+                return effect;
+              },
             ),
         ),
     });

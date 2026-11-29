@@ -1,9 +1,16 @@
-import { ThreadId, type DesktopPreviewTabState } from "@t3tools/contracts";
+import {
+  ThreadId,
+  type DesktopPreviewTabState,
+  type PreviewSessionSnapshot,
+} from "@t3tools/contracts";
+import * as Data from "effect/Data";
 import { describe, expect, it } from "vite-plus/test";
 
 import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
 
 import { buildReportInput, createCaptureActivity, projectDesktopState } from "./usePreviewBridge";
+
+const NavStatus = Data.taggedEnum<PreviewSessionSnapshot["navStatus"]>();
 
 const favicon = {
   dataUrl: "data:image/png;base64,AAAA",
@@ -35,25 +42,32 @@ describe("buildReportInput", () => {
     const threadId = ThreadId.make("thread-1");
     const tabId = "tab-1";
     const url = "http://localhost:3000/app";
-    let lastReport = {
-      lastReportedUrl: null as string | null,
-      lastReportedKind: null as DesktopPreviewTabState["navStatus"]["kind"] | null,
-      lastReportedTitle: null as string | null,
+
+    let lastReport: Pick<
+      Parameters<typeof buildReportInput>[0],
+      "lastReportedUrl" | "lastReportedKind" | "lastReportedTitle"
+    > = {
+      lastReportedUrl: null,
+      lastReportedKind: null,
+      lastReportedTitle: null,
     };
+
     const report = (nextState: DesktopPreviewTabState) => {
       const result = buildReportInput({ threadId, tabId, state: nextState, ...lastReport });
+
       if (result) {
         lastReport = result;
       }
+
       return result?.input.navStatus ?? null;
     };
 
     const loaded = state({ kind: "Success", url, title: "Original title" });
-    expect(report(loaded)).toEqual({ _tag: "Success", url, title: "Original title" });
+    expect(report(loaded)).toEqual(NavStatus.Success({ url, title: "Original title" }));
     expect(report(loaded)).toBeNull();
 
     const retitled = state({ kind: "Success", url, title: "Updated title" });
-    expect(report(retitled)).toEqual({ _tag: "Success", url, title: "Updated title" });
+    expect(report(retitled)).toEqual(NavStatus.Success({ url, title: "Updated title" }));
     expect(
       report({
         ...retitled,
@@ -77,13 +91,14 @@ describe("projectDesktopState", () => {
           description: "failed",
         }),
       ).navStatus,
-    ).toEqual({
-      _tag: "LoadFailed",
-      url: "https://example.com/",
-      title: "",
-      code: -105,
-      description: "failed",
-    });
+    ).toEqual(
+      NavStatus.LoadFailed({
+        url: "https://example.com/",
+        title: "",
+        code: -105,
+        description: "failed",
+      }),
+    );
   });
 
   it("shows a retained icon only while the current document has the captured origin", () => {

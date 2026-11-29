@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import { ChildProcess, ChildProcessSpawner, CommandLine } from "effect/process";
 
 import {
   type DevShareError,
@@ -34,10 +34,11 @@ const spawnerLayer = (input: {
   readonly serve?: CallResult;
   readonly serveStatus?: CallResult & { readonly stdout?: string };
   readonly liveLoopbackPorts?: ReadonlyArray<number>;
-  readonly calls?: Array<ReadonlyArray<string>>;
+  readonly calls?: Array<ReadonlyArray<CommandLine.Word>>;
 }) => {
   const live = new Set(input.liveLoopbackPorts ?? []);
   const unused = Effect.die("unused in dev-share tests");
+
   const net = Layer.succeed(NetService.NetService, {
     hasListenerOnHost: (port: number) => Effect.succeed(live.has(port)),
     canListenOnHost: () => unused,
@@ -46,12 +47,14 @@ const spawnerLayer = (input: {
     reserveLoopbackPort: () => unused,
     findAvailablePort: () => unused,
   });
+
   const spawner = Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
     ChildProcessSpawner.make((command) => {
-      const args = "args" in command ? (command.args as ReadonlyArray<string>) : [];
+      const args = ChildProcess.isStandardCommand(command) ? command.args : [];
       input.calls?.push(args);
       const isServeStatus = args[0] === "serve" && args.includes("status");
+
       const result: CallResult & { readonly stdout?: string } = isServeStatus
         ? (input.serveStatus ?? { exitCode: 0, stdout: "{}" })
         : args.includes("status")
@@ -77,6 +80,7 @@ const spawnerLayer = (input: {
       );
     }),
   );
+
   return Layer.merge(spawner, net);
 };
 
@@ -88,6 +92,7 @@ describe("unshareDevServer", () => {
       const result = yield* unshareDevServer(5788).pipe(
         Effect.provide(spawnerLayer({ off: { exitCode: 1, stderr: NO_HANDLER_STDERR } })),
       );
+
       assert.isTrue(result.cleared);
     }),
   );
@@ -97,6 +102,7 @@ describe("unshareDevServer", () => {
       const result = yield* unshareDevServer(5788).pipe(
         Effect.provide(spawnerLayer({ off: { exitCode: 1, stderr: "permission denied" } })),
       );
+
       assert.isFalse(result.cleared);
       assert.include(result.explanation, "permission denied");
       assert.equal(result.cause?._tag, "TailscaleCommandExitError");
@@ -109,7 +115,7 @@ describe("shareDevServer", () => {
   // 127.0.0.1 target would proxy to a loopback nothing listens on.
   it.effect("proxies to the localhost name Vite binds, not 127.0.0.1", () =>
     Effect.gen(function* () {
-      const calls: Array<ReadonlyArray<string>> = [];
+      const calls: Array<ReadonlyArray<CommandLine.Word>> = [];
       yield* shareDevServer({ webPort: 5788 }).pipe(
         Effect.provide(spawnerLayer({ off: { exitCode: 0 }, calls })),
       );
@@ -158,7 +164,8 @@ describe("shareDevServer", () => {
 
   it.effect("leaves a mapping that another running server holds alone", () =>
     Effect.gen(function* () {
-      const calls: Array<ReadonlyArray<string>> = [];
+      const calls: Array<ReadonlyArray<CommandLine.Word>> = [];
+
       const error: DevShareError = yield* shareDevServer({ webPort: 5788 }).pipe(
         Effect.provide(
           spawnerLayer({
@@ -180,7 +187,7 @@ describe("shareDevServer", () => {
 
   it.effect("replaces a mapping that dials a port nothing listens on", () =>
     Effect.gen(function* () {
-      const calls: Array<ReadonlyArray<string>> = [];
+      const calls: Array<ReadonlyArray<CommandLine.Word>> = [];
       yield* shareDevServer({ webPort: 5788 }).pipe(
         Effect.provide(
           spawnerLayer({
@@ -200,7 +207,8 @@ describe("shareDevServer", () => {
 
   it.effect("leaves the port alone when its mapping cannot be read", () =>
     Effect.gen(function* () {
-      const calls: Array<ReadonlyArray<string>> = [];
+      const calls: Array<ReadonlyArray<CommandLine.Word>> = [];
+
       const error: DevShareError = yield* shareDevServer({ webPort: 5788 }).pipe(
         Effect.provide(
           spawnerLayer({ serveStatus: { exitCode: 1, stderr: "permission denied" }, calls }),

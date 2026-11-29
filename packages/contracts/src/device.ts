@@ -6,12 +6,14 @@ import { ThreadId, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts
 import { SettingsSecretValue } from "./settingsSecretValue.ts";
 
 export const DevicePlatform = Schema.Literals(["ios", "android"]);
+
 export type DevicePlatform = typeof DevicePlatform.Type;
 
 export const DeviceHostId = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
+
 export type DeviceHostId = typeof DeviceHostId.Type;
 
-export const LOCAL_DEVICE_HOST_ID = "local" as DeviceHostId;
+export const LOCAL_DEVICE_HOST_ID = DeviceHostId.make("local");
 export const LOCAL_DEVICE_HOST_LABEL = "This machine";
 
 const ConfiguredDeviceHostId = DeviceHostId.check(
@@ -28,6 +30,7 @@ export const SshDeviceHostConfig = Schema.Struct({
   identityFile: Schema.optional(TrimmedNonEmptyString),
   port: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }))),
 });
+
 export type SshDeviceHostConfig = typeof SshDeviceHostConfig.Type;
 
 /**
@@ -67,6 +70,7 @@ export const EasDeviceHostConfig = Schema.Struct({
       "Idle minutes must be smaller than session minutes.",
   ),
 );
+
 export type EasDeviceHostConfig = typeof EasDeviceHostConfig.Type;
 
 /**
@@ -95,6 +99,7 @@ export const SimlockDeviceHostConfig = Schema.Struct({
     Schema.withDecodingDefaultKey(Effect.succeed(60)),
   ),
 });
+
 export type SimlockDeviceHostConfig = typeof SimlockDeviceHostConfig.Type;
 
 export type DeviceHostConfig = SshDeviceHostConfig | EasDeviceHostConfig | SimlockDeviceHostConfig;
@@ -122,6 +127,7 @@ export const DeviceEasAccountInput = Schema.Struct({
   hostId: Schema.optional(DeviceHostId),
   accessToken: Schema.optional(SettingsSecretValue),
 });
+
 export type DeviceEasAccountInput = typeof DeviceEasAccountInput.Type;
 
 export const DeviceEasAccount = Schema.Struct({
@@ -129,6 +135,7 @@ export const DeviceEasAccount = Schema.Struct({
   credentialSource: Schema.Literals(["settings", "env", "eas-login"]),
   apps: Schema.Array(Schema.Struct({ id: Schema.String, fullName: Schema.String })),
 });
+
 export type DeviceEasAccount = typeof DeviceEasAccount.Type;
 
 export const DeviceSimlockIdentityInput = Schema.Struct({
@@ -138,6 +145,7 @@ export const DeviceSimlockIdentityInput = Schema.Struct({
   hostId: Schema.optional(DeviceHostId),
   agentToken: Schema.optional(SettingsSecretValue),
 });
+
 export type DeviceSimlockIdentityInput = typeof DeviceSimlockIdentityInput.Type;
 
 export const DeviceSimlockIdentity = Schema.Struct({
@@ -147,6 +155,7 @@ export const DeviceSimlockIdentity = Schema.Struct({
   /** `env`: this machine's AGENT_DEVICE_DAEMON_AUTH_TOKEN, used because it targets this gateway. */
   tokenSource: Schema.Literals(["entered", "settings", "env"]),
 });
+
 export type DeviceSimlockIdentity = typeof DeviceSimlockIdentity.Type;
 
 export class DeviceSimlockIdentityError extends Schema.TaggedError<DeviceSimlockIdentityError>()(
@@ -170,6 +179,7 @@ export class DeviceEasAccountError extends Schema.TaggedError<DeviceEasAccountEr
 }
 
 export const DeviceId = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
+
 export type DeviceId = typeof DeviceId.Type;
 
 export const DeviceSummary = Schema.Struct({
@@ -181,6 +191,7 @@ export const DeviceSummary = Schema.Struct({
   booted: Schema.Boolean,
   physical: Schema.Boolean,
 });
+
 export type DeviceSummary = typeof DeviceSummary.Type;
 
 export const DevicePlatformAvailability = Schema.Struct({
@@ -188,6 +199,7 @@ export const DevicePlatformAvailability = Schema.Struct({
   available: Schema.Boolean,
   reason: Schema.optional(Schema.String),
 });
+
 export type DevicePlatformAvailability = typeof DevicePlatformAvailability.Type;
 
 export const DeviceToolVersion = Schema.Struct({
@@ -195,12 +207,14 @@ export const DeviceToolVersion = Schema.Struct({
   installedVersions: Schema.Array(Schema.String),
   runningVersion: Schema.NullOr(Schema.String),
 });
+
 export type DeviceToolVersion = typeof DeviceToolVersion.Type;
 
 export const DeviceToolVersions = Schema.Struct({
   hub: DeviceToolVersion,
   agent: DeviceToolVersion,
 });
+
 export type DeviceToolVersions = typeof DeviceToolVersions.Type;
 
 const deviceHostSummaryFields = {
@@ -212,23 +226,28 @@ const deviceHostSummaryFields = {
   hubInstalled: Schema.Boolean,
   agentDeviceInstalled: Schema.Boolean,
 };
+
 const MachineDeviceHostSummary = Schema.Struct({
   ...deviceHostSummaryFields,
   kind: Schema.Literals(["local", "ssh"]),
 });
+
 const EasDeviceHostSummary = Schema.Struct({
   ...deviceHostSummaryFields,
   kind: Schema.Literal("eas"),
 });
+
 const SimlockDeviceHostSummary = Schema.Struct({
   ...deviceHostSummaryFields,
   kind: Schema.Literal("simlock"),
 });
+
 export const DeviceHostSummary = Schema.Union([
   MachineDeviceHostSummary,
   EasDeviceHostSummary,
   SimlockDeviceHostSummary,
 ]);
+
 export type DeviceHostSummary = typeof DeviceHostSummary.Type;
 
 export const DeviceHostStatus = Schema.Literals([
@@ -239,6 +258,7 @@ export const DeviceHostStatus = Schema.Literals([
   "ready",
   "failed",
 ]);
+
 export type DeviceHostStatus = typeof DeviceHostStatus.Type;
 
 export const DeviceSession = Schema.Struct({
@@ -248,6 +268,7 @@ export const DeviceSession = Schema.Struct({
   platform: DevicePlatform,
   openedAt: Schema.String,
 });
+
 export type DeviceSession = typeof DeviceSession.Type;
 
 export const DeviceHostStatuses = Schema.Record(
@@ -293,6 +314,7 @@ const DeviceServiceStateWire = Schema.Struct({
   easHosts: Schema.optional(Schema.Array(EasDeviceHostSummary)),
   simlockHosts: Schema.optional(Schema.Array(SimlockDeviceHostSummary)),
 });
+
 const DeviceServiceStateDecoded = Schema.Struct({
   ...deviceServiceStateFields,
   hosts: Schema.Array(DeviceHostSummary),
@@ -325,6 +347,7 @@ export const DeviceServiceState = DeviceServiceStateWire.pipe(
     }),
   ),
 );
+
 export type DeviceServiceState = typeof DeviceServiceState.Type;
 
 export const DeviceListInput = Schema.Struct({
@@ -332,6 +355,7 @@ export const DeviceListInput = Schema.Struct({
   inspectOnly: Schema.optional(Schema.Boolean),
   retryHostId: Schema.optional(DeviceHostId),
 });
+
 export type DeviceListInput = typeof DeviceListInput.Type;
 
 export const DeviceConfigureInput = Schema.Struct({
@@ -339,6 +363,7 @@ export const DeviceConfigureInput = Schema.Struct({
   agentAccessEnabled: Schema.optional(Schema.Boolean),
   onboardingCompleted: Schema.optional(Schema.Boolean),
 });
+
 export type DeviceConfigureInput = typeof DeviceConfigureInput.Type;
 
 export const DeviceOpenInput = Schema.Struct({
@@ -349,6 +374,7 @@ export const DeviceOpenInput = Schema.Struct({
   /** Boot the simulator or emulator when it is not running. Defaults to true. */
   boot: Schema.optional(Schema.Boolean),
 });
+
 export type DeviceOpenInput = typeof DeviceOpenInput.Type;
 
 export const DeviceCloseInput = Schema.Struct({
@@ -359,6 +385,7 @@ export const DeviceCloseInput = Schema.Struct({
   /** Also shut the simulator or emulator down. Defaults to false. */
   shutdown: Schema.optional(Schema.Boolean),
 });
+
 export type DeviceCloseInput = typeof DeviceCloseInput.Type;
 
 export const DeviceShutdownInput = Schema.Struct({
@@ -366,12 +393,15 @@ export const DeviceShutdownInput = Schema.Struct({
   deviceId: DeviceId,
   platform: DevicePlatform,
 });
+
 export type DeviceShutdownInput = typeof DeviceShutdownInput.Type;
 
 export const DeviceAppearance = Schema.Literals(["light", "dark"]);
+
 export type DeviceAppearance = typeof DeviceAppearance.Type;
 
 export const DeviceTextSize = Schema.Literals(["small", "default", "large", "extra-large"]);
+
 export type DeviceTextSize = typeof DeviceTextSize.Type;
 
 export const DeviceColorFilter = Schema.Literals([
@@ -381,6 +411,7 @@ export const DeviceColorFilter = Schema.Literals([
   "green-red",
   "blue-yellow",
 ]);
+
 export type DeviceColorFilter = typeof DeviceColorFilter.Type;
 
 export const DeviceOrientation = Schema.Literals([
@@ -389,6 +420,7 @@ export const DeviceOrientation = Schema.Literals([
   "portrait_upside_down",
   "landscape_right",
 ]);
+
 export type DeviceOrientation = typeof DeviceOrientation.Type;
 
 export const DeviceSettings = Schema.Struct({
@@ -406,6 +438,7 @@ export const DeviceSettings = Schema.Struct({
     Schema.NullOr(Schema.Struct({ latitude: Schema.Number, longitude: Schema.Number })),
   ),
 });
+
 export type DeviceSettings = typeof DeviceSettings.Type;
 
 export const DeviceForegroundApp = Schema.Struct({
@@ -413,6 +446,7 @@ export const DeviceForegroundApp = Schema.Struct({
   name: Schema.optional(Schema.String),
   version: Schema.optional(Schema.String),
 });
+
 export type DeviceForegroundApp = typeof DeviceForegroundApp.Type;
 
 export const DeviceDetail = Schema.Struct({
@@ -422,6 +456,7 @@ export const DeviceDetail = Schema.Struct({
   foregroundApp: Schema.NullOr(DeviceForegroundApp),
   readAt: Schema.String,
 });
+
 export type DeviceDetail = typeof DeviceDetail.Type;
 
 export const DevicePermission = Schema.Literals([
@@ -437,6 +472,7 @@ export const DevicePermission = Schema.Literals([
   "media-library",
   "faceid",
 ]);
+
 export type DevicePermission = typeof DevicePermission.Type;
 
 const DeviceTarget = {
@@ -512,10 +548,13 @@ export const DeviceActionInput = Schema.Union([
     payload: Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.Unknown)]),
   }),
 ]);
+
 export type DeviceActionInput = typeof DeviceActionInput.Type;
+
 export type DeviceActionType = DeviceActionInput["type"];
 
 export const DeviceDetailInput = Schema.Struct(DeviceTarget);
+
 export type DeviceDetailInput = typeof DeviceDetailInput.Type;
 
 export class DeviceHostUnavailableError extends Schema.TaggedError<DeviceHostUnavailableError>()(
@@ -571,7 +610,9 @@ export class DeviceBootError extends Schema.TaggedError<DeviceBootError>()("Devi
       timeout: "The device did not become ready in time.",
       launch_failed: "The simulator or emulator could not start.",
     }[this.reason];
+
     const summary = `Device ${this.deviceId} failed to boot: ${explanation}`;
+
     return this.diagnostics
       ? `${summary}\n\n${this.diagnostics}`
       : `${summary} The device host sent no details. Try again or open another device; if it keeps failing, check the device on that host.`;
@@ -604,6 +645,7 @@ export class DeviceOperationError extends Schema.TaggedError<DeviceOperationErro
       package_manager_missing:
         "Device support needs npm, which is not on the T3 server's PATH. Install npm (it comes with Node.js from nodejs.org), restart Winograd, then retry.",
     }[this.reason];
+
     return `Device ${this.operation} failed: ${explanation}`;
   }
 }
@@ -631,6 +673,7 @@ export const DeviceError = Schema.Union([
   DeviceOperationError,
   DeviceActionUnavailableError,
 ]);
+
 export type DeviceError = typeof DeviceError.Type;
 
 export const DeviceToolListResult = Schema.Struct({
@@ -639,6 +682,7 @@ export const DeviceToolListResult = Schema.Struct({
   devices: Schema.Array(DeviceSummary),
   open: Schema.Array(Schema.Struct({ hostId: DeviceHostId, deviceId: DeviceId })),
 });
+
 export type DeviceToolListResult = typeof DeviceToolListResult.Type;
 
 export const DeviceToolOpenInput = Schema.Struct({
@@ -656,6 +700,7 @@ export const DeviceToolOpenInput = Schema.Struct({
     DeviceHostId.annotate({ description: "Host from `device_list`. Default local." }),
   ),
 });
+
 export type DeviceToolOpenInput = typeof DeviceToolOpenInput.Type;
 
 export const DeviceToolOpenResult = Schema.Struct({
@@ -667,6 +712,7 @@ export const DeviceToolOpenResult = Schema.Struct({
   }),
   quickStart: Schema.String,
 });
+
 export type DeviceToolOpenResult = typeof DeviceToolOpenResult.Type;
 
 export const DeviceToolTargetInput = Schema.Struct({
@@ -677,6 +723,7 @@ export const DeviceToolTargetInput = Schema.Struct({
   ),
   hostId: Schema.optional(DeviceHostId),
 });
+
 export type DeviceToolTargetInput = typeof DeviceToolTargetInput.Type;
 
 export const DeviceToolScreenshotResult = Schema.Struct({
@@ -688,6 +735,7 @@ export const DeviceToolScreenshotResult = Schema.Struct({
     height: Schema.Int,
   }),
 });
+
 export type DeviceToolScreenshotResult = typeof DeviceToolScreenshotResult.Type;
 
 export const DeviceToolCloseInput = Schema.Struct({
@@ -703,6 +751,7 @@ export const DeviceToolCloseInput = Schema.Struct({
     }),
   ),
 });
+
 export type DeviceToolCloseInput = typeof DeviceToolCloseInput.Type;
 
 export class DeviceToolUnavailableError extends Schema.TaggedError<DeviceToolUnavailableError>()(
@@ -726,13 +775,16 @@ export const DeviceToolError = Schema.Union([
   DeviceOperationError,
   DeviceActionUnavailableError,
 ]);
+
 export type DeviceToolError = typeof DeviceToolError.Type;
 
 export function deviceToolInstallMessage(name: string, tool: DeviceToolVersion | undefined) {
   if (!tool) return `Installing ${name}…`;
+
   const previous =
     tool.runningVersion ??
     [...tool.installedVersions].sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1);
+
   return previous && !tool.installedVersions.includes(tool.requiredVersion)
     ? `Updating ${name} from ${previous} to ${tool.requiredVersion}…`
     : `Installing ${name} ${tool.requiredVersion}…`;

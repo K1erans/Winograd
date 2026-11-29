@@ -41,27 +41,35 @@ function overallConnectionState(
   if (environments.length === 0) {
     return "available";
   }
+
   if (networkStatus === "offline") {
     return "offline";
   }
+
   if (environments.some((environment) => environment.connectionState === "connected")) {
     return "connected";
   }
+
   if (environments.some((environment) => environment.connectionState === "reconnecting")) {
     return "reconnecting";
   }
+
   if (environments.some((environment) => environment.connectionState === "connecting")) {
     return "connecting";
   }
+
   if (environments.some((environment) => environment.connectionState === "unsupported")) {
     return "unsupported";
   }
+
   if (environments.some((environment) => environment.connectionState === "error")) {
     return "error";
   }
+
   if (environments.some((environment) => environment.connectionState === "offline")) {
     return "offline";
   }
+
   return "available";
 }
 
@@ -71,30 +79,43 @@ export function projectWorkspaceConnectionState(input: {
   readonly environments: ReadonlyArray<WorkspaceEnvironment>;
 }): WorkspaceConnectionState {
   const activeEnvironments = input.environments.filter((environment) => environment.isEnabled);
+
   const failedEnvironment = activeEnvironments.find(
     (environment) => environment.connectionError !== null,
   );
+
   const connectingEnvironments = activeEnvironments.filter(
     (environment) =>
       environment.connectionState === "connecting" ||
       environment.connectionState === "reconnecting",
   );
 
-  return {
-    isLoadingConnections: !input.isReady,
-    hasConnections: input.environments.length > 0,
-    hasReadyEnvironment:
-      input.networkStatus !== "offline" &&
-      activeEnvironments.some((environment) => environment.connectionState === "connected"),
-    hasConnectingEnvironment: connectingEnvironments.length > 0,
-    connectingEnvironments,
-    connectionState: overallConnectionState(activeEnvironments, input.networkStatus),
-    connectionError: failedEnvironment?.connectionError ?? null,
-    ...(failedEnvironment?.i18nConnectionError !== undefined
-      ? { i18nConnectionError: failedEnvironment.i18nConnectionError }
-      : {}),
-    networkStatus: input.networkStatus,
-  };
+  return failedEnvironment?.i18nConnectionError !== undefined
+    ? {
+        isLoadingConnections: !input.isReady,
+        hasConnections: input.environments.length > 0,
+        hasReadyEnvironment:
+          input.networkStatus !== "offline" &&
+          activeEnvironments.some((environment) => environment.connectionState === "connected"),
+        hasConnectingEnvironment: connectingEnvironments.length > 0,
+        connectingEnvironments,
+        connectionState: overallConnectionState(activeEnvironments, input.networkStatus),
+        connectionError: failedEnvironment?.connectionError ?? null,
+        i18nConnectionError: failedEnvironment.i18nConnectionError,
+        networkStatus: input.networkStatus,
+      }
+    : {
+        isLoadingConnections: !input.isReady,
+        hasConnections: input.environments.length > 0,
+        hasReadyEnvironment:
+          input.networkStatus !== "offline" &&
+          activeEnvironments.some((environment) => environment.connectionState === "connected"),
+        hasConnectingEnvironment: connectingEnvironments.length > 0,
+        connectingEnvironments,
+        connectionState: overallConnectionState(activeEnvironments, input.networkStatus),
+        connectionError: failedEnvironment?.connectionError ?? null,
+        networkStatus: input.networkStatus,
+      };
 }
 
 export function projectWorkspaceState(input: {

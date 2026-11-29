@@ -1,13 +1,18 @@
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPairingAppLink,
   readPairingAppLink,
   RemoteBackendUrlMissingError,
+  RemotePairingCodeMissingError,
   RemotePairingTokenMissingError,
   RemotePairingUrlInvalidError,
   resolveRemotePairingTarget,
 } from "./remote.ts";
+
+const isRemotePairingUrlInvalidError = Schema.is(RemotePairingUrlInvalidError);
+const isRemotePairingCodeMissingError = Schema.is(RemotePairingCodeMissingError);
 
 describe("remote", () => {
   it("derives backend urls and token from a pairing url", () => {
@@ -114,6 +119,7 @@ describe("remote", () => {
 
   it("rejects unsupported direct pairing URL protocols", () => {
     let pairingUrlError: unknown;
+
     try {
       resolveRemotePairingTarget({
         pairingUrl: "ftp://remote.example.com/pair#token=pairing-token",
@@ -123,8 +129,13 @@ describe("remote", () => {
     }
 
     expect(pairingUrlError).toBeInstanceOf(RemotePairingUrlInvalidError);
+
+    if (!isRemotePairingUrlInvalidError(pairingUrlError)) {
+      expect.unreachable("expected RemotePairingUrlInvalidError");
+    }
+
     expect(pairingUrlError).toMatchObject({ protocol: "ftp:" });
-    expect((pairingUrlError as RemotePairingUrlInvalidError).cause).toBeUndefined();
+    expect(pairingUrlError.cause).toBeUndefined();
   });
 
   it("uses distinct structural errors for missing pairing inputs", () => {
@@ -132,16 +143,24 @@ describe("remote", () => {
     expect(() =>
       resolveRemotePairingTarget({ pairingUrl: "https://remote.example.com/pair" }),
     ).toThrowError(RemotePairingTokenMissingError);
-    expect(() =>
+
+    let missingCodeError: unknown;
+
+    try {
       resolveRemotePairingTarget({
         host: "https://user:secret@remote.example.com/path?token=sensitive#fragment",
-      }),
-    ).toThrowError(
-      expect.objectContaining({
-        _tag: "RemotePairingCodeMissingError",
-        host: "remote.example.com",
-      }),
-    );
+      });
+    } catch (cause) {
+      missingCodeError = cause;
+    }
+
+    expect(missingCodeError).toBeInstanceOf(RemotePairingCodeMissingError);
+
+    if (!isRemotePairingCodeMissingError(missingCodeError)) {
+      expect.unreachable("expected RemotePairingCodeMissingError");
+    }
+
+    expect(missingCodeError.host).toBe("remote.example.com");
   });
 
   it("round-trips pairing urls through app links on every channel scheme", () => {

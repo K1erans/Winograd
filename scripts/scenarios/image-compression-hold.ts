@@ -26,6 +26,7 @@ export const holdImageCompression = (browser: Browser) =>
     const hold: CompressionHold = {
       release: () => {
         hold.released = true;
+
         for (const resume of hold.held.splice(0)) resume();
       },
       releaseNext: () => {
@@ -38,9 +39,12 @@ export const holdImageCompression = (browser: Browser) =>
       compressionDecodes: 0,
       inFlight: 0,
     };
+
     window.compressionHold = hold;
+
     const track = async <T>(work: () => Promise<T>) => {
       hold.inFlight++;
+
       try {
         return await work();
       } finally {
@@ -49,13 +53,16 @@ export const holdImageCompression = (browser: Browser) =>
     };
 
     const decode = window.createImageBitmap.bind(window);
+    // SAFETY: The wrapper forwards every argument to the native overloads unchanged.
     window.createImageBitmap = ((source: ImageBitmapSource, ...rest: [ImageBitmapOptions?]) =>
       track(async () => {
         // Only attachment compression decodes with an orientation; placeholder thumbnails do not.
         if (rest[0]?.imageOrientation === undefined) return decode(source, ...rest);
+
         if (!hold.released) await new Promise<void>((resume) => hold.held.push(resume));
         const bitmap = await decode(source, ...rest);
         hold.compressionDecodes++;
+
         return bitmap;
       })) as typeof createImageBitmap;
 
@@ -63,6 +70,7 @@ export const holdImageCompression = (browser: Browser) =>
     OffscreenCanvas.prototype.convertToBlob = function (options) {
       return track(() => convertToBlob.call(this, options));
     };
+
     const readAsDataURL = FileReader.prototype.readAsDataURL;
     FileReader.prototype.readAsDataURL = function (blob) {
       hold.inFlight++;
@@ -76,13 +84,17 @@ export const pasteWideScreenshot = (browser: Browser) =>
   browser.evaluate(async () => {
     const canvas = new OffscreenCanvas(2200, 20);
     canvas.getContext("2d")!.fillRect(0, 0, 2200, 20);
+
     const file = new File([await canvas.convertToBlob({ type: "image/png" })], "screenshot.png", {
       type: "image/png",
     });
+
     const clipboardData = new DataTransfer();
     clipboardData.items.add(file);
     const editor = document.querySelector('[contenteditable="true"]');
+
     if (!editor) throw new Error("No composer editor to paste into");
+
     return editor.dispatchEvent(
       new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
     );
@@ -95,12 +107,14 @@ export const pasteWideScreenshot = (browser: Browser) =>
 export const finishImageCompression = async (browser: Browser) => {
   await browser.evaluate(() => {
     window.compressionHold!.release();
+
     return null;
   });
   await expect
     .poll(() =>
       browser.evaluate(() => {
         const hold = window.compressionHold!;
+
         return hold.released && hold.compressionDecodes > 0 && hold.inFlight === 0;
       }),
     )
@@ -115,12 +129,14 @@ export const expectHeldImageCompressions = (browser: Browser, count: number) =>
 export const finishNextImageCompression = async (browser: Browser) => {
   await browser.evaluate(() => {
     window.compressionHold!.releaseNext();
+
     return null;
   });
   await expect
     .poll(() =>
       browser.evaluate(() => {
         const hold = window.compressionHold!;
+
         return (
           hold.compressionDecodes === hold.releasedDecodes && hold.inFlight === hold.held.length
         );

@@ -16,12 +16,14 @@ function harness(
   env: NodeJS.ProcessEnv = {},
 ) {
   const calls: Array<SourceControlHost.SourceControlProcessInput> = [];
+
   const layer = GitCafeCredentials.layer.pipe(
     Layer.provide(
       TestSourceControlHost.layer({
         process: {
           run: (input) => {
             calls.push(input);
+
             return run(input);
           },
         },
@@ -30,6 +32,7 @@ function harness(
     Layer.provide(Layer.succeed(HostProcess.Environment, env)),
     Layer.provide(Layer.succeed(HostProcess.WorkingDirectory, "/server")),
   );
+
   return { layer, calls };
 }
 
@@ -38,6 +41,7 @@ describe("GitCafeCredentials", () => {
     const token = { CAFE_TOKEN: "env-token" };
     assert.strictEqual(GitCafeCredentials.environmentToken("git.cafe", token), "env-token");
     assert.isNull(GitCafeCredentials.environmentToken("staging.git.cafe", token));
+
     for (const CAFE_HOST of ["https://staging.git.cafe/api", "staging.git.cafe"]) {
       const staging = { ...token, CAFE_HOST };
       assert.strictEqual(
@@ -46,6 +50,7 @@ describe("GitCafeCredentials", () => {
       );
       assert.isNull(GitCafeCredentials.environmentToken("git.cafe", staging));
     }
+
     assert.isNull(GitCafeCredentials.environmentToken("git.cafe", { CAFE_TOKEN: " " }));
   });
 
@@ -53,6 +58,7 @@ describe("GitCafeCredentials", () => {
     const { layer, calls } = harness(() => Effect.die("cafe must not run"), {
       CAFE_TOKEN: "env-token",
     });
+
     return Effect.gen(function* () {
       const credentials = yield* GitCafeCredentials.GitCafeCredentials;
       const credential = yield* credentials.get("git.cafe");
@@ -64,12 +70,14 @@ describe("GitCafeCredentials", () => {
 
   it.effect("uses a token saved in Settings for git.cafe only, ahead of CAFE_TOKEN", () => {
     const calls: Array<SourceControlHost.SourceControlProcessInput> = [];
+
     const layer = GitCafeCredentials.layer.pipe(
       Layer.provideMerge(
         TestSourceControlHost.layer({
           process: {
             run: (input) => {
               calls.push(input);
+
               return Effect.succeed(processOutput("password=gct_staging\n"));
             },
           },
@@ -78,6 +86,7 @@ describe("GitCafeCredentials", () => {
       Layer.provide(Layer.succeed(HostProcess.Environment, { CAFE_TOKEN: "env-token" })),
       Layer.provide(Layer.succeed(HostProcess.WorkingDirectory, "/server")),
     );
+
     return Effect.gen(function* () {
       const credentials = yield* GitCafeCredentials.GitCafeCredentials;
       const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
@@ -122,6 +131,7 @@ describe("GitCafeCredentials", () => {
         processOutput("protocol=https\nhost=staging.git.cafe\nusername=alice\npassword=gct_1\n"),
       ),
     );
+
     return Effect.gen(function* () {
       const credentials = yield* GitCafeCredentials.GitCafeCredentials;
       const credential = yield* credentials.get("Staging.Git.Cafe");
@@ -158,6 +168,7 @@ describe("GitCafeCredentials", () => {
           )
         : Effect.succeed(processOutput("password=gct_1\n")),
     );
+
     return Effect.gen(function* () {
       const credentials = yield* GitCafeCredentials.GitCafeCredentials;
       const error = yield* Effect.flip(credentials.get("git.cafe"));

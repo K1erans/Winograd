@@ -37,57 +37,69 @@ export function resolveV2ItemSupport(projection: Projection, itemId: TurnItemId)
     projection.turnItems.find((candidate) => candidate.id === itemId) ??
     projection.visibleTurnItems.find((candidate) => candidate.sourceItemId === itemId)?.item ??
     null;
+
   if (item === null) return EMPTY_V2_ITEM_SUPPORT;
 
   const run =
     item.runId === null
       ? null
       : (projection.runs.find((candidate) => candidate.id === item.runId) ?? null);
+
   const attempts =
     item.runId === null
       ? EMPTY_V2_ITEM_SUPPORT.attempts
       : projection.attempts.filter((candidate) => candidate.runId === item.runId);
+
   const node =
     item.nodeId === null
       ? null
       : (projection.nodes.find((candidate) => candidate.id === item.nodeId) ?? null);
+
   const providerThread =
     item.providerThreadId === null || item.providerThreadId === undefined
       ? null
       : (projection.providerThreads.find((candidate) => candidate.id === item.providerThreadId) ??
         null);
+
   const providerSession =
     providerThread?.providerSessionId == null
       ? null
       : (projection.providerSessions.find(
           (candidate) => candidate.id === providerThread.providerSessionId,
         ) ?? null);
+
   const providerTurn =
     item.providerTurnId === null
       ? null
       : (projection.providerTurns.find((candidate) => candidate.id === item.providerTurnId) ??
         null);
+
   const requestId =
     item.type === "approval_request" || item.type === "user_input_request"
       ? item.requestId
       : node?.runtimeRequestId;
+
   const runtimeRequest =
     requestId == null
       ? null
       : (projection.runtimeRequests.find((candidate) => candidate.id === requestId) ?? null);
+
   const checkpoint =
     item.type === "checkpoint"
       ? (projection.checkpoints.find((candidate) => candidate.id === item.checkpointId) ?? null)
       : null;
+
   const subagent =
     item.type === "subagent"
       ? (projection.subagents.find((candidate) => candidate.id === item.subagentId) ?? null)
       : null;
+
   const contextHandoff =
     item.type === "handoff"
       ? (projection.contextHandoffs.find((candidate) => candidate.id === item.contextHandoffId) ??
         null)
       : null;
+
   const contextTransfer =
     contextHandoff?.transferId == null
       ? null

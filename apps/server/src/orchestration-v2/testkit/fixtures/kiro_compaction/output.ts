@@ -7,11 +7,14 @@ import {
   assertSemanticProjectionIntegrity,
   field,
   projectionFor,
+  replayFrames,
+  type ReplayFrame,
 } from "../shared.ts";
 import { KIRO_COMPACTION_MARKER } from "./input.ts";
 
-function promptText(frame: unknown): string {
+function promptText(frame: ReplayFrame): string {
   const prompt = field(field(frame, "params"), "prompt");
+
   return Array.isArray(prompt) ? prompt.map((block) => String(field(block, "text"))).join("") : "";
 }
 
@@ -19,9 +22,8 @@ export function assertKiroCompactionOutput(
   result: OrchestratorV2ScenarioResult,
   transcript: ProviderReplayTranscript,
 ) {
-  const outbound = transcript.entries.flatMap((entry) =>
-    entry.type === "expect_outbound" ? [entry.frame] : [],
-  );
+  const outbound = replayFrames(transcript, "expect_outbound");
+
   const prompts = outbound.filter((frame) => field(frame, "method") === "session/prompt");
   assert.lengthOf(prompts, 2, "/compact must not be sent as a prompt");
   assert.lengthOf(
@@ -48,9 +50,11 @@ export function assertKiroCompactionOutput(
       .map((item) => [item.runId, item.status, item.title]),
     [[projection.runs[1]?.id ?? null, "completed", "Context compacted"]],
   );
+
   const recall = projection.turnItems
     .filter((item) => item.type === "assistant_message" && item.runId === projection.runs[2]?.id)
     .map((item) => (item.type === "assistant_message" ? item.text : ""))
     .join("");
+
   assert.include(recall, KIRO_COMPACTION_MARKER);
 }

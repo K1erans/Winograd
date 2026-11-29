@@ -37,13 +37,18 @@ const make = Effect.gen(function* () {
   const begin = Effect.fn("PreviewAgentActivity.begin")(function* (threadId: ThreadId) {
     const existing = turns.get(threadId);
     const tokens = existing ?? new Set<symbol>();
+
     if (existing === undefined) turns.set(threadId, tokens);
     const token = Symbol(threadId);
     tokens.add(token);
+
     if (existing === undefined) yield* PubSub.publish(changes, { threadId, active: true });
+
     return Effect.suspend(() => {
       if (!tokens.delete(token) || tokens.size > 0) return Effect.void;
+
       if (turns.get(threadId) === tokens) turns.delete(threadId);
+
       return PubSub.publish(changes, { threadId, active: false }).pipe(Effect.asVoid);
     });
   });

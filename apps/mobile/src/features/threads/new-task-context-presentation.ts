@@ -17,18 +17,18 @@ export function resolveNewTaskWorkspaceSelection(input: {
   readonly tracksGitRepositories?: boolean | undefined;
 }): ComposerDraftWorkspaceSelection {
   const selection = input.selection ?? input.fallback;
+
   if (input.isGitRepo) return selection;
+
   const mode = resolveSendEnvMode({
     requestedEnvMode: selection.mode,
     isGitRepo: false,
     tracksGitRepositories: input.tracksGitRepositories === true,
   });
-  return {
-    mode,
-    branch: null,
-    worktreePath: null,
-    ...(selection.repositories !== undefined ? { repositories: selection.repositories } : {}),
-  };
+
+  return selection.repositories !== undefined
+    ? { mode, branch: null, worktreePath: null, repositories: selection.repositories }
+    : { mode, branch: null, worktreePath: null };
 }
 
 export function resolveNewTaskWorkspaceLabel(
@@ -41,6 +41,7 @@ export function resolveNewTaskWorkspaceLabel(
   if (input.workspaceMode === "worktree") {
     return resolve(msg("New worktree"));
   }
+
   return input.worktreePath ? resolve(msg("Current worktree")) : resolve(msg("Current checkout"));
 }
 
@@ -56,7 +57,14 @@ export function resolveNewTaskBranchWorktreePath(input: {
   ) {
     return null;
   }
+
   return input.branchWorktreePath;
+}
+
+export interface NewTaskLocalWorkspaceSelection {
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+  readonly awaitsCurrentBranch: boolean;
 }
 
 export function resolveNewTaskLocalWorkspaceSelection(input: {
@@ -66,12 +74,9 @@ export function resolveNewTaskLocalWorkspaceSelection(input: {
     readonly worktreePath?: string | null;
   }>;
   readonly projectCwd: string;
-}): {
-  readonly branch: string | null;
-  readonly worktreePath: string | null;
-  readonly awaitsCurrentBranch: boolean;
-} {
+}): NewTaskLocalWorkspaceSelection {
   const currentBranch = input.branches.find((branch) => branch.current) ?? null;
+
   if (!currentBranch) {
     return {
       branch: null,
@@ -102,6 +107,7 @@ export function resolveNewTaskBranchLabel(
 ): string {
   if (input.workspaceMode === "worktree" && input.pullRequestReference) {
     const parsed = sourceControlClients.parseChangeRequestUrl(input.pullRequestReference);
+
     if (parsed)
       return resolve(
         msg(
@@ -113,6 +119,7 @@ export function resolveNewTaskBranchLabel(
         ),
       );
   }
+
   if (!input.branchName) {
     return resolve(msg("Choose branch"));
   }
@@ -140,6 +147,7 @@ export function filterNewTaskBranches<T extends { readonly name: string }>(
   rawQuery: string,
 ): ReadonlyArray<T> {
   const query = sanitizeNewRefName(rawQuery).toLowerCase();
+
   return query.length === 0
     ? branches
     : branches.filter((branch) => branch.name.toLowerCase().includes(query));
@@ -164,22 +172,28 @@ export function fillNewTaskWorkspaceBranch(input: {
   readonly worktreeDefaultSettled: boolean;
 }): ComposerDraftWorkspaceSelection {
   const { selection } = input;
+
   if (selection.branch !== null) return selection;
+
   if (selection.mode === "worktree") {
     // The default may only exist as origin/<default>, so search remote refs too.
     const base =
       input.branches.find((branch) => branch.isDefault) ??
       input.branches.find((branch) => !branch.isRemote && branch.current) ??
       null;
+
     return input.worktreeDefaultSettled && base
       ? { ...selection, branch: base.name, worktreePath: null }
       : selection;
   }
+
   if (!selection.followsCurrentCheckout || input.projectCwd === null) return selection;
+
   const local = resolveNewTaskLocalWorkspaceSelection({
     branches: input.branches.filter((branch) => !branch.isRemote),
     projectCwd: input.projectCwd,
   });
+
   return local.awaitsCurrentBranch
     ? selection
     : { ...selection, branch: local.branch, worktreePath: local.worktreePath };
@@ -202,6 +216,7 @@ export function resolveNewTaskDraftWorkspace(input: {
   readonly projectCwd: string | null;
 }): ComposerDraftWorkspaceSelection {
   const selection = input.canChooseWorkspace ? input.selection : undefined;
+
   return fillNewTaskWorkspaceBranch({
     selection: resolveNewTaskWorkspaceSelection({
       selection,

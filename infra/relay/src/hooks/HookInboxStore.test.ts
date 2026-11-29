@@ -27,11 +27,14 @@ const hook = (id: string, overrides: Partial<HookInboxStore.HeldHook> = {}) =>
 
 const deliverer = (outcome: (hook: HookInboxStore.HeldHook) => HookInboxStore.DeliveryOutcome) => {
   const sent: Array<{ readonly baseUrl: string; readonly hook: HookInboxStore.HeldHook }> = [];
+
   const send = (baseUrl: string, held: HookInboxStore.HeldHook) =>
     Effect.sync(() => {
       sent.push({ baseUrl, hook: held });
+
       return outcome(held);
     });
+
   return { sent, send };
 };
 
@@ -50,19 +53,24 @@ describe("HookInboxStore", () => {
           for (const id of ["first", "second", "third"]) {
             yield* HookInboxStore.hold(yield* hook(id), BASE_URL);
           }
+
           const started = yield* Deferred.make<void>();
           const released = yield* Deferred.make<void>();
           const sent: Array<string> = [];
+
           const run = yield* HookInboxStore.deliverDue((_baseUrl, held) =>
             Effect.gen(function* () {
               sent.push(held.id);
+
               if (held.id === "first") {
                 yield* Deferred.succeed(started, undefined);
                 yield* Deferred.await(released);
               }
+
               return outcome;
             }),
           ).pipe(Effect.forkChild);
+
           yield* Deferred.await(started);
           yield* HookInboxStore.clear;
           yield* Deferred.succeed(released, undefined);
@@ -135,10 +143,12 @@ describe("HookInboxStore", () => {
       Effect.gen(function* () {
         for (const name of ["stuck-a", "stuck-b"]) {
           const stuck = { rawHookId: name, hookKey: name };
+
           for (let index = 0; index < HookInboxStore.HOOK_INBOX_MAX_PER_HOOK; index++) {
             yield* HookInboxStore.hold(yield* hook(`${name}-${index}`, stuck), BASE_URL);
           }
         }
+
         yield* HookInboxStore.hold(yield* hook("other-1"), BASE_URL);
         const busy = deliverer((held) => (held.hookKey.startsWith("stuck") ? "busy" : "delivered"));
         yield* HookInboxStore.deliverDue(busy.send);
@@ -171,6 +181,7 @@ describe("HookInboxStore", () => {
         for (let index = 0; index < HookInboxStore.HOOK_INBOX_MAX_PER_HOOK; index++) {
           expect(yield* HookInboxStore.hold(yield* hook(`a-${index}`), BASE_URL)).not.toBeNull();
         }
+
         expect(yield* HookInboxStore.hold(yield* hook("one-too-many"), BASE_URL)).toBeNull();
         const other = yield* hook("other", { rawHookId: "hook-2", hookKey: "hook-2" });
         expect(yield* HookInboxStore.hold(other, BASE_URL)).not.toBeNull();

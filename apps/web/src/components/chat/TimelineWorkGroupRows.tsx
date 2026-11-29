@@ -84,9 +84,12 @@ export const WorkGroupSection = memo(function WorkGroupSection({
     onWorkEntryContentReady,
     pendingApprovals,
   } = use(TimelineRowCtx);
+
   const gt = useGT();
+
   const nonEmptyEntries = groupedEntries.filter((entry) => {
     const item = entry.projectedItem?.item;
+
     return (
       (item?.type === "approval_request" && pendingApprovals.has(item.requestId)) ||
       workEntryIsVisibleInGroup(entry, isExpandedToolGroup)
@@ -94,9 +97,11 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   });
 
   if (nonEmptyEntries.length === 0) return null;
+
   if (isExpandedToolGroup && nonEmptyEntries.every((entry) => entry.itemType === "reasoning")) {
     return <ReasoningTraceContent entries={nonEmptyEntries} />;
   }
+
   if (isExpandedToolGroup) {
     return (
       <ExpandedWorkGroupEntries
@@ -130,6 +135,7 @@ export const WorkGroupSection = memo(function WorkGroupSection({
 
 function WorkingTimer({ createdAt }: { createdAt: string }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
+
   return (
     <span
       ref={tickTextContent(() => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId), true)}
@@ -148,25 +154,32 @@ function useWorkGroupViewedImages(
   const { threadRef, workspaceRoot, activeThreadEnvironmentId } = use(TimelineRowCtx);
   const gt = useGT();
   const fallbackName = gt("image", { $context: "fallback name of an image without alt text" });
+
   const viewed = threadRef
     ? workEntriesViewedImagePaths(groupedEntries).flatMap((path) => {
         const asset = resolveViewedImageAsset(path, {
           threadId: threadRef.threadId,
           workspaceRoot,
         });
+
         return asset ? [{ path, asset }] : [];
       })
     : [];
+
   const environmentId = threadRef?.environmentId ?? activeThreadEnvironmentId;
+
   const urls = useAssetUrls(
     environmentId,
     viewed.map(({ asset }) => asset.resource),
   );
+
   return viewed.map(({ path, asset }, index) => {
     const url = urls[index];
+
     if (!url) return { path, item: null };
     const src = url + asset.srcFragment;
     const name = asset.alt.trim() || fallbackName;
+
     return {
       path,
       item: {
@@ -203,15 +216,19 @@ function ExpandedWorkGroupEntries({
     onToggleWorkEntry,
     onWorkEntryContentReady,
   } = use(TimelineRowCtx);
+
   const gt = useGT();
+
   const [initialScrollIndex] = useState(() =>
     resolveWorkGroupScrollIndex(entries, viewState.scrollPositions.get(anchorKey)),
   );
+
   const [restoringPosition, setRestoringPosition] = useState(initialScrollIndex !== undefined);
   const listRef = useRef<LegendListRef>(null);
   const [expandedContentHeight, setExpandedContentHeight] = useState(0);
   const [fades, setFades] = useState({ top: false, bottom: false, viewportHeight: 0 });
   const [appendState, setAppendState] = useState({ entries, follow: false });
+
   // Capture the pre-change edge once per incoming array, before new layout
   // metrics arrive. Edge/viewport changes never turn a status update into a follow.
   if (appendState.entries !== entries) {
@@ -224,6 +241,7 @@ function ExpandedWorkGroupEntries({
   }
 
   const viewedImages = useWorkGroupViewedImages(groupedEntries);
+
   const groupView = {
     state: viewState,
     viewedImages,
@@ -231,8 +249,10 @@ function ExpandedWorkGroupEntries({
       onToggleWorkEntry(disclosureAnchorKey, collapsed, entryId),
     onContentReady: (entryId: string) => onWorkEntryContentReady?.(disclosureAnchorKey, entryId),
   };
+
   const updateScrollFades = () => {
     const element = listRef.current?.getScrollableNode();
+
     if (!element) return;
     const distanceFromEnd = element.scrollHeight - element.clientHeight - element.scrollTop;
     const viewportHeight = element.clientHeight;
@@ -250,18 +270,21 @@ function ExpandedWorkGroupEntries({
   const handleScroll = () => {
     const state = listRef.current?.getState();
     const position = state && resolveWorkGroupScrollAnchor(state);
+
     if (position) {
       viewState.scrollPositions.set(anchorKey, {
         entryId: position.rowId,
         offset: position.offsetWithinRow,
       });
     }
+
     updateScrollFades();
   };
 
   const handleLoad = () => {
     const list = listRef.current;
     const element = list?.getScrollableNode();
+
     if (initialScrollIndex && list && element) {
       // Bootstrap can report the restored target before the DOM has applied it.
       // Reconcile once at load, before releasing the measured anchor row.
@@ -269,19 +292,23 @@ function ExpandedWorkGroupEntries({
         0,
         Math.min(list.getState().scroll, element.scrollHeight - element.clientHeight),
       );
+
       if (Math.abs(element.scrollTop - offset) > 1) {
         void list.scrollToOffset({ offset, animated: false });
       }
     }
+
     setRestoringPosition(false);
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the list scroller and its content with ResizeObserver to update scroll fades
   useLayoutEffect(() => {
     const element = listRef.current?.getScrollableNode();
+
     if (!element) return;
     updateScrollFades();
     const content = element.firstElementChild;
+
     return observeResize(content ? [element, content] : element, updateScrollFades);
   }, [updateScrollFades]);
 
@@ -292,6 +319,7 @@ function ExpandedWorkGroupEntries({
   const updateExpandedContentHeight = () => {
     const state = listRef.current?.getState();
     let height = 0;
+
     for (const entryId of viewState.expandedEntries) {
       if (state?.indexByKey(entryId) === undefined) continue;
       height += Math.max(
@@ -299,6 +327,7 @@ function ExpandedWorkGroupEntries({
         (state.sizes.get(entryId) ?? compactWorkEntryHeight) - compactWorkEntryHeight,
       );
     }
+
     setExpandedContentHeight(height);
   };
 
@@ -352,8 +381,10 @@ const workEntryKey = (entry: TimelineWorkEntry) => entry.id;
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
+
   const compacting = row.compacting === true || isCompacting;
   const shimmer = isPreparingWorktree || compacting;
+
   const label = isPreparingWorktree ? (
     <T>Setting up worktree…</T>
   ) : compacting ? (
@@ -365,6 +396,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   ) : (
     <T>Working...</T>
   );
+
   return (
     <div className="border-b border-border/60 pb-2 pt-1">
       <div className="flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
@@ -390,6 +422,7 @@ function BackgroundWorktreeSetupChip({ snapshot }: { snapshot: WorktreeSetupSnap
   const openTerminal = ctx.onOpenWorktreeSetupTerminal;
   const onOpenTerminal = openTerminal && terminalId ? () => openTerminal(terminalId) : null;
   const scriptName = snapshot.setupScript?.name ?? gt("Setup script");
+
   return (
     <Popover>
       <PopoverTrigger
@@ -444,6 +477,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
+
   const {
     isCompacting,
     isPreparingWorktree,
@@ -451,9 +485,11 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     providerStartingLabel,
     providerStarting,
   } = use(TimelineRowActivityCtx);
+
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
   const live = ctx.pendingApprovals.size === 0;
+
   const activity = (
     <LiveActivityRow
       label={
@@ -476,8 +512,11 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
       shimmer={live}
     />
   );
+
   const { groupId } = row;
+
   if (groupId === undefined) return activity;
+
   return (
     <button
       type="button"
@@ -510,6 +549,7 @@ function LiveActivityRow({
 }) {
   const animated = active && !failed;
   const showShimmer = animated && shimmer;
+
   return (
     <div
       ref={animated ? observeVisibleAnimation : undefined}
@@ -559,6 +599,7 @@ function LiveActivityContent({
   highlighted?: boolean;
 }) {
   const gt = useGT();
+
   const showTrailingFailureMark =
     failed && iconName !== undefined && !toolIconAcceptsTint(toolIcon);
 
@@ -624,15 +665,19 @@ export function LiveWorkEntryTimelineRow({
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
 
   const item = row.entry.projectedItem?.item;
+
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
+
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
 
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
+
   const thoughtLine =
     row.thought && !row.expanded
       ? liveThoughtLine(sliceThoughtPreviewSource(row.thought.detail ?? ""))
       : "";
+
   const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
 
   return (
@@ -723,6 +768,7 @@ export function WorkGroupToggleTimelineRow({
   row: Extract<TimelineRow, { kind: "work-toggle" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+
   return (
     <WorkGroupHeader
       label={row.summary}
@@ -748,6 +794,7 @@ function WorkGroupHeader(props: {
   onToggle: () => void;
 }) {
   const gt = useGT();
+
   return (
     <WorkLogButton
       aria-label={

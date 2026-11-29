@@ -6,6 +6,12 @@ import * as FileSystem from "effect/FileSystem";
 
 import { runPromise, test, WEB } from "./t3.ts";
 
+declare global {
+  interface Window {
+    fileRpcLog: Array<string>;
+  }
+}
+
 const chmod = (path: string, mode: number) =>
   runPromise(Effect.flatMap(FileSystem.FileSystem, (fs) => fs.chmod(path, mode)));
 
@@ -26,46 +32,59 @@ test(
             if (message?._tag === "Request") tags.set(String(message.id), message.tag);
           }
         }
+
         if (!watched.has(this)) {
           watched.add(this);
           this.addEventListener("message", (event) => {
             if (typeof event.data !== "string") return;
+
             for (const message of [JSON.parse(event.data)].flat()) {
               const tag = message?._tag === "Exit" ? tags.get(String(message.requestId)) : null;
+
               if (tag?.startsWith("projects.")) log.push(`${tag}:${message.exit._tag}`);
             }
           });
         }
+
         return send.call(this, data);
       };
     });
+
     const loggedAfter = (after: string, entry: string) =>
       browser.evaluate(
         ({ after, entry }) => {
-          const log = (window as unknown as { fileRpcLog: Array<string> }).fileRpcLog;
+          const log = window.fileRpcLog;
           const start = log.lastIndexOf(after);
+
           return start >= 0 && log.indexOf(entry, start + 1) > start;
         },
         { after, entry },
       );
+
     // The file tree and editor render in shadow roots that locators do not reach.
     const openTreeRow = (path: string) =>
       browser.evaluate((path) => {
         for (const host of document.querySelectorAll("*")) {
           const row = host.shadowRoot?.querySelector<HTMLElement>(`[data-item-path="${path}"]`);
+
           if (row) {
             row.click();
+
             return true;
           }
         }
+
         return false;
       }, path);
+
     const editorText = () =>
       browser.evaluate(() => {
         for (const host of document.querySelectorAll("*")) {
           const content = host.shadowRoot?.querySelector("[data-content]");
+
           if (content) return content.textContent ?? "";
         }
+
         return null;
       });
 

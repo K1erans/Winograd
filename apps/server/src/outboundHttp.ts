@@ -2,6 +2,7 @@ import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 
 import type * as Undici from "undici";
+import { Predicate } from "effect";
 
 // undici is external to the CLI bundle; Node single-executables can load it from disk only with require.
 const requireUndici = NodeModule.createRequire(import.meta.url);
@@ -12,6 +13,7 @@ export const builtinFetchUsesHttp2 = (bundledUndiciVersion: string | undefined) 
 
 /** Preserves the EnvHttpProxyAgent installed by --use-env-proxy / NODE_USE_ENV_PROXY. */
 export function installHttp1FetchDispatcher(): void {
+  // SAFETY: Node's bundled undici exposes the same dispatcher API as the npm package's types.
   const undici = requireUndici("undici") as typeof Undici;
   // Node's agent comes from its internal undici copy, so `instanceof` against the npm class is false.
   const usesEnvProxy = undici.getGlobalDispatcher().constructor.name === "EnvHttpProxyAgent";
@@ -41,11 +43,13 @@ type TypeOfServiceSocket = {
 export function ignoreMacosTypeOfServiceEinval(
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Runs before ACP dispatch without loading the Effect graph.
   platform = process.platform,
+  // SAFETY: TypeOfServiceSocket only adds an optional method @types/node does not declare yet.
   socketPrototype: TypeOfServiceSocket = NodeNet.Socket.prototype as TypeOfServiceSocket,
 ): void {
   if (platform !== "darwin") return;
   const setTypeOfService = socketPrototype.setTypeOfService;
-  if (typeof setTypeOfService !== "function") return;
+
+  if (!Predicate.isFunction(setTypeOfService)) return;
   socketPrototype.setTypeOfService = function (...args) {
     try {
       return setTypeOfService.apply(this, args);

@@ -15,6 +15,7 @@ const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 // replacing invalid bytes instead would collapse distinct legacy names into one key.
 function decodeFileName(name: string[] | Uint8Array) {
   const raw = Array.isArray(name) ? Uint8Array.from(name, (char) => char.charCodeAt(0)) : name;
+
   try {
     return utf8.decode(raw);
   } catch {
@@ -45,9 +46,11 @@ export async function boundedZip(
   if (bytes.byteLength > ARCHIVE_MAX_BYTES) throw new ZipError({ code: "file-too-large" });
   const maxEntries = limits.maxEntries ?? ARCHIVE_MAX_ENTRIES;
   const { encrypted } = checkZipDirectory(bytes, maxEntries);
+
   if (encrypted) {
     if (limits.password === undefined) throw new ZipError({ code: "password-required" });
     const { readEncryptedZip } = await import("./encryptedZip.ts");
+
     return readEncryptedZip(bytes, limits.password, {
       entryLimit,
       totalLimit: Math.min(
@@ -60,33 +63,42 @@ export async function boundedZip(
       decodeFileName,
     });
   }
+
   const zip = await JSZip.loadAsync(bytes, { decodeFileName });
   const entries = Object.values(zip.files);
+
   if (entries.length > maxEntries) throw new ZipError({ code: "archive-too-many-entries" });
+
   const files = new Map<
     string,
     { bytes: Uint8Array<ArrayBuffer>; date: Date; directory: boolean }
   >();
+
   let total = 0;
   let markup = 0;
+
   for (const entry of entries) {
     if (entry.name.length > 1024) throw new ZipError({ code: "archive-path-too-long" });
     const chunks: Uint8Array<ArrayBuffer>[] = [];
     const isXmlEntry = entry.name.toLowerCase().endsWith(".xml");
     let length = 0;
     await new Promise<void>((resolve, reject) => {
+      // SAFETY: JSZip objects implement internalStream; its public typings omit it.
       const stream = (
         entry as JSZip.JSZipObject & {
           internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array<ArrayBuffer>>;
         }
       ).internalStream("uint8array");
+
       stream
         .on("data", (chunk) => {
           total += chunk.length;
           length += chunk.length;
+
           // Word relationship targets can use arbitrary extensions, so count every part.
           if (limits.markupLimit !== undefined)
             for (const byte of chunk) if (byte === 0x3c) markup++;
+
           if (
             markup > (limits.markupLimit ?? Infinity) ||
             total > (limits.totalLimit ?? ARCHIVE_MAX_BYTES) ||
@@ -105,11 +117,14 @@ export async function boundedZip(
     });
     const content = new Uint8Array(length);
     let offset = 0;
+
     for (const chunk of chunks) {
       content.set(chunk, offset);
       offset += chunk.length;
     }
+
     files.set(entry.name, { bytes: content, date: entry.date, directory: entry.dir });
   }
+
   return files;
 }

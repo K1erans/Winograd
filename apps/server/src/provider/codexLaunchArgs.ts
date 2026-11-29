@@ -8,6 +8,7 @@ export const resolveCodexLaunchArgs = (
   environment: NodeJS.ProcessEnv = process.env,
 ) => {
   const override = environment[T3CODE_CODEX_LAUNCH_ARGS_ENV];
+
   return override?.trim() ? override : launchArgs?.trim() || "";
 };
 
@@ -18,12 +19,14 @@ export const codexUsesStrictConfig = (launchArgs?: string) =>
 
 export const codexAppServerArgs = (launchArgs?: string, strictConfigVersion?: string | null) => {
   const args = codexLaunchArgv(launchArgs);
+
   // Strict config rejects this key before Codex 0.154. Leave unknown versions untouched.
   const setUnloadDelay =
     !args.includes("--strict-config") ||
     (strictConfigVersion != null &&
       parseSemver(strictConfigVersion) !== null &&
       compareSemverVersions(strictConfigVersion, "0.154.0") >= 0);
+
   return ["app-server", ...(setUnloadDelay ? ["-c", "thread_unload_delay_secs=0"] : []), ...args];
 };
 
@@ -54,6 +57,7 @@ const filterLaunchArgs = (launchArgs: string | undefined, allowed: LaunchArgFilt
 
   for (let index = 0; index < args.length; index++) {
     const rawArg = args[index];
+
     if (rawArg === undefined) continue;
     const arg = rawArg.replace(/^(-[cp])(?=[^=])/u, "$1=");
 
@@ -61,6 +65,7 @@ const filterLaunchArgs = (launchArgs: string | undefined, allowed: LaunchArgFilt
       kept.push(arg);
     } else if (allowed.valueFlags.has(arg)) {
       const value = args[index + 1];
+
       if (value !== undefined && !value.startsWith("-")) {
         kept.push(arg, value);
         index++;
@@ -80,7 +85,9 @@ const EXEC_DISABLED_FEATURES = new Set([...MCP_LIST_DISABLED_FEATURES, "hooks", 
 const omitFeatureEnables = (args: ReadonlyArray<string>, features: ReadonlySet<string>) =>
   args.filter((arg, index) => {
     if (arg.startsWith("--enable=")) return !features.has(arg.slice("--enable=".length));
+
     if (arg === "--enable") return !features.has(args[index + 1] ?? "");
+
     return !(args[index - 1] === "--enable" && features.has(arg));
   });
 

@@ -86,9 +86,11 @@ describe("insertPullRequestCompletion", () => {
 describe("pullRequestCompletionKey", () => {
   it("backs up one code unit when the 100-unit cap splits a surrogate pair", () => {
     const query = `${"界".repeat(99)}𠀀`;
+
     const trigger = detectPullRequestComposerTrigger(`!${query}`, query.length + 1, {
       referenceSigils: ["!"],
     })!;
+
     const key = pullRequestCompletionKey(trigger);
     expect(key).toBe(`!${"界".repeat(99)}`);
     expect(debouncedPullRequestCompletionSearch(trigger, key)).toBe("界".repeat(99));
@@ -120,6 +122,7 @@ describe("narrowPullRequestMentions", () => {
       { login: "16g", name: "Tom" },
       { login: "theo", name: "Theo" },
     ];
+
     expect(narrowPullRequestMentions(users, "to", 5).map((u) => u.login)).toEqual([
       "TonybynMp4",
       "16g",
@@ -136,8 +139,10 @@ describe("narrowPullRequestReferences", () => {
       { reference: "#3", number: 3, title: "Issue 12 follow-up" },
       { reference: "#120", number: 120, title: "Docs" },
     ];
+
     const narrowed = (sigil: "#" | "!", query: string) =>
       narrowPullRequestReferences(candidates, { sigil, query }, 5).map((c) => c.reference);
+
     expect(narrowed("#", "12")).toEqual(["#12", "#3", "#120"]);
     expect(narrowed("!", "CRASH")).toEqual(["!12"]);
     expect(narrowed("#", "")).toEqual(["#12", "#3", "#120"]);

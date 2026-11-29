@@ -22,6 +22,7 @@ import { readCustomModelEntries } from "@t3tools/shared/model";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createProviderVersionAdvisory } from "./maintenanceResolver.ts";
 import { collectUint8StreamText } from "./collectStreamText.ts";
+import { Predicate } from "effect";
 
 const WINDOWS_COMMAND_NOT_FOUND_PATTERNS = [
   /is not recognized as an internal or external command/i,
@@ -37,8 +38,11 @@ export const isWindowsCommandNotFound = Effect.fn("isWindowsCommandNotFound")(fu
   stderr: string,
 ) {
   const platform = yield* HostProcess.Platform;
+
   if (platform !== "win32") return false;
+
   if (code === 9009) return true;
+
   return WINDOWS_COMMAND_NOT_FOUND_PATTERNS.some((pattern) => pattern.test(stderr));
 });
 
@@ -51,6 +55,7 @@ export const resolveProviderProbeTimeoutMs = (
   environment: NodeJS.ProcessEnv = process.env,
 ): number => {
   const timeoutMs = Number(environment[`T3CODE_${provider.toUpperCase()}_PROBE_TIMEOUT_MS`]);
+
   // Overrides only extend: callers nest these deadlines and size optional work inside them
   // against the defaults. Node timers overflow above a signed 32-bit delay.
   return Number.isInteger(timeoutMs) && timeoutMs > defaultTimeoutMs && timeoutMs <= 2_147_483_647
@@ -120,12 +125,16 @@ export type ServerProviderDraft = Omit<ServerProvider, "instanceId" | "driver">;
 export function nonEmptyTrimmed(value: string | undefined): string | undefined {
   if (!value) return undefined;
   const trimmed = value.trim();
+
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-export function isCommandMissingCause(error: unknown): boolean {
-  if (isProviderCommandNotFoundError(error)) return true;
-  return error instanceof PlatformError.PlatformError && error.reason._tag === "NotFound";
+export function isCommandMissingCause(cause: unknown): boolean {
+  if (isProviderCommandNotFoundError(cause)) return true;
+
+  return (
+    cause instanceof PlatformError.PlatformError && Predicate.isTagged(cause.reason, "NotFound")
+  );
 }
 
 /**
@@ -146,6 +155,7 @@ function withProbeForceKill(command: ChildProcess.Command): ChildProcess.Command
   if (!ChildProcess.isStandardCommand(command) || command.options.forceKillAfter !== undefined) {
     return command;
   }
+
   return ChildProcess.make(command.command, command.args, {
     ...command.options,
     forceKillAfter: PROBE_FORCE_KILL_AFTER,
@@ -160,6 +170,7 @@ export const spawnAndCollect = Effect.fn("snapshotProbe.spawnAndCollect")(functi
   const maxStdoutBytes = options?.maxStdoutBytes ?? MAX_PROBE_OUTPUT_BYTES;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner.spawn(withProbeForceKill(command));
+
   const [stdout, stderr, exitCode] = yield* Effect.all(
     [
       collectUint8StreamText({ stream: child.stdout, maxBytes: maxStdoutBytes }),
@@ -170,13 +181,16 @@ export const spawnAndCollect = Effect.fn("snapshotProbe.spawnAndCollect")(functi
   );
 
   const oversized = stdout.truncated ? "stdout" : stderr.truncated ? "stderr" : undefined;
+
   if (oversized !== undefined) {
     return yield* new ProviderProbeOutputLimitError({
       stream: oversized,
       maxBytes: oversized === "stdout" ? maxStdoutBytes : MAX_PROBE_OUTPUT_BYTES,
     });
   }
+
   const result: CommandResult = { stdout: stdout.text, stderr: stderr.text, code: exitCode };
+
   if (yield* isWindowsCommandNotFound(exitCode, stderr.text)) {
     return yield* new ProviderCommandNotFoundError({
       binaryPath,
@@ -185,12 +199,14 @@ export const spawnAndCollect = Effect.fn("snapshotProbe.spawnAndCollect")(functi
       stderrLength: stderr.text.length,
     });
   }
+
   return result;
 }, Effect.scoped);
 
 export function parseGenericCliVersion(output: string): string | null {
   // Consume v before the digits; v2 has no internal word boundary.
   const match = output.match(/\bv?(\d+\.\d+\.\d+)\b/);
+
   return match?.[1] ?? null;
 }
 
@@ -208,17 +224,22 @@ export function providerModelsFromSettings(
   customModelCapabilities: ModelCapabilities | null,
 ): ReadonlyArray<ServerProviderModel> {
   const entries = readCustomModelEntries(customModels);
+
   if (entries.length === 0) return builtInModels;
 
   const nameOverrides = new Map(
     entries.filter((entry) => entry.name !== entry.slug).map((entry) => [entry.slug, entry.name]),
   );
+
   const resolvedBuiltInModels = builtInModels.map((model) => {
     const name = nameOverrides.get(model.slug);
+
     if (!name) return model;
     const { shortName: _shortName, ...rest } = model;
+
     return { ...rest, name };
   });
+
   const seen = new Set(resolvedBuiltInModels.map((model) => model.slug));
   const customEntries: ServerProviderModel[] = [];
 
@@ -226,6 +247,7 @@ export function providerModelsFromSettings(
     if (seen.has(entry.slug)) {
       continue;
     }
+
     seen.add(entry.slug);
     customEntries.push({
       slug: entry.slug,
@@ -237,6 +259,16 @@ export function providerModelsFromSettings(
 
   return [...resolvedBuiltInModels, ...customEntries];
 }
+
+type SelectOptionDescriptor = Extract<
+  NonNullable<ModelCapabilities["optionDescriptors"]>[number],
+  { readonly type: "select" }
+>;
+
+type BooleanOptionDescriptor = Extract<
+  NonNullable<ModelCapabilities["optionDescriptors"]>[number],
+  { readonly type: "boolean" }
+>;
 
 export function buildSelectOptionDescriptor(input: {
   readonly id: string;
@@ -251,25 +283,46 @@ export function buildSelectOptionDescriptor(input: {
     | undefined;
   readonly description?: string;
   readonly promptInjectedValues?: ReadonlyArray<string>;
-}) {
-  const options = (input.options ?? []).map((option) => ({
-    id: option.value,
-    label: option.label,
-    ...(option.description ? { description: option.description } : {}),
-    ...(option.isDefault ? { isDefault: true } : {}),
-  }));
+}): SelectOptionDescriptor {
+  const options = (input.options ?? []).map((option): SelectOptionDescriptor["options"][number] => {
+    let entry: SelectOptionDescriptor["options"][number] = {
+      id: option.value,
+      label: option.label,
+    };
+
+    if (option.description) {
+      entry = { ...entry, description: option.description };
+    }
+
+    if (option.isDefault) {
+      entry = { ...entry, isDefault: true };
+    }
+
+    return entry;
+  });
+
   const currentValue = options.find((option) => option.isDefault)?.id;
-  return {
+
+  let descriptor: SelectOptionDescriptor = {
     id: input.id,
     label: input.label,
-    type: "select" as const,
+    type: "select",
     options,
-    ...(currentValue ? { currentValue } : {}),
-    ...(input.description ? { description: input.description } : {}),
-    ...(input.promptInjectedValues && input.promptInjectedValues.length > 0
-      ? { promptInjectedValues: [...input.promptInjectedValues] }
-      : {}),
   };
+
+  if (currentValue) {
+    descriptor = { ...descriptor, currentValue };
+  }
+
+  if (input.description) {
+    descriptor = { ...descriptor, description: input.description };
+  }
+
+  if (input.promptInjectedValues && input.promptInjectedValues.length > 0) {
+    descriptor = { ...descriptor, promptInjectedValues: [...input.promptInjectedValues] };
+  }
+
+  return descriptor;
 }
 
 export function buildBooleanOptionDescriptor(input: {
@@ -277,14 +330,22 @@ export function buildBooleanOptionDescriptor(input: {
   readonly label: string;
   readonly currentValue?: boolean;
   readonly description?: string;
-}) {
-  return {
+}): BooleanOptionDescriptor {
+  let descriptor: BooleanOptionDescriptor = {
     id: input.id,
     label: input.label,
-    type: "boolean" as const,
-    ...(input.description ? { description: input.description } : {}),
-    ...(typeof input.currentValue === "boolean" ? { currentValue: input.currentValue } : {}),
+    type: "boolean",
   };
+
+  if (input.description) {
+    descriptor = { ...descriptor, description: input.description };
+  }
+
+  if (Predicate.isBoolean(input.currentValue)) {
+    descriptor = { ...descriptor, currentValue: input.currentValue };
+  }
+
+  return descriptor;
 }
 
 export function buildServerProvider(input: {
@@ -305,21 +366,9 @@ export function buildServerProvider(input: {
         checkedAt: input.checkedAt,
       })
     : undefined;
-  return {
+
+  let draft: ServerProviderDraft = {
     displayName: input.presentation.displayName,
-    ...(typeof input.presentation.supportsConversationRollback === "boolean"
-      ? { supportsConversationRollback: input.presentation.supportsConversationRollback }
-      : {}),
-    ...(input.presentation.badgeLabel ? { badgeLabel: input.presentation.badgeLabel } : {}),
-    ...(typeof input.presentation.showInteractionModeToggle === "boolean"
-      ? { showInteractionModeToggle: input.presentation.showInteractionModeToggle }
-      : {}),
-    ...(typeof input.presentation.reportsContextWindow === "boolean"
-      ? { reportsContextWindow: input.presentation.reportsContextWindow }
-      : {}),
-    ...(input.presentation.supportedRuntimeModes === undefined
-      ? {}
-      : { supportedRuntimeModes: [...input.presentation.supportedRuntimeModes] }),
     enabled: input.enabled,
     installed: input.probe.installed,
     version: input.probe.version,
@@ -328,16 +377,51 @@ export function buildServerProvider(input: {
     // Drivers with in-app setup replace these CLI-owned defaults.
     setup: { canAuthenticate: false, canInstall: false },
     checkedAt: input.checkedAt,
-    ...(input.probe.message ? { message: input.probe.message } : {}),
     models: input.models,
-    ...(input.updateRequiredModels?.length
-      ? { updateRequiredModels: input.updateRequiredModels }
-      : {}),
     slashCommands: [...(input.slashCommands ?? [])],
     skills: [...(input.skills ?? [])],
-    ...(input.probe.usageLimits ? { usageLimits: input.probe.usageLimits } : {}),
-    ...(versionAdvisory ? { versionAdvisory } : {}),
   };
+
+  if (Predicate.isBoolean(input.presentation.supportsConversationRollback)) {
+    draft = {
+      ...draft,
+      supportsConversationRollback: input.presentation.supportsConversationRollback,
+    };
+  }
+
+  if (input.presentation.badgeLabel) {
+    draft = { ...draft, badgeLabel: input.presentation.badgeLabel };
+  }
+
+  if (Predicate.isBoolean(input.presentation.showInteractionModeToggle)) {
+    draft = { ...draft, showInteractionModeToggle: input.presentation.showInteractionModeToggle };
+  }
+
+  if (Predicate.isBoolean(input.presentation.reportsContextWindow)) {
+    draft = { ...draft, reportsContextWindow: input.presentation.reportsContextWindow };
+  }
+
+  if (input.presentation.supportedRuntimeModes !== undefined) {
+    draft = { ...draft, supportedRuntimeModes: [...input.presentation.supportedRuntimeModes] };
+  }
+
+  if (input.probe.message) {
+    draft = { ...draft, message: input.probe.message };
+  }
+
+  if (input.updateRequiredModels?.length) {
+    draft = { ...draft, updateRequiredModels: input.updateRequiredModels };
+  }
+
+  if (input.probe.usageLimits) {
+    draft = { ...draft, usageLimits: input.probe.usageLimits };
+  }
+
+  if (versionAdvisory) {
+    draft = { ...draft, versionAdvisory };
+  }
+
+  return draft;
 }
 
 export const collectStreamAsString = <E>(

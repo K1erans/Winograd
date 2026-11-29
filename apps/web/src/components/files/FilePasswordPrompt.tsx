@@ -3,6 +3,7 @@ import { useId } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import { Predicate } from "effect";
 
 export function FilePasswordPrompt(props: {
   readonly incorrect: boolean;
@@ -10,6 +11,7 @@ export function FilePasswordPrompt(props: {
 }) {
   const gt = useGT();
   const status = useId();
+
   return (
     <form
       className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-4"
@@ -19,7 +21,8 @@ export function FilePasswordPrompt(props: {
         const form = event.currentTarget;
         const password = new FormData(form).get("password");
         form.reset();
-        if (typeof password === "string" && password.length > 0) props.onSubmit(password);
+
+        if (Predicate.isString(password) && password.length > 0) props.onSubmit(password);
       }}
     >
       <p id={status} role={props.incorrect ? "alert" : "status"} className="text-sm">

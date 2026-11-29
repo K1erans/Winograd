@@ -72,6 +72,7 @@ const UNAVAILABLE_CRASH_LOG_ATOM = Atom.make(
 
 function useCrashLogState(): CrashLogState {
   const result = useAtomValue(Updates.isEnabled ? crashLogAtom : UNAVAILABLE_CRASH_LOG_ATOM);
+
   return AsyncResult.isSuccess(result) ? result.value : { status: "loading" };
 }
 
@@ -91,10 +92,12 @@ export function SettingsDiagnosticsRouteScreen() {
   const [copied, setCopied] = useState(false);
 
   const records = state.status === "ready" ? state.records : [];
+
   const copyReport = async () => {
     const ok = await tryCopyTextWithHaptic(formatStartupCrashReport(records, appIdentity()), {
       target: "crash report",
     });
+
     if (ok) setCopied(true);
   };
 
@@ -166,24 +169,28 @@ function CrashReportsSetting() {
   const [saving, setSaving] = useState(false);
   const gt = useGT();
   const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
+
   const enabled = AsyncResult.isSuccess(preferences)
     ? preferences.value.crashReportsEnabled !== false
     : true;
 
   const change = (value: boolean) => {
     setSaving(true);
+
     // Sending stops before the save and starts only after it.
     if (!value) void setCrashReportsEnabled(false);
     savePreferences({ crashReportsEnabled: value })
       .then((result) => {
-        if (result._tag === "Failure") {
+        if (AsyncResult.isFailure(result)) {
           console.warn("[diagnostics] could not save the crash report setting", result.cause);
+
           return value ? undefined : setCrashReportsEnabled(true);
         }
+
         return value ? setCrashReportsEnabled(true) : undefined;
       })
-      .catch((error: unknown) => {
-        console.warn("[diagnostics] could not apply the crash report setting", error);
+      .catch((cause: unknown) => {
+        console.warn("[diagnostics] could not apply the crash report setting", cause);
       })
       .finally(() => setSaving(false));
   };
@@ -212,6 +219,7 @@ function CrashReportsSetting() {
 
 function ConnectionTracesSetting() {
   const gt = useGT();
+
   return (
     <View className="gap-3">
       <SettingsSection title={gt("Connection diagnostics")}>
@@ -249,6 +257,7 @@ function EmptyState(props: {
 
 function CrashRow(props: { readonly record: StartupCrashRecord; readonly first: boolean }) {
   const { record } = props;
+
   return (
     <View className={props.first ? "gap-1.5 p-4" : "gap-1.5 border-t border-border-subtle p-4"}>
       <Text className="text-xs text-foreground-muted">

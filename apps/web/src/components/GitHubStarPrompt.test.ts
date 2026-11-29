@@ -1,6 +1,9 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { Predicate } from "effect";
+import type { AtomRegistry } from "effect/reactivity";
+
 import type { toastManager } from "./ui/toast";
 
 const { add, update, openExternal, commands, starred, page } = vi.hoisted(() => ({
@@ -11,21 +14,38 @@ const { add, update, openExternal, commands, starred, page } = vi.hoisted(() => 
   starred: { value: false, failed: false, starWorks: true, duringCheck: () => {} },
   page: {
     focused: true,
+    // SAFETY: widens the initial null to the focused-element type tests assign later.
     activeElement: null as { matches: (selector: string) => boolean } | null,
     events: new EventTarget(),
   },
 }));
+
 vi.mock("./ui/toast", () => ({ toastManager: { add, update, close: vi.fn() } }));
+
 vi.mock("../localApi", () => ({ readLocalApi: () => ({ shell: { openExternal } }) }));
+
 vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
+
 vi.mock("../state/sourceControl", () => ({ sourceControlEnvironment: commands }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
-  runAtomCommand: async (_registry: unknown, command: unknown) => {
-    if (command === commands.star) return { _tag: "Success", value: starred.starWorks };
-    starred.duringCheck();
-    return starred.failed ? { _tag: "Failure" } : { _tag: "Success", value: starred.value };
-  },
-}));
+
+vi.mock("@t3tools/client-runtime/state/runtime", async () => {
+  const { Cause } = await import("effect");
+  const { AsyncResult } = await import("effect/reactivity");
+
+  return {
+    runAtomCommand: async (
+      _registry: AtomRegistry.AtomRegistry,
+      command: (typeof commands)[keyof typeof commands],
+    ) => {
+      if (command === commands.star) return AsyncResult.success(starred.starWorks);
+      starred.duringCheck();
+
+      return starred.failed
+        ? AsyncResult.failure(Cause.fail(new Error("check failed")))
+        : AsyncResult.success(starred.value);
+    },
+  };
+});
 
 const environmentId = EnvironmentId.make("environment-1");
 const IDLE_MS = 30_000;
@@ -38,6 +58,7 @@ function setup({ sent = 0, writable = true, alreadyStarred = false } = {}) {
   starred.failed = false;
   starred.starWorks = true;
   starred.duringCheck = () => {};
+
   page.focused = true;
   page.activeElement = null;
   page.events = new EventTarget();
@@ -59,6 +80,7 @@ function setup({ sent = 0, writable = true, alreadyStarred = false } = {}) {
       },
     },
   });
+
   return store;
 }
 
@@ -66,6 +88,7 @@ function setup({ sent = 0, writable = true, alreadyStarred = false } = {}) {
 async function startSession() {
   vi.resetModules();
   const session = await import("./GitHubStarPrompt");
+
   return {
     // Sends a prompt, then leaves the page idle long enough to ask.
     send: async () => {
@@ -77,8 +100,12 @@ async function startSession() {
   };
 }
 
+type ToastActionProps = NonNullable<Parameters<typeof toastManager.add>[0]["actionProps"]>;
+
 // The toast's handlers ignore their click event.
-const click = (props: unknown) => (props as { onClick: () => unknown }).onClick();
+const click = (props: ToastActionProps | undefined) =>
+  // SAFETY: the star prompt's toasts always pass an onClick, and it ignores the event.
+  (props as { onClick: () => void }).onClick();
 
 describe("recordPromptSent", () => {
   vi.useFakeTimers();
@@ -111,6 +138,7 @@ describe("recordPromptSent", () => {
   it("asks after five prompts, once per session, and never again once closed", async () => {
     setup();
     let session = await startSession();
+
     for (let sent = 0; sent < 5; sent++) await session.send();
     expect(add).not.toHaveBeenCalled();
 
@@ -124,6 +152,7 @@ describe("recordPromptSent", () => {
 
     add.mock.lastCall?.[0].onClose?.();
     session = await startSession();
+
     for (let sent = 0; sent < 10; sent++) await session.send();
     expect(add).toHaveBeenCalledTimes(2);
     vi.unstubAllGlobals();
@@ -192,7 +221,7 @@ describe("recordPromptSent", () => {
     const fallback = update.mock.lastCall?.[1];
     expect(fallback).toMatchObject({ actionProps: { children: "Open GitHub" } });
     expect(openExternal).not.toHaveBeenCalled();
-    click(typeof fallback === "object" ? fallback.actionProps : undefined);
+    click(Predicate.isFunction(fallback) ? undefined : fallback?.actionProps);
     expect(openExternal).toHaveBeenCalledOnce();
     vi.unstubAllGlobals();
   });

@@ -13,6 +13,7 @@ import { isVideoPreviewFile } from "./filePath";
 import { prepareSourceFileDocument } from "./source-file-document";
 import { sourceHighlightAtom } from "./sourceHighlightingState";
 import type { HighlightScheme } from "../../lib/highlights";
+import { Predicate } from "effect";
 
 const inFlightPreloads = new Map<string, Promise<void>>();
 const MAX_HIGHLIGHT_PRELOAD_CHARACTERS = 256 * 1024;
@@ -41,6 +42,7 @@ export function preloadWorkspaceFileContents(input: {
   }
 
   const key = preloadKey(input);
+
   if (inFlightPreloads.has(key)) {
     return;
   }
@@ -58,8 +60,9 @@ export function preloadWorkspaceFileContents(input: {
     },
   )
     .then(async (result) => {
-      if (result._tag === "Success") {
+      if (Predicate.isTagged(result, "Success")) {
         const document = prepareSourceFileDocument(result.value.contents);
+
         if (document.contents.length <= MAX_HIGHLIGHT_PRELOAD_CHARACTERS) {
           await executeAtomQuery(
             appAtomRegistry,

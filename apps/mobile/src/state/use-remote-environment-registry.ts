@@ -24,6 +24,7 @@ import { createRemoteEnvironmentProjectionAtoms } from "./remote-environment-pro
 import { serverEnvironment } from "./server";
 import { relayEnvironmentDiscovery } from "./relay";
 import { connectPairingUrl as connectPairingUrlCommand } from "../connection/onboarding";
+import { Predicate } from "effect";
 
 const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration, string> = {
   registered: msg(
@@ -65,24 +66,25 @@ export async function pairEnvironment(
   const result = await runAtomCommand(
     appAtomRegistry,
     connectPairingUrlCommand,
-    { pairingUrl, ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }) },
+    expectedEnvironmentId === undefined ? { pairingUrl } : { pairingUrl, expectedEnvironmentId },
     { reportFailure: false },
   );
+
   if (AsyncResult.isSuccess(result)) {
     appAtomRegistry.set(connectionPairingUrlAtom, "");
+
     return { ok: true, error: null };
   }
+
   const error = Cause.squash(result.cause);
   const message = errorDisplayMessage(error, m) ?? m(msg("Failed to pair with the environment."));
-  if (
-    error !== null &&
-    typeof error === "object" &&
-    "reason" in error &&
-    error.reason === "unsupported"
-  ) {
+
+  if (Predicate.isObjectOrArray(error) && "reason" in error && error.reason === "unsupported") {
     Dialog.alert(m(msg("Client not supported")), message);
+
     return { ok: false, error: null };
   }
+
   return { ok: false, error: message };
 }
 
@@ -110,9 +112,12 @@ const EMPTY_RUNTIME_STATE_ATOM = Atom.make<EnvironmentRuntimeState | null>(null)
 
 export const savedConnectionsByIdAtom = Atom.make((get) => {
   const catalog = get(environmentCatalog.catalogValueAtom);
+
+  // SAFETY: every entry pairs a catalog EnvironmentId with its non-null saved connection.
   return Object.fromEntries(
     [...catalog.entries.keys()].flatMap((environmentId) => {
       const connection = get(remoteEnvironmentProjections.savedConnectionAtom(environmentId));
+
       return connection === null ? [] : [[environmentId, connection]];
     }),
   ) as Record<EnvironmentId, SavedRemoteConnection>;
@@ -150,8 +155,10 @@ export function useRemoteEnvironmentRuntime(
 
 export function useRemoteConnectionStatus() {
   const state = useWorkspaceConnectionState();
+
   const connectedEnvironments: ReadonlyArray<ConnectedEnvironmentSummary> =
     useWorkspaceEnvironments();
+
   const pendingConnectionError = useAtomValue(pendingConnectionErrorAtom);
 
   return {
@@ -175,8 +182,10 @@ export function useRemoteConnections() {
     pairEnvironment(pairingUrl ?? connectionPairingUrl, expectedEnvironmentId);
 
   const onReconnectEnvironment = useRetryEnvironment();
+
   const onSetEnvironmentEnabled = (environmentId: EnvironmentId, enabled: boolean) =>
     controller.setEnvironmentEnabled(environmentId, enabled);
+
   const onUpdateEnvironment = (
     environmentId: EnvironmentId,
     updates: { readonly label: string; readonly displayUrl: string },
@@ -186,9 +195,11 @@ export function useRemoteConnections() {
     const environment = connectedEnvironments.find(
       (candidate) => candidate.environmentId === environmentId,
     );
+
     if (!environment) {
       return;
     }
+
     const remove = {
       text: m(msg("Remove")),
       style: "destructive",
@@ -196,15 +207,18 @@ export function useRemoteConnections() {
         void controller.removeEnvironment(environmentId);
       },
     } as const;
+
     if (environment.isRelayManaged) {
       const registration = Discovery.relayEnvironmentRegistration(
         appAtomRegistry.get(relayEnvironmentDiscovery.stateValueAtom),
         environmentId,
       );
+
       const openAccount = {
         text: m(msg("Open {account}", { account: "T3 Account" })),
         onPress: () => navigation.navigate("SettingsAuth"),
       };
+
       const cancel = { text: m(msg("Cancel")), style: "cancel" } as const;
       Dialog.alert(
         m(msg("Remove from this device?")),
@@ -217,8 +231,10 @@ export function useRemoteConnections() {
           ? [cancel, remove]
           : [cancel, openAccount, remove],
       );
+
       return;
     }
+
     Dialog.alert(
       m(msg("Remove from this device?")),
       m(

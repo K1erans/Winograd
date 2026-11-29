@@ -33,6 +33,7 @@ import {
 import { mFallback, msg } from "gt-i18n";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { MFunctionType } from "gt-i18n/types";
+import { Predicate, Match } from "effect";
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
 
@@ -41,15 +42,19 @@ export function toolItemForDisplay(item: OrchestrationV2TurnItem): Orchestration
     case "command_execution":
     case "dynamic_tool": {
       const { output: _output, ...displayItem } = item;
+
       return displayItem;
     }
+
     case "file_change": {
       const { diffStr, oldStr: _oldStr, newStr: _newStr, ...displayItem } = item;
+
       // A failed edit's diffStr holds the provider's error, not a diff.
       return item.status === "failed" && diffStr?.trim()
         ? { ...displayItem, diffStr }
         : displayItem;
     }
+
     default:
       return item;
   }
@@ -70,6 +75,7 @@ export function contextCompactionTokenCounts(
   ) {
     return null;
   }
+
   return { before: formatTokens(item.beforeTokenCount), after: formatTokens(item.afterTokenCount) };
 }
 
@@ -78,10 +84,13 @@ export function contextCompactionLabel(
   resolve: MFunctionType = mFallback,
 ): string {
   if (item.status === "failed") return resolve(msg("Context compaction failed"));
+
   if (item.status === "cancelled" || item.status === "interrupted")
     return resolve(msg("Context compaction stopped"));
+
   if (isOrchestrationV2WorkActive(item.status)) return resolve(msg("Compacting context"));
   const tokens = contextCompactionTokenCounts(item);
+
   return tokens
     ? resolve(msg("Context compacted {before} → {after} tokens", tokens))
     : resolve(msg("Context compacted"));
@@ -143,12 +152,16 @@ function workEntryToolName(
   entry: Pick<WorkLogPresentationEntry, "label" | "toolTitle" | "toolData" | "structuredPayload">,
 ): string | undefined {
   const item = entry.structuredPayload;
+
   if (item?.type === "dynamic_tool" && item.toolName) return item.toolName;
   const data = asRecord(entry.toolData);
-  if (typeof data?.server === "string" && typeof data.tool === "string") {
+
+  if (Predicate.isString(data?.server) && Predicate.isString(data.tool)) {
     return `${data.server}.${data.tool}`;
   }
-  if (typeof data?.toolName === "string") return data.toolName;
+
+  if (Predicate.isString(data?.toolName)) return data.toolName;
+
   return resolveT3McpToolDefinition(entry.toolTitle) ? entry.toolTitle : entry.label;
 }
 
@@ -157,6 +170,7 @@ function workEntryToolInput(
 ): unknown {
   const item = entry.structuredPayload;
   const data = asRecord(entry.toolData);
+
   return item?.type === "dynamic_tool"
     ? item.input
     : (data?.arguments ?? data?.input ?? data?.rawInput);
@@ -167,6 +181,7 @@ function workEntryToolOutput(
 ): unknown {
   const item = entry.structuredPayload;
   const data = asRecord(entry.toolData);
+
   return item?.type === "dynamic_tool"
     ? item.output
     : (data?.output ?? data?.result ?? data?.rawOutput ?? data?.content);
@@ -199,38 +214,44 @@ function resolveT3McpToolPresentation(
     definition.summaryAction === "unwatch-pr"
       ? definition.summaryAction
       : undefined;
+
   const payload = asRecord(data);
+
   const input =
     asRecord(payload?.arguments) ?? asRecord(payload?.input) ?? asRecord(payload?.rawInput);
-  const urlTarget =
-    typeof input?.url === "string" ? sourceControlClients.parseChangeRequestUrl(input.url) : null;
+
+  const urlTarget = Predicate.isString(input?.url)
+    ? sourceControlClients.parseChangeRequestUrl(input.url)
+    : null;
+
   const number = urlTarget?.link.number ?? input?.number;
+
   const { shortLabel } = (urlTarget?.definition ?? sourceControlClients.get(undefined))
     .changeRequest;
+
   const pullRequestNumber =
     actionKind !== undefined &&
     actionKind !== "list-prs" &&
-    typeof number === "number" &&
+    Predicate.isNumber(number) &&
     Number.isSafeInteger(number) &&
     number > 0
       ? number
       : null;
+
   const sentence = t3ToolSentence(definition.labels);
   const statusKey = t3ToolStatusKey(status);
   // A tool added to the shared table after `t3ToolSentences.ts` was generated.
   const [action, running, completed] = definition.labels;
-  const fallbackVerb =
-    status === "inProgress"
-      ? running
-      : status === "completed"
-        ? completed
-        : status === "failed"
-          ? `Failed to ${action.toLowerCase()}`
-          : status === "declined"
-            ? `Declined to ${action.toLowerCase()}`
-            : status === "stopped"
-              ? `Stopped ${running.toLowerCase()}`
-              : running;
+
+  const fallbackVerb = Match.value(status).pipe(
+    Match.when("inProgress", () => running),
+    Match.when("completed", () => completed),
+    Match.when("failed", () => `Failed to ${action.toLowerCase()}`),
+    Match.when("declined", () => `Declined to ${action.toLowerCase()}`),
+    Match.when("stopped", () => `Stopped ${running.toLowerCase()}`),
+    Match.orElse(() => running),
+  );
+
   const displayName =
     sentence === undefined
       ? `${fallbackVerb} ${pullRequestNumber === null ? detail : `${shortLabel} #${pullRequestNumber}`}`
@@ -241,18 +262,19 @@ function resolveT3McpToolPresentation(
             number: String(pullRequestNumber),
           })
         : resolve(sentence.detail, { status: statusKey });
-  return {
-    displayName,
-    icon: definition.icon,
-    ...(actionKind === undefined ? {} : { action: actionKind }),
-  };
+
+  return actionKind === undefined
+    ? { displayName, icon: definition.icon }
+    : { displayName, icon: definition.icon, action: actionKind };
 }
 
 export function liveActivityToolStatus(status: string | undefined, presentTense: boolean) {
   if (status === "failed" || status === "declined" || status === "stopped" || status === "idle") {
     return status;
   }
+
   if (presentTense || status === "inProgress") return "inProgress";
+
   return "completed";
 }
 
@@ -261,15 +283,13 @@ export function genericCommandStatusLabel(
   resolve: MFunctionType = mFallback,
 ) {
   return resolve(
-    status === "inProgress"
-      ? msg("Running command")
-      : status === "failed"
-        ? msg("Failed command")
-        : status === "declined"
-          ? msg("Declined command")
-          : status === "stopped"
-            ? msg("Stopped command")
-            : msg("Ran command"),
+    Match.value(status).pipe(
+      Match.when("inProgress", () => msg("Running command")),
+      Match.when("failed", () => msg("Failed command")),
+      Match.when("declined", () => msg("Declined command")),
+      Match.when("stopped", () => msg("Stopped command")),
+      Match.orElse(() => msg("Ran command")),
+    ),
   );
 }
 
@@ -284,10 +304,12 @@ export function commandlessCommandLabel(
   resolve: MFunctionType = mFallback,
 ): string | null {
   if (entry.itemType !== "command_execution" || entry.command?.trim()) return null;
+
   // The provider's own title, before a client substitutes its translated fallback.
   const title = (
     entry.structuredPayload ? entry.structuredPayload.title : entry.toolTitle || entry.label
   )?.trim();
+
   return !title || GENERIC_COMMAND_TITLES.has(normalizeCompactToolLabel(title))
     ? genericCommandStatusLabel(status, resolve)
     : null;
@@ -305,36 +327,42 @@ export function resolveWorkEntryToolPresentation(
     workEntryToolName(entry),
     workEntryToolInput(entry),
   );
+
   const output = workEntryToolOutput(entry);
   const failed = definition !== null && t3ToolResultIndicatesFailure(output);
   const status = entry.toolLifecycleStatus ?? fallbackStatus;
+
   const presentation = resolveT3McpToolPresentation(
     definition,
     failed ? "failed" : status,
     entry.toolData,
     resolve,
   );
+
   if (definition === null || presentation === null || failed || status !== "completed") {
     return presentation;
   }
+
   const outcomeLabel = t3ToolOutcomeLabel(
     definition.summaryAction,
     { input: workEntryToolInput(entry), output, outcome: "completed" },
     resolve,
   );
+
   return outcomeLabel === undefined ? presentation : { ...presentation, displayName: outcomeLabel };
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
+function asRecord(value: unknown) {
+  return Predicate.isObject(value) ? value : null;
 }
 
 function workLogEntryIsToolLike(entry: WorkLogPresentationEntry): boolean {
   if (entry.tone === "tool" || entry.tone === "thinking" || entry.tone === "error") return true;
+
   if (entry.command !== undefined && entry.command.trim().length > 0) return true;
+
   if (entry.requestKind !== undefined) return true;
+
   return entry.itemType !== undefined && isToolLifecycleItemType(entry.itemType);
 }
 
@@ -349,28 +377,36 @@ function workEntryIndicatesToolFailureFromOutput(
   ) {
     return true;
   }
+
   // Reasoning detail is the model's own prose (often tens of KB), not tool
   // output: scanning it is slow on long threads and misreads phrases like
   // "that exit code 2 is expected" as a failed tool.
   if (!workLogEntryIsToolLike(entry) || entry.itemType === "reasoning") return false;
+
   if (
     resolveT3McpToolDefinition(workEntryToolName(entry)) &&
     t3ToolResultIndicatesFailure(workEntryToolOutput(entry))
   ) {
     return true;
   }
+
   const item = entry.structuredPayload;
+
   if (item?.type === "command_execution") {
     // The exit code outranks text in the output or the command itself.
     if (item.exitCode !== undefined) return item.exitCode !== 0;
+
     if (item.outputIndicatesFailure) return true;
+
     if (item.output && toolOutputIndicatesFailure(item.output.slice(0, 32_768))) {
       return true;
     }
   }
+
   const output = includeCommand
     ? [entry.detail, entry.command].filter(Boolean).join("\n")
     : (entry.detail ?? "");
+
   return output.length > 0 && toolOutputIndicatesFailure(output);
 }
 
@@ -383,10 +419,12 @@ const entryChecks = new WeakMap<
 
 function checksFor(entry: WorkLogPresentationEntry) {
   let checks = entryChecks.get(entry);
+
   if (!checks) {
     checks = {};
     entryChecks.set(entry, checks);
   }
+
   return checks;
 }
 
@@ -414,7 +452,9 @@ export function workEntryHiddenByToolCallVisibility(
   visibility: ToolCallVisibility,
 ): boolean {
   if (visibility === "showAll" || !HIDEABLE_TOOL_CALL_ITEM_TYPES.has(entry.itemType)) return false;
+
   if (visibility !== "hideSuccessful") return true;
+
   return entry.toolLifecycleStatus === "completed" && !workEntryDisplayIndicatesToolFailure(entry);
 }
 
@@ -433,20 +473,28 @@ export function toolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
 function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupAction {
   if (entry.itemType === "thread_created") return "thread-create";
   const presentation = resolveWorkEntryToolPresentation(entry);
+
   if (presentation?.action !== undefined) return presentation.action;
+
   if (presentation?.icon === "browser") return "browser";
+
   if (presentation?.icon === "device") return "device";
+
   if (entry.requestKind === "file-read" || entry.viewedImagePath !== undefined) return "read";
+
   if (entry.itemType === "approval_request" || entry.itemType === "user_input_request") {
     return workLogEntryIsToolLike(entry) ? "other" : "update";
   }
+
   const data = asRecord(entry.toolData) ?? {};
+
   const toolName =
     entry.structuredPayload?.type === "dynamic_tool"
       ? entry.structuredPayload.toolName
-      : typeof data.toolName === "string"
+      : Predicate.isString(data.toolName)
         ? data.toolName
         : entry.toolTitle;
+
   const classified = classifyToolActivity({
     itemType:
       entry.itemType === "command_execution" ||
@@ -457,24 +505,29 @@ function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
           ? "dynamic_tool_call"
           : undefined,
     title: entry.toolTitle ?? entry.label,
-    data: {
-      ...data,
-      ...(toolName ? { toolName } : {}),
-    },
+    data: toolName ? { ...data, toolName } : { ...data },
   });
+
   if (classified === "read") return "read";
+
   if (classified === "file_change" || entry.itemType === "file_change") return "edit";
+
   if (classified === "command" || entry.itemType === "command_execution" || entry.command) {
     return "command";
   }
+
   if (classified === "search") {
     return entry.itemType === "web_search" && !workLogEntryIsLocalCodeSearch(entry)
       ? "search"
       : "code-search";
   }
+
   if (workLogEntryIsLocalCodeSearch(entry)) return "code-search";
+
   if (entry.itemType === "web_search") return "search";
+
   if ((entry.changedFiles?.length ?? 0) > 0) return "edit";
+
   return workLogEntryIsToolLike(entry) ? "other" : "update";
 }
 
@@ -487,6 +540,7 @@ export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): strin
 
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
   const viewedImagePath = entry.viewedImagePath?.trim();
+
   if (
     viewedImagePath !== undefined &&
     !/[\r\n]/.test(viewedImagePath) &&
@@ -494,7 +548,9 @@ function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
   ) {
     return viewedImagePath;
   }
+
   const detail = entry.detail?.trim();
+
   return toolGroupAction(entry) === "read" &&
     detail !== undefined &&
     !/[\r\n]/.test(detail) &&
@@ -521,13 +577,16 @@ export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ViewedImage[] {
   const pendingByPath = new Map<string, boolean>();
+
   for (const entry of entries) {
     if (entry.toolLifecycleStatus === "failed") continue;
     const path = viewedImagePathOf(entry);
+
     if (path === null) continue;
     const pending = entry.toolLifecycleStatus === "inProgress";
     pendingByPath.set(path, (pendingByPath.get(path) ?? true) && pending);
   }
+
   return [...pendingByPath].map(([path, pending]) => ({ path, pending }));
 }
 
@@ -554,7 +613,9 @@ export function resolveViewedImageAsset(
 ): ViewedImageAsset | null {
   const source = viewedImageMarkdownSource(path);
   const imageSource = classifyMarkdownImageSource(source, input.workspaceRoot ?? ".");
-  if (imageSource._tag !== "WorkspaceFile") return null;
+
+  if (!Predicate.isTagged(imageSource, "WorkspaceFile")) return null;
+
   const resolvedFilePath =
     input.workspaceRoot == null && imageSource.path.startsWith("./")
       ? imageSource.path.slice(2)
@@ -565,7 +626,9 @@ export function resolveViewedImageAsset(
     workspaceRoot: input.workspaceRoot,
     resolvedFilePath,
   });
+
   if (media === null || media.access !== "environment") return null;
+
   return { resource: media.resource, alt: media.name, srcFragment: media.srcFragment };
 }
 
@@ -575,6 +638,7 @@ function toolGroupEntryFiles(
 ): ReadonlyArray<string> {
   if (action === "edit") return entry.changedFiles ?? [];
   const item = entry.structuredPayload;
+
   return collectToolFilePaths(
     item?.type === "dynamic_tool" ? { input: item.input } : entry.toolData,
   );
@@ -587,14 +651,17 @@ function toolGroupActionCount(
   if (action !== "edit" && action !== "read") return entries.length;
   const files = new Set<string>();
   let entriesWithoutFiles = 0;
+
   for (const entry of entries) {
     const entryFiles = toolGroupEntryFiles(action, entry);
+
     if (entryFiles.length === 0) {
       entriesWithoutFiles += 1;
     } else {
       for (const file of entryFiles) files.add(file);
     }
   }
+
   return files.size + entriesWithoutFiles;
 }
 
@@ -701,9 +768,11 @@ function toolGroupActionLabel(
 
 function joinClauses(items: ReadonlyArray<string>, resolve: MFunctionType): string {
   if (items.length < 2) return items[0] ?? "";
+
   if (items.length === 2) {
     return resolve(msg("{first} and {second}", { first: items[0]!, second: items[1]! }));
   }
+
   return resolve(
     msg("{items}, and {last}", { items: items.slice(0, -1).join(", "), last: items.at(-1)! }),
   );
@@ -768,14 +837,17 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
   }
 }
 
+interface ToolGroupSummary {
+  summary: string;
+  hasFailure: boolean;
+}
+
 export function summarizeToolGroup(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
   resolve: MFunctionType = mFallback,
-): {
-  summary: string;
-  hasFailure: boolean;
-} {
+): ToolGroupSummary {
   const toolEntries = entries.filter((entry) => entry.itemType !== "reasoning");
+
   if (entries.length > 0 && toolEntries.length === 0) {
     return {
       summary:
@@ -785,7 +857,9 @@ export function summarizeToolGroup(
       hasFailure: false,
     };
   }
+
   entries = toolEntries;
+
   const groups = new Map<
     ToolGroupAction | T3McpToolSummaryAction,
     {
@@ -794,22 +868,28 @@ export function summarizeToolGroup(
       entries: WorkLogPresentationEntry[];
     }
   >();
+
   const sources = new Map<string, ToolActivitySource>();
+
   for (const entry of entries) {
     const t3Action = resolveT3McpSummaryAction(
       workEntryToolName(entry),
       t3ToolSummaryCall(entry).input,
     );
+
     if (entry.toolSource && t3Action === null) {
       sources.set(entry.toolSource.key, entry.toolSource);
       continue;
     }
+
     const action = toolGroupAction(entry);
     const key = t3Action ?? action;
     const group = groups.get(key);
+
     if (group) group.entries.push(entry);
     else groups.set(key, { action, t3Action, entries: [entry] });
   }
+
   const summaries = [...groups].map(([action, group], index) => ({
     index,
     count: group.entries.length,
@@ -825,11 +905,14 @@ export function summarizeToolGroup(
           failedCount: group.entries.filter(workEntryDisplayIndicatesToolFailure).length,
         }),
   }));
+
   const selected = [...summaries]
     .sort((a, b) => a.priority - b.priority || a.index - b.index)
     .slice(0, 2)
     .sort((a, b) => a.index - b.index);
+
   const labels = selected.map(({ label }) => label);
+
   if (sources.size > 0) {
     const sourceValues = [...sources.values()];
     const sourceNames = [...new Set(sourceValues.map((source) => source.name))];
@@ -846,13 +929,16 @@ export function summarizeToolGroup(
         : resolve(msg("Used {names}", { names })),
     );
   }
+
   const sourcedCount = entries.filter(
     (entry) =>
       entry.toolSource !== undefined &&
       resolveT3McpToolDefinition(workEntryToolName(entry)) === null,
   ).length;
+
   const remainingCount =
     entries.length - sourcedCount - selected.reduce((count, group) => count + group.count, 0);
+
   if (remainingCount > 0) {
     labels.push(
       resolve(
@@ -863,10 +949,13 @@ export function summarizeToolGroup(
       ),
     );
   }
+
   const sentenceLabels = labels.map((label, index) =>
     index === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1),
   );
+
   const summary = joinClauses(sentenceLabels, resolve);
+
   return { summary, hasFailure: summaries.some((group) => group.failedCount > 0) };
 }
 
@@ -874,31 +963,42 @@ export function toolGroupSummaryKind(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ToolGroupSummaryKind {
   const toolEntries = entries.filter((entry) => entry.itemType !== "reasoning");
+
   if (entries.length > 0 && toolEntries.length === 0) return "reasoning";
   entries = toolEntries;
+
   if (
     entries.length > 0 &&
     entries.every((entry) => resolveWorkEntryToolPresentation(entry)?.icon === "pull-request")
   )
     return "pull-request";
   const actions = new Set(entries.map(toolGroupAction));
+
   if (actions.size !== 1) return "mixed";
   const action = actions.values().next().value!;
+
   if (action !== "other") return action;
+
   const fallbackKinds = new Set(
     entries.map((entry): ToolGroupSummaryKind => {
       if (entry.itemType === "dynamic_tool") return "dynamic-tool";
+
       if (entry.itemType === "subagent") return "agent-tool";
+
       if (entry.tone === "thinking") return "agent-tool";
+
       if (entry.tone === "tool") return "tone-tool";
+
       return "other";
     }),
   );
+
   return fallbackKinds.size === 1 ? fallbackKinds.values().next().value! : "mixed";
 }
 
 export function liveThoughtLine(markdown: string): string {
   const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
+
   const text = (heading ?? markdown)
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "")
@@ -906,8 +1006,10 @@ export function liveThoughtLine(markdown: string): string {
     .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?![\w*])/g, "$1$2")
     .replace(/\s+/g, " ")
     .trim();
+
   if (heading !== undefined) return text;
   // CJK sentences end in full-width marks with no space after them.
   const end = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
+
   return end ? text.slice(0, end.index + end[0].length) : text;
 }

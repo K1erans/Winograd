@@ -16,6 +16,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Socket from "effect/socket/Socket";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SpeechService from "./SpeechService.ts";
+import { Predicate } from "effect";
 
 // A recording client streams audio continuously; behind a proxy a vanished
 // client never closes the server side, so silence is the only sign it is gone.
@@ -33,25 +34,31 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
   const send = (event: SpeechStreamEvent) => writer.write(JSON.stringify(event));
   let stream: SpeechService.SpeechStream | undefined;
   let ended = false;
+
   const fail = Effect.fn("speech.failSocket")(function* (message: string) {
     if (ended) return;
     ended = true;
     yield* send({ type: "error", message });
     yield* writer.write(new Socket.CloseEvent(1008, "Speech stream ended"));
   });
+
   const receive = (data: string | Uint8Array) => {
     if (ended) return Effect.void;
+
     return Effect.gen(function* () {
-      if (typeof data === "string") {
+      if (Predicate.isString(data)) {
         if (new TextEncoder().encode(data).byteLength > SPEECH_MAX_OPTIONS_BYTES)
           return yield* fail("Invalid speech stream command.");
         const command = yield* decodeCommand(data);
+
         if (command.type === "start") {
           if (stream) return yield* fail("Speech stream already started.");
           stream = yield* speech.startStream(command.options).pipe(Scope.provide(scope));
           yield* send({ type: "ready" });
+
           return;
         }
+
         if (!stream) return yield* fail("Start speech transcription before finishing.");
         const text = yield* stream.finish;
         ended = true;
@@ -60,6 +67,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
       } else {
         if (data.byteLength > SPEECH_STREAM_MAX_CHUNK_BYTES)
           return yield* fail("Speech audio chunk is too large.");
+
         if (!stream) return yield* fail("Start speech transcription before sending audio.");
         const update = yield* stream.feed(data);
         yield* send({ type: "update", ...update });
@@ -72,18 +80,22 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
       ),
     );
   };
+
   const reader = yield* socket.reader;
   // Silence only counts while every received frame has been answered.
   let unanswered = 0;
   const activity = yield* Queue.sliding<void>(1);
+
   const idle = Effect.gen(function* () {
     while (true) {
       const heard = yield* Queue.take(activity).pipe(
         Effect.timeoutOption(SPEECH_SOCKET_IDLE_TIMEOUT),
       );
+
       if (Option.isNone(heard) && unanswered === 0) return;
     }
   });
+
   const read = Effect.gen(function* () {
     const pending = yield* Queue.bounded<string | Uint8Array>(2);
     yield* Effect.forever(
@@ -91,10 +103,12 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
         Effect.flatMap(receive),
         Effect.andThen(() => {
           unanswered--;
+
           return Queue.offer(activity, undefined);
         }),
       ),
     ).pipe(Effect.forkScoped);
+
     while (true) {
       const frames = yield* reader.pull;
       unanswered += frames.length;
@@ -104,6 +118,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
       });
     }
   });
+
   yield* Effect.raceFirst(read, idle).pipe(
     Effect.timeoutOrElse({
       duration: "10 minutes",
@@ -118,19 +133,25 @@ export const speechStreamRouteLayer = Layer.unwrap(
   Effect.gen(function* () {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const speech = yield* SpeechService.SpeechService;
+
     return HttpRouter.add(
       "GET",
       SPEECH_STREAM_PATH,
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
+
         const session = yield* auth
           .authenticateWebSocketUpgrade(request, "media")
           .pipe(Effect.result);
-        if (session._tag === "Failure") return HttpServerResponse.empty({ status: 401 });
+
+        if (Predicate.isTagged(session, "Failure"))
+          return HttpServerResponse.empty({ status: 401 });
+
         if (!session.success.scopes.includes(AuthOrchestrationOperateScope))
           return HttpServerResponse.empty({ status: 403 });
         const socket = yield* request.upgrade;
         yield* runSpeechSocket(socket, speech).pipe(Effect.scoped);
+
         return HttpServerResponse.empty();
       }),
     );

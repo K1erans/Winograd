@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 
 import * as TanStackSourceApi from "./TanStackSourceApi.ts";
@@ -46,36 +47,45 @@ const FILES = {
   ],
 };
 
-const RESPONSES: Record<string, unknown> = {
-  "/repos/acme/web/pulls/42": PRIVATE_PULL,
-  "/repos/acme/web/pulls/42/files": FILES,
-  "/repos/acme/web/pulls/42/checks": { checks: [], upToDate: null, mayMerge: true },
-  "/repos/acme/web/pulls/42/stack": { members: [] },
-  [`/repos/acme/web/check-runs?sha=${"c".repeat(40)}`]: [],
-  "/repos/acme/web/ci/runs?pull=42&limit=30": { items: [], next: null },
-  "/repos/acme/web/issues/42": {
-    timeline: [
-      { id: 1, comment: "Looks good", author: "alice", at: 2_000 },
-      { event: "head_updated", actor: "bob", at: 3_000 },
-    ],
-    next: null,
-  },
-  "/repos/acme/web/pulls/42/comments": [],
-  "/repos/acme/web/pulls/42/commits": {
-    baseSha: null,
-    headSha: null,
-    mergeBaseSha: null,
-    available: true,
-    commits: [],
-  },
-  "/user": { username: "alice" },
-};
+const RESPONSES = new Map<string, Schema.Json>([
+  ["/repos/acme/web/pulls/42", PRIVATE_PULL],
+  ["/repos/acme/web/pulls/42/files", FILES],
+  ["/repos/acme/web/pulls/42/checks", { checks: [], upToDate: null, mayMerge: true }],
+  ["/repos/acme/web/pulls/42/stack", { members: [] }],
+  [`/repos/acme/web/check-runs?sha=${"c".repeat(40)}`, []],
+  ["/repos/acme/web/ci/runs?pull=42&limit=30", { items: [], next: null }],
+  [
+    "/repos/acme/web/issues/42",
+    {
+      timeline: [
+        { id: 1, comment: "Looks good", author: "alice", at: 2_000 },
+        { event: "head_updated", actor: "bob", at: 3_000 },
+      ],
+      next: null,
+    },
+  ],
+  ["/repos/acme/web/pulls/42/comments", []],
+  [
+    "/repos/acme/web/pulls/42/commits",
+    {
+      baseSha: null,
+      headSha: null,
+      mergeBaseSha: null,
+      available: true,
+      commits: [],
+    },
+  ],
+  ["/user", { username: "alice" }],
+]);
 
 const api = TanStackSourceApi.TanStackSourceApi.of({
-  request: (input) =>
-    input.path in RESPONSES
-      ? Effect.succeed(JSON.stringify(RESPONSES[input.path]))
-      : Effect.die(`unexpected ${input.path}`),
+  request: (input) => {
+    const body = RESPONSES.get(input.path);
+
+    return body !== undefined
+      ? Effect.succeed(JSON.stringify(body))
+      : Effect.die(`unexpected ${input.path}`);
+  },
   response: () => Effect.die("unexpected response read"),
 });
 
@@ -107,6 +117,7 @@ describe("TanStackSourcePullRequestProvider.getChangeRequest", () => {
           number: 42,
           cwd: "/repo",
         });
+
         assert.strictEqual(detail.url, `https://${HOST}/@acme/web/pull/42`);
         assert.strictEqual(detail.visibility, "private");
         assert.strictEqual(detail.headBranch, "fix/thing");
@@ -129,6 +140,7 @@ describe("TanStackSourcePullRequestProvider.getChangeRequestActivity", () => {
         number: 42,
         cwd: "/repo",
       });
+
       assert.deepStrictEqual(
         activity.comments.map((comment) => comment.body),
         ["Looks good"],

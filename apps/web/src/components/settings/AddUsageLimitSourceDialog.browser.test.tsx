@@ -8,8 +8,10 @@ const updateSettings = vi.hoisted(() => vi.fn());
 
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   useUpdateEnvironmentSettings: (() => updateSettings) as never,
 }));
+
 vi.mock(import("./SecretSourceInput"), async (original) => ({
   ...(await original()),
   useSecretSources: () => [],
@@ -21,6 +23,7 @@ describe("AddUsageLimitSourceDialog", () => {
   it("adds the hub when Enter is pressed in a field", async () => {
     updateSettings.mockClear();
     const onOpenChange = vi.fn();
+
     await using _screen = await render(
       <AddUsageLimitSourceDialog
         open

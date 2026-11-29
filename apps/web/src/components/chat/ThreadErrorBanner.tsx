@@ -15,6 +15,7 @@ import { CircleAlertIcon, XIcon } from "lucide-react";
 import { OpenAI } from "../Icons";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { ExpandableText } from "../settings/ExpandableText";
+import { Predicate } from "effect";
 
 export function copyAdminRequest() {
   void writeTextToClipboard(CHATGPT_WORKSPACE_ADMIN_REQUEST, {
@@ -34,19 +35,24 @@ export function copyAdminRequest() {
 
 export function getThreadErrorBannerMessage(error: string): string {
   let payload: unknown;
+
   try {
     payload = JSON.parse(error);
   } catch {
     return error;
   }
-  if (typeof payload !== "object" || payload === null || !("error" in payload)) {
+
+  if (!Predicate.isObjectOrArray(payload) || !("error" in payload)) {
     return error;
   }
+
   const nestedError = payload.error;
-  if (typeof nestedError !== "object" || nestedError === null || !("message" in nestedError)) {
+
+  if (!Predicate.isObjectOrArray(nestedError) || !("message" in nestedError)) {
     return error;
   }
-  return typeof nestedError.message === "string" && nestedError.message.trim().length > 0
+
+  return Predicate.isString(nestedError.message) && nestedError.message.trim().length > 0
     ? nestedError.message
     : error;
 }
@@ -91,10 +97,12 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   onDismiss?: () => void;
 }) {
   const gt = useGT();
+
   if (!error) return null;
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   const variant = errorClass === "usage_limit" || chatGptLimit ? "warning" : "error";
+
   return (
     <div className="pointer-events-auto mx-auto w-fit max-w-[min(48rem,calc(100%-2rem))] pt-3">
       <Alert variant={variant} surface="glass" controlAlignment="first-line" data-variant={variant}>

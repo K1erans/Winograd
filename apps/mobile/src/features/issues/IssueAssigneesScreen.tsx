@@ -38,11 +38,13 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
   const debouncedQuery = useDebouncedValue(query.trim(), 250);
   const searchable = result.data?.assigneeSearch === true;
   const hostQuery = searchable && debouncedQuery.length > 0 ? debouncedQuery : null;
+
   const search = useEnvironmentQuery(
     hostQuery === null
       ? null
       : issueEnvironment.candidates({ ...target, input: { ...target.input, query: hostQuery } }),
   );
+
   const view = issueAssigneeSearchView({
     loaded: result.data?.assignees ?? [],
     searchable,
@@ -50,36 +52,44 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
     debouncedQuery,
     search,
   });
+
   // The atom carries a closed sheet's picks to the next one; this sheet's own live here.
   const [stored, setStored] = useAtom(issueAssigneePicksFamily(issueParamsKey(route.params)));
+
   // Picks against an older read are dropped once, when the sheet opens.
   const [picks, setPicks] = useState(() =>
     detail ? issuePicksFor(stored, detail, false) : noIssuePicks<IssueAssigneeCandidate>(),
   );
+
   const own = detail ? issuePicksFor(picks, detail, true) : noIssuePicks<IssueAssigneeCandidate>();
   // What was last sent is read from the atom, so a write that fails while this sheet is open is
   // sent again when it closes.
   const current = { ...own, written: stored.basis === detail ? stored.written : null };
   const draft = current.draft;
   const allowed = access?.assignees === true;
+
   const held = (candidate: IssueAssigneeCandidate) =>
     detail ? issueAssigneeHeld(detail, candidate) : false;
+
   const candidates = view.candidates;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
     () =>
       navigation.addListener("beforeRemove", () => {
         if (!detail) return;
+
         const assignees = issueWriteAfterPicks(
           issueAssigneesAfterPicks(detail, draft),
           detail.assignees.map((actor) => actor.login),
           current.written,
         );
+
         if (assignees === null) return;
         const sent = { ...current, written: assignees };
         setStored(sent);
         void update({ ...target, input: { ...target.input, assignees } }).then((response) => {
           const failure = issueCommandError(response);
+
           if (failure === null) return refreshIssueLists(target.environmentId);
           // Picks made after this write was sent are kept.
           setStored((latest) => issuePicksAfterFailedWrite(latest, sent));
@@ -88,20 +98,24 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
       }),
     [navigation, detail, draft, current, setStored, update, target],
   );
+
   return (
     <IssueCandidatesSheet
       title={gt("Assignees")}
       noun="people"
       query={query}
       onQueryChange={setQuery}
-      candidates={candidates.map((candidate) => ({
-        key: candidate.id,
-        title: candidate.login,
-        ...(candidate.name ? { subtitle: candidate.name } : {}),
-        leading: <PullRequestAvatar actor={candidate} size={24} />,
-        // Sent when the sheet closes; a failure puts the tracker's answer back.
-        selected: isSelected(draft, candidate.id, held(candidate)),
-      }))}
+      candidates={candidates.map((candidate) => {
+        const row = {
+          key: candidate.id,
+          title: candidate.login,
+          leading: <PullRequestAvatar actor={candidate} size={24} />,
+          // Sent when the sheet closes; a failure puts the tracker's answer back.
+          selected: isSelected(draft, candidate.id, held(candidate)),
+        };
+
+        return candidate.name ? { ...row, subtitle: candidate.name } : row;
+      })}
       allowed={allowed}
       notice={
         detail && !allowed
@@ -114,6 +128,7 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
       truncated={result.data?.truncated === true}
       onToggle={(id) => {
         const candidate = candidates.find((entry) => entry.id === id);
+
         if (candidate) {
           setPicks({ ...current, draft: toggleSelection(draft, id, candidate, held(candidate)) });
         }

@@ -1,7 +1,9 @@
 import { UNFINISHED_DRIVE_PATH } from "@t3tools/shared/markdownLinks";
+import { Predicate } from "effect";
 
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
+
 const SANITIZED_HTML_SELECTOR = [
   "button",
   "input",
@@ -23,25 +25,32 @@ export interface MarkdownClipboardPayload {
 
 function isSkippedElement(element: Element): boolean {
   if (SKIPPED_TAGS.has(element.tagName) || element.localName === "svg") return true;
+
   if (element.getAttribute("aria-hidden") === "true") return true;
+
   return SKIPPED_CLASS_NAMES.some((className) => element.classList.contains(className));
 }
 
 function wrapInlineMarker(content: string, marker: string): string {
   const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(content);
   const core = match?.[2] ?? "";
+
   if (!core) return content;
+
   return `${match?.[1] ?? ""}${marker}${core}${marker}${match?.[3] ?? ""}`;
 }
 
 // Highlighter spans or newlines identify block code even when its pre wrapper was not copied.
 function isBlockCodeElement(element: Element, content: string): boolean {
   if (content.includes("\n")) return true;
+
   for (const child of element.childNodes) {
+    // SAFETY: nodeType ELEMENT_NODE guarantees the child is an Element.
     if (child.nodeType === Node.ELEMENT_NODE && (child as Element).classList.contains("line")) {
       return true;
     }
   }
+
   return false;
 }
 
@@ -50,10 +59,12 @@ function wrapInlineCode(code: string): string {
     (max, run) => Math.max(max, run.length),
     0,
   );
+
   const fence = "`".repeat(Math.max(1, longestRun + (longestRun > 0 ? 1 : 0)));
   // CommonMark strips one edge space from content that has both and isn't all spaces.
   const spaceEdges = code.startsWith(" ") && code.endsWith(" ") && /[^ ]/.test(code);
   const pad = spaceEdges || code.startsWith("`") || code.endsWith("`") ? " " : "";
+
   return `${fence}${pad}${code}${pad}${fence}`;
 }
 
@@ -62,12 +73,14 @@ function codeFenceFor(code: string): string {
     (max, run) => Math.max(max, run.length),
     0,
   );
+
   return "`".repeat(Math.max(3, longestRun + 1));
 }
 
 export function serializeCodeBlockToMarkdown(source: string, language: string | null): string {
   const code = source.replace(/\n$/, "");
   const fence = codeFenceFor(code);
+
   return `${fence}${language ?? ""}\n${code}\n${fence}\n\n`;
 }
 
@@ -99,30 +112,40 @@ function serializeTableCell(cell: Element): string {
 
 function tableSeparatorFor(headerCells: Element[]): string {
   const markers = headerCells.map((cell) => {
+    // SAFETY: table cells are HTML elements; `style` is optional-chained for non-DOM callers.
     const align = (cell as HTMLElement).style?.textAlign ?? cell.getAttribute("align") ?? "";
+
     if (align === "center") return ":---:";
+
     if (align === "right") return "---:";
+
     return "---";
   });
+
   return `| ${markers.join(" | ")} |`;
 }
 
 function serializeTable(table: Element): string {
   const rows = [...table.querySelectorAll(":scope > thead > tr, :scope > tbody > tr, :scope > tr")];
+
   if (rows.length === 0) return "";
   const lines: string[] = [];
   let emittedSeparator = false;
+
   for (const row of rows) {
     const cells = [...row.children].filter(
       (cell) => cell.tagName === "TH" || cell.tagName === "TD",
     );
+
     if (cells.length === 0) continue;
     lines.push(`| ${cells.map((cell) => serializeTableCell(cell)).join(" | ")} |`);
+
     if (!emittedSeparator) {
       lines.push(tableSeparatorFor(cells));
       emittedSeparator = true;
     }
   }
+
   return `${lines.join("\n")}\n\n`;
 }
 
@@ -136,15 +159,19 @@ function serializeListItem(
   const task = checkbox ? `[${checkbox.checked ? "x" : " "}] ` : "";
   const bullet = ordered ? `${index}. ` : "- ";
   const marker = `${bullet}${task}`;
+
   let content = outsideCode(serializeChildren(item, inTableCell), (prose) =>
     prose.replace(/\n{3,}/g, "\n\n"),
   ).trim();
+
   if (!item.querySelector(":scope > p")) {
     content = outsideCode(content, (prose) => prose.replace(/\n{2,}/g, "\n"));
   }
+
   // Continuations align after the bullet; task boxes belong to the item text.
   const continuationIndent = " ".repeat(bullet.length);
   const [first = "", ...rest] = content.split("\n");
+
   return [
     `${marker}${first}`,
     ...rest.map((line) => (line.length > 0 ? `${continuationIndent}${line}` : line)),
@@ -155,18 +182,22 @@ function serializeListItem(
 function numberedListItems(list: Element): { item: Element; number: number }[] {
   const start = Number.parseInt(list.getAttribute("start") ?? "1", 10);
   let next = Number.isNaN(start) ? 1 : start;
-  return [...list.children]
-    .filter((child) => child.tagName === "LI")
-    .map((item) => {
-      const value = Number.parseInt(item.getAttribute("value") ?? "", 10);
-      if (!Number.isNaN(value)) next = value;
-      return { item, number: next++ };
-    });
+
+  return [...list.children].flatMap((item) => {
+    if (item.tagName !== "LI") return [];
+    const value = Number.parseInt(item.getAttribute("value") ?? "", 10);
+
+    if (!Number.isNaN(value)) next = value;
+
+    return [{ item, number: next++ }];
+  });
 }
 
 function serializeList(list: Element, ordered: boolean, inTableCell: boolean): string {
   const items = numberedListItems(list);
+
   if (items.length === 0) return "";
+
   return `${items
     .map(({ item, number }) => serializeListItem(item, ordered, number, inTableCell))
     .join("\n")}\n\n`;
@@ -174,29 +205,37 @@ function serializeList(list: Element, ordered: boolean, inTableCell: boolean): s
 
 function serializeQuoteBody(quote: Element, inTableCell: boolean): string {
   let content = "";
+
   for (const child of quote.childNodes) {
     // A callout's rendered label stands for the marker its serializer writes.
+    // SAFETY: nodeType ELEMENT_NODE guarantees the child is an Element.
     if (child.nodeType === Node.ELEMENT_NODE && (child as Element).hasAttribute(ALERT_LABEL)) {
       continue;
     }
+
     content += serializeNode(child, inTableCell);
   }
+
   return outsideCode(content, (prose) => prose.replace(/\n{3,}/g, "\n\n")).trim();
 }
 
 function serializeBlockquote(quote: Element, inTableCell: boolean, marker = ""): string {
   const body = serializeQuoteBody(quote, inTableCell);
   const content = marker && body ? `${marker}\n${body}` : marker || body;
+
   if (!content) return "";
+
   const quoted = content
     .split("\n")
     .map((line) => (line.length > 0 ? `> ${line}` : ">"))
     .join("\n");
+
   return `${quoted}\n\n`;
 }
 
 function serializeInsight(insight: Element, inTableCell: boolean): string {
   const body = serializeQuoteBody(insight, inTableCell);
+
   // oxlint-disable-next-line t3code/no-untranslated-copy -- markdown written to the clipboard
   return `★ Insight ${"─".repeat(37)}\n${body ? `${body}\n` : ""}${"─".repeat(49)}\n\n`;
 }
@@ -205,9 +244,11 @@ function serializeDetails(details: Element): string {
   const summary =
     details.querySelector(":scope > [data-markdown-details-summary]")?.textContent?.trim() ??
     "Details";
+
   const contentNode = details.querySelector(":scope > * [data-markdown-details-content]");
   const content = contentNode ? serializeChildren(contentNode).trim() : "";
   const open = details.getAttribute("data-markdown-details-open") === "true" ? " open" : "";
+
   return `<details${open}>\n<summary>${summary}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
 }
 
@@ -222,16 +263,22 @@ function escapeProse(text: string): string {
     // Check each word once; testing every escape's growing prefix would be quadratic.
     const drive = UNFINISHED_DRIVE_PATH.exec(word);
     const driveStart = drive ? drive.index + drive[0].search(/[A-Za-z]/) + 2 : Infinity;
+
     return word.replace(INLINE_MARKDOWN, (match: string, offset: number) => {
       if (offset >= driveStart) return match;
       const before = text[wordOffset + offset - 1];
       const after = text[wordOffset + offset + match.length];
+
       if (match === "\\" && after !== undefined && /[^\S\n]/.test(after)) return match;
+
       // A text node's edge may touch another node's markers, so it counts as neither.
       const between = (pattern: RegExp) =>
         before !== undefined && after !== undefined && pattern.test(before) && pattern.test(after);
+
       if (/[*_~]/.test(match[0]!) && between(/\s/)) return match;
+
       if (match[0] === "_" && between(/[\p{L}\p{N}]/u)) return match;
+
       return match.replace(/[\s\S]/g, "\\$&");
     });
   });
@@ -245,23 +292,30 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
   template.innerHTML = html;
   const fragment = template.content;
   const destinations = new Map<Node, string>();
+
   for (const element of fragment.querySelectorAll("script, style, [hidden]")) element.remove();
+
   for (const element of fragment.querySelectorAll<HTMLElement | SVGElement>("[style]")) {
     if (element.style.display === "none") element.remove();
   }
+
   // Visibility inherits, but a visible descendant can override a hidden ancestor.
   const invisible = new WeakSet<Element>();
+
   const nodes = document.createNodeIterator(
     fragment,
     NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
   );
+
   for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
     const inheritsHidden = node.parentElement !== null && invisible.has(node.parentElement);
+
     if (node instanceof Text) {
       if (inheritsHidden) node.remove();
     } else if (node instanceof Element) {
       const visibility =
         node instanceof HTMLElement || node instanceof SVGElement ? node.style.visibility : "";
+
       if (
         visibility === "hidden" ||
         visibility === "collapse" ||
@@ -271,21 +325,26 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
       }
     }
   }
+
   for (const anchor of fragment.querySelectorAll("a[href]")) {
     // Linked identifiers in API docs code samples must stay literal code.
     if (anchor.closest("pre, code")) continue;
     const href = anchor.getAttribute("href")?.trim() ?? "";
+
     if (!/^(?:https?:\/\/|mailto:)/i.test(href)) continue;
     let url: URL;
+
     try {
       url = new URL(href);
     } catch {
       continue;
     }
+
     const label = document.createTextNode(anchor.textContent ?? "");
     anchor.replaceWith(label);
     destinations.set(label, url.href);
   }
+
   if (destinations.size === 0) return plain;
 
   // Match visible characters in order. The plain rendition owns line breaks and spacing.
@@ -293,18 +352,24 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
   const characters = plain.matchAll(/\S/g);
   const parts: string[] = [];
   let resultEnd = 0;
+
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     let start: number | undefined;
     let end = 0;
+
     for (const character of (node.textContent ?? "").matchAll(/\S/g)) {
       const match = characters.next().value;
+
       if (match?.[0] !== character[0]) return plain;
       start ??= match.index;
       end = match.index + 1;
     }
+
     const href = destinations.get(node);
+
     if (href === undefined || start === undefined) continue;
     const label = plain.slice(start, end);
+
     if (label === href) continue;
     const prefix = plain.slice(resultEnd, start).replace(/(?<!\\)((?:\\\\)*)([!\\])$/, "$1\\$2");
     const destination = href.replaceAll("&", "&amp;");
@@ -316,29 +381,38 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
     );
     resultEnd = end;
   }
+
   if (!characters.next().done || parts.length === 0) return plain;
+
   return parts.join("") + plain.slice(resultEnd);
 }
 
 function markdownAnchor(label: string, href: string, inTableCell: boolean): string {
   const destination = escapeTablePipes(href.replace(/[\\()]/g, "\\$&"), inTableCell);
+
   return `[${label}](${destination})`;
 }
 
 function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   const markdownCopy = anchor.getAttribute("data-markdown-copy");
+
   if (markdownCopy !== null) return escapeTablePipes(markdownCopy, inTableCell);
   const content = serializeChildren(anchor, inTableCell);
   const href = anchor.getAttribute("href") ?? "";
+
   if (!/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
   const label = content.trim();
+
   if (!label) return "";
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
+
   if (shown === href) return escapeTablePipes(href, inTableCell);
+
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
     return shown;
+
   return markdownAnchor(label, href, inTableCell);
 }
 
@@ -352,41 +426,56 @@ function escapeTablePipes(text: string, inTableCell: boolean): string {
 
 function serializeChildren(node: Node, inTableCell = false): string {
   let out = "";
+
   for (const child of node.childNodes) {
     out += serializeNode(child, inTableCell);
   }
+
   return out;
 }
 
 function serializeNode(node: Node, inTableCell = false): string {
   if (node.nodeType === Node.TEXT_NODE) {
     let text = node.textContent ?? "";
+
     // A <br> already wrote the line ending that follows it.
     if (node.previousSibling?.nodeName === "BR") text = text.replace(/^\n/, "");
+
     if (text.includes("\n") && text.trim().length === 0) return "\n";
+
     return escapeTablePipes(escapeProse(text), inTableCell);
   }
+
   if (node.nodeType !== Node.ELEMENT_NODE) return "";
+  // SAFETY: the ELEMENT_NODE check above guarantees an Element.
   const element = node as Element;
+
   if (element.hasAttribute("data-markdown-details")) {
     return escapeTablePipes(serializeDetails(element), inTableCell);
   }
+
   const markdownCopy = element.getAttribute("data-markdown-copy");
+
   if (markdownCopy !== null) {
     // A diagram copies as its fenced source, which is code too.
     if (element.hasAttribute("data-markdown-mermaid")) {
       return verbatimBlock(escapeTablePipes(markdownCopy.trimEnd(), inTableCell));
     }
+
     return element.hasAttribute("data-markdown-math")
       ? markdownCopy
       : escapeTablePipes(markdownCopy, inTableCell);
   }
+
   if (isSkippedElement(element)) return "";
   const alert = element.getAttribute(ALERT_ATTRIBUTE);
+
   if (alert === "insight") return serializeInsight(element, inTableCell);
+
   if (alert !== null) return serializeBlockquote(element, inTableCell, `[!${alert.toUpperCase()}]`);
 
   const headingLevel = /^H([1-6])$/.exec(element.tagName)?.[1];
+
   if (headingLevel) {
     return `${"#".repeat(Number(headingLevel))} ${serializeChildren(element, inTableCell).trim()}\n\n`;
   }
@@ -402,8 +491,10 @@ function serializeNode(node: Node, inTableCell = false): string {
       return escapeTablePipes(serializeCodeBlock(element), inTableCell);
     case "CODE": {
       const content = escapeTablePipes(element.textContent ?? "", inTableCell);
+
       return isBlockCodeElement(element, content) ? content : wrapInlineCode(content);
     }
+
     case "STRONG":
     case "B":
       return wrapInlineMarker(serializeChildren(element, inTableCell), "**");
@@ -418,8 +509,10 @@ function serializeNode(node: Node, inTableCell = false): string {
     case "IMG": {
       const alt = escapeTablePipes(element.getAttribute("alt") ?? "", inTableCell);
       const src = escapeTablePipes(element.getAttribute("src") ?? "", inTableCell);
+
       return alt && src ? `![${alt}](${src})` : "";
     }
+
     case "UL":
       return serializeList(element, false, inTableCell);
     case "OL":
@@ -432,8 +525,10 @@ function serializeNode(node: Node, inTableCell = false): string {
     case "SECTION":
     case "ARTICLE": {
       const content = serializeChildren(element, inTableCell);
+
       return content && !content.endsWith("\n") ? `${content}\n` : content;
     }
+
     default:
       return serializeChildren(element, inTableCell);
   }
@@ -447,38 +542,50 @@ interface SoleCodeBlockScan {
 function scanForSoleCodeBlock(node: Node, scan: SoleCodeBlockScan): void {
   for (const child of node.childNodes) {
     if (scan.other) return;
+
     if (child.nodeType === Node.TEXT_NODE) {
       if ((child.textContent ?? "").trim().length > 0) scan.other = true;
       continue;
     }
+
     if (child.nodeType !== Node.ELEMENT_NODE) continue;
+    // SAFETY: the ELEMENT_NODE check above guarantees an Element.
     const element = child as Element;
+
     // Explicit markdown still counts on skipped tags such as file-chip buttons.
     if (element.hasAttribute("data-markdown-details")) {
       scan.other = true;
       continue;
     }
+
     const markdownCopy = element.getAttribute("data-markdown-copy");
+
     if (markdownCopy !== null) {
       if (markdownCopy.trim().length > 0) scan.other = true;
       continue;
     }
+
     if (isSkippedElement(element)) continue;
+
     if (element.tagName === "PRE") {
       if (scan.pre) scan.other = true;
       else scan.pre = element;
       continue;
     }
+
     if (element.tagName === "IMG" || element.tagName === "HR") {
       scan.other = true;
       continue;
     }
+
     if (element.tagName === "LI") {
       const preBeforeItem = scan.pre;
       scanForSoleCodeBlock(element, scan);
+
       if (!scan.other && scan.pre === preBeforeItem) scan.other = true;
       continue;
     }
+
     scanForSoleCodeBlock(element, scan);
   }
 }
@@ -487,6 +594,7 @@ function scanForSoleCodeBlock(node: Node, scan: SoleCodeBlockScan): void {
 function soleCodeBlock(container: Node): Element | null {
   const scan: SoleCodeBlockScan = { pre: null, other: false };
   scanForSoleCodeBlock(container, scan);
+
   return scan.other ? null : scan.pre;
 }
 
@@ -495,12 +603,16 @@ function tidyMarkdown(markdown: string): string {
   // code keeps that code's leading and trailing whitespace.
   const parts = markdown.split(CODE_BOUNDARY);
   const last = parts.length - 1;
+
   return parts
     .map((part, index) => {
       if (index % 2 === 1) return part;
       let prose = part.replace(/[ \t]+(?=\n)/g, "").replace(/\n{3,}/g, "\n\n");
+
       if (index === 0) prose = prose.trimStart();
+
       if (index === last) prose = prose.trimEnd();
+
       return prose;
     })
     .join("");
@@ -508,7 +620,9 @@ function tidyMarkdown(markdown: string): string {
 
 export function serializeRenderedMarkdownFragment(container: Node): string {
   const codeBlock = soleCodeBlock(container);
+
   if (codeBlock) return (codeBlock.textContent ?? "").replace(/\n$/, "");
+
   return tidyMarkdown(serializeChildren(container));
 }
 
@@ -529,28 +643,34 @@ export function mathWrapperOf(element: Element | null): Element | null {
 function csvCellText(cell: Element): string {
   const parts: string[] = [];
   collectHtmlCellText(cell, parts, false);
+
   return parts.join("").replace(/[\u0001\u0002]+/g, " ");
 }
 
 function csvCell(value: string): string {
   const normalized = value.replace(/\s+/g, " ").trim();
+
   return /[",\n]/.test(normalized) ? `"${normalized.replaceAll('"', '""')}"` : normalized;
 }
 
 export function serializeTableElementToCsv(table: Element): string {
   const rows = [...table.querySelectorAll(":scope > thead > tr, :scope > tbody > tr, :scope > tr")];
   const lines: string[] = [];
+
   for (const row of rows) {
     const cells = [...row.children].filter(
       (cell) => cell.tagName === "TH" || cell.tagName === "TD",
     );
+
     if (cells.length === 0) continue;
     lines.push(cells.map((cell) => csvCell(csvCellText(cell))).join(","));
   }
+
   return lines.join("\n");
 }
 
 const TABLE_SECTION_TAGS = new Set(["THEAD", "TBODY", "TFOOT"]);
+
 // Elements that start a new line inside a copied cell.
 const HTML_CELL_BLOCK_TAGS = new Set([
   "ARTICLE",
@@ -592,6 +712,7 @@ function escapeHtml(value: string): string {
 // Markers in collected cell text: a block edge is a soft line boundary, a break is a <br>.
 const CELL_BLOCK_EDGE = "\u0001";
 const CELL_LINE_BREAK = "\u0002";
+
 // HTML's collapsible whitespace; a nonbreaking space is content.
 const COLLAPSIBLE_WHITESPACE = /[ \t\n\r\f]+/g;
 
@@ -611,17 +732,23 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
       parts.push(preformatted ? preformattedCellText(text) : text);
       continue;
     }
+
     if (child.nodeType !== Node.ELEMENT_NODE) continue;
+    // SAFETY: the ELEMENT_NODE check above guarantees an Element.
     const element = child as Element;
+
     if (isSkippedElement(element) && !element.hasAttribute("data-markdown-copy")) continue;
+
     if (element.hasAttribute("data-markdown-math")) {
       parts.push(element.getAttribute("data-markdown-copy")?.trim() ?? "");
       continue;
     }
+
     if (element.tagName === "BR") {
       parts.push(CELL_LINE_BREAK);
       continue;
     }
+
     if (element.tagName === "PRE") {
       const code: string[] = [];
       collectHtmlCellText(element, code, true);
@@ -629,6 +756,7 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
       parts.push(CELL_BLOCK_EDGE, code.join("").replace(/\u0002$/, ""), CELL_BLOCK_EDGE);
       continue;
     }
+
     // Cells of a nested table stay apart on their row's line.
     const separator = element.tagName === "TD" || element.tagName === "TH" ? " " : "";
     const boundary = HTML_CELL_BLOCK_TAGS.has(element.tagName) ? CELL_BLOCK_EDGE : separator;
@@ -645,13 +773,16 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
 function htmlCellContent(cell: Element): string {
   const parts: string[] = [];
   collectHtmlCellText(cell, parts, false);
+
   const tokens = parts
     .join("")
     .replace(COLLAPSIBLE_WHITESPACE, " ")
     .split(/([\u0001\u0002])/);
+
   let html = "";
   let atLineStart = true;
   let pendingBlockEdge = false;
+
   for (const token of tokens) {
     if (token === CELL_LINE_BREAK) {
       html = `${html.replace(/ +$/, "")}<br>`;
@@ -661,13 +792,16 @@ function htmlCellContent(cell: Element): string {
       pendingBlockEdge = true;
     } else {
       const text = atLineStart || pendingBlockEdge ? token.replace(/^ +/, "") : token;
+
       if (!text) continue;
+
       if (pendingBlockEdge && !atLineStart) html = `${html.replace(/ +$/, "")}<br>`;
       html += escapeHtml(text).replaceAll("\u00a0", "&nbsp;");
       atLineStart = false;
       pendingBlockEdge = false;
     }
   }
+
   return html.replace(/ +$/, "");
 }
 
@@ -691,42 +825,55 @@ function htmlCellAlignment(align: string, rtl: boolean): string {
 /** HTML's non-negative integer parsing: leading digits count, anything invalid is 1. */
 function parseTableSpan(value: string | null): number {
   const span = Number.parseInt(value ?? "", 10);
+
   return Number.isNaN(span) || span < 0 ? 1 : span;
 }
 
 function htmlSpanAttributes(cell: Element): string {
   // The DOM normalizes spans; the attribute fallback covers non-DOM callers.
+  // SAFETY: span fields are only read through Partial, so non-cell callers yield undefined.
   const { colSpan, rowSpan } = cell as Partial<HTMLTableCellElement>;
-  const columns =
-    typeof colSpan === "number" ? colSpan : parseTableSpan(cell.getAttribute("colspan"));
-  const rows = typeof rowSpan === "number" ? rowSpan : parseTableSpan(cell.getAttribute("rowspan"));
+
+  const columns = Predicate.isNumber(colSpan)
+    ? colSpan
+    : parseTableSpan(cell.getAttribute("colspan"));
+
+  const rows = Predicate.isNumber(rowSpan) ? rowSpan : parseTableSpan(cell.getAttribute("rowspan"));
   let attributes = columns > 1 ? ` colspan="${columns}"` : "";
+
   // rowspan="0" runs to the end of its section.
   if (rows !== 1) attributes += ` rowspan="${rows}"`;
+
   return attributes;
 }
 
 function htmlTableCell(cell: Element, rtl: boolean): string {
   const tag = cell.tagName === "TH" ? "th" : "td";
   // An absent inline style reads as "", so fall back to the align attribute on any falsy value.
+  // SAFETY: table cells are HTML elements; `style` is optional-chained for non-DOM callers.
   const align = (cell as HTMLElement).style?.textAlign || cell.getAttribute("align") || "";
   // Header cells default to the start side like the chat; paste targets would center them.
   const textAlign = htmlCellAlignment(align || (tag === "th" ? "start" : ""), rtl);
   const style = `${tag === "th" ? HTML_HEADER_CELL_STYLE : HTML_CELL_STYLE}${textAlign ? `;text-align:${textAlign}` : ""}`;
+
   // Bare text, no <p>: Word would drop its 8pt gap but switch to its web font.
   return `<${tag} style="${style}"${htmlSpanAttributes(cell)}>${htmlCellContent(cell)}</${tag}>`;
 }
 
 function htmlTableSection(tag: string, rows: ReadonlyArray<Element>, rtl: boolean): string[] {
   let hasCells = false;
+
   const lines = rows.map((row) => {
     const cells = [...row.children].filter(
       (cell) => cell.tagName === "TH" || cell.tagName === "TD",
     );
+
     const html = cells.map((cell) => htmlTableCell(cell, rtl)).join("");
     hasCells ||= cells.length > 0;
+
     return `    <tr>${html}</tr>`;
   });
+
   return hasCells ? [`  <${tag}>`, ...lines, `  </${tag}>`] : [];
 }
 
@@ -737,28 +884,35 @@ function htmlTableSection(tag: string, rows: ReadonlyArray<Element>, rtl: boolea
  */
 export function serializeTableElementToHtml(table: Element): string {
   const direction = table.getAttribute("dir");
+
   const rtl =
     direction === "rtl" ||
     (direction !== "ltr" &&
       table.ownerDocument?.defaultView?.getComputedStyle(table).direction === "rtl");
+
   const lines: string[] = [];
   let looseRows: Element[] = [];
+
   const flushLooseRows = () => {
     lines.push(...htmlTableSection("tbody", looseRows, rtl));
     looseRows = [];
   };
+
   for (const child of table.children) {
     if (child.tagName === "TR") {
       looseRows.push(child);
       continue;
     }
+
     if (!TABLE_SECTION_TAGS.has(child.tagName)) continue;
     flushLooseRows();
     const rows = [...child.children].filter((row) => row.tagName === "TR");
     lines.push(...htmlTableSection(child.tagName.toLowerCase(), rows, rtl));
   }
+
   flushLooseRows();
   const open = `<table dir="${rtl ? "rtl" : "ltr"}" style="${HTML_TABLE_STYLE}">`;
+
   return lines.length > 0 ? [open, ...lines, "</table>"].join("\n") : "";
 }
 
@@ -767,26 +921,32 @@ function mermaidSourceHtml(source: string) {
   const code = document.createElement("code");
   code.textContent = source.trim();
   pre.appendChild(code);
+
   return pre;
 }
 
 function mathSourceElement(wrapper: Element): Element {
   const code = document.createElement("code");
   code.textContent = wrapper.getAttribute("data-markdown-copy")?.trim() ?? "";
+
   if (wrapper.getAttribute("data-markdown-math") !== "display") return code;
   const pre = document.createElement("pre");
   pre.append(code);
+
   return pre;
 }
 
 function sanitizedHtmlFrom(container: Element): string {
   for (const diagram of container.querySelectorAll("[data-markdown-mermaid]")) {
     const source = diagram.getAttribute("data-markdown-copy");
+
     if (source !== null) diagram.replaceChildren(mermaidSourceHtml(source));
   }
+
   for (const wrapper of container.querySelectorAll(MATH_SELECTOR)) {
     wrapper.replaceWith(mathSourceElement(wrapper));
   }
+
   for (const node of container.querySelectorAll(SANITIZED_HTML_SELECTOR)) {
     if (
       node.classList.contains("chat-markdown-file-link") ||
@@ -795,10 +955,13 @@ function sanitizedHtmlFrom(container: Element): string {
       if (node.getAttribute("aria-hidden") === "true" || node.localName === "svg") {
         node.remove();
       }
+
       continue;
     }
+
     node.remove();
   }
+
   return `<meta charset="utf-8">${container.innerHTML}`;
 }
 
@@ -814,13 +977,16 @@ function emptyListBoundary(
   side: "start" | "end",
 ): Element | null {
   const next = (node: Node) => (side === "start" ? node.nextSibling : node.previousSibling);
+
   if (node instanceof Text && offset !== (side === "start" ? node.length : 0)) return null;
 
   let boundary: Element | null = null;
   let remaining = node.childNodes[side === "start" ? offset : offset - 1] ?? null;
+
   while (node !== ancestor && node.parentNode) {
     for (let sibling = remaining; sibling; sibling = next(sibling)) {
       if (sibling instanceof Text && !sibling.data.trim()) continue;
+
       if (
         sibling instanceof Element &&
         isSkippedElement(sibling) &&
@@ -829,70 +995,95 @@ function emptyListBoundary(
       ) {
         continue;
       }
+
       return boundary;
     }
+
     if (node instanceof Element && node.tagName === "LI" && isList(node.parentNode)) {
       boundary = node;
     } else if (boundary && isList(node)) {
       boundary = node;
     }
+
     remaining = next(node);
     node = node.parentNode;
   }
+
   return boundary;
 }
 
 /** Clones the selection and restores the markers shown for its copied list items. */
 function cloneWithListMarkers(range: Range, container: Element): void {
   const originalAncestor = range.commonAncestorContainer;
+
   const start = emptyListBoundary(
     originalAncestor,
     range.startContainer,
     range.startOffset,
     "start",
   );
+
   const end = emptyListBoundary(originalAncestor, range.endContainer, range.endOffset, "end");
+
   if (start || end) {
     range = range.cloneRange();
+
     if (start) range.setStartAfter(start);
+
     if (end) range.setEndBefore(end);
   }
+
   const ancestor = range.commonAncestorContainer;
   const withinList = isList(ancestor);
   container.appendChild(range.cloneContents());
+
   if (withinList) {
     // Items copied within one list clone without the list around them.
+    // SAFETY: a shallow clone of a list element is an Element.
     const list = ancestor.cloneNode(false) as Element;
     list.append(...container.childNodes);
     container.replaceChildren(list);
   }
+
   // The start's ancestors below the cloned top clone as the fragment's first-child chain.
   const top = withinList ? ancestor.parentNode : ancestor;
   const chain: Node[] = [];
+
   for (let node: Node | null = range.startContainer; node && node !== top; node = node.parentNode) {
     chain.unshift(node);
   }
+
   let clone: Node | null = container;
+
   for (const [depth, source] of chain.entries()) {
     clone = clone?.firstChild ?? null;
+
     if (!(clone instanceof Element) || !(source instanceof Element)) continue;
+
     if (source.tagName === "LI" && clone.tagName === "LI") {
       const checkbox = source.querySelector(LIST_ITEM_CHECKBOX);
+
       if (checkbox && !clone.querySelector(LIST_ITEM_CHECKBOX)) {
         // Keep the first-child chain intact for nested items.
         clone.append(checkbox.cloneNode(false));
       }
+
       continue;
     }
+
     if (source.tagName !== "OL") continue;
     const firstCopied = chain[depth + 1] ?? source.childNodes[range.startOffset];
+
     if (!firstCopied) continue;
+
     const shown = numberedListItems(source).find(
       ({ item }) =>
         item === firstCopied ||
         firstCopied.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING,
     );
+
     const cloned = numberedListItems(clone)[0];
+
     if (shown && cloned && shown.number !== cloned.number) {
       clone.setAttribute("start", String(shown.number));
     }
@@ -904,57 +1095,78 @@ export function chatMarkdownClipboardPayload(
 ): MarkdownClipboardPayload | null {
   const texts: string[] = [];
   const htmls: string[] = [];
+
   for (let index = 0; index < selection.rangeCount; index += 1) {
     const range = selection.getRangeAt(index);
+
     if (range.collapsed) continue;
     const container = document.createElement("div");
     cloneWithListMarkers(range, container);
+
     // The indentation typed at a line start only shows; pasted, it would turn lines into code.
     for (const indentation of container.querySelectorAll("[data-leading-whitespace]")) {
       indentation.remove();
     }
+
     const ancestor = range.commonAncestorContainer;
+
+    // SAFETY: nodeType ELEMENT_NODE guarantees the ancestor is an Element.
     const ancestorElement =
       ancestor.nodeType === Node.ELEMENT_NODE ? (ancestor as Element) : ancestor.parentElement;
+
     const diagramSource = ancestorElement
       ?.closest("[data-markdown-mermaid]")
       ?.getAttribute("data-markdown-copy");
+
     if (diagramSource != null) {
       const text = diagramSource.trim();
+
       if (!text) continue;
       texts.push(text);
       container.replaceChildren(mermaidSourceHtml(diagramSource));
       htmls.push(sanitizedHtmlFrom(container));
       continue;
     }
+
     // A range inside a formula would clone only KaTeX's glyphs, not the wrapper holding the TeX.
     const math = mathWrapperOf(ancestorElement);
+
     if (math) {
       texts.push(math.getAttribute("data-markdown-copy")?.trim() ?? "");
       htmls.push(`<meta charset="utf-8">${mathSourceElement(math).outerHTML}`);
       continue;
     }
+
     // A range inside one code element clones only its text, which would otherwise be escaped as prose.
     if (ancestorElement?.closest("pre, code")) {
       const text = range.toString();
+
       if (text) {
         texts.push(text);
         htmls.push(sanitizedHtmlFrom(container));
       }
+
       continue;
     }
+
     // A range spanning exactly one callout's text clones its contents but not the callout.
     const callout = ancestorElement?.closest(`[${ALERT_ATTRIBUTE}]`);
+
     if (callout && range.toString().trim() === (callout.textContent ?? "").trim()) {
+      // SAFETY: a shallow clone of a callout element is an Element.
       const wrapper = callout.cloneNode(false) as Element;
       wrapper.append(...container.childNodes);
       container.replaceChildren(wrapper);
     }
+
     const text = serializeRenderedMarkdownFragment(container);
+
     if (!text) continue;
     texts.push(text);
     htmls.push(sanitizedHtmlFrom(container));
   }
+
   if (texts.length === 0) return null;
+
   return { text: texts.join("\n\n"), html: htmls.join("") };
 }

@@ -14,6 +14,7 @@ describe("Niri capture config edits", () => {
   it("inserts into the existing top-level binds, preserving unrelated text", () => {
     const before =
       '// My desktop\ninput { keyboard { xkb { layout "us"; }; }; }\nbinds {\n    Mod+Q { spawn "kitty"; } // keep me\n}\n';
+
     const result = editCaptureConfig(before, "niri", app, "install");
     expect(result.after).toBe(before.replace("\n}\n", `\n    ${binding}\n}\n`));
     expect(readKdlNodes(result.after).filter((node) => node.name === "binds")).toHaveLength(1);
@@ -86,6 +87,7 @@ describe("Hyprland capture config edits", () => {
         format === "hyprland"
           ? "# Keep my preferences\n$mainMod = SUPER\n"
           : "-- Keep my preferences\nhl.config({ general = { border_size = 2 } })\n";
+
       const added = editCaptureConfig(before, format, app, "install");
       expect(added.after.startsWith(before)).toBe(true);
       expect(editCaptureConfig(added.after, format, app, "install").after).toBe(added.after);
@@ -112,6 +114,7 @@ describe("Hyprland capture config edits", () => {
   it("edits Lua that returns early inside a function", () => {
     const before =
       'local function sync(window)\n  if window == nil then\n    return\n  end\n  hl.unbind("SUPER + Q")\nend\nhl.on("window.active", sync)\n';
+
     const added = editCaptureConfig(before, "hyprland-lua", app, "install");
     expect(added.after).toBe(
       `${before}\n${captureConfigBinding("hyprland-lua", app, "Ctrl+Shift+2")}\n`,

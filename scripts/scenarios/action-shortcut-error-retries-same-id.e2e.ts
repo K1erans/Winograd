@@ -18,6 +18,7 @@ const readConfig = (origin: string) =>
     Effect.scoped(
       Effect.gen(function* () {
         const client = yield* rpcClient(T3_HOME, origin);
+
         return yield* client[WS_METHODS.serverGetConfig]({});
       }),
     ),
@@ -31,9 +32,11 @@ test(
     const thread = await t3.thread({ project, title: "Project work", messages: ["Start"] });
     const origin = app.baseUrl ?? "";
     const { keybindingsConfigPath } = await readConfig(origin);
+
     const original = await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(keybindingsConfigPath)),
     );
+
     const writeKeybindings = (contents: string) =>
       runPromise(
         Effect.flatMap(FileSystem.FileSystem, (fs) =>
@@ -51,6 +54,7 @@ test(
     const save = editor.getByRole("button", "Save action", { exact: true });
 
     let firstSettings;
+
     try {
       await writeKeybindings("{invalid JSON");
       await save.tap();

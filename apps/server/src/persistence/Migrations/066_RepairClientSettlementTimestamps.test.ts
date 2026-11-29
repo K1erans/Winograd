@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
@@ -11,6 +12,7 @@ import * as ProjectionReplay from "../../orchestration-v2/testkit/ProjectionRepl
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { runMigrations } from "../Migrations.ts";
 import Migration0066 from "./066_RepairClientSettlementTimestamps.ts";
+import { Match } from "effect";
 
 const layer = it.layer(
   ProjectionReplay.layer.pipe(
@@ -22,11 +24,13 @@ const layer = it.layer(
     ),
   ),
 );
+
 const createdAt = "2026-03-01T00:00:00.000Z";
 const sweptAt = "2026-09-04T13:33:00.000Z";
 const userMessageAt = "2026-04-01T00:00:00.000Z";
 const finishedAt = "2026-06-01T00:05:00.000Z";
 const manualAt = "2026-10-01T00:00:00.000Z";
+
 const plusSeconds = (iso: string, seconds: number) =>
   DateTime.makeUnsafe(iso).pipe(DateTime.add({ seconds }), DateTime.formatIso);
 
@@ -40,16 +44,18 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
         [],
       );
       let eventNumber = 0;
+
       const insertEvent = (
         threadId: string,
         eventType: string,
         occurredAt: string,
-        payload: Record<string, unknown>,
+        payload: Schema.JsonObject,
         applicationVersion = 1,
         actor = "client",
         appVersion: string | null = "0.0.37",
       ) => {
         const version = eventNumber++;
+
         return sql`
           INSERT INTO orchestration_events (
             event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
@@ -61,6 +67,7 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
           )
         `;
       };
+
       const insertSettlement = Effect.fnUntraced(function* (
         id: string,
         at: string,
@@ -104,6 +111,7 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
           1,
           "server",
         );
+
         if (status === "running") {
           for (let index = 0; index < 500; index++) {
             yield* insertEvent(
@@ -119,6 +127,7 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
           }
         }
       }
+
       for (let index = 0; index < 10; index++) {
         yield* insertSettlement(
           `sweep-${index}`,
@@ -126,6 +135,7 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
           `0.0.${35 + (index % 4)}`,
         );
       }
+
       // Completed or reverted turns must not be finished again by an idle restart.
       for (const [id, eventType, at, payload] of [
         [
@@ -179,6 +189,7 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
       ] as const) {
         yield* insertEvent(id, eventType, at, payload, 1, "server");
       }
+
       for (const id of ["sweep-5", "sweep-6", "sweep-7"]) {
         yield* insertEvent(
           id,
@@ -195,6 +206,7 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
           "server",
         );
       }
+
       yield* sql`
         INSERT INTO projection_thread_messages (
           message_id, thread_id, role, text, is_streaming, created_at, updated_at
@@ -218,6 +230,7 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
 
       // This manual settle is within two minutes, but outside the sweep's 30-second gap.
       yield* insertSettlement("manual", plusSeconds(sweptAt, 18 + 45));
+
       // Ten events for nine distinct threads must not qualify.
       for (let index = 0; index < 9; index++) {
         yield* insertSettlement(
@@ -225,9 +238,11 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
           plusSeconds("2026-09-03T00:00:00.000Z", index * 2),
         );
       }
+
       const repeatedAt = "2026-09-03T00:00:18.000Z";
       yield* insertEvent("small-8", "thread.settled", repeatedAt, { settledAt: repeatedAt });
       yield* sql`UPDATE projection_threads SET settled_at = ${repeatedAt} WHERE thread_id = 'small-8'`;
+
       for (let index = 0; index < 10; index++) {
         yield* insertSettlement(
           `spread-${index}`,
@@ -238,6 +253,7 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
           plusSeconds("2026-09-05T00:00:00.000Z", index * 2),
         );
       }
+
       yield* insertSettlement("wrong-version", sweptAt, "0.0.40");
       yield* insertSettlement("missing-version", sweptAt, null);
       yield* insertSettlement("server", sweptAt, "0.0.37", "server");
@@ -246,14 +262,17 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
         UPDATE orchestration_events SET payload_json = json_set(payload_json, '$.settledAt', ${createdAt})
         WHERE stream_id = 'different-stamp'
       `;
+
       const untouched = sql`
         SELECT * FROM projection_threads WHERE thread_id NOT LIKE 'sweep-%' ORDER BY thread_id
       `;
+
       const untouchedBefore = yield* untouched;
 
       for (const index of [0, 2, 3, 4]) {
         const id = `sweep-${index}`;
         const badStamp = plusSeconds(sweptAt, index * 2);
+
         const thread = {
           id,
           projectId: "project-1",
@@ -276,12 +295,19 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
           settledOverride: "settled",
           settledAt: badStamp,
         };
+
         yield* insertEvent(id, "thread.created", badStamp, thread, 2);
+
         const current = {
           ...thread,
           settledOverride: index === 4 ? "active" : "settled",
-          settledAt: index === 4 ? null : index === 3 ? manualAt : badStamp,
+          settledAt: Match.value(index).pipe(
+            Match.when(4, () => null),
+            Match.when(3, () => manualAt),
+            Match.orElse(() => badStamp),
+          ),
         };
+
         if (index === 4) {
           yield* insertEvent(
             id,
@@ -294,6 +320,7 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
             2,
           );
         }
+
         if (index !== 2) yield* insertEvent(id, "thread.metadata-updated", manualAt, current, 2);
         yield* sql`
           INSERT INTO orchestration_v2_projection_threads (
@@ -305,22 +332,28 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
           )
         `;
       }
+
       const v1History = sql`
         SELECT * FROM orchestration_events WHERE application_event_version = 1 ORDER BY sequence
       `;
+
       const v1Before = yield* v1History;
+
       const overrides = sql`
         SELECT * FROM orchestration_events
         WHERE application_event_version = 2 AND event_type = 'thread.metadata-updated'
           AND stream_id IN ('sweep-3', 'sweep-4') ORDER BY sequence
       `;
+
       const overridesBefore = yield* overrides;
 
       yield* runMigrations({ toMigrationInclusive: 66 });
+
       const legacy = yield* sql`
         SELECT thread_id, settled_override, settled_at FROM projection_threads
         WHERE thread_id LIKE 'sweep-%' ORDER BY thread_id
       `;
+
       assert.deepEqual(
         legacy,
         Array.from({ length: 10 }, (_, index) => ({
@@ -344,6 +377,7 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
       assert.deepEqual(yield* untouched, untouchedBefore);
       assert.deepEqual(yield* v1History, v1Before);
       assert.deepEqual(yield* overrides, overridesBefore);
+
       const imported = sql`
         SELECT thread_id,
           json_extract(payload_json, '$.settledAt') AS settled_at,
@@ -351,15 +385,19 @@ layer("066_RepairClientSettlementTimestamps", (it) => {
           json_extract(payload_json, '$.title') AS title
         FROM orchestration_v2_projection_threads ORDER BY thread_id
       `;
+
       const expectedImported = legacy
         .filter((_, index) => [0, 2, 3, 4].includes(index))
         .map((row) => ({ ...row, title: row.thread_id }));
+
       assert.deepEqual(yield* imported, expectedImported);
+
       const snapshot = Effect.all([
         sql`SELECT * FROM projection_threads ORDER BY thread_id`,
         sql`SELECT * FROM orchestration_v2_projection_threads ORDER BY thread_id`,
         sql`SELECT * FROM orchestration_events ORDER BY sequence`,
       ]);
+
       const repaired = yield* snapshot;
       assert.deepEqual(yield* runMigrations({ toMigrationInclusive: 66 }), []);
       yield* Migration0066;

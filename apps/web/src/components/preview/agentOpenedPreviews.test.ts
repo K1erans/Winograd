@@ -1,10 +1,11 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type DeviceServiceState,
-  type EnvironmentId,
+  EnvironmentId,
   type PreviewSessionSnapshot,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Data from "effect/Data";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../../previewMiniPlayerStore";
@@ -35,7 +36,7 @@ vi.mock("../../state/entities", () => ({
   readEnvironmentSupportsServerBrowser: () => true,
 }));
 
-const ref = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-1"));
+const ref = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));
 const threadKey = scopedThreadKey(ref);
 
 const device = {
@@ -56,12 +57,13 @@ const session = {
   openedAt: "2026-01-01T00:00:00.000Z",
 } as const;
 
+// SAFETY: the device fold under test only reads the hosts, devices, and sessions this fake fills in.
 const deviceState = (input: {
   readonly sessions?: ReadonlyArray<
     Omit<typeof session, "openedAt"> & { readonly openedAt: string }
   >;
   readonly devices?: ReadonlyArray<typeof device>;
-}) =>
+}): DeviceServiceState =>
   ({
     hosts: [],
     hostStatus: "ready",
@@ -72,7 +74,9 @@ const deviceState = (input: {
     agentAccessEnabled: true,
     hubBasePath: "/api/device-hub",
     revision: 0,
-  }) as unknown as DeviceServiceState;
+  }) as never;
+
+const NavStatus = Data.taggedEnum<PreviewSessionSnapshot["navStatus"]>();
 
 const floating = { sheetLayout: false, autoShowFloatingPreview: true };
 
@@ -124,9 +128,11 @@ describe("applyDeviceSnapshot", () => {
     applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [session] }), panel);
     applyDeviceSnapshot(ref.environmentId, deviceState({}), panel);
     applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [session] }), panel);
+
     const devices = useRightPanelStore
       .getState()
       .byThreadKey[threadKey]?.surfaces.filter((surface) => surface.kind === "device");
+
     expect(devices).toHaveLength(1);
     expect(miniPlayerSource()).toBeUndefined();
   });
@@ -208,6 +214,7 @@ describe("floatBrowserSurface", () => {
     canGoForward: false,
     updatedAt: "2026-01-01T00:00:00.000Z",
   });
+
   const state = (
     snapshot: PreviewSessionSnapshot,
     desktopNavStatus?: PreviewSessionSnapshot["navStatus"],
@@ -215,14 +222,16 @@ describe("floatBrowserSurface", () => {
     ...previewStateTesting.EMPTY_THREAD_PREVIEW_STATE,
     sessions: { tab_a: snapshot },
     desktopByTabId: desktopNavStatus
-      ? { tab_a: { navStatus: desktopNavStatus } as DesktopPreviewOverlay }
+      ? // SAFETY: floatBrowserSurface only reads navStatus from the desktop overlay.
+        { tab_a: { navStatus: desktopNavStatus } as DesktopPreviewOverlay }
       : {},
   });
-  const loading = { _tag: "Loading", url: "http://localhost:5173/", title: "" } as const;
+
+  const loading = NavStatus.Loading({ url: "http://localhost:5173/", title: "" });
 
   it("floats a navigated tab but not one that never left the empty page", () => {
     setup();
-    floatBrowserSurface(ref, "tab_a", state(tab({ _tag: "Idle" })));
+    floatBrowserSurface(ref, "tab_a", state(tab(NavStatus.Idle())));
     expect(miniPlayerSource()).toBeUndefined();
 
     floatBrowserSurface(ref, "tab_a", state(tab(loading)));
@@ -231,20 +240,21 @@ describe("floatBrowserSurface", () => {
 
   it("follows the desktop page when the server snapshot has not caught up", () => {
     setup();
-    floatBrowserSurface(ref, "tab_a", state(tab({ _tag: "Idle" }), loading));
+    floatBrowserSurface(ref, "tab_a", state(tab(NavStatus.Idle()), loading));
     expect(miniPlayerSource()).toEqual(browserMiniPlayerSource("tab_a"));
   });
 });
 
 describe("floatPanelSurfaceOnClose", () => {
   const browser = browserMiniPlayerSource("tab_panel");
+
   const previewState = {
     ...previewStateTesting.EMPTY_THREAD_PREVIEW_STATE,
     sessions: {
       tab_panel: {
         threadId: "thread-1",
         tabId: "tab_panel",
-        navStatus: { _tag: "Loading", url: "http://localhost:5173/", title: "" },
+        navStatus: NavStatus.Loading({ url: "http://localhost:5173/", title: "" }),
         canGoBack: false,
         canGoForward: false,
         updatedAt: "2026-01-01T00:00:00.000Z",
@@ -270,6 +280,7 @@ describe("floatPanelSurfaceOnClose", () => {
     },
   ])("$name", ({ source, autoShow, before, after }) => {
     setup();
+
     if (before) usePreviewMiniPlayerStore.getState().open(ref, before);
     floatPanelSurfaceOnClose(ref, source, {
       autoShowFloatingPreview: autoShow,
@@ -281,19 +292,24 @@ describe("floatPanelSurfaceOnClose", () => {
 });
 
 describe("revealServerTabs", () => {
-  const tab = (tabId: string, force?: boolean): PreviewSessionSnapshot => ({
-    threadId: "thread-1",
-    tabId,
-    navStatus: { _tag: "Loading", url: "http://localhost:5173/", title: "" },
-    canGoBack: false,
-    canGoForward: false,
-    updatedAt: "2026-01-01T00:00:00.000Z",
-    runtime: "server",
-    reveal: true,
-    ...(force === undefined ? {} : { revealRequest: { id: "r1", force } }),
-  });
+  const tab = (tabId: string, force?: boolean): PreviewSessionSnapshot => {
+    const snapshot: PreviewSessionSnapshot = {
+      threadId: "thread-1",
+      tabId,
+      navStatus: NavStatus.Loading({ url: "http://localhost:5173/", title: "" }),
+      canGoBack: false,
+      canGoForward: false,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      runtime: "server",
+      reveal: true,
+    };
+
+    return force === undefined ? snapshot : { ...snapshot, revealRequest: { id: "r1", force } };
+  };
+
   const floatingTabId = () => {
     const source = miniPlayerSource();
+
     return source?.kind === "browser" ? source.tabId : null;
   };
 
@@ -330,18 +346,20 @@ describe("followPreviewSessions", () => {
   const snapshot = (tabId: string, reveal = true): PreviewSessionSnapshot => ({
     threadId: "thread-1",
     tabId,
-    navStatus: { _tag: "Loading", url: "http://localhost:5173/", title: "" },
+    navStatus: NavStatus.Loading({ url: "http://localhost:5173/", title: "" }),
     canGoBack: false,
     canGoForward: false,
     updatedAt: "2026-01-01T00:00:00.000Z",
     runtime: "server",
     reveal,
   });
+
   const previewState = (sessions: ReadonlyArray<PreviewSessionSnapshot>, listLoaded = true) => ({
     ...previewStateTesting.EMPTY_THREAD_PREVIEW_STATE,
     listLoaded,
     sessions: Object.fromEntries(sessions.map((entry) => [entry.tabId, entry])),
   });
+
   const browserTabs = () =>
     useRightPanelStore
       .getState()
@@ -371,10 +389,11 @@ describe("followPreviewSessions", () => {
 
 describe("startAgentOpenedPreviews", () => {
   const serverEpoch = "server-a";
+
   const serverTab = (overrides: Partial<PreviewSessionSnapshot> = {}): PreviewSessionSnapshot => ({
     threadId: "thread-1",
     tabId: "tab_a",
-    navStatus: { _tag: "Loading", url: "http://localhost:5173/", title: "" },
+    navStatus: NavStatus.Loading({ url: "http://localhost:5173/", title: "" }),
     canGoBack: false,
     canGoForward: false,
     updatedAt: "2026-01-01T00:00:00.000Z",
@@ -382,10 +401,13 @@ describe("startAgentOpenedPreviews", () => {
     reveal: true,
     ...overrides,
   });
+
   const following = () => {
     setup();
+
     return { [Symbol.dispose]: startAgentOpenedPreviews() };
   };
+
   const navigated = (revision: number, snapshot: PreviewSessionSnapshot) =>
     applyPreviewServerEvent(ref, {
       type: "navigated",
@@ -396,10 +418,13 @@ describe("startAgentOpenedPreviews", () => {
       serverEpoch,
       revision,
     });
+
   const floatingTabId = () => {
     const source = miniPlayerSource();
+
     return source?.kind === "browser" ? source.tabId : null;
   };
+
   const browserTabs = (threadKeyToRead = threadKey) =>
     useRightPanelStore
       .getState()
@@ -460,7 +485,7 @@ describe("startAgentOpenedPreviews", () => {
 
   it("follows background threads and closes the floating browser when its session ends", () => {
     using _following = following();
-    const other = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-2"));
+    const other = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-2"));
     reconcilePreviewServerSessions(other, {
       sessions: [serverTab({ threadId: "thread-2", tabId: "tab_b" })],
       serverEpoch,

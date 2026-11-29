@@ -6,12 +6,15 @@ import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 type AppVariant = "development" | "preview" | "production";
 
 const repoEnv = loadRepoEnv();
+
 Object.assign(process.env, repoEnv);
+
 // Expo's TypeScript setup otherwise installs `typescript` on every start; we typecheck with tsrs.
 process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
 const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
+
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
   (APP_VARIANT === "development" ? "appVersion" : "fingerprint");
@@ -118,8 +121,10 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 }
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
+
 // Copied thread links open the app. app.t3.codes/.well-known lists every variant's identifiers.
 const HOSTED_APP_HOST = "app.t3.codes";
+
 const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
   : variant.iosBundleIdentifier;
@@ -239,6 +244,23 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 
 // Match iOS PostScript names on Android so RN and the native composer share fonts before runtime loading.
 
+// Capture builds disable multitasking because iPadOS otherwise ignores orientation requests.
+const showcaseCaptureInfoPlist =
+  process.env.T3_SHOWCASE_CAPTURE_BUILD === "1"
+    ? {
+        "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationPortraitUpsideDown",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight",
+        ],
+      }
+    : undefined;
+
+const androidGoogleServices = repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
+  ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
+  : undefined;
+
 const config: ExpoConfig = {
   name: variant.appName,
   slug: "t3-code",
@@ -290,33 +312,25 @@ const config: ExpoConfig = {
       // System picture in picture needs background audio to start and survive outside the app.
       UIBackgroundModes: ["audio"],
       ITSAppUsesNonExemptEncryption: false,
-      // Capture builds disable multitasking because iPadOS otherwise ignores orientation requests.
-      ...(process.env.T3_SHOWCASE_CAPTURE_BUILD === "1"
-        ? {
-            "UISupportedInterfaceOrientations~ipad": [
-              "UIInterfaceOrientationPortrait",
-              "UIInterfaceOrientationPortraitUpsideDown",
-              "UIInterfaceOrientationLandscapeLeft",
-              "UIInterfaceOrientationLandscapeRight",
-            ],
-          }
-        : {}),
+      ...showcaseCaptureInfoPlist,
     },
   },
   android: {
     icon: variant.assets.appIcon,
     package: variant.androidPackage,
-    ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
-      ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
-      : {}),
-    adaptiveIcon: {
-      backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
-      ...(variant.assets.androidAdaptiveBackgroundImage
-        ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
-        : {}),
-      foregroundImage: variant.assets.androidAdaptiveForeground,
-      monochromeImage: variant.assets.androidMonochromeIcon,
-    },
+    ...androidGoogleServices,
+    adaptiveIcon: variant.assets.androidAdaptiveBackgroundImage
+      ? {
+          backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
+          backgroundImage: variant.assets.androidAdaptiveBackgroundImage,
+          foregroundImage: variant.assets.androidAdaptiveForeground,
+          monochromeImage: variant.assets.androidMonochromeIcon,
+        }
+      : {
+          backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
+          foregroundImage: variant.assets.androidAdaptiveForeground,
+          monochromeImage: variant.assets.androidMonochromeIcon,
+        },
     // JS back dispatch needs RN's Android 16 shim and withAndroidPredictiveBackCompat on Android 13-15.
     predictiveBackGestureEnabled: true,
     // expo-sensors declares this for its pedometer, which the app does not use.
@@ -398,13 +412,16 @@ const config: ExpoConfig = {
       "expo-quick-actions",
       {
         androidIcons: {
-          shortcut_icon: {
-            foregroundImage: variant.assets.androidAdaptiveForeground,
-            backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
-            ...(variant.assets.androidAdaptiveBackgroundImage
-              ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
-              : {}),
-          },
+          shortcut_icon: variant.assets.androidAdaptiveBackgroundImage
+            ? {
+                foregroundImage: variant.assets.androidAdaptiveForeground,
+                backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
+                backgroundImage: variant.assets.androidAdaptiveBackgroundImage,
+              }
+            : {
+                foregroundImage: variant.assets.androidAdaptiveForeground,
+                backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
+              },
         },
       },
     ],

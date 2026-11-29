@@ -16,6 +16,7 @@ export interface MarkdownLinkIcon {
 export function markdownLinkIcon(host: string): MarkdownLinkIcon | null {
   const definition = sourceControlClients.findByPublicDomain(host);
   const source = definition && SOURCE_CONTROL_LINK_ICON_SOURCES[definition.kind];
+
   return definition?.icon && source
     ? { source, tints: isMonochromeSourceControlIcon(definition.icon) }
     : null;

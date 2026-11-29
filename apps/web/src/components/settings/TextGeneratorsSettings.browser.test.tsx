@@ -47,11 +47,13 @@ it("clears the model search on Escape without closing the models dialog", async 
       readOnly={false}
     />,
   );
+
   await userEvent.click(page.getByRole("button", { name: "More actions for localhost:1234" }));
   await userEvent.click(page.getByRole("menuitem", { name: "Show models" }));
   const dialog = page.getByRole("dialog", { name: "localhost:1234 models" });
   const search = page.getByRole("searchbox", { name: "Search models" });
   await userEvent.fill(search, "model 1");
+
   for (const composition of [
     { key: "Escape", isComposing: true, keyCode: 27 },
     { key: "Escape", isComposing: false, keyCode: 229 },
@@ -84,6 +86,7 @@ it("clears the model search on Escape without closing the models dialog", async 
 
 it("submits step 1 of the text generator wizard on Enter when Connect is enabled", async () => {
   checkTextGeneratorConfig.mockClear();
+
   await using _screen = await render(
     <TextGeneratorsSettings
       environmentId={EnvironmentId.make("local")}
@@ -92,6 +95,7 @@ it("submits step 1 of the text generator wizard on Enter when Connect is enabled
       readOnly={false}
     />,
   );
+
   await userEvent.click(page.getByRole("button", { name: "Add generator" }));
   await userEvent.click(page.getByRole("radio", { name: "Custom" }));
 

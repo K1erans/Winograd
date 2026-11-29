@@ -9,6 +9,7 @@ import {
   MIN_INTERFACE_FONT_SIZE,
   MIN_PROMPT_FONT_SIZE,
 } from "@t3tools/contracts";
+import { Predicate } from "effect";
 
 export const DEFAULT_SANS_FONT_STACK =
   '-apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif';
@@ -25,6 +26,7 @@ export function resolveTerminalFontPreference(input: {
   readonly terminal: string;
 }): string {
   if (input.advanced) return input.terminal;
+
   return input.code;
 }
 
@@ -34,14 +36,19 @@ export function resolveTerminalFontSizePreference(input: {
   readonly terminal: number;
 }): number {
   if (input.advanced) return input.terminal;
+
   return input.code;
 }
 
 function quoteFontFamilyName(name: string): string {
   const bare = name.trim();
+
   if (bare.length === 0) return "";
+
   if (/^(['"]).*\1$/.test(bare)) return bare;
+
   if (/^[a-zA-Z][a-zA-Z0-9-]*$/.test(bare)) return bare;
+
   return `"${bare.replaceAll('"', "")}"`;
 }
 
@@ -50,11 +57,13 @@ function cssFontFamilies(input: string): string | null {
     .split(",")
     .map(quoteFontFamilyName)
     .filter((name) => name.length > 0);
+
   return families.length > 0 ? families.join(", ") : null;
 }
 
 export function appearanceFontStack(custom: string, defaultStack: string): string {
   const families = cssFontFamilies(custom);
+
   return families === null ? defaultStack : `${families}, ${defaultStack}`;
 }
 
@@ -79,8 +88,10 @@ export function applyAppearanceFontVariables(
     ["--font-mono", preferences.code, DEFAULT_CODE_FONT_STACK],
     ["--font-composer", preferences.separate ? preferences.composer : "", "var(--font-sans)"],
   ];
+
   for (const [variable, custom, fallback] of families) {
     const list = cssFontFamilies(custom);
+
     if (list === null) {
       root.style.removeProperty(variable);
     } else {
@@ -92,6 +103,7 @@ export function applyAppearanceFontVariables(
     appearanceFontStack(preferences.sans, DEFAULT_SANS_FONT_STACK),
     LIST_MARKER_PROBE_TEXT,
   );
+
   if (markerWidth === null) {
     root.style.removeProperty("--list-marker-sans");
   } else {
@@ -116,6 +128,7 @@ export function applyAppearanceFontVariables(
 
 function clampFontSize(value: number, minimum: number, maximum: number, fallback: number): number {
   if (!Number.isFinite(value)) return fallback;
+
   return Math.min(maximum, Math.max(minimum, Math.round(value)));
 }
 
@@ -137,6 +150,7 @@ function clampCodeFontSize(value: number): number {
 }
 
 const FONT_PROBE_TEXT = "mmmmmmmmMMWli1O0@# fjord";
+
 // The widest single-digit `ol` marker; CSS can't measure it to size the list gutter.
 const LIST_MARKER_PROBE_TEXT = "0. ";
 const PROBE_FONT_SIZE = 16;
@@ -146,23 +160,31 @@ function probeWidth(fontList: string, text = FONT_PROBE_TEXT): number | null {
   if (fontProbeContext === undefined) {
     fontProbeContext = document.createElement("canvas").getContext("2d");
   }
+
   if (fontProbeContext === null) return null;
   fontProbeContext.font = `${PROBE_FONT_SIZE}px ${fontList}`;
+
   return fontProbeContext.measureText(text).width;
 }
 
 /** Probes canvas metrics because document.fonts.check() accepts uninstalled families. */
 export function isFontFamilyAvailable(family: string): boolean {
   const families = cssFontFamilies(family);
+
   if (families === null) return false;
+
   if (/^(system-ui|sans-serif|serif|monospace|ui-monospace)$/i.test(families)) return true;
+
   try {
     for (const generic of ["monospace", "serif", "sans-serif"]) {
       const baseline = probeWidth(generic);
       const candidate = probeWidth(`${families}, ${generic}`);
+
       if (baseline === null || candidate === null) return false;
+
       if (candidate !== baseline) return true;
     }
+
     return false;
   } catch {
     return false;
@@ -175,6 +197,7 @@ const MONOSPACE_ADVANCE_TOLERANCE = 0.01;
 
 function areFontAdvancesMonospace(advances: readonly number[]): boolean {
   const reference = advances[0];
+
   if (
     reference === undefined ||
     reference <= 0 ||
@@ -182,23 +205,30 @@ function areFontAdvancesMonospace(advances: readonly number[]): boolean {
   ) {
     return true;
   }
+
   return advances.every((advance) => Math.abs(advance - reference) < MONOSPACE_ADVANCE_TOLERANCE);
 }
 
 export function isMonospaceFamily(family: string): boolean {
   const families = cssFontFamilies(family);
+
   if (families === null) return true;
+
   try {
     if (fontProbeContext === undefined) {
       fontProbeContext = document.createElement("canvas").getContext("2d");
     }
+
     if (fontProbeContext === null) return true;
     const context = fontProbeContext;
+
     for (const variant of MONOSPACE_PROBE_VARIANTS) {
       context.font = `${variant} 32px ${families}, monospace`;
       const advances = MONOSPACE_PROBE_GLYPHS.map((glyph) => context.measureText(glyph).width);
+
       if (!areFontAdvancesMonospace(advances)) return false;
     }
+
     return true;
   } catch {
     return true;
@@ -216,6 +246,7 @@ const SANS_GENERIC_CANDIDATES = [
   "Helvetica Neue",
   "Arial",
 ] as const;
+
 const MONO_GENERIC_CANDIDATES = [
   "Menlo",
   "Consolas",
@@ -235,6 +266,7 @@ const GENERIC_PROBE_TEXT = "RagIl10O@ fjord quiz";
 function measureDomProbeWidth(fontFamily: string): number | null {
   try {
     const body = document.body;
+
     if (!body) return null;
     const span = document.createElement("span");
     span.style.cssText =
@@ -244,6 +276,7 @@ function measureDomProbeWidth(fontFamily: string): number | null {
     body.appendChild(span);
     const width = span.getBoundingClientRect().width;
     span.remove();
+
     return width > 0 ? width : null;
   } catch {
     return null;
@@ -256,23 +289,31 @@ function widthsMatch(left: number, right: number): boolean {
 
 function resolveGenericFamilyLabel(generic: string): string | null {
   const lower = generic.toLowerCase();
+
   if (lower === "serif") return null;
   const monoLike = lower === "ui-monospace" || lower === "monospace";
   const genericWidth = measureDomProbeWidth(generic);
+
   if (genericWidth === null) return null;
+
   for (const candidate of monoLike ? MONO_GENERIC_CANDIDATES : SANS_GENERIC_CANDIDATES) {
     if (!isFontFamilyAvailable(candidate)) continue;
     const candidateWidth = measureDomProbeWidth(`"${candidate}"`);
+
     if (candidateWidth !== null && widthsMatch(genericWidth, candidateWidth)) {
       return candidate;
     }
   }
+
   // Unnameable Apple faces need -apple-system metrics to distinguish the UI face from SF Mono.
   if (/mac|iphone|ipad|ipod/i.test(navigator.platform)) {
     const systemWidth = measureDomProbeWidth("-apple-system");
+
     if (systemWidth !== null && widthsMatch(genericWidth, systemWidth)) return "SF Pro";
+
     return monoLike ? "SF Mono" : "SF Pro";
   }
+
   return null;
 }
 
@@ -283,26 +324,34 @@ export function displayFontFamily(family: string): string {
     .replace(/^(['"])(.*)\1$/, "$2")
     .trim()
     .toLowerCase();
+
   if (label === "sf pro") return appearanceFontStack(family, DEFAULT_SANS_FONT_STACK);
+
   if (label === "sf mono") return DEFAULT_CODE_FONT_STACK;
+
   return cssFontFamilies(family) ?? "";
 }
 
 export function resolveDefaultFamilyLabel(stack: string): string | null {
   for (const raw of stack.split(",")) {
     const family = raw.trim().replace(/^(['"])(.*)\1$/, "$2");
+
     if (family.length === 0) continue;
+
     if (
       /^(system-ui|sans-serif|serif|monospace|ui-monospace|-apple-system|BlinkMacSystemFont)$/i.test(
         family,
       )
     ) {
       const resolved = resolveGenericFamilyLabel(family);
+
       if (resolved !== null) return resolved;
       continue;
     }
+
     if (isFontFamilyAvailable(family)) return family;
   }
+
   return null;
 }
 
@@ -316,24 +365,32 @@ let installedFamiliesCache: InstalledFontFamiliesResult | null = null;
 /** Call from a user gesture; the first call prompts for local-fonts permission. */
 export async function queryInstalledFontFamilies(): Promise<InstalledFontFamiliesResult> {
   if (installedFamiliesCache !== null) return installedFamiliesCache;
+
+  // SAFETY: lib.dom omits the Local Font Access API; unsupported browsers leave it undefined.
   const query = (
     window as Window & {
       queryLocalFonts?: () => Promise<ReadonlyArray<{ readonly family: string }>>;
     }
   ).queryLocalFonts;
-  if (typeof query !== "function") {
+
+  if (!Predicate.isFunction(query)) {
     installedFamiliesCache = { families: [], status: "unsupported" };
+
     return installedFamiliesCache;
   }
+
   try {
     const fonts = await query.call(window);
+
     const families = [...new Set(fonts.map((font) => font.family))]
       // Dot-prefixed macOS UI faces often refuse to render in web content.
       .filter((family) => !family.startsWith("."))
       .sort((left, right) => left.localeCompare(right));
+
     // Denied access can return an empty list instead of throwing.
     if (families.length === 0) return { families: [], status: "denied" };
     installedFamiliesCache = { families, status: "granted" };
+
     return installedFamiliesCache;
   } catch {
     return { families: [], status: "denied" };

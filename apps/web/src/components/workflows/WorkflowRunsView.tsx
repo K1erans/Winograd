@@ -42,9 +42,11 @@ import {
 
 const WORKFLOWS_GUIDE_URL = "https://github.com/pingdotgg/t3code/blob/main/docs/user/workflows.md";
 const EVERY_WORKFLOW = "";
+
 // Never a kind: the questions of no kind are filtered by the empty kind.
 const EVERY_KIND = "*";
 const QUESTION_KIND_KEY = "t3code:workflows:question-kind";
+
 const TABS: ReadonlyArray<{ readonly value: WorkflowListTab; readonly label: string }> = [
   {
     value: "needs-you",
@@ -53,6 +55,7 @@ const TABS: ReadonlyArray<{ readonly value: WorkflowListTab; readonly label: str
   { value: "running", label: msg("Running", { $context: "tab: workflow runs under way" }) },
   { value: "all", label: msg("All", { $context: "tab: every workflow run" }) },
 ];
+
 const NOTHING: Record<WorkflowListTab, string> = {
   "needs-you": msg("Nothing waits on you."),
   running: msg("Nothing is running."),
@@ -111,9 +114,11 @@ export function WorkflowRunsView({
   const m = useMessages();
   const [showSkipped, setShowSkipped] = useState(false);
   const snapshot = live.data;
+
   if (live.error) {
     return <WorkflowsEmpty title={gt("Could not load workflow runs")} description={live.error} />;
   }
+
   if (!snapshot) {
     return (
       <p className="p-6 text-sm text-muted-foreground" role="status">
@@ -121,6 +126,7 @@ export function WorkflowRunsView({
       </p>
     );
   }
+
   // A broken file is said even where nothing has run, or its workflows would just seem missing.
   const problemAlert =
     snapshot.definition?.problem == null ? null : (
@@ -141,6 +147,7 @@ export function WorkflowRunsView({
         </Button>
       </div>
     );
+
   const withProblem = (empty: ReactNode) =>
     problemAlert === null ? (
       empty
@@ -150,6 +157,7 @@ export function WorkflowRunsView({
         {empty}
       </div>
     );
+
   const notHere = (
     <WorkflowsEmpty
       title={gt("This run is not here")}
@@ -167,10 +175,12 @@ export function WorkflowRunsView({
       }
     />
   );
+
   // A link to a run says it is not here, even where nothing has run at all.
   if (snapshot.runs.length === 0 && snapshot.workflows.length === 0 && selectedRunId !== null) {
     return withProblem(notHere);
   }
+
   if (snapshot.runs.length === 0 && snapshot.workflows.length === 0) {
     return withProblem(
       <WorkflowsEmpty
@@ -200,41 +210,53 @@ export function WorkflowRunsView({
       />,
     );
   }
+
   // A skipped run opened by its link is shown all the same.
   const openedSkipped = snapshot.runs.some(
     (run) => run.runId === selectedRunId && run.status === "skipped",
   );
+
   const visible = listedWorkflowRuns(snapshot.runs, showSkipped || openedSkipped);
   const groups = groupWorkflowRuns(snapshot.workflows, visible.runs, snapshot.questions);
   const lists = workflowRunLists(groups);
   const all = allWorkflowRunNodes(groups);
   const section = groups.workflows.find((candidate) => candidate.name === workflow) ?? null;
+
   // With a workflow picked, the list holds only its runs, so count only its skipped ones.
   const skipped = listedWorkflowRuns(
     section === null ? snapshot.runs : snapshot.runs.filter((run) => run.workflow === section.name),
     false,
   ).skipped;
+
   // A run that another invoked is not in the list itself; the one it is part of stands for it.
   const listedFor = (node: WorkflowRunNode | null): string | null => {
     if (node === null) return null;
     const parent = all.find((candidate) => candidate.run.runId === node.run.parentRunId);
+
     return parent === undefined ? node.run.runId : listedFor(parent);
   };
+
   // A run the address names is that run or none: another one's buttons would act on the wrong run.
   const selected =
     selectedRunId === null ? null : (all.find((node) => node.run.runId === selectedRunId) ?? null);
+
   // A run opened by its link is shown in a list that has it, so the list never points at nothing.
   const opening = defaultWorkflowListTab(groups);
+
   const holds = (candidate: WorkflowListTab) =>
     lists[candidate].some((node) => node.run.runId === listedFor(selected));
+
   const tab =
     pickedTab ??
     (selectedRunId === null || holds(opening) ? opening : holds("running") ? "running" : "all");
+
   const ofWorkflow = lists[tab].filter(
     (node) => section === null || workflowRunInvolves(node, section.name),
   );
+
   // The pick stays when its last question is answered: the rest must not appear in its place.
   const kind = tab === "needs-you" ? pickedKind : EVERY_KIND;
+
   const kinds =
     tab === "needs-you"
       ? workflowQuestionKinds(
@@ -242,12 +264,16 @@ export function WorkflowRunsView({
           kind === EVERY_KIND ? null : kind,
         )
       : [];
+
   const kindLabel = (candidate: (typeof kinds)[number]) =>
     candidate.label ?? gt("Other", { $context: "workflow questions that have no kind" });
+
   // The first run among these that itself asks a question listed under the kind.
   const askingKind = (nodes: ReadonlyArray<WorkflowRunNode>, asked: string) =>
     workflowRunAskingKind(snapshot.workflows, nodes, asked);
+
   const openRunId = listedFor(selected);
+
   // The run that is open stays listed whatever it asks, as one opened by its link may ask
   // another kind: the list never points at nothing.
   const listed =
@@ -257,8 +283,10 @@ export function WorkflowRunsView({
           (node) =>
             workflowRunAsksKind(snapshot.workflows, node, kind) || node.run.runId === openRunId,
         );
+
   // With no run named, the one shown is one the list has: with a kind picked, one that asks it.
   const fallback = all.find((node) => node.run.runId === defaultWorkflowRunId(groups)) ?? null;
+
   const shown =
     selectedRunId !== null
       ? selected
@@ -267,16 +295,20 @@ export function WorkflowRunsView({
           ? fallback
           : (listed[0] ?? null)
         : askingKind(listed, kind);
+
   const pickKind = (next: string) => {
     setPickedKind(next);
     // Held here, so answering the kind's last question does not move the list on.
     setPickedTab("needs-you");
+
     if (selected === null || next === EVERY_KIND) return;
+
     // The open run would keep another kind's question and its answers beside the narrowed list,
     // so the address moves to a run that asks this kind, or to none.
     if (askingKind([selected], next)?.run.runId === selected.run.runId) return;
     onSelect(askingKind(ofWorkflow, next)?.run.runId ?? null);
   };
+
   const openListed = (runId: string | null) => {
     // Once its question is answered the run waits in no list, and the address alone would move
     // the list on to All: a run picked under a kind holds the list here, as picking the kind does.
@@ -286,7 +318,9 @@ export function WorkflowRunsView({
     const row = kind === EVERY_KIND ? undefined : listed.find((node) => node.run.runId === runId);
     onSelect((row === undefined ? null : askingKind([row], kind)?.run.runId) ?? runId);
   };
+
   const currentRunId = listedFor(shown);
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {problemAlert}
@@ -306,6 +340,7 @@ export function WorkflowRunsView({
               value={[tab]}
               onValueChange={(next) => {
                 const value = TABS.find((candidate) => candidate.value === next[0]);
+
                 if (value !== undefined) setPickedTab(value.value);
               }}
             >
@@ -458,6 +493,7 @@ export function WorkflowRunsView({
 /** Whether `shown` is the subject's tab: a thread's is its transcript, as `onOpenReference` opens it. */
 function subjectShows(subject: WorkflowRunSubject | undefined, shown: WorkflowPaneTab | null) {
   if (subject === undefined || shown === null) return false;
+
   return "thread" in shown
     ? shown.thread === workflowReferenceThreadId(subject)
     : shown.kind === subject.kind && shown.key === subject.key;
@@ -481,6 +517,7 @@ function WorkflowRunListItem({
   const { run } = node;
   const about = run.subject;
   const m = useMessages();
+
   return (
     <li className={cn("rounded-lg", current ? "bg-accent" : undefined)}>
       <button

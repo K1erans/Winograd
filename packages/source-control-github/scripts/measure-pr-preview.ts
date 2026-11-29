@@ -25,9 +25,11 @@ import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 
 const repeatsFlag = process.argv.find((arg) => arg.startsWith("--repeats="));
 const repeats = repeatsFlag === undefined ? 1 : Number(repeatsFlag.slice("--repeats=".length));
+
 const [repository, ...numbers] = process.argv
   .slice(2)
   .filter((arg) => !arg.startsWith("--repeats="));
+
 if (
   !repository ||
   numbers.length === 0 ||
@@ -41,9 +43,11 @@ if (
 }
 
 type Read = { graphqlRequests: number; restRequests: number; cost: number };
+
 const reads: Read[] = [];
 
 let graphqlUsed: { used: number; reset: string } | null = null;
+
 const decodeRateLimit = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -58,9 +62,11 @@ const decodeRateLimit = Schema.decodeUnknownSync(
 function graphqlCost(headers: Readonly<Record<string, string | undefined>>): number {
   const used = Number(headers["x-ratelimit-used"]);
   const reset = headers["x-ratelimit-reset"] ?? "";
+
   if (headers["x-ratelimit-resource"] !== "graphql" || !Number.isFinite(used)) return 0;
   const previous = graphqlUsed?.reset === reset ? graphqlUsed.used : 0;
   graphqlUsed = { used: Math.max(previous, used), reset };
+
   return Math.max(0, used - previous);
 }
 
@@ -68,6 +74,7 @@ const measuredHttp = Layer.effect(
   HttpClient.HttpClient,
   Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient;
+
     return HttpClient.tap(client, (response) =>
       Effect.sync(() => {
         const graphql = new URL(response.request.url).pathname.endsWith("/graphql");
@@ -86,6 +93,7 @@ const measuredHttp = Layer.effect(
 const sourceControlHost = Layer.unwrap(
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
     return TestSourceControlHost.layer({
       process: {
         run: (input) =>
@@ -98,6 +106,7 @@ const sourceControlHost = Layer.unwrap(
                   extendEnv: true,
                 }),
               );
+
               const [stdout, stderr, exitCode] = yield* Effect.all(
                 [
                   Stream.mkString(Stream.decodeText(handle.stdout)),
@@ -106,6 +115,7 @@ const sourceControlHost = Layer.unwrap(
                 ],
                 { concurrency: "unbounded" },
               );
+
               return { exitCode, stdout, stderr, stdoutTruncated: false, stderrTruncated: false };
             }),
           ).pipe(Effect.orDie),
@@ -132,49 +142,78 @@ for (const mode of ["detail", "preview"] as const) {
         const provider = yield* GitHubPullRequestProvider.make;
         // `rate_limit` reads do not spend GraphQL quota.
         const api = yield* GitHubRest.GitHubRest;
+
         const limits = decodeRateLimit(
           (yield* api.rest({ host: "github.com", operation: "rateLimit", path: "rate_limit" }))
             .body,
         ).resources.graphql;
+
         graphqlUsed = { used: limits.used, reset: String(limits.reset) };
+
         return yield* Effect.forEach(numbers.map(Number), (number) =>
           Effect.gen(function* () {
             const input = { cwd: process.cwd(), repository, host: "github.com", number };
             const samples: number[] = [];
             let state: string | undefined;
             const measured: Read[] = [];
+
             for (let run = 0; run < repeats; run += 1) {
               reads.length = 0;
               const start = performance.now();
+
               const value = yield* mode === "detail"
                 ? provider.getChangeRequest(input)
                 : provider.getChangeRequestPreview!(input);
+
               samples.push(Math.round(performance.now() - start));
               state = value.state;
               measured.push(...reads);
             }
+
             const sorted = [...samples].sort((a, b) => a - b);
             const mid = Math.floor(sorted.length / 2);
+
             const medianMs =
               sorted.length % 2 === 1
                 ? (sorted[mid] ?? 0)
                 : Math.round(((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2);
+
             const points = measured.reduce((total, read) => total + read.cost, 0);
-            return {
-              repository,
-              number,
-              mode,
-              state,
-              elapsedMs: medianMs,
-              ...(repeatsFlag === undefined ? {} : { minMs: sorted[0] ?? 0, repeats }),
-              points,
-              graphqlRequests: measured.reduce((total, read) => total + read.graphqlRequests, 0),
-              restRequests: measured.reduce((total, read) => total + read.restRequests, 0),
-            };
+
+            return repeatsFlag === undefined
+              ? {
+                  repository,
+                  number,
+                  mode,
+                  state,
+                  elapsedMs: medianMs,
+                  points,
+                  graphqlRequests: measured.reduce(
+                    (total, read) => total + read.graphqlRequests,
+                    0,
+                  ),
+                  restRequests: measured.reduce((total, read) => total + read.restRequests, 0),
+                }
+              : {
+                  repository,
+                  number,
+                  mode,
+                  state,
+                  elapsedMs: medianMs,
+                  minMs: sorted[0] ?? 0,
+                  repeats,
+                  points,
+                  graphqlRequests: measured.reduce(
+                    (total, read) => total + read.graphqlRequests,
+                    0,
+                  ),
+                  restRequests: measured.reduce((total, read) => total + read.restRequests, 0),
+                };
           }),
         );
       }),
     ).pipe(Effect.provide(services)),
   );
+
   for (const row of rows) await Effect.runPromise(Console.log(encodeJson(row)));
 }

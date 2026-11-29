@@ -1,7 +1,8 @@
 import { PerspectiveCamera, Texture, Vector3 } from "three";
 import { describe, expect, it } from "vite-plus/test";
 import { createPhoneScene, phoneDisplayLayout } from "./phoneScene.ts";
-import { IOS_TABLET_SHAPE, IOS_PHONE_SHAPE, ANDROID_PHONE_SHAPE } from "./shapeProfile.ts";
+import { IOS_TABLET_PROFILE, IOS_PHONE_PROFILE, ANDROID_PHONE_PROFILE } from "./shapeProfile.ts";
+import { Match } from "effect";
 
 const orientations = [
   "portrait",
@@ -11,17 +12,19 @@ const orientations = [
 ] as const;
 
 describe("3D phone input", () => {
-  it.each([IOS_TABLET_SHAPE, IOS_PHONE_SHAPE, ANDROID_PHONE_SHAPE])(
+  it.each([IOS_TABLET_PROFILE, IOS_PHONE_PROFILE, ANDROID_PHONE_PROFILE])(
     "preserves input projection for the $id silhouette in every orientation",
     (profile) => {
       for (const orientation of orientations) {
         const texture = new Texture();
         const aspect = profile.id === "ios-tablet" ? 0.75 : 0.45;
+
         const layout = phoneDisplayLayout(
           { width: 1200 * aspect, height: 1200, orientation },
           1200 * aspect,
           1200,
         );
+
         const phone = createPhoneScene(texture, layout, profile);
         const camera = new PerspectiveCamera(32, 1, 0.1, 30);
         camera.position.z = 6;
@@ -33,14 +36,14 @@ describe("3D phone input", () => {
         phone.orientation.localToWorld(point);
         point.project(camera);
         const hit = phone.screenPoint((point.x + 1) / 2, (1 - point.y) / 2, camera);
-        const expected =
-          orientation === "landscape_left"
-            ? { x: 0.25, y: 0.25 }
-            : orientation === "landscape_right"
-              ? { x: 0.75, y: 0.75 }
-              : orientation === "portrait_upside_down"
-                ? { x: 0.75, y: 0.25 }
-                : { x: 0.25, y: 0.75 };
+
+        const expected = Match.value(orientation).pipe(
+          Match.when("landscape_left", () => ({ x: 0.25, y: 0.25 })),
+          Match.when("landscape_right", () => ({ x: 0.75, y: 0.75 })),
+          Match.when("portrait_upside_down", () => ({ x: 0.75, y: 0.25 })),
+          Match.orElse(() => ({ x: 0.25, y: 0.75 })),
+        );
+
         expect(hit?.x).toBeCloseTo(expected.x);
         expect(hit?.y).toBeCloseTo(expected.y);
         phone.dispose();

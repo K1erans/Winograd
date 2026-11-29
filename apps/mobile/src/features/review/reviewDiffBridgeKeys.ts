@@ -6,6 +6,7 @@ function hashReviewDiffKey(diff: string | null | undefined): string {
   }
 
   let hash = 5381;
+
   for (let index = 0; index < diff.length; index += 1) {
     hash = (hash * 33) ^ diff.charCodeAt(index);
   }

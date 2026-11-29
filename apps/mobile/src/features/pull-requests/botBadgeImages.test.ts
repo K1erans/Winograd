@@ -12,6 +12,7 @@ describe("bot badge images", () => {
       "https://www.gstatic.com/codereviewagent/high-priority.svg",
       "https://user-images.githubusercontent.com/23264/106598434-9e719e00-654f-11eb-9e59-6167043cfa01.png",
     ];
+
     const screenshots = [
       "https://cursor.com/artifacts/c/art-41567e7e-97f5-46ff-9e6e-df6a85723409",
       "https://www.cursor.com/artifacts/c/art-98360ed1-44f8-4459-bea3-43bf93cc74fc",
@@ -19,6 +20,7 @@ describe("bot badge images", () => {
       "https://user-images.githubusercontent.com/23264/1-other-upload.png",
       "https://storage.googleapis.com/some-bucket/before.png",
     ];
+
     expect(badges.filter(isBotBadgeImage)).toEqual(badges);
     expect(screenshots.filter(isBotBadgeImage)).toEqual([]);
   });

@@ -8,6 +8,7 @@ import { stopChildProcessesBeforeExit, stopZygotesBeforeExit } from "./DesktopEx
 const isRunning = (pid: number) => {
   try {
     const stat = NodeFS.readFileSync(`/proc/${pid}/stat`, "utf8");
+
     return !"ZX".includes(stat.charAt(stat.lastIndexOf(")") + 2));
   } catch {
     return false;
@@ -21,15 +22,18 @@ describe.runIf(NodeFS.existsSync("/proc/self/task"))("stopChildProcessesBeforeEx
       ["-c", "sleep 60 & echo $!; sleep 60 & echo $!; wait"],
       { stdio: ["ignore", "pipe", "ignore"] },
     );
+
     try {
       const childPids = await new Promise<Array<number>>((resolve) => {
         let output = "";
         parent.stdout.on("data", (chunk: Buffer) => {
           output += chunk.toString();
           const pids = output.split("\n").filter(Boolean).map(Number);
+
           if (pids.length === 2) resolve(pids);
         });
       });
+
       assert.isTrue(childPids.every(isRunning));
 
       assert.deepStrictEqual(stopChildProcessesBeforeExit(parent.pid!), []);
@@ -44,11 +48,14 @@ describe.runIf(NodeFS.existsSync("/proc/self/task"))("stopChildProcessesBeforeEx
     const spawnTitled = async (title: string) => {
       const child = NodeChildProcess.spawn("sleep", ["60"], { argv0: title, stdio: "ignore" });
       await new Promise((resolve) => child.once("spawn", resolve));
+
       return child;
     };
+
     // Chromium rewrites a zygote's argv into one space-separated title.
     const zygote = await spawnTitled("/opt/Winograd/t3code --type=zygote --no-sandbox");
     const utility = await spawnTitled("/opt/Winograd/t3code --type=utility");
+
     try {
       stopZygotesBeforeExit(process.pid);
 

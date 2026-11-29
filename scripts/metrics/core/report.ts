@@ -1,6 +1,7 @@
 // The pure half the benchmarks share: summary statistics, how two series of runs compare, the
 // noise floors A/A runs suggest, and what the machine was doing while they ran.
 import * as Schema from "effect/Schema";
+import { Predicate } from "effect";
 
 export const round = (value: number, digits = 1) => Math.round(value * 10 ** digits) / 10 ** digits;
 
@@ -10,14 +11,17 @@ const sorted = (values: ReadonlyArray<number>) => values.toSorted((a, b) => a - 
 export function percentile(values: ReadonlyArray<number>, p: number) {
   if (values.length === 0) return null;
   const ordered = sorted(values);
+
   return ordered[
     Math.min(ordered.length - 1, Math.max(0, Math.ceil((p / 100) * ordered.length) - 1))
   ]!;
 }
+
 export function median(values: ReadonlyArray<number>) {
   if (values.length === 0) return null;
   const ordered = sorted(values);
   const middle = Math.floor(ordered.length / 2);
+
   return ordered.length % 2 ? ordered[middle]! : (ordered[middle - 1]! + ordered[middle]!) / 2;
 }
 
@@ -27,7 +31,9 @@ export function slope(points: ReadonlyArray<readonly [number, number]>) {
   const mx = points.reduce((sum, [x]) => sum + x, 0) / points.length;
   const my = points.reduce((sum, [, y]) => sum + y, 0) / points.length;
   const sxx = points.reduce((sum, [x]) => sum + (x - mx) ** 2, 0);
+
   if (sxx === 0) return 0;
+
   return points.reduce((sum, [x, y]) => sum + (x - mx) * (y - my), 0) / sxx;
 }
 
@@ -35,23 +41,29 @@ export function slope(points: ReadonlyArray<readonly [number, number]>) {
 const middleOf = (values: ReadonlyArray<number>) => {
   const sorted = values.toSorted((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
+
   return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
 };
 
 /** 95% bootstrap interval of median(b) - median(a), with a fixed seed so reruns agree. */
 export function bootstrapMedianDifference(a: ReadonlyArray<number>, b: ReadonlyArray<number>) {
   let seed = 0x5eed;
+
   const random = () => {
     seed = (seed + 0x6d2b79f5) | 0;
     let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+
     return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
   };
+
   const resample = (values: ReadonlyArray<number>) =>
     middleOf(Array.from(values, () => values[Math.floor(random() * values.length)]!));
+
   const differences = Array.from({ length: 2_000 }, () => resample(b) - resample(a)).toSorted(
     (x, y) => x - y,
   );
+
   return [differences[49]!, differences[1_949]!] as const;
 }
 
@@ -60,9 +72,11 @@ export const Count = Schema.Struct({ name: Schema.String, count: Schema.Number }
 /** Summed counts over samples, per sample, the largest first. */
 export function topCounts(lists: ReadonlyArray<ReadonlyArray<typeof Count.Type>>, count = 5) {
   const totals = new Map<string, number>();
+
   for (const list of lists) {
     for (const entry of list) totals.set(entry.name, (totals.get(entry.name) ?? 0) + entry.count);
   }
+
   return [...totals]
     .toSorted((a, b) => b[1] - a[1])
     .slice(0, count)
@@ -76,6 +90,7 @@ export const MachineState = Schema.Struct({
   otherCpuCores: Schema.NullOr(Schema.Number),
   minutes: Schema.Number,
 });
+
 export type MachineState = typeof MachineState.Type;
 
 /** CPU seconds spent between two reads keyed by pid and start time; a process that exited is lost. */
@@ -102,8 +117,10 @@ export function loadWarnings(
     readonly runs: ReadonlyArray<{ readonly machine?: MachineState | undefined }>;
   },
 ) {
-  const cpus = typeof metrics.meta.cpus === "number" ? metrics.meta.cpus : null;
+  const cpus = Predicate.isNumber(metrics.meta.cpus) ? metrics.meta.cpus : null;
+
   if (cpus === null) return [];
+
   const loaded = metrics.runs.flatMap(({ machine }) =>
     machine &&
     (machine.otherCpuCores === null
@@ -112,30 +129,37 @@ export function loadWarnings(
       ? [machine]
       : [],
   );
+
   if (loaded.length === 0) return [];
   const worstLoad = Math.max(...loaded.map(({ load1 }) => load1 ?? 0));
   const worstOther = Math.max(...loaded.map(({ otherCpuCores }) => otherCpuCores ?? 0));
+
   return [
     `${side} ran under heavy load in ${loaded.length} of ${metrics.runs.length} runs (load up to ${worstLoad} on ${cpus} CPUs, other node/T3/agent processes up to ${worstOther} cores); rerun on a quieter machine before trusting a change`,
   ];
 }
 
 /** An error and the errors it wraps as one line, outermost first, repeats left out. */
-export function describeFailure(error: unknown): string {
+export function describeFailure(cause: unknown): string {
   const parts: string[] = [];
   const seen = new Set<unknown>();
-  for (let at = error; at !== undefined && at !== null && !seen.has(at);) {
+
+  for (let at = cause; at !== undefined && at !== null && !seen.has(at);) {
     seen.add(at);
-    if (typeof at !== "object") {
+
+    if (!Predicate.isObjectOrArray(at)) {
       parts.push(String(at));
       break;
     }
-    const tag = "_tag" in at && typeof at._tag === "string" ? at._tag : undefined;
-    const message = "message" in at && typeof at.message === "string" ? at.message.trim() : "";
+
+    const tag = "_tag" in at && Predicate.isString(at._tag) ? at._tag : undefined;
+    const message = "message" in at && Predicate.isString(at.message) ? at.message.trim() : "";
     const text = message || tag || String(at);
+
     if (!parts.some((part) => part.includes(text))) parts.push(text);
     at = "cause" in at ? at.cause : undefined;
   }
+
   return parts.join(": ");
 }
 
@@ -147,6 +171,7 @@ export const Floors = Schema.Struct({
     Schema.Struct({ floor: Schema.Number, gate: Schema.Boolean }),
   ),
 });
+
 export type Floors = typeof Floors.Type;
 
 /** Per-iteration growth that reads as a leak rather than noise. */
@@ -156,19 +181,31 @@ export const SOAK_LEAK = { heapMB: 0.05, domNodes: 5, listeners: 1 } as const;
 export function floorFor(metric: string) {
   if (metric.startsWith("soak.")) {
     if (metric.includes("heapMB")) return SOAK_LEAK.heapMB;
+
     if (metric.includes("domNodes")) return SOAK_LEAK.domNodes;
+
     return SOAK_LEAK.listeners;
   }
+
   if (metric.endsWith("Ms")) return 8;
+
   if (metric.endsWith("MissPct")) return 20;
+
   if (metric.endsWith("droppedPct")) return 5;
+
   if (metric.endsWith("taskPct")) return 1;
+
   if (metric.endsWith("heapMB")) return 3;
+
   if (metric.startsWith("panel.")) return 50;
+
   if (metric.endsWith("domNodes")) return 500;
+
   // Render counts barely move between runs of one commit, so small changes are real.
   if (metric.endsWith(".renders")) return 5;
+
   if (metric.endsWith(".commits")) return 1;
+
   return 0;
 }
 
@@ -193,19 +230,23 @@ export function compareSeries(
     "| metric | before | after | change | 95% interval | |",
     "| :-- | --: | --: | --: | --: | :-- |",
   ];
+
   const regressed: string[] = [];
   const improved: string[] = [];
   const noisy: string[] = [];
   let compared = 0;
+
   for (const metric of [...new Set([...a.keys(), ...b.keys()])].toSorted()) {
     const x = a.get(metric);
     const y = b.get(metric);
+
     if (!x || !y) {
       lines.push(
         `| ${metric} | ${x ? cell(median(x), 1) : "–"} | ${y ? cell(median(y), 1) : "–"} | n/a | | |`,
       );
       continue;
     }
+
     compared++;
     const calibrated = floors?.floors[metric];
     const mx = median(x)!;
@@ -216,22 +257,27 @@ export function compareSeries(
     const [low, high] = repeated ? bootstrapMedianDifference(x, y) : [my - mx, my - mx];
     const moved = low > limit ? "worse" : high < -limit ? "better" : "";
     const gated = repeated && (calibrated?.gate ?? true);
+
     const verdict =
       moved && !gated
         ? `${moved}, ${repeated ? "too noisy to gate" : "one run, not gated"}`
         : moved;
+
     if (moved && !gated) noisy.push(metric);
     else if (moved === "worse") regressed.push(metric);
     else if (moved === "better") improved.push(metric);
     const percent = mx === 0 ? (my === 0 ? 0 : Infinity) : ((my - mx) / Math.abs(mx)) * 100;
+
     const shown = Number.isFinite(percent)
       ? `${percent > 0 ? "+" : ""}${Math.round(percent)}%`
       : "new";
+
     const interval = repeated ? `${round(low, 1)} to ${round(high, 1)}` : "";
     lines.push(
       `| ${metric} | ${round(mx, 1)} | ${round(my, 1)} | ${shown} | ${interval} | ${verdict} |`,
     );
   }
+
   return { table: lines.join("\n"), regressed, improved, noisy, compared };
 }
 
@@ -239,6 +285,7 @@ export function compareSeries(
 const ceilSignificant = (value: number) => {
   if (value <= 0) return 0;
   const step = 10 ** (Math.floor(Math.log10(value)) - 1);
+
   return round(Math.ceil(value / step) * step, 6);
 };
 
@@ -260,14 +307,18 @@ export function noiseOfSeries(
   platform: string,
 ) {
   const found = new Map<string, { medians: number[]; halfWidth: number; aaDifference: number }>();
+
   for (const [a, b] of pairs) {
     for (const [metric, x] of a) {
       const y = b.get(metric);
+
       if (!y) continue;
+
       const [low, high] =
         x.length > 1 && y.length > 1
           ? bootstrapMedianDifference(x, y)
           : [median(y)! - median(x)!, median(y)! - median(x)!];
+
       const entry = found.get(metric) ?? { medians: [], halfWidth: 0, aaDifference: 0 };
       entry.medians.push(median([...x, ...y])!);
       entry.halfWidth = Math.max(entry.halfWidth, (high - low) / 2);
@@ -275,8 +326,10 @@ export function noiseOfSeries(
       found.set(metric, entry);
     }
   }
+
   const rows = [...found].toSorted().map(([metric, entry]) => {
     const middle = median(entry.medians)!;
+
     return {
       metric,
       median: round(middle, 2),
@@ -287,12 +340,14 @@ export function noiseOfSeries(
       gate: entry.halfWidth <= Math.abs(middle) * NOISY_SHARE || entry.halfWidth === 0,
     };
   });
+
   const floors: Floors = {
     platform,
     floors: Object.fromEntries(
       rows.map((row) => [row.metric, { floor: row.floor, gate: row.gate }]),
     ),
   };
+
   const table = [
     "| metric | median | ± A/A interval | A/A diff | default floor | calibrated floor | gate |",
     "| :-- | --: | --: | --: | --: | --: | :-: |",
@@ -301,5 +356,6 @@ export function noiseOfSeries(
         `| ${row.metric} | ${row.median} | ${row.halfWidth} | ${row.aaDifference} | ${row.defaultFloor} | ${row.floor}${row.floor > row.defaultFloor ? " ⚠" : ""} | ${row.gate ? "yes" : "no"} |`,
     ),
   ].join("\n");
+
   return { rows, floors, table };
 }

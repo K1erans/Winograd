@@ -5,7 +5,9 @@ import { useThreadContextDragGhost } from "./threadContextDrag";
 
 export function ThreadContextDragGhost() {
   const ghost = useThreadContextDragGhost();
+
   if (ghost === null) return null;
+
   return createPortal(
     <div
       aria-hidden="true"

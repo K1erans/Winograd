@@ -23,11 +23,11 @@ export function PullRequestCopyableCode({
   readonly onError?: (error: Error) => void;
 }) {
   const gt = useGT();
-  const { copyToClipboard, isCopied } = useCopyToClipboard({
-    target,
-    timeout: 1600,
-    ...(onError ? { onError } : {}),
-  });
+
+  const { copyToClipboard, isCopied } = useCopyToClipboard(
+    onError ? { target, timeout: 1600, onError } : { target, timeout: 1600 },
+  );
+
   return (
     <Tooltip>
       <TooltipTrigger

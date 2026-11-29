@@ -12,5 +12,6 @@ export const decodeStoredShellSnapshot = Effect.fnUntraced(function* (raw: strin
   const parsed = yield* decodeJson(raw);
   const rawLinks = Predicate.isObject(parsed) ? detachPullRequests(parsed.snapshot) : [];
   const stored = yield* decodeStoredShell(parsed);
+
   return { ...stored, snapshot: deferPullRequests(stored.snapshot, rawLinks) };
 });

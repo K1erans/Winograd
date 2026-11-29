@@ -5,6 +5,7 @@ import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
+  type AssetResource,
   type EnvironmentId,
   type MessageId,
   type ScheduledTaskId,
@@ -95,6 +96,9 @@ import {
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Data, Match, Predicate } from "effect";
+
+const AssetResources = Data.taggedEnum<AssetResource>();
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
 const MEDIA_EDGE_CLASS_NAME =
@@ -115,9 +119,11 @@ function UserFileCard({
   const m = useMessages();
   const pastedText = file.source?._tag === "pasted-text";
   const label = userMessageFileLabel(file, m);
+
   const extension =
     /\.([a-z0-9]{1,8})$/i.exec(file.name)?.[1]?.toUpperCase() ??
     gt("File", { $context: "file type badge when the name has no extension" });
+
   const identity = (
     <>
       <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-background/60">
@@ -140,6 +146,7 @@ function UserFileCard({
       </span>
     </>
   );
+
   return (
     <div
       data-markdown-copy={copyMarkdown}
@@ -206,14 +213,16 @@ function UserVideoAttachment({
   // fields it reads.
   const { downloadable, id, mimeType, name } = file;
   const environmentId = ctx.activeThreadEnvironmentId;
+
   const asset =
     downloadable === false
       ? null
       : buildAttachmentVideoAsset(environmentId, { id, mimeType, name });
+
   const resource = asset?.resource ?? null;
   const assetUrl = useAssetUrlState(ctx.activeThreadEnvironmentId, resource);
   const refreshAssetUrl = useAssetUrlRefresh(ctx.activeThreadEnvironmentId, resource);
-  const src = assetUrl._tag === "Success" ? assetUrl.url : (file.previewUrl ?? null);
+  const src = Predicate.isTagged(assetUrl, "Success") ? assetUrl.url : (file.previewUrl ?? null);
 
   if (asset === null && src === null) {
     return (
@@ -234,12 +243,15 @@ function UserVideoAttachment({
     <MediaVideoPlayer
       src={src}
       sourceFailed={
-        file.previewUrl === undefined && resource !== null && assetUrl._tag === "Failure"
+        file.previewUrl === undefined &&
+        resource !== null &&
+        Predicate.isTagged(assetUrl, "Failure")
       }
       label={file.name}
       preload="visible"
       onOpen={() => {
         const preview = buildAttachmentVideoPreview(ctx.activeThreadEnvironmentId, file);
+
         if (preview) ctx.onImageExpand(preview);
       }}
       className="block aspect-[4/3] w-full"
@@ -255,6 +267,7 @@ function UserVideoAttachment({
       actionsSource={asset ? { kind: "video", name: file.name, src, asset } : undefined}
     />
   );
+
   return standalone ? (
     <div className={cn(MEDIA_EDGE_CLASS_NAME, "overflow-hidden rounded-2xl", cornerClassName)}>
       {player}
@@ -268,6 +281,7 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
   const ctx = use(TimelineRowCtx);
   const item = row.projectedItem?.item;
   const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
+
   return (
     <>
       {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}
@@ -281,6 +295,7 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
 
 function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
+
   return ctx.workflowOpening?.messageId === row.message.id ? (
     <WorkflowOpeningBlock
       opening={ctx.workflowOpening}
@@ -303,6 +318,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
   const [expanded, setExpanded] = useState(false);
   const revealRef = findRevealRef(() => setExpanded(true));
   const { text, scheduledTaskId } = resolveUserMessagePresentation(row.message);
+
   const summary =
     useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId) ??
     text.trim().split(/\r?\n/, 1)[0] ??
@@ -370,7 +386,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
               alwaysVisible
             />
             <div className="flex items-center gap-0.5">
-              {typeof revertTurnCount === "number" && (
+              {Predicate.isNumber(revertTurnCount) && (
                 <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
               )}
               <MessageCopyButton text={text} variant="ghost" />
@@ -397,6 +413,7 @@ export function useScheduledTaskTitle(
   const tasksQuery = useEnvironmentQuery(
     scheduledTaskId ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} }) : null,
   );
+
   return tasksQuery.data?.tasks.find((task) => task.id === scheduledTaskId)?.title;
 }
 
@@ -410,6 +427,7 @@ export function FoldedMessageHeader(props: {
   onToggle: () => void;
 }) {
   const Icon = props.icon;
+
   return (
     <button
       type="button"
@@ -441,6 +459,7 @@ export function FoldedMessageHeader(props: {
 
 function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const status = row.projectedItem?.item.status;
+
   if (
     status === undefined ||
     status === "completed" ||
@@ -448,6 +467,7 @@ function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind:
     status === "waiting"
   )
     return null;
+
   return (
     <div className="me-1 flex items-center gap-1.5">
       <span className="rounded-full border border-destructive/25 bg-destructive/8 px-1.5 py-0.5 text-3xs font-medium text-destructive">
@@ -463,36 +483,46 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const m = useMessages();
   const { onImageExpand, onFileOpen } = ctx;
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
+
   // A linked environment's agent sent it from a thread there.
   const senderRef =
     row.message.linkedSender ??
     (row.message.senderThreadId === undefined
       ? null
       : scopeThreadRef(ctx.activeThreadEnvironmentId, row.message.senderThreadId));
+
   const resources = selectMessageImageResources(row.message.attachments);
   const previewUrls = useAssetUrls(ctx.activeThreadEnvironmentId, resources);
   const [projectPreviews] = useState(createMessageAttachmentPreviewProjector);
+
   const previewUrlsById = new Map(
     resources.flatMap((resource, index) => {
       const url = previewUrls[index];
+
       return url ? [[resource.attachmentId, url] as const] : [];
     }),
   );
+
   const messageWithPreviews = projectPreviews(row.message, (attachment) =>
     previewUrlsById.get(attachment.id),
   );
+
   const userImages = (messageWithPreviews.attachments ?? []).filter(isImageAttachment);
   const userFiles = (row.message.attachments ?? []).filter(isFileAttachment);
   const userVideos = userFiles.filter(isVideoAttachment);
+
   const userAudio = userFiles.filter(
     (file) => file.downloadable !== false && filePreviewKind(file) === "audio",
   );
+
   const otherUserFiles = userFiles.filter(
     (file) => !isVideoAttachment(file) && !userAudio.includes(file),
   );
+
   const unknownAttachments = (row.message.attachments ?? []).filter(
     (attachment) => !isImageAttachment(attachment) && !isFileAttachment(attachment),
   );
+
   const userMessage = resolveUserMessagePresentation(row.message);
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
@@ -500,19 +530,25 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const revealFoldRef = findRevealRef(() => setExpanded(true));
   const senderShell = useQuietThreadShell(folded ? senderRef : null);
   const senderTitle = senderShell?.title.trim() || row.message.linkedSender?.title.trim();
+
   const senderLabel =
     senderTitle || gt("Agent", { $context: "sender of a message from another agent" });
+
   // Only an environment this client is connected to can open the sender's thread there.
   const linkedSenderEnvironment = useEnvironment(row.message.linkedSender?.environmentId ?? null);
+
   const canOpenSender =
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
+
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
   const previewImages = userImages.filter((image) => image.name.startsWith("preview-annotation-"));
   const revertTurnCount = row.revertTurnCount;
+
   const attachmentReferences = collectComposerContextReferences(resolvedContext.text).flatMap(
     (occurrence) => {
       const record = asKnownContextRecord(resolvedContext.recordsById.get(occurrence.contextId));
+
       return record?.kind === "file" || record?.kind === "image"
         ? [
             {
@@ -524,11 +560,14 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         : [];
     },
   );
+
   const chippedAttachmentIds = new Set(
     attachmentReferences.map((reference) => reference.attachmentId),
   );
+
   const regularImages = userImages.filter((image) => !image.name.startsWith("preview-annotation-"));
   const unchippedFiles = otherUserFiles.filter((file) => !chippedAttachmentIds.has(file.id));
+
   // Images or videos sent without words show as media, not as a bubble around them.
   const mediaOnly =
     !folded &&
@@ -538,26 +577,31 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     unchippedFiles.length === 0 &&
     unknownAttachments.length === 0 &&
     regularImages.length + userVideos.length > 0;
+
   // Media sent with words sits above the bubble as its own shape, like a chat app.
   const mediaAboveText =
     !folded &&
     userMessage.attribution !== "guest" &&
     !mediaOnly &&
     regularImages.length + userVideos.length > 0;
+
   const standaloneMedia = mediaOnly || mediaAboveText;
   // A lone image keeps its own shape; a 4:3 crop hides most of a wide screenshot.
   const loneImage = standaloneMedia && userVideos.length === 0 && regularImages.length === 1;
+
   // Several images share one rounded shape, split by hairlines.
   const collage =
     standaloneMedia &&
     userVideos.length === 0 &&
     regularImages.length > 1 &&
     regularImages.every((image) => image.source?.kind !== "snap-shot");
+
   // Corners that touch the bubble or a neighbouring message tighten, like the bubble's.
   const mediaCornerClassName = cn(
     row.groupedWithPrevious && "rounded-tr-md",
     (mediaAboveText || row.groupedWithNext) && "rounded-br-md",
   );
+
   // Files sent without words show as cards, not as a bubble around a name chip.
   const fileCardsOnly =
     !folded &&
@@ -573,6 +617,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         ? ""
         : reference.label,
     ).trim() === "";
+
   const audioOnly =
     !folded &&
     userMessage.attribution !== "guest" &&
@@ -588,22 +633,28 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         ? ""
         : reference.label,
     ).trim() === "";
+
   const annotationRecordIds = resolvedContext.records
     .filter((record) => record.kind === "preview-annotation")
     .map((record) => record.contextId);
+
   const plainText = replaceComposerContextReferences(
     resolvedContext.text,
     (reference) => reference.label,
   );
+
   const promptLink = promptLinkFor(plainText);
+
   const foldSummary =
     plainText
       .split(/\r?\n/)
       .find((line) => line.trim().length > 0)
       ?.trim() ?? "";
+
   const mediaCopyRecords = mediaOnly
     ? resolvedContext.records.flatMap((record) => {
         const known = asKnownContextRecord(record);
+
         return (known?.kind === "image" || known?.kind === "file") &&
           (regularImages.some((image) => image.id === known.attachmentId) ||
             userVideos.some((file) => file.id === known.attachmentId))
@@ -611,33 +662,43 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           : [];
       })
     : [];
+
   const copyRecords = mediaOnly ? mediaCopyRecords : resolvedContext.records;
+
   const contextClipboardFragment =
     copyRecords.length === 0
       ? null
       : encodeComposerContextFragment({
           version: 1,
-          source: {
-            environmentId: ctx.activeThreadEnvironmentId,
-            ...(ctx.threadRef ? { threadId: ctx.threadRef.threadId } : {}),
-            messageId: row.message.id,
-          },
+          source: ctx.threadRef
+            ? {
+                environmentId: ctx.activeThreadEnvironmentId,
+                threadId: ctx.threadRef.threadId,
+                messageId: row.message.id,
+              }
+            : { environmentId: ctx.activeThreadEnvironmentId, messageId: row.message.id },
           records: copyRecords,
         });
+
   const copyText =
     resolvedContext.text || mediaCopyRecords.map(formatComposerContextReference).join("\n");
+
   const copySnapshot = async (id: string) => {
     const image = userImages.find((candidate) => candidate.id === id);
+
     const record = resolvedContext.records
       .map(asKnownContextRecord)
       .find((candidate) => candidate?.kind === "image" && candidate.attachmentId === id);
+
     if (!image?.previewUrl || record?.kind !== "image")
       throw new Error(gt("Snapshot is no longer available."));
+
     const fragment = encodeComposerContextFragment({
       version: 1,
       source: { environmentId: ctx.activeThreadEnvironmentId, messageId: row.message.id },
-      records: [{ ...record, ...(image.source ? { source: image.source } : {}) }],
+      records: [image.source ? { ...record, source: image.source } : { ...record }],
     });
+
     if (!fragment) throw new Error(gt("The snapshot is too large to copy."));
     await copySnapshotToClipboard(
       image.previewUrl,
@@ -645,14 +706,18 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       fragment,
     );
   };
+
   const onBodyCopyCapture = (event: React.ClipboardEvent<HTMLDivElement>) => {
     if (resolvedContext.records.length === 0 || !event.clipboardData) return;
     const selection = window.getSelection();
+
     if (!selection || selection.isCollapsed) return;
     const copiedMarkdown: string[] = [];
+
     for (let index = 0; index < selection.rangeCount; index += 1) {
       const container = document.createElement("div");
       container.appendChild(selection.getRangeAt(index).cloneContents());
+
       // Diagram source is copied text, not authority to export context records.
       for (const element of container.querySelectorAll(
         "[data-markdown-copy]:not([data-markdown-mermaid])",
@@ -660,31 +725,47 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         copiedMarkdown.push(element.getAttribute("data-markdown-copy") ?? "");
       }
     }
-    const fragment = selectedMessageContextFragment({
-      markdown: copiedMarkdown.join("\n"),
-      records: resolvedContext.records,
-      environmentId: ctx.activeThreadEnvironmentId,
-      ...(ctx.threadRef ? { threadId: ctx.threadRef.threadId } : {}),
-      messageId: row.message.id,
-    });
+
+    const fragment = selectedMessageContextFragment(
+      ctx.threadRef
+        ? {
+            markdown: copiedMarkdown.join("\n"),
+            records: resolvedContext.records,
+            environmentId: ctx.activeThreadEnvironmentId,
+            threadId: ctx.threadRef.threadId,
+            messageId: row.message.id,
+          }
+        : {
+            markdown: copiedMarkdown.join("\n"),
+            records: resolvedContext.records,
+            environmentId: ctx.activeThreadEnvironmentId,
+            messageId: row.message.id,
+          },
+    );
+
     if (!fragment) return;
     // Claim the copy: without preventDefault the browser default overwrites the
     // custom MIME type. The default content must then be written back explicitly.
     const payload = chatMarkdownClipboardPayload(selection);
     event.preventDefault();
     event.clipboardData.setData("text/plain", payload?.text ?? selection.toString());
+
     if (payload) {
       event.clipboardData.setData(
         "text/html",
         encodeComposerContextClipboardHtml(payload.text, fragment, payload.html),
       );
     }
+
     event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
   };
+
   const renderContextReference = (reference: ChatMarkdownContextReference) => {
     const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
+
     if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
       return null;
+
     const annotationImage =
       record?.kind === "preview-annotation"
         ? resolvePreviewAnnotationImage({
@@ -695,12 +776,19 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             annotationRecordIds,
           })
         : null;
-    const attachment =
-      record?.kind === "image"
-        ? (userImages.find((image) => image.id === record.attachmentId) ?? null)
-        : record?.kind === "file"
-          ? (userFiles.find((file) => file.id === record.attachmentId) ?? null)
-          : null;
+
+    const attachment = Match.value(record).pipe(
+      Match.when(
+        { kind: "image" },
+        ({ attachmentId }) => userImages.find((image) => image.id === attachmentId) ?? null,
+      ),
+      Match.when(
+        { kind: "file" },
+        ({ attachmentId }) => userFiles.find((file) => file.id === attachmentId) ?? null,
+      ),
+      Match.orElse(() => null),
+    );
+
     return (
       <span data-thread-find-ignore>
         <UserMessageContextReferenceChip
@@ -710,11 +798,13 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           attachment={attachment}
           onExpandImage={(image) => {
             const preview = buildExpandedImagePreview(userImages, image.id, copySnapshot);
+
             if (preview) onImageExpand(preview);
           }}
           onOpenFile={onFileOpen}
           onExpandVideo={(file) => {
             const preview = buildAttachmentVideoPreview(ctx.activeThreadEnvironmentId, file);
+
             if (preview) onImageExpand(preview);
           }}
         />
@@ -736,11 +826,11 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                     MEDIA_EDGE_CLASS_NAME,
                     "w-80 max-w-full gap-px overflow-hidden rounded-2xl bg-black/9 dark:bg-white/12",
                     mediaCornerClassName,
-                    regularImages.length === 2
-                      ? "auto-rows-[12rem] grid-cols-2"
-                      : regularImages.length === 3
-                        ? "auto-rows-[calc(6rem-0.5px)] grid-cols-[3fr_2fr]"
-                        : "auto-rows-[6rem] grid-cols-2",
+                    Match.value(regularImages.length).pipe(
+                      Match.when(2, () => "auto-rows-[12rem] grid-cols-2"),
+                      Match.when(3, () => "auto-rows-[calc(6rem-0.5px)] grid-cols-[3fr_2fr]"),
+                      Match.orElse(() => "auto-rows-[6rem] grid-cols-2"),
+                    ),
                   )
                 : regularImages.length + userVideos.length === 1
                   ? "w-80 max-w-full"
@@ -786,6 +876,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                 aria-label={gt("Preview {label}", { label: image.name })}
                 onClick={() => {
                   const preview = buildExpandedImagePreview(regularImages, image.id, copySnapshot);
+
                   if (!preview) return;
                   ctx.onImageExpand(preview);
                 }}
@@ -843,6 +934,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   // Touch shows actions all the time, and narrow lanes have no room beside the
   // bubble, so both keep the actions on their own line.
   const floatActions = row.groupedWithNext === true && !coarsePointer;
+
   const messageActions = (
     <div
       className={cn(
@@ -871,7 +963,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         )}
       </SharedTooltipTrigger>
       <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
-        {typeof revertTurnCount === "number" && (
+        {Predicate.isNumber(revertTurnCount) && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
         {copyText && (
@@ -898,6 +990,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       </div>
     </div>
   );
+
   return (
     <div
       className="group @container flex flex-col items-end gap-1"
@@ -988,13 +1081,12 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                     name={file.name}
                     variant={audioOnly ? "bubble" : "chip"}
                     environmentId={ctx.activeThreadEnvironmentId}
-                    resource={{
-                      _tag: "attachment",
+                    resource={AssetResources.attachment({
                       attachmentId: file.id,
                       fileName: file.name,
                       mimeType: file.mimeType,
                       disposition: "inline",
-                    }}
+                    })}
                     onOpen={() => ctx.onFileOpen(file)}
                   />
                 ))}
@@ -1019,6 +1111,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                 {unchippedFiles.map((file) => {
                   const pastedText = file.source?._tag === "pasted-text";
                   const label = userMessageFileLabel(file, m);
+
                   const fileIdentity = (
                     <>
                       <PierreEntryIcon
@@ -1040,6 +1133,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                       </span>
                     </>
                   );
+
                   if (file.downloadable !== false) {
                     return (
                       <div key={file.id} className="flex min-w-0 items-center gap-1">
@@ -1144,6 +1238,7 @@ function UserMessageIntentMarker({
   readonly unread: boolean;
 }) {
   const gt = useGT();
+
   return (
     <SharedTooltipTrigger
       render={
@@ -1219,9 +1314,11 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   const revealForFind = () => setExpanded(true);
   const revealRef = findRevealRef(revealForFind);
   const hasVisibleBody = props.text.trim().length > 0;
+
   const { ref: contentRef, tallEnough: canCollapse } = useTallEnoughToFold(
     props.collapsible !== false && hasVisibleBody,
   );
+
   const isCollapsed = canCollapse && !expanded;
   const showCollapseControl = canCollapse;
 
@@ -1286,9 +1383,11 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   markdownCwd: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
+
   if (props.text.length === 0) {
     return null;
   }
+
   return (
     <ChatMarkdown
       text={props.text}

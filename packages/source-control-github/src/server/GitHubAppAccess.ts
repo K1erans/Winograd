@@ -31,8 +31,10 @@ const Viewer = Schema.fromJsonString(Schema.Struct({ login: Schema.String }));
 
 const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
+
 // Installing the app on another account should show up soon after the user comes back.
 const COVERAGE_TTL = Duration.minutes(2);
+
 // A failed read answers `covered`; keep that briefly so an outage is not re-asked per request.
 const COVERAGE_FAILURE_TTL = Duration.seconds(30);
 
@@ -94,7 +96,9 @@ export const make = Effect.gen(function* () {
     schema: Schema.Codec<A, string>,
   ) {
     const app = yield* api.appCredential(host);
+
     if (Option.isNone(app)) return Option.none<A>();
+
     const response = yield* api.rest({ host, operation, path, allowReserve: true }).pipe(
       Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
         host,
@@ -102,6 +106,7 @@ export const make = Effect.gen(function* () {
         credentialFingerprint: app.value.fingerprint,
       }),
     );
+
     return Option.some(yield* Schema.decodeEffect(schema)(response.body));
   });
 
@@ -111,6 +116,7 @@ export const make = Effect.gen(function* () {
       readonly repository_selection: string;
       readonly account: { readonly login: string } | null;
     }> = [];
+
     for (let page = 1; page <= MAX_PAGES; page++) {
       const listed = yield* readAsApp(
         host,
@@ -118,38 +124,50 @@ export const make = Effect.gen(function* () {
         `user/installations?per_page=${PAGE_SIZE}&page=${page}`,
         Installations,
       );
+
       if (Option.isNone(listed)) return null;
       installations.push(...listed.value.installations);
+
       if (listed.value.installations.length < PAGE_SIZE) break;
     }
+
     const accounts = new Set<string>();
     const repositories = new Set<string>();
+
     for (const installation of installations) {
       const login = installation.account?.login.toLowerCase();
+
       if (login === undefined) continue;
+
       if (installation.repository_selection === "all") {
         accounts.add(login);
         continue;
       }
+
       for (let page = 1; ; page++) {
         // Past the cap the list is cut short; count the whole account as reached rather than nag.
         if (page > MAX_PAGES) {
           accounts.add(login);
           break;
         }
+
         const listed = yield* readAsApp(
           host,
           "appInstallationRepositories",
           `user/installations/${installation.id}/repositories?per_page=${PAGE_SIZE}&page=${page}`,
           InstallationRepositories,
         );
+
         if (Option.isNone(listed)) return null;
+
         for (const repository of listed.value.repositories) {
           repositories.add(repository.full_name.toLowerCase());
         }
+
         if (listed.value.repositories.length < PAGE_SIZE) break;
       }
     }
+
     return { accounts, repositories } satisfies AppCoverage;
   });
 
@@ -164,12 +182,16 @@ export const make = Effect.gen(function* () {
     rawRepository: string,
   ) {
     const host = rawHost.trim().toLowerCase();
+
     if (!appSignIn.enabled) return "signed-out" as const;
     const known = yield* Cache.get(coverage, host).pipe(Effect.option);
+
     if (Option.isNone(known)) return "unknown" as const;
+
     if (known.value === null) return "signed-out" as const;
     const repository = ownerAndName(rawRepository);
     const owner = repository.split("/")[0] ?? "";
+
     return known.value.accounts.has(owner) || known.value.repositories.has(repository)
       ? ("covered" as const)
       : ("not-covered" as const);
@@ -185,17 +207,20 @@ export const make = Effect.gen(function* () {
       const host = rawHost.trim().toLowerCase();
       // A new sign-in can reach different installations than the cached answer.
       yield* Cache.invalidate(coverage, host);
+
       const login = yield* readAsApp(host, "appViewer", "user", Viewer).pipe(
         Effect.catchTags({
           SchemaError: () => Effect.succeed(Option.none<{ readonly login: string }>()),
         }),
       );
+
       if (Option.isNone(login)) {
         return yield* new GitHubRequestPolicy.GitHubApiAuthenticationError({
           host,
           operation: "appViewer",
         });
       }
+
       return login.value.login;
     },
   );
@@ -205,6 +230,7 @@ export const make = Effect.gen(function* () {
   )(function* (host, repository) {
     // Pinned work cannot be handed on, so only confirmed app access keeps the app credential.
     if ((yield* coverageFor(host, repository)) === "covered") return yield* api.credential(host);
+
     return yield* api
       .credential(host, { personal: true })
       .pipe(Effect.catch(() => api.credential(host)));

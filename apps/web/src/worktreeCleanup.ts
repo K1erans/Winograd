@@ -7,11 +7,13 @@ export function getOrphanedWorktreePathForThread(
   threadId: ThreadShell["id"],
 ): string | null {
   const targetThread = threads.find((thread) => thread.id === threadId);
+
   if (!targetThread) {
     return null;
   }
 
   const targetWorktreePath = targetThread.worktreePath?.trim();
+
   if (!targetWorktreePath) {
     return null;
   }
@@ -19,6 +21,7 @@ export function getOrphanedWorktreePathForThread(
   // Threads can store one worktree as `/repo/wt` and `/repo/wt/`, and
   // confirming deletion force-removes the checkout for every thread on it.
   const targetKey = normalizeProjectPathForComparison(targetWorktreePath);
+
   const isShared = threads.some(
     (thread) =>
       thread.id !== threadId &&
@@ -31,6 +34,7 @@ export function getOrphanedWorktreePathForThread(
 
 export function formatWorktreePathForDisplay(worktreePath: string): string {
   const trimmed = worktreePath.trim();
+
   if (!trimmed) {
     return worktreePath;
   }
@@ -38,5 +42,6 @@ export function formatWorktreePathForDisplay(worktreePath: string): string {
   const normalized = trimmed.replace(/\\/g, "/").replace(/\/+$/, "");
   const parts = normalized.split("/");
   const lastPart = parts[parts.length - 1]?.trim() ?? "";
+
   return lastPart.length > 0 ? lastPart : trimmed;
 }

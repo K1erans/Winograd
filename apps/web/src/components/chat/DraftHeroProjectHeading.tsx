@@ -13,11 +13,13 @@ export function DraftHeroProjectHeading({
   projectName: string;
 }) {
   const gt = useGT();
+
   // One sentence for translators; the layout places the project picker at the placeholder.
   // The flex gap stands in for the space before it; the suffix keeps its own leading space.
   const [before = "", after = ""] = gt("What should we build in {project}?", {
     project: PROJECT_SLOT,
   }).split(PROJECT_SLOT);
+
   const buildIn = before.trim();
   const buildInSuffix = after.trimEnd();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -28,6 +30,7 @@ export function DraftHeroProjectHeading({
   useLayoutEffect(() => {
     const container = containerRef.current;
     const inline = inlineRef.current;
+
     if (!container || !inline) return;
 
     // Measure the full inline heading independently of its current layout, so
@@ -36,7 +39,9 @@ export function DraftHeroProjectHeading({
       setFitsInline(
         inline.getBoundingClientRect().width <= container.getBoundingClientRect().width,
       );
+
     update();
+
     return observeResize([container, inline], update);
   }, []);
 

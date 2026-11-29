@@ -22,6 +22,7 @@ import {
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { Predicate } from "effect";
 
 // `refreshModels` always drops the server's hour-long latest-version cache. `modelCatalogOnly`
 // drops it only when the model manifest changed.
@@ -29,9 +30,11 @@ export function useCheckProviderUpdates() {
   const gt = useGT();
   const { environments } = useEnvironments();
   const manageableIds = useEnvironmentsWithScope(environments, AuthProvidersManageScope);
+
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
+
   const inFlight = useRef<Promise<void> | null>(null);
 
   const check = async (quiet: boolean) => {
@@ -44,12 +47,16 @@ export function useCheckProviderUpdates() {
         )
         .map(async ({ environmentId, label }) => {
           const result = await refreshProviders({ environmentId, input: { refreshModels: true } });
-          if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return [];
+
+          if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return [];
           const error = squashAtomCommandFailure(result);
+
           return [`${label}: ${thrownErrorMessage(error, m) ?? gt("Refresh failed.")}`];
         }),
     );
+
     const lines = failures.flat();
+
     if (quiet || lines.length === 0) return;
     toastManager.add(
       stackedThreadToast({
@@ -63,10 +70,13 @@ export function useCheckProviderUpdates() {
   // A repeat click must not start a second model rediscovery while one is running.
   return ({ quiet = false }: { readonly quiet?: boolean } = {}) => {
     if (inFlight.current) return inFlight.current;
+
     const running = check(quiet).finally(() => {
       inFlight.current = null;
     });
+
     inFlight.current = running;
+
     return running;
   };
 }
@@ -75,20 +85,25 @@ export function useProviderUpdates() {
   const { environments } = useEnvironments();
   const manageableIds = useEnvironmentsWithScope(environments, AuthProvidersManageScope);
   const providersByEnvironment = useEnvironmentProviders();
+
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider, {
     reportFailure: false,
   });
+
   const machines = environments.flatMap((environment) => {
     const providers = providersByEnvironment.get(environment.environmentId) ?? [];
+
     if (
       environment.connection.phase !== "connected" ||
       !manageableIds.has(environment.environmentId)
     ) {
       return [];
     }
+
     const candidates = collectProviderUpdateCandidates(providers).filter((candidate) =>
       canOneClickUpdateProviderCandidate(candidate, providers),
     );
+
     return candidates.length > 0
       ? [{ environmentId: environment.environmentId, label: environment.label, candidates }]
       : [];
@@ -109,7 +124,9 @@ export function useProviderUpdates() {
         })),
       ),
     );
+
     const view = quiet ? null : getProviderUpdateRunToastView(runs);
+
     if (view) {
       toastManager.add(
         stackedThreadToast({
@@ -118,6 +135,7 @@ export function useProviderUpdates() {
         }),
       );
     }
+
     return runs;
   };
 
@@ -128,6 +146,7 @@ export function ProviderUpdatesAction() {
   const { machines, updateAll } = useProviderUpdates();
   const pending = useRef(false);
   const [isPending, setIsPending] = useState(false);
+
   if (machines.length === 0 && !isPending) {
     return null;
   }

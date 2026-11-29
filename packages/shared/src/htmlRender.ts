@@ -5,10 +5,12 @@ import {
   type ThemeColors,
 } from "./themePalettes.ts";
 import { EVENT_CODE_SHORTCUT_KEYS } from "./keybindings.ts";
+import { Array as Arr, Predicate } from "effect";
 
 export const HTML_RENDER_TOOL_NAME = "html_render";
 export const HTML_RENDER_MIN_HEIGHT = 80;
 export const HTML_RENDER_MAX_HEIGHT = 2000;
+
 // A client fits the frame to the live page up to this height. It only stops a
 // page that grows with its frame, since vh units are rejected at publish.
 export const HTML_RENDER_MAX_FIT_HEIGHT = 20_000;
@@ -27,46 +29,58 @@ export const HTML_RENDER_COLUMN_WIDTH = 728;
 
 const MAX_MEASURED_HEIGHTS = 24;
 
-function readMeasuredHeights(value: unknown) {
-  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_MEASURED_HEIGHTS) {
+function readMeasuredHeights(value: ReadonlyArray<unknown>) {
+  if (value.length === 0 || value.length > MAX_MEASURED_HEIGHTS) {
     return undefined;
   }
+
   const heights = value.flatMap((entry) =>
-    Array.isArray(entry) &&
+    Arr.isArray(entry) &&
     entry.length === 2 &&
+    Predicate.isNumber(entry[0]) &&
     Number.isInteger(entry[0]) &&
     entry[0] >= 1 &&
     entry[0] <= 10_000 &&
-    typeof entry[1] === "number" &&
+    Predicate.isNumber(entry[1]) &&
     Number.isFinite(entry[1])
-      ? [[entry[0] as number, clampHtmlRenderHeight(entry[1])] as const]
+      ? [[entry[0], clampHtmlRenderHeight(entry[1])] as const]
       : [],
   );
+
   return heights.length === value.length
     ? [...heights].sort((left, right) => left[0] - right[0])
     : undefined;
 }
 
 export function readHtmlRenderReference(value: unknown): HtmlRenderReference | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const { attachmentId, title, height, heights } = value as Record<string, unknown>;
+  if (!Predicate.isObject(value)) return undefined;
+  const { attachmentId, title, height, heights } = value;
+
   if (
-    typeof attachmentId !== "string" ||
+    !Predicate.isString(attachmentId) ||
     attachmentId.length === 0 ||
     attachmentId.length > 256 ||
-    typeof title !== "string" ||
-    typeof height !== "number" ||
+    !Predicate.isString(title) ||
+    !Predicate.isNumber(height) ||
     !Number.isFinite(height)
   ) {
     return undefined;
   }
-  const measured = readMeasuredHeights(heights);
-  return {
-    attachmentId,
-    title: title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
-    height: clampHtmlRenderHeight(height),
-    ...(measured === undefined ? {} : { heights: measured }),
-  };
+
+  const measured = Arr.isArray(heights) ? readMeasuredHeights(heights) : undefined;
+
+  return measured === undefined
+    ? {
+        attachmentId,
+        title: title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
+        height: clampHtmlRenderHeight(height),
+      }
+    : {
+        attachmentId,
+        title: title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
+        height: clampHtmlRenderHeight(height),
+        heights: measured,
+      };
 }
 
 export function htmlRenderReferencesEqual(left: HtmlRenderReference, right: HtmlRenderReference) {
@@ -87,6 +101,7 @@ function measuredHeight(heights: NonNullable<HtmlRenderReference["heights"]>, wi
   const above = heights.findIndex(([measuredWidth]) => measuredWidth >= width);
   const high = above === -1 ? heights.length - 1 : above;
   const low = heights[high]![0] === width ? high : Math.max(0, high - 1);
+
   return Math.max(heights[low]![1], heights[high]![1]);
 }
 
@@ -107,14 +122,18 @@ export function htmlRenderFrameHeight(
       Math.max(HTML_RENDER_MIN_HEIGHT, Math.ceil(contentHeight)),
     );
   }
+
   const heights = reference.heights;
+
   if (heights === undefined || heights.length === 0) {
     return clampHtmlRenderHeight(reference.height);
   }
+
   const cap =
     measuredHeight(heights, HTML_RENDER_COLUMN_WIDTH) > reference.height
       ? reference.height
       : HTML_RENDER_MAX_HEIGHT;
+
   return clampHtmlRenderHeight(Math.min(cap, measuredHeight(heights, width)));
 }
 
@@ -126,6 +145,7 @@ export function htmlRenderFileName(title: string) {
     .slice(0, 120)
     .replace(/\p{Surrogate}$/u, "")
     .trim();
+
   return `${name || "Page"}.html`;
 }
 
@@ -179,6 +199,7 @@ export function htmlRenderTheme(
   fonts: HtmlRenderFonts = HTML_RENDER_DEFAULT_FONTS,
 ): HtmlRenderTheme {
   const fixed = FIXED_COLORS[appearance];
+
   return {
     appearance,
     variables: {
@@ -241,20 +262,21 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
 const HOST_CONTEXT_CHANGED_METHOD = "ui/notifications/host-context-changed";
 const OPEN_LINK_METHOD = "ui/open-link";
 const SIZE_CHANGED_METHOD = "ui/notifications/size-changed";
+
 // Custom bridge forwards app shortcuts because focused frames otherwise capture them.
 const SHORTCUTS_METHOD = "t3/notifications/shortcuts";
 const KEY_DOWN_METHOD = "t3/notifications/keydown";
 const OPEN_IMAGE_METHOD = "t3/notifications/open-image";
 
 export function readHtmlRenderContentHeight(data: unknown): number | undefined {
-  if (typeof data !== "object" || data === null) return undefined;
-  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (!Predicate.isObject(data)) return undefined;
+  const { jsonrpc, method, params } = data;
+
   if (jsonrpc !== "2.0" || method !== SIZE_CHANGED_METHOD) return undefined;
-  const height =
-    typeof params === "object" && params !== null
-      ? (params as { height?: unknown }).height
-      : undefined;
-  return typeof height === "number" && Number.isFinite(height) && height > 0 ? height : undefined;
+
+  const height = Predicate.isObject(params) ? params.height : undefined;
+
+  return Predicate.isNumber(height) && Number.isFinite(height) && height > 0 ? height : undefined;
 }
 
 export function readHtmlRenderLinkRequest(data: unknown):
@@ -265,13 +287,17 @@ export function readHtmlRenderLinkRequest(data: unknown):
       readonly ctrlKey: boolean;
     }
   | undefined {
-  if (typeof data !== "object" || data === null) return undefined;
-  const { jsonrpc, id, method, params } = data as Record<string, unknown>;
+  if (!Predicate.isObject(data)) return undefined;
+  const { jsonrpc, id, method, params } = data;
+
   if (jsonrpc !== "2.0" || method !== OPEN_LINK_METHOD) return undefined;
-  if (typeof id !== "string" && typeof id !== "number") return undefined;
-  if (typeof params !== "object" || params === null) return undefined;
-  const { url, metaKey, ctrlKey } = params as Record<string, unknown>;
-  return typeof url === "string" && /^https?:\/\//i.test(url)
+
+  if (!Predicate.isString(id) && !Predicate.isNumber(id)) return undefined;
+
+  if (!Predicate.isObject(params)) return undefined;
+  const { url, metaKey, ctrlKey } = params;
+
+  return Predicate.isString(url) && /^https?:\/\//i.test(url)
     ? { id, url, metaKey: metaKey === true, ctrlKey: ctrlKey === true }
     : undefined;
 }
@@ -281,13 +307,14 @@ interface HtmlRenderImage {
   readonly name: string;
 }
 
-function readHtmlRenderImage(src: unknown, name: unknown): HtmlRenderImage | undefined {
-  if (typeof src !== "string" || !/^(?:https?:\/\/|data:image\/)/i.test(src)) return undefined;
-  const trimmed = typeof name === "string" ? name.trim() : "";
+function readHtmlRenderImage(src: string, name: string | undefined): HtmlRenderImage | undefined {
+  if (!/^(?:https?:\/\/|data:image\/)/i.test(src)) return undefined;
+  const trimmed = name?.trim() ?? "";
   // The page sends any alt text; never end the label on half an emoji.
   const last = trimmed.charCodeAt(HTML_RENDER_MAX_TITLE_LENGTH - 1);
   const end = HTML_RENDER_MAX_TITLE_LENGTH - (last >= 0xd800 && last <= 0xdbff ? 1 : 0);
   const label = trimmed.slice(0, end);
+
   return { src, name: label || "Image" };
 }
 
@@ -298,27 +325,38 @@ function readHtmlRenderImage(src: unknown, name: unknown): HtmlRenderImage | und
 export function readHtmlRenderImageRequest(
   data: unknown,
 ): { readonly images: ReadonlyArray<HtmlRenderImage>; readonly index: number } | undefined {
-  if (typeof data !== "object" || data === null) return undefined;
-  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (!Predicate.isObject(data)) return undefined;
+  const { jsonrpc, method, params } = data;
+
   if (jsonrpc !== "2.0" || method !== OPEN_IMAGE_METHOD) return undefined;
-  if (typeof params !== "object" || params === null) return undefined;
-  const { src, name, images, index } = params as Record<string, unknown>;
-  const clicked = readHtmlRenderImage(src, name);
+
+  if (!Predicate.isObject(params)) return undefined;
+  const { src, name, images, index } = params;
+
+  const clicked = Predicate.isString(src)
+    ? readHtmlRenderImage(src, Predicate.isString(name) ? name : undefined)
+    : undefined;
+
   if (clicked === undefined) return undefined;
   const gallery: HtmlRenderImage[] = [];
   let at = -1;
-  if (Array.isArray(images)) {
-    images.forEach((entry: unknown, position) => {
-      if (typeof entry !== "object" || entry === null) return;
+
+  if (Arr.isArray(images)) {
+    images.forEach((entry, position) => {
+      if (!Predicate.isObject(entry) || !Predicate.isString(entry.src)) return;
+
       const image = readHtmlRenderImage(
-        (entry as Record<string, unknown>).src,
-        (entry as Record<string, unknown>).name,
+        entry.src,
+        Predicate.isString(entry.name) ? entry.name : undefined,
       );
+
       if (image === undefined) return;
+
       if (position === index) at = gallery.length;
       gallery.push(image);
     });
   }
+
   return at >= 0 && gallery[at]?.src === clicked.src
     ? { images: gallery, index: at }
     : { images: [clicked], index: 0 };
@@ -335,15 +373,17 @@ export function readHtmlRenderKeyDown(data: unknown):
       readonly repeat: boolean;
     }
   | undefined {
-  if (typeof data !== "object" || data === null) return undefined;
-  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (!Predicate.isObject(data)) return undefined;
+  const { jsonrpc, method, params } = data;
+
   if (jsonrpc !== "2.0" || method !== KEY_DOWN_METHOD) return undefined;
-  if (typeof params !== "object" || params === null) return undefined;
-  const { key, code, metaKey, ctrlKey, shiftKey, altKey, repeat } = params as Record<
-    string,
-    unknown
-  >;
-  if (typeof key !== "string" || typeof code !== "string") return undefined;
+
+  if (!Predicate.isObject(params)) return undefined;
+
+  const { key, code, metaKey, ctrlKey, shiftKey, altKey, repeat } = params;
+
+  if (!Predicate.isString(key) || !Predicate.isString(code)) return undefined;
+
   return {
     key,
     code,
@@ -404,6 +444,7 @@ function rootRule(theme: HtmlRenderTheme): string {
   const declarations = Object.entries(theme.variables)
     .map(([name, value]) => `${name}:${value};`)
     .join("");
+
   return `:root{color-scheme:${theme.appearance};${declarations}}`;
 }
 
@@ -432,6 +473,7 @@ function bootstrapMarkup(markup: string): string {
   const dark = htmlRenderTheme(T3_CODE_DARK_THEME_COLORS, "dark");
   const light = htmlRenderTheme(T3_CODE_LIGHT_THEME_COLORS, "light");
   const defaultCss = `${rootRule(dark)}@media (prefers-color-scheme: light){${rootRule(light)}}${BASE_CSS}`;
+
   return [
     /<meta\s[^<>]*charset/i.test(markup.slice(0, 4096)) ? "" : '<meta charset="utf-8">',
     /<meta\s(?:[^"'<>]|"[^"]*"|'[^']*')*name\s*=\s*["']?viewport/i.test(markup)
@@ -448,10 +490,12 @@ const blankNonMarkup = (html: string) => {
     /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)\b[\s\S]*?(?:<\/\1\s*>|$)|<plaintext\b[\s\S]*$/gi,
     (match) => " ".repeat(match.length),
   );
+
   const parts: string[] = [];
   let depth = 0;
   let start = 0;
   let at = 0;
+
   for (const match of scan.matchAll(/<(\/?)template(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?\/?>/gi)) {
     if (!match[1]) {
       if (depth++ === 0) start = match.index;
@@ -461,11 +505,14 @@ const blankNonMarkup = (html: string) => {
       at = end;
     }
   }
+
   if (depth > 0) {
     parts.push(scan.slice(at, start), " ".repeat(scan.length - start));
     at = scan.length;
   }
+
   parts.push(scan.slice(at));
+
   return parts.join("");
 };
 
@@ -473,20 +520,29 @@ export function injectHtmlRenderBootstrap(html: string): string {
   const scan = blankNonMarkup(html);
   const markup = bootstrapMarkup(scan);
   const headOpen = /<head(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
+
   if (headOpen) {
     const at = headOpen.index + headOpen[0].length;
+
     return html.slice(0, at) + markup + html.slice(at);
   }
+
   const htmlOpen = /<html(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
+
   if (htmlOpen) {
     const at = htmlOpen.index + htmlOpen[0].length;
+
     return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
   }
+
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
+
   if (doctype) {
     const at = doctype[0].length;
+
     return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
   }
+
   return `<!doctype html><head>${markup}</head>${html}`;
 }
 
@@ -507,22 +563,24 @@ export interface FilePreviewScroll {
 export const FILE_PREVIEW_SCROLL_SCRIPT = `<script>(function(){var p=window.parent,f=0;if(p===window)return;addEventListener("scroll",function(){if(!f)f=requestAnimationFrame(function(){f=0;p.postMessage({jsonrpc:"2.0",method:${JSON.stringify(FILE_PREVIEW_SCROLL_METHOD)},params:{x:scrollX,y:scrollY}},"*");});},{passive:true});addEventListener("message",function(e){var d=e.data,q=d&&d.params;if(e.source!==p||!d||d.jsonrpc!=="2.0"||d.method!==${JSON.stringify(FILE_PREVIEW_RESTORE_SCROLL_METHOD)}||!q||typeof q.x!=="number"||typeof q.y!=="number")return;scrollTo({left:q.x,top:q.y,behavior:"instant"});p.postMessage({jsonrpc:"2.0",method:${JSON.stringify(FILE_PREVIEW_SCROLL_RESTORED_METHOD)}},"*");});})();</script>`;
 
 export function readFilePreviewScroll(data: unknown): FilePreviewScroll | undefined {
-  if (typeof data !== "object" || data === null) return undefined;
-  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (!Predicate.isObject(data)) return undefined;
+  const { jsonrpc, method, params } = data;
+
   if (jsonrpc !== "2.0" || method !== FILE_PREVIEW_SCROLL_METHOD) return undefined;
-  if (typeof params !== "object" || params === null) return undefined;
-  const { x, y } = params as Record<string, unknown>;
-  return typeof x === "number" && Number.isFinite(x) && typeof y === "number" && Number.isFinite(y)
+
+  if (!Predicate.isObject(params)) return undefined;
+  const { x, y } = params;
+
+  return Predicate.isNumber(x) && Number.isFinite(x) && Predicate.isNumber(y) && Number.isFinite(y)
     ? { x, y }
     : undefined;
 }
 
 export function isFilePreviewScrollRestored(data: unknown): boolean {
   return (
-    typeof data === "object" &&
-    data !== null &&
-    (data as Record<string, unknown>).jsonrpc === "2.0" &&
-    (data as Record<string, unknown>).method === FILE_PREVIEW_SCROLL_RESTORED_METHOD
+    Predicate.isObject(data) &&
+    data.jsonrpc === "2.0" &&
+    data.method === FILE_PREVIEW_SCROLL_RESTORED_METHOD
   );
 }
 

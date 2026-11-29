@@ -26,18 +26,23 @@ const state = vi.hoisted(() => ({
   openExternal: vi.fn(),
   copy: vi.fn(),
   download: vi.fn(),
+  // SAFETY: types the empty list that tests fill with linked pull requests.
   pullRequests: [] as ThreadPullRequestLink[],
 }));
 
 vi.mock(import("../state/use-atom-query-runner"), async (original) => ({
   ...(await original()),
+  // SAFETY: ChatMarkdown only calls the returned runner, which the search spy stands in for.
   useAtomQueryRunner: (() => state.search) as never,
 }));
+
 vi.mock(import("../state/use-atom-command"), async (original) => {
   const { threadEnvironment } = await import("../state/threads");
+
   return {
     ...(await original()),
-    useAtomCommand: ((command: unknown) =>
+    // SAFETY: ChatMarkdown only calls the returned command, which these vi.fn spies stand in for.
+    useAtomCommand: (<C,>(command: C) =>
       command === threadEnvironment.linkPullRequest
         ? state.link
         : command === threadEnvironment.unlinkPullRequest
@@ -45,11 +50,14 @@ vi.mock(import("../state/use-atom-command"), async (original) => {
           : state.openEditor) as never,
   };
 });
+
 vi.mock(import("../state/session"), async (original) => {
   const { useSyncExternalStore } = await import("react");
+
   const readEnvironmentScope = (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
     id !== null &&
     (scope !== AuthOrchestrationOperateScope || id !== threadRef.environmentId || state.allowed);
+
   return {
     ...(await original()),
     readEnvironmentScope,
@@ -57,78 +65,114 @@ vi.mock(import("../state/session"), async (original) => {
       useSyncExternalStore(
         (listener) => {
           state.listeners.add(listener);
+
           return () => state.listeners.delete(listener);
         },
         () => readEnvironmentScope(id, scope),
       ),
   };
 });
+
 vi.mock(import("../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const config = Atom.make(() => serverConfig);
+
   return {
     ...actual,
+    // SAFETY: the atoms hold the config fields ChatMarkdown reads.
     serverEnvironment: { ...actual.serverEnvironment, configValueAtom: (() => config) as never },
+    // SAFETY: maps the selected environment to the same partial config.
     environmentServerConfigsAtom: Atom.make(
       () => new Map([[threadRef.environmentId, serverConfig]]),
     ) as never,
   };
 });
+
 vi.mock(import("../state/entities"), async (original) => ({
   ...(await original()),
+  // SAFETY: ChatMarkdown reads only pullRequests from the shell and id/environmentId from projects.
   readThreadShell: (() => ({ pullRequests: state.pullRequests })) as never,
+  // SAFETY: ChatMarkdown reads only id and environmentId of each project.
   useProjects: (() => [{ id: projectId, environmentId: threadRef.environmentId }]) as never,
 }));
+
 vi.mock(import("../remoteOpen"), async (original) => ({
   ...(await original()),
+  // SAFETY: ChatMarkdown reads only the resolution mode and isResolved.
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
 }));
+
 vi.mock(import("../hooks/useLocalStorage"), async (original) => ({
   ...(await original()),
+  // SAFETY: both return the stored preferred editor the way the real helpers do.
   useLocalStorage: (() => ["vscode", vi.fn()]) as never,
+  // SAFETY: returns the stored preferred editor id like the real helper.
   getLocalStorageItem: (() => "vscode") as never,
 }));
+
 vi.mock(import("../localApi"), async (original) => ({
   ...(await original()),
+  // SAFETY: ChatMarkdown uses only contextMenu.show and shell.openExternal.
   readLocalApi: () =>
     ({
       contextMenu: { show: state.choose },
       shell: { openExternal: state.openExternal },
     }) as never,
 }));
+
 vi.mock(import("../hooks/useFileMetadata"), async (original) => ({
   ...(await original()),
-  useFileMetadata: ((_id: unknown, path: string) =>
+  // SAFETY: the file link reads only `kind` from the metadata, or null while it is unknown.
+  useFileMetadata: ((_id: EnvironmentId | null, path: string) =>
     path.includes("user.ts")
       ? null
       : { kind: path.includes("src") ? "directory" : "file" }) as never,
 }));
+
 vi.mock(import("./files/useFileDownload"), () => ({ useFileDownload: () => state.download }));
+
 vi.mock(import("../env"), async (original) => ({ ...(await original()), isElectron: true }));
+
 // Desktop can forward this environment's ports: it runs on another machine.
 vi.mock(import("../state/portForwards"), async (original) => ({
   ...(await original()),
   canForwardPorts: () => true,
   useForwardLocality: () => "remote" as const,
   usePortForwards: () => [],
+  // SAFETY: resolves to the forward fields ChatMarkdown reads.
   forwardPort: (async (environmentId: string, remotePort: number) => ({
     environmentId,
     remotePort,
     localPort: 45000,
   })) as never,
 }));
-vi.mock(import("../state/environments"), async (original) => ({
-  ...(await original()),
-  useEnvironment: (() => ({
-    connection: { phase: "connected" },
-    entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
-    serverConfig: null,
-  })) as never,
-}));
+
+vi.mock(import("../state/environments"), async (original) => {
+  const { BearerConnectionTarget } = await import("@t3tools/client-runtime/connection");
+  const { EnvironmentId } = await import("@t3tools/contracts");
+
+  const target = new BearerConnectionTarget({
+    environmentId: EnvironmentId.make("selected"),
+    label: "Remote",
+    connectionId: "saved:remote",
+  });
+
+  return {
+    ...(await original()),
+    // SAFETY: the file link reads only the connection phase, entry target and server config.
+    useEnvironment: (() => ({
+      connection: { phase: "connected" },
+      entry: { target },
+      serverConfig: null,
+    })) as never,
+  };
+});
+
 vi.mock(import("@t3tools/client-runtime/change-request-links"), async (original) => ({
   ...(await original()),
   resolvePullRequestPreviewTarget: () => null,
+  // SAFETY: the real function also returns one of the given projects.
   findProjectForChangeRequest: ((projects: readonly { id: ProjectId }[]) => projects[0]) as never,
 }));
 
@@ -139,7 +183,9 @@ const threadRef = {
   environmentId: EnvironmentId.make("selected"),
   threadId: ThreadId.make("thread"),
 };
+
 const projectId = ProjectId.make("project");
+
 const linkedPullRequest: ThreadPullRequestLink = {
   host: "github.com",
   repository: "example/repo",
@@ -150,7 +196,9 @@ const linkedPullRequest: ThreadPullRequestLink = {
   snapshot: null,
   stack: null,
 };
+
 const serverConfig = {
+  // SAFETY: both strings are EditorId values.
   availableEditors: ["vscode", "file-manager"] as readonly EditorId[],
   shellRevealInFileManager: true,
   shellRevealInFileManagerKind: "xdg-open",
@@ -181,12 +229,14 @@ function setup() {
       await state.copy(await (await item.getType("text/plain")).text());
     }),
   );
+
   return stack.move();
 }
 
 async function renderMarkdown(text: string) {
   const screen = await render(<ChatMarkdown cwd="/work" threadRef={threadRef} text={text} />);
   const anchor = () => screen.container.querySelector("a")!;
+
   return Object.assign(screen, {
     anchor,
     openContextMenu: () =>
@@ -210,6 +260,7 @@ function offeredActions() {
 async function setAllowed(allowed: boolean) {
   await act(async () => {
     state.allowed = allowed;
+
     for (const listener of state.listeners) listener();
   });
 }
@@ -259,9 +310,11 @@ it.each(["[Docs](https://example.com/docs)", "[Readme](docs/readme.md)"])(
 
 it("does not launch an editor after revocation during a native context menu", async () => {
   using _setup = setup();
+
   let choose: (action: string) => void = () => {
     throw new Error("Menu not opened");
   };
+
   state.choose.mockImplementationOnce(
     () =>
       new Promise<string>((resolve) => {
@@ -280,9 +333,11 @@ it("does not launch an editor after revocation during a native context menu", as
 
 it("does not reveal a file after revocation during its workspace lookup", async () => {
   using _setup = setup();
+
   let finishLookup: () => void = () => {
     throw new Error("Lookup not started");
   };
+
   state.search.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
@@ -306,9 +361,11 @@ it.each(["link-to-thread", "unlink-from-thread"])(
     using _setup = setup();
     state.pullRequests = action === "unlink-from-thread" ? [linkedPullRequest] : [];
     const command = action === "link-to-thread" ? state.link : state.unlink;
+
     let choose: (action: string) => void = () => {
       throw new Error("Menu not opened");
     };
+
     state.choose.mockImplementationOnce(
       () =>
         new Promise<string>((resolve) => {
@@ -342,6 +399,7 @@ it.each(["link-to-thread", "unlink-from-thread"])(
 
 it("preserves keyboard activation of a file-options button", async () => {
   using _setup = setup();
+
   await using screen = await render(
     <MarkdownFileLink
       environmentId={null}
@@ -359,13 +417,16 @@ it("preserves keyboard activation of a file-options button", async () => {
       openInEditorMenuLabel="Open in editor"
     />,
   );
+
   const button = screen.container.querySelector("button")!;
   button.focus();
+
   for (const key of ["{Enter}", " "]) {
     await userEvent.keyboard(key);
     await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("keyboard"));
     state.choose.mockClear();
   }
+
   await userEvent.click(button);
   await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("mouse"));
 });
@@ -374,6 +435,7 @@ it("opens an editor link over the desktop bridge on a click and on a middle-clic
   using _setup = setup();
   const href = "vscode://file/work/docs/readme.md:3";
   await using screen = await renderMarkdown(`[Open in editor](${href})`);
+
   for (const [type, button] of [
     ["click", 0],
     ["auxclick", 1],
@@ -383,6 +445,7 @@ it("opens an editor link over the desktop bridge on a click and on a middle-clic
     expect(event.defaultPrevented).toBe(true);
     expect(state.openExternal).toHaveBeenLastCalledWith(href);
   }
+
   expect(state.openExternal).toHaveBeenCalledTimes(2);
 });
 
@@ -392,11 +455,13 @@ it("opens a remote environment's localhost link in the system browser through a 
   // Keeps the test page from following the link; React's handlers run before this.
   const stopNavigation = (event: Event) => event.preventDefault();
   window.addEventListener("click", stopNavigation);
+
   try {
     await userEvent.click(screen.anchor(), { modifiers: ["ControlOrMeta"] });
   } finally {
     window.removeEventListener("click", stopNavigation);
   }
+
   await vi.waitFor(() =>
     expect(state.openExternal).toHaveBeenCalledWith("http://localhost:45000/docs?x=1#top"),
   );

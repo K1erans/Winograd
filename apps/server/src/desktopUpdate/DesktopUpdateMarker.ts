@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 const UpdateMarker = Schema.fromJsonString(
   Schema.Struct({ startedAt: Schema.Number, expiresAt: Schema.Number }),
 );
+
 const encodeUpdateMarker = Schema.encodeEffect(UpdateMarker);
 
 /**
@@ -19,10 +20,12 @@ const encodeUpdateMarker = Schema.encodeEffect(UpdateMarker);
 export const publish = Effect.fn("DesktopUpdateMarker.publish")(function* (markerFile: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const startedAt = yield* Clock.currentTimeMillis;
+
   const contents = yield* encodeUpdateMarker({
     startedAt,
     expiresAt: startedAt + DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
   });
+
   // Renamed into place: a launch must never read a half-written marker.
   const temporary = `${markerFile}.tmp`;
   yield* fileSystem.writeFileString(temporary, contents);
@@ -49,10 +52,13 @@ const make = Effect.gen(function* () {
     const marker = yield* fileSystem
       .readFileString(markerFile)
       .pipe(Effect.flatMap(Schema.decodeUnknownEffect(UpdateMarker)), Effect.option);
+
     // Sampled after the read so a marker published mid-read is not seen as future-dated.
     const now = yield* Clock.currentTimeMillis;
+
     if (Option.isSome(marker)) {
       const { startedAt, expiresAt } = marker.value;
+
       if (
         Number.isFinite(startedAt) &&
         Number.isFinite(expiresAt) &&
@@ -63,6 +69,7 @@ const make = Effect.gen(function* () {
         return Option.some(Math.min(expiresAt - now, DESKTOP_UPDATE_IN_PROGRESS_TTL_MS));
       }
     }
+
     return Option.none();
   });
 

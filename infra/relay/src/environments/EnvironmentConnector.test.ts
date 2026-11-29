@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 
+import { EnvironmentId } from "@t3tools/contracts";
 import {
   RelayCloudEnvironmentHealthRequest,
   RelayCloudMintCredentialRequest,
@@ -28,6 +29,7 @@ import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as EnvironmentConnector from "./EnvironmentConnector.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
+import { Predicate } from "effect";
 
 const cloudKeyPair = NodeCrypto.generateKeyPairSync("ed25519", {
   privateKeyEncoding: { format: "pem", type: "pkcs8" },
@@ -47,15 +49,19 @@ const otherEnvironmentKeyPair = NodeCrypto.generateKeyPairSync("ed25519", {
 const decodeHealthRequestBody = Schema.decodeUnknownSync(
   Schema.fromJsonString(RelayCloudEnvironmentHealthRequest),
 );
+
 const decodeMintRequestBody = Schema.decodeUnknownSync(
   Schema.fromJsonString(RelayCloudMintCredentialRequest),
 );
+
 const isEnvironmentConnectNotAuthorized = Schema.is(
   EnvironmentConnector.EnvironmentConnectNotAuthorized,
 );
 
 function requestBodyText(request: HttpClientRequest.HttpClientRequest): string {
-  return request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}";
+  return Predicate.isTagged(request.body, "Uint8Array")
+    ? new TextDecoder().decode(request.body.body)
+    : "{}";
 }
 
 const settings = RelayConfiguration.RelayConfiguration.of({
@@ -77,17 +83,32 @@ const settings = RelayConfiguration.RelayConfiguration.of({
   managedEndpointNamespace: undefined,
 });
 
-function signTestJwt(payload: object, typ: string, privateKey: string): string {
+const decodeHealthProofPayload = Schema.decodeUnknownSync(
+  Schema.fromJsonString(RelayCloudEnvironmentHealthProofPayload),
+);
+
+const decodeMintProofPayload = Schema.decodeUnknownSync(
+  Schema.fromJsonString(RelayCloudMintCredentialProofPayload),
+);
+
+function signTestJwt(
+  payload: RelayEnvironmentMintResponseProofPayload | RelayEnvironmentHealthResponseProofPayload,
+  typ: string,
+  privateKey: string,
+): string {
   const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ })).toString("base64url");
   const encodedPayload = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const input = `${header}.${encodedPayload}`;
+
   return `${input}.${NodeCrypto.sign(null, Buffer.from(input), privateKey).toString("base64url")}`;
 }
 
-function decodeRequestProof<T>(proof: string): T {
+function decodeJwtPayloadJson(proof: string): string {
   const payload = proof.split(".")[1];
+
   if (!payload) throw new Error("Missing JWT payload.");
-  return JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as T;
+
+  return Buffer.from(payload, "base64url").toString("utf8");
 }
 
 function signMintResponse(
@@ -95,7 +116,8 @@ function signMintResponse(
   overrides: Partial<RelayEnvironmentMintResponseProofPayload> = {},
   privateKey = environmentKeyPair.privateKey,
 ): RelayEnvironmentMintResponse {
-  const requestProof = decodeRequestProof<RelayCloudMintCredentialProofPayload>(request.proof);
+  const requestProof = decodeMintProofPayload(decodeJwtPayloadJson(request.proof));
+
   const payload = {
     iss: `t3-env:${requestProof.environmentId}`,
     aud: "https://relay.example.test",
@@ -109,6 +131,7 @@ function signMintResponse(
     credential: "pairing_credential",
     ...overrides,
   } satisfies RelayEnvironmentMintResponseProofPayload;
+
   return {
     credential: payload.credential,
     expiresAt: DateTime.formatIso(DateTime.makeUnsafe(payload.exp * 1_000)),
@@ -122,7 +145,8 @@ function signHealthResponse(
   overrides: Partial<RelayEnvironmentHealthResponse> = {},
   payloadOverrides: Partial<RelayEnvironmentHealthResponseProofPayload> = {},
 ): RelayEnvironmentHealthResponse {
-  const requestProof = decodeRequestProof<RelayCloudEnvironmentHealthProofPayload>(request.proof);
+  const requestProof = decodeHealthProofPayload(decodeJwtPayloadJson(request.proof));
+
   const payload = {
     iss: `t3-env:${requestProof.environmentId}`,
     aud: "https://relay.example.test",
@@ -143,6 +167,7 @@ function signHealthResponse(
     checkedAt: DateTime.formatIso(DateTime.makeUnsafe(requestProof.iat * 1_000)),
     ...payloadOverrides,
   } satisfies RelayEnvironmentHealthResponseProofPayload;
+
   return {
     environmentId: payload.environmentId,
     status: "online",
@@ -217,7 +242,7 @@ function makeLinks(
     listForUser: () => Effect.succeed([]),
     getForUser: () =>
       Effect.succeed({
-        environmentId: "env-connector-test" as never,
+        environmentId: EnvironmentId.make("env-connector-test"),
         label: "Connector Test Environment",
         endpoint: {
           httpBaseUrl: "https://env.example.test/",
@@ -239,11 +264,13 @@ describe("EnvironmentConnector", () => {
   it.effect("checks linked environment health through the managed endpoint", () => {
     const seenUrls: Array<string> = [];
     const seenProofs: Array<RelayCloudEnvironmentHealthProofPayload> = [];
+
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
       Effect.sync(() => {
         const healthRequest = decodeHealthRequestBody(requestBodyText(request));
         seenUrls.push(request.url);
-        seenProofs.push(decodeRequestProof(healthRequest.proof));
+        seenProofs.push(decodeHealthProofPayload(decodeJwtPayloadJson(healthRequest.proof)));
+
         return HttpClientResponse.fromWeb(
           request,
           Response.json(signHealthResponse(healthRequest), { status: 200 }),
@@ -252,6 +279,7 @@ describe("EnvironmentConnector", () => {
 
     return Effect.gen(function* () {
       const connector = yield* EnvironmentConnector.EnvironmentConnector;
+
       const result = yield* connector.status({
         userId: "user_123",
         environmentId: "env-connector-test",
@@ -278,6 +306,7 @@ describe("EnvironmentConnector", () => {
 
   it.effect("rejects manual endpoints before sending a health request", () => {
     let requestCount = 0;
+
     const execute = () =>
       Effect.sync(() => {
         requestCount += 1;
@@ -286,6 +315,7 @@ describe("EnvironmentConnector", () => {
 
     return Effect.gen(function* () {
       const connector = yield* EnvironmentConnector.EnvironmentConnector;
+
       const result = yield* Effect.result(
         connector.status({
           userId: "user_123",
@@ -294,8 +324,10 @@ describe("EnvironmentConnector", () => {
       );
 
       expect(Result.isFailure(result)).toBe(true);
+
       if (Result.isFailure(result)) {
         expect(isEnvironmentConnectNotAuthorized(result.failure)).toBe(true);
+
         if (isEnvironmentConnectNotAuthorized(result.failure)) {
           expect(result.failure).toMatchObject({
             operation: "status",
@@ -303,6 +335,7 @@ describe("EnvironmentConnector", () => {
           });
         }
       }
+
       expect(requestCount).toBe(0);
     }).pipe(
       Effect.provide(
@@ -322,13 +355,16 @@ describe("EnvironmentConnector", () => {
   it.effect("rejects stale managed endpoints before sending a mint request", () => {
     let requestCount = 0;
     const spans: Array<Tracer.NativeSpan> = [];
+
     const tracer = Tracer.make({
       span: (options) => {
         const span = new Tracer.NativeSpan(options);
         spans.push(span);
+
         return span;
       },
     });
+
     const execute = () =>
       Effect.sync(() => {
         requestCount += 1;
@@ -337,6 +373,7 @@ describe("EnvironmentConnector", () => {
 
     return Effect.gen(function* () {
       const connector = yield* EnvironmentConnector.EnvironmentConnector;
+
       const result = yield* Effect.result(
         connector.connect({
           userId: "user_123",
@@ -346,8 +383,10 @@ describe("EnvironmentConnector", () => {
       );
 
       expect(Result.isFailure(result)).toBe(true);
+
       if (Result.isFailure(result)) {
         expect(isEnvironmentConnectNotAuthorized(result.failure)).toBe(true);
+
         if (isEnvironmentConnectNotAuthorized(result.failure)) {
           expect(result.failure).toMatchObject({
             operation: "connect",
@@ -355,9 +394,11 @@ describe("EnvironmentConnector", () => {
           });
         }
       }
+
       const resolutionSpan = spans.find(
         (span) => span.name === "relay.environment_connector.resolve_managed_endpoint",
       );
+
       expect(Object.fromEntries(resolutionSpan?.attributes ?? [])).toMatchObject({
         "relay.authorization.allocation_hostname": "env.example.test",
         "relay.authorization.allocation_has_ready_at": true,
@@ -387,6 +428,7 @@ describe("EnvironmentConnector", () => {
 
   it.effect("rejects unready managed endpoint allocations before sending a request", () => {
     let requestCount = 0;
+
     const execute = () =>
       Effect.sync(() => {
         requestCount += 1;
@@ -395,6 +437,7 @@ describe("EnvironmentConnector", () => {
 
     return Effect.gen(function* () {
       const connector = yield* EnvironmentConnector.EnvironmentConnector;
+
       const result = yield* Effect.result(
         connector.status({
           userId: "user_123",
@@ -403,8 +446,10 @@ describe("EnvironmentConnector", () => {
       );
 
       expect(Result.isFailure(result)).toBe(true);
+
       if (Result.isFailure(result)) {
         expect(isEnvironmentConnectNotAuthorized(result.failure)).toBe(true);
+
         if (isEnvironmentConnectNotAuthorized(result.failure)) {
           expect(result.failure).toMatchObject({
             operation: "status",
@@ -412,6 +457,7 @@ describe("EnvironmentConnector", () => {
           });
         }
       }
+
       expect(requestCount).toBe(0);
     }).pipe(
       Effect.provide(
@@ -438,6 +484,7 @@ describe("EnvironmentConnector", () => {
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
       Effect.sync(() => {
         const healthRequest = decodeHealthRequestBody(requestBodyText(request));
+
         return HttpClientResponse.fromWeb(
           request,
           Response.json(
@@ -456,6 +503,7 @@ describe("EnvironmentConnector", () => {
 
     return Effect.gen(function* () {
       const connector = yield* EnvironmentConnector.EnvironmentConnector;
+
       const result = yield* Effect.exit(
         connector.status({
           userId: "user_123",
@@ -464,7 +512,8 @@ describe("EnvironmentConnector", () => {
       );
 
       expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") {
+
+      if (Predicate.isTagged(result, "Failure")) {
         expect(result.cause.toString()).toContain("EnvironmentMintResponseInvalid");
       }
     }).pipe(Effect.provide(layerConnectorTest(execute)));
@@ -475,6 +524,7 @@ describe("EnvironmentConnector", () => {
       Effect.succeed(
         HttpClientResponse.fromWeb(request, new Response("tunnel not found", { status: 530 })),
       );
+
     const allocations = makeAllocations({
       userId: "user_123",
       environmentId: "env-connector-test",
@@ -491,6 +541,7 @@ describe("EnvironmentConnector", () => {
 
     return Effect.gen(function* () {
       const connector = yield* EnvironmentConnector.EnvironmentConnector;
+
       const result = yield* connector.status({
         userId: "user_123",
         environmentId: "env-connector-test",
@@ -504,11 +555,12 @@ describe("EnvironmentConnector", () => {
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
       Effect.sync(() => {
         const healthRequest = decodeHealthRequestBody(requestBodyText(request));
+
         return HttpClientResponse.fromWeb(
           request,
           Response.json(
             signHealthResponse(healthRequest, environmentKeyPair.privateKey, {
-              environmentId: "other-env" as RelayEnvironmentHealthResponse["environmentId"],
+              environmentId: EnvironmentId.make("other-env"),
             }),
             { status: 200 },
           ),
@@ -517,6 +569,7 @@ describe("EnvironmentConnector", () => {
 
     return Effect.gen(function* () {
       const connector = yield* EnvironmentConnector.EnvironmentConnector;
+
       const result = yield* Effect.exit(
         connector.status({
           userId: "user_123",
@@ -525,7 +578,8 @@ describe("EnvironmentConnector", () => {
       );
 
       expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") {
+
+      if (Predicate.isTagged(result, "Failure")) {
         expect(result.cause.toString()).toContain("EnvironmentMintResponseInvalid");
       }
     }).pipe(Effect.provide(layerConnectorTest(execute)));
@@ -536,6 +590,7 @@ describe("EnvironmentConnector", () => {
       Effect.sync(() => {
         const healthRequest = decodeHealthRequestBody(requestBodyText(request));
         const response = signHealthResponse(healthRequest);
+
         return HttpClientResponse.fromWeb(
           request,
           Response.json(
@@ -553,6 +608,7 @@ describe("EnvironmentConnector", () => {
 
     return Effect.gen(function* () {
       const connector = yield* EnvironmentConnector.EnvironmentConnector;
+
       const result = yield* Effect.exit(
         connector.status({
           userId: "user_123",
@@ -561,7 +617,8 @@ describe("EnvironmentConnector", () => {
       );
 
       expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") {
+
+      if (Predicate.isTagged(result, "Failure")) {
         expect(result.cause.toString()).toContain("EnvironmentMintResponseInvalid");
       }
     }).pipe(Effect.provide(layerConnectorTest(execute)));
@@ -571,6 +628,7 @@ describe("EnvironmentConnector", () => {
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
       Effect.sync(() => {
         const healthRequest = decodeHealthRequestBody(requestBodyText(request));
+
         return HttpClientResponse.fromWeb(
           request,
           Response.json(signHealthResponse(healthRequest), { status: 200 }),
@@ -579,6 +637,7 @@ describe("EnvironmentConnector", () => {
 
     return Effect.gen(function* () {
       const connector = yield* EnvironmentConnector.EnvironmentConnector;
+
       const result = yield* Effect.exit(
         connector.status({
           userId: "user_123",
@@ -587,7 +646,8 @@ describe("EnvironmentConnector", () => {
       );
 
       expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") {
+
+      if (Predicate.isTagged(result, "Failure")) {
         expect(result.cause.toString()).toContain("EnvironmentMintResponseInvalid");
       }
     }).pipe(
@@ -604,11 +664,13 @@ describe("EnvironmentConnector", () => {
   it.effect("mints a one-time environment credential through the linked endpoint", () => {
     const seenUrls: Array<string> = [];
     const seenProofs: Array<RelayCloudMintCredentialProofPayload> = [];
+
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
       Effect.sync(() => {
         const mintRequest = decodeMintRequestBody(requestBodyText(request));
         seenUrls.push(request.url);
-        seenProofs.push(decodeRequestProof(mintRequest.proof));
+        seenProofs.push(decodeMintProofPayload(decodeJwtPayloadJson(mintRequest.proof)));
+
         return HttpClientResponse.fromWeb(
           request,
           Response.json(signMintResponse(mintRequest), { status: 200 }),
@@ -617,6 +679,7 @@ describe("EnvironmentConnector", () => {
 
     return Effect.gen(function* () {
       const connector = yield* EnvironmentConnector.EnvironmentConnector;
+
       const result = yield* connector.connect({
         userId: "user_123",
         environmentId: "env-connector-test",
@@ -650,6 +713,7 @@ describe("EnvironmentConnector", () => {
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
       Effect.sync(() => {
         const mintRequest = decodeMintRequestBody(requestBodyText(request));
+
         return HttpClientResponse.fromWeb(
           request,
           Response.json(signMintResponse(mintRequest, {}, otherEnvironmentKeyPair.privateKey), {
@@ -660,6 +724,7 @@ describe("EnvironmentConnector", () => {
 
     return Effect.gen(function* () {
       const connector = yield* EnvironmentConnector.EnvironmentConnector;
+
       const result = yield* Effect.exit(
         connector.connect({
           userId: "user_123",
@@ -669,7 +734,8 @@ describe("EnvironmentConnector", () => {
       );
 
       expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") {
+
+      if (Predicate.isTagged(result, "Failure")) {
         expect(result.cause.toString()).toContain("EnvironmentMintResponseInvalid");
       }
     }).pipe(Effect.provide(layerConnectorTest(execute)));
@@ -679,6 +745,7 @@ describe("EnvironmentConnector", () => {
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
       Effect.sync(() => {
         const mintRequest = decodeMintRequestBody(requestBodyText(request));
+
         return HttpClientResponse.fromWeb(
           request,
           Response.json(
@@ -690,6 +757,7 @@ describe("EnvironmentConnector", () => {
 
     return Effect.gen(function* () {
       const connector = yield* EnvironmentConnector.EnvironmentConnector;
+
       const result = yield* Effect.exit(
         connector.connect({
           userId: "user_123",
@@ -699,7 +767,8 @@ describe("EnvironmentConnector", () => {
       );
 
       expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") {
+
+      if (Predicate.isTagged(result, "Failure")) {
         expect(result.cause.toString()).toContain("EnvironmentMintResponseInvalid");
       }
     }).pipe(Effect.provide(layerConnectorTest(execute)));

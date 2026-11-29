@@ -9,8 +9,10 @@ export function changeRequestReferenceAutolinker(
 ): ((text: string) => ReadonlyArray<ReferenceAutolink>) | null {
   if (!changeRequest) return null;
   const find = sourceControlClients.get(changeRequest.provider).referenceAutolinks;
+
   const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
     .repositoryUrl;
+
   return find === undefined || repositoryUrl === undefined
     ? null
     : (text) => find(text, repositoryUrl);
@@ -22,6 +24,7 @@ export function changeRequestReferenceAutolinker(
  */
 export function resolveChangeRequestMediaUrl(url: string, changeRequestUrl: string): string {
   if (!/^\/(?![/\\])/u.test(url)) return url;
+
   try {
     return new URL(url, changeRequestUrl).href;
   } catch {

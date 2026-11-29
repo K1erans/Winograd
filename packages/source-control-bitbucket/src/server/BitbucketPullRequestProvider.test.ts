@@ -37,6 +37,7 @@ it.effect.each([
         }),
       ),
     );
+
     const provider = yield* make.pipe(
       Effect.provide(
         Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
@@ -48,6 +49,7 @@ it.effect.each([
         }),
       ),
     );
+
     const detail = yield* provider.getChangeRequest({
       cwd: "/repo",
       repository: "acme/web",
@@ -83,6 +85,7 @@ for (const operation of [
             "links": { "html": { "href": "https://bitbucket.org/acme/web/pull-requests/1" } }
           }`),
         );
+
         for (const status of [429, 403]) {
           const provider = yield* make.pipe(
             Effect.provide(
@@ -113,22 +116,29 @@ for (const operation of [
               }),
             ),
           );
+
           const reference = {
             cwd: "/repo",
             repository: "acme/web",
             number: 1,
             host: "bitbucket.org",
           };
-          const result = yield* operation === "listComments" || operation === "listCommits"
-            ? Effect.result(provider.getChangeRequestActivity(reference))
-            : Effect.result(provider.getChangeRequest(reference));
+
+          const read =
+            operation === "listComments" || operation === "listCommits"
+              ? Effect.asVoid(provider.getChangeRequestActivity(reference))
+              : Effect.asVoid(provider.getChangeRequest(reference));
+
+          const result = yield* Effect.result(read);
+
           if (status === 429) {
-            expect(result).toMatchObject({
-              _tag: "Failure",
-              failure: { reason: "rate-limited", retryAt: 120_000 },
-            });
+            expect(Result.isFailure(result)).toBe(true);
+
+            if (Result.isFailure(result)) {
+              expect(result.failure).toMatchObject({ reason: "rate-limited", retryAt: 120_000 });
+            }
           } else {
-            expect(result._tag).toBe("Success");
+            expect(Result.isSuccess(result)).toBe(true);
           }
         }
       }),
@@ -146,7 +156,9 @@ it.effect("reads checks and PR state without diff, mergeability, or permission r
       "links": { "html": { "href": "https://bitbucket.org/acme/web/pull-requests/1" } }
     }`),
     );
+
     let limited = false;
+
     const provider = yield* make.pipe(
       Effect.provide(
         Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
@@ -167,7 +179,9 @@ it.effect("reads checks and PR state without diff, mergeability, or permission r
         }),
       ),
     );
+
     const read = provider.getChangeRequestChecks;
+
     if (read === undefined) return yield* Effect.die("checks read missing");
     const input = { cwd: "/repo", repository: "acme/web", host: "bitbucket.org", number: 1 };
     expect((yield* read(input)).checks[0]?.status).toBe("failure");
@@ -194,6 +208,7 @@ it.effect.each([
       "links": { "html": { "href": "https://bitbucket.org/acme/web/pull-requests/1" } }
     }`),
     );
+
     const provider = yield* make.pipe(
       Effect.provide(
         Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
@@ -206,6 +221,7 @@ it.effect.each([
         }),
       ),
     );
+
     const detail = yield* provider.getChangeRequest({
       cwd: "/repo",
       repository: "acme/web",

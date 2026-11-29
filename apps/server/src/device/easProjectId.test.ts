@@ -15,10 +15,12 @@ const workspace = (files: Record<string, string>) =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-eas-project-" });
+
     for (const [file, content] of Object.entries(files)) {
       yield* fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true });
       yield* fs.writeFileString(path.join(root, file), content);
     }
+
     return root;
   });
 
@@ -47,11 +49,14 @@ it.effect("falls back to app.json, and does not compute a project id a config bu
     const staticOnly = yield* workspace({
       "app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_B } } } }),
     });
+
     expect(yield* findEasProjectId(staticOnly)).toEqual(Option.some(ID_B));
+
     const computed = yield* workspace({
       "app.config.ts": `const parts = ${JSON.stringify(ID_A.split("-"))};
         export default { extra: { eas: { projectId: parts.join("-") } } };`,
     });
+
     expect(yield* findEasProjectId(computed)).toEqual(Option.none());
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
@@ -324,6 +329,7 @@ it.effect(
           `+ "${ID_A.slice(9)}" } } };`,
         "apps/kiosk/app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_B } } } }),
       });
+
       expect(yield* findEasProjectId(root)).toEqual(Option.none());
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );
@@ -332,10 +338,12 @@ it.effect("gives no answer when an app's config is there but cannot be read", ()
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+
     for (const file of ["app.json", "app.config.json"]) {
       const root = yield* workspace({
         "apps/two/app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_B } } } }),
       });
+
       // A directory where the file should be: it exists but cannot be read.
       yield* fs.makeDirectory(path.join(root, "apps/one", file), { recursive: true });
       expect(yield* findEasProjectId(root)).toEqual(Option.none());
@@ -349,6 +357,7 @@ it.effect("does not guess between apps that name different Expo projects", () =>
       "apps/one/app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_A } } } }),
       "apps/two/app.json": JSON.stringify({ expo: { extra: { eas: { projectId: ID_B } } } }),
     });
+
     expect(yield* findEasProjectId(root)).toEqual(Option.none());
     expect(yield* findEasProjectId(yield* workspace({ "README.md": "no app" }))).toEqual(
       Option.none(),

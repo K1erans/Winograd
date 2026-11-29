@@ -4,9 +4,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const KEPT = "a".repeat(199);
+
 // The emoji's two UTF-16 units straddle unit 200, where the server cuts a run's title.
 const DEFINITION = `export default T3.workflow("titled", { version: 1, payload: Schema.Struct({}) },
   Effect.fn(function* () {
@@ -21,6 +22,7 @@ test(
     const definition = await runPromise(
       Effect.map(Path.Path, (path) => path.join(T3_HOME, "workflows/titled.ts")),
     );
+
     const workflowsOn = (on: boolean) =>
       runPromise(
         Effect.gen(function* () {
@@ -28,6 +30,7 @@ test(
           yield* client["server.updateSettings"]({ patch: { workflowsEnabled: on } });
         }).pipe(Effect.scoped),
       );
+
     try {
       await runPromise(
         Effect.gen(function* () {
@@ -39,9 +42,11 @@ test(
       );
       await t3.project("demo");
       await workflowsOn(true);
+
       const started = await runPromise(
-        makeState(T3_HOME).cli(["workflow", "start", "titled", "--key", "one", "--json"]),
+        createState(T3_HOME).cli(["workflow", "start", "titled", "--key", "one", "--json"]),
       );
+
       const { run } = JSON.parse(started.stdout);
       await t3.open(`/workflows?run=${run.runId}`);
 

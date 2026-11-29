@@ -20,6 +20,7 @@ export function startGlobalShiftShortcutProcess(
   return new Promise((resolve, reject) => {
     let settled = false;
     let stopped = false;
+
     const stop = () => {
       if (stopped) return;
       stopped = true;
@@ -28,13 +29,17 @@ export function startGlobalShiftShortcutProcess(
       forceKill.unref?.();
       worker.once("exit", () => clearTimeout(forceKill));
     };
+
     const fail = (error: Error) => {
       if (stopped) return;
+
       if (settled) {
         stop();
         onFailure(error);
+
         return;
       }
+
       settled = true;
       stop();
       reject(error);
@@ -44,9 +49,12 @@ export function startGlobalShiftShortcutProcess(
       if (message === "ready" && !settled) {
         settled = true;
         resolve(stop);
+
         return;
       }
+
       if (message !== "trigger" || !settled || stopped) return;
+
       try {
         onTrigger();
       } catch {}

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import {
+  AssetResource,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
 
@@ -56,6 +61,7 @@ describe("workEntryIndicatesToolFailure", () => {
     "preserves command failure state after removing displayed output: %j",
     (fields, failed) => {
       const structuredPayload = commandItem(fields);
+
       const entry: WorkLogPresentationEntry = {
         ...base,
         tone: "tool",
@@ -63,6 +69,7 @@ describe("workEntryIndicatesToolFailure", () => {
         toolLifecycleStatus: "completed",
         structuredPayload,
       };
+
       expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(failed);
       expect(JSON.stringify(toolItemForDisplay(structuredPayload))).not.toContain('"output":');
     },
@@ -80,6 +87,7 @@ describe("workEntryIndicatesToolFailure", () => {
       command: 'rg -n "ENOENT|exit code" logs fixtures',
       structuredPayload: commandItem({ output, exitCode: 0, outputIndicatesFailure: true }),
     };
+
     expect(workEntryIndicatesToolFailure(entry)).toBe(false);
     expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
   });
@@ -93,6 +101,7 @@ describe("workEntryIndicatesToolFailure", () => {
       toolLifecycleStatus: "completed",
       detail: "That exit code 2 is just from listing the deleted directory, which is expected.",
     };
+
     expect(workEntryIndicatesToolFailure(entry)).toBe(false);
     expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
   });
@@ -125,16 +134,19 @@ describe("resolveWorkEntryToolPresentation", () => {
       itemType: "dynamic_tool",
       toolData: { output: { isError: true } },
     };
+
     expect(resolveWorkEntryToolPresentation(entry)?.displayName).toBe(
       "Failed to clone a repository",
     );
     expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(true);
+
     const childFailure = {
       ...entry,
       label: "T3-code.task_status",
       toolLifecycleStatus: "completed" as const,
       toolData: { output: { taskId: "child", status: "failed", summary: "command not found" } },
     };
+
     expect(workEntryDisplayIndicatesToolFailure(childFailure)).toBe(false);
   });
   it.each([
@@ -163,12 +175,13 @@ describe("resolveWorkEntryToolPresentation", () => {
   });
 
   it("names the reported outcome when it contradicts the row's verb", () => {
-    const row = (tool: string, output: unknown) =>
+    const row = (tool: string, output: Parameters<typeof compactT3McpToolOutput>[1]) =>
       resolveWorkEntryToolPresentation({
         label: `T3-code.${tool}`,
         toolLifecycleStatus: "completed",
         toolData: { output: compactT3McpToolOutput(`t3-code.${tool}`, output) },
       })?.displayName;
+
     expect(row("pull_request_create", { number: 470, created: false })).toBe(
       "Found 1 open pull request",
     );
@@ -224,6 +237,7 @@ describe("resolveWorkEntryToolPresentation", () => {
     ]) {
       expect(resolveWorkEntryToolPresentation({ label })).toBeNull();
     }
+
     expect(
       resolveWorkEntryToolPresentation({
         label: "preview_click",
@@ -239,7 +253,7 @@ describe("resolveViewedImageAsset", () => {
     expect(
       resolveViewedImageAsset(path, { threadId: ThreadId.make("thread"), workspaceRoot: "/repo" }),
     ).toEqual({
-      resource: { _tag: "media-file", threadId: ThreadId.make("thread"), path },
+      resource: AssetResource.members[1].make({ threadId: ThreadId.make("thread"), path }),
       alt: "1.jpg",
       srcFragment: "",
     });

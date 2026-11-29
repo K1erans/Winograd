@@ -7,7 +7,13 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { ScenarioError } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { createState, runPromise, test, WEB } from "./t3.ts";
+
+interface McpJsonRpcMessage {
+  readonly id?: number;
+  readonly method: string;
+  readonly params?: Schema.Json;
+}
 
 const SettingsJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 const decodeSettings = Schema.decodeEffect(SettingsJson);
@@ -19,6 +25,7 @@ const approvalRequiredThreads = Effect.gen(function* () {
   const settingsPath = (yield* Path.Path).join(T3_HOME, "userdata/settings.json");
   const original = yield* fs.readFileString(settingsPath);
   const settings = yield* decodeSettings(original);
+
   return {
     apply: fs.writeFileString(
       settingsPath,
@@ -36,7 +43,8 @@ const archiveOverMcp = Effect.fn("scenario.archiveOverMcp")(function* (
   baseUrl: string,
   threadId: string,
 ) {
-  const { cli } = makeState(T3_HOME);
+  const { cli } = createState(T3_HOME);
+
   const { stdout } = yield* cli([
     "auth",
     "session",
@@ -49,26 +57,39 @@ const archiveOverMcp = Effect.fn("scenario.archiveOverMcp")(function* (
     "orchestration:operate",
     "--token-only",
   ]);
+
   const client = yield* HttpClient.HttpClient;
   let sessionId: string | null = null;
-  const send = Effect.fnUntraced(function* (message: object) {
+
+  const send = Effect.fnUntraced(function* (message: McpJsonRpcMessage) {
     const response = yield* client.execute(
       HttpClientRequest.post(`${baseUrl}/mcp`).pipe(
-        HttpClientRequest.setHeaders({
-          accept: "application/json, text/event-stream",
-          authorization: `Bearer ${stdout.trim()}`,
-          ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
-        }),
+        HttpClientRequest.setHeaders(
+          sessionId === null
+            ? {
+                accept: "application/json, text/event-stream",
+                authorization: `Bearer ${stdout.trim()}`,
+              }
+            : {
+                accept: "application/json, text/event-stream",
+                authorization: `Bearer ${stdout.trim()}`,
+                "mcp-session-id": sessionId,
+              },
+        ),
         HttpClientRequest.bodyJsonUnsafe({ jsonrpc: "2.0", ...message }),
       ),
     );
+
     sessionId = response.headers["mcp-session-id"] ?? sessionId;
     const body = yield* response.text;
+
     if (response.status >= 300) {
       return yield* new ScenarioError({ message: `MCP ${response.status}: ${body}` });
     }
+
     return body;
   });
+
   yield* send({
     id: 1,
     method: "initialize",
@@ -79,11 +100,13 @@ const archiveOverMcp = Effect.fn("scenario.archiveOverMcp")(function* (
     },
   });
   yield* send({ method: "notifications/initialized" });
+
   const result = yield* send({
     id: 2,
     method: "tools/call",
     params: { name: "t3_thread_organize", arguments: { threadId, action: "archive" } },
   });
+
   if (result.includes('"isError":true')) {
     return yield* new ScenarioError({ message: `Archive failed: ${result}` });
   }
@@ -94,6 +117,7 @@ test(
   WEB,
   async ({ t3, app, screen }) => {
     const settings = await runPromise(approvalRequiredThreads);
+
     try {
       await runPromise(settings.apply);
       const project = await t3.project("demo");

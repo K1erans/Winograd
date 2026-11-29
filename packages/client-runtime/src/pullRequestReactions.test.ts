@@ -58,6 +58,7 @@ describe("pending reactions", () => {
       [reaction({ content: "rocket", count: 2, actors: ["a", "b"] })],
       pending([["thumbs-up", true]]),
     );
+
     expect(applied).toEqual([
       { content: "thumbs-up", count: 1, actors: [], viewerHasReacted: true },
       { content: "rocket", count: 2, actors: ["a", "b"], viewerHasReacted: false },

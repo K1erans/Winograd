@@ -50,6 +50,7 @@ import type { UsageChartMetric } from "./usageChartData";
 import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usageProviders";
 
 type UsageView = UsageChartMetric | "limits";
+
 const VIEW_OPTIONS = [
   { value: "cost", label: msg("Cost", { $context: "usage view tab" }) },
   { value: "tokens", label: msg("Tokens", { $context: "usage view tab" }) },
@@ -81,6 +82,7 @@ const WINDOW_OPTIONS = [
 
 const CHART_HEIGHT = 180;
 const WIDE_CHART_HEIGHT = 260;
+
 // Below this the page keeps the phone's single column.
 const WIDE_WIDTH = 600;
 const MAX_CONTENT_WIDTH = 1080;
@@ -88,7 +90,12 @@ const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
 export function UsageRouteScreen(props: { readonly workspace?: boolean }) {
   const route = useRoute<RouteProp<{ Usage: { tab?: string } | undefined }, "Usage">>();
+
   return <UsageScreen workspace={props.workspace} tabParam={route.params?.tab} />;
+}
+
+function initialUsageView(tabParam: string | undefined): UsageView {
+  return tabParam === "usage" ? "cost" : "limits";
 }
 
 function UsageScreen(props: {
@@ -98,60 +105,75 @@ function UsageScreen(props: {
   const gt = useGT();
   const m = useMessages();
   const viewOptions = VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
+
   const windowOptions = WINDOW_OPTIONS.map((option) => ({
     ...option,
     label: m(option.label),
     accessibilityLabel: m(option.accessibilityLabel),
   }));
+
   const insets = useSafeAreaInsets();
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
-    view: (props.tabParam === "usage" ? "cost" : "limits") as UsageView,
+    view: initialUsageView(props.tabParam),
   }));
+
   if (selection.params !== props.tabParam) {
     setSelection({
       params: props.tabParam,
-      view: props.tabParam === "usage" ? "cost" : "limits",
+      view: initialUsageView(props.tabParam),
     });
   }
+
   const { view } = selection;
   const setView = (view: UsageView) => setSelection({ params: props.tabParam, view });
   const [measuredWidth, setWidth] = useState(0);
   // A workspace pane knows its width in the render that resizes it; measuring lags a frame.
   const width = useWorkspaceSettledContentWidth() ?? measuredWidth;
   const wide = width >= WIDE_WIDTH;
+
   const [windowSelection, setWindowSelection] = useState(() => ({
     days: 30,
     window: makeWindow(30),
   }));
+
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
+
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
+
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
     selectedEnvironmentIds,
     !headerOnly,
   );
+
   const isFocused = useIsFocused();
+
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
     isFocused && view === "limits" && !headerOnly,
   );
+
   const sourceMessages = usageSourceMessages(
     selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
     m,
   );
+
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
 
   const days = enumerateDays(window.sinceDay, window.untilDay);
+
   const chartDays =
     isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
       ? enumerateHourStarts(window.sinceTime, window.untilTime)
       : days;
+
   const chartTotals: readonly DailyTotals[] = isPast24Hours
     ? merged.hourly.map((hour) => ({
         day: hour.hourStart,
@@ -165,6 +187,7 @@ function UsageScreen(props: {
   const refreshingRef = useRef(false);
   const showingLimits = view === "limits";
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
+
   const progress = usageProgress(
     selectedEnvironments,
     {
@@ -173,15 +196,18 @@ function UsageScreen(props: {
     },
     m,
   );
+
   const selectWindow = (days: number) => {
     setWindowSelection({
       days,
       window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
     });
   };
+
   const refreshWindow = () => {
     if (refreshingRef.current) return;
     const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
+
     if (
       nextWindow.sinceDay !== window.sinceDay ||
       nextWindow.untilDay !== window.untilDay ||
@@ -190,6 +216,7 @@ function UsageScreen(props: {
     ) {
       setWindowSelection({ days: windowDays, window: nextWindow });
     }
+
     refreshingRef.current = true;
     setRefreshingUsage(true);
     void refresh(nextWindow).finally(() => {
@@ -208,17 +235,22 @@ function UsageScreen(props: {
     isPast24Hours,
     timeZone: window.timeZone,
   };
+
   const providers = <ProviderSection merged={merged} metric={metric} compact={wide} />;
 
   const showEnvironmentFilter = environments.length > 0 || selectedEnvironmentIds !== null;
+
   const selectEnvironment = (value: string) => {
     if (value === "all") {
       setSelectedEnvironmentIds(null);
+
       return;
     }
+
     const id = EnvironmentId.make(value);
     setSelectedEnvironmentIds((selected) => toggleUsageEnvironment(selected, environments, id));
   };
+
   const environmentMenu = {
     title: gt("Filter usage environments"),
     icon:
@@ -419,6 +451,7 @@ function UsageUpdating({
   readonly children: ReactNode;
 }) {
   const reduceMotion = useReduceMotionEnabled();
+
   // The delay keeps a quick refresh from flashing the content.
   const dimStyle = {
     opacity: dimmed ? 0.5 : 1,
@@ -470,6 +503,7 @@ function ChartCard(props: {
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
   const [fillHeight, setFillHeight] = useState(0);
   const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
+
   const chart = hasActivity ? (
     <UsageDailyChart days={props.days} daily={props.daily} metric={metric} height={height} />
   ) : (
@@ -537,6 +571,7 @@ function ChartCard(props: {
 function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: UsageChartMetric }) {
   const { merged, metric } = props;
   const gt = useGT();
+
   return (
     <View className="gap-0.5">
       <Text className="text-sm text-foreground-muted">
@@ -569,6 +604,7 @@ function ProviderSection(props: {
   const { merged, metric } = props;
   const colors = useProviderColors();
   const gt = useGT();
+
   if (merged.providers.length === 0) return null;
 
   // Hermes lacks toSorted.
@@ -580,6 +616,7 @@ function ProviderSection(props: {
     <SettingsSection title={gt("Providers")}>
       {ordered.map((provider, index) => {
         const share = metric === "cost" ? provider.costShare : provider.tokenShare;
+
         return (
           <View
             key={provider.provider}
@@ -648,9 +685,11 @@ function TotalsSection(props: {
 }) {
   const { merged } = props;
   const gt = useGT();
+
   const activePeriods = (props.isPast24Hours ? merged.hourly : merged.daily).filter(
     (period) => period.totalTokens > 0,
   ).length;
+
   const periodAverage = activePeriods === 0 ? 0 : merged.totalTokens / activePeriods;
   const observedInput = merged.uncachedInputTokens + merged.cachedInputTokens;
   const cachedShare = observedInput === 0 ? 0 : merged.cachedInputTokens / observedInput;
@@ -718,6 +757,7 @@ function CostSection(props: { readonly merged: MergedUsage; readonly wide: boole
   const { categoryCost, speedCost } = props.merged;
   const colors = useUsageMixColors();
   const gt = useGT();
+
   const byType = [
     {
       label: gt("Input", { $context: "input tokens" }),
@@ -739,6 +779,7 @@ function CostSection(props: { readonly merged: MergedUsage; readonly wide: boole
       color: colors.other,
     },
   ];
+
   const bySpeed = [
     {
       label: gt("Standard", { $context: "model speed tier" }),
@@ -756,6 +797,7 @@ function CostSection(props: { readonly merged: MergedUsage; readonly wide: boole
       color: colors.ultrafast,
     },
   ];
+
   if (props.merged.costUsd <= 0) return null;
 
   return (
@@ -790,6 +832,7 @@ function ShareBar(props: {
   readonly aside?: string;
 }) {
   const visible = props.segments.filter((segment) => segment.value > 0);
+
   if (visible.length === 0) return null;
 
   return (
@@ -845,6 +888,7 @@ function ModelsSection(props: {
   const { merged, metric } = props;
   const colors = useProviderColors();
   const gt = useGT();
+
   if (merged.models.length === 0) return null;
 
   // Hermes lacks toSorted.
@@ -929,18 +973,24 @@ function usageEnvironmentStatus(
       resolve,
     );
   }
+
   if (environment.error)
     return environment.summary
       ? resolve(msg("{error} Showing saved totals.", { error: environment.error }))
       : environment.error;
+
   if (!environment.isConnected)
     return environment.summary
       ? resolve(msg("Disconnected · showing saved usage"))
       : resolve(msg("Waiting for connection…"));
   const progress = usageEnvironmentProgress(environment, refreshing);
+
   if (progress.phase === "loading") return resolve(msg("Loading usage…"));
+
   if (progress.phase === "stale") return resolve(msg("Updating usage…"));
+
   if (progress.phase === "partway")
     return updatingProvidersLabel(progress.providers, providerLabel, resolve);
+
   return resolve(msg("Usage up to date"));
 }

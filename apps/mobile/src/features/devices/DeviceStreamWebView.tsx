@@ -23,18 +23,21 @@ import {
   deviceStreamMessage,
   type DeviceStreamConfiguration,
 } from "./device-stream-document";
+import { Predicate } from "effect";
 
 /** Resolves a status detail the WebView left marked, including marked variables inside it. */
 function streamDetailText(detail: string, resolve: MessageResolver): string {
   const options = decodeOptions(detail);
-  if (typeof options?.$_source !== "string") return detail;
+
+  if (!Predicate.isString(options?.$_source)) return detail;
   const { $_source: source, ...variables } = options;
+
   return resolve(
     source,
     Object.fromEntries(
       Object.entries(variables).map(([key, value]) => [
         key,
-        typeof value === "string" && !key.startsWith("$")
+        Predicate.isString(value) && !key.startsWith("$")
           ? streamDetailText(value, resolve)
           : value,
       ]),
@@ -62,17 +65,34 @@ export function DeviceStreamWebView({
   const gt = useGT();
   const [attempt, setAttempt] = useState(0);
   const processRetried = useRef(false);
-  const configuration = JSON.stringify({
-    access: props.access,
-    platform: props.platform,
-    deviceId: props.deviceId,
-    ...(props.serveSimOnly ? { serveSimOnly: true } : {}),
-    colors: props.colors,
-    labels: {
-      screen: props.platform === "ios" ? gt("iOS Simulator screen") : gt("Android Emulator screen"),
-      reconnectingControls: gt("Reconnecting device controls..."),
-    },
-  } satisfies DeviceStreamConfiguration);
+
+  const configuration = JSON.stringify(
+    (props.serveSimOnly
+      ? {
+          access: props.access,
+          platform: props.platform,
+          deviceId: props.deviceId,
+          serveSimOnly: true,
+          colors: props.colors,
+          labels: {
+            screen:
+              props.platform === "ios" ? gt("iOS Simulator screen") : gt("Android Emulator screen"),
+            reconnectingControls: gt("Reconnecting device controls..."),
+          },
+        }
+      : {
+          access: props.access,
+          platform: props.platform,
+          deviceId: props.deviceId,
+          colors: props.colors,
+          labels: {
+            screen:
+              props.platform === "ios" ? gt("iOS Simulator screen") : gt("Android Emulator screen"),
+            reconnectingControls: gt("Reconnecting device controls..."),
+          },
+        }) satisfies DeviceStreamConfiguration,
+  );
+
   return (
     <DeviceStreamDocumentView
       key={`${attempt}:${configuration}`}
@@ -95,6 +115,7 @@ export function DeviceStreamWebView({
         processRetried.current = true;
         setAttempt((attempt) => attempt + 1);
         void props.onUnauthorized();
+
         return true;
       }}
     />
@@ -126,11 +147,13 @@ function DeviceStreamDocumentView({
   const bootstrapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [status, setStatus] = useState<DeviceStreamStatus>("connecting");
   const [error, setError] = useState<string | null>(null);
+
   const clearBootstrapTimer = () => {
     if (bootstrapTimer.current === null) return;
     clearTimeout(bootstrapTimer.current);
     bootstrapTimer.current = null;
   };
+
   const fail = (message: string) => {
     if (!active.current || failed.current) return;
     failed.current = true;
@@ -140,9 +163,11 @@ function DeviceStreamDocumentView({
     setError(message);
     setStatus("error");
   };
+
   const bootstrapTimedOut = useEffectEvent(() =>
     fail(m(msg("Device viewer could not start. Reconnect to try again."))),
   );
+
   const resetInput = useEffectEvent(() => void onInputConnected(false));
   // The stream lives exactly as long as this view.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the bootstrap timeout and stops the WebView device stream when this view unmounts
@@ -151,6 +176,7 @@ function DeviceStreamDocumentView({
     resetInput();
     const view = webView.current;
     bootstrapTimer.current = setTimeout(bootstrapTimedOut, 15_000);
+
     return () => {
       if (bootstrapTimer.current !== null) clearTimeout(bootstrapTimer.current);
       bootstrapTimer.current = null;
@@ -159,6 +185,7 @@ function DeviceStreamDocumentView({
       resetInput();
     };
   }, []);
+
   const source = {
     html: deviceStreamDocument(
       configuration,
@@ -167,22 +194,27 @@ function DeviceStreamDocumentView({
     ),
     baseUrl,
   };
+
   const command = (button: keyof DeviceStreamRef) => {
     webView.current?.injectJavaScript(
       `window.T3DeviceStream?.command(${JSON.stringify(button)}); true;`,
     );
   };
+
   useImperativeHandle(ref, () => ({
     home: () => command("home"),
     back: () => command("back"),
     appSwitcher: () => command("appSwitcher"),
     rotate: () => command("rotate"),
   }));
+
   const processTerminated = () => {
     if (!active.current || failed.current) return;
     void onInputConnected(false);
+
     if (!onRecoverProcess()) fail(m(msg("Device viewer stopped. Reconnect to try again.")));
   };
+
   return (
     <View className="flex-1" style={{ backgroundColor: background }}>
       <WebView<object>
@@ -206,11 +238,13 @@ function DeviceStreamDocumentView({
         onMessage={(event) => {
           if (!active.current || failed.current) return;
           const message = deviceStreamMessage(event.nativeEvent.data);
+
           if (message?.type === "unauthorized") void onUnauthorized();
           else if (message?.type === "input") void onInputConnected(message.connected);
           else if (message?.type === "retry") onRetry();
           else if (message?.type === "status") {
             clearBootstrapTimer();
+
             if (message.status === "error")
               fail(
                 message.detail === undefined
@@ -219,6 +253,7 @@ function DeviceStreamDocumentView({
               );
             else {
               setStatus(message.status);
+
               if (message.status === "streaming") onStreaming();
             }
           }

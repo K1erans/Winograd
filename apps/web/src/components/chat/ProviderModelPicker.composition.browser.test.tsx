@@ -16,6 +16,7 @@ const instanceId = ProviderInstanceId.make("codex");
 
 function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig }) {
   const [model, setModel] = useState("original");
+
   return (
     <>
       <output aria-label="Selected model">{model}</output>
@@ -73,6 +74,7 @@ it("keeps composition keys out of model selection and dismissal", async () => {
         bubbles: true,
         cancelable: true,
       });
+
       await act(() => search.element().dispatchEvent(event));
       expect(event.defaultPrevented).toBe(false);
       await expect.element(search).toBeVisible();
@@ -97,6 +99,7 @@ it("keeps composing keys from triggering model jump shortcuts", async () => {
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "enter", command: "modelPicker.jump.1", when: "modelPickerOpen" },
   ]);
+
   await using screen = await render(<Picker keybindings={keybindings} />);
   await page.getByRole("button", { name: "Choose model" }).click();
   const search = page.getByPlaceholder("Search models...");
@@ -110,6 +113,7 @@ it("keeps composing keys from triggering model jump shortcuts", async () => {
       bubbles: true,
       cancelable: true,
     });
+
     await act(() => search.element().dispatchEvent(event));
     expect(event.defaultPrevented).toBe(false);
     await expect.element(search).toBeVisible();

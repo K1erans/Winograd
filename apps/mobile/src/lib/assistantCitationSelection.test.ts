@@ -17,6 +17,7 @@ it("offers distinct source choices within a block and maps recursive folds witho
   expect(second?.selector.start).toBe(rendered.lastIndexOf("quote"));
   // Identical context on both sides stays ambiguous rather than guessing.
   expect(findAssistantCitationText(rendered, second!.selector)).toBeNull();
+
   const markers = [first!, second!].map(({ selector }) =>
     serializeAssistantCitation({
       version: 1,
@@ -26,40 +27,50 @@ it("offers distinct source choices within a block and maps recursive folds witho
       ...selector,
     }),
   );
+
   expect(markers[0]).not.toBe(markers[1]);
   expect(expandAssistantCitationsForProvider(markers.join(" "))).toContain(
     '"id": "assistant-quote-2"',
   );
+
   const [reference] = collectMobileAssistantTextSelectors(
     "before [label][id] after\n\n<details><summary>More</summary>\n\n[id]: https://example.com\n\n</details>",
     "0:0",
     "before label after",
   );
+
   expect(reference?.selector.text).toBe("before label after");
+
   const sameBlock = collectMobileAssistantTextSelectors(
     "first **quote** then **quote** last",
     "0:0",
     "quote",
   );
+
   expect(sameBlock[1]?.selector.start).toBe(17);
   expect(sameBlock[1]?.selector.prefix).toBe("first quote then ");
+
   const [leadingSpace] = collectMobileAssistantTextSelectors(
     "x\n\n<details><summary>More</summary>\n\n` quote`\n\n</details>",
     "1/0:0",
     "quote",
   );
+
   expect(leadingSpace?.selector.start).toBe(2);
   expect(leadingSpace?.count).toBe(1);
+
   const codeChoices = collectMobileAssistantTextSelectors(
     "quote\n\n```text\nquote\n```\n\nquote",
     "0:0",
     "quote",
   );
+
   expect(codeChoices.map((choice) => [choice.index, choice.count])).toEqual([
     [0, 3],
     [1, 3],
     [2, 3],
   ]);
+
   for (const { source, path } of [
     { source: "![before](image.png)\n\nquote quote\n\n![after](image.png)", path: "0:0" },
     {
@@ -74,6 +85,7 @@ it("offers distinct source choices within a block and maps recursive folds witho
   ]) {
     const selectors = collectMobileAssistantTextSelectors(source, path, "quote");
     expect(selectors).toHaveLength(2);
+
     for (const [index, { selector }] of selectors.entries()) {
       expect(findAssistantCitationText("quote quote", selector)).toEqual({
         start: index * 6,
@@ -99,10 +111,12 @@ it("uses the web math representation around a selected passage", () => {
       end: 18,
     });
   }
+
   const [display] = collectMobileAssistantTextSelectors(
     "Before\n\n$$\nx\n$$\n\nafter",
     "0:0",
     "after",
   );
+
   expect(display?.selector.prefix).toBe("Before \\[ x \\] ");
 });

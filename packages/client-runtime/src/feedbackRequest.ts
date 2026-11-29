@@ -1,6 +1,7 @@
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 import type { AgentFeedbackPreview, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { Predicate } from "effect";
 
 export type FeedbackRequestItem = Extract<
   OrchestrationV2TurnItem,
@@ -94,11 +95,14 @@ export function feedbackTraceLines(
               },
             ),
           );
-    return {
-      key: `${index}`,
-      line: resolve(msg("Turn {turn} · {what}", { turn: entry.turn, what })),
-      ...(entry.text === undefined ? {} : { text: entry.text }),
-    };
+
+    return entry.text === undefined
+      ? { key: `${index}`, line: resolve(msg("Turn {turn} · {what}", { turn: entry.turn, what })) }
+      : {
+          key: `${index}`,
+          line: resolve(msg("Turn {turn} · {what}", { turn: entry.turn, what })),
+          text: entry.text,
+        };
   });
 }
 
@@ -107,6 +111,7 @@ type Trace = NonNullable<AgentFeedbackPreview["trace"]>;
 // Counted back to the oldest turn with text, so a newer turn without any is still inside it.
 const textSpan = (trace: Trace) => {
   const withText = trace.entries.filter((entry) => entry.text !== undefined);
+
   return withText.length === 0
     ? 0
     : trace.turns - Math.min(...withText.map((entry) => entry.turn)) + 1;
@@ -134,15 +139,14 @@ export function feedbackConversationHint(trace: Trace, resolve: MFunctionType = 
 
 /** The server's own message for a failed answer, else a generic one. */
 export function feedbackRequestFailureMessage(
-  failure: unknown,
+  cause: unknown,
   resolve: MFunctionType = mFallback,
 ): string {
-  return typeof failure === "object" &&
-    failure !== null &&
-    "_tag" in failure &&
-    failure._tag === "AgentFeedbackRequestError" &&
-    "message" in failure &&
-    typeof failure.message === "string"
-    ? failure.message
+  return Predicate.isObjectOrArray(cause) &&
+    "_tag" in cause &&
+    Predicate.isTagged(cause, "AgentFeedbackRequestError") &&
+    "message" in cause &&
+    Predicate.isString(cause.message)
+    ? cause.message
     : resolve(msg("Could not send your answer. Try again."));
 }

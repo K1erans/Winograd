@@ -20,7 +20,7 @@ class FakeSocket extends EventTarget {
   close() {
     this.readyState = 3;
   }
-  message(data: unknown) {
+  message(data: string | ArrayBuffer) {
     this.dispatchEvent(new MessageEvent("message", { data }));
   }
   control(value: PreviewStreamControl) {
@@ -44,9 +44,11 @@ const target = {
 describe("preview stream control", () => {
   beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
   afterEach(() => vi.unstubAllGlobals());
+
   const connect = () => {
     const onFrame = vi.fn();
     const onControl = vi.fn();
+
     const client = createPreviewStreamClient(target, {
       onFrame,
       onControl,
@@ -54,8 +56,10 @@ describe("preview stream control", () => {
       onConnectedChange: vi.fn(),
       onUnauthorized: vi.fn(),
     });
+
     return { client, socket: FakeSocket.current, onFrame, onControl };
   };
+
   const agent: PreviewStreamControl = {
     canOperate: true,
     controller: "agent",
@@ -93,11 +97,13 @@ describe("preview stream control", () => {
 
   it("revokes input immediately on release and exposes pending dialog state", () => {
     const { client, socket, onControl } = connect();
+
     const owned = {
       ...agent,
       controller: "you" as const,
       dialog: { type: "prompt", message: "Name?", defaultValue: "initial" },
     };
+
     socket.control(owned);
     expect(onControl).toHaveBeenLastCalledWith(owned);
     expect(client.send({ type: "dialog", accept: true, promptText: "answer" })).toBe(true);
@@ -110,6 +116,7 @@ describe("preview stream control", () => {
 
   it("withdraws an offered file picker when the stream drops or stops", () => {
     const onFileChooser = vi.fn();
+
     const events = {
       onFrame: vi.fn(),
       onFileChooser,
@@ -117,6 +124,7 @@ describe("preview stream control", () => {
       onConnectedChange: vi.fn(),
       onUnauthorized: vi.fn(),
     };
+
     const client = createPreviewStreamClient(target, events);
     const socket = FakeSocket.current;
     socket.dispatchEvent(new Event("open"));
@@ -135,6 +143,7 @@ describe("preview stream control", () => {
 
   it("withdraws an offered select menu when the page closes it or the stream drops", () => {
     const onSelectMenu = vi.fn();
+
     const client = createPreviewStreamClient(target, {
       onFrame: vi.fn(),
       onSelectMenu,
@@ -142,8 +151,10 @@ describe("preview stream control", () => {
       onConnectedChange: vi.fn(),
       onUnauthorized: vi.fn(),
     });
+
     const socket = FakeSocket.current;
     socket.dispatchEvent(new Event("open"));
+
     const menu = {
       id: "m1",
       options: [{ label: "One", disabled: false }],
@@ -153,6 +164,7 @@ describe("preview stream control", () => {
       width: 3,
       height: 4,
     };
+
     socket.message(JSON.stringify({ type: "selectMenu", ...menu }));
     expect(onSelectMenu).toHaveBeenLastCalledWith(menu);
     socket.message(JSON.stringify({ type: "selectMenuClosed", id: "older" }));

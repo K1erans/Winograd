@@ -24,7 +24,9 @@ layer("051_ProjectionThreadMessageContext", (it) => {
       const columns = yield* sql<{ readonly name: string; readonly notnull: number }>`
         PRAGMA table_info(projection_thread_messages)
       `;
+
       const context = columns.find((column) => column.name === "context_json");
+
       const migrations = yield* sql<{ readonly migration_id: number }>`
         SELECT migration_id
         FROM effect_sql_migrations

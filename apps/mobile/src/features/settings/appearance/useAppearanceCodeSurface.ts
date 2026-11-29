@@ -8,20 +8,24 @@ import { createNativeReviewDiffStyle } from "../../review/nativeReviewDiffAdapte
 import { createNativeSourceStyle } from "../../files/nativeSourceFileAdapter";
 import { useAppearancePreferences } from "./AppearancePreferencesProvider";
 
-export function useAppearanceCodeSurface(): {
+export interface AppearanceCodeSurface {
   readonly codeSurface: ResolvedMobileCodeSurface;
   readonly codeWordBreak: boolean;
   readonly monoFontFamily: string;
   readonly nativeSourceStyle: ReturnType<typeof createNativeSourceStyle>;
   readonly nativeReviewDiffStyle: ReturnType<typeof createNativeReviewDiffStyle>;
-} {
+}
+
+export function useAppearanceCodeSurface(): AppearanceCodeSurface {
   const { appearance, fontFamilies, monoFontFamily } = useAppearancePreferences();
   const uiFontFamily = fontFamilies.regular;
   const uiBoldFontFamily = fontFamilies.bold;
+
   const codeSurface = useMemo(
     () => resolveMobileCodeSurface(appearance.codeFontSize),
     [appearance.codeFontSize],
   );
+
   const nativeSourceStyle = useMemo(
     () =>
       createNativeSourceStyle(codeSurface, {
@@ -31,6 +35,7 @@ export function useAppearanceCodeSurface(): {
       }),
     [codeSurface, monoFontFamily, uiBoldFontFamily, uiFontFamily],
   );
+
   const nativeReviewDiffStyle = useMemo(
     () =>
       createNativeReviewDiffStyle(codeSurface, appearance.codeWordBreak, {

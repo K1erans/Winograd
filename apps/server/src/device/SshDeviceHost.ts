@@ -5,7 +5,12 @@ import {
   deviceToolInstallMessage,
   type SshDeviceHostConfig,
 } from "@t3tools/contracts";
-import { runSshCommand, baseSshArgs, resolveSshCommand } from "@t3tools/ssh/command";
+import {
+  runSshCommand,
+  baseSshArgs,
+  resolveSshCommand,
+  type RunSshCommandOptions,
+} from "@t3tools/ssh/command";
 import { SshCommandError } from "@t3tools/ssh/errors";
 import * as NetService from "@t3tools/shared/Net";
 import { waitForHttpReady } from "@t3tools/shared/httpReadiness";
@@ -14,6 +19,7 @@ import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
@@ -25,7 +31,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../config.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
-import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
+import { createDeviceHubOperations } from "./DeviceHubOperations.ts";
 import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
 
 const UNHEALTHY_PROBE_LIMIT = 3;
@@ -39,6 +45,7 @@ export class SshWindowsHostError extends Schema.TaggedError<SshWindowsHostError>
     return "Connected over SSH, but this host runs Windows, and SSH device hosts currently need macOS or Linux. To use this machine's devices, run Winograd on it and connect to that environment.";
   }
 }
+
 export const isSshWindowsHostError = Schema.is(SshWindowsHostError);
 
 /** ssh itself refused the connection before the host bootstrap ran. */
@@ -52,6 +59,7 @@ export class SshConnectError extends Schema.TaggedError<SshConnectError>()("SshC
   override get message(): string {
     const here = "the machine running this Winograd server";
     const detail = this.detail.replace(/\.$/u, "");
+
     switch (this.reason) {
       case "host_key_unknown":
         return `SSH encountered an untrusted host key while connecting to ${this.target} from ${here}. Connect once with ssh from there to identify the host and verify its key before accepting it.`;
@@ -66,6 +74,7 @@ export class SshConnectError extends Schema.TaggedError<SshConnectError>()("SshC
     }
   }
 }
+
 export const isSshConnectError = Schema.is(SshConnectError);
 
 const Probe = Schema.Struct({
@@ -73,6 +82,7 @@ const Probe = Schema.Struct({
   tools: Schema.optional(DeviceToolVersions),
   platforms: Schema.Array(DevicePlatformAvailability),
 });
+
 const Started = Schema.Struct({
   ...Probe.fields,
   hubPort: Schema.Int,
@@ -85,21 +95,26 @@ const Started = Schema.Struct({
     serveSimCli: Schema.NullOr(Schema.String),
   }),
 });
+
 const decodeProbe = Schema.decodeUnknownEffect(Schema.fromJsonString(Probe));
 const decodeStarted = Schema.decodeUnknownEffect(Schema.fromJsonString(Started));
+
 const targetFor = (config: SshDeviceHostConfig) => ({
   alias: config.target,
   hostname: config.target,
   username: null,
   port: config.port ?? null,
 });
+
 const identityArgs = (config: SshDeviceHostConfig) =>
   config.identityFile ? ["-i", config.identityFile] : [];
+
 const commandArgs = (script: string) => [
   "sh",
   "-c",
   quoteRemoteArg(remoteDeviceEnvironment + script),
 ];
+
 const bootstrap = (
   config: SshDeviceHostConfig,
   owner: string,
@@ -131,16 +146,21 @@ const SSH_CONNECT_FAILURES: ReadonlyArray<readonly [SshConnectError["reason"], R
   ["resolve", /^ssh: Could not resolve hostname /u],
   ["connect", /^ssh: connect to host /u],
 ];
+
 const explainSshConnectFailure = (
   config: SshDeviceHostConfig,
   error: DeviceHost.DeviceHostError,
 ): DeviceHost.DeviceHostError => {
   const cause = error.cause;
+
   if (!isSshCommandError(cause) || cause.exitCode !== 255) return error;
   const lines = cause.stderr.split(/\r?\n/u).map((line) => line.trim());
+
   for (const [reason, pattern] of SSH_CONNECT_FAILURES) {
     const detail = lines.find((line) => pattern.test(line));
+
     if (detail === undefined) continue;
+
     return new DeviceHost.DeviceHostError({
       hostId: config.id,
       step: error.step,
@@ -152,6 +172,7 @@ const explainSshConnectFailure = (
       }),
     });
   }
+
   return error;
 };
 
@@ -161,6 +182,7 @@ const explainWindowsHost = Effect.fn("SshDeviceHost.explainWindowsHost")(functio
   error: DeviceHost.DeviceHostError,
 ) {
   const cause = error.cause;
+
   // Windows ssh.exe preserves full remote exit statuses such as 9009.
   if (
     !isSshCommandError(cause) ||
@@ -169,6 +191,7 @@ const explainWindowsHost = Effect.fn("SshDeviceHost.explainWindowsHost")(functio
     (cause.exitCode > 254 && cause.exitCode !== 9009)
   )
     return yield* error;
+
   let windows = yield* runSshCommand(targetFor(config), {
     preHostArgs: identityArgs(config),
     remoteCommandArgs: ["echo %OS% $env:OS"],
@@ -177,6 +200,7 @@ const explainWindowsHost = Effect.fn("SshDeviceHost.explainWindowsHost")(functio
     Effect.map(({ stdout }) => /(?:^|\s)Windows_NT(?:\s|$)/u.test(stdout)),
     Effect.orElseSucceed(() => false),
   );
+
   if (!windows) {
     // Git Bash does not expand Windows shell variables, but its Node still reports win32.
     windows = yield* runSshCommand(targetFor(config), {
@@ -188,7 +212,9 @@ const explainWindowsHost = Effect.fn("SshDeviceHost.explainWindowsHost")(functio
       Effect.orElseSucceed(() => false),
     );
   }
+
   if (!windows) return yield* error;
+
   return yield* new DeviceHost.DeviceHostError({
     hostId: config.id,
     step: error.step,
@@ -199,16 +225,20 @@ const explainWindowsHost = Effect.fn("SshDeviceHost.explainWindowsHost")(functio
 const ownerFor = Effect.fn("SshDeviceHost.ownerFor")(function* (hostId: string) {
   const fs = yield* FileSystem.FileSystem;
   const server = yield* ServerConfig.ServerConfig;
+
   const environmentId = yield* fs
     .readFileString(server.environmentIdPath)
     .pipe(Effect.orElseSucceed(() => server.stateDir));
+
   const digest = yield* Digest.Digest;
+
   const owner = yield* digest
     .digest(
       Digest.sha256,
       new TextEncoder().encode(`${environmentId}\0${server.stateDir}\0${hostId}`),
     )
     .pipe(Effect.map(Hex.encode), Effect.orDie);
+
   return owner.slice(0, 24);
 });
 
@@ -222,12 +252,14 @@ export const probe = Effect.fn("SshDeviceHost.probe")(function* (
         explainWindowsHost(config, explainSshConnectFailure(config, error)),
     }),
   );
+
   const value = yield* decodeProbe(result.stdout.trim()).pipe(
     Effect.mapError(
       (cause) =>
         new DeviceHost.DeviceHostError({ hostId: config.id, step: "reading probe result", cause }),
     ),
   );
+
   return {
     id: config.id,
     label: config.label,
@@ -261,6 +293,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
   const parentScope = yield* Scope.Scope;
   const ssh = yield* resolveSshCommand;
   const owner = yield* ownerFor(config.id);
+
   const provide = <A, E>(
     effect: Effect.Effect<
       A,
@@ -279,16 +312,46 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(Digest.Digest, digest),
     );
+
   const lock = yield* Semaphore.make(1);
-  let stopped = false;
-  let activated = false;
-  let wantsAgent = false;
-  let ready:
-    | (DeviceHost.DeviceHostReady & {
-        agentDevice?: DeviceHost.DeviceHostAgentReady["agentDevice"];
-      })
-    | null = null;
-  let connectionScope: Scope.Closeable | null = null;
+
+  type HostReadyState = DeviceHost.DeviceHostReady & {
+    agentDevice?: DeviceHost.DeviceHostAgentReady["agentDevice"];
+  };
+
+  type ForwardedReadyState = DeviceHost.DeviceHostReady & {
+    readonly agentDevice?: DeviceHost.AgentDeviceEndpoint;
+  };
+
+  type HostConnectionState =
+    | { readonly phase: "Stopped"; readonly generation: number; readonly activated: boolean }
+    | {
+        readonly phase: "Connecting";
+        readonly generation: number;
+        readonly scope: Scope.Closeable | null;
+        readonly wantsAgent: boolean;
+        readonly activated: boolean;
+      }
+    | {
+        readonly phase: "Ready";
+        readonly generation: number;
+        readonly scope: Scope.Closeable;
+        readonly ready: HostReadyState;
+        readonly wantsAgent: boolean;
+        readonly activated: true;
+      }
+    | {
+        readonly phase: "Reconnecting";
+        readonly generation: number;
+        readonly attempt: number;
+        readonly wantsAgent: boolean;
+        readonly activated: true;
+      };
+
+  let generationCounter = 0;
+  const nextGeneration = () => ++generationCounter;
+  let state: HostConnectionState = { phase: "Stopped", generation: 0, activated: false };
+
   let summary: DeviceHostSummary = {
     id: config.id,
     label: config.label,
@@ -298,19 +361,23 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     platforms: [],
   };
 
-  const run: DeviceHost.DeviceHostReady["run"] = (command, args, options) =>
-    provide(
-      runSshCommand(targetFor(config), {
-        preHostArgs: identityArgs(config),
-        // Match the hub cwd so relative executables and PATH entries resolve identically.
-        remoteCommandArgs: commandArgs(
-          `cd "$HOME/.t3/device/hosts/${owner}" && exec ${[command, ...args].map(quoteRemoteArg).join(" ")}`,
-        ),
-        keepErrorOutputTail: true,
-        ...(options?.stdin === undefined ? {} : { stdin: options.stdin }),
-        ...(options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
-      }),
-    ).pipe(
+  const run: DeviceHost.DeviceHostReady["run"] = (command, args, options) => {
+    const target = targetFor(config);
+
+    let input: RunSshCommandOptions = {
+      preHostArgs: identityArgs(config),
+      // Match the hub cwd so relative executables and PATH entries resolve identically.
+      remoteCommandArgs: commandArgs(
+        `cd "$HOME/.t3/device/hosts/${owner}" && exec ${[command, ...args].map(quoteRemoteArg).join(" ")}`,
+      ),
+      keepErrorOutputTail: true,
+    };
+
+    if (options?.stdin !== undefined) input = { ...input, stdin: options.stdin };
+
+    if (options?.timeoutMs !== undefined) input = { ...input, timeoutMs: options.timeoutMs };
+
+    return provide(runSshCommand(target, input)).pipe(
       Effect.map((result) => ({ ...result, code: 0 })),
       Effect.catch((error) =>
         Effect.succeed({
@@ -320,6 +387,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         }),
       ),
     );
+  };
 
   const platformAvailability: DeviceHost.DeviceHost["Service"]["platformAvailability"] = (
     platform,
@@ -327,6 +395,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     provide(probe(config, owner)).pipe(
       Effect.map((value) => {
         summary = { ...summary, platforms: value.platforms };
+
         return value.platforms.find((p) => p.platform === platform)!;
       }),
       Effect.orElseSucceed(() => ({
@@ -336,13 +405,20 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       })),
     );
 
-  const connectOnce = Effect.fn("SshDeviceHost.connectOnce")(function* (): Effect.fn.Return<
-    DeviceHost.DeviceHostReady & { agentDevice?: DeviceHost.DeviceHostAgentReady["agentDevice"] },
-    DeviceHost.DeviceHostError
-  > {
-    activated = true;
+  const connectOnce = Effect.fn("SshDeviceHost.connectOnce")(function* (
+    generation: number,
+    wantsAgent: boolean,
+  ): Effect.fn.Return<HostReadyState, DeviceHost.DeviceHostError> {
+    state = {
+      phase: "Connecting",
+      generation,
+      scope: null,
+      wantsAgent,
+      activated: true,
+    };
     const result = yield* provide(bootstrap(config, owner, wantsAgent ? "agent-start" : "start"));
     yield* onStatus("starting");
+
     const remote = yield* decodeStarted(result.stdout.trim()).pipe(
       Effect.mapError(
         (cause) =>
@@ -353,6 +429,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
           }),
       ),
     );
+
     summary = {
       ...summary,
       platforms: remote.platforms,
@@ -360,6 +437,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       hubInstalled: true,
       agentDeviceInstalled: wantsAgent || summary.agentDeviceInstalled,
     };
+
     const hubPort = yield* net.reserveLoopbackPort("127.0.0.1").pipe(
       Effect.mapError(
         (cause) =>
@@ -370,6 +448,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
           }),
       ),
     );
+
     const daemonPort = yield* net.reserveLoopbackPort("127.0.0.1").pipe(
       Effect.mapError(
         (cause) =>
@@ -380,8 +459,16 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
           }),
       ),
     );
+
     const scope = yield* Scope.make();
-    connectionScope = scope;
+    state = {
+      phase: "Connecting",
+      generation,
+      scope,
+      wantsAgent,
+      activated: true,
+    };
+
     const child = yield* spawner
       .spawn(
         ChildProcess.make(
@@ -426,6 +513,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
             new DeviceHost.DeviceHostError({ hostId: config.id, step: "forwarding ports", cause }),
         ),
       );
+
     let stderr = "";
     yield* child.stderr.pipe(
       Stream.decodeText(),
@@ -437,11 +525,12 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       Effect.forkIn(scope),
     );
     const hubOrigin = `http://127.0.0.1:${hubPort}`;
-    const next = {
+
+    const base = {
       nodePath: remote.nodePath,
       // The forward and the remote hub both require the hub's token.
       hub: { origin: hubOrigin, token: remote.hubToken },
-      devices: makeDeviceHubOperations({
+      devices: createDeviceHubOperations({
         hostId: config.id,
         origin: hubOrigin,
         token: remote.hubToken,
@@ -457,20 +546,24 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
                 ),
           ),
       }),
-      ...(remote.daemonPort !== undefined &&
+      helpers: remote.helpers,
+      run,
+    };
+
+    const next: ForwardedReadyState =
+      remote.daemonPort !== undefined &&
       remote.token !== undefined &&
       remote.entryPath !== undefined
         ? {
+            ...base,
             agentDevice: {
               baseUrl: `http://127.0.0.1:${daemonPort}`,
               token: remote.token,
               entryPath: remote.entryPath,
             },
           }
-        : {}),
-      helpers: remote.helpers,
-      run,
-    };
+        : base;
+
     for (const [baseUrl, route] of [
       [next.hub.origin, "/readyz"],
       ...(next.agentDevice ? [[next.agentDevice.baseUrl, "/health"]] : []),
@@ -487,23 +580,38 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
           }),
       }).pipe(Effect.provideService(HttpClient.HttpClient, http));
     }
+
     if (next.agentDevice) yield* onReady({ ...next, agentDevice: next.agentDevice });
-    ready = next.agentDevice
+
+    const readyValue: HostReadyState = next.agentDevice
       ? { ...next, releaseAgentSession: releaseAgentDeviceSession(http, next.agentDevice) }
       : next;
+
+    state = {
+      phase: "Ready",
+      generation,
+      scope,
+      ready: readyValue,
+      wantsAgent,
+      activated: true,
+    };
     yield* onStatus("ready");
+
     // Reconnect also repairs helpers that died while SSH itself stayed connected.
     // A loaded host can miss a probe or two while still working, and reconnecting
     // then drops the forward in use, so only consecutive misses count.
     const unhealthy = Effect.gen(function* () {
       let misses = 0;
+
       while (true) {
         yield* Effect.sleep("10 seconds");
+
         const alive = yield* http.get(`${next.hub.origin}/readyz`).pipe(
           Effect.timeout("5 seconds"),
           Effect.map((r) => r.status === 200),
           Effect.orElseSucceed(() => false),
         );
+
         const daemonAlive = next.agentDevice
           ? yield* http.get(`${next.agentDevice!.baseUrl}/health`).pipe(
               Effect.timeout("5 seconds"),
@@ -511,67 +619,100 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
               Effect.orElseSucceed(() => false),
             )
           : true;
+
         misses = alive && daemonAlive ? 0 : misses + 1;
+
         if (misses >= UNHEALTHY_PROBE_LIMIT) return;
       }
     });
+
     yield* Effect.gen(function* () {
       yield* Effect.raceFirst(child.exitCode.pipe(Effect.ignore), unhealthy);
-      if (stopped || connectionScope !== scope) return;
-      ready = null;
+
+      const enteredReconnect = yield* lock.withPermit(
+        Effect.gen(function* () {
+          if (state.phase !== "Ready" || state.generation !== generation) return false;
+          const deadScope = state.scope;
+          state = {
+            phase: "Reconnecting",
+            generation,
+            attempt: 0,
+            wantsAgent: state.wantsAgent,
+            activated: true,
+          };
+          yield* Scope.close(deadScope, Exit.void);
+
+          return true;
+        }),
+      );
+
+      if (!enteredReconnect) return;
       yield* onStatus("starting", "Reconnecting to device host…");
-      yield* Scope.close(scope, Exit.void);
       let delay = 1000;
+
       while (true) {
-        if (stopped || connectionScope !== scope) return;
+        if (state.phase !== "Reconnecting" || state.generation !== generation) return;
         yield* Effect.sleep(delay);
 
-        // Re-arm the sentinel under the lock so a connection made meanwhile stays current.
-        const result = yield* lock
-          .withPermit(
-            Effect.suspend(() =>
-              stopped || connectionScope !== scope
-                ? Effect.void
-                : connect().pipe(
-                    Effect.asVoid,
-                    Effect.tapError(() =>
-                      Effect.sync(() => {
-                        connectionScope = scope;
-                      }),
-                    ),
-                  ),
-            ),
-          )
-          .pipe(Effect.result);
-        if (result._tag === "Success") return;
-        yield* onStatus("failed", result.failure.message);
-        // A connection made while that was reported must not be left looking failed.
-        yield* lock.withPermit(
-          Effect.suspend(() =>
-            !stopped && connectionScope !== scope && ready ? onStatus("ready") : Effect.void,
-          ),
+        const outcome = yield* lock.withPermit(
+          Effect.gen(function* () {
+            if (state.phase !== "Reconnecting" || state.generation !== generation) {
+              return { kind: "Superseded" } as const;
+            }
+
+            const attemptWantsAgent = state.wantsAgent;
+            const nextAttempt = state.attempt + 1;
+            const result = yield* connect(attemptWantsAgent).pipe(Effect.result);
+
+            if (Result.isSuccess(result)) return { kind: "Reconnected" } as const;
+            state = {
+              phase: "Reconnecting",
+              generation,
+              attempt: nextAttempt,
+              wantsAgent: attemptWantsAgent,
+              activated: true,
+            };
+
+            return { kind: "Failed", message: result.failure.message } as const;
+          }),
         );
+
+        if (outcome.kind !== "Failed") return;
+        yield* onStatus("failed", outcome.message);
         delay = Math.min(delay * 2, 30000);
       }
     }).pipe(Effect.forkIn(parentScope));
-    return next;
+
+    return readyValue;
   });
 
   const closeConnection = Effect.suspend(() => {
-    const failedScope = connectionScope;
-    connectionScope = null;
-    ready = null;
-    return failedScope ? Scope.close(failedScope, Exit.void) : Effect.void;
+    const previous = state;
+
+    const scopeToClose =
+      previous.phase === "Ready" || previous.phase === "Connecting" ? previous.scope : null;
+
+    state = {
+      phase: "Stopped",
+      generation: nextGeneration(),
+      activated: previous.activated,
+    };
+
+    return scopeToClose ? Scope.close(scopeToClose, Exit.void) : Effect.void;
   });
 
-  const connect = Effect.fn("SshDeviceHost.connect")(function* () {
+  const connect = Effect.fn("SshDeviceHost.connect")(function* (wantsAgent: boolean) {
     for (let attempt = 0; ; attempt++) {
-      const result = yield* connectOnce().pipe(
+      const generation = nextGeneration();
+
+      const result = yield* connectOnce(generation, wantsAgent).pipe(
         Effect.onInterrupt(() => closeConnection),
         Effect.result,
       );
-      if (result._tag === "Success") return result.success;
+
+      if (Result.isSuccess(result)) return result.success;
       yield* closeConnection;
+
       // SSH binds after the reservation is released, so a competing bind needs fresh ports.
       if (
         attempt >= 2 ||
@@ -584,8 +725,8 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
   const ensureReady: DeviceHost.DeviceHost["Service"]["ensureReady"] = (onPhase) =>
     lock.withPermit(
       Effect.gen(function* () {
-        stopped = false;
-        if (ready) return ready;
+        if (state.phase === "Ready") return state.ready;
+        const wantsAgent = state.phase === "Reconnecting" ? state.wantsAgent : false;
         summary = yield* provide(probe(config, owner));
         yield* onPhase(
           summary.hubInstalled ? "starting" : "installing",
@@ -593,52 +734,69 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
             ? undefined
             : deviceToolInstallMessage("device hub", summary.tools?.hub),
         );
-        return yield* connect().pipe(
-          Effect.tapError(() =>
-            connectionScope ? Scope.close(connectionScope, Exit.void) : Effect.void,
-          ),
-        );
+
+        return yield* connect(wantsAgent).pipe(Effect.tapError(() => closeConnection));
       }),
     );
+
   const stop = lock.withPermit(
     Effect.gen(function* () {
-      stopped = true;
-      ready = null;
-      if (connectionScope) yield* Scope.close(connectionScope, Exit.void);
-      connectionScope = null;
-      if (activated) yield* provide(bootstrap(config, owner, "stop")).pipe(Effect.ignore);
-      activated = false;
-      wantsAgent = false;
+      const previous = state;
+
+      const scopeToClose =
+        previous.phase === "Ready" || previous.phase === "Connecting" ? previous.scope : null;
+
+      const wasActivated = previous.activated;
+
+      state = {
+        phase: "Stopped",
+        generation: nextGeneration(),
+        activated: false,
+      };
+
+      if (scopeToClose) yield* Scope.close(scopeToClose, Exit.void);
+
+      if (wasActivated) yield* provide(bootstrap(config, owner, "stop")).pipe(Effect.ignore);
     }),
   );
+
   const changeAgent = (enabled: boolean) =>
     lock.withPermit(
       Effect.gen(function* () {
-        wantsAgent = enabled;
-        if (enabled && ready?.agentDevice) return { ...ready, agentDevice: ready.agentDevice };
-        if (!enabled && !ready?.agentDevice) return null;
-        ready = null;
-        const previousScope = connectionScope;
-        connectionScope = null;
-        if (previousScope) yield* Scope.close(previousScope, Exit.void);
-        if (!enabled) yield* provide(bootstrap(config, owner, "stop-agent"));
-        return yield* connect().pipe(
-          Effect.onError(() =>
-            Effect.gen(function* () {
-              const failedScope = connectionScope;
-              connectionScope = null;
-              if (failedScope) yield* Scope.close(failedScope, Exit.void);
+        if (enabled && state.phase === "Ready" && state.ready.agentDevice) {
+          state = { ...state, wantsAgent: true };
 
-              if (enabled) {
-                wantsAgent = false;
-                yield* provide(bootstrap(config, owner, "stop-agent")).pipe(Effect.ignore);
-              }
-            }),
+          return { ...state.ready, agentDevice: state.ready.agentDevice };
+        }
+
+        if (!enabled && !(state.phase === "Ready" && state.ready.agentDevice)) {
+          if (state.phase === "Reconnecting") {
+            state = { ...state, wantsAgent: false };
+          }
+
+          return null;
+        }
+
+        yield* closeConnection;
+
+        if (!enabled) yield* provide(bootstrap(config, owner, "stop-agent"));
+
+        return yield* connect(enabled).pipe(
+          Effect.onError(() =>
+            closeConnection.pipe(
+              Effect.andThen(
+                enabled
+                  ? provide(bootstrap(config, owner, "stop-agent")).pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+            ),
           ),
         );
       }),
     );
+
   yield* Effect.addFinalizer(() => stop);
+
   return {
     id: config.id,
     label: config.label,
@@ -650,7 +808,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         }),
       ),
     ),
-    current: Effect.sync(() => ready),
+    current: Effect.sync(() => (state.phase === "Ready" ? state.ready : null)),
     ensureReady,
     ensureAgentReady: (onPhase) =>
       ensureReady(onPhase).pipe(

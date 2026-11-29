@@ -43,6 +43,7 @@ describe("parseNewThreadLink", () => {
     const result = parseNewThreadLink(
       "?prompt=Rate+me&repo=https://github.com/pingdotgg/t3code.git&provider=Codex&model=gpt-5",
     );
+
     expect(result).toEqual({
       ok: true,
       value: {
@@ -100,6 +101,7 @@ describe("link round trips", () => {
       provider: "claudeAgent",
       model: "opus",
     });
+
     const path = promptLinkAppPath(link);
     expect(path).toBe(new URL(link).pathname + new URL(link).search);
     const parsed = parseNewThreadLink(new URL(link).search);
@@ -113,6 +115,7 @@ describe("link round trips", () => {
       environmentId: EnvironmentId.make("env-1"),
       threadId: ThreadId.make("mcp:1"),
     });
+
     const path = promptLinkAppPath(link);
     expect(path).toBe("/env-1/mcp%3A1");
     const deepLink = promptLinkDeepLink(path!);
@@ -143,6 +146,7 @@ describe("link round trips", () => {
   it("maps links in browsers without URL.canParse, such as Safari before 17", () => {
     const canParse = URL.canParse;
     Reflect.deleteProperty(URL, "canParse");
+
     try {
       expect(promptLinkAppPath("https://app.t3.codes/new?prompt=hi")).toBe("/new?prompt=hi");
       expect(promptLinkAppPath("https://app.t3.codes/")).toBeNull();

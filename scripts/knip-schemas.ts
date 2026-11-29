@@ -35,6 +35,7 @@ function findSchemas({ cwd, configPath, files }: Project) {
         },
       )
     : undefined;
+
   if (config?.errors.length) {
     throw new Error(
       config.errors
@@ -42,17 +43,22 @@ function findSchemas({ cwd, configPath, files }: Project) {
         .join("\n"),
     );
   }
+
   const options: ts.CompilerOptions = {
     module: ts.ModuleKind.NodeNext,
     allowJs: true,
     ...config?.options,
     noEmit: true,
   };
+
   const host = ts.createCompilerHost(options);
   const key = registry.getKeyForCompilationSettings(options);
   host.getSourceFile = (fileName, languageVersionOrOptions) => {
     const text = host.readFile(fileName);
+
     if (text === undefined) return undefined;
+
+    // SAFETY: ts.Path is the brand TypeScript gives resolved file names, which resolvePath produces.
     return registry.acquireDocumentWithKey(
       fileName,
       ts.sys.resolvePath(fileName) as ts.Path,
@@ -65,35 +71,45 @@ function findSchemas({ cwd, configPath, files }: Project) {
       languageVersionOrOptions,
     );
   };
+
   const program = ts.createProgram(
     files.map(([file]) => NodePath.resolve(cwd, file)),
     options,
     host,
   );
+
   const checker = program.getTypeChecker();
+
   return files.flatMap(([filePath, names]) => {
     const source = program.getSourceFile(NodePath.resolve(cwd, filePath));
     const module = source && checker.getSymbolAtLocation(source);
+
     if (!source || !module) return [];
+
     const schemas = checker
       .getExportsOfModule(module)
       .filter((symbol) => names.includes(symbol.name))
       .flatMap((symbol) => {
         const exported =
           symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+
         const target =
           exported.flags & ts.SymbolFlags.Value
             ? exported
             : checker.resolveName(symbol.name, source, ts.SymbolFlags.Value, false);
+
         if (!target) return [];
         const type = checker.getTypeOfSymbolAtLocation(target, target.valueDeclaration ?? source);
         const marker = type.getProperty(schemaTypeId);
+
         if (!marker) return [];
         const markerType = checker.getTypeOfSymbolAtLocation(marker, source);
+
         return markerType.isStringLiteral() && markerType.value === schemaTypeId
           ? [symbol.name]
           : [];
       });
+
     return [[filePath, schemas] as const];
   });
 }
@@ -112,18 +128,23 @@ const WORKERS = Math.min(3, NodeOS.availableParallelism());
 const preprocess = async (options: Parameters<Preprocessor>[0]) => {
   const categories = ["exports", "nsExports", "duplicates"] as const;
   const projects = new Map<string | undefined, Map<string, Set<string>>>();
+
   for (const category of categories) {
     for (const [filePath, issues] of Object.entries(options.issues[category])) {
       if (Object.keys(issues).length === 0) continue;
+
       const configPath = ts.findConfigFile(
         NodePath.dirname(NodePath.resolve(options.cwd, filePath)),
         ts.sys.fileExists,
       );
+
       const files = projects.get(configPath) ?? new Map<string, Set<string>>();
       const names = files.get(filePath) ?? new Set<string>();
+
       for (const issue of Object.values(issues)) {
         for (const { symbol } of issue.symbols ?? [{ symbol: issue.symbol }]) names.add(symbol);
       }
+
       files.set(filePath, names);
       projects.set(configPath, files);
     }
@@ -140,9 +161,11 @@ const preprocess = async (options: Parameters<Preprocessor>[0]) => {
         files: [...files].map(([file, names]) => [file, [...names]]),
       });
     });
+
   const workers = shares
     .filter((share) => share.length > 0)
     .map((share) => new NodeWorkerThreads.Worker(new URL(import.meta.url), { workerData: share }));
+
   const results = await Promise.all(
     workers.map(
       (worker) =>
@@ -154,7 +177,7 @@ const preprocess = async (options: Parameters<Preprocessor>[0]) => {
           });
         }),
     ),
-  ).catch(async (error: unknown) => {
+  ).catch(async (error) => {
     // knip only sets an exit code on a failed preprocessor, so stop the
     // siblings or the failed run waits for their work.
     await Promise.allSettled(workers.map((worker) => worker.terminate()));
@@ -164,17 +187,22 @@ const preprocess = async (options: Parameters<Preprocessor>[0]) => {
   for (const [filePath, names] of results.flat()) {
     for (const category of categories) {
       const issues = options.issues[category][filePath];
+
       if (!issues) continue;
+
       for (const [key, issue] of Object.entries(issues)) {
         const symbols = issue.symbols ?? [{ symbol: issue.symbol }];
+
         if (symbols.length > 0 && symbols.every(({ symbol }) => names.includes(symbol))) {
           delete issues[key];
           options.counters[category]--;
         }
       }
+
       if (Object.keys(issues).length === 0) delete options.issues[category][filePath];
     }
   }
+
   return options;
 };
 

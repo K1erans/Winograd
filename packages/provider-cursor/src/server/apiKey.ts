@@ -11,14 +11,17 @@ const ApiKeyExchange = Schema.Struct({ accessToken: Schema.NonEmptyString });
 /** Trades a user API key for the access token Cursor's RPCs accept, as `@cursor/sdk` does. */
 export const exchangeCursorApiKey = Effect.fn("exchangeCursorApiKey")(function* (apiKey: string) {
   const client = yield* HttpClient.HttpClient;
+
   const response = yield* client.execute(
     HttpClientRequest.post(`${DEFAULT_CURSOR_API_ENDPOINT}/auth/exchange_user_api_key`).pipe(
       HttpClientRequest.bearerToken(apiKey),
       HttpClientRequest.bodyJsonUnsafe({}),
     ),
   );
+
   const { accessToken } = yield* HttpClientResponse.schemaBodyJson(ApiKeyExchange)(
     yield* HttpClientResponse.filterStatusOk(response),
   );
+
   return accessToken;
 }, Effect.timeout("10 seconds"));

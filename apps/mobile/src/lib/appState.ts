@@ -5,6 +5,7 @@ type Listener = () => void;
 
 export function subscribeAppState(onChange: Listener): () => void {
   const subscription = AppState.addEventListener("change", () => onChange());
+
   return () => subscription.remove();
 }
 
@@ -17,6 +18,7 @@ export function subscribeAppActive(onActive: Listener): () => void {
   const subscription = AppState.addEventListener("change", (state) => {
     if (state === "active") onActive();
   });
+
   return () => subscription.remove();
 }
 
@@ -46,16 +48,19 @@ let reduceMotionSubscription: { remove: () => void } | null = null;
 function setReduceMotionEnabled(next: boolean) {
   if (next === reduceMotionEnabled) return;
   reduceMotionEnabled = next;
+
   for (const listener of reduceMotionListeners) listener();
 }
 
 export function subscribeReduceMotion(onChange: Listener): () => void {
   reduceMotionListeners.add(onChange);
+
   if (reduceMotionSubscription === null) {
     const subscription = AccessibilityInfo.addEventListener(
       "reduceMotionChanged",
       setReduceMotionEnabled,
     );
+
     reduceMotionSubscription = subscription;
     // The native event only reports changes; seed the current value once per
     // observation, and drop a seed that resolves after observation stopped.
@@ -66,8 +71,10 @@ export function subscribeReduceMotion(onChange: Listener): () => void {
       () => undefined,
     );
   }
+
   return () => {
     reduceMotionListeners.delete(onChange);
+
     if (reduceMotionListeners.size === 0) {
       reduceMotionSubscription?.remove();
       reduceMotionSubscription = null;

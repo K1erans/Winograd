@@ -57,6 +57,7 @@ async function renderPanel(appContent?: ReactNode) {
   const style = document.head.appendChild(document.createElement("style"));
   style.textContent = "[data-theme-editor-panel]{position:fixed;width:400px;height:300px}";
   stack.defer(() => style.remove());
+
   const screen = stack.use(
     await render(
       <>
@@ -72,10 +73,13 @@ async function renderPanel(appContent?: ReactNode) {
       </>,
     ),
   );
+
   const panel = screen.getByRole("dialog", { name: "Create theme" });
   await expect.element(panel).toBeVisible();
   const owned = stack.move();
+
   return {
+    // SAFETY: the locator resolves to a rendered HTML element.
     panel: panel.element() as HTMLElement,
     [Symbol.asyncDispose]: () => owned.disposeAsync(),
   };
@@ -108,6 +112,7 @@ async function renderBesideSettings() {
   // Settings moves focus in on a later frame; landing after the test focuses the editor, it steals it.
   await expect.element(page.getByRole("button", { name: "Close" })).toHaveFocus();
   const screen = stack.move();
+
   return {
     onSettingsOpenChange,
     onEditorOpenChange,
@@ -130,6 +135,7 @@ async function pressImeEscapes(target: HTMLElement) {
       bubbles: true,
       cancelable: true,
     });
+
     await act(() => {
       if (compositionEnd)
         target.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
@@ -143,6 +149,7 @@ async function pressImeEscapes(target: HTMLElement) {
 async function editorElement(selector: string) {
   const query = () => document.querySelector<HTMLElement>(`[data-theme-editor-panel] ${selector}`);
   await expect.poll(query).toBeTruthy();
+
   return query()!;
 }
 
@@ -163,14 +170,17 @@ describe("ThemeEditorPanel", () => {
 
   it("returns to where the user left it when the window shrinks and grows back", async () => {
     await page.viewport(1280, 900);
+
     // Synthetic pointer ids are not active pointers, so the browser would reject capture.
     using _capture = vi
       .spyOn(HTMLElement.prototype, "setPointerCapture")
       .mockImplementation(() => {});
+
     // Tailwind is not loaded here; give the panel its fixed, card-sized box.
     const style = document.head.appendChild(document.createElement("style"));
     style.textContent = "[data-theme-editor-panel]{position:fixed;width:400px;height:300px}";
     using _style = { [Symbol.dispose]: () => style.remove() };
+
     await using screen = await render(
       <ThemeEditorPanel
         open
@@ -181,28 +191,35 @@ describe("ThemeEditorPanel", () => {
         restoreTheme={() => {}}
       />,
     );
+
     const panel = screen.getByRole("dialog", { name: "Create theme" });
     await expect.element(panel).toBeVisible();
 
+    // SAFETY: the locator resolves to a rendered HTML element.
     dragHeader(panel.element() as HTMLElement, 700, 40);
+    // SAFETY: the locator resolves to a rendered HTML element.
     await expect.poll(() => (panel.element() as HTMLElement).style.left).toBe("700px");
 
     await page.viewport(600, 900);
+    // SAFETY: the locator resolves to a rendered HTML element.
     await expect
       .poll(() => Number.parseFloat((panel.element() as HTMLElement).style.left))
       .toBeLessThan(600);
 
     await page.viewport(1280, 900);
+    // SAFETY: the locator resolves to a rendered HTML element.
     await expect.poll(() => (panel.element() as HTMLElement).style.left).toBe("700px");
   });
 
   it("restores the colors from before the picker opened when Escape closes it", async () => {
     await using _view = await renderPanel();
     const hex = page.getByRole("textbox", { name: "Accent hex value" });
+    // SAFETY: the locator queries an <input>, so its element is an HTMLInputElement.
     const original = (hex.element() as HTMLInputElement).value;
     await userEvent.click(page.getByRole("button", { name: "Choose Accent color" }));
     const hue = page.getByRole("slider", { name: "Accent hue" });
     await expect.element(hue).toBeInTheDocument();
+    // SAFETY: the locator resolves to a rendered HTML element.
     const hueSlider = hue.element() as HTMLElement;
 
     await act(async () => {
@@ -210,6 +227,7 @@ describe("ThemeEditorPanel", () => {
       pointerAt(hueSlider, "pointerup", 0.5);
     });
     await expect.element(hex).not.toHaveValue(original);
+    // SAFETY: the locator queries an <input>, so its element is an HTMLInputElement.
     const edited = (hex.element() as HTMLInputElement).value;
 
     const pickerHex = page.getByRole("textbox", { name: "Accent picker hex value" });
@@ -217,6 +235,7 @@ describe("ThemeEditorPanel", () => {
       pickerHex.element().dispatchEvent(new KeyboardEvent("keydown", IME_ESCAPE_229)),
     );
     await expect.element(hue).toBeInTheDocument();
+    // SAFETY: the locator queries an <input>, so its element is an HTMLInputElement.
     expect((hex.element() as HTMLInputElement).value).toBe(edited);
 
     await act(async () => {
@@ -226,6 +245,7 @@ describe("ThemeEditorPanel", () => {
       pointerAt(hueSlider, "pointermove", 0.75);
       pointerAt(hueSlider, "pointerup", 0.75);
     });
+    // SAFETY: the locator queries an <input>, so its element is an HTMLInputElement.
     expect((hex.element() as HTMLInputElement).value).toBe(original);
   });
 
@@ -243,6 +263,7 @@ describe("ThemeEditorPanel", () => {
 
     await userEvent.keyboard("#3366cc");
     await expect.element(hex).toHaveValue("#3366cc");
+    // SAFETY: the locator queries an <input>, so its element is an HTMLInputElement.
     await act(async () => (hex.element() as HTMLInputElement).blur());
     await expect.element(hex).toHaveValue("#3366cc");
   });
@@ -253,6 +274,7 @@ describe("ThemeEditorPanel", () => {
     await userEvent.fill(page.getByRole("textbox", { name: "Background hex value" }), "#abc");
 
     // Inspect mode cancels the pointerdown, so the hex field keeps focus while it unmounts.
+    // SAFETY: the locator resolves to a rendered HTML element.
     const sidebar = page.getByTestId("app-sidebar").element() as HTMLElement;
     await act(async () => pointerAt(sidebar, "pointerdown", 0.5));
 
@@ -297,11 +319,13 @@ describe("ThemeEditorPanel", () => {
   it("closes on a second Escape from the Custom CSS editor without closing Settings", async () => {
     await using view = await renderBesideSettings();
     await editorElement("button[aria-expanded]");
+
     const cssToggle = Array.from(
       document.querySelectorAll<HTMLButtonElement>(
         "[data-theme-editor-panel] button[aria-expanded]",
       ),
     ).find((button) => button.textContent?.includes("Custom CSS"));
+
     expect(cssToggle).toBeDefined();
     cssToggle!.click();
 
@@ -333,6 +357,7 @@ describe("ThemeEditorPanel", () => {
     await using view = await renderBesideSettings();
     (await editorElement('[aria-label="Use advanced theme colors"]')).click();
 
+    // SAFETY: the locator queries an <input>, so its element is an HTMLInputElement.
     const filter = (await editorElement('input[aria-label="Filter colors"]')) as HTMLInputElement;
     filter.focus();
     await userEvent.keyboard("accent");
@@ -365,6 +390,7 @@ describe("ThemeEditorPanel", () => {
     await using view = await renderBesideSettings();
     (await editorElement('[aria-label="Use advanced theme colors"]')).click();
 
+    // SAFETY: the locator queries an <input>, so its element is an HTMLInputElement.
     const filter = (await editorElement('input[aria-label="Filter colors"]')) as HTMLInputElement;
     filter.focus();
     await userEvent.keyboard("accent");

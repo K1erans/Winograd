@@ -55,6 +55,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { TelemetryExportSettings } from "./TelemetryExportSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate } from "effect";
 
 const NUMBER_FORMAT = new Intl.NumberFormat();
 
@@ -64,12 +65,15 @@ function formatCount(value: number): string {
 
 function RelativeTimeNoWrap(props: { value: DateTime.Utc }) {
   const relative = useRelativeTimeState(DateTime.formatIso(props.value));
+
   if (relative.status !== "relative") return null;
+
   return relative.label.replaceAll(" ", "\u00a0");
 }
 
 function shortenTraceId(traceId: string): string {
   if (traceId.length <= 32) return traceId;
+
   return `${traceId.slice(0, 18)}...${traceId.slice(-10)}`;
 }
 
@@ -200,6 +204,7 @@ function DiagnosticsTable({
 
 function TraceIdCell({ traceId }: { traceId: string }) {
   const gt = useGT();
+
   const { copyToClipboard, isCopied: copied } = useCopyToClipboard({
     target: {
       target: "trace ID",
@@ -242,8 +247,10 @@ function formatProcessType(
   resolve: MessageResolver,
 ): string {
   if (process.depth > 0) return resolve(msg("Subprocess"));
+
   if (/\b(codex|claude|opencode|cursor)\b/i.test(process.command))
     return resolve(msg("Agent", { $context: "process type" }));
+
   return resolve(msg("Process", { $context: "process type" }));
 }
 
@@ -305,6 +312,7 @@ function visibleProcessTree(
     }
 
     visible.push(process);
+
     if (collapsedPids.has(process.pid)) {
       hiddenChildDepth = process.depth;
     }
@@ -334,11 +342,13 @@ function ProcessDiagnosticsTable({
   const toggleProcess = (pid: number) => {
     setCollapsedPids((previous) => {
       const next = new Set(previous);
+
       if (next.has(pid)) {
         next.delete(pid);
       } else {
         next.add(pid);
       }
+
       return next;
     });
   };
@@ -499,6 +509,7 @@ function ProcessResourceHistoryChart({
         {buckets.map((bucket) => {
           const peakHeight = Math.max(2, (bucket.maxCpuPercent / maxCpuPercent) * 100);
           const averageHeight = Math.max(2, (bucket.avgCpuPercent / maxCpuPercent) * 100);
+
           return (
             <SharedTooltipTrigger
               key={DateTime.formatIso(bucket.startedAt)}
@@ -542,6 +553,7 @@ function ResourceHistoryWindowSelector({
   onSelect: (windowMs: number) => void;
 }) {
   const gt = useGT();
+
   return (
     <ToggleGroup
       aria-label={gt("Process history period")}
@@ -551,6 +563,7 @@ function ResourceHistoryWindowSelector({
         const selected = RESOURCE_HISTORY_WINDOWS.find(
           (option) => String(option.windowMs) === next[0],
         );
+
         if (selected) onSelect(selected.windowMs);
       }}
     >
@@ -571,8 +584,10 @@ function ProcessResourceHistoryTable({
   emptyLabel: string;
 }) {
   const m = useMessages();
+
   const shallowestChildDepth = processes.reduce<number | null>((minDepth, process) => {
     if (process.isServerRoot) return minDepth;
+
     return minDepth === null ? process.depth : Math.min(minDepth, process.depth);
   }, null);
 
@@ -743,6 +758,7 @@ function DiagnosticsRefreshButton({
 
 export function DiagnosticsSettingsPanel() {
   const { environment } = useSettingsScope();
+
   // Signals and pending UI state belong to one environment, so a scope switch starts fresh.
   return <DiagnosticsSettingsBody key={environment?.environmentId ?? ""} />;
 }
@@ -756,10 +772,12 @@ function DiagnosticsSettingsBody() {
   const observability = environment?.serverConfig?.observability;
   const availableEditors = environment?.serverConfig?.availableEditors;
   const canOpenHostEditor = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+
   const session = useEnvironmentQuery(
     environmentId === null ? null : environmentSession.sessionStateAtom(environmentId),
     m,
   );
+
   const diagnosticsAccess = resolveUsageAccess(
     {
       connectionPhase: environment?.connection.phase ?? "available",
@@ -768,21 +786,27 @@ function DiagnosticsSettingsBody() {
     },
     m,
   );
+
   const canReadDiagnostics = diagnosticsAccess.canReadDiagnostics;
+
   const signalServerProcess = useAtomCommand(serverEnvironment.signalProcess, {
     reportFailure: false,
   });
+
   const openInEditor = useOpenInPreferredEditor(environmentId, availableEditors ?? []);
   const [resourceWindowMs, setResourceWindowMs] = useState(15 * 60_000);
+
   const selectedResourceWindow =
     RESOURCE_HISTORY_WINDOWS.find((option) => option.windowMs === resourceWindowMs) ??
     RESOURCE_HISTORY_WINDOWS[1];
+
   const { data, error, isPending, refresh } = useEnvironmentQuery(
     environmentId === null || !canReadDiagnostics
       ? null
       : serverEnvironment.traceDiagnostics({ environmentId, input: {} }),
     m,
   );
+
   const {
     data: processData,
     error: processError,
@@ -794,6 +818,7 @@ function DiagnosticsSettingsBody() {
       : serverEnvironment.processDiagnostics({ environmentId, input: {} }),
     m,
   );
+
   const {
     data: resourceData,
     error: resourceError,
@@ -811,6 +836,7 @@ function DiagnosticsSettingsBody() {
         }),
     m,
   );
+
   const [isOpeningLogsDirectory, setIsOpeningLogsDirectory] = useState(false);
   const [openLogsDirectoryError, setOpenLogsDirectoryError] = useState<string | null>(null);
   const [signalingPid, setSignalingPid] = useState<number | null>(null);
@@ -818,6 +844,7 @@ function DiagnosticsSettingsBody() {
 
   const openLogsDirectory = () => {
     const logsDirectoryPath = observability?.logsDirectoryPath ?? null;
+
     if (!logsDirectoryPath) return;
 
     if (
@@ -832,7 +859,8 @@ function DiagnosticsSettingsBody() {
     void (async () => {
       const result = await openInEditor(logsDirectoryPath);
       setIsOpeningLogsDirectory(false);
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+      if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         setOpenLogsDirectoryError(
           error instanceof Error
@@ -846,9 +874,11 @@ function DiagnosticsSettingsBody() {
   const isInitialLoading = isPending && data === null;
   const isProcessInitialLoading = isProcessPending && processData === null;
   const isResourceInitialLoading = isResourcePending && resourceData === null;
+
   // Wait for initial tables to stabilize search targets; later loads must preserve export drafts.
   const [exportFormEnvironmentId, setExportFormEnvironmentId] =
     useState<typeof environmentId>(null);
+
   if (
     exportFormEnvironmentId !== environmentId &&
     canReadDiagnostics &&
@@ -858,24 +888,30 @@ function DiagnosticsSettingsBody() {
   ) {
     setExportFormEnvironmentId(environmentId);
   }
+
   const signalProcess = async (pid: number, signal: ServerProcessSignal) => {
     const targetEnvironmentId = environmentId;
     const process = processData?.processes.find((entry) => entry.pid === pid);
+
     if (
       targetEnvironmentId === null ||
       process === undefined ||
       !readEnvironmentScope(targetEnvironmentId, AuthEnvironmentMaintainScope)
     )
       return;
+
     if (signalingPidRef.current !== null) return;
     signalingPidRef.current = pid;
     setSignalingPid(pid);
+
     const clearSignaling = () => {
       signalingPidRef.current = null;
       setSignalingPid(null);
     };
+
     if (signal === "SIGKILL") {
       let confirmed = false;
+
       try {
         confirmed = await ensureLocalApi().dialogs.confirm(
           gt("Send SIGKILL to process {pid}? This cannot be handled by the process.", { pid }),
@@ -891,17 +927,22 @@ function DiagnosticsSettingsBody() {
               ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
               : gt("Failed to send {signal}.", { signal }),
         });
+
         return;
       }
+
       if (!confirmed) {
         clearSignaling();
+
         return;
       }
     }
+
     // The server rejects a pid whose start time no longer matches, so a process that exited
     // during confirmation is never signaled by mistake.
     if (!readEnvironmentScope(targetEnvironmentId, AuthEnvironmentMaintainScope)) {
       clearSignaling();
+
       return;
     }
 
@@ -909,8 +950,10 @@ function DiagnosticsSettingsBody() {
       environmentId: targetEnvironmentId,
       input: { pid, startTimeMs: process.startTimeMs, signal },
     });
+
     clearSignaling();
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add({
@@ -922,11 +965,14 @@ function DiagnosticsSettingsBody() {
               : gt("Failed to send {signal}.", { signal }),
         });
       }
+
       return;
     }
+
     if (!result.value.signaled) {
       const message = Option.getOrUndefined(result.value.message);
       refreshProcesses();
+
       if (isStaleProcessSignalMessage(message)) {
         toastManager.add({
           type: "info",
@@ -935,6 +981,7 @@ function DiagnosticsSettingsBody() {
             "The process is not a child of the T3 Server. It might already have exited.",
           ),
         });
+
         return;
       }
 
@@ -943,14 +990,17 @@ function DiagnosticsSettingsBody() {
         title: gt("Could not send {signal}", { signal }),
         description: message ?? gt("Failed to send {signal}.", { signal }),
       });
+
       return;
     }
+
     refreshProcesses();
   };
 
   const processDiagnosticsError = processData ? Option.getOrNull(processData.error) : null;
   const processResourceError = resourceData ? Option.getOrNull(resourceData.error) : null;
   const traceDiagnosticsError = data ? Option.getOrNull(data.error) : null;
+
   const traceDiagnosticsPartialFailure = data
     ? Option.getOrElse(data.partialFailure, () => false)
     : false;

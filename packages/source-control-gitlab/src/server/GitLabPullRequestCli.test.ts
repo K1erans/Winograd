@@ -2,10 +2,13 @@ import { afterEach, assert, describe, expect, it, vi } from "@effect/vitest";
 import { VcsProcessExitError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
+import { Predicate } from "effect";
 
 const mockedExecute = vi.fn<GitLabCli.GitLabCli["Service"]["execute"]>();
 
@@ -66,14 +69,61 @@ function notes(count: number, firstId: number): string {
 }
 
 const author = { id: 1, username: "bilal" };
+
 const labelPermission = output(
   JSON.stringify({
     data: { project: { mergeRequest: { userPermissions: { adminMergeRequest: false } } } },
   }),
 );
+
 const reviewer = { id: 5, username: "octocat" };
 
-function mergeRequestJson(overrides: Record<string, unknown>): string {
+type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | ReadonlyArray<JsonValue>
+  | { readonly [key: string]: JsonValue };
+
+type JsonObject = Readonly<Record<string, JsonValue>>;
+
+const decodeGraphqlRequest = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      query: Schema.String,
+      variables: Schema.Record(Schema.String, Schema.Json),
+    }),
+  ),
+);
+
+const decodeJsonObjectArray = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Array(Schema.Record(Schema.String, Schema.Json))),
+);
+
+const decodeBlobPathsRequest = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      variables: Schema.Struct({
+        paths: Schema.Array(Schema.String),
+      }),
+    }),
+  ),
+);
+
+const decodeStatsVariablesRequest = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      variables: Schema.Struct({
+        fullPath: Schema.String,
+        iids: Schema.Array(Schema.String),
+      }),
+    }),
+  ),
+);
+
+function mergeRequestJson(overrides: JsonObject): string {
   return JSON.stringify({
     iid: 7,
     title: "Merge request 7",
@@ -91,7 +141,7 @@ function commitJson(id: string) {
   return { id, title: "Commit", committed_date: "2026-07-01T00:00:00Z" };
 }
 
-function sourceBranchJson(overrides: Record<string, unknown>): string {
+function sourceBranchJson(overrides: JsonObject): string {
   return JSON.stringify({
     data: {
       project: {
@@ -115,6 +165,7 @@ function argsOfCall(index: number): ReadonlyArray<string> {
 function callAt(index: number) {
   const call = mockedExecute.mock.calls[index];
   assert.isDefined(call);
+
   return call[0];
 }
 
@@ -146,10 +197,7 @@ function graphqlListPage(
 }
 
 function graphqlRequestOf(index: number) {
-  return JSON.parse(callAt(index).stdin ?? "{}") as {
-    readonly query: string;
-    readonly variables: Record<string, unknown>;
-  };
+  return decodeGraphqlRequest(callAt(index).stdin ?? "{}");
 }
 
 afterEach(() => {
@@ -161,6 +209,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
     Effect.gen(function* () {
       mockedExecute.mockImplementation(({ stdin }) => {
         const { variables } = JSON.parse(stdin ?? "{}");
+
         return Effect.succeed(
           output(
             JSON.stringify({
@@ -184,10 +233,12 @@ layer("GitLabPullRequestCli.layer", (it) => {
       const reference = { cwd: "/w", repository: "acme/web", host: "gitlab.internal" };
       expect(yield* cli.getListStates({ ...reference, numbers: [] })).toEqual(new Map());
       expect(mockedExecute).not.toHaveBeenCalled();
+
       const decisions = yield* cli.getListStates({
         ...reference,
         numbers: Array.from({ length: 101 }, (_, index) => index + 1),
       });
+
       expect(callAt(0).host).toBe(reference.host);
       expect(callAt(1).host).toBe(reference.host);
       expect(decisions.size).toBe(101);
@@ -251,9 +302,11 @@ layer("GitLabPullRequestCli.layer", (it) => {
 
       assert.strictEqual(batch.items.length, 150);
       assert.isTrue(batch.truncated);
+
       for (const index of [0, 1]) {
         expect(argsOfCall(index)[1]).toContain("per_page=100");
       }
+
       expect(argsOfCall(0)[1]).toContain("page=1");
       expect(argsOfCall(1)[1]).toContain("page=2");
     }),
@@ -293,6 +346,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
     Effect.gen(function* () {
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
       const reviews = ["none", "review-required", "changes-requested"] as const;
+
       for (const review of reviews) {
         mockedExecute.mockReturnValueOnce(Effect.succeed(output(mergeRequests(1, 1))));
         yield* cli.listMergeRequests({
@@ -308,8 +362,10 @@ layer("GitLabPullRequestCli.layer", (it) => {
 
       const sent = reviews.map((_, call) => {
         const params = new URLSearchParams((argsOfCall(call)[1] ?? "").split("?")[1]);
+
         return [params.get("approved_by_ids[]"), params.get("approved_by_usernames[]")];
       });
+
       expect(sent).toEqual([
         ["None", null],
         [null, null],
@@ -438,25 +494,41 @@ layer("GitLabPullRequestCli.layer", (it) => {
         )
         .mockReturnValueOnce(Effect.succeed(output(mergeRequests(1, 2))));
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
       const list = (cursor?: { updatedBefore: string; delivered: number; resumeAfter?: string }) =>
-        cli.listMergeRequests({
-          cwd: "/w",
-          repository: "acme/web",
-          state: "open",
-          involvement: "all",
-          viewer: "bilal",
-          limit: 10,
-          // A cursor, not the host's current answer, picks the API.
-          graphql: cursor?.resumeAfter === undefined,
-          ...(cursor === undefined ? {} : { cursor }),
-        });
+        cli.listMergeRequests(
+          cursor === undefined
+            ? {
+                cwd: "/w",
+                repository: "acme/web",
+                state: "open",
+                involvement: "all",
+                viewer: "bilal",
+                limit: 10,
+                // A cursor, not the host's current answer, picks the API.
+                graphql: true,
+              }
+            : {
+                cwd: "/w",
+                repository: "acme/web",
+                state: "open",
+                involvement: "all",
+                viewer: "bilal",
+                limit: 10,
+                // A cursor, not the host's current answer, picks the API.
+                graphql: cursor.resumeAfter === undefined,
+                cursor,
+              },
+        );
 
       yield* list({ updatedBefore: "2026-07-03T00:00:00Z", delivered: 10 });
       const fellBack = yield* list();
+
       // A resumed GraphQL read stays on GraphQL and fails, since REST would read `delivered` as an offset.
       const resumed = yield* Effect.result(
         list({ updatedBefore: "2026-07-03T00:00:00Z", delivered: 10, resumeAfter: "c1" }),
       );
+
       const commandFailed = yield* list();
 
       expect(fellBack.items.map((item) => item.number)).toEqual([1]);
@@ -470,10 +542,11 @@ layer("GitLabPullRequestCli.layer", (it) => {
         "projects/acme%2Fweb/merge_requests",
       ]);
       expect(commandFailed.items.map((item) => item.number)).toEqual([2]);
-      expect(resumed).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "GitLabMergeRequestReadError" },
-      });
+      expect(Result.isFailure(resumed)).toBe(true);
+
+      if (Result.isFailure(resumed)) {
+        expect(resumed.failure).toBeInstanceOf(GitLabPullRequestCli.GitLabMergeRequestReadError);
+      }
     }),
   );
 
@@ -530,7 +603,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
 
   it.effect("advances the cursor through malformed raw rows", () =>
     Effect.gen(function* () {
-      const rows = JSON.parse(mergeRequests(2, 1)) as ReadonlyArray<unknown>;
+      const rows = decodeJsonObjectArray(mergeRequests(2, 1));
       mockedExecute.mockReturnValueOnce(
         Effect.succeed(output(JSON.stringify([{ iid: "malformed" }, ...rows]))),
       );
@@ -595,10 +668,12 @@ layer("GitLabPullRequestCli.layer", (it) => {
   it.effect("reads a page of merge requests larger than the VCS default output limit", () =>
     Effect.gen(function* () {
       const vcsDefaultMaxOutputBytes = 1_000_000;
-      const rows = (JSON.parse(mergeRequests(100, 1)) as ReadonlyArray<object>).map((row) => ({
+
+      const rows = decodeJsonObjectArray(mergeRequests(100, 1)).map((row) => ({
         ...row,
         description: "x".repeat(20_000),
       }));
+
       const response = JSON.stringify(rows);
       expect(Buffer.byteLength(response)).toBeGreaterThan(vcsDefaultMaxOutputBytes);
       mockedExecute.mockImplementationOnce(({ maxOutputBytes = vcsDefaultMaxOutputBytes }) =>
@@ -660,9 +735,11 @@ layer("GitLabPullRequestCli.layer", (it) => {
             if (args[0] === "mr" && args[1] === "rebase") {
               return Effect.sync(() => {
                 currentHeadSha = `${headSha}-rebased`;
+
                 return output("");
               });
             }
+
             if (args[0] === "api") {
               return Effect.succeed(
                 output(
@@ -672,6 +749,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
                 ),
               );
             }
+
             if (args.includes("--rebase") || args[args.indexOf("--sha") + 1] !== currentHeadSha) {
               return Effect.fail(
                 new GitLabCli.GitLabCliCommandError({
@@ -686,6 +764,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
                 }),
               );
             }
+
             return Effect.succeed(output(""));
           });
 
@@ -717,6 +796,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
             ],
           ]);
         }
+
         expect(mockedExecute).toHaveBeenCalledTimes(mergeMethod === "rebase" ? 6 : 4);
       }),
   );
@@ -748,6 +828,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
 
       // A rebase cannot be pinned, so a head that moved refuses it before rebasing.
       mockedExecute.mockClear();
+
       const refused = yield* Effect.flip(
         cli.runMergeRequestAction({
           cwd: "/w",
@@ -758,6 +839,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
           expectedHeadSha: "reviewed-head",
         }),
       );
+
       expect(refused._tag).toBe("GitLabMutationRefusedError");
       expect(mockedExecute.mock.calls.map(([call]) => call.args[1])).not.toContain("rebase");
     }),
@@ -823,6 +905,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
       Effect.gen(function* () {
         const credits =
           "Co-authored-by: Ada <ada@example.com>\nCo-authored-by: Claude <noreply@anthropic.com>";
+
         mockedExecute.mockImplementation(({ args }) =>
           Effect.succeed(
             output(
@@ -943,10 +1026,13 @@ layer("GitLabPullRequestCli.layer", (it) => {
         expect(mockedExecute.mock.calls.map(([input]) => input.args)).toEqual([
           ["api", "projects/acme%2Fweb/merge_requests/7"],
         ]);
-        expect(result).toMatchObject({
-          _tag: "Failure",
-          failure: { _tag: "GitLabDiffRefsUnavailableError" },
-        });
+        expect(Result.isFailure(result)).toBe(true);
+
+        if (Result.isFailure(result)) {
+          expect(result.failure).toBeInstanceOf(
+            GitLabPullRequestCli.GitLabDiffRefsUnavailableError,
+          );
+        }
       }),
   );
 
@@ -1084,8 +1170,13 @@ layer("GitLabPullRequestCli.layer", (it) => {
       );
 
       expect(argsOfCall(1)[1]).toBe("projects/acme%2Fweb/merge_requests/7/commits?per_page=2");
+
       if (expected === "GitLabRevertUnavailableError") {
-        expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: expected } });
+        expect(Result.isFailure(result)).toBe(true);
+
+        if (Result.isFailure(result)) {
+          expect(Predicate.isTagged(result.failure, expected)).toBe(true);
+        }
       } else {
         expect(JSON.parse(callAt(2).stdin ?? "")).toEqual({ branch: expected, ref: "main" });
       }
@@ -1118,10 +1209,13 @@ layer("GitLabPullRequestCli.layer", (it) => {
         }),
       );
 
-      expect(result).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "GitLabRevertUnavailableError", reason: "not-merged" },
-      });
+      expect(Result.isFailure(result)).toBe(true);
+
+      if (Result.isFailure(result)) {
+        expect(result.failure).toBeInstanceOf(GitLabPullRequestCli.GitLabRevertUnavailableError);
+        expect(result.failure).toMatchObject({ reason: "not-merged" });
+      }
+
       expect(mockedExecute).toHaveBeenCalledTimes(1);
     }),
   );
@@ -1269,6 +1363,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
 
         let patch = "";
         let cursor: string | undefined;
+
         do {
           const slice = yield* cli.getMergeRequestDiff({ ...target, cursor });
           patch += slice.patch;
@@ -1309,6 +1404,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
         .mockReturnValueOnce(Effect.succeed(output(diffPage(0))))
         .mockReturnValueOnce(Effect.succeed(output(diffPage(100, 3))));
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
       const target = {
         cwd: "/w",
         repository: "acme/web",
@@ -1322,6 +1418,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
 
       const commitPath =
         "projects/acme%2Fweb/repository/commits/a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0/diff";
+
       expect(argsOfCall(0)[1]).toBe(`${commitPath}?per_page=100&page=1`);
       expect(argsOfCall(1)[1]).toBe(`${commitPath}?per_page=100&page=2`);
       assert.isNull(second.nextCursor);
@@ -1366,7 +1463,8 @@ layer("GitLabPullRequestCli.layer", (it) => {
       );
 
       assert.strictEqual(error._tag, "GitLabDiffCommitParentUnavailableError");
-      if (error._tag === "GitLabDiffCommitParentUnavailableError") {
+
+      if (Predicate.isTagged(error, "GitLabDiffCommitParentUnavailableError")) {
         assert.strictEqual(error.commit, "a1b2c3d");
       }
     }),
@@ -1427,7 +1525,8 @@ layer("GitLabPullRequestCli.layer", (it) => {
       );
 
       assert.strictEqual(error._tag, "GitLabDiffFileContentsUnavailableError");
-      if (error._tag === "GitLabDiffFileContentsUnavailableError") {
+
+      if (Predicate.isTagged(error, "GitLabDiffFileContentsUnavailableError")) {
         assert.strictEqual(error.path, "assets/logo.png");
         assert.strictEqual(error.reason, "binary");
       }
@@ -1808,6 +1907,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
     Effect.gen(function* () {
       mockedExecute.mockReturnValue(Effect.succeed(output("{}")));
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
       const approval = {
         cwd: "/w",
         repository: "acme/web",
@@ -1915,8 +2015,10 @@ layer("GitLabPullRequestCli.layer", (it) => {
       const others = Array.from({ length: 100 }, (_, index) =>
         index === 0 ? null : { id: index, name: "thumbsup", user: { username: "julius" } },
       );
+
       const page = (awards: ReadonlyArray<unknown>) =>
         Effect.succeed(output(JSON.stringify(awards)));
+
       mockedExecute.mockReturnValueOnce(
         Effect.succeed(output(JSON.stringify({ username: "bilal" }))),
       );
@@ -1931,6 +2033,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
       mockedExecute.mockReturnValueOnce(page(others));
       mockedExecute.mockReturnValueOnce(page([]));
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
       const remove = {
         cwd: "/w",
         repository: "acme/web",
@@ -2049,6 +2152,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
       const detailOutput = output(
         mergeRequestJson({ head_pipeline: { id: 31, project_id: 12, status: "success" } }),
       );
+
       const failedChild = { name: "deploy", downstream_pipeline: { status: "failed" } };
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
 
@@ -2077,11 +2181,13 @@ layer("GitLabPullRequestCli.layer", (it) => {
               ? bridges
               : Effect.succeed(detailOutput),
         );
+
         const detail = yield* cli.getMergeRequestDetail({
           cwd: "/w",
           repository: "acme/web",
           number: 7,
         });
+
         expect(
           detail.checks.map((check) => [check.name, check.status]),
           scenario,
@@ -2233,7 +2339,8 @@ layer("GitLabPullRequestCli.layer", (it) => {
         .setLabels({ cwd: "/w", repository: "acme/web", number: 7, labels: ["bug"], applied: true })
         .pipe(Effect.flip);
 
-      expect(result).toMatchObject({ _tag: "GitLabUnknownLabelError", labels: ["bug"] });
+      expect(result).toBeInstanceOf(GitLabPullRequestCli.GitLabUnknownLabelError);
+      expect(result).toMatchObject({ labels: ["bug"] });
       expect(argsOfCall(0)[1]).toBe("projects/acme%2Fweb/labels/bug?include_ancestor_groups=true");
       expect(mockedExecute.mock.calls.some(([call]) => call.args.includes("PUT"))).toBe(false);
     }),
@@ -2330,9 +2437,11 @@ layer("GitLabPullRequestCli.layer", (it) => {
   ])("refuses to delete the source branch when it is $reason", ({ reason, source, branch }) =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(Effect.succeed(output(sourceBranchJson(source))));
+
       if (branch !== undefined) {
         mockedExecute.mockReturnValueOnce(Effect.succeed(output(JSON.stringify(branch))));
       }
+
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
 
       const error = yield* cli
@@ -2344,7 +2453,8 @@ layer("GitLabPullRequestCli.layer", (it) => {
         })
         .pipe(Effect.flip);
 
-      expect(error).toMatchObject({ _tag: "GitLabBranchDeletionRefusedError", reason });
+      expect(error).toBeInstanceOf(GitLabPullRequestCli.GitLabBranchDeletionRefusedError);
+      expect(error).toMatchObject({ reason });
       expect(mockedExecute).toHaveBeenCalledTimes(branch === undefined ? 1 : 2);
     }),
   );
@@ -2441,6 +2551,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
   it.effect("asks GraphQL for merge request label colours the single REST GET cannot return", () =>
     Effect.gen(function* () {
       const restLabels = ["bug", ...Array.from({ length: 100 }, (_, index) => `extra-${index}`)];
+
       const graphqlNodes = [
         { title: "bug", color: "#E24329", description: "Something is broken" },
         ...Array.from({ length: 99 }, (_, index) => ({
@@ -2448,6 +2559,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
           color: "#FFFFFF",
         })),
       ];
+
       mockedExecute.mockImplementation(({ args }) =>
         Effect.succeed(
           output(
@@ -2842,9 +2954,8 @@ layer("GitLabPullRequestCli.layer", (it) => {
         ),
       );
       mockedExecute.mockImplementation((request) => {
-        const body = JSON.parse(request.stdin ?? "{}") as {
-          readonly variables: { readonly paths: ReadonlyArray<string> };
-        };
+        const body = decodeBlobPathsRequest(request.stdin ?? "{}");
+
         return Effect.succeed(
           output(
             JSON.stringify({
@@ -2881,20 +2992,16 @@ layer("GitLabPullRequestCli.layer", (it) => {
     () =>
       Effect.gen(function* () {
         const variablesOf = (stdin: string | undefined) =>
-          (
-            JSON.parse(stdin ?? "{}") as {
-              readonly variables: {
-                readonly fullPath: string;
-                readonly iids: ReadonlyArray<string>;
-              };
-            }
-          ).variables;
+          decodeStatsVariablesRequest(stdin ?? "{}").variables;
+
         mockedExecute.mockImplementation((request) => {
           const { fullPath, iids } = variablesOf(request.stdin);
+
           // GitLab answers only what it has (iid 3 is missing), and one project's read fails.
           const nodes = iids
             .filter((iid) => iid !== "3")
             .map((iid) => ({ iid, diffStatsSummary: { additions: Number(iid), deletions: 1 } }));
+
           return Effect.succeed(
             output(
               JSON.stringify(
@@ -2931,6 +3038,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
         expect(
           mockedExecute.mock.calls.map(([request]) => {
             const { fullPath, iids } = variablesOf(request.stdin);
+
             return [fullPath, iids.length];
           }),
         ).toEqual([
@@ -2952,15 +3060,22 @@ layer("GitLabPullRequestCli.layer", (it) => {
         cwd: "/w",
         cause: null,
       });
+
       mockedExecute.mockReturnValueOnce(Effect.fail(error));
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
       const result = yield* Effect.result(
         cli.listMergeRequestStats({
           cwd: "/w",
           changeRequests: [{ repository: "acme/web", number: 7 }],
         }),
       );
-      expect(result).toMatchObject({ _tag: "Failure", failure: error });
+
+      expect(Result.isFailure(result)).toBe(true);
+
+      if (Result.isFailure(result)) {
+        expect(result.failure).toBe(error);
+      }
     }),
   );
 
@@ -2992,6 +3107,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
       web_url: "https://gitlab.com/acme/web/-/pipelines/9",
       source: "merge_request_event",
     };
+
     const stages = JSON.stringify({
       data: {
         project: {
@@ -3158,6 +3274,7 @@ it("asks for a numeric reference's iid besides the recent issues and merge reque
     ["order_by", "updated_at"],
     ["sort", "desc"],
   ];
+
   expect(GitLabPullRequestCli.referenceSearches("12")).toEqual([
     { kind: "issue", params: [["iids[]", "12"]] },
     { kind: "change-request", params: [["iids[]", "12"]] },

@@ -31,6 +31,7 @@ const shared = {
     SecureRandom.SecureRandom,
   ],
 };
+
 const AttachmentUploadTool = Tool.make("t3_attachment_prepare_upload", {
   ...shared,
   description:
@@ -41,12 +42,14 @@ const AttachmentUploadTool = Tool.make("t3_attachment_prepare_upload", {
     uploadUrl: Schema.optionalKey(Schema.String),
   }),
 }).annotate(Tool.Destructive, true);
+
 const AttachmentDiscardTool = Tool.make("t3_attachment_discard", {
   ...shared,
   description: "Discard a pending upload (not a sent attachment).",
   parameters: AttachmentDeleteInput,
   success: Schema.Struct({}),
 }).annotate(Tool.Destructive, true);
+
 const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
   ...shared,
   dependencies: [...shared.dependencies, DocumentText.DocumentText],
@@ -69,6 +72,7 @@ const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
+
 export const AttachmentToolkit = Toolkit.make(
   AttachmentUploadTool,
   AttachmentDiscardTool,

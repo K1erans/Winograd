@@ -16,6 +16,7 @@ const schema = getSchema([StarterKit]);
 function composer(text = "") {
   let clock = 0;
   let previous: ComposerChangeKind | null = null;
+
   let state = EditorState.create({
     schema,
     doc: schema.node("doc", null, [
@@ -23,12 +24,15 @@ function composer(text = "") {
     ]),
     plugins: [history({ newGroupDelay: COMPOSER_UNDO_GROUP_DELAY })],
   });
+
   const dispatch = (tr: Transaction) => {
     tr.setTime(clock);
     previous = groupUndoByChangeKind(tr, previous);
     state = state.apply(tr);
   };
+
   dispatch(state.tr.setSelection(TextSelection.atEnd(state.doc)));
+
   const api = {
     text: () => state.doc.textContent,
     wait: (ms: number) => ((clock += ms), api),
@@ -37,6 +41,7 @@ function composer(text = "") {
         clock += gap;
         dispatch(state.tr.insertText(ch));
       }
+
       return api;
     },
     backspace: (n: number) => {
@@ -45,18 +50,21 @@ function composer(text = "") {
         const at = state.selection.from;
         dispatch(state.tr.delete(at - 1, at));
       }
+
       return api;
     },
     // The custom paste path bypasses ProseMirror's clipboard tagging.
     paste: (s: string) => {
       clock += 80;
       dispatch(markAsClipboardEdit(state.tr.insertText(s), "paste"));
+
       return api;
     },
     cut: (n: number) => {
       clock += 80;
       const at = state.selection.from;
       dispatch(markAsClipboardEdit(state.tr.delete(at - n, at), "cut"));
+
       return api;
     },
     rewrite: (next: string) => {
@@ -69,20 +77,24 @@ function composer(text = "") {
         ),
       );
       dispatch(state.tr.setSelection(TextSelection.atEnd(state.doc)));
+
       return api;
     },
     compose: (s: string) => {
       const start = state.selection.from;
+
       for (let i = 1; i <= s.length; i += 1) {
         clock += 80;
         dispatch(
           state.tr.insertText(s.slice(0, i), start, start + i - 1).setMeta("composition", 1),
         );
       }
+
       return api;
     },
     undo: () => (undo(state, dispatch), api),
   };
+
   return api;
 }
 

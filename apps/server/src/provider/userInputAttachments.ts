@@ -4,6 +4,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as DocumentText from "./DocumentText.ts";
+import { Predicate } from "effect";
+
 class UserInputAttachmentError extends Schema.TaggedError<UserInputAttachmentError>()(
   "UserInputAttachmentError",
   {
@@ -25,11 +27,14 @@ export const appendUserInputAttachmentPaths = Effect.fn("appendUserInputAttachme
     const answers = new Map(Object.entries(input.answers));
     const fs = yield* FileSystem.FileSystem;
     const documents = yield* DocumentText.DocumentText;
+
     for (const [questionId, attachments] of Object.entries(input.attachmentsByQuestionId ?? {})) {
       if (attachments.length === 0) continue;
       const references: string[] = [];
+
       for (const attachment of attachments) {
         const path = resolveAttachmentPath({ attachmentsDir: input.attachmentsDir, attachment });
+
         if (
           !path ||
           !(yield* fs.exists(path).pipe(
@@ -48,22 +53,25 @@ export const appendUserInputAttachmentPaths = Effect.fn("appendUserInputAttachme
             issue: `Attachment '${attachment.name}' is no longer available. Attach it again.`,
           });
         }
+
         const extracted = yield* documents.ensure(path);
         references.push(
           `Attached ${attachment.type} ${quoteReference(attachment.name)}: ${quoteReference(path)}${extracted ? ` (text extracted to: ${quoteReference(extracted)})` : ""}`,
         );
       }
+
       const answer = answers.get(questionId);
       const text = references.join("\n");
       answers.set(
         questionId,
         Array.isArray(answer)
           ? [...answer, text]
-          : typeof answer === "string" && answer.length > 0
+          : Predicate.isString(answer) && answer.length > 0
             ? `${answer}\n\n${text}`
             : text,
       );
     }
+
     return Object.fromEntries(answers);
   },
 );

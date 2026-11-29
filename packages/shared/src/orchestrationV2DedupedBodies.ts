@@ -23,6 +23,7 @@ export interface DedupedBodySource {
 }
 
 type SubagentBodies = Pick<OrchestrationV2Subagent, "prompt" | "result">;
+
 type WithSubagentBodies = SubagentBodies & {
   readonly promptOmitted?: true;
   readonly resultOmitted?: true;
@@ -39,12 +40,24 @@ export function dedupeSubagentBodies<T extends WithSubagentBodies>(
 ): T {
   const prompt = value.prompt !== "" && previous?.prompt === value.prompt;
   const result = value.result !== null && previous?.result === value.result;
+
   if (!prompt && !result) return value;
-  return {
-    ...value,
-    ...(prompt ? { prompt: "", promptOmitted: true as const } : {}),
-    ...(result ? { result: null, resultOmitted: true as const } : {}),
-  };
+
+  if (prompt && result) {
+    return {
+      ...value,
+      prompt: "",
+      promptOmitted: true as const,
+      result: null,
+      resultOmitted: true as const,
+    };
+  }
+
+  if (prompt) {
+    return { ...value, prompt: "", promptOmitted: true as const };
+  }
+
+  return { ...value, result: null, resultOmitted: true as const };
 }
 
 /**
@@ -58,9 +71,11 @@ export function restoreSubagentBodies<T extends WithSubagentBodies>(
   if (previous === undefined) return value;
   const prompt = value.promptOmitted === true && previous.promptOmitted !== true;
   const result = value.resultOmitted === true && previous.resultOmitted !== true;
+
   if (!prompt && !result) return value;
   const { promptOmitted, resultOmitted, ...rest } = value;
-  // Dropping both optional markers from `T` and keeping the unrestored one leaves a `T`.
+
+  // SAFETY: Dropping restored markers and restoring their values preserves all other fields of T.
   return {
     ...rest,
     ...(prompt ? { prompt: previous.prompt } : promptOmitted === true ? { promptOmitted } : {}),
@@ -80,10 +95,12 @@ export function dedupeTurnItemBodies(
         : item;
     case "checkpoint": {
       const files = source.checkpointFiles(item.checkpointId);
+
       return item.files.length > 0 && files !== undefined && sameCheckpointFiles(files, item.files)
         ? { ...item, files: [], filesOmitted: true }
         : item;
     }
+
     case "subagent":
       return dedupeSubagentBodies(item, source.subagent(item.subagentId));
     default:
@@ -99,17 +116,23 @@ export function restoreTurnItemBodies(
     case "user_message":
     case "assistant_message": {
       const text = item.textOmitted === true ? source.messageText(item.messageId) : undefined;
+
       if (text === undefined) return item;
       const { textOmitted: _textOmitted, ...rest } = item;
+
       return { ...rest, text };
     }
+
     case "checkpoint": {
       const files =
         item.filesOmitted === true ? source.checkpointFiles(item.checkpointId) : undefined;
+
       if (files === undefined) return item;
       const { filesOmitted: _filesOmitted, ...rest } = item;
+
       return { ...rest, files };
     }
+
     case "subagent":
       return item.promptOmitted === true || item.resultOmitted === true
         ? restoreSubagentBodies(item, source.subagent(item.subagentId))
@@ -124,6 +147,7 @@ function snapshotBodySource(projection: OrchestrationV2ThreadProjection): Dedupe
   let messages: Map<MessageId, string> | undefined;
   let checkpoints: Map<CheckpointId, OrchestrationV2Checkpoint["files"]> | undefined;
   let subagents: Map<NodeId, OrchestrationV2Subagent> | undefined;
+
   return {
     messageText: (id) =>
       (messages ??= new Map(projection.messages.map((message) => [message.id, message.text]))).get(
@@ -150,21 +174,28 @@ function mapLocalTurnItems(
 ): OrchestrationV2ThreadProjection {
   const mapped = new Map<OrchestrationV2TurnItem, OrchestrationV2TurnItem>();
   let changed = false;
+
   const once = (item: OrchestrationV2TurnItem) => {
     let next = mapped.get(item);
+
     if (next === undefined) {
       next = map(item);
       mapped.set(item, next);
       changed ||= next !== item;
     }
+
     return next;
   };
+
   const visibleTurnItems = projection.visibleTurnItems.map((row) => {
     if (row.visibility !== "local" && row.sourceThreadId !== projection.thread.id) return row;
     const item = once(row.item);
+
     return item === row.item ? row : { ...row, item };
   });
+
   const turnItems = projection.turnItems.map(once);
+
   return changed ? { ...projection, visibleTurnItems, turnItems } : projection;
 }
 
@@ -172,6 +203,7 @@ export function dedupeSnapshotBodies(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
   const source = snapshotBodySource(projection);
+
   return mapLocalTurnItems(projection, (item) => dedupeTurnItemBodies(item, source));
 }
 
@@ -180,5 +212,6 @@ export function restoreSnapshotBodies(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
   const source = snapshotBodySource(projection);
+
   return mapLocalTurnItems(projection, (item) => restoreTurnItemBodies(item, source));
 }

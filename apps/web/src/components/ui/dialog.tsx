@@ -29,9 +29,11 @@ function RetainedWhileClosed({ open, children }: { open: boolean; children: Reac
   const controlledOpen = use(ControlledOpenContext);
   const isOpen = open && controlledOpen !== false;
   const [retained, setRetained] = useState(children);
+
   if (isOpen && retained !== children) {
     setRetained(children);
   }
+
   return isOpen ? children : retained;
 }
 
@@ -53,15 +55,18 @@ function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
 
 function useDialogActionInitialFocus() {
   const popupRef = useRef<HTMLDivElement>(null);
+
   const initialFocus = (openType: string) => {
     // Match Base UI: touch opens focus the popup to avoid opening the virtual keyboard.
     if (openType === "touch") return popupRef.current;
+
     return (
       popupRef.current?.querySelector<HTMLElement>(
         '[data-slot="dialog-action"]:not(:disabled):not([aria-disabled="true"])',
       ) ?? true
     );
   };
+
   return { popupRef, initialFocus };
 }
 
@@ -125,6 +130,7 @@ function DialogPopup({
 }) {
   const gt = useGT();
   const { popupRef, initialFocus } = useDialogActionInitialFocus();
+
   const popup = useRender({
     ref: popupRef,
     render: (
@@ -154,8 +160,10 @@ function DialogPopup({
       </DialogPrimitive.Popup>
     ),
   });
+
   // macOS has no CSS window-controls overlay, so use the platform titlebar height.
   const nativeTitlebarHeight = useNativeTitlebarHeight();
+
   return (
     <DialogPortal>
       {/* Media opens from inside other overlays (a composer chip, a popover), so it sits above them. */}
@@ -169,6 +177,7 @@ function DialogPopup({
             mediaControlsPlacement === "inside" &&
             "pt-[min(calc(var(--media-dialog-titlebar-height,0px)+1.5rem),50dvh)]",
         )}
+        // SAFETY: CSS custom properties are absent from CSSProperties; React forwards them to the element.
         style={
           variant === "media"
             ? ({ "--media-dialog-titlebar-height": `${nativeTitlebarHeight}px` } as CSSProperties)

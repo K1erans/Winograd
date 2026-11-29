@@ -1,28 +1,38 @@
 import type { ServerSelfUpdateOutcome } from "@t3tools/contracts";
+import { Option, Predicate, Schema } from "effect";
+import { flow } from "effect/Function";
 
 // Protocol 4 launchers coordinate selection writes and reconcile the unit. A remote update
 // replaces only the child, so an installed protocol-3 launcher stays until a local update or
 // service install restarts the service.
 export const SERVICE_LAUNCHER_PROTOCOL = 4 as const;
+
 /** Launchers this runtime runs under. Protocol 3 has the same IPC and durable format, and
     refusing it stops every remote update until someone opens a shell on the host. */
 export type SupportedLauncherProtocol = 3 | typeof SERVICE_LAUNCHER_PROTOCOL;
+
 export const isSupportedLauncherProtocol = (
   protocol: unknown,
 ): protocol is SupportedLauncherProtocol =>
   protocol === 3 || protocol === SERVICE_LAUNCHER_PROTOCOL;
+
 export const SERVICE_LAUNCHER_CONTEXT_ENV = "T3_SERVICE_LAUNCHER_CONTEXT";
 export const SERVICE_ENV_FILE = "service.env";
 export const SERVICE_STATE_FILE = "service-state.json";
+
 /** Set by the unit or launch agent to its own file name, so the launcher can
     find the definition that started it. */
 export const SERVICE_UNIT_ENV = "T3_BOOT_SERVICE_UNIT";
+
 /** Written before explicit stop to distinguish shutdown from update handoff. */
 export const SERVICE_STOP_MARKER_FILE = ".service-stopping";
+
 /** Marks a repointed unit whose service still runs the old version; launcher startup clears it. */
 export const SERVICE_RESTART_PENDING_FILE = ".restart-pending";
+
 /** Held by a Windows launcher while it runs: Task Scheduler tracks only the task's console host. */
 export const SERVICE_LAUNCHER_LOCK_FILE = "service-launcher.lock";
+
 /** Held by a launcher while it has, or is about to start, a server: an SSH launch waits for that
     server instead of starting its own. Released while the launcher idles. */
 export const SERVICE_SERVING_LOCK_FILE = "service-serving.lock";
@@ -64,15 +74,19 @@ export function serviceUnitEnvironmentValueOf(
   name: "T3CODE_HOME" | "T3CODE_INSTALL_BIN_DIR",
 ): string | undefined {
   const systemd = new RegExp(`^Environment=${name}=(.*)$`, "m").exec(contents)?.[1];
+
   if (systemd !== undefined) return unquoteSystemdValue(systemd.trim());
   const plist = new RegExp(`<key>${name}</key>\\s*<string>([^<]*)</string>`).exec(contents)?.[1];
+
   return plist === undefined ? undefined : unescapeXmlText(plist);
 }
 
 export function serviceUnitBaseDirOf(contents: string): string | undefined {
   const unix = serviceUnitEnvironmentValueOf(contents, "T3CODE_HOME");
+
   if (unix !== undefined) return unix;
   const task = /<Arguments>[^<]* "--base-dir" "([^"]*)"/.exec(contents)?.[1];
+
   return task === undefined ? undefined : unquoteWindowsArgument(task);
 }
 
@@ -87,26 +101,33 @@ export function systemdUnitDirectoryOf(unitPath: ReadonlyArray<string>): string 
       directory.endsWith("/systemd/user.control") &&
       unitPath.includes(directory.slice(0, -".control".length)),
   );
+
   return controlDirectory?.slice(0, -".control".length);
 }
 
 /** The file systemd or launchd appends the service's output to. */
 export function serviceUnitLogPathOf(contents: string): string | undefined {
   const systemd = /^StandardOutput=append:(.*)$/m.exec(contents)?.[1];
+
   if (systemd !== undefined) return unquoteSystemdValue(systemd.trim());
   const plist = /<key>StandardOutPath<\/key>\s*<string>([^<]*)<\/string>/.exec(contents)?.[1];
+
   return plist === undefined ? undefined : unescapeXmlText(plist);
 }
 
 /** The executable an installed unit, plist, or task starts: the launcher's runtime. */
 export function serviceUnitProgramOf(contents: string): string | undefined {
   const systemd = /^ExecStart=("(?:\\.|[^"\\])*"|\S+)/m.exec(contents)?.[1];
+
   if (systemd !== undefined) return unquoteSystemdValue(systemd);
+
   const plist = /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>/.exec(
     contents,
   )?.[1];
+
   if (plist !== undefined) return unescapeXmlText(plist);
   const task = /<Arguments>--headless "([^"]*)"/.exec(contents)?.[1];
+
   return task === undefined ? undefined : unquoteWindowsArgument(task);
 }
 
@@ -163,6 +184,7 @@ export type ServiceLauncherParentMessage =
 
 const SEMVER_NUMBER = "(?:0|[1-9]\\d*)";
 const SEMVER_PRERELEASE = `(?:${SEMVER_NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)`;
+
 const EXACT_SERVICE_VERSION = new RegExp(
   `^${SEMVER_NUMBER}\\.${SEMVER_NUMBER}\\.${SEMVER_NUMBER}(?:-${SEMVER_PRERELEASE}(?:\\.${SEMVER_PRERELEASE})*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$`,
 );
@@ -170,39 +192,40 @@ const EXACT_SERVICE_VERSION = new RegExp(
 export const isExactServiceVersion = (version: string): boolean =>
   EXACT_SERVICE_VERSION.test(version);
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+// Durable service files are JSON, so a non-array object is a JSON object.
+const isRecord = (value: Schema.Json | undefined): value is Schema.JsonObject =>
+  Predicate.isObject(value);
 
-function decodeServiceUpdate(value: unknown): ServiceUpdateRecord | undefined {
+function decodeServiceUpdate(value: Schema.Json | undefined): ServiceUpdateRecord | undefined {
   if (!isRecord(value)) return undefined;
   const { id, fromVersion, targetVersion, status } = value;
+
   if (
-    typeof id !== "string" ||
+    !Predicate.isString(id) ||
     id.trim() === "" ||
-    typeof fromVersion !== "string" ||
+    !Predicate.isString(fromVersion) ||
     !isExactServiceVersion(fromVersion) ||
-    typeof targetVersion !== "string" ||
+    !Predicate.isString(targetVersion) ||
     !isExactServiceVersion(targetVersion)
   ) {
     return undefined;
   }
+
   if (status === "pending") {
-    return typeof value.dbPath === "string" && value.dbPath.trim() !== ""
+    return Predicate.isString(value.dbPath) && value.dbPath.trim() !== ""
       ? { id, fromVersion, targetVersion, dbPath: value.dbPath, status }
       : undefined;
   }
+
   if (
     (status === "committed" || status === "rolled-back" || status === "failed") &&
-    (value.reason === undefined || (typeof value.reason === "string" && value.reason.trim() !== ""))
+    (value.reason === undefined || (Predicate.isString(value.reason) && value.reason.trim() !== ""))
   ) {
-    return {
-      id,
-      fromVersion,
-      targetVersion,
-      status,
-      ...(typeof value.reason === "string" ? { reason: value.reason } : {}),
-    };
+    return Predicate.isString(value.reason)
+      ? { id, fromVersion, targetVersion, status, reason: value.reason }
+      : { id, fromVersion, targetVersion, status };
   }
+
   return undefined;
 }
 
@@ -213,43 +236,57 @@ export function compareExactServiceVersions(left: string, right: string): number
     const core = separator === -1 ? withoutBuild : withoutBuild.slice(0, separator);
     const prerelease = separator === -1 ? undefined : withoutBuild.slice(separator + 1);
     const [major = "0", minor = "0", patch = "0"] = core.split(".");
+
     return {
       core: [BigInt(major), BigInt(minor), BigInt(patch)] as const,
       prerelease: prerelease?.split(".") ?? [],
     };
   };
+
   const a = parse(left);
   const b = parse(right);
+
   for (let index = 0; index < 3; index += 1) {
     const x = a.core[index] ?? 0n;
     const y = b.core[index] ?? 0n;
+
     if (x !== y) return x < y ? -1 : 1;
   }
+
   if (a.prerelease.length === 0 || b.prerelease.length === 0) {
     return a.prerelease.length === b.prerelease.length ? 0 : a.prerelease.length === 0 ? 1 : -1;
   }
+
   const count = Math.max(a.prerelease.length, b.prerelease.length);
+
   for (let index = 0; index < count; index += 1) {
     const x = a.prerelease[index];
     const y = b.prerelease[index];
+
     if (x === undefined || y === undefined) return x === undefined ? -1 : 1;
+
     if (x === y) continue;
     const xNumeric = /^\d+$/.test(x);
     const yNumeric = /^\d+$/.test(y);
+
     if (xNumeric && yNumeric) return BigInt(x) < BigInt(y) ? -1 : 1;
+
     if (xNumeric !== yNumeric) return xNumeric ? -1 : 1;
+
     return x < y ? -1 : 1;
   }
+
   return 0;
 }
 
-export function decodeServiceState(value: unknown): ServiceState | undefined {
+export function decodeServiceState(value: Schema.Json): ServiceState | undefined {
   if (!isRecord(value)) return undefined;
   const update = value.update === undefined ? undefined : decodeServiceUpdate(value.update);
+
   if (
     // A protocol-3 installer can select a protocol-4 runtime.
     !isSupportedLauncherProtocol(value.protocol) ||
-    typeof value.activeVersion !== "string" ||
+    !Predicate.isString(value.activeVersion) ||
     !isExactServiceVersion(value.activeVersion) ||
     (value.update !== undefined && update === undefined) ||
     (update !== undefined &&
@@ -261,16 +298,17 @@ export function decodeServiceState(value: unknown): ServiceState | undefined {
   ) {
     return undefined;
   }
-  return {
-    protocol: SERVICE_LAUNCHER_PROTOCOL,
-    activeVersion: value.activeVersion,
-    ...(update === undefined ? {} : { update }),
-  };
+
+  return update === undefined
+    ? { protocol: SERVICE_LAUNCHER_PROTOCOL, activeVersion: value.activeVersion }
+    : { protocol: SERVICE_LAUNCHER_PROTOCOL, activeVersion: value.activeVersion, update };
 }
 
 export function parseServiceState(value: string): ServiceState | undefined {
   try {
-    return decodeServiceState(JSON.parse(value) as unknown);
+    const parsed: Schema.Json = JSON.parse(value);
+
+    return decodeServiceState(parsed);
   } catch {
     return undefined;
   }
@@ -278,16 +316,18 @@ export function parseServiceState(value: string): ServiceState | undefined {
 
 export function parseLegacyServiceState(value: string) {
   try {
-    const parsed: unknown = JSON.parse(value);
+    const parsed: Schema.Json = JSON.parse(value);
+
     if (
       !isRecord(parsed) ||
       Object.keys(parsed).length !== 2 ||
       parsed.protocol !== 2 ||
-      typeof parsed.activeVersion !== "string" ||
+      !Predicate.isString(parsed.activeVersion) ||
       !isExactServiceVersion(parsed.activeVersion)
     ) {
       return undefined;
     }
+
     return { protocol: 2, activeVersion: parsed.activeVersion } as const;
   } catch {
     return undefined;
@@ -296,7 +336,8 @@ export function parseLegacyServiceState(value: string) {
 
 export function serviceStateHasPendingUpdate(value: string): boolean {
   try {
-    const parsed: unknown = JSON.parse(value);
+    const parsed: Schema.Json = JSON.parse(value);
+
     return isRecord(parsed) && isRecord(parsed.update) && parsed.update.status === "pending";
   } catch {
     return false;
@@ -305,9 +346,10 @@ export function serviceStateHasPendingUpdate(value: string): boolean {
 
 export function serviceStateActiveVersion(value: string): string | undefined {
   try {
-    const parsed: unknown = JSON.parse(value);
+    const parsed: Schema.Json = JSON.parse(value);
+
     return isRecord(parsed) &&
-      typeof parsed.activeVersion === "string" &&
+      Predicate.isString(parsed.activeVersion) &&
       isExactServiceVersion(parsed.activeVersion)
       ? parsed.activeVersion
       : undefined;
@@ -317,66 +359,67 @@ export function serviceStateActiveVersion(value: string): string | undefined {
 }
 
 export function decodeServiceLauncherContext(value: string): ServiceLauncherContext | undefined {
-  let parsed: unknown;
+  let parsed: Schema.Json;
+
   try {
-    parsed = JSON.parse(value) as unknown;
+    parsed = JSON.parse(value);
   } catch {
     return undefined;
   }
+
   if (
     !isRecord(parsed) ||
     !isSupportedLauncherProtocol(parsed.protocol) ||
-    typeof parsed.childVersion !== "string" ||
+    !Predicate.isString(parsed.childVersion) ||
     !isExactServiceVersion(parsed.childVersion)
   ) {
     return undefined;
   }
+
   const update = parsed.update === undefined ? undefined : decodeServiceUpdate(parsed.update);
+
   if (parsed.update !== undefined && update === undefined) return undefined;
+
   const selectedVersion =
     update?.status === "pending" || update?.status === "committed"
       ? update.targetVersion
       : update === undefined
         ? parsed.childVersion
         : update.fromVersion;
+
   if (parsed.childVersion !== selectedVersion) {
     return undefined;
   }
-  return {
-    protocol: parsed.protocol,
-    childVersion: parsed.childVersion,
-    ...(update === undefined ? {} : { update }),
-  };
+
+  return update === undefined
+    ? { protocol: parsed.protocol, childVersion: parsed.childVersion }
+    : { protocol: parsed.protocol, childVersion: parsed.childVersion, update };
 }
 
-export function decodeServiceLauncherChildMessage(
-  value: unknown,
-): ServiceLauncherChildMessage | undefined {
-  if (!isRecord(value)) return undefined;
-  if (
-    value.type === "request-update" &&
-    typeof value.targetVersion === "string" &&
-    typeof value.dbPath === "string"
-  ) {
-    return { type: value.type, targetVersion: value.targetVersion, dbPath: value.dbPath };
-  }
-  return value.type === "prepared" && typeof value.updateId === "string"
-    ? { type: value.type, updateId: value.updateId }
-    : undefined;
-}
+const ServiceLauncherChildMessageSchema = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("request-update"),
+    targetVersion: Schema.String,
+    dbPath: Schema.String,
+  }),
+  Schema.Struct({ type: Schema.Literal("prepared"), updateId: Schema.String }),
+]);
 
-export function decodeServiceLauncherParentMessage(
-  value: unknown,
-): ServiceLauncherParentMessage | undefined {
-  if (!isRecord(value)) return undefined;
-  if (value.type === "update-rejected" && typeof value.reason === "string") {
-    return { type: value.type, reason: value.reason };
-  }
-  if (value.type === "update-accepted" && typeof value.updateId === "string") {
-    return { type: value.type, updateId: value.updateId };
-  }
-  if (value.type === "stop") return { type: value.type };
-  return value.type === "committed" && typeof value.updateId === "string"
-    ? { type: value.type, updateId: value.updateId }
-    : undefined;
-}
+const ServiceLauncherParentMessageSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("update-accepted"), updateId: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("update-rejected"), reason: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("committed"), updateId: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("stop") }),
+]);
+
+const decodeChildMessageOption = Schema.decodeUnknownOption(ServiceLauncherChildMessageSchema);
+
+/** IPC messages arrive JSON-serialized; anything that is not a known message is ignored. */
+export const decodeServiceLauncherChildMessage = flow(
+  decodeChildMessageOption,
+  Option.getOrUndefined<ServiceLauncherChildMessage>,
+);
+
+export const decodeServiceLauncherParentMessage = Schema.decodeUnknownOption(
+  ServiceLauncherParentMessageSchema,
+);

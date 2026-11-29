@@ -53,9 +53,11 @@ export {
 export const composerAttachmentUploadsAtom = Atom.make<
   Readonly<Record<string, ComposerAttachmentUploadState>>
 >({}).pipe(Atom.keepAlive);
+
 const uploadStateAtom = Atom.family((key: string) =>
   Atom.map(composerAttachmentUploadsAtom, (states) => states[key]),
 );
+
 let uploadQueue: ReturnType<typeof createComposerUploadRegistry> | null = null;
 
 export function useComposerAttachmentUploadState(
@@ -92,6 +94,7 @@ export function composerAttachmentUploadRequests(input: {
   >;
 }): ReadonlyArray<ComposerAttachmentUploadRequest> {
   const queued = flattenQueuedThreadMessages(input.queuedMessagesByThreadKey);
+
   const uploadable = (
     environmentId: EnvironmentId | null,
     attachments: ReadonlyArray<DraftComposerAttachment>,
@@ -100,11 +103,12 @@ export function composerAttachmentUploadRequests(input: {
     !input.connectedEnvironmentIds.has(environmentId) ||
     !input.operableEnvironmentIds.has(environmentId)
       ? []
-      : attachments
-          .filter((attachment) =>
-            canUploadComposerAttachment(attachment, input.serverConfigs.get(environmentId)),
-          )
-          .map((attachment) => ({ environmentId, attachment }));
+      : attachments.flatMap((attachment) =>
+          canUploadComposerAttachment(attachment, input.serverConfigs.get(environmentId))
+            ? [{ environmentId, attachment }]
+            : [],
+        );
+
   return [
     ...Object.entries(input.drafts).flatMap(([key, draft]) =>
       uploadable(
@@ -133,7 +137,9 @@ function withUploadedAttachment(
 ): QueuedThreadMessage | null {
   const awaiting = (attachment: DraftComposerAttachment) =>
     attachment.id === uploaded.id && attachment.uploadedAttachmentId === undefined;
+
   if (!message.attachments.some(awaiting)) return null;
+
   return {
     ...message,
     attachments: message.attachments.map((attachment) =>
@@ -147,6 +153,7 @@ const recordQueuedAttachmentUpload = Effect.fn("ComposerAttachments.recordQueued
   uploaded: DraftComposerAttachment,
 ) {
   const editing = appAtomRegistry.get(editingQueuedMessageIdsAtom);
+
   const holders = flattenQueuedThreadMessages(
     appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
   ).filter(
@@ -155,6 +162,7 @@ const recordQueuedAttachmentUpload = Effect.fn("ComposerAttachments.recordQueued
       !editing[message.messageId] &&
       withUploadedAttachment(message, uploaded) !== null,
   );
+
   yield* Effect.forEach(
     holders,
     (message) =>
@@ -176,10 +184,13 @@ const recordQueuedAttachmentUpload = Effect.fn("ComposerAttachments.recordQueued
 // operate scope re-syncs the queue.
 const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
   const environments = get(workspaceConnections.environmentsAtom);
+
   const connected = environments.filter(
     (environment) => environment.connectionState === "connected",
   );
+
   const operableEnvironmentIds = new Set<EnvironmentId>();
+
   for (const { environmentId } of connected) {
     if (
       sessionHasScope(
@@ -190,6 +201,7 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
       operableEnvironmentIds.add(environmentId);
     }
   }
+
   return composerAttachmentUploadRequests({
     drafts: get(composerDraftUploadSourcesAtom),
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
@@ -207,18 +219,23 @@ const recordComposerAttachmentUpload = Effect.fn("ComposerAttachments.recordUplo
   uploadedId: string,
 ) {
   const { environmentId, attachment } = request;
+
   const uploaded: DraftComposerAttachment = {
     ...attachment,
     uploadedAttachmentId: uploadedId,
     uploadEnvironmentId: environmentId,
   };
+
   const queued = flattenQueuedThreadMessages(
     appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
   );
+
   const knownEnvironmentIds = appAtomRegistry
     .get(workspaceConnections.environmentsAtom)
     .map((environment) => environment.environmentId);
+
   let draftsChanged = false;
+
   for (const [key, draft] of Object.entries(appAtomRegistry.get(composerDraftsAtom))) {
     if (
       composerDraftEnvironmentId(key, knownEnvironmentIds, queued, draft) === environmentId &&
@@ -227,7 +244,9 @@ const recordComposerAttachmentUpload = Effect.fn("ComposerAttachments.recordUplo
       draftsChanged = setComposerDraftAttachmentUpload(key, uploaded) || draftsChanged;
     }
   }
+
   yield* recordQueuedAttachmentUpload(environmentId, uploaded);
+
   if (!draftsChanged) return;
   // A failed draft save only costs a re-upload after restart; the outbox saves its own references.
   yield* Effect.tryPromise({ try: () => flushComposerDrafts(), catch: attachmentUploadError }).pipe(
@@ -264,6 +283,7 @@ const createComposerUploadRegistry = () =>
 
 function composerAttachmentUploads() {
   uploadQueue ??= createComposerUploadRegistry();
+
   return uploadQueue;
 }
 
@@ -276,17 +296,22 @@ export const uploadComposerAttachmentShared = Effect.fn("ComposerAttachments.upl
     // An upload that finished earlier can outlive the server's pending-upload sweep.
     const finishedEarlier = uploads.status(key)?.status === "ready";
     const uploadedId = yield* uploads.upload(request);
+
     if (!finishedEarlier) return uploadedId;
+
     const verification = yield* verifyPersistedAttachmentUpload({
       registry: appAtomRegistry,
       createAssetUrl: assetEnvironment.createUrl,
       environmentId,
       attachmentId: uploadedId,
     });
+
     if (verification.status === "verified") return uploadedId;
+
     if (verification.status === "failed") return yield* attachmentUploadError(verification.error);
     // Starting over verifies the saved id again and uploads the bytes when it is gone.
     uploads.restart(key);
+
     return yield* uploads.upload(request);
   },
 );
@@ -302,14 +327,17 @@ export function createComposerAttachmentUploadWorker(
 ) {
   ensureComposerDraftsLoaded();
   const queue = composerAttachmentUploads();
+
   const unsubscribe = appAtomRegistry.subscribe(requestsAtom, (requests) => queue.sync(requests), {
     immediate: true,
   });
+
   return {
     queue,
     dispose: () => {
       unsubscribe();
       queue.dispose();
+
       if (uploadQueue === queue) uploadQueue = null;
     },
   };

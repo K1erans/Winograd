@@ -84,6 +84,7 @@ function BreadcrumbMenuContent(props: {
   readonly workspaceMutationId: string | null;
 }) {
   const messages = useMessages();
+
   const entriesQuery = useProjectEntriesQuery(
     props.environmentId,
     props.cwd,
@@ -91,6 +92,7 @@ function BreadcrumbMenuContent(props: {
     props.workspaceMutationId,
     messages,
   );
+
   const gt = useGT();
   const { resolvedTheme } = useTheme();
   const entries = entriesQuery.data?.entries ?? [];
@@ -98,6 +100,7 @@ function BreadcrumbMenuContent(props: {
   const children = fileBreadcrumbChildren(entries, props.directoryPath);
   const directoryAvailable = entriesQuery.data !== null;
   const parentPath = fileBreadcrumbParent(props.directoryPath);
+
   const canGoBack =
     props.directoryPath !== props.rootPath &&
     parentPath !== null &&
@@ -162,6 +165,7 @@ function BreadcrumbMenuContent(props: {
           >
             {children.map((entry) => {
               const isCurrentFile = entry.kind === "file" && entry.path === props.currentFilePath;
+
               const row = (
                 <>
                   <PierreEntryIcon pathValue={entry.path} kind={entry.kind} theme={resolvedTheme} />
@@ -181,6 +185,7 @@ function BreadcrumbMenuContent(props: {
                   </SharedTooltipTrigger>
                 </>
               );
+
               return entry.kind === "directory" ? (
                 <MenuItem
                   key={entry.path}
@@ -229,10 +234,12 @@ function FolderContentsMenu(props: FileBreadcrumbsProps & { readonly crumb: File
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [directoryPath, setDirectoryPath] = useState(props.crumb.path);
+
   const [shownFor, setShownFor] = useState({
     crumbPath: props.crumb.path,
     relativePath: props.relativePath,
   });
+
   if (shownFor.crumbPath !== props.crumb.path || shownFor.relativePath !== props.relativePath) {
     setShownFor({ crumbPath: props.crumb.path, relativePath: props.relativePath });
     setOpen(false);
@@ -241,6 +248,7 @@ function FolderContentsMenu(props: FileBreadcrumbsProps & { readonly crumb: File
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
+
     if (nextOpen) setDirectoryPath(props.crumb.path);
   };
 
@@ -314,6 +322,7 @@ export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
       <ol className="flex items-center">
         {breadcrumbs.map((crumb, index) => {
           const current = index === currentIndex;
+
           return (
             <li
               key={crumb.path || "project"}

@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 
 import { T3_PROJECT_FILE_NAME, type T3ProjectFile } from "@t3tools/contracts";
 import { T3ProjectFileFromJson } from "@t3tools/shared/t3ProjectFile";
+import { Predicate } from "effect";
 
 const decodeT3ProjectFileJson = Schema.decodeEffect(T3ProjectFileFromJson);
 
@@ -51,11 +52,12 @@ export const make = Effect.gen(function* () {
   const load: T3ProjectFileLoader["Service"]["load"] = Effect.fn("T3ProjectFileLoader.load")(
     function* (workspaceRoot) {
       const filePath = path.join(workspaceRoot, T3_PROJECT_FILE_NAME);
+
       const raw = yield* fileSystem.readFileString(filePath).pipe(
         Effect.asSome,
         Effect.catchTags({
           PlatformError: (error) =>
-            error.reason._tag === "NotFound"
+            Predicate.isTagged(error.reason, "NotFound")
               ? Effect.succeed(Option.none<string>())
               : logT3ProjectFileLoadError(
                   new T3ProjectFileLoadError({
@@ -67,9 +69,11 @@ export const make = Effect.gen(function* () {
                 ).pipe(Effect.as(Option.none<string>())),
         }),
       );
+
       if (Option.isNone(raw)) {
         return Option.none<T3ProjectFile>();
       }
+
       return yield* decodeT3ProjectFileJson(raw.value).pipe(
         Effect.asSome,
         Effect.catchTags({

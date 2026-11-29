@@ -12,24 +12,31 @@ const thread = (
   tags: Array<string>,
   parent?: { readonly id: string; readonly relationship: "fork" | "subagent" },
   delegatedFrom?: { readonly environmentId: EnvironmentId; readonly id: string },
-) => ({
-  id: ThreadId.make(id),
-  tags,
-  lineage: {
-    parentThreadId: parent === undefined ? null : ThreadId.make(parent.id),
-    relationshipToParent: parent?.relationship ?? null,
-    rootThreadId: ThreadId.make(parent?.id ?? id),
-  },
-  ...(delegatedFrom === undefined
-    ? {}
+) =>
+  delegatedFrom === undefined
+    ? {
+        id: ThreadId.make(id),
+        tags,
+        lineage: {
+          parentThreadId: parent === undefined ? null : ThreadId.make(parent.id),
+          relationshipToParent: parent?.relationship ?? null,
+          rootThreadId: ThreadId.make(parent?.id ?? id),
+        },
+      }
     : {
+        id: ThreadId.make(id),
+        tags,
+        lineage: {
+          parentThreadId: parent === undefined ? null : ThreadId.make(parent.id),
+          relationshipToParent: parent?.relationship ?? null,
+          rootThreadId: ThreadId.make(parent?.id ?? id),
+        },
         delegatedFrom: {
           environmentId: delegatedFrom.environmentId,
           threadId: ThreadId.make(delegatedFrom.id),
           title: "parent",
         },
-      }),
-});
+      };
 
 const localThreads = [
   thread("private", ["private"]),
@@ -38,10 +45,12 @@ const localThreads = [
   thread("plain", []),
   thread("plain-private-side-chat", ["private"], { id: "plain", relationship: "subagent" }),
 ];
+
 const linkedThreads = [
   thread("delegated-from-private", [], undefined, { environmentId: local, id: "private" }),
   thread("linked-client", ["client"]),
 ];
+
 const hiddenIds = (localTags: Array<string> | null, linkedTags: Array<string> | null) =>
   [
     ...hiddenThreadKeys([
@@ -49,6 +58,7 @@ const hiddenIds = (localTags: Array<string> | null, linkedTags: Array<string> | 
       { environmentId: linked, threads: linkedThreads, hiddenTags: linkedTags },
     ]),
   ].toSorted();
+
 const key = (environmentId: EnvironmentId, id: string) =>
   threadKey({ environmentId, threadId: ThreadId.make(id) });
 
@@ -75,17 +85,20 @@ describe("hiddenThreadKeys", () => {
       [{ environmentId: linked, threads: [linkedThreads[0]!], hiddenTags: null }],
       new Set([key(local, "private")]),
     );
+
     expect([...archived]).toEqual([key(linked, "delegated-from-private")]);
   });
 
   it("hides a child whose parent is not loaded while any environment hides tags", () => {
     const orphan = thread("orphan-task", [], undefined, { environmentId: local, id: "archived" });
+
     const keys = (localTags: Array<string> | null, linkedTags: Array<string> | null) => [
       ...hiddenThreadKeys([
         { environmentId: local, threads: [], hiddenTags: localTags },
         { environmentId: linked, threads: [orphan], hiddenTags: linkedTags },
       ]),
     ];
+
     expect(keys(["private"], null)).toEqual([key(linked, "orphan-task")]);
     expect(keys(null, ["client"])).toEqual([key(linked, "orphan-task")]);
     expect(keys(null, null)).toEqual([]);
@@ -99,14 +112,18 @@ describe("hiddenThreadKeys", () => {
     const hidden = hiddenThreadKeys([
       { environmentId: local, threads: localThreads, hiddenTags: ["private"] },
     ]);
+
     const rows = [
       { id: ThreadId.make("private-subagent") },
       { id: ThreadId.make("plain-private-side-chat") },
       { id: ThreadId.make("off-shell") },
     ];
+
     const loaded = localThreads.map((entry) => ({ environmentId: local, threadId: entry.id }));
+
     const visible = (hiding: boolean) =>
       visibleLinkedThreads(rows, local, loaded, hidden, hiding).map((row) => row.id);
+
     expect(visible(true)).toEqual(["plain-private-side-chat"]);
     // Another machine hides tags while nothing here is hidden: unloaded rows still stay out.
     expect(
@@ -117,11 +134,13 @@ describe("hiddenThreadKeys", () => {
 
   it("lets a live hidden parent win over the same parent being loaded elsewhere", () => {
     const parentKey = key(local, "private");
+
     const archived = hiddenThreadKeys(
       [{ environmentId: linked, threads: [linkedThreads[0]!], hiddenTags: null }],
       new Set([parentKey]),
       new Set([parentKey]),
     );
+
     expect([...archived]).toEqual([key(linked, "delegated-from-private")]);
   });
 });

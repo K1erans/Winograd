@@ -17,6 +17,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
+import { Predicate } from "effect";
 
 export function deactivateManagedRelayAuthentication(): void {
   setManagedRelaySession(appAtomRegistry, null);
@@ -52,8 +53,10 @@ async function cleanUpManagedRelayAccount(): Promise<void> {
       ),
     ),
   ]);
+
   reportAtomCommandResult(tokenReset, { label: "cloud account cleanup" });
-  if (removal._tag !== "Success") throw squashAtomCommandFailure(removal);
+
+  if (!Predicate.isTagged(removal, "Success")) throw squashAtomCommandFailure(removal);
 }
 
 const managedRelayAccountService = createCloudAccountService<ClerkInstance>({
@@ -70,5 +73,6 @@ export function ManagedRelayAuthProvider({ children }: { readonly children: Reac
   const clerk = useClerk();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches the Clerk instance to the managed relay account service for the provider's lifetime
   useEffect(() => managedRelayAccountService.attach(clerk), [clerk]);
+
   return children;
 }

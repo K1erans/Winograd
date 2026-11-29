@@ -12,22 +12,30 @@ const selectedIssue = {
   scope: "owner/repo",
   key: "7",
 } as const;
+
 const state = vi.hoisted(() => ({ navigate: vi.fn() }));
 
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
+  // SAFETY: the page only calls the navigate function this hook returns.
   useNavigate: (() => state.navigate) as never,
+  // SAFETY: `selectedIssue` holds every key the issues route's search validator produces.
   useSearch: (() => selectedIssue) as never,
 }));
+
 vi.mock(import("~/state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
+
   return {
     ...(await original()),
+    // SAFETY: the real atom holds resolved keybindings too; this one is just never refreshed.
     primaryServerKeybindingsAtom: Atom.make(DEFAULT_RESOLVED_KEYBINDINGS) as never,
   };
 });
+
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
+  // SAFETY: the page reads only the id, label and issue capability of each environment.
   useEnvironments: (() => ({
     environments: [
       {
@@ -39,12 +47,15 @@ vi.mock(import("~/state/environments"), async (original) => ({
   })) as never,
   useIssuesSupported: () => true,
 }));
+
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => [],
 }));
+
 vi.mock(import("~/state/issues"), async (original) => ({
   ...(await original()),
+  // SAFETY: the page reads only these fields of the list view.
   useIssueList: (() => ({
     answers: [],
     isPending: false,

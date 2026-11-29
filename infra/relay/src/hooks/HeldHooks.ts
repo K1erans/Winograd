@@ -16,6 +16,7 @@ import * as HookInbox from "./HookInbox.ts";
 export const endpointKeyForTunnelName = (namespace: string, tunnelName: string): string | null => {
   const prefix = managedEndpointTunnelNameForKey(namespace, "");
   const key = tunnelName.startsWith(prefix) ? tunnelName.slice(prefix.length) : "";
+
   return MANAGED_ENDPOINT_KEY_PATTERN.test(key) ? key : null;
 };
 
@@ -58,21 +59,28 @@ const make = Effect.gen(function* () {
     "relay.hooks.resolve_endpoint",
   )(function* (endpointKey) {
     if (!settings.managedEndpointNamespace) return null;
+
     const allocation = yield* allocations.getByTunnelName(
       managedEndpointTunnelNameForKey(settings.managedEndpointNamespace, endpointKey),
     );
+
     if (allocation === null) return null;
+
     const [link] = yield* links.findActiveManagedForEnvironment({
       environmentId: allocation.environmentId,
       userId: allocation.userId,
     });
+
     if (!link) return null;
+
     const result = validateManagedEndpoint({
       link,
       allocation,
       baseDomain: settings.managedEndpointBaseDomain,
     });
+
     if (Result.isFailure(result)) return null;
+
     return {
       ...result.success,
       environmentId: allocation.environmentId,
@@ -86,17 +94,22 @@ const make = Effect.gen(function* () {
     readonly environmentPublicKey: string;
   }) {
     const namespace = settings.managedEndpointNamespace;
+
     if (!namespace) return [];
     const ownLinks = yield* links.findActiveManagedForEnvironment(input);
     const keys: Array<string> = [];
+
     for (const link of ownLinks) {
       const allocation = yield* allocations.get({
         userId: link.userId,
         environmentId: input.environmentId,
       });
+
       const key = allocation ? endpointKeyForTunnelName(namespace, allocation.tunnelName) : null;
+
       if (key !== null) keys.push(key);
     }
+
     return keys;
   });
 
@@ -104,7 +117,9 @@ const make = Effect.gen(function* () {
     "relay.hooks.set_hold_while_offline",
   )(function* (input) {
     yield* links.setHoldWebhooksWhileOffline(input);
+
     if (input.holdWebhooksWhileOffline) return;
+
     for (const endpointKey of yield* ownEndpointKeys(input)) {
       yield* inbox.clear({ endpointKey });
     }
@@ -112,13 +127,17 @@ const make = Effect.gen(function* () {
 
   const wake: HeldHooks["Service"]["wake"] = Effect.fn("relay.hooks.wake")(function* (input) {
     let pending = false;
+
     for (const endpointKey of yield* ownEndpointKeys(input)) {
       const endpoint = yield* resolveEndpoint(endpointKey);
+
       if (endpoint === null) continue;
+
       if (yield* inbox.wake({ endpointKey, baseUrl: endpoint.httpBaseUrl })) {
         pending = true;
       }
     }
+
     return pending;
   });
 

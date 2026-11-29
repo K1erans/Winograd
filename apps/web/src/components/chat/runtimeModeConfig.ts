@@ -44,6 +44,7 @@ export const runtimeModeConfig: Record<
   },
 };
 
+// SAFETY: runtimeModeConfig has exactly one key per runtime mode.
 export const runtimeModeOptions = Object.keys(runtimeModeConfig) as RuntimeMode[];
 
 /** The modes a provider supports (all when it reports none) and the mode a thread really runs in. */
@@ -55,6 +56,7 @@ export function resolveCompatibleRuntimeMode(
     supportedRuntimeModes && supportedRuntimeModes.length > 0
       ? runtimeModeOptions.filter((mode) => supportedRuntimeModes.includes(mode))
       : runtimeModeOptions;
+
   return { modes, mode: modes.includes(runtimeMode) ? runtimeMode : (modes[0] ?? runtimeMode) };
 }
 
@@ -73,13 +75,16 @@ export function draftSupportedRuntimeModes(
   if (multipleModelSelections === null || multipleModelSelections.length === 0) {
     return activeProviderModes;
   }
+
   const supported = multipleModelSelections.map(
     (selection) =>
       providers.find((provider) => provider.instanceId === selection.instanceId)
         ?.supportedRuntimeModes ?? [],
   );
+
   // A provider that reports no modes supports them all.
   if (supported.some((modes) => modes.length === 0)) return undefined;
+
   return runtimeModeOptions.filter((mode) => supported.some((modes) => modes.includes(mode)));
 }
 
@@ -92,23 +97,28 @@ export function draftRuntimeModeLimitsInstance<InstanceId extends string>(
   multipleModelSelections: ReadonlyArray<{ readonly instanceId: InstanceId }> | null,
 ): InstanceId | undefined {
   const first = multipleModelSelections?.[0];
+
   if (multipleModelSelections === null || first === undefined) return activeInstanceId;
+
   return multipleModelSelections.every((selection) => selection.instanceId === first.instanceId)
     ? first.instanceId
     : undefined;
 }
 
-export function resolveRuntimeModeOption(
-  mode: RuntimeMode,
-  resolve: MessageResolver = m,
-): {
+interface RuntimeModeOption {
   mode: RuntimeMode;
   label: string;
   description: string;
   icon: LucideIcon;
   disabledReason?: string;
-} {
+}
+
+export function resolveRuntimeModeOption(
+  mode: RuntimeMode,
+  resolve: MessageResolver = m,
+): RuntimeModeOption {
   const config = runtimeModeConfig[mode];
+
   return {
     mode,
     ...config,
@@ -124,9 +134,11 @@ export function runtimeModeDenial(
   resolve: MessageResolver = m,
 ) {
   const ceiling = managedPolicy?.limits?.maxRuntimeMode;
+
   if (ceiling === undefined || managedRuntimeModeDenial(managedPolicy, mode) === undefined) {
     return undefined;
   }
+
   return resolve(
     msg("{organization} limits threads to {mode}.", {
       organization: managedPolicy!.organization,
@@ -147,9 +159,11 @@ export function resolveRuntimeModeOptions(
 ) {
   return modes.map((mode) => {
     const option = resolveRuntimeModeOption(mode, resolve);
+
     const disabledReason =
       runtimeModeDenial(managedPolicy, mode, resolve) ??
       providerRuntimeModeLimitMessage(limits, mode, resolve);
+
     return disabledReason === undefined ? option : { ...option, disabledReason };
   });
 }

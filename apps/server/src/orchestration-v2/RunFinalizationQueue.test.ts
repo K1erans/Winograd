@@ -30,12 +30,14 @@ import * as ThreadTitles from "./ThreadTitleRegenerationService.ts";
 const threadId = ThreadId.make("thread:finalization-queue");
 const runId = RunId.make("run:finalization-queue");
 const scopeId = CheckpointScopeId.make("scope:finalization-queue");
+
 const captureEffect = {
   id: "effect:finalization-queue:capture",
   commandId: CommandId.make("command:finalization-queue:capture"),
   threadId,
   request: { type: "checkpoint.capture" as const, runId, scopeId },
 };
+
 const startEffect = {
   id: "effect:finalization-queue:start",
   commandId: CommandId.make("command:finalization-queue:start"),
@@ -56,6 +58,7 @@ const makeWorker = (
       }),
     getThreadShell: () => Effect.succeed(null),
   });
+
   const observer = RunFinalization.layerObserver.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -68,6 +71,7 @@ const makeWorker = (
           refreshLocalStatus: () =>
             Effect.gen(function* () {
               calls.push("refresh");
+
               return yield* new GitCommandError({
                 operation: "statusDetailsLocal",
                 command: "git",
@@ -79,6 +83,7 @@ const makeWorker = (
       ),
     ),
   );
+
   const finalization = RunFinalization.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -90,6 +95,7 @@ const makeWorker = (
       ),
     ),
   );
+
   const executor = EffectWorker.layerExecutor.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -111,7 +117,9 @@ const makeWorker = (
       ),
     ),
   );
+
   const outbox = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
+
   return Layer.fresh(EffectWorker.layer.pipe(Layer.provideMerge(Layer.merge(executor, outbox))));
 };
 
@@ -120,12 +128,14 @@ it.effect.each([
   ["keeps the next turn queued when checkpoint capture fails", true],
 ] as const)("%s", ([, captureFails]) => {
   const calls: string[] = [];
+
   const checkpointFailure = new CheckpointCapture.CheckpointCaptureExecutionError({
     threadId,
     runId,
     scopeId,
     cause: "checkpoint storage unavailable",
   });
+
   return Effect.gen(function* () {
     const queue = yield* EffectOutbox.EffectOutboxV2;
     const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -139,6 +149,7 @@ it.effect.each([
     assert.equal(started.status, captureFails ? "pending" : "succeeded");
     assert.equal(started.attemptCount, captureFails ? 0 : 1);
     assert.deepEqual(calls, captureFails ? ["capture"] : ["capture", "refresh", "start"]);
+
     if (captureFails) assert.include(captured.lastError ?? "", "checkpoint storage unavailable");
     else assert.equal(captured.lastError, null);
   }).pipe(Effect.provide(makeWorker(calls, captureFails ? checkpointFailure : Effect.void)));
@@ -147,12 +158,15 @@ it.effect.each([
 // A run completes before its capture, so the next turn's start is enqueued while capture runs.
 it.effect("keeps a next turn started during capture behind that capture", () => {
   const calls: string[] = [];
+
   return Effect.gen(function* () {
     const captureStarted = yield* Deferred.make<void>();
     const releaseCapture = yield* Deferred.make<void>();
+
     const capture = Deferred.succeed(captureStarted, undefined).pipe(
       Effect.andThen(Deferred.await(releaseCapture)),
     );
+
     return yield* Effect.gen(function* () {
       const queue = yield* EffectOutbox.EffectOutboxV2;
       const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;

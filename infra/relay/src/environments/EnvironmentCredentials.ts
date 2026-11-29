@@ -86,17 +86,21 @@ const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
+
   const hashToken = (token: string) =>
     digest
       .digest(Digest.sha256, new TextEncoder().encode(token))
       .pipe(Effect.map(Base64Url.encode));
+
   const randomTokenPart = (segments: number) =>
     Effect.map(Effect.all(Array.from({ length: segments }, () => random.uuidV4())), (values) =>
       values.join("").replaceAll("-", ""),
     );
+
   const makeCredential = Effect.fnUntraced(function* () {
     const credentialId = yield* randomTokenPart(2);
     const secret = yield* randomTokenPart(3);
+
     return {
       credentialId,
       token: `t3env_${credentialId}_${secret}`,
@@ -106,6 +110,7 @@ const make = Effect.gen(function* () {
   return EnvironmentCredentials.of({
     create: Effect.fn("relay.environment_credentials.create")(function* (input) {
       yield* Effect.annotateCurrentSpan({ "relay.environment_id": input.environmentId });
+
       const credential = yield* makeCredential().pipe(
         Effect.mapError(
           (cause) =>
@@ -116,6 +121,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+
       const credentialHash = yield* hashToken(credential.token).pipe(
         Effect.mapError(
           (cause) =>
@@ -127,6 +133,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+
       const now = DateTime.formatIso(yield* DateTime.now);
       yield* db
         .insert(relayEnvironmentCredentials)
@@ -175,6 +182,7 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+
       return credential.token;
     }),
 
@@ -188,6 +196,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+
       const rows = yield* db
         .select({
           credentialId: relayEnvironmentCredentials.credentialId,
@@ -229,10 +238,13 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+
       const row = rows[0];
+
       if (row) {
         yield* Effect.annotateCurrentSpan({ "relay.environment_id": row.environmentId });
       }
+
       return row
         ? Option.some({
             credentialId: row.credentialId,
@@ -247,6 +259,7 @@ const make = Effect.gen(function* () {
     )(function* (input) {
       yield* Effect.annotateCurrentSpan({ "relay.environment_id": input.environmentId });
       const revokedAt = DateTime.formatIso(yield* DateTime.now);
+
       const rows = yield* db
         .update(relayEnvironmentCredentials)
         .set({
@@ -284,6 +297,7 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+
       return rows.length > 0;
     }),
   });

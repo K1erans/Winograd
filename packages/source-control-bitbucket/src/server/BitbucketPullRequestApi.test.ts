@@ -1,9 +1,11 @@
 import { afterEach, assert, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
 import * as BitbucketPullRequestApi from "./BitbucketPullRequestApi.ts";
+import { Predicate } from "effect";
 
 const mockedRequest = vi.fn<BitbucketApi.BitbucketApi["Service"]["request"]>();
 
@@ -22,32 +24,33 @@ function response(body: string) {
 }
 
 function page(count: number, firstNumber: number, next?: string): string {
-  return JSON.stringify({
-    pagelen: 50,
-    size: count,
-    values: Array.from({ length: count }, (_, index) => ({
-      id: firstNumber + index,
-      title: `Pull request ${firstNumber + index}`,
-      state: "OPEN",
-      created_on: "2026-06-16T05:04:32+00:00",
-      updated_on: "2026-06-16T05:04:33+00:00",
-      source: { branch: { name: "feat/page" } },
-      destination: { branch: { name: "master" } },
-      links: { html: { href: `https://bitbucket.org/acme/web/pull-requests/${firstNumber}` } },
-    })),
-    ...(next === undefined ? {} : { next }),
-  });
+  const values = Array.from({ length: count }, (_, index) => ({
+    id: firstNumber + index,
+    title: `Pull request ${firstNumber + index}`,
+    state: "OPEN",
+    created_on: "2026-06-16T05:04:32+00:00",
+    updated_on: "2026-06-16T05:04:33+00:00",
+    source: { branch: { name: "feat/page" } },
+    destination: { branch: { name: "master" } },
+    links: { html: { href: `https://bitbucket.org/acme/web/pull-requests/${firstNumber}` } },
+  }));
+
+  return JSON.stringify(
+    next === undefined
+      ? { pagelen: 50, size: count, values }
+      : { pagelen: 50, size: count, values, next },
+  );
 }
 
 function valuePage(values: ReadonlyArray<unknown>, next?: string): string {
-  return JSON.stringify({ values, ...(next === undefined ? {} : { next }) });
+  return JSON.stringify(next === undefined ? { values } : { values, next });
 }
 
 const bilal = { uuid: "{bilal}", nickname: "bilal" };
 const octocat = { uuid: "{octocat}", nickname: "octocat" };
 const hubot = { uuid: "{hubot}", nickname: "hubot" };
 
-function pullRequestJson(overrides: Record<string, unknown>): string {
+function pullRequestJson(overrides: Readonly<Record<string, Schema.Json>>): string {
   return JSON.stringify({
     id: 7,
     title: "Pull request 7",
@@ -65,11 +68,13 @@ function pullRequestJson(overrides: Record<string, unknown>): string {
 function callAt(index: number) {
   const call = mockedRequest.mock.calls[index];
   assert.isDefined(call);
+
   return call[0];
 }
 
 function filterOfCall(index: number): string | null {
   const url = callAt(index).url;
+
   return new URLSearchParams(url.slice(url.indexOf("?") + 1)).get("q");
 }
 
@@ -479,7 +484,8 @@ layer("BitbucketPullRequestApi.layer", (it) => {
 
       const error = yield* Effect.flip(api.getRepositoryPermission({ repository: "acme/web" }));
       assert.strictEqual(error._tag, "BitbucketResponseError");
-      if (error._tag === "BitbucketResponseError") {
+
+      if (Predicate.isTagged(error, "BitbucketResponseError")) {
         assert.strictEqual(error.status, status);
       }
     }),

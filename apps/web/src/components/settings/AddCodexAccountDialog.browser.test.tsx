@@ -2,9 +2,10 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ProviderInstanceConfig,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { Atom, AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -12,14 +13,25 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 import { AppAtomRegistryProvider, appAtomRegistry as registry } from "../../rpc/atomRegistry";
 
+interface SettingsUpdateCall {
+  readonly input: {
+    readonly patch: {
+      readonly providerInstances?: Readonly<Record<string, ProviderInstanceConfig>>;
+    };
+  };
+}
+
 const setup = vi.hoisted(() => ({
-  update: vi.fn(async () => ({ _tag: "Success" as const })),
+  update: vi.fn(async (_call: SettingsUpdateCall) => AsyncResult.success(undefined)),
 }));
 
-const providersAtom = vi.hoisted(() => ({ current: null as unknown }));
+// SAFETY: the hoisted placeholder widens its initial null; the test assigns the providers atom.
+const providersAtom = vi.hoisted(() => ({ current: null as Atom.Atom<unknown> | null }));
 
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
+
+  // SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
   return {
     ...actual,
     serverEnvironment: {
@@ -29,15 +41,20 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
 });
+
+// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: ((command: unknown) => command) as never,
+  useAtomCommand: (<Command,>(command: Command) => command) as never,
 }));
+
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
   readEnvironmentScope: () => true,
 }));
+
+// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useEnvironmentSettings: (() => ({ providerInstances: {} })) as never,
@@ -68,10 +85,11 @@ function codexProvider(
 }
 
 function createdInstanceId(): ProviderInstanceId {
-  const [call] = setup.update.mock.calls as unknown as [
-    [{ input: { patch: { providerInstances: Record<string, unknown> } } }],
-  ];
-  return ProviderInstanceId.make(Object.keys(call[0].input.patch.providerInstances)[0]!);
+  const call = setup.update.mock.calls[0];
+
+  if (call === undefined) throw new Error("updateSettings was not called.");
+
+  return ProviderInstanceId.make(Object.keys(call[0].input.patch.providerInstances ?? {})[0]!);
 }
 
 function Owner({
@@ -82,6 +100,7 @@ function Owner({
   readonly onAccountCreated: (instanceId: ProviderInstanceId) => void;
 }) {
   const [shown, setShown] = useState(true);
+
   return shown ? (
     <AddCodexAccountDialog
       environmentId={environmentId}
@@ -108,6 +127,7 @@ describe("AddCodexAccountDialog", () => {
       [data-slot="dialog-popup"][data-ending-style] { opacity: 0; }`;
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
+
     await using _screen = await render(
       <AppAtomRegistryProvider>
         <Owner onClose={onClose} onAccountCreated={onAccountCreated} />

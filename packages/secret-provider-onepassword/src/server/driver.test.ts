@@ -9,6 +9,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
+import * as Redacted from "effect/Redacted";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -32,15 +34,24 @@ type OpResult = {
 function fakeOp(answer: (args: ReadonlyArray<string>) => OpResult) {
   const invocations: Array<ReadonlyArray<string>> = [];
   const spawned = Deferred.makeUnsafe<void>();
+
   const layer = Layer.mergeAll(
     Layer.succeed(
       ChildProcessSpawner.ChildProcessSpawner,
       ChildProcessSpawner.make((command) =>
         Effect.sync(() => {
-          const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+          if (!Predicate.isTagged(command, "StandardCommand")) {
+            throw new Error(`Expected StandardCommand, got ${command._tag}`);
+          }
+
+          const args = command.args.map((arg) =>
+            Redacted.isRedacted(arg) ? Redacted.value(arg) : arg,
+          );
+
           invocations.push(args);
           Deferred.doneUnsafe(spawned, Effect.void);
           const result = answer(args);
+
           return ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
             exitCode: result.hang
@@ -64,6 +75,7 @@ function fakeOp(answer: (args: ReadonlyArray<string>) => OpResult) {
     NodeFileSystem.layer,
     NodeCrypto.layer,
   );
+
   return { layer, invocations, spawned };
 }
 
@@ -72,12 +84,14 @@ const injectFrom =
   (secrets: Readonly<Record<string, string>>) =>
   (args: ReadonlyArray<string>): OpResult => {
     const template = NodeFS.readFileSync(args[args.indexOf("-i") + 1]!, "utf8");
+
     return { stdout: template.replace(/\{\{ (\S+) \}\}/g, (_, reference) => secrets[reference]!) };
   };
 
 describe("1Password driver", () => {
   it.effect("reads one reference from the account", () => {
     const op = fakeOp(() => ({ stdout: "sk-live" }));
+
     return Effect.gen(function* () {
       assert.deepStrictEqual(yield* driver.read({ account }, ["op://Private/OpenAI/credential"]), [
         "sk-live",
@@ -96,6 +110,7 @@ describe("1Password driver", () => {
 
   it.effect("reads a failed reference as undefined", () => {
     const op = fakeOp(() => ({ code: 1, stderr: "[ERROR] account is locked" }));
+
     return Effect.gen(function* () {
       assert.deepStrictEqual(yield* driver.read({ account }, ["op://Private/OpenAI/credential"]), [
         undefined,
@@ -110,6 +125,7 @@ describe("1Password driver", () => {
         "op://Private/Anthropic/key": " sk-b\n",
       }),
     );
+
     return Effect.gen(function* () {
       const values = yield* driver.read({ account }, [
         "op://Private/OpenAI/credential",
@@ -134,6 +150,7 @@ describe("1Password driver", () => {
           ? { code: 1, stderr: "[ERROR] item not found" }
           : { stdout: "sk-a" },
     );
+
     return Effect.gen(function* () {
       const values = yield* driver.read({ account }, [
         "op://Private/OpenAI/credential",
@@ -147,10 +164,12 @@ describe("1Password driver", () => {
 
   it.effect("does not read one at a time after the batch times out", () => {
     const op = fakeOp(() => ({ hang: true }));
+
     return Effect.gen(function* () {
       const reading = yield* driver
         .read({ account }, ["op://Private/OpenAI/credential", "op://Private/Anthropic/key"])
         .pipe(Effect.forkChild);
+
       yield* Deferred.await(op.spawned);
       yield* TestClock.adjust("1 minute");
 
@@ -165,15 +184,18 @@ describe("1Password driver", () => {
         ? { code: 1, delay: "40 seconds" }
         : { stdout: "sk-a", delay: "40 seconds" },
     );
+
     // Keeps the temp template off real disk I/O so the virtual clock alone drives the read.
     const templateFile = FileSystem.layerNoop({
       makeTempFileScoped: () => Effect.succeed("/template"),
       writeFileString: () => Effect.void,
     });
+
     return Effect.gen(function* () {
       const reading = yield* driver
         .read({ account }, ["op://Private/OpenAI/credential", "op://Private/Anthropic/key"])
         .pipe(Effect.andThen(Clock.currentTimeMillis), Effect.forkChild);
+
       yield* TestClock.adjust("5 minutes");
 
       assert.isAtMost(yield* Fiber.join(reading), 45_000);

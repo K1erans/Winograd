@@ -69,6 +69,7 @@ describe("auto-settle settings sync", () => {
 
   it("notices different project checkouts on the same environment", () => {
     const projectReference = { ...reference, projectId: ProjectId.make("one") };
+
     const otherCheckout = {
       environmentId: reference.environmentId,
       projectId: ProjectId.make("two"),

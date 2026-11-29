@@ -1,4 +1,5 @@
 import type { KeyboardEvent } from "react";
+import { Match } from "effect";
 
 const SECTION = "[data-settings-section]";
 
@@ -15,17 +16,17 @@ export function handleSettingsSectionKeyDown(event: KeyboardEvent<HTMLElement>) 
     return;
   const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(SECTION));
   const index = items.indexOf(event.target);
-  const next =
-    event.key === "ArrowDown"
-      ? Math.min(index + 1, items.length - 1)
-      : event.key === "ArrowUp"
-        ? Math.max(index - 1, 0)
-        : event.key === "Home"
-          ? 0
-          : event.key === "End"
-            ? items.length - 1
-            : undefined;
+
+  const next = Match.value(event.key).pipe(
+    Match.when("ArrowDown", () => Math.min(index + 1, items.length - 1)),
+    Match.when("ArrowUp", () => Math.max(index - 1, 0)),
+    Match.when("Home", () => 0),
+    Match.when("End", () => items.length - 1),
+    Match.orElse(() => undefined),
+  );
+
   const target = next === undefined ? undefined : items[next];
+
   if (!target) return;
   event.preventDefault();
   target.scrollIntoView({ block: "nearest" });

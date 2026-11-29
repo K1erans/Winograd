@@ -2,10 +2,15 @@ import { it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import type * as EffectAcpSchema from "effect-acp/compat";
+import * as EffectAcpErrors from "effect-acp/errors";
 import { describe, expect } from "vite-plus/test";
 
 import {
+  buildXAiAskUserQuestionResponse,
   XAiExitPlanModeRequest,
   XAI_EMPTY_PLAN_MARKDOWN,
   isGrokPlanMarkdownPath,
@@ -19,9 +24,8 @@ import {
   extractXAiKilledBackgroundTasks,
   extractXAiMonitorTaskId,
   isXAiMonitorTool,
-  makeXAiAskUserQuestionResponse,
-  makeXAiPromptCompletionRuntime,
   normalizeXAiAcpToolCallState,
+  wrapXAiPromptCompletionRuntime,
   xAiBackgroundTaskLifecycleMutation,
   xAiPromptCompleteFromSessionUpdate,
   xAiSubagentFinishedNotice,
@@ -65,12 +69,14 @@ describe("xAiPromptCompleteFromSessionUpdate", () => {
   });
 });
 
-function parseRecordedToolCallUpdate(update: Record<string, unknown>): AcpToolCallState {
+function parseRecordedToolCallUpdate(update: EffectAcpSchema.SessionUpdate): AcpToolCallState {
   const [event] = parseSessionUpdateEvent({
     sessionId: "01a0d660-c1bb-7842-91a3-02d91dc8b0d2",
     update,
-  } as Parameters<typeof parseSessionUpdateEvent>[0]).events;
+  }).events;
+
   if (event?._tag !== "ToolCallUpdated") throw new Error("expected a tool call update");
+
   return event.toolCall;
 }
 
@@ -244,6 +250,7 @@ describe("XAiAcpExtension", () => {
   it("does not treat a subagent_id mentioned in result text as the completed identity", () => {
     const requestedTaskId = "019f44a6-4820-7402-925d-bc862ee711dd";
     const mentionedTaskId = "019f44b0-1b73-7f32-bb1b-1ff696f536e3";
+
     const toolCall = {
       toolCallId: "call-get-mentioned-id",
       title: "get_command_or_subagent_output",
@@ -300,6 +307,7 @@ describe("XAiAcpExtension", () => {
         },
       },
     };
+
     expect(extractXAiAcpSubagentUpdate(metaOnlyToolCall)).toEqual({
       nativeTaskId: "call-get-meta-only",
       prompt: "",
@@ -345,14 +353,21 @@ describe("XAiAcpExtension", () => {
   // regression: #23714 Recorded from Grok 1.0.77 calling stdio MCP tools through `use_tool`.
   it("rewrites use_tool MCP calls and results into the generic ACP MCP shapes", () => {
     const meta = { "x.ai/tool": { version: 1, name: "use_tool", kind: "use_tool" } };
+
+    type ToolCallUpdatePayload = Omit<
+      Extract<EffectAcpSchema.SessionUpdate, { readonly sessionUpdate: "tool_call_update" }>,
+      "sessionUpdate" | "toolCallId"
+    >;
+
     const grokCall = (
       toolCallId: string,
       tool: string,
-      toolInput: Record<string, unknown>,
-      completion: Record<string, unknown>,
+      toolInput: Readonly<Record<string, Schema.Json>>,
+      completion: ToolCallUpdatePayload,
     ) => {
       const rawInput = { tool_name: tool, tool_input: toolInput };
-      const updates = [
+
+      const updates: ReadonlyArray<EffectAcpSchema.SessionUpdate> = [
         { sessionUpdate: "tool_call", toolCallId, title: "use_tool", rawInput, _meta: meta },
         {
           sessionUpdate: "tool_call_update",
@@ -364,14 +379,18 @@ describe("XAiAcpExtension", () => {
         },
         { sessionUpdate: "tool_call_update", toolCallId, ...completion },
       ];
+
       let state: AcpToolCallState | undefined;
+
       for (const update of updates) {
         state = normalizeXAiAcpToolCallState(
           mergeToolCallState(state, parseRecordedToolCallUpdate(update)),
         );
       }
+
       return state!;
     };
+
     const page = { attachmentId: "abc-html", title: "T", height: 300 };
 
     const rendered = grokCall(
@@ -388,6 +407,7 @@ describe("XAiAcpExtension", () => {
         },
       },
     );
+
     expect(extractMcpToolCallIdentity(rendered)).toEqual({
       server: "t3-code",
       tool: "html_render",
@@ -412,6 +432,7 @@ describe("XAiAcpExtension", () => {
         },
       },
     );
+
     expect(extractMcpToolCallIdentity(failed)).toEqual({ server: "pencil", tool: "browser" });
     expect(compactDynamicToolOutput(failed.data.rawOutput)?.isError).toBe(true);
   });
@@ -419,6 +440,7 @@ describe("XAiAcpExtension", () => {
   it("keeps Monitor ticks running while Grok reports them in progress", () => {
     // Grok 1.0.41 ticks report in_progress with exit_code 0; only _x.ai/task_completed ends the monitor.
     const command = "for i in 1 2 3; do sleep 8; echo tick $i; done";
+
     const started = parseRecordedToolCallUpdate({
       sessionUpdate: "tool_call_update",
       toolCallId: "call-6b025a4e-621c-4526-a579-ba86ada2669c-0",
@@ -433,6 +455,7 @@ describe("XAiAcpExtension", () => {
         persistent: false,
       },
     });
+
     const tick = parseRecordedToolCallUpdate({
       sessionUpdate: "tool_call_update",
       toolCallId: "call-6b025a4e-621c-4526-a579-ba86ada2669c-0",
@@ -453,6 +476,7 @@ describe("XAiAcpExtension", () => {
         total_bytes: 7,
       },
     });
+
     const toolCall = normalizeXAiAcpToolCallState(mergeToolCallState(started, tick));
     expect(isXAiMonitorTool(toolCall)).toBe(true);
     expect(toolCall.status).toBe("inProgress");
@@ -474,6 +498,7 @@ describe("XAiAcpExtension", () => {
         },
       },
     };
+
     expect(xAiBackgroundTaskLifecycleMutation(completed, "completed")).toEqual({
       sessionId: "01a0d660-c1bb-7842-91a3-02d91dc8b0d2",
       taskId: "01a0d660-f98d-7ef3-a291-97af1c2b6455",
@@ -510,6 +535,7 @@ describe("XAiAcpExtension", () => {
         },
       },
     };
+
     expect(isXAiMonitorTool(toolCall)).toBe(true);
     expect(normalizeXAiAcpToolCallState(toolCall).status).toBe("inProgress");
     expect(extractXAiMonitorTaskId(toolCall)).toBe("019f44a5-87d1-7640-8e35-6a4667ffc873");
@@ -530,6 +556,7 @@ describe("XAiAcpExtension", () => {
         },
       },
     };
+
     expect(isXAiMonitorTool(toolCall)).toBe(false);
     const normalized = normalizeXAiAcpToolCallState(toolCall);
     expect(normalized.status).toBe("completed");
@@ -567,6 +594,7 @@ describe("XAiAcpExtension", () => {
         rawOutput: { type: "Bash", exit_code: 0 },
       },
     });
+
     expect(normalized.status).toBe("inProgress");
   });
 
@@ -592,6 +620,7 @@ describe("XAiAcpExtension", () => {
         },
       },
     };
+
     expect(extractXAiBackgroundTaskCompletion(toolCall)).toEqual([
       {
         taskId: "call-7c835a60-7bf5-4284-a5c7-cf42a4212ece-29",
@@ -627,6 +656,7 @@ describe("XAiAcpExtension", () => {
         },
       },
     };
+
     expect(extractXAiAcpSubagentUpdate(toolCall)).toBeUndefined();
     expect(extractXAiBackgroundTaskCompletion(toolCall)).toEqual([
       {
@@ -1100,6 +1130,7 @@ describe("XAiAcpExtension", () => {
         ],
       },
     };
+
     const decoded = decodeXAiAskUserQuestionRequest(payload);
     const questions = extractXAiAskUserQuestions(decoded);
 
@@ -1151,7 +1182,7 @@ describe("XAiAcpExtension", () => {
   });
 
   it("maps UI question ids back to xAI question text in accepted responses", () => {
-    const response = makeXAiAskUserQuestionResponse(
+    const response = buildXAiAskUserQuestionResponse(
       {
         sessionId: "session-1",
         toolCallId: "tool-call-1",
@@ -1179,7 +1210,7 @@ describe("XAiAcpExtension", () => {
   });
 
   it("encodes typed custom answers as xAI Other annotations", () => {
-    const response = makeXAiAskUserQuestionResponse(
+    const response = buildXAiAskUserQuestionResponse(
       {
         method: "x.ai/ask_user_question",
         params: {
@@ -1214,7 +1245,7 @@ describe("XAiAcpExtension", () => {
   });
 
   it("does not echo preview annotations for multi-select answers", () => {
-    const response = makeXAiAskUserQuestionResponse(
+    const response = buildXAiAskUserQuestionResponse(
       {
         sessionId: "session-1",
         toolCallId: "tool-call-1",
@@ -1250,7 +1281,7 @@ describe("XAiAcpExtension", () => {
   });
 
   it("answers a multi-select question with nothing checked as an empty list", () => {
-    const response = makeXAiAskUserQuestionResponse(
+    const response = buildXAiAskUserQuestionResponse(
       {
         sessionId: "session-1",
         toolCallId: "tool-call-1",
@@ -1275,35 +1306,111 @@ describe("XAiAcpExtension", () => {
     });
   });
 
+  const stubStartResult = (
+    sessionId = "root-session",
+  ): AcpSessionRuntime.AcpSessionRuntimeStartResult => ({
+    sessionId,
+    initializeResult: { protocolVersion: 1 },
+    sessionSetupResult: { sessionId },
+    modelConfigId: undefined,
+  });
+
+  const createStubRuntime = (
+    overrides: Partial<AcpSessionRuntime.AcpSessionRuntime["Service"]>,
+  ): AcpSessionRuntime.AcpSessionRuntime["Service"] => {
+    const unimplemented = () => Effect.die("Unexpected ACP runtime call in test");
+
+    return {
+      handleRequestPermission: unimplemented,
+      handleElicitation: unimplemented,
+      handleMcpConnect: unimplemented,
+      handleMcpMessage: unimplemented,
+      handleMcpDisconnect: unimplemented,
+      handleMcpNotification: unimplemented,
+      handleReadTextFile: unimplemented,
+      handleWriteTextFile: unimplemented,
+      handleCreateTerminal: unimplemented,
+      handleTerminalOutput: unimplemented,
+      handleTerminalWaitForExit: unimplemented,
+      handleTerminalKill: unimplemented,
+      handleTerminalRelease: unimplemented,
+      handleSessionUpdate: unimplemented,
+      handleElicitationComplete: unimplemented,
+      handleUnknownExtRequest: unimplemented,
+      handleUnknownExtNotification: unimplemented,
+      handleExtRequest: () => Effect.void,
+      handleExtNotification: () => Effect.void,
+      initialize: unimplemented,
+      start: () => Effect.succeed(stubStartResult()),
+      getEvents: () => Stream.empty,
+      drainEvents: Effect.void,
+      getModeState: Effect.undefined,
+      getConfigOptions: Effect.succeed([]),
+      configOptionChanges: Stream.empty,
+      loadSession: unimplemented,
+      resumeSession: unimplemented,
+      forkSession: unimplemented,
+      listSessions: unimplemented,
+      closeSession: unimplemented,
+      deleteSession: unimplemented,
+      listProviders: unimplemented(),
+      setProvider: unimplemented,
+      disableProvider: unimplemented,
+      logout: unimplemented(),
+      prompt: unimplemented,
+      cancel: Effect.void,
+      setMode: unimplemented,
+      setSessionModel: unimplemented,
+      setConfigOption: unimplemented,
+      setModel: unimplemented,
+      request: unimplemented,
+      notify: unimplemented,
+      ...overrides,
+    };
+  };
+
+  const createNotificationRecorder = () => {
+    const handlers = new Map<
+      string,
+      (notification: Schema.Json) => Effect.Effect<void, EffectAcpErrors.AcpError>
+    >();
+
+    const handleExtNotification: AcpSessionRuntime.AcpSessionRuntime["Service"]["handleExtNotification"] =
+      (method, payload, handler) =>
+        Effect.sync(() => {
+          handlers.set(method, (notification) =>
+            Schema.decodeUnknownEffect(payload)(notification).pipe(
+              Effect.mapError((error) =>
+                EffectAcpErrors.AcpProtocolParseError.fromSchemaError(
+                  "decode-notification-payload",
+                  method,
+                  error,
+                ),
+              ),
+              Effect.flatMap(handler),
+            ),
+          );
+        });
+
+    return { handlers, handleExtNotification };
+  };
+
   it.effect("settles a hung prompt from a root-session prompt_complete notification", () =>
     Effect.gen(function* () {
-      const handlers = new Map<string, (notification: unknown) => Effect.Effect<void>>();
+      const { handlers, handleExtNotification } = createNotificationRecorder();
       const hungPrompt = yield* Deferred.make<never>();
-      const baseRuntime = {
-        start: () =>
-          Effect.succeed({
-            sessionId: "root-session",
-            initializeResult: {},
-            sessionSetupResult: {},
-            modelConfigId: undefined,
-          }),
-        prompt: () => Deferred.await(hungPrompt),
-        cancel: Effect.void,
-        handleExtNotification: (
-          method: string,
-          _schema: unknown,
-          handler: (notification: unknown) => Effect.Effect<void>,
-        ) => {
-          handlers.set(method, handler);
-          return Effect.void;
-        },
-        handleExtRequest: () => Effect.void,
-      } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
 
-      const runtime = yield* makeXAiPromptCompletionRuntime(baseRuntime);
+      const baseRuntime = createStubRuntime({
+        prompt: () => Deferred.await(hungPrompt),
+        handleExtNotification,
+      });
+
+      const runtime = yield* wrapXAiPromptCompletionRuntime(baseRuntime);
+
       const promptFiber = yield* runtime
         .prompt({ prompt: [{ type: "text", text: "hi" }] })
         .pipe(Effect.forkChild);
+
       yield* Effect.yieldNow;
       const promptCompleteHandler = handlers.get("x.ai/session/prompt_complete");
       expect(promptCompleteHandler).toBeDefined();
@@ -1319,33 +1426,20 @@ describe("XAiAcpExtension", () => {
 
   it.effect("fails a hung prompt from an xAI rate-limit completion (#8358)", () =>
     Effect.gen(function* () {
-      const handlers = new Map<string, (notification: unknown) => Effect.Effect<void>>();
+      const { handlers, handleExtNotification } = createNotificationRecorder();
       const hungPrompt = yield* Deferred.make<never>();
-      const baseRuntime = {
-        start: () =>
-          Effect.succeed({
-            sessionId: "root-session",
-            initializeResult: {},
-            sessionSetupResult: {},
-            modelConfigId: undefined,
-          }),
-        prompt: () => Deferred.await(hungPrompt),
-        cancel: Effect.void,
-        handleExtNotification: (
-          method: string,
-          _schema: unknown,
-          handler: (notification: unknown) => Effect.Effect<void>,
-        ) => {
-          handlers.set(method, handler);
-          return Effect.void;
-        },
-        handleExtRequest: () => Effect.void,
-      } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
 
-      const runtime = yield* makeXAiPromptCompletionRuntime(baseRuntime);
+      const baseRuntime = createStubRuntime({
+        prompt: () => Deferred.await(hungPrompt),
+        handleExtNotification,
+      });
+
+      const runtime = yield* wrapXAiPromptCompletionRuntime(baseRuntime);
+
       const promptFiber = yield* runtime
         .prompt({ prompt: [{ type: "text", text: "hi" }] })
         .pipe(Effect.forkChild);
+
       yield* Effect.yieldNow;
 
       const promptCompleteHandler = handlers.get("x.ai/session/prompt_complete");
@@ -1355,8 +1449,8 @@ describe("XAiAcpExtension", () => {
         stopReason: "rate_limit",
       });
       const error = yield* Fiber.join(promptFiber).pipe(Effect.flip);
+      expect(Predicate.isTagged(error, "AcpRequestError")).toBe(true);
       expect(error).toMatchObject({
-        _tag: "AcpRequestError",
         code: -32003,
         errorMessage: "Grok usage limit reached. Try again later.",
       });
@@ -1364,20 +1458,21 @@ describe("XAiAcpExtension", () => {
   );
 
   it("maps subagent_finished to a notice only for statuses Grok defines", () => {
-    const finished = (update: Record<string, unknown>) =>
+    type SubagentFinishedUpdateOverrides = Partial<
+      Parameters<typeof xAiSubagentFinishedNotice>[0]["update"]
+    >;
+
+    const finished = (update: SubagentFinishedUpdateOverrides) =>
       xAiSubagentFinishedNotice({
         sessionId: "root-session",
         update: {
           sessionUpdate: "subagent_finished",
-          subagent_id: "child-session",
           child_session_id: "child-session",
-          tool_calls: 2,
-          turns: 1,
-          duration_ms: 23734,
           ...update,
-        } as never,
+        },
       });
-    expect(finished({ status: "completed", output: "SUBAGENT_DONE", will_wake: true })).toEqual({
+
+    expect(finished({ status: "completed", output: "SUBAGENT_DONE" })).toEqual({
       sessionId: "root-session",
       childSessionId: "child-session",
       status: "completed",
@@ -1398,33 +1493,20 @@ describe("XAiAcpExtension", () => {
 
   it.effect("settles a hung prompt from released _x.ai/session_notification turns", () =>
     Effect.gen(function* () {
-      const handlers = new Map<string, (notification: unknown) => Effect.Effect<void>>();
+      const { handlers, handleExtNotification } = createNotificationRecorder();
       const hungPrompt = yield* Deferred.make<never>();
-      const baseRuntime = {
-        start: () =>
-          Effect.succeed({
-            sessionId: "root-session",
-            initializeResult: {},
-            sessionSetupResult: {},
-            modelConfigId: undefined,
-          }),
-        prompt: () => Deferred.await(hungPrompt),
-        cancel: Effect.void,
-        handleExtNotification: (
-          method: string,
-          _schema: unknown,
-          handler: (notification: unknown) => Effect.Effect<void>,
-        ) => {
-          handlers.set(method, handler);
-          return Effect.void;
-        },
-        handleExtRequest: () => Effect.void,
-      } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
 
-      const runtime = yield* makeXAiPromptCompletionRuntime(baseRuntime);
+      const baseRuntime = createStubRuntime({
+        prompt: () => Deferred.await(hungPrompt),
+        handleExtNotification,
+      });
+
+      const runtime = yield* wrapXAiPromptCompletionRuntime(baseRuntime);
+
       const promptFiber = yield* runtime
         .prompt({ prompt: [{ type: "text", text: "hi" }] })
         .pipe(Effect.forkChild);
+
       yield* Effect.yieldNow;
       const sessionNotificationHandler = handlers.get("_x.ai/session_notification");
       expect(sessionNotificationHandler).toBeDefined();
@@ -1444,22 +1526,21 @@ describe("XAiAcpExtension", () => {
 
   it.effect("injects promptId and requestId into prompt _meta", () =>
     Effect.gen(function* () {
-      let capturedMeta: Record<string, unknown> | null | undefined;
-      const baseRuntime = {
-        start: () => Effect.succeed({ sessionId: "session-1" }),
-        prompt: (payload: { readonly _meta?: Record<string, unknown> | null }) => {
+      let capturedMeta: EffectAcpSchema.PromptRequest["_meta"];
+
+      const baseRuntime = createStubRuntime({
+        start: () => Effect.succeed(stubStartResult("session-1")),
+        prompt: (payload) => {
           capturedMeta = payload._meta ?? null;
+
           return Effect.succeed({ stopReason: "end_turn" as const });
         },
-        cancel: Effect.void,
-        handleExtNotification: () => Effect.void,
-        handleExtRequest: () => Effect.void,
-      } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+      });
 
-      const runtime = yield* makeXAiPromptCompletionRuntime(baseRuntime);
+      const runtime = yield* wrapXAiPromptCompletionRuntime(baseRuntime);
       yield* runtime.prompt({ prompt: [{ type: "text", text: "hi" }] });
 
-      expect(typeof capturedMeta?.promptId).toBe("string");
+      expect(Predicate.isString(capturedMeta?.promptId)).toBe(true);
       expect(capturedMeta).toMatchObject({
         promptId: capturedMeta?.promptId,
         requestId: capturedMeta?.promptId,
@@ -1473,30 +1554,25 @@ describe("XAiAcpExtension", () => {
       const hungPrompt = yield* Deferred.make<never>();
       let startCount = 0;
       let cancelCalled = false;
-      const baseRuntime = {
+
+      const baseRuntime = createStubRuntime({
         start: () => {
           startCount += 1;
-          return startCount === 1
-            ? Effect.succeed({
-                sessionId: "root-session",
-                initializeResult: {},
-                sessionSetupResult: {},
-                modelConfigId: undefined,
-              })
-            : Deferred.await(hungStart);
+
+          return startCount === 1 ? Effect.succeed(stubStartResult()) : Deferred.await(hungStart);
         },
         prompt: () => Deferred.await(hungPrompt),
         cancel: Effect.sync(() => {
           cancelCalled = true;
         }),
-        handleExtNotification: () => Effect.void,
-        handleExtRequest: () => Effect.void,
-      } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+      });
 
-      const runtime = yield* makeXAiPromptCompletionRuntime(baseRuntime);
+      const runtime = yield* wrapXAiPromptCompletionRuntime(baseRuntime);
+
       const promptFiber = yield* runtime
         .prompt({ prompt: [{ type: "text", text: "hi" }] })
         .pipe(Effect.forkChild);
+
       yield* Effect.yieldNow;
 
       yield* runtime.cancel;
@@ -1511,11 +1587,13 @@ describe("XAiAcpExtension", () => {
 describe("Grok exit_plan_mode capture (#8358)", () => {
   it("extracts plan markdown from exit_plan_mode payloads", () => {
     const decode = Schema.decodeUnknownSync(XAiExitPlanModeRequest);
+
     const direct = decode({
       sessionId: "session-1",
       toolCallId: "exit-1",
       planContent: "# Plan\n\n- do the thing\n",
     });
+
     expect(extractXAiExitPlanMarkdown(direct)).toBe("# Plan\n\n- do the thing");
 
     const wrapped = decode({
@@ -1526,6 +1604,7 @@ describe("Grok exit_plan_mode capture (#8358)", () => {
         planContent: null,
       },
     });
+
     expect(extractXAiExitPlanMarkdown(wrapped, "  # fallback plan  ")).toBe("# fallback plan");
     expect(extractXAiExitPlanMarkdown(wrapped, "")).toBe(XAI_EMPTY_PLAN_MARKDOWN);
     expect(extractXAiExitPlanMarkdown(wrapped)).toBe(XAI_EMPTY_PLAN_MARKDOWN);
@@ -1534,11 +1613,13 @@ describe("Grok exit_plan_mode capture (#8358)", () => {
     const home = "/home/ada";
     const linuxHost = { platform: "linux" as const, environment: {}, homeDirectory: home };
     const windowsHost = { platform: "win32" as const, environment: {}, homeDirectory: home };
+
     const grokHomeHost = {
       platform: "linux" as const,
       environment: { GROK_HOME: "/opt/grok-data" },
       homeDirectory: home,
     };
+
     const sessionPlan = `${home}/.grok/sessions/abc/plan.md`;
     const nestedSessionPlan = `${home}/.grok/sessions/%2Fhome%2Fproj/019fd20e-c563-70a0-b801-a6bc51815a9b/plan.md`;
     expect(isGrokPlanMarkdownPath(sessionPlan, linuxHost)).toBe(true);

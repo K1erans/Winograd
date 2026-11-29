@@ -112,6 +112,7 @@ describe("surface shortcut typing contexts", () => {
   const makeTarget = (matches: string | null) => ({
     closest(selectors: string) {
       if (matches === null || !selectors.includes(matches)) return null;
+
       return {};
     },
   });
@@ -126,6 +127,7 @@ describe("surface shortcut typing contexts", () => {
 
 describe("pull request tab snapshots", () => {
   const environmentId = EnvironmentId.make("local");
+
   const link: ThreadPullRequestLink = {
     host: "github.com",
     repository: "acme/api",
@@ -136,6 +138,7 @@ describe("pull request tab snapshots", () => {
     stack: null,
     snapshot: null,
   };
+
   it("keeps unknown linked state authoritative and scopes matches to environment and host", () => {
     const threads = [{ environmentId, pullRequests: [link] }];
     expect(resolvePullRequestTabLink(threads, environmentId, "github.com", link)).toBe(link);
@@ -156,6 +159,7 @@ describe("pull request tab snapshots", () => {
       updatedAt: null,
       syncedAt: "2026-02-01T00:00:00Z",
     };
+
     const newer = { ...link, snapshot };
     expect(
       resolvePullRequestTabLink(

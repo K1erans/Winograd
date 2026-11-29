@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { applyUsageLimitsUpdate, resolveUsageLimitsAfterProbe } from "./usageLimits.ts";
 
 const checkedAt = "2026-09-03T12:00:00.000Z";
+
 const session = {
   id: "five_hour",
   kind: "session",
@@ -11,6 +12,7 @@ const session = {
   windowDurationMins: 300,
   resetsAt: "2026-09-03T14:00:00.000Z",
 } as const;
+
 const weekly = {
   id: "seven_day",
   kind: "weekly",
@@ -18,6 +20,7 @@ const weekly = {
   usedPercent: 20,
   windowDurationMins: 10_080,
 } as const;
+
 const published = { checkedAt, windows: [session, weekly] };
 
 describe("applyUsageLimitsUpdate", () => {
@@ -32,6 +35,7 @@ describe("applyUsageLimitsUpdate", () => {
         ],
       },
     });
+
     expect(next).toBe(published);
     const scoped = { checkedAt, windows: [{ ...weekly, modelIds: ["opencode/a"] }] };
     const providerScoped = { checkedAt, windows: [{ ...weekly, providerIds: ["opencode"] }] };
@@ -66,6 +70,7 @@ describe("applyUsageLimitsUpdate", () => {
         windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 55 }],
       },
     });
+
     expect(next).not.toBe(published);
     expect(next).toEqual({
       checkedAt: "2026-09-03T12:00:05.000Z",
@@ -91,6 +96,7 @@ describe("applyUsageLimitsUpdate", () => {
 
   it("preserves reset credits and a $0 cap when a streamed window update changes usage", () => {
     const resetCredits = { availableCount: 2, nextExpiresAt: "2026-10-01T00:00:00.000Z" };
+
     const next = applyUsageLimitsUpdate({
       previous: { ...published, resetCredits, zeroSpendCap: true },
       checkedAt: "2026-09-03T12:00:05.000Z",
@@ -117,6 +123,7 @@ describe("resolveUsageLimitsAfterProbe", () => {
       resetCredits: { availableCount: 2 },
       externalUsage: { label: "Old dashboard", url: "https://example.com/old" },
     };
+
     const probed = {
       ...published,
       windows: [{ ...session, usedPercent: 0 }],

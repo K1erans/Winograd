@@ -15,6 +15,7 @@ import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
 import { decodePullRequestStacksJson, toCanWrite } from "./gitHubPullRequestJson.ts";
 import { cascadeRebaseStack } from "./githubStackRebase.ts";
 import { StackActionsGraphQLGroup } from "./stackActions.graphql.ts";
+import { Predicate } from "effect";
 
 const stackErrorIdentity = {
   repository: Schema.String,
@@ -119,11 +120,13 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
   mergeMethod?: PullRequestMergeMethod;
 }) {
   const api = yield* GitHubRest.GitHubRest;
+
   const identity = {
     repository: input.repository,
     number: input.number,
     stackNumber: input.stackNumber,
   };
+
   if (
     input.action !== "merge" &&
     input.action !== "update-branch" &&
@@ -131,17 +134,21 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
   )
     return yield* new GitHubStackUnsupportedError({ ...identity });
   const endpoint = `repos/${input.repository}`;
+
   const read = yield* api.rest({
     host: input.host,
     operation: "runGitHubStackAction",
     path: `${endpoint}/stacks?pull_request=${input.number}`,
   });
+
   const decoded = decodePullRequestStacksJson(read.body);
+
   if (Result.isFailure(decoded))
     return yield* new GitHubStackResponseInvalidError({ ...identity, cause: decoded.failure });
   const stack = decoded.success;
   const targetIndex = stack?.layers.findIndex((layer) => layer.number === input.number) ?? -1;
   const target = stack?.layers[targetIndex];
+
   if (
     stack?.number !== input.stackNumber ||
     target === undefined ||
@@ -149,11 +156,15 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
   ) {
     return yield* new GitHubStackChangedError({ ...identity, number: input.number, completed: 0 });
   }
+
   const affectedLayers =
     input.action === "update-branch" ? stack.layers : stack.layers.slice(0, targetIndex + 1);
+
   const open = affectedLayers.filter((layer) => layer.state !== "merged");
+
   if (input.action !== "update-branch" && target.state !== "open")
     return yield* new GitHubStackUnsupportedError({ ...identity });
+
   if (
     !input.expectedStackHeads ||
     input.expectedStackHeads.length !== open.length ||
@@ -168,16 +179,21 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
   ) {
     return yield* new GitHubStackChangedError({ ...identity, number: input.number, completed: 0 });
   }
+
   if (open.length === 0 || open.some((layer) => layer.state !== "open"))
     return yield* new GitHubStackUnsupportedError({ ...identity });
+
   if (input.action === "update-branch") {
     const [owner, name] = input.repository.split("/");
+
     const client = yield* GraphQLClient.make(
       StackActionsGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
     ).pipe(Effect.provide(GitHubGraphQlClient.layer));
+
     const resolver = GraphQLResolver.aliased(client.PullRequestBranchAccess, {
       batchKey: GitHubGraphQlClient.batchKey,
     }).pipe(RequestResolver.batchN(open.length));
+
     const access = yield* Effect.forEach(
       open,
       (layer) =>
@@ -194,10 +210,12 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
         (cause) => new GitHubStackResponseInvalidError({ ...identity, cause }),
       ),
     );
+
     // Current layers report viewerCanUpdateBranch=false even if restacking could make them stale.
     if (
       access.some(({ repository }) => {
         const pr = repository?.pullRequest;
+
         return (
           !pr?.headRepository ||
           (!pr.maintainerCanModify && !toCanWrite(pr.headRepository.viewerPermission))
@@ -207,20 +225,33 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
       return yield* new GitHubStackPermissionError({ ...identity });
     const mergedHeadSha = stack.layers[stack.layers.indexOf(open[0]!) - 1]?.headSha;
     // GitHub has no stack-rebase API; per-PR updates replay lower layers' old commits.
-    yield* cascadeRebaseStack({
-      host: input.host,
-      repository: input.repository,
-      base: stack.base,
-      layers: open.map((layer) => ({
-        number: layer.number,
-        headBranch: layer.headBranch,
-        headSha: layer.headSha!,
-      })),
-      ...(mergedHeadSha === undefined ? {} : { mergedHeadSha }),
-    }).pipe(
+    yield* cascadeRebaseStack(
+      mergedHeadSha === undefined
+        ? {
+            host: input.host,
+            repository: input.repository,
+            base: stack.base,
+            layers: open.map((layer) => ({
+              number: layer.number,
+              headBranch: layer.headBranch,
+              headSha: layer.headSha!,
+            })),
+          }
+        : {
+            host: input.host,
+            repository: input.repository,
+            base: stack.base,
+            layers: open.map((layer) => ({
+              number: layer.number,
+              headBranch: layer.headBranch,
+              headSha: layer.headSha!,
+            })),
+            mergedHeadSha,
+          },
+    ).pipe(
       Effect.mapError((cause) =>
-        cause._tag === "GitHubStackRebaseConflictError" ||
-        cause._tag === "GitHubStackRebaseGitError"
+        Predicate.isTagged(cause, "GitHubStackRebaseConflictError") ||
+        Predicate.isTagged(cause, "GitHubStackRebaseGitError")
           ? new GitHubStackRebaseFailedError({
               ...identity,
               number: cause.number,
@@ -230,16 +261,21 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
           : cause,
       ),
     );
+
     return;
   }
+
   if (open.some((layer) => layer.isDraft))
     return yield* new GitHubStackUnsupportedError({ ...identity });
+
   // Auto-merge is armed by the caller's GraphQL mutation once the layers are pinned here.
   if (input.action === "enable-auto-merge") return;
+
   const decode = (raw: string) =>
     decodeMergeResponse(raw).pipe(
       Effect.mapError((cause) => new GitHubStackResponseInvalidError({ ...identity, cause })),
     );
+
   const request = yield* api.rest({
     host: input.host,
     operation: "runGitHubStackAction",
@@ -251,24 +287,31 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
       sha: target.headSha,
     },
   });
+
   let result = yield* decode(request.body);
   const deadline = (yield* Clock.currentTimeMillis) + 5 * 60_000;
+
   for (
     let attempt = 0;
     result.status === "pending" && (yield* Clock.currentTimeMillis) < deadline;
     attempt++
   ) {
     const uuid = result.details.uuid;
+
     if (!uuid) return yield* new GitHubStackResponseInvalidError({ ...identity });
     yield* Effect.sleep(Math.min(1_000 * 2 ** attempt, 10_000));
+
     const poll = yield* api.rest({
       host: input.host,
       operation: "runGitHubStackAction",
       path: `${endpoint}/pulls/${input.number}/merge-async/${encodeURIComponent(uuid)}`,
     });
+
     result = yield* decode(poll.body);
   }
+
   if (result.status === "pending") return yield* new GitHubStackMergePendingError({ ...identity });
+
   if (result.status === "failed")
     return yield* new GitHubStackMergeRejectedError({ ...identity, cause: result });
 });

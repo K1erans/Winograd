@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   >(),
   pages: new Map<string | null, Atom.Atom<AsyncResult.AsyncResult<PullRequestDiffResult>>>(),
 }));
+
 vi.mock("~/state/pullRequests", () => ({
   pullRequestEnvironment: {
     diff: ({ input }: { input: { cursor?: string; cacheHeadSha?: string } }) =>
@@ -28,6 +29,7 @@ function Probe({ wantedPaths }: { wantedPaths: string[] }) {
     headSha: "new-head",
     wantedPaths,
   });
+
   return (
     <output>
       {JSON.stringify({
@@ -59,19 +61,23 @@ it.each([
   setup();
   await using stack = new AsyncDisposableStack();
   const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+
   const first = Atom.make<AsyncResult.AsyncResult<PullRequestDiffResult>>(
     AsyncResult.success(page(path, "STALE", cursor), { waiting: true }),
   );
+
   state.pages.set(null, first);
   state.pages.set(
     "old-next",
     Atom.make<AsyncResult.AsyncResult<PullRequestDiffResult>>(AsyncResult.initial(true)),
   );
+
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
       <Probe wantedPaths={["wanted.ts"]} />
     </RegistryContext.Provider>,
   );
+
   const result = () => JSON.parse(screen.container.querySelector("output")!.textContent!);
   expect(result()).toEqual({ loading: true, files: [] });
 
@@ -84,6 +90,7 @@ it("walks more cached pages than React's re-render limit and stops at the reques
   await using stack = new AsyncDisposableStack();
   const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
   const pageCount = 30;
+
   for (let index = 0; index < pageCount; index++) {
     const last = index === pageCount - 1;
     state.pages.set(
@@ -95,19 +102,23 @@ it("walks more cached pages than React's re-render limit and stops at the reques
       ),
     );
   }
+
   let pastPageReads = 0;
   state.pages.set(
     `cursor-${pageCount}`,
     Atom.make((): AsyncResult.AsyncResult<PullRequestDiffResult> => {
       pastPageReads++;
+
       return AsyncResult.initial(true);
     }),
   );
+
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
       <Probe wantedPaths={["wanted.ts"]} />
     </RegistryContext.Provider>,
   );
+
   const result = JSON.parse(screen.container.querySelector("output")!.textContent!);
   expect(result.loading).toBe(false);
   expect(result.files).toContainEqual(["wanted.ts", "FOUND\n"]);
@@ -124,19 +135,23 @@ it("waits for a later cached page that is still refreshing", async () => {
       AsyncResult.success(page("first.ts", "FIRST", "cursor-1")),
     ),
   );
+
   const second = Atom.make<AsyncResult.AsyncResult<PullRequestDiffResult>>(
     AsyncResult.success(page("other.ts", "STALE", "old-next"), { waiting: true }),
   );
+
   state.pages.set("cursor-1", second);
   state.pages.set(
     "old-next",
     Atom.make<AsyncResult.AsyncResult<PullRequestDiffResult>>(AsyncResult.initial(true)),
   );
+
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
       <Probe wantedPaths={["wanted.ts"]} />
     </RegistryContext.Provider>,
   );
+
   const result = () => JSON.parse(screen.container.querySelector("output")!.textContent!);
   expect(result()).toEqual({ loading: true, files: [["first.ts", "FIRST\n"]] });
 
@@ -159,11 +174,13 @@ it("reads the guide head's pages instead of the previous push's cached ones", as
     "new-head",
     new Map([[null, Atom.make(AsyncResult.success(page("wanted.ts", "NEW_HEAD", null)))]]),
   );
+
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
       <Probe wantedPaths={["wanted.ts"]} />
     </RegistryContext.Provider>,
   );
+
   expect(JSON.parse(screen.container.querySelector("output")!.textContent!).files).toEqual([
     ["wanted.ts", "NEW_HEAD\n"],
   ]);

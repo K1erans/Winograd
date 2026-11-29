@@ -1,46 +1,69 @@
 import "~/index.css";
 import * as DateTime from "effect/DateTime";
-import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  NodeId,
+  type OrchestrationV2ThreadProjection,
+  type ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import type { useEnvironmentQuery } from "../../state/query";
 
 import "~/index.css";
 
+type DeepPartial<T> =
+  T extends ReadonlyArray<infer Element>
+    ? ReadonlyArray<DeepPartial<Element>>
+    : T extends object
+      ? { readonly [K in keyof T]?: DeepPartial<T[K]> }
+      : T;
+
+/** The projection fields a test seeds; the panel reads only these. */
+type ProjectionFixture = DeepPartial<OrchestrationV2ThreadProjection> & {
+  readonly thread: DeepPartial<OrchestrationV2ThreadProjection["thread"]>;
+};
+
+// SAFETY: tests seed these with only the fields the panel reads.
 const state = vi.hoisted(() => ({
-  projection: null as unknown,
+  projection: null as ProjectionFixture | null,
   commandSucceeds: false,
   relatedShells: [] as unknown[],
   threadTitles: {} as Record<string, string>,
   archivedThreads: [] as unknown[],
 }));
 
+// SAFETY: each mock stands in for a hook the panel calls with these arguments.
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: ((atom: unknown) =>
+  useEnvironmentQuery: ((atom: Parameters<typeof useEnvironmentQuery>[0]) =>
     atom === null
       ? { data: null, isSuccess: false, isPending: false }
       : { data: state.threadTitles, isSuccess: true, isPending: false }) as never,
 }));
 
+// SAFETY: the panel only reads boolean atoms through this hook.
 vi.mock(import("@effect/atom-react"), async (original) => ({
   ...(await original()),
   useAtomValue: (() => false) as never,
 }));
 
+// SAFETY: each mock returns the shape the matching hook returns for these fixtures.
 vi.mock(import("../../state/entities"), () => ({
   useQuietThreadShell: (() => null) as never,
-  useQuietThreadProjection: ((ref: unknown) =>
+  useQuietThreadProjection: ((ref: ScopedThreadRef | null) =>
     ref === null ? null : { projection: state.projection }) as never,
   useThreadRelationshipShells: (() =>
-    state.projection === null
-      ? []
-      : [(state.projection as { thread: unknown }).thread, ...state.relatedShells]) as never,
+    state.projection === null ? [] : [state.projection.thread, ...state.relatedShells]) as never,
   useProjects: (() => []) as never,
   useHiddenThreadKeys: (() => new Set()) as never,
   useAnyEnvironmentHiding: (() => false) as never,
 }));
+
+// SAFETY: these mocks return empty values of each hook's return type.
 vi.mock(import("../../state/environments"), () => ({
   // The click rule reads the client setting, whose module asks for these.
   useEnvironments: (() => []) as never,
@@ -48,15 +71,21 @@ vi.mock(import("../../state/environments"), () => ({
   useEnvironment: (() => null) as never,
   useEnvironmentProviders: (() => new Map()) as never,
 }));
+
+// SAFETY: the panel never reads a peer thread in these tests.
 vi.mock(import("../../state/peerLinks"), () => ({
   peerLinkEnvironment: { readThread: {} } as never,
   useLinkedEnvironments: (() => new Map()) as never,
 }));
+
+// SAFETY: the snapshot carries only the archived threads the panel lists.
 vi.mock(import("../../lib/archivedThreadsState"), () => ({
   useArchivedThreadSnapshots: (() => ({
     snapshots: [{ environmentId: "environment", snapshot: { threads: state.archivedThreads } }],
   })) as never,
 }));
+
+// SAFETY: the mocked command resolves to the AsyncResult the hook's command returns.
 vi.mock(import("../../state/use-atom-command"), () => ({
   useAtomCommand: (() => async () =>
     state.commandSucceeds
@@ -76,6 +105,12 @@ import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 
 const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("fork");
+
+function currentProjection(): ProjectionFixture {
+  if (state.projection === null) throw new Error("Call setup() first.");
+
+  return state.projection;
+}
 
 function setup() {
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
@@ -104,6 +139,7 @@ it.each([
   ["disconnect", "Could not disconnect agent session"],
 ])("reports a rejected %s command and clears the busy state", async (action, title) => {
   setup();
+
   await using screen = await render(
     <ToastProvider timeout={0}>
       <ThreadRelationshipsPanel
@@ -137,6 +173,7 @@ it.each([
   ["disconnect", "Could not disconnect agent session"],
 ])("clears the previous %s error after a successful retry", async (action, title) => {
   setup();
+
   await using screen = await render(
     <ToastProvider timeout={0}>
       <ThreadRelationshipsPanel
@@ -171,6 +208,7 @@ it.each([
       action === "merge" ? "/environment/source" : "/environment/fork",
     );
   });
+
   if (action === "disconnect") {
     await expect.element(screen.getByRole("button", { name: "More thread actions" })).toBeEnabled();
   }
@@ -207,6 +245,7 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
       },
     ],
   };
+
   await using screen = await render(
     <ThreadRelationshipsPanel
       environmentId={environmentId}
@@ -215,12 +254,15 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
       showSideChats
     />,
   );
+
   await screen.getByRole("button", { name: /Previous agents/ }).click();
   const child = screen.getByRole("button", { name: /Idle child/ });
   await expect.element(child).toBeEnabled();
   const panelRef = scopeThreadRef(environmentId, projection.thread.id);
+
   const panel = () =>
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, panelRef);
+
   await child.click();
   expect(panel()).toMatchObject({
     isOpen: true,
@@ -265,6 +307,7 @@ it("keeps focus on the list when Show more pages reveal the last rows", async ()
       updatedAt,
     })),
   };
+
   await using screen = await render(
     <ThreadRelationshipsPanel
       environmentId={environmentId}
@@ -273,6 +316,7 @@ it("keeps focus on the list when Show more pages reveal the last rows", async ()
       showSideChats
     />,
   );
+
   await screen.getByRole("button", { name: /Previous agents/ }).click();
   await screen.getByRole("button", { name: "Show 1 more" }).click();
   await expect.element(screen.getByRole("list", { name: "Related threads" })).toHaveFocus();
@@ -281,13 +325,16 @@ it("keeps focus on the list when Show more pages reveal the last rows", async ()
 it("shows a lineage thread's full title in its tooltip", async () => {
   setup();
   const longTitle = "Compare the lineage tooltip against a title that the row truncates";
+
   const sourceThread = {
-    ...(state.projection as { thread: Record<string, unknown> }).thread,
+    ...currentProjection().thread,
     id: "source",
     title: longTitle,
     lineage: { parentThreadId: null, relationshipToParent: null },
   };
+
   state.relatedShells = [sourceThread];
+
   await using _screen = await render(
     <ThreadRelationshipsPanel
       environmentId={environmentId}
@@ -318,6 +365,7 @@ it("shows a side chat's full title in its tooltip", async () => {
       },
     },
   ];
+
   await using _screen = await render(
     <ThreadRelationshipsPanel
       environmentId={environmentId}
@@ -340,7 +388,7 @@ it("shows a remote subagent's full title in its tooltip even when its environmen
   const remoteThreadId = ThreadId.make("remote-thread");
   const now = DateTime.makeUnsafe("2026-10-31T20:00:00.000Z");
   state.projection = {
-    ...(state.projection as Record<string, unknown>),
+    ...currentProjection(),
     subagents: [
       {
         id: NodeId.make("remote-agent"),
@@ -370,6 +418,7 @@ it("shows a remote subagent's full title in its tooltip even when its environmen
       },
     ],
   };
+
   await using screen = await render(
     <div style={{ width: 320 }}>
       <ThreadRelationshipsPanel
@@ -412,7 +461,7 @@ it("shows how long a running remote subagent has been running, as a local one do
   vi.setSystemTime(new Date("2026-11-23T12:12:00.000Z"));
   const startedAt = DateTime.makeUnsafe("2026-11-23T12:00:00.000Z");
   state.projection = {
-    ...(state.projection as Record<string, unknown>),
+    ...currentProjection(),
     subagents: [
       {
         id: NodeId.make("remote-agent"),
@@ -442,6 +491,7 @@ it("shows how long a running remote subagent has been running, as a local one do
       },
     ],
   };
+
   await using screen = await render(
     <ThreadRelationshipsPanel
       environmentId={environmentId}
@@ -459,7 +509,8 @@ it("shows how long a running remote subagent has been running, as a local one do
 
 it("explains why Merge back is unavailable before the fork completes a run", async () => {
   setup();
-  state.projection = { ...(state.projection as Record<string, unknown>), runs: [] };
+  state.projection = { ...currentProjection(), runs: [] };
+
   await using screen = await render(
     <ThreadRelationshipsPanel
       environmentId={environmentId}
@@ -487,9 +538,9 @@ it("shows a delegated-from thread's full title in its tooltip even when its envi
   setup();
   const longTitle = "Parent task delegated from another machine that has a long description";
   state.projection = {
-    ...(state.projection as Record<string, unknown>),
+    ...currentProjection(),
     thread: {
-      ...(state.projection as { thread: Record<string, unknown> }).thread,
+      ...currentProjection().thread,
       delegatedFrom: {
         environmentId: EnvironmentId.make("parent-env"),
         threadId: ThreadId.make("parent-thread"),
@@ -497,6 +548,7 @@ it("shows a delegated-from thread's full title in its tooltip even when its envi
       },
     },
   };
+
   await using screen = await render(
     <ThreadRelationshipsPanel
       environmentId={environmentId}
@@ -541,6 +593,7 @@ it("hides a deleted fork and keeps unloaded and archived forks with their curren
       status: "pending",
     })),
   };
+
   await using screen = await render(
     <ThreadRelationshipsPanel
       environmentId={environmentId}
@@ -549,6 +602,7 @@ it("hides a deleted fork and keeps unloaded and archived forks with their curren
       showSideChats
     />,
   );
+
   await expect.element(screen.getByText("Unloaded fork", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Archived fork", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("deleted-fork", { exact: true })).not.toBeInTheDocument();
@@ -566,6 +620,7 @@ it.each([1, 18])("continues scrolling the panel past a list of %i subagents", as
     activityRunStatus: "running",
     status: "running",
   }));
+
   await using screen = await render(
     <div data-testid="panel" style={{ height: 320, width: 280 }}>
       <ScrollArea>
@@ -579,16 +634,21 @@ it.each([1, 18])("continues scrolling the panel past a list of %i subagents", as
       </ScrollArea>
     </div>,
   );
+
   if (count > 6) {
     await screen.getByRole("button", { name: "Show 12 more" }).click();
     await expect.element(screen.getByText("Subagent 17", { exact: true })).toBeInTheDocument();
   }
+
   const list = screen.getByRole("list", { name: "Related threads" }).element();
+
   const viewport = screen
     .getByTestId("panel")
     .element()
     .querySelector<HTMLElement>("[data-slot=scroll-area-viewport]")!;
+
   list.scrollTop = list.scrollHeight;
+
   if (count > 6) expect(list.scrollTop).toBeGreaterThan(0);
   viewport.scrollTop = 0;
   await userEvent.wheel(list, { delta: { y: 300 } });

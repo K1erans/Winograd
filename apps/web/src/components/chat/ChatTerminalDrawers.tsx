@@ -40,6 +40,7 @@ interface ChatTerminalDrawersProps {
  */
 export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
   const { activeThreadKey } = props;
+
   const openTerminalThreadKeys = useTerminalUiStateStore(
     useShallow((state) =>
       Object.entries(state.terminalUiStateByThreadKey).flatMap(
@@ -48,14 +49,18 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
       ),
     ),
   );
+
   const serverThreadRefs = useThreadRefs();
   const serverThreadKeys = serverThreadRefs.map(scopedThreadKey);
   const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
+
   const draftThreadKeys = Object.values(draftThreadsByThreadKey).map((draftThread) =>
     scopedThreadKey(scopeThreadRef(draftThread.environmentId, draftThread.threadId)),
   );
+
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
+
   const activeTerminalDrawerPresence = usePanelPresence(
     Boolean(activeThreadKey && props.activeTerminalOpen),
     true,
@@ -63,11 +68,15 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
     activeThreadKey,
     panelAnimationDurationMs,
   );
+
   const [mountedTerminalThreadKeys, setMountedTerminalThreadKeys] = useState<string[]>([]);
+
   const existingOpenTerminalThreadKeys = (() => {
     const existingThreadKeys = new Set<string>([...serverThreadKeys, ...draftThreadKeys]);
+
     return openTerminalThreadKeys.filter((nextThreadKey) => existingThreadKeys.has(nextThreadKey));
   })();
+
   const reconciledMountedTerminalThreadKeys = reconcileMountedTerminalThreadIds({
     currentThreadIds: mountedTerminalThreadKeys,
     openThreadIds: existingOpenTerminalThreadKeys,
@@ -75,6 +84,7 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
     activeThreadTerminalOpen: activeTerminalDrawerPresence.present,
     maxHiddenThreadCount: MAX_HIDDEN_MOUNTED_TERMINAL_THREADS,
   });
+
   if (
     reconciledMountedTerminalThreadKeys.length !== mountedTerminalThreadKeys.length ||
     reconciledMountedTerminalThreadKeys.some(
@@ -83,8 +93,10 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
   ) {
     setMountedTerminalThreadKeys(reconciledMountedTerminalThreadKeys);
   }
+
   const mountedTerminalThreadRefs = mountedTerminalThreadKeys.flatMap((mountedThreadKey) => {
     const mountedThreadRef = parseScopedThreadKey(mountedThreadKey);
+
     return mountedThreadRef ? [{ key: mountedThreadKey, threadRef: mountedThreadRef }] : [];
   });
 

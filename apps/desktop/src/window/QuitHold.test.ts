@@ -32,6 +32,7 @@ function makeHarness(options?: {
   const notifications: Array<QuitShortcutHintEvent> = [];
   const concealWindow = vi.fn();
   const quit = vi.fn();
+
   const handler = makeQuitShortcutHandler({
     platform: options?.platform ?? "darwin",
     getMode: options?.getMode ?? (() => Promise.resolve(options?.mode ?? "hold")),
@@ -39,12 +40,15 @@ function makeHarness(options?: {
     concealWindow,
     quit,
   });
+
   const preventDefault = vi.fn();
+
   const send = async (input: QuitHoldKeyInput) => {
     handler({ preventDefault }, input);
     await Promise.resolve();
     await Promise.resolve();
   };
+
   const holdFor = async (
     durationMs: number,
     repeatOverrides: Partial<QuitHoldKeyInput> = {},
@@ -55,6 +59,7 @@ function makeHarness(options?: {
       await send(makeInput({ isAutoRepeat: true, ...repeatOverrides }));
     }
   };
+
   return { notifications, concealWindow, quit, preventDefault, send, holdFor };
 }
 
@@ -68,12 +73,14 @@ describe("makeQuitShortcutHandler", () => {
 
   it("honors direct mode when the key is released before its mode read settles", async () => {
     let resolveMode: ((mode: QuitConfirmationMode) => void) | undefined;
+
     const harness = makeHarness({
       getMode: () =>
         new Promise((resolve) => {
           resolveMode = resolve;
         }),
     });
+
     await harness.send(makeInput({}));
     await harness.send(makeInput({ type: "keyUp" }));
 
@@ -87,12 +94,14 @@ describe("makeQuitShortcutHandler", () => {
 
   it("does not arm hold mode after a released key's mode read settles", async () => {
     let resolveMode: ((mode: QuitConfirmationMode) => void) | undefined;
+
     const harness = makeHarness({
       getMode: () =>
         new Promise((resolve) => {
           resolveMode = resolve;
         }),
     });
+
     await harness.send(makeInput({}));
     await harness.send(makeInput({ type: "keyUp" }));
 
@@ -108,9 +117,11 @@ describe("makeQuitShortcutHandler", () => {
     "quits on a quick second press without waiting for a pending %s mode read",
     async (mode) => {
       const resolvers: Array<(mode: QuitConfirmationMode) => void> = [];
+
       const harness = makeHarness({
         getMode: () => new Promise((resolve) => resolvers.push(resolve)),
       });
+
       await harness.send(makeInput({}));
       await harness.send(makeInput({ type: "keyUp" }));
       vi.advanceTimersByTime(QUIT_DOUBLE_PRESS_MS - 100);
@@ -132,9 +143,11 @@ describe("makeQuitShortcutHandler", () => {
 
   it("discards a stale mode resolution from a superseded press", async () => {
     const resolvers: Array<(mode: QuitConfirmationMode) => void> = [];
+
     const harness = makeHarness({
       getMode: () => new Promise((resolve) => resolvers.push(resolve)),
     });
+
     await harness.send(makeInput({}));
     await harness.send(makeInput({ type: "keyUp" }));
     vi.advanceTimersByTime(QUIT_DOUBLE_PRESS_MS + 100);

@@ -7,6 +7,7 @@ import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
 export default function MermaidViewer(props: { readonly text: string }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState<string | null>(null);
+
   // Mermaid lays out DOM before sanitizing its SVG. Refuse resource and config
   // syntax before that pass so standalone files cannot initiate requests. Node
   // metadata is YAML, whose escaped/aliased image keys cannot be checked lexically.
@@ -23,6 +24,7 @@ export default function MermaidViewer(props: { readonly text: string }) {
         </T>
       </div>
     );
+
   return (
     <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto p-6 [&_*]:animate-none!">
       <MermaidDiagram source={props.text} onExpand={setExpanded} />

@@ -22,11 +22,14 @@ const attachBackgroundThreadRegion = backgroundThreadLiveRegion.attach;
 
 function readOpenThreadKey(router: AnyRouter): string | null {
   const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+
   const draft =
     target?.kind === "draft"
       ? useComposerDraftStore.getState().getDraftSession(target.draftId)
       : null;
+
   const ref = resolveActiveThreadRouteRef(target, draft);
+
   return ref === null ? null : scopedThreadKey(ref);
 }
 
@@ -43,9 +46,11 @@ export function startBackgroundThreadAnnouncements(
     const liveEnvironmentIds = registry.get(liveShellEnvironmentIdsAtom);
     const now = new Date().toISOString();
     const snapshots: BackgroundThreadSnapshot[] = [];
+
     for (const thread of threads) {
       // Subagents and side chats have no row of their own; their requests surface on the parent.
       if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) continue;
+
       if (!liveEnvironmentIds.has(thread.environmentId)) continue;
       snapshots.push({
         key: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
@@ -57,14 +62,17 @@ export function startBackgroundThreadAnnouncements(
         snoozed: effectiveSnoozed(thread, { now }),
       });
     }
+
     const next = nextBackgroundThreadAnnouncement(memory, snapshots, openThreadKey);
     memory = next.memory;
+
     if (next.announcement !== null) backgroundThreadLiveRegion.announce(next.announcement);
   };
 
   // The draft store changes on every keystroke; only a new open thread matters here.
   const updateOpenThread = () => {
     const next = readOpenThreadKey(router);
+
     if (next === openThreadKey) return;
     openThreadKey = next;
     update();
@@ -76,7 +84,9 @@ export function startBackgroundThreadAnnouncements(
     router.subscribe("onResolved", updateOpenThread),
     useComposerDraftStore.subscribe(updateOpenThread),
   ];
+
   update();
+
   return () => {
     for (const unsubscribe of unsubscribes) unsubscribe();
   };

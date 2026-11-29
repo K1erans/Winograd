@@ -3,18 +3,23 @@ import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contract
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 
 const state = vi.hoisted(() => ({
+  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   dispatching: {} as Record<string, true>,
+  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   held: {} as Record<string, true>,
+  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   draft: { text: "Existing draft", attachments: [] as { id: string }[] },
   confirm: vi.fn(async () => true),
   remove: vi.fn(async () => true),
   flush: vi.fn(async () => {}),
 }));
+
 vi.mock("./atom-registry", () => ({
   appAtomRegistry: {
     get: (atom: string) => (atom === "dispatching" ? state.dispatching : state.held),
   },
 }));
+
 vi.mock("./use-thread-outbox", () => ({
   dispatchingQueuedMessageIdsAtom: "dispatching",
   editingQueuedMessageIdsAtom: "editing",
@@ -25,11 +30,14 @@ vi.mock("./use-thread-outbox", () => ({
     delete state.held[id];
   },
 }));
+
 vi.mock("./thread-outbox", () => ({
   confirmThreadOutboxMessageQueued: state.confirm,
   threadOutboxRevision: () => 1,
 }));
+
 vi.mock("./thread-outbox-removal", () => ({ removeThreadOutboxMessage: state.remove }));
+
 vi.mock("./use-composer-drafts", () => ({
   waitForComposerDraftsLoaded: async () => {},
   getComposerDraftSnapshot: () => state.draft,
@@ -45,6 +53,7 @@ vi.mock("./use-composer-drafts", () => ({
     state.draft = snapshot;
   },
 }));
+
 import { editPendingThreadMessage } from "./edit-pending-thread-message";
 
 const message: QueuedThreadMessage = {
@@ -65,6 +74,7 @@ const message: QueuedThreadMessage = {
     },
   ],
 };
+
 beforeEach(() => {
   vi.clearAllMocks();
   state.dispatching = {};
@@ -74,16 +84,19 @@ beforeEach(() => {
   state.remove.mockResolvedValue(true);
   state.flush.mockResolvedValue(undefined);
 });
+
 describe("editing a pending message", () => {
   it("locks delivery and persists text and attachments before removing the queued copy", async () => {
     state.confirm.mockImplementationOnce(async () => {
       expect(state.held[message.messageId]).toBe(true);
+
       return true;
     });
     state.remove.mockImplementationOnce(async () => {
       expect(state.flush).toHaveBeenCalled();
       expect(state.draft.text).toBe("Existing draft\n\nQueued task");
       expect(state.draft.attachments).toEqual(message.attachments);
+
       return true;
     });
     expect(await editPendingThreadMessage(message)).toBe(true);

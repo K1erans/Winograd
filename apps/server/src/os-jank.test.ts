@@ -82,6 +82,7 @@ effectIt.effect("waits longer for a login shell that times out at startup", () =
       vi.spyOn(NodeChildProcess, "execFileSync").mockImplementation((file, _args, options) => {
         // This profile takes 8 seconds while the machine is under load.
         if ((options?.timeout ?? 0) < 8_000) throw timedOut(String(file));
+
         return "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n";
       }),
     ),
@@ -182,6 +183,7 @@ effectIt.effect(
       () =>
         Effect.gen(function* () {
           const missing: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
+
           const explicit: NodeJS.ProcessEnv = {
             SHELL: "/bin/zsh",
             PATH: "/usr/bin",
@@ -222,6 +224,7 @@ const fnmLoginShell = (dir: string) => {
     ].join("\n"),
     { mode: 0o755 },
   );
+
   return shell;
 };
 
@@ -238,11 +241,13 @@ effectIt.effect("re-reading an fnm login shell does not pile up its multishell f
         Effect.provide(NodeServices.layer),
       );
     }
+
     NodeFS.rmSync(dir, { recursive: true, force: true });
 
     const multishells = (env.PATH ?? "")
       .split(":")
       .filter((entry) => entry.includes("fnm_multishells"));
+
     assert.isAtMost(multishells.length, 1, env.PATH);
   }),
 );

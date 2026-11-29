@@ -18,6 +18,7 @@ export function SettingsWorkspaceLayout(props: { readonly children: ReactNode })
   const { layout } = useAdaptiveWorkspaceLayout();
   const split = root?.settingsOpen === true && layout.usesSplitView;
   const [visited, setVisited] = useState(split);
+
   if (split && !visited) setVisited(true);
   const emptyDetail = split && root.settingsPage === null;
   const route = root?.settingsRoute ?? SETTINGS_LIST_ROUTE;

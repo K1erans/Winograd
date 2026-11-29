@@ -30,6 +30,7 @@ it.effect.each([
   Effect.gen(function* () {
     const projectId = ProjectId.make("preview-controls-project");
     const threadId = ThreadId.make("preview-controls-thread");
+
     const settings = {
       ...DEFAULT_SERVER_SETTINGS,
       enableAgentBrowserAccess: globalAccess,
@@ -37,7 +38,9 @@ it.effect.each([
         [projectId]: { enableAgentBrowserAccess: projectAccess },
       },
     };
+
     const effective = resolveProjectSettings(settings, projectId).settings;
+
     const scope: McpInvocationContext.McpInvocationScope = {
       environmentId: EnvironmentId.make("preview-controls-environment"),
       requestNamespace: "preview-controls-provider-session",
@@ -50,6 +53,7 @@ it.effect.each([
       capabilities: new Set(effective.enableAgentBrowserAccess ? ["preview"] : []),
       issuedAt: 0,
     };
+
     const manager = yield* Preview.make.pipe(
       Effect.provide(
         Layer.merge(
@@ -60,7 +64,9 @@ it.effect.each([
         ),
       ),
     );
+
     const tab = yield* manager.open({ threadId, url: "http://localhost:3000" });
+
     const layerDependencies = Layer.mergeAll(
       PreviewAutomationBroker.layer.pipe(
         Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -72,6 +78,7 @@ it.effect.each([
         getSettings: Effect.succeed(settings),
       }),
     );
+
     const toolkit = yield* PreviewControlsToolkit.pipe(
       Effect.provide(
         McpToolAccess.HandlersLayer.layer(PreviewControlsHandlers.layer).pipe(
@@ -79,24 +86,25 @@ it.effect.each([
         ),
       ),
     );
+
     const listed = yield* toolkit
       .handle("t3_preview_list", {})
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
+
     const closed = yield* toolkit
       .handle("t3_preview_close", { tabId: tab.tabId })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
+
     if (projectAccess) {
       expect(listed.at(-1)?.result).toMatchObject({ sessions: [tab], nextCursor: null });
       expect(closed.at(-1)?.result).toEqual({});
       expect((yield* manager.list({ threadId })).sessions).toEqual([]);
     } else {
       for (const result of [listed, closed]) {
-        expect(result.at(-1)?.result).toMatchObject({
-          _tag: "PreviewAutomationUnavailableError",
-          capability: "preview",
-          threadId,
-        });
+        expect(result.at(-1)?.result).toHaveProperty("_tag", "PreviewAutomationUnavailableError");
+        expect(result.at(-1)?.result).toMatchObject({ capability: "preview", threadId });
       }
+
       expect((yield* manager.list({ threadId })).sessions).toEqual([tab]);
     }
   }),

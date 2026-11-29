@@ -63,6 +63,7 @@ import {
   unplacedGuestMessages,
 } from "./guestStream.logic";
 import { guestTurnItemSource } from "./guestTurnItemSource";
+import { Predicate } from "effect";
 
 interface GuestEntry {
   /** Unspent invite from the URL hash, if this load came from a link. */
@@ -79,9 +80,10 @@ const AWAITING_ROWS_LIMIT = 50;
 function readAwaitingRowIds(): ReadonlySet<GuestMessageId> {
   try {
     const stored: unknown = JSON.parse(sessionStorage.getItem(AWAITING_ROWS_KEY) ?? "[]");
+
     return new Set(
       Array.isArray(stored)
-        ? stored.filter((id) => typeof id === "string").map((id) => GuestMessageId.make(id))
+        ? stored.filter((id) => Predicate.isString(id)).map((id) => GuestMessageId.make(id))
         : [],
     );
   } catch {
@@ -104,13 +106,16 @@ function takeGuestEntry(): GuestEntry {
   if (capturedEntry === null) {
     // A malformed fragment is an invalid link, not a crash.
     let credential = "";
+
     try {
       credential = decodeURIComponent(window.location.hash.slice(1)).trim();
     } catch {}
+
     const shareId =
       credential !== ""
         ? inviteShareId(credential)
         : new URLSearchParams(window.location.search).get(GUEST_SHARE_PARAM);
+
     // The share stays in the URL, so a reload or bookmark finds this browser's session for it.
     window.history.replaceState(
       window.history.state,
@@ -121,10 +126,12 @@ function takeGuestEntry(): GuestEntry {
     );
     capturedEntry = { credential: credential === "" ? null : credential, shareId };
   }
+
   return capturedEntry;
 }
 
 const decodeErrorBody = Schema.decodeUnknownOption(Schema.Struct({ message: Schema.String }));
+
 const decodeHistoryPage = Schema.decodeUnknownOption(
   Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
 );
@@ -135,17 +142,21 @@ async function fetchGuestHistoryPage(
   cursor: string,
 ): Promise<OrchestrationV2ThreadHistoryPage | string> {
   const failed = m(msg("Could not load earlier turns. Try again."));
+
   try {
     const response = await fetch(
       `${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&cursor=${encodeURIComponent(cursor)}`,
     );
+
     const json: unknown = await response.json().catch(() => null);
+
     if (!response.ok) {
       return Option.match(decodeErrorBody(json), {
         onNone: () => failed,
         onSome: ({ message }) => message,
       });
     }
+
     return Option.getOrElse(decodeHistoryPage(json), () => failed);
   } catch {
     return m(msg("Could not reach the server."));
@@ -168,8 +179,10 @@ async function postGuest(
             body: JSON.stringify(body),
           },
     );
+
     if (response.ok) return null;
     const json: unknown = await response.json().catch(() => null);
+
     return Option.match(decodeErrorBody(json), {
       onNone: () => m(msg("Something went wrong. Try again.")),
       onSome: ({ message }) => message,
@@ -211,6 +224,7 @@ export function GuestPage() {
       .then((next) => {
         if (live) setAccess(next);
       });
+
     return () => {
       live = false;
     };
@@ -222,7 +236,9 @@ export function GuestPage() {
     const onHashChange = () => {
       if (window.location.hash !== "") window.location.reload();
     };
+
     window.addEventListener("hashchange", onHashChange);
+
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
@@ -253,10 +269,12 @@ export function GuestPage() {
 
 function GuestSession({ shareId }: { readonly shareId: string }) {
   const gt = useGT();
+
   const [stream, dispatch] = useReducer(applyGuestStreamEvent, null, () => ({
     ...initialGuestStreamState,
     awaitingRowIds: readAwaitingRowIds(),
   }));
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists the awaiting row ids to sessionStorage so a reload keeps them
   useEffect(() => writeAwaitingRowIds(stream.awaitingRowIds), [stream.awaitingRowIds]);
   // EventSource closes for good only on a non-200 response, which the guest routes send for a
@@ -267,18 +285,22 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
     readonly cursor: string;
     readonly error: string | null;
   } | null>(null);
+
   const historyCursor = stream.historyCursor;
   // A load for an older cursor is stale: a page or a reconnect snapshot moved the cursor on.
   const currentLoad = historyLoad?.cursor === historyCursor ? historyLoad : null;
   const loadingHistory = currentLoad !== null && currentLoad.error === null;
   const historyError = currentLoad?.error ?? null;
+
   const loadEarlier = async () => {
     if (historyCursor === null || loadingHistory) return;
     setHistoryLoad({ cursor: historyCursor, error: null });
     const result = await fetchGuestHistoryPage(shareId, historyCursor);
-    if (typeof result === "string") setHistoryLoad({ cursor: historyCursor, error: result });
+
+    if (Predicate.isString(result)) setHistoryLoad({ cursor: historyCursor, error: result });
     else dispatch({ type: "history-page", cursor: historyCursor, page: result });
   };
+
   const historyControls: MessagesTimelineHistoryControls | undefined =
     historyCursor === null
       ? undefined
@@ -299,15 +321,19 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
     const source = new EventSource(
       `${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`,
     );
+
     source.addEventListener("message", (message) => {
       const event = parseGuestStreamEvent(message.data);
+
       if (event === null) return;
       dispatch(event);
+
       if (event.type === "ended") source.close();
     });
     source.addEventListener("error", () => {
       if (source.readyState === EventSource.CLOSED) setRejected(true);
     });
+
     return () => source.close();
   }, [shareId]);
 
@@ -319,8 +345,10 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
       />
     );
   }
+
   if (stream.view !== null) {
     if (stream.projection === null) return <Notice title={gt("Connecting...")} />;
+
     return (
       <GuestThread
         view={stream.view}
@@ -330,7 +358,9 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
       />
     );
   }
+
   if (!rejected) return <Notice title={gt("Connecting...")} />;
+
   return (
     <Notice
       title={gt("This link has ended or is not valid")}
@@ -359,16 +389,20 @@ function NameForm({
   const [name, setName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = name.trim();
+
     if (trimmed === "" || submitting) return;
     setSubmitting(true);
     const failure = await postGuest("redeem", { credential, name: trimmed });
     setSubmitting(false);
+
     if (failure === null) onJoined();
     else setError(failure);
   };
+
   return (
     <form className="m-auto flex w-full max-w-xs flex-col gap-3 p-6" onSubmit={submit}>
       <h1 className="text-base font-medium">
@@ -416,15 +450,19 @@ function GuestThread({
   const [attachmentUrls] = useState(() => createGuestAttachmentUrls(shareId));
   // Expanded rows read detail and command output through the guest routes.
   const [turnItemSource] = useState(() => guestTurnItemSource(shareId));
+
   const openFile = useStableCallback((file: { readonly id: string }) =>
     openInNewTab(guestAttachmentUrl(shareId, file.id)),
   );
+
   const hostImageUrl = useStableCallback((path: string) => guestMediaUrl(shareId, path));
+
   const renderHtmlRender = useStableCallback(
     (row: Extract<TimelineRow, { kind: "html-render" }>) => (
       <GuestHtmlRender itemId={row.id} reference={row.htmlRender} shareId={shareId} />
     ),
   );
+
   return (
     <>
       <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
@@ -444,6 +482,7 @@ function GuestThread({
           renderHtmlRender={renderHtmlRender}
           renderFooter={(items) => {
             const unplaced = unplacedGuestMessages(messages, items, awaitingRowIds);
+
             return unplaced.length === 0 ? null : (
               <ol className="chat-content-lane flex flex-col gap-4 pb-4">
                 {unplaced.map((message) => (
@@ -470,6 +509,7 @@ function ExpiryLabel({ expiresAt }: { readonly expiresAt: string }) {
   const expired = useDeadlinePassed(Date.parse(expiresAt));
   const nowMinute = useNowMinute();
   const m = useMessages();
+
   return (
     <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
       {expired ? m(msg("Expired")) : formatGuestExpiry(expiresAt, Date.parse(`${nowMinute}Z`), m)}
@@ -481,9 +521,11 @@ const BUBBLE =
   "flex min-w-0 max-w-[80%] flex-col gap-2 rounded-2xl p-3 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]";
 
 const openInNewTab = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
+
 /** Guests have no image viewer; the browser shows the picture in its own tab. */
 const openExpandedImage = (preview: ExpandedImagePreview) => {
   const src = preview.images[preview.index]?.src;
+
   if (src) openInNewTab(src);
 };
 
@@ -500,6 +542,7 @@ function UnplacedGuestMessage({
   const gt = useGT();
   const m = useMessages();
   const url = (attachment: { readonly id: string }) => guestAttachmentUrl(shareId, attachment.id);
+
   return (
     <div className="flex flex-col items-end gap-1">
       <GuestMessageName name={gt("You", { $context: "the guest's own messages" })} />
@@ -528,6 +571,7 @@ function GuestModelLabel({ model }: { readonly model: GuestThreadModel }) {
   const label = getTriggerDisplayModelName({ slug: model.name, ...model }, model.driver);
   const fullLabel = getDisplayModelName({ slug: model.name, ...model });
   const gt = useGT();
+
   return (
     <ComposerControl
       render={<span />}
@@ -564,6 +608,7 @@ function StagedImage({ file }: { readonly file: File }) {
         if (!image) return;
         const url = URL.createObjectURL(file);
         image.src = url;
+
         return () => URL.revokeObjectURL(url);
       }}
     />
@@ -589,34 +634,45 @@ function GuestComposer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const nextFileKey = useRef(0);
   const { resolvedTheme } = useTheme();
+
   const addFiles = (added: ReadonlyArray<File>) => {
     if (added.length === 0) return;
+
     const next = [
       ...files,
       ...added.map((file) => ({ key: `staged-${nextFileKey.current++}`, file })),
     ];
+
     const problem = guestFilesProblem(
       next.map((staged) => staged.file),
       m,
     );
+
     setError(problem);
+
     if (problem === null) setFiles(next);
   };
+
   const send = async () => {
     const trimmed = text.trim();
+
     if ((trimmed === "" && files.length === 0) || sending) return;
     setSending(true);
     const sentFiles = files;
     const form = new FormData();
     form.append("shareId", shareId);
     form.append("text", trimmed);
+
     for (const staged of sentFiles) form.append("file", staged.file, staged.file.name);
+
     const failure = await postGuest(
       `messages?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`,
       form,
     );
+
     setSending(false);
     setError(failure);
+
     // Keep anything typed or attached while the request was in flight.
     if (failure === null) {
       onSent();
@@ -624,6 +680,7 @@ function GuestComposer({
       setFiles((current) => current.filter((staged) => !sentFiles.includes(staged)));
     }
   };
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // Same as the app composer: Enter sends, Shift+Enter adds a line, IME composition is left alone.
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -631,16 +688,20 @@ function GuestComposer({
       void send();
     }
   };
+
   // As in the app composer: pasted images attach, and other files attach when no text came along.
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const pasted = Array.from(event.clipboardData.files);
     const hasImage = pasted.some((file) => file.type.startsWith("image/"));
+
     if (pasted.length === 0 || (!hasImage && event.clipboardData.getData("text/plain") !== "")) {
       return;
     }
+
     event.preventDefault();
     addFiles(pasted);
   };
+
   return (
     <form
       className="flex flex-col gap-2 rounded-3xl border border-border bg-card px-4 pt-3 pb-2.5 shadow-composer dark:shadow-composer-dark"

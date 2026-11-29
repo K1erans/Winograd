@@ -11,12 +11,14 @@ test(
   async ({ t3, app, screen }) => {
     const project = await t3.project("demo");
     const git = (...args: ReadonlyArray<string>) => runPromise(run("git", args, { cwd: project }));
+
     const write = (text: string) =>
       runPromise(
         Effect.flatMap(FileSystem.FileSystem, (fs) =>
           fs.writeFileString(`${project}/new.txt`, `${text}\n`),
         ),
       );
+
     // No commits yet: staged "staged", then edited to "actual" without restaging.
     await git("update-ref", "-d", "HEAD");
     await git("rm", "-r", "--cached", "--quiet", ".");

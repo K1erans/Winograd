@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import {
@@ -12,7 +13,11 @@ import {
   fetchSshEnvironmentDescriptor,
 } from "./sshEnvironment.ts";
 
-function jsonResponse(request: HttpClientRequest.HttpClientRequest, body: unknown, status = 200) {
+function jsonResponse(
+  request: HttpClientRequest.HttpClientRequest,
+  body: Schema.Json,
+  status = 200,
+) {
   return HttpClientResponse.fromWeb(
     request,
     new Response(JSON.stringify(body), {
@@ -36,9 +41,11 @@ function layerHttpClient(
 describe("SSH environment IPC", () => {
   it.effect("rejects non-loopback HTTP endpoints before issuing a request", () => {
     let requestCount = 0;
+
     const layer = layerHttpClient((request) =>
       Effect.sync(() => {
         requestCount += 1;
+
         return jsonResponse(request, {});
       }),
     );
@@ -49,6 +56,7 @@ describe("SSH environment IPC", () => {
           httpBaseUrl: "http://remote.example.com:41773/",
         }),
       );
+
       assert(Exit.isFailure(exit));
       const failure = Cause.findErrorOption(exit.cause);
       assert(Option.isSome(failure));

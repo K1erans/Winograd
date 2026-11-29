@@ -29,6 +29,7 @@ export const AgentFeedbackTrace = Schema.Struct({
     }),
   ),
 });
+
 export type AgentFeedbackTrace = typeof AgentFeedbackTrace.Type;
 
 /** Exactly what a requested report sends once the user approves it, already scrubbed. */
@@ -40,6 +41,7 @@ export const AgentFeedbackPreview = Schema.Struct({
   workaround: Schema.String,
   trace: Schema.NullOr(AgentFeedbackTrace),
 });
+
 export type AgentFeedbackPreview = typeof AgentFeedbackPreview.Type;
 
 export const AgentFeedbackRequestStatus = Schema.Literals([
@@ -48,6 +50,7 @@ export const AgentFeedbackRequestStatus = Schema.Literals([
   "declined",
   "cancelled",
 ]);
+
 export type AgentFeedbackRequestStatus = typeof AgentFeedbackRequestStatus.Type;
 
 export const AgentFeedbackAnswerInput = Schema.Struct({
@@ -57,24 +60,32 @@ export const AgentFeedbackAnswerInput = Schema.Struct({
   /** Send the card's conversation trace instead of its outline. */
   includeConversation: Schema.optionalKey(Schema.Boolean),
 });
+
 export type AgentFeedbackAnswerInput = typeof AgentFeedbackAnswerInput.Type;
 
-const AGENT_FEEDBACK_REQUEST_FAILURE_MESSAGES = {
+const AGENT_FEEDBACK_REQUEST_FAILURE_REASONS = [
+  "load_failed",
+  "not_found",
+  "already_answered",
+  "feedback_off",
+  "record_failed",
+] as const;
+
+const AGENT_FEEDBACK_REQUEST_FAILURE_MESSAGES: Record<
+  (typeof AGENT_FEEDBACK_REQUEST_FAILURE_REASONS)[number],
+  string
+> = {
   load_failed: "Could not load the feedback report.",
   not_found: "This feedback report no longer exists.",
   already_answered: "This feedback report was already answered.",
   feedback_off: "Agent feedback is off, so this report was not sent.",
   record_failed: "Could not record your answer.",
-} as const;
+};
 
 export class AgentFeedbackRequestError extends Schema.TaggedError<AgentFeedbackRequestError>()(
   "AgentFeedbackRequestError",
   {
-    reason: Schema.Literals(
-      Object.keys(AGENT_FEEDBACK_REQUEST_FAILURE_MESSAGES) as Array<
-        keyof typeof AGENT_FEEDBACK_REQUEST_FAILURE_MESSAGES
-      >,
-    ),
+    reason: Schema.Literals(AGENT_FEEDBACK_REQUEST_FAILURE_REASONS),
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {

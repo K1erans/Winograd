@@ -48,6 +48,7 @@ const verify = (httpClient: Layer.Layer<HttpClient.HttpClient>, url = "http://12
   Effect.gen(function* () {
     const opencode = yield* OpenCode2Client.OpenCode2Client;
     const { client } = yield* opencode.connect({ baseUrl: url, password: "secret" });
+
     return yield* OpenCode2Server.verifyServer(client);
   }).pipe(Effect.provide(OpenCode2Client.layer.pipe(Layer.provide(httpClient))));
 
@@ -61,6 +62,7 @@ describe("OpenCode2Server.verifyServer", () => {
           body: UNAUTHORIZED_BODY,
         }),
       ).pipe(Effect.flip);
+
       assert.include(error.detail, "rejected the server password");
     }),
   );
@@ -79,6 +81,7 @@ describe("OpenCode2Server.verifyServer", () => {
         const error = yield* verify(
           layerServerReplying({ status, contentType: "text/plain", body: "upstream failed" }),
         ).pipe(Effect.flip);
+
         assert.include(error.detail, `returned HTTP ${status}`);
       }
     }),
@@ -89,6 +92,7 @@ describe("OpenCode2Server.verifyServer", () => {
       const error = yield* verify(
         layerServerReplying({ status: 200, contentType: "text/html", body: SPA_BODY }),
       ).pipe(Effect.flip);
+
       assert.include(error.detail, "is not an OpenCode 2 server");
     }),
   );
@@ -96,6 +100,7 @@ describe("OpenCode2Server.verifyServer", () => {
 
 describe("OpenCode2Server error details", () => {
   const serverUrl = "http://user:url-secret@127.0.0.1:1/?token=query-secret";
+
   const detailFor = (httpClient: Layer.Layer<HttpClient.HttpClient>) =>
     Effect.gen(function* () {
       const server = yield* OpenCode2Server.make({
@@ -105,7 +110,9 @@ describe("OpenCode2Server error details", () => {
         directory: "/project",
         environment: {},
       });
+
       const error = yield* server.withConnection(() => Effect.void).pipe(Effect.flip);
+
       return error.detail;
     }).pipe(
       Effect.provide(
@@ -122,8 +129,10 @@ describe("OpenCode2Server error details", () => {
         HttpClient.HttpClient,
         HttpClient.make(() => Effect.never),
       );
+
       const timedOut = yield* detailFor(layerHanging).pipe(Effect.forkChild);
       yield* TestClock.adjust("10 seconds");
+
       const details = [
         yield* detailFor(FetchHttpClient.layer),
         yield* detailFor(layerServerReplying({ status: 401, body: "" })),
@@ -133,6 +142,7 @@ describe("OpenCode2Server error details", () => {
         ),
         yield* Fiber.join(timedOut),
       ];
+
       assert.deepStrictEqual(details, [
         "Could not reach the OpenCode server.",
         "The OpenCode server rejected the server password.",
@@ -140,6 +150,7 @@ describe("OpenCode2Server error details", () => {
         "The server is not an OpenCode 2 server.",
         "Timed out waiting for the OpenCode server.",
       ]);
+
       for (const detail of details) {
         assert.notInclude(detail, "url-secret");
         assert.notInclude(detail, "query-secret");
@@ -153,6 +164,7 @@ describe("OpenCode2Server external server", () => {
   it.effect("reverifies after forgetting, so a replaced service's version is seen", () =>
     Effect.gen(function* () {
       let version = "2.2.4";
+
       const layerService = Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make((request) =>
@@ -167,6 +179,7 @@ describe("OpenCode2Server external server", () => {
           ),
         ),
       );
+
       const versions = yield* Effect.gen(function* () {
         const server = yield* OpenCode2Server.make({
           binaryPath: "opencode",
@@ -175,11 +188,13 @@ describe("OpenCode2Server external server", () => {
           directory: "/project",
           environment: {},
         });
+
         const read = server.withConnection((connection) => Effect.succeed(connection.version));
         const before = yield* read;
         version = "2.2.5";
         const cached = yield* read;
         yield* server.forget;
+
         return [before, cached, yield* read];
       }).pipe(
         Effect.provide(
@@ -189,6 +204,7 @@ describe("OpenCode2Server external server", () => {
           ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
         ),
       );
+
       assert.deepStrictEqual(versions, ["2.2.4", "2.2.4", "2.2.5"]);
     }),
   );
@@ -197,10 +213,12 @@ describe("OpenCode2Server external server", () => {
 describe("OpenCode2Server passwords", () => {
   it("hands the spawned server only the T3 password", () => {
     const password = Redacted.make("t3-generated");
+
     const environment = OpenCode2Server.serverEnvironment(
       { PATH: "/bin", OPENCODE_SERVER_PASSWORD: "ambient", OPENCODE_PASSWORD: "ambient" },
       password,
     );
+
     assert.deepStrictEqual(environment, { PATH: "/bin", OPENCODE_PASSWORD: "t3-generated" });
   });
 });
@@ -239,6 +257,7 @@ describe("OpenCode2Server spawned server", () => {
           ? `@echo off\r\n"${yield* HostProcess.ExecutablePath}" "${scriptPath}" %*\r\n`
           : `#!/bin/sh\nexec "${yield* HostProcess.ExecutablePath}" "${scriptPath}" "$@"\n`,
       );
+
       if (!isWindows) yield* fs.chmod(binaryPath, 0o755);
 
       const server = yield* OpenCode2Server.make({
@@ -248,13 +267,16 @@ describe("OpenCode2Server spawned server", () => {
         directory,
         environment: { ...(yield* HostProcess.Environment), OPENCODE_SERVER_PASSWORD: "ambient" },
       });
+
       const first = yield* server.withConnection((connection) => Effect.succeed(connection));
       const second = yield* server.withConnection((connection) => Effect.succeed(connection));
       assert.strictEqual(first.version, "2.0.18");
       assert.strictEqual(first.external, false);
       assert.strictEqual(second.client, first.client);
+
       if (first.processExit === undefined)
         return yield* Effect.die("Missing owned process lifetime");
+
       return first.processExit;
     }).pipe(
       Effect.scoped,

@@ -15,6 +15,7 @@ export function useWorktreeSetup(input: {
   const key = JSON.stringify([input.environmentId, input.threadId]);
   const [held, setHeld] = useState<{ key: string; snapshot: WorktreeSetupSnapshot } | null>(null);
   const live = held?.key === key ? held.snapshot : null;
+
   const query = useEnvironmentQuery(
     input.environmentId &&
       input.threadId &&
@@ -25,11 +26,14 @@ export function useWorktreeSetup(input: {
         })
       : null,
   );
+
   const snapshot = resolveWorktreeSetupSnapshot(input.threadId, query.data, live);
+
   // Hold the newest snapshot so it survives the subscription closing once setup stops running.
   // Set during render so each emission commits once; the resolver returns `live` by identity
   // on the next pass, which ends the update.
   if (snapshot && snapshot !== live) setHeld({ key, snapshot });
+
   return {
     snapshot,
     visible: resolveVisibleWorktreeSetup({

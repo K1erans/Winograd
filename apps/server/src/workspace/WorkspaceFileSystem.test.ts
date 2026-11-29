@@ -25,13 +25,16 @@ import { vi } from "vite-plus/test";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
+
   return { ...actual, realpath: vi.fn(actual.realpath), open: vi.fn(actual.open) };
 });
 
 const injectShortReads = Effect.fn("injectShortReads")(function* (target: string) {
   const native = yield* Effect.promise(() => vi.importActual<typeof NodeFSP>("node:fs/promises"));
+
   const open = vi.mocked(NodeFSP.open).mockImplementation(async (path, flags, mode) => {
     const handle = await native.open(path, flags, mode);
+
     if (path === target) {
       const read = handle.read.bind(handle);
       Object.defineProperty(handle, "read", {
@@ -39,8 +42,10 @@ const injectShortReads = Effect.fn("injectShortReads")(function* (target: string
           read(buffer, offset, Math.min(length, 2), position),
       });
     }
+
     return handle;
   });
+
   yield* Effect.addFinalizer(() => Effect.sync(() => open.mockImplementation(native.open)));
 });
 
@@ -50,6 +55,7 @@ const whitespaceFilePaths =
     : [" report.txt", "report.txt ", "\treport.txt\t", " "];
 
 const UNKNOWN_WORKSPACE_PREFIX = "t3code-unknown-workspace-";
+
 const layerKnownWorkspacesTest = Layer.mock(KnownWorkspaces.KnownWorkspaces)({
   assertContains: (cwd) =>
     cwd.includes(UNKNOWN_WORKSPACE_PREFIX)
@@ -78,6 +84,7 @@ const layerTest = Layer.empty.pipe(
 
 const makeTempDir = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
+
   return yield* fileSystem.makeTempDirectoryScoped({
     prefix: "t3code-workspace-files-",
   });
@@ -99,9 +106,11 @@ const writeTextFile = Effect.fn("writeTextFile")(function* (
 
 const makeWslHost = Effect.gen(function* () {
   const { mountRoot, underWsl } = yield* makeFakeWslHost;
+
   const service = yield* underWsl(
     WorkspaceFileSystem.make.pipe(Effect.provide(layerKnownWorkspacesTest)),
   );
+
   return { mountRoot, service, underWsl };
 });
 
@@ -119,6 +128,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           yield* writeTextFile(cwd, ".npmrc", "registry=test");
           yield* fs.makeDirectory(path.join(cwd, "folder.ts"));
           const file = path.join(cwd, "custom-name");
+
           const result = yield* service.getMetadata({
             paths: [
               file,
@@ -129,6 +139,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
               "relative-path",
             ],
           });
+
           expect(result.entries).toEqual([
             { kind: "file", byteLength: 5 },
             { kind: "file", byteLength: 13 },
@@ -173,6 +184,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const statted: Array<string> = [];
+
         const service = yield* WorkspaceFileSystem.make.pipe(
           Effect.provideService(
             FileSystem.FileSystem,
@@ -180,17 +192,20 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
               ...fs,
               stat: (requestedPath) => {
                 statted.push(requestedPath);
+
                 return fs.stat(requestedPath);
               },
             }),
           ),
           Effect.provide(layerKnownWorkspacesTest),
         );
+
         const paths = [
           "\\\\attacker.test\\s\\a.ts",
           "//attacker.test/s/a.ts",
           "/\\attacker.test\\s",
         ];
+
         expect((yield* service.getMetadata({ paths })).entries).toEqual([null, null, null]);
         expect(statted).toEqual([]);
       }),
@@ -254,6 +269,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         expect([...saved]).toEqual([...new TextEncoder().encode(bomContents.replace("42", "43"))]);
 
         yield* writeTextFile(cwd, "report.txt", "ordinary file");
+
         for (const relativePath of whitespaceFilePaths) {
           yield* writeTextFile(cwd, relativePath, "whitespace file");
           const read = yield* workspaceFileSystem.readFile({ cwd, relativePath });
@@ -274,6 +290,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           relativePath: "t3.json",
           allowMissing: true,
         });
+
         expect(result).toEqual({
           relativePath: "t3.json",
           contents: "",
@@ -285,6 +302,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const error = yield* workspaceFileSystem
           .readFile({ cwd, relativePath: "t3.json" })
           .pipe(Effect.flip);
+
         expect(error).toMatchObject({ operation: "realpath-workspace-root" });
       }),
     );
@@ -390,6 +408,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           const error = yield* workspaceFileSystem.readFile(input).pipe(Effect.flip);
           expect(error).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
         }
+
         const metadata = yield* workspaceFileSystem.getMetadata({
           paths: [
             path.join(config.secretsDir, "example.bin"),
@@ -397,6 +416,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             config.stateDir,
           ],
         });
+
         expect(metadata.entries).toEqual([null, null, { kind: "directory" }]);
       }),
     );
@@ -488,6 +508,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const workspaceFileSystem = yield* WorkspaceFileSystem.make.pipe(
           Effect.provide(Layer.merge(layerKnownWorkspacesTest, NodePath.layerWin32)),
         );
+
         // Rejects without touching the filesystem, so a Windows runner never looks the share up.
         const realpath = vi
           .mocked(NodeFSP.realpath)
@@ -548,6 +569,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             cwd,
             relativePath: "_files/specs/design.md",
           });
+
           expect(result).toMatchObject({
             relativePath: "_files/specs/design.md",
             contents: "outside\n",
@@ -562,6 +584,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             relativePath: "_files/missing/t3.json",
             allowMissing: true,
           });
+
           expect(missing.exists).toBe(false);
         }),
     );
@@ -601,6 +624,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const error = yield* workspaceFileSystem
           .readFile({ cwd, relativePath: "asset.bin" })
           .pipe(Effect.flip);
+
         const resolvedPath = yield* fileSystem.realPath(absolutePath);
 
         expect(error).toBeInstanceOf(WorkspaceFileSystem.WorkspaceBinaryFileError);
@@ -620,6 +644,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const fileSystem = yield* FileSystem.FileSystem;
+
         const cwd = yield* fileSystem.makeTempDirectoryScoped({
           prefix: UNKNOWN_WORKSPACE_PREFIX,
         });
@@ -694,13 +719,16 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         );
 
         yield* writeTextFile(cwd, "report.txt", "ordinary file");
+
         for (const relativePath of whitespaceFilePaths) {
           yield* writeTextFile(cwd, relativePath, "whitespace file");
+
           const written = yield* workspaceFileSystem.writeFile({
             cwd,
             relativePath,
             contents: "edited",
           });
+
           expect(yield* fileSystem.readFileString(path.join(cwd, "report.txt"))).toBe(
             "ordinary file",
           );
@@ -738,9 +766,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }
 
         const escapedPath = path.resolve(cwd, "..", "escape.md");
+
         const escapedStat = yield* fileSystem
           .stat(escapedPath)
           .pipe(Effect.orElseSucceed(() => null));
+
         expect(escapedStat).toBeNull();
       }),
     );
@@ -773,11 +803,14 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             const error = yield* workspaceFileSystem
               .writeFile({ cwd, relativePath, contents: "# nope\n" })
               .pipe(Effect.flip);
+
             expect(error).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
           }
+
           const danglingError = yield* workspaceFileSystem
             .writeFile({ cwd, relativePath: "dangling.md", contents: "# nope\n" })
             .pipe(Effect.flip);
+
           expect(danglingError).toBeInstanceOf(
             WorkspaceFileSystem.WorkspaceFileSystemOperationError,
           );
@@ -872,6 +905,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         yield* fileSystem.makeDirectory(path.join(cwd, ".bare/hooks/.git"));
         yield* writeTextFile(cwd, ".bare/worktrees/main/HEAD", "ref: refs/heads/main\n");
         yield* writeTextFile(cwd, ".bare/worktrees/main/commondir", "../..\n");
+
         if (symlinksSupported) yield* fileSystem.symlink(".git", path.join(cwd, "docs"));
 
         for (const [folder, relativePath] of [
@@ -893,6 +927,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           const error = yield* workspaceFileSystem
             .writeFile({ cwd: folder, relativePath, contents: "[core]\n\tfsmonitor = x\n" })
             .pipe(Effect.flip);
+
           expect(error).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
         }
 

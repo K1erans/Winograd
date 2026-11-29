@@ -23,11 +23,14 @@ import { EMPTY_TERMINAL_BUFFER_STATE, type TerminalBufferState } from "./termina
 function run(events: ReadonlyArray<TerminalLifecycleEvent>) {
   let state = INITIAL_TERMINAL_LIFECYCLE;
   const commands: Array<string> = [];
+
   for (const event of events) {
     const step = transitionTerminalLifecycle(state, event);
     state = step.state;
+
     if (step.command !== null) commands.push(step.command);
   }
+
   return commands;
 }
 
@@ -83,31 +86,40 @@ function setup(
 ) {
   // Tests flush the registry's scheduled work to control when driver finalizers run.
   const scheduled: Array<() => void> = [];
+
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
       scheduled.push(task);
+
       return () => {};
     },
   });
+
   const flush = () => {
     for (const task of scheduled.splice(0)) task();
   };
+
   const attachment = Atom.make<AsyncResult.AsyncResult<TerminalBufferState, unknown>>(
     AsyncResult.initial(true),
   );
+
   const observation = Atom.make<AsyncResult.AsyncResult<TerminalBufferState, unknown>>(
     AsyncResult.initial(true),
   );
+
   const access = { canOperate: true };
   const calls: Array<{ readonly command: string; readonly input: CommandInput }> = [];
   const pending: Promise<unknown>[] = [];
+
   const command = (name: string) => ({
     label: name,
     run: (_registry: AtomRegistry.AtomRegistry, value: { readonly input: CommandInput }) => {
       const settled = Promise.withResolvers<void>();
       pending.push(settled.promise);
+
       return Effect.promise(async () => {
         calls.push({ command: name, input: value.input });
+
         if (options.beforeCommand) await options.beforeCommand(name, value.input);
       }).pipe(
         Effect.flatMap(() =>
@@ -119,7 +131,9 @@ function setup(
       );
     },
   });
+
   const write = command("write");
+
   // Await command completion, then a normal input receipt through the same command runner.
   const completeCommands = async (count = pending.length) => {
     await Promise.all(pending.slice(0, count));
@@ -127,8 +141,10 @@ function setup(
       input: { threadId, terminalId: "term-1", data: "typed" },
     });
   };
+
   const exits: Array<true> = [];
   const live: Array<boolean> = [];
+
   const session = createTerminalSession(
     {
       attach: () => attachment,
@@ -147,26 +163,35 @@ function setup(
       onLiveChange: (value) => live.push(value),
     },
   );
+
   const attached: TerminalSessionMode = {
     kind: "attached",
     input: { threadId, terminalId: "term-1", cwd: "/repo", cols: 80, rows: 24 },
   };
+
   const snapshot = (state: Partial<TerminalBufferState> & { readonly generation?: number }) => {
     const { generation = 1, ...rest } = state;
+
     return AsyncResult.success({
       ...EMPTY_TERMINAL_BUFFER_STATE,
       output: { ...EMPTY_TERMINAL_BUFFER_STATE.output, generation },
       ...rest,
     });
   };
+
   const emit = (state: Partial<TerminalBufferState> & { readonly generation?: number }) =>
     registry.set(attachment, snapshot(state));
+
   // A new attach subscription starts from an empty seed.
   const detach = () => registry.set(attachment, AsyncResult.initial(true));
+
   const observe = (state: Partial<TerminalBufferState>) =>
     registry.set(observation, snapshot(state));
+
   const mount = (mode: TerminalSessionMode) => registry.mount(session.driver(mode));
-  const of = (name: string) => calls.filter((call) => call.command === name).map((c) => c.input);
+
+  const of = (name: string) => calls.flatMap((call) => (call.command === name ? [call.input] : []));
+
   return {
     session,
     attached,
@@ -212,16 +237,20 @@ it("replays the measured grid on every new attachment generation", () => {
 it("sends each failed resize again once, in every attachment generation", async () => {
   // Resizes stay in flight until the test settles them, and every one fails.
   const resizes: Array<() => void> = [];
+
   const { session, attached, emit, detach, mount, of } = setup({
     resizeFailure: () => true,
     beforeCommand: (name) =>
       name === "resize" ? new Promise<void>((resolve) => resizes.push(resolve)) : Promise.resolve(),
   });
+
   const failResize = async (index: number) => {
     resizes[index]!();
+
     // No promise marks the retry decision, so flush the command's continuation chain.
     for (let tick = 0; tick < 20; tick++) await Promise.resolve();
   };
+
   mount(attached);
   emit({ status: "running", version: 1 });
   detach();
@@ -249,6 +278,7 @@ it("does not retry a failed resize that a newer one replaced", async () => {
   const written = Promise.withResolvers<void>();
   let resizes = 0;
   let settling = -1;
+
   const { session, attached, emit, mount, of, completeCommands } = setup({
     initialInput: "pnpm dev\r",
     // The newer resize succeeds; the superseded one, and any retry of it, fail.
@@ -259,9 +289,11 @@ it("does not retry a failed resize that a newer one replaced", async () => {
         await gates[call]?.promise;
         settling = call;
       }
+
       if (name === "write" && "data" in input && input.data === "pnpm dev\r") written.resolve();
     },
   });
+
   session.reportGridSize({ cols: 120, rows: 40 });
   mount(attached);
   emit({ status: "running", version: 1 });
@@ -284,19 +316,23 @@ it("writes the launch's initial input once, after the measured resize lands", as
   let shellCols = 80;
   let resizes = 0;
   const commandWidths: number[] = [];
+
   const { session, attached, emit, mount, calls, of, completeCommands } = setup({
     initialInput: "stty size\r",
     beforeCommand: async (name, input) => {
       if (name === "resize") {
         await (++resizes === 1 ? resize : latestResize).promise;
+
         if ("cols" in input && input.cols !== undefined) shellCols = input.cols;
       }
+
       if (name === "write" && "data" in input && input.data === "stty size\r") {
         commandWidths.push(shellCols);
         written.resolve();
       }
     },
   });
+
   mount(attached);
   emit({ status: "running", version: 1 });
   emit({ status: "running", version: 2 });
@@ -319,6 +355,7 @@ it.each(["failed resize", "starting snapshot", "unmeasured grid"] as const)(
   async (scenario) => {
     let failResize = scenario === "failed resize";
     const written = Promise.withResolvers<void>();
+
     const { session, attached, emit, mount, of, completeCommands } = setup({
       initialInput: "pnpm dev\r",
       resizeFailure: () => failResize,
@@ -326,6 +363,7 @@ it.each(["failed resize", "starting snapshot", "unmeasured grid"] as const)(
         if (name === "write" && "data" in input && input.data === "pnpm dev\r") written.resolve();
       },
     });
+
     // The seeded grid is 120x40; only "unmeasured grid" never hears from the surface.
     if (scenario !== "unmeasured grid") session.reportGridSize({ cols: 120, rows: 40 });
     mount(attached);

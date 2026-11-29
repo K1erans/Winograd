@@ -18,10 +18,12 @@ export function mobileHtmlRenderTheme(input: {
   readonly platform: string;
 }) {
   const { variables: v } = input;
+
   const palette = getMobileThemeColors(
     input.themeId === "material-you" ? DEFAULT_MOBILE_THEME_ID : input.themeId,
     input.appearance,
   );
+
   const colors = nativeColors(
     input.systemColors
       ? {
@@ -51,6 +53,8 @@ export function mobileHtmlRenderTheme(input: {
         }
       : palette,
   );
+
   const canvas = v[input.platform === "android" ? "--color-thread-canvas" : "--color-screen"];
+
   return htmlRenderTheme({ ...colors, canvas }, input.appearance, HTML_RENDER_DEFAULT_FONTS);
 }

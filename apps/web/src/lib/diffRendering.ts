@@ -2,6 +2,7 @@ import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import { parseDiffFromFile } from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs/types";
 import { msg } from "gt-react";
+import * as Predicate from "effect/Predicate";
 
 import { m, type MessageResolver } from "../i18n/messages";
 import { READABLE_LIGHT_THEME_NAME } from "./readableSyntaxTheme";
@@ -29,16 +30,19 @@ export function fnv1a32(
   multiplier = FNV_PRIME_32,
 ): number {
   let hash = seed >>> 0;
+
   for (let index = 0; index < input.length; index += 1) {
     hash ^= input.charCodeAt(index);
     hash = Math.imul(hash, multiplier) >>> 0;
   }
+
   return hash >>> 0;
 }
 
 function buildPatchCacheKey(patch: string, scope = "diff-panel"): string {
   const primary = fnv1a32(patch, FNV_OFFSET_BASIS_32, FNV_PRIME_32).toString(36);
   const secondary = fnv1a32(patch, SECONDARY_HASH_SEED, SECONDARY_HASH_MULTIPLIER).toString(36);
+
   return `${scope}:${patch.length}:${primary}:${secondary}`;
 }
 
@@ -82,20 +86,24 @@ interface RenderablePatchOptions {
 function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
   let splitDelta = 0;
   let unifiedDelta = 0;
+
   const hunks = file.hunks.map((hunk) => {
     const oldContents = file.deletionLines
       .slice(hunk.deletionLineIndex, hunk.deletionLineIndex + hunk.deletionCount)
       .map((line) => `${line.replace(/\s/g, "")}\n`)
       .join("");
+
     const newContents = file.additionLines
       .slice(hunk.additionLineIndex, hunk.additionLineIndex + hunk.additionCount)
       .map((line) => `${line.replace(/\s/g, "")}\n`)
       .join("");
+
     const filtered = parseDiffFromFile(
       { name: file.name, contents: oldContents },
       { name: file.name, contents: newContents },
       { context: Infinity },
     ).hunks[0];
+
     const next = {
       ...hunk,
       additionLines: filtered?.additionLines ?? 0,
@@ -119,17 +127,27 @@ function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
       splitLineCount: filtered?.splitLineCount ?? hunk.additionCount,
       unifiedLineCount: filtered?.unifiedLineCount ?? hunk.additionCount,
     };
+
     splitDelta += next.splitLineCount - hunk.splitLineCount;
     unifiedDelta += next.unifiedLineCount - hunk.unifiedLineCount;
+
     return next;
   });
-  return {
-    ...file,
-    hunks,
-    splitLineCount: file.splitLineCount + splitDelta,
-    unifiedLineCount: file.unifiedLineCount + unifiedDelta,
-    ...(file.cacheKey ? { cacheKey: `${file.cacheKey}:ignore-whitespace` } : {}),
-  };
+
+  return file.cacheKey
+    ? {
+        ...file,
+        hunks,
+        splitLineCount: file.splitLineCount + splitDelta,
+        unifiedLineCount: file.unifiedLineCount + unifiedDelta,
+        cacheKey: `${file.cacheKey}:ignore-whitespace`,
+      }
+    : {
+        ...file,
+        hunks,
+        splitLineCount: file.splitLineCount + splitDelta,
+        unifiedLineCount: file.unifiedLineCount + unifiedDelta,
+      };
 }
 
 function compactPartialHunkOffsets(file: FileDiffMetadata): FileDiffMetadata {
@@ -137,24 +155,29 @@ function compactPartialHunkOffsets(file: FileDiffMetadata): FileDiffMetadata {
 
   let splitLineStart = 0;
   let unifiedLineStart = 0;
+
   const hunks = file.hunks.map((hunk) => {
     const compactHunk = {
       ...hunk,
       splitLineStart,
       unifiedLineStart,
     };
+
     splitLineStart += hunk.splitLineCount;
     unifiedLineStart += hunk.unifiedLineCount;
+
     return compactHunk;
   });
 
-  return {
-    ...file,
-    hunks,
-    splitLineCount: splitLineStart,
-    unifiedLineCount: unifiedLineStart,
-    ...(file.cacheKey ? { cacheKey: `${file.cacheKey}:compact-partial` } : {}),
-  };
+  return file.cacheKey
+    ? {
+        ...file,
+        hunks,
+        splitLineCount: splitLineStart,
+        unifiedLineCount: unifiedLineStart,
+        cacheKey: `${file.cacheKey}:compact-partial`,
+      }
+    : { ...file, hunks, splitLineCount: splitLineStart, unifiedLineCount: unifiedLineStart };
 }
 
 export function getRenderablePatch(
@@ -169,11 +192,15 @@ export function getRenderablePatch(
     const parsedPatches = parsePatchFiles(patch, {
       cacheKeyPrefix: buildPatchCacheKey(patch, cacheScope),
     });
+
     const sourceFiles = parsedPatches.flatMap((parsedPatch) => parsedPatch.files);
+
     const files = sourceFiles.map((file) => {
       const filtered = options.ignoreWhitespace ? hideWhitespaceChanges(file) : file;
+
       return options.compactPartialHunkOffsets ? compactPartialHunkOffsets(filtered) : filtered;
     });
+
     if (files.length > 0) {
       return { kind: "files", files, sourceFiles };
     }
@@ -207,24 +234,29 @@ export function getRenderablePatchSections(
 ): RenderablePatch | null {
   const files: FileDiffMetadata[] = [];
   const sourceFiles: FileDiffMetadata[] = [];
+
   for (const section of sections) {
     const patch = getRenderablePatch(section.diff, `${cacheScope}:${section.key}`, options);
+
     if (patch === null) continue;
+
     if (patch.kind === "raw") {
       return { ...patch, text: sections.map((entry) => entry.diff).join("\n") };
     }
+
     const prefix = section.relativePath === "" ? "" : `${section.relativePath}/`;
+
     const inFolder = (file: FileDiffMetadata): FileDiffMetadata =>
       prefix === ""
         ? file
-        : {
-            ...file,
-            name: `${prefix}${file.name}`,
-            ...(file.prevName === undefined ? {} : { prevName: `${prefix}${file.prevName}` }),
-          };
+        : file.prevName === undefined
+          ? { ...file, name: `${prefix}${file.name}` }
+          : { ...file, name: `${prefix}${file.name}`, prevName: `${prefix}${file.prevName}` };
+
     files.push(...patch.files.map(inFolder));
     sourceFiles.push(...patch.sourceFiles.map(inFolder));
   }
+
   return files.length === 0 ? null : { kind: "files", files, sourceFiles };
 }
 
@@ -244,20 +276,31 @@ export function buildFileDiffIdentityKey(fileDiff: FileDiffMetadata): string {
 
 export function buildFileDiffRenderKey(fileDiff: FileDiffMetadata): string {
   const cacheKey = fileDiff.cacheKey;
+
   if (!cacheKey) return `${fileDiff.prevName ?? "none"}:${fileDiff.name}`;
 
   return cacheKey.endsWith(":hydrated") ? cacheKey.slice(0, -":hydrated".length) : cacheKey;
 }
 
+function hashPartKind(value: string | number | boolean | undefined): string {
+  if (value === undefined) return "undefined";
+
+  if (Predicate.isString(value)) return "string";
+
+  return Predicate.isNumber(value) ? "number" : "boolean";
+}
+
 function hashFileDiffPart(hash: number, value: string | number | boolean | undefined): number {
   const serialized = value === undefined ? "undefined" : String(value);
-  const withLength = fnv1a32(`${typeof value}:${serialized.length}:`, hash);
+  const withLength = fnv1a32(`${hashPartKind(value)}:${serialized.length}:`, hash);
+
   return fnv1a32(serialized, withLength);
 }
 
 // Pierre's whole-patch cache key would repaint every file when one changes.
 export function buildFileDiffContentVersion(fileDiff: FileDiffMetadata): number {
   let hash = FNV_OFFSET_BASIS_32;
+
   const append = (value: string | number | boolean | undefined) => {
     hash = hashFileDiffPart(hash, value);
   };
@@ -275,7 +318,9 @@ export function buildFileDiffContentVersion(fileDiff: FileDiffMetadata): number 
   append(fileDiff.unifiedLineCount);
 
   for (const line of fileDiff.additionLines) append(line);
+
   for (const line of fileDiff.deletionLines) append(line);
+
   for (const hunk of fileDiff.hunks) {
     append(hunk.collapsedBefore);
     append(hunk.additionStart);
@@ -294,6 +339,7 @@ export function buildFileDiffContentVersion(fileDiff: FileDiffMetadata): number 
     append(hunk.unifiedLineCount);
     append(hunk.noEOFCRAdditions);
     append(hunk.noEOFCRDeletions);
+
     for (const content of hunk.hunkContent) {
       append(content.type);
       append(content.additionLineIndex);
@@ -314,8 +360,10 @@ const fileEntryCache = new WeakMap<
 /** Give repeated blocks independent viewer state without tying identity to patch content. */
 export function buildFileDiffEntries(files: ReadonlyArray<FileDiffMetadata>) {
   const occurrences = new Map<string, number>();
+
   return files.map((fileDiff) => {
     let entry = fileEntryCache.get(fileDiff);
+
     if (!entry) {
       entry = {
         fileDiff,
@@ -324,8 +372,10 @@ export function buildFileDiffEntries(files: ReadonlyArray<FileDiffMetadata>) {
       };
       fileEntryCache.set(fileDiff, entry);
     }
+
     const occurrence = occurrences.get(entry.fileKey) ?? 0;
     occurrences.set(entry.fileKey, occurrence + 1);
+
     return occurrence === 0 ? entry : { ...entry, fileKey: `${entry.fileKey}\u0000${occurrence}` };
   });
 }

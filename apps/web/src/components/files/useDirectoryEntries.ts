@@ -10,14 +10,17 @@ import { environmentCatalog } from "~/connection/catalog";
 import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
+import { Predicate } from "effect";
 
 export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   const [directories, setDirectories] = useState(new Map<string, readonly ProjectEntry[]>());
   const [errors, setErrors] = useState(new Map<string, string>());
   const [pending, setPending] = useState(1);
+
   const [loadingDirectories, setLoadingDirectories] = useState<ReadonlySet<string>>(
     () => new Set([""]),
   );
+
   // Source of truth for `directories`, so a listing can purge folders it no longer holds.
   const listings = useRef(new Map<string, readonly ProjectEntry[]>());
   const requests = useRef(new Map<string, Promise<void>>());
@@ -37,11 +40,14 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     stale.current.delete(directoryPath);
     const atom = projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath } });
     const detached = detachedRequests.current.get(directoryPath);
+
     const request = (async () => {
       // A shared query still waiting would join the removed folder's read.
       if (detached) await detached;
+
       if (running.current >= 4) await new Promise<void>((resolve) => waiting.current.push(resolve));
       else running.current++;
+
       const result = active.current
         ? await executeAtomQuery(appAtomRegistry, atom, {
             refresh: true,
@@ -49,67 +55,87 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
             reportDefect: false,
           })
         : undefined;
+
       const next = waiting.current.shift();
+
       if (next) next();
       else running.current--;
+
       return result;
     })()
       .then((result) => {
         // A request is dropped from `requests` when its folder disappears, so its read is stale.
         if (!active.current || !result || requests.current.get(directoryPath) !== request) return;
-        if (result._tag === "Success") {
+
+        if (Predicate.isTagged(result, "Success")) {
           const children = result.value.entries.filter(
             (entry) =>
               entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/"))) === directoryPath,
           );
+
           const listed = listings.current.get(directoryPath);
           const next = new Map(listings.current).set(directoryPath, children);
+
           const childDirectories = new Set(
-            children.filter((entry) => entry.kind === "directory").map((entry) => entry.path),
+            children.flatMap((entry) => (entry.kind === "directory" ? [entry.path] : [])),
           );
+
           const prefix = directoryPath === "" ? "" : `${directoryPath}/`;
+
           const removed = [...requested.current].filter((path) => {
             if (path === directoryPath || !path.startsWith(prefix)) return false;
             const slash = path.indexOf("/", prefix.length);
+
             return !childDirectories.has(slash === -1 ? path : path.slice(0, slash));
           });
+
           for (const path of removed) {
             next.delete(path);
             loaded.current.delete(path);
             requested.current.delete(path);
             stale.current.delete(path);
             const detachedRequest = requests.current.get(path);
+
             if (detachedRequest) detachedRequests.current.set(path, detachedRequest);
             requests.current.delete(path);
             followUpRefreshes.current.delete(path);
           }
+
           // A refresh that finds a folder as it was publishes nothing, so the tree is not rebuilt.
           const unchanged =
             removed.length === 0 &&
             listed?.length === children.length &&
             children.every((entry, index) => {
               const known = listed[index]!;
+
               return (
                 entry.path === known.path &&
                 entry.kind === known.kind &&
                 entry.ignored === known.ignored
               );
             });
+
           if (!unchanged) {
             listings.current = next;
             setDirectories(next);
           }
+
           if (removed.length > 0)
             setLoadingDirectories((previous) => {
               const remaining = new Set(previous);
+
               for (const path of removed) remaining.delete(path);
+
               return remaining;
             });
           setErrors((previous) => {
             const cleared = [directoryPath, ...removed].filter((path) => previous.has(path));
+
             if (cleared.length === 0) return previous;
             const remaining = new Map(previous);
+
             for (const path of cleared) remaining.delete(path);
+
             return remaining;
           });
         } else {
@@ -127,46 +153,61 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
         if (detachedRequests.current.get(directoryPath) === request)
           detachedRequests.current.delete(directoryPath);
         const current = requests.current.get(directoryPath) === request;
+
         if (current) requests.current.delete(directoryPath);
+
         if (!active.current) return;
         setPending((count) => count - 1);
+
         if (!refresh && current)
           setLoadingDirectories((previous) => {
             const next = new Set(previous);
             next.delete(directoryPath);
+
             return next;
           });
       });
+
     requests.current.set(directoryPath, request);
+
     return request;
   };
 
   const load = function loadDirectory(directoryPath: string, refresh = false): Promise<void> {
     const existing = requests.current.get(directoryPath);
+
     if (existing) {
       if (!refresh) return existing;
       let followUp = followUpRefreshes.current.get(directoryPath);
+
       if (!followUp) {
         followUp = existing.then(() => {
           if (followUpRefreshes.current.get(directoryPath) !== followUp) return;
           followUpRefreshes.current.delete(directoryPath);
+
           if (active.current && requested.current.has(directoryPath))
             return loadDirectory(directoryPath, true);
         });
         followUpRefreshes.current.set(directoryPath, followUp);
       }
+
       return followUp;
     }
+
     if (!refresh && loaded.current.has(directoryPath)) return Promise.resolve();
     setPending((count) => count + 1);
+
     if (!refresh) setLoadingDirectories((previous) => new Set(previous).add(directoryPath));
+
     return startRequest(directoryPath, refresh);
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the root directory read on mount and marks the hook inactive so late reads are ignored
   useEffect(() => {
     active.current = true;
+
     if (!requests.current.has("") && !loaded.current.has("")) void startRequest("", false);
+
     return () => {
       active.current = false;
     };
@@ -182,23 +223,27 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   });
 
   const entries: ProjectEntry[] = [];
+
   const visit = (path: string) => {
     for (const entry of directories.get(path) ?? []) {
       entries.push(entry);
+
       if (entry.kind === "directory") visit(entry.path);
     }
   };
+
   visit("");
 
   const reachableDirectories = new Set([
     "",
-    ...entries.filter((entry) => entry.kind === "directory").map((entry) => entry.path),
+    ...entries.flatMap((entry) => (entry.kind === "directory" ? [entry.path] : [])),
   ]);
 
   // Reads the root again and leaves every other listed folder to `revalidate`, so a refresh costs
   // what is on screen rather than every folder the tree has listed.
   const refresh = () => {
     if (!active.current) return;
+
     for (const path of requested.current) if (path !== "") stale.current.add(path);
     void load("", true);
   };
@@ -206,12 +251,14 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   /** Reads again the stale listings that put a row on screen: `directoryPath` and its ancestors. */
   const revalidate = (directoryPath: string) => {
     if (!active.current) return;
+
     for (
       let end = directoryPath.length;
       end > 0 && stale.current.size > 0;
       end = directoryPath.lastIndexOf("/", end - 1)
     ) {
       const path = directoryPath.slice(0, end);
+
       if (stale.current.delete(path)) void load(path, true);
     }
   };

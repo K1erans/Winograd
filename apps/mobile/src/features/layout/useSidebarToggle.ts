@@ -9,8 +9,10 @@ export function useSidebarToggle() {
   const role = usePaneRole();
   const { layout, togglePrimarySidebar } = useAdaptiveWorkspaceLayout();
   const { panes, sidebarToggleable } = useWorkspacePaneState();
+
   if (role !== "content" || !sidebarToggleable) return null;
   const maximizes = panes.primarySidebarVisible && layout.variant !== "medium";
+
   return {
     visible: panes.primarySidebarVisible,
     accessibilityLabel: panes.primarySidebarVisible

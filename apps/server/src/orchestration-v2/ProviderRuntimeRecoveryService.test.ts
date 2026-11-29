@@ -25,18 +25,27 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import type { DeepPartial } from "@t3tools/shared/Struct";
+
+// SAFETY: fixtures fill only the fields the code under test reads.
+const fixture = <T>(value: DeepPartial<T>) => value as T;
 
 it.effect("expires orphaned runtime requests before command readiness", () => {
   const threadId = ThreadId.make("thread_recovery_requests");
+
   let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
     null;
+
   const committed = vi.fn(
     (input: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0]) => {
       committedInput = input;
+
+      // SAFETY: the code under test reads only committed and cancelledEffectCount from a commit result.
       return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
     },
   );
-  const projection = {
+
+  const projection = fixture<OrchestrationV2ThreadProjection>({
     thread: { id: threadId },
     runtimeRequests: [
       {
@@ -50,7 +59,8 @@ it.effect("expires orphaned runtime requests before command readiness", () => {
     providerThreads: [],
     runs: [],
     nodes: [],
-  } as unknown as OrchestrationV2ThreadProjection;
+  });
+
   const layer = ProviderRuntimeRecovery.layer.pipe(
     Layer.provide(ServerSettings.layerTest()),
     Layer.provide(
@@ -70,12 +80,15 @@ it.effect("expires orphaned runtime requests before command readiness", () => {
       ),
     ),
   );
+
   return Effect.gen(function* () {
     yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).recover;
     const command = committedInput;
     assert.isNotNull(command);
+
     if (command === null) return;
     assert.equal(command?.events[0]?.type, "runtime-request.updated");
+
     if (command?.events[0]?.type === "runtime-request.updated") {
       assert.equal(command.events[0].payload.status, "expired");
       assert.equal(command.events[0].payload.responseCapability.type, "not_resumable");
@@ -86,7 +99,8 @@ it.effect("expires orphaned runtime requests before command readiness", () => {
 it.effect("preserves async questions across startup and shutdown", () => {
   const threadId = ThreadId.make("async-recovery-thread");
   const nodeId = NodeId.make("async-recovery-node");
-  const projection = {
+
+  const projection = fixture<OrchestrationV2ThreadProjection>({
     thread: { id: threadId },
     runtimeRequests: [
       {
@@ -101,8 +115,10 @@ it.effect("preserves async questions across startup and shutdown", () => {
     runs: [],
     nodes: [],
     turnItems: [],
-  } as unknown as OrchestrationV2ThreadProjection;
+  });
+
   const commitCommand = vi.fn(() => Effect.die("an async question needs no process-loss write"));
+
   const layer = ProviderRuntimeRecovery.layer.pipe(
     Layer.provide(ServerSettings.layerTest()),
     Layer.provide(
@@ -124,6 +140,7 @@ it.effect("preserves async questions across startup and shutdown", () => {
       ),
     ),
   );
+
   return Effect.gen(function* () {
     const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
     assert.equal((yield* recovery.reconcile("startup")).closedRequests, 0);
@@ -140,9 +157,11 @@ it.effect(
     const providerThreadId = ProviderThreadId.make("provider_thread_waiting_checkpoint");
     const providerInstanceId = ProviderInstanceId.make("claude");
     const backgroundItemId = TurnItemId.make("turn_item_waiting_checkpoint");
+
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
-    const projection = {
+
+    const projection = fixture<OrchestrationV2ThreadProjection>({
       thread: { id: threadId },
       runtimeRequests: [],
       providerSessions: [],
@@ -172,7 +191,9 @@ it.effect(
           status: "running",
         },
       ],
-    } as unknown as OrchestrationV2ThreadProjection;
+    });
+
+    // SAFETY: recovery reads only the request and status of the outbox rows listed for a command; the commit stub returns only committed and cancelledEffectCount.
     const layer = ProviderRuntimeRecovery.layer.pipe(
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(
@@ -184,6 +205,8 @@ it.effect(
           Layer.mock(EventSink.EventSinkV2)({
             commitCommand: (input) => {
               committedInput = input;
+
+              // SAFETY: the code under test reads only committed and cancelledEffectCount from a commit result.
               return Effect.succeed({
                 committed: true,
                 cancelledEffectCount: 0,
@@ -211,14 +234,17 @@ it.effect(
     return Effect.gen(function* () {
       const summary =
         yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
+
       assert.equal(summary.terminalizedRuns, 0);
       assert.equal(summary.requeuedEffects, 1);
 
       const command = committedInput;
       assert.isNotNull(command);
+
       if (command === null) return;
 
       assert.isFalse(command.events.some((event) => event.type === "run.updated"));
+
       const recorded = command.events.flatMap((event) =>
         event.type === "run.background-work-cancelled" ? [event.payload] : [],
       );
@@ -260,10 +286,11 @@ it.effect(
     const codexThreadId = ProviderThreadId.make("provider_thread_switch_note_codex");
     const claude = ProviderInstanceId.make("claude");
     const codex = ProviderInstanceId.make("codex");
+
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
 
-    const projection = {
+    const projection = fixture<OrchestrationV2ThreadProjection>({
       thread: { id: threadId },
       runtimeRequests: [],
       providerSessions: [],
@@ -317,7 +344,8 @@ it.effect(
           status: "running",
         },
       ],
-    } as unknown as OrchestrationV2ThreadProjection;
+    });
+
     const layer = ProviderRuntimeRecovery.layer.pipe(
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(
@@ -329,6 +357,8 @@ it.effect(
           Layer.mock(EventSink.EventSinkV2)({
             commitCommand: (input) => {
               committedInput = input;
+
+              // SAFETY: the code under test reads only committed and cancelledEffectCount from a commit result.
               return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
             },
           }),
@@ -345,6 +375,7 @@ it.effect(
 
     return Effect.gen(function* () {
       yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
+
       const recorded = (committedInput?.events ?? []).flatMap((event) =>
         event.type === "run.background-work-cancelled" ? [event.payload] : [],
       );
@@ -363,9 +394,11 @@ it.effect(
 it.effect("cancels a stale waiting run when no checkpoint capture can finish it", () => {
   const threadId = ThreadId.make("thread_stale_waiting");
   const runId = RunId.make("run_stale_waiting");
+
   let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
     null;
-  const projection = {
+
+  const projection = fixture<OrchestrationV2ThreadProjection>({
     thread: { id: threadId },
     runtimeRequests: [],
     providerSessions: [],
@@ -383,7 +416,8 @@ it.effect("cancels a stale waiting run when no checkpoint capture can finish it"
     subagents: [],
     messages: [],
     turnItems: [],
-  } as unknown as OrchestrationV2ThreadProjection;
+  });
+
   const layer = ProviderRuntimeRecovery.layer.pipe(
     Layer.provide(ServerSettings.layerTest()),
     Layer.provide(
@@ -395,6 +429,8 @@ it.effect("cancels a stale waiting run when no checkpoint capture can finish it"
         Layer.mock(EventSink.EventSinkV2)({
           commitCommand: (input) => {
             committedInput = input;
+
+            // SAFETY: the code under test reads only committed and cancelledEffectCount from a commit result.
             return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
           },
         }),
@@ -413,6 +449,7 @@ it.effect("cancels a stale waiting run when no checkpoint capture can finish it"
   return Effect.gen(function* () {
     const summary =
       yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
+
     assert.equal(summary.terminalizedRuns, 1);
     const runEvent = committedInput?.events.find((event) => event.type === "run.updated");
     assert.equal(runEvent?.type === "run.updated" ? runEvent.payload.status : null, "cancelled");
@@ -424,9 +461,11 @@ it.effect(
   () => {
     const threadId = ThreadId.make("thread_secret_recovery");
     const runId = RunId.make("run_secret_recovery");
+
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
-    const projection = {
+
+    const projection = fixture<OrchestrationV2ThreadProjection>({
       thread: { id: threadId },
       runtimeRequests: [],
       providerSessions: [],
@@ -489,7 +528,8 @@ it.effect(
           messageId: "message:steer:recovery",
         },
       ],
-    } as unknown as OrchestrationV2ThreadProjection;
+    });
+
     const layer = ProviderRuntimeRecovery.layer.pipe(
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(
@@ -501,6 +541,8 @@ it.effect(
           Layer.mock(EventSink.EventSinkV2)({
             commitCommand: (input) => {
               committedInput = input;
+
+              // SAFETY: the code under test reads only committed and cancelledEffectCount from a commit result.
               return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
             },
           }),
@@ -518,9 +560,11 @@ it.effect(
 
     return Effect.gen(function* () {
       yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
+
       const cards = (committedInput?.events ?? []).flatMap((event) =>
         event.type === "turn-item.updated" ? [event.payload] : [],
       );
+
       const secret = cards.find((card) => card.type === "secret_request");
       assert.equal(secret?.status, "cancelled");
       assert.equal(secret?.type === "secret_request" ? secret.secretStatus : null, "cancelled");
@@ -554,12 +598,15 @@ it.effect.each([
   "running-delegated-stopped",
   "running-resume",
 ] as const)("recovers $0 work after restart", (scenario) => {
-  const status = scenario.startsWith("starting")
-    ? "starting"
-    : scenario.startsWith("running")
-      ? "running"
-      : scenario;
+  const status: "queued" | "preparing" | "starting" | "running" =
+    scenario === "queued" || scenario === "preparing"
+      ? scenario
+      : scenario.startsWith("starting")
+        ? "starting"
+        : "running";
+
   const resent = scenario === "starting-scheduled" || scenario === "running-delegated";
+
   const terminalized =
     status === "preparing" ||
     scenario === "starting-own-request" ||
@@ -568,40 +615,73 @@ it.effect.each([
     scenario === "running-delegated-snoozed" ||
     scenario === "running-delegated-stopped" ||
     scenario === "running-resume";
+
   const startedAt =
     status === "running" || scenario === "starting-steered"
       ? DateTime.makeUnsafe("2026-11-01T19:34:40.403Z")
       : null;
+
   const threadId = ThreadId.make("thread_queued_restart");
   const runId = RunId.make("run_queued_restart");
   const attemptId = RunAttemptId.make("attempt_queued_restart");
   const steeredAttemptId = RunAttemptId.make("attempt_queued_restart_steered");
   const rootNodeId = NodeId.make("node_queued_restart");
+
   let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
     null;
+
   const written: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
-  const projection = {
-    thread: {
-      id: threadId,
-      archivedAt: null,
-      deletedAt: null,
-      settledOverride: null,
-      snoozedUntil:
-        scenario === "running-delegated-snoozed"
-          ? DateTime.makeUnsafe("2099-07-25T09:00:00.000Z")
-          : null,
-      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-      forkedFrom: null,
-      ...(scenario === "running-resume"
+
+  const thread = {
+    id: threadId,
+    archivedAt: null,
+    deletedAt: null,
+    settledOverride: null,
+    snoozedUntil:
+      scenario === "running-delegated-snoozed"
+        ? DateTime.makeUnsafe("2099-07-25T09:00:00.000Z")
+        : null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+    forkedFrom: null,
+  };
+
+  const run = {
+    id: runId,
+    status,
+    startedAt,
+    rootNodeId,
+    activeAttemptId: attemptId,
+    userMessageId: MessageId.make("message_queued_restart"),
+    queuePosition: 1,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  };
+
+  const resumedRun =
+    scenario === "running-resume"
+      ? { ...run, usageLimitContinuationOfRunId: RunId.make("run_queued_restart_limited") }
+      : run;
+
+  const message = {
+    id: MessageId.make("message_queued_restart"),
+    ...(scenario.startsWith("running-delegated")
+      ? ({ createdBy: "agent", creationSource: "mcp" } as const)
+      : scenario === "running-resume"
+        ? ({ createdBy: "agent", creationSource: "server" } as const)
+        : ({ createdBy: "user" } as const)),
+  };
+
+  const projection = fixture<OrchestrationV2ThreadProjection>({
+    thread:
+      scenario === "running-resume"
         ? {
+            ...thread,
             limitRecovery: {
               runId: RunId.make("run_queued_restart_limited"),
               resetAt: "2026-11-01T19:34:00.000Z",
               autoResume: true,
             },
           }
-        : {}),
-    },
+        : thread,
     runtimeRequests: scenario.endsWith("request")
       ? [
           {
@@ -627,32 +707,20 @@ it.effect.each([
           ]
         : [],
     runs: [
-      {
-        id: runId,
-        status,
-        startedAt,
-        rootNodeId,
-        activeAttemptId: attemptId,
-        userMessageId: MessageId.make("message_queued_restart"),
-        queuePosition: 1,
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        ...(scenario === "running-resume"
-          ? { usageLimitContinuationOfRunId: RunId.make("run_queued_restart_limited") }
-          : {}),
-        ...(status === "preparing"
-          ? {
-              workspacePreparation: {
-                type: "worktree",
-                baseRef: "parent-local-commit",
-                startFromOrigin: false,
-              },
-            }
-          : {}),
-      },
+      status === "preparing"
+        ? {
+            ...resumedRun,
+            workspacePreparation: {
+              type: "worktree",
+              baseRef: "parent-local-commit",
+              startFromOrigin: false,
+            },
+          }
+        : resumedRun,
     ],
     attempts: [
       ...(scenario === "starting-steered"
-        ? [{ id: steeredAttemptId, runId, rootNodeId, status: "interrupted" }]
+        ? [{ id: steeredAttemptId, runId, rootNodeId, status: "interrupted" as const }]
         : []),
       {
         id: attemptId,
@@ -668,7 +736,7 @@ it.effect.each([
             {
               id: NodeId.make("other-run-request"),
               runId: RunId.make("earlier-run"),
-              status: "waiting",
+              status: "waiting" as const,
             },
           ]
         : []),
@@ -683,15 +751,9 @@ it.effect.each([
     messages:
       status === "starting" || status === "running"
         ? [
-            {
-              id: MessageId.make("message_queued_restart"),
-              ...(scenario.startsWith("running-delegated")
-                ? { createdBy: "agent", creationSource: "mcp" }
-                : scenario === "running-resume"
-                  ? { createdBy: "agent", creationSource: "server" }
-                  : { createdBy: "user" }),
-              ...(scenario === "starting-scheduled" ? { scheduledTaskId: "scheduled-task" } : {}),
-            },
+            scenario === "starting-scheduled"
+              ? { ...message, scheduledTaskId: "scheduled-task" }
+              : message,
           ]
         : [],
     turnItems:
@@ -706,7 +768,9 @@ it.effect.each([
             },
           ]
         : [],
-  } as unknown as OrchestrationV2ThreadProjection;
+  });
+
+  // SAFETY: stub for a mocked dependency; the code under test reads only the fields supplied here.
   const layer = ProviderRuntimeRecovery.layer.pipe(
     Layer.provide(ServerSettings.layerTest()),
     Layer.provide(
@@ -734,10 +798,13 @@ it.effect.each([
         Layer.mock(EventSink.EventSinkV2)({
           commitCommand: (input) => {
             committedInput = input;
+
+            // SAFETY: the code under test reads only committed and cancelledEffectCount from a commit result.
             return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
           },
           writeWithEffects: (input) => {
             written.push(...input.effects);
+
             return Effect.succeed([]);
           },
         }),
@@ -762,9 +829,11 @@ it.effect.each([
   return Effect.gen(function* () {
     const summary =
       yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
+
     assert.equal(summary.terminalizedRuns, terminalized ? 1 : 0);
     const command = committedInput;
     assert.isNotNull(command);
+
     if (command === null) return;
     const runEvent = command.events.find((event) => event.type === "run.updated");
     const attemptEvent = command.events.find((event) => event.type === "run-attempt.updated");
@@ -778,6 +847,7 @@ it.effect.each([
       written.map((effect) => effect.request),
       resent ? [{ type: "provider-turn.start", runId }] : [],
     );
+
     if (terminalized) {
       assert.equal(
         attemptEvent?.type === "run-attempt.updated" ? attemptEvent.payload.status : null,
@@ -792,6 +862,7 @@ it.effect.each([
         assert.equal(runEvent?.type === "run.updated" ? runEvent.payload.queuePosition : null, 1);
         assert.equal(runEvent?.type === "run.updated" ? runEvent.payload.queueHeld : false, true);
       }
+
       if (status === "running") {
         assert.deepInclude(
           attemptEvent?.type === "run-attempt.updated" ? attemptEvent.payload : null,
@@ -806,6 +877,7 @@ it.effect.each([
         assert.isUndefined(nodeEvent);
       }
     }
+
     // The unsent auto-resume gets a fresh request id so the limit worker sends it again.
     if (scenario === "running-resume") {
       const rearmed = command.events.find((event) => event.type === "thread.metadata-updated");
@@ -829,9 +901,11 @@ it.effect(
     const providerThreadId = ProviderThreadId.make("provider_thread_recovery_cancel");
     const providerTurnId = ProviderTurnId.make("provider_turn_recovery_cancel");
     const providerSessionId = ProviderSessionId.make("provider_session_recovery_cancel");
+
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
-    const projection = {
+
+    const projection = fixture<OrchestrationV2ThreadProjection>({
       thread: { id: threadId },
       runtimeRequests: [],
       providerSessions: [
@@ -891,11 +965,12 @@ it.effect(
           runId,
           nodeId: rootNodeId,
           type,
-          status: "running",
+          status: "running" as const,
           streaming: true,
         })),
       ],
-    } as unknown as OrchestrationV2ThreadProjection;
+    });
+
     const layer = ProviderRuntimeRecovery.layer.pipe(
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(
@@ -907,6 +982,8 @@ it.effect(
           Layer.mock(EventSink.EventSinkV2)({
             commitCommand: (input) => {
               committedInput = input;
+
+              // SAFETY: the code under test reads only committed and cancelledEffectCount from a commit result.
               return Effect.succeed({ committed: true, cancelledEffectCount: 2 } as never);
             },
           }),
@@ -924,6 +1001,7 @@ it.effect(
     return Effect.gen(function* () {
       const summary = yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService)
         .recover;
+
       assert.equal(summary.terminalizedRuns, 1);
       assert.equal(summary.stoppedSessions, 1);
       assert.equal(summary.retiredEffects, 2);
@@ -989,16 +1067,18 @@ it.effect("cancels workflow members and child roots without run ids after restar
   const childRootId = NodeId.make("node_recovery_workflow_member_root");
   const providerInstanceId = ProviderInstanceId.make("claudeAgent");
   const driver = ProviderDriverKind.make("claudeAgent");
+
   const member = {
     id: memberId,
     threadId: parentThreadId,
     runId: null,
-    origin: "provider_native",
-    status: "running",
+    origin: "provider_native" as const,
+    status: "running" as const,
     driver,
     providerInstanceId,
   };
-  const parentProjection = {
+
+  const parentProjection = fixture<OrchestrationV2ThreadProjection>({
     thread: { id: parentThreadId, providerInstanceId },
     runs: [],
     attempts: [],
@@ -1012,8 +1092,9 @@ it.effect("cancels workflow members and child roots without run ids after restar
     providerTurns: [],
     messages: [],
     turnItems: [],
-  } as unknown as OrchestrationV2ThreadProjection;
-  const childProjection = {
+  });
+
+  const childProjection = fixture<OrchestrationV2ThreadProjection>({
     ...parentProjection,
     thread: { id: childThreadId, providerInstanceId },
     nodes: [
@@ -1026,8 +1107,10 @@ it.effect("cancels workflow members and child roots without run ids after restar
       },
     ],
     subagents: [],
-  } as unknown as OrchestrationV2ThreadProjection;
+  });
+
   const committed: Array<Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0]> = [];
+
   const layer = ProviderRuntimeRecovery.layer.pipe(
     Layer.provide(ServerSettings.layerTest()),
     Layer.provide(
@@ -1040,6 +1123,8 @@ it.effect("cancels workflow members and child roots without run ids after restar
         Layer.mock(EventSink.EventSinkV2)({
           commitCommand: (input) => {
             committed.push(input);
+
+            // SAFETY: the code under test reads only committed and cancelledEffectCount from a commit result.
             return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
           },
         }),
@@ -1082,12 +1167,15 @@ it.effect(
     const activeAttemptId = RunAttemptId.make("attempt_recovery_background_active");
     const activeRootNodeId = NodeId.make("node_recovery_background_active");
     const idleProviderThreadId = ProviderThreadId.make("provider_thread_recovery_background_idle");
+
     const activeProviderThreadId = ProviderThreadId.make(
       "provider_thread_recovery_background_active",
     );
+
     const secondaryProviderThreadId = ProviderThreadId.make(
       "provider_thread_recovery_background_secondary",
     );
+
     const providerSessionId = ProviderSessionId.make("provider_session_recovery_background");
     const settledStaleItemId = TurnItemId.make("turn_item_recovery_background_stale");
     const activeRunItemId = TurnItemId.make("turn_item_recovery_background_active");
@@ -1096,9 +1184,11 @@ it.effect(
     const claudeInstanceId = ProviderInstanceId.make("claude");
     const secondaryInstanceId = ProviderInstanceId.make("claude-secondary");
     const subagentInstanceId = ProviderInstanceId.make("claude-subagent");
+
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
-    const projection = {
+
+    const projection = fixture<OrchestrationV2ThreadProjection>({
       thread: { id: threadId },
       runtimeRequests: [],
       providerSessions: [
@@ -1193,7 +1283,8 @@ it.effect(
           providerInstanceId: subagentInstanceId,
         },
       ],
-    } as unknown as OrchestrationV2ThreadProjection;
+    });
+
     const layer = ProviderRuntimeRecovery.layer.pipe(
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(
@@ -1205,6 +1296,8 @@ it.effect(
           Layer.mock(EventSink.EventSinkV2)({
             commitCommand: (input) => {
               committedInput = input;
+
+              // SAFETY: the code under test reads only committed and cancelledEffectCount from a commit result.
               return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
             },
           }),
@@ -1223,6 +1316,7 @@ it.effect(
     return Effect.gen(function* () {
       const summary =
         yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
+
       assert.equal(summary.terminalizedRuns, 1);
       const events = committedInput?.events ?? [];
 
@@ -1242,6 +1336,7 @@ it.effect(
         turnItemCancels.find(
           (event) => event.type === "turn-item.updated" && event.payload.id === id,
         );
+
       assert.equal(cancelById(nullRunCommandItemId)?.providerInstanceId, secondaryInstanceId);
 
       assert.notEqual(subagentInstanceId, secondaryInstanceId);
@@ -1254,22 +1349,27 @@ it.effect(
       );
 
       assert.equal(providerThreadEvents.length, 2);
+
       for (const event of providerThreadEvents) {
         if (event.type !== "provider-thread.updated") continue;
         assert.deepEqual(event.payload.pendingBackgroundTasks ?? [], []);
       }
+
       const idleThreadEvent = providerThreadEvents.find(
         (event) =>
           event.type === "provider-thread.updated" && event.payload.id === idleProviderThreadId,
       );
+
       assert.equal(
         idleThreadEvent?.type === "provider-thread.updated" ? idleThreadEvent.payload.status : null,
         "idle",
       );
+
       const activeThreadEvent = providerThreadEvents.find(
         (event) =>
           event.type === "provider-thread.updated" && event.payload.id === activeProviderThreadId,
       );
+
       assert.equal(
         activeThreadEvent?.type === "provider-thread.updated"
           ? activeThreadEvent.payload.status
@@ -1286,18 +1386,23 @@ it.effect(
     const threadId = ThreadId.make("thread_recovery_orphan_wait");
     const settledRunId = RunId.make("run_recovery_orphan_wait_settled");
     const providerThreadId = ProviderThreadId.make("provider_thread_recovery_orphan_wait");
+
     const orphanWaitItemId = TurnItemId.make(
       "turn-item:provider:codex:native-item:exec-4669f3bb-78c9-4af1-b44e-daa340d2c538",
     );
+
     const persistentMonitorItemId = TurnItemId.make(
       "turn-item:provider:codex:native-item:exec-persistent-monitor",
     );
+
     const orphanWaitNodeId = NodeId.make("node_recovery_orphan_wait");
     const persistentMonitorNodeId = NodeId.make("node_recovery_persistent_monitor");
     const codexInstanceId = ProviderInstanceId.make("codex");
+
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
-    const projection = {
+
+    const projection = fixture<OrchestrationV2ThreadProjection>({
       thread: { id: threadId, providerInstanceId: codexInstanceId },
       runtimeRequests: [],
       providerSessions: [],
@@ -1350,7 +1455,8 @@ it.effect(
           input: { persistent: true, command: "tail -f" },
         },
       ],
-    } as unknown as OrchestrationV2ThreadProjection;
+    });
+
     const layer = ProviderRuntimeRecovery.layer.pipe(
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(
@@ -1362,6 +1468,8 @@ it.effect(
           Layer.mock(EventSink.EventSinkV2)({
             commitCommand: (input) => {
               committedInput = input;
+
+              // SAFETY: the code under test reads only committed and cancelledEffectCount from a commit result.
               return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
             },
           }),
@@ -1380,7 +1488,9 @@ it.effect(
     return Effect.gen(function* () {
       const summary =
         yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
+
       assert.equal(summary.terminalizedRuns, 0);
+
       const turnItemCancels = (committedInput?.events ?? []).filter(
         (event) => event.type === "turn-item.updated" && event.payload.status === "cancelled",
       );
@@ -1392,9 +1502,11 @@ it.effect(
           .sort(),
         [orphanWaitItemId, persistentMonitorItemId].sort(),
       );
+
       const nodeCancels = (committedInput?.events ?? []).filter(
         (event) => event.type === "node.updated" && event.payload.status === "cancelled",
       );
+
       assert.equal(nodeCancels.length, 2);
       assert.deepEqual(
         nodeCancels.map((event) => event.type === "node.updated" && event.payload.id).sort(),
@@ -1415,9 +1527,11 @@ it.effect(
     const staleItemId = TurnItemId.make("turn_item_recovery_subagent_stale");
     const doneItemId = TurnItemId.make("turn_item_recovery_subagent_done");
     const claudeInstanceId = ProviderInstanceId.make("claude");
+
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
-    const projection = {
+
+    const projection = fixture<OrchestrationV2ThreadProjection>({
       thread: { id: threadId },
       runtimeRequests: [],
       providerSessions: [],
@@ -1480,7 +1594,8 @@ it.effect(
           providerInstanceId: claudeInstanceId,
         },
       ],
-    } as unknown as OrchestrationV2ThreadProjection;
+    });
+
     const layer = ProviderRuntimeRecovery.layer.pipe(
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(
@@ -1492,6 +1607,8 @@ it.effect(
           Layer.mock(EventSink.EventSinkV2)({
             commitCommand: (input) => {
               committedInput = input;
+
+              // SAFETY: the code under test reads only committed and cancelledEffectCount from a commit result.
               return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
             },
           }),
@@ -1514,6 +1631,7 @@ it.effect(
       const turnItemCancels = events.filter(
         (event) => event.type === "turn-item.updated" && event.payload.status === "cancelled",
       );
+
       assert.equal(turnItemCancels.length, 1);
 
       const subagentCancels = events.filter((event) => event.type === "subagent.updated");
@@ -1560,22 +1678,28 @@ it.effect("leaves delegated tasks to their own child threads after process loss"
   const settledTaskId = NodeId.make("node_recovery_delegation_settled");
   const runningTaskId = NodeId.make("node_recovery_delegation_running");
   const nativeSubagentId = NodeId.make("node_recovery_native_subagent");
+
   const delegatedTask = (id: NodeId, runId: RunId) => ({
     id,
     runId,
-    origin: "app_owned",
+    origin: "app_owned" as const,
     childThreadId: ThreadId.make(`thread:delegated-task:${id}`),
     driver,
     providerInstanceId: claudeInstanceId,
-    status: "running",
+    status: "running" as const,
   });
-  const subagentItem = (subagentId: NodeId, runId: RunId, origin: string) => ({
+
+  const subagentItem = (
+    subagentId: NodeId,
+    runId: RunId,
+    origin: "app_owned" | "provider_native",
+  ) => ({
     id: TurnItemId.make(`turn_item:${subagentId}`),
     runId,
     nodeId: subagentId,
     providerThreadId,
-    type: "subagent",
-    status: "running",
+    type: "subagent" as const,
+    status: "running" as const,
     subagentId,
     origin,
     childThreadId:
@@ -1583,9 +1707,11 @@ it.effect("leaves delegated tasks to their own child threads after process loss"
     providerInstanceId: claudeInstanceId,
     title: `subagent ${subagentId}`,
   });
+
   let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
     null;
-  const projection = {
+
+  const projection = fixture<OrchestrationV2ThreadProjection>({
     thread: { id: threadId, providerInstanceId: claudeInstanceId },
     runtimeRequests: [],
     providerSessions: [],
@@ -1640,7 +1766,8 @@ it.effect("leaves delegated tasks to their own child threads after process loss"
       subagentItem(runningTaskId, runningRunId, "app_owned"),
       subagentItem(nativeSubagentId, settledRunId, "provider_native"),
     ],
-  } as unknown as OrchestrationV2ThreadProjection;
+  });
+
   const layer = ProviderRuntimeRecovery.layer.pipe(
     Layer.provide(ServerSettings.layerTest()),
     Layer.provide(
@@ -1652,6 +1779,8 @@ it.effect("leaves delegated tasks to their own child threads after process loss"
         Layer.mock(EventSink.EventSinkV2)({
           commitCommand: (input) => {
             committedInput = input;
+
+            // SAFETY: the code under test reads only committed and cancelledEffectCount from a commit result.
             return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
           },
         }),
@@ -1670,6 +1799,7 @@ it.effect("leaves delegated tasks to their own child threads after process loss"
   return Effect.gen(function* () {
     yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
     const events = committedInput?.events ?? [];
+
     const touched = events.flatMap((event) =>
       event.type === "turn-item.updated"
         ? event.payload.type === "subagent"
@@ -1697,6 +1827,7 @@ it.effect("leaves delegated tasks to their own child threads after process loss"
         ? event.payload.restartCancelledBackgroundWork.map((work) => work.label)
         : [],
     );
+
     assert.deepEqual(noted, [`subagent ${nativeSubagentId}`]);
   }).pipe(Effect.provide(layer));
 });

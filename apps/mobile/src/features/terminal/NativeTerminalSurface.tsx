@@ -71,13 +71,19 @@ type ReadyTerminalSurfaceProps = Omit<TerminalSurfaceProps, "buffer"> & {
   readonly buffer: string;
 };
 
+interface TerminalGridSize {
+  readonly cols: number;
+  readonly rows: number;
+}
+
 function estimateGridSize(input: {
   readonly width: number;
   readonly height: number;
   readonly fontSize: number;
-}): { readonly cols: number; readonly rows: number } {
+}): TerminalGridSize {
   const cellWidth = input.fontSize * 0.62;
   const cellHeight = input.fontSize * 1.35;
+
   return {
     cols: Math.max(20, Math.min(400, Math.floor(input.width / cellWidth))),
     rows: Math.max(5, Math.min(200, Math.floor(input.height / cellHeight))),
@@ -93,6 +99,7 @@ const FallbackTerminalSurface = memo(function FallbackTerminalSurface({
   const inputRef = useRef<TextInputInstance>(null);
   const { themeAppearance, themeId, monoFontFamily } = useAppearancePreferences();
   const theme = props.theme ?? getMobileTerminalTheme(themeId, themeAppearance);
+
   const statusLabel = props.readOnly
     ? gt("Viewing terminal output.")
     : props.isRunning
@@ -178,6 +185,7 @@ const FallbackTerminalSurface = memo(function FallbackTerminalSurface({
           }}
           onSubmitEditing={(event) => {
             const text = event.nativeEvent.text;
+
             if (text.length > 0) {
               // Terminal Enter is CR. LF is Ctrl+J and raw-mode TUIs can treat it as J.
               props.onInput(`${text}\r`);
@@ -211,6 +219,7 @@ export const TerminalSurface = memo(function TerminalSurface(props: TerminalSurf
       ? props
       : { terminalKey: props.terminalKey, buffer: terminalOutputText(props.output) },
   );
+
   return <ReadyTerminalSurface key={props.terminalKey} {...props} buffer={buffer} />;
 });
 
@@ -226,10 +235,12 @@ const ReadyTerminalSurface = memo(function ReadyTerminalSurface({
   const NativeTerminalSurfaceView = resolveNativeTerminalSurfaceView();
   const gridCols = grid?.cols;
   const gridRows = grid?.rows;
+
   const sharedGrid = useMemo(
     () => (gridCols !== undefined && gridRows !== undefined ? [gridCols, gridRows] : []),
     [gridCols, gridRows],
   );
+
   const streaming = supportsNativeTerminalOutput();
   const nativeRef = useRef<NativeTerminalSurfaceHandle>(null);
   const writerRef = useRef<ReturnType<typeof createTerminalOutputWriter> | null>(null);
@@ -239,8 +250,8 @@ const ReadyTerminalSurface = memo(function ReadyTerminalSurface({
   useImperativeHandle(NativeTerminalSurfaceView ? ref : undefined, () => ({
     focusKeyboard: () => {},
     resetInput: () => {
-      void nativeRef.current?.resetInput?.().catch((error: unknown) => {
-        console.error("Terminal input reset failed", error);
+      void nativeRef.current?.resetInput?.().catch((cause: unknown) => {
+        console.error("Terminal input reset failed", cause);
       });
     },
   }));
@@ -248,9 +259,11 @@ const ReadyTerminalSurface = memo(function ReadyTerminalSurface({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates the output writer for the native terminal view once it is ready and disposes it on cleanup
   useEffect(() => {
     const view = nativeRef.current;
+
     if (!streaming || !nativeReady || view === null) return;
     const writer = createTerminalOutputWriter((data, reset) => view.writeOutput(data, reset));
     writerRef.current = writer;
+
     return () => {
       writerRef.current = null;
       writer.dispose();
@@ -260,8 +273,8 @@ const ReadyTerminalSurface = memo(function ReadyTerminalSurface({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- streams new terminal output into the native terminal view through its writer
   useEffect(() => {
     if (!streaming || !nativeReady || props.output === null) return;
-    void writerRef.current?.write(props.output).catch((error: unknown) => {
-      console.error("Terminal output delivery failed", error);
+    void writerRef.current?.write(props.output).catch((cause: unknown) => {
+      console.error("Terminal output delivery failed", cause);
     });
   }, [nativeReady, props.output, streaming]);
 
@@ -269,8 +282,10 @@ const ReadyTerminalSurface = memo(function ReadyTerminalSurface({
     if (!props.isRunning || props.readOnly) {
       return;
     }
+
     onInput(event.nativeEvent.data);
   };
+
   const handleNativeResize = (event: NativeSyntheticEvent<TerminalResizeEvent>) => {
     // The first grid event comes from the mounted native surface, after registration.
     setNativeReady(true);

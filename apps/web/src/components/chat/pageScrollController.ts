@@ -20,6 +20,7 @@ function canScrollInDirection(
 ): boolean {
   const maxScrollTop = Math.max(0, scrollHeight - clientHeight);
   const clampedScrollTop = Math.min(maxScrollTop, Math.max(0, scrollTop));
+
   return key === "PageUp"
     ? clampedScrollTop > PAGE_SCROLL_BOUNDARY_EPSILON_PX
     : clampedScrollTop < maxScrollTop - PAGE_SCROLL_BOUNDARY_EPSILON_PX;
@@ -53,6 +54,7 @@ export function getTimelinePageScrollKey({
   if (key !== "PageUp" && key !== "PageDown") {
     return null;
   }
+
   if (
     defaultPrevented ||
     isComposing ||
@@ -66,6 +68,7 @@ export function getTimelinePageScrollKey({
   }
 
   const editorCanScroll = canScrollInDirection({ clientHeight, scrollHeight, scrollTop }, key);
+
   return editorCanScroll ? null : key;
 }
 
@@ -97,6 +100,7 @@ function getDefaultEnv(): PageScrollEnv {
 
 function getPageScrollMultiplier(holdElapsedMs: number): number {
   const progress = Math.max(0, holdElapsedMs) / PAGE_SCROLL_ACCELERATION_MS;
+
   return 1 + Math.min(progress, 1) * (PAGE_SCROLL_MAX_MULTIPLIER - 1);
 }
 
@@ -134,17 +138,30 @@ function easeInOut(progress: number): number {
   const y = (value: number) => (ay * value + by) * value * value;
 
   let value = progress;
+
   for (let index = 0; index < 5; index += 1) {
     const delta = x(value) - progress;
     const derivative = (3 * ax * value + 2 * bx) * value + cx;
+
     if (Math.abs(delta) < 1e-4 || derivative === 0) {
       break;
     }
+
     value -= delta / derivative;
     value = Math.min(1, Math.max(0, value));
   }
 
   return y(value);
+}
+
+interface PageScrollState {
+  activeKey: PageScrollKey | null;
+  discreteAnimationFrame: number;
+  holdDelayTimeout: number;
+  holdAnimationFrame: number;
+  holdStartTime: number;
+  lastFrameTime: number;
+  holdActive: boolean;
 }
 
 export function createPageScrollController({
@@ -158,8 +175,8 @@ export function createPageScrollController({
   onScrollStart?: (key: PageScrollKey) => void;
   env?: PageScrollEnv;
 }) {
-  const state = {
-    activeKey: null as PageScrollKey | null,
+  const state: PageScrollState = {
+    activeKey: null,
     discreteAnimationFrame: 0,
     holdDelayTimeout: 0,
     holdAnimationFrame: 0,
@@ -213,6 +230,7 @@ export function createPageScrollController({
 
     if (env.prefersReducedMotion()) {
       container.scrollTop += deltaY;
+
       return;
     }
 
@@ -225,6 +243,7 @@ export function createPageScrollController({
 
       if (progress < 1) {
         state.discreteAnimationFrame = env.requestAnimationFrame(step);
+
         return;
       }
 
@@ -243,6 +262,7 @@ export function createPageScrollController({
     const step = (now: number) => {
       if (state.activeKey !== key) {
         state.holdAnimationFrame = 0;
+
         return;
       }
 
@@ -253,11 +273,13 @@ export function createPageScrollController({
         holdElapsedMs: now - state.holdStartTime,
         pageScrollDistancePx: readPageScrollDistance(container),
       });
+
       const previousScrollTop = container.scrollTop;
       container.scrollTop = previousScrollTop + velocityPxPerMs * deltaMs * getDirection(key);
 
       if (deltaMs > 0 && container.scrollTop === previousScrollTop) {
         stop({ cancelDiscreteAnimation: true });
+
         return;
       }
 
@@ -270,6 +292,7 @@ export function createPageScrollController({
   return {
     handleKeyDown(key: PageScrollKey) {
       const container = getContainer();
+
       if (!container) {
         return;
       }
@@ -290,6 +313,7 @@ export function createPageScrollController({
 
       state.holdDelayTimeout = env.setTimeout(() => {
         state.holdDelayTimeout = 0;
+
         if (state.activeKey !== key) {
           return;
         }

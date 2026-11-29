@@ -54,6 +54,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
   const { selectedThread, selectedThreadProject } = useThreadSelection();
   const threadWorktree = useSelectedThreadWorktree();
   const selectedThreadCwd = repository?.cwd ?? threadWorktree.selectedThreadCwd;
+
   // The Git controls that opened this sheet already hold the checkout's status subscription.
   const gitStatus = useEnvironmentQuery(
     selectedThread !== null && selectedThreadCwd !== null
@@ -63,6 +64,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
         })
       : null,
   );
+
   const terminology = sourceControlClients.get(
     repository === undefined
       ? selectedThreadProject?.repositoryIdentity?.provider
@@ -106,6 +108,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
 
     if (includesCommit) {
       await gitActions.onRunSelectedThreadGitAction({ action: confirmAction, featureBranch: true });
+
       return;
     }
 
@@ -113,13 +116,17 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
       gitState.selectedThreadBranches.length > 0
         ? gitState.selectedThreadBranches
         : await gitActions.refreshSelectedThreadBranches();
+
     if (branches === null) return;
+
     const newBranchName = resolveAutoFeatureBranchName(
       Arr.filterMap(branches, (branch) =>
         branch.isRemote ? Result.failVoid : Result.succeed(branch.name),
       ),
     );
+
     const created = await gitActions.onCreateSelectedThreadBranch(newBranchName);
+
     if (created === null) return;
     await gitActions.onRunSelectedThreadGitAction({ action: confirmAction });
   }, [

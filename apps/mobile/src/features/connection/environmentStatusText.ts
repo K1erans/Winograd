@@ -13,10 +13,9 @@ export function runtimeConnectionErrorText(
   resolve: MessageResolver = m,
 ): string | null {
   return connectionErrorText(
-    {
-      error: state.connectionError,
-      ...(state.i18nConnectionError === undefined ? {} : { i18nError: state.i18nConnectionError }),
-    },
+    state.i18nConnectionError === undefined
+      ? { error: state.connectionError }
+      : { error: state.connectionError, i18nError: state.i18nConnectionError },
     resolve,
   );
 }
@@ -26,6 +25,7 @@ export function environmentStatusText(
   resolve: MessageResolver = m,
 ): string {
   const error = connectionErrorText(connection, resolve);
+
   return connection.phase === "unsupported" && error !== null
     ? error
     : connectionStatusText(connection, resolve);

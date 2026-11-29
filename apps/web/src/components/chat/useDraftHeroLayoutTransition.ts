@@ -4,6 +4,7 @@ import {
   DRAFT_HERO_TRANSITION_ANIMATION_ID,
   DRAFT_HERO_TRANSITION_EASING,
 } from "./draftHeroTransition";
+import { Predicate } from "effect";
 
 export function useDraftHeroLayoutTransition(
   isDraftHeroState: boolean,
@@ -15,6 +16,7 @@ export function useDraftHeroLayoutTransition(
   const previousStateRef = useRef(isDraftHeroState);
   const previousComposerRectRef = useRef<DOMRect | null>(null);
   const animationRef = useRef<Animation | null>(null);
+
   const captureComposerRect = useStableCallback(() => {
     previousComposerRectRef.current = composerAnchorRef.current?.getBoundingClientRect() ?? null;
   });
@@ -24,6 +26,7 @@ export function useDraftHeroLayoutTransition(
     const transitionGroup = transitionGroupRef.current;
     const nextComposerRect = composerAnchorRef.current?.getBoundingClientRect() ?? null;
     const stateChanged = previousStateRef.current !== isDraftHeroState;
+
     const mobileComposerTransitionActive =
       typeof document !== "undefined" &&
       document.documentElement.dataset.mobileComposerRouteTransition === "true";
@@ -31,6 +34,7 @@ export function useDraftHeroLayoutTransition(
     animationRef.current?.cancel();
     animationRef.current = null;
     const previousComposerRect = previousComposerRectRef.current;
+
     if (
       stateChanged &&
       animationsActive &&
@@ -38,10 +42,11 @@ export function useDraftHeroLayoutTransition(
       transitionGroup &&
       previousComposerRect &&
       nextComposerRect &&
-      typeof transitionGroup.animate === "function"
+      Predicate.isFunction(transitionGroup.animate)
     ) {
       const translateX = previousComposerRect.left - nextComposerRect.left;
       const translateY = previousComposerRect.top - nextComposerRect.top;
+
       if (Math.abs(translateX) >= 0.5 || Math.abs(translateY) >= 0.5) {
         const animation = transitionGroup.animate(
           [
@@ -53,6 +58,7 @@ export function useDraftHeroLayoutTransition(
             easing: DRAFT_HERO_TRANSITION_EASING,
           },
         );
+
         animation.id = DRAFT_HERO_TRANSITION_ANIMATION_ID;
         animationRef.current = animation;
         void animation.finished
@@ -62,6 +68,7 @@ export function useDraftHeroLayoutTransition(
           });
       }
     }
+
     previousStateRef.current = isDraftHeroState;
     previousComposerRectRef.current = nextComposerRect;
   }, [animationDurationMs, animationsActive, isDraftHeroState]);

@@ -11,11 +11,13 @@ import {
 } from "@t3tools/contracts";
 
 import { getOnboardingProviderState } from "./providerReadiness.logic";
+import { Predicate } from "effect";
 
 type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
 
 // Ready agents first, then ones that need a sign-in or a look. Never ranked by vendor.
 const FOUND_ORDER = { ready: 0, signIn: 1, attention: 2 } as const;
+
 type FoundState = keyof typeof FOUND_ORDER;
 
 const isFoundState = (state: string): state is FoundState => state in FOUND_ORDER;
@@ -32,11 +34,15 @@ export function welcomeAgentState(
   settings: ComputerSettings | null | undefined,
 ) {
   if (!isProviderAvailable(provider)) return "attention";
+
   if (settings && !resolveProjectProviderInstanceEnabled(settings, null, provider.instanceId)) {
     return "disabled";
   }
+
   const state = getOnboardingProviderState(provider);
+
   if (state === "ready" && provider.compatibilityAdvisory?.status === "broken") return "attention";
+
   // An ACP agent that is not prepared reports the same fields as one still being checked.
   return state === "checking" && provider.driver === ACP_REGISTRY_DRIVER ? "attention" : state;
 }
@@ -56,35 +62,38 @@ export function groupWelcomeAgents(
   const available: ServerProvider[] = [];
   let checking = providers == null;
   let readyCount = 0;
+
   for (const provider of providers ?? []) {
     if (!isAllowed(provider)) continue;
     const state = welcomeAgentState(provider, settings);
+
     if (state === "ready") readyCount += 1;
+
     if (state === "checking") checking = true;
+
     if (isFoundState(state)) found.push({ provider, state });
     else available.push(provider);
   }
+
   const byName = (a: ServerProvider, b: ServerProvider) => nameOf(a).localeCompare(nameOf(b));
   found.sort(
     (a, b) => FOUND_ORDER[a.state] - FOUND_ORDER[b.state] || byName(a.provider, b.provider),
   );
   available.sort(byName);
+
   return { checking, readyCount, found: found.map((entry) => entry.provider), available };
 }
 
 /** Older settings can also keep `enabled: false` inside `config`, which still turns the agent off. */
 export function turnedOnInstance(instance: ProviderInstanceConfig): ProviderInstanceConfig {
   const { config } = instance;
+
   const configOff =
-    typeof config === "object" &&
-    config !== null &&
-    "enabled" in config &&
-    config.enabled === false;
-  return {
-    ...instance,
-    enabled: true,
-    ...(configOff ? { config: { ...config, enabled: true } } : {}),
-  };
+    Predicate.isObjectOrArray(config) && "enabled" in config && config.enabled === false;
+
+  return configOff
+    ? { ...instance, enabled: true, config: { ...config, enabled: true } }
+    : { ...instance, enabled: true };
 }
 
 /** A CLI the server knows is too old or otherwise broken for Winograd; Settings updates it. */
@@ -102,15 +111,20 @@ export function cliTerminalStep(
 ) {
   if (provider.setup?.canAuthenticate === true) return "wait";
   const state = welcomeAgentState(provider, settings);
+
   if (state === "checking") return "wait";
+
   // A broken version is updated from its row, and an installed, signed-in CLI needs no terminal.
   if (isBrokenVersion(provider)) return "done";
+
   if (provider.installed && provider.auth.status === "authenticated") return "done";
+
   // The terminal shows the command first, so it also helps a CLI whose check failed.
   const fixable =
     state === "install" ||
     state === "signIn" ||
     (state === "attention" && isProviderAvailable(provider));
+
   return fixable ? "open" : "done";
 }
 
@@ -129,7 +143,9 @@ export function codexNeedsSetup(
   ) {
     return false;
   }
+
   const state = welcomeAgentState(provider, settings);
+
   return (
     state === "install" ||
     state === "signIn" ||
@@ -169,12 +185,16 @@ export function codexCardProvider(input: {
   readonly settings: ComputerSettings | null | undefined;
 }) {
   if (input.instanceId === null) return null;
+
   const provider =
     input.providers?.find((candidate) => candidate.instanceId === input.instanceId) ??
     (input.last?.instanceId === input.instanceId ? input.last : undefined);
+
   if (provider === undefined) return null;
+
   const open =
     codexNeedsSetup(provider, input.settings) ||
     welcomeAgentState(provider, input.settings) === "checking";
+
   return open ? provider : null;
 }

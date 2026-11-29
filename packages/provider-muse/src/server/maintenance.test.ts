@@ -22,6 +22,7 @@ const maintenanceCapabilities = {
   }),
   compareVersions: compareMuseVersions,
 };
+
 const snapshot: ServerProvider = {
   instanceId: ProviderInstanceId.make("muse"),
   driver: ProviderDriverKind.make("muse"),
@@ -71,6 +72,7 @@ it.layer(NodeServices.layer)("Muse maintenance", (it) => {
           ),
           Effect.provide(ProviderLatestVersions.layer),
         );
+
         expect(result.status).toBe("ready");
         expect(result.versionAdvisory?.status).toBe("unknown");
       }
@@ -82,6 +84,7 @@ it.layer(NodeServices.layer)("Muse maintenance", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "muse-maintenance-" });
       const binaryPath = `${directory}/custom muse`;
+
       const context = {
         binaryPath,
         resolvedCommandPath: binaryPath,
@@ -89,6 +92,7 @@ it.layer(NodeServices.layer)("Muse maintenance", (it) => {
         platform: "linux" as const,
         env: { MUSE_CHANNEL: "muse-canary" },
       };
+
       yield* fs.writeFileString(
         binaryPath,
         "#!/bin/bash\n# muse-code/launcher-2\n# MUSE_SYNC_UPDATE\n",

@@ -36,7 +36,9 @@ interface DiffCommentAnnotationGroup {
 }
 
 type DiffCommentLineAnnotation = DiffLineAnnotation<DiffCommentAnnotationGroup>;
+
 export type AnnotatableCodeViewHandle = CodeViewHandle<DiffCommentAnnotationGroup, undefined>;
+
 const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
 
 function annotationSide(range: SelectedLineRange): AnnotationSide {
@@ -49,9 +51,11 @@ function appendAnnotationEntry(
   entry: DiffCommentAnnotationEntry,
 ): DiffCommentLineAnnotation[] {
   const side = annotationSide(range);
+
   const annotationIndex = annotations.findIndex(
     (annotation) => annotation.side === side && annotation.lineNumber === range.end,
   );
+
   if (annotationIndex < 0) {
     return [
       ...annotations,
@@ -62,6 +66,7 @@ function appendAnnotationEntry(
       },
     ];
   }
+
   return annotations.map((annotation, index) =>
     index === annotationIndex
       ? {
@@ -134,22 +139,27 @@ export function AnnotatableCodeView({
 }: AnnotatableCodeViewProps) {
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
+
   const reviewComments = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
   );
+
   const [selectedLines, setSelectedLines] = useState<{
     id: string;
     range: SelectedLineRange;
   } | null>(null);
+
   const [draft, setDraft] = useState<{
     fileKey: string;
     filePath: string;
     previousFilePath: string;
     annotation: DiffCommentLineAnnotation;
   } | null>(null);
+
   const [draftText, setDraftText] = useState("");
 
   const filesByKey = new Map(files.map((file) => [file.fileKey, file]));
+
   if (
     draft !== null &&
     !filesByKey.has(draft.fileKey) &&
@@ -164,6 +174,7 @@ export function AnnotatableCodeView({
     setDraftText("");
     setSelectedLines(null);
   }
+
   const items: CodeViewDiffItem<DiffCommentAnnotationGroup>[] = files.map(
     ({ fileDiff, filePath, fileKey, fileVersion, collapsed }) => {
       const persisted = reviewComments
@@ -175,7 +186,9 @@ export function AnnotatableCodeView({
         )
         .reduce<DiffCommentLineAnnotation[]>((annotations, comment) => {
           const range = restoreDiffReviewCommentRange(fileDiff, comment);
+
           if (!range) return annotations;
+
           return appendAnnotationEntry(annotations, range, {
             id: comment.id,
             kind: "comment",
@@ -184,7 +197,9 @@ export function AnnotatableCodeView({
             text: comment.text,
           });
         }, []);
+
       const imagePath = imagePreviewPath?.(fileDiff) ?? null;
+
       const annotations = [
         ...persisted,
         ...(draft?.fileKey === fileKey ? [draft.annotation] : []),
@@ -192,6 +207,7 @@ export function AnnotatableCodeView({
           ? []
           : [{ side: "additions" as const, lineNumber: 0, metadata: { entries: [], imagePath } }]),
       ];
+
       return {
         id: fileKey,
         type: "diff",
@@ -213,6 +229,7 @@ export function AnnotatableCodeView({
 
   const removeEntry = (entryId: string) => {
     setSelectedLines(null);
+
     if (draft?.annotation.metadata.entries.some((entry) => entry.id === entryId)) {
       setDraft(null);
       setDraftText("");
@@ -224,7 +241,9 @@ export function AnnotatableCodeView({
   const submitEntry = (entryId: string, text: string) => {
     const entry = draft?.annotation.metadata.entries.find((candidate) => candidate.id === entryId);
     const file = draft ? filesByKey.get(draft.fileKey) : undefined;
+
     if (!entry || !file) return;
+
     const comment = buildDiffReviewComment({
       id: entry.id,
       sectionId,
@@ -234,6 +253,7 @@ export function AnnotatableCodeView({
       range: entry.range,
       text,
     });
+
     if (comment) addReviewComment(composerDraftTarget, comment);
     setSelectedLines(null);
     setDraft(null);
@@ -243,9 +263,11 @@ export function AnnotatableCodeView({
   const beginComment = (range: SelectedLineRange | null, context: DiffSelectionContext) => {
     if (!range) return;
     const item = context.item;
+
     if (item.type !== "diff") return;
     const id = nextFileCommentId();
     const filePath = resolveFileDiffPath(item.fileDiff);
+
     const comment = buildDiffReviewComment({
       id,
       sectionId,
@@ -255,6 +277,7 @@ export function AnnotatableCodeView({
       range,
       text: "",
     });
+
     if (!comment) return;
     setDraftText("");
     setDraft({
@@ -308,7 +331,9 @@ export function AnnotatableCodeView({
         if (annotation.metadata.imagePath !== undefined) {
           return renderImagePreview?.(annotation.metadata.imagePath) ?? null;
         }
+
         const hasDraft = annotation.metadata.entries.some((entry) => entry.kind === "draft");
+
         return (
           <div
             className={hasDraft ? "py-1" : "divide-y divide-border/30 border-y border-border/30"}

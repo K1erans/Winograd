@@ -50,6 +50,7 @@ describe("splitMarkdown", () => {
       "",
       "| a | b |",
     ].join("\n");
+
     const chunks = splitLargeMarkdown(text, 1);
     expect(chunks.map((chunk) => chunk.text).join("\n")).toBe(text);
     expect(chunks.reduce((sum, chunk) => sum + chunk.lines, 0)).toBe(text.split("\n").length);
@@ -127,15 +128,18 @@ describe("splitMarkdown", () => {
       "# After [ref]",
     ]);
     expect(joinMarkdownChunks(mixedResult.chunks)).toBe(mixed);
+
     const secondChunk = withMarkdownDefinitions(
       mixedResult.chunks[1]!.text,
       mixedResult.definitions,
     );
+
     const list = unified()
       .use(remarkParse)
       .use(remarkGfm)
       .parse(secondChunk)
       .children.find((node) => node.type === "list");
+
     const marker = taskListMarkerOffset(secondChunk, list!.position!.start.offset!);
     const secondStart = mixedResult.chunks[0]!.text.length + 1;
     expect(secondStart + marker! - (mixedResult.definitions.length + 2)).toBe(mixed.indexOf("[ ]"));
@@ -201,7 +205,9 @@ describe("splitMarkdown", () => {
       "",
       "after",
     ].join("\n");
+
     expect(starts(text)).toEqual(["<!--", "```html", "after"]);
+
     const multiline = [
       "<details",
       '  class="faq"><!-- </details> -->',
@@ -212,6 +218,7 @@ describe("splitMarkdown", () => {
       "",
       "after",
     ].join("\n");
+
     expect(starts(multiline)).toEqual(["<details", "after"]);
     const unclosed = ["<details>", "", "x".repeat(32 * 1024), "", "after"].join("\n");
     expect(starts(unclosed)).toEqual(["<details>", "after"]);
@@ -241,6 +248,7 @@ describe("splitMarkdown", () => {
       "",
       "after",
     ].join("\n");
+
     expect(starts(text)).toEqual(["<https://example.com>", "after"]);
   });
 
@@ -282,6 +290,7 @@ describe("splitMarkdown", () => {
     const oversized = ["x".repeat(LARGE_MARKDOWN_CHUNK_MAX_CHARS), "<span>", "# Heading"].join(
       "\n",
     );
+
     const next = "# Next";
     const text = oversized + "\n\n" + next;
     expect(splitMarkdown(text).chunks.map((chunk) => chunk.text)).toEqual([oversized + "\n", next]);
@@ -313,6 +322,7 @@ describe("splitMarkdown", () => {
     const md =
       "---\n\n" +
       Array.from({ length: 300 }, (_, i) => `## Part ${i}\n${"a".repeat(450)}`).join("\n\n");
+
     const { chunks } = splitMarkdown(md);
     expect(chunks.length).toBeGreaterThan(1);
     expect(chunks.every((chunk) => chunk.text.length <= LARGE_MARKDOWN_CHUNK_MAX_CHARS)).toBe(true);
@@ -428,6 +438,7 @@ describe("splitMarkdown", () => {
         "  [list]: /inside-a-list-fence",
         "  ```",
       ].join("\n");
+
       expect(splitMarkdown(text).definitions).toBe(
         "[site]: https://example.com\n[b]: https://example.com/badge.svg 'Badge'\n[h]: /after-heading\n[t]: /after-break\n[fence]: /after-fence\n[comment]: /after-a-closed-comment",
       );
@@ -438,6 +449,7 @@ describe("splitMarkdown", () => {
       expect(splitMarkdown("---\n[rule]: /after-leading-rule\n\n# A").definitions).toBe(
         "[rule]: /after-leading-rule",
       );
+
       const unbalanced = [
         "[x]: /docs/example)",
         "[after]: /continues-paragraph",
@@ -450,6 +462,7 @@ describe("splitMarkdown", () => {
         "[escaped]: /docs/example\\)",
         "[angle]: </docs/example)>",
       ];
+
       expect(splitMarkdown(unbalanced.join("\n")).definitions).toBe(
         "[balanced]: /docs/example(a(b))\n[escaped]: /docs/example\\)\n[angle]: </docs/example)>",
       );
@@ -460,6 +473,7 @@ describe("splitMarkdown", () => {
 describe("withMarkdownDefinitions", () => {
   const html = (text: string) => {
     const processor = unified().use(remarkParse).use(remarkRehype);
+
     return toHtml(processor.runSync(processor.parse(text)));
   };
 
@@ -499,6 +513,7 @@ describe("withMarkdownDefinitions", () => {
     expect(chunks).toHaveLength(2);
     const rendered = html(withMarkdownDefinitions(chunks[1]!.text, definitions));
     expect(rendered).toContain(`href="${href}"`);
+
     if (title) expect(rendered).toContain(title);
   });
 
@@ -562,11 +577,13 @@ describe("withMarkdownDefinitions", () => {
     const { definitions } = splitMarkdown(text);
     const rendered = withMarkdownDefinitions(text, definitions);
     expect(html(rendered)).not.toContain("hidden");
+
     const list = unified()
       .use(remarkParse)
       .use(remarkGfm)
       .parse(rendered)
       .children.find((node) => node.type === "list");
+
     const marker = taskListMarkerOffset(rendered, list!.position!.start.offset!);
     expect(marker! - (definitions.length + 2)).toBe(text.indexOf("[ ]"));
   });
@@ -590,6 +607,7 @@ describe("chunked Markdown footnotes", () => {
       "",
       "[^unused]: Never referenced.",
     ].join("\n");
+
     const split = splitMarkdown(unreferenced);
     expect(split.chunks.length).toBeGreaterThan(1);
     expect(split.footnotes).toBeUndefined();
@@ -601,6 +619,7 @@ describe("chunked Markdown footnotes", () => {
       (_, i) =>
         `Paragraph ${i}. ${"Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(2)}`,
     );
+
     const text = [
       "A footnote reference.[^1] Escaped \\[^1], code `[^1]`, [link](https://example.com/[^1]).",
       "",
@@ -631,9 +650,11 @@ describe("chunked Markdown footnotes", () => {
     expect(footnotes!.chunkRefs.flat()).toEqual(["1", "note", "1"]);
 
     const firstRefChunk = footnotes!.chunkRefs.findIndex((refs) => refs.length > 0);
+
     const secondRefChunk = footnotes!.chunkRefs.findIndex(
       (refs, index) => index > firstRefChunk && refs.length > 0,
     );
+
     expect(firstRefChunk).toBe(0);
     expect(secondRefChunk).toBeGreaterThan(0);
 
@@ -643,6 +664,7 @@ describe("chunked Markdown footnotes", () => {
       definitions,
       footnotes,
     );
+
     expect(preparedFirst.footnotesMode).toBe("omit");
 
     const preparedSecond = prepareMarkdownChunk(
@@ -651,6 +673,7 @@ describe("chunked Markdown footnotes", () => {
       definitions,
       footnotes,
     );
+
     expect(preparedSecond.footnotesMode).toBe("omit-seeded");
     expect(preparedSecond.text).toContain("[^1]\n\n");
 
@@ -669,6 +692,7 @@ describe("chunked Markdown footnotes", () => {
     const filler = Array.from({ length: 40 }, (_, i) => `Section ${i} ${"x".repeat(120)}`).join(
       "\n\n",
     );
+
     const text = [
       "[site]: https://example.com",
       "",
@@ -680,25 +704,31 @@ describe("chunked Markdown footnotes", () => {
       "",
       "[^1]: Footnote body.",
     ].join("\n");
+
     const { chunks, definitions, footnotes } = splitMarkdown(text);
     const taskChunkIndex = chunks.findIndex((chunk) => chunk.text.includes("- [ ] task"));
     expect(taskChunkIndex).toBeGreaterThan(0);
+
     const prepared = prepareMarkdownChunk(
       chunks[taskChunkIndex]!.text,
       taskChunkIndex,
       definitions,
       footnotes,
     );
+
     const list = unified()
       .use(remarkParse)
       .use(remarkGfm)
       .parse(prepared.text)
       .children.find((node) => node.type === "list");
+
     const marker = taskListMarkerOffset(prepared.text, list!.position!.start.offset!);
     let chunkStart = 0;
+
     for (let i = 0; i < taskChunkIndex; i++) {
       chunkStart += chunks[i]!.text.length + 1;
     }
+
     expect(chunkStart + marker! - prepared.offsetShift).toBe(text.indexOf("[ ]"));
   });
 
@@ -707,6 +737,7 @@ describe("chunked Markdown footnotes", () => {
       { length: 40 },
       (_, i) => `Paragraph ${i}. ${"word ".repeat(25)}`,
     ).join("\n\n");
+
     const text = [
       "As noted[^a]: see this. Quote.[^b](emphasis added) and [^c](https://example.com). Math $x[^a]y$.",
       "",
@@ -738,6 +769,7 @@ describe("chunked Markdown footnotes", () => {
       { length: 400 },
       (_, i) => `Paragraph ${i} referencing [^f${i}].\n\n[^f${i}]: ${"note text ".repeat(20)}`,
     ).join("\n\n");
+
     const split = splitMarkdown(sections);
     expect(split.chunks.length).toBeGreaterThan(1);
     expect(split.footnotes).toBeUndefined();
@@ -747,6 +779,7 @@ describe("chunked Markdown footnotes", () => {
     const filler = Array.from({ length: 40 }, (_, i) => `Section ${i} ${"x".repeat(120)}`).join(
       "\n\n",
     );
+
     const text = [
       "    indented()",
       "",

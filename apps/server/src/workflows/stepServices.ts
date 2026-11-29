@@ -23,6 +23,7 @@ import type {
   WorkflowRunStatus,
   WorkflowStore,
 } from "./WorkflowStore.ts";
+import { Predicate } from "effect";
 
 /** The shared store as rows of JSON text. `store` puts schemas on top. */
 export class KeyValues extends Context.Service<
@@ -49,6 +50,7 @@ export interface EveryoneAt {
   readonly channel: string;
   readonly workflow?: string | undefined;
 }
+
 export type SendSignalToAll = (address: EveryoneAt, value: Schema.Json) => Effect.Effect<number>;
 
 /** A run as a step of another run sees it. `key` is what it was started with. */
@@ -65,6 +67,7 @@ export interface RunSummary {
   readonly startedAt: string;
   readonly endedAt: string | null;
 }
+
 export interface RunFilter {
   readonly workflow?: string | undefined;
   readonly status?: WorkflowRunStatus | undefined;
@@ -101,11 +104,13 @@ export type StartRun = (
 ) => Effect.Effect<{ readonly runId: string }, WorkflowError>;
 
 export type CancelRun = (runId: string, reason: string) => Effect.Effect<void, WorkflowError>;
+
 export type WithdrawQuestion = (
   runId: string,
   name: string,
   options: { readonly by: string; readonly reason?: string | undefined },
 ) => Effect.Effect<"withdrawn" | "not_open", WorkflowError>;
+
 export type ListRuns = (filter: RunFilter) => Effect.Effect<ReadonlyArray<RunSummary>>;
 
 /** Other runs, from the step that is running: starting, finding and cancelling them. */
@@ -161,6 +166,7 @@ export class EngineLink extends Context.Service<
     readonly inFlight: InFlight;
   }
 >()("wino/workflows/stepServices/EngineLink") {}
+
 export interface InFlight {
   readonly track: <A, E, R>(
     runId: string,
@@ -175,6 +181,7 @@ export interface InFlight {
 // A step cannot be interrupted, so whatever cleans up after a cancelled run waits for it here.
 const makeInFlight = (): InFlight => {
   const running = new Map<string, { count: number; idle: Deferred.Deferred<void> }>();
+
   return {
     track: (runId, effect) =>
       Effect.acquireUseRelease(
@@ -182,6 +189,7 @@ const makeInFlight = (): InFlight => {
           const entry = running.get(runId) ?? { count: 0, idle: Deferred.makeUnsafe<void>() };
           entry.count++;
           running.set(runId, entry);
+
           return entry;
         }),
         () => effect,
@@ -189,6 +197,7 @@ const makeInFlight = (): InFlight => {
           Effect.suspend(() => {
             if (--entry.count > 0) return Effect.void;
             running.delete(runId);
+
             return Deferred.succeed(entry.idle, undefined);
           }),
       ),
@@ -196,6 +205,7 @@ const makeInFlight = (): InFlight => {
     settled: (runId) =>
       Effect.suspend(() => {
         const entry = running.get(runId);
+
         return entry === undefined ? Effect.void : Deferred.await(entry.idle);
       }),
   };
@@ -226,6 +236,7 @@ export const forStep = (
 ): Context.Context<InStep> => {
   const owner = `${runId}/${name}`;
   const sent = new Map<string, number>();
+
   return Context.make(KeyValues, keyValues).pipe(
     Context.add(WorkflowForge, forge),
     Context.merge(stepReferences(store, runId, name)),
@@ -234,6 +245,7 @@ export const forStep = (
       Signals.of({
         send: Effect.fn("Signals.send")(function* (address, value, options) {
           const { signal: send } = yield* engineOf(link);
+
           const to = (
             "runId" in address
               ? ["run", address.runId, address.wait]
@@ -241,15 +253,21 @@ export const forStep = (
           )
             .map(encodeURIComponent)
             .join("/");
+
           const before = sent.get(to) ?? 0;
           sent.set(to, before + 1);
-          return yield* send(address, value, {
-            id: options?.id ?? `${owner}/signal/${to}/${before}`,
-            ...(options?.ttl === undefined ? {} : { ttl: options.ttl }),
-          });
+
+          return yield* send(
+            address,
+            value,
+            options?.ttl === undefined
+              ? { id: options?.id ?? `${owner}/signal/${to}/${before}` }
+              : { id: options?.id ?? `${owner}/signal/${to}/${before}`, ttl: options.ttl },
+          );
         }),
         sendAll: Effect.fn("Signals.sendAll")(function* (address, value) {
           const engine = yield* engineOf(link);
+
           return yield* engine.signalAll(address, value);
         }),
       }),
@@ -259,6 +277,7 @@ export const forStep = (
       Runs.of({
         start: Effect.fn("Runs.start")(function* (workflow, input, options) {
           const engine = yield* engineOf(link);
+
           return yield* engine.start(workflow, input, options);
         }),
         cancel: Effect.fn("Runs.cancel")(function* (target, reason) {
@@ -269,15 +288,19 @@ export const forStep = (
               new Error("A run cannot cancel itself. End it from its body with `stop`."),
             );
           }
+
           const engine = yield* engineOf(link);
+
           return yield* engine.cancel(target, reason);
         }),
         withdraw: Effect.fn("Runs.withdraw")(function* (target, wait, reason) {
           const engine = yield* engineOf(link);
+
           return yield* engine.withdraw(target, wait, { by: `run ${runId}`, reason });
         }),
         list: Effect.fn("Runs.list")(function* (filter) {
           const engine = yield* engineOf(link);
+
           return yield* engine.list(filter);
         }),
       }),
@@ -291,11 +314,13 @@ export const layerKeyValues = Layer.effect(
     const sql = yield* SqlClient.SqlClient;
     // LIKE would read `%` and `_` in a prefix as patterns; a range does not.
     const after = (prefix: string) => `${prefix}\u{10FFFF}`;
+
     return KeyValues.of({
       get: Effect.fn("KeyValues.get")(function* (key) {
         const rows = yield* sql<{ value_json: string }>`
           SELECT value_json FROM workflow_store WHERE key = ${key}
         `.pipe(Effect.orDie);
+
         return rows[0]?.value_json;
       }),
       set: Effect.fn("KeyValues.set")(function* (key, valueJson) {
@@ -315,6 +340,7 @@ export const layerKeyValues = Layer.effect(
           SELECT key, value_json FROM workflow_store
           WHERE key >= ${prefix} AND key < ${after(prefix)} ORDER BY key
         `.pipe(Effect.orDie);
+
         return rows.map((row) => ({ key: row.key, valueJson: row.value_json }));
       }),
       transaction: Effect.fn("KeyValues.transaction")(function* (effect) {
@@ -343,18 +369,21 @@ const entry = <A, I>(key: string, schema: Schema.Codec<A, I>) => {
   const codec = Schema.fromJsonString(Schema.toCodecJson(schema));
   const decode = Schema.decodeEffect(codec);
   const encode = Schema.encodeEffect(codec);
-  const invalid = (error: unknown) => new StoreValueError({ key, problem: String(error) });
+  const invalid = (cause: unknown) => new StoreValueError({ key, problem: String(cause) });
+
   const read = (store: KeyValues["Service"]) =>
     Effect.flatMap(store.get(key), (text) =>
       text === undefined
         ? Effect.succeed(Option.none<A>())
         : Effect.mapBoth(decode(text), { onFailure: invalid, onSuccess: Option.some }),
     );
+
   const write = (store: KeyValues["Service"], value: A) =>
     encode(value).pipe(
       Effect.mapError(invalid),
       Effect.flatMap((text) => store.set(key, text)),
     );
+
   return {
     key,
     get: Effect.flatMap(KeyValues, read),
@@ -365,11 +394,15 @@ const entry = <A, I>(key: string, schema: Schema.Codec<A, I>) => {
         store.transaction(
           Effect.gen(function* () {
             const next = change(yield* read(store));
+
             if (next === undefined) {
               yield* store.delete(key);
+
               return Option.none<A>();
             }
+
             yield* write(store, next);
+
             return Option.some(next);
           }),
         ),
@@ -381,6 +414,7 @@ const entry = <A, I>(key: string, schema: Schema.Codec<A, I>) => {
 const entries = <A, I>(prefix: string, schema: Schema.Codec<A, I>) => {
   const codec = Schema.fromJsonString(Schema.toCodecJson(schema));
   const decode = Schema.decodeEffect(codec);
+
   return Effect.flatMap(KeyValues, (store) =>
     Effect.flatMap(store.list(prefix), (rows) =>
       Effect.forEach(rows, (row) =>
@@ -405,8 +439,9 @@ export const store = { entry, entries, transaction };
 
 /** A workflow by its name or its definition, wherever one is named. */
 export type WorkflowName = string | Pick<WorkflowDefinition, "name">;
+
 const nameOf = (workflow: WorkflowName) =>
-  typeof workflow === "string" ? workflow : workflow.name;
+  Predicate.isString(workflow) ? workflow : workflow.name;
 
 /**
  * Wake a run that waits: `{ runId, wait }` for one wait of one run, `{ workflow, channel }` for
@@ -426,6 +461,7 @@ export const signal = (
       "runId" in address ? ["runId", "wait"] : ["workflow", "channel"],
     );
     checkOptions("signal", options, ["id", "ttl"]);
+
     return signals.send(
       "runId" in address
         ? address
@@ -447,13 +483,18 @@ export const start = <P>(
 ) =>
   Effect.flatMap(Runs, (runs) => {
     checkOptions("start", options, ["key", "subject"]);
-    return runs.start(workflow.name, payload, {
-      idempotencyKey: options.key,
-      version: workflow.version,
-      ...(options.subject === undefined
-        ? {}
-        : { subject: subjectReference("start's subject", options.subject) }),
-    });
+
+    return runs.start(
+      workflow.name,
+      payload,
+      options.subject === undefined
+        ? { idempotencyKey: options.key, version: workflow.version }
+        : {
+            idempotencyKey: options.key,
+            version: workflow.version,
+            subject: subjectReference("start's subject", options.subject),
+          },
+    );
   });
 
 /**
@@ -468,6 +509,7 @@ export const signalAll = (
 ) =>
   Effect.flatMap(Signals, (signals) => {
     checkOptions("signalAll's address", address, ["channel", "workflow"]);
+
     return signals.sendAll(
       {
         channel: address.channel,
@@ -497,6 +539,7 @@ export const withdraw = (options: {
 }) =>
   Effect.flatMap(Runs, (runs) => {
     checkOptions("withdraw", options, ["run", "name", "reason"]);
+
     return runs.withdraw(options.run, options.name, options.reason);
   });
 
@@ -515,14 +558,16 @@ export const runs = (filter?: {
 }) =>
   Effect.flatMap(Runs, (all) => {
     checkOptions("runs", filter, ["workflow", "status", "keyPrefix", "kind", "tag", "subject"]);
+
     const about =
       filter?.subject === undefined ? undefined : subjectReference("runs' subject", filter.subject);
+
     return all.list({
       // A web address also names an issue or pull request, which are kept under their own kind.
       subject:
         about === undefined
           ? undefined
-          : typeof filter?.subject === "string"
+          : Predicate.isString(filter?.subject)
             ? filter.subject
             : { kind: about.kind, key: about.key },
       workflow: filter?.workflow === undefined ? undefined : nameOf(filter.workflow),

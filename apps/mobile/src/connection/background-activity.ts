@@ -24,6 +24,7 @@ import {
 } from "./background-activity-scopes";
 
 const REPORT_INTERVAL_MS = 25_000;
+
 // Shorter than the interval, so a report that never settles cannot hold up the next one.
 const REPORT_TIMEOUT_MS = 15_000;
 const LEASE_TTL_MS = 45_000;
@@ -33,6 +34,7 @@ function normalizeAppState(
   state: string | null | undefined,
 ): NonNullable<ClientActivityReportInput["appState"]> {
   if (state === "active" || state === "inactive" || state === "background") return state;
+
   return "unknown";
 }
 
@@ -52,10 +54,12 @@ export const layerReporter = Layer.effectDiscard(
   Effect.gen(function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const storage = yield* MobileStorage.MobileStorage;
+
     const clientId = yield* storage.loadOrCreateAgentAwarenessDeviceId.pipe(
       Effect.map((deviceId) => `mobile-${deviceId}`),
       Effect.orElseSucceed(() => "ephemeral-mobile-client"),
     );
+
     const reportRequests = yield* Queue.sliding<void>(1);
     const requestReport = () => Queue.offerUnsafe(reportRequests, undefined);
     let appState = AppState.currentState;
@@ -66,6 +70,7 @@ export const layerReporter = Layer.effectDiscard(
       const entries = yield* SubscriptionRef.get(registry.entries);
       yield* Effect.forEach(
         entries.keys(),
+        // SAFETY: the registry keys its entries by the EnvironmentId each connection was opened for.
         (environmentId) =>
           registry
             .run(
@@ -97,11 +102,14 @@ export const layerReporter = Layer.effectDiscard(
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         const removeScopeListener = onRetainedMobileBackgroundScopesChange(requestReport);
+
         const subscription = AppState.addEventListener("change", (nextState) => {
           const changed = isForeground(appState) !== isForeground(nextState);
           appState = nextState;
+
           if (changed) requestReport();
         });
+
         return { removeScopeListener, subscription };
       }),
       ({ removeScopeListener, subscription }) =>

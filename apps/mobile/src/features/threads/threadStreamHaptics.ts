@@ -18,12 +18,15 @@ function latestStreamingAssistantMessage(
   thread: EnvironmentThread | null,
 ): StreamingMessageMark | null {
   const messages = thread?.projection.messages ?? [];
+
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
+
     if (message?.role === "assistant" && message.streaming) {
       return { id: message.id, textLength: message.text.length };
     }
   }
+
   return null;
 }
 
@@ -38,14 +41,19 @@ export function shouldTickStreamHaptic(input: {
   readonly now: number;
 }): boolean {
   const { previous, latest } = input;
+
   if (latest === null) return false;
+
   if (previous?.id !== latest.id) return true;
+
   if (latest.textLength <= previous.textLength) return false;
+
   return input.now - input.lastTickAt >= STREAM_HAPTIC_THROTTLE_MS;
 }
 
 const streamHapticsFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
+
   return Atom.make((get) => {
     // The first snapshot only seeds the mark: opening a thread mid-stream is silent.
     let seeded = false;
@@ -60,6 +68,7 @@ const streamHapticsFamily = Atom.family((key: string) => {
         const tick = seeded && shouldTickStreamHaptic({ previous, latest, lastTickAt, now });
         seeded = true;
         previous = latest;
+
         if (!tick) return;
         lastTickAt = now;
         void Haptics.selectionAsync();

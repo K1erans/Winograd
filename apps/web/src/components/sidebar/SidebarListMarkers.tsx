@@ -9,6 +9,7 @@ import {
   type SidebarListMarker,
 } from "../Sidebar.logic";
 import { SIDEBAR_SORTABLE_DRAG_DISABLED } from "./SidebarThreadRow";
+import { Match } from "effect";
 
 function SortableSidebarMarker(props: {
   marker: SidebarListMarker;
@@ -22,12 +23,14 @@ function SortableSidebarMarker(props: {
     disabled: SIDEBAR_SORTABLE_DRAG_DISABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the projected drop box inside the scroll viewport as drag transforms move it
   useLayoutEffect(() => {
     if (props.revealOverflow && transform?.y !== undefined) {
       node.current?.firstElementChild?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   }, [node, props.revealOverflow, transform?.y]);
+
   return (
     <li
       ref={setNodeRef}
@@ -120,12 +123,12 @@ export function SidebarSectionHeader(props: {
   isDropTarget?: boolean;
   toggle: { expanded: boolean; onToggle: () => void };
 }) {
-  const shelf =
-    props.marker === "working-header"
-      ? "working"
-      : props.marker === "snoozed-header"
-        ? "snoozed"
-        : "settled";
+  const shelf = Match.value(props.marker).pipe(
+    Match.when("working-header", () => "working"),
+    Match.when("snoozed-header", () => "snoozed"),
+    Match.orElse(() => "settled"),
+  );
+
   return (
     <SortableSidebarMarker
       marker={props.marker}

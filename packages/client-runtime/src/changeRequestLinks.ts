@@ -22,6 +22,7 @@ export function findProjectForChangeRequest<Project extends ChangeRequestProject
 ): Project | undefined {
   return projects.find((project) => {
     const identity = project.repositoryIdentity;
+
     return (
       identity?.provider !== undefined &&
       sourceControlClients.get(identity.provider).isChangeRequestInRepository(identity, link)
@@ -38,6 +39,7 @@ export function findProjectOnChangeRequestHost<Project extends ChangeRequestProj
     findProjectForChangeRequest(projects, link) ??
     projects.find((project) => {
       const identity = project.repositoryIdentity;
+
       return (
         identity?.provider !== undefined &&
         sourceControlClients.get(identity.provider).canReadChangeRequestOnHost(identity, link)
@@ -76,7 +78,9 @@ export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProj
   readonly host?: string;
 } | null {
   const link = sourceControlClients.parseChangeRequestUrl(url)?.link;
+
   if (link === undefined) return null;
+
   // Matching remotes do not make project ids usable outside the link's environment.
   const candidates = (
     environmentId === undefined
@@ -88,10 +92,13 @@ export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProj
       Number(right.environmentId === primaryEnvironmentId) -
         Number(left.environmentId === primaryEnvironmentId),
   );
+
   const project =
     findProjectForChangeRequest(candidates, link) ??
     (lendHostProject ? findProjectOnChangeRequestHost(candidates, link) : undefined);
+
   if (project === undefined || !configLoaded(project.environmentId)) return null;
+
   return {
     project,
     repository: link.repository,
@@ -113,12 +120,16 @@ export function resolvePullRequestPreviewTarget({
 }): { environmentId: EnvironmentId; input: PullRequestRef } | null {
   if (!pullRequestsEnabled || environmentId === null) return null;
   const parsed = sourceControlClients.parseChangeRequestUrl(url)?.link;
+
   if (parsed === undefined) return null;
+
   const project = findProjectForChangeRequest(
     projects.filter((candidate) => candidate.environmentId === environmentId),
     parsed,
   );
+
   if (project === undefined) return null;
+
   return {
     environmentId,
     input: {
@@ -137,8 +148,10 @@ function trimmedRepositoryPath(path: string): string {
 
 function webUrlRepositoryPath(webUrl: string | undefined): string | null {
   if (webUrl === undefined) return null;
+
   try {
     const path = trimmedRepositoryPath(new URL(webUrl).pathname);
+
     return path === "" ? null : path;
   } catch {
     return null;
@@ -153,20 +166,32 @@ export function projectChangeRequestUrl(
 ): string | null {
   if (identity?.provider === undefined) return null;
   const [host, ...path] = identity.canonicalKey.split("/");
+
   if (!host) return null;
+
   // The RPC selector can be shorter than the browser path (Azure's `web` for
   // `org/project/_git/web`), so the project's own repository uses its full key. A host
   // mounted under a path prefix names it with that prefix, which only its webUrl carries.
   const ownRepository =
     sourceControlClients.repositorySelector(identity) === repository ||
     webUrlRepositoryPath(identity.webUrl) === trimmedRepositoryPath(repository);
-  return sourceControlClients.get(identity.provider).changeRequestUrl({
-    host,
-    repository: ownRepository ? path.join("/") : repository,
-    number,
-    remoteUrl: identity.locator.remoteUrl.trim(),
-    ...(ownRepository && identity.webUrl !== undefined ? { webUrl: identity.webUrl } : {}),
-  });
+
+  return sourceControlClients.get(identity.provider).changeRequestUrl(
+    ownRepository && identity.webUrl !== undefined
+      ? {
+          host,
+          repository: ownRepository ? path.join("/") : repository,
+          number,
+          remoteUrl: identity.locator.remoteUrl.trim(),
+          webUrl: identity.webUrl,
+        }
+      : {
+          host,
+          repository: ownRepository ? path.join("/") : repository,
+          number,
+          remoteUrl: identity.locator.remoteUrl.trim(),
+        },
+  );
 }
 
 export function projectCommitUrl(
@@ -175,14 +200,20 @@ export function projectCommitUrl(
 ): string | null {
   if (identity?.provider === undefined) return null;
   const [host, ...path] = identity.canonicalKey.split("/");
+
   if (!host) return null;
+
   return (
-    sourceControlClients.get(identity.provider).commitUrl?.({
-      host,
-      repository: path.join("/"),
-      sha,
-      remoteUrl: identity.locator.remoteUrl.trim(),
-      ...(identity.webUrl !== undefined ? { webUrl: identity.webUrl } : {}),
-    }) ?? null
+    sourceControlClients.get(identity.provider).commitUrl?.(
+      identity.webUrl !== undefined
+        ? {
+            host,
+            repository: path.join("/"),
+            sha,
+            remoteUrl: identity.locator.remoteUrl.trim(),
+            webUrl: identity.webUrl,
+          }
+        : { host, repository: path.join("/"), sha, remoteUrl: identity.locator.remoteUrl.trim() },
+    ) ?? null
   );
 }

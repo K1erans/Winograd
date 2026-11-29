@@ -203,12 +203,12 @@ import * as CloudManagedEndpointRuntime from "./cloud/ManagedEndpointRuntime.ts"
 import * as RelayClientLedger from "./cloud/RelayClientLedger.ts";
 import {
   MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER,
-  makeManagedTunnelRecovery,
   managedTunnelStartupAction,
   retryDesiredLinkReconcile,
   retryManagedTunnelRegistration,
   watchManagedTunnelOrigin,
 } from "./cloud/managedTunnelStartup.ts";
+import * as ManagedTunnelStartup from "./cloud/managedTunnelStartup.ts";
 import * as CloudCliTokenManager from "./cloud/CliTokenManager.ts";
 import * as CloudCliState from "./cloud/CliState.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
@@ -244,7 +244,7 @@ import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
 import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
-import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
+import * as ServerRuntimeState from "./serverRuntimeState.ts";
 import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./startupAccess.ts";
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
@@ -258,6 +258,7 @@ import {
   readTailscaleStatus,
 } from "@t3tools/tailscale";
 import * as ServerActivation from "./serverActivation.ts";
+import { Predicate } from "effect";
 
 // Escaped MCP handoff provenance can exceed find-my-way's 100-character segment default.
 const HTTP_ROUTER_CONFIG = {
@@ -267,6 +268,7 @@ const HTTP_ROUTER_CONFIG = {
 // Skip Effect's default 20 s grace; WebSocket scope finalizers already close connections gracefully.
 const HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS = 0;
 const layerResourceAttribution = ResourceAttribution.layer;
+
 const layerApplicationObservability = EventLoopMonitor.layer.pipe(
   Layer.provideMerge(Observability.layer),
   Layer.provideMerge(layerResourceAttribution),
@@ -278,6 +280,7 @@ const layerProviderEventLoggers = Layer.effect(
   Effect.gen(function* () {
     const { providerEventLogPath } = yield* ServerConfig.ServerConfig;
     const attribution = yield* ResourceAttribution.ResourceAttribution;
+
     const store = yield* EventNdjsonLogger.makeEventNdjsonLogStore(providerEventLogPath, {
       attribution,
     }).pipe(
@@ -288,8 +291,10 @@ const layerProviderEventLoggers = Layer.effect(
         ),
       ),
     );
+
     if (!store) return ProviderEventLoggers.NoOpProviderEventLoggers;
     yield* Effect.addFinalizer(() => store.close());
+
     return { native: store.logger("native"), canonical: store.logger("canonical") };
   }),
 );
@@ -305,6 +310,7 @@ const layerServerSettings = ServerSettings.layer.pipe(
 const layerNativeTelemetry = NativeTelemetryClient.layer.pipe(
   Layer.provide(ResourceMonitorBinary.layer),
 );
+
 const layerDesktopTelemetryReceiver = DesktopTelemetryReceiver.layer.pipe(
   Layer.provideMerge(layerServerSettings),
 );
@@ -353,7 +359,9 @@ const layerRelayClient = Layer.unwrap(
     const config = yield* ServerConfig.ServerConfig;
     const policy = yield* ManagedPolicy.ManagedPolicy;
     const layerCloudflared = RelayClient.layerCloudflared({ baseDir: config.baseDir });
+
     if (ManagedLimits.allowsConnect(policy)) return layerCloudflared;
+
     // The connector only carries T3 Connect, so a policy without Connect never installs one.
     const refused = Effect.fn("RelayClient.installRefusedByPolicy")(function* () {
       return yield* new RelayClient.RelayClientInstallError({
@@ -361,10 +369,12 @@ const layerRelayClient = Layer.unwrap(
         message: ManagedLimits.refuseConnect(policy).message,
       });
     });
+
     return Layer.effect(
       RelayClient.RelayClient,
       Effect.gen(function* () {
         const relayClient = yield* RelayClient.RelayClient;
+
         return RelayClient.RelayClient.of({
           ...relayClient,
           install: refused(),
@@ -384,23 +394,28 @@ const layerHttpServer = Layer.unwrap(
     const migrationProgress = yield* DatabaseMigrationProgress.DatabaseMigrationProgress;
     // Before binding: a host the policy does not allow must never listen, not even briefly.
     const policy = yield* ManagedPolicy.ManagedPolicy;
+
     const bindHost = yield* ManagedLimits.checkServerReachability(policy, {
       authPolicy: EnvironmentAuthPolicy.resolveServerAuthPolicy(config),
       host: config.host,
       tailscaleServeEnabled: config.tailscaleServeEnabled,
       privateNetworkOnly: config.privateNetworkOnly,
     });
+
     yield* ManagedLimits.closeTailscaleServeTo(policy, { host: bindHost, port: config.port });
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
+
     return NodeHttpServer.layer(
       () => {
         const server = rejectRequestsUntilServing(
           keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
           () => Ref.getUnsafe(migrationProgress.current),
         );
+
         if (config.privateNetworkOnly) {
           runSync(closeNonPrivateNetworkConnections(server));
         }
+
         return server;
       },
       {
@@ -440,18 +455,23 @@ const layerRepositoryIdentityResolver = Layer.effect(
   RepositoryIdentityResolver.RepositoryIdentityResolver,
   Effect.gen(function* () {
     const registry = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
+
     return yield* RepositoryIdentityResolver.make({
       refine: Effect.fn(function* (identity: RepositoryIdentity) {
         for (const { kind } of BUILT_IN_SOURCE_CONTROL_DRIVER_LIST) {
           const provider = yield* registry.get(kind);
+
           if (provider.refineRepositoryIdentity === undefined) continue;
+
           const refined = yield* provider.refineRepositoryIdentity({
             identity,
             resolveContext: (input) =>
               registry.resolveHandle(input).pipe(Effect.map((handle) => handle.context)),
           });
+
           if (refined !== identity) return refined;
         }
+
         return identity;
       }),
     });
@@ -605,6 +625,7 @@ const layerCloudManagedEndpointRuntime = Layer.mergeAll(
       Layer.unwrap(
         Effect.gen(function* () {
           const config = yield* ServerConfig.ServerConfig;
+
           return RelayClientLedger.layer({ stateDir: config.stateDir });
         }),
       ),
@@ -616,15 +637,19 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
   ScheduledTaskWebhookOrigin,
   Effect.gen(function* () {
     const secrets = yield* ServerSecretStore.ServerSecretStore;
+
     return Effect.gen(function* () {
       const [relayUrl, tunnelConfig] = yield* Effect.all([
         secrets.get(RELAY_URL_SECRET),
         secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
       ]).pipe(Effect.orElseSucceed(() => [Option.none(), Option.none()] as const));
+
       if (Option.isNone(relayUrl) || Option.isNone(tunnelConfig)) {
         return { relayHookBaseUrl: null };
       }
+
       const config = decodeRuntimeConfig(new TextDecoder().decode(tunnelConfig.value));
+
       return {
         relayHookBaseUrl: relayHookBaseUrl({
           relayUrl: new TextDecoder().decode(relayUrl.value),
@@ -729,7 +754,9 @@ const layerServerRestart = Layer.effect(
     const launcher = yield* ServiceLauncherClient.ServiceLauncherClient;
     // As in runServerCommand, only the desktop app passes a bootstrap token; `serve --mode desktop` by hand has no supervisor.
     const desktopLaunched = config.mode === "desktop" && config.desktopBootstrapToken !== undefined;
+
     if (!desktopLaunched && !launcher.managed) return null;
+
     // Stop as a SIGTERM would: runMain's listener interrupts the server, so its shutdown path runs.
     return Effect.sync(() => void process.emit("SIGTERM"));
   }),
@@ -847,6 +874,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
         Layer.unwrap(
           Effect.gen(function* () {
             const config = yield* ServerConfig.ServerConfig;
+
             return OpenCodeServerLedger.layer({ stateDir: config.stateDir });
           }),
         ),
@@ -1008,6 +1036,7 @@ const layerMakeServer = Layer.unwrap(
         yield* startup.markHttpListening;
       }),
     );
+
     const layerDesktopReadySignal = Layer.effectDiscard(
       Effect.gen(function* () {
         const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
@@ -1019,23 +1048,27 @@ const layerMakeServer = Layer.unwrap(
         );
       }),
     );
+
     const layerRuntimeState = Layer.effectDiscard(
       Effect.gen(function* () {
         yield* Deferred.succeed(runtimeStateParked, undefined).pipe(Effect.orDie);
         yield* awaitActivation;
         const server = yield* HttpServer.HttpServer;
         const address = server.address;
-        if (typeof address === "string" || !("port" in address)) {
+
+        if (Predicate.isString(address) || !("port" in address)) {
           return;
         }
 
         const launcher = yield* ServiceLauncherClient.ServiceLauncherClient;
-        const state = yield* makePersistedServerRuntimeState({
+
+        const state = yield* ServerRuntimeState.makePersistedServerRuntimeState({
           config,
           port: address.port,
           serviceManaged: launcher.managed,
           managedPolicy: yield* ManagedPolicy.loadedPolicy(yield* ManagedPolicy.ManagedPolicy),
         });
+
         yield* ownership
           .publish(state)
           .pipe(
@@ -1045,8 +1078,10 @@ const layerMakeServer = Layer.unwrap(
           );
       }),
     );
+
     const tailscaleServeRootHolder = (target: { readonly host: string; readonly port: number }) =>
       readTailscaleServeRootHolder(config.tailscaleServePort, target);
+
     const layerTailscaleServe = config.tailscaleServeEnabled
       ? Layer.effectDiscard(
           Effect.acquireRelease(
@@ -1055,22 +1090,26 @@ const layerMakeServer = Layer.unwrap(
               yield* awaitActivation;
               const server = yield* HttpServer.HttpServer;
               const address = server.address;
-              if (typeof address === "string" || !("port" in address)) {
+
+              if (Predicate.isString(address) || !("port" in address)) {
                 return null;
               }
 
               const localPort = address.port;
               const localHost = loopbackUrlHostForAddress(address);
+
               const route = {
                 localPort,
                 urlHost: localHost,
                 localHost: localHost.replace(/^\[|\]$/gu, ""),
                 servePort: config.tailscaleServePort,
               };
+
               const holder = yield* tailscaleServeRootHolder({
                 host: route.localHost,
                 port: localPort,
               }).pipe(Effect.orElseSucceed(() => "unreadable" as const));
+
               if (holder === "other" || holder === "unreadable") {
                 yield* Effect.logWarning(
                   holder === "other"
@@ -1078,8 +1117,10 @@ const layerMakeServer = Layer.unwrap(
                     : "Tailscale Serve left off; its current routes could not be read",
                   { localPort, servePort: config.tailscaleServePort },
                 );
+
                 return route;
               }
+
               return yield* ensureTailscaleServe({
                 localPort,
                 servePort: config.tailscaleServePort,
@@ -1092,14 +1133,21 @@ const layerMakeServer = Layer.unwrap(
                     servePort: config.tailscaleServePort,
                   }),
                 ),
-                Effect.catch((cause) =>
-                  Effect.logWarning(
-                    cause._tag === "TailscaleCommandExitError" &&
+                Effect.catchTags({
+                  TailscaleCommandExitError: (cause) =>
+                    Effect.logWarning(
                       cause.stderrDiagnostic === "unsupported-target"
-                      ? `Tailscale Serve left off; this Tailscale install can only proxy to localhost, not ${localHost}. Bind --host 127.0.0.1 or 0.0.0.0 instead`
-                      : "Failed to configure Tailscale Serve",
-                    { cause, localPort, servePort: config.tailscaleServePort },
-                  ).pipe(Effect.as(null)),
+                        ? `Tailscale Serve left off; this Tailscale install can only proxy to localhost, not ${localHost}. Bind --host 127.0.0.1 or 0.0.0.0 instead`
+                        : "Failed to configure Tailscale Serve",
+                      { cause, localPort, servePort: config.tailscaleServePort },
+                    ).pipe(Effect.as(null)),
+                }),
+                Effect.catch((cause) =>
+                  Effect.logWarning("Failed to configure Tailscale Serve", {
+                    cause,
+                    localPort,
+                    servePort: config.tailscaleServePort,
+                  }).pipe(Effect.as(null)),
                 ),
               );
             }),
@@ -1189,14 +1237,18 @@ const layerMakeServer = Layer.unwrap(
           ),
         ).pipe(Layer.provide(NetService.layer))
       : Layer.empty;
+
     const layerCloudDesiredLinkReconcile = Layer.effectDiscard(
       Effect.gen(function* () {
         const cloudLink = yield* CloudLink.CloudLink;
+
         // CloudLink unlinks on startup when the policy turns Connect off; nothing to restore.
         if (!ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy)) {
           yield* Deferred.succeed(cloudLinkParked, undefined).pipe(Effect.orDie);
+
           return;
         }
+
         const releaseManagedTunnel = cloudLink.releaseManagedTunnelOnShutdown().pipe(
           Effect.timeout("10 seconds"),
           Effect.tap((released) =>
@@ -1210,31 +1262,38 @@ const layerMakeServer = Layer.unwrap(
           ),
           Effect.asVoid,
         );
+
         // Trials own cleanup immediately after the old server exits, retaining tunnels for commit/rollback unless explicitly stopped.
         // Other runtimes wait for activation so failed standbys cannot tear down active tunnels.
         const cleanupBeforeActivation = yield* pendingServiceUpdateExists;
+
         if (cleanupBeforeActivation) {
           yield* Effect.addFinalizer(() => releaseManagedTunnel);
         }
+
         yield* ServerActivation.forkParked(
           Effect.gen(function* () {
             if (!cleanupBeforeActivation) {
               yield* Effect.addFinalizer(() => releaseManagedTunnel);
             }
+
             const server = yield* HttpServer.HttpServer;
             const address = server.address;
-            if (typeof address === "string" || !("port" in address)) return;
+
+            if (Predicate.isString(address) || !("port" in address)) return;
             const localOrigin = `http://${loopbackUrlHostForAddress(address)}:${address.port}`;
             const endpointRuntime = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;
-            const runManagedTunnelRecovery = yield* makeManagedTunnelRecovery({
+
+            const runManagedTunnelRecovery = yield* ManagedTunnelStartup.makeManagedTunnelRecovery({
               recover: (config: RelayManagedEndpointRuntimeConfig) =>
                 cloudLink.recoverManagedTunnel(localOrigin, config, {
                   retryRuntimeFailures: true,
                 }),
               isRetryable: (error) =>
                 CloudLink.shouldRetryCloudLink(error) &&
-                error._tag !== "CloudLinkEndpointUnavailableError",
+                !Predicate.isTagged(error, "CloudLinkEndpointUnavailableError"),
             });
+
             const recoverManagedTunnel = (config: RelayManagedEndpointRuntimeConfig) =>
               runManagedTunnelRecovery(config).pipe(
                 Effect.tap((recovered) =>
@@ -1248,6 +1307,7 @@ const layerMakeServer = Layer.unwrap(
                       }),
                 ),
               );
+
             yield* endpointRuntime.recoveryRequests.pipe(
               Stream.runForEach(recoverManagedTunnel),
               Effect.forkScoped,
@@ -1274,6 +1334,7 @@ const layerMakeServer = Layer.unwrap(
                 ),
               ),
             }).pipe(Effect.forkScoped);
+
             const wantsCliLink = hasCloudPublicConfig
               ? yield* CloudCliState.readCliDesiredCloudLink.pipe(
                   Effect.catch((cause) =>
@@ -1283,6 +1344,7 @@ const layerMakeServer = Layer.unwrap(
                   ),
                 )
               : false;
+
             // Recover reads so this fiber still registers and consumes recovery requests.
             const desiredCliLinkMode = wantsCliLink
               ? yield* CloudCliState.readCliDesiredLinkMode.pipe(
@@ -1293,6 +1355,7 @@ const layerMakeServer = Layer.unwrap(
                   ),
                 )
               : null;
+
             // Publish-only links must not expose the host through old managed configs.
             const startedConfirmed =
               desiredCliLinkMode === "publish_only"
@@ -1304,6 +1367,7 @@ const layerMakeServer = Layer.unwrap(
                       }).pipe(Effect.as(false)),
                     ),
                   );
+
             const startStoredManagedTunnel = cloudLink
               .startManagedTunnelIfOriginConfirmed(localOrigin, {
                 requireConfirmedOrigin: false,
@@ -1321,13 +1385,14 @@ const layerMakeServer = Layer.unwrap(
                 ),
                 Effect.asVoid,
               );
+
             const registerManagedTunnel = retryManagedTunnelRegistration(
               cloudLink.registerManagedTunnelRecovery(localOrigin, {
                 retryRuntimeFailures: true,
               }),
               (error) =>
                 CloudLink.shouldRetryCloudLink(error) &&
-                error._tag !== "CloudLinkEndpointUnavailableError",
+                !Predicate.isTagged(error, "CloudLinkEndpointUnavailableError"),
               startedConfirmed ? Effect.void : startStoredManagedTunnel,
             ).pipe(
               Effect.tap((result) =>
@@ -1343,25 +1408,32 @@ const layerMakeServer = Layer.unwrap(
                     }).pipe(Effect.as({ status: "unavailable" as const })),
               ),
             );
+
             // Jitter registrations so update waves do not hit the relay simultaneously.
             if (!startedConfirmed && desiredCliLinkMode !== "publish_only") {
               const jitter = yield* Random.nextIntBetween(
                 0,
                 Duration.toMillis(MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER),
               );
+
               yield* Effect.sleep(Duration.millis(jitter));
             }
+
             const registration =
               desiredCliLinkMode === "publish_only"
                 ? { status: "not_linked" as const }
                 : yield* registerManagedTunnel;
+
             if (registration.status === "unavailable" && !startedConfirmed) {
               yield* startStoredManagedTunnel;
             }
+
             const startupAction = managedTunnelStartupAction({ wantsCliLink, registration });
+
             if (startupAction.action === "request_recovery") {
               yield* endpointRuntime.requestRecovery(startupAction.config);
             }
+
             if (startupAction.action === "reconcile_link") {
               const reconciledMode = yield* cloudLink
                 .reconcileDesiredLinkIfStillDesired(localOrigin)
@@ -1384,8 +1456,10 @@ const layerMakeServer = Layer.unwrap(
                     }).pipe(Effect.as(null)),
                   ),
                 );
+
               if (reconciledMode === "managed") {
                 const afterReconcile = yield* registerManagedTunnel;
+
                 if (afterReconcile.status === "recovery_required") {
                   yield* endpointRuntime.requestRecovery(afterReconcile.config);
                 }
@@ -1419,6 +1493,7 @@ const layerMakeServer = Layer.unwrap(
       withRootRequestSpans,
       Layer.tap(() => Deferred.succeed(routesReady, undefined).pipe(Effect.orDie)),
     );
+
     const layerServerApplication = Layer.mergeAll(
       layerRoutes,
       layerHttpListening,

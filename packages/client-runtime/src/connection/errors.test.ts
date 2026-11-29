@@ -22,6 +22,7 @@ describe("mapManagedRelayError", () => {
       code: "environment_endpoint_timed_out",
       traceId: "trace-server-timeout",
     });
+
     const mapped = mapManagedRelayError(
       new ManagedRelayRequestFailedError({
         action: "connect relay environment",
@@ -29,6 +30,7 @@ describe("mapManagedRelayError", () => {
         relayError,
       }),
     );
+
     expect(mapped).toMatchObject({
       reason: "timeout",
       detail: "Relay timed out while contacting the environment endpoint.",
@@ -43,6 +45,7 @@ describe("mapManagedRelayError", () => {
         reason,
         traceId: "trace-connect-refused",
       });
+
       return mapManagedRelayError(
         new ManagedRelayRequestFailedError({
           action: "connect relay environment",
@@ -120,6 +123,7 @@ describe("mapRemoteDpopEnvironmentError", () => {
       }),
       "direct",
     );
+
     expect(mapped).toMatchObject({ via: "direct", failureCause: "clock_skew" });
     expect(isHostCredentialRefusal(mapped)).toBe(false);
   });

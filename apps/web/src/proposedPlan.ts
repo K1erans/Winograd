@@ -12,10 +12,12 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
 ): string {
   const maxLines = options?.maxLines ?? 8;
   const { markdown, separatorLine } = displayedPlanMarkdown(planMarkdown);
+
   const lines = markdown
     .trimEnd()
     .split(/\r?\n/)
     .map((line) => line.trimEnd());
+
   const previewLines: string[] = [];
   let visibleLineCount = 0;
   let hasMoreContent = false;
@@ -23,19 +25,25 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
 
   for (const [index, line] of lines.entries()) {
     const isVisibleLine = index !== separatorLine && line.trim().length > 0;
+
     if (isVisibleLine && visibleLineCount >= maxLines) {
       hasMoreContent = true;
       break;
     }
+
     previewLines.push(line);
+
     if (isVisibleLine) {
       visibleLineCount += 1;
     }
+
     const match = /^( {0,3})(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(line);
     const fence = match?.[2] ?? match?.[3];
+
     if (match === null || fence === undefined) {
       continue;
     }
+
     if (openFence === null) {
       openFence = { marker: fence, indent: match[1] ?? "" };
     } else if (
@@ -72,6 +80,7 @@ function sanitizePlanFileSegment(input: string): string {
     .replace(/[`'".,!?()[\]{}]+/g, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
+
   return sanitized.length > 0 ? sanitized : "plan";
 }
 
@@ -79,6 +88,7 @@ export const PLAN_IMPLEMENTATION_PROMPT_PREFIX = "PLEASE IMPLEMENT THIS PLAN:\n"
 
 export function buildProposedPlanMarkdownFilename(planMarkdown: string): string {
   const title = proposedPlanTitle(planMarkdown);
+
   return `${sanitizePlanFileSegment(title ?? "plan")}.md`;
 }
 

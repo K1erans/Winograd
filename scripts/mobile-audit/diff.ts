@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 export const AuditPlatformSchema = Schema.Literals(["ios", "android"]);
+
 export type AuditPlatform = typeof AuditPlatformSchema.Type;
 
 const AuditRectSchema = Schema.Struct({
@@ -9,12 +10,14 @@ const AuditRectSchema = Schema.Struct({
   width: Schema.Number,
   height: Schema.Number,
 });
+
 export type AuditRect = typeof AuditRectSchema.Type;
 
 const ViewportSchema = Schema.Struct({
   width: Schema.Number,
   height: Schema.Number,
 });
+
 export type AuditViewport = typeof ViewportSchema.Type;
 
 const SmallTargetDetailSchema = Schema.Struct({
@@ -39,6 +42,7 @@ const AuditFindingSchema = Schema.Struct({
   rect: Schema.optional(AuditRectSchema),
   detail: Schema.optional(Schema.Unknown),
 });
+
 export type AuditFinding = typeof AuditFindingSchema.Type;
 
 const RawSnapshotNodeSchema = Schema.Struct({
@@ -58,6 +62,7 @@ const RawSnapshotNodeSchema = Schema.Struct({
   keyboardOwned: Schema.optional(Schema.Boolean),
   systemBar: Schema.optional(Schema.String),
 });
+
 export type RawSnapshotNode = typeof RawSnapshotNodeSchema.Type;
 
 export const RawSnapshotDataSchema = Schema.Struct({
@@ -70,6 +75,7 @@ export const RawSnapshotDataSchema = Schema.Struct({
     }),
   ),
 });
+
 export type RawSnapshotData = typeof RawSnapshotDataSchema.Type;
 
 export const AuditPayloadSchema = Schema.Struct({
@@ -87,6 +93,7 @@ export const AuditCaptureSchema = Schema.Struct({
   guidance: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   limitations: Schema.optional(Schema.Array(Schema.String)),
 });
+
 export type AuditCapture = typeof AuditCaptureSchema.Type;
 
 export const AgentDeviceEnvelopeSchema = Schema.Struct({
@@ -142,16 +149,20 @@ export function resolveViewport(
   raw?: RawSnapshotData,
 ): AuditViewport | undefined {
   if (capture.viewport?.width && capture.viewport?.height) return capture.viewport;
+
   if (raw?.viewport?.width && raw?.viewport?.height) return raw.viewport;
   const rootRect = raw?.nodes[0]?.rect;
+
   if (rootRect && rootRect.width > 0 && rootRect.height > 0) {
     return { width: rootRect.width, height: rootRect.height };
   }
+
   return undefined;
 }
 
 export function formatHeight(rect: AuditRect, density: number, unit: "pt" | "dp"): string {
   const h = Math.round((rect.height / density) * 10) / 10;
+
   return `${h}${unit}`;
 }
 
@@ -176,18 +187,24 @@ export function isPlatformNoise(
     ) {
       return true;
     }
+
     if (finding.identifier === "dictation" || finding.label === "Dictate") {
       return true;
     }
   }
+
   if (finding.kind === "small-target" && finding.rect && viewport) {
     const bottomEdge = finding.rect.y + finding.rect.height;
+
     const clippedAtBottom =
       bottomEdge >= viewport.height - VIEWPORT_EDGE_CLIP_TOLERANCE &&
       finding.rect.height < viewport.height * 0.04;
+
     const clippedAtTop = finding.rect.y <= 0 && finding.rect.height < viewport.height * 0.04;
+
     if (clippedAtBottom || clippedAtTop) return true;
   }
+
   return false;
 }
 
@@ -201,14 +218,17 @@ export function findingSignature(finding: AuditFinding): string {
   )
     .trim()
     .toLowerCase();
+
   if (name) return `${finding.kind}|${finding.role}|${name}`;
   const rx = finding.rect ? Math.round(finding.rect.x / 20) * 20 : -1;
   const ry = finding.rect ? Math.round(finding.rect.y / 20) * 20 : -1;
+
   return `${finding.kind}|${finding.role}|@${rx},${ry}`;
 }
 
 function roleMatchesNode(role: string, node: RawSnapshotNode): boolean {
   const type = (node.type ?? "").toLowerCase();
+
   switch (role) {
     case "button":
       return type.includes("button");
@@ -232,12 +252,16 @@ function findMatchingAfterNode(
   afterRaw?: RawSnapshotData,
 ): RawSnapshotNode | undefined {
   if (!afterRaw) return undefined;
+
   const targetLabel = (
     finding.label ?? (isAmbiguousNameDetail(finding.detail) ? finding.detail.name : undefined)
   )?.trim();
+
   const candidates = afterRaw.nodes.filter((node) => {
     if (!node.rect || node.rect.width <= 0 || node.rect.height <= 0) return false;
+
     if (!roleMatchesNode(finding.role, node)) return false;
+
     if (targetLabel) {
       return (
         node.label?.trim() === targetLabel ||
@@ -245,20 +269,27 @@ function findMatchingAfterNode(
         node.text?.trim() === targetLabel
       );
     }
+
     if (finding.rect) {
       return (
         Math.abs(node.rect.x - finding.rect.x) <= 40 && Math.abs(node.rect.y - finding.rect.y) <= 40
       );
     }
+
     return false;
   });
+
   if (candidates.length === 0) return undefined;
+
   if (!finding.rect || candidates.length === 1) return candidates[0];
+
   return candidates.reduce((best, curr) => {
     const bestDist =
       Math.abs(best.rect!.x - finding.rect!.x) + Math.abs(best.rect!.y - finding.rect!.y);
+
     const currDist =
       Math.abs(curr.rect!.x - finding.rect!.x) + Math.abs(curr.rect!.y - finding.rect!.y);
+
     return currDist < bestDist ? curr : best;
   });
 }
@@ -273,23 +304,30 @@ export function diffAuditCaptures(input: {
   const afterVp = resolveViewport(input.after, input.afterRaw);
 
   let filteredNoiseCount = 0;
+
   const beforeFindings = input.before.findings.filter((f) => {
     if (isPlatformNoise(f, input.before.platform, beforeVp)) {
       filteredNoiseCount += 1;
+
       return false;
     }
+
     return true;
   });
+
   const afterFindings = input.after.findings.filter((f) => {
     if (isPlatformNoise(f, input.after.platform, afterVp)) {
       filteredNoiseCount += 1;
+
       return false;
     }
+
     return true;
   });
 
   // Multiset diff by signature so fixing 1 of 2 duplicate buttons still shows up accurately.
   const remainingAfter = new Map<string, AuditFinding[]>();
+
   for (const f of afterFindings) {
     const key = findingSignature(f);
     const list = remainingAfter.get(key) ?? [];
@@ -305,22 +343,26 @@ export function diffAuditCaptures(input: {
   for (const bf of beforeFindings) {
     const key = findingSignature(bf);
     const bucket = remainingAfter.get(key);
+
     if (bucket && bucket.length > 0) {
       bucket.shift();
       unchanged.push(bf);
     } else {
       const afterNode = findMatchingAfterNode(bf, input.afterRaw);
+
       const afterMeasurement =
         bf.kind === "ambiguous-name"
           ? "1 btn ✓"
           : afterNode?.rect
             ? `${formatHeight(afterNode.rect, density, unit)} ✓`
             : "fixed ✓";
+
       fixed.push({ before: bf, afterNode, afterMeasurement });
     }
   }
 
   const regressions: AuditFinding[] = [];
+
   for (const bucket of remainingAfter.values()) {
     regressions.push(...bucket);
   }
@@ -340,10 +382,13 @@ export function diffAuditCaptures(input: {
 
 function dedupeBoxes(boxes: ReadonlyArray<OverlayBox>): OverlayBox[] {
   const seen = new Set<string>();
+
   return boxes.filter((box) => {
     const key = `${Math.round(box.x / 4)}:${Math.round(box.y / 4)}:${Math.round(box.width / 4)}:${Math.round(box.height / 4)}`;
+
     if (seen.has(key)) return false;
     seen.add(key);
+
     return true;
   });
 }
@@ -353,23 +398,26 @@ export function findingTag(finding: AuditFinding, density: number, unit: "pt" | 
     if (isSmallTargetDetail(finding.detail)) {
       return `${finding.detail.height}${finding.detail.unit}`;
     }
+
     if (finding.rect) return formatHeight(finding.rect, density, unit);
+
     return "small";
   }
+
   if (finding.kind === "ambiguous-name") {
     const count = isAmbiguousNameDetail(finding.detail) ? finding.detail.count : 2;
+
     return `×${count} dup`;
   }
+
   if (finding.kind === "missing-name") return "no label";
+
   if (finding.kind === "covered-control") return "covered";
+
   return finding.kind;
 }
 
-export function buildOverlayBoxes(
-  diff: ScreenDiff,
-  density: number,
-  beforeDensity = density,
-): { readonly beforeBoxes: OverlayBox[]; readonly afterBoxes: OverlayBox[] } {
+export function buildOverlayBoxes(diff: ScreenDiff, density: number, beforeDensity = density) {
   const unit = unitForPlatform(diff.platform);
   const beforeBoxes: OverlayBox[] = [];
   const afterBoxes: OverlayBox[] = [];
@@ -382,6 +430,7 @@ export function buildOverlayBoxes(
         color: "#ef4444",
       });
     }
+
     if (item.afterNode?.rect) {
       afterBoxes.push({
         ...item.afterNode.rect,
@@ -412,6 +461,7 @@ export function renderMarkdownReport(
 ): string {
   const totalRegressions = diffs.reduce((n, d) => n + d.regressions.length, 0);
   const totalFixed = diffs.reduce((n, d) => n + d.fixed.length, 0);
+
   const lines: string[] = [
     "### Mobile accessibility audit (`agent-device audit`)",
     "",
@@ -430,22 +480,27 @@ export function renderMarkdownReport(
   for (const d of diffs) {
     if (d.fixed.length === 0 && d.regressions.length === 0) continue;
     lines.push("", `#### ${d.platform} · \`${d.screen}\``);
+
     if (d.regressions.length > 0) {
       lines.push("", "**Regressions:**");
+
       for (const r of d.regressions) {
         lines.push(
           `- \`${r.kind}\` (${r.role}) ${r.label ? `\`${r.label}\`` : "(unnamed)"} — ${findingTag(r, d.pixelDensity || 1, unitForPlatform(d.platform))}`,
         );
       }
     }
+
     if (d.fixed.length > 0) {
       lines.push("", "**Fixed:**");
+
       for (const f of d.fixed) {
         lines.push(
           `- \`${f.before.kind}\` (${f.before.role}) ${f.before.label ? `\`${f.before.label}\`` : "(unnamed)"} → ${f.afterMeasurement ?? "fixed"}`,
         );
       }
     }
+
     if (d.imagePath) {
       lines.push("", `![${d.platform} ${d.screen} before vs after](${d.imagePath})`);
     }

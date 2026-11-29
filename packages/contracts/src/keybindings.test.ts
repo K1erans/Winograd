@@ -4,15 +4,7 @@ import * as Effect from "effect/Effect";
 
 import { ResolvedKeybindingsConfig } from "./keybindings.ts";
 
-const decode = <S extends Schema.Top>(
-  schema: S,
-  input: unknown,
-): Effect.Effect<Schema.Schema.Type<S>, Schema.SchemaError, never> =>
-  Schema.decodeUnknownEffect(schema as never)(input) as Effect.Effect<
-    Schema.Schema.Type<S>,
-    Schema.SchemaError,
-    never
-  >;
+const decodeUnknownResolvedKeybindings = Schema.decodeUnknownEffect(ResolvedKeybindingsConfig);
 
 const shortcut = {
   key: "p",
@@ -25,11 +17,12 @@ const shortcut = {
 
 it.effect("drops resolved rules with commands this build does not know", () =>
   Effect.gen(function* () {
-    const parsed = yield* decode(ResolvedKeybindingsConfig, [
+    const parsed = yield* decodeUnknownResolvedKeybindings([
       { command: "terminal.toggle", shortcut },
       { command: "someFuture.toggle", shortcut },
       { command: "filePicker.toggle", shortcut },
     ]);
+
     assert.deepEqual(
       parsed.map((rule) => rule.command),
       ["terminal.toggle", "filePicker.toggle"],
@@ -40,25 +33,28 @@ it.effect("drops resolved rules with commands this build does not know", () =>
 it.effect("round-trips resolved Space shortcuts", () =>
   Effect.gen(function* () {
     const codec = Schema.fromJsonString(ResolvedKeybindingsConfig);
+
     const rules = [
       {
         command: "composer.dictation" as const,
         shortcut: { ...shortcut, key: " ", metaKey: true, modKey: false },
       },
     ];
+
     const encoded = yield* Schema.encodeEffect(codec)(rules);
-    const parsed = yield* decode(codec, encoded);
+    const parsed = yield* Schema.decodeEffect(codec)(encoded);
     assert.deepEqual(parsed, rules);
   }),
 );
 
 it.effect("drops malformed resolved rule entries", () =>
   Effect.gen(function* () {
-    const parsed = yield* decode(ResolvedKeybindingsConfig, [
+    const parsed = yield* decodeUnknownResolvedKeybindings([
       "garbage",
       { command: "terminal.toggle", shortcut },
       null,
     ]);
+
     assert.deepEqual(
       parsed.map((rule) => rule.command),
       ["terminal.toggle"],

@@ -105,6 +105,7 @@ function MenuSearchInput({
             if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Escape") {
               event.stopPropagation();
             }
+
             onKeyDown?.(event);
           }}
         />

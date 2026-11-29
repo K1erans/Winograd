@@ -22,7 +22,9 @@ export default function PreviewImageContent(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the image viewport before paint and observe resizes to keep fit-to-view scaling accurate.
   useLayoutEffect(() => {
     const node = ref.current;
+
     if (!node) return;
+
     // clientWidth rounds a fractional pane size up, and an image fitted to it overflows the pane.
     // The computed size keeps the fraction; it reads "auto" while an ancestor is display:none.
     const update = () => {
@@ -32,9 +34,12 @@ export default function PreviewImageContent(props: {
         height: Math.floor(Number.parseFloat(size.height) || 0),
       });
     };
+
     update();
+
     return observeResize(node, update);
   }, []);
+
   const fit = natural.width
     ? Math.min(
         1,
@@ -42,9 +47,12 @@ export default function PreviewImageContent(props: {
         Math.max(1, viewport.height - 32) / natural.height,
       )
     : 1;
+
   const scale = zoom ?? fit;
   const changeZoom = (factor: number) => setZoom(Math.max(0.05, Math.min(8, scale * factor)));
+
   if (failed) return <FileSurfaceFailure message={gt("Unable to load image.")} />;
+
   return (
     <>
       <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground">
@@ -130,11 +138,9 @@ export default function PreviewImageContent(props: {
         <ExpandedImageDialog
           preview={{
             images: [
-              {
-                src: props.src,
-                name: props.name,
-                ...(props.mimeType ? { mimeType: props.mimeType } : {}),
-              },
+              props.mimeType
+                ? { src: props.src, name: props.name, mimeType: props.mimeType }
+                : { src: props.src, name: props.name },
             ],
             index: 0,
           }}

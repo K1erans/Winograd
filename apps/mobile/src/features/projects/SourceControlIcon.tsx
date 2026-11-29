@@ -2,6 +2,7 @@ import type { SourceControlIcon as SourceControlIconArtwork } from "@t3tools/cli
 import { useId } from "react";
 import Svg, { Defs, LinearGradient, Path, Stop } from "react-native-svg";
 import { withUniwind } from "uniwind";
+import { Predicate } from "effect";
 
 const ThemedSvg = withUniwind(Svg);
 
@@ -16,11 +17,13 @@ export function SourceControlIcon(props: {
   const idPrefix = useId().replace(/[^\w-]/gu, "");
   const size = props.size ?? 18;
   const { icon } = props;
+
   if (icon === null) return null;
+
   const paint = (value: SourceControlIconArtwork["paths"][number]["fill"]) =>
     value === undefined
       ? "none"
-      : typeof value === "string"
+      : Predicate.isString(value)
         ? value
         : `url(#${idPrefix}-${value.gradient})`;
 

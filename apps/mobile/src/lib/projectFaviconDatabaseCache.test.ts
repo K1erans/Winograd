@@ -12,6 +12,7 @@ const native = vi.hoisted(() => ({
   read: vi.fn(),
   remove: vi.fn(),
 }));
+
 vi.mock("expo-image", () => ({
   Image: {
     loadAsync: native.load,
@@ -19,6 +20,7 @@ vi.mock("expo-image", () => ({
     getCachePathAsync: native.path,
   },
 }));
+
 vi.mock("expo-file-system", () => ({
   File: class {
     size = 24_000;
@@ -51,6 +53,7 @@ describe("mobile project icon thumbnails", () => {
     expect(thumbnail).toBe(`data:image/png;base64,${png}`);
     expect(native.load.mock.calls.map(([, options]) => options.maxWidth)).toEqual([96, 48]);
     expect(native.remove).toHaveBeenCalledTimes(2);
+
     for (const call of native.load.mock.results)
       expect((await call.value).release).toHaveBeenCalledOnce();
   });
@@ -60,6 +63,7 @@ describe("mobile project icon thumbnails", () => {
     const release = vi.fn();
     native.load.mockImplementationOnce(async () => {
       controller.abort();
+
       return { width: 96, height: 96, release };
     });
     await expect(downscaleProjectFavicon(image, controller.signal)).rejects.toThrow();

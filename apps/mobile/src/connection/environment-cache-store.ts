@@ -28,6 +28,7 @@ const StoredServerConfig = Schema.Struct({
   environmentId: Schema.String,
   config: ServerConfig,
 });
+
 const StoredVcsRefs = Schema.Struct({
   schemaVersion: Schema.Literal(VCS_REFS_CACHE_SCHEMA_VERSION),
   environmentId: Schema.String,
@@ -38,6 +39,7 @@ const StoredVcsRefs = Schema.Struct({
 const decodeStoredServerConfig = Schema.decodeUnknownEffect(
   Schema.fromJsonString(StoredServerConfig),
 );
+
 const encodeStoredServerConfig = Schema.encodeEffect(Schema.fromJsonString(StoredServerConfig));
 const decodeStoredVcsRefs = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredVcsRefs));
 const encodeStoredVcsRefs = Schema.encodeEffect(Schema.fromJsonString(StoredVcsRefs));
@@ -99,6 +101,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder();
   const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({ format: "compact" });
   const threadWriteOrder = makeThreadCacheWriteOrder();
+
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) =>
       loadDecodedCache({
@@ -126,12 +129,17 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     saveShell: Effect.fn("MobileEnvironmentCache.saveShell")(
       function* (environmentId, snapshot, origin) {
-        const payload = yield* encodeStoredShellSnapshot({
-          schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
-          environmentId,
-          snapshot,
-          ...(origin === undefined ? {} : { origin }),
-        }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
+        const payload = yield* encodeStoredShellSnapshot(
+          origin === undefined
+            ? { schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION, environmentId, snapshot }
+            : {
+                schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
+                environmentId,
+                snapshot,
+                origin,
+              },
+        ).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
+
         yield* database
           .saveCache(
             environmentId,
@@ -160,11 +168,13 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
       const isLatest = threadWriteOrder.beginSave(environmentId, threadId);
+
       const payload = yield* encodeStoredThreadSnapshot({
         environmentId,
         threadId,
         snapshot,
       }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+
       if (!isLatest()) return;
       // An older copy of a thread now too large to keep would paint stale on reopen.
       yield* Option.match(payload, {
@@ -181,6 +191,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     }),
     removeThread: Effect.fn("MobileEnvironmentCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
+
       return database
         .removeCache(environmentId, "thread", threadId)
         .pipe(Effect.mapError(mapDatabaseError("remove-thread")));
@@ -204,6 +215,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
           environmentId,
           config,
         }).pipe(Effect.mapError((cause) => persistenceError("save-server-config", cause)));
+
         yield* database
           .saveCache(
             environmentId,
@@ -237,6 +249,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
           cwd,
           refs,
         }).pipe(Effect.mapError((cause) => persistenceError("save-vcs-refs", cause)));
+
         yield* database
           .saveCache(environmentId, "vcs-refs", cwd, VCS_REFS_CACHE_SCHEMA_VERSION, payload)
           .pipe(Effect.mapError(mapDatabaseError("save-vcs-refs")));
@@ -254,6 +267,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
+
       return Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)).pipe(
         Effect.andThen(database.clearEnvironmentCache(environmentId)),
         Effect.mapError(mapDatabaseError("clear-environment")),

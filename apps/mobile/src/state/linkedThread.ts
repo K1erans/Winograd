@@ -13,6 +13,7 @@ import { useEnvironments } from "./environments";
 import { peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
 import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
+import { Predicate } from "effect";
 
 /**
  * What places a delegated task's thread: this app's own connections, and the links `environmentId`
@@ -23,10 +24,13 @@ export function useLinkedThreadReach(
   subagents: ReadonlyArray<Pick<OrchestrationV2Subagent, "childThreadId" | "remoteChild">>,
 ) {
   const { presentationById } = useEnvironments();
+
   const ownConnection = (id: EnvironmentId) => {
     const own = presentationById.get(id);
+
     return own && { connected: own.connection.phase === "connected" };
   };
+
   const remote = subagents.flatMap((subagent) =>
     subagent.childThreadId === null &&
     subagent.remoteChild !== undefined &&
@@ -34,7 +38,9 @@ export function useLinkedThreadReach(
       ? [subagent.remoteChild.environmentId]
       : [],
   );
+
   const links = useLinkedEnvironments(remote.length > 0 ? environmentId : null, remote);
+
   return { ownConnection, isLinked: (id: EnvironmentId) => links.has(id) };
 }
 
@@ -49,49 +55,61 @@ export type LinkedEnvironmentConnectState =
  */
 export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
   const setPrefill = useAtomSet(linkedEnvironmentPrefillAtom);
+
   const mayPair = useAtomValue(
     peerLinkEnvironment.pairClient.permissionAtom(target.viaEnvironmentId),
   );
+
   const quiet = { reportFailure: false, reportDefect: false } as const;
   const requestPairing = useAtomCommand(peerLinkEnvironment.pairClient, quiet);
   const reaches = useAtomCommand(reachesEnvironment, quiet);
   const pair = useAtomCommand(connectPairingUrl, quiet);
   const [state, setState] = useState<LinkedEnvironmentConnectState>({ phase: "idle" });
+
   const connect = async () => {
     setState({ phase: "connecting" });
+
     const outcome = await connectLinkedEnvironment({
       label: target.label,
       requestPairing: async () => {
         // Without it the linking environment refuses; the user can still pair by hand.
         if (!mayPair) return null;
+
         const result = await requestPairing({
           environmentId: target.viaEnvironmentId,
           input: { environmentId: target.environmentId },
         });
-        return result._tag === "Success" ? result.value : null;
+
+        return Predicate.isTagged(result, "Success") ? result.value : null;
       },
       reaches: async (host) => {
         const result = await reaches({ host, environmentId: target.environmentId });
-        return result._tag === "Success" && result.value;
+
+        return Predicate.isTagged(result, "Success") && result.value;
       },
       pair: async ({ host, pairingCode }) => {
         const result = await pair({
           pairingUrl: buildPairingUrl(host, pairingCode),
           expectedEnvironmentId: target.environmentId,
         });
-        return result._tag === "Success";
+
+        return Predicate.isTagged(result, "Success");
       },
     });
+
     setState(
       outcome.type === "unreachable"
         ? { phase: "unreachable", label: outcome.label }
         : { phase: "idle" },
     );
+
     if (outcome.type === "manual") {
       setPrefill({ environmentId: target.environmentId, label: outcome.label, host: outcome.host });
     }
+
     return outcome;
   };
+
   return { state, connect };
 }
 
@@ -104,8 +122,10 @@ export function useLinkedThreadView(target: LinkedThreadTarget, active: boolean)
     environmentId: target.viaEnvironmentId,
     input: { environmentId: target.environmentId, threadId: target.threadId },
   };
+
   const live = useEnvironmentQuery(active ? peerLinkEnvironment.threadView(viewTarget) : null);
   const view = useAtomValue(peerLinkEnvironment.lastThreadView(viewTarget));
+
   return {
     view,
     /** Why the stream is not running: it ended, or it waits to ask again. */

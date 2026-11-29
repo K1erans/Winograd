@@ -11,6 +11,7 @@ import type { CliReleaseChannel } from "@t3tools/shared/cliRelease";
  */
 export function managedUpdateMirror(document: ManagedPolicyDocument | undefined) {
   const feedUrl = document?.limits?.updates?.feedUrl;
+
   return feedUrl === undefined || document === undefined
     ? undefined
     : { organization: document.organization, feedUrl };
@@ -26,10 +27,14 @@ export function managedUpdateRefusal(
   targetChannel?: CliReleaseChannel,
 ): string | undefined {
   const updates = document?.limits?.updates;
+
   if (document === undefined || updates === undefined) return undefined;
+
   if (updates.mode === "off") return managedUpdatesMessage(document.organization);
+
   if (updates.allowNightly === false && targetChannel !== undefined && targetChannel !== "stable") {
     return managedNightlyDeniedMessage(document.organization);
   }
+
   return undefined;
 }

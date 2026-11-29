@@ -10,12 +10,14 @@ import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CLOUD_LINKED_USER_ID } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
+import { Predicate } from "effect";
 
 /**
  * Who an install belongs to, from strongest to weakest. `connect` is the T3
  * Connect account. `device` is a client device that connected.
  */
 export const TelemetryOwnerSource = Schema.Literals(["connect", "device"]);
+
 export type TelemetryOwnerSource = typeof TelemetryOwnerSource.Type;
 
 export interface TelemetryOwner {
@@ -66,7 +68,7 @@ type TelemetryIdentityError =
   | TelemetryAnonymousIdPersistenceError;
 
 function isNotFoundError(error: PlatformError.PlatformError): boolean {
-  return error.reason._tag === "NotFound";
+  return Predicate.isTagged(error.reason, "NotFound");
 }
 
 const getTelemetryIdentityCauseAnnotations = (cause: unknown) => {
@@ -76,17 +78,26 @@ const getTelemetryIdentityCauseAnnotations = (cause: unknown) => {
       platformReason: cause.reason._tag,
     };
   }
+
   return { causeKind: "other" };
 };
 
 const logTelemetryIdentityError = (error: TelemetryIdentityError) =>
   Effect.logWarning(error.message).pipe(
-    Effect.annotateLogs({
-      errorTag: error._tag,
-      filePath: error.filePath,
-      ...getTelemetryIdentityCauseAnnotations(error.cause),
-      ...(error.stack === undefined ? {} : { errorStack: error.stack }),
-    }),
+    Effect.annotateLogs(
+      error.stack === undefined
+        ? {
+            errorTag: error._tag,
+            filePath: error.filePath,
+            ...getTelemetryIdentityCauseAnnotations(error.cause),
+          }
+        : {
+            errorTag: error._tag,
+            filePath: error.filePath,
+            ...getTelemetryIdentityCauseAnnotations(error.cause),
+            errorStack: error.stack,
+          },
+    ),
   );
 
 const readIdentityFile = (fileSystem: FileSystem.FileSystem, filePath: string) =>
@@ -105,6 +116,7 @@ const upsertAnonymousId = Effect.gen(function* () {
   const { anonymousIdPath } = yield* ServerConfig.ServerConfig;
 
   const existing = yield* readIdentityFile(fileSystem, anonymousIdPath);
+
   if (Option.isSome(existing)) {
     return existing.value;
   }
@@ -119,6 +131,7 @@ const upsertAnonymousId = Effect.gen(function* () {
         }),
     ),
   );
+
   yield* writeFileStringAtomically({ filePath: anonymousIdPath, contents: anonymousId }).pipe(
     Effect.mapError(
       (cause) =>
@@ -150,6 +163,7 @@ export const getTelemetryIdentity = upsertAnonymousId.pipe(
  */
 export const getServerOwners = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
+
   const connectUser = yield* secrets.get(CLOUD_LINKED_USER_ID).pipe(
     Effect.map(Option.map((bytes) => new TextDecoder().decode(bytes))),
     Effect.catch((cause) =>
@@ -158,6 +172,7 @@ export const getServerOwners = Effect.gen(function* () {
       }).pipe(Effect.as(Option.none<string>())),
     ),
   );
+
   return Option.isSome(connectUser) && connectUser.value.trim() !== ""
     ? [{ source: "connect", ownerId: hashTelemetryId(connectUser.value) } satisfies TelemetryOwner]
     : [];

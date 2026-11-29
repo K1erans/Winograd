@@ -39,10 +39,12 @@ export function useLinkedPullRequestLines(
 ) {
   const supported = (runtime?.serverConfig ?? null) !== null;
   const pullRequests = thread?.pullRequests;
+
   return useMemo(() => {
     const chains = resolveThreadPullRequestChains(supported ? (pullRequests ?? []) : []);
     const open = chains.filter((chain) => chain.layers.some(isOpenLink));
     const done = chains.filter((chain) => !chain.layers.some(isOpenLink));
+
     return [...pullRequestListLines(open), ...pullRequestListLines(done)];
   }, [pullRequests, supported]);
 }
@@ -69,8 +71,10 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
   const status = snapshot === null ? null : pullRequestStatus(snapshot, messages);
   const conflict = snapshot === null ? null : pullRequestConflict(snapshot, messages);
   const open = snapshot === null || snapshot.state === "open";
+
   const checks =
     open && snapshot?.checksState ? pullRequestChecksStatus(snapshot.checksState) : null;
+
   const review =
     open && snapshot?.reviewDecision
       ? pullRequestListReviewStatus(
@@ -81,14 +85,18 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
           messages,
         )
       : null;
+
   const watching = open && link.watch !== undefined;
   const additions = snapshot?.additions ?? 0;
   const deletions = snapshot?.deletions ?? 0;
+
   const term = changeRequestTermKind(
     (sourceControlClients.findByChangeRequestUrl(link.url) ?? sourceControlClients.get(undefined))
       .changeRequest,
   );
+
   const metaLineHeight = useScaledTextRole("label").lineHeight * useWindowDimensions().fontScale;
+
   const row = (
     <Pressable
       accessibilityRole="button"
@@ -212,8 +220,11 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
       </View>
     </Pressable>
   );
+
   const actions = props.actions;
+
   if (actions === null) return row;
+
   return (
     <Menu
       shouldOpenOnLongPress

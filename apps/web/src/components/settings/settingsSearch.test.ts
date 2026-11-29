@@ -64,9 +64,11 @@ describe("searchSettings", () => {
     expect(searchSettings("long lines", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
     const spanish = (message: string) => (message === "Word wrap" ? "Ajuste de línea" : message);
     expect(searchSettings("ajuste", ITEMS, spanish).map((item) => item.id)).toEqual(["word-wrap"]);
+
     const sourceControlItems: ReadonlyArray<SettingsSearchItem> = [
       { id: "commit-style", title: "Commit style", to: "/settings/source-control" },
     ];
+
     for (const [section, nav] of [
       ["Versionshantering och ärenden", "Versioner och ärenden"],
       ["Page title", "Navigation: localized suffix"],
@@ -77,6 +79,7 @@ describe("searchSettings", () => {
           : message === SETTINGS_SECTION_LABELS["/settings/source-control"]
             ? section
             : message;
+
       for (const query of [section, nav]) {
         expect(
           searchSettings(query, sourceControlItems, translate).map((item) => item.id),
@@ -84,6 +87,7 @@ describe("searchSettings", () => {
         ).toEqual(["commit-style"]);
       }
     }
+
     for (const query of ["fallback", "fallback agent", "fallback model"]) {
       expect(searchSettings(query)[0]).toMatchObject({
         id: "fallback-model",
@@ -104,13 +108,17 @@ describe("searchSettings", () => {
       },
       { id: "language", title: "Language", to: "/settings/general" },
     ];
-    const german: Record<string, string> = {
-      "Speech language": "Diktiersprache",
-      language: "Sprache",
-      Language: "Sprache",
-    };
+
+    const german = new Map([
+      ["Speech language", "Diktiersprache"],
+      ["language", "Sprache"],
+      ["Language", "Sprache"],
+    ]);
+
     const ids = (query: string) =>
-      searchSettings(query, items, (message) => german[message] ?? message).map((item) => item.id);
+      searchSettings(query, items, (message) => german.get(message) ?? message).map(
+        (item) => item.id,
+      );
 
     expect(ids("Sprache")).toEqual(["language", "speech-language", "dictation"]);
     expect(ids("Language")).toEqual(["language", "speech-language", "dictation"]);
@@ -125,8 +133,10 @@ describe("searchSettings", () => {
       isWslSettingsRowVisible: false,
       hasThreadAutoSettlement: false,
     };
+
     for (const enabled of [false, true]) {
       const navPaths = settingsNavGroups(enabled).flatMap((group) => group.paths);
+
       const searchPaths = searchSettings(
         "1password",
         filterAvailableSettingsSearchItems({
@@ -134,6 +144,7 @@ describe("searchSettings", () => {
           hasSecretProvidersEnvironment: enabled,
         }),
       ).map((item) => item.to);
+
       expect(navPaths.includes("/settings/secrets")).toBe(enabled);
       expect(searchPaths.includes("/settings/secrets")).toBe(enabled);
     }
@@ -158,17 +169,21 @@ describe("searchSettings", () => {
     expect(searchSettings("panel animations").map((item) => item.id)).toEqual(["panel-animations"]);
     expect(searchSettings("thè\u{1ab0}mes")[0]?.id).toBe("theme");
     const localeLowerCase = vi.spyOn(String.prototype, "toLocaleLowerCase").mockReturnValue("gıt");
+
     try {
       expect(searchSettings("GIT")[0]?.id).toBe("git-fetch-interval");
       expect(localeLowerCase).not.toHaveBeenCalled();
     } finally {
       localeLowerCase.mockRestore();
     }
+
     expect(searchSettings("xyzzy")).toEqual([]);
+
     const contextualItems: ReadonlyArray<SettingsSearchItem> = [
       { id: "source", title: "Example", to: "/settings/source-control" },
       { id: "access", title: "Example", to: "/settings/access" },
     ];
+
     for (const query of ["ci", "md", "min", "io", "eyik"]) {
       expect(searchSettings(query, contextualItems), query).toEqual([]);
     }
@@ -222,6 +237,7 @@ describe("searchSettings", () => {
       "linked-environments",
       "agent-feedback",
     ]);
+
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
   });
 
@@ -235,11 +251,13 @@ describe("searchSettings", () => {
       isWslSettingsRowVisible: false,
       hasThreadAutoSettlement: false,
     };
+
     const results = (hasPeerLinkHost: boolean) =>
       searchSettings(
         "linked environments",
         filterAvailableSettingsSearchItems({ ...availability, hasPeerLinkHost }),
       );
+
     expect(results(false).map((item) => item.id)).not.toContain("linked-environments");
     expect(results(true)).toContainEqual(
       expect.objectContaining({
@@ -259,11 +277,13 @@ describe("searchSettings", () => {
       isWslSettingsRowVisible: false,
       hasThreadAutoSettlement: false,
     };
+
     const ids = (hasPrimaryEnvironment: boolean) =>
       searchSettings(
         "welcome page",
         filterAvailableSettingsSearchItems({ ...availability, hasPrimaryEnvironment }),
       ).map((item) => item.id);
+
     // Hosted web reaches remote computers but has no primary one to set up.
     expect(ids(false)).not.toContain("welcome-page");
     expect(ids(true)).toContain("welcome-page");
@@ -317,6 +337,7 @@ describe("settings search targets", () => {
     const result = searchSettings("OpenTelemetry export").find(
       (item) => item.id === "telemetry-export",
     )!;
+
     const target = getSettingsSearchTargetScope(result.targetId ?? result.id)!;
     expect(isSettingsSearchScopeAvailable(target.scope, "all")).toBe(false);
     expect(isSettingsSearchScopeAvailable(target.scope, "project")).toBe(false);
@@ -334,12 +355,15 @@ describe("settings search targets", () => {
     expect(isSettingsSearchScopeAvailable(fallback.scope, "environment")).toBe(true);
     expect(isSettingsSearchScopeAvailable(fallback.scope, "all")).toBe(true);
     expect(isSettingsSearchScopeAvailable(fallback.scope, "project")).toBe(false);
+
     for (const id of ["response-streaming", "speech-project-dictionary"]) {
       expect(getSettingsSearchTargetScope(id)?.scope).toBe("project-defaults");
     }
+
     for (const scope of ["all", "environment", "project"] as const) {
       expect(isSettingsSearchScopeAvailable("project-defaults", scope)).toBe(true);
     }
+
     for (const id of ["tool-call-visibility", "boring-sidebar"]) {
       expect(getSettingsSearchTargetScope(id)!.scope).toBeNull();
     }
@@ -363,6 +387,7 @@ describe("auto-settlement search availability", () => {
   it("keeps results discoverable when one connected environment supports them", () => {
     const availability = getThreadAutoSettlementSearchAvailability(environments);
     expect(availability.eligibleEnvironmentIds).toEqual([capable.environmentId]);
+
     const items = filterAvailableSettingsSearchItems({
       hasCloudPublicConfig: false,
       hasEnvironment: true,
@@ -371,6 +396,7 @@ describe("auto-settlement search availability", () => {
       isWslSettingsRowVisible: false,
       hasThreadAutoSettlement: availability.eligibleEnvironmentIds.length > 0,
     });
+
     expect(searchSettings("auto-settle", items).map((item) => item.id)).toEqual([
       "auto-settle-inactive-threads",
       "auto-settle-merged-threads",
@@ -433,6 +459,7 @@ describe("source control host search items", () => {
         },
       },
     ]);
+
     expect(items.map((item) => decodeMsg(item.title))).toEqual(["Example accounts and token"]);
     expect(searchSettings("ex switch accounts", items)).toHaveLength(1);
   });

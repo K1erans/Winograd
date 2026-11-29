@@ -37,51 +37,68 @@ const mocks = vi.hoisted(() => ({
   openScratch: vi.fn(),
   prepareTriage: vi.fn(),
 }));
+
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
     get: (atom: Atom.Atom<unknown>) => mocks.registry().get(atom),
-    set: (atom: Atom.Writable<unknown, unknown>, value: unknown) =>
-      mocks.registry().set(atom, value),
+    set: <R, W>(atom: Atom.Writable<R, W>, value: W) => mocks.registry().set(atom, value),
   },
 }));
+
 vi.mock("../../state/entities", () => ({
   useProjects: mocks.projects,
   useThreadShells: () => [],
   useEnvironmentServerConfig: () => mocks.serverConfig() ?? null,
   useServerConfigs: () => new Map(),
 }));
+
 vi.mock("../../state/vcs", () => ({
   vcsEnvironment: { status: mocks.status, listRefs: mocks.refs },
 }));
+
 vi.mock("../../state/filesystem", () => ({ filesystemEnvironment: {} }));
+
 vi.mock("../../state/projects", () => ({
   projectEnvironment: { readFile: mocks.readFile, openScratch: {} },
 }));
+
 vi.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: mocks.session },
 }));
+
 vi.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: mocks.presentation,
 }));
+
 vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
+
 vi.mock("../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
+
 vi.mock("../../state/pull-requests", () => ({ composerPullRequests: {} }));
+
 vi.mock("../../state/olderSettledShelf", () => ({ useOlderSettledCount: () => 0 }));
+
 vi.mock("../../state/project-grouping", () => ({
   useMobileProjectGroupingSettings: () => ({ sidebarProjectGroupingMode: "none" }),
 }));
+
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
+
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.openScratch }));
+
 vi.mock("../triage/usePrepareTriage", () => ({ usePrepareTriage: () => mocks.prepareTriage }));
+
 vi.mock("../../state/use-remote-environment-registry", () => ({
   useSavedRemoteConnections: () => ({ savedConnectionsById: {} }),
   useRemoteConnectionStatus: () => ({ connectedEnvironments: [] }),
   setPendingConnectionError: vi.fn(),
 }));
+
 vi.mock("../../state/use-model-option-memory", () => ({
   rememberModelOptions: vi.fn(),
-  withRememberedModelOptions: (value: unknown) => value,
+  withRememberedModelOptions: <Value,>(value: Value) => value,
 }));
+
 vi.mock("../../state/use-composer-drafts", () => ({
   composerDraftsLoadedAtom: Atom.make(true),
   useComposerDraft: mocks.drafts,
@@ -104,12 +121,16 @@ vi.mock("../../state/use-composer-drafts", () => ({
 }));
 
 vi.mock("../../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));
+
 vi.mock("../../state/project-has-threads", () => ({ useProjectHasThreads: () => false }));
+
 vi.mock("../../state/workspace", () => ({
   useConnectionsReady: () => true,
   useWorkspaceEnvironments: () => [],
 }));
+
 vi.mock("../../state/shell", () => ({ useEnvironmentShellReadiness: () => ({}) }));
+
 vi.mock("../../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
 
 import { NewTaskFlowProvider, useNewTaskFlow } from "./new-task-flow-provider";
@@ -130,6 +151,7 @@ function project(environment: string, id: string): EnvironmentProject {
 }
 
 function setup() {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   vi.clearAllMocks();
@@ -146,11 +168,14 @@ function setup() {
   let checkoutIsRepo = true;
   let holdStatus = false;
   const emitters = new Map<string, (branch: string, isRepo?: boolean) => void>();
+
   const runtime = Atom.runtime(
+    // SAFETY: the subscription family only calls followStream on the registry.
     Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
       followStream: (_environmentId, source) => source,
     } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
   );
+
   const status = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "test:new-task-status",
     idleTtlMs: 10_000,
@@ -159,19 +184,26 @@ function setup() {
         Effect.acquireRelease(
           Effect.sync(() => {
             events.push(`start:${cwd}`);
+
             const emit = (refName: string, isRepo = true) =>
               void Queue.offerUnsafe(queue, { refName, isRepo });
+
             emitters.set(cwd, emit);
+
             if (!holdStatus) emit(checkout, checkoutIsRepo);
           }),
           () => Effect.sync(() => void events.push(`stop:${cwd}`)),
         ),
       ),
   });
+
   mocks.status.mockImplementation(status);
+
   const refs = Atom.family((key: string) =>
     Atom.make(() => {
+      // SAFETY: refs family keys are JSON.stringify of [environmentId, cwd].
       const [, cwd] = JSON.parse(key) as [string, string];
+
       const result: VcsListRefsResult = {
         refs: [{ name: "main", current: true, isDefault: true, worktreePath: cwd }],
         isRepo: true,
@@ -179,33 +211,42 @@ function setup() {
         nextCursor: null,
         totalCount: 1,
       };
+
       return AsyncResult.success(result);
     }).pipe(Atom.keepAlive),
   );
+
   mocks.refs.mockImplementation(({ environmentId, input }) =>
     refs(JSON.stringify([environmentId, input.cwd])),
   );
+
   const session = Atom.make(
     AsyncResult.success({ authenticated: true, scopes: [AuthFilesystemReadScope] }),
   );
+
   mocks.session.mockReturnValue(session);
   const file = Atom.make(AsyncResult.success({ exists: true, contents: "{}" }));
   mocks.readFile.mockReturnValue(file);
 
   const empty: ComposerDraft = { text: "", attachments: [] };
   const drafts = Atom.make<Record<string, ComposerDraft>>({}).pipe(Atom.keepAlive);
+
   const snapshot = (key: string | null): ComposerDraft =>
     (key === null ? undefined : registry.get(drafts)[key]) ?? empty;
+
   const write = (key: string, patch: Partial<ComposerDraft>) =>
     registry.set(drafts, { ...registry.get(drafts), [key]: { ...snapshot(key), ...patch } });
+
   mocks.drafts.mockImplementation((key: string | null) => {
     const all = useAtomValue(drafts);
+
     return (key === null ? undefined : all[key]) ?? empty;
   });
   mocks.snapshot.mockImplementation(snapshot);
   mocks.createDraft.mockImplementation((target) => {
     const key = `new-task:${Object.keys(registry.get(drafts)).length}`;
     write(key, { project: target });
+
     return key;
   });
   mocks.retargetDraft.mockImplementation((key, target) =>
@@ -214,6 +255,7 @@ function setup() {
   mocks.writeSettings.mockImplementation(write);
   mocks.writeText.mockImplementation((key, text) => write(key, { text }));
   let current: ReturnType<typeof useNewTaskFlow>;
+
   function Probe(props: { readonly pickOnMount?: EnvironmentProject }) {
     const value = useNewTaskFlow();
     useLayoutEffect(() => {
@@ -223,9 +265,12 @@ function setup() {
     useEffect(() => {
       if (props.pickOnMount) value.setProject(props.pickOnMount);
     }, []);
+
     return null;
   }
+
   const root = createRoot(document.createElement("div"));
+
   return {
     projects,
     events,
@@ -260,6 +305,7 @@ function setup() {
           </RegistryContext.Provider>,
         ),
       );
+
       // The draft screen applies a project whenever it shows without a draft.
       if (active && current.draftKey === null) {
         await act(async () => current.setProject(projects[0]!));
@@ -397,7 +443,7 @@ async function renderTriageDraft(screen: ReturnType<typeof setup>) {
     providers: [],
     settings: DEFAULT_SERVER_SETTINGS,
   });
-  mocks.openScratch.mockResolvedValue({ _tag: "Success", value: screen.projects[2] });
+  mocks.openScratch.mockResolvedValue(AsyncResult.success(screen.projects[2]));
   await screen.render(true);
   act(() => screen.current.setPrompt(`${playbookPrompt("one")}It is slow.`));
 }
@@ -405,10 +451,7 @@ async function renderTriageDraft(screen: ReturnType<typeof setup>) {
 it("takes a triage draft's session along when its machine changes", async () => {
   using screen = setup();
   await renderTriageDraft(screen);
-  mocks.prepareTriage.mockResolvedValue({
-    _tag: "Success",
-    value: { prompt: playbookPrompt("two") },
-  });
+  mocks.prepareTriage.mockResolvedValue(AsyncResult.success({ prompt: playbookPrompt("two") }));
 
   await act(async () => {
     await screen.current.switchEnvironment(EnvironmentId.make("two"));
@@ -438,7 +481,7 @@ it.each([
   async (_name, expectedProject, interrupt) => {
     using screen = setup();
     await renderTriageDraft(screen);
-    let finishPreparing!: (result: unknown) => void;
+    let finishPreparing!: (result: AsyncResult.Success<{ readonly prompt: string }, never>) => void;
     mocks.prepareTriage.mockReturnValue(
       new Promise((resolve) => {
         finishPreparing = resolve;
@@ -452,7 +495,7 @@ it.each([
     await act(async () => interrupt(screen.current, screen.projects[1]!));
     let switched = true;
     await act(async () => {
-      finishPreparing({ _tag: "Success", value: { prompt: playbookPrompt("two") } });
+      finishPreparing(AsyncResult.success({ prompt: playbookPrompt("two") }));
       switched = await switching;
     });
 

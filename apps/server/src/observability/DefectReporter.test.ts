@@ -17,6 +17,7 @@ class TestRpcs extends RpcGroup.make(
   Rpc.make("subscribe", { success: Schema.Number, stream: true }),
   Rpc.make("boom", { success: Schema.Void }),
 ) {}
+
 type TestRpc = RpcGroup.Rpcs<typeof TestRpcs>;
 
 const withErrorLogs = <A, E, R>(
@@ -24,14 +25,17 @@ const withErrorLogs = <A, E, R>(
 ) =>
   Effect.gen(function* () {
     const logs = yield* Queue.unbounded<Cause.Cause<unknown>>();
+
     const logger = Logger.make(({ cause, logLevel }) => {
       if (logLevel === "Error") Queue.offerUnsafe(logs, cause);
     });
+
     return yield* body(logs).pipe(
       Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
     );
   });
 
+// SAFETY: every defect these tests raise is an Error instance.
 const errorMessage = (cause: Cause.Cause<unknown>) => (Cause.squash(cause) as Error).message;
 
 describe("DefectReporter", () => {
@@ -39,9 +43,11 @@ describe("DefectReporter", () => {
     withErrorLogs((logs) =>
       Effect.gen(function* () {
         const subscription = yield* Queue.unbounded<number>();
+
         let client!: Effect.Success<
           ReturnType<typeof RpcClient.makeNoSerialization<TestRpc, never>>
         >;
+
         const server = yield* RpcServer.makeNoSerialization(TestRpcs, {
           ...WS_RPC_SERVER_OPTIONS,
           onFromServer: (response) => client.write(response),
@@ -53,16 +59,19 @@ describe("DefectReporter", () => {
             }).pipe(Layer.provide(DefectReporter.layer)),
           ),
         );
+
         client = yield* RpcClient.makeNoSerialization(TestRpcs, {
           supportsAck: true,
           onFromClient: ({ message }) => server.write(0, message),
         });
 
         const received = yield* Queue.unbounded<number>();
+
         const sibling = yield* client.client.subscribe().pipe(
           Stream.runForEach((value) => Queue.offer(received, value)),
           Effect.forkScoped,
         );
+
         yield* Queue.offer(subscription, 1);
         assert.equal(yield* Queue.take(received), 1);
 
@@ -72,9 +81,11 @@ describe("DefectReporter", () => {
         assert.deepEqual(logged.map(errorMessage), ["handler bug"]);
 
         yield* Queue.offer(subscription, 2);
+
         const next = yield* Queue.take(received).pipe(
           Effect.raceFirst(Fiber.await(sibling).pipe(Effect.as("subscription ended"))),
         );
+
         assert.equal(next, 2);
         assert.equal(yield* Queue.size(logs), 0);
       }),

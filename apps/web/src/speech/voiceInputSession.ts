@@ -22,6 +22,7 @@ import type {
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentInternalError } from "@t3tools/contracts";
 import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
@@ -94,6 +95,7 @@ function cleanupContext({ text, selection }: DraftInput): DraftInput {
   const end = Math.max(start, Math.min(selection.end, text.length));
   const before = text.slice(Math.max(0, start - limit), start);
   const selected = text.slice(start, Math.min(end, start + limit));
+
   return {
     text: before + selected + text.slice(end, end + limit),
     selection: { start: before.length, end: before.length + selected.length },
@@ -127,6 +129,7 @@ export class VoiceInputSession {
   constructor(key: SessionKey) {
     this.key = key;
     const hasAudioConsent = bindAudioGrant(key.grantId);
+
     let recordingPreferences:
       | {
           readonly cleanup: SpeechPostProcessingOptions | null;
@@ -134,6 +137,7 @@ export class VoiceInputSession {
           readonly cleanupPrepared: PreparedConnection | null;
         }
       | undefined;
+
     const platformInput = {
       hasAudioConsent,
       getStatusListener: () => this.onSpeechStatus,
@@ -142,36 +146,49 @@ export class VoiceInputSession {
         DEFAULT_CLIENT_SETTINGS.speechStreaming,
       getTranscriptionOptions: (): SpeechTranscriptionOptions => {
         const context = this.target?.readContext();
+
         if (!context) throw new Error(m(msg("Voice input has no draft to record into.")));
         const settings = context.clientSettings;
         const cleanupGrant = context.cleanup ? readCleanupGrant() : null;
         const cleanupEnabled = cleanupGrant !== null;
         const cue = cleanupEnabled && context.cleanupPrepared ? settings.speechCorrectionWord : "";
+
         const { speechCustomWords, speechHints } = resolveSpeechVocabulary({
           personal: settings.speechCustomWords,
           project: context.projectWords,
           hints: [cue, context.projectName ?? ""],
         });
+
         recordingPreferences = {
           cleanupGrant,
           cleanupPrepared: context.cleanupPrepared,
           cleanup: cleanupEnabled
-            ? {
-                speechCustomWords,
-                speechPostProcessingPrompt: settings.speechPostProcessingPrompt,
-                ...(cue.trim() ? { speechCorrectionWord: cue } : {}),
-              }
+            ? cue.trim()
+              ? {
+                  speechCustomWords,
+                  speechPostProcessingPrompt: settings.speechPostProcessingPrompt,
+                  speechCorrectionWord: cue,
+                }
+              : {
+                  speechCustomWords,
+                  speechPostProcessingPrompt: settings.speechPostProcessingPrompt,
+                }
             : null,
         };
-        return {
+
+        const options: Types.Mutable<SpeechTranscriptionOptions> = {
           speechLanguage: settings.speechLanguage,
           speechTranslateToEnglish: settings.speechTranslateToEnglish,
           speechCustomWords,
-          ...(speechHints.length > 0 ? { speechHints } : {}),
           speechRemoveFillerWords: settings.speechRemoveFillerWords,
-          ...(cue.trim() ? { speechCorrectionWord: cue } : {}),
           speechSilenceFiltering: settings.speechSilenceFiltering,
         };
+
+        if (speechHints.length > 0) options.speechHints = speechHints;
+
+        if (cue.trim()) options.speechCorrectionWord = cue;
+
+        return options;
       },
       getMicrophoneId: chooseRecordingMicrophone,
       onLevel: (level: number) => this.publishActivity({ ...this.activity, level }),
@@ -180,6 +197,7 @@ export class VoiceInputSession {
         if (!this.disposed) void this.controller.interruptRecording(message, null, code);
       },
     };
+
     const platform = key.prepared
       ? createBrowserVoiceInputPlatform({
           ...platformInput,
@@ -191,11 +209,13 @@ export class VoiceInputSession {
           },
         })
       : createAppleSpeechVoiceInputPlatform(platformInput);
+
     const postProcess: NonNullable<VoiceInputControllerDependencies["postProcess"]> = (
       transcript,
       options,
     ) => {
       const preferences = recordingPreferences;
+
       if (
         !preferences?.cleanup ||
         !hasAudioConsent() ||
@@ -203,10 +223,12 @@ export class VoiceInputSession {
         this.target?.ownerKey !== options.draft.ownerKey
       )
         return null;
+
       if (!preferences.cleanupPrepared)
         return Promise.reject(
           new Error(m(msg("The draft's environment is unavailable for transcript cleanup."))),
         );
+
       return runEnvironmentSpeech(
         postProcessEnvironmentTranscript(
           preferences.cleanupPrepared,
@@ -218,6 +240,7 @@ export class VoiceInputSession {
         options,
       ).then((result) => result.text);
     };
+
     this.controller = new VoiceInputController({
       resolve: m,
       retryFailedRecording: true,
@@ -240,29 +263,38 @@ export class VoiceInputSession {
       readDraft: (): VoiceDraftSnapshot | null => {
         const target = this.target;
         const draft = target?.readDraft();
+
         return target && draft ? { ownerKey: target.ownerKey, ...draft } : null;
       },
       commitDraft: (text, selection) => {
         const ownerKey = this.target?.ownerKey ?? null;
         this.target?.commitDraft(text, selection);
+
         if (ownerKey !== null && this.pendingSubmission?.ownerKey === ownerKey) {
           this.pendingSubmission.text = text;
         }
       },
       onStateChange: (state) => {
         if (this.disposed) return;
+
         const recordingStartedAt =
           state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
+
         this.publish({ ...this.snapshot, state, recordingStartedAt });
+
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
+
         if (state.phase === "error") {
           this.pendingSubmission = null;
+
           return;
         }
+
         if (state.phase === "idle" && this.pendingSubmission !== null) {
           const pending = this.pendingSubmission;
           this.pendingSubmission = null;
+
           if (pending.text !== undefined) pending.submit(pending.text);
         }
       },
@@ -279,6 +311,7 @@ export class VoiceInputSession {
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
+
     return () => this.listeners.delete(listener);
   };
 
@@ -286,6 +319,7 @@ export class VoiceInputSession {
 
   readonly subscribeActivity = (listener: () => void): (() => void) => {
     this.activityListeners.add(listener);
+
     return () => this.activityListeners.delete(listener);
   };
 
@@ -297,15 +331,18 @@ export class VoiceInputSession {
     onSpeechStatus?: (status: EnvironmentSpeechStatus) => void,
   ): Promise<void> {
     if (this.disposed) return Promise.resolve();
+
     const busyElsewhere =
       voiceInputBlocksSubmission(this.controller.currentState) &&
       this.target?.ownerKey !== target.ownerKey;
+
     if (busyElsewhere) return Promise.resolve();
     this.pendingSubmission = null;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
     this.publishActivity(SILENT_ACTIVITY);
     this.publish({ ...this.snapshot, target });
+
     return this.controller.start();
   }
 
@@ -326,10 +363,13 @@ export class VoiceInputSession {
     ) {
       return false;
     }
+
     this.pendingSubmission = { ownerKey, submit };
+
     if (this.controller.currentState.phase === "recording") {
       void this.controller.stop();
     }
+
     return true;
   }
 
@@ -363,6 +403,7 @@ export class VoiceInputSession {
 
   private publish(snapshot: VoiceInputSessionSnapshot): void {
     this.snapshot = snapshot;
+
     for (const listener of this.listeners) listener();
   }
 
@@ -370,6 +411,7 @@ export class VoiceInputSession {
     if (activity.level === this.activity.level && activity.preview === this.activity.preview)
       return;
     this.activity = activity;
+
     for (const listener of this.activityListeners) listener();
   }
 }
@@ -388,6 +430,7 @@ function sameKey(session: VoiceInputSession, key: SessionKey): boolean {
 
 function findSession(key: SessionKey): VoiceInputSession | null {
   for (const session of sessions.keys()) if (sameKey(session, key)) return session;
+
   return null;
 }
 
@@ -395,24 +438,31 @@ function findSession(key: SessionKey): VoiceInputSession | null {
 function retainVoiceInputSession(key: SessionKey): () => void {
   const session = findSession(key) ?? new VoiceInputSession(key);
   sessions.set(session, (sessions.get(session) ?? 0) + 1);
+
   for (const listener of registryListeners) listener();
   let released = false;
+
   return () => {
     if (released) return;
     released = true;
     const count = (sessions.get(session) ?? 1) - 1;
+
     if (count > 0) {
       sessions.set(session, count);
+
       return;
     }
+
     sessions.delete(session);
     session.dispose();
+
     for (const listener of registryListeners) listener();
   };
 }
 
 function subscribeRegistry(listener: () => void): () => void {
   registryListeners.add(listener);
+
   return () => registryListeners.delete(listener);
 }
 
@@ -430,8 +480,10 @@ export function useRetainedVoiceInputSession(input: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retains the shared recording session for this destination while mounted
   useEffect(() => {
     if (!ready || !grantId || typeof navigator === "undefined") return;
+
     return retainVoiceInputSession({ prepared, grantId, cloudProvider, cloudModel });
   }, [ready, prepared, grantId, cloudProvider, cloudModel]);
+
   return useSyncExternalStore(subscribeRegistry, () =>
     ready && grantId ? findSession({ prepared, grantId, cloudProvider, cloudModel }) : null,
   );
@@ -442,6 +494,7 @@ const IDLE_SNAPSHOT: VoiceInputSessionSnapshot = {
   target: null,
   recordingStartedAt: null,
 };
+
 const noSubscription = () => () => {};
 
 export function useVoiceInputSessionSnapshot(
@@ -462,6 +515,7 @@ export function useVoiceInputSessionActivity(
     session?.subscribe ?? noSubscription,
     () => session !== null && ownerKey !== null && session.ownerKey === ownerKey,
   );
+
   return useSyncExternalStore(owns && session ? session.subscribeActivity : noSubscription, () =>
     owns && session ? session.getActivity() : SILENT_ACTIVITY,
   );
@@ -473,17 +527,22 @@ const presentationListeners = new Set<() => void>();
 
 export function presentVoiceOwner(ownerKey: string): () => void {
   presentedOwners.set(ownerKey, (presentedOwners.get(ownerKey) ?? 0) + 1);
+
   for (const listener of presentationListeners) listener();
+
   return () => {
     const count = (presentedOwners.get(ownerKey) ?? 1) - 1;
+
     if (count > 0) presentedOwners.set(ownerKey, count);
     else presentedOwners.delete(ownerKey);
+
     for (const listener of presentationListeners) listener();
   };
 }
 
 function subscribePresentation(listener: () => void): () => void {
   presentationListeners.add(listener);
+
   return () => presentationListeners.delete(listener);
 }
 

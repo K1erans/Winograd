@@ -21,6 +21,7 @@ function isOpen(link: ThreadPullRequestLink): boolean {
 function latestUpdatedAt(link: ThreadPullRequestLink): number {
   const value = link.snapshot?.updatedAt ?? link.linkedAt;
   const ms = Date.parse(value);
+
   return Number.isNaN(ms) ? 0 : ms;
 }
 
@@ -72,16 +73,20 @@ export function makeThreadPullRequests(
 
   function normalizeThreadPullRequestKey(key: ThreadPullRequestKeySource): ThreadPullRequestKey {
     const parsed = key.url === undefined ? null : parse(key.url);
+
     const authority =
       key.authority ??
       (parsed?.repository === canonicalRepositoryPath(key.repository.trim()) &&
       parsed.number === key.number
         ? parsed.authority
         : undefined);
+
     const canonical = registry.canonicalRepositoryKey(
       `${(authority ?? key.host).trim().toLowerCase()}/${key.repository.trim().toLowerCase()}`,
     );
+
     const separator = canonical.indexOf("/");
+
     return {
       host: canonical.slice(0, separator),
       repository: canonical.slice(separator + 1),
@@ -94,6 +99,7 @@ export function makeThreadPullRequests(
     fallbackHost?: string,
   ): ThreadPullRequestKey {
     const parsed = parse(linked.url);
+
     if (parsed !== null && parsed.number === linked.number) {
       if (
         parsed.authority !== undefined ||
@@ -102,7 +108,9 @@ export function makeThreadPullRequests(
         return normalizeThreadPullRequestKey(parsed);
       }
     }
+
     let host = fallbackHost;
+
     if (host === undefined) {
       try {
         host = new URL(linked.url).hostname;
@@ -110,6 +118,7 @@ export function makeThreadPullRequests(
         host = "unknown";
       }
     }
+
     return {
       host: host.trim().toLowerCase() || "unknown",
       repository: linked.repository.trim().toLowerCase(),
@@ -130,15 +139,18 @@ export function makeThreadPullRequests(
 
   function normalizedKeyOf(key: ThreadPullRequestKeySource): ThreadPullRequestKey {
     let normalized = normalizedKeys.get(key);
+
     if (normalized === undefined) {
       normalized = normalizeThreadPullRequestKey(key);
       normalizedKeys.set(key, normalized);
     }
+
     return normalized;
   }
 
   function threadPullRequestKeyOf(key: ThreadPullRequestKeySource): string {
     const normalized = normalizedKeyOf(key);
+
     return `${normalized.host}/${normalized.repository}#${normalized.number}`;
   }
 
@@ -146,14 +158,18 @@ export function makeThreadPullRequests(
     links: ReadonlyArray<ThreadPullRequestLink>,
   ): ThreadCurrentPullRequest | null {
     const visible = visibleThreadPullRequests(links);
+
     if (visible.length === 0) return null;
     const open = visible.filter(isOpen);
+
     if (open.length === 1) return { kind: "single", link: open[0]! };
     const chains = resolveThreadPullRequestChains(visible);
+
     if (open.length > 1) {
       const openChains = chains
         .map((chain) => layersFromTop(chain).filter(isOpen))
         .filter((layers) => layers.length > 0);
+
       const ordered =
         openChains.length === 1
           ? openChains[0]!
@@ -164,21 +180,27 @@ export function makeThreadPullRequests(
               }))
               .sort((left, right) => right.newestLinkedAt - left.newestLinkedAt)
               .flatMap((chain) => chain.layers);
+
       return { kind: "stack", open: ordered, top: ordered[0]! };
     }
+
     if (chains.length === 1) {
       return { kind: "single", link: layersFromTop(chains[0]!)[0]! };
     }
+
     let latest = visible[0]!;
     let latestTimestamp = latestUpdatedAt(latest);
+
     for (let index = 1; index < visible.length; index++) {
       const link = visible[index]!;
       const timestamp = latestUpdatedAt(link);
+
       if (timestamp > latestTimestamp) {
         latest = link;
         latestTimestamp = timestamp;
       }
     }
+
     return { kind: "single", link: latest };
   }
 
@@ -186,7 +208,9 @@ export function makeThreadPullRequests(
     links: ReadonlyArray<ThreadPullRequestLink>,
   ): ThreadPullRequestLink | null {
     const current = resolveThreadCurrentPullRequest(links);
+
     if (current === null) return null;
+
     return current.kind === "single" ? current.link : current.top;
   }
 
@@ -198,6 +222,7 @@ export function makeThreadPullRequests(
     const placed = new Set<string>();
 
     const nativeStacks = new Map<string, Array<ThreadPullRequestLink>>();
+
     for (const link of visible) {
       if (link.stack === null) continue;
       const key = normalizedKeyOf(link);
@@ -206,16 +231,20 @@ export function makeThreadPullRequests(
       members.push(link);
       nativeStacks.set(stackKey, members);
     }
+
     for (const members of nativeStacks.values()) {
       // Saved snapshots can lag behind newer members of the same stack.
       const memberNumbers = new Set(members.map((member) => member.number));
       let layers = members[0]!.stack!.layers;
       let coverage = layers.filter((layer) => memberNumbers.has(layer.number)).length;
+
       for (const member of members.slice(1)) {
         const candidate = member.stack!.layers;
+
         const candidateCoverage = candidate.filter((layer) =>
           memberNumbers.has(layer.number),
         ).length;
+
         if (
           candidateCoverage > coverage ||
           (candidateCoverage === coverage && candidate.length > layers.length)
@@ -224,66 +253,85 @@ export function makeThreadPullRequests(
           coverage = candidateCoverage;
         }
       }
+
       const order = new Map(layers.map((layer, index) => [layer.number, index]));
       members.sort(
         (left, right) =>
           (order.get(left.number) ?? layers.length) - (order.get(right.number) ?? layers.length),
       );
+
       for (const member of members) placed.add(threadPullRequestKeyOf(member));
       chains.push({ kind: "native", layers: members, depths: members.map((_, index) => index) });
     }
 
     const remaining = visible.filter((link) => !placed.has(threadPullRequestKeyOf(link)));
+
     const branchKey = (link: ThreadPullRequestLink, branch: string) => {
       const key = normalizedKeyOf(link);
+
       return `${key.host}/${key.repository}:${branch}`;
     };
+
     const byHead = new Map<string, ThreadPullRequestLink | null>();
+
     for (const link of remaining) {
       if (link.snapshot === null) continue;
       const key = branchKey(link, link.snapshot.headBranch);
       byHead.set(key, byHead.has(key) ? null : link);
     }
+
     const parentOf = (link: ThreadPullRequestLink) => {
       if (link.snapshot === null) return undefined;
       const parent = byHead.get(branchKey(link, link.snapshot.baseBranch));
+
       return parent == null || parent === link ? undefined : parent;
     };
+
     const children = new Map<string, Array<ThreadPullRequestLink>>();
+
     for (const link of remaining) {
       const parent = parentOf(link);
+
       if (parent === undefined) continue;
       const key = threadPullRequestKeyOf(parent);
       const siblings = children.get(key) ?? [];
       siblings.push(link);
       children.set(key, siblings);
     }
+
     for (const base of remaining) {
       if (parentOf(base) !== undefined) continue;
       const layers: Array<ThreadPullRequestLink> = [];
       const depths: Array<number> = [];
+
       const pending: Array<{ readonly link: ThreadPullRequestLink; readonly depth: number }> = [
         { link: base, depth: 0 },
       ];
+
       for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
         const key = threadPullRequestKeyOf(next.link);
+
         // Two links with one identity would otherwise share a child list and expand forever.
         if (placed.has(key)) continue;
         placed.add(key);
         layers.push(next.link);
         depths.push(next.depth);
         const below = children.get(key) ?? [];
+
         for (let index = below.length - 1; index >= 0; index -= 1) {
           pending.push({ link: below[index]!, depth: next.depth + 1 });
         }
       }
+
       if (layers.length > 0) chains.push({ kind: "derived", layers, depths });
     }
+
     for (const link of remaining) {
       if (!placed.has(threadPullRequestKeyOf(link))) {
         chains.push({ kind: "derived", layers: [link], depths: [0] });
       }
     }
+
     return chains;
   }
 
@@ -291,8 +339,10 @@ export function makeThreadPullRequests(
     pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined,
   ): ThreadPullRequestBadge | null {
     const visible = visibleThreadPullRequests(pullRequests ?? []);
+
     if (visible.length === 0) return null;
     const states = visible.map((link) => link.snapshot?.state ?? "open");
+
     const state = visible.every((link) => link.snapshot?.state === "open" && link.snapshot.isDraft)
       ? "draft"
       : states.includes("open")
@@ -300,10 +350,13 @@ export function makeThreadPullRequests(
         : states.every((entry) => entry === "merged")
           ? "merged"
           : "closed";
+
     const chains = resolveThreadPullRequestChains(visible);
+
     if (visible.length > 1 && chains.length === 1) {
       return { kind: "stack", layers: visible.length, state };
     }
+
     return { kind: "pull-request", others: visible.length - 1, state };
   }
 
@@ -314,6 +367,7 @@ export function makeThreadPullRequests(
   }): ReadonlyArray<ThreadPullRequestLink> {
     if (thread.pullRequests !== undefined) return thread.pullRequests;
     const linked = thread.linkedPullRequest;
+
     return linked == null
       ? []
       : [
@@ -363,6 +417,7 @@ export interface PullRequestListLine {
 
 function chainKeyOf(chain: ThreadPullRequestChain): string {
   const bottom = chain.layers[0]!;
+
   return `${bottom.host}/${bottom.repository}#${bottom.number}`;
 }
 
@@ -374,8 +429,10 @@ export function pullRequestListLines(
       Math.max(...right.layers.map(latestUpdatedAt)) -
       Math.max(...left.layers.map(latestUpdatedAt)),
   );
+
   return ordered.flatMap((chain) => {
     const chainKey = chainKeyOf(chain);
+
     return chain.layers.map((link, index) => ({
       link,
       depth: chain.depths[index]!,

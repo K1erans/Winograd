@@ -6,7 +6,21 @@ import { mcpAppRelayDocument } from "./mcpAppRelayDocument";
 const SECRET = "secret";
 const REQUEST = { jsonrpc: "2.0", id: 1, method: "resources/read", params: { uri: "ui://a" } };
 
-type Listener = (event: unknown) => void;
+type RelayValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | RelayObject
+  | ReadonlyArray<RelayValue>
+  | ((...args: never[]) => void);
+
+interface RelayObject {
+  readonly [key: string]: RelayValue;
+}
+
+type Listener = (event: RelayObject) => void;
 
 // Runs the relay page's script against stand-ins for the page, its app frame and React Native.
 function runRelay() {
@@ -15,11 +29,13 @@ function runRelay() {
   const relayed: Array<unknown> = [];
   const toFrameWindow: Array<unknown> = [];
   const listeners = new Map<string, Listener>();
+
   const frameWindow = {
-    postMessage: (message: unknown) => {
+    postMessage: (message: RelayValue) => {
       toFrameWindow.push(message);
     },
   };
+
   const frame = {
     contentWindow: frameWindow,
     src: "",
@@ -27,18 +43,23 @@ function runRelay() {
       listeners.set(`frame:${type}`, listener);
     },
   };
+
   const page = {
     ReactNativeWebView: {
       postMessage: (text: string) => {
+        // SAFETY: the relay script only posts JSON envelopes of this shape to React Native.
         const envelope = JSON.parse(text) as { readonly secret: string; readonly message: unknown };
+
         if (envelope.secret === SECRET) relayed.push(envelope.message);
       },
     },
     addEventListener: (type: string, listener: Listener) => {
       listeners.set(type, listener);
     },
-    __t3McpAppReceive: undefined as ((message: unknown) => void) | undefined,
+    // SAFETY: an empty seed widened to the values tests assign later.
+    __t3McpAppReceive: undefined as ((message: RelayValue) => void) | undefined,
   };
+
   // The relay exists only as page source; this runs that source.
   new Function("window", "document", "navigator", "location", script)(
     page,
@@ -46,13 +67,14 @@ function runRelay() {
     {},
     { origin: "null" },
   );
+
   return {
     relayed,
     toFrameWindow,
-    fromFrame: (data: unknown, ports: ReadonlyArray<unknown> = []) =>
+    fromFrame: (data: RelayValue, ports: ReadonlyArray<RelayValue> = []) =>
       listeners.get("message")!({ source: frameWindow, data, ports }),
     frameLoaded: () => listeners.get("frame:load")!({}),
-    toApp: (message: unknown) => page.__t3McpAppReceive!(message),
+    toApp: (message: RelayValue) => page.__t3McpAppReceive!(message),
   };
 }
 
@@ -76,9 +98,11 @@ it("relays nothing for a frame whose document did not hand over a port", () => {
 it("relays a message once the document that handed over the port confirms it", () => {
   const relay = runRelay();
   const toPort: Array<unknown> = [];
+
   const port = {
+    // SAFETY: an empty seed widened to the values tests assign later.
     onmessage: undefined as Listener | undefined,
-    postMessage: (message: unknown) => {
+    postMessage: (message: RelayValue) => {
       toPort.push(message);
     },
   };

@@ -28,16 +28,23 @@ vi.mock(import("./presentation"), async (original) => ({
     connectedEnvironmentIdsAtom: Atom.make([EnvironmentId.make("device-loading")]),
   },
 }));
+
 vi.mock(import("../hooks/useSettings"), () => ({
+  // SAFETY: the device panel reads only browserAutoShowFloatingPreview.
   getClientSettings: (() => ({ browserAutoShowFloatingPreview: true })) as never,
-  useClientSettings: ((
-    select: (settings: { browserAutoShowFloatingPreview: boolean }) => unknown,
-  ) => select({ browserAutoShowFloatingPreview: true })) as never,
+  // SAFETY: as above, selectors read only browserAutoShowFloatingPreview.
+  useClientSettings: (<T,>(select: (settings: { browserAutoShowFloatingPreview: boolean }) => T) =>
+    select({ browserAutoShowFloatingPreview: true })) as never,
 }));
-vi.mock(import("./use-atom-command"), () => {
-  const run = () => Promise.resolve({ _tag: "Success", value: {} });
+
+vi.mock(import("./use-atom-command"), async () => {
+  const { AsyncResult } = await import("effect/reactivity");
+  const run = () => Promise.resolve(AsyncResult.success({}));
+
+  // SAFETY: the panel only awaits the settled result of each command.
   return { useAtomCommand: (() => run) as never };
 });
+
 vi.mock(import("../components/device/DeviceHostUpdates"), () => ({
   DeviceHostUpdates: () => null,
 }));
@@ -45,14 +52,18 @@ vi.mock(import("../components/device/DeviceHostUpdates"), () => ({
 it("baselines the first device snapshot without reopening dismissed devices", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1280, 800);
+
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
   };
+
   const threadRef = {
     environmentId: EnvironmentId.make("device-loading"),
     threadId: ThreadId.make("thread"),
   };
+
   const threadKey = scopedThreadKey(threadRef);
+
   const snapshot: DeviceServiceState = {
     hosts: [],
     hostStatus: "ready",
@@ -82,28 +93,35 @@ it("baselines the first device snapshot without reopening dismissed devices", as
     hubBasePath: "/api/device-hub",
     revision: 1,
   };
+
   const registry = appAtomRegistry;
   resetDeviceSessionBaselinesForTests();
   using _baselines = { [Symbol.dispose]: resetDeviceSessionBaselinesForTests };
   const stateAtom = Atom.make<AsyncResult.AsyncResult<DeviceServiceState>>(AsyncResult.initial());
   using _subscription = vi.spyOn(deviceEnvironment, "state").mockReturnValue(stateAtom);
+
   using _store = {
     [Symbol.dispose]: () => usePreviewMiniPlayerStore.getState().removeThread(threadRef),
   };
+
   using _following = { [Symbol.dispose]: startAgentOpenedPreviews() };
   let loaded = false;
+
   function Probe() {
     const device = useDeviceState(threadRef.environmentId);
     useEffect(() => {
       loaded = device.loaded;
     }, [device.loaded]);
+
     return null;
   }
+
   await using _screen = await render(
     <RegistryContext.Provider value={registry}>
       <Probe />
     </RegistryContext.Provider>,
   );
+
   const initiallyLoaded = loaded;
   await act(() => registry.set(stateAtom, AsyncResult.success(snapshot)));
   expect(usePreviewMiniPlayerStore.getState().byThreadKey[threadKey]).toBeUndefined();
@@ -136,9 +154,11 @@ it("baselines the first device snapshot without reopening dismissed devices", as
 
 it("reports a failed first device load and retries it", async () => {
   let attempts = 0;
+
   const stateAtom = Atom.make(
     (): AsyncResult.AsyncResult<DeviceServiceState, EnvironmentAuthorizationError> => {
       attempts += 1;
+
       return attempts === 1
         ? AsyncResult.fail(
             new EnvironmentAuthorizationError({
@@ -159,9 +179,11 @@ it("reports a failed first device load and retries it", async () => {
           });
     },
   ).pipe(Atom.keepAlive);
+
   const registry = AtomRegistry.make();
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
   using _subscription = vi.spyOn(deviceEnvironment, "state").mockReturnValue(stateAtom);
+
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
       <DevicePanel

@@ -72,9 +72,10 @@ export interface SubscriptionUsageSnapshot {
 const SNAPSHOT_MAX_AGE = 15 * 60_000;
 export const WIDGET_REFRESH_INTERVAL = 5 * 60_000;
 
-export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>) {
+export function createWidgetRefresher<Id, Result>(refresh: (id: Id) => Promise<Result>) {
   const attempted = new Map<Id, number>();
   const pending = new Set<Id>();
+
   return async (connected: readonly Id[], now: number) => {
     await Promise.allSettled(
       connected.map(async (id) => {
@@ -82,6 +83,7 @@ export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>)
           return;
         attempted.set(id, now);
         pending.add(id);
+
         try {
           await refresh(id);
         } finally {
@@ -96,16 +98,20 @@ export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>)
 function accountName(account: LimitAccount, resolve: MessageResolver) {
   if (account.displayName && !account.displayName.includes("@")) return account.displayName;
   const email = account.email ?? account.displayName;
+
   if (!email?.includes("@"))
     return resolve(msg("Account", { $context: "an unnamed provider account" }));
   const [local = "", domain = ""] = email.split("@");
+
   return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
 }
 
 function clockLabel(at: number, from: number) {
   const time = { hour: "numeric", minute: "2-digit" } as const;
+
   if (new Date(at).toDateString() === new Date(from).toDateString())
     return new Date(at).toLocaleTimeString(undefined, time);
+
   return new Date(at).toLocaleString(
     undefined,
     at - from < 6 * 86_400_000 ? { weekday: "short", ...time } : { month: "short", day: "numeric" },
@@ -117,24 +123,30 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
   // Redacted initials can collide, and the widget keys segments by name.
   const taken = new Set(bases);
   const used = new Set<string>();
+
   return window.columns.map((column, index) => {
     const base = bases[index] ?? "";
     let name = base;
+
     if (used.has(name)) {
       let count = 2;
+
       while (taken.has(`${base}${count}`)) count += 1;
       name = `${base}${count}`;
       taken.add(name);
     }
+
     used.add(name);
     const color = normalizeProviderAccentColor(column.account.accentColor);
     // expo-widgets cannot convert an explicit undefined into a Kotlin value.
     const account = { name, ...(color && { color }) };
+
     if (column.window === null) return account;
     const checkedAt = Date.parse(column.account.limits.checkedAt);
     const resetsAt = column.window.resetsAt ? Date.parse(column.window.resetsAt) : NaN;
     // A reset at or before the observation already happened.
     const reset = resetsAt > checkedAt;
+
     return {
       ...account,
       remaining: remainingPercent(column.window),
@@ -217,52 +229,69 @@ function subscriptionUsageProps(
   resolve: MessageResolver,
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
-  const checked = accounts
-    .filter((account) => account.driver === "codex" || account.driver === "claudeAgent")
-    .map((account) => Date.parse(account.limits.checkedAt));
+
+  const checked = accounts.flatMap((account) =>
+    account.driver === "codex" || account.driver === "claudeAgent"
+      ? [Date.parse(account.limits.checkedAt)]
+      : [],
+  );
+
   return {
     checkedAt: checked.length > 0 && checked.every(Number.isFinite) ? Math.min(...checked) : 0,
-    providers: (["codex", "claudeAgent"] as const)
-      .filter(
-        (driver) =>
-          configuredDrivers.has(driver) || accounts.some((account) => account.driver === driver),
-      )
-      .map((driver) => {
-        const pool = pools.find((candidate) => candidate.driver === driver);
-        const name = driver === "codex" ? "Codex" : "Claude";
-        const kind = driver === "codex" ? "codex" : "claude";
-        const colors = { light: providerColors("light")[kind], dark: providerColors("dark")[kind] };
-        if (!pool)
-          return {
+    providers: (["codex", "claudeAgent"] as const).flatMap((driver) => {
+      if (
+        !configuredDrivers.has(driver) &&
+        !accounts.some((account) => account.driver === driver)
+      ) {
+        return [];
+      }
+
+      const pool = pools.find((candidate) => candidate.driver === driver);
+      const name = driver === "codex" ? "Codex" : "Claude";
+      const kind = driver === "codex" ? "codex" : "claude";
+      const colors = { light: providerColors("light")[kind], dark: providerColors("dark")[kind] };
+
+      if (!pool) {
+        return [
+          {
             name,
             colors,
             detail: resolve(msg("No limits available")),
             windows: [],
             expiresAt: 0,
             totalWindows: 0,
-          };
-        const checkedAt = Math.min(...pool.accounts.map((a) => Date.parse(a.limits.checkedAt)));
-        const expiresAt = Math.min(
-          checkedAt + SNAPSHOT_MAX_AGE,
-          ...pool.windows.flatMap((window) =>
-            window.resets.filter(isUpcoming).map((reset) => reset.at),
-          ),
-        );
-        const fresh = Number.isFinite(expiresAt) && expiresAt > now;
-        const sortedWindows = [...pool.windows].sort(
-          (a, b) => a.remainingPercent - b.remainingPercent,
-        );
-        const selectedWindows = [
-          ...new Set([
-            sortedWindows.find((window) => window.kind === "session"),
-            sortedWindows.find((window) => window.kind === "weekly"),
-            ...sortedWindows,
-          ]),
-        ]
-          .filter((window) => window !== undefined)
-          .slice(0, maxWindowsPerProvider)
-          .sort((a, b) => a.remainingPercent - b.remainingPercent);
-        return {
+          },
+        ];
+      }
+
+      const checkedAt = Math.min(...pool.accounts.map((a) => Date.parse(a.limits.checkedAt)));
+
+      const expiresAt = Math.min(
+        checkedAt + SNAPSHOT_MAX_AGE,
+        ...pool.windows.flatMap((window) =>
+          window.resets.filter(isUpcoming).map((reset) => reset.at),
+        ),
+      );
+
+      const fresh = Number.isFinite(expiresAt) && expiresAt > now;
+
+      const sortedWindows = [...pool.windows].sort(
+        (a, b) => a.remainingPercent - b.remainingPercent,
+      );
+
+      const selectedWindows = [
+        ...new Set([
+          sortedWindows.find((window) => window.kind === "session"),
+          sortedWindows.find((window) => window.kind === "weekly"),
+          ...sortedWindows,
+        ]),
+      ]
+        .filter((window) => window !== undefined)
+        .slice(0, maxWindowsPerProvider)
+        .sort((a, b) => a.remainingPercent - b.remainingPercent);
+
+      return [
+        {
           name,
           colors,
           detail: !fresh
@@ -292,8 +321,9 @@ function subscriptionUsageProps(
                 accounts: widgetAccounts(window, resolve),
               }))
             : [],
-        };
-      }),
+        },
+      ];
+    }),
   };
 }
 
@@ -305,17 +335,16 @@ export function buildSubscriptionUsageSnapshot(
 ): SubscriptionUsageSnapshot {
   const configuredDrivers = new Set(
     [...presentations.values()].flatMap((presentation) =>
-      (presentation.serverConfig?.providers ?? [])
-        // Servers report default-enabled drivers even when their CLI is missing.
-        .filter(
-          (provider) =>
-            provider.enabled &&
-            provider.installed &&
-            provider.usageLimits?.unavailable?.reason !== "unsupported",
-        )
-        .map((provider) => provider.driver),
+      (presentation.serverConfig?.providers ?? []).flatMap((provider) =>
+        provider.enabled &&
+        provider.installed &&
+        provider.usageLimits?.unavailable?.reason !== "unsupported"
+          ? [provider.driver]
+          : [],
+      ),
     ),
   );
+
   const props = subscriptionUsageProps(
     collectLimitAccounts(presentations),
     0,
@@ -323,6 +352,7 @@ export function buildSubscriptionUsageSnapshot(
     maxWindowsPerProvider,
     resolve,
   );
+
   return {
     ...props,
     url,
@@ -338,6 +368,7 @@ export function subscriptionUsageTimeline(snapshot: SubscriptionUsageSnapshot, n
   const deadlines = [...new Set(snapshot.providers.map((p) => p.expiresAt))]
     .filter((deadline) => deadline > now)
     .sort((a, b) => a - b);
+
   return [now, ...deadlines].map((date) => ({
     date: new Date(date),
     props: {

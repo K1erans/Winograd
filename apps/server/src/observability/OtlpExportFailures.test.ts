@@ -23,8 +23,10 @@ const failures = (reason: string) =>
 describe("OtlpExportFailures", () => {
   it.effect("counts each failed attempt by reason and leaves successes alone", () => {
     const outcomes: Array<number | "transport"> = [503, "transport", 200];
+
     const client = HttpClient.make((request) => {
       const outcome = outcomes.shift() ?? 200;
+
       return outcome === "transport"
         ? Effect.fail(
             new HttpClientError.HttpClientError({
@@ -35,6 +37,7 @@ describe("OtlpExportFailures", () => {
             HttpClientResponse.fromWeb(request, new Response(null, { status: outcome })),
           );
     });
+
     const serialization = OtlpSerialization.OtlpSerialization.of({
       traces: () => HttpBody.empty,
       metrics: () => HttpBody.empty,
@@ -42,6 +45,7 @@ describe("OtlpExportFailures", () => {
         throw new Error("unencodable attribute");
       },
     });
+
     const layer = OtlpExportFailures.layer("logs").pipe(
       Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
       Layer.provide(Layer.succeed(OtlpSerialization.OtlpSerialization, serialization)),
@@ -62,6 +66,7 @@ describe("OtlpExportFailures", () => {
           reason: "transport",
         }),
       );
+
       // OTLP marks the sum monotonic only for an incremental counter.
       assert.isTrue(transport.incremental);
       assert.deepStrictEqual(

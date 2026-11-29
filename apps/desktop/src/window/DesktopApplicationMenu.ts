@@ -8,7 +8,7 @@ import type { DesktopUpdateChannel } from "@t3tools/contracts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
-import { makeComponentLogger } from "../app/DesktopObservability.ts";
+import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
@@ -42,9 +42,9 @@ type DesktopApplicationMenuRuntimeServices =
   | DesktopWindow.DesktopWindow
   | ElectronDialog.ElectronDialog;
 
-const { logInfo: logUpdaterInfo } = makeComponentLogger("desktop-updater");
+const { logInfo: logUpdaterInfo } = DesktopObservability.makeComponentLogger("desktop-updater");
 
-const { logError: logMenuError } = makeComponentLogger("desktop-menu");
+const { logError: logMenuError } = DesktopObservability.makeComponentLogger("desktop-menu");
 
 const dispatchMenuAction = Effect.fn("desktop.menu.dispatchMenuAction")(function* (
   action: string,
@@ -107,6 +107,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       defaultId: 0,
       cancelId: 1,
     });
+
     if (response === 0) yield* updates.download;
   } else if (updateState.status === "downloading") {
     yield* electronDialog.showMessageBox({
@@ -122,6 +123,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
     });
   } else if (updateState.status === "downloaded") {
     const version = updateState.downloadedVersion ?? updateState.availableVersion;
+
     const { response } = yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("Update ready")),
@@ -134,6 +136,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       defaultId: 0,
       cancelId: 1,
     });
+
     if (response === 0) yield* updates.install;
   } else if (updateState.status === "error") {
     yield* electronDialog.showMessageBox({
@@ -161,6 +164,7 @@ const handleCheckForUpdatesMenuClick = Effect.gen(function* () {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
   const disabledReason = yield* updates.disabledReason;
+
   if (Option.isSome(disabledReason)) {
     yield* logUpdaterInfo("manual update check requested, but updates are disabled", {
       disabledReason: disabledReason.value,
@@ -172,6 +176,7 @@ const handleCheckForUpdatesMenuClick = Effect.gen(function* () {
       detail: disabledReason.value,
       buttons: [m(msg("OK"))],
     });
+
     return;
   }
 
@@ -202,6 +207,7 @@ export const make = Effect.gen(function* () {
         Effect.withSpan("desktop.menu.action"),
         Effect.catchCause((cause) => {
           const error = new DesktopApplicationMenuActionError({ action, cause });
+
           return logMenuError(error.message, { error });
         }),
       ),
@@ -212,9 +218,11 @@ export const make = Effect.gen(function* () {
     const checkForUpdatesClick = () => {
       runMenuEffect("check-for-updates", handleCheckForUpdatesMenuClick);
     };
+
     const settingsClick = () => {
       runMenuEffect("open-settings", dispatchMenuAction("open-settings"));
     };
+
     const pasteAsTextClick = (
       _item: Electron.MenuItem,
       _window: Electron.BaseWindow | undefined,
@@ -226,16 +234,21 @@ export const make = Effect.gen(function* () {
         if (environment.platform === "darwin") {
           runSync(electronMenu.pasteAndMatchStyle);
         }
+
         return;
       }
+
       runMenuEffect("paste-as-text", dispatchMenuAction("paste-as-text"));
     };
+
     const zoomClick = (direction: DesktopWindow.MainWindowZoomDirection) => () => {
       runMenuEffect(`zoom-${direction}`, zoomMainWindow(direction));
     };
+
     const mainContentsClick = (command: DesktopWindow.MainWindowContentsCommand) => () => {
       runMenuEffect(command, runMainContentsCommand(command));
     };
+
     const template: Electron.MenuItemConstructorOptions[] = [];
 
     if (environment.platform === "darwin") {
@@ -435,6 +448,7 @@ export const make = Effect.gen(function* () {
   const applySavedLanguage = Effect.gen(function* () {
     if (Option.isNone(clientSettings)) return;
     const saved = yield* clientSettings.value.get.pipe(Effect.orElseSucceed(() => Option.none()));
+
     if (Option.isSome(saved)) {
       yield* applyLanguage(saved.value.language).pipe(
         Effect.provideService(ElectronApp.ElectronApp, electronApp),
@@ -443,6 +457,7 @@ export const make = Effect.gen(function* () {
   });
 
   let rebuildsOnLocaleChange = false;
+
   return DesktopApplicationMenu.of({
     configure: applySavedLanguage.pipe(
       Effect.andThen(configure),

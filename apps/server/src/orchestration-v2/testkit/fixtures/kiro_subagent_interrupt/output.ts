@@ -2,21 +2,23 @@ import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t3tools/contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
-import { assertSemanticProjectionIntegrity, projectionFor } from "../shared.ts";
+import { assertSemanticProjectionIntegrity, field, projectionFor, replayFrame } from "../shared.ts";
 
 /** Tool call ids Kiro reported `failed` after T3's `session/cancel`. */
 export function kiroFailedAfterCancel(transcript: ProviderReplayTranscript): Array<string> {
   const cancelIndex = transcript.entries.findIndex(
     (entry) => entry.type === "expect_outbound" && entry.label === "notification:session/cancel",
   );
+
   assert.isAtLeast(cancelIndex, 0, "Stop must reach Kiro as session/cancel");
+
   return transcript.entries.slice(cancelIndex).flatMap((entry) => {
     if (entry.type !== "emit_inbound") return [];
-    const params = Reflect.get(Object(entry.frame), "params");
-    const update = Reflect.get(Object(params), "update");
-    return Reflect.get(Object(update), "sessionUpdate") === "tool_call_update" &&
-      Reflect.get(Object(update), "status") === "failed"
-      ? [String(Reflect.get(Object(update), "toolCallId"))]
+    const update = field(field(replayFrame(entry), "params"), "update");
+
+    return field(update, "sessionUpdate") === "tool_call_update" &&
+      field(update, "status") === "failed"
+      ? [String(field(update, "toolCallId"))]
       : [];
   });
 }
@@ -49,8 +51,10 @@ export function assertKiroSubagentInterruptOutput(
   assert.lengthOf(projection.subagents, 1);
   const subagent = projection.subagents[0]!;
   assert.equal(subagent.status, "interrupted");
+
   if (subagent.childThreadId === null) throw new Error("The subagent has no child thread");
   const child = result.projections.get(subagent.childThreadId);
+
   if (child === undefined) throw new Error("The child thread has no projection");
   const tools = child.turnItems.filter((item) => item.type === "dynamic_tool");
   assert.isNotEmpty(tools);

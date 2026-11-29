@@ -15,7 +15,7 @@ export interface PierreIconResolution {
 
 const PIERRE_ICON_SPRITE_ID = "t3code-pierre-file-icon-sprite";
 
-const DOCUMENT_ICON_COLORS: Readonly<Record<string, string>> = {
+const DOCUMENT_ICON_COLORS = {
   "t3-file-icon-pdf": "light-dark(#d52c36, #ff6762)",
   "t3-file-icon-word": "light-dark(#1a85d4, #69b1ff)",
   "t3-file-icon-spreadsheet": "light-dark(#199f43, #5ecc71)",
@@ -246,43 +246,43 @@ export const T3_PIERRE_ICONS = {
 
 const completeIconResolver = createFileTreeIconResolver(T3_PIERRE_ICONS);
 
-const LANGUAGE_EXTENSION_ALIASES: Record<string, string> = {
-  bash: "sh",
-  csharp: "cs",
-  elixir: "ex",
-  haskell: "hs",
-  javascript: "js",
-  jsx: "jsx",
-  kotlin: "kt",
-  markdown: "md",
-  mdx: "mdx",
-  plaintext: "txt",
-  powershell: "ps1",
-  python: "py",
-  ruby: "rb",
-  rust: "rs",
-  shell: "sh",
-  shellscript: "sh",
-  swift: "swift",
-  typescript: "ts",
-  tsx: "tsx",
-  yaml: "yml",
-};
+const LANGUAGE_EXTENSION_ALIASES = new Map<string, string>([
+  ["bash", "sh"],
+  ["csharp", "cs"],
+  ["elixir", "ex"],
+  ["haskell", "hs"],
+  ["javascript", "js"],
+  ["jsx", "jsx"],
+  ["kotlin", "kt"],
+  ["markdown", "md"],
+  ["mdx", "mdx"],
+  ["plaintext", "txt"],
+  ["powershell", "ps1"],
+  ["python", "py"],
+  ["ruby", "rb"],
+  ["rust", "rs"],
+  ["shell", "sh"],
+  ["shellscript", "sh"],
+  ["swift", "swift"],
+  ["typescript", "ts"],
+  ["tsx", "tsx"],
+  ["yaml", "yml"],
+]);
 
 export function basenameOfPath(pathValue: string): string {
   const slashIndex = pathValue.lastIndexOf("/");
+
   return slashIndex === -1 ? pathValue : pathValue.slice(slashIndex + 1);
 }
 
-const LANGUAGE_FILE_NAMES: Record<string, string> = {
-  dockerfile: "Dockerfile",
-};
+const LANGUAGE_FILE_NAMES = new Map<string, string>([["dockerfile", "Dockerfile"]]);
 
 export function syntheticFileNameForLanguageId(languageId: string): string {
   const normalized = languageId.toLowerCase();
+
   return (
-    LANGUAGE_FILE_NAMES[normalized] ??
-    `file.${LANGUAGE_EXTENSION_ALIASES[normalized] ?? normalized}`
+    LANGUAGE_FILE_NAMES.get(normalized) ??
+    `file.${LANGUAGE_EXTENSION_ALIASES.get(normalized) ?? normalized}`
   );
 }
 
@@ -293,8 +293,10 @@ export function resolvePierreIconForEntry(
 ): PierreIconResolution | null {
   if (kind === "directory") return null;
   const icon = completeIconResolver.resolveIcon("file-tree-icon-file", pathValue);
+
   if (icon?.name === "file-tree-builtin-image" && icon.token === undefined)
     return { ...icon, token: "image" };
+
   return icon?.token === "default" && mimeType
     ? completeIconResolver.resolveIcon(
         "file-tree-icon-file",
@@ -303,17 +305,18 @@ export function resolvePierreIconForEntry(
     : icon;
 }
 
-const DOCUMENT_CHIP_KINDS: Readonly<Record<string, ContextChipAccentKind>> = {
-  "t3-file-icon-pdf": "doc-pdf",
-  "t3-file-icon-word": "doc-word",
-  "t3-file-icon-spreadsheet": "doc-spreadsheet",
-  "t3-file-icon-slides": "doc-slides",
-  "t3-file-icon-epub": "doc-epub",
-};
+const DOCUMENT_CHIP_KINDS = new Map<string, ContextChipAccentKind>([
+  ["t3-file-icon-pdf", "doc-pdf"],
+  ["t3-file-icon-word", "doc-word"],
+  ["t3-file-icon-spreadsheet", "doc-spreadsheet"],
+  ["t3-file-icon-slides", "doc-slides"],
+  ["t3-file-icon-epub", "doc-epub"],
+]);
 
 export function documentChipKindForFileName(fileName: string) {
   const icon = resolvePierreIconForEntry(fileName, "file");
-  return icon ? DOCUMENT_CHIP_KINDS[icon.name] : undefined;
+
+  return icon ? DOCUMENT_CHIP_KINDS.get(icon.name) : undefined;
 }
 
 export function hasSpecificPierreIconForFileName(fileName: string): boolean {

@@ -41,9 +41,12 @@ async function tailnetAddress(): Promise<string> {
       (result) => result.stdout,
       () => "",
     );
+
     const address = stdout.trim().split("\n")[0];
+
     if (address) return address;
   }
+
   throw new Error("No Tailscale IPv4 address: pool devices reach Metro and the fixture over it.");
 }
 
@@ -62,6 +65,7 @@ async function mapConcurrent<T, R>(
       }
     }),
   );
+
   return results;
 }
 
@@ -86,12 +90,16 @@ async function issuePairUrl(
     ],
     { cwd: REPO_ROOT },
   );
+
+  // SAFETY: the pair command's --json output is one object that may carry pairUrl.
   const { pairUrl } = JSON.parse(
     stdout.slice(stdout.indexOf("{"), stdout.lastIndexOf("}") + 1),
   ) as {
     pairUrl?: string;
   };
+
   if (!pairUrl) throw new Error("The pairing command returned no pairUrl.");
+
   return pairUrl;
 }
 
@@ -107,6 +115,7 @@ async function runPose(
   await NodeFSP.mkdir(directory, { recursive: true });
   const steps: StepResult[] = [];
   let device: Device | null = null;
+
   try {
     log(pose.id, `leasing ${pose.device}`);
     device = await Device.lease(pose, pool, runId);
@@ -116,16 +125,20 @@ async function runPose(
     await device.launch(metroUrl);
     log(pose.id, "pairing and walking the app");
     await runJourney(device, directory, pair, steps);
+
     return { pose, steps };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+
     if (!device) return { pose, steps, error: message };
     // What the device showed when the journey stopped is usually the whole diagnosis.
     const stopped = NodePath.join(directory, "stopped.png");
+
     const shot = await device.screenshot(stopped).then(
       () => stopped,
       () => undefined,
     );
+
     const labels = await device.snapshot().then(
       (snapshot) =>
         snapshot.nodes
@@ -135,12 +148,10 @@ async function runPose(
           .join(" | "),
       () => "",
     );
-    return {
-      pose,
-      steps,
-      error: labels ? `${message} (screen: ${labels})` : message,
-      ...(shot ? { stopped: shot } : {}),
-    };
+
+    return shot
+      ? { pose, steps, error: labels ? `${message} (screen: ${labels})` : message, stopped: shot }
+      : { pose, steps, error: labels ? `${message} (screen: ${labels})` : message };
   } finally {
     await device?.release();
   }
@@ -148,30 +159,38 @@ async function runPose(
 
 async function main() {
   const args = NodeProcess.argv.slice(2);
+
   if (args.includes("--list")) {
     for (const pose of POSES)
       NodeProcess.stdout.write(
         `${pose.id}\t${pose.device}${pose.pending ? `\t(pending: ${pose.pending})` : ""}\n`,
       );
+
     return;
   }
+
   const values = (flag: string) =>
     args.flatMap((arg, index) => (args[index - 1] === flag ? [arg] : []));
+
   const selected = values("--pose");
   const unknown = selected.filter((id) => !POSES.some((pose) => pose.id === id));
+
   if (unknown.length) throw new Error(`Unknown pose ${unknown.join(", ")}. Run with --list.`);
   const platforms = values("--platform");
+
   const poses = POSES.filter(
     (pose) =>
       (selected.length === 0 ? !pose.pending : selected.includes(pose.id)) &&
       (platforms.length === 0 || platforms.includes(pose.platform)),
   );
+
   const concurrencyFlag = values("--concurrency")[0];
   const concurrency = concurrencyFlag ? Number(concurrencyFlag) : undefined;
   const review = !args.includes("--no-review");
 
   const agentDeviceUrl = NodeProcess.env.SIMLOCK_AGENT_DEVICE_URL;
   const token = NodeProcess.env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
+
   if (!agentDeviceUrl || !token)
     throw new Error(
       "Set SIMLOCK_AGENT_DEVICE_URL (<gateway>/v1/agent-device) and AGENT_DEVICE_DAEMON_AUTH_TOKEN (a Simlock agent token) to run on the device pool.",
@@ -193,6 +212,7 @@ async function main() {
     }),
     { mode: 0o600 },
   );
+
   const pool: Pool = {
     repoRoot: REPO_ROOT,
     agentDevice: NodePath.join(REPO_ROOT, "scripts/node_modules/agent-device/bin/agent-device.mjs"),
@@ -203,13 +223,16 @@ async function main() {
 
   const servers: NodeChildProcess.ChildProcess[] = [];
   let metro: NodeChildProcess.ChildProcess | null = null;
+
   try {
     log("e2e", "starting the fixture server");
+
     const [environment] = await startShowcaseEnvironments(
       rootDir,
       (server) => servers.push(server),
       SHOWCASE_ENVIRONMENTS.slice(0, 1),
     );
+
     if (!environment) throw new Error("The fixture server did not start.");
     const metroPort = await reserveAvailablePort();
     metro = NodeChildProcess.spawn(
@@ -241,6 +264,7 @@ async function main() {
       },
     );
     await waitForPort(metroPort, "Metro", 120_000);
+
     // Warm each platform's bundle once, instead of on every device at once, and have its dev
     // client cached before any lease: a cache miss builds, which can outlast a lease.
     for (const platform of new Set(poses.map((pose) => pose.platform))) {
@@ -263,8 +287,10 @@ async function main() {
       runPose(pose, pool, session, outputDirectory, `http://${host}:${metroPort}`, () =>
         issuePairUrl(environment, host),
       );
+
     const runOne = async (pose: Pose) => {
       let result = await attempt(pose, runId);
+
       // A pose that failed before its first screen usually met the pool, not the app.
       for (
         let retry = 1;
@@ -274,8 +300,10 @@ async function main() {
         log(pose.id, `retrying after: ${result.error.split("\n")[0]}`);
         result = await attempt(pose, `${runId}-retry${retry}`);
       }
+
       return result;
     };
+
     // Each platform has its own workers, so each gets its own limit; one Mac runs every
     // iOS simulator, and recording several at once on a shared pool times it out.
     const byPlatform = await Promise.all(
@@ -287,15 +315,19 @@ async function main() {
         ),
       ),
     );
+
     const results = poses.map((pose) => byPlatform.flat().find((result) => result.pose === pose)!);
 
     const reviewed = review
       ? await mapConcurrent(results, 4, async (result) => {
           log(result.pose.id, "agent review");
+
           const findings = await reviewPose(result, outputDirectory).catch((error) => {
             log(result.pose.id, `review failed: ${error instanceof Error ? error.message : error}`);
+
             return [];
           });
+
           return { ...result, findings };
         })
       : results;
@@ -306,10 +338,12 @@ async function main() {
       NodePath.join(outputDirectory, "report.json"),
       JSON.stringify(reviewed, null, 2),
     );
+
     for (const result of reviewed) {
       const failures = failedChecks(result).map(
         (item) => `${item.step}: ${item.name} (${item.detail})`,
       );
+
       log(
         result.pose.id,
         [poolBlocked(result) ? `blocked by the pool: ${result.error}` : result.error, ...failures]
@@ -318,6 +352,7 @@ async function main() {
           `passed${result.findings?.length ? `, ${result.findings.length} review findings` : ""}`,
       );
     }
+
     const failed = reviewed.filter((result) => poseFailed(result) && !poolBlocked(result)).length;
     const blocked = reviewed.filter(poolBlocked).length;
     NodeProcess.stdout.write(
@@ -336,8 +371,10 @@ async function main() {
       try {
         NodeProcess.kill(-metro.pid, "SIGTERM");
       } catch {}
+
       await stopProcess(metro);
     }
+
     await Promise.all(servers.map((server) => stopProcess(server)));
     await NodeFSP.rm(rootDir, { recursive: true, force: true });
   }

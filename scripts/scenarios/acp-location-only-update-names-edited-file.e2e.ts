@@ -3,11 +3,17 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import { expect } from "e2e";
+import * as Schema from "effect/Schema";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { createState, runPromise, test, WEB } from "./t3.ts";
+
+const decodeStartedThread = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
+);
 
 const FILE = "location-proof.ts";
+
 const ACP = `
 import { unwatchFile, watchFile } from "node:fs";
 import { createInterface } from "node:readline";
@@ -60,11 +66,13 @@ test(
         commandArgs: [script, NodePath.join(project, "src", FILE), gate],
       },
     };
+
     try {
       await NodeFSP.writeFile(settingsPath, JSON.stringify(settings));
-      const { cli } = makeState(T3_HOME);
+      const { cli } = createState(T3_HOME);
       // The watcher reloads settings asynchronously. Retry only before a thread was created.
       let threadId: string | undefined;
+
       for (let attempt = 0; attempt < 8 && threadId === undefined; attempt++) {
         const started = await runPromise(
           cli(
@@ -84,13 +92,16 @@ test(
             [0, 1],
           ),
         );
+
         if (!started.stdout.includes("threadId")) continue;
-        threadId = (JSON.parse(started.stdout) as { threadId: string }).threadId;
+        threadId = decodeStartedThread(started.stdout).threadId;
       }
+
       if (threadId === undefined) throw new Error("Could not start the location agent's turn.");
 
       await t3.open({ threadId });
       await screen.getByText("Working for", { exact: false }).first().waitFor({ timeout: 60_000 });
+
       try {
         await expect(screen.getByRole("button", /^demo\/src\/location-proof\.ts$/)).toBeVisible({
           timeout: 15_000,

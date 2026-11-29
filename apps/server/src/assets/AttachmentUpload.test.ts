@@ -57,6 +57,9 @@ const LegacyAttachmentUploadClaims = Schema.Struct({
   sizeBytes: Schema.Number,
   expiresAt: Schema.Number,
 });
+
+const UNKNOWN_TAG: PlatformError.SystemErrorTag = "Unknown";
+
 const encodeLegacyAttachmentUploadClaims = Schema.encodeEffect(
   Schema.fromJsonString(LegacyAttachmentUploadClaims),
 );
@@ -68,6 +71,7 @@ describe("AttachmentUpload", () => {
       Effect.gen(function* () {
         const config = yield* ServerConfig.ServerConfig;
         const fileSystem = yield* FileSystem.FileSystem;
+
         const store = (claims: Parameters<typeof storeAttachmentUpload>[0], bytes: Uint8Array) =>
           storeAttachmentUpload(claims, bytes).pipe(
             Effect.provideService(
@@ -78,7 +82,7 @@ describe("AttachmentUpload", () => {
                     link: () =>
                       Effect.fail(
                         PlatformError.systemError({
-                          _tag: "Unknown",
+                          _tag: UNKNOWN_TAG,
                           module: "FileSystem",
                           method: "link",
                         }),
@@ -87,34 +91,41 @@ describe("AttachmentUpload", () => {
                 : fileSystem,
             ),
           );
+
         const bytes = new TextEncoder().encode(
           JSON.stringify({
             cells: [{ cell_type: "markdown", source: ["# Cargo\n", "Violet crates: 19"] }],
           }),
         );
+
         const issued = yield* issueAttachmentUploadUrl({
           type: "file",
           name: "cargo.ipynb",
           mimeType: "application/x-ipynb+json",
           sizeBytes: bytes.length,
         });
+
         const claims = yield* validateAttachmentUploadToken(
           issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length),
         );
+
         if (!claims) throw new Error("Expected upload claims");
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
         const path = NodePath.join(config.attachmentsDir, `${issued.attachmentId}.ipynb`);
         expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("Violet crates: 19");
+
         const replacement = new TextEncoder().encode(
           new TextDecoder().decode(bytes).replace("Violet crates: 19", "Violet crates: 28"),
         );
+
         expect(yield* store(claims, replacement)).toMatchObject({
           ok: false,
           status: 409,
         });
         expect(NodeFS.readFileSync(path)).toEqual(Buffer.from(bytes));
         expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("Violet crates: 19");
+
         const claimed = yield* claimPendingAttachments({
           threadId: "document-thread",
           attachments: [
@@ -127,6 +138,7 @@ describe("AttachmentUpload", () => {
             },
           ],
         });
+
         expect(claimed.claimedPaths).toHaveLength(2);
         expect(NodeFS.readFileSync(claimed.claimedPaths[1]!, "utf8")).toContain(
           "Violet crates: 19",
@@ -155,6 +167,7 @@ describe("AttachmentUpload", () => {
     Effect.gen(function* () {
       const issued = yield* issueAttachmentUploadUrl(uploadInput);
       const signer = yield* AssetSigner.AssetSigner;
+
       const encodedPayload = base64UrlEncode(
         yield* encodeLegacyAttachmentUploadClaims({
           version: 1,
@@ -166,6 +179,7 @@ describe("AttachmentUpload", () => {
           expiresAt: issued.expiresAt,
         }),
       );
+
       const legacyToken = `${encodedPayload}.${yield* signer.sign(encodedPayload)}`;
 
       expect(yield* validateAttachmentUploadToken(legacyToken)).toMatchObject({
@@ -181,6 +195,7 @@ describe("AttachmentUpload", () => {
       const issued = yield* issueAttachmentUploadUrl(uploadInput);
       const token = issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length);
       const claims = yield* validateAttachmentUploadToken(token);
+
       if (!claims) {
         throw new Error("Expected valid upload claims.");
       }
@@ -202,14 +217,17 @@ describe("AttachmentUpload", () => {
   it.effect("streams generic files to a path with their original extension", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
+
       const issued = yield* issueAttachmentUploadUrl({
         type: "file",
         name: "report.PDF",
         mimeType: "application/pdf",
         sizeBytes: 6,
       });
+
       const token = issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length);
       const claims = yield* validateAttachmentUploadToken(token);
+
       if (!claims) {
         throw new Error("Expected valid upload claims.");
       }
@@ -234,6 +252,7 @@ describe("AttachmentUpload", () => {
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const bytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>');
+
       for (const name of ["diagram", "diagram.bin"]) {
         const issued = yield* issueAttachmentUploadUrl({
           type: "file",
@@ -241,8 +260,10 @@ describe("AttachmentUpload", () => {
           mimeType: "image/svg+xml",
           sizeBytes: bytes.length,
         });
+
         const token = issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length);
         const claims = yield* validateAttachmentUploadToken(token);
+
         if (!claims) throw new Error("Expected valid SVG upload claims.");
         expect(claims.name).toBe(`${name}.svg`);
         expect(issued.attachmentId).toMatch(/-svg$/);
@@ -250,6 +271,7 @@ describe("AttachmentUpload", () => {
         expect(
           NodeFS.readFileSync(NodePath.join(config.attachmentsDir, `${issued.attachmentId}.svg`)),
         ).toEqual(Buffer.from(bytes));
+
         const claimed = yield* claimPendingAttachments({
           threadId: "svg-upload-thread",
           attachments: [
@@ -262,11 +284,13 @@ describe("AttachmentUpload", () => {
             },
           ],
         });
+
         expect(claimed.attachments[0]?.name).toBe(`${name}.svg`);
         expect(NodeFS.readFileSync(claimed.claimedPaths[0]!)).toEqual(Buffer.from(bytes));
         yield* releaseClaimedAttachments(claimed.claimedPaths);
         yield* deletePendingAttachment(issued.attachmentId);
       }
+
       expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([]);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -277,6 +301,7 @@ describe("AttachmentUpload", () => {
       const issued = yield* issueAttachmentUploadUrl(uploadInput);
       const token = issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length);
       const claims = yield* validateAttachmentUploadToken(token);
+
       if (!claims) {
         throw new Error("Expected valid upload claims.");
       }
@@ -295,11 +320,13 @@ describe("AttachmentUpload", () => {
       const issued = yield* issueAttachmentUploadUrl(uploadInput);
       const token = issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length);
       const claims = yield* validateAttachmentUploadToken(token);
+
       if (!claims) {
         throw new Error("Expected valid upload claims.");
       }
 
       const nextChunkRequested = yield* Deferred.make<void>();
+
       const body = Stream.make(new Uint8Array([1, 2, 3])).pipe(
         Stream.concat(
           Stream.fromEffect(
@@ -307,6 +334,7 @@ describe("AttachmentUpload", () => {
           ),
         ),
       );
+
       const upload = yield* storeAttachmentUpload(claims, body).pipe(Effect.forkScoped);
 
       yield* Deferred.await(nextChunkRequested);

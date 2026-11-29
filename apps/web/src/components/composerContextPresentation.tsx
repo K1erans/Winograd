@@ -103,6 +103,7 @@ export const EMPTY_COMPOSER_CONTEXT_RECORDS: ComposerDraftContextRecords = new M
 
 export function uploadedContextRecordFromDraft(entry: ComposerDraftContextRecord) {
   if (entry.kind !== "image" && entry.kind !== "file") return null;
+
   return uploadedAttachmentContextRecord(entry.record, entry.upload, entry.contextId);
 }
 
@@ -129,6 +130,7 @@ export function composerContextRecordsFromDraft(input: {
   uploadsByImageId?: Readonly<Record<string, AttachmentUploadState>>;
 }): ComposerDraftContextRecords {
   const records = new Map<string, ComposerDraftContextRecord>();
+
   for (const entry of input.existingAttachments ?? []) {
     for (const contextId of entry.contextIds ?? []) {
       if (isQueuedImageAttachment(entry.attachment)) {
@@ -146,16 +148,19 @@ export function composerContextRecordsFromDraft(input: {
         records.set(contextId, {
           kind: "file",
           contextId,
-          record: {
-            ...entry.attachment,
-            file: null,
-            uploadedAttachmentId: entry.attachment.id,
-            ...(input.environmentId ? { uploadEnvironmentId: input.environmentId } : {}),
-          },
+          record: input.environmentId
+            ? {
+                ...entry.attachment,
+                file: null,
+                uploadedAttachmentId: entry.attachment.id,
+                uploadEnvironmentId: input.environmentId,
+              }
+            : { ...entry.attachment, file: null, uploadedAttachmentId: entry.attachment.id },
         });
       }
     }
   }
+
   for (const record of input.images ?? []) {
     records.set(imageContextReference(record).contextId, {
       kind: "image",
@@ -163,6 +168,7 @@ export function composerContextRecordsFromDraft(input: {
       upload: input.uploadsByImageId?.[record.id],
     });
   }
+
   for (const record of input.files ?? []) {
     records.set(fileContextReference(record).contextId, {
       kind: "file",
@@ -170,13 +176,17 @@ export function composerContextRecordsFromDraft(input: {
       upload: input.uploadsByImageId?.[record.id],
     });
   }
+
   for (const record of input.terminalContexts) {
     records.set(terminalContextReference(record).contextId, { kind: "terminal", record });
   }
+
   for (const record of input.reviewComments ?? []) {
     records.set(reviewCommentContextId(record.id), { kind: "review-comment", record });
   }
+
   const imagesById = new Map((input.images ?? []).map((image) => [image.id, image]));
+
   for (const record of input.previewAnnotations ?? []) {
     records.set(previewAnnotationContextId(record.id), {
       kind: "preview-annotation",
@@ -184,12 +194,15 @@ export function composerContextRecordsFromDraft(input: {
       screenshot: imagesById.get(record.id),
     });
   }
+
   for (const record of input.threadContexts ?? []) {
     records.set(record.contextId, { kind: "thread", record });
   }
+
   for (const record of input.environmentContexts ?? []) {
     records.set(record.contextId, { kind: "environment", record });
   }
+
   return records;
 }
 
@@ -203,6 +216,7 @@ function ContextChip(props: {
 }) {
   const m = useMessages();
   const kindLabel = m(props.kindLabel);
+
   if (props.detailsMode === "popover") {
     return (
       <ContextChipPopover
@@ -215,6 +229,7 @@ function ContextChip(props: {
       </ContextChipPopover>
     );
   }
+
   return (
     <ContextChipShell
       kind={props.kind}
@@ -232,7 +247,9 @@ function useUploadStatusSuffix(
 ): string | null {
   const gt = useGT();
   const progress = useAttachmentUploadProgress(key, upload);
+
   if (upload?.status === "failed") return gt("upload failed");
+
   return progress;
 }
 
@@ -242,7 +259,9 @@ function attachmentTooltip(
   resolve: MessageResolver,
 ): string {
   const lines = [attachment.name, formatAttachmentSize(attachment.sizeBytes, resolve)];
+
   if (upload?.status === "failed") lines.push("", attachmentUploadFailureText(upload, resolve));
+
   return lines.join("\n");
 }
 
@@ -253,6 +272,7 @@ function ImageContextChip(props: {
   const actions = use(ComposerContextActionsContext);
   const messages = useMessages();
   const suffix = useUploadStatusSuffix(props.record.id, props.upload);
+
   return (
     <SharedTooltipTrigger
       render={
@@ -283,6 +303,7 @@ function FileContextChip(props: {
   const suffix = needsReattach ? gt("attach again") : uploadSuffix;
   const size = formatAttachmentSize(props.record.sizeBytes, messages);
   const isVideo = videoMimeType(props.record) !== null;
+
   return (
     <FileChip
       name={props.record.name}
@@ -327,7 +348,9 @@ function PullRequestContextChip(props: { record: ReviewCommentContext; kind: Con
   const actions = use(ComposerContextActionsContext);
   const messages = useMessages();
   const metadata = props.record.pullRequest;
+
   if (metadata === undefined) return null;
+
   return (
     <PullRequestChip
       metadata={metadata}
@@ -347,6 +370,7 @@ function ReviewCommentContextChip(props: {
   kind: ContextChipKind;
 }) {
   const messages = useMessages();
+
   return (
     <ContextChip
       icon={props.isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
@@ -368,9 +392,11 @@ function previewAnnotationTooltip(
   resolve: MessageResolver,
 ): string {
   const lines = [annotation.pageTitle?.trim() || annotation.pageUrl];
+
   if (annotation.comment.trim()) lines.push("", annotation.comment.trim());
   const targets: string[] = [];
   const { elements, regions, strokes, styleChanges } = annotation;
+
   if (elements.length > 0) {
     targets.push(
       resolve(
@@ -380,6 +406,7 @@ function previewAnnotationTooltip(
       ),
     );
   }
+
   if (regions.length > 0) {
     targets.push(
       resolve(
@@ -389,6 +416,7 @@ function previewAnnotationTooltip(
       ),
     );
   }
+
   if (strokes.length > 0) {
     targets.push(
       resolve(
@@ -398,6 +426,7 @@ function previewAnnotationTooltip(
       ),
     );
   }
+
   if (styleChanges.length > 0) {
     targets.push(
       resolve(
@@ -407,12 +436,15 @@ function previewAnnotationTooltip(
       ),
     );
   }
+
   if (targets.length > 0) lines.push("", targets.join(", "));
+
   return lines.join("\n");
 }
 
 function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentContext }) {
   const messages = useMessages();
+
   return (
     <div className="space-y-2 overflow-hidden rounded-lg border border-border/70 bg-background/70 p-3">
       <div className="space-y-1">
@@ -438,6 +470,7 @@ function PreviewAnnotationContextChip(props: {
   detailsMode: ContextPresentationCapability["details"];
 }) {
   const m = useMessages();
+
   return (
     <ContextChip
       icon={<MousePointerClickIcon />}
@@ -466,6 +499,7 @@ function ComposerPreviewAnnotationDetails({
   const m = useMessages();
   const summary = previewAnnotationTooltip(annotation, m);
   const screenshotUrl = annotation.screenshot?.dataUrl || screenshot?.previewUrl;
+
   return (
     <div className="overflow-hidden rounded-lg border border-border/70 bg-background/70">
       {screenshotUrl ? (
@@ -489,6 +523,7 @@ function ComposerPreviewAnnotationDetails({
 function ComposerThreadContextChip(props: { record: ThreadContextRecord }) {
   const { environmentId } = use(ComposerContextActionsContext);
   const linkedEnvironments = useLinkedEnvironments(environmentId);
+
   return (
     <ThreadContextChip
       record={props.record}
@@ -503,6 +538,7 @@ function ComposerThreadContextChip(props: { record: ThreadContextRecord }) {
 
 function UnresolvedContextChip(props: { label: string }) {
   const gt = useGT();
+
   return (
     <UnresolvedChip
       label={props.label}
@@ -570,8 +606,10 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
         if (entry.kind !== "review-comment") {
           return <UnresolvedContextChip label={context.label} />;
         }
+
         const isPullRequest = isPullRequestSummaryContext(entry.record);
         const pullRequestState = pullRequestContextDisplayState(entry.record) ?? "unknown";
+
         if (isPullRequest && entry.record.pullRequest !== undefined) {
           return (
             <PullRequestContextChip
@@ -580,6 +618,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
             />
           );
         }
+
         return (
           <ReviewCommentContextChip
             record={entry.record}
@@ -634,6 +673,7 @@ export function ComposerContextReferenceChip(props: {
   label: string;
 }): ReactElement {
   const records = use(ComposerContextRecordsContext);
+
   return composerContextPresentationRegistry.render(props.kind, records.get(props.contextId), {
     label: props.label,
   });

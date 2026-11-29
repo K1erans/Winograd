@@ -68,6 +68,7 @@ const makeAdapter = (
       Effect.gen(function* () {
         const now = yield* DateTime.now;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+
         return {
           instanceId,
           driver,
@@ -132,6 +133,7 @@ const makeAdapter = (
         };
       }),
   };
+
   return adapter;
 };
 
@@ -140,11 +142,13 @@ const makeLayer = (
   sweeps: Map<string, Effect.Effect<void>>,
 ) => {
   const layerAdapters = ProviderAdapterRegistry.layerSingle(adapter);
+
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "task-cancel-usage-limit" },
     layerAdapters,
     { runEffectWorker: false },
   );
+
   const layerOrchestration = Layer.merge(
     layerOrchestrator,
     ThreadManagementService.layer.pipe(
@@ -153,6 +157,7 @@ const makeLayer = (
       Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
     ),
   );
+
   const layerRecovery = UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -168,6 +173,7 @@ const makeLayer = (
       ),
     ),
   );
+
   const layerTest = Layer.merge(
     OrchestratorMcpService.layer.pipe(
       Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -190,6 +196,7 @@ const makeLayer = (
       ),
     ),
   );
+
   return layerTest;
 };
 
@@ -215,11 +222,14 @@ it.effect.each([
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+
         const sweep = Effect.andThen(
           Effect.suspend(() => sweeps.get("usage-limit-recovery")!),
           worker.drain(),
         );
+
         const parentThreadId = ThreadId.make("thread:task-cancel-limit-parent");
+
         const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
           orchestrator.streamDomainEvents.pipe(
             Stream.filter(predicate),
@@ -227,10 +237,12 @@ it.effect.each([
             Stream.runDrain,
             Effect.forkScoped,
           );
+
         const turnRunning = () =>
           watch(
             (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
           );
+
         yield* orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make("create-parent"),
@@ -281,6 +293,7 @@ it.effect.each([
         const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
         const childThreadId = task.childThreadId!;
         const child = turns.find((entry) => entry.turn.threadId === childThreadId)!;
+
         const childTurn = (yield* orchestrator.getThreadProjection(childThreadId))
           .providerTurns[0]!;
 
@@ -296,22 +309,27 @@ it.effect.each([
           capabilities: new Set(["orchestration"]),
           issuedAt: 1,
         };
+
         const cancelTask = Effect.gen(function* () {
           const result = yield* service.cancelTask(scope, {
             taskId: task.id,
             clientRequestId: "cancel-task",
           });
+
           yield* worker.drain();
+
           return result.status;
         });
 
         const now = yield* DateTime.now;
+
         const childFailed = yield* watch(
           (event) =>
             event.type === "run.updated" &&
             event.payload.id === child.turn.runId &&
             event.payload.status === "failed",
         );
+
         const hitLimit = Effect.forEach(
           [
             {
@@ -340,18 +358,22 @@ it.effect.each([
           (event) => Queue.offer(child.events, event),
           { discard: true },
         );
+
         let cancelled: string | null = null;
+
         if (cancel === "as its limit lands") {
           limitInFlight = hitLimit;
           cancelled = yield* cancelTask;
         } else {
           yield* hitLimit;
         }
+
         yield* Fiber.join(childFailed);
         yield* worker.drain();
 
         // The sweep runs every few seconds, so it arms the child before a parent reacts.
         yield* sweep;
+
         if (cancel === "after its limit") cancelled = yield* cancelTask;
         assert.equal(cancelled, cancelStatus);
 
@@ -375,6 +397,7 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
     const turns: Array<StartedTurn> = [];
     // Set once the child runs: the provider confirms Stop by ending its turn.
     let onInterrupt: Effect.Effect<void> = Effect.void;
+
     const layerTest = makeLayer(
       makeAdapter(cwd, turns, () => onInterrupt),
       new Map(),
@@ -385,6 +408,7 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       const parentThreadId = ThreadId.make("thread:task-cancel-follow-up-parent");
+
       const turnRunning = () =>
         orchestrator.streamDomainEvents.pipe(
           Stream.filter(
@@ -394,6 +418,7 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
           Stream.runDrain,
           Effect.forkScoped,
         );
+
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("create-parent"),
@@ -480,12 +505,14 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
         capabilities: new Set(["orchestration"]),
         issuedAt: 1,
       };
+
       const sent = yield* service.sendToThread(scope, {
         threadId: childThreadId,
         message: "Also check the logs",
         mode: "queue",
         clientRequestId: "queue-follow-up",
       });
+
       yield* worker.drain();
       assert.equal(sent.status, "queued");
 
@@ -493,6 +520,7 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
         taskId: task.id,
         clientRequestId: "cancel-task",
       });
+
       yield* worker.drain();
       assert.equal(cancelled.status, "cancel_requested");
 

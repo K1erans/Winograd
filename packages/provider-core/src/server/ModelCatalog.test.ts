@@ -33,12 +33,14 @@ describe("classifyCatalogModels", () => {
       models: [catalogModel("old-model", "legacy")],
       defaultChatModel: undefined,
     };
+
     const models = [
       model({ slug: "current-a" }),
       model({ slug: "current-b", isLegacy: true }),
       model({ slug: "old-model" }),
       model({ slug: "my-own-model", isCustom: true, isLegacy: true }),
     ];
+
     assert.deepStrictEqual(
       ModelCatalog.classifyCatalogModels(models, catalog).map((entry) => [
         entry.slug,
@@ -58,6 +60,7 @@ describe("classifyCatalogModels", () => {
       models: [catalogModel("model-old", "legacy")],
       defaultChatModel: undefined,
     };
+
     assert.deepStrictEqual(
       ModelCatalog.classifyCatalogModels(
         [model({ slug: "vendor.model-test", isLegacy: true }), model({ slug: "vendor.model-old" })],
@@ -78,10 +81,12 @@ describe("applyCatalogDefault", () => {
       models: [catalogModel("model-new", "current")],
       defaultChatModel: "model-new",
     };
+
     const models = [
       model({ slug: "model-old", isDefault: true, aliases: ["provider-default"] }),
       model({ slug: "model-new" }),
     ];
+
     assert.deepStrictEqual(ModelCatalog.applyCatalogDefault(models, catalog), [
       model({ slug: "model-old" }),
       model({ slug: "model-new", isDefault: true, aliases: ["provider-default"] }),
@@ -97,10 +102,12 @@ describe("applyCatalogDefault", () => {
       models: [],
       defaultChatModel: "model-test",
     };
+
     const models = [
       model({ slug: "vendor.model-old", isDefault: true }),
       model({ slug: "vendor.model-test" }),
     ];
+
     assert.strictEqual(
       ModelCatalog.applyCatalogDefault(models, catalog, prefixFamily).find(
         (entry) => entry.isDefault,

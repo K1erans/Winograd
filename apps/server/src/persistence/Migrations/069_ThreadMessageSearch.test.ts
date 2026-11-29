@@ -14,6 +14,7 @@ layer("069_ThreadMessageSearch", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 68 });
+
       const insert = (
         id: string,
         role: string,
@@ -29,6 +30,7 @@ layer("069_ThreadMessageSearch", (it) => {
           '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z', ${JSON.stringify({ text, createdBy })}
         )
       `;
+
       yield* insert("user", "user", 0, "needle from the user");
       yield* insert("assistant", "assistant", 0, "needle from the agent");
       yield* insert("streaming", "assistant", 1, "needle still streaming");
@@ -48,6 +50,7 @@ layer("069_ThreadMessageSearch", (it) => {
           WHERE orchestration_v2_message_search MATCH '"needle"'
           ORDER BY messages.message_id
         `.pipe(Effect.map((rows) => rows.map((row) => row.messageId)));
+
       assert.deepEqual(yield* indexed(), ["assistant", "legacy", "user"]);
 
       yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE message_id = 'user'`;
@@ -62,6 +65,7 @@ it.effect.each(["inserted", "updated", "backfilled", "rebuilt"])(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: path === "backfilled" ? 68 : 73 });
+
       if (path !== "backfilled") {
         // Pre-upgrade triggers indexed user text even when it was an attachment placeholder.
         yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
@@ -83,8 +87,10 @@ it.effect.each(["inserted", "updated", "backfilled", "rebuilt"])(
             VALUES (new.rowid, json_extract(new.payload_json, '$.text'));
           END
         `;
+
         if (path !== "rebuilt") yield* runMigrations();
       }
+
       const placeholders = [
         ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
         ...[
@@ -99,6 +105,7 @@ it.effect.each(["inserted", "updated", "backfilled", "rebuilt"])(
           "\u2028\u2029\u202f\u205f\u3000\ufeff",
         ].map((whitespace) => `uLtRaThInK:${whitespace}${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`),
       ];
+
       const normal = [
         "normal context",
         ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.toLowerCase(),
@@ -108,6 +115,7 @@ it.effect.each(["inserted", "updated", "backfilled", "rebuilt"])(
         ` ${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`,
         `Ultrathink:\u0085${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`,
       ];
+
       for (const [index, text] of [...normal, ...placeholders].entries()) {
         const payload = JSON.stringify({ text, createdBy: "user" });
         yield* sql`
@@ -117,6 +125,7 @@ it.effect.each(["inserted", "updated", "backfilled", "rebuilt"])(
             '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z',
             ${path === "updated" ? JSON.stringify({ text: "normal context" }) : payload})
         `;
+
         if (path === "updated") {
           yield* sql`
             UPDATE orchestration_v2_projection_messages SET payload_json = ${payload}
@@ -124,14 +133,18 @@ it.effect.each(["inserted", "updated", "backfilled", "rebuilt"])(
           `;
         }
       }
+
       yield* runMigrations({ toMigrationInclusive: path === "backfilled" ? 69 : undefined });
+
       if (path === "rebuilt") yield* rebuildMessageSearch(sql);
+
       const indexed = yield* sql<{ readonly messageId: string }>`
         SELECT messages.message_id AS "messageId"
         FROM orchestration_v2_message_search AS search
         INNER JOIN orchestration_v2_projection_messages AS messages ON messages.rowid = search.rowid
         ORDER BY messages.rowid
       `;
+
       assert.deepEqual(
         indexed.map((row) => row.messageId),
         normal.map((_, index) => String(index)),
@@ -165,6 +178,7 @@ it.effect.each(["message", "thread"])(
           ${timestamp}, ${timestamp}, ${JSON.stringify({ text: "needle" })}
         )
       `;
+
       if (corrupt === "message") {
         yield* sql`
           INSERT INTO orchestration_v2_projection_messages (
@@ -175,10 +189,12 @@ it.effect.each(["message", "thread"])(
             ('corrupt-user', 'thread-1', 'user', 0, ${timestamp}, ${timestamp}, '{not json')
         `;
       }
+
       yield* runMigrations({ toMigrationInclusive: 99 });
       // Migration 100's index still stops on a damaged user message, a separate fix.
       yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE message_id = 'corrupt-user'`;
       yield* runMigrations();
+
       const indexed = () =>
         sql<{ readonly messageId: string }>`
           SELECT messages.message_id AS "messageId"
@@ -186,6 +202,7 @@ it.effect.each(["message", "thread"])(
           INNER JOIN orchestration_v2_projection_messages AS messages ON messages.rowid = search.rowid
           ORDER BY messages.message_id
         `.pipe(Effect.map((rows) => rows.map((row) => row.messageId)));
+
       assert.deepEqual(yield* indexed(), ["valid"]);
 
       yield* sql`

@@ -8,6 +8,7 @@ import { highlightCode, highlightCommand, tokenizeCode, type HighlightedLines } 
 vi.mock("react-native-nitro-modules", async () => {
   const { createWasmHighlightsModule } = await import("./highlights.testing");
   const highlights = createWasmHighlightsModule();
+
   return { NitroModules: { hasHybridObject: () => true, createHybridObject: () => highlights } };
 });
 
@@ -33,6 +34,7 @@ describe("highlightCode", () => {
           fontStyle: token.fontStyle ?? null,
         })),
       );
+
       expect(highlightCode(code, "tsx", scheme)).toEqual(expected);
     }
   });
@@ -40,8 +42,10 @@ describe("highlightCode", () => {
   it("colors a command's embedded script with that script's grammar", () => {
     const body = "import json\r\nprint(json.dumps({'ok': True}))";
     const code = `python3 - <<'PY'\r\n${body}\r\nPY`;
+
     const colors = (lines: HighlightedLines) =>
       lines.map((line) => line.map(({ content, color }) => [content, color]));
+
     const lines = highlightCommand(code, "shellscript", "dark");
 
     expect(lines.map((line) => line.map((token) => token.content).join(""))).toEqual(
@@ -63,11 +67,13 @@ it("normalizes only requested lines from full-source records, including CRLF and
   const code = `const first = 1;\r\n${" ".repeat(1_001)}/*\r\ninside\r\n*/\r\nconst last = 2;`;
   const source = tokenizeCode(code, "typescript");
   expect(source.byteLength).toBeGreaterThan(0);
+
   for (let line = 0; line < 5; line++) {
     expect(source.highlightLine(line, "dark")).toEqual(
       highlightCode(code, "typescript", "dark")[line],
     );
   }
+
   expect(source.highlightLine(2, "dark")?.[0]?.color).toBe("#737373");
   expect(source.highlightLine(100, "dark")).toBeUndefined();
 });
@@ -104,6 +110,7 @@ it.each(SAMPLES)("highlights $name in $hint", ({ code, hint }) => {
   const language = resolveHighlightLanguage(
     hint.includes("/") ? { path: hint } : { language: hint },
   );
+
   for (const scheme of ["light", "dark"] as const) {
     const tokens = highlightCode(code, language, scheme);
     expect(tokens.map((line) => line.map((token) => token.content).join("")).join("\n")).toBe(code);

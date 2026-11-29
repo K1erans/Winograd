@@ -16,15 +16,19 @@ const CONTEXT_CHARS = 80;
 
 function contextBefore(prefix: string) {
   const flat = prefix.replace(/\s+/g, " ");
+
   if (flat.length <= CONTEXT_CHARS) return flat.trimStart();
   const cut = flat.slice(-CONTEXT_CHARS);
+
   return `…${cut.slice(cut.indexOf(" ") + 1)}`;
 }
 
 function contextAfter(suffix: string) {
   const flat = suffix.replace(/\s+/g, " ");
+
   if (flat.length <= CONTEXT_CHARS) return flat.trimEnd();
   const cut = flat.slice(0, CONTEXT_CHARS);
+
   return `${cut.slice(0, cut.lastIndexOf(" "))}…`;
 }
 
@@ -42,13 +46,17 @@ export function AssistantCitationSheet(props: {
   const [comment, setComment] = useState(citation.comment ?? "");
   const commentChanged = comment.trim() !== (citation.comment ?? "");
   const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
+
   const close = () => {
     if (commentTooLong) return;
+
     if (props.onCommentChange && commentChanged) {
       props.onCommentChange(comment);
     }
+
     props.onClose();
   };
+
   return (
     <Sheet
       title={gt("Quote", { $context: "noun, a quoted passage" })}

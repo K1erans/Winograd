@@ -15,6 +15,7 @@ const ProcessIdentity = Schema.Struct({
   startTime: Schema.String,
   command: Schema.optional(Schema.String),
 });
+
 type ProcessIdentity = typeof ProcessIdentity.Type;
 
 const RelayClientEntry = Schema.Struct({
@@ -23,7 +24,9 @@ const RelayClientEntry = Schema.Struct({
   // A process may rewrite its own argv, so the owner is identified by pid and start time.
   owner: ProcessIdentity,
 });
+
 type RelayClientEntry = typeof RelayClientEntry.Type;
+
 const RelayClientEntryJson = Schema.fromJsonString(RelayClientEntry);
 const decodeEntry = Schema.decodeUnknownOption(RelayClientEntryJson);
 const encodeEntry = Schema.encodeEffect(RelayClientEntryJson);
@@ -54,8 +57,10 @@ const DARWIN_PS_LINE = /^\s*(\d+)\s+(\S+)\s+(\w{3} \w{3} +\d{1,2} \d{2}:\d{2}:\d
 const processExists = (pid: number) => {
   try {
     process.kill(pid, 0);
+
     return true;
   } catch (cause) {
+    // SAFETY: process.kill only throws Node system errors (ErrnoException).
     return (cause as NodeJS.ErrnoException | undefined)?.code !== "ESRCH";
   }
 };
@@ -79,13 +84,17 @@ export const make = Effect.fn("RelayClientLedger.make")(function* (input: {
 
   const observeLinux = Effect.fnUntraced(function* (pid: number) {
     const stat = yield* fs.readFileString(`/proc/${pid}/stat`);
+
     const fields = stat
       .slice(stat.lastIndexOf(")") + 2)
       .trim()
       .split(/\s+/);
+
     const startTime = fields[19];
+
     if (startTime === undefined) return undefined;
     const cmdline = yield* fs.readFileString(`/proc/${pid}/cmdline`);
+
     return {
       startTime,
       command: cmdline.replace(/\0$/, "").replaceAll("\0", " "),
@@ -108,21 +117,26 @@ export const make = Effect.fn("RelayClientLedger.make")(function* (input: {
         Effect.map((output) => {
           for (const line of output.split("\n")) {
             const match = DARWIN_PS_LINE.exec(line);
+
             if (match === null || Number(match[1]) !== pid) continue;
+
             return {
               zombie: match[2]!.startsWith("Z"),
               startTime: match[3]!,
               command: match[4]!.trimEnd(),
             } satisfies ObservedProcess;
           }
+
           return undefined;
         }),
       );
 
   const observe = (pid: number): Effect.Effect<ObservedProcess | undefined> => {
     if (platform === "linux") return observeLinux(pid).pipe(Effect.orElseSucceed(() => undefined));
+
     if (platform === "darwin")
       return observeDarwin(pid).pipe(Effect.orElseSucceed(() => undefined));
+
     return Effect.undefined;
   };
 
@@ -131,6 +145,7 @@ export const make = Effect.fn("RelayClientLedger.make")(function* (input: {
     observe(identity.pid).pipe(
       Effect.map((observed): "same" | "gone" | "unknown" => {
         if (observed === undefined) return processExists(identity.pid) ? "unknown" : "gone";
+
         return !observed.zombie &&
           observed.startTime === identity.startTime &&
           (identity.command === undefined || observed.command === identity.command)
@@ -149,6 +164,7 @@ export const make = Effect.fn("RelayClientLedger.make")(function* (input: {
     );
 
   const ownerProcess = yield* identify(input.ownerPid ?? process.pid);
+
   const owner =
     ownerProcess === undefined
       ? undefined
@@ -158,13 +174,16 @@ export const make = Effect.fn("RelayClientLedger.make")(function* (input: {
     function* (pid) {
       if (!recordable) return Effect.void;
       const client = yield* identify(pid);
+
       if (owner === undefined || client?.command === undefined) {
         yield* Effect.logWarning(
           "Could not record the relay client; it will keep running if this server crashes",
           { pid },
         );
+
         return Effect.void;
       }
+
       const entryPath = path.join(directory, `${pid}.json`);
       yield* writeFileStringAtomically({
         filePath: entryPath,
@@ -173,6 +192,7 @@ export const make = Effect.fn("RelayClientLedger.make")(function* (input: {
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
       );
+
       return fs
         .remove(entryPath, { force: true })
         .pipe(
@@ -192,28 +212,36 @@ export const make = Effect.fn("RelayClientLedger.make")(function* (input: {
   // so a recycled pid is never touched. Returns whether the client is gone.
   const stopOrphan = Effect.fn("RelayClientLedger.stopOrphan")(function* (client: ProcessIdentity) {
     let state = yield* compare(client);
+
     if (state !== "same") return state === "gone";
     yield* Effect.logInfo("Stopping a relay client left by a previous Winograd server", {
       pid: client.pid,
     });
+
     for (const name of ["SIGTERM", "SIGKILL"] as const) {
       signal(client.pid, name);
+
       for (let attempt = 0; attempt < STOP_POLL_ATTEMPTS && state === "same"; attempt++) {
         yield* Effect.sleep(STOP_POLL_INTERVAL);
         state = yield* compare(client);
       }
+
       if (state !== "same") break;
     }
+
     return state === "gone";
   });
 
   const reapEntry = Effect.fn("RelayClientLedger.reapEntry")(
     function* (entryPath: string) {
       const entry = decodeEntry(yield* fs.readFileString(entryPath));
+
       if (Option.isSome(entry)) {
         if ((yield* compare(entry.value.owner)) !== "gone") return;
+
         if (!(yield* stopOrphan(entry.value.client))) return;
       }
+
       yield* fs.remove(entryPath, { force: true });
     },
     (effect, entryPath) =>
@@ -244,6 +272,7 @@ export const layer = (input: { readonly stateDir: string }) =>
     Effect.gen(function* () {
       const ledger = yield* make(input);
       yield* ledger.reapOrphans;
+
       return RelayClientLedger.of({ track: ledger.track });
     }),
   );

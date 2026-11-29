@@ -53,6 +53,7 @@ function ArchivedThreadsHeader(props: {
   const gt = useGT();
   const { width } = useWindowDimensions();
   const hasCustomFilter = props.selectedEnvironmentId !== null || props.sortOrder !== "newest";
+
   return (
     <AppBar
       title={gt("Archived threads")}
@@ -188,13 +189,16 @@ function ArchivedThreadRow(props: {
   const { width: windowWidth } = useWindowDimensions();
   const gt = useGT();
   const cardColor = useUniwindTheme()["--color-grouped-card"];
+
   const canOperateThread = useEnvironmentScope(
     props.thread.environmentId,
     AuthOrchestrationOperateScope,
   );
+
   const subtitle = [props.environmentLabel, props.thread.branch].filter((part): part is string =>
     Boolean(part),
   );
+
   const rowContent = (
     <View
       className={`flex-row items-center gap-3 bg-grouped-card px-4 py-3 ${props.isLast ? "" : "border-b border-separator"}`}
@@ -239,6 +243,7 @@ function ArchivedThreadRow(props: {
       </View>
     </View>
   );
+
   const containerStyle = {
     borderTopLeftRadius: props.isFirst ? 20 : 0,
     borderTopRightRadius: props.isFirst ? 20 : 0,
@@ -246,6 +251,7 @@ function ArchivedThreadRow(props: {
     borderBottomRightRadius: props.isLast ? 20 : 0,
     overflow: "hidden" as const,
   };
+
   if (!canOperateThread) return <View style={containerStyle}>{rowContent}</View>;
 
   return (
@@ -274,6 +280,7 @@ function ArchivedThreadRow(props: {
 
 function ArchiveError(props: { readonly message: string; readonly onRetry: () => void }) {
   const gt = useGT();
+
   return (
     <View className="rounded-[20px] border border-danger-border bg-danger p-4">
       <Text className="text-base font-t3-bold text-danger-foreground">
@@ -306,6 +313,7 @@ export function ArchivedThreadsScreen(props: {
   const gt = useGT();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
   const archiveScrollGesture = useNativeGesture();
+
   const environmentLabelsById = useMemo(
     () =>
       new Map(
@@ -313,9 +321,12 @@ export function ArchivedThreadsScreen(props: {
       ),
     [props.environments],
   );
+
   const serverConfigs = useServerConfigs();
+
   const listItems = useMemo<ReadonlyArray<ArchivedThreadListItem>>(() => {
     const items: ArchivedThreadListItem[] = [];
+
     for (const group of props.groups) {
       const environmentLabel = environmentLabelsById.get(group.project.environmentId) ?? null;
       items.push({
@@ -339,21 +350,27 @@ export function ArchivedThreadsScreen(props: {
         });
       });
     }
+
     return items;
   }, [environmentLabelsById, props.groups, serverConfigs]);
+
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current && openSwipeableRef.current !== methods) {
       openSwipeableRef.current.close();
     }
+
     openSwipeableRef.current = methods;
   };
+
   const handleSwipeableClose = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current === methods) {
       openSwipeableRef.current = null;
     }
   };
+
   const isInitialLoad = props.isLoading && props.groups.length === 0 && props.error === null;
   const isFiltered = props.searchQuery.trim().length > 0 || props.selectedEnvironmentId !== null;
+
   const renderListItem = ({ item }: { item: ArchivedThreadListItem }) => {
     if (item.kind === "project") {
       return (
@@ -381,6 +398,7 @@ export function ArchivedThreadsScreen(props: {
       />
     );
   };
+
   const listEmptyComponent = useMemo(() => {
     if (isInitialLoad) {
       return (

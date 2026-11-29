@@ -10,6 +10,7 @@ import {
   readTranscriptRecords as readWithDefaultThreshold,
   type TranscriptParsePosition,
 } from "./usageTranscriptReader.ts";
+import { Match } from "effect";
 
 const readTranscriptRecords = (
   path: string,
@@ -21,15 +22,18 @@ const readTranscriptRecords = (
   });
 
 let dir: string;
+
 beforeEach(async () => {
   dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "usage-stream-"));
 });
+
 afterEach(async () => {
   await NodeFSP.rm(dir, { recursive: true, force: true });
 });
 
 const timestamp = "2026-08-01T10:00:00Z";
 const content = '工具 output \\" usage token_count '.repeat(40_000);
+
 const claude = (id = "m1", output = 99) => ({
   type: "assistant",
   timestamp,
@@ -49,6 +53,7 @@ const claude = (id = "m1", output = 99) => ({
     },
   },
 });
+
 const codex = [
   { type: "session_meta", timestamp, payload: { id: "s1", model_provider: "openai" } },
   { type: "turn_context", timestamp, payload: { model: "gpt-5.6-sol", turn_id: "initial-turn" } },
@@ -69,6 +74,7 @@ const codex = [
     },
   },
 ];
+
 const grok = {
   timestamp: 1785578400,
   params: {
@@ -104,6 +110,7 @@ async function scan(
   await NodeFSP.writeFile(path, lines.map((line) => JSON.stringify(line)).join("\n") + "\n");
   const result = await readTranscriptRecords(path, provider);
   expect(result).not.toBeNull();
+
   return result!;
 }
 
@@ -131,6 +138,7 @@ describe("large usage records", () => {
         },
       },
     };
+
     const small = await scan([entry], "muse", "small-muse");
     expect(small.records[0]?.totals).toMatchObject({
       uncachedInputTokens: 40,
@@ -140,11 +148,13 @@ describe("large usage records", () => {
     await NodeFSP.writeFile(path, JSON.stringify({ ...entry, discarded: { content } }) + "\n");
     const large = await readTranscriptRecords(path, "muse");
     expect(large?.records).toEqual(small.records);
+
     const appended = JSON.stringify({
       ...entry,
       id: "envelope-2",
       payload: { ...entry.payload, source_run_record_id: "inference-2" },
     });
+
     await NodeFSP.appendFile(path, appended.slice(0, -7));
     const partial = await readTranscriptRecords(path, "muse", large!.position);
     expect(partial?.records).toEqual([]);
@@ -176,6 +186,7 @@ describe("large usage records", () => {
         },
       },
     };
+
     const result = await scan([{ type: "session", id: "pi-session" }, entry], "pi");
     expect(result.records).toEqual([
       {
@@ -223,17 +234,19 @@ describe("large usage records", () => {
   it.each(["claude", "codex", "grok"] as const)(
     "matches ordinary %s records with large irrelevant fields in either order",
     async (provider) => {
-      const small =
-        provider === "codex"
-          ? codex
-          : provider === "grok"
-            ? [grok]
-            : [{ ...claude(), message: { ...claude().message, content: [] } }];
+      const small = Match.value(provider).pipe(
+        Match.when("codex", () => codex),
+        Match.when("grok", () => [grok]),
+        Match.orElse(() => [{ ...claude(), message: { ...claude().message, content: [] } }]),
+      );
+
       const expected = await scan(small, provider, "small");
+
       for (const first of [true, false]) {
         const large = small.map((record) =>
           first ? { padding: content, ...record } : { ...record, padding: content },
         );
+
         const actual = await scan(large, provider);
         expect(actual.records).toEqual(expected.records);
         expect(actual.position.state).toEqual(expected.position.state);
@@ -268,6 +281,7 @@ describe("large usage records", () => {
       ],
       "claude",
     );
+
     expect(result.records).toEqual([]);
   });
 
@@ -298,10 +312,12 @@ describe("large usage records", () => {
 
   it("preserves Codex model switches and duplicate suppression across streaming resumes", async () => {
     const path = NodePath.join(dir, "history.jsonl");
+
     const first = await scan(
       codex.map((record) => ({ padding: "x".repeat(9 * 1024 * 1024), ...record })),
       "codex",
     );
+
     expect(first.records[0]).toMatchObject({
       sessionId: "s1",
       model: "gpt-5.6-sol",
@@ -345,6 +361,7 @@ describe("large usage records", () => {
         field === "source"
           ? { source: { subagent: { thread_spawn: { parent_thread_id: "parent" } } } }
           : { forked_from_id: "parent" };
+
       const lines = [
         { type: "session_meta", timestamp, payload: { padding: content, id: "child", ...fork } },
         codex[1],
@@ -358,6 +375,7 @@ describe("large usage records", () => {
           },
         },
       ];
+
       const result = await scan(lines, "codex");
       expect(result.records).toHaveLength(1);
       expect(result.records[0]).toMatchObject({
@@ -383,6 +401,7 @@ describe("large usage records", () => {
   it("matches JSON.parse for reordered and escaped keys, duplicate fields, arrays and unknown key names", async () => {
     const path = NodePath.join(dir, "odd.jsonl");
     const small = JSON.stringify({ ...claude(), message: { ...claude().message, content: [] } });
+
     const variants = [
       small.replace('"message":', '"mess\\u0061ge":'),
       small.replace('"costUSD":0.25', '"costUSD":5,"costUSD":0.25'),
@@ -390,6 +409,7 @@ describe("large usage records", () => {
       small.replace('"message":', '"__proto__":{"type":"user"},"message":'),
       small.replace('"message":', '"message.usage":{"output_tokens":1234},"message":'),
     ];
+
     for (const line of variants) {
       await NodeFSP.writeFile(path, line + "\n");
       const expected = await readTranscriptRecords(path, "claude");

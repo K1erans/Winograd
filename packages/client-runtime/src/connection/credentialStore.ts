@@ -27,6 +27,7 @@ export const make = (service: ConnectionCredentialStore["Service"]) =>
 export const layerMemory = (initial: Iterable<readonly [string, ConnectionCredential]> = []) =>
   Layer.sync(ConnectionCredentialStore, () => {
     const stored = new Map(initial);
+
     return make({
       get: (connectionId) => Effect.sync(() => Option.fromNullishOr(stored.get(connectionId))),
       put: (connectionId, credential) =>

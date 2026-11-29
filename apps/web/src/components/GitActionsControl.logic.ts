@@ -87,6 +87,7 @@ export function resolveGitActionProgressPresentation(
   const currentLabel = input.currentLabel?.trim();
   const output = input.lastOutputLine?.trim();
   const isPull = input.operation === "pull";
+
   return {
     status:
       currentLabel && currentLabel !== "Running source control action"
@@ -112,12 +113,14 @@ export function formatGitActionElapsed(
   }
 
   const elapsedSeconds = Math.max(0, Math.floor((nowMs - startedAtMs) / 1_000));
+
   if (elapsedSeconds < 60) {
     return resolve(msg("{seconds}s", { seconds: elapsedSeconds }));
   }
 
   const minutes = Math.floor(elapsedSeconds / 60);
   const seconds = elapsedSeconds % 60;
+
   return resolve(msg("{minutes}m {seconds}s", { minutes, seconds }));
 }
 
@@ -137,12 +140,14 @@ export function buildMenuItems(
   const hasDefaultBranchDelta = (gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) > 0;
   const canPushWithoutUpstream = hasPrimaryRemote && !gitStatus.hasUpstream;
   const canCommit = !isBusy && hasChanges;
+
   const canPush =
     !isBusy &&
     hasBranch &&
     !isBehind &&
     gitStatus.aheadCount > 0 &&
     (gitStatus.hasUpstream || canPushWithoutUpstream);
+
   const canCreatePr =
     !isBusy &&
     hasBranch &&
@@ -210,7 +215,9 @@ export function getMenuActionDisabledReason(
   resolve: MessageResolver = m,
 ): string | null {
   if (!item.disabled) return null;
+
   if (isBusy) return resolve(msg("Git action in progress."));
+
   if (!gitStatus) return resolve(msg("Git status is unavailable."));
 
   const hasBranch = gitStatus.refName !== null;
@@ -223,6 +230,7 @@ export function getMenuActionDisabledReason(
     if (!hasChanges) {
       return resolve(msg("Worktree is clean. Make changes before committing."));
     }
+
     return resolve(msg("Commit is currently unavailable."));
   }
 
@@ -230,15 +238,19 @@ export function getMenuActionDisabledReason(
     if (!hasBranch) {
       return resolve(msg("Detached HEAD: check out a branch before pushing."));
     }
+
     if (isBehind) {
       return resolve(msg("Branch is behind upstream. Pull/rebase before pushing."));
     }
+
     if (!gitStatus.hasUpstream && !hasPrimaryRemote) {
       return resolve(msg('Add an "origin" remote before pushing.'));
     }
+
     if (!isAhead) {
       return resolve(msg("No local commits to push."));
     }
+
     return resolve(msg("Push is currently unavailable."));
   }
 
@@ -250,6 +262,7 @@ export function getMenuActionDisabledReason(
       ),
     );
   }
+
   if (!gitStatus.hasUpstream && !hasPrimaryRemote) {
     return resolve(
       msg(
@@ -258,6 +271,7 @@ export function getMenuActionDisabledReason(
       ),
     );
   }
+
   if ((gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) <= 0) {
     return resolve(
       msg(
@@ -266,6 +280,7 @@ export function getMenuActionDisabledReason(
       ),
     );
   }
+
   if (isBehind) {
     return resolve(
       msg(
@@ -274,6 +289,7 @@ export function getMenuActionDisabledReason(
       ),
     );
   }
+
   return resolve(
     msg(
       "Create {term, select, mr {merge request} cr {change request} other {pull request}} is currently unavailable.",
@@ -352,6 +368,7 @@ export function resolveQuickAction(
         action: "commit",
       };
     }
+
     if (hasOpenPr || isDefaultRef) {
       return {
         label: resolve(msg("Commit & push")),
@@ -360,6 +377,7 @@ export function resolveQuickAction(
         action: "commit_push",
       };
     }
+
     return {
       label: resolve(
         msg("Commit, push & {term, select, mr {MR} cr {change request} other {PR}}", {
@@ -380,6 +398,7 @@ export function resolveQuickAction(
         kind: "open_publish",
       };
     }
+
     if (!isAhead) {
       if (hasOpenPr) {
         return {
@@ -389,6 +408,7 @@ export function resolveQuickAction(
           hint: resolve(msg("Branch is up to date. No action needed.")),
         };
       }
+
       return {
         label: resolve(msg("Push", { $context: "verb, git action" })),
         disabled: true,
@@ -396,6 +416,7 @@ export function resolveQuickAction(
         hint: resolve(msg("No local commits to push.")),
       };
     }
+
     if (hasOpenPr || isDefaultRef) {
       return {
         label: resolve(msg("Push", { $context: "verb, git action" })),
@@ -404,6 +425,7 @@ export function resolveQuickAction(
         action: "push",
       };
     }
+
     return {
       label: resolve(
         msg("Push & create {term, select, mr {MR} cr {change request} other {PR}}", {
@@ -442,6 +464,7 @@ export function resolveQuickAction(
         action: "push",
       };
     }
+
     return {
       label: resolve(
         msg("Push & create {term, select, mr {MR} cr {change request} other {PR}}", {
@@ -509,6 +532,7 @@ export function resolveDefaultBranchActionDialogCopy(
         continueLabel: resolve(msg("Commit & push to {branch}", { branch })),
       };
     }
+
     return {
       title: resolve(msg("Push to default ref?")),
       description: resolve(
@@ -542,6 +566,7 @@ export function resolveDefaultBranchActionDialogCopy(
       ),
     };
   }
+
   return {
     title: resolve(
       msg(
@@ -578,6 +603,7 @@ export function resolveFeatureBranchUnavailableReason(
       ),
     );
   }
+
   if (input.action === "push" || input.action === "create_pr") {
     return resolve(
       msg(
@@ -586,6 +612,7 @@ export function resolveFeatureBranchUnavailableReason(
       ),
     );
   }
+
   return null;
 }
 
@@ -601,13 +628,15 @@ export function resolveThreadBranchUpdate(
   };
 }
 
+interface ThreadBranchMetadataPatch {
+  branch: string | null;
+  expectedBranch: string | null;
+}
+
 export function resolveThreadBranchMetadataPatch(
   branch: string | null,
   expectedBranch: string | null,
-): {
-  branch: string | null;
-  expectedBranch: string | null;
-} {
+): ThreadBranchMetadataPatch {
   return { branch, expectedBranch };
 }
 
@@ -661,10 +690,12 @@ export function resolveChangesTotals(
   if (branchPreview?.files) {
     let insertions = 0;
     let deletions = 0;
+
     for (const file of branchPreview.files) {
       insertions += file.additions;
       deletions += file.deletions;
     }
+
     return {
       insertions,
       deletions,
@@ -672,15 +703,18 @@ export function resolveChangesTotals(
       breakdown: summarizeChangedFiles(branchPreview.files),
     };
   }
+
   if (!status) return null;
   const branch = status.branchChanges;
   const tree = { ...status.workingTree, baseRef: null };
+
   const selected =
     branch && (branch.insertions > 0 || branch.deletions > 0)
       ? branch
       : tree.insertions > 0 || tree.deletions > 0
         ? tree
         : (branch ?? tree);
+
   return {
     insertions: selected.insertions,
     deletions: selected.deletions,

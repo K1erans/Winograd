@@ -17,13 +17,16 @@ export function subscribeAtomChanges<A>(
   listener: (value: A) => void,
 ): () => void {
   let current = true;
+
   return appAtomRegistry.subscribe(
     atom,
     (value) => {
       if (current) {
         current = false;
+
         return;
       }
+
       listener(value);
     },
     { immediate: true },

@@ -12,21 +12,28 @@ export function disposeDeviceModel(root: Object3D) {
   root.traverse((object) => {
     if (!(object instanceof Mesh)) return;
     geometries.add(object.geometry);
+
     for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
       materials.add(material);
+
       for (const value of Object.values(material)) {
         if (value instanceof Texture) textures.add(value);
       }
     }
   });
+
   for (const geometry of geometries) geometry.dispose();
+
   for (const material of materials) material.dispose();
   const images = new Set<ImageBitmap>();
+
   for (const texture of textures) {
     texture.dispose();
+
     if (typeof ImageBitmap !== "undefined" && texture.image instanceof ImageBitmap)
       images.add(texture.image);
   }
+
   for (const image of images) image.close();
 }
 
@@ -40,12 +47,14 @@ export function createImportedPhoneScene(
     if (object instanceof Mesh && object.name === "device-screen") screens.push(object);
   });
   const display = screens[0];
+
   if (!display || screens.length !== 1)
     throw new Error("Device model must have one device-screen mesh");
   asset.updateMatrixWorld(true);
   const screenBounds = new Box3().setFromObject(display);
   const screenWidth = screenBounds.max.x - screenBounds.min.x;
   const screenHeight = screenBounds.max.y - screenBounds.min.y;
+
   if (
     display.matrixWorld.elements.some(
       (value, index) =>
@@ -72,6 +81,7 @@ export function createImportedPhoneScene(
   root.add(orientation);
   const bounds = new Box3().setFromObject(asset);
   let layout = initial;
+
   const projection = createDisplayProjection(
     display,
     orientation,
@@ -79,6 +89,7 @@ export function createImportedPhoneScene(
     screenHeight,
     () => layout,
   );
+
   return {
     root,
     orientation,
@@ -102,16 +113,20 @@ export function createImportedPhoneScene(
 
 export async function loadDeviceModel(source: DeviceAssetSource, signal: AbortSignal) {
   const response = await fetch(source.url, { signal });
+
   if (!response.ok) throw new Error(`Device model request failed: ${response.status}`);
   const data = await response.arrayBuffer();
   signal.throwIfAborted();
+
   const gltf = await new GLTFLoader().parseAsync(
     data,
     new URL(".", new URL(source.url, globalThis.location.href)).href,
   );
+
   if (signal.aborted) {
     disposeDeviceModel(gltf.scene);
     signal.throwIfAborted();
   }
+
   return { asset: gltf.scene, dispose: () => disposeDeviceModel(gltf.scene) };
 }

@@ -21,15 +21,19 @@ it.effect.each(["expired", "resolved"] as const)(
     const threadId = ThreadId.make("thread-runtime-request-expired");
     const providerSessionId = ProviderSessionId.make("provider-session-runtime-request-expired");
     const requestId = RuntimeRequestId.make("request-expired");
+
     const respondToRuntimeRequest = vi.fn(
       (_input: ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput) => Effect.void,
     );
+
     const getSession = vi.fn(() =>
+      // SAFETY: RuntimeRequestService uses only respondToRuntimeRequest from the session.
       Effect.succeedSome({
         respondToRuntimeRequest,
       } as never),
     );
-    const projection = {
+
+    const projection: Pick<OrchestrationV2ThreadProjection, "runtimeRequests"> = {
       runtimeRequests: [
         {
           id: requestId,
@@ -46,7 +50,8 @@ it.effect.each(["expired", "resolved"] as const)(
           resolvedAt: DateTime.makeUnsafe("2026-07-29T00:00:01.000Z"),
         },
       ],
-    } as unknown as OrchestrationV2ThreadProjection;
+    };
+
     const layerTest = RuntimeRequestService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -65,6 +70,7 @@ it.effect.each(["expired", "resolved"] as const)(
 
     return Effect.gen(function* () {
       const service = yield* RuntimeRequestService.RuntimeRequestServiceV2;
+
       const response = service.respond({
         threadId,
         providerSessionId,
@@ -72,6 +78,7 @@ it.effect.each(["expired", "resolved"] as const)(
         decision: "decline",
         feedback: "Use an explicit path.",
       });
+
       if (status === "resolved") {
         yield* response;
         assert.deepEqual(respondToRuntimeRequest.mock.calls, [
@@ -83,8 +90,10 @@ it.effect.each(["expired", "resolved"] as const)(
             },
           ],
         ]);
+
         return;
       }
+
       const error = yield* response.pipe(Effect.flip);
 
       assert.equal(error.reason, "request-not-ready");

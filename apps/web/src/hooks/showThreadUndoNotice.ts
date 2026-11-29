@@ -14,6 +14,7 @@ import { announce, cancelAnnouncement } from "../lib/announce";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
+import { Predicate } from "effect";
 
 type UndoOptions = {
   action: "Settled" | "Snoozed" | "Unpinned" | "Archived" | "Discarded";
@@ -57,6 +58,7 @@ export function threadUndoLabel(
   resolve: MessageResolver = m,
 ) {
   const shortcut = shortcutLabelForCommand(keybindings, "thread.undo");
+
   return shortcut ? resolve(msg("{shortcut} to undo", { shortcut })) : resolve(msg("Undo"));
 }
 
@@ -68,8 +70,10 @@ let announcedSummary: string | null = null;
 function setNotice(notice: UndoNotice | null) {
   useThreadUndoNotice.setState({ notice });
   const summary = notice ? threadUndoNoticeSummary(notice) : null;
+
   if (summary === announcedSummary) return;
   announcedSummary = summary;
+
   if (summary) {
     const label = threadUndoLabel(appAtomRegistry.get(primaryServerKeybindingsAtom));
     announce(m(msg("{summary}, {label}", { summary, label })), "thread-undo-notice");
@@ -80,6 +84,7 @@ function setNotice(notice: UndoNotice | null) {
 
 let liveUndos: UndoOptions[] = [];
 let expiry: ReturnType<typeof setTimeout> | undefined;
+
 // A new notice owns mod+z even inside a text field, until the user presses
 // another key or edits text. After that, mod+z is the field's own undo again.
 let shortcutClaimed = false;
@@ -87,43 +92,53 @@ let shortcutClaimed = false;
 function refreshNotice() {
   const stale = liveUndos.filter(({ claim }) => !claim.isCurrent());
   liveUndos = liveUndos.filter((entry) => !stale.includes(entry));
+
   for (const entry of stale) entry.commit?.();
   const latest = liveUndos.at(-1);
+
   if (!latest) {
     clearTimeout(expiry);
     setNotice(null);
+
     return;
   }
+
   const group: UndoOptions[] = [];
+
   for (let index = liveUndos.length - 1; index >= 0; index--) {
     const entry = liveUndos[index]!;
+
     if (entry.action !== latest.action) break;
     group.push(entry);
   }
+
   setNotice({
     action: latest.action,
     count: group.length,
     undo: async () => {
       const current = group.filter((entry) => liveUndos.includes(entry) && entry.claim.isCurrent());
       liveUndos = liveUndos.filter((entry) => !group.includes(entry));
+
       // Claim before awaiting to prevent repeated actions restoring a group twice.
       for (const entry of current) entry.claim.finish();
       refreshNotice();
       let undone = 0;
       await Promise.all(
         current.map(async ({ undo, failureTitle }) => {
-          const reportFailure = (error: unknown) => {
+          const reportFailure = (cause: unknown) => {
             toastManager.add(
               stackedThreadToast({
                 type: "error",
                 title: failureTitle,
-                description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+                description: thrownErrorMessage(cause, m) ?? m(msg("An error occurred.")),
               }),
             );
           };
+
           try {
             const result = await undo();
-            if (result._tag === "Success") undone++;
+
+            if (Predicate.isTagged(result, "Success")) undone++;
             else if (!isAtomCommandInterrupted(result)) {
               reportFailure(squashAtomCommandFailure(result));
             }
@@ -132,6 +147,7 @@ function refreshNotice() {
           }
         }),
       );
+
       // Failures already raise a toast, so only what was actually restored is spoken.
       if (undone > 0) {
         announce(m(UNDONE[latest.action], { count: undone }));
@@ -144,8 +160,10 @@ ThreadUndo.subscribe(refreshNotice);
 
 export function undoLatestThreadAction(): boolean {
   const notice = useThreadUndoNotice.getState().notice;
+
   if (!notice) return false;
   void notice.undo();
+
   return true;
 }
 
@@ -169,10 +187,12 @@ export function showThreadUndoNotice(options: UndoOptions) {
   expiry = setTimeout(() => {
     const expired = liveUndos;
     liveUndos = [];
+
     for (const { claim, commit } of expired) {
       claim.finish();
       commit?.();
     }
+
     refreshNotice();
   }, 5_000);
 }

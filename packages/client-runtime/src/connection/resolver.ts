@@ -52,6 +52,7 @@ import {
 } from "./compatibility.ts";
 import { credentialConnectionId } from "./routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import { Match, Predicate } from "effect";
 
 export class ConnectionResolver extends Context.Service<
   ConnectionResolver,
@@ -83,10 +84,13 @@ function primarySocketUrl(
   owners: ClientOwnerParams,
 ): string {
   const url = new URL(target.wsBaseUrl);
+
   if (url.pathname === "" || url.pathname === "/") {
     url.pathname = "/ws";
   }
+
   appendClientConnectionParams(url, clientMetadata, "direct", owners);
+
   return url.toString();
 }
 
@@ -99,6 +103,7 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
     target: PrimaryConnectionTarget,
   ) {
     const bearerToken = yield* auth.bearerToken;
+
     if (Option.isNone(bearerToken)) {
       return {
         environmentId: target.environmentId,
@@ -117,6 +122,7 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
       bearerToken: bearerToken.value,
       connectionMethod: "direct",
     });
+
     return {
       ...authorized,
       target,
@@ -132,9 +138,11 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
     entry: ConnectionCatalogEntry & { readonly target: BearerConnectionTarget },
   ) {
     const target = entry.target;
+
     const profile = yield* Effect.fromOption(entry.profile, () =>
       profileMissingError(target.connectionId),
     );
+
     if (!isBearerProfile(profile)) {
       return yield* new ConnectionBlockedError({
         reason: "configuration",
@@ -145,19 +153,23 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
         ),
       });
     }
+
     if (profile.environmentId !== target.environmentId) {
       return yield* environmentMismatchError({
         expected: target.environmentId,
         actual: profile.environmentId,
       });
     }
+
     if (profile.authorization === "t3-connect") {
       const authorized = yield* remote.authorizeDpop({
         expectedEnvironmentId: target.environmentId,
         directEndpoint: { httpBaseUrl: profile.httpBaseUrl, wsBaseUrl: profile.wsBaseUrl },
       });
+
       return { ...authorized, target } satisfies PreparedConnection;
     }
+
     const credential = yield* credentials.get(credentialConnectionId(target.connectionId)).pipe(
       Effect.flatMap(
         Option.match({
@@ -166,21 +178,22 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
         }),
       ),
     );
-    const authorized =
-      credential._tag === "DpopConnectionCredential"
-        ? yield* remote.authorizeDirectDpop({
-            expectedEnvironmentId: target.environmentId,
-            connectionId: credentialConnectionId(target.connectionId),
-            httpBaseUrl: profile.httpBaseUrl,
-            wsBaseUrl: profile.wsBaseUrl,
-          })
-        : yield* remote.authorizeBearer({
-            expectedEnvironmentId: target.environmentId,
-            httpBaseUrl: profile.httpBaseUrl,
-            wsBaseUrl: profile.wsBaseUrl,
-            bearerToken: credential.token,
-            connectionMethod: "direct",
-          });
+
+    const authorized = Predicate.isTagged(credential, "DpopConnectionCredential")
+      ? yield* remote.authorizeDirectDpop({
+          expectedEnvironmentId: target.environmentId,
+          connectionId: credentialConnectionId(target.connectionId),
+          httpBaseUrl: profile.httpBaseUrl,
+          wsBaseUrl: profile.wsBaseUrl,
+        })
+      : yield* remote.authorizeBearer({
+          expectedEnvironmentId: target.environmentId,
+          httpBaseUrl: profile.httpBaseUrl,
+          wsBaseUrl: profile.wsBaseUrl,
+          bearerToken: credential.token,
+          connectionMethod: "direct",
+        });
+
     return {
       ...authorized,
       target,
@@ -196,6 +209,7 @@ const makeRelayBroker = Effect.fn("clientRuntime.connection.broker.makeRelay")(f
       const authorized = yield* remote.authorizeDpop({
         expectedEnvironmentId: target.environmentId,
       });
+
       return {
         ...authorized,
         target,
@@ -216,9 +230,11 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
     entry: ConnectionCatalogEntry & { readonly target: SshConnectionTarget },
   ) {
     const target = entry.target;
+
     const profile = yield* Effect.fromOption(entry.profile, () =>
       profileMissingError(target.connectionId),
     );
+
     if (!isSshProfile(profile)) {
       return yield* new ConnectionBlockedError({
         reason: "configuration",
@@ -229,33 +245,47 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
         ),
       });
     }
+
     if (profile.environmentId !== target.environmentId) {
       return yield* environmentMismatchError({
         expected: target.environmentId,
         actual: profile.environmentId,
       });
     }
+
     // Each pairing adds a session on the host, so connects reuse the saved token.
     const saved = Option.getOrUndefined(yield* credentials.get(target.connectionId));
     const savedToken = saved !== undefined && isBearerCredential(saved) ? saved.token : undefined;
-    const prepared = yield* ssh.prepare({
-      connectionId: target.connectionId,
-      expectedEnvironmentId: target.environmentId,
-      target: profile.target,
-      ...(savedToken === undefined ? {} : { bearerToken: savedToken }),
-    });
+
+    const prepared = yield* ssh.prepare(
+      savedToken === undefined
+        ? {
+            connectionId: target.connectionId,
+            expectedEnvironmentId: target.environmentId,
+            target: profile.target,
+          }
+        : {
+            connectionId: target.connectionId,
+            expectedEnvironmentId: target.environmentId,
+            target: profile.target,
+            bearerToken: savedToken,
+          },
+    );
+
     if (prepared.bearerToken !== savedToken) {
       yield* credentials.put(
         target.connectionId,
         new BearerConnectionCredential({ token: prepared.bearerToken }),
       );
     }
+
     const preparedProfile = new SshConnectionProfile({
       connectionId: profile.connectionId,
       environmentId: profile.environmentId,
       label: profile.label,
       target: prepared.bootstrap.target,
     });
+
     if (
       pullRequestRoutingConnectionKey(entry) !==
       pullRequestRoutingConnectionKey({ ...entry, profile: Option.some(preparedProfile) })
@@ -263,7 +293,9 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
       const permissions = yield* PullRequestRoutingPermissions;
       yield* permissions.forget(target.environmentId);
     }
+
     yield* profiles.put(preparedProfile);
+
     const authorized = yield* remote.authorizeBearer({
       expectedEnvironmentId: target.environmentId,
       httpBaseUrl: prepared.bootstrap.httpBaseUrl,
@@ -271,6 +303,7 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
       bearerToken: prepared.bearerToken,
       connectionMethod: "ssh",
     });
+
     return {
       ...authorized,
       target,
@@ -294,21 +327,21 @@ export const make = Effect.gen(function* () {
       "connection.environment.id": target.environmentId,
       "connection.target.kind": target._tag,
     });
+
     const authorized: PreparedConnection & {
       readonly descriptor?: ExecutionEnvironmentDescriptor;
     } = yield* (() => {
-      switch (target._tag) {
-        case "PrimaryConnectionTarget":
-          return primary(target);
-        case "BearerConnectionTarget":
-          return bearer({ ...entry, target });
-        case "RelayConnectionTarget":
-          return relay(target);
-        case "SshConnectionTarget":
-          return ssh({ ...entry, target });
-      }
+      return Match.value(target).pipe(
+        Match.tag("PrimaryConnectionTarget", (target) => primary(target)),
+        Match.tag("BearerConnectionTarget", (target) => bearer({ ...entry, target })),
+        Match.tag("RelayConnectionTarget", (target) => relay(target)),
+        Match.tag("SshConnectionTarget", (target) => ssh({ ...entry, target })),
+        Match.exhaustive,
+      );
     })();
+
     const { descriptor: authorizedDescriptor, ...prepared } = authorized;
+
     const descriptor =
       authorizedDescriptor ??
       (yield* fetchRemoteEnvironmentDescriptor({
@@ -317,12 +350,14 @@ export const make = Effect.gen(function* () {
         Effect.mapError(mapRemoteEnvironmentError),
         Effect.provideService(HttpClient.HttpClient, httpClient),
       ));
+
     if (descriptor.environmentId !== target.environmentId) {
       return yield* environmentMismatchError({
         expected: target.environmentId,
         actual: descriptor.environmentId,
       });
     }
+
     return { prepared, descriptor };
   });
 
@@ -331,9 +366,11 @@ export const make = Effect.gen(function* () {
   ) {
     const { prepared, descriptor } = yield* authorize(entry);
     const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
+
     if (compatibilityError !== null) {
       return yield* compatibilityError;
     }
+
     return {
       ...prepared,
       descriptor,

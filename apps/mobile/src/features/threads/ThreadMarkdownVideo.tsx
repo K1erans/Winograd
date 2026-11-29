@@ -7,8 +7,10 @@ import {
   mediaVideoThumbnailKey,
   type MediaVideoPreviewSource,
 } from "../../lib/videoPreviewSource";
+import { Predicate } from "effect";
 
 export const ThreadMediaVisibleContext = createContext(false);
+
 /** Asks the feed to keep this row out of list recycling while its media holds playback state. */
 export const ThreadMediaRetainContext = createContext<(retained: boolean) => void>(() => {});
 
@@ -25,15 +27,19 @@ export function ThreadMarkdownVideo(props: {
   const feedVisible = useContext(ThreadMediaVisibleContext);
   const visible = props.thumbnailVisible ?? feedVisible;
   const thumbnailKey = props.thumbnailKey ?? mediaVideoThumbnailKey(source);
+
   const asset = useAssetUrlState(
     "environmentId" in source ? source.environmentId : null,
     "resource" in source ? source.resource : null,
   );
+
   const refreshAssetUrl = useRefreshAssetUrl(
     "environmentId" in source ? source.environmentId : null,
     "resource" in source ? source.resource : null,
   );
-  const uri = mediaVideoPreviewUri(source, asset._tag === "Success" ? asset.url : null);
+
+  const uri = mediaVideoPreviewUri(source, Predicate.isTagged(asset, "Success") ? asset.url : null);
+
   return (
     <MediaVideoPlayer
       key={thumbnailKey}
@@ -48,9 +54,9 @@ export function ThreadMarkdownVideo(props: {
       thumbnailVisible={visible}
       visible={visible}
       onPlaybackStart={props.onPlaybackStart}
-      unavailable={"resource" in source && asset._tag === "Failure"}
+      unavailable={"resource" in source && Predicate.isTagged(asset, "Failure")}
       unavailableDetail={
-        asset._tag === "Failure" && asset.reason === "missing-file-access"
+        Predicate.isTagged(asset, "Failure") && asset.reason === "missing-file-access"
           ? gt("This connection cannot read host files. Pair again with a new link to view it.")
           : undefined
       }

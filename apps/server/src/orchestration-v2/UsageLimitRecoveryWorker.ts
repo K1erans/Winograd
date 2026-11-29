@@ -32,6 +32,7 @@ export function limitRecoveryCommand(
   )
     return null;
   const resetMs = Date.parse(thread.usageLimitResetAt);
+
   // An already-expired window reported with a fresh failure cannot start a retry loop.
   if (
     !Number.isFinite(resetMs) ||
@@ -40,9 +41,12 @@ export function limitRecoveryCommand(
     return null;
   const identity = `${thread.id}:${thread.latestRunId}:${resetMs}`;
   const recovery = thread.limitRecovery;
+
   if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== thread.usageLimitResetAt) {
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
+
     if (!autoResume && (!snooze || resetMs <= nowMs)) return null;
+
     return {
       type: "thread.metadata.update",
       commandId: CommandId.make(`limit-arm:${identity}`),
@@ -55,6 +59,7 @@ export function limitRecoveryCommand(
       },
     };
   }
+
   if (
     !recovery.autoResume ||
     resetMs > nowMs ||
@@ -62,21 +67,33 @@ export function limitRecoveryCommand(
   )
     return null;
   const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
-  return {
-    type: "message.dispatch",
-    commandId: CommandId.make(`limit-resume:${deliveryIdentity}`),
-    messageId: MessageId.make(`limit-resume:${deliveryIdentity}`),
-    threadId: thread.id,
-    usageLimitContinuationOfRunId: thread.latestRunId,
-    ...(recovery.requestId === undefined
-      ? {}
-      : { usageLimitRecoveryRequestId: recovery.requestId }),
-    text: "Continue where you left off.",
-    attachments: [],
-    dispatchMode: { type: "start_immediately" },
-    createdBy: "agent",
-    creationSource: "server",
-  };
+
+  return recovery.requestId === undefined
+    ? {
+        type: "message.dispatch",
+        commandId: CommandId.make(`limit-resume:${deliveryIdentity}`),
+        messageId: MessageId.make(`limit-resume:${deliveryIdentity}`),
+        threadId: thread.id,
+        usageLimitContinuationOfRunId: thread.latestRunId,
+        text: "Continue where you left off.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "server",
+      }
+    : {
+        type: "message.dispatch",
+        commandId: CommandId.make(`limit-resume:${deliveryIdentity}`),
+        messageId: MessageId.make(`limit-resume:${deliveryIdentity}`),
+        threadId: thread.id,
+        usageLimitContinuationOfRunId: thread.latestRunId,
+        usageLimitRecoveryRequestId: recovery.requestId,
+        text: "Continue where you left off.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "server",
+      };
 }
 
 // Events that can make a thread a candidate or change its command; streaming items cannot.
@@ -100,18 +117,23 @@ const makeSweep = Effect.gen(function* () {
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
+
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
+
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
     const preferences = yield* settings.getSettings;
+
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
     });
+
     let acted = false;
+
     for (const thread of candidates) {
       const command = limitRecoveryCommand(
         thread,
@@ -119,6 +141,7 @@ const makeSweep = Effect.gen(function* () {
         nowMs,
         preferences.snoozeLimitedThreads,
       );
+
       if (command === null) continue;
       acted = true;
       yield* Effect.gen(function* () {
@@ -140,6 +163,7 @@ const makeSweep = Effect.gen(function* () {
         ),
       );
     }
+
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);

@@ -60,6 +60,7 @@ test(
     // Delay the real checks independently so only the older A can produce a reply.
     await browser.addInitScript(() => {
       type Frame = { readonly _tag?: string; readonly tag?: string; readonly id?: string | number };
+
       const checks: Array<() => Promise<void>> = [];
       const waiting: Array<{ readonly count: number; readonly resolve: () => void }> = [];
       const send = WebSocket.prototype.send;
@@ -67,31 +68,39 @@ test(
         if (typeof data !== "string") return send.call(this, data);
         const parsed: Frame | Frame[] = JSON.parse(data);
         const frames = [parsed].flat();
+
         const check = frames.find(
           (frame) => frame._tag === "Request" && frame.tag === "server.checkSecretSource",
         );
+
         if (!check) return send.call(this, data);
         const other = frames.filter((frame) => frame !== check);
+
         if (other.length > 0) send.call(this, JSON.stringify(other));
         checks.push(
           () =>
             new Promise<void>((resolve) => {
               const receive = (event: MessageEvent) => {
                 if (typeof event.data !== "string") return;
+
                 const replies: Array<{ _tag?: string; requestId?: string | number }> = [
                   JSON.parse(event.data),
                 ].flat();
+
                 if (!replies.some((reply) => reply._tag === "Exit" && reply.requestId === check.id))
                   return;
                 this.removeEventListener("message", receive);
                 resolve();
               };
+
               this.addEventListener("message", receive);
               send.call(this, JSON.stringify(Array.isArray(parsed) ? [check] : check));
             }),
         );
+
         for (const waiter of waiting) if (waiter.count === checks.length) waiter.resolve();
       };
+
       window.secretCheckGate = {
         reached: (count) =>
           checks.length >= count
@@ -105,13 +114,16 @@ test(
     await screen.getByRole("button", "Toggle GitHub details", { exact: true }).tap();
     const input = screen.getByRole("textbox", "GitHub token reference", { exact: true });
     const check = screen.getByRole("button", "Check GitHub token", { exact: true });
+
     const startCheck = async (count: number) => {
       await check.tap();
       await browser.evaluate(async (count) => {
         await window.secretCheckGate!.reached(count);
+
         return null;
       }, count);
     };
+
     const commit = async (reference: string) => {
       await input.fill(reference);
       await input.press("Enter");
@@ -122,17 +134,21 @@ test(
     await startCheck(2);
     await commit(REFERENCE_A);
     await startCheck(3);
+
     const pending = await browser.evaluate(async () => {
       await window.secretCheckGate!.finishFirst();
+
       // Nothing follows a stale reply on the fix, so give its RPC and React update time to land.
       for (let frame = 0; frame < 10; frame++) {
         await new Promise<number>((resolve) => requestAnimationFrame(resolve));
       }
+
       return (
         document.querySelector<HTMLButtonElement>('button[aria-label="Check GitHub token"]')
           ?.disabled === true
       );
     });
+
     await app.screenshot("new-secret-check-after-old-reply");
     expect(pending, "The newer secret check is still pending after the earlier reply").toBe(true);
   },

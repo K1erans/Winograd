@@ -26,16 +26,21 @@ const DONE_SUFFIX = ", done.";
 export function parseGitCloneProgressLine(line: string): GitCloneProgressLine | null {
   const trimmed = line.trim();
   const stageEntry = STAGE_PREFIXES.find(([pattern]) => pattern.test(trimmed));
+
   if (!stageEntry) return null;
   const stage = stageEntry[1];
   const match = PERCENT.exec(trimmed);
+
   if (!match) return { stage, percent: null, detail: null };
   let tail = (match[4] ?? "").trimEnd();
+
   if (tail.endsWith(DONE_SUFFIX)) tail = tail.slice(0, -DONE_SUFFIX.length).trimEnd();
+
   if (tail.length > 0 && !tail.startsWith(",")) return { stage, percent: null, detail: null };
   const percent = Number(match[1]);
   const rawDetail = tail.slice(1).trim();
   const detail = rawDetail.length > 0 && rawDetail !== "done." ? rawDetail : null;
+
   return {
     stage,
     percent: Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : null,
@@ -57,5 +62,6 @@ export function gitLfsDownloadProgressLine(
     partialBytes >= 1024 ** 3
       ? `${(partialBytes / 1024 ** 3).toFixed(2)} GiB`
       : `${(partialBytes / 1024 ** 2).toFixed(1)} MiB`;
+
   return { stage: "checkout", percent, detail: `Downloading Git LFS objects: ${size} in progress` };
 }

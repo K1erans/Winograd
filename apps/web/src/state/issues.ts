@@ -34,6 +34,7 @@ export function useLinkedIssueDetail(
   mountScope?: "sidebar" | "thread-details" | "linked-items" | "sidebar-tooltip",
 ) {
   const configs = useServerConfigs();
+
   return useEnvironmentQuery(
     link && configs.get(environmentId)?.environment.capabilities.issues === true
       ? issueEnvironment.detail({ environmentId, input: linkedIssueRef(link) }, mountScope)
@@ -48,6 +49,7 @@ export function useSidebarLinkedIssueState(
   links: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
   const configs = useServerConfigs();
+
   const aggregate =
     links?.length && configs.get(environmentId)?.environment.capabilities.issues === true
       ? Atom.make((get): IssueState | null => {
@@ -62,9 +64,13 @@ export function useSidebarLinkedIssueState(
                 ),
               )?.state,
           );
+
           const open = states.find((state) => state?.category === "open");
+
           if (open !== undefined) return open;
+
           if (states.includes(undefined)) return null;
+
           return (
             states.find((state) => state?.closeReason && state.closeReason !== "completed") ??
             states[0] ??
@@ -72,6 +78,7 @@ export function useSidebarLinkedIssueState(
           );
         })
       : emptySidebarIssueState;
+
   return useAtomValue(aggregate);
 }
 
@@ -84,6 +91,7 @@ export function useIssueList(targets: ReadonlyArray<IssueListTarget>): MergedIss
   readonly retry: () => void;
 } {
   const view = useAtomValue(mergedIssueLists.atom(targets));
+
   return {
     ...view,
     refresh: () => mergedIssueLists.refresh(appAtomRegistry, targets, "manual"),

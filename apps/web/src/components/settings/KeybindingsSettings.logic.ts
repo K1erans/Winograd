@@ -1,3 +1,4 @@
+import { Match } from "effect";
 import {
   STATIC_KEYBINDING_COMMANDS,
   type ClientSettings,
@@ -42,7 +43,9 @@ function compareCommands(
 ): number {
   const leftRank = usageCommandOrder.get(left);
   const rightRank = usageCommandOrder.get(right);
+
   if (leftRank !== undefined && rightRank !== undefined) return leftRank - rightRank;
+
   return key(leftRank === undefined ? left : firstUsageCommand).localeCompare(
     key(rightRank === undefined ? right : firstUsageCommand),
   );
@@ -65,6 +68,7 @@ export interface KeybindingRow {
 }
 
 export type WhenVariableOption = string;
+
 export type KeybindingCommandOption = KeybindingCommand;
 
 const CORE_WHEN_VARIABLES = [
@@ -79,6 +83,7 @@ const CORE_WHEN_VARIABLES = [
 ] as const;
 
 const DEFAULT_WHEN_VARIABLES = new Set<string>(CORE_WHEN_VARIABLES);
+
 for (const binding of DEFAULT_RESOLVED_KEYBINDINGS) {
   collectWhenIdentifiersFromNode(binding.whenAst, DEFAULT_WHEN_VARIABLES);
 }
@@ -87,16 +92,29 @@ export const DEFAULT_WHEN_VARIABLE =
   [...DEFAULT_WHEN_VARIABLES].find(
     (identifier) => identifier !== "true" && identifier !== "false",
   ) ?? "terminalFocus";
+
 const KNOWN_WHEN_VARIABLES = new Set(DEFAULT_WHEN_VARIABLES);
 
 export function shortcutToKeybindingParts(shortcut: KeybindingShortcut): ReadonlyArray<string> {
   const parts: string[] = [];
+
   if (shortcut.modKey) parts.push("mod");
+
   if (shortcut.metaKey) parts.push("meta");
+
   if (shortcut.ctrlKey) parts.push("ctrl");
+
   if (shortcut.altKey) parts.push("alt");
+
   if (shortcut.shiftKey) parts.push("shift");
-  parts.push(shortcut.key === " " ? "space" : shortcut.key === "escape" ? "esc" : shortcut.key);
+  parts.push(
+    Match.value(shortcut.key).pipe(
+      Match.when(" ", () => "space"),
+      Match.when("escape", () => "esc"),
+      Match.orElse((key) => key),
+    ),
+  );
+
   return parts;
 }
 
@@ -106,6 +124,7 @@ export function shortcutToKeybindingInput(shortcut: KeybindingShortcut): string 
 
 export function whenAstToExpression(node: KeybindingWhenNode | undefined): string {
   if (!node) return "";
+
   switch (node.type) {
     case "identifier":
       return node.name;
@@ -124,14 +143,17 @@ export function whenNodeRemoveLabel(
   resolve: MessageResolver = m,
 ): string {
   if (depth === 0) return resolve(msg("Clear all conditions"));
+
   if (node.type === "identifier" || (node.type === "not" && node.node.type === "identifier")) {
     return resolve(msg("Remove condition"));
   }
+
   return resolve(msg("Remove group and its conditions"));
 }
 
 function wrapWhenExpression(node: KeybindingWhenNode): string {
   if (node.type === "identifier" || node.type === "not") return whenAstToExpression(node);
+
   return `(${whenAstToExpression(node)})`;
 }
 
@@ -140,9 +162,11 @@ export function parseWhenExpressionDraft(
   resolve: MessageResolver = m,
 ): { ok: true; value: KeybindingWhenNode | undefined } | { ok: false; message: string } {
   const trimmed = expression.trim();
+
   if (trimmed.length === 0) return { ok: true, value: undefined };
 
   const ast = parseKeybindingWhenExpression(trimmed);
+
   if (!ast) {
     return {
       ok: false,
@@ -156,11 +180,13 @@ export function parseWhenExpressionDraft(
 function sourceForBinding(binding: ResolvedKeybindingRule): KeybindingSource {
   if (String(binding.command).startsWith("script.")) {
     const source: KeybindingSource = "Project";
+
     return source;
   }
 
   const bindingKey = shortcutToKeybindingInput(binding.shortcut);
   const bindingWhen = whenAstToExpression(binding.whenAst);
+
   const isDefault = DEFAULT_RESOLVED_KEYBINDINGS.some(
     (entry) =>
       entry.command === binding.command &&
@@ -169,6 +195,7 @@ function sourceForBinding(binding: ResolvedKeybindingRule): KeybindingSource {
   );
 
   const source: KeybindingSource = isDefault ? "Default" : "Custom";
+
   return source;
 }
 
@@ -178,6 +205,7 @@ function defaultBindingForBinding(
 ): ResolvedKeybindingRule | undefined {
   const bindingKey = shortcutToKeybindingInput(binding.shortcut);
   const bindingWhen = whenAstToExpression(binding.whenAst);
+
   const isBound = (entry: ResolvedKeybindingRule) =>
     keybindings.some(
       (other) =>
@@ -185,6 +213,7 @@ function defaultBindingForBinding(
         shortcutToKeybindingInput(other.shortcut) === shortcutToKeybindingInput(entry.shortcut) &&
         [whenAstToExpression(entry.whenAst), "false"].includes(whenAstToExpression(other.whenAst)),
     );
+
   // An edited row does not record which default it replaced; a default the command still has,
   // or that is unassigned, cannot be it.
   const findDefault = (matches: (entry: ResolvedKeybindingRule) => boolean) =>
@@ -221,6 +250,7 @@ function conflictsWithWhen(leftWhen: string, rightWhen: string): boolean {
   if (leftWhen === "false" || rightWhen === "false") return false;
   // An empty condition and "true" are both always active.
   const always = (when: string) => when.length === 0 || when === "true";
+
   return always(leftWhen) || always(rightWhen) || leftWhen === rightWhen;
 }
 
@@ -232,10 +262,12 @@ export function keybindingConflictLabels(
 ): ReadonlyArray<string> {
   if (input.key.trim().length === 0) return [];
   const shortcut = parseKeybindingShortcut(input.key);
+
   if (!shortcut) return [];
   // Compare resolved chords so mod+k and ctrl+k collide where mod is Ctrl.
   const conflictKey = shortcutConflictKey(shortcut, platform);
   const conflicts: Array<string> = [];
+
   for (const candidate of rows) {
     if (
       candidate.id !== input.rowId &&
@@ -245,6 +277,7 @@ export function keybindingConflictLabels(
       conflicts.push(commandLabel(candidate.command, resolve));
     }
   }
+
   return [...new Set(conflicts)].toSorted();
 }
 
@@ -279,6 +312,7 @@ const KEYBINDING_GROUPS = [
   },
   { id: "scripts", title: msg("Project scripts"), prefixes: ["script"] },
 ] as const;
+
 const OTHER_KEYBINDING_GROUP = {
   id: "other",
   title: msg("Other", { $context: "keybinding group" }),
@@ -286,8 +320,9 @@ const OTHER_KEYBINDING_GROUP = {
 
 function keybindingGroupFor(command: KeybindingCommand): { id: string; title: string } {
   const prefix = String(command).split(".")[0] ?? "";
+
   return (
-    KEYBINDING_GROUPS.find((group) => (group.prefixes as ReadonlyArray<string>).includes(prefix)) ??
+    KEYBINDING_GROUPS.find((group) => group.prefixes.some((candidate) => candidate === prefix)) ??
     OTHER_KEYBINDING_GROUP
   );
 }
@@ -296,14 +331,18 @@ export function groupKeybindingRows(
   rows: ReadonlyArray<KeybindingRow>,
 ): ReadonlyArray<KeybindingGroup> {
   const rowsByGroup = new Map<string, Array<KeybindingRow>>();
+
   for (const row of rows) {
     const group = keybindingGroupFor(row.command);
     const bucket = rowsByGroup.get(group.id);
+
     if (bucket) bucket.push(row);
     else rowsByGroup.set(group.id, [row]);
   }
+
   return [...KEYBINDING_GROUPS, OTHER_KEYBINDING_GROUP].flatMap((group) => {
     const groupRows = rowsByGroup.get(group.id);
+
     return groupRows ? [{ id: group.id, title: group.title, rows: groupRows }] : [];
   });
 }
@@ -317,24 +356,32 @@ export function buildKeybindingRows(
   // Multiline sending can use either shortcut; settings have no active composer prompt.
   const modifierModes =
     sendShortcut === "mod-enter-multiline" ? [false, true] : [sendShortcut === "mod-enter"];
+
   const previewLabels = keybindings.map(() => new Set<string>());
+
   for (const composerRequiresModifier of modifierModes) {
     const laterBindings = new Set<string>();
+
     for (let index = keybindings.length - 1; index >= 0; index--) {
       const binding = keybindings[index]!;
       const when = whenAstToExpression(binding.whenAst);
+
       if (when === "false") continue;
       const shortcut = shortcutForContext(binding, { composerRequiresModifier });
       const key = shortcutConflictKey(shortcut, platform);
       const conditionKey = `${key}:${when === "true" ? "" : when}`;
+
       // Distinct conditions may still apply in other focus contexts.
       if (!laterBindings.has(`${key}:`) && !laterBindings.has(conditionKey)) {
         previewLabels[index]!.add(formatShortcutLabel(shortcut, platform));
       }
+
       laterBindings.add(conditionKey);
     }
   }
+
   const rowsById = new Map<string, KeybindingRow>();
+
   for (const [index, binding] of keybindings.entries()) {
     const defaultBinding = defaultBindingForBinding(binding, keybindings);
     const key = shortcutToKeybindingInput(binding.shortcut);
@@ -357,6 +404,7 @@ export function buildKeybindingRows(
       previewLabels: [...previewLabels[index]!],
     });
   }
+
   const rows = [...rowsById.values()];
 
   const rowsWithConflicts = rows.map((row) => {
@@ -370,6 +418,7 @@ export function buildKeybindingRows(
       platform,
       resolve,
     );
+
     return conflicts.length > 0
       ? Object.assign({}, row, { conflicts: [...new Set(conflicts)].toSorted() })
       : row;
@@ -377,7 +426,9 @@ export function buildKeybindingRows(
 
   rowsWithConflicts.sort((left, right) => {
     const commandCompare = compareCommands(left.command, right.command, (command) => command);
+
     if (commandCompare !== 0) return commandCompare;
+
     return left.key.localeCompare(right.key);
   });
 
@@ -391,7 +442,9 @@ export function filterKeybindingRows(
   platform = navigator.platform,
 ): ReadonlyArray<KeybindingRow> {
   const normalizedQuery = query.trim().toLowerCase();
+
   if (normalizedQuery.length === 0) return rows;
+
   return rows.filter((row) => {
     return (
       row.command.toLowerCase().includes(normalizedQuery) ||
@@ -410,17 +463,21 @@ function collectWhenIdentifiersFromNode(
   identifiers: Set<string>,
 ): void {
   if (!node) return;
+
   switch (node.type) {
     case "identifier":
       identifiers.add(node.name);
+
       return;
     case "not":
       collectWhenIdentifiersFromNode(node.node, identifiers);
+
       return;
     case "and":
     case "or":
       collectWhenIdentifiersFromNode(node.left, identifiers);
       collectWhenIdentifiersFromNode(node.right, identifiers);
+
       return;
   }
 }
@@ -432,21 +489,22 @@ export function isKnownWhenVariable(identifier: string): boolean {
 export function unknownWhenVariables(node: KeybindingWhenNode | undefined): ReadonlyArray<string> {
   const identifiers = new Set<string>();
   collectWhenIdentifiersFromNode(node, identifiers);
+
   return [...identifiers].filter((identifier) => !isKnownWhenVariable(identifier)).toSorted();
 }
 
 export function buildWhenVariableOptions(): ReadonlyArray<WhenVariableOption> {
   return [...KNOWN_WHEN_VARIABLES].toSorted((left, right) => {
-    const leftCoreIndex = CORE_WHEN_VARIABLES.indexOf(left as (typeof CORE_WHEN_VARIABLES)[number]);
-    const rightCoreIndex = CORE_WHEN_VARIABLES.indexOf(
-      right as (typeof CORE_WHEN_VARIABLES)[number],
-    );
+    const leftCoreIndex = CORE_WHEN_VARIABLES.findIndex((variable) => variable === left);
+    const rightCoreIndex = CORE_WHEN_VARIABLES.findIndex((variable) => variable === right);
+
     if (leftCoreIndex !== -1 || rightCoreIndex !== -1) {
       return (
         (leftCoreIndex === -1 ? Number.MAX_SAFE_INTEGER : leftCoreIndex) -
         (rightCoreIndex === -1 ? Number.MAX_SAFE_INTEGER : rightCoreIndex)
       );
     }
+
     return left.localeCompare(right);
   });
 }
@@ -456,9 +514,11 @@ export function buildKeybindingCommandOptions(
   resolve: MessageResolver = m,
 ): ReadonlyArray<KeybindingCommandOption> {
   const commands = new Set<KeybindingCommand>(STATIC_KEYBINDING_COMMANDS);
+
   for (const binding of keybindings) {
     commands.add(binding.command);
   }
+
   return [...commands].toSorted((left, right) =>
     compareCommands(left, right, (command) => commandLabel(command, resolve)),
   );
@@ -552,18 +612,25 @@ const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
 
 export function commandLabel(command: KeybindingCommand, resolve: MessageResolver = m): string {
   const label = COMMAND_LABELS[command];
+
   if (label) return resolve(label);
+  // SAFETY: only widens the lookup key; commands without a usage label read undefined below.
   const usageLabel = USAGE_COMMAND_LABELS[command as keyof typeof USAGE_COMMAND_LABELS];
+
   if (usageLabel) return resolve(usageLabel);
   const lateLabel = LATE_COMMAND_LABELS[command];
+
   if (lateLabel) return resolve(lateLabel);
   const raw = String(command);
+
   if (raw.startsWith("thread.jump.")) {
     return resolve(msg("Thread: Jump: {n}", { n: raw.slice("thread.jump.".length) }));
   }
+
   if (raw.startsWith("modelPicker.jump.")) {
     return resolve(msg("Model Picker: Jump: {n}", { n: raw.slice("modelPicker.jump.".length) }));
   }
+
   if (raw.startsWith("script.") && raw.endsWith(".run")) {
     return resolve(
       msg("Run Script: {name}", {
@@ -571,16 +638,19 @@ export function commandLabel(command: KeybindingCommand, resolve: MessageResolve
       }),
     );
   }
+
   return raw.split(".").map(titleCaseCommandSegment).join(": ");
 }
 
 function titleCaseCommandSegment(segment: string): string {
   const words: Array<string> = [];
+
   for (const part of segment.replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[-_\s]+/)) {
     if (part.length > 0) {
       words.push(part.slice(0, 1).toUpperCase() + part.slice(1));
     }
   }
+
   return words.join(" ");
 }
 
@@ -590,19 +660,24 @@ function recordedLayoutShortcutKey(
 ): string {
   const physicalKey = shortcutKeyFromEvent(event, platform);
   const layoutKey = event.key.toLowerCase();
+
   if (event.altKey || layoutKey.length !== 1) return physicalKey;
+
   // A non-Latin letter (Cyrillic, Greek, ...) stops matching once the user switches to a Latin layout.
   if (/^\p{L}$/u.test(layoutKey) && !/\p{Script=Latin}/u.test(layoutKey)) {
     return /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : physicalKey;
   }
+
   // Normalize only US shifted glyphs at their US position. Other layouts can
   // produce the same glyph without Shift or at a different position.
   const unshiftedKey = event.shiftKey ? US_SHIFTED_TO_UNSHIFTED_KEYS.get(layoutKey) : undefined;
+
   return unshiftedKey === physicalKey ? physicalKey : layoutKey;
 }
 
 function normalizeShortcutKeyToken(key: string): string | null {
   const normalized = key.toLowerCase();
+
   if (
     normalized === "meta" ||
     normalized === "control" ||
@@ -613,21 +688,33 @@ function normalizeShortcutKeyToken(key: string): string | null {
   ) {
     return null;
   }
+
   if (normalized === " ") return "space";
+
   if (normalized === "escape") return "esc";
+
   if (normalized === "arrowup") return "arrowup";
+
   if (normalized === "arrowdown") return "arrowdown";
+
   if (normalized === "arrowleft") return "arrowleft";
+
   if (normalized === "arrowright") return "arrowright";
+
   if (normalized.length === 1) return normalized;
+
   if (/^f\d{1,2}$/.test(normalized)) return normalized;
+
   if (normalized === "enter" || normalized === "tab" || normalized === "backspace") {
     return normalized;
   }
+
   if (normalized === "delete" || normalized === "home" || normalized === "end") {
     return normalized;
   }
+
   if (normalized === "pageup" || normalized === "pagedown") return normalized;
+
   return null;
 }
 
@@ -643,18 +730,25 @@ export function keybindingFromKeyboardEvent(
       ? recordedLayoutShortcutKey(event, platform)
       : shortcutKeyFromEvent(event, platform),
   );
+
   if (!keyToken) return null;
 
   const parts: string[] = [];
+
   if (isMacPlatform(platform)) {
     if (event.metaKey) parts.push("mod");
+
     if (event.ctrlKey) parts.push("ctrl");
   } else {
     if (event.ctrlKey) parts.push("mod");
+
     if (event.metaKey) parts.push("meta");
   }
+
   if (event.altKey) parts.push("alt");
+
   if (event.shiftKey) parts.push("shift");
   parts.push(keyToken);
+
   return parts.join("+");
 }

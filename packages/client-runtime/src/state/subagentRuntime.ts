@@ -1,5 +1,6 @@
 import { groupBy } from "effect/Array";
 import * as DateTime from "effect/DateTime";
+import type * as Types from "effect/Types";
 import type {
   ModelSelection,
   OrchestrationV2AppThread,
@@ -125,11 +126,14 @@ function workflowUsage(source: {
   readonly durationMs?: number | undefined;
 }): SubagentUsage | null {
   if (source.totalTokens === undefined) return null;
-  return {
-    totalTokens: source.totalTokens,
-    ...(source.toolCalls === undefined ? {} : { toolUses: source.toolCalls }),
-    ...(source.durationMs === undefined ? {} : { durationMs: source.durationMs }),
-  };
+
+  const usage: Types.Mutable<SubagentUsage> = { totalTokens: source.totalTokens };
+
+  if (source.toolCalls !== undefined) usage.toolUses = source.toolCalls;
+
+  if (source.durationMs !== undefined) usage.durationMs = source.durationMs;
+
+  return usage;
 }
 
 function isoFromEpochMillis(value: number | undefined): string | null {
@@ -148,41 +152,73 @@ function workflowMembersToRuntime(
         : agent.state === "queued"
           ? "pending"
           : agent.state;
+
     const failed = status === "failed";
     const startedAt = isoFromEpochMillis(agent.startedAt);
+
     const completedAt = isTerminalSubagentStatus(status)
       ? (isoFromEpochMillis(agent.completedAt) ??
         (agent.startedAt !== undefined && agent.durationMs !== undefined
           ? isoFromEpochMillis(agent.startedAt + agent.durationMs)
           : coordinator.completedAt))
       : null;
-    return {
-      ...coordinator,
-      id: `${coordinator.id}:agent:${agent.index}`,
-      kind: "workflow_agent" as const,
-      title: agent.label,
-      model: agent.model ?? null,
-      effort: agent.effort ?? null,
-      ...(agent.speed === undefined ? {} : { speed: agent.speed }),
-      status,
-      activationCount: agent.attempt ?? 1,
-      usage: workflowUsage(agent),
-      progress: agent.prompt ?? null,
-      result: failed ? null : (agent.result ?? null),
-      error: failed ? (agent.result ?? null) : null,
-      parentAgentId: coordinator.id,
-      agentIndex: agent.index,
-      phaseIndex: agent.phaseIndex ?? null,
-      phaseTitle: agent.phaseTitle ?? null,
-      attempt: agent.attempt ?? null,
-      phases: [],
-      childThreadId: agent.childThreadId ?? null,
-      recentActivity: [],
-      firstSeenAt: isoFromEpochMillis(agent.queuedAt) ?? startedAt ?? coordinator.firstSeenAt,
-      startedAt,
-      completedAt,
-      updatedAt: completedAt ?? startedAt ?? coordinator.firstSeenAt,
-    } satisfies RuntimeSubagent;
+
+    return (
+      agent.speed === undefined
+        ? {
+            ...coordinator,
+            id: `${coordinator.id}:agent:${agent.index}`,
+            kind: "workflow_agent" as const,
+            title: agent.label,
+            model: agent.model ?? null,
+            effort: agent.effort ?? null,
+            status,
+            activationCount: agent.attempt ?? 1,
+            usage: workflowUsage(agent),
+            progress: agent.prompt ?? null,
+            result: failed ? null : (agent.result ?? null),
+            error: failed ? (agent.result ?? null) : null,
+            parentAgentId: coordinator.id,
+            agentIndex: agent.index,
+            phaseIndex: agent.phaseIndex ?? null,
+            phaseTitle: agent.phaseTitle ?? null,
+            attempt: agent.attempt ?? null,
+            phases: [],
+            childThreadId: agent.childThreadId ?? null,
+            recentActivity: [],
+            firstSeenAt: isoFromEpochMillis(agent.queuedAt) ?? startedAt ?? coordinator.firstSeenAt,
+            startedAt,
+            completedAt,
+            updatedAt: completedAt ?? startedAt ?? coordinator.firstSeenAt,
+          }
+        : {
+            ...coordinator,
+            id: `${coordinator.id}:agent:${agent.index}`,
+            kind: "workflow_agent" as const,
+            title: agent.label,
+            model: agent.model ?? null,
+            effort: agent.effort ?? null,
+            speed: agent.speed,
+            status,
+            activationCount: agent.attempt ?? 1,
+            usage: workflowUsage(agent),
+            progress: agent.prompt ?? null,
+            result: failed ? null : (agent.result ?? null),
+            error: failed ? (agent.result ?? null) : null,
+            parentAgentId: coordinator.id,
+            agentIndex: agent.index,
+            phaseIndex: agent.phaseIndex ?? null,
+            phaseTitle: agent.phaseTitle ?? null,
+            attempt: agent.attempt ?? null,
+            phases: [],
+            childThreadId: agent.childThreadId ?? null,
+            recentActivity: [],
+            firstSeenAt: isoFromEpochMillis(agent.queuedAt) ?? startedAt ?? coordinator.firstSeenAt,
+            startedAt,
+            completedAt,
+            updatedAt: completedAt ?? startedAt ?? coordinator.firstSeenAt,
+          }
+    ) satisfies RuntimeSubagent;
   });
 }
 
@@ -191,9 +227,11 @@ export function promptTitle(prompt: string): string {
   let end = 77;
   const previous = prompt.charCodeAt(end - 1);
   const next = prompt.charCodeAt(end);
+
   if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
     end -= 1;
   }
+
   return `${prompt.slice(0, end)}...`;
 }
 
@@ -202,6 +240,7 @@ export function workflowMemberModelSelection(
   instanceId: ModelSelection["instanceId"],
 ): ModelSelection | undefined {
   if (!member.model) return undefined;
+
   return {
     instanceId,
     model: member.model,
@@ -234,6 +273,7 @@ export function projectedSubagentsToRuntime(
     const firstSeenAt = startedAt ?? updatedAt;
     const { workflow } = subagent;
     const runHandles = workflow?.runHandles ?? null;
+
     const coordinator = {
       id: subagent.id,
       kind: workflow === undefined ? "subagent" : "workflow",
@@ -264,6 +304,7 @@ export function projectedSubagentsToRuntime(
       completedAt: subagent.completedAt === null ? null : DateTime.formatIso(subagent.completedAt),
       updatedAt,
     } satisfies RuntimeSubagent;
+
     return workflow === undefined
       ? [coordinator]
       : [coordinator, ...workflowMembersToRuntime(coordinator, workflow)];
@@ -277,6 +318,7 @@ export function deriveWorkflowGroups(
   const workflows = agents
     .filter((agent) => agent.kind === "workflow")
     .sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt) || a.id.localeCompare(b.id));
+
   const members = groupBy(
     agents.filter((agent) => agent.kind !== "workflow" && agent.parentAgentId !== null),
     (agent) => agent.parentAgentId!,
@@ -288,6 +330,7 @@ export function deriveWorkflowGroups(
     // provider only admits a phase once something in it starts. Members seed
     // the map; the declared titles then overwrite whatever they guessed.
     const phaseTitles = new Map<number, string>();
+
     for (const member of workflowMembers) {
       if (member.phaseIndex === null) continue;
       phaseTitles.set(
@@ -297,7 +340,9 @@ export function deriveWorkflowGroups(
           resolve(msg("Phase {number}", { number: member.phaseIndex + 1 })),
       );
     }
+
     for (const phase of workflow.phases) phaseTitles.set(phase.index, phase.title);
+
     const knownPhases = Array.from(phaseTitles.entries())
       .map(([index, title]) => ({ index, title }))
       .sort((a, b) => a.index - b.index);
@@ -306,16 +351,20 @@ export function deriveWorkflowGroups(
       const phaseMembers = workflowMembers
         .filter((member) => member.phaseIndex === phase.index)
         .sort((a, b) => (a.agentIndex ?? 0) - (b.agentIndex ?? 0));
+
       const hasActiveMember = phaseMembers.some(
         // Idle members count as active for phase-liveness: a resumable Codex
         // member has not finished the phase.
         (member) => isActiveSubagentStatus(member.status) || member.status === "idle",
       );
+
       const settledCount = phaseMembers.filter((member) =>
         isTerminalSubagentStatus(member.status),
       ).length;
+
       const state: "pending" | "running" | "done" =
         phaseMembers.length === 0 ? "pending" : hasActiveMember ? "running" : "done";
+
       return {
         index: phase.index,
         title: phase.title,
@@ -386,12 +435,17 @@ export function resolveWorkflowOpening(
 ): WorkflowOpening | null {
   if (!isProviderNativeSubagentThread(input.thread)) return null;
   const first = input.messages.find((message) => message.role === "user");
+
   if (first === undefined) return null;
+
   const coordinator = input.parentSubagents?.find(
     (subagent) => subagent.childThreadId === input.thread.id,
   );
+
   if (first.workflowScript === false) return null;
+
   if (coordinator?.workflow === undefined && !isWorkflowScriptMessage(first)) return null;
+
   return {
     messageId: first.id,
     script: first.text,
@@ -417,6 +471,7 @@ export function workflowOpeningParentThreadId(input: {
 }): OrchestrationV2AppThread["id"] | null {
   if (!isProviderNativeSubagentThread(input.thread)) return null;
   const first = input.messages.find((message) => message.role === "user");
+
   return first !== undefined && isWorkflowScriptMessage(first)
     ? input.thread.lineage.parentThreadId
     : null;
@@ -430,15 +485,18 @@ const WORKFLOW_AGENT_COUNTS = {
 };
 
 /** The opening block's heading: the workflow, what it does, and how its agents stand. */
-export function workflowOpeningHeadline(
-  opening: WorkflowOpening,
-  resolve: MFunctionType = mFallback,
-): {
+export type WorkflowOpeningHeadline = {
   readonly title: string;
   readonly description: string | null;
   readonly agents: string | null;
-} {
+};
+
+export function workflowOpeningHeadline(
+  opening: WorkflowOpening,
+  resolve: MFunctionType = mFallback,
+): WorkflowOpeningHeadline {
   const title = opening.name ?? opening.description ?? resolve(msg("Workflow"));
+
   const members =
     opening.group === null
       ? []
@@ -446,7 +504,9 @@ export function workflowOpeningHeadline(
           ...opening.group.phases.flatMap((phase) => phase.members),
           ...opening.group.unphasedMembers,
         ];
+
   const counts = new Map<string, number>();
+
   for (const member of members) {
     const key = isTerminalSubagentStatus(member.status)
       ? member.status === "completed"
@@ -455,8 +515,10 @@ export function workflowOpeningHeadline(
           ? "failed"
           : "stopped"
       : "working";
+
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
+
   const agents =
     members.length === 0
       ? null
@@ -466,10 +528,13 @@ export function workflowOpeningHeadline(
               count: members.length,
             }),
           ),
-          ...(["working", "done", "failed", "stopped"] as const)
-            .filter((key) => counts.has(key))
-            .map((key) => resolve(WORKFLOW_AGENT_COUNTS[key], { count: counts.get(key)! })),
+          ...(["working", "done", "failed", "stopped"] as const).flatMap((key) =>
+            counts.has(key)
+              ? [resolve(WORKFLOW_AGENT_COUNTS[key], { count: counts.get(key)! })]
+              : [],
+          ),
         ].join(" · ");
+
   return {
     title,
     description:

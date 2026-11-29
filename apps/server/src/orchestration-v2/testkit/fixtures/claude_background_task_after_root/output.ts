@@ -31,17 +31,20 @@ export function assertClaudeBackgroundTaskAfterRootOutput(
   const wakeRun = projection.runs[1];
   assert.isDefined(rootRun);
   assert.isDefined(wakeRun);
+
   const pendingRosterIndex = result.domainEvents.findIndex(
     (event) =>
       event.type === "provider-thread.updated" &&
       event.payload.pendingBackgroundTasks?.some((task) => task.taskId === BACKGROUND_TASK_ID),
   );
+
   const waitingRunIndex = result.domainEvents.findIndex(
     (event) =>
       event.type === "run.updated" &&
       event.runId === rootRun.id &&
       event.payload.status === "completed",
   );
+
   const waitingRootNodeIndex = result.domainEvents.findIndex(
     (event) =>
       event.type === "node.updated" &&
@@ -49,12 +52,14 @@ export function assertClaudeBackgroundTaskAfterRootOutput(
       event.payload.kind === "root_turn" &&
       event.payload.status === "completed",
   );
+
   const clearedRosterIndex = result.domainEvents.findIndex(
     (event, index) =>
       index > waitingRunIndex &&
       event.type === "provider-thread.updated" &&
       event.payload.pendingBackgroundTasks?.length === 0,
   );
+
   const wakeRunIndex = result.domainEvents.findIndex(
     (event) => event.type === "run.created" && event.payload.id === wakeRun.id,
   );
@@ -77,9 +82,11 @@ export function assertClaudeBackgroundTaskAfterRootOutput(
     "the background task must remain pending until its wake run consumes the completion",
   );
   assert.equal(rootRun.status, "completed");
+
   const rootNode = projection.nodes.find(
     (node) => node.runId === rootRun.id && node.kind === "root_turn",
   );
+
   assert.isDefined(rootNode);
   assert.equal(rootNode.status, "completed");
 
@@ -91,6 +98,7 @@ export function assertClaudeBackgroundTaskAfterRootOutput(
   const assistantTexts = projection.turnItems.flatMap((item) =>
     item.type === "assistant_message" ? [item.text] : [],
   );
+
   assert.deepEqual(assistantTexts, ["L2_STARTED", "L2_WAKE: L2_BG_DONE"]);
 
   const shell = result.shellSnapshot.threads.find((thread) => thread.id === projection.thread.id);

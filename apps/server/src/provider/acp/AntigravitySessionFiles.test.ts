@@ -14,22 +14,30 @@ import {
   removeAntigravitySessionFiles,
   retireAntigravityRuntimeTempDirs,
 } from "./AntigravitySessionFiles.ts";
+import { Predicate } from "effect";
+
+const UNKNOWN_TAG: PlatformError.SystemErrorTag = "Unknown";
 
 const SESSION_ID = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
 const OTHER_SESSION_ID = "9b2b7a98-28db-4422-9f46-70e106319548";
 
 const varint = (value: number): number[] => {
   const bytes: number[] = [];
+
   while (value >= 0x80) {
     bytes.push((value & 0x7f) | 0x80);
     value = Math.floor(value / 0x80);
   }
+
   return [...bytes, value];
 };
+
 const protoField = (number: number, value: string | Uint8Array) => {
-  const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+  const bytes = Predicate.isString(value) ? new TextEncoder().encode(value) : value;
+
   return [...varint(number * 8 + 2), ...varint(bytes.length), ...bytes];
 };
+
 const proto = (...parts: number[][]) => Uint8Array.from(parts.flat());
 
 function encodeTrajectoryMetadata(input: {
@@ -45,8 +53,10 @@ function encodeTrajectoryMetadata(input: {
 
 function writeNativeSessionDb(dbPath: string, blob?: Uint8Array) {
   const database = new NodeSqlite.DatabaseSync(dbPath);
+
   try {
     database.exec("CREATE TABLE trajectory_metadata_blob (id TEXT PRIMARY KEY, data BLOB)");
+
     if (blob !== undefined) {
       database
         .prepare("INSERT INTO trajectory_metadata_blob (id, data) VALUES (?, ?)")
@@ -85,6 +95,7 @@ const makeNativeSessionFixture = Effect.fn("makeNativeSessionFixture")(function*
         sessionId: input.metadataSessionId ?? sessionId,
         workspaceUris: input.workspacePaths.map((entry) => NodeURL.pathToFileURL(entry).href),
       });
+
   writeNativeSessionDb(`${base}.db`, blob);
   yield* fs.writeFileString(`${base}.db-wal`, "wal");
   yield* fs.writeFileString(`${base}.db-shm`, "shm");
@@ -103,6 +114,7 @@ it.layer(NodeServices.layer)("removeAntigravitySessionFiles", (it) => {
         const path = yield* Path.Path;
         const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" });
         const realCwd = yield* fs.realPath(cwd);
+
         const fixture = yield* makeNativeSessionFixture({
           workspacePaths: [realCwd, cwd],
         });
@@ -132,6 +144,7 @@ it.layer(NodeServices.layer)("removeAntigravitySessionFiles", (it) => {
       const linkCwd = path.join(parent, "link-temp");
       yield* fs.makeDirectory(targetCwd, { recursive: true });
       yield* fs.symlink(targetCwd, linkCwd);
+
       const fixture = yield* makeNativeSessionFixture({
         workspacePaths: [yield* fs.realPath(targetCwd)],
       });
@@ -153,6 +166,7 @@ it.layer(NodeServices.layer)("removeAntigravitySessionFiles", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const projectCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-project-" });
       const helperCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-helper-" });
+
       const fixture = yield* makeNativeSessionFixture({
         workspacePaths: [projectCwd],
       });
@@ -174,6 +188,7 @@ it.layer(NodeServices.layer)("removeAntigravitySessionFiles", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const helperCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-helper-" });
       const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-attachments-" });
+
       const fixture = yield* makeNativeSessionFixture({
         workspacePaths: [helperCwd, attachmentsDir],
       });
@@ -196,10 +211,12 @@ it.layer(NodeServices.layer)("removeAntigravitySessionFiles", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const helperCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-helper-" });
+
         const wrongId = yield* makeNativeSessionFixture({
           workspacePaths: [helperCwd],
           metadataSessionId: OTHER_SESSION_ID,
         });
+
         const corrupt = yield* makeNativeSessionFixture({
           workspacePaths: [helperCwd],
           corruptBlob: true,
@@ -239,9 +256,11 @@ it.layer(NodeServices.layer)("retireAntigravityRuntimeTempDirs", (it) => {
 
       const removeRetired = yield* retireAntigravityRuntimeTempDirs(runtimeTemp);
       expect(yield* fs.exists(runtimeTemp)).toBe(false);
+
       const retired = (yield* fs.readDirectory(parent)).filter((entry) =>
         entry.startsWith("abc123.old-"),
       );
+
       expect(retired).toHaveLength(2);
 
       yield* removeRetired;
@@ -254,12 +273,13 @@ it.layer(NodeServices.layer)("retireAntigravityRuntimeTempDirs", (it) => {
     () =>
       Effect.gen(function* () {
         const removed: Array<string> = [];
+
         const fs = FileSystem.makeNoop({
           exists: () => Effect.succeed(true),
           makeTempDirectory: () =>
             Effect.fail(
               PlatformError.systemError({
-                _tag: "Unknown",
+                _tag: UNKNOWN_TAG,
                 module: "FileSystem",
                 method: "makeTempDirectory",
                 description: "ENOSPC",
@@ -272,6 +292,7 @@ it.layer(NodeServices.layer)("retireAntigravityRuntimeTempDirs", (it) => {
         const removeRetired = yield* retireAntigravityRuntimeTempDirs(
           "/state/antigravity-tmp/abc123",
         ).pipe(Effect.provideService(FileSystem.FileSystem, fs));
+
         yield* removeRetired;
         expect(removed).toEqual(["/state/antigravity-tmp/abc123"]);
       }),

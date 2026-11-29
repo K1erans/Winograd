@@ -25,6 +25,7 @@ import * as WorkflowEngine from "../../apps/server/src/workflows/WorkflowEngine.
 import { loadDefinitions } from "../../apps/server/src/workflows/WorkflowRuntime.ts";
 import * as Workflows from "../../apps/server/src/workflows/Workflows.ts";
 import type { WorkflowRun } from "../../apps/server/src/workflows/WorkflowStore.ts";
+import { Predicate } from "effect";
 
 export type AgentTurnInput = Parameters<WorkflowAgents["Service"]["start"]>[0];
 
@@ -89,12 +90,14 @@ const world = Effect.fn("gradeWorkflow.world")(function* (
   );
   const turns: Array<AgentTurnInput> = [];
   const asked = new Map<string, AgentTurnInput>();
+
   const agents = WorkflowAgents.of({
     start: Effect.fn("gradeWorkflow.agents.start")(function* (input) {
       if (!asked.has(input.key)) {
         asked.set(input.key, input);
         turns.push(input);
       }
+
       return yield* Effect.succeed({
         threadId: input.thread ?? `thread-${input.key}`,
         turnId: input.key,
@@ -113,6 +116,7 @@ const world = Effect.fn("gradeWorkflow.world")(function* (
       return yield* Effect.succeed("ended" as const);
     }),
   });
+
   const engine = (loaded: ReadonlyArray<WorkflowDefinition>) =>
     WorkflowEngine.layer(loaded).pipe(
       Layer.provide(Layer.succeed(WorkflowAgents, agents)),
@@ -120,6 +124,7 @@ const world = Effect.fn("gradeWorkflow.world")(function* (
       Layer.provide(NodeCrypto.layer),
       Layer.orDie,
     );
+
   return {
     definitions,
     turns,
@@ -140,6 +145,7 @@ const world = Effect.fn("gradeWorkflow.world")(function* (
         // A question comes in the first list, or in the update where it is asked.
         Stream.filterMap((update) => {
           const question = update.questions.find((asked) => asked.runId === runId);
+
           return question === undefined ? Result.failVoid : Result.succeed(question.name);
         }),
         Stream.runHead,
@@ -151,10 +157,13 @@ const world = Effect.fn("gradeWorkflow.world")(function* (
 
 const problemsWith = Effect.fn("gradeWorkflow.problemsWith")(function* (file: string, entry: Case) {
   const loaded = yield* Effect.result(loadDefinitions(file));
-  if (loaded._tag === "Failure") {
+
+  if (Predicate.isTagged(loaded, "Failure")) {
     return [`The file does not load: ${String(loaded.failure.cause)}`];
   }
+
   const problems: Array<string> = [];
+
   for (const scenario of entry.scenarios) {
     const found = yield* world(file, loaded.success, scenario.agent).pipe(
       Effect.flatMap(scenario.check),
@@ -162,8 +171,10 @@ const problemsWith = Effect.fn("gradeWorkflow.problemsWith")(function* (file: st
       Effect.catch((error) => Effect.succeed([error.message])),
       Effect.catchDefect((defect) => Effect.succeed([`It crashed: ${String(defect)}`])),
     );
+
     problems.push(...found.map((problem) => `${scenario.name}: ${problem}`));
   }
+
   return problems;
 });
 

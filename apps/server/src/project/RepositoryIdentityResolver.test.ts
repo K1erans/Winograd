@@ -18,6 +18,7 @@ const normalizeResolvedPath = (value: string) => normalizePathSeparators(value);
 
 // Windows forbids CR and LF in file names.
 const lineBreakSuffixes = HostProcess.Platform.defaultValue() === "win32" ? [] : ["\r", "\n"];
+
 const bareLayouts = [
   "bare clone",
   "dot-bare",
@@ -27,6 +28,7 @@ const bareLayouts = [
 const git = (cwd: string, args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const processRunner = yield* ProcessRunner.ProcessRunner;
+
     return yield* processRunner.run({
       command: "git",
       args: ["-C", cwd, ...args],
@@ -38,6 +40,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-test-",
       });
@@ -47,9 +50,11 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
 
       const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
       const identity = yield* resolver.resolve(cwd);
+
       // Native realpath matches git's long paths when Windows temp dirs use 8.3 names.
       const resolvedIdentityRoot =
         identity?.rootPath === undefined ? "" : NodeFS.realpathSync.native(identity.rootPath);
+
       const resolvedCwd = NodeFS.realpathSync.native(cwd);
 
       expect(identity).not.toBeNull();
@@ -66,6 +71,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
   it.effect("identifies the host of an SSH remote that leaves its user to ssh config", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-userless-remote-test-",
       });
@@ -85,9 +91,11 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
   it.effect("keys a remote behind an SSH host alias by the host ssh config resolves it to", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const aliasDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-ssh-alias-test-",
       });
+
       const plainDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-ssh-plain-test-",
       });
@@ -98,6 +106,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       yield* git(plainDir, ["remote", "add", "origin", "git@github.com:owner/repo.git"]);
 
       const runner = yield* ProcessRunner.ProcessRunner;
+
       // Stands in for `Host github.com-personal` / `HostName github.com` in ~/.ssh/config.
       const resolver = yield* RepositoryIdentityResolver.make().pipe(
         Effect.provideService(ProcessRunner.ProcessRunner, {
@@ -131,6 +140,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
   it.effect("keys a remote by its configured URL when insteadOf rewrites it", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-instead-of-test-",
       });
@@ -157,6 +167,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       const shorthandCwd = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-instead-of-shorthand-test-",
       });
+
       yield* git(shorthandCwd, ["init"]);
       yield* git(shorthandCwd, ["remote", "add", "origin", "gh:T3Tools/t3code.git"]);
       yield* git(shorthandCwd, ["config", "url.https://github.com/.insteadOf", "gh:"]);
@@ -172,6 +183,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
   it.effect("keeps a literal .git in an Azure DevOps repository name", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-azure-git-suffix-test-",
       });
@@ -196,6 +208,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
   it.effect("resolves the fetch remote of a partial clone", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-partial-clone-test-",
       });
@@ -220,6 +233,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
   it.effect("resolves a remote whose URL contains a space", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-spaced-url-test-",
       });
@@ -237,6 +251,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
   it.effect("keeps a login embedded in a remote URL out of the identity", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-credentials-test-",
       });
@@ -269,9 +284,11 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const tempDir = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-repository-identity-nested-root-test-",
         });
+
         const repoRoot = path.join(tempDir, rootName);
         const nestedWorkspace = path.join(repoRoot, "packages", "web");
 
@@ -281,8 +298,10 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
 
         const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
         const identity = yield* resolver.resolve(nestedWorkspace);
+
         const resolvedIdentityRoot =
           identity?.rootPath === undefined ? "" : NodeFS.realpathSync.native(identity.rootPath);
+
         const resolvedRepoRoot = NodeFS.realpathSync.native(repoRoot);
 
         expect(identity).not.toBeNull();
@@ -299,12 +318,15 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const checkout = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-repository-identity-checkout-",
         });
+
         const parent = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-repository-identity-bare-",
         });
+
         const root = path.join(parent, layout);
         yield* fileSystem.makeDirectory(root);
         const bareGitDir = layout === "dot-bare" ? path.join(root, ".bare") : root;
@@ -312,9 +334,11 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         yield* git(checkout, ["init"]);
         yield* git(checkout, ["remote", "add", "origin", "git@github.com:T3Tools/t3code.git"]);
         yield* git(root, ["init", "--bare", bareGitDir]);
+
         if (layout === "dot-bare") {
           yield* fileSystem.writeFileString(path.join(root, ".git"), "gitdir: ./.bare\n");
         }
+
         yield* git(root, [
           "--git-dir",
           bareGitDir,
@@ -332,6 +356,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
 
         for (const projectRoot of projectRoots) {
           const identity = yield* resolver.resolve(projectRoot);
+
           const resolvedIdentityRoot =
             identity?.rootPath === undefined ? "" : NodeFS.realpathSync.native(identity.rootPath);
 
@@ -343,6 +368,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         }
 
         yield* git(root, ["--git-dir", bareGitDir, "remote", "remove", "origin"]);
+
         for (const projectRoot of projectRoots) {
           expect(yield* resolver.resolve(projectRoot, { refresh: true })).toBeNull();
         }
@@ -355,9 +381,11 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const nonGitDir = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-repository-identity-non-git-",
         });
+
         const gitDir = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-repository-identity-no-remote-",
         });
@@ -366,15 +394,18 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
 
         const runner = yield* ProcessRunner.ProcessRunner;
         const runs: Array<ReadonlyArray<string>> = [];
+
         const resolver = yield* RepositoryIdentityResolver.make().pipe(
           Effect.provideService(ProcessRunner.ProcessRunner, {
             run: (input) =>
               Effect.suspend(() => {
                 runs.push(input.args);
+
                 return runner.run(input);
               }),
           }),
         );
+
         const bareProbes = () =>
           runs.filter((args) => args.some((arg) => arg.startsWith("--git-dir=")));
 
@@ -391,9 +422,11 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
   it.effect("ignores local-path remotes such as GitButler's gb-local", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const localOnlyDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-local-remote-",
       });
+
       const mixedDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-mixed-remote-",
       });
@@ -420,12 +453,14 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     (change) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
+
         const cwd = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-repository-identity-upstream-test-",
         });
 
         yield* git(cwd, ["init"]);
         yield* git(cwd, ["remote", "add", "origin", "git@github.com:julius/t3code.git"]);
+
         if (change === "replace") {
           yield* git(cwd, ["remote", "add", "upstream", "git@github.com:T3Tools/previous.git"]);
         }
@@ -456,6 +491,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
   it.effect("reports a fork's own remote as origin next to the upstream identity", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-fork-test-",
       });
@@ -480,6 +516,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
   it.effect("uses the fork as the identity when gh repo set-default points at it", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-gh-default-test-",
       });
@@ -500,9 +537,11 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
   it.effect("follows an OWNER/REPO mark only to a remote that fetches that repository", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-gh-parent-test-",
       });
+
       const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
       const resolveFresh = () => resolver.resolve(cwd, { refresh: true });
 
@@ -541,9 +580,11 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-gh-default-git-dir-",
       });
+
       const other = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-inherited-git-dir-",
       });
@@ -569,6 +610,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
   it.effect("uses the last remote path segment as the repository name for nested groups", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-nested-group-test-",
       });

@@ -25,11 +25,14 @@ export function makeSecretProviderDefinitionRegistry(
   definitions: ReadonlyArray<SecretProviderDefinition>,
 ): SecretProviderDefinitionRegistry {
   const byKind = new Map<string, SecretProviderDefinition>();
+
   for (const definition of definitions) {
     if (byKind.has(definition.kind)) {
       throw new Error(`Secret provider '${definition.kind}' is defined more than once.`);
     }
+
     byKind.set(definition.kind, definition);
   }
+
   return { definitions, find: (kind) => byKind.get(kind) };
 }

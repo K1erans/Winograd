@@ -1,7 +1,6 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type {
-  EnvironmentId,
-  ProjectId,
   PullRequestAction,
   PullRequestListEntry,
   PullRequestSummary,
@@ -52,9 +51,12 @@ import {
 
 const VIEWERS = { "github.com": "Bilal" } as const;
 
+const NO_LABELS: PullRequestListEntry["labels"] = [];
+
 function entry(
   overrides: Partial<EnvironmentPullRequestEntry> & Pick<PullRequestListEntry, "number">,
 ) {
+  // SAFETY: a complete row fixture whose ids are plain strings in place of their brands.
   return {
     environmentId: "env-1",
     provider: SourceControlProviderKind.make("github"),
@@ -86,9 +88,11 @@ describe("visible pull request line-count targets", () => {
       entry({ additions: 0, deletions: 0, number: 1 }),
       entry({ additions: 0, deletions: 0, number: 2 }),
     ];
+
     const entriesByKey = new Map(entries.map((item) => [pullRequestEntryKey(item), item]));
     const firstKey = pullRequestEntryKey(entries[0]!);
     const secondKey = pullRequestEntryKey(entries[1]!);
+
     const completedStats = mergePullRequestDiffStats(new Map(), [
       {
         environmentId: ENV_1,
@@ -106,6 +110,7 @@ describe("visible pull request line-count targets", () => {
       [],
       completedStats,
     );
+
     expect([...keys]).toEqual([secondKey]);
     expect(pullRequestStatsBatches(entriesByKey, keys)[0]?.input.refs).toEqual([
       { projectId: "project-1", host: "github.com", repository: "pingdotgg/t3code", number: 2 },
@@ -114,6 +119,7 @@ describe("visible pull request line-count targets", () => {
 
   it("keeps diff stats apart by host, and lets an older server's host-less stat stand in", () => {
     const own = entry({ additions: 0, deletions: 0, number: 42 });
+
     const stat = {
       environmentId: ENV_1,
       projectId: "project-1",
@@ -121,9 +127,11 @@ describe("visible pull request line-count targets", () => {
       number: 42,
       deletions: 0,
     };
+
     const mirrored = mergePullRequestDiffStats(new Map(), [
       { ...stat, host: "gitlab.com", additions: 20 },
     ]);
+
     expect(withDiffStat(own, mirrored)).toEqual(own);
     expect(
       withDiffStat(
@@ -139,6 +147,7 @@ describe("visible pull request line-count targets", () => {
   it("matches diff stats by repository, ignoring case", () => {
     const own = entry({ additions: 0, deletions: 0, number: 42 });
     const stat = { environmentId: ENV_1, projectId: "project-1", number: 42, deletions: 2 };
+
     const stats = mergePullRequestDiffStats(new Map(), [
       { ...stat, repository: "other/lib", additions: 120 },
     ]);
@@ -158,7 +167,9 @@ describe("visible pull request line-count targets", () => {
     const entries = Array.from({ length: 501 }, (_, index) =>
       entry({ additions: 0, deletions: 0, number: index + 1 }),
     );
+
     const entriesByKey = new Map(entries.map((item) => [pullRequestEntryKey(item), item]));
+
     const batches = pullRequestStatsBatches(
       entriesByKey,
       new Set(entries.map(pullRequestEntryKey)),
@@ -173,9 +184,11 @@ describe("visible pull request line-count targets", () => {
       entry({ additions: 0, deletions: 0, number: 1 }),
       entry({ additions: 0, deletions: 0, number: 2 }),
     ];
+
     const entriesByKey = new Map(entries.map((item) => [pullRequestEntryKey(item), item]));
     const visibleKeys = new Set([pullRequestEntryKey(entries[1]!)]);
     const requestedScope = { key: "open", policy: "visible" } as const;
+
     const refresh = (currentScope: { key: string; policy: "visible" | "eager" }) =>
       pullRequestStatsRefreshBatches({
         requestedScope,
@@ -202,6 +215,7 @@ describe("pull request involvement filtering", () => {
         author: { login: "Bilal", name: null, avatarUrl: null },
       }),
     ];
+
     expect(
       filterPullRequestsByInvolvement(mixed, VIEWERS, "authored").map((item) => item.number),
     ).toEqual([1]);
@@ -219,8 +233,9 @@ describe("matchesPullRequestFilters", () => {
       entry({ number: 3, checksState: "pending" }),
       entry({ number: 4 }),
     ];
+
     expect(
-      rows.filter((row) => matchesPullRequestFilters(row, { checks })).map((row) => row.number),
+      rows.flatMap((row) => (matchesPullRequestFilters(row, { checks }) ? [row.number] : [])),
     ).toEqual(kept);
   });
 });
@@ -236,11 +251,13 @@ describe("ranking what a search found", () => {
     "puts the pull request whose title says %j above one that merely mentions it",
     (query, title) => {
       const titled = row({ number: 1, title, updatedAt: "2026-07-01T00:00:00Z" });
+
       const mentioned = row({
         number: 2,
         title: "Unrelated work",
         updatedAt: "2026-08-01T00:00:00Z",
       });
+
       expect(
         rankPullRequestMatches([mentioned, titled], query).map((entry) => entry.number),
       ).toEqual([1, 2]);
@@ -294,17 +311,20 @@ describe("default merge-readiness ranking", () => {
       reviewDecision: "approved",
       updatedAt: "2026-09-01T00:00:00Z",
     });
+
     const other = entry({
       number: 2,
       checksState: "pending",
       updatedAt: "2026-08-01T00:00:00Z",
     });
+
     const green = entry({
       number: 3,
       checksState: "passing",
       reviewDecision: "review-required",
       updatedAt: "2026-07-01T00:00:00Z",
     });
+
     const approved = entry({
       number: 4,
       checksState: "passing",
@@ -312,6 +332,7 @@ describe("default merge-readiness ranking", () => {
       additions: 1_000,
       updatedAt: "2026-06-01T00:00:00Z",
     });
+
     const draft = entry({
       number: 5,
       isDraft: true,
@@ -319,6 +340,7 @@ describe("default merge-readiness ranking", () => {
       reviewDecision: "approved",
       updatedAt: "2026-09-02T00:00:00Z",
     });
+
     const finished = entry({
       number: 6,
       state: "merged",
@@ -338,6 +360,7 @@ describe("default merge-readiness ranking", () => {
     const unknown = entry({ number: 1, additions: 0, deletions: 0 });
     const measured = entry({ number: 2 });
     const empty = entry({ number: 3, additions: 0, deletions: 0 });
+
     const groups = [
       { key: "others", label: "Others", entries: [unknown, measured, empty] },
     ] as const;
@@ -353,16 +376,19 @@ describe("default merge-readiness ranking", () => {
   // regression: #9453 authored pull requests were not prioritized
   it("keeps authored work first and ranks each group by readiness", () => {
     const authoredWaiting = entry({ number: 1, checksState: "pending" });
+
     const authoredReady = entry({
       number: 2,
       checksState: "passing",
       reviewDecision: "approved",
     });
+
     const otherReady = entry({
       number: 3,
       checksState: "passing",
       reviewDecision: "approved",
     });
+
     const sorted = sortPullRequestGroups(
       [
         { key: "authored", label: "Authored", entries: [authoredWaiting, authoredReady] },
@@ -385,22 +411,26 @@ describe("blocked-on-me ranking", () => {
       checksState: "failing",
       updatedAt: "2026-08-01T00:00:00Z",
     });
+
     const olderFailing = entry({
       number: 2,
       checksState: "failing",
       updatedAt: "2026-08-01T00:00:00Z",
     });
+
     const changesRequested = entry({
       number: 3,
       reviewDecision: "changes-requested",
       checksState: "failing",
       updatedAt: "2026-08-02T00:00:00Z",
     });
+
     const approved = entry({ number: 4, checksState: "passing", reviewDecision: "approved" });
     const draft = entry({ number: 5, isDraft: true, checksState: "passing" });
     const waiting = entry({ number: 6 });
     const merged = entry({ number: 7, state: "merged", updatedAt: "2026-08-01T00:00:00Z" });
     const newerClosed = entry({ number: 8, state: "closed", updatedAt: "2026-08-03T00:00:00Z" });
+
     const newerFailing = entry({
       number: 9,
       checksState: "failing",
@@ -439,16 +469,19 @@ describe("partitioning with the hosts' own priority reads", () => {
 
   it("gives authored precedence over review-requested and orders partitions by recency", () => {
     const both = authoredRow(1, "2026-07-01T00:00:00Z");
+
     const requested = entry({
       number: 2,
       viewerReviewRequested: true,
       updatedAt: "2026-07-02T00:00:00Z",
     });
+
     const requestedOlder = entry({
       number: 3,
       viewerReviewRequested: true,
       updatedAt: "2026-06-02T00:00:00Z",
     });
+
     const groups = partitionPullRequestsWithPriority([], [both], [both, requestedOlder, requested]);
     expect(groups.map((group) => group.key)).toEqual(["authored", "reviewRequested"]);
     expect(groups[0]!.entries.map((item) => item.number)).toEqual([1]);
@@ -457,11 +490,13 @@ describe("partitioning with the hosts' own priority reads", () => {
 
   it("lists a pull request once when another environment's authored read supplies it", () => {
     const mine = authoredRow(4, "2026-07-01T00:00:00Z");
+
     const groups = partitionPullRequestsWithPriority(
       [{ ...mine, environmentId: ENV_1 }],
       [{ ...mine, environmentId: ENV_2 }],
       [],
     );
+
     expect(groups.map((group) => [group.key, group.entries])).toEqual([
       ["authored", [{ ...mine, environmentId: ENV_1 }]],
     ]);
@@ -471,6 +506,7 @@ describe("partitioning with the hosts' own priority reads", () => {
 describe("remembered pull request list controls", () => {
   const makeStorage = () => {
     const held = new Map<string, string>();
+
     return {
       getItem: (key: string) => held.get(key) ?? null,
       setItem: (key: string, value: string) => void held.set(key, value),
@@ -493,6 +529,7 @@ describe("remembered pull request list controls", () => {
         throw new Error("storage denied");
       },
     };
+
     expect(readPullRequestListPreferences(denied)).toEqual({ involvement: "all", state: "open" });
     expect(() =>
       writePullRequestListPreferences({ involvement: "all", state: "open" }, denied),
@@ -500,13 +537,14 @@ describe("remembered pull request list controls", () => {
   });
 });
 
-const ENV_1 = "env-1" as EnvironmentId;
-const ENV_2 = "env-2" as EnvironmentId;
+const ENV_1 = EnvironmentId.make("env-1");
+const ENV_2 = EnvironmentId.make("env-2");
 
 describe("merging the environments' own listings", () => {
   const answer = (
     overrides: Partial<Parameters<typeof mergePullRequestLists>[0][number][1]> = {},
   ) =>
+    // SAFETY: a complete listing answer whose provider kind is a plain string in place of its brand.
     ({
       viewers: { "github.com": "Bilal" },
       providers: [
@@ -532,6 +570,7 @@ describe("merging the environments' own listings", () => {
       entry({ number: 2, updatedAt: "2026-07-05T00:30:00Z" }),
       entry({ number: 3, updatedAt: "2026-07-05T00:30:00.5Z" }),
     ];
+
     const merged = mergePullRequestLists([
       [ENV_1, answer({ entries: entries.slice(0, 2) })],
       [ENV_2, answer({ entries: entries.slice(2) })],
@@ -545,6 +584,7 @@ describe("merging the environments' own listings", () => {
       [ENV_1, answer({ entries: [entry({ number: 1, updatedAt: "2026-07-01T00:00:00Z" })] })],
       [ENV_2, answer({ entries: [entry({ number: 2, updatedAt: "2026-08-01T00:00:00Z" })] })],
     ]);
+
     expect(merged?.entries.map((row) => [row.environmentId, row.number])).toEqual([
       [ENV_2, 2],
       [ENV_1, 1],
@@ -555,20 +595,24 @@ describe("merging the environments' own listings", () => {
     "merges worktree batches without duplicate rows (reversed: %s)",
     (reverse) => {
       const older = entry({
-        projectId: "worktree-1" as ProjectId,
+        projectId: ProjectId.make("worktree-1"),
         number: 4,
         updatedAt: "2026-07-01T00:00:00Z",
       });
+
       const newer = entry({
-        projectId: "worktree-101" as ProjectId,
+        projectId: ProjectId.make("worktree-101"),
         number: 4,
         updatedAt: "2026-07-02T00:00:00Z",
       });
+
       const rows = reverse ? [newer, older] : [older, newer];
+
       const merged = mergePullRequestLists([
         ...rows.map((row) => [ENV_1, answer({ entries: [row] })] as const),
         [ENV_2, answer({ entries: [older] })],
       ]);
+
       expect(merged?.entries).toEqual([{ ...newer, environmentId: ENV_1 }]);
     },
   );
@@ -576,10 +620,12 @@ describe("merging the environments' own listings", () => {
   it("keeps a pull request two environments read on the first environment that answered", () => {
     const older = entry({ number: 4, updatedAt: "2026-07-01T00:00:00Z" });
     const newer = entry({ number: 4, updatedAt: "2026-07-02T00:00:00Z" });
+
     const merged = mergePullRequestLists([
       [ENV_1, answer({ entries: [older] })],
       [ENV_2, answer({ entries: [newer] })],
     ]);
+
     expect(merged?.entries).toEqual([{ ...older, environmentId: ENV_1 }]);
   });
 
@@ -589,14 +635,16 @@ describe("merging the environments' own listings", () => {
       host: "dev.azure.com",
       repository: "web",
       number: 4,
-      projectId: "azure-first" as ProjectId,
+      projectId: ProjectId.make("azure-first"),
       url: "https://dev.azure.com/acme/first/_git/web/pullrequest/4",
     });
+
     const second = {
       ...first,
-      projectId: "azure-second" as ProjectId,
+      projectId: ProjectId.make("azure-second"),
       url: "https://dev.azure.com/acme/second/_git/web/pullrequest/4",
     };
+
     const merged = mergePullRequestLists([[ENV_1, answer({ entries: [first, second] })]]);
     expect(merged?.entries).toEqual(
       [first, second].map((entry) => ({ ...entry, environmentId: ENV_1 })),
@@ -606,10 +654,11 @@ describe("merging the environments' own listings", () => {
   // regression: #6490 one environment's error showed on every environment
   it("keeps project errors scoped to the environment that reported them", () => {
     const error = {
-      projectId: "project-1" as ProjectId,
+      projectId: ProjectId.make("project-1"),
       projectTitle: "Web",
       message: "Not signed in",
     } as const;
+
     const merged = mergePullRequestLists([
       [ENV_1, answer({ errors: [error] })],
       [ENV_2, answer()],
@@ -620,10 +669,11 @@ describe("merging the environments' own listings", () => {
 
   it("counts a listing with no rows as empty even when a project could not be read", () => {
     const error = {
-      projectId: "project-1" as ProjectId,
+      projectId: ProjectId.make("project-1"),
       projectTitle: "Web",
       message: "acme/web could not be read.",
     } as const;
+
     const data = mergePullRequestLists([[ENV_1, answer({ errors: [error] })]]);
 
     expect(pullRequestListAnsweredEmpty({ data, isPending: false, error: null })).toBe(true);
@@ -649,6 +699,7 @@ describe("merging the environments' own listings", () => {
         }),
       ],
     ]);
+
     expect(merged?.providers).toEqual([
       {
         host: "github.com",
@@ -666,6 +717,7 @@ describe("merging the environments' own listings", () => {
       [ENV_1, answer({ truncated: true, nextCursors: { "github.com acme/first": "cursor-1" } })],
       [ENV_1, answer({ truncated: true, nextCursors: { "github.com acme/second": "cursor-2" } })],
     ]);
+
     expect(merged?.nextCursors).toEqual({
       [ENV_1]: { "github.com acme/first": "cursor-1", "github.com acme/second": "cursor-2" },
     });
@@ -675,6 +727,7 @@ describe("merging the environments' own listings", () => {
 
 describe('who "I" am, per server', () => {
   const answer = (viewers: Record<string, string>, entries: ReadonlyArray<PullRequestListEntry>) =>
+    // SAFETY: a complete listing answer; the record of viewers stands in for the keyed viewer map.
     ({
       viewers,
       providers: [],
@@ -683,6 +736,7 @@ describe('who "I" am, per server', () => {
       truncated: false,
       nextCursors: {},
     }) as Parameters<typeof mergePullRequestLists>[0][number][1];
+
   const byBilal = { login: "Bilal", name: null, avatarUrl: null };
 
   it("does not let one server's account decide who authored another server's rows", () => {
@@ -717,7 +771,7 @@ describe("the project an id names", () => {
 });
 
 describe("which environments a listing should ask", () => {
-  const ENV_3 = "env-3" as EnvironmentId;
+  const ENV_3 = EnvironmentId.make("env-3");
   const environmentIds = [ENV_1, ENV_2, ENV_3];
 
   it("asks only the environments that actually hold an ambiguous bare id, never a third that doesn't", () => {
@@ -725,6 +779,7 @@ describe("which environments a listing should ask", () => {
       { id: "project-1", environmentId: ENV_1 },
       { id: "project-1", environmentId: ENV_2 },
     ];
+
     expect(
       resolveQueryEnvironmentIds(environmentIds, projects, undefined, "project-1", true),
     ).toEqual([ENV_1, ENV_2]);
@@ -745,10 +800,12 @@ describe("the priority groups against a paginated feed", () => {
 
   it("shows every authored row the host reported, not only the ones the feed page holds", () => {
     const newest = authoredRow(6039, "2026-08-11T08:00:00Z");
+
     const older = [
       authoredRow(5499, "2026-08-10T17:00:00Z"),
       authoredRow(5544, "2026-08-10T16:00:00Z"),
     ];
+
     const feed = [newest, entry({ number: 6123, updatedAt: "2026-08-11T09:00:00Z" })];
 
     const groups = partitionPullRequestsWithPriority(feed, [newest, ...older], []);
@@ -764,6 +821,7 @@ describe("the priority groups against a paginated feed", () => {
 
 describe("pull request list overrides", () => {
   const entry = (number: number, state: "open" | "closed" | "merged") =>
+    // SAFETY: the override helpers read only these fields of a row.
     ({
       host: "github.com",
       repository: "pingdotgg/t3code",
@@ -771,15 +829,18 @@ describe("pull request list overrides", () => {
       state,
       isDraft: false,
       updatedAt: "2026-07-01T00:00:00Z",
-      labels: [],
-    }) as unknown as PullRequestListEntry;
+      labels: NO_LABELS,
+    }) as PullRequestListEntry;
+
   const key = (row: { number: number }) => `#${row.number}`;
 
   it("writes the override over the row and drops it from a list whose state it left", () => {
     const rows = [entry(1, "open"), entry(2, "open")];
+
     const overrides = new Map([
       ["#1", { state: "closed" as const, updatedAt: "2026-07-03T00:00:00Z", token: 1, at: 0 }],
     ]);
+
     expect(
       applyPullRequestOverrides(rows, overrides, key, "open").map((row) => row.number),
     ).toEqual([2]);
@@ -793,13 +854,16 @@ describe("pull request list overrides", () => {
 
   it("shows a reply's queued merge as open and never un-merges a merged row", () => {
     const reply = { state: "open", updatedAt: "2026-07-03T00:00:00Z", observedAt: 300 } as const;
+
     const override = pullRequestOverrideAfterAction(
       entry(1, "open"),
       "merge",
       new Date(900),
       1,
-      reply as unknown as PullRequestSummary,
+      // SAFETY: the override reads only the reply's state, updatedAt and observedAt.
+      reply as PullRequestSummary,
     )!;
+
     const overrides = new Map([["#1", override]]);
     expect(applyPullRequestOverrides([entry(1, "open")], overrides, key, "open")).toMatchObject([
       { state: "open", updatedAt: reply.updatedAt, observedAt: 300 },
@@ -814,9 +878,11 @@ describe("pull request list overrides", () => {
   it("keeps a confirmed close hidden when its override is cleared", () => {
     const at = 1_000_000;
     const rows = [entry(1, "closed"), entry(2, "open"), entry(3, "merged")];
+
     const overrides = new Map([
       ["#1", { state: "closed" as const, updatedAt: "2026-07-03T00:00:00Z", token: 1, at }],
     ]);
+
     const settled = settlePullRequestOverrides(overrides, rows, key, at + 5_000);
     expect(settled.size).toBe(0);
     expect(applyPullRequestOverrides(rows, settled, key, "open").map((row) => row.number)).toEqual([
@@ -827,7 +893,9 @@ describe("pull request list overrides", () => {
 
 describe("pull request list override settlement", () => {
   const entry = (number: number, state: "open" | "closed" | "merged") =>
-    ({ number, state, isDraft: false, labels: [] }) as unknown as PullRequestListEntry;
+    // SAFETY: override settlement reads only these fields of a row.
+    ({ number, state, isDraft: false, labels: NO_LABELS }) as PullRequestListEntry;
+
   const key = (row: { number: number }) => `#${row.number}`;
 
   it("keeps an override until an answer agrees with it", () => {
@@ -855,15 +923,25 @@ describe("pull request list override settlement", () => {
 });
 
 describe("pull request quick actions", () => {
-  const summary = (host: string, kind: string, actions?: ReadonlyArray<PullRequestAction>) => ({
-    host,
-    kind: SourceControlProviderKind.make(kind),
-    searchesOnHost: true,
-    projectCount: 1,
-    configured: true,
-    detail: null,
-    ...(actions === undefined ? {} : { actions }),
-  });
+  const summary = (host: string, kind: string, actions?: ReadonlyArray<PullRequestAction>) =>
+    actions === undefined
+      ? {
+          host,
+          kind: SourceControlProviderKind.make(kind),
+          searchesOnHost: true,
+          projectCount: 1,
+          configured: true,
+          detail: null,
+        }
+      : {
+          host,
+          kind: SourceControlProviderKind.make(kind),
+          searchesOnHost: true,
+          projectCount: 1,
+          configured: true,
+          detail: null,
+          actions,
+        };
 
   it("offers what each host reports, and the host's own set when a server reports none", () => {
     const actionsOf = pullRequestHostActions([
@@ -871,23 +949,29 @@ describe("pull request quick actions", () => {
       summary("github.com", "github"),
       summary("gitlab.com", "gitlab"),
     ]);
+
     const bitbucket = actionsOf({
       host: "bitbucket.org",
       provider: SourceControlProviderKind.make("bitbucket"),
     });
+
     expect(pullRequestQuickActions({ state: "closed", isDraft: false }, bitbucket)).toEqual([]);
+
     const github = actionsOf({
       host: "github.com",
       provider: SourceControlProviderKind.make("github"),
     });
+
     expect(pullRequestQuickActions({ state: "open", isDraft: true }, github)).toEqual([
       "close",
       "ready",
     ]);
+
     const gitlab = actionsOf({
       host: "gitlab.com",
       provider: SourceControlProviderKind.make("gitlab"),
     });
+
     expect(pullRequestQuickActions({ state: "open", isDraft: false }, gitlab)).toEqual([]);
   });
 });
@@ -928,6 +1012,7 @@ describe("findProjectForRepository", () => {
         name: path.split("/").at(-1)!,
       },
     });
+
     const payments = azure("p1", ENV_1, "contoso/payments/_git/api");
     const billing = azure("p2", ENV_1, "contoso/billing/_git/api");
     const remoteBilling = azure("p2", ENV_2, "contoso/billing/_git/api");
@@ -962,6 +1047,7 @@ describe("findProjectForRepository", () => {
         displayName: repository,
       },
     });
+
     const unrelated = project("p1", ENV_1, "acme/web");
     const local = project("p2", ENV_1, "acme/api");
     const remote = project("p1", ENV_2, "acme/api");

@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { createState, runPromise, test, WEB } from "./t3.ts";
 
 const NOTE = "userdata/themes/nightfall.json/notes.txt";
 const BODY = "Notes for the original Nightfall palette";
@@ -19,12 +19,14 @@ test(
         accent: "#7aa2f7",
       }),
     });
+
     const thread = await t3.thread({
       project,
       title: "Theme notes",
       messages: [`See :codex-file-citation{path="${NOTE}" line_range_start="1"}`],
     });
-    const { cli } = makeState(project);
+
+    const { cli } = createState(project);
     await runPromise(cli(["theme", "set", `${project}/nightfall.json`], [0, 1]));
 
     await t3.open(thread);
@@ -37,8 +39,10 @@ test(
           browser.evaluate(() => {
             for (const host of document.querySelectorAll("*")) {
               const content = host.shadowRoot?.querySelector("[data-content]");
+
               if (content) return content.textContent ?? "";
             }
+
             return null;
           }),
         )

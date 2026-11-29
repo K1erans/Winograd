@@ -34,5 +34,6 @@ export function createWidgetTheme(
     ),
     danger: variables["--color-danger-foreground"],
   });
+
   return { mode, light: palette(palettes.light), dark: palette(palettes.dark) };
 }

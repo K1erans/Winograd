@@ -9,12 +9,16 @@ import { newSimlockDeviceHost } from "./simlockDeviceHostsSettings.logic";
 vi.mock(import("../../state/device"), async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const identityAtom = Atom.make(AsyncResult.initial());
+
   return {
+    // SAFETY: test double; the code under test only calls what this stub implements.
     deviceSimlockIdentityCheck: (() => identityAtom) as never,
   };
 });
+
 vi.mock(import("./SecretSourceInput"), () => ({
   useSecretSources: () => [],
+  // SAFETY: test double; the code under test only calls what this stub implements.
   SecretSourceInput: (() => <input />) as never,
 }));
 

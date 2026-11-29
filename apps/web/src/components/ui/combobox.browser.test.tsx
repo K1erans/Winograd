@@ -60,14 +60,17 @@ it.each(["combobox", "autocomplete"] as const)(
       .getByRole("listbox")
       .element()
       .closest("[data-slot=scroll-area-viewport]");
+
     if (!viewport) throw new Error("List is not inside a scroll area");
     await vi.waitFor(() => expect(viewport.clientHeight).toBeLessThanOrEqual(288));
+
     const thumbHeight = () =>
       document
         .querySelector(
           "[data-slot=scroll-area-scrollbar][data-orientation=vertical] [data-slot=scroll-area-thumb]",
         )
         ?.getBoundingClientRect().height ?? 0;
+
     await vi.waitFor(() => expect(thumbHeight()).toBeGreaterThan(0));
     const unfilteredThumbHeight = thumbHeight();
 

@@ -3,6 +3,7 @@ import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
 
+import { Predicate } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -12,9 +13,15 @@ import {
 
 const require = NodeModule.createRequire(import.meta.url);
 
+type FeedListContext = ReturnType<typeof createFeedList>["ctx"];
+
 interface ListInternals {
-  readonly checkAtBottom: (ctx: unknown) => void;
-  readonly settleUserScroll: (ctx: unknown) => void;
+  readonly checkAtBottom: (ctx: FeedListContext) => void;
+  readonly settleUserScroll: (ctx: FeedListContext) => void;
+}
+
+interface ListModule {
+  readonly exports: { internals?: ListInternals };
 }
 
 // The end checks are internal to the patched bundle; expose them from the native build as seen on iOS.
@@ -22,24 +29,29 @@ function loadPatchedListInternals(): ListInternals {
   const webBundlePath = require.resolve("@legendapp/list/react-native");
   const bundlePath = NodePath.join(NodePath.dirname(webBundlePath), "react-native.js");
   const source = `${NodeFS.readFileSync(bundlePath, "utf8")}\nmodule.exports.internals = { checkAtBottom, settleUserScroll };`;
-  const inert: object = new Proxy(function () {}, {
+
+  const inert: () => void = new Proxy(function () {}, {
     get: (_target, key) => (key === Symbol.toPrimitive ? () => "" : inert),
     apply: () => inert,
     construct: () => inert,
   });
-  const withInertFallback = (target: object) =>
+
+  const withInertFallback = <Target extends object>(target: Target) =>
     new Proxy(target, {
-      get: (object, key) => (key in object ? Reflect.get(object, key) : inert),
+      get: (object, key) => (Predicate.hasProperty(object, key) ? object[key] : inert),
     });
+
   const reactNative = withInertFallback({ Platform: withInertFallback({ OS: "ios" }) });
-  const module = { exports: {} as { internals?: ListInternals } };
+  const module: ListModule = { exports: {} };
   NodeVM.compileFunction(source, ["exports", "require", "module"], { filename: bundlePath })(
     module.exports,
     (id: string) => (id === "react-native" ? reactNative : inert),
     module,
   );
   const internals = module.exports.internals;
+
   if (!internals) throw new Error(`list internals not found in ${bundlePath}`);
+
   return internals;
 }
 
@@ -54,6 +66,7 @@ const contentSize = 835.79;
 
 function createFeedList(scroll: number, rowsLength = contentSize - insetBottom) {
   const values = new Map<string, unknown>([["totalSize", rowsLength]]);
+
   const ctx = {
     values,
     listeners: new Map(),
@@ -73,12 +86,14 @@ function createFeedList(scroll: number, rowsLength = contentSize - insetBottom) 
       },
     },
   };
+
   return { ctx, values };
 }
 
 function isAtEnd(scroll: number, rowsLength?: number) {
   const { ctx, values } = createFeedList(scroll, rowsLength);
   checkAtBottom(ctx);
+
   return values.get("isAtEnd");
 }
 

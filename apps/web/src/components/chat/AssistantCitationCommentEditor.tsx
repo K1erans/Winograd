@@ -46,10 +46,12 @@ export function AssistantCitationCommentEditor({
   const localInputRef = useRef<HTMLTextAreaElement | null>(null);
   const textareaRef = inputRef ?? localInputRef;
   const { environmentId, projectId } = use(ComposerContextActionsContext);
+
   const updateComment = (text: string) => {
     setComment(text);
     onDraftChange?.(text);
   };
+
   const speech = useTextFieldSpeech({
     environmentId: environmentId ?? citation.environmentId,
     projectId,
@@ -65,25 +67,30 @@ export function AssistantCitationCommentEditor({
     textareaRef,
     onTextChange: updateComment,
   });
+
   const setupOpen = speech.setup.open;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the citation popover open while the voice setup dialog owns focus
   useEffect(() => {
     onVoiceSetupOpenChange?.(setupOpen);
+
     return () => onVoiceSetupOpenChange?.(false);
   }, [onVoiceSetupOpenChange, setupOpen]);
   useImperativeHandle(dictationRef, () => ({
     finish: (settle) => {
       if (!speech.blocksSubmission || speech.preparing) return false;
       speech.submitAfterDictation(settle);
+
       return true;
     },
   }));
   const commentTooLong = comment.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
+
   const submit = () => {
     speech.submitAfterDictation((text) => {
       if (text.length <= ASSISTANT_CITATION_MAX_COMMENT_LENGTH) onSubmit(text);
     });
   };
+
   const submitAndSend = () => {
     speech.submitAfterDictation((text) => {
       if (text.length <= ASSISTANT_CITATION_MAX_COMMENT_LENGTH) (onSubmitAndSend ?? onSubmit)(text);
@@ -95,9 +102,12 @@ export function AssistantCitationCommentEditor({
       data-citation-comment-editor="true"
       onKeyDown={(event) => {
         event.stopPropagation();
+
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
         if (event.key === "Escape") {
           event.preventDefault();
+
           if (speech.state.phase !== "idle") speech.cancel();
           else onCancel();
         }
@@ -125,6 +135,7 @@ export function AssistantCitationCommentEditor({
             event.keyCode !== 229
           ) {
             event.preventDefault();
+
             if (event.metaKey || event.ctrlKey) {
               submitAndSend();
             } else {

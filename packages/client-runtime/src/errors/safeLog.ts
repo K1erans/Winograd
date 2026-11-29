@@ -1,5 +1,9 @@
+import { Predicate } from "effect";
+import type * as Types from "effect/Types";
+
 const SAFE_ERROR_LABEL =
   /^(?:Error|EvalError|RangeError|ReferenceError|SyntaxError|TypeError|URIError|AggregateError|DOMException|[A-Za-z][A-Za-z0-9]*(?:Error|Failure))$/;
+
 const SAFE_TRACE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const STACK_FRAME_LIMIT = 32;
 
@@ -11,8 +15,8 @@ export interface SafeErrorLogAttributes {
   readonly stack?: string;
 }
 
-function readSafeLabel(value: unknown): string | undefined {
-  return typeof value === "string" && SAFE_ERROR_LABEL.test(value) ? value : undefined;
+function isSafeLabel(value: unknown): value is string {
+  return Predicate.isString(value) && SAFE_ERROR_LABEL.test(value);
 }
 
 function sanitizeStackUrl(value: string): string {
@@ -24,6 +28,7 @@ function sanitizeStackUrl(value: string): string {
     url.password = "";
     url.search = "";
     url.hash = "";
+
     return url.toString() + position;
   } catch {
     return value;
@@ -41,35 +46,41 @@ function readSafeStack(error: Error): string | undefined {
       .filter((line) => /^\s*at\s+/.test(line) || /^[^@\s]+@(?:https?|file):\/\//.test(line))
       .slice(0, STACK_FRAME_LIMIT)
       .map(sanitizeStackFrame);
+
     return frames && frames.length > 0 ? frames.join("\n") : undefined;
   } catch {
     return undefined;
   }
 }
 
-function readErrorTag(error: unknown): string | undefined {
+function readErrorTag(cause: unknown): string | undefined {
   try {
-    if (typeof error !== "object" || error === null) {
+    if (!Predicate.isObjectOrArray(cause)) {
       return undefined;
     }
-    return readSafeLabel((error as { readonly _tag?: unknown })._tag);
+
+    const tag = "_tag" in cause ? cause._tag : undefined;
+
+    return isSafeLabel(tag) ? tag : undefined;
   } catch {
     return undefined;
   }
 }
 
-function readTraceId(error: unknown): string | undefined {
+function readTraceId(cause: unknown): string | undefined {
   try {
     const seen = new Set<object>();
-    let current: unknown = error;
+    let current: unknown = cause;
 
-    while (typeof current === "object" && current !== null && !seen.has(current)) {
+    while (Predicate.isObjectOrArray(current) && !seen.has(current)) {
       seen.add(current);
-      const record = current as { readonly cause?: unknown; readonly traceId?: unknown };
-      if (typeof record.traceId === "string" && SAFE_TRACE_ID.test(record.traceId)) {
-        return record.traceId;
+      const traceId = "traceId" in current ? current.traceId : undefined;
+
+      if (Predicate.isString(traceId) && SAFE_TRACE_ID.test(traceId)) {
+        return traceId;
       }
-      current = record.cause;
+
+      current = "cause" in current ? current.cause : undefined;
     }
 
     return undefined;
@@ -78,32 +89,39 @@ function readTraceId(error: unknown): string | undefined {
   }
 }
 
-export function safeErrorLogAttributes(error: unknown): SafeErrorLogAttributes {
-  const errorTag = readErrorTag(error);
-  const traceId = readTraceId(error);
+export function safeErrorLogAttributes(cause: unknown): SafeErrorLogAttributes {
+  const errorTag = readErrorTag(cause);
+  const traceId = readTraceId(cause);
 
-  if (error instanceof Error) {
-    const errorName = readSafeLabel(error.name);
-    const stack = readSafeStack(error);
-    return {
-      errorType: "error",
-      ...(errorName !== undefined ? { errorName } : {}),
-      ...(errorTag !== undefined ? { errorTag } : {}),
-      ...(traceId !== undefined ? { traceId } : {}),
-      ...(stack !== undefined ? { stack } : {}),
-    };
+  if (cause instanceof Error) {
+    const attributes: Types.Mutable<SafeErrorLogAttributes> = { errorType: "error" };
+
+    if (isSafeLabel(cause.name)) attributes.errorName = cause.name;
+
+    if (errorTag !== undefined) attributes.errorTag = errorTag;
+
+    if (traceId !== undefined) attributes.traceId = traceId;
+    const stack = readSafeStack(cause);
+
+    if (stack !== undefined) attributes.stack = stack;
+
+    return attributes;
   }
 
-  return {
+  const attributes: Types.Mutable<SafeErrorLogAttributes> = {
     errorType:
-      error === null
+      cause === null
         ? "null"
-        : Array.isArray(error)
+        : Array.isArray(cause)
           ? "array"
-          : typeof error === "object"
+          : Predicate.isObject(cause) && !Predicate.isFunction(cause)
             ? "object"
             : "primitive",
-    ...(errorTag !== undefined ? { errorTag } : {}),
-    ...(traceId !== undefined ? { traceId } : {}),
   };
+
+  if (errorTag !== undefined) attributes.errorTag = errorTag;
+
+  if (traceId !== undefined) attributes.traceId = traceId;
+
+  return attributes;
 }

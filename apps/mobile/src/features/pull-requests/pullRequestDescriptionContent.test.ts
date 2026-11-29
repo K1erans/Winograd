@@ -6,6 +6,8 @@ import { pullRequestDescriptionContent } from "./pullRequestDescriptionContent";
 describe("PR attachments", () => {
   it("combines embedded images and detected media without duplicate URLs", () => {
     const uri = "https://drop.example.com/shot.png";
+
+    // SAFETY: description content only walks `type` and `children` of the markdown tree.
     const document = {
       type: "root",
       children: [
@@ -13,10 +15,12 @@ describe("PR attachments", () => {
         { type: "image", url: uri, alt: "Duplicate" },
       ],
     } as MarkdownNode;
+
     const media = splitPullRequestBody(
       `${uri}\n\nhttps://drop.example.com/demo.mp4\n\nhttps://github.com/user-attachments/assets/123-abc`,
       markdownReferenceDefinitions,
     );
+
     expect(pullRequestDescriptionContent(document, media).attachments).toEqual([
       { uri, caption: "Screenshot", kind: "image" },
       { uri: "https://drop.example.com/demo.mp4", caption: "Video", kind: "video" },
@@ -33,6 +37,8 @@ describe("PR attachments", () => {
       "https://drop.example.com/My%20Screenshot.png\n\nhttps://drop.example.com/caf%C3%A9.png\n\nhttps://drop.example.com/100%.png",
       markdownReferenceDefinitions,
     );
+
+    // SAFETY: description content only walks `type` and `children` of the markdown tree.
     expect(
       pullRequestDescriptionContent({ type: "root" } as MarkdownNode, media).attachments.map(
         (attachment) => attachment.caption,
@@ -45,6 +51,8 @@ describe("PR attachments", () => {
       "<table>\n<tr><th>Before</th><th>After</th></tr>\n<tr><td>\n\nhttps://drop.example.com/before.mp4\n\n</td><td>\n\nhttps://drop.example.com/after.mp4\n\n</td></tr>\n</table>",
       markdownReferenceDefinitions,
     );
+
+    // SAFETY: description content only walks `type` and `children` of the markdown tree.
     expect(
       pullRequestDescriptionContent({ type: "root" } as MarkdownNode, media).attachments,
     ).toEqual([

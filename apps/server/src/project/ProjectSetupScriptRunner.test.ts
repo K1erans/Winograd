@@ -57,6 +57,7 @@ const makeHarness = Effect.fn(function* (options: {
   let session = options.previousSession;
   const writes = yield* Queue.unbounded<string>();
   const outputLines = yield* Queue.unbounded<string>();
+
   const terminals = Layer.mock(TerminalManager.TerminalManager)({
     open: (input) =>
       Effect.sync(() => opens.push(input)).pipe(
@@ -68,6 +69,7 @@ const makeHarness = Effect.fn(function* (options: {
         Effect.map(() => {
           session ??= openSnapshot(options.history ?? "");
           openedSessions.push(session);
+
           return session;
         }),
       ),
@@ -78,6 +80,7 @@ const makeHarness = Effect.fn(function* (options: {
     subscribe: (listener) =>
       Effect.sync(() => {
         listeners.add(listener);
+
         return () => listeners.delete(listener);
       }),
     write: (input) => Queue.offer(writes, input.data).pipe(Effect.asVoid),
@@ -96,6 +99,7 @@ const makeHarness = Effect.fn(function* (options: {
     closeIdle: () => Effect.void,
     closeOnSettle: () => Effect.void,
   });
+
   const runner = yield* ProjectSetupScriptRunner.make.pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -109,28 +113,69 @@ const makeHarness = Effect.fn(function* (options: {
       ),
     ),
   );
-  const start = runner.runForThread({
-    threadId,
-    worktreePath: "/repo/.t3/worktrees/feature",
-    ...(options.trigger ? { trigger: options.trigger } : {}),
-    observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
-    project: {
-      id: ProjectId.make("project-1"),
-      workspaceRoot: "/repo",
-      scripts: [
-        {
-          id: "setup",
-          name: "Setup",
-          command: options.command ?? "vp i",
-          icon: "configure",
-          runOnWorktreeCreate: true,
-          ...(options.trigger === "settle" ? { runOnSettle: true } : {}),
+
+  const start = runner.runForThread(
+    options.trigger
+      ? {
+          threadId,
+          worktreePath: "/repo/.t3/worktrees/feature",
+          trigger: options.trigger,
+          observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
+          project: {
+            id: ProjectId.make("project-1"),
+            workspaceRoot: "/repo",
+            scripts: [
+              options.trigger === "settle"
+                ? {
+                    id: "setup",
+                    name: "Setup",
+                    command: options.command ?? "vp i",
+                    icon: "configure",
+                    runOnWorktreeCreate: true,
+                    runOnSettle: true,
+                  }
+                : {
+                    id: "setup",
+                    name: "Setup",
+                    command: options.command ?? "vp i",
+                    icon: "configure",
+                    runOnWorktreeCreate: true,
+                  },
+            ],
+          },
+        }
+      : {
+          threadId,
+          worktreePath: "/repo/.t3/worktrees/feature",
+          observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
+          project: {
+            id: ProjectId.make("project-1"),
+            workspaceRoot: "/repo",
+            scripts: [
+              options.trigger === "settle"
+                ? {
+                    id: "setup",
+                    name: "Setup",
+                    command: options.command ?? "vp i",
+                    icon: "configure",
+                    runOnWorktreeCreate: true,
+                    runOnSettle: true,
+                  }
+                : {
+                    id: "setup",
+                    name: "Setup",
+                    command: options.command ?? "vp i",
+                    icon: "configure",
+                    runOnWorktreeCreate: true,
+                  },
+            ],
+          },
         },
-      ],
-    },
-  });
+  );
+
   const emit = (terminalEvent: TerminalEvent) =>
     Effect.forEach([...listeners], (listener) => listener(terminalEvent), { discard: true });
+
   return { start, listeners, writes, outputLines, emit, openedSessions, opens, closed };
 });
 
@@ -146,7 +191,9 @@ const setup = Effect.fn(function* (
   const harness = yield* makeHarness(options);
   const result = yield* harness.start;
   const completion = result.status === "started" ? result.completion : undefined;
+
   if (!completion) return yield* Effect.die("setup did not start an observed run");
+
   return { ...harness, result, completion };
 });
 
@@ -163,6 +210,7 @@ describe("ProjectSetupScriptRunner", () => {
       const { writes } = yield* setup({
         shell: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
       });
+
       const submitted = yield* Queue.take(writes);
       expect(submitted).toContain("$global:LASTEXITCODE");
       expect(submitted).not.toContain("\x1b[200~");
@@ -173,8 +221,10 @@ describe("ProjectSetupScriptRunner", () => {
     Effect.gen(function* () {
       const command =
         'print "quoted"; print \'C:\\tools\'; print "$env.PATH"\nexit 7 # comment\r\n\t';
+
       const escaped =
         'print \\"quoted\\"; print \'C:\\\\tools\'; print \\"$env.PATH\\"\\u{a}exit 7 # comment\\u{d}\\u{a}\\u{9}';
+
       const { writes, emit } = yield* setup({ shell: "/opt/homebrew/bin/nu", command });
       yield* TestClock.adjust("1 second");
       expect(yield* Queue.size(writes)).toBe(0);
@@ -200,6 +250,7 @@ describe("ProjectSetupScriptRunner", () => {
       const { result, completion, openedSessions, writes, outputLines, emit } = yield* setup({
         previousSession: openSnapshot("previous setup in the deleted checkout"),
       });
+
       expect(result).toMatchObject({ status: "started", terminalId });
       expect(openedSessions).toEqual([openSnapshot("")]);
 
@@ -223,6 +274,7 @@ describe("ProjectSetupScriptRunner", () => {
   it.effect("closes a successful settle shell even while its prompt is still busy", () =>
     Effect.gen(function* () {
       const { result, completion, writes, emit, closed } = yield* setup({ trigger: "settle" });
+
       if (result.status !== "started") return yield* Effect.die("settle did not start");
       const settleEvent = { ...event, terminalId: result.terminalId };
       yield* emit({ ...settleEvent, type: "output", data: "% \x1b[?2004h" });
@@ -295,9 +347,11 @@ describe("ProjectSetupScriptRunner", () => {
     (phase) =>
       Effect.gen(function* () {
         const opening = yield* Deferred.make<void>();
+
         const { start, listeners, writes, emit } = yield* makeHarness(
           phase === "opening" ? { opening } : {},
         );
+
         const pending =
           phase === "opening"
             ? start.pipe(Effect.asVoid)
@@ -308,7 +362,9 @@ describe("ProjectSetupScriptRunner", () => {
                     : Effect.die("setup did not start"),
                 ),
               );
+
         const fiber = yield* pending.pipe(Effect.forkChild({ startImmediately: true }));
+
         if (phase === "opening") yield* Deferred.await(opening);
         expect(listeners.size).toBe(2);
         yield* Fiber.interrupt(fiber);
@@ -325,9 +381,11 @@ describe("ProjectSetupScriptRunner", () => {
         const { completion, writes, emit, listeners } = yield* setup(
           beforeShellLookup ? { shell: null } : {},
         );
+
         if (!beforeShellLookup) {
           yield* emit({ ...event, type: "exited", exitCode: 1, exitSignal: null });
         }
+
         expect(yield* completion).toMatchObject({ exitCode: null });
         yield* TestClock.adjust("1 minute");
         expect(yield* Queue.size(writes)).toBe(0);
@@ -348,6 +406,7 @@ const runObservedSetup = Effect.fnUntraced(function* (command: string) {
   // cover line-editor submissions and canonical TTY limits that bash -c bypasses.
   const child = yield* Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
     const handle = yield* spawner.spawn(
       ChildProcess.make(
         "/bin/bash",
@@ -358,6 +417,7 @@ const runObservedSetup = Effect.fnUntraced(function* (command: string) {
         },
       ),
     );
+
     return yield* Effect.all(
       {
         stdout: handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
@@ -367,9 +427,11 @@ const runObservedSetup = Effect.fnUntraced(function* (command: string) {
       { concurrency: "unbounded" },
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
   yield* emit({ ...event, type: "output", data: submitted + "\n" });
   yield* emit({ ...event, type: "output", data: child.stdout + child.stderr });
   yield* emit({ ...event, type: "closed" });
+
   return {
     submitted,
     shellInput,
@@ -390,6 +452,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("POSIX setup co
           "printf '%s\\n' done # trailing comment",
         ].join("\r\n"),
       );
+
       assert.equal(result.submitted.at(-1), "\r");
       assert.notMatch(result.submitted.slice(0, -1), /[\r\n]/);
       assert.deepEqual(result.lines, [
@@ -408,9 +471,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("POSIX setup co
         { length: 120 },
         (_, index) => `line-${index}: café 雪 'quoted' \\path`,
       );
+
       const command = expected
         .map((line) => `printf '%s\\n' "${line.replaceAll("\\", "\\\\")}"`)
         .join("\n");
+
       const utf8 = new TextEncoder();
       assert.isAbove(utf8.encode(command).byteLength, 4_096);
 
@@ -421,6 +486,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("POSIX setup co
       assert.isTrue(result.submitted.startsWith(" \x1b[200~"));
       assert.isTrue(result.submitted.endsWith("\x1b[201~\r"));
       assert.notInclude(result.submitted.slice(0, -1), "\r");
+
       for (const line of result.shellInput.slice(0, -1).split("\n")) {
         assert.isBelow(utf8.encode(line).byteLength, 1_024);
       }

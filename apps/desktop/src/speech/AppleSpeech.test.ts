@@ -5,12 +5,14 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as AppleSpeech from "./AppleSpeech.ts";
+import { partialFake } from "../testing/partialFake.ts";
 
 const encoder = new TextEncoder();
 const text = (value: string) => (value ? Stream.make(encoder.encode(value)) : Stream.empty);
@@ -43,16 +45,20 @@ function makeProcess(result: HelperOutput) {
 function setup(result: HelperOutput, kernelRelease = "25.0.0") {
   const commands: Array<ReadonlyArray<string>> = [];
   const written: Uint8Array[] = [];
+
   const layer = AppleSpeech.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(HostProcess.KernelRelease, kernelRelease),
-        Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
-          platform: "darwin",
-          isPackaged: true,
-          resourcesPath: "/app/Resources",
-          path: { join: (...parts: string[]) => parts.join("/") },
-        } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+        Layer.succeed(
+          DesktopEnvironment.DesktopEnvironment,
+          partialFake<DesktopEnvironment.DesktopEnvironment["Service"]>({
+            platform: "darwin",
+            isPackaged: true,
+            resourcesPath: "/app/Resources",
+            path: partialFake<Path.Path>({ join: (...parts: string[]) => parts.join("/") }),
+          }),
+        ),
         FileSystem.layerNoop({
           exists: () => Effect.succeed(true),
           makeTempFileScoped: () => Effect.succeed("/tmp/recording.wav"),
@@ -61,17 +67,21 @@ function setup(result: HelperOutput, kernelRelease = "25.0.0") {
         Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) => {
-            const { command: executable, args } = command as unknown as {
+            // SAFETY: the code under test only spawns standard commands with plain string arguments.
+            const { command: executable, args } = command as {
               command: string;
               args: ReadonlyArray<string>;
             };
+
             commands.push([executable, ...args]);
+
             return Effect.succeed(makeProcess(result));
           }),
         ),
       ),
     ),
   );
+
   return { commands, written, layer };
 }
 
@@ -92,6 +102,7 @@ describe("AppleSpeech", () => {
     ],
   ] as const)("maps helper output %j to %j", ([output, expected]) => {
     const { layer, commands } = setup(output);
+
     return Effect.gen(function* () {
       const speech = yield* AppleSpeech.AppleSpeech;
       assert.deepEqual(yield* speech.prepare("en-US"), expected);
@@ -105,14 +116,18 @@ describe("AppleSpeech", () => {
     Effect.gen(function* () {
       const exit = yield* Deferred.make<void>();
       const { layer, commands } = setup({ stdout: '{"value":"en-US"}', exitCode: 0, exit });
+
       return yield* Effect.gen(function* () {
         const speech = yield* AppleSpeech.AppleSpeech;
+
         const first = yield* speech
           .prepare("en-US")
           .pipe(Effect.forkChild({ startImmediately: true }));
+
         const second = yield* speech
           .prepare("en-US")
           .pipe(Effect.forkChild({ startImmediately: true }));
+
         yield* Deferred.succeed(exit, undefined);
         assert.deepEqual(yield* Fiber.join(first), { ok: true, value: "en-US" });
         assert.deepEqual(yield* Fiber.join(second), { ok: true, value: "en-US" });
@@ -130,6 +145,7 @@ describe("AppleSpeech", () => {
     "on Darwin %s resolves locales on helper exit %i to %j with %i probe(s) across two calls",
     ([release, exitCode, expected, probes]) => {
       const { layer, commands } = setup({ stdout: '{"value":"en-US,fr-FR"}', exitCode }, release);
+
       return Effect.gen(function* () {
         const speech = yield* AppleSpeech.AppleSpeech;
         assert.deepEqual(yield* speech.supportedLocales, expected);
@@ -147,11 +163,13 @@ describe("AppleSpeech", () => {
     new DataView(pcm.buffer).setFloat32(5, 1, true);
     new DataView(pcm.buffer).setFloat32(9, -1, true);
     new DataView(pcm.buffer).setFloat32(13, 2, true);
+
     return Effect.gen(function* () {
       const result = yield* (yield* AppleSpeech.AppleSpeech).transcribe(
         "en-US",
         Buffer.from(pcm.buffer).subarray(1),
       );
+
       assert.deepEqual(result, { ok: true, value: "hello" });
       assert.deepEqual(commands, [
         [

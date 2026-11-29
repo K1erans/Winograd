@@ -1,4 +1,5 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import { Predicate } from "effect";
 
 export interface FileSaveCoordinatorOptions<A, E> {
   readonly debounceMs: number;
@@ -47,6 +48,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   dispose(): void {
     this.disposed = true;
     this.clearTimer();
+
     if (this.latestRevision > 0) void this.persistLatest();
   }
 
@@ -66,8 +68,10 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
 
   private async persistLatest(): Promise<void> {
     if (this.saving) return;
+
     if (this.latestRevision === this.confirmedRevision || this.options.canPersist?.() === false) {
       this.settle();
+
       return;
     }
 
@@ -75,17 +79,20 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     const contents = this.latestContents;
     const revision = this.latestRevision;
     const result = await this.options.persist(contents);
-    const succeeded = result._tag === "Success";
+    const succeeded = Predicate.isTagged(result, "Success");
     let confirmed = false;
+
     if (succeeded) {
       this.confirmedRevision = revision;
       confirmed = this.options.onConfirmed(contents) !== false;
     }
 
     this.saving = false;
+
     if (revision === this.latestRevision) {
       if (confirmed) this.options.onPendingChange(false);
       this.settle();
+
       return;
     }
 
@@ -93,6 +100,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
       0,
       this.options.debounceMs - (Date.now() - this.lastChangeAt),
     );
+
     if (this.disposed || this.flushing) {
       void this.persistLatest();
     } else {

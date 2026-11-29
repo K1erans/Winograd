@@ -9,9 +9,11 @@ import { m, type MessageResolver } from "../../../i18n/messages";
 import { withNativeGlassHeaderItem } from "../native-glass-header-items";
 
 type NativeHeaderMenuItems = NativeStackHeaderItemMenu["menu"]["items"];
+
 type NativeHeaderIcon = NonNullable<Extract<NativeStackHeaderItem, { type: "button" }>["icon"]>;
 
 function sfSymbolIcon(name: string): NativeHeaderIcon {
+  // SAFETY: callers pass SF Symbol names from our own icon tables; the typings model them as a literal union.
   return { type: "sfSymbol", name: name as never };
 }
 
@@ -45,6 +47,7 @@ export function createWorkspaceListHeaderItems(input: {
   readonly resolve?: MessageResolver;
 }): NativeStackHeaderItem[] {
   const resolve = input.resolve ?? m;
+
   return [
     withNativeGlassHeaderItem({
       type: "menu",

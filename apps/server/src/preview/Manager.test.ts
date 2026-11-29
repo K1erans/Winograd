@@ -1,7 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { type PreviewEvent, ThreadId } from "@t3tools/contracts";
+import {
+  type PreviewEvent,
+  PreviewNavStatus,
+  PreviewViewportSetting,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -9,6 +14,10 @@ import { expect } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as PreviewManager from "./Manager.ts";
+import { Predicate } from "effect";
+
+const [, , NavSuccess] = PreviewNavStatus.members;
+const [, FreeformViewport] = PreviewViewportSetting.members;
 
 const DRAIN_LIMIT = 100;
 
@@ -24,9 +33,11 @@ const freshThreadId = () => ThreadId.make(`thread-${++nextThreadId}`);
 const collectEvents = Effect.gen(function* () {
   const manager = yield* PreviewManager.PreviewManager;
   const subscription = yield* manager.subscribeEvents;
+
   const collector: EventCollector = {
     drain: PubSub.takeUpTo(subscription, DRAIN_LIMIT),
   };
+
   return collector;
 }).pipe(Effect.withSpan("preview.test.collectEvents"));
 
@@ -46,13 +57,15 @@ it.layer(layer)("PreviewManager", (it) => {
       const snapshot = yield* manager.open({ threadId, url: "localhost:5173" });
       expect(snapshot.tabId.startsWith("tab_")).toBe(true);
       expect(snapshot.navStatus._tag).toBe("Loading");
-      if (snapshot.navStatus._tag === "Loading") {
+
+      if (Predicate.isTagged(snapshot.navStatus, "Loading")) {
         expect(snapshot.navStatus.url).toBe("http://localhost:5173/");
       }
 
       const events = yield* collector.drain;
       expect(events).toHaveLength(1);
       expect(events[0]?.type).toBe("opened");
+
       if (events[0]?.type === "opened") {
         expect(events[0].tabId).toBe(snapshot.tabId);
       }
@@ -70,7 +83,7 @@ it.layer(layer)("PreviewManager", (it) => {
       yield* manager.reportStatus({
         threadId,
         tabId: opened.tabId,
-        navStatus: { _tag: "Success", url: "http://localhost:5173/", title: "Dev" },
+        navStatus: NavSuccess.make({ url: "http://localhost:5173/", title: "Dev" }),
         canGoBack: true,
         canGoForward: false,
       });
@@ -105,7 +118,7 @@ it.layer(layer)("PreviewManager", (it) => {
         threadId,
         tabId: opened.tabId,
         serverControlled: true,
-        navStatus: { _tag: "Success", url: "http://localhost:5173/", title: "Dev" },
+        navStatus: NavSuccess.make({ url: "http://localhost:5173/", title: "Dev" }),
         canGoBack: false,
         canGoForward: false,
       });
@@ -119,6 +132,7 @@ it.layer(layer)("PreviewManager", (it) => {
       const events = yield* collector.drain;
       const last = events.at(-1);
       expect(last?.type).toBe("navigated");
+
       if (last?.type === "navigated")
         expect(last.snapshot.revealRequest).toEqual(second?.revealRequest);
     }),
@@ -135,7 +149,7 @@ it.layer(layer)("PreviewManager", (it) => {
       yield* manager.reportStatus({
         threadId,
         tabId: opened.tabId,
-        navStatus: { _tag: "Success", url: "http://localhost:5173/ready", title: "Ready" },
+        navStatus: NavSuccess.make({ url: "http://localhost:5173/ready", title: "Ready" }),
         canGoBack: true,
         canGoForward: false,
       });
@@ -162,14 +176,15 @@ it.layer(layer)("PreviewManager", (it) => {
       const resized = yield* manager.resize({
         threadId,
         tabId: opened.tabId,
-        viewport: { _tag: "freeform", width: 1024, height: 768 },
+        viewport: FreeformViewport.make({ width: 1024, height: 768 }),
       });
-      expect(resized.viewport).toEqual({ _tag: "freeform", width: 1024, height: 768 });
+
+      expect(resized.viewport).toEqual(FreeformViewport.make({ width: 1024, height: 768 }));
 
       yield* manager.reportStatus({
         threadId,
         tabId: opened.tabId,
-        navStatus: { _tag: "Success", url: "http://localhost:5173/resized", title: "Resized" },
+        navStatus: NavSuccess.make({ url: "http://localhost:5173/resized", title: "Resized" }),
         canGoBack: true,
         canGoForward: false,
       });
@@ -190,6 +205,7 @@ it.layer(layer)("PreviewManager", (it) => {
         const opened = yield* manager.open({ threadId, runtime: "server", reveal: false });
         const collector = yield* collectEvents;
         const before = yield* manager.list({ threadId });
+
         const input = {
           threadId,
           tabId: opened.tabId,
@@ -201,6 +217,7 @@ it.layer(layer)("PreviewManager", (it) => {
           canGoBack: true,
           canGoForward: true,
         };
+
         const rejected = yield* manager.reportStatus(input).pipe(Effect.flip);
         expect(rejected._tag).toBe("PreviewControlRequiredError");
         expect(yield* manager.list({ threadId })).toEqual(before);

@@ -20,6 +20,7 @@ describe("thread details items", () => {
       threadDetailsItems: row.items,
       threadDetailsUsageEnabled: row.legacy,
     });
+
     expect(visibility.usage).toBe(row.usage);
     expect(visibility.context).toBe(row.context);
     expect(visibility.servers).toBe(true);

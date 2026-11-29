@@ -25,6 +25,7 @@ import {
   pullRequestReactionTooltip,
   pullRequestReactionsSignature,
 } from "@t3tools/client-runtime/pull-request-reactions";
+import { Predicate } from "effect";
 
 const PILL_CLASS =
   "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
@@ -48,6 +49,7 @@ export function ReactionBar({
   const messages = useMessages();
   const locale = useLocale();
   const [pickerOpen, setPickerOpen] = useState(false);
+
   const [pending, setPending] = useState<{
     readonly signature: string;
     readonly values: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>;
@@ -60,11 +62,13 @@ export function ReactionBar({
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
     const entry: PendingPullRequestReaction = { reacted };
     setPending({ signature, values: new Map([...values, [content, entry]]) });
+
     if (await onReact(content, reacted)) return;
     setPending((current) => {
       if (current.values.get(content) !== entry) return current;
       const next = new Map(current.values);
       next.delete(content);
+
       return { signature: current.signature, values: next };
     });
     toastManager.add({ type: "error", title: m(msg("The reaction could not be saved")) });
@@ -125,6 +129,7 @@ export function ReactionBar({
               {PULL_REQUEST_REACTION_ORDER.map((content) => {
                 const reacted =
                   shown.find((reaction) => reaction.content === content)?.viewerHasReacted ?? false;
+
                 return (
                   <button
                     key={content}
@@ -173,6 +178,7 @@ export function PullRequestReactionBar({
   const setReaction = useAtomCommand(pullRequestEnvironment.setReaction, {
     reportFailure: false,
   });
+
   return (
     <ReactionBar
       reactions={reactions}
@@ -181,15 +187,15 @@ export function PullRequestReactionBar({
       onReact={async (content, reacted) => {
         const result = await setReaction({
           environmentId,
-          input: {
-            ...reference,
-            ...(subjectId === undefined ? {} : { subjectId }),
-            content,
-            reacted,
-          },
+          input:
+            subjectId === undefined
+              ? { ...reference, content, reacted }
+              : { ...reference, subjectId, content, reacted },
         });
-        if (result._tag === "Failure") return false;
+
+        if (Predicate.isTagged(result, "Failure")) return false;
         onRefresh();
+
         return true;
       }}
     />

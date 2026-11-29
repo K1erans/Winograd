@@ -7,6 +7,7 @@ import {
 import {
   PullRequestProviderError,
   tailLogLines,
+  type ProviderChangeRequest,
   type ProviderChangeRequestDetail,
   type ProviderCheckLog,
   type ProviderCheckRerun,
@@ -25,6 +26,7 @@ import * as Events from "./tanStackSourceEvents.ts";
 import * as Hosts from "./tanStackSourceHosts.ts";
 import * as Json from "./tanStackSourceJson.ts";
 import * as Listing from "./tanStackSourceListing.ts";
+import { Predicate, Match } from "effect";
 
 const KIND = definition.kind;
 
@@ -54,11 +56,14 @@ const CAPABILITIES: PullRequestCapabilities = {
 
 const PAGE_LIMIT = 5;
 const VIEWER_TTL = Duration.minutes(5);
+
 /** Runs of a pull request are listed newest first, a page at a time. */
 const CI_RUNS_LIMIT = 30;
 const CI_RUN_PAGES = 3;
+
 /** Runs at one head whose jobs are read, re-runs included. */
 const MAX_CI_RUNS = 12;
+
 /** Strips the terminal colour codes CI logs keep. */
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/gu;
 
@@ -72,19 +77,18 @@ export const make = Effect.gen(function* () {
   const events = yield* Events.make;
 
   const failure = (operation: string, detail: string, cause?: unknown) =>
-    new PullRequestProviderError({
-      provider: KIND,
-      operation,
-      reason: "failed",
-      detail,
-      ...(cause === undefined ? {} : { cause }),
-    });
+    new PullRequestProviderError(
+      cause === undefined
+        ? { provider: KIND, operation, reason: "failed", detail }
+        : { provider: KIND, operation, reason: "failed", detail, cause },
+    );
 
   const repositoryPath = (
     operation: string,
     input: ProviderRepositoryRef,
   ): Effect.Effect<string, PullRequestProviderError> => {
     const repository = Hosts.tanStackSourceRepositoryPath(input.repository);
+
     return Hosts.tanStackSourceHost(input.host) !== null && repository !== null
       ? Effect.succeed(`/repos/${repository}`)
       : Effect.fail(
@@ -97,14 +101,18 @@ export const make = Effect.gen(function* () {
 
   const toProviderError =
     (operation: string) => (error: TanStackSourceApi.TanStackSourceApiError) =>
-      new PullRequestProviderError({
-        provider: KIND,
-        operation,
-        reason: error.reason,
-        detail: error.detail,
-        ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
-        cause: error,
-      });
+      new PullRequestProviderError(
+        error.retryAt === undefined
+          ? { provider: KIND, operation, reason: error.reason, detail: error.detail, cause: error }
+          : {
+              provider: KIND,
+              operation,
+              reason: error.reason,
+              detail: error.detail,
+              retryAt: error.retryAt,
+              cause: error,
+            },
+      );
 
   const send = (
     operation: string,
@@ -149,6 +157,7 @@ export const make = Effect.gen(function* () {
       timeToLive: (exit) => (Exit.isSuccess(exit) ? VIEWER_TTL : Duration.zero),
     },
   );
+
   const viewerOf = (host: string) => Cache.get(viewers, host.toLowerCase());
 
   const permissionsOf = (
@@ -157,6 +166,7 @@ export const make = Effect.gen(function* () {
   ): PullRequestViewerPermissions => {
     const open = pull.state === "open";
     const authored = viewer !== null && pull.author?.toLowerCase() === viewer.toLowerCase();
+
     return {
       actions: open
         ? [
@@ -192,24 +202,30 @@ export const make = Effect.gen(function* () {
     const base = yield* repositoryPath(operation, input);
     const runs: Array<Json.SourceCiRun> = [];
     let cursor: string | null = null;
+
     for (let page = 0; page < CI_RUN_PAGES; page++) {
       const query = new URLSearchParams({
         pull: String(input.number),
         limit: String(CI_RUNS_LIMIT),
       });
+
       if (cursor !== null) query.set("cursor", cursor);
+
       const listed: typeof Json.SourceCiRuns.Type = yield* read(
         operation,
         input,
         { path: `${base}/ci/runs?${query}` },
         Json.SourceCiRuns,
       );
+
       const atHead = listed.items.filter((run) => run.headSha === headSha);
       runs.push(...atHead);
+
       // Runs of older heads follow the head's own, so a page past them ends the search.
       if (listed.next === null || (atHead.length === 0 && runs.length > 0)) break;
       cursor = listed.next;
     }
+
     const details = yield* Effect.forEach(
       runs.slice(0, MAX_CI_RUNS),
       (run) =>
@@ -218,7 +234,9 @@ export const make = Effect.gen(function* () {
         ),
       { concurrency: 4 },
     );
+
     const jobs = new Map<string, Json.SourceCiJob>();
+
     for (const { run, detail } of details)
       for (const job of detail.jobs)
         if (job.jobId !== null)
@@ -228,6 +246,7 @@ export const make = Effect.gen(function* () {
             key: job.key,
             runUrl: run.htmlUrl,
           });
+
     return jobs;
   });
 
@@ -239,6 +258,7 @@ export const make = Effect.gen(function* () {
     if (headSha === null) return { checks: [], merge: null };
     const base = yield* repositoryPath(operation, input);
     const path = yield* pullPath(operation, input);
+
     const [runs, jobs, merge] = yield* Effect.all(
       [
         read(
@@ -255,48 +275,69 @@ export const make = Effect.gen(function* () {
       ],
       { concurrency: 3 },
     );
+
     const required = new Set(merge.checks.map((check) => check.name));
+
     return { checks: Json.toChecks({ runs, jobs, required }), merge };
   });
 
-  const toSummary = (pull: Json.SourcePullDetail, input: ProviderRepositoryRef) => ({
-    ...Json.toChangeRequest(pull, input),
-    ...(pull.headSha === null ? {} : { headSha: pull.headSha }),
-    mergedAt: pull.mergedAt === null ? null : Json.iso(pull.mergedAt),
-    mergeability:
-      pull.mergeable === true
-        ? ("mergeable" as const)
-        : pull.mergeable === false
-          ? ("conflicting" as const)
-          : ("unknown" as const),
-    autoMergeEnabled: pull.autoMerge != null,
-    ...(pull.autoMerge?.method === "merge" || pull.autoMerge?.method === "squash"
-      ? { autoMergeMethod: pull.autoMerge.method }
-      : {}),
-  });
+  type SourcePullSummary = ProviderChangeRequest & {
+    readonly headSha?: string;
+    readonly autoMergeEnabled: boolean;
+    readonly autoMergeMethod?: "merge" | "squash";
+  };
+
+  const toSummary = (
+    pull: Json.SourcePullDetail,
+    input: ProviderRepositoryRef,
+  ): SourcePullSummary => {
+    let summary: SourcePullSummary = {
+      ...Json.toChangeRequest(pull, input),
+      mergedAt: pull.mergedAt === null ? null : Json.iso(pull.mergedAt),
+      mergeability: Match.value(pull.mergeable).pipe(
+        Match.when(true, () => "mergeable" as const),
+        Match.when(false, () => "conflicting" as const),
+        Match.orElse(() => "unknown" as const),
+      ),
+      autoMergeEnabled: pull.autoMerge != null,
+    };
+
+    if (pull.headSha !== null) {
+      summary = { ...summary, headSha: pull.headSha };
+    }
+
+    if (pull.autoMerge?.method === "merge" || pull.autoMerge?.method === "squash") {
+      summary = { ...summary, autoMergeMethod: pull.autoMerge.method };
+    }
+
+    return summary;
+  };
 
   const readStack = Effect.fn("TanStackSourcePullRequestProvider.readStack")(function* (
     operation: string,
     input: PullRef,
   ) {
     const path = yield* pullPath(operation, input);
+
     return yield* read(operation, input, { path: `${path}/stack` }, Json.SourceStack);
   });
 
   const listState = (state: PullRequestListState) =>
     // Source lists open or closed rows; closed ones include the merged.
-    state === "all"
-      ? (["open", "closed"] as const)
-      : state === "open"
-        ? (["open"] as const)
-        : (["closed"] as const);
+    Match.value(state).pipe(
+      Match.when("all", () => ["open", "closed"] as const),
+      Match.when("open", () => ["open"] as const),
+      Match.orElse(() => ["closed"] as const),
+    );
 
   const merge = Effect.fn("TanStackSourcePullRequestProvider.merge")(function* (
     input: Parameters<PullRequestProviderApi["runAction"]>[0],
   ) {
     const pull = yield* readPull("merge", input);
+
     if (pull.state === "merged") return;
     const sha = input.expectedHeadSha ?? pull.headSha;
+
     if (sha === null)
       return yield* failure(
         "merge",
@@ -327,16 +368,23 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const base = yield* repositoryPath("listChangeRequests", input);
         const filters = new URLSearchParams();
+
         if (input.query?.trim()) filters.set("query", input.query.trim());
+
         if (input.involvement === "authored") filters.set("author", "@me");
+
         if (input.involvement === "reviewing") filters.set("reviewRequested", "@me");
+
         if (input.filters?.author !== undefined && input.involvement !== "authored")
           filters.set("author", resolvePullRequestAuthorFilter(input.filters.author, input.viewer));
         const label = input.filters?.labels?.[0];
+
         if (label?.length === 1) filters.set("label", label[0]!);
+
         if (input.filters?.draft !== undefined)
           filters.set("draft", input.filters.draft === "only" ? "true" : "false");
         const limit = Math.max(1, input.limit);
+
         const readListing = (cursor: string | undefined) =>
           Listing.readMerged({
             states: listState(input.state),
@@ -346,7 +394,9 @@ export const make = Effect.gen(function* () {
             readPage: (state, page) => {
               const query = new URLSearchParams(filters);
               query.set("state", state);
+
               if (page !== null) query.set("cursor", page);
+
               return read(
                 "listChangeRequests",
                 input,
@@ -356,40 +406,63 @@ export const make = Effect.gen(function* () {
             },
             keep: (pull) => input.state !== "merged" || pull.state === "merged",
           });
+
         // The service ends a listing at a page without rows, so a page a filter emptied reads on.
         let listing = yield* readListing(input.cursor?.resumeAfter);
+
         for (let scans = 1; listing.items.length === 0 && listing.next !== null; scans++) {
           if (scans >= PAGE_LIMIT) break;
           listing = yield* readListing(listing.next);
         }
+
         // List rows name no base, which the list shows, so each delivered row is read in full.
         const details = yield* Effect.forEach(
           listing.items,
           (pull) => readPull("listChangeRequests", { ...input, number: pull.number }),
           { concurrency: 8 },
         );
-        return {
-          ...(listing.next === null ? {} : { resumeAfter: listing.next }),
-          items: details.map((pull) => toSummary(pull, input)),
-          truncated: listing.next !== null,
-          continues: listing.next !== null,
-        };
+
+        return listing.next === null
+          ? {
+              items: details.map((pull) => toSummary(pull, input)),
+              truncated: listing.next !== null,
+              continues: listing.next !== null,
+            }
+          : {
+              resumeAfter: listing.next,
+              items: details.map((pull) => toSummary(pull, input)),
+              truncated: listing.next !== null,
+              continues: listing.next !== null,
+            };
       },
     ),
 
     getChangeRequestSummary: Effect.fn("TanStackSourcePullRequestProvider.getChangeRequestSummary")(
       function* (input) {
         const pull = yield* readPull("getChangeRequestSummary", input);
+
         const { checks } = yield* readChecks("getChangeRequestSummary", input, pull.headSha).pipe(
           Effect.orElseSucceed(() => ({ checks: [] })),
         );
+
         const { additions: _additions, deletions: _deletions, ...summary } = toSummary(pull, input);
         const checksState = Json.checksStateOf(checks);
-        return {
-          ...summary,
-          ...(pull.changedFiles === null ? {} : { changedFiles: pull.changedFiles }),
-          ...(checksState === null ? {} : { checksState }),
-        };
+
+        type SummaryResult = Effect.Success<
+          ReturnType<NonNullable<PullRequestProviderApi["getChangeRequestSummary"]>>
+        >;
+
+        let result: SummaryResult = summary;
+
+        if (pull.changedFiles !== null) {
+          result = { ...result, changedFiles: pull.changedFiles };
+        }
+
+        if (checksState !== null) {
+          result = { ...result, checksState };
+        }
+
+        return result;
       },
     ),
 
@@ -398,6 +471,7 @@ export const make = Effect.gen(function* () {
         const operation = "getChangeRequest";
         const pull = yield* readPull(operation, input);
         const path = yield* pullPath(operation, input);
+
         const [{ checks, merge: mergeChecks }, files, viewer, stack] = yield* Effect.all(
           [
             readChecks(operation, input, pull.headSha),
@@ -409,23 +483,15 @@ export const make = Effect.gen(function* () {
           ],
           { concurrency: 4 },
         );
+
         const counted = files?.files ?? null;
         const permissions = permissionsOf(pull, viewer);
         const mayMerge = mergeChecks?.mayMerge !== false;
         const checksState = Json.checksStateOf(checks);
         const index = stack?.members.findIndex((member) => member.number === pull.number) ?? -1;
-        const detail: ProviderChangeRequestDetail = {
+
+        let detail: ProviderChangeRequestDetail = {
           ...toSummary(pull, input),
-          ...(stack !== null && stack.members.length > 1 && index >= 0
-            ? {
-                stack: {
-                  number: stack.members[0]!.number,
-                  position: index + 1,
-                  size: stack.members.length,
-                  base: stack.members[0]!.baseRef,
-                },
-              }
-            : {}),
           baseBranch: pull.base,
           headRepositoryNameWithOwner: pull.headRepo,
           reviewRequestLogins: pull.reviewRequests ?? [],
@@ -439,14 +505,12 @@ export const make = Effect.gen(function* () {
           closedAt: null,
           reviewers: [],
           checks,
-          ...(checksState === null ? {} : { checksState }),
           mergeCapabilities: { merge: mayMerge, squash: mayMerge, rebase: false },
-          baseComparison:
-            mergeChecks?.upToDate === true
-              ? "up-to-date"
-              : mergeChecks?.upToDate === false
-                ? "behind"
-                : "unknown",
+          baseComparison: Match.value(mergeChecks?.upToDate).pipe(
+            Match.when(true, () => "up-to-date" as const),
+            Match.when(false, () => "behind" as const),
+            Match.orElse(() => "unknown" as const),
+          ),
           viewerPermissions: mayMerge
             ? permissions
             : {
@@ -454,6 +518,23 @@ export const make = Effect.gen(function* () {
                 actions: permissions.actions.filter((action) => action !== "merge"),
               },
         };
+
+        if (stack !== null && stack.members.length > 1 && index >= 0) {
+          detail = {
+            ...detail,
+            stack: {
+              number: stack.members[0]!.number,
+              position: index + 1,
+              size: stack.members.length,
+              base: stack.members[0]!.baseRef,
+            },
+          };
+        }
+
+        if (checksState !== null) {
+          detail = { ...detail, checksState };
+        }
+
         return detail;
       },
     ),
@@ -462,6 +543,7 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const pull = yield* readPull("getChangeRequestChecks", input);
         const { checks } = yield* readChecks("getChangeRequestChecks", input, pull.headSha);
+
         return { checks, state: pull.state };
       },
     ),
@@ -471,7 +553,9 @@ export const make = Effect.gen(function* () {
     getChangeRequestStack: Effect.fn("TanStackSourcePullRequestProvider.getChangeRequestStack")(
       function* (input) {
         const stack = yield* readStack("getChangeRequestStack", input);
+
         if (stack.members.length < 2) return null;
+
         // The stack names no states; a merged layer leaves it, so the rest are open.
         return Json.toStack(stack, input, new Map());
       },
@@ -483,6 +567,7 @@ export const make = Effect.gen(function* () {
       const operation = "getChangeRequestActivity";
       const base = yield* repositoryPath(operation, input);
       const path = yield* pullPath(operation, input);
+
       const [timeline, threads, commits] = yield* Effect.all(
         [
           read(operation, input, { path: `${base}/issues/${input.number}` }, Json.SourceTimeline),
@@ -500,6 +585,7 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: 3 },
       );
+
       return Json.toActivity({
         timeline,
         threads,
@@ -516,6 +602,7 @@ export const make = Effect.gen(function* () {
           [readPull("getViewerPermissions", input), viewerOf(input.host)],
           { concurrency: 2 },
         );
+
         return permissionsOf(pull, viewer);
       },
     ),
@@ -524,6 +611,7 @@ export const make = Effect.gen(function* () {
       if (input.commit !== undefined)
         return yield* failure("getDiff", "TanStack Source cannot show one commit's diff here yet.");
       const path = yield* pullPath("getDiff", input);
+
       const [diff, files] = yield* Effect.all(
         [
           read("getDiff", input, { path: `${path}/diff` }, Json.SourceDiff),
@@ -533,12 +621,14 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: 2 },
       );
+
       if (!diff.available || diff.patch === null)
         return yield* failure(
           "getDiff",
           "TanStack Source has no diff for this pull request right now.",
         );
       const sections = Json.patchSections(diff.patch);
+
       // Files the cut-off patch leaves out still show, as counts.
       const omittedFileStats = (files?.files ?? [])
         .filter((file) => !sections.has(file.path))
@@ -547,20 +637,29 @@ export const make = Effect.gen(function* () {
           additions: file.additions ?? 0,
           deletions: file.deletions ?? 0,
         }));
+
       if (input.path !== undefined) {
         const section = sections.get(input.path);
+
         return {
           patch: section ?? "",
           truncated: section === undefined && diff.truncated === true,
           nextCursor: null,
         };
       }
-      return {
-        patch: diff.patch,
-        truncated: diff.truncated === true || omittedFileStats.length > 0,
-        nextCursor: null,
-        ...(omittedFileStats.length === 0 ? {} : { omittedFileStats }),
-      };
+
+      return omittedFileStats.length === 0
+        ? {
+            patch: diff.patch,
+            truncated: diff.truncated === true || omittedFileStats.length > 0,
+            nextCursor: null,
+          }
+        : {
+            patch: diff.patch,
+            truncated: diff.truncated === true || omittedFileStats.length > 0,
+            nextCursor: null,
+            omittedFileStats,
+          };
     }),
 
     getDiffFilePaths: Effect.fn("TanStackSourcePullRequestProvider.getDiffFilePaths")(
@@ -571,12 +670,14 @@ export const make = Effect.gen(function* () {
             "TanStack Source cannot list one commit's files here yet.",
           );
         const path = yield* pullPath("getDiffFilePaths", input);
+
         const files = yield* read(
           "getDiffFilePaths",
           input,
           { path: `${path}/files` },
           Json.SourceFiles,
         );
+
         return {
           files: (files.files ?? []).map((file) => ({
             oldPath: file.oldPath ?? file.path,
@@ -590,6 +691,7 @@ export const make = Effect.gen(function* () {
     getFileStats: Effect.fn("TanStackSourcePullRequestProvider.getFileStats")(function* (input) {
       const path = yield* pullPath("getFileStats", input);
       const files = yield* read("getFileStats", input, { path: `${path}/files` }, Json.SourceFiles);
+
       return {
         files: (files.files ?? []).map((file) => ({
           path: file.path,
@@ -603,12 +705,14 @@ export const make = Effect.gen(function* () {
     getDiffFileContents: Effect.fn("TanStackSourcePullRequestProvider.getDiffFileContents")(
       function* (input) {
         const operation = "getDiffFileContents";
+
         if (input.commit !== undefined)
           return yield* failure(
             operation,
             "TanStack Source cannot read one commit's files here yet.",
           );
         const path = yield* pullPath(operation, input);
+
         const [pull, files] = yield* Effect.all(
           [
             readPull(operation, input),
@@ -616,10 +720,13 @@ export const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         );
+
         const oldRevision = files.mergeBaseSha;
         const newRevision = files.headSha;
+
         if (oldRevision === null || newRevision === null)
           return yield* failure(operation, "TanStack Source has not reported the diff's commits.");
+
         const readFile = (repository: string, revision: string, filePath: string) =>
           repositoryPath(operation, { ...input, repository }).pipe(
             Effect.flatMap((base) =>
@@ -638,6 +745,7 @@ export const make = Effect.gen(function* () {
                 : Effect.succeed(file.content),
             ),
           );
+
         const [oldContents, newContents] = yield* Effect.all(
           [
             input.changeType === "new"
@@ -649,16 +757,19 @@ export const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         );
+
         return { oldContents, newContents };
       },
     ),
 
     getCheckLogs: Effect.fn("TanStackSourcePullRequestProvider.getCheckLogs")(function* (input) {
       const base = yield* repositoryPath("getCheckLogs", input);
+
       return yield* Effect.forEach(
         input.checks,
         (check): Effect.Effect<ProviderCheckLog, PullRequestProviderError> => {
           const job = Json.parseCiJobUrl(check.url, input.host);
+
           if (job === null)
             return Effect.succeed({
               ...check,
@@ -668,6 +779,7 @@ export const make = Effect.gen(function* () {
                 "This check did not run on TanStack Source CI, which holds no log for it. Open its url.",
             });
           const logs = `${base}/ci/runs/${encodeURIComponent(job.runId)}/jobs/${encodeURIComponent(job.job)}/logs`;
+
           return Effect.gen(function* () {
             // The first line's answer names every step's line count, so the tail is one more read.
             const head = yield* api
@@ -678,10 +790,15 @@ export const make = Effect.gen(function* () {
                 accept: "text/plain",
               })
               .pipe(Effect.mapError(toProviderError("getCheckLogs")));
+
             const steps = decodeLogSteps(head.headers["x-log-steps"] ?? "");
-            const total =
-              steps._tag === "Some" ? steps.value.reduce((sum, step) => sum + step.lines, 0) : 0;
+
+            const total = Predicate.isTagged(steps, "Some")
+              ? steps.value.reduce((sum, step) => sum + step.lines, 0)
+              : 0;
+
             const from = Math.max(1, total - input.tailLines + 1);
+
             const text =
               total <= 1
                 ? head.text
@@ -689,7 +806,9 @@ export const make = Effect.gen(function* () {
                     path: `${logs}?from=${from}&to=${total}`,
                     accept: "text/plain",
                   });
+
             const tail = tailLogLines(text.replace(ANSI, ""), input.tailLines);
+
             return { ...check, log: tail.log, truncated: tail.truncated || from > 1, detail: null };
           }).pipe(
             // Sign-in and rate-limit failures fail the call; the rest are this check's.
@@ -706,10 +825,12 @@ export const make = Effect.gen(function* () {
 
     rerunChecks: Effect.fn("TanStackSourcePullRequestProvider.rerunChecks")(function* (input) {
       const base = yield* repositoryPath("rerunChecks", input);
+
       const located = input.checks.map((check) => ({
         check,
         runId: Json.parseCiJobUrl(check.url, input.host)?.runId ?? null,
       }));
+
       const runIds = new Set(located.flatMap(({ runId }) => (runId === null ? [] : [runId])));
       const outcomes = new Map<string, string | null>();
       yield* Effect.forEach(
@@ -729,6 +850,7 @@ export const make = Effect.gen(function* () {
           ),
         { concurrency: 2, discard: true },
       );
+
       return located.map(({ check, runId }): ProviderCheckRerun => {
         if (runId === null)
           return {
@@ -737,12 +859,14 @@ export const make = Effect.gen(function* () {
             detail: "This check did not run on TanStack Source CI, so it cannot be re-run here.",
           };
         const detail = outcomes.get(runId) ?? null;
+
         return { name: check.name, rerun: detail === null, detail };
       });
     }),
 
     runAction: Effect.fn("TanStackSourcePullRequestProvider.runAction")(function* (input) {
       const path = yield* pullPath(input.action, input);
+
       switch (input.action) {
         case "merge":
           return yield* merge(input);
@@ -752,6 +876,7 @@ export const make = Effect.gen(function* () {
             method: input.action === "ready" ? "PUT" : "DELETE",
             path: `${path}/ready`,
           });
+
           return;
         case "close":
         case "reopen":
@@ -760,28 +885,36 @@ export const make = Effect.gen(function* () {
             path,
             body: { state: input.action === "close" ? "closed" : "open" },
           });
+
           return;
         case "update-branch": {
           const pull = yield* readPull(input.action, input);
           yield* send(input.action, input, {
             method: "POST",
             path: `${path}/update-branch`,
-            body: {
-              rebase: input.updateMethod === "rebase",
-              ...(pull.headSha === null ? {} : { sha: input.expectedHeadSha ?? pull.headSha }),
-            },
+            body:
+              pull.headSha === null
+                ? { rebase: input.updateMethod === "rebase" }
+                : {
+                    rebase: input.updateMethod === "rebase",
+                    sha: input.expectedHeadSha ?? pull.headSha,
+                  },
           });
+
           return;
         }
+
         case "enable-auto-merge":
           yield* send(input.action, input, {
             method: "PUT",
             path: `${path}/auto-merge`,
             body: { merge_method: input.mergeMethod === "squash" ? "squash" : "merge" },
           });
+
           return;
         case "disable-auto-merge":
           yield* send(input.action, input, { method: "DELETE", path: `${path}/auto-merge` });
+
           return;
         default:
           return yield* failure(
@@ -794,14 +927,19 @@ export const make = Effect.gen(function* () {
     updateChangeRequest: Effect.fn("TanStackSourcePullRequestProvider.updateChangeRequest")(
       function* (input) {
         const path = yield* pullPath("updateChangeRequest", input);
-        yield* send("updateChangeRequest", input, {
-          method: "PATCH",
-          path,
-          body: {
-            ...(input.title === undefined ? {} : { title: input.title }),
-            ...(input.body === undefined ? {} : { body: input.body }),
-          },
-        });
+
+        interface UpdatePullBody {
+          title?: string;
+          body?: string;
+        }
+
+        const body: UpdatePullBody = {};
+
+        if (input.title !== undefined) body.title = input.title;
+
+        if (input.body !== undefined) body.body = input.body;
+
+        yield* send("updateChangeRequest", input, { method: "PATCH", path, body });
       },
     ),
 
@@ -827,32 +965,37 @@ export const make = Effect.gen(function* () {
 
     submitReview: Effect.fn("TanStackSourcePullRequestProvider.submitReview")(function* (input) {
       const pull = yield* readPull("submitReview", input);
+
       if (input.comments.length > 0 && pull.headSha === null)
         return yield* failure(
           "submitReview",
           "TanStack Source has not reported the pull request's head, which line comments pin to.",
         );
       const path = yield* pullPath("submitReview", input);
-      yield* send("submitReview", input, {
-        method: "POST",
-        path: `${path}/reviews`,
-        body: {
-          verdict:
-            input.verdict === "approve"
-              ? "approved"
-              : input.verdict === "request-changes"
-                ? "changes_requested"
-                : "commented",
-          ...(input.body.length === 0 ? {} : { body: input.body }),
-          ...(input.comments.length === 0
-            ? {}
-            : {
-                comments: input.comments.map((comment) =>
-                  Json.toReviewComment(comment, pull.headSha!),
-                ),
-              }),
-        },
-      });
+
+      interface SubmitReviewBody {
+        readonly verdict: "approved" | "changes_requested" | "commented";
+        body?: string;
+        comments?: ReadonlyArray<ReturnType<typeof Json.toReviewComment>>;
+      }
+
+      const body: SubmitReviewBody = {
+        verdict: Match.value(input.verdict).pipe(
+          Match.when("approve", () => "approved" as const),
+          Match.when("request-changes", () => "changes_requested" as const),
+          Match.orElse(() => "commented" as const),
+        ),
+      };
+
+      if (input.body.length > 0) body.body = input.body;
+
+      if (input.comments.length > 0) {
+        body.comments = input.comments.map((comment) =>
+          Json.toReviewComment(comment, pull.headSha!),
+        );
+      }
+
+      yield* send("submitReview", input, { method: "POST", path: `${path}/reviews`, body });
     }),
 
     listReviewerCandidates: () => Effect.succeed({ candidates: [], truncated: false }),
@@ -872,6 +1015,7 @@ export const make = Effect.gen(function* () {
     listLabelCandidates: Effect.fn("TanStackSourcePullRequestProvider.listLabelCandidates")(
       function* (input) {
         const base = yield* repositoryPath("listLabelCandidates", input);
+
         const [labels, pull] = yield* Effect.all(
           [
             read("listLabelCandidates", input, { path: `${base}/labels` }, Json.SourceLabels),
@@ -879,7 +1023,9 @@ export const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         );
+
         const applied = new Set(pull.labels ?? []);
+
         return {
           candidates: labels.map((label) => ({
             name: label.name,
@@ -895,12 +1041,14 @@ export const make = Effect.gen(function* () {
     listRepositoryLabels: Effect.fn("TanStackSourcePullRequestProvider.listRepositoryLabels")(
       function* (input) {
         const base = yield* repositoryPath("listRepositoryLabels", input);
+
         const labels = yield* read(
           "listRepositoryLabels",
           input,
           { path: `${base}/labels` },
           Json.SourceLabels,
         );
+
         return {
           items: labels.map((label) => ({ name: label.name, color: label.color })),
           truncated: false,
@@ -911,10 +1059,13 @@ export const make = Effect.gen(function* () {
     setLabels: Effect.fn("TanStackSourcePullRequestProvider.setLabels")(function* (input) {
       const base = yield* repositoryPath("setLabels", input);
       const path = `${base}/issues/${input.number}/labels`;
+
       if (input.applied) {
         yield* send("setLabels", input, { method: "POST", path, body: { labels: input.labels } });
+
         return;
       }
+
       yield* Effect.forEach(
         input.labels,
         (label) =>
@@ -953,5 +1104,6 @@ export const make = Effect.gen(function* () {
       },
     ),
   };
+
   return provider;
 });

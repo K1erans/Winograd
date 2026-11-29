@@ -16,11 +16,13 @@ const readProc = (path: string): string | undefined => {
 // Chromium launches helpers from its own threads, so each thread's children file is read.
 const childPids = (pid: number): ReadonlyArray<number> => {
   let tasks: ReadonlyArray<string>;
+
   try {
     tasks = NodeFS.readdirSync(`/proc/${pid}/task`);
   } catch {
     return [];
   }
+
   return tasks.flatMap((task) =>
     (readProc(`/proc/${pid}/task/${task}/children`) ?? "")
       .split(" ")
@@ -39,8 +41,10 @@ const isZygote = (pid: number): boolean =>
 // A zombie has already released its memory mappings.
 const isRunning = (pid: number): boolean => {
   const stat = readProc(`/proc/${pid}/stat`);
+
   if (stat === undefined) return false;
   const state = stat.charAt(stat.lastIndexOf(")") + 2);
+
   return state !== "Z" && state !== "X";
 };
 
@@ -55,10 +59,12 @@ const signal = (pids: ReadonlyArray<number>, name: NodeJS.Signals) => {
 const waitUntilStopped = (pids: ReadonlyArray<number>, maxMs: number): ReadonlyArray<number> => {
   const tick = new Int32Array(new SharedArrayBuffer(4));
   let running = pids.filter(isRunning);
+
   for (let waited = 0; waited < maxMs && running.length > 0; waited += 10) {
     Atomics.wait(tick, 0, 0, 10);
     running = running.filter(isRunning);
   }
+
   return running;
 };
 
@@ -73,6 +79,7 @@ export const stopChildProcessesBeforeExit = (pid: number): ReadonlyArray<number>
   const survivors = waitUntilStopped(children, TERMINATE_GRACE_MS);
   signal(survivors, "SIGKILL");
   waitUntilStopped(survivors, KILL_WAIT_MS);
+
   return survivors;
 };
 

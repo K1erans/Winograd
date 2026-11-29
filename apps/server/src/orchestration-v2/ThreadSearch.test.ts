@@ -201,12 +201,14 @@ it.effect.each([true, false])(
         projections.apply,
         { discard: true },
       );
+
       if (!indexed) {
         yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
         yield* sql`DROP TRIGGER orchestration_v2_message_search_update`;
         yield* sql`DROP TRIGGER orchestration_v2_message_search_delete`;
         yield* sql`DROP TABLE orchestration_v2_message_search`;
       }
+
       assert.deepEqual((yield* search.search({ query: "conversation context" })).matches, []);
       assert.deepEqual((yield* search.search({ query: "ultrathink" })).matches, []);
       assert.deepEqual(
@@ -216,6 +218,7 @@ it.effect.each([true, false])(
         ]),
         [[MessageId.make("ordinary"), "Review the attached files in context"]],
       );
+
       for (const text of [
         ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
         `Ultrathink:\n${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`,
@@ -290,14 +293,17 @@ it.layer(layerTest)("ThreadSearch", (it) => {
   it.effect("reads the newest hits without sorting all of them", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+
       for (const match of ['"needle"', null]) {
         const plan = yield* sql<{
           readonly detail: string;
         }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectId: null, excludedThreadIds: "[]" })}`;
+
         assert.isFalse(
           plan.some((row) => row.detail.includes("TEMP B-TREE")),
           plan.map((row) => row.detail).join("\n"),
         );
+
         if (match !== null) {
           assert.lengthOf(
             plan.filter((row) =>
@@ -307,6 +313,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
             plan.map((row) => row.detail).join("\n"),
           );
         }
+
         // A cancelled run can hold tens of thousands of items; scanning them per hit took 50 s.
         assert.isTrue(
           plan.some(
@@ -346,6 +353,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
 
       const both = ThreadId.make("thread:both");
       const assistantOnly = ThreadId.make("thread:assistant");
+
       const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
         thread(both, project),
         message(both, "both-assistant", "assistant", "needle from the answer", { minute: 3 }),
@@ -364,6 +372,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         thread(ThreadId.make("thread:orphaned"), deletedProject),
         message(ThreadId.make("thread:orphaned"), "orphaned", "user", "needle orphaned"),
       ];
+
       yield* Effect.forEach(events, projections.apply, { discard: true });
 
       const result = yield* search.search({ query: "NEEDLE", limit: 20 });
@@ -396,6 +405,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         projections.apply,
         { discard: true },
       );
+
       const snippets = (query: string) =>
         Effect.map(search.search({ query }), (result) =>
           result.matches
@@ -405,6 +415,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
 
       const readable =
         "A lighthouse guides ships safely through the darkness. Comment: what are you talking about quiet silver lantern";
+
       assert.deepEqual(yield* snippets("what are you talking about"), [
         `…${readable.slice(readable.indexOf("the darkness"))}`,
       ]);
@@ -425,6 +436,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const search = yield* ThreadSearch.ThreadSearch;
       const project = ProjectId.make("project:search-citation-index");
       const threadId = ThreadId.make("thread:citation-index");
+
       // The stored link percent-encodes these words; the index must hold them as they read.
       const encodedQuote = serializeAssistantCitation({
         version: 1,
@@ -438,16 +450,20 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         prefix: "",
         suffix: "",
       });
+
       yield* createProject(project);
       yield* Effect.forEach(
         [thread(threadId, project), message(threadId, "citation-index", "user", encodedQuote)],
         projections.apply,
         { discard: true },
       );
+
       const index = yield* sql`
         SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
       `;
+
       assert.lengthOf(index, 1);
+
       const threadIds = (query: string) =>
         search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
 
@@ -461,6 +477,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       ]) {
         assert.deepEqual(yield* threadIds(query), [threadId], query);
       }
+
       // `wino doctor` rebuilds the index after VACUUM; quotes must still read.
       yield* rebuildMessageSearch(sql);
       assert.deepEqual(yield* threadIds("résumé"), [threadId]);
@@ -479,6 +496,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const threadId = ThreadId.make("thread:sync");
       yield* createProject(project);
       yield* projections.apply(thread(threadId, project));
+
       const threadIds = (query: string) =>
         search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
 
@@ -560,6 +578,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         projections.apply,
         { discard: true },
       );
+
       const indexedThreads = sql<{ readonly threadId: string }>`
         SELECT messages.thread_id AS "threadId"
         FROM orchestration_v2_message_search AS search
@@ -567,12 +586,14 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           ON messages.rowid = search.rowid
         WHERE messages.thread_id IN (${parent}, ${subagent})
       `.pipe(Effect.map((rows) => rows.map((row) => row.threadId)));
+
       assert.deepEqual(yield* indexedThreads, [parent]);
 
       // total_changes counts trigger writes, so 1 means the index was untouched.
       const changes = sql<{ readonly n: number }>`SELECT total_changes() AS n`.pipe(
         Effect.map(([row]) => row?.n ?? 0),
       );
+
       const before = yield* changes;
       yield* sql`
         UPDATE orchestration_v2_projection_messages
@@ -713,6 +734,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
 
       const threadIds = (query: string) =>
         search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
+
       assert.deepEqual(yield* threadIds("needle"), [parent]);
       assert.deepEqual(yield* threadIds("pnpm 12"), [parent]);
     }),
@@ -728,10 +750,12 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       const wrapped = ThreadId.make("thread:exact-wrapped");
       const apart = ThreadId.make("thread:exact-apart");
       const apartText = `missing notes. ${"Other words. ".repeat(8)}The osprey files`;
+
       // Wrapped as far apart as the matcher accepts: the index must still read it.
       const wrappedText = ["still missing", "osprey", "files"].join(
         `\n${" ".repeat(EXACT_PHRASE_GAP - 1)}`,
       );
+
       yield* createProject(project);
       yield* Effect.forEach(
         [
@@ -746,10 +770,13 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         projections.apply,
         { discard: true },
       );
+
       const threadIds = (query: string) =>
         search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
+
       assert.sameMembers(yield* threadIds("missing osprey files"), [together, wrapped, apart]);
       assert.sameMembers(yield* threadIds('"missing osprey files"'), [together, wrapped]);
+
       // Newer messages with the words apart, or close but not together, do not hide the phrase:
       // the first would fill the candidates the index reads, the second the hits it returns.
       const addNewer = (id: string, text: string, count: number) => sql`
@@ -760,6 +787,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
           ${DateTime.formatIso(at(5))}, ${DateTime.formatIso(at(5))}, json_object('text', ${text})
         FROM n
       `;
+
       yield* addNewer("exact-close:", "missing the osprey files", 2000);
       // Nor when the index can read only one of the phrase's words.
       assert.sameMembers(yield* threadIds('"osprey is"'), [together]);
@@ -788,10 +816,12 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         projections.apply,
         { discard: true },
       );
+
       const threadIds = () =>
         search
           .search({ query: "plover", limit: 1 })
           .pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
+
       assert.deepEqual(yield* threadIds(), [busy]);
       // A pick at time 0 would read as no pick.
       yield* TestClock.adjust("1 day");
@@ -820,6 +850,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       const stopped = ThreadId.make("thread:stopped");
       const recovered = ThreadId.make("thread:recovered");
       const restarted = ThreadId.make("thread:restarted");
+
       const run = (owner: ThreadId, status: "rolled_back" | "cancelled", started = true) =>
         ({
           id: EventId.make(`run:${owner}`),
@@ -847,6 +878,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             contextHandoffId: null,
           },
         }) satisfies OrchestrationV2DomainEvent;
+
       const shown = (owner: ThreadId, id: string, as: "turn_start" | "queued_turn" | "reply") =>
         ({
           id: EventId.make(`item:${id}`),
@@ -881,6 +913,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
                 }),
           },
         }) satisfies OrchestrationV2DomainEvent;
+
       yield* createProject(project);
       yield* Effect.forEach(
         [
@@ -969,6 +1002,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         matches.map((match) => [match.threadId, match.snippet]),
         [[labeled, "See the heron plan now"]],
       );
+
       for (const query of [
         "__init__.py",
         "_café_.py",
@@ -983,6 +1017,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
           [[mention, true]],
         );
       }
+
       assert.deepEqual((yield* search.search({ query: "[lit" })).matches, []);
     }),
   );
@@ -1005,6 +1040,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         projections.apply,
         { discard: true },
       );
+
       const insertBusy = (count: number) => sql`
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${count})
         INSERT INTO orchestration_v2_projection_messages
@@ -1013,8 +1049,10 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
           ${DateTime.formatIso(at(5))}, json_object('text', 'kestrel packages')
         FROM n
       `;
+
       const threadIds = (query: string) =>
         search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
+
       yield* insertBusy(9_999);
       assert.deepEqual(yield* threadIds("kestrel ci"), [old]);
       yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE thread_id = ${busy}`;
@@ -1047,12 +1085,14 @@ it.effect.each([true, false])(
         projections.apply,
         { discard: true },
       );
+
       if (!indexed) {
         yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
         yield* sql`DROP TRIGGER orchestration_v2_message_search_update`;
         yield* sql`DROP TRIGGER orchestration_v2_message_search_delete`;
         yield* sql`DROP TABLE orchestration_v2_message_search`;
       }
+
       // More newer hits for the long word than one read holds, none with the short one.
       yield* sql`
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
@@ -1062,8 +1102,10 @@ it.effect.each([true, false])(
           ${DateTime.formatIso(at(5))}, ${DateTime.formatIso(at(5))}, json_object('text', text)
         FROM n, (SELECT 'ru' AS word, 'ошибка здесь' AS text UNION ALL SELECT 'fr', 'fermée ici')
       `;
+
       const threadIds = (query: string) =>
         search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
+
       assert.deepEqual(yield* threadIds("ошибка в"), [older]);
       assert.deepEqual(yield* threadIds("fermée ec"), [olderFrench]);
     }).pipe(Effect.provide(layerTest)),
@@ -1091,17 +1133,21 @@ it.effect.each([true, false])(
         projections.apply,
         { discard: true },
       );
+
       if (!indexed) {
         yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
         yield* sql`DROP TRIGGER orchestration_v2_message_search_update`;
         yield* sql`DROP TRIGGER orchestration_v2_message_search_delete`;
         yield* sql`DROP TABLE orchestration_v2_message_search`;
       }
+
       const threadIds = (query: string) =>
         search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
+
       for (const query of ["gannet's", "部署 gannet's"]) {
         assert.deepEqual(yield* threadIds(query), [curly], query);
       }
+
       for (const query of ["kittiwake\u2019s", "部署 kittiwake\u2019s"]) {
         assert.deepEqual(yield* threadIds(query), [straight], query);
       }
@@ -1131,6 +1177,7 @@ it.layer(layerTest)("ThreadSearch short words outside ASCII", (it) => {
         projections.apply,
         { discard: true },
       );
+
       const threadIds = (query: string) =>
         search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
 
@@ -1145,6 +1192,7 @@ it.layer(layerTest)("ThreadSearch short words outside ASCII", (it) => {
         assert.deepEqual(yield* threadIds("ошибка я"), []);
         assert.deepEqual(yield* threadIds("fermée ce"), []);
       });
+
       yield* assertMatches;
       yield* sql`DROP TABLE orchestration_v2_message_search`;
       yield* assertMatches;
@@ -1182,6 +1230,7 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
           projections.apply,
           { discard: true },
         );
+
         const threadIds = (query: string) =>
           search
             .search({ query })
@@ -1191,6 +1240,7 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         for (const query of ["검색 기능", "がんばって", "部署", "fts", "enable"]) {
           assert.deepEqual(yield* threadIds(query), [threadId], query);
         }
+
         // "res" inside "addresses" does not hide the accented word after it.
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
         // A word beats the same letters inside a longer word, even in an older message.
@@ -1291,12 +1341,14 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
       const search = yield* ThreadSearch.ThreadSearch;
       const project = ProjectId.make("project:heron");
       yield* createProject(project);
+
       const pullRequest = (number: number): ThreadLinkedPullRequest => ({
         projectId: project,
         repository: "acme/heron",
         number,
         url: `https://github.com/acme/heron/pull/${number}`,
       });
+
       const branch = ThreadId.make("thread:heron-branch");
       const linked = ThreadId.make("thread:heron-linked");
       yield* Effect.forEach(
@@ -1315,12 +1367,14 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
         projections.apply,
         { discard: true },
       );
+
       const find = (query: string) =>
         search.searchOlderSettled({
           query,
           before: DateTime.formatIso(at(30)),
           messageThreadIds: [],
         });
+
       assert.deepEqual(yield* find("#4101"), [branch]);
       assert.deepEqual(yield* find("acme/heron#4202"), [linked]);
     }),
@@ -1346,6 +1400,7 @@ it.layer(layerTest)("ThreadSearch.searchThreadsWithOlderSettledRows", (it) => {
         projections.apply,
         { discard: true },
       );
+
       const run = (request: { readonly titlesOnly?: boolean }) =>
         ThreadSearch.searchThreadsWithOlderSettledRows({
           request: { query: "plover", olderSettledBefore: DateTime.formatIso(at(30)), ...request },
@@ -1356,6 +1411,7 @@ it.layer(layerTest)("ThreadSearch.searchThreadsWithOlderSettledRows", (it) => {
             projections.readShellSnapshot({ location: "active", threadIds }),
           latestSequence: Effect.succeed(7),
         });
+
       const withMessages = yield* run({});
       assert.deepEqual(
         withMessages.matches.map((match) => match.threadId),
@@ -1403,6 +1459,7 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
           message(messageOnly, "petrel-old", "user", "a petrel note", { minute: 1 }),
           ...Array.from({ length: 50 }, (_, index) => {
             const id = ThreadId.make(`thread:petrel-${index}`);
+
             return [
               thread(id, project, { title: `Petrel ${index}` }),
               message(id, `petrel-${index}`, "user", "petrel again", { minute: 2 }),
@@ -1430,6 +1487,7 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
       yield* Effect.forEach(
         Array.from({ length: 6 }, (_, index) => {
           const id = ThreadId.make(`thread:heron-${index + 1}`);
+
           return [
             thread(id, project, { title: `Heron ${index + 1}` }),
             message(id, `heron-${index + 1}`, "user", "a heron sighting", { minute: 2 }),
@@ -1514,6 +1572,7 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
       yield* Effect.forEach(
         Array.from({ length: 55 }, (_, index) => {
           const busy = ThreadId.make(`thread:elsewhere-${index}`);
+
           return [
             thread(busy, otherProject),
             message(busy, `elsewhere-${index}`, "user", "auth auth auth"),
@@ -1553,6 +1612,7 @@ it.effect("starts snippets a few words before the match so one line shows it", (
   Effect.sync(() => {
     const snippet = (text: string, word: string) =>
       ThreadSearch.buildSearchSnippet(text, text.indexOf(word));
+
     const long = `${"lead ".repeat(60)}the NEEDLE sits here ${"tail ".repeat(60)}`;
     const cut = snippet(long, "NEEDLE");
     assert.isAtMost(cut.length, 240);
@@ -1582,6 +1642,7 @@ it.effect("searches on the reader worker while the writer is busy", () =>
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-search-" });
+
     const layerFile = Layer.mergeAll(
       ThreadSearch.layer,
       ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
@@ -1606,6 +1667,7 @@ it.effect("searches on the reader worker while the writer is busy", () =>
 
       const writerHeld = yield* Deferred.make<void>();
       const releaseWriter = yield* Deferred.make<void>();
+
       const writer = yield* Effect.forkChild(
         sql.withTransaction(
           Deferred.succeed(writerHeld, undefined).pipe(
@@ -1613,6 +1675,7 @@ it.effect("searches on the reader worker while the writer is busy", () =>
           ),
         ),
       );
+
       yield* Deferred.await(writerHeld);
       const result = yield* search.search({ query: "needle" });
       yield* Deferred.succeed(releaseWriter, undefined);

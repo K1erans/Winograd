@@ -81,6 +81,7 @@ describe("provider environment helpers", () => {
       provider: SecretProviderId.make("personal"),
       reference: "op://Private/Cursor/credential",
     };
+
     const stored = [{ name: "CURSOR_API_KEY", value: "", sensitive: true, valueRedacted: true }];
     const referenced = nextProviderEnvironmentWithFieldSecret(stored, cursorApiKeyField, secret);
 

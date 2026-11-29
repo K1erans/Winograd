@@ -1,9 +1,10 @@
 import * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
-import * as Option from "effect/Option";
+import type * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
@@ -14,10 +15,13 @@ import * as Stream from "effect/Stream";
 import * as CodexRpc from "./_generated/meta.gen.ts";
 import * as CodexError from "./errors.ts";
 import { JsonRpcId, JsonRpcResponseEnvelope } from "./_internal/shared.ts";
+import { Predicate } from "effect";
+
 const isJsonRpcId = Schema.is(JsonRpcId);
 const isJsonRpcResponseEnvelope = Schema.is(JsonRpcResponseEnvelope);
 const isCodexAppServerError = Schema.is(CodexError.CodexAppServerError);
 const MAX_BUFFERED_RAW_MESSAGES = 32;
+
 // Bound JSONL lines before joining and parsing; the LF delimiter is excluded.
 const MAX_INCOMING_MESSAGE_BYTES = 128 * 1024 * 1024;
 const EXIT_STATUS_GRACE = "250 millis";
@@ -30,13 +34,13 @@ export interface CodexAppServerProtocolLogEvent {
 
 export interface CodexAppServerIncomingNotification {
   readonly method: string;
-  readonly params?: unknown;
+  readonly params?: Schema.Json;
 }
 
 export interface CodexAppServerIncomingRequest {
   readonly id: string | number;
   readonly method: string;
-  readonly params?: unknown;
+  readonly params?: Schema.Json;
 }
 
 export interface CodexAppServerPatchedProtocolOptions {
@@ -59,17 +63,17 @@ export interface CodexAppServerPatchedProtocolOptions {
 export interface CodexAppServerPatchedProtocol {
   readonly incomingNotifications: Stream.Stream<CodexAppServerIncomingNotification>;
   readonly incomingRequests: Stream.Stream<CodexAppServerIncomingRequest>;
-  readonly request: (
+  readonly request: <Payload = never>(
     method: string,
-    payload?: unknown,
+    payload?: Payload,
   ) => Effect.Effect<unknown, CodexError.CodexAppServerError>;
-  readonly notify: (
+  readonly notify: <Payload = never>(
     method: string,
-    payload?: unknown,
+    payload?: Payload,
   ) => Effect.Effect<void, CodexError.CodexAppServerError>;
-  readonly respond: (
+  readonly respond: <Result>(
     requestId: string | number,
-    result: unknown,
+    result: Result,
   ) => Effect.Effect<void, CodexError.CodexAppServerError>;
   readonly respondError: (
     requestId: string | number,
@@ -82,53 +86,108 @@ interface CodexAppServerPendingRequest {
   readonly method: string;
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
+type ProtocolLifecycle = Data.TaggedEnum<{
+  Active: { readonly signal: Deferred.Deferred<void> };
+  Terminating: { readonly settled: Deferred.Deferred<CodexError.CodexAppServerError> };
+  Terminated: { readonly error: CodexError.CodexAppServerError };
+}>;
+
+const ProtocolLifecycle = Data.taggedEnum<ProtocolLifecycle>();
+
+interface CodexAppServerOutgoingRequestMessage {
+  readonly id: number;
+  readonly method: string;
+  readonly params?: unknown;
 }
 
-function isIncomingRequest(value: unknown): value is CodexAppServerIncomingRequest {
-  if (!isObject(value) || typeof value.method !== "string") {
-    return false;
+interface CodexAppServerOutgoingNotificationMessage {
+  readonly method: string;
+  readonly params?: unknown;
+}
+
+interface CodexAppServerOutgoingResponseMessage {
+  id: string | number;
+  result?: unknown;
+  error?: CodexError.CodexAppServerProtocolErrorPayload;
+}
+
+type CodexAppServerOutgoingMessage =
+  | CodexAppServerOutgoingRequestMessage
+  | CodexAppServerOutgoingNotificationMessage
+  | CodexAppServerOutgoingResponseMessage;
+
+interface ProtocolParseErrorContext {
+  method?: string;
+  requestId?: string;
+}
+
+interface DecodeFailedLogPayload {
+  operation: CodexError.CodexAppServerProtocolParseOperation;
+  method?: string;
+  requestId?: string;
+  issueCount?: number;
+  issueKinds?: ReadonlyArray<string>;
+  maximumPathDepth?: number;
+}
+
+function isJsonObject(value: Schema.Json | undefined): value is Schema.JsonObject {
+  return Predicate.isObject(value);
+}
+
+function parseIncomingRequest(value: Schema.Json): CodexAppServerIncomingRequest | undefined {
+  if (!isJsonObject(value) || !Predicate.isString(value.method) || !isJsonRpcId(value.id)) {
+    return undefined;
   }
-  return isJsonRpcId(value.id);
+
+  return value.params === undefined
+    ? { id: value.id, method: value.method }
+    : { id: value.id, method: value.method, params: value.params };
 }
 
-function isIncomingNotification(value: unknown): value is CodexAppServerIncomingNotification {
-  return isObject(value) && typeof value.method === "string" && !("id" in value);
+function parseIncomingNotification(
+  value: Schema.Json,
+): CodexAppServerIncomingNotification | undefined {
+  if (!isJsonObject(value) || !Predicate.isString(value.method) || "id" in value) {
+    return undefined;
+  }
+
+  return value.params === undefined
+    ? { method: value.method }
+    : { method: value.method, params: value.params };
 }
 
-function isIncomingResponse(value: unknown): value is typeof JsonRpcResponseEnvelope.Type {
-  return isJsonRpcResponseEnvelope(value);
+function parseIncomingResponse(
+  value: Schema.Json,
+): typeof JsonRpcResponseEnvelope.Type | undefined {
+  return isJsonRpcResponseEnvelope(value) ? value : undefined;
 }
 
 const encodeJsonString = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
-const decodeJsonString = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeJsonString = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 
 const encodeWireMessage = (
-  message: Record<string, unknown>,
+  message: CodexAppServerOutgoingMessage,
 ): Effect.Effect<string, CodexError.CodexAppServerProtocolParseError> =>
   encodeJsonString(message).pipe(
     Effect.map((encoded) => `${encoded}\n`),
     Effect.mapError((cause) => {
-      const method = typeof message.method === "string" ? message.method : undefined;
-      const requestId =
-        typeof message.id === "string" || typeof message.id === "number"
-          ? String(message.id)
-          : undefined;
+      const context: ProtocolParseErrorContext = {};
+
+      if ("method" in message) context.method = message.method;
+
+      if ("id" in message) context.requestId = String(message.id);
+
       return CodexError.CodexAppServerProtocolParseError.fromSchemaError(
         "encode-wire-message",
         cause,
-        {
-          ...(method === undefined ? {} : { method }),
-          ...(requestId === undefined ? {} : { requestId }),
-        },
+        context,
       );
     }),
   );
 
 const decodeWireMessage = (
   line: string,
-): Effect.Effect<unknown, CodexError.CodexAppServerProtocolParseError> =>
+): Effect.Effect<Schema.Json, CodexError.CodexAppServerProtocolParseError> =>
   decodeJsonString(line).pipe(
     Effect.mapError((cause) =>
       CodexError.CodexAppServerProtocolParseError.fromSchemaError("decode-wire-message", cause),
@@ -136,7 +195,7 @@ const decodeWireMessage = (
   );
 
 const normalizeIncomingError = (
-  error: unknown,
+  error: PlatformError.PlatformError | CodexError.CodexAppServerError,
   operation: CodexError.CodexAppServerTransportOperation,
 ): CodexError.CodexAppServerError =>
   isCodexAppServerError(error)
@@ -150,13 +209,17 @@ const toProtocolMessage = (
   requestId: string | number,
   fields: {
     readonly result?: unknown;
-    readonly error?: CodexError.CodexAppServerProtocolErrorShape;
+    readonly error?: CodexError.CodexAppServerProtocolErrorPayload;
   },
-): { readonly [key: string]: unknown } => ({
-  id: requestId,
-  ...(fields.result !== undefined ? { result: fields.result } : {}),
-  ...(fields.error !== undefined ? { error: fields.error } : {}),
-});
+): CodexAppServerOutgoingResponseMessage => {
+  const message: CodexAppServerOutgoingResponseMessage = { id: requestId };
+
+  if (fields.result !== undefined) message.result = fields.result;
+
+  if (fields.error !== undefined) message.error = fields.error;
+
+  return message;
+};
 
 export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPatchedProtocol")(
   function* (
@@ -165,19 +228,38 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
     const protocolScope = yield* Scope.Scope;
     const requestHandlerScope = yield* Scope.fork(protocolScope, "parallel");
     const outgoing = yield* Queue.unbounded<string, Cause.Done<void>>();
+
     const incomingNotifications =
       yield* Queue.sliding<CodexAppServerIncomingNotification>(MAX_BUFFERED_RAW_MESSAGES);
+
     const incomingRequests =
       yield* Queue.sliding<CodexAppServerIncomingRequest>(MAX_BUFFERED_RAW_MESSAGES);
+
     const pending = yield* Ref.make(new Map<string, CodexAppServerPendingRequest>());
     const nextRequestId = yield* Ref.make(1);
     const maxIncomingMessageBytes = options.maxIncomingMessageBytes ?? MAX_INCOMING_MESSAGE_BYTES;
     const remainder: Array<string> = [];
     let remainderBytes = 0;
-    const terminationHandled = yield* Ref.make(false);
-    const terminationFailure = yield* Ref.make(Option.none<CodexError.CodexAppServerError>());
     const terminationSignal = yield* Deferred.make<void>();
+
+    const lifecycle = yield* Ref.make<ProtocolLifecycle>(
+      ProtocolLifecycle.Active({ signal: terminationSignal }),
+    );
+
     const activeRequestHandlers = yield* Ref.make(0);
+
+    const ensureActive: Effect.Effect<void, CodexError.CodexAppServerError> = Ref.get(
+      lifecycle,
+    ).pipe(
+      Effect.flatMap(
+        ProtocolLifecycle.$match({
+          Active: () => Effect.void,
+          Terminating: ({ settled }) => Deferred.await(settled).pipe(Effect.flatMap(Effect.fail)),
+          Terminated: ({ error }) => Effect.fail(error),
+        }),
+      ),
+    );
+
     const requestHandlers = yield* FiberMap.make<string | number>().pipe(
       Scope.provide(requestHandlerScope),
     );
@@ -186,9 +268,11 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       if (event.direction === "incoming" && !options.logIncoming) {
         return Effect.void;
       }
+
       if (event.direction === "outgoing" && !options.logOutgoing) {
         return Effect.void;
       }
+
       return (
         options.logger?.(event) ??
         Effect.logDebug("Codex App Server protocol event").pipe(Effect.annotateLogs({ event }))
@@ -206,28 +290,50 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       );
 
     const handleTermination = (classify: () => Effect.Effect<CodexError.CodexAppServerError>) =>
-      Ref.modify(terminationHandled, (handled) => {
-        if (handled) {
-          return [Effect.void, true] as const;
-        }
-        return [
-          Effect.gen(function* () {
-            const error = yield* classify();
-            yield* Ref.set(terminationFailure, Option.some(error));
-            yield* failAllPending(error);
-            yield* Queue.end(outgoing);
-            yield* Deferred.succeed(terminationSignal, undefined);
-            yield* Scope.close(requestHandlerScope, Exit.void).pipe(
-              Effect.forkIn(protocolScope, { startImmediately: true }),
-              Effect.asVoid,
-            );
-            if (options.onTermination) {
-              yield* options.onTermination(error);
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const settled = yield* Deferred.make<CodexError.CodexAppServerError>();
+
+          const signal = yield* Ref.modify(lifecycle, (state) => {
+            if (!ProtocolLifecycle.$is("Active")(state)) {
+              return [undefined, state] as const;
             }
-          }),
-          true,
-        ] as const;
-      }).pipe(Effect.flatten);
+
+            return [state.signal, ProtocolLifecycle.Terminating({ settled })] as const;
+          });
+
+          if (signal === undefined) {
+            return;
+          }
+
+          const classifiedExit = yield* Effect.exit(restore(classify()));
+
+          const error: CodexError.CodexAppServerError = Exit.isSuccess(classifiedExit)
+            ? classifiedExit.value
+            : new CodexError.CodexAppServerTransportError({
+                operation: "read-input-stream",
+                cause: Cause.squash(classifiedExit.cause),
+              });
+
+          yield* Ref.set(lifecycle, ProtocolLifecycle.Terminated({ error }));
+          yield* Deferred.succeed(settled, error);
+          yield* failAllPending(error);
+          yield* Queue.end(outgoing);
+          yield* Deferred.succeed(signal, undefined);
+          yield* Scope.close(requestHandlerScope, Exit.void).pipe(
+            Effect.forkIn(protocolScope, { startImmediately: true }),
+            Effect.asVoid,
+          );
+
+          if (Exit.isFailure(classifiedExit) && Cause.hasInterruptsOnly(classifiedExit.cause)) {
+            return yield* Effect.failCause(classifiedExit.cause);
+          }
+
+          if (options.onTermination) {
+            yield* restore(options.onTermination(error));
+          }
+        }),
+      );
 
     // Node ends stdout before it reports the exit of a crashed process, so wait briefly
     // for the exit status. Pipes can also close while the process keeps running, so the
@@ -243,7 +349,6 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
               duration: EXIT_STATUS_GRACE,
               orElse: () => Effect.succeed(fallback),
             }),
-            // A defect here would leave termination marked handled but unfinished.
             Effect.catchDefect((cause) =>
               Effect.succeed(new CodexError.CodexAppServerTransportError({ operation, cause })),
             ),
@@ -251,9 +356,8 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
 
     const offerOutgoing =
       /* Every protocol write reaches this helper; request spans cover the operation. */
-      Effect.fnUntraced(function* (message: Record<string, unknown>) {
-        const failure = yield* Ref.get(terminationFailure);
-        if (Option.isSome(failure)) return yield* failure.value;
+      Effect.fnUntraced(function* (message: CodexAppServerOutgoingMessage) {
+        yield* ensureActive;
 
         yield* logProtocol({
           direction: "outgoing",
@@ -266,13 +370,13 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
           stage: "raw",
           payload: encoded,
         });
+        yield* ensureActive;
         const accepted = yield* Queue.offer(outgoing, encoded);
+
         if (!accepted) {
-          const closed = yield* Ref.get(terminationFailure);
-          return yield* Option.getOrElse(
-            closed,
-            () => new CodexError.CodexAppServerInputStreamEndedError({}),
-          );
+          yield* ensureActive;
+
+          return yield* new CodexError.CodexAppServerInputStreamEndedError({});
         }
       });
 
@@ -281,8 +385,10 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
         if (!current.has(requestId)) {
           return current;
         }
+
         const next = new Map(current);
         next.delete(requestId);
+
         return next;
       });
 
@@ -292,15 +398,18 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
     ) =>
       Ref.modify(pending, (current) => {
         const pendingRequest = current.get(requestId);
+
         if (!pendingRequest) {
           return [Effect.void, current] as const;
         }
+
         const next = new Map(current);
         next.delete(requestId);
+
         return [handler(pendingRequest), next] as const;
       }).pipe(Effect.flatten);
 
-    const respond = (requestId: string | number, result: unknown) =>
+    const respond = <Result>(requestId: string | number, result: Result) =>
       offerOutgoing(toProtocolMessage(requestId, { result }));
 
     const respondError = (
@@ -311,6 +420,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
     const handleResponse = (response: typeof JsonRpcResponseEnvelope.Type) => {
       const requestId = String(response.id);
       const protocolError = response.error;
+
       if (protocolError !== undefined) {
         return resolvePending(requestId, ({ deferred, method }) =>
           Deferred.fail(
@@ -323,6 +433,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
           ),
         );
       }
+
       return resolvePending(requestId, ({ deferred }) =>
         Deferred.succeed(deferred, response.result),
       );
@@ -332,6 +443,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       Queue.offer(incomingRequests, request).pipe(
         Effect.flatMap(() => {
           const handler = options.onRequest;
+
           if (!handler) return Effect.void;
 
           return Ref.modify(activeRequestHandlers, (count) =>
@@ -394,7 +506,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
     // Codex settles requests itself when their turn ends; a handler still waiting would hold its slot.
     const releaseResolvedRequest = (notification: CodexAppServerIncomingNotification) =>
       notification.method === "serverRequest/resolved" &&
-      isObject(notification.params) &&
+      isJsonObject(notification.params) &&
       isJsonRpcId(notification.params.requestId)
         ? FiberMap.remove(requestHandlers, notification.params.requestId)
         : Effect.void;
@@ -406,11 +518,22 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
         Effect.asVoid,
       );
 
-    const routeMessage = Effect.fnUntraced(function* (message: unknown) {
-      if (Option.isSome(yield* Ref.get(terminationFailure))) return;
-      if (isIncomingRequest(message)) return yield* handleRequest(message);
-      if (isIncomingNotification(message)) return yield* handleNotification(message);
-      if (isIncomingResponse(message)) return yield* handleResponse(message);
+    const routeMessage = Effect.fnUntraced(function* (message: Schema.Json) {
+      if (!ProtocolLifecycle.$is("Active")(yield* Ref.get(lifecycle))) return;
+
+      const incomingRequest = parseIncomingRequest(message);
+
+      if (incomingRequest !== undefined) return yield* handleRequest(incomingRequest);
+
+      const incomingNotification = parseIncomingNotification(message);
+
+      if (incomingNotification !== undefined)
+        return yield* handleNotification(incomingNotification);
+
+      const incomingResponse = parseIncomingResponse(message);
+
+      if (incomingResponse !== undefined) return yield* handleResponse(incomingResponse);
+
       return yield* CodexError.CodexAppServerProtocolParseError.fromUnroutableMessage(message);
     });
 
@@ -418,6 +541,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       if (line.trim().length === 0) {
         return Effect.void;
       }
+
       return logProtocol({
         direction: "incoming",
         stage: "raw",
@@ -431,22 +555,27 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
             payload: decoded,
           }),
         ),
-        Effect.tapErrorTag("CodexAppServerProtocolParseError", (error) =>
-          logProtocol({
+        Effect.tapErrorTag("CodexAppServerProtocolParseError", (error) => {
+          const payload: DecodeFailedLogPayload = { operation: error.operation };
+
+          if (error.method !== undefined) payload.method = error.method;
+
+          if (error.requestId !== undefined) payload.requestId = error.requestId;
+
+          if (error.issueCount !== undefined) payload.issueCount = error.issueCount;
+
+          if (error.issueKinds !== undefined) payload.issueKinds = error.issueKinds;
+
+          if (error.maximumPathDepth !== undefined) {
+            payload.maximumPathDepth = error.maximumPathDepth;
+          }
+
+          return logProtocol({
             direction: "incoming",
             stage: "decode_failed",
-            payload: {
-              operation: error.operation,
-              ...(error.method === undefined ? {} : { method: error.method }),
-              ...(error.requestId === undefined ? {} : { requestId: error.requestId }),
-              ...(error.issueCount === undefined ? {} : { issueCount: error.issueCount }),
-              ...(error.issueKinds === undefined ? {} : { issueKinds: error.issueKinds }),
-              ...(error.maximumPathDepth === undefined
-                ? {}
-                : { maximumPathDepth: error.maximumPathDepth }),
-            },
-          }),
-        ),
+            payload,
+          });
+        }),
         Effect.flatMap(routeMessage),
       );
     };
@@ -457,19 +586,24 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       Stream.runForEach(
         Effect.fnUntraced(function* (chunk) {
           let start = 0;
+
           while (start < chunk.length) {
             const newline = chunk.indexOf("\n", start);
             const fragment = chunk.slice(start, newline === -1 ? chunk.length : newline);
             // decodeText holds back split UTF-8 sequences, so fragment byte sums are exact.
             remainderBytes += Buffer.byteLength(fragment, "utf8");
+
             if (remainderBytes > maxIncomingMessageBytes) {
               remainder.length = 0;
+
               return yield* new CodexError.CodexAppServerTransportError({
                 operation: "read-input-stream",
                 cause: new Error(`Incoming message exceeded ${maxIncomingMessageBytes} bytes.`),
               });
             }
+
             remainder.push(fragment);
+
             if (newline === -1) break;
             const line = remainder.join("").replace(/\r$/, "");
             remainder.length = 0;
@@ -488,6 +622,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
           Effect.sync(() => {
             const line = remainder.join("");
             remainder.length = 0;
+
             return line;
           }).pipe(
             Effect.flatMap(handleLine),
@@ -533,32 +668,36 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       Effect.forkScoped,
     );
 
-    const request = Effect.fn("CodexAppServerProtocol.request")(function* (
+    const request = Effect.fn("CodexAppServerProtocol.request")(function* <Payload = never>(
       method: string,
-      payload?: unknown,
+      payload?: Payload,
     ) {
       const requestId = yield* Ref.modify(
         nextRequestId,
         (current) => [current, current + 1] as const,
       );
+
       const attributes = {
         "rpc.system": "jsonrpc",
         "rpc.method": method,
         "rpc.request_id": requestId,
       };
+
       yield* Effect.annotateCurrentSpan(attributes);
       const deferred = yield* Deferred.make<unknown, CodexError.CodexAppServerError>();
+
       return yield* Effect.acquireUseRelease(
         Ref.update(pending, (current) =>
           new Map(current).set(String(requestId), { deferred, method }),
         ),
         () =>
           Effect.gen(function* () {
-            yield* offerOutgoing({
-              id: requestId,
-              method,
-              ...(payload !== undefined ? { params: payload } : {}),
-            }).pipe(Effect.withSpan("CodexAppServerProtocol.request.enqueue", { attributes }));
+            yield* offerOutgoing(
+              payload !== undefined
+                ? { id: requestId, method, params: payload }
+                : { id: requestId, method },
+            ).pipe(Effect.withSpan("CodexAppServerProtocol.request.enqueue", { attributes }));
+
             // Includes queue/stdin delivery, Codex work and response routing, not just T3 CPU.
             return yield* Deferred.await(deferred).pipe(
               Effect.withSpan("CodexAppServerProtocol.request.awaitResponse", { attributes }),
@@ -568,11 +707,8 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       );
     });
 
-    const notify = (method: string, payload?: unknown) =>
-      offerOutgoing({
-        method,
-        ...(payload !== undefined ? { params: payload } : {}),
-      });
+    const notify = <Payload = never>(method: string, payload?: Payload) =>
+      offerOutgoing(payload !== undefined ? { method, params: payload } : { method });
 
     return {
       incomingNotifications: Stream.fromQueue(incomingNotifications),

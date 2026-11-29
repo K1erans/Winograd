@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
-import { makeAggregateState } from "./agentActivityAggregate.ts";
+import { createAggregateState } from "./agentActivityAggregate.ts";
 import {
   attentionTransitionRows,
   terminalTransitionRows,
@@ -19,6 +19,7 @@ const state: RelayAgentActivityState = {
   updatedAt: "1970-01-01T00:00:00.000Z",
   deepLink: "/threads/env/thread",
 };
+
 const preferences = {
   notificationsEnabled: true,
   liveActivitiesEnabled: true,
@@ -27,8 +28,9 @@ const preferences = {
   notifyOnCompletion: true,
   notifyOnFailure: true,
 };
+
 const aggregate = (states: RelayAgentActivityState[]) =>
-  makeAggregateState({ activeStates: states, terminalState: null, nowMs: 0 })!;
+  createAggregateState({ activeStates: states, terminalState: null, nowMs: 0 })!;
 
 describe("shared agent activity policy", () => {
   it.each(["waiting_for_approval", "waiting_for_input"] as const)(
@@ -38,6 +40,7 @@ describe("shared agent activity policy", () => {
         ...state,
         threadId: ThreadId.make(`running-${i}`),
       }));
+
       const waiting = { ...state, phase, updatedAt: "1969-12-31T23:59:00.000Z" };
       const next = aggregate([...running, waiting]);
       expect(next.activities[0]?.threadId).toBe(state.threadId);
@@ -57,6 +60,7 @@ describe("shared agent activity policy", () => {
     const previousAggregate = aggregate([
       { ...state, threadId: ThreadId.make("old"), phase: "completed" },
     ]);
+
     const nextAggregate = aggregate([{ ...state, phase: "completed" }]);
     const input = { previousAggregate, nextAggregate, preferences, nowMs: 0 };
     expect(terminalTransitionRows(input)).toEqual([]);

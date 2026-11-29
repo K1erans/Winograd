@@ -30,6 +30,7 @@ export function useVoiceInputController(input: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks mount so async transcription results skip a composer that has unmounted
   useEffect(() => {
     mounted.current = true;
+
     return () => {
       mounted.current = false;
     };
@@ -38,14 +39,17 @@ export function useVoiceInputController(input: {
   useFocusEffect(
     useCallback(() => {
       const ownerKey = input.ownerKey;
+
       if (!ownerKey || input.hidden) return;
       session.setOwnerFocused(ownerKey, true);
+
       return () => session.setOwnerFocused(ownerKey, false);
     }, [input.hidden, input.ownerKey, session]),
   );
 
   const start = useCallback(() => {
     const captured = latestInput.current;
+
     if (!captured.ownerKey || captured.disabled) return;
     void session.start({
       ...createVoiceInputTarget(
@@ -53,6 +57,7 @@ export function useVoiceInputController(input: {
         captured.readDraftMessage,
         (text, selection) => {
           captured.onChangeDraftMessage(text);
+
           if (mounted.current && latestInput.current.ownerKey === captured.ownerKey) {
             latestInput.current.onChangeSelection(selection);
           }
@@ -62,8 +67,10 @@ export function useVoiceInputController(input: {
       label: captured.label,
     });
   }, [session]);
+
   const state = global.ownerKey === input.ownerKey ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
+
   return {
     isAvailable: global.isAvailable && (!global.isBusy || global.ownerKey === input.ownerKey),
     state,

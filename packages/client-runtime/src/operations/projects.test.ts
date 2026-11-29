@@ -57,6 +57,7 @@ describe("add project shared logic", () => {
     ]) {
       expect(githubIncompleteOwnerRepositoryMessage(github, input)).toBeNull();
     }
+
     expect(
       githubIncompleteOwnerRepositoryMessage(SourceControlProviderKind.make("gitlab"), "group/"),
     ).toBeNull();
@@ -84,6 +85,7 @@ describe("add project shared logic", () => {
     );
     expect(normalizePastedCloneUrl("group/subgroup/project")).toBe("group/subgroup/project");
     expect(normalizePastedCloneUrl("/srv/git/repo.git")).toBe("/srv/git/repo.git");
+
     for (const gitlabProject of [
       "https://gitlab.com/acme/tools/src/branch/worker.git",
       "https://scm.example.test/acme/tools/src/branch/worker.git",
@@ -108,6 +110,7 @@ describe("add project shared logic", () => {
       expect(cloneUrl).not.toContain(pageRoute);
       expect(getCloneDirectoryName(cloneUrl)).toBe(repository);
     }
+
     expect(
       normalizePastedCloneUrl("https://alice:example@bitbucket.org/workspace/repo/src/master/"),
     ).toBe("https://alice:example@bitbucket.org/workspace/repo");
@@ -210,6 +213,7 @@ describe("add project shared logic", () => {
   it("finds existing projects by normalized path in the target environment", () => {
     const env = EnvironmentId.make("env");
     const other = EnvironmentId.make("other");
+
     const projects: EnvironmentProject[] = [
       {
         environmentId: other,

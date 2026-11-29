@@ -23,35 +23,44 @@ export function createPermissionPoller<Id extends string>(
   initialStatus: Record<Id, boolean>,
 ) {
   let snapshot: PermissionSnapshot<Id> = { status: initialStatus, error: null };
+
   return {
     getSnapshot: () => snapshot,
     subscribe(onChange: () => void): () => void {
       let disposed = false;
       let checking = false;
+
       const publish = (next: PermissionSnapshot<Id>) => {
         if (disposed) return;
         snapshot = next;
         onChange();
       };
+
       const refresh = async () => {
         if (disposed || checking || !getDocumentActivity().visible) return;
         checking = true;
+
         try {
           publish({ status: await check(), error: null });
         } catch {
           publish({ status: snapshot.status, error: m(CHECK_FAILED_MESSAGE) });
         }
+
         checking = false;
       };
+
       void refresh();
       const timer = setInterval(() => void refresh(), POLL_INTERVAL_MS);
       let previous = getDocumentActivity();
+
       const stopActivity = subscribeDocumentActivity(() => {
         const next = getDocumentActivity();
         const regained = (next.focused && !previous.focused) || next.visible !== previous.visible;
         previous = next;
+
         if (regained) void refresh();
       });
+
       return () => {
         disposed = true;
         clearInterval(timer);
@@ -74,10 +83,12 @@ export function usePermissionStatus<Id extends string>(
 ) {
   const checkLatest = useStableCallback(check);
   const [poller] = useState(() => createPermissionPoller(checkLatest, initialStatus));
+
   const { status, error } = useSyncExternalStore(
     enabled ? poller.subscribe : noopSubscribe,
     poller.getSnapshot,
   );
+
   return {
     status,
     error,

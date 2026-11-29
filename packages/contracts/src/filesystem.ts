@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { Predicate } from "effect";
 
 const FILESYSTEM_PATH_MAX_LENGTH = 512;
 
@@ -11,6 +12,7 @@ export const FilesystemGetMetadataInput = Schema.Struct({
     TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_PATH_MAX_LENGTH)),
   ).check(Schema.isMinLength(1), Schema.isMaxLength(FILESYSTEM_METADATA_BATCH_LIMIT)),
 });
+
 export type FilesystemGetMetadataInput = typeof FilesystemGetMetadataInput.Type;
 
 export const FilesystemEntryMetadata = Schema.Struct({
@@ -18,30 +20,35 @@ export const FilesystemEntryMetadata = Schema.Struct({
   byteLength: Schema.optionalKey(NonNegativeInt),
   mimeType: Schema.optionalKey(TrimmedNonEmptyString),
 });
+
 export type FilesystemEntryMetadata = typeof FilesystemEntryMetadata.Type;
 
 // Entries follow request order; null means missing, unreadable, or unsupported.
 export const FilesystemGetMetadataResult = Schema.Struct({
   entries: Schema.Array(Schema.NullOr(FilesystemEntryMetadata)),
 });
+
 export type FilesystemGetMetadataResult = typeof FilesystemGetMetadataResult.Type;
 
 export const FilesystemBrowseInput = Schema.Struct({
   partialPath: TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_PATH_MAX_LENGTH)),
   cwd: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_PATH_MAX_LENGTH))),
 });
+
 export type FilesystemBrowseInput = typeof FilesystemBrowseInput.Type;
 
 export const FilesystemBrowseEntry = Schema.Struct({
   name: TrimmedNonEmptyString,
   fullPath: TrimmedNonEmptyString,
 });
+
 export type FilesystemBrowseEntry = typeof FilesystemBrowseEntry.Type;
 
 export const FilesystemBrowseResult = Schema.Struct({
   parentPath: TrimmedNonEmptyString,
   entries: Schema.Array(FilesystemBrowseEntry),
 });
+
 export type FilesystemBrowseResult = typeof FilesystemBrowseResult.Type;
 
 export const FilesystemBrowseFailure = Schema.Literals([
@@ -49,11 +56,25 @@ export const FilesystemBrowseFailure = Schema.Literals([
   "current_project_required",
   "read_directory_failed",
 ]);
+
 export type FilesystemBrowseFailure = typeof FilesystemBrowseFailure.Type;
 
-function decodedFilesystemBrowseErrorMessage(props: object): string | undefined {
+type FilesystemBrowseErrorProps = {
+  readonly partialPath: string;
+  readonly cwd?: string | undefined;
+  readonly failure: FilesystemBrowseFailure;
+  readonly parentPath?: string;
+  readonly platform?: string;
+  readonly pathMissing?: boolean;
+  readonly cause?: unknown;
+};
+
+function decodedFilesystemBrowseErrorMessage(
+  props: FilesystemBrowseErrorProps,
+): string | undefined {
   if (!("message" in props)) return undefined;
-  return typeof props.message === "string" ? props.message : undefined;
+
+  return Predicate.isString(props.message) ? props.message : undefined;
 }
 
 export class FilesystemBrowseError extends Schema.TaggedError<FilesystemBrowseError>()(
@@ -71,21 +92,13 @@ export class FilesystemBrowseError extends Schema.TaggedError<FilesystemBrowseEr
   },
 ) {
   // @effect-diagnostics-next-line overriddenSchemaConstructor:off
-  constructor(props: {
-    readonly partialPath: string;
-    readonly cwd?: string | undefined;
-    readonly failure: FilesystemBrowseFailure;
-    readonly parentPath?: string;
-    readonly platform?: string;
-    readonly pathMissing?: boolean;
-    readonly cause?: unknown;
-  }) {
+  constructor(props: FilesystemBrowseErrorProps) {
     const cwd = props.cwd === undefined ? "" : ` from '${props.cwd}'`;
     super({
       ...props,
       message:
         decodedFilesystemBrowseErrorMessage(props) ??
         `Failed to browse filesystem path '${props.partialPath}'${cwd}.`,
-    } as any);
+    });
   }
 }

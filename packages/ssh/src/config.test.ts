@@ -9,6 +9,7 @@ import { discoverSshHosts, parseKnownHosts } from "./config.ts";
 function makeTempHomeDir() {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
+
     return yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-test-" });
   });
 }
@@ -31,18 +32,21 @@ describe("ssh config", () => {
         path.join(homeDir, "escaped space.conf"),
         "Host escaped\n  HostName escaped.example.com\nHost *\n",
       );
+
       const unicodeFiles = [
         "\u00a0team\u00a0one.conf",
         "team\u2003one.conf",
         "team\u2028one.conf",
         "team\u2029one.conf",
       ].flatMap((file) => [file, `quoted-${file}`]);
+
       for (const [index, file] of unicodeFiles.entries()) {
         yield* fs.writeFileString(
           path.join(sshDir, file),
           `Host unicode-${index}\n  HostName unicode-${index}.example.com\nHost *\n`,
         );
       }
+
       yield* fs.writeFileString(
         path.join(sshDir, "home.conf"),
         "Host home-relative\n  HostName home.example.com\nHost *\n",
@@ -92,12 +96,14 @@ describe("ssh config", () => {
         path.join(sshDir, "config"),
         "Include config.d/*\nInclude config.d/.literal.conf\nInclude config.d/.enabled-*.conf\nInclude explicit-directory\nInclude single.d/team?one.conf\nInclude single.d/exact??.conf\nHost real\n  HostName real.example.com\nHost svc?x\n  HostName wrong.example.com\nHost svc\u2028x\n  HostName correct.example.com\nHost svc\u00f8x\n  HostName byte-correct.example.com\n",
       );
+
       for (const [index, separator] of ["\u2028", "\u2029"].entries()) {
         yield* fs.writeFileString(
           path.join(sshDir, "config.d", `team${separator}one.conf`),
           `Host unicode-${index}\n  HostName unicode-${index}.example.com\n`,
         );
       }
+
       for (const [file, hostname] of [
         ["Ｚ.conf", "first.example.com"],
         ["🚀.conf", "second.example.com"],
@@ -107,11 +113,13 @@ describe("ssh config", () => {
           `Host ordered\n  HostName ${hostname}\n`,
         );
       }
+
       // OpenSSH's `?` matches one byte, so it never matches a multi-byte line separator.
       yield* fs.writeFileString(
         path.join(sshDir, "single.d", "team\u2028one.conf"),
         "Host single-byte\n  HostName single-byte.example.com\n",
       );
+
       for (const [file, alias] of [
         ["teamxone.conf", "single-ascii"],
         ["teamøone.conf", "single-unicode"],
@@ -122,6 +130,7 @@ describe("ssh config", () => {
           `Host ${alias}\n  HostName ${alias}.example.com\n`,
         );
       }
+
       yield* fs.writeFileString(
         path.join(sshDir, "config.d", "team.conf"),
         "Host team\n  HostName team.example.com\n",

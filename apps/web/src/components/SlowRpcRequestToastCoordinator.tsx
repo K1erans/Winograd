@@ -6,6 +6,7 @@ import { toastManager } from "./ui/toast";
 
 function describeSlowRequests(requests: ReadonlyArray<SlowRpcAckRequest>): string {
   const count = requests.length;
+
   const thresholdSeconds = Math.round(
     Math.min(...requests.map((request) => request.thresholdMs)) / 1000,
   );
@@ -48,6 +49,7 @@ export function startSlowRpcRequestToasts(): () => void {
         toastManager.close(toastId);
         toastId = null;
       }
+
       return;
     }
 
@@ -72,6 +74,7 @@ export function startSlowRpcRequestToasts(): () => void {
 
   return () => {
     unsubscribe();
+
     if (toastId !== null) toastManager.close(toastId);
   };
 }

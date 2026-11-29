@@ -22,13 +22,19 @@ export function parseAzureDevOpsDiffCursor(
 ): AzureDevOpsDiffCursor | null {
   if (raw === null || raw === undefined) return null;
   const [iteration, file, ...rest] = raw.split(CURSOR_SEPARATOR);
+
   if (rest.length > 0) return null;
+
   if (iteration === undefined || file === undefined) return null;
+
   if (!CURSOR_COMPONENT.test(iteration) || !CURSOR_COMPONENT.test(file)) return null;
   const iterationId = Number(iteration);
   const fileIndex = Number(file);
+
   if (!Number.isSafeInteger(iterationId) || iterationId <= 0) return null;
+
   if (!Number.isSafeInteger(fileIndex) || fileIndex < 0) return null;
+
   return { iterationId, fileIndex };
 }
 
@@ -67,7 +73,9 @@ const NO_NEWLINE_MARKER = "\\ No newline at end of file";
 function contentLines(contents: string): ReadonlyArray<string> {
   if (contents === "") return [];
   const lines = contents.split("\n");
+
   if (lines.at(-1) === "") lines.pop();
+
   return lines;
 }
 
@@ -80,6 +88,7 @@ export const byteLength = (contents: string) => Buffer.byteLength(contents, "utf
 /** Git anchors empty ranges at the preceding line, which may be zero. */
 function hunkRange(start: number, lines: number): string {
   if (lines === 0) return `${start - 1},0`;
+
   return lines === 1 ? String(start) : `${start},${lines}`;
 }
 
@@ -88,8 +97,11 @@ function patchHeader(change: AzureDevOpsChangeEntry): string {
   const oldSide = quoteGitPatchPath(`a/${change.oldPath}`);
   const newSide = quoteGitPatchPath(`b/${change.path}`);
   const lines = [`diff --git ${oldSide} ${newSide}`];
+
   if (change.changeKind === "new") lines.push("new file mode 100644");
+
   if (change.changeKind === "deleted") lines.push("deleted file mode 100644");
+
   if (change.changeKind === "rename-pure" || change.changeKind === "rename-changed") {
     // Pierre needs this header to keep the rename.
     lines.push(
@@ -98,18 +110,22 @@ function patchHeader(change: AzureDevOpsChangeEntry): string {
       `rename to ${quoteGitPatchPath(change.path)}`,
     );
   }
+
   lines.push(
     `--- ${change.changeKind === "new" ? "/dev/null" : oldSide}`,
     `+++ ${change.changeKind === "deleted" ? "/dev/null" : newSide}`,
   );
+
   return lines.join("\n");
 }
 
 function replacementSection(header: string, texts: AzureDevOpsFileTexts): string {
   const oldLines = contentLines(texts.oldContents);
   const newLines = contentLines(texts.newContents);
+
   const noNewline = (contents: string, lines: ReadonlyArray<string>) =>
     lines.length > 0 && !contents.endsWith("\n") ? [NO_NEWLINE_MARKER] : [];
+
   return [
     header,
     `@@ -${hunkRange(1, oldLines.length)} +${hunkRange(1, newLines.length)} @@`,
@@ -132,25 +148,32 @@ export function azureDevOpsFilePatch(input: {
     const oldSide = quoteGitPatchPath(`a/${input.change.oldPath}`);
     const newSide = quoteGitPatchPath(`b/${input.change.path}`);
     const binary = `Binary files ${oldSide} and ${newSide} differ`;
+
     return { section: `${header}\n${binary}\n`, truncated: true, abandoned: false, edits: 0 };
   }
+
   if (byteLength(oldContents) > MAX_FILE_BYTES || byteLength(newContents) > MAX_FILE_BYTES) {
     return { section: `${header}\n`, truncated: true, abandoned: false, edits: 0 };
   }
 
   const created = oldContents === "" && newContents !== "";
   const deleted = newContents === "" && oldContents !== "";
+
   if (created || deleted) {
     const contents = created ? newContents : oldContents;
     const lines = contentLines(contents);
+
     // Include per-line markers in the byte budget.
     if (byteLength(contents) + lines.length > MAX_FILE_BYTES) {
       return { section: `${header}\n`, truncated: true, abandoned: false, edits: lines.length };
     }
+
     const section = replacementSection(header, input.texts);
+
     if (byteLength(section) > MAX_FILE_BYTES) {
       return { section: `${header}\n`, truncated: true, abandoned: false, edits: lines.length };
     }
+
     return { section, truncated: false, abandoned: false, edits: lines.length };
   }
 
@@ -167,6 +190,7 @@ export function azureDevOpsFilePatch(input: {
       timeout: MAX_FILE_DIFF_MILLIS,
     },
   );
+
   // A full replacement could bury a small change that hit the edit limit.
   if (patch === undefined) {
     return {
@@ -178,20 +202,25 @@ export function azureDevOpsFilePatch(input: {
   }
 
   let edits = 0;
+
   const hunks = patch.hunks.map((hunk) => {
     for (const line of hunk.lines) {
       if (line.startsWith("+") || line.startsWith("-")) edits += 1;
     }
+
     return [
       `@@ -${hunkRange(hunk.oldStart, hunk.oldLines)} +${hunkRange(hunk.newStart, hunk.newLines)} @@`,
       ...hunk.lines,
     ].join("\n");
   });
+
   const section = hunks.length === 0 ? `${header}\n` : `${header}\n${hunks.join("\n")}\n`;
+
   // Long lines can exceed the byte budget even within the edit budget.
   if (byteLength(section) > MAX_FILE_BYTES) {
     return { section: `${header}\n`, truncated: true, abandoned: false, edits };
   }
+
   return { section, truncated: false, abandoned: false, edits };
 }
 

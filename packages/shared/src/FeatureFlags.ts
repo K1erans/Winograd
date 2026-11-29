@@ -25,19 +25,24 @@ export class FeatureFlags extends Context.Service<FeatureFlags, FeatureFlagValue
   "@t3tools/shared/FeatureFlags",
 ) {}
 
+type FeatureFlagRecord = Record<string, string>;
+
 /** The `name=value` pairs of a flags list, with a bare name read as `true`. */
-function parseList(list: string | undefined): Record<string, string> {
-  const record: Record<string, string> = {};
+function parseList(list: string | undefined): FeatureFlagRecord {
+  const entries = new Map<string, string>();
+
   for (const entry of (list ?? "").split(",")) {
     const separator = entry.indexOf("=");
     const name = (separator === -1 ? entry : entry.slice(0, separator)).trim();
+
     if (name === "") continue;
-    record[name] = separator === -1 ? "true" : entry.slice(separator + 1).trim();
+    entries.set(name, separator === -1 ? "true" : entry.slice(separator + 1).trim());
   }
-  return record;
+
+  return Object.fromEntries(entries);
 }
 
-const parse = (record: Record<string, string>) => config.parse(ConfigProvider.fromUnknown(record));
+const parse = (record: FeatureFlagRecord) => config.parse(ConfigProvider.fromUnknown(record));
 
 export const resolve = Effect.fn("FeatureFlags.resolve")(function* (list: string | undefined) {
   return yield* parse(parseList(list)).pipe(

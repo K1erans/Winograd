@@ -12,14 +12,17 @@ import { escapeDesktopEntryExecArgument } from "../app/DesktopLinuxUrlHandler.ts
 import type { LinuxWindowSnapshot } from "./LinuxSnapShot.ts";
 import { CaptureSetupRequiredError, readPortalPng } from "./linuxCaptureSession.ts";
 import { startNativeCaptureFeedback } from "./NativeCaptureFeedback.ts";
+
 export { isKdeCaptureSession } from "./linuxCaptureSession.ts";
 
 export const KDE_CAPTURE_EXECUTABLE = "t3-kde-snap-shot";
 const DESKTOP_FILE = "com.t3tools.T3Code.KdeCapture.desktop";
 const MARKER = "X-T3Code-Capture-Helper=true";
+
 const decodeCapabilities = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ feedbackAvailable: Schema.optional(Schema.Boolean) })),
 );
+
 export type KdeCapturePaths = { readonly bundle: string; readonly dataHome: string };
 
 export function kdeCapturePaths(paths: KdeCapturePaths) {
@@ -48,22 +51,22 @@ function run(executable: string, args: string[], signal?: AbortSignal): Promise<
     NodeChildProcess.execFile(
       executable,
       args,
-      {
-        timeout: 20_000,
-        maxBuffer: 128 * 1024,
-        encoding: "utf8",
-        ...(signal ? { signal } : {}),
-      },
+      signal
+        ? { timeout: 20_000, maxBuffer: 128 * 1024, encoding: "utf8", signal }
+        : { timeout: 20_000, maxBuffer: 128 * 1024, encoding: "utf8" },
       (error, stdout, stderr) => {
         if (!error) return resolve(stdout);
+
         if (executable === "kbuildsycoca6") {
           reject(
             new Error(
               "KDE couldn't register the capture helper. Make sure KDE's service tools (kbuildsycoca6) are installed, then reinstall the helper.",
             ),
           );
+
           return;
         }
+
         if (stderr.includes("NoAuthorized")) {
           reject(
             new Error(
@@ -85,13 +88,17 @@ function run(executable: string, args: string[], signal?: AbortSignal): Promise<
 async function regularFile(path: string): Promise<Buffer | undefined> {
   const stat = await NodeFSP.lstat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
+
     return undefined;
   });
+
   if (!stat) return undefined;
+
   if (!stat.isFile() || stat.isSymbolicLink())
     throw new Error(
       "Capture helper files must be regular files. Remove the conflicting link before trying again.",
     );
+
   return NodeFSP.readFile(path);
 }
 
@@ -105,6 +112,7 @@ export class KdeCaptureSetup {
     try {
       const { executable, desktop } = kdeCapturePaths(this.paths);
       const [installed, entry] = await Promise.all([regularFile(executable), regularFile(desktop)]);
+
       if (!installed || !entry)
         return {
           status: "not-installed",
@@ -112,17 +120,20 @@ export class KdeCaptureSetup {
             "Install the bundled helper to capture the window you're using without a picker.",
         };
       const bundle = await regularFile(this.paths.bundle);
+
       if (!bundle)
         return {
           status: "error",
           message: "The capture helper is missing from this build. Update or reinstall Winograd.",
         };
+
       if (!installed.equals(bundle) || entry.toString() !== kdeCaptureDesktopEntry(executable))
         return {
           status: "update-required",
           message: "Update the bundled capture helper to continue.",
         };
       const capabilities = decodeCapabilities(await run(executable, ["check"]));
+
       return {
         status: "ready",
         message: "KDE capture access is ready. Next, choose your shortcut.",
@@ -139,18 +150,23 @@ export class KdeCaptureSetup {
   async perform(action: "install-kde-helper" | "remove-kde-helper") {
     const { executable, desktop } = kdeCapturePaths(this.paths);
     const entry = await regularFile(desktop);
+
     if (entry && !entry.toString().split("\n").includes(MARKER))
       throw new Error(
         "Another desktop entry uses the capture helper's name. Rename it before continuing.",
       );
     const directory = NodePath.dirname(executable);
+
     const existing = await NodeFSP.lstat(directory).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;
+
       return undefined;
     });
+
     if (existing && (!existing.isDirectory() || existing.isSymbolicLink()))
       throw new Error("The capture helper directory is not a regular directory.");
     await regularFile(executable);
+
     if (action === "remove-kde-helper") {
       if (entry) await NodeFSP.unlink(desktop);
       await NodeFSP.unlink(executable).catch((error: NodeJS.ErrnoException) => {
@@ -158,6 +174,7 @@ export class KdeCaptureSetup {
       });
     } else {
       const bundle = await regularFile(this.paths.bundle);
+
       if (!bundle)
         throw new Error(
           "The capture helper is missing from this build. Update or reinstall Winograd.",
@@ -166,6 +183,7 @@ export class KdeCaptureSetup {
       await NodeFSP.mkdir(NodePath.dirname(desktop), { recursive: true });
       const staging = await NodeFSP.mkdtemp(NodePath.join(directory, ".install-"));
       const stagedDesktop = `${desktop}.${NodeCrypto.randomUUID()}.tmp`;
+
       try {
         const staged = NodePath.join(staging, KDE_CAPTURE_EXECUTABLE);
         await NodeFSP.writeFile(staged, bundle, { mode: 0o755 });
@@ -180,6 +198,7 @@ export class KdeCaptureSetup {
         await NodeFSP.rm(staging, { recursive: true, force: true });
       }
     }
+
     // KService must see the new desktop entry before KWin checks the executable.
     await run("kbuildsycoca6", ["--noincremental"]);
     // AppImage search paths and locale affect KService caches; refresh in Plasma's session environment.
@@ -198,6 +217,7 @@ export class KdeCaptureSetup {
 
 const Dimension = Schema.Int.check(Schema.isGreaterThan(0));
 const Bounds = Schema.Struct({ x: Schema.Int, y: Schema.Int, width: Dimension, height: Dimension });
+
 const Window = Schema.Struct({
   title: Schema.String,
   appName: Schema.String,
@@ -206,6 +226,7 @@ const Window = Schema.Struct({
   bounds: Bounds,
   clientBounds: Bounds,
 });
+
 const decodeCapture = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ window: Schema.NullOr(Window) })),
 );
@@ -215,17 +236,22 @@ export async function captureKdeWindow(
   options?: { readonly flash: boolean; readonly animate: boolean },
 ): Promise<LinuxWindowSnapshot> {
   const state = await new KdeCaptureSetup(paths).state();
+
   if (state.status !== "ready") throw new CaptureSetupRequiredError({ state: state.message });
   const { executable } = kdeCapturePaths(paths);
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-kde-capture-"));
   let retained = false;
   const cleanup = () => NodeFSP.rm(directory, { recursive: true, force: true });
+
   try {
     const result = decodeCapture(await run(executable, ["capture", directory]));
+
     const png = await readPortalPng(
       NodeURL.pathToFileURL(NodePath.join(directory, "capture.png")).href,
     );
+
     const feedback = new AbortController();
+
     const effects =
       state.feedbackAvailable && result.window && options && (options.flash || options.animate)
         ? await startNativeCaptureFeedback(executable, directory, {
@@ -234,46 +260,85 @@ export async function captureKdeWindow(
             ...options,
           }).catch(() => undefined)
         : undefined;
+
     if (effects) {
       retained = true;
       void effects.closed.then(cleanup).catch(() => undefined);
     }
+
     let targetTitle = "";
+
     const close = () => {
       effects?.close();
       feedback.abort();
     };
-    return {
-      png,
-      ...(result.window ? { window: result.window } : {}),
-      feedback: {
-        animationStarted: effects?.animationStarted ?? false,
-        activate: async (title) => {
-          targetTitle = title;
-          const activation = await NodeFSP.mkdtemp(
-            NodePath.join(NodeOS.tmpdir(), "t3-kde-activate-"),
-          );
-          try {
-            await run(
-              executable,
-              ["activate", activation, String(process.pid), title],
-              feedback.signal,
-            );
-          } finally {
-            await NodeFSP.rm(activation, { recursive: true, force: true });
-          }
-        },
-        animateTo: async (frame) => {
-          await effects?.animateTo(targetTitle, frame);
-        },
-        complete: async () => {
-          await effects?.complete();
-          feedback.abort();
-          await cleanup();
-        },
-        close,
-      },
-    };
+
+    return result.window
+      ? {
+          png,
+          window: result.window,
+          feedback: {
+            animationStarted: effects?.animationStarted ?? false,
+            activate: async (title) => {
+              targetTitle = title;
+
+              const activation = await NodeFSP.mkdtemp(
+                NodePath.join(NodeOS.tmpdir(), "t3-kde-activate-"),
+              );
+
+              try {
+                await run(
+                  executable,
+                  ["activate", activation, String(process.pid), title],
+                  feedback.signal,
+                );
+              } finally {
+                await NodeFSP.rm(activation, { recursive: true, force: true });
+              }
+            },
+            animateTo: async (frame) => {
+              await effects?.animateTo(targetTitle, frame);
+            },
+            complete: async () => {
+              await effects?.complete();
+              feedback.abort();
+              await cleanup();
+            },
+            close,
+          },
+        }
+      : {
+          png,
+          feedback: {
+            animationStarted: effects?.animationStarted ?? false,
+            activate: async (title) => {
+              targetTitle = title;
+
+              const activation = await NodeFSP.mkdtemp(
+                NodePath.join(NodeOS.tmpdir(), "t3-kde-activate-"),
+              );
+
+              try {
+                await run(
+                  executable,
+                  ["activate", activation, String(process.pid), title],
+                  feedback.signal,
+                );
+              } finally {
+                await NodeFSP.rm(activation, { recursive: true, force: true });
+              }
+            },
+            animateTo: async (frame) => {
+              await effects?.animateTo(targetTitle, frame);
+            },
+            complete: async () => {
+              await effects?.complete();
+              feedback.abort();
+              await cleanup();
+            },
+            close,
+          },
+        };
   } finally {
     if (!retained) await cleanup();
   }

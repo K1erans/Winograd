@@ -22,6 +22,7 @@ export function remoteProjectSourceIcon(
 ): ReactNode {
   if (source === "url") return <LinkIcon className={className} />;
   const Icon = sourceControlIcon(sourceControlClients.get(source));
+
   return <Icon className={className} />;
 }
 
@@ -30,6 +31,7 @@ export function sourceControlHostIcon(
   className: string,
 ): ReactNode {
   const Icon = sourceControlIcon(definition);
+
   return <Icon className={className} />;
 }
 
@@ -82,14 +84,18 @@ export function NewProjectPublishHostPicker(props: {
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
+
   return (
     <span
       className="flex"
       onClick={(event) => {
         event.stopPropagation();
+
         // React bubbles the popup's clicks here through its portal; only the
         // trigger opens the picker.
+        // SAFETY: a click's target is always the DOM node that was clicked.
         if (!event.currentTarget.contains(event.target as Node)) return;
+
         if (!props.disabled) setOpen(true);
       }}
     >
@@ -130,6 +136,7 @@ export function NewProjectSummary(props: {
 }) {
   const gt = useGT();
   const environment = props.environmentLabel;
+
   return (
     <div className="p-2 pb-0">
       <div className="flex min-h-8 items-center gap-2 rounded-sm px-2 py-1.5">

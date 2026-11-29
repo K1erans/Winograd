@@ -20,15 +20,18 @@ const signal = () => new AbortController().signal;
 
 function deferred<A>() {
   let resolve!: (value: A) => void;
+
   const promise = new Promise<A>((done) => {
     resolve = done;
   });
+
   return { promise, resolve };
 }
 
 function fixture() {
   const records = new Map<string, ProjectFaviconEntry>();
   const load = vi.fn(async () => image);
+
   const storage: ProjectFaviconStorage = {
     list: async () => [...records.values()],
     put: async (key, entry) => {
@@ -38,6 +41,7 @@ function fixture() {
       records.delete(key);
     },
   };
+
   return {
     storage,
     load,
@@ -78,6 +82,7 @@ describe("persistent project favicon cache", () => {
       const started = deferred<void>();
       load.mockImplementationOnce(() => {
         started.resolve();
+
         return next.promise;
       });
       const pending = cache.resolve(target, url, signal());
@@ -100,9 +105,11 @@ describe("persistent project favicon cache", () => {
     expect(cache.peek(target)).toBeNull();
     const large = `data:image/png;base64,${"a".repeat(PROJECT_FAVICON_MAX_DATA_URL_LENGTH - 32)}`;
     load.mockResolvedValue(large);
+
     for (let i = 0; i < 40; i++) {
       await cache.resolve({ ...target, cwd: `/large-${i}` }, url, signal());
     }
+
     await cache.flush();
     expect(
       [...records.values()].reduce((total, entry) => total + entry.dataUrl.length, 0),
@@ -110,9 +117,11 @@ describe("persistent project favicon cache", () => {
     expect(cache.peek({ ...target, cwd: "/large-0" })).toBeNull();
     expect(cache.peek({ ...target, cwd: "/large-39" })).toBe(large);
     load.mockResolvedValue(image);
+
     for (let i = 0; i <= PROJECT_FAVICON_CACHE_MAX_ENTRIES; i++) {
       await cache.resolve({ ...target, cwd: `/small-${i}` }, url, signal());
     }
+
     await cache.flush();
     expect(records.size).toBe(PROJECT_FAVICON_CACHE_MAX_ENTRIES);
     expect(cache.peek({ ...target, cwd: "/small-0" })).toBeNull();
@@ -131,6 +140,7 @@ describe("persistent project favicon cache", () => {
       },
       load: async () => replacement,
     });
+
     await corrupt.hydrate();
     expect(corrupt.peek(target)).toBe(image);
     expect(corrupt.peek({ ...target, cwd: "/broken" })).toBeNull();
@@ -149,6 +159,7 @@ describe("persistent project favicon cache", () => {
       },
       load: async () => image,
     });
+
     expect(await unavailable.resolve(target, url, signal())).toBe(image);
     await unavailable.flush();
     expect(unavailable.peek(target)).toBe(image);
@@ -158,6 +169,7 @@ describe("persistent project favicon cache", () => {
 describe("project favicon image loader", () => {
   const svg =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>';
+
   const svgBase64 = btoa(svg);
 
   function loader(response: Response, downscale = vi.fn(async () => replacement)) {
@@ -190,29 +202,35 @@ describe("project favicon image loader", () => {
   it("stops reading a response that exceeds the source limit", async () => {
     let pulled = 0;
     const chunk = new Uint8Array(1024 * 1024);
+
     const stream = new ReadableStream<Uint8Array>({
       pull(controller) {
         pulled += 1;
         controller.enqueue(chunk);
       },
     });
+
     const { load, downscale } = loader(
       new Response(stream, { headers: { "content-type": "image/png" } }),
     );
+
     await expect(load(url, signal())).rejects.toThrow("too large");
     expect(pulled).toBeLessThan(PROJECT_FAVICON_MAX_SOURCE_BYTES / chunk.byteLength + 3);
     expect(downscale).not.toHaveBeenCalled();
     let cancelled = false;
+
     const declaredStream = new ReadableStream<Uint8Array>({
       cancel() {
         cancelled = true;
       },
     });
+
     const declared = loader(
       new Response(declaredStream, {
         headers: { "content-type": "image/png", "content-length": String(2 ** 40) },
       }),
     );
+
     await expect(declared.load(url, signal())).rejects.toThrow("too large");
     expect(cancelled).toBe(true);
     expect(declared.downscale).not.toHaveBeenCalled();

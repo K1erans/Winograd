@@ -11,6 +11,7 @@ import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import { discardComposerDraft } from "./discardComposerDraft";
 
 vi.mock("./attachmentUploadQueue", () => ({ releaseDraftAttachments: vi.fn() }));
+
 vi.mock("../hooks/showThreadUndoNotice", () => ({ showThreadUndoNotice: vi.fn() }));
 
 const environmentId = EnvironmentId.make("environment-local");
@@ -20,13 +21,16 @@ const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread-1"));
 
 function undoNotice() {
   const options = vi.mocked(showThreadUndoNotice).mock.calls.at(-1)?.[0];
+
   if (!options) throw new Error("Undo notice is missing");
+
   return options;
 }
 
 function imagePreview(name = "image.png") {
   const file = new File(["image bytes"], name, { type: "image/png" });
   const previewUrl = URL.createObjectURL(file);
+
   return {
     image: {
       type: "image",
@@ -73,6 +77,7 @@ describe("discardComposerDraft", () => {
       before.logicalProjectDraftThreadKeyByLogicalProjectKey,
     );
     const restoredUrl = after.getComposerDraft(draftId)!.images[0]!.previewUrl;
+
     try {
       expect(await (await fetch(restoredUrl)).text()).toBe("image bytes");
     } finally {

@@ -31,6 +31,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "environment",
   "response",
 ] as const;
+
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
 
 const CONTEXT_ID_MAX_CHARS = 128;
@@ -50,17 +51,20 @@ export const ComposerContextId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(CONTEXT_ID_MAX_CHARS),
   Schema.isPattern(CONTEXT_ID_PATTERN),
 ).pipe(Schema.brand("ComposerContextId"));
+
 export type ComposerContextId = typeof ComposerContextId.Type;
 
 export const ComposerContextReferenceId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(CONTEXT_ID_MAX_CHARS),
   Schema.isPattern(CONTEXT_ID_PATTERN),
 ).pipe(Schema.brand("ComposerContextReferenceId"));
+
 export type ComposerContextReferenceId = typeof ComposerContextReferenceId.Type;
 
 export const ComposerContextKind = TrimmedNonEmptyString.check(
   Schema.isPattern(CONTEXT_KIND_PATTERN),
 );
+
 export type ComposerContextKind = typeof ComposerContextKind.Type;
 
 // Duplicates the private ChatAttachmentId rules to avoid an orchestration.ts import cycle.
@@ -68,6 +72,7 @@ const ContextAttachmentId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(CONTEXT_ID_MAX_CHARS),
   Schema.isPattern(CONTEXT_ID_PATTERN),
 );
+
 const ContextLabel = Schema.String.check(Schema.isMaxLength(COMPOSER_CONTEXT_LABEL_MAX_CHARS));
 const BoundedString = (max: number) => Schema.String.check(Schema.isMaxLength(max));
 const ShortString = BoundedString(2_048);
@@ -82,6 +87,7 @@ export const PullRequestContextMetadata = Schema.Struct({
   state: Schema.Literals(["open", "closed", "merged"]),
   isDraft: Schema.Boolean,
 });
+
 export type PullRequestContextMetadata = typeof PullRequestContextMetadata.Type;
 
 const recordBase = {
@@ -103,6 +109,7 @@ export const ImageContextRecord = Schema.Struct({
   ...attachmentBinding,
   source: Schema.optional(SnapShotSource),
 });
+
 export type ImageContextRecord = typeof ImageContextRecord.Type;
 
 export const FileContextRecord = Schema.Struct({
@@ -110,6 +117,7 @@ export const FileContextRecord = Schema.Struct({
   kind: Schema.Literal("file"),
   ...attachmentBinding,
 });
+
 export type FileContextRecord = typeof FileContextRecord.Type;
 
 export const TerminalContextRecord = Schema.Struct({
@@ -121,6 +129,7 @@ export const TerminalContextRecord = Schema.Struct({
   lineEnd: NonNegativeInt,
   text: BoundedString(COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS),
 }).check(Schema.makeFilter((record) => record.lineEnd >= record.lineStart));
+
 export type TerminalContextRecord = typeof TerminalContextRecord.Type;
 
 export const ElementContextSource = Schema.Struct({
@@ -129,6 +138,7 @@ export const ElementContextSource = Schema.Struct({
   lineNumber: Schema.NullOr(NonNegativeInt),
   columnNumber: Schema.NullOr(NonNegativeInt),
 });
+
 export type ElementContextSource = typeof ElementContextSource.Type;
 
 export const ElementContextDetails = Schema.Struct({
@@ -141,6 +151,7 @@ export const ElementContextDetails = Schema.Struct({
   source: Schema.NullOr(ElementContextSource),
   styles: BoundedString(COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS),
 });
+
 export type ElementContextDetails = typeof ElementContextDetails.Type;
 
 export const ElementContextRecord = Schema.Struct({
@@ -148,6 +159,7 @@ export const ElementContextRecord = Schema.Struct({
   kind: Schema.Literal("element"),
   ...ElementContextDetails.fields,
 });
+
 export type ElementContextRecord = typeof ElementContextRecord.Type;
 
 // `optionalKey` rejects explicit undefined within one record, so only that record is dropped.
@@ -177,6 +189,7 @@ export const PreviewAnnotationContextRecord = Schema.Struct({
   ),
   screenshotContextId: Schema.optionalKey(ComposerContextId),
 });
+
 export type PreviewAnnotationContextRecord = typeof PreviewAnnotationContextRecord.Type;
 
 export const ReviewCommentContextRecord = Schema.Struct({
@@ -193,6 +206,7 @@ export const ReviewCommentContextRecord = Schema.Struct({
   fenceLanguage: Schema.optionalKey(BoundedString(64)),
   pullRequest: Schema.optionalKey(PullRequestContextMetadata),
 }).check(Schema.makeFilter((record) => record.endIndex >= record.startIndex));
+
 export type ReviewCommentContextRecord = typeof ReviewCommentContextRecord.Type;
 
 export const MentionContextRecord = Schema.Struct({
@@ -200,6 +214,7 @@ export const MentionContextRecord = Schema.Struct({
   kind: Schema.Literal("mention"),
   path: Schema.NonEmptyString.check(Schema.isMaxLength(2_048)),
 });
+
 export type MentionContextRecord = typeof MentionContextRecord.Type;
 
 export const SkillContextRecord = Schema.Struct({
@@ -207,6 +222,7 @@ export const SkillContextRecord = Schema.Struct({
   kind: Schema.Literal("skill"),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
 });
+
 export type SkillContextRecord = typeof SkillContextRecord.Type;
 
 export const ThreadContextRecord = Schema.Struct({
@@ -216,6 +232,7 @@ export const ThreadContextRecord = Schema.Struct({
   threadId: ThreadId,
   title: ContextLabel,
 });
+
 export type ThreadContextRecord = typeof ThreadContextRecord.Type;
 
 /**
@@ -228,6 +245,7 @@ export const EnvironmentContextRecord = Schema.Struct({
   kind: Schema.Literal("environment"),
   environmentId: EnvironmentId,
 });
+
 export type EnvironmentContextRecord = typeof EnvironmentContextRecord.Type;
 
 /**
@@ -252,6 +270,7 @@ export const ResponseContextRecord = Schema.Struct({
     ).check(Schema.isMaxLength(20)),
   ),
 });
+
 export type ResponseContextRecord = typeof ResponseContextRecord.Type;
 
 const isJson = Schema.is(Schema.Json);
@@ -263,15 +282,18 @@ export const UnknownContextRecord = Schema.Struct({
   payload: Schema.Unknown.check(
     Schema.makeFilter((payload) => {
       let encoded: string | undefined;
+
       try {
         encoded = JSON.stringify(payload);
       } catch {
         return false;
       }
+
       return encoded !== undefined && encoded.length <= 64_000 && isJson(payload);
     }),
   ),
 });
+
 export type UnknownContextRecord = typeof UnknownContextRecord.Type;
 
 export const KnownComposerContextRecord = Schema.Union([
@@ -287,12 +309,14 @@ export const KnownComposerContextRecord = Schema.Union([
   EnvironmentContextRecord,
   ResponseContextRecord,
 ]);
+
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
 
 export const ComposerContextRecord = Schema.Union([
   ...KnownComposerContextRecord.members,
   UnknownContextRecord,
 ]);
+
 export type ComposerContextRecord = typeof ComposerContextRecord.Type;
 
 export const COMPOSER_CONTEXT_MAX_RECORDS = 200;
@@ -309,6 +333,7 @@ export const GuestMessageAttribution = Schema.Struct({
   /** The link the guest used. Only that link's guest may load the message's files. */
   shareId: Schema.optional(GuestShareId),
 });
+
 export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
 
 /** Structured context riding on a user message. Undecodable records are dropped, not fatal. */
@@ -333,4 +358,5 @@ export const OrchestrationMessageContext = Schema.Struct({
       ),
     ),
 });
+
 export type OrchestrationMessageContext = typeof OrchestrationMessageContext.Type;

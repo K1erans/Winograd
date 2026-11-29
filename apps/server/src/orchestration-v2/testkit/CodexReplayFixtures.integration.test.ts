@@ -36,26 +36,32 @@ const renameRecordedThread =
 
 describe("Codex replay fixtures", () => {
   itRunsReplayFixtures("codex", (input) =>
-    runReplayFixture({
-      ...input,
-      harness: CodexOrchestratorReplayHarness,
-      materializeWorkspace: (transcript, workspace) =>
-        Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
-      ...(input.driver.recordedScenario === undefined
-        ? {}
+    runReplayFixture(
+      input.driver.recordedScenario === undefined
+        ? {
+            ...input,
+            harness: CodexOrchestratorReplayHarness,
+            materializeWorkspace: (transcript, workspace) =>
+              Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
+          }
         : {
+            ...input,
+            harness: CodexOrchestratorReplayHarness,
+            materializeWorkspace: (transcript, workspace) =>
+              Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
             transformTranscript: renameRecordedThread(
               input.driver.recordedScenario,
               input.fixtureName,
             ),
-          }),
-    }),
+          },
+    ),
   );
 
   it.effect.each([true, false])("records prompt delivery after Stop (received: %s)", (received) =>
     Effect.gen(function* () {
       const fixture = findReplayFixture("turn_interrupt")!;
       const driver = fixture.providers.find((provider) => provider.driver === "codex")!;
+
       const result = yield* runReplayFixture({
         fixtureName: fixture.name,
         buildInput: fixture.buildInput,
@@ -74,6 +80,7 @@ describe("Codex replay fixtures", () => {
           ),
         }),
       });
+
       const projection = [...result.projections.values()][0];
       assert.equal(projection?.providerTurns[0]?.promptDropped, received ? undefined : true);
     }),
@@ -87,19 +94,23 @@ it.effect(
       const fixture = findReplayFixture("multi_turn")!;
       const driver = fixture.providers.find((provider) => provider.driver === "codex")!;
       const writes: number[] = [];
+
       const tracer = Tracer.make({
         span(options) {
           const span = new Tracer.NativeSpan(options);
           const end = span.end.bind(span);
           span.end = (time, exit) => {
             end(time, exit);
+
             if (span.name === "orchestrationV2.EventSink.providerBatch") {
               writes.push(Number(span.attributes.get("orchestration_v2.batch_writes")));
             }
           };
+
           return span;
         },
       });
+
       yield* runReplayFixture({
         fixtureName: fixture.name,
         buildInput: fixture.buildInput,

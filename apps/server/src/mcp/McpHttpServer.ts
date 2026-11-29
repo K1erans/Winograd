@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -137,6 +138,7 @@ const unauthorized = (input: {
   const metadataUrl = input.offerOAuth
     ? Option.getOrUndefined(mcpResourceMetadataUrl(input.request))
     : undefined;
+
   const challenge = [
     "Bearer",
     [
@@ -146,6 +148,7 @@ const unauthorized = (input: {
   ]
     .filter((part) => part.length > 0)
     .join(" ");
+
   return HttpServerResponse.jsonUnsafe(
     {
       error: "invalid_mcp_credential",
@@ -188,9 +191,10 @@ const normalizeMcpHttpResponse = (
   response: HttpServerResponse.HttpServerResponse,
 ): HttpServerResponse.HttpServerResponse => {
   const bodyIsEmpty =
-    response.body._tag === "Empty" ||
-    (response.body._tag === "Uint8Array" && response.body.contentLength === 0) ||
-    (response.body._tag === "Raw" && response.body.contentLength === 0);
+    Predicate.isTagged(response.body, "Empty") ||
+    (Predicate.isTagged(response.body, "Uint8Array") && response.body.contentLength === 0) ||
+    (Predicate.isTagged(response.body, "Raw") && response.body.contentLength === 0);
+
   return response.status === 200 && bodyIsEmpty
     ? HttpServerResponse.setStatus(response, 202)
     : response;
@@ -208,9 +212,11 @@ const isUndefinedNotification = Effect.fnUntraced(function* (
   request: HttpServerRequest.HttpServerRequest,
 ) {
   const method = request.headers["mcp-method"];
+
   const protocol = mcpProtocols.find(
     (candidate) => candidate.protocolVersion === request.headers["mcp-protocol-version"],
   );
+
   if (
     request.method !== "POST" ||
     protocol?.runtime._tag !== "Stateless" ||
@@ -219,7 +225,9 @@ const isUndefinedNotification = Effect.fnUntraced(function* (
   ) {
     return false;
   }
+
   const message = yield* Effect.orElseSucceed(request.json, () => undefined);
+
   return (
     Predicate.isReadonlyObject(message) &&
     message.jsonrpc === "2.0" &&
@@ -234,8 +242,10 @@ const looksLikeProviderToken = (token: string) => token.length > 0 && !token.inc
 const decodeModeLimit = Schema.decodeUnknownOption(
   Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
 );
+
 const parseModeLimit = (value: string) => {
   const [runtimeMode, interactionMode, ...rest] = value.trim().split("/");
+
   return rest.length === 0 ? decodeModeLimit({ runtimeMode, interactionMode }) : Option.none();
 };
 
@@ -253,8 +263,10 @@ const withModeLimit = (
   request: HttpServerRequest.HttpServerRequest,
 ): McpInvocationContext.McpInvocationScope | undefined => {
   const header = request.headers[McpInvocationContext.MODE_LIMIT_HEADER];
+
   if (header === undefined || invocation.client === undefined) return invocation;
   const limit = parseModeLimit(header);
+
   return Option.isNone(limit)
     ? undefined
     : { ...invocation, client: { ...invocation.client, narrowedTo: limit.value } };
@@ -268,12 +280,16 @@ const withSenderThread = (
   request: HttpServerRequest.HttpServerRequest,
 ): McpInvocationContext.McpInvocationScope => {
   const header = request.headers[McpInvocationContext.SENDER_THREAD_HEADER];
+
   if (header === undefined || invocation.client?.linked !== true) return invocation;
   const [environmentId, threadId, title, ...rest] = header.trim().split("/");
+
   if (environmentId === undefined || threadId === undefined || title === undefined)
     return invocation;
+
   if (rest.length > 0) return invocation;
   let decoded: Option.Option<OrchestrationV2LinkedSender>;
+
   try {
     decoded = decodeSenderThread({
       environmentId: decodeURIComponent(environmentId),
@@ -283,6 +299,7 @@ const withSenderThread = (
   } catch {
     return invocation;
   }
+
   return Option.isNone(decoded)
     ? invocation
     : { ...invocation, client: { ...invocation.client, senderThread: decoded.value } };
@@ -302,6 +319,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
+
   const settingsFlags = serverSettings.getSettings.pipe(
     Effect.map((settings) => ({
       linkedEnvironments: settings.linkedEnvironmentsEnabled,
@@ -314,9 +332,11 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       workflows: false,
     })),
   );
+
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
+
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
   // `notifications/events/terminated`, which cutting the body here would lose.
@@ -326,11 +346,17 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     client: McpInvocationContext.McpClientCaller | undefined,
   ) => {
     const body = response.body;
-    if (client === undefined || Option.isNone(sessions) || body._tag !== "Stream") return response;
+
+    if (client === undefined || Option.isNone(sessions) || !Predicate.isTagged(body, "Stream")) {
+      return response;
+    }
+
     if (request.headers["mcp-method"] === "events/stream") return response;
+
     const invalidated = sessions.value
       .awaitInvalidation(AuthSessionId.make(client.sessionId))
       .pipe(Effect.ignore);
+
     return HttpServerResponse.setBody(
       response,
       HttpBody.stream(
@@ -340,6 +366,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       ),
     );
   };
+
   // Every request reads it, and a remote added mid-thread shows the tools within a minute.
   const forgeOfThread = yield* Cache.make({
     capacity: 1_000,
@@ -356,16 +383,19 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.orElseSucceed(() => undefined),
           ),
   });
+
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
     const authorization = request.headers.authorization;
     const token = parseBearerToken(request) ?? "";
+
     const invocation =
       (yield* registry.resolve(token)) ??
       (Option.isSome(clients) && token.length > 0
         ? yield* clients.value.authenticate(request)
         : undefined);
+
     if (!invocation) {
       yield* Effect.logWarning("rejected MCP request with an unusable credential", {
         reason:
@@ -377,42 +407,58 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
                 ? "missing_bearer_token"
                 : "unknown_or_expired_token",
       });
+
       return unauthorized({
         request,
         presentedToken: token.length > 0,
         offerOAuth: Option.isSome(clients) && !looksLikeProviderToken(token),
       });
     }
+
     const asked = withModeLimit(withSenderThread(invocation, request), request);
+
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
     const { linkedEnvironments, agentFeedback, workflows } = yield* settingsFlags;
+
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
+
     const forge =
       limited.thread === undefined
         ? undefined
         : yield* Cache.get(forgeOfThread, limited.thread.threadId);
+
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
-    return {
+
+    const scope: Types.Mutable<McpInvocationContext.McpInvocationScope> = {
       ...limited,
       linkedEnvironments,
       agentFeedback,
       workflows,
       origin,
-      ...(forge === undefined ? {} : { forge }),
-      ...(toolExposure === undefined ? {} : { toolExposure }),
     };
+
+    if (forge !== undefined) scope.forge = forge;
+
+    if (toolExposure !== undefined) scope.toolExposure = toolExposure;
+
+    return scope;
   });
+
   // Untraced: a span here would wrap the tool call; the HTTP server span already covers it.
   return Effect.fnUntraced(function* (httpEffect) {
     const request = yield* HttpServerRequest.HttpServerRequest;
+
     // The transport allows no browser Origin; refuse it before credentials, as the MCP spec requires.
     if (request.headers.origin !== undefined) return HttpServerResponse.empty({ status: 403 });
     const admitted = yield* authenticateRequest(request);
+
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
+
     return yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
       Effect.map(normalizeMcpHttpResponse),
@@ -437,6 +483,7 @@ const layerMcpAuthMiddleware = HttpRouter.middleware<{
 /** Claude Code spills oversized results to files, losing locators; bound both text and its preferred structuredContent. */
 export const MAX_SNAPSHOT_TEXT_BYTES = 20_000;
 const MAX_SNAPSHOT_VISIBLE_TEXT_CHARS = 8_000;
+
 // Page text and the ARIA tree both shrink to this before either drops below it.
 const SNAPSHOT_TEXT_FLOOR_CHARS = 2_000;
 const MAX_SNAPSHOT_LOG_ENTRIES = 40;
@@ -445,36 +492,40 @@ const MAX_SNAPSHOT_IDENTIFIER_CHARS = 2_048;
 
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const utf8Length = (text: string) => Buffer.byteLength(text, "utf8");
+
 const cutText = (text: string, max: number) => {
   if (text.length <= max) return text;
   // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
   const last = text.charCodeAt(max - 1);
+
   return `${text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max)}…`;
 };
 
-const cutEntryStrings = <A>(entry: A): A =>
-  typeof entry === "object" && entry !== null
-    ? (Object.fromEntries(
+const cutEntryStrings = (entry: Schema.Json): Schema.Json =>
+  entry === null ||
+  Predicate.isString(entry) ||
+  Predicate.isNumber(entry) ||
+  Predicate.isBoolean(entry)
+    ? entry
+    : Object.fromEntries(
         Object.entries(entry).map(([key, value]) => [
           key,
-          typeof value === "string" ? cutText(value, MAX_SNAPSHOT_LOG_TEXT_CHARS) : value,
+          Predicate.isString(value) ? cutText(value, MAX_SNAPSHOT_LOG_TEXT_CHARS) : value,
         ]),
-      ) as A)
-    : entry;
+      );
 
-const hasLongString = (entry: unknown, max: number) =>
-  typeof entry === "object" &&
-  entry !== null &&
-  Object.values(entry).some((value) => typeof value === "string" && value.length > max);
+const hasLongString = (entry: Schema.Json, max: number) =>
+  Predicate.isObjectOrArray(entry) &&
+  Object.values(entry).some((value) => Predicate.isString(value) && value.length > max);
 
 type SnapshotMetadata = {
   readonly url: string;
   readonly title: string;
   readonly visibleText: string;
-  readonly consoleEntries: ReadonlyArray<unknown>;
-  readonly networkEntries: ReadonlyArray<unknown>;
-  readonly actionTimeline: ReadonlyArray<unknown>;
-  readonly [key: string]: unknown;
+  readonly consoleEntries: ReadonlyArray<Schema.Json>;
+  readonly networkEntries: ReadonlyArray<Schema.Json>;
+  readonly actionTimeline: ReadonlyArray<Schema.Json>;
+  readonly [key: string]: Schema.Json;
 };
 
 const halveToFloor = (chars: number) =>
@@ -485,26 +536,33 @@ const halveToFloor = (chars: number) =>
 const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
   const omitted: Array<string> = [];
   const { accessibilityTree, ...withoutTree } = metadata;
-  const ariaTree = typeof accessibilityTree === "string" ? accessibilityTree : undefined;
+  const ariaTree = Predicate.isString(accessibilityTree) ? accessibilityTree : undefined;
+
   if (accessibilityTree !== undefined && ariaTree === undefined) {
     omitted.push("accessibilityTree (use preview_evaluate)");
   }
-  const tail = <A>(entries: ReadonlyArray<A>, label: string) => {
+
+  const tail = (entries: ReadonlyArray<Schema.Json>, label: string) => {
     if (entries.length > MAX_SNAPSHOT_LOG_ENTRIES) {
       omitted.push(`${entries.length - MAX_SNAPSHOT_LOG_ENTRIES} older ${label}`);
     }
+
     const kept = entries.slice(-MAX_SNAPSHOT_LOG_ENTRIES);
+
     if (kept.some((entry) => hasLongString(entry, MAX_SNAPSHOT_LOG_TEXT_CHARS))) {
       omitted.push(`${label} text after ${MAX_SNAPSHOT_LOG_TEXT_CHARS} characters`);
     }
+
     return kept.map(cutEntryStrings);
   };
+
   if (
     metadata.url.length > MAX_SNAPSHOT_IDENTIFIER_CHARS ||
     metadata.title.length > MAX_SNAPSHOT_IDENTIFIER_CHARS
   ) {
     omitted.push(`url or title after ${MAX_SNAPSHOT_IDENTIFIER_CHARS} characters`);
   }
+
   const bounded = {
     ...withoutTree,
     url: cutText(metadata.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
@@ -516,25 +574,34 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
 
   // Per-field character caps can still exceed the total byte ceiling.
   const shedOrder = ["actionTimeline", "networkEntries", "consoleEntries"] as const;
+
   const lists: Record<(typeof shedOrder)[number], ReadonlyArray<unknown>> = {
     consoleEntries: bounded.consoleEntries,
     networkEntries: bounded.networkEntries,
     actionTimeline: bounded.actionTimeline,
   };
+
   const dropped: Record<(typeof shedOrder)[number], number> = {
     consoleEntries: 0,
     networkEntries: 0,
     actionTimeline: 0,
   };
+
   let visibleTextChars = Math.min(metadata.visibleText.length, MAX_SNAPSHOT_VISIBLE_TEXT_CHARS);
   let ariaTreeChars = Math.min(ariaTree?.length ?? 0, 20_000);
-  const value = () => ({
-    ...bounded,
-    ...(ariaTree === undefined ? {} : { accessibilityTree: cutText(ariaTree, ariaTreeChars) }),
-    visibleText: cutText(metadata.visibleText, visibleTextChars),
-    ...lists,
-  });
+
+  const value = () =>
+    ariaTree === undefined
+      ? { ...bounded, visibleText: cutText(metadata.visibleText, visibleTextChars), ...lists }
+      : {
+          ...bounded,
+          accessibilityTree: cutText(ariaTree, ariaTreeChars),
+          visibleText: cutText(metadata.visibleText, visibleTextChars),
+          ...lists,
+        };
+
   let text = encodeJsonText(value());
+
   while (utf8Length(text) > MAX_SNAPSHOT_TEXT_BYTES) {
     // Logs shed first, oldest first. Below the floors, the locator-bearing tree goes last.
     const key =
@@ -548,7 +615,9 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
             : ariaTreeChars > 0
               ? "accessibilityTree"
               : undefined);
+
     if (key === undefined) break;
+
     if (key === "visibleText") {
       visibleTextChars = halveToFloor(visibleTextChars);
     } else if (key === "accessibilityTree") {
@@ -558,21 +627,26 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
       dropped[key] += lists[key].length - keep;
       lists[key] = keep === 0 ? [] : lists[key].slice(-keep);
     }
+
     text = encodeJsonText(value());
   }
+
   if (visibleTextChars < metadata.visibleText.length) {
     omitted.push(
       `visibleText after ${visibleTextChars} characters (use preview_evaluate for more)`,
     );
   }
+
   if (ariaTree !== undefined && ariaTreeChars < ariaTree.length) {
     omitted.push(`accessibilityTree after ${ariaTreeChars} characters`);
   }
+
   for (const key of shedOrder) {
     if (dropped[key] > 0) {
       omitted.push(`${dropped[key]} of ${bounded[key].length} ${key}`);
     }
   }
+
   return { value: value(), text, omitted };
 };
 
@@ -595,6 +669,7 @@ const screenshotSiteSlug = (rawUrl: string): string => {
       .replace(/^-+|-+$/g, "")
       .slice(0, MAX_SCREENSHOT_SITE_SLUG_LENGTH)
       .replace(/-+$/g, "");
+
     return slug || "site";
   } catch {
     return "site";
@@ -617,6 +692,7 @@ const saveScreenshot = Effect.fn("McpHttpServer.saveScreenshot")(function* (
     Effect.andThen(fileSystem.writeFile(screenshotPath, data)),
     Effect.mapError((cause) => new PreviewScreenshotSaveError({ screenshotPath, cause })),
   );
+
   return screenshotPath;
 });
 
@@ -631,15 +707,20 @@ const advertisedArgumentsOnly = (tool: Tool.Any) => {
   const { properties } = advertisedJsonSchema(tool);
   const accepted = new Set(Predicate.isObject(properties) ? Object.keys(properties) : []);
   const acceptedText = [...accepted].join(", ") || "none";
+
   return Schema.Record(Schema.String, Schema.Unknown).check(
     Schema.makeFilter((input) => {
       const unknown = Object.keys(input).filter((key) => !accepted.has(key));
+
       if (unknown.length === 0) return undefined;
+
       const named = unknown
         .slice(0, MAX_NAMED_ARGUMENTS)
         .map((key) => JSON.stringify(cutText(key, MAX_ARGUMENT_NAME_CHARS)));
+
       const more =
         unknown.length > named.length ? ` and ${unknown.length - named.length} more` : "";
+
       return `Unknown argument${unknown.length === 1 ? "" : "s"} ${named.join(", ")}${more}. Accepted arguments: ${acceptedText}.`;
     }),
   );
@@ -648,8 +729,8 @@ const advertisedArgumentsOnly = (tool: Tool.Any) => {
 /** Decode with the advertised JSON codec, which permits null for optional fields that the raw schema rejects. */
 const decodeAsAdvertised = <Tools extends Record<string, Tool.Any>>(
   toolkit: Toolkit.Toolkit<Tools>,
-): Toolkit.Toolkit<Tools> =>
-  Toolkit.make(
+): Toolkit.Toolkit<Tools> => {
+  const rebuilt = Toolkit.make(
     ...Object.values(toolkit.tools).map((tool) =>
       tool.setParameters(
         advertisedArgumentsOnly(tool).pipe(
@@ -657,11 +738,15 @@ const decodeAsAdvertised = <Tools extends Record<string, Tool.Any>>(
         ),
       ),
     ),
-  ) as unknown as Toolkit.Toolkit<Tools>;
+  );
 
-const parameterValidationMessage = (error: unknown) =>
-  AiError.isAiError(error) && error.reason._tag === "ToolParameterValidationError"
-    ? error.reason.message
+  // SAFETY: each tool keeps its name and only its parameter decoding changes, so the keys still match Tools.
+  return rebuilt as never;
+};
+
+const parameterValidationMessage = (cause: unknown) =>
+  AiError.isAiError(cause) && Predicate.isTagged(cause.reason, "ToolParameterValidationError")
+    ? cause.reason.message
     : undefined;
 
 const isPreviewAutomationError = Schema.is(PreviewAutomationError);
@@ -673,15 +758,17 @@ const previewSnapshotFailure = Effect.fn("previewSnapshotFailure")(function <E>(
   if (Cause.hasInterrupts(cause) || cause.reasons.some(Cause.isDieReason)) {
     return Effect.failCause(cause).pipe(Effect.orDie);
   }
+
   const failures = cause.reasons.filter(Cause.isFailReason);
   const firstFailure = failures[0]?.error;
+
   const errorTag =
-    typeof firstFailure === "object" &&
-    firstFailure !== null &&
+    Predicate.isObjectOrArray(firstFailure) &&
     "_tag" in firstFailure &&
-    typeof firstFailure._tag === "string"
+    Predicate.isString(firstFailure._tag)
       ? firstFailure._tag
       : "PreviewSnapshotError";
+
   // Preview errors contain server-authored recovery guidance, never page output.
   const message =
     isPreviewAutomationError(firstFailure) ||
@@ -689,19 +776,19 @@ const previewSnapshotFailure = Effect.fn("previewSnapshotFailure")(function <E>(
     isOrchestratorMcpFailure(firstFailure)
       ? firstFailure.message
       : parameterValidationMessage(firstFailure);
+
   const result = new McpSchema.CallToolResult({
     isError: true,
     structuredContent: {
-      error: {
-        _tag: errorTag,
-        operation: "snapshot",
-        failureCount: failures.length,
-        ...(message === undefined ? {} : { message }),
-      },
+      error:
+        message === undefined
+          ? { _tag: errorTag, operation: "snapshot", failureCount: failures.length }
+          : { _tag: errorTag, operation: "snapshot", failureCount: failures.length, message },
     },
     // Some clients show only the text content and others only structuredContent, so both carry it.
     content: [{ type: "text", text: `Preview snapshot failed: ${message ?? `${errorTag}.`}` }],
   });
+
   return Effect.logWarning("preview snapshot failed", {
     operation: "snapshot",
     errorTag,
@@ -713,9 +800,11 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
   const server = yield* McpServer.McpServer;
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   const threads = yield* ThreadManagementService.ThreadManagementService;
+
   const saveServices = yield* Effect.context<
     ServerConfig.ServerConfig | FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom
   >();
+
   const built = yield* decodeAsAdvertised(PreviewSnapshotToolkit);
   const tool = PreviewSnapshotTool;
   yield* server.addTool({
@@ -741,6 +830,7 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
           fiber.context,
           McpInvocationContext.McpInvocationContext,
         );
+
         return built.handle("preview_snapshot", payload).pipe(
           Stream.unwrap,
           Stream.run(Sink.last()),
@@ -750,6 +840,7 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.flatMap(({ encodedResult }) =>
             Effect.gen(function* () {
+              // SAFETY: encodedResult is preview_snapshot's success, encoded by its result schema.
               const snapshot = encodedResult as SnapshotMetadata & {
                 readonly url: string;
                 readonly screenshot: {
@@ -760,19 +851,23 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                 };
                 readonly fullScreenshot?: { readonly data: string };
               };
+
               const { screenshot, fullScreenshot, ...page } = snapshot;
               const includeImage = payload?.includeImage === true;
               const needsPixels = payload?.save === true || includeImage;
+
               if (needsPixels && (screenshot.mimeType !== "image/png" || !screenshot.data)) {
                 return yield* new OrchestratorMcpFailure({
                   code: "invalid_request",
                   message: "Preview snapshot did not contain requested PNG pixels.",
                 });
               }
+
               const png =
                 needsPixels && screenshot.data
                   ? new Uint8Array(Buffer.from(screenshot.data, "base64"))
                   : undefined;
+
               const screenshotPath =
                 payload?.save === true && png
                   ? yield* saveScreenshot(
@@ -782,28 +877,43 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                         : png,
                     )
                   : undefined;
+
               // Providers replay images on later requests, and some reject them; include images only when requested.
               if (screenshotPath !== undefined && !includeImage) {
                 const saved = {
                   url: cutText(snapshot.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
                   screenshotPath,
                 };
+
                 return new McpSchema.CallToolResult({
                   isError: false,
                   structuredContent: saved,
                   content: [{ type: "text", text: encodeJsonText(saved) }],
                 });
               }
-              const metadata = {
-                ...page,
-                screenshot: {
-                  mimeType: "image/png" as const,
-                  width: screenshot.width,
-                  height: screenshot.height,
-                },
-                ...(screenshotPath === undefined ? {} : { screenshotPath }),
-              };
+
+              const metadata =
+                screenshotPath === undefined
+                  ? {
+                      ...page,
+                      screenshot: {
+                        mimeType: "image/png" as const,
+                        width: screenshot.width,
+                        height: screenshot.height,
+                      },
+                    }
+                  : {
+                      ...page,
+                      screenshot: {
+                        mimeType: "image/png" as const,
+                        width: screenshot.width,
+                        height: screenshot.height,
+                      },
+                      screenshotPath,
+                    };
+
               const bounded = boundSnapshotMetadata(metadata);
+
               return new McpSchema.CallToolResult({
                 isError: false,
                 structuredContent:
@@ -850,7 +960,7 @@ interface ImageToolResult {
     readonly width: number;
     readonly height: number;
   };
-  readonly [key: string]: unknown;
+  readonly [key: string]: Schema.Json;
 }
 
 /** Expose only undescribed failures' tags; remote messages may contain renderer or device output. */
@@ -860,37 +970,39 @@ const imageToolFailure =
     if (Cause.hasInterrupts(cause) || cause.reasons.some(Cause.isDieReason)) {
       return Effect.failCause(cause).pipe(Effect.orDie);
     }
+
     const failures = cause.reasons.filter(Cause.isFailReason);
     const firstFailure = failures[0]?.error;
+
     const errorTag =
-      typeof firstFailure === "object" &&
-      firstFailure !== null &&
+      Predicate.isObjectOrArray(firstFailure) &&
       "_tag" in firstFailure &&
-      typeof firstFailure._tag === "string"
+      Predicate.isString(firstFailure._tag)
         ? firstFailure._tag
         : `${toolName}Error`;
+
     const message =
-      typeof failureText === "string" || failures[0] === undefined
+      Predicate.isString(failureText) || failures[0] === undefined
         ? undefined
         : failureText(failures[0].error);
+
     const result = new McpSchema.CallToolResult({
       isError: true,
       structuredContent: {
-        error: {
-          _tag: errorTag,
-          operation,
-          failureCount: failures.length,
-          ...(message === undefined ? {} : { message }),
-        },
+        error:
+          message === undefined
+            ? { _tag: errorTag, operation, failureCount: failures.length }
+            : { _tag: errorTag, operation, failureCount: failures.length, message },
       },
       // Some clients show only the text content and others only structuredContent, so both carry it.
       content: [
         {
           type: "text",
-          text: typeof failureText === "string" ? failureText : (message ?? `${toolName} failed.`),
+          text: Predicate.isString(failureText) ? failureText : (message ?? `${toolName} failed.`),
         },
       ],
     });
+
     return Effect.logWarning(`${toolName} failed`, {
       operation,
       errorTag,
@@ -943,12 +1055,15 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
           fiber.context,
           McpInvocationContext.McpInvocationContext,
         );
+
         return provide(handle(payload)).pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.matchCauseEffect({
             onFailure: imageToolFailure(tool.name, operation, failureText),
             onSuccess: ({ encodedResult }) => {
+              // SAFETY: image tools' success schemas encode to a PNG screenshot plus JSON details.
               const { screenshot, ...rest } = encodedResult as ImageToolResult;
+
               const metadata = {
                 ...rest,
                 screenshot: {
@@ -957,6 +1072,7 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
                   height: screenshot.height,
                 },
               };
+
               return Effect.succeed(
                 new McpSchema.CallToolResult({
                   isError: false,
@@ -1000,7 +1116,8 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
           ? error.message
           : (parameterValidationMessage(error) ?? "Device screenshot failed.");
       }
-      return error._tag === "DeviceOperationError" && error.reason === "hub_rejected"
+
+      return Predicate.isTagged(error, "DeviceOperationError") && error.reason === "hub_rejected"
         ? `${error.message} Call device_list to check the device state, and device_open if it needs to be reopened.`
         : error.message;
     },
@@ -1049,36 +1166,44 @@ const HANDOFF_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /** Tool actions that hand work over with only a `{ sequence }` result; the input names the thread. */
-const INPUT_TARGET_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
-  t3_queue: new Set(["edit", "promote_to_steer"]),
-  t3_pending_request: new Set(["respond"]),
-};
+const INPUT_TARGET_ACTIONS = new Map([
+  ["t3_queue", new Set(["edit", "promote_to_steer"])],
+  ["t3_pending_request", new Set(["respond"])],
+]);
 
 /** Tool actions that hand work over and name the receiving thread in their result. */
-const RESULT_TARGET_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
-  t3_thread_transfer: new Set(["fork", "merge_back"]),
-};
+const RESULT_TARGET_ACTIONS = new Map([["t3_thread_transfer", new Set(["fork", "merge_back"])]]);
 
 const hasAction = (
-  actions: Readonly<Record<string, ReadonlySet<string>>>,
+  actions: ReadonlyMap<string, ReadonlySet<string>>,
   tool: string,
-  args: unknown,
+  args: Schema.Json,
 ) =>
-  actions[tool]?.has(String((args as { readonly action?: unknown } | null | undefined)?.action)) ===
-  true;
+  actions
+    .get(tool)
+    ?.has(String(Predicate.hasProperty(args, "action") ? args.action : undefined)) === true;
 
-const isInputTargetHandoff = (tool: string, args: unknown) =>
+const isInputTargetHandoff = (tool: string, args: Schema.Json) =>
   hasAction(INPUT_TARGET_ACTIONS, tool, args);
 
 const resultThreadKeys = ["childThreadId", "targetThreadId", "boundThreadId", "threadId"] as const;
 
 /** Thread ids a handoff tool result names: the thread that received the work. */
-const resultThreadIds = (content: unknown): ReadonlyArray<string> => {
-  if (typeof content !== "object" || content === null) return [];
-  const record = content as Readonly<Record<string, unknown>>;
-  if (Array.isArray(record.threads)) return record.threads.flatMap(resultThreadIds);
-  const key = resultThreadKeys.find((candidate) => typeof record[candidate] === "string");
-  return key === undefined ? [] : [record[key] as string];
+const resultThreadIds = (
+  content: McpSchema.CallToolResult["structuredContent"],
+): ReadonlyArray<string> => {
+  if (!Predicate.isObjectOrArray(content)) return [];
+  const threads = Predicate.hasProperty(content, "threads") ? content.threads : undefined;
+
+  if (Array.isArray(threads)) return threads.flatMap(resultThreadIds);
+
+  for (const key of resultThreadKeys) {
+    const threadId = Predicate.hasProperty(content, key) ? content[key] : undefined;
+
+    if (Predicate.isString(threadId)) return [threadId];
+  }
+
+  return [];
 };
 
 /**
@@ -1087,13 +1212,15 @@ const resultThreadIds = (content: unknown): ReadonlyArray<string> => {
  */
 const handoffTargetIds = (
   tool: string,
-  args: unknown,
+  args: Schema.Json,
   result: McpSchema.CallToolResult | undefined,
 ): ReadonlyArray<string> => {
   if (!isInputTargetHandoff(tool, args)) return resultThreadIds(result?.structuredContent);
+
   if (result === undefined || toolOutcome(result).outcome !== "ok") return [];
-  const threadId = (args as { readonly threadId?: unknown } | null | undefined)?.threadId;
-  return typeof threadId === "string" ? [threadId] : [];
+  const threadId = Predicate.hasProperty(args, "threadId") ? args.threadId : undefined;
+
+  return Predicate.isString(threadId) ? [threadId] : [];
 };
 
 /** Tool analytics must never include IDs, prompts or free text. */
@@ -1102,22 +1229,27 @@ const withToolAnalytics =
   Effect.fnUntraced(function* <A, E, R>(registration: Effect.Effect<A, E, R>) {
     const server = yield* McpServer.McpServer;
     const analytics = yield* Effect.serviceOption(AnalyticsService.AnalyticsService);
+
     if (Option.isNone(analytics)) return yield* registration;
     const registry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
+
     const shellOf = (threadId: string) =>
       Option.isNone(threads)
         ? Effect.succeed(null)
         : threads.value
             .getThreadShell(ThreadId.make(threadId))
             .pipe(Effect.orElseSucceed(() => null));
+
     // Delegation depth: parents walked from the caller, capped.
     const depthOf =
       /* Request instrumentation already owns the span; keep this helper in that context. */
       Effect.fnUntraced(function* (thread: AgentThread) {
         let depth = 0;
+
         let parentId =
           thread.lineage.relationshipToParent === "subagent" ? thread.lineage.parentThreadId : null;
+
         while (parentId !== null && depth < MAX_REPORTED_DEPTH) {
           depth += 1;
           const parent = yield* shellOf(parentId);
@@ -1126,28 +1258,35 @@ const withToolAnalytics =
               ? parent.lineage.parentThreadId
               : null;
         }
+
         return depth;
       });
+
     // Whether the caller's active run was started by a scheduled task.
     const scheduledRunOf = (threadId: string, runId: RunId | null) =>
       Option.isNone(threads) || runId === null
         ? Effect.succeed(false)
         : Effect.gen(function* () {
             const id = ThreadId.make(threadId);
+
             const { runs } = yield* threads.value.getThreadRecords(id, ["runs"], {
               runIds: [runId],
             });
+
             const run = runs.find((candidate) => candidate.id === runId);
+
             if (run === undefined) return false;
             const messages = yield* threads.value.getMessagesById(id, [run.userMessageId]);
+
             return messages.get(run.userMessageId)?.scheduledTaskId !== undefined;
           }).pipe(Effect.orElseSucceed(() => false));
+
     const record =
       /* Request instrumentation already owns the span; keep this helper in that context. */
       Effect.fnUntraced(
         function* (
           tool: string,
-          args: unknown,
+          args: Schema.Json,
           result: McpSchema.CallToolResult | undefined,
           durationMs: number,
         ) {
@@ -1155,55 +1294,67 @@ const withToolAnalytics =
             HANDOFF_TOOLS.has(tool) ||
             isInputTargetHandoff(tool, args) ||
             hasAction(RESULT_TARGET_ACTIONS, tool, args);
+
           const outcome = toolOutcome(result);
+
           // Agents call status, read, and preview tools in tight loops, so an
           // event per successful call floods analytics. Only failures count there.
           if (!handoff && outcome.outcome === "ok") return;
+
           // Client credentials (no calling thread) report an unknown caller.
           const invocation = Option.getOrUndefined(
             yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
           )?.thread;
+
           const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
+
           // Only handoff tools pay for thread lookups; the rest report the
           // caller's provider from the credential.
           const caller =
             handoff && invocation !== undefined
               ? ((yield* shellOf(invocation.threadId)) ?? undefined)
               : undefined;
+
           const targetIds = handoff
             ? [...new Set(handoffTargetIds(tool, args, result))].filter(
                 (threadId) => threadId !== invocation?.threadId,
               )
             : [];
+
           const targets = yield* Effect.forEach(targetIds, shellOf);
-          for (const properties of agentToolProperties({
+
+          const propertiesInput: Types.Mutable<Parameters<typeof agentToolProperties>[0]> = {
             tool,
             providers,
             caller,
-            ...(invocation === undefined
-              ? {}
-              : { callerProviderInstanceId: invocation.providerInstanceId }),
-            ...(caller === undefined || invocation === undefined
-              ? {}
-              : {
-                  callerDepth: yield* depthOf(caller),
-                  callerScheduledRun: yield* scheduledRunOf(
-                    invocation.threadId,
-                    caller.activeRunId,
-                  ),
-                }),
             targets: targets.filter((thread) => thread !== null),
             outcome,
-            ...(handoff
-              ? { settings: handoffSettings(tool, args, result?.structuredContent) }
-              : {}),
             durationMs,
-          })) {
+          };
+
+          if (invocation !== undefined) {
+            propertiesInput.callerProviderInstanceId = invocation.providerInstanceId;
+          }
+
+          if (caller !== undefined && invocation !== undefined) {
+            propertiesInput.callerDepth = yield* depthOf(caller);
+            propertiesInput.callerScheduledRun = yield* scheduledRunOf(
+              invocation.threadId,
+              caller.activeRunId,
+            );
+          }
+
+          if (handoff) {
+            propertiesInput.settings = handoffSettings(tool, args, result?.structuredContent);
+          }
+
+          for (const properties of agentToolProperties(propertiesInput)) {
             yield* analytics.value.record("mcp.tool.invoked", properties);
           }
         },
         (effect, _tool, _args, _result, _durationMs) => effect.pipe(Effect.ignoreCause),
       );
+
     const recordingServer = McpServer.McpServer.of({
       ...server,
       addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
@@ -1213,11 +1364,14 @@ const withToolAnalytics =
             /* Request instrumentation already owns the span; keep this helper in that context. */
             Effect.fnUntraced(function* (payload) {
               const startedAt = yield* Clock.currentTimeMillis;
+
               return yield* options.handle(payload).pipe(
                 Effect.onExit((exit) => {
-                  const result = exit._tag === "Success" ? exit.value : undefined;
+                  const result = Exit.isSuccess(exit) ? exit.value : undefined;
+
                   // A call that asks for input is retried with it, and that call is the one counted.
                   if (result instanceof McpSchema.InputRequired) return Effect.void;
+
                   // Handoff tools look up threads to record; the response must not wait on them.
                   return Clock.currentTimeMillis.pipe(
                     Effect.flatMap((endedAt) =>
@@ -1232,6 +1386,7 @@ const withToolAnalytics =
         });
       }),
     });
+
     return yield* registration.pipe(Effect.provideService(McpServer.McpServer, recordingServer));
   });
 
@@ -1244,23 +1399,29 @@ const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
 /** A screenshot tool's images and details, in the shape an MCP result takes on a tool item. */
 const isCallToolResult = Schema.is(McpSchema.CallToolResult);
 
-function screenshotToolOutput(result: unknown): Record<string, unknown> | undefined {
+function screenshotToolOutput(
+  result: McpSchema.CallToolResult | McpSchema.InputRequired,
+): ReturnType<typeof compactT3McpToolOutput> {
   if (!isCallToolResult(result) || result.isError === true) return undefined;
+
   const images = result.content.flatMap((block) => {
     if (block.type !== "image") return [];
     const data = Buffer.from(block.data).toString("base64");
+
     return data.length <= MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH
       ? [{ type: "image", mimeType: block.mimeType, data }]
       : [];
   });
+
   const details = Predicate.isObject(result.structuredContent)
-    ? (result.structuredContent as Record<string, unknown>)
+    ? result.structuredContent
     : undefined;
+
   if (images.length === 0) return details;
-  return {
-    content: images.slice(0, MAX_TOOL_OUTPUT_IMAGES),
-    ...(details === undefined ? {} : { structuredContent: details }),
-  };
+
+  return details === undefined
+    ? { content: images.slice(0, MAX_TOOL_OUTPUT_IMAGES) }
+    : { content: images.slice(0, MAX_TOOL_OUTPUT_IMAGES), structuredContent: details };
 }
 
 /**
@@ -1273,17 +1434,21 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
 ) {
   const server = yield* McpServer.McpServer;
   const mcpSessions = yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions);
+
   if (Option.isNone(mcpSessions)) {
     return yield* registration;
   }
+
   const capturingServer = McpServer.McpServer.of({
     ...server,
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
       const toolName = options.tool.name;
+
       // html_render tracks its own path/hash recovery with publish cleanup in HtmlRender.
       if (toolName === HTML_RENDER_TOOL_NAME) {
         return server.addTool(options);
       }
+
       return server.addTool({
         ...options,
         // Untraced: withToolSpans already opens a span per tool call.
@@ -1291,31 +1456,38 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
           const scopeOption = yield* Effect.serviceOption(
             McpInvocationContext.McpInvocationContext,
           );
+
           const thread = Option.getOrUndefined(scopeOption)?.thread;
+
           const epoch =
             thread === undefined
               ? undefined
               : yield* mcpSessions.value.toolResultEpoch(thread.threadId);
+
           return yield* options.handle(payload).pipe(
             Effect.onExit(
               Effect.fnUntraced(function* (exit) {
                 if (thread === undefined) return;
-                if (exit._tag === "Success" && exit.value instanceof McpSchema.InputRequired) {
+
+                if (Exit.isSuccess(exit) && exit.value instanceof McpSchema.InputRequired) {
                   return;
                 }
-                if (exit._tag === "Failure" && Cause.hasInterruptsOnly(exit.cause)) {
+
+                if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) {
                   return;
                 }
+
                 const screenshot =
-                  exit._tag === "Success" &&
+                  Exit.isSuccess(exit) &&
                   SCREENSHOT_TOOLS.has(resolveT3McpToolId(toolName) ?? toolName) &&
                   (yield* mcpSessions.value.areToolResultImagesRecovered(thread.providerInstanceId))
                     ? screenshotToolOutput(exit.value)
                     : undefined;
-                const output =
-                  exit._tag === "Success"
-                    ? (screenshot ?? compactT3McpToolOutput(toolName, exit.value))
-                    : { isError: true };
+
+                const output = Exit.isSuccess(exit)
+                  ? (screenshot ?? compactT3McpToolOutput(toolName, exit.value))
+                  : { isError: true };
+
                 if (output === undefined) return;
                 yield* mcpSessions.value.recordToolResult(
                   thread.threadId,
@@ -1331,6 +1503,7 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
       });
     }),
   });
+
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, capturingServer));
 });
 
@@ -1339,10 +1512,12 @@ const withToolSpans = Effect.fn("McpHttpServer.withToolSpans")(function* <A, E, 
   registration: Effect.Effect<A, E, R>,
 ) {
   const server = yield* McpServer.McpServer;
+
   const tracingServer = McpServer.McpServer.of({
     ...server,
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
       const name = options.tool.name;
+
       return server.addTool({
         ...options,
         // Never the current span: Toolkit.handle annotates that one with the raw arguments.
@@ -1361,6 +1536,7 @@ const withToolSpans = Effect.fn("McpHttpServer.withToolSpans")(function* <A, E, 
       });
     }),
   });
+
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, tracingServer));
 });
 
@@ -1372,9 +1548,11 @@ const withClientInput = Effect.fn("McpHttpServer.withClientInput")(function* <A,
   registration: Effect.Effect<A, E, R>,
 ) {
   const server = yield* McpServer.McpServer;
+
   const sessions = Option.getOrUndefined(
     yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions),
   );
+
   const askingServer = McpServer.McpServer.of({
     ...server,
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
@@ -1382,17 +1560,20 @@ const withClientInput = Effect.fn("McpHttpServer.withClientInput")(function* <A,
         ...options,
         handle: Effect.fnUntraced(function* (payload) {
           const request = yield* Ref.make<McpSchema.InputRequired | undefined>(undefined);
+
           const exit = yield* options
             .handle(payload)
             .pipe(
               Effect.provideService(McpClientInput.McpClientInput, { request, sessions }),
               Effect.exit,
             );
+
           return (yield* Ref.get(request)) ?? (yield* exit);
         }),
       });
     }),
   });
+
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, askingServer));
 });
 
@@ -1405,10 +1586,12 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
 >(toolkit: Toolkit.Toolkit<Tools>, registration: Effect.Effect<A, E, R>) {
   const server = yield* McpServer.McpServer;
   const tools: Record<string, Tool.Any> = toolkit.tools;
+
   const advertisingServer = McpServer.McpServer.of({
     ...server,
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
       const tool = tools[options.tool.name];
+
       return server.addTool(
         tool === undefined
           ? options
@@ -1422,6 +1605,7 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
       );
     }),
   });
+
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, advertisingServer));
 });
 
@@ -1623,12 +1807,16 @@ const isToolRegistrationEnabled = (
   initializePayload?: (typeof McpSchema.Initialize.payloadSchema)["Type"],
 ): boolean => {
   const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
+
   if (enabledWhen === undefined) return true;
+
   if (initializePayload !== undefined) return enabledWhen(initializePayload);
   const fiber = Fiber.getCurrent();
+
   const client = fiber
     ? Context.getOrUndefined(fiber.context, McpSchema.McpServerClient)
     : undefined;
+
   return enabledWhen(client?.initializePayload ?? enabledWhenFallbackClient);
 };
 
@@ -1636,6 +1824,7 @@ const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+
     return McpToolExposure.make(
       () =>
         server.tools.map(({ tool, annotations }) => ({
@@ -1658,10 +1847,12 @@ const isMcpInternalError = Schema.is(McpSchema.InternalError);
  */
 const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* () {
   const server = yield* McpServer.McpServer;
+
   const annotations = Context.make(
     McpSchema.EnabledWhen,
     McpInvocationContext.hiddenFromOutsideClients,
   );
+
   yield* server.addTool({
     tool: new McpSchema.Tool({
       name: McpToolExposure.TOOL_CALL,
@@ -1687,6 +1878,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
           fiber.context,
           McpInvocationContext.McpInvocationContext,
         );
+
         if (invocation?.thread === undefined) {
           return Effect.fail(
             new McpSchema.InvalidParams({
@@ -1694,29 +1886,31 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
             }),
           );
         }
-        const record =
-          typeof payload === "object" && payload !== null && !Array.isArray(payload)
-            ? (payload as Record<string, unknown>)
-            : undefined;
-        const name = typeof record?.name === "string" ? record.name.trim() : "";
+
+        const record = Predicate.isObject(payload) ? payload : undefined;
+
+        const name = Predicate.isString(record?.name) ? record.name.trim() : "";
+
         if (name.length === 0) {
           return Effect.fail(new McpSchema.InvalidParams({ message: "name is required." }));
         }
+
         if (name === McpToolExposure.TOOL_CALL || name === McpToolExposure.TOOL_SEARCH) {
           return Effect.fail(
             new McpSchema.InvalidParams({ message: `Cannot invoke '${name}' via tool_call.` }),
           );
         }
+
         const rawArgs = record?.arguments;
-        if (
-          rawArgs !== undefined &&
-          (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs))
-        ) {
+
+        if (rawArgs !== undefined && !Predicate.isObject(rawArgs)) {
           return Effect.fail(
             new McpSchema.InvalidParams({ message: "arguments must be a JSON object." }),
           );
         }
+
         const requestContext = Context.getOrUndefined(fiber.context, McpSchema.McpRequestContext);
+
         const client =
           Context.getOrUndefined(fiber.context, McpSchema.McpServerClient) ??
           McpSchema.McpServerClient.of({
@@ -1731,10 +1925,11 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
             },
             getClient: Effect.die("Stateless MCP requests do not expose a client RPC handle."),
           });
+
         return server
           .callTool({
             name,
-            arguments: (rawArgs as Record<string, unknown> | undefined) ?? {},
+            arguments: rawArgs ?? {},
           })
           .pipe(
             Effect.provideService(McpSchema.McpServerClient, client),
@@ -1752,6 +1947,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
                       candidate.tool.name === name &&
                       isToolRegistrationEnabled(candidate.annotations, client.initializePayload),
                   );
+
                   if (entry !== undefined) {
                     return Effect.succeed(
                       new McpSchema.CallToolResult({
@@ -1765,8 +1961,10 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
                       }),
                     );
                   }
+
                   return Effect.fail(error);
                 }
+
                 return Effect.fail(
                   isMcpInternalError(error)
                     ? error
@@ -1787,15 +1985,18 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
 const layerDeferredListing = McpServer.visibility(
   Effect.gen(function* () {
     const exposure = yield* McpToolExposure.McpToolExposure;
+
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
       const mode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
+
       if (mode === undefined || providerSessionId === undefined) {
         return target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.TOOL_CALL;
       }
+
       return exposure.isListed(providerSessionId, target, mode);
     });
   }),
@@ -1817,6 +2018,7 @@ export const layerToolSearch = Layer.mergeAll(
 const webhookPrincipal = Effect.serviceOption(McpInvocationContext.McpInvocationContext).pipe(
   Effect.flatMap((scope) => {
     const client = Option.getOrUndefined(scope)?.client;
+
     return client === undefined
       ? Effect.fail(
           new McpSchema.Forbidden({
@@ -1831,6 +2033,7 @@ const webhookPrincipal = Effect.serviceOption(McpInvocationContext.McpInvocation
 const layerWebhookTransport = Layer.unwrap(
   Effect.gen(function* () {
     const transport = McpWebhookTransport.make(yield* McpWebhookTransport.allowedHosts);
+
     return Layer.merge(
       Layer.succeed(McpServer.CallbackGuard, {
         allowsPlaintext: transport.allowsPlaintext,
@@ -1853,14 +2056,17 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Effect.gen(function* () {
     const annotations = Context.make(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
     const events = yield* MilestoneEvents.make;
+
     for (const options of events.threads) {
       yield* McpServer.registerEvent({ ...options, annotations });
     }
+
     // Listed only while Labs → Workflows is on, since no run can reach them otherwise.
     const workflowAnnotations = Context.make(
       McpSchema.EnabledWhen,
       McpInvocationContext.hiddenUnlessWorkflowEvents,
     );
+
     for (const options of events.workflows) {
       yield* McpServer.registerEvent({ ...options, annotations: workflowAnnotations });
     }

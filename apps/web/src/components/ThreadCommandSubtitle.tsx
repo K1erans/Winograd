@@ -24,9 +24,11 @@ function WorkspaceIcon(props: { variant: ThreadCommandSubtitleVariant; isWorktre
   if (props.isWorktree) {
     return <FolderGit2Icon className={COMMAND_PALETTE_META_ICON_CLASS} aria-hidden />;
   }
+
   if (props.variant === "favicon-branch-harness") {
     return <GitBranchIcon className={COMMAND_PALETTE_META_ICON_CLASS} aria-hidden />;
   }
+
   return <FolderIcon className={COMMAND_PALETTE_META_ICON_CLASS} aria-hidden />;
 }
 
@@ -46,6 +48,7 @@ export function ThreadCommandSubtitle(props: {
 }) {
   const variant = props.variant ?? THREAD_COMMAND_SUBTITLE_VARIANT;
   const isWorktree = props.worktreePath != null && props.worktreePath.trim().length > 0;
+
   const showHarness =
     variant !== "favicon-workspace" && props.driverKind != null && props.providerDisplayName;
 

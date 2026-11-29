@@ -28,14 +28,19 @@ const providerSessionId = ProviderSessionId.make("provider-session-app");
 const forkId = ThreadId.make("thread-fork");
 const unrelatedId = ThreadId.make("thread-unrelated");
 const deepForkId = (depth: number) => ThreadId.make(`thread-deep-${depth}`);
+
 const deepParent = (id: ThreadId): ThreadId | null => {
   const match = /^thread-deep-(\d+)$/.exec(id);
+
   if (match === null) return null;
   const depth = Number(match[1]);
+
   return depth === 1 ? threadId : deepForkId(depth - 1);
 };
 
-const appItem = (output: unknown): OrchestrationV2TurnItem => ({
+type DynamicToolItem = Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>;
+
+const appItem = (output: DynamicToolItem["output"]): OrchestrationV2TurnItem => ({
   id: itemId,
   threadId,
   runId: null,
@@ -77,6 +82,7 @@ function makeLayer(input: {
           set: (entry) =>
             Effect.sync(() => {
               const key = `${entry.threadId}/${entry.itemId}`;
+
               if (entry.text.trim() === "") storedContext.delete(key);
               else storedContext.set(key, entry.text);
             }),
@@ -86,6 +92,7 @@ function makeLayer(input: {
         }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: (id: ThreadId) =>
+            // SAFETY: McpAppRequests reads only the thread lineage and the provider thread ids.
             Effect.succeed({
               thread: {
                 lineage:
@@ -104,6 +111,7 @@ function makeLayer(input: {
                       : { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
               },
               providerThreads: [
+                // SAFETY: the app resolver matches provider threads by id and session id only.
                 { id: providerThreadId, providerSessionId } as OrchestrationV2ProviderThread,
               ],
             } as never),
@@ -114,6 +122,7 @@ function makeLayer(input: {
               input.live === false
                 ? Option.none()
                 : Option.some(
+                    // SAFETY: McpAppRequests reads only `mcpApps` from the live session runtime.
                     (input.mcpApps === undefined
                       ? {}
                       : {
@@ -135,6 +144,7 @@ const reason = <A, R>(effect: Effect.Effect<A, McpAppRequestError, R>) =>
 
 describe("McpAppRequests", () => {
   const calls: Array<{ server: string; tool: string }> = [];
+
   const mcpApps: ProviderAdapter.ProviderAdapterV2McpApps = {
     listTools: () =>
       Effect.succeed([
@@ -148,6 +158,7 @@ describe("McpAppRequests", () => {
     callTool: (input) =>
       Effect.sync(() => {
         calls.push({ server: input.server, tool: input.tool });
+
         return { content: [{ type: "text", text: "ok" }] };
       }),
     readResource: () => Effect.succeed({ contents: [] }),
@@ -156,12 +167,14 @@ describe("McpAppRequests", () => {
   it.effect("calls tools on the app's own server and reports their read-only hint", () =>
     Effect.gen(function* () {
       const requests = yield* McpAppRequests.McpAppRequests;
+
       const result = yield* requests.callTool({
         threadId,
         itemId,
         name: "refresh",
         arguments: {},
       });
+
       assert.deepEqual(result, { content: [{ type: "text", text: "ok" }] });
       assert.deepEqual(calls.at(-1), { server: "weather", tool: "refresh" });
       assert.deepEqual(yield* requests.toolInfo({ threadId, itemId, name: "refresh" }), {
@@ -180,12 +193,14 @@ describe("McpAppRequests", () => {
     Effect.gen(function* () {
       const requests = yield* McpAppRequests.McpAppRequests;
       const before = calls.length;
+
       for (const name of ["model_only", "unknown"]) {
         assert.equal(
           yield* reason(requests.callTool({ threadId, itemId, name, arguments: {} })),
           "tool-not-callable",
         );
       }
+
       assert.equal(calls.length, before);
     }).pipe(Effect.provide(makeLayer({ item: appItem({ t3McpApp: app }), mcpApps }))),
   );

@@ -48,8 +48,8 @@ import {
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   decodeAcpReplayTranscript,
-  makeAcpReplayCompletenessAssertion,
-  makeAcpReplayRuntime,
+  createAcpReplayCompletenessAssertion,
+  createAcpReplayRuntime,
 } from "./AcpAdapterV2.testkit.ts";
 import {
   makeProviderReplayGate,
@@ -64,6 +64,7 @@ import {
   kiroPermissionDisposition,
   makeKiroAdapterV2,
 } from "@t3tools/provider-kiro/testing";
+import { Predicate } from "effect";
 
 const testLayer = Layer.mergeAll(
   NodeServices.layer,
@@ -78,18 +79,21 @@ const testLayer = Layer.mergeAll(
 const SESSION_ID = "sess_abb5e0cf-d4a2-4360-9f03-2f8f0889a707";
 const ENABLED_KIRO_SETTINGS = Schema.decodeSync(KiroSettings)({ enabled: true });
 
-type Frame = Record<string, unknown>;
-const outbound = (method: string, params: unknown = "<any>", label = method): Frame => ({
+type Frame = Schema.JsonObject;
+
+const outbound = (method: string, params: Schema.Json = "<any>", label = method) => ({
   type: "expect_outbound",
   label,
   frame: { kind: "request", method, params },
 });
-const answer = (method: string, result: unknown, label = `${method}.result`): Frame => ({
+
+const answer = (method: string, result: Schema.Json, label = `${method}.result`) => ({
   type: "emit_inbound",
   label,
   frame: { kind: "response", method, result },
 });
-const update = (sessionUpdate: Record<string, unknown>): Frame => ({
+
+const update = (sessionUpdate: Schema.JsonObject) => ({
   type: "emit_inbound",
   label: `update.${String(sessionUpdate.sessionUpdate)}`,
   frame: {
@@ -98,7 +102,8 @@ const update = (sessionUpdate: Record<string, unknown>): Frame => ({
     params: { sessionId: SESSION_ID, update: sessionUpdate },
   },
 });
-const kiroNotification = (method: string, params: unknown): Frame => ({
+
+const kiroNotification = (method: string, params: Schema.Json) => ({
   type: "emit_inbound",
   label: method,
   frame: { kind: "notification", method, params },
@@ -152,6 +157,7 @@ const KIRO_V3_INITIALIZE_WITHOUT_EXTENSIONS = {
 };
 
 const option = (value: string, name = value) => ({ value, name });
+
 const autopilotOption = (currentValue: "on" | "off") => ({
   type: "select",
   id: "autopilot",
@@ -159,6 +165,7 @@ const autopilotOption = (currentValue: "on" | "off") => ({
   currentValue,
   options: [option("on", "Autopilot"), option("off", "Supervised")],
 });
+
 const modeOption = {
   type: "select",
   id: "mode",
@@ -167,6 +174,7 @@ const modeOption = {
   currentValue: "vibe",
   options: [option("vibe", "Default"), option("spec", "Spec"), option("plan", "Plan")],
 };
+
 // Recorded sessions without a signed-in account carry no `model` option; the
 // migration guide documents it as `configId: "model"`.
 const modelOption = (currentValue: string) => ({
@@ -202,8 +210,10 @@ const kiroModelChoice = (
           },
   },
 });
+
 const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 const CLAUDE_4_6_EFFORT_LEVELS = ["low", "medium", "high", "max"];
+
 const kiroModelOption = (currentValue: string) => ({
   type: "select",
   id: "model",
@@ -223,6 +233,7 @@ const kiroModelOption = (currentValue: string) => ({
     kiroModelChoice("claude-sonnet-4.5", "Claude Sonnet 4.5"),
   ],
 });
+
 /**
  * Kiro's effort option as kiro-cli 2.27.0 advertised it to a direct ACP probe
  * on Claude Opus 5.5: a `thought_level` select with id `effortLevel`, present
@@ -237,14 +248,17 @@ const effortOption = (currentValue: string, levels: ReadonlyArray<string>) => ({
   currentValue,
   options: levels.map((level) => option(level)),
 });
+
 const setConfig = (configId: string, value: string) =>
   outbound("session/set_config_option", { sessionId: SESSION_ID, configId, value });
-const configResult = (configOptions: ReadonlyArray<unknown>) =>
+
+const configResult = (configOptions: ReadonlyArray<Schema.JsonObject>) =>
   answer("session/set_config_option", { configOptions });
+
 const reasoning = (value: string) => [{ id: "reasoningEffort", value }];
 
 /** Kiro's `session/new` result, recorded from 2.27.0 and trimmed to what T3 reads. */
-const sessionSetup = (configOptions: ReadonlyArray<unknown>) => ({
+const sessionSetup = (configOptions: ReadonlyArray<Schema.JsonObject>) => ({
   _meta: { schemaVersion: "1.0.0", id: SESSION_ID, agentMode: "vibe", source: "local" },
   sessionId: SESSION_ID,
   modes: {
@@ -276,8 +290,8 @@ const turnPrompt = outbound("session/prompt", {
 });
 
 const openSessionFrames = (input: {
-  readonly initialize: unknown;
-  readonly configOptions: ReadonlyArray<unknown>;
+  readonly initialize: Schema.Json;
+  readonly configOptions: ReadonlyArray<Schema.JsonObject>;
 }): ReadonlyArray<Frame> => [
   outbound("initialize"),
   answer("initialize", input.initialize),
@@ -292,7 +306,7 @@ const openSessionFrames = (input: {
   }),
   answer("session/set_config_option", {
     configOptions: input.configOptions.map((entry) =>
-      (entry as { id: string }).id === "autopilot" ? autopilotOption("off") : entry,
+      entry.id === "autopilot" ? autopilotOption("off") : entry,
     ),
   }),
 ];
@@ -334,10 +348,14 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const replayDir = yield* fileSystem.makeTempDirectoryScoped({
     prefix: `t3-kiro-${input.scenario}-`,
   });
+
   const statusPath = path.join(replayDir, "status.json");
+
+  // SAFETY: decodeAcpReplayTranscript validates the fixture frames against the replay schema.
   const transcript = yield* decodeAcpReplayTranscript(
     {
       provider: KIRO_PROVIDER,
@@ -348,45 +366,83 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
     },
     KIRO_PROVIDER,
   );
+
   const instanceId = ProviderInstanceId.make(`kiro-${input.scenario}`);
+
   const scriptPath = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-replay-agent.ts", import.meta.url),
   );
-  const adapter = yield* makeKiroAdapterV2({
-    instanceId,
-    settings: ENABLED_KIRO_SETTINGS,
-    environment: {},
-    selfInvocation: yield* resolveSelfInvocation(),
-    makeRuntime: (runtimeInput) =>
-      makeAcpReplayRuntime({
-        transcript,
-        statusPath,
-        scriptPath,
-        childProcessSpawner,
-        fileSystem,
-        ...(input.replayGate === undefined ? {} : { replayGate: input.replayGate }),
-      })(runtimeInput).pipe(
-        Effect.map((runtime) =>
-          input.wrapCancel === undefined
-            ? runtime
-            : { ...runtime, cancel: input.wrapCancel(runtime.cancel) },
-        ),
-      ),
-    ...(input.testHooks === undefined ? {} : { testHooks: input.testHooks }),
-  });
+
+  const adapter = yield* makeKiroAdapterV2(
+    input.testHooks === undefined
+      ? {
+          instanceId,
+          settings: ENABLED_KIRO_SETTINGS,
+          environment: {},
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (runtimeInput) =>
+            createAcpReplayRuntime(
+              input.replayGate === undefined
+                ? { transcript, statusPath, scriptPath, childProcessSpawner, fileSystem }
+                : {
+                    transcript,
+                    statusPath,
+                    scriptPath,
+                    childProcessSpawner,
+                    fileSystem,
+                    replayGate: input.replayGate,
+                  },
+            )(runtimeInput).pipe(
+              Effect.map((runtime) =>
+                input.wrapCancel === undefined
+                  ? runtime
+                  : { ...runtime, cancel: input.wrapCancel(runtime.cancel) },
+              ),
+            ),
+        }
+      : {
+          instanceId,
+          settings: ENABLED_KIRO_SETTINGS,
+          environment: {},
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (runtimeInput) =>
+            createAcpReplayRuntime(
+              input.replayGate === undefined
+                ? { transcript, statusPath, scriptPath, childProcessSpawner, fileSystem }
+                : {
+                    transcript,
+                    statusPath,
+                    scriptPath,
+                    childProcessSpawner,
+                    fileSystem,
+                    replayGate: input.replayGate,
+                  },
+            )(runtimeInput).pipe(
+              Effect.map((runtime) =>
+                input.wrapCancel === undefined
+                  ? runtime
+                  : { ...runtime, cancel: input.wrapCancel(runtime.cancel) },
+              ),
+            ),
+          testHooks: input.testHooks,
+        },
+  );
+
   // Held frames must not outlive a failed drive and wedge teardown.
   yield* Effect.addFinalizer(() => Effect.sync(() => input.replayGate?.releaseAll()));
   const threadId = ThreadId.make(`thread-kiro-${input.scenario}`);
-  const modelSelection = {
-    instanceId,
-    model: input.model ?? "default",
-    ...(input.options === undefined ? {} : { options: input.options }),
-  };
+
+  const modelSelection =
+    input.options === undefined
+      ? { instanceId, model: input.model ?? "default" }
+      : { instanceId, model: input.model ?? "default", options: input.options };
+
   const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
     runtimeMode: input.runtimeMode ?? "approval-required",
     interactionMode: "default",
     cwd: replayDir,
   });
+
   yield* Effect.gen(function* () {
     const session = yield* adapter.openSession({
       threadId,
@@ -394,8 +450,10 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
       modelSelection,
       runtimePolicy,
     });
+
     const providerThread = yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
     const now = yield* DateTime.now;
+
     const turnInput = (
       ordinal: number,
       model: string,
@@ -403,7 +461,10 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
       text = "Say hello",
     ): ProviderAdapterV2TurnInput => {
       const suffix = `${threadId}:${ordinal}`;
-      const turnSelection = { instanceId, model, ...(options === undefined ? {} : { options }) };
+
+      const turnSelection =
+        options === undefined ? { instanceId, model } : { instanceId, model, options };
+
       return {
         appThread: {
           createdBy: "user",
@@ -446,14 +507,17 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
         runtimePolicy,
       };
     };
+
     const startTurnOn = (ordinal: number, model: string, options?: ModelSelection["options"]) =>
       session.startTurn(turnInput(ordinal, model, options));
+
     const compact = (ordinal: number) =>
       session.compactThread === undefined
         ? Effect.die("Kiro adapter does not offer compactThread")
         : session.compactThread(
             turnInput(ordinal, modelSelection.model, input.options, "/compact"),
           );
+
     yield* input.drive({
       events: session.events,
       startTurn: startTurnOn(1, modelSelection.model, input.options),
@@ -464,7 +528,7 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
     });
   }).pipe(Effect.scoped);
   // Closing the session stops the replay agent; every scripted frame must be used.
-  yield* makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
+  yield* createAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
 });
 
 const collectTurn = (events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>) =>
@@ -476,6 +540,7 @@ const collectTurn = (events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapt
 
 const terminalStatus = (events: ReadonlyArray<ProviderAdapterV2Event>) => {
   const terminal = events.find((event) => event.type === "turn.terminal");
+
   return terminal?.type === "turn.terminal" ? terminal.status : undefined;
 };
 
@@ -505,6 +570,7 @@ describe("KiroAdapterV2", () => {
           const error = Exit.isFailure(compacted) ? Cause.squash(compacted.cause) : undefined;
           assert.instanceOf(error, ProviderAdapterTurnStartError);
           assert.instanceOf(
+            // SAFETY: assert.instanceOf above proved error is a ProviderAdapterTurnStartError.
             (error as ProviderAdapterTurnStartError).cause,
             ProviderCompactionUnsupportedError,
           );
@@ -791,6 +857,7 @@ describe("KiroAdapterV2", () => {
       drive: ({ events, startTurn, respond }) =>
         Effect.gen(function* () {
           const pending = yield* Deferred.make<RuntimeRequestId>();
+
           const turn = yield* collectTurn(
             events.pipe(
               Stream.tap((event) =>
@@ -801,6 +868,7 @@ describe("KiroAdapterV2", () => {
               ),
             ),
           ).pipe(Effect.forkChild);
+
           yield* startTurn;
           yield* respond(yield* Deferred.await(pending), "acceptForSession");
           assert.equal(terminalStatus(yield* Fiber.join(turn)), "completed");
@@ -847,12 +915,15 @@ describe("KiroAdapterV2", () => {
       drive: ({ events, startTurn }) =>
         Effect.gen(function* () {
           yield* startTurn;
+
           const terminal = (yield* collectTurn(events)).find(
             (event) => event.type === "turn.terminal",
           );
+
           if (terminal?.type !== "turn.terminal" || terminal.status !== "failed") {
             return yield* Effect.die("the unavailable model must fail its turn");
           }
+
           assert.include(terminal.failure.message, "'claude-opus-9' is not available");
         }),
     }).pipe(Effect.provide(testLayer)),
@@ -866,6 +937,7 @@ describe("KiroAdapterV2 agents", () => {
     currentValue,
     options: [...modeOption.options, option("reviewer", "reviewer")],
   });
+
   const agent = (value: string) => [{ id: "mode", value }];
 
   it.effect("selects the thread's agent before its model, which the agent would replace", () =>
@@ -993,26 +1065,31 @@ describe("KiroAdapterV2 early Stop", () => {
   // Replay gates hold Kiro's frames until Stop is holding; reaching a gate's
   // label means every frame before it was handled. The test clock moves only
   // where a test adjusts it, so the 2 s bound releases a cancel nowhere else.
-  const kiroInfo = (label: string, kiro: Record<string, unknown>): Frame => ({
+  const kiroInfo = (label: string, kiro: Schema.JsonObject) => ({
     ...update({ sessionUpdate: "session_info_update", _meta: { kiro } }),
     label,
   });
+
   // Shapes recorded from Kiro 2.27 (fixtures/queued_turn/kiro_transcript.ndjson).
   const messageIdEcho = kiroInfo("message-id", {
     userMessageId: "message-2",
     kind: "user_message_id_assigned",
   });
+
   const turnStart = kiroInfo("turn-start", {
     turnStart: true,
     kind: "turn_start",
     messageId: "message-2-turn-start",
   });
-  const cancel: Frame = {
+
+  const cancel = {
     type: "expect_outbound",
     label: "session/cancel",
     frame: { kind: "notification", method: "session/cancel", params: { sessionId: SESSION_ID } },
-  };
+  } satisfies Frame;
+
   const cancelled = answer("session/prompt", { stopReason: "cancelled" });
+
   const runningProviderTurnId = (event: ProviderAdapterV2Event) =>
     event.type === "provider_turn.updated" && event.providerTurn.status === "running"
       ? event.providerTurn.id
@@ -1064,23 +1141,29 @@ describe("KiroAdapterV2 early Stop", () => {
         drive: ({ events, startTurn, interrupt }) =>
           Effect.gen(function* () {
             const running = yield* Deferred.make<ProviderTurnId>();
+
             const turn = yield* collectTurn(
               events.pipe(
                 Stream.tap((event) => {
                   const providerTurnId = runningProviderTurnId(event);
+
                   return providerTurnId === undefined
                     ? Effect.void
                     : Deferred.succeed(running, providerTurnId);
                 }),
               ),
             ).pipe(Effect.forkChild);
+
             yield* startTurn;
+
             const stop = yield* interrupt(yield* Deferred.await(running)).pipe(
               Effect.exit,
               Effect.forkChild,
             );
+
             yield* Deferred.await(cancelHeld);
             yield* input.drive({ replayGate, cancelSent, cancelWritten, stopFiber: stop });
+
             // Stop decides the run's outcome. A Stop Kiro never acknowledges leaves the
             // turn open, since Kiro may still be working, for the user to Force stop.
             if (Exit.isSuccess(yield* Fiber.join(stop))) {
@@ -1109,6 +1192,7 @@ describe("KiroAdapterV2 early Stop", () => {
           for (const [index, label] of input.gates.entries()) {
             replayGate.release(label);
             const next = input.gates[index + 1];
+
             if (next === undefined) continue;
             yield* Effect.promise(() => replayGate.waitForReached(next));
             assert.isFalse(
@@ -1116,6 +1200,7 @@ describe("KiroAdapterV2 early Stop", () => {
               `Stop must still hold its cancel after ${label}`,
             );
           }
+
           assert.isTrue(Exit.isSuccess(yield* Fiber.join(stopFiber)));
           assert.equal(yield* Deferred.isDone(cancelSent), input.expectCancel);
         }),
@@ -1328,6 +1413,7 @@ describe("KiroAdapterV2 MCP tools", () => {
             );
             yield* startTurn;
             const turn = yield* collectTurn(events);
+
             const items = turn.flatMap((event) =>
               event.type === "turn_item.updated" &&
               event.turnItem.type === "dynamic_tool" &&
@@ -1335,6 +1421,7 @@ describe("KiroAdapterV2 MCP tools", () => {
                 ? [event.turnItem]
                 : [],
             );
+
             const completed = items.at(-1);
             assert.deepEqual(
               items.map((item) => item.toolName),
@@ -1361,33 +1448,57 @@ describe("KiroAdapterV2 unknown model", () => {
       const recorded = yield* readProviderReplayTranscript(
         new URL("../testkit/fixtures/kiro_unknown_model/kiro_transcript.ndjson", import.meta.url),
       );
+
       const firstPromptAnswer = recorded.entries.findIndex(
         (entry) =>
           entry.type === "emit_inbound" &&
-          (entry.frame as { kind?: unknown; method?: unknown }).kind === "response" &&
-          (entry.frame as { method?: unknown }).method === "session/prompt",
+          Predicate.hasProperty(entry.frame, "kind") &&
+          entry.frame.kind === "response" &&
+          Predicate.hasProperty(entry.frame, "method") &&
+          entry.frame.method === "session/prompt",
       );
-      const frames = recorded.entries.slice(0, firstPromptAnswer + 1).map((entry) => {
-        const frame = entry.type === "runtime_exit" ? undefined : (entry.frame as Frame);
-        return frame?.method === "session/prompt" && frame.kind === "request"
-          ? { ...entry, frame: { ...frame, params: "<any>" } }
-          : entry;
-      });
+
+      const frames = recorded.entries
+        .slice(0, firstPromptAnswer + 1)
+        .map((entry) =>
+          entry.type !== "runtime_exit" &&
+          Predicate.hasProperty(entry.frame, "method") &&
+          entry.frame.method === "session/prompt" &&
+          Predicate.hasProperty(entry.frame, "kind") &&
+          entry.frame.kind === "request"
+            ? { ...entry, frame: { ...entry.frame, params: "<any>" } }
+            : entry,
+        );
+
       const sessionId = recorded.entries.flatMap((entry) => {
-        const frame = entry.type === "runtime_exit" ? undefined : (entry.frame as Frame);
-        const result = frame?.result as { sessionId?: unknown } | undefined;
-        return frame?.method === "session/new" && typeof result?.sessionId === "string"
+        if (
+          entry.type === "runtime_exit" ||
+          !Predicate.hasProperty(entry.frame, "method") ||
+          entry.frame.method !== "session/new" ||
+          !Predicate.hasProperty(entry.frame, "result")
+        ) {
+          return [];
+        }
+
+        const result = entry.frame.result;
+
+        return Predicate.hasProperty(result, "sessionId") && Predicate.isString(result.sessionId)
           ? [result.sessionId]
           : [];
       })[0];
+
+      const closeParams: Schema.JsonObject = sessionId === undefined ? {} : { sessionId };
+
       yield* runKiroScript({
         scenario: "unknown-model",
         model: "not-a-kiro-model",
         // As recorded: Kiro already runs on Autopilot, so T3 writes only the model.
         runtimeMode: "full-access",
         frames: [
+          // SAFETY: these entries were decoded from a recorded transcript, and runKiroScript
+          // re-validates every frame against the replay schema.
           ...(frames as ReadonlyArray<Frame>),
-          outbound("session/close", { sessionId }),
+          outbound("session/close", closeParams),
           answer("session/close", {}),
         ],
         drive: ({ events, startTurn }) =>
@@ -1395,9 +1506,11 @@ describe("KiroAdapterV2 unknown model", () => {
             yield* startTurn;
             const turn = yield* collectTurn(events);
             const terminal = turn.find((event) => event.type === "turn.terminal");
+
             if (terminal?.type !== "turn.terminal" || terminal.status !== "failed") {
               return yield* Effect.die("the unknown model must fail its turn");
             }
+
             assert.include(terminal.failure.message, "not-a-kiro-model");
             assert.include(terminal.failure.message, "is not available");
             assert.equal(terminal.failure.code, "-32000");
@@ -1455,12 +1568,14 @@ describe("Kiro permission policy", () => {
       ),
       "allow",
     );
+
     // With no one-time choice, approving would save a rule beyond the thread,
     // so the request goes to the user, whose card can still allow it.
     const alwaysOnly = writeRequest([
       { optionId: "always-accept", name: "Always allow", kind: "allow_always" },
       { optionId: "reject", name: "Deny", kind: "reject_once" },
     ]);
+
     assert.equal(kiroPermissionDisposition(fullAccess, alwaysOnly), "ask");
     assert.deepEqual(
       kiroApprovalOptions(alwaysOnly).map((option) => option.decision),

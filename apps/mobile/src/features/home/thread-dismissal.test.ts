@@ -7,15 +7,19 @@ describe("thread dismissal", () => {
     const home = Promise.withResolvers<void>();
     const sidebar = Promise.withResolvers<void>();
     const restore = vi.fn();
+
     const unregisterHome = registerThreadDismissal("env:thread", () => ({
       finished: home.promise,
       restore,
     }));
+
     const unregisterSidebar = registerThreadDismissal("env:thread", () => ({
       finished: sidebar.promise,
       restore,
     }));
+
     const command = vi.fn(async () => true);
+
     try {
       const result = withThreadDismissal("env:thread", command, Boolean);
       expect(command).not.toHaveBeenCalled();
@@ -36,19 +40,23 @@ describe("thread dismissal", () => {
     "restores dismissed rows when the command returns %s",
     async (outcome) => {
       const restore = vi.fn();
+
       const unregister = registerThreadDismissal("env:thread", () => ({
         finished: Promise.resolve(),
         restore,
       }));
+
       try {
         const result = withThreadDismissal(
           "env:thread",
           async () => {
             if (outcome === "throw") throw new Error("Disconnected");
+
             return outcome;
           },
           Boolean,
         );
+
         if (outcome === "throw") await expect(result).rejects.toThrow("Disconnected");
         else expect(await result).toBe(false);
         expect(restore).toHaveBeenCalledOnce();

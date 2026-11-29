@@ -6,6 +6,8 @@ import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Hash from "effect/Hash";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import type {
   PullRequestActor,
   PullRequestCapabilities,
@@ -42,6 +44,7 @@ function withViewerRequested<T extends { readonly reviewRequestLogins: ReadonlyA
   input: { readonly involvement: string; readonly viewer: string },
 ): T {
   const viewer = input.viewer.toLowerCase();
+
   return input.involvement === "reviewing" &&
     !item.reviewRequestLogins.some((login) => login.toLowerCase() === viewer)
     ? { ...item, reviewRequestLogins: [...item.reviewRequestLogins, input.viewer] }
@@ -91,11 +94,21 @@ const UNAVAILABLE_REQUIREMENT = {
  * cannot do on their own pull request: GitHub shows an outside contributor the reviewer control
  * and refuses the request behind it.
  */
+interface MutablePullRequestViewerPermissions {
+  stackRebase?: boolean;
+  actions: PullRequestViewerPermissions["actions"];
+  comment: boolean;
+  resolve: boolean;
+  verdicts: PullRequestViewerPermissions["verdicts"];
+  requestReviewers: boolean;
+  updateMethods?: PullRequestViewerPermissions["updateMethods"];
+  labels: boolean;
+}
+
 export function gitHubViewerPermissions(
   access: GitHubViewerAccess & Pick<GitHubRepositoryAccess, "autoMergeAllowed">,
 ): PullRequestViewerPermissions {
-  return {
-    ...(access.canWrite ? { stackRebase: true } : {}),
+  const permissions: MutablePullRequestViewerPermissions = {
     actions: [
       ...(access.canDeleteBranch === true ? (["delete-branch"] as const) : []),
       // Keep disabling available if the repository has since turned auto-merge off.
@@ -118,45 +131,52 @@ export function gitHubViewerPermissions(
     // Authors may comment on their own PRs, but GitHub rejects their approvals and change requests.
     verdicts: access.didAuthor ? (["comment"] as const) : CAPABILITIES.review.verdicts,
     requestReviewers: access.canWrite,
-    ...(access.canUpdateBranch === true ? { updateMethods: CAPABILITIES.updateMethods } : {}),
     labels: access.canTriage,
   };
+
+  if (access.canWrite) permissions.stackRebase = true;
+
+  if (access.canUpdateBranch === true) permissions.updateMethods = CAPABILITIES.updateMethods;
+
+  return permissions;
 }
 
 function gitHubProviderFailure(
   error: GitHubPullRequestApi.GitHubPullRequestApiError,
 ): PullRequestProviderFailure {
-  switch (error._tag) {
-    case "GitHubCliMissingError":
-      return { reason: "missing-tool" };
-    case "GitHubNotSignedInError":
-    case "GitHubHostDisabledError":
-    case "SettingsSecretUnresolvedError":
-    case "GitHubApiAuthenticationError":
-      return { reason: "unauthenticated" };
-    case "GitHubApiRateLimitError":
-      return {
-        reason: "rate-limited",
-        ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
-      };
-    case "SourceControlRateLimitPausedError":
-      return { reason: "rate-limited", retryAt: error.retryAt };
-    case "GitHubApiResponseError":
-      return {
+  return Match.value(error).pipe(
+    Match.tag("GitHubCliMissingError", () => ({ reason: "missing-tool" as const })),
+    Match.tags({
+      GitHubNotSignedInError: () => ({ reason: "unauthenticated" as const }),
+      GitHubHostDisabledError: () => ({ reason: "unauthenticated" as const }),
+      SettingsSecretUnresolvedError: () => ({ reason: "unauthenticated" as const }),
+      GitHubApiAuthenticationError: () => ({ reason: "unauthenticated" as const }),
+      GitHubApiRateLimitError: (rateLimit) =>
+        rateLimit.retryAt === undefined
+          ? { reason: "rate-limited" as const }
+          : { reason: "rate-limited" as const, retryAt: rateLimit.retryAt },
+      SourceControlRateLimitPausedError: (paused) => ({
+        reason: "rate-limited" as const,
+        retryAt: paused.retryAt,
+      }),
+      GitHubApiResponseError: (response) => ({
         reason:
-          error.status === 403 ||
-          (error.githubErrorTypes?.includes("FORBIDDEN") &&
-            error.githubErrorTypes.every((type) => type === "FORBIDDEN" || type === "NOT_FOUND"))
-            ? "forbidden"
-            : "failed",
-      };
-    case "GitHubApiNotFoundError":
-      return error.credential === undefined || error.credential === "app"
-        ? { reason: "not-found" }
-        : { reason: "not-found", accessHint: REPOSITORY_ACCESS_HINTS[error.credential] };
-    default:
-      return { reason: "failed" };
-  }
+          response.status === 403 ||
+          (response.githubErrorTypes?.includes("FORBIDDEN") &&
+            response.githubErrorTypes.every((type) => type === "FORBIDDEN" || type === "NOT_FOUND"))
+            ? ("forbidden" as const)
+            : ("failed" as const),
+      }),
+      GitHubApiNotFoundError: (notFound) =>
+        notFound.credential === undefined || notFound.credential === "app"
+          ? { reason: "not-found" as const }
+          : {
+              reason: "not-found" as const,
+              accessHint: REPOSITORY_ACCESS_HINTS[notFound.credential],
+            },
+    }),
+    Match.orElse(() => ({ reason: "failed" as const })),
+  );
 }
 
 const REPOSITORY_ACCESS_HINTS: Record<Exclude<GitHubCredentialSource, "app">, string> = {
@@ -173,9 +193,12 @@ function withAvatar(
   botLogins?: ReadonlySet<string>,
 ): PullRequestActor | null {
   if (actor === null) return actor;
+
   if (botLogins?.has(actor.login)) actor = { ...actor, isBot: true };
+
   if (actor.avatarUrl !== null) return actor;
   const avatarUrl = avatarsByLogin.get(actor.login) ?? loginAvatarUrl(actor.login, host);
+
   return avatarUrl === null ? actor : { ...actor, avatarUrl };
 }
 
@@ -188,19 +211,27 @@ function withWorkflowApprovals(
   unavailable: boolean,
 ): ReadonlyArray<PullRequestCheck> {
   const representedRunIds = new Set<number>();
+
   for (const check of checks) {
     if (check.status !== "action-required" || check.url === null) continue;
     const id = workflowRunIdOf(check.url);
+
     if (id !== null) representedRunIds.add(Number(id));
   }
-  const approvalChecks = runs
-    .filter((run) => !representedRunIds.has(run.id))
-    .map((run): PullRequestCheck => ({
-      name: run.name,
-      status: "action-required",
-      description: "A maintainer must approve this workflow before it can run.",
-      url: run.url,
-    }));
+
+  const approvalChecks = runs.flatMap((run): ReadonlyArray<PullRequestCheck> =>
+    representedRunIds.has(run.id)
+      ? []
+      : [
+          {
+            name: run.name,
+            status: "action-required",
+            description: "A maintainer must approve this workflow before it can run.",
+            url: run.url,
+          },
+        ],
+  );
+
   return [
     ...checks,
     ...approvalChecks,
@@ -224,21 +255,28 @@ function withUnfinishedWorkflowRuns(
   runs: ReadonlyArray<GitHubWorkflowRunApproval>,
 ): ReadonlyArray<PullRequestCheck> {
   const runningRunIds = new Set<number>();
+
   for (const check of checks) {
     if (check.status !== "pending" && check.status !== "action-required") continue;
     const id = workflowRunIdOf(check.url);
+
     if (id !== null) runningRunIds.add(Number(id));
   }
+
   return [
     ...checks,
-    ...runs
-      .filter((run) => !runningRunIds.has(run.id))
-      .map((run): PullRequestCheck => ({
-        name: run.name,
-        status: "pending",
-        description: "This workflow run has not finished.",
-        url: run.url,
-      })),
+    ...runs.flatMap((run): ReadonlyArray<PullRequestCheck> =>
+      runningRunIds.has(run.id)
+        ? []
+        : [
+            {
+              name: run.name,
+              status: "pending",
+              description: "This workflow run has not finished.",
+              url: run.url,
+            },
+          ],
+    ),
   ];
 }
 
@@ -256,7 +294,35 @@ const SEARCH_COVERAGE_CONCURRENCY = 4;
  * Whether GitHub search covers a repository. `cwd` only says where to ask, so equality ignores
  * it and `lookup`, and every checkout of a repository shares one answer.
  */
-class SearchCoverage {
+const EMPTY_WORKFLOW_RUN_APPROVALS: ReadonlyArray<GitHubWorkflowRunApproval> = [];
+
+const isRateLimitOrPauseError = (error: GitHubPullRequestApi.GitHubPullRequestApiError): boolean =>
+  Predicate.isTagged(error, "GitHubApiRateLimitError") ||
+  Predicate.isTagged(error, "SourceControlRateLimitPausedError");
+
+interface MutableCommitStats {
+  additions?: number;
+  deletions?: number;
+  changedFiles?: number;
+}
+
+type RunPullRequestActionInput = Parameters<
+  GitHubPullRequestApi.GitHubPullRequestApi["Service"]["runPullRequestAction"]
+>[0];
+
+type MutableRunPullRequestActionInput = {
+  -readonly [K in keyof RunPullRequestActionInput]: RunPullRequestActionInput[K];
+};
+
+type UpdatePullRequestInput = Parameters<
+  GitHubPullRequestApi.GitHubPullRequestApi["Service"]["updatePullRequest"]
+>[0];
+
+type MutableUpdatePullRequestInput = {
+  -readonly [K in keyof UpdatePullRequestInput]: UpdatePullRequestInput[K];
+};
+
+class SearchCoverage implements Equal.Equal {
   readonly key: string;
   readonly lookup: Effect.Effect<boolean, GitHubPullRequestApi.GitHubPullRequestApiError>;
 
@@ -269,7 +335,7 @@ class SearchCoverage {
     this.lookup = lookup;
   }
 
-  [Equal.symbol](that: unknown): boolean {
+  [Equal.symbol](that: Equal.Equal): boolean {
     return that instanceof SearchCoverage && that.key === this.key;
   }
   [Hash.symbol](): number {
@@ -291,6 +357,7 @@ export const make = Effect.gen(function* () {
     capacity: SEARCH_COVERAGE_CAPACITY,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? SEARCH_COVERAGE_TTL : Duration.zero),
   });
+
   const coverageOf = (
     input: Parameters<NonNullable<PullRequestProviderApi["listChangeRequestsAcross"]>>[0],
     repository: string,
@@ -310,6 +377,7 @@ export const make = Effect.gen(function* () {
         }),
       ).pipe(Effect.map((batch) => batch.items.length > 0)),
     );
+
   const unresolvedBySearch = Effect.fn("GitHubPullRequestProvider.unresolvedBySearch")(function* (
     input: Parameters<NonNullable<PullRequestProviderApi["listChangeRequestsAcross"]>>[0],
     batch: GitHubPullRequestApi.GitHubPullRequestSearchBatch,
@@ -321,13 +389,16 @@ export const make = Effect.gen(function* () {
       { discard: true },
     );
     const answered = new Set(batch.items.map((item) => item.repository.trim().toLowerCase()));
+
     const silent = input.repositories.filter(
       (repository) => !answered.has(repository.trim().toLowerCase()),
     );
+
     // A truncated first slice can be silent about a covered repository whose rows are just
     // older than the cut, so it vouches for none. Past the first slice silence from a covered
     // repository means its rows are older rather than absent.
     if (input.cursor === undefined && batch.truncated) return silent;
+
     return yield* Effect.filter(
       silent,
       (repository) =>
@@ -353,12 +424,12 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((pullRequest) =>
         (pullRequest.state !== "open"
           ? Effect.succeed({
-              runs: [] as ReadonlyArray<GitHubWorkflowRunApproval>,
+              runs: EMPTY_WORKFLOW_RUN_APPROVALS,
               unavailable: false,
             })
           : pullRequest.headSha == null || pullRequest.headRepositoryOwner == null
             ? Effect.succeed({
-                runs: [] as ReadonlyArray<GitHubWorkflowRunApproval>,
+                runs: EMPTY_WORKFLOW_RUN_APPROVALS,
                 unavailable: true,
               })
             : cli
@@ -372,11 +443,10 @@ export const make = Effect.gen(function* () {
                 .pipe(
                   Effect.matchEffect({
                     onFailure: (error) =>
-                      error._tag === "GitHubApiRateLimitError" ||
-                      error._tag === "SourceControlRateLimitPausedError"
+                      isRateLimitOrPauseError(error)
                         ? Effect.fail(error)
                         : Effect.succeed({
-                            runs: [] as ReadonlyArray<GitHubWorkflowRunApproval>,
+                            runs: EMPTY_WORKFLOW_RUN_APPROVALS,
                             unavailable: true,
                           }),
                     onSuccess: (runs) => Effect.succeed({ runs, unavailable: false }),
@@ -385,29 +455,37 @@ export const make = Effect.gen(function* () {
         ).pipe(
           Effect.zip(
             pullRequest.state !== "open" || pullRequest.headSha == null
-              ? Effect.succeed([] as ReadonlyArray<GitHubWorkflowRunApproval>)
+              ? Effect.succeed(EMPTY_WORKFLOW_RUN_APPROVALS)
               : cli.listUnfinishedWorkflowRuns({ ...input, headSha: pullRequest.headSha }).pipe(
                   Effect.catchIf(
-                    (error) =>
-                      error._tag !== "GitHubApiRateLimitError" &&
-                      error._tag !== "SourceControlRateLimitPausedError",
-                    () => Effect.succeed([] as ReadonlyArray<GitHubWorkflowRunApproval>),
+                    (error) => !isRateLimitOrPauseError(error),
+                    () => Effect.succeed(EMPTY_WORKFLOW_RUN_APPROVALS),
                   ),
                 ),
             { concurrent: true },
           ),
-          Effect.map(([workflowApprovals, unfinishedRuns]) => ({
-            ...pullRequest,
-            author: withAvatar(pullRequest.author, new Map(), input.host),
-            checks: withWorkflowApprovals(
-              withUnfinishedWorkflowRuns(pullRequest.checks, unfinishedRuns),
-              workflowApprovals.runs,
-              workflowApprovals.unavailable,
-            ),
-            ...(workflowApprovals.unavailable
-              ? {}
-              : { workflowApprovalsRequired: workflowApprovals.runs.length }),
-          })),
+          Effect.map(([workflowApprovals, unfinishedRuns]) =>
+            workflowApprovals.unavailable
+              ? {
+                  ...pullRequest,
+                  author: withAvatar(pullRequest.author, new Map(), input.host),
+                  checks: withWorkflowApprovals(
+                    withUnfinishedWorkflowRuns(pullRequest.checks, unfinishedRuns),
+                    workflowApprovals.runs,
+                    workflowApprovals.unavailable,
+                  ),
+                }
+              : {
+                  ...pullRequest,
+                  author: withAvatar(pullRequest.author, new Map(), input.host),
+                  checks: withWorkflowApprovals(
+                    withUnfinishedWorkflowRuns(pullRequest.checks, unfinishedRuns),
+                    workflowApprovals.runs,
+                    workflowApprovals.unavailable,
+                  ),
+                  workflowApprovalsRequired: workflowApprovals.runs.length,
+                },
+          ),
         ),
       ),
     );
@@ -495,12 +573,11 @@ export const make = Effect.gen(function* () {
 
     getChangeRequestSummary: (input) =>
       cli.getPullRequestSummary(input).pipe(
-        Effect.map((summary) => ({
-          ...summary,
-          ...(summary.author === undefined
-            ? {}
-            : { author: withAvatar(summary.author, new Map(), input.host) }),
-        })),
+        Effect.map((summary) =>
+          summary.author === undefined
+            ? { ...summary }
+            : { ...summary, author: withAvatar(summary.author, new Map(), input.host) },
+        ),
         Effect.mapError(fail("getChangeRequestSummary")),
       ),
 
@@ -519,54 +596,79 @@ export const make = Effect.gen(function* () {
 
     getChangeRequestChecks: (input) =>
       cli.revalidateChecks(input, readChecks(input)).pipe(
-        Effect.map(({ state, checks, workflowApprovalsRequired }) => ({
-          state,
-          checks,
-          ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
-        })),
+        Effect.map(({ state, checks, workflowApprovalsRequired }) =>
+          workflowApprovalsRequired === undefined
+            ? { state, checks }
+            : { state, checks, workflowApprovalsRequired },
+        ),
         Effect.mapError(fail("getChangeRequestChecks")),
       ),
 
     getChangeRequest: (input) =>
       readChecks(input).pipe(
-        Effect.map((pullRequest): ProviderChangeRequestDetail => ({
-          ...pullRequest,
-          author: withAvatar(pullRequest.author, new Map<string, string>(), input.host),
-          reviewers: [
-            ...pullRequest.reviewRequestLogins.map((login) => ({
-              login,
-              name: null,
-              avatarUrl: null,
-            })),
-            ...pullRequest.reviewRequestTeams,
-          ],
-          mergeCapabilities: pullRequest.viewerAccess.mergeCapabilities,
-          viewerPermissions: {
-            ...gitHubViewerPermissions({
-              ...pullRequest.viewerAccess,
-              canUpdateBranch: pullRequest.comparison?.viewerCanUpdate === true,
-            }),
-            maintainerEdits: pullRequest.canEditMaintainerEdits,
-          },
-          baseComparison:
-            pullRequest.comparison === null || pullRequest.comparison.behindBy === null
-              ? "unknown"
-              : pullRequest.comparison.behindBy > 0
-                ? "behind"
-                : "up-to-date",
-          ...(pullRequest.comparison?.behindBy == null
-            ? {}
-            : { behindBy: pullRequest.comparison.behindBy }),
-        })),
+        Effect.map((pullRequest): ProviderChangeRequestDetail =>
+          pullRequest.comparison?.behindBy == null
+            ? {
+                ...pullRequest,
+                author: withAvatar(pullRequest.author, new Map<string, string>(), input.host),
+                reviewers: [
+                  ...pullRequest.reviewRequestLogins.map((login) => ({
+                    login,
+                    name: null,
+                    avatarUrl: null,
+                  })),
+                  ...pullRequest.reviewRequestTeams,
+                ],
+                mergeCapabilities: pullRequest.viewerAccess.mergeCapabilities,
+                viewerPermissions: {
+                  ...gitHubViewerPermissions({
+                    ...pullRequest.viewerAccess,
+                    canUpdateBranch: pullRequest.comparison?.viewerCanUpdate === true,
+                  }),
+                  maintainerEdits: pullRequest.canEditMaintainerEdits,
+                },
+                baseComparison:
+                  pullRequest.comparison === null || pullRequest.comparison.behindBy === null
+                    ? "unknown"
+                    : pullRequest.comparison.behindBy > 0
+                      ? "behind"
+                      : "up-to-date",
+              }
+            : {
+                ...pullRequest,
+                author: withAvatar(pullRequest.author, new Map<string, string>(), input.host),
+                reviewers: [
+                  ...pullRequest.reviewRequestLogins.map((login) => ({
+                    login,
+                    name: null,
+                    avatarUrl: null,
+                  })),
+                  ...pullRequest.reviewRequestTeams,
+                ],
+                mergeCapabilities: pullRequest.viewerAccess.mergeCapabilities,
+                viewerPermissions: {
+                  ...gitHubViewerPermissions({
+                    ...pullRequest.viewerAccess,
+                    canUpdateBranch: pullRequest.comparison?.viewerCanUpdate === true,
+                  }),
+                  maintainerEdits: pullRequest.canEditMaintainerEdits,
+                },
+                baseComparison:
+                  pullRequest.comparison === null || pullRequest.comparison.behindBy === null
+                    ? "unknown"
+                    : pullRequest.comparison.behindBy > 0
+                      ? "behind"
+                      : "up-to-date",
+                behindBy: pullRequest.comparison.behindBy,
+              },
+        ),
         Effect.mapError(fail("getChangeRequest")),
       ),
 
     getChangeRequestActivity: (input) => {
       const threadRead = cli.listReviewThreadComments(input).pipe(
         Effect.catchIf(
-          (error) =>
-            error._tag !== "GitHubApiRateLimitError" &&
-            error._tag !== "SourceControlRateLimitPausedError",
+          (error) => !isRateLimitOrPauseError(error),
           () =>
             Effect.succeed({
               comments: [],
@@ -586,20 +688,30 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
+
       return Effect.all([cli.getPullRequestActivity(input), threadRead], {
         concurrency: 2,
       }).pipe(
         Effect.mapError(fail("getChangeRequestActivity")),
         Effect.map(([pullRequest, reviewThreads]): ProviderChangeRequestActivity => {
-          const commitStats = new Map(
-            pullRequest.commits.map(({ oid, additions, deletions, changedFiles }) => [
-              oid,
-              {
-                ...(additions === undefined ? {} : { additions, deletions }),
-                ...(changedFiles === undefined ? {} : { changedFiles }),
-              },
-            ]),
+          const commitStats = new Map<string, MutableCommitStats>(
+            pullRequest.commits.map(({ oid, additions, deletions, changedFiles }) => {
+              const stats: MutableCommitStats = {};
+
+              if (additions !== undefined) {
+                stats.additions = additions;
+              }
+
+              if (deletions !== undefined) {
+                stats.deletions = deletions;
+              }
+
+              if (changedFiles !== undefined) stats.changedFiles = changedFiles;
+
+              return [oid, stats];
+            }),
           );
+
           return {
             author: withAvatar(
               pullRequest.author,
@@ -672,9 +784,11 @@ export const make = Effect.gen(function* () {
       const lightAccess = cli
         .getViewerAccess({ ...input, allowReserve: true })
         .pipe(Effect.map((access) => gitHubViewerPermissions(access)));
+
       if (input.includeUpdateBranch === false) {
         return lightAccess.pipe(Effect.mapError(fail("getViewerPermissions")));
       }
+
       return cli.getPullRequestDetail(input).pipe(
         Effect.provideService(SourceControlRateLimit.Interactive, true),
         Effect.map((pullRequest) =>
@@ -685,9 +799,7 @@ export const make = Effect.gen(function* () {
           }),
         ),
         Effect.catchIf(
-          (error) =>
-            error._tag !== "GitHubApiRateLimitError" &&
-            error._tag !== "SourceControlRateLimitPausedError",
+          (error) => !isRateLimitOrPauseError(error),
           () => lightAccess,
         ),
         Effect.mapError(fail("getViewerPermissions")),
@@ -748,44 +860,53 @@ export const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(fail("setLabels"))),
 
-    runAction: (input) =>
-      cli
-        .runPullRequestAction({
-          cwd: input.cwd,
-          repository: input.repository,
-          host: input.host,
-          number: input.number,
-          action: input.action,
-          ...(input.removeAgentCreditsOnMerge === true ? { removeAgentCreditsOnMerge: true } : {}),
-          ...(input.stackNumber === undefined ? {} : { stackNumber: input.stackNumber }),
-          ...(input.expectedStackHeads === undefined
-            ? {}
-            : { expectedStackHeads: input.expectedStackHeads }),
-          ...(input.expectedHeadSha === undefined
-            ? {}
-            : { expectedHeadSha: input.expectedHeadSha }),
-          ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
-          ...(input.updateMethod === undefined ? {} : { updateMethod: input.updateMethod }),
-        })
-        .pipe(Effect.mapError(fail("runAction"))),
+    runAction: Effect.fn("GitHubPullRequestProvider.runAction")(function (input) {
+      const actionInput: MutableRunPullRequestActionInput = {
+        cwd: input.cwd,
+        repository: input.repository,
+        host: input.host,
+        number: input.number,
+        action: input.action,
+      };
+
+      if (input.removeAgentCreditsOnMerge === true) actionInput.removeAgentCreditsOnMerge = true;
+
+      if (input.stackNumber !== undefined) actionInput.stackNumber = input.stackNumber;
+
+      if (input.expectedStackHeads !== undefined) {
+        actionInput.expectedStackHeads = input.expectedStackHeads;
+      }
+
+      if (input.expectedHeadSha !== undefined) actionInput.expectedHeadSha = input.expectedHeadSha;
+
+      if (input.mergeMethod !== undefined) actionInput.mergeMethod = input.mergeMethod;
+
+      if (input.updateMethod !== undefined) actionInput.updateMethod = input.updateMethod;
+
+      return cli.runPullRequestAction(actionInput).pipe(Effect.mapError(fail("runAction")));
+    }),
 
     getCheckLogs: (input) => cli.readCheckLogs(input).pipe(Effect.mapError(fail("getCheckLogs"))),
     rerunChecks: (input) => cli.rerunChecks(input).pipe(Effect.mapError(fail("rerunChecks"))),
 
-    updateChangeRequest: (input) =>
-      cli
-        .updatePullRequest({
-          ...(input.maintainerCanModify === undefined
-            ? {}
-            : { maintainerCanModify: input.maintainerCanModify }),
-          cwd: input.cwd,
-          repository: input.repository,
-          host: input.host,
-          number: input.number,
-          ...(input.title === undefined ? {} : { title: input.title }),
-          ...(input.body === undefined ? {} : { body: input.body }),
-        })
-        .pipe(Effect.mapError(fail("updateChangeRequest"))),
+    updateChangeRequest: (input) => {
+      const updateInput: MutableUpdatePullRequestInput = {
+        cwd: input.cwd,
+        repository: input.repository,
+        host: input.host,
+        number: input.number,
+      };
+
+      if (input.maintainerCanModify !== undefined) {
+        updateInput.maintainerCanModify = input.maintainerCanModify;
+      }
+
+      if (input.title !== undefined) updateInput.title = input.title;
+
+      if (input.body !== undefined) updateInput.body = input.body;
+
+      return cli.updatePullRequest(updateInput).pipe(Effect.mapError(fail("updateChangeRequest")));
+    },
 
     comment: (input) => cli.commentOnPullRequest(input).pipe(Effect.mapError(fail("comment"))),
 
@@ -818,15 +939,26 @@ export const make = Effect.gen(function* () {
 
     setReaction: (input) =>
       cli
-        .setReaction({
-          cwd: input.cwd,
-          repository: input.repository,
-          host: input.host,
-          number: input.number,
-          ...(input.subjectId === undefined ? {} : { subjectId: input.subjectId }),
-          content: input.content,
-          reacted: input.reacted,
-        })
+        .setReaction(
+          input.subjectId === undefined
+            ? {
+                cwd: input.cwd,
+                repository: input.repository,
+                host: input.host,
+                number: input.number,
+                content: input.content,
+                reacted: input.reacted,
+              }
+            : {
+                cwd: input.cwd,
+                repository: input.repository,
+                host: input.host,
+                number: input.number,
+                subjectId: input.subjectId,
+                content: input.content,
+                reacted: input.reacted,
+              },
+        )
         .pipe(Effect.mapError(fail("setReaction"))),
 
     setThreadResolution: (input) =>

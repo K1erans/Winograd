@@ -3,6 +3,7 @@ import type { Icon } from "./Icons";
 
 const useSvgGradientIds = (prefix: string, count: number) => {
   const id = useId();
+
   return Array.from(
     { length: count },
     (_, index) => `${id}-${prefix}-${String.fromCharCode(97 + index)}`,

@@ -13,23 +13,28 @@ const handlers = {
   t3_worktree_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const context = yield* McpInvocationContext.McpInvocationContext;
+
       if (!context.capabilities.has("worktree"))
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
           message: "This credential cannot inspect worktrees.",
         });
       const { threadId, ...refs } = input;
+
       const {
         projection: { thread },
       } = yield* readThread(threadId);
+
       const projects = yield* Project.ProjectService;
       const project = yield* projects.getById(thread.projectId).pipe(Effect.mapError(unavailable));
+
       if (Option.isNone(project))
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: "The project was not found.",
         });
       const service = yield* WorktreeMcpService.WorktreeMcpService;
+
       return yield* service
         .listRefs({
           ...refs,
@@ -43,6 +48,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* WorktreeMcpService.WorktreeMcpService;
+
       return yield* service.handoff(scope, input);
     }),
   ),
@@ -50,6 +56,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* WorktreeMcpService.WorktreeMcpService;
+
       return yield* service.status(scope);
     }),
   ),

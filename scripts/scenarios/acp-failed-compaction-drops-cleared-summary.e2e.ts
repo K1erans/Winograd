@@ -3,12 +3,24 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import { expect } from "e2e";
+import * as Schema from "effect/Schema";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { createState, runPromise, test, WEB } from "./t3.ts";
+
+const decodeStartedTurn = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      threadId: Schema.String,
+      status: Schema.String,
+      reply: Schema.NullOr(Schema.String),
+    }),
+  ),
+);
 
 const DRAFT = "Draft summary the agent discarded";
 const REPLY = "Compaction did not finish.";
+
 const ACP = `
 import { createInterface } from "node:readline";
 
@@ -57,11 +69,13 @@ test(
       enabled: true,
       config: { source: "local", commandPath: process.execPath, commandArgs: [script] },
     };
+
     try {
       await NodeFSP.writeFile(settingsPath, JSON.stringify(settings));
-      const { cli } = makeState(T3_HOME);
+      const { cli } = createState(T3_HOME);
       // The watcher reloads settings asynchronously. Retry only before a thread was created.
       let threadId: string | undefined;
+
       for (let attempt = 0; attempt < 8 && threadId === undefined; attempt++) {
         const started = await runPromise(
           cli(
@@ -82,23 +96,25 @@ test(
             [0, 1],
           ),
         );
+
         if (!started.stdout.includes("threadId")) continue;
-        const result = JSON.parse(started.stdout) as {
-          threadId: string;
-          status: string;
-          reply: string | null;
-        };
+
+        const result = decodeStartedTurn(started.stdout);
+
         if (result.status !== "completed" || !result.reply?.includes(REPLY)) {
           throw new Error(`Compaction turn did not complete: ${started.stdout} ${started.stderr}`);
         }
+
         threadId = result.threadId;
       }
+
       if (threadId === undefined) throw new Error("Could not start the compaction turn.");
 
       await t3.open({ threadId });
       await screen.getByText(REPLY, { exact: true }).waitFor({ timeout: 60_000 });
       const separator = screen.getByRole("separator", /^Context compaction failed/);
       await separator.waitFor({ timeout: 15_000 });
+
       try {
         await expect(separator).toHaveText("Context compaction failed");
       } finally {

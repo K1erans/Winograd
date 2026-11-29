@@ -1,6 +1,7 @@
 import type { EnvironmentRpcSubscriptionObservation } from "@t3tools/client-runtime/rpc";
 import { type BackgroundScope, type EnvironmentId, WS_METHODS } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import { Predicate } from "effect";
 
 interface RetainedScope {
   readonly environmentId: EnvironmentId;
@@ -40,12 +41,18 @@ function scopeForSubscription(
   if (observation.method === WS_METHODS.subscribeResourceTelemetry) {
     return { type: "diagnostics" };
   }
+
   if (observation.method !== WS_METHODS.subscribeVcsStatus) {
     return null;
   }
-  const input = observation.input as { readonly cwd?: unknown; readonly includeRemote?: unknown };
-  if (input.includeRemote === false) return null;
-  return typeof input.cwd === "string" ? { type: "vcs-status", cwd: input.cwd } : null;
+
+  const input = observation.input;
+
+  if (Predicate.hasProperty(input, "includeRemote") && input.includeRemote === false) return null;
+
+  return Predicate.hasProperty(input, "cwd") && Predicate.isString(input.cwd)
+    ? { type: "vcs-status", cwd: input.cwd }
+    : null;
 }
 
 export function retainedMobileBackgroundScopes(
@@ -60,21 +67,28 @@ export function observeMobileBackgroundActivitySubscription(
   observation: EnvironmentRpcSubscriptionObservation,
 ): Effect.Effect<Effect.Effect<void>> {
   const scope = scopeForSubscription(observation);
+
   if (scope === null) return Effect.succeed(Effect.void);
+
   return Effect.sync(() => {
+    // SAFETY: observations come from environment RPC clients, which are keyed by EnvironmentId.
     const environmentId = observation.environmentId as EnvironmentId;
     const key = stableScopeKey(environmentId, scope);
     const current = retainedScopes.get(key);
+
     if (current) {
       current.refCount += 1;
     } else {
       retainedScopes.set(key, { environmentId, scope, refCount: 1 });
       notify();
     }
+
     return Effect.sync(() => {
       const retained = retainedScopes.get(key);
+
       if (!retained) return;
       retained.refCount -= 1;
+
       if (retained.refCount <= 0) {
         retainedScopes.delete(key);
         notify();
@@ -85,6 +99,7 @@ export function observeMobileBackgroundActivitySubscription(
 
 export function onRetainedMobileBackgroundScopesChange(listener: () => void): () => void {
   listeners.add(listener);
+
   return () => {
     listeners.delete(listener);
   };

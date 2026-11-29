@@ -79,12 +79,17 @@ function useCloudRead<A, E>(
       connection ? inEnvironmentSpeechRuntime(read(connection)) : Effect.succeed(null),
     ),
   });
+
   const [current, setCurrent] = useState(() => make(prepared));
+
   if (current.prepared !== prepared) setCurrent(make(prepared));
+
   return [useAtomValue(current.atom), useAtomRefresh(current.atom)] as const;
 }
+
 const isApiKey = Schema.is(CloudSpeechApiKey);
 const isModelId = Schema.is(CloudSpeechModelId);
+
 type CloudDestination = Extract<VoiceTranscriptionDestination, { kind: "cloud" }>;
 
 function ModelPicker({
@@ -105,6 +110,7 @@ function ModelPicker({
   const { contains } = useComboboxFilter();
   const selected = models.find((model) => model.id === value) ?? null;
   const delisted = current !== undefined && !models.some((model) => model.id === current);
+
   return (
     <div className="grid gap-1">
       <Combobox
@@ -179,41 +185,50 @@ export function CloudVoiceConfiguration({
   const canManage = useEnvironmentScope(id, AuthSettingsWriteScope);
   const canUseReferences = useEnvironmentScope(id, AuthProvidersManageScope);
   const [presence, refresh] = useCloudRead(canUse ? prepared : null, getCloudSpeechKeys);
+
   const [models, refreshModels] = useCloudRead(
     routed && canUse ? prepared : null,
     getCloudSpeechModels,
   );
+
   const choice = useAudioChoice();
   const grant = choice === "off" ? null : choice;
+
   const currentModel =
     active && grant?.destination.kind === "cloud" && grant.destination.provider === "openrouter"
       ? grant.destination.model
       : undefined;
+
   const [remove, setRemove] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [model, setModel] = useState(currentModel ?? "");
   const saved = AsyncResult.isSuccess(presence) ? presence.value?.[provider] : undefined;
   const existing = environment.serverConfig?.settings?.cloudSpeechCredentials?.[provider];
+
   const sources =
     canUseReferences &&
     hasFeatureFlag(environment.serverConfig, "secretProviders") &&
     environment.serverConfig?.secretReferences
       ? configuredSecretSources(environment.serverConfig.settings?.secretProviders ?? {}, messages)
       : [];
+
   const reference =
     isSecretReference(existing) && sources.some((s) => s.id === existing.provider)
       ? existing
       : null;
+
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(reference?.provider ?? null);
   const [draft, setDraft] = useState(reference?.reference ?? "");
   const source = sources.find((s) => s.id === sourceId);
+
   const credential =
     sourceId !== null
       ? source && secretRequestReference(source, draft)
       : isApiKey(draft.trim())
         ? draft.trim()
         : undefined;
+
   const keyChanged =
     credential !== undefined &&
     !(
@@ -221,6 +236,7 @@ export function CloudVoiceConfiguration({
       reference?.provider === credential.provider &&
       reference.reference === credential.reference
     );
+
   const connected = canUse && prepared !== null;
   // Fixed providers edit the key only when nothing is saved or the device already uses them.
   const editingKey = canManage && saved !== undefined && (routed || active || !saved);
@@ -228,11 +244,16 @@ export function CloudVoiceConfiguration({
   const modelChosen = isModelId(model) && (listedModels?.some((m) => m.id === model) ?? false);
   const keyReady = draft.trim() ? credential !== undefined : Boolean(saved);
   const modelChanged = model !== (currentModel ?? "");
+
+  // SAFETY: destination() runs only from submit, which requires a chosen model when routed, or
+  // from the fixed-provider enable paths, so the non-model branch always has openai or xai.
   const destination = (): CloudDestination =>
     routed && isModelId(model)
       ? { kind: "cloud", provider: "openrouter", environmentId: id, model }
       : { kind: "cloud", provider: provider as "openai" | "xai", environmentId: id };
+
   const enable = () => chooseAudioDestination(destination());
+
   const canSubmit = routed
     ? modelChosen && keyReady && (!active || modelChanged || keyChanged)
     : credential !== undefined;
@@ -241,6 +262,7 @@ export function CloudVoiceConfiguration({
     if (!connected || !canManage || busy) return;
     setError("");
     setBusy(true);
+
     try {
       const commit = thenEnable ? pendingCloudAudioChoice(destination()) : null;
       await runEnvironmentSpeech(setCloudSpeechKey(prepared, provider, value));
@@ -250,13 +272,17 @@ export function CloudVoiceConfiguration({
     } catch {
       setError(gt("Couldn’t save this change. Check your connection and try again."));
     }
+
     setBusy(false);
   };
+
   const submit = () => {
     if (!canSubmit || busy) return;
     const grantChanges = !active || modelChanged;
+
     if (credential !== undefined && (!routed || keyChanged))
       return void saveKey(credential, grantChanges);
+
     // Model-only changes never write to the environment.
     if (grantChanges) enable();
     close();

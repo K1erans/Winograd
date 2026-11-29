@@ -3,11 +3,23 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import { expect } from "e2e";
+import * as Schema from "effect/Schema";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { createState, runPromise, test, WEB } from "./t3.ts";
+
+const decodeStartedTurn = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      threadId: Schema.String,
+      status: Schema.String,
+      reply: Schema.NullOr(Schema.String),
+    }),
+  ),
+);
 
 const COMPLETION = "The background command printed DONE.";
+
 const ACP = `
 import { unwatchFile, watchFile } from "node:fs";
 import { createInterface } from "node:readline";
@@ -68,11 +80,13 @@ test(
         commandArgs: [script, gate],
       },
     };
+
     try {
       await NodeFSP.writeFile(settingsPath, JSON.stringify(settings));
-      const { cli } = makeState(T3_HOME);
+      const { cli } = createState(T3_HOME);
       // The watcher reloads settings asynchronously. Retry only before a thread was created.
       let threadId: string | undefined;
+
       for (let attempt = 0; attempt < 8 && threadId === undefined; attempt++) {
         const started = await runPromise(
           cli(
@@ -93,12 +107,11 @@ test(
             [0, 1],
           ),
         );
+
         if (!started.stdout.includes("threadId")) continue;
-        const result = JSON.parse(started.stdout) as {
-          threadId: string;
-          status: string;
-          reply: string | null;
-        };
+
+        const result = decodeStartedTurn(started.stdout);
+
         if (
           result.status !== "completed" ||
           !result.reply?.includes("Started it in the background.")
@@ -107,8 +120,10 @@ test(
             `Hermes foreground turn did not complete: ${started.stdout} ${started.stderr}`,
           );
         }
+
         threadId = result.threadId;
       }
+
       if (threadId === undefined) throw new Error("Could not start the Hermes foreground turn.");
 
       await t3.open({ threadId });
@@ -116,6 +131,7 @@ test(
         .getByText("Started it in the background.", { exact: true })
         .waitFor({ timeout: 60_000 });
       await NodeFSP.writeFile(gate, "");
+
       try {
         await expect(screen.getByText(COMPLETION, { exact: true })).toBeVisible({
           timeout: 15_000,

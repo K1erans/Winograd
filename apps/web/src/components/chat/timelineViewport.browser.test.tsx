@@ -23,12 +23,17 @@ describe("attachTimelineViewport", () => {
       </div>,
       { router: false },
     );
+
+    // SAFETY: the test renders the timeline as a div.
     const timeline = screen.getByTestId("timeline").element() as HTMLElement;
+    // SAFETY: the test renders the tail as a div.
     const tail = screen.getByTestId("tail").element() as HTMLElement;
+
     const scrolled = () =>
       new Promise<void>((resolve) =>
         timeline.addEventListener("scroll", () => resolve(), { once: true }),
       );
+
     let scroll = scrolled();
     timeline.scrollTop = 1500;
     await scroll;
@@ -56,7 +61,9 @@ describe("attachTimelineViewport", () => {
     timeline.scrollTop -= 100;
     await scroll;
     expect(sources).toEqual(["scroll"]);
+    // SAFETY: the element titled "render" is the iframe this test renders.
     const frame = screen.getByTitle("render").element() as HTMLIFrameElement;
+
     const resize = (height: number, source: Window | null = frame.contentWindow) =>
       window.dispatchEvent(
         new MessageEvent("message", {
@@ -64,6 +71,7 @@ describe("attachTimelineViewport", () => {
           data: { jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height } },
         }),
       );
+
     sources.length = 0;
     resize(200);
     resize(400);
@@ -90,6 +98,8 @@ describe("attachTimelineViewport", () => {
       </div>,
       { router: false },
     );
+
+    // SAFETY: the test renders the timeline as a div.
     const timeline = screen.getByTestId("timeline").element() as HTMLElement;
     const viewport = attachTimelineViewport(timeline);
     const navigations: unknown[] = [];

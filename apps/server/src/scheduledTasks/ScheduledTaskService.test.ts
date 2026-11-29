@@ -36,8 +36,10 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { Match } from "effect";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
+// SAFETY: thread shell fake; the service reads only projectId, archivedAt and deletedAt.
 
 const threadShell = (
   projectId: ProjectId,
@@ -85,6 +87,7 @@ it.effect("loads only due tasks and skips corrupt due rows without decoding sett
     const now = "2026-09-09T12:00:00.000Z";
     const secret = "PROMPT-SECRET-DO-NOT-LOG";
     const credential = "CREDENTIAL-SECRET-DO-NOT-LOG";
+
     for (const row of [
       { id: "due-now", next: now, enabled: 1, status: "never" },
       { id: "", next: now, enabled: 1, status: "never" },
@@ -130,7 +133,9 @@ it.effect("loads only due tasks and skips corrupt due rows without decoding sett
     ]) {
       yield* insertRow(sql, { ...row, prompt: secret }, now);
     }
+
     const warnings: unknown[] = [];
+
     const tasks = yield* ScheduledTaskService.listDueTasks(DateTime.makeUnsafe(now)).pipe(
       Effect.provide(
         Logger.layer([
@@ -140,14 +145,21 @@ it.effect("loads only due tasks and skips corrupt due rows without decoding sett
         ]),
       ),
     );
+
     assert.deepEqual(
       tasks.map((task) => task.id),
       ["due-earlier", "due-now"],
     );
     assert.equal(warnings.length, 6);
+
     const annotations = warnings.map(
-      (warning) => (warning as ReadonlyArray<unknown>)[1] as Record<string, unknown>,
+      // SAFETY: listDueTasks logs each skipped row as logWarning(message, { taskId, cause }).
+      (warning) =>
+        (
+          warning as readonly [string, { readonly taskId: string | null; readonly cause?: unknown }]
+        )[1],
     );
+
     assert.deepEqual(
       annotations.map((annotation) => annotation.taskId),
       ["due-bad-date", null, "", "   ", "due-corrupt", "due-cred"],
@@ -157,15 +169,19 @@ it.effect("loads only due tasks and skips corrupt due rows without decoding sett
       causes.map((cause) => (isScheduledTaskError(cause) ? cause.taskId : undefined)),
       [undefined, undefined, undefined, undefined, "due-corrupt", "due-cred"],
     );
+
     for (const cause of causes) {
       if (cause !== undefined) assert.isTrue(isScheduledTaskError(cause));
     }
+
     const rendered = NodeUtil.inspect(annotations, { depth: null });
     assert.isFalse(rendered.includes(secret));
     assert.isFalse(rendered.includes(credential));
+
     const running = yield* sql<{
       last_run_status: string;
     }>`SELECT last_run_status FROM scheduled_tasks WHERE task_id = 'running'`;
+
     assert.equal(running[0]?.last_run_status, "running");
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
@@ -177,6 +193,7 @@ it.effect(
       const sql = yield* SqlClient.SqlClient;
       const now = "2026-09-09T12:00:00.000Z";
       const hugeInterval = '{"type":"interval","everyMs":9000000000000000}';
+
       for (const row of [
         { id: "stuck-valid", next: now, status: "running" },
         { id: "stuck-corrupt", next: now, status: "running", scheduleJson: "broken" },
@@ -229,9 +246,11 @@ it.effect(
           // The poll delays before its first pass; advance the frozen clock once.
           yield* TestClock.adjust("6 seconds");
           yield* Deferred.await(lastDispatched);
+
           const inflight = yield* sql<{
             last_run_status: string;
           }>`SELECT last_run_status FROM scheduled_tasks WHERE task_id = 'due-third'`;
+
           assert.equal(inflight[0]?.last_run_status, "running");
           yield* Deferred.succeed(releaseLast, undefined);
         }),
@@ -245,6 +264,7 @@ it.effect(
         run_count: number;
       }>`SELECT task_id, last_run_status, last_run_error, next_run_at, run_count
        FROM scheduled_tasks ORDER BY task_id`;
+
       const byId = new Map(rows.map((row) => [row.task_id, row]));
       assert.equal(rows.length, 9);
       assert.equal(byId.get("stuck-valid")?.last_run_status, "failed");
@@ -254,17 +274,20 @@ it.effect(
       const stuckHuge = byId.get("stuck-huge");
       assert.equal(stuckHuge?.last_run_status, "failed");
       assert.isNull(stuckHuge?.next_run_at);
+
       for (const id of ["stuck-valid", "stuck-corrupt", "stuck-huge", null]) {
         const row = byId.get(id);
         assert.equal(row?.last_run_error, "Run was interrupted by a server restart.");
         assert.equal(row?.run_count, 1);
       }
+
       for (const id of ["due-healthy", "due-huge", "due-second"]) {
         const row = byId.get(id);
         assert.equal(row?.last_run_status, "failed");
         assert.isTrue(row?.last_run_error?.includes("test launch failure") === true);
         assert.equal(row?.run_count, 1);
       }
+
       assert.isNull(byId.get("due-huge")?.next_run_at);
       assert.equal(byId.get("due-bad-date")?.last_run_status, "never");
       assert.equal(byId.get("due-bad-date")?.run_count, 0);
@@ -277,6 +300,7 @@ it.effect(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const now = "2026-09-09T12:00:00.000Z";
+
       for (const row of [
         { id: "run-a", next: now, status: "never" },
         { id: "run-b-victim", next: now, status: "never" },
@@ -285,6 +309,7 @@ it.effect(
       ]) {
         yield* insertRow(sql, { ...row, enabled: 1 }, now);
       }
+
       yield* TestClock.setTime(Date.parse(now) + 1_000);
       const dispatched = yield* Ref.make(0);
       const lastDispatched = yield* Deferred.make<void>();
@@ -300,15 +325,19 @@ it.effect(
                   launch: () =>
                     Ref.updateAndGet(dispatched, (n) => n + 1).pipe(
                       Effect.andThen((n) =>
-                        n === 1
-                          ? sql`UPDATE scheduled_tasks
+                        Match.value(n).pipe(
+                          Match.when(1, () =>
+                            sql`UPDATE scheduled_tasks
                                 SET next_run_at = ''
-                                WHERE task_id = 'run-b-victim'`.pipe(Effect.asVoid, Effect.orDie)
-                          : n === 3
-                            ? Deferred.succeed(lastDispatched, undefined).pipe(
-                                Effect.andThen(Deferred.await(releaseLast)),
-                              )
-                            : Effect.void,
+                                WHERE task_id = 'run-b-victim'`.pipe(Effect.asVoid, Effect.orDie),
+                          ),
+                          Match.when(3, () =>
+                            Deferred.succeed(lastDispatched, undefined).pipe(
+                              Effect.andThen(Deferred.await(releaseLast)),
+                            ),
+                          ),
+                          Match.orElse(() => Effect.void),
+                        ),
                       ),
                       Effect.andThen(Effect.die(new Error("test launch failure"))),
                     ),
@@ -327,6 +356,7 @@ it.effect(
           yield* TestClock.adjust("6 seconds");
           yield* Deferred.await(lastDispatched);
           assert.equal(yield* Ref.get(dispatched), 3);
+
           const rows = yield* sql<{
             task_id: string;
             last_run_status: string;
@@ -334,16 +364,19 @@ it.effect(
             run_count: number;
           }>`SELECT task_id, last_run_status, next_run_at, run_count
              FROM scheduled_tasks ORDER BY task_id`;
+
           const byId = new Map(rows.map((row) => [row.task_id, row]));
           const victim = byId.get("run-b-victim");
           assert.equal(victim?.last_run_status, "never");
           assert.equal(victim?.run_count, 0);
           assert.equal(victim?.next_run_at, "");
+
           for (const id of ["run-a", "run-c"]) {
             const row = byId.get(id);
             assert.equal(row?.last_run_status, "failed");
             assert.equal(row?.run_count, 1);
           }
+
           yield* Deferred.succeed(releaseLast, undefined);
         }),
       );
@@ -357,6 +390,7 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
     const subscribed = yield* Deferred.make<void>();
     const running = yield* Deferred.make<void>();
     const removed = yield* Deferred.make<void>();
+
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -380,9 +414,11 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
         ),
       ),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const threadId = ThreadId.make("thread:deleted-during-run");
+
       const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:deleted-during-run"),
         title: "Check orchestration",
@@ -396,10 +432,13 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
         runtimeMode: "full-access",
         interactionMode: "default",
       });
+
       yield* service.subscribeList().pipe(
         Stream.runForEach(({ tasks }) => {
           const current = tasks.find((candidate) => candidate.id === task.id);
+
           if (current === undefined) return Deferred.succeed(removed, undefined);
+
           return current.lastRunStatus === "running"
             ? Deferred.succeed(running, undefined)
             : Deferred.succeed(subscribed, undefined);
@@ -432,17 +471,20 @@ it.effect.each([
     const ended = yield* Deferred.make<void>();
     const sent = yield* Ref.make("");
     const run = { id: "run:2", status: outcome.status, rootNodeId: "node:root" };
+
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            // SAFETY: test double: the service reads only the fields given here.
             sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
             getThreadShell: () => Effect.succeed(threadShell(projectId)),
             getProjectThreadRecords: () =>
               Effect.map(
                 Ref.get(sent),
+                // SAFETY: test double: the service reads only the fields given here.
                 (userMessageId) =>
                   ({
                     runs: [
@@ -463,6 +505,7 @@ it.effect.each([
               ),
             waitForThread: (input) =>
               Deferred.await(ended).pipe(
+                // SAFETY: test double: the service reads only the fields given here.
                 Effect.as({
                   threadId: input.threadId,
                   run: { ...run, id: input.runId, userMessageId: "" },
@@ -480,8 +523,10 @@ it.effect.each([
         ),
       ),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
+
       const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:quota"),
         title: "Quota bookkeeping",
@@ -495,19 +540,23 @@ it.effect.each([
         runtimeMode: "full-access",
         interactionMode: "default",
       });
+
       yield* service.runNow({ id: task.id });
+
       if (outcome.heldWarning) {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`UPDATE scheduled_tasks SET last_run_status = 'failed',
           last_run_error = 'A previous occurrence is held in the thread queue. Resume or remove it to run this task again.'
           WHERE task_id = ${task.id}`;
       }
+
       const failed = yield* service.subscribeList().pipe(
         Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
         Stream.filter((current) => current?.lastRunError === outcome.error),
         Stream.runHead,
         Effect.forkChild,
       );
+
       yield* Deferred.succeed(ended, undefined);
       const recorded = Option.getOrUndefined(yield* Fiber.join(failed));
       assert.equal(recorded?.lastRunError, outcome.error);
@@ -523,21 +572,25 @@ it.effect("a one-time task is removed once its turn completes", () =>
     const ended = yield* Deferred.make<void>();
     const sent = yield* Ref.make("");
     const run = { id: "run:1", status: "completed", rootNodeId: "node:root" };
+
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            // SAFETY: test double: the service reads only the fields given here.
             sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
             getThreadShell: () => Effect.succeed(threadShell(projectId)),
             getProjectThreadRecords: () =>
               Effect.map(
                 Ref.get(sent),
+                // SAFETY: test double: the service reads only the fields given here.
                 (userMessageId) => ({ runs: [{ ...run, userMessageId }] }) as never,
               ),
             waitForThread: (input) =>
               Deferred.await(ended).pipe(
+                // SAFETY: test double: the service reads only the fields given here.
                 Effect.as({ threadId: input.threadId, run, timedOut: false } as never),
               ),
           }),
@@ -551,8 +604,10 @@ it.effect("a one-time task is removed once its turn completes", () =>
         ),
       ),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
+
       const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:once"),
         title: "Release notes",
@@ -566,15 +621,18 @@ it.effect("a one-time task is removed once its turn completes", () =>
         runtimeMode: "full-access",
         interactionMode: "default",
       });
+
       const dispatched = service.subscribeList().pipe(
         Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
         Stream.filter((current) => current?.lastRunStatus === "succeeded"),
         Stream.runHead,
       );
+
       const removed = service.subscribeList().pipe(
         Stream.filter(({ tasks }) => tasks.every((candidate) => candidate.id !== task.id)),
         Stream.runHead,
       );
+
       const recorded = yield* Effect.forkChild(dispatched);
       const gone = yield* Effect.forkChild(removed);
       yield* TestClock.adjust("2 minutes");
@@ -595,22 +653,26 @@ it.effect("a paused one-time task run by hand before its time is kept", () =>
     const outcomeRead = yield* Deferred.make<void>();
     const sent = yield* Ref.make("");
     const run = { id: "run:1", status: "completed", rootNodeId: "node:root" };
+
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            // SAFETY: test double: the service reads only the fields given here.
             sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
             getThreadShell: () => Effect.succeed(threadShell(projectId)),
             getProjectThreadRecords: () =>
               Effect.map(
                 Ref.get(sent),
+                // SAFETY: test double: the service reads only the fields given here.
                 (userMessageId) => ({ runs: [{ ...run, userMessageId }] }) as never,
               ),
             waitForThread: (input) =>
               Deferred.await(ended).pipe(
                 Effect.tap(() => Deferred.succeed(outcomeRead, undefined)),
+                // SAFETY: test double: the service reads only the fields given here.
                 Effect.as({ threadId: input.threadId, run, timedOut: false } as never),
               ),
           }),
@@ -624,8 +686,10 @@ it.effect("a paused one-time task run by hand before its time is kept", () =>
         ),
       ),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
+
       const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:paused-once"),
         title: "Release notes",
@@ -639,6 +703,7 @@ it.effect("a paused one-time task run by hand before its time is kept", () =>
         runtimeMode: "full-access",
         interactionMode: "default",
       });
+
       yield* service.setEnabled({ id: task.id, enabled: false });
       yield* service.runNow({ id: task.id });
       yield* Deferred.succeed(ended, undefined);
@@ -661,12 +726,14 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
     // Saving reads it first. Then the rebind lands, and the promotion commits between the shell
     // read and the retry.
     const shellProjects = yield* Ref.make([promoted, scratch, promoted]);
+
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            // SAFETY: test double: the service reads only the fields given here.
             sendToThread: (input) =>
               Ref.updateAndGet(sends, (all) => [
                 ...all,
@@ -696,9 +763,11 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
         ),
       ),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const threadId = ThreadId.make("thread:promoted-during-run");
+
       const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:promoted-during-run"),
         title: "Check in",
@@ -731,6 +800,7 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
     const launches = yield* Ref.make(0);
     const sends = yield* Ref.make<Array<{ threadId: ThreadId; freshContext?: boolean }>>([]);
     const launched = ThreadId.make("thread:fresh-session-task");
+
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -738,10 +808,12 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
             launch: () =>
               Ref.update(launches, (n) => n + 1).pipe(
+                // SAFETY: test double: the service reads only the fields given here.
                 Effect.as({ threadId: launched, resumed: false } as never),
               ),
           }),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
+            // SAFETY: test double: the service reads only the fields given here.
             getThreadShell: () =>
               Effect.succeed({
                 deletedAt: null,
@@ -749,12 +821,12 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
                 projectId: ProjectId.make("project:test"),
               } as never),
             sendToThread: (input) =>
+              // SAFETY: test double: the service reads only the fields given here.
               Ref.update(sends, (all) => [
                 ...all,
-                {
-                  threadId: input.threadId,
-                  ...(input.freshContext === undefined ? {} : { freshContext: input.freshContext }),
-                },
+                input.freshContext === undefined
+                  ? { threadId: input.threadId }
+                  : { threadId: input.threadId, freshContext: input.freshContext },
               ]).pipe(Effect.as({} as never)),
           }),
           Layer.mock(SecretRequests.SecretRequests)({}),
@@ -767,8 +839,10 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
         ),
       ),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
+
       const input = {
         id: ScheduledTaskId.make("task:fresh-session"),
         title: "Triage",
@@ -781,15 +855,18 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
         runtimeMode: "full-access",
         interactionMode: "default",
       } as const;
+
       yield* service.upsert({ ...input, threadMode: "fresh_session" });
 
       assert.equal((yield* service.runNow({ id: input.id })).threadId, launched);
+
       // A form opened before the first run saves no thread; the binding stays.
       const { task } = yield* service.upsert({
         ...input,
         threadId: null,
         threadMode: "fresh_session",
       });
+
       assert.equal(task.threadId, launched);
       assert.equal(task.threadMode, "fresh_session");
       // A client that predates thread modes sends neither; both stay.
@@ -800,24 +877,28 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
 
       assert.equal(yield* Ref.get(launches), 1);
       assert.deepEqual(yield* Ref.get(sends), [{ threadId: launched, freshContext: true }]);
+
       // Its thread stays in the old project, so moving the task leaves it for a new one.
       const moved = yield* service.upsert({
         ...input,
         projectId: ProjectId.make("project:moved"),
         threadId: launched,
       });
+
       assert.equal(moved.task.threadId, null);
       assert.equal(moved.task.threadMode, "fresh_session");
       const unbound = yield* service.upsert({ ...input, threadMode: "new_thread" });
       assert.equal(unbound.task.threadId, null);
       // Clearing the thread keeps the mode, so the next run starts a thread for later runs.
       yield* service.upsert({ ...input, threadId: launched, threadMode: "continue" });
+
       const cleared = yield* service.upsert({
         ...input,
         threadId: null,
         unbindThread: true,
         threadMode: "continue",
       });
+
       assert.equal(cleared.task.threadId, null);
       assert.equal(cleared.task.threadMode, "continue");
     }).pipe(Effect.provide(layer));
@@ -829,12 +910,15 @@ it.effect("an unbound task's launch carries its name as a chosen title", () =>
     const launchInputs = yield* Ref.make<
       Array<{ readonly title: string; readonly titleRenamed: boolean | undefined }>
     >([]);
+
     const launched = ThreadId.make("thread:named-task");
+
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            // SAFETY: test double: the service reads only the fields given here.
             launch: (input) =>
               Ref.update(launchInputs, (all) => [
                 ...all,
@@ -852,6 +936,7 @@ it.effect("an unbound task's launch carries its name as a chosen title", () =>
         ),
       ),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const id = ScheduledTaskId.make("task:named");
@@ -880,19 +965,24 @@ it.effect("an unbound task's launch carries its name as a chosen title", () =>
 it.effect("a refused dispatch records its refusal, and opaque causes stay generic", () =>
   Effect.gen(function* () {
     const refusal = "Thread thread:refused was stopped.";
+
     const refused = (cause: unknown) =>
       new OrchestratorDispatchError({
         commandId: CommandId.make("command:refused"),
         commandType: "message.dispatch",
         cause,
       });
+
     const generic = refused(undefined).message;
+
     const cases = [
       [refusal, refusal],
       ["   ", generic],
       [new Error("private-nested-secret"), generic],
     ] as const;
+
     const failure = yield* Ref.make<unknown>(undefined);
+
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -913,8 +1003,10 @@ it.effect("a refused dispatch records its refusal, and opaque causes stay generi
         ),
       ),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
+
       const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:refused"),
         title: "Refused dispatch",
@@ -928,6 +1020,7 @@ it.effect("a refused dispatch records its refusal, and opaque causes stay generi
         runtimeMode: "full-access",
         interactionMode: "default",
       });
+
       for (const [cause, expected] of cases) {
         yield* Ref.set(failure, cause);
         const result = yield* service.runNow({ id: task.id });
@@ -945,6 +1038,7 @@ it.effect("a first run whose thread was deleted before it bound removes the task
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            // SAFETY: test double: the service reads only the fields given here.
             launch: () =>
               Effect.succeed({
                 threadId: ThreadId.make("thread:deleted"),
@@ -954,6 +1048,7 @@ it.effect("a first run whose thread was deleted before it bound removes the task
           // Deleted before the binding landed, so its cleanup found no task to remove.
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadShell: () =>
+              // SAFETY: test double: the service reads only the fields given here.
               Effect.succeed({ deletedAt: DateTime.makeUnsafe("2026-11-03T00:00:00Z") } as never),
           }),
           Layer.mock(SecretRequests.SecretRequests)({}),
@@ -966,8 +1061,10 @@ it.effect("a first run whose thread was deleted before it bound removes the task
         ),
       ),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
+
       const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:thread-deleted-mid-launch"),
         title: "Triage",
@@ -981,6 +1078,7 @@ it.effect("a first run whose thread was deleted before it bound removes the task
         runtimeMode: "full-access",
         interactionMode: "default",
       });
+
       yield* service.runNow({ id: task.id });
       assert.deepEqual((yield* service.list()).tasks, []);
     }).pipe(Effect.provide(layer));
@@ -993,6 +1091,7 @@ it.effect.each(["recreated under the same id", "moved to another project"] as co
     Effect.gen(function* () {
       const launching = yield* Deferred.make<void>();
       const proceed = yield* Deferred.make<void>();
+
       const layer = ScheduledTaskService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -1001,6 +1100,7 @@ it.effect.each(["recreated under the same id", "moved to another project"] as co
               launch: () =>
                 Deferred.succeed(launching, undefined).pipe(
                   Effect.andThen(Deferred.await(proceed)),
+                  // SAFETY: test double: the service reads only the fields given here.
                   Effect.as({
                     threadId: ThreadId.make("thread:old-generation"),
                     resumed: false,
@@ -1018,8 +1118,10 @@ it.effect.each(["recreated under the same id", "moved to another project"] as co
           ),
         ),
       );
+
       yield* Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
+
         const input = {
           id: ScheduledTaskId.make("task:recreated-mid-launch"),
           title: "Triage",
@@ -1033,9 +1135,11 @@ it.effect.each(["recreated under the same id", "moved to another project"] as co
           runtimeMode: "full-access",
           interactionMode: "default",
         } as const;
+
         yield* service.upsert(input);
         const run = yield* Effect.forkChild(service.runNow({ id: input.id }));
         yield* Deferred.await(launching);
+
         if (change === "recreated under the same id") {
           yield* service.delete({ id: input.id });
           yield* TestClock.adjust("1 second");
@@ -1043,6 +1147,7 @@ it.effect.each(["recreated under the same id", "moved to another project"] as co
         } else {
           yield* service.upsert({ ...input, projectId: ProjectId.make("project:moved") });
         }
+
         yield* Deferred.succeed(proceed, undefined);
         yield* Fiber.await(run);
 
@@ -1076,8 +1181,10 @@ it.effect("refuses saving an enabled task above the policy ceiling", () =>
         ),
       ),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
+
       const save = (enabled: boolean) =>
         service.upsert({
           id: ScheduledTaskId.make("task:above-ceiling"),
@@ -1091,17 +1198,21 @@ it.effect("refuses saving an enabled task above the policy ceiling", () =>
           runtimeMode: "full-access",
           interactionMode: "default",
         });
+
       const refused = yield* save(true).pipe(Effect.flip);
       assert.equal(refused.message, "Example Corp limits threads to Auto-accept edits.");
       assert.lengthOf((yield* service.list()).tasks, 0);
       // A disabled task does not run, so it can still be saved.
       yield* save(false);
       assert.lengthOf((yield* service.list()).tasks, 1);
+
       // Nor can it be switched back on while its mode is above the ceiling.
       const reenabled = yield* service
         .setEnabled({ id: ScheduledTaskId.make("task:above-ceiling"), enabled: true })
         .pipe(Effect.flip);
+
       assert.equal(reenabled.message, "Example Corp limits threads to Auto-accept edits.");
+
       // A task bound to a thread runs in that thread's mode, so its own is not checked.
       const bound = {
         id: ScheduledTaskId.make("task:bound"),
@@ -1115,6 +1226,7 @@ it.effect("refuses saving an enabled task above the policy ceiling", () =>
         runtimeMode: "full-access",
         interactionMode: "default",
       } as const;
+
       yield* service.upsert({ ...bound, threadId: ThreadId.make("thread:bound") });
       // Nor when an edit omits the thread it stays bound to.
       yield* service.upsert(bound);
@@ -1128,6 +1240,7 @@ it.effect("checks a task's destination thread only when the destination changes"
     const otherProject = ProjectId.make("project:other");
     const destination = ThreadId.make("thread:destination");
     const archivedAt = "2026-11-05T00:00:00.000Z";
+
     const shells = yield* Ref.make<ReadonlyMap<ThreadId, never>>(
       new Map([
         [destination, threadShell(project)],
@@ -1136,7 +1249,9 @@ it.effect("checks a task's destination thread only when the destination changes"
         [ThreadId.make("thread:other-project"), threadShell(otherProject)],
       ]),
     );
+
     const consumed = yield* Ref.make(0);
+
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -1158,9 +1273,11 @@ it.effect("checks a task's destination thread only when the destination changes"
         ),
       ),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const id = ScheduledTaskId.make("task:destination");
+
       const save = (
         threadId: ThreadId,
         schedule: ScheduledTaskUpsertInput["schedule"] = { type: "interval", everyMs: 60_000 },
@@ -1188,6 +1305,7 @@ it.effect("checks a task's destination thread only when the destination changes"
         const refused = yield* save(ThreadId.make(threadId)).pipe(Effect.flip);
         assert.equal(refused.message, message);
       }
+
       assert.lengthOf((yield* service.list()).tasks, 0);
 
       // A rejected save must not burn a one-shot secret.
@@ -1215,6 +1333,7 @@ it.effect("checks a task's destination thread only when the destination changes"
 it.effect("a run interrupted right after it reserves the task does not block the next run", () =>
   Effect.gen(function* () {
     const launches = yield* Ref.make(0);
+
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -1222,6 +1341,7 @@ it.effect("a run interrupted right after it reserves the task does not block the
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
             launch: () =>
               Ref.update(launches, (n) => n + 1).pipe(
+                // SAFETY: test double: the service reads only the fields given here.
                 Effect.as({ threadId: ThreadId.make("thread:launched"), resumed: false } as never),
               ),
           }),
@@ -1236,8 +1356,10 @@ it.effect("a run interrupted right after it reserves the task does not block the
         ),
       ),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
+
       const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:interrupted-reservation"),
         title: "Check in",
@@ -1254,22 +1376,27 @@ it.effect("a run interrupted right after it reserves the task does not block the
       // The reservation is the first Set.add of the task id; interrupt the run right there.
       const add = Set.prototype.add;
       let interrupted = false;
+
       const first = yield* Effect.gen(function* () {
         using _reserve = vi.spyOn(Set.prototype, "add").mockImplementation(function (
           this: Set<unknown>,
-          value: unknown,
+          value,
         ) {
           const result = add.call(this, value);
+
           if (value === task.id && !interrupted) {
             interrupted = true;
             Fiber.getCurrent()?.interruptUnsafe();
           }
+
           return result;
         });
+
         return yield* service
           .runNow({ id: task.id })
           .pipe(Effect.forkChild, Effect.flatMap(Fiber.await));
       });
+
       assert.isTrue(interrupted);
       assert.isTrue(Exit.hasInterrupts(first));
 

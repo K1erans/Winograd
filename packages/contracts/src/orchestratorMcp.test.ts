@@ -25,6 +25,7 @@ describe("orchestrator MCP contracts", () => {
       runtimeMode: "inherit",
       interactionMode: "inherit",
     });
+
     const result = decodeDelegateTaskResult({
       taskId: "node-task-1",
       childThreadId: "thread-child-1",
@@ -50,11 +51,13 @@ describe("orchestrator MCP contracts", () => {
     expect(result.status).toBe("completed");
     expect(result.summary).toBe("Workspace inspected.");
     expect(result.pendingApproval).toBeNull();
+
     const pendingApproval = {
       requestId: "request-approval-1",
       kind: "command",
       runId: "run-child-1",
     };
+
     expect(
       decodeDelegateTaskResult({
         ...result,

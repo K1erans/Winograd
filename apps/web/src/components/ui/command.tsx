@@ -39,9 +39,12 @@ function CommandDialogBackdrop({ className, ...props }: CommandDialogPrimitive.B
 function CommandDialogViewport({ className, ...props }: CommandDialogPrimitive.Viewport.Props) {
   // Short desktop windows would put the search field under the native window controls.
   const nativeTitlebarHeight = useNativeTitlebarHeight();
+
+  // SAFETY: CSS custom properties are absent from CSSProperties; React forwards them to the element.
   const titlebarStyle = {
     "--command-titlebar-height": `${nativeTitlebarHeight}px`,
   } as React.CSSProperties;
+
   return (
     <CommandDialogPrimitive.Viewport
       className={cn(
@@ -64,6 +67,7 @@ function CommandDialogPopup({
   onBackdropPointerDown?: React.PointerEventHandler<HTMLDivElement>;
 }) {
   const popupRef = useRef<HTMLDivElement>(null);
+
   return (
     <CommandDialogPortal>
       <CommandDialogBackdrop onPointerDown={onBackdropPointerDown} />

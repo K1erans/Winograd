@@ -67,6 +67,7 @@ export function FileSurfaceAction(props: {
   readonly children: ReactNode;
 }) {
   const pressed = props.pressed;
+
   return (
     <SharedTooltipTrigger
       render={
@@ -114,6 +115,7 @@ export function FileSurfaceNotice(props: { readonly children: ReactNode }) {
 
 export function FileSurfaceLoading(props: { readonly className?: string }) {
   const gt = useGT();
+
   return (
     <div
       role="status"

@@ -15,10 +15,12 @@ export function ThreadSearchMatchExcerpt(props: {
 }) {
   const gt = useGT();
   const isUser = props.match.source === "user";
+
   const parts = splitSearchText(
     props.match.snippet,
     findSearchTokenRanges(props.match.snippet, props.query),
   );
+
   return (
     <Text
       className={cn(

@@ -10,10 +10,13 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as DesktopAssets from "./DesktopAssets.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
-import { makeComponentLogger } from "./DesktopObservability.ts";
+import * as DesktopObservability from "./DesktopObservability.ts";
+import { Match } from "effect";
 
 // AppImage integrators choose the .desktop filename, so setDesktopName cannot identify it for protocol registration.
-const { logInfo, logWarning } = makeComponentLogger("desktop-linux-url-handler");
+const { logInfo, logWarning } = DesktopObservability.makeComponentLogger(
+  "desktop-linux-url-handler",
+);
 
 export class DesktopLinuxUrlHandlerRegistrationError extends Schema.TaggedError<DesktopLinuxUrlHandlerRegistrationError>()(
   "DesktopLinuxUrlHandlerRegistrationError",
@@ -27,6 +30,7 @@ export class DesktopLinuxUrlHandlerRegistrationError extends Schema.TaggedError<
 ) {
   override get message(): string {
     const exitCode = this.exitCode === undefined ? "" : `, xdg-mime exit code ${this.exitCode}`;
+
     return `Failed to register the ${this.scheme}:// URL handler (step: ${this.step}${exitCode}).`;
   }
 }
@@ -44,6 +48,7 @@ export class DesktopLinuxUrlHandlerCacheRefreshError extends Schema.TaggedError<
   override get message(): string {
     const exitCode =
       this.exitCode === undefined ? "" : `, update-desktop-database exit code ${this.exitCode}`;
+
     return `Failed to refresh the desktop MIME cache at ${this.applicationsDir}${exitCode}.`;
   }
 }
@@ -65,6 +70,7 @@ export function escapeDesktopEntryExecArgument(value: string): string {
     .replaceAll("$", () => "\\$")
     .replaceAll('"', () => '\\"')
     .replaceAll("%", () => "%%");
+
   return escapeDesktopEntryString(`"${quoted}"`);
 }
 
@@ -98,11 +104,20 @@ export function renderUrlHandlerDesktopEntry(input: {
 
 function parseUrlHandlerExecTarget(entry: string): string | null {
   const exec = /^Exec=(.*) %U$/mu.exec(entry)?.[1];
+
   if (exec === undefined) return null;
+
   const unescaped = exec.replace(/\\([\\nrt])/gu, (_, char: string) =>
-    char === "n" ? "\n" : char === "r" ? "\r" : char === "t" ? "\t" : char,
+    Match.value(char).pipe(
+      Match.when("n", () => "\n"),
+      Match.when("r", () => "\r"),
+      Match.when("t", () => "\t"),
+      Match.orElse(() => char),
+    ),
   );
+
   const quoted = /^"(.*)"$/su.exec(unescaped)?.[1];
+
   return (
     quoted === undefined ? unescaped : quoted.replace(/\\([\\`$"])/gu, (_, char: string) => char)
   ).replaceAll("%%", "%");
@@ -117,9 +132,11 @@ export function replacedVersionedAppImagePath(input: {
   readonly appImagePath: string;
 }): string | null {
   const previous = parseUrlHandlerExecTarget(input.previousEntry);
+
   if (previous === null) return null;
   const previousName = previous.slice(previous.lastIndexOf("/") + 1);
   const currentName = input.appImagePath.slice(input.appImagePath.lastIndexOf("/") + 1);
+
   return previous.startsWith("/") &&
     previous.slice(0, -previousName.length) === input.appImagePath.slice(0, -currentName.length) &&
     APPIMAGE_NAME_VERSION.test(previousName) &&
@@ -133,6 +150,7 @@ const LINUX_THEME_ICON_SIZE = "256x256";
 
 function linuxThemeIconNames(desktopEntryName: string): readonly string[] {
   const appId = desktopEntryName.replace(/\.desktop$/u, "");
+
   return [...new Set([appId.toLowerCase(), appId])];
 }
 
@@ -154,10 +172,12 @@ export const make = Effect.gen(function* () {
   const assets = yield* DesktopAssets.DesktopAssets;
 
   const scheme = ElectronProtocol.getDesktopScheme(environment.isDevelopment);
+
   const desktopEntryPath = environment.path.join(
     environment.linuxApplicationsDir,
     environment.linuxDesktopEntryName,
   );
+
   const iconsDir = environment.path.join(environment.linuxApplicationsDir, "..", "icons");
   const iconPath = environment.path.join(iconsDir, `${environment.linuxDesktopEntryName}.png`);
   const hicolorDir = environment.path.join(iconsDir, "hicolor");
@@ -172,16 +192,18 @@ export const make = Effect.gen(function* () {
       Option.orElse(() => environment.appImagePath),
       Option.getOrElse(() => process.execPath),
     );
-    const content = renderUrlHandlerDesktopEntry({
-      displayName: environment.displayName,
-      execTarget,
-      scheme,
-      ...(environment.isPackaged ? { iconPath } : {}),
-    });
+
+    const content = renderUrlHandlerDesktopEntry(
+      environment.isPackaged
+        ? { displayName: environment.displayName, execTarget, scheme, iconPath }
+        : { displayName: environment.displayName, execTarget, scheme },
+    );
+
     // Avoid truncating the pre-ready entry while the portal may be reading it.
     const existing = yield* fileSystem
       .readFileString(desktopEntryPath)
       .pipe(Effect.orElseSucceed(() => null));
+
     if (existing === content) return;
     yield* fileSystem.makeDirectory(environment.linuxApplicationsDir, { recursive: true });
     yield* fileSystem.writeFileString(desktopEntryPath, content);
@@ -209,8 +231,10 @@ export const make = Effect.gen(function* () {
           forceKillAfter: "1 second",
         },
       );
+
       const handle = yield* spawner.spawn(command);
       const exitCode = yield* handle.exitCode.pipe(Effect.timeout("5 seconds"));
+
       if (exitCode !== 0) {
         return yield* new DesktopLinuxUrlHandlerCacheRefreshError({
           applicationsDir: environment.linuxApplicationsDir,
@@ -238,7 +262,9 @@ export const make = Effect.gen(function* () {
         // Releasing a timed-out helper otherwise waits on SIGTERM indefinitely.
         forceKillAfter: "1 second",
       });
+
       const handle = yield* spawner.spawn(command);
+
       return yield* handle.exitCode.pipe(Effect.timeout("5 seconds"));
     }),
   );
@@ -250,31 +276,42 @@ export const make = Effect.gen(function* () {
 
   const installThemeIcons = Effect.gen(function* () {
     const source = yield* assets.resolveResourcePath(`icons/${LINUX_THEME_ICON_SIZE}.png`);
+
     if (Option.isNone(source)) return;
     const icon = yield* fileSystem.readFile(source.value);
+
     const targets = linuxThemeIconNames(environment.linuxDesktopEntryName).map((name) =>
       environment.path.join(themeIconDir, `${name}.png`),
     );
+
     let changed = false;
+
     for (const target of targets) {
       const current = yield* fileSystem.readFile(target).pipe(Effect.option);
+
       if (Option.isSome(current) && sameBytes(current.value, icon)) continue;
       yield* fileSystem.makeDirectory(themeIconDir, { recursive: true });
       yield* fileSystem.writeFile(target, icon);
       changed = true;
     }
+
     // Creating a cache would leave GTK reading stale icons from other installers.
     // A newer icon retries a refresh that failed on an earlier launch.
     const cachePath = environment.path.join(hicolorDir, "icon-theme.cache");
     const cachedAt = yield* modifiedAt(cachePath).pipe(Effect.option);
+
     if (Option.isNone(cachedAt)) return;
     let stale = changed;
+
     for (const target of targets) {
       if (stale) break;
+
       if ((yield* modifiedAt(target)) > cachedAt.value) stale = true;
     }
+
     if (!stale) return;
     const exitCode = yield* refreshIconThemeCache;
+
     if (exitCode !== 0) {
       yield* logWarning("icon theme cache refresh failed", { hicolorDir, exitCode });
     }
@@ -296,8 +333,10 @@ export const make = Effect.gen(function* () {
           forceKillAfter: "1 second",
         },
       );
+
       const handle = yield* spawner.spawn(command);
       const exitCode = yield* handle.exitCode.pipe(Effect.timeout("5 seconds"));
+
       if (exitCode !== 0) {
         return yield* new DesktopLinuxUrlHandlerRegistrationError({
           step: "set-default-handler",
@@ -322,11 +361,14 @@ export const make = Effect.gen(function* () {
     if (environment.platform !== "linux") {
       return;
     }
+
     yield* writeDesktopEntry;
+
     if (!environment.isPackaged) return;
 
     yield* Effect.gen(function* () {
       const { png } = yield* assets.iconPaths;
+
       if (Option.isNone(png)) return;
       // The AppImage mount is temporary; the chooser needs the icon after exit.
       yield* fileSystem.makeDirectory(iconsDir, { recursive: true });
@@ -343,28 +385,37 @@ export const make = Effect.gen(function* () {
     yield* updateDesktopDatabase.pipe(
       // GIO verifies scheme associations through mimeinfo.cache. A missing cache updater must not block xdg-mime.
       Effect.catch((error) =>
-        logWarning("desktop MIME cache refresh failed", {
-          applicationsDir: environment.linuxApplicationsDir,
-          message: error.message,
-          ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
-        }),
+        logWarning(
+          "desktop MIME cache refresh failed",
+          error.exitCode === undefined
+            ? { applicationsDir: environment.linuxApplicationsDir, message: error.message }
+            : {
+                applicationsDir: environment.linuxApplicationsDir,
+                message: error.message,
+                exitCode: error.exitCode,
+              },
+        ),
       ),
     );
 
     yield* setDefaultHandler;
     yield* logInfo("registered URL scheme handler", { scheme });
   }).pipe(
-    Effect.catch((error) =>
-      logWarning("URL scheme handler registration failed", {
+    Effect.catch((error) => {
+      const annotations: DesktopObservability.DesktopLogAnnotations = {
         scheme,
         step: error.step,
         message: error.message,
-        ...(error.desktopEntryPath === undefined
-          ? {}
-          : { desktopEntryPath: error.desktopEntryPath }),
-        ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
-      }),
-    ),
+      };
+
+      if (error.desktopEntryPath !== undefined) {
+        annotations.desktopEntryPath = error.desktopEntryPath;
+      }
+
+      if (error.exitCode !== undefined) annotations.exitCode = error.exitCode;
+
+      return logWarning("URL scheme handler registration failed", annotations);
+    }),
     Effect.withSpan("desktop.linuxUrlHandler.register"),
   );
 

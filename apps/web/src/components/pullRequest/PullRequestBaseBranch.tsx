@@ -33,6 +33,7 @@ function PullRequestBaseFreshnessWarning({
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
+
   const summary =
     freshness.behindBy === null
       ? gt("This branch is out-of-date with {baseBranch}.", { baseBranch })
@@ -44,6 +45,7 @@ function PullRequestBaseFreshnessWarning({
             baseBranch,
           },
         );
+
   return (
     <Popover>
       <PopoverTrigger
@@ -107,6 +109,7 @@ export function PullRequestBaseBranch({
   readonly iconClassName?: string;
 }) {
   const gt = useGT();
+
   const label = (
     <>
       {stacked ? (
@@ -120,6 +123,7 @@ export function PullRequestBaseBranch({
       </code>
     </>
   );
+
   if (freshness) {
     return (
       <PullRequestBaseFreshnessWarning
@@ -134,6 +138,7 @@ export function PullRequestBaseBranch({
       </PullRequestBaseFreshnessWarning>
     );
   }
+
   return (
     <SharedTooltipTrigger
       render={

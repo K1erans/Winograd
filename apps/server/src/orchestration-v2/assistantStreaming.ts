@@ -4,11 +4,14 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 // List fences can open at any indentation; closers may be at most three spaces deeper.
 // A backtick fence's info string cannot contain a backtick, so "```npm test``` runs" is inline code.
 const MARKDOWN_FENCE_PATTERN = /^( *)(`{3,}(?![^`\r\n]*`)|~{3,})/;
+
 // CommonMark blank lines contain only spaces and tabs.
 const BLANK_LINE_PATTERN = /^[ \t]*$/;
+
 // Require trailing space so partial list markers cannot match during streaming.
 const LIST_ITEM_START_PATTERN = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/;
 const SECTION_TITLE_PATTERN = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|\*\*(?:[^*]|\*(?!\*))+\*\*:?$)/;
+
 // Unindented ATX headings end preceding paragraphs and lists without blank lines; bold lines do not.
 const TOP_LEVEL_HEADING_PATTERN = /^#{1,6}(?:[ \t]|$)/;
 
@@ -35,9 +38,11 @@ const EMPTY_SCAN: AssistantTextScan = {
 function trimLineEnd(text: string, start: number, end: number): string {
   while (end > start) {
     const char = text.charCodeAt(end - 1);
+
     if (char !== 32 && char !== 9 && char !== 13) break;
     end--;
   }
+
   return text.slice(start, end);
 }
 
@@ -46,10 +51,13 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
   const resumed = text.startsWith(previous.text);
   let { openFence, boundary, lineStart, titleAwaitingContent } = resumed ? previous : EMPTY_SCAN;
   let searchFrom = resumed ? previous.text.length : 0;
+
   for (;;) {
     const newline = text.indexOf("\n", searchFrom);
+
     if (newline === -1) break;
     const line = trimLineEnd(text, lineStart, newline);
+
     if (
       openFence === null &&
       lineStart > 0 &&
@@ -58,10 +66,13 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
     ) {
       boundary = lineStart;
     }
+
     const fenceMatch = MARKDOWN_FENCE_PATTERN.exec(line);
+
     if (fenceMatch) {
       const indent = fenceMatch[1]!.length;
       const marker = fenceMatch[2]!;
+
       if (openFence === null) {
         openFence = { marker, indent };
         titleAwaitingContent = false;
@@ -83,11 +94,14 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
       if (lineStart > 0 && !titleAwaitingContent && TOP_LEVEL_HEADING_PATTERN.test(line)) {
         boundary = lineStart;
       }
+
       titleAwaitingContent = SECTION_TITLE_PATTERN.test(line);
     }
+
     lineStart = newline + 1;
     searchFrom = lineStart;
   }
+
   return { text, lineStart, openFence, boundary, titleAwaitingContent };
 }
 
@@ -95,17 +109,21 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
 function readyBoundary(scan: AssistantTextScan): number {
   if (scan.openFence === null && scan.lineStart > 0 && !scan.titleAwaitingContent) {
     PARTIAL_LIST_ITEM_START_PATTERN.lastIndex = scan.lineStart;
+
     if (PARTIAL_LIST_ITEM_START_PATTERN.test(scan.text)) return scan.lineStart;
   }
+
   return scan.boundary;
 }
 
 /** Emit terminated lines only, except partial list-start lookahead for tight lists. Hold section titles until content follows. */
-export function splitBufferedAssistantText(text: string): { ready: string; rest: string } {
+export function splitBufferedAssistantText(text: string) {
   const boundary = readyBoundary(advanceScan(EMPTY_SCAN, text));
+
   if (boundary === -1) {
     return { ready: "", rest: text };
   }
+
   return { ready: text.slice(0, boundary), rest: text.slice(boundary) };
 }
 
@@ -130,11 +148,13 @@ interface StreamTrack {
 
 function streamedMessage(event: ProviderAdapter.ProviderAdapterV2Event): StreamedMessage | null {
   if (event.type === "message.updated" && event.message.role === "assistant") return event.message;
+
   if (
     event.type === "turn_item.updated" &&
     (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
   )
     return event.turnItem;
+
   return null;
 }
 
@@ -143,11 +163,13 @@ function withText(
   text: string,
 ): ProviderAdapter.ProviderAdapterV2Event {
   if (event.type === "message.updated") return { ...event, message: { ...event.message, text } };
+
   if (
     event.type === "turn_item.updated" &&
     (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
   )
     return { ...event, turnItem: { ...event.turnItem, text } };
+
   return event;
 }
 
@@ -156,7 +178,7 @@ function withText(
  * held back that way is delivered whole once its message has been idle for `idleFlushMs`, so a
  * provider that pauses mid-turn still shows everything it wrote.
  */
-export function makeAssistantStreamingFilter(
+export function createAssistantStreamingFilter(
   mode: ResponseStreamingMode,
   idleFlushMs = ASSISTANT_IDLE_FLUSH_MS,
 ) {
@@ -164,11 +186,14 @@ export function makeAssistantStreamingFilter(
   // Earliest deadline of any held snapshot, or earlier: a newer snapshot only pushes its own
   // deadline later, so the cache stays O(1) per event and is recomputed when it comes due.
   let nextDueAt: number | null = null;
+
   const track = (key: string, value: StreamTrack) => {
     tracks.set(key, value);
+
     if (value.held !== null && (nextDueAt === null || value.dueAt < nextDueAt))
       nextDueAt = value.dueAt;
   };
+
   return {
     filter(
       event: ProviderAdapter.ProviderAdapterV2Event,
@@ -181,15 +206,20 @@ export function makeAssistantStreamingFilter(
       )
         return null;
       const message = streamedMessage(event);
+
       if (!message) return event;
       const key = `${event.type}:${message.id}`;
+
       if (!message.streaming) {
         tracks.delete(key);
+
         return event;
       }
+
       if (mode === "turn") return null;
       const previous = tracks.get(key);
       const delivered = previous?.text ?? "";
+
       const hold = (scan = previous?.scan ?? EMPTY_SCAN) => {
         track(key, {
           text: delivered,
@@ -198,12 +228,15 @@ export function makeAssistantStreamingFilter(
           dueAt: now + idleFlushMs,
           scan,
         });
+
         return null;
       };
+
       if (previous && now - previous.at < 400) return hold();
       const scan = advanceScan(previous?.scan ?? EMPTY_SCAN, message.text);
       const boundary = readyBoundary(scan);
       const ready = boundary === -1 ? "" : message.text.slice(0, boundary);
+
       // An idle delivery may already show more than the next boundary; never shrink it. A
       // provider rewrite or truncation is not a prefix and replaces it.
       if (delivered.startsWith(ready)) return hold(scan);
@@ -214,6 +247,7 @@ export function makeAssistantStreamingFilter(
         dueAt: now + idleFlushMs,
         scan,
       });
+
       return withText(event, ready);
     },
     nextIdleFlushAt: (): number | null => nextDueAt,
@@ -221,13 +255,17 @@ export function makeAssistantStreamingFilter(
     takeIdleFlushes(now: number): ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event> {
       const due: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
       nextDueAt = null;
+
       for (const [key, current] of tracks) {
         const event = current.held;
+
         if (event === null) continue;
+
         if (current.dueAt > now) {
           if (nextDueAt === null || current.dueAt < nextDueAt) nextDueAt = current.dueAt;
           continue;
         }
+
         due.push(event);
         tracks.set(key, {
           text: streamedMessage(event)?.text ?? current.text,
@@ -237,6 +275,7 @@ export function makeAssistantStreamingFilter(
           scan: current.scan,
         });
       }
+
       return due;
     },
   };

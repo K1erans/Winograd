@@ -2,6 +2,7 @@ import {
   COMPOSER_MENTION_DRAG_TYPE,
   composerMentionFromTreePath,
 } from "~/components/chat/composerMentionDrag";
+import { Predicate } from "effect";
 
 interface FileTreeDragTransfer {
   setData(format: string, data: string): void;
@@ -24,19 +25,24 @@ export interface FileTreeDragMentionController {
   handleDragEnd(deselect: (treePath: string) => void): void;
 }
 
-const itemPathOf = (node: unknown): string | null => {
-  if (typeof node !== "object" || node === null) {
-    return null;
-  }
-  const element = node as { getAttribute?: (name: string) => string | null };
-  return typeof element.getAttribute === "function" ? element.getAttribute("data-item-path") : null;
-};
+interface AttributeReader {
+  getAttribute(name: string): string | null;
+}
+
+function isAttributeReader(node: unknown): node is AttributeReader {
+  return (
+    Predicate.isObjectOrArray(node) &&
+    "getAttribute" in node &&
+    Predicate.isFunction(node.getAttribute)
+  );
+}
 
 export function createFileTreeDragMentionController(
   host: FileTreeDragMentionHost,
 ): FileTreeDragMentionController {
   let selection: ReadonlyArray<string> = [];
   let draggedPaths: ReadonlyArray<string> = [];
+
   return {
     isDragInProgress: () => draggedPaths.length > 0,
     handleSelectionChange(selectedPaths) {
@@ -46,29 +52,38 @@ export function createFileTreeDragMentionController(
       if (event.dataTransfer === null) {
         return;
       }
+
       // Require a tree-row origin; text/plain fallback would misclassify selected panel text as a mention.
       let itemPath: string | null = null;
+
       for (const node of event.composedPath()) {
-        itemPath = itemPathOf(node);
+        itemPath = isAttributeReader(node) ? node.getAttribute("data-item-path") : null;
+
         if (itemPath !== null) {
           break;
         }
       }
+
       if (itemPath === null) {
         return;
       }
+
       const dragged = selection.includes(itemPath) ? selection : [itemPath];
+
       const mentions = dragged
         .map((path) => {
           const treePath = path.replace(/\/+$/, "");
+
           return composerMentionFromTreePath(
             treePath && host.mentionPath ? host.mentionPath(treePath) : path,
           );
         })
         .filter((mention): mention is string => mention !== null);
+
       if (mentions.length === 0) {
         return;
       }
+
       draggedPaths = dragged;
       event.dataTransfer.setData(COMPOSER_MENTION_DRAG_TYPE, mentions.join(" "));
     },
@@ -76,9 +91,11 @@ export function createFileTreeDragMentionController(
       if (draggedPaths.length === 0) {
         return;
       }
+
       for (const path of draggedPaths) {
         deselect(path);
       }
+
       draggedPaths = [];
     },
   };

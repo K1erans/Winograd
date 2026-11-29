@@ -27,19 +27,23 @@ export function readBlobZip(
   const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
   // The end record is 22 bytes followed by a comment of at most 65,535.
   let end = -1;
+
   for (let at = zip.length - 22; at >= 0 && at >= zip.length - 22 - 0xffff; at -= 1) {
     if (view.getUint32(at, true) === END_OF_CENTRAL_DIRECTORY) {
       end = at;
       break;
     }
   }
+
   if (end === -1) return null;
   const count = view.getUint16(end + 10, true);
   let at = view.getUint32(end + 16, true);
+
   if (count === 0xffff || at === ZIP64_MARKER) return null;
 
   const entries = new Map<string, Uint8Array>();
   let total = 0;
+
   for (let entry = 0; entry < count; entry += 1) {
     if (at + 46 > zip.length || view.getUint32(at, true) !== CENTRAL_DIRECTORY_ENTRY) return null;
     const method = view.getUint16(at + 10, true);
@@ -49,14 +53,19 @@ export function readBlobZip(
     const local = view.getUint32(at + 42, true);
     const name = entryName.decode(zip.subarray(at + 46, at + 46 + nameLength)).toLowerCase();
     at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+
     if (compressedSize === ZIP64_MARKER || size === ZIP64_MARKER || local === ZIP64_MARKER) {
       return null;
     }
+
     if (local + 30 > zip.length || view.getUint32(local, true) !== LOCAL_FILE_HEADER) return null;
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+
     if (start + compressedSize > zip.length) return null;
+
     if (size > maxEntryBytes || total + size > maxTotalBytes) continue;
     const data = zip.subarray(start, start + compressedSize);
+
     if (method === STORED) {
       if (compressedSize !== size) return null;
       entries.set(name, data);
@@ -64,6 +73,7 @@ export function readBlobZip(
     } else if (method === DEFLATED) {
       try {
         const inflated = NodeZlib.inflateRawSync(data, { maxOutputLength: maxEntryBytes });
+
         if (inflated.length !== size) return null;
         entries.set(name, inflated);
         total += size;
@@ -72,6 +82,7 @@ export function readBlobZip(
       }
     }
   }
+
   return entries;
 }
 
@@ -85,9 +96,12 @@ const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
 export function blobContent(bytes: Uint8Array): AzureDevOpsItemContent | null {
   const utf16 =
     (bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff);
+
   if (utf16) return null;
+
   // Azure flags a binary on the same evidence.
   if (bytes.includes(0)) return { contents: "", isBinary: true };
+
   try {
     return { contents: strictUtf8.decode(bytes), isBinary: false };
   } catch {

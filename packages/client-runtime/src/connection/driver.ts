@@ -31,6 +31,7 @@ import {
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import { Predicate } from "effect";
 
 export type ConnectionDriverProgress =
   | {
@@ -52,6 +53,7 @@ export interface EnvironmentConnectionLease extends RouteConnection {
 }
 
 export type RouteCheck = "answered" | "silent" | "unchecked";
+
 /**
  * "unprepared" means the route answered its check but could not be prepared;
  * "refused" means its host refused this device's credential.
@@ -59,6 +61,7 @@ export type RouteCheck = "answered" | "silent" | "unchecked";
 export type RoutePreflight = "ready" | "refused" | "unprepared" | "silent" | "unchecked";
 
 const ROUTE_CHECK_TIMEOUT_MS = 2_500;
+
 // Preferred direct routes share one head start, so a relay connection does not
 // wait the full probe timeout for a LAN the device has already left. A route
 // that misses it connects over relay, then upgrades with a second reconnect.
@@ -88,10 +91,12 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
 ) {
   const routes = usableRoutes(entry);
+
   const checks =
     routes.length === 1
       ? []
       : yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
+
   const headStart = yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS));
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
@@ -100,16 +105,19 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   let blocked: ConnectionAttemptError | undefined;
   let relayRefused: ConnectionAttemptError | undefined;
   const refusedRouteIds: Array<string> = [];
+
   // Each route gets its own scope so a half-open session closes before the next try.
   const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
     const routeScope = yield* Scope.fork(attemptScope);
+
     const result = yield* connectRoute(route).pipe(
       Scope.provide(routeScope),
       Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(routeScope, exit))),
       Effect.result,
     );
-    if (result._tag === "Failure") {
-      if (result.failure._tag === "ConnectionTransientError") {
+
+    if (Predicate.isTagged(result, "Failure")) {
+      if (Predicate.isTagged(result.failure, "ConnectionTransientError")) {
         transient ??= result.failure;
         firstTransient ??= result.failure;
       }
@@ -117,12 +125,16 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
       else if (result.failure.hop === "relay" || result.failure.hop === "tunnel")
         relayRefused ??= result.failure;
       else blocked ??= result.failure;
+
       if (isHostCredentialRefusal(result.failure))
         refusedRouteIds.push(connectionRouteId(route.target));
     }
+
     return result;
   });
+
   const silent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
+
   for (const [index, route] of routes.entries()) {
     const check =
       checks.length === 0
@@ -131,32 +143,44 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
             Fiber.join(checks[index]!),
             Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")),
           );
+
     if (check === "silent") {
       silent.push({ route, index });
       continue;
     }
+
     const result = yield* attempt(route);
-    if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+
+    if (Predicate.isTagged(result, "Success")) return { ...result.success, refusedRouteIds };
+
     // An incompatible server is the same server on every route.
     if (result.failure.reason === "unsupported") return yield* result.failure;
   }
+
   const late = yield* Effect.forEach(silent, ({ index }) => Fiber.join(checks[index]!), {
     concurrency: "unbounded",
   });
+
   const answeredLate = silent.filter((_, position) => late[position] !== "silent");
   const stillSilent = silent.filter((_, position) => late[position] === "silent");
+
   for (const { route } of [...answeredLate, ...stillSilent]) {
     // A route still silent after its whole check can hold the attempt open far
     // longer than the check did. Once another route failed in a way that
     // retries, the retry reaches it sooner than waiting here would.
     const neverAnswered = stillSilent.some((entry) => entry.route === route);
+
     if (transient !== undefined && neverAnswered) break;
     const result = yield* attempt(route);
-    if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+
+    if (Predicate.isTagged(result, "Success")) return { ...result.success, refusedRouteIds };
+
     if (result.failure.reason === "unsupported") return yield* result.failure;
+
     // A route that never answered cannot explain why a host that answered refused.
     if (neverAnswered && (blocked ?? relayRefused) !== undefined) transient = undefined;
   }
+
   return yield* (
     transient ??
     blocked ??
@@ -222,7 +246,9 @@ export const make = Effect.gen(function* () {
 
   const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
+
     if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
+
     return checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route)).pipe(
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },
@@ -252,6 +278,7 @@ export const make = Effect.gen(function* () {
       "connection.route.count": connectionRoutes(entry).length,
     });
     yield* reportProgress({ stage: "preparing" });
+
     return yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
@@ -262,16 +289,22 @@ export const make = Effect.gen(function* () {
         const session = yield* sessions.connect(prepared);
         yield* reportProgress({ stage: "synchronizing", prepared });
         yield* session.ready;
+
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (prepared.httpAuthorization?._tag === "Dpop") {
           yield* remote
-            .renewDpopBeforeExpiry({
-              expectedEnvironmentId: prepared.environmentId,
-              expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
-              ...(prepared.httpAuthorization.directConnection
-                ? { directConnection: prepared.httpAuthorization.directConnection }
-                : {}),
-            })
+            .renewDpopBeforeExpiry(
+              prepared.httpAuthorization.directConnection
+                ? {
+                    expectedEnvironmentId: prepared.environmentId,
+                    expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
+                    directConnection: prepared.httpAuthorization.directConnection,
+                  }
+                : {
+                    expectedEnvironmentId: prepared.environmentId,
+                    expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
+                  },
+            )
             .pipe(
               Effect.catch((error) =>
                 Effect.logWarning("Could not renew the connection's credential.", { error }),
@@ -279,6 +312,7 @@ export const make = Effect.gen(function* () {
               Effect.forkScoped,
             );
         }
+
         return { prepared, session } satisfies RouteConnection;
       }),
     );

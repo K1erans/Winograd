@@ -6,6 +6,7 @@ import { m } from "~/i18n/messages";
 
 export function formatWorkingTimerNow(startIso: string, environmentId: EnvironmentId): string {
   const startedAtMs = Date.parse(startIso);
+
   if (!Number.isFinite(startedAtMs)) {
     return m(msg("{seconds}s", { seconds: 0 }));
   }
@@ -14,6 +15,7 @@ export function formatWorkingTimerNow(startIso: string, environmentId: Environme
     0,
     Math.floor((toServerClock(environmentId, Date.now()) - startedAtMs) / 1000),
   );
+
   if (elapsedSeconds < 60) {
     return m(msg("{seconds}s", { seconds: elapsedSeconds }));
   }

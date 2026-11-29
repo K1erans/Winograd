@@ -75,6 +75,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeRequestTerm";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate, Match } from "effect";
 
 interface ReactionSurface {
   revealAnchor?: string | null;
@@ -162,6 +163,7 @@ function ActorTimelineMarker({
   muted?: boolean;
 }) {
   const actor = actors[0];
+
   return actor === undefined ? (
     <IconMarker className={className} icon={fallback} />
   ) : (
@@ -179,6 +181,7 @@ function ActorTimelineMarker({
 
 function friendlyReviewState(value: string): string {
   const words = value.toLowerCase().replaceAll("_", " ").replaceAll("-", " ");
+
   return words.replace(/^\w/u, (letter) => letter.toUpperCase());
 }
 
@@ -197,6 +200,7 @@ function AddToChatButton({
 }) {
   const gt = useGT();
   const onAddToChat = reactions.onAddToChat;
+
   return onAddToChat === undefined ? null : (
     <SharedTooltipTrigger
       render={
@@ -226,6 +230,7 @@ type OpenOnHost = (
 
 function OpenOnHostButton({ url, onOpen }: { url: string | null; onOpen: OpenOnHost }) {
   const gt = useGT();
+
   return url === null ? null : (
     <Button
       size="icon-xs"
@@ -263,6 +268,7 @@ function ConversationCard({
   const canReact = reactions.canReact(event);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+
   const updateComment = useAtomCommand(pullRequestEnvironment.updateComment, {
     reportFailure: false,
   });
@@ -270,15 +276,20 @@ function ConversationCard({
   const save = async (body: string) => {
     if (editable === null || saving || editable.kind === "review") return;
     setSaving(true);
+
     const result = await updateComment({
       environmentId: reactions.environmentId,
       input: { ...reactions.reference, commentId: editable.id, kind: editable.kind, body },
     });
+
     setSaving(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       toastManager.add({ type: "error", title: m(msg("Could not save the comment")) });
+
       return;
     }
+
     setEditing(false);
     reactions.onRefresh();
   };
@@ -306,19 +317,21 @@ function ConversationCard({
                   </Var>{" "}
                   <span className="text-muted-foreground">reviewed</span>
                 </T>
-              ) : event.kind === "comment" ? (
+              ) : null}
+              {event.kind === "comment" ? (
                 <T>
                   <Var>
                     <ActorName actor={event.actor} />
                   </Var>{" "}
                   <span className="text-muted-foreground">commented</span>
                 </T>
-              ) : (
+              ) : null}
+              {event.kind !== "review" && event.kind !== "comment" ? (
                 <>
                   <ActorName actor={event.actor} />
                   <span className="text-muted-foreground">{event.title}</span>
                 </>
-              )}
+              ) : null}
               {event.reviewState ? <ReviewStateBadge state={event.reviewState} /> : null}
             </h2>
             <PullRequestMetaLine className="mt-1 flex-wrap text-2xs text-muted-foreground">
@@ -388,10 +401,13 @@ function ConversationCard({
 
 function uniqueConversationActors(events: ReadonlyArray<PullRequestTimelineEvent>) {
   const actors = new Map<string, PullRequestActor>();
+
   for (const event of events) {
     const actor = event.actor;
+
     if (actor !== null && !actors.has(actor.login)) actors.set(actor.login, actor);
   }
+
   return [...actors.values()];
 }
 
@@ -415,9 +431,11 @@ function ConversationGroup({
       revealAnchor != null &&
       events.some((event) => pullRequestAnchorMatchesUrl(revealAnchor, event.url)),
   );
+
   const gt = useGT();
   const actors = uniqueConversationActors(events);
   const first = events[0];
+
   if (first === undefined) return null;
 
   return (
@@ -503,6 +521,7 @@ function ReviewThreadEvent({
 }) {
   const gt = useGT();
   const dismissed = pullRequestReviewOutcome(event.reviewState) === "dismissed";
+
   const [expanded, setExpanded] = useState(
     () =>
       (revealAnchor != null &&
@@ -511,6 +530,7 @@ function ReviewThreadEvent({
         )) ||
       (!thread.isResolved && !dismissed),
   );
+
   const replyCount = thread.replies.length + thread.moreReplies;
 
   return (
@@ -629,6 +649,7 @@ function CommitEvent({
   onOpen: (oid: string) => void;
 }) {
   const gt = useGT();
+
   return (
     <button
       type="button"
@@ -672,30 +693,30 @@ function LifecycleEvent({
   term: ChangeRequestTermKind;
 }) {
   const gt = useGT();
-  const presentation =
-    event.kind === "opened"
-      ? {
-          icon: <PullRequestGlyph.pullRequest className="size-3.5" />,
-          label: gt(
-            "{term, select, mr {Merge request} cr {Change request} other {Pull request}} opened",
-            { term },
-          ),
-        }
-      : event.kind === "merged"
-        ? {
-            icon: <PullRequestGlyph.merged className="size-3.5" />,
-            label: gt(
-              "{term, select, mr {Merge request} cr {Change request} other {Pull request}} merged",
-              { term },
-            ),
-          }
-        : {
-            icon: <PullRequestGlyph.closed className="size-3.5" />,
-            label: gt(
-              "{term, select, mr {Merge request} cr {Change request} other {Pull request}} closed",
-              { term },
-            ),
-          };
+
+  const presentation = Match.value(event.kind).pipe(
+    Match.when("opened", () => ({
+      icon: <PullRequestGlyph.pullRequest className="size-3.5" />,
+      label: gt(
+        "{term, select, mr {Merge request} cr {Change request} other {Pull request}} opened",
+        { term },
+      ),
+    })),
+    Match.when("merged", () => ({
+      icon: <PullRequestGlyph.merged className="size-3.5" />,
+      label: gt(
+        "{term, select, mr {Merge request} cr {Change request} other {Pull request}} merged",
+        { term },
+      ),
+    })),
+    Match.orElse(() => ({
+      icon: <PullRequestGlyph.closed className="size-3.5" />,
+      label: gt(
+        "{term, select, mr {Merge request} cr {Change request} other {Pull request}} closed",
+        { term },
+      ),
+    })),
+  );
 
   return (
     <div className="relative mb-5 pl-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]">
@@ -745,6 +766,7 @@ function ReviewVerdictEvent({
   const gt = useGT();
   const resolve = useMessages();
   const canReact = reactions.canReact(event);
+
   return (
     <div className="group relative mb-5 pl-12 [contain-intrinsic-block-size:48px] [content-visibility:auto]">
       <ActorTimelineMarker
@@ -853,25 +875,33 @@ export function PullRequestTimelineTab({
   const events = buildPullRequestTimeline(detail, resolve);
   const location = parsePullRequestAnchor(revealUrl);
   const revealAnchor = location?.kind === "timeline" ? location.anchor : null;
+
   // The linked item stays marked and open after it is shown, until another link replaces it.
   const [linked, setLinked] = useState<{ readonly anchor: string; readonly count: number } | null>(
     () => (revealAnchor === null ? null : { anchor: revealAnchor, count: 1 }),
   );
+
   const [seenRevealUrl, setSeenRevealUrl] = useState(revealUrl);
+
   if (revealUrl !== seenRevealUrl) {
     setSeenRevealUrl(revealUrl);
+
     // Each click remounts the linked row, so it opens again even after the user closed it.
     if (revealAnchor !== null) setLinked({ anchor: revealAnchor, count: (linked?.count ?? 0) + 1 });
   }
+
   const anchor = linked
     ? resolvePullRequestReviewAnchor(linked.anchor, detail.comments, detail.reviewThreads)
     : null;
+
   const listRef = useRef<LegendListRef | null>(null);
+
   const matches = (event: PullRequestTimelineEvent) =>
     anchor !== null && pullRequestTimelineEventMatches(event, anchor);
 
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
   const newestCommitAt = newestPullRequestCommitAt(detail.commits);
+
   const reactions: ReactionSurface = {
     revealAnchor: anchor,
     canReact: (event) =>
@@ -883,6 +913,7 @@ export function PullRequestTimelineTab({
     completionScope: pullRequestCompletionScope(detail, environmentId, reference),
     onRefresh,
   };
+
   const editable = new Map(
     events
       .flatMap((event) => [event, ...(event.thread?.replies ?? [])])
@@ -890,24 +921,31 @@ export function PullRequestTimelineTab({
       .filter((comment) => canEditPullRequestComment(detail, comment))
       .map((comment) => [comment.id, comment] as const),
   );
+
   const orderedEvents = order === "newest" ? events : events.toReversed();
   const rows = groupPullRequestTimelineConversations(orderedEvents);
+
   const targetIndex = rows.findIndex((row) =>
     row.kind === "comments" ? row.events.some(matches) : matches(row.event),
   );
+
   const stopHolding = useRef<(() => void) | null>(null);
+
   const reveal = useEffectEvent(() => {
     const list = listRef.current;
     const url = revealUrl;
+
     if (url === undefined || revealAnchor === null || targetIndex < 0 || !list) return;
     stopHolding.current?.();
     void list.scrollToIndex({ index: targetIndex, viewPosition: 0, animated: false }).then(() => {
       const scroller = list.getScrollableNode();
       const node = scroller?.querySelector<HTMLElement>("[data-pr-link-target=true]");
+
       if (scroller && node) stopHolding.current = holdLinkedNodeInView(node, scroller, () => 16);
       onRevealSettled?.(url);
     });
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals a link destination after activity loading and virtual list mounting
   useEffect(() => {
     reveal();
@@ -916,6 +954,7 @@ export function PullRequestTimelineTab({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the hold observes DOM outside React and must end with the tab
   useEffect(() => () => stopHolding.current?.(), []);
   const openLink = useOpenLink(threadRef);
+
   const openOnHost: OpenOnHost = (url, event) => {
     void openLink(url, { event }).catch(console.error);
   };
@@ -924,11 +963,13 @@ export function PullRequestTimelineTab({
     if (row.kind === "comments")
       return `comments:${row.events[0]?.id ?? "empty"}:${row.events.some(matches) ? (linked?.count ?? "") : ""}`;
     const event = row.event;
+
     // A thread's resolution or dismissal remounts it, so its disclosure starts in the new state.
     return event.thread === undefined
       ? `${event.id}:${matches(event) ? (linked?.count ?? "") : ""}`
       : `thread:${event.id}:${matches(event) ? (linked?.count ?? "") : ""}:${event.thread.isResolved}:${pullRequestReviewOutcome(event.reviewState) === "dismissed"}`;
   };
+
   const renderRow = ({ item: row }: { item: PullRequestTimelineRow }) => {
     if (row.kind === "comments") {
       return (
@@ -942,7 +983,9 @@ export function PullRequestTimelineTab({
         />
       );
     }
+
     const event = row.event;
+
     if (event.thread !== undefined) {
       return (
         <ReviewThreadEvent
@@ -957,8 +1000,10 @@ export function PullRequestTimelineTab({
         />
       );
     }
+
     if (event.kind === "commit") return <CommitEvent event={event} onOpen={onOpenCommit} />;
     const outcome = pullRequestReviewOutcome(event.reviewState);
+
     if (outcome !== null) {
       return (
         <ReviewVerdictEvent
@@ -971,6 +1016,7 @@ export function PullRequestTimelineTab({
         />
       );
     }
+
     return <LifecycleEvent event={event} term={term} />;
   };
 

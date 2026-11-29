@@ -1,4 +1,5 @@
 import type { ProviderDriverKind } from "@t3tools/contracts";
+
 export const TRANSFER_HISTORY_TURN_COUNT = 10;
 export const TRANSFER_HISTORY_TOOLS_PER_TURN = 5;
 export const TRANSFER_MEASURED_TOOLS = 20;
@@ -32,6 +33,7 @@ function mix(value: number): number {
   mixed ^= mixed >>> 15;
   mixed = Math.imul(mixed, 0x846ca68b);
   mixed ^= mixed >>> 16;
+
   return mixed >>> 0;
 }
 
@@ -58,12 +60,15 @@ export function diagnosticOutput(input: {
 
   while (length < input.targetBytes) {
     const modulePath = sourceModules[(input.toolIndex + lineIndex) % sourceModules.length];
+
     const seed =
       providerSeed + input.turnIndex * 100_003 + input.toolIndex * 10_007 + lineIndex * 101;
+
     const line =
       `${String(lineIndex + 1).padStart(6, "0")} ${modulePath} ` +
       `operation=project-transfer-${input.turnIndex + 1}-${input.toolIndex + 1} ` +
       `cursor=${mix(seed)} digest=${digest(seed)} status=completed\n`;
+
     chunks.push(line);
     length += line.length;
     lineIndex += 1;

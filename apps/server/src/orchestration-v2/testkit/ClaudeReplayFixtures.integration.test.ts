@@ -12,6 +12,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
+import type * as Schema from "effect/Schema";
 
 import { ClaudeOrchestratorReplayHarness } from "../Adapters/ClaudeAdapterV2.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -26,8 +28,11 @@ import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import { materializeReplayTranscriptRuntimeInstructions } from "./ReplayRuntimeInstructions.ts";
 import {
   CLAUDE_MODEL_SELECTION,
+  field,
   materializeFixtureInput,
   projectionFor,
+  type ReplayFrame,
+  replayFrame,
 } from "./fixtures/shared.ts";
 import {
   findReplayFixture,
@@ -45,6 +50,18 @@ function readClaudeTranscriptFixture(path: string) {
   return readTranscript(new URL(`./fixtures/${path}/claude_transcript.ndjson`, import.meta.url));
 }
 
+function isJsonObject(value: ReplayFrame): value is Schema.JsonObject {
+  return Predicate.isObject(value);
+}
+
+/** The first content block of a recorded Claude message frame. */
+function firstMessageContent(frame: ReplayFrame): ReplayFrame {
+  const content = field(field(frame, "message"), "content");
+  const blocks: ReadonlyArray<ReplayFrame> = Array.isArray(content) ? content : [];
+
+  return blocks[0];
+}
+
 function runClaudeReplayFixture(input: ReplayFixtureCase) {
   return runReplayFixture({ ...input, harness: ClaudeOrchestratorReplayHarness });
 }
@@ -55,18 +72,21 @@ describe("Claude Agent SDK replay fixtures", () => {
   it.effect("refuses messages to a native subagent thread without touching it", () =>
     Effect.gen(function* () {
       const raw = yield* readClaudeTranscriptFixture("subagent");
+
       const transcript = yield* ClaudeOrchestratorReplayHarness.decodeTranscript(
         materializeReplayTranscriptRuntimeInstructions(raw, {
           driver: ProviderDriverKind.make("claudeAgent"),
           model: CLAUDE_MODEL_SELECTION.model,
         }),
       );
+
       const materialized = yield* materializeFixtureInput({
         scenario: "subagent",
         fixtureInput: subagentInput(),
         driver: ProviderDriverKind.make("claudeAgent"),
         modelSelection: CLAUDE_MODEL_SELECTION,
       }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
+
       const scenario = {
         name: "subagent/claudeAgent:read-only-child",
         transcript,
@@ -74,12 +94,15 @@ describe("Claude Agent SDK replay fixtures", () => {
         steps: materialized.steps,
         projectionThreadIds: materialized.projectionThreadIds,
       };
+
       yield* Effect.gen(function* () {
         const result = yield* runOrchestratorV2Scenario(scenario);
         const orchestrator = yield* Orchestrator.OrchestratorV2;
+
         const child = [...result.projections.values()].find((projection) =>
           isProviderNativeSubagentThread(projection.thread),
         );
+
         assert.isDefined(child);
         const before = yield* orchestrator.getThreadEventSequence(child.thread.id);
 
@@ -96,11 +119,13 @@ describe("Claude Agent SDK replay fixtures", () => {
             dispatchMode: { type: "start_immediately" },
           })
           .pipe(Effect.flip);
+
         assert.equal(refused._tag, "OrchestratorSubagentThreadReadOnlyError");
         assert.equal(
           userFacingDispatchErrorMessage(refused),
           "This subagent is run by its provider and cannot take messages. Message the parent thread instead.",
         );
+
         const refusedContinuation = yield* orchestrator
           .dispatch({
             type: "thread.metadata.update",
@@ -113,6 +138,7 @@ describe("Claude Agent SDK replay fixtures", () => {
             },
           })
           .pipe(Effect.flip);
+
         assert.equal(refusedContinuation._tag, "OrchestratorSubagentThreadReadOnlyError");
         assert.equal(yield* orchestrator.getThreadEventSequence(child.thread.id), before);
         const after = yield* orchestrator.getThreadProjection(child.thread.id);
@@ -133,6 +159,7 @@ describe("Claude Agent SDK replay fixtures", () => {
       const fixture = findReplayFixture("usage_limit")!;
       const driver = fixture.providers[0]!;
       const endpoint = "http://127.0.0.1:18319";
+
       const account = (id: string, model: string, usedPercent: number, resetsAt: string) => ({
         id,
         driver: ProviderDriverKind.make("claudeAgent"),
@@ -144,6 +171,9 @@ describe("Claude Agent SDK replay fixtures", () => {
           ],
         },
       });
+
+      // SAFETY: the reset fallback reads only id, kind, origin, and accounts; the
+      // account rows are minimal stand-ins for the cliproxy account shape.
       const hub = (id: string, origin: string, accounts: ReadonlyArray<object>) =>
         ({
           id: UsageLimitSourceId.make(id),
@@ -153,6 +183,7 @@ describe("Claude Agent SDK replay fixtures", () => {
           checkedAt: "",
           accounts,
         }) as UsageLimitSourceSnapshot;
+
       yield* runReplayFixture({
         fixtureName: fixture.name,
         buildInput: fixture.buildInput,
@@ -166,6 +197,7 @@ describe("Claude Agent SDK replay fixtures", () => {
         },
         harness: ClaudeOrchestratorReplayHarness,
         providerInstances: {
+          // SAFETY: the usage-limit path reads only the instance snapshot's auth endpoint.
           getInstance: () =>
             Effect.succeed({
               snapshot: {
@@ -201,6 +233,7 @@ describe("Claude Agent SDK replay fixtures", () => {
 
   const afterRootFixture = findReplayFixture("claude_background_subagent_after_root");
   const afterRootProvider = afterRootFixture?.providers[0];
+
   if (afterRootFixture !== undefined && afterRootProvider !== undefined) {
     const OPEN_TOOL_ID = "toolu_01QDa5jV5g1H9h6QyDfeJohD";
     const SUBAGENT_TASK_ID = "a2995bfced8019363";
@@ -210,19 +243,24 @@ describe("Claude Agent SDK replay fixtures", () => {
       entries: ReadonlyArray<ProviderReplayEntry>,
     ): ReadonlyArray<ProviderReplayEntry> => {
       if (!move) return entries;
+
       const toolIndex = entries.findIndex(
         (entry) =>
           entry.type === "emit_inbound" &&
-          (entry.frame as Record<string, any>).message?.content?.[0]?.id === OPEN_TOOL_ID,
+          field(firstMessageContent(replayFrame(entry)), "id") === OPEN_TOOL_ID,
       );
+
       const resultIndex = entries.findIndex(
         (entry) => entry.type === "emit_inbound" && entry.label === "result",
       );
+
       if (toolIndex < 0 || resultIndex < 0) throw new Error("transcript shape changed");
       const toolEntry = entries[toolIndex]!;
       const rest = entries.filter((_, index) => index !== toolIndex);
+
       return [...rest.slice(0, resultIndex), toolEntry, ...rest.slice(resultIndex)];
     };
+
     // A subagent's foreground Bash run during the root's turn is tailed like a
     // root call's, so the child's command row streams live.
     const SUBAGENT_BASH_ID = "toolu_01JMN3SSQCHzUTNua9AWdkiH";
@@ -235,7 +273,9 @@ describe("Claude Agent SDK replay fixtures", () => {
           assertOutput: (result) => {
             const childThreadId = projectionFor(result, afterRootFixture.name).subagents[0]
               ?.childThreadId;
+
             assert.exists(childThreadId);
+
             const command = result.projections
               .get(childThreadId)
               ?.turnItems.find(
@@ -243,6 +283,7 @@ describe("Claude Agent SDK replay fixtures", () => {
                   item.type === "command_execution" &&
                   JSON.stringify(item.input).includes("SUB_DONE_1"),
               );
+
             assert.exists(command);
             const streamed = result.commandOutput?.get(command.id);
             assert.exists(streamed, "the subagent's command must stream its output");
@@ -252,29 +293,38 @@ describe("Claude Agent SDK replay fixtures", () => {
         transformTranscript: (transcript) => {
           const isBashFrame = (entry: ProviderReplayEntry) => {
             if (entry.type !== "emit_inbound") return false;
-            const frame = entry.frame as Record<string, any>;
+            const frame = replayFrame(entry);
+            const content = firstMessageContent(frame);
+
             return (
-              frame.message?.content?.[0]?.id === SUBAGENT_BASH_ID ||
-              frame.message?.content?.[0]?.tool_use_id === SUBAGENT_BASH_ID ||
-              (frame.type === "system" && frame.tool_use_id === SUBAGENT_BASH_ID)
+              field(content, "id") === SUBAGENT_BASH_ID ||
+              field(content, "tool_use_id") === SUBAGENT_BASH_ID ||
+              (field(frame, "type") === "system" &&
+                field(frame, "tool_use_id") === SUBAGENT_BASH_ID)
             );
           };
+
           // Recorded without the structured result the replay writes output files from.
           const bashFrames = transcript.entries.filter(isBashFrame).map((entry) => {
-            const frame = (entry as { readonly frame: Record<string, any> }).frame;
-            return frame.type === "user"
+            const frame = replayFrame(entry);
+
+            return isJsonObject(frame) && field(frame, "type") === "user"
               ? {
                   ...entry,
                   frame: { ...frame, tool_use_result: { stdout: "SUB_DONE_1\n", stderr: "" } },
                 }
               : entry;
           });
+
           const rest = transcript.entries.filter((entry) => !isBashFrame(entry));
+
           const resultIndex = rest.findIndex(
             (entry) => entry.type === "emit_inbound" && entry.label === "result",
           );
+
           assert.lengthOf(bashFrames, 4, "transcript shape changed");
           assert.isAtLeast(resultIndex, 0, "transcript shape changed");
+
           return {
             ...transcript,
             entries: [...rest.slice(0, resultIndex), ...bashFrames, ...rest.slice(resultIndex)],
@@ -310,9 +360,11 @@ describe("Claude Agent SDK replay fixtures", () => {
               assert.exists(childThreadId);
               const child = result.projections.get(childThreadId);
               assert.exists(child);
+
               const fetches = child.turnItems.filter(
                 (item) => item.type === (tool === "WebFetch" ? "web_search" : "file_change"),
               );
+
               assert.lengthOf(fetches, 1, `the ${tool} reached the child thread`);
               assert.deepEqual(
                 {
@@ -339,10 +391,19 @@ describe("Claude Agent SDK replay fixtures", () => {
               opens === "before root settles",
               transcript.entries.flatMap((entry): ReadonlyArray<ProviderReplayEntry> => {
                 if (entry.type !== "emit_inbound") return [entry];
-                const frame = entry.frame as Record<string, any>;
+                const frame = replayFrame(entry);
+
+                if (!isJsonObject(frame)) return [entry];
+                const type = field(frame, "type");
+                const subtype = field(frame, "subtype");
+                const message = field(frame, "message");
+                const content = firstMessageContent(frame);
+
                 if (
-                  frame.type === "assistant" &&
-                  frame.message?.content?.[0]?.id === OPEN_TOOL_ID
+                  type === "assistant" &&
+                  isJsonObject(message) &&
+                  isJsonObject(content) &&
+                  field(content, "id") === OPEN_TOOL_ID
                 ) {
                   return [
                     {
@@ -350,10 +411,10 @@ describe("Claude Agent SDK replay fixtures", () => {
                       frame: {
                         ...frame,
                         message: {
-                          ...frame.message,
+                          ...message,
                           content: [
                             {
-                              ...frame.message.content[0],
+                              ...content,
                               name: tool,
                               input:
                                 tool === "WebFetch"
@@ -366,39 +427,42 @@ describe("Claude Agent SDK replay fixtures", () => {
                     },
                   ];
                 }
+
                 if (
-                  (frame.type === "system" &&
-                    (frame.subtype === "task_started" || frame.subtype === "task_notification") &&
-                    frame.tool_use_id === OPEN_TOOL_ID) ||
-                  (frame.type === "user" &&
-                    frame.message?.content?.[0]?.tool_use_id === OPEN_TOOL_ID) ||
-                  (frame.type === "assistant" &&
-                    frame.parent_tool_use_id !== null &&
-                    frame.message?.content?.[0]?.text === "SUB_FINAL_REPORT")
+                  (type === "system" &&
+                    (subtype === "task_started" || subtype === "task_notification") &&
+                    field(frame, "tool_use_id") === OPEN_TOOL_ID) ||
+                  (type === "user" && field(content, "tool_use_id") === OPEN_TOOL_ID) ||
+                  (type === "assistant" &&
+                    field(frame, "parent_tool_use_id") !== null &&
+                    field(content, "text") === "SUB_FINAL_REPORT")
                 ) {
                   return [];
                 }
-                if (frame.type === "system" && frame.subtype === "task_updated") {
+
+                if (type === "system" && subtype === "task_updated") {
+                  const patch = field(frame, "patch");
+                  const status = notificationStatus === "stopped" ? "killed" : "failed";
+
                   return [
                     {
                       ...entry,
                       frame: {
                         ...frame,
-                        patch: {
-                          ...frame.patch,
-                          status: notificationStatus === "stopped" ? "killed" : "failed",
-                        },
+                        patch: isJsonObject(patch) ? { ...patch, status } : { status },
                       },
                     },
                   ];
                 }
+
                 if (
-                  frame.type === "system" &&
-                  frame.subtype === "task_notification" &&
-                  frame.task_id === SUBAGENT_TASK_ID
+                  type === "system" &&
+                  subtype === "task_notification" &&
+                  field(frame, "task_id") === SUBAGENT_TASK_ID
                 ) {
                   return [{ ...entry, frame: { ...frame, status: notificationStatus } }];
                 }
+
                 return [entry];
               }),
             ),

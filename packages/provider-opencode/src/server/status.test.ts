@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import type * as Types from "effect/Types";
 import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -41,6 +42,7 @@ import {
   replayOpenCodeServer,
 } from "./probeResponses.fixture.ts";
 import { DEFAULT_VARIANT_CHOICE_ID } from "@t3tools/shared/model";
+
 const decodeOpenCodeSettings = Schema.decodeSync(OpenCodeSettings);
 
 const DEFAULT_VERSION_STDOUT = "opencode 1.14.19\n";
@@ -48,6 +50,7 @@ const DEFAULT_VERSION_STDOUT = "opencode 1.14.19\n";
 it.effect("reads Go limits with the instance's XDG credentials and preserves reset times", () =>
   Effect.gen(function* () {
     const resetsAt = "2026-09-17T12:00:00.000Z";
+
     const limits = yield* readOpenCodeGoUsageLimits({
       enabled: true,
       serverUrl: "",
@@ -58,6 +61,7 @@ it.effect("reads Go limits with the instance's XDG credentials and preserves res
         FileSystem.makeNoop({
           readFileString: (path) => {
             NodeAssert.equal(path, "/instance/data/opencode/auth.json");
+
             return Effect.succeed(
               JSON.stringify({ "opencode-go": { type: "api", key: "instance-key" } }),
             );
@@ -69,6 +73,7 @@ it.effect("reads Go limits with the instance's XDG credentials and preserves res
         HttpClient.make((request) => {
           NodeAssert.equal(request.url, "https://opencode.ai/zen/go/v1/usage");
           NodeAssert.equal(request.headers.authorization, "Bearer instance-key");
+
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -85,6 +90,7 @@ it.effect("reads Go limits with the instance's XDG credentials and preserves res
       ),
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
+
     NodeAssert.equal(limits.unavailable, undefined);
     NodeAssert.equal(
       limits.credentialFingerprint,
@@ -116,21 +122,25 @@ it.effect(
         `${dataHome}/opencode/auth.json`,
         JSON.stringify({ "opencode-go": { type: "api", key: "go-key" } }),
       );
+
       const database = yield* Effect.acquireRelease(
         Effect.sync(() => new NodeSqlite.DatabaseSync(`${dataHome}/opencode/opencode.db`)),
         (database) => Effect.sync(() => database.close()),
       );
+
       database.exec(
         "CREATE TABLE credential (id text PRIMARY KEY, integration_id text, value text, active integer, time_created integer, time_updated integer)",
       );
       const insert = database.prepare("INSERT INTO credential VALUES (?, ?, ?, ?, ?, ?)");
       const window = { percent: 1, resetsAt: "2026-09-17T12:00:00.000Z" };
       const consoleKey = { type: "key", key: "console-key" };
+
       const fingerprints = new Map([
         ["console-key", "3e45cfde9158185930d4cc7020a4e390895574fd54bd8f9631d23a336bbf94f0"],
         ["go-key", "d0e590e93fc9bd9353f2b993c0c287391cae505da2a78cb698b75418d2f5367e"],
         ["inline-key", "85649de18e63305548b6407e185f708483727ee6189cc4bc9512ddb17e23e776"],
       ]);
+
       for (const {
         consoleRow = consoleKey,
         active = 1,
@@ -178,6 +188,7 @@ it.effect(
           9,
         );
         insert.run("cred_other", "other", JSON.stringify(consoleKey), 1, 10, 10);
+
         if (databaseFile === "selected.db") {
           yield* fs.writeFile(
             `${dataHome}/opencode/selected.db`,
@@ -187,18 +198,23 @@ it.effect(
             .prepare("UPDATE credential SET value = ? WHERE id = 'cred_selected'")
             .run(JSON.stringify({ type: "key", key: "old-key" }));
         }
+
         const before = yield* fs.readFile(`${dataHome}/opencode/opencode.db`);
         const authorizations: string[] = [];
+
+        const usageEnvironment: NodeJS.ProcessEnv = { XDG_DATA_HOME: dataHome };
+
+        if (databaseFile !== undefined) usageEnvironment.OPENCODE_DB = databaseFile;
+
+        if (inline) {
+          usageEnvironment.OPENCODE_AUTH_CONTENT =
+            '{"opencode-go":{"type":"api","key":"inline-key"}}';
+        }
+
         const limits = yield* readOpenCodeGoUsageLimits({
           enabled: true,
           serverUrl: "",
-          environment: {
-            XDG_DATA_HOME: dataHome,
-            ...(databaseFile !== undefined ? { OPENCODE_DB: databaseFile } : {}),
-            ...(inline
-              ? { OPENCODE_AUTH_CONTENT: '{"opencode-go":{"type":"api","key":"inline-key"}}' }
-              : {}),
-          },
+          environment: usageEnvironment,
         }).pipe(
           Effect.provideService(
             HttpClient.HttpClient,
@@ -206,9 +222,11 @@ it.effect(
               NodeAssert.equal(request.url, "https://opencode.ai/zen/go/v1/usage");
               const key = (request.headers.authorization ?? "").replace("Bearer ", "");
               authorizations.push(key);
+
               // The legacy key is expired in the regression; it only works in fallback scenarios.
               const status =
                 key === "console-key" ? consoleStatus : requested.includes(key) ? 200 : 401;
+
               return Effect.succeed(
                 HttpClientResponse.fromWeb(
                   request,
@@ -221,6 +239,7 @@ it.effect(
             }),
           ),
         );
+
         NodeAssert.deepEqual(authorizations, requested);
         NodeAssert.deepEqual(yield* fs.readFile(`${dataHome}/opencode/opencode.db`), before);
         NodeAssert.equal(
@@ -245,10 +264,12 @@ it.effect("prefers the selected stored Go key over the auth.json key OpenCode 2 
       `${dataHome}/opencode/auth.json`,
       JSON.stringify({ "opencode-go": { type: "api", key: "imported-key" } }),
     );
+
     const database = yield* Effect.acquireRelease(
       Effect.sync(() => new NodeSqlite.DatabaseSync(`${dataHome}/opencode/opencode.db`)),
       (database) => Effect.sync(() => database.close()),
     );
+
     database.exec(
       "CREATE TABLE credential (id text PRIMARY KEY, integration_id text, value text, active integer, time_created integer, time_updated integer)",
     );
@@ -270,11 +291,13 @@ it.effect("prefers the selected stored Go key over the auth.json key OpenCode 2 
       2,
     );
     const window = { percent: 1, resetsAt: "2026-09-17T12:00:00.000Z" };
+
     for (const { replacedStatus, requested } of [
       { replacedStatus: 200, requested: ["replaced-key"] },
       { replacedStatus: 401, requested: ["replaced-key", "imported-key"] },
     ]) {
       const authorizations: string[] = [];
+
       const limits = yield* readOpenCodeGoUsageLimits({
         enabled: true,
         serverUrl: "",
@@ -286,6 +309,7 @@ it.effect("prefers the selected stored Go key over the auth.json key OpenCode 2 
             const key = (request.headers.authorization ?? "").replace("Bearer ", "");
             authorizations.push(key);
             const status = key === "replaced-key" ? replacedStatus : 200;
+
             return Effect.succeed(
               HttpClientResponse.fromWeb(
                 request,
@@ -298,6 +322,7 @@ it.effect("prefers the selected stored Go key over the auth.json key OpenCode 2 
           }),
         ),
       );
+
       NodeAssert.deepEqual(authorizations, requested);
       NodeAssert.equal(limits.unavailable, undefined);
       NodeAssert.equal(limits.windows.length, 3);
@@ -324,6 +349,7 @@ it.effect("does not read local credentials for external or disabled OpenCode ins
         ),
         Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
+
       NodeAssert.equal(limits.unavailable?.reason, "unsupported");
     }
   }),
@@ -357,6 +383,7 @@ it.effect("keeps Go entitlement absence distinct from failed or malformed usage 
         ),
         Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
+
       NodeAssert.equal(limits.unavailable?.reason, reason);
       NodeAssert.equal(limits.credentialFingerprint, undefined);
       NodeAssert.deepEqual(limits.windows, []);
@@ -364,27 +391,53 @@ it.effect("keeps Go entitlement absence distinct from failed or malformed usage 
   }),
 );
 
-const runtimeMock = {
-  state: {
-    runVersionError: null as Error | null,
-    runVersionPending: false,
-    versionStdout: DEFAULT_VERSION_STDOUT,
-    inventoryError: null as Error | null,
-    connectionError: null as Error | null,
-    inventoryCwd: null as string | null,
-    startCalls: 0,
-    closeCalls: 0,
-    sdkClientInputs: [] as Array<{
-      baseUrl: string;
-      directory: string;
-      serverPassword?: string;
-    }>,
-    inventory: {
-      providerList: { connected: [] as string[], all: [] as unknown[], default: {} },
-      agents: [] as unknown[],
-      skills: [] as unknown[],
-    } as unknown,
+// Test inventories carry only the fields the status code reads.
+interface TestOpenCodeInventory {
+  readonly providerList: {
+    readonly connected: ReadonlyArray<string>;
+    readonly all: ReadonlyArray<object>;
+    readonly default: object;
+  };
+  readonly agents: ReadonlyArray<object>;
+  readonly skills?: ReadonlyArray<object>;
+}
+
+interface RuntimeMockState {
+  runVersionError: Error | null;
+  runVersionPending: boolean;
+  versionStdout: string;
+  inventoryError: Error | null;
+  connectionError: Error | null;
+  inventoryCwd: string | null;
+  startCalls: number;
+  closeCalls: number;
+  sdkClientInputs: Array<{
+    baseUrl: string;
+    directory: string;
+    serverPassword?: string;
+  }>;
+  inventory: TestOpenCodeInventory;
+}
+
+const runtimeMockState: RuntimeMockState = {
+  runVersionError: null,
+  runVersionPending: false,
+  versionStdout: DEFAULT_VERSION_STDOUT,
+  inventoryError: null,
+  connectionError: null,
+  inventoryCwd: null,
+  startCalls: 0,
+  closeCalls: 0,
+  sdkClientInputs: [],
+  inventory: {
+    providerList: { connected: [], all: [], default: {} },
+    agents: [],
+    skills: [],
   },
+};
+
+const runtimeMock = {
+  state: runtimeMockState,
   reset() {
     this.state.runVersionError = null;
     this.state.runVersionPending = false;
@@ -396,9 +449,9 @@ const runtimeMock = {
     this.state.closeCalls = 0;
     this.state.sdkClientInputs.length = 0;
     this.state.inventory = {
-      providerList: { connected: [], all: [] as unknown[], default: {} },
-      agents: [] as unknown[],
-      skills: [] as unknown[],
+      providerList: { connected: [], all: [], default: {} },
+      agents: [],
+      skills: [],
     };
   },
 };
@@ -412,20 +465,27 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
           runtimeMock.state.closeCalls += 1;
         }),
       );
-      const effectiveServerPassword = OpenCodeRuntime.resolveOpenCodeServerPassword({
-        external: false,
-        ...(serverPassword !== undefined ? { serverPassword } : {}),
-        ...(environment !== undefined ? { environment } : {}),
-      });
-      return {
+
+      const passwordInput: Types.Mutable<
+        Parameters<typeof OpenCodeRuntime.resolveOpenCodeServerPassword>[0]
+      > = { external: false };
+
+      if (serverPassword !== undefined) passwordInput.serverPassword = serverPassword;
+
+      if (environment !== undefined) passwordInput.environment = environment;
+
+      const effectiveServerPassword = OpenCodeRuntime.resolveOpenCodeServerPassword(passwordInput);
+
+      const server = {
         url: "http://127.0.0.1:4301",
-        ...(effectiveServerPassword !== undefined
-          ? { serverPassword: effectiveServerPassword }
-          : {}),
         version: "1.14.19",
         isRunning: Effect.succeed(true),
         exitCode: Effect.never,
       };
+
+      return effectiveServerPassword !== undefined
+        ? { ...server, serverPassword: effectiveServerPassword }
+        : server;
     }),
   connectToOpenCodeServer: ({ serverUrl, serverPassword }) =>
     Effect.gen(function* () {
@@ -436,6 +496,7 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
           cause: runtimeMock.state.connectionError,
         });
       }
+
       if (!serverUrl) {
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
@@ -443,13 +504,15 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
           }),
         );
       }
-      return {
+
+      const connection = {
         url: serverUrl ?? "http://127.0.0.1:4301",
-        ...(serverPassword ? { serverPassword } : {}),
         version: "1.14.19",
         exitCode: null,
         external: Boolean(serverUrl),
       };
+
+      return serverPassword ? { ...connection, serverPassword } : connection;
     }),
   runOpenCodeCommand: () =>
     runtimeMock.state.runVersionPending
@@ -465,9 +528,9 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
         : Effect.succeed({ stdout: runtimeMock.state.versionStdout, stderr: "", code: 0 }),
   createOpenCodeSdkClient: (input) => {
     runtimeMock.state.sdkClientInputs.push(input);
-    return {} as unknown as ReturnType<
-      OpenCodeRuntime.OpenCodeRuntime["Service"]["createOpenCodeSdkClient"]
-    >;
+
+    // SAFETY: inventory loading is faked below, so the status code never calls this client.
+    return {} as ReturnType<OpenCodeRuntime.OpenCodeRuntime["Service"]["createOpenCodeSdkClient"]>;
   },
   loadOpenCodeInventory: () =>
     runtimeMock.state.inventoryError
@@ -478,7 +541,8 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
             cause: runtimeMock.state.inventoryError,
           }),
         )
-      : Effect.succeed(runtimeMock.state.inventory as OpenCodeRuntime.OpenCodeInventory),
+      : // SAFETY: test inventories carry every field the status code reads.
+        Effect.succeed(runtimeMock.state.inventory as OpenCodeRuntime.OpenCodeInventory),
   loadOpenCodeSkills: () => Effect.succeed([]),
 };
 
@@ -500,6 +564,7 @@ const makeOpenCodeSettings = (overrides?: Partial<OpenCodeSettings>) => {
     customModels: [],
     ...overrides,
   });
+
   return { ...settings, serverPassword: settingsSecretLiteral(settings.serverPassword) };
 };
 
@@ -516,16 +581,22 @@ const checkProvider = Effect.fn("checkProvider")(function* (
 ) {
   return yield* Effect.scoped(
     Effect.gen(function* () {
-      const serverOwner = yield* OpenCodeServerOwner.make({
+      const ownerInput: Types.Mutable<Parameters<typeof OpenCodeServerOwner.make>[0]> = {
         binaryPath: settings.binaryPath,
         directory: cwd,
-        ...(settings.serverPassword ? { serverPassword: settings.serverPassword } : {}),
-        ...(environment ? { environment } : {}),
-      });
+      };
+
+      if (settings.serverPassword) ownerInput.serverPassword = settings.serverPassword;
+
+      if (environment) ownerInput.environment = environment;
+
+      const serverOwner = yield* OpenCodeServerOwner.make(ownerInput);
+
       const probe = probeOpenCodeRuntime(settings, environment).pipe(
         Effect.provideService(HttpClient.HttpClient, server),
         Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, OpenCodeRuntimeTestDouble),
       );
+
       return yield* checkOpenCodeProviderStatus(
         settings,
         cwd,
@@ -546,8 +617,11 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
         const cause = new Error("discovery connection reset");
         const v2 = failure === "models" || failure === "empty-v2";
         runtimeMock.state.versionStdout = v2 ? "opencode v2.0.18\n" : DEFAULT_VERSION_STDOUT;
+
         if (failure === "version") runtimeMock.state.runVersionError = cause;
+
         if (failure === "inventory") runtimeMock.state.inventoryError = cause;
+
         if (failure === "empty-v1") {
           runtimeMock.state.inventory = {
             providerList: {
@@ -559,6 +633,7 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
             skills: [],
           };
         }
+
         const spans: Array<Tracer.NativeSpan> = [];
         yield* checkProvider(
           makeOpenCodeSettings({ serverPassword: "private-password" }),
@@ -581,6 +656,7 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
               span: (options) => {
                 const span = new Tracer.NativeSpan(options);
                 spans.push(span);
+
                 return span;
               },
             }),
@@ -593,11 +669,14 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
             .filter(([name]) => name === "OpenCode discovery failed")
             .map((event) => ({ span, event })),
         );
+
         NodeAssert.equal(diagnostics.length, 1);
+
         const {
           span,
           event: [, timestamp, attributes],
         } = diagnostics[0]!;
+
         NodeAssert.equal(attributes.provider, "opencode");
         NodeAssert.equal(
           attributes.phase,
@@ -609,9 +688,11 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
         NodeAssert.ok(timestamp >= 0n);
         NodeAssert.ok(span.traceId.length > 0);
         NodeAssert.equal(span.attributes.get("discovery.outcome"), attributes.outcome);
+
         if (!failure.startsWith("empty")) {
           NodeAssert.match(String(attributes["effect.cause"]), /discovery connection reset/);
         }
+
         NodeAssert.ok(!JSON.stringify(attributes).includes("private-password"));
       }),
   );
@@ -679,9 +760,11 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
       const model = snapshot.models.find((entry) => entry.slug === "openai/gpt-5.4");
 
       NodeAssert.ok(model);
+
       const variantDescriptor = model.capabilities?.optionDescriptors?.find(
         (descriptor) => descriptor.id === "variant" && descriptor.type === "select",
       );
+
       NodeAssert.ok(variantDescriptor && variantDescriptor.type === "select");
       NodeAssert.equal(
         variantDescriptor.options.find((option) => option.isDefault === true)?.id,
@@ -691,9 +774,11 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
         variantDescriptor.options.find((option) => option.id === "xhigh")?.label,
         "Extra High",
       );
+
       const agentDescriptor = model.capabilities?.optionDescriptors?.find(
         (descriptor) => descriptor.id === "agent" && descriptor.type === "select",
       );
+
       NodeAssert.ok(agentDescriptor && agentDescriptor.type === "select");
       NodeAssert.equal(
         agentDescriptor.options.find((option) => option.isDefault === true)?.id,
@@ -744,6 +829,7 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
             },
           ]),
         );
+
         const variant = snapshot.models
           .find((model) => model.slug === "acme/acme-chat")
           ?.capabilities?.optionDescriptors?.find((descriptor) => descriptor.id === "variant");
@@ -787,6 +873,7 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
         ],
       };
       const snapshot = yield* checkProvider(makeOpenCodeSettings());
+
       for (const slug of ["opencode/big-pickle", "opencode/glm-5"]) {
         const model = snapshot.models.find((entry) => entry.slug === slug);
         NodeAssert.ok(model);
@@ -880,13 +967,16 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
   it.effect("reports the upgraded CLI without restarting a borrowed OpenCode server", () =>
     Effect.gen(function* () {
       const settings = makeOpenCodeSettings();
+
       const owner = yield* OpenCodeServerOwner.make({
         binaryPath: settings.binaryPath,
         directory: process.cwd(),
       });
+
       yield* owner.withServer(() =>
         Effect.gen(function* () {
           runtimeMock.state.versionStdout = "opencode 1.14.20\n";
+
           const snapshot = yield* checkOpenCodeProviderStatus(
             settings,
             process.cwd(),
@@ -912,6 +1002,7 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
   it.effect("lists a local OpenCode 2 binary's models in Full access only, never via 1.x", () =>
     Effect.gen(function* () {
       runtimeMock.state.versionStdout = "opencode v2.0.18\n";
+
       const snapshot = yield* checkProvider(
         makeOpenCodeSettings(),
         process.cwd(),
@@ -952,8 +1043,10 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
         snapshot.models.map((model) => model.slug),
         ["opencode/big-pickle", "opencode-go/deepseek-v4.1-flash", "opencode/space-bunny-free"],
       );
+
       const variant = snapshot.models.find((model) => model.slug === "opencode/space-bunny-free")
         ?.capabilities?.optionDescriptors?.[0];
+
       NodeAssert.deepEqual(
         variant?.type === "select" ? variant.options.map((option) => option.id) : [],
         ["low", "medium", "high", "xhigh"],
@@ -964,11 +1057,14 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
           : undefined,
         "Extra High",
       );
+
       const goVariant = snapshot.models.find(
         (model) => model.slug === "opencode-go/deepseek-v4.1-flash",
       )?.capabilities?.optionDescriptors?.[0];
+
       const goVariantIds =
         goVariant?.type === "select" ? goVariant.options.map((option) => option.id) : [];
+
       NodeAssert.deepEqual(goVariantIds, ["low", "high", "max"]);
       NodeAssert.ok(
         goVariant?.type === "select" &&
@@ -998,13 +1094,11 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
         ["opencode", "llama-3.1-8b", "llama", "2026-07-23", "active", [0.05, 0.08]],
         ["opencode", "llama-3.3-70b", "llama", "2026-12-06", "active", [0.6, 0.8]],
       ] as const;
+
       const legacySlugs = (
         models: ReadonlyArray<{ readonly slug: string; readonly isLegacy?: boolean | undefined }>,
-      ) =>
-        models
-          .filter((model) => model.isLegacy)
-          .map((model) => model.slug)
-          .toSorted();
+      ) => models.flatMap((model) => (model.isLegacy ? [model.slug] : [])).toSorted();
+
       // One OpenCode `family` can hold several model sizes: Carbon replaces Argon at its price,
       // while Hydrogen, Wonder, Ember and the 8b and 70b Llamas are other sizes.
       const expected = ["opencode/gemini-4-argon", "opencode/opus-4-5", "opencode/opus-preview"];
@@ -1016,20 +1110,22 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
             id: providerID,
             name: providerID,
             models: Object.fromEntries(
-              releases
-                .filter(([provider]) => provider === providerID)
-                .map(([, id, family, releaseDate, status, cost]) => [
+              releases.flatMap(([provider, id, family, releaseDate, status, cost]) => {
+                if (provider !== providerID) return [];
+
+                const model = {
                   id,
-                  {
-                    id,
-                    name: id,
-                    family,
-                    release_date: releaseDate,
-                    status,
-                    variants: {},
-                    ...(cost ? { cost: { input: cost[0], output: cost[1] } } : {}),
-                  },
-                ]),
+                  name: id,
+                  family,
+                  release_date: releaseDate,
+                  status,
+                  variants: {},
+                };
+
+                return [
+                  [id, cost ? { ...model, cost: { input: cost[0], output: cost[1] } } : model],
+                ];
+              }),
             ),
           })),
           default: {},
@@ -1042,24 +1138,29 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
       );
 
       runtimeMock.state.versionStdout = "opencode v2.0.18\n";
+
       const openCode2 = yield* checkProvider(
         makeOpenCodeSettings(),
         process.cwd(),
         undefined,
         undefined,
         Effect.succeed(
-          releases.map(([providerID, id, family, releaseDate, status, cost]) => ({
-            providerID,
-            id,
-            name: id,
-            variants: [],
-            family,
-            released: Date.parse(releaseDate),
-            deprecated: status === "deprecated",
-            ...(cost ? { price: `${cost[0]}/${cost[1]}` } : {}),
-          })),
+          releases.map(([providerID, id, family, releaseDate, status, cost]) => {
+            const model = {
+              providerID,
+              id,
+              name: id,
+              variants: [],
+              family,
+              released: Date.parse(releaseDate),
+              deprecated: status === "deprecated",
+            };
+
+            return cost ? { ...model, price: `${cost[0]}/${cost[1]}` } : model;
+          }),
         ),
       );
+
       NodeAssert.deepEqual(legacySlugs(openCode2.models), expected);
     }),
   );
@@ -1067,6 +1168,7 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
   it.effect("reports a failed OpenCode 2 model list without the server's response", () =>
     Effect.gen(function* () {
       runtimeMock.state.versionStdout = "opencode v2.0.18\n";
+
       const snapshot = yield* checkProvider(
         makeOpenCodeSettings(),
         process.cwd(),
@@ -1123,6 +1225,7 @@ it.layer(layerTest)("checkOpenCodeProviderStatus with configured server URL", (i
   ])("keeps explicit authentication rejection actionable: %s", (detail) =>
     Effect.gen(function* () {
       runtimeMock.state.connectionError = new Error(detail);
+
       const snapshot = yield* checkProvider(
         makeOpenCodeSettings({ serverUrl: "http://127.0.0.1:9999" }),
       );
@@ -1157,6 +1260,7 @@ it.layer(layerTest)("checkOpenCodeProviderStatus with configured server URL", (i
         serverUrl: "http://127.0.0.1:9999",
         serverPassword: "secret-password",
       });
+
       const snapshot = yield* checkProvider(
         settings,
         process.cwd(),
@@ -1220,6 +1324,7 @@ it.layer(layerTest)("checkOpenCodeProviderStatus with configured server URL", (i
   it.effect("reports a failed server connection before loading inventory", () =>
     Effect.gen(function* () {
       runtimeMock.state.connectionError = new Error("OpenCode server refused the connection.");
+
       const snapshot = yield* checkProvider(
         makeOpenCodeSettings({ serverUrl: "http://127.0.0.1:9999" }),
       );
@@ -1236,10 +1341,12 @@ const builtinCommands = [
   { name: "init", description: "guided AGENTS.md setup" },
   { name: "review", description: "review changes [commit|branch|pr], defaults to uncommitted" },
 ];
+
 const builtinSkills = [
   { id: "opencode", name: "OpenCode", path: "/builtin/opencode.md" },
   { id: "report", name: "Report", path: "/builtin/report.md" },
 ];
+
 const scanned: OpenCode2Workspace = {
   commands: [...builtinCommands, { name: "hello", description: "Say hello to the workspace" }],
   skills: [
@@ -1261,12 +1368,15 @@ it.effect(
         { commands: builtinCommands, skills: builtinSkills },
         scanned,
       ];
+
       const scanEnded = yield* Deferred.make<void>();
+
       const load = yield* loadOpenCode2Workspace(
         Effect.sync(() => reads.shift()!),
         Deferred.await(scanEnded),
         false,
       ).pipe(Effect.forkChild);
+
       yield* Effect.yieldNow;
       NodeAssert.equal(reads.length, 1);
       yield* Deferred.succeed(scanEnded, undefined);
@@ -1277,11 +1387,13 @@ it.effect(
 it.effect("reads an OpenCode 2 directory whose scan T3 saw end once without waiting", () =>
   Effect.gen(function* () {
     const calls: Array<string> = [];
+
     const workspace = yield* loadOpenCode2Workspace(
       Effect.sync(() => (calls.push("read"), scanned)),
       Effect.sync(() => void calls.push("scanned")),
       true,
     );
+
     NodeAssert.deepEqual(workspace, scanned);
     NodeAssert.deepEqual(calls, ["read"]);
   }),
@@ -1292,11 +1404,14 @@ it.effect("lists a catalog whose cold server start outlasts the settle budget", 
     const catalog: ReadonlyArray<OpenCode2Model> = [
       { providerID: "opencode", id: "big-pickle", name: "Big Pickle", variants: [] },
     ];
+
     let reads = 0;
+
     // The loader's read includes spawning the server; a loaded host can take 6s to start it.
     const read = Effect.suspend(() =>
       reads++ === 0 ? Effect.sleep("6 seconds").pipe(Effect.as(catalog)) : Effect.succeed(catalog),
     );
+
     const load = yield* makeOpenCode2ModelLoader(read);
     const fiber = yield* Effect.forkChild(load);
     yield* TestClock.adjust("10 seconds");
@@ -1323,11 +1438,13 @@ it.effect("publishes the catalog OpenCode lists after its startup snapshot had s
     yield* Stream.runForEach(watch.changes, (catalog) =>
       Effect.sync(() => seen.push(catalog)),
     ).pipe(Effect.forkScoped);
+
     const load = yield* makeOpenCode2ModelLoader(
       watch
         .follow("server", Effect.succeed(Stream.fromQueue(events)), read)
         .pipe(Effect.andThen(read)),
     );
+
     const check = yield* Effect.forkChild(load);
     yield* TestClock.adjust("1 second");
     NodeAssert.deepEqual(yield* Fiber.join(check), startup);
@@ -1366,6 +1483,7 @@ it.effect("keeps the last listed catalog once its server has stopped", () =>
   Effect.gen(function* () {
     const live = [model("live-only")];
     let running = true;
+
     const read = Effect.suspend(() =>
       running
         ? Effect.succeed(live)
@@ -1376,6 +1494,7 @@ it.effect("keeps the last listed catalog once its server has stopped", () =>
             }),
           ),
     );
+
     const events = yield* Queue.unbounded<{ readonly type: string }, "closed">();
     const watch = yield* makeOpenCode2CatalogWatch();
     const seen: Array<ReadonlyArray<OpenCode2Model> | undefined> = [];

@@ -27,10 +27,12 @@ test(
             }
           }
         }
+
         if (!watched.has(this)) {
           watched.add(this);
           this.addEventListener("message", (event) => {
             if (typeof event.data !== "string") return;
+
             for (const response of [JSON.parse(event.data)].flat()) {
               if (
                 response?._tag === "Exit" &&
@@ -42,14 +44,17 @@ test(
             }
           });
         }
+
         return send.call(this, data);
       };
     });
 
     await t3.open("/");
+
     const branchPicker = browser
       .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:visible')
       .first();
+
     await branchPicker.click();
     await screen.getByRole("option", /^feature\b/).waitFor();
     await browser.locator('html[data-ref-refresh="done"]').waitFor({ state: "attached" });
@@ -58,6 +63,7 @@ test(
     await runPromise(Effect.sleep("6 seconds"));
 
     await git("worktree", "add", "../other-checkout", "feature");
+
     try {
       await branchPicker.click();
       const feature = screen.getByRole("option", /^feature\b/);

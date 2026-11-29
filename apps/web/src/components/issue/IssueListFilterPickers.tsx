@@ -7,6 +7,7 @@ import type {
 } from "@t3tools/contracts";
 import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
+import { Match } from "effect";
 import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -59,6 +60,7 @@ export function IssueFiltersMenu(props: {
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
+
   const count = [
     props.state !== "open",
     props.involvement !== "all",
@@ -66,8 +68,10 @@ export function IssueFiltersMenu(props: {
     props.assignee,
     ...props.labels,
   ].filter(Boolean).length;
+
   // Read when the menu opens, not with every listing: one request per scope.
   const scopes = open ? props.scopes : [];
+
   return (
     <Menu onOpenChange={setOpen}>
       <MenuTrigger render={<Button variant="outline" />}>
@@ -122,13 +126,13 @@ export function IssueFiltersMenu(props: {
               <T>Labels</T>
             </span>
             <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
-              {props.labels.length === 0
-                ? gt("Any", { $context: "no label filter" })
-                : props.labels.length === 1
-                  ? props.labels[0]
-                  : gt("{count, plural, one {{count} label} other {{count} labels}}", {
-                      count: props.labels.length,
-                    })}
+              {Match.value(props.labels.length).pipe(
+                Match.when(0, () => gt("Any", { $context: "no label filter" })),
+                Match.when(1, () => props.labels[0]),
+                Match.orElse((count) =>
+                  gt("{count, plural, one {{count} label} other {{count} labels}}", { count }),
+                ),
+              )}
             </span>
           </MenuSubTrigger>
           <MenuSubPopup>
@@ -162,12 +166,17 @@ function ProjectChoices(props: {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
+
   const visible = props.projects.filter((project) =>
     matchesIssueFilterQuery(needle, project.title),
   );
+
   const pairsOf = (keys: Iterable<string>) =>
+    // SAFETY: every key is `pullRequestProjectKey`'s JSON of an [EnvironmentId, ProjectId] pair.
     [...keys].map((key) => JSON.parse(key) as readonly [EnvironmentId, ProjectId]);
+
   const allShown = props.hidden.size === 0;
+
   return (
     <>
       {props.projects.length > 8 ? (
@@ -196,12 +205,14 @@ function ProjectChoices(props: {
       {visible.length === 0 ? <MenuItem disabled>{gt("No matching projects.")}</MenuItem> : null}
       {visible.map((project) => {
         const key = pullRequestProjectKey(project);
+
         return (
           <MenuCheckboxItem
             key={key}
             checked={!props.hidden.has(key)}
             onCheckedChange={(shown) => {
               const next = new Set(props.hidden);
+
               if (shown) next.delete(key);
               else next.add(key);
               props.onChange(pairsOf(next));
@@ -227,6 +238,7 @@ function LabelChoices(props: {
   const [query, setQuery] = useState("");
   const known = useIssueFilterCandidates(props.scopes);
   const visible = issueFilterLabelChoices(known.labels, props.value, query);
+
   return (
     <>
       <MenuSearchInput
@@ -244,6 +256,7 @@ function LabelChoices(props: {
       ) : null}
       {visible.map((label) => {
         const dot = pullRequestLabelColor(label.color);
+
         return (
           <MenuCheckboxItem
             key={label.name}
@@ -285,6 +298,7 @@ function AssigneeChoices(props: {
   const [query, setQuery] = useState("");
   const known = useIssueFilterCandidates(props.scopes);
   const visible = issueFilterAssigneeChoices(known.assignees, props.value, query);
+
   return (
     <>
       <MenuSearchInput

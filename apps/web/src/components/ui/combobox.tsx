@@ -19,6 +19,7 @@ function Combobox<Value, Multiple extends boolean | undefined = false>(
 ) {
   const chipsRef = React.useRef<Element | null>(null);
   const value = { chipsRef, multiple: !!props.multiple };
+
   return (
     <ComboboxContext value={value}>
       <ComboboxPrimitive.Root {...props} />
@@ -42,7 +43,7 @@ function ComboboxInput({
   unstyled?: boolean;
   ref?: React.Ref<HTMLInputElement>;
 }) {
-  const sizeValue = (size ?? "default") as "sm" | "default" | "lg" | number;
+  const sizeValue = size ?? "default";
 
   return (
     <div className="relative not-has-[>*.w-full]:w-fit w-full text-foreground has-disabled:opacity-64">

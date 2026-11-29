@@ -19,6 +19,7 @@ import { WorkflowRunsView } from "./WorkflowRunsView";
 
 const environmentId = EnvironmentId.make("laptop");
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
+
 const run = (fields: Partial<WorkflowRun> & Pick<WorkflowRun, "runId" | "title">): WorkflowRun => ({
   workflow: "release",
   version: 1,
@@ -35,6 +36,7 @@ const run = (fields: Partial<WorkflowRun> & Pick<WorkflowRun, "runId" | "title">
   endedAt: null,
   ...fields,
 });
+
 const step = (
   fields: Partial<WorkflowStep> & Pick<WorkflowStep, "name" | "kind">,
 ): WorkflowStep => ({
@@ -50,21 +52,30 @@ const step = (
   ...fields,
 });
 
-const state = vi.hoisted(() => ({
+interface RunsViewTestState {
+  live: { query: string };
+  snapshot: WorkflowRunsSnapshot;
+  steps: Record<string, ReadonlyArray<WorkflowStep>>;
+  references: Record<string, ReadonlyArray<WorkflowRunReference>>;
+  commands: Array<readonly [label: string | undefined, input: unknown]>;
+  permitted: boolean;
+  detailError: string | null;
+  linked: ReadonlyArray<string>;
+  sessionId: string | null;
+}
+
+const state = vi.hoisted((): RunsViewTestState => ({
   live: { query: "live" },
-  snapshot: { workflows: [], runs: [], questions: [] } as {
-    workflows: ReadonlyArray<unknown>;
-    runs: ReadonlyArray<unknown>;
-    questions: ReadonlyArray<unknown>;
-  },
-  steps: {} as Record<string, ReadonlyArray<unknown>>,
-  references: {} as Record<string, ReadonlyArray<unknown>>,
-  commands: [] as Array<readonly [label: string | undefined, input: unknown]>,
+  snapshot: { workflows: [], runs: [], questions: [] },
+  steps: {},
+  references: {},
+  commands: [],
   permitted: true,
-  detailError: null as string | null,
-  linked: [] as ReadonlyArray<string>,
-  sessionId: null as string | null,
+  detailError: null,
+  linked: [],
+  sessionId: null,
 }));
+
 const canOperate = Atom.make(true);
 const cannotOperate = Atom.make(false);
 
@@ -88,8 +99,10 @@ const environment = { environmentId, label: "Laptop" };
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   const permissionAtom = () => (state.permitted ? canOperate : cannotOperate);
+
   return {
     ...actual,
+    // SAFETY: these atom factories return the keys the mocked useEnvironmentQuery below reads.
     serverEnvironment: {
       ...actual.serverEnvironment,
       workflowsLive: (() => state.live) as never,
@@ -104,7 +117,9 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
 });
+
 // Stands in for the live list and for one run's detail, which the mocked atoms above name.
+// SAFETY: the stub returns the data, error, isPending and refresh fields the views read.
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: ((request: { readonly runId?: string }) => ({
@@ -123,18 +138,32 @@ vi.mock(import("../../state/query"), async (original) => ({
     refresh: vi.fn(),
   })) as never,
 }));
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: ((_command: unknown, options: { readonly label: string }) =>
-    (value: { readonly input: unknown }) => {
-      state.commands.push([options.label, value.input]);
-      return Promise.resolve({ _tag: "Success", value: undefined });
-    }) as never,
-}));
+
+vi.mock(import("../../state/use-atom-command"), async (original) => {
+  const actual = await original();
+  const { AsyncResult } = await import("effect/reactivity");
+
+  return {
+    ...actual,
+    // SAFETY: every command the views run settles with a Success, whose value they ignore.
+    useAtomCommand: ((
+      _command: Parameters<typeof actual.useAtomCommand>[0],
+      options: { readonly label: string },
+    ) =>
+      (value: { readonly input: unknown }) => {
+        state.commands.push([options.label, value.input]);
+
+        return Promise.resolve(AsyncResult.success(undefined));
+      }) as never,
+  };
+});
+
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentSessionId: () => state.sessionId,
 }));
+
+// SAFETY: the stub keeps useLinkedEnvironments' parameter and returns its id-to-label map.
 vi.mock(import("../../state/peerLinks"), async (original) => ({
   ...(await original()),
   useLinkedEnvironments: ((id: EnvironmentId | null) =>
@@ -144,11 +173,14 @@ vi.mock(import("../../state/peerLinks"), async (original) => ({
         : [],
     )) as never,
 }));
+
+// SAFETY: the views read only environmentId and label from the environment this stub returns.
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironment: ((id: EnvironmentId | null) =>
     id === environmentId ? environment : null) as never,
 }));
+
 // The chat's renderer loads its highlighter; a question's body only has to reach the page.
 vi.mock("../ChatMarkdown", () => ({
   default: ({ text }: { readonly text: string }) => <div>{text}</div>,
@@ -182,6 +214,7 @@ async function desktop() {
   const width = window.innerWidth;
   const height = window.innerHeight;
   await browserPage.viewport(1280, 800);
+
   return { [Symbol.asyncDispose]: () => browserPage.viewport(width, height) };
 }
 
@@ -275,10 +308,12 @@ describe("WorkflowRunsView", () => {
     await using screen = await render(page());
 
     await expect.element(screen.getByText("It waits a week")).toBeVisible();
+
     // A long label keeps a button as wide as itself, as before choices could say more.
     const long = screen
       .getByRole("button", { name: "Close as a duplicate of the earlier request" })
       .element();
+
     expect(long.scrollWidth).toBeLessThanOrEqual(long.clientWidth);
     await expect
       .element(screen.getByRole("link", { name: "The diff" }))
@@ -363,6 +398,7 @@ describe("WorkflowRunsView", () => {
     const row = screen
       .getByRole("navigation", { name: "Workflow runs" })
       .getByRole("button", { name: "#101 Wrong minutes" });
+
     await row.click();
 
     expect(reference).toHaveBeenCalledWith("fix", subject);
@@ -397,11 +433,13 @@ describe("WorkflowRunsView", () => {
     await expect
       .element(runs.getByRole("button", { name: "thread", exact: true }))
       .toHaveAttribute("aria-pressed", "true");
+
     // A subject does not say where its pull request stands, so it wears no state's ink.
     const mark = runs
       .getByRole("button", { name: "#7 Fix the minutes" })
       .element()
       .querySelector("svg");
+
     expect(mark?.getAttribute("class")).toContain("text-muted-foreground");
   });
 
@@ -546,6 +584,7 @@ describe("WorkflowRunsView", () => {
   it("says You for this client's own answer, and names any other client that answered", async () => {
     const answered = (name: string, minute: number, result: WorkflowStep["result"]) =>
       step({ name, kind: "ask", startedAt: at(minute), endedAt: at(minute + 1), result });
+
     const chrome = { answeredBy: "Chrome on Linux", answeredAt: at(2) };
     setup(
       {
@@ -576,10 +615,13 @@ describe("WorkflowRunsView", () => {
       .toMatchTextContent(
         /mine.*You said Yes.*theirs.*Chrome on Linux said No.*agent.*Fix the login bug said Yes.*old.*Chrome on Linux said Yes/,
       );
+
     const card = async (name: string) => {
       await flow.getByRole("button", { name: new RegExp(name) }).click();
+
       return screen.getByRole("region", { name });
     };
+
     await expect.element(await card("mine")).toMatchTextContent("You said Yes.");
     await expect.element(await card("theirs")).toMatchTextContent("Chrome on Linux said No.");
     await expect.element(await card("agent")).toMatchTextContent("Fix the login bug said Yes.");
@@ -768,11 +810,10 @@ describe("WorkflowRunsView", () => {
   });
 
   const KIND_KEY = "t3code:workflows:question-kind";
-  const asked = (runId: string, kind?: string): WorkflowQuestion => ({
-    ...question,
-    runId,
-    ...(kind === undefined ? {} : { kind }),
-  });
+
+  const asked = (runId: string, kind?: string): WorkflowQuestion =>
+    kind === undefined ? { ...question, runId } : { ...question, runId, kind };
+
   const kindWorkflows = [
     {
       name: "release",
@@ -784,16 +825,19 @@ describe("WorkflowRunsView", () => {
       ],
     },
   ];
+
   const otherKinds = [
     run({ runId: "sticky", title: "Sticky header", status: "waiting" }),
     run({ runId: "plain", title: "Release 1.4", status: "waiting" }),
   ];
+
   const kindsAsked = () =>
     setup({
       workflows: kindWorkflows,
       runs: [...otherKinds, run({ runId: "dark", title: "Dark mode", status: "waiting" })],
       questions: [asked("sticky", "intended"), asked("plain"), asked("dark", "feature")],
     });
+
   const featureAnswered = () =>
     setup({
       workflows: kindWorkflows,
@@ -995,6 +1039,7 @@ describe("WorkflowRunsView", () => {
       { fix: [step({ name: "build", kind: "step", endedAt: at(2) })] },
     );
     const translations = await getTranslationsSnapshot("ja");
+
     await using screen = await render(
       <GTProvider locale="ja" translations={translations}>
         {page("fix")}

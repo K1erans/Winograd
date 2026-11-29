@@ -1,4 +1,5 @@
 import { pipe } from "effect/Function";
+import type { Mutable } from "effect/Types";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
@@ -17,6 +18,7 @@ import {
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
+import { Predicate } from "effect";
 
 export { normalizeProviderAccentColor, shouldShowInstanceBadge };
 
@@ -54,13 +56,17 @@ export function hasInstanceBadge(entries: ReadonlyArray<ProviderInstanceEntry>):
  */
 function isProviderInstanceHealthy(entry: ProviderInstanceEntry): boolean {
   if (!entry.enabled || !entry.isAvailable) return false;
+
   if (entry.status === "ready") return true;
+
   if (entry.status !== "warning") return false;
+
   const usable = new Set(
     entry.snapshot.subProviders?.flatMap((subProvider) =>
       subProvider.unavailableReason === undefined ? [subProvider.name] : [],
     ),
   );
+
   return entry.models.some(
     (model) => model.subProvider !== undefined && usable.has(model.subProvider),
   );
@@ -70,8 +76,11 @@ function isProviderInstanceHealthy(entry: ProviderInstanceEntry): boolean {
 export function isProviderInstancePickerReady(entry: ProviderInstanceEntry): boolean {
   if (isProviderInstanceHealthy(entry)) return true;
   const { subProviders, auth, modelsRetained } = entry.snapshot;
+
   if (!entry.enabled || !entry.isAvailable || subProviders !== undefined) return false;
+
   if (modelsRetained === true) return true;
+
   // The sign-in was confirmed, so the warning is about something else, such as a late catalog.
   return (
     entry.status === "warning" &&
@@ -93,23 +102,39 @@ export function deriveProviderInstanceEntries(
     const driverKind = snapshot.driver;
     const defaultId = defaultInstanceIdForDriver(driverKind);
     const isDefault = instanceId === defaultId;
-    return {
-      instanceId,
-      driverKind,
-      displayName: resolveProviderInstanceDisplayName(snapshot),
-      accentColor: normalizeProviderAccentColor(snapshot.accentColor),
-      ...(driverKind === "acpRegistry" && snapshot.iconUrl
-        ? { acpRegistryIconUrl: snapshot.iconUrl }
-        : {}),
-      continuationGroupKey: snapshot.continuation?.groupKey,
-      enabled: snapshot.enabled,
-      installed: snapshot.installed,
-      status: snapshot.status,
-      isDefault,
-      isAvailable: snapshot.availability !== "unavailable",
-      snapshot,
-      models: snapshot.models,
-    } satisfies ProviderInstanceEntry;
+
+    return (
+      driverKind === "acpRegistry" && snapshot.iconUrl
+        ? {
+            instanceId,
+            driverKind,
+            displayName: resolveProviderInstanceDisplayName(snapshot),
+            accentColor: normalizeProviderAccentColor(snapshot.accentColor),
+            acpRegistryIconUrl: snapshot.iconUrl,
+            continuationGroupKey: snapshot.continuation?.groupKey,
+            enabled: snapshot.enabled,
+            installed: snapshot.installed,
+            status: snapshot.status,
+            isDefault,
+            isAvailable: snapshot.availability !== "unavailable",
+            snapshot,
+            models: snapshot.models,
+          }
+        : {
+            instanceId,
+            driverKind,
+            displayName: resolveProviderInstanceDisplayName(snapshot),
+            accentColor: normalizeProviderAccentColor(snapshot.accentColor),
+            continuationGroupKey: snapshot.continuation?.groupKey,
+            enabled: snapshot.enabled,
+            installed: snapshot.installed,
+            status: snapshot.status,
+            isDefault,
+            isAvailable: snapshot.availability !== "unavailable",
+            snapshot,
+            models: snapshot.models,
+          }
+    ) satisfies ProviderInstanceEntry;
   });
 }
 
@@ -124,14 +149,16 @@ export function deriveProviderEntriesByEnvironment(
   >,
 ): ReadonlyMap<string, ReadonlyMap<string, ProviderInstanceEntry>> {
   const byEnvironment = new Map<string, ReadonlyMap<string, ProviderInstanceEntry>>();
+
   for (const [environmentId, providers, settings] of providersByEnvironment) {
     const derived = deriveProviderInstanceEntries(providers);
     const entries = settings ? brandProviderInstanceEntries(derived, settings) : derived;
     byEnvironment.set(
       environmentId,
-      new Map(entries.map((entry) => [entry.instanceId as string, entry] as const)),
+      new Map<string, ProviderInstanceEntry>(entries.map((entry) => [entry.instanceId, entry])),
     );
   }
+
   return byEnvironment;
 }
 
@@ -151,6 +178,7 @@ export function applyProviderInstanceSettings(
 ): ReadonlyArray<ProviderInstanceEntry> {
   return entries.map((entry) => {
     const enabled = resolveProjectProviderInstanceEnabled(settings, projectId, entry.instanceId);
+
     return applyProviderInstanceBranding(
       enabled === entry.enabled ? entry : { ...entry, enabled },
       settings,
@@ -165,25 +193,25 @@ function applyProviderInstanceBranding(
   const explicitInstance = Object.hasOwn(settings.providerInstances, entry.instanceId)
     ? settings.providerInstances[entry.instanceId]
     : undefined;
+
   if (entry.driverKind !== "acpRegistry" || explicitInstance === undefined) return entry;
-  const config =
-    explicitInstance.config !== null && typeof explicitInstance.config === "object"
-      ? (explicitInstance.config as Readonly<Record<string, unknown>>)
-      : null;
+
+  const config = Predicate.isObject(explicitInstance.config) ? explicitInstance.config : null;
+
   if (config?.source === "local") {
     return { ...entry, acpRegistryAgentId: undefined, acpRegistryIconUrl: undefined };
   }
+
   const agentId = config?.agentId;
   const iconUrl = config?.registryIconUrl;
-  return {
-    ...entry,
-    ...(typeof agentId === "string" && agentId.trim()
-      ? { acpRegistryAgentId: agentId.trim() }
-      : {}),
-    ...(typeof iconUrl === "string" && iconUrl.trim()
-      ? { acpRegistryIconUrl: iconUrl.trim() }
-      : {}),
-  };
+
+  const branded: Mutable<ProviderInstanceEntry> = { ...entry };
+
+  if (Predicate.isString(agentId) && agentId.trim()) branded.acpRegistryAgentId = agentId.trim();
+
+  if (Predicate.isString(iconUrl) && iconUrl.trim()) branded.acpRegistryIconUrl = iconUrl.trim();
+
+  return branded;
 }
 
 /** Picker order: each driver's default instance first, then its custom instances. */
@@ -203,20 +231,25 @@ function sortProviderInstanceEntries(
   entries: ReadonlyArray<ProviderInstanceEntry>,
 ): ReadonlyArray<ProviderInstanceEntry> {
   const byKind = new Map<ProviderDriverKind, ProviderInstanceEntry[]>();
+
   for (const entry of entries) {
     const bucket = byKind.get(entry.driverKind);
+
     if (bucket) {
       bucket.push(entry);
     } else {
       byKind.set(entry.driverKind, [entry]);
     }
   }
+
   const sorted: ProviderInstanceEntry[] = [];
+
   for (const bucket of byKind.values()) {
     const defaults = bucket.filter((entry) => entry.isDefault);
     const customs = bucket.filter((entry) => !entry.isDefault);
     sorted.push(...defaults, ...customs);
   }
+
   return sorted;
 }
 
@@ -232,7 +265,9 @@ export function getDefaultProviderInstanceModel(
   instanceId: ProviderInstanceId,
 ): string | undefined {
   const entry = getProviderInstanceEntry(providers, instanceId);
+
   if (!entry) return undefined;
+
   return (
     entry.models.find((model) => model.isDefault && !model.isCustom)?.slug ??
     entry.models.find((model) => !model.isCustom)?.slug ??
@@ -250,10 +285,12 @@ export function resolveSelectableProviderInstanceEntry(
 ): ProviderInstanceEntry | undefined {
   if (instanceId !== undefined) {
     const requested = entries.find((entry) => entry.instanceId === instanceId);
+
     if (requested && isSelectableProviderInstanceEntry(requested)) {
       return requested;
     }
   }
+
   return (
     entries.find(isProviderInstanceHealthy) ??
     entries.find((entry) => isSelectableProviderInstanceEntry(entry) && entry.status !== "error")
@@ -265,6 +302,7 @@ export function resolveSelectableProviderInstance(
   instanceId: ProviderInstanceId | undefined,
 ): ProviderInstanceId | undefined {
   const entries = deriveProviderInstanceEntries(providers);
+
   return resolveSelectableProviderInstanceEntry(entries, instanceId)?.instanceId;
 }
 
@@ -273,9 +311,12 @@ export function resolveDefaultProviderModelSelection(
   selection: ModelSelection | null | undefined,
 ): ModelSelection | null {
   const instanceId = resolveSelectableProviderInstance(providers, selection?.instanceId);
+
   if (instanceId === undefined) return null;
+
   if (selection?.instanceId === instanceId) return selection;
   const model = getDefaultProviderInstanceModel(providers, instanceId);
+
   return model ? { instanceId, model } : null;
 }
 
@@ -285,12 +326,15 @@ export function resolveProjectDefaultProviderModelSelection(
   projectId: ProjectId | null,
 ): ModelSelection | null {
   const entries = providerInstanceEntriesFor(providers, settings, projectId);
+
   // Matches resolveComposerProviderSelection: the first driver group wins before any other.
   const entry =
     resolveSelectableProviderInstanceEntry(
       entries.filter((candidate) => candidate.driverKind === entries[0]?.driverKind),
       undefined,
     ) ?? resolveSelectableProviderInstanceEntry(entries, undefined);
+
   const model = entry ? getDefaultProviderInstanceModel(providers, entry.instanceId) : undefined;
+
   return entry && model ? { instanceId: entry.instanceId, model } : null;
 }

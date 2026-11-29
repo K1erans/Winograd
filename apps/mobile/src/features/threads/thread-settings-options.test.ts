@@ -22,11 +22,10 @@ import {
   withManagedRuntimeModeLimits,
 } from "./thread-settings-options";
 
-const policy = (organization: string, maxRuntimeMode?: RuntimeMode): ManagedPolicySummary => ({
-  organization,
-  lockedSettings: [],
-  ...(maxRuntimeMode === undefined ? {} : { limits: { maxRuntimeMode } }),
-});
+const policy = (organization: string, maxRuntimeMode?: RuntimeMode): ManagedPolicySummary =>
+  maxRuntimeMode === undefined
+    ? { organization, lockedSettings: [] }
+    : { organization, lockedSettings: [], limits: { maxRuntimeMode } };
 
 describe("managed runtime mode limits", () => {
   it("disables modes above the strictest target's ceiling with that target's reason", () => {
@@ -78,6 +77,7 @@ describe("fast mode switch", () => {
         { id: "fastMode", label: "Fast", type: "boolean", currentValue: true } as const,
       ],
     };
+
     const selection = { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2.5" };
     const descriptors = resolveProviderOptionDescriptors({ capabilities, selections: undefined });
     const shown = descriptors.find((descriptor) => descriptor.id === "fastMode")?.currentValue;

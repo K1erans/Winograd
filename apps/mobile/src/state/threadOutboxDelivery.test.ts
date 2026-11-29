@@ -18,55 +18,66 @@ import { afterEach, beforeEach, vi } from "vite-plus/test";
 
 import type { PreparedTurnAttachments } from "../lib/attachmentUpload";
 
-const harness = vi.hoisted(() => ({
-  canOperate: true,
-  threadState: null as unknown as import("effect/reactivity").Atom.Writable<{
-    readonly data: import("effect/Option").Option<{
-      readonly messages: ReadonlyArray<{ readonly id: string }>;
-    }>;
-    readonly sequence: number;
-  }>,
-  manager: null as unknown as ReturnType<
-    typeof import("./thread-outbox-manager").createThreadOutboxManager
-  >,
-  removePersistedFile: vi.fn(async () => undefined),
-  removeOutboxMessage: vi.fn(async (_message: QueuedThreadMessage) => undefined),
-  prepareTurnAttachments: vi.fn<typeof import("../lib/attachmentUpload").prepareTurnAttachments>(),
-  draftFile: (() => {
-    let document = "";
-    let writeError: Error | null = null;
-    return {
-      setDocument(value: unknown) {
-        document = JSON.stringify(value);
-      },
-      setWriteError(error: Error | null) {
-        writeError = error;
-      },
-      Directory: class {
-        create() {}
-      },
-      File: class {
-        exists = true;
-        parentDirectory = null;
+const harness = vi.hoisted(() => {
+  // SAFETY: these fields are assigned in setup before any test reads them.
+  const assignedInSetup = <Value>(): Value => null as never;
 
-        create() {}
+  return {
+    canOperate: true,
+    threadState: assignedInSetup<
+      import("effect/reactivity").Atom.Writable<{
+        readonly data: import("effect/Option").Option<{
+          readonly messages: ReadonlyArray<{ readonly id: string }>;
+        }>;
+        readonly sequence: number;
+      }>
+    >(),
+    manager:
+      assignedInSetup<
+        ReturnType<typeof import("./thread-outbox-manager").createThreadOutboxManager>
+      >(),
+    removePersistedFile: vi.fn(async () => undefined),
+    removeOutboxMessage: vi.fn(async (_message: QueuedThreadMessage) => undefined),
+    prepareTurnAttachments:
+      vi.fn<typeof import("../lib/attachmentUpload").prepareTurnAttachments>(),
+    draftFile: (() => {
+      let document = "";
+      let writeError: Error | null = null;
 
-        moveSync() {}
+      return {
+        setDocument<Document>(value: Document) {
+          document = JSON.stringify(value);
+        },
+        setWriteError(error: Error | null) {
+          writeError = error;
+        },
+        Directory: class {
+          create() {}
+        },
+        File: class {
+          exists = true;
+          parentDirectory = null;
 
-        async text() {
-          return document;
-        }
+          create() {}
 
-        write(value: string) {
-          if (writeError) {
-            throw writeError;
+          moveSync() {}
+
+          async text() {
+            return document;
           }
-          document = value;
-        }
-      },
-    };
-  })(),
-}));
+
+          write(value: string) {
+            if (writeError) {
+              throw writeError;
+            }
+
+            document = value;
+          }
+        },
+      };
+    })(),
+  };
+});
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 
@@ -88,6 +99,7 @@ vi.mock("../lib/uuid", () => ({
 vi.mock("../lib/attachmentUpload", () => ({
   prepareTurnAttachments: harness.prepareTurnAttachments,
 }));
+
 vi.mock("./composer-attachment-uploads", () => ({ uploadComposerAttachmentShared: vi.fn() }));
 
 vi.mock("./projects", () => ({ environmentProjects: {} }));
@@ -96,6 +108,7 @@ vi.mock("./workspace", () => ({ workspaceConnections: {} }));
 
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
+
   return { serverEnvironment: { configValueAtom: Atom.family(() => Atom.make(null)) } };
 });
 
@@ -108,6 +121,7 @@ vi.mock("./threads", async () => {
     data: Option.none<{ readonly messages: ReadonlyArray<{ readonly id: string }> }>(),
     sequence: 0,
   }).pipe(Atom.keepAlive);
+
   return {
     threadEnvironment: {},
     environmentThreadDetails: { stateAtom: () => harness.threadState },
@@ -122,6 +136,7 @@ vi.mock("./session", () => ({
 
 vi.mock("./use-thread-outbox", async () => {
   const { Atom } = await import("effect/reactivity");
+
   return {
     editingQueuedMessageIdsAtom: Atom.make<Record<string, boolean>>({}).pipe(Atom.keepAlive),
     dispatchingQueuedMessageIdsAtom: Atom.make({}).pipe(Atom.keepAlive),
@@ -142,6 +157,7 @@ vi.mock("./thread-outbox", async () => {
     },
   });
   const manager = harness.manager;
+
   return {
     threadOutboxManager: manager,
     flushThreadOutbox: async () => undefined,
@@ -252,6 +268,7 @@ describe("thread outbox attachment preparation", () => {
         text: "Keep this queued",
         fileUri: "file:///documents/keep.pdf",
       });
+
       yield* Effect.promise(() => harness.manager.enqueue(message));
       harness.prepareTurnAttachments.mockReturnValueOnce(
         Effect.succeed({
@@ -280,11 +297,13 @@ describe("thread outbox attachment preparation", () => {
         }),
         "pending-reused-upload",
       );
+
       const preparationStarted = Promise.withResolvers<void>();
       const preparationBarrier = Promise.withResolvers<PreparedTurnAttachments>();
       harness.prepareTurnAttachments.mockImplementationOnce(() =>
         Effect.promise(() => {
           preparationStarted.resolve();
+
           return preparationBarrier.promise;
         }),
       );
@@ -294,6 +313,7 @@ describe("thread outbox attachment preparation", () => {
       const preparation = yield* Effect.forkChild(prepareQueuedMessageAttachments(message), {
         startImmediately: true,
       });
+
       yield* Effect.promise(() => preparationStarted.promise);
       const edited = { ...message, text: "saved editor text" };
       yield* Effect.promise(() => harness.manager.update(edited));
@@ -317,6 +337,7 @@ describe("thread outbox attachment preparation", () => {
         text: "upload this file",
         fileUri: "file:///documents/t3-composer-attachments/new.pdf",
       });
+
       const uploadedAttachments = message.attachments.map((attachment) =>
         attachment.type === "file"
           ? {
@@ -326,9 +347,11 @@ describe("thread outbox attachment preparation", () => {
             }
           : attachment,
       );
+
       harness.prepareTurnAttachments.mockImplementationOnce((input) =>
         Effect.gen(function* () {
           expect(yield* input.persistUploadedReferences!(uploadedAttachments)).toBe("persisted");
+
           return {
             status: "ready",
             attachments: [],
@@ -482,6 +505,7 @@ describe("thread outbox drain delivery cleanup", () => {
           messageId: "delivered-during-sign-out",
           text: "Already delivered",
         });
+
         yield* Effect.promise(() => harness.manager.enqueue(message));
         const deliveryRevision = harness.manager.revisionOf(message.messageId);
         yield* Effect.promise(() =>
@@ -497,6 +521,7 @@ describe("thread outbox drain delivery cleanup", () => {
         if (cleared) {
           yield* Effect.promise(() => harness.manager.clearEnvironment(message.environmentId));
         }
+
         expect(yield* completeQueuedMessageDelivery(message, deliveryRevision, undefined)).toBe(
           cleared ? "edited" : "removed",
         );
@@ -562,6 +587,7 @@ describe("thread outbox drain delivery cleanup", () => {
           text: "original",
           fileUri: "file:///documents/t3-composer-attachments/report.pdf",
         });
+
         yield* Effect.promise(() => harness.manager.enqueue(message));
         const deliveryRevision = harness.manager.revisionOf(message.messageId);
         const edited = { ...message, text: "edited while the turn delivered" };
@@ -598,6 +624,7 @@ describe("thread outbox drain delivery cleanup", () => {
         text: "keep editor changes",
         fileUri: "file:///documents/t3-composer-attachments/editor-race.pdf",
       });
+
       const removeStarted = Promise.withResolvers<void>();
       const removeBarrier = Promise.withResolvers<void>();
       harness.removeOutboxMessage.mockImplementationOnce(async () => {
@@ -611,6 +638,7 @@ describe("thread outbox drain delivery cleanup", () => {
         completeQueuedMessageDelivery(message, deliveryRevision, undefined),
         { startImmediately: true },
       );
+
       yield* Effect.promise(() => removeStarted.promise);
       appAtomRegistry.set(editingQueuedMessageIdsAtom, { [message.messageId]: true });
       removeBarrier.resolve();
@@ -630,24 +658,29 @@ describe("thread outbox delivered creation recovery", () => {
         text: "original queued text",
         fileUri: "file:///documents/t3-composer-attachments/report.pdf",
       });
+
       const originalMergeComposerDraftContent = composerDrafts.mergeComposerDraftContent;
       const mergeCompleted = Promise.withResolvers<void>();
       const releaseRecovery = Promise.withResolvers<void>();
+
       const mergeSpy = vi
         .spyOn(composerDrafts, "mergeComposerDraftContent")
         .mockImplementation(async (draftKey, content) => {
           const result = await originalMergeComposerDraftContent(draftKey, content);
           mergeCompleted.resolve();
           await releaseRecovery.promise;
+
           return result;
         });
 
       try {
         yield* Effect.promise(() => harness.manager.enqueue(message));
+
         const recovery = yield* Effect.forkChild(
           handled(recoverEditedCreationAfterDelivery(message)),
           { startImmediately: true },
         );
+
         yield* Effect.promise(() => mergeCompleted.promise);
 
         const newer = { ...message, text: "edited while recovery persisted the draft" };
@@ -675,24 +708,29 @@ describe("thread outbox delivered creation recovery", () => {
         text: "recover this text",
         fileUri: "file:///documents/t3-composer-attachments/editor.pdf",
       });
+
       const originalMergeComposerDraftContent = composerDrafts.mergeComposerDraftContent;
       const mergeCompleted = Promise.withResolvers<void>();
       const releaseRecovery = Promise.withResolvers<void>();
+
       const mergeSpy = vi
         .spyOn(composerDrafts, "mergeComposerDraftContent")
         .mockImplementation(async (draftKey, content) => {
           const result = await originalMergeComposerDraftContent(draftKey, content);
           mergeCompleted.resolve();
           await releaseRecovery.promise;
+
           return result;
         });
 
       try {
         yield* Effect.promise(() => harness.manager.enqueue(message));
+
         const recovery = yield* Effect.forkChild(
           handled(recoverEditedCreationAfterDelivery(message)),
           { startImmediately: true },
         );
+
         yield* Effect.promise(() => mergeCompleted.promise);
         appAtomRegistry.set(editingQueuedMessageIdsAtom, { [message.messageId]: true });
 
@@ -718,7 +756,9 @@ describe("thread outbox delivered creation recovery", () => {
         text: "recover once",
         fileUri: "file:///documents/t3-composer-attachments/retry.pdf",
       });
+
       const draftKey = `${message.environmentId}:${message.threadId}`;
+
       const removeSpy = vi
         .spyOn(harness.manager, "remove")
         .mockRejectedValueOnce(new Error("storage unavailable"));
@@ -748,6 +788,7 @@ describe("thread outbox delivered creation recovery", () => {
         messageId: "message-recovery-persistence",
         text: "recover after persistence returns",
       });
+
       yield* Effect.promise(() => harness.manager.enqueue(message));
       harness.draftFile.setWriteError(new Error("disk full"));
 
@@ -763,6 +804,7 @@ describe("thread outbox recovery rollback", () => {
     const message = queuedMessage({ messageId: "failed-setup", text: "Original prompt" });
     const sourceKey = `${message.environmentId}:${message.threadId}`;
     const targetKey = "new-task:restored-failed-setup";
+
     const files = Array.from(
       { length: 10 },
       (_, index) =>
@@ -772,6 +814,7 @@ describe("thread outbox recovery rollback", () => {
           fileUri: `file:///file-${index}`,
         }).attachments[0]!,
     );
+
     appAtomRegistry.set(composerDrafts.composerDraftsAtom, {
       [targetKey]: { text: message.text, attachments: files.slice(0, 8) },
       [sourceKey]: { text: "Please include tests", attachments: files.slice(8) },
@@ -802,9 +845,11 @@ describe("thread outbox recovery rollback", () => {
         worktreePath: null,
       },
     };
+
     const sourceKey = `${message.environmentId}:${message.threadId}`;
     const targetKey = "new-task:restored-failed-full-context";
     await composerDrafts.waitForComposerDraftsLoaded();
+
     const contextDraft = (start: number) => {
       const records = Array.from({ length: 100 }, (_, index) => ({
         version: 1 as const,
@@ -813,6 +858,7 @@ describe("thread outbox recovery rollback", () => {
         label: "Skill",
         name: "skill",
       }));
+
       return {
         text: records
           .map((record) => `[Skill](t3-context://v1/skill/${record.contextId})`)
@@ -821,6 +867,7 @@ describe("thread outbox recovery rollback", () => {
         attachments: [],
       };
     };
+
     appAtomRegistry.set(composerDrafts.composerDraftsAtom, {
       [targetKey]: contextDraft(0),
       [sourceKey]: contextDraft(100),
@@ -828,6 +875,7 @@ describe("thread outbox recovery rollback", () => {
     const saving = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
     const write = harness.draftFile.File.prototype.write;
+
     const writeSpy = vi
       .spyOn(harness.draftFile.File.prototype, "write")
       .mockImplementationOnce(async function (value) {
@@ -835,6 +883,7 @@ describe("thread outbox recovery rollback", () => {
         saving.resolve();
         await resume.promise;
       });
+
     const attachment = {
       id: "late-paste",
       type: "image" as const,
@@ -844,6 +893,7 @@ describe("thread outbox recovery rollback", () => {
       dataUrl: "data:image/png;base64,AA==",
       previewUri: "data:image/png;base64,AA==",
     };
+
     try {
       const recovering = recoverFailedThreadDraft(message);
       await saving.promise;
@@ -855,9 +905,11 @@ describe("thread outbox recovery rollback", () => {
       const restored = composerDrafts.getComposerDraftSnapshot(targetKey);
       expect(restored.attachments).toContainEqual(attachment);
       expect(restored.context?.records).toHaveLength(201);
+
       const imageRecord = restored.context?.records.find(
         (record) => "attachmentId" in record && record.attachmentId === attachment.id,
       );
+
       expect(imageRecord).toBeDefined();
       expect(restored.text).toContain(`/${imageRecord!.contextId})`);
       expect(composerDrafts.getComposerDraftSnapshot(sourceKey).attachments).toEqual([]);
@@ -875,6 +927,7 @@ describe("thread outbox recovery rollback", () => {
       [sourceKey]: { text: "Follow-up", attachments: [] },
     });
     const paste = startComposerDraftOperation(sourceKey);
+
     try {
       await recoverFailedThreadDraft(message);
       expect(paste.signal.aborted).toBe(true);
@@ -913,6 +966,7 @@ describe("thread outbox recovery rollback", () => {
           worktreePath: null,
         },
       };
+
       yield* Effect.promise(() => harness.manager.enqueue(message));
 
       expect(yield* restoreRejectedQueuedMessage(message, "rejected by server")).toBe("restored");
@@ -947,6 +1001,7 @@ describe("thread outbox recovery rollback", () => {
         modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6-sol" },
         runtimeMode: "full-access",
       };
+
       const threadKey = `${message.environmentId}:${message.threadId}`;
       appAtomRegistry.set(composerDrafts.composerDraftsAtom, {
         [threadKey]: { text: "Keep my draft", attachments: [], runtimeMode: "approval-required" },
@@ -984,6 +1039,7 @@ describe("thread outbox recovery rollback", () => {
       const message = queuedMessage({ messageId: "message-resent", text: "resend me" });
       const threadKey = `${message.environmentId}:${message.threadId}`;
       yield* Effect.promise(() => harness.manager.enqueue(message));
+
       const unsubscribe = appAtomRegistry.subscribe(composerDrafts.composerDraftsAtom, (drafts) => {
         if (drafts[threadKey]?.text === "resend me") {
           unsubscribe();
@@ -1003,6 +1059,7 @@ describe("thread outbox recovery rollback", () => {
       const message = queuedMessage({ messageId: "message-edited-mid-recovery", text: "edit me" });
       const threadKey = `${message.environmentId}:${message.threadId}`;
       yield* Effect.promise(() => harness.manager.enqueue(message));
+
       const unsubscribe = appAtomRegistry.subscribe(composerDrafts.composerDraftsAtom, (drafts) => {
         if (drafts[threadKey]?.text === "edit me") {
           unsubscribe();

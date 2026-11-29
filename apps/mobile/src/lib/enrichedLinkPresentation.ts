@@ -19,23 +19,37 @@ import {
 import { hasThreadLinks, parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { EXTENSIONLESS_FILE_NAMES } from "@t3tools/shared/markdownLinks";
 
+interface EnrichedContextLinkPresentation {
+  accent?: string;
+  icon: ContextChipIconRef;
+  label?: string;
+}
+
 export function enrichedContextLinkPresentation(
   href: string,
   records?: ReadonlyArray<ComposerContextRecord>,
-): { accent?: string; icon: ContextChipIconRef; label?: string } | undefined {
+): EnrichedContextLinkPresentation | undefined {
   const reference = parseComposerContextHref(href);
+
   if (!reference) return undefined;
   const record = records?.find((candidate) => candidate.contextId === reference.contextId);
+
   const presentation =
     records && !record
       ? UNAVAILABLE_CONTEXT_CHIP_PRESENTATION
       : contextChipPresentation(reference.kind, record);
+
   const size = composerChipSizeSuffix(record);
-  return {
-    ...(presentation.accent ? { accent: presentation.accent } : {}),
+
+  const enriched: EnrichedContextLinkPresentation = {
     icon: contextChipIcon(presentation, contextRecordFileName(record)),
-    ...(record && size ? { label: `${record.label} · ${size}` } : {}),
   };
+
+  if (presentation.accent) enriched.accent = presentation.accent;
+
+  if (record && size) enriched.label = `${record.label} · ${size}`;
+
+  return enriched;
 }
 
 export function enrichedThreadLinkPresentation(
@@ -43,10 +57,10 @@ export function enrichedThreadLinkPresentation(
 ): { accent?: string; icon: ContextChipIconRef } | undefined {
   if (!parseThreadLinkHref(href)) return undefined;
   const presentation = contextChipPresentation("thread");
-  return {
-    ...(presentation.accent ? { accent: presentation.accent } : {}),
-    icon: contextChipIcon(presentation, ""),
-  };
+
+  return presentation.accent
+    ? { accent: presentation.accent, icon: contextChipIcon(presentation, "") }
+    : { icon: contextChipIcon(presentation, "") };
 }
 
 export interface ThreadChipTarget {
@@ -62,9 +76,11 @@ export function threadChipTargets(
   records?: ReadonlyArray<ComposerContextRecord>,
 ): ReadonlyArray<ThreadChipTarget> {
   const targets = new Map<string, ThreadChipTarget>();
+
   if (hasThreadLinks(markdown)) {
     for (const [, href = ""] of markdown.matchAll(/\]\(<?(t3-thread:\/\/v[12]\/[^\s>)]+)>?\)/g)) {
       const link = parseThreadLinkHref(href);
+
       if (link) {
         targets.set(href, {
           href,
@@ -75,6 +91,7 @@ export function threadChipTargets(
       }
     }
   }
+
   for (const record of records ?? []) {
     if (record.kind !== "thread" || !("threadId" in record)) continue;
     const href = formatComposerContextHref("thread", record.contextId);
@@ -85,6 +102,7 @@ export function threadChipTargets(
       link: false,
     });
   }
+
   return [...targets.values()];
 }
 
@@ -104,9 +122,11 @@ export const ENRICHED_INLINE_FILE_LINK_REGEX = new RegExp(
 
 export function enrichedSkillLinkRegex(skills?: ReadonlyArray<SelectableMarkdownSkill>) {
   const names = [...new Set(skills?.map((skill) => skill.name) ?? [])].filter(Boolean);
+
   if (names.length === 0) return null;
   names.sort((a, b) => b.length - a.length);
   const alternatives = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+
   return new RegExp(
     `(?<![A-Za-z0-9_-])(?<!\\p{Sc})\\p{Sc}(?:${alternatives.join("|")})(?![A-Za-z0-9_-])`,
     "u",
@@ -118,6 +138,7 @@ export function enrichedSkillReference(
   skills?: ReadonlyArray<SelectableMarkdownSkill>,
 ) {
   const match = /^\p{Sc}(.+)$/u.exec(url);
+
   return match ? skills?.find((skill) => skill.name === match[1]) : undefined;
 }
 
@@ -147,6 +168,7 @@ export function buildEnrichedModelReferences(
       )
       .map((model) => {
         const qualifier = model.subProvider?.trim();
+
         const label = qualifier
           ? model.name
               .replace(
@@ -158,6 +180,7 @@ export function buildEnrichedModelReferences(
               )
               .trim() || model.name
           : model.name;
+
         return {
           source: formatComposerModelMention(provider.instanceId, model.slug),
           label,
@@ -171,10 +194,12 @@ export function buildEnrichedModelReferences(
 
 export function enrichedModelLinkRegex(models?: ReadonlyArray<SelectableMarkdownModel>) {
   if (!models?.length) return null;
+
   const alternatives = models
     .map((model) => model.source)
     .sort((a, b) => b.length - a.length)
     .map((source) => source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+
   // LRM and RLM can open a paragraph whose first word runs against the text direction.
   return new RegExp(
     `(?<![^\\s,(\\["'\\u200E\\u200F])(?:${alternatives.join("|")})(?=$|[\\s,"']|[.;:!?\\)\\]]+(?=$|[\\s,"']))`,
@@ -197,8 +222,9 @@ export function enrichedTextLinkRegex(
   skills?: ReadonlyArray<SelectableMarkdownSkill>,
   models?: ReadonlyArray<SelectableMarkdownModel>,
 ) {
-  const patterns = [enrichedSkillLinkRegex(skills), enrichedModelLinkRegex(models)]
-    .filter((pattern) => pattern !== null)
-    .map((pattern) => `(?:${pattern.source})`);
+  const patterns = [enrichedSkillLinkRegex(skills), enrichedModelLinkRegex(models)].flatMap(
+    (pattern) => (pattern !== null ? [`(?:${pattern.source})`] : []),
+  );
+
   return patterns.length ? new RegExp(patterns.join("|"), "u") : null;
 }

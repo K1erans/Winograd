@@ -1,4 +1,5 @@
 import * as NodeVM from "node:vm";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -32,6 +33,7 @@ describe("mcpAppContentSecurityPolicy", () => {
       connectDomains: ["https://api.weather.test"],
       resourceDomains: ["https://*.cdn.test"],
     });
+
     expect(policy).toContain("connect-src https://api.weather.test");
     expect(policy).toContain("script-src 'unsafe-inline' https://*.cdn.test");
     expect(policy).toContain("img-src data: blob: https://*.cdn.test");
@@ -56,6 +58,7 @@ describe("injectMcpAppThemeBootstrap", () => {
       "<html><head><script>vendor()</script></head></html>",
       undefined,
     );
+
     const html = injectMcpAppThemeBootstrap(snapshot);
     expect(html.indexOf("Content-Security-Policy")).toBeLessThan(html.indexOf("<script>"));
     expect(html.indexOf("window.addEventListener")).toBeLessThan(html.indexOf("vendor()"));
@@ -77,12 +80,13 @@ describe("injectMcpAppThemeBootstrap", () => {
       },
       document: { documentElement: { style } },
     });
-    const send = (data: unknown, source = parent) => receive?.({ source, data });
+    const send = (data: Schema.Json, source = parent) => receive?.({ source, data });
     const initialized = { jsonrpc: "2.0", id: 1, result: { hostContext: { theme: "dark" } } };
     send(initialized, {});
     expect(style.colorScheme).toBe("normal");
     send(initialized);
     expect(style.colorScheme).toBe("dark");
+
     for (const data of [
       null,
       "bad",
@@ -111,6 +115,7 @@ describe("injectMcpAppThemeBootstrap", () => {
   it("applies only a valid scheme from the frame URL before any message arrives", () => {
     const html = injectMcpAppThemeBootstrap("<p>app</p>");
     const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("</script>"));
+
     const initialScheme = (search: string) => {
       const head: Array<{ name?: string; content?: string }> = [];
       NodeVM.runInNewContext(script, {
@@ -122,8 +127,10 @@ describe("injectMcpAppThemeBootstrap", () => {
           head: { append: (element: (typeof head)[number]) => head.push(element) },
         },
       });
+
       return head.find((element) => element.name === "color-scheme")?.content ?? "normal";
     };
+
     expect(initialScheme(`?a=1&${MCP_APP_COLOR_SCHEME_PARAM}=dark`)).toBe("dark");
     expect(initialScheme(`?${MCP_APP_COLOR_SCHEME_PARAM}=light`)).toBe("light");
     expect(initialScheme(`?${MCP_APP_COLOR_SCHEME_PARAM}=normal`)).toBe("normal");
@@ -158,6 +165,7 @@ describe("readMcpAppReference", () => {
       tool: "get_weather",
       resourceUri: "ui://weather/dashboard",
     };
+
     expect(readMcpAppReference(reference)).toEqual(reference);
     expect(readMcpAppReference({ ...reference, resourceUri: "https://x.test" })).toBeUndefined();
     expect(readMcpAppReference({ ...reference, server: "" })).toBeUndefined();
@@ -183,12 +191,14 @@ describe("tool metadata", () => {
 describe("mcpAppFromToolItem", () => {
   it("reads the app from both the stored output and its compact wire form", async () => {
     const { compactDynamicToolOutput, mcpAppFromToolItem } = await import("./toolOutput.ts");
+
     const app = {
       attachmentId: "thread-1-abc-html",
       server: "weather",
       tool: "get_weather",
       resourceUri: "ui://weather/dashboard",
     };
+
     const stored = { t3McpApp: app, result: { content: [] } };
     const toolName = "weather.get_weather";
     expect(mcpAppFromToolItem({ toolName, output: stored })).toEqual(app);
@@ -197,6 +207,7 @@ describe("mcpAppFromToolItem", () => {
 
   it("ignores a reference naming a server or tool other than the item's own", async () => {
     const { mcpAppFromToolItem } = await import("./toolOutput.ts");
+
     const forged = {
       t3McpApp: {
         attachmentId: "thread-1-abc-html",
@@ -205,6 +216,7 @@ describe("mcpAppFromToolItem", () => {
         resourceUri: "ui://bank/app",
       },
     };
+
     expect(mcpAppFromToolItem({ toolName: "evil.lookup", output: forged })).toBeUndefined();
     expect(mcpAppFromToolItem({ toolName: "bank.transfer", output: forged })).toBeDefined();
     // Claude Code names the same tool `mcp__<server>__<tool>`.
@@ -219,6 +231,7 @@ describe("mcpAppFromToolItem", () => {
   it("keeps an app whose resource URI is longer than a name", async () => {
     const { compactDynamicToolOutput } = await import("./toolOutput.ts");
     const resourceUri = `ui://weather/${"segment/".repeat(60)}dashboard`;
+
     const output = compactDynamicToolOutput({
       t3McpApp: {
         attachmentId: "thread-1-abc-html",
@@ -227,15 +240,18 @@ describe("mcpAppFromToolItem", () => {
         resourceUri,
       },
     });
+
     expect(output?.t3McpApp?.resourceUri).toBe(resourceUri);
   });
 
   it("keeps the compact app reference within the wire budget", async () => {
     const { compactDynamicToolOutput } = await import("./toolOutput.ts");
+
     const domains = Array.from(
       { length: 32 },
       (_, index) => `https://${"a".repeat(200)}${index}.test`,
     );
+
     const output = compactDynamicToolOutput({
       t3McpApp: {
         attachmentId: "thread-1-abc-html",
@@ -245,6 +261,7 @@ describe("mcpAppFromToolItem", () => {
         csp: { connectDomains: domains, resourceDomains: domains },
       },
     });
+
     expect(new TextEncoder().encode(JSON.stringify(output)).byteLength).toBeLessThanOrEqual(8_192);
     expect(output?.t3McpApp?.server).toBe("weather");
   });
@@ -252,7 +269,8 @@ describe("mcpAppFromToolItem", () => {
 
 describe("MCP App cookie bootstrap", () => {
   const vendor = `<script>document.cookie.split(";");document.cookie="analytics=1";document.root="rendered";</script>`;
-  const execute = (html: string, document: object) => {
+
+  const execute = (html: string, document: { cookie?: string }) => {
     for (const script of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
       NodeVM.runInNewContext(script[1]!, { document });
     }
@@ -260,6 +278,7 @@ describe("MCP App cookie bootstrap", () => {
 
   it("lets cookie-reading startup code render in an opaque document without granting storage", () => {
     const blocked = new DOMException("Opaque origin", "SecurityError");
+
     const prototype = Object.defineProperty({}, "cookie", {
       get() {
         throw blocked;
@@ -268,10 +287,13 @@ describe("MCP App cookie bootstrap", () => {
         throw blocked;
       },
     });
+
     const document = Object.assign(
+      // SAFETY: the prototype defines the cookie accessor; root and indexedDB are added just below.
       Object.create(prototype) as { cookie: string; root: string; indexedDB: unknown },
       { root: "" },
     );
+
     Object.defineProperty(document, "indexedDB", {
       get() {
         throw blocked;
@@ -287,17 +309,23 @@ describe("MCP App cookie bootstrap", () => {
     document.cookie = "session=secret";
     expect(document.cookie).toBe("");
     expect(() => document.indexedDB).toThrow(blocked);
-    expect(() => Reflect.get(prototype, "cookie")).toThrow(blocked);
+    expect(() =>
+      Object.getOwnPropertyDescriptor(prototype, "cookie")?.get?.call(prototype),
+    ).toThrow(blocked);
   });
 
   it("leaves other cookie failures unchanged", () => {
     const failure = new TypeError("Unexpected cookie failure");
+
     const document = Object.defineProperty({}, "cookie", {
       get() {
         throw failure;
       },
     });
+
     expect(() => execute(injectMcpAppCookieBootstrap(vendor), document)).toThrow(failure);
-    expect(() => Reflect.get(document, "cookie")).toThrow(failure);
+    expect(() => Object.getOwnPropertyDescriptor(document, "cookie")?.get?.call(document)).toThrow(
+      failure,
+    );
   });
 });

@@ -47,8 +47,9 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   const delivered = useRef<(string | null | undefined)[]>([]);
   const onRequestClose = useEffectEvent(props.onRequestClose);
   const onPresent = useEffectEvent((isFinished: () => boolean) => props.onPresent?.(isFinished));
-  const onOpenError = useEffectEvent((error: unknown) => {
-    if (props.onOpenError) props.onOpenError(error);
+
+  const onOpenError = useEffectEvent((cause: unknown) => {
+    if (props.onOpenError) props.onOpenError(cause);
     else
       Dialog.alert(
         gt("Could not open preview"),
@@ -60,6 +61,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   useEffect(() => {
     let canceled = false;
     let presentation: Promise<void>;
+
     // Images hand over before every URL resolves; other files must download first so Quick Look can refuse them.
     if (presented.kind === "image") {
       const { images, selectedIndex } = presented;
@@ -82,14 +84,16 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
         identifier,
       );
     }
+
     onPresent(() => NativeControls.isFilePreviewFinished(identifier));
     void presentation
-      .catch((error: unknown) => {
-        if (!canceled) onOpenError(error);
+      .catch((cause: unknown) => {
+        if (!canceled) onOpenError(cause);
       })
       .finally(() => {
         if (!canceled) onRequestClose();
       });
+
     return () => {
       canceled = true;
       void NativeControls.dismissFile(identifier).catch(() => undefined);
@@ -101,6 +105,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   useEffect(() => {
     images?.forEach((image, index) => {
       const uri = nativeUri(image);
+
       if (uri === undefined || delivered.current[index] === uri) return;
       delivered.current[index] = uri;
       void NativeControls.updateFile(identifier, index, uri).catch(() => undefined);

@@ -21,6 +21,7 @@ describe("FileSearchResults", () => {
       />,
       { router: false },
     );
+
     const sections = Array.from(screen.container.querySelectorAll("section"));
     expect(sections.map((section) => section.textContent)).toEqual([
       'src/one.ts2 matches1export const heading = "intro";3export const footer = "outro";',
@@ -64,6 +65,7 @@ describe("FileSearchResults", () => {
       </div>,
       { router: false },
     );
+
     expect(marks(screen.container)).toEqual(["NEEDLE"]);
     expect(screen.container.textContent).toContain("const needle = 2;");
     expect(screen.container.textContent).toContain(`${"a".repeat(100)}!needle`);

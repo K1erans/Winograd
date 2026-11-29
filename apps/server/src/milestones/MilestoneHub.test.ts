@@ -21,6 +21,7 @@ const settled = (
   runId: RunId.make(`run:${id}`),
   outcome: "completed",
 });
+
 const workflowEnded = (id: string, workflowRunId: string): MilestoneEvent => ({
   id: MilestoneId.make(id),
   type: "workflow.run_ended",
@@ -37,6 +38,7 @@ const workflowEnded = (id: string, workflowRunId: string): MilestoneEvent => ({
   outcome: "completed",
   detail: null,
 });
+
 const ids = (events: Iterable<MilestoneEvent>) => [...events].map((event) => event.id);
 
 it.effect("fans out to every subscriber, muting subagent children unless asked for", () =>
@@ -76,6 +78,7 @@ it.effect("fans out to every subscriber, muting subagent children unless asked f
 it.effect("pages forward from a kept id and says when the answer is cut short", () =>
   Effect.gen(function* () {
     const hub = yield* MilestoneHub.MilestoneHub;
+
     for (let index = 0; index < 1_005; index++) yield* hub.publish(settled(`e${index}`));
 
     const after = yield* hub.recent({ sinceId: MilestoneId.make("e1000"), limit: 3 });
@@ -125,6 +128,7 @@ it.effect("a follower's replay ends at the position it checked, past its last ma
       cursor,
       filter: { projectIds: [ProjectId.make("project:a")] },
     });
+
     const [milestone, position] = yield* Stream.runCollect(Stream.take(items, 2));
     assert.strictEqual(milestone?._tag === "Milestone" ? milestone.event.id : undefined, "a");
     assert.strictEqual(position?._tag, "Position");
@@ -136,6 +140,7 @@ it.effect("tells a follower that fell behind the subscriber backlog where its ga
   Effect.gen(function* () {
     const hub = yield* MilestoneHub.MilestoneHub;
     const { items } = yield* hub.follow({ cursor: null });
+
     // Published before the follower reads, so the backlog drops the oldest.
     for (let index = 0; index < 300; index++) yield* hub.publish(settled(`e${index}`));
 

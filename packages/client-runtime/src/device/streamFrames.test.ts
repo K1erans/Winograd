@@ -6,9 +6,11 @@ afterEach(() => vi.unstubAllGlobals());
 it("delivers borrowed decoded frames, reports presentation failure, and discards late output", async () => {
   let decoderOutput: VideoFrameOutputCallback | undefined;
   let resolveOutput!: () => void;
+
   const outputReady = new Promise<void>((resolve) => {
     resolveOutput = resolve;
   });
+
   class Decoder {
     static isConfigSupported = async () => ({ supported: true });
     state = "unconfigured";
@@ -23,6 +25,7 @@ it("delivers borrowed decoded frames, reports presentation failure, and discards
       this.state = "closed";
     }
   }
+
   vi.stubGlobal("VideoDecoder", Decoder);
   vi.stubGlobal("EncodedVideoChunk", vi.fn());
   vi.stubGlobal(
@@ -48,6 +51,7 @@ it("delivers borrowed decoded frames, reports presentation failure, and discards
     ),
   );
   const present = vi.fn(() => true);
+
   const events = {
     onStatus: vi.fn(),
     onScreen: vi.fn(),
@@ -55,6 +59,7 @@ it("delivers borrowed decoded frames, reports presentation failure, and discards
     onMjpegFallback: vi.fn(),
     onInputConnected: vi.fn(),
   };
+
   const client = createDeviceStreamClient(
     {
       platform: "ios",
@@ -69,13 +74,19 @@ it("delivers borrowed decoded frames, reports presentation failure, and discards
     { present },
     events,
   );
+
   client.start();
   await outputReady;
-  const frame = {
+
+  const frameFake: Pick<VideoFrame, "displayWidth" | "displayHeight" | "close"> = {
     displayWidth: 1170,
     displayHeight: 2532,
     close: vi.fn(),
-  } as unknown as VideoFrame;
+  };
+
+  // SAFETY: the client reads only the display size of a decoded frame before presenting and closing it.
+  const frame = frameFake as VideoFrame;
+
   decoderOutput?.(frame);
   expect(present).toHaveBeenCalledExactlyOnceWith(frame, 1170, 2532);
   expect(frame.close).toHaveBeenCalledOnce();

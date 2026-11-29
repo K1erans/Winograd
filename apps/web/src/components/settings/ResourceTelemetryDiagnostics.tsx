@@ -30,6 +30,7 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import { RegistryContext } from "@effect/atom-react";
 import { useContext, useRef, useState, type ReactNode } from "react";
 import {
@@ -79,7 +80,9 @@ function formatRate(value: number): string {
 
 function formatDurationMicros(value: number): string {
   if (value < 1_000) return `${Math.round(value)} µs`;
+
   if (value < 1_000_000) return `${(value / 1_000).toFixed(2).replace(/\.0+$/, "")} ms`;
+
   return `${(value / 1_000_000).toFixed(2).replace(/\.0+$/, "")} s`;
 }
 
@@ -87,6 +90,7 @@ function formatProcessName(process: Pick<ResourceTelemetryProcess, "command" | "
   if (process.name.trim()) return process.name;
   const firstToken = process.command.trim().split(/\s+/)[0] ?? process.command;
   const normalized = firstToken.replace(/^['"]|['"]$/g, "");
+
   return normalized.split(/[\\/]/).findLast((segment) => segment.length > 0) ?? normalized;
 }
 
@@ -120,8 +124,11 @@ function categoryLabel(
 
 function categoryDotClass(category: ResourceTelemetryProcessCategory): string {
   if (category === "resource-monitor") return "bg-warning";
+
   if (category.startsWith("electron-")) return "bg-info";
+
   if (category === "server") return "bg-violet-500";
+
   return "bg-success";
 }
 
@@ -147,13 +154,17 @@ function booleanStateLabel(
   resolve: MessageResolver = m,
 ): string {
   if (value === "true") return labels.true;
+
   if (value === "false") return labels.false;
+
   return resolve(msg("Unknown"));
 }
 
 function sourceStatusTone(status: ResourceTelemetrySourceStatus): "default" | "warning" | "danger" {
   if (status === "healthy") return "default";
+
   if (status === "starting" || status === "degraded") return "warning";
+
   return "danger";
 }
 
@@ -172,6 +183,7 @@ function SourceStatusBadge({
     | undefined;
 }) {
   const tone = presentation?.tone ?? sourceStatusTone(status);
+
   return (
     <span
       className={cn(
@@ -198,6 +210,7 @@ function SourceStatusBadge({
 
 function LastSampleLabel({ sampledAt }: { sampledAt: DateTime.Utc | null }) {
   const relative = useRelativeTimeState(sampledAt ? DateTime.formatIso(sampledAt) : null);
+
   if (relative.status !== "relative") {
     return (
       <span className="text-2xs text-muted-foreground/55">
@@ -205,6 +218,7 @@ function LastSampleLabel({ sampledAt }: { sampledAt: DateTime.Utc | null }) {
       </span>
     );
   }
+
   return (
     <span className="text-2xs text-muted-foreground/60">
       {relative.suffix ? (
@@ -274,6 +288,7 @@ function AggregateCard({
   aggregate: ResourceTelemetryAggregate;
 }) {
   const gt = useGT();
+
   return (
     <div className="relative overflow-hidden border-t border-border/60 px-4 py-4 first:border-t-0 md:border-t-0 md:border-l md:first:border-l-0 sm:px-5">
       <span className={cn("absolute inset-x-5 top-0 h-0.5 rounded-full opacity-75", accentClass)} />
@@ -312,9 +327,11 @@ function MetricPair({ label, value }: { label: string; value: string }) {
 
 function HealthSource({ label, health }: { label: string; health: ResourceTelemetrySourceHealth }) {
   const gt = useGT();
+
   const expectedInBrowser =
     health.status === "unavailable" &&
     Option.exists(health.lastError, (error) => error.includes("'web' mode"));
+
   return (
     <div className="flex items-start justify-between gap-4 border-t border-border/50 py-3 first:border-t-0">
       <div className="min-w-0">
@@ -376,6 +393,7 @@ function HistoryWindowSelector({
   onSelect: (windowMs: number) => void;
 }) {
   const gt = useGT();
+
   return (
     <ToggleGroup
       aria-label={gt("Resource history period")}
@@ -383,6 +401,7 @@ function HistoryWindowSelector({
       value={[String(selectedWindowMs)]}
       onValueChange={(next) => {
         const selected = HISTORY_WINDOWS.find((option) => String(option.windowMs) === next[0]);
+
         if (selected) onSelect(selected.windowMs);
       }}
     >
@@ -424,16 +443,19 @@ function ResourceHistoryChart({
             max: maxCpu,
             minimumVisiblePercent: 2,
           });
+
           const readHeight = resourceHistoryBarHeight({
             value: bucket.ioReadBytes,
             max: maxIo,
             minimumVisiblePercent: 1,
           });
+
           const writeHeight = resourceHistoryBarHeight({
             value: bucket.ioWriteBytes,
             max: maxIo,
             minimumVisiblePercent: 1,
           });
+
           return (
             <SharedTooltipTrigger
               key={DateTime.formatIso(bucket.startedAt)}
@@ -488,6 +510,7 @@ function ProcessTreeName({
   const gt = useGT();
   const name = formatProcessName(process);
   const hasChildren = process.childPids.length > 0;
+
   return (
     <div
       className="grid min-w-0 grid-cols-[1.25rem_0.375rem_minmax(0,1fr)] items-center gap-2"
@@ -541,7 +564,9 @@ function ProcessActions({
   if (!canSignalProcess(process)) {
     return <span className="text-3xs text-muted-foreground/35">-</span>;
   }
+
   const isSignaling = signalingKeys.has(processIdentityKey(process));
+
   return (
     <ProcessSignalActions
       disabled={!canMaintainEnvironment || isSignaling}
@@ -564,15 +589,18 @@ function ProcessTable({
   const messages = useMessages();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const visible = visibleResourceTelemetryProcesses(processes, collapsed);
+
   const toggle = (process: ResourceTelemetryProcess) => {
     const identityKey = processIdentityKey(process);
     setCollapsed((current) => {
       const next = new Set(current);
+
       if (next.has(identityKey)) {
         next.delete(identityKey);
       } else {
         next.add(identityKey);
       }
+
       return next;
     });
   };
@@ -706,6 +734,7 @@ function HistoryProcessTable({
   processes: ReadonlyArray<ResourceTelemetryProcessSummary>;
 }) {
   const messages = useMessages();
+
   return (
     <div className="border-t border-border/60">
       <ScrollArea
@@ -897,11 +926,14 @@ function ResourceTelemetryDiagnosticsBody({
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const [windowMs, setWindowMs] = useState(15 * 60_000);
+
   const selectedWindow =
     HISTORY_WINDOWS.find((option) => option.windowMs === windowMs) ?? HISTORY_WINDOWS[1];
+
   const canMaintainEnvironment = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
   const telemetry = useResourceTelemetry(environmentId);
   const retryTelemetry = telemetry.retry;
+
   const history = useResourceTelemetryHistory(
     {
       windowMs: selectedWindow.windowMs,
@@ -909,9 +941,11 @@ function ResourceTelemetryDiagnosticsBody({
     },
     environmentId,
   );
+
   const signalServerProcess = useAtomCommand(serverEnvironment.signalProcess, {
     reportFailure: false,
   });
+
   const [signalingKeys, setSignalingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const signalingKeysRef = useRef<ReadonlySet<string>>(new Set());
   const [isRetrying, setIsRetrying] = useState(false);
@@ -920,16 +954,19 @@ function ResourceTelemetryDiagnosticsBody({
 
   const signalProcess = async (process: ResourceTelemetryProcess, signal: ServerProcessSignal) => {
     const targetEnvironmentId = environmentId;
+
     if (
       targetEnvironmentId === null ||
       !readEnvironmentScope(targetEnvironmentId, AuthEnvironmentMaintainScope)
     )
       return;
     const identityKey = processIdentityKey(process);
+
     if (signalingKeysRef.current.has(identityKey)) return;
     const nextSignalingKeys = new Set(signalingKeysRef.current).add(identityKey);
     signalingKeysRef.current = nextSignalingKeys;
     setSignalingKeys(nextSignalingKeys);
+
     const clearSignaling = () => {
       const next = new Set(signalingKeysRef.current);
       next.delete(identityKey);
@@ -939,6 +976,7 @@ function ResourceTelemetryDiagnosticsBody({
 
     if (signal === "SIGKILL") {
       let confirmed = false;
+
       try {
         confirmed = await ensureLocalApi().dialogs.confirm(
           gt("Send SIGKILL to process {pid}? This cannot be handled by the process.", {
@@ -956,17 +994,23 @@ function ResourceTelemetryDiagnosticsBody({
               ? (thrownErrorMessage(error, m) ?? error.message)
               : gt("Failed to send {signal}.", { signal }),
         });
+
         return;
       }
+
       if (!confirmed) {
         clearSignaling();
+
         return;
       }
     }
+
     if (!readEnvironmentScope(targetEnvironmentId, AuthEnvironmentMaintainScope)) {
       clearSignaling();
+
       return;
     }
+
     void signalServerProcess({
       environmentId: targetEnvironmentId,
       input: {
@@ -976,10 +1020,11 @@ function ResourceTelemetryDiagnosticsBody({
       },
     })
       .then((result) => {
-        if (result._tag === "Failure") {
+        if (Predicate.isTagged(result, "Failure")) {
           if (isAtomCommandInterrupted(result)) return;
           throw squashAtomCommandFailure(result);
         }
+
         if (result.value.signaled) return;
         toastManager.add({
           type: "error",
@@ -992,13 +1037,13 @@ function ResourceTelemetryDiagnosticsBody({
           ),
         });
       })
-      .catch((error: unknown) => {
+      .catch((cause: unknown) => {
         toastManager.add({
           type: "error",
           title: gt("Could not send {signal}", { signal }),
           description:
-            error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+            cause instanceof Error
+              ? (thrownErrorMessage(cause, m) ?? cause.message)
               : gt("Failed to send {signal}.", { signal }),
         });
       })
@@ -1027,13 +1072,13 @@ function ResourceTelemetryDiagnosticsBody({
           );
         }
       })
-      .catch((error: unknown) => {
+      .catch((cause: unknown) => {
         toastManager.add({
           type: "error",
           title: gt("Could not restart resource monitor"),
           description:
-            error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+            cause instanceof Error
+              ? (thrownErrorMessage(cause, m) ?? cause.message)
               : gt("The resource monitor retry failed."),
         });
       })
@@ -1043,10 +1088,12 @@ function ResourceTelemetryDiagnosticsBody({
   };
 
   const speedLimit = snapshot ? Option.getOrNull(snapshot.speedLimitPercent) : null;
+
   const collectorNeedsRetry = shouldShowResourceMonitorRetry({
     nativeStatus: snapshot?.health.native.status ?? null,
     error: telemetry.error,
   });
+
   const hasHostPowerSignal =
     snapshot !== null &&
     (snapshot.power.onBattery !== "unknown" ||

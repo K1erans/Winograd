@@ -42,6 +42,17 @@ import * as WorktreeMcpService from "../../WorktreeMcpService.ts";
 import * as WorktreeHandlers from "./handlers.ts";
 import { WorktreeToolkit } from "./tools.ts";
 
+type Fixture<T> = T extends string
+  ? string
+  : T extends number | boolean | null | undefined
+    ? T
+    : T extends object
+      ? { readonly [K in keyof T]?: Fixture<T[K]> | undefined }
+      : T;
+
+// SAFETY: fixtures fill only the fields the code under test reads.
+const fixture = <T>(value: Fixture<T>) => value as T;
+
 const threadId = ThreadId.make("thread:handoff");
 
 interface Modes {
@@ -84,6 +95,7 @@ const handoffFrom = <A, E>(
   managedPolicy?: ManagedPolicySummary,
 ) => {
   const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
+
   const scope: McpInvocationContext.McpInvocationScope = {
     environmentId: EnvironmentId.make("environment:handoff"),
     requestNamespace: "provider-session:handoff",
@@ -96,12 +108,15 @@ const handoffFrom = <A, E>(
     capabilities: new Set(["orchestration", "worktree", "pull-requests", "issues"]),
     issuedAt: 0,
   };
+
   const shell = () => ({ ...McpToolAccessTestkit.liveThreadShell(threadId, modes), projectId });
   const setupScriptRuns: Array<string> = [];
+
   const git = GitVcsDriver.layer.pipe(
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+
   const service = WorktreeMcpService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -112,16 +127,19 @@ const handoffFrom = <A, E>(
         }),
         Layer.mock(ProjectService.ProjectService)({
           getById: () =>
-            Effect.succeedSome({
-              id: projectId,
-              title: "Project",
-              workspaceRoot: state.workspaceRoot,
-              scripts: [],
-            } as unknown as Project),
+            Effect.succeedSome(
+              fixture<Project>({
+                id: projectId,
+                title: "Project",
+                workspaceRoot: state.workspaceRoot,
+                scripts: [],
+              }),
+            ),
         }),
         Layer.unwrap(
           Effect.gen(function* () {
             const driver = yield* GitVcsDriver.GitVcsDriver;
+
             return Layer.mock(GitWorkflowService.GitWorkflowService)({
               localStatus: () =>
                 Effect.succeed({
@@ -141,6 +159,7 @@ const handoffFrom = <A, E>(
           runForThread: (input) =>
             Effect.sync(() => {
               setupScriptRuns.push(input.worktreePath);
+
               return { status: "no-script" } as const;
             }),
         }),
@@ -155,14 +174,17 @@ const handoffFrom = <A, E>(
         state,
         managedPolicy === undefined
           ? undefined
-          : {
-              schemaVersion: 1,
-              organization: managedPolicy.organization,
-              ...(managedPolicy.limits === undefined ? {} : { limits: managedPolicy.limits }),
-            },
+          : managedPolicy.limits === undefined
+            ? { schemaVersion: 1, organization: managedPolicy.organization }
+            : {
+                schemaVersion: 1,
+                organization: managedPolicy.organization,
+                limits: managedPolicy.limits,
+              },
       ),
     ),
   );
+
   const dependencies = Layer.mergeAll(
     service,
     Layer.succeed(McpInvocationContext.McpInvocationContext, scope),
@@ -176,11 +198,14 @@ const handoffFrom = <A, E>(
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const driver = yield* GitVcsDriver.GitVcsDriver;
+
     const tmp = yield* fileSystem.realPath(
       yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }),
     );
+
     const run = (cwd: string, ...args: ReadonlyArray<string>) =>
       driver.execute({ operation: "handoff-test", cwd, args });
+
     const project = path.join(tmp, "project");
     yield* fileSystem.makeDirectory(project, { recursive: true });
     yield* run(project, "init", "-b", "main");
@@ -195,6 +220,7 @@ const handoffFrom = <A, E>(
     const toolkit = yield* WorktreeToolkit.pipe(
       Effect.provide(McpToolAccess.HandlersLayer.layer(WorktreeHandlers.layer)),
     );
+
     return yield* test({
       handoff: toolkit
         .handle("t3_worktree_handoff", { branch: "handed-off", startFromOrigin: false })
@@ -203,6 +229,7 @@ const handoffFrom = <A, E>(
           Stream.runCollect,
           Effect.map(
             (results) =>
+              // SAFETY: a handoff stream ends with the handoff result, and a refusal adds a message.
               results.at(-1)?.result as WorktreeMcpHandoffResult & { readonly message?: string },
           ),
           Effect.orDie,
@@ -273,6 +300,7 @@ it.live("t3_worktree_handoff from a Full access thread runs an approved layout c
 );
 
 const fullAccess: Modes = { runtimeMode: "full-access", interactionMode: "default" };
+
 const limitedToAuto: ManagedPolicySummary = {
   organization: "Example Corp",
   lockedSettings: [],

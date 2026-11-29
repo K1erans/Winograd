@@ -24,7 +24,9 @@ it.effect("queues work that starts while an update waits for in-flight work", ()
         ),
       )
       .pipe(Effect.forkScoped);
+
     yield* Deferred.await(inFlightStarted);
+
     // Starting immediately runs each fiber until it blocks: the update while draining in-flight
     // work, by which point it holds the turnstile, and later work at the gate.
     const update = yield* gate
@@ -33,12 +35,14 @@ it.effect("queues work that starts while an update waits for in-flight work", ()
         Effect.sync(() => log.push("update ran")),
       )
       .pipe(Effect.forkScoped({ startImmediately: true }));
+
     const later = yield* gate
       .execute(
         INSTANCE_ID,
         Effect.sync(() => log.push("later work ran")),
       )
       .pipe(Effect.forkScoped({ startImmediately: true }));
+
     yield* Deferred.succeed(releaseInFlight, undefined);
     yield* Fiber.join(inFlight);
     yield* Fiber.join(update);

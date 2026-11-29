@@ -58,6 +58,7 @@ function AlertDialogPopup({
   portalContainer?: AlertDialogPrimitive.Portal.Props["container"];
 }) {
   const { popupRef, initialFocus } = useDialogActionInitialFocus();
+
   const popup = useRender({
     ref: popupRef,
     render: (
@@ -75,6 +76,7 @@ function AlertDialogPopup({
       />
     ),
   });
+
   return (
     <AlertDialogPortal container={portalContainer}>
       <AlertDialogBackdrop />

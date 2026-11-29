@@ -12,6 +12,7 @@ const duoOuter: NativeLayoutMetrics = {
   safeArea: { top: 0, bottom: 34, left: 0, right: 84 },
   reservedRegions: [],
 };
+
 const duoInnerPortrait: NativeLayoutMetrics = {
   width: 669,
   height: 951,
@@ -21,6 +22,7 @@ const duoInnerPortrait: NativeLayoutMetrics = {
   safeArea: { top: 82, bottom: 34, left: 0, right: 0 },
   reservedRegions: [{ kind: "occlusion", x: 535, y: 0, width: 134, height: 82 }],
 };
+
 const phone: NativeLayoutMetrics = {
   width: 393,
   height: 852,

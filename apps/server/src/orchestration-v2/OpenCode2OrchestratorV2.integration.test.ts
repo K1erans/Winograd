@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Schema from "effect/Schema";
 
 import {
   OPENCODE2_HTTP_PROTOCOL,
@@ -27,6 +28,7 @@ import { runOrchestratorV2ProviderReplayScenario } from "./testkit/ProviderRepla
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { readProviderReplayTranscript } from "@t3tools/provider-testing/replayTranscript";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { Predicate } from "effect";
 
 const SESSION = "ses_f148ca2deffeJcwCnRQtb0YFNX";
 
@@ -37,8 +39,10 @@ const BACKGROUND_HOLD = "background-hold";
 const BACKGROUND_PARENT = "ses_f1485cda4ffeXuc6GjAU9vDiRb";
 
 const BACKGROUND_CHILD = "ses_f1485c529ffea4URrYruwEg0Ja";
+
 const BACKGROUND_PROMPT =
   "Use the subagent tool with background enabled to delegate to the general subagent with the prompt: 'Run the shell command `sleep 20` with the bash tool and then reply exactly CHILD_OK.' As soon as it is launched, reply exactly PARENT_OK and end your turn without waiting for it.";
+
 const instanceId = ProviderInstanceId.make("opencode");
 const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
 const mimo: ModelSelection = { instanceId, model: "opencode/mimo-v2.6-flash-free" };
@@ -47,24 +51,29 @@ const out = (type: string, input?: unknown): ProviderReplayEntry => ({
   type: "expect_outbound",
   frame: input === undefined ? { type } : { type, input },
 });
-const reply = (operation: string, data: unknown): ProviderReplayEntry => ({
+
+const reply = (operation: string, data: Schema.Json): ProviderReplayEntry => ({
   type: "emit_inbound",
   frame: { type: "sdk.response", operation, data },
 });
-const event = (type: string, data: Record<string, unknown>): ProviderReplayEntry => ({
+
+const event = (type: string, data: Schema.JsonObject): ProviderReplayEntry => ({
   type: "emit_inbound",
   frame: {
     type: "sdk.event",
     event: { id: `evt_${type.replaceAll(".", "")}`, created: 1, type, data },
   },
 });
+
 const labelled = (entry: ProviderReplayEntry, label: string): ProviderReplayEntry =>
   entry.type === "runtime_exit" ? entry : { ...entry, label };
+
 /** MCP rules are last-match-wins; allow this thread after denying all T3 servers. */
 const mcpRules = (name: string) => [
   { action: "t3-code-*", resource: "*", effect: "deny" },
   { action: `t3-code-thread_${name}_*`, resource: "*", effect: "allow" },
 ];
+
 const FULL_ACCESS = [{ action: "*", resource: "*", effect: "allow" }];
 
 const t3Rules = (name: string) => [...FULL_ACCESS, ...mcpRules(name)];
@@ -76,12 +85,14 @@ const BUILD_PATHS = [
     effect: "allow",
   },
 ];
+
 const PLAN_PATHS = [
   ...BUILD_PATHS,
   { action: "edit", resource: "/home/.opencode/plan/*", effect: "allow" },
   { action: "external_directory", resource: "/home/.opencode/plan/*", effect: "allow" },
 ];
-const agentInfo = (id: string, description: string, permissions: ReadonlyArray<unknown>) => ({
+
+const agentInfo = (id: string, description: string, permissions: ReadonlyArray<Schema.Json>) => ({
   id,
   name: id === "plan" ? "Plan" : "Build",
   request: { settings: {}, headers: {}, body: {} },
@@ -124,7 +135,11 @@ const planRules = (name: string) => [
   ...mcpRules(name),
 ];
 
-const sessionInfo = (directory: string, permissions: ReadonlyArray<unknown>, title: string) => ({
+const sessionInfo = (
+  directory: string,
+  permissions: ReadonlyArray<Schema.Json>,
+  title: string,
+) => ({
   data: {
     id: SESSION,
     title,
@@ -182,10 +197,11 @@ const catalogModel = (id: string, name: string) => ({
   enabled: true,
   limit: { context: 200000, input: 160000, output: 32000 },
 });
+
 const createdSession = (
   directory: string,
   name: string,
-  permissions: ReadonlyArray<unknown> = t3Rules(name),
+  permissions: ReadonlyArray<Schema.Json> = t3Rules(name),
 
   narrows = false,
 ): ReadonlyArray<ProviderReplayEntry> => [
@@ -210,9 +226,11 @@ const withDirectory = <T>(value: T, directory: string): T => {
       ? directory
       : Array.isArray(entry)
         ? entry.map(replace)
-        : typeof entry === "object" && entry !== null
+        : Predicate.isObjectOrArray(entry)
           ? Object.fromEntries(Object.entries(entry).map(([key, inner]) => [key, replace(inner)]))
           : entry;
+
+  // SAFETY: replace swaps only string placeholders, so the result keeps the input's structure.
   return replace(value) as T;
 };
 
@@ -224,6 +242,7 @@ const threadCommands = (input: {
 }) => {
   const threadId = ThreadId.make(`thread:${input.name}`);
   const command = (key: string) => CommandId.make(`command:${input.name}:${key}`);
+
   return {
     threadId,
     create: {
@@ -278,6 +297,7 @@ const runScenario = (input: {
       scenario: input.name,
       entries: input.entries,
     });
+
     const steps = input.commands.flatMap((command): Array<OrchestratorV2ScenarioStep> => [
       { type: "dispatch", command },
       { type: "advance_clock", duration: "1 millis" },
@@ -285,12 +305,15 @@ const runScenario = (input: {
         ? [{ type: "await_thread_idle" as const, threadId: input.threadId }]
         : []),
     ]);
+
     const result = yield* runOrchestratorV2ProviderReplayScenario(
       { name: input.name, transcript, commands: input.commands, steps },
       OpenCode2OrchestratorReplayHarness,
     ).pipe(provideDeterministicTestRuntime);
+
     const projection = result.projections.get(input.threadId);
     assert.isDefined(projection);
+
     return projection;
   });
 
@@ -302,6 +325,7 @@ describe("OpenCode 2 through the orchestrator", () => {
         const name = `opencode2-model-switch-${via.replace(" ", "-")}`;
         const cwd = yield* checkpointWorkspace(name);
         const thread = threadCommands({ name, worktreePath: cwd });
+
         const projection = yield* runScenario({
           name,
           threadId: thread.threadId,
@@ -337,6 +361,7 @@ describe("OpenCode 2 through the orchestrator", () => {
             thread.message("second", mimo),
           ],
         });
+
         assert.deepEqual(
           projection.runs.map((run) => [run.status, run.modelSelection.model]),
           [
@@ -354,6 +379,7 @@ describe("OpenCode 2 through the orchestrator", () => {
       const name = "opencode2-mode-change";
       const cwd = yield* checkpointWorkspace(name);
       const thread = threadCommands({ name, worktreePath: cwd });
+
       const setMode = (key: string, runtimeMode: RuntimeMode) =>
         ({
           type: "thread.runtime-mode.set",
@@ -361,6 +387,7 @@ describe("OpenCode 2 through the orchestrator", () => {
           threadId: thread.threadId,
           runtimeMode,
         }) satisfies OrchestrationV2Command;
+
       const projection = yield* runScenario({
         name,
         threadId: thread.threadId,
@@ -392,6 +419,7 @@ describe("OpenCode 2 through the orchestrator", () => {
           thread.message("third"),
         ],
       });
+
       assert.deepEqual(
         projection.runs.map((run) => run.status),
         ["completed", "completed", "completed"],
@@ -405,6 +433,7 @@ describe("OpenCode 2 through the orchestrator", () => {
       const name = "opencode2-plan-rules";
       const cwd = yield* checkpointWorkspace(name);
       const thread = threadCommands({ name, worktreePath: cwd, interactionMode: "plan" });
+
       const projection = yield* runScenario({
         name,
         threadId: thread.threadId,
@@ -435,6 +464,7 @@ describe("OpenCode 2 through the orchestrator", () => {
           thread.message("build"),
         ],
       });
+
       assert.deepEqual(
         projection.runs.map((run) => run.status),
         ["completed", "completed"],
@@ -446,6 +476,7 @@ describe("OpenCode 2 through the orchestrator", () => {
     Effect.gen(function* () {
       const name = "opencode2-fork";
       const cwd = yield* checkpointWorkspace(name);
+
       const recorded = yield* readProviderReplayTranscript(
         new URL("./testkit/fixtures/opencode2_fork/opencode_transcript.ndjson", import.meta.url),
       );
@@ -453,9 +484,11 @@ describe("OpenCode 2 through the orchestrator", () => {
       const transcript = yield* OpenCode2OrchestratorReplayHarness.decodeTranscript(
         withDirectory(recorded, cwd),
       );
+
       const source = threadCommands({ name, worktreePath: cwd });
       const target = ThreadId.make(`thread:${name}:target`);
       const [one, two] = [source.message("one"), source.message("two")];
+
       const commands: ReadonlyArray<OrchestrationV2Command> = [
         source.create,
         one,
@@ -481,6 +514,7 @@ describe("OpenCode 2 through the orchestrator", () => {
           messageId: MessageId.make(`message:${name}:repeat`),
         },
       ];
+
       const steps: Array<OrchestratorV2ScenarioStep> = commands.flatMap((command) => [
         { type: "dispatch" as const, command },
         { type: "advance_clock" as const, duration: "1 millis" as const },
@@ -488,10 +522,12 @@ describe("OpenCode 2 through the orchestrator", () => {
           ? [{ type: "await_thread_idle" as const, threadId: command.threadId }]
           : []),
       ]);
+
       const result = yield* runOrchestratorV2ProviderReplayScenario(
         { name, transcript, commands, steps, projectionThreadIds: [source.threadId, target] },
         OpenCode2OrchestratorReplayHarness,
       ).pipe(provideDeterministicTestRuntime);
+
       const forked = result.projections.get(target);
       assert.isDefined(forked);
       assert.equal(forked.contextTransfers[0]?.resolution?.strategy, "native_fork");
@@ -504,9 +540,11 @@ describe("OpenCode 2 through the orchestrator", () => {
         forked.runs.map((run) => run.status),
         ["completed"],
       );
+
       const visible = forked.visibleTurnItems.flatMap((row) =>
         row.item.type === "assistant_message" ? [row.item.text] : [],
       );
+
       assert.deepEqual(visible, ["ONE", "ONE"]);
     }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, IdAllocator.layer))),
   );
@@ -516,20 +554,24 @@ describe("OpenCode 2 through the orchestrator", () => {
       const name = "opencode2-queued-cancel";
       const cwd = yield* checkpointWorkspace(name);
       const thread = threadCommands({ name, worktreePath: cwd });
+
       const queued = (key: string): OrchestrationV2Command => ({
         ...thread.message(key),
         dispatchMode: { type: "queue_after_active" },
       });
+
       const ids = yield* IdAllocator.IdAllocatorV2;
       const run = (ordinal: number) => ids.derive.run({ threadId: thread.threadId, ordinal });
 
       const [first, second, third] = [thread.message("first"), queued("second"), queued("third")];
+
       const cancel: OrchestrationV2Command = {
         type: "queued-run.cancel",
         commandId: thread.command("cancel"),
         threadId: thread.threadId,
         runId: run(2),
       };
+
       const transcript = yield* OpenCode2OrchestratorReplayHarness.decodeTranscript({
         provider: OPENCODE_PROVIDER,
         protocol: OPENCODE2_HTTP_PROTOCOL,
@@ -553,6 +595,7 @@ describe("OpenCode 2 through the orchestrator", () => {
           ...answeredPrompt("THIRD"),
         ],
       });
+
       const steps: Array<OrchestratorV2ScenarioStep> = [
         { type: "dispatch", command: thread.create },
         { type: "advance_clock", duration: "1 millis" },
@@ -566,6 +609,7 @@ describe("OpenCode 2 through the orchestrator", () => {
         { type: "await", key: "first" },
         { type: "await_thread_idle", threadId: thread.threadId },
       ];
+
       const result = yield* runOrchestratorV2ProviderReplayScenario(
         {
           name,
@@ -585,6 +629,7 @@ describe("OpenCode 2 through the orchestrator", () => {
         },
         OpenCode2OrchestratorReplayHarness,
       ).pipe(provideDeterministicTestRuntime);
+
       const projection = result.projections.get(thread.threadId);
       assert.isDefined(projection);
       assert.deepEqual(
@@ -608,16 +653,20 @@ describe("OpenCode 2 through the orchestrator", () => {
     ) => ReadonlyArray<OrchestrationV2Command>;
   }) {
     const cwd = yield* checkpointWorkspace(input.name);
+
     const recorded = yield* readProviderReplayTranscript(
       new URL(
         "./testkit/fixtures/opencode2_background/opencode_transcript.ndjson",
         import.meta.url,
       ),
     );
+
     const cut = recorded.entries.findIndex(
       (entry) => entry.type !== "runtime_exit" && entry.label === input.cut,
     );
+
     assert.isAtLeast(cut, 0);
+
     const kept = recorded.entries
       .slice(0, cut)
       .map((entry) =>
@@ -625,6 +674,7 @@ describe("OpenCode 2 through the orchestrator", () => {
           ? labelled(entry, BACKGROUND_HOLD)
           : entry,
       );
+
     const transcript = yield* OpenCode2OrchestratorReplayHarness.decodeTranscript({
       ...recorded,
       scenario: input.name,
@@ -634,9 +684,11 @@ describe("OpenCode 2 through the orchestrator", () => {
         ...input.reconnect(BACKGROUND_PARENT),
       ],
     });
+
     const thread = threadCommands({ name: input.name, worktreePath: cwd });
     const ids = yield* IdAllocator.IdAllocatorV2;
     const run = (ordinal: number) => ids.derive.run({ threadId: thread.threadId, ordinal });
+
     const result = yield* runOrchestratorV2ProviderReplayScenario(
       {
         name: input.name,
@@ -648,8 +700,10 @@ describe("OpenCode 2 through the orchestrator", () => {
 
       { runContinuationWorker: true },
     ).pipe(provideDeterministicTestRuntime);
+
     const projection = result.projections.get(thread.threadId);
     assert.isDefined(projection);
+
     return { result, projection };
   });
 
@@ -732,6 +786,7 @@ describe("OpenCode 2 through the orchestrator", () => {
           { type: "await_thread_idle", threadId: thread.threadId },
         ],
       });
+
       assert.deepEqual(
         projection.runs.map((candidate) => candidate.status),
         ["completed", "completed"],
@@ -856,25 +911,32 @@ describe("OpenCode 2 through the orchestrator", () => {
         // OpenCode 2.0.18 can deliver a child report into the parent's still-running execution, which then answers it.
 
         const cwd = yield* checkpointWorkspace("opencode2-background-in-turn");
+
         const recorded = yield* readProviderReplayTranscript(
           new URL(
             "./testkit/fixtures/opencode2_background/opencode_transcript.ndjson",
             import.meta.url,
           ),
         );
+
         const byLabel = (label: string) => {
           const entry = recorded.entries.find(
             (candidate) => candidate.type !== "runtime_exit" && candidate.label === label,
           );
+
           assert.isDefined(entry);
+
           return entry!;
         };
+
         const parentEnd = recorded.entries.findIndex(
           (entry) => entry.type !== "runtime_exit" && entry.label === "session.execution.succeeded",
         );
+
         const childStart = recorded.entries.findIndex(
           (entry) => entry.type !== "runtime_exit" && entry.label === "session.step.started.3",
         );
+
         const transcript = yield* OpenCode2OrchestratorReplayHarness.decodeTranscript({
           ...recorded,
           scenario: "opencode2-background-in-turn",
@@ -893,8 +955,10 @@ describe("OpenCode 2 through the orchestrator", () => {
             byLabel("session.execution.succeeded.3"),
           ],
         });
+
         const thread = threadCommands({ name: "opencode2-background-in-turn", worktreePath: cwd });
         const ids = yield* IdAllocator.IdAllocatorV2;
+
         const result = yield* runOrchestratorV2ProviderReplayScenario(
           {
             name: "opencode2-background-in-turn",
@@ -917,6 +981,7 @@ describe("OpenCode 2 through the orchestrator", () => {
           OpenCode2OrchestratorReplayHarness,
           { runContinuationWorker: true },
         ).pipe(provideDeterministicTestRuntime);
+
         const projection = result.projections.get(thread.threadId);
         assert.isDefined(projection);
 

@@ -76,6 +76,7 @@ describe("resolveThreadPrSource compatibility", () => {
     number: 1,
     url: "https://github.com/t3tools/t3code/pull/1",
   };
+
   const branchRef = { ...legacyRef, number: 2, url: "https://github.com/t3tools/t3code/pull/2" };
 
   it("polls the stored reference before the server config loads", () => {
@@ -123,6 +124,7 @@ describe("knownPullRequestSummary", () => {
   it("seeds from the newest summary of the same pull request, never another's", () => {
     const projectId = ProjectId.make("project");
     const link = linkedPr(7);
+
     const threads = [
       {
         projectId,
@@ -131,6 +133,7 @@ describe("knownPullRequestSummary", () => {
         ],
       },
     ];
+
     const listed: PullRequestSummary = {
       provider: SourceControlProviderKind.make("github"),
       projectId,
@@ -143,6 +146,7 @@ describe("knownPullRequestSummary", () => {
       baseBranch: "main",
       updatedAt: "2026-09-09T00:00:00.000Z",
     };
+
     const lookup = (host: string, number: number, summaries = [listed]) =>
       knownPullRequestSummary({ host, repository: "t3tools/t3code", number }, threads, summaries);
 

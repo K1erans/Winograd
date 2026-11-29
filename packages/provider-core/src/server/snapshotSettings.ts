@@ -39,6 +39,7 @@ export const makeProviderSnapshotSettingsSource = Effect.fn(
 > {
   const { settings } = yield* ProviderHost.ProviderHost;
   const mapSettings = (current: ServerSettings) => makeProviderSnapshotSettings(provider, current);
+
   return {
     getSettings: settings.get.pipe(Effect.map(mapSettings)),
     streamSettings: settings.changes.pipe(Stream.map(mapSettings)),

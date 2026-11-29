@@ -3,6 +3,7 @@ import type { IssueAssigneeCandidate, IssueDetail, IssueLabelCandidate } from "@
 import { selectionChanges, type SelectionDraft } from "./pullRequestSelection.ts";
 
 type Labelled = Pick<IssueDetail, "labels">;
+
 type Assigned = Pick<IssueDetail, "assignees">;
 
 /**
@@ -17,6 +18,7 @@ function mergeIssueAssigneeCandidates(
   const needle = query.trim().toLowerCase();
   const known = new Set(loaded.map((candidate) => candidate.id));
   const matched = new Set(searched.map((candidate) => candidate.id));
+
   return [
     ...loaded.filter(
       (candidate) =>
@@ -41,11 +43,13 @@ export function issueAssigneeSearchView(input: {
 }) {
   const searching = input.searchable && input.query.trim().length > 0;
   const current = searching && input.query.trim() === input.debouncedQuery;
+
   const candidates = mergeIssueAssigneeCandidates(
     input.loaded,
     current ? (input.search.data?.assignees ?? []) : [],
     input.query,
   );
+
   return {
     candidates,
     pending: searching && (!current || input.search.isPending) && candidates.length === 0,
@@ -63,8 +67,10 @@ export function issueLabelsAfterPicks(
 ): ReadonlyArray<string> | null {
   const names = detail.labels.map((label) => label.name);
   const { add, remove } = selectionChanges(draft, (name) => names.includes(name));
+
   if (add.length + remove.length === 0) return null;
   const removed = new Set(remove.map((label) => label.name));
+
   return [...names.filter((name) => !removed.has(name)), ...add.map((label) => label.name)];
 }
 
@@ -79,8 +85,10 @@ export function issueAssigneesAfterPicks(
   const { add, remove } = selectionChanges(draft, (_, candidate) =>
     issueAssigneeHeld(detail, candidate),
   );
+
   if (add.length + remove.length === 0) return null;
   const removed = new Set(remove.map((candidate) => candidate.login.toLowerCase()));
+
   return [
     ...detail.assignees
       .map((actor) => actor.login)
@@ -112,6 +120,7 @@ export function issuePicksFor<T>(
   open: boolean,
 ): IssuePicks<T> {
   if (picks.basis === detail) return picks;
+
   return { basis: detail, draft: open ? picks.draft : new Map(), written: null };
 }
 
@@ -124,6 +133,7 @@ export function issuePicksAfterFailedWrite<T>(
   sent: IssuePicks<T>,
 ): IssuePicks<T> {
   if (latest.written !== sent.written) return latest;
+
   return latest.draft === sent.draft ? noIssuePicks() : { ...latest, written: null };
 }
 
@@ -136,5 +146,6 @@ export function issueWriteAfterPicks(
   const target = after ?? held;
   const sent = written ?? held;
   const same = target.length === sent.length && target.every((value) => sent.includes(value));
+
   return same ? null : target;
 }

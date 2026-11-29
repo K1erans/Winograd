@@ -10,7 +10,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { Predicate } from "effect";
 
 const API_BASE = "https://api.anthropic.com";
 const PROGRAM = "cedar_ember";
@@ -21,6 +23,7 @@ const COMPLETE_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[
 const Credentials = Schema.Struct({
   claudeAiOauth: Schema.optional(Schema.Struct({ accessToken: Schema.optional(Schema.String) })),
 });
+
 const Config = Schema.Struct({
   oauthAccount: Schema.optional(
     Schema.Struct({
@@ -29,6 +32,7 @@ const Config = Schema.Struct({
     }),
   ),
 });
+
 const Grant = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(GRANT_ID)),
   resets_left: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -39,16 +43,19 @@ const Grant = Schema.Struct({
   type: Schema.optional(Schema.Unknown),
   gives_back_weekly: Schema.optional(Schema.Boolean),
 });
+
 const decodeGrant = Schema.decodeUnknownOption(Grant);
+
 const CedarEmber = Schema.Struct({
   eligible: Schema.Boolean,
   grants: Schema.optional(Schema.Array(Schema.Unknown)),
   next_grant_id: Schema.optional(Schema.NullOr(Schema.String)),
 });
+
 const UsageResponse = Schema.Struct({
-  cedar_ember: Schema.optional(Schema.NullOr(Schema.Unknown)),
+  cedar_ember: Schema.optional(Schema.NullOr(CedarEmber)),
 });
-const decodeCedarEmber = Schema.decodeUnknownOption(CedarEmber);
+
 const ClaimResponse = Schema.Struct({
   result: Schema.Literals([
     "reset",
@@ -75,6 +82,7 @@ const RESET_CREDIT_FAILURES = {
 class ClaudeResetCreditError extends Schema.TaggedError<ClaudeResetCreditError>()(
   "ClaudeResetCreditError",
   {
+    // SAFETY: RESET_CREDIT_FAILURES is a closed `as const` literal, so its own keys are exactly its declared keys.
     reason: Schema.Literals(
       Object.keys(RESET_CREDIT_FAILURES) as Array<keyof typeof RESET_CREDIT_FAILURES>,
     ),
@@ -89,7 +97,7 @@ class ClaudeResetCreditError extends Schema.TaggedError<ClaudeResetCreditError>(
 const isClaudeResetCreditError = Schema.is(ClaudeResetCreditError);
 
 /** Retry unanswered or unconfirmed claims with the same request ID. */
-export const isSettledClaudeResetCreditFailure = (error: unknown) =>
+export const isSettledClaudeResetCreditFailure = (error: ClaudeResetCreditError) =>
   isClaudeResetCreditError(error) &&
   error.reason !== "requestFailed" &&
   error.reason !== "unconfirmed";
@@ -97,6 +105,7 @@ export const isSettledClaudeResetCreditFailure = (error: unknown) =>
 const isFutureTimestamp = (value: string, nowMs: number) => {
   if (!COMPLETE_TIMESTAMP.test(value)) return false;
   const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+
   return (
     Date.parse(value) > nowMs && Date.UTC(year!, month! - 1, day!) <= Date.UTC(year!, month!, 0)
   );
@@ -114,26 +123,30 @@ const RESET_KINDS = {
   },
   full: { label: "Full reset", description: "Refills your 5-hour and weekly limits." },
 } as const;
+
 type ResetKind = keyof typeof RESET_KINDS;
 
 const grantKind = (grant: typeof Grant.Type): ResetKind => {
   if (grant.gives_back_weekly) return "fable";
+
   if (grant.type === "session" || grant.type === "weekly" || grant.type === "full") {
     return grant.type;
   }
+
   const clears = grant.clears ?? [];
   const session = clears.includes("five_hour");
   const other = clears.some((limit) => limit !== "five_hour");
+
   return session && !other ? "session" : other && !session ? "weekly" : "full";
 };
 
 export function claudeResetCreditsToContract(
-  block: unknown,
+  block: typeof CedarEmber.Type | null | undefined,
   nowMs: number,
 ): ServerProviderResetCredits | undefined {
-  const parsed = decodeCedarEmber(block);
-  if (Option.isNone(parsed) || !parsed.value.eligible) return undefined;
-  const live = (parsed.value.grants ?? [])
+  if (block == null || !block.eligible) return undefined;
+
+  const live = (block.grants ?? [])
     .flatMap((raw) => Option.toArray(decodeGrant(raw)))
     .filter(
       (grant) =>
@@ -141,40 +154,63 @@ export function claudeResetCreditsToContract(
         grant.usable_now &&
         (grant.ends_at == null || isFutureTimestamp(grant.ends_at, nowMs)),
     );
-  const next = live.find((grant) => grant.id === parsed.value.next_grant_id);
+
+  const next = live.find((grant) => grant.id === block.next_grant_id);
+
   const expiresAt = (grant: typeof Grant.Type | undefined) => {
     const at = grant?.ends_at ? DateTime.make(grant.ends_at) : Option.none();
+
     return Option.isSome(at) ? DateTime.formatIso(at.value) : undefined;
   };
+
   const byKind = new Map<ResetKind, Array<typeof Grant.Type>>();
+
   for (const grant of live) {
     if (grant.resets_left === 0) continue;
     const kind = grantKind(grant);
     byKind.set(kind, [...(byKind.get(kind) ?? []), grant]);
   }
+
+  // SAFETY: RESET_KINDS is a closed `as const` literal, so its own keys are exactly ResetKind.
   const options = (Object.keys(RESET_KINDS) as Array<ResetKind>).flatMap(
     (kind): Array<ServerProviderResetCreditOption> => {
       const grants = byKind.get(kind);
       const target = grants?.[0];
+
       if (!grants || !target) return [];
       const optionExpiresAt = expiresAt(target);
+
       return [
-        {
-          creditId: target.id,
-          ...RESET_KINDS[kind],
-          availableCount: grants.reduce((sum, grant) => sum + grant.resets_left, 0),
-          ...(optionExpiresAt ? { expiresAt: optionExpiresAt } : {}),
-        },
+        optionExpiresAt
+          ? {
+              creditId: target.id,
+              ...RESET_KINDS[kind],
+              availableCount: grants.reduce((sum, grant) => sum + grant.resets_left, 0),
+              expiresAt: optionExpiresAt,
+            }
+          : {
+              creditId: target.id,
+              ...RESET_KINDS[kind],
+              availableCount: grants.reduce((sum, grant) => sum + grant.resets_left, 0),
+            },
       ];
     },
   );
+
   const nextExpiresAt = expiresAt(next);
-  return {
+
+  const credits: Types.Mutable<ServerProviderResetCredits> = {
     availableCount: next ? live.reduce((sum, grant) => sum + grant.resets_left, 0) : 0,
-    ...(nextExpiresAt ? { nextExpiresAt } : {}),
-    ...(next ? { nextCreditId: next.id } : {}),
-    ...(next ? { options } : {}),
   };
+
+  if (nextExpiresAt) credits.nextExpiresAt = nextExpiresAt;
+
+  if (next) {
+    credits.nextCreditId = next.id;
+    credits.options = options;
+  }
+
+  return credits;
 }
 
 const readJson = Effect.fn("claudeResetCredits.readJson")(function* <S extends Schema.Top>(
@@ -182,10 +218,11 @@ const readJson = Effect.fn("claudeResetCredits.readJson")(function* <S extends S
   file: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
+
   return yield* fs.readFileString(file).pipe(
     Effect.catchTags({
       PlatformError: (error) =>
-        error.reason._tag === "NotFound" ? Effect.succeed("{}") : Effect.fail(error),
+        Predicate.isTagged(error.reason, "NotFound") ? Effect.succeed("{}") : Effect.fail(error),
     }),
     Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(schema))),
   );
@@ -197,6 +234,7 @@ const readAccessToken = Effect.fn("claudeResetCredits.readAccessToken")(function
   if ((yield* HostProcess.Platform) === "darwin") return undefined;
   const path = yield* Path.Path;
   const credentials = yield* readJson(Credentials, path.join(configDir, ".credentials.json"));
+
   return credentials.claudeAiOauth?.accessToken?.trim() || undefined;
 });
 
@@ -210,16 +248,20 @@ const withClaudeHeaders = (token: string, version: string) =>
 export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
   function* (configDir: string, version: string) {
     const token = yield* readAccessToken(configDir);
+
     if (!token) return undefined;
     const client = yield* HttpClient.HttpClient;
+
     const response = yield* client.execute(
       HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
         urlParams: { cedar_ember: "1", skip_spend: "1" },
       }).pipe(withClaudeHeaders(token, version)),
     );
+
     const body = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(
       yield* HttpClientResponse.filterStatusOk(response),
     );
+
     return claudeResetCreditsToContract(
       body.cedar_ember,
       DateTime.toEpochMillis(yield* DateTime.now),
@@ -244,6 +286,7 @@ export const claudeAccountConfigPath = Effect.fn("claudeAccountConfigPath")(func
   configDir: string | undefined,
 ) {
   const path = yield* Path.Path;
+
   return configDir
     ? path.join(configDir, ".claude.json")
     : path.join(yield* HostProcess.HomeDirectory, ".claude.json");
@@ -267,17 +310,23 @@ export const consumeClaudeResetCredit = Effect.fn("consumeClaudeResetCredit")(fu
   if (!GRANT_ID.test(input.grantId) || !REQUEST_ID.test(input.requestId)) {
     return yield* new ClaudeResetCreditError({ reason: "malformedCredit" });
   }
+
   const token = yield* readAccessToken(input.configDir).pipe(
     Effect.mapError((cause) => new ClaudeResetCreditError({ reason: "loginUnreadable", cause })),
   );
+
   const config = yield* readJson(Config, input.accountConfigPath).pipe(
     Effect.mapError((cause) => new ClaudeResetCreditError({ reason: "accountUnreadable", cause })),
   );
+
   const organization = config.oauthAccount?.organizationUuid?.trim();
+
   if (!token || !organization) {
     return yield* new ClaudeResetCreditError({ reason: "signedOut" });
   }
+
   const client = yield* HttpClient.HttpClient;
+
   const response = yield* client
     .execute(
       HttpClientRequest.post(
@@ -298,23 +347,29 @@ export const consumeClaudeResetCredit = Effect.fn("consumeClaudeResetCredit")(fu
       Effect.timeout("25 seconds"),
       Effect.mapError((cause) => new ClaudeResetCreditError({ reason: "requestFailed", cause })),
     );
+
   if (response.status === 429) {
     return yield* new ClaudeResetCreditError({ reason: "rateLimited" });
   }
+
   if (response.status === 401 || response.status === 403) {
     return yield* new ClaudeResetCreditError({ reason: "signedOut" });
   }
+
   const body = yield* HttpClientResponse.filterStatusOk(response).pipe(
     Effect.flatMap(HttpClientResponse.schemaBodyJson(ClaimResponse)),
     Effect.timeout("25 seconds"),
     Effect.mapError((cause) => new ClaudeResetCreditError({ reason: "requestFailed", cause })),
   );
+
   if (body.result === "cooldown") {
     return yield* new ClaudeResetCreditError({ reason: "coolingDown" });
   }
+
   // Unknown outcomes retain the request ID so retries address the same claim.
   if (body.result === "unavailable") {
     return yield* new ClaudeResetCreditError({ reason: "unconfirmed" });
   }
+
   return CLAIM_OUTCOMES[body.result];
 });

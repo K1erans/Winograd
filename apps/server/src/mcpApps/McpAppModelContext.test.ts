@@ -9,6 +9,7 @@ import { runMigrations } from "../persistence/Migrations.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
 
 const database = NodeSqliteClient.layer({ filename: ":memory:" });
+
 const layer = it.layer(
   Layer.merge(database, McpAppModelContext.layer.pipe(Layer.provide(database))),
 );
@@ -38,6 +39,7 @@ layer("McpAppModelContext", (it) => {
       const store = yield* McpAppModelContext.McpAppModelContext;
       yield* insertAppItem("item-kept", "run-a", "completed");
       yield* insertAppItem("item-rolled-back", "run-bb", "rolled_back");
+
       const set = (thread: ThreadId, itemId: string, text: string) =>
         store.set({
           threadId: thread,
@@ -46,6 +48,7 @@ layer("McpAppModelContext", (it) => {
           tool: "list_todos",
           text,
         });
+
       yield* set(threadId, "item-kept", "kept");
       yield* set(threadId, "item-rolled-back", "from a rolled-back run");
       yield* set(threadId, "item-deleted", "from an item that is gone");
@@ -55,6 +58,7 @@ layer("McpAppModelContext", (it) => {
 
       const texts = (thread: ThreadId) =>
         store.forThread(thread).pipe(Effect.map((entries) => entries.map((entry) => entry.text)));
+
       assert.deepEqual(yield* texts(threadId), ["kept"]);
       assert.deepEqual(yield* texts(forkId), ["from the fork", "inherited before the rollback"]);
 

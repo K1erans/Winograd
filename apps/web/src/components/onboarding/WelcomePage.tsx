@@ -116,8 +116,10 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { cn } from "../../lib/utils";
 import { formatRelativeTime } from "../../timestampFormat";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate, Match } from "effect";
 
 const AGENT_ONBOARDING_THREAD_ID = ThreadId.make("onboarding-agent-setup");
+
 const SCAN_LIMIT_MESSAGE = msg(
   "Scan limit reached. Some projects or conversations may be missing.",
 );
@@ -135,33 +137,41 @@ export function WelcomePage({
 }) {
   const { environments } = useEnvironments();
   const gt = useGT();
+
   const label =
     environments.find((environment) => environment.environmentId === environmentId)?.label ??
     gt("this computer");
+
   const agentReady = useWelcomeAgents(environmentId).readyCount > 0;
   // The phone and `wino` on PATH belong to the primary computer, so only it offers them.
   const isPrimary = usePrimaryEnvironmentId() === environmentId;
   // The same access Settings → Sharing & access checks.
   const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
   const canWriteRelay = useEnvironmentScope(environmentId, AuthRelayWriteScope);
+
   const showPhone = welcomeOffersPhone({
     isPrimary,
     cloud: hasCloudPublicConfig(),
     canShare: canReadRelay && canWriteRelay,
     policy: useManagedPolicy(environmentId),
   });
+
   const scans = useProjectScans([environmentId]);
+
   const [storedSelection, storeSelection] = useLocalStorage(
     welcomeImportSelectionKey(environmentId),
     null,
     StoredWelcomeImportSelection,
   );
+
   // The page keeps its own copy, so a failed write (a full quota) cannot undo a choice.
   const [importSelection, setImportSelectionState] = useState(storedSelection);
+
   const setImportSelection = (next: WelcomeImportSelection | null) => {
     setImportSelectionState(next);
     storeSelection(next);
   };
+
   const [isImporting, setIsImporting] = useState(false);
   // True from Start until the landing; leaving earlier would drop the import or the landing.
   const holdPageRef = useRef(false);
@@ -174,6 +184,7 @@ export function WelcomePage({
         title: gt("Finishing setup"),
         description: gt("One moment."),
       });
+
       return true;
     },
     // Electron cancels a quit silently when unload is blocked. A later visit resumes the import.
@@ -183,28 +194,34 @@ export function WelcomePage({
   // Starting before the project list loads keeps saved picks, such as an import a quit cut short.
   const keepChoicesRef = useRef(false);
   const completionErrorToastIdRef = useRef<ReturnType<typeof toastManager.add> | null>(null);
+
   const finish = (
     projectRef?: ScopedProjectRef,
     importWarning?: string,
     importedThreadCount = 0,
   ) => {
     if (finishingPromiseRef.current !== null) return finishingPromiseRef.current;
+
     if (completionErrorToastIdRef.current !== null) {
       toastManager.close(completionErrorToastIdRef.current);
       completionErrorToastIdRef.current = null;
     }
 
     holdPageRef.current = true;
+
     const completion = completeOnboarding()
       .then(async () => {
         if (completionErrorToastIdRef.current !== null) {
           toastManager.close(completionErrorToastIdRef.current);
           completionErrorToastIdRef.current = null;
         }
+
         // Release before onDone so its own navigation is not blocked.
         holdPageRef.current = false;
         await onDone(projectRef);
+
         if (!keepChoicesRef.current) setImportSelection(null);
+
         if (importWarning) {
           toastManager.add({
             type: "warning",
@@ -221,20 +238,24 @@ export function WelcomePage({
             ),
           });
         }
+
         return true;
       })
       .catch(() => {
         holdPageRef.current = false;
+
         const errorToast = {
           type: "error",
           title: gt("Could not finish setup"),
           description: gt("Your settings could not be saved. Try again."),
         } as const;
+
         if (completionErrorToastIdRef.current === null) {
           completionErrorToastIdRef.current = toastManager.add(errorToast);
         } else {
           toastManager.update(completionErrorToastIdRef.current, errorToast);
         }
+
         return false;
       })
       .finally(() => {
@@ -242,9 +263,12 @@ export function WelcomePage({
           finishingPromiseRef.current = null;
         }
       });
+
     finishingPromiseRef.current = completion;
+
     return completion;
   };
+
   const projectImport = useProjectImport({
     scans,
     importSelection,
@@ -254,15 +278,20 @@ export function WelcomePage({
     holdPageRef,
     onDone: finish,
   });
+
   // Without import permission, starting simply skips the projects.
   const selected = projectImport.canWrite ? projectImport.selected : [];
   const newCount = selected.filter(projectImport.isNew).length;
+
   const start = () => {
     keepChoicesRef.current = scans.some((scan) => scan.data === null);
+
     if (selected.length === 0) {
       projectImport.finishAfterImport();
+
       return;
     }
+
     // Stored now, so after a restart mid-import these stay checked even once they exist.
     projectImport.setSelectedKeys(new Set(selected.map((candidate) => candidate.key)));
     void projectImport.runImport(selected);
@@ -346,6 +375,7 @@ export function WelcomePage({
 function TelemetryNotice({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const messages = useMessages();
   const telemetryOff = managedTelemetryOffMessage(useManagedPolicy(environmentId), messages);
+
   return (
     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
       {telemetryOff === undefined ? (
@@ -408,9 +438,11 @@ function RowIcon({ children }: { readonly children: ReactNode }) {
 }
 
 const INSTALLABLE_DRIVERS = ["codex", "claudeAgent"] as const;
+
 type OnboardingAgentDriver = (typeof INSTALLABLE_DRIVERS)[number];
+
 const isInstallableDriver = (driver: string): driver is OnboardingAgentDriver =>
-  (INSTALLABLE_DRIVERS as ReadonlyArray<string>).includes(driver);
+  INSTALLABLE_DRIVERS.some((candidate) => candidate === driver);
 
 interface AgentTerminalSession {
   readonly environmentId: EnvironmentId;
@@ -426,6 +458,7 @@ function useWelcomeAgents(environmentId: EnvironmentId) {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const managedPolicy = serverConfig?.managedPolicy;
+
   return {
     providers,
     serverConfig,
@@ -456,9 +489,11 @@ function AgentsSection({
 }) {
   const { providers, serverConfig, checking, found, available } = useWelcomeAgents(environmentId);
   const gt = useGT();
+
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
+
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
@@ -479,29 +514,36 @@ function AgentsSection({
   const showMore = moreOpen ?? false;
   const acpAllowed = isManagedDriverAllowed(serverConfig?.managedPolicy, ACP_REGISTRY_DRIVER_KIND);
   const stateOf = (provider: ServerProvider) => welcomeAgentState(provider, serverConfig?.settings);
+
   const needsInstallOrSignIn = (provider: ServerProvider) => {
     const state = stateOf(provider);
+
     return (
       isInstallableDriver(provider.driver) &&
       !isBrokenVersion(provider) &&
       (state === "install" || state === "signIn")
     );
   };
+
   // Codex's card also offers ChatGPT sign-in, which still works when the CLI check failed.
   // Codex setup stays mounted by instance while its status changes, so a sign-in that starts
   // after an install is not lost when the agent moves between groups or briefly leaves the list.
   const [lastCodex, setLastCodex] = useState<ServerProvider | null>(null);
+
   const listedCodex =
     codexSetupId === null
       ? undefined
       : providers?.find((provider) => provider.instanceId === codexSetupId);
+
   if (listedCodex !== undefined && listedCodex !== lastCodex) setLastCodex(listedCodex);
+
   const codexSetupProvider = codexCardProvider({
     providers,
     instanceId: codexSetupId,
     last: lastCodex,
     settings: serverConfig?.settings,
   });
+
   // Once the card closes, a later status change does not reopen it and move the page.
   if (listedCodex !== undefined && codexSetupProvider === null) setCodexSetupId(null);
 
@@ -536,35 +578,51 @@ function AgentsSection({
     cliTerminalFor === null
       ? undefined
       : providers?.find((provider) => provider.instanceId === cliTerminalFor);
+
   const cliStep =
     cliProvider === undefined ? "done" : cliTerminalStep(cliProvider, serverConfig?.settings);
+
   if (cliProvider !== undefined && cliStep !== "wait") {
     setCliTerminalFor(null);
+
     if (cliStep === "open") openTerminal(cliProvider);
   }
 
   const turnOn = async (provider: ServerProvider) => {
     if (serverConfig === null) return;
+
     const instance = serverConfig.settings.providerInstances[provider.instanceId] ?? {
       driver: provider.driver,
     };
+
     const result = await persistProviderInstance({
       operation: "upsert",
       instanceId: provider.instanceId,
       instance: turnedOnInstance(instance),
     });
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       if (!isAtomCommandInterrupted(result)) {
         const cause = squashAtomCommandFailure(result);
-        toastManager.add({
-          type: "error",
-          title: gt("Could not turn on {agent}", { agent: agentName(provider) }),
-          ...(cause instanceof Error ? { description: cause.message } : {}),
-        });
+        toastManager.add(
+          cause instanceof Error
+            ? {
+                type: "error",
+                title: gt("Could not turn on {agent}", { agent: agentName(provider) }),
+                description: cause.message,
+              }
+            : {
+                type: "error",
+                title: gt("Could not turn on {agent}", { agent: agentName(provider) }),
+              },
+        );
       }
+
       return;
     }
+
     void refreshProviders({ environmentId, input: { instanceId: provider.instanceId } });
+
     if (isImportSource(provider.driver)) onImportSourceEnabled();
   };
 
@@ -572,6 +630,7 @@ function AgentsSection({
   const actionFor = (provider: ServerProvider) => {
     const state = stateOf(provider);
     const name = agentName(provider);
+
     const settingsAction = (actionLabel: string) => (
       <Button
         size="xs"
@@ -587,6 +646,7 @@ function AgentsSection({
         {actionLabel}
       </Button>
     );
+
     if (state === "disabled") {
       return (
         <Button
@@ -600,11 +660,14 @@ function AgentsSection({
         </Button>
       );
     }
+
     // Settings updates a broken CLI the way it was installed, including a custom binary path.
     if (isBrokenVersion(provider))
       return settingsAction(gt("Update", { $context: "verb, updates an agent CLI" }));
+
     if (serverConfig !== null && codexNeedsSetup(provider, serverConfig.settings)) {
       const open = codexSetupId === provider.instanceId;
+
       return (
         <Button
           size="xs"
@@ -617,6 +680,7 @@ function AgentsSection({
         </Button>
       );
     }
+
     if (needsInstallOrSignIn(provider)) {
       return (
         <TerminalAction
@@ -631,8 +695,13 @@ function AgentsSection({
         />
       );
     }
+
     return settingsAction(
-      state === "signIn" ? gt("Sign in") : state === "attention" ? gt("Details") : gt("Set up"),
+      Match.value(state).pipe(
+        Match.when("signIn", () => gt("Sign in")),
+        Match.when("attention", () => gt("Details")),
+        Match.orElse(() => gt("Set up")),
+      ),
     );
   };
 
@@ -762,6 +831,7 @@ function AgentsSection({
           onOpenChange={setAddingProvider}
           onCreated={(_instanceId, driver) => {
             void refreshProviders({ environmentId, input: {} });
+
             // A new Claude Code, Codex, or Pi instance can bring more history to import.
             if (isImportSource(driver)) onImportSourceEnabled();
           }}
@@ -780,6 +850,7 @@ function AgentLogoStack({
   readonly acp: boolean;
 }) {
   if (providers.length === 0 && !acp) return null;
+
   return (
     <span className="flex items-center gap-2 opacity-60 grayscale" aria-hidden>
       {providers.slice(0, 6).map((provider) => (
@@ -808,6 +879,7 @@ function ProjectsSection({
   const m = useMessages();
   const importSourcesLabel = useImportSourcesLabel();
   const [reviewing, setReviewing] = useState(false);
+
   const {
     canWrite,
     candidates,
@@ -818,7 +890,9 @@ function ProjectsSection({
     setSelectedKeys,
     visibleImportError,
   } = projectImport;
+
   if (scan === undefined) return null;
+
   if (scan.isPending && candidates.length === 0) {
     return (
       <WelcomeSection title={gt("Projects")}>
@@ -830,11 +904,13 @@ function ProjectsSection({
       </WelcomeSection>
     );
   }
+
   const retry = (
     <Button variant="ghost" size="sm" onClick={scan.refresh}>
       <T>Retry</T>
     </Button>
   );
+
   if (scan.error !== null && candidates.length === 0) {
     return (
       <WelcomeSection title={gt("Projects")}>
@@ -848,6 +924,7 @@ function ProjectsSection({
       </WelcomeSection>
     );
   }
+
   if (candidates.length === 0) {
     return scan.data?.truncated ? (
       <WelcomeSection title={gt("Projects")}>
@@ -861,13 +938,16 @@ function ProjectsSection({
   const allKeys = candidates.map((candidate) => candidate.key);
   // Checking the box picks recent new projects, else any new ones, else everything listed.
   const fresh = candidates.filter(isNew);
+
   const defaultKeys = (recent.length > 0 ? recent : fresh.length > 0 ? fresh : candidates).map(
     (candidate) => candidate.key,
   );
+
   const partial =
     selected.length > 0 &&
     selected.length < candidates.length &&
     !(selected.length === defaultKeys.length && defaultKeys.every((key) => selectedKeys.has(key)));
+
   return (
     <WelcomeSection title={gt("Projects")}>
       <div className="flex min-h-10 items-center gap-3 py-1">
@@ -981,6 +1061,7 @@ function ProjectsSection({
 function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
+
   return (
     <WelcomeSection title={gt("Phone")}>
       <Collapsible open={open} onOpenChange={setOpen}>
@@ -1045,9 +1126,11 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 30 s interval that refreshes the cloud link reachability while mounted
   useEffect(() => {
     const interval = window.setInterval(() => refreshLinkState(), 30_000);
+
     return () => window.clearInterval(interval);
   }, []);
   const link = linkState.data;
+
   // The phone reaches this computer through its tunnel; older servers leave that flag out.
   const shared =
     link !== null &&
@@ -1055,13 +1138,16 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
     link.linkRevoked !== true &&
     link.cloudUserId === userId &&
     link.managedTunnelActive !== false;
+
   // The server checks the tunnel on its own; until it has, the result is unknown.
   const reachability = shared ? link.reachability?.status : undefined;
+
   const settingsLink = (label: string) => (
     <Button variant="outline" size="xs" render={<Link to="/settings/access" />}>
       {label}
     </Button>
   );
+
   if (isSignedIn && link === null && linkState.isPending) {
     return (
       <p className="text-sm text-muted-foreground">
@@ -1069,6 +1155,7 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
       </p>
     );
   }
+
   if (isSignedIn && linkState.error !== null) {
     return (
       <>
@@ -1079,6 +1166,7 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
       </>
     );
   }
+
   if (isSignedIn && reachability === "reachable") {
     return (
       <p className="flex gap-1.5 text-sm text-foreground">
@@ -1087,6 +1175,7 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
       </p>
     );
   }
+
   if (isSignedIn && shared && reachability === undefined) {
     return (
       <p className="text-sm text-foreground">
@@ -1094,6 +1183,7 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
       </p>
     );
   }
+
   if (isSignedIn) {
     // Signing in alone does not share this computer, for example after "Not now".
     return (
@@ -1107,6 +1197,7 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
       </>
     );
   }
+
   return (
     <>
       <p className="text-sm text-foreground">
@@ -1143,17 +1234,21 @@ function OnboardingCodexSetup({
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const instanceId = provider.instanceId;
+
   const instance = serverConfig.settings.providerInstances[instanceId] ?? {
     driver: provider.driver,
     config: {},
   };
-  const config =
-    instance.config !== null && typeof instance.config === "object" ? instance.config : {};
+
+  const config = Predicate.isObjectOrArray(instance.config) ? instance.config : {};
+
   const mode = readCodexSetupMode(config);
+
   const changeMode = (setupMode: "managed" | "existing") => {
     // "Use existing CLI" also opens a terminal to install or sign in to the CLI.
     onUseCliChange(setupMode === "existing");
     const unchanged = mode === setupMode && provider.enabled;
+
     if (unchanged || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     // One-instance upsert keeps a provider another client added in the meantime.
     void persistProviderInstance({
@@ -1161,19 +1256,25 @@ function OnboardingCodexSetup({
       instanceId,
       instance: { ...instance, enabled: true, config: { ...config, enabled: true, setupMode } },
     }).then((result) => {
-      if (result._tag === "Failure") {
+      if (Predicate.isTagged(result, "Failure")) {
         onUseCliChange(false);
+
         if (!isAtomCommandInterrupted(result)) {
           const cause = squashAtomCommandFailure(result);
-          toastManager.add({
-            type: "error",
-            title: gt("Could not save Codex setup"),
-            ...(cause instanceof Error ? { description: cause.message } : {}),
-          });
+          toastManager.add(
+            cause instanceof Error
+              ? {
+                  type: "error",
+                  title: gt("Could not save Codex setup"),
+                  description: cause.message,
+                }
+              : { type: "error", title: gt("Could not save Codex setup") },
+          );
         }
       }
     });
   };
+
   return (
     <CodexSetupSection
       presentation="onboarding"
@@ -1203,6 +1304,7 @@ function TerminalAction({
 }) {
   const gt = useGT();
   const label = signIn ? gt("Sign in") : gt("Install");
+
   return (
     <Button
       size="xs"
@@ -1232,10 +1334,12 @@ function AgentRow({
   const name = agentName(provider);
   const gt = useGT();
   const messages = useMessages();
+
   // Claude Code and Codex tiles show Install or Set up; other agents that are on say why not.
   const brokenMessage = isBrokenVersion(provider)
     ? (provider.compatibilityAdvisory?.message ?? null)
     : null;
+
   const detail =
     state === "install"
       ? isInstallableDriver(provider.driver)
@@ -1249,6 +1353,7 @@ function AgentRow({
             provider.message ??
             getProviderSummary(provider, messages).headline)
           : (brokenMessage ?? getProviderSummary(provider, messages).headline);
+
   return (
     <div className={cn("flex items-center gap-3", compact ? "min-h-9" : "min-h-10 py-1")}>
       <RowIcon>
@@ -1269,17 +1374,19 @@ function AgentRow({
         ) : null}
       </div>
       <div className="shrink-0">
-        {state === "ready" ? (
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success-foreground">
-            <CheckIcon className="size-3.5" />
-            <T context="agent status">Ready</T>
-          </span>
-        ) : state === "checking" ? (
-          <span className="text-xs text-muted-foreground">
-            <T>Checking…</T>
-          </span>
-        ) : (
-          action
+        {Match.value(state).pipe(
+          Match.when("ready", () => (
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success-foreground">
+              <CheckIcon className="size-3.5" />
+              <T context="agent status">Ready</T>
+            </span>
+          )),
+          Match.when("checking", () => (
+            <span className="text-xs text-muted-foreground">
+              <T>Checking…</T>
+            </span>
+          )),
+          Match.orElse(() => action),
         )}
       </div>
     </div>
@@ -1298,11 +1405,13 @@ function AgentInstallTerminal({
   const { command, cwd, driver, environmentId, keybindings, providerInstanceId } = session;
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const gt = useGT();
+
   const [advancedTypography] = useLocalStorage(
     TYPOGRAPHY_ADVANCED_STORAGE_KEY,
     false,
     Schema.Boolean,
   );
+
   const openTerminal = useAtomCommand(terminalEnvironment.open, { reportFailure: false });
   const writeTerminal = useAtomCommand(terminalEnvironment.write, { reportFailure: false });
   const closeTerminal = useAtomCommand(terminalEnvironment.close, { reportFailure: false });
@@ -1312,14 +1421,18 @@ function AgentInstallTerminal({
   const [terminalId] = useState(() => `onboarding-${driver}-${randomUUID()}`);
   const threadRef = scopeThreadRef(environmentId, AGENT_ONBOARDING_THREAD_ID);
   const [setupAttempt, setSetupAttempt] = useState(0);
+
   const [setupState, setSetupState] = useState<
     "preparing" | "ready" | "openFailed" | "writeFailed"
   >("preparing");
+
   const terminalReady = setupState === "ready" || setupState === "writeFailed";
+
   const commandRunning = useThreadRunningTerminalIds({
     environmentId,
     threadId: AGENT_ONBOARDING_THREAD_ID,
   }).includes(terminalId);
+
   const commandStartedRef = useRef(false);
   const handleCommandFinished = useEffectEvent(onCommandFinished);
 
@@ -1345,10 +1458,13 @@ function AgentInstallTerminal({
 
     setupQueueRef.current = setupQueueRef.current.then(async () => {
       if (activeSetupGenerationRef.current !== generation) return;
+
       if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) {
         setSetupState("openFailed");
+
         return;
       }
+
       const opened = await openTerminal({
         environmentId,
         input: {
@@ -1358,14 +1474,18 @@ function AgentInstallTerminal({
           providerInstanceId,
         },
       });
-      if (opened._tag !== "Success") {
+
+      if (!Predicate.isTagged(opened, "Success")) {
         if (activeSetupGenerationRef.current === generation) setSetupState("openFailed");
+
         return;
       }
 
       if (activeSetupGenerationRef.current !== generation) return;
+
       if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) {
         setSetupState("writeFailed");
+
         return;
       }
 
@@ -1373,8 +1493,9 @@ function AgentInstallTerminal({
         environmentId,
         input: { threadId: AGENT_ONBOARDING_THREAD_ID, terminalId, data: command },
       });
+
       if (activeSetupGenerationRef.current !== generation) return;
-      setSetupState(wrote._tag === "Success" ? "ready" : "writeFailed");
+      setSetupState(Predicate.isTagged(wrote, "Success") ? "ready" : "writeFailed");
     });
 
     // Revocation leaves the PTY running; close only while terminal access remains.
@@ -1382,6 +1503,7 @@ function AgentInstallTerminal({
       if (activeSetupGenerationRef.current === generation) {
         activeSetupGenerationRef.current = null;
       }
+
       setupQueueRef.current = setupQueueRef.current.then(async () => {
         if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
         await closeTerminal({
@@ -1505,14 +1627,17 @@ function useProjectImport({
   const importedProjectsRef = useRef(new Map<string, ScopedProjectRef>());
   const projectsWithImportedHistoryRef = useRef(new Map<string, ScopedProjectRef>());
   const lastImportSelectionRef = useRef<ReadonlyArray<string>>([]);
+
   const projectAttemptsRef = useRef(
     new Map<string, { readonly projectId: ProjectId; readonly commandId: CommandId }>(),
   );
+
   const importGenerationRef = useRef(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bumps the import generation on mount and unmount so in-flight imports drop stale results
   useEffect(() => {
     importGenerationRef.current += 1;
+
     return () => {
       importGenerationRef.current += 1;
     };
@@ -1527,6 +1652,7 @@ function useProjectImport({
       })),
     ),
   );
+
   // Projects already in Winograd stay in the list, but reopening the page does not import their
   // history again unless the user picks them. The scan can be 30 s old, so the live list decides.
   const projects = useProjects();
@@ -1536,6 +1662,7 @@ function useProjectImport({
   const recentKeys = new Set(recent.map((candidate) => candidate.key));
   const knownKeys = new Set(importSelection?.knownKeys);
   const pickedKeys = new Set(importSelection?.keys);
+
   const selected = importSelection?.optedOut
     ? []
     : candidates.filter((candidate) =>
@@ -1543,7 +1670,9 @@ function useProjectImport({
           ? pickedKeys.has(candidate.key)
           : recentKeys.has(candidate.key),
       );
+
   const selectedKeys = new Set(selected.map((candidate) => candidate.key));
+
   const setSelectedKeys = (keys: ReadonlySet<string>, { optedOut = false } = {}) =>
     onImportSelectionChange({
       knownKeys: candidates.map((candidate) => candidate.key),
@@ -1552,9 +1681,11 @@ function useProjectImport({
     });
 
   const canWrite = scans.every((scan) => writableEnvironments.has(scan.environmentId));
+
   const canImport = selected.every((candidate) =>
     writableEnvironments.has(candidate.environmentId),
   );
+
   const visibleImportError = canWrite && canImport ? "" : IMPORT_PERMISSION_MESSAGE;
 
   const importedThreadTotal = () =>
@@ -1569,14 +1700,18 @@ function useProjectImport({
       projectsWithImportedHistoryRef.current,
       importedProjectsRef.current,
     );
+
     // Busy until setup is saved, so Start cannot run the import again meanwhile.
     setIsImporting(true);
+
     if (projectRef === undefined) {
       void onDone(undefined, importWarningRef.current, importedThreadTotal()).then((completed) => {
         if (!completed) setIsImporting(false);
       });
+
       return;
     }
+
     holdPageRef.current = true;
     const importGeneration = importGenerationRef.current;
     // waitForProject gives up after its timeout, so a project that never reaches the client
@@ -1589,25 +1724,33 @@ function useProjectImport({
       .then(async (landing) => {
         if (importGeneration !== importGenerationRef.current) {
           holdPageRef.current = false;
+
           return;
         }
+
         const completed = await onDone(landing, importWarningRef.current, importedThreadTotal());
+
         if (!completed) setIsImporting(false);
       });
   };
 
   const runImport = async (selection: typeof candidates) => {
     if (isImporting) return;
+
     const hasAccess = () =>
       selection.every((candidate) =>
         readEnvironmentScope(candidate.environmentId, AuthOrchestrationOperateScope),
       );
+
     // The permission message shows from the session's scopes.
     const stopForDeniedAccess = () => setIsImporting(false);
+
     if (!hasAccess()) {
       stopForDeniedAccess();
+
       return;
     }
+
     setIsImporting(true);
     importWarningRef.current = "";
     lastImportSelectionRef.current = selection.map((candidate) => candidate.key);
@@ -1615,25 +1758,34 @@ function useProjectImport({
     const importedThreads = importedThreadsRef.current;
     const importedProjects = importedProjectsRef.current;
     const projectAttempts = projectAttemptsRef.current;
+
     let importedProjectsCount =
       importedProjects.size > 0
         ? selection.filter((candidate) => importedProjects.has(candidate.key)).length
         : 0;
+
     let skippedThreadCount = 0;
     const refreshEnvironments = new Set<EnvironmentId>();
+
     // Resolves false when the run stopped early: a newer run, an unmount, or lost access.
     const importEach = async () => {
       for (const candidate of selection) {
         const { environmentId } = candidate;
+
         if (importGeneration !== importGenerationRef.current) return false;
+
         if (!hasAccess()) {
           stopForDeniedAccess();
+
           return false;
         }
+
         if (importedProjects.has(candidate.key)) continue;
         let projectId = resolveOnboardingProjectId(readProjects(), environmentId, candidate);
+
         if (projectId === null) {
           let attempt = projectAttempts.get(candidate.key);
+
           if (attempt === undefined) {
             const nextProjectId = newProjectId();
             attempt = {
@@ -1642,7 +1794,9 @@ function useProjectImport({
             };
             projectAttempts.set(candidate.key, attempt);
           }
+
           projectId = attempt.projectId;
+
           const result = await createProject({
             environmentId,
             input: {
@@ -1654,37 +1808,46 @@ function useProjectImport({
               defaultModelSelection: null,
             },
           });
+
           if (importGeneration !== importGenerationRef.current) return false;
-          if (result._tag !== "Success") {
+
+          if (!Predicate.isTagged(result, "Success")) {
             if (!isAtomCommandInterrupted(result)) {
               projectAttempts.delete(candidate.key);
               refreshEnvironments.add(environmentId);
             }
+
             continue;
           }
         }
 
         if (!hasAccess()) {
           stopForDeniedAccess();
+
           return false;
         }
+
         const threadImportResult = await importThreads({
           environmentId,
           input: { projectId, expectedWorkspaceRoot: candidate.path },
         });
+
         if (importGeneration !== importGenerationRef.current) return false;
-        if (threadImportResult._tag === "Success") {
+
+        if (Predicate.isTagged(threadImportResult, "Success")) {
           importedThreads.set(
             candidate.key,
             (importedThreads.get(candidate.key) ?? 0) + threadImportResult.value.importedCount,
           );
           skippedThreadCount += threadImportResult.value.skippedCount;
+
           if (threadImportResult.value.importedCount > 0) {
             projectsWithImportedHistoryRef.current.set(
               candidate.key,
               scopeProjectRef(environmentId, projectId),
             );
           }
+
           if (threadImportResult.value.skippedCount === 0) {
             importedProjectsCount += 1;
             importedProjects.set(candidate.key, scopeProjectRef(environmentId, projectId));
@@ -1694,18 +1857,25 @@ function useProjectImport({
           refreshEnvironments.add(environmentId);
         }
       }
+
       return true;
     };
+
     holdPageRef.current = true;
+
     const completed = await importEach().finally(() => {
       holdPageRef.current = false;
     });
+
     if (!completed) return;
+
     for (const scan of scans) {
       if (refreshEnvironments.has(scan.environmentId)) scan.refresh();
     }
+
     setIsImporting(false);
     const importedThreadCount = importedThreadTotal();
+
     if (importedProjectsCount < selection.length) {
       if (importedThreadCount > 0 && skippedThreadCount > 0) {
         importWarningRef.current = `${gt(
@@ -1729,6 +1899,7 @@ function useProjectImport({
         importWarningRef.current = gt("Could not import thread history.");
       }
     }
+
     finishAfterImport();
   };
 
@@ -1761,14 +1932,18 @@ function ImportCandidateList({
   readonly onSelectionChange: (next: ReadonlySet<string>) => void;
 }) {
   const { repositories, other } = groupOnboardingProjects(candidates);
+
   const setKeys = (keys: ReadonlyArray<string>, checked: boolean) => {
     const next = new Set(selectedKeys);
+
     for (const key of keys) {
       if (checked) next.add(key);
       else next.delete(key);
     }
+
     onSelectionChange(next);
   };
+
   const otherSelected = other.filter((candidate) => selectedKeys.has(candidate.key)).length;
   const gt = useGT();
 
@@ -1838,6 +2013,7 @@ function ImportRepositoryGroup({
   const selectedCount = keys.filter((key) => selectedKeys.has(key)).length;
   const single = group.candidates.length === 1;
   const only = group.candidates[0];
+
   if (single && only !== undefined) {
     return (
       <ImportCandidateRow
@@ -1849,6 +2025,7 @@ function ImportRepositoryGroup({
       />
     );
   }
+
   return (
     <Collapsible defaultOpen>
       <div className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-muted/40">
@@ -1891,6 +2068,7 @@ function ProjectPathText({
   readonly className?: string;
 }) {
   const { name, parent } = splitOnboardingProjectPath(path);
+
   return (
     <span className={cn("flex min-w-0 items-baseline font-mono", className)}>
       {parent.length > 0 ? <span className="truncate">{parent}</span> : null}
@@ -1949,6 +2127,7 @@ const IMPORT_SOURCE_NAMES: Record<AgentSessionSource, string> = {
   codex: "Codex",
   pi: "Pi",
 };
+
 function useImportSourcesLabel() {
   return new Intl.ListFormat(useLocale(), { type: "conjunction" }).format(
     AgentSessionSource.literals.map((source) => IMPORT_SOURCE_NAMES[source]),
@@ -1966,14 +2145,17 @@ function ImportRowMeta({
 }) {
   const gt = useGT();
   const messages = useMessages();
+
   const relative =
     lastActiveAt === null ? null : formatRelativeTime(lastActiveAt, undefined, messages);
+
   const age =
     relative === null
       ? ""
       : relative.suffix === null
         ? gt("now", { $context: "relative time" })
         : relative.value;
+
   return (
     <span className="ml-auto grid shrink-0 grid-cols-[1rem_1rem_1rem_2.5rem_2.25rem] items-center gap-x-1 text-xs text-muted-foreground tabular-nums">
       {AgentSessionSource.literals.map((source) => (
@@ -1999,7 +2181,9 @@ function ImportRowMeta({
 function CliPathSetup() {
   const { state, busy, run } = useDesktopCliCommand();
   const setup = state?.pathSetup;
+
   if (!setup) return null;
+
   return (
     <div className="flex min-h-10 items-center gap-3">
       <RowIcon>

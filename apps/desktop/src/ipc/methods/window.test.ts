@@ -20,6 +20,7 @@ const { focusedWebContents, ownerWindow } = vi.hoisted(() => ({
   focusedWebContents: vi.fn(),
   ownerWindow: vi.fn(),
 }));
+
 vi.mock("electron", () => ({
   webContents: { getFocusedWebContents: focusedWebContents },
   BrowserWindow: { fromWebContents: ownerWindow },
@@ -171,6 +172,7 @@ describe("getLocalEnvironmentBootstraps", () => {
         retryLimit: 12,
       }),
     };
+
     const retryingInstance: DesktopBackendManager.DesktopBackendInstance = {
       ...defaultWslInstance,
       currentConfig: Effect.succeedSome(retryingConfig),
@@ -230,6 +232,7 @@ describe("toLocalBackendPath", () => {
     Effect.gen(function* () {
       const convert = (backendId: string, path = "C:\\Users\\me\\project") =>
         toLocalBackendPath.handler({ backendId, path });
+
       assert.strictEqual(yield* convert("primary"), "C:\\Users\\me\\project");
       assert.strictEqual(yield* convert("wsl:default"), "/drives/c/Users/me/project");
       assert.strictEqual(yield* convert("wsl:missing"), null);
@@ -274,18 +277,27 @@ describe("installRelayTelemetryEnabled", () => {
   ) =>
     Effect.gen(function* () {
       const listeners = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
+
       const ipcMain: DesktopIpc.DesktopIpcMain = {
         removeHandler: () => undefined,
         handle: () => undefined,
         removeAllListeners: (channel) => void listeners.delete(channel),
         on: (channel, listener) => void listeners.set(channel, listener),
       };
+
       let discoveryFinished = false;
+
       const ask = () => {
-        const event = { returnValue: undefined as unknown };
-        listeners.get(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL)?.(event as never);
+        const event: DesktopIpc.DesktopIpcSyncEvent = {
+          sender: { id: 1 },
+          returnValue: undefined,
+        };
+
+        listeners.get(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL)?.(event);
+
         return event.returnValue;
       };
+
       yield* installRelayTelemetryEnabled().pipe(
         Effect.provideService(HostProcess.Environment, env),
         Effect.provideService(DesktopShellEnvironment.DesktopShellEnvironment, {
@@ -303,6 +315,7 @@ describe("installRelayTelemetryEnabled", () => {
       // The login shell's values land in the process env after startup has installed handlers.
       Object.assign(env, loginShellEnv);
       discoveryFinished = true;
+
       return { beforeDiscovery, afterDiscovery: ask() };
     }).pipe(Effect.scoped);
 
@@ -331,9 +344,11 @@ describe("installRelayTelemetryEnabled", () => {
         organization: "Example Corp",
         limits,
       });
+
       const after = function* (...args: Parameters<typeof relayTelemetryEnabled>) {
         return (yield* relayTelemetryEnabled(...args)).afterDiscovery;
       };
+
       assert.isFalse(yield* after({}, policy({ telemetry: false })));
       assert.isTrue(yield* after({}, policy({ webhookTasks: false })));
       // A policy that cannot be read fails closed.
@@ -348,19 +363,37 @@ describe("readMedia", () => {
   it.effect("reads http(s) media only for the main window", () =>
     Effect.gen(function* () {
       const mib = new Uint8Array(1024 * 1024);
+
       const fetch = vi.fn(async (url: string) => {
         if (url.endsWith("/missing.png")) return new Response("Not Found", { status: 404 });
+
         if (url.endsWith("/small.png")) return new Response(new Uint8Array([1, 2]));
         let sent = 0;
+
         // 257 MiB from one reused chunk: over the cap without allocating it.
         const huge = new ReadableStream<Uint8Array>({
           pull: (controller) => (sent++ < 257 ? controller.enqueue(mib) : controller.close()),
         });
+
         return new Response(huge);
       });
-      const main = {
-        webContents: { id: 1, session: { fetch } },
-      } as unknown as Electron.BrowserWindow;
+
+      const session: Partial<Electron.Session> = { fetch };
+
+      const webContents: Partial<Electron.WebContents> = {
+        id: 1,
+        // SAFETY: readMedia only calls webContents.session.fetch.
+        session: session as Electron.Session,
+      };
+
+      const mainWindow: Partial<Electron.BrowserWindow> = {
+        // SAFETY: readMedia only reads webContents.id and webContents.session.fetch.
+        webContents: webContents as Electron.WebContents,
+      };
+
+      // SAFETY: readMedia only inspects main.webContents.
+      const main = mainWindow as Electron.BrowserWindow;
+
       const read = (url: string, senderId: number) =>
         readMedia
           .handler(url, { sender: { id: senderId } })
@@ -408,6 +441,7 @@ describe("pickProjectFavicon", () => {
   it.effect("opens a single-image picker from the project directory", () =>
     Effect.gen(function* () {
       const pickFiles = vi.fn(() => Effect.succeed(["/pictures/icon.png"]));
+
       const result = yield* pickProjectFavicon
         .handler("/project")
         .pipe(Effect.provide(pickerLayer(pickFiles)));
@@ -449,6 +483,7 @@ describe("pickProjectFavicon", () => {
   it.effect("does not open a picker while the local environment is off", () =>
     Effect.gen(function* () {
       const pickFiles = vi.fn(() => Effect.succeed(["/pictures/icon.png"]));
+
       const result = yield* pickProjectFavicon.handler("/project").pipe(
         Effect.provide(
           pickerLayer(pickFiles, {
@@ -470,10 +505,13 @@ describe("syncHtmlFullscreen", () => {
     let exiting = false;
     const queued: boolean[] = [];
     const leaveListeners: Array<() => void> = [];
+
     const leave = () => {
       current = false;
+
       for (const listener of leaveListeners) listener();
     };
+
     // Like macOS, an animated exit keeps reporting fullscreen and queues requests until it ends.
     const setFullScreen = vi.fn((next: boolean) => {
       if (exiting) queued.push(next);
@@ -482,27 +520,43 @@ describe("syncHtmlFullscreen", () => {
       else if (animatedExit) exiting = true;
       else leave();
     });
+
     const finishExit = () => {
       exiting = false;
       leave();
+
       for (const next of queued.splice(0)) setFullScreen(next);
     };
-    const window = {
-      webContents: { id: 1 },
+
+    const webContents: Partial<Electron.WebContents> = { id: 1 };
+
+    const partialWindow: Partial<Electron.BrowserWindow> = {
+      // SAFETY: syncHtmlFullscreen only reads webContents.id.
+      webContents: webContents as Electron.WebContents,
       isDestroyed: () => false,
       isFullScreen: () => current,
       setFullScreen,
-      on: (event: string, listener: () => void) => {
+      // SAFETY: syncHtmlFullscreen only subscribes to "leave-full-screen" via window.on.
+      on: ((event: string, listener: () => void) => {
         if (event === "leave-full-screen") leaveListeners.push(listener);
-      },
-    } as unknown as Electron.BrowserWindow;
+
+        return window;
+      }) as Electron.BrowserWindow["on"],
+    };
+
+    // SAFETY: syncHtmlFullscreen only uses webContents.id, fullscreen methods, and on("leave-full-screen").
+    const window = partialWindow as Electron.BrowserWindow;
+
     const layer = Layer.mock(ElectronWindow.ElectronWindow)({ main: Effect.succeedSome(window) });
+
     return { window, setFullScreen, finishExit, layer };
   };
+
   const fromMainRenderer = { sender: { id: 1 } };
 
   it.effect("takes the screen for the app's own fullscreen element and gives it back", () => {
     const { window, layer } = fullscreenWindow(false);
+
     return Effect.gen(function* () {
       yield* syncHtmlFullscreen.handler(true, fromMainRenderer);
       assert.isTrue(window.isFullScreen());
@@ -514,6 +568,7 @@ describe("syncHtmlFullscreen", () => {
 
   it.effect("keeps a window the user had already made fullscreen", () => {
     const { window, setFullScreen, layer } = fullscreenWindow(true);
+
     return Effect.gen(function* () {
       yield* syncHtmlFullscreen.handler(true, fromMainRenderer);
       yield* syncHtmlFullscreen.handler(false, fromMainRenderer);
@@ -525,6 +580,7 @@ describe("syncHtmlFullscreen", () => {
 
   it.effect("hands the window back once the user leaves OS fullscreen during playback", () => {
     const { window, layer } = fullscreenWindow(false);
+
     return Effect.gen(function* () {
       yield* syncHtmlFullscreen.handler(true, fromMainRenderer);
       window.setFullScreen(false);
@@ -537,6 +593,7 @@ describe("syncHtmlFullscreen", () => {
 
   it.effect("takes the screen again when the video returns during an animated exit", () => {
     const { window, finishExit, layer } = fullscreenWindow(false, { animatedExit: true });
+
     return Effect.gen(function* () {
       yield* syncHtmlFullscreen.handler(true, fromMainRenderer);
       yield* syncHtmlFullscreen.handler(false, fromMainRenderer);
@@ -558,6 +615,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-remote-editors-" });
+
       for (const app of ["Cursor", "Visual Studio Code", "WebStorm"]) {
         const executable = path.join(
           home,
@@ -565,10 +623,12 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
           `${app}.app`,
           app === "WebStorm" ? "Contents/MacOS/webstorm" : "Contents/Resources/app/bin/code",
         );
+
         yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
         yield* fs.writeFileString(executable, "#!/bin/sh\n");
         yield* fs.chmod(executable, 0o755);
       }
+
       const editors = yield* probeRemoteEditors.handler(undefined).pipe(
         Effect.provideService(HostProcess.Environment, {
           HOME: home,
@@ -576,6 +636,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         }),
         Effect.provideService(HostProcess.Platform, "darwin"),
       );
+
       assert.include(editors, "cursor");
       assert.include(editors, "vscode");
       assert.include(editors, "webstorm");
@@ -592,7 +653,9 @@ describe("probeRemoteEditors PATH scan", () => {
     const path = yield* Path.Path;
     const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-probe-path-" });
     const dirs = ["a", "b", "c", "d"].map((name) => path.join(root, name));
+
     for (const dir of dirs) yield* fs.makeDirectory(dir, { recursive: true });
+
     // Launchers in different PATH directories, deliberately not in REMOTE_CAPABLE_EDITOR_IDS order.
     for (const [dir, command] of [
       [dirs[2]!, "webstorm"],
@@ -602,11 +665,14 @@ describe("probeRemoteEditors PATH scan", () => {
     ] as const) {
       const file = path.join(dir, launcherName(command));
       yield* fs.writeFileString(file, "#!/bin/sh\n");
+
       if (platform !== "win32") yield* fs.chmod(file, 0o755);
     }
+
     // A listing of a directory changed moments ago is not kept, so age them past that window.
     for (const dir of dirs) yield* fs.utimes(dir, FIXTURE_MTIME, FIXTURE_MTIME);
     yield* TestClock.setTime((FIXTURE_MTIME + 60) * 1000);
+
     return {
       root,
       env: {
@@ -623,10 +689,12 @@ describe("probeRemoteEditors PATH scan", () => {
       FileSystem.FileSystem,
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+
         return FileSystem.FileSystem.of({
           ...fs,
           readDirectory: (target, options) => {
             reads.set(target, (reads.get(target) ?? 0) + 1);
+
             return fs.readDirectory(target, options);
           },
         });
@@ -636,12 +704,15 @@ describe("probeRemoteEditors PATH scan", () => {
   const serialReference = (env: Record<string, string>) =>
     Effect.gen(function* () {
       const available: Array<string> = [];
+
       for (const editorId of REMOTE_CAPABLE_EDITOR_IDS) {
         const editor = EDITORS.find((candidate) => candidate.id === editorId);
+
         if (editor && Option.isSome(yield* resolveEditorCommand(editor, env))) {
           available.push(editorId);
         }
       }
+
       return available;
     });
 
@@ -653,9 +724,11 @@ describe("probeRemoteEditors PATH scan", () => {
       // Distinct PATH values keep one scan from answering the other out of the resolution cache.
       const serialEnv = { ...baseEnv, PATH: `${baseEnv.PATH}${delimiter}${baseEnv.HOME}x1` };
       const probeEnv = { ...baseEnv, PATH: `${baseEnv.PATH}${delimiter}${baseEnv.HOME}x2` };
+
       const serial = yield* serialReference(serialEnv).pipe(
         Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
       );
+
       const probed = yield* probeRemoteEditors
         .handler(undefined)
         .pipe(
@@ -664,6 +737,7 @@ describe("probeRemoteEditors PATH scan", () => {
           Effect.provide(countingFileSystem(reads)),
           Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
         );
+
       // The host can add editors from app folders the fixture can't redirect (e.g. /Applications).
       const fixtureEditors = ["cursor", "vscode", "zed", "webstorm"];
       assert.deepStrictEqual(
@@ -671,11 +745,13 @@ describe("probeRemoteEditors PATH scan", () => {
         fixtureEditors,
       );
       assert.deepStrictEqual(probed, serial);
+
       // Only PATH entries count: resolveEditorCommand also reads app folders such as /Applications
       // on macOS. PATH directories are listed on Windows only, once even for concurrent probes.
       const pathReads = probeEnv.PATH.split(delimiter)
         .filter((entry) => entry.length > 0)
         .map((entry) => reads.get(entry) ?? 0);
+
       assert.strictEqual(Math.max(...pathReads), platform === "win32" ? 1 : 0);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

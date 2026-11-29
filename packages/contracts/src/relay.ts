@@ -17,6 +17,7 @@ import {
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 
 export const RelayAgentAwarenessPlatform = Schema.Literals(["ios", "android"]);
+
 export type RelayAgentAwarenessPlatform = typeof RelayAgentAwarenessPlatform.Type;
 
 export const RelayAgentAwarenessPhase = Schema.Literals([
@@ -28,6 +29,7 @@ export const RelayAgentAwarenessPhase = Schema.Literals([
   "failed",
   "stale",
 ]);
+
 export type RelayAgentAwarenessPhase = typeof RelayAgentAwarenessPhase.Type;
 
 export const RelayAgentAwarenessPreferences = Schema.Struct({
@@ -38,9 +40,11 @@ export const RelayAgentAwarenessPreferences = Schema.Struct({
   notifyOnCompletion: Schema.Boolean,
   notifyOnFailure: Schema.Boolean,
 });
+
 export type RelayAgentAwarenessPreferences = typeof RelayAgentAwarenessPreferences.Type;
 
 export const RelayApnsEnvironment = Schema.Literals(["sandbox", "production"]);
+
 export type RelayApnsEnvironment = typeof RelayApnsEnvironment.Type;
 
 export const RelayDeviceRegistrationRequest = Schema.Struct({
@@ -66,6 +70,7 @@ export const RelayDeviceRegistrationRequest = Schema.Struct({
         device.pushToStartToken === undefined,
   ),
 );
+
 export type RelayDeviceRegistrationRequest = typeof RelayDeviceRegistrationRequest.Type;
 
 export const RelayClientDeviceRecord = Schema.Struct({
@@ -87,11 +92,13 @@ export const RelayClientDeviceRecord = Schema.Struct({
   }),
   updatedAt: TrimmedNonEmptyString,
 });
+
 export type RelayClientDeviceRecord = typeof RelayClientDeviceRecord.Type;
 
 export const RelayListDevicesResponse = Schema.Struct({
   devices: Schema.Array(RelayClientDeviceRecord),
 });
+
 export type RelayListDevicesResponse = typeof RelayListDevicesResponse.Type;
 
 // Installed clients decode v1 as iOS-only. Keep that response contract frozen.
@@ -109,11 +116,13 @@ export const RelayLiveActivityRegistrationRequest = Schema.Struct({
   deviceId: TrimmedNonEmptyString,
   activityPushToken: TrimmedNonEmptyString,
 });
+
 export type RelayLiveActivityRegistrationRequest = typeof RelayLiveActivityRegistrationRequest.Type;
 
 export const RelayDeviceUnregistrationParams = Schema.Struct({
   deviceId: TrimmedNonEmptyString,
 });
+
 export type RelayDeviceUnregistrationParams = typeof RelayDeviceUnregistrationParams.Type;
 
 export const RelayAgentActivityState = Schema.Struct({
@@ -128,6 +137,7 @@ export const RelayAgentActivityState = Schema.Struct({
   updatedAt: TrimmedNonEmptyString,
   deepLink: TrimmedNonEmptyString,
 });
+
 export type RelayAgentActivityState = typeof RelayAgentActivityState.Type;
 
 export const RelayAgentActivityAggregateRow = Schema.Struct({
@@ -141,6 +151,7 @@ export const RelayAgentActivityAggregateRow = Schema.Struct({
   updatedAt: TrimmedNonEmptyString,
   deepLink: TrimmedNonEmptyString,
 });
+
 export type RelayAgentActivityAggregateRow = typeof RelayAgentActivityAggregateRow.Type;
 
 export const RelayAgentActivityAggregateState = Schema.Struct({
@@ -150,6 +161,7 @@ export const RelayAgentActivityAggregateState = Schema.Struct({
   updatedAt: TrimmedNonEmptyString,
   activities: Schema.Array(RelayAgentActivityAggregateRow),
 });
+
 export type RelayAgentActivityAggregateState = typeof RelayAgentActivityAggregateState.Type;
 
 export const RelayManagedEndpointProviderKind = Schema.Literals([
@@ -157,6 +169,7 @@ export const RelayManagedEndpointProviderKind = Schema.Literals([
   "cloudflare_tunnel",
   "t3_relay",
 ]);
+
 export type RelayManagedEndpointProviderKind = typeof RelayManagedEndpointProviderKind.Type;
 
 export const RelayManagedEndpoint = Schema.Struct({
@@ -164,6 +177,7 @@ export const RelayManagedEndpoint = Schema.Struct({
   wsBaseUrl: TrimmedNonEmptyString,
   providerKind: RelayManagedEndpointProviderKind,
 });
+
 export type RelayManagedEndpoint = typeof RelayManagedEndpoint.Type;
 
 export const RelayManagedEndpointOrigin = Schema.Struct({
@@ -173,6 +187,7 @@ export const RelayManagedEndpointOrigin = Schema.Struct({
     Schema.isLessThanOrEqualTo(65_535),
   ),
 });
+
 export type RelayManagedEndpointOrigin = typeof RelayManagedEndpointOrigin.Type;
 
 export const RelayManagedEndpointRuntimeConfig = Schema.Struct({
@@ -181,6 +196,7 @@ export const RelayManagedEndpointRuntimeConfig = Schema.Struct({
   tunnelId: Schema.optional(TrimmedNonEmptyString),
   tunnelName: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type RelayManagedEndpointRuntimeConfig = typeof RelayManagedEndpointRuntimeConfig.Type;
 
 export const RelayManagedEndpointRecoveryRequest = Schema.Struct({
@@ -188,6 +204,7 @@ export const RelayManagedEndpointRecoveryRequest = Schema.Struct({
   origin: RelayManagedEndpointOrigin,
   proof: TrimmedNonEmptyString,
 });
+
 export type RelayManagedEndpointRecoveryRequest = typeof RelayManagedEndpointRecoveryRequest.Type;
 
 export const RelayManagedEndpointRecoveryRegistrationRequest = Schema.Struct({
@@ -196,12 +213,14 @@ export const RelayManagedEndpointRecoveryRegistrationRequest = Schema.Struct({
   origin: RelayManagedEndpointOrigin,
   proof: TrimmedNonEmptyString,
 });
+
 export type RelayManagedEndpointRecoveryRegistrationRequest =
   typeof RelayManagedEndpointRecoveryRegistrationRequest.Type;
 
 export const RelayManagedEndpointRecoveryRegistrationResponse = Schema.Struct({
   status: Schema.Literals(["ready", "recovery_required"]),
 });
+
 export type RelayManagedEndpointRecoveryRegistrationResponse =
   typeof RelayManagedEndpointRecoveryRegistrationResponse.Type;
 
@@ -209,6 +228,7 @@ export const RelayManagedEndpointRecoveryResponse = Schema.Struct({
   endpoint: RelayManagedEndpoint,
   endpointRuntime: RelayManagedEndpointRuntimeConfig,
 });
+
 export type RelayManagedEndpointRecoveryResponse = typeof RelayManagedEndpointRecoveryResponse.Type;
 
 export const RelayLinkProofRequest = Schema.Struct({
@@ -217,6 +237,7 @@ export const RelayLinkProofRequest = Schema.Struct({
   endpoint: RelayManagedEndpoint,
   origin: RelayManagedEndpointOrigin,
 });
+
 export type RelayLinkProofRequest = typeof RelayLinkProofRequest.Type;
 
 export const RelayEnvironmentConfigRequest = Schema.Struct({
@@ -227,6 +248,7 @@ export const RelayEnvironmentConfigRequest = Schema.Struct({
   cloudMintPublicKey: Schema.String,
   endpointRuntime: Schema.NullOr(RelayManagedEndpointRuntimeConfig),
 });
+
 export type RelayEnvironmentConfigRequest = typeof RelayEnvironmentConfigRequest.Type;
 
 const RelaySignedJwtRegisteredClaims = {
@@ -255,6 +277,7 @@ export const RelayManagedEndpointRecoveryProofPayload = Schema.Union([
     origin: RelayManagedEndpointOrigin,
   }),
 ]);
+
 export type RelayManagedEndpointRecoveryProofPayload =
   typeof RelayManagedEndpointRecoveryProofPayload.Type;
 
@@ -264,6 +287,7 @@ export const RelayAgentActivityPublishProofPayload = Schema.Struct({
   threadId: ThreadId,
   state: Schema.NullOr(RelayAgentActivityState),
 });
+
 export type RelayAgentActivityPublishProofPayload =
   typeof RelayAgentActivityPublishProofPayload.Type;
 
@@ -275,12 +299,14 @@ export const RelayAgentActivityPublishRequest = Schema.Struct({
     description: "Environment-signed JWT covering this published activity state.",
   }),
 }).annotate({ description: "Publishes a signed agent-awareness update from an environment." });
+
 export type RelayAgentActivityPublishRequest = typeof RelayAgentActivityPublishRequest.Type;
 
 export const RelayEnvironmentLinkScope = Schema.Literals([
   "agent_activity_notifications",
   "managed_tunnels",
 ]);
+
 export type RelayEnvironmentLinkScope = typeof RelayEnvironmentLinkScope.Type;
 
 export const RelayEnvironmentLinkProofPayload = Schema.Struct({
@@ -293,9 +319,11 @@ export const RelayEnvironmentLinkProofPayload = Schema.Struct({
   origin: RelayManagedEndpointOrigin,
   scopes: Schema.Array(RelayEnvironmentLinkScope),
 });
+
 export type RelayEnvironmentLinkProofPayload = typeof RelayEnvironmentLinkProofPayload.Type;
 
 export const RelayEnvironmentLinkProof = TrimmedNonEmptyString;
+
 export type RelayEnvironmentLinkProof = typeof RelayEnvironmentLinkProof.Type;
 
 export const RelayEnvironmentLinkChallengeRequest = Schema.Struct({
@@ -309,12 +337,14 @@ export const RelayEnvironmentLinkChallengeRequest = Schema.Struct({
     description: "Whether the relay should provision a managed tunnel for this environment.",
   }),
 }).annotate({ description: "Requested capabilities for a new environment-link challenge." });
+
 export type RelayEnvironmentLinkChallengeRequest = typeof RelayEnvironmentLinkChallengeRequest.Type;
 
 export const RelayEnvironmentLinkChallengeResponse = Schema.Struct({
   challenge: TrimmedNonEmptyString,
   expiresAt: TrimmedNonEmptyString,
 });
+
 export type RelayEnvironmentLinkChallengeResponse =
   typeof RelayEnvironmentLinkChallengeResponse.Type;
 
@@ -331,6 +361,7 @@ export const RelayEnvironmentLinkRequest = Schema.Struct({
   liveActivitiesEnabled: Schema.Boolean,
   managedTunnelsEnabled: Schema.Boolean,
 }).annotate({ description: "Links an authenticated cloud user to a T3 environment." });
+
 export type RelayEnvironmentLinkRequest = typeof RelayEnvironmentLinkRequest.Type;
 
 export const RelayEnvironmentLinkResponse = Schema.Struct({
@@ -343,6 +374,7 @@ export const RelayEnvironmentLinkResponse = Schema.Struct({
   environmentCredential: TrimmedNonEmptyString,
   cloudMintPublicKey: TrimmedNonEmptyString,
 });
+
 export type RelayEnvironmentLinkResponse = typeof RelayEnvironmentLinkResponse.Type;
 
 export const RelayEnvironmentLinkProofInvalidReason = Schema.Literals([
@@ -354,6 +386,7 @@ export const RelayEnvironmentLinkProofInvalidReason = Schema.Literals([
   "endpoint_not_secure",
   "environment_key_mismatch",
 ]);
+
 export type RelayEnvironmentLinkProofInvalidReason =
   typeof RelayEnvironmentLinkProofInvalidReason.Type;
 
@@ -363,12 +396,14 @@ export const RelayEnvironmentLinkFailedReason = Schema.Literals([
   "replay_persistence_failed",
   "internal_error",
 ]);
+
 export type RelayEnvironmentLinkFailedReason = typeof RelayEnvironmentLinkFailedReason.Type;
 
 export const RelayEnvironmentLinkUnavailableReason = Schema.Literals([
   "managed_endpoint_not_configured",
   "managed_endpoint_provisioning_failed",
 ]);
+
 export type RelayEnvironmentLinkUnavailableReason =
   typeof RelayEnvironmentLinkUnavailableReason.Type;
 
@@ -376,6 +411,7 @@ export const RelayEnvironmentEndpointUnavailableReason = Schema.Literals([
   "endpoint_request_failed",
   "endpoint_response_invalid",
 ]);
+
 export type RelayEnvironmentEndpointUnavailableReason =
   typeof RelayEnvironmentEndpointUnavailableReason.Type;
 
@@ -395,12 +431,14 @@ export const RelayEnvironmentEndpointFailure = Schema.Literals([
   "invalid_response",
   "unknown",
 ]);
+
 export type RelayEnvironmentEndpointFailure = typeof RelayEnvironmentEndpointFailure.Type;
 
 export const RelayAgentActivityPublishProofInvalidReason = Schema.Literals([
   "invalid_signature_or_payload",
   "replayed_nonce",
 ]);
+
 export type RelayAgentActivityPublishProofInvalidReason =
   typeof RelayAgentActivityPublishProofInvalidReason.Type;
 
@@ -410,9 +448,11 @@ export const RelayAuthInvalidReason = Schema.Literals([
   "invalid_dpop",
   "not_authorized",
 ]);
+
 export type RelayAuthInvalidReason = typeof RelayAuthInvalidReason.Type;
 
 export const RelayDpopFailureReason = DpopFailureReason;
+
 export type RelayDpopFailureReason = typeof RelayDpopFailureReason.Type;
 
 export const RelayInternalErrorReason = Schema.Literals([
@@ -421,6 +461,7 @@ export const RelayInternalErrorReason = Schema.Literals([
   "upstream_unavailable",
   "internal_error",
 ]);
+
 export type RelayInternalErrorReason = typeof RelayInternalErrorReason.Type;
 
 export class RelayAuthInvalidError extends Schema.TaggedError<RelayAuthInvalidError>()(
@@ -475,6 +516,7 @@ export const RelayEnvironmentConnectNotAuthorizedReason = Schema.Literals([
   "managed_endpoint_hostname_invalid",
   "managed_endpoint_mismatch",
 ]);
+
 export type RelayEnvironmentConnectNotAuthorizedReason =
   typeof RelayEnvironmentConnectNotAuthorizedReason.Type;
 
@@ -621,6 +663,7 @@ export const RelayProtectedError = Schema.Union([
   RelayAgentActivityPublishProofInvalidError,
   RelayInternalError,
 ]);
+
 export type RelayProtectedError = typeof RelayProtectedError.Type;
 
 const RelayAuthAndInternalErrors = [RelayAuthInvalidError, RelayInternalError] as const;
@@ -719,11 +762,13 @@ export const RelayClientEnvironmentRecord = Schema.Struct({
   endpoint: RelayManagedEndpoint,
   linkedAt: TrimmedNonEmptyString,
 });
+
 export type RelayClientEnvironmentRecord = typeof RelayClientEnvironmentRecord.Type;
 
 export const RelayListEnvironmentsResponse = Schema.Struct({
   environments: Schema.Array(RelayClientEnvironmentRecord),
 });
+
 export type RelayListEnvironmentsResponse = typeof RelayListEnvironmentsResponse.Type;
 
 export const RelayEnvironmentConnectRequest = Schema.Struct({
@@ -743,24 +788,30 @@ export const RelayEnvironmentConnectRequest = Schema.Struct({
     }),
   ),
 }).annotate({ description: "Requests a short-lived credential for connecting to an environment." });
+
 export type RelayEnvironmentConnectRequest = typeof RelayEnvironmentConnectRequest.Type;
 
 export const RelayEnvironmentConnectScope = "environment:connect" as const;
 export const RelayEnvironmentStatusScope = "environment:status" as const;
 export const RelayMobileRegistrationScope = "mobile:registration" as const;
+
 export const RelayDpopAccessTokenScope = Schema.Literals([
   RelayEnvironmentConnectScope,
   RelayEnvironmentStatusScope,
   RelayMobileRegistrationScope,
 ]);
+
 export type RelayDpopAccessTokenScope = typeof RelayDpopAccessTokenScope.Type;
 
 export const RelayDpopTokenExchangeGrantType =
   "urn:ietf:params:oauth:grant-type:token-exchange" as const;
+
 export const RelayJwtSubjectTokenType = "urn:ietf:params:oauth:token-type:jwt" as const;
 export const RelayAccessTokenType = "urn:ietf:params:oauth:token-type:access_token" as const;
 export const RelayPublicClientId = Schema.Literals(["t3-mobile", "t3-web"]);
+
 export type RelayPublicClientId = typeof RelayPublicClientId.Type;
+
 export const RelayMobileClientId = "t3-mobile" as const;
 export const RelayWebClientId = "t3-web" as const;
 
@@ -781,6 +832,7 @@ export const RelayDpopAccessTokenRequest = Schema.Struct({
 })
   .annotate({ description: "OAuth token exchange request for a DPoP-bound relay access token." })
   .pipe(HttpApiSchema.asFormUrlEncoded());
+
 export type RelayDpopAccessTokenRequest = typeof RelayDpopAccessTokenRequest.Type;
 
 export const RelayDpopAccessTokenResponse = Schema.Struct({
@@ -790,6 +842,7 @@ export const RelayDpopAccessTokenResponse = Schema.Struct({
   expires_in: Schema.Int.check(Schema.isGreaterThan(0)),
   scope: TrimmedNonEmptyString,
 });
+
 export type RelayDpopAccessTokenResponse = typeof RelayDpopAccessTokenResponse.Type;
 
 export const RelayBearerRequestHeaders = Schema.Struct({
@@ -825,6 +878,7 @@ export const RelayProtectedResourceMetadata = Schema.Struct({
 export const RelayEnvironmentUnlinkParams = Schema.Struct({
   environmentId: EnvironmentId,
 });
+
 export type RelayEnvironmentUnlinkParams = typeof RelayEnvironmentUnlinkParams.Type;
 
 export const RelayEnvironmentConnectResponse = Schema.Struct({
@@ -833,12 +887,15 @@ export const RelayEnvironmentConnectResponse = Schema.Struct({
   credential: TrimmedNonEmptyString,
   expiresAt: TrimmedNonEmptyString,
 });
+
 export type RelayEnvironmentConnectResponse = typeof RelayEnvironmentConnectResponse.Type;
 
 export const RelayEnvironmentStatusValue = Schema.Literals(["online", "offline"]);
+
 export type RelayEnvironmentStatusValue = typeof RelayEnvironmentStatusValue.Type;
 
 const RelayEnvironmentOfflineReason = Schema.Literals(["tunnel_released"]);
+
 type RelayEnvironmentOfflineReason = typeof RelayEnvironmentOfflineReason.Type;
 
 export const RelayEnvironmentStatusResponse = Schema.Struct({
@@ -853,6 +910,7 @@ export const RelayEnvironmentStatusResponse = Schema.Struct({
   offlineReason: Schema.optional(RelayEnvironmentOfflineReason),
   traceId: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type RelayEnvironmentStatusResponse = typeof RelayEnvironmentStatusResponse.Type;
 
 export const RelayCloudMintCredentialProofPayload = Schema.Struct({
@@ -866,14 +924,17 @@ export const RelayCloudMintCredentialProofPayload = Schema.Struct({
   nonce: TrimmedNonEmptyString,
   scope: Schema.Array(Schema.Literal("environment:connect")),
 });
+
 export type RelayCloudMintCredentialProofPayload = typeof RelayCloudMintCredentialProofPayload.Type;
 
 export const RelayCloudMintCredentialProof = TrimmedNonEmptyString;
+
 export type RelayCloudMintCredentialProof = typeof RelayCloudMintCredentialProof.Type;
 
 export const RelayCloudMintCredentialRequest = Schema.Struct({
   proof: RelayCloudMintCredentialProof,
 });
+
 export type RelayCloudMintCredentialRequest = typeof RelayCloudMintCredentialRequest.Type;
 
 export const RelayCloudEnvironmentHealthProofPayload = Schema.Struct({
@@ -882,6 +943,7 @@ export const RelayCloudEnvironmentHealthProofPayload = Schema.Struct({
   nonce: TrimmedNonEmptyString,
   scope: Schema.Array(Schema.Literal("environment:status")),
 });
+
 export type RelayCloudEnvironmentHealthProofPayload =
   typeof RelayCloudEnvironmentHealthProofPayload.Type;
 
@@ -893,14 +955,17 @@ export const RelayHookDeliveryProofPayload = Schema.Struct({
   receivedAt: TrimmedNonEmptyString,
   hookId: TrimmedNonEmptyString,
 });
+
 export type RelayHookDeliveryProofPayload = typeof RelayHookDeliveryProofPayload.Type;
 
 export const RelayCloudEnvironmentHealthProof = TrimmedNonEmptyString;
+
 export type RelayCloudEnvironmentHealthProof = typeof RelayCloudEnvironmentHealthProof.Type;
 
 export const RelayCloudEnvironmentHealthRequest = Schema.Struct({
   proof: RelayCloudEnvironmentHealthProof,
 });
+
 export type RelayCloudEnvironmentHealthRequest = typeof RelayCloudEnvironmentHealthRequest.Type;
 
 export const RelayEnvironmentHealthResponseProofPayload = Schema.Struct({
@@ -911,6 +976,7 @@ export const RelayEnvironmentHealthResponseProofPayload = Schema.Struct({
   descriptor: ExecutionEnvironmentDescriptor,
   checkedAt: TrimmedNonEmptyString,
 });
+
 export type RelayEnvironmentHealthResponseProofPayload =
   typeof RelayEnvironmentHealthResponseProofPayload.Type;
 
@@ -921,6 +987,7 @@ export const RelayEnvironmentHealthResponse = Schema.Struct({
   checkedAt: TrimmedNonEmptyString,
   proof: TrimmedNonEmptyString,
 });
+
 export type RelayEnvironmentHealthResponse = typeof RelayEnvironmentHealthResponse.Type;
 
 export const RelayEnvironmentMintResponseProofPayload = Schema.Struct({
@@ -930,6 +997,7 @@ export const RelayEnvironmentMintResponseProofPayload = Schema.Struct({
   requestNonce: TrimmedNonEmptyString,
   credential: TrimmedNonEmptyString,
 });
+
 export type RelayEnvironmentMintResponseProofPayload =
   typeof RelayEnvironmentMintResponseProofPayload.Type;
 
@@ -938,6 +1006,7 @@ export const RelayEnvironmentMintResponse = Schema.Struct({
   expiresAt: TrimmedNonEmptyString,
   proof: TrimmedNonEmptyString,
 });
+
 export type RelayEnvironmentMintResponse = typeof RelayEnvironmentMintResponse.Type;
 
 export const RelayDeliveryKind = Schema.Literals([
@@ -946,6 +1015,7 @@ export const RelayDeliveryKind = Schema.Literals([
   "live_activity_end",
   "push_notification",
 ]);
+
 export type RelayDeliveryKind = typeof RelayDeliveryKind.Type;
 
 export const RelayDeliveryResult = Schema.Struct({
@@ -957,14 +1027,17 @@ export const RelayDeliveryResult = Schema.Struct({
   apnsReason: Schema.NullOr(Schema.String),
   apnsId: Schema.NullOr(Schema.String),
 });
+
 export type RelayDeliveryResult = typeof RelayDeliveryResult.Type;
 
 export const RelayOkResponse = Schema.Struct({
   ok: Schema.Boolean,
 });
+
 export type RelayOkResponse = typeof RelayOkResponse.Type;
 
 export const RelayT3ChatPlan = Schema.Literals(["free", "pro", "premier"]);
+
 export type RelayT3ChatPlan = typeof RelayT3ChatPlan.Type;
 
 export const DEFAULT_MANAGED_TUNNEL_LIMIT = 3;
@@ -976,6 +1049,7 @@ export const RelayT3ChatLink = Schema.Struct({
   email: Schema.String,
   plan: RelayT3ChatPlan,
 });
+
 export type RelayT3ChatLink = typeof RelayT3ChatLink.Type;
 
 export const RelayT3ChatLinkResponse = Schema.Struct({
@@ -985,23 +1059,27 @@ export const RelayT3ChatLinkResponse = Schema.Struct({
   // A manual cap that replaces the plan's; T3 Chat upgrades do not raise it.
   maxTunnelsOverride: Schema.optionalKey(Schema.Number),
 });
+
 export type RelayT3ChatLinkResponse = typeof RelayT3ChatLinkResponse.Type;
 
 export const RelayT3ChatLinkRequestResponse = Schema.Struct({
   url: TrimmedNonEmptyString,
 });
+
 export type RelayT3ChatLinkRequestResponse = typeof RelayT3ChatLinkRequestResponse.Type;
 
 export const RelayPublishResponse = Schema.Struct({
   ok: Schema.Boolean,
   deliveries: Schema.Array(RelayDeliveryResult),
 });
+
 export type RelayPublishResponse = typeof RelayPublishResponse.Type;
 
 export const RelayHealthResponse = Schema.Struct({
   ok: Schema.Boolean,
   service: Schema.Literal("relay"),
 });
+
 export type RelayHealthResponse = typeof RelayHealthResponse.Type;
 
 const RelayHealthGroup = HttpApiGroup.make("health")
@@ -1049,6 +1127,7 @@ export const RelayRegisterLiveActivityEndpoint = HttpApiEndpoint.post(
 export const RelayAgentActivitySnapshotResponse = Schema.Struct({
   aggregate: Schema.NullOr(RelayAgentActivityAggregateState),
 });
+
 export type RelayAgentActivitySnapshotResponse = typeof RelayAgentActivitySnapshotResponse.Type;
 
 export const RelayAgentActivitySnapshotEndpoint = HttpApiEndpoint.get(
@@ -1210,12 +1289,14 @@ const RelayDpopClientGroup = HttpApiGroup.make("dpopClient")
 export const RelayEnvironmentLinkPreferencesRequest = Schema.Struct({
   holdWebhooksWhileOffline: Schema.Boolean,
 });
+
 export type RelayEnvironmentLinkPreferencesRequest =
   typeof RelayEnvironmentLinkPreferencesRequest.Type;
 
 export const RelayWakeHeldHooksResponse = Schema.Struct({
   pending: Schema.Boolean,
 });
+
 export type RelayWakeHeldHooksResponse = typeof RelayWakeHeldHooksResponse.Type;
 
 const RelayServerGroup = HttpApiGroup.make("server")
@@ -1295,8 +1376,10 @@ const RelayHookParams = Schema.Struct({
   hookId: Schema.String,
   token: Schema.String,
 });
+
 const RELAY_HOOK_PATH = "/v1/hooks/:endpointKey/:hookId/:token";
 const relayHookEndpoint = { params: RelayHookParams } as const;
+
 const RelayHooksGroup = HttpApiGroup.make("hooks")
   .add(
     HttpApiEndpoint.post("forwardPost", RELAY_HOOK_PATH, relayHookEndpoint),
@@ -1307,6 +1390,7 @@ const RelayHooksGroup = HttpApiGroup.make("hooks")
   .annotate(OpenApi.Description, "Forward webhook requests to an environment.");
 
 export const RelayMobileTelemetrySignal = Schema.Literals(["logs", "metrics", "traces"]);
+
 export type RelayMobileTelemetrySignal = typeof RelayMobileTelemetrySignal.Type;
 
 // expo-observe appends `<easProjectId>/v1/<signal>` to its endpoint URL and cannot send credentials.
@@ -1314,6 +1398,7 @@ const RelayMobileTelemetryParams = Schema.Struct({
   projectId: Schema.String.check(Schema.isGUID()),
   signal: RelayMobileTelemetrySignal,
 });
+
 const RelayMobileTelemetryGroup = HttpApiGroup.make("mobileTelemetry")
   .add(
     HttpApiEndpoint.post("ingest", "/v1/mobile/observe/:projectId/v1/:signal", {
@@ -1346,4 +1431,5 @@ export const RelayApi = HttpApi.make("RelayApi")
     OpenApi.Description,
     "Control-plane API for linking T3 environments, connecting authorized clients, and publishing agent activity.",
   );
+
 export type RelayApi = typeof RelayApi;

@@ -15,26 +15,33 @@ export function getKeyboardLayoutMap() {
 // Option changes event.key to a symbol on macOS; the layout map recovers the
 // letter printed on that key without assuming a US physical layout.
 export function trackKeyboardLayout(
+  // SAFETY: lib.dom omits the Keyboard Map API, and browsers without it leave `keyboard` undefined.
   keyboard = (navigator as Navigator & { keyboard?: KeyboardLayoutSource }).keyboard,
   focusTarget: EventTarget | undefined = typeof window === "undefined" ? undefined : window,
 ) {
   let revision = 0;
+
   const refresh = async (clearMap: boolean) => {
     const request = ++revision;
+
     if (clearMap) keyboardLayoutMap = undefined;
+
     try {
       const layout = await keyboard?.getLayoutMap();
+
       if (request === revision) keyboardLayoutMap = layout;
     } catch {
       // Unsupported or permission-blocked browsers keep the existing fallback.
       if (request === revision) keyboardLayoutMap = undefined;
     }
   };
+
   const onLayoutChange = () => void refresh(true);
   const onFocus = () => void refresh(false);
   void refresh(true);
   keyboard?.addEventListener?.("layoutchange", onLayoutChange);
   focusTarget?.addEventListener("focus", onFocus);
+
   return () => {
     revision++;
     keyboardLayoutMap = undefined;

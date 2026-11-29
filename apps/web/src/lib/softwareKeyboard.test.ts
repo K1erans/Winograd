@@ -4,24 +4,31 @@ import { createSoftwareKeyboardStore } from "./softwareKeyboard";
 
 function fixture(options: { native?: boolean; overlay?: boolean; desktop?: boolean } = {}) {
   const viewport = Object.assign(new EventTarget(), { width: 390, height: 844, scale: 1 });
+
   const keyboard = Object.assign(new EventTarget(), {
     boundingRect: { height: 0 },
     overlaysContent: options.overlay ?? false,
   });
+
   const win = {
     innerHeight: 844,
     visualViewport: viewport,
     navigator: options.native ? { virtualKeyboard: keyboard } : {},
   };
-  const store = createSoftwareKeyboardStore(win as unknown as Window, options.desktop ?? false);
+
+  // SAFETY: the store reads only the viewport, size, and navigator members faked on `win`.
+  const store = createSoftwareKeyboardStore(win as never, options.desktop ?? false);
+
   const resize = (height: number, width = viewport.width, scale = viewport.scale) => {
     Object.assign(viewport, { height, width, scale });
     viewport.dispatchEvent(new Event("resize"));
   };
+
   const geometry = (height: number) => {
     keyboard.boundingRect.height = height;
     keyboard.dispatchEvent(new Event("geometrychange"));
   };
+
   return { store, viewport, keyboard, win, resize, geometry };
 }
 

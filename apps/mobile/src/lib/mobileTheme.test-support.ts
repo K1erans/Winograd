@@ -9,6 +9,7 @@ import {
 
 import { T3_CHAT_THEME } from "@t3tools/shared/themePalettes";
 
+// SAFETY: Object.keys of the variables object returns exactly its MobileThemeVariable keys.
 const MOBILE_THEME_VARIABLE_NAMES = Object.keys(
   createMobileThemeVariables(T3_CHAT_THEME.colors, "light"),
 ) as ReadonlyArray<MobileThemeVariable>;
@@ -24,17 +25,18 @@ export function readGeneratedMobileThemeVariables(themeName: string): MobileThem
     new URL("../../generated-uniwind-themes.css", import.meta.url),
     "utf8",
   );
+
   const variant = new RegExp(`@variant ${themeName} \\{([\\s\\S]*?)\\n    \\}`, "u").exec(
     stylesheet,
   )?.[1];
+
   if (variant === undefined) throw new Error(`Missing generated ${themeName} theme.`);
 
+  // SAFETY: the generated stylesheet defines every theme variable, and the filter keeps only those names.
   return Object.fromEntries(
     Array.from(variant.matchAll(/(--color-[a-z0-9-]+):\s*([^;]+);/gu), ([, name, value]) => [
       name,
       (value ?? "").trim(),
-    ]).filter(([name]) =>
-      MOBILE_THEME_VARIABLE_NAMES.includes(name as (typeof MOBILE_THEME_VARIABLE_NAMES)[number]),
-    ),
+    ]).filter(([name]) => MOBILE_THEME_VARIABLE_NAMES.some((variable) => variable === name)),
   ) as MobileThemeVariables;
 }

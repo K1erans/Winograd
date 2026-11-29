@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
+import { Match } from "effect";
 
 export class ResourceMonitorBinaryUnsupported extends Schema.TaggedError<ResourceMonitorBinaryUnsupported>()(
   "ResourceMonitorBinaryUnsupported",
@@ -72,6 +73,7 @@ function resourceMonitorPlatformKey(
   ) {
     return undefined;
   }
+
   return `${platform}-${architecture}`;
 }
 
@@ -81,29 +83,33 @@ function resourceMonitorRustTarget(
   linuxLibc?: typeof HostProcess.LinuxLibc.Service,
 ): string | undefined {
   if (platform === "darwin") {
-    return architecture === "arm64"
-      ? "aarch64-apple-darwin"
-      : architecture === "x64"
-        ? "x86_64-apple-darwin"
-        : undefined;
+    return Match.value(architecture).pipe(
+      Match.when("arm64", () => "aarch64-apple-darwin"),
+      Match.when("x64", () => "x86_64-apple-darwin"),
+      Match.orElse(() => undefined),
+    );
   }
+
   if (platform === "linux") {
     if (linuxLibc !== "gnu") {
       return undefined;
     }
-    return architecture === "arm64"
-      ? "aarch64-unknown-linux-gnu"
-      : architecture === "x64"
-        ? "x86_64-unknown-linux-gnu"
-        : undefined;
+
+    return Match.value(architecture).pipe(
+      Match.when("arm64", () => "aarch64-unknown-linux-gnu"),
+      Match.when("x64", () => "x86_64-unknown-linux-gnu"),
+      Match.orElse(() => undefined),
+    );
   }
+
   if (platform === "win32") {
-    return architecture === "arm64"
-      ? "aarch64-pc-windows-msvc"
-      : architecture === "x64"
-        ? "x86_64-pc-windows-msvc"
-        : undefined;
+    return Match.value(architecture).pipe(
+      Match.when("arm64", () => "aarch64-pc-windows-msvc"),
+      Match.when("x64", () => "x86_64-pc-windows-msvc"),
+      Match.orElse(() => undefined),
+    );
   }
+
   return undefined;
 }
 
@@ -118,10 +124,12 @@ export const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(fu
   const executableName = binaryName(platform);
   const platformKey = resourceMonitorPlatformKey(platform, architecture);
   const rustTarget = resourceMonitorRustTarget(platform, architecture, linuxLibc);
+
   const overrideCandidates = [
     environment.T3CODE_RESOURCE_MONITOR_PATH,
     config.resourceMonitorPath,
   ].filter((candidate): candidate is string => Boolean(candidate));
+
   const cargoOutputDirectories =
     rustTarget === undefined
       ? []
@@ -130,12 +138,14 @@ export const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(fu
           path.join("target", "release"),
           path.join("target", "debug"),
         ];
+
   const sourceCandidates = [
     path.resolve(import.meta.dirname, "../../../../native/resource-monitor"),
     path.resolve(import.meta.dirname, "../../../native/resource-monitor"),
   ].flatMap((crateDirectory) =>
     cargoOutputDirectories.map((directory) => path.join(crateDirectory, directory, executableName)),
   );
+
   const bundledCandidates =
     platformKey === undefined || rustTarget === undefined
       ? []
@@ -145,6 +155,7 @@ export const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(fu
           path.resolve(import.meta.dirname, "../resource-monitor", executableName),
           ...sourceCandidates,
         ];
+
   if (overrideCandidates.length === 0 && bundledCandidates.length === 0) {
     return ResourceMonitorBinary.of({
       resolve: Effect.fail(
@@ -161,14 +172,17 @@ export const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(fu
   const resolve: ResourceMonitorBinary["Service"]["resolve"] = Effect.gen(function* () {
     for (const candidate of candidates) {
       const exists = yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false));
+
       if (!exists) continue;
 
       const stat = yield* fileSystem.stat(candidate).pipe(Effect.option);
+
       if (Option.isSome(stat)) {
         // Windows skips exec-bit checks, so directories would otherwise pass until spawn.
         const unusable =
           stat.value.type === "Directory" ||
           (platform !== "win32" && (stat.value.mode & 0o111) === 0);
+
         if (unusable) {
           return yield* new ResourceMonitorBinaryNotExecutable({
             path: candidate,

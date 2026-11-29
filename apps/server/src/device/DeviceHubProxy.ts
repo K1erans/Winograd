@@ -75,12 +75,15 @@ const isWebSocketUpgrade = (request: HttpServerRequest.HttpServerRequest) =>
 
 const forwardHeaders = (request: HttpServerRequest.HttpServerRequest, origin: string) => {
   const headers: Record<string, string> = {};
+
   for (const [name, value] of Object.entries(request.headers)) {
     if (DROPPED_REQUEST_HEADERS.has(name) || value === undefined) continue;
     headers[name] = value;
   }
+
   // serve-emu refuses mutations whose Origin differs from the request origin.
   if (request.headers.origin !== undefined) headers.origin = origin;
+
   return headers;
 };
 
@@ -90,9 +93,11 @@ export const upstreamWebSocketConstructor = Layer.effect(
   Socket.WebSocketConstructor,
   Effect.gen(function* () {
     const make = yield* Socket.WebSocketConstructor;
+
     return (url, options) => {
       const socket = make(url, options);
       socket.addEventListener("error", () => undefined);
+
       return socket;
     };
   }),
@@ -106,15 +111,18 @@ const proxyWebSocket = Effect.fn("DeviceHubProxy.proxyWebSocket")(function* (
 ) {
   const transport = NodeHttpServerRequest.toIncomingMessage(request).socket;
   const client = yield* request.upgrade;
+
   const upstream = yield* Socket.makeWebSocket(upstreamUrl, {
     openTimeout: "10 seconds",
-    ...(protocols.length > 0 ? { protocols: [...protocols] } : {}),
-    ...(Object.keys(headers).length > 0 ? { headers: { ...headers } } : {}),
+    protocols: protocols.length > 0 ? [...protocols] : undefined,
+    headers: Object.keys(headers).length > 0 ? { ...headers } : undefined,
   }).pipe(Effect.provide(upstreamWebSocketConstructor));
+
   yield* Effect.scoped(
     Effect.gen(function* () {
       const writeToClient = yield* client.writer;
       const writeToUpstream = yield* upstream.writer;
+
       return yield* Effect.raceFirst(
         pumpFrames(upstream, writeToClient),
         pumpFrames(client, writeToUpstream),
@@ -124,6 +132,7 @@ const proxyWebSocket = Effect.fn("DeviceHubProxy.proxyWebSocket")(function* (
     Effect.onInterrupt(() => Effect.sync(() => transport.destroy())),
     Effect.ignoreCause,
   );
+
   return HttpServerResponse.empty();
 });
 
@@ -131,6 +140,7 @@ const pumpFrames =
   /* Frame pumping runs continuously; a span per frame stream adds no diagnostic value. */
   Effect.fnUntraced(function* (source: Socket.Socket, sink: Socket.Writer) {
     const { pull } = yield* source.reader;
+
     while (true) {
       yield* sink.writeAll(yield* pull);
     }
@@ -144,9 +154,11 @@ const proxyHttp = Effect.fn("DeviceHubProxy.proxyHttp")(function* (
 ) {
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const method = request.method;
+
   if (!HttpMethod.isHttpMethod(method)) {
     return HttpServerResponse.text("Method Not Allowed", { status: 405 });
   }
+
   const upstreamRequest = HttpClientRequest.make(method)(upstreamUrl).pipe(
     HttpClientRequest.setHeaders({
       ...forwardHeaders(request, new URL(upstreamUrl).origin),
@@ -160,8 +172,10 @@ const proxyHttp = Effect.fn("DeviceHubProxy.proxyHttp")(function* (
           contentType: request.headers["content-type"],
         }),
   );
+
   const response = yield* httpClient.execute(upstreamRequest);
   const headers: Record<string, string> = {};
+
   for (const [name, value] of Object.entries(response.headers)) {
     // A cookie from an upstream such as an Expo Simulators session's preview host would land on T3's origin.
     // Clear-Site-Data likewise applies to the origin that serves it.
@@ -174,85 +188,110 @@ const proxyHttp = Effect.fn("DeviceHubProxy.proxyHttp")(function* (
     ) {
       continue;
     }
+
     if (value !== undefined) headers[name] = value;
   }
+
   // Long-lived MJPEG and AVCC responses must not be buffered by compression.
   headers["cache-control"] = "no-store, no-transform";
   // Hub responses are data and streams; none renders as a page on this origin.
   headers["x-content-type-options"] = "nosniff";
   headers["content-security-policy"] = "default-src 'none'; sandbox";
+
   const body = headers["content-type"]?.startsWith("multipart/x-mixed-replace")
     ? repeatStillFrame(response.stream)
     : response.stream;
-  return HttpServerResponse.stream(body.pipe(Stream.interruptWhen(invalidated)), {
-    status: response.status,
-    headers,
-    ...(headers["content-type"] ? { contentType: headers["content-type"] } : {}),
-  });
+
+  return HttpServerResponse.stream(
+    body.pipe(Stream.interruptWhen(invalidated)),
+    headers["content-type"]
+      ? { status: response.status, headers, contentType: headers["content-type"] }
+      : { status: response.status, headers },
+  );
 });
 
 const handler = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const url = requestUrl(request);
+
   if (Option.isNone(url)) {
     return HttpServerResponse.text("Bad Request", { status: 400 });
   }
+
   const hubPath = url.value.pathname.slice(DeviceService.DEVICE_HUB_ROUTE_PREFIX.length) || "/";
   const upgrade = isWebSocketUpgrade(request);
   const matches = (paths: ReadonlyArray<RegExp>) => paths.some((pattern) => pattern.test(hubPath));
+
   const allowed = upgrade
     ? matches(ALLOWED_WS_PATHS)
     : matches(ALLOWED_PATHS) || matches(MUTABLE_PATHS);
+
   if (!allowed) {
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
+
   const readOnly = request.method === "GET" || request.method === "HEAD";
+
   if (!upgrade && !matches(readOnly ? ALLOWED_PATHS : MUTABLE_PATHS)) {
     return HttpServerResponse.text("Method Not Allowed", { status: 405 });
   }
+
   const controlsDevice =
     (upgrade && hubPath !== "/api/devices/ws") ||
     (!readOnly && /\/api\/(stream-(mode|settings)|fold)$/.test(hubPath));
+
   const session = yield* authenticateMediaRequest(
     controlsDevice ? AuthOrchestrationOperateScope : AuthOrchestrationReadScope,
   );
+
   const sessions = yield* SessionStore.SessionStore;
+
   const invalidated = sessions.awaitInvalidation(session.sessionId).pipe(
     Effect.catchTags({
       SessionCredentialVerificationError: (error) =>
         failEnvironmentInternal("internal_error", error).pipe(Effect.ignore),
     }),
   );
+
   const devices = yield* DeviceService.DeviceService;
   const ready = yield* devices.currentReadiness(url.value.searchParams.get("hostId") ?? undefined);
+
   if (!ready) {
     return HttpServerResponse.text("Device hub is not running", { status: 503 });
   }
+
   // Consume the auth ticket here; never forward it to the hub.
   const upstreamSearch = new URLSearchParams(url.value.search);
   upstreamSearch.delete("wsTicket");
   upstreamSearch.delete("hostId");
   const search = upstreamSearch.size > 0 ? `?${upstreamSearch.toString()}` : "";
   const screenshotDevice = upstreamSearch.get("device");
+
   if (
     screenshotDevice &&
     ["/vendor/serve-sim/api/screenshot", "/vendor/serve-emu/api/screenshot"].includes(hubPath)
   ) {
     const { png } = yield* devices.screenshot({ hostId: ready.hostId, deviceId: screenshotDevice });
+
     return HttpServerResponse.uint8Array(png, {
       contentType: "image/png",
       headers: { "cache-control": "no-store, no-transform" },
     });
   }
+
   // Hosts with several upstreams (one per cloud session) route and authenticate requests themselves.
   const routed = ready.upstream ? yield* ready.upstream(hubPath, upstreamSearch) : undefined;
+
   if (routed === null) {
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
+
   const upstreamUrl = routed?.url ?? `${ready.hub.origin}${hubPath}${search}`;
+
   const upstreamHeaders =
     routed?.headers ??
     (ready.hub.token === undefined ? undefined : { authorization: `Bearer ${ready.hub.token}` });
+
   if (upgrade) {
     return yield* Effect.raceFirst(
       proxyWebSocket(
@@ -264,6 +303,7 @@ const handler = Effect.gen(function* () {
       invalidated.pipe(Effect.as(HttpServerResponse.empty())),
     );
   }
+
   return yield* proxyHttp(request, upstreamUrl, invalidated, upstreamHeaders);
 });
 

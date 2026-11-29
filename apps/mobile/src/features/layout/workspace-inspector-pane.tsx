@@ -33,8 +33,10 @@ export function WorkspaceInspectorPane(props: {
   const { panes, setAuxiliaryPaneWidth } = props;
   const inspectorWidth = panes.auxiliaryPaneWidth;
   const inspectorSupported = props.content !== undefined && inspectorWidth !== null;
+
   const inspectorVisible =
     inspectorSupported && panes.auxiliaryPaneVisible && (props.active ?? true);
+
   const resizeStartWidth = useRef(0);
   const [resizing, setResizing] = useState(false);
 
@@ -73,6 +75,7 @@ export function WorkspaceInspectorPane(props: {
     }),
     [],
   );
+
   // A hidden or resizing pane takes its width at once; a visible one eases with the column.
   const inspectorContentStyle = {
     width: inspectorWidth ?? 0,
@@ -81,13 +84,16 @@ export function WorkspaceInspectorPane(props: {
       !inspectorVisible || resizing || reduceMotion ? 0 : WORKSPACE_PANE_TIMING.duration,
     transitionTimingFunction: PANE_EASING,
   } as const;
+
   const beginResize = () => {
     resizeStartWidth.current = inspectorWidth ?? 0;
     setResizing(true);
   };
+
   const resizeBy = (delta: number) => {
     setAuxiliaryPaneWidth(resizeStartWidth.current + delta);
   };
+
   const endResize = () => {
     setResizing(false);
   };

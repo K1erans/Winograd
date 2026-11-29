@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as ForgejoCli from "./ForgejoCli.ts";
@@ -9,6 +10,7 @@ import * as ForgejoPullRequestProvider from "./ForgejoPullRequestProvider.ts";
 it.effect("reads file revisions from the pull request diff and refuses a truncated one", () =>
   Effect.gen(function* () {
     let truncated = false;
+
     const diff = [
       "diff --git a/alpha.ts b/alpha.ts",
       "index eb2d7c5..b485fe5 100644",
@@ -25,6 +27,7 @@ it.effect("reads file revisions from the pull request diff and refuses a truncat
       "rename to renamed.txt",
       "",
     ].join("\n");
+
     const provider = yield* ForgejoPullRequestProvider.make.pipe(
       Effect.provide(
         Layer.mock(ForgejoCli.ForgejoCli)({
@@ -32,6 +35,7 @@ it.effect("reads file revisions from the pull request diff and refuses a truncat
             assert.strictEqual(input.host, "forge.example:3000");
             assert.strictEqual(input.repository, "reviewer/project");
             assert.strictEqual(input.path, "repos/reviewer/project/pulls/1.diff");
+
             return Effect.succeed({
               ...TestSourceControlHost.processOutput(diff),
               stdoutTruncated: truncated,
@@ -40,12 +44,14 @@ it.effect("reads file revisions from the pull request diff and refuses a truncat
         }),
       ),
     );
+
     const reference = {
       cwd: "/forgejo",
       repository: "reviewer/project",
       host: "forge.example:3000",
       number: 1,
     };
+
     const paths = ["alpha.ts", "beta.ts", "café notes.txt", "deleted.txt", "renamed.txt"];
     assert.isDefined(provider.getFileRevisions);
     const answer = yield* provider.getFileRevisions!({ ...reference, paths });
@@ -86,6 +92,7 @@ it.effect("filters listed pull requests by the requested state", () =>
       merged_at: merged ? "2026-10-13T00:00:00Z" : null,
       labels: [],
     }));
+
     const provider = yield* ForgejoPullRequestProvider.make.pipe(
       Effect.provide(
         Layer.mock(ForgejoCli.ForgejoCli)({
@@ -97,11 +104,13 @@ it.effect("filters listed pull requests by the requested state", () =>
             const state = params.get("state");
             assert.ok(state === "closed" || state === "open" || state === "all");
             const page = params.get("page") === "1" && state !== "open" ? rows : [];
+
             return Effect.succeed(TestSourceControlHost.processOutput(JSON.stringify(page)));
           },
         }),
       ),
     );
+
     const input = {
       cwd: "/forgejo",
       repository: "maria/project",
@@ -110,6 +119,7 @@ it.effect("filters listed pull requests by the requested state", () =>
       viewer: "maria",
       limit: 10,
     };
+
     const numbers = (state: "open" | "closed" | "merged" | "all") =>
       provider
         .listChangeRequests({ ...input, state })
@@ -128,6 +138,7 @@ const fastForwardOnly = {
   host: "forge.example:3000",
   number: 3,
 };
+
 const fastForwardOnlySettings = {
   allow_merge_commits: false,
   allow_squash_merge: false,
@@ -136,21 +147,30 @@ const fastForwardOnlySettings = {
   allow_fast_forward_only_merge: true,
   default_merge_style: "fast-forward-only",
 };
+
+type ForgejoMergeSettingsFixture =
+  | typeof fastForwardOnlySettings
+  | { readonly [key: string]: never };
+
 const fastForwardOnlyProvider = (
   writes: Array<{ path: string; body: unknown }>,
-  mergeSettings: object = fastForwardOnlySettings,
+  mergeSettings: ForgejoMergeSettingsFixture = fastForwardOnlySettings,
 ) =>
   ForgejoPullRequestProvider.make.pipe(
     Effect.provide(
       Layer.mock(ForgejoCli.ForgejoCli)({
         api: (input) => {
           const [path] = input.path.split("?");
-          const reply = (value: unknown) =>
+
+          const reply = (value: Schema.Json) =>
             Effect.succeed(TestSourceControlHost.processOutput(JSON.stringify(value)));
+
           if (input.method === "POST") {
             writes.push({ path: input.path, body: input.body });
+
             return reply("");
           }
+
           switch (path) {
             case "user":
               return reply({ login: "maria" });
@@ -193,9 +213,11 @@ it.effect("offers a fast-forward merge on a repository that only allows fast-for
   Effect.gen(function* () {
     const provider = yield* fastForwardOnlyProvider([]);
     const detail = yield* provider.getChangeRequest(fastForwardOnly);
+
     const allowed = provider.capabilities.mergeMethods.filter(
       (method) => detail.mergeCapabilities[method],
     );
+
     assert.deepStrictEqual(allowed, ["fast-forward"]);
   }),
 );
@@ -204,9 +226,11 @@ it.effect("does not offer fast-forward when Forgejo omits the setting", () =>
   Effect.gen(function* () {
     const provider = yield* fastForwardOnlyProvider([], {});
     const detail = yield* provider.getChangeRequest(fastForwardOnly);
+
     const allowed = provider.capabilities.mergeMethods.filter(
       (method) => detail.mergeCapabilities[method],
     );
+
     assert.deepStrictEqual(allowed, ["merge", "squash", "rebase"]);
   }),
 );

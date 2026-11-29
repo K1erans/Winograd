@@ -14,11 +14,13 @@ export function pullRequestSyncKey(
   const host = identity
     ? sourceControlDefinitions.changeRequestHost(identity, identity.provider)
     : undefined;
+
   // A host whose tools select a repository by something other than its path (Azure DevOps takes
   // the bare name) can only key such a reference through the project's own repository.
   const definition = identity?.provider
     ? sourceControlDefinitions.find(identity.provider)
     : undefined;
+
   if (identity && definition?.repositorySelector && !reference.repository.includes("/")) {
     if (
       reference.repository.toLowerCase() !==
@@ -27,14 +29,18 @@ export function pullRequestSyncKey(
     )
       return null;
     const [projectHost, ...repository] = identity.canonicalKey.split("/");
+
     if (!projectHost || repository.length === 0) return null;
+
     return normalizeThreadPullRequestKey({
       host: projectHost,
       repository: repository.join("/"),
       number: reference.number,
     });
   }
+
   const resolvedHost = reference.host ?? host;
+
   return resolvedHost === undefined
     ? null
     : normalizeThreadPullRequestKey({
@@ -58,6 +64,7 @@ export function ownPullRequestRepositories(
   const candidates: Array<RepositoryIdentity> = [identity];
   const origin = identity.origin;
   const [host, ...path] = origin?.canonicalKey.split("/") ?? [];
+
   if (
     origin?.remoteUrl !== undefined &&
     path.length > 0 &&
@@ -71,6 +78,7 @@ export function ownPullRequestRepositories(
       locator: { source: "git-remote", remoteName: "origin", remoteUrl: origin.remoteUrl },
     });
   }
+
   return candidates.flatMap((candidate) => {
     const key = pullRequestSyncKey(
       {
@@ -80,6 +88,7 @@ export function ownPullRequestRepositories(
       },
       candidate,
     );
+
     return key === null
       ? []
       : [{ key: { host: key.host, repository: key.repository }, locator: candidate.locator }];

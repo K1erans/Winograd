@@ -28,6 +28,7 @@ function Spinner({
   ...props
 }: React.ComponentPropsWithoutRef<typeof LoaderCircleIcon> & VariantProps<typeof spinnerVariants>) {
   const gt = useGT();
+
   return (
     <LoaderCircleIcon
       aria-label={gt("Loading")}

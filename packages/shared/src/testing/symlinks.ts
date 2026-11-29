@@ -6,9 +6,11 @@ import * as NodePath from "node:path";
 /** Skip symlink fixtures when unsupported; Windows requires Developer Mode or elevation. */
 export const symlinksSupported: boolean = (() => {
   let directory: string | undefined;
+
   try {
     directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-symlink-probe-"));
     NodeFS.symlinkSync(NodePath.join(directory, "target"), NodePath.join(directory, "link"));
+
     return true;
   } catch {
     return false;

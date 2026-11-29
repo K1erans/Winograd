@@ -6,6 +6,7 @@ import { resolveAndroidControlSizing } from "../../lib/androidControlSizing";
 
 export function useAndroidControlSizing() {
   const { appearance } = useAppearancePreferences();
+
   return resolveAndroidControlSizing(
     Platform.OS === "android" ? appearance.baseFontSize : DEFAULT_BASE_FONT_SIZE,
   );

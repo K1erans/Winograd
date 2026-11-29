@@ -17,6 +17,7 @@ export const GuestThreadModel = Schema.Struct({
   shortName: Schema.optional(TrimmedNonEmptyString),
   subProvider: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type GuestThreadModel = typeof GuestThreadModel.Type;
 
 export const GuestShareView = Schema.Struct({
@@ -27,6 +28,7 @@ export const GuestShareView = Schema.Struct({
   messages: Schema.Array(ThreadGuestMessage),
   model: GuestThreadModel,
 });
+
 export type GuestShareView = typeof GuestShareView.Type;
 
 /**
@@ -39,4 +41,5 @@ export const GuestStreamEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("thread"), item: OrchestrationV2ThreadStreamItem }),
   Schema.Struct({ type: Schema.Literal("ended") }),
 ]);
+
 export type GuestStreamEvent = typeof GuestStreamEvent.Type;

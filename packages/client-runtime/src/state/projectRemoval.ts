@@ -24,17 +24,21 @@ export function planProjectRemoval<
 ) {
   const { members, groupMemberCount, hasOtherMembers, displayName, threads } = options;
   const memberKeys = new Set(members.map((member) => `${member.environmentId}:${member.id}`));
+
   const projectThreads = threads.filter((thread) =>
     memberKeys.has(`${thread.environmentId}:${thread.projectId}`),
   );
+
   // Side chats and subagents go with their parent but never show in thread lists.
   const threadCount =
     projectThreads.filter((thread) => isListedThreadLineage(thread.lineage)).length +
     (options.unloadedThreadCount ?? 0);
+
   const isWholeGroup = members.length === groupMemberCount;
   const targetKind = hasOtherMembers || !isWholeGroup ? "checkout" : "project";
   const singleMember = members.length === 1 ? members[0]! : null;
   const targetLabel = singleMember?.title ?? displayName;
+
   const confirmationMessage = [
     threadCount > 0
       ? targetKind === "checkout"

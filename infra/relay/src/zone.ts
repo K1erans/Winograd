@@ -14,8 +14,14 @@ import {
 function withLogicalId<Resource extends object>(resource: Resource, logicalId: string): Resource {
   return new Proxy(resource, {
     has: (target, property) => property === "LogicalId" || property in target,
-    get: (target, property, receiver) =>
-      property === "LogicalId" ? logicalId : Reflect.get(target, property, receiver),
+    get: (target, property) => {
+      if (property === "LogicalId") {
+        return logicalId;
+      }
+
+      // SAFETY: Proxy get trap forwards remaining property lookups onto the wrapped resource.
+      return target[property as keyof Resource];
+    },
   });
 }
 
@@ -23,15 +29,18 @@ export const RelayDeploymentConfig = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
   const relayApiZoneName = yield* Config.NonEmptyString("RELAY_API_ZONE_NAME");
   const managedEndpointZoneName = yield* Config.NonEmptyString("RELAY_TUNNEL_ZONE_NAME");
+
   const relayPublicDomainOverride = yield* Config.String("RELAY_DOMAIN").pipe(
     Config.option,
     Config.map(
       Option.flatMap((value) => {
         const trimmed = value.trim();
+
         return trimmed ? Option.some(trimmed) : Option.none();
       }),
     ),
   );
+
   const relayPublicDomain = Option.getOrElse(relayPublicDomainOverride, () =>
     relayPublicDomainForStage(stage, relayApiZoneName),
   );

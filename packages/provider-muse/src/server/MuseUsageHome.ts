@@ -25,6 +25,7 @@ export class MuseUsageHome extends Context.Service<
 
 const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
+
   const cache = yield* Cache.makeWith(
     Effect.fn("MuseUsageHome.initialize")(function* (input: {
       readonly binaryPath: string;
@@ -41,6 +42,7 @@ const make = Effect.gen(function* () {
               }).pipe(Effect.ignore),
             { interruptible: true },
           );
+
           return host.initializeResult.museHome;
         }),
       ).pipe(Effect.orElseSucceed(() => undefined));
@@ -52,6 +54,7 @@ const make = Effect.gen(function* () {
         Exit.isSuccess(exit) && exit.value ? Duration.infinity : Duration.seconds(30),
     },
   );
+
   const resolve: MuseUsageHome["Service"]["resolve"] = Effect.fn("MuseUsageHome.resolve")(
     function* ({ binaryPath, environment, awaitRefresh }) {
       // Cache keys compare structurally. Omitted and undefined variables both
@@ -62,24 +65,31 @@ const make = Effect.gen(function* () {
           Object.entries(environment).filter(([, value]) => value !== undefined),
         ),
       };
+
       const settled = yield* Cache.getSuccess(cache, key);
+
       if (Option.isSome(settled)) return settled;
       // Spawn failures surface asynchronously; without this a missing CLI would report as pending.
       const resolveExecutable = yield* SpawnExecutableResolution;
       const platform = yield* HostProcess.Platform;
+
       const resolved = yield* Effect.promise(async () =>
         resolveExecutable(binaryPath, platform, environment),
       );
+
       if (resolved === undefined) {
         return Option.some(undefined);
       }
+
       if (awaitRefresh) return Option.some(yield* Cache.get(cache, key));
       // Awaited in the layer scope so a departing caller cannot cancel discovery.
       yield* Effect.forkIn(Cache.get(cache, key), scope, { startImmediately: true });
+
       // A lookup that settled synchronously needs no refresh.
       return yield* Cache.getSuccess(cache, key);
     },
   );
+
   return MuseUsageHome.of({ resolve });
 });
 

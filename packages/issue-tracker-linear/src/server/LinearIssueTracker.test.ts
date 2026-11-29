@@ -3,13 +3,37 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { IssueTrackerKind } from "@t3tools/contracts";
-import type { StandaloneIssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import * as LinearApi from "./LinearApi.ts";
 import * as LinearIssueTracker from "./LinearIssueTracker.ts";
+
+type JsonObject = { readonly [key: string]: JsonValue | undefined };
+
+type JsonValue = string | number | boolean | null | ReadonlyArray<JsonValue> | JsonObject;
+
+type FakeAnswer = Response | JsonValue | undefined;
+
+const decodeGraphQLRequestBody = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      query: Schema.String,
+      variables: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Json))),
+    }),
+  ),
+);
+
+const decodeOrFilter = Schema.decodeUnknownSync(
+  Schema.Struct({
+    or: Schema.Array(
+      Schema.Struct({ number: Schema.optional(Schema.Struct({ eq: Schema.Number })) }),
+    ),
+  }),
+);
 
 const user = (id: string, displayName: string) => ({
   id,
@@ -18,6 +42,7 @@ const user = (id: string, displayName: string) => ({
   email: `${displayName}@acme.test`,
   avatarUrl: null,
 });
+
 const JULIUS = user("usr_julius", "julius");
 const THEO = user("usr_theo", "theo");
 
@@ -28,10 +53,7 @@ const state = (name: string, type: string, position = 0) => ({
   position,
 });
 
-const issue = (
-  identifier: string,
-  overrides: Partial<Record<string, unknown>> = {},
-): Record<string, unknown> => ({
+const issue = (identifier: string, overrides: JsonObject = {}) => ({
   id: `iss_${identifier}`,
   identifier,
   number: Number(identifier.split("-")[1]),
@@ -73,7 +95,7 @@ const bareDetail = (identifier: string) =>
 
 /** Answers each GraphQL document by its operation name, the way Linear would. */
 function fakeLinear(
-  answers: Record<string, (variables: Record<string, unknown>) => unknown>,
+  answers: Record<string, (variables: JsonObject) => FakeAnswer>,
   stored: string | null = "lin_api_stored",
   beforeAnswer?: (operation: string) => Effect.Effect<void>,
 ) {
@@ -82,23 +104,29 @@ function fakeLinear(
     readonly operation: string;
     readonly query: string;
   }> = [];
+
   const http = Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
       Effect.gen(function* () {
         const body = request.body;
-        const text =
-          body._tag === "Uint8Array" ? new TextDecoder().decode(body.body) : String(body._tag);
-        const parsed = JSON.parse(text) as { query: string; variables: Record<string, unknown> };
+
+        const text = Predicate.isTagged(body, "Uint8Array")
+          ? new TextDecoder().decode(body.body)
+          : String(body._tag);
+
+        const parsed = decodeGraphQLRequestBody(text);
         const operation = /^(?:query|mutation) (\w+)/.exec(parsed.query)?.[1] ?? "?";
         requests.push({
           authorization: request.headers.authorization,
           operation,
           query: parsed.query,
         });
+
         if (beforeAnswer !== undefined) yield* beforeAnswer(operation);
         const answer = answers[operation];
-        const answered = answer?.(parsed.variables);
+        const answered = answer?.(parsed.variables ?? {});
+
         const response =
           answered instanceof Response
             ? answered
@@ -114,10 +142,12 @@ function fakeLinear(
                   status: 200,
                   headers: { "content-type": "application/json" },
                 });
+
         return HttpClientResponse.fromWeb(request, response);
       }),
     ),
   );
+
   const host = Layer.succeed(
     IssueTrackerHost.IssueTrackerHost,
     IssueTrackerHost.IssueTrackerHost.of({
@@ -129,11 +159,36 @@ function fakeLinear(
       },
     }),
   );
-  // Every optional write is implemented here; the type says so for the calls below.
+
+  // Every optional write is implemented here; narrow once for the calls below.
   const tracker = LinearIssueTracker.make.pipe(
-    Effect.map((api) => api as Required<StandaloneIssueTrackerApi>),
+    Effect.map((api) => {
+      if (
+        !api.create ||
+        !api.comment ||
+        !api.update ||
+        !api.setState ||
+        !api.setReaction ||
+        !api.listTemplates ||
+        !api.listCandidates
+      ) {
+        throw new Error("LinearIssueTracker must implement all declared optional methods");
+      }
+
+      return {
+        ...api,
+        create: api.create,
+        comment: api.comment,
+        update: api.update,
+        setState: api.setState,
+        setReaction: api.setReaction,
+        listTemplates: api.listTemplates,
+        listCandidates: api.listCandidates,
+      };
+    }),
     Effect.provide(LinearApi.layer.pipe(Layer.provide(Layer.merge(http, host)))),
   );
+
   return { tracker, requests };
 }
 
@@ -143,16 +198,19 @@ describe("LinearIssueTracker", () => {
   it.effect("matches an issue number only in the team it names", () =>
     Effect.gen(function* () {
       const numbers: Array<number | undefined> = [];
+
       const { tracker } = fakeLinear({
         T3Issues: (variables) => {
-          const filter = variables.filter as {
-            or: ReadonlyArray<{ number?: { eq: number } }>;
-          };
+          const filter = decodeOrFilter(variables.filter);
+
           numbers.push(filter.or.find((clause) => clause.number)?.number?.eq);
+
           return { issues: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } };
         },
       });
+
       const api = yield* tracker;
+
       for (const [scope, query] of [
         [" eng ", "eng-42"],
         ["OTHER", "ENG-42"],
@@ -169,6 +227,7 @@ describe("LinearIssueTracker", () => {
           limit: 50,
         });
       }
+
       expect(numbers).toEqual([42, undefined, 42, 42]);
     }),
   );
@@ -177,6 +236,7 @@ describe("LinearIssueTracker", () => {
     Effect.gen(function* () {
       const viewerStarted = yield* Deferred.make<void>();
       const viewerCanceled = yield* Deferred.make<void>();
+
       const { tracker } = fakeLinear(
         {
           T3Issue: () =>
@@ -204,6 +264,7 @@ describe("LinearIssueTracker", () => {
   it.effect("parses Linear issue links with their workspace and team", () =>
     Effect.gen(function* () {
       const api = yield* fakeLinear({}).tracker;
+
       for (const suffix of ["", "/issue-title", "/old-title?view=all#comment"]) {
         expect(api.parseIssueUrl(new URL(`https://linear.app/acme/issue/ENG-1${suffix}`))).toEqual({
           host: "linear.app",
@@ -212,12 +273,14 @@ describe("LinearIssueTracker", () => {
           key: "ENG-1",
         });
       }
+
       expect(
         api.parseIssueUrl(new URL("https://linear.app/other-workspace/issue/ENG-1")),
       ).toMatchObject({
         workspace: "other-workspace",
         key: "ENG-1",
       });
+
       for (const url of [
         "http://linear.app/acme/issue/ENG-1",
         "https://example.com/acme/issue/ENG-1",
@@ -255,6 +318,7 @@ describe("LinearIssueTracker", () => {
             ],
           });
           expect(variables.orderBy).toBe("createdAt");
+
           return {
             issues: {
               nodes: [
@@ -269,6 +333,7 @@ describe("LinearIssueTracker", () => {
           };
         },
       });
+
       const api = yield* tracker;
       expect(api.kind).toBe(IssueTrackerKind.make("linear"));
       expect(api.standalone).toMatchObject({ host: "linear.app", scopeNoun: "team" });
@@ -283,6 +348,7 @@ describe("LinearIssueTracker", () => {
         sort: "created",
         limit: 50,
       });
+
       expect(page.nextCursor).toBe("cur_2");
       expect(page.items.map((item) => [item.key, item.displayKey, item.state])).toEqual([
         ["ENG-2", "ENG-2", { category: "closed", name: "Done", closeReason: "completed" }],
@@ -303,6 +369,7 @@ describe("LinearIssueTracker", () => {
 
       // Linear's reset header is an absolute time in epoch milliseconds.
       const resetAt = 4_102_444_800_000;
+
       const limited = fakeLinear({
         T3Issues: () =>
           new Response(JSON.stringify({ errors: [{ message: "Rate limited" }] }), {
@@ -313,6 +380,7 @@ describe("LinearIssueTracker", () => {
             },
           }),
       });
+
       const refused = yield* Effect.flip(
         (yield* limited.tracker).listIssues({
           ...target,
@@ -322,6 +390,7 @@ describe("LinearIssueTracker", () => {
           limit: 50,
         }),
       );
+
       expect([refused.reason, refused.retryAt]).toEqual(["rate-limited", resetAt]);
     }),
   );
@@ -330,6 +399,7 @@ describe("LinearIssueTracker", () => {
     Effect.gen(function* () {
       const created: Array<unknown> = [];
       const deleted: Array<unknown> = [];
+
       const { tracker } = fakeLinear({
         T3Viewer: () => ({
           viewer: JULIUS,
@@ -339,6 +409,7 @@ describe("LinearIssueTracker", () => {
         T3Issue: (variables) => {
           // Linear refuses a page of zero comments, which fails the write that looked the issue up.
           expect(variables.comments).toBeGreaterThan(0);
+
           return { issue: bareDetail(String(variables.id)) };
         },
         T3CommentReactions: (variables) => ({
@@ -349,21 +420,27 @@ describe("LinearIssueTracker", () => {
         }),
         T3ReactionCreate: (variables) => {
           created.push(variables.input);
+
           return { reactionCreate: { success: true } };
         },
         T3ReactionDelete: (variables) => {
           deleted.push(variables.id);
+
           return { reactionDelete: { success: true } };
         },
       });
+
       const api = yield* tracker;
       const reaction = { ...target, key: "ENG-1", content: "thumbs-up" as const };
+
       for (const reacted of [true, false]) {
         const foreign = yield* Effect.flip(
           api.setReaction({ ...reaction, subjectId: "cmt_other", reacted }),
         );
+
         expect(foreign.detail).toBe("The comment does not belong to the selected issue.");
       }
+
       expect([created, deleted]).toEqual([[], []]);
 
       yield* api.setReaction({ ...reaction, subjectId: "cmt_own", reacted: true });
@@ -400,6 +477,7 @@ describe("LinearIssueTracker", () => {
           teams: { nodes: [] },
         }),
       });
+
       const api = yield* tracker;
       const viewerReads = () => requests.filter((r) => r.operation === "T3Viewer").length;
       const ref = { ...target, key: "ENG-7" };
@@ -476,6 +554,7 @@ describe("LinearIssueTracker", () => {
           }),
         }),
       });
+
       const api = yield* tracker;
       const detail = yield* api.getIssue({ ...target, key: "eng-7" });
       expect(detail.viewer).toBe("julius");
@@ -518,7 +597,8 @@ describe("LinearIssueTracker", () => {
 
   it.effect("closes through the team's completed state, without a key or outside the team", () =>
     Effect.gen(function* () {
-      const updates: Array<Record<string, unknown>> = [];
+      const updates: Array<JsonObject> = [];
+
       const { tracker } = fakeLinear(
         {
           T3Team: () => ({
@@ -546,15 +626,19 @@ describe("LinearIssueTracker", () => {
           }),
           T3IssueUpdate: (variables) => {
             updates.push(variables);
+
             return { issueUpdate: { success: true } };
           },
         },
         null,
       );
+
       const api = yield* tracker;
+
       const unauthenticated = yield* Effect.flip(
         api.setState({ ...target, key: "ENG-1", state: "Done" }),
       );
+
       expect(unauthenticated.reason).toBe("unauthenticated");
 
       const connected = fakeLinear({
@@ -584,9 +668,11 @@ describe("LinearIssueTracker", () => {
         T3Issue: (variables) => ({ issue: bareDetail(String(variables.id)) }),
         T3IssueUpdate: (variables) => {
           updates.push(variables);
+
           return { issueUpdate: { success: true } };
         },
       });
+
       const live = yield* connected.tracker;
       // An identifier from another team resolves in Linear, so the team is checked before writing.
       const foreign = yield* Effect.flip(live.setState({ ...target, key: "OPS-3", state: "Done" }));
@@ -594,9 +680,11 @@ describe("LinearIssueTracker", () => {
       // A move names one of the team's own states; nothing is asked for as "open" or "closed".
       yield* live.setState({ ...target, key: "ENG-1", state: "Canceled" });
       yield* live.setState({ ...target, key: "ENG-1", state: "Todo" });
+
       const unknown = yield* Effect.flip(
         live.setState({ ...target, key: "ENG-1", state: "closed" }),
       );
+
       expect(unknown.detail).toContain('no "closed" state');
       expect(updates.map((update) => update.input)).toEqual([
         { stateId: "st_canceled" },
@@ -607,6 +695,7 @@ describe("LinearIssueTracker", () => {
 
   it("offers plain templates as drafts and form or rich ones as links into Linear", () => {
     const labels = new Map([["lbl_bug", "Bug"]]);
+
     const plain = LinearIssueTracker.toTemplate(
       {
         id: "tpl_1",
@@ -620,6 +709,7 @@ describe("LinearIssueTracker", () => {
       "ENG",
       labels,
     );
+
     expect(plain).toEqual({
       template: {
         key: "tpl_1",
@@ -631,6 +721,7 @@ describe("LinearIssueTracker", () => {
         assignees: [],
       },
     });
+
     const form = LinearIssueTracker.toTemplate(
       {
         id: "tpl_2",
@@ -644,6 +735,7 @@ describe("LinearIssueTracker", () => {
       "ENG",
       labels,
     );
+
     expect(form).toEqual({
       link: { name: "Intake", about: "", url: "https://linear.app/team/ENG/new?template=tpl_2" },
     });

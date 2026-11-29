@@ -19,9 +19,9 @@ import { pathSetup, readUserLoginShell } from "@t3tools/shared/shell";
 
 import * as DesktopCliShim from "./DesktopCliShim.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
-import { makeComponentLogger } from "./DesktopObservability.ts";
+import * as DesktopObservability from "./DesktopObservability.ts";
 
-const { logInfo, logWarning } = makeComponentLogger("desktop-cli-command");
+const { logInfo, logWarning } = DesktopObservability.makeComponentLogger("desktop-cli-command");
 
 export class DesktopCliCommandError extends Schema.TaggedError<DesktopCliCommandError>()(
   "DesktopCliCommandError",
@@ -93,10 +93,12 @@ export const make = Effect.gen(function* () {
 
   const fail = (message: string) => new DesktopCliCommandError({ message });
   const exists = (target: string) => fs.exists(target).pipe(Effect.orElseSucceed(() => false));
+
   // Read before this launch writes either one: an app that ran before left its launcher or
   // settings. Its user may have removed t3 or chosen another, so only Settings installs there.
   const freshInstall =
     !(yield* exists(launcher)) && !(yield* exists(environment.desktopSettingsPath));
+
   const writableDirectory = (directory: string) =>
     fs.access(directory, { writable: true }).pipe(
       Effect.as(true),
@@ -108,8 +110,10 @@ export const make = Effect.gen(function* () {
       yield* fs.readLink(link);
       // The launcher is a few KB; never read a large binary another `wino` links to.
       const info = yield* fs.stat(link);
+
       if (info.type !== "File" || Number(info.size) > 16_384) return false;
       const content = yield* fs.readFileString(link);
+
       return content.includes(DesktopCliShim.MARKER);
     },
     Effect.orElseSucceed(() => false),
@@ -120,9 +124,12 @@ export const make = Effect.gen(function* () {
     // Another T3 home's link is marked too, so compare where it leads, not the marker alone.
     function* (candidate: string) {
       const [resolved, ours] = yield* Effect.all([fs.realPath(candidate), fs.realPath(launcher)]);
+
       if (resolved !== ours) return false;
       const info = yield* fs.stat(candidate);
+
       if (info.type !== "File" || Number(info.size) > 16_384) return false;
+
       return (yield* fs.readFileString(candidate)).includes(DesktopCliShim.MARKER);
     },
     Effect.orElseSucceed(() => false),
@@ -132,6 +139,7 @@ export const make = Effect.gen(function* () {
     Effect.scoped(
       Effect.gen(function* () {
         const root = env.SystemRoot ?? env.WINDIR;
+
         const handle = yield* spawner.spawn(
           ChildProcess.make(
             root ? `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe` : "powershell.exe",
@@ -139,19 +147,24 @@ export const make = Effect.gen(function* () {
             { stdin: "ignore", stderr: "ignore", env: overrides, extendEnv: true },
           ),
         );
+
         const [stdout, exitCode] = yield* Effect.all(
           [handle.stdout.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
           { concurrency: "unbounded" },
         );
+
         if (exitCode !== 0) return yield* Effect.fail(`powershell exited with ${exitCode}`);
+
         return stdout;
       }),
     );
+
   // Explicit, so an inherited T3_SET=1 can never turn a read into a PATH write.
   const readUserPath = powershell({ T3_SET: "0" }).pipe(
     Effect.map((encoded) => Buffer.from(encoded.trim(), "base64").toString("utf8")),
     Effect.mapError(() => fail("Could not read your PATH, so it was left unchanged.")),
   );
+
   const writeUserPath = (value: string) =>
     powershell({ T3_SET: "1", T3_PATH: value }).pipe(
       Effect.asVoid,
@@ -165,6 +178,7 @@ export const make = Effect.gen(function* () {
         try: () => NodeFSP.access(target, NodeFSP.constants.X_OK),
         catch: () => fail(`${target} is not executable.`),
       });
+
       return true;
     },
     Effect.orElseSucceed(() => false),
@@ -173,15 +187,19 @@ export const make = Effect.gen(function* () {
   const firstOnPath = Effect.gen(function* () {
     for (const directory of pathEntries(env.PATH, ":")) {
       const candidate = path.join(directory, "wino");
+
       if (yield* isExecutableFile(candidate)) return Option.some(candidate);
     }
+
     return Option.none<string>();
   });
 
   const foreignFirstOnPath = Effect.gen(function* () {
     if (windows) return Option.none<string>();
     const first = yield* firstOnPath;
+
     if (Option.isNone(first) || (yield* runsOurLauncher(first.value))) return Option.none<string>();
+
     return first;
   });
 
@@ -196,14 +214,18 @@ export const make = Effect.gen(function* () {
     if (windows) {
       if (!(yield* exists(ownedPathMarker))) return Option.none<string>();
       const entries = pathEntries(yield* readUserPath, ";");
+
       return entries.some((entry) => sameWindowsPath(entry, binDirectory))
         ? Option.some(launcher)
         : Option.none<string>();
     }
+
     for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
       const link = path.join(directory, "wino");
+
       if (yield* isOurLink(link)) return Option.some(link);
     }
+
     return Option.none<string>();
   });
 
@@ -217,12 +239,16 @@ export const make = Effect.gen(function* () {
       configHome: env.XDG_CONFIG_HOME,
       zdotdir: env.ZDOTDIR,
     });
+
     if (setup === undefined) return undefined;
+
     const file = setup.file.startsWith("~/")
       ? path.join(environment.homeDirectory, setup.file.slice(2))
       : setup.file;
+
     return { ...setup, path: file };
   };
+
   const hasLine = (setup: { readonly path: string; readonly line: string }) =>
     fs.readFileString(setup.path).pipe(
       Effect.map((content) => content.split("\n").some((line) => line.trim() === setup.line)),
@@ -238,21 +264,27 @@ export const make = Effect.gen(function* () {
     if (!environment.isPackaged) {
       return { supported: false, installedPath: null, onPath: false, launcherPath: null } as const;
     }
+
     const launcherPath = (yield* exists(launcher)) ? launcher : null;
     const found = yield* installedAt;
+
     // Our link into another T3 home is not this app's command; Install updates it in place.
     const installed =
       windows || (Option.isSome(found) && (yield* leadsHere(found.value)))
         ? found
         : Option.none<string>();
+
     const shadowedBy = (yield* foreignFirstOnPath).pipe(
       Option.filter((first) => first !== Option.getOrUndefined(found)),
     );
+
     const shadow = Option.isSome(shadowedBy) ? { shadowedBy: shadowedBy.value } : {};
     const first = yield* firstOnPath;
+
     const onPath = windows
       ? Option.isSome(installed)
       : Option.isSome(first) && (yield* runsOurLauncher(first.value));
+
     // Only a folder missing from PATH, with no other t3 first: with one, the added folder (last
     // on PATH) would still not run this t3.
     const setup =
@@ -262,16 +294,23 @@ export const make = Effect.gen(function* () {
       (yield* folderOnPath(installed.value))
         ? undefined
         : startupLine(installed.value);
-    return {
-      supported: true,
-      installedPath: Option.getOrNull(installed),
-      onPath,
-      launcherPath,
-      ...shadow,
-      ...(setup === undefined
-        ? {}
-        : { pathSetup: { file: setup.file, added: yield* hasLine(setup) } }),
-    };
+
+    return setup === undefined
+      ? {
+          supported: true,
+          installedPath: Option.getOrNull(installed),
+          onPath,
+          launcherPath,
+          ...shadow,
+        }
+      : {
+          supported: true,
+          installedPath: Option.getOrNull(installed),
+          onPath,
+          launcherPath,
+          ...shadow,
+          pathSetup: { file: setup.file, added: yield* hasLine(setup) },
+        };
   }).pipe(
     Effect.orElseSucceed(() => ({
       supported: false,
@@ -295,6 +334,7 @@ export const make = Effect.gen(function* () {
   const install: DesktopCliCommand["Service"]["install"] = Effect.gen(function* () {
     if (!environment.isPackaged) return yield* fail("The wino command needs an installed app.");
     yield* ensureLauncher;
+
     if (windows) {
       // PATH would split the folder at the `;`, leaving two wrong entries behind.
       if (binDirectory.includes(";")) {
@@ -302,46 +342,59 @@ export const make = Effect.gen(function* () {
           `Winograd cannot put ${binDirectory} on PATH because it has a ";". Run ${launcher} directly.`,
         );
       }
+
       const entries = pathEntries(yield* readUserPath, ";");
+
       if (!entries.some((entry) => sameWindowsPath(entry, binDirectory))) {
         yield* writeUserPath([...entries, binDirectory].join(";"));
         yield* fs
           .writeFileString(ownedPathMarker, `${binDirectory}\n`)
           .pipe(Effect.mapError(() => fail("Added wino to your PATH but could not record it.")));
       }
+
       return yield* state;
     }
+
     const candidates = userCandidates(environment.homeDirectory);
     const replaced = Option.getOrUndefined(yield* installedAt);
+
     if (replaced !== undefined) {
       const target = yield* fs.readLink(replaced).pipe(Effect.option);
+
       if (Option.getOrUndefined(target) === launcher) return yield* state;
     }
+
     const shadowedBy = yield* foreignFirstOnPath;
+
     // Our own link into another home runs first too; it is the one this install updates.
     if (Option.isSome(shadowedBy) && shadowedBy.value !== replaced) {
       return yield* fail(
         `Another wino at ${shadowedBy.value} runs first in a new terminal. Remove it, or run the launcher directly at ${launcher}.`,
       );
     }
+
     // An old link of ours is updated where it is, so a wino that works now keeps working. It is
     // removed only once a new link exists elsewhere.
     const onPath = pathEntries(env.PATH, ":").map((entry) => entry.replace(/\/+$/, ""));
+
     for (const directory of new Set([
       ...(replaced === undefined ? [] : [path.dirname(replaced)]),
       ...candidates.filter((candidate) => onPath.includes(candidate)),
       ...candidates.filter((candidate) => !onPath.includes(candidate)),
     ])) {
       const link = path.join(directory, "wino");
+
       const created = (yield* exists(directory))
         ? yield* writableDirectory(directory)
         : yield* fs.makeDirectory(directory, { recursive: true }).pipe(
             Effect.as(true),
             Effect.orElseSucceed(() => false),
           );
+
       if (!created) continue;
       // Our own link is swapped in place; anything else there makes symlink fail and stays.
       const staging = `${link}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
+
       const linked = yield* (
         link === replaced
           ? fs
@@ -358,12 +411,16 @@ export const make = Effect.gen(function* () {
         Effect.as(true),
         Effect.orElseSucceed(() => false),
       );
+
       if (!linked) continue;
+
       if (replaced !== undefined && replaced !== link) {
         yield* fs.remove(replaced).pipe(Effect.ignore);
       }
+
       return yield* state;
     }
+
     return yield* fail(
       `Another wino command is already in ~/.local/bin and ~/bin, or neither is writable. Run the launcher directly at ${launcher}.`,
     );
@@ -372,39 +429,51 @@ export const make = Effect.gen(function* () {
   const uninstall: DesktopCliCommand["Service"]["uninstall"] = Effect.gen(function* () {
     // A first launch put off for the shell PATH must not bring back what the user removed.
     yield* fs.writeFileString(firstLaunchMarker, "").pipe(Effect.ignore);
+
     if (windows) {
       if (yield* exists(ownedPathMarker)) {
         const entries = pathEntries(yield* readUserPath, ";");
         const kept = entries.filter((entry) => !sameWindowsPath(entry, binDirectory));
+
         if (kept.length !== entries.length) yield* writeUserPath(kept.join(";"));
         yield* fs.remove(ownedPathMarker).pipe(Effect.ignore);
       }
+
       return yield* state;
     }
+
     for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
       const link = path.join(directory, "wino");
+
       if (yield* isOurLink(link)) {
         yield* fs.remove(link).pipe(Effect.mapError(() => fail(`Could not remove ${link}.`)));
       }
     }
+
     return yield* state;
   }).pipe(Effect.withSpan("desktop.cliCommand.uninstall"));
 
   // One at a time, so Settings and onboarding cannot both append the line.
   const addToPathPermit = yield* Semaphore.make(1);
+
   const addToPath: DesktopCliCommand["Service"]["addToPath"] = Effect.gen(function* () {
     const installed = yield* installedAt;
+
     if (Option.isNone(installed) || !(yield* leadsHere(installed.value))) {
       return yield* fail("Install the wino command first.");
     }
+
     const setup = startupLine(installed.value);
+
     if (setup === undefined) return yield* fail("Winograd cannot add wino to this shell's PATH.");
     const shadowedBy = yield* foreignFirstOnPath;
+
     if (Option.isSome(shadowedBy)) {
       return yield* fail(
         `Another wino at ${shadowedBy.value} runs first; Winograd leaves it in place.`,
       );
     }
+
     if (!(yield* folderOnPath(installed.value)) && !(yield* hasLine(setup))) {
       yield* fs.makeDirectory(path.dirname(setup.path), { recursive: true }).pipe(
         Effect.andThen(
@@ -413,6 +482,7 @@ export const make = Effect.gen(function* () {
         Effect.mapError(() => fail(`Could not add wino to ${setup.file}.`)),
       );
     }
+
     return yield* state;
   }).pipe(addToPathPermit.withPermits(1), Effect.withSpan("desktop.cliCommand.addToPath"));
 
@@ -421,26 +491,33 @@ export const make = Effect.gen(function* () {
       if (!environment.isPackaged || (yield* exists(firstLaunchMarker))) return;
       // Mark first so a failed or removed install is never retried behind the user's back.
       yield* fs.writeFileString(firstLaunchMarker, "");
+
       if (!freshInstall) {
         return yield* logInfo("left the wino command to Settings on an existing install");
       }
+
       // Another home's app owns the existing link; only Install in Settings may take it over.
       const existing = Option.getOrUndefined(yield* installedAt);
+
       if (existing !== undefined) {
         const target = yield* fs.readLink(existing).pipe(Effect.option);
+
         if (Option.getOrUndefined(target) !== launcher) {
           return yield* logInfo("left another Winograd app's wino command in place", {
             existing,
           });
         }
       }
+
       // A wino that is not ours in these folders, even off PATH, means the user has one already. On
       // Windows the app never writes there, so any wino there is someone else's.
       for (const directory of userCandidates(environment.homeDirectory)) {
         for (const name of windows ? ["wino.cmd", "wino.exe"] : ["wino"]) {
           const other = path.join(directory, name);
+
           const present =
             (yield* exists(other)) || Option.isSome(yield* fs.readLink(other).pipe(Effect.option));
+
           if (present && (windows || !(yield* isOurLink(other)))) {
             return yield* logInfo("left the wino command to Settings beside another wino", {
               other,
@@ -448,6 +525,7 @@ export const make = Effect.gen(function* () {
           }
         }
       }
+
       const installed = yield* install;
       yield* logInfo("installed the wino command on first launch", {
         installedPath: installed.installedPath,
@@ -456,9 +534,13 @@ export const make = Effect.gen(function* () {
     },
   ).pipe(
     // Our own messages are short and name only paths; anything else is logged as a category.
-    Effect.catch((error) =>
+    Effect.catchTags({
+      DesktopCliCommandError: (error) =>
+        logWarning("did not install the wino command on first launch", { reason: error.message }),
+    }),
+    Effect.catch(() =>
       logWarning("did not install the wino command on first launch", {
-        reason: error._tag === "DesktopCliCommandError" ? error.message : "state-write-failed",
+        reason: "state-write-failed",
       }),
     ),
     Effect.withSpan("desktop.cliCommand.installOnFirstLaunch"),

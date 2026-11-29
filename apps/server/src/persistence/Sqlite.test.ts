@@ -21,17 +21,20 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { migrationManifest, runMigrations } from "./Migrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
+import { Predicate } from "effect";
 
 const workerData = vi.hoisted((): Array<unknown> => []);
 
 vi.mock("node:worker_threads", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeWorkerThreads>();
+
   class RecordedWorker extends actual.Worker {
     constructor(...args: ConstructorParameters<typeof actual.Worker>) {
       super(...args);
       workerData.push(args[1]?.workerData);
     }
   }
+
   return { ...actual, Worker: RecordedWorker };
 });
 
@@ -42,6 +45,7 @@ const openDeletedTempFiles = () =>
   NodeFS.readdirSync("/proc/self/fd").flatMap((fd) => {
     try {
       const target = NodeFS.readlinkSync(`/proc/self/fd/${fd}`);
+
       return target.includes("/etilqs_") && target.endsWith(" (deleted)") ? [target] : [];
     } catch {
       return [];
@@ -52,6 +56,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
   "keeps a write transaction's statement journal off the temp directory",
   () => {
     const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sqlite-temp-"));
+
     const persistence = SqlitePersistence.layerFromPath(
       NodePath.join(tempDir, "state.sqlite"),
     ).pipe(Layer.provide(NodeServices.layer));
@@ -59,18 +64,23 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`CREATE TABLE journal_probe(id INTEGER PRIMARY KEY, payload TEXT NOT NULL)`;
+
       for (let id = 0; id < 64; id++) {
         yield* sql`INSERT INTO journal_probe VALUES (${id}, ${"x".repeat(4096)})`;
       }
+
       const before = new Set(openDeletedTempFiles());
+
       const opened = yield* sql.withTransaction(
         Effect.gen(function* () {
           // A multi-row update can fail halfway, so SQLite journals every page
           // it changes, here well past the 64 KiB it holds in memory by default.
           yield* sql`UPDATE journal_probe SET payload = payload || 'y'`;
+
           return openDeletedTempFiles().filter((target) => !before.has(target));
         }),
       );
+
       assert.deepEqual(opened, []);
     }).pipe(
       Effect.provide(persistence),
@@ -82,6 +92,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
 it.effect("drops planner statistics a database already has", () => {
   const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sqlite-stats-"));
   const dbPath = NodePath.join(tempDir, "state.sqlite");
+
   const persistence = () =>
     SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer));
 
@@ -95,10 +106,13 @@ it.effect("drops planner statistics a database already has", () => {
 
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+
       const stats = yield* sql<{ readonly count: number }>`
         SELECT COUNT(*) AS count FROM sqlite_stat1
       `;
+
       assert.equal(stats[0]?.count, 0);
+
       // A connection still using the old stats scans the table at each step.
       const plan = yield* sql<{ readonly detail: string }>`
         EXPLAIN QUERY PLAN
@@ -110,6 +124,7 @@ it.effect("drops planner statistics a database already has", () => {
         )
         SELECT node_id FROM retained
       `;
+
       assert.include(
         plan.map((row) => row.detail),
         "SEARCH parent USING INDEX sqlite_autoindex_walk_probe_1 (node_id=?)",
@@ -134,9 +149,11 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
 
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+
       const rows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
         SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id
       `;
+
       assert.deepStrictEqual(
         rows.map((row) => [row.migration_id, row.name] as const),
         migrationManifest,
@@ -172,7 +189,8 @@ it.effect("names a database file that is not SQLite", () => {
     );
 
     assert.equal(opened._tag, "Failure");
-    if (opened._tag === "Failure") {
+
+    if (Predicate.isTagged(opened, "Failure")) {
       assert.isTrue(SqlError.isSqlError(opened.failure));
       assert.include(opened.failure.message, dbPath);
     }
@@ -202,12 +220,15 @@ const migrateTo = (toMigrationInclusive?: number) =>
 
 const latestRecordedMigrationId = Effect.gen(function* () {
   const { dbPath } = yield* ServerConfig.ServerConfig;
+
   const rows = yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+
     return yield* sql<{ readonly id: number }>`
       SELECT MAX(migration_id) AS id FROM effect_sql_migrations
     `;
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
   return rows[0]?.id;
 });
 
@@ -227,7 +248,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
 
       assert.equal(yield* latestRecordedMigrationId, recorded);
       assert.equal(opened._tag, "Failure");
-      if (opened._tag === "Failure") {
+
+      if (Predicate.isTagged(opened, "Failure")) {
         assert.instanceOf(opened.failure, SqlitePersistence.ServerOwnsDatabaseError);
       }
     }).pipe(Effect.scoped, Effect.provide(layerT3Home)),

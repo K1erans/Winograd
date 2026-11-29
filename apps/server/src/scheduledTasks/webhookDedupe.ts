@@ -9,6 +9,7 @@ import { renderWebhookPrompt, type WebhookRequest } from "./webhookTemplate.ts";
 function key(template: string | undefined, request: WebhookRequest): string {
   if (template === undefined) return "";
   const rendered = renderWebhookPrompt(template, request, "", true);
+
   return rendered.missing.length > 0 || rendered.prompt === ""
     ? ""
     : NodeCrypto.createHash("sha256").update(rendered.prompt).digest("hex");
@@ -23,12 +24,14 @@ export const releaseWebhookReplay = Effect.fn("ScheduledTaskService.releaseWebho
 
 const hasReplayKey = Effect.fn(function* (taskId: string, replayKey: string, now: number) {
   const sql = yield* SqlClient.SqlClient;
+
   return (
     replayKey !== "" &&
     (yield* sql`SELECT 1 FROM scheduled_task_webhook_replay_keys
     WHERE task_id = ${taskId} AND replay_key = ${replayKey} AND expires_at > ${now}`).length > 0
   );
 });
+
 const claimReplayKey = Effect.fn(function* (
   taskId: string,
   replayKey: string,
@@ -54,22 +57,30 @@ export const acceptWebhookDedupe = Effect.fn("ScheduledTaskService.acceptWebhook
 ) {
   const sql = yield* SqlClient.SqlClient;
   const dedupe = task.schedule.type === "webhook" ? task.schedule.dedupe : undefined;
+
   if (dedupe === undefined) return "run" as const;
   const replayKey = key(dedupe.replayKey, request);
+
   if (yield* hasReplayKey(task.id, replayKey, now)) return "duplicate" as const;
   const coalesceKey = key(dedupe.coalesceKey, request);
+
   if (coalesceKey === "") return "run" as const;
+
   const pending = yield* sql<{
     delivery_id: string;
   }>`SELECT delivery_id FROM scheduled_task_webhook_pending
     WHERE task_id = ${task.id} AND coalesce_key = ${coalesceKey} AND state = 'pending' AND due_at > ${now}`;
+
   const logCoalesced = pending.length > 0 ? yield* reserveCoalescedLog : true;
+
   if (pending.length === 0) {
     yield* checkCapacity;
     yield* reserve;
   }
+
   // Coalesced requests retain their validation slot, bounding writes without dropping accepted payloads.
   yield* claimReplayKey(task.id, replayKey, pending[0]?.delivery_id ?? deliveryId, now);
+
   const requestJson = yield* encodePendingRequest({
     method: request.method,
     path: request.path,
@@ -77,17 +88,21 @@ export const acceptWebhookDedupe = Effect.fn("ScheduledTaskService.acceptWebhook
     headers: request.headers,
     bodyText: request.bodyText,
   });
+
   if (pending.length > 0) {
     yield* sql`UPDATE scheduled_task_webhook_pending SET request_json = ${requestJson},
       delivery_ids_json = json_insert(delivery_ids_json, '$[#]', ${deliveryId}) WHERE delivery_id = ${pending[0]!.delivery_id}`;
     yield* replaceDeliveryRequest(pending[0]!.delivery_id);
+
     return logCoalesced ? ("coalesced" as const) : ("coalesced_unlogged" as const);
   }
+
   // Expired windows are immutable, even if the scheduler has not dispatched them yet.
   yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'dispatching'
     WHERE task_id = ${task.id} AND coalesce_key = ${coalesceKey} AND state = 'pending' AND due_at <= ${now}`;
   yield* sql`INSERT INTO scheduled_task_webhook_pending (delivery_id, task_id, coalesce_key, due_at, task_json, request_json, delivery_ids_json)
     VALUES (${deliveryId}, ${task.id}, ${coalesceKey}, ${now + (dedupe.coalesceWindowSeconds ?? 120) * 1000}, ${yield* encodePendingTask(task)}, ${requestJson}, json_array(${deliveryId}))`;
+
   return "pending" as const;
 });
 
@@ -104,15 +119,18 @@ export const acceptImmediateWebhookDedupe = Effect.fn(
     task.schedule.type === "webhook" ? task.schedule.dedupe?.replayKey : undefined,
     request,
   );
+
   if (yield* hasReplayKey(task.id, replayKey, now)) return "duplicate" as const;
   yield* reserve;
   yield* claimReplayKey(task.id, replayKey, deliveryId, now);
+
   return "run" as const;
 });
 
 const PendingTaskJson = Schema.fromJsonString(ScheduledTask);
 export const encodePendingTask = Schema.encodeEffect(PendingTaskJson);
 export const decodePendingTask = Schema.decodeUnknownEffect(PendingTaskJson);
+
 const PendingRequestJson = Schema.fromJsonString(
   Schema.Struct({
     method: Schema.String,
@@ -122,7 +140,9 @@ const PendingRequestJson = Schema.fromJsonString(
     bodyText: Schema.String,
   }),
 );
+
 const encodePendingRequest = Schema.encodeEffect(PendingRequestJson);
 export const decodePendingRequest = Schema.decodeUnknownEffect(PendingRequestJson);
+
 export const dedupeError = (cause: unknown) =>
   new ScheduledTaskError({ message: "Could not persist webhook dedupe state.", cause });

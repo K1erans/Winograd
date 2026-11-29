@@ -38,6 +38,7 @@ describe("speech PCM request framing", () => {
         speechRemoveFillerWords: false,
       }),
     );
+
     const body = new Uint8Array(4 + metadata.length + 4);
     new DataView(body.buffer).setUint32(0, metadata.length, true);
     body.set(metadata, 4);
@@ -68,12 +69,14 @@ describe("resolveSpeechVocabulary", () => {
       term: `word${index}`,
       aliases: index === 0 ? ["Effect"] : [],
     }));
+
     const resolved = resolveSpeechVocabulary({
       personal,
       project: [{ term: "effect", aliases: ["a fact"] }],
       hints: ["  T3   Code ", "word1", "", "x".repeat(51), "t3 code"],
     });
-    expect(resolved.speechHints).toEqual(["Winograd"]);
+
+    expect(resolved.speechHints).toEqual(["T3 Code"]);
     expect(resolved.speechCustomWords).toHaveLength(100);
     expect(resolved.speechCustomWords.slice(0, 2)).toEqual([
       { term: "effect", aliases: ["a fact"] },
@@ -101,6 +104,7 @@ describe("chooseSetupSpeechModel", () => {
       secondsPer30s: { accelerated: 2, cpu: 3 },
     },
   });
+
   const catalog = [
     model("unrecommended", ["en", "de", "es"], true, false),
     model("english", ["en"], false, true),
@@ -173,6 +177,7 @@ describe("chooseSetupSpeechModel", () => {
       preferred,
       benchmarkTier: "accelerated",
     });
+
     expect(choice && { id: choice.model.id, language: choice.language }).toEqual(expected);
   });
 
@@ -184,6 +189,7 @@ describe("chooseSetupSpeechModel", () => {
         secondsPer30s: { accelerated: 1, cpu: 2 },
       },
     };
+
     expect(
       chooseSetupSpeechModel([...catalog, { ...best, id: "best" }], {
         benchmarkTier: "accelerated",
@@ -236,6 +242,7 @@ describe("recommendSpeechModels", () => {
       secondsPer30s: { accelerated: wait, cpu },
     },
   });
+
   const models = [
     model("balanced", { en: 4, de: 16 }, 2, 7),
     model("fast", { en: 7, de: 7 }, 1, 3),

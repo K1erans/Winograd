@@ -10,8 +10,11 @@ import {
   projectionFor,
   SKILL_INVOCATION_CURSOR_MESSAGE,
   SKILL_INVOCATION_PROMPT,
+  field,
+  replayFrame,
 } from "../shared.ts";
 import { SKILL_INVOCATION_FINAL } from "./input.ts";
+import { Predicate } from "effect";
 
 export function assertSkillInvocationCursorOutput(
   result: OrchestratorV2ScenarioResult,
@@ -19,9 +22,12 @@ export function assertSkillInvocationCursorOutput(
 ) {
   const sentMessages = transcript.entries.flatMap((entry) => {
     if (entry.type !== "expect_outbound") return [];
-    const frame = entry.frame as { readonly type?: unknown; readonly message?: unknown };
-    return frame.type === "run.start" && typeof frame.message === "string" ? [frame.message] : [];
+    const frame = replayFrame(entry);
+    const message = field(frame, "message");
+
+    return field(frame, "type") === "run.start" && Predicate.isString(message) ? [message] : [];
   });
+
   assert.lengthOf(sentMessages, 1);
   assert.isTrue(
     sentMessages[0]?.startsWith(`${SKILL_INVOCATION_CURSOR_MESSAGE}\n\n`),

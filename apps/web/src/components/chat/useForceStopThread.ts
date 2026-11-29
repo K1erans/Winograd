@@ -13,27 +13,35 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toastManager } from "../ui/toast";
+import { Predicate } from "effect";
 
 /** Force stop for an agent that no longer answers Stop; shared by every place that offers it. */
 export function useForceStopThread(environmentId: EnvironmentId) {
   const forceStop = useAtomCommand(orchestrationEnvironment.forceStopThread);
+
   const permitted = useAtomValue(
     orchestrationEnvironment.forceStopThread.permissionAtom(environmentId),
   );
+
   const supported =
     useServerConfigs().get(environmentId)?.environment.capabilities.threadForceStop === true;
+
   const canForceStop = permitted && supported;
   const [stoppingThreadId, setStoppingThreadId] = useState<ThreadId | null>(null);
+
   /** Pass the run that ignored Stop, so a Force stop left open cannot hit a newer run. */
   const forceStopThread = async (threadId: ThreadId, runId?: RunId) => {
     if (!canForceStop || stoppingThreadId !== null) return;
     setStoppingThreadId(threadId);
+
     const result = await forceStop({
       environmentId,
       input: runId === undefined ? { threadId } : { threadId, runId },
     });
+
     setStoppingThreadId(null);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       if (isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
       toastManager.add({
@@ -41,15 +49,19 @@ export function useForceStopThread(environmentId: EnvironmentId) {
         title: m(msg("Could not force stop the agent")),
         description: thrownErrorMessage(error, m) ?? undefined,
       });
+
       return;
     }
+
     const others = result.value.sharedWithThreadIds.length;
+
     if (result.value.outcome === "releasing") {
       toastManager.add({
         type: "info",
         title: m(msg("Turn stopped; the agent is still shutting down")),
       });
     }
+
     if (result.value.outcome === "shared") {
       toastManager.add({
         type: "info",
@@ -63,5 +75,6 @@ export function useForceStopThread(environmentId: EnvironmentId) {
       });
     }
   };
+
   return { canForceStop, stoppingThreadId, forceStopThread };
 }

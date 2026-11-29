@@ -177,6 +177,7 @@ const make = Effect.gen(function* () {
             minutes: MANAGED_TUNNEL_PENDING_WINDOW_MINUTES,
           }),
         );
+
         const countSlots = (environment: typeof eq) =>
           db
             .select({ slots: count() })
@@ -193,7 +194,9 @@ const make = Effect.gen(function* () {
                   }),
               ),
             );
+
         const activeTunnels = yield* countSlots(ne);
+
         if (activeTunnels < baseMaxTunnels) return yield* reserve;
 
         // An environment that already holds a counted slot relinks without asking T3 Chat,
@@ -206,6 +209,7 @@ const make = Effect.gen(function* () {
           t3Chat.available && override === null
             ? Math.max(baseMaxTunnels, yield* t3ChatTunnelLimit(input.userId))
             : baseMaxTunnels;
+
         if (activeTunnels >= maxTunnels) {
           return yield* new ManagedTunnelLimitExceeded({
             userId: input.userId,
@@ -214,6 +218,7 @@ const make = Effect.gen(function* () {
             activeTunnels,
           });
         }
+
         return yield* reserve;
       });
 

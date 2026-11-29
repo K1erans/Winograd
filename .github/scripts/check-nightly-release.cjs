@@ -2,19 +2,23 @@ const MINIMUM_RELEASE_GAP_MS = 6 * 60 * 60 * 1000;
 
 function repositoryDefaultBranch(context) {
   const branch = context.payload.repository?.default_branch;
+
   if (!branch) {
     throw new Error("GitHub did not provide the repository default branch.");
   }
+
   return branch;
 }
 
 async function assertCommitOnDefaultBranch({ github, context, sha }) {
   const defaultBranch = repositoryDefaultBranch(context);
+
   const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({
     ...context.repo,
     basehead: `${sha}...${defaultBranch}`,
     per_page: 1,
   });
+
   if (comparison.status !== "ahead" && comparison.status !== "identical") {
     throw new Error(
       `Release commit ${sha} is not contained in ${defaultBranch} (${comparison.status}).`,
@@ -24,11 +28,13 @@ async function assertCommitOnDefaultBranch({ github, context, sha }) {
 
 async function assertReleaseSource({ github, context, releaseChannel }) {
   if (releaseChannel === "preview") return;
+
   if (releaseChannel !== "stable" && releaseChannel !== "nightly") {
     throw new Error(`Unsupported release channel: ${releaseChannel}`);
   }
 
   const defaultBranch = repositoryDefaultBranch(context);
+
   if (context.eventName === "workflow_dispatch" && context.ref !== `refs/heads/${defaultBranch}`) {
     throw new Error(
       `${releaseChannel} releases must be dispatched from ${defaultBranch}; selected ${context.ref}. Use the preview channel for branch builds.`,
@@ -59,18 +65,23 @@ const RELEASES_QUERY = `
 async function findLatestNightly({ github, context, isSettled = () => false }) {
   let latest;
   let cursor = null;
+
   do {
     const { repository } = await github.graphql(RELEASES_QUERY, { ...context.repo, cursor });
     const { nodes, pageInfo } = repository.releases;
+
     for (const release of nodes) {
       if (release.isDraft || !release.publishedAt || !isNightlyTag(release.tagName)) continue;
+
       if (!latest || Date.parse(release.publishedAt) > Date.parse(latest.publishedAt)) {
         latest = release;
       }
     }
+
     if (latest && isSettled(latest)) return latest;
     cursor = pageInfo.hasNextPage ? pageInfo.endCursor : null;
   } while (cursor);
+
   return latest;
 }
 
@@ -81,12 +92,15 @@ async function shouldReleaseNightly({ github, context, core, now = Date.now() })
 
   if (!lastNightly) {
     core.info("No published nightly found. Proceeding with release.");
+
     return true;
   }
 
   const tag = lastNightly.tagName;
+
   if (isInGap(lastNightly)) {
     core.info(`Nightly ${tag} was published less than six hours ago. Skipping.`);
+
     return false;
   }
 
@@ -95,17 +109,21 @@ async function shouldReleaseNightly({ github, context, core, now = Date.now() })
     basehead: `${tag}...${context.sha}`,
     per_page: 1,
   });
+
   if (comparison.status !== "ahead") {
     core.info(`Candidate commit is ${comparison.status} relative to ${tag}. Skipping.`);
+
     return false;
   }
 
   core.info(`New commits since ${tag}, and the six-hour gap has passed.`);
+
   return true;
 }
 
 async function resolveLatestNightlyCommit({ github, context, core }) {
   const lastNightly = await findLatestNightly({ github, context });
+
   if (!lastNightly) {
     throw new Error("No published nightly found. Stable releases build the latest nightly commit.");
   }
@@ -113,11 +131,13 @@ async function resolveLatestNightlyCommit({ github, context, core }) {
   const tag = lastNightly.tagName;
   const { data: commit } = await github.rest.repos.getCommit({ ...context.repo, ref: tag });
   const version = /^(?:nightly-)?v(\d+\.\d+\.\d+)-nightly\./.exec(tag)?.[1];
+
   if (!version) {
     throw new Error(`Cannot derive a stable version from nightly tag ${tag}.`);
   }
 
   core.info(`Latest nightly ${tag} shipped ${commit.sha} as a preview of ${version}.`);
+
   return { tag, sha: commit.sha, version };
 }
 
@@ -131,6 +151,7 @@ async function readNightlyUpdateFeed({
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   const latest = await findLatestNightly({ github, context });
+
   if (!latest) return {};
 
   const base = `https://github.com/${context.repo.owner}/${context.repo.repo}`;
@@ -138,16 +159,21 @@ async function readNightlyUpdateFeed({
   // GitHub outage must not look like one.
   // Node waits five minutes for a stalled response, which is this job's whole time limit.
   const signal = () => AbortSignal.timeout(30_000);
+
   const pointer = await fetch(`${base}/releases/download/update-feed/nightly.json`, {
     signal: signal(),
   });
+
   if (!pointer.ok && pointer.status !== 404) {
     throw new Error(`The update-feed pointer answered HTTP ${pointer.status}.`);
   }
+
   let pointerTag;
+
   if (pointer.ok) {
     // A body that fails to arrive throws here; only one that is not JSON counts as malformed.
     const body = await pointer.text();
+
     try {
       pointerTag = JSON.parse(body)?.tag_name;
     } catch {}
@@ -159,18 +185,24 @@ async function readNightlyUpdateFeed({
     try {
       const feed = await fetch(`${base}/releases.atom`, { signal: signal() });
       const body = feed.ok ? await feed.text() : "";
+
       if (!/<feed[\s>]/.test(body)) return {};
+
       const feedTags = Array.from(body.matchAll(/href="[^"]*\/releases\/tag\/([^"]+)"/g), (match) =>
         decodeURIComponent(match[1]),
       );
+
       const feedNightly = feedTags.find((tag) => /^v?\d+\.\d+\.\d+-nightly\./.test(tag));
+
       return { feedTags, feedNightly };
     } catch {
       return {};
     }
   };
+
   // The feed can lag a release published seconds ago, so read it again before calling it hidden.
   let feed = await readFeed();
+
   for (let retry = 0; retry < 3 && feed.feedTags && feed.feedNightly !== latest.tagName; retry++) {
     await sleep(30_000);
     feed = await readFeed();

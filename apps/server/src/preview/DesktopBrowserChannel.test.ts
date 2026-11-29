@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeStream from "@effect/platform-node/NodeStream";
 import { expect, it } from "@effect/vitest";
+import type { DesktopBrowserEvent } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -12,6 +13,7 @@ import * as ServerConfig from "../config.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 
 vi.mock("@effect/platform-node/NodeStream", () => ({ fromReadable: vi.fn() }));
+
 vi.mock("node:net", () => ({
   Socket: class {
     destroy() {}
@@ -26,7 +28,8 @@ it.effect("protects unknown desktop visibility until an explicit hidden report a
     yield* Effect.gen(function* () {
       const channel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
       const key = { threadId: "thread-1", tabId: "tab-1" };
-      const send = (event: object) =>
+
+      const send = (event: DesktopBrowserEvent) =>
         Queue.offer(input, new TextEncoder().encode(`${JSON.stringify(event)}\n`));
 
       expect(channel.isShown(key)).toBe(true);
@@ -75,7 +78,8 @@ it.live("closes a tab's relay connection when the desktop detaches the tab", () 
     yield* Effect.gen(function* () {
       const channel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
       const key = { threadId: "thread-1", tabId: "tab-1" };
-      const send = (event: object) =>
+
+      const send = (event: DesktopBrowserEvent) =>
         Queue.offer(input, new TextEncoder().encode(`${JSON.stringify(event)}\n`));
 
       yield* send({ type: "attached", ...key });
@@ -83,9 +87,11 @@ it.live("closes a tab's relay connection when the desktop detaches the tab", () 
       const url = yield* channel.endpoint(key);
       const socket = new WebSocket(url);
       yield* Effect.addFinalizer(() => Effect.sync(() => socket.close()));
+
       const closed = new Promise<void>((resolve) =>
         socket.addEventListener("close", () => resolve()),
       );
+
       yield* Effect.promise(
         () => new Promise<void>((resolve) => socket.addEventListener("open", () => resolve())),
       );

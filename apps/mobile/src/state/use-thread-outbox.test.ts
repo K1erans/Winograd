@@ -6,6 +6,7 @@ import type { QueuedThreadMessage } from "./thread-outbox-model";
 
 vi.mock("./thread-outbox", async () => {
   const { Atom } = await import("effect/reactivity");
+
   return {
     threadOutboxManager: {
       queuedMessagesByThreadKeyAtom: Atom.make<
@@ -14,7 +15,9 @@ vi.mock("./thread-outbox", async () => {
     },
   };
 });
+
 vi.mock("./atom-registry", () => ({ appAtomRegistry: undefined }));
+
 vi.mock("./shell", () => ({ environmentShell: {} }));
 
 import { threadOutboxManager } from "./thread-outbox";
@@ -22,21 +25,26 @@ import { queuedThreadKeysAtom } from "./use-thread-outbox";
 
 it("retains queue membership while chat lists are hidden and follows queued messages", () => {
   const scheduled = new Set<() => void>();
+
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
       scheduled.add(task);
+
       return () => {
         scheduled.delete(task);
       };
     },
   });
+
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
+
   const flush = () => {
     for (const task of scheduled) {
       scheduled.delete(task);
       task();
     }
   };
+
   const release = registry.mount(queuedThreadKeysAtom);
   const initial = registry.get(queuedThreadKeysAtom);
   expect([...initial]).toEqual([]);
@@ -53,6 +61,7 @@ it("retains queue membership while chat lists are hidden and follows queued mess
     attachments: [],
     createdAt: "2026-10-29T12:00:00.000Z",
   };
+
   registry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {
     "environment-1:thread-1": [message],
     "environment-1:new-thread": [

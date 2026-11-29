@@ -20,11 +20,13 @@ export async function openDiscoveredPort<E>(input: {
     previewRuntimeFor(input.threadRef.environmentId) === "server"
       ? input.port.url
       : resolveDiscoveredServerUrl(input.threadRef.environmentId, input.port.url);
+
   const result = await openPreviewSession({
     openPreview: input.openPreview,
     threadRef: input.threadRef,
     url: resolvedUrl,
   });
+
   return mapAtomCommandResult(result, (snapshot) => {
     recordVisitForThread(input.threadRef, input.port.url);
     useRightPanelStore.getState().openBrowser(input.threadRef, snapshot.tabId);

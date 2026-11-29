@@ -1,7 +1,9 @@
 import { expect, it, vi } from "vite-plus/test";
 
 vi.mock("react-native", () => ({ View: () => null }));
+
 vi.mock("expo", () => ({ requireNativeView: vi.fn() }));
+
 vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
 
 import {
@@ -9,7 +11,10 @@ import {
   pullRequestDiffInitialPosition,
 } from "./pullRequestDiffDebug";
 import { createReviewDiffHighlightScheduler } from "../review/reviewDiffHighlightScheduler";
-import type { NativeReviewDiffViewProps } from "../diffs/nativeReviewDiffSurface";
+import type {
+  NativeReviewDiffDebugPayload,
+  NativeReviewDiffViewProps,
+} from "../diffs/nativeReviewDiffSurface";
 
 it("enters at a file header without changing guide focus positioning", () => {
   expect(pullRequestDiffInitialPosition("last-file", -1)).toEqual({
@@ -35,15 +40,21 @@ it.each([true, false])(
     const scheduler = createReviewDiffHighlightScheduler(sourceRequest);
     const scrollToFile = vi.fn(async () => {});
     const loadMore = vi.fn();
+
     const onDebug: NonNullable<NativeReviewDiffViewProps["onDebug"]> = ({ nativeEvent }) => {
-      if (nativeEvent.message === "visible-range")
+      if (nativeEvent.message === "visible-range") {
+        // SAFETY: every visible-range event this test emits carries numeric row indexes.
         scheduler.update({
           firstRowIndex: nativeEvent.firstRowIndex as number,
           lastRowIndex: nativeEvent.lastRowIndex as number,
         });
+      }
     };
+
     let lastShownRowIndex = 999;
-    const emit = (nativeEvent: Record<string, unknown>) =>
+
+    const emit = (nativeEvent: NativeReviewDiffDebugPayload) =>
+      // SAFETY: the debug handler only reads `nativeEvent` from the synthetic event.
       handlePullRequestDiffDebugEvent({ nativeEvent } as Parameters<typeof onDebug>[0], {
         rowCount: 1000,
         lastShownRowIndex,
@@ -56,6 +67,7 @@ it.each([true, false])(
         onDebug,
         loadMore,
       });
+
     try {
       const position = pullRequestDiffInitialPosition("last-file", -1);
       emit({ message: "rows-decoded", rows: 1000 });

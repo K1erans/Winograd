@@ -18,10 +18,13 @@ export function parseLegacyNewTaskDraftKey(
   if (!isNewTaskDraftKey(draftKey)) {
     return null;
   }
+
   const scope = draftKey.slice(NEW_TASK_DRAFT_PREFIX.length);
   const separator = scope.lastIndexOf(":");
+
   if (separator <= 0 || separator === scope.length - 1) {
     return null;
   }
+
   return { environmentId: scope.slice(0, separator), projectId: scope.slice(separator + 1) };
 }

@@ -39,15 +39,19 @@ const { values } = NodeUtil.parseArgs({
     initial: { type: "boolean", default: false },
   },
 });
+
 if (!values.model || !values.out)
   throw new Error("Use --model <configured-model> --out <directory>.");
+
 for (const id of values.case ?? []) {
   if (!threadTitleEvaluationCases.some((fixture) => fixture.id === id)) {
     throw new Error(`Unknown case id: ${id}.`);
   }
 }
+
 const model = values.model;
 const outputDirectory = values.out;
+
 const Results = Schema.fromJsonString(
   Schema.Array(
     Schema.Struct({
@@ -58,6 +62,7 @@ const Results = Schema.fromJsonString(
     }),
   ),
 );
+
 const decodeResults = Schema.decodeUnknownEffect(Results);
 const decodeSettings = Schema.decodeUnknownEffect(CodexSettings);
 const encodeReport = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -67,51 +72,74 @@ await Effect.runPromise(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-title-evaluation-" });
+
     const generation = yield* CodexTextGeneration.makeCodexTextGeneration(
       yield* decodeSettings({}),
     );
+
     const baseline = values.baseline
       ? yield* fs.readFileString(values.baseline).pipe(Effect.flatMap(decodeResults))
       : [];
+
     const results = [];
     const review = [];
     const answerKey = [];
+
     for (const fixture of threadTitleEvaluationCases) {
       if (values.case?.length && !values.case.includes(fixture.id)) continue;
       const previous = baseline.find((entry) => entry.id === fixture.id);
+
       if (values.baseline && !previous) throw new Error(`Baseline is missing ${fixture.id}.`);
+
       const firstMessage: ThreadTitleMessage | undefined = fixture.messages.find(
         (message) => message.role === "user",
       );
+
       if (!firstMessage) throw new Error(`Fixture ${fixture.id} has no user message.`);
       const context = formatThreadTitleContext(fixture.messages);
       const message = values.initial ? firstMessage.text : context.message;
       const attachments = values.initial ? firstMessage.attachments : context.attachments;
+
       const [elapsed, { generated, linkedContextDigest }] = yield* Effect.gen(function* () {
         const linkedContext = yield* ThreadTitleLinks.resolveThreadTitleLinks({
           cwd,
           message,
         });
+
         const linkedContextDigest = NodeCrypto.createHash("sha256")
           .update(linkedContext ?? "")
           .digest("hex");
+
         if (previous && previous.linkedContextDigest !== linkedContextDigest) {
           throw new Error(
             `Linked context changed for ${fixture.id}. Record a new baseline before comparing titles.`,
           );
         }
-        const generated = yield* generation.generateThreadTitle({
+
+        type MutableTitleInput = {
+          -readonly [K in keyof Parameters<typeof generation.generateThreadTitle>[0]]: Parameters<
+            typeof generation.generateThreadTitle
+          >[0][K];
+        };
+
+        const titleInput: MutableTitleInput = {
           cwd,
           message,
-          ...("projectTitle" in fixture ? { projectTitle: fixture.projectTitle } : {}),
-          ...("instructions" in fixture ? { instructions: fixture.instructions } : {}),
           previousTitle: values.initial ? undefined : fixture.previousTitle,
           attachments,
           linkedContext,
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model },
-        });
+        };
+
+        if ("projectTitle" in fixture) titleInput.projectTitle = fixture.projectTitle;
+
+        if ("instructions" in fixture) titleInput.instructions = fixture.instructions;
+
+        const generated = yield* generation.generateThreadTitle(titleInput);
+
         return { generated, linkedContextDigest };
       }).pipe(Effect.timed);
+
       const oldTitle = previous?.title ?? fixture.previousTitle;
       const newFirst = NodeCrypto.randomInt(2) === 0;
       results.push({
@@ -134,7 +162,9 @@ await Effect.runPromise(
       });
       answerKey.push({ id: fixture.id, candidate: newFirst ? "A" : "B" });
     }
+
     yield* fs.makeDirectory(outputDirectory, { recursive: true });
+
     for (const [name, report] of [
       ["results", results],
       ["review", review],
@@ -145,6 +175,7 @@ await Effect.runPromise(
         yield* encodeReport(report),
       );
     }
+
     yield* Effect.log(
       `Wrote ${results.length} cases to ${outputDirectory}. Score review.json before opening answer-key.json. Latency is in results.json.`,
     );

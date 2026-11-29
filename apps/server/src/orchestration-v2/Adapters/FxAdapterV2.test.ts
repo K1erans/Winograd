@@ -33,8 +33,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   decodeAcpReplayTranscript,
-  makeAcpReplayCompletenessAssertion,
-  makeAcpReplayRuntime,
+  createAcpReplayCompletenessAssertion,
+  createAcpReplayRuntime,
 } from "./AcpAdapterV2.testkit.ts";
 
 const testLayer = Layer.mergeAll(
@@ -49,22 +49,26 @@ const testLayer = Layer.mergeAll(
 
 const SESSION_ID = "fx-session-01";
 const ENABLED_FX_SETTINGS = Schema.decodeSync(FxSettings)({ enabled: true });
+
 /** The model `fx status --json` reports in the thread's folder, on the gateway. */
 const FX_DEFAULT_MODEL = "anthropic/claude-opus-5.5";
 const NAMED_MODEL = "anthropic/claude-sonnet-5.5";
 const CUSTOM_MODEL = "openai/gpt-6.1-sol";
 const CODEX_MODEL = "gpt-6.1-sol";
 const FX_0_0_13_MODES = ["code", "ask"];
+
 /** fx 0.0.14+, after vercel-labs/fx#1189. */
 const FX_MAIN_MODES = ["auto", "ask", "full-access"];
 
-type Frame = Record<string, unknown>;
-const outbound = (method: string, params: unknown = "<any>"): Frame => ({
+type Frame = Schema.JsonObject;
+
+const outbound = (method: string, params: Schema.Json = "<any>") => ({
   type: "expect_outbound",
   label: method,
   frame: { kind: "request", method, params },
 });
-const answer = (method: string, result: unknown): Frame => ({
+
+const answer = (method: string, result: Schema.Json) => ({
   type: "emit_inbound",
   label: `${method}.result`,
   frame: { kind: "response", method, result },
@@ -140,7 +144,7 @@ const initialize: ReadonlyArray<Frame> = [
 const setConfig = (
   configId: string,
   value: string,
-  configAfter: ReadonlyArray<unknown>,
+  configAfter: ReadonlyArray<Schema.Json>,
 ): ReadonlyArray<Frame> => [
   outbound("session/set_config_option", { sessionId: SESSION_ID, configId, value }),
   answer("session/set_config_option", { configOptions: configAfter }),
@@ -165,10 +169,14 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const replayDir = yield* fileSystem.makeTempDirectoryScoped({
     prefix: `t3-fx-${input.scenario}-`,
   });
+
   const statusPath = path.join(replayDir, "status.json");
+
+  // SAFETY: decodeAcpReplayTranscript validates the fixture frames against the replay schema.
   const transcript = yield* decodeAcpReplayTranscript(
     {
       provider: FX_DRIVER_KIND,
@@ -179,7 +187,9 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
     },
     FX_DRIVER_KIND,
   );
+
   const instanceId = ProviderInstanceId.make(`fx-${input.scenario}`);
+
   const adapter = yield* makeFxAdapterV2({
     instanceId,
     settings: ENABLED_FX_SETTINGS,
@@ -192,7 +202,7 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
           ? { backend: input.defaultBackend ?? "gateway", model: FX_DEFAULT_MODEL }
           : undefined,
       ),
-    makeRuntime: makeAcpReplayRuntime({
+    makeRuntime: createAcpReplayRuntime({
       transcript,
       statusPath,
       scriptPath: yield* path.fromFileUrl(
@@ -202,27 +212,42 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
       fileSystem,
     }),
   });
+
   const threadId = ThreadId.make(`thread-fx-${input.scenario}`);
+
   // The thread's effort matches the session's, so no effort write is scripted.
   const selectionOn = (model: string) => ({
     instanceId,
     model,
     options: [{ id: "effort", value: "xhigh" }, ...(input.modeOptions ?? [])],
   });
+
   const modelSelection = selectionOn(input.model ?? "default");
+
   const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
     runtimeMode: input.runtimeMode,
     interactionMode: "default",
     cwd: replayDir,
   });
+
   yield* Effect.gen(function* () {
-    const session = yield* adapter.openSession({
-      threadId,
-      providerSessionId: ProviderSessionId.make(`provider-session-fx-${input.scenario}`),
-      modelSelection,
-      runtimePolicy,
-      ...(input.loadSessionId === undefined ? {} : { initialNativeThreadId: input.loadSessionId }),
-    });
+    const session = yield* adapter.openSession(
+      input.loadSessionId === undefined
+        ? {
+            threadId,
+            providerSessionId: ProviderSessionId.make(`provider-session-fx-${input.scenario}`),
+            modelSelection,
+            runtimePolicy,
+          }
+        : {
+            threadId,
+            providerSessionId: ProviderSessionId.make(`provider-session-fx-${input.scenario}`),
+            modelSelection,
+            runtimePolicy,
+            initialNativeThreadId: input.loadSessionId,
+          },
+    );
+
     if (input.turnModel === undefined) return;
     const providerThread = yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
     const now = yield* DateTime.now;
@@ -273,7 +298,7 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
       Stream.runDrain,
     );
   }).pipe(Effect.scoped);
-  yield* makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
+  yield* createAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
 });
 
 describe("FxAdapterV2", () => {
@@ -405,11 +430,11 @@ describe("FxAdapterV2", () => {
             ...setConfig(
               "provider",
               "gateway",
-              fxConfig({
-                model: NAMED_MODEL,
-                ...(modelAvailable ? {} : { models: [NAMED_MODEL] }),
-                modes: FX_0_0_13_MODES,
-              }),
+              fxConfig(
+                modelAvailable
+                  ? { model: NAMED_MODEL, modes: FX_0_0_13_MODES }
+                  : { model: NAMED_MODEL, models: [NAMED_MODEL], modes: FX_0_0_13_MODES },
+              ),
             ),
             ...(modelAvailable
               ? [
@@ -436,6 +461,7 @@ describe("FxAdapterV2", () => {
                 )),
           ],
         }).pipe(Effect.exit);
+
         if (modelAvailable) {
           assert.isTrue(Exit.isSuccess(result));
         } else if (Exit.isFailure(result)) {

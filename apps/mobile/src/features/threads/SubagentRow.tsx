@@ -21,6 +21,7 @@ import { cn } from "../../lib/cn";
 import { useEnvironmentServerConfig, useProject, useThreadShell } from "../../state/entities";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
+import { Predicate } from "effect";
 
 type SubagentRowSubagent = Pick<
   OrchestrationV2Subagent,
@@ -46,12 +47,15 @@ export function SubagentRow(props: {
   readonly canOpenRemote?: boolean;
 }) {
   const messages = useMessages();
+
   const presentation = resolveSubagentRowPresentation(
     props.subagent,
     props.canOpenRemote,
     messages,
   );
+
   const detail = subagentCardDetail(presentation.detail);
+
   return (
     <View className="flex-row gap-3">
       <View className="h-5 justify-center">
@@ -119,36 +123,45 @@ function SubagentMetadata(props: {
   const messages = useMessages();
   // A task in a linked environment runs a provider instance of that environment.
   const config = useEnvironmentServerConfig(subagent.remoteChild?.environmentId ?? environmentId);
+
   const providers = (config?.providers ?? []).map((candidate) => {
     const rawConfig = config?.settings.providerInstances[candidate.instanceId]?.config;
-    const instanceConfig =
-      rawConfig !== null && typeof rawConfig === "object"
-        ? (rawConfig as Readonly<Record<string, unknown>>)
-        : null;
+
+    const instanceConfig = Predicate.isObject(rawConfig) ? rawConfig : null;
+
     const agentId = instanceConfig?.source === "local" ? undefined : instanceConfig?.agentId;
+
     return {
       ...candidate,
       driverKind: candidate.driver,
       accentColor: normalizeProviderAccentColor(candidate.accentColor),
-      acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
+      acpRegistryAgentId: Predicate.isString(agentId) ? agentId.trim() || undefined : undefined,
     };
   });
+
   const provider = providers.find(
     (candidate) => candidate.instanceId === subagent.providerInstanceId,
   );
+
   const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, providers);
+
   // A remote task's own driver is only a "remote" label.
   const driver =
     provider?.driver ?? (subagent.remoteChild === undefined ? subagent.driver : undefined);
+
   const parent = useThreadShell(scopeThreadRef(environmentId, subagent.threadId))?.source;
+
   const child = useThreadShell(
     subagent.childThreadId === null ? null : scopeThreadRef(environmentId, subagent.childThreadId),
   )?.source;
+
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
   );
+
   const childProject = useProject(child ? scopeProjectRef(environmentId, child.projectId) : null);
   const selection = subagent.modelSelection;
+
   const { modelLabel, modelSlug, workspace } = resolveSubagentMetadata(
     {
       model: subagent.model,
@@ -161,8 +174,10 @@ function SubagentMetadata(props: {
     },
     messages,
   );
+
   const branchLabel = messages(msg("Branch", { $context: "field label" }));
   const effort = formatSubagentEffort({ modelSlug, modelSelection: selection, provider });
+
   return (
     <View className="min-w-0 flex-row items-center gap-1.5">
       {showBadge ? (

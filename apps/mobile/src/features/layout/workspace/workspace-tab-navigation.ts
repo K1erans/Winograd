@@ -5,14 +5,18 @@ import {
 } from "../../settings/components/settings-page-targets";
 import { settingsNavigationState } from "../../settings/settings-navigation";
 import type { WorkspaceTab } from "./workspace-tabs-state";
+import { Predicate } from "effect";
 
 type RouteLike = {
   readonly name: string;
   readonly key?: string;
   readonly params?: object | undefined;
 };
+
 type ThreadSelection = NonNullable<WorkspaceSelections["threads"]>;
+
 type PullRequestSelection = NonNullable<WorkspaceSelections["pullRequests"]>;
+
 type IssueSelection = NonNullable<WorkspaceSelections["issues"]>;
 
 /** Opened when Settings has columns and none of its pages has been opened yet. */
@@ -32,10 +36,15 @@ const REMEMBERED_SETTINGS_PAGES: ReadonlySet<string> = new Set(
   SETTINGS_PAGE_TARGETS.filter((page) => page !== "SettingsProjectOverview"),
 );
 
+function isRememberedSettingsPage(page: string): page is SettingsPageTarget {
+  return REMEMBERED_SETTINGS_PAGES.has(page);
+}
+
 export function rememberedSettingsPage(selections: WorkspaceSelections): SettingsPageTarget {
   if (selections.settings === "SettingsMicrophone") return "SettingsVoice";
-  return selections.settings && REMEMBERED_SETTINGS_PAGES.has(selections.settings)
-    ? (selections.settings as SettingsPageTarget)
+
+  return selections.settings && isRememberedSettingsPage(selections.settings)
+    ? selections.settings
     : DEFAULT_SETTINGS_PAGE;
 }
 
@@ -46,30 +55,42 @@ export interface WorkspaceSelectionCheck {
   readonly issue: (selection: IssueSelection) => boolean;
 }
 
-function stringParam(params: object | undefined, key: string) {
-  const value = (params as Record<string, unknown> | undefined)?.[key];
-  return typeof value === "string" ? value : undefined;
+function stringParam(params: RouteLike["params"], key: string) {
+  if (!Predicate.hasProperty(params, key)) return undefined;
+  const value = params[key];
+
+  return Predicate.isString(value) ? value : undefined;
+}
+
+function numberParam(params: RouteLike["params"], key: string) {
+  if (!Predicate.hasProperty(params, key)) return undefined;
+  const value = params[key];
+
+  return Predicate.isNumber(value) ? value : undefined;
 }
 
 function pullRequestSelection(
-  params: object | undefined,
+  params: RouteLike["params"],
 ): Omit<PullRequestSelection, "key"> | undefined {
-  const value = params as Record<string, unknown> | undefined;
+  const environmentId = stringParam(params, "environmentId");
+  const projectId = stringParam(params, "projectId");
+  const repository = stringParam(params, "repository");
+  const number = numberParam(params, "number");
+
   if (
-    typeof value?.environmentId !== "string" ||
-    typeof value.projectId !== "string" ||
-    typeof value.repository !== "string" ||
-    typeof value.number !== "number"
+    environmentId === undefined ||
+    projectId === undefined ||
+    repository === undefined ||
+    number === undefined
   ) {
     return undefined;
   }
-  return {
-    environmentId: value.environmentId,
-    projectId: value.projectId,
-    repository: value.repository,
-    number: value.number,
-    ...(typeof value.host === "string" ? { host: value.host } : {}),
-  };
+
+  const host = stringParam(params, "host");
+
+  return host === undefined
+    ? { environmentId, projectId, repository, number }
+    : { environmentId, projectId, repository, number, host };
 }
 
 function samePullRequest(
@@ -87,18 +108,28 @@ function samePullRequest(
 
 const ISSUE_IDENTITY = ["environmentId", "projectId", "tracker", "scope", "issueKey"] as const;
 
-function issueSelection(params: object | undefined): Omit<IssueSelection, "key"> | undefined {
-  const value = params as Record<string, unknown> | undefined;
-  if (ISSUE_IDENTITY.some((key) => typeof value?.[key] !== "string")) return undefined;
-  const identity = value as Record<(typeof ISSUE_IDENTITY)[number], string>;
-  return {
-    environmentId: identity.environmentId,
-    projectId: identity.projectId,
-    tracker: identity.tracker,
-    scope: identity.scope,
-    issueKey: identity.issueKey,
-    ...(typeof value?.host === "string" ? { host: value.host } : {}),
-  };
+function issueSelection(params: RouteLike["params"]): Omit<IssueSelection, "key"> | undefined {
+  const environmentId = stringParam(params, "environmentId");
+  const projectId = stringParam(params, "projectId");
+  const tracker = stringParam(params, "tracker");
+  const scope = stringParam(params, "scope");
+  const issueKey = stringParam(params, "issueKey");
+
+  if (
+    environmentId === undefined ||
+    projectId === undefined ||
+    tracker === undefined ||
+    scope === undefined ||
+    issueKey === undefined
+  ) {
+    return undefined;
+  }
+
+  const host = stringParam(params, "host");
+
+  return host === undefined
+    ? { environmentId, projectId, tracker, scope, issueKey }
+    : { environmentId, projectId, tracker, scope, issueKey, host };
 }
 
 function sameIssue(left: IssueSelection | undefined, right: Omit<IssueSelection, "key">) {
@@ -121,6 +152,7 @@ export function workspaceSelectionsIn(
   const thread = routes.findLast((route) => route.name === "Thread");
   const environmentId = stringParam(thread?.params, "environmentId");
   const threadId = stringParam(thread?.params, "threadId");
+
   if (
     environmentId &&
     threadId &&
@@ -138,8 +170,10 @@ export function workspaceSelectionsIn(
   ) {
     next = { ...next, threadsDraft: { key: thread.key, params: thread.params } };
   }
+
   const pullRequestRoute = routes.findLast((route) => route.name === "PullRequest");
   const pullRequest = pullRequestSelection(pullRequestRoute?.params);
+
   if (
     pullRequest &&
     (!samePullRequest(next.pullRequests, pullRequest) ||
@@ -147,13 +181,17 @@ export function workspaceSelectionsIn(
   ) {
     next = { ...next, pullRequests: { ...pullRequest, key: pullRequestRoute?.key } };
   }
+
   const issueRoute = routes.findLast((route) => route.name === "Issue");
   const issue = issueSelection(issueRoute?.params);
+
   if (issue && (!sameIssue(next.issues, issue) || next.issues?.key !== issueRoute?.key)) {
     next = { ...next, issues: { ...issue, key: issueRoute?.key } };
   }
+
   const list = routes.findIndex((route) => route.name === "Settings");
   const page = list < 0 ? undefined : routes[list + 1];
+
   if (
     page &&
     REMEMBERED_SETTINGS_PAGES.has(page.name) &&
@@ -161,6 +199,7 @@ export function workspaceSelectionsIn(
   ) {
     next = { ...next, settings: page.name, settingsKey: page.key };
   }
+
   return next;
 }
 
@@ -175,13 +214,19 @@ let routeKeys = 0;
 
 /** New routes get their key here, so the caller knows which route it is about to show. */
 function keyed<Route extends RouteLike>(route: Route): Route & { readonly key: string } {
-  if (route.key !== undefined) return route as Route & { readonly key: string };
+  if (route.key !== undefined) {
+    // SAFETY: `route.key` was just checked to be defined; generics do not narrow on property checks.
+    return route as Route & { readonly key: string };
+  }
+
   routeKeys += 1;
+
   return { ...route, key: `${route.name}-workspace-${routeKeys}` };
 }
 
 // A hidden tab renders the page it would open under this key, so opening it reuses that screen.
 function keyedPage<Route extends RouteLike>(route: Route): Route & { readonly key: string } {
+  // SAFETY: the cast branch only runs when `route.key` is defined.
   return route.key === undefined
     ? { ...route, key: `${route.name}-workspace-page` }
     : (route as Route & { readonly key: string });
@@ -196,17 +241,22 @@ function detailRoute(
 ): RouteLike | undefined {
   if (tab === "threads") {
     const draft = selections.threadsDraft;
+
     if (draft) {
       return (
         state.routes.find((route) => route.key === draft.key) ?? {
           key: draft.key,
           name: "Thread",
+          // SAFETY: draft params are persisted from the Thread route's own params object.
           params: draft.params as object | undefined,
         }
       );
     }
+
     const thread = selections.threads;
+
     if (!thread || !check.thread(thread)) return undefined;
+
     return (
       state.routes.find(
         (route) =>
@@ -220,18 +270,25 @@ function detailRoute(
       }
     );
   }
+
   if (tab === "issues") {
     const issue = selections.issues;
+
     if (!issue || !check.issue(issue)) return undefined;
+
     return (
       state.routes.find((route) => {
         const shown = route.name === "Issue" ? issueSelection(route.params) : undefined;
+
         return shown !== undefined && sameIssue(issue, shown);
       }) ?? { key: issue.key, name: "Issue", params: identityOf(issue) }
     );
   }
+
   const pullRequest = selections.pullRequests;
+
   if (!pullRequest || !check.pullRequest(pullRequest)) return undefined;
+
   return (
     state.routes.find(
       (route) =>
@@ -265,28 +322,37 @@ export function workspaceTabNavigationState<
   },
 ) {
   const overlays = options.overlays ?? [];
+
   if (tab === "settings") {
     const page = options.columns ? rememberedSettingsPage(selections) : undefined;
+
     const settings = settingsNavigationState(
       state,
       page,
       undefined,
       page === selections.settings ? selections.settingsKey : undefined,
     );
+
     const [home, list, current] = settings.routes;
+
     const routes = [
       ...[home!, list!].map(keyed),
       ...(current ? [keyedPage(current)] : []),
       ...overlays,
     ];
+
     return { ...settings, index: routes.length - 1, routes };
   }
+
   const home = state.routes.find((route) => route.name === "Home") ?? { name: "Home" };
+
   const detail =
     options.columns && (tab === "threads" || tab === "pullRequests")
       ? detailRoute(state, tab, selections, options.check, options.seedPullRequest)
       : undefined;
+
   const routes = [keyed(home), ...(detail ? [keyedPage(detail)] : []), ...overlays];
+
   return { ...state, index: routes.length - 1, routes };
 }
 
@@ -304,5 +370,6 @@ export function workspaceTabPage(
   const page = workspaceTabNavigationState(state, tab, selections, options).routes.find(
     (route) => route.name !== "Home" && route.name !== "Settings",
   );
+
   return page?.key === undefined ? undefined : { ...page, key: page.key };
 }

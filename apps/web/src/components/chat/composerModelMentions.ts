@@ -1,4 +1,5 @@
 import { rankComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import type { ModelPickerSearchableModel } from "@t3tools/client-runtime/model-search";
 import type { ProviderInstanceId } from "@t3tools/contracts";
 
 import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
@@ -13,8 +14,10 @@ export function matchComposerModelItems(input: {
   readonly query: string;
 }): ComposerModelItem[] {
   const candidates: Array<{ entry: ProviderInstanceEntry; option: ModelEsque }> = [];
+
   for (const entry of input.instanceEntries) {
     if (!isProviderInstancePickerReady(entry)) continue;
+
     for (const option of input.modelOptionsByInstance.get(entry.instanceId) ?? []) {
       // The picker hides legacy models by default; skip them so they don't fill the result cap.
       if (option.isLegacy || option.isUnavailable) continue;
@@ -22,13 +25,19 @@ export function matchComposerModelItems(input: {
     }
   }
 
-  return rankComposerModelMentions(candidates, input.query, ({ entry, option }) => ({
-    name: option.name,
-    ...(option.shortName ? { shortName: option.shortName } : {}),
-    ...(option.subProvider ? { subProvider: option.subProvider } : {}),
-    driverKind: entry.driverKind,
-    providerDisplayName: entry.displayName,
-  })).map(({ entry, option }) => ({
+  return rankComposerModelMentions(candidates, input.query, ({ entry, option }) => {
+    const searchable: ModelPickerSearchableModel = {
+      name: option.name,
+      driverKind: entry.driverKind,
+      providerDisplayName: entry.displayName,
+    };
+
+    if (option.shortName) searchable.shortName = option.shortName;
+
+    if (option.subProvider) searchable.subProvider = option.subProvider;
+
+    return searchable;
+  }).map(({ entry, option }) => ({
     id: `model:${entry.instanceId}:${option.slug}`,
     type: "model",
     instanceId: entry.instanceId,

@@ -18,6 +18,7 @@ export function LinkAccessPicker({
   const labelId = useId();
   const m = useMessages();
   const selected = accessConfig[value];
+
   return (
     <div className="space-y-1.5">
       <span id={labelId} className="block text-xs font-medium">
@@ -27,7 +28,9 @@ export function LinkAccessPicker({
         value={value}
         disabled={disabled}
         onValueChange={(next) => {
-          if (next !== null) onChange(next as AuthMcpClientAccess);
+          if (next === null) return;
+          // SAFETY: every SelectItem here is valued with an AuthMcpClientAccess option.
+          onChange(next as AuthMcpClientAccess);
         }}
       >
         <SelectTrigger aria-labelledby={labelId}>
@@ -41,6 +44,7 @@ export function LinkAccessPicker({
         <SelectPopup alignItemWithTrigger={false}>
           {AuthMcpClientAccess.literals.map((option) => {
             const { label, description, icon: Icon } = accessConfig[option];
+
             return (
               <SelectItem key={option} value={option} hideIndicator>
                 <span className="grid min-w-0 gap-0.5 py-0.5">

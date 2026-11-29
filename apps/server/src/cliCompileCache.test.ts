@@ -12,6 +12,7 @@ it.live("loads the CLI with its cache settings only when the command needs it", 
     const fs = yield* FileSystem.FileSystem;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-cache-test-" });
+
     const report = `
       import { getCompileCacheDir, registerHooks } from 'node:module';
       registerHooks({ resolve(specifier, context, nextResolve) {
@@ -20,6 +21,7 @@ it.live("loads the CLI with its cache settings only when the command needs it", 
         return nextResolve(specifier, context);
       } });
     `;
+
     const run = Effect.fn("cliCompileCache.test.run")(function* (
       env: Record<string, string>,
       args: ReadonlyArray<string> = ["--help"],
@@ -46,6 +48,7 @@ it.live("loads the CLI with its cache settings only when the command needs it", 
           },
         ),
       );
+
       return yield* Effect.all(
         {
           stdout: child.stdout.pipe(Stream.decodeText(), Stream.mkString),
@@ -55,6 +58,7 @@ it.live("loads the CLI with its cache settings only when the command needs it", 
         { concurrency: "unbounded" },
       );
     }, Effect.scoped);
+
     const normal = yield* run({});
     expect(normal.exitCode).toBe(0);
     expect(normal.stderr).toContain("LOADED_CLI_MAIN");
@@ -68,12 +72,14 @@ it.live("loads the CLI with its cache settings only when the command needs it", 
     const launcherHelp = yield* run({ T3CODE_HOME: "" }, ["__service-launcher", "--help"]);
     expect(launcherHelp.exitCode).toBe(0);
     expect(launcherHelp.stderr).toContain("LOADED_CLI_MAIN");
-    expect(launcherHelp.stdout).toContain("t3 __service-launcher [flags]");
+    expect(launcherHelp.stdout).toContain("wino __service-launcher [flags]");
+
     const launcherFlags = yield* run({ T3CODE_HOME: "" }, [
       "__service-launcher",
       "--log-level",
       "debug",
     ]);
+
     expect(launcherFlags.exitCode).toBe(1);
     expect(launcherFlags.stderr).toContain("LOADED_CLI_MAIN");
     expect(launcherFlags.stderr).toContain("[service-launcher] T3CODE_HOME is required");

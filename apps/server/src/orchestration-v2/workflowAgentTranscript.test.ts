@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import type * as Schema from "effect/Schema";
 import { assert } from "vite-plus/test";
 
 import {
@@ -12,14 +13,17 @@ import {
   readWorkflowAgentTranscript,
 } from "./workflowAgentTranscript.ts";
 
-const line = (value: unknown) => `${JSON.stringify(value)}\n`;
+const line = (value: Schema.Json) => `${JSON.stringify(value)}\n`;
+
 const assistant = (uuid: string, text: string) =>
   line({
     type: "assistant",
     uuid,
     message: { role: "assistant", id: uuid, content: [{ type: "text", text }] },
   });
+
 const uuids = (lines: ReadonlyArray<unknown>) =>
+  // SAFETY: readWorkflowAgentTranscript keeps only lines whose `uuid` is a non-empty string.
   lines.map((entry) => (entry as { readonly uuid: string }).uuid);
 
 it.layer(NodeServices.layer)("readWorkflowAgentTranscript", (it) => {
@@ -30,12 +34,14 @@ it.layer(NodeServices.layer)("readWorkflowAgentTranscript", (it) => {
       const transcriptDir = NodePath.join(configDir, "projects", "test");
       yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
       const file = NodePath.join(transcriptDir, "agent-a1.jsonl");
+
       const read = (cursor = initialWorkflowAgentTranscriptCursor) =>
         readWorkflowAgentTranscript({ transcriptDir, agentId: "a1", cursor, configDir });
 
       const bookkeeping =
         line({ type: "attachment", uuid: "att", attachment: { type: "skill_listing" } }) +
         line({ type: "user", uuid: "meta", isMeta: true, message: { content: "context" } });
+
       const second = assistant("b", "second");
       NodeFS.writeFileSync(file, bookkeeping + assistant("a", "first") + second.slice(0, 20));
       const first = yield* read();

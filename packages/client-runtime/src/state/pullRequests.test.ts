@@ -12,6 +12,7 @@ import {
   type AuthSessionState,
   type PullRequestListInput,
   type PullRequestListEntry,
+  type PullRequestDetail,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
@@ -26,6 +27,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import type * as Types from "effect/Types";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
@@ -52,12 +54,25 @@ import {
   pullRequestHostAnswer,
   pullRequestPendingEditsAtom,
   pullRequestPendingEditsFor,
+  type PullRequestAnswerHandlers,
 } from "./pullRequests.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
 import { executeAtomQuery, queryPersistenceKey } from "./runtime.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
 import { PullRequestRoutingPermissions } from "../connection/pullRequestRoutingPermissions.ts";
+import { Match } from "effect";
+
+type FakeRpcMethods = {
+  readonly [Method in keyof WsRpcProtocolClient]?: (...args: never) => object;
+};
+
+// SAFETY: each test stubs only the RPC methods the code under test calls on this client.
+const fakeRpcClient = (methods: FakeRpcMethods) => methods as WsRpcProtocolClient;
+
+type RpcInput<Method extends keyof WsRpcProtocolClient> = Parameters<
+  WsRpcProtocolClient[Method]
+>[0];
 
 const trustedRouting = {
   get: () => Effect.succeed("read-write" as const),
@@ -90,46 +105,62 @@ it.effect.each([
     const inputs: unknown[] = [];
     let trusted = true;
     let disableAlternate = Effect.void;
+
     const switchedAccount =
       scenario === "preserves a local source account rejection when alternate accounts differ";
+
     const mismatch =
       scenario === "falls back before mutation when the local account differs" || switchedAccount;
+
     const ambiguous = scenario === "never retries an ambiguous mutation failure";
+
     const reading =
       scenario === "returns a fast local source read without checking alternate identities";
+
     const single = scenario === "keeps single-environment requests free of identity lookups";
+
     const localOrigin =
       scenario === "keeps a local origin ahead of another local environment" ||
       switchedAccount ||
       reading;
+
     const oldOrigin = scenario === "keeps mutations on an old origin server without retrying them";
     const oldAlternate = scenario === "skips an old alternate server before dispatching a mutation";
+
     const failure = new PullRequestOperationError({
       operation: switchedAccount ? "routeIdentity" : "runAction",
       detail: "connection lost after dispatch",
     });
+
     const clientFor = (local: boolean) => {
       const name = local ? "local" : "origin";
-      return {
+
+      return fakeRpcClient({
         [local ? WS_METHODS.pullRequestsRoutingIdentity : WS_METHODS.pullRequestsRouting]: (
-          input: unknown,
+          input: RpcInput<
+            typeof WS_METHODS.pullRequestsRoutingIdentity | typeof WS_METHODS.pullRequestsRouting
+          >,
         ) =>
           Effect.gen(function* () {
             if (local) expect(input).toEqual({ host: "github.com" });
             calls.push(`${name}:identity`);
+
             if (
               local &&
               scenario === "does not dispatch after the alternate is disabled during the probe"
             )
               yield* disableAlternate;
+
             if (
               local &&
               scenario === "does not dispatch after routing permission is revoked during the probe"
             )
               trusted = false;
+
             if ((!local && oldOrigin) || (local && oldAlternate)) {
               return yield* Effect.die(`Unknown request tag: ${WS_METHODS.pullRequestsRouting}`);
             }
+
             return {
               host: "github.com",
               provider: "github",
@@ -137,40 +168,46 @@ it.effect.each([
               accountId: local && mismatch ? "456" : "123",
             };
           }),
-        [WS_METHODS.pullRequestsRunAction]: (input: unknown) =>
+        [WS_METHODS.pullRequestsRunAction]: (
+          input: RpcInput<typeof WS_METHODS.pullRequestsRunAction>,
+        ) =>
           Effect.gen(function* () {
             calls.push(`${name}:mutation`);
             inputs.push(input);
-            if (
-              !local &&
-              switchedAccount &&
-              (input as { expectedAccountId?: string }).expectedAccountId === "123"
-            )
+
+            if (!local && switchedAccount && input.expectedAccountId === "123")
               return yield* failure;
+
             if (local && ambiguous) return yield* failure;
           }),
         [WS_METHODS.pullRequestsSummary]: (input: { allowStale?: boolean }) =>
           Effect.gen(function* () {
             calls.push(`${name}:read`);
             expect(input.allowStale).toBe(false);
+
             if (local) return yield* failure;
+
             return null;
           }),
         [WS_METHODS.pullRequestsInvalidate]: () =>
           Effect.gen(function* () {
             calls.push(`${name}:invalidate`);
+
             if (!local && stalls) {
               yield* Deferred.succeed(invalidationStalled, undefined);
+
               return yield* Effect.never;
             }
           }),
-      } as unknown as WsRpcProtocolClient;
+      });
     };
+
     const { environmentRegistry, supervisor } = yield* makeTestRuntime(
       clientFor(false),
       single ? undefined : clientFor(true),
       localOrigin,
     );
+
     disableAlternate = SubscriptionRef.update(
       environmentRegistry.entries,
       (entries) =>
@@ -182,9 +219,12 @@ it.effect.each([
         ),
     );
     const disabled = scenario === "keeps mutations on the origin when the alternate is disabled";
+
     const disabledDuringProbe =
       scenario === "does not dispatch after the alternate is disabled during the probe";
+
     if (disabled) yield* disableAlternate;
+
     const input = {
       projectId: ProjectId.make("project-1"),
       host: "github.com",
@@ -192,7 +232,9 @@ it.effect.each([
       number: 7,
       action: "merge" as const,
     };
+
     const route = createPullRequestRouter();
+
     const routed = (
       reading
         ? route(WS_METHODS.pullRequestsSummary, input)
@@ -207,24 +249,29 @@ it.effect.each([
       Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       Effect.result,
     );
+
     const result = stalls
       ? yield* Effect.gen(function* () {
           const fiber = yield* Effect.forkChild(routed);
           yield* Deferred.await(invalidationStalled);
           yield* TestClock.adjust("1 second");
+
           return yield* Fiber.join(fiber);
         })
       : yield* routed;
 
     if (switchedAccount) {
-      expect(result).toMatchObject({ _tag: "Failure", failure });
+      expect(result._tag).toBe("Failure");
+      expect(result).toMatchObject({ failure });
       expect(calls.filter((call) => call.endsWith(":mutation"))).toEqual(["origin:mutation"]);
       expect(inputs).toEqual([{ ...input, expectedAccountId: "123" }]);
     } else if (ambiguous) {
-      expect(result).toMatchObject({ _tag: "Failure", failure });
+      expect(result._tag).toBe("Failure");
+      expect(result).toMatchObject({ failure });
       expect(calls.filter((call) => call.endsWith(":mutation"))).toEqual(["local:mutation"]);
     } else {
       expect(result._tag).toBe("Success");
+
       if (single || disabled) {
         expect(calls.filter((call) => !call.endsWith(":invalidate"))).toEqual(["origin:mutation"]);
       } else if (reading) expect(calls).toEqual(["origin:read"]);
@@ -258,8 +305,9 @@ it.effect.each([
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       let probes = 0;
+
       const clientFor = (local: boolean) =>
-        ({
+        fakeRpcClient({
           [local ? WS_METHODS.pullRequestsRoutingIdentity : WS_METHODS.pullRequestsRouting]: () =>
             Effect.gen(function* () {
               if (local === (probe === "alternate")) {
@@ -267,6 +315,7 @@ it.effect.each([
                 yield* Deferred.succeed(started, undefined);
                 yield* Deferred.await(release);
               }
+
               return {
                 host: "github.com",
                 provider: "github",
@@ -275,11 +324,13 @@ it.effect.each([
               };
             }),
           [WS_METHODS.pullRequestsSummary]: () => Effect.succeed(null),
-        }) as unknown as WsRpcProtocolClient;
+        });
+
       const { environmentRegistry, supervisor } = yield* makeTestRuntime(
         clientFor(false),
         clientFor(true),
       );
+
       const read = () =>
         createPullRequestRouter()(WS_METHODS.pullRequestsSummary, {
           projectId: ProjectId.make("project-1"),
@@ -290,6 +341,7 @@ it.effect.each([
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
           Effect.provideService(PullRequestRoutingPermissions, trustedRouting),
         );
+
       const first = yield* read().pipe(Effect.forkChild);
       yield* Deferred.await(started);
       const waiter = yield* read().pipe(Effect.forkChild);
@@ -312,8 +364,9 @@ it.effect.each(["revoked", "disabled"] as const)(
       const reads: string[] = [];
       let trusted = true;
       let probes = 0;
+
       const clientFor = (local: boolean) =>
-        ({
+        fakeRpcClient({
           [local ? WS_METHODS.pullRequestsRoutingIdentity : WS_METHODS.pullRequestsRouting]: () =>
             Effect.gen(function* () {
               if (local) {
@@ -321,6 +374,7 @@ it.effect.each(["revoked", "disabled"] as const)(
                 yield* Deferred.succeed(started, undefined);
                 yield* Deferred.await(release);
               }
+
               return {
                 host: "github.com",
                 provider: "github",
@@ -331,13 +385,16 @@ it.effect.each(["revoked", "disabled"] as const)(
           [WS_METHODS.pullRequestsSummary]: () =>
             Effect.sync(() => {
               reads.push(local ? "local" : "origin");
+
               return null;
             }),
-        }) as unknown as WsRpcProtocolClient;
+        });
+
       const { environmentRegistry, supervisor } = yield* makeTestRuntime(
         clientFor(false),
         clientFor(true),
       );
+
       const readers = yield* Effect.all(
         Array.from({ length: 2 }, () =>
           createPullRequestRouter()(WS_METHODS.pullRequestsSummary, {
@@ -356,8 +413,10 @@ it.effect.each(["revoked", "disabled"] as const)(
         }),
         Effect.forkChild,
       );
+
       yield* Deferred.await(started);
       yield* Effect.yieldNow;
+
       if (change === "revoked") trusted = false;
       else
         yield* SubscriptionRef.update(
@@ -384,17 +443,20 @@ it.effect.each(["origin", "alternate"] as const)(
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       const probes: string[] = [];
+
       const clientFor = (local: boolean, replacement = false) =>
-        ({
+        fakeRpcClient({
           [local ? WS_METHODS.pullRequestsRoutingIdentity : WS_METHODS.pullRequestsRouting]: () =>
             Effect.gen(function* () {
               if (local === (reconnected === "alternate")) {
                 probes.push(replacement ? "new" : "old");
+
                 if (!replacement) {
                   yield* Deferred.succeed(started, undefined);
                   yield* Deferred.await(release);
                 }
               }
+
               return {
                 host: "github.com",
                 provider: "github",
@@ -403,11 +465,13 @@ it.effect.each(["origin", "alternate"] as const)(
               };
             }),
           [WS_METHODS.pullRequestsSummary]: () => Effect.succeed(null),
-        }) as unknown as WsRpcProtocolClient;
+        });
+
       const { environmentRegistry, supervisor, localSupervisor } = yield* makeTestRuntime(
         clientFor(false),
         clientFor(true),
       );
+
       const read = () =>
         createPullRequestRouter()(WS_METHODS.pullRequestsSummary, {
           projectId: ProjectId.make("project-1"),
@@ -418,6 +482,7 @@ it.effect.each(["origin", "alternate"] as const)(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
           Effect.provideService(PullRequestRoutingPermissions, trustedRouting),
         );
+
       const first = yield* read().pipe(Effect.forkChild);
       yield* Deferred.await(started);
       yield* SubscriptionRef.set(
@@ -439,7 +504,9 @@ it.effect("forgets routed viewed marks when a viewed-files batch fails", () =>
       repository: "acme/web",
       number: 7,
     };
+
     const invalidations: { environment: string; input: unknown }[] = [];
+
     const identity = () =>
       Effect.succeed({
         host: reference.host,
@@ -447,26 +514,33 @@ it.effect("forgets routed viewed marks when a viewed-files batch fails", () =>
         accountId: "123",
         viewer: "maria-rcks",
       });
+
     const clientFor = (environment: string) =>
-      ({
+      fakeRpcClient({
         [WS_METHODS.pullRequestsRouting]: identity,
         [WS_METHODS.pullRequestsRoutingIdentity]: identity,
         [WS_METHODS.pullRequestsFilesViewed]: () =>
           Effect.succeed({ files: [{ path: "a.ts", state: "unviewed" }], truncated: false }),
         // The host may have applied part of the batch before refusing the rest.
         [WS_METHODS.pullRequestsSetFilesViewed]: () => Effect.fail("second path refused"),
-        [WS_METHODS.pullRequestsInvalidate]: (input: unknown) =>
+        [WS_METHODS.pullRequestsInvalidate]: (
+          input: RpcInput<typeof WS_METHODS.pullRequestsInvalidate>,
+        ) =>
           Effect.sync(() => {
             invalidations.push({ environment, input });
           }),
-      }) as unknown as WsRpcProtocolClient;
+      });
+
     const { environmentRegistry, supervisor } = yield* makeTestRuntime(
       clientFor("origin"),
       clientFor("local"),
     );
+
     const route = createPullRequestRouter();
+
     const write = yield* Effect.gen(function* () {
       yield* route(WS_METHODS.pullRequestsFilesViewed, reference);
+
       return yield* Effect.exit(
         route(WS_METHODS.pullRequestsSetFilesViewed, {
           ...reference,
@@ -482,11 +556,13 @@ it.effect("forgets routed viewed marks when a viewed-files batch fails", () =>
       Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
       Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
     );
+
     expect(write._tag).toBe("Failure");
     expect(invalidations).toContainEqual({
       environment: "local",
       input: { reference: expect.objectContaining(reference), filesViewedOnly: true },
     });
+
     for (const call of invalidations) {
       expect(call.input).toMatchObject({ filesViewedOnly: true });
     }
@@ -533,6 +609,7 @@ const makeTestRuntime = Effect.fn("makeTestRuntime")(function* (
         wsBaseUrl: "ws://localhost:3774",
       })
     : TARGET;
+
   const connectionState: SupervisorConnectionState = {
     ...AVAILABLE_CONNECTION_STATE,
     desired: true,
@@ -541,6 +618,7 @@ const makeTestRuntime = Effect.fn("makeTestRuntime")(function* (
     attempt: 1,
     generation: 1,
   };
+
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: originTarget,
     state: yield* SubscriptionRef.make(connectionState),
@@ -550,17 +628,21 @@ const makeTestRuntime = Effect.fn("makeTestRuntime")(function* (
     disconnect: Effect.void,
     retryNow: Effect.void,
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
   const localTarget = new PrimaryConnectionTarget({
     environmentId: EnvironmentId.make("local-environment"),
     label: "Local environment",
     httpBaseUrl: "http://localhost:3773",
     wsBaseUrl: "ws://localhost:3773",
   });
+
   const localSupervisor = {
     ...supervisor,
     target: localTarget,
     session: yield* SubscriptionRef.make(Option.some(session(localClient ?? client))),
   };
+
+  // SAFETY: these tests only reach the registry through entries, run, runStream and followStream.
   const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
     entries: yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
       new Map([
@@ -589,6 +671,7 @@ const makeTestRuntime = Effect.fn("makeTestRuntime")(function* (
     followStream: (_environmentId, stream) =>
       Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
   } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
   const runtime = Atom.runtime(
     Layer.mergeAll(
       Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
@@ -596,10 +679,13 @@ const makeTestRuntime = Effect.fn("makeTestRuntime")(function* (
       Layer.succeed(EnvironmentQueryStore, queryStore),
     ),
   );
+
   const atoms = createPullRequestEnvironmentAtoms(runtime, onAnswer);
+
   const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
     Effect.sync(() => registry.dispose()),
   );
+
   return { runtime, atoms, registry, environmentRegistry, supervisor, localSupervisor };
 });
 
@@ -615,58 +701,69 @@ it.effect.each([
   (permission) =>
     Effect.gen(function* () {
       const calls: string[] = [];
+
       const failure = new PullRequestOperationError({
         operation: "summary",
         detail: "source failed",
       });
-      const client = {
+
+      const client = fakeRpcClient({
         [WS_METHODS.pullRequestsSummary]: (input: { allowStale?: boolean }) =>
           Effect.suspend(() => {
             calls.push("source-read");
             expect(input.allowStale).toBeUndefined();
+
             return Effect.fail(failure);
           }),
         [WS_METHODS.pullRequestsRunAction]: () =>
           Effect.sync(() => {
             calls.push("source-write");
           }),
-      } as unknown as WsRpcProtocolClient;
-      const alternate = {
+      });
+
+      const alternate = fakeRpcClient({
         [WS_METHODS.pullRequestsRoutingIdentity]: () =>
           Effect.die("untrusted environment was contacted"),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const { environmentRegistry, supervisor, localSupervisor } = yield* makeTestRuntime(
         client,
         alternate,
       );
+
       if (permission === "destination-disabled" || permission === "destination-unsupported") {
         yield* SubscriptionRef.update(
           environmentRegistry.entries,
           (entries) =>
             new Map(
-              [...entries].map(([id, entry]) => [
-                id,
-                id === TARGET.environmentId
-                  ? entry
-                  : {
-                      ...entry,
-                      enabled: permission !== "destination-disabled",
-                      ...(permission === "destination-unsupported"
-                        ? { unsupportedReason: "Protocol version mismatch" }
-                        : {}),
-                    },
-              ]),
+              [...entries].map(([id, entry]): [EnvironmentId, ConnectionCatalogEntry] => {
+                if (id === TARGET.environmentId) return [id, entry];
+
+                const changed: Types.Mutable<ConnectionCatalogEntry> = {
+                  ...entry,
+                  enabled: permission !== "destination-disabled",
+                };
+
+                if (permission === "destination-unsupported") {
+                  changed.unsupportedReason = "Protocol version mismatch";
+                }
+
+                return [id, changed];
+              }),
             ),
         );
         yield* SubscriptionRef.set(localSupervisor.session, Option.none());
       }
+
       const ref = {
         projectId: ProjectId.make("project-1"),
         repository: "private/repo",
         number: 7,
       };
+
       const request = Effect.gen(function* () {
         const route = createPullRequestRouter();
+
         if (permission !== "read-only")
           yield* route(WS_METHODS.pullRequestsSummary, ref).pipe(Effect.flip);
         yield* route(WS_METHODS.pullRequestsRunAction, { ...ref, action: "merge" });
@@ -675,6 +772,7 @@ it.effect.each([
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
       );
+
       yield* permission === "default"
         ? request
         : request.pipe(
@@ -711,16 +809,19 @@ it.effect.each(
 )("checks the current $side SSH profile before routing with $stored storage", ({ side, stored }) =>
   Effect.gen(function* () {
     const calls: string[] = [];
+
     const identity = {
       host: "github.com",
       provider: "github",
       viewer: "maria",
       accountId: "123",
     };
-    const client = {
+
+    const client = fakeRpcClient({
       [WS_METHODS.pullRequestsRouting]: () =>
         Effect.sync(() => {
           calls.push("source-probe");
+
           return identity;
         }),
       [WS_METHODS.pullRequestsRunAction]: (input: { expectedAccountId?: string }) =>
@@ -731,14 +832,17 @@ it.effect.each(
               detail: "Source guard refused.",
             });
           }
+
           calls.push("source-write");
         }),
       [WS_METHODS.pullRequestsInvalidate]: () => Effect.void,
-    } as unknown as WsRpcProtocolClient;
-    const alternate = {
+    });
+
+    const alternate = fakeRpcClient({
       [WS_METHODS.pullRequestsRoutingIdentity]: () =>
         Effect.sync(() => {
           calls.push("alternate-probe");
+
           return identity;
         }),
       [WS_METHODS.pullRequestsRunAction]: () =>
@@ -746,16 +850,20 @@ it.effect.each(
           calls.push("alternate-write");
         }),
       [WS_METHODS.pullRequestsInvalidate]: () => Effect.void,
-    } as unknown as WsRpcProtocolClient;
+    });
+
     const { environmentRegistry, supervisor } = yield* makeTestRuntime(client, alternate);
+
     const environmentId =
       side === "origin" ? TARGET.environmentId : EnvironmentId.make("local-environment");
+
     const profile = new SshConnectionProfile({
       connectionId: "ssh-1",
       environmentId,
       label: "SSH",
       target: { alias: "work", hostname: "work.example.test", username: "maria", port: 22 },
     });
+
     yield* SubscriptionRef.update(environmentRegistry.entries, (entries) =>
       new Map(entries).set(environmentId, {
         target: new SshConnectionTarget({
@@ -767,6 +875,7 @@ it.effect.each(
         enabled: true,
       }),
     );
+
     const read = Effect.suspend(() =>
       stored === "failed"
         ? Effect.fail(
@@ -788,6 +897,7 @@ it.effect.each(
                 ),
           ),
     );
+
     const route = createPullRequestRouter()(WS_METHODS.pullRequestsRunAction, {
       projectId: ProjectId.make("project-1"),
       repository: "private/repo",
@@ -799,6 +909,7 @@ it.effect.each(
       Effect.provideService(PullRequestRoutingPermissions, trustedRouting),
       Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
     );
+
     yield* stored === "unavailable"
       ? route
       : route.pipe(
@@ -821,8 +932,12 @@ it.effect.each([undefined, true, false])(
   (isDraft) =>
     Effect.gen(function* () {
       const noted = yield* Deferred.make<unknown>();
+      const draft: Types.Mutable<Partial<Pick<PullRequestDetail, "isDraft">>> = {};
+
+      if (isDraft !== undefined) draft.isDraft = isDraft;
+
       const clientFor = (local: boolean) =>
-        ({
+        fakeRpcClient({
           [local ? WS_METHODS.pullRequestsRoutingIdentity : WS_METHODS.pullRequestsRouting]: () =>
             Effect.succeed({
               host: "github.com",
@@ -840,17 +955,20 @@ it.effect.each([undefined, true, false])(
                   workspaceRoot: "/Users/local/repo",
                   title: "github title",
                   state: "closed",
-                  ...(isDraft === undefined ? {} : { isDraft }),
+                  ...draft,
                   updatedAt: "2026-10-10T01:52:36Z",
                 })
               : Effect.never,
-          [WS_METHODS.pullRequestsReportState]: (input: unknown) =>
-            Deferred.succeed(noted, input).pipe(Effect.asVoid),
-        }) as unknown as WsRpcProtocolClient;
+          [WS_METHODS.pullRequestsReportState]: (
+            input: RpcInput<typeof WS_METHODS.pullRequestsReportState>,
+          ) => Deferred.succeed(noted, input).pipe(Effect.asVoid),
+        });
+
       const { environmentRegistry, supervisor } = yield* makeTestRuntime(
         clientFor(false),
         clientFor(true),
       );
+
       const result = yield* createPullRequestRouter()(WS_METHODS.pullRequestsDetail, {
         projectId: ProjectId.make("project-1"),
         repository: "acme/web",
@@ -861,19 +979,20 @@ it.effect.each([undefined, true, false])(
         Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       );
+
       expect(result).toEqual({
         projectId: "project-1",
         projectTitle: "source project",
         workspaceRoot: "/srv/source/repo",
         title: "github title",
         state: "closed",
-        ...(isDraft === undefined ? {} : { isDraft }),
+        ...draft,
         updatedAt: "2026-10-10T01:52:36Z",
       });
       expect(yield* Deferred.await(noted)).toEqual({
         reference: { projectId: "project-1", repository: "acme/web", number: 7 },
         state: "closed",
-        ...(isDraft === undefined ? {} : { isDraft }),
+        ...draft,
       });
     }),
 );
@@ -886,12 +1005,15 @@ it.effect(
       const mutations: { environment: string; expectedAccountId: string }[] = [];
       const invalidations: { environment: string; input: unknown }[] = [];
       const identities: string[] = [];
+
       const clientFor = (local: boolean) => {
         const environment = local ? "local" : "origin";
-        return {
+
+        return fakeRpcClient({
           [local ? WS_METHODS.pullRequestsRoutingIdentity : WS_METHODS.pullRequestsRouting]: () =>
             Effect.sync(() => {
               identities.push(environment);
+
               return {
                 host: "github.com",
                 provider: "github",
@@ -904,21 +1026,26 @@ it.effect(
             Effect.sync(() => {
               mutations.push({ environment, expectedAccountId: input.expectedAccountId });
             }),
-          [WS_METHODS.pullRequestsInvalidate]: (input: unknown) =>
+          [WS_METHODS.pullRequestsInvalidate]: (
+            input: RpcInput<typeof WS_METHODS.pullRequestsInvalidate>,
+          ) =>
             Effect.sync(() => {
               invalidations.push({ environment, input });
             }),
-        } as unknown as WsRpcProtocolClient;
+        });
       };
+
       const { environmentRegistry, supervisor } = yield* makeTestRuntime(
         clientFor(false),
         clientFor(true),
       );
+
       const reference = {
         projectId: ProjectId.make("project-1"),
         repository: "acme/web",
         number: 7,
       };
+
       const hostedReference = { ...reference, host: "github.com", allowStale: false };
       const route = createPullRequestRouter();
       yield* Effect.gen(function* () {
@@ -963,16 +1090,20 @@ it.effect("keeps concurrent diff file reads on different hosts separate", () =>
     const release = yield* Latch.make();
     const started = yield* Latch.make();
     const calls: string[] = [];
-    const client = {
+
+    const client = fakeRpcClient({
       [WS_METHODS.pullRequestsDiffFileContents]: (input: { readonly host: string }) =>
         Effect.gen(function* () {
           calls.push(input.host);
           yield* started.open;
           yield* release.await;
+
           return { oldContents: "", newContents: input.host };
         }),
-    } as unknown as WsRpcProtocolClient;
+    });
+
     const { atoms, registry } = yield* makeTestRuntime(client);
+
     const input = {
       projectId: ProjectId.make("project-1"),
       repository: "acme/web",
@@ -981,6 +1112,7 @@ it.effect("keeps concurrent diff file reads on different hosts separate", () =>
       oldPath: "src/app.ts",
       newPath: "src/app.ts",
     } as const;
+
     const first = yield* Effect.forkChild(
       Effect.exit(
         atoms.diffFileContents.run(registry, {
@@ -990,7 +1122,9 @@ it.effect("keeps concurrent diff file reads on different hosts separate", () =>
       ),
       { startImmediately: true },
     );
+
     yield* started.await;
+
     const second = yield* Effect.forkChild(
       Effect.exit(
         atoms.diffFileContents.run(registry, {
@@ -1000,12 +1134,14 @@ it.effect("keeps concurrent diff file reads on different hosts separate", () =>
       ),
       { startImmediately: true },
     );
+
     yield* release.open;
 
     const results = yield* Fiber.joinAll([first, second]);
+    expect(results.map((result) => result._tag)).toEqual(["Success", "Success"]);
     expect(results).toMatchObject([
-      { _tag: "Success", value: { newContents: "github.com" } },
-      { _tag: "Success", value: { newContents: "github.example.com" } },
+      { value: { newContents: "github.com" } },
+      { value: { newContents: "github.example.com" } },
     ]);
     expect(calls).toEqual(["github.com", "github.example.com"]);
   }),
@@ -1016,7 +1152,8 @@ it.effect.each(["closed", "draft", "permission", "stack", "method"] as const)(
   (reason) =>
     Effect.gen(function* () {
       const calls: string[] = [];
-      const client = {
+
+      const client = fakeRpcClient({
         [WS_METHODS.pullRequestsDetail]: () =>
           Effect.succeed({
             state: reason === "closed" ? "closed" : "open",
@@ -1027,12 +1164,15 @@ it.effect.each(["closed", "draft", "permission", "stack", "method"] as const)(
         [WS_METHODS.pullRequestsStack]: () => Effect.succeed(reason === "stack" ? {} : null),
         [WS_METHODS.pullRequestsRunAction]: (input: { action: string }) =>
           Effect.sync(() => calls.push(input.action)),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const { atoms, registry } = yield* makeTestRuntime(client);
+
       const target = {
         environmentId: TARGET.environmentId,
         input: { projectId: ProjectId.make("project-1"), repository: "acme/web", number: 1 },
       };
+
       const merge = yield* Effect.forkChild(
         Effect.exit(
           atoms.runAction.run(registry, {
@@ -1042,6 +1182,7 @@ it.effect.each(["closed", "draft", "permission", "stack", "method"] as const)(
               action: "merge",
               resolveMergeMethod: () => {
                 if (reason === "method") throw new Error("No merge method is available.");
+
                 return "squash";
               },
             },
@@ -1049,6 +1190,7 @@ it.effect.each(["closed", "draft", "permission", "stack", "method"] as const)(
         ),
         { startImmediately: true },
       );
+
       const close = yield* Effect.forkChild(
         Effect.exit(
           atoms.runAction.run(registry, {
@@ -1058,6 +1200,7 @@ it.effect.each(["closed", "draft", "permission", "stack", "method"] as const)(
         ),
         { startImmediately: true },
       );
+
       const results = yield* Fiber.joinAll([merge, close]);
       expect(results.map((result) => result._tag)).toEqual(["Failure", "Success"]);
       expect(calls).toEqual(["close"]);
@@ -1067,7 +1210,8 @@ it.effect.each(["closed", "draft", "permission", "stack", "method"] as const)(
 it.effect("pins a quick merge to the head it judged mergeable unless the caller showed one", () =>
   Effect.gen(function* () {
     const pinned: Array<string | undefined> = [];
-    const client = {
+
+    const client = fakeRpcClient({
       [WS_METHODS.pullRequestsDetail]: () =>
         Effect.succeed({
           state: "open",
@@ -1078,8 +1222,10 @@ it.effect("pins a quick merge to the head it judged mergeable unless the caller 
         }),
       [WS_METHODS.pullRequestsRunAction]: (input: { expectedHeadSha?: string }) =>
         Effect.sync(() => void pinned.push(input.expectedHeadSha)),
-    } as unknown as WsRpcProtocolClient;
+    });
+
     const { atoms, registry } = yield* makeTestRuntime(client);
+
     const input = {
       projectId: ProjectId.make("project-1"),
       repository: "acme/web",
@@ -1087,12 +1233,14 @@ it.effect("pins a quick merge to the head it judged mergeable unless the caller 
       action: "merge" as const,
       resolveMergeMethod: () => "squash" as const,
     };
+
     for (const shown of [{}, { expectedHeadSha: "shown-head" }]) {
       yield* atoms.runAction.run(registry, {
         environmentId: TARGET.environmentId,
         input: { ...input, ...shown },
       });
     }
+
     expect(pinned).toEqual(["checked-head", "shown-head"]);
   }),
 );
@@ -1102,23 +1250,28 @@ it.effect("keeps a close batch ordered and continues after a refused close", () 
     const calls: number[] = [];
     const started = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
-    const client = {
+
+    const client = fakeRpcClient({
       [WS_METHODS.pullRequestsRunAction]: (input: { number: number; action: string }) =>
         Effect.gen(function* () {
           expect(input.action).toBe("close");
           calls.push(input.number);
+
           if (input.number === 6) {
             yield* Deferred.succeed(started, undefined);
             yield* Deferred.await(release);
           }
+
           if (input.number === 5)
             return yield* new PullRequestOperationError({
               operation: "runAction",
               detail: "You cannot close this pull request.",
             });
         }),
-    } as unknown as WsRpcProtocolClient;
+    });
+
     const { atoms, registry } = yield* makeTestRuntime(client);
+
     const batch = yield* Effect.forEach([6, 5, 4], (number) =>
       Effect.forkChild(
         Effect.exit(
@@ -1135,6 +1288,7 @@ it.effect("keeps a close batch ordered and continues after a refused close", () 
         { startImmediately: true },
       ),
     );
+
     yield* Deferred.await(started);
     expect(calls).toEqual([6]);
     yield* Deferred.succeed(release, undefined);
@@ -1150,6 +1304,7 @@ const actionReference = {
   repository: "acme/web",
   number: 1,
 };
+
 const actionReply = {
   ...actionReference,
   provider: "github",
@@ -1177,12 +1332,12 @@ const actionListEntry: PullRequestListEntry = {
   labels: [],
 };
 
-function actionReplyClient(overrides: Record<string, unknown> = {}) {
-  return {
+function actionReplyClient(overrides: FakeRpcMethods = {}) {
+  return fakeRpcClient({
     [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
     [WS_METHODS.pullRequestsRunAction]: () => Effect.succeed(actionReply),
     ...overrides,
-  } as unknown as WsRpcProtocolClient;
+  });
 }
 
 it.effect("waits for a fresh check status before clearing a workflow approval", () =>
@@ -1194,6 +1349,7 @@ it.effect("waits for a fresh check status before clearing a workflow approval", 
     const commitApproval = yield* Deferred.make<void>();
     let reads = 0;
     let approved = false;
+
     const client = actionReplyClient({
       [WS_METHODS.pullRequestsRunAction]: () =>
         Effect.gen(function* () {
@@ -1204,23 +1360,30 @@ it.effect("waits for a fresh check status before clearing a workflow approval", 
       [WS_METHODS.pullRequestsChecks]: () =>
         Effect.gen(function* () {
           if (++reads === 1) return { state: "open", checks: [], workflowApprovalsRequired: 1 };
+
           if (!approved) {
             yield* Deferred.succeed(staleReadStarted, undefined);
+
             return yield* Effect.never;
           }
+
           yield* Deferred.succeed(checksStarted, undefined);
           yield* Deferred.await(afterApproval);
+
           return { state: "open", checks: [], workflowApprovalsRequired: 0 };
         }),
     });
+
     const { atoms, registry } = yield* makeTestRuntime(client);
     const target = { environmentId: TARGET.environmentId, input: actionReference };
     const checks = atoms.checks(target);
     yield* AtomRegistry.mount(registry, checks);
     yield* AtomRegistry.getResult(registry, checks);
+
     const action = yield* atoms.runAction
       .run(registry, { ...target, input: { ...actionReference, action: "approve-workflows" } })
       .pipe(Effect.forkChild);
+
     yield* Deferred.await(approvalStarted);
     registry.refresh(checks);
     yield* Deferred.await(staleReadStarted);
@@ -1243,13 +1406,17 @@ it.effect("shows an action's reply in loaded readers and moves list rows without
   Effect.gen(function* () {
     const reads: string[] = [];
     const open = { ...actionReference, state: "open", isDraft: true, observedAt: 100 };
+
     const read = (name: string) => () =>
       Effect.sync(() => {
         reads.push(name);
+
         return open;
       });
+
     const replies: unknown[] = [];
     const listAnswers: unknown[] = [];
+
     const client = actionReplyClient({
       [WS_METHODS.pullRequestsDetail]: read("detail"),
       [WS_METHODS.pullRequestsPreview]: read("preview"),
@@ -1257,6 +1424,7 @@ it.effect("shows an action's reply in loaded readers and moves list rows without
       [WS_METHODS.pullRequestsList]: (input: { readonly state: string }) =>
         Effect.sync(() => {
           reads.push(`list:${input.state}`);
+
           return {
             entries: input.state === "merged" ? [] : [open],
             viewers: {},
@@ -1267,7 +1435,9 @@ it.effect("shows an action's reply in loaded readers and moves list rows without
           };
         }),
     });
+
     const saved = new Map<string, string>();
+
     const { atoms, registry, runtime } = yield* makeTestRuntime(
       client,
       undefined,
@@ -1281,28 +1451,36 @@ it.effect("shows an action's reply in loaded readers and moves list rows without
         save: (_environmentId, key, payload) => Effect.sync(() => void saved.set(key, payload)),
       },
     );
+
     const target = { environmentId: TARGET.environmentId, input: actionReference };
+
     const list = (input: PullRequestListInput) =>
       atoms.list({ environmentId: target.environmentId, input });
+
     const readers: ReadonlyArray<Atom.Atom<AsyncResult.AsyncResult<object, unknown>>> = [
       atoms.detail(target),
       atoms.preview(target),
       createLinkedPullRequestSummaryAtomFamily(runtime, atoms.refreshes)(target),
     ];
+
     const all = list({ state: "all" });
     const openDrafts = list({ state: "open", filters: { draft: "only" } });
     const merged = list({ state: "merged" });
+
     for (const atom of [...readers, all, openDrafts, merged]) {
       registry.mount(atom);
       yield* Effect.promise(() => executeAtomQuery(registry, atom));
     }
+
     reads.length = 0;
 
     const answer = yield* Effect.exit(
       atoms.runAction.run(registry, { ...target, input: { ...target.input, action: "merge" } }),
     );
 
-    expect(answer).toMatchObject({ _tag: "Success", value: actionReply });
+    expect(answer._tag).toBe("Success");
+    expect(answer).toMatchObject({ value: actionReply });
+
     for (const atom of readers) {
       expect(Option.getOrThrow(AsyncResult.value(registry.get(atom)))).toMatchObject({
         state: "merged",
@@ -1310,17 +1488,20 @@ it.effect("shows an action's reply in loaded readers and moves list rows without
         title: "Ship it",
       });
     }
+
     expect(Option.getOrThrow(AsyncResult.value(registry.get(all))).entries).toMatchObject([
       // The row keeps its own read time: the reply does not carry its checks or labels.
       { state: "merged", isDraft: false, observedAt: 100 },
     ]);
     expect(Option.getOrThrow(AsyncResult.value(registry.get(openDrafts))).entries).toEqual([]);
     expect(replies).toEqual([{ target, reply: actionReply }]);
+
     // A cold start paints the saved copy, so the patch must replace the saved answer.
     const summaryKey = queryPersistenceKey(
       "environment-data:pull-requests:linked-summary",
       actionReference,
     );
+
     expect(JSON.parse(saved.get(summaryKey) ?? "null")).toMatchObject({ state: "merged" });
     // Snapshot writers see the patched rows the way they see an answer.
     expect(listAnswers).toContainEqual([expect.objectContaining({ state: "merged" })]);
@@ -1337,25 +1518,30 @@ it.effect("keeps an action's reply when a refresh started before the action answ
     const started = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     const settled = yield* Deferred.make<void>();
+
     const client = actionReplyClient({
       [WS_METHODS.pullRequestsDetail]: () =>
         Effect.gen(function* () {
           reads++;
           const snapshot = { ...actionReference, state, isDraft: false, observedAt: 100 };
+
           if (reads === 2) {
             yield* Deferred.succeed(started, undefined);
             yield* Deferred.await(release).pipe(
               Effect.onExit(() => Deferred.succeed(settled, undefined)),
             );
           }
+
           return snapshot;
         }),
       [WS_METHODS.pullRequestsRunAction]: () =>
         Effect.sync(() => {
           state = "merged";
+
           return actionReply;
         }),
     });
+
     const { atoms, registry } = yield* makeTestRuntime(client);
     const target = { environmentId: TARGET.environmentId, input: actionReference };
     const detail = atoms.detail(target);
@@ -1388,15 +1574,19 @@ it.effect("keeps a list read the server's refresh started before the action repl
     const actionInputs: unknown[] = [];
     const listWaiting = Latch.makeUnsafe();
     const release = yield* Deferred.make<void>();
+
     const client = actionReplyClient({
       [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.fromPubSub(refreshEvents),
       [WS_METHODS.pullRequestsList]: () =>
         Effect.gen(function* () {
           reads++;
+
           const entries = [
             { ...actionReference, state, isDraft: false, updatedAt: actionReply.updatedAt },
           ];
+
           if (reads === 2) yield* Deferred.await(release);
+
           return {
             entries,
             viewers: {},
@@ -1406,25 +1596,31 @@ it.effect("keeps a list read the server's refresh started before the action repl
             nextCursors: {},
           };
         }),
-      [WS_METHODS.pullRequestsRunAction]: (input: unknown) =>
+      [WS_METHODS.pullRequestsRunAction]: (
+        input: RpcInput<typeof WS_METHODS.pullRequestsRunAction>,
+      ) =>
         Effect.gen(function* () {
           actionInputs.push(input);
           state = "merged";
           // The server announces its refresh before it replies.
           yield* PubSub.publish(refreshEvents, 1);
           yield* listWaiting.await;
+
           return actionReply;
         }),
     });
+
     const { atoms, registry } = yield* makeTestRuntime(client);
     const target = { environmentId: TARGET.environmentId, input: actionReference };
     const list = atoms.list({ environmentId: target.environmentId, input: { state: "all" } });
     const unmount = registry.mount(list);
     yield* Effect.addFinalizer(() => Effect.sync(unmount));
     yield* Effect.promise(() => executeAtomQuery(registry, list));
+
     const stop = registry.subscribe(list, (result) => {
       if (result.waiting) listWaiting.openUnsafe();
     });
+
     yield* Effect.addFinalizer(() => Effect.sync(stop));
 
     yield* Effect.exit(
@@ -1452,6 +1648,7 @@ it.effect("restarts a list page read sent while the action was in flight", () =>
     const pageStarted = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     const settled = yield* Deferred.make<void>();
+
     const listResult = (entries: ReadonlyArray<object>) => ({
       entries,
       viewers: {},
@@ -1460,6 +1657,7 @@ it.effect("restarts a list page read sent while the action was in flight", () =>
       truncated: false,
       nextCursors: {},
     });
+
     const client = actionReplyClient({
       [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.fromPubSub(refreshEvents),
       [WS_METHODS.pullRequestsList]: (input: PullRequestListInput) =>
@@ -1468,12 +1666,14 @@ it.effect("restarts a list page read sent while the action was in flight", () =>
             state === "open"
               ? [{ ...actionReference, state, isDraft: false, updatedAt: "2026-10-27T09:00:00Z" }]
               : [];
+
           if (input.cursors !== undefined && ++pageReads === 2) {
             yield* Deferred.succeed(pageStarted, undefined);
             yield* Deferred.await(release).pipe(
               Effect.onExit(() => Deferred.succeed(settled, undefined)),
             );
           }
+
           return listResult(input.cursors === undefined ? [] : entries);
         }),
       [WS_METHODS.pullRequestsRunAction]: () =>
@@ -1482,17 +1682,21 @@ it.effect("restarts a list page read sent while the action was in flight", () =>
           yield* Deferred.await(pageStarted);
           state = "closed";
           yield* PubSub.publish(refreshEvents, 1);
+
           return { ...actionReply, state: "closed" };
         }),
     });
+
     const { atoms, registry } = yield* makeTestRuntime(client);
     const target = { environmentId: TARGET.environmentId, input: actionReference };
     const listInput = { state: "open" } as const;
     const head = atoms.list({ environmentId: target.environmentId, input: listInput });
+
     const page = atoms.list({
       environmentId: target.environmentId,
       input: { ...listInput, cursors: { "github.example.com": "page-2" } },
     });
+
     for (const atom of [head, page]) {
       const unmount = registry.mount(atom);
       yield* Effect.addFinalizer(() => Effect.sync(unmount));
@@ -1505,6 +1709,7 @@ it.effect("restarts a list page read sent while the action was in flight", () =>
         input: { ...actionReference, action: "close" },
       }),
     ).pipe(Effect.forkScoped);
+
     yield* Deferred.await(actionSent);
     // Loading more rows re-reads a page while the close is on the wire.
     registry.refresh(page);
@@ -1522,16 +1727,20 @@ it.effect("shows a reopen reply at once and re-reads the fields it lacks", () =>
   Effect.gen(function* () {
     let reads = 0;
     const release = yield* Deferred.make<void>();
+
     const client = actionReplyClient({
       [WS_METHODS.pullRequestsDetail]: () =>
         Effect.gen(function* () {
           reads++;
+
           if (reads === 1) return { ...actionReference, state: "closed", observedAt: 100 };
           yield* Deferred.await(release);
+
           return { ...actionReference, state: "open", observedAt: 300 };
         }),
       [WS_METHODS.pullRequestsRunAction]: () => Effect.succeed({ ...actionReply, state: "open" }),
     });
+
     const { atoms, registry } = yield* makeTestRuntime(client);
     const target = { environmentId: TARGET.environmentId, input: actionReference };
     const detail = atoms.detail(target);
@@ -1565,6 +1774,7 @@ it.effect("keeps each reader's read time when a reply leaves its checks as they 
       checks: [{ status: "success" }],
       checksState: "passing",
     };
+
     const client = actionReplyClient({
       [WS_METHODS.pullRequestsDetail]: () => Effect.succeed(shown),
       [WS_METHODS.pullRequestsSummary]: () => Effect.succeed(shown),
@@ -1580,16 +1790,22 @@ it.effect("keeps each reader's read time when a reply leaves its checks as they 
       [WS_METHODS.pullRequestsRunAction]: () =>
         Effect.succeed({ ...actionReply, state: "open", observedAt: 300 }),
     });
+
     const answeredAt: Array<number | undefined> = [];
+
     const { atoms, registry, runtime } = yield* makeTestRuntime(client, undefined, false, {
       detail: (_target, value) => Effect.sync(() => answeredAt.push(value.observedAt)),
     });
+
     const target = { environmentId: TARGET.environmentId, input: actionReference };
+
     const readers: ReadonlyArray<Atom.Atom<AsyncResult.AsyncResult<object, unknown>>> = [
       atoms.detail(target),
       createLinkedPullRequestSummaryAtomFamily(runtime, atoms.refreshes)(target),
     ];
+
     const list = atoms.list({ environmentId: target.environmentId, input: { state: "all" } });
+
     for (const atom of [...readers, list]) {
       registry.mount(atom);
       yield* Effect.promise(() => executeAtomQuery(registry, atom));
@@ -1609,6 +1825,7 @@ it.effect("keeps each reader's read time when a reply leaves its checks as they 
         observedAt: 100,
       });
     }
+
     expect(Option.getOrThrow(AsyncResult.value(registry.get(list))).entries).toMatchObject([
       { isDraft: false, checksState: "passing", observedAt: 100 },
     ]);
@@ -1619,11 +1836,13 @@ it.effect("keeps each reader's read time when a reply leaves its checks as they 
 it.effect("re-reads an unstamped preview rather than order a reply against it", () =>
   Effect.gen(function* () {
     let reads = 0;
+
     const client = actionReplyClient({
       // Previews from servers before action replies carry neither update nor read time.
       [WS_METHODS.pullRequestsPreview]: () =>
         Effect.sync(() => {
           reads++;
+
           return {
             ...actionReference,
             title: "Reopened elsewhere",
@@ -1636,6 +1855,7 @@ it.effect("re-reads an unstamped preview rather than order a reply against it", 
         }),
       [WS_METHODS.pullRequestsRunAction]: () => Effect.succeed({ ...actionReply, state: "closed" }),
     });
+
     const { atoms, registry } = yield* makeTestRuntime(client);
     const target = { environmentId: TARGET.environmentId, input: actionReference };
     const preview = atoms.preview(target);
@@ -1660,10 +1880,12 @@ it.effect("re-reads an unstamped preview rather than order a reply against it", 
 it.effect("leaves a loaded list page alone when the reply concerns none of its rows", () =>
   Effect.gen(function* () {
     let pageReads = 0;
+
     const client = actionReplyClient({
       [WS_METHODS.pullRequestsList]: () =>
         Effect.sync(() => {
           pageReads++;
+
           return {
             entries: [
               {
@@ -1683,12 +1905,15 @@ it.effect("leaves a loaded list page alone when the reply concerns none of its r
         }),
       [WS_METHODS.pullRequestsRunAction]: () => Effect.succeed({ ...actionReply, state: "open" }),
     });
+
     const { atoms, registry } = yield* makeTestRuntime(client);
     const target = { environmentId: TARGET.environmentId, input: actionReference };
+
     const page = atoms.list({
       environmentId: target.environmentId,
       input: { state: "open", cursors: { "github.example.com": "page-2" } },
     });
+
     const unmount = registry.mount(page);
     yield* Effect.addFinalizer(() => Effect.sync(unmount));
     yield* Effect.promise(() => executeAtomQuery(registry, page));
@@ -1711,13 +1936,16 @@ it.effect("keeps the server's post-commit read when a reopen reply lacks fields"
     let reads = 0;
     const detailWaiting = Latch.makeUnsafe();
     const release = yield* Deferred.make<void>();
+
     const client = actionReplyClient({
       [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.fromPubSub(refreshEvents),
       [WS_METHODS.pullRequestsDetail]: () =>
         Effect.gen(function* () {
           reads++;
+
           if (reads === 1) return { ...actionReference, state: "closed", observedAt: 100 };
           yield* Deferred.await(release);
+
           return { ...actionReference, state: "open", observedAt: 300 };
         }),
       [WS_METHODS.pullRequestsRunAction]: () =>
@@ -1725,18 +1953,22 @@ it.effect("keeps the server's post-commit read when a reopen reply lacks fields"
           // The server announces its refresh before it replies.
           yield* PubSub.publish(refreshEvents, 1);
           yield* detailWaiting.await;
+
           return { ...actionReply, state: "open" };
         }),
     });
+
     const { atoms, registry } = yield* makeTestRuntime(client);
     const target = { environmentId: TARGET.environmentId, input: actionReference };
     const detail = atoms.detail(target);
     const unmount = registry.mount(detail);
     yield* Effect.addFinalizer(() => Effect.sync(unmount));
     yield* AtomRegistry.getResult(registry, detail, { suspendOnWaiting: true });
+
     const stop = registry.subscribe(detail, (result) => {
       if (result.waiting) detailWaiting.openUnsafe();
     });
+
     yield* Effect.addFinalizer(() => Effect.sync(stop));
 
     yield* Effect.exit(
@@ -1769,15 +2001,18 @@ it.effect.each([
         updatedAt,
         observedAt,
       };
+
       const client = actionReplyClient({
         [WS_METHODS.pullRequestsDetail]: () => Effect.succeed(shown),
         [WS_METHODS.pullRequestsPreview]: () => Effect.succeed(shown),
         [WS_METHODS.pullRequestsRunAction]: () =>
           Effect.succeed({ ...actionReply, state: replyState }),
       });
+
       const { atoms, registry } = yield* makeTestRuntime(client);
       const target = { environmentId: TARGET.environmentId, input: actionReference };
       const readers = [atoms.detail(target), atoms.preview(target), atoms.previewCard(target)];
+
       for (const reader of readers) {
         registry.mount(reader);
         yield* AtomRegistry.getResult(registry, reader, { suspendOnWaiting: true });
@@ -1789,6 +2024,7 @@ it.effect.each([
           input: { ...actionReference, action: "ready" },
         }),
       );
+
       for (const reader of readers) {
         expect(Option.getOrThrow(AsyncResult.value(registry.get(reader)))).toMatchObject({
           state: shownState,
@@ -1803,19 +2039,23 @@ it.effect("keeps hover previews fresh after edits and turns", () =>
     const refreshEvents = yield* PubSub.unbounded<number>();
     let title = "Original title";
     let reads = 0;
-    const read = (input: unknown) =>
+
+    const read = (input: RpcInput<typeof WS_METHODS.pullRequestsDetail>) =>
       Effect.sync(() => {
         expect(input).toEqual(reference);
         reads++;
+
         return { ...reference, title };
       });
+
     const reference = {
       projectId: ProjectId.make("project-1"),
       repository: "acme/web",
       number: 1,
       host: "github.example.com",
     };
-    const client = {
+
+    const client = fakeRpcClient({
       [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.fromPubSub(refreshEvents),
       [WS_METHODS.pullRequestsPreview]: read,
       [WS_METHODS.pullRequestsDetail]: read,
@@ -1828,7 +2068,8 @@ it.effect("keeps hover previews fresh after edits and turns", () =>
           title = "Closed";
         }),
       [WS_METHODS.pullRequestsInvalidate]: () => Effect.void,
-    } as unknown as WsRpcProtocolClient;
+    });
+
     const { atoms, registry } = yield* makeTestRuntime(client);
     const target = { environmentId: TARGET.environmentId, input: reference };
     const preview = atoms.preview(target);
@@ -1839,9 +2080,11 @@ it.effect("keeps hover previews fresh after edits and turns", () =>
     ).toBe(title);
     yield* Effect.promise(() => executeAtomQuery(registry, preview));
     expect(reads).toBe(1);
+
     const edited = yield* Effect.exit(
       atoms.update.run(registry, { ...target, input: { ...reference, title: "Edited" } }),
     );
+
     expect(Exit.isSuccess(edited)).toBe(true);
     expect(
       (yield* AtomRegistry.getResult(registry, preview, { suspendOnWaiting: true })).title,
@@ -1863,10 +2106,12 @@ it.effect("keeps hover previews fresh after edits and turns", () =>
       (yield* AtomRegistry.getResult(registry, preview, { suspendOnWaiting: true })).title,
     ).toBe("Refreshed");
     const refreshed = Latch.makeUnsafe();
+
     const stop = registry.subscribe(preview, (result) => {
       if (AsyncResult.isSuccess(result) && result.value.title === "After turn")
         refreshed.openUnsafe();
     });
+
     yield* Effect.addFinalizer(() => Effect.sync(stop));
     title = "After turn";
     yield* PubSub.publish(refreshEvents, 1);
@@ -1879,29 +2124,36 @@ it.effect("shares one refresh stream between independently created pull request 
     const revision = yield* SubscriptionRef.make(0);
     let subscriptions = 0;
     let title = "Original title";
-    const client = {
+
+    const client = fakeRpcClient({
       [WS_METHODS.pullRequestsSubscribeRefreshes]: () =>
         Stream.unwrap(
           Effect.sync(() => {
             subscriptions++;
+
             return SubscriptionRef.changes(revision);
           }),
         ),
       [WS_METHODS.pullRequestsSummary]: () => Effect.sync(() => ({ title, state: "open" })),
       [WS_METHODS.pullRequestsDetail]: () => Effect.sync(() => ({ title, state: "open" })),
-    } as unknown as WsRpcProtocolClient;
+    });
+
     const { runtime, atoms, registry } = yield* makeTestRuntime(client);
+
     const target = {
       environmentId: TARGET.environmentId,
       input: { projectId: ProjectId.make("project-1"), repository: "acme/web", number: 1 },
     };
+
     const summary = createLinkedPullRequestSummaryAtomFamily(runtime)(target);
     const detail = atoms.detail(target);
+
     for (const atom of [summary, detail]) {
       const unmount = registry.mount(atom);
       yield* Effect.addFinalizer(() => Effect.sync(unmount));
       expect((yield* AtomRegistry.getResult(registry, atom)).title).toBe(title);
     }
+
     yield* AtomRegistry.getResult(
       registry,
       atoms.refreshes({ environmentId: target.environmentId, input: {} }),
@@ -1910,16 +2162,20 @@ it.effect("shares one refresh stream between independently created pull request 
 
     const changed = [summary, detail].map((atom) => {
       const ready = Latch.makeUnsafe();
+
       const stop = registry.subscribe(atom, (result) => {
         if (AsyncResult.isSuccess(result) && result.value.title === "Updated title") {
           ready.openUnsafe();
         }
       });
+
       return { ready, stop };
     });
+
     yield* Effect.addFinalizer(() => Effect.sync(() => changed.forEach(({ stop }) => stop())));
     title = "Updated title";
     yield* SubscriptionRef.update(revision, (value) => value + 1);
+
     for (const { ready } of changed) yield* ready.await;
     expect(subscriptions).toBe(1);
   }),
@@ -1934,26 +2190,31 @@ it.effect.each([
     Effect.gen(function* () {
       let reads = 0;
       const linkedThreadSignal = yield* SubscriptionRef.make(0);
-      const client = {
+
+      const client = fakeRpcClient({
         [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
         [WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes]: () =>
           SubscriptionRef.changes(linkedThreadSignal).pipe(Stream.filter((value) => value > 0)),
         [WS_METHODS.pullRequestsLinkedThreads]: () =>
           Effect.sync(() => {
             reads++;
+
             return { threads: [] };
           }),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       vi.useFakeTimers();
       yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
       const { atoms, registry } = yield* makeTestRuntime(client);
       registry.set(initialConfigs(TARGET.environmentId), {
         environment: { capabilities: { linkedThreadRefreshes } },
       });
+
       const linked = atoms.linkedThreads({
         environmentId: TARGET.environmentId,
         input: { projectId: ProjectId.make("project-1"), repository: "acme/web", number: 1 },
       });
+
       const unmount = registry.mount(linked);
       yield* Effect.addFinalizer(() => Effect.sync(unmount));
       yield* AtomRegistry.getResult(registry, linked);
@@ -1972,7 +2233,8 @@ it.effect("shares close, reopen, and merge with an untouched client's mounted PR
   Effect.gen(function* () {
     const revision = yield* SubscriptionRef.make(0);
     let state: "open" | "closed" | "merged" = "open";
-    const client = {
+
+    const client = fakeRpcClient({
       [WS_METHODS.pullRequestsSubscribeRefreshes]: () => SubscriptionRef.changes(revision),
       [WS_METHODS.pullRequestsSummary]: () => Effect.sync(() => ({ state })),
       [WS_METHODS.pullRequestsDetail]: () => Effect.sync(() => ({ state })),
@@ -1981,13 +2243,18 @@ it.effect("shares close, reopen, and merge with an untouched client's mounted PR
         readonly action: "close" | "reopen" | "merge";
       }) =>
         Effect.gen(function* () {
-          state =
-            input.action === "close" ? "closed" : input.action === "merge" ? "merged" : "open";
+          state = Match.value(input.action).pipe(
+            Match.when("close", () => "closed" as const),
+            Match.when("merge", () => "merged" as const),
+            Match.orElse(() => "open" as const),
+          );
           yield* SubscriptionRef.update(revision, (value) => value + 1);
         }),
-    } as unknown as WsRpcProtocolClient;
+    });
+
     const writer = yield* makeTestRuntime(client);
     const reader = yield* makeTestRuntime(client);
+
     const target = {
       environmentId: TARGET.environmentId,
       input: {
@@ -1997,15 +2264,19 @@ it.effect("shares close, reopen, and merge with an untouched client's mounted PR
         number: 1,
       },
     };
+
     const detail = reader.atoms.detail(target);
+
     const summary = createLinkedPullRequestSummaryAtomFamily(
       reader.runtime,
       reader.atoms.refreshes,
     )(target);
+
     const list = reader.atoms.list({
       environmentId: TARGET.environmentId,
       input: { state: "all" },
     });
+
     const unmountDetail = reader.registry.mount(detail);
     const unmountSummary = reader.registry.mount(summary);
     const unmountList = reader.registry.mount(list);
@@ -2028,6 +2299,7 @@ it.effect("shares close, reopen, and merge with an untouched client's mounted PR
       const detailChanged = Latch.makeUnsafe();
       const summaryChanged = Latch.makeUnsafe();
       const listChanged = Latch.makeUnsafe();
+
       const stops = [
         reader.registry.subscribe(detail, (result) => {
           if (AsyncResult.isSuccess(result) && result.value.state === expected) {
@@ -2045,13 +2317,16 @@ it.effect("shares close, reopen, and merge with an untouched client's mounted PR
           }
         }),
       ];
+
       yield* Effect.addFinalizer(() => Effect.sync(() => stops.forEach((stop) => stop())));
+
       const result = yield* Effect.exit(
         writer.atoms.runAction.run(writer.registry, {
           ...target,
           input: { ...target.input, action },
         }),
       );
+
       expect(Exit.isSuccess(result)).toBe(true);
       yield* detailChanged.await;
       yield* summaryChanged.await;
@@ -2069,24 +2344,30 @@ it.effect("shares close, reopen, and merge with an untouched client's mounted PR
 it.effect("shares checks reads across reference property order", () =>
   Effect.gen(function* () {
     let reads = 0;
-    const client = {
+
+    const client = fakeRpcClient({
       [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
       [WS_METHODS.pullRequestsChecks]: () =>
         Effect.sync(() => {
           reads += 1;
+
           return { state: "open", checks: [], observedAt: 1_000 };
         }),
-    } as unknown as WsRpcProtocolClient;
+    });
+
     const { atoms, registry } = yield* makeTestRuntime(client);
     const projectId = ProjectId.make("project-1");
+
     const row = atoms.checks({
       environmentId: TARGET.environmentId,
       input: { host: "github.com", repository: "acme/web", number: 1, projectId },
     });
+
     const panel = atoms.checks({
       environmentId: TARGET.environmentId,
       input: { projectId, host: "github.com", repository: "acme/web", number: 1 },
     });
+
     yield* AtomRegistry.getResult(registry, row);
     yield* AtomRegistry.getResult(registry, panel);
     expect(reads).toBe(1);
@@ -2100,26 +2381,35 @@ it.effect("keeps live detail reads separate from reads that allow stale data", (
     let hold = false;
     const readStarted = yield* Latch.make();
     const releaseRead = yield* Latch.make();
-    const client = {
+
+    const client = fakeRpcClient({
       [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
       [WS_METHODS.pullRequestsDetail]: (input: { allowStale?: boolean }) =>
         Effect.gen(function* () {
           reads++;
+
           if (hold) {
             yield* readStarted.open;
             yield* releaseRead.await;
           }
-          return {
+
+          const detail: Types.Mutable<Partial<Pick<PullRequestDetail, "title" | "observedAt">>> = {
             title: input.allowStale === false ? "latest checks" : "cached checks",
-            ...(hostStamp === undefined ? {} : { observedAt: hostStamp }),
           };
+
+          if (hostStamp !== undefined) detail.observedAt = hostStamp;
+
+          return detail;
         }),
-    } as unknown as WsRpcProtocolClient;
+    });
+
     const { atoms, registry, supervisor } = yield* makeTestRuntime(client);
+
     const target = {
       environmentId: TARGET.environmentId,
       input: { projectId: ProjectId.make("project-1"), repository: "acme/web", number: 1 },
     };
+
     const cached = atoms.detail(target);
     const live = atoms.detail({ ...target, input: { ...target.input, allowStale: false } });
     const first = yield* AtomRegistry.getResult(registry, cached);
@@ -2180,21 +2470,26 @@ it.effect("updates cached labels after successful edits without rereading the ho
     const addedLabel = { name: "new", color: "abcdef" };
     const detailRefreshStarted = yield* Latch.make();
     const releaseDetailRefresh = yield* Latch.make();
-    const client = {
+
+    const client = fakeRpcClient({
       [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
       [WS_METHODS.pullRequestsDetail]: () =>
         Effect.gen(function* () {
           detailReads++;
+
           if (failDetail) {
             yield* detailRefreshStarted.open;
             yield* releaseDetailRefresh.await;
+
             return yield* new MutationRefused();
           }
+
           return { title: "keep this title", labels: [existing] };
         }),
       [WS_METHODS.pullRequestsLabelCandidates]: () =>
         Effect.sync(() => {
           candidateReads++;
+
           return {
             candidates: [
               { ...existing, description: null, isApplied: true },
@@ -2205,8 +2500,10 @@ it.effect("updates cached labels after successful edits without rereading the ho
         }),
       [WS_METHODS.pullRequestsSetLabels]: () =>
         refuse ? Effect.fail(new MutationRefused()) : Effect.void,
-    } as unknown as WsRpcProtocolClient;
+    });
+
     const { atoms, registry } = yield* makeTestRuntime(client);
+
     const target = {
       environmentId: TARGET.environmentId,
       input: {
@@ -2216,6 +2513,7 @@ it.effect("updates cached labels after successful edits without rereading the ho
         host: "github.example.com",
       },
     };
+
     const detail = atoms.detail({ ...target, input: { ...target.input, allowStale: false } });
     const candidates = atoms.labelCandidates(target);
     registry.mount(detail);
@@ -2236,6 +2534,7 @@ it.effect("updates cached labels after successful edits without rereading the ho
         },
       }),
     );
+
     expect(Exit.isSuccess(added)).toBe(true);
     expect(yield* AtomRegistry.getResult(registry, detail)).toEqual({
       title: "keep this title",
@@ -2251,12 +2550,14 @@ it.effect("updates cached labels after successful edits without rereading the ho
 
     for (const name of ["existing", "new"]) {
       refuse = name === "new";
+
       const result = yield* Effect.exit(
         atoms.setLabels.run(registry, {
           ...target,
           input: { ...target.input, labels: [name], applied: false },
         }),
       );
+
       expect(result._tag).toBe(refuse ? "Failure" : "Success");
       expect((yield* AtomRegistry.getResult(registry, detail)).labels).toEqual([addedLabel]);
       expect((yield* AtomRegistry.getResult(registry, candidates)).candidates).toMatchObject([
@@ -2264,6 +2565,7 @@ it.effect("updates cached labels after successful edits without rereading the ho
         { name: "new", isApplied: true },
       ]);
     }
+
     expect(detailReads).toBe(1);
     expect(candidateReads).toBe(1);
 
@@ -2291,7 +2593,9 @@ vi.mock("./session.ts", () => ({
     initialConfigValueAtom: initialConfigs,
   }),
 }));
+
 const initialConfigs = Atom.family((_id: EnvironmentId) => Atom.make<unknown>(null));
+
 const grantedSessions = Atom.family((_id: EnvironmentId) =>
   Atom.make<AsyncResult.AsyncResult<AuthSessionState>>(
     AsyncResult.success({
@@ -2311,14 +2615,16 @@ it.effect("denies a routed write when only the origin has source-control permiss
   Effect.gen(function* () {
     let writes = 0;
     const identity = { host: "github.com", provider: "github", viewer: "test", accountId: "123" };
-    const client = {
+
+    const client = fakeRpcClient({
       [WS_METHODS.pullRequestsRouting]: () => Effect.succeed(identity),
       [WS_METHODS.pullRequestsRoutingIdentity]: () => Effect.succeed(identity),
       [WS_METHODS.pullRequestsRunAction]: () =>
         Effect.sync(() => {
           writes++;
         }),
-    } as unknown as WsRpcProtocolClient;
+    });
+
     const fixture = yield* makeTestRuntime(client, client);
     const local = EnvironmentId.make("local-environment");
     const stop = fixture.registry.mount(grantedSessions(local));
@@ -2336,6 +2642,7 @@ it.effect("denies a routed write when only the origin has source-control permiss
         },
       }),
     );
+
     const error = yield* createPullRequestRouter()(WS_METHODS.pullRequestsRunAction, {
       projectId: ProjectId.make("project"),
       repository: "acme/repo",
@@ -2351,6 +2658,7 @@ it.effect("denies a routed write when only the origin has source-control permiss
       }),
       Effect.flip,
     );
+
     expect(error._tag).toBe("EnvironmentAuthorizationError");
     expect(writes).toBe(0);
   }),
@@ -2363,25 +2671,32 @@ it.effect("publishes the accepted guide run before the follow-up read finishes",
       currentHeadSha: "head",
       run: { _tag: "Running" as const, headSha: "head", startedAt: "2026-10-11T00:00:00.000Z" },
     };
+
     let reads = 0;
     const refreshStarted = yield* Latch.make();
-    const client = {
+
+    const client = fakeRpcClient({
       [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
       [WS_METHODS.pullRequestsReviewGuide]: () =>
         Effect.gen(function* () {
           if (++reads > 1) {
             yield* refreshStarted.open;
+
             return yield* Effect.never;
           }
+
           return { guide: null, run: null, currentHeadSha: "head" };
         }),
       [WS_METHODS.pullRequestsGenerateReviewGuide]: () => Effect.succeed(accepted),
-    } as unknown as WsRpcProtocolClient;
+    });
+
     const { atoms, registry } = yield* makeTestRuntime(client);
+
     const target = {
       environmentId: TARGET.environmentId,
       input: { projectId: ProjectId.make("project-1"), repository: "acme/web", number: 1 },
     };
+
     registry.update(
       grantedSessions(target.environmentId),
       AsyncResult.map((session) => ({
@@ -2421,6 +2736,7 @@ it.effect.each([
       let reads = 0;
       const sent = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
+
       const before = {
         ...actionReference,
         provider: "github",
@@ -2436,11 +2752,14 @@ it.effect.each([
         updatedAt: "2026-10-27T09:00:00Z",
         observedAt: 100,
       };
+
       const read = () =>
         Effect.sync(() => {
           reads++;
+
           return before;
         });
+
       const client = actionReplyClient({
         [WS_METHODS.pullRequestsDetail]: read,
         [WS_METHODS.pullRequestsPreview]: read,
@@ -2448,38 +2767,48 @@ it.effect.each([
         [WS_METHODS.pullRequestsList]: () =>
           Effect.sync(() => {
             reads++;
+
             return listResult([before]);
           }),
         [WS_METHODS.pullRequestsRunAction]: () =>
           Effect.gen(function* () {
             yield* Deferred.succeed(sent, undefined);
             yield* Deferred.await(release);
+
             return { ...before, ...shown, updatedAt: "2026-10-27T10:00:00Z", observedAt: 200 };
           }),
       });
+
       const { atoms, registry, runtime } = yield* makeTestRuntime(client);
       const target = { environmentId: TARGET.environmentId, input: actionReference };
+
       const readers: ReadonlyArray<Atom.Atom<AsyncResult.AsyncResult<object, unknown>>> = [
         atoms.detail(target),
         atoms.preview(target),
         createLinkedPullRequestSummaryAtomFamily(runtime, atoms.refreshes)(target),
       ];
+
       const list = atoms.list({ environmentId: target.environmentId, input: { state: from } });
+
       for (const atom of [...readers, list]) {
         registry.mount(atom);
         yield* Effect.promise(() => executeAtomQuery(registry, atom));
       }
+
       reads = 0;
 
       const acting = yield* Effect.exit(
         atoms.runAction.run(registry, { ...target, input: { ...actionReference, action } }),
       ).pipe(Effect.forkScoped);
+
       yield* Deferred.await(sent);
 
       for (const atom of readers.slice(0, action.includes("auto-merge") ? 1 : readers.length)) {
         expect(Option.getOrThrow(AsyncResult.value(registry.get(atom)))).toMatchObject(shown);
       }
+
       const rows = Option.getOrThrow(AsyncResult.value(registry.get(list))).entries;
+
       if ("state" in shown) expect(rows).toEqual([]);
       else if ("isDraft" in shown) expect(rows).toMatchObject([shown]);
       else expect(rows).toHaveLength(1);
@@ -2502,6 +2831,7 @@ it.effect("puts readers back when the host refuses an action, and saves nothing 
       const release = yield* Deferred.make<void>();
       const open = { ...actionReference, state: "open", isDraft: false, observedAt: 100 };
       const saved = new Map<string, string>();
+
       const client = actionReplyClient({
         [WS_METHODS.pullRequestsDetail]: () => Effect.succeed(open),
         [WS_METHODS.pullRequestsList]: () => Effect.succeed(listResult([open])),
@@ -2509,12 +2839,14 @@ it.effect("puts readers back when the host refuses an action, and saves nothing 
           Effect.gen(function* () {
             yield* Deferred.succeed(sent, undefined);
             yield* Deferred.await(release);
+
             return yield* new PullRequestOperationError({
               operation: "runAction",
               detail: "You cannot close this pull request.",
             });
           }),
       });
+
       const { atoms, registry } = yield* makeTestRuntime(
         client,
         undefined,
@@ -2525,13 +2857,16 @@ it.effect("puts readers back when the host refuses an action, and saves nothing 
           save: (_environmentId, key, payload) => Effect.sync(() => void saved.set(key, payload)),
         },
       );
+
       const target = { environmentId: TARGET.environmentId, input: actionReference };
       const detail = atoms.detail(target);
       const list = atoms.list({ environmentId: target.environmentId, input: { state: "open" } });
+
       const loaded: ReadonlyArray<Atom.Atom<AsyncResult.AsyncResult<object, unknown>>> = [
         detail,
         list,
       ];
+
       for (const atom of loaded) {
         registry.mount(atom);
         yield* Effect.promise(() => executeAtomQuery(registry, atom));
@@ -2543,15 +2878,19 @@ it.effect("puts readers back when the host refuses an action, and saves nothing 
           input: { ...actionReference, action: "close" },
         }),
       ).pipe(Effect.forkScoped);
+
       yield* Deferred.await(sent);
       expect(Option.getOrThrow(AsyncResult.value(registry.get(detail))).state).toBe("closed");
+
       const held = Option.getOrThrow(
         AsyncResult.value(registry.get(pullRequestHostAnswer(list))),
       ).entries;
+
       const shownHeld = () =>
         editHeldPullRequestListEntries({ state: "open" }, held, () =>
           registry.get(pullRequestPendingEditsFor(target.environmentId, actionReference)),
         );
+
       expect(shownHeld()).toEqual([]);
       yield* Deferred.succeed(release, undefined);
       expect((yield* Fiber.join(acting))._tag).toBe("Failure");
@@ -2575,36 +2914,45 @@ it.effect(
         let reads = 0;
         const rereadStarted = yield* Deferred.make<void>();
         const releaseReread = yield* Deferred.make<void>();
+
         const client = actionReplyClient({
           [WS_METHODS.pullRequestsDetail]: () =>
             Effect.gen(function* () {
               reads++;
               const answer = { ...actionReference, state, observedAt: reads };
+
               if (reads === 2) {
                 yield* Deferred.succeed(rereadStarted, undefined);
                 yield* Deferred.await(releaseReread);
               }
+
               return answer;
             }),
           [WS_METHODS.pullRequestsRunAction]: () =>
             Effect.sync(() => {
               state = "closed";
+
               return undefined;
             }),
         });
-        let held = [actionListEntry] as ReadonlyArray<PullRequestListEntry>;
+
+        let held: ReadonlyArray<PullRequestListEntry> = [actionListEntry];
+
         const { atoms, registry } = yield* makeTestRuntime(client, undefined, false, {
           acceptedEdit: (_target, edit) =>
             Effect.sync(() => {
               held = editHeldPullRequestListEntries({ state: "all" }, held, () => [edit]);
             }),
         });
+
         const target = { environmentId: TARGET.environmentId, input: actionReference };
+
         const retained = heldPullRequestListEntriesAtom(
           target.environmentId,
           { state: "all" },
           held,
         );
+
         registry.mount(retained);
         const detail = atoms.detail(target);
         registry.mount(detail);
@@ -2640,6 +2988,7 @@ it.effect.each([
       const firstSent = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       const releaseReopen = yield* Deferred.make<void>();
+
       const rows = [1, 2].map((number) => ({
         ...actionReference,
         number,
@@ -2647,6 +2996,7 @@ it.effect.each([
         isDraft: false,
         updatedAt: `2026-10-27T0${number}:00:00Z`,
       }));
+
       const client = actionReplyClient({
         [WS_METHODS.pullRequestsList]: () => Effect.succeed(listResult(rows)),
         [WS_METHODS.pullRequestsRunAction]: (input: {
@@ -2656,19 +3006,24 @@ it.effect.each([
           Effect.gen(function* () {
             if (input.action === "reopen") {
               yield* Deferred.await(releaseReopen);
+
               return yield* new PullRequestOperationError({
                 operation: "runAction",
                 detail: "reopen refused",
               });
             }
+
             if (input.number === 1) {
               yield* Deferred.succeed(firstSent, undefined);
               yield* Deferred.await(release);
+
               return reply;
             }
+
             return undefined;
           }),
       });
+
       const { atoms, registry } = yield* makeTestRuntime(client);
       const list = atoms.list({ environmentId: TARGET.environmentId, input: { state: "open" } });
       registry.mount(list);
@@ -2685,6 +3040,7 @@ it.effect.each([
           { startImmediately: true },
         ),
       );
+
       yield* Deferred.await(firstSent);
 
       expect(Option.getOrThrow(AsyncResult.value(registry.get(list))).entries).toEqual([]);
@@ -2698,6 +3054,7 @@ it.effect.each([
         ),
         { startImmediately: true },
       );
+
       expect(
         Option.getOrThrow(AsyncResult.value(registry.get(list))).entries.map((row) => row.number),
       ).toEqual([1]);
@@ -2718,6 +3075,7 @@ it.effect("leaves a merge as it is until the host says what it did", () =>
     Effect.gen(function* () {
       const sent = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
+
       const client = actionReplyClient({
         [WS_METHODS.pullRequestsDetail]: () =>
           Effect.succeed({ ...actionReference, state: "open", observedAt: 100 }),
@@ -2725,10 +3083,12 @@ it.effect("leaves a merge as it is until the host says what it did", () =>
           Effect.gen(function* () {
             yield* Deferred.succeed(sent, undefined);
             yield* Deferred.await(release);
+
             // A merge queue takes the merge and merges later.
             return { ...actionReply, state: "open", autoMergeEnabled: true };
           }),
       });
+
       const { atoms, registry } = yield* makeTestRuntime(client);
       const target = { environmentId: TARGET.environmentId, input: actionReference };
       const detail = atoms.detail(target);
@@ -2741,6 +3101,7 @@ it.effect("leaves a merge as it is until the host says what it did", () =>
           input: { ...actionReference, action: "merge" },
         }),
       ).pipe(Effect.forkScoped);
+
       yield* Deferred.await(sent);
       expect(Option.getOrThrow(AsyncResult.value(registry.get(detail))).state).toBe("open");
       yield* Deferred.succeed(release, undefined);
@@ -2762,17 +3123,21 @@ it.effect.each(["accepted", "refused"] as const)(
         let reads = 0;
         const sent = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
+
         const read = () =>
           Effect.sync(() => {
             reads++;
+
             return { ...actionReference, state: "open", title, observedAt: reads };
           });
+
         const client = actionReplyClient({
           [WS_METHODS.pullRequestsDetail]: read,
           [WS_METHODS.pullRequestsPreview]: read,
           [WS_METHODS.pullRequestsList]: () =>
             Effect.sync(() => {
               reads++;
+
               return listResult([
                 { ...actionReference, state: "open", title, updatedAt: actionReply.updatedAt },
               ]);
@@ -2781,49 +3146,56 @@ it.effect.each(["accepted", "refused"] as const)(
             Effect.gen(function* () {
               yield* Deferred.succeed(sent, undefined);
               yield* Deferred.await(release);
+
               if (outcome === "refused") return yield* new MutationRefused();
               title = input.title;
             }),
         });
+
         let held: ReadonlyArray<PullRequestListEntry> = [];
         let observedTitle = "Original";
-        const handlers = {
-          detail: (_target: unknown, detail: { readonly title: string }) =>
+
+        const handlers: PullRequestAnswerHandlers = {
+          detail: (_target, detail) =>
             Effect.sync(() => {
               observedTitle = detail.title;
             }),
-          acceptedEdit: (
-            _target: unknown,
-            edit: Parameters<typeof applyPullRequestSummaryEdits>[2][number],
-          ) =>
+          acceptedEdit: (_target, edit) =>
             Effect.sync(() => {
               observedTitle = edit.title ?? observedTitle;
               held = editHeldPullRequestListEntries({ state: "open" }, held, () => [edit]);
             }),
         };
+
         const { atoms, registry } = yield* makeTestRuntime(client, undefined, false, handlers);
         const target = { environmentId: TARGET.environmentId, input: actionReference };
         const detail = atoms.detail(target);
         const preview = atoms.preview(target);
         const list = atoms.list({ environmentId: target.environmentId, input: { state: "open" } });
+
         const loaded: ReadonlyArray<Atom.Atom<AsyncResult.AsyncResult<object, unknown>>> = [
           detail,
           preview,
           list,
         ];
+
         for (const atom of loaded) {
           registry.mount(atom);
           yield* Effect.promise(() => executeAtomQuery(registry, atom));
         }
+
         held = Option.getOrThrow(
           AsyncResult.value(registry.get(pullRequestHostAnswer(list))),
         ).entries;
+
         const retained = heldPullRequestListEntriesAtom(
           target.environmentId,
           { state: "open" },
           held,
         );
+
         registry.mount(retained);
+
         const titles = () => [
           Option.getOrThrow(AsyncResult.value(registry.get(detail))).title,
           Option.getOrThrow(AsyncResult.value(registry.get(preview))).title,
@@ -2842,6 +3214,7 @@ it.effect.each(["accepted", "refused"] as const)(
         const editing = yield* Effect.exit(
           atoms.update.run(registry, { ...target, input: { ...actionReference, title: "Edited" } }),
         ).pipe(Effect.forkScoped);
+
         yield* Deferred.await(sent);
         expect(titles()).toEqual(["Edited", "Edited", "Edited", "Edited"]);
         yield* Deferred.succeed(release, undefined);
@@ -2872,6 +3245,7 @@ it.effect.each(["accepted", "refused"] as const)(
         const release = yield* Deferred.make<void>();
         const existing = { name: "existing", color: "111111" };
         const added = { name: "new", color: "abcdef" };
+
         const client = actionReplyClient({
           [WS_METHODS.pullRequestsDetail]: () =>
             Effect.succeed({ ...actionReference, state: "open", labels: [existing] }),
@@ -2887,31 +3261,39 @@ it.effect.each(["accepted", "refused"] as const)(
             Effect.gen(function* () {
               yield* Deferred.succeed(sent, undefined);
               yield* Deferred.await(release);
+
               if (outcome === "refused") return yield* new MutationRefused();
             }),
         });
+
         let held: ReadonlyArray<PullRequestListEntry> = [
           { ...actionListEntry, labels: [existing] },
         ];
+
         const { atoms, registry } = yield* makeTestRuntime(client, undefined, false, {
           acceptedEdit: (_target, edit) =>
             Effect.sync(() => {
               held = editHeldPullRequestListEntries({ state: "open" }, held, () => [edit]);
             }),
         });
+
         const target = { environmentId: TARGET.environmentId, input: actionReference };
+
         const retained = heldPullRequestListEntriesAtom(
           target.environmentId,
           { state: "open" },
           held,
         );
+
         registry.mount(retained);
         const detail = atoms.detail(target);
         const candidates = atoms.labelCandidates(target);
+
         const loaded: ReadonlyArray<Atom.Atom<AsyncResult.AsyncResult<object, unknown>>> = [
           detail,
           candidates,
         ];
+
         for (const atom of loaded) {
           registry.mount(atom);
           yield* Effect.promise(() => executeAtomQuery(registry, atom));
@@ -2923,6 +3305,7 @@ it.effect.each(["accepted", "refused"] as const)(
             input: { ...actionReference, labels: ["new"], applied: true },
           }),
         ).pipe(Effect.forkScoped);
+
         yield* Deferred.await(sent);
         expect(Option.getOrThrow(AsyncResult.value(registry.get(detail))).labels).toEqual([
           existing,
@@ -2963,18 +3346,22 @@ it.effect.each(["loaded", "loading"] as const)(
         let reads = 0;
         const readStarted = yield* Deferred.make<void>();
         const releaseRead = yield* Deferred.make<void>();
+
         const client = actionReplyClient({
           [WS_METHODS.pullRequestsLabelCandidates]: () =>
             Effect.gen(function* () {
               reads++;
+
               const answer = {
                 candidates: [{ name: "new", color: null, description: null, isApplied: applied }],
                 truncated: false,
               };
+
               if (reads === (shown === "loaded" ? 2 : 1)) {
                 yield* Deferred.succeed(readStarted, undefined);
                 yield* Deferred.await(releaseRead);
               }
+
               return answer;
             }),
           [WS_METHODS.pullRequestsSetLabels]: () =>
@@ -2982,14 +3369,17 @@ it.effect.each(["loaded", "loading"] as const)(
               applied = true;
             }),
         });
+
         const { atoms, registry } = yield* makeTestRuntime(client);
         const target = { environmentId: TARGET.environmentId, input: actionReference };
         const candidates = atoms.labelCandidates(target);
         registry.mount(candidates);
+
         if (shown === "loaded") {
           yield* Effect.promise(() => executeAtomQuery(registry, candidates));
           registry.refresh(candidates);
         }
+
         yield* Deferred.await(readStarted);
 
         yield* Effect.exit(
@@ -3016,6 +3406,7 @@ it.effect.each(["accepted", "refused"] as const)(
         const sent = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
         let reads = 0;
+
         const client = actionReplyClient({
           [WS_METHODS.pullRequestsChecks]: () =>
             reads++ === 0
@@ -3025,13 +3416,16 @@ it.effect.each(["accepted", "refused"] as const)(
             Effect.gen(function* () {
               yield* Deferred.succeed(sent, undefined);
               yield* Deferred.await(release);
+
               if (outcome === "accepted") return { ...actionReply, state: "closed" as const };
+
               return yield* new PullRequestOperationError({
                 operation: "runAction",
                 detail: "You cannot close this pull request.",
               });
             }),
         });
+
         const { atoms, registry } = yield* makeTestRuntime(client);
         const target = { environmentId: TARGET.environmentId, input: actionReference };
         const checks = atoms.checks(target);
@@ -3045,6 +3439,7 @@ it.effect.each(["accepted", "refused"] as const)(
             input: { ...actionReference, action: "close" },
           }),
         ).pipe(Effect.forkScoped);
+
         yield* Deferred.await(sent);
         expect(state()).toBe("closed");
         yield* Deferred.succeed(release, undefined);
@@ -3059,21 +3454,24 @@ it.effect("paints a saved stack answer at once while the host read is out", () =
   Effect.scoped(
     Effect.gen(function* () {
       const saved = new Map<string, string>();
+
       const store = {
         load: (_environmentId: EnvironmentId, key: string) =>
           Effect.sync(() => Option.fromUndefinedOr(saved.get(key))),
         save: (_environmentId: EnvironmentId, key: string, payload: string) =>
           Effect.sync(() => void saved.set(key, payload)),
       };
+
       const earlier = yield* makeTestRuntime(
-        {
+        fakeRpcClient({
           [WS_METHODS.pullRequestsStack]: () => Effect.succeed(null),
-        } as unknown as WsRpcProtocolClient,
+        }),
         undefined,
         false,
         {},
         store,
       );
+
       const target = { environmentId: TARGET.environmentId, input: actionReference };
       const stacks = createPullRequestStackAtomFamily(earlier.runtime);
       const first = stacks(target);
@@ -3083,21 +3481,24 @@ it.effect("paints a saved stack answer at once while the host read is out", () =
 
       // A later session finds the answer saved while its own read waits on the host.
       const sent = yield* Deferred.make<void>();
+
       const waiting = yield* makeTestRuntime(
-        {
+        fakeRpcClient({
           [WS_METHODS.pullRequestsStack]: () =>
             Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never)),
-        } as unknown as WsRpcProtocolClient,
+        }),
         undefined,
         false,
         {},
         store,
       );
+
       const waitingStacks = createPullRequestStackAtomFamily(waiting.runtime);
       const stack = waitingStacks(target);
       waiting.registry.mount(stack);
       yield* Deferred.await(sent);
-      expect(waiting.registry.get(stack)).toMatchObject({ _tag: "Success", value: null });
+      expect(waiting.registry.get(stack)._tag).toBe("Success");
+      expect(waiting.registry.get(stack)).toMatchObject({ value: null });
       // Offline, a saved answer settles without the host; only a host answer may clear a merge.
       expect(waiting.registry.get(waitingStacks.answered(target))).toBe(false);
     }),
@@ -3107,8 +3508,9 @@ it.effect("paints a saved stack answer at once while the host read is out", () =
 it.effect("loads the diff again for a new guide head without sending the head", () =>
   Effect.gen(function* () {
     const inputs: unknown[] = [];
+
     const { atoms, registry, supervisor } = yield* makeTestRuntime(
-      {} as WsRpcProtocolClient,
+      fakeRpcClient({}),
       undefined,
       false,
       {},
@@ -3117,10 +3519,12 @@ it.effect("loads the diff again for a new guide head without sending the head", 
         load: (_prepared, input) =>
           Effect.sync(() => {
             inputs.push(input);
+
             return { patch: "", truncated: false, nextCursor: null };
           }),
       },
     );
+
     yield* SubscriptionRef.set(
       supervisor.prepared,
       Option.some({
@@ -3133,14 +3537,17 @@ it.effect("loads the diff again for a new guide head without sending the head", 
       }),
     );
     const reference = { projectId: ProjectId.make("project-1"), repository: "acme/web", number: 1 };
+
     for (const cacheHeadSha of ["old-head", "new-head"]) {
       const query = atoms.diff({
         environmentId: TARGET.environmentId,
         input: { ...reference, cacheHeadSha },
       });
+
       registry.mount(query);
       yield* AtomRegistry.getResult(registry, query, { suspendOnWaiting: true });
     }
+
     expect(inputs).toEqual([reference, reference]);
   }),
 );

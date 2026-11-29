@@ -15,11 +15,13 @@ it.effect("reuses an item's position without attempting another allocation inser
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+
     const input = {
       threadId: ThreadId.make("thread:position-reuse"),
       turnItemId: TurnItemId.make("item:streaming"),
       runId: null,
     };
+
     const first = yield* positions.allocate(input);
     assert.equal(first, 1);
 
@@ -40,6 +42,7 @@ it.effect("reuses an item's position without attempting another allocation inser
       ...input,
       turnItemId: TurnItemId.make("item:next"),
     });
+
     assert.equal(next, first + 1);
     assert.equal(yield* positions.allocate(input), first);
     assert.equal(
@@ -61,14 +64,20 @@ it.effect("places a run-start item ahead of the run's items, then appends once t
   Effect.gen(function* () {
     const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const threadId = ThreadId.make("thread:run-start");
+
     const allocate = (id: string, placement?: "run_start") =>
-      positions.allocate({
-        threadId,
-        turnItemId: TurnItemId.make(id),
-        runId: RunId.make("run:2"),
-        runOrdinal: 2,
-        ...(placement === undefined ? {} : { placement }),
-      });
+      positions.allocate(
+        placement === undefined
+          ? { threadId, turnItemId: TurnItemId.make(id), runId: RunId.make("run:2"), runOrdinal: 2 }
+          : {
+              threadId,
+              turnItemId: TurnItemId.make(id),
+              runId: RunId.make("run:2"),
+              runOrdinal: 2,
+              placement,
+            },
+      );
+
     const message = yield* allocate("item:message");
     const recovery = yield* allocate("item:recovery", "run_start");
     assert.isBelow(recovery, message);

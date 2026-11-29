@@ -23,13 +23,15 @@ export const LOCALIZED_PATHS = ["/", "/download"] as const;
 export type LocalizedPath = (typeof LOCALIZED_PATHS)[number];
 
 export const isLocalizedPath = (path: string): path is LocalizedPath =>
-  (LOCALIZED_PATHS as ReadonlyArray<string>).includes(path);
+  LOCALIZED_PATHS.some((entry) => entry === path);
 
 export const localeInfo = (locale: Locale) => LOCALES.find((entry) => entry.code === locale)!;
 
 export const localizedHref = (locale: Locale, path: LocalizedPath): string => {
   const prefix = localeInfo(locale).path;
+
   if (!prefix) return path;
+
   return path === "/" ? `/${prefix}` : `/${prefix}${path}`;
 };
 
@@ -37,7 +39,7 @@ export const localizedHref = (locale: Locale, path: LocalizedPath): string => {
 export const localeStaticPaths = () =>
   LOCALES.map((entry) => ({
     params: { locale: entry.path || undefined },
-    props: { locale: entry.code as Locale },
+    props: { locale: entry.code },
   }));
 
 /** Splits `"On ARM? {deb} or {appimage}."` so callers can render each `{key}` as markup. */

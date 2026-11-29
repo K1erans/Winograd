@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer";
 import { afterAll, beforeEach, vi } from "vite-plus/test";
 
 const clerkStateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-clerk-"));
+
 afterAll(() => {
   NodeFS.rmSync(clerkStateDir, { recursive: true, force: true });
 });
@@ -36,6 +37,7 @@ vi.mock("@clerk/electron", () => ({
 vi.mock("@clerk/electron/storage", () => ({
   storage: storageMock,
 }));
+
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -45,6 +47,8 @@ import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopPreReadyFileSystem from "./DesktopPreReadyFileSystem.ts";
+import { Predicate } from "effect";
+import { partialFake } from "../testing/partialFake.ts";
 
 const ignoreWebLinks = DesktopWebLinks.DesktopWebLinks.of({
   receive: () => Effect.void,
@@ -63,40 +67,44 @@ const layerDesktopClerk = (
     openSystemSettings: () => Effect.succeed(false),
     copyText: () => Effect.void,
   },
-  listeners = new Map<string, (...args: unknown[]) => void>(),
+  listeners = new Map<string, (...args: readonly unknown[]) => void>(),
   stateDir = clerkStateDir,
 ) => {
-  const environment = DesktopEnvironment.DesktopEnvironment.of({
-    stateDir,
-    isDevelopment,
-    appDataDirectory: "/tmp/app-data",
-    platform,
-  } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
+  const environment = DesktopEnvironment.DesktopEnvironment.of(
+    partialFake<DesktopEnvironment.DesktopEnvironment["Service"]>({
+      stateDir,
+      isDevelopment,
+      appDataDirectory: "/tmp/app-data",
+      platform,
+    }),
+  );
 
-  const electronApp = {
+  const electronApp = partialFake<ElectronApp.ElectronApp["Service"]>({
     setPath: (name: string, value: string) =>
       Effect.sync(() => {
         events.push(`setPath:${name}:${value}`);
       }),
     requestSingleInstanceLock: Effect.sync(() => {
       events.push("requestSingleInstanceLock");
+
       return requestSingleInstanceLockMock();
     }),
     quit: Effect.sync(() => {
       events.push("quit");
     }),
-    on: (name: string, listener: (...args: unknown[]) => void) =>
+    on: (name, listener) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           events.push(`on:${name}`);
-          listeners.set(name, listener);
+          // SAFETY: Electron calls app listeners with the arguments their event defines.
+          listeners.set(name, listener as (...args: readonly unknown[]) => void);
         }),
         () =>
           Effect.sync(() => {
             listeners.delete(name);
           }),
       ).pipe(Effect.asVoid),
-  } as unknown as ElectronApp.ElectronApp["Service"];
+  });
 
   return DesktopClerk.layer.pipe(
     Layer.provide(
@@ -150,6 +158,7 @@ describe("DesktopClerk", () => {
       storageMock.mockReturnValue(storageAdapter);
       createClerkBridgeMock.mockImplementation(() => {
         events.push("createClerkBridge");
+
         return { cleanup: vi.fn(), isPrimaryInstance: true };
       });
       // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- The assertion IS that the layer builds synchronously; it.effect would mask a regression to async.
@@ -196,27 +205,32 @@ describe("DesktopClerk", () => {
       storageMock.mockReturnValue(storageAdapter);
       createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
       const quit = vi.fn();
-      const listeners = new Map<string, (...args: unknown[]) => void>();
+      const listeners = new Map<string, (...args: readonly unknown[]) => void>();
       const revealed = Promise.withResolvers<unknown>();
-      const window = { id: 1 };
-      const electronApp = {
+      const window = partialFake<Electron.BrowserWindow>({ id: 1 });
+
+      const electronApp = partialFake<ElectronApp.ElectronApp["Service"]>({
         quit: Effect.sync(quit),
-        on: (eventName: string, listener: (...args: unknown[]) => void) =>
+        on: (eventName, listener) =>
           Effect.sync(() => {
-            listeners.set(eventName, listener);
+            // SAFETY: Electron calls app listeners with the arguments their event defines.
+            listeners.set(eventName, listener as (...args: readonly unknown[]) => void);
           }),
-      } as unknown as ElectronApp.ElectronApp["Service"];
-      const electronWindow = {
+      });
+
+      const electronWindow = partialFake<ElectronWindow.ElectronWindow["Service"]>({
         currentMainOrFirst: Effect.succeedSome(window),
-        reveal: (value: unknown) => Effect.sync(() => revealed.resolve(value)),
-      } as unknown as ElectronWindow.ElectronWindow["Service"];
+        reveal: (value) => Effect.sync(() => revealed.resolve(value)),
+      });
 
       return Effect.gen(function* () {
         const clerk = yield* DesktopClerk.DesktopClerk;
+
         if (entry === "before configure") listeners.get("second-instance")?.({}, ["t3"]);
         yield* clerk.configure;
 
         assert.equal(quit.mock.calls.length, 0);
+
         if (entry === "after configure") listeners.get("second-instance")!({}, ["t3"]);
         assert.strictEqual(yield* Effect.promise(() => revealed.promise), window);
       }).pipe(
@@ -232,19 +246,21 @@ describe("DesktopClerk", () => {
   it.effect("delivers each queued startup link once, before later links", () => {
     storageMock.mockReturnValue(storageAdapter);
     createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
-    const listeners = new Map<string, (...args: unknown[]) => void>();
+    const listeners = new Map<string, (...args: readonly unknown[]) => void>();
     const received: string[] = [];
     const first = "t3code://new?prompt=first";
     const second = "t3code://threads/env-1/thread-1";
     const later = "t3code://new?prompt=later";
     const launchPair = "t3code://pair?pairingUrl=https%3A%2F%2Fvps.example.com%2F%23token%3Dabc";
     const delivered = Promise.withResolvers<void>();
-    const electronApp = {
-      on: (name: string, listener: (...args: unknown[]) => void) =>
+
+    const electronApp = partialFake<ElectronApp.ElectronApp["Service"]>({
+      on: (name, listener) =>
         Effect.sync(() => {
-          listeners.set(name, listener);
+          // SAFETY: Electron calls app listeners with the arguments their event defines.
+          listeners.set(name, listener as (...args: readonly unknown[]) => void);
         }),
-    } as unknown as ElectronApp.ElectronApp["Service"];
+    });
 
     return Effect.gen(function* () {
       const clerk = yield* DesktopClerk.DesktopClerk;
@@ -264,6 +280,7 @@ describe("DesktopClerk", () => {
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
       Effect.provideService(
         ElectronWindow.ElectronWindow,
+        // SAFETY: the code under test only uses the ElectronWindow members this fake implements.
         {} as ElectronWindow.ElectronWindow["Service"],
       ),
       Effect.provideService(
@@ -272,6 +289,7 @@ describe("DesktopClerk", () => {
           receive: (url) =>
             Effect.sync(() => {
               received.push(url);
+
               if (url === later) delivered.resolve();
             }),
           setRendererReady: () => Effect.void,
@@ -287,6 +305,7 @@ describe("DesktopClerk", () => {
         requestSingleInstanceLockMock.mockReturnValueOnce(false);
         createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
         const events: string[] = [];
+
         const runtime = layerDesktopClerk(false, events, platform).pipe(
           Layer.flatMap(() =>
             Layer.effectDiscard(
@@ -296,6 +315,7 @@ describe("DesktopClerk", () => {
             ),
           ),
         );
+
         const exit = yield* Effect.exit(Effect.scoped(Layer.build(runtime)));
 
         assert.isTrue(Exit.hasInterrupts(exit));
@@ -315,20 +335,24 @@ it.effect(
   () => {
     storageMock.mockReturnValue(storageAdapter);
     createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
-    const listeners = new Map<string, (...args: unknown[]) => void>();
+    const listeners = new Map<string, (...args: readonly unknown[]) => void>();
     const revealed = Promise.withResolvers<void>();
     const loadURL = vi.fn(async (_url: string) => undefined);
-    const window = { loadURL };
-    const electronApp = {
-      on: (name: string, listener: (...args: unknown[]) => void) =>
+    const window = partialFake<Electron.BrowserWindow>({ loadURL });
+
+    const electronApp = partialFake<ElectronApp.ElectronApp["Service"]>({
+      on: (name, listener) =>
         Effect.sync(() => {
-          listeners.set(name, listener);
+          // SAFETY: Electron calls app listeners with the arguments their event defines.
+          listeners.set(name, listener as (...args: readonly unknown[]) => void);
         }),
-    } as unknown as ElectronApp.ElectronApp["Service"];
-    const electronWindow = {
+    });
+
+    const electronWindow = partialFake<ElectronWindow.ElectronWindow["Service"]>({
       currentMainOrFirst: Effect.succeedSome(window),
       reveal: () => Effect.sync(() => revealed.resolve()),
-    } as unknown as ElectronWindow.ElectronWindow["Service"];
+    });
+
     return Effect.gen(function* () {
       const clerk = yield* DesktopClerk.DesktopClerk;
       yield* clerk.configure;
@@ -363,14 +387,18 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
     Effect.gen(function* () {
       storageMock.mockReturnValue(storageAdapter);
       createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
+
       const port = yield* Effect.promise(async () => {
         const server = NodeHttp.createServer();
         await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
         const address = server.address();
-        if (!address || typeof address === "string") throw new Error("address");
+
+        if (!address || Predicate.isString(address)) throw new Error("address");
         await new Promise<void>((resolve) => server.close(() => resolve()));
+
         return address.port;
       });
+
       const authorize = new URL("https://auth.openai.com/api/accounts/authorize");
       authorize.search = new URLSearchParams({
         client_id: "dynamic_agent_client",
@@ -380,6 +408,7 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
         code_challenge_method: "S256",
         code_challenge: "b".repeat(43),
       }).toString();
+
       const request = {
         authorizationUrl: authorize.toString(),
         returnUrl: "https://app.t3.codes/welcome#agents:remote-one",
@@ -387,8 +416,10 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
         instanceId: ProviderInstanceId.make("work"),
         flowId: "flow-one",
       };
+
       const link = codexAuthHandoffUrl(request, true);
       const delivered = Promise.withResolvers<string>();
+
       const shell = ElectronShell.ElectronShell.of({
         openExternal: (value) =>
           Effect.promise(async () => {
@@ -401,30 +432,39 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
             }).toString();
             const response = await fetch(callback, { redirect: "manual" });
             delivered.resolve(response.headers.get("location")!);
+
             return true;
           }),
         openSystemSettings: () => Effect.succeed(false),
         copyText: () => Effect.void,
       });
-      const listeners = new Map<string, (...args: unknown[]) => void>();
-      const electronApp = {
+
+      const listeners = new Map<string, (...args: readonly unknown[]) => void>();
+
+      const electronApp = partialFake<ElectronApp.ElectronApp["Service"]>({
         whenReady: Effect.void,
-        on: (name: string, listener: (...args: unknown[]) => void) =>
+        on: (name, listener) =>
           Effect.sync(() => {
-            listeners.set(name, listener);
+            // SAFETY: Electron calls app listeners with the arguments their event defines.
+            listeners.set(name, listener as (...args: readonly unknown[]) => void);
           }),
-      } as unknown as ElectronApp.ElectronApp["Service"];
+      });
+
       yield* Effect.gen(function* () {
         const clerk = yield* DesktopClerk.DesktopClerk;
+
         if (entry === "early-second-instance") {
           listeners.get("second-instance")?.({}, ["t3", link]);
         }
+
         yield* clerk.configure;
+
         if (entry === "open-url") {
           const event = { preventDefault: vi.fn() };
           listeners.get("open-url")!(event, link);
           assert.strictEqual(event.preventDefault.mock.calls.length, 1);
         }
+
         const delivery = readCodexAuthDelivery(yield* Effect.promise(() => delivered.promise));
         assert.strictEqual(delivery?.environmentId, request.environmentId);
         assert.strictEqual(delivery?.instanceId, request.instanceId);
@@ -436,6 +476,7 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
         Effect.provideService(ElectronApp.ElectronApp, electronApp),
         Effect.provideService(
           ElectronWindow.ElectronWindow,
+          // SAFETY: the code under test only uses the ElectronWindow members this fake implements.
           {} as ElectronWindow.ElectronWindow["Service"],
         ),
         Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
@@ -447,24 +488,30 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
   Effect.gen(function* () {
     storageMock.mockReturnValue(storageAdapter);
     createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
-    const listeners = new Map<string, (...args: unknown[]) => void>();
-    const electronApp = {
+    const listeners = new Map<string, (...args: readonly unknown[]) => void>();
+
+    const electronApp = partialFake<ElectronApp.ElectronApp["Service"]>({
       whenReady: Effect.void,
-      on: (name: string, listener: (...args: unknown[]) => void) =>
+      on: (name, listener) =>
         Effect.sync(() => {
-          listeners.set(name, listener);
+          // SAFETY: Electron calls app listeners with the arguments their event defines.
+          listeners.set(name, listener as (...args: readonly unknown[]) => void);
         }),
-    } as unknown as ElectronApp.ElectronApp["Service"];
+    });
+
     const received: Array<string> = [];
     const pairLink = "t3code://pair?pairingUrl=https%3A%2F%2Fvps.example.com%2F%23token%3Dabc";
     yield* Effect.gen(function* () {
       const clerk = yield* DesktopClerk.DesktopClerk;
       yield* clerk.configure;
+
       const open = (url: string) => {
         const event = { preventDefault: vi.fn() };
         listeners.get("open-url")!(event, url);
+
         return event.preventDefault.mock.calls.length;
       };
+
       assert.strictEqual(open("https://example.com/page"), 1);
       assert.strictEqual(open("http://localhost:3000/"), 1);
       assert.strictEqual(open("t3code://new?prompt=hi"), 1);
@@ -487,6 +534,7 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
       Effect.provideService(
         ElectronWindow.ElectronWindow,
+        // SAFETY: the code under test only uses the ElectronWindow members this fake implements.
         {} as ElectronWindow.ElectronWindow["Service"],
       ),
       Effect.provideService(

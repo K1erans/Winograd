@@ -13,10 +13,14 @@ vi.mock("electron", () => ({
     }),
   },
 }));
+
 import { captureNiriWindow, checkNiriCaptureSupport, niriSocketPath } from "./NiriSnapShot.ts";
 import { captureLinuxWindow, getLinuxCaptureSupport } from "./LinuxSnapShot.ts";
+import * as Schema from "effect/Schema";
+import { Predicate } from "effect";
 
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
+
 const window = {
   id: 42,
   title: "Editor",
@@ -24,9 +28,28 @@ const window = {
   pid: 123,
   layout: { window_size: [800, 600] },
 };
-type Request =
-  | string
-  | { Action: { ScreenshotWindow?: { id: number; path: string }; FocusWindow?: { id: number } } };
+
+const RequestSchema = Schema.Union([
+  Schema.String,
+  Schema.Struct({
+    Action: Schema.Struct({
+      ScreenshotWindow: Schema.optional(
+        Schema.Struct({
+          id: Schema.Number,
+          path: Schema.String,
+          write_to_disk: Schema.optional(Schema.Boolean),
+          show_pointer: Schema.optional(Schema.Boolean),
+        }),
+      ),
+      FocusWindow: Schema.optional(Schema.Struct({ id: Schema.Number })),
+    }),
+  }),
+]);
+
+type Request = typeof RequestSchema.Type;
+
+const decodeRequest = Schema.decodeUnknownSync(Schema.fromJsonString(RequestSchema));
+
 let directory: string;
 let socketPath: string;
 let server: NodeNet.Server;
@@ -38,7 +61,9 @@ let focused: typeof window | null;
 let windows: (typeof window)[];
 let capturePath: string | undefined;
 let version: string;
-const send = (socket: NodeNet.Socket, value: unknown) => socket.write(`${JSON.stringify(value)}\n`);
+
+const send = (socket: NodeNet.Socket, value: Schema.Json) =>
+  socket.write(`${JSON.stringify(value)}\n`);
 
 beforeEach(async () => {
   directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-niri-test-"));
@@ -58,18 +83,21 @@ beforeEach(async () => {
     } else if (request === "Version") send(socket, { Ok: { Version: version } });
     else if (request === "FocusedWindow") send(socket, { Ok: { FocusedWindow: focused } });
     else if (request === "Windows") send(socket, { Ok: { Windows: windows } });
-    else if (typeof request !== "string" && request.Action.ScreenshotWindow) {
+    else if (!Predicate.isString(request) && request.Action.ScreenshotWindow) {
       const screenshot = request.Action.ScreenshotWindow;
       capturePath = screenshot.path;
       focused = { ...window, id: 99, title: "Another app" };
       await NodeFSP.writeFile(screenshot.path, png);
+
       for (const event of events) {
         send(event, { ScreenshotCaptured: { path: "/another-app.png" } });
         send(event, { ScreenshotCaptured: { path: screenshot.path } });
       }
+
       send(socket, { Ok: "Handled" });
     } else send(socket, { Ok: "Handled" });
   };
+
   server = NodeNet.createServer((socket) => {
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
@@ -79,11 +107,12 @@ beforeEach(async () => {
     socket.on("data", (chunk: string) => {
       pending += chunk;
       let end: number;
+
       while ((end = pending.indexOf("\n")) !== -1) {
-        const request = JSON.parse(pending.slice(0, end)) as Request;
+        const request = decodeRequest(pending.slice(0, end));
         pending = pending.slice(end + 1);
         calls.push(request);
-        void handler(request, socket).catch((error: unknown) =>
+        void handler(request, socket).catch((error: Error) =>
           socket.destroy(error instanceof Error ? error : undefined),
         );
       }
@@ -98,9 +127,11 @@ beforeEach(async () => {
   vi.stubEnv("FLATPAK_ID", "");
   vi.stubEnv("SNAP", "");
 });
+
 afterEach(async () => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
+
   for (const socket of sockets) socket.destroy();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await NodeFSP.rm(directory, { recursive: true, force: true });
@@ -129,7 +160,7 @@ it("selects the native adapter without needing a portal or GNOME extension", asy
 
 it("does not activate T3 until requested, then matches PID and title", async () => {
   const snapshot = await captureNiriWindow(socketPath);
-  expect(calls.some((call) => typeof call !== "string" && call.Action.FocusWindow)).toBe(false);
+  expect(calls.some((call) => !Predicate.isString(call) && call.Action.FocusWindow)).toBe(false);
   windows = [
     { ...window, id: 1, pid: 999, title: "Winograd" },
     { ...window, id: 2, pid: process.pid, title: "Other T3" },
@@ -144,6 +175,7 @@ it("waits for the restored T3 window to map instead of polling", async () => {
   const original = handler;
   handler = async (request, socket) => {
     await original(request, socket);
+
     if (request === "EventStream")
       send(socket, {
         WindowOpenedOrChanged: {
@@ -151,6 +183,7 @@ it("waits for the restored T3 window to map instead of polling", async () => {
         },
       });
   };
+
   await snapshot.feedback!.activate("Winograd");
   expect(calls).toContainEqual({ Action: { FocusWindow: { id: 4 } } });
 });
@@ -167,13 +200,15 @@ it("cancels pending activation when capture feedback is closed", async () => {
   const original = handler;
   handler = async (request, socket) => {
     await original(request, socket);
+
     if (request === "EventStream") started.resolve();
   };
+
   const activation = expect(snapshot.feedback!.activate("Winograd")).rejects.toThrow("cancelled");
   await started.promise;
   snapshot.feedback!.close();
   await activation;
-  expect(calls.some((call) => typeof call !== "string" && call.Action.FocusWindow)).toBe(false);
+  expect(calls.some((call) => !Predicate.isString(call) && call.Action.FocusWindow)).toBe(false);
 });
 
 it("does not attach accessibility identity if the captured window changed", async () => {
@@ -192,11 +227,12 @@ it("fails without a focused window rather than taking the screen", async () => {
 it("rejects compositor errors and cleans up its temporary image", async () => {
   const original = handler;
   handler = async (request, socket) => {
-    if (typeof request !== "string" && request.Action.ScreenshotWindow) {
+    if (!Predicate.isString(request) && request.Action.ScreenshotWindow) {
       capturePath = request.Action.ScreenshotWindow.path;
       send(socket, { Err: "window disappeared" });
     } else await original(request, socket);
   };
+
   await expect(captureLinuxWindow("com.t3tools.T3Code")).rejects.toThrow("window disappeared");
   expect(await NodeFSP.stat(NodePath.dirname(capturePath!)).catch(() => undefined)).toBeUndefined();
 });
@@ -217,6 +253,7 @@ it.each(["garbage\n", "x".repeat(4 * 1024 * 1024 + 1)])(
     handler = async (_request, socket) => {
       socket.write(reply);
     };
+
     await expect(checkNiriCaptureSupport(socketPath)).rejects.toThrow(/invalid|oversized/);
   },
 );
@@ -225,6 +262,7 @@ it("fails promptly when Niri disconnects", async () => {
   handler = async (_request, socket) => {
     socket.end();
   };
+
   await expect(checkNiriCaptureSupport(socketPath)).rejects.toThrow("disconnected");
 });
 

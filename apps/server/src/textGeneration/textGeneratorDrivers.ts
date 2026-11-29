@@ -7,6 +7,7 @@ import {
   HttpClientRequest,
   type HttpClientResponse,
 } from "effect/http";
+import { Predicate } from "effect";
 
 /** Where a text generator is reached, with its key already read from wherever settings keep it. */
 export interface TextGeneratorConnection {
@@ -46,6 +47,7 @@ const MAX_ERROR_DETAIL_LENGTH = 300;
 const ApiErrorBody = Schema.Struct({
   error: Schema.Struct({ message: Schema.String }),
 });
+
 const decodeApiErrorBody = Schema.decodeUnknownOption(ApiErrorBody);
 
 const describeStatus = (label: string, status: number, message: string | undefined) => {
@@ -57,12 +59,16 @@ const describeStatus = (label: string, status: number, message: string | undefin
         : status === 429
           ? "is rate-limiting requests"
           : `returned HTTP ${status}`;
+
   const trimmed = message?.trim();
+
   const end =
     (trimmed?.codePointAt(MAX_ERROR_DETAIL_LENGTH - 1) ?? 0) > 0xffff
       ? MAX_ERROR_DETAIL_LENGTH - 1
       : MAX_ERROR_DETAIL_LENGTH;
+
   const detail = trimmed?.slice(0, end);
+
   return `${label} ${reason}${detail ? `: ${detail}` : "."}`;
 };
 
@@ -72,6 +78,7 @@ const endpoint = (connection: TextGeneratorConnection, path: string) => {
   url.search = "";
   url.hash = "";
   url.pathname = `${url.pathname.replace(/\/+$/, "")}${path}`;
+
   return url.toString();
 };
 
@@ -82,6 +89,7 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
   schema: S,
 ) {
   const http = yield* HttpClient.HttpClient;
+
   const response: HttpClientResponse.HttpClientResponse = yield* http.execute(request).pipe(
     // A redirect could carry the key to another origin.
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
@@ -94,16 +102,20 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
         }),
     ),
   );
-  const body = yield* response.json.pipe(Effect.orElseSucceed((): unknown => undefined));
+
+  const body = yield* response.json.pipe(Effect.orElseSucceed(() => undefined));
+
   if (response.status < 200 || response.status >= 300) {
     const message = decodeApiErrorBody(body).pipe((option) =>
-      option._tag === "Some" ? option.value.error.message : undefined,
+      Predicate.isTagged(option, "Some") ? option.value.error.message : undefined,
     );
+
     return yield* new TextGeneratorRequestError({
       detail: describeStatus(label, response.status, message),
     });
   }
-  return yield* Schema.decodeUnknownEffect(schema)(body).pipe(
+
+  return yield* Schema.decodeEffect(schema)(body).pipe(
     Effect.mapError(
       (cause) =>
         new TextGeneratorRequestError({
@@ -132,6 +144,7 @@ const sortModels = (models: Iterable<TextGeneratorModel>) =>
 
 const readModel = (entry: { readonly id: string; readonly name?: string | undefined }) => {
   const id = entry.id.trim();
+
   return id ? { id, name: entry.name?.trim() || id } : undefined;
 };
 
@@ -143,6 +156,7 @@ const ChatCompletion = Schema.Struct({
     }),
   ),
 });
+
 const OpenAIModelList = Schema.Struct({
   data: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.optional(Schema.String) })),
 });
@@ -151,19 +165,24 @@ const openAICompatible: TextGeneratorDriver = {
   kind: "openaiCompatible",
   generate: (connection, model, prompt) => {
     const { label } = connection;
+
     let request = HttpClientRequest.post(endpoint(connection, "/chat/completions")).pipe(
       HttpClientRequest.bodyJsonUnsafe({ model, messages: [{ role: "user", content: prompt }] }),
     );
+
     if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
+
     return sendJson(label, request, ChatCompletion).pipe(
       Effect.flatMap((completion) => {
         const choice = completion.choices[0];
         const text = choice?.message.content?.trim();
+
         if (choice?.finish_reason === "length") {
           return Effect.fail(
             new TextGeneratorRequestError({ detail: `${label} reached its output limit.` }),
           );
         }
+
         return text
           ? Effect.succeed(text)
           : Effect.fail(new TextGeneratorRequestError({ detail: `${label} returned no text.` }));
@@ -174,7 +193,9 @@ const openAICompatible: TextGeneratorDriver = {
   listModels: (connection) => {
     const { label } = connection;
     let request = HttpClientRequest.get(endpoint(connection, "/models"));
+
     if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
+
     return sendJson(label, request, OpenAIModelList).pipe(
       Effect.map((list) => sortModels(list.data.flatMap((entry) => readModel(entry) ?? []))),
       withTimeout(label, LIST_MODELS_TIMEOUT),
@@ -183,12 +204,14 @@ const openAICompatible: TextGeneratorDriver = {
 };
 
 const ANTHROPIC_VERSION = "2023-06-01";
+
 const AnthropicMessage = Schema.Struct({
   stop_reason: Schema.optional(Schema.NullOr(Schema.String)),
   content: Schema.Array(
     Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) }),
   ),
 });
+
 const AnthropicModelPage = Schema.Struct({
   data: Schema.Array(
     Schema.Struct({ id: Schema.String, display_name: Schema.optional(Schema.String) }),
@@ -207,6 +230,7 @@ const anthropic: TextGeneratorDriver = {
   kind: "anthropic",
   generate: (connection, model, prompt) => {
     const { label } = connection;
+
     const request = anthropicRequest(
       HttpClientRequest.post(endpoint(connection, "/messages")).pipe(
         HttpClientRequest.bodyJsonUnsafe({
@@ -217,6 +241,7 @@ const anthropic: TextGeneratorDriver = {
       ),
       connection.apiKey,
     );
+
     return sendJson(label, request, AnthropicMessage).pipe(
       Effect.flatMap((message) => {
         if (message.stop_reason === "max_tokens") {
@@ -224,10 +249,12 @@ const anthropic: TextGeneratorDriver = {
             new TextGeneratorRequestError({ detail: `${label} reached its output limit.` }),
           );
         }
+
         const text = message.content
           .flatMap((block) => (block.type === "text" && block.text ? [block.text] : []))
           .join("")
           .trim();
+
         return text
           ? Effect.succeed(text)
           : Effect.fail(new TextGeneratorRequestError({ detail: `${label} returned no text.` }));
@@ -240,23 +267,30 @@ const anthropic: TextGeneratorDriver = {
       const { label } = connection;
       const models = new Map<string, TextGeneratorModel>();
       let after: string | undefined;
+
       for (let page = 0; page < MAX_MODEL_PAGES; page++) {
         let request = HttpClientRequest.get(endpoint(connection, "/models")).pipe(
           HttpClientRequest.setUrlParam("limit", "1000"),
         );
+
         if (after) request = HttpClientRequest.setUrlParam(request, "after_id", after);
+
         const result = yield* sendJson(
           label,
           anthropicRequest(request, connection.apiKey),
           AnthropicModelPage,
         );
+
         for (const entry of result.data) {
           const model = readModel({ id: entry.id, name: entry.display_name });
+
           if (model) models.set(model.id, model);
         }
+
         if (!result.has_more || !result.last_id || result.last_id === after) break;
         after = result.last_id;
       }
+
       return sortModels(models.values());
     },
     (effect, connection) => effect.pipe(withTimeout(connection.label, LIST_MODELS_TIMEOUT)),

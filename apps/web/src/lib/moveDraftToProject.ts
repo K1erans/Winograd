@@ -23,6 +23,7 @@ import { seedDraftModelSelection } from "./seedDraftModelSelection";
 export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject): boolean {
   const store = useComposerDraftStore.getState();
   const session = store.getDraftSession(draftId);
+
   if (
     session === null ||
     session.promotedTo != null ||
@@ -30,6 +31,7 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
   ) {
     return false;
   }
+
   const projectRef = scopeProjectRef(project.environmentId, project.id);
   store.setLogicalProjectDraftThreadId(
     deriveLogicalProjectKeyFromSettings(
@@ -39,6 +41,7 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
     projectRef,
     draftId,
   );
+
   if (session.environmentId !== project.environmentId || session.projectId !== project.id) {
     const current = { envMode: session.envMode, startFromOrigin: session.startFromOrigin };
     // A send waits on this; a read stuck on a reconnecting machine falls back to no project file.
@@ -52,6 +55,8 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
       })),
     );
   }
+
   seedDraftModelSelection(draftId, projectRef);
+
   return true;
 }

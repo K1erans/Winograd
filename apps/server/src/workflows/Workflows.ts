@@ -24,6 +24,7 @@ export const HOOK_PREFIX = "wf-";
 
 // The dot between the two parts is never in either, so no two hooks share an id.
 const hookPart = (part: string) => encodeURIComponent(part).replaceAll(".", "%2E");
+
 /** The id of the hook `name` of `workflow`, which its URL and its secret are kept by. */
 export const hookId = (workflow: string, name: string) =>
   `${HOOK_PREFIX}${hookPart(workflow)}.${hookPart(name)}`;
@@ -246,6 +247,7 @@ export const disabled = Workflows.of({
   counts: Stream.concat(Stream.make({ needsYou: 0, active: 0, total: 0 }), Stream.never),
   sweep: Effect.void,
 });
+
 export const layerDisabled = Layer.succeed(Workflows, disabled);
 
 /** What `watch` sends, as the whole list every time: for a client that did not ask for changes. */
@@ -255,6 +257,7 @@ export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>
       (): WorkflowRunsSnapshot | undefined => undefined,
       (list, update) => {
         const next = applyWorkflowRunsUpdate(list, update);
+
         return [next, [next]] as const;
       },
     ),

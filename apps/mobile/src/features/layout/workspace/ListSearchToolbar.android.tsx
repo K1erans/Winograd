@@ -26,6 +26,7 @@ export function ListSearchToolbar(props: {
   const { onRequestVisibility } = props;
   const tab = workspace.state.tabs[section];
   const searching = tab.searchMode !== "resting";
+
   const openSearch = () => {
     onRequestVisibility?.();
     dispatch({
@@ -34,29 +35,39 @@ export function ListSearchToolbar(props: {
       offset: getScrollOffset(section),
     });
     dispatch({ type: "search", tab: section });
+
     return true;
   };
+
   useHardwareKeyboardCommand("focusSearch", openSearch);
+
   const closeSearch = () => {
     Keyboard.dismiss();
     recordScrollOffset(section, tab.searchEntryOffset);
     dispatch({ type: "cancel", tab: section });
   };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to BackHandler while searching to close the list search on Android back
   useEffect(() => {
     if (!searching) return;
+
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       // Frozen Home screens stay mounted under a detail route or another tab,
       // so back only applies while this list is in front.
       const state = navigation.getState();
+
       if (!state || state.routes[state.index]?.name !== "Home" || !isTabActive(section))
         return false;
+
       if (Keyboard.isVisible()) Keyboard.dismiss();
       else closeSearch();
+
       return true;
     });
+
     return () => subscription.remove();
   }, [searching, closeSearch, navigation, isTabActive, section]);
+
   return (
     <AppBar
       title="Winograd"

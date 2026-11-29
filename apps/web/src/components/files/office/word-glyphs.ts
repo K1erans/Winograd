@@ -1,3 +1,4 @@
+import type { Types } from "effect";
 import type {
   DisplayPage,
   DisplayPrimitive,
@@ -29,12 +30,19 @@ export function withWholeMissingGlyphs(
         const previous = joined.at(-1);
 
         if (missing(previous) && missing(primitive) && continues(previous, primitive))
-          joined[joined.length - 1] = {
-            ...previous,
-            text: previous.text + primitive.text,
-            glyphs: [...previous.glyphs, ...shifted(primitive.glyphs, previous.text)],
-            ...(primitive.docEnd === undefined ? {} : { docEnd: primitive.docEnd }),
-          };
+          joined[joined.length - 1] =
+            primitive.docEnd === undefined
+              ? {
+                  ...previous,
+                  text: previous.text + primitive.text,
+                  glyphs: [...previous.glyphs, ...shifted(primitive.glyphs, previous.text)],
+                }
+              : {
+                  ...previous,
+                  text: previous.text + primitive.text,
+                  glyphs: [...previous.glyphs, ...shifted(primitive.glyphs, previous.text)],
+                  docEnd: primitive.docEnd,
+                };
         else joined.push(primitive);
 
         return joined;
@@ -44,26 +52,23 @@ export function withWholeMissingGlyphs(
   // Watermark primitives lead the body and count apart, so they join apart.
   const marks = join(page.primitives.slice(0, page.watermarkPrimitiveCount ?? 0));
 
-  return {
+  const joined: Types.Mutable<DisplayPage> = {
     ...page,
     primitives: [...marks, ...join(page.primitives.slice(page.watermarkPrimitiveCount ?? 0))],
-    ...(page.watermarkPrimitiveCount === undefined
-      ? {}
-      : { watermarkPrimitiveCount: marks.length }),
-    ...(page.header
-      ? { header: { ...page.header, primitives: join(page.header.primitives) } }
-      : {}),
-    ...(page.footer
-      ? { footer: { ...page.footer, primitives: join(page.footer.primitives) } }
-      : {}),
-    ...(page.noteAreas
-      ? {
-          noteAreas: page.noteAreas.map((area) =>
-            area.primitives ? { ...area, primitives: join(area.primitives) } : area,
-          ),
-        }
-      : {}),
   };
+
+  if (page.watermarkPrimitiveCount !== undefined) joined.watermarkPrimitiveCount = marks.length;
+
+  if (page.header) joined.header = { ...page.header, primitives: join(page.header.primitives) };
+
+  if (page.footer) joined.footer = { ...page.footer, primitives: join(page.footer.primitives) };
+
+  if (page.noteAreas)
+    joined.noteAreas = page.noteAreas.map((area) =>
+      area.primitives ? { ...area, primitives: join(area.primitives) } : area,
+    );
+
+  return joined;
 }
 
 function missing(primitive: DisplayPrimitive | undefined): primitive is GlyphRunPrimitive {

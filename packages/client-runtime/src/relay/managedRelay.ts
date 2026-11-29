@@ -50,6 +50,7 @@ import { msg } from "gt-i18n";
 import { NETWORK_BLOCKING_HINT } from "../errors/network.ts";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import { relayRequestFailureText } from "./errorPresentation.ts";
+import { Predicate } from "effect";
 
 export interface ManagedRelayDpopProofInput {
   readonly method: HttpMethod.HttpMethod;
@@ -90,6 +91,7 @@ export const ManagedRelayDpopSignerError = Schema.Union([
   ManagedRelayDpopKeyLoadError,
   ManagedRelayDpopProofCreationError,
 ]);
+
 export type ManagedRelayDpopSignerError = typeof ManagedRelayDpopSignerError.Type;
 
 export const ManagedRelayRequestAction = Schema.Literals([
@@ -109,6 +111,7 @@ export const ManagedRelayRequestAction = Schema.Literals([
   "start T3 Chat linking",
   "unlink T3 Chat account",
 ]);
+
 export type ManagedRelayRequestAction = typeof ManagedRelayRequestAction.Type;
 
 export const ManagedRelayRequestActivity = Schema.Literals([
@@ -128,6 +131,7 @@ export const ManagedRelayRequestActivity = Schema.Literals([
   "Relay T3 Chat link request",
   "Relay T3 Chat unlinking",
 ]);
+
 export type ManagedRelayRequestActivity = typeof ManagedRelayRequestActivity.Type;
 
 const REQUEST_TIMED_OUT_TEXT: Record<ManagedRelayRequestActivity, string> = {
@@ -263,8 +267,10 @@ export class ManagedRelayRequestFailedError extends Schema.TaggedError<ManagedRe
 
   get i18nMessage(): MarkedText {
     const text = REQUEST_FAILED_TEXT[this.action];
+
     if (this.transportFailed) return [text.failed, NETWORK_BLOCKING_HINT];
     const detail = relayRequestFailureText(this);
+
     return detail ? [text.failedWithDetail, ...detail] : [text.failed];
   }
 }
@@ -328,6 +334,7 @@ export const ManagedRelayClientError = Schema.Union([
   ManagedRelayTokenProofCreationError,
   ManagedRelayRequestProofCreationError,
 ]);
+
 export type ManagedRelayClientError = typeof ManagedRelayClientError.Type;
 
 type RelayHttpRequestError =
@@ -442,9 +449,11 @@ const TRACEPARENT_TRACE_ID = /^[\da-f]{2}-([\da-f]{32})-[\da-f]{16}-[\da-f]{2}$/
 
 function untypedResponseFields(cause: RelayHttpRequestError) {
   const response = HttpClientError.isHttpClientError(cause) ? cause.response : undefined;
+
   if (!response) return {};
   const traceId = TRACEPARENT_TRACE_ID.exec(response.headers.traceparent ?? "")?.[1];
-  return { status: response.status, ...(traceId ? { traceId } : {}) };
+
+  return traceId ? { status: response.status, traceId } : { status: response.status };
 }
 
 function relayRequestError(action: ManagedRelayRequestAction) {
@@ -452,7 +461,8 @@ function relayRequestError(action: ManagedRelayRequestAction) {
     new ManagedRelayRequestFailedError({
       action,
       transportFailed:
-        HttpClientError.isHttpClientError(cause) && cause.reason._tag === "TransportError",
+        HttpClientError.isHttpClientError(cause) &&
+        Predicate.isTagged(cause.reason, "TransportError"),
       cause,
       ...(isRelayProtectedError(cause)
         ? { relayError: cause, traceId: cause.traceId }
@@ -470,7 +480,7 @@ function proofCreationErrorFields(error: ManagedRelayDpopProofCreationError) {
 
 function isRejectedDpopAccessToken(error: ManagedRelayClientError): boolean {
   return (
-    error._tag === "ManagedRelayRequestFailedError" &&
+    Predicate.isTagged(error, "ManagedRelayRequestFailedError") &&
     error.relayError?._tag === "RelayAuthInvalidError" &&
     error.relayError.reason === "invalid_bearer"
   );
@@ -530,7 +540,8 @@ const relayAccountId = Effect.fn("clientRuntime.managedRelay.relayAccountId")(fu
 ) {
   const claims = yield* decodeRelayJwt(clerkToken).pipe(Effect.option);
   const sub = Option.isSome(claims) ? claims.value.sub : undefined;
-  return typeof sub === "string" && sub.length > 0 ? Option.some(sub) : Option.none<string>();
+
+  return Predicate.isString(sub) && sub.length > 0 ? Option.some(sub) : Option.none<string>();
 });
 
 function bearerHeaders(clerkToken: string) {
@@ -549,6 +560,7 @@ function disabledManagedRelayClient(relayUrl: string): ManagedRelayClient["Servi
     Effect.fn(spanName)(function* () {
       return yield* new ManagedRelayUrlInvalidError({ relayUrl });
     });
+
   return ManagedRelayClient.of({
     relayUrl,
     listEnvironments: unavailable("clientRuntime.managedRelay.listEnvironments"),
@@ -578,18 +590,23 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
   options: ManagedRelayClientLayerOptions,
 ) {
   const relayUrl = normalizeSecureRelayUrl(options.relayUrl);
+
   if (relayUrl === null) {
     return disabledManagedRelayClient(options.relayUrl);
   }
+
   const signer = yield* ManagedRelayDpopSigner;
   const client = yield* HttpApiClient.make(RelayApi, { baseUrl: relayUrl });
   const initialTokens = options.accessTokenStore ? yield* options.accessTokenStore.load : [];
+
   const cachedTokens = yield* SynchronizedRef.make<
     ReadonlyArray<ManagedRelayAccessTokenCacheEntry>
   >(initialTokens.filter((token) => token.clientId === options.clientId));
+
   const urlBuilder = HttpApiClient.urlBuilder(RelayApi, { baseUrl: relayUrl });
 
   type DpopProofTarget = Pick<ManagedRelayDpopProofInput, "method" | "url">;
+
   const dpopProofTargets = {
     exchangeAccessToken: (): DpopProofTarget => ({
       method: RelayExchangeDpopAccessTokenEndpoint.method,
@@ -634,6 +651,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
         "relay.client_id": options.clientId,
         "relay.scopes": input.scopes.join(" "),
       });
+
       const proof = yield* signer
         .createProof(dpopProofTargets.exchangeAccessToken())
         .pipe(
@@ -641,6 +659,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
             (error) => new ManagedRelayTokenProofCreationError(proofCreationErrorFields(error)),
           ),
         );
+
       const response = yield* client.token
         .exchangeDpopAccessToken({
           headers: { dpop: proof },
@@ -658,12 +677,14 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           Effect.mapError(relayRequestError("exchange relay DPoP access token")),
           timeoutRelayRequest("Relay DPoP access token exchange"),
         );
+
       if (!oauthScopeSetEquals(response.scope, input.scopes)) {
         return yield* new ManagedRelayAccessTokenScopesUnexpectedError({
           requestedScopes: input.scopes,
           grantedScope: response.scope,
         });
       }
+
       return response;
     },
   );
@@ -680,12 +701,14 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
       });
       const nowMillis = yield* Clock.currentTimeMillis;
       const accountId = yield* relayAccountId(input.clerkToken);
+
       if (Option.isNone(accountId)) {
         yield* Effect.annotateCurrentSpan({
           "relay.token_cache.result": "bypass",
           "relay.token_cache.bypass_reason": "invalid_subject_token",
         });
         const response = yield* exchangeAccessToken(input);
+
         return {
           accountId: "",
           clientId: options.clientId,
@@ -696,6 +719,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           expiresAtMillis: nowMillis + response.expires_in * 1_000,
         } satisfies ManagedRelayAccessTokenCacheEntry;
       }
+
       const match = {
         accountId: accountId.value,
         clientId: options.clientId,
@@ -704,34 +728,44 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
         scopes: input.scopes,
         nowMillis,
       };
+
       const cached = (yield* SynchronizedRef.get(cachedTokens)).find((token) =>
         tokenMatches(token, match),
       );
+
       if (cached) {
         yield* Effect.annotateCurrentSpan({
           "relay.token_cache.result": "hit",
         });
+
         return cached;
       }
+
       return yield* SynchronizedRef.modifyEffect(cachedTokens, (tokens) =>
         Effect.gen(function* () {
           const lookupMillis = yield* Clock.currentTimeMillis;
+
           const activeTokens = tokens.filter(
             (token) => token.expiresAtMillis > lookupMillis + 5_000,
           );
+
           const cached = activeTokens.find((token) =>
             tokenMatches(token, { ...match, nowMillis: lookupMillis }),
           );
+
           if (cached) {
             yield* Effect.annotateCurrentSpan({
               "relay.token_cache.result": "hit",
             });
+
             return [cached, activeTokens] as const;
           }
+
           yield* Effect.annotateCurrentSpan({
             "relay.token_cache.result": "miss",
           });
           const response = yield* exchangeAccessToken(input);
+
           const next: ManagedRelayAccessTokenCacheEntry = {
             accountId: accountId.value,
             clientId: options.clientId,
@@ -741,10 +775,13 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
             accessToken: response.access_token,
             expiresAtMillis: lookupMillis + response.expires_in * 1_000,
           };
+
           const nextTokens = [...activeTokens, next];
+
           if (options.accessTokenStore) {
             yield* options.accessTokenStore.save(nextTokens);
           }
+
           return [next, nextTokens] as const;
         }),
       ).pipe(Effect.withSpan("clientRuntime.managedRelay.tokenCacheCriticalSection"));
@@ -763,11 +800,13 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
       "url.full": input.target.url,
     });
     const thumbprint = yield* signer.thumbprint;
+
     const token = yield* obtainAccessToken({
       clerkToken: input.clerkToken,
       scopes: input.scopes,
       thumbprint,
     });
+
     const proof = yield* signer
       .createProof({
         ...input.target,
@@ -778,6 +817,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           (error) => new ManagedRelayRequestProofCreationError(proofCreationErrorFields(error)),
         ),
       );
+
     return { accessToken: token.accessToken, proof, thumbprint };
   });
 
@@ -785,9 +825,11 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     function* (accessToken: string) {
       return yield* SynchronizedRef.modifyEffect(cachedTokens, (tokens) => {
         const nextTokens = tokens.filter((token) => token.accessToken !== accessToken);
+
         if (nextTokens.length === tokens.length) {
           return Effect.succeed([false, tokens] as const);
         }
+
         return (
           options.accessTokenStore ? options.accessTokenStore.save(nextTokens) : Effect.void
         ).pipe(Effect.as([true, nextTokens] as const));
@@ -831,6 +873,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           ),
         ),
       );
+
     return attempt(true);
   };
 
@@ -967,6 +1010,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
         yield* Effect.annotateCurrentSpan({
           "environment.id": input.environmentId,
         });
+
         return yield* runDpopRequest(
           {
             clerkToken: input.clerkToken,
@@ -993,6 +1037,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
         yield* Effect.annotateCurrentSpan({
           "environment.id": input.environmentId,
         });
+
         return yield* runDpopRequest(
           {
             clerkToken: input.clerkToken,
@@ -1000,10 +1045,10 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
             target: dpopProofTargets.connectEnvironment(input.environmentId),
           },
           (authorization) => {
-            const payload: RelayEnvironmentConnectRequest = {
-              ...(input.deviceId ? { deviceId: input.deviceId } : {}),
-              clientKeyThumbprint: authorization.thumbprint,
-            };
+            const payload: RelayEnvironmentConnectRequest = input.deviceId
+              ? { deviceId: input.deviceId, clientKeyThumbprint: authorization.thumbprint }
+              : { clientKeyThumbprint: authorization.thumbprint };
+
             return client.dpopClient
               .connectEnvironment({
                 headers: dpopHeaders(authorization),

@@ -7,7 +7,7 @@ import * as OpenCode2Server from "../../packages/provider-opencode/src/server/v2
 import * as OpenCodeTextGeneration from "../../packages/provider-opencode/src/server/v2/textGeneration.ts";
 import * as TestProviderHost from "../../packages/provider-testing/src/TestProviderHost.ts";
 
-export const makeOpenCodeTextGeneration = Effect.fn("voiceCleanup.makeOpenCodeTextGeneration")(
+export const createOpenCodeTextGeneration = Effect.fn("voiceCleanup.createOpenCodeTextGeneration")(
   function* (cwd: string) {
     const server = yield* OpenCode2Server.make({
       binaryPath: "opencode",
@@ -23,6 +23,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("voiceCleanup.makeOpenCodeTe
         ),
       ),
     );
+
     return yield* OpenCodeTextGeneration.make().pipe(
       Effect.provideService(OpenCode2Server.OpenCode2Server, server),
       Effect.provide(TestProviderHost.layer({ cwd, runBackgroundWork: false })),

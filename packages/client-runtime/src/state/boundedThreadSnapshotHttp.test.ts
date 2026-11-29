@@ -1,5 +1,11 @@
-import { OrchestrationV2ThreadBoundedSnapshot, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  EnvironmentResourceNotFoundError,
+  OrchestrationV2ThreadBoundedSnapshot,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -8,9 +14,14 @@ import { PrimaryConnectionTarget, type PreparedConnection } from "../connection/
 import * as RpcHttp from "../rpc/http.ts";
 import * as BoundedThreadSnapshotHttp from "./boundedThreadSnapshotHttp.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
+import { Predicate } from "effect";
+
+const encodeResourceNotFound = Schema.encodeSync(EnvironmentResourceNotFoundError);
+
+const LoadResults = Data.taggedEnum<ThreadSnapshotLoader.ThreadSnapshotLoadResult>();
 
 const TARGET = new PrimaryConnectionTarget({
-  environmentId: "environment-bounded" as never,
+  environmentId: EnvironmentId.make("environment-bounded"),
   label: "Bounded",
   httpBaseUrl: "https://environment.example.test",
   wsBaseUrl: "wss://environment.example.test",
@@ -78,6 +89,7 @@ const FULL_SNAPSHOT_BODY = {
 };
 
 const AT = "2026-06-20T00:00:00.000Z";
+
 const command = (id: string, ordinal: number) => ({
   id,
   type: "command_execution",
@@ -97,8 +109,10 @@ const command = (id: string, ordinal: number) => ({
   completedAt: AT,
   updatedAt: AT,
 });
+
 const LOCAL_ITEMS = [command("local-1", 1), command("local-2", 2)];
 const DEPENDENCY = command("older-dependency", 0);
+
 const VISIBLE = LOCAL_ITEMS.map((item, position) => ({
   position,
   visibility: "local",
@@ -106,19 +120,35 @@ const VISIBLE = LOCAL_ITEMS.map((item, position) => ({
   sourceItemId: item.id,
   item,
 }));
-const boundedBody = (compact: boolean) => ({
-  snapshotSequence: 12,
-  projection: {
-    ...FULL_SNAPSHOT_BODY.projection,
-    turnItems: compact ? [DEPENDENCY] : [...LOCAL_ITEMS, DEPENDENCY],
-    visibleTurnItems: VISIBLE,
-  },
-  historyCursor: "bounded-cursor",
-  hasMoreHistory: true,
-  latestLocalTurnOrdinal: 2,
-  ...(compact ? { turnItemsOmitLocalVisible: true } : {}),
-});
+
+const boundedBody = (compact: boolean) =>
+  compact
+    ? {
+        snapshotSequence: 12,
+        projection: {
+          ...FULL_SNAPSHOT_BODY.projection,
+          turnItems: compact ? [DEPENDENCY] : [...LOCAL_ITEMS, DEPENDENCY],
+          visibleTurnItems: VISIBLE,
+        },
+        historyCursor: "bounded-cursor",
+        hasMoreHistory: true,
+        latestLocalTurnOrdinal: 2,
+        turnItemsOmitLocalVisible: true,
+      }
+    : {
+        snapshotSequence: 12,
+        projection: {
+          ...FULL_SNAPSHOT_BODY.projection,
+          turnItems: compact ? [DEPENDENCY] : [...LOCAL_ITEMS, DEPENDENCY],
+          visibleTurnItems: VISIBLE,
+        },
+        historyCursor: "bounded-cursor",
+        hasMoreHistory: true,
+        latestLocalTurnOrdinal: 2,
+      };
+
 const BoundedJson = Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot);
+
 const idTableBody = () => {
   const decodeBoundedJson = Schema.decodeSync(BoundedJson);
 
@@ -135,8 +165,10 @@ describe("boundedThreadSnapshotLoader", () => {
     ["a server that also sends an ID table", idTableBody],
   ] as const)("requests compact turnItems and loads %s", ([, body]) => {
     const urls: string[] = [];
+
     const fetchFn = ((input: RequestInfo | URL) => {
       urls.push(String(input));
+
       return Promise.resolve(Response.json(body()));
     }) satisfies typeof fetch;
 
@@ -146,7 +178,8 @@ describe("boundedThreadSnapshotLoader", () => {
       expect(new URL(urls[0]!).searchParams.get("compactTurnItems")).toBe("1");
       expect(new URL(urls[0]!).searchParams.get("compactIds")).toBe("1");
       expect(result._tag).toBe("present");
-      if (result._tag !== "present") return;
+
+      if (!Predicate.isTagged(result, "present")) return;
       expect(result.snapshot.projection.turnItems.map((item) => String(item.id))).toEqual([
         "local-1",
         "local-2",
@@ -169,14 +202,16 @@ describe("boundedThreadSnapshotLoader", () => {
     const fetchFn = ((input: RequestInfo | URL) => {
       const url = String(input);
       expect(url).toContain(`/api/orchestration/threads/${THREAD_ID}/bounded`);
+
       return Promise.resolve(
         Response.json(
-          {
-            _tag: "EnvironmentResourceNotFoundError",
-            code: "not_found",
-            reason: "thread_not_found",
-            traceId: "trace-bounded-missing",
-          },
+          encodeResourceNotFound(
+            new EnvironmentResourceNotFoundError({
+              code: "not_found",
+              reason: "thread_not_found",
+              traceId: "trace-bounded-missing",
+            }),
+          ),
           { status: 404 },
         ),
       );
@@ -185,7 +220,7 @@ describe("boundedThreadSnapshotLoader", () => {
     return Effect.gen(function* () {
       const loader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
       const result = yield* loader.load(PREPARED, THREAD_ID);
-      expect(result).toEqual({ _tag: "missing" });
+      expect(result).toEqual(LoadResults.missing());
     }).pipe(
       Effect.provide(
         Layer.provide(BoundedThreadSnapshotHttp.layer, RpcHttp.layerRemoteHttpClient(fetchFn)),
@@ -198,13 +233,14 @@ describe("boundedThreadSnapshotLoader", () => {
     () => {
       const fetchFn = ((input: RequestInfo | URL) => {
         expect(String(input)).toContain("/bounded");
+
         return Promise.resolve(new Response("Service Unavailable", { status: 503 }));
       }) satisfies typeof fetch;
 
       return Effect.gen(function* () {
         const loader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
         const result = yield* loader.load(PREPARED, THREAD_ID);
-        expect(result).toEqual({ _tag: "unavailable" });
+        expect(result).toEqual(LoadResults.unavailable());
       }).pipe(
         Effect.provide(
           Layer.provide(BoundedThreadSnapshotHttp.layer, RpcHttp.layerRemoteHttpClient(fetchFn)),

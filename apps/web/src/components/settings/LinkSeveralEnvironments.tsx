@@ -7,6 +7,7 @@ import {
   linkListState,
   runLinkBatch,
 } from "@t3tools/client-runtime/link-batch";
+import { Predicate } from "effect";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
@@ -47,6 +48,7 @@ export function LinkSeveralEnvironmentsAction({
   readonly environmentId: EnvironmentId;
 }) {
   const [open, setOpen] = useState(false);
+
   return (
     <>
       <Button size="xs" variant="outline" onClick={() => setOpen(true)}>
@@ -84,18 +86,23 @@ export function LinkSeveralEnvironmentsDialog({
   const gt = useGT();
   const m = useMessages();
   const formId = useId();
+
   const sourceLabel = useEnvironments().environments.find(
     (environment) => environment.environmentId === environmentId,
   )?.label;
+
   const known = useLinkableMachines(environmentId, open);
+
   const machines =
     presetOnly && preset !== undefined
       ? known.filter((machine) => preset.includes(machine.environmentId))
       : known;
+
   // The same shared list `useLinkableMachines` reads `linked` from.
   const links = useEnvironmentQuery(
     open ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
   );
+
   const linksState = linkListState(links);
   const writable = useEnvironmentsWithScope(machines, AuthAccessWriteScope);
   const [selected, setSelected] = useState<ReadonlySet<EnvironmentId>>(() => new Set(preset));
@@ -106,35 +113,45 @@ export function LinkSeveralEnvironmentsDialog({
   const inFlight = useRef(false);
   // The failure cause holds the request, and with it the code; keep it out of the console.
   const quiet = { reportFailure: false, reportDefect: false };
+
   const link = useAtomCommand(peerLinkEnvironment.linkInBatch, {
     label: "link several environments",
     ...quiet,
   });
+
   // Each machine links back once, so each refreshes its own list.
   const linkOn = useAtomCommand(peerLinkEnvironment.link, {
     label: "link environment back",
     ...quiet,
   });
+
   const [alsoLinkBack, setAlsoLinkBack] = useState(false);
   const candidates = linkBatchCandidates(machines, writable, linksState);
+
   const selectable = candidates.flatMap(({ machine, blocked }) =>
     blocked === null && outcomes.get(machine.environmentId)?.kind !== "linked" ? [machine] : [],
   );
+
   const chosen = selectable.filter((machine) => selected.has(machine.environmentId));
+
   const linkBack = useLinkBackOffers(
     environmentId,
     selectable.map((machine) => machine.environmentId),
     open,
   );
+
   const canLinkBack = (machine: { readonly environmentId: EnvironmentId }) =>
     linkBack.offerFor(machine.environmentId).kind === "offered";
+
   const backOffered = linkBack.source !== null && selectable.some(canLinkBack);
   const oneWayOnly = chosen.filter((machine) => !canLinkBack(machine)).length;
   const busy = linking.size > 0;
   const summary = linkBatchSummary(outcomes);
+
   const backFailed = [...outcomes.values()].filter(
     (outcome) => outcome.kind === "linked" && outcome.back?.kind === "failed",
   ).length;
+
   // Picked on the map, but only another machine's link names them: this app has no session there.
   const unlisted = (preset ?? []).filter(
     (id) => !candidates.some(({ machine }) => machine.environmentId === id),
@@ -142,6 +159,7 @@ export function LinkSeveralEnvironmentsDialog({
 
   const handleOpenChange = (next: boolean) => {
     onOpenChange(next);
+
     if (!next) {
       setSelected(NO_MACHINES);
       setOutcomes(NO_OUTCOMES);
@@ -149,51 +167,81 @@ export function LinkSeveralEnvironmentsDialog({
       setAlsoLinkBack(false);
     }
   };
+
   const toggle = (id: EnvironmentId, checked: boolean) =>
     setSelected((current) => {
       const next = new Set(current);
+
       if (checked) next.add(id);
       else next.delete(id);
+
       return next;
     });
+
   const submit = async () => {
     if (inFlight.current || chosen.length === 0) return;
     inFlight.current = true;
     setLinking(new Set(chosen.map((machine) => machine.environmentId)));
-    const results = await runLinkBatch({
-      machines: chosen,
-      access,
-      mint: mintPairingCodeOn,
-      link: async (input) => {
-        const result = await link({ environmentId, input });
-        return result._tag === "Success"
-          ? Result.succeed(result.value)
-          : Result.fail(squashAtomCommandFailure(result));
-      },
-      ...(alsoLinkBack && linkBack.source !== null
+
+    const results = await runLinkBatch(
+      alsoLinkBack && linkBack.source !== null
         ? {
+            machines: chosen,
+            access,
+            mint: mintPairingCodeOn,
+            link: async (input) => {
+              const result = await link({ environmentId, input });
+
+              return Predicate.isTagged(result, "Success")
+                ? Result.succeed(result.value)
+                : Result.fail(squashAtomCommandFailure(result));
+            },
             back: {
               source: linkBack.source,
               targets: new Set(chosen.filter(canLinkBack).map((machine) => machine.environmentId)),
               link: async (targetId, input) => {
                 const result = await linkOn({ environmentId: targetId, input });
-                return result._tag === "Success"
+
+                return Predicate.isTagged(result, "Success")
                   ? Result.succeed(result.value)
                   : Result.fail(squashAtomCommandFailure(result));
               },
             },
+            refreshLinks: links.refresh,
+            onOutcome: (id, outcome) => {
+              setOutcomes((current) => new Map(current).set(id, outcome));
+              setLinking((current) => {
+                const next = new Set(current);
+                next.delete(id);
+
+                return next;
+              });
+            },
           }
-        : {}),
-      refreshLinks: links.refresh,
-      onOutcome: (id, outcome) => {
-        setOutcomes((current) => new Map(current).set(id, outcome));
-        setLinking((current) => {
-          const next = new Set(current);
-          next.delete(id);
-          return next;
-        });
-      },
-    });
+        : {
+            machines: chosen,
+            access,
+            mint: mintPairingCodeOn,
+            link: async (input) => {
+              const result = await link({ environmentId, input });
+
+              return Predicate.isTagged(result, "Success")
+                ? Result.succeed(result.value)
+                : Result.fail(squashAtomCommandFailure(result));
+            },
+            refreshLinks: links.refresh,
+            onOutcome: (id, outcome) => {
+              setOutcomes((current) => new Map(current).set(id, outcome));
+              setLinking((current) => {
+                const next = new Set(current);
+                next.delete(id);
+
+                return next;
+              });
+            },
+          },
+    );
+
     inFlight.current = false;
     setLinking(NO_MACHINES);
     // What failed stays picked, so linking again retries only those.
@@ -298,6 +346,7 @@ export function LinkSeveralEnvironmentsDialog({
                     const outcome = outcomes.get(id);
                     const available = blocked === null && outcome?.kind !== "linked";
                     const back = outcome?.kind === "linked" ? outcome.back : undefined;
+
                     const status = linking.has(id)
                       ? gt("Linking…")
                       : outcome?.kind === "linked"
@@ -317,6 +366,7 @@ export function LinkSeveralEnvironmentsDialog({
                           : blocked === null
                             ? null
                             : linkBatchBlockLabel(blocked, m);
+
                     return (
                       <li key={id}>
                         <label className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm has-data-disabled:cursor-default">

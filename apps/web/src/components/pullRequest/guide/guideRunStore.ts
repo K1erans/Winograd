@@ -52,13 +52,16 @@ export const useGuideRunStore = create<GuideRunStoreState>()((set) => ({
   watch: (watch) =>
     set((state) => {
       const key = guideRunKey(watch.environmentId, watch.reference);
+
       if (state.watches[key] !== undefined) return state;
+
       return { watches: { ...state.watches, [key]: watch } };
     }),
   settle: (key) =>
     set((state) => {
       if (state.watches[key] === undefined) return state;
       const { [key]: _settled, ...watches } = state.watches;
+
       return { watches };
     }),
   showPageDetailTab: (key, tab) => set({ pageDetailTab: { key, tab } }),

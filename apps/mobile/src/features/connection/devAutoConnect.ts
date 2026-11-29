@@ -8,6 +8,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { leaveSettingsPage } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { pairEnvironment } from "../../state/use-remote-environment-registry";
+import { Predicate } from "effect";
 
 export type DevAutoConnectAttempt =
   | { readonly pairingUrl: string; readonly status: "connecting" }
@@ -24,45 +25,54 @@ export const devAutoConnectAttemptAtom = Atom.make<DevAutoConnectAttempt | null>
  * (`dismissed`) hides a failure, but a pairing still running keeps Connect busy, so the user
  * cannot start a second pairing beside it.
  */
+export interface AutoConnectReport {
+  readonly connecting: boolean;
+  readonly error: string | null;
+}
+
 export function autoConnectReport(
   attempt: DevAutoConnectAttempt | null,
   routePairingUrl: string,
   dismissed: boolean,
-): { readonly connecting: boolean; readonly error: string | null } {
+): AutoConnectReport {
   if (attempt === null || routePairingUrl.length === 0 || attempt.pairingUrl !== routePairingUrl) {
     return { connecting: false, error: null };
   }
+
   if (attempt.status === "connecting") return { connecting: true, error: null };
+
   return { connecting: false, error: dismissed ? null : attempt.error };
 }
 
 // The pairing form is mounted both as a root sheet and inside the settings sheet.
 const PAIRING_FORM_ROUTES = ["ConnectionsNew", "SettingsEnvironmentNew"];
 
-function isAutoConnectFlag(value: unknown): boolean {
-  return value === "1" || value === "true";
-}
-
 async function connect(pairingUrl: string) {
   const attempt: DevAutoConnectAttempt = { pairingUrl, status: "connecting" };
   appAtomRegistry.set(devAutoConnectAttemptAtom, attempt);
   const outcome = await pairEnvironment(pairingUrl);
+
   // A later link replaced or cleared this attempt; its result belongs to no open form.
   if (appAtomRegistry.get(devAutoConnectAttemptAtom) !== attempt) return;
+
   if (!outcome.ok) {
     appAtomRegistry.set(devAutoConnectAttemptAtom, {
       pairingUrl,
       status: "failed",
       error: outcome.error,
     });
+
     return;
   }
+
   whenRootNavigationReady(() => {
     // A newer link (with or without the flag) owns the form now.
     if (appAtomRegistry.get(devAutoConnectAttemptAtom) !== attempt) return;
     appAtomRegistry.set(devAutoConnectAttemptAtom, null);
     const current = rootNavigationRef.getCurrentRoute()?.name;
+
     if (current === undefined || !PAIRING_FORM_ROUTES.includes(current)) return;
+
     // Same exit as the form's own Connect: return to the opener, and on columns show the
     // new environment on Environments instead of an empty detail.
     if (!rootNavigationRef.canGoBack()) rootNavigationRef.dispatch(StackActions.replace("Home"));
@@ -79,7 +89,9 @@ export function withoutPairingTarget(
 ): PartialState<NavigationState> | undefined {
   return updateLinkedRoute(state, PAIRING_FORM_ROUTES, (route) => {
     if (route.params === undefined || !("routeFor" in route.params)) return route;
+    // SAFETY: the `in` check above found routeFor; the rest of the params pass through untouched.
     const { routeFor: _routeFor, ...params } = route.params as { readonly routeFor?: unknown };
+
     return { ...route, params };
   });
 }
@@ -101,19 +113,27 @@ export function startDevAutoConnect(
 ): PartialState<NavigationState> | undefined {
   if (!pairingLinksAllowed()) return state;
   const route = findLinkedRoute(state, PAIRING_FORM_ROUTES);
+
   if (route === undefined) return state;
+
+  // SAFETY: pairing form links carry these as optional query params; both are checked below.
   const params = (route.params ?? {}) as {
     readonly autoConnect?: unknown;
     readonly pairingUrl?: unknown;
   };
-  const pairingUrl = typeof params.pairingUrl === "string" ? params.pairingUrl.trim() : "";
-  if (isAutoConnectFlag(params.autoConnect) && pairingUrl.length > 0) {
+
+  const pairingUrl = Predicate.isString(params.pairingUrl) ? params.pairingUrl.trim() : "";
+
+  const autoConnect = params.autoConnect === "1" || params.autoConnect === "true";
+
+  if (autoConnect && pairingUrl.length > 0) {
     void connect(pairingUrl);
   } else {
     // Only links put a pairing URL on the form, so a form opened by any other link starts
     // clean instead of showing an earlier auto-connect's failure for the same URL.
     appAtomRegistry.set(devAutoConnectAttemptAtom, null);
   }
+
   return state;
 }
 
@@ -128,7 +148,9 @@ export function pairingFormLinkAction(
 ) {
   const linked = findLinkedRoute(link, PAIRING_FORM_ROUTES);
   const open = current?.routes[current.index];
+
   if (!linked || !current || !open || !PAIRING_FORM_ROUTES.includes(open.name)) return undefined;
+
   return {
     ...CommonActions.replaceParams(linked.params ?? {}),
     source: open.key,

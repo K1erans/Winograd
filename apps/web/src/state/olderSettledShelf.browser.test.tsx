@@ -12,6 +12,7 @@ const second = ProjectId.make("project-b");
 
 function Shelf(props: { readonly scopes: ReadonlyArray<OlderSettledScope> }) {
   const shelf = useOlderSettledShelf({ scopes: props.scopes, expanded: true, visibleCount: 0 });
+
   return (
     <>
       <output>{shelf.pages.get(environmentId) ?? 0}</output>
@@ -29,6 +30,7 @@ describe("useOlderSettledShelf", () => {
       // A bare hook host; nothing here links or navigates.
       { router: false },
     );
+
     await userEvent.click(screen.getByRole("button", { name: "Grow" }));
     await expect.element(screen.getByRole("status")).toHaveTextContent("1");
 

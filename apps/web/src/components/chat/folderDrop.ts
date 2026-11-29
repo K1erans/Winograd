@@ -3,6 +3,7 @@ import { PRIMARY_LOCAL_ENVIRONMENT_ID, type EnvironmentId } from "@t3tools/contr
 
 import { desktopLocalBackendId, isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isLoopbackHostname } from "~/environments/primary/target";
+import { Predicate } from "effect";
 
 export type FolderDropTarget = "local" | "remote" | { readonly wslBackendId: string };
 
@@ -21,9 +22,12 @@ export function folderDropTarget(input: {
   ) {
     return input.primaryRunsInWsl ? { wslBackendId: PRIMARY_LOCAL_ENVIRONMENT_ID } : "local";
   }
+
   if (!input.isDesktopRenderer || input.connection === null) return "remote";
   const backendId = desktopLocalBackendId(input.connection.target);
+
   if (backendId?.startsWith("wsl:")) return { wslBackendId: backendId };
+
   return isSavedLoopbackConnection(input.connection) ? "local" : "remote";
 }
 
@@ -32,9 +36,13 @@ function isSavedLoopbackConnection({
   target,
   httpBaseUrl,
 }: Pick<PreparedConnection, "target" | "httpBaseUrl">): boolean {
-  if (target._tag !== "BearerConnectionTarget" || isDesktopLocalConnectionTarget(target)) {
+  if (
+    !Predicate.isTagged(target, "BearerConnectionTarget") ||
+    isDesktopLocalConnectionTarget(target)
+  ) {
     return false;
   }
+
   try {
     return isLoopbackHostname(new URL(httpBaseUrl).hostname);
   } catch {
@@ -47,5 +55,6 @@ export function resolveDroppedFolderPath(
   getPathForFile: ((file: File) => string) | undefined,
 ): string | null {
   const path = getPathForFile?.(folder);
-  return typeof path === "string" && path.length > 0 ? path : null;
+
+  return Predicate.isString(path) && path.length > 0 ? path : null;
 }

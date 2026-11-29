@@ -86,10 +86,13 @@ const EMPTY_T3CHAT_LINK_ATOM = Atom.make(
 export function useManagedRelayT3ChatLink() {
   const session = useAtomValue(managedRelaySessionAtom);
   const accountId = session?.accountId ?? null;
+
   const atom = accountId
     ? managedRelayQueryManager.t3ChatLinkAtom(accountId)
     : EMPTY_T3CHAT_LINK_ATOM;
+
   const snapshot = readManagedRelaySnapshotState(useAtomValue(atom));
+
   const refresh = () => {
     if (accountId) {
       managedRelayQueryManager.refreshT3ChatLink(appAtomRegistry, accountId);
@@ -110,11 +113,14 @@ const EMPTY_DEVICES_ATOM = Atom.make(
 export function useManagedRelayEnvironments() {
   const session = useAtomValue(managedRelaySessionAtom);
   const accountId = session?.accountId ?? null;
+
   const atom = accountId
     ? managedRelayQueryManager.environmentsAtom(accountId)
     : EMPTY_ENVIRONMENTS_ATOM;
+
   const result = useAtomValue(atom);
   const snapshot = readManagedRelaySnapshotState(result);
+
   const refresh = () => {
     if (accountId) {
       managedRelayQueryManager.refreshEnvironments(appAtomRegistry, accountId);
@@ -134,6 +140,7 @@ export function useManagedRelayDevices() {
   const atom = accountId ? managedRelayQueryManager.devicesAtom(accountId) : EMPTY_DEVICES_ATOM;
   const result = useAtomValue(atom);
   const snapshot = readManagedRelaySnapshotState(result);
+
   const refresh = () => {
     if (accountId) {
       managedRelayQueryManager.refreshDevices(appAtomRegistry, accountId);
@@ -151,14 +158,18 @@ export function useManagedRelayDevices() {
 export type ManagedTunnelUpgrade = "link" | "pro" | "premier" | null;
 
 // Mirrors the relay's cap: a manual override is exact, otherwise the T3 Chat plan raises the default.
-function managedTunnelCap(t3Chat: RelayT3ChatLinkResponse): {
+interface ManagedTunnelCap {
   readonly limit: number;
   readonly upgrade: ManagedTunnelUpgrade;
-} {
+}
+
+function managedTunnelCap(t3Chat: RelayT3ChatLinkResponse): ManagedTunnelCap {
   if (t3Chat.maxTunnelsOverride !== undefined) {
     return { limit: t3Chat.maxTunnelsOverride, upgrade: null };
   }
+
   if (!t3Chat.available) return { limit: DEFAULT_MANAGED_TUNNEL_LIMIT, upgrade: null };
+
   switch (t3Chat.link?.plan) {
     case "premier":
       return { limit: T3CHAT_PLAN_TUNNEL_LIMITS.premier, upgrade: null };
@@ -174,6 +185,7 @@ function managedTunnelCap(t3Chat: RelayT3ChatLinkResponse): {
 /** Refetches the account's environments and T3 Chat plan after a tunnel changes. */
 export function refreshManagedTunnelUsage() {
   const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId;
+
   if (!accountId) return;
   managedRelayQueryManager.refreshEnvironments(appAtomRegistry, accountId);
   managedRelayQueryManager.refreshT3ChatLink(appAtomRegistry, accountId);
@@ -183,15 +195,19 @@ export function refreshManagedTunnelUsage() {
 export function useManagedTunnelUsage() {
   const environments = useManagedRelayEnvironments();
   const t3Chat = useManagedRelayT3ChatLink();
+
   const used =
     environments.accountId === null
       ? null
       : (environments.data?.filter(
           (environment) => environment.endpoint.providerKind === "cloudflare_tunnel",
         ).length ?? null);
+
   const cap = t3Chat.accountId !== null && t3Chat.data ? managedTunnelCap(t3Chat.data) : null;
+
   const firstLoad = (query: { accountId: string | null; data: unknown; isPending: boolean }) =>
     query.accountId !== null && query.data === null && query.isPending;
+
   return {
     used,
     limit: cap?.limit ?? null,

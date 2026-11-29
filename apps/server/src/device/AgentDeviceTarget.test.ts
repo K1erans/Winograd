@@ -25,6 +25,7 @@ import {
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 
 /** A loopback port that accepts connections until the scope closes, like T3's device connection. */
+// SAFETY: a TCP server listening on a host and port reports an AddressInfo, never a pipe name.
 const listeningPort = Effect.acquireRelease(
   Effect.promise(
     () =>
@@ -65,10 +66,12 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
           entryPath,
           "console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = 23;",
         );
+
         const shim = yield* ensureAgentDeviceShim({ entryPath, stateDir: dir }).pipe(
           Effect.provideService(HostProcess.ExecutablePath, desktopApp),
           Effect.provideService(HostProcess.IsExecutable, false),
         );
+
         const args = [
           "snapshot",
           "--config",
@@ -77,6 +80,7 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
           "a!b!c",
           "",
         ];
+
         const hostPath = (yield* HostProcess.Environment).PATH ?? "";
         yield* Effect.promise(() =>
           expect(
@@ -95,6 +99,7 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-bound-" });
       const entryPath = path.join(dir, "cli.mjs");
       yield* fs.writeFileString(entryPath, "console.log(JSON.stringify(process.argv.slice(2)));");
+
       const target = [
         "--platform",
         "ios",
@@ -105,17 +110,21 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
         "--session",
         "t3-a",
       ];
+
       const command = yield* bindAgentDeviceLauncher({
         entryPath,
         stateDir: dir,
         session: "t3-a",
         targetArgs: target,
       });
+
       const shared = yield* ensureAgentDeviceShim({ entryPath, stateDir: dir });
+
       const launch = (launcher: string, args: ReadonlyArray<string>) =>
         exec(process.execPath, [path.join(launcher, "agent-device-launcher.mjs"), ...args]).then(
           (result) => JSON.parse(result.stdout),
         );
+
       const bound = path.dirname(command);
       expect(yield* Effect.promise(() => launch(bound, ["snapshot", "-i"]))).toEqual([
         "snapshot",
@@ -144,6 +153,7 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
         "--config",
         "/h.json",
       ]);
+
       // After `--` everything is text: no help, no overrides, and bound flags go before it.
       for (const text of [["--help"], ["literal text", "--session", "mine"]]) {
         expect(yield* Effect.promise(() => launch(bound, ["fill", "@e5", "--", ...text]))).toEqual([
@@ -154,6 +164,7 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
           ...text,
         ]);
       }
+
       expect(
         yield* Effect.promise(() =>
           launch(shared, ["snapshot", "--config=/h.json", "--session=t3-a"]),
@@ -164,10 +175,12 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
           launch(shared, ["fill", "@e5", "--", "--config", "/h.json", "--session", "t3-a"]),
         ).rejects.toThrow("Call device_open first"),
       );
+
       for (const args of [["help", "gesture"], ["open", "--help"], ["record", "-h"], []]) {
         expect(yield* Effect.promise(() => launch(bound, args))).toEqual(args);
         expect(yield* Effect.promise(() => launch(shared, args))).toEqual(args);
       }
+
       yield* fs.remove(entryPath);
       yield* Effect.promise(() =>
         expect(launch(bound, ["snapshot"])).rejects.toThrow("Call device_open again"),
@@ -187,6 +200,7 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-commands-" });
       const entryPath = path.join(dir, "cli.mjs");
       yield* fs.writeFileString(entryPath, "console.log(JSON.stringify(process.argv.slice(2)));");
+
       const command = yield* bindAgentDeviceLauncher({
         entryPath,
         stateDir: dir,
@@ -202,11 +216,13 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
           "t3-a",
         ],
       });
+
       const launch = (args: ReadonlyArray<string>) =>
         exec(process.execPath, [
           path.join(path.dirname(command), "agent-device-launcher.mjs"),
           ...args,
         ]).then((result) => JSON.parse(result.stdout));
+
       // agent-device 0.21.31 rejects these flags with "unknown option" or "not supported for command".
       const cdp = ["cdp", "target", "list", "--url", "http://127.0.0.1:8081"];
       expect(yield* Effect.promise(() => launch(cdp))).toEqual(cdp);
@@ -217,6 +233,7 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
         "--session",
         "t3-a",
       ]);
+
       // The command is found past leading flags and their values, in either form.
       for (const config of [["--config", "/o.json"], ["--config=/o.json"]]) {
         expect(yield* Effect.promise(() => launch([...config, "connection"]))).toEqual([
@@ -232,7 +249,9 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
           ),
         );
       }
+
       expect(yield* Effect.promise(() => launch(["--json", ...cdp]))).toEqual(["--json", ...cdp]);
+
       for (const managed of [
         ["connect"],
         ["disconnect"],
@@ -262,6 +281,7 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       code,
       timedOut,
     });
+
     expect(agentDeviceCloseOutcome(result(0))).toBe("closed");
     // A session that never ran `open` has nothing to release.
     expect(
@@ -283,32 +303,38 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       const entryPath = path.join(dir, "cli.mjs");
       yield* fs.writeFileString(entryPath, "console.log(JSON.stringify(process.argv.slice(2)));");
       const configPath = path.join(dir, "host.json");
+
       // A port that was just free: nothing listens on it, so a connect is refused.
       const port = yield* Effect.promise(
         () =>
           new Promise<number>((resolve) => {
             const server = NodeNet.createServer();
             server.listen(0, "127.0.0.1", () => {
+              // SAFETY: a TCP server listening on a host and port reports an AddressInfo.
               const address = server.address() as NodeNet.AddressInfo;
               server.close(() => resolve(address.port));
             });
           }),
       );
+
       yield* writeAgentDeviceConfig(configPath, {
         baseUrl: `http://127.0.0.1:${port}`,
         token: "secret",
       });
+
       const command = yield* bindAgentDeviceLauncher({
         entryPath,
         stateDir: dir,
         session: "t3-a",
         targetArgs: ["--config", configPath, "--session", "t3-a"],
       });
+
       const launch = (args: ReadonlyArray<string>) =>
         exec(process.execPath, [
           path.join(path.dirname(command), "agent-device-launcher.mjs"),
           ...args,
         ]);
+
       yield* Effect.promise(() =>
         expect(launch(["screenshot", "/tmp/shot.png"])).rejects.toMatchObject({
           code: 1,
@@ -318,6 +344,7 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       );
       // An explicit --daemon-base-url wins over the config, as it does in agent-device.
       const override = `http://127.0.0.1:${yield* listeningPort}`;
+
       for (const flag of [["--daemon-base-url", override], [`--daemon-base-url=${override}`]]) {
         expect(
           JSON.parse(
@@ -333,6 +360,7 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
           "t3-a",
         ]);
       }
+
       // cdp talks to Metro, not to T3's connection, so it still runs.
       expect(
         JSON.parse((yield* Effect.promise(() => launch(["cdp", "target", "list"]))).stdout),
@@ -352,8 +380,10 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-prune-" });
       const entryPath = path.join(stateDir, "cli.mjs");
       const shared = yield* ensureAgentDeviceShim({ entryPath, stateDir });
+
       const bind = (session: string) =>
         bindAgentDeviceLauncher({ entryPath, stateDir, session, targetArgs: [] });
+
       const kept = yield* bind("t3-open");
       const ended = yield* bind("t3-closed");
       yield* pruneAgentDeviceLaunchers({ stateDir, live: new Set(["t3-open"]) });
@@ -380,12 +410,14 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
         const runtime = path.join(dir, "old-node");
         yield* fs.writeFileString(runtime, "#!/bin/sh\nexit 0\n");
         yield* fs.chmod(runtime, 0o755);
+
         const command = yield* bindAgentDeviceLauncher({
           entryPath: path.join(dir, "cli.mjs"),
           stateDir: dir,
           session: "t3-a",
           targetArgs: ["--config", "/h.json", "--session", "t3-a"],
         }).pipe(Effect.provideService(HostProcess.ExecutablePath, runtime));
+
         yield* fs.remove(runtime);
         yield* Effect.promise(() =>
           expect(exec(command, ["snapshot"])).rejects.toMatchObject({
@@ -406,10 +438,12 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       const path = yield* Path.Path;
       const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-target-" });
       const platform = yield* HostProcess.Platform;
+
       const dir = path.join(
         temp,
         platform === "win32" ? "paths with spaces" : "quotes '\" $HOME `literal`",
       );
+
       yield* fs.makeDirectory(dir);
       const entryPath = path.join(dir, "cli.mjs");
       yield* fs.writeFileString(
@@ -420,15 +454,19 @@ console.log(readFileSync(args[args.indexOf('--config') + 1], 'utf8'));
 if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
       );
       const shim = yield* ensureAgentDeviceShim({ entryPath, stateDir: dir });
+
       const files = yield* Effect.forEach(["mini", "android"], (host) =>
         agentDeviceConfigPath(dir, host, path),
       );
+
       const ports = [yield* listeningPort, yield* listeningPort, yield* listeningPort];
+
       for (const [index, file] of files.entries())
         yield* writeAgentDeviceConfig(file, {
           baseUrl: `http://127.0.0.1:${ports[index]}`,
           token: `token-${index}`,
         });
+
       const invoke = (file: string) =>
         exec(
           platform === "win32" ? process.execPath : path.join(shim, "agent-device"),
@@ -442,6 +480,7 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
           ],
           { env: { ...process.env, AGENT_DEVICE_DAEMON_BASE_URL: "http://wrong-host" } },
         ).then((result) => JSON.parse(result.stdout));
+
       expect(yield* Effect.promise(() => Promise.all(files.map(invoke)))).toEqual([
         { daemonBaseUrl: `http://127.0.0.1:${ports[0]}`, daemonAuthToken: "token-0" },
         { daemonBaseUrl: `http://127.0.0.1:${ports[1]}`, daemonAuthToken: "token-1" },
@@ -453,14 +492,17 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
       });
       expect((yield* Effect.promise(() => invoke(files[0]!))).daemonAuthToken).toBe("new");
       expect(yield* fs.readFileString(files[1]!)).toBe(second);
+
       // Hosts with a daemon per device get a file per device, apart from the host's own.
       const perDevice = yield* Effect.forEach(["udid-1", "udid-2"], (device) =>
         agentDeviceConfigPath(dir, "eas", path, device),
       );
+
       expect(new Set([...perDevice, yield* agentDeviceConfigPath(dir, "eas", path)]).size).toBe(3);
       expect(yield* agentDeviceSession("thread", "mini", "same-id")).not.toBe(
         yield* agentDeviceSession("thread", "android", "same-id"),
       );
+
       for (const args of [
         ["snapshot"],
         ["snapshot", "--config", files[0]!],

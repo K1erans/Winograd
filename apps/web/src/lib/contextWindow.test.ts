@@ -11,6 +11,7 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { makeThreadProjectionFixture } from "../test-fixtures";
 import {
@@ -24,11 +25,12 @@ const decodeTokenUsage = Schema.decodeSync(OrchestrationV2ProviderTurnTokenUsage
 const compactionEntry = (providerThreadId: string | null) =>
   ({
     item: {
-      id: "compaction-1" as never,
-      threadId: "thread-1" as never,
+      id: TurnItemId.make("compaction-1"),
+      threadId: ThreadId.make("thread-1"),
       runId: null,
       nodeId: null,
-      providerThreadId: providerThreadId as never,
+      providerThreadId:
+        providerThreadId === null ? null : ProviderThreadId.make(providerThreadId),
       providerTurnId: null,
       nativeItemRef: null,
       parentItemId: null,
@@ -58,6 +60,7 @@ describe("V2 context window presentation", () => {
       contextUsage: null,
       updatedAt: DateTime.makeUnsafe("2026-10-19T12:10:00.000Z"),
     };
+
     const retired = compactionEntry(ProviderThreadId.make("pi-thread"));
     const current = compactionEntry(ProviderThreadId.make("acp-thread"));
     expect(deriveLatestContextWindowSnapshot([retired], null, activeProviderThread)).toBeNull();
@@ -77,10 +80,12 @@ describe("V2 context window presentation", () => {
       maxTokens: 1_000_000,
       updatedAt: "2026-06-19T23:55:00.000Z",
     });
+
     const snapshot = deriveLatestContextWindowSnapshot(
       [compactionEntry(null)],
       usageBeforeCompaction,
     );
+
     expect(snapshot?.usedTokens).toBe(2_000);
     expect(snapshot?.maxTokens).toBe(1_000_000);
 
@@ -91,6 +96,7 @@ describe("V2 context window presentation", () => {
       autoCompactThreshold: 900_000,
       updatedAt: "2026-06-20T00:00:00.000Z",
     });
+
     expect(
       deriveLatestContextWindowSnapshot([compactionEntry(null)], reportedWithCompaction)
         ?.autoCompactThreshold,
@@ -100,6 +106,7 @@ describe("V2 context window presentation", () => {
     expect(
       deriveLatestContextWindowSnapshot([{ item: withoutCount }], usageBeforeCompaction),
     ).toBeNull();
+
     // A metadata-only provider thread update reports no usage, so an older count stays hidden.
     const olderCompaction = {
       item: {
@@ -107,6 +114,7 @@ describe("V2 context window presentation", () => {
         updatedAt: DateTime.makeUnsafe("2026-06-19T00:00:00.000Z"),
       },
     };
+
     expect(
       deriveLatestContextWindowSnapshot([olderCompaction, { item: withoutCount }], null, {
         id: ProviderThreadId.make("thread"),
@@ -127,6 +135,7 @@ describe("live provider-turn usage (#8144)", () => {
       autoCompactThreshold: 150_000,
       updatedAt: "2026-08-27T00:00:00.000Z",
     });
+
     const snapshot = deriveLatestContextWindowSnapshot([], usage);
     expect(snapshot).not.toBeNull();
     expect(snapshot?.usedTokens).toBe(42_000);
@@ -143,15 +152,18 @@ describe("live provider-turn usage (#8144)", () => {
 describe("latestProviderTurnTokenUsage", () => {
   it("picks the newest report, not the last turn in snapshot order", () => {
     const providerThreadId = ProviderThreadId.make("provider-thread");
+
     const usage = (usedTokens: number, updatedAt: string) => ({
       providerThreadId,
       tokenUsage: { usedTokens, updatedAt },
     });
+
     const latest = latestProviderTurnTokenUsage([
       usage(300_000, "2026-06-20T12:00:00.000Z"),
       { providerThreadId },
       usage(90_000, "2026-06-20T09:00:00.000Z"),
     ]);
+
     expect(latest?.usedTokens).toBe(300_000);
   });
 
@@ -161,10 +173,12 @@ describe("latestProviderTurnTokenUsage", () => {
     promptCacheTtlMs: 5 * 60_000,
     updatedAt: "2026-10-19T12:00:00.000Z",
   };
+
   function forkProjection() {
     const projection = makeThreadProjectionFixture();
     const sourceThreadId = ThreadId.make("parent");
     const runId = RunId.make("fork-point");
+
     return {
       thread: {
         ...projection.thread,
@@ -239,10 +253,12 @@ describe("latestProviderTurnTokenUsage", () => {
         }),
       },
     ];
+
     const liveUsage = latestProviderTurnTokenUsage(turns, null, {
       id: ProviderThreadId.make("acp-thread"),
       contextUsage: null,
     });
+
     expect(liveUsage?.usedTokens).toBe(12_000);
   });
 
@@ -258,6 +274,7 @@ describe("latestProviderTurnTokenUsage", () => {
         },
         updatedAt: DateTime.makeUnsafe("2026-10-19T12:10:00.000Z"),
       };
+
       const usage = latestProviderTurnTokenUsage([], forkProjection(), providerThread);
       const snapshot = deriveLatestContextWindowSnapshot([], usage, providerThread);
 
@@ -297,6 +314,7 @@ describe("latestProviderTurnTokenUsage", () => {
   it("does not reuse usage for portable handoffs, different providers, or missing history", () => {
     const projection = forkProjection();
     const transfer = projection.contextTransfers[0]!;
+
     for (const contextTransfers of [
       [],
       [{ ...transfer, sourceTokenUsage: undefined }],

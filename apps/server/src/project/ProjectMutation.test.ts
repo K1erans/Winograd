@@ -8,6 +8,7 @@ import { ProjectNotEmptyError } from "./ProjectService.ts";
 import { mutateProjectWithClone } from "./ProjectMutation.ts";
 
 const projectId = ProjectId.make("project-1");
+
 const deletedProject: Project = {
   id: projectId,
   title: "kh-frontend",
@@ -28,6 +29,7 @@ describe("mutateProjectWithClone", () => {
   it.effect("keeps the clone when deletion is rejected", () =>
     Effect.gen(function* () {
       const rejected = new ProjectNotEmptyError({ projectId });
+
       const result = yield* mutateProjectWithClone(
         {
           create: () => Effect.die("unused"),
@@ -47,6 +49,7 @@ describe("mutateProjectWithClone", () => {
       const committed = yield* Deferred.make<void>();
       const finishDelete = yield* Deferred.make<void>();
       const discarded: Array<ProjectId> = [];
+
       const projects = {
         create: () => Effect.die("unused"),
         update: () => Effect.die("unused"),
@@ -57,6 +60,7 @@ describe("mutateProjectWithClone", () => {
             Effect.as(deletedProject),
           ),
       };
+
       const clones = {
         discard: (id: ProjectId) => Effect.sync(() => void discarded.push(id)),
       };
@@ -66,6 +70,7 @@ describe("mutateProjectWithClone", () => {
         commandId: CommandId.make("command-1"),
         projectId,
       }).pipe(Effect.forkChild);
+
       yield* Deferred.await(committed);
       // Delivered synchronously so it lands before the delete can finish.
       request.interruptUnsafe();

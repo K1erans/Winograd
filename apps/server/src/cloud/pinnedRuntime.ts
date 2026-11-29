@@ -27,11 +27,13 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProcessRunner from "../processRunner.ts";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import { isExactServiceVersion, parseServiceState, SERVICE_STATE_FILE } from "./serviceProtocol.ts";
+import { Predicate } from "effect";
 
 const PINNED_RUNTIME_DIR = "runtime";
 const PINNED_RUNTIME_INSTALL_TIMEOUT = Duration.minutes(10);
 const PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT = Duration.minutes(1);
 const PINNED_RUNTIME_ARCHIVE_FILE = "t3-runtime-archive";
+
 // Separate layers share one install lock across this process.
 const pinnedRuntimeInstallLock = Semaphore.makeUnsafe(1);
 
@@ -41,10 +43,12 @@ export interface PinnedRuntimePaths {
   readonly sentinelPath: string;
 }
 
-export function pinnedRuntimeCommand(paths: PinnedRuntimePaths): {
+export interface PinnedRuntimeCommand {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
-} {
+}
+
+export function pinnedRuntimeCommand(paths: PinnedRuntimePaths): PinnedRuntimeCommand {
   return { command: paths.entryPath, args: [] };
 }
 
@@ -59,6 +63,7 @@ export function pinnedRuntimePaths(
   platform: NodeJS.Platform,
 ): PinnedRuntimePaths {
   const versionDir = path.join(pinnedRuntimeVersionsDir(path, baseDir), version);
+
   return {
     versionDir,
     entryPath: path.join(versionDir, platform === "win32" ? "wino.exe" : "wino"),
@@ -128,10 +133,12 @@ const isTransientDownloadFailure = (
   error: HttpClientError.HttpClientError | Cause.TimeoutError,
 ): boolean => {
   // A slow link stalls past the bound and then recovers; the retry resumes from the bytes held.
-  if (error._tag === "TimeoutError") return true;
+  if (Predicate.isTagged(error, "TimeoutError")) return true;
+
   // Body bytes are read raw, so a DecodeError is a body that failed after the host answered.
-  if (error.reason._tag === "DecodeError") return true;
+  if (Predicate.isTagged(error.reason, "DecodeError")) return true;
   const status = error.response?.status;
+
   return status !== undefined && (status >= 500 || status === 429 || status === 408);
 };
 
@@ -140,10 +147,12 @@ const CONTENT_RANGE = /^bytes (\d+)-\d+\/(\d+|\*)$/;
 const concatChunks = (chunks: ReadonlyArray<Uint8Array>, length: number): Uint8Array => {
   const bytes = new Uint8Array(length);
   let offset = 0;
+
   for (const chunk of chunks) {
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
+
   return bytes;
 };
 
@@ -158,6 +167,7 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
   // Bytes from earlier attempts outlive the retry so a stalled download resumes with Range.
   let chunks: Array<Uint8Array> = [];
   let received = 0;
+
   // Bound stalls while holding the install lock, but allow transfers that keep
   // receiving bytes to finish regardless of their total duration.
   return yield* Effect.suspend(() => {
@@ -165,6 +175,7 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
       chunks = [];
       received = 0;
     }
+
     return httpClient.execute(
       received > 0
         ? HttpClientRequest.get(url).pipe(
@@ -183,13 +194,16 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
     Effect.flatMap(
       Effect.fn(function* (response) {
         if (response.status === 416) return concatChunks(chunks, received);
+
         const contentRange =
           response.status === 206
             ? CONTENT_RANGE.exec(response.headers["content-range"] ?? "")
             : null;
+
         if (response.status === 206 && Number(contentRange?.[1]) !== received) {
           chunks = [];
           received = 0;
+
           return yield* new HttpClientError.HttpClientError({
             reason: new HttpClientError.DecodeError({
               request: response.request,
@@ -198,13 +212,16 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
             }),
           });
         }
+
         if (contentRange === null) {
           chunks = [];
           received = 0;
         }
+
         const length = Number(
           contentRange === null ? response.headers["content-length"] : contentRange[2],
         );
+
         const total = Number.isFinite(length) && length > 0 ? length : undefined;
         onProgress?.({ stage: "download", received, total });
         const attemptStart = received;
@@ -221,6 +238,7 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
             }),
           ),
         );
+
         // A server may end a 206 before the declared total; a retry asks for the rest.
         if (
           resume &&
@@ -237,9 +255,11 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
             }),
           });
         }
+
         if (total === undefined && received > 0) {
           onProgress?.({ stage: "download", received, total: received });
         }
+
         return concatChunks(chunks, received);
       }),
     ),
@@ -247,9 +267,10 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
     Effect.mapError(
       (cause) =>
         new PinnedRuntimeInstallError({
-          step: cause._tag === "TimeoutError" ? `${step} (timed out)` : step,
+          step: Predicate.isTagged(cause, "TimeoutError") ? `${step} (timed out)` : step,
           httpStatus:
-            HttpClientError.isHttpClientError(cause) && cause.reason._tag === "StatusCodeError"
+            HttpClientError.isHttpClientError(cause) &&
+            Predicate.isTagged(cause.reason, "StatusCodeError")
               ? cause.reason.response.status
               : undefined,
           downloadHost: URL.parse(
@@ -265,14 +286,17 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
   input: PinnedRuntimeInstallInput,
 ) {
   const platformKey = cliArchivePlatformKey(input.platform, input.arch);
+
   if (platformKey === undefined) {
     return yield* new PinnedRuntimeInstallError({
       step: `selecting a t3 release archive for ${input.platform}-${input.arch}`,
     });
   }
+
   const httpClient = input.httpClient;
   input.onProgress?.({ stage: "download", received: 0, total: undefined });
   const { fileName, expected } = yield* publishedArchive(input, platformKey);
+
   const archive = yield* fetchReleaseAsset(
     httpClient,
     cliReleaseAssetUrl(input.version, fileName, input.releaseBaseUrl),
@@ -280,17 +304,21 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
     true,
     input.onProgress,
   );
+
   input.onProgress?.({ stage: "verify" });
+
   const digest = yield* Effect.tryPromise({
     try: () => crypto.subtle.digest("SHA-256", archive),
     catch: (cause) =>
       new PinnedRuntimeInstallError({ step: "verifying the t3 release archive", cause }),
   });
+
   if (Hex.encode(new Uint8Array(digest)) !== expected) {
     return yield* new PinnedRuntimeInstallError({
       step: "verifying the t3 release archive checksum",
     });
   }
+
   return archive;
 });
 
@@ -339,6 +367,7 @@ const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(fun
   platformKey: CliArchivePlatformKey,
 ) {
   const fileName = cliArchiveFileName(input.version, platformKey);
+
   const checksums = parseChecksums(
     new TextDecoder().decode(
       yield* fetchReleaseAsset(
@@ -349,12 +378,15 @@ const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(fun
       ),
     ),
   );
+
   const expected = checksums.get(fileName);
+
   if (expected === undefined) {
     return yield* new PinnedRuntimeInstallError({
       step: `finding ${fileName} in the t3 release checksums`,
     });
   }
+
   return { fileName, expected };
 });
 
@@ -373,6 +405,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
 ) {
   const { fs } = input;
   const paths = pinnedRuntimePaths(input.path, input.baseDir, input.version, input.platform);
+
   const [versionDirExists, entryExists, sentinel] = yield* Effect.all([
     fs.exists(paths.versionDir),
     fs.exists(paths.entryPath),
@@ -382,22 +415,29 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
       (cause) => new PinnedRuntimeInstallError({ step: "checking the pinned runtime", cause }),
     ),
   );
+
   const alreadyPinned =
     entryExists && Option.isSome(sentinel) && sentinel.value.trim() === input.version;
+
   if (alreadyPinned) {
     if (input.requirePublishedRelease === true) {
       const platformKey = cliArchivePlatformKey(input.platform, input.arch);
+
       if (platformKey === undefined) {
         return yield* new PinnedRuntimeInstallError({
           step: `selecting a t3 release archive for ${input.platform}-${input.arch}`,
         });
       }
+
       yield* publishedArchive(input, platformKey);
     }
+
     input.onProgress?.({ stage: "cached" });
     yield* input.validate(paths);
+
     return paths;
   }
+
   if (versionDirExists) {
     yield* fs.remove(paths.versionDir, { recursive: true, force: true }).pipe(
       Effect.mapError(
@@ -423,6 +463,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   // Downloads are buffered in memory and can take hours; staging only once they finish keeps a
   // staging directory's age a sign of abandonment for prunes in other processes.
   const archive = yield* downloadArchive(input);
+
   const stagingDir = yield* fs
     .makeTempDirectory({
       directory: versionsDir,
@@ -437,6 +478,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
           }),
       ),
     );
+
   const stagingPaths: PinnedRuntimePaths = {
     versionDir: stagingDir,
     entryPath: input.path.join(stagingDir, input.path.relative(paths.versionDir, paths.entryPath)),
@@ -456,6 +498,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
             new PinnedRuntimeInstallError({ step: "recording the completed install", cause }),
         ),
       );
+
     const published = yield* fs.rename(stagingDir, paths.versionDir).pipe(
       Effect.as(true),
       Effect.catch((cause) =>
@@ -485,7 +528,9 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
         ),
       ),
     );
+
     if (!published) yield* input.validate(paths);
+
     return paths;
   }).pipe(
     Effect.ensuring(fs.remove(stagingDir, { recursive: true, force: true }).pipe(Effect.ignore)),
@@ -497,12 +542,14 @@ export const ensurePinnedRuntimeInstalled = (input: PinnedRuntimeInstallInput) =
 
 const PINNED_RUNTIME_STAGING_PREFIX = ".staging-";
 const PINNED_RUNTIME_PRUNED_PREFIX = ".pruned-";
+
 /**
  * Another process may have just published a runtime it has not yet pointed anything at: an
  * update, a downgrade, or the install script between unpacking and linking. The install lock only
  * covers this process, so recently completed runtimes are left for a later prune.
  */
 const PINNED_RUNTIME_PRUNE_GRACE = Duration.hours(1);
+
 /**
  * One `wino` launcher path per line, appended by the install scripts and by any prune that finds a
  * launcher on PATH. A service does not see the installer's `T3CODE_INSTALL_BIN_DIR` or the
@@ -523,6 +570,7 @@ export function launcherOwnsVersionsDir(
   candidate: string,
 ): boolean {
   const relative = path.relative(versionsDir, path.resolve(candidate));
+
   return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 
@@ -534,16 +582,20 @@ export const resolveLauncherPath = Effect.gen(function* () {
   const cwd = yield* HostProcess.WorkingDirectory;
   const environment = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
+
   if (invokedAs.includes("/") || invokedAs.includes("\\")) {
     return path.resolve(cwd, invokedAs);
   }
+
   const delimiter = platform === "win32" ? ";" : ":";
   const searchPath = environment["PATH"] ?? "";
+
   for (const directory of searchPath.split(delimiter)) {
     // POSIX shells search the working directory for an empty entry of a nonempty PATH.
     if (directory.length === 0 && (platform === "win32" || searchPath.length === 0)) continue;
     const candidate = path.resolve(cwd, directory || ".", invokedAs);
     const info = yield* fs.stat(candidate).pipe(Effect.option);
+
     // Like the shell, pass over directories and non-executable files named the same.
     if (
       Option.isSome(info) &&
@@ -553,6 +605,7 @@ export const resolveLauncherPath = Effect.gen(function* () {
       return candidate;
     }
   }
+
   return undefined;
 });
 
@@ -564,14 +617,17 @@ export const recordPinnedRuntimeLauncher = Effect.fn("cloud.pinned_runtime.recor
   function* (input: { readonly baseDir: string; readonly launcher: string }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+
     const launchersFile = path.join(
       input.baseDir,
       PINNED_RUNTIME_DIR,
       PINNED_RUNTIME_LAUNCHERS_FILE,
     );
+
     // Prune may run in another process, such as the service, whose working directory differs.
     const launcher = path.resolve(input.launcher);
     const recorded = yield* fs.readFileString(launchersFile).pipe(Effect.orElseSucceed(() => ""));
+
     if (recorded.split(/\r?\n/).includes(launcher)) return;
     yield* fs.writeFileString(launchersFile, launcherRecords([launcher]), { flag: "a" });
   },
@@ -584,6 +640,7 @@ export function isVersionExecutable(
   candidate: string,
 ): boolean {
   const relative = path.relative(versionsDir, path.resolve(candidate));
+
   // On another Windows drive, relative() returns the absolute path, like `D:\wino.exe`.
   return !path.isAbsolute(relative) && /^(?!\.\.)[^\\/]+[\\/]wino(?:\.exe)?$/i.test(relative);
 }
@@ -608,12 +665,16 @@ export const readPosixLauncherTarget = Effect.fn("cloud.pinned_runtime.read_posi
     const fs = yield* FileSystem.FileSystem;
     // Stat first so a runtime binary found the same way is never read whole.
     const info = yield* fs.stat(launcher).pipe(Effect.option);
+
     if (Option.isNone(info) || info.value.type !== "File" || info.value.size > 4096n) {
       return undefined;
     }
+
     const contents = yield* fs.readFileString(launcher).pipe(Effect.option);
+
     if (Option.isNone(contents)) return undefined;
     const quoted = /^#!\/bin\/sh\nexec '((?:[^']|'\\'')*)' "\$@"\n$/.exec(contents.value)?.[1];
+
     return quoted?.replaceAll("'\\''", "'");
   },
 );
@@ -629,14 +690,19 @@ export const findPosixLauncher = Effect.fn("cloud.pinned_runtime.find_posix_laun
     const path = yield* Path.Path;
     const environment = yield* HostProcess.Environment;
     const linkTarget = yield* fs.readLink(input.launchedAs).pipe(Effect.option);
+
     if (Option.isSome(linkTarget)) {
       const resolved = path.resolve(path.dirname(input.launchedAs), linkTarget.value);
+
       return isVersionExecutable(path, input.versionsDir, resolved) ? input.launchedAs : undefined;
     }
+
     const realPath = (file: string) =>
       fs.realPath(file).pipe(Effect.orElseSucceed(() => undefined));
+
     const executable = yield* realPath(input.launchedAs);
     const realVersionsDir = yield* realPath(input.versionsDir);
+
     if (
       executable === undefined ||
       realVersionsDir === undefined ||
@@ -644,11 +710,14 @@ export const findPosixLauncher = Effect.fn("cloud.pinned_runtime.find_posix_laun
     ) {
       return undefined;
     }
+
     const recorded = yield* fs
       .readFileString(path.join(path.dirname(input.versionsDir), "launchers"))
       .pipe(Effect.orElseSucceed(() => ""));
+
     const cwd = yield* HostProcess.WorkingDirectory;
     const searchPath = environment["PATH"] ?? "";
+
     const candidates = [
       // PATH first, resolved like the shell does: it decides which t3 the user runs. An empty
       // entry of a nonempty PATH is the working directory; an empty PATH searches nothing.
@@ -662,16 +731,21 @@ export const findPosixLauncher = Effect.fn("cloud.pinned_runtime.find_posix_laun
       ),
       ...recorded.split(/\r?\n/),
     ].filter((candidate) => path.isAbsolute(candidate));
+
     for (const candidate of candidates) {
       // The script itself, so an alias that links to it keeps working.
       const script = yield* realPath(candidate);
+
       if (script === undefined) continue;
       // Like the shell, pass over a script nobody can execute.
       const info = yield* fs.stat(script).pipe(Effect.option);
+
       if (Option.isNone(info) || (info.value.mode & 0o111) === 0) continue;
       const target = yield* readPosixLauncherTarget(script);
+
       if (target !== undefined && (yield* realPath(target)) === executable) return script;
     }
+
     return undefined;
   },
 );
@@ -686,10 +760,12 @@ export const writePosixLauncher = Effect.fn("cloud.pinned_runtime.write_posix_la
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+
     const staging = yield* fs.makeTempFileScoped({
       directory: path.dirname(input.launcher),
       prefix: ".t3-",
     });
+
     yield* fs.writeFileString(staging, posixLauncherScript(input.executable));
     yield* fs.chmod(staging, 0o755);
     yield* input.exclusive ? fs.link(staging, input.launcher) : fs.rename(staging, input.launcher);
@@ -708,24 +784,31 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
   const home = yield* HostProcess.HomeDirectory;
   const launcherName = platform === "win32" ? "wino.cmd" : "wino";
   const launchersFile = path.join(baseDir, PINNED_RUNTIME_DIR, PINNED_RUNTIME_LAUNCHERS_FILE);
+
   const recorded = (yield* fs.readFileString(launchersFile).pipe(Effect.orElseSucceed(() => "")))
     .split(/\r?\n/)
     .filter((launcher) => launcher.trim().length > 0);
+
   const found = [
     environment["T3CODE_INSTALL_BIN_DIR"] || path.join(home, ".local", "bin"),
     ...(environment["PATH"] ?? environment["Path"] ?? "").split(platform === "win32" ? ";" : ":"),
-  ]
-    .filter((directory) => path.isAbsolute(directory))
-    .map((directory) => path.join(directory, launcherName));
+  ].flatMap((directory) =>
+    path.isAbsolute(directory) ? [path.join(directory, launcherName)] : [],
+  );
+
   const versionsDir = pinnedRuntimeVersionsDir(path, baseDir);
+
   const realVersionsDir = yield* fs
     .realPath(versionsDir)
     .pipe(Effect.orElseSucceed(() => versionsDir));
+
   const inVersionsDir = (candidate: string) =>
     launcherOwnsVersionsDir(path, versionsDir, candidate) ||
     launcherOwnsVersionsDir(path, realVersionsDir, candidate);
+
   const unrecorded: Array<string> = [];
   const targets: Array<string> = [];
+
   for (const launcher of [...recorded, ...found]) {
     const resolved =
       platform === "win32"
@@ -735,17 +818,22 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
           )
         : // Fully resolved, through chained links and a symlinked T3 home alike.
           yield* fs.realPath(launcher).pipe(Effect.orElseSucceed(() => undefined));
+
     if (resolved === undefined) continue;
+
     const scriptTarget =
       platform === "win32" ? undefined : yield* readPosixLauncherTarget(resolved);
+
     const target =
       scriptTarget === undefined
         ? resolved
         : yield* fs.realPath(scriptTarget).pipe(Effect.orElseSucceed(() => scriptTarget));
+
     // A runtime's own entry, on the macOS service PATH or recorded by an earlier prune, is no launcher.
     // It is named as `versions/<version>/t3`, and neither it nor its directory is a link.
     const entryDir = path.dirname(path.resolve(launcher));
     const parent = path.dirname(entryDir);
+
     if (
       platform !== "win32" &&
       scriptTarget === undefined &&
@@ -754,16 +842,20 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
     ) {
       continue;
     }
+
     targets.push(target);
+
     if (inVersionsDir(target) && !recorded.includes(launcher) && !unrecorded.includes(launcher)) {
       unrecorded.push(launcher);
     }
   }
+
   if (unrecorded.length > 0) {
     yield* fs
       .writeFileString(launchersFile, launcherRecords(unrecorded), { flag: "a" })
       .pipe(Effect.ignore);
   }
+
   return targets;
 });
 
@@ -776,19 +868,25 @@ const runningExecutables = Effect.fn("cloud.pinned_runtime.running_executables")
   const fs = yield* FileSystem.FileSystem;
   const runner = yield* ProcessRunner.ProcessRunner;
   const platform = yield* HostProcess.Platform;
+
   if (platform === "linux") {
     const pids = yield* fs.readDirectory("/proc").pipe(Effect.option);
+
     if (Option.isNone(pids)) return Option.none<string>();
     const executables: Array<string> = [];
+
     for (const pid of pids.value) {
       if (!/^\d+$/.test(pid)) continue;
       // Unreadable ones belong to other users or are this user's non-dumpable daemons (systemd
       // --user, ssh-agent). Neither runs a t3 runtime, and bailing on them would never prune.
       const executable = yield* fs.readLink(`/proc/${pid}/exe`).pipe(Effect.option);
+
       if (Option.isSome(executable)) executables.push(executable.value);
     }
+
     return executables.length === 0 ? Option.none<string>() : Option.some(executables.join("\n"));
   }
+
   const result = yield* runner
     .run({
       ...(platform === "win32"
@@ -806,6 +904,7 @@ const runningExecutables = Effect.fn("cloud.pinned_runtime.running_executables")
       maxOutputBytes: 16 * 1024 * 1024,
     })
     .pipe(Effect.option);
+
   return Option.isSome(result) && result.value.code === 0 && result.value.stdout.length > 0
     ? Option.some(result.value.stdout)
     : Option.none<string>();
@@ -820,36 +919,44 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
   const path = yield* Path.Path;
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
   const entries = yield* fs.readDirectory(versionsDir).pipe(Effect.orElseSucceed(() => []));
+
   // An interrupted prune has already renamed its runtime out of the way.
   const pruned = new Set(
-    entries
-      .filter((entry) => entry.startsWith(PINNED_RUNTIME_PRUNED_PREFIX))
-      .map((entry) => path.join(versionsDir, entry)),
+    entries.flatMap((entry) =>
+      entry.startsWith(PINNED_RUNTIME_PRUNED_PREFIX) ? [path.join(versionsDir, entry)] : [],
+    ),
   );
 
   const settledBefore =
     (yield* Clock.currentTimeMillis) - Duration.toMillis(PINNED_RUNTIME_PRUNE_GRACE);
+
   const completed: Array<string> = [];
+
   for (const version of entries) {
     if (version.startsWith(PINNED_RUNTIME_STAGING_PREFIX)) {
       // A crashed or interrupted install leaves its staging directory behind.
       const stagingDir = path.join(versionsDir, version);
+
       const modifiedAt = yield* fs.stat(stagingDir).pipe(
         Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
         Effect.orElseSucceed(() => undefined),
       );
+
       if (modifiedAt !== undefined && modifiedAt < settledBefore) pruned.add(stagingDir);
       continue;
     }
+
     if (!isExactServiceVersion(version)) continue;
     const versionDir = path.join(versionsDir, version);
     const sentinelPath = path.join(versionDir, ".install-complete");
     const isLink = yield* fs.readLink(versionDir).pipe(Effect.isSuccess);
     const sentinel = yield* fs.readFileString(sentinelPath).pipe(Effect.option);
+
     const completedAt = yield* fs.stat(sentinelPath).pipe(
       Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
       Effect.orElseSucceed(() => undefined),
     );
+
     if (
       !isLink &&
       Option.isSome(sentinel) &&
@@ -860,40 +967,53 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
       completed.push(version);
     }
   }
+
   if (completed.length === 0) return pruned;
 
   const keep = new Set(input.keep);
+
   const stateText = yield* fs
     .readFileString(path.join(input.baseDir, PINNED_RUNTIME_DIR, SERVICE_STATE_FILE))
     .pipe(
       Effect.asSome,
-      Effect.catch((error) =>
-        Effect.succeed(error.reason._tag === "NotFound" ? Option.none<string>() : undefined),
+      Effect.catchReason(
+        "PlatformError",
+        "NotFound",
+        () => Effect.succeed(Option.none<string>()),
+        () => Effect.undefined,
       ),
     );
+
   // State this version cannot read may reference runtimes in ways it does not know.
   if (stateText === undefined) return pruned;
+
   if (Option.isSome(stateText)) {
     const state = parseServiceState(stateText.value);
+
     if (state === undefined) return pruned;
     keep.add(state.activeVersion);
+
     if (state.update !== undefined) {
       // A committed update never returns to the runtime it replaced.
       if (state.update.status !== "committed") keep.add(state.update.fromVersion);
       keep.add(state.update.targetVersion);
     }
   }
+
   const executables = yield* runningExecutables();
+
   // Without a process list, a runtime in use would look unused.
   if (Option.isNone(executables)) return pruned;
   const platform = yield* HostProcess.Platform;
   // Windows paths are case-insensitive, and shims and process lists need not agree on case.
   const foldCase = (value: string) => (platform === "win32" ? value.toLowerCase() : value);
+
   const references = [
     executables.value,
     ...(yield* shellLauncherTargets(input.baseDir)),
     ...input.references,
   ].map(foldCase);
+
   // Process executables are resolved, so they name the real path of a symlinked T3 home.
   const realVersionsDir = yield* fs
     .realPath(versionsDir)
@@ -901,15 +1021,18 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
 
   for (const version of completed) {
     const versionDir = path.join(versionsDir, version);
+
     const prefixes = [versionDir, path.join(realVersionsDir, version)].map((dir) =>
       foldCase(dir + path.sep),
     );
+
     if (
       keep.has(version) ||
       references.some((reference) => prefixes.some((prefix) => reference.includes(prefix)))
     ) {
       continue;
     }
+
     const target = path.join(versionsDir, `${PINNED_RUNTIME_PRUNED_PREFIX}${version}`);
     // Renaming first means an interrupted removal never leaves a partial tree that still carries
     // its sentinel and would pass for a complete install.
@@ -921,6 +1044,7 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
       ),
     );
   }
+
   return pruned;
 });
 
@@ -936,11 +1060,14 @@ export const prunePinnedRuntimes = Effect.fn("cloud.pinned_runtime.prune")(funct
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   // Only selection and the renames race an install; deleting renamed trees can take a while.
   const pruned = yield* pinnedRuntimeInstallLock.withPermit(
     selectUnusedRuntimes({ ...input, references: input.references ?? [] }),
   );
+
   const removed: Array<string> = [];
+
   for (const target of pruned) {
     const name = path.basename(target);
     yield* fs.remove(target, { recursive: true, force: true }).pipe(
@@ -956,5 +1083,6 @@ export const prunePinnedRuntimes = Effect.fn("cloud.pinned_runtime.prune")(funct
       ),
     );
   }
+
   return removed;
 });

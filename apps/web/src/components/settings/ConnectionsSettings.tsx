@@ -156,6 +156,7 @@ import {
   type ConnectDeviceRevokeRequest,
   RevokeConnectDeviceDialog,
 } from "./RevokeConnectDeviceDialog";
+import { Predicate } from "effect";
 
 // Sessions T3 Connect minted for a device signed in to the linked account.
 const CLOUD_CONNECT_SESSION_SUBJECT = "cloud-connect";
@@ -170,6 +171,7 @@ const BACKEND_VALUE_WSL_OFF = "backend:wsl-off";
 function LocalVersionStatusLabel() {
   const m = useMessages();
   const updateState = useDesktopUpdateState();
+
   return (
     <span className="text-xs text-muted-foreground">
       {resolveLocalVersionStatusLabel(updateState, m)}
@@ -188,17 +190,22 @@ export function ConnectionsSettings({ view }: { readonly view: "environments" | 
 
 function AccessSettings() {
   const gt = useGT();
+
   // A link that names an environment, such as the MCP wizard's, opens the page on it. The
   // settings layout remounts this page when the link changes.
   const linkedEnvironmentId = useSearch({
     strict: false,
     select: (search) =>
-      typeof search.machine === "string" ? EnvironmentId.make(search.machine) : null,
+      Predicate.isString(search.machine) ? EnvironmentId.make(search.machine) : null,
   });
+
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState(linkedEnvironmentId);
+
   const { candidates, environment: accessEnvironment } =
     useAccessEnvironment(selectedEnvironmentId);
+
   const accessEnvironmentId = accessEnvironment?.environmentId ?? null;
+
   const picker =
     candidates.length > 1 && accessEnvironmentId !== null ? (
       <div className="flex min-w-0 items-center gap-1.5 px-3 text-sm text-muted-foreground sm:px-4">
@@ -217,6 +224,7 @@ function AccessSettings() {
                 const environment = candidates.find(
                   (candidate) => candidate.environmentId === value,
                 );
+
                 return environment ? settingsScopeEnvironmentLabel(environment, candidates) : null;
               }}
             </SelectValue>
@@ -249,6 +257,7 @@ function AccessSettings() {
         </Select>
       </div>
     ) : null;
+
   // Keyed so pairing credentials and pending work never carry over to another environment.
   return (
     <ConnectionsSettingsContent
@@ -277,39 +286,51 @@ function ConnectionsSettingsContent({
   const primaryEnvironment = usePrimaryEnvironment();
   const peerLinkHosts = usePeerLinkHosts();
   const removeEnvironment = useAtomCommand(environmentCatalog.remove, { reportFailure: false });
+
   const setEnvironmentEnabled = useAtomCommand(environmentCatalog.setEnabled, {
     reportFailure: false,
   });
+
   const primaryEnvironmentId = primaryEnvironment?.environmentId ?? null;
   const accessEnvironment = useEnvironment(accessEnvironmentId);
+
   // Desktop network, Tailscale, and WSL controls change the backend this app spawned.
   const isPrimaryAccess =
     accessEnvironmentId !== null && accessEnvironmentId === primaryEnvironmentId;
+
   const accessSessionState = useEnvironmentSessionState(accessEnvironmentId);
+
   const currentSessionScopes = accessSessionState.data?.authenticated
     ? (accessSessionState.data.permissions ?? accessSessionState.data.scopes ?? null)
     : null;
+
   const currentAuthPolicy = desktopBridge ? null : (accessSessionState.data?.auth.policy ?? null);
+
   const savedEnvironments = environments.filter(
-    (environment) => environment.entry.target._tag !== "PrimaryConnectionTarget",
+    (environment) => !Predicate.isTagged(environment.entry.target, "PrimaryConnectionTarget"),
   );
+
   const listedEnvironments = savedEnvironments.filter(
     (environment) => !isDesktopLocalConnectionTarget(environment.entry.target),
   );
+
   const savedUpdateStates = useAtomValue(
     environmentUpdateStatesAtom(
       environmentIdsKey(savedEnvironments.map(({ environmentId }) => environmentId)),
     ),
   );
+
   const savedServerUpdateStates = savedEnvironments.map((environment, index) => ({
     environment,
     updateStatus: savedUpdateStates[index]!.status,
   }));
+
   const savedServerUpdateTargets = savedServerUpdateStates.flatMap(
     ({ environment, updateStatus }): ServerUpdateTarget[] => {
       const mismatch = resolveServerConfigVersionMismatch(environment.serverConfig, m);
       const selfUpdate = resolveServerSelfUpdateCapability(environment.serverConfig);
       const desktopAppUpdate = supportsDesktopAppUpdate(environment.serverConfig);
+
       if (
         !mismatch ||
         updateStatus === "running" ||
@@ -321,6 +342,7 @@ function ConnectionsSettingsContent({
       ) {
         return [];
       }
+
       return [
         {
           environmentId: environment.environmentId,
@@ -333,30 +355,39 @@ function ConnectionsSettingsContent({
       ];
     },
   );
+
   const loadBalancingEnvironments = [
     ...(primaryEnvironment ? [primaryEnvironment] : []),
     ...savedEnvironments.filter((environment) => environment.entry.enabled),
   ].filter((environment) => environment.connection.phase !== "unsupported");
+
   const [desktopServerExposureMutationError, setDesktopServerExposureMutationError] = useState<
     string | null
   >(null);
+
   const [desktopAccessManagementMutationError, setDesktopAccessManagementMutationError] = useState<
     string | null
   >(null);
+
   const [createdPairingCredentials, setCreatedPairingCredentials] = useState<
     ReadonlyMap<string, string>
   >(() => new Map());
+
   const [newestPairingLinkId, setNewestPairingLinkId] = useState<string | null>(null);
+
   const handlePairingLinkCreated = (created: AuthPairingCredentialResult) => {
     setCreatedPairingCredentials((current) => new Map(current).set(created.id, created.credential));
     setNewestPairingLinkId(created.id);
   };
+
   const [revokingDesktopPairingLinkId, setRevokingDesktopPairingLinkId] = useState<string | null>(
     null,
   );
+
   const [revokingDesktopClientSessionId, setRevokingDesktopClientSessionId] = useState<
     string | null
   >(null);
+
   const [isRevokingOtherDesktopClients, setIsRevokingOtherDesktopClients] = useState(false);
   const [addBackendDialogOpen, setAddBackendDialogOpen] = useState(false);
   const [routeTarget, setRouteTarget] = useState<EnvironmentPresentation | null>(null);
@@ -365,8 +396,10 @@ function ConnectionsSettingsContent({
   const [savedBackendError, setSavedBackendError] = useState<string | null>(null);
   // Set by a read-only linked thread whose machine this client is about to pair with.
   const [addPrefill, setAddPrefill] = useAtom(addEnvironmentPrefillAtom);
+
   const handleAddBackendDialogOpenChange = (open: boolean) => {
     setAddBackendDialogOpen(open);
+
     if (open) {
       setRouteTarget(null);
       setAddBackendHost("");
@@ -375,62 +408,81 @@ function ConnectionsSettingsContent({
       setAddPrefill(null);
     }
   };
+
   const openAddRoute = (target: EnvironmentPresentation) => {
     setRouteTarget(target);
     setAddBackendHost("");
     setSavedBackendError(null);
     setAddBackendDialogOpen(true);
   };
+
   const openAddEnvironment = (host = "") => {
     setRouteTarget(null);
     setAddBackendHost(host);
     setSavedBackendError(null);
     setAddBackendDialogOpen(true);
   };
+
   // The map is the page's main view where there is room; the list is its equivalent everywhere.
   const roomForMap = useMediaQuery("md");
   const [pickedEnvironmentsView, setPickedEnvironmentsView] = useState<"map" | "list" | null>(null);
   const environmentsView = roomForMap ? (pickedEnvironmentsView ?? "map") : "list";
+
   const [removingSavedEnvironmentId, setRemovingSavedEnvironmentId] =
     useState<EnvironmentId | null>(null);
+
   const [isUpdatingDesktopServerExposure, setIsUpdatingDesktopServerExposure] = useState(false);
   const [isUpdatingTailscaleServe, setIsUpdatingTailscaleServe] = useState(false);
   const [isUpdatingWslBackend, setIsUpdatingWslBackend] = useState(false);
   const [desktopWslMutationError, setDesktopWslMutationError] = useState<string | null>(null);
+
   type PendingWslChange =
     | { readonly kind: "disable"; readonly wasWslOnly: boolean }
     | { readonly kind: "distro"; readonly nextDistro: string | null }
     | { readonly kind: "enable"; readonly nextDistro: string | null }
     | { readonly kind: "wsl-only"; readonly nextValue: boolean };
+
   const [pendingWslChange, setPendingWslChange] = useState<PendingWslChange | null>(null);
   const isWslConfirmDialogOpen = pendingWslChange !== null;
+
   const [pendingTailscaleServeEndpoint, setPendingTailscaleServeEndpoint] =
     useState<AdvertisedEndpoint | null>(null);
+
   const [disableTailscaleServeDialogOpen, setDisableTailscaleServeDialogOpen] = useState(false);
+
   const [tailscaleServePortInput, setTailscaleServePortInput] = useState(
     String(DEFAULT_TAILSCALE_SERVE_PORT),
   );
+
   const [pendingDesktopServerExposureMode, setPendingDesktopServerExposureMode] = useState<
     DesktopServerExposureState["mode"] | null
   >(null);
+
   const primaryServerConfig = primaryEnvironment?.serverConfig ?? null;
+
   // Turning remote access off stays possible; only the way in is managed.
   const remoteClientsDenial = managedCapabilityDenial(
     primaryServerConfig?.managedPolicy,
     "remoteClients",
     m,
   );
+
   const primaryVersionMismatch = resolveServerConfigVersionMismatch(primaryServerConfig, m);
+
   const primaryServerUpdateState = useAtomValue(
     serverEnvironment.updateStateAtom(primaryEnvironmentId),
   );
+
   const [isAdvertisedEndpointListExpanded, setIsAdvertisedEndpointListExpanded] = useState(false);
+
   const defaultAdvertisedEndpointKey = useUiStateStore(
     (state) => state.defaultAdvertisedEndpointKey,
   );
+
   const setDefaultAdvertisedEndpointKey = useUiStateStore(
     (state) => state.setDefaultAdvertisedEndpointKey,
   );
+
   const canReadAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessReadScope);
   const canWriteAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope);
   const canReadRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayReadScope);
@@ -438,6 +490,7 @@ function ConnectionsSettingsContent({
   const canManageRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayWriteScope);
   const canManageLocalBackend = isPrimaryAccess && !isLocalEnvironmentDisabled() && canMaintain;
   const showsAccess = view === "access";
+
   const authAccessChanges = useEnvironmentQuery(
     showsAccess && canReadAccess && accessEnvironmentId !== null
       ? authEnvironment.accessChanges({
@@ -447,59 +500,78 @@ function ConnectionsSettingsContent({
       : null,
     m,
   );
+
   const revokePairingLink = useAtomCommand(authEnvironment.revokePairingLink, {
     reportFailure: false,
   });
+
   const revokeClient = useAtomCommand(authEnvironment.revokeClient, { reportFailure: false });
+
   const revokeOtherClients = useAtomCommand(authEnvironment.revokeOtherClients, {
     reportFailure: false,
   });
+
   const desktopNetworkAccess = useEnvironmentQuery(
     showsAccess && canManageLocalBackend && desktopBridge ? desktopNetworkAccessStateAtom : null,
     m,
   );
+
   const desktopWsl = useEnvironmentQuery(
     showsAccess && canManageLocalBackend && desktopBridge ? desktopWslAccessStateAtom : null,
     m,
   );
+
   const desktopWslState = desktopWsl.data;
   const desktopWslError = desktopWslMutationError ?? desktopWsl.error;
   const isLoadingWslState = desktopWsl.isPending && desktopWsl.data === null;
   const desktopServerExposureState = desktopNetworkAccess.data?.serverExposureState ?? null;
+
   const desktopAdvertisedEndpoints =
     desktopNetworkAccess.data?.advertisedEndpoints ?? EMPTY_ADVERTISED_ENDPOINTS;
+
   const desktopServerExposureError =
     desktopServerExposureMutationError ?? desktopNetworkAccess.error;
+
   const desktopAccessManagementError =
     desktopAccessManagementMutationError ?? authAccessChanges.error;
+
   const isLoadingDesktopAccessManagement =
     authAccessChanges.isPending && authAccessChanges.data === null;
+
   const desktopPairingLinks = (() => {
     const event = authAccessChanges.data;
+
     if (event?.type !== "snapshot") return [];
+
     return sortDesktopPairingLinks(
       event.payload.pairingLinks.map((pairingLink: AuthPairingLink) =>
         toDesktopPairingLinkRecord(pairingLink),
       ),
     );
   })();
+
   const desktopClientSessions = (() => {
     const event = authAccessChanges.data;
+
     if (event?.type !== "snapshot") return [];
+
     return sortDesktopClientSessions(
       event.payload.clientSessions.map((clientSession: AuthClientSession) =>
         toDesktopClientSessionRecord(clientSession),
       ),
     );
   })();
+
   const isLocalBackendNetworkAccessible = desktopBridge
     ? desktopServerExposureState?.mode === "network-accessible"
     : isServerNetworkAccessible({
         authPolicy: currentAuthPolicy,
         directEndpoints: accessEnvironment?.serverConfig?.directEndpoints,
       });
+
   const trimmedTailscaleServePortInput = tailscaleServePortInput.trim();
   const parsedTailscaleServePort = Number(trimmedTailscaleServePortInput);
+
   const isTailscaleServePortValid =
     /^\d+$/u.test(trimmedTailscaleServePortInput) &&
     Number.isInteger(parsedTailscaleServePort) &&
@@ -521,6 +593,7 @@ function ConnectionsSettingsContent({
       return;
     setIsUpdatingDesktopServerExposure(true);
     setDesktopServerExposureMutationError(null);
+
     try {
       await desktopBridge.setServerExposureMode(checked ? "network-accessible" : "local-only");
       refreshDesktopNetworkAccessState();
@@ -531,6 +604,7 @@ function ConnectionsSettingsContent({
         error instanceof Error
           ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
           : gt("Failed to update network exposure.");
+
       setPendingDesktopServerExposureMode(null);
       setDesktopServerExposureMutationError(message);
       toastManager.add(
@@ -557,9 +631,11 @@ function ConnectionsSettingsContent({
       !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope)
     )
       return;
+
     if (!isTailscaleServePortValid) return;
     setIsUpdatingTailscaleServe(true);
     setDesktopServerExposureMutationError(null);
+
     const settled = await settlePromise(async () => {
       await desktopBridge.setTailscaleServeEnabled({
         enabled: true,
@@ -568,12 +644,15 @@ function ConnectionsSettingsContent({
       refreshDesktopNetworkAccessState();
       setPendingTailscaleServeEndpoint(null);
     });
-    if (settled._tag === "Failure") {
+
+    if (Predicate.isTagged(settled, "Failure")) {
       const error = Cause.squash(settled.cause);
+
       const message =
         error instanceof Error
           ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
           : gt("Failed to configure Tailscale HTTPS.");
+
       setDesktopServerExposureMutationError(message);
       toastManager.add(
         stackedThreadToast({
@@ -583,6 +662,7 @@ function ConnectionsSettingsContent({
         }),
       );
     }
+
     setIsUpdatingTailscaleServe(false);
   };
 
@@ -602,6 +682,7 @@ function ConnectionsSettingsContent({
       return;
     setIsUpdatingTailscaleServe(true);
     setDesktopServerExposureMutationError(null);
+
     const settled = await settlePromise(async () => {
       await desktopBridge.setTailscaleServeEnabled({
         enabled: false,
@@ -610,12 +691,15 @@ function ConnectionsSettingsContent({
       refreshDesktopNetworkAccessState();
       setDisableTailscaleServeDialogOpen(false);
     });
-    if (settled._tag === "Failure") {
+
+    if (Predicate.isTagged(settled, "Failure")) {
       const error = Cause.squash(settled.cause);
+
       const message =
         error instanceof Error
           ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
           : gt("Failed to disable Tailscale HTTPS.");
+
       setDesktopServerExposureMutationError(message);
       toastManager.add(
         stackedThreadToast({
@@ -625,6 +709,7 @@ function ConnectionsSettingsContent({
         }),
       );
     }
+
     setIsUpdatingTailscaleServe(false);
   };
 
@@ -641,12 +726,15 @@ function ConnectionsSettingsContent({
     setRevokingDesktopPairingLinkId(id);
     setDesktopAccessManagementMutationError(null);
     const result = await revokePairingLink({ environmentId: accessEnvironmentId, input: { id } });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
+
       const message =
         error instanceof Error
           ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
           : gt("Failed to revoke pairing link.");
+
       setDesktopAccessManagementMutationError(message);
       toastManager.add(
         stackedThreadToast({
@@ -656,6 +744,7 @@ function ConnectionsSettingsContent({
         }),
       );
     }
+
     setRevokingDesktopPairingLinkId(null);
   };
 
@@ -670,12 +759,15 @@ function ConnectionsSettingsContent({
     setRevokingDesktopClientSessionId(sessionId);
     setDesktopAccessManagementMutationError(null);
     const result = await revokeClient({ environmentId: accessEnvironmentId, input: { sessionId } });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
+
       const message =
         error instanceof Error
           ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
           : gt("Failed to revoke client access.");
+
       setDesktopAccessManagementMutationError(message);
       toastManager.add(
         stackedThreadToast({
@@ -685,6 +777,7 @@ function ConnectionsSettingsContent({
         }),
       );
     }
+
     setRevokingDesktopClientSessionId(null);
   };
 
@@ -697,7 +790,8 @@ function ConnectionsSettingsContent({
     setIsRevokingOtherDesktopClients(true);
     setDesktopAccessManagementMutationError(null);
     const result = await revokeOtherClients({ environmentId: accessEnvironmentId, input: null });
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       toastManager.add({
         type: "success",
         title:
@@ -708,10 +802,12 @@ function ConnectionsSettingsContent({
       });
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
+
       const message =
         error instanceof Error
           ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
           : gt("Failed to revoke other clients.");
+
       setDesktopAccessManagementMutationError(message);
       toastManager.add(
         stackedThreadToast({
@@ -721,20 +817,24 @@ function ConnectionsSettingsContent({
         }),
       );
     }
+
     setIsRevokingOtherDesktopClients(false);
   };
 
   const handleSetSavedBackendEnabled = async (environmentId: EnvironmentId, enabled: boolean) => {
     setSavedBackendError(null);
     const result = await setEnvironmentEnabled({ environmentId, enabled });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
+
       const message =
         error instanceof Error
           ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
           : enabled
             ? gt("Failed to switch the backend on.")
             : gt("Failed to switch the backend off.");
+
       setSavedBackendError(message);
       toastManager.add(
         stackedThreadToast({
@@ -752,12 +852,15 @@ function ConnectionsSettingsContent({
     setSavedBackendError(null);
     const result = await removeEnvironment(environmentId);
     setRemovingSavedEnvironmentId(null);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
+
       const message =
         error instanceof Error
           ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
           : gt("Failed to remove backend.");
+
       setSavedBackendError(message);
       toastManager.add(
         stackedThreadToast({
@@ -773,11 +876,14 @@ function ConnectionsSettingsContent({
   // deregistration.
   const [pendingT3ConnectRemoval, setPendingT3ConnectRemoval] =
     useState<EnvironmentPresentation | null>(null);
+
   const handleRemoveSavedBackend = async (environment: EnvironmentPresentation) => {
     if (environment.relayManaged && hasCloudPublicConfig()) {
       setPendingT3ConnectRemoval(environment);
+
       return;
     }
+
     const confirmed = await requestConfirmDialog(
       gt(
         "Remove {environment} from this device?\nThis forgets its pairing, credentials, and cached threads here. Switch it off instead to keep it saved.",
@@ -785,6 +891,7 @@ function ConnectionsSettingsContent({
       ),
       { variant: "destructive" },
     );
+
     if (confirmed === true) await removeSavedBackend(environment);
   };
 
@@ -792,25 +899,32 @@ function ConnectionsSettingsContent({
   const visibleDesktopPairingLinks = desktopPairingLinks.filter(
     (pairingLink) => pairingLink.connectDeviceRequest === undefined,
   );
+
   const connectDeviceRequests = desktopPairingLinks.filter(
     (pairingLink) => pairingLink.connectDeviceRequest !== undefined,
   );
+
   // Older servers omit the list; they cannot hold devices for approval.
   const connectDevices =
     authAccessChanges.data?.type === "snapshot"
       ? (authAccessChanges.data.payload.connectDevices ?? null)
       : null;
+
   const updateAccessSettings = useUpdateEnvironmentSettings(accessEnvironmentId);
+
   const [pendingConnectRevoke, setPendingConnectRevoke] =
     useState<ConnectDeviceRevokeRequest | null>(null);
+
   // With approval off a revoked T3 Connect device signs straight back in, so offer to turn it
   // on. Older servers have no such setting, and revoking there goes ahead as before.
   const connectApprovalOff =
     accessEnvironment?.serverConfig?.settings.requireConnectDeviceApproval === false;
+
   const requestConnectRevoke = (title: string, revoke: () => Promise<void>) => {
     if (connectApprovalOff && canWriteAccess) setPendingConnectRevoke({ title, revoke });
     else void revoke();
   };
+
   const requireConnectApproval = () =>
     new Promise<boolean>((resolve) =>
       updateAccessSettings(
@@ -818,8 +932,10 @@ function ConnectionsSettingsContent({
         { onSaved: () => resolve(true), onFailed: () => resolve(false) },
       ),
     );
+
   const requestRevokeClientSession = (sessionId: ServerClientSessionRecord["sessionId"]) => {
     const session = desktopClientSessions.find((candidate) => candidate.sessionId === sessionId);
+
     if (session?.subject === CLOUD_CONNECT_SESSION_SUBJECT) {
       requestConnectRevoke(gt("Revoke {name}?", { name: connectDeviceName(session, m) }), () =>
         handleRevokeDesktopClientSession(sessionId),
@@ -828,38 +944,47 @@ function ConnectionsSettingsContent({
       void handleRevokeDesktopClientSession(sessionId);
     }
   };
+
   const requestRevokeOtherClients = () => {
     const revokesConnectDevices =
       (connectDevices?.length ?? 0) > 0 ||
       desktopClientSessions.some(
         (session) => !session.current && session.subject === CLOUD_CONNECT_SESSION_SUBJECT,
       );
+
     if (revokesConnectDevices) {
       requestConnectRevoke(gt("Revoke all other clients?"), handleRevokeOtherDesktopClients);
     } else {
       void handleRevokeOtherDesktopClients();
     }
   };
+
   const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;
+
   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
     ? desktopAdvertisedEndpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
     : [];
+
   const visibleDesktopAdvertisedEndpoints = tailscaleHttpsEndpoint
     ? [...visibleDesktopNetworkAdvertisedEndpoints, tailscaleHttpsEndpoint]
     : visibleDesktopNetworkAdvertisedEndpoints;
+
   const defaultDesktopNetworkAdvertisedEndpoint = selectPairingEndpoint(
     visibleDesktopNetworkAdvertisedEndpoints,
     defaultAdvertisedEndpointKey,
   );
+
   const defaultDesktopAdvertisedEndpoint =
     defaultDesktopNetworkAdvertisedEndpoint ??
     selectPairingEndpoint(
       tailscaleHttpsEndpoint ? [tailscaleHttpsEndpoint] : [],
       defaultAdvertisedEndpointKey,
     );
+
   const defaultDesktopAdvertisedEndpointKey = defaultDesktopAdvertisedEndpoint
     ? endpointDefaultPreferenceKey(defaultDesktopAdvertisedEndpoint)
     : null;
+
   const handleSetDefaultAdvertisedEndpoint = (endpoint: AdvertisedEndpoint) => {
     setDefaultAdvertisedEndpointKey(endpointDefaultPreferenceKey(endpoint));
   };
@@ -874,10 +999,12 @@ function ConnectionsSettingsContent({
       aria-label={gt("Enable network access")}
     />
   );
+
   const renderEndpointRows = () =>
     isAdvertisedEndpointListExpanded
       ? visibleDesktopNetworkAdvertisedEndpoints.map((endpoint) => {
           const endpointKey = endpointDefaultPreferenceKey(endpoint);
+
           return (
             <AdvertisedEndpointListRow
               key={endpoint.id}
@@ -891,6 +1018,7 @@ function ConnectionsSettingsContent({
           );
         })
       : null;
+
   const applyWslSettingChange = async (apply: () => Promise<DesktopWslState>) => {
     if (
       !desktopBridge ||
@@ -900,16 +1028,20 @@ function ConnectionsSettingsContent({
       return;
     setIsUpdatingWslBackend(true);
     setDesktopWslMutationError(null);
+
     const settled = await settlePromise(async () => {
       await apply();
       refreshDesktopWslState();
     });
-    if (settled._tag === "Failure") {
+
+    if (Predicate.isTagged(settled, "Failure")) {
       const error = Cause.squash(settled.cause);
+
       const message =
         error instanceof Error
           ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
           : gt("Failed to update WSL backend.");
+
       setDesktopWslMutationError(message);
       toastManager.add(
         stackedThreadToast({
@@ -920,6 +1052,7 @@ function ConnectionsSettingsContent({
       );
       refreshDesktopWslState();
     }
+
     setIsUpdatingWslBackend(false);
   };
 
@@ -934,31 +1067,45 @@ function ConnectionsSettingsContent({
 
   const handleSelectWslMode = (value: string) => {
     if (!desktopBridge || !desktopWslState) return;
+
     const defaultDistroName =
       desktopWslState.distros.find((distro) => distro.isDefault)?.name ?? null;
+
     if (value === BACKEND_VALUE_WSL_OFF) {
       // Unavailable WSL can remain wslOnly while disabled; switching to Windows must clear both.
       if (!desktopWslState.enabled && !desktopWslState.wslOnly) return;
       const wasWslOnly = desktopWslState.wslOnly;
+
       if (hasWslRegistrationToLose || wasWslOnly) {
         setPendingWslChange({ kind: "disable", wasWslOnly });
+
         return;
       }
+
       void applyWslSettingChange(() => desktopBridge.setWslBackendEnabled(false));
+
       return;
     }
+
     const nextDistro = value === BACKEND_VALUE_DEFAULT_WSL ? null : value;
     const resolvedNext = nextDistro ?? defaultDistroName;
+
     if (!desktopWslState.enabled) {
       setPendingWslChange({ kind: "enable", nextDistro });
+
       return;
     }
+
     const resolvedCurrent = desktopWslState.distro ?? defaultDistroName;
+
     if (resolvedCurrent === resolvedNext) return;
+
     if (hasWslRegistrationToLose || desktopWslState.wslOnly) {
       setPendingWslChange({ kind: "distro", nextDistro });
+
       return;
     }
+
     void applyWslSettingChange(() => desktopBridge.setWslDistro(nextDistro));
   };
 
@@ -985,22 +1132,30 @@ function ConnectionsSettingsContent({
   const handleConfirmWslChange = () => {
     if (!desktopBridge || !pendingWslChange) return;
     const change = pendingWslChange;
+
     if (change.kind === "enable") return;
     setPendingWslChange(null);
+
     if (change.kind === "disable") {
       void applyWslSettingChange(async () => {
         const next = await desktopBridge.setWslBackendEnabled(false);
+
         if (change.wasWslOnly) {
           return await desktopBridge.setWslOnly(false);
         }
+
         return next;
       });
+
       return;
     }
+
     if (change.kind === "distro") {
       void applyWslSettingChange(() => desktopBridge.setWslDistro(change.nextDistro));
+
       return;
     }
+
     void applyWslSettingChange(() => desktopBridge.setWslOnly(change.nextValue));
   };
 
@@ -1028,11 +1183,14 @@ function ConnectionsSettingsContent({
           />
         );
       }
+
       return null;
     }
+
     if (!isWslSettingsRowVisible({ state: desktopWslState, error: desktopWslError })) {
       return null;
     }
+
     if (!desktopWslState.available) {
       return (
         <SettingsRow
@@ -1058,17 +1216,21 @@ function ConnectionsSettingsContent({
         />
       );
     }
+
     const defaultDistroName =
       desktopWslState.distros.find((distro) => distro.isDefault)?.name ?? null;
+
     const selectValue = !desktopWslState.enabled
       ? BACKEND_VALUE_WSL_OFF
       : (desktopWslState.distro ?? defaultDistroName ?? BACKEND_VALUE_DEFAULT_WSL);
+
     const selectLabel =
       selectValue === BACKEND_VALUE_WSL_OFF
         ? gt("Off", { $context: "WSL backend is off" })
         : selectValue === BACKEND_VALUE_DEFAULT_WSL
           ? gt("Default distro")
           : selectValue;
+
     return (
       <>
         <SettingsRow
@@ -1091,7 +1253,7 @@ function ConnectionsSettingsContent({
             <Select
               value={selectValue}
               onValueChange={(value) => {
-                if (typeof value !== "string") return;
+                if (!Predicate.isString(value)) return;
                 handleSelectWslMode(value);
               }}
             >
@@ -1160,8 +1322,10 @@ function ConnectionsSettingsContent({
             onCheckedChange={(checked) => {
               if (checked) {
                 handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
+
                 return;
               }
+
               handleStartTailscaleServeDisable(tailscaleHttpsEndpoint);
             }}
             aria-label={gt("Enable Tailscale HTTPS")}
@@ -1171,9 +1335,11 @@ function ConnectionsSettingsContent({
       managed={tailscaleHttpsEndpoint?.status === "available" ? undefined : remoteClientsDenial}
     />
   );
+
   const newestPairingLink = visibleDesktopPairingLinks.find(
     (pairingLink) => pairingLink.id === newestPairingLinkId,
   );
+
   const renderPairingClientsList = (
     pairingLinks: typeof visibleDesktopPairingLinks,
     clientSessions: typeof desktopClientSessions,
@@ -1195,6 +1361,7 @@ function ConnectionsSettingsContent({
       canRevoke={canWriteAccess}
     />
   );
+
   const renderAuthorizedClients = () => (
     <>
       {desktopAccessManagementError ? (
@@ -1205,6 +1372,7 @@ function ConnectionsSettingsContent({
       {renderPairingClientsList(visibleDesktopPairingLinks, desktopClientSessions)}
     </>
   );
+
   const renderNetworkAccessRow = () => (
     <SettingsRow
       title={searchableSetting("network-access").title}
@@ -1240,6 +1408,7 @@ function ConnectionsSettingsContent({
       managed={isLocalBackendNetworkAccessible ? undefined : remoteClientsDenial}
     />
   );
+
   const renderDisabledNetworkAccessRow = () => (
     <SettingsRow
       title={searchableSetting("network-access").title}
@@ -1285,11 +1454,13 @@ function ConnectionsSettingsContent({
 
   const accessServerConfig = accessEnvironment?.serverConfig ?? null;
   const accessPolicy = accessServerConfig?.managedPolicy;
+
   const previewTunnelDenial =
     managedCapabilityDenial(accessPolicy, "previewTunnel", m) ??
     (accessPolicy !== undefined && isManagedSettingPath(accessPolicy, "enablePreviewTunnel")
       ? gt("Managed by {organization}.", { organization: accessPolicy.organization })
       : undefined);
+
   const primarySettings = (
     <>
       {accessEnvironmentPicker}
@@ -1573,6 +1744,7 @@ function ConnectionsSettingsContent({
             open={isWslConfirmDialogOpen && canManageLocalBackend}
             onOpenChange={(open) => {
               if (isUpdatingWslBackend) return;
+
               if (!open) setPendingWslChange(null);
             }}
           >
@@ -1733,6 +1905,7 @@ function ConnectionsSettingsContent({
             open={pendingTailscaleServeEndpoint !== null}
             onOpenChange={(open) => {
               if (isUpdatingTailscaleServe) return;
+
               if (!open) setPendingTailscaleServeEndpoint(null);
             }}
           >
@@ -1842,6 +2015,7 @@ function ConnectionsSettingsContent({
               value={[environmentsView]}
               onValueChange={(next) => {
                 const value = next[0];
+
                 if (value === "map" || value === "list") setPickedEnvironmentsView(value);
               }}
             >

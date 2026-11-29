@@ -1,5 +1,10 @@
 import type { AuthConnectDevice } from "@t3tools/contracts";
 
+interface UnseenConnectDevices {
+  readonly unseen: ReadonlyArray<AuthConnectDevice>;
+  readonly newest: number;
+}
+
 /**
  * T3 Connect device keys first seen on a host after `seenThrough`, a host-clock watermark each
  * client keeps for itself so a session the relay minted cannot mark its own arrival as read.
@@ -8,9 +13,11 @@ import type { AuthConnectDevice } from "@t3tools/contracts";
 export function unseenConnectDevices(
   devices: ReadonlyArray<AuthConnectDevice>,
   seenThrough: number | undefined,
-): { readonly unseen: ReadonlyArray<AuthConnectDevice>; readonly newest: number } {
+): UnseenConnectDevices {
   const newest = Math.max(0, ...devices.map((device) => device.approvedAt.epochMilliseconds));
+
   if (seenThrough === undefined) return { unseen: [], newest };
+
   return {
     unseen: devices.filter((device) => device.approvedAt.epochMilliseconds > seenThrough),
     newest: Math.max(seenThrough, newest),

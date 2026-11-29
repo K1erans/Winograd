@@ -7,10 +7,12 @@ const registryTasks = vi.hoisted(() => new Set<() => void>());
 
 vi.mock("~/rpc/atomRegistry", async () => {
   const { AtomRegistry } = await import("effect/reactivity");
+
   return {
     appAtomRegistry: AtomRegistry.make({
       scheduleTask: (task) => {
         registryTasks.add(task);
+
         return () => {
           registryTasks.delete(task);
         };
@@ -32,6 +34,7 @@ import {
 } from "./projectFilesQueryState";
 
 const environmentId = EnvironmentId.make("environment-project-files-query-test");
+
 const optimisticFile = projectEnvironment.optimisticFile({
   environmentId,
   cwd: "/repo",
@@ -42,6 +45,7 @@ function drainRegistryTasks(): void {
   while (registryTasks.size > 0) {
     const tasks = [...registryTasks];
     registryTasks.clear();
+
     for (const task of tasks) task();
   }
 }
@@ -61,6 +65,7 @@ describe("project files queries", () => {
     let canWrite = true;
     const persist = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
     const onPendingChange = vi.fn();
+
     const makeCoordinator = () =>
       new FileSaveCoordinator({
         debounceMs: 500,
@@ -70,6 +75,7 @@ describe("project files queries", () => {
         onConfirmed: (contents) =>
           confirmProjectFileQueryData(environmentId, "/repo", "convex.json", contents),
       });
+
     const initial = makeCoordinator();
     setProjectFileQueryData(environmentId, "/repo", "convex.json", "unsaved draft");
     initial.change("unsaved draft");
@@ -104,11 +110,14 @@ describe("project files queries", () => {
     let canWrite = true;
     const saved = AsyncResult.success(undefined);
     let finishFirstWrite!: (result: typeof saved) => void;
+
     const firstWrite = new Promise<typeof saved>((resolve) => {
       finishFirstWrite = resolve;
     });
+
     const persist = vi.fn().mockReturnValueOnce(firstWrite).mockResolvedValue(saved);
     const onPendingChange = vi.fn();
+
     const makeCoordinator = () =>
       new FileSaveCoordinator({
         debounceMs: 500,
@@ -149,12 +158,14 @@ describe("project files queries", () => {
 
   it("keeps the latest optimistic draft when an older write finishes", () => {
     vi.stubGlobal("window", {});
+
     const initial = {
       relativePath: "convex.json",
       contents: '{"nodeVersion":"20"}',
       byteLength: 20,
       truncated: false,
     } satisfies ProjectReadFileResult;
+
     setProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"220"}');
     setProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"22"}');
 

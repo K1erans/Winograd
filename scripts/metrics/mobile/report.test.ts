@@ -47,6 +47,7 @@ it("times a tap from its touch end, and counts only what happened after it", () 
     { case: "switch-long", step: "open", visit: "first", round: 1 },
     "target",
   );
+
   expect(step).toMatchObject({ contentMs: 235, settledMs: 240, commits: 2, commitMs: 42 });
 });
 
@@ -63,6 +64,7 @@ it("measures typing from the first key, and reports no content without a target"
     { case: "type", step: "keys", visit: "step", round: 1 },
     null,
   );
+
   expect(step).toMatchObject({ contentMs: null, settledMs: 10, keyP50Ms: 16, keyP90Ms: 20 });
 });
 
@@ -76,6 +78,7 @@ it("takes each run's median as one sample, so steps of one launch never pass for
       { case: "switch-short", step: "open", visit: "revisit", round: 1 },
       "t",
     );
+
   const metrics: MobileMetrics = {
     meta: {},
     runs: [
@@ -83,6 +86,7 @@ it("takes each run's median as one sample, so steps of one launch never pass for
       { steps: [step(400)], memory: [{ label: "launch", heapMB: 80, processMB: null }] },
     ],
   };
+
   const flat = flatten(metrics);
   expect(flat.get("switch-short.open.revisit.contentMs")).toEqual([200, 400]);
   expect(flat.get("memory.launch.heapMB")).toEqual([80]);
@@ -101,6 +105,7 @@ it("times a native menu item from its JS handler, since the tap never reaches JS
     { case: "diff", step: "review", visit: "step", round: 1 },
     null,
   );
+
   expect(step).toMatchObject({ settledMs: 200, commits: 2 });
 });
 
@@ -115,6 +120,7 @@ it("fits soak growth past warm-up per iteration, and names the case that grew th
     { iteration: 3, case: "a", heapMB: 152, processMB: null },
     { iteration: 3, case: "b", heapMB: 154, processMB: null },
   ];
+
   expect(soakGrowth(samples)).toMatchObject({ heapMB: 2 });
   expect(soakCaseDeltas(samples).find((entry) => entry.case === "b")?.medianMB).toBe(2);
 });

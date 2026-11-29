@@ -27,13 +27,18 @@ export function microphoneOrder(
       ? [{ kind: "device", deviceId: settings.voiceMicrophone, label: "" }, SYSTEM_DEFAULT]
       : [SYSTEM_DEFAULT];
   }
+
   const keys = new Set<string>();
+
   const order = settings.voiceMicrophones.filter((entry) => {
     const key = microphoneEntryKey(entry);
+
     if (keys.has(key)) return false;
     keys.add(key);
+
     return true;
   });
+
   return keys.has("default") ? order : [...order, SYSTEM_DEFAULT];
 }
 
@@ -44,27 +49,35 @@ export function rememberMicrophones(
 ): ReadonlyArray<MicrophoneEntry> {
   let next: MicrophoneEntry[] | null = null;
   let insertAt = order.findIndex((entry) => entry.kind === "default") + 1;
+
   for (const device of devices) {
     if (!device.label || ALIAS_DEVICE_IDS.has(device.deviceId)) continue;
     const current: ReadonlyArray<MicrophoneEntry> = next ?? order;
+
     const index = current.findIndex(
       (entry) => entry.kind === "device" && entry.deviceId === device.deviceId,
     );
+
     const existing = current[index];
+
     if (existing?.kind === "device" && existing.label === device.label) continue;
     next ??= [...order];
+
     const entry: MicrophoneEntry = {
       kind: "device",
       deviceId: device.deviceId,
       label: device.label,
     };
+
     if (index !== -1) {
       next[index] = entry;
       continue;
     }
+
     next.splice(insertAt, 0, entry);
     insertAt += 1;
   }
+
   return next ?? order;
 }
 
@@ -77,6 +90,7 @@ export function preferredMicrophone(
   devices: ReadonlyArray<BrowserMicrophone>,
 ): MicrophoneEntry {
   if (devices.every((device) => !device.deviceId)) return order[0] ?? SYSTEM_DEFAULT;
+
   return (
     order.find(
       (entry) =>
@@ -91,6 +105,7 @@ export function preferredMicrophoneId(
   devices: ReadonlyArray<BrowserMicrophone>,
 ): string {
   const entry = preferredMicrophone(order, devices);
+
   return entry.kind === "device" ? entry.deviceId : "";
 }
 
@@ -101,11 +116,14 @@ export function moveMicrophone(
 ): ReadonlyArray<MicrophoneEntry> {
   const from = order.findIndex((entry) => microphoneEntryKey(entry) === key);
   const to = Math.max(0, Math.min(order.length - 1, from + steps));
+
   if (from === -1 || from === to) return order;
   const next = [...order];
   const [entry] = next.splice(from, 1);
+
   if (!entry) return order;
   next.splice(to, 0, entry);
+
   return next;
 }
 
@@ -116,6 +134,7 @@ export function preferMicrophone(
 ): ReadonlyArray<MicrophoneEntry> {
   const key = microphoneEntryKey(entry);
   const existing = order.find((candidate) => microphoneEntryKey(candidate) === key);
+
   return [existing ?? entry, ...order.filter((candidate) => microphoneEntryKey(candidate) !== key)];
 }
 

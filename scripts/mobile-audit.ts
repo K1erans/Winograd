@@ -10,6 +10,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import type { Mutable } from "effect/Types";
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
@@ -49,8 +50,6 @@ class MobileAuditError extends Schema.TaggedError<
 }
 
 const decodeEnvelope = Schema.decodeUnknownEffect(Schema.fromJsonString(AgentDeviceEnvelopeSchema));
-const decodeAuditPayload = Schema.decodeUnknownEffect(AuditPayloadSchema);
-const decodeRawSnapshot = Schema.decodeUnknownEffect(RawSnapshotDataSchema);
 const decodeAuditCapture = Schema.decodeUnknownEffect(Schema.fromJsonString(AuditCaptureSchema));
 const encodeAuditCapture = Schema.encodeEffect(fromJsonStringPretty(AuditCaptureSchema));
 const encodePrettyJson = Schema.encodeEffect(fromJsonStringPretty(Schema.Unknown));
@@ -62,10 +61,12 @@ const execAgentDevice = Effect.fn("mobileAudit.execAgentDevice")(function* (
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const execPath = yield* HostProcess.ExecutablePath;
+
   const defaultEntry = path.resolve(
     import.meta.dirname,
     "../scripts/node_modules/agent-device/bin/agent-device.mjs",
   );
+
   const program = Option.isSome(bin) ? bin.value : execPath;
   const fullArgs = Option.isSome(bin) ? [...args] : [defaultEntry, ...args];
 
@@ -76,6 +77,7 @@ const execAgentDevice = Effect.fn("mobileAudit.execAgentDevice")(function* (
       stderr: "pipe",
     }),
   );
+
   const [stdout, stderr, exitCode] = yield* Effect.all(
     [
       Stream.mkString(Stream.decodeText(child.stdout)),
@@ -84,20 +86,21 @@ const execAgentDevice = Effect.fn("mobileAudit.execAgentDevice")(function* (
     ],
     { concurrency: "unbounded" },
   );
+
   if (exitCode !== 0) {
     return yield* new MobileAuditError({
       operation: `agent-device ${args[0] ?? ""}`.trim(),
       detail: `exited with ${exitCode}: ${stderr.trim().slice(-600)}`,
     });
   }
+
   return stdout;
 }, Effect.scoped);
 
-const decodeAgentDeviceJson = <S extends Schema.Top>(
-  schema: S,
-  decodeData: (input: unknown) => Effect.Effect<S["Type"], Schema.SchemaError>,
-) =>
-  Effect.fn("mobileAudit.decodeJson")(function* (raw: string, label: string) {
+const decodeAgentDeviceJson = <S extends Schema.Decoder<unknown>>(schema: S) => {
+  const decodeData = Schema.decodeUnknownEffect(schema);
+
+  return Effect.fn("mobileAudit.decodeJson")(function* (raw: string, label: string) {
     const envelope = yield* decodeEnvelope(raw).pipe(
       Effect.mapError(
         (cause) =>
@@ -108,14 +111,18 @@ const decodeAgentDeviceJson = <S extends Schema.Top>(
           }),
       ),
     );
+
     if (envelope.success === false) {
       const hint = envelope.error?.hint ? ` (${envelope.error.hint})` : "";
+
       return yield* new MobileAuditError({
         operation: label,
         detail: `${envelope.error?.message ?? "unknown error"}${hint}`,
       });
     }
+
     const payload = envelope.data ?? envelope;
+
     return yield* decodeData(payload).pipe(
       Effect.mapError(
         (cause) =>
@@ -127,9 +134,10 @@ const decodeAgentDeviceJson = <S extends Schema.Top>(
       ),
     );
   });
+};
 
-const decodeAuditJson = decodeAgentDeviceJson(AuditPayloadSchema, decodeAuditPayload);
-const decodeRawSnapshotJson = decodeAgentDeviceJson(RawSnapshotDataSchema, decodeRawSnapshot);
+const decodeAuditJson = decodeAgentDeviceJson(AuditPayloadSchema);
+const decodeRawSnapshotJson = decodeAgentDeviceJson(RawSnapshotDataSchema);
 
 const runCapture = Effect.fn("mobileAudit.capture")(function* (input: {
   readonly platform: AuditPlatform;
@@ -146,10 +154,12 @@ const runCapture = Effect.fn("mobileAudit.capture")(function* (input: {
   yield* fs.makeDirectory(platformDir, { recursive: true });
 
   const pngPath = path.join(platformDir, `${input.screen}.png`);
+
   const screenshotArgs =
     input.platform === "ios"
       ? ["screenshot", "--pixel-density", "3", pngPath, ...input.agentDeviceArgs]
       : ["screenshot", pngPath, ...input.agentDeviceArgs];
+
   yield* execAgentDevice(input.agentDevice, screenshotArgs);
 
   const auditRaw = yield* execAgentDevice(input.agentDevice, [
@@ -157,6 +167,7 @@ const runCapture = Effect.fn("mobileAudit.capture")(function* (input: {
     "--json",
     ...input.agentDeviceArgs,
   ]);
+
   const auditData = yield* decodeAuditJson(auditRaw, "agent-device audit");
 
   const snapRaw = yield* execAgentDevice(input.agentDevice, [
@@ -165,18 +176,23 @@ const runCapture = Effect.fn("mobileAudit.capture")(function* (input: {
     "--json",
     ...input.agentDeviceArgs,
   ]);
+
   const snapData = yield* decodeRawSnapshotJson(snapRaw, "agent-device snapshot");
 
   const viewport = resolveViewport({}, snapData);
-  const capture: AuditCapture = {
+
+  const capture: Mutable<AuditCapture> = {
     platform: input.platform,
     screen: input.screen,
-    ...(viewport === undefined ? {} : { viewport }),
     pixelDensity: input.platform === "android" ? (snapData.androidSnapshot?.pixelDensity ?? 1) : 1,
     findings: auditData.findings ?? [],
-    ...(auditData.guidance === undefined ? {} : { guidance: auditData.guidance }),
-    ...(auditData.limitations === undefined ? {} : { limitations: auditData.limitations }),
   };
+
+  if (viewport !== undefined) capture.viewport = viewport;
+
+  if (auditData.guidance !== undefined) capture.guidance = auditData.guidance;
+
+  if (auditData.limitations !== undefined) capture.limitations = auditData.limitations;
 
   yield* fs.writeFileString(path.join(platformDir, `${input.screen}.raw.json`), snapRaw);
   const encodedCapture = yield* encodeAuditCapture(capture);
@@ -189,6 +205,7 @@ const runCapture = Effect.fn("mobileAudit.capture")(function* (input: {
   yield* Console.log(
     `[${input.platform}] ${input.screen}: ${capture.findings.length} finding(s) -> ${pngPath}`,
   );
+
   for (const finding of capture.findings) {
     yield* Console.log(
       `  [${finding.kind}] ${finding.role} ${findingTag(finding, capture.pixelDensity, unit)} ${finding.label ? `"${finding.label}"` : "(unnamed)"}`,
@@ -202,14 +219,18 @@ const listCapturedScreens = Effect.fn("mobileAudit.listCapturedScreens")(functio
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const results: Array<{ readonly platform: AuditPlatform; readonly screen: string }> = [];
+
   for (const platform of AuditPlatformSchema.literals) {
     const dir = path.join(rootDir, platform);
+
     if (!(yield* fs.exists(dir))) continue;
     const files = (yield* fs.readDirectory(dir)).filter((f) => f.endsWith(".audit.json")).sort();
+
     for (const file of files) {
       results.push({ platform, screen: file.replace(/\.audit\.json$/, "") });
     }
   }
+
   return results;
 });
 
@@ -222,6 +243,7 @@ const readCaptureSet = Effect.fn("mobileAudit.readCaptureSet")(function* (
   const path = yield* Path.Path;
   const base = path.join(rootDir, platform, screen);
   const auditPath = `${base}.audit.json`;
+
   const capture = yield* fs.readFileString(auditPath).pipe(
     Effect.flatMap(decodeAuditCapture),
     Effect.mapError(
@@ -233,12 +255,15 @@ const readCaptureSet = Effect.fn("mobileAudit.readCaptureSet")(function* (
         }),
     ),
   );
+
   const rawPath = `${base}.raw.json`;
+
   const raw = (yield* fs.exists(rawPath))
     ? yield* fs
         .readFileString(rawPath)
         .pipe(Effect.flatMap((content) => decodeRawSnapshotJson(content, rawPath)))
     : undefined;
+
   return {
     capture,
     raw,
@@ -263,10 +288,12 @@ const runCompare = Effect.fn("mobileAudit.compare")(function* (input: {
   const outDir = path.resolve(cwd, input.out);
 
   yield* fs.makeDirectory(outDir, { recursive: true });
+
   const [beforeScreens, afterScreens] = yield* Effect.all([
     listCapturedScreens(beforeDir),
     listCapturedScreens(afterDir),
   ]);
+
   const afterSet = new Set(afterScreens.map((s) => `${s.platform}/${s.screen}`));
   const pairs = beforeScreens.filter((s) => afterSet.has(`${s.platform}/${s.screen}`));
 
@@ -278,11 +305,13 @@ const runCompare = Effect.fn("mobileAudit.compare")(function* (input: {
   }
 
   const diffs: Array<ScreenDiff & { readonly imagePath?: string }> = [];
+
   for (const pair of pairs) {
     const [before, after] = yield* Effect.all([
       readCaptureSet(beforeDir, pair.platform, pair.screen),
       readCaptureSet(afterDir, pair.platform, pair.screen),
     ]);
+
     const diff = diffAuditCaptures({
       before: before.capture,
       after: after.capture,
@@ -291,17 +320,21 @@ const runCompare = Effect.fn("mobileAudit.compare")(function* (input: {
     });
 
     const hasDelta = diff.fixed.length > 0 || diff.regressions.length > 0;
+
     const [hasBeforePng, hasAfterPng] = yield* Effect.all([
       fs.exists(before.pngPath),
       fs.exists(after.pngPath),
     ]);
+
     let imagePath: string | undefined;
+
     if ((hasDelta || input.all) && hasBeforePng && hasAfterPng) {
       const { beforeBoxes, afterBoxes } = buildOverlayBoxes(
         diff,
         after.capture.pixelDensity || 1,
         before.capture.pixelDensity || 1,
       );
+
       const outPng = path.join(outDir, `${pair.platform}-${pair.screen}.png`);
       yield* renderBeforeAfterComparison({
         beforePng: before.pngPath,
@@ -318,7 +351,7 @@ const runCompare = Effect.fn("mobileAudit.compare")(function* (input: {
       imagePath = outPng;
     }
 
-    diffs.push({ ...diff, ...(imagePath === undefined ? {} : { imagePath }) });
+    diffs.push(imagePath === undefined ? { ...diff } : { ...diff, imagePath });
   }
 
   const markdown = renderMarkdownReport(diffs);
@@ -328,6 +361,7 @@ const runCompare = Effect.fn("mobileAudit.compare")(function* (input: {
   yield* Console.log(markdown.trimEnd());
 
   const totalRegressions = diffs.reduce((n, d) => n + d.regressions.length, 0);
+
   if (input.failOnRegression && totalRegressions > 0) {
     return yield* new MobileAuditError({
       operation: "compare",
@@ -348,6 +382,7 @@ const runReport = Effect.fn("mobileAudit.report")(function* (input: {
   yield* fs.makeDirectory(outDir, { recursive: true });
 
   const screens = yield* listCapturedScreens(dir);
+
   const lines: string[] = [
     "### Mobile accessibility audit report (`agent-device audit`)",
     "",
@@ -358,13 +393,16 @@ const runReport = Effect.fn("mobileAudit.report")(function* (input: {
   for (const entry of screens) {
     const { capture, raw, pngPath } = yield* readCaptureSet(dir, entry.platform, entry.screen);
     const viewport = resolveViewport(capture, raw);
+
     const findings = capture.findings.filter(
       (f) => !isPlatformNoise(f, capture.platform, viewport),
     );
+
     lines.push(`| ${entry.platform} | \`${entry.screen}\` | ${findings.length} |`);
 
     if (findings.length > 0 && (yield* fs.exists(pngPath))) {
       const unit = unitForPlatform(entry.platform);
+
       const boxes = findings
         .filter((f) => f.rect !== undefined)
         .map((f) => ({
@@ -372,6 +410,7 @@ const runReport = Effect.fn("mobileAudit.report")(function* (input: {
           tag: findingTag(f, capture.pixelDensity || 1, unit),
           color: "#ef4444",
         }));
+
       const outPng = path.join(outDir, `${entry.platform}-${entry.screen}.png`);
       yield* renderSingleAnnotatedImage({
         pngPath,

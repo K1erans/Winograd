@@ -9,6 +9,7 @@ export function SecretRevealButton(props: {
   readonly onPress: () => void;
 }) {
   const gt = useGT();
+
   return (
     <Pressable
       onPress={props.onPress}

@@ -7,15 +7,18 @@ vi.mock("./lib/bootError", () => ({ showBootError: mocks.showBootError }));
 // Mirrors Vite's build preload helper when main's CSS or JS chunk fails to load.
 vi.mock("./main", () => {
   const error = new TypeError("Failed to fetch dynamically imported module: /assets/main.js");
+
   const event = Object.assign(new Event("vite:preloadError", { cancelable: true }), {
     payload: error,
   });
+
   window.dispatchEvent(event);
   throw error;
 });
 
 function createStorageStub(initial: Record<string, string> = {}): Storage {
   const store = new Map(Object.entries(initial));
+
   return {
     getItem: (key) => store.get(key) ?? null,
     setItem: (key, value) => {
@@ -40,9 +43,11 @@ async function bootWithFailingMainChunk(storage: Storage) {
     "window",
     Object.assign(new EventTarget(), { sessionStorage: storage, location: { reload } }),
   );
+
   try {
     const { boot } = await import("./bootstrap");
     await boot;
+
     return { reload, showBootError: mocks.showBootError };
   } finally {
     vi.unstubAllGlobals();

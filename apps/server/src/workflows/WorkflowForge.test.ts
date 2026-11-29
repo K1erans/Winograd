@@ -12,13 +12,16 @@ import * as WorkflowForge from "./WorkflowForge.ts";
 import type { ReferenceInput } from "./WorkflowStore.ts";
 
 const projectId = ProjectId.make("project-1");
+
 const forge = WorkflowForge.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       Layer.mock(IssueService.IssueService)({ comment: () => Effect.void }),
       Layer.mock(PullRequestService.PullRequestService)({
+        // SAFETY: the test never reads runAction's result, so a void success stands in for it.
         runAction: () => Effect.void as never,
         detail: () =>
+          // SAFETY: the forge reads only these fields of a pull request's detail.
           Effect.succeed({
             projectId,
             repository: "Me/App",
@@ -29,6 +32,7 @@ const forge = WorkflowForge.layer.pipe(
           } as never),
       }),
       Layer.mock(ProjectService.ProjectService)({
+        // SAFETY: the forge reads only the id of the project it finds.
         getByWorkspaceRoot: () => Effect.succeedSome({ id: projectId } as never),
       }),
     ),
@@ -39,9 +43,11 @@ it.effect("what a step does through the forge is kept against it, one key per th
   Effect.gen(function* () {
     const { issues, pullRequests } = yield* WorkflowForge.WorkflowForge;
     const noted: Array<ReferenceInput> = [];
+
     const inStep = Context.make(StepReferences, {
       note: (reference) => Effect.sync(() => void noted.push(reference)),
     });
+
     const issue = {
       projectId,
       tracker: IssueTrackerKind.make("github"),
@@ -49,6 +55,7 @@ it.effect("what a step does through the forge is kept against it, one key per th
       scope: "me/app",
       key: "3",
     };
+
     yield* Effect.provideContext(
       Effect.all([
         // By its address, then as a listing names it: the same pull request either way.
@@ -89,15 +96,18 @@ it.effect("a step can name its project by a Windows folder", () =>
   Effect.gen(function* () {
     const { pullRequests } = yield* WorkflowForge.WorkflowForge;
     const noted: Array<ReferenceInput> = [];
+
     const inStep = Context.make(StepReferences, {
       note: (reference) => Effect.sync(() => void noted.push(reference)),
     });
+
     for (const project of ["C:\\Users\\me\\app", "C:/Users/me/app"]) {
       yield* Effect.provideContext(
         pullRequests.act({ project, url: "https://github.com/Me/App/pull/7" }, "merge"),
         inStep,
       );
     }
+
     const address = { projectId, host: "github.com", repository: "me/app", number: 7 };
     assert.deepStrictEqual(
       noted.map((reference) => reference.address),
@@ -116,7 +126,9 @@ it("a step's pull requests are the ones its thread was linked to while it ran", 
     linkedAt,
     snapshot: null,
   });
+
   const references = WorkflowForge.linkedPullRequestReferences(
+    // SAFETY: each link carries every field linkedPullRequestReferences reads; source is one of its literals.
     {
       projectId,
       pullRequests: [
@@ -127,6 +139,7 @@ it("a step's pull requests are the ones its thread was linked to while it ran", 
     },
     Date.parse("2026-01-01T00:05:00.000Z"),
   );
+
   assert.deepStrictEqual(
     references.map((reference) => [reference.key, reference.url]),
     [['["github.com","me/app",2]', "https://github.com/me/app/pull/2"]],

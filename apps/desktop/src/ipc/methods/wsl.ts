@@ -8,7 +8,7 @@ import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
 import * as IpcChannels from "../channels.ts";
-import { makeIpcMethod } from "../DesktopIpc.ts";
+import * as DesktopIpc from "../DesktopIpc.ts";
 
 const readWslState: Effect.Effect<
   DesktopWslState,
@@ -25,6 +25,7 @@ const readWslState: Effect.Effect<
   // Listing distros on non-WSL hosts spawns wsl.exe only to time out.
   const distros = available ? yield* wslEnvironment.listDistros : [];
   const preflightError = yield* wslBackend.lastPreflightError;
+
   return {
     enabled: settings.wslBackendEnabled,
     distro: settings.wslDistro,
@@ -35,7 +36,7 @@ const readWslState: Effect.Effect<
   };
 });
 
-export const getWslState = makeIpcMethod({
+export const getWslState = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.GET_WSL_STATE_CHANNEL,
   payload: Schema.Void,
   result: DesktopWslStateSchema,
@@ -44,7 +45,7 @@ export const getWslState = makeIpcMethod({
   }),
 });
 
-export const setWslBackendEnabled = makeIpcMethod({
+export const setWslBackendEnabled = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.SET_WSL_BACKEND_ENABLED_CHANNEL,
   payload: Schema.Boolean,
   result: DesktopWslStateSchema,
@@ -53,26 +54,33 @@ export const setWslBackendEnabled = makeIpcMethod({
     const wslBackend = yield* DesktopWslBackend.DesktopWslBackend;
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const previousSettings = yield* appSettings.get;
+
     const updateSettings = enabled
       ? appSettings.setWslBackendEnabled(true)
       : appSettings.applyWslWindowsFallback;
+
     const change = yield* updateSettings;
     const settings = yield* appSettings.get;
+
     const changedWslOnlyPrimary = enabled
       ? settings.wslOnly
       : previousSettings.wslBackendEnabled && previousSettings.wslOnly;
+
     if (changedWslOnlyPrimary && change.changed) {
       const state = yield* readWslState;
       yield* lifecycle.relaunch(`wslBackendEnabled=${enabled}`);
+
       return state;
     }
+
     // Reconcile never fails, so no rollback is needed.
     yield* wslBackend.reconcile;
+
     return yield* readWslState;
   }),
 });
 
-export const setWslDistro = makeIpcMethod({
+export const setWslDistro = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.SET_WSL_DISTRO_CHANNEL,
   payload: Schema.NullOr(Schema.String),
   result: DesktopWslStateSchema,
@@ -82,18 +90,22 @@ export const setWslDistro = makeIpcMethod({
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const change = yield* appSettings.setWslDistro(distro);
     const settings = yield* appSettings.get;
+
     // WSL-only primary backends capture their distro at startup; relaunch to change it.
     if (settings.wslBackendEnabled && settings.wslOnly && change.changed) {
       const state = yield* readWslState;
       yield* lifecycle.relaunch(`wslDistro=${distro ?? "default"}`);
+
       return state;
     }
+
     yield* wslBackend.reconcile;
+
     return yield* readWslState;
   }),
 });
 
-export const setWslOnly = makeIpcMethod({
+export const setWslOnly = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.SET_WSL_ONLY_CHANNEL,
   payload: Schema.Boolean,
   result: DesktopWslStateSchema,
@@ -103,9 +115,11 @@ export const setWslOnly = makeIpcMethod({
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const change = yield* appSettings.setWslOnly(enabled);
     const state = yield* readWslState;
+
     if (state.enabled && change.changed) {
       yield* lifecycle.relaunch(`wslOnly=${enabled}`);
     }
+
     return state;
   }),
 });

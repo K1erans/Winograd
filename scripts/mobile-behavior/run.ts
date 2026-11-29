@@ -15,7 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Command, Flag } from "effect/cli";
 
-import { CASES, type MobileBehaviorCase } from "./cases.ts";
+import { CASES } from "./cases.ts";
 import { DeviceError } from "./device.ts";
 import { blockingResults, checkFails, resultsFor, summarize, type SampleRow } from "./grade.ts";
 import { SCENARIOS, type Pose, type ScenarioContext } from "./scenarios.ts";
@@ -24,6 +24,12 @@ import { reachableHost, startSession } from "./session.ts";
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
 const POSES = ["phone", "duo-closed", "duo-open", "ipad"] as const satisfies ReadonlyArray<Pose>;
 
+const FOLD_BY_POSE = new Map<Pose, "closed" | "open">([
+  ["duo-closed", "closed"],
+  ["duo-open", "open"],
+]);
+
+// SAFETY: each line of a results file is one SampleRow this command wrote as JSON.
 const decodeRows = (file: string): ReadonlyArray<SampleRow> =>
   NodeFS.readFileSync(file, "utf8")
     .split("\n")
@@ -91,17 +97,21 @@ const command = Command.make(
     NodeFS.mkdirSync(out, { recursive: true });
     const label = Option.getOrElse(flags.label, () => flags.pose);
     const wanted = Option.map(flags.cases, (ids) => new Set(ids.split(",").map((id) => id.trim())));
+
     const selected = CASES.filter(
       (testCase) =>
         Option.match(wanted, { onNone: () => true, onSome: (ids) => ids.has(testCase.id) }) &&
         (testCase.poses?.includes(flags.pose) ?? true),
     );
+
     const unknown = Option.match(wanted, {
       onNone: () => [],
       onSome: (ids) => [...ids].filter((id) => !CASES.some((testCase) => testCase.id === id)),
     });
+
     if (unknown.length > 0)
       return yield* new DeviceError({ message: `Unknown case id(s): ${unknown.join(", ")}.` });
+
     if (selected.length === 0) return yield* new DeviceError({ message: "No cases match." });
     const host = Option.getOrElse(flags.host, reachableHost);
     const startedAt = yield* Clock.currentTimeMillis;
@@ -114,22 +124,25 @@ const command = Command.make(
       deviceSession: flags.deviceSession,
       device: flags.device,
       deviceName: flags.deviceName,
-      ...(flags.pose === "duo-closed" ? { fold: "closed" as const } : {}),
-      ...(flags.pose === "duo-open" ? { fold: "open" as const } : {}),
+      fold: FOLD_BY_POSE.get(flags.pose),
       forgetOtherEnvironments: flags.forgetOtherEnvironments,
       longTurns: 60,
     });
+
     const ctx: ScenarioContext = {
       env,
       device,
       pose: flags.pose,
       fixtures: { longThread },
     };
+
     const scenarios = [...new Set(selected.map((testCase) => testCase.scenario))];
     const rows: SampleRow[] = [];
     const resultsFile = NodeFS.openSync(NodePath.join(out, "results.jsonl"), "w");
+
     for (const scenario of scenarios) {
       const cases = selected.filter((testCase) => testCase.scenario === scenario);
+
       for (let sample = 1; sample <= flags.samples; sample++) {
         const outcome = yield* env.interruptAll().pipe(
           Effect.andThen(env.archiveAllExcept(longThread)),
@@ -140,19 +153,31 @@ const command = Command.make(
           // A bad probe reply or snapshot must cost one sample, not the run.
           Effect.catchDefect((defect) => Effect.succeed({ metrics: {}, error: String(defect) })),
         );
+
         for (const testCase of cases) {
           const failures = outcome.error
             ? []
             : testCase.checks.flatMap((check) => checkFails(check, outcome.metrics) ?? []);
-          const row: SampleRow = {
-            id: testCase.id,
-            device: label,
-            sample,
-            pass: outcome.error ? null : failures.length === 0,
-            failures,
-            metrics: outcome.metrics,
-            ...(outcome.error ? { error: outcome.error } : {}),
-          };
+
+          const row: SampleRow = outcome.error
+            ? {
+                id: testCase.id,
+                device: label,
+                sample,
+                pass: outcome.error ? null : failures.length === 0,
+                failures,
+                metrics: outcome.metrics,
+                error: outcome.error,
+              }
+            : {
+                id: testCase.id,
+                device: label,
+                sample,
+                pass: outcome.error ? null : failures.length === 0,
+                failures,
+                metrics: outcome.metrics,
+              };
+
           rows.push(row);
           NodeFS.writeSync(resultsFile, `${JSON.stringify(row)}\n`);
           yield* Console.error(
@@ -161,17 +186,21 @@ const command = Command.make(
         }
       }
     }
+
     NodeFS.closeSync(resultsFile);
     const minutes = Math.round(((yield* Clock.currentTimeMillis) - startedAt) / 60_000);
     const results = resultsFor(rows, CASES);
+
     const summary = summarize({
-      cases: selected as ReadonlyArray<MobileBehaviorCase>,
+      cases: selected,
       results,
       ...Option.match(baseline, { onNone: () => ({}), onSome: (rows) => ({ baseline: rows }) }),
       header: `# Mobile behavior: ${label}\n\n${flags.deviceName || label}, ${flags.samples} samples per case, ${minutes} min. Cells show pass or FAIL and the key metric's median.`,
     });
+
     NodeFS.writeFileSync(NodePath.join(out, "summary.md"), summary);
     yield* Console.log(summary);
+
     if (blockingResults(results, CASES).length > 0) process.exitCode = 1;
   }, Effect.scoped),
 );

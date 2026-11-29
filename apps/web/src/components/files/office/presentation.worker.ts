@@ -148,6 +148,7 @@ function createDeck(
 
     if (!source) return { kind: "missing" };
     const size = { width: source.width, height: source.height };
+
     return { kind: "bitmap", bitmap: await bounded(source), size };
   };
 
@@ -166,12 +167,17 @@ function createDeck(
   const tileScale = async (primitive: SlidePrimitive): Promise<SlidePrimitive> => {
     if (primitive.kind === "table" || primitive.kind === "chart") {
       const primitives: SlidePrimitive[] = [];
+
       for (const child of primitive.primitives) primitives.push(await tileScale(child));
+
       return { ...primitive, primitives };
     }
+
     if (primitive.kind !== "image" || !primitive.tile || !primitive.assetId) return primitive;
     const found = await picture(primitive.assetId);
+
     if (found.kind !== "bitmap") return primitive;
+
     return {
       ...primitive,
       tile: {
@@ -257,6 +263,7 @@ function createDeck(
         );
 
       const primitives: SlidePrimitive[] = [];
+
       for (const primitive of laid.primitives) primitives.push(await tileScale(primitive));
       const scaled = { ...laid, primitives };
       const shadowed = await attempt(scaled);
@@ -316,6 +323,7 @@ function createDeck(
           drawn.delete(entry.asset);
           found.bitmap = entry.bitmap;
           found.failed = !entry.bitmap;
+
           if (entry.bitmap) drawn.set(entry.asset, entry.bitmap);
         }),
       ).then(() => undefined),
@@ -382,11 +390,13 @@ function withoutShadows(frame: SlideDisplayList): SlideDisplayList {
   const strip = (primitive: SlidePrimitive): SlidePrimitive => {
     if (primitive.kind === "shape" || primitive.kind === "image") {
       const { shadow: _shadow, ...rest } = primitive;
+
       return rest;
     }
 
     if (primitive.kind === "textBox") {
       const { textShadow: _shadow, ...rest } = primitive;
+
       return rest;
     }
 

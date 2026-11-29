@@ -24,23 +24,29 @@ export function ThreadChipHoverCard(props: {
   const gt = useGT();
   const { shell } = props;
   const providers = useEnvironmentProviders();
+
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(
     shell?.environmentId ?? null,
   );
+
   const instanceId = shell
     ? (shell.runtime?.providerInstanceId ?? shell.modelSelection.instanceId)
     : null;
+
   const provider =
     shell && instanceId
       ? (providers.get(shell.environmentId)?.find((entry) => entry.instanceId === instanceId) ??
         null)
       : null;
+
   const model = shell
     ? provider?.models.find((entry) => entry.slug === shell.modelSelection.model)
     : undefined;
+
   const modelLabel = model
     ? getTriggerDisplayModelName(model, provider?.driver)
     : shell?.modelSelection.model.trim();
+
   return (
     <ThreadHoverCard
       title={props.title}

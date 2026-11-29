@@ -7,34 +7,52 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it, vi } from "vite-plus/test";
 import startRunHook from "./runHook.ts";
+import { Predicate } from "effect";
 
 it("sends telemetry from a detached flusher that the task runner does not wait for", async () => {
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "task-cache-flusher-"));
   const reports: string[] = [];
   let finishReturned!: () => void;
+
   const returned = new Promise<void>((resolve) => {
     finishReturned = resolve;
   });
+
   let disconnected = false;
+
   const server = NodeHttp.createServer(async (request, response) => {
     let body = "";
+
     for await (const chunk of request) body += chunk;
     reports.push(body);
     await returned;
     disconnected = response.destroyed;
     response.writeHead(204).end();
   });
+
   // The hook detaches and unrefs its flusher, so only this channel lets cleanup wait for it.
   const flushers: Promise<void>[] = [];
-  const onSpawn = (message: unknown) => {
-    const { process: flusher } = message as { process: NodeChildProcess.ChildProcess };
+
+  const onSpawn: Parameters<typeof NodeDiagnosticsChannel.subscribe>[1] = (message) => {
+    if (
+      !Predicate.isObject(message) ||
+      !("process" in message) ||
+      !(message.process instanceof NodeChildProcess.ChildProcess)
+    ) {
+      return;
+    }
+
+    const flusher = message.process;
     flushers.push(new Promise((resolve) => flusher.once("close", () => resolve())));
   };
+
   NodeDiagnosticsChannel.subscribe("child_process", onSpawn);
+
   try {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
-    if (!address || typeof address === "string") throw new Error("Missing HTTP address");
+
+    if (!address || Predicate.isString(address)) throw new Error("Missing HTTP address");
     const endpoint = `http://127.0.0.1:${address.port}/projects/test`;
     await NodeFSP.writeFile(NodePath.join(root, ".task-cache.json"), JSON.stringify({ endpoint }));
     await NodeFSP.mkdir(NodePath.join(root, ".config/t3-task-cache"), { recursive: true });
@@ -79,10 +97,13 @@ it("rejects invalid setup credentials before installing anything and never print
   const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "task-cache-setup-"));
   const token = "private-credential-that-must-not-appear-in-output";
   const server = NodeHttp.createServer((_request, response) => response.writeHead(401).end());
+
   try {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
-    if (!address || typeof address === "string") throw new Error("Missing HTTP address");
+
+    if (!address || Predicate.isString(address)) throw new Error("Missing HTTP address");
+
     const result = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
       const child = NodeChildProcess.spawn(
         process.execPath,
@@ -98,6 +119,7 @@ it("rejects invalid setup credentials before installing anything and never print
           stdio: ["ignore", "pipe", "pipe"],
         },
       );
+
       let output = "";
       child.stdout.on("data", (chunk) => {
         output += chunk;
@@ -108,6 +130,7 @@ it("rejects invalid setup credentials before installing anything and never print
       child.once("error", reject);
       child.once("close", (code) => resolve({ code, output }));
     });
+
     expect(result.code).not.toBe(0);
     expect(result.output).toContain("Credential verification failed (401)");
     expect(result.output).not.toContain(token);
@@ -122,12 +145,14 @@ it("rejects invalid setup credentials before installing anything and never print
 
 it("does not start telemetry or create local state without cache credentials", async () => {
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "task-cache-unconfigured-"));
+
   try {
     await NodeFSP.writeFile(
       NodePath.join(root, ".task-cache.json"),
       JSON.stringify({ endpoint: "https://cache.invalid/projects/test" }),
     );
     const hook = new URL("./runHook.ts", import.meta.url).href;
+
     const output = await new Promise<string>((resolve, reject) => {
       const child = NodeChildProcess.spawn(
         process.execPath,
@@ -142,6 +167,7 @@ it("does not start telemetry or create local state without cache credentials", a
           stdio: ["ignore", "pipe", "pipe"],
         },
       );
+
       let output = "";
       child.stdout.on("data", (chunk) => {
         output += chunk;
@@ -154,6 +180,7 @@ it("does not start telemetry or create local state without cache credentials", a
         code === 0 ? resolve(output) : reject(new Error(output || `Exited ${code}`)),
       );
     });
+
     expect(output).toBe("");
     expect(await NodeFSP.readdir(root)).toEqual([".task-cache.json"]);
   } finally {
@@ -164,12 +191,14 @@ it("does not start telemetry or create local state without cache credentials", a
 it("installs without masking .profile and configures CI through bash", async () => {
   const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "task-cache-login-"));
   const server = NodeHttp.createServer((_request, response) => response.writeHead(204).end());
+
   const run = (args: string[], env: NodeJS.ProcessEnv) =>
     new Promise<string>((resolve, reject) => {
       const child = NodeChildProcess.spawn(args[0]!, args.slice(1), {
         env: { ...process.env, ...env, HOME: home, NODE_OPTIONS: "" },
         stdio: ["ignore", "pipe", "pipe"],
       });
+
       let output = "";
       child.stdout.on("data", (chunk) => {
         output += chunk;
@@ -180,10 +209,12 @@ it("installs without masking .profile and configures CI through bash", async () 
       child.once("error", reject);
       child.once("close", (code) => (code === 0 ? resolve(output) : reject(new Error(output))));
     });
+
   try {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
-    if (!address || typeof address === "string") throw new Error("Missing HTTP address");
+
+    if (!address || Predicate.isString(address)) throw new Error("Missing HTTP address");
     await NodeFSP.writeFile(NodePath.join(home, ".profile"), "export EXISTING_PROFILE=preserved\n");
     await NodeFSP.mkdir(NodePath.join(home, ".config/t3-task-cache"), { recursive: true });
     await NodeFSP.writeFile(
@@ -216,17 +247,21 @@ it("installs without masking .profile and configures CI through bash", async () 
     });
     const values = await NodeFSP.readFile(githubEnv, "utf8");
     expect(values).not.toContain("\nNODE_OPTIONS=");
+
     const bashEnv = values
       .split("\n")
       .find((line) => line.startsWith("BASH_ENV="))
       ?.slice(9);
+
     const output = await run(["bash", "-c", 'printf "%s" "$NODE_OPTIONS"'], { BASH_ENV: bashEnv });
     expect(output).toContain("--import=file:");
     expect(output).toContain("/infra/task-cache/src/preload.mjs");
     await NodeFSP.rm(NodePath.join(home, ".local/share/t3-task-cache/preload.mjs"));
+
     const missing = await run(["bash", "-c", `node -e 'console.log("missing preload is safe")'`], {
       BASH_ENV: NodePath.join(home, ".config/t3-task-cache/env"),
     });
+
     expect(missing).toContain("missing preload is safe");
 
     await NodeFSP.writeFile(
@@ -251,6 +286,7 @@ it("installs without masking .profile and configures CI through bash", async () 
     expect(await NodeFSP.readdir(NodePath.join(home, ".config/t3-task-cache"))).not.toContain(
       "credentials.json",
     );
+
     const remaining = await run(
       [
         process.execPath,
@@ -261,6 +297,7 @@ it("installs without masking .profile and configures CI through bash", async () 
       ],
       {},
     );
+
     expect(remaining).toContain("node survives uninstall");
   } finally {
     await new Promise<void>((resolve, reject) =>
@@ -273,14 +310,17 @@ it("installs without masking .profile and configures CI through bash", async () 
 it("does not send an old endpoint's token after changing the URL interactively", async () => {
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "task-cache-endpoint-"));
   const requests: string[] = [];
+
   const server = NodeHttp.createServer((request, response) => {
     requests.push(request.headers.authorization || "");
     response.writeHead(401).end();
   });
+
   try {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
-    if (!address || typeof address === "string") throw new Error("Missing HTTP address");
+
+    if (!address || Predicate.isString(address)) throw new Error("Missing HTTP address");
     const nested = NodePath.join(root, "nested");
     await NodeFSP.mkdir(nested);
     await NodeFSP.writeFile(
@@ -309,6 +349,7 @@ it("does not send an old endpoint's token after changing the URL interactively",
         [endpoint]: { name: "maria", token: "different-saved-endpoint-credential" },
       }),
     );
+
     const result = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
       const child = NodeChildProcess.spawn(
         process.execPath,
@@ -325,15 +366,18 @@ it("does not send an old endpoint's token after changing the URL interactively",
           stdio: ["pipe", "pipe", "pipe"],
         },
       );
+
       let output = "";
       let sentUrl = false;
       let sentName = false;
       child.stdout.on("data", (chunk) => {
         output += chunk;
+
         if (!sentUrl && output.includes("Cache URL")) {
           sentUrl = true;
           child.stdin.write(endpoint + "\n");
         }
+
         if (!sentName && output.includes("Developer name")) {
           sentName = true;
           child.stdin.write("\n");
@@ -345,6 +389,7 @@ it("does not send an old endpoint's token after changing the URL interactively",
       child.once("error", reject);
       child.once("close", (code) => resolve({ code, output }));
     });
+
     expect(result.code).not.toBe(0);
     expect(result.output).toContain("Use T3_CACHE_SETUP_TOKEN");
     expect(requests).toEqual([]);
@@ -358,6 +403,7 @@ it("does not send an old endpoint's token after changing the URL interactively",
 
 it("rejects non-loopback HTTP before transmitting a setup credential", async () => {
   const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "task-cache-http-"));
+
   try {
     const output = await new Promise<string>((resolve) => {
       NodeChildProcess.execFile(
@@ -376,6 +422,7 @@ it("rejects non-loopback HTTP before transmitting a setup credential", async () 
         (_error, stdout, stderr) => resolve(stdout + stderr),
       );
     });
+
     expect(output).toContain("Use an HTTPS cache endpoint");
     expect(await NodeFSP.readdir(home)).toEqual([]);
   } finally {

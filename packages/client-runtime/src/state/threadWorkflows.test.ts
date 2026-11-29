@@ -10,6 +10,10 @@ import {
   threadSupportsProviderHandoff,
 } from "./threadWorkflows.ts";
 
+// SAFETY: fixtures fill in only the projection fields the workflow derivation reads.
+const projectionFixture = <Fields extends object>(fields: Fields) =>
+  fields as Fields & OrchestrationV2ThreadProjection;
+
 const capabilities = (input?: {
   readonly queued?: boolean;
   readonly steer?: boolean;
@@ -18,6 +22,7 @@ const capabilities = (input?: {
   readonly nativeFork?: boolean;
   readonly portableFork?: boolean;
 }) =>
+  // SAFETY: partial fixture with only the fields the workflow derivation reads.
   ({
     turns: {
       supportsQueuedMessages: input?.queued ?? false,
@@ -45,7 +50,7 @@ describe("thread workflows", () => {
   ] as const)(
     "gates composer steering for %s",
     (_, turns, compactCommandIsActive, stopRequested, expected) => {
-      const projection = {
+      const projection = projectionFixture({
         thread: { id: "thread", activeProviderThreadId: "provider-thread" },
         runs: [{ id: "active", status: "running", providerThreadId: "provider-thread" }],
         providerThreads: [{ id: "provider-thread", providerSessionId: "session" }],
@@ -57,7 +62,8 @@ describe("thread workflows", () => {
         ],
         messages: [],
         turnItems: stopRequested ? [{ runId: "active", type: "run_interrupt_request" }] : [],
-      } as unknown as OrchestrationV2ThreadProjection;
+      });
+
       expect(
         threadCanSteer(projection, {
           compactCommandIsActive,
@@ -70,13 +76,17 @@ describe("thread workflows", () => {
 
   it("skips message history classification when no runs are queued", () => {
     let metadataReads = 0;
+
     const message = {
       id: "message",
       get delegatedCompletion() {
         metadataReads++;
+
         return undefined;
       },
     };
+
+    // SAFETY: partial fixture with only the fields the workflow derivation reads.
     const projection = {
       runs: [{ id: "active", status: "running", userMessageId: "message", ordinal: 1 }],
       messages: [message],
@@ -87,7 +97,7 @@ describe("thread workflows", () => {
   });
 
   it("allows a completed thread to switch providers after its session detaches", () => {
-    const projection = {
+    const projection = projectionFixture({
       thread: {
         id: "thread",
         activeProviderThreadId: "provider-thread",
@@ -104,7 +114,7 @@ describe("thread workflows", () => {
           nativeThreadRef: { driver: "cursor", nativeId: "agent-123", strength: "strong" },
         },
       ],
-    } as unknown as OrchestrationV2ThreadProjection;
+    });
 
     expect(threadSupportsProviderHandoff(projection)).toBe(true);
     expect(
@@ -123,6 +133,7 @@ describe("thread workflows", () => {
   });
 
   it("sorts queued messages and gates promotion from capabilities", () => {
+    // SAFETY: partial fixture with only the fields the workflow derivation reads.
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: "provider-thread" },
       runs: [
@@ -197,6 +208,7 @@ describe("thread workflows", () => {
   it.each(["completed", "interrupted", "cancelled", "failed"])(
     "allows sending a held message after a %s turn without a live session",
     (status) => {
+      // SAFETY: partial fixture with only the fields the workflow derivation reads.
       const state = deriveThreadQueueWorkflowState({
         thread: { id: "thread", activeProviderThreadId: null },
         runs: [
@@ -218,6 +230,7 @@ describe("thread workflows", () => {
   it.each(["preparing", "starting", "running", "waiting"])(
     "does not offer send now while a turn is %s",
     (status) => {
+      // SAFETY: partial fixture with only the fields the workflow derivation reads.
       const state = deriveThreadQueueWorkflowState({
         thread: { id: "thread", activeProviderThreadId: null },
         runs: [{ id: "active", status, ordinal: 1 }],
@@ -232,6 +245,7 @@ describe("thread workflows", () => {
   );
 
   it("offers to skip a running compaction even when the provider cannot steer", () => {
+    // SAFETY: partial fixture with only the fields the workflow derivation reads.
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: null },
       runs: [
@@ -253,6 +267,7 @@ describe("thread workflows", () => {
 
   it("keeps held messages visible and clears the hold when they leave the queue", () => {
     for (const status of ["queued", "cancelled", "starting"] as const) {
+      // SAFETY: partial fixture with only the fields the workflow derivation reads.
       const state = deriveThreadQueueWorkflowState({
         thread: { id: "thread", activeProviderThreadId: null },
         runs: [{ id: "held", status, userMessageId: "message", ordinal: 1, queueHeld: true }],
@@ -261,6 +276,7 @@ describe("thread workflows", () => {
         providerTurns: [],
         providerSessions: [],
       } as never);
+
       expect(state.isHeld).toBe(status === "queued");
       expect(state.queuedRuns.map(({ text }) => text)).toEqual(
         status === "queued" ? ["Saved message"] : [],
@@ -269,6 +285,7 @@ describe("thread workflows", () => {
   });
 
   it("hides automatic completion delivery from the visible queue", () => {
+    // SAFETY: partial fixture with only the fields the workflow derivation reads.
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: null },
       runs: [
@@ -326,6 +343,7 @@ describe("thread workflows", () => {
   });
 
   it("removes only the promoted head from the visible queue", () => {
+    // SAFETY: partial fixture with only the fields the workflow derivation reads.
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: "provider-thread" },
       runs: [
@@ -364,6 +382,7 @@ describe("thread workflows", () => {
   it.each(["preparing", "starting", "waiting"] as const)(
     "defers steering during setup and blocks it while waiting (%s)",
     (status) => {
+      // SAFETY: partial fixture with only the fields the workflow derivation reads.
       const state = deriveThreadQueueWorkflowState({
         thread: { id: "thread", activeProviderThreadId: "provider-thread" },
         runs: [
@@ -405,6 +424,7 @@ describe("thread workflows", () => {
   );
 
   it("allows native, portable, and capability-unknown exact-run forks", () => {
+    // SAFETY: partial fixture with only the fields the workflow derivation reads.
     const projectedItem = {
       item: { type: "assistant_message", runId: "run", status: "completed" },
     } as never;
@@ -424,6 +444,7 @@ describe("thread workflows", () => {
     expect(canForkProjectedAssistantItem({ projectedItem })).toBe(true);
     expect(
       canForkProjectedAssistantItem({
+        // SAFETY: partial fixture with only the fields the workflow derivation reads.
         projectedItem: {
           item: { type: "assistant_message", runId: "run", status: "running" },
         } as never,
@@ -432,6 +453,7 @@ describe("thread workflows", () => {
   });
 
   it("merges the newest provider-finished run while checkpoint capture is pending", () => {
+    // SAFETY: partial fixture with only the fields the workflow derivation reads.
     const projection = {
       runs: [
         { id: "newest-queued", status: "queued", ordinal: 3 },
@@ -446,6 +468,7 @@ describe("thread workflows", () => {
   it.each(["preparing", "starting", "running"] as const)(
     "does not merge older history while a newer run is %s",
     (status) => {
+      // SAFETY: partial fixture with only the fields the workflow derivation reads.
       const projection = {
         runs: [
           { id: "older-completed", status: "completed", ordinal: 1 },

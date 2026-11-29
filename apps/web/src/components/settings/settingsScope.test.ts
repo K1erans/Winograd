@@ -9,6 +9,7 @@ import { resolveSettingsScope, validateSettingsScopeSearch } from "./settingsSco
 
 const laptopId = EnvironmentId.make("laptop");
 const serverId = EnvironmentId.make("server");
+
 const environments = [
   { environmentId: laptopId, label: "Laptop" },
   { environmentId: serverId, label: "Server" },
@@ -123,6 +124,7 @@ describe("settings scope resolution", () => {
       machine: laptopId,
       checkout: first.physicalProjectKey,
     };
+
     expect(resolveSettingsScope(search, groups, environments)).toMatchObject({
       kind: "checkout",
       members: [first],

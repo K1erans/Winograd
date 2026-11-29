@@ -47,6 +47,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
 const OrchestratorMcpTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
+
 export const OrchestratorMcpClientRequestId = TrimmedNonEmptyString.check(Schema.isMaxLength(256))
   .check(
     Schema.makeFilter((value) =>
@@ -93,6 +94,7 @@ export const OrchestratorMcpTargetOptions = Schema.Union([
   Schema.Array(ProviderOptionSelection),
   OrchestratorMcpTargetOptionsFromRecord,
 ]);
+
 export type OrchestratorMcpTargetOptions = typeof OrchestratorMcpTargetOptions.Type;
 
 export const OrchestratorMcpTarget = Schema.Struct({
@@ -126,15 +128,18 @@ export const OrchestratorMcpTarget = Schema.Struct({
     }),
   ),
 });
+
 export type OrchestratorMcpTarget = typeof OrchestratorMcpTarget.Type;
 
 export const OrchestratorMcpRuntimeMode = Schema.Union([Schema.Literal("inherit"), RuntimeMode]);
+
 export type OrchestratorMcpRuntimeMode = typeof OrchestratorMcpRuntimeMode.Type;
 
 export const OrchestratorMcpInteractionMode = Schema.Union([
   Schema.Literal("inherit"),
   ProviderInteractionMode,
 ]);
+
 export type OrchestratorMcpInteractionMode = typeof OrchestratorMcpInteractionMode.Type;
 
 export const OrchestratorMcpTaskRole = Schema.Literals([
@@ -145,6 +150,7 @@ export const OrchestratorMcpTaskRole = Schema.Literals([
   "test",
   "general",
 ]);
+
 export type OrchestratorMcpTaskRole = typeof OrchestratorMcpTaskRole.Type;
 
 export const OrchestratorMcpDelegatedTaskStatus = Schema.Literals([
@@ -157,6 +163,7 @@ export const OrchestratorMcpDelegatedTaskStatus = Schema.Literals([
   "cancelled",
   "interrupted",
 ]);
+
 export type OrchestratorMcpDelegatedTaskStatus = typeof OrchestratorMcpDelegatedTaskStatus.Type;
 
 export const OrchestratorMcpTerminalDelegatedTaskStatus = Schema.Literals([
@@ -165,6 +172,7 @@ export const OrchestratorMcpTerminalDelegatedTaskStatus = Schema.Literals([
   "cancelled",
   "interrupted",
 ]);
+
 export type OrchestratorMcpTerminalDelegatedTaskStatus =
   typeof OrchestratorMcpTerminalDelegatedTaskStatus.Type;
 
@@ -200,11 +208,13 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   ),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
 });
+
 export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;
 
 // Set only on results for still-running tasks whose completion will wake the parent.
 export const ORCHESTRATOR_MCP_RUNNING_TASK_NEXT =
   "Completion wakes this thread. Do not wait on it or poll it. Continue other work, and end your turn when none is left.";
+
 // A string, not a literal: linked environments on other versions send their own wording.
 const OrchestratorMcpRunningTaskNext = Schema.String;
 
@@ -255,11 +265,13 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   }),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
+
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
 
 export const OrchestratorMcpTaskStatusInput = Schema.Struct({
   taskId: NodeId,
 });
+
 export type OrchestratorMcpTaskStatusInput = typeof OrchestratorMcpTaskStatusInput.Type;
 
 export const OrchestratorMcpTaskCancelInput = Schema.Struct({
@@ -267,12 +279,14 @@ export const OrchestratorMcpTaskCancelInput = Schema.Struct({
   reason: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
+
 export type OrchestratorMcpTaskCancelInput = typeof OrchestratorMcpTaskCancelInput.Type;
 
 export const OrchestratorMcpTaskCancelResult = Schema.Struct({
   taskId: NodeId,
   status: Schema.Literals(["cancel_requested", "completed", "failed", "cancelled", "interrupted"]),
 });
+
 export type OrchestratorMcpTaskCancelResult = typeof OrchestratorMcpTaskCancelResult.Type;
 
 export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
@@ -282,6 +296,7 @@ export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
   runtimeMode: Schema.optional(OrchestratorMcpRuntimeMode),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
 });
+
 export type OrchestratorMcpCreateThreadRequest = typeof OrchestratorMcpCreateThreadRequest.Type;
 
 export const OrchestratorMcpCreateThreadsInput = Schema.Struct({
@@ -291,6 +306,7 @@ export const OrchestratorMcpCreateThreadsInput = Schema.Struct({
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
+
 export type OrchestratorMcpCreateThreadsInput = typeof OrchestratorMcpCreateThreadsInput.Type;
 
 export const OrchestratorMcpCreatedThreadStatus = Schema.Union([
@@ -299,6 +315,7 @@ export const OrchestratorMcpCreatedThreadStatus = Schema.Union([
   OrchestratorMcpDelegatedTaskStatus,
   Schema.Literal("rolled_back"),
 ]);
+
 export type OrchestratorMcpCreatedThreadStatus = typeof OrchestratorMcpCreatedThreadStatus.Type;
 
 export const OrchestratorMcpCreatedThread = Schema.Struct({
@@ -312,17 +329,20 @@ export const OrchestratorMcpCreatedThread = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
 });
+
 export type OrchestratorMcpCreatedThread = typeof OrchestratorMcpCreatedThread.Type;
 
 export const OrchestratorMcpCreateThreadsResult = Schema.Struct({
   threads: Schema.Array(OrchestratorMcpCreatedThread),
 });
+
 export type OrchestratorMcpCreateThreadsResult = typeof OrchestratorMcpCreateThreadsResult.Type;
 
 export const OrchestratorMcpThreadStatus = Schema.Union([
   Schema.Literal("idle"),
   OrchestrationV2RunStatus,
 ]);
+
 export type OrchestratorMcpThreadStatus = typeof OrchestratorMcpThreadStatus.Type;
 
 const OrchestratorMcpProjectTarget = Schema.optional(
@@ -371,6 +391,7 @@ export const OrchestratorMcpThreadListInput = Schema.Struct({
   cursor: Schema.optional(NonNegativeInt),
   limit: Schema.optional(clampedPositiveInt(100)),
 });
+
 export type OrchestratorMcpThreadListInput = typeof OrchestratorMcpThreadListInput.Type;
 
 /** state is null until the host is read. */
@@ -382,6 +403,7 @@ export const OrchestratorMcpThreadPullRequest = Schema.Struct({
   watching: Schema.Boolean,
   watchStartedAt: Schema.NullOr(IsoDateTime),
 });
+
 export type OrchestratorMcpThreadPullRequest = typeof OrchestratorMcpThreadPullRequest.Type;
 
 /** Background work still open on the thread, as its provider reported it. */
@@ -393,6 +415,7 @@ export const OrchestratorMcpThreadBackgroundTask = Schema.Struct({
   awaited: Schema.optional(Schema.Literal(true)),
   childThreadId: Schema.optional(ThreadId),
 });
+
 export type OrchestratorMcpThreadBackgroundTask = typeof OrchestratorMcpThreadBackgroundTask.Type;
 
 export const OrchestratorMcpThreadListItem = Schema.Struct({
@@ -431,6 +454,7 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
+
 export type OrchestratorMcpThreadListItem = typeof OrchestratorMcpThreadListItem.Type;
 
 export const OrchestratorMcpThreadListResult = Schema.Struct({
@@ -441,6 +465,7 @@ export const OrchestratorMcpThreadListResult = Schema.Struct({
   nextCursor: Schema.NullOr(NonNegativeInt),
   total: NonNegativeInt,
 });
+
 export type OrchestratorMcpThreadListResult = typeof OrchestratorMcpThreadListResult.Type;
 
 export const OrchestratorMcpThreadReadInput = Schema.Struct({
@@ -457,6 +482,7 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
     description: "Max 20000.",
   }),
 });
+
 export type OrchestratorMcpThreadReadInput = typeof OrchestratorMcpThreadReadInput.Type;
 
 export const OrchestratorMcpThreadDetail = Schema.Struct({
@@ -503,6 +529,7 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
+
 export type OrchestratorMcpThreadDetail = typeof OrchestratorMcpThreadDetail.Type;
 
 export const OrchestratorMcpThreadRun = Schema.Struct({
@@ -516,6 +543,7 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
   startedAt: Schema.NullOr(IsoDateTime),
   completedAt: Schema.NullOr(IsoDateTime),
 });
+
 export type OrchestratorMcpThreadRun = typeof OrchestratorMcpThreadRun.Type;
 
 export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
@@ -537,6 +565,7 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   nextTextOffset: Schema.optional(Schema.NullOr(NonNegativeInt)),
   updatedAt: IsoDateTime,
 });
+
 export type OrchestratorMcpThreadTimelineItem = typeof OrchestratorMcpThreadTimelineItem.Type;
 
 export const OrchestratorMcpThreadReadResult = Schema.Struct({
@@ -548,6 +577,7 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
   /** null when nothing is older than the page. Missing from peers that only read forward. */
   earlierPosition: Schema.optional(Schema.NullOr(NonNegativeInt)),
 });
+
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
 
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
@@ -569,6 +599,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
+
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
 
 export const OrchestratorMcpThreadSendResult = Schema.Struct({
@@ -580,6 +611,7 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   status: OrchestrationV2RunStatus,
   delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
 });
+
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
 
 export const OrchestratorMcpThreadWaitInput = Schema.Struct({
@@ -600,6 +632,7 @@ export const OrchestratorMcpThreadWaitInput = Schema.Struct({
     }),
   ),
 });
+
 export type OrchestratorMcpThreadWaitInput = typeof OrchestratorMcpThreadWaitInput.Type;
 
 export const OrchestratorMcpThreadWaitResult = Schema.Struct({
@@ -613,6 +646,7 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   /** What the run returned against the `outputSchema` it was sent with. Absent until submitted. */
   output: Schema.optional(Schema.Json),
 });
+
 export type OrchestratorMcpThreadWaitResult = typeof OrchestratorMcpThreadWaitResult.Type;
 
 export const OrchestratorMcpThreadInterruptInput = Schema.Struct({
@@ -628,6 +662,7 @@ export const OrchestratorMcpThreadInterruptInput = Schema.Struct({
   stop: Schema.optional(Schema.Boolean),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
+
 export type OrchestratorMcpThreadInterruptInput = typeof OrchestratorMcpThreadInterruptInput.Type;
 
 export const OrchestratorMcpThreadInterruptResult = Schema.Struct({
@@ -639,6 +674,7 @@ export const OrchestratorMcpThreadInterruptResult = Schema.Struct({
     Schema.Literals(["completed", "failed", "cancelled", "interrupted", "rolled_back"]),
   ]),
 });
+
 export type OrchestratorMcpThreadInterruptResult = typeof OrchestratorMcpThreadInterruptResult.Type;
 
 export const OrchestratorMcpCapabilitiesInput = Schema.Struct({
@@ -649,6 +685,7 @@ export const OrchestratorMcpCapabilitiesInput = Schema.Struct({
     }),
   ),
 });
+
 export type OrchestratorMcpCapabilitiesInput = typeof OrchestratorMcpCapabilitiesInput.Type;
 
 export const OrchestratorMcpModelOption = Schema.Struct({
@@ -656,6 +693,7 @@ export const OrchestratorMcpModelOption = Schema.Struct({
   values: Schema.Array(ProviderOptionSelectionValue),
   default: Schema.optional(ProviderOptionSelectionValue),
 });
+
 export type OrchestratorMcpModelOption = typeof OrchestratorMcpModelOption.Type;
 
 export const OrchestratorMcpProviderCapability = Schema.Struct({
@@ -679,6 +717,7 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
   canRunCrossProviderChildTask: Schema.Boolean,
   constraints: Schema.Array(Schema.String),
 });
+
 export type OrchestratorMcpProviderCapability = typeof OrchestratorMcpProviderCapability.Type;
 
 export const OrchestratorMcpEnvironmentLink = Schema.Struct({
@@ -691,6 +730,7 @@ export const OrchestratorMcpEnvironmentLink = Schema.Struct({
   expiresAt: IsoDateTime,
   lastError: Schema.NullOr(Schema.String),
 });
+
 export type OrchestratorMcpEnvironmentLink = typeof OrchestratorMcpEnvironmentLink.Type;
 
 export const OrchestratorMcpEnvironmentLinksResult = Schema.Struct({
@@ -699,6 +739,7 @@ export const OrchestratorMcpEnvironmentLinksResult = Schema.Struct({
   /** What to do when the machine the user means is not among `links`. */
   notListed: Schema.String,
 });
+
 export type OrchestratorMcpEnvironmentLinksResult =
   typeof OrchestratorMcpEnvironmentLinksResult.Type;
 
@@ -721,6 +762,7 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
     maxBatchThreads: Schema.Number,
   }),
 });
+
 export type OrchestratorMcpCapabilitiesResult = typeof OrchestratorMcpCapabilitiesResult.Type;
 
 export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
@@ -744,6 +786,7 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
+
 export type OrchestratorMcpScheduleTaskInput = typeof OrchestratorMcpScheduleTaskInput.Type;
 
 /** `schedule_task` creates a task, or updates one when `scheduledTaskId` is given. */
@@ -753,6 +796,7 @@ export const OrchestratorMcpSaveScheduledTaskInput = Schema.Struct({
   prompt: Schema.optional(OrchestratorMcpPrompt),
   schedule: Schema.optional(OrchestratorMcpSchedule),
 });
+
 export type OrchestratorMcpSaveScheduledTaskInput =
   typeof OrchestratorMcpSaveScheduledTaskInput.Type;
 
@@ -776,9 +820,11 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
     description: "Present when an administrator's policy stops this task from running.",
   }),
 });
+
 export type OrchestratorMcpScheduledTask = typeof OrchestratorMcpScheduledTask.Type;
 
 export const OrchestratorMcpScheduleTaskResult = OrchestratorMcpScheduledTask;
+
 export type OrchestratorMcpScheduleTaskResult = typeof OrchestratorMcpScheduleTaskResult.Type;
 
 export const OrchestratorMcpListScheduledTasksInput = Schema.Struct({
@@ -790,12 +836,14 @@ export const OrchestratorMcpListScheduledTasksInput = Schema.Struct({
   ),
   scheduledTaskId: Schema.optional(ScheduledTaskId),
 });
+
 export type OrchestratorMcpListScheduledTasksInput =
   typeof OrchestratorMcpListScheduledTasksInput.Type;
 
 export const OrchestratorMcpListScheduledTasksResult = Schema.Struct({
   tasks: Schema.Array(OrchestratorMcpScheduledTask),
 });
+
 export type OrchestratorMcpListScheduledTasksResult =
   typeof OrchestratorMcpListScheduledTasksResult.Type;
 
@@ -809,6 +857,7 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   bindToCurrentThread: Schema.optional(Schema.Boolean),
   freshSession: Schema.optional(Schema.Boolean),
 });
+
 export type OrchestratorMcpUpdateScheduledTaskInput =
   typeof OrchestratorMcpUpdateScheduledTaskInput.Type;
 
@@ -871,6 +920,7 @@ export const OrchestratorMcpRequestSecretInput = Schema.Struct({
     description: "Retry key.",
   }),
 });
+
 export type OrchestratorMcpRequestSecretInput = typeof OrchestratorMcpRequestSecretInput.Type;
 
 export const OrchestratorMcpRequestSecretResult = Schema.Union([
@@ -901,6 +951,7 @@ export const OrchestratorMcpRequestSecretResult = Schema.Union([
     note: Schema.optional(Schema.String).annotate({ description: "What to do next." }),
   }),
 ]);
+
 export type OrchestratorMcpRequestSecretResult = typeof OrchestratorMcpRequestSecretResult.Type;
 
 export const OrchestratorMcpEnvironmentLinkInput = Schema.Struct({
@@ -923,6 +974,7 @@ export const OrchestratorMcpEnvironmentLinkInput = Schema.Struct({
   }),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
+
 export type OrchestratorMcpEnvironmentLinkInput = typeof OrchestratorMcpEnvironmentLinkInput.Type;
 
 export const OrchestratorMcpEnvironmentLinkResult = Schema.Union([
@@ -954,6 +1006,7 @@ export const OrchestratorMcpEnvironmentLinkResult = Schema.Union([
     }),
   }),
 ]);
+
 export type OrchestratorMcpEnvironmentLinkResult = typeof OrchestratorMcpEnvironmentLinkResult.Type;
 
 export const OrchestratorMcpEnvironmentUnlinkInput = Schema.Struct({
@@ -961,6 +1014,7 @@ export const OrchestratorMcpEnvironmentUnlinkInput = Schema.Struct({
     description: "The linked environment to forget, from t3_environment_links.",
   }),
 });
+
 export type OrchestratorMcpEnvironmentUnlinkInput =
   typeof OrchestratorMcpEnvironmentUnlinkInput.Type;
 
@@ -969,6 +1023,7 @@ export const OrchestratorMcpEnvironmentUnlinkResult = Schema.Struct({
   removed: Schema.Boolean,
   endedThere: Schema.Boolean,
 });
+
 export type OrchestratorMcpEnvironmentUnlinkResult =
   typeof OrchestratorMcpEnvironmentUnlinkResult.Type;
 
@@ -976,6 +1031,7 @@ export const OrchestratorMcpDeleteScheduledTaskInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   scheduledTaskId: ScheduledTaskId,
 });
+
 export type OrchestratorMcpDeleteScheduledTaskInput =
   typeof OrchestratorMcpDeleteScheduledTaskInput.Type;
 
@@ -983,6 +1039,7 @@ export const OrchestratorMcpDeleteScheduledTaskResult = Schema.Struct({
   scheduledTaskId: ScheduledTaskId,
   deleted: Schema.Boolean,
 });
+
 export type OrchestratorMcpDeleteScheduledTaskResult =
   typeof OrchestratorMcpDeleteScheduledTaskResult.Type;
 

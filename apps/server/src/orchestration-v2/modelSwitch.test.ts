@@ -2,20 +2,26 @@ import {
   ContextHandoffId,
   MessageId,
   ProviderInstanceId,
+  ThreadId,
+  TurnItemId,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { modelSwitchSince } from "./modelSwitch.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const selection = (model: string) => ({ instanceId, model });
+
 const run = (
   message: string,
   ordinal: number,
   model: string,
   status: OrchestrationV2ThreadProjection["runs"][number]["status"] = "completed",
 ) =>
+  // SAFETY: modelSwitchSince reads only these run fields.
   ({
     ordinal,
     status,
@@ -24,15 +30,33 @@ const run = (
     userMessageId: MessageId.make(message),
     modelSelection: selection(model),
   }) as OrchestrationV2ThreadProjection["runs"][number];
+
+const updatedAt = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+
 const shown = (...messages: ReadonlyArray<string>) =>
-  messages.map((message) => ({
+  messages.map((message, ordinal): Extract<OrchestrationV2TurnItem, { type: "user_message" }> => ({
     type: "user_message",
+    id: TurnItemId.make(`turn-item:${message}`),
+    threadId: ThreadId.make("thread:model-switch"),
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal,
+    title: null,
+    startedAt: null,
+    completedAt: null,
+    updatedAt,
+    createdBy: "user",
+    creationSource: "web",
     messageId: MessageId.make(message),
     inputIntent: "turn_start",
     status: "completed",
     text: message,
     attachments: [],
-  })) as unknown as OrchestrationV2ThreadProjection["turnItems"];
+  }));
 
 describe("modelSwitchSince", () => {
   it("measures from the latest run whose message is in the timeline", () => {
@@ -60,6 +84,7 @@ describe("modelSwitchSince", () => {
       "/compact",
       "async-answer:question",
     );
+
     expect(
       modelSwitchSince(
         {
@@ -74,7 +99,7 @@ describe("modelSwitchSince", () => {
             { ...pending!, inputIntent: "queued_turn", status: "pending" },
             compact!,
             answer!,
-          ] as OrchestrationV2ThreadProjection["turnItems"],
+          ],
         },
         selection("c"),
       ),
@@ -86,6 +111,7 @@ describe("modelSwitchSince", () => {
       ...run("wake", 2, "other"),
       contextHandoffId: ContextHandoffId.make("handoff"),
     };
+
     expect(
       modelSwitchSince(
         { runs: [run("first", 1, "a"), wake], turnItems: shown("first") },

@@ -1,9 +1,11 @@
 import { PcmResampler } from "./pcmResampler";
 
 declare const sampleRate: number;
+
 declare class AudioWorkletProcessor {
   readonly port: MessagePort;
 }
+
 declare function registerProcessor(name: string, processor: typeof AudioWorkletProcessor): void;
 
 class PcmCaptureProcessor extends AudioWorkletProcessor {
@@ -23,10 +25,13 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     this.meterOnly = options?.processorOptions?.meterOnly === true;
     this.port.onmessage = ({ data }) => {
       if (data === "start") this.recording = true;
+
       if (data === "stop") {
         this.recording = false;
+
         if (!this.meterOnly && !this.flushed) this.append(this.resampler.flush());
         this.flushed = true;
+
         if (this.length) this.publish();
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
         this.port.postMessage("stopped");
@@ -48,8 +53,10 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
         this.port.postMessage("limit");
         break;
       }
+
       this.chunk[this.length++] = sample;
       this.samples++;
+
       if (this.length === this.chunk.length) this.publish();
     }
   }
@@ -57,14 +64,18 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
   process(inputs: Float32Array[][]): boolean {
     if (!this.recording) return true;
     const channels = inputs[0];
+
     if (!channels?.[0]) return true;
     const mono = new Float32Array(channels[0].length);
+
     for (const channel of channels)
       for (let i = 0; i < mono.length; i++) mono[i]! += channel[i]! / channels.length;
+
     // Metering must not wait for the half-second transcription chunks.
     for (const sample of mono) {
       this.levelEnergy += sample * sample;
       this.levelSamples++;
+
       if (this.levelSamples >= sampleRate / 20) {
         const target = Math.min(1, Math.sqrt(this.levelEnergy / this.levelSamples) * 4);
         // Soften brief peaks without delaying meter updates or transcription.
@@ -76,7 +87,9 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
         this.levelSamples = 0;
       }
     }
+
     if (!this.meterOnly) this.append(this.resampler.push(mono));
+
     return true;
   }
 }

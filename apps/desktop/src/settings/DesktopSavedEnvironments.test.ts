@@ -35,9 +35,11 @@ const SavedEnvironmentRegistryDocumentProbe = Schema.Struct({
   version: Schema.Number,
   records: Schema.Array(Schema.Unknown),
 });
+
 const SavedEnvironmentRegistryDocumentProbeJson = Schema.fromJsonString(
   SavedEnvironmentRegistryDocumentProbe,
 );
+
 const encodeSavedEnvironmentRegistryDocumentProbe = Schema.encodeEffect(
   SavedEnvironmentRegistryDocumentProbeJson,
 );
@@ -46,15 +48,16 @@ const seedSavedEnvironmentRegistry = Effect.fn(function* (encryptedBearerToken?:
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+
   const encoded = yield* encodeSavedEnvironmentRegistryDocumentProbe({
     version: 1,
     records: [
-      {
-        ...savedRegistryRecord,
-        ...(encryptedBearerToken === undefined ? {} : { encryptedBearerToken }),
-      },
+      encryptedBearerToken === undefined
+        ? { ...savedRegistryRecord }
+        : { ...savedRegistryRecord, encryptedBearerToken },
     ],
   });
+
   yield* fileSystem.writeFileString(environment.savedEnvironmentRegistryPath, `${encoded}\n`);
 });
 
@@ -83,6 +86,7 @@ function layerSafeStorageFor(input: {
       }
 
       const decoded = textDecoder.decode(value);
+
       if (!decoded.startsWith("enc:")) {
         return Effect.fail(
           new ElectronSafeStorage.ElectronSafeStorageDecryptError({
@@ -90,6 +94,7 @@ function layerSafeStorageFor(input: {
           }),
         );
       }
+
       return Effect.succeed(decoded.slice("enc:".length));
     },
     selectedStorageBackend: Effect.succeedNone,
@@ -126,6 +131,7 @@ function layer(
     availabilityError: options?.availabilityError,
     decryptError: options?.decryptError,
   });
+
   const layerDependencies = Layer.mergeAll(
     layerEnvironment,
     layerSafeStorage,
@@ -146,9 +152,11 @@ const withSavedEnvironments = <A, E, R>(
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
+
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-desktop-saved-environments-test-",
     });
+
     return yield* effect.pipe(Effect.provide(layer(baseDir, options)));
   }).pipe(Effect.provide(NodeServices.layer));
 

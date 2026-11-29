@@ -21,10 +21,12 @@ import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "./PullRequestCandidatePicker";
 import { readableFailure } from "./pullRequestDetail.logic";
 import { pullRequestLabelColor } from "./pullRequestList.logic";
+import { Predicate } from "effect";
 
 function matches(candidate: PullRequestLabelCandidate, query: string): boolean {
   if (query.length === 0) return true;
   const needle = query.toLowerCase();
+
   return (
     candidate.name.toLowerCase().includes(needle) ||
     (candidate.description ?? "").toLowerCase().includes(needle)
@@ -49,6 +51,7 @@ export function PullRequestLabelPicker({
     open ? pullRequestEnvironment.labelCandidates({ environmentId, input: reference }) : null,
     useMessages(),
   );
+
   const setLabels = useAtomCommand(pullRequestEnvironment.setLabels, {
     reportFailure: false,
   });
@@ -60,13 +63,16 @@ export function PullRequestLabelPicker({
   const send = async (labels: ReadonlyArray<PullRequestLabelCandidate>, applied: boolean) => {
     for (const batch of changeBatches(labels)) await sendBatch(batch, applied);
   };
+
   const sendBatch = async (labels: ReadonlyArray<PullRequestLabelCandidate>, applied: boolean) => {
     const names = labels.map((label) => label.name);
+
     const result = await setLabels({
       environmentId,
       input: { ...reference, labels: names, applied },
     });
-    if (result._tag === "Success") return;
+
+    if (Predicate.isTagged(result, "Success")) return;
     toastManager.add({
       type: "error",
       title: applied
@@ -81,12 +87,15 @@ export function PullRequestLabelPicker({
 
   const onOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
+
     if (nextOpen) return;
     const latest = candidatesQuery.data?.candidates ?? [];
+
     const { add, remove } = selectionChanges(
       draft,
       (name, label) => latest.find((entry) => entry.name === name)?.isApplied ?? label.isApplied,
     );
+
     setDraft(emptySelection());
     // Adding first keeps the Labels row from showing empty between the two writes.
     void send(add, true).then(() => send(remove, false));
@@ -122,6 +131,7 @@ export function PullRequestLabelPicker({
     >
       {(candidate) => {
         const dot = pullRequestLabelColor(candidate.color);
+
         return (
           <>
             <span

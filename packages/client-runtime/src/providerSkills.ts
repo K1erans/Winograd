@@ -12,6 +12,7 @@ import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";
 import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
+import { Predicate } from "effect";
 
 export type ProviderSkillSourceKind = "app" | "repo" | "project" | "personal" | "system" | "other";
 
@@ -23,12 +24,16 @@ export function dedupeProviderSkillsByName(
   skills: ReadonlyArray<ServerProviderSkill>,
 ): ServerProviderSkill[] {
   const seenNames = new Set<string>();
+
   return skills.filter((skill) => {
     const normalizedName = skill.name.trim().toLowerCase();
+
     if (seenNames.has(normalizedName)) {
       return false;
     }
+
     seenNames.add(normalizedName);
+
     return true;
   });
 }
@@ -57,6 +62,7 @@ export function getProviderSlashCommandsForSlashMenu(
   visibleSkills: ReadonlyArray<ServerProviderSkill>,
 ): ServerProviderSlashCommand[] {
   const skillNames = new Set(visibleSkills.map((skill) => skill.name.trim().toLowerCase()));
+
   return slashCommands.filter((command) => !skillNames.has(command.name.trim().toLowerCase()));
 }
 
@@ -64,11 +70,13 @@ export function resolveProviderSkillSourceKind(
   skill: Pick<ServerProviderSkill, "path" | "scope">,
 ): ProviderSkillSourceKind {
   const normalizedPath = normalizePathSeparators(skill.path);
+
   if (normalizedPath.includes("/.codex/plugins/") || normalizedPath.includes("/.agents/plugins/")) {
     return "app";
   }
 
   const normalizedScope = skill.scope?.trim().toLowerCase();
+
   switch (normalizedScope) {
     case "repo":
     case "repository":
@@ -95,6 +103,7 @@ function resolveProviderWorkspaceSnapshot(
   cwd: string | null | undefined,
 ) {
   if (!cwd) return undefined;
+
   return provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
 }
 
@@ -103,6 +112,7 @@ export function hasCompleteProviderWorkspaceSnapshot(
   cwd: string | null | undefined,
 ): boolean {
   const snapshot = provider && resolveProviderWorkspaceSnapshot(provider, cwd);
+
   return Boolean(snapshot && !isProviderWorkspaceSnapshotPending(snapshot));
 }
 
@@ -112,6 +122,7 @@ function hasCurrentProviderWorkspaceSnapshot(
   nowMs: number,
 ): boolean {
   const snapshot = provider && resolveProviderWorkspaceSnapshot(provider, cwd);
+
   return Boolean(
     snapshot &&
     !isProviderWorkspaceSnapshotPending(snapshot) &&
@@ -155,12 +166,15 @@ export function resolveProvidersForCwd<P extends ServerProvider>(
 ): ReadonlyArray<P> {
   const resolved = providers.map((provider) => {
     const models = resolveProviderModelsForCwd(provider, cwd);
+
     return models === provider.models ? provider : { ...provider, models };
   });
+
   return resolved.every((provider, index) => provider === providers[index]) ? providers : resolved;
 }
 
 const WORKSPACE_SNAPSHOT_RETRY_COOLDOWN_MS = 10_000;
+
 // A cwd that never scans, such as a deleted worktree, would otherwise retry forever.
 const WORKSPACE_SNAPSHOT_MAX_ATTEMPTS = 3;
 
@@ -187,6 +201,12 @@ const initialProviderWorkspaceSnapshotRefreshState: ProviderWorkspaceSnapshotRef
   snapshotPending: false,
 };
 
+interface ProviderWorkspaceSnapshotRefreshPlan {
+  readonly state: ProviderWorkspaceSnapshotRefreshState;
+  readonly refresh: boolean;
+  readonly recheckAt: number | null;
+}
+
 /**
  * Decides whether a composer looking at `cwd` should ask the server to rescan
  * the provider's workspace, and when to look again if a retry is due while the
@@ -197,11 +217,7 @@ function planProviderWorkspaceSnapshotRefresh(
   provider: ServerProvider | null | undefined,
   cwd: string,
   now: number,
-): {
-  readonly state: ProviderWorkspaceSnapshotRefreshState;
-  readonly refresh: boolean;
-  readonly recheckAt: number | null;
-} {
+): ProviderWorkspaceSnapshotRefreshPlan {
   const hasSnapshot = hasCompleteProviderWorkspaceSnapshot(provider, cwd);
   const snapshot = provider && resolveProviderWorkspaceSnapshot(provider, cwd);
   const pending = Boolean(snapshot && isProviderWorkspaceSnapshotPending(snapshot));
@@ -209,10 +225,12 @@ function planProviderWorkspaceSnapshotRefresh(
   // cooldown so the scan happens at once.
   const lost = previous.hadSnapshot && !hasSnapshot;
   const requestedAt = lost ? null : previous.requestedAt;
+
   const retryNotBefore =
     lost || (previous.retryNotBefore !== null && now >= previous.retryNotBefore)
       ? null
       : previous.retryNotBefore;
+
   const state = {
     requestedAt,
     retryNotBefore,
@@ -223,13 +241,16 @@ function planProviderWorkspaceSnapshotRefresh(
     hadSnapshot: hasSnapshot,
     snapshotPending: pending,
   };
+
   const refresh =
     (requestedAt === null || now - requestedAt >= PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS) &&
     !hasCurrentProviderWorkspaceSnapshot(provider, cwd, now) &&
     retryNotBefore === null;
+
   if (refresh) {
     return { state: { ...state, requestedAt: now }, refresh: true, recheckAt: null };
   }
+
   return { state, refresh: false, recheckAt: pending ? retryNotBefore : null };
 }
 
@@ -247,7 +268,9 @@ function failProviderWorkspaceSnapshotRefresh(
   // A newer request, or a snapshot loss, already superseded this one.
   if (state.requestedAt !== requestedAt) return state;
   const failedAttempts = state.failedAttempts + 1;
+
   if (failedAttempts >= WORKSPACE_SNAPSHOT_MAX_ATTEMPTS) return { ...state, failedAttempts };
+
   return {
     ...state,
     requestedAt: null,
@@ -280,7 +303,9 @@ function resolveWorkspaceSnapshotStatus(
   cwd: string,
 ): WorkspaceSnapshotStatus {
   const snapshot = provider && resolveProviderWorkspaceSnapshot(provider, cwd);
+
   if (!snapshot) return "absent";
+
   return isProviderWorkspaceSnapshotPending(snapshot) ? "pending" : "complete";
 }
 
@@ -313,14 +338,18 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
   const family = Atom.family((target: ProviderWorkspaceSnapshotRefreshTarget) => {
     const { environmentId, instanceId, cwd } = target;
     const key = `${environmentId}:${instanceId}:${cwd}`;
+
     const findProvider = (providers: ReadonlyArray<ServerProvider> | null) =>
       providers?.find((provider) => provider.instanceId === instanceId);
+
     const statusAtom = Atom.make((get) =>
       resolveWorkspaceSnapshotStatus(findProvider(get(input.providers(environmentId))), cwd),
     ).pipe(Atom.withLabel(`provider-workspace-snapshot-status:${key}`));
+
     type Update = (
       state: ProviderWorkspaceSnapshotRefreshState,
     ) => ProviderWorkspaceSnapshotRefreshState;
+
     const refreshAtom: Atom.Writable<ProviderWorkspaceSnapshotRefreshState, Update> = Atom.writable(
       (get): ProviderWorkspaceSnapshotRefreshState => {
         get(statusAtom);
@@ -329,28 +358,36 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
         // @effect-diagnostics-next-line globalDate:off
         const now = Date.now();
         const previous = get.self<ProviderWorkspaceSnapshotRefreshState>();
+
         const plan = planProviderWorkspaceSnapshotRefresh(
-          previous._tag === "Some" ? previous.value : initialProviderWorkspaceSnapshotRefreshState,
+          Predicate.isTagged(previous, "Some")
+            ? previous.value
+            : initialProviderWorkspaceSnapshotRefreshState,
           provider,
           cwd,
           now,
         );
+
         if (plan.recheckAt !== null) {
           get.addFinalizer(deadlineStore(plan.recheckAt).subscribe(() => get.refreshSelf()));
         }
+
         if (!plan.refresh) return plan.state;
         const registry = get.registry;
+
         // Outlives this build on purpose: a rebuild must not drop the retry.
         // Once nothing subscribes, the retry state dies with the node; writing
         // would recreate and rebuild it, which scans again with no subscriber.
         const retry = (cooldownMs?: number) => {
           const node = registry.getNodes().get(refreshAtom);
+
           if (node === undefined || node.canBeRemoved) return;
           registry.set(refreshAtom, (state) =>
             // @effect-diagnostics-next-line globalDate:off
             failProviderWorkspaceSnapshotRefresh(state, now, Date.now(), cooldownMs),
           );
         };
+
         const retryLater = () => retry();
         void runAtomCommand(
           registry,
@@ -358,24 +395,31 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
           { environmentId, input: { instanceId, cwd } },
           { reportFailure: false },
         ).then((result) => {
-          const refreshedProvider =
-            result._tag === "Success" ? findProvider(result.value.providers) : undefined;
+          const refreshedProvider = Predicate.isTagged(result, "Success")
+            ? findProvider(result.value.providers)
+            : undefined;
+
           const snapshot =
             refreshedProvider && resolveProviderWorkspaceSnapshot(refreshedProvider, cwd);
+
           // A new server timestamp proves progress even when the client clock is ahead.
           // @effect-diagnostics-next-line globalDate:off
           const completedAt = Date.now();
+
           const refreshed =
             hasCompleteProviderWorkspaceSnapshot(refreshedProvider, cwd) &&
             (hasCurrentProviderWorkspaceSnapshot(refreshedProvider, cwd, completedAt) ||
               snapshot?.checkedAt !==
                 (provider && resolveProviderWorkspaceSnapshot(provider, cwd))?.checkedAt);
+
           if (!refreshed) return retryLater();
           // A reply is dropped when the provider changed while it was in flight, such as a
           // SessionStart rescan; ask again at once for the snapshot that change produced.
           const held = findProvider(registry.get(input.providers(environmentId)));
+
           if (!hasCompleteProviderWorkspaceSnapshot(held, cwd)) retry(0);
         }, retryLater);
+
         return plan.state;
       },
       (ctx, update: Update) => {
@@ -383,8 +427,10 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
         ctx.refreshSelf();
       },
     ).pipe(Atom.withLabel(`provider-workspace-snapshot-refresh:${key}`));
+
     return refreshAtom;
   });
+
   return (
     target: ProviderWorkspaceSnapshotRefreshTarget,
   ): Atom.Atom<ProviderWorkspaceSnapshotRefreshState> =>

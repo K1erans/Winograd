@@ -323,6 +323,7 @@ describe("collectWrappedTerminalLinkLine", () => {
   it("reconstructs a wrapped line from any physical row", () => {
     const firstSegment = "see https://example.com/a";
     const secondSegment = "/bc?x=1";
+
     const lines = [
       createBufferLine("prompt> "),
       createBufferLine(firstSegment),
@@ -432,10 +433,12 @@ describe("resolvePathLinkTarget", () => {
         "myhost",
       ),
     ).toBe("file://foreign/var/tmp/report.txt:12#L5");
+
     for (const name of ["report.txt:12-64", "report.txt:0", "report.txt:12"]) {
       const uri = `file:///var/tmp/${encodeURIComponent(name)}`;
       expect(resolveTerminalLinkTarget(uri, "/workspace/project")).toBe(uri);
     }
+
     expect(
       resolveTerminalLinkTarget("file:///var/tmp/report.txt:12#L5", "/workspace/project"),
     ).toBe("file:///var/tmp/report.txt:12#L5");

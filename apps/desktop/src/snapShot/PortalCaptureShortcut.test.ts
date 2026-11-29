@@ -12,9 +12,11 @@ const chord = {
   shiftKey: true,
   metaKey: false,
 };
+
 const root = "/org/freedesktop/portal/desktop";
 const portal = "org.freedesktop.portal.GlobalShortcuts";
 const clients: PortalCaptureShortcut[] = [];
+
 type Shortcut = [string, { description?: Variant<string>; trigger_description?: Variant<string> }];
 
 class FakeBus extends NodeEvents.EventEmitter {
@@ -77,6 +79,7 @@ class FakeBus extends NodeEvents.EventEmitter {
   }
   async call(message: Message) {
     this.calls.push(message);
+
     const reply = (body: unknown[] = []) =>
       new Message({
         type: MessageType.METHOD_RETURN,
@@ -84,15 +87,22 @@ class FakeBus extends NodeEvents.EventEmitter {
         destination: ":1.23",
         body,
       });
+
     if (message.member === "Register") {
       if (this.registryError) throw this.registryError;
+
       return reply();
     }
+
     if (message.member === "GetNameOwner") return reply([this.owner]);
+
     if (message.member === "Get") return reply([new Variant("u", this.version)]);
+
     if (message.member === "AddMatch" || message.member === "ConfigureShortcuts") return reply();
+    // SAFETY: every portal request this fake answers ends with its options vardict of string variants.
     const options = message.body.at(-1) as Record<string, Variant<string>>;
     const path = `${root}/request/1_23/${options.handle_token!.value}`;
+
     if (message.member === "CreateSession") {
       this.session = `${root}/session/1_23/${options.session_handle_token!.value}`;
       this.response(path, 0, {
@@ -102,11 +112,14 @@ class FakeBus extends NodeEvents.EventEmitter {
         ),
       });
     } else if (message.member === "BindShortcuts") {
+      // SAFETY: BindShortcuts sends the shortcut list as its second argument.
       this.boundId = (message.body[1] as Shortcut[])[0]![0];
       this.requestPath = path;
       this.emit("bind");
+
       if (this.autoBind) this.respondBind();
     } else throw new Error(`Unexpected call: ${message.member}`);
+
     return reply([path]);
   }
 }
@@ -114,15 +127,19 @@ class FakeBus extends NodeEvents.EventEmitter {
 function start(bus = new FakeBus(), shortcut = chord, managedByHyprland = false) {
   const capture = vi.fn();
   const changed = vi.fn();
+
   const client = new PortalCaptureShortcut(
     "com.t3tools.T3Code",
     shortcut,
     capture,
     changed,
-    bus as unknown as MessageBus,
+    // SAFETY: PortalCaptureShortcut calls only the bus members FakeBus implements.
+    bus as FakeBus & MessageBus,
     managedByHyprland,
   );
+
   clients.push(client);
+
   return { bus, client, capture, changed };
 }
 
@@ -169,6 +186,7 @@ it.each([
 ])("encodes %s as an XDG shortcut", (key, expected) => {
   expect(portalShortcutTrigger({ ...chord, key })).toBe(expected);
 });
+
 it("normalizes Ctrl/Mod and rejects unsupported keys before requesting access", () => {
   expect(portalShortcutTrigger({ ...chord, ctrlKey: true, metaKey: true })).toBe(
     "CTRL+SHIFT+LOGO+2",
@@ -348,6 +366,7 @@ it("handles a disappearing portal without keeping a false registered state", asy
 it("binds a new session when the portal restarts", async () => {
   const { bus, client, capture } = start(new FakeBus(), chord, true);
   await client.ready;
+
   const ownerChanged = (from: string, to: string) =>
     bus.signal(
       "org.freedesktop.DBus",
@@ -356,6 +375,7 @@ it("binds a new session when the portal restarts", async () => {
       ["org.freedesktop.portal.Desktop", from, to],
       "org.freedesktop.DBus",
     );
+
   ownerChanged(":1.2", "");
   bus.owner = ":1.3";
   ownerChanged("", ":1.3");

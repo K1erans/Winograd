@@ -33,8 +33,10 @@ import { WorkLogBlock } from "./work-log-layout";
 
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
+import { Predicate } from "effect";
 
 type SubagentItem = Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
+
 type AgentTiming = Pick<OrchestrationV2Subagent, "status" | "startedAt" | "completedAt">;
 
 function SubagentElapsed({ agents }: { readonly agents: ReadonlyArray<AgentTiming> }) {
@@ -42,6 +44,7 @@ function SubagentElapsed({ agents }: { readonly agents: ReadonlyArray<AgentTimin
   const nowMs = useVisibleSecondClock(live);
   const messages = useMessages();
   const elapsed = subagentCardElapsed(agents, nowMs, messages);
+
   return elapsed ? (
     <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">{elapsed}</Text>
   ) : null;
@@ -52,32 +55,38 @@ function SubagentAvatar(props: {
   readonly config: ServerConfig | null | undefined;
 }) {
   const providers = props.config?.providers ?? [];
+
   const provider = providers.find(
     (candidate) => candidate.instanceId === props.item.providerInstanceId,
   );
+
   // A remote task's own driver is only a "remote" label.
   const driver =
     provider?.driver ?? (props.item.remoteChild === undefined ? props.item.driver : undefined);
+
   const badgeEntries = providers.map((candidate) => {
     const rawConfig = props.config?.settings.providerInstances[candidate.instanceId]?.config;
-    const instanceConfig =
-      rawConfig !== null && typeof rawConfig === "object"
-        ? (rawConfig as Readonly<Record<string, unknown>>)
-        : null;
+
+    const instanceConfig = Predicate.isObject(rawConfig) ? rawConfig : null;
+
     const agentId = instanceConfig?.source === "local" ? undefined : instanceConfig?.agentId;
+
     return {
       ...candidate,
       driverKind: candidate.driver,
-      acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
+      acpRegistryAgentId: Predicate.isString(agentId) ? agentId.trim() || undefined : undefined,
     };
   });
+
   const badgeEntry = badgeEntries.find(
     (candidate) => candidate.instanceId === props.item.providerInstanceId,
   );
+
   const showBadge =
     provider !== undefined &&
     badgeEntry !== undefined &&
     shouldShowInstanceBadge(badgeEntry, badgeEntries);
+
   return (
     <View
       accessible={false}
@@ -115,15 +124,19 @@ export function ThreadSubagentGroup(props: {
   const navigation = useNavigation();
   const openInspector = useOpenThreadInspector();
   const openLinkedRead = useOpenLinkedThreadRead();
+
   const members = props.activities.flatMap(({ projectedItem }) =>
     projectedItem.item.type === "subagent" ? [projectedItem.item] : [],
   );
+
   const liveAgents = useAtomValue(
     environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, members[0]!.threadId)),
     (thread) => thread?.projection.subagents,
   );
+
   const agents = members.map((item) => {
     const live = liveAgents?.find((agent) => agent.id === item.subagentId);
+
     return {
       ...item,
       item,
@@ -136,20 +149,26 @@ export function ThreadSubagentGroup(props: {
       modelSelection: live?.modelSelection,
     };
   });
+
   const reach = useLinkedThreadReach(props.environmentId, agents);
   const grouped = agents.length > 1;
+
   const label = gt("{count, plural, one {{count} subagent} other {{count} subagents}}", {
     count: agents.length,
   });
+
   const summary = summarizeSubagentStatuses(
     agents.map((agent) => agent.status),
     messages,
   );
+
   const expanded = props.expandedRows[props.anchorKey] ?? false;
   const serverConfigs = useServerConfigs();
+
   // A task in a linked environment runs a provider instance of that environment.
   const configOf = (item: SubagentItem) =>
     item.remoteChild === undefined ? config : serverConfigs.get(item.remoteChild.environmentId);
+
   return (
     <WorkLogBlock>
       {grouped ? (
@@ -207,6 +226,7 @@ export function ThreadSubagentGroup(props: {
               reach.ownConnection,
               reach.isLinked,
             );
+
             return (
               <Pressable
                 key={agent.item.id}
@@ -224,6 +244,7 @@ export function ThreadSubagentGroup(props: {
                 disabled={target === null}
                 onPress={() => {
                   if (target === null) return;
+
                   if (target.linked !== undefined) {
                     openLinkedRead(target, target.linked, agent.title, {
                       source: {
@@ -231,8 +252,10 @@ export function ThreadSubagentGroup(props: {
                         threadId: members[0]!.threadId,
                       },
                     });
+
                     return;
                   }
+
                   if (
                     openInspector(
                       { environmentId: props.environmentId, threadId: members[0]!.threadId },

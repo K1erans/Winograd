@@ -26,6 +26,7 @@ import {
   type FilePreviewSource,
   type FilePreviewItem,
 } from "../../components/ui/FilePreviewModal";
+import { Predicate } from "effect";
 
 export const PullRequestMediaVisibleContext = createContext(true);
 
@@ -39,10 +40,11 @@ export function usePullRequestMediaUrl(url: string) {
   const resource = "resource" in source ? (source.resource ?? null) : null;
   const asset = useAssetUrlState(context?.environmentId ?? null, resource);
   const refresh = useRefreshAssetUrl(context?.environmentId ?? null, resource);
+
   return {
-    uri: asset._tag === "Success" ? asset.url : resource ? null : url,
+    uri: Predicate.isTagged(asset, "Success") ? asset.url : resource ? null : url,
     cacheKey: context && resource ? assetImageCacheKey(context.environmentId, resource) : undefined,
-    unavailable: resource !== null && asset._tag === "Failure",
+    unavailable: resource !== null && Predicate.isTagged(asset, "Failure"),
     source,
     resolvePlaybackUri: resource ? async () => (await refresh()) ?? null : undefined,
   };
@@ -64,10 +66,13 @@ export function PullRequestMedia(props: {
   const [knownKind, setKnownKind] = useState<"image" | "video" | null>(null);
   const kind = props.kind === "unknown" ? knownKind : props.kind;
   const detected = useAtomValue(pullRequestMediaKind(kind === null ? media.uri : null));
-  const detectedKind = detected._tag === "Success" ? detected.value : null;
+  const detectedKind = Predicate.isTagged(detected, "Success") ? detected.value : null;
+
   if (kind === null && detectedKind !== null) setKnownKind(detectedKind);
+
   const name =
     props.caption || mediaReferenceFileName({ kind: "url", url: props.url }) || gt("Attachment");
+
   if (kind === null) {
     return (
       <Pressable
@@ -80,8 +85,10 @@ export function PullRequestMedia(props: {
       </Pressable>
     );
   }
+
   if (kind === "image" && props.compact) {
     const source = { ...pullRequestImageSource(props.url, context), name };
+
     return (
       <PullRequestImageAttachment
         url={props.url}
@@ -91,6 +98,7 @@ export function PullRequestMedia(props: {
       />
     );
   }
+
   if (kind === "image")
     return (
       <>
@@ -113,6 +121,7 @@ export function PullRequestMedia(props: {
         <FilePreviewModal source={image} onRequestClose={() => setImage(null)} />
       </>
     );
+
   return (
     <View style={props.compact ? { width: 176 } : undefined}>
       {props.compact ? (
@@ -157,6 +166,7 @@ export function PullRequestImageAttachment(props: {
   const media = usePullRequestMediaUrl(props.url);
   const gt = useGT();
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
+
   return (
     <>
       <Pressable

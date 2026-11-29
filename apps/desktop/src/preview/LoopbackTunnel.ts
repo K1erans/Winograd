@@ -19,8 +19,10 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -50,6 +52,7 @@ const socksReply = (code: number) => Uint8Array.of(5, code, 0, 1, 0, 0, 0, 0, 0,
 // qualified `localhost.` keeps its trailing dot.
 const isLoopbackName = (typed: string) => {
   const name = typed.replace(/\.$/, "");
+
   return (
     name === "localhost" ||
     name.endsWith(".localhost") ||
@@ -71,6 +74,7 @@ const sendUnspecifiedToLocalhost = (
   callback: (response: Electron.CallbackResponse) => void,
 ) => {
   const url = new URL(details.url);
+
   // A WebSocket handshake can't be redirected.
   if (url.protocol === "ws:" || url.protocol === "wss:") return callback({ cancel: true });
   url.hostname = "localhost";
@@ -83,18 +87,27 @@ type SocksRequest = { readonly port: number } | { readonly refusal: number };
 const parseConnect = (data: Buffer): SocksRequest | undefined => {
   if (data.length < 5) return undefined;
   const addressType = data[3];
-  const hostLength =
-    addressType === 1 ? 4 : addressType === 4 ? 16 : addressType === 3 ? 1 + data[4]! : -1;
+
+  const hostLength = Match.value(addressType).pipe(
+    Match.when(1, () => 4),
+    Match.when(4, () => 16),
+    Match.when(3, () => 1 + data[4]!),
+    Match.orElse(() => -1),
+  );
+
   if (hostLength < 0) return { refusal: REPLY_ADDRESS_NOT_SUPPORTED };
+
   if (data.length < 4 + hostLength + 2) return undefined;
+
   if (data[0] !== 5 || data[1] !== 1) return { refusal: REPLY_COMMAND_NOT_SUPPORTED };
   const host = data.subarray(4, 4 + hostLength);
-  const loopback =
-    addressType === 1
-      ? NetAddress.isLoopback(NetAddress.ipv4FromBytesUnsafe(host))
-      : addressType === 4
-        ? NetAddress.isLoopback(NetAddress.ipv6FromBytesUnsafe(host))
-        : isLoopbackName(host.subarray(1).toString("latin1").toLowerCase());
+
+  const loopback = Match.value(addressType).pipe(
+    Match.when(1, () => NetAddress.isLoopback(NetAddress.ipv4FromBytesUnsafe(host))),
+    Match.when(4, () => NetAddress.isLoopback(NetAddress.ipv6FromBytesUnsafe(host))),
+    Match.orElse(() => isLoopbackName(host.subarray(1).toString("latin1").toLowerCase())),
+  );
+
   return loopback ? { port: data.readUInt16BE(4 + hostLength) } : { refusal: REPLY_NOT_ALLOWED };
 };
 
@@ -105,20 +118,28 @@ const readSocksRequest = Effect.fn("LoopbackTunnel.readSocksRequest")(function* 
 ) {
   let received = Buffer.alloc(0);
   let greeted = false;
+
   while (true) {
     received = Buffer.concat([received, ...(yield* pull)]);
+
     if (!greeted) {
       const methods = received[1];
+
       if (methods === undefined || received.length < 2 + methods) continue;
+
       if (received[0] !== 5 || !received.subarray(2, 2 + methods).includes(0)) {
         yield* writer.write(Uint8Array.of(5, 0xff));
+
         return undefined;
       }
+
       yield* writer.write(Uint8Array.of(5, 0));
       received = received.subarray(2 + methods);
       greeted = true;
     }
+
     const request = parseConnect(received);
+
     if (request !== undefined) return request;
   }
 });
@@ -127,6 +148,7 @@ const readSocksRequest = Effect.fn("LoopbackTunnel.readSocksRequest")(function* 
 // URLs point at it. That port is the environment, not one of its loopback servers.
 const tunnelEndpoint = (tunnelUrl: string) => {
   const url = new URL(tunnelUrl);
+
   return {
     host: url.hostname.replace(/^\[|\]$/g, ""),
     port: Number(url.port || (url.protocol === "wss:" ? 443 : 80)),
@@ -135,6 +157,7 @@ const tunnelEndpoint = (tunnelUrl: string) => {
 
 const isTunnelEndpoint = (tunnelUrl: string, port: number) => {
   const endpoint = tunnelEndpoint(tunnelUrl);
+
   return isLoopbackName(endpoint.host) && endpoint.port === port;
 };
 
@@ -152,14 +175,18 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
       ...tunnelEndpoint(tunnelUrl),
       openTimeout: CONNECT_TIMEOUT,
     });
+
     return { pull: yield* Socket.readerBytes(endpoint), writer: yield* endpoint.writer };
   }
+
   const url = new URL(tunnelUrl);
   url.searchParams.set("port", String(port));
+
   const tunnel = yield* Effect.acquireRelease(
     Effect.sync(() => {
       // Closing before the handshake finishes emits an error after Socket's listeners are gone.
       const tunnel = new NodeWS.WebSocket(url).on("error", () => undefined);
+
       if (onPortRefused) {
         tunnel.on("unexpected-response", (_request, response) => {
           if (response.headers[PORT_REFUSED_HEADER] !== undefined) onPortRefused();
@@ -167,13 +194,16 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
           tunnel.terminate();
         });
       }
+
       return tunnel;
     }),
     (tunnel) => Effect.sync(() => tunnel.close()),
   );
+
   const socket = yield* Socket.fromWebSocket(Effect.succeed(tunnel), {
     openTimeout: CONNECT_TIMEOUT,
   });
+
   // Effect's WebSocket writer never waits for the send buffer; `ws` calls back once it is written.
   const sendAll = (chunks: NonEmptyReadonlyArray<Uint8Array>) =>
     Effect.callback<void>((resume) => {
@@ -182,6 +212,7 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
         tunnel.send(chunk, index === last ? () => resume(Effect.void) : undefined),
       );
     });
+
   return {
     pull: yield* Socket.readerBytes(socket),
     writer: { write: (chunk: Uint8Array) => sendAll([chunk]), writeAll: sendAll },
@@ -197,12 +228,15 @@ const procAddresses = (ip: string, port: number) => {
     .replace(/^::ffff:/i, "")
     .split(".")
     .map(Number);
+
   const v4 = octets
     .reverse()
     .map((octet) => octet.toString(16).padStart(2, "0"))
     .join("")
     .toUpperCase();
+
   const hexPort = port.toString(16).padStart(4, "0").toUpperCase();
+
   return [`${v4}:${hexPort}`, `0000000000000000FFFF0000${v4}:${hexPort}`];
 };
 
@@ -214,8 +248,10 @@ const connectionOwner = (
 ) => {
   const clientEnds = procAddresses(client.address, client.port);
   const listenerEnds = procAddresses(listener.address, listener.port);
+
   for (const line of tables.flatMap((table) => table.split("\n").slice(1))) {
     const [, local, remote, , , , , uid] = line.trim().split(/\s+/);
+
     if (
       local !== undefined &&
       remote !== undefined &&
@@ -225,6 +261,7 @@ const connectionOwner = (
       return Number(uid);
     }
   }
+
   return undefined;
 };
 
@@ -241,11 +278,13 @@ interface ConnectionEnd {
 const lsofConnectionOwner = (output: string, client: ConnectionEnd, listener: ConnectionEnd) => {
   const socket = `n${client.address}:${client.port}->${listener.address}:${listener.port}`;
   let owner: number | undefined;
+
   for (const line of output.split("\n").map((line) => line.trim())) {
     if (line.startsWith("p")) owner = undefined;
     else if (line.startsWith("u")) owner = Number(line.slice(1));
     else if (line === socket) return owner;
   }
+
   return undefined;
 };
 
@@ -343,13 +382,16 @@ const make = Effect.gen(function* () {
   const listenerScope = yield* Effect.scope;
   const routing = yield* Semaphore.make(1);
   const forwarding = yield* Semaphore.make(1);
+
   const forwarded = new Map<
     string,
     { readonly forward: DesktopPortForward; readonly scope: Scope.Closeable }
   >();
+
   const forwardListeners = new Set<
     (forwards: ReadonlyArray<DesktopPortForward>) => Effect.Effect<void>
   >();
+
   const pending = new Map<string, Deferred.Deferred<string | null>>();
   const listenerPorts = new Map<string, number>();
   const routed = new WeakSet<Electron.Session>();
@@ -361,14 +403,17 @@ const make = Effect.gen(function* () {
     environmentId: string,
   ) {
     const window = yield* electronWindow.currentMainOrFirst;
+
     if (Option.isNone(window) || window.value.isDestroyed()) return null;
     const requestId = `preview-tunnel-${requestCount++}`;
     const answer = yield* Deferred.make<string | null>();
     pending.set(requestId, answer);
+    // SAFETY: routes are registered per environment under the renderer's own EnvironmentId.
     window.value.webContents.send(PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL, {
       requestId,
       environmentId,
     } as DesktopPreviewTunnelAccessRequest);
+
     return yield* Deferred.await(answer).pipe(
       Effect.timeoutOption(ACCESS_TIMEOUT),
       Effect.map(Option.getOrNull),
@@ -391,7 +436,9 @@ const make = Effect.gen(function* () {
     const tables = yield* Effect.forEach(TCP_TABLES, (path) =>
       fileSystem.readFileString(path).pipe(Effect.orElseSucceed(() => "")),
     );
+
     const owner = connectionOwner(tables, client, listener);
+
     return owner !== undefined && owner === userId;
   });
 
@@ -405,7 +452,9 @@ const make = Effect.gen(function* () {
       "-F",
       "un",
     ]);
+
     const owner = lsofConnectionOwner(sockets, client, listener);
+
     return owner !== undefined && owner === userId;
   });
 
@@ -415,13 +464,16 @@ const make = Effect.gen(function* () {
   const isOwnConnection = Effect.fn("LoopbackTunnel.isOwnConnection")(function* () {
     if (platform !== "linux" && platform !== "darwin") return true;
     const connection = yield* Effect.serviceOption(NodeSocket.NetSocket);
+
     if (Option.isNone(connection)) return false;
     const { remoteAddress, remotePort, localAddress, localPort } = connection.value;
+
     if (!remoteAddress || !remotePort || !localAddress || !localPort) return false;
     // A dual-stack socket reports an IPv4 peer as ::ffff:a.b.c.d; the lookups print it plain.
     const plain = (address: string) => address.replace(/^::ffff:/i, "");
     const client = { address: plain(remoteAddress), port: remotePort };
     const listener = { address: plain(localAddress), port: localPort };
+
     return platform === "linux"
       ? yield* isOwnLinuxConnection(client, listener)
       : yield* isOwnMacConnection(client, listener);
@@ -433,16 +485,22 @@ const make = Effect.gen(function* () {
       function* (socket: Socket.Socket) {
         const pull = yield* Socket.readerBytes(socket);
         const writer = yield* socket.writer;
+
         // "No acceptable methods": the only refusal a client gets before its request.
         if (!(yield* isOwnConnection())) return yield* writer.write(Uint8Array.of(5, 0xff));
         const request = yield* readSocksRequest(pull, writer);
+
         if (request === undefined) return;
+
         if ("refusal" in request) return yield* writer.write(socksReply(request.refusal));
         const tunnelUrl = yield* requestAccess(environmentId);
+
         if (tunnelUrl === null) return yield* writer.write(socksReply(REPLY_FAILURE));
         const destination = yield* dialDestination(tunnelUrl, request.port).pipe(Effect.option);
+
         if (Option.isNone(destination)) return yield* writer.write(socksReply(REPLY_FAILURE));
         yield* writer.write(socksReply(REPLY_SUCCEEDED));
+
         return yield* Effect.raceFirst(
           pump(pull, destination.value.writer.writeAll),
           pump(destination.value.pull, writer.writeAll),
@@ -455,19 +513,24 @@ const make = Effect.gen(function* () {
   /** Serves one connection to a forwarded port; closes it when the environment is out of reach. */
   const serveForward = (environmentId: string, port: number) => {
     let active = 0;
+
     return Effect.fn("LoopbackTunnel.serveForward")(
       function* (socket: Socket.Socket) {
         // Acquiring the socket ties it to this scope, so returning early closes it.
         const pull = yield* Socket.readerBytes(socket);
         const writer = yield* socket.writer;
+
         // Closed at once, so a page hammering the port can't queue tunnels and access requests.
         if (active >= MAX_FORWARD_CONNECTIONS) return;
         active++;
         yield* Effect.addFinalizer(() => Effect.sync(() => active--));
+
         if (!(yield* isOwnConnection())) return;
         const tunnelUrl = yield* requestAccess(environmentId);
+
         if (tunnelUrl === null) return;
         const destination = yield* dialDestination(tunnelUrl, port);
+
         return yield* Effect.raceFirst(
           pump(pull, destination.writer.writeAll),
           pump(destination.pull, writer.writeAll),
@@ -486,8 +549,10 @@ const make = Effect.gen(function* () {
     environmentId: string,
   ) {
     const tunnelUrl = yield* requestAccess(environmentId);
+
     // Without access the answer is unknown, not "another machine": a forward could loop later.
     if (tunnelUrl === null) return yield* new LoopbackTunnelUnavailableError({ environmentId });
+
     return yield* probeLoopback(environmentId, tunnelUrl);
   });
 
@@ -507,9 +572,11 @@ const make = Effect.gen(function* () {
             function* (socket: Socket.Socket) {
               const pull = yield* Socket.readerBytes(socket);
               let received = Buffer.alloc(0);
+
               while (received.length < nonce.length) {
                 received = Buffer.concat([received, ...(yield* pull)]);
               }
+
               if (received.subarray(0, nonce.length).equals(nonce)) {
                 yield* Deferred.succeed(arrived, undefined);
               }
@@ -520,6 +587,8 @@ const make = Effect.gen(function* () {
         )
         .pipe(Effect.forkScoped);
       let portRefused = false;
+
+      // SAFETY: the probe listens on a TCP host and port, so its address is an inet address.
       const destination = yield* dialDestination(
         tunnelUrl,
         (probe.address as NetAddress.InetAddress).port,
@@ -527,24 +596,30 @@ const make = Effect.gen(function* () {
           portRefused = true;
         },
       ).pipe(Effect.option);
+
       if (Option.isNone(destination)) {
         if (portRefused) return false;
+
         return yield* unavailable;
       }
+
       yield* destination.value.writer.write(nonce);
+
       // An answer or a close means a service on another machine took the connection.
       const answer = yield* Effect.raceFirst(
         Deferred.await(arrived).pipe(Effect.as(true)),
         destination.value.pull.pipe(Effect.as(false)),
       ).pipe(Effect.timeoutOption(PROBE_TIMEOUT));
+
       if (Option.isNone(answer)) return yield* unavailable;
+
       return answer.value;
     },
     Effect.scoped,
     (effect, environmentId) =>
       effect.pipe(
         Effect.mapError((error) =>
-          error._tag === "LoopbackTunnelUnavailableError"
+          Predicate.isTagged(error, "LoopbackTunnelUnavailableError")
             ? error
             : new LoopbackTunnelUnavailableError({ environmentId }),
         ),
@@ -553,8 +628,10 @@ const make = Effect.gen(function* () {
 
   const forwardKey = (environmentId: string, port: number) => `${environmentId}:${port}`;
   const currentForwards = () => [...forwarded.values()].map(({ forward }) => forward);
+
   const announceForwards = Effect.suspend(() => {
     const forwards = currentForwards();
+
     return Effect.forEach([...forwardListeners], (listener) => listener(forwards), {
       discard: true,
     });
@@ -570,14 +647,20 @@ const make = Effect.gen(function* () {
   const forward: LoopbackTunnel["Service"]["forward"] = Effect.fn("LoopbackTunnel.forward")(
     function* ({ environmentId, remotePort }) {
       const existing = forwarded.get(forwardKey(environmentId, remotePort));
+
       if (existing) return existing.forward;
+
       if (yield* sharesLoopback(environmentId)) {
         return yield* new LoopbackTunnelSameMachineError({ environmentId, port: remotePort });
       }
+
       const scope = yield* Scope.fork(listenerScope);
+
       const bind = (port: number) =>
         NodeSocketServer.make({ port, host: "127.0.0.1" }).pipe(Scope.provide(scope));
+
       const preferredPort = (yield* servedOverIpv6(remotePort)) ? 0 : remotePort;
+
       const server = yield* bind(preferredPort).pipe(
         // Taken here, or privileged: any free port still reaches the environment's.
         Effect.catch(() => bind(0)),
@@ -586,14 +669,19 @@ const make = Effect.gen(function* () {
           (cause) => new LoopbackTunnelForwardError({ environmentId, port: remotePort, cause }),
         ),
       );
+
       yield* server.run(serveForward(environmentId, remotePort)).pipe(Effect.forkIn(scope));
+
+      // SAFETY: the server listens on a TCP host and port, so its address is an inet address.
       const forward = {
         environmentId,
         remotePort,
         localPort: (server.address as NetAddress.InetAddress).port,
       };
+
       forwarded.set(forwardKey(environmentId, remotePort), { forward, scope });
       yield* announceForwards;
+
       return forward;
     },
     forwarding.withPermits(1),
@@ -604,6 +692,7 @@ const make = Effect.gen(function* () {
   )(function* ({ environmentId, remotePort }) {
     const key = forwardKey(environmentId, remotePort);
     const existing = forwarded.get(key);
+
     if (!existing) return;
     forwarded.delete(key);
     // Closing the scope also ends the connections it carries.
@@ -619,15 +708,20 @@ const make = Effect.gen(function* () {
 
   const listen = Effect.fn("LoopbackTunnel.listen")(function* (environmentId: string) {
     const existing = listenerPorts.get(environmentId);
+
     if (existing !== undefined) return existing;
+
     // Listeners live as long as the app: a session can be routed back through at any time.
     const server = yield* NodeSocketServer.make({ port: 0, host: "127.0.0.1" }).pipe(
       Scope.provide(listenerScope),
       Effect.mapError((cause) => new LoopbackTunnelRouteError({ environmentId, cause })),
     );
+
     yield* server.run(serve(environmentId)).pipe(Effect.forkIn(listenerScope));
+    // SAFETY: the server listens on a TCP host and port, so its address is an inet address.
     const port = (server.address as NetAddress.InetAddress).port;
     listenerPorts.set(environmentId, port);
+
     return port;
   });
 
@@ -653,6 +747,7 @@ const make = Effect.gen(function* () {
                 proxyBypassRules: "*,<-loopback>,169.254.0.0/16,fe80::/10",
               },
         );
+
         // The bypass rules don't cover the unspecified address, so it would reach this machine.
         if (port === null) session.webRequest.onBeforeRequest(null);
         else {
@@ -661,16 +756,19 @@ const make = Effect.gen(function* () {
             sendUnspecifiedToLocalhost,
           );
         }
+
         await session.closeAllConnections();
       },
       catch: (cause) => new LoopbackTunnelRouteError({ environmentId, cause }),
     });
+
     if (tunnelled) routed.add(session);
     else routed.delete(session);
   }, routing.withPermits(1));
 
   const resolveAccess: LoopbackTunnel["Service"]["resolveAccess"] = ({ requestId, url }) => {
     const answer = pending.get(requestId);
+
     return answer ? Deferred.succeed(answer, url).pipe(Effect.asVoid) : Effect.void;
   };
 

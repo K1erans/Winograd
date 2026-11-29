@@ -13,11 +13,13 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   isCommandMissingCause,
+  ProviderProbeOutputLimitError,
   resolveProviderProbeTimeoutMs,
   parseGenericCliVersion,
   providerModelsFromSettings,
   spawnAndCollect,
 } from "./snapshotProbe.ts";
+import { Predicate } from "effect";
 
 const OPENCODE_CUSTOM_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [
@@ -43,6 +45,7 @@ describe("providerModelsFromSettings", () => {
     const capabilities = createModelCapabilities({
       optionDescriptors: [{ id: "fastMode", label: "Fast Mode", type: "boolean" }],
     });
+
     const models = providerModelsFromSettings(
       [],
       ["bare", { slug: "named", name: "Named", capabilities }],
@@ -62,6 +65,7 @@ describe("providerModelsFromSettings", () => {
 
   it("renames a built-in model when a named entry uses its slug", () => {
     const capabilities = createModelCapabilities({ optionDescriptors: [] });
+
     const models = providerModelsFromSettings(
       [
         {
@@ -81,6 +85,7 @@ describe("providerModelsFromSettings", () => {
 
   it("preserves a custom slug that collides with a provider alias", () => {
     const capabilities = createModelCapabilities({ optionDescriptors: [] });
+
     const models = providerModelsFromSettings(
       [
         {
@@ -117,6 +122,7 @@ describe("parseGenericCliVersion", () => {
 describe("ProviderCommandNotFoundError", () => {
   it.effect("retains safe failed-command diagnostics without process output", () => {
     const stderr = "'codex' is not recognized: secret-token-value";
+
     const spawner = ChildProcessSpawner.make(() =>
       Effect.succeed(
         ChildProcessSpawner.makeHandle({
@@ -134,6 +140,7 @@ describe("ProviderCommandNotFoundError", () => {
         }),
       ),
     );
+
     return Effect.gen(function* () {
       const error = yield* spawnAndCollect(
         "C:\\tools\\codex.cmd",
@@ -144,7 +151,7 @@ describe("ProviderCommandNotFoundError", () => {
         Effect.flip,
       );
 
-      if (error._tag !== "ProviderCommandNotFoundError") {
+      if (!Predicate.isTagged(error, "ProviderCommandNotFoundError")) {
         throw new Error(`Unexpected error: ${error._tag}`);
       }
 
@@ -201,6 +208,7 @@ describe("spawnAndCollect", () => {
       Effect.gen(function* () {
         let drainedChunks = 0;
         const chunk = new Uint8Array(1024 * 1024).fill(120);
+
         const output = Stream.fromIterable(Array.from({ length: 9 }, () => chunk)).pipe(
           Stream.tap(() =>
             Effect.sync(() => {
@@ -208,6 +216,7 @@ describe("spawnAndCollect", () => {
             }),
           ),
         );
+
         const spawner = ChildProcessSpawner.make(() =>
           Effect.succeed(
             ChildProcessSpawner.makeHandle({
@@ -225,6 +234,7 @@ describe("spawnAndCollect", () => {
             }),
           ),
         );
+
         const result = yield* spawnAndCollect(
           "fixture-cli",
           ChildProcess.make("fixture-cli", ["--version"]),
@@ -232,14 +242,18 @@ describe("spawnAndCollect", () => {
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.result,
         );
+
         expect(Result.isFailure(result)).toBe(true);
+
         if (Result.isFailure(result)) {
-          expect(result.failure).toMatchObject({
-            _tag: "ProviderProbeOutputLimitError",
-            stream,
-            maxBytes: 8 * 1024 * 1024,
-          });
+          expect(result.failure).toEqual(
+            new ProviderProbeOutputLimitError({
+              stream,
+              maxBytes: 8 * 1024 * 1024,
+            }),
+          );
         }
+
         expect(drainedChunks).toBe(9);
       }),
   );
@@ -254,6 +268,7 @@ describe("spawnAndCollect", () => {
           "sh",
           ChildProcess.make("sh", ["-c", 'trap "" TERM; sleep 30']),
         ).pipe(Effect.timeoutOption("200 millis"));
+
         expect(Option.isNone(result)).toBe(true);
       }).pipe(Effect.provide(NodeServices.layer)),
   );

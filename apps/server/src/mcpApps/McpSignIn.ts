@@ -39,6 +39,7 @@ const make = Effect.gen(function* () {
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
 
   const fail = (server: string, detail: string) => new ProviderMcpSignInError({ server, detail });
+
   const stopped = (server: string) =>
     fail(server, "The agent session has ended. Send a message, then sign in again.");
 
@@ -46,17 +47,23 @@ const make = Effect.gen(function* () {
     const projection = yield* threadManagement.getThreadRecords(input.threadId, [
       "providerThreads",
     ]);
+
     const providerThread = projection.providerThreads.find(
       (candidate) => candidate.id === input.providerThreadId,
     );
+
     if (providerThread?.providerSessionId == null) return yield* stopped(input.server);
+
     const runtime = Option.getOrUndefined(
       yield* providerSessions.get(providerThread.providerSessionId),
     );
+
     if (runtime === undefined) return yield* stopped(input.server);
+
     if (runtime.mcpSignIn === undefined) {
       return yield* fail(input.server, "This agent can't sign MCP servers in from Winograd.");
     }
+
     return { providerThread, mcpSignIn: runtime.mcpSignIn };
   });
 
@@ -75,10 +82,12 @@ const make = Effect.gen(function* () {
   const start = Effect.fn("McpSignIn.start")(
     function* (input: ProviderMcpSignInStartInput) {
       const { providerThread, mcpSignIn } = yield* resolve(input);
+
       const { authorizationUrl } = yield* mcpSignIn.start({
         providerThread,
         server: input.server,
       });
+
       return {
         authorizationUrl,
         signedInAt: authorizationUrl === null ? DateTime.formatIso(yield* DateTime.now) : null,
@@ -98,6 +107,7 @@ const make = Effect.gen(function* () {
         server: input.server,
         callbackUrl: input.callbackUrl,
       });
+
       return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
     },
     (effect, input) =>

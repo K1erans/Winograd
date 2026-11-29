@@ -1,3 +1,4 @@
+import { Match } from "effect";
 import {
   StackActions,
   useIsFocused,
@@ -52,6 +53,7 @@ function ActivityRow(props: {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const row = activity.projectedItem;
+
   // The stream leaves long output out; an open row reads its item in full through the link.
   const fetched = useEnvironmentQuery(
     open && activity.fetchesDetail
@@ -66,8 +68,10 @@ function ActivityRow(props: {
         })
       : null,
   );
+
   const fetchedItem = fetched.data?.item ?? null;
   const shownItem = fetchedItem ?? row.item;
+
   // A command or tool call reads as what was called, as on the thread screen; only an item with
   // no call to show falls back to its full detail.
   const call = !open
@@ -77,11 +81,13 @@ function ActivityRow(props: {
       : shownItem.type === "dynamic_tool"
         ? toolCallLines({ args: shownItem.input })
         : null;
+
   const callText = call
     ? (call.command ??
       call.args?.map(([key, value]) => `${key}: ${value}`).join("\n") ??
       call.argsText)
     : null;
+
   const body = !open
     ? null
     : call
@@ -89,6 +95,7 @@ function ActivityRow(props: {
       : fetchedItem
         ? formatItemFullDetail(row, fetchedItem)
         : (activity.getFullDetail() ?? activity.detail);
+
   const output = !open
     ? null
     : !activity.fetchesDetail
@@ -100,6 +107,7 @@ function ActivityRow(props: {
           : fetched.data
             ? gt("Output is no longer available.")
             : gt("Loading output…");
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -152,6 +160,7 @@ function LinkedThreadEntry(props: {
 }) {
   const { entry } = props;
   const styles = useMarkdownPreviewStyles();
+
   if (entry.type === "activity-group") {
     return (
       <View className="gap-1.5">
@@ -161,11 +170,14 @@ function LinkedThreadEntry(props: {
       </View>
     );
   }
+
   // A message the agent sent with a tool reads as its own words, as on the thread screen.
   if (entry.type === "sent-message") {
     return <SelectableMarkdownText markdown={entry.text} textStyle={styles.nativeTextStyle} />;
   }
+
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
+
   return entry.message.role === "user" ? (
     <View className="max-w-[88%] self-end rounded-2xl bg-user-bubble px-3.5 py-2.5">
       <Text selectable className="text-sm text-user-bubble-foreground">
@@ -183,6 +195,7 @@ function FailureCard(props: {
   readonly onRetry: () => void;
 }) {
   const gt = useGT();
+
   return (
     <View
       accessibilityLiveRegion="polite"
@@ -217,6 +230,7 @@ function LinkedThreadComposer(props: {
 }) {
   const { label, via } = props;
   const gt = useGT();
+
   return (
     <>
       {props.notice}
@@ -239,8 +253,10 @@ function LinkedThreadComposer(props: {
 
 const subscribeAppState = (onChange: () => void) => {
   const subscription = AppState.addEventListener("change", onChange);
+
   return () => subscription.remove();
 };
+
 const appIsActive = () => AppState.currentState === "active";
 
 /**
@@ -261,10 +277,12 @@ export function LinkedThreadView(props: {
   const presentation = props.presentation ?? { onClose: () => navigation.goBack() };
   const inInspector = "onMaximize" in presentation;
   const insets = useSafeAreaInsets();
+
   const via =
     useEnvironments().environments.find(
       (environment) => environment.environmentId === target.viaEnvironmentId,
     )?.label ?? gt("this environment");
+
   // The stream runs only while this screen is the one being looked at.
   const focused = useIsFocused();
   const appActive = useSyncExternalStore(subscribeAppState, appIsActive);
@@ -273,6 +291,7 @@ export function LinkedThreadView(props: {
   const label = target.label;
   const failure = error === null ? null : linkedThreadFailure(error, { via, label }, m);
   const [feedCache] = useState(() => createThreadFeedCache());
+
   const feed =
     projection === null
       ? []
@@ -283,11 +302,14 @@ export function LinkedThreadView(props: {
           resolve: m,
           locale,
         });
+
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   // Follows new items only while the reader is already at the end.
   const atEnd = useRef(true);
+
   const showHistoryError =
     view !== null && view.thread.historyCursor !== null && view.history.failed;
+
   const lastLayoutHadHistoryError = useRef(false);
   const working = projection !== null && isLinkedThreadWorking(projection);
   const connection = useConnectLinkedEnvironment(target);
@@ -297,25 +319,59 @@ export function LinkedThreadView(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records unmount, so a connect that resolves after the view is gone navigates nowhere
   useEffect(() => {
     shown.current = true;
+
     return () => {
       shown.current = false;
     };
   }, []);
+
   const connect = async () => {
     const outcome = await connection.connect();
+
     if (outcome.type === "unreachable" || !shown.current) return;
+
     // The read-only view gives way either way: the thread opens where the app is now connected,
     // or the add-environment screen takes its place. In the inspector the thread replaces it there.
     if (outcome.type === "connected") {
       if (!inInspector) navigation.goBack();
       openThread({ environmentId: target.environmentId, threadId: target.threadId });
+
       return;
     }
+
     if (inInspector) navigation.navigate("ConnectionsNew", { linked: target.environmentId });
     else {
       navigation.dispatch(StackActions.replace("ConnectionsNew", { linked: target.environmentId }));
     }
   };
+
+  const notice = Match.value(connectState).pipe(
+    Match.when({ phase: "connecting" }, () => (
+      <Text accessibilityLiveRegion="polite" className="px-2 text-xs text-foreground-muted">
+        {gt("Connecting to {environment}...", { environment: label })}
+      </Text>
+    )),
+    Match.when({ phase: "unreachable" }, (unreachable) => (
+      <View
+        accessibilityLiveRegion="polite"
+        className="gap-1 rounded-2xl border border-danger-border bg-danger px-3.5 py-3"
+      >
+        <Text className="font-t3-medium text-sm text-danger-foreground">
+          {gt("{label} is not reachable from this device", {
+            label: unreachable.label,
+          })}
+        </Text>
+        <Text className="text-sm text-danger-foreground">
+          <T>
+            Join a network it is on, such as its Tailscale network, and try again. You can keep
+            reading here.
+          </T>
+        </Text>
+      </View>
+    )),
+    Match.orElse(() => null),
+  );
+
   return (
     <View collapsable={false} className={inInspector ? "flex-1 bg-screen" : "flex-1 bg-sheet"}>
       <ThreadInspectorHeader
@@ -340,6 +396,7 @@ export function LinkedThreadView(props: {
             // A page error can resize the top of a short feed whose reader is also near the end.
             const historyErrorChanged = lastLayoutHadHistoryError.current !== showHistoryError;
             lastLayoutHadHistoryError.current = showHistoryError;
+
             if (atEnd.current && !historyErrorChanged) {
               scroll.current?.scrollToEnd({ animated: false });
             }
@@ -407,33 +464,7 @@ export function LinkedThreadView(props: {
                 onPress={() => void connect()}
               />
             }
-            notice={
-              connectState.phase === "connecting" ? (
-                <Text
-                  accessibilityLiveRegion="polite"
-                  className="px-2 text-xs text-foreground-muted"
-                >
-                  {gt("Connecting to {environment}...", { environment: label })}
-                </Text>
-              ) : connectState.phase === "unreachable" ? (
-                <View
-                  accessibilityLiveRegion="polite"
-                  className="gap-1 rounded-2xl border border-danger-border bg-danger px-3.5 py-3"
-                >
-                  <Text className="font-t3-medium text-sm text-danger-foreground">
-                    {gt("{label} is not reachable from this device", {
-                      label: connectState.label,
-                    })}
-                  </Text>
-                  <Text className="text-sm text-danger-foreground">
-                    <T>
-                      Join a network it is on, such as its Tailscale network, and try again. You can
-                      keep reading here.
-                    </T>
-                  </Text>
-                </View>
-              ) : null
-            }
+            notice={notice}
           />
         </View>
       </ScreenContent>
@@ -444,6 +475,7 @@ export function LinkedThreadView(props: {
 /** The read-only view as its own screen: a sheet, or the whole screen when maximized from the inspector. */
 export function LinkedThreadSheet({ route }: StaticScreenProps<LinkedThreadRouteParams>) {
   const { viaEnvironmentId, environmentId, threadId, label, title } = route.params;
+
   return (
     <LinkedThreadView
       key={`${viaEnvironmentId}:${environmentId}:${threadId}`}

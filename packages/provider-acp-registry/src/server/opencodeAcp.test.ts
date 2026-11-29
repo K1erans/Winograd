@@ -5,7 +5,18 @@ import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
 
 type ElicitationRequest = Parameters<NonNullable<AcpAdapterV2Flavor["extractElicitationForm"]>>[0];
 
-const request = (properties: Record<string, unknown>): ElicitationRequest =>
+type ElicitationPropertyValue =
+  | string
+  | number
+  | boolean
+  | null
+  | ReadonlyArray<ElicitationPropertyValue>
+  | { readonly [key: string]: ElicitationPropertyValue };
+
+type ElicitationProperties = { readonly [key: string]: ElicitationPropertyValue };
+
+const request = (properties: ElicitationProperties): ElicitationRequest =>
+  // SAFETY: test fixture passes arbitrary JSON-schema property maps including malformed fallback cases.
   ({
     mode: "form",
     sessionId: "session-id",
@@ -23,12 +34,14 @@ const colorQuestion = {
   ],
   default: "red",
 };
+
 const colorCompanion = {
   type: "string",
   title: "Color preference (other)",
   description: "Type your own answer",
   minLength: 1,
 };
+
 const multiColorQuestion = {
   type: "array",
   title: "Colors",
@@ -40,6 +53,7 @@ const multiColorQuestion = {
     ],
   },
 };
+
 const multiColorCompanion = { type: "string", description: "Add your own answer" };
 const attachment = '\n\nAttached image "shot.png": "/tmp/shot.png"';
 

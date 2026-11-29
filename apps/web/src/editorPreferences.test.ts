@@ -14,13 +14,17 @@ const state = vi.hoisted(() => ({
   setPreference: vi.fn(),
 }));
 
-vi.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
+vi.mock("react", () => ({ useCallback: <T>(callback: T) => callback }));
+
 vi.mock("./state/shell", () => ({ shellEnvironment: { openInEditor: "openInEditor" } }));
+
 vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.run }));
+
 vi.mock("./state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.allowed.has(environmentId),
 }));
+
 vi.mock("./hooks/useLocalStorage", () => ({
   getLocalStorageItem: state.getPreference,
   setLocalStorageItem: state.setPreference,
@@ -28,6 +32,7 @@ vi.mock("./hooks/useLocalStorage", () => ({
 }));
 
 import { useOpenInPreferredEditor } from "./editorPreferences";
+import { Predicate } from "effect";
 
 const primary = EnvironmentId.make("primary");
 const secondary = EnvironmentId.make("secondary");
@@ -43,7 +48,7 @@ it("does not use another environment's grant or change preferences when denied",
   state.allowed.add(primary);
   const open = useOpenInPreferredEditor(secondary, ["vscode"]);
   const result = await open("/work/readme.md");
-  assert(result._tag === "Failure");
+  assert(Predicate.isTagged(result, "Failure"));
   const error = Cause.squash(result.cause);
   expect(error).toBeInstanceOf(EnvironmentAuthorizationError);
   expect(error).toMatchObject({ requiredScope: AuthOrchestrationOperateScope });
@@ -60,7 +65,9 @@ it("checks revocation and regrant when a retained editor callback is invoked", a
   expect(state.run).not.toHaveBeenCalled();
 
   state.allowed.add(secondary);
-  expect(await open("/work/readme.md:5")).toMatchObject({ _tag: "Success", value: "vscode" });
+  const reopened = await open("/work/readme.md:5");
+  assert(AsyncResult.isSuccess(reopened));
+  expect(reopened.value).toBe("vscode");
   expect(state.run).toHaveBeenCalledExactlyOnceWith({
     environmentId: secondary,
     input: { cwd: "/work/readme.md:5", editor: "vscode" },
@@ -78,10 +85,9 @@ it.each(["read", "write"] as const)(
     });
     using _warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const open = useOpenInPreferredEditor(secondary, ["vscode"]);
-    await expect(open("/work/readme.md:5")).resolves.toMatchObject({
-      _tag: "Success",
-      value: "vscode",
-    });
+    const opened = await open("/work/readme.md:5");
+    assert(AsyncResult.isSuccess(opened));
+    expect(opened.value).toBe("vscode");
     expect(state.run).toHaveBeenCalledExactlyOnceWith({
       environmentId: secondary,
       input: { cwd: "/work/readme.md:5", editor: "vscode" },

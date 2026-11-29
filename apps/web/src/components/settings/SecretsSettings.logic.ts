@@ -39,17 +39,18 @@ export function secretProviderUses(
   providerId: string,
   resolve: MessageResolver = m,
 ): ReadonlyArray<SecretProviderUse> {
-  const uses = (
+  const uses = <Settings>(
     definition: SettingsFormDefinition,
     ownerId: string,
     owner: string,
-    value: unknown,
+    value: Settings,
   ): ReadonlyArray<SecretProviderUse> => {
     const labels = new Map(
       deriveProviderSettingsFields(definition, undefined, resolve).map(
         (field) => [field.key, field.label] as const,
       ),
     );
+
     return secretReferencesInSettings(definition.settingsSchema, value).flatMap(
       ({ field, key, reference }) =>
         reference.provider === providerId
@@ -67,6 +68,7 @@ export function secretProviderUses(
     ...Object.entries(settings.providerInstances).flatMap(([instanceId, instance]) => {
       const client = getProviderClient(instance.driver);
       const owner = instance.displayName ?? client?.label ?? instanceId;
+
       return [
         ...(client ? uses(client, `provider:${instanceId}`, owner, instance.config) : []),
         ...(instance.environment ?? []).flatMap((variable) =>
@@ -115,6 +117,7 @@ export function secretProviderUses(
     ),
     ...CloudSpeechProvider.literals.flatMap((provider) => {
       const credential = settings.cloudSpeechCredentials[provider];
+
       return isSecretReference(credential) && credential.provider === providerId
         ? [
             {

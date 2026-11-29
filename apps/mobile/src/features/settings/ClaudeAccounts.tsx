@@ -29,28 +29,36 @@ import {
   type ClaudeAccountDraft,
 } from "./claude-accounts";
 import type { SettingsTarget } from "./settings-environment-filter";
+import { Predicate } from "effect";
 
 function useProviderInstanceMutation(environment: SettingsTarget) {
   const gt = useGT();
+
   const mutate = useAtomCommand(serverEnvironment.mutateProviderInstance, {
     reportFailure: false,
     reportDefect: false,
   });
+
   const pendingRef = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
   async function run(providerInstanceMutation: ProviderInstanceMutation) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
     setError(null);
+
     const result = await mutate({
       environmentId: environment.environmentId,
       input: { patch: {}, providerInstanceMutation },
     });
+
     pendingRef.current = false;
     setPending(false);
-    if (result._tag === "Success") return true;
+
+    if (Predicate.isTagged(result, "Success")) return true;
+
     if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       setError(
@@ -59,8 +67,10 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
           : gt("Could not save the {provider} account.", { provider: "Claude" }),
       );
     }
+
     return false;
   }
+
   return { run, pending, error, setError };
 }
 
@@ -77,6 +87,7 @@ export function ClaudeAccount({
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
+
   const status = !provider.enabled
     ? gt("Turned off")
     : provider.auth.status === "authenticated"
@@ -86,12 +97,14 @@ export function ClaudeAccount({
         : !provider.installed
           ? gt("Not installed")
           : null;
+
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
     !isManagedSettingPath(
       environment.serverConfig.managedPolicy,
       `providerInstances.${provider.instanceId}`,
     );
+
   const actions: MenuAction[] = [
     { id: "edit", title: gt("Edit"), image: "pencil" },
     ...(removable
@@ -105,6 +118,7 @@ export function ClaudeAccount({
         ]
       : []),
   ];
+
   function remove() {
     Dialog.alert(
       gt("Remove {account}?", { account: name }),
@@ -124,6 +138,7 @@ export function ClaudeAccount({
       ],
     );
   }
+
   return (
     <View className="border-t border-border-subtle">
       <View className="min-h-16 flex-row items-center gap-3 px-4 py-3">
@@ -144,6 +159,7 @@ export function ClaudeAccount({
             actions={actions}
             onPressAction={({ nativeEvent }) => {
               if (pending) return;
+
               if (nativeEvent.event === "edit") setEditing(true);
               else if (nativeEvent.event === "remove") remove();
             }}
@@ -175,6 +191,7 @@ export function ClaudeAccount({
 export function AddClaudeAccount({ environment }: { readonly environment: SettingsTarget }) {
   const gt = useGT();
   const [adding, setAdding] = useState(false);
+
   return (
     <View className="border-t border-border-subtle">
       {adding ? (
@@ -213,6 +230,7 @@ function ClaudeAccountForm({
   const gt = useGT();
   const [draft, setDraft] = useState(initial);
   const { run, pending, error, setError } = useProviderInstanceMutation(environment);
+
   function save() {
     const plan = planClaudeAccountSave({
       providerInstances: environment.serverConfig.settings.providerInstances,
@@ -220,14 +238,18 @@ function ClaudeAccountForm({
       instanceId,
       draft,
     });
+
     if ("error" in plan) {
       setError(plan.error);
+
       return;
     }
+
     void run(plan.mutation).then((saved) => {
       if (saved) onDone();
     });
   }
+
   function field(key: keyof ClaudeAccountDraft, label: string, placeholder: string) {
     return (
       <TextInput
@@ -243,6 +265,7 @@ function ClaudeAccountForm({
       />
     );
   }
+
   return (
     <View className="gap-2 px-4 py-3">
       <Text textRole="footnote" className="text-foreground-muted">

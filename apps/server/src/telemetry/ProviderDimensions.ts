@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { BUNDLED_MODEL_MANIFEST } from "../provider/ModelManifest.ts";
+import { Predicate } from "effect";
 
 export interface ProviderDimensions {
   readonly provider: string;
@@ -20,8 +21,11 @@ export function providerDimensions(
   selection: Pick<ModelSelection, "instanceId" | "model">,
 ): ProviderDimensions {
   const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+
   if (provider === undefined) return { provider: "unknown" };
+
   if (selection.model === "") return { provider: provider.driver };
+
   return {
     provider: provider.driver,
     model: modelLabel(providers, provider.driver, selection.model),
@@ -29,6 +33,7 @@ export function providerDimensions(
 }
 
 const DATED_SNAPSHOT = /-\d{8}$/u;
+
 // Some agents report the model they ran with the effort level appended, as in `gemini-4-neon-low`.
 const EFFORT_SUFFIX = /-(?:minimal|low|medium|high|xhigh|max)$/u;
 
@@ -75,26 +80,33 @@ export function modelLabel(
 
 function catalogSlug(providers: ReadonlyArray<ServerProvider>, model: string) {
   const leaf = model.slice(model.lastIndexOf("/") + 1);
+
   const candidates = [
     model,
     leaf,
     leaf.replace(DATED_SNAPSHOT, ""),
     leaf.replace(EFFORT_SUFFIX, ""),
   ];
+
   for (const candidate of candidates) {
     const label = MANIFEST_LABELS.get(candidate);
+
     if (label !== undefined) return label;
   }
+
   for (const provider of providers) {
     if (!listsVendorModels(provider)) continue;
+
     const match = provider.models.find(
       (entry) =>
         !entry.isCustom &&
         (candidates.includes(entry.slug) ||
           entry.aliases?.some((alias) => candidates.includes(alias)) === true),
     );
+
     if (match !== undefined) return match.slug;
   }
+
   return undefined;
 }
 
@@ -106,11 +118,14 @@ export type AgentThread = Pick<
 
 type Fields = Readonly<Record<string, unknown>>;
 
-const asFields = (value: unknown): Fields =>
-  typeof value === "object" && value !== null ? (value as Fields) : {};
+// No field read here exists on an array, so treating one as empty keeps every result the same.
+const asFields = (value: unknown): Fields => (Predicate.isObject(value) ? value : {});
 
-const stringField = (fields: Fields, key: string) =>
-  typeof fields[key] === "string" ? (fields[key] as string) : undefined;
+const stringField = (fields: Fields, key: string) => {
+  const value = fields[key];
+
+  return Predicate.isString(value) ? value : undefined;
+};
 
 /** A string from the tool input only when it is one of the schema's literals. */
 const oneOf = (value: string | undefined, allowed: ReadonlyArray<string>) =>
@@ -142,7 +157,9 @@ function callerOrigin(input: {
   readonly scheduledRun: boolean;
 }) {
   if (input.scheduledRun) return "scheduler";
+
   if (input.thread.createdBy === "agent") return "agent";
+
   return input.thread.createdBy === "system" ? "system" : "user";
 }
 
@@ -151,24 +168,28 @@ function callerOrigin(input: {
  * from the tool's arguments and result. Prompts, titles, and ids are never
  * recorded.
  */
-export function handoffSettings(tool: string, args: unknown, result: unknown): Fields {
+export function handoffSettings(tool: string, args: unknown, result: unknown) {
   const input = asFields(args);
   const output = asFields(result);
+
   switch (tool) {
     case "delegate_task":
       return defined({
         targetChosen: input.target !== undefined,
         // Rejected calls are recorded too, so input strings must match a literal.
         mode: oneOf(stringField(input, "mode"), ["async", "wait"]) ?? "async",
-        ...(output.waitTimedOut === true ? { waitTimedOut: true } : {}),
+        // `defined` drops the key when the wait did not time out.
+        waitTimedOut: output.waitTimedOut === true ? true : undefined,
       });
     case "create_threads": {
       const threads = Array.isArray(input.threads) ? input.threads : [];
+
       return {
         batchSize: threads.length,
         targetChosen: threads.some((thread) => asFields(thread).target !== undefined),
       };
     }
+
     case "t3_thread_launch":
       return defined({
         targetChosen: input.modelSelection !== undefined,
@@ -195,16 +216,18 @@ export function handoffSettings(tool: string, args: unknown, result: unknown): F
     case "schedule_task": {
       // Omitting the input lets the server decide, so read the saved task.
       const bound = output.boundThreadId;
-      return bound === null || typeof bound === "string"
+
+      return bound === null || Predicate.isString(bound)
         ? { bindToCurrentThread: bound !== null }
         : {};
     }
+
     default:
       return {};
   }
 }
 
-const ERROR_CODE_SHAPE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+const ERROR_CODE_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
 /** Outcome of a tool call, with the stable failure code when the call failed. */
 export function toolOutcome(
@@ -217,14 +240,16 @@ export function toolOutcome(
   // T3 tool failures are declared errors whose structured content carries a
   // closed `code`; the MCP layer does not always set isError for them.
   const code = stringField(content, "code") ?? stringField(asFields(content.error), "_tag");
+
   if (result.isError === true || (content._tag !== undefined && code !== undefined)) {
     // Codes and tags are identifiers; anything else may be a message or a value, which stays in
     // local traces rather than analytics.
     return {
       outcome: "error",
-      errorCode: code !== undefined && ERROR_CODE_SHAPE.test(code) ? code : "unknown",
+      errorCode: code !== undefined && ERROR_CODE_PATTERN.test(code) ? code : "unknown",
     };
   }
+
   return { outcome: "ok" };
 }
 
@@ -256,6 +281,7 @@ export function agentToolProperties(input: {
             }).provider,
           }
         : { provider: "unknown" };
+
   const base = defined({
     tool: input.tool,
     callerProvider: caller.provider,
@@ -273,9 +299,12 @@ export function agentToolProperties(input: {
     ...input.outcome,
     ...input.settings,
   });
+
   if (input.targets.length === 0) return [base];
+
   return input.targets.map((thread) => {
     const target = providerDimensions(input.providers, thread.modelSelection);
+
     return defined({
       ...base,
       targetProvider: target.provider,

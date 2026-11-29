@@ -102,9 +102,11 @@ describe("V2 preview upgrade", () => {
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
+
       const history = yield* sql<{ readonly migration_id: number; readonly name: string }>`
         SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id
       `;
+
       assert.deepStrictEqual(
         history.map((row) => [row.migration_id, row.name] as const),
         migrationManifest,
@@ -129,27 +131,36 @@ describe("V2 preview upgrade", () => {
         const sql = yield* SqlClient.SqlClient;
         yield* runMigrations({ toMigrationInclusive: 52 });
         yield* Migrator.make({})({
-          loader: Migrator.fromRecord({
-            "53_PullRequestFilesViewed": PullRequestFilesViewed,
-            "54_OrchestrationV2": OrchestrationV2,
-            ...(withIndexes
-              ? { "55_RemoveRedundantProjectionIndexes": RemoveRedundantProjectionIndexes }
-              : {}),
-          }),
+          loader: Migrator.fromRecord(
+            withIndexes
+              ? {
+                  "53_PullRequestFilesViewed": PullRequestFilesViewed,
+                  "54_OrchestrationV2": OrchestrationV2,
+                  "55_RemoveRedundantProjectionIndexes": RemoveRedundantProjectionIndexes,
+                }
+              : {
+                  "53_PullRequestFilesViewed": PullRequestFilesViewed,
+                  "54_OrchestrationV2": OrchestrationV2,
+                },
+          ),
         });
         yield* runMigrations();
         assert.deepStrictEqual(yield* runMigrations(), []);
+
         const history = yield* sql<{
           readonly migration_id: number;
           readonly name: string;
         }>`SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id`;
+
         assert.deepStrictEqual(
           history.map((row) => [row.migration_id, row.name] as const),
           migrationManifest,
         );
+
         const columns = yield* sql<{
           readonly name: string;
         }>`PRAGMA table_info(projection_threads)`;
+
         assert.ok(columns.some((column) => column.name === "auto_settle_disabled_at"));
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

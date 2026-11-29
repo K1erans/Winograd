@@ -26,6 +26,7 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 
 const instanceId = ProviderInstanceId.make("antigravity");
 const driver = ProviderDriverKind.make("antigravity");
+
 const state: ProviderInstallState = {
   driver,
   operationId: null,
@@ -75,6 +76,7 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
   const all = [configured, ...(input.others ?? [])];
   const refreshedInstances: ProviderInstanceId[] = [];
   let watches = 0;
+
   const dependencies = Layer.mergeAll(
     ServerSettings.layerTest(input.settings),
     Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
@@ -86,6 +88,7 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
         Effect.sync(() => {
           calls.push("refresh");
           refreshedInstances.push(id);
+
           return [];
         }).pipe(
           Effect.tap(() => Deferred.succeed(refreshed, undefined)),
@@ -98,11 +101,13 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
       managedDirectory: "/unused-managed-codex",
       start: Effect.sync(() => {
         calls.push("codex-start");
+
         return { ...state, driver: ProviderDriverKind.make("codex") };
       }),
       cancel: () =>
         Effect.sync(() => {
           calls.push("codex-cancel");
+
           return { ...state, driver: ProviderDriverKind.make("codex") };
         }),
       state: Effect.succeed({ ...state, driver: ProviderDriverKind.make("codex") }),
@@ -119,11 +124,13 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
       checkForUpdate: Effect.void,
       start: Effect.sync(() => {
         calls.push("start");
+
         return { ...state, operationId: "install-1", phase: "downloading" as const };
       }).pipe(Effect.tap((started) => SubscriptionRef.set(installationState, started))),
       cancel: () =>
         Effect.sync(() => {
           calls.push("cancel");
+
           return state;
         }),
       state: Effect.succeed(state),
@@ -145,11 +152,15 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
         }),
     }),
   );
+
   const context = yield* Layer.build(ProviderInstallation.layer.pipe(Layer.provide(dependencies)));
+
   const connect = Effect.service(ProviderInstallation.ProviderInstallation).pipe(
     Effect.provide(context),
   );
+
   const router = yield* connect;
+
   return {
     router,
     connect,
@@ -177,6 +188,7 @@ describe("provider installation routing", () => {
     ({ phase, enabled, checkFails, expectedChecks }) =>
       Effect.gen(function* () {
         let checks = 0;
+
         const harness = yield* makeHarness({
           instance: Object.assign(instance(), {
             enabled,
@@ -198,6 +210,7 @@ describe("provider installation routing", () => {
               ),
           }),
         });
+
         yield* Effect.gen(function* () {
           const first = yield* harness.connect;
           const second = yield* harness.connect;
@@ -215,6 +228,7 @@ describe("provider installation routing", () => {
           installedVersion: phase === "succeeded" ? "1.5.1" : null,
         });
         yield* Deferred.await(harness.observed);
+
         if (expectedChecks > 0) yield* Deferred.await(harness.refreshed);
         assert.strictEqual(checks, expectedChecks);
         assert.deepEqual(
@@ -229,6 +243,7 @@ describe("provider installation routing", () => {
     () =>
       Effect.gen(function* () {
         const checked: string[] = [];
+
         const managed = (id: string, enabled: boolean) =>
           Object.assign(instance(driver, ProviderInstanceId.make(id)), {
             enabled,
@@ -237,8 +252,10 @@ describe("provider installation routing", () => {
                 checked.push(id);
               }),
           });
+
         const work = managed("antigravity_work", true);
         const personal = managed("antigravity_personal", true);
+
         const harness = yield* makeHarness({
           // The disabled default instance is listed first, as server.getConfig lists it.
           instance: managed("antigravity", false),
@@ -252,6 +269,7 @@ describe("provider installation routing", () => {
             },
           },
         });
+
         yield* Effect.gen(function* () {
           const first = yield* harness.connect;
           const second = yield* harness.connect;
@@ -291,6 +309,7 @@ describe("provider installation routing", () => {
           },
         },
       });
+
       const start = yield* Effect.flip(harness.router.start({ instanceId }));
       const remove = yield* Effect.flip(harness.router.remove({ instanceId }));
       assert.include(start.detail, "custom executable");
@@ -312,6 +331,7 @@ describe("provider installation routing", () => {
       yield* fs.writeFileString(executable, "test");
       yield* fs.chmod(executable, 0o755);
       const other = ProviderInstanceId.make("antigravity-work");
+
       const harness = yield* makeHarness({
         settings: {
           providerInstances: {
@@ -323,6 +343,7 @@ describe("provider installation routing", () => {
           },
         },
       });
+
       yield* harness.router.remove({ instanceId });
       assert.include(harness.protectedPaths(), executable);
       assert.deepEqual(harness.calls, ["remove", "refresh"]);

@@ -15,9 +15,11 @@ const harness = vi.hoisted(() => ({
 vi.mock("../state/thread-outbox-removal", () => ({
   clearThreadOutboxEnvironment: harness.clearOutbox,
 }));
+
 vi.mock("../state/use-composer-drafts", () => ({
   clearComposerDraftsEnvironment: harness.clearDrafts,
 }));
+
 vi.mock("../state/thread-composer-error", () => ({
   clearThreadComposerErrorsForEnvironment: harness.clearComposerErrors,
 }));
@@ -31,11 +33,13 @@ describe("EnvironmentOwnedDataCleanup", () => {
     const warnings: Array<unknown> = [];
     let releaseDrafts = () => {};
     let draftsCleared = false;
+
     // The drafts clear finishes only after the outbox failure is logged.
     const logger = Logger.make(({ message }) => {
       warnings.push(message);
       releaseDrafts();
     });
+
     return Effect.gen(function* () {
       harness.clearOutbox.mockRejectedValue(new Error("Some queued messages could not be read."));
       harness.clearDrafts.mockImplementation(() =>

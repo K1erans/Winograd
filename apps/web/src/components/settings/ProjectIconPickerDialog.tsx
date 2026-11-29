@@ -3,6 +3,7 @@ import { ProjectMonogram } from "../ProjectMonogram";
 import type { ProjectIconColor, ProjectIconOverride } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { createElement, useState } from "react";
+import * as Match from "effect/Match";
 import {
   filterProjectIconNames,
   firstEmoji,
@@ -31,6 +32,7 @@ const DEFAULT_ICON = "folder-code";
 
 function PickerIcon({ name }: { name: string }) {
   const icon = lucideIconByName(name);
+
   return icon ? createElement(icon, { className: "size-5" }) : null;
 }
 
@@ -84,15 +86,19 @@ function ProjectIconPickerBody({
   const m = useMessages();
   const automatic = deriveProjectIdentity(projectName);
   const [mode, setMode] = useState<ProjectIconOverride["kind"]>(current?.kind ?? "lucide");
+
   const [iconName, setIconName] = useState<string>(
     current?.kind === "lucide" ? current.name : DEFAULT_ICON,
   );
+
   const [color, setColor] = useState<ProjectIconColor>(
     current && current.kind !== "emoji" ? current.color : automatic.color,
   );
+
   const [letters, setLetters] = useState(
     current?.kind === "monogram" ? current.text : automatic.monogram,
   );
+
   const [emoji, setEmoji] = useState(current?.kind === "emoji" ? current.emoji : "💻");
   const [query, setQuery] = useState("");
   const [customEmoji, setCustomEmoji] = useState("");
@@ -101,14 +107,23 @@ function ProjectIconPickerBody({
   const selectedColorClassName = projectIconColorClassName(color);
   const monogram = letters.normalize("NFKC").trim().toUpperCase();
   const validMonogram = isValidProjectMonogram(monogram);
+
   const save = () => {
     if (mode === "monogram" && !validMonogram) return;
     onSelect(
-      mode === "monogram"
-        ? { kind: "monogram", text: monogram, color }
-        : mode === "lucide"
-          ? { kind: "lucide", name: iconName, color }
-          : { kind: "emoji", emoji },
+      Match.value(mode).pipe(
+        Match.when("monogram", (): ProjectIconOverride => ({
+          kind: "monogram",
+          text: monogram,
+          color,
+        })),
+        Match.when("lucide", (): ProjectIconOverride => ({
+          kind: "lucide",
+          name: iconName,
+          color,
+        })),
+        Match.orElse((): ProjectIconOverride => ({ kind: "emoji", emoji })),
+      ),
     );
     onClose();
   };
@@ -130,6 +145,7 @@ function ProjectIconPickerBody({
           value={[mode]}
           onValueChange={(next) => {
             const value = next[0];
+
             if (value === "lucide" || value === "emoji" || value === "monogram") setMode(value);
           }}
         >
@@ -169,121 +185,127 @@ function ProjectIconPickerBody({
           </div>
         ) : null}
 
-        {mode === "lucide" ? (
-          <>
-            {/* Native search inputs clear on Escape even during IME composition. */}
-            <Input
-              type="text"
-              role="searchbox"
-              value={query}
-              aria-label={gt("Search Lucide icons")}
-              placeholder={gt("Search all Lucide icons")}
-              onChange={(event) => setQuery(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (
-                  event.key !== "Escape" ||
-                  event.nativeEvent.isComposing ||
-                  event.keyCode === 229
-                )
-                  return;
-                if (!query && !event.repeat) return;
-                event.stopPropagation();
-                setQuery("");
-              }}
-            />
-            {/* A fixed height keeps the centered dialog still as results change; the wrapper
-                sizes it because ScrollArea's own `size-full` beats a height class. */}
-            <div className="h-64">
-              <ScrollArea scrollFade>
-                {icons.length === 0 ? (
-                  <p className="py-8 text-center text-sm text-muted-foreground">
-                    <T>No icons found.</T>
-                  </p>
-                ) : (
-                  <div className="grid grid-cols-8 gap-1 p-0.5 sm:grid-cols-10">
-                    {icons.map((name) => (
-                      <button
-                        key={name}
-                        type="button"
-                        aria-label={iconLabel(name)}
-                        aria-pressed={iconName === name}
-                        className={cn(
-                          "flex aspect-square items-center justify-center rounded-md border border-transparent outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                          iconName === name && "border-border bg-accent",
-                          selectedColorClassName,
-                        )}
-                        onClick={() => setIconName(name)}
-                      >
-                        <PickerIcon name={name} />
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </ScrollArea>
-            </div>
-          </>
-        ) : mode === "monogram" ? (
-          <div className="flex items-center gap-4 py-2">
-            <ProjectMonogram
-              text={validMonogram ? monogram : automatic.monogram}
-              color={color}
-              className="size-12"
-            />
-            <div className="flex-1 space-y-2">
-              <label htmlFor="project-monogram" className="text-sm font-medium">
-                <T>Letters</T>
-              </label>
+        {Match.value(mode).pipe(
+          Match.when("lucide", () => (
+            <>
+              {/* Native search inputs clear on Escape even during IME composition. */}
               <Input
-                id="project-monogram"
-                value={letters}
-                onChange={(event) => setLetters(event.currentTarget.value)}
-                aria-describedby="project-monogram-hint"
-                aria-invalid={!validMonogram}
-                autoComplete="off"
-              />
-              <p id="project-monogram-hint" className="text-xs text-muted-foreground">
-                <T>One or two letters or numbers.</T>
-              </p>
-            </div>
-          </div>
-        ) : (
-          <>
-            <ScrollArea scrollFade className="max-h-64">
-              <div className="grid grid-cols-8 gap-1 p-0.5 sm:grid-cols-10">
-                {PROJECT_EMOJIS.map((option) => (
-                  <button
-                    key={option.emoji}
-                    type="button"
-                    aria-label={m(option.label)}
-                    aria-pressed={emoji === option.emoji}
-                    className={cn(
-                      "flex aspect-square items-center justify-center rounded-md border border-transparent text-xl outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                      emoji === option.emoji && "border-border bg-accent",
-                    )}
-                    onClick={() => setEmoji(option.emoji)}
-                  >
-                    {option.emoji}
-                  </button>
-                ))}
-              </div>
-            </ScrollArea>
-            <div>
-              <div className="mb-2 text-xs font-medium text-muted-foreground">
-                <T>Or paste any emoji</T>
-              </div>
-              <Input
-                value={customEmoji}
-                aria-label={gt("Custom emoji")}
-                placeholder={gt("Paste an emoji")}
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  setCustomEmoji(value);
-                  const nextEmoji = firstEmoji(value);
-                  if (nextEmoji) setEmoji(nextEmoji);
+                type="text"
+                role="searchbox"
+                value={query}
+                aria-label={gt("Search Lucide icons")}
+                placeholder={gt("Search all Lucide icons")}
+                onChange={(event) => setQuery(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (
+                    event.key !== "Escape" ||
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229
+                  )
+                    return;
+
+                  if (!query && !event.repeat) return;
+                  event.stopPropagation();
+                  setQuery("");
                 }}
               />
+              {/* A fixed height keeps the centered dialog still as results change; the wrapper
+                sizes it because ScrollArea's own `size-full` beats a height class. */}
+              <div className="h-64">
+                <ScrollArea scrollFade>
+                  {icons.length === 0 ? (
+                    <p className="py-8 text-center text-sm text-muted-foreground">
+                      <T>No icons found.</T>
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-8 gap-1 p-0.5 sm:grid-cols-10">
+                      {icons.map((name) => (
+                        <button
+                          key={name}
+                          type="button"
+                          aria-label={iconLabel(name)}
+                          aria-pressed={iconName === name}
+                          className={cn(
+                            "flex aspect-square items-center justify-center rounded-md border border-transparent outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                            iconName === name && "border-border bg-accent",
+                            selectedColorClassName,
+                          )}
+                          onClick={() => setIconName(name)}
+                        >
+                          <PickerIcon name={name} />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </ScrollArea>
+              </div>
+            </>
+          )),
+          Match.when("monogram", () => (
+            <div className="flex items-center gap-4 py-2">
+              <ProjectMonogram
+                text={validMonogram ? monogram : automatic.monogram}
+                color={color}
+                className="size-12"
+              />
+              <div className="flex-1 space-y-2">
+                <label htmlFor="project-monogram" className="text-sm font-medium">
+                  <T>Letters</T>
+                </label>
+                <Input
+                  id="project-monogram"
+                  value={letters}
+                  onChange={(event) => setLetters(event.currentTarget.value)}
+                  aria-describedby="project-monogram-hint"
+                  aria-invalid={!validMonogram}
+                  autoComplete="off"
+                />
+                <p id="project-monogram-hint" className="text-xs text-muted-foreground">
+                  <T>One or two letters or numbers.</T>
+                </p>
+              </div>
             </div>
-          </>
+          )),
+          Match.orElse(() => (
+            <>
+              <ScrollArea scrollFade className="max-h-64">
+                <div className="grid grid-cols-8 gap-1 p-0.5 sm:grid-cols-10">
+                  {PROJECT_EMOJIS.map((option) => (
+                    <button
+                      key={option.emoji}
+                      type="button"
+                      aria-label={m(option.label)}
+                      aria-pressed={emoji === option.emoji}
+                      className={cn(
+                        "flex aspect-square items-center justify-center rounded-md border border-transparent text-xl outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        emoji === option.emoji && "border-border bg-accent",
+                      )}
+                      onClick={() => setEmoji(option.emoji)}
+                    >
+                      {option.emoji}
+                    </button>
+                  ))}
+                </div>
+              </ScrollArea>
+              <div>
+                <div className="mb-2 text-xs font-medium text-muted-foreground">
+                  <T>Or paste any emoji</T>
+                </div>
+                <Input
+                  value={customEmoji}
+                  aria-label={gt("Custom emoji")}
+                  placeholder={gt("Paste an emoji")}
+                  onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    setCustomEmoji(value);
+                    const nextEmoji = firstEmoji(value);
+
+                    if (nextEmoji) setEmoji(nextEmoji);
+                  }}
+                />
+              </div>
+            </>
+          )),
         )}
       </DialogPanel>
       <DialogFooter>

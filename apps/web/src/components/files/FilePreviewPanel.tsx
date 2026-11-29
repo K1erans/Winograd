@@ -5,7 +5,7 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Spinner } from "~/components/ui/spinner";
 import {
-  type AssetResource,
+  AssetResource,
   AuthPreviewOperateScope,
   type EditorId,
   type EnvironmentId,
@@ -148,6 +148,7 @@ import {
   setProjectFileQueryData,
   useProjectFileQuery,
 } from "./projectFilesQueryState";
+import { Predicate } from "effect";
 
 const NO_FILE_REVISION_ATOM = Atom.make(null);
 
@@ -182,6 +183,7 @@ const FILE_EXPLORER_STORAGE_KEY = "t3code.fileExplorerOpen";
 const RENDER_MARKDOWN_STORAGE_KEY = "t3code.renderMarkdown";
 const RENDER_BROWSER_FILE_STORAGE_KEY = "t3code.renderBrowserFile";
 const RENDER_TABLE_STORAGE_KEY = "t3code.renderTable";
+
 type FilePostRender = <LAnnotation>(
   fileContainer: HTMLElement,
   instance: FileInstance<LAnnotation, undefined>,
@@ -207,13 +209,19 @@ function WorkspaceImagePreview(props: {
     workspaceRoot: props.workspaceRoot,
     absolutePath: props.absolutePath,
   });
+
   // A linked image outside the root gets a grant pinned to its inode, so a replacement needs a new one.
   const assetUrl = useAssetUrlState(props.environmentId, resource, props.workspaceMutationId);
+
   const revisionSuffix =
     props.workspaceMutationId === null
       ? ""
-      : `${assetUrl._tag === "Success" && assetUrl.url.includes("?") ? "&" : "?"}workspace-revision=${encodeURIComponent(props.workspaceMutationId)}`;
-  const imageUrl = assetUrl._tag === "Success" ? `${assetUrl.url}${revisionSuffix}` : null;
+      : `${Predicate.isTagged(assetUrl, "Success") && assetUrl.url.includes("?") ? "&" : "?"}workspace-revision=${encodeURIComponent(props.workspaceMutationId)}`;
+
+  const imageUrl = Predicate.isTagged(assetUrl, "Success")
+    ? `${assetUrl.url}${revisionSuffix}`
+    : null;
+
   const actionsSource: MediaActionSource = {
     kind: "image",
     name: props.alt,
@@ -222,7 +230,7 @@ function WorkspaceImagePreview(props: {
     asset: { environmentId: props.environmentId, resource },
   };
 
-  if (assetUrl._tag === "Failure") {
+  if (Predicate.isTagged(assetUrl, "Failure")) {
     return (
       <MediaActions source={actionsSource}>
         <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-xs leading-relaxed text-destructive">
@@ -232,7 +240,7 @@ function WorkspaceImagePreview(props: {
     );
   }
 
-  return assetUrl._tag === "Success" && imageUrl !== null ? (
+  return Predicate.isTagged(assetUrl, "Success") && imageUrl !== null ? (
     <MediaActions source={actionsSource}>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <PreviewImage key={imageUrl} src={imageUrl} name={props.alt} />
@@ -253,6 +261,7 @@ interface HtmlPreviewFrame {
 }
 
 const HTML_PREVIEW_RENEW_BEFORE_EXPIRY_MS = 2 * 60_000;
+
 // Grants last an hour. A client clock far from the server's would otherwise renew at once, forever.
 const HTML_PREVIEW_MIN_GRANT_HOLD_MS = 3 * 60_000;
 const HTML_PREVIEW_MAX_GRANT_HOLD_MS = 60 * 60_000;
@@ -282,6 +291,7 @@ export function WorkspaceBrowserPreview(props: {
   readonly workspaceMutationId: string | null;
 }) {
   const pdf = isPdfPreviewFile(props.absolutePath);
+
   const resource = workspaceAssetResource({
     kind: pdf ? "media-file" : "workspace-file",
     threadRef: props.threadRef,
@@ -289,21 +299,23 @@ export function WorkspaceBrowserPreview(props: {
     workspaceRoot: props.workspaceRoot,
     absolutePath: props.absolutePath,
   });
+
   // Each workspace mutation re-mints the URL: a file outside the workspace is signed by its
   // inode, which an atomic replace changes.
   const assetUrl = useAssetUrlState(props.environmentId, resource, props.workspaceMutationId);
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged page stay loaded; older ones only
   // offer the workspace mutation, which changes after every command.
-  const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
+  const fileRevision = Predicate.isTagged(assetUrl, "Success") ? assetUrl.fileRevision : undefined;
   const latestRevision = fileRevision ?? props.workspaceMutationId;
   // The HTML frame keeps the URL it loaded, so it moves only once a re-minted URL has arrived.
   const [frame, setFrame] = useState<HtmlPreviewFrame | null>(null);
   const [endingGrant, setEndingGrant] = useState<string | null>(null);
   const grantEnding = frame !== null && endingGrant === frame.url;
+
   if (
     !pdf &&
-    assetUrl._tag === "Success" &&
+    Predicate.isTagged(assetUrl, "Success") &&
     (frame === null ||
       (!assetUrl.waiting &&
         (frame.revision !== latestRevision || (grantEnding && frame.url !== assetUrl.url))))
@@ -311,36 +323,46 @@ export function WorkspaceBrowserPreview(props: {
     const { url, expiresAt } = assetUrl;
     setFrame(() => htmlPreviewFrame({ revision: latestRevision, url, expiresAt }, Date.now()));
   }
+
   const renewGrant = useEffectEvent((url: string) => {
     setEndingGrant(url);
+
     // A command may have minted the next URL already; otherwise ask for it.
-    if (assetUrl._tag === "Success" && assetUrl.url === url) {
+    if (Predicate.isTagged(assetUrl, "Success") && assetUrl.url === url) {
       void refreshAssetUrl().catch(() => undefined);
     }
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mints a fresh URL shortly before the loaded page's grant expires
   useEffect(() => {
     if (frame === null) return;
     const timer = setTimeout(() => renewGrant(frame.url), frame.renewAt - Date.now());
+
     return () => clearTimeout(timer);
   }, [frame]);
   const revision = pdf ? latestRevision : (frame?.revision ?? latestRevision);
-  const url =
-    assetUrl._tag !== "Success" ? null : pdf ? assetUrl.url : (frame?.url ?? assetUrl.url);
+
+  const url = !Predicate.isTagged(assetUrl, "Success")
+    ? null
+    : pdf
+      ? assetUrl.url
+      : (frame?.url ?? assetUrl.url);
+
   const revisionSuffix =
     revision === null
       ? ""
       : `${url?.includes("?") ? "&" : "?"}${fileRevision !== undefined ? "file" : "workspace"}-revision=${encodeURIComponent(revision)}`;
 
-  if (assetUrl._tag === "Failure") {
+  if (Predicate.isTagged(assetUrl, "Failure")) {
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-xs leading-relaxed text-destructive">
         <T>Unable to load file preview.</T>
       </div>
     );
   }
+
   if (
-    assetUrl._tag !== "Success" ||
+    !Predicate.isTagged(assetUrl, "Success") ||
     (pdf && assetUrl.fileRevision === undefined && assetUrl.waiting)
   ) {
     return (
@@ -349,7 +371,9 @@ export function WorkspaceBrowserPreview(props: {
       </div>
     );
   }
+
   const documentId = `${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`;
+
   return (
     <BrowserDocumentFrame
       src={`${url}${revisionSuffix}`}
@@ -377,6 +401,7 @@ function WorkspacePdfSaveAction(props: {
   const gt = useGT();
   const [saving, setSaving] = useState(false);
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, props.resource);
+
   return (
     <FileSurfaceAction
       label={saving ? gt("Preparing file…") : gt("Save file")}
@@ -385,8 +410,10 @@ function WorkspacePdfSaveAction(props: {
         setSaving(true);
         void (async () => {
           const url = await refreshAssetUrl();
+
           if (!url) throw new Error(gt("Reconnect to the environment and try again."));
           const response = await fetch(url);
+
           if (!response.ok) throw new Error(gt("The file could not be loaded. Try again."));
           // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
           const downloadUrl = URL.createObjectURL(await response.blob());
@@ -427,29 +454,35 @@ function WorkspaceVideoPreview(props: {
     workspaceRoot: props.workspaceRoot,
     absolutePath: props.absolutePath,
   });
+
   // Each workspace mutation re-mints the URL, so an edited file loads its new bytes.
   const assetUrl = useAssetUrlState(
     props.environmentId,
     resource,
     props.workspaceMutationId ?? undefined,
   );
+
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged file stay loaded; older ones
   // only offer the workspace mutation, which changes after every command. The revision also
   // goes in the URL, since two mints in the same millisecond sign identical URLs.
-  const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
+  const fileRevision = Predicate.isTagged(assetUrl, "Success") ? assetUrl.fileRevision : undefined;
   const revision = fileRevision ?? props.workspaceMutationId;
+
   const revisionSuffix =
     revision === null
       ? ""
-      : `${assetUrl._tag === "Success" && assetUrl.url.includes("?") ? "&" : "?"}${fileRevision !== undefined ? "file" : "workspace"}-revision=${encodeURIComponent(revision)}`;
-  const latestUrl = assetUrl._tag === "Success" ? `${assetUrl.url}${revisionSuffix}` : null;
+      : `${Predicate.isTagged(assetUrl, "Success") && assetUrl.url.includes("?") ? "&" : "?"}${fileRevision !== undefined ? "file" : "workspace"}-revision=${encodeURIComponent(revision)}`;
+
+  const latestUrl = Predicate.isTagged(assetUrl, "Success")
+    ? `${assetUrl.url}${revisionSuffix}`
+    : null;
 
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
       <MediaVideoPlayer
         src={latestUrl}
-        sourceFailed={assetUrl._tag === "Failure"}
+        sourceFailed={Predicate.isTagged(assetUrl, "Failure")}
         label={props.name}
         revision={revision}
         preload="metadata"
@@ -478,6 +511,7 @@ function WorkspaceAudioPreview(props: {
   readonly workspaceMutationId: string | null;
 }) {
   const gt = useGT();
+
   const resource = workspaceAssetResource({
     kind: "media-file",
     threadRef: props.threadRef,
@@ -485,21 +519,26 @@ function WorkspaceAudioPreview(props: {
     workspaceRoot: props.workspaceRoot,
     absolutePath: props.absolutePath,
   });
+
   const assetUrl = useAssetUrlState(
     props.environmentId,
     resource,
     props.workspaceMutationId ?? undefined,
   );
+
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
+  const fileRevision = Predicate.isTagged(assetUrl, "Success") ? assetUrl.fileRevision : undefined;
   const revision = fileRevision ?? props.workspaceMutationId;
+
   const revisionSuffix =
     revision === null
       ? ""
-      : `${assetUrl._tag === "Success" && assetUrl.url.includes("?") ? "&" : "?"}${fileRevision !== undefined ? "file" : "workspace"}-revision=${encodeURIComponent(revision)}`;
-  const url = assetUrl._tag === "Success" ? `${assetUrl.url}${revisionSuffix}` : null;
-  if (assetUrl._tag === "Failure" || (url !== null && failedUrl === url)) {
+      : `${Predicate.isTagged(assetUrl, "Success") && assetUrl.url.includes("?") ? "&" : "?"}${fileRevision !== undefined ? "file" : "workspace"}-revision=${encodeURIComponent(revision)}`;
+
+  const url = Predicate.isTagged(assetUrl, "Success") ? `${assetUrl.url}${revisionSuffix}` : null;
+
+  if (Predicate.isTagged(assetUrl, "Failure") || (url !== null && failedUrl === url)) {
     return (
       <FileSurfaceFailure
         message={gt("Unable to load audio.")}
@@ -510,7 +549,9 @@ function WorkspaceAudioPreview(props: {
       />
     );
   }
+
   if (url === null) return <FileSurfaceLoading />;
+
   return (
     <AudioPreview
       src={url}
@@ -539,35 +580,50 @@ function WorkspaceDocumentPreview(props: {
           cwd: props.workspaceRoot,
           path: props.absolutePath,
         }
-      : {
-          _tag: "media-file" as const,
-          threadId: props.threadRef.threadId,
-          path: props.absolutePath,
-          ...(props.document ? {} : { disposition: "attachment" as const }),
-        };
+      : props.document
+        ? {
+            _tag: "media-file" as const,
+            threadId: props.threadRef.threadId,
+            path: props.absolutePath,
+          }
+        : {
+            _tag: "media-file" as const,
+            threadId: props.threadRef.threadId,
+            path: props.absolutePath,
+            disposition: "attachment" as const,
+          };
+
   const gt = useGT();
   // Drafts keep reloading on every workspace mutation, as before.
-  const revisioned = resource._tag === "media-file";
+  const revisioned = Predicate.isTagged(resource, "media-file");
+
   const assetUrl = useAssetUrlState(
     props.environmentId,
     revisioned ? resource : null,
     props.workspaceMutationId ?? undefined,
   );
-  const resolved =
-    assetUrl._tag === "Success" ? (assetUrl.fileRevision ?? props.workspaceMutationId) : undefined;
+
+  const resolved = Predicate.isTagged(assetUrl, "Success")
+    ? (assetUrl.fileRevision ?? props.workspaceMutationId)
+    : undefined;
+
   // A reconnect reports Loading and keeps the last revision, so the open file stays loaded;
   // a failure (say the file was deleted) remounts so the preview shows its error.
   const [shown, setShown] = useState(resolved);
+
   if (resolved !== undefined && resolved !== shown) setShown(resolved);
+
   const revision = !revisioned
     ? props.workspaceMutationId
-    : assetUrl._tag === "Failure"
+    : Predicate.isTagged(assetUrl, "Failure")
       ? `failure:${props.workspaceMutationId}`
       : (resolved ?? shown);
+
   // Waiting on the first revision keeps the preview from mounting twice when it opens.
-  if (revisioned && revision === undefined && assetUrl._tag === "Loading") {
+  if (revisioned && revision === undefined && Predicate.isTagged(assetUrl, "Loading")) {
     return <FileSurfaceLoading />;
   }
+
   return (
     <AttachmentFilePreview
       key={`${revision}:${props.refreshRevision}`}
@@ -582,23 +638,29 @@ function WorkspaceDocumentPreview(props: {
 
 function clampFileLine(contents: string, requestedLine: number): number {
   let lineCount = 1;
+
   for (let index = 0; index < contents.length; index += 1) {
     const character = contents.charCodeAt(index);
+
     if (character === 10) {
       lineCount += 1;
     } else if (character === 13) {
       lineCount += 1;
+
       if (contents.charCodeAt(index + 1) === 10) index += 1;
     }
   }
+
   return Math.min(Math.max(1, requestedLine), lineCount);
 }
 
 function updateFileLinkReveal(fileContainer: HTMLElement, line: number | null): void {
   const root = fileContainer.shadowRoot ?? fileContainer;
+
   for (const element of root.querySelectorAll<HTMLElement>(`[${FILE_LINK_REVEAL_ATTRIBUTE}]`)) {
     element.removeAttribute(FILE_LINK_REVEAL_ATTRIBUTE);
   }
+
   if (line === null) return;
 
   root
@@ -610,6 +672,7 @@ function updateFileLinkReveal(fileContainer: HTMLElement, line: number | null): 
 }
 
 const REVEAL_MAX_ATTEMPTS = 30;
+
 /** Hold the reveal target against late focus/restoration scroll resets. */
 const REVEAL_GUARD_FRAMES = 20;
 const REVEAL_GUARD_TOLERANCE_PX = 2;
@@ -642,6 +705,7 @@ function useFileLineReveal(
 
     const stateKey = positionKey ?? relativePath;
     const existingState = revealStatesByPath.get(stateKey);
+
     const state: FileRevealState = existingState ?? {
       frameId: null,
       cancelGuard: null,
@@ -652,6 +716,7 @@ function useFileLineReveal(
       restoreFrameId: null,
       revealedScrollTop: null,
     };
+
     if (!existingState) revealStatesByPath.set(stateKey, state);
 
     const cancelPendingReveal = () => {
@@ -659,7 +724,9 @@ function useFileLineReveal(
         cancelAnimationFrame(state.frameId);
         state.frameId = null;
       }
+
       state.cancelGuard?.();
+
       if (state.restoreFrameId !== null) {
         cancelAnimationFrame(state.restoreFrameId);
         state.restoreFrameId = null;
@@ -672,21 +739,27 @@ function useFileLineReveal(
       // A view torn down before its restore ran never showed the saved offset, so keep it.
       const restorePending = state.restoreFrameId !== null;
       cancelPendingReveal();
+
       if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
       codeScrollPositions.set(positionKey, state.scrollTop);
+
       // A rebuilt CodeView estimates its line heights again, so a saved offset no longer points at
       // the line. Starting the worker pool rebuilds the viewer right after its first render.
       if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
         state.handledRequestId = null;
       }
+
       state.revealedScrollTop = null;
       state.scrollContainer = null;
+
       return;
     }
 
     const contents = instance.file?.contents;
+
     const targetLine =
       revealLine === null || contents === undefined ? null : clampFileLine(contents, revealLine);
+
     updateFileLinkReveal(fileContainer, targetLine);
 
     if (!(instance instanceof VirtualizedFile)) return;
@@ -700,6 +773,7 @@ function useFileLineReveal(
     if (scrollContainer && state.scrollContainer !== scrollContainer) {
       state.scrollContainer = scrollContainer;
       const savedScrollTop = state.scrollTop;
+
       // A pending line reveal owns the scroll position.
       if (
         savedScrollTop > 0 &&
@@ -708,27 +782,35 @@ function useFileLineReveal(
         const restoreScroll = (attempt: number) => {
           state.restoreFrameId = requestAnimationFrame(() => {
             state.restoreFrameId = null;
+
             if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) return;
+
             // Wait for the virtualizer to size the file so the offset is not clamped.
             const fits =
               scrollContainer.scrollHeight - scrollContainer.clientHeight >= savedScrollTop;
+
             if (fits || attempt >= REVEAL_MAX_ATTEMPTS) {
               scrollContainer.scrollTop = savedScrollTop;
+
               return;
             }
+
             restoreScroll(attempt + 1);
           });
         };
+
         restoreScroll(0);
       }
     }
 
     if (revealLine === null) {
       fileContainer.style.minHeight = "";
+
       return;
     }
 
     if (!scrollContainer) return;
+
     // CodeView's file element is the mounted window of rows, which the viewer sizes and places.
     if (scroller === "virtualizer") {
       fileContainer.style.minHeight = `${Math.ceil(
@@ -742,49 +824,63 @@ function useFileLineReveal(
 
     const resolveScrollTarget = (line: number): number | null => {
       const linePosition = instance.getLinePosition(line);
+
       if (!linePosition) return null;
 
       const scrollContainerRect = scrollContainer.getBoundingClientRect();
+
       const fileTop =
         scrollContainer.scrollTop +
         fileContainer.getBoundingClientRect().top -
         scrollContainerRect.top;
+
       const root = fileContainer.shadowRoot ?? fileContainer;
       const renderedLineElement = root.querySelector<HTMLElement>(`[data-line="${line}"]`);
       const renderedLineRect = renderedLineElement?.getBoundingClientRect();
 
-      return resolveCenteredFileLineScrollTop({
-        scrollTop: scrollContainer.scrollTop,
-        scrollHeight: scrollContainer.scrollHeight,
-        viewportTop: scrollContainerRect.top,
-        viewportHeight: scrollContainer.clientHeight,
-        fileTop,
-        estimatedLine: linePosition,
-        ...(renderedLineRect && renderedLineRect.height > 0
+      return resolveCenteredFileLineScrollTop(
+        renderedLineRect && renderedLineRect.height > 0
           ? {
+              scrollTop: scrollContainer.scrollTop,
+              scrollHeight: scrollContainer.scrollHeight,
+              viewportTop: scrollContainerRect.top,
+              viewportHeight: scrollContainer.clientHeight,
+              fileTop,
+              estimatedLine: linePosition,
               renderedLine: {
                 top: renderedLineRect.top,
                 height: renderedLineRect.height,
               },
             }
-          : {}),
-      });
+          : {
+              scrollTop: scrollContainer.scrollTop,
+              scrollHeight: scrollContainer.scrollHeight,
+              viewportTop: scrollContainerRect.top,
+              viewportHeight: scrollContainer.clientHeight,
+              fileTop,
+              estimatedLine: linePosition,
+            },
+      );
     };
 
     const guardScrollTarget = (line: number) => {
       let framesLeft = REVEAL_GUARD_FRAMES;
       let guardFrameId: number | null = null;
+
       const cancelGuard = () => {
         if (guardFrameId !== null) {
           cancelAnimationFrame(guardFrameId);
           guardFrameId = null;
         }
+
         scrollContainer.removeEventListener("wheel", cancelGuard);
         scrollContainer.removeEventListener("touchstart", cancelGuard);
         scrollContainer.removeEventListener("pointerdown", cancelGuard, true);
         window.removeEventListener("keydown", cancelGuard, true);
+
         if (state.cancelGuard === cancelGuard) state.cancelGuard = null;
       };
+
       scrollContainer.addEventListener("wheel", cancelGuard, { passive: true });
       scrollContainer.addEventListener("touchstart", cancelGuard, { passive: true });
       // Capture gutter pointer events before Pierre stops propagation so comments can cancel the reveal
@@ -794,28 +890,35 @@ function useFileLineReveal(
         capture: true,
       });
       window.addEventListener("keydown", cancelGuard, true);
+
       const holdTarget = () => {
         guardFrameId = null;
         framesLeft -= 1;
+
         if (framesLeft <= 0 || !scrollContainer.isConnected) {
           cancelGuard();
+
           return;
         }
+
         // CodeView's file element holds only its mounted rows, so only a mounted row places the line.
         const targetTop =
           scroller === "codeView" &&
           !(fileContainer.shadowRoot ?? fileContainer).querySelector(`[data-line="${line}"]`)
             ? null
             : resolveScrollTarget(line);
+
         if (
           targetTop !== null &&
           Math.abs(scrollContainer.scrollTop - targetTop) > REVEAL_GUARD_TOLERANCE_PX
         ) {
           scrollContainer.scrollTop = targetTop;
         }
+
         if (scroller === "codeView") state.revealedScrollTop = scrollContainer.scrollTop;
         guardFrameId = requestAnimationFrame(holdTarget);
       };
+
       guardFrameId = requestAnimationFrame(holdTarget);
       state.cancelGuard = cancelGuard;
     };
@@ -823,6 +926,7 @@ function useFileLineReveal(
     const scheduleReveal = (attempt: number) => {
       state.frameId = requestAnimationFrame(() => {
         state.frameId = null;
+
         if (state.latestRequestId !== revealRequestId || !fileContainer.isConnected) {
           return;
         }
@@ -830,16 +934,22 @@ function useFileLineReveal(
         // Wait for contents and metrics; missing data would clamp fresh-mount reveals to line 1 and mark them
         // handled.
         const currentContents = instance.file?.contents;
+
         const line =
           currentContents === undefined ? null : clampFileLine(currentContents, revealLine);
+
         const targetTop = line === null ? null : resolveScrollTarget(line);
+
         if (line === null || targetTop === null) {
           if (attempt < REVEAL_MAX_ATTEMPTS) scheduleReveal(attempt + 1);
+
           return;
         }
+
         updateFileLinkReveal(fileContainer, line);
 
         state.handledRequestId = revealRequestId;
+
         if (scroller === "codeView") {
           // That window's geometry cannot place the line, so the viewer scrolls to it.
           // It centers its estimate of the line, and rows it mounts on arrival can still move it.
@@ -848,8 +958,10 @@ function useFileLineReveal(
             state.revealedScrollTop = scrollContainer.scrollTop;
             guardScrollTarget(line);
           });
+
           return;
         }
+
         scrollContainer.scrollTop = targetTop;
         guardScrollTarget(line);
       });
@@ -866,6 +978,7 @@ const createFileEditor: EditorFactory<FileCommentAnnotationGroup, undefined> = (
   options,
   editStateKey,
 ) => new Editor(editorType, options, editStateKey);
+
 type FileEditor = Editor<"file", FileCommentAnnotationGroup, undefined>;
 
 function editableFileContents(
@@ -918,35 +1031,46 @@ function EditableFileSurface({
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
+
   const promptCommentIds = new Set(
     useComposerDraftStore(
       (store) =>
         store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
     ).map((comment) => comment.id),
   );
+
   const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>([]);
   const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(null);
+
   const selectedRange =
     selectionOverride?.revealRequestId === revealRequestId ? selectionOverride.range : null;
+
   const setSelectedRange = (range: SelectedLineRange | null) => {
     setSelectionOverride({ revealRequestId, range });
   };
+
   const surfaceRef = useRef<HTMLDivElement>(null);
   const selectionFrameRef = useRef<number | null>(null);
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
+
   // Retain file identity for echoed editor changes; only external changes replace the editor's draft.
   const [externalFile, setExternalFile] = useState(() =>
     editableFileContents(environmentId, cwd, relativePath, contents),
   );
+
   const [editedContents, setEditedContents] = useState<string | null>(null);
+
   if (contents !== (editedContents ?? externalFile.contents)) {
     setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
     setEditedContents(null);
   }
+
   const { ready: editable, onPostRender: onEditablePostRender } =
     useEditableAfterHighlight(externalFile);
+
   const editorRef = useRef<FileEditor | null>(null);
+
   const editorOptions: EditorOptions<"file", FileCommentAnnotationGroup, undefined> = {
     onAttach: (editor) => {
       editorRef.current = editor;
@@ -966,10 +1090,12 @@ function EditableFileSurface({
     setEditedContents(file.contents);
     setProjectFileQueryData(environmentId, cwd, relativePath, file.contents);
     changeFileSaveSession(saveTarget, file.contents);
+
     if (!nextLineAnnotations) return;
     const remapped = remapFileCommentAnnotations(nextLineAnnotations);
     // The editor hands back the array it was given until an edit moves an annotation.
     setLineAnnotations((current) => (current === nextLineAnnotations ? current : remapped));
+
     for (const annotation of remapped) {
       for (const entry of annotation.metadata.entries) {
         if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) continue;
@@ -994,6 +1120,7 @@ function EditableFileSurface({
     setLineAnnotations((current) => {
       return current.flatMap((annotation) => {
         const entries = annotation.metadata.entries.filter((entry) => entry.id !== entryId);
+
         return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
       });
     });
@@ -1001,9 +1128,11 @@ function EditableFileSurface({
 
   const submitAnnotationEntry = (entryId: string, text: string) => {
     setSelectedRange(null);
+
     const entry = lineAnnotations
       .flatMap((annotation) => annotation.metadata.entries)
       .find((candidate) => candidate.id === entryId);
+
     if (entry) {
       addReviewComment(
         composerDraftTarget,
@@ -1017,6 +1146,7 @@ function EditableFileSurface({
         }),
       );
     }
+
     setLineAnnotations((current) =>
       current.map((annotation) => ({
         ...annotation,
@@ -1035,6 +1165,7 @@ function EditableFileSurface({
     editorRef.current?.setSelections([]);
     editorRef.current?.blur();
     const { startLine, endLine } = normalizeFileCommentRange(range);
+
     const draftEntry: FileCommentAnnotationEntry = {
       id: nextFileCommentId(),
       kind: "draft",
@@ -1042,14 +1173,18 @@ function EditableFileSurface({
       endLine,
       text: "",
     };
+
     setLineAnnotations((current) => {
       const withoutDraft = current.flatMap((annotation) => {
         const entries = annotation.metadata.entries.filter((entry) => entry.kind !== "draft");
+
         return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
       });
+
       const existingIndex = withoutDraft.findIndex(
         (annotation) => annotation.lineNumber === endLine,
       );
+
       if (existingIndex < 0) {
         return [
           ...withoutDraft,
@@ -1059,6 +1194,7 @@ function EditableFileSurface({
           },
         ];
       }
+
       return withoutDraft.map((annotation, index) =>
         index === existingIndex
           ? {
@@ -1069,13 +1205,17 @@ function EditableFileSurface({
       );
     });
   };
+
   const hasOpenCommentForm = lineAnnotations.some((annotation) =>
     annotation.metadata.entries.some((entry) => entry.kind === "draft"),
   );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- installs selection dismissal listeners on the editor surface DOM node
   useEffect(() => {
     const root = surfaceRef.current;
+
     if (!root) return;
+
     return installFileEditorDismissal({
       root,
       editor: { setSelections: (selections) => editorRef.current?.setSelections(selections) },
@@ -1083,8 +1223,10 @@ function EditableFileSurface({
       onDismiss: () => setSelectedRange(null),
     });
   }, [hasOpenCommentForm, setSelectedRange]);
+
   const handleLineSelectionEnd = (range: SelectedLineRange | null) => {
     setSelectedRange(range);
+
     if (range) {
       beginComment(range);
     }
@@ -1098,10 +1240,12 @@ function EditableFileSurface({
       cancelAnimationFrame(selectionFrameRef.current);
       selectionFrameRef.current = null;
     }
+
     if (phase === "unmount") return;
 
     selectionFrameRef.current = requestAnimationFrame(() => {
       selectionFrameRef.current = null;
+
       if (!fileContainer.isConnected) return;
       instance.setSelectedLines(selectedRange, { notify: false });
     });
@@ -1144,7 +1288,9 @@ function EditableFileSurface({
                 annotation.metadata.entries,
                 promptCommentIds,
               );
+
               if (entries.length === 0) return null;
+
               return (
                 <div className="py-1">
                   {entries.map((entry) => (
@@ -1179,11 +1325,13 @@ function EditableFileSurface({
 
 function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLElement>) {
   const mac = isMacPlatform(navigator.platform);
+
   const selectAll =
     event.key.toLowerCase() === "a" &&
     (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
     !event.shiftKey &&
     !event.altKey;
+
   // React bubbles keys from portaled children (the image dialog) through this surface.
   if (
     !selectAll ||
@@ -1192,6 +1340,7 @@ function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLElement>
   ) {
     return;
   }
+
   event.preventDefault();
   window.getSelection()?.selectAllChildren(event.currentTarget);
 }
@@ -1221,12 +1370,15 @@ function RenderedMarkdownSurface({
 }) {
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
+
   const onTaskListChange = readOnly
     ? undefined
     : ({ markerOffset, checked }: { readonly markerOffset: number; readonly checked: boolean }) => {
         const currentContents =
           getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? contents;
+
         const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
+
         if (nextContents === currentContents) return;
         setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
         changeFileSaveSession(saveTarget, nextContents);
@@ -1252,9 +1404,12 @@ function renderedToggleLabel(
 ): string {
   if (mode === "mermaid")
     return rendered ? resolve(msg("Show Mermaid source")) : resolve(msg("Show rendered diagram"));
+
   if (mode === "markdown")
     return rendered ? resolve(msg("Show markdown source")) : resolve(msg("Show rendered markdown"));
+
   if (mode === "table") return rendered ? resolve(msg("Show source")) : resolve(msg("Show table"));
+
   return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
 }
 
@@ -1263,6 +1418,7 @@ function initialExplorerOpen(): boolean {
     return getLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, Schema.Boolean) ?? true;
   } catch (error) {
     console.error(error);
+
     return true;
   }
 }
@@ -1272,10 +1428,12 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
     props.attachment === undefined
       ? resolveFilePreviewPath(props.relativePath, props.cwd)
       : props.relativePath;
+
   const positionKey =
     props.attachment === undefined && relativePath !== null
       ? previewPositionKey(props.environmentId, props.threadRef.threadId, props.cwd, relativePath)
       : null;
+
   return (
     <PreviewPositionKey value={positionKey}>
       <FilePreviewPanelContent {...props} />
@@ -1306,7 +1464,8 @@ function FilePreviewPanelContent({
 }: FilePreviewPanelProps) {
   const relativePath =
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
-  const draft = typeof composerDraftTarget === "string";
+
+  const draft = Predicate.isString(composerDraftTarget);
   const gt = useGT();
   const m = useMessages();
   const { resolvedTheme } = useTheme();
@@ -1320,29 +1479,37 @@ function FilePreviewPanelContent({
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
   const previewAvailable = usePreviewAvailable(environmentId);
+
   const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     reportFailure: false,
     refresh: true,
   });
+
   const openPreview = useAtomCommand(previewEnvironment.open, {
     reportFailure: false,
   });
+
   const isVideo = relativePath !== null && isWorkspaceVideoPreviewPath(relativePath);
   const isAudio = relativePath !== null && !isVideo && isWorkspaceAudioPreviewPath(relativePath);
   const isImage = relativePath !== null && !isVideo && isWorkspaceImagePreviewPath(relativePath);
   const isMedia = isImage || isVideo || isAudio;
   const isPdf = relativePath !== null && isPdfPreviewFile(relativePath);
+
   const isDocument =
     relativePath !== null &&
     (binaryPreviewKind({ name: relativePath }) !== null ||
       officePreviewKind({ name: relativePath }) !== null ||
       isWorkspaceFontPreviewPath(relativePath));
+
   const isHtml = relativePath !== null && !isPdf && isBrowserPreviewFile(relativePath);
+
   const isHostFile =
     attachment !== undefined || (relativePath !== null && isHostPath(relativePath));
+
   const fileAccess = useFilesystemReadAccess(environmentId, m);
   const { canReadFiles } = fileAccess;
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+
   const file = useProjectFileQuery(
     environmentId,
     cwd,
@@ -1350,71 +1517,89 @@ function FilePreviewPanelContent({
     attachment === undefined && relativePath !== null,
     m,
   );
+
   const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
   const attemptedPath = file.readError?.resolvedPath ?? file.readError?.operationPath;
+
   // Folder links fail file reads; retain mutation refresh to detect conversion to files. Host folders own
   // roots; folderTrail keeps descendants.
   const breadcrumbPath =
     attachment !== undefined ? null : (relativePath ?? (folderTrail === undefined ? null : ""));
+
   // Reset crumbs when a host trail reaches the workspace root and no longer passes through the current path.
   const breadcrumbTrail =
     breadcrumbPath === null ? null : retainedBreadcrumbTrail(folderTrail, breadcrumbPath);
+
   // A trail implies a folder before reads settle, preventing file-preview flashes while navigating up.
   const isFolder =
     attachment === undefined &&
     (file.isNotFile || (folderTrail !== undefined && file.data === null && file.error === null));
+
   const hostFolderPath = isFolder && isHostFile ? relativePath : null;
+
   // A chat-linked folder reads as a file until its read settles, and a trail only implies a folder.
   const fileManagerAction = fileManagerActionForPath({
     isFolder: relativePath === null || file.isNotFile,
     isSettled: file.data !== null || file.error !== null,
     canReveal: serverConfig?.shellRevealInFileManager === true,
   });
+
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
   const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
+
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
     explorerOpen,
     attachmentOpen: attachment !== undefined,
   });
+
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
     RENDER_MARKDOWN_STORAGE_KEY,
     false,
     Schema.Boolean,
   );
+
   const [renderBrowserFilePreferred, setRenderBrowserFilePreferred] = useLocalStorage(
     RENDER_BROWSER_FILE_STORAGE_KEY,
     true,
     Schema.Boolean,
   );
+
   const [renderTablePreferred, setRenderTablePreferred] = useLocalStorage(
     RENDER_TABLE_STORAGE_KEY,
     true,
     Schema.Boolean,
   );
+
   // Reveal ids restart at one per file; pair with the path so dismissal cannot swallow another file's reveal.
   const [handledReveal, setHandledReveal] = useState<{ path: string; requestId: number } | null>(
     null,
   );
+
   const breadcrumbRef = useRef<HTMLDivElement>(null);
   const isMarkdown = previewPath ? isMarkdownPreviewFile(previewPath) : false;
   const isMermaid = previewPath !== null && /\.(mmd|mermaid)$/i.test(previewPath);
+
   const [renderMermaidPreferred, setRenderMermaidPreferred] = useLocalStorage(
     "t3code.renderMermaid",
     true,
     Schema.Boolean,
   );
+
   const tableDelimiter =
     previewPath && attachment === undefined ? filePreviewDelimiter({ name: previewPath }) : null;
+
   const revealHandled =
     revealLine === null ||
     (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
+
   const markdownRenderable = isMarkdown && (file.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
   const renderMarkdown = markdownRenderable && renderMarkdownPreferred && revealHandled;
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
   const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
   const renderTable = tableDelimiter !== null && renderTablePreferred && revealHandled;
+
   const renderedMode = isMermaid
     ? ("mermaid" as const)
     : isMarkdown
@@ -1424,11 +1609,13 @@ function FilePreviewPanelContent({
         : isHtml
           ? ("html" as const)
           : null;
+
   const canToggleRendered =
     previewPath !== null &&
     attachment === undefined &&
     renderedMode !== null &&
     (!isMarkdown || markdownRenderable);
+
   const showsRawText =
     previewPath !== null &&
     file.data !== null &&
@@ -1437,6 +1624,7 @@ function FilePreviewPanelContent({
     !(tableDelimiter && renderTable) &&
     !renderBrowserFile &&
     !isDocument;
+
   const mayOpenEditor =
     previewPath !== null &&
     !isHostFile &&
@@ -1449,6 +1637,7 @@ function FilePreviewPanelContent({
     !renderMermaid &&
     !(isMarkdown && renderMarkdown) &&
     !(tableDelimiter && renderTable);
+
   const copyableContents =
     previewPath !== null &&
     !isMedia &&
@@ -1459,6 +1648,7 @@ function FilePreviewPanelContent({
     file.data.contents.length > 0
       ? file.data.contents
       : null;
+
   const showsLargeText =
     previewPath !== null &&
     attachment === undefined &&
@@ -1467,7 +1657,9 @@ function FilePreviewPanelContent({
     !isDocument &&
     !renderMermaid &&
     file.data?.truncated === true;
+
   const copyLargeText = useRef<(() => Promise<string>) | null>(null);
+
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget(previewPath ?? ""),
     onError: (error) =>
@@ -1477,10 +1669,13 @@ function FilePreviewPanelContent({
         description: error.message,
       }),
   });
+
   const contentFocusRef = useRef<HTMLDivElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
+
   const focusEditorFromContent = () => {
     const editor = fileEditorRef.current;
+
     if (!editor || document.activeElement !== contentFocusRef.current) return;
     // Without a caret the editor focuses with no selection, so no caret shows and typing
     // lands on whatever the browser selection held.
@@ -1491,11 +1686,14 @@ function FilePreviewPanelContent({
         : { preventScroll: true, lineNumber: revealLine ?? "first-visible" },
     );
   };
+
   const handleEditorChange = (editor: FileEditor | null) => {
     fileEditorRef.current = editor;
     focusEditorFromContent();
   };
+
   const handleEditorChangeStable = useStableCallback(handleEditorChange);
+
   const focusEditorOnTreeRowClickOrEnter = (event: {
     nativeEvent: Event;
     altKey: boolean;
@@ -1504,16 +1702,20 @@ function FilePreviewPanelContent({
     shiftKey: boolean;
   }) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+
     const row = event.nativeEvent
       .composedPath()
       .find(
         (node): node is Element =>
           node instanceof Element && node.matches('[role="treeitem"][data-item-path]'),
       );
+
     const path = row?.getAttribute("data-item-path");
+
     if (!path || path.endsWith("/")) return;
     requestWorkspaceFocus({ area: "panel", selector: "[data-file-content-focus]" });
   };
+
   const rendered = isMermaid
     ? renderMermaid
     : isMarkdown
@@ -1521,6 +1723,7 @@ function FilePreviewPanelContent({
       : tableDelimiter
         ? renderTable
         : renderBrowserFile;
+
   const setRenderedPreferred = isMermaid
     ? setRenderMermaidPreferred
     : isMarkdown
@@ -1528,6 +1731,7 @@ function FilePreviewPanelContent({
       : tableDelimiter
         ? setRenderTablePreferred
         : setRenderBrowserFilePreferred;
+
   const canOpenInBrowser =
     canOperatePreview &&
     previewPath !== null &&
@@ -1535,20 +1739,24 @@ function FilePreviewPanelContent({
     !isVideo &&
     previewAvailable &&
     isBrowserPreviewFile(previewPath);
+
   // Navigating up preserves the file tab; retain the trail's path spelling to find its folder tab.
   const navigateToFolder = (crumbPath: string) => {
     const path =
       breadcrumbTrail !== null && breadcrumbPathOf(breadcrumbTrail) === crumbPath
         ? breadcrumbTrail
         : crumbPath;
+
     onNavigateFolder(path, retainedBreadcrumbTrail(breadcrumbTrail ?? undefined, path), !isFolder);
   };
+
   const absolutePath =
     breadcrumbPath === ""
       ? cwd
       : relativePath && attachment === undefined
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
+
   const positionKey = useContext(PreviewPositionKey);
   const fileLineReveal = useFileLineReveal(relativePath, positionKey, revealLine, revealRequestId);
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
@@ -1580,11 +1788,13 @@ function FilePreviewPanelContent({
   const toggleExplorer = () => {
     setExplorerOpen((current) => {
       const next = !current;
+
       try {
         setLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, next, Schema.Boolean);
       } catch (error) {
         console.error(error);
       }
+
       return next;
     });
   };
@@ -1600,9 +1810,11 @@ function FilePreviewPanelContent({
         createAssetUrl,
         openPreview,
       });
-      if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+
+      if (Predicate.isTagged(result, "Success") || isAtomCommandInterrupted(result)) {
         return;
       }
+
       const error = squashAtomCommandFailure(result);
       toastManager.add(
         stackedThreadToast({
@@ -1623,6 +1835,7 @@ function FilePreviewPanelContent({
         </div>
       );
     }
+
     return (
       <div className="p-4 text-sm text-muted-foreground">
         {fileAccess.error ?? gt("This connection cannot read host files.")}
@@ -1999,6 +2212,8 @@ function FilePreviewPanelContent({
   );
 }
 
+const [, MediaFileResource, DraftWorkspaceFileResource] = AssetResource.members;
+
 // A draft has no thread yet, so its download is scoped to the draft's workspace instead.
 function largeFileResource(
   threadRef: ScopedThreadRef,
@@ -2006,18 +2221,14 @@ function largeFileResource(
   draftCwd: string | null,
 ): AssetResource {
   return draftCwd === null
-    ? {
-        _tag: "media-file",
-        threadId: threadRef.threadId,
-        path: absolutePath,
-        disposition: "attachment",
-      }
-    : {
-        _tag: "draft-workspace-file",
-        cwd: draftCwd,
-        path: absolutePath,
-        disposition: "attachment",
-      };
+    ? MediaFileResource.make(
+        { threadId: threadRef.threadId, path: absolutePath, disposition: "attachment" },
+        { disableChecks: true },
+      )
+    : DraftWorkspaceFileResource.make(
+        { cwd: draftCwd, path: absolutePath, disposition: "attachment" },
+        { disableChecks: true },
+      );
 }
 
 /** Copy and save for a file past the 1 MB preview, which the panel holds only in its viewer. */
@@ -2030,14 +2241,18 @@ function LargeFileActions(props: {
   copyContents: RefObject<(() => Promise<string>) | null>;
 }) {
   const gt = useGT();
+
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget(props.name),
   });
+
   const [saving, setSaving] = useState(false);
+
   const refreshAssetUrl = useAssetUrlRefresh(
     props.environmentId,
     largeFileResource(props.threadRef, props.absolutePath, props.draftCwd),
   );
+
   const showError = (cause: unknown) => {
     toastManager.add({
       type: "error",
@@ -2045,12 +2260,14 @@ function LargeFileActions(props: {
       description: thrownErrorMessage(cause, m) ?? gt("Try again."),
     });
   };
+
   return (
     <>
       <FileSurfaceAction
         label={isCopied ? gt("Copied") : gt("Copy contents")}
         onPress={() => {
           const copy = props.copyContents.current;
+
           if (!copy) return;
           void copy()
             .then((text) => copyToClipboard(text, undefined))
@@ -2066,8 +2283,10 @@ function LargeFileActions(props: {
           setSaving(true);
           void (async () => {
             const url = await refreshAssetUrl();
+
             if (!url) throw new Error(gt("Reconnect to the environment and try again."));
             const response = await fetch(url);
+
             if (!response.ok) throw new Error(gt("The file could not be loaded. Try again."));
             const downloadUrl = URL.createObjectURL(await response.blob());
             setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000);
@@ -2109,6 +2328,7 @@ export function WorkspaceLargeTextPreview(props: {
   const resource = largeFileResource(props.threadRef, props.absolutePath, props.draftCwd);
   const gt = useGT();
   const [revision, setRevision] = useState(0);
+
   const showError = (cause: unknown) => {
     toastManager.add({
       type: "error",
@@ -2116,24 +2336,32 @@ export function WorkspaceLargeTextPreview(props: {
       description: thrownErrorMessage(cause, m) ?? gt("Try again."),
     });
   };
+
   // Each workspace mutation re-mints the URL, so an edited file loads its new bytes.
   const assetUrl = useAssetUrlState(
     props.environmentId,
     resource,
     props.workspaceMutationId ?? undefined,
   );
+
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
+
   const contentRevision = JSON.stringify([
     props.environmentId,
     resource,
-    assetUrl._tag === "Success" ? (assetUrl.fileRevision ?? props.workspaceMutationId) : null,
+    Predicate.isTagged(assetUrl, "Success")
+      ? (assetUrl.fileRevision ?? props.workspaceMutationId)
+      : null,
     revision,
   ]);
+
   const [loaded, setLoaded] = useState<{ revision: string; url: string } | null>(null);
-  if (assetUrl._tag === "Success" && loaded?.revision !== contentRevision) {
+
+  if (Predicate.isTagged(assetUrl, "Success") && loaded?.revision !== contentRevision) {
     setLoaded({ revision: contentRevision, url: assetUrl.url });
   }
-  if (assetUrl._tag === "Failure")
+
+  if (Predicate.isTagged(assetUrl, "Failure"))
     return (
       <FileSurfaceFailure
         message={gt("Unable to load file preview.")}
@@ -2143,13 +2371,16 @@ export function WorkspaceLargeTextPreview(props: {
         }}
       />
     );
-  if (assetUrl._tag !== "Success" || loaded === null) return <FileSurfaceLoading />;
+
+  if (!Predicate.isTagged(assetUrl, "Success") || loaded === null) return <FileSurfaceLoading />;
   const src = `${loaded.url}${loaded.url.includes("?") ? "&" : "?"}revision=${encodeURIComponent(loaded.revision)}`;
+
   const retry = () => {
     void refreshAssetUrl()
       .then(() => setRevision((value) => value + 1))
       .catch(showError);
   };
+
   return (
     <LargeFilePreview
       key={`${src}:${revision}`}

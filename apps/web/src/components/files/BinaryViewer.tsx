@@ -34,8 +34,11 @@ import { readBinaryPreview } from "./readBinaryPreview";
 import { previewErrorText, previewFailureText } from "./previewFailureMessages";
 
 const SourcePreview = lazy(() => import("./ReadOnlySourcePreview"));
+
 type Archive = Extract<BinaryWorkerResult, { type: "archive" }>;
+
 type Database = Extract<BinaryWorkerResult, { type: "sqlite" }>;
+
 type Rows = Extract<BinaryWorkerResult, { type: "rows" }>;
 
 const rowsLabel = (count: number, gt: ReturnType<typeof useGT>) =>
@@ -43,11 +46,13 @@ const rowsLabel = (count: number, gt: ReturnType<typeof useGT>) =>
     count,
     formatted: count.toLocaleString(),
   });
+
 const columnsLabel = (count: number, gt: ReturnType<typeof useGT>) =>
   gt("{count, plural, one {{formatted} column} other {{formatted} columns}}", {
     count,
     formatted: count.toLocaleString(),
   });
+
 const entriesLabel = (count: number, gt: ReturnType<typeof useGT>) =>
   gt("{count, plural, one {{formatted} entry} other {{formatted} entries}}", {
     count,
@@ -58,30 +63,37 @@ function ArchiveFile(props: { readonly path: string; readonly bytes: Uint8Array<
   const gt = useGT();
   const [url, setUrl] = useState<string | null>(null);
   const kind = filePreviewKind({ name: props.path });
+
   const text = (() => {
     if (!["text", "markdown", "html", "mermaid", "unsupported"].includes(kind)) return null;
+
     try {
       return decodeFilePreviewText(props.bytes);
     } catch {
       return null;
     }
   })();
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Create an object URL for the extracted image and revoke it when the entry changes or unmounts.
   useEffect(() => {
     if (kind !== "image") return;
     const image = archiveImageUrl(props.path, props.bytes);
     // oxlint-disable-next-line react/set-state-in-effect -- Publish a Blob URL only after registering its cleanup.
     setUrl(image.url);
+
     return image.revoke;
   }, [props.bytes, props.path, kind]);
+
   if (kind === "image")
     return url ? <PreviewImage key={url} src={url} name={props.path} /> : <FileSurfaceLoading />;
+
   if (!text)
     return (
       <FileSurfaceFailure
         message={gt("Only UTF-8 text and images can be opened inside an archive.")}
       />
     );
+
   return (
     <>
       {text.truncated ? (
@@ -118,9 +130,11 @@ export default function BinaryViewer(props: {
   const [error, setError] = useState<string | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const send = (request: BinaryWorkerRequest) => {
     setBusy(true);
     setError(null);
+
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
       setError(m(msg("This file took too long to preview. Close it and try again.")));
@@ -130,13 +144,17 @@ export default function BinaryViewer(props: {
     }, 15_000);
     workerRef.current?.postMessage(request);
   };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the binary fetch, archive or database worker, message subscription, and request timeout for this file.
   useEffect(() => {
     const controller = new AbortController();
+
     const worker = new Worker(new URL("./binaryPreview.worker.ts", import.meta.url), {
       type: "module",
     });
+
     workerRef.current = worker;
+
     const fail = (message: string) => {
       if (controller.signal.aborted) return;
       setError(message);
@@ -144,8 +162,10 @@ export default function BinaryViewer(props: {
       controller.abort();
       worker.terminate();
       workerRef.current = null;
+
       if (timerRef.current) clearTimeout(timerRef.current);
     };
+
     timerRef.current = setTimeout(
       () => fail(m(msg("This file took too long to preview. Close it and try again."))),
       30_000,
@@ -155,9 +175,11 @@ export default function BinaryViewer(props: {
     );
     worker.addEventListener("message", (event: MessageEvent<BinaryWorkerResult>) => {
       if (controller.signal.aborted) return;
+
       if (timerRef.current) clearTimeout(timerRef.current);
       const result = event.data;
       setBusy(false);
+
       if (result.type === "password") setIncorrectPassword(result.incorrect);
       else if (result.type === "error") setError(previewFailureText(result));
       else if (result.type === "archive") setArchive(result);
@@ -166,6 +188,7 @@ export default function BinaryViewer(props: {
       else {
         setDatabase(result);
         const table = result.tables[0];
+
         if (table) {
           setSelectedTable(table.name);
           send({ type: "rows", table: table.name, page: 0 });
@@ -182,31 +205,38 @@ export default function BinaryViewer(props: {
       .catch((cause: unknown) =>
         fail(previewErrorText(cause, m(msg("Could not read this file.")))),
       );
+
     return () => {
       controller.abort();
       worker.terminate();
       workerRef.current = null;
+
       if (timerRef.current) clearTimeout(timerRef.current);
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- One worker owns this keyed file and its message stream.
   }, [props.src, props.kind, props.name]);
   const table = database?.tables.find((item) => item.name === selectedTable);
+
   const selectPage = (next: number, name = selectedTable) => {
     setSelectedTable(name);
     setPage(next);
     setRows(null);
     send({ type: "rows", table: name, page: next });
   };
+
   const children = new Map<
     string,
     { path: string; entryPath: string; directory: boolean; size: number; modified: string | null }
   >();
+
   for (const item of archive?.entries ?? []) {
     // Give directories a trailing slash so the root marker "." normalizes like "./".
     const memberPath = item.directory ? `${item.path}/` : item.path;
     const name = memberPath.replace(/^(?:\.?\/)+|\/+$/g, "").replace(/\/{2,}/g, "/");
+
     if (!name.startsWith(folder)) continue;
     const rest = name.slice(folder.length);
+
     if (!rest) continue;
     const slash = rest.indexOf("/");
     const path = slash < 0 ? name : `${folder}${rest.slice(0, slash)}`;
@@ -214,8 +244,10 @@ export default function BinaryViewer(props: {
     // Files stay keyed by their raw name so `/a.txt` and `a.txt` remain two openable rows.
     const key = directory ? `d:${path}` : `f:${item.path}`;
     const previous = children.get(key);
+
     if (previous && directory) {
       previous.size += item.size;
+
       if (slash < 0 && item.directory) previous.modified = item.modified;
     } else
       children.set(key, {
@@ -226,6 +258,7 @@ export default function BinaryViewer(props: {
         modified: item.modified,
       });
   }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {archive ? (
@@ -236,6 +269,7 @@ export default function BinaryViewer(props: {
             onPress={() => {
               setError(null);
               setEntry(null);
+
               if (selectedPath) setSelectedPath(null);
               else setFolder(folder.replace(/(?:[^/]+)?\/$/, ""));
             }}

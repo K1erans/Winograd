@@ -21,7 +21,9 @@ const Tunnel = Schema.Struct({
   created_at: Schema.optional(Schema.NullOr(Schema.String)),
   conns_inactive_at: Schema.optional(Schema.NullOr(Schema.String)),
 });
+
 type Tunnel = typeof Tunnel.Type;
+
 const TunnelPage = Schema.Struct({ result: Schema.Array(Tunnel) });
 
 const stageOf = (name: string | null | undefined) =>
@@ -31,11 +33,16 @@ const ageBucket = (tunnel: Tunnel, now: number) => {
   const since = Date.parse(
     (tunnel.status === "down" ? tunnel.conns_inactive_at : tunnel.created_at) ?? "",
   );
+
   if (Number.isNaN(since)) return "unknown";
   const days = (now - since) / DAY_MS;
+
   if (days > 90) return ">90d";
+
   if (days > 30) return ">30d";
+
   if (days > 7) return ">7d";
+
   return "<=7d";
 };
 
@@ -63,22 +70,29 @@ const main = Effect.gen(function* () {
 
   const counts = new Map<string, number>();
   let total = 0;
+
   for (let page = 1; ; page += 1) {
     const tunnels = yield* listPage(page);
+
     for (const tunnel of tunnels) {
       total += 1;
+
       const idle =
         tunnel.status === "down" || tunnel.status === "inactive" ? ageBucket(tunnel, now) : "-";
+
       const key = `${stageOf(tunnel.name)}\t${tunnel.status ?? "unknown"}\t${idle}`;
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
+
     if (tunnels.length < PAGE_SIZE) break;
   }
 
   yield* Console.log("stage\tstatus\tidle\tcount");
+
   for (const [key, count] of [...counts].sort(([a], [b]) => a.localeCompare(b))) {
     yield* Console.log(`${key}\t${count}`);
   }
+
   yield* Console.log(`total\t\t\t${total}`);
 }).pipe(Effect.provide(FetchHttpClient.layer));
 

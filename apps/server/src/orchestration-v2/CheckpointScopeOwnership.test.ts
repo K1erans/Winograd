@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import {
   CheckpointId,
   EventId,
@@ -22,6 +23,7 @@ import { checkpointRefForScopeOrdinal } from "./CheckpointService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+
 const layerProjection = Layer.mergeAll(
   ProjectionStore.layer.pipe(
     Layer.provide(NodeCrypto.layer),
@@ -32,6 +34,7 @@ const layerProjection = Layer.mergeAll(
   NodeCrypto.layer,
   NodeServices.layer,
 );
+
 it.effect("resolves the thread baseline after a second root run replaces scope ownership", () =>
   Effect.gen(function* () {
     const ids = yield* IdAllocator.IdAllocatorV2;
@@ -45,11 +48,13 @@ it.effect("resolves the thread baseline after a second root run replaces scope o
     const providerThreadId = ProviderThreadId.make("provider-thread:audit-root-scope");
     const providerInstanceId = ProviderInstanceId.make("codex");
     const scopeId = yield* ids.allocate.checkpointScope({ threadId, name: "root" });
+
     const checkpointRefs = [
       yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 0 }),
       yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 1 }),
       yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 2 }),
     ];
+
     const baselineId = CheckpointId.make("checkpoint:audit-root-scope:0");
     const firstCheckpointId = CheckpointId.make("checkpoint:audit-root-scope:1");
     const secondCheckpointId = CheckpointId.make("checkpoint:audit-root-scope:2");
@@ -118,6 +123,7 @@ it.effect("resolves the thread baseline after a second root run replaces scope o
           contextHandoffId: null,
         },
       });
+
     const applyScope = (runId: RunId, nodeId: NodeId, ordinal: number) =>
       projections.apply({
         id: EventId.make(`event:audit-root-scope:scope:${ordinal}`),
@@ -141,6 +147,7 @@ it.effect("resolves the thread baseline after a second root run replaces scope o
           createdAt: now,
         },
       });
+
     const applyCheckpoint = (input: {
       readonly id: CheckpointId;
       readonly runId: RunId | null;
@@ -148,30 +155,62 @@ it.effect("resolves the thread baseline after a second root run replaces scope o
       readonly ordinal: number;
       readonly appRunOrdinal: number | null;
     }) =>
-      projections.apply({
-        id: EventId.make(`event:audit-root-scope:checkpoint:${input.ordinal}`),
-        type: "checkpoint.captured",
-        threadId,
-        ...(input.runId === null ? {} : { runId: input.runId }),
-        nodeId: input.nodeId,
-        providerInstanceId,
-        occurredAt: now,
-        payload: {
-          id: input.id,
-          scopeId,
-          threadId,
-          runId: input.runId,
-          nodeId: input.nodeId,
-          parentCheckpointId:
-            input.ordinal === 0 ? null : input.ordinal === 1 ? baselineId : firstCheckpointId,
-          ordinalWithinScope: input.ordinal,
-          appRunOrdinal: input.appRunOrdinal,
-          ref: checkpointRefs[input.ordinal]!,
-          status: "ready" as const,
-          files: [],
-          capturedAt: now,
-        },
-      });
+      projections.apply(
+        input.runId === null
+          ? {
+              id: EventId.make(`event:audit-root-scope:checkpoint:${input.ordinal}`),
+              type: "checkpoint.captured",
+              threadId,
+              nodeId: input.nodeId,
+              providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: input.id,
+                scopeId,
+                threadId,
+                runId: input.runId,
+                nodeId: input.nodeId,
+                parentCheckpointId: Match.value(input.ordinal).pipe(
+                  Match.when(0, () => null),
+                  Match.when(1, () => baselineId),
+                  Match.orElse(() => firstCheckpointId),
+                ),
+                ordinalWithinScope: input.ordinal,
+                appRunOrdinal: input.appRunOrdinal,
+                ref: checkpointRefs[input.ordinal]!,
+                status: "ready" as const,
+                files: [],
+                capturedAt: now,
+              },
+            }
+          : {
+              id: EventId.make(`event:audit-root-scope:checkpoint:${input.ordinal}`),
+              type: "checkpoint.captured",
+              threadId,
+              runId: input.runId,
+              nodeId: input.nodeId,
+              providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: input.id,
+                scopeId,
+                threadId,
+                runId: input.runId,
+                nodeId: input.nodeId,
+                parentCheckpointId: Match.value(input.ordinal).pipe(
+                  Match.when(0, () => null),
+                  Match.when(1, () => baselineId),
+                  Match.orElse(() => firstCheckpointId),
+                ),
+                ordinalWithinScope: input.ordinal,
+                appRunOrdinal: input.appRunOrdinal,
+                ref: checkpointRefs[input.ordinal]!,
+                status: "ready" as const,
+                files: [],
+                capturedAt: now,
+              },
+            },
+      );
 
     yield* applyRun({
       runId: firstRunId,
@@ -229,16 +268,20 @@ it.effect("resolves the thread baseline after a second root run replaces scope o
               assert.equal(input.cwd, "/prepared-repo");
               assert.equal(input.fromCheckpointRef, checkpointRefs[0]);
               assert.equal(input.toCheckpointRef, checkpointRefs[2]);
+
               return Effect.succeed("two-run diff");
             },
           }),
         ),
       ),
     );
+
     const result = yield* Effect.gen(function* () {
       const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+
       return yield* query.getFullThreadDiff({ threadId, toTurnCount: 2 });
     }).pipe(Effect.provide(layerQuery));
+
     assert.equal(result.diff, "two-run diff");
   }).pipe(Effect.provide(layerProjection)),
 );

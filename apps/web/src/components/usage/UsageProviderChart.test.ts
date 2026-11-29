@@ -4,6 +4,7 @@ import { buildPeriodColumns } from "./UsageProviderChart";
 
 describe("buildPeriodColumns", () => {
   const days = ["2026-08-01", "2026-08-02", "2026-08-03"];
+
   const byDay = new Map([
     [
       "2026-08-01",

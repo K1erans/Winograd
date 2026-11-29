@@ -32,10 +32,15 @@ const sameSiteFromColumn = (
 ): ImportedCookie["sameSite"] => {
   // Schema 9 added the column with no default, so older rows carry NULL.
   if (value === null) return "unspecified";
+
   if (value === SAMESITE_LAX && rawValue === SAMESITE_NONE) return "unspecified";
+
   if (value === SAMESITE_NONE) return "no_restriction";
+
   if (value === SAMESITE_LAX) return "lax";
+
   if (value === SAMESITE_STRICT) return "strict";
+
   return "unspecified";
 };
 
@@ -50,6 +55,7 @@ const CookieRow = Schema.Struct({
   sameSite: Schema.NullOr(Schema.Number),
   rawSameSite: Schema.NullOr(Schema.Number),
 });
+
 const decodeCookieRows = Schema.decodeUnknownEffect(Schema.Array(CookieRow));
 
 /** Schema 16+ stores expiry in milliseconds; older schemas use seconds, which Electron expects. */
@@ -60,6 +66,7 @@ const decodeUserVersion = Schema.decodeUnknownEffect(Schema.Array(UserVersionRow
 
 const expiryToSeconds = (expiry: number, schemaVersion: number): number | undefined => {
   if (expiry <= 0) return undefined;
+
   return schemaVersion >= FIREFOX_EXPIRY_MILLISECONDS_SCHEMA ? Math.floor(expiry / 1000) : expiry;
 };
 
@@ -71,9 +78,11 @@ export const readFirefoxCookies = Effect.fn("FirefoxCookies.readFirefoxCookies")
       const sql = yield* SqlClient.SqlClient;
       const [versionRow] = yield* decodeUserVersion(yield* sql`pragma user_version`);
       const schemaVersion = versionRow?.user_version ?? 0;
+
       const hasRawSameSite =
         schemaVersion >= FIREFOX_RAW_SAMESITE_FIRST_SCHEMA &&
         schemaVersion <= FIREFOX_RAW_SAMESITE_LAST_SCHEMA;
+
       // Electron cannot represent Firefox containers/private windows; importing them would collapse distinct sessions.
       const raw = hasRawSameSite
         ? yield* sql`
@@ -87,12 +96,14 @@ export const readFirefoxCookies = Effect.fn("FirefoxCookies.readFirefoxCookies")
             from moz_cookies
            where originAttributes = ''
         `;
+
       return { rows: yield* decodeCookieRows(raw), schemaVersion };
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath, readonly: true })));
 
     return rows.map((row) => {
       const secure = row.isSecure === 1;
       const scope = cookieScope(row.host, row.path, secure);
+
       return {
         url: scope.url,
         name: row.name,

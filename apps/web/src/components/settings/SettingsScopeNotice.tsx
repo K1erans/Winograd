@@ -50,6 +50,7 @@ export function SettingsScopeNotice({
   const navigate = useNavigate({ from: "/settings" });
   const pathname = useRenderedSettingsPathname();
   const { environments } = useEnvironments();
+
   const environmentIcon = (environment: EnvironmentPresentation | undefined) =>
     environment ? (
       <EnvironmentMachineIcon
@@ -58,23 +59,28 @@ export function SettingsScopeNotice({
         className="size-4 shrink-0 text-muted-foreground"
       />
     ) : null;
+
   const choiceGroups =
     target === "checkout"
       ? groups.filter((group) => !search.project || group.projectKey === search.project)
       : [null];
+
   const projectGroups = projectScopeMenuGroups(groups, search);
+
   const renderChoices = (group: SidebarProjectSnapshot | null) => {
     const choices: ScopeChoice[] = group
       ? group.memberProjects.map((member) => {
           const environment = environments.find(
             (entry) => entry.environmentId === member.environmentId,
           );
+
           const { primary, secondary } = environment
             ? settingsScopeEnvironmentLabels(environment, environments)
             : {
                 primary: member.environmentLabel ?? gt("Environment"),
                 secondary: member.environmentId,
               };
+
           return {
             label: primary,
             secondary: [secondary, member.workspaceRoot].filter(Boolean).join(" · "),
@@ -111,6 +117,7 @@ export function SettingsScopeNotice({
               )
               .map((entry) => {
                 const { primary, secondary } = settingsScopeEnvironmentLabels(entry, environments);
+
                 return {
                   label: primary,
                   secondary: secondary || settingsScopeEnvironmentAddress(entry),
@@ -125,6 +132,7 @@ export function SettingsScopeNotice({
                 search: {},
               },
             ];
+
     return choices.map((choice) => (
       <button
         key={JSON.stringify(choice.search)}
@@ -164,6 +172,7 @@ export function SettingsScopeNotice({
       </button>
     ));
   };
+
   const notice = (
     <div className="space-y-3">
       <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">
@@ -182,5 +191,6 @@ export function SettingsScopeNotice({
       </div>
     </div>
   );
+
   return inline ? notice : <SettingsPageContainer>{notice}</SettingsPageContainer>;
 }

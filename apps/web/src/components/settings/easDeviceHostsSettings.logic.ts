@@ -36,6 +36,7 @@ export function updateEasDeviceHosts(
   if (remove) return hosts.filter((candidate) => candidate.id !== host.id);
   const existing = hosts.find((candidate) => candidate.id === host.id);
   const next = keepToken ? { ...host, accessToken: existing?.accessToken ?? "" } : host;
+
   return existing
     ? hosts.map((candidate) => (candidate.id === host.id ? next : candidate))
     : [...hosts, next];

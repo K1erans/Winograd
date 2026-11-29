@@ -32,13 +32,16 @@ test(
     await browser.emulateMedia({ colorScheme: "dark" });
     const project = await t3.project("colors", { "program.mjs": PROGRAM });
     const thread = await t3.thread({ project, title: "Colors", messages: ["hello"] });
+
     const read = (file: string) =>
       runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
+
           return yield* fs.readFileString(`${project}/${file}`);
         }).pipe(Effect.orElseSucceed(() => "")),
       );
+
     await t3.open(thread);
     await screen.getByRole("button", "Toggle terminal drawer").tap();
     const terminal = screen.getByLabel("Terminal input");
@@ -50,6 +53,7 @@ test(
           await terminal.focus();
           await browser.keyboard.type(`echo ready > '${project}/shell-ready'`);
           await browser.keyboard.press("Enter");
+
           return read("shell-ready");
         },
         { timeout: 30_000 },
@@ -72,14 +76,17 @@ test(
       const canvas = document
         .querySelector('[aria-label="Terminal input"]')!
         .parentElement!.querySelector("canvas")!;
+
       const context = canvas.getContext("2d")!;
       const at = (x: number, y: number) => [...context.getImageData(x, y, 1, 1).data];
+
       return {
         padding: at(canvas.width - 2, 1),
         row: at(canvas.width - 20, Math.floor(canvas.height / 2)),
         bottom: at(canvas.width - 2, canvas.height - 1),
       };
     });
+
     await browser.keyboard.type("x");
     const programBackground = [68, 85, 102, 255];
     expect(pixels).toEqual({

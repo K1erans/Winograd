@@ -16,11 +16,13 @@ it.each(plugins)("%s limits drive-path checks to the word containing each escape
   const pattern = /(?:^|\W)[A-Za-z]:(?:[\\/]\S*)?$/.source;
   const test = RegExp.prototype.test;
   let inspectedCharacters = 0;
+
   using _test = vi.spyOn(RegExp.prototype, "test").mockImplementation(function (
     this: RegExp,
     value: string,
   ) {
     if (this.source === pattern) inspectedCharacters += value.length;
+
     return test.call(this, value);
   });
 
@@ -40,6 +42,7 @@ it.each(plugins)(
   "%s preserves prose paths and ordinary escapes across whitespace boundaries",
   (_, plugin) => {
     const processor = unified().use(remarkParse).use(plugin);
+
     for (const whitespace of [" ", "\t", "\u00a0", "\u2003", "\u202f", "\ufeff"]) {
       const markdown = String.raw`Before${whitespace}C:\Users\me\_build${whitespace}\*literal\*`;
       expect(processor.parse(markdown)).toMatchObject({
@@ -83,11 +86,13 @@ it.each([
   [String.raw`C:\work\&amp;lt;\.t3\shot.png`, String.raw`C:\work\&lt;\.t3\shot.png`],
 ])("preserves separators and decodes references once in %s", (authored, expected) => {
   const parser = unified().use(remarkParse).use(remarkKeepWindowsPaths);
+
   for (const prefix of ["", "!"]) {
     expect(parser.parse(`${prefix}[shot](<${authored}>)`)).toMatchObject({
       children: [{ children: [{ url: expected }] }],
     });
   }
+
   expect(parser.parse(`[shot]: <${authored}>`)).toMatchObject({
     children: [{ type: "definition", url: expected }],
   });

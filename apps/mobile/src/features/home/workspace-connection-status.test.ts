@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { WorkspaceState } from "../../state/workspaceModel";
@@ -37,7 +38,7 @@ describe("workspace connection status", () => {
             ? []
             : [
                 {
-                  environmentId: "environment-2" as never,
+                  environmentId: EnvironmentId.make("environment-2"),
                   environmentLabel: "Sleeping laptop",
                   displayUrl: "",
                   isRelayManaged: false,
@@ -61,7 +62,7 @@ describe("workspace connection status", () => {
       connectionError: "Could not reach sleeping laptop",
       connectingEnvironments: [
         {
-          environmentId: "environment-2" as never,
+          environmentId: EnvironmentId.make("environment-2"),
           environmentLabel: "Sleeping laptop",
           displayUrl: "",
           isRelayManaged: false,

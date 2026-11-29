@@ -62,6 +62,7 @@ export function matchRestorableQueuedAttachment(input: {
   }>;
 }): { readonly attachment: ChatAttachment; readonly contextId: ComposerContextId } | null {
   if (input.sourceEnvironmentId !== input.environmentId) return null;
+
   const match = input.removedQueuedAttachments.find(
     ({ attachment, contextIds }) =>
       (isQueuedImageAttachment(attachment) || isQueuedFileAttachment(attachment)) &&
@@ -77,10 +78,13 @@ export function matchRestorableQueuedAttachment(input: {
         ),
       ),
   );
+
   if (!match || match.contextIds.length === 0) return null;
+
   const contextId =
     match.contextIds.find((candidate) => candidate === input.record.contextId) ??
     match.contextIds[0]!;
+
   return { attachment: match.attachment, contextId };
 }
 
@@ -88,12 +92,15 @@ export function matchRestorableQueuedAttachment(input: {
 export function discardQueuedEditDraft(target: ComposerThreadTarget): void {
   const store = useComposerDraftStore.getState();
   const draft = store.getComposerDraft(target);
+
   if (draft) {
     releaseDraftAttachments([...draft.images, ...draft.files]);
+
     for (const image of draft.images) {
       if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
     }
   }
+
   store.clearComposerContent(target);
   store.clearDraftThread(target);
 }
@@ -109,6 +116,7 @@ export function recoverQueuedMessageEdit(input: {
 }): "kept" | "discarded" | "clean" {
   const store = useComposerDraftStore.getState();
   const draft = store.getComposerDraft(input.editTarget);
+
   const strippedPrompt =
     draft && (input.existingAttachmentContextIds?.length ?? 0) > 0
       ? input.existingAttachmentContextIds!.reduce(
@@ -116,15 +124,19 @@ export function recoverQueuedMessageEdit(input: {
           draft.prompt,
         )
       : draft?.prompt;
+
   const recoveredDraft =
     draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt
       ? { ...draft, prompt: strippedPrompt }
       : draft;
+
   const modelSelection = draft?.activeProvider
     ? draft.modelSelectionByProvider[draft.activeProvider]
     : undefined;
+
   const modelChanged =
     modelSelection !== undefined && !Equal.equals(modelSelection, input.originalModelSelection);
+
   const recovery = resolveQueuedEditExit({
     editChanged:
       modelChanged ||
@@ -137,11 +149,14 @@ export function recoverQueuedMessageEdit(input: {
       composerDraftHasUserContent(recoveredDraft) &&
       !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)),
   });
+
   if (recovery === "kept") {
     if (draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt) {
       store.setPrompt(input.editTarget, strippedPrompt);
     }
+
     store.moveComposerContent(input.editTarget, input.threadTarget);
+
     if (modelChanged)
       store.setModelSelection(input.threadTarget, modelSelection, {
         explicit: true,
@@ -152,6 +167,7 @@ export function recoverQueuedMessageEdit(input: {
   } else {
     discardQueuedEditDraft(input.editTarget);
   }
+
   return recovery;
 }
 
@@ -165,18 +181,32 @@ export async function prepareQueuedEditAttachments(input: {
   readonly readImage: (file: File) => Promise<string>;
 }) {
   const files = input.files.length === 0 ? [] : await input.uploadFiles(input.files);
+
   if (files.length !== input.files.length)
     throw new Error(m(msg("Retry or remove failed uploads before saving.")));
+
   const images = await Promise.all(
-    input.images.map(async (image) => ({
-      type: "image" as const,
-      id: image.id,
-      name: image.name,
-      mimeType: image.mimeType,
-      sizeBytes: image.sizeBytes,
-      dataUrl: await input.readImage(image.file),
-      ...(image.source ? { source: image.source } : {}),
-    })),
+    input.images.map(async (image) =>
+      image.source
+        ? {
+            type: "image" as const,
+            id: image.id,
+            name: image.name,
+            mimeType: image.mimeType,
+            sizeBytes: image.sizeBytes,
+            dataUrl: await input.readImage(image.file),
+            source: image.source,
+          }
+        : {
+            type: "image" as const,
+            id: image.id,
+            name: image.name,
+            mimeType: image.mimeType,
+            sizeBytes: image.sizeBytes,
+            dataUrl: await input.readImage(image.file),
+          },
+    ),
   );
+
   return [...input.existingAttachments, ...images, ...files];
 }

@@ -26,6 +26,7 @@ import {
   PullRequestReviewOutcomeBadge,
   resolvePullRequestState,
 } from "./pullRequestPresentation";
+import { Predicate } from "effect";
 
 interface PullRequestLinkPreviewTarget {
   readonly environmentId: EnvironmentId;
@@ -57,6 +58,7 @@ export function PullRequestLinkPreview({
   const [open, setOpen] = useState(false);
   const previewActionsRef = useRef<PreviewCardPrimitive.Root.Actions | null>(null);
   const [resolvingClick, setResolvingClick] = useState(false);
+
   const previewQuery = useEnvironmentQuery(
     open
       ? pullRequestEnvironment.previewCard({
@@ -65,10 +67,12 @@ export function PullRequestLinkPreview({
         })
       : null,
   );
+
   // A link to a comment or commit shows that, read from the activity the panel shares.
   const namesSubject =
     parsePullRequestAnchor(originalUrl)?.kind === "timeline" ||
     pullRequestLinkCommit(originalUrl) !== null;
+
   const activityQuery = useEnvironmentQuery(
     open && namesSubject
       ? pullRequestEnvironment.activity({
@@ -77,16 +81,20 @@ export function PullRequestLinkPreview({
         })
       : null,
   );
+
   const subject =
     activityQuery.data === null ? null : pullRequestLinkSubject(originalUrl, activityQuery.data);
+
   const summary = useSharedPullRequestSummary(
     open ? target.environmentId : null,
     open ? target.input : null,
   );
+
   const readPreview = useAtomQueryRunner(pullRequestEnvironment.preview, {
     reportFailure: false,
     reportDefect: false,
   });
+
   const trigger =
     confirmBeforeOpen === true
       ? cloneElement(link, {
@@ -94,37 +102,54 @@ export function PullRequestLinkPreview({
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
             event.stopPropagation();
+
             if (resolvingClick) return;
             setOpen(false);
             setResolvingClick(true);
             void readPreview(target)
               .then(async (result) => {
                 if (isAtomCommandInterrupted(result)) return;
-                if (result._tag === "Success" && onOpenPullRequest?.(result.value.url)) return;
+
+                if (Predicate.isTagged(result, "Success") && onOpenPullRequest?.(result.value.url))
+                  return;
                 await onOpenFallback?.(originalUrl);
               })
-              .catch((error: unknown) => {
-                console.error("[pull-request-link-preview] failed to open link", error);
+              .catch((cause: unknown) => {
+                console.error("[pull-request-link-preview] failed to open link", cause);
               })
               .finally(() => setResolvingClick(false));
           },
         })
       : link;
+
   const preview = previewQuery.data;
   const card = preview ?? summary;
   const showCard = card !== null || (previewQuery.error !== null && fallback !== undefined);
   const showUrlTooltip = open && previewQuery.error !== null && !showCard;
+
   const state =
     card === null
       ? null
       : resolvePullRequestState({ state: card.state, isDraft: card.isDraft ?? false }, messages);
+
   const authorLabel =
     card?.author === null
       ? "ghost"
       : card?.author?.name && card.author.name !== card.author.login
         ? `${card.author.name} (@${card.author.login})`
         : (card?.author?.login ?? null);
+
   const createdAt = preview === null ? null : <RelativeTime timestamp={preview.createdAt} />;
+  let cardHeadline: ReactNode = null;
+
+  if (subject?.kind === "comment") cardHeadline = <LinkedComment subject={subject} />;
+  else if (subject?.kind === "commit") cardHeadline = <LinkedCommit commit={subject.commit} />;
+  else if (card !== null)
+    cardHeadline = (
+      <p className="mt-1 text-sm font-medium leading-snug text-foreground text-pretty">
+        {card.title}
+      </p>
+    );
 
   return (
     <PreviewCard open={open} onOpenChange={setOpen} actionsRef={previewActionsRef}>
@@ -159,15 +184,7 @@ export function PullRequestLinkPreview({
                     </span>
                   )}
                 </div>
-                {subject?.kind === "comment" ? (
-                  <LinkedComment subject={subject} />
-                ) : subject?.kind === "commit" ? (
-                  <LinkedCommit commit={subject.commit} />
-                ) : (
-                  <p className="mt-1 text-sm font-medium leading-snug text-foreground text-pretty">
-                    {card.title}
-                  </p>
-                )}
+                {cardHeadline}
                 {card.author === undefined || subject !== null ? null : (
                   <div className="mt-2 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                     <PullRequestActorAvatar actor={card.author} className="size-4" />
@@ -203,11 +220,13 @@ function LinkedComment({
   subject: Extract<ReturnType<typeof pullRequestLinkSubject>, { kind: "comment" }>;
 }) {
   const outcome = pullRequestReviewOutcome(subject.reviewState);
+
   const author = (
     <span className="min-w-0 truncate font-medium text-foreground">
       {actorLabel(subject.author)}
     </span>
   );
+
   return (
     <div className="mt-2 min-w-0">
       <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -242,6 +261,7 @@ function LinkedCommit({
   commit: Extract<ReturnType<typeof pullRequestLinkSubject>, { kind: "commit" }>["commit"];
 }) {
   const author = commit.authors?.[0];
+
   return (
     <div className="mt-2 min-w-0">
       <p className="text-sm font-medium leading-snug text-foreground text-pretty">

@@ -15,8 +15,10 @@ const entries: readonly ProjectEntry[] = [
   { path: "src", kind: "directory" },
   { path: "README.md", kind: "file" },
 ];
+
 const loadingDirectories: ReadonlySet<string> = new Set();
-const directory: {
+
+interface DirectoryEntriesStub {
   entries: readonly ProjectEntry[];
   load: () => Promise<void>;
   refresh: () => void;
@@ -25,7 +27,9 @@ const directory: {
   error: null;
   isPending: boolean;
   loadingDirectories: ReadonlySet<string>;
-} = {
+}
+
+const directory: DirectoryEntriesStub = {
   entries,
   load: () => Promise.resolve(),
   refresh: () => {},
@@ -35,6 +39,7 @@ const directory: {
   isPending: false,
   loadingDirectories,
 };
+
 const pathSearch = {
   entries: [],
   isPending: false,
@@ -44,19 +49,26 @@ const pathSearch = {
 };
 
 vi.mock("./useDirectoryEntries", () => ({ useDirectoryEntries: () => directory }));
+
 vi.mock("~/state/queries", () => ({ useProjectPathSearch: () => pathSearch }));
+
 vi.mock("~/fileContextMenu", () => ({
   useFileContextMenu: () => ({ buildItems: () => [], activate: () => Promise.resolve() }),
 }));
+
 const downloadFile = vi.fn();
+
 vi.mock("./useFileDownload", () => ({ useFileDownload: () => downloadFile }));
+
 vi.mock("~/hooks/useWorkspaceMutationRefresh", () => ({ useWorkspaceMutationRefresh: () => {} }));
 
 function findTreeRow(path: string): HTMLElement | null {
   for (const host of document.querySelectorAll("*")) {
     const row = host.shadowRoot?.querySelector<HTMLElement>(`[data-item-path="${path}"]`);
+
     if (row) return row;
   }
+
   return null;
 }
 
@@ -65,14 +77,17 @@ function findTreeScroller(): HTMLElement | null {
     const scroller = host.shadowRoot?.querySelector<HTMLElement>(
       "[data-file-tree-virtualized-scroll]",
     );
+
     if (scroller) return scroller;
   }
+
   return null;
 }
 
 function isTreeRowInView(path: string): boolean {
   const rowRect = findTreeRow(path)?.getBoundingClientRect();
   const scrollerRect = findTreeScroller()?.getBoundingClientRect();
+
   return (
     rowRect !== undefined &&
     scrollerRect !== undefined &&
@@ -84,11 +99,13 @@ function isTreeRowInView(path: string): boolean {
 function sizedContainer(): HTMLElement {
   const container = document.createElement("div");
   container.style.cssText = "display:flex;flex-direction:column;height:300px;width:300px";
+
   return container;
 }
 
 function withDirectoryListing(listing: readonly ProjectEntry[]): Disposable {
   directory.entries = listing;
+
   return {
     [Symbol.dispose]: () => {
       directory.entries = entries;
@@ -110,6 +127,7 @@ describe("FileBrowserPanel", () => {
         workspaceMutationId={null}
       />,
     );
+
     using _menu = { [Symbol.dispose]: () => dismissContextMenu() };
     using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
 
@@ -151,11 +169,13 @@ describe("FileBrowserPanel", () => {
     await userEvent.keyboard("{Shift>}{F10}{/Shift}");
     await expect.element(download).toHaveFocus();
     await userEvent.keyboard("{Escape}");
+    // SAFETY: tree rows render inside the file tree's shadow root.
     await vi.waitFor(() => expect((row.getRootNode() as ShadowRoot).activeElement).toBe(row));
   });
 
   it("dragging a file row carries a composer mention without opening it, and dragend releases it", async () => {
     const onOpenFile = vi.fn();
+
     await using _screen = await render(
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
@@ -167,6 +187,7 @@ describe("FileBrowserPanel", () => {
         workspaceMutationId={null}
       />,
     );
+
     await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
     const row = findTreeRow("README.md")!;
 
@@ -194,6 +215,7 @@ describe("FileBrowserPanel", () => {
 
   it("keeps an expanded folder open when a very large listing rebuilds the tree", async () => {
     using _listing = withDirectoryListing(entries);
+
     const renderPanel = () => (
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
@@ -205,6 +227,7 @@ describe("FileBrowserPanel", () => {
         workspaceMutationId={null}
       />
     );
+
     await using screen = await render(renderPanel());
     await vi.waitFor(() => expect(findTreeRow("src/")).not.toBeNull());
     findTreeRow("src/")!.click();
@@ -215,6 +238,7 @@ describe("FileBrowserPanel", () => {
       // Out of sort order, because inserting in order hides the cost of each insert.
       ...Array.from({ length: 2_000 }, (_, index): ProjectEntry => {
         const name = String((index * 7_919) % 2_000).padStart(4, "0");
+
         return { path: `src/generated-${name}`, kind: "directory" };
       }),
     ];
@@ -226,6 +250,7 @@ describe("FileBrowserPanel", () => {
 
   it("keeps the selected file through a very large listing without reopening it", async () => {
     const onOpenFile = vi.fn();
+
     const renderPanel = () => (
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
@@ -237,6 +262,7 @@ describe("FileBrowserPanel", () => {
         workspaceMutationId={null}
       />
     );
+
     using _listing = withDirectoryListing([...entries, { path: "src/aaa.ts", kind: "file" }]);
     await using screen = await render(renderPanel());
     await vi.waitFor(() =>
@@ -247,6 +273,7 @@ describe("FileBrowserPanel", () => {
       ...directory.entries,
       ...Array.from({ length: 2_000 }, (_, index): ProjectEntry => {
         const name = String((index * 7_919) % 2_000).padStart(4, "0");
+
         return { path: `src/generated-${name}.ts`, kind: "file" };
       }),
     ];
@@ -270,11 +297,13 @@ describe("FileBrowserPanel", () => {
         workspaceMutationId={null}
       />
     );
+
     using _listing = withDirectoryListing([
       ...entries,
       { path: "lib", kind: "directory" },
       { path: "lib/generated-existing.ts", kind: "file" },
     ]);
+
     await using screen = await render(renderPanel());
     const search = page.getByRole("searchbox", { name: "Search repo files" });
     await userEvent.fill(search, "generated-");
@@ -284,6 +313,7 @@ describe("FileBrowserPanel", () => {
       ...directory.entries,
       ...Array.from({ length: 2_000 }, (_, index): ProjectEntry => {
         const name = String((index * 7_919) % 2_000).padStart(4, "0");
+
         return { path: `src/generated-${name}.ts`, kind: "file" };
       }),
     ];
@@ -307,6 +337,7 @@ describe("FileBrowserPanel", () => {
         answersPanelFind
       />,
     );
+
     await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
     findTreeRow("README.md")!.focus();
 
@@ -316,6 +347,7 @@ describe("FileBrowserPanel", () => {
     const search = page.getByRole("searchbox", { name: "Search repo files" });
     await expect.element(search).toHaveFocus();
 
+    // SAFETY: the search field renders as an HTML input element.
     (search.element() as HTMLElement).blur();
     dispatchPreviewAction("find");
     await expect.element(search).toHaveFocus();
@@ -323,6 +355,7 @@ describe("FileBrowserPanel", () => {
 
   it("Escape in the file search clears it without closing the panel sheet", async () => {
     const onCloseSheet = vi.fn();
+
     await using _screen = await render(
       <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
         <FileBrowserPanel
@@ -336,8 +369,10 @@ describe("FileBrowserPanel", () => {
         />
       </RightPanelSheet>,
     );
+
     const search = page.getByRole("searchbox", { name: "Search repo files" });
     await userEvent.fill(search, "read");
+
     for (const composition of [
       { key: "Escape", isComposing: true, keyCode: 27 },
       { key: "Escape", isComposing: false, keyCode: 229 },
@@ -351,6 +386,7 @@ describe("FileBrowserPanel", () => {
       });
       await expect.element(search).toHaveValue("read");
     }
+
     expect(search.element().getAttribute("type")).toBe("text");
 
     await userEvent.keyboard("{Escape}");
@@ -379,6 +415,7 @@ describe("FileBrowserPanel", () => {
         workspaceMutationId={null}
       />
     );
+
     {
       await using _first = await render(panel());
       await vi.waitFor(() => expect(findTreeRow("src/")).not.toBeNull());
@@ -407,6 +444,7 @@ describe("FileBrowserPanel", () => {
       { path: "tests/edit/unit", kind: "directory" },
       { path: "tests/edit/unit/a.ts", kind: "file" },
     ];
+
     const panel = () => (
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
@@ -418,6 +456,7 @@ describe("FileBrowserPanel", () => {
         workspaceMutationId={null}
       />
     );
+
     using _listing = withDirectoryListing(chain.slice(0, 1));
     {
       await using screen = await render(panel());
@@ -426,10 +465,12 @@ describe("FileBrowserPanel", () => {
       await vi.waitFor(() =>
         expect(findTreeRow("tests/")!.getAttribute("aria-expanded")).toBe("true"),
       );
+
       for (const listed of [2, 3, 4]) {
         directory.entries = chain.slice(0, listed);
         await screen.rerender(panel());
       }
+
       await vi.waitFor(() => expect(findTreeRow("tests/edit/unit/a.ts")).not.toBeNull());
 
       findTreeRow("tests/edit/unit/")!.click();
@@ -460,10 +501,12 @@ describe("FileBrowserPanel", () => {
     const roots = Array.from({ length: 12 }, (_, index): ProjectEntry => {
       return { path: `d${String(index).padStart(2, "0")}`, kind: "directory" };
     });
+
     const listing = (parent: string, count: number) =>
       Array.from({ length: count }, (_, index): ProjectEntry => {
         return { path: `${parent}/f${String(index).padStart(3, "0")}.ts`, kind: "file" };
       });
+
     const renderPanel = (cwd: string) => (
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
@@ -475,6 +518,7 @@ describe("FileBrowserPanel", () => {
         workspaceMutationId={null}
       />
     );
+
     // The tree mounts empty and measures itself before the first listing arrives, as it does for real.
     async function renderRevealedPanel(cwd: string) {
       writeExpandedDirectories(`env-files:${cwd}`, ["d01/", "d01/sub/"]);
@@ -486,6 +530,7 @@ describe("FileBrowserPanel", () => {
       await screen.rerender(renderPanel(cwd));
       await vi.waitFor(() => expect(isTreeRowInView("d09/")).toBe(true));
       stack.move();
+
       return screen;
     }
 

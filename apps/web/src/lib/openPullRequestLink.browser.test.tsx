@@ -7,12 +7,16 @@ import { page } from "vite-plus/test/browser";
 import { act, render, stubGlobal } from "../../test/render";
 
 const state = vi.hoisted(() => ({ preview: vi.fn(), openLink: vi.fn() }));
+
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.preview }));
+
 vi.mock("../browser/useOpenLink", () => ({ useOpenLink: () => state.openLink }));
+
 vi.mock(import("../state/environments"), async (original) => ({
   ...(await original()),
   usePrimaryEnvironmentId: () => EnvironmentId.make("local"),
 }));
+
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readProjects: () => [project],
@@ -20,8 +24,10 @@ vi.mock("../state/entities", async (original) => ({
   readProject: () => project,
   readThreadShell: () => ({ projectId: "project", worktreePath: null }),
 }));
+
 vi.mock("../state/server", async (original) => {
   const { Atom } = await import("effect/reactivity");
+
   return {
     ...(await original<typeof import("../state/server")>()),
     environmentServerConfigsAtom: Atom.make(new Map([["local", {}]])),
@@ -38,6 +44,7 @@ import { useOpenChangeRequestLink } from "./openPullRequestLink";
 
 const environmentId = EnvironmentId.make("local");
 const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
+
 const project = {
   id: "project",
   environmentId,
@@ -53,12 +60,14 @@ const project = {
     },
   },
 };
+
 const commitUrl = `https://github.com/Effect-TS/effect/commit/${"a".repeat(40)}?plain=1#diff-original`;
 const pullRequestUrl = "https://github.com/Effect-TS/effect/pull/86";
 const pullRequestCommitUrl = `https://github.com/Effect-TS/effect/pull/1/commits/${"a".repeat(40)}`;
 
 function CommitLink({ url = commitUrl }: { url?: string }) {
   const open = useOpenChangeRequestLink(threadRef);
+
   return (
     <a href={url} onClick={(event) => open(event, url)}>
       Commit
@@ -68,6 +77,7 @@ function CommitLink({ url = commitUrl }: { url?: string }) {
 
 function IssuesPagePullRequestLink() {
   const open = useOpenChangeRequestLink(undefined, ISSUES_PANEL_REF);
+
   return (
     <a
       href={pullRequestUrl}
@@ -101,11 +111,13 @@ it.each([
   ["altKey", `${pullRequestCommitUrl}#diff-abcR5`],
 ] as const)("keeps %s clicks on %s native", async (modifier, url) => {
   setup();
+
   await using screen = await render(
     <AppAtomRegistryProvider>
       <CommitLink url={url} />
     </AppAtomRegistryProvider>,
   );
+
   const event = new MouseEvent("click", { bubbles: true, cancelable: true, [modifier]: true });
   const defaults: boolean[] = [];
   screen.container.addEventListener(
@@ -133,6 +145,7 @@ it.each(["system", "app"] as const)(
       browserLinkTarget,
     });
     using _desktop = stubGlobal("desktopBridge", undefined);
+
     await using screen = await render(
       <AppAtomRegistryProvider>
         <ToastProvider>
@@ -140,6 +153,7 @@ it.each(["system", "app"] as const)(
         </ToastProvider>
       </AppAtomRegistryProvider>,
     );
+
     using open = vi.spyOn(window, "open").mockReturnValue(null);
     await screen.getByRole("link", { name: "Commit" }).click();
     await expect
@@ -158,11 +172,13 @@ it("opens an available commit in the closed Diff pane without the pane resetting
   state.preview.mockResolvedValue(
     AsyncResult.success({ sources: [{ kind: "commit", headRef: sha }] }),
   );
+
   await using screen = await render(
     <AppAtomRegistryProvider>
       <CommitLink />
     </AppAtomRegistryProvider>,
   );
+
   await screen.getByRole("link", { name: "Commit" }).click();
   await vi.waitFor(() =>
     expect(useDiffPanelStore.getState().byThreadKey).toEqual({
@@ -173,12 +189,14 @@ it("opens an available commit in the closed Diff pane without the pane resetting
 
 it("opens a pull request linked on the Issues page beside its issues", async () => {
   setup();
+
   await using screen = await render(
     <AppAtomRegistryProvider>
       <IssuesPagePullRequestLink />
     </AppAtomRegistryProvider>,
     { router: "/issues" },
   );
+
   await screen.getByRole("link", { name: "Pull request" }).click();
   expect(
     useRightPanelStore.getState().byThreadKey[scopedThreadKey(ISSUES_PANEL_REF)],

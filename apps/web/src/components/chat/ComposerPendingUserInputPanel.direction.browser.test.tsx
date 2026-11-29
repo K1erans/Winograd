@@ -2,6 +2,7 @@ import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 vi.mock(import("../ChatMarkdown"), () => ({
+  // SAFETY: the panel passes only text to the markdown renderer.
   default: (({ text }: { text: string }) => <p>{text}</p>) as never,
 }));
 

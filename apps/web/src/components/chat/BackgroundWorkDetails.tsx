@@ -33,7 +33,9 @@ function RemoteSubagentOpenButton(props: {
 }) {
   const opener = useLinkedThreadOpener(props.parentRef, props.remoteChild, props.title);
   const trigger = useSideThreadTrigger();
+
   if (!opener) return null;
+
   return (
     <Button
       size="sm"
@@ -59,6 +61,7 @@ export function BackgroundWorkDetails(props: {
   readonly onOpenThread: (threadId: ThreadId) => void;
 }) {
   const gt = useGT();
+
   const kindLabel = (kind: string) => {
     switch (kind) {
       case "subagent":
@@ -73,9 +76,11 @@ export function BackgroundWorkDetails(props: {
         return kind.replaceAll("_", " ");
     }
   };
+
   const [open, setOpen] = useState(false);
   const streamsOutput = useCommandOutputStreaming(props.environmentId);
   const parentRef = scopeThreadRef(props.environmentId, props.threadId);
+
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={<InlineButton />}>
@@ -96,22 +101,29 @@ export function BackgroundWorkDetails(props: {
                     (task.nativeItemId ?? task.taskId)
                   : candidate.id === task.itemId,
               );
+
               const command =
                 task.command ?? (item?.type === "command_execution" ? item.input : undefined);
+
               const description = task.description?.trim();
+
               const title =
                 description && description !== command?.trim()
                   ? description
                   : command
                     ? gt("Command", { $context: "title of a background shell command" })
                     : kindLabel(task.kind);
+
               const itemId =
                 task.itemId ?? (item?.type === "command_execution" ? item.id : undefined);
+
               const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
+
               const remoteChild =
                 task.kind === "subagent" && item?.type === "subagent"
                   ? item.remoteChild
                   : undefined;
+
               return (
                 <section key={task.taskId} className="space-y-2 text-sm">
                   <div className="flex items-baseline justify-between gap-3">

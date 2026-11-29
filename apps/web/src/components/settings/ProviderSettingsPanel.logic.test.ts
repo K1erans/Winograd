@@ -17,6 +17,7 @@ describe("buildProviderInstanceOverridePatch", () => {
 
   it("writes the same choice to every checkout of the project", () => {
     const siblingId = ProjectId.make("project-a-worktree");
+
     const settings: Pick<ServerSettings, "projectSettingsOverrides"> = {
       projectSettingsOverrides: {
         [siblingId]: { newWorktreesStartFromOrigin: true },

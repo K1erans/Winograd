@@ -14,9 +14,12 @@ import { msg } from "gt-react-native";
 import type { PullRequestListControls } from "../../persistence/mobile-preferences";
 import { compareTimestamps } from "../../lib/time";
 import { m, type MessageResolver } from "../../i18n/messages";
+import { Match, type Types } from "effect";
 
 export const PR_LIST_PAGE_SIZE = 30;
+
 export type { PullRequestListControls } from "../../persistence/mobile-preferences";
+
 export const DEFAULT_PR_LIST_CONTROLS: PullRequestListControls = {
   state: "open",
   involvement: "all",
@@ -54,6 +57,7 @@ export function pullRequestProjectChoices<
   const isSelected = (project: Project) =>
     project.id === input.controls.projectId &&
     project.environmentId === input.controls.projectEnvironmentId;
+
   return pullRequestFilterProjects(
     projects.filter(
       (project) =>
@@ -105,32 +109,38 @@ export const EMPTY_PULL_REQUEST_STATS_CACHE: PullRequestStatsCache = {
  * to refresh: one can still be fresh and would otherwise answer the row's next read with the old
  * counts.
  */
+export interface PullRequestStatsUpdate {
+  readonly cache: PullRequestStatsCache;
+  readonly refresh: readonly PullRequestListStatsInput[];
+}
+
 export function withListedPullRequests(
   cache: PullRequestStatsCache,
   entries: readonly Pick<
     PullRequestListEntry,
     "projectId" | "repository" | "number" | "updatedAt"
   >[],
-): {
-  readonly cache: PullRequestStatsCache;
-  readonly refresh: readonly PullRequestListStatsInput[];
-} {
+): PullRequestStatsUpdate {
   const moved = entries.filter(
     (entry) => cache.updatedAt.get(pullRequestStatKey(entry)) !== entry.updatedAt,
   );
+
   if (!moved.length) return { cache, refresh: [] };
   const stats = new Map(cache.stats);
   const answeredBy = new Map(cache.answeredBy);
   const updatedAt = new Map(cache.updatedAt);
   const refresh = new Set<PullRequestListStatsInput>();
+
   for (const entry of moved) {
     const key = pullRequestStatKey(entry);
     const query = answeredBy.get(key);
+
     if (query) refresh.add(query);
     stats.delete(key);
     answeredBy.delete(key);
     updatedAt.set(key, entry.updatedAt);
   }
+
   return { cache: { stats, answeredBy, updatedAt }, refresh: [...refresh] };
 }
 
@@ -141,10 +151,12 @@ export function withAnsweredPullRequestStats(
 ): PullRequestStatsCache {
   const stats = new Map(cache.stats);
   const answeredBy = new Map(cache.answeredBy);
+
   for (const row of answered) {
     stats.set(pullRequestStatKey(row), row);
     answeredBy.set(pullRequestStatKey(row), input);
   }
+
   return { ...cache, stats, answeredBy };
 }
 
@@ -164,15 +176,21 @@ export function withShownPullRequestStats(
       stats.map((row) => [`${environmentId}:${pullRequestStatKey(row)}`, row] as const),
     ),
   );
+
   if (!shown.size) return entries;
   let changed = false;
+
   const next = entries.map((entry) => {
     const stat = shown.get(`${entry.environmentId}:${pullRequestStatKey(entry)}`);
+
     if (!stat || entry.additions + entry.deletions !== 0) return entry;
+
     if (stat.additions + stat.deletions === 0) return entry;
     changed = true;
+
     return { ...entry, additions: stat.additions, deletions: stat.deletions };
   });
+
   return changed ? next : entries;
 }
 
@@ -219,14 +237,18 @@ export function mergeEnvironmentPullRequestPages(
   const localSearchHosts = new Set<string>();
   const entries: EnvironmentPullRequestListEntry[] = [];
   const errors = [];
+
   for (const { environmentId, pages } of sources) {
     entries.push(...pages.entries.map((entry) => ({ ...entry, environmentId })));
+
     for (const [host, viewer] of Object.entries(pages.head.viewers))
       viewers[`${environmentId} ${host}`] = viewer;
+
     for (const provider of pages.head.providers)
       if (!provider.searchesOnHost) localSearchHosts.add(`${environmentId} ${provider.host}`);
     errors.push(...pages.head.errors.map((error) => ({ ...error, environmentId })));
   }
+
   return {
     entries,
     viewers,
@@ -241,11 +263,14 @@ export function mergePullRequestListEntries(
   incoming: readonly PullRequestListEntry[],
 ) {
   const entries = new Map(previous.map((entry) => [pullRequestListKey(entry), entry]));
+
   for (const entry of incoming) {
     const key = pullRequestListKey(entry);
     const held = entries.get(key);
+
     if (!held || (entry.observedAt ?? 0) >= (held.observedAt ?? 0)) entries.set(key, entry);
   }
+
   return [...entries.values()].sort((a, b) => compareTimestamps(b.updatedAt, a.updatedAt));
 }
 
@@ -263,6 +288,7 @@ export function pullRequestListHead(
   head: PullRequestListResult,
 ): PullRequestListPages {
   if (previous?.head === head) return previous;
+
   return previous?.continued
     ? { ...previous, head, entries: mergePullRequestListEntries(previous.entries, head.entries) }
     : {
@@ -291,6 +317,7 @@ export function patchPullRequestListEntry(
   observedAt: number,
 ): PullRequestListPages | null {
   const pages = shownPullRequestListPages(recorded, head);
+
   return (
     pages && {
       ...pages,
@@ -308,14 +335,19 @@ export function pullRequestListInput(
   query: string,
 ): PullRequestListInput {
   const parsed = parsePullRequestQuery(query);
-  return {
+
+  const input: Types.Mutable<PullRequestListInput> = {
     state: controls.state,
     involvement: controls.involvement,
     filters: { ...controls.filters, ...parsed.filters },
     limit: PR_LIST_PAGE_SIZE,
-    ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
-    ...(parsed.text ? { query: parsed.text } : {}),
   };
+
+  if (controls.projectId) input.projectId = ProjectId.make(controls.projectId);
+
+  if (parsed.text) input.query = parsed.text;
+
+  return input;
 }
 
 export function nextPullRequestListInput(
@@ -324,6 +356,7 @@ export function nextPullRequestListInput(
 ): PullRequestListInput | null {
   if (Object.keys(pages.nextCursors).length)
     return { ...input, limit: PR_LIST_PAGE_SIZE, cursors: pages.nextCursors };
+
   return pages.truncated && pages.limit < 500
     ? { ...input, limit: Math.min(pages.limit + PR_LIST_PAGE_SIZE, 500) }
     : null;
@@ -359,6 +392,7 @@ export function pullRequestFilterChoices(input: {
 }): readonly string[] {
   const needle = input.query.trim().toLowerCase();
   const loaded = input.suggestions.filter((value) => value.toLowerCase().includes(needle));
+
   return distinctIgnoringCase([
     ...input.selected,
     // Loaded matches alone could fill the list, so the host's answers get room after the first half.
@@ -371,10 +405,13 @@ export function pullRequestFilterChoices(input: {
 /** Each value once whatever its case; the first spelling wins. Hosts match labels and logins that way. */
 export function distinctIgnoringCase(values: readonly string[]) {
   const seen = new Set<string>();
+
   return values.filter((value) => {
     const key = value.toLowerCase();
+
     if (seen.has(key)) return false;
     seen.add(key);
+
     return true;
   });
 }
@@ -404,13 +441,16 @@ export function pullRequestListFacets(entries: readonly PullRequestListEntry[]) 
 /** Each label's dot color by lowercased name; the first usable color a name carries wins. */
 export function pullRequestLabelColors(
   labels: readonly { readonly name: string; readonly color: string | null }[],
-): Readonly<Record<string, string>> {
+) {
   const colors: Record<string, string> = {};
+
   for (const label of labels) {
     const key = label.name.toLowerCase();
     const color = pullRequestLabelColor(label.color);
+
     if (color && !(key in colors)) colors[key] = color;
   }
+
   return colors;
 }
 
@@ -428,55 +468,76 @@ export function filterPullRequestList<
   const parsed = parsePullRequestQuery(query);
   const words = parsed.text.toLowerCase().split(/\s+/).filter(Boolean);
   const filters = { ...controls.filters, ...parsed.filters };
+
   const filtered = entries.filter((entry) => {
     if (controls.state !== "all" && entry.state !== controls.state) return false;
+
     if (controls.projectId && entry.projectId !== controls.projectId) return false;
+
     if (controls.projectEnvironmentId && entry.environmentId !== controls.projectEnvironmentId)
       return false;
     const viewerKey = entry.environmentId ? `${entry.environmentId} ${entry.host}` : entry.host;
     const viewer = viewers[viewerKey];
+
     if (controls.involvement === "reviewing" && !entry.viewerReviewRequested) return false;
+
     if (
       controls.involvement === "authored" &&
       (!viewer || normalize(entry.author?.login ?? "") !== normalize(viewer))
     )
       return false;
+
     if ((filters.draft === "only" && !entry.isDraft) || (filters.draft === "hide" && entry.isDraft))
       return false;
+
     if (filters.author) {
       const author = resolvePullRequestAuthorFilter(filters.author, viewer);
+
       if (normalize(entry.author?.login ?? "") !== normalize(author)) return false;
     }
+
     if (filters.review && entry.reviewDecision && entry.reviewDecision !== filters.review)
       return false;
+
     if (filters.review === "none" && entry.reviewDecision) return false;
+
     if (filters.checks && entry.checksState && entry.checksState !== filters.checks) return false;
     const labels = new Set(entry.labels.map((label) => normalize(label.name)));
+
     if (filters.labels?.some((group) => !group.some((label) => labels.has(normalize(label)))))
       return false;
+
     if (filters.excludedLabels?.some((label) => labels.has(normalize(label)))) return false;
+
     if (words.length && localSearchHosts.has(viewerKey)) {
       const text =
         `${entry.repository} #${entry.number} ${entry.title} ${entry.author?.login ?? ""} ${entry.headBranch} ${entry.baseBranch} ${entry.labels.map((label) => label.name).join(" ")}`.toLowerCase();
+
       if (!words.every((word) => text.includes(word))) return false;
     }
+
     return true;
   });
+
   const reachable = (entry: Entry) =>
     !connectedEnvironmentIds ||
     (entry.environmentId !== undefined && connectedEnvironmentIds.has(entry.environmentId));
+
   const unique = new Map<string, Entry>();
+
   for (const entry of filtered) {
     const key = pullRequestListKey(entry);
     const held = unique.get(key);
+
     if (!held || (!reachable(held) && reachable(entry))) unique.set(key, entry);
   }
+
   return [...unique.values()].sort((a, b) =>
-    controls.sort === "created"
-      ? compareTimestamps(b.createdAt, a.createdAt)
-      : controls.sort === "oldest"
-        ? compareTimestamps(a.updatedAt, b.updatedAt)
-        : compareTimestamps(b.updatedAt, a.updatedAt),
+    Match.value(controls.sort).pipe(
+      Match.when("created", () => compareTimestamps(b.createdAt, a.createdAt)),
+      Match.when("oldest", () => compareTimestamps(a.updatedAt, b.updatedAt)),
+      Match.orElse(() => compareTimestamps(b.updatedAt, a.updatedAt)),
+    ),
   );
 }
 
@@ -491,6 +552,7 @@ export function pullRequestListReviewStatus(
       icon: "person.fill.xmark",
       tint: "accent-danger-foreground",
     } as const;
+
   if (entry.reviewDecision === "approved")
     return {
       label: resolve(msg("Approved", { $context: "review status badge" })),
@@ -498,6 +560,7 @@ export function pullRequestListReviewStatus(
       icon: "person.fill.checkmark",
       tint: "accent-adaptive-emerald-600-400",
     } as const;
+
   if (entry.viewerReviewRequested)
     return {
       label: resolve(msg("Your review")),
@@ -505,6 +568,7 @@ export function pullRequestListReviewStatus(
       icon: "person.badge.clock",
       tint: "accent-warning-foreground",
     } as const;
+
   if (entry.reviewDecision === "review-required")
     return {
       label: resolve(msg("Review", { $context: "review status badge: review required" })),
@@ -512,6 +576,7 @@ export function pullRequestListReviewStatus(
       icon: "person.badge.clock",
       tint: "accent-icon-muted",
     } as const;
+
   return null;
 }
 
@@ -529,5 +594,6 @@ export function pullRequestListDiffStatsLabel(
 
 export function pullRequestLabelColor(color: string | null) {
   const hex = color?.replace(/^#/, "");
+
   return hex && /^[\da-f]{6}$/i.test(hex) ? `#${hex}` : null;
 }

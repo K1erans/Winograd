@@ -93,6 +93,7 @@ export function ThreadDetailsControl({
       },
     ),
   });
+
   if (!panel) {
     return (
       <Button
@@ -106,6 +107,7 @@ export function ThreadDetailsControl({
       </Button>
     );
   }
+
   return control;
 }
 
@@ -119,6 +121,7 @@ export function ThreadDetailsMoreButton({
   onToggle: () => void;
 }) {
   const Icon = expanded ? ChevronUpIcon : ChevronDownIcon;
+
   return (
     <ThreadDetailsControl
       variant="ghost"

@@ -17,9 +17,11 @@ vi.hoisted(() => {
   const NodeModule = process.getBuiltinModule("node:module");
   const NodeEvents = process.getBuiltinModule("node:events");
   const require = NodeModule.createRequire(import.meta.url);
+
   const electronPath = NodeModule.createRequire(require.resolve("electron-updater")).resolve(
     "electron",
   );
+
   const electronModule = new NodeModule.Module(electronPath);
   electronModule.filename = electronPath;
   electronModule.loaded = true;
@@ -38,6 +40,7 @@ vi.hoisted(() => {
 
 import * as ElectronUpdater from "./ElectronUpdater.ts";
 
+// SAFETY: CommonJS require("node:child_process") returns the built-in Node module with spawn.
 const childProcess = NodeModule.createRequire(import.meta.url)("node:child_process") as {
   spawn: (
     command: string,
@@ -90,9 +93,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
                 ["-c", 'exec 7</dev/null; exec "$@"', "leaky-parent", command, ...args],
                 options,
               );
+
               child.once("exit", () => Deferred.doneUnsafe(relaunched, Effect.void));
+
               return child;
             };
+
             NodeModule.syncBuiltinESMExports();
           }),
           () =>

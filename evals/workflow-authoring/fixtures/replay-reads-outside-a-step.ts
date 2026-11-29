@@ -10,7 +10,9 @@ export default [
     Effect.fn(function* (payload) {
       const time = Date.now();
       const signal = yield* wait("go", { returns: Schema.String });
+
       if (Option.isNone(signal)) return yield* stop("no signal");
+
       return `${payload.label}:${time}:${signal.value}`;
     }),
   ),

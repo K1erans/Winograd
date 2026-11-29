@@ -27,6 +27,7 @@ export function useTextFieldSpeech(input: {
     latest.current = input;
   });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+
   const speech = useEnvironmentSpeechInput({
     environmentId: input.environmentId,
     projectId: input.projectId,
@@ -36,6 +37,7 @@ export function useTextFieldSpeech(input: {
     readDraft: () => {
       const field = latest.current.textareaRef.current;
       const cursor = field?.selectionStart ?? latest.current.text.length;
+
       return {
         text: field?.value ?? latest.current.text,
         selection: { start: cursor, end: field?.selectionEnd ?? cursor },
@@ -45,12 +47,14 @@ export function useTextFieldSpeech(input: {
       latest.current.onTextChange(text);
       window.requestAnimationFrame(() => {
         const field = latest.current.textareaRef.current;
+
         if (!field) return;
         field.focus({ preventScroll: true });
         field.setSelectionRange(selection.start, selection.end);
       });
     },
   });
+
   const shortcutLabel = useDictationShortcut({
     keybindings,
     speech,
@@ -59,6 +63,7 @@ export function useTextFieldSpeech(input: {
     modelPickerOpen: false,
     targetRef: input.textareaRef,
   });
+
   return { ...speech, shortcutLabel };
 }
 

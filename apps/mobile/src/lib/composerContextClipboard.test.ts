@@ -6,6 +6,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
+import { AsyncResult } from "effect/reactivity";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -21,44 +22,61 @@ const mocks = vi.hoisted(() => ({
   dispose: vi.fn(),
   sequence: 0,
 }));
+
 vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
+
 vi.mock("expo-file-system", () => ({
   File: class {
     size = 42;
   },
 }));
-vi.mock("../state/atom-registry", () => ({
-  appAtomRegistry: {
-    get: (atom: unknown) =>
-      atom === "environments"
-        ? []
-        : { _tag: "Some", value: { httpBaseUrl: "https://source.example" } },
-  },
-}));
+
+vi.mock("../state/atom-registry", async () => {
+  const Option = await import("effect/Option");
+
+  return {
+    appAtomRegistry: {
+      get: (atom: string) =>
+        atom === "environments" ? [] : Option.some({ httpBaseUrl: "https://source.example" }),
+    },
+  };
+});
+
 vi.mock("../state/workspace", () => ({
   workspaceConnections: { environmentsAtom: "environments" },
 }));
+
 vi.mock("../state/session", () => ({
   environmentSession: { preparedConnectionValueAtom: vi.fn() },
 }));
-vi.mock("../state/assets", () => ({ assetEnvironment: { createUrl: (value: unknown) => value } }));
-vi.mock("../state/threads", () => ({
-  environmentThreadShells: { threadShellAtom: (value: unknown) => value },
+
+vi.mock("../state/assets", () => ({
+  assetEnvironment: { createUrl: <Value>(value: Value) => value },
 }));
+
+vi.mock("../state/threads", () => ({
+  environmentThreadShells: { threadShellAtom: <Value>(value: Value) => value },
+}));
+
 vi.mock("../state/use-composer-drafts", () => ({
   waitForComposerDraftsLoaded: async () => {},
   findLocalComposerClipboardAttachment: mocks.local,
 }));
+
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   executeAtomQuery: mocks.execute,
   squashAtomCommandFailure: () => new Error("offline"),
 }));
+
 vi.mock("./attachmentDownload", () => ({ downloadAttachmentForPreview: mocks.download }));
+
 vi.mock("./localAttachmentPreview", () => ({ loadLocalAttachmentPreview: mocks.preview }));
+
 vi.mock("./composerImages", () => ({
   persistComposerAttachmentFile: mocks.persist,
   removePersistedComposerAttachmentFile: mocks.remove,
 }));
+
 vi.mock("./uuid", () => ({ uuidv4: () => `import-${++mocks.sequence}` }));
 
 import { importComposerContextClipboard } from "./composerContextClipboard";
@@ -81,6 +99,7 @@ const image = {
     accessibleText: "Downloads",
   },
 };
+
 const terminal = {
   version: 1 as const,
   kind: "terminal" as const,
@@ -92,6 +111,7 @@ const terminal = {
   lineEnd: 1,
   text: "Build failed",
 };
+
 const clipboard = {
   text: "![Checkout](t3-context://v1/image/image-source) [Build](t3-context://v1/terminal/terminal-source)",
   fragment: encodeComposerContextFragment({
@@ -111,6 +131,7 @@ const localThread = {
   threadId: ThreadId.make("local-thread"),
   title: "Local discussion",
 };
+
 const foreignThread = {
   ...localThread,
   contextId: ComposerContextId.make("thread_foreign-thread"),
@@ -119,7 +140,9 @@ const foreignThread = {
   threadId: ThreadId.make("foreign-thread"),
   title: "Remote discussion",
 };
+
 const mixedRecords = [foreignThread, localThread, terminal, image];
+
 const mixedClipboard = {
   text: `Compare these findings: ${mixedRecords.map(formatComposerContextReference).join(" ")} before changing anything.`,
   fragment: encodeComposerContextFragment({
@@ -142,7 +165,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.sequence = 0;
   mocks.local.mockReturnValue(undefined);
-  mocks.execute.mockResolvedValue({ _tag: "Success", value: { relativeUrl: "/assets/source" } });
+  mocks.execute.mockResolvedValue(AsyncResult.success({ relativeUrl: "/assets/source" }));
   mocks.download.mockResolvedValue({ uri: "file:///download.png", dispose: mocks.dispose });
   mocks.persist.mockResolvedValue("file:///owned.png");
   mocks.remove.mockResolvedValue(undefined);
@@ -150,6 +173,7 @@ beforeEach(() => {
 
 describe("mobile context clipboard imports", () => {
   it("copies original bytes and rewrites file bindings using a signal without throwIfAborted", async () => {
+    // SAFETY: the import only reads `aborted`, which is the point of this signal without throwIfAborted.
     const signal = { aborted: false } as AbortSignal;
     const result = await importComposerContextClipboard(clipboard, 0, signal);
     expect(result?.failures).toEqual([]);
@@ -180,6 +204,7 @@ describe("mobile context clipboard imports", () => {
     const controller = new AbortController();
     mocks.persist.mockImplementationOnce(async () => {
       controller.abort();
+
       return "file:///owned.png";
     });
     await expect(importComposerContextClipboard(clipboard, 0, controller.signal)).rejects.toThrow(
@@ -192,6 +217,7 @@ describe("mobile context clipboard imports", () => {
   it("releases its files if cancelled after the last copy finishes", async () => {
     const controller = new AbortController();
     mocks.dispose.mockImplementationOnce(() => controller.abort());
+
     const imageOnly = {
       text: "![Checkout](t3-context://v1/image/image-source)",
       fragment: encodeComposerContextFragment({
@@ -201,6 +227,7 @@ describe("mobile context clipboard imports", () => {
       })!,
       html: "",
     };
+
     await expect(importComposerContextClipboard(imageOnly, 0, controller.signal)).rejects.toThrow(
       "cancelled",
     );
@@ -234,6 +261,7 @@ describe("mobile context clipboard imports", () => {
       COMPOSER_CONTEXT_MAX_RECORDS - 3,
       EnvironmentId.make("destination"),
     );
+
     expect(result).not.toBeNull();
     expect(result!.context.records).toEqual([
       { ...localThread, contextId: expect.any(String) },
@@ -285,6 +313,7 @@ describe("mobile context clipboard imports", () => {
   // regression: #18322 don't send or paste attached threads a machine can't read
   it("reports foreign threads and failed files together while keeping the rest of a paste", async () => {
     mocks.download.mockRejectedValueOnce(new Error("source disconnected"));
+
     const result = await importComposerContextClipboard(
       mixedClipboard,
       0,
@@ -292,6 +321,7 @@ describe("mobile context clipboard imports", () => {
       0,
       EnvironmentId.make("destination"),
     );
+
     expect(result).not.toBeNull();
     expect(result!.context.records).toEqual([
       { ...localThread, contextId: expect.any(String) },
@@ -324,6 +354,7 @@ describe("mobile context clipboard imports", () => {
       EnvironmentId.make("destination"),
       new Map([[foreignThread.environmentId, "Source"]]),
     );
+
     expect(result!.skippedThreads).toEqual([]);
     expect(result!.context.records.filter((record) => record.kind === "thread")).toEqual([
       { ...foreignThread, contextId: expect.any(String) },
@@ -337,6 +368,7 @@ describe("mobile context clipboard imports", () => {
       0,
       new AbortController().signal,
     );
+
     expect(result).not.toBeNull();
     expect(result!.context.records).toEqual([
       { ...foreignThread, contextId: expect.any(String) },
@@ -356,6 +388,7 @@ describe("mobile context clipboard imports", () => {
       "https://app.t3.codes/threads/destination/local-thread",
       "<t3-thread://v2/source/foreign-thread>",
     ].join(" ");
+
     const result = await importComposerContextClipboard(
       { text, fragment: "", html: "" },
       0,
@@ -363,6 +396,7 @@ describe("mobile context clipboard imports", () => {
       0,
       EnvironmentId.make("destination"),
     );
+
     const [record] = result!.context.records;
     expect(record).toMatchObject({
       kind: "thread",

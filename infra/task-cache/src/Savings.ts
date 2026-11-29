@@ -49,6 +49,7 @@ export class Savings extends Context.Service<
 
 const make = Effect.gen(function* () {
   const database = yield* Database;
+
   const record = Effect.fn("TaskCache.persistSavings")(function* (
     summary: typeof Summary.Type,
     developer: string,
@@ -104,6 +105,7 @@ const make = Effect.gen(function* () {
         ).all<Totals>(),
       catch: (cause) => new SavingsError({ operation: "read", cause }),
     });
+
     yield* Effect.forEach(rows.results, (row) =>
       Effect.annotateCurrentSpan({
         "developer.id": row.developer,
@@ -134,6 +136,7 @@ const make = Effect.gen(function* () {
       catch: (cause) => new SavingsError({ operation: "cleanup", cause }),
     });
   });
+
   return Savings.of({ record, emitTotals, cleanup });
 });
 

@@ -18,13 +18,18 @@ import {
   niriConfigIncludes,
   type CaptureConfigFormat,
 } from "./captureConfigEdit.ts";
+import { Match, Predicate } from "effect";
 
 const execute = (file: string, args: string[], options: { timeout: number; maxBuffer: number }) =>
   NodeUtil.promisify(NodeChildProcess.execFile)(file, args, options);
+
 const MAX_BYTES = 1024 * 1024;
 const MAX_FILES = 64;
+
 type Target = { desktop: "niri" | "hyprland"; path: string; appId: string };
+
 type Snapshot = Awaited<ReturnType<typeof readSnapshot>>;
+
 const decodeHyprlandBindings = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Array(
@@ -47,18 +52,24 @@ export function niriCaptureConfigPath(home: string, env = process.env) {
 
 async function readSnapshot(path: string) {
   const resolvedPath = await NodeFSP.realpath(path);
+
   const file = await NodeFSP.open(
     resolvedPath,
     NodeFS.constants.O_RDONLY | NodeFS.constants.O_NONBLOCK | NodeFS.constants.O_NOFOLLOW,
   );
+
   try {
     const stat = await file.stat();
+
     if (!stat.isFile() || stat.size > MAX_BYTES)
       throw new Error("Choose a config file smaller than 1 MB.");
     const bytes = await file.readFile();
+
     if (bytes.length > MAX_BYTES) throw new Error("Choose a config file smaller than 1 MB.");
     const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+
     if (text.includes("\0")) throw new Error("Choose a text config file.");
+
     return { path, resolvedPath, text, bytes, stat };
   } finally {
     await file.close();
@@ -84,10 +95,12 @@ const defaultTools = {
     ),
   reloadHyprland: async () => {
     await execute("hyprctl", ["reload"], { timeout: 5000, maxBuffer: 64 * 1024 });
+
     const errors = await execute("hyprctl", ["configerrors"], {
       timeout: 5000,
       maxBuffer: 64 * 1024,
     });
+
     if (errors.stdout.trim()) throw new Error("Hyprland reported config errors.");
   },
 };
@@ -113,11 +126,13 @@ export class CaptureShortcutConfig {
 
   private async checkHyprlandKeys(appId: string, shortcut: string) {
     const keys = captureConfigKeys(shortcut);
+
     const bindings = await this.tools.hyprlandBindings().catch(() => {
       throw new Error(
         "Couldn't check Hyprland's current shortcuts. Try again from your Hyprland session.",
       );
     });
+
     if (
       bindings.some(
         (binding) =>
@@ -135,23 +150,32 @@ export class CaptureShortcutConfig {
   ): Promise<DesktopCaptureConfigPreview> {
     if (this.applying) throw new Error("Wait for the current config change to finish.");
     this.pending = undefined;
+
     const root = await readSnapshot(target.path).catch(() => {
       throw new Error("Couldn't read your settings file. Choose a different file in Advanced.");
     });
+
     if (root.stat.uid !== process.getuid?.() || /\/omarchy\/default\//.test(root.resolvedPath))
       throw new Error("Choose your own config, not system or Omarchy defaults.");
+
     const format: CaptureConfigFormat =
       target.desktop === "niri"
         ? "niri"
         : target.path.endsWith(".lua")
           ? "hyprland-lua"
           : "hyprland";
+
     if (
       !target.path.endsWith(
-        format === "niri" ? ".kdl" : format === "hyprland-lua" ? ".lua" : ".conf",
+        Match.value(format).pipe(
+          Match.when("niri", () => ".kdl"),
+          Match.when("hyprland-lua", () => ".lua"),
+          Match.orElse(() => ".conf"),
+        ),
       )
     )
       throw new Error("Choose a .kdl Niri config or a .conf/.lua Hyprland config.");
+
     const edit = editCaptureConfig(
       root.text,
       format,
@@ -159,12 +183,15 @@ export class CaptureShortcutConfig {
       request.operation,
       request.shortcut,
     );
+
     // Lua bindings appear as opaque callbacks, including our own unchanged shortcut.
     const checkHyprlandKeys =
       request.operation === "install" &&
       (format === "hyprland" || (format === "hyprland-lua" && edit.after !== root.text));
+
     const files = [root];
     const missing: string[] = [];
+
     if (target.desktop === "niri") {
       const visit = async (file: Snapshot, depth: number) => {
         if (
@@ -173,27 +200,39 @@ export class CaptureShortcutConfig {
           files.reduce((size, item) => size + item.bytes.length, 0) > MAX_BYTES
         )
           throw new Error("This config has too many included files. Use manual setup in Advanced.");
+
         for (const include of niriConfigIncludes(file.text)) {
           if (include.path.includes("$") || /[*?[\]]/.test(include.path))
             throw new Error("This config uses a dynamic include. Use manual setup in Advanced.");
+
           const path = include.path.startsWith("~/")
             ? NodePath.join(this.home, include.path.slice(2))
             : NodePath.resolve(NodePath.dirname(file.path), include.path);
+
           let child: Snapshot;
+
           try {
             child = await readSnapshot(path);
           } catch (error) {
-            if (include.optional && (error as NodeJS.ErrnoException).code === "ENOENT") {
+            if (
+              include.optional &&
+              Predicate.isObject(error) &&
+              "code" in error &&
+              error.code === "ENOENT"
+            ) {
               missing.push(path);
               continue;
             }
+
             throw new Error(
               "Couldn't read an included Niri config. Check its location in Advanced.",
               { cause: error },
             );
           }
+
           if (files.some((item) => item.resolvedPath === child.resolvedPath)) continue;
           files.push(child);
+
           if (
             request.operation === "install" &&
             niriConfigConflict(child.text, target.appId, edit.shortcut)
@@ -204,10 +243,12 @@ export class CaptureShortcutConfig {
           await visit(child, depth + 1);
         }
       };
+
       await visit(root, 0);
     } else if (checkHyprlandKeys) {
       await this.checkHyprlandKeys(target.appId, edit.shortcut);
     }
+
     const preview = {
       id: NodeCrypto.randomUUID(),
       path: root.path,
@@ -217,12 +258,15 @@ export class CaptureShortcutConfig {
       shortcut: edit.shortcut,
       operation: request.operation,
     };
+
     this.pending = { preview, target, files, missing, checkHyprlandKeys };
+
     return preview;
   }
 
   async apply(id: string, desktop: Target["desktop"]): Promise<DesktopCaptureConfigApplied> {
     const pending = this.pending;
+
     if (
       this.applying ||
       !pending ||
@@ -237,6 +281,7 @@ export class CaptureShortcutConfig {
     const directory = NodePath.dirname(root.resolvedPath);
     const temporary = NodePath.join(directory, `.t3-capture-${NodeCrypto.randomUUID()}.tmp`);
     let staged = false;
+
     try {
       const unchanged = async () => {
         for (const path of pending.missing) {
@@ -250,8 +295,10 @@ export class CaptureShortcutConfig {
               "Your config changed since this preview. Review changes again before saving.",
             );
         }
+
         for (const original of files) {
           const current = await readSnapshot(original.path).catch(() => undefined);
+
           if (
             !current ||
             current.resolvedPath !== original.resolvedPath ||
@@ -264,9 +311,12 @@ export class CaptureShortcutConfig {
             );
         }
       };
+
       await unchanged();
+
       if (pending.checkHyprlandKeys)
         await this.checkHyprlandKeys(pending.target.appId, preview.shortcut);
+
       if (preview.before === preview.after) return { backupPath: null, warning: null };
       await NodeFSP.writeFile(temporary, preview.after, {
         flag: "wx",
@@ -274,16 +324,19 @@ export class CaptureShortcutConfig {
       });
       staged = true;
       await NodeFSP.chmod(temporary, root.stat.mode & 0o777);
+
       if (desktop === "niri") {
         // Niri resolves includes against the selected path, not a dotfile symlink's target.
         const validationPath = NodePath.join(
           NodePath.dirname(root.path),
           NodePath.basename(temporary),
         );
+
         if (NodePath.resolve(validationPath) === NodePath.resolve(temporary)) {
           await this.tools.validateNiri(temporary);
         } else {
           await NodeFSP.symlink(temporary, validationPath);
+
           try {
             await this.tools.validateNiri(validationPath);
           } finally {
@@ -291,12 +344,14 @@ export class CaptureShortcutConfig {
           }
         }
       }
+
       await unchanged();
       const backupPath = `${root.resolvedPath}.t3-capture-backup-${NodeCrypto.randomUUID()}`;
       await NodeFSP.writeFile(backupPath, root.bytes, { flag: "wx", mode: 0o600 });
       await NodeFSP.rename(temporary, root.resolvedPath);
       staged = false;
       let warning: string | null = null;
+
       if (desktop === "hyprland") {
         try {
           await this.tools.reloadHyprland();
@@ -305,6 +360,7 @@ export class CaptureShortcutConfig {
             "Config saved, but Hyprland couldn't reload it cleanly. Check hyprctl configerrors, then run hyprctl reload.";
         }
       }
+
       return { backupPath, warning };
     } finally {
       if (staged) await NodeFSP.unlink(temporary).catch(() => undefined);

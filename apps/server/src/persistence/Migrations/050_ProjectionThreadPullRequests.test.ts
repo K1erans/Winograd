@@ -145,11 +145,13 @@ layer("050_ProjectionThreadPullRequests", (it) => {
       const columns = yield* sql<{ readonly name: string }>`
         PRAGMA table_info(projection_threads)
       `;
+
       assert.ok(columns.some((column) => column.name === "linked_pull_request_json"));
 
       const indexes = yield* sql<{ readonly name: string }>`
         PRAGMA index_list(projection_thread_pull_requests)
       `;
+
       assert.ok(indexes.some((index) => index.name === "idx_projection_thread_pull_requests_pr"));
     }),
   );
@@ -162,6 +164,7 @@ it.layer(Layer.fresh(NodeSqliteClient.layer({ filename: ":memory:" })))(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* runMigrations({ toMigrationInclusive: 49 });
+
         for (const organization of ["org-a", "org-b"]) {
           yield* sql`
           INSERT INTO projection_threads (thread_id, project_id, title, model_selection_json, linked_pull_request_json, created_at, updated_at)
@@ -170,9 +173,12 @@ it.layer(Layer.fresh(NodeSqliteClient.layer({ filename: ":memory:" })))(
             '2026-03-01T00:00:00.000Z', '2026-03-01T00:00:00.000Z')
         `;
         }
+
         yield* runMigrations({ toMigrationInclusive: 50 });
+
         const rows =
           yield* sql`SELECT host, repository, number FROM projection_thread_pull_requests ORDER BY repository`;
+
         assert.deepStrictEqual(rows, [
           { host: "dev.azure.com", repository: "org-a/project/_git/web", number: 7 },
           { host: "dev.azure.com", repository: "org-b/project/_git/web", number: 7 },

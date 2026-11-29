@@ -68,9 +68,11 @@ export const readableSearchText = (text: string) => {
         /\\([\\*_~&])|&#9(1|3);/g,
         (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
       );
+
       return decoded === label ? link : decoded;
     },
   );
+
   return readable === text ? null : readable;
 };
 
@@ -101,6 +103,7 @@ const indexedText = Effect.fn("MessageSearchIndex.indexedText")(function* (
     SELECT 1 FROM pragma_table_info('orchestration_v2_projection_messages')
     WHERE name = 'search_text'
   `;
+
   return column.length > 0
     ? (row: string) => foldedMessageSearchText(sql, row)
     : (row: string) => indexedMessageText(sql, `${row}.payload_json`);
@@ -160,6 +163,7 @@ export const recreateMessageSearchTriggers = Effect.fn("MessageSearchIndex.recre
     const index = yield* sql`
       SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
     `;
+
     if (index.length === 0) return;
     yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
     yield* sql`DROP TRIGGER orchestration_v2_message_search_update`;
@@ -180,6 +184,7 @@ export const rebuildMessageSearch = Effect.fn("MessageSearchIndex.rebuild")(func
   const index = yield* sql`
     SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
   `;
+
   if (index.length === 0) return;
   const text = yield* indexedText(sql);
   // One transaction: an interrupt between clear and refill would leave an

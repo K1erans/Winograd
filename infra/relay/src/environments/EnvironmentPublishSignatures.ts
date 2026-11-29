@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayConfiguration from "../Config.ts";
+import { Predicate } from "effect";
 
 export class EnvironmentPublishSignatureExpired extends Schema.TaggedError<EnvironmentPublishSignatureExpired>()(
   "EnvironmentPublishSignatureExpired",
@@ -102,6 +103,7 @@ const make = Effect.gen(function* () {
         "relay.thread_id": input.threadId,
       });
       const now = yield* DateTime.now;
+
       const decoded = yield* decodeRelayJwt(input.request.proof).pipe(
         Effect.mapError(
           (cause) =>
@@ -114,8 +116,9 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+
       if (
-        typeof decoded.exp === "number" &&
+        Predicate.isNumber(decoded.exp) &&
         decoded.exp <= Math.floor(now.epochMilliseconds / 1_000)
       ) {
         return yield* new EnvironmentPublishSignatureExpired({
@@ -124,6 +127,7 @@ const make = Effect.gen(function* () {
           expiresAt: DateTime.formatIso(DateTime.makeUnsafe(decoded.exp * 1_000)),
         });
       }
+
       const proof = yield* verifyRelayJwt(RelayAgentActivityPublishProofPayload, {
         publicKey: input.environmentPublicKey,
         token: input.request.proof,
@@ -143,6 +147,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+
       if (
         proof.environmentId !== input.environmentId ||
         proof.threadId !== input.threadId ||
@@ -159,8 +164,10 @@ const make = Effect.gen(function* () {
           stage: "validate_claims",
         });
       }
+
       const expiresAt = DateTime.make(proof.exp * 1_000);
-      if (expiresAt._tag === "None") {
+
+      if (Predicate.isTagged(expiresAt, "None")) {
         return yield* new EnvironmentPublishSignatureInvalid({
           environmentId: input.environmentId,
           threadId: input.threadId,
@@ -168,6 +175,7 @@ const make = Effect.gen(function* () {
           stage: "validate_expiration",
         });
       }
+
       const thumbprint = yield* crypto
         .digest(
           Digest.sha256,
@@ -189,12 +197,14 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+
       const consumedNonce = yield* proofReplay.consume({
         thumbprint,
         jti: proof.jti,
         iat: proof.iat,
         expiresAt: expiresAt.value,
       });
+
       if (!consumedNonce) {
         return yield* new EnvironmentPublishSignatureInvalid({
           environmentId: input.environmentId,

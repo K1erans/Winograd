@@ -22,6 +22,7 @@ const preferences = {
   labels: ["bug", "priority"],
   sort: "updated",
 } as const satisfies PullRequestListPreferences;
+
 const view = { id: "review", name: "PRs Requesting My Review", preferences };
 
 describe("saved PR views", () => {
@@ -34,10 +35,12 @@ describe("saved PR views", () => {
       selectedEnvironmentId: EnvironmentId.make("other"),
       selectedProjectId: ProjectId.make("other"),
     };
+
     const restored = {
       ...current,
       ...pullRequestSavedViewPatch({ involvement: "all", state: "merged" }),
     };
+
     expect(pullRequestListPreferences(restored)).toEqual({ involvement: "all", state: "merged" });
     expect(restored).toMatchObject({
       repository: "org/repo",

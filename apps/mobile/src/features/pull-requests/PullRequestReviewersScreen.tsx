@@ -72,24 +72,30 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
   const target = pullRequestTarget(route.params);
   const detail = useEnvironmentQuery(composerPullRequests.detail(target));
   const pr = detail.data;
+
   const term = changeRequestTermKind(
     sourceControlClients.get((pr ?? route.params.initialSummary)?.provider).changeRequest,
   );
+
   const canWrite = useAtomValue(
     composerPullRequests.requestReviewers.permissionAtom(target.environmentId),
   );
+
   const connected = usePullRequestConnected(route.params.environmentId);
+
   const allowed =
     connected &&
     canWrite &&
     pr?.state === "open" &&
     pr.capabilities.reviewers.request &&
     pr.viewerPermissions.requestReviewers;
+
   const result = useEnvironmentQuery(
     pr?.capabilities.reviewers.listCandidates
       ? composerPullRequests.reviewerCandidates(target)
       : null,
   );
+
   const request = useAtomCommand(composerPullRequests.requestReviewers, { reportFailure: false });
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState<string | null>(null);
@@ -97,13 +103,16 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
   const inFlight = useRef(false);
   const [draft, setDraft] = useState(emptySelection<PullRequestReviewerCandidate>);
   const debouncedQuery = useDebouncedValue(query.trim(), 250);
+
   const searchInput = {
     loaded: result.data,
     searchable: pr?.capabilities.reviewers.searchCandidates === true,
     query,
     debouncedQuery,
   };
+
   const hostQuery = hostReviewerQuery(searchInput);
+
   const searchResult = useEnvironmentQuery(
     hostQuery !== null
       ? composerPullRequests.reviewerSearch({
@@ -112,14 +121,18 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
         })
       : null,
   );
+
   const view = reviewerCandidateView({
     ...searchInput,
     search: searchResult,
   });
+
   const candidates = [...view.candidates].sort(
     (a, b) => Number(b.isRequested) - Number(a.isRequested) || a.login.localeCompare(b.login),
   );
+
   const queryError = result.error ?? view.searchError;
+
   // A new search shows its best matches from the top.
   const search = (next: string) => {
     setQuery(next);
@@ -128,6 +141,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
       animated: false,
     });
   };
+
   // Hosts that cannot list candidates take one typed id at a time.
   const update = async (
     candidate: Pick<PullRequestReviewerCandidate, "id" | "kind" | "isRequested">,
@@ -136,6 +150,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
     inFlight.current = true;
     setPending(`${candidate.kind}:${candidate.id}`);
     setError(null);
+
     const response = await request({
       ...target,
       input: {
@@ -144,8 +159,10 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
         requested: !candidate.isRequested,
       },
     });
+
     inFlight.current = false;
     setPending(null);
+
     if (AsyncResult.isFailure(response)) {
       const cause = squashAtomCommandFailure(response);
       setError(
@@ -153,11 +170,14 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
           ? (errorDisplayMessage(cause, resolveMessage) ?? cause.message)
           : gt("Couldn't update this review request. Try again."),
       );
+
       return;
     }
+
     search("");
     detail.refresh();
   };
+
   const listCandidates = pr?.capabilities.reviewers.listCandidates === true;
   // Loaded rows first: they carry the request state mutations update.
   const latest = [...(result.data?.candidates ?? []), ...(searchResult.data?.candidates ?? [])];
@@ -171,6 +191,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
             latest.find((entry) => `${entry.kind}:${entry.id}` === key)?.isRequested ??
             person.isRequested,
         );
+
         const sendBatch = async (
           people: ReadonlyArray<PullRequestReviewerCandidate>,
           requested: boolean,
@@ -183,6 +204,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
               requested,
             },
           });
+
           if (!AsyncResult.isFailure(response)) return;
           const cause = squashAtomCommandFailure(response);
           const logins = people.map((person) => person.login).join(", ");
@@ -195,15 +217,18 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
               : gt("The provider refused the change."),
           );
         };
+
         const send = async (
           people: ReadonlyArray<PullRequestReviewerCandidate>,
           requested: boolean,
         ) => {
           for (const batch of changeBatches(people)) await sendBatch(batch, requested);
         };
+
         // A search result is keyed by what was typed, so the writes do not reach it on their own.
         const refreshSearch =
           hostQuery !== null && add.length + remove.length > 0 ? searchResult.refresh : null;
+
         // Removing first lets a host that keeps one reviewer take the new one.
         void send(remove, false)
           .then(() => send(add, true))
@@ -211,6 +236,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
       }),
     [navigation, draft, latest, request, target, hostQuery, searchResult.refresh, gt],
   );
+
   const reviewerSearch: AppBarSearch | undefined = listCandidates
     ? {
         mode: "inline",
@@ -220,7 +246,9 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
         placeholder: gt("Search reviewers"),
       }
     : undefined;
+
   const searchToolbarInset = useSearchToolbarInset(reviewerSearch);
+
   return (
     <View className="flex-1 bg-sheet">
       <AppBar
@@ -265,6 +293,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
           renderItem={({ item }) => {
             const id = `${item.kind}:${item.id}`;
             const requested = isSelected(draft, id, item.isRequested);
+
             return (
               <Pressable
                 accessibilityRole="button"

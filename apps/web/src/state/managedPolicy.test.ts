@@ -33,6 +33,7 @@ describe("managedInstanceLocks", () => {
         providers: { lockedInstanceFields: { [codex]: ["config.binaryPath", "environment"] } },
       },
     };
+
     const locks = managedInstanceLocks(ceilingPolicy, codex);
     expect(locks?.wholeEnvironment).toBe(true);
     expect(managedInstanceLocks(policy, codex)?.wholeEnvironment).toBe(false);

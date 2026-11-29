@@ -16,6 +16,7 @@ import { openRemoteEditorUrl, useRemoteCapableEditors, useRemoteOpenState } from
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { shellEnvironment } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { Predicate } from "effect";
 
 /** Marks an OpenInPicker's primary button as the target of `editor.openFavorite`. */
 export const OPEN_FAVORITE_EDITOR_ATTRIBUTE = "data-open-favorite-editor";
@@ -30,9 +31,11 @@ export function registerOpenFavoriteEditorCommand(): () => void {
     {
       "editor.openFavorite": (event) => {
         if (event.repeat) return false;
+
         const button = [
           ...document.querySelectorAll<HTMLButtonElement>(`[${OPEN_FAVORITE_EDITOR_ATTRIBUTE}]`),
         ].at(-1);
+
         if (button === undefined || button.disabled) return false;
         event.preventDefault();
         button.click();
@@ -58,6 +61,7 @@ export function useOpenFavoriteEditorShortcut({
   const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
   const remote = useRemoteOpenState(environmentId);
   const remoteCapableEditors = useRemoteCapableEditors();
+
   // Matches the picker: remote editors run on the viewing machine.
   const [preferredEditor] = usePreferredEditor(
     remote.mode === "local-exec" ? availableEditors : remoteCapableEditors,
@@ -66,6 +70,7 @@ export function useOpenFavoriteEditorShortcut({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a window keydown listener for the open-in-editor shortcut while enabled
   useEffect(() => {
     if (!enabled || remote.mode === "remote-unavailable") return;
+
     const handler = (event: globalThis.KeyboardEvent) => {
       if (
         event.repeat ||
@@ -73,22 +78,27 @@ export function useOpenFavoriteEditorShortcut({
         !isOpenFavoriteEditorShortcut(event, keybindings)
       )
         return;
+
       if (!openInCwd || !preferredEditor) return;
 
       event.preventDefault();
       const label = editorLabelForPlatform(preferredEditor, navigator.platform);
+
       if (remote.mode === "remote-links") {
         const url = buildRemoteOpenUrl({
           editor: preferredEditor,
           ...remote.host,
           absolutePath: openInCwd,
         });
+
         if (url === undefined) return;
         void openRemoteEditorUrl(url).then((opened) => {
           if (opened) announce(m(msg("Opened in {editor}", { editor: label })));
         });
+
         return;
       }
+
       void openInEditorMutation({
         environmentId,
         input: {
@@ -96,10 +106,13 @@ export function useOpenFavoriteEditorShortcut({
           editor: preferredEditor,
         },
       }).then((result) => {
-        if (result._tag === "Success") announce(m(msg("Opened in {editor}", { editor: label })));
+        if (Predicate.isTagged(result, "Success"))
+          announce(m(msg("Opened in {editor}", { editor: label })));
       });
     };
+
     window.addEventListener("keydown", handler);
+
     return () => window.removeEventListener("keydown", handler);
   }, [
     enabled,

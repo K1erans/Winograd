@@ -5,6 +5,8 @@ import { page } from "vite-plus/test/browser";
 const shell = vi.hoisted(() => ({ openExternal: vi.fn(async (_url: string) => undefined) }));
 
 vi.mock("~/env", () => ({ isElectron: true }));
+
+// SAFETY: the forward carries the fields the panel reads to build its URL.
 vi.mock(import("../../state/portForwards"), async (importOriginal) => ({
   ...(await importOriginal()),
   canForwardPorts: () => true,
@@ -16,18 +18,34 @@ vi.mock(import("../../state/portForwards"), async (importOriginal) => ({
     localPort: 45000,
   })) as never,
 }));
+
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => true,
 }));
-vi.mock(import("../../state/environments"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useEnvironment: (() => ({
-    connection: { phase: "connected" },
-    entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
-    serverConfig: null,
-  })) as never,
-}));
+
+vi.mock(import("../../state/environments"), async (importOriginal) => {
+  const { BearerConnectionTarget } = await import("@t3tools/client-runtime/connection");
+  const contracts = await import("@t3tools/contracts");
+
+  const target = new BearerConnectionTarget({
+    environmentId: contracts.EnvironmentId.make("env"),
+    label: "Remote",
+    connectionId: "saved:remote",
+  });
+
+  // SAFETY: the panel reads only the connection phase, saved target, and server config.
+  return {
+    ...(await importOriginal()),
+    useEnvironment: (() => ({
+      connection: { phase: "connected" },
+      entry: { target },
+      serverConfig: null,
+    })) as never,
+  };
+});
+
+// SAFETY: the panel only calls shell.openExternal on the local API.
 vi.mock(import("../../localApi"), async (importOriginal) => ({
   ...(await importOriginal()),
   readLocalApi: (() => ({ shell })) as never,
@@ -36,6 +54,7 @@ vi.mock(import("../../localApi"), async (importOriginal) => ({
 vi.mock(import("../../portDiscoveryState"), async (importOriginal) => ({
   ...(await importOriginal()),
   useThreadDiscoveredPorts: () =>
+    // SAFETY: the panel reads only these fields of a discovered server.
     Array.from(
       { length: 10 },
       (_, index) =>

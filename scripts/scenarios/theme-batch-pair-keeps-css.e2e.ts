@@ -12,8 +12,10 @@ test(
     const dialog = screen.getByRole("dialog", "Add a theme");
     await browser.evaluate(() => {
       const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+
       if (!input) throw new Error("Theme file input is missing");
       const files = new DataTransfer();
+
       for (const appearance of ["light", "dark"] as const) {
         const theme = {
           version: 1,
@@ -25,14 +27,17 @@ test(
           },
           css: "[data-settings-page-scroll] { outline: 8px solid #ff2d95; outline-offset: -8px; }",
         };
+
         files.items.add(
           new File([JSON.stringify(theme)], `aurora-${appearance}.json`, {
             type: "application/json",
           }),
         );
       }
+
       input.files = files.files;
       input.dispatchEvent(new Event("change", { bubbles: true }));
+
       return null;
     });
     await expect(dialog).toBeHidden();
@@ -42,7 +47,9 @@ test(
       .poll(() =>
         browser.evaluate(() => {
           const surface = document.querySelector("[data-settings-page-scroll]");
+
           if (!surface) throw new Error("Settings surface is missing");
+
           return getComputedStyle(surface).outlineWidth;
         }),
       )

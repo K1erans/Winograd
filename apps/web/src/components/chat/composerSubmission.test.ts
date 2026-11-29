@@ -41,6 +41,7 @@ describe("submitComposerDraft", () => {
           dispatchedDrafts.push(draft);
         },
       });
+
       validationMessage = result.validationMessage;
     };
 
@@ -111,22 +112,35 @@ describe("submitComposerDraft", () => {
     (source) => {
       const citation = serializeAssistantCitation(assistantCitation);
       const followUp = `Explain ${citation}\n\nTerminal context`;
+
       const providerInput = `${"x".repeat(
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS -
           expandAssistantCitationsForProvider(followUp).length +
           1,
       )}${followUp}`;
+
       const onSend = vi.fn();
       const preventDefault = vi.fn();
 
       expect(providerInput.length).toBeLessThan(PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
-      const result = submitComposerDraft({
-        prompt: source === "draft" ? providerInput : "Explain the quote",
-        ...(source === "composed provider input" ? { providerInput } : {}),
-        submissionTarget: "provider-turn",
-        event: { preventDefault },
-        onSend,
-      });
+
+      const submission: Parameters<typeof submitComposerDraft>[0] =
+        source === "draft"
+          ? {
+              prompt: providerInput,
+              submissionTarget: "provider-turn",
+              event: { preventDefault },
+              onSend,
+            }
+          : {
+              prompt: "Explain the quote",
+              providerInput,
+              submissionTarget: "provider-turn",
+              event: { preventDefault },
+              onSend,
+            };
+
+      const result = submitComposerDraft(submission);
 
       expect(result).toEqual({
         validationMessage:
@@ -144,14 +158,17 @@ describe("submitComposerDraft", () => {
       text: "é".repeat(ASSISTANT_CITATION_MAX_TEXT_LENGTH),
       end: ASSISTANT_CITATION_MAX_TEXT_LENGTH,
     });
+
     const draft = `${"x".repeat(
       PROVIDER_SEND_TURN_MAX_INPUT_CHARS - citation.length + 1,
     )}${citation}`;
+
     const onSend = vi.fn();
 
     expect(expandAssistantCitationsForProvider(draft).length).toBeLessThan(
       PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
     );
+
     const result = submitComposerDraft({
       prompt: draft,
       submissionTarget: "provider-turn",
@@ -169,9 +186,11 @@ describe("submitComposerDraft", () => {
 
   it("sends canonical citations when expanded input fits exactly after trimming", () => {
     const citation = serializeAssistantCitation(assistantCitation);
+
     const draft = ` ${"x".repeat(
       PROVIDER_SEND_TURN_MAX_INPUT_CHARS - expandAssistantCitationsForProvider(citation).length,
     )}${citation} \n`;
+
     const dispatchedDrafts: string[] = [];
 
     const result = submitComposerDraft({
@@ -197,6 +216,7 @@ describe("submitComposerDraft", () => {
     expect(expandAssistantCitationsForProvider(answer).length).toBeGreaterThan(
       PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
     );
+
     const result = submitComposerDraft({
       prompt: answer,
       submissionTarget: "pending-user-input",

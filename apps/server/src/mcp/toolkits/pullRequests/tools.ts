@@ -83,6 +83,7 @@ export const PullRequestTargetInput = Schema.Struct({
     }),
   ),
 });
+
 export type PullRequestTargetInput = typeof PullRequestTargetInput.Type;
 
 export class PullRequestThreadRequiredError extends Schema.TaggedError<PullRequestThreadRequiredError>()(
@@ -197,6 +198,7 @@ export const PullRequestToolError = Schema.Union([
   PullRequestNothingToDoError,
   PullRequestCursorInvalidError,
 ]);
+
 export type PullRequestToolError = typeof PullRequestToolError.Type;
 
 const PullRequestIdentity = {
@@ -215,6 +217,7 @@ export const LinkPullRequestResult = Schema.Struct({
   alreadyLinked: Schema.Boolean,
   next: Schema.optional(Schema.String),
 });
+
 export type LinkPullRequestResult = typeof LinkPullRequestResult.Type;
 
 const PullRequestNumbersByRepository = Schema.Array(
@@ -232,6 +235,7 @@ export const LinkPullRequestsResult = Schema.Struct({
   invalidUrls: Schema.optional(Schema.Array(Schema.String)),
   next: Schema.optional(Schema.String),
 });
+
 export type LinkPullRequestsResult = typeof LinkPullRequestsResult.Type;
 
 export const UnlinkPullRequestResult = Schema.Struct({
@@ -240,6 +244,7 @@ export const UnlinkPullRequestResult = Schema.Struct({
   number: Schema.Int,
   wasLinked: Schema.Boolean,
 });
+
 export type UnlinkPullRequestResult = typeof UnlinkPullRequestResult.Type;
 
 export const UnlinkPullRequestsResult = Schema.Struct({
@@ -254,6 +259,7 @@ export const UnlinkPullRequestsResult = Schema.Struct({
   unlinkedCount: Schema.Int,
   remaining: Schema.Int,
 });
+
 export type UnlinkPullRequestsResult = typeof UnlinkPullRequestsResult.Type;
 
 export const WatchPullRequestResult = Schema.Struct({
@@ -268,6 +274,7 @@ export const WatchPullRequestResult = Schema.Struct({
   checksState: Schema.optional(PullRequestChecksState),
   next: Schema.optional(Schema.String),
 });
+
 export type WatchPullRequestResult = typeof WatchPullRequestResult.Type;
 
 export const alreadyEndedWatchNext = (state: "merged" | "closed") =>
@@ -294,6 +301,7 @@ export const ThreadPullRequestEntry = Schema.Struct({
     }),
   ),
 });
+
 export type ThreadPullRequestEntry = typeof ThreadPullRequestEntry.Type;
 
 export const ListThreadPullRequestsResult = Schema.Struct({
@@ -308,6 +316,7 @@ export const ListThreadPullRequestsResult = Schema.Struct({
   /** Pass as `cursor` for the next page; null on the last page. */
   nextCursor: Schema.NullOr(Schema.String),
 });
+
 export type ListThreadPullRequestsResult = typeof ListThreadPullRequestsResult.Type;
 
 const LinkPullRequestTool = Tool.make("link_pull_request", {
@@ -450,6 +459,7 @@ const GuideOutcome = Schema.Struct({
 export const WritePullRequestGuidesResult = Schema.Struct({
   guides: Schema.Array(GuideOutcome),
 });
+
 export type WritePullRequestGuidesResult = typeof WritePullRequestGuidesResult.Type;
 
 export const ReadPullRequestGuideResult = Schema.Struct({
@@ -461,6 +471,7 @@ export const ReadPullRequestGuideResult = Schema.Struct({
     description: "True when the PR head moved after the guide was written.",
   }),
 });
+
 export type ReadPullRequestGuideResult = typeof ReadPullRequestGuideResult.Type;
 
 const WritePullRequestGuidesTool = Tool.make("write_pull_request_guides", {
@@ -502,6 +513,7 @@ export const ThreadPullRequestInput = Schema.Struct({
   number: Schema.optional(PositiveInt.annotate({ description: "Default: the branch's PR." })),
   repository: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type ThreadPullRequestInput = typeof ThreadPullRequestInput.Type;
 
 export const PullRequestReadSection = Schema.Literals([
@@ -511,6 +523,7 @@ export const PullRequestReadSection = Schema.Literals([
   "comments",
   "diff",
 ]);
+
 export type PullRequestReadSection = typeof PullRequestReadSection.Type;
 
 const ReadComment = Schema.Struct({
@@ -586,6 +599,7 @@ export const ReadPullRequestResult = Schema.Struct({
     }),
   ),
 });
+
 export type ReadPullRequestResult = typeof ReadPullRequestResult.Type;
 
 export const ListPullRequestsResult = Schema.Struct({
@@ -607,6 +621,7 @@ export const ListPullRequestsResult = Schema.Struct({
   truncated: Schema.Boolean,
   nextCursor: Schema.NullOr(Schema.String),
 });
+
 export type ListPullRequestsResult = typeof ListPullRequestsResult.Type;
 
 export const CreatePullRequestResult = Schema.Struct({
@@ -617,6 +632,7 @@ export const CreatePullRequestResult = Schema.Struct({
   note: Schema.optional(Schema.String),
   next: Schema.optional(Schema.String),
 });
+
 export type CreatePullRequestResult = typeof CreatePullRequestResult.Type;
 
 export const RespondToPullRequestResult = Schema.Struct({
@@ -624,6 +640,7 @@ export const RespondToPullRequestResult = Schema.Struct({
   replied: Schema.Boolean,
   resolved: Schema.NullOr(Schema.Boolean),
 });
+
 export type RespondToPullRequestResult = typeof RespondToPullRequestResult.Type;
 
 export const MergePullRequestResult = Schema.Struct({
@@ -632,6 +649,7 @@ export const MergePullRequestResult = Schema.Struct({
     description: "open while auto-merge or a merge queue waits for checks.",
   }),
 });
+
 export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 
 const ReadPullRequestTool = Tool.make("pull_request_read", {
@@ -764,6 +782,7 @@ export const ReviewLineComment = Schema.Struct({
   ),
   body: TrimmedNonEmptyString,
 });
+
 export type ReviewLineComment = typeof ReviewLineComment.Type;
 
 const ReviewPullRequestTool = Tool.make("pull_request_review", {
@@ -828,6 +847,7 @@ export const CheckLogsResult = Schema.Struct({
     }),
   ),
 });
+
 export type CheckLogsResult = typeof CheckLogsResult.Type;
 
 export const RerunChecksResult = Schema.Struct({
@@ -840,6 +860,7 @@ export const RerunChecksResult = Schema.Struct({
     }),
   ),
 });
+
 export type RerunChecksResult = typeof RerunChecksResult.Type;
 
 const CheckLogsTool = Tool.make("ci_logs", {

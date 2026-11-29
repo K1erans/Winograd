@@ -13,10 +13,12 @@ describe("retryManagedTunnelRegistration", () => {
     Effect.gen(function* () {
       let attempts = 0;
       let fallbacks = 0;
+
       const error = yield* Effect.flip(
         retryManagedTunnelRegistration(
           Effect.suspend(() => {
             attempts += 1;
+
             return Effect.fail("not authorized");
           }),
           () => false,
@@ -25,6 +27,7 @@ describe("retryManagedTunnelRegistration", () => {
           }),
         ),
       );
+
       expect(error).toBe("not authorized");
       expect(attempts).toBe(1);
       expect(fallbacks).toBe(0);
@@ -45,6 +48,7 @@ describe("watchManagedTunnelOrigin", () => {
       let checks = 0;
       const registeredAtMinute: Array<number> = [];
       let minute = 0;
+
       const fiber = yield* watchManagedTunnelOrigin({
         localOrigin,
         readIngressOrigin: Effect.sync(
@@ -52,14 +56,18 @@ describe("watchManagedTunnelOrigin", () => {
         ),
         register: Effect.suspend(() => {
           registeredAtMinute.push(minute);
+
           return input.failRegistration ? Effect.fail("relay unavailable") : Effect.void;
         }),
       }).pipe(Effect.forkChild);
+
       while (minute < input.minutes) {
         minute += 1;
         yield* TestClock.adjust("1 minute");
       }
+
       yield* Fiber.interrupt(fiber);
+
       return { checks, registeredAtMinute };
     });
 
@@ -69,6 +77,7 @@ describe("watchManagedTunnelOrigin", () => {
         ingress: [null, `${localOrigin}/`, localOrigin],
         minutes: 5,
       });
+
       expect(result.checks).toBe(5);
       expect(result.registeredAtMinute).toEqual([]);
     }),
@@ -81,6 +90,7 @@ describe("watchManagedTunnelOrigin", () => {
         minutes: 8,
         failRegistration: true,
       });
+
       expect(result.registeredAtMinute).toEqual([1, 3]);
       // Minutes 1, 3, and 7; the match at 7 restores the one-minute interval.
       expect(result.checks).toBe(4);
@@ -100,6 +110,7 @@ describe("watchManagedTunnelOrigin", () => {
         ingress: ["http://127.0.0.1:46169", null, "http://127.0.0.1:46169"],
         minutes: 10,
       });
+
       expect(result.registeredAtMinute).toEqual([1, 5, 9]);
     }),
   );

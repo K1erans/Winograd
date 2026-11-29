@@ -24,10 +24,12 @@ const slowFiles = new Set(["apps/web/src/components/ChatView.tsx"]);
 
 const compile = async (file: string) => {
   const absolute = NodePath.join(repoRoot, file);
+
   const result = await transform(absolute, NodeFS.readFileSync(absolute, "utf8"), {
     jsx: { runtime: "automatic", development: false, refresh: false },
     reactCompiler: { reportDiagnostics: true },
   });
+
   const bailouts = result.errors.map((error) => error.codeframe ?? error.message);
   expect(bailouts).toEqual([]);
 };

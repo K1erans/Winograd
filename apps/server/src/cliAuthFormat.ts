@@ -8,11 +8,12 @@ import type {
 import * as DateTime from "effect/DateTime";
 
 import type { IssuedBearerSession, IssuedPairingLink } from "./auth/EnvironmentAuth.ts";
+import { Predicate } from "effect";
 
 const newline = "\n";
 
 function serializeOptionalFields(values: ReadonlyArray<string | null | undefined>) {
-  return values.filter((value): value is string => typeof value === "string" && value.length > 0);
+  return values.filter((value): value is string => Predicate.isString(value) && value.length > 0);
 }
 
 function formatClientMetadata(metadata: AuthClientMetadata): string {
@@ -23,6 +24,7 @@ function formatClientMetadata(metadata: AuthClientMetadata): string {
     metadata.browser,
     metadata.ipAddress,
   ]);
+
   return details.length > 0 ? details.join(" | ") : "unlabeled client";
 }
 
@@ -43,6 +45,7 @@ export function formatIssuedPairingCredential(
           const url = new URL("/pair", options.baseUrl);
           url.searchParams.delete("token");
           url.hash = new URLSearchParams([["token", credential.credential]]).toString();
+
           return url.toString();
         })()
       : undefined;
@@ -52,10 +55,11 @@ export function formatIssuedPairingCredential(
       {
         id: credential.id,
         credential: credential.credential,
-        ...(credential.label ? { label: credential.label } : {}),
+        // JSON.stringify omits undefined fields.
+        label: credential.label ? credential.label : undefined,
         scopes: credential.scopes,
         expiresAt: toIsoString(credential.expiresAt),
-        ...(pairUrl ? { pairUrl } : {}),
+        pairUrl: pairUrl ? pairUrl : undefined,
       },
       null,
       2,
@@ -80,13 +84,22 @@ export function formatPairingCredentialList(
 ): string {
   if (options?.json) {
     return `${JSON.stringify(
-      credentials.map((credential) => ({
-        id: credential.id,
-        ...(credential.label ? { label: credential.label } : {}),
-        scopes: credential.permissions ?? credential.scopes,
-        createdAt: toIsoString(credential.createdAt),
-        expiresAt: toIsoString(credential.expiresAt),
-      })),
+      credentials.map((credential) =>
+        credential.label
+          ? {
+              id: credential.id,
+              label: credential.label,
+              scopes: credential.permissions ?? credential.scopes,
+              createdAt: toIsoString(credential.createdAt),
+              expiresAt: toIsoString(credential.expiresAt),
+            }
+          : {
+              id: credential.id,
+              scopes: credential.permissions ?? credential.scopes,
+              createdAt: toIsoString(credential.createdAt),
+              expiresAt: toIsoString(credential.expiresAt),
+            },
+      ),
       null,
       2,
     )}${newline}`;
@@ -219,8 +232,10 @@ export function formatConnectDeviceList(
       2,
     )}${newline}`;
   }
+
   const describe = (client: AuthClientMetadata | undefined) =>
     client ? formatClientMetadata(client) : "unlabeled client";
+
   return (
     [
       devices.waiting.length === 0

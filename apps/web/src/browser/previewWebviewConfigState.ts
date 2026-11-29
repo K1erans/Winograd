@@ -41,6 +41,7 @@ export const PreviewWebviewConfigError = Schema.Union([
   PreviewWebviewBridgeUnavailableError,
   PreviewWebviewConfigLoadError,
 ]);
+
 export type PreviewWebviewConfigError = typeof PreviewWebviewConfigError.Type;
 
 type PreviewConfigBridge = Pick<DesktopPreviewBridge, "getPreviewConfig">;
@@ -69,16 +70,16 @@ const configKey = (environmentId: EnvironmentId, profileId: string | undefined):
 
 const parseConfigKey = (key: string): { environmentId: EnvironmentId; profileId?: string } => {
   const delimiter = key.indexOf(CONFIG_KEY_DELIMITER);
+  // SAFETY: keys come from configKey, which starts each one with an EnvironmentId.
   const environmentId = (delimiter === -1 ? key : key.slice(0, delimiter)) as EnvironmentId;
   const profileId = delimiter === -1 ? "" : key.slice(delimiter + CONFIG_KEY_DELIMITER.length);
-  return {
-    environmentId,
-    ...(profileId === "" ? {} : { profileId }),
-  };
+
+  return profileId === "" ? { environmentId } : { environmentId, profileId };
 };
 
 const previewWebviewConfigAtom = Atom.family((key: string) => {
   const { environmentId, profileId } = parseConfigKey(key);
+
   // The catalog knows the target before the environment connects, and a change re-routes the partition.
   return Atom.make((get) =>
     loadPreviewWebviewConfig(
@@ -103,5 +104,6 @@ export function usePreviewWebviewConfig(
   profileId?: string,
 ): DesktopPreviewWebviewConfig | null {
   const result = useAtomValue(previewWebviewConfigAtom(configKey(environmentId, profileId)));
+
   return AsyncResult.getOrElse(result, () => null);
 }

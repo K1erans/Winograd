@@ -12,16 +12,20 @@ import { buildThreadRouteParams } from "../threadRoutes";
  */
 export function useOpenSurfaceInMainView(panelRef: ScopedThreadRef | null) {
   const navigate = useNavigate();
+
   return (surface: ThreadSurface | LinkedThreadSurface) => {
     if (panelRef === null) return;
     useRightPanelStore.getState().closeSurface(panelRef, surface.id);
+
     if (surface.kind === "linked-thread") {
       void navigate({
         to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
         params: linkedThreadRouteParams(surface),
       });
+
       return;
     }
+
     void navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(scopeThreadRef(panelRef.environmentId, surface.threadId)),

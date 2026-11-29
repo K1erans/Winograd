@@ -30,32 +30,57 @@ export function IssueFilterSearchScreen({
   const needle = query.trim().toLowerCase();
   const labels = kind === "labels";
   const unoffered = unofferedIssueFilters(filters, known);
+
   const candidates = labels
     ? [
         ...unoffered.labels.map((name) => ({ name, description: null, color: null })),
         ...known.labels,
-      ]
-        .filter((label) => matches(needle, label.name, label.description))
-        .map((label) => ({
-          key: label.name,
-          title: label.name,
-          ...(label.description ? { subtitle: label.description } : {}),
-          leading: <PullRequestLabelDot color={pullRequestLabelColor(label.color)} />,
-          selected: filters.labels.includes(label.name),
-        }))
+      ].flatMap((label) =>
+        matches(needle, label.name, label.description)
+          ? [
+              label.description
+                ? {
+                    key: label.name,
+                    title: label.name,
+                    subtitle: label.description,
+                    leading: <PullRequestLabelDot color={pullRequestLabelColor(label.color)} />,
+                    selected: filters.labels.includes(label.name),
+                  }
+                : {
+                    key: label.name,
+                    title: label.name,
+                    leading: <PullRequestLabelDot color={pullRequestLabelColor(label.color)} />,
+                    selected: filters.labels.includes(label.name),
+                  },
+            ]
+          : [],
+      )
     : [
         ...(unoffered.assignee ? [{ ...unoffered.assignee, avatarUrl: null }] : []),
         ...known.assignees,
-      ]
-        .filter((actor) => matches(needle, actor.login, actor.name))
-        .map((actor) => ({
-          key: actor.login,
-          title: actor.login,
-          ...(actor.name ? { subtitle: actor.name } : {}),
-          leading: <PullRequestAvatar actor={actor} size={24} />,
-          selected: filters.assignee?.login === actor.login,
-        }));
+      ].flatMap((actor) =>
+        matches(needle, actor.login, actor.name)
+          ? [
+              actor.name
+                ? {
+                    key: actor.login,
+                    title: actor.login,
+                    subtitle: actor.name,
+                    leading: <PullRequestAvatar actor={actor} size={24} />,
+                    selected: filters.assignee?.login === actor.login,
+                  }
+                : {
+                    key: actor.login,
+                    title: actor.login,
+                    leading: <PullRequestAvatar actor={actor} size={24} />,
+                    selected: filters.assignee?.login === actor.login,
+                  },
+            ]
+          : [],
+      );
+
   const loaded = labels ? known.labels.length > 0 : known.assignees.length > 0;
+
   return (
     <IssueCandidatesSheet
       title={labels ? gt("Filter by label") : gt("Filter by assignee")}
@@ -77,8 +102,10 @@ export function IssueFilterSearchScreen({
               ? filters.labels.filter((name) => name !== key)
               : [...filters.labels, key].slice(0, 20),
           });
+
           return;
         }
+
         const actor = known.assignees.find((candidate) => candidate.login === key);
         setFilters({
           ...filters,

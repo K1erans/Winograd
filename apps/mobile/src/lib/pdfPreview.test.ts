@@ -6,7 +6,9 @@ const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   close: vi.fn(),
 }));
+
 vi.mock("./attachmentDownload", () => ({ downloadAttachmentForPreview: mocks.download }));
+
 vi.mock("expo-file-system", () => ({
   File: class {
     open() {
@@ -85,6 +87,7 @@ describe("preparing native PDFs", () => {
       "file:///draft.pdf#page=3",
       new AbortController().signal,
     );
+
     expect(result?.uri).toBe("file:///draft.pdf");
     result?.dispose();
     expect(mocks.download).not.toHaveBeenCalled();
@@ -95,6 +98,7 @@ describe("preparing native PDFs", () => {
     const controller = new AbortController();
     mocks.read.mockImplementation(async () => {
       controller.abort();
+
       return new TextEncoder().encode("%PDF-");
     });
     expect(await preparePdfPreview("https://remote.test/a.pdf", controller.signal)).toBeNull();

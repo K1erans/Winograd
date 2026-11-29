@@ -18,11 +18,12 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, render } from "../../../test/render";
 
+// SAFETY: hoisted placeholders widen their initial null; the mock factories and setup() assign them.
 const state = vi.hoisted(() => ({
-  providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
-  providerAuthQuery: null as unknown,
+  providers: null as Atom.Writable<ReadonlyArray<ServerProvider>> | null,
+  providerAuthQuery: null as Atom.Atom<null> | null,
   providerAuth: null as ProviderAuthState | null,
-  settings: null as unknown as UnifiedSettings,
+  settings: null as UnifiedSettings | null,
   canManageProviders: true,
   canWriteSettings: true,
   searchTargetId: null as string | null,
@@ -48,18 +49,23 @@ vi.mock(import("../../state/server"), async (original) => {
   const config = Atom.make(null);
   const providerAuth = Atom.make(null);
   state.providerAuthQuery = providerAuth;
+
   const commandLabels = {
     refreshProviders: "refresh",
     updateProvider: "update",
     uninstallAcpRegistryManagedBinary: "uninstall",
     acceptAcpRegistryUrlAuth: "accept-url-auth",
   } as const;
+
   const labelled = Object.fromEntries(
+    // SAFETY: Object.entries(commandLabels) yields exactly the keys of commandLabels.
     Object.entries(commandLabels).map(([key, label]) => [
       key,
       { ...actual.serverEnvironment[key as keyof typeof commandLabels], label },
     ]),
   );
+
+  // SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
   return {
     ...actual,
     providersIgnoringCheckedAtAtom: (() => providers) as never,
@@ -72,6 +78,8 @@ vi.mock(import("../../state/server"), async (original) => {
     } as never,
   };
 });
+
+// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: ((command: { label?: string }) =>
@@ -82,58 +90,75 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       "accept-url-auth": state.acceptUrlAuth,
     })[command.label ?? ""] ?? vi.fn()) as never,
 }));
+
 vi.mock(import("~/localApi"), async (original) => {
   const api = { dialogs: { confirm: state.confirm } };
+
+  // SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
   return {
     ...(await original()),
     readLocalApi: (() => api) as never,
     ensureLocalApi: (() => api) as never,
   };
 });
+
+// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: ((query: unknown) => ({
+  useEnvironmentQuery: ((query: Atom.Atom<unknown> | null) => ({
     data: query === state.providerAuthQuery ? state.providerAuth : null,
     error: null,
     isPending: false,
     refresh: vi.fn(),
   })) as never,
 }));
+
+// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useEnvironmentSettings: ((environmentId: string) => {
     state.readEnvironmentIds.push(environmentId);
+
     return state.settings;
   }) as never,
   useUpdateEnvironmentSettings: ((environmentId: string) => {
     state.updateEnvironmentIds.push(environmentId);
+
     return state.updateSettings;
   }) as never,
   useUpdateEnvironmentModelPreferences: (() => state.updateModelPreferences) as never,
   useToggleEnvironmentModelFavorite: (() => state.toggleFavorite) as never,
   usePersistEnvironmentProviderInstanceMutation: ((environmentId: string) => {
     state.mutationEnvironmentIds.push(environmentId);
+
     return state.mutateProviderInstance;
   }) as never,
 }));
+
 vi.mock(import("../../state/session"), async (original) => {
   const scope = (environmentId: string, requested: string) =>
     environmentId === "remote-device" &&
-    (requested === "providers:manage"
-      ? state.canManageProviders
-      : requested === "settings:write"
-        ? state.canWriteSettings
-        : requested === "orchestration:read");
+    Match.value(requested).pipe(
+      Match.when("providers:manage", () => state.canManageProviders),
+      Match.when("settings:write", () => state.canWriteSettings),
+      Match.orElse(() => requested === "orchestration:read"),
+    );
+
+  // SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
   return {
     ...(await original()),
     useEnvironmentScope: scope as never,
     readEnvironmentScope: scope as never,
   };
 });
+
+// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => []) as never,
 }));
+
+// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("./settingsLayout"), async (original) => ({
   ...(await original()),
   useSettingsSearchTargetId: () => state.searchTargetId,
@@ -161,10 +186,14 @@ vi.mock(import("./settingsLayout"), async (original) => ({
     </div>
   )) as never,
 }));
+
+// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("./UsageProviderSettings"), async (original) => ({
   ...(await original()),
   UsageProviderSettings: (() => null) as never,
 }));
+
+// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
   ...(await original()),
   ProviderUpdatesAction: (() => null) as never,
@@ -172,6 +201,7 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
+import { Match } from "effect";
 
 const environmentId = EnvironmentId.make("remote-device");
 const codexId = ProviderInstanceId.make("codex");
@@ -203,7 +233,10 @@ function provider(): ServerProvider {
 }
 
 const setProviders = (providers: ReadonlyArray<ServerProvider>) =>
-  act(async () => appAtomRegistry.set(state.providers, providers));
+  act(async () => {
+    if (state.providers === null) throw new Error("The providers atom mock was not created.");
+    appAtomRegistry.set(state.providers, providers);
+  });
 
 function panel(options?: {
   readonly readOnly?: boolean;
@@ -291,18 +324,21 @@ describe("EnvironmentProviderSettings routing", () => {
       await setup();
       const first = { slug: "model-a", name: "Original A" };
       const second = { slug: "model-b", name: "Original B" };
+
       const stored = (customModels: ReadonlyArray<{ slug: string; name: string }>) => ({
         ...DEFAULT_UNIFIED_SETTINGS,
         providerInstances: {
           [customId]: { driver: ProviderDriverKind.make("codex"), config: { customModels } },
         },
       });
+
       state.settings = stored([first, second]);
       const replies: Array<() => void> = [];
       state.mutateProviderInstance.mockImplementation(
         () => new Promise((resolve) => replies.push(() => resolve(AsyncResult.success({})))),
       );
       await using screen = await render(panel({ targetInstanceId: customId }));
+
       const rename = async (slug: string, name: string) => {
         await userEvent.click(screen.getByRole("button", { name: `Edit ${slug}`, exact: true }));
         await userEvent.fill(
@@ -313,6 +349,7 @@ describe("EnvironmentProviderSettings routing", () => {
       };
 
       await rename("model-a", "Entered A");
+
       if (replied) await act(() => replies[0]!());
       await rename("model-b", "Entered B");
 
@@ -386,11 +423,13 @@ describe("EnvironmentProviderSettings routing", () => {
   it("routes explicit ACP browser authentication consent to the selected environment", async () => {
     await setup();
     const instanceId = ProviderInstanceId.make("acpRegistry_antigravity");
+
     const action = {
       elicitationId: "google-login-1",
       url: "https://accounts.google.com/login",
       message: "Continue with Google",
     };
+
     state.settings = {
       ...DEFAULT_UNIFIED_SETTINGS,
       providerInstances: {
@@ -490,19 +529,23 @@ describe("EnvironmentProviderSettings account email", () => {
     await setProviders([{ ...provider(), auth: { status: "authenticated", email } }]);
     await using _screen = await render(panel({ targetInstanceId: codexId }));
     const toggle = page.getByRole("button", { name: "Toggle account email visibility" });
+    // SAFETY: the locator matches a role=button element rendered as <button>.
     const button = toggle.element() as HTMLButtonElement;
 
     await act(() => button.click());
+
     for (const animation of button.getAnimations()) animation.finish();
     await expect.element(toggle).toHaveTextContent(email);
 
     await act(() => button.click());
+
     const blur = button
       .getAnimations()
       .find(
         (animation) =>
           animation instanceof CSSTransition && animation.transitionProperty === "filter",
       )!;
+
     blur.pause();
     expect(button.textContent).toBe(email);
 
@@ -624,6 +667,7 @@ describe("EnvironmentProviderSettings health check interval", () => {
     await act(() => state.updateSettings.mock.calls.at(-1)?.[1]?.onFailed?.());
     await expect.element(input).toHaveValue("300");
     await userEvent.type(input, "{Backspace}{Backspace}{Backspace}120");
+
     // An Enter that confirms an IME candidate must not commit.
     for (const composition of [
       { isComposing: true, keyCode: 13 },
@@ -640,6 +684,7 @@ describe("EnvironmentProviderSettings health check interval", () => {
         ),
       );
     }
+
     expect(state.updateSettings).toHaveBeenCalledTimes(1);
     await userEvent.keyboard("{Enter}");
     await expect.element(input).toHaveFocus();

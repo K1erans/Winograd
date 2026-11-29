@@ -69,6 +69,7 @@ describe("appendTerminalOutput", () => {
     ["e\u001b[31m\u0301a\u001b[1GZ", "Za"],
   ])("overwrites Unicode at terminal columns: %j", (input, expected) => {
     expect(terminalOutputPlainText(feed([input]).text)).toBe(expected);
+
     for (let cut = 1; cut < input.length; cut += 1) {
       const source = feed([input.slice(0, cut)]);
       const chunk = input.slice(cut);
@@ -85,6 +86,7 @@ describe("appendTerminalOutput", () => {
       "\u001b[2A\u001b[2Klayer a: 60%\n\u001b[2Klayer b: 40%\n",
       "\u001b[2A\u001b[2Klayer a: done\n\u001b[2Klayer b: done\n",
     ];
+
     expect(feed(frames).text).toBe("layer a: done\nlayer b: done\n");
   });
 
@@ -108,6 +110,7 @@ describe("appendTerminalOutput", () => {
     (sequence) => {
       for (const cancel of ["\u0018", "\u001a"]) {
         const input = `before${sequence}${cancel}Ready`;
+
         for (let cut = 0; cut <= input.length; cut += 1) {
           expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe("beforeReady");
         }
@@ -121,6 +124,7 @@ describe("appendTerminalOutput", () => {
     ["\ud83dX", "beforeX"],
   ])("keeps output after non-ASCII %j aborts an unfinished CSI", (tail, expected) => {
     const input = `before\u001b[3${tail}`;
+
     for (let cut = 0; cut <= input.length; cut += 1) {
       expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe(expected);
     }
@@ -155,14 +159,18 @@ describe("appendTerminalOutput", () => {
     "stays bounded across many appends of huge output, including one endless line of %s",
     (character) => {
       let state = EMPTY_TERMINAL_OUTPUT;
+
       for (let index = 0; index < 5_000; index += 1) {
         state = appendTerminalOutput(state, "y\n".repeat(200), 4_096);
       }
+
       expect(state.text.length).toBeLessThanOrEqual(4_096);
       expect(state.truncated).toBe(true);
+
       for (let index = 0; index < 1_000; index += 1) {
         state = appendTerminalOutput(state, character.repeat(100), 4_096);
       }
+
       expect(terminalOutputPlainText(state.text).length).toBeLessThanOrEqual(4_096);
       expect(terminalOutputPlainText(state.text).endsWith(terminalOutputPlainText(character))).toBe(
         true,
@@ -182,8 +190,10 @@ describe("appendTerminalOutput", () => {
     expect(feed(["ok\u001b]0;title\u001b", "\u001b[31mred"]).text).toBe(
       "ok\u001b[0;31mred\u001b[0m",
     );
+
     for (const input of ["a\u001b[1;\u001b[32mb\u001b[0m", "a\u001b[\u001b[32mb"]) {
       expect(normalizeTerminalOutput(input).text).toBe("a\u001b[0;32mb\u001b[0m");
+
       for (let cut = 1; cut < input.length; cut += 1) {
         expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe("a\u001b[0;32mb\u001b[0m");
       }
@@ -231,6 +241,7 @@ describe("appendTerminalOutput edge cases from review", () => {
   ])("reads %s without disturbing the other attributes", (_, input, style) => {
     const text = normalizeTerminalOutput(input).text;
     expect(terminalOutputSpans(text, TERMINAL_PALETTES.dark)).toEqual([{ text: "X", style }]);
+
     for (let cut = 1; cut < input.length; cut += 1) {
       expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe(text);
     }
@@ -240,6 +251,7 @@ describe("appendTerminalOutput edge cases from review", () => {
     for (const sequence of ["3K", "4J", "99K", "99J"]) {
       const input = `a\nb\nc\u001b[${sequence}X`;
       expect(feed([input]).text).toBe("a\nb\ncX");
+
       for (let cut = 1; cut < input.length; cut += 1) {
         expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe("a\nb\ncX");
       }
@@ -257,12 +269,15 @@ describe("appendTerminalOutput edge cases from review", () => {
   it("keeps the whole window within the tail when every line is long", () => {
     const long = `${"x".repeat(900)}\n`;
     const state = feed([long.repeat(64)], 4_096);
+
     const windowChars = state.screen.lines.reduce(
       (total, line) => total + line.reduce((sum, run) => sum + run.text.length, 0),
       0,
     );
+
     expect(windowChars).toBeLessThanOrEqual(4_096);
     expect(state.text.length).toBeLessThanOrEqual(4_096);
+
     for (const prefix of ["😀", "e\u0301"]) {
       expect(feed([`a\n${prefix}bx\nZ\u001b[2A`], 4).text).toBe("bx\nZ");
     }
@@ -274,6 +289,7 @@ describe("appendTerminalOutput under adversarial output", () => {
     for (const sequence of ["1.5A", "1.5G", "1$K", "1$J", ">1A", "?25l", "1:2A", "1:2K", "1:2J"]) {
       const input = `a\nb\nc\u001b[${sequence}X`;
       expect(feed([input]).text).toBe("a\nb\ncX");
+
       for (let cut = 1; cut < input.length; cut += 1) {
         expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe("a\nb\ncX");
       }
@@ -284,10 +300,12 @@ describe("appendTerminalOutput under adversarial output", () => {
     for (const sequence of ["#8", "#6", "%G", " F", "-A", ".A", "(%5", "(B"]) {
       const input = `a\u001b${sequence}b`;
       expect(feed([input]).text).toBe("ab");
+
       for (let cut = 1; cut < input.length; cut += 1) {
         expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe("ab");
       }
     }
+
     for (const [interrupted, expected] of [
       ["a\u001b#\u001b[31mb", feed(["a\u001b[31mb"]).text],
       ["a\u001b#\n8b", "a\n8b"],
@@ -304,6 +322,7 @@ describe("appendTerminalOutput under adversarial output", () => {
       ["a\u001b\ud83dX", "aX"],
     ] as const) {
       expect(normalizeTerminalOutput(input).text).toBe(expected);
+
       for (let cut = 1; cut < input.length; cut += 1) {
         expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe(expected);
       }
@@ -315,12 +334,15 @@ describe("appendTerminalOutput under adversarial output", () => {
       "abcdef\rX\u001b[31mred\u001b[0m\nnext line\r\u001b[2Kdone\n" +
       "\u001b[1;31mbold red\u001b[mplain\u001b[38:2::12:34:56mrgb\u001b[0m\n" +
       "\u001b[1;31mbold red again\u001b[mplain again\u001b[38:2::12:34:56mrgb again\u001b[0m";
+
     for (const maxChars of [3, 1_024]) {
       const whole = feed([input], maxChars).text;
+
       for (let cut = 1; cut < input.length; cut += 1) {
         expect(feed([input.slice(0, cut), input.slice(cut)], maxChars).text).toBe(whole);
       }
     }
+
     expect(feed(["abcdef", "\rX"], 3).text).toBe(feed(["abcdef\rX"], 3).text);
   });
 });
@@ -333,11 +355,14 @@ describe("terminalOutputResumeText", () => {
       "0%\u001b[0",
       "m\n\u001b[2Kb: 50%\n",
     ];
+
     const source = feed(chunks.slice(0, 3));
+
     const viewer = appendTerminalOutput(
       appendTerminalOutput(EMPTY_TERMINAL_OUTPUT, terminalOutputResumeText(source)),
       chunks[3]!,
     );
+
     expect(viewer.text).toBe(feed(chunks).text);
     expect(terminalOutputPlainText(viewer.text)).toBe("a: 50%\nb: 50%\n");
   });
@@ -346,10 +371,12 @@ describe("terminalOutputResumeText", () => {
 describe("terminalOutputResumeText with a saved cursor or trimmed output", () => {
   it("restores a cursor saved before the resync", () => {
     const source = feed(["界e\u0301\u001b7def"]);
+
     const viewer = appendTerminalOutput(
       appendTerminalOutput(EMPTY_TERMINAL_OUTPUT, terminalOutputResumeText(source)),
       "\u001b8X",
     );
+
     expect(viewer.text).toBe("界e\u0301Xef");
   });
 
@@ -379,11 +406,13 @@ describe("terminalOutputResumeText with a saved cursor or trimmed output", () =>
   it("stays on the right line when early output was trimmed away", () => {
     const lines = Array.from({ length: 40 }, (_, index) => `line ${index}`).join("\n");
     const source = feed([lines, "\u001b[1A\rLINE"], 120);
+
     const viewer = appendTerminalOutput(
       appendTerminalOutput(EMPTY_TERMINAL_OUTPUT, terminalOutputResumeText(source), 120),
       " edited",
       120,
     );
+
     expect(viewer.text).toBe(appendTerminalOutput(source, " edited", 120).text);
   });
 

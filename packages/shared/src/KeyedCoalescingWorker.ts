@@ -1,3 +1,4 @@
+import * as Data from "effect/Data";
 import * as Scope from "effect/Scope";
 import * as Effect from "effect/Effect";
 import * as TxQueue from "effect/TxQueue";
@@ -8,12 +9,29 @@ export interface KeyedCoalescingWorker<K, V> {
   readonly drainKey: (key: K) => Effect.Effect<void>;
 }
 
-interface KeyedCoalescingWorkerState<K, V> {
-  readonly latestByKey: Map<K, V>;
-  readonly queuedKeys: Set<K>;
-  readonly activeKeys: Set<K>;
-  readonly closed: boolean;
+type KeyState<V> = Data.TaggedEnum<{
+  Queued: { readonly value: V };
+  Active: {};
+  ActiveWithPending: { readonly next: V };
+}>;
+
+interface KeyStateDefinition extends Data.TaggedEnum.WithGenerics<1> {
+  readonly taggedEnum: KeyState<this["A"]>;
 }
+
+const KeyState = Data.taggedEnum<KeyStateDefinition>();
+
+type WorkerState<K, V> = Data.TaggedEnum<{
+  Open: { readonly keys: ReadonlyMap<K, KeyState<V>> };
+  Closed: { readonly activeKeys: ReadonlySet<K> };
+}>;
+
+interface WorkerStateDefinition extends Data.TaggedEnum.WithGenerics<2> {
+  readonly taggedEnum: WorkerState<this["A"], this["B"]>;
+}
+
+const WorkerState = Data.taggedEnum<WorkerStateDefinition>();
+const isClosed = WorkerState.$is("Closed");
 
 export const makeKeyedCoalescingWorker = Effect.fn(
   "KeyedCoalescingWorker.makeKeyedCoalescingWorker",
@@ -21,83 +39,122 @@ export const makeKeyedCoalescingWorker = Effect.fn(
   readonly merge: (current: V, next: V) => V;
   readonly process: (key: K, value: V) => Effect.Effect<void, E, R>;
 }): Effect.fn.Return<KeyedCoalescingWorker<K, V>, never, Scope.Scope | R> {
-  const queue = yield* Effect.acquireRelease(TxQueue.unbounded<K>(), TxQueue.shutdown);
-  const stateRef = yield* TxRef.make<KeyedCoalescingWorkerState<K, V>>({
-    latestByKey: new Map(),
-    queuedKeys: new Set(),
-    activeKeys: new Set(),
-    closed: false,
-  });
+  const stateRef = yield* TxRef.make<WorkerState<K, V>>(
+    WorkerState.Open({ keys: new Map<K, KeyState<V>>() }),
+  );
 
-  // Queued work is dropped on close, so drainers must not wait for it.
-  yield* Effect.addFinalizer(() => TxRef.update(stateRef, (state) => ({ ...state, closed: true })));
+  const queue = yield* Effect.acquireRelease(TxQueue.unbounded<K>(), (q) =>
+    TxRef.update(stateRef, (state): WorkerState<K, V> => {
+      if (isClosed(state)) return state;
+      const activeKeys = new Set<K>();
 
-  const completeKey = (key: K): Effect.Effect<void> =>
-    TxRef.modify(stateRef, (state) => {
-      const activeKeys = new Set(state.activeKeys);
-      activeKeys.delete(key);
-
-      if (state.latestByKey.has(key) && !state.queuedKeys.has(key)) {
-        const queuedKeys = new Set(state.queuedKeys);
-        queuedKeys.add(key);
-        return [true, { ...state, activeKeys, queuedKeys }] as const;
+      for (const [key, entry] of state.keys) {
+        if (!KeyState.$is("Queued")(entry)) {
+          activeKeys.add(key);
+        }
       }
 
-      return [false, { ...state, activeKeys }] as const;
+      return WorkerState.Closed({ activeKeys });
+    }).pipe(Effect.andThen(TxQueue.shutdown(q)), Effect.tx),
+  );
+
+  const completeKey = (key: K): Effect.Effect<void> =>
+    TxRef.modify(stateRef, (state): [boolean, WorkerState<K, V>] => {
+      if (isClosed(state)) {
+        if (!state.activeKeys.has(key)) return [false, state];
+        const activeKeys = new Set(state.activeKeys);
+        activeKeys.delete(key);
+
+        return [false, WorkerState.Closed({ activeKeys })];
+      }
+
+      const entry = state.keys.get(key);
+
+      if (entry === undefined) {
+        return [false, state];
+      }
+
+      const keys = new Map(state.keys);
+
+      if (KeyState.$is("ActiveWithPending")(entry)) {
+        keys.set(key, KeyState.Queued({ value: entry.next }));
+
+        return [true, WorkerState.Open({ keys })];
+      }
+
+      keys.delete(key);
+
+      return [false, WorkerState.Open({ keys })];
     }).pipe(
       Effect.flatMap((shouldRequeue) => (shouldRequeue ? TxQueue.offer(queue, key) : Effect.void)),
       Effect.tx,
       Effect.asVoid,
     );
 
-  yield* TxQueue.take(queue).pipe(
+  const takeNext = TxQueue.take(queue).pipe(
     Effect.flatMap((key) =>
-      TxRef.modify(stateRef, (state) => {
-        const queuedKeys = new Set(state.queuedKeys);
-        queuedKeys.delete(key);
+      TxRef.modify(
+        stateRef,
+        (state): [{ readonly key: K; readonly value: V } | null, WorkerState<K, V>] => {
+          if (isClosed(state)) {
+            return [null, state];
+          }
 
-        const value = state.latestByKey.get(key);
-        if (value === undefined) {
-          return [null, { ...state, queuedKeys }] as const;
-        }
+          const entry = state.keys.get(key);
 
-        const latestByKey = new Map(state.latestByKey);
-        latestByKey.delete(key);
-        const activeKeys = new Set(state.activeKeys);
-        activeKeys.add(key);
+          if (entry === undefined || !KeyState.$is("Queued")(entry)) {
+            return [null, state];
+          }
 
-        return [
-          { key, value } as const,
-          { ...state, latestByKey, queuedKeys, activeKeys },
-        ] as const;
-      }).pipe(Effect.tx),
+          const keys = new Map(state.keys);
+          keys.set(key, KeyState.Active());
+
+          return [{ key, value: entry.value }, WorkerState.Open({ keys })];
+        },
+      ),
     ),
-    Effect.flatMap((item) =>
-      item === null
-        ? Effect.void
-        : Effect.suspend(() => options.process(item.key, item.value)).pipe(
-            Effect.ignoreCause,
-            Effect.ensuring(completeKey(item.key)),
-          ),
-    ),
-    Effect.forever,
-    Effect.forkScoped,
+    Effect.tx,
   );
 
-  const enqueue: KeyedCoalescingWorker<K, V>["enqueue"] = (key, value) =>
-    TxRef.modify(stateRef, (state) => {
-      if (state.closed) return [false, state] as const;
-      const latestByKey = new Map(state.latestByKey);
-      const existing = latestByKey.get(key);
-      latestByKey.set(key, existing === undefined ? value : options.merge(existing, value));
+  yield* Effect.uninterruptibleMask((restore) =>
+    restore(takeNext).pipe(
+      Effect.flatMap((item) =>
+        item === null
+          ? Effect.void
+          : restore(Effect.suspend(() => options.process(item.key, item.value))).pipe(
+              Effect.ignoreCause,
+              Effect.ensuring(completeKey(item.key)),
+            ),
+      ),
+    ),
+  ).pipe(Effect.forever, Effect.forkScoped);
 
-      if (state.queuedKeys.has(key) || state.activeKeys.has(key)) {
-        return [false, { ...state, latestByKey }] as const;
+  const enqueue: KeyedCoalescingWorker<K, V>["enqueue"] = (key, value) =>
+    TxRef.modify(stateRef, (state): [boolean, WorkerState<K, V>] => {
+      if (isClosed(state)) {
+        return [false, state];
       }
 
-      const queuedKeys = new Set(state.queuedKeys);
-      queuedKeys.add(key);
-      return [true, { ...state, latestByKey, queuedKeys }] as const;
+      const keys = new Map(state.keys);
+      const existing = keys.get(key);
+
+      if (existing === undefined) {
+        keys.set(key, KeyState.Queued({ value }));
+
+        return [true, WorkerState.Open({ keys })];
+      }
+
+      keys.set(
+        key,
+        KeyState.$match(existing, {
+          Queued: (queued) => KeyState.Queued({ value: options.merge(queued.value, value) }),
+          Active: () => KeyState.ActiveWithPending({ next: value }),
+          ActiveWithPending: (pending) =>
+            KeyState.ActiveWithPending({ next: options.merge(pending.next, value) }),
+        }),
+      );
+
+      return [false, WorkerState.Open({ keys })];
     }).pipe(
       Effect.flatMap((shouldOffer) => (shouldOffer ? TxQueue.offer(queue, key) : Effect.void)),
       Effect.tx,
@@ -106,12 +163,14 @@ export const makeKeyedCoalescingWorker = Effect.fn(
 
   const drainKey: KeyedCoalescingWorker<K, V>["drainKey"] = (key) =>
     TxRef.get(stateRef).pipe(
-      Effect.tap((state) =>
-        !state.closed &&
-        (state.latestByKey.has(key) || state.queuedKeys.has(key) || state.activeKeys.has(key))
-          ? Effect.txRetry
-          : Effect.void,
-      ),
+      Effect.tap((state) => {
+        const busy = WorkerState.$match(state, {
+          Open: (open) => open.keys.has(key),
+          Closed: (closed) => closed.activeKeys.has(key),
+        });
+
+        return busy ? Effect.txRetry : Effect.void;
+      }),
       Effect.asVoid,
       Effect.tx,
     );

@@ -12,12 +12,14 @@ export function FilePasswordPrompt(props: {
 }) {
   const gt = useGT();
   const [password, setPassword] = useState("");
+
   const submit = (value: string) => {
     if (value.length === 0) return;
     setPassword("");
     Keyboard.dismiss();
     props.onSubmit(value);
   };
+
   return (
     <View className="flex-1 items-center justify-center px-6">
       <View className="w-full max-w-sm gap-3">

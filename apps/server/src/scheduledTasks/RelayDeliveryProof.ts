@@ -38,22 +38,29 @@ const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const signature = yield* Signature.Signature;
+
   const verify: RelayDeliveryProof["Service"]["verify"] = Effect.fn("webhook.verifyRelayDelivery")(
     function* (input) {
       const proof = input.headers[RELAY_HOOK_DELIVERY_HEADER];
       const deliveryId = input.headers["x-t3-relay-delivery-id"];
       const receivedAt = input.headers["x-t3-relay-received-at"];
+
       if (proof === undefined || deliveryId === undefined || receivedAt === undefined) {
         return Option.none();
       }
+
       const publicKey = text(yield* secrets.get(CLOUD_MINT_PUBLIC_KEY));
+
       const issuer = Option.orElse(text(yield* secrets.get(RELAY_ISSUER_SECRET)), () =>
         Option.none<string>(),
       );
+
       const relayUrl = text(yield* secrets.get(RELAY_URL_SECRET));
       const relayIssuer = Option.isSome(issuer) ? issuer : relayUrl;
+
       if (Option.isNone(publicKey) || Option.isNone(relayIssuer)) return Option.none();
       const environmentId = yield* environment.getEnvironmentId;
+
       const payload = yield* verifyRelayJwt(RelayHookDeliveryProofPayload, {
         publicKey: publicKey.value,
         token: proof,
@@ -62,6 +69,7 @@ const make = Effect.gen(function* () {
         audience: `t3-env:${environmentId}`,
         maxTokenAge: MAX_PROOF_AGE,
       }).pipe(Effect.provideService(Signature.Signature, signature), Effect.option);
+
       // The proof must name exactly this delivery, so it cannot be lifted onto another one.
       if (
         Option.isNone(payload) ||
@@ -72,10 +80,12 @@ const make = Effect.gen(function* () {
       ) {
         return Option.none();
       }
+
       return Option.some({ deliveryId, receivedAt });
     },
     Effect.orElseSucceed(Option.none),
   );
+
   return RelayDeliveryProof.of({ verify });
 });
 

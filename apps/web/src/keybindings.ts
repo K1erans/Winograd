@@ -24,8 +24,10 @@ import { isElectron } from "./env";
 import { isEditableFocused } from "./lib/editableFocus";
 import { projectScriptIdFromCommand } from "./projectScripts";
 import { getKeyboardLayoutMap } from "./keyboardLayout";
+import { Predicate } from "effect";
 
 export type { ShortcutModifierStateLike } from "@t3tools/shared/keybindings";
+
 export function shortcutKeyFromEvent(
   event: Pick<ShortcutEventLike, "key" | "code" | "shiftKey" | "altKey">,
   platform: string,
@@ -66,6 +68,7 @@ const TERMINAL_WORD_FORWARD = "\u001bf";
 const TERMINAL_LINE_START = "\u0001";
 const TERMINAL_LINE_END = "\u0005";
 const TERMINAL_DELETE_TO_LINE_START = "\u0015";
+
 function resolvePlatform(options: ShortcutMatchOptions | undefined): string {
   return options?.platform ?? navigator.platform;
 }
@@ -88,7 +91,9 @@ function evaluateWhenNode(node: KeybindingWhenNode, context: ShortcutMatchContex
   switch (node.type) {
     case "identifier":
       if (node.name === "true") return true;
+
       if (node.name === "false") return false;
+
       return Object.hasOwn(context, node.name) && Boolean(context[node.name]);
     case "not":
       return !evaluateWhenNode(node.node, context);
@@ -104,6 +109,7 @@ function matchesWhenClause(
   context: ShortcutMatchContext,
 ): boolean {
   if (!whenAst) return true;
+
   return evaluateWhenNode(whenAst, context);
 }
 
@@ -114,6 +120,7 @@ export function shortcutConflictKey(
   const useMetaForMod = isMacPlatform(platform);
   const metaKey = shortcut.metaKey || (shortcut.modKey && useMetaForMod);
   const ctrlKey = shortcut.ctrlKey || (shortcut.modKey && !useMetaForMod);
+
   return [
     shortcut.key,
     metaKey ? "meta" : "",
@@ -128,6 +135,7 @@ export function shortcutForContext(
   context: Partial<ShortcutMatchContext>,
 ) {
   const shortcut = binding.shortcut;
+
   // Resolve persisted Mod+Enter against send preference without rewriting saved shortcuts.
   if (
     context.composerRequiresModifier &&
@@ -142,6 +150,7 @@ export function shortcutForContext(
   ) {
     return { ...shortcut, shiftKey: true };
   }
+
   return shortcut;
 }
 
@@ -157,16 +166,20 @@ export function effectiveShortcutsForCommand(
 
   for (let index = keybindings.length - 1; index >= 0; index -= 1) {
     const binding = keybindings[index];
+
     if (!binding) continue;
+
     if (!matchesWhenClause(binding.whenAst, context)) continue;
 
     const shortcut = shortcutForContext(binding, context);
     const conflictKey = shortcutConflictKey(shortcut, platform);
+
     if (claimedShortcuts.has(conflictKey)) {
       continue;
     }
 
     claimedShortcuts.add(conflictKey);
+
     if (binding.command === command) {
       effective.push(shortcut);
     }
@@ -199,14 +212,18 @@ export function resolveShortcutCommand(
 ): KeybindingCommand | null {
   const platform = resolvePlatform(options);
   const context = resolveContext(options);
+
   if (options?.context?.editableFocus === undefined && typeof document !== "undefined") {
     context.editableFocus = isEditableFocused(event.target ?? document.activeElement);
   }
 
   for (let index = keybindings.length - 1; index >= 0; index -= 1) {
     const binding = keybindings[index];
+
     if (!binding) continue;
+
     if (!matchesWhenClause(binding.whenAst, context)) continue;
+
     if (
       !matchesKeybindingShortcut(
         event,
@@ -216,8 +233,10 @@ export function resolveShortcutCommand(
       )
     )
       continue;
+
     return binding.command;
   }
+
   return null;
 }
 
@@ -228,11 +247,13 @@ export function resolveChatShortcutCommand(
   options?: ShortcutMatchOptions,
 ): KeybindingCommand | null {
   const primaryCommand = resolveShortcutCommand(event, primaryKeybindings, options);
+
   if (primaryCommand !== null && projectScriptIdFromCommand(primaryCommand) === null) {
     return primaryCommand;
   }
 
   const activeCommand = resolveShortcutCommand(event, activeKeybindings, options);
+
   return activeCommand !== null && projectScriptIdFromCommand(activeCommand) !== null
     ? activeCommand
     : null;
@@ -240,14 +261,23 @@ export function resolveChatShortcutCommand(
 
 export function formatShortcutKeyLabel(key: string): string {
   if (key === " ") return "Space";
+
   if (key.length === 1) return key.toUpperCase();
+
   if (key === "escape") return "Esc";
+
   if (key === "arrowup") return "Up";
+
   if (key === "arrowdown") return "Down";
+
   if (key === "arrowleft") return "Left";
+
   if (key === "arrowright") return "Right";
+
   if (key === "pageup") return "PageUp";
+
   if (key === "pagedown") return "PageDown";
+
   return key.slice(0, 1).toUpperCase() + key.slice(1);
 }
 
@@ -261,11 +291,16 @@ export function formatShortcutKeyParts(
   const showShift = shortcut.shiftKey;
   const showMeta = shortcut.metaKey || (shortcut.modKey && useMetaForMod);
   const parts: string[] = [];
+
   if (showCtrl) parts.push(useMetaForMod ? "\u2303" : "Ctrl");
+
   if (showAlt) parts.push(useMetaForMod ? "\u2325" : "Alt");
+
   if (showShift) parts.push(useMetaForMod ? "\u21e7" : "Shift");
+
   if (showMeta) parts.push(useMetaForMod ? "\u2318" : "Meta");
   parts.push(formatShortcutKeyLabel(shortcut.key));
+
   return parts;
 }
 
@@ -274,6 +309,7 @@ export function formatShortcutLabel(
   platform = navigator.platform,
 ): string {
   const parts = formatShortcutKeyParts(shortcut, platform);
+
   return isMacPlatform(platform) ? parts.join("") : parts.join("+");
 }
 
@@ -283,12 +319,14 @@ export function shortcutLabelForCommand(
   options?: string | ResolvedShortcutLabelOptions,
 ): string | null {
   if (command === null) return null;
-  const resolvedOptions =
-    typeof options === "string"
-      ? ({ platform: options } satisfies ResolvedShortcutLabelOptions)
-      : options;
+
+  const resolvedOptions = Predicate.isString(options)
+    ? ({ platform: options } satisfies ResolvedShortcutLabelOptions)
+    : options;
+
   const platform = resolvePlatform(resolvedOptions);
   const shortcut = findEffectiveShortcutForCommand(keybindings, command, resolvedOptions);
+
   return shortcut ? formatShortcutLabel(shortcut, platform) : null;
 }
 
@@ -297,7 +335,9 @@ export function threadJumpCommandForIndex(index: number): ThreadJumpKeybindingCo
 }
 
 export function threadJumpIndexFromCommand(command: string): number | null {
-  const index = THREAD_JUMP_KEYBINDING_COMMANDS.indexOf(command as ThreadJumpKeybindingCommand);
+  const commands: ReadonlyArray<string> = THREAD_JUMP_KEYBINDING_COMMANDS;
+  const index = commands.indexOf(command);
+
   return index === -1 ? null : index;
 }
 
@@ -305,7 +345,9 @@ export function threadTraversalDirectionFromCommand(
   command: string | null,
 ): "previous" | "next" | null {
   if (command === "thread.previous") return "previous";
+
   if (command === "thread.next") return "next";
+
   return null;
 }
 
@@ -315,6 +357,7 @@ export function isThreadNavigationShortcut(
   options?: ShortcutMatchOptions,
 ): boolean {
   const command = resolveShortcutCommand(event, keybindings, options);
+
   return (
     threadTraversalDirectionFromCommand(command) !== null ||
     threadJumpIndexFromCommand(command ?? "") !== null
@@ -335,7 +378,9 @@ export function shouldShowThreadJumpHintsForModifiers(
 
   for (const command of THREAD_JUMP_KEYBINDING_COMMANDS) {
     const shortcut = findEffectiveShortcutForCommand(keybindings, command, options);
+
     if (!shortcut) continue;
+
     if (matchesKeybindingShortcutModifiers(modifiers, shortcut, platform)) {
       return true;
     }
@@ -351,9 +396,9 @@ export function modelPickerJumpCommandForIndex(
 }
 
 export function modelPickerJumpIndexFromCommand(command: string): number | null {
-  const index = MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.indexOf(
-    command as ModelPickerJumpKeybindingCommand,
-  );
+  const commands: ReadonlyArray<string> = MODEL_PICKER_JUMP_KEYBINDING_COMMANDS;
+  const index = commands.indexOf(command);
+
   return index === -1 ? null : index;
 }
 
@@ -395,6 +440,7 @@ export function isTerminalCycleShortcut(
   options?: ShortcutMatchOptions,
 ): boolean {
   const command = resolveShortcutCommand(event, keybindings, options);
+
   return command === "terminal.previous" || command === "terminal.next";
 }
 
@@ -421,6 +467,7 @@ export function isSidebarToggleShortcut(
 ): boolean {
   // A focused terminal owns Ctrl chords, such as tmux's Ctrl+B prefix; Cmd never reaches it.
   if (event.ctrlKey && options?.context?.terminalFocus) return false;
+
   return matchesCommandShortcut(event, keybindings, "sidebar.toggle", options);
 }
 
@@ -448,6 +495,7 @@ export function isRichTextBoldShortcut(
   if (event.type !== undefined && event.type !== "keydown") {
     return false;
   }
+
   return (
     selection !== null &&
     !selection.isCollapsed &&
@@ -462,6 +510,7 @@ export function isRichTextBoldShortcut(
 export function isRichTextFormattingShortcut(event: ShortcutEventLike): boolean {
   if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return false;
   const keys = resolveEventKeys(event);
+
   return keys.has("b") || keys.has("i") || keys.has("e");
 }
 
@@ -502,6 +551,7 @@ export function terminalDeleteShortcutData(
   }
 
   const key = normalizeEventKey(event.key);
+
   if (key !== "backspace") {
     return null;
   }
@@ -522,6 +572,7 @@ export function terminalNavigationShortcutData(
   if (event.shiftKey) return null;
 
   const key = normalizeEventKey(event.key);
+
   if (key !== "arrowleft" && key !== "arrowright") {
     return null;
   }
@@ -533,9 +584,11 @@ export function terminalNavigationShortcutData(
     if (event.altKey && !event.metaKey && !event.ctrlKey) {
       return moveWord;
     }
+
     if (event.metaKey && !event.altKey && !event.ctrlKey) {
       return moveLine;
     }
+
     return null;
   }
 

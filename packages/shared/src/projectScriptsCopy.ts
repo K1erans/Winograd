@@ -8,10 +8,14 @@ export function projectScriptMenuLabel(
   resolve: MFunctionType = mFallback,
 ): string {
   const name = script.name;
+
   if (script.runOnWorktreeCreate && script.runOnSettle) {
     return resolve(msg("{name} (setup, on settle)", { name }));
   }
+
   if (script.runOnWorktreeCreate) return resolve(msg("{name} (setup)", { name }));
+
   if (script.runOnSettle) return resolve(msg("{name} (on settle)", { name }));
+
   return name;
 }

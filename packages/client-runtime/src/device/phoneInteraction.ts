@@ -1,3 +1,5 @@
+import { Match } from "effect";
+
 interface Point {
   readonly x: number;
   readonly y: number;
@@ -17,12 +19,22 @@ export function phoneWheelNavigation(input: {
   readonly height: number;
 }): PhoneNavigation | null {
   const { deltaX, deltaY, deltaMode, ctrlKey, width, height } = input;
+
   if (![deltaX, deltaY, width, height].every(Number.isFinite) || width <= 0 || height <= 0)
     return null;
+
   if (deltaMode !== 0 && deltaMode !== 1 && deltaMode !== 2) return null;
-  const unit = deltaMode === 1 ? 16 : deltaMode === 2 ? height : 1;
+
+  const unit = Match.value(deltaMode).pipe(
+    Match.when(1, () => 16),
+    Match.when(2, () => height),
+    Match.orElse(() => 1),
+  );
+
   const clamp = (value: number, limit: number) => Math.min(limit, Math.max(-limit, value));
+
   if (ctrlKey) return { type: "zoom", delta: clamp(-deltaY * unit * 0.01, 1) };
+
   return {
     type: "orbit",
     x: clamp((-deltaX * unit) / width, 0.25),
@@ -39,12 +51,15 @@ export function createPhoneInteraction(options: {
 }) {
   let active: { id: number; mode: "touch" | "orbit"; last: Point; screen: Point | null } | null =
     null;
+
   return {
     navigate(gesture: PhoneNavigation) {
       // Moving the camera during a captured device touch would change its projected coordinates.
       if (active) return false;
+
       if (gesture.type === "zoom") options.zoomBy(gesture.delta);
       else options.orbit(gesture.x, gesture.y);
+
       return true;
     },
     endWheel() {
@@ -55,13 +70,17 @@ export function createPhoneInteraction(options: {
       const screen = forceOrbit ? null : options.screenPoint(point, false);
       active = { id, mode: screen ? "touch" : "orbit", last: point, screen };
       options.onInteractionActive?.(true, active.mode);
+
       if (screen) options.touch("begin", screen);
+
       return true;
     },
     move(id: number, point: Point) {
       if (active?.id !== id) return;
+
       if (active.mode === "touch") {
         const screen = options.screenPoint(point, true);
+
         if (screen) {
           active.screen = screen;
           options.touch("move", screen);
@@ -69,12 +88,14 @@ export function createPhoneInteraction(options: {
       } else {
         options.orbit(point.x - active.last.x, point.y - active.last.y);
       }
+
       active.last = point;
     },
     end(id?: number) {
       if (!active || (id !== undefined && active.id !== id)) return;
       const previous = active;
       active = null;
+
       if (previous.mode === "touch" && previous.screen) options.touch("end", previous.screen);
       options.onInteractionActive?.(false, previous.mode);
     },

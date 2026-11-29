@@ -90,16 +90,19 @@ export function AutoSettleSettingsRows(props: {
   const projectMembers = projectSelected
     ? (selectedProject?.members.map((member) => member.project) ?? [])
     : null;
+
   const displayTargets = resolveMobileSettingsTargets(
     selectedTargets.filter(supportsSharedSettingsSync),
     projectMembers,
   );
+
   // The page saves to all its targets, so any read-only one blocks the save.
   const canWriteSettings =
     displayTargets.length > 0 &&
     resolveMobileSettingsTargets(selectedTargets, projectMembers).every((target) =>
       writableEnvironments.has(target.environment.environmentId),
     );
+
   const reference = displayTargets[0] ?? null;
   const referenceSettings = reference?.settings ?? null;
 
@@ -129,8 +132,10 @@ export function AutoSettleSettingsRows(props: {
   );
 
   const disabled = !canWriteSettings || props.pending;
+
   const disabledFor = (...keys: string[]) =>
     disabled || managedSettingReason(displayTargets, keys) !== undefined;
+
   const afterDays = referenceSettings.sidebarAutoSettleAfterDays;
 
   return (
@@ -216,6 +221,7 @@ export function WorkingSectionSettings() {
   const gt = useGT();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
+
   const workingShelfEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.workingShelfEnabled !== false;
 
@@ -246,6 +252,7 @@ export function NewThreadSettingsSection() {
   const gt = useGT();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
+
   const useLastProject =
     AsyncResult.isSuccess(preferences) && preferences.value.useLastProjectForNewThreads !== false;
 
@@ -289,23 +296,29 @@ function AgentFeedbackSection() {
   const gt = useGT();
   const m = useMessages();
   const { environments } = useEnvironments();
+
   const supported = environments.filter(
     (environment) =>
       environment.connection.phase === "connected" &&
       environment.serverConfig?.environment.capabilities.agentFeedback === true,
   );
+
   const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
+
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "agentFeedback beta update",
     reportFailure: true,
   });
+
   if (supported.length === 0) return null;
+
   return (
     <View className="gap-3">
       {supported.map((environment) => {
         const policy = environment.serverConfig?.managedPolicy;
         const managed = isManagedSettingPath(policy, "agentFeedback");
         const mode = environment.serverConfig?.settings.agentFeedback.mode;
+
         return (
           <SettingsSection
             key={environment.environmentId}
@@ -364,23 +377,29 @@ function MachineBetaSection({
 }) {
   const gt = useGT();
   const { environments } = useEnvironments();
+
   const supported = environments.filter(
     (environment) =>
       environment.connection.phase === "connected" &&
       environment.serverConfig?.environment.capabilities[capability] === true,
   );
+
   const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
+
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: `${setting} beta update`,
     reportFailure: true,
   });
+
   if (supported.length === 0) return null;
+
   return (
     <View className="gap-3">
       <SettingsSection title={gt("Beta: {feature}", { feature: title })}>
         {supported.map((environment) => {
           const policy = environment.serverConfig?.managedPolicy;
           const managed = isManagedSettingPath(policy, setting);
+
           return (
             <SettingsSwitchRow
               key={environment.environmentId}

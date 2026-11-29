@@ -6,7 +6,7 @@ import {
   isCommandPaletteMounted,
   useCommandPaletteStore,
 } from "../commandPaletteStore";
-import { overlayModeForCommand } from "../components/CommandPalette.logic";
+import { CommandPaletteUiAction, overlayModeForCommand } from "../components/CommandPalette.logic";
 import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/CommandPaletteThemeItems";
 import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
 import { toastManager } from "../components/ui/toast";
@@ -26,10 +26,12 @@ const toggleOverlay =
   (command: Parameters<typeof overlayModeForCommand>[0]): CommandHandler =>
   (event) => {
     const mode = overlayModeForCommand(command);
+
     if (mode === null) return false;
     consume(event);
+
     if (event.repeat) return;
-    dispatchCommandPalette({ _tag: "ToggleMode", mode });
+    dispatchCommandPalette(CommandPaletteUiAction.ToggleMode({ mode }));
   };
 
 /**
@@ -42,6 +44,7 @@ export function installCommandPaletteCommands(
 ): () => void {
   const readRouteThreadRef = () => {
     const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+
     return target?.kind === "server" ? target.threadRef : null;
   };
 
@@ -55,10 +58,12 @@ export function installCommandPaletteCommands(
       onKeyDown: (event) => {
         if (event.isComposing || event.keyCode === 229 || event.key !== "Escape") return false;
         const { open, mode } = useCommandPaletteStore.getState();
+
         if (!open || mode === "command") return false;
         consume(event);
+
         if (event.repeat) return;
-        dispatchCommandPalette({ _tag: "BackToCommand" });
+        dispatchCommandPalette(CommandPaletteUiAction.BackToCommand());
       },
     },
   );
@@ -67,14 +72,18 @@ export function installCommandPaletteCommands(
     {
       "appearance.cycle": (event) => {
         consume(event);
+
         if (event.repeat) return;
         const { appearanceMode } = getThemeSnapshot();
         const index = APPEARANCE_OPTIONS.findIndex((option) => option.mode === appearanceMode);
         const nextMode = APPEARANCE_OPTIONS[(index + 1) % APPEARANCE_OPTIONS.length]!.mode;
+
         if (!setAppearanceMode(nextMode)) {
           notifyThemeSaveFailure();
+
           return;
         }
+
         toastManager.add({
           id: "appearance-cycle",
           title: m(
@@ -88,19 +97,22 @@ export function installCommandPaletteCommands(
       },
       "theme.select": (event) => {
         consume(event);
+
         if (event.repeat) return;
-        dispatchCommandPalette({ _tag: "OpenChangeTheme" });
+        dispatchCommandPalette(CommandPaletteUiAction.OpenChangeTheme());
       },
       "themeEditor.toggle": (event) => {
         consume(event);
+
         if (event.repeat) return;
         const { theme, themeHalves, resolvedTheme } = getThemeSnapshot();
         toggleThemeEditorForTheme({ theme, themeHalves, initialAppearance: resolvedTheme });
       },
       "usage.open": (event) => {
         consume(event);
+
         if (event.repeat) return;
-        dispatchCommandPalette({ _tag: "SetOpen", open: false });
+        dispatchCommandPalette(CommandPaletteUiAction.SetOpen({ open: false }));
         void router.navigate({ to: "/usage" });
       },
       "commandPalette.toggle": toggleOverlay("commandPalette.toggle"),
@@ -112,6 +124,7 @@ export function installCommandPaletteCommands(
       when: isCommandPaletteMounted,
       context: () => {
         const threadRef = readRouteThreadRef();
+
         return {
           terminalOpen: threadRef
             ? selectThreadTerminalUiState(

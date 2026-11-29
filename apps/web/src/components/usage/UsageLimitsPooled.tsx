@@ -50,20 +50,24 @@ import {
 
 function accountInitials(email: string): string {
   const [local = "", domain = ""] = email.split("@");
+
   return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase() || "?";
 }
 
 function accountHue(email: string): number {
   let hash = 0;
+
   for (let index = 0; index < email.length; index += 1) {
     hash = (hash * 31 + email.charCodeAt(index)) | 0;
   }
+
   return Math.abs(hash) % 360;
 }
 
 function AccountChip({ email }: { readonly email: string }) {
   const hue = accountHue(email);
   const gt = useGT();
+
   return (
     <span
       role="img"
@@ -100,6 +104,7 @@ function AccountAvatar({
       />
     );
   }
+
   return account.email ? <AccountChip email={account.email} /> : null;
 }
 
@@ -111,6 +116,7 @@ function AccountName({
   readonly className?: string;
 }) {
   if (account.displayName) return <span className={className}>{account.displayName}</span>;
+
   if (account.email) {
     return (
       <span className={cn("inline-flex min-w-0 items-center", className)}>
@@ -118,6 +124,7 @@ function AccountName({
       </span>
     );
   }
+
   return (
     <span className={className}>
       {providerClients.get(account.driver)?.label ?? String(account.driver)}
@@ -155,14 +162,17 @@ function SegmentPopover({
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
   const resetsIn = formatResetsIn(window, now, m, "in");
+
   const where =
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
       : account.sourceLabel;
+
   const choices =
     redeem && account.redeem && account.limits.resetCredits?.availableCount
       ? resetCreditChoices(account.limits.resetCredits, account.redeem.input, now, true, m)
       : [];
+
   return (
     <div className="flex w-72 max-w-[calc(100vw-3rem)] flex-col gap-2.5 text-xs">
       <div className="flex min-w-0 flex-col gap-0.5">
@@ -245,6 +255,7 @@ function SegmentPopover({
  * it currently describes.
  */
 type SegmentPayload = Omit<Parameters<typeof SegmentPopover>[0], "now" | "onRedeem">;
+
 const SegmentPopoverContext = createContext<ReturnType<
   typeof PopoverCreateHandle<SegmentPayload>
 > | null>(null);
@@ -273,6 +284,7 @@ function ActiveSegmentPopover({
       ),
     ),
   );
+
   // The trigger is gone, so the popup has nothing to anchor to: an exit transition would
   // slide it to the viewport origin. Unmount it outright, which also clears Base UI's
   // active-trigger bookkeeping so the segment can open again when it comes back.
@@ -282,6 +294,7 @@ function ActiveSegmentPopover({
     handle.close();
     actions.current?.unmount();
   }, [available, handle, actions]);
+
   return (
     <PopoverPopup side="top" sideOffset={6}>
       <SegmentPopover
@@ -328,6 +341,7 @@ function RedeemableSegment({
 }) {
   const redeem = useResetCredit(redeemAt.environmentId);
   const gt = useGT();
+
   return (
     <>
       <SegmentTriggers redeem={redeem} {...props} />
@@ -376,6 +390,7 @@ function SegmentTriggers({
   const refillIn = formatResetsIn(window, now, m, "refill");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   const gt = useGT();
+
   const segmentLabel = [
     gt("{name}: {remaining}% left", {
       name:
@@ -393,6 +408,7 @@ function SegmentTriggers({
   ]
     .filter(Boolean)
     .join(", ");
+
   return (
     <>
       <PopoverTrigger
@@ -500,6 +516,7 @@ function LegendRow({
   const resetsIn = formatResetsIn(window, now, m, "refill");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   const gt = useGT();
+
   return (
     <PopoverTrigger
       handle={popover}
@@ -555,6 +572,7 @@ function PoolBar({
 }) {
   const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
   const gt = useGT();
+
   return (
     <div className="@container/pool min-w-0">
       <div
@@ -608,6 +626,7 @@ function PoolWindowCard({
 }) {
   const m = useMessages();
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
+
   return (
     <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
       <div className="flex flex-col gap-1">
@@ -649,6 +668,7 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const windows = displayLimitWindows(pool);
   const m = useMessages();
+
   return (
     <section className="flex flex-col gap-3">
       <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
@@ -664,6 +684,7 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
       {windows.map((window) => {
         const details =
           pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
+
         return (
           <PoolWindowCard
             key={`${window.kind}:${window.id}`}
@@ -694,6 +715,7 @@ export function UsageLimitsPooled({
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
+
   return (
     <div className="flex flex-col gap-8">
       {pools.length === 0 &&
@@ -732,6 +754,7 @@ export function UsageLimitsPooled({
               <h3 className="text-sm font-medium">{account.label}</h3>
               {account.windows.map((window) => {
                 const reset = formatResetsIn(window, now, m);
+
                 return (
                   <div
                     key={window.id}
@@ -789,6 +812,7 @@ export function UsageLimitsPooled({
 
 function LimitNotices({ notices }: { readonly notices: readonly string[] }) {
   if (notices.length === 0) return null;
+
   return (
     <Alert variant="warning" controlAlignment="first-line">
       <AlertTriangleIcon />

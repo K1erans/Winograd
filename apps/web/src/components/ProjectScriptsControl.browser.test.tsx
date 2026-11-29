@@ -12,6 +12,7 @@ it.each(["edit", "dismiss", "newer import fails first"] as const)(
   async (nextAction) => {
     const older = Promise.withResolvers<ProjectScriptActionResult>();
     const newer = Promise.withResolvers<ProjectScriptActionResult>();
+
     await using screen = await render(
       <ProjectScriptsControl
         environmentId={EnvironmentId.make("test")}
@@ -39,6 +40,7 @@ it.each(["edit", "dismiss", "newer import fails first"] as const)(
     const actions = screen.getByRole("button", { name: "Script actions" });
     const dialog = page.getByRole("dialog");
     const name = dialog.getByRole("textbox", { name: "Name" });
+
     const failure = AsyncResult.failure<void, unknown>(
       Cause.fail(new Error("Settings write failed")),
     );

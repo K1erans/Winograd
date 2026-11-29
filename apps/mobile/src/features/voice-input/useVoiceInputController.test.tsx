@@ -2,17 +2,21 @@ import { act, useEffect, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-const harness = vi.hoisted(() => ({
-  session: null as import("./voiceInputSession").VoiceInputSession | null,
-}));
+interface Harness {
+  session: import("./voiceInputSession").VoiceInputSession | null;
+}
+
+const harness = vi.hoisted((): Harness => ({ session: null }));
 
 vi.mock("@react-navigation/native", () => ({
   useFocusEffect: (callback: () => void | (() => void)) => useEffect(callback, [callback]),
 }));
+
 vi.mock("./VoiceInputProvider", () => ({
   useGlobalVoiceInput: () => {
     const session = harness.session!;
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
+
     return { ...snapshot, isAvailable: true, isBusy: false, session };
   },
 }));
@@ -30,6 +34,7 @@ function Composer(props: { readonly hidden: boolean }) {
     onChangeDraftMessage: () => {},
     onChangeSelection: () => {},
   });
+
   return null;
 }
 
@@ -52,8 +57,10 @@ function setup() {
     publishAudioLevels: () => {},
     keepAwake: () => () => {},
   });
+
   harness.session = session;
   const root = createRoot(document.createElement("div"));
+
   return {
     isFocused: () => session.getSnapshot().focusedOwners.has("thread-1"),
     render: (hidden: boolean) => act(() => root.render(<Composer hidden={hidden} />)),

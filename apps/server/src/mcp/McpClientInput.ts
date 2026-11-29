@@ -37,19 +37,24 @@ const decodeElicitRequest = Schema.decodeEffect(McpSchema.ElicitRequestFormParam
 // A request left with a thread's session goes out with that record's id after its state, so the
 // reply that comes with a later call ends that record and no other.
 const RECORDED_STATE = /^(.*) request=([0-9a-f-]{36})$/s;
+
 const recordedState = (state: string, id: string | undefined) =>
   id === undefined ? state : `${state} request=${id}`;
+
 const sentState = (requestState: string) => {
   const match = RECORDED_STATE.exec(requestState);
+
   return match === null ? { state: requestState } : { state: match[1]!, id: match[2]! };
 };
 
 /** The calling thread and where its requests are kept, when the call comes from a thread. */
 const threadRequests = Effect.gen(function* () {
   const sessions = Option.getOrUndefined(yield* Effect.serviceOption(McpClientInput))?.sessions;
+
   const thread = Option.getOrUndefined(
     yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
   )?.thread;
+
   return sessions === undefined || thread === undefined ? undefined : { sessions, thread };
 });
 
@@ -60,13 +65,17 @@ const threadRequests = Effect.gen(function* () {
  */
 const accepted = Effect.fnUntraced(function* (id: string | undefined, state?: string) {
   const requests = yield* threadRequests;
+
   if (requests === undefined) return "accepted" as const;
   const { sessions, thread } = requests;
+
   const request =
     id === undefined ? undefined : yield* sessions.takeApprovalRequest(thread.threadId, id);
+
   if (!(yield* sessions.areApprovalRequestsShown(thread.providerInstanceId))) {
     return "accepted" as const;
   }
+
   return request?.approved === true && (state === undefined || request.state === state)
     ? ("accepted" as const)
     : ("unconfirmed" as const);
@@ -81,13 +90,17 @@ const accepted = Effect.fnUntraced(function* (id: string | undefined, state?: st
 export const answered = Effect.fn("McpClientInput.answered")(function* (key: string) {
   const context = Option.getOrUndefined(yield* Effect.serviceOption(McpSchema.McpRequestContext));
   const answer = context?.inputResponses?.[key];
+
   if (answer === undefined || context?.requestState === undefined) return undefined;
   const { state, id } = sentState(context.requestState);
+
   if (answer.action === "accept") return { state, answer: yield* accepted(id, state) };
   const requests = yield* threadRequests;
+
   if (requests !== undefined && id !== undefined) {
     yield* requests.sessions.forgetApprovalRequest(requests.thread.threadId, id);
   }
+
   return { state, answer: "declined" as const };
 });
 
@@ -104,6 +117,7 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
 }): Effect.fn.Return<Approval> {
   const context = Option.getOrUndefined(yield* Effect.serviceOption(McpSchema.McpRequestContext));
   const elicitation = context?.clientCapabilities.elicitation;
+
   // The request is a form. A client that names no mode takes forms; one naming only URLs does not.
   if (
     context === undefined ||
@@ -112,9 +126,11 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
   ) {
     return "unavailable";
   }
+
   const params = { mode: "form", message: input.message, requestedSchema: consentForm } as const;
   const pending = Option.getOrUndefined(yield* Effect.serviceOption(McpClientInput));
   const requests = yield* threadRequests;
+
   // A thread's client hands its adapter the message and a server name to show. The request is
   // left with the thread's MCP session too, so the adapter knows Winograd asked it and what it
   // names, and has where to leave the person's answer.
@@ -129,9 +145,11 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
 
   // A session: the server asks over it and waits here for the answer.
   const session = Option.getOrUndefined(yield* Effect.serviceOption(McpSchema.McpServerClient));
+
   if (session !== undefined) {
     const request = yield* decodeElicitRequest(params).pipe(Effect.orDie);
     const recorded = yield* record;
+
     return yield* session.getClient.pipe(
       Effect.flatMap((client) => client.elicit(request)),
       Effect.scoped,
@@ -151,13 +169,17 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
   if (pending === undefined) return "unavailable";
   const answer = context.inputResponses?.[input.key];
   const sent = context.requestState === undefined ? undefined : sentState(context.requestState);
+
   if (answer !== undefined && sent?.state === input.state) {
     if (answer.action === "accept") return yield* accepted(sent.id, sent.state);
+
     if (requests !== undefined && sent.id !== undefined) {
       yield* requests.sessions.forgetApprovalRequest(requests.thread.threadId, sent.id);
     }
+
     return "declined";
   }
+
   const recorded = yield* record;
   yield* Ref.set(
     pending.request,
@@ -166,5 +188,6 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
       requestState: recordedState(input.state, recorded),
     }),
   );
+
   return "asked";
 });

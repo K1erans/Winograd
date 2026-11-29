@@ -33,8 +33,16 @@ import {
   threadFamilyRowsMissingFromShell,
 } from "./threadFamilies.ts";
 
+type FakeRpcMethods = {
+  readonly [Method in keyof WsRpcProtocolClient]?: (...args: never) => object;
+};
+
+// SAFETY: each test stubs only the RPC methods the code under test calls on this client.
+const fakeRpcClient = (methods: FakeRpcMethods) => methods as WsRpcProtocolClient;
+
+// SAFETY: partial shell row with only the id and title the family rows read.
 const row = (id: string, title = id) =>
-  ({ id: ThreadId.make(id), title }) as unknown as OrchestrationV2ThreadShell;
+  ({ id: ThreadId.make(id), title }) as OrchestrationV2ThreadShell;
 
 describe("threadFamilyRowsMissingFromShell", () => {
   it("adds only the rows the shell left out, once, with shell rows winning", () => {
@@ -46,6 +54,7 @@ describe("threadFamilyRowsMissingFromShell", () => {
       ],
       removedAt: new Map(),
     });
+
     expect(missing.map((thread) => thread.id)).toEqual(["idle", "other"]);
   });
 
@@ -63,6 +72,7 @@ describe("threadFamilyRowsMissingFromShell", () => {
         [ThreadId.make("removed-before-read"), 3],
       ]),
     });
+
     expect(missing.map((thread) => thread.id)).toEqual(["removed-before-read"]);
   });
 });
@@ -79,14 +89,17 @@ describe("createThreadFamilyAtoms", () => {
     const runtime = Atom.runtime(
       Layer.succeed(
         EnvironmentRegistry.EnvironmentRegistry,
-        {} as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"],
+        // SAFETY: registry fake implementing only the methods the code under test calls.
+        {} as EnvironmentRegistry.EnvironmentRegistry["Service"],
       ),
     );
+
     const shellState = Atom.make<AsyncResult.AsyncResult<EnvironmentShellState>>(
       AsyncResult.success<EnvironmentShellState>({
         ...EMPTY_SHELL_STATE,
         status: "live",
         generation: 1,
+        // SAFETY: snapshot fixture whose rows are partial shells from row().
         snapshot: Option.some({
           schemaVersion: 1,
           snapshotSequence: 9,
@@ -98,16 +111,19 @@ describe("createThreadFamilyAtoms", () => {
         removedAt: new Map([[ThreadId.make("removed"), 9]]),
       }),
     );
+
     const families = createThreadFamilyAtoms(runtime, () => shellState);
     const registry = AtomRegistry.make();
     const merged = () => registry.get(families.snapshotAtom(TARGET.environmentId))?.threads;
     registry.mount(families.snapshotAtom(TARGET.environmentId));
+
     // A settled shelf page read at sequence 5: the shell's copy wins, a later removal drops a row.
     const page = Atom.make<ReadonlyArray<OrchestrationV2ThreadFamily>>([
       { snapshotSequence: 5, threads: [row("kept", "page copy"), row("old"), row("removed")] },
       // Read before the latest authoritative snapshot (sequence 4), whose removals it cleared.
       { snapshotSequence: 3, threads: [row("stale-search-row")] },
     ]);
+
     const release = families.mountRows(registry, TARGET.environmentId, "older-settled:page", page);
     expect(merged()?.map(({ id, title }) => [id, title])).toEqual([
       ["kept", "kept"],
@@ -124,16 +140,23 @@ describe("createThreadFamilyAtoms", () => {
         yield* Queue.unbounded<
           Effect.Effect<OrchestrationV2ThreadFamily, OrchestrationV2GetShellSnapshotError>
         >();
-      const client = {
+
+      const client = fakeRpcClient({
         [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: () => Effect.flatten(Queue.take(replies)),
-      } as unknown as WsRpcProtocolClient;
-      const session = {
+      });
+
+      const sessionFields: Partial<RpcSession.RpcSession> = {
         client,
+        // SAFETY: the families atom reads only `shellThreadFamilies` from the initial config.
         initialConfig: Effect.succeed({ shellThreadFamilies: true } as never),
         ready: Effect.void,
         probe: Effect.void,
         closed: Effect.never,
-      } as unknown as RpcSession.RpcSession;
+      };
+
+      // SAFETY: the families atom uses only the session fields filled in above.
+      const session = sessionFields as RpcSession.RpcSession;
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make<SupervisorConnectionState>({
@@ -150,25 +173,32 @@ describe("createThreadFamilyAtoms", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
       const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (
         _environmentId,
         effect,
       ) => Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+
       const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
         _environmentId,
         stream,
       ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+
       const runtime = Atom.runtime(
         Layer.succeed(
           EnvironmentRegistry.EnvironmentRegistry,
+          // SAFETY: registry fake implementing only the methods the code under test calls.
           EnvironmentRegistry.EnvironmentRegistry.of({
             run,
             followStream,
-          } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+          } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
         ),
       );
+
       const parent = row("parent");
       const child = row("idle-child");
+
+      // SAFETY: snapshot fixture whose rows are partial shells from row().
       const shellSnapshot = {
         schemaVersion: 1,
         snapshotSequence: 3,
@@ -176,27 +206,35 @@ describe("createThreadFamilyAtoms", () => {
         threads: [parent],
         archivedThreads: [],
       } as OrchestrationV2ShellSnapshot;
+
       const shellAt = (generation: number): EnvironmentShellState => ({
         ...EMPTY_SHELL_STATE,
         status: "live",
         snapshot: Option.some(shellSnapshot),
         generation,
       });
+
       const shellState = Atom.make<AsyncResult.AsyncResult<EnvironmentShellState>>(
         AsyncResult.success(shellAt(0)),
       );
+
       const families = createThreadFamilyAtoms(runtime, () => shellState);
+
       const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
         Effect.sync(() => registry.dispose()),
       );
+
       const family = families.familyAtom(TARGET.environmentId, parent.id);
+
       const mergedIds = () =>
         registry.get(families.snapshotAtom(TARGET.environmentId))?.threads.map(({ id }) => id);
+
       // Waits for the read to finish either way; the assertions read its outcome.
       const settle = AtomRegistry.getResult(registry, family, { suspendOnWaiting: true }).pipe(
         Effect.ignore,
         Effect.tap(() => Effect.yieldNow),
       );
+
       registry.mount(families.snapshotAtom(TARGET.environmentId));
       families.mount(registry, TARGET.environmentId, parent.id);
 

@@ -10,11 +10,13 @@ function mountTimeline() {
   content.style.height = "2000px";
   timeline.append(content);
   document.body.append(timeline);
+
   return Object.assign(timeline, { [Symbol.dispose]: () => timeline.remove() });
 }
 
 function wheel(deltaY: number, wheelDeltaY: number): WheelEvent {
   const init = { cancelable: true, deltaY, wheelDeltaY };
+
   return new WheelEvent("wheel", init);
 }
 

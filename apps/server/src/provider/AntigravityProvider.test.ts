@@ -18,6 +18,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import type { Mutable } from "effect/Types";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
@@ -130,6 +131,7 @@ const makeLayerTest = (runBackgroundWork: boolean) =>
       ),
     ),
   );
+
 const layerTest = makeLayerTest(false);
 
 type ProbeError = EffectAcpErrors.AcpError | ProviderSetupError;
@@ -146,43 +148,54 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   const initialProbe = yield* Deferred.make<EffectAcpSchema.InitializeResponse, ProbeError>();
   const probeCalls = yield* Ref.make(0);
   const safetyCalls = yield* Ref.make(0);
+
   const probe = yield* Ref.make<Effect.Effect<EffectAcpSchema.InitializeResponse, ProbeError>>(
     Deferred.await(initialProbe),
   );
+
   const safety = yield* Ref.make<Effect.Effect<boolean>>(Effect.succeed(options.safe ?? true));
+
+  const providerOptions: Mutable<Parameters<typeof makeAntigravityProvider>[1]> = {
+    stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
+    rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
+    probe: Ref.update(probeCalls, (count) => count + 1).pipe(
+      Effect.andThen(Ref.get(probe)),
+      Effect.flatten,
+    ),
+    supportsTextGeneration: Ref.update(safetyCalls, (count) => count + 1).pipe(
+      Effect.andThen(Ref.get(safety)),
+      Effect.flatten,
+    ),
+  };
+
+  if (options.auth) providerOptions.auth = options.auth;
+
+  if (options.rememberedRuntimeModes) {
+    providerOptions.rememberedRuntimeModes = options.rememberedRuntimeModes;
+  }
+
   const provider = yield* makeAntigravityProvider(
     decodeSettings({ enabled: options.enabled ?? true, customModels: ["do-not-seed-me"] }),
-    {
-      stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
-      ...(options.auth ? { auth: options.auth } : {}),
-      ...(options.rememberedRuntimeModes
-        ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
-        : {}),
-      rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
-      probe: Ref.update(probeCalls, (count) => count + 1).pipe(
-        Effect.andThen(Ref.get(probe)),
-        Effect.flatten,
-      ),
-      supportsTextGeneration: Ref.update(safetyCalls, (count) => count + 1).pipe(
-        Effect.andThen(Ref.get(safety)),
-        Effect.flatten,
-      ),
-    },
+    providerOptions,
   );
+
   const initialUpdate = yield* Stream.toPull(
     provider.snapshot.streamChanges.pipe(
       Stream.filter((snapshot) => snapshot.installed || snapshot.status === "error"),
     ),
   );
+
   const initialize = Deferred.succeed(initialProbe, initializeResult).pipe(
     Effect.andThen(initialUpdate),
     Effect.asVoid,
   );
+
   // Subscribe before the trigger; yield the returned pull to await the publish.
   const nextPublish = (predicate: (snapshot: ServerProvider) => boolean) =>
     Stream.toPull(provider.snapshot.streamChanges.pipe(Stream.filter(predicate))).pipe(
       Effect.map((pull) => pull.pipe(Effect.map((snapshots) => snapshots[0]))),
     );
+
   return {
     provider,
     probe,
@@ -202,6 +215,7 @@ describe("Antigravity model catalog", () => {
     const fromLegacy = buildAntigravityModelsFromSession({
       models: sessionSetupResult.models,
     });
+
     expect(fromLegacy).toEqual(buildAntigravityModelsFromSession(sessionSetupResult));
     expect(
       buildAntigravityModelsFromSession({
@@ -224,6 +238,7 @@ describe("Antigravity model catalog", () => {
         },
       ],
     });
+
     expect(models.map((model) => model.slug)).toEqual([
       "gemini-3.7-flash-high",
       "gemini-3.7-flash-medium",
@@ -248,6 +263,7 @@ describe("Antigravity model catalog", () => {
         },
       ],
     });
+
     expect(models.map((model) => model.name)).toEqual([
       "Gemini 3.8 Flash",
       "Gemini 3.8 Flash (gemini-3.8-flash-preview)",
@@ -267,6 +283,7 @@ describe("Antigravity model catalog", () => {
           { value: "high", name: "High" },
         ],
       }) satisfies EffectAcpSchema.SessionConfigOption;
+
     const models = buildAntigravityModelsFromSession(
       {
         configOptions: [
@@ -288,6 +305,7 @@ describe("Antigravity model catalog", () => {
         ["plain", null],
       ]),
     );
+
     const thinkingOf = (slug: string) =>
       models.find((model) => model.slug === slug)?.capabilities?.optionDescriptors?.[0];
 
@@ -307,7 +325,9 @@ describe("Antigravity model catalog", () => {
         currentValue: "low",
         options: levels.map((value) => ({ value, name: value })),
       }) satisfies EffectAcpSchema.SessionConfigOption;
+
     const deep = thinking(["low", "medium", "high", "xhigh"]);
+
     const models = {
       ...modelConfig,
       currentValue: "neon",
@@ -317,7 +337,9 @@ describe("Antigravity model catalog", () => {
         { value: "fixed", name: "Fixed effort" },
       ],
     } satisfies EffectAcpSchema.SessionConfigOption;
+
     const setup = { configOptions: [models, deep] };
+
     const provider = {
       instanceId,
       driver,
@@ -330,6 +352,7 @@ describe("Antigravity model catalog", () => {
       slashCommands: [],
       skills: [],
     } as const;
+
     // Sign-in or Refresh models walks every model, so each reports its own levels.
     const probed = {
       ...provider,
@@ -341,6 +364,7 @@ describe("Antigravity model catalog", () => {
         ]),
       ),
     } satisfies ServerProvider;
+
     // After a restart the provider has observed only the session's model.
     const restarted = {
       ...provider,
@@ -349,9 +373,11 @@ describe("Antigravity model catalog", () => {
     } satisfies ServerProvider;
 
     const merged = mergeProviderSnapshot(probed, restarted);
+
     const levelsOf = (slug: string) => {
       const descriptor = merged.models.find((model) => model.slug === slug)?.capabilities
         ?.optionDescriptors?.[0];
+
       return descriptor?.type === "select" ? descriptor.options.map((option) => option.id) : [];
     };
 
@@ -404,7 +430,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           installed: true,
           status: "warning",
           version: "1.5.12",
-          auth: { status: "unknown", ...(auth ? { type: auth.type } : {}) },
+          auth: auth ? { status: "unknown", type: auth.type } : { status: "unknown" },
           message:
             auth?.type === "gemini-api-key" || auth?.type === "agent-platform"
               ? `Antigravity is installed. Connect with ${auth.label} to load models.`
@@ -420,10 +446,13 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       yield* harness.initialize;
+
       const supportedModes = harness.provider.snapshot.getSnapshot.pipe(
         Effect.map((snapshot) => snapshot.supportedRuntimeModes),
       );
+
       const withoutAuto = ["approval-required", "auto-accept-edits", "full-access"];
+
       const startedWithAuto = {
         ...started,
         sessionSetupResult: {
@@ -437,6 +466,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           },
         },
       };
+
       expect(yield* supportedModes).toEqual(withoutAuto);
       yield* harness.provider.onSessionStarted(startedWithAuto);
       expect(yield* supportedModes).toEqual([
@@ -450,12 +480,14 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* harness.provider.onSessionStarted(startedWithAuto);
       yield* harness.provider.onSignedOut;
       expect(yield* supportedModes).toEqual(withoutAuto);
+
       const withAuto: ReadonlyArray<RuntimeMode> = [
         "approval-required",
         "auto-accept-edits",
         "auto",
         "full-access",
       ];
+
       expect(yield* Ref.get(harness.savedRuntimeModes)).toEqual([
         withAuto,
         withoutAuto,
@@ -476,6 +508,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       yield* harness.initialize;
+
       const nextReady = yield* Stream.toPull(
         harness.provider.snapshot.streamChanges.pipe(
           Stream.filter(
@@ -484,6 +517,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           ),
         ),
       );
+
       yield* harness.provider.onSessionStarted(started, "/workspace");
       yield* harness.provider.onAvailableCommands(commands, "/workspace");
       const [snapshot] = yield* nextReady;
@@ -523,6 +557,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       const auth = { type: "gemini-api-key", label: "Gemini API key" };
       const harness = yield* makeHarness({ auth });
       yield* harness.initialize;
+
       for (const clear of [harness.provider.onSignedOut, harness.provider.onAuthRequired]) {
         yield* harness.provider.onSessionStarted(started, "/workspace");
         yield* harness.provider.onAvailableCommands(commands, "/workspace");
@@ -543,6 +578,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect((yield* harness.provider.snapshotForCwd("/workspace")).slashCommands).toEqual([]);
         expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
       }
+
       const refreshed = yield* harness.provider.snapshot.refresh;
       expect(refreshed.auth).toEqual({
         status: "unauthenticated",
@@ -563,6 +599,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* harness.provider.onSessionStarted(started, "/workspace");
       yield* harness.provider.onAvailableCommands(commands, "/workspace");
       const before = yield* harness.provider.snapshot.getSnapshot;
+
       const configOptions = [
         {
           ...modelConfig,
@@ -570,11 +607,13 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           options: modelOptions.slice(0, 3),
         },
       ];
+
       const nextSnapshot = yield* Stream.toPull(
         harness.provider.snapshot.streamChanges.pipe(
           Stream.filter((snapshot) => snapshot.models.length === 3),
         ),
       );
+
       yield* harness.provider.onConfigOptionsUpdated(configOptions);
       expect((yield* nextSnapshot)[0]).toMatchObject({
         models: buildAntigravityModelsFromSession({ configOptions }),
@@ -593,6 +632,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       Effect.gen(function* () {
         const harness = yield* makeHarness();
         yield* harness.initialize;
+
         const thinking = (
           currentValue: string,
           levels: ReadonlyArray<string> = ["low", "medium", "high", "xhigh"],
@@ -605,6 +645,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
             currentValue,
             options: levels.map((value) => ({ value, name: value })),
           }) satisfies EffectAcpSchema.SessionConfigOption;
+
         const catalogModels = {
           ...modelConfig,
           currentValue: "neon",
@@ -613,6 +654,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
             { value: "carbon", name: "Carbon" },
           ],
         } satisfies EffectAcpSchema.SessionConfigOption;
+
         yield* harness.provider.onSessionStarted(
           {
             ...started,
@@ -626,12 +668,14 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
 
         // A live chat session setting thought_level=xhigh must not pollute the catalog default.
         yield* harness.provider.onConfigOptionsUpdated([catalogModels, thinking("xhigh")]);
+
         // A live chat session switching to another model with a custom level must neither move
         // isDefault nor overwrite cached thinking defaults for that model.
         const switchedToCarbon = {
           ...catalogModels,
           currentValue: "carbon",
         } satisfies EffectAcpSchema.SessionConfigOption;
+
         yield* harness.provider.onConfigOptionsUpdated([
           switchedToCarbon,
           thinking("low", ["low", "medium", "high"]),
@@ -655,9 +699,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           catalogModels,
           thinking("max", ["low", "medium", "high", "xhigh", "max"]),
         ]);
+
         const expanded = (yield* harness.provider.snapshot.getSnapshot).models.find(
           (model) => model.slug === "neon",
         )?.capabilities?.optionDescriptors?.[0];
+
         expect(expanded).toMatchObject({
           id: "thought_level",
           currentValue: "high",
@@ -674,9 +720,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           catalogModels,
           thinking("medium", ["low", "medium"]),
         ]);
+
         const narrowed = (yield* harness.provider.snapshot.getSnapshot).models.find(
           (model) => model.slug === "neon",
         )?.capabilities?.optionDescriptors?.[0];
+
         expect(narrowed).toMatchObject({
           id: "thought_level",
           currentValue: "medium",
@@ -710,10 +758,12 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           "/workspace",
           { resumed: true },
         );
+
         const merged = mergeProviderSnapshot(
           probed,
           yield* restarted.provider.snapshot.getSnapshot,
         );
+
         const mergedNeon = merged.models.find((model) => model.slug === "neon");
         const mergedCarbon = merged.models.find((model) => model.slug === "carbon");
         expect(mergedNeon?.isDefault).toBe(true);
@@ -740,10 +790,12 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           },
           "/workspace",
         );
+
         const updatedAfterFresh = mergeProviderSnapshot(
           merged,
           yield* restarted.provider.snapshot.getSnapshot,
         );
+
         expect(updatedAfterFresh.models.find((model) => model.slug === "neon")?.isDefault).toBe(
           undefined,
         );
@@ -837,6 +889,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       yield* harness.initialize;
+
       const failures = [
         {
           error: new EffectAcpErrors.AcpSpawnError({ cause: { code: "ENOENT" } }),
@@ -864,6 +917,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           installed: false,
         },
       ];
+
       for (const { error, installed } of failures) {
         yield* harness.provider.onSessionStarted(started, "/workspace");
         yield* harness.provider.onAvailableCommands(commands, "/workspace");
@@ -924,6 +978,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       yield* harness.initialize;
+
       const skills = [
         {
           name: "deploy",
@@ -932,6 +987,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           enabled: true,
         },
       ];
+
       const discovered = yield* harness.provider.snapshotForCwd("/workspace", skills);
       expect(discovered.skills).toEqual(skills);
       yield* harness.provider.onSessionStarted(started, "/workspace");
@@ -946,6 +1002,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         ...skills,
         { name: "review", path: "/workspace/.agent/skills/review", enabled: true },
       ];
+
       yield* harness.provider.snapshotForCwd("/workspace", rescanned);
       yield* harness.provider.onSessionStarted(started, "/workspace");
       expect(
@@ -960,9 +1017,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       yield* harness.initialize;
+
       const unscanned = () =>
         Effect.map(harness.provider.snapshot.getSnapshot, (snapshot) => {
           const entry = snapshot.workspaceSnapshots?.find((item) => item.cwd === "/workspace");
+
           // ProviderRegistry skips the skill scan for a current entry that is not pending.
           return entry === undefined || isProviderWorkspaceSnapshotPending(entry);
         });
@@ -980,16 +1039,20 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* harness.initialize;
       yield* harness.provider.onSessionStarted(started, "/workspace");
       const published = yield* harness.provider.snapshot.getSnapshot;
+
       const entryOf = (provider: ServerProvider) =>
         provider.workspaceSnapshots?.find((entry) => entry.cwd === "/workspace");
+
       const skills = [{ name: "deploy", path: "/workspace/.agent/skills/deploy", enabled: true }];
 
       yield* harness.provider.snapshotForCwd("/workspace", skills);
+
       // ProviderRegistry saves the scan only if the entry it scanned from is still published.
       const republished = mergeProviderSnapshot(
         published,
         yield* harness.provider.snapshot.getSnapshot,
       );
+
       expect(entryOf(republished)).toEqual(entryOf(published));
     }),
   );
@@ -1020,9 +1083,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       const harness = yield* makeHarness();
       yield* harness.initialize;
       yield* harness.provider.onSessionStarted(started);
+
       for (let index = 0; index < 35; index++) {
         yield* harness.provider.onAvailableCommands(commands, `/workspace-${index}`);
       }
+
       const snapshot = yield* harness.provider.snapshotForCwd("/workspace-34");
       expect(snapshot.workspaceSnapshots).toHaveLength(32);
       expect(snapshot.workspaceSnapshots?.[0]?.cwd).toBe("/workspace-3");

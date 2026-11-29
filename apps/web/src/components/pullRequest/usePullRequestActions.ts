@@ -15,6 +15,7 @@ import type {
   ScopedProjectRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { Data, Predicate, type Types } from "effect";
 import { msg } from "gt-react";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -62,17 +63,23 @@ export function usePullRequestDefaultMergeMethodResolver(
     environmentId,
     (settings) => resolveProjectSettings(settings, projectId).settings.pullRequestMergeMethod,
   );
+
   const legacyOverrides = useClientSettings((settings) => settings.pullRequestMergeMethodOverrides);
   const grouping = useClientSettings(selectProjectGroupingSettings);
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+
   return () => {
     if (projectDefault != null) return projectDefault;
+
     if (Object.keys(legacyOverrides).length === 0) return undefined;
+
     const project = projects.find(
       (candidate) => candidate.environmentId === environmentId && candidate.id === projectId,
     );
+
     if (!project) return undefined;
+
     const key =
       buildPhysicalToLogicalProjectKeyMap({
         projects,
@@ -80,6 +87,7 @@ export function usePullRequestDefaultMergeMethodResolver(
         primaryEnvironmentId,
       }).get(derivePhysicalProjectKey(project)) ??
       deriveLogicalProjectKeyFromSettings(project, grouping);
+
     return legacyOverrides[key];
   };
 }
@@ -210,10 +218,13 @@ export function usePullRequestActionRunner({
   const runAction = useAtomCommand(pullRequestEnvironment.runAction, {
     reportFailure: false,
   });
+
   const pendingRef = useRef(new Map<string, PullRequestAction>());
+
   const [pendingActions, setPendingActions] = useState<ReadonlyMap<string, PullRequestAction>>(
     () => new Map(),
   );
+
   const actionKey =
     reference === null
       ? null
@@ -224,6 +235,7 @@ export function usePullRequestActionRunner({
           reference.repository,
           reference.number,
         ]);
+
   const pendingAction = actionKey === null ? null : (pendingActions.get(actionKey) ?? null);
   const actionPending = pendingAction !== null;
 
@@ -231,6 +243,7 @@ export function usePullRequestActionRunner({
     if (actionKey === null || reference === null || pendingRef.current.has(actionKey)) return;
     pendingRef.current.set(actionKey, action);
     setPendingActions(new Map(pendingRef.current));
+
     const result = await runAction({
       environmentId,
       input: {
@@ -240,9 +253,11 @@ export function usePullRequestActionRunner({
         ...(method ? { mergeMethod: method } : resolveMergeMethod ? { resolveMergeMethod } : {}),
       },
     });
+
     pendingRef.current.delete(actionKey);
     setPendingActions(new Map(pendingRef.current));
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       toastManager.add({
         type: "error",
         title: actionFailureLabels(changeRequestTermKind(terminology))[action],
@@ -252,8 +267,10 @@ export function usePullRequestActionRunner({
         ),
       });
       onFailure?.(action);
+
       return;
     }
+
     toastManager.add({
       type: "success",
       title: actionSuccessLabels(changeRequestTermKind(terminology))[action],
@@ -270,16 +287,21 @@ export function usePullRequestCloseBatch(
   const runAction = useAtomCommand(pullRequestEnvironment.runAction, { reportFailure: false });
   const pending = useRef(new Set<string>());
   const [closingKeys, setClosingKeys] = useState<ReadonlySet<string>>(() => new Set());
+
   const close = async (entries: readonly EnvironmentPullRequestEntry[]) => {
     const batch = entries.filter((entry) => {
       const key = pullRequestEntryKey(entry);
+
       if (entry.state !== "open" || pending.current.has(key)) return false;
       pending.current.add(key);
+
       return true;
     });
+
     if (batch.length === 0) return;
     setClosingKeys(new Set(pending.current));
     const failures: string[] = [];
+
     const outcomes = await Promise.all(
       batch.map(async (entry) => {
         const result = await runAction({
@@ -292,20 +314,27 @@ export function usePullRequestCloseBatch(
             action: "close",
           },
         });
+
         pending.current.delete(pullRequestEntryKey(entry));
         setClosingKeys(new Set(pending.current));
-        if (result._tag === "Failure") {
+
+        if (Predicate.isTagged(result, "Failure")) {
           failures.push(
             `#${entry.number}: ${readableFailure(squashAtomCommandFailure(result), actionFailureHints(changeRequestTermKind(sourceControlClients.get(entry.provider).changeRequest)).close)}`,
           );
+
           return;
         }
+
         onClosed(entry, result.value);
+
         return true;
       }),
     );
+
     const closed = outcomes.filter(Boolean).length;
-    toastManager.add({
+
+    const toast: Types.Mutable<Parameters<typeof toastManager.add>[0]> = {
       type: failures.length > 0 ? "error" : "success",
       title:
         failures.length > 0
@@ -316,9 +345,12 @@ export function usePullRequestCloseBatch(
                 { closed },
               ),
             ),
-      ...(failures.length > 0 ? { description: failures.slice(0, 3).join("\n") } : {}),
-    });
+    };
+
+    if (failures.length > 0) toast.description = failures.slice(0, 3).join("\n");
+    toastManager.add(toast);
   };
+
   return { close, closingKeys };
 }
 
@@ -333,10 +365,12 @@ export function writeHandoffToComposer(
 ) {
   const store = useComposerDraftStore.getState();
   const draft = store.getComposerDraft(target);
+
   const next = appendHandoff(
     { prompt: draft?.prompt ?? "", reviewComments: draft?.reviewComments ?? [] },
     task,
   );
+
   store.setPrompt(target, next.prompt);
   store.setReviewComments(target, next.reviewComments);
 }
@@ -344,7 +378,18 @@ export function writeHandoffToComposer(
 type PreparedCheckout = Awaited<
   ReturnType<ReturnType<typeof usePreparePullRequestThreadAction>["run"]>
 >;
-type DraftCheckoutResult = PreparedCheckout | { readonly _tag: "Cancelled" };
+
+type DraftCheckoutCancelled = { readonly _tag: "Cancelled" };
+
+type DraftCheckoutResult = PreparedCheckout | DraftCheckoutCancelled;
+
+const { Cancelled: draftCheckoutCancelled } = Data.taggedEnum<DraftCheckoutCancelled>();
+
+export function isDraftCheckoutCancelled(
+  result: DraftCheckoutResult,
+): result is DraftCheckoutCancelled {
+  return Predicate.isTagged(result, "Cancelled");
+}
 
 /**
  * Moves the draft opened for a checkout onto it once it is ready, keeping whatever the user
@@ -357,8 +402,9 @@ export function prepareDraftCheckout(
   isCancelled: () => boolean = () => false,
 ): Promise<DraftCheckoutResult> {
   const result = checkout.then((prepared): DraftCheckoutResult => {
-    if (!isCurrent() || isCancelled()) return { _tag: "Cancelled" };
-    if (prepared._tag === "Failure") return prepared;
+    if (!isCurrent() || isCancelled()) return draftCheckoutCancelled();
+
+    if (Predicate.isTagged(prepared, "Failure")) return prepared;
     const { branch, worktreePath, pullRequest } = prepared.value;
     // A waiting send resumes right after this and must render the checkout first.
     flushSync(() =>
@@ -371,13 +417,16 @@ export function prepareDraftCheckout(
         checkoutPullRequest: { url: pullRequest.url, branch },
       }),
     );
+
     return prepared;
   });
+
   const isCurrent = trackPendingDraftCheckout(
     draftId,
     projectRef,
-    result.then((prepared) => prepared._tag === "Success"),
+    result.then((prepared) => Predicate.isTagged(prepared, "Success")),
   );
+
   return result;
 }
 
@@ -394,12 +443,15 @@ export function usePullRequestHandoffs({
   detail: PullRequestHandoffDetail | null;
 }) {
   const newThread = useNewThreadHandler();
+
   const prepareThread = usePreparePullRequestThreadAction({
     environmentId,
     cwd: detail?.workspaceRoot ?? null,
   });
+
   // Serialize all handoffs because they check out the same pull request.
   const [handoff, setHandoff] = useState<string | null>(null);
+
   // Prompt links hand over a URL alone, so the URL is what names the host.
   const terminology = (
     (detail && sourceControlClients.findByChangeRequestUrl(detail.url)) ||
@@ -418,9 +470,12 @@ export function usePullRequestHandoffs({
         (result) => result,
         () => null,
       ));
+
     if (session === null) return null;
+
     if (task === null) return session;
     writeHandoffToComposer(session.draftId, task);
+
     return session;
   };
 
@@ -430,14 +485,17 @@ export function usePullRequestHandoffs({
     const projectRef = scopeProjectRef(environmentId, detail.projectId);
     const opened = await openThreadWithTask(projectRef, task);
     setHandoff(null);
+
     if (opened === null) {
       toastManager.add({
         type: "error",
         title: m(msg("Could not open a thread")),
         description: m(msg("Try again from the project, or open a thread first.")),
       });
+
       return;
     }
+
     toastManager.add({
       type: "success",
       title: m(msg("Asked in a thread")),
@@ -464,6 +522,7 @@ export function usePullRequestHandoffs({
     setHandoff(kind);
     // Dismissing the loading toast cancels the handoff before it touches a draft.
     let cancelled = false;
+
     // Explicit timeouts survive toast updates and would pin the result after loading.
     const toastId = toastManager.add({
       type: "loading",
@@ -479,16 +538,21 @@ export function usePullRequestHandoffs({
         },
       },
     });
+
     const projectRef = scopeProjectRef(environmentId, detail.projectId);
+
     // Checkout setup requires the thread to exist first.
     const opened = await newThread(projectRef).then(
       (session) => session,
       () => null,
     );
+
     if (cancelled) {
       setHandoff(null);
+
       return;
     }
+
     if (opened === null) {
       setHandoff(null);
       toastManager.update(toastId, {
@@ -496,8 +560,10 @@ export function usePullRequestHandoffs({
         title: m(msg("Could not open a thread for the checkout")),
         description: m(msg("Try again from the project, or open a thread first.")),
       });
+
       return;
     }
+
     const prepared = await prepareDraftCheckout(
       opened.draftId,
       projectRef,
@@ -508,12 +574,16 @@ export function usePullRequestHandoffs({
       }),
       () => cancelled,
     );
+
     setHandoff(null);
-    if (cancelled || prepared._tag === "Cancelled") {
+
+    if (cancelled || isDraftCheckoutCancelled(prepared)) {
       if (!cancelled) toastManager.close(toastId);
+
       return;
     }
-    if (prepared._tag === "Failure") {
+
+    if (Predicate.isTagged(prepared, "Failure")) {
       toastManager.update(toastId, {
         type: "error",
         title: m(
@@ -526,8 +596,10 @@ export function usePullRequestHandoffs({
           isAtomCommandInterrupted(prepared) ? undefined : squashAtomCommandFailure(prepared),
         ),
       });
+
       return;
     }
+
     if (task === null) {
       toastManager.update(
         toastId,
@@ -556,8 +628,10 @@ export function usePullRequestHandoffs({
             }
           : offHeadPullRequestCheckoutToast(terminology),
       );
+
       return;
     }
+
     await openThreadWithTask(projectRef, task, opened);
     toastManager.update(
       toastId,

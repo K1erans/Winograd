@@ -39,6 +39,7 @@ describe("ElectronApp", () => {
   it.effect("follows LC_TIME on Linux when it differs from the language", () =>
     Effect.gen(function* () {
       const electronApp = yield* ElectronApp.ElectronApp;
+
       const systemLocale = yield* electronApp.systemLocale.pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HostProcess.Environment, {
@@ -55,6 +56,7 @@ describe("ElectronApp", () => {
     Effect.gen(function* () {
       getSystemLocaleMock.mockImplementationOnce(() => "fr-FR");
       const electronApp = yield* ElectronApp.ElectronApp;
+
       const systemLocale = yield* electronApp.systemLocale.pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HostProcess.Environment, { LANG: "C.UTF-8" }),
@@ -74,10 +76,13 @@ it.effect("reads both macOS hour preferences without overriding explicit formats
     ]) {
       getSystemLocaleMock.mockReturnValue("en_US@rg=nlzzzz");
       getUserDefaultMock.mockImplementation((key) => key === preference);
+
       const locale = yield* ElectronApp.make.systemLocale.pipe(
         Effect.provideService(HostProcess.Platform, "darwin"),
       );
+
       assert.strictEqual(locale, expected);
+
       for (const hour12 of [true, false]) {
         assert.strictEqual(
           new Intl.DateTimeFormat(locale, { hour: "numeric", hour12 }).resolvedOptions().hour12,

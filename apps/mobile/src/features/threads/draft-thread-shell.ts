@@ -27,6 +27,7 @@ export function draftThreadShell(
   resolve: MessageResolver = m,
 ) {
   const timestamp = DateTime.makeUnsafe(input.createdAt);
+
   return presentThreadShell(input.environmentId, {
     id: input.threadId,
     projectId: input.projectId,

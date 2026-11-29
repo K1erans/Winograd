@@ -18,6 +18,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { forkParked } from "../serverActivation.ts";
+import { Predicate } from "effect";
 
 // Bound each reclaim pass to one minute of churn.
 const RECLAIM_PAGES_PER_PASS = 1024;
@@ -52,6 +53,7 @@ const make = Effect.gen(function* () {
   const statusRef = yield* SubscriptionRef.make<DatabaseStorageStatus | null>(null);
   const restart = yield* ServerRestart;
   const reclaimFiles = DatabaseMaintenance.reclaimFiles(path, config.dbPath);
+
   let reclaimFailure = Option.getOrUndefined(
     yield* fs.readFileString(reclaimFiles.failure).pipe(Effect.option),
   );
@@ -61,10 +63,12 @@ const make = Effect.gen(function* () {
     "--base-dir",
     config.baseDir,
   ]);
+
   // doctor --base-dir targets userdata, not implicit dev homes; suppress status to avoid touching the live install.
   const doctorTargetsThisDatabase =
     path.resolve(config.dbPath) ===
     path.resolve(config.baseDir, "userdata", path.basename(config.dbPath));
+
   // Only VACUUM changes these, and doctor refuses to VACUUM while a server has the database open.
   let layout:
     | {
@@ -73,6 +77,7 @@ const make = Effect.gen(function* () {
         readonly incrementalVacuum: boolean;
       }
     | undefined;
+
   const readLayout = Effect.suspend(() =>
     layout !== undefined
       ? Effect.succeed(layout)
@@ -85,30 +90,45 @@ const make = Effect.gen(function* () {
             autoVacuum,
             incrementalVacuum: autoVacuum === 2,
           };
+
           return layout;
         }),
   );
+
   const readPages = Effect.gen(function* () {
     const { pageSize, incrementalVacuum } = yield* readLayout;
     const pages = yield* sql<{ readonly page_count: number }>`PRAGMA page_count`;
     const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
+
     return {
       databaseBytes: (pages[0]?.page_count ?? 0) * pageSize,
       reclaimableBytes: (free[0]?.freelist_count ?? 0) * pageSize,
       incrementalVacuum,
     };
   });
+
   const publishStatus = Effect.gen(function* () {
     if (!doctorTargetsThisDatabase) return;
     const { databaseBytes, reclaimableBytes, incrementalVacuum } = yield* readPages;
-    const next: DatabaseStorageStatus = {
-      databaseBytes,
-      reclaimableBytes,
-      incrementalVacuumEnabled: incrementalVacuum,
-      compactCommand,
-      canReclaim: restart !== null,
-      ...(reclaimFailure === undefined ? {} : { reclaimFailure }),
-    };
+
+    const next: DatabaseStorageStatus =
+      reclaimFailure === undefined
+        ? {
+            databaseBytes,
+            reclaimableBytes,
+            incrementalVacuumEnabled: incrementalVacuum,
+            compactCommand,
+            canReclaim: restart !== null,
+          }
+        : {
+            databaseBytes,
+            reclaimableBytes,
+            incrementalVacuumEnabled: incrementalVacuum,
+            compactCommand,
+            canReclaim: restart !== null,
+            reclaimFailure,
+          };
+
     // Every set reaches each open Storage page; most passes change nothing.
     if (!Equal.equals(yield* SubscriptionRef.get(statusRef), next)) {
       yield* SubscriptionRef.set(statusRef, next);
@@ -119,11 +139,14 @@ const make = Effect.gen(function* () {
 
   const reclaim = Effect.suspend(() => {
     let page = 0;
+
     return Effect.gen(function* () {
       if (!(yield* readLayout).incrementalVacuum) return;
+
       // The driver steps once per statement; incremental_vacuum frees one page per step. Yield between pages.
       for (; page < RECLAIM_PAGES_PER_PASS; page++) {
         const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
+
         if ((free[0]?.freelist_count ?? 0) === 0) break;
         yield* sql`PRAGMA incremental_vacuum(1)`;
         yield* Effect.yieldNow;
@@ -141,18 +164,23 @@ const make = Effect.gen(function* () {
   // so restarting does not trigger another scan before the six-hour interval.
   // Versioned: a stamp from before passes purged deleted threads must not delay the first purge.
   const compactedAtPath = path.join(path.dirname(config.dbPath), "compacted-at-v2");
+
   const compact = Effect.gen(function* () {
     let sliceStarted = yield* Clock.monotonicTimeNanos;
+
     const betweenPages = Effect.gen(function* () {
       const elapsed = (yield* Clock.monotonicTimeNanos) - sliceStarted;
+
       if (elapsed < 25_000_000n) return;
       // Keep background maintenance at 10% duty, including pages that exceed the budget.
       yield* Effect.sleep((Number(elapsed) / 1_000_000) * 9);
       sliceStarted = yield* Clock.monotonicTimeNanos;
     });
+
     const result = yield* maintenance.pruneEventStore(betweenPages);
     const completedAt = yield* Clock.currentTimeMillis;
     yield* fs.writeFileString(compactedAtPath, String(completedAt)).pipe(Effect.ignore);
+
     if (
       result.deletedEventCount > 0 ||
       result.deletedReceiptCount > 0 ||
@@ -165,14 +193,18 @@ const make = Effect.gen(function* () {
       Effect.logWarning("Orchestration history compaction failed", { cause }),
     ),
   );
+
   const lastCompactedAt = yield* fs.readFileString(compactedAtPath).pipe(
     Effect.map(Number),
     Effect.orElseSucceed(() => Number.NaN),
   );
+
   const intervalMs = Duration.toMillis(COMPACTION_INTERVAL);
+
   const untilDueMs = Number.isFinite(lastCompactedAt)
     ? lastCompactedAt + intervalMs - (yield* Clock.currentTimeMillis)
     : 0;
+
   const firstCompactionDelay = Duration.millis(
     Math.min(intervalMs, Math.max(Duration.toMillis(Duration.minutes(1)), untilDueMs)),
   );
@@ -202,13 +234,16 @@ const make = Effect.gen(function* () {
         reason: `Stop Winograd on this machine, then run: ${compactCommand}`,
       });
     }
+
     // Only databases without automatic shrinking need it; a stale dialog can ask after another client's repair.
     if ((yield* readLayout).autoVacuum !== 0) {
       return yield* new DatabaseReclaimError({
         reason: "This database already shrinks on its own. Nothing to reclaim.",
       });
     }
+
     const { databaseBytes, reclaimableBytes } = yield* readPages;
+
     const shortfall = yield* DatabaseMaintenance.reclaimSpaceShortfall(
       config.dbPath,
       databaseBytes - reclaimableBytes,
@@ -216,11 +251,13 @@ const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
+
     if (shortfall !== null) {
       return yield* new DatabaseReclaimError({
         reason: `Reclaiming needs ${formatGiB(shortfall.neededBytes)} of free disk space on this machine. ${formatGiB(shortfall.freeBytes)} is free.`,
       });
     }
+
     yield* fs.remove(reclaimFiles.failure, { force: true });
     reclaimFailure = undefined;
     yield* publishStatus;
@@ -235,7 +272,7 @@ const make = Effect.gen(function* () {
     yield* Effect.logInfo("Restarting to reclaim database space");
   }).pipe(
     Effect.mapError((cause) =>
-      cause._tag === "DatabaseReclaimError"
+      Predicate.isTagged(cause, "DatabaseReclaimError")
         ? cause
         : new DatabaseReclaimError({ reason: "Could not prepare the repair. Try again." }),
     ),

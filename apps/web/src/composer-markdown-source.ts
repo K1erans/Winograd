@@ -35,11 +35,13 @@ import { isPasteTransaction } from "~/composer-undo-grouping";
 // clear redo after undo or redo, so until the next edit see `normalizeDetached`.
 
 const STYLE_MARKS: RichTextMark[] = ["bold", "italic", "strike", "code"];
+
 const PREVIEW_TAGS: Record<Exclude<RichTextMark, "code">, string> = {
   bold: "strong",
   italic: "em",
   strike: "s",
 };
+
 const ATOM_TEXT = "￼";
 const DELIMITER = /[*_~`]/;
 
@@ -55,10 +57,13 @@ function collectStyledRanges(doc: ProseMirrorNode): StyledRange[] {
   const map = serializeEditorDoc(doc);
   let range: StyledRange | null = null;
   let openLength = 0;
+
   for (const run of map.runs) {
     if (run.nodeName === "codeBlock") continue;
+
     if (run.openLen > 0) {
       let backslashes = 0;
+
       while (map.value[run.mdStart - backslashes - 1] === "\\") backslashes += 1;
       range ??= {
         from: run.pmPos,
@@ -72,8 +77,10 @@ function collectStyledRanges(doc: ProseMirrorNode): StyledRange[] {
         text: map.value.slice(run.mdStart, run.mdStart + run.openLen),
       });
     }
+
     if (range === null) continue;
     range.to = run.pmPos + run.docLen;
+
     if (run.closeLen > 0) {
       const end = run.mdStart + run.mdLen;
       range.markers.push({
@@ -82,12 +89,15 @@ function collectStyledRanges(doc: ProseMirrorNode): StyledRange[] {
         text: map.value.slice(end - run.closeLen, end),
       });
     }
+
     openLength += run.openLen - run.closeLen;
+
     if (openLength === 0) {
       ranges.push(range);
       range = null;
     }
   }
+
   return ranges;
 }
 
@@ -95,33 +105,41 @@ function collectStyledRanges(doc: ProseMirrorNode): StyledRange[] {
 function revealsFaithfully(doc: ProseMirrorNode, range: StyledRange): boolean {
   if (range.escapedOpener) return false;
   const adjacent = withAdjacentDelimiters(doc, range);
+
   if (adjacent.from !== range.from || adjacent.to !== range.to) return false;
+
   // Parsing keeps escapes as text, so styled `path\` or `2*3` stays styled, unshown.
   const markers = range.markers.toSorted(
     (left, right) => left.at - right.at || Number(right.closing) - Number(left.closing),
   );
+
   const expected: Array<RichTextMark[] | null> = [];
   let text = "";
   let next = 0;
+
   const addMarkers = (pos: number) => {
     for (; next < markers.length && markers[next]!.at <= pos; next++) {
       text += markers[next]!.text;
       expected.push(...markers[next]!.text.split("").map(() => null));
     }
   };
+
   doc.nodesBetween(range.from, range.to, (node, pos) => {
     if (!node.isInline) return true;
     const marks = STYLE_MARKS.filter((name) => node.marks.some((mark) => mark.type.name === name));
     const from = Math.max(pos, range.from);
     const content = node.isText ? node.text!.slice(from - pos, range.to - pos) : ATOM_TEXT;
+
     for (let index = 0; index < content.length; index++) {
       addMarkers(from + index);
       text += content[index];
       expected.push(marks);
     }
+
     return false;
   });
   addMarkers(range.to);
+
   return inlineMarkdownUnitMarks(text).every((marks, index) => sameMarks(marks, expected[index]!));
 }
 
@@ -138,6 +156,7 @@ function sourceRegions(doc: ProseMirrorNode, type: MarkType): TextRange[] {
     let current: TextRange | null = null;
     node.forEach((child, offset) => {
       const start = pos + 1 + offset;
+
       if (!type.isInSet(child.marks)) {
         current = null;
       } else if (current) {
@@ -147,8 +166,10 @@ function sourceRegions(doc: ProseMirrorNode, type: MarkType): TextRange[] {
         regions.push(current);
       }
     });
+
     return false;
   });
+
   return regions;
 }
 
@@ -158,27 +179,35 @@ function withAdjacentDelimiters(doc: ProseMirrorNode, region: TextRange): TextRa
   const after = doc.resolve(region.to).nodeAfter;
   let from = region.from;
   let to = region.to;
+
   if (before?.isText && before.marks.length === 0) {
     const text = before.text!;
     let count = 0;
+
     while (count < text.length && DELIMITER.test(text[text.length - 1 - count]!)) count += 1;
     // Only an odd backslash run escapes the first adjacent delimiter.
     let backslashes = 0;
+
     while (text[text.length - 1 - count - backslashes] === "\\") backslashes += 1;
+
     if (count > 0 && backslashes % 2 === 1) count -= 1;
     from -= count;
   }
+
   if (after?.isText && after.marks.length === 0) {
     const text = after.text!;
     let count = 0;
+
     while (count < text.length && DELIMITER.test(text[count]!)) count += 1;
     to += count;
   }
+
   return { from, to };
 }
 
 function sameMarks(left: RichTextMark[] | null, right: RichTextMark[] | null): boolean {
   if (left === null || right === null) return left === right;
+
   return left.length === right.length && left.every((mark) => right.includes(mark));
 }
 
@@ -188,8 +217,10 @@ function forEachUnitRun(
   visit: (start: number, end: number, marks: RichTextMark[] | null) => void,
 ): void {
   let start = 0;
+
   while (start < units.length) {
     let end = start + 1;
+
     while (end < units.length && sameMarks(units[end]!, units[start]!)) end += 1;
     visit(start, end, units[start]!);
     start = end;
@@ -198,6 +229,7 @@ function forEachUnitRun(
 
 function regionUnits(doc: ProseMirrorNode, { from, to }: TextRange) {
   const text = doc.textBetween(from, to, undefined, ATOM_TEXT);
+
   return { text, units: inlineMarkdownUnitMarks(text) };
 }
 
@@ -208,6 +240,7 @@ function collapseRegion(tr: Transaction, region: TextRange, type: MarkType): voi
   forEachUnitRun(units, (start, end, marks) => {
     for (const name of marks ?? []) {
       const markType = schema.marks[name];
+
       if (markType) tr.addMark(region.from + start, region.from + end, markType.create());
     }
   });
@@ -215,6 +248,7 @@ function collapseRegion(tr: Transaction, region: TextRange, type: MarkType): voi
   forEachUnitRun(units, (start, end, marks) => {
     if (marks === null) deletions.push({ from: region.from + start, to: region.from + end });
   });
+
   for (const { from, to } of deletions.toReversed()) tr.delete(from, to);
 }
 
@@ -224,27 +258,35 @@ function collapseMarkdownSource(
   keep: (region: TextRange) => boolean = () => false,
 ): TextRange[] {
   const type = tr.doc.type.schema.marks[MARKDOWN_SOURCE_MARK];
+
   if (!type) return [];
   const regions: TextRange[] = [];
+
   for (const region of sourceRegions(tr.doc, type)) {
     const extended = withAdjacentDelimiters(tr.doc, region);
     const previous = regions.at(-1);
+
     if (previous && extended.from <= previous.to) previous.to = Math.max(previous.to, extended.to);
     else regions.push(extended);
   }
+
   for (const region of regions.toReversed()) {
     if (keep(region)) tr.addMark(region.from, region.to, type.create());
     else collapseRegion(tr, region, type);
   }
+
   return regions;
 }
 
 function mapSelection(tr: Transaction, selection: Selection, map: (pos: number) => number) {
   if (selection instanceof AllSelection) return new AllSelection(tr.doc);
+
   if (selection instanceof NodeSelection) {
     const pos = map(selection.from);
+
     if (tr.doc.nodeAt(pos)) return NodeSelection.create(tr.doc, pos);
   }
+
   return TextSelection.create(tr.doc, map(selection.anchor), map(selection.head));
 }
 
@@ -254,10 +296,12 @@ export const collapseShownMarkdownSource: Command = ({ tr }) => {
   const type = tr.doc.type.schema.marks[MARKDOWN_SOURCE_MARK];
   const marks = tr.storedMarks ?? selection.$from.marks();
   const regions = collapseMarkdownSource(tr);
+
   // A caret after the closing markers is outside the styles, though parsed text there is inclusive.
   if (type && selection.empty && regions.some(({ to }) => to === selection.from)) {
     tr.setStoredMarks(type.removeFromSet(marks));
   }
+
   return true;
 };
 
@@ -269,54 +313,71 @@ function mapRange(mapping: Mapping, { from, to }: TextRange): TextRange {
 function revealStyledText(tr: Transaction, type: MarkType, typed: boolean, takesBefore: boolean) {
   const { schema } = tr.doc.type;
   const selection = tr.selection;
+
   const ranges = collectStyledRanges(tr.doc).filter(
     (range) => touches(selection, range) && revealsFaithfully(tr.doc, range),
   );
+
   const revealed: { range: TextRange; step: number }[] = [];
   const insertions: { at: number; length: number; closing: boolean }[] = [];
+
   for (const range of ranges.toReversed()) {
     for (const name of STYLE_MARKS) {
       const markType = schema.marks[name];
+
       if (markType) tr.removeMark(range.from, range.to, markType);
     }
+
     let length = 0;
+
     // Inserting from the end keeps earlier positions valid; at a shared
     // position the opening marker goes in first so the closing one ends up before it.
     const markers = range.markers.toSorted(
       (left, right) => right.at - left.at || Number(left.closing) - Number(right.closing),
     );
+
     for (const { at, closing, text } of markers) {
       tr.insert(at, schema.text(text, [type.create()]));
       insertions.push({ at, length: text.length, closing });
       length += text.length;
     }
+
     tr.addMark(range.from, range.to + length, type.create());
     revealed.push({ range: { from: range.from, to: range.to + length }, step: tr.steps.length });
   }
+
   if (ranges.length === 0) return [];
+
   // A caret that arrives at a styled edge stays outside its markers. One that
   // just typed styled text stays inside them, so the next character continues it.
   const map = (pos: number) => {
     let next = pos;
+
     for (const { at, length, closing } of insertions) {
       const inside = typed && selection.empty && (closing ? takesBefore : !takesBefore);
+
       if (at < pos || (at === pos && (selection instanceof NodeSelection || closing !== inside))) {
         next += length;
       }
     }
+
     return next;
   };
+
   tr.setSelection(mapSelection(tr, selection, map));
+
   return revealed.map(({ range, step }) => mapRange(tr.mapping.slice(step), range));
 }
 
 /** Shows styled text the selection touches as Markdown, and parses source it left. */
 function normalizeMarkdownSource(state: EditorState, typed: boolean): Transaction | null {
   const type = state.schema.marks[MARKDOWN_SOURCE_MARK];
+
   if (!type) return null;
   const tr = state.tr;
   collapseMarkdownSource(tr, (region) => touches(state.selection, region));
   revealStyledText(tr, type, typed, caretTakesMarksBefore(state));
+
   return tr.docChanged ? tr : null;
 }
 
@@ -328,16 +389,21 @@ function normalizeMarkdownSource(state: EditorState, typed: boolean): Transactio
  */
 function normalizeDetached(state: EditorState, revealed: TextRange[]): Transaction | null {
   const type = state.schema.marks[MARKDOWN_SOURCE_MARK];
+
   if (!type) return null;
   const tr = state.tr;
   const kept: TextRange[] = [];
+
   for (const region of revealed.toSorted((left, right) => right.from - left.from)) {
     if (touches(state.selection, region)) kept.push(region);
     else collapseRegion(tr, region, type);
   }
+
   const added = revealStyledText(tr, type, false, caretTakesMarksBefore(state));
+
   if (!tr.docChanged) return null;
   const shown = [...kept.map((region) => mapRange(tr.mapping, region)), ...added];
+
   return tr.setMeta(markdownSourceKey, shown).setMeta("addToHistory", false);
 }
 
@@ -345,11 +411,13 @@ function normalizeDetached(state: EditorState, revealed: TextRange[]): Transacti
 function collapseRevealed(state: EditorState, revealed: TextRange[]): Transaction {
   const tr = state.tr;
   const type = state.schema.marks[MARKDOWN_SOURCE_MARK];
+
   if (type) {
     for (const region of revealed.toSorted((left, right) => right.from - left.from)) {
       collapseRegion(tr, region, type);
     }
   }
+
   return tr.setMeta(markdownSourceKey, []).setMeta("addToHistory", false);
 }
 
@@ -358,13 +426,17 @@ function rebaseEdit(tr: Transaction, collapse: Transaction, edit: Transaction): 
   for (let index = collapse.steps.length - 1; index >= 0; index--) {
     tr.step(collapse.steps[index]!.invert(collapse.docs[index]!));
   }
+
   for (const step of edit.steps) tr.step(step);
   tr.setSelection(edit.selection.map(tr.doc, StepMap.empty)).setTime(edit.time);
+
   if (edit.storedMarksSet) tr.setStoredMarks(edit.storedMarks);
+
   if (edit.scrolledIntoView) tr.scrollIntoView();
+
   // Metadata has no public accessor, and grouping, paste rules and composition read it.
-  type WithMeta = { meta: Record<string, unknown> };
-  Object.assign((tr as unknown as WithMeta).meta, (edit as unknown as WithMeta).meta);
+  Object.assign(tr["meta"], edit["meta"]);
+
   return tr;
 }
 
@@ -378,7 +450,8 @@ const replayKey = new PluginKey("composer-markdown-source-replay");
 const replayPlugin = new Plugin({
   key: replayKey,
   appendTransaction([request, collapse], _, state) {
-    const edit = request?.getMeta(replayKey) as Transaction | undefined;
+    const edit: Transaction | undefined = request?.getMeta(replayKey);
+
     // Appended transactions otherwise join the previous undo event.
     return edit && collapse ? closeHistory(rebaseEdit(state.tr, collapse, edit)) : null;
   },
@@ -390,6 +463,7 @@ function previewDecorations(
   hidden: Selection | null,
 ): DecorationSet {
   const decorations: Decoration[] = [];
+
   for (const region of sourceRegions(doc, type)) {
     const hide = hidden !== null && !touches(hidden, region);
     const { text, units } = regionUnits(doc, region);
@@ -404,11 +478,14 @@ function previewDecorations(
           );
           continue;
         }
+
         // One element holds the ticks and the code, so a right-to-left line
         // keeps both ticks on their own sides of it.
         let from = start;
         let to = end;
+
         if (units[from - 1] === null && text[from - 1] === "`") codeTicks.add((from -= 1));
+
         if (units[to] === null && text[to] === "`") codeTicks.add(to++);
         decorations.push(
           Decoration.inline(region.from + from, region.from + to, { nodeName: "code", dir: "ltr" }),
@@ -427,6 +504,7 @@ function previewDecorations(
       },
     );
   }
+
   return DecorationSet.create(doc, decorations);
 }
 
@@ -442,10 +520,12 @@ const markdownSourceKey = new PluginKey<MarkdownSourceState>("composer-markdown-
 
 function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
   let view: EditorView | null = null;
+
   return new Plugin<MarkdownSourceState>({
     key: markdownSourceKey,
     view(editorView) {
       view = editorView;
+
       return {
         destroy() {
           view = null;
@@ -460,9 +540,12 @@ function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
       }),
       apply: (tr, old, _, state) => {
         const history = isHistoryTransaction(tr);
+
         const detached =
           history || (old.detached && !(tr.docChanged && tr.getMeta("addToHistory") !== false));
-        const own = tr.getMeta(markdownSourceKey) as TextRange[] | undefined;
+
+        const own: TextRange[] | undefined = tr.getMeta(markdownSourceKey);
+
         const revealed =
           !detached || history
             ? []
@@ -470,7 +553,9 @@ function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
               (tr.docChanged
                 ? old.revealed.map((range) => mapRange(tr.mapping, range))
                 : old.revealed));
+
         const redraw = tr.docChanged || detached !== old.detached || (detached && tr.selectionSet);
+
         return {
           decorations: redraw
             ? previewDecorations(state.doc, type, detached ? state.selection : null)
@@ -487,23 +572,30 @@ function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
       if (transactions[0]?.getMeta(replayKey)) {
         return collapseRevealed(state, markdownSourceKey.getState(state)?.revealed ?? []);
       }
+
       // Rewriting text mid-composition would break the IME's preedit.
       if (view?.composing) return null;
+
       // Rewrites appended to an undo or redo join its history step, which leaves
       // the other direction unmapped. The dispatch hook normalizes after it instead.
       if (transactions.some((tr) => isHistoryTransaction(tr) || tr.getMeta(markdownSourceKey))) {
         return null;
       }
+
       if (!transactions.some((tr) => tr.docChanged || tr.selectionSet)) return null;
       const source = markdownSourceKey.getState(state);
+
       if (source?.detached) return normalizeDetached(state, source.revealed);
+
       // A paste is not typing: the caret ends past the pasted text's closing markers.
       const tr = normalizeMarkdownSource(
         state,
         transactions.some((item) => item.docChanged && !isPasteTransaction(item)),
       );
+
       // With nothing to undo, a recorded rewrite would only add a no-op undo.
       if (tr && undoDepth(state) === 0) tr.setMeta("addToHistory", false);
+
       return tr;
     },
   });
@@ -517,6 +609,7 @@ const MarkdownSourceHistoryExtension = Extension.create({
   dispatchTransaction({ transaction, next }) {
     const { editor } = this;
     const revealed = markdownSourceKey.getState(editor.state)?.revealed ?? [];
+
     if (isHistoryTransaction(transaction)) {
       if (revealed.length === 0) {
         next(transaction);
@@ -525,21 +618,29 @@ const MarkdownSourceHistoryExtension = Extension.create({
         next(collapseRevealed(editor.state, revealed));
         (undoing ? undo : redo)(editor.state, next);
       }
+
       const source = markdownSourceKey.getState(editor.state);
+
       const tr = editor.view.composing
         ? null
         : normalizeDetached(editor.state, source?.revealed ?? []);
+
       if (tr) next(tr);
+
       return;
     }
+
     const recordedEdit =
       transaction.docChanged &&
       transaction.getMeta("addToHistory") !== false &&
       transaction.getMeta(markdownSourceKey) === undefined;
+
     if (revealed.length === 0 || !recordedEdit) {
       next(transaction);
+
       return;
     }
+
     next(editor.state.tr.setMeta(replayKey, transaction));
   },
 });
@@ -561,22 +662,28 @@ export const ComposerMarkdownSourceExtension = TiptapMark.create({
     const toggle = (name: RichTextMark) => () => {
       const { state } = this.editor;
       const { selection } = state;
+
       const touched = sourceRegions(state.doc, this.type).some((region) => {
         if (!touches(selection, region)) return false;
+
         if (!selection.empty) return true;
         // Turning a style off just inside its own markers would type into them.
         // Everywhere else Tiptap's own toggle styles the typed text correctly.
         const { units } = regionUnits(state.doc, region);
         const offset = selection.from - region.from;
         const [before, after] = [units[offset - 1], units[offset]];
+
         return (
           (before === null && after?.includes(name) === true) ||
           (after === null && before?.includes(name) === true)
         );
       });
+
       if (!touched) return false;
+
       return this.editor.chain().command(collapseShownMarkdownSource).toggleMark(name).run();
     };
+
     return {
       "Mod-b": toggle("bold"),
       "Mod-B": toggle("bold"),

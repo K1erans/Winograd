@@ -9,17 +9,20 @@ const extraThemes = require("./generated-uniwind-theme-names.json");
 const config = getDefaultConfig(__dirname);
 const workspaceRoot = path.resolve(__dirname, "../..");
 const generatedLicenseModuleRoot = path.join(__dirname, ".generated", "third-party-licenses");
+
 const licenseGeneratorSource = path.join(
   workspaceRoot,
   "scripts",
   "lib",
   "third-party-licenses.ts",
 );
+
 const escapedWorkspaceRoot = workspaceRoot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const generatedDeviceStreamRoot = path.join(__dirname, ".generated", "device-stream");
 const generatedPreviewStreamRoot = path.join(__dirname, ".generated", "preview-stream");
 
 config.watchFolders = [...new Set([...(config.watchFolders ?? []), workspaceRoot])];
+
 config.resolver = {
   ...config.resolver,
   blockList: [
@@ -44,15 +47,18 @@ async function writeFileIfChanged(filePath, contents) {
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
   }
+
   await fs.promises.writeFile(filePath, contents, "utf8");
 }
 
 async function generateMobileThirdPartyLicenses() {
   await fs.promises.mkdir(generatedLicenseModuleRoot, { recursive: true });
   const generatorVersion = (await fs.promises.stat(licenseGeneratorSource)).mtimeMs;
+
   const { generateThirdPartyLicenseManifest } = await import(
     `${pathToFileURL(licenseGeneratorSource).href}?version=${String(generatorVersion)}`
   );
+
   const manifest = await generateThirdPartyLicenseManifest({
     configFile: path.join(workspaceRoot, "third-party-licenses.config.json"),
     packageManifests: [{ bundle: "mobile", path: path.join(__dirname, "package.json") }],
@@ -74,11 +80,15 @@ async function prepareStreamScripts() {
   const { generateDeviceStreamScript, generatePreviewStreamScript } = await import(
     pathToFileURL(path.join(__dirname, "scripts", "generate-device-stream.mts")).href
   );
+
   const generateAll = () =>
     Promise.all([generateDeviceStreamScript(), generatePreviewStreamScript()]);
+
   await generateAll();
+
   if (process.env.NODE_ENV !== "production") {
     let rebuild = Promise.resolve();
+
     for (const [directory, files, generate] of [
       [
         "apps/mobile/src/features/devices",

@@ -36,18 +36,23 @@ export function getCachedPullRequestDiffPages(
   locale = "",
 ): ReviewParsedDiff {
   const first = pages[0];
+
   if (!first) return { kind: "empty" };
   const key = JSON.stringify([scope, terminology.singular, first.cursor, locale]);
   let snapshots = parsedSnapshots.get(first.result);
+
   if (!snapshots) {
     snapshots = new Map();
     parsedSnapshots.set(first.result, snapshots);
   }
+
   const previous = snapshots.get(key);
+
   if (
     previous?.pages.length === pages.length &&
     pages.every((page, index) => {
       const cached = previous.pages[index];
+
       return cached?.cursor === page.cursor && cached.result === page.result;
     })
   )
@@ -55,6 +60,7 @@ export function getCachedPullRequestDiffPages(
   const cache = previous?.cache ?? new WeakMap<PullRequestDiffResult, ReviewParsedDiff>();
   const parsed = combinePullRequestDiffPages(pages, cache, scope, terminology, resolve);
   snapshots.set(key, { pages, cache, parsed });
+
   return parsed;
 }
 
@@ -65,8 +71,10 @@ export function retainPullRequestDiffPage(
   result: PullRequestDiffResult,
 ): readonly PullRequestDiffPage[] {
   const index = pages.findIndex((page) => page.cursor === cursor);
+
   if (index === -1) return [...pages, { cursor, result }];
   const previous = pages[index]?.result;
+
   if (
     previous === result ||
     (previous?.patch === result.patch &&
@@ -77,6 +85,7 @@ export function retainPullRequestDiffPage(
         JSON.stringify(result.omittedFileStats ?? []))
   )
     return pages;
+
   return [...pages.slice(0, index), { cursor, result }];
 }
 
@@ -89,26 +98,30 @@ export function combinePullRequestDiffPages(
 ): ReviewParsedDiff {
   const parsed = pages.map((page) => {
     const cached = cache.get(page.result);
+
     if (cached) return cached;
+
     let value = buildReviewParsedDiff(
       page.result.patch,
       `${scope}:${page.cursor ?? "first"}`,
       resolve,
     );
+
     if (value.kind === "files" && page.result.omittedFileStats?.length) {
       const omittedFileStats = new Map(
         page.result.omittedFileStats.map((stat) => [stat.path, stat]),
       );
+
       const files = value.files.map((file) => {
         const stat = omittedFileStats.get(file.path);
+
         if (!stat) return file;
-        return {
-          ...file,
-          additions: stat.additions,
-          deletions: stat.deletions,
-          ...(file.rows.length === 0 ? { withheld: true } : {}),
-        };
+
+        return file.rows.length === 0
+          ? { ...file, additions: stat.additions, deletions: stat.deletions, withheld: true }
+          : { ...file, additions: stat.additions, deletions: stat.deletions };
       });
+
       value = {
         ...value,
         files,
@@ -116,14 +129,19 @@ export function combinePullRequestDiffPages(
         deletions: files.reduce((total, file) => total + file.deletions, 0),
       };
     }
+
     cache.set(page.result, value);
+
     return value;
   });
+
   const files = orderDiffFilesForReview(
     parsed.flatMap((page) => (page.kind === "files" ? page.files : [])),
     (file) => file.path,
   );
+
   if (files.length === 0) return parsed[0] ?? { kind: "empty" };
+
   return {
     kind: "files",
     files,
@@ -159,11 +177,15 @@ function parseWithheldFile(
   locale: string,
 ) {
   const cached = withheldFileParses.get(result);
+
   if (cached?.locale === locale) return cached.file;
   const parsed = buildReviewParsedDiff(result.patch, scope, resolve);
+
   const file =
     parsed.kind === "files" ? (parsed.files.find((entry) => entry.rows.length > 0) ?? null) : null;
+
   withheldFileParses.set(result, { locale, file });
+
   return file;
 }
 
@@ -177,8 +199,11 @@ function withheldFileNotice(
       ? resolve(msg("Diff too large to display. Tap to load it."))
       : resolve(msg("Diff too large to display here."));
   }
+
   if (load.status === "loading") return resolve(msg("Loading diff…"));
+
   if (load.status === "error") return resolve(msg("Couldn't load this diff. Tap to try again."));
+
   return resolve(msg("No text diff for this file."));
 }
 
@@ -195,14 +220,18 @@ export function withWithheldFiles(
   locale = "",
 ): ReviewParsedDiff {
   if (parsed.kind !== "files" || !parsed.files.some((file) => file.withheld)) return parsed;
+
   const files = parsed.files.map((file): ReviewRenderableFile => {
     if (!file.withheld) return file;
     const load = loads.get(file.path);
+
     const loaded =
       load?.status === "loaded"
         ? parseWithheldFile(load.result, `${scope}:withheld:${file.path}`, resolve, locale)
         : null;
+
     if (loaded !== null) return { ...loaded, id: file.id };
+
     return {
       ...file,
       notice: withheldFileNotice(load, canLoad, resolve),
@@ -210,6 +239,7 @@ export function withWithheldFiles(
       noticeActionable: canLoad && (load === undefined || load.status === "error"),
     };
   });
+
   return {
     ...parsed,
     files,

@@ -3,140 +3,175 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeSea from "node:sea";
 import type { SpeechStreamText } from "@t3tools/contracts";
 import { createSpeechAudio } from "./audio.ts";
+import { Predicate } from "effect";
+import * as Schema from "effect/Schema";
+
+const SpeechGpuDevices = Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String }));
+const isSpeechGpuDevices = Schema.is(SpeechGpuDevices);
 
 // Inline the small child entry so the packaged CLI does not need a separate worker artifact.
 const entry = `
 const createSpeechAudio = ${createSpeechAudio.toString()};
-let speech;
-let model;
-let vadModel;
-let vad;
-let session;
-let stream;
-let audio;
-let options;
-let nativeStreaming;
-let useVad;
-let scored;
-let revision;
-let texts;
-let heardAudio;
+let state = { phase: "Unloaded" };
 const warnVad = () => console.warn("Silero silence filtering unavailable; preserving raw recording and using bounded ASR chunks.");
-const resetAsr = () => {
-  if (stream) stream.reset();
-  if (session) session.dispose();
-  stream = session = undefined;
+const disposeVad = (current) => {
+  if (!current.vad) return;
+  try { current.vad.session?.dispose(); } catch {}
+  try { current.vad.model?.dispose(); } catch {}
+  current.vad = null;
 };
-const newAudio = (filterSilence) => createSpeechAudio({
+const resetAsr = (current) => {
+  if (current.stream) current.stream.reset();
+  if (current.session) current.session.dispose();
+  current.stream = undefined;
+  current.session = undefined;
+};
+const exitStreaming = () => {
+  if (state.phase !== "Streaming") return;
+  resetAsr(state);
+  state = { phase: "Loaded", speech: state.speech, model: state.model, vad: state.vad };
+};
+const newAudio = (model, filterSilence, nativeStreaming) => createSpeechAudio({
   frameSamples: 512, filterSilence, nativeStreaming,
   longForm: model.supports("long_form"), maxAudioMs: model.capabilities.maxAudioMs,
 });
-const openAsr = async () => {
-  if (nativeStreaming) {
-    session = model.createSession();
-    stream = await session.stream(options);
+const openAsr = async (streaming) => {
+  if (streaming.nativeStreaming) {
+    streaming.session = streaming.model.createSession();
+    streaming.stream = await streaming.session.stream(streaming.options);
   }
 };
 const begin = async (message, live) => {
-  resetAsr();
-  options = message.options;
-  nativeStreaming = live && model.capabilities.supportsStreaming;
-  texts = [];
-  scored = revision = 0;
-  heardAudio = false;
-  useVad = Boolean(message.vadPath) && (message.filterSilence ||
-    (!nativeStreaming && !model.supports("long_form")));
+  if (state.phase === "Unloaded") throw new Error("Speech model is not loaded.");
+  if (state.phase === "Streaming") exitStreaming();
+  const loaded = state;
+  const nativeStreaming = live && loaded.model.capabilities.supportsStreaming;
+  let useVad = Boolean(message.vadPath) && (message.filterSilence ||
+    (!nativeStreaming && !loaded.model.supports("long_form")));
   if (useVad) {
     try {
-      if (!vadModel) {
-        vadModel = await speech.TranscribeModel.load(message.vadPath, { backend: "cpu" });
-        if (vadModel.vadInfo.sampleRate !== 16000 || vadModel.vadInfo.frameSamples !== 512)
+      if (!loaded.vad) {
+        const vadModel = await loaded.speech.TranscribeModel.load(message.vadPath, { backend: "cpu" });
+        if (vadModel.vadInfo.sampleRate !== 16000 || vadModel.vadInfo.frameSamples !== 512) {
+          vadModel.dispose();
           throw new Error("Unsupported Silero model frames.");
-        vad = vadModel.createVadSession({ nThreads: 1 });
+        }
+        try {
+          loaded.vad = { model: vadModel, session: vadModel.createVadSession({ nThreads: 1 }) };
+        } catch (error) {
+          vadModel.dispose();
+          throw error;
+        }
       }
-      await vad.streamReset();
+      await loaded.vad.session.streamReset();
     } catch {
-      vad?.dispose();
-      vadModel?.dispose();
-      vad = vadModel = undefined;
+      disposeVad(loaded);
       useVad = false;
       warnVad();
     }
   }
-  audio = newAudio(useVad && message.filterSilence);
-  await openAsr();
-};
-const transcribe = async (pcm) => {
+  const streaming = {
+    phase: "Streaming",
+    speech: loaded.speech,
+    model: loaded.model,
+    vad: loaded.vad,
+    options: message.options,
+    nativeStreaming,
+    useVad,
+    audio: newAudio(loaded.model, useVad && message.filterSilence, nativeStreaming),
+    session: undefined,
+    stream: undefined,
+    scored: 0,
+    revision: 0,
+    texts: [],
+    heardAudio: false,
+  };
+  state = streaming;
   try {
-    const result = await model.transcribe(pcm, options);
-    texts.push(result.text);
+    await openAsr(streaming);
+  } catch (error) {
+    exitStreaming();
+    throw error;
+  }
+  return streaming;
+};
+const transcribe = async (streaming, pcm) => {
+  try {
+    const result = await streaming.model.transcribe(pcm, streaming.options);
+    streaming.texts.push(result.text);
   } catch (error) {
     if ((error?.constructor?.name !== "OutputTruncated" &&
          error?.constructor?.name !== "InputTooLong") || pcm.length <= 4000) throw error;
     const middle = Math.floor(pcm.length / 2);
-    await transcribe(pcm.subarray(0, middle));
-    await transcribe(pcm.subarray(middle));
+    await transcribe(streaming, pcm.subarray(0, middle));
+    await transcribe(streaming, pcm.subarray(middle));
   }
 };
-const decode = async (final) => {
+const decode = async (streaming, final) => {
   let preview = null;
-  for (const pcm of audio.take(final)) {
+  for (const pcm of streaming.audio.take(final)) {
     if (!pcm.length) continue;
-    heardAudio = true;
-    if (nativeStreaming) {
-      const update = await stream.feed(pcm);
+    streaming.heardAudio = true;
+    if (streaming.nativeStreaming) {
+      const update = await streaming.stream.feed(pcm);
       if (update.committedChanged || update.tentativeChanged) {
-        const text = stream.text;
+        const text = streaming.stream.text;
         preview = { committed: text.committed, tentative: text.tentative };
       }
     } else {
-      await transcribe(pcm);
-      preview = { committed: texts.join(" ").trim(), tentative: "" };
+      await transcribe(streaming, pcm);
+      preview = { committed: streaming.texts.join(" ").trim(), tentative: "" };
     }
   }
   return preview;
 };
-const feed = async (pcm, final = false) => {
-  if (pcm) audio.append(pcm);
+const feed = async (streaming, pcm, final = false) => {
+  if (pcm) streaming.audio.append(pcm);
   try {
-    if (useVad) {
+    if (streaming.useVad && streaming.vad) {
       if (pcm) {
-        const result = await vad.streamFeed(pcm);
-        audio.score(result.firstFrame, result.probs);
-        if (result.firstFrame + result.probs.length !== Math.floor(audio.samples() / 512))
+        const result = await streaming.vad.session.streamFeed(pcm);
+        streaming.audio.score(result.firstFrame, result.probs);
+        if (result.firstFrame + result.probs.length !== Math.floor(streaming.audio.samples() / 512))
           throw new Error("Incomplete Silero frames.");
       }
       if (final) {
-        const result = await vad.streamFlush();
-        audio.score(result.firstFrame, result.probs);
-        if (result.firstFrame + result.probs.length !== Math.ceil(audio.samples() / 512))
+        const result = await streaming.vad.session.streamFlush();
+        streaming.audio.score(result.firstFrame, result.probs);
+        if (result.firstFrame + result.probs.length !== Math.ceil(streaming.audio.samples() / 512))
           throw new Error("Incomplete Silero tail.");
       }
     } else {
-      const count = final ? Math.ceil(audio.samples() / 512) : Math.floor(audio.samples() / 512);
-      audio.score(scored, new Array(count - scored).fill(1));
-      scored = count;
+      const count = final
+        ? Math.ceil(streaming.audio.samples() / 512)
+        : Math.floor(streaming.audio.samples() / 512);
+      streaming.audio.score(streaming.scored, new Array(count - streaming.scored).fill(1));
+      streaming.scored = count;
     }
   } catch {
     // Replay on optional VAD failure, including audio it had withheld; ASR errors stay separate.
-    const raw = audio.audio();
-    useVad = false;
+    const raw = streaming.audio.audio();
+    disposeVad(streaming);
+    streaming.useVad = false;
     warnVad();
-    resetAsr();
-    texts = [];
-    heardAudio = false;
-    audio = newAudio(false);
-    audio.append(raw);
-    scored = final ? Math.ceil(raw.length / 512) : Math.floor(raw.length / 512);
-    audio.score(0, new Array(scored).fill(1));
-    await openAsr();
+    resetAsr(streaming);
+    streaming.texts = [];
+    streaming.heardAudio = false;
+    streaming.audio = newAudio(streaming.model, false, streaming.nativeStreaming);
+    streaming.audio.append(raw);
+    streaming.scored = final ? Math.ceil(raw.length / 512) : Math.floor(raw.length / 512);
+    streaming.audio.score(0, new Array(streaming.scored).fill(1));
+    await openAsr(streaming);
   }
-  return await decode(final);
+  return await decode(streaming, final);
 };
 process.on("message", async (message) => {
+  const id = message?.id;
   try {
     if (message.kind === "load") {
-      speech = await loadSpeechModule(message.moduleUrl);
+      if (state.phase === "Streaming") exitStreaming();
+      if (state.phase === "Loaded") disposeVad(state);
+      const speech = await loadSpeechModule(message.moduleUrl);
       const { TranscribeModel, getAvailableBackends } = speech;
       const device = message.acceleration.startsWith("gpu:")
         ? getAvailableBackends().find((item) =>
@@ -145,8 +180,9 @@ process.on("message", async (message) => {
         : undefined;
       if (message.acceleration.startsWith("gpu:") && !device)
         throw new Error("The selected speech GPU is unavailable.");
-      model = await TranscribeModel.load(message.path, device ? { device } : { backend: message.acceleration });
-      process.send({ type: "t3-speech-reply", ok: true, backend: model.backend,
+      const model = await TranscribeModel.load(message.path, device ? { device } : { backend: message.acceleration });
+      state = { phase: "Loaded", speech, model, vad: null };
+      process.send({ type: "t3-speech-reply", id, ok: true, backend: model.backend,
         languages: model.capabilities.languages,
         supportsStreaming: model.capabilities.supportsStreaming,
         supportsLongForm: model.supports("long_form"),
@@ -154,31 +190,48 @@ process.on("message", async (message) => {
         supportsVocabulary: model.supports("vocabulary") });
     } else if (message.kind === "begin") {
       await begin(message, true);
-      process.send({ type: "t3-speech-reply", ok: true });
+      process.send({ type: "t3-speech-reply", id, ok: true });
     } else if (message.kind === "feed") {
-      const preview = await feed(message.pcm);
-      process.send({ type: "t3-speech-reply", ok: true, revision: ++revision, preview });
+      if (state.phase !== "Streaming") throw new Error("Speech stream is not active.");
+      const preview = await feed(state, message.pcm);
+      process.send({ type: "t3-speech-reply", id, ok: true, revision: ++state.revision, preview });
     } else if (message.kind === "finish") {
-      await feed(undefined, true);
-      if (nativeStreaming && heardAudio) await stream.finalize();
-      const text = nativeStreaming ? (heardAudio ? stream.text.full : "") : texts.join(" ").trim();
-      resetAsr();
-      audio = undefined;
-      process.send({ type: "t3-speech-reply", ok: true, text });
+      if (state.phase !== "Streaming") throw new Error("Speech stream is not active.");
+      const streaming = state;
+      let text;
+      try {
+        await feed(streaming, undefined, true);
+        if (streaming.nativeStreaming && streaming.heardAudio) await streaming.stream.finalize();
+        text = streaming.nativeStreaming
+          ? (streaming.heardAudio ? streaming.stream.text.full : "")
+          : streaming.texts.join(" ").trim();
+      } finally {
+        exitStreaming();
+      }
+      process.send({ type: "t3-speech-reply", id, ok: true, text });
     } else if (message.kind === "reset") {
-      resetAsr();
-      if (vad) await vad.streamReset();
-      audio = undefined;
-      process.send({ type: "t3-speech-reply", ok: true });
+      if (state.phase === "Streaming") exitStreaming();
+      if (state.phase === "Loaded" && state.vad) {
+        try {
+          await state.vad.session.streamReset();
+        } catch {
+          disposeVad(state);
+        }
+      }
+      process.send({ type: "t3-speech-reply", id, ok: true });
     } else if (message.kind === "transcribe") {
-      await begin(message, false);
-      await feed(message.pcm, true);
-      const text = texts.join(" ").trim();
-      audio = undefined;
-      process.send({ type: "t3-speech-reply", ok: true, text });
+      let text;
+      try {
+        const streaming = await begin(message, false);
+        await feed(streaming, message.pcm, true);
+        text = streaming.texts.join(" ").trim();
+      } finally {
+        exitStreaming();
+      }
+      process.send({ type: "t3-speech-reply", id, ok: true, text });
     }
   } catch (error) {
-    process.send({ type: "t3-speech-reply", ok: false,
+    process.send({ type: "t3-speech-reply", id, ok: false,
       error: error instanceof Error ? error.stack ?? error.message : String(error) });
   }
 });
@@ -188,6 +241,7 @@ process.on("disconnect", () => process.kill(process.pid, "SIGKILL"));
 
 type Reply = {
   readonly type: "t3-speech-reply";
+  readonly id?: number;
   readonly ok: boolean;
   readonly text?: string;
   readonly error?: string;
@@ -237,19 +291,24 @@ const discoveryEntry = `
 
 export async function runNativeSpeechWorker(mode: "discover" | "model", moduleUrl?: string) {
   if (!process.send) throw new Error("Speech workers require an IPC channel.");
+
+  // SAFETY: the generated body is an async IIFE over exactly these two parameters.
   const run = new Function(
     "baseUrl",
     "moduleUrl",
     `return (async () => {${loaderEntry}${mode === "discover" ? discoveryEntry : entry}})();`,
   ) as (baseUrl: string, moduleUrl?: string) => Promise<void>;
+
   await run(import.meta.url, moduleUrl);
 }
 
 function speechWorkerArgs(mode: "discover" | "model", moduleUrl?: string) {
   if (NodeSea.isSea()) return ["__speech-worker", mode, ...(moduleUrl ? [moduleUrl] : [])];
+
   // Normal Node and Electron hosts can evaluate the same entry without a sibling artifact.
   const loader = `const baseUrl = ${JSON.stringify(import.meta.url)};
     const moduleUrl = process.argv[1];${loaderEntry}`;
+
   return [
     "--input-type=module",
     "-e",
@@ -263,24 +322,15 @@ export async function listNativeSpeechGpuDevices(moduleUrl?: string) {
     stdio: ["ignore", "ignore", "inherit", "ipc"],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
   });
-  return await new Promise<{ id: string; name: string }[]>((resolve, reject) => {
+
+  return await new Promise<typeof SpeechGpuDevices.Type>((resolve, reject) => {
     const timer = setTimeout(() => {
       child.kill();
       reject(new Error("Speech device discovery timed out."));
     }, 10_000);
-    child.on("message", (devices: unknown) => {
-      if (
-        Array.isArray(devices) &&
-        devices.every(
-          (device: unknown) =>
-            typeof device === "object" &&
-            device !== null &&
-            "id" in device &&
-            typeof device.id === "string" &&
-            "name" in device &&
-            typeof device.name === "string",
-        )
-      ) {
+
+    child.on("message", (devices: NodeChildProcess.Serializable) => {
+      if (isSpeechGpuDevices(devices)) {
         clearTimeout(timer);
         resolve(devices);
         child.kill();
@@ -309,6 +359,7 @@ export async function loadNativeSpeechModel(
     return await loadNativeSpeechModelOnce(path, signal, moduleUrl, acceleration);
   } catch (error) {
     if (acceleration !== "auto" || signal.aborted) throw error;
+
     return await loadNativeSpeechModelOnce(path, signal, moduleUrl, "cpu");
   }
 }
@@ -320,24 +371,36 @@ async function loadNativeSpeechModelOnce(
   acceleration = "auto",
 ) {
   signal.throwIfAborted();
+
+  const workerEnv = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
+
   const child = NodeChildProcess.spawn(process.execPath, speechWorkerArgs("model"), {
     stdio: ["ignore", "ignore", "inherit", "ipc"],
     serialization: "advanced",
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: "1",
-      // Backend registration can initialize drivers even when model placement is CPU.
-      ...(acceleration === "cpu" ? { TRANSCRIBE_BACKENDS: "cpu" } : {}),
-    },
+    // Backend registration can initialize drivers even when model placement is CPU.
+    env: acceleration === "cpu" ? { ...workerEnv, TRANSCRIBE_BACKENDS: "cpu" } : workerEnv,
   });
-  let stopped = false;
-  let pending: ReturnType<typeof Promise.withResolvers<Reply>> | undefined;
+
+  type IpcClientState =
+    | { readonly phase: "Idle" }
+    | {
+        readonly phase: "InFlight";
+        readonly id: number;
+        readonly deferred: ReturnType<typeof Promise.withResolvers<Reply>>;
+      }
+    | { readonly phase: "Stopped"; readonly reason: Error };
+
+  let nextRequestId = 1;
+  let ipcState: IpcClientState = { phase: "Idle" };
   const exited = Promise.withResolvers<void>();
+
   const fail = (error: Error) => {
-    stopped = true;
-    pending?.reject(error);
-    pending = undefined;
+    if (ipcState.phase === "Stopped") return;
+
+    if (ipcState.phase === "InFlight") ipcState.deferred.reject(error);
+    ipcState = { phase: "Stopped", reason: error };
   };
+
   child.on("error", (error) => {
     fail(error);
     exited.resolve();
@@ -347,55 +410,77 @@ async function loadNativeSpeechModelOnce(
     signal.removeEventListener("abort", stop);
     exited.resolve();
   });
-  child.on("message", (message: unknown) => {
+  child.on("message", (message: NodeChildProcess.Serializable) => {
     if (
-      typeof message !== "object" ||
-      message === null ||
+      !Predicate.isObjectOrArray(message) ||
       !("type" in message) ||
       message.type !== "t3-speech-reply"
     )
       return;
+    // SAFETY: only our speech worker sends "t3-speech-reply" messages, always shaped as Reply.
     const reply = message as Reply;
-    const request = pending;
-    pending = undefined;
-    if (reply.ok) request?.resolve(reply);
-    else request?.reject(new Error(reply.error ?? "Native speech failed."));
+
+    if (ipcState.phase !== "InFlight") return;
+
+    if (reply.id !== undefined && reply.id !== ipcState.id) return;
+    const { deferred } = ipcState;
+    ipcState = { phase: "Idle" };
+
+    if (reply.ok) deferred.resolve(reply);
+    else deferred.reject(new Error(reply.error ?? "Native speech failed."));
   });
+
   function stop() {
     fail(new Error("Speech process stopped."));
     // Never call native dispose while inference is active. The OS owns cleanup of the isolated process.
     child.kill("SIGKILL");
   }
+
   signal.addEventListener("abort", stop, { once: true });
+
   if (signal.aborted) stop();
-  const send = (message: object) => {
-    if (stopped) return Promise.reject(new Error("Speech process stopped."));
-    if (pending) return Promise.reject(new Error("Speech process is busy."));
-    const request = Promise.withResolvers<Reply>();
-    pending = request;
-    child.send(message, (error) => {
-      if (error) {
-        request.reject(error);
-        if (pending === request) pending = undefined;
-      }
-    });
-    return request.promise;
+
+  const send = (message: WorkerRequest) => {
+    if (ipcState.phase === "Stopped") return Promise.reject(ipcState.reason);
+
+    if (ipcState.phase === "InFlight") return Promise.reject(new Error("Speech process is busy."));
+    const id = nextRequestId++;
+    const deferred = Promise.withResolvers<Reply>();
+    ipcState = { phase: "InFlight", id, deferred };
+
+    try {
+      child.send({ ...message, id }, (error) => {
+        if (error) {
+          fail(error);
+          child.kill("SIGKILL");
+        }
+      });
+    } catch (error) {
+      fail(error instanceof Error ? error : new Error(String(error)));
+      child.kill("SIGKILL");
+    }
+
+    return deferred.promise;
   };
+
   const dispose = async () => {
     stop();
     await exited.promise;
   };
+
   let loaded: Reply;
+
   try {
     loaded = await send({ kind: "load", path, moduleUrl, acceleration });
   } catch (error) {
     await dispose();
     throw error;
   }
+
   return {
     backend: loaded.backend ?? "unknown",
     languages: Array.isArray(loaded.languages)
-      ? loaded.languages.filter((entry): entry is string => typeof entry === "string")
+      ? loaded.languages.filter((entry): entry is string => Predicate.isString(entry))
       : [],
     supportsStreaming: loaded.supportsStreaming === true,
     supportsLongForm: loaded.supportsLongForm === true,
@@ -406,33 +491,47 @@ async function loadNativeSpeechModelOnce(
     },
     feed: async (pcm: Float32Array) => {
       const reply = await send({ kind: "feed", pcm });
-      if (typeof reply.revision !== "number" || reply.preview === undefined)
+
+      if (!Predicate.isNumber(reply.revision) || reply.preview === undefined)
         throw new Error("Invalid speech stream response.");
+
       return { revision: reply.revision, text: reply.preview };
     },
     finish: async () => {
       const reply = await send({ kind: "finish" });
-      if (typeof reply.text !== "string") throw new Error("Invalid speech stream response.");
+
+      if (!Predicate.isString(reply.text)) throw new Error("Invalid speech stream response.");
+
       return reply.text;
     },
     reset: async () => {
-      const inFlight = pending?.promise;
-      if (inFlight) {
+      if (ipcState.phase === "InFlight") {
+        const timedOutId = ipcState.id;
+        const inFlight = ipcState.deferred.promise;
         let timeout: ReturnType<typeof setTimeout> | undefined;
+
         try {
           await Promise.race([
             inFlight.catch(() => undefined),
             new Promise<never>((_, reject) => {
-              timeout = setTimeout(
-                () => reject(new Error("Speech stream reset timed out.")),
-                1_000,
-              );
+              timeout = setTimeout(() => {
+                const error = new Error("Speech stream reset timed out.");
+
+                if (ipcState.phase === "InFlight" && ipcState.id === timedOutId) {
+                  const timedOut = ipcState.deferred;
+                  ipcState = { phase: "Idle" };
+                  timedOut.reject(error);
+                }
+
+                reject(error);
+              }, 1_000);
             }),
           ]);
         } finally {
           clearTimeout(timeout);
         }
       }
+
       await send({ kind: "reset" });
     },
     transcribe: async (
@@ -442,12 +541,38 @@ async function loadNativeSpeechModelOnce(
       vadPath?: string,
     ) => {
       const result = await send({ kind: "transcribe", pcm, options, filterSilence, vadPath });
-      if (typeof result.text !== "string") throw new Error("Invalid speech process response.");
+
+      if (!Predicate.isString(result.text)) throw new Error("Invalid speech process response.");
+
       return { text: result.text };
     },
     dispose,
   };
 }
+
+type WorkerRequest =
+  | {
+      readonly kind: "load";
+      readonly path: string;
+      readonly moduleUrl?: string | undefined;
+      readonly acceleration: string;
+    }
+  | {
+      readonly kind: "begin";
+      readonly options: NativeSpeechOptions;
+      readonly filterSilence: boolean;
+      readonly vadPath?: string | undefined;
+    }
+  | { readonly kind: "feed"; readonly pcm: Float32Array }
+  | { readonly kind: "finish" }
+  | { readonly kind: "reset" }
+  | {
+      readonly kind: "transcribe";
+      readonly pcm: Float32Array;
+      readonly options: NativeSpeechOptions;
+      readonly filterSilence: boolean;
+      readonly vadPath?: string | undefined;
+    };
 
 type NativeSpeechOptions = {
   readonly timestamps: "none";

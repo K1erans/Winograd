@@ -21,18 +21,26 @@ function model(input: {
   aliases?: ReadonlyArray<string>;
   isCustom?: boolean;
 }): ServerProviderModel {
-  return {
-    slug: input.slug,
-    name: input.slug,
-    ...(input.aliases ? { aliases: [...input.aliases] } : {}),
-    isCustom: input.isCustom ?? false,
-    capabilities: input.capabilities,
-  };
+  return input.aliases
+    ? {
+        slug: input.slug,
+        name: input.slug,
+        aliases: [...input.aliases],
+        isCustom: input.isCustom ?? false,
+        capabilities: input.capabilities,
+      }
+    : {
+        slug: input.slug,
+        name: input.slug,
+        isCustom: input.isCustom ?? false,
+        capabilities: input.capabilities,
+      };
 }
 
 describe("getProviderModelCapabilities", () => {
   it("resolves model-declared aliases", () => {
     const aliasCapabilities = capabilities("aliased-option");
+
     const models = [
       model({
         slug: "synthetic-model",
@@ -48,6 +56,7 @@ describe("getProviderModelCapabilities", () => {
 
   it("prefers an exact custom slug over a built-in model alias", () => {
     const customCapabilities = capabilities("custom-option");
+
     const models = [
       model({
         slug: "synthetic-model",

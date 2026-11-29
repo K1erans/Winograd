@@ -31,6 +31,7 @@ function run(
   providerThreadId: ProviderThreadId,
   extra: Partial<OrchestrationV2Run> = {},
 ): OrchestrationV2Run {
+  // SAFETY: the background-work helpers read only the fields these fixtures supply.
   return {
     id: RunId.make(`run:${ordinal}`),
     ordinal,
@@ -52,10 +53,11 @@ it("keeps the note for the provider thread that lost the work across a provider 
   const root = run(1, claudeThread, { restartCancelledBackgroundWork: lost });
   const onCodex = run(2, codexThread);
   const backOnClaude = run(3, claudeThread);
+
   const pending = (target: OrchestrationV2Run, runs: ReadonlyArray<OrchestrationV2Run>) =>
     pendingRestartCancelledBackgroundWork({
       runs,
-      providerTurns: runs.filter((source) => source.id !== target.id).map(turnFor),
+      providerTurns: runs.flatMap((source) => (source.id === target.id ? [] : [turnFor(source)])),
       compactionMessageIds: () => new Set(),
       run: target,
       attempts: [{ id: target.activeAttemptId!, runId: target.id }],
@@ -71,10 +73,12 @@ it("delivers a resumed queued run's note even after a higher-ordinal run", () =>
   const ranFirst = run(3, claudeThread, {
     completedAt: DateTime.makeUnsafe("2026-10-03T10:00:00.000Z"),
   });
+
   const resumed = run(2, claudeThread, {
     completedAt: DateTime.makeUnsafe("2026-10-03T10:05:00.000Z"),
     restartCancelledBackgroundWork: lost,
   });
+
   const next = run(4, claudeThread);
   const runs = [resumed, ranFirst, next];
   assert.deepEqual(
@@ -97,25 +101,30 @@ it("names a lost subagent by the id the agent resumes it with", () => {
     description: "sleep 150",
     parentTaskId: "agent-1",
   });
+
   assert.deepEqual(ownShell, {
     kind: "subagent",
     label: "sleep 150 (subagent agent-1)",
     id: "agent-1",
   });
   assert.isTrue(isAwaitedWork(ownShell));
+
   const long = cancelledRosterTaskWork({
     kind: "command",
     taskId: "shell-1",
     description: "d".repeat(400),
     parentTaskId: "agent-1",
   }).label;
+
   assert.lengthOf(long, 160);
   assert.isTrue(long.endsWith("(subagent agent-1)"));
+
   const longId = cancelledRosterTaskWork({
     kind: "command",
     taskId: "shell-1",
     parentTaskId: "a".repeat(400),
   }).label;
+
   assert.lengthOf(longId, 160);
   assert.isTrue(
     cancelledRosterTaskWork({
@@ -133,10 +142,13 @@ it("names a lost subagent by the id the agent resumes it with", () => {
     isAwaitedWork(cancelledRosterTaskWork({ kind: "monitor", taskId: "ci", awaited: true })),
   );
   const codexCommand = { id: "item-2", type: "command_execution", input: "sleep 180" };
+  // SAFETY: the background-work helpers read only the turn item fields these fixtures supply.
   assert.isFalse(isAwaitedWork(cancelledTurnItemWork(codexCommand as never)!));
+  // SAFETY: the background-work helpers read only the turn item fields these fixtures supply.
   assert.isTrue(
     isAwaitedWork(cancelledTurnItemWork({ ...codexCommand, completionWake: "always" } as never)!),
   );
+  // SAFETY: the background-work helpers read only the turn item fields these fixtures supply.
   assert.equal(
     cancelledTurnItemWork({
       id: "item-1",
@@ -147,6 +159,7 @@ it("names a lost subagent by the id the agent resumes it with", () => {
     } as never)?.label,
     "Review (id agent-1; resume it with SendMessage to 'agent-1')",
   );
+  // SAFETY: the background-work helpers read only the turn item fields these fixtures supply.
   assert.equal(
     cancelledTurnItemWork(
       {
@@ -160,6 +173,7 @@ it("names a lost subagent by the id the agent resumes it with", () => {
     )?.label,
     "Audit (id agent-thread)",
   );
+  // SAFETY: the background-work helpers read only the turn item fields these fixtures supply.
   assert.equal(
     cancelledTurnItemWork({
       id: "item-3",
@@ -183,10 +197,13 @@ it("keeps separate cancelled tasks that share a kind and label", () => {
 
 it("does not repeat the note when a steer restarts the run on a new attempt", () => {
   const root = run(1, claudeThread, { restartCancelledBackgroundWork: lost });
+
   const steered = run(2, claudeThread, {
     activeAttemptId: RunAttemptId.make("attempt:2b"),
   });
+
   const firstAttempt = RunAttemptId.make("attempt:2a");
+
   const pending = (runAttemptIds: ReadonlyArray<RunAttemptId>, delivered: boolean) =>
     pendingRestartCancelledBackgroundWork({
       runs: [root, steered],
@@ -225,6 +242,7 @@ it("counts a prompted mid-turn or chained continuation as delivering the note", 
     ),
   );
   const later = run(3, claudeThread);
+
   const pending = (delivered: boolean) =>
     pendingRestartCancelledBackgroundWork({
       runs: [cut, continuation, later],
@@ -233,6 +251,7 @@ it("counts a prompted mid-turn or chained continuation as delivering the note", 
       run: later,
       attempts: [{ id: later.activeAttemptId!, runId: later.id }],
     });
+
   assert.deepEqual(pending(true), []);
   assert.deepEqual(pending(false), lost);
 
@@ -243,6 +262,7 @@ it("counts a prompted mid-turn or chained continuation as delivering the note", 
     settled: false,
   });
   assert.isTrue(isRestartNoteContinuation(chained, [cut, unstarted, chained], [cutTurn], []));
+
   for (const status of ["running", "cancelled"] as const) {
     const turns = [cutTurn, { ...turnFor(unstarted), status }];
     assert.deepEqual(restartContinuationNote(unstarted, [cut, unstarted], turns, []), {
@@ -263,11 +283,13 @@ it("counts a prompted mid-turn or chained continuation as delivering the note", 
 
   const steered = { ...unstarted, activeAttemptId: RunAttemptId.make("attempt:replacement") };
   const attempts = [{ id: unstarted.activeAttemptId!, runId: steered.id }];
+
   const turns = [
     cutTurn,
     turnFor(unstarted),
     { ...turnFor(steered), status: "cancelled" as const },
   ];
+
   assert.deepEqual(restartContinuationNote(steered, [cut, steered], turns, attempts).work, []);
   assert.isFalse(isRestartNoteContinuation(chained, [cut, steered, chained], turns, attempts));
   assert.deepEqual(
@@ -285,10 +307,13 @@ it("counts a prompted mid-turn or chained continuation as delivering the note", 
 // regression: #34401 Stop interrupted a parent's delegated tasks without telling its agent
 it("tells the next completed turn about delegated tasks its Stop interrupted, once", () => {
   const at = (minute: number) => DateTime.makeUnsafe(`2026-10-03T10:0${minute}:00.000Z`);
+
   const spawning = run(1, claudeThread, {
     requestedAt: at(0),
     delegatedCompletion: { disposition: "stopped", nextGeneration: 1, delivery: null },
   });
+
+  // SAFETY: the background-work helpers read only the fields these fixtures supply.
   const task = (id: string, extra: Partial<OrchestrationV2Subagent> = {}) =>
     ({
       id: NodeId.make(id),
@@ -301,13 +326,16 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
       completedAt: at(1),
       ...extra,
     }) as OrchestrationV2Subagent;
+
   const stopped = task("stopped", { title: "Build A" });
+
   const subagents = [
     stopped,
     task("cancelled", { cancelledRunId: RunId.make("run:child") }),
     task("finished", { status: "completed" }),
     task("delivered", { completionDelivery: { state: "delivered", observedByRunId: null } }),
   ];
+
   const pending = (runs: ReadonlyArray<OrchestrationV2Run>, providerThreadId = claudeThread) =>
     pendingStoppedDelegatedTasks({
       providerThreadId,

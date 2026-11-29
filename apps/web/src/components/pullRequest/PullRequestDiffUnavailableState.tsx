@@ -27,6 +27,7 @@ export function PullRequestDiffUnavailableState({
   const m = useMessages();
   const openLink = useOpenLink(threadRef);
   const { providerName, terminology } = getSourceControlPresentationForKind(provider);
+
   const { title, description } = describePullRequestDiffError(
     error,
     providerName,

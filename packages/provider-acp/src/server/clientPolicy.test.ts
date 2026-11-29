@@ -21,20 +21,22 @@ function permissionRequest(
   kind: NonNullable<EffectAcpSchema.RequestPermissionRequest["toolCall"]["kind"]>,
   locations?: ReadonlyArray<EffectAcpSchema.ToolCallLocation>,
 ): EffectAcpSchema.RequestPermissionRequest {
+  const toolCall: EffectAcpSchema.RequestPermissionRequest["toolCall"] = {
+    kind,
+    toolCallId: "permission-tool-call",
+  };
+
   return {
     options: [],
     sessionId: "permission-session",
-    toolCall: {
-      kind,
-      ...(locations === undefined ? {} : { locations }),
-      toolCallId: "permission-tool-call",
-    },
+    toolCall: locations === undefined ? toolCall : { ...toolCall, locations },
   };
 }
 
 describe("acpPermissionDisposition", () => {
   const cwd = NodePath.resolve(process.cwd(), "acp-permission-workspace");
   const writableRoot = NodePath.resolve(process.cwd(), "acp-additional-writable-root");
+
   const policy: AcpRuntimePolicy = {
     runtimeMode: "full-access",
     cwd,
@@ -68,14 +70,17 @@ describe("acpPermissionDisposition", () => {
       ),
       "allow",
     );
+
     // A multi-folder thread's other folders are writable roots too.
     const tracked: AcpRuntimePolicy = {
       ...policy,
       sandboxPolicy: { type: "workspaceWrite", networkAccess: false },
       workspace: { extraRoots: [writableRoot] },
     };
+
     const edit = (path: string) =>
       acpPermissionDisposition(tracked, permissionRequest("edit", [{ path }]));
+
     assert.equal(edit(NodePath.join(writableRoot, "generated.ts")), "allow");
     assert.equal(edit(NodePath.resolve(process.cwd(), "untracked-folder", "file.ts")), "deny");
   });
@@ -104,6 +109,7 @@ describe("acpPermissionDisposition", () => {
   it("auto-accept-edits approves file changes inside the thread's folders and asks for the rest", () => {
     const autoAcceptEdits: AcpRuntimePolicy = { runtimeMode: "auto-accept-edits", cwd };
     const outside = NodePath.resolve(process.cwd(), "outside-acp-permission-workspace", "file.ts");
+
     for (const kind of ["edit", "delete", "move"] as const) {
       assert.equal(
         acpPermissionDisposition(autoAcceptEdits, permissionRequest(kind, [{ path: "src/a.ts" }])),
@@ -127,6 +133,7 @@ describe("acpPermissionDisposition", () => {
       // Without a location there is no folder to check, so the user decides.
       assert.equal(acpPermissionDisposition(autoAcceptEdits, permissionRequest(kind)), "ask");
     }
+
     // A multi-folder thread's other folders count as its own.
     assert.equal(
       acpPermissionDisposition(
@@ -135,9 +142,11 @@ describe("acpPermissionDisposition", () => {
       ),
       "allow",
     );
+
     for (const kind of ["execute", "fetch", "other"] as const) {
       assert.equal(acpPermissionDisposition(autoAcceptEdits, permissionRequest(kind)), "ask");
     }
+
     assert.equal(acpPermissionDisposition(autoAcceptEdits, permissionRequest("read")), "allow");
     assert.equal(
       acpPermissionDisposition(
@@ -146,6 +155,7 @@ describe("acpPermissionDisposition", () => {
       ),
       "ask",
     );
+
     // Full access and Auto are not narrowed.
     for (const runtimeMode of ["full-access", "auto"] as const) {
       assert.equal(
@@ -162,18 +172,23 @@ describe("acpPermissionDisposition", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const workspace = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-acp-permission-workspace-",
       });
+
       const outside = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-acp-permission-outside-",
       });
+
       yield* fileSystem.symlink(outside, path.join(workspace, "linked-directory"));
       yield* fileSystem.makeDirectory(path.join(workspace, "src"));
+
       const autoAcceptEdits: AcpRuntimePolicy = {
         runtimeMode: "auto-accept-edits",
         cwd: workspace,
       };
+
       const edit = (target: string) =>
         acpPermissionDisposition(autoAcceptEdits, permissionRequest("edit", [{ path: target }]));
 
@@ -187,26 +202,34 @@ describe("acpPermissionDisposition", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const workspace = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-acp-permission-workspace-",
       });
+
       const outside = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-acp-permission-outside-",
       });
+
       // Two different files on POSIX: `target` stays in the folder, `target ` leads out of it.
       yield* fileSystem.writeFileString(path.join(workspace, "target"), "");
       yield* fileSystem.symlink(path.join(outside, "file"), path.join(workspace, "target "));
       yield* fileSystem.symlink(outside, path.join(workspace, " linked"));
       yield* fileSystem.makeDirectory(path.join(workspace, "linked"));
+
       const disposition = (sandboxPolicy: AcpRuntimePolicy["sandboxPolicy"], target: string) =>
         acpPermissionDisposition(
-          {
-            runtimeMode: sandboxPolicy === undefined ? "auto-accept-edits" : "full-access",
-            cwd: workspace,
-            ...(sandboxPolicy === undefined ? {} : { approvalPolicy: "never", sandboxPolicy }),
-          },
+          sandboxPolicy === undefined
+            ? { runtimeMode: "auto-accept-edits", cwd: workspace }
+            : {
+                runtimeMode: "full-access",
+                cwd: workspace,
+                approvalPolicy: "never",
+                sandboxPolicy,
+              },
           permissionRequest("edit", [{ path: target }]),
         );
+
       for (const [sandboxPolicy, refused] of [
         [undefined, "ask"],
         [{ type: "workspaceWrite", writableRoots: [] }, "deny"],
@@ -214,6 +237,7 @@ describe("acpPermissionDisposition", () => {
         assert.equal(disposition(sandboxPolicy, path.join(workspace, "target")), "allow");
         assert.equal(disposition(sandboxPolicy, "target"), "allow");
         assert.equal(disposition(sandboxPolicy, "linked/new.ts"), "allow");
+
         if (NodePath.sep !== "/") continue;
         assert.equal(disposition(sandboxPolicy, path.join(workspace, "target ")), refused);
         assert.equal(disposition(sandboxPolicy, "target "), refused);
@@ -224,13 +248,17 @@ describe("acpPermissionDisposition", () => {
 
   it("asks about a file change whose path may mean another file to the agent", () => {
     const autoAcceptEdits: AcpRuntimePolicy = { runtimeMode: "auto-accept-edits", cwd };
-    const edit = (path: unknown) =>
+
+    const edit = <T>(path: T) =>
       acpPermissionDisposition(
         autoAcceptEdits,
+        // SAFETY: deliberately malformed locations exercise the policy's own path parsing.
         permissionRequest("edit", [{ path }] as ReadonlyArray<EffectAcpSchema.ToolCallLocation>),
       );
+
     assert.equal(edit("src/a.ts"), "allow");
     assert.equal(edit("./src/../src/a.ts"), "allow");
+
     for (const path of [
       "",
       " ",
@@ -252,6 +280,7 @@ describe("acpPermissionDisposition", () => {
     ]) {
       assert.equal(edit(path), "ask", JSON.stringify(path));
     }
+
     if (NodePath.sep === "/") {
       for (const path of ["C:\\work\\a.ts", "C:a.ts", "\\\\host\\share\\a.ts", "src\\..\\a.ts"]) {
         assert.equal(edit(path), "ask", path);
@@ -262,16 +291,27 @@ describe("acpPermissionDisposition", () => {
   it("reads a request's diffs and raw input as well as its locations", () => {
     const autoAcceptEdits: AcpRuntimePolicy = { runtimeMode: "auto-accept-edits", cwd };
     const outside = NodePath.resolve(process.cwd(), "outside-acp-permission-workspace", "file.ts");
-    const edit = (toolCall: Record<string, unknown>) =>
-      acpPermissionDisposition(autoAcceptEdits, {
-        options: [],
-        sessionId: "permission-session",
-        toolCall: { kind: "edit", toolCallId: "permission-tool-call", ...toolCall },
-      } as EffectAcpSchema.RequestPermissionRequest);
+
+    const edit = (toolCall: {
+      readonly locations?: unknown;
+      readonly content?: unknown;
+      readonly rawInput?: unknown;
+    }) =>
+      acpPermissionDisposition(
+        autoAcceptEdits,
+        // SAFETY: deliberately malformed tool calls exercise the policy's own wire parsing.
+        {
+          options: [],
+          sessionId: "permission-session",
+          toolCall: { kind: "edit", toolCallId: "permission-tool-call", ...toolCall },
+        } as EffectAcpSchema.RequestPermissionRequest,
+      );
+
     const inside = [{ path: "src/a.ts" }];
     assert.equal(edit({ locations: inside, rawInput: { path: "src/a.ts" } }), "allow");
     assert.equal(edit({ content: [{ type: "diff", path: "src/a.ts", newText: "" }] }), "allow");
     assert.equal(edit({ rawInput: { file_path: "src/a.ts", command: "write" } }), "allow");
+
     for (const toolCall of [
       { locations: inside, content: [{ type: "diff", path: outside, newText: "" }] },
       { locations: inside, rawInput: { path: outside } },
@@ -309,6 +349,7 @@ describe("acpPermissionDisposition", () => {
 
   it("does not approve a file change that names very many paths", () => {
     const autoAcceptEdits: AcpRuntimePolicy = { runtimeMode: "auto-accept-edits", cwd };
+
     const edit = (count: number) =>
       acpPermissionDisposition(
         autoAcceptEdits,
@@ -317,6 +358,7 @@ describe("acpPermissionDisposition", () => {
           Array.from({ length: count }, (_, index) => ({ path: `src/${index}.ts` })),
         ),
       );
+
     assert.equal(edit(256), "allow");
     assert.equal(edit(257), "ask");
     // The same path named again is one path.
@@ -341,6 +383,7 @@ describe("acpPermissionDisposition", () => {
       for (const kind of ["read", "search", "think"] as const) {
         assert.equal(acpPermissionDisposition(runtimePolicy, permissionRequest(kind)), "allow");
       }
+
       for (const kind of ["edit", "delete", "move", "execute", "fetch", "other"] as const) {
         assert.equal(acpPermissionDisposition(runtimePolicy, permissionRequest(kind)), "ask");
       }
@@ -351,12 +394,15 @@ describe("acpPermissionDisposition", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const workspace = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-acp-permission-workspace-",
       });
+
       const outside = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-acp-permission-outside-",
       });
+
       const outsideFile = path.join(outside, "existing.ts");
       yield* fileSystem.writeFileString(outsideFile, "outside");
       yield* fileSystem.symlink(outsideFile, path.join(workspace, "linked-file.ts"));
@@ -403,12 +449,15 @@ describe("acpPermissionDisposition", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const workspace = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-acp-permission-workspace-",
       });
+
       const workspaceLinkParent = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-acp-permission-link-parent-",
       });
+
       const workspaceLink = path.join(workspaceLinkParent, "workspace-link");
       yield* fileSystem.makeDirectory(path.join(workspace, "src"), { recursive: true });
       yield* fileSystem.writeFileString(path.join(workspace, "src", "existing.ts"), "existing");
@@ -503,10 +552,12 @@ describe("acpMcpToolApprovalElicitationDisposition", () => {
       runtimeMode: "full-access",
       cwd: process.cwd(),
     };
+
     const approvalRequired: AcpRuntimePolicy = {
       runtimeMode: "approval-required",
       cwd: process.cwd(),
     };
+
     const tagged = {
       sessionId: "session-1",
       message: "Approve this request?",
@@ -599,9 +650,11 @@ describe("client terminal disposition", () => {
 describe("makeAcpClientPolicyGrants", () => {
   it("grants terminals only from execute approvals, never from any other approved kind", () => {
     const grants = makeAcpClientPolicyGrants();
+
     for (const toolKind of ["read", "edit", "switch_mode", "other", "unknown", "browse"]) {
       grants.recordApproval({ toolKind, scope: "session", turnKey: "turn-1" });
     }
+
     assert.isFalse(grants.allowsExecute("turn-1"));
     grants.recordApproval({ toolKind: "execute", scope: "turn", turnKey: "turn-1" });
     assert.isTrue(grants.allowsExecute("turn-1"));

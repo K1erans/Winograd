@@ -17,13 +17,16 @@ describe("relay request tracing", () => {
   it.effect("does not accept an unauthenticated request trace parent", () =>
     Effect.gen(function* () {
       const spans: Array<Tracer.Span> = [];
+
       const productTracer = Tracer.make({
         span: (options) => {
           const span = new Tracer.NativeSpan(options);
           spans.push(span);
+
           return span;
         },
       });
+
       const request = HttpServerRequest.fromWeb(
         new Request("https://environment.example.test/api/t3-cloud/mint-credential", {
           headers: {
@@ -50,13 +53,16 @@ describe("relay request tracing boundary", () => {
     Effect.gen(function* () {
       const productSpans: Array<string> = [];
       const localSpans: Array<string> = [];
+
       const collect = (into: Array<string>) =>
         Tracer.make({
           span: (options) => {
             into.push(options.name);
+
             return new Tracer.NativeSpan(options);
           },
         });
+
       const request = HttpServerRequest.fromWeb(
         new Request("https://environment.example.test/api/orchestration/threads/thread-1"),
       );

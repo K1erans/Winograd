@@ -25,6 +25,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
       Effect.gen(function* () {
         const host = yield* ProviderHost.ProviderHost;
         const fileSystem = yield* FileSystem.FileSystem;
+
         const image = (id: string, name: string, mimeType: string) =>
           ChatImageAttachment.make({
             type: "image",
@@ -33,6 +34,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
             mimeType,
             sizeBytes: 4,
           });
+
         const screenshot = image("oc2-title-screenshot", "screen.png", "image/png");
         const missing = image("oc2-title-missing", "missing.png", "image/png");
         const unsupported = image("oc2-title-diagram", "diagram.svg", "image/svg+xml");
@@ -40,6 +42,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
         yield* fileSystem.writeFileString(screenshotPath, "data");
         yield* fileSystem.writeFileString(host.resolveAttachmentPath(unsupported)!, "<svg/>");
         const prompts: Array<unknown> = [];
+
         const server = yield* OpenCode2AdapterV2Testkit.replayServer(
           {
             provider: "opencode",
@@ -50,9 +53,11 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
           },
           { external, onPrompt: (input) => prompts.push(input) },
         );
+
         const textGeneration = yield* OpenCode2TextGeneration.make().pipe(
           Effect.provideService(OpenCode2Server.OpenCode2Server, server),
         );
+
         const title = yield* textGeneration.generateThreadTitle({
           cwd: process.cwd(),
           message: "fix the login redirect loop after oauth",
@@ -62,7 +67,9 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
             model: "opencode/big-pickle",
           },
         });
+
         assert.equal(title.title, "Fix OAuth Login Redirect Loop");
+
         if (external) {
           assert.notProperty(prompts[0], "files");
         } else {
@@ -77,12 +84,14 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
     Effect.gen(function* () {
       const [subscribe, connected, create, created] = OPENCODE2_TITLE_GENERATION;
       const sessionId = "ses_f0ec85cf6ffebfalpvV2E9nocu";
+
       const refusal = {
         type: "provider.auth",
         message:
           "Error from provider (Console): OpenCode's free tier can only be used from within OpenCode",
         status: 403,
       };
+
       const server = yield* OpenCode2AdapterV2Testkit.replayServer({
         provider: "opencode",
         protocol: OpenCode2AdapterV2Testkit.OPENCODE2_HTTP_PROTOCOL,
@@ -138,9 +147,11 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
           { type: "runtime_exit", status: "success" },
         ],
       });
+
       const textGeneration = yield* OpenCode2TextGeneration.make().pipe(
         Effect.provideService(OpenCode2Server.OpenCode2Server, server),
       );
+
       const failure = yield* textGeneration
         .generateThreadTitle({
           cwd: process.cwd(),
@@ -151,6 +162,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
           },
         })
         .pipe(Effect.flip);
+
       assert.equal(failure.detail, "OpenCode could not generate the text.");
       assert.deepEqual(failure.cause, refusal);
     }),
@@ -161,6 +173,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
       const [subscribe, connected, create, created] = OPENCODE2_TITLE_GENERATION;
       const sessionId = "ses_f0ec85cf6ffebfalpvV2E9nocu";
       const prompted = yield* Deferred.make<void>();
+
       const server = yield* OpenCode2AdapterV2Testkit.replayServer(
         {
           provider: "opencode",
@@ -201,9 +214,11 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
         },
         { onPrompt: () => Deferred.doneUnsafe(prompted, Effect.void) },
       );
+
       const textGeneration = yield* OpenCode2TextGeneration.make().pipe(
         Effect.provideService(OpenCode2Server.OpenCode2Server, server),
       );
+
       const generation = yield* textGeneration
         .generateThreadTitle({
           cwd: process.cwd(),
@@ -214,6 +229,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
           },
         })
         .pipe(Effect.flip, Effect.forkScoped);
+
       yield* Deferred.await(prompted);
       yield* TestClock.adjust("3 minutes");
       yield* TestClock.adjust("5 seconds");

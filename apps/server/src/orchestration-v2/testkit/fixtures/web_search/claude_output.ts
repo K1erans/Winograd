@@ -42,6 +42,7 @@ export function assertClaudeWebSearchOutput(
   const toolSearchItems = projection.turnItems.filter(
     (item) => item.type === "dynamic_tool" && item.toolName === "ToolSearch",
   );
+
   assert.lengthOf(toolSearchItems, 1);
 
   const webSearchItems = projection.turnItems.filter((item) => item.type === "web_search");

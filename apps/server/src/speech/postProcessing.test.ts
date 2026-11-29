@@ -14,19 +14,23 @@ const textGenerationSelection = {
   instanceId: ProviderInstanceId.make("fakeapi"),
   model: "fake-model",
 };
+
 const acpSelection = { instanceId: ProviderInstanceId.make("acp_local"), model: "default" };
 
 it.effect("cleanup pinned to a provider that cannot generate text uses the text model", () =>
   Effect.gen(function* () {
     const used = yield* Ref.make<ModelSelection | null>(null);
+
     const layer = SpeechPostProcessing.layer.pipe(
       Layer.provide(
+        // SAFETY: post-processing calls only generateTranscriptionPostProcessing.
         Layer.succeed(TextGeneration.TextGeneration, {
           generateTranscriptionPostProcessing: (input: { modelSelection: ModelSelection }) =>
             Ref.set(used, input.modelSelection).pipe(Effect.as({ transcription: "Hello, world." })),
-        } as unknown as TextGeneration.TextGeneration["Service"]),
+        } satisfies Partial<TextGeneration.TextGeneration["Service"]> as never),
       ),
       Layer.provide(
+        // SAFETY: post-processing reads only these fields of the provider list.
         Layer.succeed(ProviderRegistry.ProviderRegistry, {
           getProviders: Effect.succeed([
             {
@@ -36,8 +40,8 @@ it.effect("cleanup pinned to a provider that cannot generate text uses the text 
               installed: true,
               supportsTextGeneration: false,
             },
-          ]),
-        } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+          ] as never),
+        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]> as never),
       ),
       Layer.provide(
         ServerSettings.layerTest({
@@ -61,8 +65,10 @@ it.effect("cleanup pinned to a provider that cannot generate text uses the text 
       ),
       Layer.provide(NodeServices.layer),
     );
+
     yield* Effect.gen(function* () {
       const postProcessing = yield* SpeechPostProcessing.SpeechPostProcessing;
+      // SAFETY: process reads only these fields of its input.
       yield* postProcessing.process({
         options: {
           speechCustomWords: [],

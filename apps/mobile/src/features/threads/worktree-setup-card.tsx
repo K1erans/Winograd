@@ -18,6 +18,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { Sheet } from "../../components/ui/Sheet";
 import { ShimmeringWorkContent } from "./thread-work-log";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
+import { Match } from "effect";
 
 export interface WorktreeSetupCardProps {
   snapshot: WorktreeSetupSnapshot;
@@ -28,6 +29,7 @@ export interface WorktreeSetupCardProps {
 
 function elapsed(start: string | null, end: string | null, now: number, resolve: MessageResolver) {
   const duration = (end ? Date.parse(end) : now) - (start ? Date.parse(start) : NaN);
+
   return Number.isFinite(duration) ? formatDuration(Math.max(0, duration), resolve) : null;
 }
 
@@ -69,6 +71,7 @@ export function WorktreeSetupCard(props: WorktreeSetupCardProps & SetupDetailsCo
     // As on web, only a setup that went wrong stays in view.
     return setupWentWrong(props.snapshot) ? <WorktreeSetupSummaryRow {...props} /> : null;
   }
+
   return <WorktreeSetupHeaderCard {...props} />;
 }
 
@@ -78,8 +81,10 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps & SetupDetailsCon
   const messages = useMessages();
   const running = snapshot.phase === "running";
   const now = useVisibleSecondClock(running);
+
   const failed =
     snapshot.phase === "failed" || snapshot.stages.some((stage) => stage.status === "failed");
+
   const label = running
     ? gt("Setting up worktree…")
     : snapshot.phase === "cancelled"
@@ -149,6 +154,7 @@ export function worktreeSetupHandedOff(props: WorktreeSetupCardProps): boolean {
 export function WorktreeSetupFoldChip(props: WorktreeSetupCardProps & SetupDetailsControl) {
   const gt = useGT();
   const scriptName = props.snapshot.setupScript?.name ?? gt("Setup script");
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -194,12 +200,13 @@ function WorktreeSetupSummaryRow(props: WorktreeSetupCardProps & SetupDetailsCon
   const gt = useGT();
   const messages = useMessages();
   const now = useVisibleSecondClock(false);
-  const label =
-    snapshot.phase === "failed"
-      ? gt("Worktree setup failed")
-      : snapshot.phase === "cancelled"
-        ? gt("Worktree setup cancelled")
-        : gt("Worktree ready, setup script failed");
+
+  const label = Match.value(snapshot.phase).pipe(
+    Match.when("failed", () => gt("Worktree setup failed")),
+    Match.when("cancelled", () => gt("Worktree setup cancelled")),
+    Match.orElse(() => gt("Worktree ready, setup script failed")),
+  );
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -230,6 +237,7 @@ export function WorktreeSetupDetails(
   props: WorktreeSetupCardProps & { readonly onClose: () => void },
 ) {
   const now = useVisibleSecondClock(props.snapshot.phase === "running");
+
   return <SetupDetailsSheet {...props} now={now} />;
 }
 
@@ -249,6 +257,7 @@ const PREPARING_STAGES: ReadonlyArray<WorktreeSetupStage> = WORKTREE_SETUP_STAGE
 
 export function WorktreePreparingHeader() {
   const gt = useGT();
+
   return (
     <View className="py-1">
       <View className="min-h-11 flex-row items-center border-b border-border px-1">
@@ -305,6 +314,7 @@ function SetupDetailsSheet({
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const canCancel = snapshot.phase === "running" && !turnStarted;
+
   return (
     <Sheet title={gt("Worktree setup")} onClose={onClose}>
       <ScrollView
@@ -375,10 +385,12 @@ function StageRow({
 }) {
   const gt = useGT();
   const m = useMessages();
+
   const label =
     stage.id === "setup-script"
       ? (scriptName ?? m(stageLabels[stage.id]))
       : m(stageLabels[stage.id]);
+
   const detail =
     stage.status === "pending"
       ? null
@@ -387,6 +399,7 @@ function StageRow({
         : stage.id === "checkout" && stage.status === "running" && stage.percent !== null
           ? `${stage.percent}%`
           : stage.detail;
+
   return (
     <View
       accessibilityLabel={gt("{label}, {status}", { label, status: m(statusLabels[stage.status]) })}
@@ -404,13 +417,11 @@ function StageRow({
           <SymbolView
             name={icons[stage.status]}
             size={14}
-            tintColorClassName={
-              stage.status === "failed"
-                ? "accent-danger-foreground"
-                : stage.status === "warning"
-                  ? "accent-warning-foreground"
-                  : "accent-icon-muted"
-            }
+            tintColorClassName={Match.value(stage.status).pipe(
+              Match.when("failed", () => "accent-danger-foreground"),
+              Match.when("warning", () => "accent-warning-foreground"),
+              Match.orElse(() => "accent-icon-muted"),
+            )}
           />
         )}
       </View>
@@ -454,6 +465,7 @@ const OUTPUT_TAIL_SLOTS = [0, 1, 2, 3] as const;
 
 function OutputTail({ lines, failed }: { lines: ReadonlyArray<string>; failed: boolean }) {
   const gt = useGT();
+
   return (
     <View
       accessibilityLabel={gt("Setup script output")}

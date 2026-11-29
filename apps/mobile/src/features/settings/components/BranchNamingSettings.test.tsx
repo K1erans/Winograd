@@ -16,14 +16,18 @@ const inputs = vi.hoisted(() => new Map<string, InputProps>());
 vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
+
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
   AppTextInput: (props: InputProps) => {
     inputs.set(props.accessibilityLabel, props);
+
     return null;
   },
 }));
+
 vi.mock("../../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
+
 vi.mock("./SettingsSection", () => ({
   SettingsSection: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
@@ -62,11 +66,14 @@ function leaveScreen() {
 
 function input(label: string) {
   const props = inputs.get(label);
+
   if (!props) throw new Error(`${label} input not rendered`);
+
   return props;
 }
 
 beforeEach(() => {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   root = createRoot(document.createElement("div"));
   inputs.clear();

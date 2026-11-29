@@ -13,15 +13,15 @@ import {
   THREAD_ROLLBACK_FIRST_PROMPT,
   THREAD_ROLLBACK_SECOND_PROMPT,
   TURN_INTERRUPT_MID_TOOL_PROMPT,
+  field,
+  replayFrame,
 } from "../shared.ts";
-
-function field(value: unknown, key: string): unknown {
-  return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
-}
 
 function outboundOfType(transcript: ProviderReplayTranscript, type: string) {
   return transcript.entries.flatMap((entry) =>
-    entry.type === "expect_outbound" && field(entry.frame, "type") === type ? [entry.frame] : [],
+    entry.type === "expect_outbound" && field(replayFrame(entry), "type") === type
+      ? [replayFrame(entry)]
+      : [],
   );
 }
 
@@ -34,8 +34,10 @@ export function assertPiThreadRollbackAfterStopOutput(
   const projection = projectionFor(result, transcript.scenario);
   assertSemanticProjectionIntegrity(projection);
   assertRunOrdinals(projection, [1, 2, 3, 4]);
+
   const runStatus = (ordinal: number) =>
     projection.runs.find((run) => run.ordinal === ordinal)?.status;
+
   assert.equal(runStatus(1), "completed");
   assert.equal(runStatus(2), "rolled_back");
   assert.equal(runStatus(3), "rolled_back");
@@ -46,14 +48,16 @@ export function assertPiThreadRollbackAfterStopOutput(
   assert.equal(stoppedTurn?.nativeTurnRef?.strength, "strong");
 
   const stopIndex = transcript.entries.findIndex(
-    (entry) => entry.type === "expect_outbound" && field(entry.frame, "type") === "abort",
+    (entry) => entry.type === "expect_outbound" && field(replayFrame(entry), "type") === "abort",
   );
+
   const captureIndex = transcript.entries.findIndex(
     (entry, index) =>
       index > stopIndex &&
       entry.type === "expect_outbound" &&
-      field(entry.frame, "type") === "get_entries",
+      field(replayFrame(entry), "type") === "get_entries",
   );
+
   assert.isAbove(captureIndex, stopIndex, "Stop must read the session tree before terminating Pi");
 
   const forks = outboundOfType(transcript, "fork");

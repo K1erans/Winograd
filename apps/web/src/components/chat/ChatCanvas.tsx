@@ -15,6 +15,7 @@ function panelWidthTransitions(element: HTMLElement) {
   const panels = element
     .closest("[data-panel-animations]")
     ?.querySelectorAll('[data-slot="sidebar-gap"], [data-preview-panel-mode="inline"]');
+
   return Array.from(panels ?? []).flatMap((panel) =>
     panel
       .getAnimations()
@@ -31,18 +32,22 @@ function panelWidthTransitions(element: HTMLElement) {
 function measureTransitionWidths(element: HTMLElement, transitions: CSSTransition[]) {
   if (transitions.length === 0) return null;
   const times = transitions.map((animation) => animation.currentTime);
+
   // Opposite panel transitions can reach their widest points at different times.
   for (const animation of transitions) {
     const end = Number(animation.effect?.getComputedTiming().endTime ?? 0);
     animation.currentTime = 0;
     const startWidth = element.clientWidth;
     animation.currentTime = end;
+
     if (startWidth < element.clientWidth) animation.currentTime = 0;
   }
+
   const narrowestWidth = element.clientWidth;
   transitions.forEach((animation, index) => {
     animation.currentTime = times[index] ?? null;
   });
+
   return { transitions, narrowestWidth };
 }
 
@@ -77,27 +82,35 @@ export function ChatCanvas({
     const element = elementRef.current;
     const probe = widthProbeRef.current;
     const htmlPreviewProbe = htmlPreviewWidthProbeRef.current;
+
     if (!element || !probe || !htmlPreviewProbe) return;
+
     const findBar =
       detailsCardTopInset > 0 ? element.querySelector<HTMLElement>("[data-thread-find-bar]") : null;
+
     let disposed = false;
     // Seeking forces layout, so it runs once when a transition starts, not every frame.
     let transitionWidths: ReturnType<typeof measureTransitionWidths> = null;
+
     const measure = () => {
       const width = element.clientWidth;
       const transitions = panelWidthTransitions(element);
+
       if (
         transitions.length !== (transitionWidths?.transitions.length ?? 0) ||
         transitions.some((animation, index) => animation !== transitionWidths?.transitions[index])
       ) {
         const settling = measureTransitionWidths(element, transitions);
+
         if (settling && transitionWidths) {
           settling.narrowestWidth = Math.min(
             settling.narrowestWidth,
             transitionWidths.narrowestWidth,
           );
         }
+
         transitionWidths = settling;
+
         // The last resize can arrive while the transitions still count as running.
         if (settling) {
           void Promise.allSettled(settling.transitions.map((animation) => animation.finished)).then(
@@ -108,6 +121,7 @@ export function ChatCanvas({
           );
         }
       }
+
       const canvasBounds = element.getBoundingClientRect();
       const findBarBounds = findBar?.getBoundingClientRect();
       const styles = getComputedStyle(probe);
@@ -136,22 +150,29 @@ export function ChatCanvas({
         rightPanelOpen,
       );
     };
+
     measure();
     const observed: Element[] = [element, probe, htmlPreviewProbe];
+
     if (findBar) observed.push(findBar);
+
     if (composerOverlayElement) observed.push(composerOverlayElement);
+
     if (timelineElement) observed.push(timelineElement);
     const stopObserving = observeResize(observed, measure);
+
     return () => {
       disposed = true;
       stopObserving();
     };
   }, [store, composerOverlayElement, timelineElement, detailsCardTopInset, rightPanelOpen]);
+
   const detailsCardInlineOpen = useRightPanelStore((state) =>
     threadRef === null
       ? false
       : selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
   );
+
   const model = resolveChatCanvasModel({
     measurements,
     detailsCardMeasurement,
@@ -159,6 +180,7 @@ export function ChatCanvas({
     preview,
     detailsCardInlineOpen,
   });
+
   const context = {
     container: model.container,
     lane: model.lane,
@@ -170,7 +192,9 @@ export function ChatCanvas({
     preferredDetailsCard: model.preferredDetailsCard,
     detailsCardPlacement: model.detailsCardPlacement,
   };
+
   const { layout } = context;
+
   const htmlPreviewLane =
     layout.htmlPreview.width > layout.chat.width
       ? {
@@ -178,6 +202,15 @@ export function ChatCanvas({
           "--html-preview-lane-width": `${layout.htmlPreview.width}px`,
         }
       : null;
+
+  // SAFETY: CSSProperties has no index for custom properties; these are all CSS variables.
+  const canvasStyle = {
+    "--chat-timeline-gutter": `${measurements.timelineGutter}px`,
+    "--chat-lane-inset-start": `${layout.chat.insetStart}px`,
+    "--chat-lane-inset-end": `${layout.chat.insetEnd}px`,
+    ...htmlPreviewLane,
+  } as CSSProperties;
+
   return (
     <ChatCanvasContext value={context}>
       <div
@@ -186,14 +219,7 @@ export function ChatCanvas({
         data-chat-canvas
         data-preview-overlaps-chat={layout.overlapsChat || undefined}
         className="relative flex min-h-0 min-w-0 flex-1 flex-col"
-        style={
-          {
-            "--chat-timeline-gutter": `${measurements.timelineGutter}px`,
-            "--chat-lane-inset-start": `${layout.chat.insetStart}px`,
-            "--chat-lane-inset-end": `${layout.chat.insetEnd}px`,
-            ...htmlPreviewLane,
-          } as CSSProperties
-        }
+        style={canvasStyle}
       >
         <div
           ref={widthProbeRef}

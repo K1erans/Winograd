@@ -55,6 +55,7 @@ export function presentThreadPr(
 ): ThreadPrPresentation {
   const { changeRequest } = sourceControlClients.get(provider?.kind);
   const isDraft = pr.state === "open" && pr.isDraft === true;
+
   return {
     kind: "pull-request",
     others: 0,
@@ -85,26 +86,33 @@ export function presentThreadLinkedPullRequests(
 ): ThreadPrPresentation | null {
   const link = resolveThreadCurrentPullRequestLink(links);
   const badge = resolveThreadPullRequestBadge(links);
+
   if (link === null || badge === null) return null;
+
   const { changeRequest } =
     sourceControlClients.findByChangeRequestUrl(link.url) ?? sourceControlClients.get(undefined);
+
   const snapshot = link.snapshot;
   const linkedCount = badge.kind === "pull-request" && badge.others > 0 ? badge.others + 1 : null;
   const isMultiple = badge.kind === "stack" || linkedCount !== null;
+
   const state = isMultiple
     ? badge.state === "draft"
       ? "open"
       : badge.state
     : (snapshot?.state ?? null);
+
   const isDraft = isMultiple
     ? badge.state === "draft"
     : snapshot?.isDraft === true && state === "open";
+
   const label =
     badge.kind === "stack"
       ? String(badge.layers)
       : linkedCount !== null
         ? `+${linkedCount}`
         : String(link.number);
+
   return {
     kind: badge.kind,
     others: badge.kind === "pull-request" ? badge.others : 0,
@@ -161,12 +169,14 @@ export function resolveThreadPrSource(
   const linkedPresentation = supportsSnapshots
     ? presentThreadLinkedPullRequests(thread.pullRequests, resolve)
     : null;
+
   const pullRequestRef =
     linkedPresentation !== null
       ? null
       : ((supportsSnapshots
           ? thread.branchPullRequest
           : (thread.linkedPullRequest ?? thread.branchPullRequest)) ?? null);
+
   return { linkedPresentation, pullRequestRef };
 }
 
@@ -192,10 +202,12 @@ export function rememberBounded<V>(
   const next = new Map(current);
   next.delete(key);
   next.set(key, value);
+
   for (const oldest of next.keys()) {
     if (next.size <= limit) break;
     next.delete(oldest);
   }
+
   return next;
 }
 
@@ -206,12 +218,15 @@ export function knownPullRequestSummary(
   summaries: Iterable<PullRequestSummary>,
 ): PullRequestSummary | undefined {
   const key = threadPullRequestKeyOf(pullRequest);
+
   let newest:
     | { readonly summary: PullRequestSummary; readonly updatedAt: number; readonly readAt: number }
     | undefined;
+
   // Checks and reviews change without moving `updatedAt`, so equal versions prefer the later read.
   const consider = (summary: PullRequestSummary, readAt = Number.NEGATIVE_INFINITY) => {
     const updatedAt = Date.parse(summary.updatedAt);
+
     if (
       newest === undefined ||
       updatedAt > newest.updatedAt ||
@@ -220,14 +235,17 @@ export function knownPullRequestSummary(
       newest = { summary, updatedAt, readAt };
     }
   };
+
   for (const summary of summaries) {
     if (threadPullRequestKeyOf(legacyThreadPullRequestKey(summary)) === key) {
       consider(summary, summary.observedAt);
     }
   }
+
   for (const thread of threads) {
     for (const link of thread.pullRequests) {
       const snapshot = link.snapshot;
+
       if (snapshot?.updatedAt == null || threadPullRequestKeyOf(link) !== key) continue;
       consider(
         {
@@ -246,5 +264,6 @@ export function knownPullRequestSummary(
       );
     }
   }
+
   return newest?.summary;
 }

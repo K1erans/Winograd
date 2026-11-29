@@ -17,6 +17,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { CopyTextButton } from "./CopyTextButton";
+import { Predicate } from "effect";
 
 export function ProposedPlanCard(props: {
   readonly environmentId: EnvironmentId;
@@ -34,14 +35,19 @@ export function ProposedPlanCard(props: {
 
   const save = async (path: string) => {
     const relativePath = path.trim();
+
     if (!canWrite || !props.workspaceRoot || inFlight.current) return;
+
     if (!relativePath) {
       Dialog.alert(gt("Enter a workspace path"));
+
       return;
     }
+
     inFlight.current = true;
     setSaving(true);
     setLastPath(relativePath);
+
     const result = await writeFile({
       environmentId: props.environmentId,
       input: { cwd: props.workspaceRoot, relativePath, contents },
@@ -49,7 +55,8 @@ export function ProposedPlanCard(props: {
       inFlight.current = false;
       setSaving(false);
     });
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       Dialog.alert(gt("Plan saved to workspace"), result.value.relativePath);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);

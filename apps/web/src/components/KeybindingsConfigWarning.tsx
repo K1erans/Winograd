@@ -12,6 +12,7 @@ import { useOpenInPreferredEditor } from "../editorPreferences";
 import { useEnvironmentScope } from "../state/session";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
+import { Predicate } from "effect";
 
 export function KeybindingsConfigWarning({
   message,
@@ -39,7 +40,8 @@ export function KeybindingsConfigWarning({
           onClick={async () => {
             if (!configPath) return;
             const result = await openInEditor(configPath);
-            if (result._tag === "Success") return;
+
+            if (Predicate.isTagged(result, "Success")) return;
             const error = squashAtomCommandFailure(result);
             toastManager.add(
               stackedThreadToast({

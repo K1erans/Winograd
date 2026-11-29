@@ -17,12 +17,18 @@ function entry(
   readonly at: string | null;
   readonly sequence?: number;
 } {
-  return {
-    check: { name, status, description: null, url: null },
-    workflowName: extra.workflowName ?? null,
-    at: extra.at ?? null,
-    ...(extra.sequence === undefined ? {} : { sequence: extra.sequence }),
-  };
+  return extra.sequence === undefined
+    ? {
+        check: { name, status, description: null, url: null },
+        workflowName: extra.workflowName ?? null,
+        at: extra.at ?? null,
+      }
+    : {
+        check: { name, status, description: null, url: null },
+        workflowName: extra.workflowName ?? null,
+        at: extra.at ?? null,
+        sequence: extra.sequence,
+      };
 }
 
 describe("dedupeChecks", () => {
@@ -51,6 +57,7 @@ describe("dedupeChecks", () => {
       entry("build", "success", { at: first }),
       entry("build", "failure", { at: second }),
     ]);
+
     const reversed = dedupeChecks([
       entry("build", "success", { at: second }),
       entry("build", "failure", { at: first }),
@@ -182,6 +189,7 @@ describe("dedupeChecks", () => {
       entry("build", "success", { at: "2026-08-11T16:00:00Z" }),
       entry("build", "pending"),
     ]);
+
     const dated = dedupeChecks([
       entry("build", "pending"),
       entry("build", "success", { at: "2026-08-11T16:00:00Z" }),

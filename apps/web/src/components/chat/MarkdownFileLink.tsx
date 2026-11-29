@@ -7,7 +7,13 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import type { ContextMenuSource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  AssetResource,
+  NativeAppIconReference,
+  type ContextMenuSource,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useGT } from "gt-react";
 import { FolderIcon } from "lucide-react";
@@ -29,6 +35,7 @@ import {
 } from "./MarkdownFileLink.logic";
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
+import { Predicate } from "effect";
 
 interface MarkdownFileLinkProps {
   environmentId: EnvironmentId | null;
@@ -84,16 +91,20 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const gt = useGT();
   const nativeDrag = useNativeFileDrag(environmentId, resolveDragPath);
   const isDirectory = useFileMetadata(environmentId, iconPath)?.kind === "directory";
+
   const handleOpenInEditor = () => {
     if (!onOpen) {
       return;
     }
+
     void (async () => {
       try {
         const result = await onOpen();
-        if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+
+        if (Predicate.isTagged(result, "Success") || isAtomCommandInterrupted(result)) {
           return;
         }
+
         reportMarkdownActionFailure(
           { operation: "open-file-in-editor", target: targetPath },
           result.cause,
@@ -125,12 +136,16 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const handleOpenInFilePreview = () => {
     if (threadRef && panelPath) {
       onOpenInPanel(panelPath, line);
+
       return;
     }
+
     if (onOpenMedia) {
       onOpenMedia();
+
       return;
     }
+
     handleOpenInEditor();
   };
 
@@ -138,12 +153,15 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     if (!onOpenInBrowser) {
       return;
     }
+
     void (async () => {
       try {
         const result = await onOpenInBrowser();
-        if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+
+        if (Predicate.isTagged(result, "Success") || isAtomCommandInterrupted(result)) {
           return;
         }
+
         reportMarkdownActionFailure(
           { operation: "open-file-in-browser", target: targetPath },
           result.cause,
@@ -176,12 +194,15 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     if (!onReveal) {
       return;
     }
+
     void (async () => {
       try {
         const result = await onReveal();
-        if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+
+        if (Predicate.isTagged(result, "Success") || isAtomCommandInterrupted(result)) {
           return;
         }
+
         reportMarkdownActionFailure(
           { operation: "reveal-file-in-file-manager", target: targetPath },
           result.cause,
@@ -215,6 +236,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       title === "Relative path"
         ? gt("Failed to copy relative path")
         : gt("Failed to copy full path");
+
     if (typeof window === "undefined" || !navigator.clipboard?.writeText) {
       toastManager.add(
         stackedThreadToast({
@@ -223,19 +245,22 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
           description: gt("Clipboard API unavailable."),
         }),
       );
+
       return;
     }
 
     const value = resolveValue().then((text) => formatFilePathForClipboard(text, targetPath));
+
     // Start the write before workspace lookup finishes so Safari retains the user gesture.
     const write =
-      typeof navigator.clipboard.write === "function" && typeof ClipboardItem !== "undefined"
+      Predicate.isFunction(navigator.clipboard.write) && typeof ClipboardItem !== "undefined"
         ? navigator.clipboard.write([
             new ClipboardItem({
               "text/plain": value.then((text) => new Blob([text], { type: "text/plain" })),
             }),
           ])
         : value.then((text) => navigator.clipboard.writeText(text));
+
     void Promise.all([write, value]).catch((error) => {
       reportMarkdownActionFailure(
         { operation: "copy-file-path", target: targetPath, copyTarget: title },
@@ -256,10 +281,12 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     source: ContextMenuSource,
   ) => {
     const api = readLocalApi();
+
     if (!api) return;
 
     try {
       const copyItems = markdownFileCopyMenuItems({ targetPath, workspaceRelativePath });
+
       const clicked = await api.contextMenu.show(
         [
           ...(onOpenMedia ? ([{ id: "preview-media", label: gt("Preview media") }] as const) : []),
@@ -281,24 +308,34 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 
       if (clicked === "preview-media") {
         onOpenMedia?.();
+
         return;
       }
+
       if (clicked === "open") {
         handleOpenInEditor();
+
         return;
       }
+
       if (clicked === "open-in-browser") {
         handleOpenInBrowser();
+
         return;
       }
+
       if (clicked === "reveal") {
         handleRevealInFileManager();
+
         return;
       }
+
       if (clicked === "download") {
         onDownload?.();
+
         return;
       }
+
       if (clicked === "copy-relative" || clicked === "copy-full") {
         handleCopy(
           () =>
@@ -319,40 +356,48 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const handleContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
     event.preventDefault();
     event.stopPropagation();
+
     const position =
       event.clientX === 0 && event.clientY === 0
         ? (() => {
             const bounds = event.currentTarget.getBoundingClientRect();
+
             return { x: bounds.left, y: bounds.bottom };
           })()
         : { x: event.clientX, y: event.clientY };
+
     void showFileContextMenu(position, contextMenuSourceOf(event));
   };
 
   const canOpenInEditor = onOpen !== undefined;
   const canOpenInBrowser = onOpenInBrowser !== undefined;
   const canOpenInPanel = threadRef !== undefined && Boolean(panelPath);
+
   const hasPrimaryAction = hasMarkdownFilePrimaryAction({
     canOpenInEditor,
     canOpenInBrowser,
     canOpenInPanel,
     canOpenMedia: onOpenMedia !== undefined,
   });
+
   const useBrowserPrimaryAction = shouldUseMarkdownFileBrowserPrimaryAction({
     canOpenInEditor,
     canOpenInBrowser,
     canOpenInPanel,
   });
+
   const chipKind = documentChipKindForFileName(iconPath) ?? "mention";
 
   const tooltipContent = (
     <WorkspaceEntryTooltip path={iconPath} label={targetPath} environmentId={environmentId} />
   );
+
   const sharedTooltip = useSharedTooltip({
     render: () => tooltipContent,
     contentKey: `${iconPath}\u0000${targetPath}`,
     variant: "code",
   });
+
   const chip = hasPrimaryAction ? (
     <ContextChip
       {...nativeDrag}
@@ -364,14 +409,19 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
+
         if (onOpen && shouldOpenMarkdownFileLinkInEditor(event)) {
           handleOpenInEditor();
+
           return;
         }
+
         if (useBrowserPrimaryAction) {
           handleOpenInBrowser();
+
           return;
         }
+
         handleOpenInFilePreview();
       }}
       onContextMenu={handleContextMenu}
@@ -412,7 +462,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       />
     </ContextChip>
   );
+
   if (sharedTooltip) return withSharedTooltip(chip, sharedTooltip);
+
   return (
     <SharedTooltipTrigger
       render={chip}
@@ -453,15 +505,26 @@ function areMarkdownFileLinkPropsEqual(
   );
 }
 
+const NativeAppIconResource = AssetResource.members[6];
+const AppPathReference = NativeAppIconReference.members[1];
+
+// The server validates icon paths; skipping checks keeps a bad path a failed request, not a throw.
+const UNCHECKED = { disableChecks: true } as const;
+
 function AppBundleIcon(props: { environmentId: EnvironmentId | null; path: string }) {
-  const asset = useAssetUrlState(props.environmentId, {
-    _tag: "native-app-icon",
-    app: { _tag: "app-path", path: props.path },
-  });
+  const asset = useAssetUrlState(
+    props.environmentId,
+    NativeAppIconResource.make(
+      { app: AppPathReference.make({ path: props.path }, UNCHECKED) },
+      UNCHECKED,
+    ),
+  );
+
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
-  const url = asset._tag === "Success" && asset.url !== failedUrl ? asset.url : null;
+  const url = Predicate.isTagged(asset, "Success") && asset.url !== failedUrl ? asset.url : null;
   const loaded = url !== null && loadedUrl === url;
+
   return (
     <span
       data-app-bundle-icon=""

@@ -13,11 +13,14 @@ import {
 } from "./sourcemap-upload.mts";
 
 const directories: Array<string> = [];
+
 const tempDir = () => {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "sourcemap-upload-"));
   directories.push(dir);
+
   return dir;
 };
+
 const writeFile = (path: string, contents: string) => {
   NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
   NodeFS.writeFileSync(path, contents);
@@ -49,6 +52,7 @@ describe("uploadSourceMap", () => {
         ],
       }),
     );
+
     for (const platform of ["android", "ios"]) {
       writeFile(
         NodePath.join(
@@ -67,6 +71,7 @@ describe("uploadSourceMap", () => {
     }
 
     const requests: Array<{ method?: string; url?: string; auth?: string; body: string }> = [];
+
     const server = NodeHttp.createServer((request, response) => {
       let body = "";
       request.on("data", (chunk) => (body += chunk));
@@ -80,18 +85,24 @@ describe("uploadSourceMap", () => {
         response.end();
       });
     });
+
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+
     try {
+      // SAFETY: a server listening on a TCP host and port reports an AddressInfo, not a pipe path.
       const address = server.address() as NodeNet.AddressInfo;
+
       const credentials = {
         endpoint: `http://127.0.0.1:${address.port}`,
         bucketName: "maps",
         accessKeyId: "key-id",
         secretAccessKey: "secret-key",
       };
+
       for (const upload of otaSourceMapUploads(dist)) {
         await uploadSourceMap(credentials, upload);
       }
+
       expect(requests).toEqual(
         ["android", "ios"].map((platform) => ({
           method: "PUT",
@@ -109,10 +120,12 @@ describe("uploadSourceMap", () => {
 describe("buildSourceMapUpload", () => {
   it("names the EAS build's embedded bundle map under its build id", () => {
     const project = tempDir();
+
     const androidMap = NodePath.join(
       project,
       "android/app/build/generated/sourcemaps/react/release/index.android.bundle.map",
     );
+
     writeFile(androidMap, "{}");
     expect(
       buildSourceMapUpload({ EAS_BUILD_PLATFORM: "android", EAS_BUILD_ID: "build-1" }, project),

@@ -19,7 +19,9 @@ export function insertAttachmentReferencesForDraft(input: {
     const store = useComposerDraftStore.getState();
     const prompt = store.getComposerDraft(input.target)?.prompt ?? "";
     store.setPrompt(input.target, ensureInlineContextReferences(prompt, input.references));
+
     return true;
   }
+
   return input.insertReferences();
 }

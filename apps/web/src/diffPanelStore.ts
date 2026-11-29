@@ -45,6 +45,7 @@ interface DiffPanelStoreState {
 
 function normalizeBaseRef(baseRef: string | null): string | null {
   const normalized = baseRef?.trim();
+
   return normalized ? normalized : null;
 }
 
@@ -53,6 +54,7 @@ function branchBaseRef(
   threadKey: string,
 ): string | null {
   const previous = state.byThreadKey[threadKey];
+
   return previous?.kind === "branch" || previous?.kind === "commit"
     ? previous.baseRef
     : (state.branchBaseRefByThreadKey[threadKey] ?? null);
@@ -68,6 +70,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
           const threadKey = scopedThreadKey(ref);
           const previous = state.byThreadKey[threadKey];
           const previousBaseRef = branchBaseRef(state, threadKey);
+
           return {
             byThreadKey: {
               ...state.byThreadKey,
@@ -86,6 +89,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
         set((state) => {
           const threadKey = scopedThreadKey(ref);
           const normalizedBaseRef = normalizeBaseRef(baseRef);
+
           return {
             byThreadKey: {
               ...state.byThreadKey,
@@ -110,38 +114,50 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
           const previous = state.byThreadKey[threadKey];
           // Git reports paths with their edge whitespace; only a blank one means no file.
           const requestedPath = filePath !== undefined && filePath.trim() !== "" ? filePath : null;
+
+          const selection: Extract<DiffPanelSelection, { kind: "turn" }> = {
+            kind: "turn",
+            turnId,
+            filePath: requestedPath,
+            revealRequestId: previous?.kind === "turn" ? previous.revealRequestId + 1 : 1,
+          };
+
+          // A requested file may sit outside the repository the view was narrowed to.
+          if (
+            requestedPath === null &&
+            previous?.kind === "turn" &&
+            previous.repository !== undefined
+          ) {
+            selection.repository = previous.repository;
+          }
+
           return {
-            byThreadKey: {
-              ...state.byThreadKey,
-              [threadKey]: {
-                kind: "turn",
-                turnId,
-                filePath: requestedPath,
-                revealRequestId: previous?.kind === "turn" ? previous.revealRequestId + 1 : 1,
-                // A requested file may sit outside the repository the view was narrowed to.
-                ...(requestedPath === null &&
-                previous?.kind === "turn" &&
-                previous.repository !== undefined
-                  ? { repository: previous.repository }
-                  : {}),
-              },
-            },
+            byThreadKey: { ...state.byThreadKey, [threadKey]: selection },
           };
         }),
       selectTurnRepository: (ref, turnId, repository) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);
           const previous = state.byThreadKey[threadKey];
+
           return {
             byThreadKey: {
               ...state.byThreadKey,
-              [threadKey]: {
-                kind: "turn",
-                turnId,
-                filePath: null,
-                revealRequestId: previous?.kind === "turn" ? previous.revealRequestId : 0,
-                ...(repository === null ? {} : { repository }),
-              },
+              [threadKey]:
+                repository === null
+                  ? {
+                      kind: "turn",
+                      turnId,
+                      filePath: null,
+                      revealRequestId: previous?.kind === "turn" ? previous.revealRequestId : 0,
+                    }
+                  : {
+                      kind: "turn",
+                      turnId,
+                      filePath: null,
+                      revealRequestId: previous?.kind === "turn" ? previous.revealRequestId : 0,
+                      repository,
+                    },
             },
           };
         }),
@@ -149,6 +165,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
         set((state) => {
           const threadKey = scopedThreadKey(ref);
           const baseRef = branchBaseRef(state, threadKey);
+
           return {
             byThreadKey: {
               ...state.byThreadKey,
@@ -162,6 +179,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
           const threadKey = scopedThreadKey(ref);
           const previous = state.byThreadKey[threadKey];
           const latestTurnId = availableTurnIds[0];
+
           if (
             previous?.kind !== "turn" ||
             latestTurnId === undefined ||
@@ -169,6 +187,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
           ) {
             return state;
           }
+
           return {
             byThreadKey: {
               ...state.byThreadKey,
@@ -179,12 +198,16 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
       removeThread: (ref) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);
+
           if (!(threadKey in state.byThreadKey) && !(threadKey in state.branchBaseRefByThreadKey)) {
             return state;
           }
+
           const { [threadKey]: _removed, ...byThreadKey } = state.byThreadKey;
+
           const { [threadKey]: _removedBaseRef, ...branchBaseRefByThreadKey } =
             state.branchBaseRefByThreadKey;
+
           return { byThreadKey, branchBaseRefByThreadKey };
         }),
     }),
@@ -222,7 +245,9 @@ export const useDiffPanelSessionStore = create<DiffPanelSessionStoreState>()((se
     set((state) => {
       const current = state.collapsedFileKeysByScopeKey[scopeKey] ?? defaults;
       const next = update(current);
+
       if (next === current) return state;
+
       return {
         collapsedFileKeysByScopeKey: { ...state.collapsedFileKeysByScopeKey, [scopeKey]: next },
       };
@@ -236,6 +261,7 @@ export function selectThreadDiffPanelSelection(
   ref: ScopedThreadRef | null | undefined,
 ): DiffPanelSelection {
   if (!ref) return DEFAULT_SELECTION;
+
   return byThreadKey[scopedThreadKey(ref)] ?? DEFAULT_SELECTION;
 }
 
@@ -253,7 +279,9 @@ export function resolveToolCallDiffTarget(
   const row = items.find(
     (row) => row.sourceThreadId === target.threadId && row.sourceItemId === target.itemId,
   );
+
   if (row?.item.type !== "file_change") return target;
   const revision = turnItemDetailRevision(row.item);
+
   return revision === target.revision ? target : { ...target, revision };
 }

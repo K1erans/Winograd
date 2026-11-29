@@ -1,4 +1,5 @@
 import { VcsProcessExitError } from "@t3tools/contracts";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -38,6 +39,7 @@ it.effect("reports activity as rate limited when only the reactions endpoint is"
         ),
       ),
     );
+
     const reference = {
       cwd: "/repo",
       repository: "acme/web",
@@ -45,13 +47,9 @@ it.effect("reports activity as rate limited when only the reactions endpoint is"
       number: 1,
     };
 
-    expect(yield* Effect.result(provider.getChangeRequestActivity(reference))).toMatchObject({
-      _tag: "Failure",
-      failure: {
-        _tag: "PullRequestProviderError",
-        reason: "rate-limited",
-        cause: { _tag: "GitLabCliRateLimitError" },
-      },
-    });
+    const failure = yield* Effect.flip(provider.getChangeRequestActivity(reference));
+    expect(failure).toBeInstanceOf(PullRequestProviderError);
+    expect(failure.reason).toBe("rate-limited");
+    expect(failure.cause).toBeInstanceOf(GitLabCli.GitLabCliRateLimitError);
   }),
 );

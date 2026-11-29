@@ -17,6 +17,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
+import type * as Types from "effect/Types";
 import * as Stream from "effect/Stream";
 
 import * as ManagedProviders from "../policy/managedProviders.ts";
@@ -55,11 +57,12 @@ type ProviderInstanceRegistryHydrationEnv =
 export const deriveProviderInstanceConfigMap = (
   settings: ServerSettings,
 ): ProviderInstanceConfigMap => {
-  const merged: Record<string, ProviderInstanceConfig> = { ...settings.providerInstances };
+  const merged: Types.Mutable<ProviderInstanceConfigMap> = { ...settings.providerInstances };
 
   for (const driver of BUILT_IN_DRIVERS) {
     if (driver.metadata.hasDefaultInstance === false) continue;
     const instanceId = defaultInstanceIdForDriver(driver.driverKind);
+
     if (instanceId in merged) continue;
     merged[instanceId] = { driver: driver.driverKind };
   }
@@ -70,20 +73,24 @@ export const deriveProviderInstanceConfigMap = (
       overrides?.providerInstances ?? {},
     )) {
       if (projectOverride.enabled !== true) continue;
+      // SAFETY: keys of decoded project provider-instance overrides are ProviderInstanceIds;
+      // Object.entries only widens them back to string.
       const instanceId = rawInstanceId as ProviderInstanceId;
       const existing = merged[instanceId];
+
       if (existing === undefined || resolveProviderInstanceEnabled(existing)) continue;
-      merged[instanceId] = {
-        ...existing,
-        enabled: true,
-        ...(providerInstanceConfigEnabledFlag(existing.config) === false
-          ? { config: { ...(existing.config as Record<string, unknown>), enabled: true } }
-          : {}),
-      };
+      merged[instanceId] =
+        providerInstanceConfigEnabledFlag(existing.config) === false
+          ? {
+              ...existing,
+              enabled: true,
+              config: Object.assign({}, existing.config, { enabled: true }),
+            }
+          : { ...existing, enabled: true };
     }
   }
 
-  return merged as ProviderInstanceConfigMap;
+  return merged;
 };
 
 export const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
@@ -96,30 +103,43 @@ export const seedDevReplayInstance = Effect.fn(
   "ProviderInstanceRegistryHydration.seedDevReplayInstance",
 )(function* () {
   const config = yield* ServerConfig.ServerConfig;
+
   if (config.devUrl === undefined) return;
   const path = yield* Path.Path;
+
   const agentPath = yield* path.fromFileUrl(
     new URL("../../scripts/dev-replay-agent.ts", import.meta.url),
   );
+
   if (!(yield* (yield* FileSystem.FileSystem).exists(agentPath))) return;
   const commandPath = yield* HostProcess.ExecutablePath;
   const serverSettings = yield* Settings.ServerSettingsService;
   const existing = (yield* serverSettings.getSettings).providerInstances[DEV_REPLAY_INSTANCE_ID];
-  const existingConfig = existing?.config as Record<string, unknown> | undefined;
+  const existingConfig = existing?.config;
+
   // Rewritten only when stale: the node and checkout paths can move.
   if (
-    existingConfig?.commandPath === commandPath &&
-    (existingConfig.commandArgs as ReadonlyArray<unknown> | undefined)?.[0] === agentPath
+    Predicate.hasProperty(existingConfig, "commandPath") &&
+    existingConfig.commandPath === commandPath &&
+    Predicate.hasProperty(existingConfig, "commandArgs") &&
+    Array.isArray(existingConfig.commandArgs) &&
+    existingConfig.commandArgs[0] === agentPath
   ) {
     return;
   }
+
   // Keeps user edits, such as turning the provider off.
   const instance: ProviderInstanceConfig = {
     displayName: "Replay (dev)",
     ...existing,
     driver: ProviderDriverKind.make("acpRegistry"),
-    config: { ...existingConfig, source: "local", commandPath, commandArgs: [agentPath] },
+    config: Object.assign({}, existingConfig, {
+      source: "local",
+      commandPath,
+      commandArgs: [agentPath],
+    }),
   };
+
   yield* serverSettings.updateProviderInstance({
     operation: "upsert",
     instanceId: DEV_REPLAY_INSTANCE_ID,
@@ -155,6 +175,7 @@ export const layerSettingsWatcher = (
                 // Reconcile leaves instances parked on an unreadable secret alone,
                 // and a corrected secret provider is what can make them readable.
                 const next = vaultConfigs(current);
+
                 if (!NodeUtil.isDeepStrictEqual(secretProviders, next)) {
                   secretProviders = next;
                   yield* mutator.reloadSecrets();
@@ -184,19 +205,20 @@ export const layer: Layer.Layer<
     );
     // Subscribe before the seed read so saves during registry construction are queued.
     const settingsChanges = yield* serverSettings.subscribeChanges;
+
     const initialSettings: ServerSettings | undefined = yield* serverSettings.getSettings.pipe(
       Effect.orElseSucceed(() => undefined),
     );
-    const initialConfigMap =
-      initialSettings === undefined
-        ? ({} as ProviderInstanceConfigMap)
-        : deriveProviderInstanceConfigMap(initialSettings);
+
+    const initialConfigMap: ProviderInstanceConfigMap =
+      initialSettings === undefined ? {} : deriveProviderInstanceConfigMap(initialSettings);
 
     // Drivers launch from the host environment, minus launch overrides a policy ignores.
     const hostEnvironment = ManagedProviders.providerHostEnvironment(
       serverSettings.managedPolicy,
       yield* HostProcess.Environment,
     );
+
     // Instances of drivers the policy leaves out stay listed, as unavailable, so their threads
     // explain why instead of losing their provider.
     const layerMutable = ProviderInstanceRegistry.layer({
@@ -216,9 +238,4 @@ export const layer: Layer.Layer<
       Layer.provideMerge(layerMutable),
     );
   }),
-) as Layer.Layer<
-  | ProviderInstanceRegistry.ProviderInstanceRegistry
-  | ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
-  never,
-  ProviderInstanceRegistryHydrationEnv
->;
+);

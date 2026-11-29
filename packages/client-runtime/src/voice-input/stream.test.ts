@@ -18,11 +18,15 @@ class TestSocket extends EventTarget {
   }
 }
 
+// SAFETY: TestSocket implements the send/close/event surface the speech stream uses.
+const asWebSocket = (socket: EventTarget) => socket as WebSocket;
+
 function connect(bufferedAudio?: Float32Array, canSend = () => true) {
   const socket = new TestSocket();
   const abort = new AbortController();
   const onText = vi.fn();
   const onError = vi.fn();
+
   const stream = openSpeechStream({
     url: "wss://environment.test/ws/voice",
     options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
@@ -30,18 +34,23 @@ function connect(bufferedAudio?: Float32Array, canSend = () => true) {
     canSend,
     onText,
     onError,
-    createSocket: () => socket as unknown as WebSocket,
+    createSocket: () => asWebSocket(socket),
   });
+
   socket.dispatchEvent(new Event("open"));
+  // SAFETY: the stream sends its start message as JSON text.
   expect(JSON.parse(socket.sent.shift() as string)).toEqual({
     type: "start",
     options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   });
+
   if (bufferedAudio) {
     stream.feed(bufferedAudio);
     expect(socket.sent).toHaveLength(0);
   }
+
   socket.receive({ type: "ready" });
+
   return { socket, abort, onText, onError, stream };
 }
 
@@ -52,6 +61,7 @@ it("drains ordered PCM before finishing and replaces tentative hypotheses", asyn
   expect(socket.sent).toHaveLength(2);
   socket.receive({ type: "update", revision: 1, text: { committed: "hello ", tentative: "were" } });
   expect(socket.sent).toHaveLength(2);
+  // SAFETY: the second frame sent is the binary audio chunk.
   expect(new Float32Array((socket.sent[1] as Uint8Array).slice().buffer)[0]).toBeCloseTo(0.2);
   socket.receive({
     type: "update",
@@ -83,6 +93,7 @@ it.each(["cancel", "revoke"])("does not send queued frames after %s", async (act
   stream.feed(new Float32Array([0.1]));
   stream.feed(new Float32Array([0.2]));
   stream.feed(new Float32Array([0.3]));
+
   if (action === "cancel") abort.abort();
   else allowed = false;
   socket.receive({ type: "update", revision: 1, text: { committed: "late", tentative: "" } });
@@ -93,6 +104,7 @@ it.each(["cancel", "revoke"])("does not send queued frames after %s", async (act
 
 it("fails on disconnect and times out stalled inference", async () => {
   vi.useFakeTimers();
+
   try {
     const first = connect();
     first.socket.close();

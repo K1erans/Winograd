@@ -58,6 +58,7 @@ import {
   THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./chat/threadDetailsPanelStyles";
+import { Predicate } from "effect";
 
 export type { NewProjectScriptInput, ProjectScriptActionResult };
 
@@ -104,27 +105,33 @@ export default function ProjectScriptsControl({
   const isPanel = displayMode === "panel";
   const ActionGroup = isPanel ? "div" : Group;
   const panelAnchorRef = React.useRef<HTMLDivElement | null>(null);
+
   const keybindings =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.keybindings ??
     DEFAULT_RESOLVED_KEYBINDINGS;
+
   const [actionsMenuOpen, setActionsMenuOpen] = useState({
     presentation,
     scripts: false,
     imports: false,
   });
+
   if (actionsMenuOpen.presentation !== presentation) {
     setActionsMenuOpen({ presentation, scripts: false, imports: false });
   }
+
   const openActionsMenu = (menus: { scripts: boolean; imports: boolean }) => {
     if (menus.scripts || menus.imports) onActionsMenuOpen?.();
     setActionsMenuOpen({ presentation, ...menus });
   };
+
   const [editorRequest, setEditorRequest] = useState<ProjectScriptEditorRequest | null>(null);
   const editorRequestIdRef = React.useRef(0);
 
   const primaryScript =
     (preferredScriptId ? scripts.find((script) => script.id === preferredScriptId) : undefined) ??
     primaryProjectScript(scripts);
+
   const importableScripts = fileScripts.filter(
     (fileScript) =>
       !scripts.some(
@@ -153,32 +160,57 @@ export default function ProjectScriptsControl({
 
   const importFileScript = async (fileScript: T3ProjectFileScript) => {
     const requestId = ++editorRequestIdRef.current;
-    const payload: NewProjectScriptInput = {
-      name: fileScript.name,
-      command: fileScript.command,
-      icon: fileScript.icon ?? "play",
-      runOnWorktreeCreate: fileScript.runOnWorktreeCreate ?? false,
-      waitForSetup: fileScript.runOnWorktreeCreate === true && fileScript.async === false,
-      runOnSettle: fileScript.runOnSettle ?? false,
-      stopOnSettle: fileScript.stopOnSettle ?? false,
-      ...(readEnvironmentScope(environmentId, AuthSettingsWriteScope) ? { keybinding: null } : {}),
-      previewUrl: fileScript.previewUrl ?? null,
-      autoOpenPreview: fileScript.previewUrl ? (fileScript.autoOpenPreview ?? false) : false,
-    };
+
+    const payload: NewProjectScriptInput = readEnvironmentScope(
+      environmentId,
+      AuthSettingsWriteScope,
+    )
+      ? {
+          name: fileScript.name,
+          command: fileScript.command,
+          icon: fileScript.icon ?? "play",
+          runOnWorktreeCreate: fileScript.runOnWorktreeCreate ?? false,
+          waitForSetup: fileScript.runOnWorktreeCreate === true && fileScript.async === false,
+          runOnSettle: fileScript.runOnSettle ?? false,
+          stopOnSettle: fileScript.stopOnSettle ?? false,
+          keybinding: null,
+          previewUrl: fileScript.previewUrl ?? null,
+          autoOpenPreview: fileScript.previewUrl ? (fileScript.autoOpenPreview ?? false) : false,
+        }
+      : {
+          name: fileScript.name,
+          command: fileScript.command,
+          icon: fileScript.icon ?? "play",
+          runOnWorktreeCreate: fileScript.runOnWorktreeCreate ?? false,
+          waitForSetup: fileScript.runOnWorktreeCreate === true && fileScript.async === false,
+          runOnSettle: fileScript.runOnSettle ?? false,
+          stopOnSettle: fileScript.stopOnSettle ?? false,
+          previewUrl: fileScript.previewUrl ?? null,
+          autoOpenPreview: fileScript.previewUrl ? (fileScript.autoOpenPreview ?? false) : false,
+        };
+
     const result = await onAddScript(payload);
-    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+
+    if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return;
 
     const message = thrownErrorMessage(squashAtomCommandFailure(result), m);
+
     if (requestId !== editorRequestIdRef.current) {
       toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt("Failed to import {name}.", { name: fileScript.name }),
-          ...(message ? { description: message } : {}),
-        }),
+        stackedThreadToast(
+          message
+            ? {
+                type: "error",
+                title: gt("Failed to import {name}.", { name: fileScript.name }),
+                description: message,
+              }
+            : { type: "error", title: gt("Failed to import {name}.", { name: fileScript.name }) },
+        ),
       );
+
       return;
     }
+
     setEditorRequest({
       scriptId: null,
       initial: payload,
@@ -222,6 +254,7 @@ export default function ProjectScriptsControl({
           keybindings,
           commandForProjectScript(script.id),
         );
+
         return (
           <MenuItem
             density={presentation === "menu" ? "touch" : "default"}

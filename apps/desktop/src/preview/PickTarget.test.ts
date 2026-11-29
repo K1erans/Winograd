@@ -32,17 +32,23 @@ class FakeScope {
 
   elementsFromPoint(): FakeElement[] {
     const elements: FakeElement[] = [];
+
     for (const hit of this.page.hits) {
       const element = this.retarget(hit);
+
       if (elements.at(-1) !== element) elements.push(element);
     }
+
     if (elements.at(-1) !== this.page.html) elements.push(this.page.html);
+
     return elements;
   }
 
   private retarget(target: FakeElement): FakeElement {
     let element = target;
+
     while (element.scope.host && !element.scope.encloses(this)) element = element.scope.host;
+
     return element;
   }
 
@@ -50,6 +56,7 @@ class FakeScope {
     for (let current: FakeScope | null = scope; current; current = current.host?.scope ?? null) {
       if (current === this) return true;
     }
+
     return false;
   }
 }
@@ -63,7 +70,9 @@ class FakePage {
 
   attachShadow(host: FakeElement, mode: "open" | "closed"): FakeScope {
     const root = new FakeScope(this, host);
+
     if (mode === "open") host.shadowRoot = root;
+
     return root;
   }
 

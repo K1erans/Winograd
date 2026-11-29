@@ -9,6 +9,7 @@ it("uses the configured sequencer and discovers every file exactly once", async 
   const root = await NodeFSP.realpath(
     await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "test-shards-")),
   );
+
   try {
     await NodeFSP.mkdir(NodePath.join(root, "node_modules"));
     await NodeFSP.symlink(
@@ -29,6 +30,7 @@ it("uses the configured sequencer and discovers every file exactly once", async 
        export default {test:{include:["included/*.{test,spec}.ts"],sequence:{sequencer:Sequencer}}};`,
     );
     await NodeFSP.mkdir(NodePath.join(root, "included"));
+
     for (const file of [
       "included/a.test.ts",
       "included/b.test.ts",
@@ -38,6 +40,7 @@ it("uses the configured sequencer and discovers every file exactly once", async 
     ]) {
       await NodeFSP.writeFile(NodePath.join(root, file), "export {};");
     }
+
     const first = await shardedTestFiles(root, "1/2");
     const second = await shardedTestFiles(root, "2/2");
     expect(first).toEqual(

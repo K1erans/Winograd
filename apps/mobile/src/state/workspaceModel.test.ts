@@ -20,6 +20,7 @@ function environment(
   phase: EnvironmentPresentation["connection"]["phase"],
 ): EnvironmentPresentation {
   const connectionId = `bearer:${ENVIRONMENT_ID}`;
+
   return {
     environmentId: ENVIRONMENT_ID,
     label: "Julius's MacBook Pro",
@@ -67,6 +68,7 @@ const CACHED_SHELL_SUMMARY: EnvironmentShellSummary = {
 describe("mobile workspace projection", () => {
   it("reports offline before stale connected presentations", () => {
     const environments = [projectWorkspaceEnvironment(ENVIRONMENT_ID, environment("connected"))];
+
     const state = projectWorkspaceState({
       isReady: true,
       networkStatus: "offline",
@@ -91,6 +93,7 @@ describe("mobile workspace projection", () => {
 
   it("keeps retained snapshots visible while reconnecting without claiming readiness", () => {
     const environments = [projectWorkspaceEnvironment(ENVIRONMENT_ID, environment("reconnecting"))];
+
     const state = projectWorkspaceState({
       isReady: true,
       networkStatus: "online",

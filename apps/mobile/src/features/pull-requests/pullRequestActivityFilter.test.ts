@@ -5,6 +5,7 @@ import { DEFAULT_ACTIVITY_FILTER, filterPullRequestActivity } from "./pullReques
 const date = IsoDateTime.make("2026-10-11T00:00:00.000Z");
 const human: PullRequestActor = { login: "reader", name: null, avatarUrl: null };
 const bot: PullRequestActor = { ...human, login: "reviewer[bot]", isBot: true };
+
 const comment = (id: string, author = human, reviewState: string | null = null) => ({
   id,
   author,
@@ -15,6 +16,7 @@ const comment = (id: string, author = human, reviewState: string | null = null) 
   url: null,
   path: null,
 });
+
 const activity: PullRequestActivity = {
   comments: [
     comment("human"),
@@ -45,13 +47,16 @@ describe("mobile activity filters", () => {
       isResolved: false,
       comments: [comment("bot-reply", bot)],
     };
+
     for (const incomplete of [{ commentCount: 2 }, { nextCommentsCursor: "next" }]) {
       const result = filterPullRequestActivity(
         { ...activity, reviewThreads: [{ ...thread, ...incomplete }] },
         DEFAULT_ACTIVITY_FILTER,
       );
+
       expect(result.activity.reviewThreads).toHaveLength(1);
     }
+
     expect(
       filterPullRequestActivity({ ...activity, reviewThreads: [thread] }, DEFAULT_ACTIVITY_FILTER)
         .activity.reviewThreads,
@@ -70,6 +75,7 @@ describe("mobile activity filters", () => {
       },
       DEFAULT_ACTIVITY_FILTER,
     );
+
     expect(result.activity.comments.map((entry) => entry.id)).toEqual(["approved", "changes"]);
   });
 });

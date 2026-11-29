@@ -28,6 +28,7 @@ export const IssueTrackerKind = TrimmedNonEmptyString.check(
   Schema.isMaxLength(64),
   Schema.isPattern(/^[a-z][a-z0-9-]*$/),
 ).pipe(Schema.brand("IssueTrackerKind"));
+
 export type IssueTrackerKind = typeof IssueTrackerKind.Type;
 
 /**
@@ -38,12 +39,15 @@ export const IssueTrackerAccountId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(64),
   Schema.isPattern(/^[a-z0-9][a-z0-9-]*$/),
 ).pipe(Schema.brand("IssueTrackerAccountId"));
+
 export type IssueTrackerAccountId = typeof IssueTrackerAccountId.Type;
 
 export const IssueActor = PullRequestActor;
+
 export type IssueActor = typeof IssueActor.Type;
 
 export const IssueLabel = PullRequestLabel;
+
 export type IssueLabel = typeof IssueLabel.Type;
 
 /**
@@ -53,6 +57,7 @@ export type IssueLabel = typeof IssueLabel.Type;
  * "closed": it moves to one of the states its `IssueDetail.states` lists.
  */
 export const IssueStateCategory = Schema.Literals(["open", "closed"]);
+
 export type IssueStateCategory = typeof IssueStateCategory.Type;
 
 export const IssueState = Schema.Struct({
@@ -61,23 +66,29 @@ export const IssueState = Schema.Struct({
   /** How a closed state ended, where the tracker says: `completed`, or its word for not done. */
   closeReason: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type IssueState = typeof IssueState.Type;
 
 /** What a listing asks for: either category, or both. */
 export const IssueListState = Schema.Literals(["all", "open", "closed"]);
+
 export type IssueListState = typeof IssueListState.Type;
 
 export const IssueInvolvement = Schema.Literals(["all", "assigned", "authored", "mentioned"]);
+
 export type IssueInvolvement = typeof IssueInvolvement.Type;
 
 /** Newest first by the named date. */
 export const IssueListSort = Schema.Literals(["updated", "created"]);
+
 export type IssueListSort = typeof IssueListSort.Type;
 
 export const IssueReactionContent = PullRequestReactionContent;
+
 export type IssueReactionContent = typeof IssueReactionContent.Type;
 
 export const IssueReaction = PullRequestReaction;
+
 export type IssueReaction = typeof IssueReaction.Type;
 
 /**
@@ -92,6 +103,7 @@ export const IssueRef = Schema.Struct({
   scope: TrimmedNonEmptyString,
   key: TrimmedNonEmptyString,
 });
+
 export type IssueRef = typeof IssueRef.Type;
 
 /** A scope with no issue in it, for reads about the container itself: templates, candidates. */
@@ -101,6 +113,7 @@ export const IssueScopeRef = Schema.Struct({
   host: Schema.optional(TrimmedNonEmptyString),
   scope: TrimmedNonEmptyString,
 });
+
 export type IssueScopeRef = typeof IssueScopeRef.Type;
 
 export const IssueCandidatesInput = Schema.Struct({
@@ -108,6 +121,7 @@ export const IssueCandidatesInput = Schema.Struct({
   /** A name or email to search people for, where the candidates offer `assigneeSearch`. */
   query: Schema.optional(Schema.String.check(Schema.isMaxLength(320))),
 });
+
 export type IssueCandidatesInput = typeof IssueCandidatesInput.Type;
 
 /** One row of a listing. Carries everything a list needs and nothing a detail needs. */
@@ -129,6 +143,7 @@ export const IssueSummary = Schema.Struct({
   labels: Schema.Array(IssueLabel),
   commentCount: NonNegativeInt,
 });
+
 export type IssueSummary = typeof IssueSummary.Type;
 
 export const IssueListEntry = Schema.Struct({
@@ -136,6 +151,7 @@ export const IssueListEntry = Schema.Struct({
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
 });
+
 export type IssueListEntry = typeof IssueListEntry.Type;
 
 export const IssueComment = Schema.Struct({
@@ -149,10 +165,12 @@ export const IssueComment = Schema.Struct({
   /** Hidden from the customer: a Jira Service Management internal note. */
   internal: Schema.optional(Schema.Boolean),
 });
+
 export type IssueComment = typeof IssueComment.Type;
 
 /** Who a new comment is for where the issue has a customer: agents only, or the customer too. */
 export const IssueCommentAudience = Schema.Literals(["internal", "public"]);
+
 export type IssueCommentAudience = typeof IssueCommentAudience.Type;
 
 /**
@@ -171,6 +189,7 @@ export const IssueEventKind = Schema.Literals([
   "referenced",
   "state-changed",
 ]);
+
 export type IssueEventKind = typeof IssueEventKind.Type;
 
 export const IssueEventReference = Schema.Struct({
@@ -179,6 +198,7 @@ export const IssueEventReference = Schema.Struct({
   kind: Schema.Literals(["issue", "pull-request"]),
   url: TrimmedNonEmptyString,
 });
+
 export type IssueEventReference = typeof IssueEventReference.Type;
 
 export const IssueEvent = Schema.Struct({
@@ -191,6 +211,7 @@ export const IssueEvent = Schema.Struct({
   /** The issue or change request a `referenced` event came from, so a surface can open it. */
   reference: Schema.optional(IssueEventReference),
 });
+
 export type IssueEvent = typeof IssueEvent.Type;
 
 /** A change request the tracker says closes or mentions this issue. */
@@ -204,6 +225,7 @@ export const IssueLinkedPullRequest = Schema.Struct({
   /** Merging it closes this issue, rather than only citing it. */
   closesIssue: Schema.Boolean,
 });
+
 export type IssueLinkedPullRequest = typeof IssueLinkedPullRequest.Type;
 
 /**
@@ -230,6 +252,7 @@ export const IssueCapabilities = Schema.Struct({
   /** Some issues keep internal notes apart from customer replies; see `commentAudiences`. */
   internalComments: Schema.optional(Schema.Boolean),
 });
+
 export type IssueCapabilities = typeof IssueCapabilities.Type;
 
 /**
@@ -244,6 +267,7 @@ export const IssueViewerPermissions = Schema.Struct({
   labels: Schema.Boolean,
   assignees: Schema.Boolean,
 });
+
 export type IssueViewerPermissions = typeof IssueViewerPermissions.Type;
 
 export const IssueDetail = Schema.Struct({
@@ -271,6 +295,7 @@ export const IssueDetail = Schema.Struct({
   events: Schema.Array(IssueEvent),
   linkedPullRequests: Schema.Array(IssueLinkedPullRequest),
 });
+
 export type IssueDetail = typeof IssueDetail.Type;
 
 export const IssueDetailInput = Schema.Struct({
@@ -278,6 +303,7 @@ export const IssueDetailInput = Schema.Struct({
   /** An explicit refresh reads the tracker instead of a recently shared read. */
   refresh: Schema.optional(Schema.Boolean),
 });
+
 export type IssueDetailInput = typeof IssueDetailInput.Type;
 
 /** Older comments, one page past a cursor the detail or a previous page handed over. */
@@ -285,12 +311,14 @@ export const IssueCommentsPageInput = Schema.Struct({
   ...IssueRef.fields,
   cursor: TrimmedNonEmptyString.check(Schema.isMaxLength(4_096)),
 });
+
 export type IssueCommentsPageInput = typeof IssueCommentsPageInput.Type;
 
 export const IssueCommentsPage = Schema.Struct({
   comments: Schema.Array(IssueComment),
   nextCursor: Schema.NullOr(TrimmedNonEmptyString),
 });
+
 export type IssueCommentsPage = typeof IssueCommentsPage.Type;
 
 /** Where each scope a listing already reached carries on, keyed `"<host> <scope>"`. */
@@ -298,6 +326,7 @@ export const IssueListCursors = Schema.Record(
   TrimmedNonEmptyString,
   TrimmedNonEmptyString.check(Schema.isMaxLength(4_096)),
 );
+
 export type IssueListCursors = typeof IssueListCursors.Type;
 
 export const ISSUE_LIST_MAX_EXCLUDED_PROJECTS = 1_000;
@@ -331,6 +360,7 @@ export const IssueListInput = Schema.Struct({
   /** Absent means `updated`. */
   sort: Schema.optional(IssueListSort),
 });
+
 export type IssueListInput = typeof IssueListInput.Type;
 
 /** One tracker account the workspace has projects on, and whether it can be read right now. */
@@ -343,6 +373,7 @@ export const IssueTrackerSummary = Schema.Struct({
   configured: Schema.Boolean,
   detail: Schema.NullOr(TrimmedNonEmptyString),
 });
+
 export type IssueTrackerSummary = typeof IssueTrackerSummary.Type;
 
 export const IssueListProjectError = Schema.Struct({
@@ -350,6 +381,7 @@ export const IssueListProjectError = Schema.Struct({
   projectTitle: TrimmedNonEmptyString,
   message: TrimmedNonEmptyString,
 });
+
 export type IssueListProjectError = typeof IssueListProjectError.Type;
 
 export const IssueListResult = Schema.Struct({
@@ -367,9 +399,11 @@ export const IssueListResult = Schema.Struct({
    */
   scopes: Schema.optional(Schema.Array(IssueScopeRef)),
 });
+
 export type IssueListResult = typeof IssueListResult.Type;
 
 const IssueTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(1024));
+
 // Not trimmed: a body is markdown, where leading spaces open a code block. The bound keeps
 // oversized payloads off the wire; the service rejects a comment that is only whitespace.
 const IssueBody = Schema.String.check(Schema.isMaxLength(65_536));
@@ -383,6 +417,7 @@ export const IssueCreateInput = Schema.Struct({
   labels: Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50)),
   assignees: Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25)),
 });
+
 export type IssueCreateInput = typeof IssueCreateInput.Type;
 
 export const IssueCreateResult = Schema.Struct({
@@ -390,6 +425,7 @@ export const IssueCreateResult = Schema.Struct({
   displayKey: TrimmedNonEmptyString,
   url: TrimmedNonEmptyString,
 });
+
 export type IssueCreateResult = typeof IssueCreateResult.Type;
 
 export const IssueCommentInput = Schema.Struct({
@@ -398,6 +434,7 @@ export const IssueCommentInput = Schema.Struct({
   /** Internal unless public where the detail has `commentAudiences`; internal is refused elsewhere. */
   audience: Schema.optional(IssueCommentAudience),
 });
+
 export type IssueCommentInput = typeof IssueCommentInput.Type;
 
 /**
@@ -412,6 +449,7 @@ export const IssueUpdateInput = Schema.Struct({
   labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
   assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
 });
+
 export type IssueUpdateInput = typeof IssueUpdateInput.Type;
 
 /** Moves the issue to one of the states the tracker declared in `capabilities.states`. */
@@ -420,6 +458,7 @@ export const IssueSetStateInput = Schema.Struct({
   /** The name of one of the issue's `states`. */
   state: TrimmedNonEmptyString,
 });
+
 export type IssueSetStateInput = typeof IssueSetStateInput.Type;
 
 export const IssueReactionInput = Schema.Struct({
@@ -429,6 +468,7 @@ export const IssueReactionInput = Schema.Struct({
   content: IssueReactionContent,
   reacted: Schema.Boolean,
 });
+
 export type IssueReactionInput = typeof IssueReactionInput.Type;
 
 /**
@@ -445,6 +485,7 @@ export const IssueTemplate = Schema.Struct({
   labels: Schema.Array(TrimmedNonEmptyString),
   assignees: Schema.Array(TrimmedNonEmptyString),
 });
+
 export type IssueTemplate = typeof IssueTemplate.Type;
 
 /** A starting point only the tracker's own site can render: Linear's form and rich templates. */
@@ -454,6 +495,7 @@ export const IssueExternalTemplate = Schema.Struct({
   /** Opens the exact template on the tracker, ready to fill in. */
   url: TrimmedNonEmptyString,
 });
+
 export type IssueExternalTemplate = typeof IssueExternalTemplate.Type;
 
 export const IssueTemplateList = Schema.Struct({
@@ -463,12 +505,14 @@ export const IssueTemplateList = Schema.Struct({
   /** False where the scope's config forbids an issue filed from nothing. */
   blankIssuesEnabled: Schema.Boolean,
 });
+
 export type IssueTemplateList = typeof IssueTemplateList.Type;
 
 export const IssueLabelCandidate = Schema.Struct({
   ...IssueLabel.fields,
   description: Schema.NullOr(Schema.String),
 });
+
 export type IssueLabelCandidate = typeof IssueLabelCandidate.Type;
 
 export const IssueAssigneeCandidate = Schema.Struct({
@@ -476,6 +520,7 @@ export const IssueAssigneeCandidate = Schema.Struct({
   /** How the tracker addresses this person on a write, which is not always the login. */
   id: TrimmedNonEmptyString,
 });
+
 export type IssueAssigneeCandidate = typeof IssueAssigneeCandidate.Type;
 
 /** The labels and people a scope offers, read when a picker opens rather than with every issue. */
@@ -487,6 +532,7 @@ export const IssueCandidates = Schema.Struct({
   /** The tracker has more than were read, so somebody missing is not necessarily ineligible. */
   truncated: Schema.Boolean,
 });
+
 export type IssueCandidates = typeof IssueCandidates.Type;
 
 export const IssueUnavailableReason = Schema.Literals([
@@ -494,6 +540,7 @@ export const IssueUnavailableReason = Schema.Literals([
   "unauthenticated",
   "tracker-unsupported",
 ]);
+
 export type IssueUnavailableReason = typeof IssueUnavailableReason.Type;
 
 /** The tracker cannot be read at all for this project, as opposed to one request failing. */
@@ -547,6 +594,7 @@ export type IssueError = IssueUnavailableError | IssueOperationError;
 
 /** Who created a thread ↔ issue link. */
 export const ThreadIssueLinkSource = Schema.Literals(["manual", "agent"]);
+
 export type ThreadIssueLinkSource = typeof ThreadIssueLinkSource.Type;
 
 /**
@@ -560,6 +608,7 @@ export const ThreadIssueKey = Schema.Struct({
   scope: TrimmedNonEmptyString,
   key: TrimmedNonEmptyString,
 });
+
 export type ThreadIssueKey = typeof ThreadIssueKey.Type;
 
 /**
@@ -576,6 +625,7 @@ export const ThreadIssueLink = Schema.Struct({
   displayKey: TrimmedNonEmptyString,
   title: TrimmedNonEmptyString,
 });
+
 export type ThreadIssueLink = typeof ThreadIssueLink.Type;
 
 export function threadIssueKeyOf(key: ThreadIssueKey): string {
@@ -598,6 +648,7 @@ export const IssueLinkedThreadsResult = Schema.Struct({
     }),
   ),
 });
+
 export type IssueLinkedThreadsResult = typeof IssueLinkedThreadsResult.Type;
 
 /**
@@ -632,6 +683,7 @@ export const StandaloneIssueTrackerDescriptor = Schema.Struct({
     ),
   }),
 });
+
 export type StandaloneIssueTrackerDescriptor = typeof StandaloneIssueTrackerDescriptor.Type;
 
 export const MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES = 250;
@@ -651,6 +703,7 @@ export const IssueTrackerProjectBinding = Schema.Struct({
     ),
   ),
 });
+
 export type IssueTrackerProjectBinding = typeof IssueTrackerProjectBinding.Type;
 
 export const issueTrackerBindingScopes = (binding: IssueTrackerProjectBinding) => [
@@ -663,6 +716,7 @@ export const IssueTrackerScope = Schema.Struct({
   key: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
 });
+
 export type IssueTrackerScope = typeof IssueTrackerScope.Type;
 
 /**
@@ -685,6 +739,7 @@ export const IssueTrackerConnection = Schema.Struct({
   /** What was saved for each of `credential.fields`, so a form can show and resend it. */
   fields: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
+
 export type IssueTrackerConnection = typeof IssueTrackerConnection.Type;
 
 export const IssueTrackerConnectionList = Schema.Struct({
@@ -701,6 +756,7 @@ export const IssueTrackerConnectionList = Schema.Struct({
   /** Projects bound with an added account. Absent from older servers. */
   accountBindings: Schema.optional(Schema.Record(ProjectId, IssueTrackerProjectBinding)),
 });
+
 export type IssueTrackerConnectionList = typeof IssueTrackerConnectionList.Type;
 
 /**
@@ -717,6 +773,7 @@ export const IssueTrackerConnectInput = Schema.Struct({
     Schema.Record(Schema.String, TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
   ),
 });
+
 export type IssueTrackerConnectInput = typeof IssueTrackerConnectInput.Type;
 
 export const IssueTrackerBindProjectInput = Schema.Struct({
@@ -726,6 +783,7 @@ export const IssueTrackerBindProjectInput = Schema.Struct({
   /** On an unbind, the account the binding was made with; absent for a tracker's first. */
   accountId: Schema.optionalKey(IssueTrackerAccountId),
 });
+
 export type IssueTrackerBindProjectInput = typeof IssueTrackerBindProjectInput.Type;
 
 /**

@@ -24,6 +24,8 @@ function item(
   ordinal: number,
   type: "command_execution" | "run_interrupt_request" | "fork" = "command_execution",
 ): OrchestrationV2TurnItem {
+  // SAFETY: wire-form fixture (ISO string timestamp) standing in for a decoded item; the
+  // bounded-snapshot code only reads ids and compares items structurally.
   return {
     id: TurnItemId.make(id),
     type,
@@ -57,11 +59,16 @@ function projection(input: {
   readonly visible: ReadonlyArray<Omit<OrchestrationV2ProjectedTurnItem, "position">>;
   readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
 }): OrchestrationV2ThreadProjection {
-  return {
+  const fake: Pick<OrchestrationV2ThreadProjection, "turnItems" | "visibleTurnItems"> & {
+    readonly thread: Pick<OrchestrationV2ThreadProjection["thread"], "id">;
+  } = {
     thread: { id: CHILD },
     turnItems: [...input.turnItems],
     visibleTurnItems: input.visible.map((value, position) => ({ ...value, position })),
-  } as unknown as OrchestrationV2ThreadProjection;
+  };
+
+  // SAFETY: bounded-snapshot code reads only thread.id, turnItems, and visibleTurnItems.
+  return fake as OrchestrationV2ThreadProjection;
 }
 
 function forkWindow() {
@@ -69,6 +76,7 @@ function forkWindow() {
   const marker = item(PARENT, "fork-marker", 3, "fork");
   const local = [item(CHILD, "child-1", 1), item(CHILD, "child-2", 2), item(CHILD, "child-3", 3)];
   const retainedRequest = item(CHILD, "interrupt-request", 0, "run_interrupt_request");
+
   return {
     local,
     retainedRequest,

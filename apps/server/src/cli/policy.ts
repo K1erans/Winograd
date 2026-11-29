@@ -16,16 +16,20 @@ import { macosProfile, windowsAdml, windowsAdmx } from "../policy/policyTemplate
 import { expandHomePath } from "../os-jank.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { Predicate } from "effect";
 
 const describePolicy = (
   policy: ManagedPolicy.ManagedPolicy["Service"],
   loaded: Effect.Success<ReturnType<typeof ManagedPolicy.loadedPolicy>>,
 ) => {
   const { document } = policy;
+
   if (document === undefined || loaded === null) {
     return "No managed policy on this machine. Every setting belongs to the user.\n";
   }
+
   const settings = Object.entries(document.settings ?? {});
+
   const lines = [
     `Managed by ${document.organization} (${policy.path}, fingerprint ${loaded.fingerprint}).`,
     ...(document.supportUrl === undefined ? [] : [`Support: ${document.supportUrl}`]),
@@ -36,9 +40,11 @@ const describePolicy = (
         `  ${path} = ${JSON.stringify(setting.value)} (${setting.locked ? "locked" : "default"})`,
     ),
   ];
+
   if (document.limits !== undefined) {
     lines.push("", "Limits:", JSON.stringify(document.limits, null, 2));
   }
+
   return `${lines.join("\n")}\n`;
 };
 
@@ -48,23 +54,29 @@ export const describeRunningServer = Effect.fn("cli.policy.describeRunningServer
   installed: Effect.Success<ReturnType<typeof ManagedPolicy.loadedPolicy>>,
 ) {
   const state = yield* readPersistedServerRuntimeState(statePath);
+
   if (Option.isNone(state) || !isProcessAlive(state.value.pid)) {
     return "No Winograd server is running from this T3 home. The installed policy applies when one starts.";
   }
+
   const { pid, startedAt, managedPolicy: loaded } = state.value;
   const server = `The running server (pid ${pid}, started ${startedAt})`;
+
   if (loaded === undefined) {
     return `${server} does not report which policy it loaded. Restart it to apply the installed policy.`;
   }
+
   if ((loaded?.fingerprint ?? null) === (installed?.fingerprint ?? null)) {
     return loaded === null
       ? `${server} runs without a policy, as installed.`
       : `${server} loaded this policy.`;
   }
+
   const what =
     loaded === null
       ? "no policy"
       : `${loaded.organization}'s policy from ${loaded.source} (fingerprint ${loaded.fingerprint})`;
+
   return `${server} loaded ${what}. Restart Winograd to apply the installed policy.`;
 });
 
@@ -82,6 +94,7 @@ const showCommand = Command.make("show", projectLocationFlags).pipe(
           ),
         ),
       );
+
       const installed = yield* ManagedPolicy.loadedPolicy(policy);
       yield* Console.log(describePolicy(policy, installed));
       const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel);
@@ -97,6 +110,7 @@ const checkCommand = Command.make("check", {
   Command.withHandler(
     Effect.fn("cli.policy.check")(function* ({ file }) {
       const policyFile = yield* expandHomePath(file);
+
       // Startup treats a missing file as no policy; a draft that is not there checks nothing.
       if (!(yield* (yield* FileSystem.FileSystem).exists(policyFile))) {
         return yield* new CliError.UserError({
@@ -104,6 +118,7 @@ const checkCommand = Command.make("check", {
           userMessage: `No policy file at ${file}.`,
         });
       }
+
       const policy = yield* ManagedPolicy.load(policyFile);
       yield* Console.log(describePolicy(policy, yield* ManagedPolicy.loadedPolicy(policy)));
     }),
@@ -133,31 +148,41 @@ const templatesCommand = Command.make("templates", {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       let document = SAMPLE_POLICY;
+
       if (Option.isSome(policy)) {
         const file = yield* expandHomePath(policy.value);
+
         if (!(yield* fs.exists(file))) {
           return yield* new CliError.UserError({
             cause: policy.value,
             userMessage: `No policy file at ${policy.value}.`,
           });
         }
+
         const loaded = (yield* ManagedPolicy.load(file)).document;
+
         if (loaded !== undefined) document = loaded;
       }
+
       const random = yield* SecureRandom.SecureRandom;
+
       const profile = macosProfile(document, {
         profile: yield* random.uuidV4().pipe(Effect.orDie),
         payload: yield* random.uuidV4().pipe(Effect.orDie),
       });
-      if (profile._tag === "Invalid") {
+
+      if (Predicate.isTagged(profile, "Invalid")) {
         return yield* new CliError.UserError({ cause: document, userMessage: profile.reason });
       }
+
       const outputDir = yield* expandHomePath(directory);
+
       const files = [
         [path.join(outputDir, "windows", "t3code.admx"), windowsAdmx()],
         [path.join(outputDir, "windows", "en-US", "t3code.adml"), windowsAdml()],
         [path.join(outputDir, "macos", "t3code.mobileconfig"), profile.profile],
       ] as const;
+
       for (const [file, contents] of files) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, contents);

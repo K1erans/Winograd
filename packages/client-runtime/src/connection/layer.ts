@@ -28,15 +28,19 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
       Stream.runForEach(() =>
         Effect.gen(function* () {
           const current = yield* SubscriptionRef.get(discovery.state);
+
           if (!current.refreshing) {
             for (const environmentId of seenChecks.keys()) {
               if (!current.environments.has(environmentId)) seenChecks.delete(environmentId);
             }
           }
+
           const registered = yield* SubscriptionRef.get(registry.entries);
+
           for (const entry of current.environments.values()) {
             const status = Option.getOrNull(entry.status);
             const descriptor = status?.descriptor;
+
             if (status === null || descriptor === undefined) continue;
             const environmentId = entry.environment.environmentId;
             // Discovery describes the server behind the relay route. A direct
@@ -44,6 +48,7 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
             // a different server with the same environment id, such as a
             // preview app that shares the home directory.
             const saved = registered.get(environmentId);
+
             if (
               saved === undefined ||
               connectionRoutes(saved).length !== 1 ||
@@ -51,12 +56,15 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
             )
               continue;
             const previous = seenChecks.get(environmentId);
+
             const fresh =
               previous?.checkedAt !== status.checkedAt ||
               (previous.descriptor?.orchestrationProtocolVersion ?? 1) !==
                 (descriptor.orchestrationProtocolVersion ?? 1) ||
               previous.descriptor?.serverVersion !== descriptor.serverVersion;
+
             const error = orchestrationProtocolCompatibilityError(descriptor);
+
             // A replayed health result must not clear a newer socket rejection.
             if (error !== null || fresh) yield* registry.setCompatibility(environmentId, error);
             seenChecks.set(environmentId, status);
@@ -75,14 +83,17 @@ export function layerWithOptions(options: RpcSession.RpcSessionOptions) {
   const layerDriver = ConnectionDriver.layer.pipe(
     Layer.provide(Layer.mergeAll(ConnectionResolver.layer, RpcSession.layer(options))),
   );
+
   const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));
   const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
+
   const layerConnectionServices = Layer.mergeAll(
     layerRegistry,
     RelayEnvironmentDiscovery.layer,
     layerOnboarding,
     ConnectionResolver.layer,
   );
+
   const layerConnectionStartup = Layer.effectDiscard(
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
@@ -95,6 +106,7 @@ export function layerWithOptions(options: RpcSession.RpcSessionOptions) {
       );
     }).pipe(Effect.withSpan("clientRuntime.connection.application.start")),
   );
+
   return layerConnectionStartup.pipe(
     Layer.provideMerge(layerConnectionServices),
     Layer.provideMerge(RemoteEnvironmentAuthorization.layer),

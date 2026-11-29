@@ -8,17 +8,22 @@ import "../../index.css";
 import type { ScopedSettingsPatch } from "./scopedSettings";
 
 type WritingStyle = typeof DEFAULT_UNIFIED_SETTINGS.sourceControlWritingStyle;
+
 const state = vi.hoisted(() => ({
+  // SAFETY: widens the empty initial value to the type the test assigns later.
   styles: [] as WritingStyle[],
   updateSettings: vi.fn<(patch: ScopedSettingsPatch) => void>(),
 }));
 
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   useNavigate: (() => vi.fn()) as never,
 }));
+
 vi.mock(import("./useScopedSettings"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   useScopedSettings: (() => ({
     ...DEFAULT_UNIFIED_SETTINGS,
     sourceControlWritingStyle: state.styles[0],
@@ -28,8 +33,10 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
     JSON.stringify(state.styles[0]) !== JSON.stringify(state.styles[1]),
   useUpdateScopedSettings: () => state.updateSettings,
 }));
+
 vi.mock(import("./SettingsScopeContext"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   useSettingsScope: (() => ({
     scope: { kind: "all", environmentIds: [] },
     environment: null,
@@ -40,10 +47,12 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
     target: null,
   })) as never,
 }));
+
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironmentProviders: () => new Map(),
 }));
+
 vi.mock(import("./settingsLayout"), async (original) => ({
   ...(await original()),
   SettingsRow: ({ title, control, resetAction, children }) => (
@@ -54,6 +63,7 @@ vi.mock(import("./settingsLayout"), async (original) => ({
       {children}
     </div>
   ),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   SettingsSection: (({ children }: { children: ReactNode }) => children) as never,
 }));
 
@@ -88,12 +98,14 @@ async function setup() {
     state.styles = state.styles.map((style) => ({ ...style, ...patch.sourceControlWritingStyle }));
     void screen.rerender(content());
   });
+
   return screen;
 }
 
 describe("mixed source control instructions", () => {
   it("resets mixed template preferences without replacing each environment's instructions", async () => {
     await using _screen = await setup();
+
     const initialInstructions = state.styles.map(({ mode, customInstructions }) => ({
       mode,
       customInstructions,

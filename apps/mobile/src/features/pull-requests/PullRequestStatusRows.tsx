@@ -1,3 +1,4 @@
+import { Match } from "effect";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { useAtomValue } from "@effect/atom-react";
@@ -38,6 +39,7 @@ import { usePullRequestAction } from "./usePullRequestAction";
 import { usePullRequestAgentActions } from "./usePullRequestAgentActions";
 
 type RowProps = { readonly pr: PullRequestDetail; readonly params: PullRequestParams };
+
 const STATUS_ACTIONS: readonly PullRequestAction[] = [
   "ready",
   "draft",
@@ -45,6 +47,7 @@ const STATUS_ACTIONS: readonly PullRequestAction[] = [
   "reopen",
   "revert",
 ];
+
 const CHECK_PRIORITY = {
   failure: 0,
   "action-required": 1,
@@ -63,6 +66,7 @@ export function PullRequestStatusMenu(props: RowProps) {
   const status = pullRequestStatus(props.pr, m);
   const terminology = sourceControlClients.get(props.pr.provider).changeRequest;
   const term = changeRequestTermKind(terminology);
+
   const trigger = (
     <Pressable
       accessibilityRole={actions.length ? "button" : undefined}
@@ -80,7 +84,9 @@ export function PullRequestStatusMenu(props: RowProps) {
       ) : null}
     </Pressable>
   );
+
   if (!actions.length) return trigger;
+
   return (
     <Menu
       title={gt(
@@ -95,7 +101,9 @@ export function PullRequestStatusMenu(props: RowProps) {
       }))}
       onPressAction={({ nativeEvent }) => {
         const selected = actions.find((id) => id === nativeEvent.event);
+
         if (!selected) return;
+
         if (selected === "close") action.confirmClose();
         else if (selected === "revert")
           action.confirm(
@@ -118,15 +126,19 @@ export function PullRequestChecksRow(props: RowProps) {
   const linked = parsePullRequestAnchor(props.params.navigationUrl)?.kind === "checks";
   const [expanded, setExpanded] = useState(linked);
   const [seenNavigation, setSeenNavigation] = useState(props.params.navigationId);
+
   if (props.params.navigationId !== seenNavigation) {
     setSeenNavigation(props.params.navigationId);
+
     if (linked) setExpanded(true);
   }
+
   const gt = useGT();
   const m = useMessages();
   const checks = pullRequestChecksSummary(props.pr, m);
   const action = usePullRequestAction(props.params, props.pr);
   const definition = sourceControlClients.get(props.pr.provider);
+
   return (
     <Animated.View layout={PR_ROW_LAYOUT}>
       <PullRequestCardRow
@@ -176,6 +188,7 @@ export function PullRequestChecksRow(props: RowProps) {
             .map((check) => {
               const status = checkStatus(check, m);
               const url = check.url;
+
               return (
                 <PullRequestCardRow
                   key={`${check.name}:${url}`}
@@ -215,11 +228,14 @@ export function PullRequestBranchRow(props: RowProps) {
   const gt = useGT();
   const m = useMessages();
   const methods = action.available("update-branch") ? allowedUpdateMethods(props.pr) : [];
+
   const canResolve =
     agent.canAsk && props.pr.state === "open" && props.pr.mergeability === "conflicting";
+
   const summary = action.busy ? gt("Updating…") : pullRequestBranchSummary(props.pr, m);
   const clean = props.pr.mergeability === "mergeable";
   const conflicting = props.pr.mergeability === "conflicting";
+
   const row = (
     <PullRequestCardRow
       title={
@@ -249,7 +265,9 @@ export function PullRequestBranchRow(props: RowProps) {
       accessibilityLabel={gt("Branch, {summary}", { summary })}
     />
   );
+
   if (!methods.length && !canResolve) return row;
+
   return (
     <Menu
       title={gt("Branch", { $context: "git branch" })}
@@ -268,6 +286,7 @@ export function PullRequestBranchRow(props: RowProps) {
       ]}
       onPressAction={({ nativeEvent }) => {
         const method = methods.find((id) => id === nativeEvent.event);
+
         if (method) void action.perform("update-branch", method);
         else agent.select(nativeEvent.event);
       }}
@@ -282,22 +301,28 @@ export function PullRequestReviewersRow(props: RowProps) {
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
+
   const activity = useEnvironmentQuery(
     composerPullRequests.activity(pullRequestTarget(props.params)),
   );
+
   const summary = pullRequestReviewSummary(props.pr, activity.data, m);
+
   const canWrite = useAtomValue(
     composerPullRequests.requestReviewers.permissionAtom(
       pullRequestTarget(props.params).environmentId,
     ),
   );
+
   const connected = usePullRequestConnected(props.params.environmentId);
+
   const canRequest =
     connected &&
     canWrite &&
     props.pr.state === "open" &&
     props.pr.capabilities.reviewers.request &&
     props.pr.viewerPermissions.requestReviewers;
+
   return (
     <Animated.View layout={PR_ROW_LAYOUT}>
       <PullRequestCardRow
@@ -319,25 +344,25 @@ export function PullRequestReviewersRow(props: RowProps) {
           {summary.reviews.map((review) => (
             <View
               key={review.id}
-              accessibilityLabel={`${review.author?.login ?? gt("Unknown reviewer")}, ${
-                review.reviewState === "APPROVED"
-                  ? review.outdated
+              accessibilityLabel={`${review.author?.login ?? gt("Unknown reviewer")}, ${Match.value(
+                review.reviewState,
+              ).pipe(
+                Match.when("APPROVED", () =>
+                  review.outdated
                     ? gt("Approved before the latest commit")
-                    : gt("Approved", { $context: "review state" })
-                  : review.reviewState === "CHANGES_REQUESTED"
-                    ? gt("Changes requested")
-                    : gt("Commented", { $context: "review state" })
-              }`}
+                    : gt("Approved", { $context: "review state" }),
+                ),
+                Match.when("CHANGES_REQUESTED", () => gt("Changes requested")),
+                Match.orElse(() => gt("Commented", { $context: "review state" })),
+              )}`}
               className="min-h-14 flex-row items-center gap-3 px-4 py-2"
             >
               <SymbolView
-                name={
-                  review.reviewState === "APPROVED"
-                    ? "checkmark"
-                    : review.reviewState === "CHANGES_REQUESTED"
-                      ? "plusminus"
-                      : "bubble.left"
-                }
+                name={Match.value(review.reviewState).pipe(
+                  Match.when("APPROVED", () => "checkmark" as const),
+                  Match.when("CHANGES_REQUESTED", () => "plusminus" as const),
+                  Match.orElse(() => "bubble.left" as const),
+                )}
                 size={18}
                 tintColorClassName={
                   review.reviewState === "APPROVED" && !review.outdated

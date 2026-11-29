@@ -41,23 +41,29 @@ import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 const INITIAL_RESTART_DELAY = Duration.millis(500);
 const MAX_RESTART_DELAY = Duration.seconds(10);
 const MAX_PREFLIGHT_FAILURE_ATTEMPTS = 5;
+
 // Large state databases can take over a minute to become ready.
 const DEFAULT_BACKEND_READINESS_TIMEOUT = Duration.minutes(3);
 const DEFAULT_BACKEND_READINESS_INTERVAL = Duration.millis(100);
 const DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT = Duration.seconds(1);
+
 // Match the service launcher's grace period so backends can stop provider sessions.
 const DEFAULT_BACKEND_TERMINATE_GRACE = Duration.seconds(5);
+
 // Allow SIGKILL and the spawner exit wait after the SIGTERM grace so quit cannot
 // orphan a backend whose shutdown hangs.
 export const BACKEND_QUIT_STOP_TIMEOUT = Duration.sum(
   DEFAULT_BACKEND_TERMINATE_GRACE,
   Duration.seconds(2),
 );
+
 const DEFAULT_BACKEND_OUTPUT_DRAIN_TIMEOUT = Duration.seconds(5);
 const BACKEND_READINESS_PATH = "/.well-known/t3/environment";
+
 // Three restarts without readiness is about 2 s of backoff: past a blip, early enough to help.
 const STARTUP_FAILURE_RESTART_ATTEMPTS = 3;
 const STARTUP_FAILURE_OUTPUT_CHARS = 4_000;
+
 const { logWarning: logBackendProcessWarning } =
   DesktopObservability.makeComponentLogger("desktop-backend-process");
 
@@ -94,15 +100,15 @@ export interface DesktopBackendStartConfig extends BackendProcessContext {
   readonly preflightFailure: Option.Option<PreflightFailure>;
   /** Set for a backend without a control channel; each evaluation yields a fresh probe. */
   readonly readinessProbe?: Effect.Effect<BackendReadinessProbe>;
-  readonly runningDistro?: string;
-  readonly wslRuntimeId?: string;
-  readonly wslT3Home?: string | null;
+  readonly runningDistro?: string | undefined;
+  readonly wslRuntimeId?: string | undefined;
+  readonly wslT3Home?: string | null | undefined;
 }
 
 export interface PreflightFailure {
   readonly reason: string;
   readonly fatal: boolean;
-  readonly retryLimit?: number;
+  readonly retryLimit?: number | undefined;
 }
 
 interface BackendProcessExit {
@@ -206,6 +212,7 @@ export const BackendProcessError = Schema.Union([
   BackendProcessSpawnError,
   BackendProcessExitStatusError,
 ]);
+
 export type BackendProcessError = typeof BackendProcessError.Type;
 
 type TrackBackendProcess = (pid: number) => Effect.Effect<Effect.Effect<void>>;
@@ -219,7 +226,7 @@ interface RunBackendProcessOptions extends DesktopBackendStartConfig {
   ) => Effect.Effect<void>;
   readonly readinessTimeout?: Duration.Duration;
   readonly outputDrainTimeout?: Duration.Duration;
-  readonly trackProcess?: TrackBackendProcess;
+  readonly trackProcess?: TrackBackendProcess | undefined;
   readonly onStarted?: (pid: number) => Effect.Effect<void>;
   readonly onExitObserved?: () => Effect.Effect<void>;
   readonly onReady?: (pid: number) => Effect.Effect<void>;
@@ -240,6 +247,7 @@ export interface DesktopBackendSnapshot {
 }
 
 export type BackendInstanceId = string & Brand.Brand<"BackendInstanceId">;
+
 export const BackendInstanceId = Brand.nominal<BackendInstanceId>();
 
 export const PRIMARY_INSTANCE_ID: BackendInstanceId = BackendInstanceId(
@@ -269,17 +277,17 @@ export interface BackendInstanceSpec {
   readonly id: BackendInstanceId;
   readonly label: Effect.Effect<string>;
   readonly configResolve: Effect.Effect<DesktopBackendStartConfig, PlatformError.PlatformError>;
-  readonly trackProcess?: TrackBackendProcess;
+  readonly trackProcess?: TrackBackendProcess | undefined;
   /** Receives the ready run's URL and pid; reading current config could race a subsequent restart. */
-  readonly onReady?: (httpBaseUrl: URL, pid: number) => Effect.Effect<void>;
-  readonly onShutdown?: () => Effect.Effect<void>;
-  readonly onPreflightFailed?: (failure: PreflightFailure) => Effect.Effect<boolean>;
-  readonly onStateDirOwned?: () => Effect.Effect<void>;
+  readonly onReady?: ((httpBaseUrl: URL, pid: number) => Effect.Effect<void>) | undefined;
+  readonly onShutdown?: (() => Effect.Effect<void>) | undefined;
+  readonly onPreflightFailed?: ((failure: PreflightFailure) => Effect.Effect<boolean>) | undefined;
+  readonly onStateDirOwned?: (() => Effect.Effect<void>) | undefined;
   /** Fires on each repeated crash or readiness timeout until the backend becomes ready. */
-  readonly onStartupFailure?: (failure: BackendStartupFailure) => Effect.Effect<void>;
-  readonly onMigrationProgress?: (
-    progress: DatabaseMigrationProgress | null,
-  ) => Effect.Effect<void>;
+  readonly onStartupFailure?: ((failure: BackendStartupFailure) => Effect.Effect<void>) | undefined;
+  readonly onMigrationProgress?:
+    | ((progress: DatabaseMigrationProgress | null) => Effect.Effect<void>)
+    | undefined;
 }
 
 interface ActiveBackendRun {
@@ -335,10 +343,12 @@ const closeRun = (
     onNone: () => Effect.void,
     onSome: (fiber) => Fiber.await(fiber).pipe(Effect.asVoid),
   });
+
   const close = Scope.close(run.scope, Exit.void).pipe(
     Effect.withSpan("desktop.backendInstance.closeScope"),
     Effect.andThen(waitForFiber.pipe(Effect.withSpan("desktop.backendInstance.awaitRun"))),
   );
+
   const timeout = options?.timeout;
 
   if (!timeout) {
@@ -365,6 +375,7 @@ const closeRun = (
 };
 
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
 // Windows takes about a second to fail a refused connection to a non-loopback address such as a
 // WSL distro IP, so one sequential poller notices readiness up to a second late.
 const STAGGERED_READINESS_POLLERS = 4;
@@ -379,7 +390,9 @@ const waitForHttpReady = (
   options: HttpReadinessOptions,
 ): Effect.Effect<void, BackendReadinessTimeoutError, HttpClient.HttpClient> => {
   const poll = pollHttpReady(options);
+
   if (LOOPBACK_HOSTNAMES.has(options.httpBaseUrl.hostname)) return poll;
+
   return Effect.raceAll(
     Array.from({ length: STAGGERED_READINESS_POLLERS }, (_, index) =>
       Effect.sleep(Duration.times(READINESS_POLLER_STAGGER, index)).pipe(Effect.andThen(poll)),
@@ -393,24 +406,45 @@ const pollHttpReady = Effect.fnUntraced(function* (
   const probe = options.readinessProbe === undefined ? undefined : yield* options.readinessProbe;
   const path = probe?.path ?? BACKEND_READINESS_PATH;
   const readinessUrl = new URL(path, options.httpBaseUrl);
-  return yield* waitForHttpReadyShared({
-    baseUrl: options.httpBaseUrl.href,
-    path,
-    ...(probe === undefined ? {} : { accept: probe.accept }),
-    timeoutMs: Duration.toMillis(options.timeout),
-    intervalMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_INTERVAL),
-    probeTimeoutMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT),
-    makeError: ({ cause }) =>
-      new BackendReadinessTimeoutError({
-        executablePath: options.executablePath,
-        entryPath: options.entryPath,
-        cwd: options.cwd,
-        httpBaseUrl: options.httpBaseUrl,
-        readinessUrl,
-        timeoutMs: Duration.toMillis(options.timeout),
-        cause,
-      }),
-  });
+
+  return yield* waitForHttpReadyShared(
+    probe === undefined
+      ? {
+          baseUrl: options.httpBaseUrl.href,
+          path,
+          timeoutMs: Duration.toMillis(options.timeout),
+          intervalMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_INTERVAL),
+          probeTimeoutMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT),
+          makeError: ({ cause }) =>
+            new BackendReadinessTimeoutError({
+              executablePath: options.executablePath,
+              entryPath: options.entryPath,
+              cwd: options.cwd,
+              httpBaseUrl: options.httpBaseUrl,
+              readinessUrl,
+              timeoutMs: Duration.toMillis(options.timeout),
+              cause,
+            }),
+        }
+      : {
+          baseUrl: options.httpBaseUrl.href,
+          path,
+          accept: probe.accept,
+          timeoutMs: Duration.toMillis(options.timeout),
+          intervalMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_INTERVAL),
+          probeTimeoutMs: Duration.toMillis(DEFAULT_BACKEND_READINESS_REQUEST_TIMEOUT),
+          makeError: ({ cause }) =>
+            new BackendReadinessTimeoutError({
+              executablePath: options.executablePath,
+              entryPath: options.entryPath,
+              cwd: options.cwd,
+              httpBaseUrl: options.httpBaseUrl,
+              readinessUrl,
+              timeoutMs: Duration.toMillis(options.timeout),
+              cause,
+            }),
+        },
+  );
 });
 
 function drainBackendOutput(
@@ -453,6 +487,7 @@ function drainBackendOutput(
 }
 
 const encodeBootstrapJson = Schema.encodeEffect(Schema.fromJsonString(DesktopBackendBootstrap));
+
 const decodeDesktopTelemetryControlLine = Schema.decodeUnknownEffect(
   Schema.fromJsonString(DesktopTelemetryControlMessage),
 );
@@ -461,6 +496,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
   options: RunBackendProcessOptions,
 ): Effect.fn.Return<BackendProcessExit, BackendProcessError, BackendProcessRunRequirements> {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   const bootstrapJson = yield* encodeBootstrapJson(options.bootstrap).pipe(
     Effect.mapError(
       (cause) =>
@@ -473,25 +509,30 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
         }),
     ),
   );
+
   const onOutput = options.onOutput ?? (() => Effect.void);
   const bootstrapStream = Stream.encodeText(Stream.make(`${bootstrapJson}\n`));
   const additionalFds: Record<`fd${number}`, ChildProcess.AdditionalFdConfig> = {};
+
   if (options.bootstrapDelivery === "fd3") {
     additionalFds.fd3 = {
       type: "input",
       stream: bootstrapStream,
     };
+
     if (options.bootstrap.desktopTelemetryFd !== undefined) {
       additionalFds[`fd${options.bootstrap.desktopTelemetryFd}`] = {
         type: "input",
         stream: options.desktopTelemetryStream,
       };
     }
+
     if (options.bootstrap.desktopTelemetryControlFd !== undefined) {
       additionalFds[`fd${options.bootstrap.desktopTelemetryControlFd}`] = {
         type: "output",
       };
     }
+
     if (
       options.bootstrap.desktopBrowserFd !== undefined &&
       options.desktopBrowserStream !== undefined
@@ -501,10 +542,12 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
         stream: options.desktopBrowserStream,
       };
     }
+
     if (options.bootstrap.desktopBrowserControlFd !== undefined) {
       additionalFds[`fd${options.bootstrap.desktopBrowserControlFd}`] = { type: "output" };
     }
   }
+
   const command = ChildProcess.make(options.executablePath, options.args, {
     cwd: options.cwd,
     env: options.env,
@@ -515,7 +558,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     killSignal: "SIGTERM",
     forceKillAfter: DEFAULT_BACKEND_TERMINATE_GRACE,
     // wsl.exe drops extra file descriptors; deliver its bootstrap via stdin.
-    ...(options.bootstrapDelivery === "fd3" ? { additionalFds } : {}),
+    additionalFds: options.bootstrapDelivery === "fd3" ? additionalFds : undefined,
   });
 
   const handle = yield* spawner.spawn(command).pipe(
@@ -530,14 +573,17 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
         }),
     ),
   );
+
   // The child has a deadline for reading fd 3. Keep recovery bookkeeping off its startup path.
   const tracking = options.trackProcess
     ? yield* options.trackProcess(handle.pid).pipe(Effect.forkScoped)
     : undefined;
+
   const outputFibers: Array<Fiber.Fiber<void, never>> = [];
   const serverReady = yield* Deferred.make<void>();
 
   yield* options.onStarted?.(handle.pid) ?? Effect.void;
+
   if (options.bootstrap.desktopTelemetryControlFd !== undefined) {
     const controlFd = options.bootstrap.desktopTelemetryControlFd;
     const handleControl = options.onDesktopTelemetryControl ?? (() => Effect.void);
@@ -576,6 +622,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
       Effect.forkScoped,
     );
   }
+
   if (
     options.bootstrap.desktopBrowserControlFd !== undefined &&
     options.onDesktopBrowserCommand !== undefined
@@ -596,6 +643,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
       Effect.forkScoped,
     );
   }
+
   if (options.captureOutput) {
     const outputContext = {
       executablePath: options.executablePath,
@@ -604,6 +652,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
       httpBaseUrl: options.httpBaseUrl,
       pid: Number(handle.pid),
     };
+
     const onOutputFailure = options.onOutputFailure ?? (() => Effect.void);
     outputFibers.push(
       yield* drainBackendOutput(
@@ -622,24 +671,29 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
       ).pipe(Effect.forkScoped),
     );
   }
+
   const readinessContext = {
     executablePath: options.executablePath,
     entryPath: options.entryPath,
     cwd: options.cwd,
     httpBaseUrl: options.httpBaseUrl,
   };
+
   const readinessTimeout = options.readinessTimeout ?? DEFAULT_BACKEND_READINESS_TIMEOUT;
+
   // A backend with a control fd reports readiness there itself, after its HTTP server is up.
   // Backends without the fd, such as WSL, are polled over HTTP and must pass their readiness probe.
   const awaitReady =
     options.bootstrap.desktopTelemetryControlFd === undefined
-      ? waitForHttpReady({
-          ...readinessContext,
-          timeout: readinessTimeout,
-          ...(options.readinessProbe === undefined
-            ? {}
-            : { readinessProbe: options.readinessProbe }),
-        })
+      ? waitForHttpReady(
+          options.readinessProbe === undefined
+            ? { ...readinessContext, timeout: readinessTimeout }
+            : {
+                ...readinessContext,
+                timeout: readinessTimeout,
+                readinessProbe: options.readinessProbe,
+              },
+        )
       : Deferred.await(serverReady).pipe(
           Effect.timeoutOrElse({
             duration: readinessTimeout,
@@ -654,6 +708,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
               ),
           }),
         );
+
   // Cold WSL boots across /mnt/c can exceed one probe budget; retry while the backend is alive.
   const probeReadiness = Effect.fn("desktop.backendProcess.probeReadiness")(() =>
     awaitReady.pipe(
@@ -682,9 +737,11 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
               cause.cause.message,
             )?.[1]
           : undefined;
+
       if (signal !== undefined) {
         return Effect.succeed({ code: Option.none(), reason: `killed by ${signal}` });
       }
+
       return Effect.fail(
         new BackendProcessExitStatusError({
           executablePath: options.executablePath,
@@ -698,12 +755,15 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     }),
     Effect.exit,
   );
+
   yield* options.onExitObserved?.() ?? Effect.void;
+
   // A cancelled run may leave a survivor. Only forget after observing a real exit.
   if (tracking && Exit.isSuccess(exit)) {
     const forgetProcess = yield* Fiber.join(tracking);
     yield* forgetProcess;
   }
+
   yield* Effect.forEach(outputFibers, Fiber.await, {
     concurrency: "unbounded",
     discard: true,
@@ -712,9 +772,11 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     Effect.ignore,
     Effect.withSpan("desktop.backendProcess.drainOutput"),
   );
+
   if (Exit.isFailure(exit)) {
     return yield* Effect.failCause(exit.cause);
   }
+
   return exit.value;
 });
 
@@ -748,6 +810,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   // One streaming decoder per stream keeps UTF-8 characters split across chunks intact.
   const makeOutputDecoders = () => ({ stdout: new TextDecoder(), stderr: new TextDecoder() });
   let outputDecoders = makeOutputDecoders();
+
   const reportStartupFailure = (reason: string, managedPolicy = false) =>
     Ref.get(outputTail).pipe(
       Effect.flatMap(
@@ -770,6 +833,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
       restartScheduled: Option.isSome(current.restartFiber),
     })),
   );
+
   const currentConfig = SubscriptionRef.get(state).pipe(Effect.map((current) => current.config));
 
   const cancelRestart = Effect.gen(function* () {
@@ -791,6 +855,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     mutex.withPermits(1)(
       Effect.gen(function* () {
         const current = yield* SubscriptionRef.get(state);
+
         if (Option.isSome(current.active)) {
           if (!current.desiredRunning) {
             yield* SubscriptionRef.update(state, (latest) => ({
@@ -798,6 +863,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               desiredRunning: true,
             }));
           }
+
           return;
         }
 
@@ -807,6 +873,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             latest.ready ? { ...latest, ready: false } : latest,
           );
         }
+
         const config = yield* spec.configResolve.pipe(
           Effect.tapError((error) =>
             logInstanceError("failed to generate desktop backend configuration", {
@@ -815,18 +882,22 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           ),
           Effect.option,
         );
+
         if (Option.isNone(config)) {
           if (current.desiredRunning) {
             yield* scheduleRestart("failed to generate desktop backend configuration");
           }
+
           return;
         }
+
         const entryExists = yield* fileSystem
           .exists(config.value.entryPath)
           .pipe(Effect.orElseSucceed(() => false));
 
         const resetFatalPreflightCounter =
           !current.desiredRunning && current.preflightFailureAttempt > 0;
+
         yield* cancelRestart;
         yield* SubscriptionRef.update(state, (latest) => ({
           ...latest,
@@ -837,8 +908,10 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
         }));
 
         const preflightFailure = config.value.preflightFailure;
+
         if (Option.isSome(preflightFailure)) {
           const { reason, fatal, retryLimit } = preflightFailure.value;
+
           if (!fatal && retryLimit === undefined) {
             yield* SubscriptionRef.update(state, (latest) =>
               latest.preflightFailureAttempt === 0
@@ -846,13 +919,18 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 : { ...latest, preflightFailureAttempt: 0 },
             );
             yield* scheduleRestart(reason);
+
             return;
           }
+
           const attemptLimit = retryLimit ?? MAX_PREFLIGHT_FAILURE_ATTEMPTS;
+
           const attempt = yield* SubscriptionRef.modify(state, (latest) => {
             const next = latest.preflightFailureAttempt + 1;
+
             return [next, { ...latest, preflightFailureAttempt: next }] as const;
           });
+
           if (attempt > attemptLimit) {
             yield* logInstanceError("backend preflight still failing after fallback; stopping", {
               reason,
@@ -863,16 +941,20 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               desiredRunning: false,
               ready: false,
             }));
+
             return;
           }
+
           if (attempt === attemptLimit) {
             yield* logInstanceError(
               "backend preflight failed repeatedly; surfacing and falling back",
               { reason, attempt },
             );
+
             const shouldRestart = yield* (
               spec.onPreflightFailed?.(preflightFailure.value) ?? Effect.succeed(false)
             );
+
             if (shouldRestart) {
               yield* scheduleRestart(reason);
             } else {
@@ -882,21 +964,27 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 ready: false,
               }));
             }
+
             return;
           }
+
           yield* scheduleRestart(reason);
+
           return;
         }
+
         yield* SubscriptionRef.update(state, (latest) =>
           latest.preflightFailureAttempt === 0 ? latest : { ...latest, preflightFailureAttempt: 0 },
         );
 
         if (!entryExists) {
           yield* scheduleRestart(`missing server entry at ${config.value.entryPath}`);
+
           return;
         }
 
         const runScope = yield* Scope.make("sequential");
+
         const runId = yield* SubscriptionRef.modify(state, (latest) => [
           latest.nextRunId,
           {
@@ -937,6 +1025,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                     BackendManagerState,
                   ] => {
                     const currentRun = Option.getOrUndefined(latest.active);
+
                     if (currentRun?.id !== runId) {
                       return [
                         {
@@ -956,6 +1045,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                       active: Option.none<ActiveBackendRun>(),
                       ready: false,
                     };
+
                     return [
                       {
                         isCurrentRun: true,
@@ -974,6 +1064,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 yield* Ref.set(migrationProgress, null);
                 yield* spec.onMigrationProgress?.(null) ?? Effect.void;
                 yield* desktopTelemetryPublisher.removeControlSource(spec.id);
+
                 if (Option.isSome(pid)) {
                   if (exitObserved && !stopRequested) {
                     yield* backendOutputLog.persistFailure({
@@ -983,6 +1074,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                     yield* backendOutputLog.discardSession;
                   }
                 }
+
                 if (wasReady) {
                   yield* spec.onShutdown?.() ?? Effect.void;
                 }
@@ -995,8 +1087,10 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                     desiredRunning: false,
                   }));
                   yield* (spec.onStateDirOwned?.() ?? Effect.void).pipe(Effect.ignore);
+
                   return;
                 }
+
                 yield* scheduleRestart(reason, exitCode);
               }
             }),
@@ -1005,7 +1099,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
 
         const program = runBackendProcess({
           ...config.value,
-          ...(spec.trackProcess === undefined ? {} : { trackProcess: spec.trackProcess }),
+          trackProcess: spec.trackProcess,
           desktopTelemetryStream: desktopTelemetryPublisher.encoded,
           desktopBrowserStream: desktopBrowserHost.events,
           onDesktopBrowserCommand: desktopBrowserHost.handleCommandLine,
@@ -1046,6 +1140,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 },
               ] as const;
             });
+
             if (!isCurrentRun) {
               return;
             }
@@ -1053,6 +1148,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             yield* Ref.set(migrationProgress, null);
             yield* spec.onMigrationProgress?.(null) ?? Effect.void;
             yield* spec.onReady?.(config.value.httpBaseUrl, pid) ?? Effect.void;
+
             if (
               config.value.runningDistro !== undefined &&
               config.value.wslRuntimeId !== undefined
@@ -1073,8 +1169,10 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 yield* logInstanceWarning("backend is still migrating its database; waiting", {
                   error: error.message,
                 });
+
                 return;
               }
+
               yield* logInstanceWarning("backend readiness check failed during bootstrap", {
                 error: error.message,
               });
@@ -1087,6 +1185,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           onOutput: (streamName, chunk) =>
             Ref.modify(outputTail, (tail) => {
               const output = tail + outputDecoders[streamName].decode(chunk, { stream: true });
+
               return [
                 output,
                 // A cut through a surrogate pair would make encodeURIComponent throw when rendering.
@@ -1096,6 +1195,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               Effect.flatMap((output) =>
                 Effect.gen(function* () {
                   const latest = yield* SubscriptionRef.get(state);
+
                   if (
                     !latest.ready &&
                     Option.isSome(latest.active) &&
@@ -1104,6 +1204,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                     const progress = yield* Ref.updateAndGet(migrationProgress, (previous) =>
                       databaseMigrationProgress(output, previous),
                     );
+
                     yield* spec.onMigrationProgress?.(progress) ?? Effect.void;
                   }
                 }),
@@ -1140,6 +1241,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
       }
 
       const attempt = latest.restartAttempt + 1;
+
       return [
         Option.some({ delay: calculateRestartDelay(latest.restartAttempt), attempt }),
         { ...latest, restartAttempt: attempt },
@@ -1158,14 +1260,17 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
         });
         // Retrying cannot fix a policy refusal, so say so at once; retries still pick up a fix.
         const managedPolicy = exitCode === SERVER_EXIT_CODE_MANAGED_POLICY;
+
         if (managedPolicy || attempt >= STARTUP_FAILURE_RESTART_ATTEMPTS) {
           yield* reportStartupFailure(`The server could not start (${reason}).`, managedPolicy);
         }
+
         const restartFiber = yield* Effect.forkIn(
           Effect.sleep(delay).pipe(
             Effect.andThen(
               SubscriptionRef.modify(state, (latest) => {
                 const shouldRestart = latest.desiredRunning;
+
                 return [
                   shouldRestart,
                   {
@@ -1184,6 +1289,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           ),
           parentScope,
         );
+
         yield* SubscriptionRef.update(state, (latest) =>
           Option.isNone(latest.restartFiber)
             ? {
@@ -1205,6 +1311,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           const active = Option.map(latest.active, (run) =>
             run.exitObserved ? run : { ...run, stopRequested: true },
           );
+
           return [
             {
               active,
@@ -1220,6 +1327,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             },
           ] as const;
         });
+
         return result;
       }),
     );
@@ -1227,6 +1335,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     if (notifyShutdown) {
       yield* (spec.onShutdown?.() ?? Effect.void).pipe(Effect.ignore);
     }
+
     yield* Option.match(restartFiber, {
       onNone: () => Effect.void,
       onSome: (fiber) => Fiber.interrupt(fiber).pipe(Effect.asVoid),
@@ -1236,6 +1345,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
       // The enclosing operation owns the span for this inline handler.
       onSome: Effect.fnUntraced(function* (run) {
         yield* closeRun(run, parentScope, options);
+
         const cleanup = yield* mutex.withPermits(1)(
           SubscriptionRef.modify(
             state,
@@ -1249,6 +1359,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               BackendManagerState,
             ] => {
               const current = Option.getOrUndefined(latest.active);
+
               if (current?.id !== run.id) {
                 return [
                   {
@@ -1261,6 +1372,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                   latest,
                 ];
               }
+
               return [
                 {
                   needsCleanup: true,
@@ -1274,10 +1386,12 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             },
           ),
         );
+
         if (cleanup.needsCleanup) {
           yield* desktopTelemetryPublisher.removeControlSource(spec.id);
           yield* backendOutputLog.discardSession;
         }
+
         if (cleanup.shouldStart) {
           yield* start;
         }

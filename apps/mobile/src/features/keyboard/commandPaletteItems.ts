@@ -50,10 +50,12 @@ export function filterCommandPaletteItems(
   const actionsOnly = query.startsWith(">");
   const normalizedQuery = foldSearchQuery(actionsOnly ? query.slice(1) : query);
   const candidates = actionsOnly ? items.filter((item) => item.kind === "action") : items;
+
   if (!normalizedQuery) return candidates.filter((item) => item.kind !== "project");
 
   // On equal match classes, groups keep this order, as on web.
   const kinds = ["action", "thread", "project"] as const;
+
   const groups = rankSearchGroups(
     kinds.map((kind) => ({ group: kind, items: candidates.filter((item) => item.kind === kind) })),
     (
@@ -63,11 +65,14 @@ export function filterCommandPaletteItems(
       const match = item.threadSearch
         ? scoreThreadSearch(normalizedQuery, item.threadSearch, now, options)
         : scoreSearchTerms(normalizedQuery, [item.title, ...item.searchTerms], options);
+
       // The open thread, listed last, does not decide where its group sits.
       return match && item.secondary ? { ...match, groupQuality: 0 } : match;
     },
   );
+
   const threadsMatch = groups.some(({ group }) => group === "thread");
+
   const ranked = groups.flatMap(({ group, ranked: entries }) =>
     [...entries]
       // Stable, so rank order holds otherwise.
@@ -86,20 +91,28 @@ export function filterCommandPaletteItems(
       .map(({ item, match }): CommandPaletteResult => {
         // Built only for the rows shown.
         const matchHint = match.explain?.();
-        return { ...item, titleRanges: match.ranges, ...(matchHint ? { matchHint } : {}) };
+
+        return matchHint
+          ? { ...item, titleRanges: match.ranges, matchHint }
+          : { ...item, titleRanges: match.ranges };
       }),
   );
+
   if (actionsOnly) return ranked;
 
   const listed = new Set(ranked.map((item) => item.key));
+
   const threadByKey = new Map(
-    items.filter((item) => item.kind === "thread").map((item) => [item.key, item]),
+    items.flatMap((item) => (item.kind === "thread" ? [[item.key, item]] : [])),
   );
+
   // `messageMatchKeys` arrive cut to what the palette shows; see `nextShownOrder`.
   const fromMessages = messageMatchKeys.flatMap((key) => {
     const item = threadByKey.get(key);
+
     return item && !listed.has(key) ? [{ ...item, fromMessages: true }] : [];
   });
+
   return [...ranked, ...fromMessages];
 }
 

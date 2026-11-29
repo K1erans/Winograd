@@ -6,6 +6,10 @@ import {
 } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+interface RecordingClientSettingsFixture {
+  browserRecordingFrameRate: 30 | 60;
+}
+
 const {
   captureScreenshot,
   clientSettings,
@@ -18,13 +22,15 @@ const {
   stopScreencast,
 } = vi.hoisted(() => {
   const events: string[] = [];
+  const clientSettings: RecordingClientSettingsFixture = { browserRecordingFrameRate: 30 };
+
   return {
     captureScreenshot: vi.fn<DesktopPreviewBridge["captureScreenshot"]>(),
-    clientSettings: { browserRecordingFrameRate: 30 as 30 | 60 },
+    clientSettings,
     events,
     getDisplayMedia: vi.fn(),
     requestDisplayMediaCapture: vi.fn((_tabId: string) => undefined),
-    registrySet: vi.fn((_atom: unknown, value: { readonly tabIds: ReadonlySet<string> }) => {
+    registrySet: vi.fn(<Atom>(_atom: Atom, value: { readonly tabIds: ReadonlySet<string> }) => {
       events.push(
         value.tabIds.size === 0 ? "clear" : `publish:${Array.from(value.tabIds).join(",")}`,
       );
@@ -54,7 +60,9 @@ vi.mock(import("~/components/preview/previewBridge"), async (original) => {
           save,
           startScreencast: async (tabId: string) => {
             const result = await startScreencast(tabId);
+
             if (result === undefined) requestDisplayMediaCapture(tabId);
+
             return result;
           },
           stopScreencast,
@@ -62,6 +70,7 @@ vi.mock(import("~/components/preview/previewBridge"), async (original) => {
       },
     },
   });
+
   try {
     return await original();
   } finally {
@@ -93,6 +102,7 @@ import {
 } from "./browserRecording";
 import { useBrowserSurfaceStore } from "./browserSurfaceStore";
 import { previewRuntimeTabId } from "./previewRuntimeTabId";
+import { Predicate } from "effect";
 
 class FakeMediaRecorder {
   static readonly instances: FakeMediaRecorder[] = [];
@@ -130,8 +140,9 @@ class FakeMediaRecorder {
   stop(): void {
     if (FakeMediaRecorder.stopError !== undefined) throw FakeMediaRecorder.stopError;
     this.state = "inactive";
+
     for (const listener of this.listeners.get("stop") ?? []) {
-      if (typeof listener === "function") listener(new Event("stop"));
+      if (Predicate.isFunction(listener)) listener(new Event("stop"));
       else listener.handleEvent(new Event("stop"));
     }
   }
@@ -153,17 +164,22 @@ describe("browser recording", () => {
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
       animationFrameCount += 1;
       callback(animationFrameCount);
+
       return animationFrameCount;
     });
     vi.stubGlobal("cancelAnimationFrame", vi.fn());
-    vi.stubGlobal("MediaRecorder", FakeMediaRecorder as unknown as typeof MediaRecorder);
+    vi.stubGlobal("MediaRecorder", FakeMediaRecorder);
     getDisplayMedia.mockResolvedValue({
       getVideoTracks: () => [],
       getTracks: () => [{ stop: vi.fn() }],
     });
     requestDisplayMediaCapture.mockImplementation((tabId: string) => {
-      const trigger = Reflect.get(globalThis, DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER);
-      if (typeof trigger !== "function" || trigger(tabId) !== true) {
+      const trigger: unknown = Object.getOwnPropertyDescriptor(
+        globalThis,
+        DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
+      )?.value;
+
+      if (!Predicate.isFunction(trigger) || trigger(tabId) !== true) {
         throw new Error(`No pending display-media capture for ${tabId}.`);
       }
     });
@@ -226,10 +242,12 @@ describe("browser recording", () => {
       environmentId: EnvironmentId.make("environment-recording"),
       threadId: ThreadId.make("thread-recording-first"),
     };
+
     const secondThreadRef = {
       environmentId: EnvironmentId.make("environment-recording"),
       threadId: ThreadId.make("thread-recording-second"),
     };
+
     await Promise.all([
       startBrowserRecording("recording-tab", firstThreadRef),
       startBrowserRecording("recording-tab-2", secondThreadRef),
@@ -255,6 +273,7 @@ describe("browser recording", () => {
       environmentId: EnvironmentId.make("environment-recording"),
       threadId: ThreadId.make("thread-recording-scoped"),
     };
+
     const runtimeTabId = previewRuntimeTabId(threadRef, "epoch-a", "tab_1");
     await startBrowserRecording(runtimeTabId, threadRef, "tab_1");
 

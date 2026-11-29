@@ -33,6 +33,7 @@ function Probe(props: {
     onCommit?.(draftImages);
   }, [onCommit, draftImages]);
   props.onReady(queue);
+
   return null;
 }
 
@@ -46,12 +47,15 @@ it("sends after pasted images finish compressing, with the compressed image in t
   const draftImagesStore = createDraftImagesStore();
   let queueSubmit: QueueSubmit | undefined;
   let committedImages: ReadonlyArray<string> = [];
+
   const onCommit = (images: ReadonlyArray<string>) => {
     committedImages = images;
   };
+
   const onReady = (queue: QueueSubmit) => {
     queueSubmit = queue;
   };
+
   await using screen = await render(
     <Probe
       targetKey={target}
@@ -62,6 +66,7 @@ it("sends after pasted images finish compressing, with the compressed image in t
     // A bare hook probe; nothing here navigates.
     { router: false },
   );
+
   const submit = vi.fn(() => committedImages);
 
   expect(queueSubmit?.(submit)).toBe(false);
@@ -109,17 +114,21 @@ it("sends after pasted images finish compressing, with the compressed image in t
 it("drops a waiting send when the composer moves to another draft or discards it", async () => {
   const target = "submit-after-preparing-old";
   const otherTarget = "submit-after-preparing-new";
+
   using _store = {
     [Symbol.dispose]: () => {
       cancelPreparingComposerImages(target);
       cancelPreparingComposerImages(otherTarget);
     },
   };
+
   const draftImagesStore = createDraftImagesStore();
   let queueSubmit: QueueSubmit | undefined;
+
   const onReady = (queue: QueueSubmit) => {
     queueSubmit = queue;
   };
+
   await using screen = await render(
     <Probe targetKey={target} draftImagesStore={draftImagesStore} onReady={onReady} />,
     {
@@ -127,6 +136,7 @@ it("drops a waiting send when the composer moves to another draft or discards it
       router: false,
     },
   );
+
   const submit = vi.fn();
   addPreparingComposerImages(target, [preparingImage("pasted")]);
   expect(queueSubmit?.(submit)).toBe(true);
@@ -154,6 +164,7 @@ it("keeps the draft unsent when image preparation fails", async () => {
   using _store = { [Symbol.dispose]: () => cancelPreparingComposerImages(target) };
   const draftImagesStore = createDraftImagesStore();
   let queueSubmit: QueueSubmit | undefined;
+
   await using _screen = await render(
     <Probe
       targetKey={target}
@@ -165,6 +176,7 @@ it("keeps the draft unsent when image preparation fails", async () => {
     // A bare hook probe; nothing here navigates.
     { router: false },
   );
+
   const submit = vi.fn();
   await act(() => addPreparingComposerImages(target, [preparingImage("failed")]));
   expect(queueSubmit?.(submit)).toBe(true);

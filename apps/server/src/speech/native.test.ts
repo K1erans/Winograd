@@ -41,6 +41,7 @@ it("returns transcription from an isolated process and disposes it", async () =>
     new AbortController().signal,
     fixture("async (pcm) => ({ text: String(pcm[0]) })"),
   );
+
   try {
     expect(model.languages).toEqual(["en-US", "de-DE"]);
     expect(
@@ -62,13 +63,14 @@ it("probes generic vocabulary support and delivers ordered terms to offline infe
       new AbortController().signal,
       fixture("async (_pcm, options) => ({ text: JSON.stringify(options) })", 0, supported),
     );
+
     try {
       expect(model.supportsVocabulary).toBe(supported);
-      const options = {
-        timestamps: "none" as const,
-        language: "en",
-        ...(supported ? { vocabulary: ["Winograd", "GitHub"] } : {}),
-      };
+
+      const options = supported
+        ? { timestamps: "none" as const, language: "en", vocabulary: ["Winograd", "GitHub"] }
+        : { timestamps: "none" as const, language: "en" };
+
       const result = await model.transcribe(new Float32Array([0.25]), options, false);
       expect(JSON.parse(result.text)).toEqual(options);
     } finally {
@@ -83,6 +85,7 @@ it("ignores IPC messages that do not belong to the speech protocol", async () =>
     new AbortController().signal,
     fixtureWithUnrelatedIpcMessage(),
   );
+
   try {
     await expect(
       model.transcribe(new Float32Array([0.25]), { timestamps: "none", language: "en" }, false),
@@ -94,11 +97,13 @@ it("ignores IPC messages that do not belong to the speech protocol", async () =>
 
 it("terminates hung native inference when the service shuts down", async () => {
   const controller = new AbortController();
+
   const model = await loadNativeSpeechModel(
     "unused.gguf",
     controller.signal,
     fixture("async () => { while (true) {} }"),
   );
+
   const pending = model.transcribe(
     new Float32Array([0.25]),
     {
@@ -107,6 +112,7 @@ it("terminates hung native inference when the service shuts down", async () => {
     },
     false,
   );
+
   const rejected = expect(pending).rejects.toThrow();
   controller.abort();
   await model.dispose();
@@ -122,6 +128,7 @@ it("returns streaming previews and final text from an isolated process", async (
       true,
     ),
   );
+
   try {
     expect(model.supportsStreaming).toBe(true);
     await model.begin({ timestamps: "none" }, false);
@@ -148,11 +155,13 @@ it("returns streaming previews and final text from an isolated process", async (
 
 it("kills a hung streaming feed without waiting for native cleanup", async () => {
   const controller = new AbortController();
+
   const model = await loadNativeSpeechModel(
     "unused.gguf",
     controller.signal,
     streamingFixture("async () => { while (true) {} }"),
   );
+
   await model.begin({ timestamps: "none" }, false);
   const rejected = expect(model.feed(new Float32Array(512).fill(0.25))).rejects.toThrow();
   controller.abort();
@@ -163,6 +172,7 @@ it("kills a hung streaming feed without waiting for native cleanup", async () =>
 it("skips process exit teardown when the backend dies during native inference", async () => {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3code-speech-orphan-"));
   const marker = NodePath.join(directory, "exit-teardown");
+
   // The exit hook stands in for native atexit teardown; the interval for the threadpool call.
   const model = await loadNativeSpeechModel(
     "unused.gguf",
@@ -175,6 +185,7 @@ it("skips process exit teardown when the backend dies during native inference", 
       return await new Promise(() => {});
     }`),
   );
+
   try {
     await model.begin({ timestamps: "none" }, false);
     await expect(model.feed(new Float32Array(512).fill(0.25))).rejects.toThrow(
@@ -249,6 +260,7 @@ it("filters silence and preserves partial speech through the production worker a
       vadFixture({ streaming }),
       "cpu",
     );
+
     try {
       expect(
         await model.transcribe(new Float32Array(2000), { timestamps: "none" }, true, "vad.gguf"),
@@ -264,12 +276,14 @@ it("filters silence and preserves partial speech through the production worker a
       expect(
         await model.transcribe(new Float32Array(2000), { timestamps: "none" }, false, "vad.gguf"),
       ).toEqual({ text: "2000:0.00:0.00" });
+
       for (const cancel of [true, false]) {
         await model.begin({ timestamps: "none" }, true, "vad.gguf");
         await model.feed(new Float32Array(600));
         expect(await model.finish()).toBe("");
         await model.begin({ timestamps: "none" }, true, "vad.gguf");
         await model.feed(new Float32Array(511).fill(0.8));
+
         if (cancel) await model.reset();
         else expect(await model.finish()).toBe("511:0.80:0.80");
       }
@@ -286,6 +300,7 @@ it("decodes complete stable chunks before Stop and returns the ordered final tai
     vadFixture(),
     "cpu",
   );
+
   try {
     await model.begin({ timestamps: "none" }, false, "vad.gguf");
     await model.feed(new Float32Array(16000).fill(0.1));
@@ -311,7 +326,9 @@ it("uses bounded offline chunks for a native streaming model without opening a s
       },
     }) };
   `)}`;
+
   const model = await loadNativeSpeechModel("asr.gguf", new AbortController().signal, moduleUrl);
+
   try {
     expect(
       await model.transcribe(new Float32Array(48002).fill(0.8), { timestamps: "none" }, false),
@@ -329,6 +346,7 @@ it("preserves withheld audio on VAD failure while keeping ASR failures distinct"
       vadFixture({ streaming, failVad: true }),
       "cpu",
     );
+
     try {
       await model.begin({ timestamps: "none" }, true, "vad.gguf");
       await model.feed(new Float32Array(512).fill(0.1));
@@ -341,12 +359,14 @@ it("preserves withheld audio on VAD failure while keeping ASR failures distinct"
       await model.dispose();
     }
   }
+
   const unavailable = await loadNativeSpeechModel(
     "asr.gguf",
     new AbortController().signal,
     vadFixture({ failVadLoad: true }),
     "cpu",
   );
+
   try {
     expect(
       await unavailable.transcribe(
@@ -359,12 +379,14 @@ it("preserves withheld audio on VAD failure while keeping ASR failures distinct"
   } finally {
     await unavailable.dispose();
   }
+
   const model = await loadNativeSpeechModel(
     "asr.gguf",
     new AbortController().signal,
     vadFixture({ failAsr: true }),
     "cpu",
   );
+
   try {
     await expect(
       model.transcribe(new Float32Array(512).fill(0.8), { timestamps: "none" }, true, "vad.gguf"),

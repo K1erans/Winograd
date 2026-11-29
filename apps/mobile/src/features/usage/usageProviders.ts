@@ -15,6 +15,7 @@ export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
 
 export function usageProviderKind(driver: string): UsageProviderKind | null {
   if (driver === "claudeAgent") return "claude";
+
   return PROVIDER_ORDER.find((kind) => kind === driver) ?? null;
 }
 
@@ -36,6 +37,7 @@ export function useProviderColors(): Record<UsageProviderKind, string> {
 export function useUsageMixColors() {
   const { themeAppearance: scheme } = useAppearancePreferences();
   const dark = scheme === "dark";
+
   return {
     input: dark ? "#737373" : "#848484",
     cacheRead: dark ? "#282828" : "#c0c0c0",

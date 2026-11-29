@@ -150,6 +150,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
   issueLayer?: Layer.Layer<IssueService.IssueService>,
 ) {
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
+
   const layerDependencies = Layer.mergeAll(
     projectLayer,
     Layer.mock(Orchestrator.OrchestratorV2)({
@@ -185,6 +186,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
     }),
     McpToolAccessTestkit.liveThreadsLayer,
   );
+
   const toolkit = yield* IssuesToolkit.pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(IssuesHandlers.layer).pipe(
@@ -192,6 +194,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
       ),
     ),
   );
+
   const call = <Name extends keyof typeof IssuesToolkit.tools>(
     name: Name,
     params: Parameters<typeof toolkit.handle<Name>>[1],
@@ -201,11 +204,13 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
       Stream.unwrap,
       Stream.runCollect,
       Effect.map(
+        // SAFETY: a handler stream ends with the tool's result, which is the tool's declared success value.
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof IssuesToolkit.tools)[Name]>,
       ),
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
       Effect.provide(layerDependencies),
     );
+
   return { links, call };
 });
 
@@ -216,6 +221,7 @@ describe("issue toolkit handlers", () => {
       const host = "linear.app";
       const url = "https://linear.app/acme/issue/ENG-7/seven";
       const readsLeft = yield* Ref.make(1);
+
       const linear: StandaloneIssueTrackerApi = {
         kind: tracker,
         capabilities: detail.capabilities,
@@ -255,6 +261,7 @@ describe("issue toolkit handlers", () => {
             ),
           ),
       };
+
       const issueLayer = IssueService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -270,10 +277,11 @@ describe("issue toolkit handlers", () => {
           ),
         ),
       );
+
       const harness = yield* makeHarness([], issueLayer);
       const result = yield* harness.call("read_issue", { url }).pipe(Effect.result);
+      expect(result).toHaveProperty("_tag", "Success");
       expect(result).toMatchObject({
-        _tag: "Success",
         success: { url, displayKey: "ENG-7", title: "Seven", body: "Repro steps" },
       });
     }),
@@ -284,6 +292,7 @@ describe("issue toolkit handlers", () => {
       const tracker = IssueTrackerKind.make("linear");
       const host = "linear.app";
       const filedIn = yield* Ref.make<ReadonlyArray<string>>([]);
+
       const linear: StandaloneIssueTrackerApi = {
         kind: tracker,
         capabilities: detail.capabilities,
@@ -309,6 +318,7 @@ describe("issue toolkit handlers", () => {
             }),
           ),
       };
+
       const issueLayer = IssueService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -327,6 +337,7 @@ describe("issue toolkit handlers", () => {
           ),
         ),
       );
+
       const harness = yield* makeHarness([], issueLayer);
 
       expect(
@@ -336,10 +347,13 @@ describe("issue toolkit handlers", () => {
         scope: "ENG",
         key: "ENG-1",
       });
+
       const unbound = yield* harness
         .call("create_issue", { title: "Flaky test", scope: "QA" })
         .pipe(Effect.flip);
-      expect(unbound).toMatchObject({ _tag: "IssueOperationError", reason: "not-found" });
+
+      expect(unbound).toHaveProperty("_tag", "IssueOperationError");
+      expect(unbound).toMatchObject({ reason: "not-found" });
       expect(unbound.message).toContain("Use one of: ENG, OPS.");
       expect(yield* Ref.get(filedIn)).toEqual(["OPS", "ENG"]);
     }),
@@ -348,36 +362,46 @@ describe("issue toolkit handlers", () => {
   it.effect("refuses a credential without the issues capability", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
+
       const error = yield* harness
         .call("list_thread_issues", {}, ["pull-requests"])
         .pipe(Effect.flip);
-      expect(error).toMatchObject({ _tag: "McpCapabilityUnavailableError", capability: "issues" });
+
+      expect(error).toHaveProperty("_tag", "McpCapabilityUnavailableError");
+      expect(error).toMatchObject({ capability: "issues" });
+
       // Naming the project or the issue outright must not skip the check.
-      const refused = { _tag: "McpCapabilityUnavailableError", capability: "issues" };
-      expect(
-        yield* harness
-          .call("list_issues", { projectId: PROJECT_ID }, ["pull-requests"])
-          .pipe(Effect.flip),
-      ).toMatchObject(refused);
-      expect(
-        yield* harness
-          .call("read_issue", { projectId: PROJECT_ID, key: "7" }, ["pull-requests"])
-          .pipe(Effect.flip),
-      ).toMatchObject(refused);
-      expect(
-        yield* harness
-          .call("read_issue", { projectId: PROJECT_ID, url: detail.url }, ["pull-requests"])
-          .pipe(Effect.flip),
-      ).toMatchObject(refused);
+      const listRefusal = yield* harness
+        .call("list_issues", { projectId: PROJECT_ID }, ["pull-requests"])
+        .pipe(Effect.flip);
+
+      expect(listRefusal).toHaveProperty("_tag", "McpCapabilityUnavailableError");
+      expect(listRefusal).toMatchObject({ capability: "issues" });
+
+      const keyRefusal = yield* harness
+        .call("read_issue", { projectId: PROJECT_ID, key: "7" }, ["pull-requests"])
+        .pipe(Effect.flip);
+
+      expect(keyRefusal).toHaveProperty("_tag", "McpCapabilityUnavailableError");
+      expect(keyRefusal).toMatchObject({ capability: "issues" });
+
+      const urlRefusal = yield* harness
+        .call("read_issue", { projectId: PROJECT_ID, url: detail.url }, ["pull-requests"])
+        .pipe(Effect.flip);
+
+      expect(urlRefusal).toHaveProperty("_tag", "McpCapabilityUnavailableError");
+      expect(urlRefusal).toMatchObject({ capability: "issues" });
     }),
   );
 
   it.effect("links by URL with source agent on the token's thread", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
+
       const result = yield* harness.call("link_issue", {
         url: "https://github.com/T3Tools/T3Code/issues/7",
       });
+
       expect(result).toEqual({
         projectId: PROJECT_ID,
         tracker: "github",
@@ -436,6 +460,7 @@ describe("issue toolkit handlers", () => {
           title: "Seven",
         },
       ]);
+
       const result = yield* harness.call("list_thread_issues", {});
       expect(result.issues).toMatchObject([{ key: "7", title: "Seven", displayKey: "#7" }]);
       const unlinked = yield* harness.call("unlink_issue", { url: detail.url });

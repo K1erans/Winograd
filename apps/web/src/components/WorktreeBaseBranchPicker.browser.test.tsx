@@ -15,6 +15,7 @@ vi.mock(import("../state/queries"), async (original) => ({
     const query = target.query ?? "";
     const resolved = mocks.resolvedQueries.has(query);
     const refs = resolved ? REFS.filter((ref) => ref.name.includes(query)) : [];
+
     return {
       data: resolved
         ? { refs, isRepo: true, hasPrimaryRemote: true, nextCursor: null, totalCount: refs.length }
@@ -46,6 +47,7 @@ describe("WorktreeBaseBranchPicker", () => {
     async ({ keys, selected }) => {
       setup();
       const onValueChange = vi.fn();
+
       const picker = () => (
         <WorktreeBaseBranchPicker
           environmentId={EnvironmentId.make("primary")}
@@ -56,10 +58,12 @@ describe("WorktreeBaseBranchPicker", () => {
           onStartFromOriginChange={() => {}}
         />
       );
+
       await using screen = await render(picker());
 
       await userEvent.click(screen.getByRole("combobox"));
       let query = "";
+
       for (const char of "main") {
         await userEvent.type(page.getByPlaceholder("Search refs..."), char);
         query += char;

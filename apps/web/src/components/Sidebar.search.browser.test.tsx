@@ -19,6 +19,7 @@ import {
 import { render } from "../../test/render";
 
 vi.mock("~/environments/primary/auth", { spy: true });
+
 vi.mock("~/components/ThreadRouteView", () => ({ ThreadRouteView: () => null }));
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -27,6 +28,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
     import("../../test/fakeEnvironment"),
     import("effect/Layer"),
   ]);
+
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
@@ -38,13 +40,17 @@ it("keeps the search query and results after opening a result", async () => {
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
+
   using _auth = vi
     .spyOn(primaryAuth, "resolveInitialServerAuthGateState")
     .mockResolvedValue({ status: "authenticated" });
+
   await page.viewport(1400, 900);
+
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${second.id}`] }),
   );
+
   await router.load();
   // AppRoot owns the application router.
   await using screen = await render(<AppRoot router={router} />, { router: false });

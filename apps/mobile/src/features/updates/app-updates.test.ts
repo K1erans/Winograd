@@ -40,11 +40,15 @@ function makeUpdateClient(overrides: Partial<AppUpdateClient> = {}): AppUpdateCl
   };
 }
 
-function makeUpdateEnvironment(overrides: Partial<AppUpdateEnvironment> = {}): {
+interface UpdateEnvironmentHarness {
   readonly backgroundCallbacks: Array<() => void>;
   readonly environment: AppUpdateEnvironment;
   readonly foregroundStayCallbacks: Array<() => void>;
-} {
+}
+
+function makeUpdateEnvironment(
+  overrides: Partial<AppUpdateEnvironment> = {},
+): UpdateEnvironmentHarness {
   const backgroundCallbacks: Array<() => void> = [];
   const foregroundStayCallbacks: Array<() => void> = [];
 
@@ -119,19 +123,23 @@ describe("runAppUpdateCheck", () => {
       readonly isAvailable: boolean;
       readonly isRollBackToEmbedded: boolean;
     }) => void;
+
     const checkResult = new Promise<{
       readonly isAvailable: boolean;
       readonly isRollBackToEmbedded: boolean;
     }>((resolve) => {
       resolveCheck = resolve;
     });
+
     const client = makeUpdateClient({
       checkForUpdateAsync: vi.fn(() => checkResult),
     });
+
     const { environment } = makeUpdateEnvironment();
     const deferral = createAppUpdateDeferral();
 
     const backgroundCheck = runAppUpdateCheck({ client, deferral, environment });
+
     const manualCheck = runAppUpdateCheck({
       applyMode: "immediate",
       client,
@@ -149,11 +157,13 @@ describe("runAppUpdateCheck", () => {
   it("holds the deferred restart and re-arms when the pre-restart flush fails", async () => {
     const reportError = vi.spyOn(console, "error").mockImplementation(() => {});
     const client = makeAvailableUpdateClient();
+
     const { backgroundCallbacks, environment } = makeUpdateEnvironment({
       flushPendingWrites: vi.fn(async () => {
         throw new Error("disk full");
       }),
     });
+
     const deferral = createAppUpdateDeferral();
 
     await runAppUpdateCheck({ client, deferral, environment });
@@ -192,6 +202,7 @@ describe("runAppUpdateCheck", () => {
   it("still restarts a user-requested install when the flush fails", async () => {
     const reportError = vi.spyOn(console, "error").mockImplementation(() => {});
     const client = makeAvailableUpdateClient();
+
     const { environment } = makeUpdateEnvironment({
       flushPendingWrites: vi.fn(async () => {
         throw new Error("storage unavailable");
@@ -220,6 +231,7 @@ describe("runAppUpdateCheck", () => {
         isRollBackToEmbedded: true,
       })),
     });
+
     const { environment } = makeUpdateEnvironment();
 
     await runAppUpdateCheck({ client, deferral: createAppUpdateDeferral(), environment });
@@ -234,11 +246,13 @@ describe("runAppUpdateCheck", () => {
     async (code) => {
       const reportError = vi.spyOn(console, "error").mockImplementation(() => {});
       const error = Object.assign(new Error("Updates are unavailable"), { code });
+
       const client = makeUpdateClient({
         checkForUpdateAsync: vi.fn(async () => {
           throw error;
         }),
       });
+
       const failures: string[] = [];
       const states: AppUpdateCheckState[] = [];
 
@@ -260,18 +274,22 @@ describe("runAppUpdateCheck", () => {
       readonly isAvailable: boolean;
       readonly isRollBackToEmbedded: boolean;
     }) => void;
+
     const checkResult = new Promise<{
       readonly isAvailable: boolean;
       readonly isRollBackToEmbedded: boolean;
     }>((resolve) => {
       resolveCheck = resolve;
     });
+
     const client = makeUpdateClient({
       checkForUpdateAsync: vi.fn(() => checkResult),
     });
+
     const manualStates: AppUpdateCheckState[] = [];
 
     const launchCheck = runAppUpdateCheck({ client });
+
     const manualCheck = runAppUpdateCheck({
       client,
       onStateChange: (state) => manualStates.push(state),
@@ -297,15 +315,18 @@ describe("runAppUpdateCheck", () => {
       readonly isAvailable: boolean;
       readonly isRollBackToEmbedded: boolean;
     }) => void;
+
     const checkResult = new Promise<{
       readonly isAvailable: boolean;
       readonly isRollBackToEmbedded: boolean;
     }>((resolve) => {
       resolveCheck = resolve;
     });
+
     const client = makeUpdateClient({
       checkForUpdateAsync: vi.fn(() => checkResult),
     });
+
     const reentrantStates: AppUpdateCheckState[] = [];
     let reentrantCheck: Promise<void> | undefined;
     let didReenter = false;

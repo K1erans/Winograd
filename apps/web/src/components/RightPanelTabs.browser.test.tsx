@@ -13,6 +13,7 @@ import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
 import { subscribePreviewAction } from "./preview/previewActionBus";
 
 const navigateHistory = vi.hoisted(() => vi.fn());
+
 vi.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigateHistory }));
 
 // Chromium starts a gesture scroll, and Electron reports its begin, only for a
@@ -20,11 +21,15 @@ vi.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigat
 function trackpad() {
   const begin = new Set<() => void>();
   const end = new Set<() => void>();
+
   const subscribe = (listeners: Set<() => void>) => (listener: () => void) => {
     listeners.add(listener);
+
     return () => listeners.delete(listener);
   };
+
   let scrolling = false;
+
   return {
     bridge: {
       onTrackpadScrollBegin: subscribe(begin),
@@ -33,6 +38,7 @@ function trackpad() {
     },
     scroll(target: Element, deltas: readonly number[]) {
       let scroller: Element | null = target;
+
       while (
         scroller &&
         (scroller.scrollWidth <= scroller.clientWidth ||
@@ -40,6 +46,7 @@ function trackpad() {
       ) {
         scroller = scroller.parentElement;
       }
+
       for (const deltaX of deltas) {
         const event = new WheelEvent("wheel", {
           deltaX,
@@ -47,13 +54,19 @@ function trackpad() {
           cancelable: true,
           composed: true,
         });
+
         target.dispatchEvent(event);
+
         if (event.defaultPrevented) continue;
+
         if (scroller) scroller.scrollLeft += deltaX;
+
         if (scrolling) continue;
         scrolling = true;
+
         for (const listener of begin) listener();
       }
+
       if (scrolling) for (const listener of end) listener();
       scrolling = false;
     },
@@ -77,6 +90,7 @@ describe("RightPanelTabs", () => {
     const panel = document.createElement("div");
     panel.style.cssText = "width: 320px; height: 200px; display: flex";
     const noop = () => {};
+
     await using screen = await render(
       <>
         <HistorySwipeNavigation />
@@ -126,9 +140,11 @@ describe("RightPanelTabs", () => {
       </>,
       { container: panel },
     );
+
     const viewport = screen.container.querySelector<HTMLElement>(
       '[data-right-panel-tab-list] [data-slot="scroll-area-viewport"]',
     )!;
+
     expect(viewport.scrollWidth - viewport.clientWidth).toBeGreaterThan(120);
     viewport.scrollLeft = 120;
 
@@ -150,11 +166,13 @@ const BROWSER_SURFACE: RightPanelSurface = {
   kind: "preview",
   resourceId: "tab-1",
 };
+
 const DIFF_SURFACE: RightPanelSurface = { id: "diff", kind: "diff" };
 
-function panel(activeSurface: RightPanelSurface) {
+function panelProps(activeSurface: RightPanelSurface): RightPanelTabsProps {
   const noop = () => {};
-  const props: RightPanelTabsProps = {
+
+  return {
     mode: "inline",
     keybindings: [],
     getShortcutContext: () => ({
@@ -205,7 +223,10 @@ function panel(activeSurface: RightPanelSurface) {
       </div>
     ),
   };
-  return <RightPanelTabs {...props} />;
+}
+
+function panel(activeSurface: RightPanelSurface) {
+  return <RightPanelTabs {...panelProps(activeSurface)} />;
 }
 
 it("drags a Shift-clicked range and closes it from a selected tab's menu", async () => {
@@ -213,9 +234,10 @@ it("drags a Shift-clicked range and closes it from a selected tab's menu", async
   const linkedItems: RightPanelSurface = { id: "pull-requests", kind: "pull-requests" };
   const onMoveSurfaces = vi.fn();
   const onCloseSelectedSurfaces = vi.fn();
+
   await using screen = await render(
     <RightPanelTabs
-      {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+      {...panelProps(DIFF_SURFACE)}
       surfaces={[DIFF_SURFACE, files, linkedItems]}
       onMoveSurfaces={onMoveSurfaces}
       onCloseSelectedSurfaces={onCloseSelectedSurfaces}
@@ -223,6 +245,7 @@ it("drags a Shift-clicked range and closes it from a selected tab's menu", async
       {null}
     </RightPanelTabs>,
   );
+
   const diffTab = screen.getByRole("button", { name: "Diff", exact: true });
   const filesTab = screen.getByRole("button", { name: "Files", exact: true });
   const linkedItemsTab = screen.getByRole("button", { name: "Linked items", exact: true });
@@ -239,6 +262,7 @@ it("drags a Shift-clicked range and closes it from a selected tab's menu", async
 
   await userEvent.hover(filesTab);
   await commands.pointerDown();
+
   try {
     await userEvent.hover(filesTab, { position: { x: 1, y: 5 } });
     await userEvent.hover(linkedItemsTab, { force: true });
@@ -251,6 +275,7 @@ it("drags a Shift-clicked range and closes it from a selected tab's menu", async
   } finally {
     await commands.pointerUp();
   }
+
   expect(onMoveSurfaces).toHaveBeenCalledExactlyOnceWith(["diff", "files"], "pull-requests");
 
   await userEvent.click(diffTab, { button: "right" });
@@ -258,17 +283,20 @@ it("drags a Shift-clicked range and closes it from a selected tab's menu", async
   expect(onCloseSelectedSurfaces).toHaveBeenCalledExactlyOnceWith([DIFF_SURFACE, files]);
 });
 
+interface ThumbButtonRelease {
+  focusMoved: boolean;
+  routerMoved: boolean;
+}
+
 // Chromium focuses on an uncancelled mousedown and runs history back/forward on an
 // uncancelled button 3/4 mouseup.
-function releaseThumbButton(
-  target: Element,
-  button: 3 | 4,
-): { focusMoved: boolean; routerMoved: boolean } {
+function releaseThumbButton(target: Element, button: 3 | 4): ThumbButtonRelease {
   const focused = document.activeElement;
   const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button });
   const up = new MouseEvent("mouseup", { bubbles: true, cancelable: true, button });
   target.dispatchEvent(down);
   target.dispatchEvent(up);
+
   return {
     focusMoved: !down.defaultPrevented || document.activeElement !== focused,
     routerMoved: !up.defaultPrevented,
@@ -317,25 +345,30 @@ const DEVICE_SURFACE: RightPanelSurface = {
 describe("device tab rename", () => {
   it("keeps the editor open on an Enter that confirms an IME candidate", async () => {
     const onRenameDevice = vi.fn();
-    const props = panel(DEVICE_SURFACE).props as RightPanelTabsProps;
+    const props = panelProps(DEVICE_SURFACE);
+
     await using screen = await render(
       <RightPanelTabs {...props} surfaces={[DEVICE_SURFACE]} onRenameDevice={onRenameDevice}>
         {null}
       </RightPanelTabs>,
     );
+
     await userEvent.dblClick(screen.getByRole("button", { name: "Phone", exact: true }));
     const input = screen.getByRole("textbox", { name: "Device tab name" });
     await userEvent.fill(input, "にほん");
 
-    for (const shape of [
+    for (const imeKeyState of [
       { isComposing: true, keyCode: 13 },
       { isComposing: false, keyCode: 229 },
     ]) {
-      input
-        .element()
-        .dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...shape }),
-        );
+      input.element().dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+          ...imeKeyState,
+        }),
+      );
     }
 
     await expect.element(input).toHaveFocus();
@@ -349,16 +382,20 @@ describe("device tab rename", () => {
 describe("add surface launcher", () => {
   it("hides the button, closes the open menu and stops taking Mod+T and the desktop menu action once no surface can be added", async () => {
     const menuListeners = new Set<(action: string) => void>();
+
     using _bridge = stubGlobal("desktopBridge", {
       onMenuAction: (listener: (action: string) => void) => {
         menuListeners.add(listener);
+
         return () => menuListeners.delete(listener);
       },
     });
+
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+
     const tabs = (sideChatAvailable: boolean) => (
       <RightPanelTabs
-        {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+        {...panelProps(DIFF_SURFACE)}
         open
         keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
         browserAvailable={false}
@@ -374,6 +411,7 @@ describe("add surface launcher", () => {
         {null}
       </RightPanelTabs>
     );
+
     const pressModT = async () => {
       const event = new KeyboardEvent("keydown", {
         key: "t",
@@ -381,11 +419,14 @@ describe("add surface launcher", () => {
         bubbles: true,
         cancelable: true,
       });
+
       await act(() => {
         document.body.dispatchEvent(event);
       });
+
       return event.defaultPrevented;
     };
+
     await using screen = await render(tabs(true));
     const addButton = screen.getByRole("button", { name: "Add panel surface" });
 

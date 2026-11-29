@@ -1,4 +1,5 @@
 import type { DesktopUpdateState } from "@t3tools/contracts";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -22,6 +23,7 @@ import * as DesktopState from "./DesktopState.ts";
 
 const RELEASES_URL = "https://github.com/pingdotgg/t3code/releases";
 const LAST_STARTED_VERSION_FILE = "desktop-last-started-version";
+
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.
 const ACTION_ORIGIN = "https://startup-recovery.invalid";
 
@@ -29,15 +31,19 @@ const { logInfo, logWarning } = DesktopObservability.makeComponentLogger(
   "desktop-startup-recovery",
 );
 
-export type StartupRecoveryOffer =
-  | { readonly _tag: "Checking" }
-  | { readonly _tag: "Update"; readonly version: string }
-  | { readonly _tag: "Downloading"; readonly version: string; readonly percent: number | null }
-  | { readonly _tag: "Reinstall"; readonly version: string }
-  | { readonly _tag: "Releases" }
-  | { readonly _tag: "ManagedPolicy" };
+export type StartupRecoveryOffer = Data.TaggedEnum<{
+  Checking: {};
+  Update: { readonly version: string };
+  Downloading: { readonly version: string; readonly percent: number | null };
+  Reinstall: { readonly version: string };
+  Releases: {};
+  ManagedPolicy: {};
+}>;
+
+export const StartupRecoveryOffer = Data.taggedEnum<StartupRecoveryOffer>();
 
 const STARTUP_RECOVERY_ACTIONS = ["update", "reinstall", "releases", "copy", "quit"] as const;
+
 type StartupRecoveryAction = (typeof STARTUP_RECOVERY_ACTIONS)[number];
 
 /** Prefer a newer build, then the last build that started on this machine, then the releases page. */
@@ -47,27 +53,32 @@ export function resolveStartupRecoveryOffer(
   managedPolicy = false,
 ): StartupRecoveryOffer {
   if (update.status === "downloading" && update.availableVersion !== null) {
-    return {
-      _tag: "Downloading",
+    return StartupRecoveryOffer.Downloading({
       version: update.availableVersion,
       percent: update.downloadPercent,
-    };
+    });
   }
+
   const updateVersion =
     update.downloadedVersion ?? (update.status === "available" ? update.availableVersion : null);
+
   // A version that already failed to apply here would loop through install and relaunch.
   if (updateVersion !== null && updateVersion !== update.notAppliedVersion) {
-    return { _tag: "Update", version: updateVersion };
+    return StartupRecoveryOffer.Update({ version: updateVersion });
   }
+
   // A newer release can know a key this one refuses; an older one or the releases page cannot help.
-  if (managedPolicy) return { _tag: "ManagedPolicy" };
+  if (managedPolicy) return StartupRecoveryOffer.ManagedPolicy();
+
   if (update.enabled && (update.status === "idle" || update.status === "checking")) {
-    return { _tag: "Checking" };
+    return StartupRecoveryOffer.Checking();
   }
+
   if (lastStartedVersion !== null && lastStartedVersion !== update.currentVersion) {
-    return { _tag: "Reinstall", version: lastStartedVersion };
+    return StartupRecoveryOffer.Reinstall({ version: lastStartedVersion });
   }
-  return { _tag: "Releases" };
+
+  return StartupRecoveryOffer.Releases();
 }
 
 const escapeHtml = (value: string) =>
@@ -80,66 +91,48 @@ const escapeHtml = (value: string) =>
 const actionLink = (action: StartupRecoveryAction, label: string, primary = false) =>
   `<a class="button${primary ? " primary" : ""}" href="${ACTION_ORIGIN}/${action}">${escapeHtml(label)}</a>`;
 
-function describeOffer(offer: StartupRecoveryOffer): { text: string; action: string } {
-  switch (offer._tag) {
-    case "Checking":
-      return { text: m(msg("Checking for a newer version…")), action: "" };
-    case "Update":
-      return {
-        text: m(msg("Version {version} is available. It can contain a fix."), {
-          version: offer.version,
-        }),
-        action: actionLink(
-          "update",
-          m(msg("Update to {version}"), { version: offer.version }),
-          true,
-        ),
-      };
-    case "Downloading":
-      return {
-        text:
-          offer.percent === null
-            ? m(msg("Downloading {version}. Winograd restarts when the download is done."), {
-                version: offer.version,
-              })
-            : m(
-                msg(
-                  "Downloading {version} ({percent}%). Winograd restarts when the download is done.",
-                ),
-                { version: offer.version, percent: String(Math.floor(offer.percent / 10) * 10) },
-              ),
-        action: "",
-      };
-    case "Reinstall":
-      return {
-        text: m(
-          msg(
-            "Version {version} started correctly on this computer. Download it and install it to go back.",
+const describeOffer = StartupRecoveryOffer.$match({
+  Checking: () => ({ text: m(msg("Checking for a newer version…")), action: "" }),
+  Update: (offer) => ({
+    text: m(msg("Version {version} is available. It can contain a fix."), {
+      version: offer.version,
+    }),
+    action: actionLink("update", m(msg("Update to {version}"), { version: offer.version }), true),
+  }),
+  Downloading: (offer) => ({
+    text:
+      offer.percent === null
+        ? m(msg("Downloading {version}. Winograd restarts when the download is done."), {
+            version: offer.version,
+          })
+        : m(
+            msg("Downloading {version} ({percent}%). Winograd restarts when the download is done."),
+            { version: offer.version, percent: String(Math.floor(offer.percent / 10) * 10) },
           ),
-          { version: offer.version },
-        ),
-        action: actionLink(
-          "reinstall",
-          m(msg("Download {version}"), { version: offer.version }),
-          true,
-        ),
-      };
-    case "Releases":
-      return {
-        text: m(msg("Get a different version from the releases page.")),
-        action: actionLink("releases", m(msg("Open releases")), true),
-      };
-    case "ManagedPolicy":
-      return {
-        text: m(
-          msg(
-            "Your organization's managed policy stopped Winograd from starting. Send the details below to your IT administrator.",
-          ),
-        ),
-        action: "",
-      };
-  }
-}
+    action: "",
+  }),
+  Reinstall: (offer) => ({
+    text: m(
+      msg(
+        "Version {version} started correctly on this computer. Download it and install it to go back.",
+      ),
+      { version: offer.version },
+    ),
+    action: actionLink("reinstall", m(msg("Download {version}"), { version: offer.version }), true),
+  }),
+  Releases: () => ({
+    text: m(msg("Get a different version from the releases page.")),
+    action: actionLink("releases", m(msg("Open releases")), true),
+  }),
+  ManagedPolicy: () => ({
+    text: m(
+      msg(
+        "Your organization's managed policy stopped Winograd from starting. Send the details below to your IT administrator.",
+      ),
+    ),
+    action: "",
+  }),
+});
 
 function buildStartupRecoveryHtml(input: {
   readonly appVersion: string;
@@ -150,6 +143,7 @@ function buildStartupRecoveryHtml(input: {
   const offer = describeOffer(input.offer);
   const output = input.failure.output.trim();
   const title = escapeHtml(m(msg("Winograd could not start")));
+
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${title}</title><style>
 :root{color-scheme:light dark;--bg:#fff;--fg:#111;--muted:#666;--line:#ddd;--code:#f4f4f4}
 @media (prefers-color-scheme:dark){:root{--bg:#000;--fg:#fff;--muted:#999;--line:#333;--code:#111}}
@@ -198,6 +192,7 @@ export const listen: Effect.Effect<
     environment.stateDir,
     LAST_STARTED_VERSION_FILE,
   );
+
   const lastStartedVersion = yield* fileSystem.readFileString(lastStartedVersionPath).pipe(
     Effect.map((text) => text.trim() || null),
     Effect.orElseSucceed(() => null),
@@ -225,13 +220,16 @@ export const listen: Effect.Effect<
   const render = Effect.gen(function* () {
     const window = yield* Ref.get(windowRef);
     const failure = yield* Ref.get(failureRef);
+
     if (Option.isNone(window) || Option.isNone(failure) || window.value.isDestroyed()) return;
+
     const html = buildStartupRecoveryHtml({
       appVersion: environment.appVersion,
       failure: failure.value,
       offer: yield* offer,
       logDir: environment.logDir,
     });
+
     if ((yield* Ref.getAndSet(renderedHtmlRef, html)) === html) return;
     void window.value.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   });
@@ -241,38 +239,50 @@ export const listen: Effect.Effect<
   ) {
     yield* logInfo("startup recovery action", { action });
     const current = yield* offer;
+
     switch (action) {
       case "update": {
-        if (current._tag !== "Update") return;
+        if (!StartupRecoveryOffer.$is("Update")(current)) return;
         let { downloadedVersion } = yield* updates.getState;
+
         if (downloadedVersion === null) {
           // The download re-checks first, so it can fetch a newer build than the one offered.
           const download = yield* updates.download;
+
           if (!download.completed) return;
           downloadedVersion = download.state.downloadedVersion;
         }
+
         if (downloadedVersion === null) return;
         yield* updates.installPrepared(downloadedVersion);
+
         return;
       }
+
       case "reinstall":
-        if (current._tag === "Reinstall") {
+        if (StartupRecoveryOffer.$is("Reinstall")(current)) {
           yield* electronShell.openExternal(`${RELEASES_URL}/tag/v${current.version}`);
         }
+
         return;
       case "releases":
         yield* electronShell.openExternal(RELEASES_URL);
+
         return;
       case "copy": {
         const failure = yield* Ref.get(failureRef);
+
         if (Option.isNone(failure)) return;
         yield* electronShell.copyText(
           `Winograd ${environment.appVersion} (${environment.platform} ${environment.processArch}) could not start.\n${failure.value.reason}\n\n${failure.value.output}`,
         );
+
         return;
       }
+
       case "quit":
         yield* electronApp.quit;
+
         return;
     }
   });
@@ -282,6 +292,7 @@ export const listen: Effect.Effect<
       if (yield* isQuitting) return;
       // A visible boot shell still needs recovery if the backend has never started.
       const main = yield* electronWindow.main;
+
       if (
         backendHasStarted &&
         Option.isSome(main) &&
@@ -290,11 +301,15 @@ export const listen: Effect.Effect<
       )
         return;
       const existing = yield* Ref.get(windowRef);
+
       if (Option.isSome(existing) && !existing.value.isDestroyed()) {
         yield* electronWindow.reveal(existing.value);
+
         return;
       }
+
       const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
+
       const window = yield* electronWindow.create(
         {
           width: 640,
@@ -314,10 +329,12 @@ export const listen: Effect.Effect<
         },
         { auxiliary: true },
       );
+
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("will-navigate", (event, url) => {
         event.preventDefault();
         const action = STARTUP_RECOVERY_ACTIONS.find((name) => url === `${ACTION_ORIGIN}/${name}`);
+
         if (action !== undefined) runFork(runAction(action));
       });
       window.once("ready-to-show", () => {
@@ -343,12 +360,21 @@ export const listen: Effect.Effect<
 
   const close = Effect.gen(function* () {
     const window = yield* Ref.getAndSet(windowRef, Option.none());
+
     if (Option.isSome(window) && !window.value.isDestroyed()) window.value.close();
   });
 
   const closeWhenMainReady = Effect.gen(function* () {
-    if ((yield* SubscriptionRef.get(primaryBackendStartup))._tag !== "Ready") return;
+    if (
+      !DesktopState.PrimaryBackendStartup.$is("Ready")(
+        yield* SubscriptionRef.get(primaryBackendStartup),
+      )
+    ) {
+      return;
+    }
+
     const main = yield* electronWindow.main;
+
     if (Option.isSome(main) && !main.value.isDestroyed() && main.value.isVisible()) yield* close;
   });
 
@@ -376,20 +402,24 @@ export const listen: Effect.Effect<
   yield* SubscriptionRef.changes(primaryBackendStartup).pipe(
     Stream.runForEach(
       Effect.fn("desktop.startupRecovery.onStartupChange")(function* (startup) {
-        if (startup._tag === "Ready") {
+        if (DesktopState.PrimaryBackendStartup.$is("Ready")(startup)) {
           backendHasStarted = true;
           yield* Ref.set(failureRef, Option.none());
           yield* closeWhenMainReady;
           yield* rememberStartedVersion;
+
           return;
         }
-        if (startup._tag !== "Failing") return;
+
+        if (!DesktopState.PrimaryBackendStartup.$is("Failing")(startup)) return;
+
         if (Option.isSome(yield* Ref.get(failureRef))) return;
         const { _tag, ...failure } = startup;
         yield* Ref.set(failureRef, Option.some(failure));
         // The backend manager already logs each failure's reason.
         yield* logWarning("primary backend failing to start");
         yield* show();
+
         if (!(yield* Ref.getAndSet(checkedRef, true))) {
           yield* updates.check("startup-recovery").pipe(Effect.forkScoped);
         }

@@ -72,6 +72,7 @@ describe("Muse item presentation", () => {
         ],
       }),
     });
+
     expect(museToolPresentation(search)).toEqual({
       status: "completed",
       title: "web_search",
@@ -82,11 +83,13 @@ describe("Muse item presentation", () => {
         { snippet: "No link" },
       ],
     });
+
     const fetch = item({
       tool: "web_fetch",
       args: JSON.stringify({ url: "https://nodejs.org/en/about" }),
       visibleOutput: "About Node.js",
     });
+
     expect(museToolPresentation(fetch)).toMatchObject({
       type: "web_search",
       results: [{ url: "https://nodejs.org/en/about", snippet: "About Node.js" }],

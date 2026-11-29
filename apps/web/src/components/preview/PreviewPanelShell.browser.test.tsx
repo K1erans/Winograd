@@ -51,11 +51,13 @@ describe("PreviewPanelShell focus", () => {
   it("returns focus to the composer when the panel's content takes focus as it mounts", async () => {
     // A terminal surface focuses itself from its ref callback, before the shell's own ref attaches.
     const focusOnMount = (element: HTMLElement | null) => element?.focus();
+
     const panel = (present: boolean) => (
       <Workspace open present={present}>
         <div role="region" aria-label="Terminal" tabIndex={-1} ref={focusOnMount} />
       </Workspace>
     );
+
     await using screen = await render(panel(false));
     await userEvent.click(screen.getByRole("textbox", { name: "Message New thread" }));
     await screen.rerender(panel(true));
@@ -73,6 +75,7 @@ describe("PreviewPanelShell focus", () => {
         {createPortal(<button type="button">Add panel surface</button>, document.body)}
       </Workspace>
     );
+
     await using screen = await render(panel(false));
     await userEvent.click(screen.getByRole("textbox", { name: "Message New thread" }));
     await screen.rerender(panel(true));
@@ -102,6 +105,7 @@ describe("PreviewPanelShell focus", () => {
         </PreviewPanelShell>
       </div>
     );
+
     await using screen = await render(layout(false));
     await userEvent.click(screen.getByRole("button", { name: "Copy message" }));
     await screen.rerender(layout(true));
@@ -128,6 +132,7 @@ describe("PreviewPanelShell focus", () => {
         </PreviewPanelShell>
       </div>
     );
+
     await using screen = await render(layout(false, true));
     await userEvent.click(screen.getByRole("textbox", { name: "Terminal input" }));
     await screen.rerender(layout(true, true));

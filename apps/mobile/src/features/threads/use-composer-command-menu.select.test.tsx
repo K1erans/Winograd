@@ -3,17 +3,21 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+
 vi.mock("../../state/queries", () => ({
   useComposerPathSearch: () => ({ entries: [], isPending: false }),
   useComposerPullRequestSearch: () => ({ entries: [], isPending: false, error: null }),
   useThreadSearch: () => undefined,
 }));
+
 vi.mock("../../state/use-composer-drafts", () => ({
   getComposerDraftSnapshot: vi.fn(),
   setComposerDraftContext: vi.fn(),
   useComposerDraftSelection: () => null,
 }));
+
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
+
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
     providersValueAtom: vi.fn(),
@@ -24,10 +28,12 @@ vi.mock("../../state/server", () => ({
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 
 it("/model clears only its trigger and opens the model picker", async () => {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const onChangeDraftMessage = vi.fn();
   const onOpenModelPicker = vi.fn();
   let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
+
   function Probe() {
     menu = useComposerCommandMenu({
       draftMessage: "fix this /mod",
@@ -40,12 +46,14 @@ it("/model clears only its trigger and opens the model picker", async () => {
       onChangeDraftMessage,
       onOpenModelPicker,
     });
+
     return null;
   }
 
   const root = createRoot(document.createElement("div"));
   await act(async () => root.render(<Probe />));
   const model = menu?.items.find((item) => item.id === "cmd:model");
+
   if (!model) throw new Error("Expected /model in the slash menu");
   await act(async () => menu?.onSelect(model));
 
@@ -55,14 +63,20 @@ it("/model clears only its trigger and opens the model picker", async () => {
 });
 
 it("/ ranks a skill whose name matches exactly above skills that only mention it", async () => {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
   const skill = (name: string, description: string) => ({
     name,
     description,
     path: `/skills/${name}/SKILL.md`,
     enabled: true,
   });
-  const provider = {
+
+  // SAFETY: the command menu only reads the provider's instance, slash commands and skills.
+  const provider: NonNullable<
+    Parameters<typeof useComposerCommandMenu>[0]["selectedProviderStatus"]
+  > = {
     instanceId: "codex",
     driver: "codex",
     slashCommands: [],
@@ -71,10 +85,10 @@ it("/ ranks a skill whose name matches exactly above skills that only mention it
       skill("ship", "Open a pull request after review"),
       skill("review", "Review the current diff"),
     ],
-  } as unknown as NonNullable<
-    Parameters<typeof useComposerCommandMenu>[0]["selectedProviderStatus"]
-  >;
+  } as never;
+
   let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
+
   function Probe() {
     menu = useComposerCommandMenu({
       draftMessage: "/review",
@@ -87,6 +101,7 @@ it("/ ranks a skill whose name matches exactly above skills that only mention it
       onChangeDraftMessage: vi.fn(),
       onOpenModelPicker: vi.fn(),
     });
+
     return null;
   }
 

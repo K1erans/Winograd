@@ -36,17 +36,22 @@ export const layer = (
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const baseDir = yield* fileSystem
         .makeTempDirectoryScoped({ prefix: "t3-provider-host-" })
         .pipe(Effect.orDie);
+
       const stateDir = path.join(baseDir, "userdata");
       const providerStatusCacheDir = path.join(baseDir, "caches");
       const attachmentsDir = path.join(stateDir, "attachments");
+
       for (const directory of [stateDir, providerStatusCacheDir, attachmentsDir]) {
         yield* fileSystem.makeDirectory(directory, { recursive: true }).pipe(Effect.orDie);
       }
+
       const settings = yield* Ref.make(options.settings ?? DEFAULT_SERVER_SETTINGS);
       const credentials = new Map<string, Uint8Array>();
+
       const host = ProviderHost.ProviderHost.of({
         compatibility: options.compatibility ?? noCompatibilityPolicy,
         paths: {
@@ -69,6 +74,7 @@ export const layer = (
         credentials: Effect.fn("ProviderHost.credentials")(function (namespace, bindingId) {
           return Effect.sync(() => {
             const key = `${namespace}:${bindingId}`;
+
             return {
               binding: { owner: "t3" as const, key },
               get: Effect.sync(() => Option.fromUndefinedOr(credentials.get(key))),
@@ -78,6 +84,7 @@ export const layer = (
           });
         }),
       });
+
       return Context.make(ProviderHost.ProviderHost, host).pipe(
         Context.add(TestProviderHostSettings, {
           set: (next) => Ref.set(settings, next),

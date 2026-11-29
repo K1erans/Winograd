@@ -123,17 +123,20 @@ export const EnvironmentRequestInvalidReason = Schema.Literals([
   "speech_unavailable",
   "speech_busy",
 ]);
+
 export type EnvironmentRequestInvalidReason = typeof EnvironmentRequestInvalidReason.Type;
 
 export const EnvironmentAuthInvalidReason = Schema.Literals([
   "missing_credential",
   "invalid_credential",
 ]);
+
 export type EnvironmentAuthInvalidReason = typeof EnvironmentAuthInvalidReason.Type;
 
 export const EnvironmentOperationForbiddenReason = Schema.Literals([
   "current_session_revoke_not_allowed",
 ]);
+
 export type EnvironmentOperationForbiddenReason = typeof EnvironmentOperationForbiddenReason.Type;
 
 export const EnvironmentInternalErrorReason = Schema.Literals([
@@ -157,6 +160,7 @@ export const EnvironmentInternalErrorReason = Schema.Literals([
   "orchestration_thread_history_failed",
   "internal_error",
 ]);
+
 export type EnvironmentInternalErrorReason = typeof EnvironmentInternalErrorReason.Type;
 
 export class EnvironmentRequestInvalidError extends Schema.TaggedError<EnvironmentRequestInvalidError>()(
@@ -274,6 +278,7 @@ export class EnvironmentInternalError extends Schema.TaggedError<EnvironmentInte
 }
 
 export const EnvironmentResourceNotFoundReason = Schema.Literals(["thread_not_found"]);
+
 export type EnvironmentResourceNotFoundReason = typeof EnvironmentResourceNotFoundReason.Type;
 
 export class EnvironmentResourceNotFoundError extends Schema.TaggedError<EnvironmentResourceNotFoundError>()(
@@ -303,6 +308,7 @@ export const EnvironmentHttpCommonError = Schema.Union([
   EnvironmentInternalError,
   EnvironmentConnectApprovalPendingError,
 ]);
+
 export type EnvironmentHttpCommonError = typeof EnvironmentHttpCommonError.Type;
 
 const EnvironmentAuthenticationErrors = [
@@ -384,51 +390,60 @@ export class EnvironmentCloudEndpointUnavailableError extends Schema.TaggedError
     });
   }
 }
+
 const EnvironmentSessionCreationErrors = [
   EnvironmentAuthInvalidError,
   EnvironmentInternalError,
 ] as const;
+
 const EnvironmentTokenExchangeErrors = [
   EnvironmentRequestInvalidError,
   EnvironmentAuthInvalidError,
   EnvironmentConnectApprovalPendingError,
   EnvironmentInternalError,
 ] as const;
+
 const EnvironmentScopedOperationErrors = [
   EnvironmentScopeRequiredError,
   EnvironmentInternalError,
 ] as const;
+
 const EnvironmentPairingCredentialErrors = [
   EnvironmentRequestInvalidError,
   // The managed policy does not allow remote clients.
   EnvironmentHttpForbiddenError,
   ...EnvironmentScopedOperationErrors,
 ] as const;
+
 const EnvironmentSessionRevokeErrors = [
   EnvironmentScopeRequiredError,
   EnvironmentOperationForbiddenError,
   EnvironmentInternalError,
 ] as const;
+
 const EnvironmentProjectSnapshotErrors = [
   EnvironmentScopeRequiredError,
   EnvironmentInternalError,
 ] as const;
+
 const EnvironmentOrchestrationSnapshotErrors = [
   EnvironmentScopeRequiredError,
   EnvironmentInternalError,
 ] as const;
+
 const EnvironmentOrchestrationThreadSnapshotErrors = [
   EnvironmentScopeRequiredError,
   EnvironmentResourceNotFoundError,
   EnvironmentInternalError,
 ] as const;
+
 const EnvironmentProjectMutationErrors = [
   EnvironmentRequestInvalidError,
   EnvironmentScopeRequiredError,
   EnvironmentInternalError,
 ] as const;
 
-export interface EnvironmentSessionPrincipalShape {
+export interface EnvironmentSessionPrincipal {
   readonly sessionId: AuthSessionId;
   readonly subject: string;
   readonly method: ServerAuthSessionMethod;
@@ -439,7 +454,7 @@ export interface EnvironmentSessionPrincipalShape {
 
 export class EnvironmentAuthenticatedPrincipal extends Context.Service<
   EnvironmentAuthenticatedPrincipal,
-  EnvironmentSessionPrincipalShape
+  EnvironmentSessionPrincipal
 >()("@t3tools/contracts/environmentHttp/EnvironmentAuthenticatedPrincipal") {}
 
 export class EnvironmentAuthenticatedAuth extends HttpApiMiddleware.Service<
@@ -462,6 +477,7 @@ export const EnvironmentCloudRelayConfigResult = Schema.Struct({
   ok: Schema.Boolean,
   endpointRuntimeStatus: Schema.Unknown,
 });
+
 export type EnvironmentCloudRelayConfigResult = typeof EnvironmentCloudRelayConfigResult.Type;
 
 export const EnvironmentConnectReachabilityCause = Schema.Literals([
@@ -475,6 +491,7 @@ export const EnvironmentConnectReachabilityCause = Schema.Literals([
   "timeout",
   "unexpected_response",
 ]);
+
 export type EnvironmentConnectReachabilityCause = typeof EnvironmentConnectReachabilityCause.Type;
 
 /** Whether other devices can reach this environment through its T3 Connect tunnel. */
@@ -495,6 +512,7 @@ export const EnvironmentConnectReachability = Schema.Union([
     fix: Schema.String,
   }),
 ]);
+
 export type EnvironmentConnectReachability = typeof EnvironmentConnectReachability.Type;
 
 /** "Tunnel connected · 4 connections · QUIC" for a healthy check. */
@@ -502,6 +520,7 @@ export function formatConnectReachable(
   result: Extract<EnvironmentConnectReachability, { status: "reachable" }>,
 ): string {
   const count = result.readyConnections;
+
   return [
     "Tunnel connected",
     ...(count === null ? [] : [`${count} connection${count === 1 ? "" : "s"}`]),
@@ -524,6 +543,7 @@ export const T3_CONNECT_TROUBLESHOOTING_SECTIONS = [
   "the-host-runs-an-older-t3-code",
   "t3-connect-returned-an-error",
 ] as const;
+
 export type T3ConnectTroubleshootingSection = (typeof T3_CONNECT_TROUBLESHOOTING_SECTIONS)[number];
 
 /** Clients, the CLI, and server logs link here as "More info". */
@@ -563,27 +583,32 @@ export const EnvironmentCloudLinkStateResult = Schema.Struct({
   /** Whether this is the desktop app's own session, which may link from where it is. */
   linkableHere: Schema.optional(Schema.Boolean),
 });
+
 export type EnvironmentCloudLinkStateResult = typeof EnvironmentCloudLinkStateResult.Type;
 
 export const EnvironmentCloudPreferencesRequest = Schema.Struct({
   publishAgentActivity: Schema.Boolean,
   holdWebhooksWhileOffline: Schema.optional(Schema.Boolean),
 });
+
 export type EnvironmentCloudPreferencesRequest = typeof EnvironmentCloudPreferencesRequest.Type;
 
 export const AuthPairingLinkRevokeResult = Schema.Struct({
   revoked: Schema.Boolean,
 });
+
 export type AuthPairingLinkRevokeResult = typeof AuthPairingLinkRevokeResult.Type;
 
 export const AuthClientSessionRevokeResult = Schema.Struct({
   revoked: Schema.Boolean,
 });
+
 export type AuthClientSessionRevokeResult = typeof AuthClientSessionRevokeResult.Type;
 
 export const AuthOtherClientSessionsRevokeResult = Schema.Struct({
   revokedCount: Schema.Number,
 });
+
 export type AuthOtherClientSessionsRevokeResult = typeof AuthOtherClientSessionsRevokeResult.Type;
 
 class EnvironmentMetadataHttpApi extends HttpApiGroup.make("metadata").add(
@@ -1084,13 +1109,16 @@ const WebhookParams = Schema.Struct({
   hookId: TrimmedNonEmptyString,
   token: TrimmedNonEmptyString,
 });
+
 const WebhookAccepted = Schema.Struct({ deliveryId: TrimmedNonEmptyString }).pipe(
   HttpApiSchema.status(202),
 );
+
 const webhookEndpoint = {
   params: WebhookParams,
   success: WebhookAccepted,
 } as const;
+
 const WEBHOOK_PATH = "/api/hooks/:hookId/:token";
 
 class EnvironmentWebhooksHttpApi extends HttpApiGroup.make("webhooks")

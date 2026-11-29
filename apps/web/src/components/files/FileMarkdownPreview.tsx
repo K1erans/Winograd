@@ -21,6 +21,7 @@ export function FileMarkdownPreview(props: {
     props.relativePath.lastIndexOf("/"),
     props.relativePath.lastIndexOf("\\"),
   );
+
   const imageBaseDir =
     lastSeparator >= 0
       ? resolvePathLinkTarget(props.relativePath.slice(0, lastSeparator + 1), props.cwd)

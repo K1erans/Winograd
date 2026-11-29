@@ -52,6 +52,7 @@ export function ThreadTitleInstructionsSettings() {
           }
           onBlur={(event) => {
             const value = event.target.value.trim();
+
             if (edited.current && (mixed || value !== settings.threadTitleInstructions))
               updateSettings({ threadTitleInstructions: value });
             edited.current = false;

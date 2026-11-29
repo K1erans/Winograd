@@ -26,6 +26,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type AssetCreateUrlInput,
   type AssetCreateUrlResult,
+  AssetResource,
   type ChatFileAttachment,
   type CommandId,
   type EnvironmentId,
@@ -109,8 +110,10 @@ import {
   resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,
 } from "../providerInstances";
+import { Predicate } from "effect";
 
 type ThreadProjection = EnvironmentThread["projection"];
+
 type ThreadStructureRow = ThreadStructure["visibleTurnItems"][number];
 
 export const LAST_INVOKED_SCRIPT_BY_PROJECT_KEY = "t3code:last-invoked-script-by-project";
@@ -129,7 +132,9 @@ export function agentControlledBrowserCloseConfirmation(
       surface.resourceId !== null &&
       desktopByTabId[surface.resourceId]?.controller === "agent",
   ).length;
+
   if (activeBrowserCount === 0) return null;
+
   if (activeBrowserCount === 1) {
     return [
       resolve(msg("Close browser while the agent is using it?")),
@@ -140,6 +145,7 @@ export function agentControlledBrowserCloseConfirmation(
       ),
     ].join("\n");
   }
+
   return [
     resolve(
       msg(
@@ -160,12 +166,14 @@ export function shouldRenderPreviewMiniPlayer(
   renderedRightPanelSurface: RightPanelSurface | null,
 ): boolean {
   if (source === null) return false;
+
   if (source.kind === "browser") {
     return !(
       renderedRightPanelSurface?.kind === "preview" &&
       renderedRightPanelSurface.resourceId === source.tabId
     );
   }
+
   return !(
     renderedRightPanelSurface?.kind === "device" &&
     renderedRightPanelSurface.target?.hostId === source.hostId &&
@@ -193,8 +201,10 @@ export function observeProactivePanelUserChoice(
   input: { threadKey: string; runningTurnId: RunId | null; userActionRevision: number },
 ): ProactivePanelObservation {
   const sameThread = previous?.threadKey === input.threadKey;
+
   const newTurn =
     sameThread && input.runningTurnId !== null && input.runningTurnId !== previous.userActionTurnId;
+
   return {
     threadKey: input.threadKey,
     runningTurnId: sameThread ? previous.runningTurnId : undefined,
@@ -212,6 +222,7 @@ export function shouldRetargetThreadPullRequestPanel(
 ): boolean {
   if (previous === null || current === null || surface?.kind !== "pull-request") return false;
   const previousRepository = previous.repository.toLowerCase();
+
   return (
     (previous.projectId !== current.projectId ||
       previousRepository !== current.repository.toLowerCase() ||
@@ -244,7 +255,9 @@ export function resolveProactiveTurnDiffAction(input: {
   // A turn that changed tracked repositories has a diff whatever the thread's own folder is.
   if (input.checkpoint?.repositories === undefined) {
     if (input.checkpoint === undefined || input.checkpoint.status === "missing") return "defer";
+
     if (input.isGitRepo === undefined) return "defer";
+
     if (
       !input.isGitRepo ||
       input.checkpoint.status !== "ready" ||
@@ -253,7 +266,9 @@ export function resolveProactiveTurnDiffAction(input: {
       return "ignore";
     }
   }
+
   const { totals } = turnChanges(input.checkpoint);
+
   return totals.count >= 3 || totals.additions + totals.deletions >= 50 ? "open" : "ignore";
 }
 
@@ -296,6 +311,7 @@ export function shouldReleaseTimelineAnchorForToolActivity(input: {
     }
 
     const entry = timelineEntry.entry;
+
     return (
       entry.tone === "tool" ||
       entry.itemType !== undefined ||
@@ -317,6 +333,7 @@ export function resolveWorktreeSetupProgress(input: {
   const latest = input.latest?.threadId === input.threadId ? input.latest : null;
   const held = input.held?.threadId === input.threadId ? input.held : null;
   const snapshot = latest && (!held || latest.sequence >= held.sequence) ? latest : held;
+
   return {
     snapshot,
     isPreparingWorktree:
@@ -337,9 +354,11 @@ export function resolveDraftHeroState(input: {
   if (input.hasWorktreeSetupCard) {
     return false;
   }
+
   if (input.backgroundSubmissionPending) {
     return true;
   }
+
   return (
     input.isLocalDraftThread &&
     !input.hasTimelineEntries &&
@@ -355,6 +374,7 @@ export type HeldThreadTimeline<T extends readonly unknown[]> = {
 };
 
 const MAX_REMEMBERED_THREAD_TIMELINES = 16;
+const AttachmentAssetResource = AssetResource.members[3];
 
 let rememberedThreadTimelines = new Map<string, HeldThreadTimeline<readonly unknown[]>>();
 let rememberedThreadTimelineOrder: string[] = [];
@@ -363,13 +383,16 @@ function rememberThreadTimelineEntries(held: HeldThreadTimeline<readonly unknown
   if (held.threadKey === null) {
     return;
   }
+
   rememberedThreadTimelines.set(held.threadKey, held);
   rememberedThreadTimelineOrder = [
     ...rememberedThreadTimelineOrder.filter((key) => key !== held.threadKey),
     held.threadKey,
   ];
+
   while (rememberedThreadTimelineOrder.length > MAX_REMEMBERED_THREAD_TIMELINES) {
     const evicted = rememberedThreadTimelineOrder.shift();
+
     if (evicted !== undefined) {
       rememberedThreadTimelines.delete(evicted);
     }
@@ -382,6 +405,7 @@ export function rememberReadyThreadTimeline<T extends readonly unknown[]>(
   if (held.threadKey === null || held.entries.length === 0) {
     return;
   }
+
   rememberThreadTimelineEntries(held);
 }
 
@@ -391,6 +415,8 @@ export function peekRememberedThreadTimeline<T extends readonly unknown[]>(
   if (threadKey === null) {
     return null;
   }
+
+  // SAFETY: a thread key's entries are remembered and peeked by the same timeline with one T.
   return (rememberedThreadTimelines.get(threadKey)?.entries as T | undefined) ?? null;
 }
 
@@ -411,6 +437,7 @@ export function resolveThreadSwitchTimeline<T extends readonly unknown[]>(input:
 
   const rememberedForActive =
     input.rememberedForActive ?? peekRememberedThreadTimeline<T>(input.activeThreadKey);
+
   if (input.loading && rememberedForActive !== null && rememberedForActive.length > 0) {
     return rememberedForActive;
   }
@@ -418,9 +445,9 @@ export function resolveThreadSwitchTimeline<T extends readonly unknown[]>(input:
   return input.nextEntries;
 }
 
-export function startNewThreadForProject(
+export function startNewThreadForProject<R>(
   projectRef: ScopedProjectRef | null,
-  handleNewThread: (projectRef: ScopedProjectRef) => Promise<unknown>,
+  handleNewThread: (projectRef: ScopedProjectRef) => Promise<R>,
 ): boolean {
   if (projectRef === null) return false;
   void handleNewThread(projectRef);
@@ -428,31 +455,44 @@ export function startNewThreadForProject(
   return true;
 }
 
+type ThreadMetadataUpdateForNextTurn = {
+  modelSelection?: ModelSelection;
+  branch?: string;
+  worktreePath?: null;
+};
+
 export function resolveThreadMetadataUpdateForNextTurn(input: {
   currentModelSelection: ModelSelection;
   nextModelSelection?: ModelSelection;
   currentBranch: string | null;
   nextBranch?: string;
-}): {
-  modelSelection?: ModelSelection;
-  branch?: string;
-  worktreePath?: null;
-} | null {
+}): ThreadMetadataUpdateForNextTurn | null {
   const nextModelSelection = input.nextModelSelection;
+
   const modelSelectionChanged =
     nextModelSelection !== undefined &&
     (nextModelSelection.model !== input.currentModelSelection.model ||
       nextModelSelection.instanceId !== input.currentModelSelection.instanceId ||
       JSON.stringify(nextModelSelection.options ?? null) !==
         JSON.stringify(input.currentModelSelection.options ?? null));
-  const branchChanged = input.nextBranch !== undefined && input.nextBranch !== input.currentBranch;
+
+  const nextBranch = input.nextBranch;
+  const branchChanged = nextBranch !== undefined && nextBranch !== input.currentBranch;
+
   if (!modelSelectionChanged && !branchChanged) {
     return null;
   }
-  return {
-    ...(modelSelectionChanged ? { modelSelection: nextModelSelection } : {}),
-    ...(branchChanged ? { branch: input.nextBranch, worktreePath: null } : {}),
-  };
+
+  const update: ThreadMetadataUpdateForNextTurn = {};
+
+  if (modelSelectionChanged) update.modelSelection = nextModelSelection;
+
+  if (branchChanged) {
+    update.branch = nextBranch;
+    update.worktreePath = null;
+  }
+
+  return update;
 }
 
 export function buildLocalDraftThread(
@@ -462,6 +502,7 @@ export function buildLocalDraftThread(
   resolve: MessageResolver = m,
 ): Thread {
   const timestamp = DateTime.makeUnsafe(draftThread.createdAt);
+
   return presentThreadShell(draftThread.environmentId, {
     id: threadId,
     projectId: draftThread.projectId,
@@ -504,26 +545,31 @@ export function resolveComposerProviderSelection(input: {
   const requestedInstanceId = input.candidateInstanceIds.find(
     (candidate) => candidate != null && candidate !== NO_PROVIDER_MODEL_SELECTION.instanceId,
   );
+
   const requestedDriverKind =
     input.lockedProvider ??
     input.entries.find((entry) => entry.instanceId === requestedInstanceId)?.driverKind ??
     input.entries[0]?.driverKind ??
     ProviderDriverKind.make("unconfigured");
+
   const lockedContinuationGroupKey = input.lockedProvider
     ? (input.entries.find((entry) => entry.instanceId === input.lockedInstanceId)
         ?.continuationGroupKey ?? null)
     : null;
+
   // Missing metadata must not move Antigravity history into another Google profile.
   const requiresExactInstance =
     input.lockedProvider === "antigravity" &&
     input.lockedInstanceId != null &&
     lockedContinuationGroupKey === null;
+
   const compatibleEntries = input.entries.filter(
     (entry) =>
       (!input.lockedProvider || entry.driverKind === input.lockedProvider) &&
       (!lockedContinuationGroupKey || entry.continuationGroupKey === lockedContinuationGroupKey) &&
       (!requiresExactInstance || entry.instanceId === input.lockedInstanceId),
   );
+
   const selectedProviderEntry =
     input.candidateInstanceIds
       .map((candidate) =>
@@ -537,11 +583,13 @@ export function resolveComposerProviderSelection(input: {
       undefined,
     ) ??
     resolveSelectableProviderInstanceEntry(compatibleEntries, undefined);
+
   const unavailableProviderInstanceId = selectedProviderEntry
     ? undefined
     : input.lockedProvider
       ? (input.lockedInstanceId ?? requestedInstanceId)
       : requestedInstanceId;
+
   return {
     selectedProviderEntry,
     requestedInstanceId,
@@ -560,18 +608,25 @@ export function getAntigravitySendBlockReason(
   resolve: MessageResolver = m,
 ): string | null {
   if (provider?.driver !== "antigravity") return null;
+
   if (!provider.installed) {
     return resolve(msg("Install Antigravity in provider settings before sending."));
   }
+
   if (provider.auth.status === "unauthenticated") {
     return resolve(msg("Sign in to Antigravity in provider settings before sending."));
   }
+
   const slug = model.trim();
+
   if (slug.length === 0) return resolve(msg("Choose an Antigravity model before sending."));
+
   if (provider.auth.status === "unknown") return null;
+
   if (provider.models.length === 0) {
     return resolve(msg("Refresh Antigravity models in provider settings before sending."));
   }
+
   if (
     provider.status === "ready" &&
     slug !== ANTIGRAVITY_DEFAULT_MODEL &&
@@ -579,6 +634,7 @@ export function getAntigravitySendBlockReason(
   ) {
     return resolve(msg("That Antigravity model is no longer available. Choose another model."));
   }
+
   return null;
 }
 
@@ -590,13 +646,16 @@ export function reconcileMountedTerminalThreadIds(input: {
   maxHiddenThreadCount?: number;
 }): string[] {
   const openThreadIdSet = new Set(input.openThreadIds);
+
   const hiddenThreadIds = input.currentThreadIds.filter(
     (threadId) => threadId !== input.activeThreadId && openThreadIdSet.has(threadId),
   );
+
   const maxHiddenThreadCount = Math.max(
     0,
     input.maxHiddenThreadCount ?? MAX_HIDDEN_MOUNTED_TERMINAL_THREADS,
   );
+
   const nextThreadIds =
     hiddenThreadIds.length > maxHiddenThreadCount
       ? hiddenThreadIds.slice(-maxHiddenThreadCount)
@@ -620,7 +679,9 @@ export function resolveTerminalWorktreePath(input: {
   threadWorktreePath: string | null;
 }): string | null {
   if (input.launchContext !== null) return input.launchContext.worktreePath;
+
   if (input.summary !== null) return input.summary.worktreePath;
+
   return input.threadWorktreePath;
 }
 
@@ -634,20 +695,26 @@ export async function resolveFileAttachmentUrl(input: {
   }) => Promise<AtomCommandResult<AssetCreateUrlResult, unknown>>;
 }): Promise<string> {
   const { attachment } = input;
+
   const result = await input.createAssetUrl({
     environmentId: input.environmentId,
     input: {
-      resource: {
-        _tag: "attachment",
-        attachmentId: attachment.id,
-        fileName: attachment.name,
-        mimeType: videoMimeType(attachment) ?? attachment.mimeType,
-      },
+      resource: AttachmentAssetResource.make(
+        {
+          attachmentId: attachment.id,
+          fileName: attachment.name,
+          mimeType: videoMimeType(attachment) ?? attachment.mimeType,
+        },
+        { disableChecks: true },
+      ),
     },
   });
-  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+
+  if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
   const url = resolveAssetUrl(input.httpBaseUrl, result.value.relativeUrl);
+
   if (url === null) throw new Error(m(msg("The environment returned an invalid attachment URL.")));
+
   return url;
 }
 
@@ -662,28 +729,37 @@ export async function prepareRevertedMessageAttachments(input: {
       if (attachment.type !== "image" && attachment.type !== "file") {
         throw new Error(m(msg("This message has an attachment that cannot be restored.")));
       }
+
       const result = await input.createAssetUrl({
         environmentId: input.environmentId,
         input: {
-          resource: {
-            _tag: "attachment",
-            attachmentId: attachment.id,
-            fileName: attachment.name,
-            mimeType: attachment.mimeType,
-          },
+          resource: AttachmentAssetResource.make(
+            {
+              attachmentId: attachment.id,
+              fileName: attachment.name,
+              mimeType: attachment.mimeType,
+            },
+            { disableChecks: true },
+          ),
         },
       });
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+
+      if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
       const url = resolveAssetUrl(input.httpBaseUrl, result.value.relativeUrl);
+
       if (url === null)
         throw new Error(m(msg("The environment returned an invalid attachment URL.")));
       const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+
       if (!response.ok)
         throw new Error(m(msg("Could not restore attachment: {name}", { name: attachment.name })));
+
       const file = new File([await response.blob()], attachment.name, {
         type: attachment.mimeType,
       });
+
       if (attachment.type === "image") await readComposerImageBytes(file);
+
       return file;
     }),
   );
@@ -704,12 +780,16 @@ export function collectUserMessageBlobPreviewUrls(message: ChatMessage): string[
   if (message.role !== "user" || !message.attachments) {
     return [];
   }
+
   const previewUrls: string[] = [];
+
   for (const attachment of message.attachments) {
     if (!isImageAttachment(attachment)) continue;
+
     if (!attachment.previewUrl || !attachment.previewUrl.startsWith("blob:")) continue;
     previewUrls.push(attachment.previewUrl);
   }
+
   return previewUrls;
 }
 
@@ -717,16 +797,18 @@ export { readFileAsDataUrl } from "../lib/imageCompression";
 
 export { resolveSendEnvMode } from "@t3tools/shared/projectSettings";
 
-export function resolveBackgroundDraftWorkspaceOptions(input: {
-  envMode: DraftThreadEnvMode;
-  branch: string | null;
-  startFromOrigin: boolean;
-}): {
+type BackgroundDraftWorkspaceOptions = {
   envMode: DraftThreadEnvMode;
   branch: string | null;
   worktreePath: null;
   startFromOrigin: boolean;
-} {
+};
+
+export function resolveBackgroundDraftWorkspaceOptions(input: {
+  envMode: DraftThreadEnvMode;
+  branch: string | null;
+  startFromOrigin: boolean;
+}): BackgroundDraftWorkspaceOptions {
   return {
     envMode: input.envMode,
     branch: input.branch,
@@ -741,6 +823,7 @@ export function cloneComposerImageForRetry(
   if (typeof URL === "undefined" || !image.previewUrl.startsWith("blob:")) {
     return image;
   }
+
   try {
     return {
       ...image,
@@ -751,23 +834,28 @@ export function cloneComposerImageForRetry(
   }
 }
 
+type ComposerSendState = {
+  trimmedPrompt: string;
+  sendableTerminalContexts: TerminalContextDraft[];
+  expiredTerminalContextCount: number;
+  hasSendableContent: boolean;
+};
+
 export function deriveComposerSendState(options: {
   prompt: string;
   imageCount: number;
   existingAttachmentCount?: number;
   terminalContexts: ReadonlyArray<TerminalContextDraft>;
   elementContextCount?: number;
-}): {
-  trimmedPrompt: string;
-  sendableTerminalContexts: TerminalContextDraft[];
-  expiredTerminalContextCount: number;
-  hasSendableContent: boolean;
-} {
+}): ComposerSendState {
   const trimmedPrompt = stripInlineContextReferences(options.prompt).trim();
   const sendableTerminalContexts = filterTerminalContextsWithText(options.terminalContexts);
+
   const expiredTerminalContextCount =
     options.terminalContexts.length - sendableTerminalContexts.length;
+
   const elementContextCount = options.elementContextCount ?? 0;
+
   return {
     trimmedPrompt,
     sendableTerminalContexts,
@@ -781,12 +869,15 @@ export function deriveComposerSendState(options: {
   };
 }
 
+type ToastCopy = { title: string; description: string };
+
 export function buildExpiredTerminalContextToastCopy(
   expiredTerminalContextCount: number,
   variant: "omitted" | "empty",
   resolve: MessageResolver = m,
-): { title: string; description: string } {
+): ToastCopy {
   const count = Math.max(1, Math.floor(expiredTerminalContextCount));
+
   if (variant === "empty") {
     return {
       title: resolve(
@@ -803,6 +894,7 @@ export function buildExpiredTerminalContextToastCopy(
       ),
     };
   }
+
   return {
     title: resolve(
       msg(
@@ -826,6 +918,7 @@ export function branchMismatchKey(
   if (!threadId || !mismatch) {
     return null;
   }
+
   return `${threadId}:${mismatch.threadBranch}:${mismatch.currentBranch}`;
 }
 
@@ -839,6 +932,7 @@ export function shouldShowBranchMismatchBanner(input: {
   if (!input.hasMismatch || input.isDismissed) {
     return false;
   }
+
   return input.composerHasContent || input.wasShownForCurrentMismatch;
 }
 
@@ -886,21 +980,28 @@ export function deriveLockedProvider(input: {
   if (!threadHasStarted(input.thread)) {
     return null;
   }
+
   const sessionProvider = input.thread?.runtime?.providerName ?? null;
+
   if (sessionProvider && isProviderDriverKind(sessionProvider)) {
     return sessionProvider;
   }
+
   // Missing catalog entries must not switch a started thread's driver.
   const threadProvider =
     input.providers.find((provider) => provider.instanceId === input.threadProvider)?.driver ??
     input.threadProvider;
+
   const selectedProvider =
     input.providers.find((provider) => provider.instanceId === input.selectedProvider)?.driver ??
     input.selectedProvider;
+
   const narrowedThreadProvider =
     threadProvider && isProviderDriverKind(threadProvider) ? threadProvider : null;
+
   const narrowedSelectedProvider =
     selectedProvider && isProviderDriverKind(selectedProvider) ? selectedProvider : null;
+
   return narrowedThreadProvider ?? narrowedSelectedProvider ?? null;
 }
 
@@ -917,16 +1018,19 @@ export function getStartedThreadModelChangeBlockReason(
   if (!input.hasStartedSession) {
     return null;
   }
+
   const currentModelSelection = {
     ...input.currentModelSelection,
     instanceId: input.currentProviderInstanceId ?? input.currentModelSelection.instanceId,
   };
+
   if (
     currentModelSelection.instanceId === input.nextModelSelection.instanceId ||
     input.supportsProviderSwitchingViaHandoff === true
   ) {
     return null;
   }
+
   return {
     title: resolve(msg("Start a new chat to switch providers")),
     description: resolve(
@@ -946,10 +1050,13 @@ export async function waitForRevertedMessage(
   const readProjection = () => Option.getOrNull(appAtomRegistry.get(threadAtom).data);
   const initial = readProjection();
   const providerThreadId = initial?.thread.activeProviderThreadId;
+
   const initialProviderThread = initial?.providerThreads.find(
     (providerThread) => providerThread.id === providerThreadId,
   );
+
   const initialProviderThreadIds = new Set(initial?.providerThreads.map((thread) => thread.id));
+
   // Paging can omit the source run. Rollback commits the entire settled suffix atomically.
   const witness = initial?.runs.reduce<(typeof initial.runs)[number] | undefined>((latest, run) => {
     if (
@@ -960,33 +1067,44 @@ export async function waitForRevertedMessage(
         run.status !== "cancelled")
     )
       return latest;
+
     return latest === undefined || run.ordinal > latest.ordinal ? run : latest;
   }, undefined);
+
   if (witness === undefined) {
     throw new Error(m(msg("The thread has changed. Select a message to rewind again.")));
   }
+
   return new Promise<ReadonlyArray<string>>((resolve, reject) => {
     let settled = false;
     let accepted = false;
     let unsubscribe = () => {};
     let timeout: ReturnType<typeof globalThis.setTimeout> | undefined;
-    const finish = (error?: unknown) => {
+
+    const finish = (cause?: unknown) => {
       if (settled) return;
       settled = true;
+
       if (timeout !== undefined) globalThis.clearTimeout(timeout);
       unsubscribe();
-      if (error !== undefined) return reject(error);
+
+      if (cause !== undefined) return reject(cause);
       const unrestored = readProjection()?.thread.rollbackUnrestored;
       resolve(unrestored?.requestId === requestId ? unrestored.repositories : []);
     };
+
     const inspect = () => {
       const thread = readProjection();
+
       if (!thread) return;
       const failure = thread.thread.rollbackFailure;
+
       if (failure?.requestId === requestId) {
         finish(new Error(failure.message));
+
         return;
       }
+
       if (
         accepted &&
         thread.providerThreads.some(
@@ -1004,6 +1122,7 @@ export async function waitForRevertedMessage(
       )
         finish();
     };
+
     unsubscribe = appAtomRegistry.subscribe(threadAtom, inspect);
     timeout = globalThis.setTimeout(() => {
       finish(new Error(m(msg("Timed out waiting for the thread to rewind."))));
@@ -1042,6 +1161,7 @@ export function createLocalDispatchSnapshot(
   const environmentId = options?.environmentId ?? activeThread?.environmentId;
   const latestRun = activeThread?.latestRun ?? null;
   const runtime = activeThread?.runtime ?? null;
+
   return {
     startedAt: new Date(
       environmentId === undefined ? Date.now() : toServerClock(environmentId, Date.now()),
@@ -1102,11 +1222,14 @@ export function hasServerAcknowledgedLocalDispatch(input: {
   if (!input.localDispatch) {
     return false;
   }
+
   if (input.hasPendingApproval || input.hasPendingUserInput || Boolean(input.threadError)) {
     return true;
   }
+
   const latestUserMessageChanged =
     input.localDispatch.latestUserMessageId !== (input.latestUserMessageId ?? null);
+
   if (input.phase === "connecting" || derivePhase(input.runtime ?? null) === "connecting") {
     // A message queued behind other work, such as an idle compaction the shell hides, has landed.
     return input.runtime?.status === "queued" && latestUserMessageChanged;
@@ -1114,6 +1237,7 @@ export function hasServerAcknowledgedLocalDispatch(input: {
 
   const latestRun = input.latestRun ?? null;
   const runtime = input.runtime ?? null;
+
   const latestRunChanged =
     input.localDispatch.latestRunId !== (latestRun?.runId ?? null) ||
     input.localDispatch.latestRunRequestedAt !== (latestRun?.requestedAt ?? null) ||
@@ -1124,12 +1248,15 @@ export function hasServerAcknowledgedLocalDispatch(input: {
     if (latestUserMessageChanged) {
       return true;
     }
+
     if (!latestRunChanged) {
       return false;
     }
+
     if (latestRun?.startedAt === null || latestRun === null) {
       return false;
     }
+
     if (
       runtime?.activeRunId !== null &&
       runtime?.activeRunId !== undefined &&
@@ -1137,6 +1264,7 @@ export function hasServerAcknowledgedLocalDispatch(input: {
     ) {
       return false;
     }
+
     return true;
   }
 
@@ -1158,7 +1286,9 @@ export function shouldRefocusComposerOnWindowFocus(
   selection: Pick<Selection, "isCollapsed"> | null,
 ): boolean {
   if (selection !== null && !selection.isCollapsed) return false;
+
   if (activeElement === null || activeElement.tagName === "BODY") return true;
+
   if (
     activeElement.tagName === "INPUT" ||
     activeElement.tagName === "TEXTAREA" ||
@@ -1170,6 +1300,7 @@ export function shouldRefocusComposerOnWindowFocus(
   ) {
     return false;
   }
+
   return (
     activeElement.closest(
       '[data-workspace-keyboard-focus], [data-sidebar-row]:focus-visible, [role="dialog"], [role="alertdialog"], [role="application"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-terminal-owner], [aria-keyshortcuts]',
@@ -1178,6 +1309,11 @@ export function shouldRefocusComposerOnWindowFocus(
 }
 
 /** Includes the annotation screenshot only within the attachment cap; exceeding it rejects the whole turn. */
+type MergedDirectPreviewAnnotation = {
+  readonly images: ReadonlyArray<ComposerImageAttachment>;
+  readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
+};
+
 export function mergeDirectPreviewAnnotation(input: {
   readonly images: ReadonlyArray<ComposerImageAttachment>;
   readonly fileCount: number;
@@ -1188,19 +1324,21 @@ export function mergeDirectPreviewAnnotation(input: {
         readonly image: ComposerImageAttachment | null;
       }
     | undefined;
-}): {
-  readonly images: ReadonlyArray<ComposerImageAttachment>;
-  readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
-} {
+}): MergedDirectPreviewAnnotation {
   const { direct } = input;
+
   if (!direct) return { images: input.images, previewAnnotations: input.previewAnnotations };
+
   const imageAlreadyAttached =
     direct.image !== null && input.images.some((image) => image.id === direct.image?.id);
+
   const imageAppended =
     direct.image !== null &&
     !imageAlreadyAttached &&
     input.images.length + input.fileCount < PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
+
   const images = direct.image && imageAppended ? [...input.images, direct.image] : input.images;
+
   const previewAnnotations = input.previewAnnotations.some(
     (annotation) => annotation.id === direct.annotation.id,
   )
@@ -1215,6 +1353,7 @@ export function mergeDirectPreviewAnnotation(input: {
               : null,
         },
       ];
+
   return { images, previewAnnotations };
 }
 
@@ -1229,11 +1368,13 @@ export function formatOutgoingPrompt(params: {
 }): string {
   const caps = getProviderModelCapabilities(params.models, params.model, params.provider);
   const promptEffort = resolvePromptInjectedEffort(caps, params.effort);
+
   return applyClaudePromptEffortPrefix(params.text, promptEffort);
 }
 
 export function isCompactCommandMessage(message: ChatMessage): boolean {
   const text = message.text.trim().toLowerCase();
+
   return message.role === "user" && text === "/compact" && !message.attachments?.length;
 }
 
@@ -1245,8 +1386,8 @@ export type LocalThreadErrorEntry = {
   readonly at: number;
 };
 
-export function chatActionErrorMessage(error: unknown, resolve: MessageResolver = m): string {
-  return thrownErrorMessage(error, resolve) ?? resolve(msg("An error occurred."));
+export function chatActionErrorMessage(cause: unknown, resolve: MessageResolver = m): string {
+  return thrownErrorMessage(cause, resolve) ?? resolve(msg("An error occurred."));
 }
 
 /** A local copy of the runtime's error shares the runtime's key, so one dismissal covers both. */
@@ -1261,6 +1402,14 @@ function threadErrorIsServerRuntime(input: {
   );
 }
 
+type ThreadErrorBanner = {
+  readonly threadError: string | null;
+  readonly sessionDismissal: {
+    readonly error: string;
+    readonly source: string | null;
+  } | null;
+};
+
 // Only server runtime errors get a session dismissal: they persist in projections across
 // remounts. Local and draft errors are cleared on dismiss, so a repeat shows again.
 export function resolveThreadErrorBanner(input: {
@@ -1269,16 +1418,11 @@ export function resolveThreadErrorBanner(input: {
   readonly localDraftError: string | null;
   readonly runtimeError: string | null;
   readonly runtimeErrorSource: string | null;
-}): {
-  readonly threadError: string | null;
-  readonly sessionDismissal: {
-    readonly error: string;
-    readonly source: string | null;
-  } | null;
-} {
+}): ThreadErrorBanner {
   const threadError = input.isServerThread
     ? (input.localServerError ?? input.runtimeError ?? null)
     : input.localDraftError;
+
   if (
     threadError === null ||
     !threadErrorIsServerRuntime({
@@ -1289,6 +1433,7 @@ export function resolveThreadErrorBanner(input: {
   ) {
     return { threadError, sessionDismissal: null };
   }
+
   return {
     threadError,
     sessionDismissal: {
@@ -1310,7 +1455,7 @@ export function releaseChatTimelineAnchor<T extends { readonly messageId: Messag
 // (see useStableCallback), while still acting on the render that made them.
 
 /** Records a thread error in local state, keyed by the route the making render saw. */
-export function makeThreadErrorSetter(input: {
+export function createThreadErrorSetter(input: {
   readonly routeThreadRef: ScopedThreadRef;
   readonly routeThreadKey: string;
   readonly draftId: DraftId | null;
@@ -1327,6 +1472,7 @@ export function makeThreadErrorSetter(input: {
     const nextError = sanitizeThreadErrorMessage(error);
     const nextEntry: LocalThreadErrorEntry = { message: nextError, at: Date.now() };
     const { routeThreadRef, serverThreadRef } = input;
+
     if (
       serverThreadRef &&
       targetThreadId === routeThreadRef.threadId &&
@@ -1337,15 +1483,19 @@ export function makeThreadErrorSetter(input: {
         if ((existing[input.routeThreadKey]?.message ?? null) === nextError) {
           return existing;
         }
+
         return { ...existing, [input.routeThreadKey]: nextEntry };
       });
+
       return;
     }
+
     const localDraftErrorKey = input.draftId ?? targetThreadId;
     input.setLocalDraftErrorsByDraftId((existing) => {
       if ((existing[localDraftErrorKey]?.message ?? null) === nextError) {
         return existing;
       }
+
       return { ...existing, [localDraftErrorKey]: nextEntry };
     });
   };
@@ -1361,10 +1511,12 @@ export function makeModelDisabledReason(
 ) {
   return (instanceId: ProviderInstanceId, model: string): string | null => {
     if (!context) return null;
+
     const reason = getStartedThreadModelChangeBlockReason(
       { ...context, nextModelSelection: { instanceId, model } },
       resolve,
     );
+
     return reason
       ? resolve(
           msg("{reason} Start a new thread to use this model.", { reason: reason.description }),
@@ -1397,6 +1549,7 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
   const images = [...contents.images];
   const files = [...contents.files];
   const terminalContexts = [...contents.sendableTerminalContexts];
+
   const messageText = contents.terminalContexts
     .filter((context) => !terminalContexts.includes(context))
     .reduce(
@@ -1405,6 +1558,7 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
       contents.prompt,
     )
     .trim();
+
   return {
     images,
     files,
@@ -1465,8 +1619,10 @@ export function planComposerTurn(input: {
 }) {
   const isFirstMessage =
     !input.sendQueuesBehindSetup && (!input.isServerThread || input.activeMessageCount === 0);
+
   const shouldCreateWorktree =
     isFirstMessage && input.sendEnvMode === "worktree" && !input.worktreePath;
+
   // A stale Claude session compacts before this message so the turn does not re-read the
   // old history. The message queues behind the /compact run, since steering into it is
   // rejected.
@@ -1475,10 +1631,12 @@ export function planComposerTurn(input: {
     input.resumeCompactionTokens !== null &&
     !input.keepFullHistory &&
     !COMPACT_COMMAND_PATTERN.test(input.messageText);
+
   const dispatchMode =
     input.freshContext && (input.dispatchMode === "steer" || input.dispatchMode === "restart")
       ? "queue"
       : input.dispatchMode;
+
   return {
     // In worktree mode, require an explicit base branch so we don't silently
     // fall back to local execution when branch selection is missing.
@@ -1518,12 +1676,19 @@ export function boundAttachmentIds(
   );
 }
 
+type MessageWithContext = {
+  readonly text: string;
+  readonly context?: OrchestrationMessageContext;
+};
+
 export function withMessageContext(input: {
   readonly text: string;
   readonly context: OrchestrationMessageContext | undefined;
-}): { readonly text: string; readonly context?: OrchestrationMessageContext } {
+}): MessageWithContext {
   const { text, context } = input;
+
   if (context === undefined) return { text };
+
   return { text, context };
 }
 
@@ -1533,24 +1698,42 @@ export function optimisticMessageAttachments(
 ) {
   return attachments.map((attachment) =>
     attachment.type === "image"
-      ? {
-          type: "image" as const,
-          id: attachment.id,
-          name: attachment.name,
-          mimeType: attachment.mimeType,
-          sizeBytes: attachment.sizeBytes,
-          previewUrl: attachment.previewUrl,
-          ...(attachment.source ? { source: attachment.source } : {}),
-        }
-      : {
-          type: "file" as const,
-          id: attachment.id,
-          name: attachment.name,
-          mimeType: attachment.mimeType,
-          sizeBytes: attachment.sizeBytes,
-          downloadable: false,
-          ...(attachment.source ? { source: attachment.source } : {}),
-        },
+      ? attachment.source
+        ? {
+            type: "image" as const,
+            id: attachment.id,
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.sizeBytes,
+            previewUrl: attachment.previewUrl,
+            source: attachment.source,
+          }
+        : {
+            type: "image" as const,
+            id: attachment.id,
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.sizeBytes,
+            previewUrl: attachment.previewUrl,
+          }
+      : attachment.source
+        ? {
+            type: "file" as const,
+            id: attachment.id,
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.sizeBytes,
+            downloadable: false,
+            source: attachment.source,
+          }
+        : {
+            type: "file" as const,
+            id: attachment.id,
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.sizeBytes,
+            downloadable: false,
+          },
   );
 }
 
@@ -1559,14 +1742,18 @@ export function deriveComposerSendTitle(
   resolve: MessageResolver = m,
 ) {
   const terminalLabels = terminalContextDisplayLabels(snapshot.terminalContexts, resolve);
+
   const text = replaceComposerContextReferences(snapshot.messageText, (reference) => {
     const label = terminalLabels.get(reference.contextId);
+
     return reference.kind === "terminal" && label !== undefined
       ? formatInlineContextReference({ ...reference, label })
       : reference.source;
   });
+
   const reviewComment = snapshot.reviewComments[0];
   const previewAnnotation = snapshot.previewAnnotations[0];
+
   const fallbackLabels = [
     terminalLabels.values().next().value,
     reviewComment
@@ -1579,6 +1766,7 @@ export function deriveComposerSendTitle(
       : undefined,
     previewAnnotation ? previewAnnotationContextLabel(previewAnnotation, resolve) : undefined,
   ];
+
   return deriveThreadTitleSeed(
     { text, attachments: snapshot.attachments, fallbackLabels },
     resolve,
@@ -1601,8 +1789,10 @@ export function presentThreadShellFromProjection(
   const { updatedAt, lastVisitedAt } = live;
   const latestRun = deriveLatestThreadRun(projection);
   const runtime = deriveThreadRuntime({ ...projection, updatedAt });
+
   const pendingRuntimeRequest =
     projection.runtimeRequests.findLast((request) => request.status === "pending") ?? null;
+
   // Direct links can hydrate detail before the thread enters the shell index.
   return {
     ...presentThreadShell(environmentId, {
@@ -1649,21 +1839,28 @@ const LIVE_RUN_STATUSES = new Set(["queued", "preparing", "starting", "running"]
  */
 export function deriveThreadPendingBackgroundTasks(projection: ThreadStructure | null) {
   if (projection === null) return [];
+
   const sessionError =
     projection.providerSessions.findLast(
       (session) => session.providerInstanceId === projection.thread.providerInstanceId,
     )?.lastError ?? null;
+
   const liveRunIds = new Set(
     projection.runs.filter((run) => LIVE_RUN_STATUSES.has(run.status)).map((run) => run.id),
   );
+
   const foregroundTaskIds = new Set<string>();
+
   for (const item of projection.turnItems) {
     if (item.runId === null || !liveRunIds.has(item.runId)) continue;
+
     if (item.nativeItemRef?.nativeId) foregroundTaskIds.add(item.nativeItemRef.nativeId);
   }
+
   const latestRun =
     usageLimitRunPresentedAsLatest(projection.runs, projection.turnItems, sessionError) ??
     latestUnheldRun(projection.runs.filter((run) => !liveRunIds.has(run.id)));
+
   return [
     ...derivePendingBackgroundWork({
       latestRun,
@@ -1691,9 +1888,11 @@ export function deriveThreadPendingBackgroundTasks(projection: ThreadStructure |
  */
 export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | null) {
   const available = new Set<number>();
+
   const providerThread = projection?.providerThreads.find(
     (candidate) => candidate.id === projection.thread.activeProviderThreadId,
   );
+
   if (
     !providerThread?.providerSessionId ||
     providerThread.providerInstanceId !== projection?.thread.modelSelection.instanceId
@@ -1701,28 +1900,37 @@ export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | nu
     return available;
   available.add(0);
   const attemptsById = new Map(projection.attempts.map((attempt) => [attempt.id, attempt]));
+
   const providerTurnsById = new Map<
     OrchestrationV2ProviderTurn["id"],
     OrchestrationV2ProviderTurn
   >();
+
   const latestTurnByAttempt = new Map<RunAttemptId, OrchestrationV2ProviderTurn>();
+
   for (const turn of projection.providerTurns) {
     providerTurnsById.set(turn.id, turn);
+
     if (turn.runAttemptId === null) continue;
     const latest = latestTurnByAttempt.get(turn.runAttemptId);
+
     if (latest === undefined || turn.ordinal > latest.ordinal) {
       latestTurnByAttempt.set(turn.runAttemptId, turn);
     }
   }
+
   for (const run of projection.runs) {
     if (run.activeAttemptId === null) continue;
     const attempt = attemptsById.get(run.activeAttemptId);
+
     const providerTurn =
       latestTurnByAttempt.get(run.activeAttemptId) ??
       (attempt?.providerTurnId == null ? undefined : providerTurnsById.get(attempt.providerTurnId));
+
     // A ready file checkpoint alone cannot restore the provider conversation.
     if (providerTurn?.providerThreadId === providerThread.id) available.add(run.ordinal);
   }
+
   return available;
 }
 

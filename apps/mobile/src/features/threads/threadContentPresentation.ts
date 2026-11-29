@@ -25,9 +25,11 @@ export function projectThreadContentPresentation(input: {
   readonly resolve?: MessageResolver;
 }): ThreadContentPresentation {
   const resolve = input.resolve ?? m;
+
   if (input.hasDetail) {
     return THREAD_CONTENT_READY;
   }
+
   if (input.detailDeleted) {
     return {
       kind: "unavailable",
@@ -35,6 +37,7 @@ export function projectThreadContentPresentation(input: {
       detail: resolve(msg("This thread was deleted or is no longer available.")),
     };
   }
+
   if (input.detailError !== null) {
     return {
       kind: "unavailable",
@@ -42,6 +45,7 @@ export function projectThreadContentPresentation(input: {
       detail: input.detailError,
     };
   }
+
   if (
     input.connectionState === "connected" ||
     input.connectionState === "connecting" ||
@@ -49,6 +53,7 @@ export function projectThreadContentPresentation(input: {
   ) {
     return THREAD_CONTENT_LOADING;
   }
+
   return {
     kind: "unavailable",
     title: resolve(msg("Messages not cached")),
@@ -63,8 +68,10 @@ export function threadSyncStatusLabel(
   resolve: MessageResolver = m,
 ): string | null {
   if (status !== "empty" && status !== "cached" && status !== "synchronizing") return null;
+
   if (presentation === "ready") {
     return hasError ? resolve(msg("Could not sync messages")) : resolve(msg("Syncing messages…"));
   }
+
   return presentation === "loading" ? resolve(msg("Loading messages…")) : null;
 }

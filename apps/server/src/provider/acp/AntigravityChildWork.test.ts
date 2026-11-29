@@ -6,6 +6,7 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
@@ -90,6 +91,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           ],
         ],
       });
+
       // Another session's id, a step that is not the planner call, and parallel calls that share one id.
       expect(yield* read(profile, `00000000-0000-4000-8000-000000000000:1`)).toEqual([]);
       expect(yield* read(profile, `${ROOT}:2`)).toEqual([]);
@@ -103,6 +105,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       const long = { role: "Long Reader", prompt: `Read this:\n🚀${"x".repeat(7_999)}` };
       // A role's leading byte order mark is part of its text.
       const marked = { role: "\uFEFFMarked", prompt: "Check the mark" };
+
       const { profile } = yield* makeProfile({
         steps: (logUri) => [
           [
@@ -132,6 +135,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           ],
         ],
       });
+
       const opaque = "35bea692fa95447fbdae6333fec5515f";
       const matched = yield* read(profile, opaque, describeAntigravitySubagentLaunches([LAUNCH]));
       expect(matched.map((child) => child.role)).toEqual([LAUNCH.role]);
@@ -140,16 +144,20 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       expect(
         yield* read(profile, opaque, describeAntigravitySubagentLaunches([LAUNCH]), [twin]),
       ).toEqual([]);
+
       // T3 stores the launch from the bounded tool payload, which keeps only a long prompt's tail.
       const stored = antigravitySubagentLaunches(
         sanitizeAntigravityToolPayload({ Subagents: [{ Role: long.role, Prompt: long.prompt }] }),
       );
+
       const longMatch = yield* read(profile, opaque, describeAntigravitySubagentLaunches(stored!));
       expect(longMatch.map((child) => child.prompt)).toEqual([long.prompt]);
+
       const savedLaunch = {
         title: long.role,
         prompt: `[Earlier output truncated]\n\n\uDE80${"x".repeat(7_999)}`,
       };
+
       expect((yield* read(profile, opaque, savedLaunch)).map((child) => child.prompt)).toEqual([
         long.prompt,
       ]);
@@ -170,13 +178,16 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       const launch = describeAntigravitySubagentLaunches([LAUNCH]);
       const opaque = "35bea692fa95447fbdae6333fec5515f";
       expect(yield* read(profile, opaque, launch)).toHaveLength(1);
+
       // An earlier auto-approved batch stored no launch text, but its planner step claims the record.
       const auto = {
         nativeTaskId: `${ROOT}:1`,
         title: ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
         prompt: "",
       };
+
       expect(yield* read(profile, opaque, launch, [auto])).toEqual([]);
+
       // A sibling that cannot be ruled out refuses the match: its planner step is unreadable,
       // or it is a permission batch whose launch text is missing or cut.
       for (const sibling of [
@@ -189,12 +200,14 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       ]) {
         expect(yield* read(profile, opaque, launch, [sibling])).toEqual([]);
       }
+
       // A cut prompt under different roles is another launch.
       const other = {
         nativeTaskId: "cut",
         title: "Test Runner",
         prompt: "[Earlier output truncated]\n\nx",
       };
+
       expect(yield* read(profile, opaque, launch, [other])).toHaveLength(1);
     }),
   );
@@ -206,9 +219,11 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-outside-" });
       const secret = path.join(outside, "transcript.jsonl");
       yield* fs.writeFileString(secret, JSON.stringify(transcriptLines[3]) + "\n");
+
       const named = yield* makeProfile({
         steps: () => autoApproved(NodeURL.pathToFileURL(secret).href),
       });
+
       const [namedChild] = yield* read(named.profile, `${ROOT}:1`);
       expect(namedChild?.role).toBe(LAUNCH.role);
       expect(namedChild?.steps).toBeNull();
@@ -229,10 +244,12 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         status: "DONE",
         content: "x".repeat(10_000),
       });
+
       const { profile } = yield* makeProfile({
         steps: autoApproved,
         transcript: `${Array.from({ length: 40 }, () => filler).join("\n")}\n${JSON.stringify(transcriptLines[3])}\n`,
       });
+
       const [child] = yield* read(profile, `${ROOT}:1`);
       expect(child?.truncated).toBe(true);
       expect(child?.steps?.length).toBeLessThan(40);
@@ -242,14 +259,17 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       const lastLine = JSON.stringify(transcriptLines[3]) + "\n";
       const step = { step_index: 2, type: "VIEW_FILE", content: "" };
       const remaining = 256 * 1024 - Buffer.byteLength(JSON.stringify(step) + "\n" + lastLine);
+
       const firstLine = JSON.stringify({
         ...step,
         content: "é".repeat(Math.floor(remaining / 2)) + "x".repeat(remaining % 2),
       });
+
       const aligned = yield* makeProfile({
         steps: autoApproved,
         transcript: `${filler}\n${firstLine}\n${lastLine}`,
       });
+
       const [alignedChild] = yield* read(aligned.profile, `${ROOT}:1`);
       expect(alignedChild).toMatchObject({
         truncated: true,
@@ -257,10 +277,12 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       });
 
       const paddedLine = firstLine.padEnd(firstLine.length + Buffer.byteLength(lastLine) + 1);
+
       const undelimited = yield* makeProfile({
         steps: autoApproved,
         transcript: filler + paddedLine,
       });
+
       const [undelimitedChild] = yield* read(undelimited.profile, `${ROOT}:1`);
       expect(undelimitedChild).toMatchObject({ truncated: true, steps: [] });
     }),
@@ -294,15 +316,19 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     Effect.gen(function* () {
       const record = (callId: string, logUri: string) =>
         invokeStep({ callId, launches: [LAUNCH], children: [{ id: CHILD, logUri }] });
+
       const other = { role: "Test Runner", prompt: "Run the tests" };
+
       const filler = (idx: number, logUri: string) =>
         [
           idx,
           127,
           invokeStep({ callId: `f${idx}`, launches: [other], children: [{ id: CHILD, logUri }] }),
         ] as const;
+
       const opaque = "35bea692fa95447fbdae6333fec5515f";
       const launch = describeAntigravitySubagentLaunches([LAUNCH]);
+
       const cases = [
         // More records than one open may scan.
         (logUri: string) => [
@@ -320,6 +346,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           [2, 127, Uint8Array.from([0xff, 0xff])] as const,
         ],
       ];
+
       for (const steps of cases) {
         const { profile } = yield* makeProfile({ steps });
         expect(yield* read(profile, opaque, launch)).toEqual([]);
@@ -343,6 +370,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           ],
         ],
       });
+
       expect(yield* read(profile, `${ROOT}:1`)).toEqual([]);
     }),
   );
@@ -353,16 +381,16 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       const path = yield* Path.Path;
       const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-detached-" });
       const sibling = "b468c0e1-d2f3-4a5b-6c7d-8e9f0a1b2c3d";
-      const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
+
+      const writeJson = (segments: ReadonlyArray<string>, value: Schema.Json) => {
         const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+
         return fs
           .makeDirectory(path.dirname(file), { recursive: true })
           .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
       };
-      const writeTranscript = (
-        conversationId: string,
-        lines: ReadonlyArray<Record<string, unknown>>,
-      ) => {
+
+      const writeTranscript = (conversationId: string, lines: ReadonlyArray<Schema.JsonObject>) => {
         const file = path.join(
           profile,
           "antigravity-acp",
@@ -372,6 +400,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           "logs",
           "transcript.jsonl",
         );
+
         return fs
           .makeDirectory(path.dirname(file), { recursive: true })
           .pipe(
@@ -457,6 +486,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         title: LAUNCH.role,
         prompt: LAUNCH.prompt,
       });
+
       expect(firstRest).toEqual([]);
       expect(first).toMatchObject({
         conversationId: CHILD,
@@ -475,6 +505,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         title: "Line Counter",
         prompt: "Count lines in README.md",
       });
+
       expect(second).toEqual({
         conversationId: sibling,
         role: "Line Counter",
@@ -507,12 +538,15 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       const path = yield* Path.Path;
       const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-killed-" });
       const killed = "0a591388-d9d9-439d-a2a0-90932fd25b39";
-      const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
+
+      const writeJson = (segments: ReadonlyArray<string>, value: Schema.Json) => {
         const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+
         return fs
           .makeDirectory(path.dirname(file), { recursive: true })
           .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
       };
+
       const child = (conversationId: string, state: string, callId: string) =>
         Effect.all([
           writeJson([ROOT, ".system_generated", "subagents", `${conversationId}.json`], {
@@ -553,17 +587,20 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         const workerOne = "11111111-1111-4000-8000-111111111111";
         const workerTwo = "22222222-2222-4000-8000-222222222222";
         const workerKilled = "33333333-3333-4000-8000-333333333333";
+
         const writeFile = (segments: ReadonlyArray<string>, body: string) => {
           const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+
           return fs
             .makeDirectory(path.dirname(file), { recursive: true })
             .pipe(Effect.andThen(fs.writeFileString(file, body)));
         };
+
         const writeWorker = (
           convId: string,
           name: string,
           callId: string,
-          args: Record<string, unknown>,
+          args: Schema.JsonObject,
           reply: string,
         ) =>
           Effect.all([
@@ -600,6 +637,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           brief: "Inspect shard",
           tasks: ["First shard", "Second shard"],
         };
+
         yield* writeWorker(workerOne, "shard-1", "call_batch", batchArgs, "shard-1 finished");
         yield* writeWorker(workerTwo, "shard-2", "call_batch", batchArgs, "shard-2 working");
         yield* writeWorker(
@@ -656,7 +694,9 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         status: "DONE",
         content: "x".repeat(1_000),
       });
+
       const transcript = `${Array.from({ length: 300 }, () => filler).join("\n")}\n`;
+
       const { profile } = yield* makeProfile({
         transcript,
         steps: (logUri) => [
@@ -672,6 +712,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           ],
         ],
       });
+
       const children = yield* read(profile, `${ROOT}:1`);
       expect(children).toHaveLength(16);
       expect(children.every((child) => child.truncated)).toBe(true);
@@ -686,6 +727,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-pending-reply-" });
+
         const write = (segments: ReadonlyArray<string>, body: string) => {
           const file = path.join(
             profile,
@@ -695,10 +737,12 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             ".system_generated",
             ...segments,
           );
+
           return fs
             .makeDirectory(path.dirname(file), { recursive: true })
             .pipe(Effect.andThen(fs.writeFileString(file, body)));
         };
+
         const pending = () =>
           readAntigravityPendingReply({ profileDirectory: profile, sessionId: ROOT });
 
@@ -741,6 +785,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           status: "DONE",
           content: "x".repeat(8_000),
         });
+
         yield* write(
           ["logs", "transcript.jsonl"],
           `${Array.from({ length: 12 }, () => filler).join("\n")}\n${JSON.stringify({
@@ -775,6 +820,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           external,
           `${JSON.stringify({ step_index: 4, type: "SYSTEM_MESSAGE", status: "DONE", content: "priority=MESSAGE_PRIORITY_HIGH" })}\n`,
         );
+
         const transcriptPath = path.join(
           profile,
           "antigravity-acp",
@@ -784,6 +830,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           "logs",
           "transcript.jsonl",
         );
+
         yield* fs.remove(transcriptPath);
         yield* fs.symlink(external, transcriptPath);
         expect(yield* pending()).toBe(false);
@@ -797,6 +844,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       type: "SYSTEM_MESSAGE",
       content: `<SYSTEM_MESSAGE>\n[Message] sender=root content=hi${" ".repeat(200_000)}x`,
     });
+
     const entries = transcriptToSubagentEntries(line, { prompt: "launch" });
     expect(entries).toHaveLength(1);
     expect(entries[0]?.kind === "user_message" && entries[0].text.startsWith("hi")).toBe(true);
@@ -939,6 +987,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       prompt: "Read README.md and fix the typo",
       finalize: false,
     });
+
     expect(live.map((entry) => entry.kind)).toEqual([
       "reasoning",
       "tool",
@@ -1014,6 +1063,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       prompt: "Read README.md and fix the typo",
       finalize: true,
     });
+
     const pendingFetchFinal = finalized[6];
     expect(pendingFetchFinal?.kind === "tool" && pendingFetchFinal.projectedStatus).toBe(
       "interrupted",
@@ -1038,9 +1088,11 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     ]
       .map((line) => JSON.stringify(line))
       .join("\n");
+
     const checkpointEntries = transcriptToSubagentEntries(checkpointMidToolTranscript, {
       prompt: "Read a.ts",
     });
+
     expect(checkpointEntries).toHaveLength(1);
     expect(checkpointEntries[0]?.kind === "tool" && checkpointEntries[0].toolCall).toMatchObject({
       kind: "read",
@@ -1056,8 +1108,10 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-transcript-" });
+
         const write = (segments: ReadonlyArray<string>, body: string) => {
           const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+
           return fs
             .makeDirectory(path.dirname(file), { recursive: true })
             .pipe(Effect.andThen(fs.writeFileString(file, body)));
@@ -1122,6 +1176,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           siblings: [],
           finalize: false,
         });
+
         expect(detached.map((entry) => entry.kind)).toEqual([
           "reasoning",
           "tool",
@@ -1141,6 +1196,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           siblings: [],
           finalize: true,
         });
+
         expect(direct.map((entry) => entry.kind)).toEqual([
           "reasoning",
           "tool",

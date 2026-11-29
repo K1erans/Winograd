@@ -21,14 +21,17 @@ function WakeClock(props: { readonly threads: ReadonlyArray<{ readonly snoozedUn
 describe("useSnoozeWakeClock", () => {
   it("settles in one step when many distinct wakes passed during a sleep", async () => {
     using now = vi.spyOn(Date, "now").mockReturnValue(MOUNTED_AT_MS);
+
     // More distinct wakes than React's 25 render-phase re-render limit.
     const threads = Array.from({ length: 40 }, (_, index) => ({
       snoozedUntil: new Date(MOUNTED_AT_MS + 1 + index * 60_000).toISOString(),
     }));
+
     await using screen = await render(<WakeClock threads={threads} />, {
       // A bare hook host; nothing here links or navigates.
       router: false,
     });
+
     await expect.element(screen.getByRole("status")).toHaveTextContent(String(MOUNTED_AT_MS));
 
     // The machine resumes after every wake has passed; the first wake's timer fires late.
@@ -48,6 +51,7 @@ const ROUTE_THREAD_REF = {
 
 function JumpHints(props: { readonly keybindings: ResolvedKeybindingsConfig }) {
   const shown = useThreadJumpHintsVisible(props.keybindings, ROUTE_THREAD_REF);
+
   return <output>{shown ? "shown" : "hidden"}</output>;
 }
 
@@ -56,11 +60,14 @@ describe("useThreadJumpHintsVisible", () => {
     const keybindings = compileResolvedKeybindingsConfig([
       { key: "mod+1", command: "thread.jump.1" },
     ]);
+
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+
     await using screen = await render(<JumpHints keybindings={keybindings} />, {
       // A bare hook host; nothing here links or navigates.
       router: false,
     });
+
     using _timers = fakeTimers();
     const output = screen.getByRole("status");
 
@@ -90,14 +97,18 @@ describe("useThreadJumpHintsVisible", () => {
     document.body.append(terminal);
     stack.defer(() => terminal.remove());
     stack.defer(() => useTerminalUiStateStore.getState().setTerminalOpen(ROUTE_THREAD_REF, false));
+
     const keybindings = compileResolvedKeybindingsConfig([
       { key: "mod+1", command: "thread.jump.1", when: "terminalOpen" },
     ]);
+
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+
     await using screen = await render(<JumpHints keybindings={keybindings} />, {
       // A bare hook host; nothing here links or navigates.
       router: false,
     });
+
     using _timers = fakeTimers();
     const output = screen.getByRole("status");
 
@@ -118,11 +129,14 @@ describe("useThreadJumpHintsVisible", () => {
     const keybindings = compileResolvedKeybindingsConfig([
       { key: "mod+1", command: "thread.jump.1", when: "!modelPickerOpen" },
     ]);
+
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+
     await using screen = await render(<JumpHints keybindings={keybindings} />, {
       // A bare hook host; nothing here links or navigates.
       router: false,
     });
+
     using _timers = fakeTimers();
     const output = screen.getByRole("status");
 
@@ -130,6 +144,7 @@ describe("useThreadJumpHintsVisible", () => {
     await act(() => vi.advanceTimersByTime(THREAD_JUMP_HINT_SHOW_DELAY_MS));
     await expect.element(output).toHaveTextContent("shown");
     let unregisterModelPicker = () => {};
+
     await act(() => {
       unregisterModelPicker = registerModelPickerContent();
     });
@@ -143,10 +158,12 @@ describe("useThreadJumpHintsVisible", () => {
     const keybindings = compileResolvedKeybindingsConfig([{ key: "f1", command: "thread.jump.1" }]);
     // Mounting starts the hold delay.
     using _timers = fakeTimers();
+
     await using screen = await render(<JumpHints keybindings={keybindings} />, {
       // A bare hook host; nothing here links or navigates.
       router: false,
     });
+
     const output = screen.getByRole("status");
 
     await act(() => vi.advanceTimersByTime(THREAD_JUMP_HINT_SHOW_DELAY_MS));

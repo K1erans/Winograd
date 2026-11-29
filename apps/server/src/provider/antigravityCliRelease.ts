@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { Predicate, Match } from "effect";
 
 export const ANTIGRAVITY_CLI_MANIFEST_BASE =
   "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
@@ -8,6 +9,7 @@ const Manifest = Schema.Struct({
   url: Schema.String,
   sha512: Schema.String.check(Schema.isPattern(/^[a-fA-F0-9]{128}$/u)),
 });
+
 const decodeManifest = Schema.decodeUnknownOption(Manifest);
 
 export interface AntigravityCliReleaseAsset {
@@ -22,32 +24,44 @@ export function antigravityCliTarget(platform: NodeJS.Platform, arch: string, mu
   if (!["darwin", "linux", "win32"].includes(platform) || !["x64", "arm64"].includes(arch)) {
     return null;
   }
+
   const os = platform === "win32" ? "windows" : platform;
+
   return `${os}_${arch === "x64" ? "amd64" : arch}${platform === "linux" && musl ? "_musl" : ""}`;
 }
 
 export function parseAntigravityCliRelease(
-  value: unknown,
+  value: Parameters<typeof decodeManifest>[0],
   platform: NodeJS.Platform,
   arch: string,
   musl = false,
 ): AntigravityCliReleaseAsset | null {
   const decoded = decodeManifest(value);
-  if (decoded._tag === "None" || antigravityCliTarget(platform, arch, musl) === null) return null;
+
+  if (Predicate.isTagged(decoded, "None") || antigravityCliTarget(platform, arch, musl) === null)
+    return null;
   const manifest = decoded.value;
-  const os = platform === "darwin" ? "mac" : platform === "win32" ? "windows" : "linux";
+
+  const os = Match.value(platform).pipe(
+    Match.when("darwin", () => "mac"),
+    Match.when("win32", () => "windows"),
+    Match.orElse(() => "linux"),
+  );
+
   const cpu = arch === "x64" ? "x64" : "arm64";
   const suffix = platform === "linux" && musl ? "_musl" : "";
   const extension = platform === "win32" ? "exe" : "tar.gz";
   const folder = `${platform === "win32" ? "windows" : platform}-${arch === "arm64" ? "arm" : "x64"}${suffix ? "-musl" : ""}`;
   const prefix = `https://storage.googleapis.com/antigravity-public/antigravity-cli/${manifest.version}-`;
   const rest = manifest.url.startsWith(prefix) ? manifest.url.slice(prefix.length) : "";
+
   if (
     !/^\d+\//u.test(rest) ||
     rest.replace(/^\d+\//u, "") !== `${folder}/cli_${os}_${cpu}${suffix}.${extension}`
   ) {
     return null;
   }
+
   return {
     version: manifest.version,
     url: manifest.url,

@@ -16,6 +16,7 @@ export function CommandBlock({
   readonly prominent?: boolean;
 }) {
   const gt = useGT();
+
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     timeout: 1500,
     target: {
@@ -24,6 +25,7 @@ export function CommandBlock({
       failureMessage: msg("Failed to copy command to the clipboard."),
     },
   });
+
   return (
     <div
       className={cn(

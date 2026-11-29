@@ -23,6 +23,7 @@ import { ServerSettingsService } from "./serverSettings.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 const encodeThemeFile = Schema.encodeSync(Schema.fromJsonString(EnvironmentThemeFile));
+
 /** Writes non-ASCII characters as `\uXXXX` escapes, as encoders such as Python's json.dumps do. */
 const encodeThemeFileEscaped = (theme: EnvironmentThemeFile) =>
   encodeThemeFile(theme).replace(
@@ -47,6 +48,11 @@ const SHARED_THEME: EnvironmentThemeFile = {
 /** The settings mock refuses to make this theme the default, as a managed policy can. */
 const REFUSED_THEME_ID = "refused";
 
+interface SelectedTheme {
+  theme?: string;
+  appearance?: string;
+}
+
 const withEnvironmentThemes = <A, E>(
   seeds: Readonly<Record<string, string>>,
   body: Effect.Effect<
@@ -60,7 +66,7 @@ const withEnvironmentThemes = <A, E>(
   >,
   options: {
     /** Receives each theme and appearance the service makes the environment default. */
-    selected?: Array<{ readonly theme?: string; readonly appearance?: string }>;
+    selected?: Array<SelectedTheme>;
     wrapFileSystem?: (fs: FileSystem.FileSystem) => FileSystem.FileSystem;
   } = {},
 ) =>
@@ -70,6 +76,7 @@ const withEnvironmentThemes = <A, E>(
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-environment-theme-" });
     const themesDir = path.join(baseDir, "userdata", "themes");
     yield* fs.makeDirectory(themesDir, { recursive: true });
+
     for (const [filename, contents] of Object.entries(seeds)) {
       yield* fs.writeFileString(path.join(themesDir, filename), contents);
     }
@@ -89,12 +96,16 @@ const withEnvironmentThemes = <A, E>(
                       }),
                     )
                   : Effect.sync(() => {
-                      options.selected?.push({
-                        ...(patch.defaultTheme === undefined ? {} : { theme: patch.defaultTheme }),
-                        ...(patch.defaultAppearance === undefined
-                          ? {}
-                          : { appearance: patch.defaultAppearance }),
-                      });
+                      const selection: SelectedTheme = {};
+
+                      if (patch.defaultTheme !== undefined) selection.theme = patch.defaultTheme;
+
+                      if (patch.defaultAppearance !== undefined) {
+                        selection.appearance = patch.defaultAppearance;
+                      }
+
+                      options.selected?.push(selection);
+
                       return DEFAULT_SERVER_SETTINGS;
                     }),
             }),
@@ -107,6 +118,7 @@ const withEnvironmentThemes = <A, E>(
 
 const currentThemes = Effect.gen(function* () {
   const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
+
   return yield* environmentTheme.current;
 });
 
@@ -184,6 +196,7 @@ describe("environment theme", () => {
           Stream.map((themes) => themes.map((theme) => theme.name)),
           Stream.toQueue({ capacity: "unbounded" }),
         );
+
         assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall"]);
 
         yield* fs.rename(
@@ -221,6 +234,7 @@ describe("environment theme", () => {
           yield* fs.makeDirectory(target, { recursive: true });
           yield* fs.makeDirectory(restored);
           let linkTarget = target;
+
           if ((yield* HostProcess.Platform) !== "win32") {
             const userdata = path.dirname(environmentThemesDir);
             const anchor = path.join(targetParent, "anchor");
@@ -229,6 +243,7 @@ describe("environment theme", () => {
             yield* fs.symlink(anchor, path.join(userdata, "alias"));
             linkTarget = "alias/../active";
           }
+
           yield* fs.writeFileString(
             path.join(target, "shared-light.json"),
             encodeThemeFile(SHARED_THEME),
@@ -242,6 +257,7 @@ describe("environment theme", () => {
             Stream.map((themes) => themes.map((theme) => theme.name)),
             Stream.toQueue({ capacity: "unbounded" }),
           );
+
           assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall"]);
 
           yield* fs.rename(environmentThemesDir, path.join(outside, "original"));
@@ -310,6 +326,7 @@ describe("environment theme", () => {
           const restored = path.join(fixture, "restored");
           const target = path.join(active, "shared", "themes");
           const restoredTarget = path.join(restored, "shared", "themes");
+
           for (const directory of [target, restoredTarget]) {
             yield* fs.makeDirectory(directory, { recursive: true });
             yield* fs.writeFileString(
@@ -322,6 +339,7 @@ describe("environment theme", () => {
             Stream.map((themes) => themes.map((theme) => theme.name)),
             Stream.toQueue({ capacity: "unbounded" }),
           );
+
           assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall"]);
           yield* fs.rename(environmentThemesDir, path.join(fixture, "original"));
           yield* fs.symlink(target, environmentThemesDir);
@@ -381,6 +399,7 @@ describe("environment theme", () => {
               Stream.map((themes) => themes.map((theme) => theme.name)),
               Stream.toQueue({ capacity: "unbounded" }),
             );
+
             assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall"]);
             linkedEntry = environmentThemesDir;
             yield* fs.rename(environmentThemesDir, path.join(fixture, "original"));
@@ -413,8 +432,10 @@ describe("environment theme", () => {
                   fs.readDirectory(directory, options).pipe(
                     Effect.tap(() => {
                       const move = directory === linkedEntry ? moveAfterListing : undefined;
+
                       if (move === undefined) return Effect.void;
                       moveAfterListing = undefined;
+
                       return move;
                     }),
                   ),
@@ -458,6 +479,7 @@ describe("environment theme", () => {
               Stream.map((themes) => themes.map((theme) => theme.name)),
               Stream.toQueue({ capacity: "unbounded" }),
             );
+
             assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall"]);
             linkedEntry = environmentThemesDir;
             yield* fs.rename(environmentThemesDir, path.join(fixture, "original"));
@@ -525,9 +547,11 @@ describe("environment theme", () => {
       { [`${REFUSED_THEME_ID}.json`]: encodeThemeFile(NIGHTFALL_THEME) },
       Effect.gen(function* () {
         const themes = yield* EnvironmentTheme.EnvironmentThemeService;
+
         const refused = yield* themes
           .apply({ themeId: REFUSED_THEME_ID, theme: { ...NIGHTFALL_THEME, name: "Changed" } })
           .pipe(Effect.flip);
+
         assert.strictEqual(refused._tag, "EnvironmentThemeNotSelectedError");
         assert.deepEqual(yield* themes.current, [{ id: REFUSED_THEME_ID, ...NIGHTFALL_THEME }]);
       }),
@@ -539,15 +563,18 @@ describe("environment theme", () => {
       ...NIGHTFALL_THEME,
       padding: "x".repeat(EnvironmentTheme.MAX_THEME_FILE_BYTES),
     });
+
     return withEnvironmentThemes(
       { [`${REFUSED_THEME_ID}.json`]: oversized },
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const config = yield* ServerConfig.ServerConfig;
         const themes = yield* EnvironmentTheme.EnvironmentThemeService;
+
         const refused = yield* themes
           .apply({ themeId: REFUSED_THEME_ID, theme: NIGHTFALL_THEME })
           .pipe(Effect.flip);
+
         assert.match(refused.message, /could not be backed up/);
         assert.strictEqual(
           yield* fs.readFileString(`${config.environmentThemesDir}/${REFUSED_THEME_ID}.json`),
@@ -595,14 +622,17 @@ describe("environment theme", () => {
   );
 
   it.effect("publishes and selects a theme, and refuses unsafe CSS and unknown ids", () => {
-    const selected: Array<{ readonly theme?: string; readonly appearance?: string }> = [];
+    const selected: Array<SelectedTheme> = [];
+
     return withEnvironmentThemes(
       {},
       Effect.gen(function* () {
         const themes = yield* EnvironmentTheme.EnvironmentThemeService;
+
         // A comment may name an address. Only a rule that loads one is refused.
         const css =
           "/* from url(https://example.com/guide) */ [data-chat-header] { border-bottom: 1px solid red; }";
+
         yield* themes.apply({ themeId: "agent-look", theme: { ...NIGHTFALL_THEME, css } });
         assert.deepEqual(yield* themes.current, [{ id: "agent-look", ...NIGHTFALL_THEME, css }]);
 
@@ -615,10 +645,13 @@ describe("environment theme", () => {
             },
           })
           .pipe(Effect.flip);
+
         assert.match(leaky.message, /loads files/);
+
         const reserved = yield* themes
           .apply({ themeId: "dark", theme: NIGHTFALL_THEME })
           .pipe(Effect.flip);
+
         assert.match(reserved.message, /not a valid theme id/);
         const unknown = yield* themes.apply({ themeId: "missing" }).pipe(Effect.flip);
         assert.match(unknown.message, /not a built-in or published theme/);
@@ -643,7 +676,8 @@ describe("environment theme", () => {
   });
 
   it.effect("switches back to the stock theme after selecting another", () => {
-    const selected: Array<{ readonly theme?: string; readonly appearance?: string }> = [];
+    const selected: Array<SelectedTheme> = [];
+
     return withEnvironmentThemes(
       {},
       Effect.gen(function* () {
@@ -675,6 +709,7 @@ describe("environment theme", () => {
 
           yield* fs.remove(image);
           assert.isUndefined(yield* background);
+
           if (symlinksSupported) {
             const outside = path.join(environmentThemesDir, "..", "outside.png");
             yield* fs.writeFileString(outside, "outside");
@@ -691,6 +726,7 @@ describe("environment theme", () => {
       name,
       css: `/* ${"界".repeat(THEME_CSS_MAX_LENGTH - 6)} */`,
     });
+
     return withEnvironmentThemes(
       {
         ...Object.fromEntries(
@@ -703,22 +739,27 @@ describe("environment theme", () => {
       },
       Effect.gen(function* () {
         const themes = yield* EnvironmentTheme.EnvironmentThemeService;
+
         const served = Effect.map(themes.current, (all) =>
           all.find((theme) => theme.id === "zz-look"),
         );
+
         assert.deepEqual(yield* served, { id: "zz-look", ...NIGHTFALL_THEME });
 
         const refused = yield* themes
           .apply({ themeId: "zz-look", theme: large("Too much") })
           .pipe(Effect.flip);
+
         assert.match(refused.message, /could not be published/);
         assert.deepEqual(yield* served, { id: "zz-look", ...NIGHTFALL_THEME });
 
         // A new theme that sorts first fits, and the last large one no longer does.
         const before = (yield* themes.current).map((theme) => theme.id);
+
         const displacing = yield* themes
           .apply({ themeId: "a0-first", theme: large("Displacing") })
           .pipe(Effect.flip);
+
         assert.match(displacing.message, /could not be published/);
         assert.deepEqual(
           (yield* themes.current).map((theme) => theme.id),

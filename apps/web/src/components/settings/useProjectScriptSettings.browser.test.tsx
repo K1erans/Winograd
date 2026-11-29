@@ -22,30 +22,37 @@ vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
 }));
+
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => [],
 }));
+
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
+
   return {
     ...actual,
+    // SAFETY: test double; the mocked useAtomCommand resolves these command names to handlers.
     serverEnvironment: {
       ...actual.serverEnvironment,
       updateSettings: "updateSettings",
       upsertKeybinding: "upsertKeybinding",
       removeKeybinding: "removeKeybinding",
-    } as unknown as typeof actual.serverEnvironment,
+    } as never,
   };
 });
+
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   useAtomCommand: ((command: keyof typeof commands) => commands[command]) as never,
 }));
 
 import { useProjectScriptSettings } from "./useProjectScriptSettings";
 
 const environmentId = EnvironmentId.make("remote");
+
 const lint: ProjectScript = {
   id: "lint",
   name: "Lint",
@@ -53,6 +60,7 @@ const lint: ProjectScript = {
   icon: "lint",
   runOnWorktreeCreate: false,
 };
+
 const lintBinding: ResolvedKeybindingsConfig = [
   {
     command: "script.lint.run",
@@ -66,6 +74,7 @@ const lintBinding: ResolvedKeybindingsConfig = [
     },
   },
 ];
+
 const input: NewProjectScriptInput = {
   name: lint.name,
   command: lint.command,
@@ -84,6 +93,7 @@ function Probe(props: {
   onResult: (settings: ProjectScriptSettings) => void;
 }) {
   props.onResult(useProjectScriptSettings(props.targets));
+
   return null;
 }
 
@@ -92,24 +102,27 @@ async function renderSettings(
   scope: "project" | "environment" = "project",
 ) {
   let settings: ProjectScriptSettings | undefined;
+
+  const target = {
+    environmentId,
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultProjectScripts: scope === "environment" ? [lint] : [],
+    },
+    keybindings,
+  };
+
   const screen = await render(
     <Probe
       targets={[
-        {
-          environmentId,
-          settings: {
-            ...DEFAULT_SERVER_SETTINGS,
-            defaultProjectScripts: scope === "environment" ? [lint] : [],
-          },
-          keybindings,
-          ...(scope === "project"
-            ? { project: { id: ProjectId.make("project"), scripts: [lint] } }
-            : {}),
-        },
+        scope === "project"
+          ? { ...target, project: { id: ProjectId.make("project"), scripts: [lint] } }
+          : target,
       ]}
       onResult={(next) => (settings = next)}
     />,
   );
+
   return {
     ...screen,
     get settings() {
@@ -126,10 +139,13 @@ async function submitInAct(
   await act(async () => {
     result = await submit(lint.id, { ...input, ...changes });
   });
+
   return result!;
 }
+
 function setup() {
   vi.clearAllMocks();
+
   for (const command of Object.values(commands))
     command.mockResolvedValue(AsyncResult.success(undefined));
 }
@@ -142,6 +158,7 @@ describe("useProjectScriptSettings", () => {
     );
     const projects = [ProjectId.make("first"), ProjectId.make("second")];
     let settings: ProjectScriptSettings | undefined;
+
     const renderTargets = (firstScripts: readonly ProjectScript[]) => (
       <Probe
         targets={projects.map((id, index) => ({
@@ -153,6 +170,7 @@ describe("useProjectScriptSettings", () => {
         onResult={(next) => (settings = next)}
       />
     );
+
     await using screen = await render(renderTargets([]));
     const draft = { ...input, keybinding: "mod+shift+k" };
     const onActionCreated = vi.fn<(scriptId: string) => void>();
@@ -168,6 +186,7 @@ describe("useProjectScriptSettings", () => {
     await act(async () => {
       expect((await settings!.submit(lint.id, draft, onActionCreated, true))._tag).toBe("Success");
     });
+
     for (const [index, id] of projects.entries()) {
       expect(commands.updateSettings).toHaveBeenNthCalledWith(index + 2, {
         environmentId,

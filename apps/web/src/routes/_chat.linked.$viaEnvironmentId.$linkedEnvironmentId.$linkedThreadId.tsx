@@ -10,6 +10,7 @@ export const Route = createFileRoute(
 )({
   component: function LinkedThreadRoute() {
     const params = Route.useParams();
+
     return (
       <LinkedThreadPage
         viaEnvironmentId={EnvironmentId.make(params.viaEnvironmentId)}

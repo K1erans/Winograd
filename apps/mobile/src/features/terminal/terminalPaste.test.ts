@@ -5,9 +5,11 @@ import { createTerminalPasteSession } from "./terminalPaste";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
+
   const promise = new Promise<T>((resolvePromise) => {
     resolve = resolvePromise;
   });
+
   return { promise, resolve };
 }
 
@@ -22,6 +24,7 @@ describe("terminal paste session", () => {
       readText: () => clipboardRead.promise,
       write: async (data) => {
         writes.push(data);
+
         return true;
       },
       onReadError: () => undefined,
@@ -53,16 +56,20 @@ describe("terminal paste session", () => {
     const phases: Array<TerminalWriteInput["plainWrite"]> = [];
     let activeWrites = 0;
     let maximumActiveWrites = 0;
+
     const write = async (data: string, phase?: TerminalWriteInput["plainWrite"]) => {
       phases.push(phase);
       writes.push(data);
       activeWrites += 1;
       maximumActiveWrites = Math.max(maximumActiveWrites, activeWrites);
+
       if (writes.length === 1) {
         firstWriteStarted.resolve();
         await firstWrite.promise;
       }
+
       activeWrites -= 1;
+
       return true;
     };
 
@@ -71,6 +78,7 @@ describe("terminal paste session", () => {
       write,
       onReadError: () => undefined,
     });
+
     await firstWriteStarted.promise;
 
     const newerPaste = session.paste({
@@ -78,6 +86,7 @@ describe("terminal paste session", () => {
       write,
       onReadError: () => undefined,
     });
+
     await Promise.resolve();
 
     expect(writes.map((chunk) => chunk.length)).toEqual([TERMINAL_WRITE_MAX_LENGTH]);
@@ -97,14 +106,19 @@ describe("terminal paste session", () => {
     const firstChunk = deferred<boolean>();
     const started = deferred<void>();
     const writes: string[] = [];
+
     const send = async (data: string) => {
       writes.push(data);
+
       if (writes.length === 1) {
         started.resolve();
+
         return firstChunk.promise;
       }
+
       return true;
     };
+
     const a = "a".repeat(TERMINAL_WRITE_MAX_LENGTH);
     const b = "b".repeat(TERMINAL_WRITE_MAX_LENGTH);
     const first = session.write(a + "1", send);
@@ -123,6 +137,7 @@ describe("terminal paste session", () => {
     const writes: string[] = [];
     await session.write("k", async (data) => {
       writes.push(data);
+
       return true;
     });
     expect(writes).toEqual(["k"]);

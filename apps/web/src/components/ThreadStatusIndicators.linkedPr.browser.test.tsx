@@ -8,6 +8,7 @@ import { ThreadRowLeadingStatus } from "./ThreadStatusIndicators";
 
 const environmentId = EnvironmentId.make("environment-test");
 
+// SAFETY: the status indicators read only the threadPullRequests capability.
 vi.mock(import("../state/entities"), async (original) => ({
   ...(await original()),
   useProject: () => null,
@@ -36,6 +37,7 @@ it("updates palette PR status from linked snapshots without a legacy link or bra
       syncedAt: "2026-01-03T00:00:00Z",
     },
   };
+
   const row = (pullRequest: ThreadPullRequestLink) => (
     <AppAtomRegistryProvider>
       <ThreadRowLeadingStatus
@@ -48,6 +50,7 @@ it("updates palette PR status from linked snapshots without a legacy link or bra
       />
     </AppAtomRegistryProvider>
   );
+
   await using screen = await render(row(link));
   await expect.element(screen.getByLabelText("PR #7 - Merged: Linked change")).toBeVisible();
   await expect.element(screen.getByLabelText("PR #7, status pending")).not.toBeInTheDocument();

@@ -36,12 +36,14 @@ export class FcmAssertionSigner extends Context.Service<
 
 const make = Effect.gen(function* () {
   const { subtle } = yield* WebCrypto.WebCrypto;
+
   return FcmAssertionSigner.of({
     sign: Effect.fn("relay.fcm.assertion")(function* (input) {
       return yield* Effect.tryPromise({
         try: async () => {
           const encoder = new TextEncoder();
           const header = base64Url(encoder.encode(encodeJson({ alg: "RS256", typ: "JWT" })));
+
           const claims = base64Url(
             encoder.encode(
               encodeJson({
@@ -53,7 +55,9 @@ const make = Effect.gen(function* () {
               }),
             ),
           );
+
           const pem = input.privateKey.replace(/-----[^-]+-----|\s/g, "");
+
           const key = await subtle.importKey(
             "pkcs8",
             Uint8Array.from(atob(pem), (c) => c.charCodeAt(0)),
@@ -61,11 +65,13 @@ const make = Effect.gen(function* () {
             false,
             ["sign"],
           );
+
           const signature = await subtle.sign(
             "RSASSA-PKCS1-v1_5",
             key,
             encoder.encode(`${header}.${claims}`),
           );
+
           return `${header}.${claims}.${base64Url(new Uint8Array(signature))}`;
         },
         catch: (cause) => new FcmAssertionSigningError({ cause }),
@@ -73,4 +79,5 @@ const make = Effect.gen(function* () {
     }),
   });
 });
+
 export const layer = Layer.effect(FcmAssertionSigner, make);

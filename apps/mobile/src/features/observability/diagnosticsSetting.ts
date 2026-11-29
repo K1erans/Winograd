@@ -3,6 +3,7 @@ let sending = false;
 let changedSinceLoad = false;
 
 export const connectionTracesEnabled = () => sending;
+
 export function setConnectionTracesEnabled(enabled: boolean): void {
   changedSinceLoad = true;
   sending = enabled;
@@ -14,6 +15,6 @@ void import("../../persistence/imperative")
   .then((preferences) => {
     if (!changedSinceLoad) sending = preferences.connectionTracesEnabled !== false;
   })
-  .catch((error: unknown) => {
-    console.warn("[tracing] could not read the connection traces setting", error);
+  .catch((cause: unknown) => {
+    console.warn("[tracing] could not read the connection traces setting", cause);
   });

@@ -25,6 +25,7 @@ const MODEL_SETTINGS_ENV_PREFIXES = [
 function claudeModelSettingsKey(settings: ClaudeSdkSettings): string {
   const sortedEntries = (record: Readonly<Record<string, string | undefined>> | undefined) =>
     Object.entries(record ?? {}).toSorted(([a], [b]) => a.localeCompare(b));
+
   return JSON.stringify([
     settings.availableModels ?? null,
     sortedEntries(settings.modelOverrides),
@@ -48,6 +49,7 @@ export const resolveClaudeModelSettingsKey = Effect.fn("resolveClaudeModelSettin
   // The SDK reads the local file from cwd, Claude Code from the main checkout's root. No key, so
   // no routes, when that root file touches model settings.
   const localDirectory = cwd === null ? null : yield* claudeLocalSettingsDirectory(cwd);
+
   if (localDirectory !== null && localDirectory !== cwd) {
     const rootLocal = yield* Effect.tryPromise({
       try: () => resolveClaudeSettings({ cwd: localDirectory, settingSources: ["local"] }),
@@ -56,14 +58,17 @@ export const resolveClaudeModelSettingsKey = Effect.fn("resolveClaudeModelSettin
       Effect.map(({ sources }) => sources.find(({ source }) => source === "local")?.settings),
       Effect.orElseSucceed(() => undefined),
     );
+
     if (claudeModelSettingsKey(rootLocal ?? {}) !== NO_MODEL_SETTINGS_KEY) return undefined;
   }
+
   return yield* Effect.tryPromise({
     try: () =>
-      resolveClaudeSettings({
-        ...(cwd === null ? {} : { cwd }),
-        settingSources: [...settingSources],
-      }),
+      resolveClaudeSettings(
+        cwd === null
+          ? { settingSources: [...settingSources] }
+          : { cwd, settingSources: [...settingSources] },
+      ),
     catch: (cause) => new ClaudeModelSettingsReadError({ cause }),
   }).pipe(
     Effect.map(({ effective }) => claudeModelSettingsKey(effective)),
@@ -82,10 +87,12 @@ export const makeClaudeCodeModelRoutes = Effect.fn("makeClaudeCodeModelRoutes")(
   probeCwd: string,
 ) {
   const firstProbeSettled = yield* Deferred.make<void>();
+
   const reported = yield* Ref.make<{
     readonly models: ReadonlyArray<ReportedModel>;
     readonly settingsKey: string | undefined;
   }>({ models: [], settingsKey: undefined });
+
   return {
     record: Effect.fn("ClaudeCodeModelRoutes.record")(function* (
       models: ReadonlyArray<ReportedModel>,
@@ -104,12 +111,15 @@ export const makeClaudeCodeModelRoutes = Effect.fn("makeClaudeCodeModelRoutes")(
         Effect.timeoutOption("2 minutes"),
         Effect.andThen(Deferred.succeed(firstProbeSettled, undefined)),
       );
+
       if (claudeModelSettingsKey(launchSettings ?? {}) !== NO_MODEL_SETTINGS_KEY) return base;
       const { models, settingsKey: probeKey } = yield* Ref.get(reported);
       const routed = withClaudeCodeModelRoutes(base, models);
+
       // Project settings can point an alias at another model, so routes hold only where the
       // cwd resolves the same model settings as the probe's.
       if (routed === base || probeKey === undefined) return base;
+
       return (yield* settingsKey(cwd)) === probeKey ? routed : base;
     }),
   };

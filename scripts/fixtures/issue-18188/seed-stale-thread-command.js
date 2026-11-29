@@ -7,10 +7,12 @@ globalThis.seedStaleThreadCommand = async function ({ environmentId, threadId, i
   const response = await fetch(`/api/orchestration/threads/${threadId}`, {
     headers: { "x-t3-orchestration-protocol": "2" },
   });
+
   if (!response.ok) throw new Error(`Thread fetch failed: ${response.status}`);
   const full = await response.json();
   const authoritative = full.projection.turnItems.find((item) => item.id === itemId);
   const visible = full.projection.visibleTurnItems.find((row) => row.item.id === itemId);
+
   if (
     authoritative?.type !== "command_execution" ||
     authoritative.status !== "completed" ||
@@ -18,6 +20,7 @@ globalThis.seedStaleThreadCommand = async function ({ environmentId, threadId, i
   ) {
     throw new Error("Choose an authoritative completed command with a visible row");
   }
+
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("t3code:connection-runtime", 4);
     request.addEventListener("error", () => reject(request.error));
@@ -39,8 +42,10 @@ globalThis.seedStaleThreadCommand = async function ({ environmentId, threadId, i
       read.addEventListener("success", () => {
         if (!read.result) {
           transaction.abort();
+
           return;
         }
+
         const saved = JSON.parse(read.result);
         const snapshot = saved.snapshot;
         const projection = snapshot.projection;

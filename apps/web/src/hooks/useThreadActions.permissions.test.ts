@@ -17,48 +17,77 @@ import { useRightPanelStore } from "../rightPanelStore";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
+
   const promise = new Promise<T>((complete) => {
     resolve = complete;
   });
+
   return { promise, resolve };
 }
 
-const state = vi.hoisted(() => ({
-  serverConfig: { shellThreadFamilies: false },
-  familyLookupFails: false,
-  scopes: new Map<string, Set<string>>(),
-  threads: [] as {
-    environmentId: EnvironmentId;
-    id: ThreadId;
-    projectId: ProjectId;
-    title: string;
-    worktreePath: string | null;
-    lineage: {
-      parentThreadId: ThreadId | null;
-      relationshipToParent: "fork" | null;
-      rootThreadId: ThreadId;
-      sideChat?: boolean;
-    };
-    session: { status: "ready" | "stopped" } | null;
-    latestTurn: null;
-  }[],
-  familyThreads: [] as {
-    id: ThreadId;
-    lineage: { parentThreadId: ThreadId | null; sideChat?: boolean };
-  }[],
-  requests: [] as { action: string; environmentId: string; input: { threadId?: string } }[],
-  localEffects: [] as string[],
-  confirm: vi.fn<(message: string) => Promise<boolean>>(),
-  toasts: [] as string[],
-  afterRequest: undefined as ((action: string) => void) | undefined,
-  sessionLookupFails: false,
-}));
+interface ThreadFixture {
+  environmentId: EnvironmentId;
+  id: ThreadId;
+  projectId: ProjectId;
+  title: string;
+  worktreePath: string | null;
+  lineage: {
+    parentThreadId: ThreadId | null;
+    relationshipToParent: "fork" | null;
+    rootThreadId: ThreadId;
+    sideChat?: boolean;
+  };
+  session: { status: "ready" | "stopped" } | null;
+  latestTurn: null;
+}
+
+interface FamilyThreadFixture {
+  id: ThreadId;
+  lineage: { parentThreadId: ThreadId | null; sideChat?: boolean };
+}
+
+interface RequestFixture {
+  action: string;
+  environmentId: string;
+  input: { threadId?: string };
+}
+
+interface PermissionsFixture {
+  serverConfig: { shellThreadFamilies: boolean };
+  familyLookupFails: boolean;
+  scopes: Map<string, Set<string>>;
+  threads: ThreadFixture[];
+  familyThreads: FamilyThreadFixture[];
+  requests: RequestFixture[];
+  localEffects: string[];
+  confirm: ReturnType<typeof vi.fn<(message: string) => Promise<boolean>>>;
+  toasts: string[];
+  afterRequest: ((action: string) => void) | undefined;
+  sessionLookupFails: boolean;
+}
+
+const state = vi.hoisted(
+  (): PermissionsFixture => ({
+    serverConfig: { shellThreadFamilies: false },
+    familyLookupFails: false,
+    scopes: new Map<string, Set<string>>(),
+    threads: [],
+    familyThreads: [],
+    requests: [],
+    localEffects: [],
+    confirm: vi.fn<(message: string) => Promise<boolean>>(),
+    toasts: [],
+    afterRequest: undefined,
+    sessionLookupFails: false,
+  }),
+);
 
 vi.mock("react", () => ({
-  useCallback: (callback: unknown) => callback,
-  useMemo: (factory: () => unknown) => factory(),
-  useRef: (current: unknown) => ({ current }),
+  useCallback: <T>(callback: T) => callback,
+  useMemo: <T>(factory: () => T) => factory(),
+  useRef: <T>(current: T) => ({ current }),
 }));
+
 vi.mock("@tanstack/react-router", () => ({
   useRouter: () => ({
     state: { location: { href: "/" }, matches: [] },
@@ -66,6 +95,7 @@ vi.mock("@tanstack/react-router", () => ({
     navigate: async () => {},
   }),
 }));
+
 vi.mock("../state/session", () => ({
   environmentSession: { sessionStateAtom: "session" },
   readEnvironmentScope: (environmentId: string, scope: string) =>
@@ -73,22 +103,28 @@ vi.mock("../state/session", () => ({
   readEnvironmentScopeDenied: (environmentId: string, scope: string) =>
     state.scopes.get(environmentId)?.has(scope) !== true,
 }));
+
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand:
     (action: string) =>
     async (request: { environmentId: string; input: { threadId?: string } }) => {
       state.requests.push({ action, ...request });
+
       const scope =
         action === "removeWorktree" ? AuthSourceControlWriteScope : AuthOrchestrationOperateScope;
+
       if (!state.scopes.get(request.environmentId)?.has(scope)) {
         return AsyncResult.failure(Cause.fail(new Error("Server denied the request")));
       }
+
       state.afterRequest?.(action);
+
       return AsyncResult.success(undefined);
     },
 }));
+
 vi.mock("../state/use-atom-query-runner", () => ({
-  useAtomQueryRunner: (family: unknown) => async (environmentId: string) =>
+  useAtomQueryRunner: (family: string) => async (environmentId: string) =>
     family === "threadFamily"
       ? state.familyLookupFails
         ? AsyncResult.failure(Cause.fail(new Error("Family lookup failed")))
@@ -101,17 +137,21 @@ vi.mock("../state/use-atom-query-runner", () => ({
             auth: { serverUpdateScope: "environment:maintain" },
           }),
 }));
+
 vi.mock("../state/orchestration", () => ({
   orchestrationEnvironment: { threadFamily: "threadFamily" },
 }));
+
 vi.mock("../state/server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../state/server")>();
   const { Atom } = await import("effect/reactivity");
+
   return {
     ...actual,
     environmentServerConfigsAtom: Atom.make(new Map([["secondary", state.serverConfig]])),
   };
 });
+
 vi.mock("../state/threads", () => ({
   threadEnvironment: Object.fromEntries(
     [
@@ -129,9 +169,11 @@ vi.mock("../state/threads", () => ({
     ].map((action) => [action, action]),
   ),
 }));
+
 vi.mock("../state/vcs", () => ({
   vcsEnvironment: { removeWorktree: "removeWorktree", refreshStatus: "refreshStatus" },
 }));
+
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readThreadShell: (ref: ScopedThreadRef) =>
@@ -146,61 +188,76 @@ vi.mock("../state/entities", () => ({
   readProject: () => ({ workspaceRoot: "/project" }),
   readDelegatedUnderParent: () => new Set(),
 }));
+
 vi.mock("../components/Sidebar.logic", () => ({
   getFallbackThreadIdAfterDelete: () => null,
   pinOrderKeyBetween: () => "a",
 }));
-vi.mock("../composerDraftStore", () => ({
-  useComposerDraftStore: (select: (store: unknown) => unknown) =>
-    select({
-      clearDraftThread: (ref: ScopedThreadRef) =>
-        state.localEffects.push(`clear-draft:${ref.threadId}`),
-      clearProjectDraftThreadById: () => state.localEffects.push("clear-project-draft"),
-    }),
-}));
-vi.mock("../terminalUiStateStore", () => ({
-  useTerminalUiStateStore: (select: (store: unknown) => unknown) =>
-    select({
-      clearTerminalUiState: () => state.localEffects.push("clear-terminal-ui"),
-    }),
-}));
-vi.mock("../uiStateStore", () => ({
-  useUiStateStore: (select: (store: unknown) => unknown) =>
-    select({
-      markThreadVisited: () => state.localEffects.push("mark-visited"),
-    }),
-}));
+
+vi.mock("../composerDraftStore", () => {
+  const store = {
+    clearDraftThread: (ref: ScopedThreadRef) =>
+      state.localEffects.push(`clear-draft:${ref.threadId}`),
+    clearProjectDraftThreadById: () => state.localEffects.push("clear-project-draft"),
+  };
+
+  return { useComposerDraftStore: <T>(select: (value: typeof store) => T) => select(store) };
+});
+
+vi.mock("../terminalUiStateStore", () => {
+  const store = {
+    clearTerminalUiState: () => state.localEffects.push("clear-terminal-ui"),
+  };
+
+  return { useTerminalUiStateStore: <T>(select: (value: typeof store) => T) => select(store) };
+});
+
+vi.mock("../uiStateStore", () => {
+  const store = {
+    markThreadVisited: () => state.localEffects.push("mark-visited"),
+  };
+
+  return { useUiStateStore: <T>(select: (value: typeof store) => T) => select(store) };
+});
+
 vi.mock("../lib/archivedThreadsState", () => ({
   refreshArchivedThreadsForEnvironment: () => state.localEffects.push("refresh-archive"),
 }));
+
 vi.mock("../lib/composerDraftUploads", () => ({
   releaseComposerDraftUploads: (ref: ScopedThreadRef) =>
     state.localEffects.push(`release-uploads:${ref.threadId}`),
 }));
+
 vi.mock("../localApi", () => ({
   readLocalApi: () => ({ dialogs: { confirm: state.confirm } }),
 }));
+
 vi.mock("../threadRoutes", () => ({
   resolveThreadRouteRef: () => null,
   buildThreadRouteParams: (ref: ScopedThreadRef) => ref,
 }));
+
 vi.mock("../components/ui/toast", () => ({
-  stackedThreadToast: (toast: unknown) => toast,
+  stackedThreadToast: <T>(toast: T) => toast,
   toastManager: {
     add: (toast: { title?: string }) => {
       if (toast.title) state.toasts.push(toast.title);
     },
   },
 }));
+
 vi.mock("./useHandleNewThread", () => ({ useNewThreadHandler: () => async () => {} }));
-vi.mock("./useSettings", () => ({
-  useClientSettings: (select: (settings: unknown) => unknown) =>
-    select({
-      sidebarThreadSortOrder: "createdAt",
-      confirmThreadDelete: true,
-      confirmThreadUnpin: true,
-    }),
-}));
+
+vi.mock("./useSettings", () => {
+  const store = {
+    sidebarThreadSortOrder: "createdAt",
+    confirmThreadDelete: true,
+    confirmThreadUnpin: true,
+  };
+
+  return { useClientSettings: <T>(select: (value: typeof store) => T) => select(store) };
+});
 
 import { useThreadActions } from "./useThreadActions";
 
@@ -212,19 +269,23 @@ function seedThreadPanelState(ref: ScopedThreadRef) {
 
 function threadPanelStatePresence(ref: ScopedThreadRef) {
   const key = scopedThreadKey(ref);
+
   return {
     rightPanel: key in useRightPanelStore.getState().byThreadKey,
     diffPanel: key in useDiffPanelStore.getState().byThreadKey,
     miniPlayer: key in usePreviewMiniPlayerStore.getState().byThreadKey,
   };
 }
+
 const panelStateKept = { rightPanel: true, diffPanel: true, miniPlayer: true };
 const panelStateCleared = { rightPanel: false, diffPanel: false, miniPlayer: false };
 
 const primary = EnvironmentId.make("primary");
 const secondary = EnvironmentId.make("secondary");
 const target = { environmentId: secondary, threadId: ThreadId.make("thread") };
+
 type ThreadActions = ReturnType<typeof useThreadActions>;
+
 const operations = [
   {
     name: "archive",
@@ -488,6 +549,7 @@ describe("thread action permissions", () => {
     state.threads[0]!.worktreePath = "/worktrees/thread";
     state.afterRequest = () => state.scopes.get(secondary)!.delete(AuthSourceControlWriteScope);
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
     try {
       const result = await useThreadActions().deleteThread(target);
       expect(result._tag).toBe("Success");

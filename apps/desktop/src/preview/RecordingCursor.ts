@@ -46,71 +46,93 @@ export function installRecordingCursor(
     '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="var(--recording-cursor-background,white)" stroke="var(--recording-cursor-primary,#2563eb)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transform:translate(-2px,-2px)"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>';
   document.documentElement.append(style, cursor, agentCursor);
   const cursors = [cursor, agentCursor];
+
   const raise = () => {
     for (const element of cursors) {
       if (!element.isConnected || typeof element.showPopover !== "function") continue;
+
       if (element.matches(":popover-open")) element.hidePopover();
       element.showPopover();
     }
   };
+
   raise();
   const dialogObserver = new MutationObserver(raise);
   dialogObserver.observe(document, { subtree: true, attributes: true, attributeFilter: ["open"] });
+
   const toggle = (event: Event) => {
     if (cursors.some((element) => element === event.target)) return;
+
     if ("newState" in event && event.newState === "open") raise();
   };
+
   document.addEventListener("toggle", toggle, true);
   document.addEventListener("fullscreenchange", raise);
   let controller: "human" | "agent" | "none" = "none";
   let humanPoint: { readonly x: number; readonly y: number } | null = null;
+
   const drawHuman = () => {
     if (!humanPoint) return;
     cursor.style.transform = `translate(${humanPoint.x}px, ${humanPoint.y}px)`;
     cursor.style.display = "block";
   };
+
   let agentActive = false;
   let agentTimer: number | undefined;
+
   const setController = (
     next: typeof controller,
     point?: { readonly x: number; readonly y: number },
   ) => {
     if (point) humanPoint = point;
     controller = next;
+
     if (next === "agent") cursor.style.display = "none";
+
     if (next === "human") drawHuman();
+
     if (!agentActive) agentCursor.style.opacity = next === "human" ? "0.18" : "0.35";
   };
+
   const setTheme = (
     theme: Pick<DesktopPreviewAnnotationTheme, "primary" | "background"> | null,
   ) => {
     agentCursor.style.setProperty("--recording-cursor-primary", theme?.primary ?? "#2563eb");
     agentCursor.style.setProperty("--recording-cursor-background", theme?.background ?? "white");
   };
+
   let lastKeyLabel: string | null = null;
   let pointerHeld = false;
   let pointerFrame: number | undefined;
   let pendingPointer: DesktopPreviewRecordingInput | undefined;
+
   const cancelPendingPointer = () => {
     if (pointerFrame !== undefined) window.cancelAnimationFrame(pointerFrame);
     pointerFrame = undefined;
     pendingPointer = undefined;
   };
+
   const keyPress = (input: RecordingKeyPress, held = false) => {
     if (!options.showKeyPresses) return;
+
     const label = recordingKeysAreSensitive(document)
       ? null
       : recordingKeyLabel(input, /Mac/.test(window.navigator.platform));
+
     lastKeyLabel = label;
     emit({ type: "key", label, held, width: window.innerWidth });
   };
+
   const pointer = (
     point: { readonly x: number; readonly y: number },
     phase: "move" | "down" | "up" | "click",
   ) => {
     if (!options.showMousePresses || (phase === "move" && !pointerHeld)) return;
+
     if (phase === "down") pointerHeld = true;
+
     if (phase === "up") pointerHeld = false;
+
     const input: DesktopPreviewRecordingInput = {
       type: "pointer",
       phase,
@@ -118,10 +140,12 @@ export function installRecordingCursor(
       width: window.innerWidth,
       height: window.innerHeight,
     };
+
     if (phase === "move") {
       pendingPointer = input;
       pointerFrame ??= window.requestAnimationFrame(() => {
         pointerFrame = undefined;
+
         if (pendingPointer) emit(pendingPointer);
         pendingPointer = undefined;
       });
@@ -130,6 +154,7 @@ export function installRecordingCursor(
       emit(input);
     }
   };
+
   const move = (
     point: { readonly x: number; readonly y: number },
     phase: "move" | "click" = "move",
@@ -145,31 +170,38 @@ export function installRecordingCursor(
     }, 700);
     pointer(point, phase);
   };
+
   const moveHuman = (point: { readonly x: number; readonly y: number }) => {
     if (controller === "agent") return;
     humanPoint = point;
     drawHuman();
   };
+
   const pointerMove = (event: PointerEvent) => {
     if (event.pointerType === "touch") return;
     const point = { x: event.clientX, y: event.clientY };
     moveHuman(point);
     pointer(point, "move");
   };
+
   const press = (point: { readonly x: number; readonly y: number }, phase: "down" | "up") => {
     if (phase === "down") moveHuman(point);
     pointer(point, phase);
   };
+
   const pointerDown = (event: PointerEvent) => {
     if (event.pointerType !== "touch") press({ x: event.clientX, y: event.clientY }, "down");
   };
+
   const pointerUp = (event: PointerEvent) => {
     if (event.pointerType !== "touch") press({ x: event.clientX, y: event.clientY }, "up");
   };
+
   const keyDown = (event: KeyboardEvent) => {
     if (event.isComposing || event.repeat) return;
     keyPress(event, true);
   };
+
   const keyUp = () => {
     if (!options.showKeyPresses) return;
     emit({
@@ -179,15 +211,19 @@ export function installRecordingCursor(
       width: window.innerWidth,
     });
   };
+
   const hide = () => {
     cursor.style.display = "none";
     pointerHeld = false;
     cancelPendingPointer();
+
     if (options.showKeyPresses || options.showMousePresses) emit({ type: "clear" });
   };
+
   const leave = (event: PointerEvent) => {
     if (event.relatedTarget === null) hide();
   };
+
   window.addEventListener("pointermove", pointerMove, true);
   window.addEventListener("pointerdown", pointerDown, true);
   window.addEventListener("pointerup", pointerUp, true);
@@ -196,6 +232,7 @@ export function installRecordingCursor(
   window.addEventListener("keyup", keyUp, true);
   window.addEventListener("pointerout", leave, true);
   window.addEventListener("blur", hide);
+
   return {
     move,
     press,

@@ -6,19 +6,23 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import type * as Schema from "effect/Schema";
 
 // Desktop only depends on gt-i18n, so the gt CLI hides `generate` there; its script adds it back.
 // The gt CLI runs through Node because the `.bin/gt` shim is a shell script Windows cannot spawn.
-const GENERATE: Record<string, readonly [string, ...string[]]> = {
+const GENERATE = {
   "apps/web": [process.execPath, "node_modules/gt/bin/main.js", "generate"],
   "apps/mobile": [process.execPath, "node_modules/gt/bin/main.js", "generate"],
   "apps/desktop": [process.execPath, "scripts/i18n-generate.mjs"],
-};
+} satisfies Record<string, readonly [string, ...string[]]>;
+
 const APPS = Object.keys(GENERATE);
 
 // JSX entries (`<T>`) are arrays and objects, so values compare by their JSON text.
-type Catalog = Record<string, unknown>;
+type Catalog = Schema.JsonObject;
+
 const readJson = (file: string) => JSON.parse(NodeFS.readFileSync(file, "utf8"));
+
 const missingFrom = (from: Catalog, catalog: Catalog) =>
   Object.keys(from).filter((key) => !Object.hasOwn(catalog, key));
 
@@ -33,21 +37,26 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
 
   // Same scan as `vp run i18n:generate`, but it writes only the source catalog, to a temp dir.
   const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "i18n-check-"));
+
   try {
     const tmpConfig = NodePath.join(tmp, "gt.config.json");
     NodeFS.writeFileSync(
       tmpConfig,
       JSON.stringify({ ...config, locales: [], files: { gt: { output: `${tmp}/[locale].json` } } }),
     );
+
     const gt = NodeChildProcess.spawnSync(command, [...args, "--config", tmpConfig], {
       cwd: appDir,
       encoding: "utf8",
     });
+
     if (gt.status !== 0) {
       problems.push(`${app}: gt generate failed\n${gt.stdout}${gt.stderr}`);
       continue;
     }
+
     const generated: Catalog = readJson(NodePath.join(tmp, `${config.defaultLocale}.json`));
+
     for (const [key, text] of Object.entries(generated)) {
       if (!Object.hasOwn(source, key)) {
         problems.push(`${app}: ${key} ${JSON.stringify(text)} is missing from en.json`);
@@ -57,6 +66,7 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
         );
       }
     }
+
     for (const key of missingFrom(source, generated)) {
       problems.push(`${app}: ${key} ${JSON.stringify(source[key])} in en.json is stale`);
     }
@@ -66,9 +76,11 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
 
   for (const locale of config.locales) {
     const catalog: Catalog = readJson(NodePath.join(catalogDir, `${locale}.json`));
+
     for (const key of missingFrom(source, catalog)) {
       problems.push(`${app}: ${locale}.json is missing ${key} ${JSON.stringify(source[key])}`);
     }
+
     for (const key of missingFrom(catalog, source)) {
       problems.push(`${app}: ${locale}.json has ${key}, which en.json lacks`);
     }

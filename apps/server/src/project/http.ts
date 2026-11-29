@@ -17,18 +17,20 @@ import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import * as ProjectCloneTracker from "./ProjectCloneTracker.ts";
 import * as ProjectService from "./ProjectService.ts";
 import { mutateProjectWithClone } from "./ProjectMutation.ts";
+import { Predicate } from "effect";
 
 const failProjectMutation = Effect.fn("environment.projects.failMutation")(function* (
   cause: ProjectService.ProjectServiceError | ServerRuntimeStartup.ServerRuntimeStartupError,
 ) {
   if (
-    cause._tag === "ProjectNotFoundError" ||
-    cause._tag === "ProjectConflictError" ||
-    cause._tag === "ProjectNotEmptyError" ||
-    cause._tag === "ProjectInvalidError"
+    Predicate.isTagged(cause, "ProjectNotFoundError") ||
+    Predicate.isTagged(cause, "ProjectConflictError") ||
+    Predicate.isTagged(cause, "ProjectNotEmptyError") ||
+    Predicate.isTagged(cause, "ProjectInvalidError")
   ) {
     return yield* failEnvironmentInvalidRequest("invalid_command");
   }
+
   return yield* failEnvironmentInternal("project_mutation_failed", cause);
 });
 
@@ -46,6 +48,7 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.projects.snapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+
           return yield* projects.snapshot.pipe(
             traceLocalHandlerWork,
             Effect.catch((cause) => failEnvironmentInternal("project_snapshot_failed", cause)),
@@ -56,10 +59,13 @@ export const layer = HttpApiBuilder.group(
         "mutate",
         Effect.fn("environment.projects.mutate")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
+
           for (const scope of requiredScopesForProjectMutation(args.payload)) {
             yield* requireEnvironmentScope(scope);
           }
+
           const operation = mutateProjectWithClone(projects, projectClones, args.payload);
+
           return yield* startup
             .enqueueCommand(operation)
             .pipe(traceLocalHandlerWork, Effect.catch(failProjectMutation));

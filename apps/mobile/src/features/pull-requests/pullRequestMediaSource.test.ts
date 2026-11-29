@@ -8,6 +8,7 @@ const location = {
   cwd: "/repo",
   repository: "enterprise/private",
 };
+
 const url = "https://github.com/user-attachments/assets/abc-123";
 
 describe("PR media previews", () => {

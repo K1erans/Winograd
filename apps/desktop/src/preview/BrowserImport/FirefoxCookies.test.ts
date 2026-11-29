@@ -15,12 +15,14 @@ import { parseFirefoxProfiles } from "./Sources.ts";
 const parsePosixFirefoxProfiles = (ini: string, root = "/home/user/.mozilla/firefox") =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
+
     return parseFirefoxProfiles(ini, path, root);
   }).pipe(Effect.provide(NodePath.layerPosix));
 
 const parseWindowsFirefoxProfiles = (ini: string, root = "C:\\Users\\user\\Firefox") =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
+
     return parseFirefoxProfiles(ini, path, root);
   }).pipe(Effect.provide(NodePath.layerWin32));
 
@@ -53,12 +55,14 @@ const writeFirefoxCookieDatabase = Effect.fnUntraced(function* (
        originAttributes text not null default ''
      )`,
   );
+
   const insert = database.prepare(
     `insert into moz_cookies
        (host, name, value, path, expiry, isSecure, isHttpOnly, sameSite,
         ${hasRawSameSite ? "rawSameSite," : ""} originAttributes)
      values (?, ?, ?, ?, ?, ?, ?, ?, ${hasRawSameSite ? "?," : ""} ?)`,
   );
+
   for (const row of rows) {
     insert.run(
       row.host,
@@ -73,7 +77,9 @@ const writeFirefoxCookieDatabase = Effect.fnUntraced(function* (
       row.originAttributes ?? "",
     );
   }
+
   database.close();
+
   return file;
 });
 
@@ -94,12 +100,14 @@ describe("readFirefoxCookies", () => {
           isHttpOnly: 0,
           sameSite: 0,
         };
+
         const modern = yield* readFirefoxCookies(yield* writeFirefoxCookieDatabase([row], 16));
         expect(modern[0]?.expirationDate).toBe(1_800_000_000);
 
         const legacy = yield* readFirefoxCookies(
           yield* writeFirefoxCookieDatabase([{ ...row, expiry: 1_800_000_000 }], 15),
         );
+
         expect(legacy[0]?.expirationDate).toBe(1_800_000_000);
       }),
     ),
@@ -173,12 +181,14 @@ describe("readFirefoxCookies", () => {
           isSecure: 0,
           isHttpOnly: 0,
         };
+
         const cookies = yield* readFirefoxCookies(
           yield* writeFirefoxCookieDatabase([
             { ...row, name: "unset", sameSite: 256 },
             { ...row, name: "none", sameSite: 0 },
           ]),
         );
+
         expect(cookies.map(({ name, sameSite }) => ({ name, sameSite }))).toEqual([
           { name: "unset", sameSite: "unspecified" },
           { name: "none", sameSite: "no_restriction" },
@@ -199,6 +209,7 @@ describe("readFirefoxCookies", () => {
           isSecure: 0,
           isHttpOnly: 0,
         };
+
         const cookies = yield* readFirefoxCookies(
           yield* writeFirefoxCookieDatabase(
             [
@@ -208,6 +219,7 @@ describe("readFirefoxCookies", () => {
             9,
           ),
         );
+
         expect(cookies.map(({ name, sameSite }) => ({ name, sameSite }))).toEqual([
           { name: "legacy", sameSite: "unspecified" },
           { name: "strict", sameSite: "strict" },
@@ -228,6 +240,7 @@ describe("readFirefoxCookies", () => {
           isSecure: 0,
           isHttpOnly: 0,
         };
+
         const cookies = yield* readFirefoxCookies(
           yield* writeFirefoxCookieDatabase(
             [
@@ -238,6 +251,7 @@ describe("readFirefoxCookies", () => {
             14,
           ),
         );
+
         expect(cookies.map(({ name, sameSite }) => ({ name, sameSite }))).toEqual([
           { name: "defaulted", sameSite: "unspecified" },
           { name: "declared", sameSite: "lax" },
@@ -296,6 +310,7 @@ describe("readFirefoxCookies", () => {
     run(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
+
         const file = yield* writeFirefoxCookieDatabase([
           {
             host: "a.test",
@@ -308,6 +323,7 @@ describe("readFirefoxCookies", () => {
             sameSite: 2,
           },
         ]);
+
         const before = yield* fileSystem.stat(file);
 
         yield* readFirefoxCookies(file);

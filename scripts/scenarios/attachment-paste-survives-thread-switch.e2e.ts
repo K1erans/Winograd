@@ -31,6 +31,7 @@ test(
       navigator.clipboard.write = async ([item]) => {
         if (item) copied.resolve(item);
       };
+
       const fetch = window.fetch.bind(window);
       window.fetch = async (input, init) => {
         if (
@@ -39,16 +40,22 @@ test(
         ) {
           return fetch(input, init);
         }
+
         downloading.resolve();
         await release.promise;
+
         return fetch(input, init);
       };
+
       const arrayBuffer = File.prototype.arrayBuffer;
       File.prototype.arrayBuffer = async function () {
         const bytes = await arrayBuffer.call(this);
+
         if (released && this.name === "screenshot.png") delivered.resolve();
+
         return bytes;
       };
+
       window.attachmentPaste = {
         copied: copied.promise,
         downloading: downloading.promise,
@@ -67,9 +74,11 @@ test(
     await pasteWideScreenshot(browser);
     await browser.locator('button[aria-label="Preview screenshot.png"]:enabled').waitFor();
     await screen.getByRole("button", "Submit message", { exact: true }).tap();
+
     const sentImage = browser
       .locator('[data-message-role="user"]')
       .filter({ has: browser.locator('[aria-label="Preview screenshot.png"]') });
+
     await screen.getByRole("button", "Fork from this response").nth(1).waitFor();
     await sentImage.hover();
     await sentImage.getByRole("button", "Copy message").tap();
@@ -77,13 +86,16 @@ test(
     await browser.evaluate(async () => {
       const copied = await window.attachmentPaste.copied;
       const clipboardData = new DataTransfer();
+
       for (const type of copied.types) {
         clipboardData.setData(type, await (await copied.getType(type)).text());
       }
+
       document.activeElement?.dispatchEvent(
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );
       await window.attachmentPaste.downloading;
+
       return null;
     });
 

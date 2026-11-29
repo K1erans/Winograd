@@ -31,8 +31,10 @@ import {
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { Predicate } from "effect";
 
 const DismissedEnvironmentIds = Schema.Array(Schema.String);
+
 const reclaimPermissionsAtom = environmentAtomList(
   "web-database-reclaim-permissions",
   serverEnvironment.reclaimDatabaseSpace.permissionAtom,
@@ -48,15 +50,19 @@ export function DatabaseStorageNotice({
 }) {
   const gt = useGT();
   const environmentIds = environments.map((environment) => environment.environmentId);
+
   const recommendations = useAtomValue(
     serverEnvironment.databaseCompactionRecommendations(JSON.stringify(environmentIds)),
   );
+
   const permissions = useAtomValue(reclaimPermissionsAtom(environmentIdsKey(environmentIds)));
+
   const [dismissed, setDismissed] = useLocalStorage(
     "database-storage-notice-dismissed",
     [],
     DismissedEnvironmentIds,
   );
+
   const { copyToClipboard } = useCopyToClipboard({
     target: {
       target: "command",
@@ -64,6 +70,7 @@ export function DatabaseStorageNotice({
       failureMessage: msg("Failed to copy command to the clipboard."),
     },
   });
+
   const visible = recommendations
     .filter((recommendation) => !dismissed.includes(recommendation.environmentId))
     .map((recommendation) => ({
@@ -76,7 +83,9 @@ export function DatabaseStorageNotice({
         recommendation.status.canReclaim === true &&
         permissions[environmentIds.indexOf(recommendation.environmentId)] === true,
     }));
+
   if (visible.length === 0) return null;
+
   return (
     <SettingsSection id="storage-database" title={gt("Database")}>
       <SettingsRow
@@ -99,6 +108,7 @@ export function DatabaseStorageNotice({
             <T>Dismiss</T>
           </Button>
         );
+
         return reclaimable ? (
           <ReclaimRow
             key={environmentId}
@@ -153,11 +163,13 @@ function ReclaimRow({
   const restarting = requested && status.reclaimFailure === undefined;
   const minutes = databaseReclaimMinutes(status);
   const amount = formatGiB(status.reclaimableBytes);
+
   const start = async () => {
     setConfirming(false);
     setRequested(true);
     const result = await reclaim({ environmentId, input: {} });
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       toastManager.add({
         type: "success",
         title: gt("Reclaiming {amount} on {environment}", { amount, environment: label }),
@@ -165,9 +177,12 @@ function ReclaimRow({
           minutes,
         }),
       });
+
       return;
     }
+
     setRequested(false);
+
     if (isAtomCommandInterrupted(result)) return;
     const error = squashAtomCommandFailure(result);
     toastManager.add({
@@ -179,6 +194,7 @@ function ReclaimRow({
           : gt("An error occurred."),
     });
   };
+
   return (
     <SettingsRow
       title={gt("{amount} on {environment}", { amount, environment: label })}

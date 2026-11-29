@@ -22,9 +22,11 @@ it("blocks steering for explicit compaction, and for automatic compaction unless
   for (const text of ["/compact", "  /COMPACT  ", "/compact keep the debugging notes"]) {
     expect(during(text)).toBe(true);
   }
+
   for (const text of ["Read the code", "/compactify", "please /compact", undefined]) {
     expect(during(text)).toBe(false);
   }
+
   expect(during("/compact", [{}])).toBe(false);
   expect(during("Read the code", [], false)).toBe(true);
 
@@ -56,6 +58,7 @@ it("treats only the commands the composer runs itself as local", () => {
     codexFeedback: false,
     freshSession: false,
   };
+
   const all = {
     ...none,
     sideChat: true,
@@ -63,10 +66,12 @@ it("treats only the commands the composer runs itself as local", () => {
     codexFeedback: true,
     freshSession: true,
   };
+
   for (const text of ["/btw why?", "/usage-limits", "/feedback slow", "/clear"]) {
     expect(composerRunsDraftLocally({ ...all, text })).toBe(true);
     expect(composerRunsDraftLocally({ ...none, text })).toBe(false);
   }
+
   expect(composerRunsDraftLocally({ ...all, text: "fix the bug" })).toBe(false);
   expect(composerRunsDraftLocally({ ...all, holdsOnlyText: false, text: "/clear" })).toBe(false);
   expect(composerRunsDraftLocally({ ...all, holdsOnlyText: false, text: "/side why?" })).toBe(true);

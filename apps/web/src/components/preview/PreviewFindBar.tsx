@@ -28,6 +28,7 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Chromium find results for this tab and stops the search on unmount
   useEffect(() => {
     if (!previewBridge) return;
+
     const unsubscribe = previewBridge.onFindResult((event) => {
       if (event.tabId !== tabId) return;
       // Chromium reports -1 for a field an update leaves unchanged.
@@ -36,6 +37,7 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
         matches: event.matches >= 0 ? event.matches : (previous?.matches ?? 0),
       }));
     });
+
     return () => {
       unsubscribe();
       void previewBridge?.stopFindInPage(tabId).catch(() => undefined);
@@ -49,11 +51,14 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
 
   const handleQueryChange = (next: string) => {
     setQuery(next);
+
     if (next.length === 0) {
       setResult(null);
       void previewBridge?.stopFindInPage(tabId).catch(() => undefined);
+
       return;
     }
+
     search(next, { forward: true, newSession: true });
   };
 
@@ -64,6 +69,7 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+
     if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
@@ -77,8 +83,10 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
 
   const hasQuery = query.length > 0;
   const noResults = hasQuery && result !== null && result.matches === 0;
+
   const label =
     hasQuery && result ? `${result.matches === 0 ? 0 : result.active}/${result.matches}` : "";
+
   const navigationDisabled = !result || result.matches === 0;
 
   return (

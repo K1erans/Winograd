@@ -46,6 +46,7 @@ describe("feedback preview", () => {
         { turn: 2, type: "user" as const, length: 1, text: "y" },
       ],
     };
+
     expect(
       feedbackPreviewFields({
         kind: "bug",
@@ -61,6 +62,7 @@ describe("feedback preview", () => {
       { key: "1", line: "Turn 1 · t3_thread_read · error · 1.5 s" },
       { key: "2", line: "Turn 2 · You · 1 character", text: "y" },
     ]);
+
     // Text only in turn 4 of 5: the wording reaches back to it, not "the last turn".
     const older = {
       turns: 5,
@@ -71,6 +73,7 @@ describe("feedback preview", () => {
         { turn: 5, type: "tool" as const, tool: "shell", outcome: "ok" as const },
       ],
     };
+
     expect(feedbackTraceSummary(older)).toBe(
       "Outline of 5 recent turns, message text of the last 2 turns",
     );

@@ -16,6 +16,7 @@ const git = Effect.fn("worktreeContainerTest.git")(function* (
   ...args: ReadonlyArray<string>
 ) {
   const processRunner = yield* ProcessRunner.ProcessRunner;
+
   return yield* processRunner.run({
     command: "git",
     args: ["-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", ...args],
@@ -50,12 +51,15 @@ it.layer(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
           yield* fileSystem.writeFileString(path.join(root, ".git"), `gitdir: ./${metadata}\n`);
           yield* git(root, "worktree", "add", "develop", "develop");
           yield* git(root, "config", "core.bare", String(coreBare));
+
           return root;
         });
+
         const makeSeparateGitDirCheckout = Effect.fn(function* (name: string) {
           const root = path.join(fixture, name);
           yield* fileSystem.makeDirectory(root);
           yield* git(root, "init", "-b", "develop", "--separate-git-dir", ".metadata", ".");
+
           return root;
         });
 
@@ -105,12 +109,14 @@ it.layer(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+
         // Git before 2.36 has no `worktree list -z` and exits with a usage error.
         const oldGitSpawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             if (!ChildProcess.isStandardCommand(command)) {
               return yield* Effect.die("expected a standard Git command");
             }
+
             if (command.args.includes("worktree") && command.args.includes("-z")) {
               return ChildProcessSpawner.makeHandle({
                 pid: ChildProcessSpawner.ProcessId(1),
@@ -126,9 +132,11 @@ it.layer(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
                 getOutputFd: () => Stream.empty,
               });
             }
+
             return yield* delegate.spawn(command);
           }),
         );
+
         const isWorktreeContainer = yield* makeIsWorktreeContainer.pipe(
           Effect.provideServiceEffect(
             ProcessRunner.ProcessRunner,
@@ -137,6 +145,7 @@ it.layer(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
             ),
           ),
         );
+
         const fixture = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-container-test-" });
         const source = path.join(fixture, "source");
         yield* fileSystem.makeDirectory(source);

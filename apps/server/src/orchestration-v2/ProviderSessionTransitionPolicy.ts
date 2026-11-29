@@ -37,15 +37,18 @@ export function decideProviderSessionTransition(input: {
   if (!input.target.available) {
     return { type: "reject", reason: "The target provider instance is unavailable." };
   }
+
   if (input.current === null) {
     return { type: "create_with_handoff" };
   }
 
   const current = input.current;
   const target = input.target;
+
   const continuationCompatible =
     current.continuationIdentity.driverKind === target.continuationIdentity.driverKind &&
     current.continuationIdentity.continuationKey === target.continuationIdentity.continuationKey;
+
   if (!continuationCompatible || current.driver !== target.driver) {
     return { type: "create_with_handoff" };
   }
@@ -54,6 +57,7 @@ export function decideProviderSessionTransition(input: {
   const runtimeChanged = current.runtimeMode !== target.runtimeMode;
   const workspaceChanged = current.workspace !== target.workspace;
   const selectionChanged = !modelSelectionsEqual(current.modelSelection, target.modelSelection);
+
   if (selectionChanged && !instanceChanged) {
     switch (input.selectionTransition?.type) {
       case "create_with_handoff":
@@ -70,6 +74,7 @@ export function decideProviderSessionTransition(input: {
         break;
     }
   }
+
   if (instanceChanged || runtimeChanged || workspaceChanged) {
     return { type: "restart_and_resume" };
   }

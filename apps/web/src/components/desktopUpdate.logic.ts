@@ -9,6 +9,7 @@ import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
+import { Predicate } from "effect";
 
 export type DesktopUpdateButtonAction = "download" | "install" | "none";
 
@@ -24,10 +25,12 @@ function isValidRepositorySegment(value: string | undefined): value is string {
 function desktopReleaseRepositoryUrl(repository: string | undefined): string {
   const configuredRepository = repository?.trim() ?? "";
   const [owner, name, ...extra] = configuredRepository.split("/");
+
   const releaseRepository =
     isValidRepositorySegment(owner) && isValidRepositorySegment(name) && extra.length === 0
       ? configuredRepository
       : DEFAULT_DESKTOP_RELEASE_REPOSITORY;
+
   return `https://github.com/${releaseRepository}/releases`;
 }
 
@@ -41,7 +44,9 @@ export function getDesktopUpdateReleaseUrl(
   repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
 ): string | null {
   const normalizedVersion = version?.trim();
+
   if (!normalizedVersion) return null;
+
   return `${desktopReleaseRepositoryUrl(repository)}/tag/v${encodeURIComponent(normalizedVersion)}`;
 }
 
@@ -62,14 +67,17 @@ export function resolveDesktopUpdateButtonAction(
   ) {
     return "install";
   }
+
   if (state.status === "available") {
     return "download";
   }
+
   if (state.status === "error") {
     if (state.errorContext === "download" && state.availableVersion) {
       return "download";
     }
   }
+
   return "none";
 }
 
@@ -90,6 +98,7 @@ export function getArm64IntelBuildWarningDescription(
   }
 
   const action = resolveDesktopUpdateButtonAction(state);
+
   if (action === "download") {
     return resolve(
       msg(
@@ -97,6 +106,7 @@ export function getArm64IntelBuildWarningDescription(
       ),
     );
   }
+
   if (action === "install") {
     return resolve(
       msg(
@@ -104,6 +114,7 @@ export function getArm64IntelBuildWarningDescription(
       ),
     );
   }
+
   return resolve(
     msg(
       "This Mac has Apple Silicon, but Winograd is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
@@ -124,6 +135,7 @@ export function getDesktopUpdateButtonTooltip(
       msg("Update {version} did not apply. Click to retry.", { version: state.notAppliedVersion }),
     );
   }
+
   if (
     (state.status === "available" || state.status === "error") &&
     state.errorContext === "download" &&
@@ -133,35 +145,42 @@ export function getDesktopUpdateButtonTooltip(
       msg("Download failed for {version}. Click to retry.", { version: state.availableVersion }),
     );
   }
+
   if (state.status === "available") {
     return state.availableVersion === null
       ? resolve(msg("Update available ready to download"))
       : resolve(msg("Update {version} ready to download", { version: state.availableVersion }));
   }
+
   if (state.status === "downloading") {
-    return typeof state.downloadPercent === "number"
+    return Predicate.isNumber(state.downloadPercent)
       ? resolve(
           msg("Downloading update ({percent}%)", { percent: Math.floor(state.downloadPercent) }),
         )
       : resolve(msg("Downloading update"));
   }
+
   if (state.status === "downloaded") {
     if (state.errorContext === "install" && state.downloadedVersion) {
       return resolve(
         msg("Install failed for {version}. Click to retry.", { version: state.downloadedVersion }),
       );
     }
+
     const version = state.downloadedVersion ?? state.availableVersion;
+
     return version === null
       ? resolve(msg("Update ready downloaded. Click to restart and install."))
       : resolve(msg("Update {version} downloaded. Click to restart and install.", { version }));
   }
+
   if (state.status === "error") {
     if (state.errorContext === "install" && state.downloadedVersion) {
       return resolve(
         msg("Install failed for {version}. Click to retry.", { version: state.downloadedVersion }),
       );
     }
+
     if (state.downloadedVersion) {
       return resolve(
         msg("Update {version} downloaded. Click to restart and install.", {
@@ -169,6 +188,7 @@ export function getDesktopUpdateButtonTooltip(
         }),
       );
     }
+
     if (state.trackMismatch !== undefined) {
       return resolve(
         desktopTrackMismatchText({
@@ -177,10 +197,13 @@ export function getDesktopUpdateButtonTooltip(
         }),
       );
     }
+
     return state.message ?? resolve(msg("Update failed"));
   }
+
   // The updater discards every release of the other track, so "up to date" would be false here.
   const buildChannel = desktopUpdateChannelOf(state.currentVersion);
+
   if (state.status === "up-to-date" && buildChannel !== state.channel) {
     return resolve(
       msg(
@@ -192,6 +215,7 @@ export function getDesktopUpdateButtonTooltip(
       ),
     );
   }
+
   return resolve(msg("Up to date"));
 }
 
@@ -200,6 +224,7 @@ export function getDesktopUpdateInstallConfirmationMessage(
   resolve: MessageResolver = m,
 ): string {
   const version = state.downloadedVersion ?? state.availableVersion;
+
   return version
     ? resolve(
         msg(
@@ -216,8 +241,10 @@ export function getDesktopUpdateInstallConfirmationMessage(
 
 export function getDesktopUpdateActionError(result: DesktopUpdateActionResult): string | null {
   if (!result.accepted || result.completed) return null;
-  if (typeof result.state.message !== "string") return null;
+
+  if (!Predicate.isString(result.state.message)) return null;
   const message = result.state.message.trim();
+
   return message.length > 0 ? message : null;
 }
 
@@ -231,18 +258,24 @@ export async function installDesktopUpdate(
 ): Promise<DesktopUpdateActionResult> {
   let awaitingFailure = false;
   let reportFailure: (state: DesktopUpdateState) => void = () => {};
+
   const failure = new Promise<DesktopUpdateState>((resolve) => {
     reportFailure = resolve;
   });
+
   const unsubscribe = bridge.onUpdateState((state) => {
     if (awaitingFailure && state.errorContext === "install") reportFailure(state);
   });
+
   try {
     const result = await bridge.installUpdate(expectedVersion);
+
     if (!result.accepted || result.completed || getDesktopUpdateActionError(result) !== null) {
       return result;
     }
+
     awaitingFailure = true;
+
     return { ...result, state: await failure };
   } finally {
     unsubscribe();
@@ -255,6 +288,7 @@ export function shouldToastDesktopUpdateActionResult(result: DesktopUpdateAction
 
 export function canCheckForUpdate(state: DesktopUpdateState | null): boolean {
   if (!state || !state.enabled) return false;
+
   return (
     state.status !== "checking" && state.status !== "downloading" && state.status !== "disabled"
   );
@@ -267,7 +301,9 @@ export function getDesktopUpdateDisabledReason(
   resolve: MessageResolver = m,
 ): string | null {
   if (managedDenial !== undefined) return managedDenial;
+
   if (!state || (state.enabled && state.status !== "disabled")) return null;
+
   return (
     state.message?.trim() || resolve(msg("Automatic updates are not available in this build."))
   );
@@ -279,6 +315,7 @@ export function getDesktopUpdateIdleTooltip(
   resolve: MessageResolver = m,
 ) {
   const disabledReason = getDesktopUpdateDisabledReason(state, managedDenial, resolve);
+
   return disabledReason
     ? { title: resolve(msg("Updates unavailable")), detail: disabledReason }
     : { title: resolve(msg("Check for updates")), detail: null };

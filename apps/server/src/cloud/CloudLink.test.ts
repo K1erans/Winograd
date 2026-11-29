@@ -73,24 +73,32 @@ const withService = <A, E>(
       [CLOUD_MINT_PUBLIC_KEY, encode(cloudMintKeys.publicKey)],
       [CLOUD_LINKED_USER_ID, encode("cloud-user-1")],
     ]);
+
     const relayCalls: Array<boolean> = [];
+
     const connectCredentialRequests: Array<
       Parameters<EnvironmentAuth.EnvironmentAuth["Service"]["issueConnectCredential"]>[0]
     > = [];
+
     const fetch: typeof globalThis.fetch = Object.assign(
       (_input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+        // SAFETY: the only relay call here is the preferences update, whose JSON body has this field.
         const payload = JSON.parse(String(init?.body)) as { holdWebhooksWhileOffline: boolean };
         relayCalls.push(payload.holdWebhooksWhileOffline);
+
         if (relayCalls.length === 1 && options.holdFirstRelayCall) {
           options.holdFirstRelayCall.started();
+
           return options.holdFirstRelayCall.released.then(() => Response.json(payload));
         }
+
         return options.relayFails
           ? Promise.resolve(new Response("unavailable", { status: 503 }))
           : Promise.resolve(Response.json(payload));
       },
       { preconnect: () => {} },
     );
+
     const layerDependencies = Layer.mergeAll(
       ServerSettings.ServerSettingsService.layerTest(),
       Layer.mock(ServerSecretStore.ServerSecretStore)({
@@ -129,6 +137,7 @@ const withService = <A, E>(
         issueConnectCredential: (input) =>
           Effect.sync(() => {
             connectCredentialRequests.push(input);
+
             return { credential: "pairing-credential", expiresAt: DateTime.makeUnsafe(120_000) };
           }),
       }),
@@ -136,6 +145,7 @@ const withService = <A, E>(
       Layer.mock(HttpServer.HttpServer)({
         address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
       }),
+      // SAFETY: CloudLink only forwards ServerConfig to helpers these tests never reach.
       Layer.mock(ServerConfig.ServerConfig)({} as ServerConfig.ServerConfig["Service"]),
       Layer.succeed(
         HttpClient.HttpClient,
@@ -144,8 +154,10 @@ const withService = <A, E>(
       NodeServices.layer,
       NodePlatformCrypto.layer,
     );
+
     return yield* Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
+
       return yield* body({
         preferences: { update: link.updatePreferences },
         mintCredential: link.mintCredential,
@@ -189,10 +201,9 @@ it.effect("puts the relay back when the local save fails", () =>
       const error = yield* preferences
         .update({ publishAgentActivity: true, holdWebhooksWhileOffline: true })
         .pipe(Effect.flip);
-      assert.deepInclude(error, {
-        _tag: "CloudLinkInternalError",
-        operation: "persist-preferences",
-      });
+
+      assert.instanceOf(error, CloudLink.CloudLinkInternalError);
+      assert.deepInclude(error, { operation: "persist-preferences" });
       assert.deepEqual(relayCalls, [true, false]);
       assert.equal(
         new TextDecoder().decode(stored.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)),
@@ -208,10 +219,9 @@ it.effect("leaves the relay untouched when the activity setting can't be saved",
       const error = yield* preferences
         .update({ publishAgentActivity: true, holdWebhooksWhileOffline: true })
         .pipe(Effect.flip);
-      assert.deepInclude(error, {
-        _tag: "CloudLinkInternalError",
-        operation: "persist-preferences",
-      });
+
+      assert.instanceOf(error, CloudLink.CloudLinkInternalError);
+      assert.deepInclude(error, { operation: "persist-preferences" });
       assert.deepEqual(relayCalls, []);
       assert.equal(
         new TextDecoder().decode(stored.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)),
@@ -239,21 +249,27 @@ it.effect("keeps both settings unchanged when the relay refuses the hold change"
 it.effect("two overlapping updates are applied one after the other", () => {
   let release!: () => void;
   let started!: () => void;
+
   const released = new Promise<void>((resolve) => {
     release = resolve;
   });
+
   const firstAtRelay = new Promise<void>((resolve) => {
     started = resolve;
   });
+
   return withService({ holdFirstRelayCall: { started, released } }, ({ preferences, stored }) =>
     Effect.gen(function* () {
       const first = yield* preferences
         .update({ publishAgentActivity: true, holdWebhooksWhileOffline: true })
         .pipe(Effect.forkChild);
+
       yield* Effect.promise(() => firstAtRelay);
+
       const second = yield* preferences
         .update({ publishAgentActivity: false, holdWebhooksWhileOffline: false })
         .pipe(Effect.forkChild);
+
       yield* Effect.yieldNow;
       assert.equal(new TextDecoder().decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)), "true");
       release();
@@ -271,17 +287,21 @@ it.effect("two overlapping updates are applied one after the other", () => {
 it.effect("an update the client walks away from still finishes", () => {
   let release!: () => void;
   let started!: () => void;
+
   const released = new Promise<void>((resolve) => {
     release = resolve;
   });
+
   const atRelay = new Promise<void>((resolve) => {
     started = resolve;
   });
+
   return withService({ holdFirstRelayCall: { started, released } }, ({ preferences, stored }) =>
     Effect.gen(function* () {
       const update = yield* preferences
         .update({ publishAgentActivity: true, holdWebhooksWhileOffline: true })
         .pipe(Effect.forkChild);
+
       yield* Effect.promise(() => atRelay);
       const interrupted = yield* Fiber.interrupt(update).pipe(Effect.forkChild);
       yield* Effect.yieldNow;
@@ -300,6 +320,7 @@ it.effect("mints a T3 Connect credential under the host's device approval settin
   withService({}, ({ mintCredential, connectCredentialRequests, stored }) =>
     Effect.gen(function* () {
       const before = new Set(stored.keys());
+
       const proof = yield* signRelayJwt({
         privateKey: cloudMintKeys.privateKey,
         typ: RELAY_MINT_REQUEST_TYP,
@@ -318,6 +339,7 @@ it.effect("mints a T3 Connect credential under the host's device approval settin
           scope: ["environment:connect"],
         },
       }).pipe(Effect.provide(NodePlatformCrypto.layerSignature));
+
       yield* mintCredential({ proof });
       assert.deepEqual(connectCredentialRequests, [
         { proofKeyThumbprint: "client-jkt", requireApproval: false },
@@ -336,7 +358,9 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
       [CLOUD_LINKED_USER_ID, encode("user-1")],
       [RELAY_URL_SECRET, encode("https://relay.test")],
     ]);
+
     const appliedConfigs: Array<unknown> = [];
+
     const layerDependencies = Layer.mergeAll(
       ServerSettings.ServerSettingsService.layerTest(),
       Layer.mock(ServerSecretStore.ServerSecretStore)({
@@ -351,6 +375,7 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
         applyConfig: (config) =>
           Effect.sync(() => {
             appliedConfigs.push(config);
+
             return { status: "disabled" as const };
           }),
       }),
@@ -365,6 +390,7 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
       Layer.mock(HttpServer.HttpServer)({
         address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
       }),
+      // SAFETY: CloudLink only forwards ServerConfig to helpers these tests never reach.
       Layer.mock(ServerConfig.ServerConfig)({} as ServerConfig.ServerConfig["Service"]),
       Layer.succeed(
         HttpClient.HttpClient,
@@ -373,12 +399,15 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
       NodeServices.layer,
       NodePlatformCrypto.layer,
     );
+
     yield* Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
       assert.isFalse(stored.has(CLOUD_LINKED_USER_ID));
       assert.deepEqual(appliedConfigs, [null]);
 
+      // SAFETY: managed policy refuses both calls before their input is read.
       const applyError = yield* link.applyRelayConfig({} as never).pipe(Effect.flip);
+      // SAFETY: managed policy refuses both calls before their input is read.
       const mintError = yield* link.mintCredential({} as never).pipe(Effect.flip);
       assert.equal(applyError.message, "Example Corp's policy does not allow T3 Connect.");
       assert.equal(mintError._tag, "ManagedPolicyRefusedError");

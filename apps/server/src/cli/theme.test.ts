@@ -18,6 +18,8 @@ import { vi } from "vite-plus/test";
 import { cli } from "../binCli.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { Predicate } from "effect";
+import type * as Schema from "effect/Schema";
 
 vi.mock("node:fs", { spy: true });
 
@@ -36,6 +38,7 @@ const runCliIn = (cwd: string, args: ReadonlyArray<string>) =>
     Effect.sync(() => {
       const previous = process.cwd();
       process.chdir(cwd);
+
       return previous;
     }),
     () => runCli(args),
@@ -52,14 +55,17 @@ const NIGHTFALL_THEME_JSON = `${JSON.stringify({
   canvas: "#1a1b26",
   accent: "#7aa2f7",
 })}\n`;
+
 const JUNK_THEME_JSON = `${JSON.stringify({ name: "Junk" })}\n`;
 
-const readSettings = (baseDir: string): Record<string, unknown> => {
+const readSettings = (baseDir: string): Record<string, Schema.Json> => {
   const raw = NodeFS.readFileSync(settingsPathFor(baseDir), "utf8");
-  return JSON.parse(raw) as Record<string, unknown>;
+
+  // SAFETY: the settings file holds one JSON object, written by these tests or the CLI.
+  return JSON.parse(raw) as Record<string, Schema.Json>;
 };
 
-const writeSettings = (baseDir: string, settings: Record<string, unknown>) => {
+const writeSettings = (baseDir: string, settings: Record<string, Schema.Json>) => {
   NodeFS.mkdirSync(NodePath.dirname(settingsPathFor(baseDir)), { recursive: true });
   NodeFS.writeFileSync(settingsPathFor(baseDir), `${JSON.stringify(settings, null, 2)}\n`);
 };
@@ -123,7 +129,8 @@ describe("wino theme", () => {
         NodeFS.existsSync(NodePath.join(home, ".t3", "userdata", "settings.json")),
         false,
       );
-      if (result._tag === "Success") {
+
+      if (Predicate.isTagged(result, "Success")) {
         const devSettings = NodePath.join(devStateDir, "settings.json");
         assert.equal(JSON.parse(NodeFS.readFileSync(devSettings, "utf8")).defaultTheme, "ocean");
       }
@@ -152,9 +159,11 @@ describe("wino theme", () => {
         const published = NodePath.join(baseDir, "userdata", "themes", "nightfall.json");
         assert.equal(NodeFS.readFileSync(published, "utf8"), NIGHTFALL_THEME_JSON);
         assert.equal(readSettings(baseDir).defaultTheme, "nightfall");
+
         const residue = NodeFS.readdirSync(NodePath.dirname(published)).filter(
           (entry) => !entry.endsWith(".json"),
         );
+
         assert.deepEqual(residue, []);
       }),
   );
@@ -279,6 +288,7 @@ describe("wino theme", () => {
       const destination = NodePath.join(themesDir, "nightfall.json");
       const notes = NodePath.join(destination, "notes.txt");
       const { renameSync } = yield* Effect.promise(() => vi.importActual<typeof NodeFS>("node:fs"));
+
       using _insertDirectory = vi.spyOn(NodeFS, "renameSync").mockImplementationOnce((from, to) => {
         NodeFS.mkdirSync(destination);
         NodeFS.writeFileSync(notes, "notes");
@@ -325,19 +335,24 @@ describe("wino theme", () => {
       Effect.gen(function* () {
         const baseDir = makeBaseDir();
         const themesDir = NodePath.join(baseDir, "userdata", "themes");
+
         const existingThemes = Array.from(
           { length: 32 },
           (_, index) => `theme-${String(index).padStart(2, "0")}.json`,
         );
+
         const previousSettings = {
           defaultTheme: "theme-31",
           defaultThemeSetAt: "2026-01-01T00:00:00Z",
         };
+
         writeSettings(baseDir, previousSettings);
         NodeFS.mkdirSync(themesDir);
+
         for (const filename of existingThemes) {
           NodeFS.writeFileSync(NodePath.join(themesDir, filename), NIGHTFALL_THEME_JSON);
         }
+
         const themeFile = NodePath.join(baseDir, `${themeId}.json`);
         NodeFS.writeFileSync(themeFile, NIGHTFALL_THEME_JSON);
 
@@ -421,13 +436,16 @@ describe("wino theme", () => {
       const themesDir = NodePath.join(userdataDir, "themes");
       NodeFS.mkdirSync(themesDir, { recursive: true });
       const publishedPath = NodePath.join(themesDir, "nightfall.json");
+
       const previous =
         '{ "name": "Old Nightfall", "appearance": "dark", "canvas": "#000000", "accent": "#ffffff" }\n';
+
       NodeFS.writeFileSync(publishedPath, previous);
       const themeFile = NodePath.join(baseDir, "nightfall.json");
       NodeFS.writeFileSync(themeFile, NIGHTFALL_THEME_JSON);
 
       NodeFS.chmodSync(userdataDir, 0o555);
+
       try {
         yield* runCli(["theme", "set", themeFile, "--base-dir", baseDir]).pipe(Effect.flip);
         assert.equal(NodeFS.readFileSync(publishedPath, "utf8"), previous);

@@ -1,6 +1,7 @@
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 import type { T3McpToolSummaryAction } from "@t3tools/shared/t3McpToolPresentation";
+import { Predicate, Match } from "effect";
 
 export interface T3ToolSummaryCall {
   readonly input: unknown;
@@ -8,14 +9,12 @@ export interface T3ToolSummaryCall {
   readonly outcome: "completed" | "failed" | "unfinished";
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
+function asRecord(value: unknown) {
+  return Predicate.isObject(value) ? value : undefined;
 }
 
 function id(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+  return Predicate.isString(value) && value.trim() !== "" ? value : undefined;
 }
 
 interface ToolResult {
@@ -25,16 +24,19 @@ interface ToolResult {
 
 function readResult(value: unknown, depth = 0): ToolResult {
   if (depth > 4) return { failed: false };
-  if (typeof value === "string") {
+
+  if (Predicate.isString(value)) {
     try {
       return readResult(JSON.parse(value), depth + 1);
     } catch {
       return { failed: false };
     }
   }
+
   if (Array.isArray(value)) {
     let data: ToolResult["data"];
     let failed = false;
+
     for (const block of value) {
       const record = asRecord(block);
       const text = record?.text ?? asRecord(record?.content)?.text;
@@ -42,27 +44,38 @@ function readResult(value: unknown, depth = 0): ToolResult {
       data ??= result.data;
       failed ||= result.failed;
     }
-    return { ...(data ? { data } : {}), failed };
+
+    return data ? { data, failed } : { failed };
   }
+
   const record = asRecord(value);
+
   if (!record) return { failed: false };
+
   const failed =
     record.isError === true ||
     record.is_error === true ||
-    (typeof record._tag === "string" && /(?:Error|Failure)$/.test(record._tag)) ||
+    (Predicate.isString(record._tag) && /(?:Error|Failure)$/.test(record._tag)) ||
     record.error != null;
+
   const content = record.structuredContent ?? record.content;
+
   if (content !== undefined) {
     const result = readResult(content, depth + 1);
-    return { ...(result.data ? { data: result.data } : {}), failed: failed || result.failed };
+
+    return result.data
+      ? { data: result.data, failed: failed || result.failed }
+      : { failed: failed || result.failed };
   }
+
   return { data: record, failed };
 }
 
 function readInput(value: unknown): Record<string, unknown> | undefined {
   const input = readResult(value).data;
+
   // Historical Cursor items retain the MCP args envelope.
-  return input && typeof input.toolName === "string" ? asRecord(input.args) : input;
+  return input && Predicate.isString(input.toolName) ? asRecord(input.args) : input;
 }
 
 /** MCP errors can be returned as data even when the provider completed the tool call. */
@@ -84,20 +97,30 @@ export function t3ToolOutcomeLabel(
   ) {
     return undefined;
   }
+
   const output = readResult(call.output).data;
-  const contradicted =
-    action === "create-pr"
-      ? output?.created === false
-      : action === "merge-pr"
-        ? output?.state === undefined
-          ? readInput(call.input)?.auto === true
-          : output.state !== "merged"
-        : action === "write-pr-guides"
-          ? Array.isArray(output?.guides) &&
-            output.guides.some((guide) => asRecord(guide)?.outcome === "failed")
-          : Array.isArray(output?.checks) &&
-            (output.checks.length === 0 ||
-              output.checks.some((check) => asRecord(check)?.rerun !== true));
+
+  const contradicted = Match.value(action).pipe(
+    Match.when("create-pr", () => output?.created === false),
+    Match.when("merge-pr", () =>
+      output?.state === undefined
+        ? readInput(call.input)?.auto === true
+        : output.state !== "merged",
+    ),
+    Match.when(
+      "write-pr-guides",
+      () =>
+        Array.isArray(output?.guides) &&
+        output.guides.some((guide) => asRecord(guide)?.outcome === "failed"),
+    ),
+    Match.orElse(
+      () =>
+        Array.isArray(output?.checks) &&
+        (output.checks.length === 0 ||
+          output.checks.some((check) => asRecord(check)?.rerun !== true)),
+    ),
+  );
+
   return contradicted ? summarizeT3ToolCalls(action, [call], resolve).label : undefined;
 }
 
@@ -117,45 +140,60 @@ function pullRequestCount(
   countKey: "linkedCount" | "unlinkedCount",
 ): number | null {
   let count = 0;
+
   for (const call of calls) {
     const reported = call.output?.[countKey];
-    if (typeof reported === "number") count += reported;
+
+    if (Predicate.isNumber(reported)) count += reported;
     else if (call.input?.url !== undefined || call.input?.number !== undefined) count += 1;
     // A batch result too large to compact loses its count, so the label drops the number.
     else return null;
   }
+
   return count;
+}
+
+interface T3ToolCallsSummary {
+  label: string;
+  failedCount: number;
 }
 
 export function summarizeT3ToolCalls(
   action: T3McpToolSummaryAction,
   calls: ReadonlyArray<T3ToolSummaryCall>,
   resolve: MFunctionType = mFallback,
-): { label: string; failedCount: number } {
+): T3ToolCallsSummary {
   const results = calls.map((call) => {
     const result = readResult(call.output);
+
     return {
       input: readInput(call.input),
       output: result.data,
       outcome: result.failed ? ("failed" as const) : call.outcome,
     };
   });
+
   const completed = results.filter((call) => call.outcome === "completed");
   let failedCount = results.filter((call) => call.outcome === "failed").length;
   const done = completed.length > 0;
   const selected = done ? completed : results;
+
   const entityIds = (key: string) =>
     selected.map((call) => id(call.output?.[key]) ?? id(call.input?.[key]));
+
   const projectIds = selected.map(
     (call) => id(call.output?.id) ?? id(call.output?.projectId) ?? id(call.input?.projectId),
   );
+
   const threadIds = selected.map(
     (call) =>
       id(call.output?.threadId) ??
       id(asRecord(call.output?.thread)?.threadId) ??
       id(call.input?.threadId),
   );
+
   let label: string;
+
   switch (action) {
     case "delegate": {
       const count = countEntities(entityIds("taskId"));
@@ -173,6 +211,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "thread-interrupt": {
       const count = countEntities(threadIds);
       label = done
@@ -190,6 +229,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "workflow-stop": {
       const count = countEntities(entityIds("subagentId"));
       label = done
@@ -207,6 +247,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "task-cancel": {
       const count = countEntities(entityIds("taskId"));
       label = done
@@ -224,6 +265,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "schedule-create": {
       const count = countEntities(entityIds("scheduledTaskId"));
       label = done
@@ -240,6 +282,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "schedule-update": {
       const count = countEntities(entityIds("scheduledTaskId"));
       label = done
@@ -257,6 +300,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "schedule-delete": {
       const count = countEntities(entityIds("scheduledTaskId"));
       label = done
@@ -274,6 +318,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "schedule-run": {
       const count = selected.length;
       label = done
@@ -291,6 +336,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "thread-fork": {
       const count = selected.length;
       label = done
@@ -308,6 +354,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "thread-merge": {
       const count = selected.length;
       label = done
@@ -325,6 +372,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "thread-update": {
       const count = countEntities(threadIds);
       label = done
@@ -341,6 +389,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "queue-read": {
       const count = countEntities(entityIds("queuedRunId"));
       label = done
@@ -358,6 +407,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "queue-edit": {
       const count = countEntities(entityIds("queuedRunId"));
       label = done
@@ -375,6 +425,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "queue-cancel": {
       const count = countEntities(entityIds("queuedRunId"));
       label = done
@@ -392,6 +443,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "queue-reorder": {
       const count = countEntities(entityIds("queuedRunId"));
       label = done
@@ -409,6 +461,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "queue-steer": {
       const count = countEntities(entityIds("queuedRunId"));
       label = done
@@ -426,6 +479,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "question-read": {
       const count = countEntities(entityIds("requestId"));
       label = done
@@ -443,6 +497,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "question-respond": {
       const count = countEntities(entityIds("requestId"));
       label = done
@@ -460,6 +515,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "secret-request": {
       const count = selected.length;
       label = done
@@ -477,6 +533,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "worktree-handoff": {
       const count = countEntities(entityIds("worktreePath"));
       label = done
@@ -494,6 +551,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "project-read": {
       const count = countEntities(projectIds);
       label = done
@@ -510,6 +568,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "project-create": {
       const count = countEntities(projectIds);
       label = done
@@ -527,6 +586,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "project-update": {
       const count = countEntities(projectIds);
       label = done
@@ -543,6 +603,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "project-delete": {
       const count = countEntities(projectIds);
       label = done
@@ -559,6 +620,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "project-clone": {
       const count = countEntities(entityIds("cwd"));
       label = done
@@ -576,6 +638,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "environment-link": {
       const count = selected.length;
       label = done
@@ -593,6 +656,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "environment-unlink": {
       const count = countEntities(entityIds("environmentId"));
       label = done
@@ -610,6 +674,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "attachment-prepare": {
       const count = countEntities(entityIds("attachmentId"));
       label = done
@@ -627,6 +692,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "attachment-discard": {
       const count = countEntities(entityIds("attachmentId"));
       label = done
@@ -644,6 +710,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "watch-pr": {
       const count = selected.length;
       label = done
@@ -661,6 +728,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "unwatch-pr": {
       const count = selected.length;
       label = done
@@ -678,6 +746,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "read-pr-guide": {
       const count = selected.length;
       label = done
@@ -695,6 +764,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "list-issues": {
       const count = selected.length;
       label = done
@@ -712,6 +782,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "read-issue": {
       const count = selected.length;
       label = done
@@ -726,6 +797,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "create-issue": {
       const count = selected.length;
       label = done
@@ -742,6 +814,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "comment-issue": {
       const count = selected.length;
       label = done
@@ -759,6 +832,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "set-issue-state": {
       const count = selected.length;
       label = done
@@ -776,6 +850,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "link-issue": {
       const count = selected.length;
       label = done
@@ -792,6 +867,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "unlink-issue": {
       const count = selected.length;
       label = done
@@ -808,8 +884,10 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "list-thread-issues": {
       const count = selected.length;
+
       if (count === 1) {
         label = done
           ? resolve(msg("Checked linked issues"))
@@ -829,8 +907,10 @@ export function summarizeT3ToolCalls(
               ),
             );
       }
+
       break;
     }
+
     case "html-preview": {
       const count = selected.length;
       label = done
@@ -848,6 +928,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "html-render": {
       const count = selected.length;
       label = done
@@ -865,6 +946,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "send-to-user": {
       const count = selected.length;
       label = done
@@ -881,6 +963,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "thread-list": {
       const count = selected.length;
       label = done
@@ -898,6 +981,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "task-status": {
       const count = selected.length;
       label = done
@@ -915,6 +999,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "background-wait": {
       const count = selected.length;
       label = done
@@ -932,6 +1017,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "schedule-list": {
       const count = selected.length;
       label = done
@@ -949,6 +1035,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "thread-configuration": {
       const count = selected.length;
       label = done
@@ -966,6 +1053,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "thread-configure": {
       const count = selected.length;
       label = done
@@ -983,6 +1071,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "thread-search": {
       const count = selected.length;
       label = done
@@ -1000,6 +1089,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "thread-transfers": {
       const count = selected.length;
       label = done
@@ -1017,6 +1107,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "thread-organize": {
       const count = selected.length;
       label = done
@@ -1034,6 +1125,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "queue-list": {
       const count = selected.length;
       label = done
@@ -1051,6 +1143,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "question-list": {
       const count = selected.length;
       label = done
@@ -1068,6 +1161,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "worktree-list": {
       const count = selected.length;
       label = done
@@ -1085,6 +1179,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "worktree-status": {
       const count = selected.length;
       label = done
@@ -1102,6 +1197,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "project-list": {
       const count = selected.length;
       label = done
@@ -1119,6 +1215,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "environment-read": {
       const count = selected.length;
       label = done
@@ -1136,6 +1233,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "environment-update": {
       const count = selected.length;
       label = done
@@ -1153,6 +1251,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "theme-read": {
       const count = selected.length;
       label = done
@@ -1170,6 +1269,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "theme-set": {
       const count = selected.length;
       label = done
@@ -1187,6 +1287,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "environment-links": {
       const count = selected.length;
       label = done
@@ -1204,6 +1305,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "browser": {
       const count = selected.length;
       label = done
@@ -1221,6 +1323,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "device": {
       const count = selected.length;
       label = done
@@ -1238,6 +1341,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "capabilities": {
       const count = selected.length;
       label = done
@@ -1255,6 +1359,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "thread-read": {
       if (threadIds.every((value) => value !== undefined)) {
         const count = new Set(threadIds).size;
@@ -1286,8 +1391,10 @@ export function summarizeT3ToolCalls(
               ),
             );
       }
+
       break;
     }
+
     case "thread-wait": {
       if (threadIds.every((value) => value !== undefined)) {
         const count = new Set(threadIds).size;
@@ -1320,11 +1427,14 @@ export function summarizeT3ToolCalls(
               ),
             );
       }
+
       break;
     }
+
     case "thread-send": {
       const messages = countEntities(selected.map((call) => id(call.output?.messageId)));
       const threads = new Set(threadIds).size;
+
       if (!threadIds.every((value) => value !== undefined)) {
         const count = messages;
         label = done
@@ -1368,23 +1478,31 @@ export function summarizeT3ToolCalls(
               ),
             );
       }
+
       break;
     }
+
     case "thread-create": {
       const createdIds: string[] = [];
+
       const resultsKnown =
         completed.length > 0 &&
         completed.every((call) => {
           const threads = Array.isArray(call.output?.threads) ? call.output.threads : [call.output];
+
           return threads.every((thread) => {
             const record = asRecord(thread);
+
             if (record?.status === "rolled_back") return true;
             const threadId = id(record?.threadId);
+
             if (!threadId) return false;
             createdIds.push(threadId);
+
             return true;
           });
         });
+
       if (resultsKnown) {
         const count = new Set(createdIds).size;
         label = resolve(
@@ -1401,23 +1519,29 @@ export function summarizeT3ToolCalls(
           ),
         );
       }
+
       break;
     }
+
     case "attachment-send": {
       const messages = new Map<string, (typeof selected)[number]>();
       selected.forEach((call, index) =>
         messages.set(id(call.output?.messageId) ?? `call-${index}`, call),
       );
+
       const attachments = [...messages.values()].reduce(
         (count, call) =>
           count + (Array.isArray(call.input?.attachments) ? call.input.attachments.length : 0),
         0,
       );
+
       const countsKnown = [...messages.values()].every(
         (call) => Array.isArray(call.input?.attachments) && call.input.attachments.length > 0,
       );
+
       const threads = new Set(threadIds).size;
       const count = selected.length;
+
       if (threadIds.every((value) => value !== undefined)) {
         label = countsKnown
           ? done
@@ -1475,10 +1599,13 @@ export function summarizeT3ToolCalls(
                 ),
               );
       }
+
       break;
     }
+
     case "link-pr": {
       const count = pullRequestCount(selected, "linkedCount");
+
       if (count === null) {
         label = done
           ? resolve(msg("Linked pull requests"))
@@ -1498,10 +1625,13 @@ export function summarizeT3ToolCalls(
               ),
             );
       }
+
       break;
     }
+
     case "unlink-pr": {
       const count = pullRequestCount(selected, "unlinkedCount");
+
       if (count === null) {
         label = done
           ? resolve(msg("Unlinked pull requests"))
@@ -1521,10 +1651,13 @@ export function summarizeT3ToolCalls(
               ),
             );
       }
+
       break;
     }
+
     case "list-prs": {
       const count = selected.length;
+
       if (count === 1) {
         label = done
           ? resolve(msg("Checked linked pull requests"))
@@ -1544,8 +1677,10 @@ export function summarizeT3ToolCalls(
               ),
             );
       }
+
       break;
     }
+
     case "write-pr-guides": {
       // One call writes many guides, and reports a refusal per guide rather than failing.
       const outcomes = selected.flatMap((call) =>
@@ -1553,9 +1688,11 @@ export function summarizeT3ToolCalls(
           ? call.output.guides.map((guide) => asRecord(guide)?.outcome)
           : [],
       );
+
       const started = outcomes.filter((outcome) => outcome !== "failed").length;
       const failed = outcomes.length - started;
       failedCount += failed;
+
       if (outcomes.length === 0) {
         const count = selected.length;
         label =
@@ -1612,8 +1749,10 @@ export function summarizeT3ToolCalls(
               ),
             );
       }
+
       break;
     }
+
     case "read-pr": {
       const count = selected.length;
       label = done
@@ -1631,6 +1770,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "list-repo-prs": {
       const count = selected.length;
       label = done
@@ -1648,6 +1788,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "create-pr": {
       // An open PR for the branch is returned rather than duplicated.
       const existing = selected.filter((call) => call.output?.created === false).length;
@@ -1681,6 +1822,7 @@ export function summarizeT3ToolCalls(
               );
       break;
     }
+
     case "update-pr": {
       const count = selected.length;
       label = done
@@ -1698,6 +1840,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "respond-pr": {
       const count = selected.length;
       label = done
@@ -1715,6 +1858,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "merge-pr": {
       // Auto-merge and merge queues leave the PR open until it lands.
       const queued = selected.filter((call) =>
@@ -1722,6 +1866,7 @@ export function summarizeT3ToolCalls(
           ? call.input?.auto === true
           : call.output.state !== "merged",
       ).length;
+
       const merged = selected.length - queued;
       label = !done
         ? resolve(
@@ -1752,6 +1897,7 @@ export function summarizeT3ToolCalls(
               );
       break;
     }
+
     case "ci-logs": {
       const count = selected.length;
       label = done
@@ -1769,6 +1915,7 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+
     case "ci-rerun": {
       // A host can refuse a check it cannot re-run, such as one outside its CI.
       const outcomes = selected.flatMap((call) =>
@@ -1776,9 +1923,11 @@ export function summarizeT3ToolCalls(
           ? call.output.checks.map((check) => asRecord(check)?.rerun === true)
           : [],
       );
+
       const rerun = outcomes.filter(Boolean).length;
       const refused = outcomes.length - rerun;
       failedCount += refused;
+
       if (!done) {
         label = resolve(
           msg(
@@ -1816,8 +1965,10 @@ export function summarizeT3ToolCalls(
           ),
         );
       }
+
       break;
     }
+
     case "review-pr": {
       const count = selected.length;
       label = done
@@ -1836,5 +1987,6 @@ export function summarizeT3ToolCalls(
       break;
     }
   }
+
   return { label, failedCount };
 }

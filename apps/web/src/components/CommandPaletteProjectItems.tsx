@@ -39,67 +39,141 @@ export function buildProjectSearchItems(input: ProjectItemsInput, resolve: Messa
     input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`)?.memberProjects ?? [
       project,
     ];
-  return buildProjectActionItems({
-    projects: input.projects,
-    valuePrefix: "project",
-    searchTerms: (project) =>
-      buildCommandPaletteProjectMetadata(
-        {
-          projects: membersOf(project),
-          locationByEnvironmentId: input.locationByEnvironmentId,
+
+  return buildProjectActionItems(
+    input.pin
+      ? {
+          projects: input.projects,
+          valuePrefix: "project",
+          searchTerms: (project) =>
+            buildCommandPaletteProjectMetadata(
+              {
+                projects: membersOf(project),
+                locationByEnvironmentId: input.locationByEnvironmentId,
+              },
+              resolve,
+            ).searchTerms,
+          renderDescription: (project) => {
+            const members = membersOf(project);
+
+            const metadata = buildCommandPaletteProjectMetadata(
+              {
+                projects: members,
+                locationByEnvironmentId: input.locationByEnvironmentId,
+              },
+              resolve,
+            );
+
+            return members.length > 1 ? (
+              <span className="truncate">{metadata.environmentLabels.join(" · ")}</span>
+            ) : (
+              <ProjectLocationDescription
+                location={input.locationByEnvironmentId.get(project.environmentId)}
+                workspaceRoot={project.workspaceRoot}
+              />
+            );
+          },
+          icon: projectFaviconIcon,
+          runProject: input.runProject,
+          pin: input.pin,
+        }
+      : {
+          projects: input.projects,
+          valuePrefix: "project",
+          searchTerms: (project) =>
+            buildCommandPaletteProjectMetadata(
+              {
+                projects: membersOf(project),
+                locationByEnvironmentId: input.locationByEnvironmentId,
+              },
+              resolve,
+            ).searchTerms,
+          renderDescription: (project) => {
+            const members = membersOf(project);
+
+            const metadata = buildCommandPaletteProjectMetadata(
+              {
+                projects: members,
+                locationByEnvironmentId: input.locationByEnvironmentId,
+              },
+              resolve,
+            );
+
+            return members.length > 1 ? (
+              <span className="truncate">{metadata.environmentLabels.join(" · ")}</span>
+            ) : (
+              <ProjectLocationDescription
+                location={input.locationByEnvironmentId.get(project.environmentId)}
+                workspaceRoot={project.workspaceRoot}
+              />
+            );
+          },
+          icon: projectFaviconIcon,
+          runProject: input.runProject,
         },
-        resolve,
-      ).searchTerms,
-    renderDescription: (project) => {
-      const members = membersOf(project);
-      const metadata = buildCommandPaletteProjectMetadata(
-        {
-          projects: members,
-          locationByEnvironmentId: input.locationByEnvironmentId,
-        },
-        resolve,
-      );
-      return members.length > 1 ? (
-        <span className="truncate">{metadata.environmentLabels.join(" · ")}</span>
-      ) : (
-        <ProjectLocationDescription
-          location={input.locationByEnvironmentId.get(project.environmentId)}
-          workspaceRoot={project.workspaceRoot}
-        />
-      );
-    },
-    icon: projectFaviconIcon,
-    runProject: input.runProject,
-    ...(input.pin ? { pin: input.pin } : {}),
-  });
+  );
 }
 
 /** Projects as targets of the "New thread in..." submenu. */
 export function buildNewThreadInProjectItems(
   input: ProjectItemsInput & { readonly currentProjectKey: string | null },
 ) {
-  return buildProjectActionItems({
-    projects: input.projects,
-    valuePrefix: "new-thread-in",
-    searchTerms: (project) => {
-      const group = input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
-      const location = input.locationByEnvironmentId.get(project.environmentId);
-      return [
-        ...(group?.memberProjects.flatMap((member) => [member.title, member.workspaceRoot]) ?? []),
-        ...(location ? [location.label] : []),
-      ];
-    },
-    renderDescription: (project) => (
-      <ProjectLocationDescription
-        location={input.locationByEnvironmentId.get(project.environmentId)}
-        workspaceRoot={project.workspaceRoot}
-        current={input.currentProjectKey === `${project.environmentId}:${project.id}`}
-      />
-    ),
-    icon: projectFaviconIcon,
-    runProject: input.runProject,
-    ...(input.pin ? { pin: input.pin } : {}),
-  });
+  return buildProjectActionItems(
+    input.pin
+      ? {
+          projects: input.projects,
+          valuePrefix: "new-thread-in",
+          searchTerms: (project) => {
+            const group = input.projectGroupByTargetKey.get(
+              `${project.environmentId}:${project.id}`,
+            );
+
+            const location = input.locationByEnvironmentId.get(project.environmentId);
+
+            return [
+              ...(group?.memberProjects.flatMap((member) => [member.title, member.workspaceRoot]) ??
+                []),
+              ...(location ? [location.label] : []),
+            ];
+          },
+          renderDescription: (project) => (
+            <ProjectLocationDescription
+              location={input.locationByEnvironmentId.get(project.environmentId)}
+              workspaceRoot={project.workspaceRoot}
+              current={input.currentProjectKey === `${project.environmentId}:${project.id}`}
+            />
+          ),
+          icon: projectFaviconIcon,
+          runProject: input.runProject,
+          pin: input.pin,
+        }
+      : {
+          projects: input.projects,
+          valuePrefix: "new-thread-in",
+          searchTerms: (project) => {
+            const group = input.projectGroupByTargetKey.get(
+              `${project.environmentId}:${project.id}`,
+            );
+
+            const location = input.locationByEnvironmentId.get(project.environmentId);
+
+            return [
+              ...(group?.memberProjects.flatMap((member) => [member.title, member.workspaceRoot]) ??
+                []),
+              ...(location ? [location.label] : []),
+            ];
+          },
+          renderDescription: (project) => (
+            <ProjectLocationDescription
+              location={input.locationByEnvironmentId.get(project.environmentId)}
+              workspaceRoot={project.workspaceRoot}
+              current={input.currentProjectKey === `${project.environmentId}:${project.id}`}
+            />
+          ),
+          icon: projectFaviconIcon,
+          runProject: input.runProject,
+        },
+  );
 }
 
 function ProjectLocationDescription(props: {
@@ -108,11 +182,13 @@ function ProjectLocationDescription(props: {
   readonly current?: boolean;
 }) {
   const gt = useGT();
+
   const location: CommandPaletteProjectLocation = props.location ?? {
     kind: "remote",
     label: gt("Remote", { $context: "machine location" }),
     machine: "server",
   };
+
   return (
     <span className="flex min-w-0 items-center gap-1">
       {props.current ? (

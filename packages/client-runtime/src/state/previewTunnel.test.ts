@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -7,16 +8,23 @@ import * as Option from "effect/Option";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
-import { BearerConnectionTarget, type PreparedConnection } from "../connection/model.ts";
+import {
+  BearerConnectionTarget,
+  type PreparedConnection,
+  type PreparedHttpAuthorization,
+} from "../connection/model.ts";
 import { createPreviewTunnelUrlReader } from "./previewTunnel.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
+
+const HttpAuthorization = Data.taggedEnum<PreparedHttpAuthorization>();
+
 const PREPARED: PreparedConnection = {
   environmentId: ENVIRONMENT_ID,
   label: "Remote environment",
   httpBaseUrl: "https://remote.example.test",
   socketUrl: "wss://remote.example.test/ws",
-  httpAuthorization: { _tag: "Bearer", token: "token" },
+  httpAuthorization: HttpAuthorization.Bearer({ token: "token" }),
   target: new BearerConnectionTarget({
     environmentId: ENVIRONMENT_ID,
     label: "Remote environment",
@@ -28,6 +36,7 @@ describe("preview tunnel url", () => {
   it.live("waits for a reconnecting environment instead of refusing the page", () =>
     Effect.gen(function* () {
       const prepared = Atom.make(Option.none<PreparedConnection>());
+
       const client = HttpClient.make((request) =>
         Effect.succeed(
           HttpClientResponse.fromWeb(
@@ -36,8 +45,10 @@ describe("preview tunnel url", () => {
           ),
         ),
       );
+
       const registry = AtomRegistry.make();
       yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+
       const read = createPreviewTunnelUrlReader({
         runtime: Atom.runtime(Layer.succeed(HttpClient.HttpClient, client)),
         registry,

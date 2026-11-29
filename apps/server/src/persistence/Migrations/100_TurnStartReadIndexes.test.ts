@@ -38,6 +38,7 @@ layer("100_TurnStartReadIndexes", (it) => {
         WHERE thread_id = 'thread-1' AND ${sql.literal(DEFERRED_COMMAND_MESSAGE_CONDITION)}
         ORDER BY created_at ASC, message_id ASC
       `;
+
       assert.deepEqual(
         deferred.map((row) => row.message_id),
         ["valid-slash"],
@@ -63,6 +64,7 @@ layer("100_TurnStartReadIndexes", (it) => {
           WHERE thread_id = ? AND ${DEFERRED_COMMAND_MESSAGE_CONDITION}`,
         ["thread-1"],
       );
+
       assert.isTrue(
         plan.some((row) =>
           row.detail.includes("orchestration_v2_projection_messages_deferred_command_idx"),

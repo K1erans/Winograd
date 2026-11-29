@@ -29,12 +29,14 @@ it("keeps another caller's checkout failure out of the dialog", async () => {
 
   const dialog = page.getByRole("dialog");
   const cancel = dialog.getByRole("button", { name: "Cancel" });
+
   const checkout = vcsActionManager.track(
     appAtomRegistry,
     target,
     { operation: "prepare_pull_request_thread", label: "Preparing pull request thread" },
     () => reply.promise,
   );
+
   await expect.element(cancel).toBeDisabled();
   await act(async () => {
     reply.resolve(failure);

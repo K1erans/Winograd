@@ -6,8 +6,10 @@ import * as NodeURL from "node:url";
 import * as NodeChildProcess from "node:child_process";
 
 const require = NodeModule.createRequire(import.meta.url);
+
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone repair script has no Effect runtime.
 const hostPlatform = NodeOS.platform();
+
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone repair script has no Effect runtime.
 const hostArch = NodeOS.arch();
 
@@ -34,6 +36,7 @@ function ensureExecutable(filePath) {
 
 function repairPathFile(electronDir, platformPath) {
   const pathFile = NodePath.join(electronDir, "path.txt");
+
   const currentPath = NodeFS.existsSync(pathFile)
     ? NodeFS.readFileSync(pathFile, "utf8")
     : undefined;
@@ -126,12 +129,15 @@ function installFromElectronCache(electronDir) {
     [NodePath.join(electronDir, "install.js")],
     { stdio: ["ignore", "inherit", "inherit"] },
   );
+
   if (result.status === 0) {
     return true;
   }
+
   process.stderr.write(
     `electron install.js failed with exit code ${result.status ?? "unknown"}, downloading with curl instead\n`,
   );
+
   return false;
 }
 
@@ -153,6 +159,7 @@ function downloadElectronRuntime(electronDir, version) {
       "-o",
       zipPath,
     ]);
+
     if (hostPlatform === "darwin") {
       runChecked("ditto", ["-x", "-k", zipPath, NodePath.join(electronDir, "dist")]);
     } else {
@@ -179,12 +186,14 @@ export function ensureElectronRuntime() {
   const electronDir = NodePath.dirname(electronPackageJsonPath);
   const platformPath = getPlatformPath();
   const electronPath = NodePath.join(electronDir, "dist", platformPath);
+
   const needsInstall = () =>
     missingRuntimePaths(electronDir, platformPath).length > 0 ||
     invalidRuntimePaths(electronDir, platformPath).length > 0;
 
   if (needsInstall()) {
     resetRuntime(electronDir);
+
     if (!installFromElectronCache(electronDir) || needsInstall()) {
       resetRuntime(electronDir);
       downloadElectronRuntime(electronDir, electronPackageJson.version);
@@ -193,6 +202,7 @@ export function ensureElectronRuntime() {
 
   const missingAfterInstall = missingRuntimePaths(electronDir, platformPath);
   const invalidAfterInstall = invalidRuntimePaths(electronDir, platformPath);
+
   if (missingAfterInstall.length > 0 || invalidAfterInstall.length > 0) {
     throw new Error(
       `Electron runtime is incomplete after install.\nMissing:\n${missingAfterInstall

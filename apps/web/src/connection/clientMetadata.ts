@@ -4,6 +4,7 @@ import type {
   ClientOs,
   DesktopBridge,
 } from "@t3tools/contracts";
+import type { Types } from "effect";
 
 export interface BrowserIdentity {
   readonly userAgent: string;
@@ -34,30 +35,47 @@ function isIpadosDesktopUserAgent(identity: BrowserIdentity): boolean {
 
 export function browserClientOs(identity: BrowserIdentity): ClientOs {
   const userAgent = identity.userAgent;
+
   if (userAgent.trim() === "") return "unknown";
+
   if (/iphone|ipad|ipod/i.test(userAgent) || isIpadosDesktopUserAgent(identity)) return "iOS";
+
   if (/android/i.test(userAgent)) return "Android";
+
   if (/cros/i.test(userAgent)) return "ChromeOS";
+
   if (/windows/i.test(userAgent)) return "Windows";
+
   if (/macintosh|mac os x/i.test(userAgent)) return "macOS";
+
   if (/linux|x11/i.test(userAgent)) return "Linux";
+
   return "other";
 }
 
 function browserFamily(userAgent: string): string {
   if (userAgent.trim() === "") return "unknown";
+
   if (/edg(?:e|a|ios)?\//i.test(userAgent)) return "Edge";
+
   if (/opr\/|opios\//i.test(userAgent)) return "Opera";
+
   if (/samsungbrowser\//i.test(userAgent)) return "Samsung Internet";
+
   if (/firefox\/|fxios\//i.test(userAgent)) return "Firefox";
+
   if (/chrome\/|crios\//i.test(userAgent)) return "Chrome";
+
   if (/safari\//i.test(userAgent)) return "Safari";
+
   return "other";
 }
 
 function browserDeviceType(identity: BrowserIdentity): AuthClientMetadataDeviceType {
   const userAgent = identity.userAgent;
+
   if (userAgent.trim() === "") return "unknown";
+
   if (
     /ipad|tablet|kindle|silk/i.test(userAgent) ||
     (/android/i.test(userAgent) && !/mobile/i.test(userAgent)) ||
@@ -65,7 +83,9 @@ function browserDeviceType(identity: BrowserIdentity): AuthClientMetadataDeviceT
   ) {
     return "tablet";
   }
+
   if (/iphone|ipod|android.+mobile|mobile/i.test(userAgent)) return "mobile";
+
   return "desktop";
 }
 
@@ -76,17 +96,20 @@ export function clientPresentationMetadata(input: {
   readonly desktopBridge: Pick<DesktopBridge, "getClientPlatform"> | undefined;
 }): AuthClientPresentationMetadata {
   if (input.desktopBridge !== undefined) {
-    return {
+    const metadata: Types.Mutable<AuthClientPresentationMetadata> = {
       // oxlint-disable-next-line t3code/no-untranslated-copy -- client label stored on the server
       label: "Winograd Desktop",
       deviceType: "desktop",
       os: clientOsFromElectronPlatform(input.desktopBridge.getClientPlatform()),
       surface: "desktop",
-      ...(input.appVersion === "0.0.0" ? {} : { appVersion: input.appVersion }),
     };
+
+    if (input.appVersion !== "0.0.0") metadata.appVersion = input.appVersion;
+
+    return metadata;
   }
 
-  return {
+  const metadata: Types.Mutable<AuthClientPresentationMetadata> = {
     // oxlint-disable-next-line t3code/no-untranslated-copy -- client label stored on the server
     label: "Winograd Web",
     deviceType: browserDeviceType(input.identity),
@@ -94,6 +117,9 @@ export function clientPresentationMetadata(input: {
     surface: "web",
     webDeployment: input.hosted ? "hosted" : "server",
     browser: browserFamily(input.identity.userAgent),
-    ...(input.appVersion === "0.0.0" ? {} : { appVersion: input.appVersion }),
   };
+
+  if (input.appVersion !== "0.0.0") metadata.appVersion = input.appVersion;
+
+  return metadata;
 }

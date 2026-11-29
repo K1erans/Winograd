@@ -5,6 +5,7 @@ import { createFileTreeDragMentionController } from "./fileTreeDragMention.ts";
 
 const makeTransfer = (plainText = "") => {
   const data = new Map<string, string>([["text/plain", plainText]]);
+
   return {
     setData: (format: string, value: string) => void data.set(format, value),
     getData: (format: string) => data.get(format) ?? "",

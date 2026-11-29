@@ -9,33 +9,35 @@ import {
   LocalDeviceHostAddresses,
   remoteSshDeviceHosts,
 } from "./localSshDeviceHost.ts";
+import { Predicate } from "effect";
 
-const host = (target: string, port?: number) => ({
-  kind: "ssh" as const,
-  id: target,
-  label: target,
-  target,
-  ...(port ? { port } : {}),
-});
+const host = (target: string, port?: number) =>
+  port
+    ? { kind: "ssh" as const, id: target, label: target, target, port }
+    : { kind: "ssh" as const, id: target, label: target, target };
+
 const spawner = ChildProcessSpawner.make((command) =>
   Effect.gen(function* () {
-    if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected command");
+    if (!Predicate.isTagged(command, "StandardCommand"))
+      return yield* Effect.die("Unexpected command");
     expect(command.args).toContain("-G");
     const target = command.args.map(String).at(-1);
-    const configs: Record<string, string> = {
-      "mac-mini": "hostname 100.65.180.100\nport 22\n",
-      remote: "hostname 192.0.2.1\nport 22\n",
-      loopback: "hostname 127.0.1.1\nport 22\n",
-      ipv6: "hostname ::1\nport 22\n",
-      mapped: "hostname ::ffff:127.0.0.1\nport 22\n",
-      forwarded: "hostname 127.0.0.1\nport 2222\n",
-      proxy: "hostname 127.0.0.1\nport 22\nproxyjump bastion\n",
-      command: "hostname 127.0.0.1\nport 22\nproxycommand nc remote 22\n",
-      unresolved: "hostname example.invalid\nport 22\n",
-    };
+
+    const configs = new Map<string, string>([
+      ["mac-mini", "hostname 100.65.180.100\nport 22\n"],
+      ["remote", "hostname 192.0.2.1\nport 22\n"],
+      ["loopback", "hostname 127.0.1.1\nport 22\n"],
+      ["ipv6", "hostname ::1\nport 22\n"],
+      ["mapped", "hostname ::ffff:127.0.0.1\nport 22\n"],
+      ["forwarded", "hostname 127.0.0.1\nport 2222\n"],
+      ["proxy", "hostname 127.0.0.1\nport 22\nproxyjump bastion\n"],
+      ["command", "hostname 127.0.0.1\nport 22\nproxycommand nc remote 22\n"],
+      ["unresolved", "hostname example.invalid\nport 22\n"],
+    ]);
+
     return ChildProcessSpawner.makeHandle({
       pid: ChildProcessSpawner.ProcessId(123),
-      stdout: Stream.make(new TextEncoder().encode(configs[target ?? ""] ?? "")),
+      stdout: Stream.make(new TextEncoder().encode(configs.get(target ?? "") ?? "")),
       stderr: Stream.empty,
       all: Stream.empty,
       exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
@@ -48,6 +50,7 @@ const spawner = ChildProcessSpawner.make((command) =>
     });
   }),
 );
+
 const provide = <A, E>(
   effect: Effect.Effect<A, E, Effect.Services<ReturnType<typeof isLocalSshDeviceHost>>>,
 ) =>
@@ -89,6 +92,7 @@ it.effect("removes only self targets from a fanned-out host list", () =>
         idleMinutes: 10,
         maxConcurrentSessions: 2,
       };
+
       expect(
         yield* remoteSshDeviceHosts([host("mac-mini"), eas, host("remote"), host("forwarded")]),
       ).toEqual([eas, host("remote"), host("forwarded")]);

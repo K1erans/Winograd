@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import type * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
@@ -64,6 +65,7 @@ interface Seen {
   /** Commands dispatched and delegated-task stops, as `<type> <threadId>`. */
   readonly stops: ReadonlyArray<string>;
 }
+
 const nothingSeen: Seen = {
   sends: [],
   waits: [],
@@ -84,10 +86,14 @@ const usersThread = ThreadId.make("thread:box-users-own");
  */
 const boxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) => {
   const base = { ...liveThreadShell(boxThread, { runtimeMode: "auto" }), projectId: boxProject };
+
   const linked = Ref.get(linkSession).pipe(
     Effect.map((sessionId) => ({ ...base, linkOrigin: { sessionId, label: "Winograd · Laptop" } })),
   );
+
   const users = { ...liveThreadShell(usersThread, { runtimeMode: "auto" }), projectId: boxProject };
+
+  // SAFETY: the tools under test read only these fields of a run.
   const run = (status: OrchestrationV2Run["status"]) =>
     ({
       id: boxRun,
@@ -97,9 +103,12 @@ const boxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) => {
       requestedAt: base.createdAt,
       startedAt: null,
       completedAt: null,
-    }) as unknown as OrchestrationV2Run;
+    }) as OrchestrationV2Run;
+
   const shellOf = (threadId: ThreadId): Effect.Effect<OrchestrationV2ThreadShell | null> =>
     threadId === boxThread ? linked : Effect.succeed(threadId === usersThread ? users : null);
+
+  // SAFETY: the forwarded tools read only the thread and its runs from a projection.
   const projectionOf = (threadId: ThreadId) =>
     shellOf(threadId).pipe(
       Effect.map(
@@ -107,6 +116,8 @@ const boxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) => {
           ({ thread, runs: [run("running")], runtimeRequests: [], providerTurns: [] }) as never,
       ),
     );
+
+  // SAFETY: each stubbed result carries the fields the forwarded tools read; the rest go unread.
   return Layer.mock(ThreadManagement.ThreadManagementService)({
     getThreadShell: shellOf,
     getProjectThreadRecords: (input) => projectionOf(input.threadId),
@@ -162,6 +173,7 @@ const boxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) => {
 };
 
 /** B launches whatever it is asked to, and records it. */
+// SAFETY: a launch result here carries only the fields the launch tool reads back.
 const boxLaunches = (seen: Ref.Ref<Seen>) =>
   Layer.mock(ThreadLaunch.ThreadLaunchService)({
     launch: (input) =>
@@ -178,7 +190,7 @@ const boxLaunches = (seen: Ref.Ref<Seen>) =>
             runs: [],
           },
           resumed: false,
-        } as unknown as ThreadLaunch.ThreadLaunchResult),
+        } as never),
       ),
   });
 
@@ -293,6 +305,7 @@ const mcpClient = McpSchema.McpServerClient.of({
  */
 const makeLaptop = Effect.gen(function* () {
   const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+
   const layerHere = Layer.mergeAll(
     McpHttpServer.layerOrchestratorToolkit,
     McpHttpServer.layerProjectRegistration,
@@ -334,6 +347,7 @@ const makeLaptop = Effect.gen(function* () {
                 ),
           ),
         getProjectThreadRecords: ({ threadId }) =>
+          // SAFETY: the access check reads only the projection's thread.
           Effect.succeed({
             thread: liveThreadShell(threadId, { runtimeMode: "full-access" }),
           } as never),
@@ -357,8 +371,10 @@ const makeLaptop = Effect.gen(function* () {
     ),
     Layer.fresh,
   );
+
   const here = yield* Layer.build(layerHere);
   const server = Context.get(here, McpServer.McpServer);
+
   const scopeOf = (
     caller: string,
     capabilities: ReadonlySet<McpInvocationContext.McpCapability> = new Set(["orchestration"]),
@@ -374,10 +390,11 @@ const makeLaptop = Effect.gen(function* () {
     capabilities,
     issuedAt: 1,
   });
+
   const call = (
     caller: string,
     name: string,
-    args: Record<string, unknown>,
+    args: Record<string, Schema.Json>,
     capabilities?: ReadonlySet<McpInvocationContext.McpCapability>,
   ) =>
     server
@@ -389,7 +406,8 @@ const makeLaptop = Effect.gen(function* () {
         ),
         Effect.provideService(McpSchema.McpServerClient, mcpClient),
       );
-  const callAsClient = (name: string, args: Record<string, unknown>) =>
+
+  const callAsClient = (name: string, args: Record<string, Schema.Json>) =>
     server.callTool({ name, arguments: args }).pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, {
         ...scopeOf("outside-client"),
@@ -399,11 +417,13 @@ const makeLaptop = Effect.gen(function* () {
       }),
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
+
   return { links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient };
 });
 
 const failureOf = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
+
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
 
@@ -429,6 +449,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
         environmentId: box.environmentId,
         projectId: boxProject,
       });
+
       expect(threads.isError).toBe(false);
       expect(threads.structuredContent).toMatchObject({
         projectId: boxProject,
@@ -443,6 +464,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
         message: "Carry on there.",
         clientRequestId: "send-1",
       });
+
       expect(sent.isError).toBe(false);
       expect(sent.structuredContent).toMatchObject({ threadId: boxThread, delivery: "started" });
       // The box records which thread here sent it.
@@ -459,6 +481,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
         threadId: boxThread,
         message: "Change course.",
       });
+
       expect(failureOf(planned)).toMatchObject({ code: "interaction_mode_escalation_denied" });
       expect((yield* Ref.get(seen)).sends).toHaveLength(1);
 
@@ -470,6 +493,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
         stop: true,
         clientRequestId: "stop-1",
       });
+
       expect(stopped.structuredContent).toMatchObject({
         threadId: boxThread,
         runId: boxRun,
@@ -498,6 +522,7 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
         threadId: boxThread,
         timeoutMs: 600_000,
       });
+
       expect(waited.structuredContent).toEqual({
         threadId: boxThread,
         runId: boxRun,
@@ -514,6 +539,7 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
           message: "Once.",
           clientRequestId,
         });
+
       yield* send("thread:laptop-full", "same-key");
       yield* send("thread:laptop-full", "same-key");
       yield* send("thread:laptop-other", "same-key");
@@ -538,7 +564,8 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       yield* linkTo(a.links, b, "full-access");
       yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
       const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
-      const launch = (caller: string, args: Record<string, unknown> = {}) =>
+
+      const launch = (caller: string, args: Record<string, Schema.Json> = {}) =>
         a.call(caller, "t3_thread_launch", {
           environmentId: box.environmentId,
           projectId: boxProject,
@@ -568,12 +595,14 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       expect(failureOf(escalated)).toMatchObject({ code: "interaction_mode_escalation_denied" });
       // A pending upload lives here, so it cannot go along.
       yield* Ref.set(b.bearers, []);
+
       const withUpload = yield* launch("thread:laptop-full", {
         clientRequestId: "launch-2",
         attachments: [
           { type: "image", id: "upload-1", name: "a.png", mimeType: "image/png", sizeBytes: 1 },
         ],
       });
+
       expect(failureOf(withUpload)).toMatchObject({ code: "invalid_request" });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* Ref.get(seen)).launches).toHaveLength(2);
@@ -591,30 +620,37 @@ it.effect("brings a repository to a linked environment, only through full access
       const register = { title: "t3code", workspaceRoot: "/home/box/t3code" };
 
       yield* linkTo(a.links, b, "full-access");
+
       const cloned = yield* a.call("thread:laptop-full", "t3_project_clone", {
         environmentId: box.environmentId,
         ...clone,
       });
+
       expect(cloned.structuredContent).toMatchObject({ cwd: clone.destinationPath });
+
       const created = yield* a.call("thread:laptop-full", "t3_project_create", {
         environmentId: box.environmentId,
         ...register,
       });
+
       expect(created.structuredContent).toMatchObject(register);
       expect((yield* Ref.get(seen)).clones).toEqual([clone]);
       expect((yield* Ref.get(seen)).projects).toMatchObject([register]);
 
       // A plan-mode agent here may not, and nothing leaves.
       yield* Ref.set(b.bearers, []);
+
       const planned = yield* a.call("thread:laptop-plan", "t3_project_create", {
         environmentId: box.environmentId,
         ...register,
       });
+
       expect(failureOf(planned)).toMatchObject({ code: "capability_denied" });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
 
       // Nor may a full-access agent through a link with less: the box holds it.
       yield* linkTo(a.links, b, "auto");
+
       for (const [name, args] of [
         ["t3_project_clone", clone],
         ["t3_project_create", register],
@@ -623,12 +659,14 @@ it.effect("brings a repository to a linked environment, only through full access
           environmentId: box.environmentId,
           ...args,
         });
+
         const failure = failureOf(refused);
         expect(failure, name).toMatchObject({ code: "capability_denied" });
         // The agent's thread is full access; what holds it is the link's access.
         expect(failure.message, name).toContain("linked environment");
         expect(failure.message, name).not.toContain("calling thread");
       }
+
       expect((yield* Ref.get(seen)).clones).toHaveLength(1);
       expect((yield* Ref.get(seen)).projects).toHaveLength(1);
     }),
@@ -649,24 +687,31 @@ it.effect("runs any tool that takes a linked environment there", () =>
         environmentId: box.environmentId,
         threadId: boxThread,
       });
+
       expect(there.structuredContent).toMatchObject({ threadId: boxThread, runtimeMode: "auto" });
+
       const archived = yield* a.call("thread:laptop-full", "t3_thread_organize", {
         environmentId: box.environmentId,
         threadId: boxThread,
         action: "archive",
       });
+
       expect(archived.isError).toBe(false);
       expect((yield* Ref.get(seen)).stops).toEqual([`thread.archive ${boxThread}`]);
+
       // A cursorless read from here gets the newest page there, as it does locally.
       const read = yield* a.call("thread:laptop-full", "t3_thread_read", {
         environmentId: box.environmentId,
         threadId: boxThread,
       });
+
       expect(read.isError).toBe(false);
+
       const clientRead = yield* a.callAsClient("t3_thread_read", {
         environmentId: box.environmentId,
         threadId: boxThread,
       });
+
       expect(clientRead.isError).toBe(false);
       expect((yield* Ref.get(seen)).reads).toEqual([
         { beforePosition: Number.MAX_SAFE_INTEGER, limit: 10, view: "messages" },
@@ -677,6 +722,7 @@ it.effect("runs any tool that takes a linked environment there", () =>
       const own = yield* a.call("thread:laptop-full", "t3_thread_configure", {
         environmentId: laptop.environmentId,
       });
+
       expect(own.structuredContent).toMatchObject({
         threadId: "thread:laptop-full",
         runtimeMode: "full-access",
@@ -700,12 +746,14 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
         environmentId: EnvironmentId.make("environment-elsewhere"),
         threadId: boxThread,
       });
+
       expect(failureOf(unknown)).toMatchObject({ code: "invalid_request" });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
 
       // The box sees only the link's credential, so one that may not control
       // threads here may not reach them there either.
       const previewOnly = new Set<McpInvocationContext.McpCapability>(["preview"]);
+
       for (const [name, args] of [
         ["t3_environment_links", {}],
         ["t3_project_list", { environmentId: box.environmentId }],
@@ -734,6 +782,7 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
         const refused = yield* a.call("thread:laptop-full", name, args, previewOnly);
         expect(failureOf(refused), name).toMatchObject({ code: "capability_denied" });
       }
+
       expect(yield* Ref.get(b.bearers)).toEqual([]);
 
       // Work a desk's link started here never uses this laptop's links: the
@@ -752,6 +801,7 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
         const relayed = yield* a.call("thread:laptop-from-desk", name, args);
         expect(failureOf(relayed), name).toMatchObject({ code: "capability_denied" });
       }
+
       expect(yield* Ref.get(b.bearers)).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -776,6 +826,7 @@ it.effect("refuses a launch there above the link's access, naming the link", () 
         message: "Run the suite.",
         runtimeMode: "full-access",
       });
+
       const { message } = failureOf(yield* launchAboveLink);
       expect(message).toContain('"Box"');
       expect(message).toContain("auto");
@@ -792,6 +843,7 @@ it.effect("refuses a launch there above the link's access, naming the link", () 
 
 const refusedRead = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
+
 const beforePositionRefusal = refusedRead(
   `Invalid parameters for tool 't3_thread_read': Unknown argument "beforePosition". Accepted arguments: limit, view.`,
 );
@@ -815,20 +867,30 @@ it("recognizes only a validation refusal of beforePosition", () => {
       false,
     ],
   ];
+
   for (const [failure, expected] of cases) {
     expect(PeerForwarding.refusesBeforePosition(failure)).toBe(expected);
   }
 });
 
+type ReadArgs = {
+  readonly threadId: string;
+  readonly limit: number;
+  readonly beforePosition?: number;
+};
+
 it.effect("retries a newest-page read without its cursor when the peer refuses the cursor", () =>
   Effect.gen(function* () {
-    const sent: Array<unknown> = [];
-    const olderPeer = (args: unknown): Effect.Effect<string, OrchestratorMcpFailure> => {
+    const sent: Array<ReadArgs> = [];
+
+    const olderPeer = (args: ReadArgs): Effect.Effect<string, OrchestratorMcpFailure> => {
       sent.push(args);
-      return "beforePosition" in (args as object)
+
+      return "beforePosition" in args
         ? Effect.fail(beforePositionRefusal)
         : Effect.succeed("forward page");
     };
+
     const params = { threadId: "thread:box-auto", limit: 35 };
     const newest = { ...params, beforePosition: Number.MAX_SAFE_INTEGER };
 

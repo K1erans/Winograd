@@ -60,6 +60,7 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
   const turn = useThreadTurnSubagents(target);
   const subagents = turn?.subagents ?? [];
   const hasLiveAgent = (turn?.liveCount ?? 0) > 0;
+
   const workflowGroups = useMemo(
     () =>
       new Map(
@@ -73,10 +74,13 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
 
   const openChildThread = (child: SubagentThreadTarget, title: string | null = null) => {
     void Haptics.selectionAsync();
+
     if (child.linked !== undefined) {
       openLinkedRead(child, child.linked, title, { source: target, replace: true });
+
       return;
     }
+
     if (
       openInspector(target, {
         type: "thread",
@@ -110,6 +114,7 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
       ) : (
         subagents.map((subagent) => {
           const group = workflowGroups.get(subagent.id);
+
           return group === undefined ? (
             <View key={subagent.id} className="border-b border-border">
               <AgentRow
@@ -152,6 +157,7 @@ function AgentRow(props: {
   const { subagent } = props;
   const gt = useGT();
   const reach = useLinkedThreadReach(props.environmentId, [subagent]);
+
   const target = subagentThreadTarget(
     subagent,
     props.environmentId,
@@ -209,6 +215,7 @@ function AgentElapsed(props: {
   readonly tickSeconds: boolean;
 }) {
   const elapsed = useSubagentElapsed(props.subagent, props.tickSeconds);
+
   return elapsed === null ? null : (
     <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">{elapsed}</Text>
   );
@@ -221,6 +228,7 @@ function useSubagentElapsed(
   const running = isOrchestrationV2WorkActive(subagent.status);
   const nowMs = useVisibleSecondClock(tickSeconds && running);
   const messages = useMessages();
+
   const elapsedMs = deriveSubagentElapsedMs(
     {
       status: subagent.status,
@@ -229,5 +237,6 @@ function useSubagentElapsed(
     },
     nowMs,
   );
+
   return elapsedMs === null || elapsedMs === 0 ? null : formatDuration(elapsedMs, messages);
 }

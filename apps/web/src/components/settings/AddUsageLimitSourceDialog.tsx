@@ -17,6 +17,7 @@ import { Input } from "../ui/input";
 import { sourceIdFromUrl } from "./AddUsageLimitSourceDialog.logic";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { Label } from "../ui/label";
+import { Predicate } from "effect";
 
 /** Send the management key once to server secret storage; settings retain only a redaction marker. */
 export function AddUsageLimitSourceDialog({
@@ -42,10 +43,11 @@ export function AddUsageLimitSourceDialog({
   const secretSources = useSecretSources(environmentId);
   const [keyDraft, setKeyDraft] = useState<string | SecretReference>("");
   const [keyValid, setKeyValid] = useState(true);
-  const managementKey = typeof keyDraft === "string" ? keyDraft.trim() : keyDraft;
+  const managementKey = Predicate.isString(keyDraft) ? keyDraft.trim() : keyDraft;
   const trimmedUrl = url.trim();
   const http = kind === "http";
   const endpoint = URL.parse(trimmedUrl);
+
   const canSave =
     keyValid &&
     (http
@@ -67,13 +69,9 @@ export function AddUsageLimitSourceDialog({
     const id = sourceIdFromUrl(trimmedUrl, sources, kind);
     updateSettings({
       usageLimitSources: {
-        [id]: {
-          kind,
-          ...(label.trim() ? { label: label.trim() } : {}),
-          url: trimmedUrl,
-          managementKey,
-          enabled: true,
-        },
+        [id]: label.trim()
+          ? { kind, label: label.trim(), url: trimmedUrl, managementKey, enabled: true }
+          : { kind, url: trimmedUrl, managementKey, enabled: true },
       },
     });
     reset();

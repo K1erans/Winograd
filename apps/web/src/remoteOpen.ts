@@ -20,6 +20,7 @@ import { isLoopbackHostname } from "~/environments/primary/target";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { environmentPresentations } from "~/state/presentation";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { Predicate } from "effect";
 
 export interface RemoteOpenHost {
   readonly kind: "ssh-alias" | RemoteOpenTarget["kind"];
@@ -41,6 +42,7 @@ export interface RemoteOpenResolution {
 
 const LOCAL_EXEC: RemoteOpenState = { mode: "local-exec" };
 const REMOTE_UNAVAILABLE: RemoteOpenState = { mode: "remote-unavailable" };
+
 const UNRESOLVED_REMOTE_OPEN: RemoteOpenResolution = {
   state: LOCAL_EXEC,
   isResolved: false,
@@ -57,10 +59,12 @@ function parseHostname(url: string): string | null {
 function firstSshTarget(routes: ReadonlyArray<ConnectionRoute>) {
   for (const route of routes) {
     const profile = Option.getOrNull(route.profile);
+
     if (profile?._tag === "SshConnectionProfile" && profile.target.alias.length > 0) {
       return profile.target;
     }
   }
+
   return null;
 }
 
@@ -73,15 +77,19 @@ export function resolveRemoteOpenState(input: {
   readonly hostEnvironmentId: string | null;
 }): RemoteOpenState {
   const { target } = input;
+
   if (target === null || target.environmentId === input.hostEnvironmentId) {
     return LOCAL_EXEC;
   }
-  if (target._tag === "PrimaryConnectionTarget") {
+
+  if (Predicate.isTagged(target, "PrimaryConnectionTarget")) {
     // Desktop owns its primary even at a non-loopback WSL2 NAT address.
     if (input.isDesktopRenderer) {
       return LOCAL_EXEC;
     }
+
     const hostname = parseHostname(target.httpBaseUrl);
+
     if (hostname !== null && isLoopbackHostname(hostname)) {
       return LOCAL_EXEC;
     }
@@ -90,31 +98,35 @@ export function resolveRemoteOpenState(input: {
   }
 
   const sshTarget = firstSshTarget(input.routes);
+
   if (sshTarget !== null) {
     const { alias } = sshTarget;
     const userSeparator = alias.lastIndexOf("@");
     const host = userSeparator === -1 ? alias : alias.slice(userSeparator + 1);
+
     const username =
       sshTarget.username?.trim() || (userSeparator === -1 ? null : alias.slice(0, userSeparator));
+
     return {
       mode: "remote-links",
-      host: {
-        kind: "ssh-alias",
-        host,
-        ...(username === null ? {} : { username }),
-      },
+      host: username === null ? { kind: "ssh-alias", host } : { kind: "ssh-alias", host, username },
     };
   }
+
   const advertised = input.remoteOpenTargets?.[0];
+
   if (advertised !== undefined) {
     return { mode: "remote-links", host: advertised };
   }
+
   return REMOTE_UNAVAILABLE;
 }
 
 function remoteOpenStatesEqual(previous: RemoteOpenState, next: RemoteOpenState): boolean {
   if (previous.mode !== next.mode) return false;
+
   if (previous.mode !== "remote-links" || next.mode !== "remote-links") return true;
+
   return (
     previous.host.kind === next.host.kind &&
     previous.host.host === next.host.host &&
@@ -127,9 +139,11 @@ const remoteOpenResolutionAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): RemoteOpenResolution => {
     const presentation = get(environmentPresentations.presentationAtom(environmentId));
     const entry = presentation?.entry ?? null;
+
     if (entry === null) {
       return UNRESOLVED_REMOTE_OPEN;
     }
+
     const next: RemoteOpenResolution = {
       state: resolveRemoteOpenState({
         target: entry.target,
@@ -140,7 +154,9 @@ const remoteOpenResolutionAtom = Atom.family((environmentId: EnvironmentId) =>
       }),
       isResolved: true,
     };
+
     const previous = Option.getOrNull(get.self<RemoteOpenResolution>());
+
     return previous !== null &&
       previous.isResolved &&
       remoteOpenStatesEqual(previous.state, next.state)
@@ -166,6 +182,7 @@ const REMOTE_FALLBACK_EDITORS: ReadonlyArray<EditorId> = ["vscode"];
 // Phone and tablet browsers have no desktop editor to receive a vscode:// remote link.
 export function remoteFallbackEditors(identity: BrowserIdentity): ReadonlyArray<EditorId> {
   const os = browserClientOs(identity);
+
   return os === "iOS" || os === "Android" ? [] : REMOTE_FALLBACK_EDITORS;
 }
 
@@ -175,10 +192,12 @@ const remoteCapableEditorsAtom = Atom.make((get): ReadonlyArray<EditorId> => {
   probe?.().then(
     (ids) => {
       const remoteCapable = ids.filter((id) => REMOTE_CAPABLE_EDITOR_IDS.includes(id));
+
       if (remoteCapable.length > 0) get.setSelf(remoteCapable);
     },
     () => undefined,
   );
+
   return remoteFallbackEditors(navigator);
 }).pipe(Atom.keepAlive, Atom.withLabel("remote-capable-editors"));
 
@@ -189,6 +208,7 @@ export function useRemoteCapableEditors(): ReadonlyArray<EditorId> {
 /** Resolves false when the desktop refuses the URL, including unsupported editor schemes. */
 export async function openRemoteEditorUrl(url: string): Promise<boolean> {
   const bridge = window.desktopBridge;
+
   if (bridge !== undefined) {
     try {
       return await bridge.openExternal(url);
@@ -196,7 +216,9 @@ export async function openRemoteEditorUrl(url: string): Promise<boolean> {
       return false;
     }
   }
+
   window.location.assign(url);
+
   return true;
 }
 
@@ -204,5 +226,6 @@ const REMOTE_OPEN_HINT_KEY = "t3code:remote-open-hint-seen";
 
 export function useRemoteOpenHint(): readonly [seen: boolean, markSeen: () => void] {
   const [seen, setSeen] = useLocalStorage(REMOTE_OPEN_HINT_KEY, false, Schema.Boolean);
+
   return [seen, () => setSeen(true)] as const;
 }

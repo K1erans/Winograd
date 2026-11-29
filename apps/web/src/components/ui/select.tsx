@@ -70,6 +70,7 @@ function SelectButton({
     "data-slot": "select-trigger",
     type: render ? undefined : ("button" as const),
   };
+
   return useRender({
     defaultTagName: "button",
     props: {

@@ -16,8 +16,10 @@ const templateRepository = Effect.gen(function* () {
   const path = yield* Path.Path;
   const { git } = yield* SourceControlHost.SourceControlHost;
   const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-forgejo-pr-template-" });
+
   const runGit = (args: ReadonlyArray<string>) =>
     git.execute({ operation: "forgejoChangeRequestTemplate.test.git", cwd, args });
+
   yield* runGit(["init", "--initial-branch=main", "--template="]);
   yield* runGit(["config", "user.email", "test@example.com"]);
   yield* runGit(["config", "user.name", "Test User"]);

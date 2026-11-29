@@ -16,7 +16,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { normalizeModelSlug } from "@t3tools/shared/model";
 
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { makeXAiPromptCompletionRuntime } from "./xaiAcpExtension.ts";
+import { wrapXAiPromptCompletionRuntime } from "./xaiAcpExtension.ts";
+import { Predicate } from "effect";
 
 const GROK_API_KEY_ENV = "XAI_API_KEY";
 const GROK_OAUTH2_REFERRER_ENV = "GROK_OAUTH2_REFERRER";
@@ -111,6 +112,7 @@ export function grokApprovalOptions(
       (option) =>
         option.kind === kind && (optionId === undefined || option.optionId.trim() === optionId),
     );
+
   return [
     { decision: "cancel", label: "Cancel" },
     ...(has("reject_once") ? [{ decision: "decline", label: "Decline" } as const] : []),
@@ -121,7 +123,7 @@ export function grokApprovalOptions(
   ];
 }
 
-export const makeGrokAcpRuntime = Effect.fn("GrokAcpSupport.makeGrokAcpRuntime")(function* (
+export const createGrokAcpRuntime = Effect.fn("GrokAcpSupport.createGrokAcpRuntime")(function* (
   input: GrokAcpRuntimeInput,
 ): Effect.fn.Return<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
@@ -129,6 +131,7 @@ export const makeGrokAcpRuntime = Effect.fn("GrokAcpSupport.makeGrokAcpRuntime")
   ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
 > {
   const processGroupPlatform = yield* HostProcess.Platform.pipe(Effect.provide(NodeServices.layer));
+
   const acpContext = yield* Layer.build(
     AcpSessionRuntime.layer({
       ...input,
@@ -146,10 +149,12 @@ export const makeGrokAcpRuntime = Effect.fn("GrokAcpSupport.makeGrokAcpRuntime")
       ...grokAcpRuntimeProcessOwnership(processGroupPlatform),
     }),
   );
+
   const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
     Effect.provide(acpContext),
   );
-  return yield* makeXAiPromptCompletionRuntime(runtime);
+
+  return yield* wrapXAiPromptCompletionRuntime(runtime);
 });
 
 // This product name is not an ACP model ID; it selects the current session model.
@@ -158,6 +163,7 @@ export const GROK_DEFAULT_MODEL_SLUG = "grok-build";
 export function resolveGrokAcpBaseModelId(model: string | null | undefined): string {
   const trimmed = model?.trim();
   const base = trimmed && trimmed.length > 0 ? trimmed : GROK_DEFAULT_MODEL_SLUG;
+
   return normalizeModelSlug(base, GROK_DRIVER_KIND) ?? GROK_DEFAULT_MODEL_SLUG;
 }
 
@@ -169,6 +175,7 @@ export function isValidGrokReasoningEffortToken(value: string): boolean {
 
 function normalizeGrokReasoningEffort(value: string | undefined): string | undefined {
   const effort = value?.trim();
+
   return effort && isValidGrokReasoningEffortToken(effort) ? effort : undefined;
 }
 
@@ -188,18 +195,24 @@ export function currentGrokReasoningEffortFromSessionSetup(
     | EffectAcpSchema.ResumeSessionResponse,
 ): string | undefined {
   const modelState = sessionSetupResult.models;
+
   if (!modelState) {
     return undefined;
   }
+
   const currentModelId = modelState.currentModelId.trim();
+
   if (currentModelId.length === 0) {
     return undefined;
   }
+
   const currentModel = modelState.availableModels.find(
     (model) => model.modelId.trim() === currentModelId,
   );
+
   const reasoningEffort = currentModel?._meta?.reasoningEffort;
-  return typeof reasoningEffort === "string"
+
+  return Predicate.isString(reasoningEffort)
     ? normalizeGrokReasoningEffort(reasoningEffort)
     : undefined;
 }
@@ -214,19 +227,26 @@ export function applyGrokAcpModelSelection<E>(input: {
 }): Effect.Effect<string | undefined, E> {
   const requestedModelId =
     input.requestedModelId === GROK_DEFAULT_MODEL_SLUG ? undefined : input.requestedModelId;
+
   const modelChanged = requestedModelId !== undefined && requestedModelId !== input.currentModelId;
   const reasoningProvided = input.requestedReasoningEffort !== undefined;
+
   const reasoningEffort = reasoningProvided
     ? normalizeGrokReasoningEffort(input.requestedReasoningEffort)
     : undefined;
+
   const reasoningEffortChanged =
     reasoningProvided && reasoningEffort !== input.currentReasoningEffort;
+
   const targetModelId = requestedModelId ?? input.currentModelId;
+
   if ((!modelChanged && !reasoningEffortChanged) || targetModelId === undefined) {
     return Effect.succeed(input.currentModelId);
   }
+
   const reasoningMeta =
     reasoningProvided && reasoningEffort !== undefined ? { reasoningEffort } : undefined;
+
   return input.runtime
     .setSessionModel(targetModelId, reasoningMeta)
     .pipe(Effect.mapError(input.mapError), Effect.as(targetModelId));

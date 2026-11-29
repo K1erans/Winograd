@@ -49,9 +49,11 @@ export function connectionRetryLabel(
   if (input.connectionState === "reconnecting" && input.connectionAwaitingApproval) {
     return resolve(msg("Awaiting device approval"));
   }
+
   if (input.connectionState !== "connecting" && input.connectionState !== "reconnecting") {
     return null;
   }
+
   return input.connectionError === null
     ? resolve(msg("Reconnecting…"))
     : resolve(msg("Retrying connection…"));
@@ -67,6 +69,7 @@ export function connectionFloatingStatus(
   resolve: MessageResolver = m,
 ): FloatingWorkingStatus | null {
   const environmentLabel = input.environmentLabel ?? resolve(msg("Environment"));
+
   const unavailable = (label: string): FloatingWorkingStatus => ({
     kind: "connection",
     label,

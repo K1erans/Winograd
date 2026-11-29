@@ -44,11 +44,13 @@ const RELAY_TARGET = new RelayConnectionTarget({
   environmentId: ENVIRONMENT_ID,
   label: "Remote",
 });
+
 const BEARER_TARGET = new BearerConnectionTarget({
   environmentId: ENVIRONMENT_ID,
   label: "Remote",
   connectionId: "bearer-1",
 });
+
 const BEARER_PROFILE = new BearerConnectionProfile({
   connectionId: BEARER_TARGET.connectionId,
   environmentId: ENVIRONMENT_ID,
@@ -56,9 +58,11 @@ const BEARER_PROFILE = new BearerConnectionProfile({
   httpBaseUrl: "https://remote.example.test",
   wsBaseUrl: "wss://remote.example.test",
 });
+
 const BEARER_CREDENTIAL = new BearerConnectionCredential({
   token: "bearer-token",
 });
+
 const REMOTE_TOKEN = new TokenStore.RemoteDpopAccessToken({
   environmentId: ENVIRONMENT_ID,
   label: "Remote",
@@ -77,6 +81,7 @@ describe("ConnectionCatalogDocument", () => {
     Effect.gen(function* () {
       let document = EMPTY_CONNECTION_CATALOG_DOCUMENT;
       const entry = { target: BEARER_TARGET, profile: Option.some(BEARER_PROFILE), enabled: true };
+
       const storage = {
         read: Effect.sync(() => document.githubRoutingPermissions ?? []),
         write: (githubRoutingPermissions: NonNullable<typeof document.githubRoutingPermissions>) =>
@@ -87,6 +92,7 @@ describe("ConnectionCatalogDocument", () => {
             }).pipe(Effect.orDie);
           }),
       };
+
       const permissions = yield* makePullRequestRoutingPermissions(storage);
       expect(yield* permissions.get(entry)).toBe("off");
       yield* permissions.set(entry, "read");
@@ -102,6 +108,7 @@ describe("ConnectionCatalogDocument", () => {
           }),
         ),
       };
+
       expect(yield* restarted.get(changedEndpoint)).toBe("off");
       expect(
         yield* restarted.get({
@@ -137,6 +144,7 @@ describe("ConnectionCatalogDocument", () => {
         read: Effect.succeed([]),
         write: () => Effect.void,
       });
+
       const entries = [
         {
           target: new PrimaryConnectionTarget({
@@ -166,6 +174,7 @@ describe("ConnectionCatalogDocument", () => {
           ),
         },
       ];
+
       for (const entry of entries) {
         expect(yield* permissions.get(entry)).toBe("off");
         yield* permissions.set(entry, "read");
@@ -180,6 +189,7 @@ describe("ConnectionCatalogDocument", () => {
     Effect.gen(function* () {
       const entry = { target: BEARER_TARGET, profile: Option.some(BEARER_PROFILE), enabled: true };
       expect(yield* (yield* PullRequestRoutingPermissions).get(entry)).toBe("off");
+
       const permissions = yield* makePullRequestRoutingPermissions({
         read: Effect.succeed([]),
         write: () =>
@@ -190,6 +200,7 @@ describe("ConnectionCatalogDocument", () => {
             }),
           ),
       });
+
       yield* permissions.set(entry, "read-write").pipe(Effect.flip);
       expect(yield* permissions.get(entry)).toBe("off");
     }),
@@ -207,10 +218,12 @@ describe("ConnectionCatalogDocument", () => {
         credential: BEARER_CREDENTIAL,
       }),
     );
+
     const relayTarget = new RelayConnectionTarget({
       environmentId: ENVIRONMENT_ID,
       label: "Remote",
     });
+
     const relay = registerConnectionInCatalog(
       bearer,
       new RelayConnectionRegistration({ target: relayTarget }),
@@ -257,6 +270,7 @@ describe("ConnectionCatalogDocument", () => {
       EMPTY_CONNECTION_CATALOG_DOCUMENT,
       new RelayConnectionRegistration({ target: RELAY_TARGET }),
     );
+
     const removed = removeConnectionFromCatalog(registered, ENVIRONMENT_ID);
 
     expect(putRemoteDpopTokenInCatalog(removed, REMOTE_TOKEN)).toEqual(
@@ -273,6 +287,7 @@ describe("ConnectionCatalogDocument", () => {
         credential: BEARER_CREDENTIAL,
       }),
     );
+
     const otherRelay = registerConnectionInCatalog(
       EMPTY_CONNECTION_CATALOG_DOCUMENT,
       new RelayConnectionRegistration({
@@ -341,6 +356,7 @@ describe("ConnectionCatalogDocument", () => {
       label: "SSH",
       connectionId: "ssh-1",
     });
+
     const profile = new SshConnectionProfile({
       connectionId: target.connectionId,
       environmentId: target.environmentId,
@@ -352,6 +368,7 @@ describe("ConnectionCatalogDocument", () => {
         port: 22,
       },
     });
+
     const document = registerConnectionInCatalog(
       EMPTY_CONNECTION_CATALOG_DOCUMENT,
       new SshConnectionRegistration({ target, profile, credential: BEARER_CREDENTIAL }),
@@ -375,11 +392,13 @@ describe("ConnectionCatalogDocument", () => {
         credential: BEARER_CREDENTIAL,
       }),
     );
+
     const withRelay = registerConnectionInCatalog(
       withBearer,
       new RelayConnectionRegistration({ target: RELAY_TARGET }),
       [BEARER_TARGET, RELAY_TARGET],
     );
+
     expect(catalogRoutes(withRelay, ENVIRONMENT_ID)).toEqual([BEARER_TARGET, RELAY_TARGET]);
     expect(withRelay.credentials).toHaveLength(1);
 
@@ -399,10 +418,12 @@ describe("ConnectionCatalogDocument", () => {
       environmentId: EnvironmentId.make("environment-2"),
       label: "Other",
     });
+
     const document = {
       ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
       targets: [RELAY_TARGET, other],
     };
+
     expect(
       setRoutesInCatalog(document, ENVIRONMENT_ID, [BEARER_TARGET, RELAY_TARGET]).targets,
     ).toEqual([BEARER_TARGET, RELAY_TARGET, other]);

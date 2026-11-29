@@ -11,6 +11,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ProcessRunner from "../processRunner.ts";
 import DEVICE_TOOL_VERSIONS from "./deviceToolVersions.json" with { type: "json" };
+import { Predicate } from "effect";
 
 const DEVICE_HUB_PACKAGE = "expo-device-hub";
 export const DEVICE_HUB_VERSION = DEVICE_TOOL_VERSIONS[DEVICE_HUB_PACKAGE];
@@ -45,6 +46,7 @@ export class DeviceToolchainInstallError extends Schema.TaggedError<DeviceToolch
     if (this.reason === "npm_not_found")
       return "Device support needs npm, which is not on the T3 server's PATH. Install npm (it comes with Node.js from nodejs.org), restart Winograd, then retry.";
     const suffix = this.exitCode === undefined ? "" : ` (exit code ${this.exitCode})`;
+
     return `Installing ${this.tool} failed while ${this.step}${suffix}.`;
   }
 }
@@ -69,6 +71,7 @@ const AGENT_DEVICE_SPEC: ToolSpec = {
 
 const toolPaths = (path: Path.Path, baseDir: string, spec: ToolSpec): DeviceToolPaths => {
   const installDir = path.join(baseDir, "tools", spec.name, spec.version);
+
   return {
     installDir,
     entryPath: path.join(installDir, "node_modules", spec.name, ...spec.entry),
@@ -93,13 +96,14 @@ const isInstalled = Effect.fn("DeviceToolchain.isInstalled")(function* (
     fs.exists(paths.entryPath),
     fs.readFileString(paths.sentinelPath).pipe(Effect.option),
   ]).pipe(Effect.orElseSucceed(() => [false, Option.none<string>()] as const));
+
   return entryExists && Option.isSome(sentinel) && sentinel.value.trim() === version;
 });
 
 const isCommandNotFound = (error: ProcessRunner.ProcessRunError) =>
-  error._tag === "ProcessSpawnError" &&
+  Predicate.isTagged(error, "ProcessSpawnError") &&
   error.cause instanceof PlatformError.PlatformError &&
-  error.cause.reason._tag === "NotFound";
+  Predicate.isTagged(error.cause.reason, "NotFound");
 
 const installTool = Effect.fn("DeviceToolchain.installTool")(function* (
   spec: ToolSpec,
@@ -108,6 +112,7 @@ const installTool = Effect.fn("DeviceToolchain.installTool")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const runner = yield* ProcessRunner.ProcessRunner;
+
   const fail = (step: string) => (cause: unknown) =>
     new DeviceToolchainInstallError({ tool: spec.name, step, cause });
 
@@ -120,6 +125,7 @@ const installTool = Effect.fn("DeviceToolchain.installTool")(function* (
   yield* fs
     .makeDirectory(parentDir, { recursive: true })
     .pipe(Effect.mapError(fail("preparing the install directory")));
+
   const stagingDir = yield* fs
     .makeTempDirectory({ directory: parentDir, prefix: ".staging-" })
     .pipe(Effect.mapError(fail("preparing the install directory")));
@@ -133,6 +139,7 @@ const installTool = Effect.fn("DeviceToolchain.installTool")(function* (
       "--no-audit",
       `${spec.name}@${spec.version}`,
     ];
+
     const result = yield* runner
       .run({ command: "npm", args: installArgs, timeout: INSTALL_TIMEOUT })
       .pipe(
@@ -157,6 +164,7 @@ const installTool = Effect.fn("DeviceToolchain.installTool")(function* (
             : fail("running npm install")(cause),
         ),
       );
+
     if (result.code !== 0) {
       return yield* new DeviceToolchainInstallError({
         tool: spec.name,
@@ -165,13 +173,16 @@ const installTool = Effect.fn("DeviceToolchain.installTool")(function* (
         cause: result,
       });
     }
+
     const stagedEntry = path.join(stagingDir, "node_modules", spec.name, ...spec.entry);
+
     if (!(yield* fs.exists(stagedEntry).pipe(Effect.orElseSucceed(() => false)))) {
       return yield* new DeviceToolchainInstallError({
         tool: spec.name,
         step: "verifying the installed entry point",
       });
     }
+
     yield* fs
       .writeFileString(path.join(stagingDir, ".install-complete"), `${spec.version}\n`)
       .pipe(Effect.mapError(fail("recording the completed install")));
@@ -186,6 +197,7 @@ const installTool = Effect.fn("DeviceToolchain.installTool")(function* (
           ),
         ),
       );
+
     return paths;
   }).pipe(
     Effect.ensuring(fs.remove(stagingDir, { recursive: true, force: true }).pipe(Effect.ignore)),
@@ -199,6 +211,7 @@ const ensureTool = Effect.fn("DeviceToolchain.ensureTool")(function* (
 ) {
   const path = yield* Path.Path;
   const paths = deviceToolchainPaths(path, baseDir);
+
   return yield* installLock.withPermit(installTool(spec, select(paths)));
 });
 
@@ -216,6 +229,7 @@ const isToolInstalled = Effect.fn("DeviceToolchain.isToolInstalled")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const paths = deviceToolchainPaths(path, baseDir);
+
   return yield* isInstalled(fs, select(paths), spec.version);
 });
 
@@ -230,48 +244,52 @@ export const installedAgentDeviceEntry = Effect.fn("DeviceToolchain.installedAge
   function* (baseDir: string, versions: ReadonlyArray<string>) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+
     for (const version of versions) {
       const paths = toolPaths(path, baseDir, { ...AGENT_DEVICE_SPEC, version });
+
       if (yield* isInstalled(fs, paths, version)) return paths.entryPath;
     }
+
     return null;
   },
 );
 
 export const deviceToolVersions = Effect.fn("DeviceToolchain.versions")(function* (
   baseDir: string,
-  running: { hub?: string; agent?: string } = {},
+  running: { hub?: string | undefined; agent?: string | undefined } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const inspect = Effect.fn("DeviceToolchain.inspect")(function* (spec: ToolSpec) {
     const directory = path.join(baseDir, "tools", spec.name);
-    const names = yield* fs.readDirectory(directory).pipe(
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => Effect.succeed([]),
-      ),
-    );
+
+    const names = yield* fs
+      .readDirectory(directory)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])));
+
     const versions = yield* Effect.filter(names, (version) =>
       /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(version)
         ? Effect.gen(function* () {
             const paths = toolPaths(path, baseDir, { ...spec, version });
-            const sentinel = yield* fs.readFileString(paths.sentinelPath).pipe(
-              Effect.catchIf(
-                (error) => error.reason._tag === "NotFound",
-                () => Effect.succeed(null),
-              ),
-            );
+
+            const sentinel = yield* fs
+              .readFileString(paths.sentinelPath)
+              .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+
             return sentinel?.trim() === version && (yield* fs.exists(paths.entryPath));
           })
         : Effect.succeed(false),
     );
+
     return {
       requiredVersion: spec.version,
       installedVersions: versions.sort(),
       runningVersion: (spec.name === DEVICE_HUB_PACKAGE ? running.hub : running.agent) ?? null,
     };
   });
+
   return yield* Effect.gen(function* () {
     return {
       hub: yield* inspect(HUB_SPEC),

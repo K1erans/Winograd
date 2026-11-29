@@ -18,37 +18,51 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render, type Screen } from "../../test/render";
 
-const state = vi.hoisted(() => ({
-  catalog: null as unknown as Atom.Writable<{
-    readonly isReady: boolean;
-    readonly entries: ReadonlyMap<string, unknown>;
-  }>,
-  settings: new Map<string, unknown>(),
-  connections: new Map<
-    EnvironmentId,
-    Atom.Writable<AsyncResult.AsyncResult<SupervisorConnectionState>>
-  >(),
-  persist: vi.fn(),
-}));
+interface CatalogFixtureValue {
+  readonly isReady: boolean;
+  readonly entries: ReadonlyMap<string, unknown>;
+}
+
+type SettingsSaveResult =
+  | AsyncResult.Success<ServerSettings>
+  | AsyncResult.Failure<ServerSettings, Error>;
+
+interface SettingsSaveRequest {
+  environmentId: EnvironmentId;
+  input: { patch: ServerSettingsPatch };
+}
+
+const state = await vi.hoisted(async () => {
+  const { Atom } = await import("effect/reactivity");
+
+  return {
+    catalog: Atom.keepAlive(
+      Atom.make<CatalogFixtureValue>({ isReady: true, entries: new Map() }),
+    ),
+    settings: new Map<string, Atom.Writable<ServerSettings | null>>(),
+    connections: new Map<
+      EnvironmentId,
+      Atom.Writable<AsyncResult.AsyncResult<SupervisorConnectionState>>
+    >(),
+    persist: vi.fn<(request: SettingsSaveRequest) => Promise<SettingsSaveResult>>(),
+  };
+});
 
 vi.mock(import("~/connection/catalog"), async (original) => {
   const actual = await original();
-  const { Atom } = await import("effect/reactivity");
-  state.catalog = Atom.keepAlive(
-    Atom.make<{ readonly isReady: boolean; readonly entries: ReadonlyMap<string, unknown> }>({
-      isReady: true,
-      entries: new Map(),
-    }),
-  );
+
   return {
     ...actual,
     environmentCatalog: {
       ...actual.environmentCatalog,
+      // SAFETY: the hooks under test only read and subscribe to the catalog value.
       catalogValueAtom: state.catalog as never,
+      // SAFETY: the fixture connections hold the same AsyncResult the real state atom carries.
       stateAtom: ((id: EnvironmentId) => state.connections.get(id)) as never,
     },
   };
 });
+
 vi.mock("~/localApi", () => ({
   ensureLocalApi: () => ({
     persistence: {
@@ -60,22 +74,20 @@ vi.mock("~/localApi", () => ({
 vi.mock(import("~/state/server"), async (original) => {
   const actual = await original();
   const Effect = await import("effect/Effect");
+
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
+      // SAFETY: every environment under test has a settings atom registered before render.
       settingsValueAtom: ((id: EnvironmentId) => state.settings.get(id)) as never,
+      // SAFETY: the migration calls only `run`, which settles like the real command.
       updateSettings: {
         ...actual.serverEnvironment.updateSettings,
-        run: (_registry: unknown, input: unknown) =>
-          Effect.promise(
-            () =>
-              state.persist(input) as Promise<
-                AsyncResult.Success<ServerSettings> | AsyncResult.Failure<ServerSettings, Error>
-              >,
-          ).pipe(
+        run: (_registry: AtomRegistry.AtomRegistry, input: SettingsSaveRequest) =>
+          Effect.promise(() => state.persist(input)).pipe(
             Effect.flatMap((result) =>
-              result._tag === "Failure"
+              Predicate.isTagged(result, "Failure")
                 ? Effect.failCause(result.cause)
                 : Effect.succeed(result.value),
             ),
@@ -84,8 +96,10 @@ vi.mock(import("~/state/server"), async (original) => {
     },
   };
 });
+
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
+  // SAFETY: the favorite toggle awaits the command's settled result, which persist returns.
   useAtomCommand: (() => state.persist) as never,
 }));
 
@@ -95,16 +109,19 @@ import {
   startModelPreferencesMigration,
   useToggleEnvironmentModelFavorite,
 } from "./useSettings";
+import { Predicate } from "effect";
 
 const primaryId = EnvironmentId.make("primary");
 const remoteId = EnvironmentId.make("remote");
 const provider = ProviderInstanceId.make("codex_work");
 const model = "gpt-6.1-sol";
+
 const initialSettings = {
   ...DEFAULT_SERVER_SETTINGS,
   favorites: [],
   providerModelPreferences: {},
 } satisfies ServerSettings;
+
 interface Write {
   environmentId: EnvironmentId;
   patch: ServerSettingsPatch;
@@ -112,7 +129,7 @@ interface Write {
 }
 
 const settingsAtom = (id: EnvironmentId) =>
-  state.settings.get(id) as Atom.Writable<ServerSettings | null>;
+  state.settings.get(id)!;
 
 function FavoriteEditor({
   environmentId,
@@ -126,6 +143,7 @@ function FavoriteEditor({
   const toggle = useToggleEnvironmentModelFavorite(environmentId);
   const onClick = () => toggle(provider, model);
   toggles.push(onClick);
+
   return <button onClick={() => onClicked(onClick())}>Toggle favorite</button>;
 }
 
@@ -138,10 +156,12 @@ async function setup() {
   const toggles: Array<() => Promise<void>> = [];
   const writes: Write[] = [];
   let pendingClick: Promise<void> | undefined;
+
   for (const id of [primaryId, remoteId]) {
     state.settings.set(id, Atom.make<ServerSettings | null>(initialSettings));
     durable.set(id, initialSettings);
   }
+
   state.persist.mockReset().mockImplementation(
     ({
       environmentId,
@@ -157,8 +177,10 @@ async function setup() {
           finish: (success = true) => {
             if (!success) {
               resolve(AsyncResult.failure(Cause.fail(new Error("save failed"))));
+
               return;
             }
+
             const settings = applyServerSettingsPatch(durable.get(environmentId)!, input.patch);
             durable.set(environmentId, settings);
             resolve(AsyncResult.success(settings));
@@ -169,8 +191,10 @@ async function setup() {
 
   const environment = stack.move();
   let screen: Screen | undefined;
+
   const show = async (ui: ReactNode) => {
     const tree = <RegistryContext.Provider value={registry}>{ui}</RegistryContext.Provider>;
+
     if (screen) await screen.rerender(tree);
     else screen = environment.use(await render(tree));
   };
@@ -193,6 +217,7 @@ async function setup() {
       ),
     click(): Promise<void> {
       screen!.container.querySelector("button")!.click();
+
       return pendingClick!;
     },
     [Symbol.asyncDispose]: () => environment.disposeAsync(),
@@ -283,6 +308,7 @@ describe("legacy model preferences migration", () => {
       await using _fixture = await setup();
       const environmentId = EnvironmentId.make(`migration-${outcome}`);
       const otherId = EnvironmentId.make(`other-${outcome}`);
+
       for (const id of [environmentId, otherId]) {
         state.settings.set(
           id,
@@ -297,8 +323,10 @@ describe("legacy model preferences migration", () => {
           ),
         );
       }
+
       let finishFirstSave = () => {};
-      const firstSave = new Promise((resolve) => {
+
+      const firstSave = new Promise<SettingsSaveResult>((resolve) => {
         finishFirstSave = () =>
           resolve(
             outcome === "succeeds"
@@ -306,9 +334,11 @@ describe("legacy model preferences migration", () => {
               : AsyncResult.failure(Cause.fail(new Error("save failed"))),
           );
       });
+
       state.persist
         .mockReturnValueOnce(firstSave)
         .mockResolvedValue(AsyncResult.success(DEFAULT_SERVER_SETTINGS));
+
       const connect = (id: EnvironmentId, generation: number) =>
         appAtomRegistry.set(
           state.connections.get(id)!,
@@ -319,8 +349,10 @@ describe("legacy model preferences migration", () => {
             phase: "connected",
           }),
         );
+
       const pushSettings = (id = environmentId) =>
         appAtomRegistry.set(settingsAtom(id), { ...DEFAULT_SERVER_SETTINGS });
+
       const migration = (id: EnvironmentId) => ({
         environmentId: id,
         input: { patch: { migrateModelPreferences: { favorites: [{ provider, model }] } } },

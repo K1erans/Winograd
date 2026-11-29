@@ -12,6 +12,7 @@ export const HELD_COMPOSER_SEND_BANNER_ID = "held-composer-send";
 function HeldComposerSendStatus({ draftTarget }: { readonly draftTarget: ComposerThreadTarget }) {
   const gt = useGT();
   const preparingCount = usePreparingComposerImages(composerTargetKey(draftTarget)).length;
+
   const label =
     preparingCount > 0
       ? gt(
@@ -19,6 +20,7 @@ function HeldComposerSendStatus({ draftTarget }: { readonly draftTarget: Compose
           { count: preparingCount },
         )
       : gt("Sending message");
+
   return <span aria-live="polite">{label}</span>;
 }
 

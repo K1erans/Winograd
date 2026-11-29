@@ -66,6 +66,7 @@ function ComposerAttachmentUploadProgress({
 
 function ComposerImageFallback() {
   const gt = useGT();
+
   return (
     <span
       role="img"
@@ -80,6 +81,7 @@ function ComposerImageFallback() {
 function ComposerVideoThumbnail({ file }: { file: File }) {
   const setVideo = (video: HTMLVideoElement | null) => {
     if (!video) return;
+
     return attachVideoThumbnail(video, file);
   };
 
@@ -114,8 +116,10 @@ function SnapShotAttachmentFrame({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the mounted tile into view and registers it as the SnapShot animation destination
   useLayoutEffect(() => {
     const frame = frameRef.current;
+
     if (!frame || (!animationId && !arrival)) return;
     frame.scrollIntoView({ block: "nearest", inline: "nearest" });
+
     if (!animationId) return;
 
     return scheduleSnapShotAnimationDestination(animationId, () =>
@@ -184,6 +188,7 @@ export function ComposerAttachmentMediaRow({
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
   const pendingSnapShotIdSet = new Set(pendingSnapShotIds);
   const nonPersistedImageIdSet = new Set(nonPersistedImageIds);
+
   return (
     <div
       className={cn(
@@ -203,11 +208,15 @@ export function ComposerAttachmentMediaRow({
         .map(({ image, ready }) => {
           const upload =
             ready && supportsAttachmentUploads ? uploadsByImageId[image.id] : undefined;
+
           const source = ready?.source;
+
           const snapShotAnimationPending =
             source?.kind === "snap-shot" && pendingSnapShotIdSet.has(image.id);
+
           const snapShotArrival =
             source?.kind === "snap-shot" && shouldAnimateSnapShotArrival(source.capturedAt);
+
           return (
             <SnapShotAttachmentFrame
               key={image.id}
@@ -234,6 +243,7 @@ export function ComposerAttachmentMediaRow({
                   disabled={!ready}
                   onClick={() => {
                     const preview = buildExpandedImagePreview(images, image.id, onCopySnapshot);
+
                     if (!preview) return;
                     onExpandImage(preview);
                   }}
@@ -364,7 +374,9 @@ export function ComposerAttachmentMediaRow({
           supportsAttachmentUploads &&
           maxFileAttachmentBytes !== null &&
           file.sizeBytes <= maxFileAttachmentBytes;
+
         const upload = fileCanUpload ? uploadsByImageId[file.id] : undefined;
+
         return (
           <div
             key={file.id}
@@ -377,9 +389,12 @@ export function ComposerAttachmentMediaRow({
               onClick={() => {
                 if (file.file !== null) {
                   const preview = buildExpandedImagePreview([file], file.id);
+
                   if (preview) onExpandImage(preview);
+
                   return;
                 }
+
                 if (!file.uploadedAttachmentId) return;
                 onFileOpen({ ...file, id: file.uploadedAttachmentId });
               }}
@@ -463,6 +478,7 @@ export function ComposerAttachmentFileList({
   const gt = useGT();
   const messages = useMessages();
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
+
   return (
     <div className="mb-3 flex flex-col gap-1">
       {files.map((file) => {
@@ -470,9 +486,11 @@ export function ComposerAttachmentFileList({
           supportsAttachmentUploads &&
           maxFileAttachmentBytes !== null &&
           file.sizeBytes <= maxFileAttachmentBytes;
+
         const upload = fileCanUpload ? uploadsByImageId[file.id] : undefined;
         const needsReattach = composerFileNeedsReattach(file);
         const canReattachFile = fileStagingLimit !== null && file.sizeBytes <= fileStagingLimit;
+
         return (
           <div
             key={file.id}
@@ -552,6 +570,7 @@ export function ComposerFilePreviewDialog({
 }) {
   const gt = useGT();
   const onClose = () => onPreviewFileIdChange(null);
+
   return (
     <Dialog
       open
@@ -610,6 +629,7 @@ export function ComposerRestingImagePreviews({
   const gt = useGT();
   const counts = getRestingComposerImagePreviewCounts(images.length);
   const visibleImages = images.slice(0, counts.visibleCount);
+
   return (
     <div data-chat-composer-resting-images="true" className="flex shrink-0 items-center gap-1 ps-1">
       {visibleImages.map((image) => (
@@ -621,6 +641,7 @@ export function ComposerRestingImagePreviews({
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => {
             const preview = buildExpandedImagePreview(allImages, image.id, onCopySnapshot);
+
             if (preview) onExpandImage(preview);
           }}
         >
@@ -690,6 +711,7 @@ export function ComposerQueuedAttachmentRow({
   readonly onRemove: (attachmentId: string) => void;
 }) {
   const gt = useGT();
+
   return (
     <div className="mb-3 flex flex-wrap gap-2">
       {attachments.map(({ attachment, url }) => (
@@ -752,6 +774,7 @@ export function ComposerAttachInput({
 
 export function ComposerAttachButton({ onOpenPicker }: { readonly onOpenPicker: () => void }) {
   const gt = useGT();
+
   return (
     <SharedTooltipTrigger
       render={

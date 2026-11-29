@@ -29,10 +29,13 @@ export function ThreadFileNavigatorPane(props: {
   const setSearchQuery = (query: string) => setSearch({ workspaceKey, query });
   const { themeAppearance: highlightTheme } = useAppearancePreferences();
   const messages = useMessages();
+
   const fileAccessSession = useEnvironmentQuery(
     environmentSession.sessionStateAtom(props.environmentId),
   );
+
   const fileEnvironment = useEnvironmentPresentation(props.environmentId);
+
   const fileAccess = resolveFilesystemReadAccess(
     {
       isCatalogReady: fileEnvironment.isReady,
@@ -42,12 +45,15 @@ export function ThreadFileNavigatorPane(props: {
     },
     messages,
   );
+
   const { canReadFiles } = fileAccess;
+
   const entriesQuery = useFileTreeEntries({
     environmentId: props.environmentId,
     cwd: canReadFiles ? props.cwd : null,
     searchQuery,
   });
+
   const handlePreviewFile = (relativePath: string) => {
     preloadWorkspaceFileContents({
       cwd: props.cwd,
@@ -56,6 +62,7 @@ export function ThreadFileNavigatorPane(props: {
       theme: highlightTheme,
     });
   };
+
   const fileTree = (
     <FileTreeBrowser
       key={workspaceKey}

@@ -8,6 +8,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import * as Schema from "effect/Schema";
 
 import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
@@ -18,13 +19,15 @@ import {
 import { posixLauncherScript } from "./pinnedRuntime.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 
+const PERMISSION_DENIED_TAG: PlatformError.SystemErrorTag = "PermissionDenied";
+
 class FakeLauncherProcess {
   readonly connected: boolean;
   readonly env: Record<string, string | undefined>;
   readonly sent: ServiceLauncherChildMessage[] = [];
   readonly #listeners = new Map<string, Set<(...args: ReadonlyArray<unknown>) => void>>();
 
-  constructor(context: unknown, connected = true) {
+  constructor(context: Schema.Json, connected = true) {
     this.connected = connected;
     this.env = { [SERVICE_LAUNCHER_CONTEXT_ENV]: JSON.stringify(context) };
   }
@@ -32,6 +35,7 @@ class FakeLauncherProcess {
   send = (message: ServiceLauncherChildMessage, callback?: (error: Error | null) => void) => {
     this.sent.push(message);
     callback?.(null);
+
     return true;
   };
 
@@ -68,10 +72,12 @@ it.effect.each([3, SERVICE_LAUNCHER_PROTOCOL])(
       const baseDir = path.join(root, ".t3");
       const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "wino");
       const installed = path.join(root, ".local/bin/wino");
+
       for (const file of [exe("1.0.0"), exe("1.1.0")]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "");
       }
+
       yield* fs.makeDirectory(path.dirname(installed), { recursive: true });
       yield* fs.symlink(exe("1.0.0"), installed);
 
@@ -82,6 +88,7 @@ it.effect.each([3, SERVICE_LAUNCHER_PROTOCOL])(
         dbPath: "/tmp/state.sqlite",
         status: "pending" as const,
       };
+
       const host = new FakeLauncherProcess({ protocol, childVersion: "1.1.0", update: pending });
       host.env["HOME"] = root;
       // The launcher reloads the user manager after commit, so oomd's watch must already be mirrored.
@@ -107,14 +114,18 @@ it.effect.each([3, SERVICE_LAUNCHER_PROTOCOL])(
       const send = host.send;
       host.send = (message, callback) => {
         Deferred.doneUnsafe(sentPrepared, Effect.void);
+
         return send(message, callback);
       };
+
       const client = yield* makeClient(host, "1.1.0").pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
       );
+
       const prepared = yield* Effect.forkChild(client.prepareTrial({ baseDir }), {
         startImmediately: true,
       });
+
       yield* Deferred.await(sentPrepared);
       // Nothing runs systemctl after "prepared", so the log is what ran before it.
       expect(yield* fs.readFileString(calls)).toContain(
@@ -129,6 +140,7 @@ it.effect.each([3, SERVICE_LAUNCHER_PROTOCOL])(
         targetVersion: pending.targetVersion,
         status: "committed" as const,
       };
+
       host.emit({ type: "committed", updateId: committed.id });
       expect(yield* Fiber.join(prepared)).toEqual(committed);
       assert.equal(yield* fs.readFileString(installed), posixLauncherScript(exe("1.1.0")));
@@ -136,11 +148,13 @@ it.effect.each([3, SERVICE_LAUNCHER_PROTOCOL])(
       // A later start replays the stored outcome; user pins made since then stay put.
       yield* fs.remove(installed);
       yield* fs.symlink(exe("1.0.0"), installed);
+
       const restarted = new FakeLauncherProcess({
         protocol,
         childVersion: "1.1.0",
         update: committed,
       });
+
       restarted.env["HOME"] = root;
       const restartedClient = yield* makeClient(restarted, "1.1.0");
       expect(yield* restartedClient.prepareTrial({ baseDir })).toEqual(committed);
@@ -154,11 +168,14 @@ it.effect("returns the launcher-generated ID only after update acceptance", () =
       protocol: SERVICE_LAUNCHER_PROTOCOL,
       childVersion: "1.0.0",
     });
+
     const client = yield* makeClient(host, "1.0.0");
+
     const requested = yield* Effect.forkChild(
       client.requestUpdate({ targetVersion: "1.1.0", dbPath: "/tmp/state.sqlite" }),
       { startImmediately: true },
     );
+
     yield* Effect.yieldNow;
     host.emit({
       type: "update-accepted",
@@ -174,15 +191,20 @@ it.effect("preserves a launcher rejection as a distinct error", () =>
       protocol: SERVICE_LAUNCHER_PROTOCOL,
       childVersion: "1.0.0",
     });
+
     const client = yield* makeClient(host, "1.0.0");
+
     const requested = yield* Effect.forkChild(
       client.requestUpdate({ targetVersion: "1.1.0", dbPath: "/tmp/state.sqlite" }),
       { startImmediately: true },
     );
+
     yield* Effect.yieldNow;
     host.emit({ type: "update-rejected", reason: "requires local update" });
+    expect(yield* Fiber.join(requested).pipe(Effect.flip)).toBeInstanceOf(
+      ServiceLauncherClient.ServiceLauncherRejectedError,
+    );
     expect(yield* Fiber.join(requested).pipe(Effect.flip)).toMatchObject({
-      _tag: "ServiceLauncherRejectedError",
       targetVersion: "1.1.0",
       reason: "requires local update",
     });
@@ -195,6 +217,7 @@ it.effect("stops the server when the launcher asks over IPC", () =>
       protocol: SERVICE_LAUNCHER_PROTOCOL,
       childVersion: "1.0.0",
     });
+
     const stopped = yield* Effect.forkChild(
       ServiceLauncherClient.awaitServiceLauncherStop({ currentVersion: "1.0.0" }).pipe(
         Effect.provideService(ServiceLauncherClient.ServiceLauncherHostProcess, host),
@@ -202,6 +225,7 @@ it.effect("stops the server when the launcher asks over IPC", () =>
       ),
       { startImmediately: true },
     );
+
     host.emit({ type: "stop" });
     yield* Fiber.join(stopped);
   }),
@@ -220,6 +244,7 @@ it.effect("rejects contradictory trial context instead of leaving activation clo
         status: "pending",
       },
     });
+
     const error = yield* makeClient(host, "1.1.0").pipe(Effect.flip);
     expect(error.message).toBe("The service launcher supplied invalid startup context.");
   }),
@@ -231,11 +256,15 @@ it.effect("ignores launcher context inherited without an IPC channel", () =>
       { protocol: SERVICE_LAUNCHER_PROTOCOL, childVersion: "1.0.0" },
       false,
     );
+
     const client = yield* makeClient(host, "1.1.0");
+
     const error = yield* client
       .requestUpdate({ targetVersion: "1.2.0", dbPath: "/tmp/state.sqlite" })
       .pipe(Effect.flip);
-    expect(error).toMatchObject({ _tag: "ServiceLauncherClientError", operation: "unmanaged" });
+
+    expect(error).toBeInstanceOf(ServiceLauncherClient.ServiceLauncherClientError);
+    expect(error).toMatchObject({ operation: "unmanaged" });
     expect(host.sent).toEqual([]);
   }),
 );
@@ -252,10 +281,12 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
         const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "wino");
         const installed = path.join(root, "custom/bin/wino");
         const onPath = path.join(root, "bin/wino");
+
         for (const file of [exe("1.0.0"), exe("1.5.0"), exe("2.0.0")]) {
           yield* fs.makeDirectory(path.dirname(file), { recursive: true });
           yield* fs.writeFileString(file, "");
         }
+
         yield* fs.makeDirectory(path.dirname(installed), { recursive: true });
         yield* fs.writeFileString(installed, posixLauncherScript(exe("1.5.0")), { mode: 0o755 });
         yield* fs.makeDirectory(path.dirname(onPath), { recursive: true });
@@ -284,18 +315,23 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "wino");
       const installed = path.join(root, ".local/bin/wino");
       const onPath = path.join(root, "bin/wino");
+
       for (const file of [exe("1.0.0"), exe("2.0.0")]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "");
       }
+
       for (const link of [installed, onPath]) {
         yield* fs.makeDirectory(path.dirname(link), { recursive: true });
         yield* fs.symlink(exe("1.0.0"), link);
       }
+
       const warnings: unknown[] = [];
+
       const logger = Logger.make(({ logLevel, message }) => {
         if (logLevel === "Warn") warnings.push(message);
       });
+
       const failingFs = FileSystem.FileSystem.of({
         ...fs,
         rename: (source, destination) =>
@@ -303,7 +339,7 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
             ? Effect.fail(
                 new PlatformError.PlatformError(
                   new PlatformError.SystemError({
-                    _tag: "PermissionDenied",
+                    _tag: PERMISSION_DENIED_TAG,
                     module: "FileSystem",
                     method: "rename",
                     pathOrDescriptor: destination,
@@ -339,10 +375,12 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       const onPath = path.join(root, "bin/wino");
       const foreign = path.join(root, "other-home/runtime/versions/1.0.0/wino");
       const target = path.join(baseDir, "runtime/versions/2.0.0/wino");
+
       for (const file of [installed, foreign, target]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "user-owned file");
       }
+
       yield* fs.makeDirectory(path.dirname(onPath), { recursive: true });
       yield* fs.symlink(foreign, onPath);
 
@@ -376,10 +414,12 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "wino");
       const cwd = path.join(root, "work");
       const inCwd = path.join(cwd, "wino");
+
       for (const file of [exe("1.0.0"), exe("2.0.0")]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "", { mode: 0o755 });
       }
+
       yield* fs.makeDirectory(cwd);
       yield* fs.symlink(exe("1.0.0"), inCwd);
 
@@ -409,10 +449,12 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "wino");
       const cwd = path.join(root, "work");
       const onPath = path.join(root, "bin/wino");
+
       for (const file of [exe("1.0.0"), exe("2.0.0")]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "", { mode: 0o755 });
       }
+
       // A directory named t3 in the working directory, which the shell skips.
       yield* fs.makeDirectory(path.join(cwd, "wino"), { recursive: true });
       yield* fs.makeDirectory(path.dirname(onPath), { recursive: true });

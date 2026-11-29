@@ -18,6 +18,8 @@ export function withNativeGlassHeaderItem<T extends NativeGlassHeaderItem>(
   } = {},
 ): T {
   const sharesBackground = options.sharesBackground ?? item.sharesBackground ?? true;
+
+  // SAFETY: the result spreads `item` and only overrides T's own optional glass fields with values of their declared types.
   return {
     ...item,
     glassEffect: item.glassEffect ?? false,

@@ -24,13 +24,18 @@ const issueBindingsByRepository = new WeakMap<
 /** The hosts and scopes a project's git-host tracker is bound to, the way the server resolves them. */
 function projectIssueBindings(project: LinkProject) {
   const identity = project.repositoryIdentity;
+
   if (identity == null) return [];
   const cached = issueBindingsByRepository.get(identity);
+
   if (cached !== undefined) return cached;
+
   const bindings = sourceControlClients
     .issueBindings(identity)
     .map((binding) => ({ ...binding, scope: binding.scope.toLowerCase() }));
+
   issueBindingsByRepository.set(identity, bindings);
+
   return bindings;
 }
 
@@ -49,21 +54,27 @@ function parseIssueLink(
   projects: ReadonlyArray<LinkProject>,
 ) {
   const parsed = sourceControlClients.parseIssueUrl(url);
+
   if (parsed !== null || authority === null) return parsed;
   const hostname = new URL(url).hostname.toLowerCase();
+
   for (const project of projects) {
     const bindings = projectIssueBindings(project);
+
     if (!bindings.some((binding) => binding.host === hostname || binding.host === authority))
       continue;
     const known = sourceControlClients.parseIssueUrl(url, project.repositoryIdentity?.provider);
+
     if (known !== null) return known;
   }
+
   return null;
 }
 
 function parseStandaloneIssueLink(url: string) {
   try {
     const link = parseLinearIssueUrl(new URL(url));
+
     return link === null ? null : { tracker: LINEAR_KIND, link };
   } catch {
     return null;
@@ -97,34 +108,44 @@ function resolveStandaloneIssueLink<Project extends LinkProject>(
   preferredProjectId: string | undefined,
 ): { readonly project: Project; readonly ref: IssueRef } | null {
   const parsed = trackers === undefined ? null : parseStandaloneIssueLink(url);
+
   if (parsed === null || trackers === undefined) return null;
   const { tracker, link } = parsed;
+
   const accounts = new Set(
-    [...trackers.trackers, ...(trackers.accounts ?? [])]
-      .filter(
-        (connection) =>
-          connection.tracker === tracker &&
-          connection.account !== null &&
-          connection.workspace?.toLowerCase() === link.workspace.toLowerCase(),
-      )
-      .map((connection) => connection.accountId ?? null),
+    [...trackers.trackers, ...(trackers.accounts ?? [])].flatMap((connection) =>
+      connection.tracker === tracker &&
+      connection.account !== null &&
+      connection.workspace?.toLowerCase() === link.workspace.toLowerCase()
+        ? [connection.accountId ?? null]
+        : [],
+    ),
   );
+
   if (accounts.size === 0) return null;
   const bindings = { ...trackers.bindings, ...trackers.accountBindings };
+
   const onTracker = projects.flatMap((project) => {
     const binding = bindings[project.id];
+
     return binding?.tracker === tracker && accounts.has(binding.accountId ?? null)
       ? [{ project, binding }]
       : [];
   });
+
   const preferFirst = (candidates: typeof onTracker) =>
     candidates.find((candidate) => candidate.project.id === preferredProjectId) ?? candidates[0];
+
   const scope = link.scope.toLowerCase();
+
   const boundScope = (candidate: (typeof onTracker)[number]) =>
     issueTrackerBindingScopes(candidate.binding).find((key) => key.toLowerCase() === scope);
+
   const own = preferFirst(onTracker.filter((candidate) => boundScope(candidate) !== undefined));
   const lender = own ?? preferFirst(onTracker);
+
   if (lender === undefined) return null;
+
   return {
     project: lender.project,
     ref: {
@@ -154,6 +175,7 @@ export function resolveIssueLinkTarget<Project extends LinkProject>(input: {
   // A link names its server's port; a binding does only when its remote or web URL did.
   const authority = linkAuthority(input.url);
   const parsed = parseIssueLink(input.url, authority, input.projects);
+
   if (parsed === null)
     return resolveStandaloneIssueLink(
       input.url,
@@ -162,25 +184,31 @@ export function resolveIssueLinkTarget<Project extends LinkProject>(input: {
       input.preferredProjectId,
     );
   const { definition, link } = parsed;
+
   const onHost = input.projects.flatMap((project) =>
-    projectIssueBindings(project)
-      .filter(
-        (binding) =>
-          binding.tracker === definition.kind &&
-          (binding.host === link.host || binding.host === authority),
-      )
-      .map((binding) => ({ project, binding })),
+    projectIssueBindings(project).flatMap((binding) =>
+      binding.tracker === definition.kind &&
+      (binding.host === link.host || binding.host === authority)
+        ? [{ project, binding }]
+        : [],
+    ),
   );
+
   const onAuthority = onHost.filter((candidate) => candidate.binding.host === authority);
   const bound = onAuthority.length > 0 ? onAuthority : onHost;
+
   const preferFirst = (candidates: typeof bound) =>
     candidates.find((candidate) => candidate.project.id === input.preferredProjectId) ??
     candidates[0];
+
   const own =
     preferFirst(bound.filter((candidate) => candidate.binding.scope === link.scope)) ??
     preferFirst(bound.filter((candidate) => candidate.binding.scope === link.scopeAlias));
+
   const lender = own ?? preferFirst(bound);
+
   if (lender === undefined) return null;
+
   return {
     project: lender.project,
     ref: {

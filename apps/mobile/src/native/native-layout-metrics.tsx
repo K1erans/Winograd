@@ -7,14 +7,17 @@ import { NativeLayoutObserver } from "./NativeLayoutObserver";
 const IS_PAD = Platform.OS === "ios" && Platform.isPad;
 
 const NativeLayoutContext = createContext<NativeLayoutMetrics | null>(null);
+
 // Separate from the metrics so device checks skip every resize and safe-area update.
 const DeviceTypeContext = createContext<DeviceType>(
   deriveDeviceType({ isPad: IS_PAD, metrics: null }),
 );
+
 // Binaries without the native no-hinge fallback never report metrics on ordinary
 // iPhones running iOS 27.1 or later; consumers stop waiting at this deadline.
 export const NATIVE_METRICS_TIMEOUT_MS = 1000;
 const NativeLayoutMetricsDeadlineContext = createContext<number>(0);
+
 // Column reservations come from UIKit's layout, outside the resizing navigator.
 export const NativeColumnLayoutMetricsContext = createContext<NativeLayoutMetrics | null>(null);
 
@@ -25,12 +28,14 @@ const metricsWaiters = new Set<(metrics: NativeLayoutMetrics) => void>();
 /** Resolves with the first native layout metrics, or null after `timeoutMs` without any. */
 export function firstNativeLayoutMetrics(timeoutMs: number) {
   if (latestMetrics) return Promise.resolve(latestMetrics);
+
   return new Promise<NativeLayoutMetrics | null>((resolve) => {
     const settle = (metrics: NativeLayoutMetrics | null) => {
       metricsWaiters.delete(settle);
       clearTimeout(timeout);
       resolve(metrics);
     };
+
     const timeout = setTimeout(() => settle(null), timeoutMs);
     metricsWaiters.add(settle);
   });
@@ -43,12 +48,16 @@ export function currentNativeLayoutMetrics() {
 export function NativeLayoutMetricsProvider(props: { readonly children: ReactNode }) {
   const [metrics, setMetrics] = useState<NativeLayoutMetrics | null>(null);
   const [metricsDeadline] = useState(() => Date.now() + NATIVE_METRICS_TIMEOUT_MS);
+
   const publish = (next: NativeLayoutMetrics) => {
     latestMetrics = next;
+
     for (const settle of metricsWaiters) settle(next);
     setMetrics(next);
   };
+
   const deviceType = deriveDeviceType({ isPad: IS_PAD, metrics });
+
   return (
     <NativeLayoutMetricsDeadlineContext value={metricsDeadline}>
       <NativeLayoutContext value={metrics}>
@@ -88,5 +97,6 @@ export function useDuoBottomBarInset() {
   // Sheets have no rail to align with and can report zero for the bar region.
   // Their controls must keep using the sheet's bottom safe area.
   const inset = metrics?.bottomBarInset;
+
   return isDuoDevice(deviceType) && inset !== undefined && inset > 0 ? inset : undefined;
 }

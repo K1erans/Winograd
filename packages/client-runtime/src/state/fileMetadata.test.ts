@@ -26,6 +26,13 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createFileMetadataAtoms } from "./fileMetadata.ts";
 
+type Fixture<T> = T extends object ? { readonly [K in keyof T]?: Fixture<T[K]> } : T;
+
+function fixture<T>(value: Fixture<T>): T {
+  // SAFETY: fixtures set only the fields the code under test reads; the rest stay unread.
+  return value as T;
+}
+
 const ENVIRONMENT_ID = EnvironmentId.make("metadata-environment");
 const OTHER_ENVIRONMENT_ID = EnvironmentId.make("metadata-other-environment");
 
@@ -33,13 +40,15 @@ const makeHarness = Effect.fnUntraced(function* () {
   const batches: string[][] = [];
   const values = new Map<string, FilesystemEntryMetadata | null>();
   const failure = { denied: false };
-  const response = { wait: Effect.void as Effect.Effect<void> };
+  const response = { wait: Effect.void };
+
   const makeSession = () =>
-    ({
+    fixture<RpcSession>({
       client: {
         [WS_METHODS.filesystemGetMetadata]: (input: FilesystemGetMetadataInput) =>
           Effect.gen(function* () {
             batches.push([...input.paths]);
+
             if (failure.denied)
               return yield* new EnvironmentAuthorizationError({
                 requiredScope: AuthFilesystemReadScope,
@@ -47,15 +56,20 @@ const makeHarness = Effect.fnUntraced(function* () {
               });
             const entries = input.paths.map((path) => values.get(path) ?? null);
             yield* response.wait;
+
             return { entries };
           }),
       },
-    }) as unknown as RpcSession;
+    });
+
   const session = yield* SubscriptionRef.make(Option.some(makeSession()));
+
   const state = yield* SubscriptionRef.make({
     ...AVAILABLE_CONNECTION_STATE,
     phase: "connected" as const,
   });
+
+  // SAFETY: the metadata atoms only read the supervisor's target, session and state.
   const supervisor = {
     target: new BearerConnectionTarget({
       environmentId: ENVIRONMENT_ID,
@@ -65,6 +79,8 @@ const makeHarness = Effect.fnUntraced(function* () {
     session,
     state,
   } as EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+
+  // SAFETY: as above, with a second environment's target and session.
   const otherSupervisor = {
     ...supervisor,
     target: new BearerConnectionTarget({
@@ -74,8 +90,11 @@ const makeHarness = Effect.fnUntraced(function* () {
     }),
     session: yield* SubscriptionRef.make(Option.some(makeSession())),
   } as EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+
   const getSupervisor = (environmentId: EnvironmentId) =>
     environmentId === OTHER_ENVIRONMENT_ID ? otherSupervisor : supervisor;
+
+  // SAFETY: the metadata atoms only run effects and follow streams through the registry.
   const environmentRegistry = {
     run: (environmentId, effect) =>
       Effect.provideService(
@@ -90,26 +109,33 @@ const makeHarness = Effect.fnUntraced(function* () {
         getSupervisor(environmentId),
       ),
   } as EnvironmentRegistry.EnvironmentRegistry["Service"];
+
   const clock = yield* Clock.Clock;
+
   const runtime = Atom.runtime(
     Layer.merge(
       Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
       Layer.succeed(Clock.Clock, clock),
     ),
   );
+
   const atoms = createFileMetadataAtoms(runtime);
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+
   const atom = (path: string, environmentId = ENVIRONMENT_ID, threadId?: ThreadId) =>
-    atoms.metadata({ environmentId, input: { path, ...(threadId ? { threadId } : {}) } });
+    atoms.metadata({ environmentId, input: threadId ? { path, threadId } : { path } });
+
   const read = (path: string, environmentId = ENVIRONMENT_ID, threadId?: ThreadId) =>
     AtomRegistry.getResult(registry, atom(path, environmentId, threadId), {
       suspendOnWaiting: true,
     }).pipe(Effect.tap(() => Effect.yieldNow));
+
   const seed = (path: string, kind: "file" | "directory") =>
     atoms
       .rememberEntries("/workspace", [{ path, kind }])
       .pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
   return {
     batches,
     values,
@@ -194,10 +220,12 @@ describe("file metadata", () => {
       );
       h.values.set("/workspace/file", { kind: "file", byteLength: 5 });
       h.values.set("/workspace/unchanged", { kind: "directory" });
+
       const read = yield* Effect.all(
         [h.read("/workspace/file", ENVIRONMENT_ID, threadId), h.read("/workspace/unchanged")],
         { concurrency: "unbounded" },
       ).pipe(Effect.forkChild);
+
       yield* Deferred.await(started);
       yield* h.atoms
         .invalidate("/workspace/file")
@@ -300,10 +328,12 @@ describe("file metadata", () => {
     Effect.gen(function* () {
       const h = yield* makeHarness();
       h.failure.denied = true;
+
       const failures = yield* Effect.all(
         [h.read("/workspace/a").pipe(Effect.flip), h.read("/workspace/b").pipe(Effect.flip)],
         { concurrency: "unbounded" },
       );
+
       expect(failures.every(Schema.is(EnvironmentAuthorizationError))).toBe(true);
       h.failure.denied = false;
       h.values.set("/workspace/a", { kind: "directory" });
@@ -331,10 +361,12 @@ describe("file metadata", () => {
       const h = yield* makeHarness();
       h.values.set("/workspace/file", { kind: "file", byteLength: 5 });
       h.values.set("/workspace/folder.ts", { kind: "directory" });
+
       const results = yield* Effect.all(
         [h.read("/workspace/file"), h.read("/workspace/folder.ts"), h.read("/workspace/file")],
         { concurrency: "unbounded" },
       );
+
       expect(h.batches).toEqual([["/workspace/file", "/workspace/folder.ts"]]);
       expect(results).toEqual([
         { kind: "file", byteLength: 5 },

@@ -85,6 +85,7 @@ function elfFixture(machine: number, version: string): Buffer {
   elf.writeUInt32LE(16, needsOffset + 8);
   elf.writeUInt16LE(2, needsOffset + 16 + 6);
   elf.writeUInt32LE(11, needsOffset + 16 + 8);
+
   for (const [index, name, type, offset, size, link] of [
     [1, 1, 3, namesOffset, names.length, 0],
     [2, 11, 3, stringsOffset, strings.length, 0],
@@ -98,7 +99,9 @@ function elfFixture(machine: number, version: string): Buffer {
     elf.writeUInt32LE(link, section + 40);
     elf.writeBigUInt64LE(1n, section + 48);
   }
+
   elf.writeUInt32LE(1, sectionsOffset + 3 * 64 + 44);
+
   return elf;
 }
 
@@ -107,6 +110,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("packaged ELF s
     "checks executable, addon and extensionless ELF requirements for machine %s",
     async (machine) => {
       const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-glibc-"));
+
       try {
         const app = NodePath.join(root, "app");
         const native = NodePath.join(app, "resources/app.asar.unpacked/node_modules/addon");
@@ -118,9 +122,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("packaged ELF s
         await NodeFSP.symlink("../outside", NodePath.join(app, "symlink"));
         expect(await scanGlibcNeeds(app)).toEqual({ minimum: "2.34", elfCount: 2 });
         const deb = { name: "deb", options: { depends: ["libnss3"] } };
+
         for (let arch = 0; arch < 2; arch++) {
           await afterPack({ appOutDir: app, electronPlatformName: "linux", targets: [deb] });
         }
+
         expect(deb.options.depends).toEqual(["libnss3", "libc6 (>= 2.34)"]);
         await NodeFSP.writeFile(NodePath.join(native, "helper"), elfFixture(machine, "2.40"));
         await expect(

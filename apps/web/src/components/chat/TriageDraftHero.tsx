@@ -21,6 +21,7 @@ export function TriageDraftHero(props: {
       failureMessage: msg("Failed to copy command to the clipboard."),
     },
   });
+
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
       <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">

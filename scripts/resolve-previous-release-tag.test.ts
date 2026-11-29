@@ -34,12 +34,14 @@ it.effect("keeps preview tags in their own series", () =>
       "v1.2.0-preview.20260620.1",
       "v1.1.9",
     ]);
+
     assert.equal(previous, "v1.2.0-preview.20260620.1");
 
     const stable = yield* resolvePreviousReleaseTag("stable", "v1.2.0", [
       "v1.1.9",
       "v1.2.0-preview.20260620.1",
     ]);
+
     assert.equal(stable, "v1.1.9");
   }),
 );

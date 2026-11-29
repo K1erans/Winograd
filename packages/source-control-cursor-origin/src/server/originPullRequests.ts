@@ -18,6 +18,7 @@ import type {
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { parseChangeRequestUrl } from "../shared/definition.ts";
+import { Predicate, Match } from "effect";
 
 const Int64 = Schema.Union([Schema.Number, Schema.NumberFromString]);
 const OptionalString = Schema.optional(Schema.NullOr(Schema.String));
@@ -40,6 +41,7 @@ const OriginActorSchema = Schema.Struct({
     Schema.NullOr(Schema.Struct({ id: OptionalString, displayName: OptionalString })),
   ),
 });
+
 type OriginActor = typeof OriginActorSchema.Type;
 
 /** Cursor profile pictures by actor id. The REST API omits them; the CLI's JSON carries them. */
@@ -52,21 +54,35 @@ export function originActorId(actor: OriginActor | null | undefined): string | n
   );
 }
 
+const isJsonArray = (value: Schema.Json): value is Schema.JsonArray => Array.isArray(value);
+
 /** Every `{ id, avatarUrl }` pair anywhere in `origin pr list/view --json` output. */
-export function originAvatars(json: unknown): Map<string, string> {
+export function originAvatars(json: Schema.Json): Map<string, string> {
   const avatars = new Map<string, string>();
-  const visit = (value: unknown): void => {
-    if (Array.isArray(value)) {
+
+  const visit = (value: Schema.Json): void => {
+    if (isJsonArray(value)) {
       for (const item of value) visit(item);
+
       return;
     }
-    if (value === null || typeof value !== "object") return;
-    const record = value as Record<string, unknown>;
-    if (typeof record.id === "string" && typeof record.avatarUrl === "string")
-      avatars.set(record.id, record.avatarUrl.trim());
-    for (const child of Object.values(record)) visit(child);
+
+    if (
+      value === null ||
+      Predicate.isString(value) ||
+      Predicate.isNumber(value) ||
+      Predicate.isBoolean(value)
+    )
+      return;
+
+    if (Predicate.isString(value.id) && Predicate.isString(value.avatarUrl))
+      avatars.set(value.id, value.avatarUrl.trim());
+
+    for (const child of Object.values(value)) visit(child);
   };
+
   visit(json);
+
   return avatars;
 }
 
@@ -116,6 +132,7 @@ export const OriginPullRequestSchema = Schema.Struct({
     ),
   ),
 });
+
 export type OriginPullRequest = typeof OriginPullRequestSchema.Type;
 
 export const OriginPullRequestListSchema = Schema.Struct({
@@ -132,6 +149,7 @@ export const OriginRepositorySchema = Schema.Struct({
   allowMergeCommit: Schema.optional(Schema.NullOr(Schema.Boolean)),
   allowSquashMerge: Schema.optional(Schema.NullOr(Schema.Boolean)),
 });
+
 export type OriginRepository = typeof OriginRepositorySchema.Type;
 
 const ThreadSchema = Schema.Struct({
@@ -152,6 +170,7 @@ const OriginCommentSchema = Schema.Struct({
   createdAt: Schema.String,
   updatedAt: OptionalString,
 });
+
 export type OriginComment = typeof OriginCommentSchema.Type;
 
 export const OriginCommentListSchema = Schema.Struct({
@@ -248,9 +267,11 @@ export function originActor(
   const avatarUrl = (id && avatars?.get(id)) || null;
   const user = actor.user;
   const login = user?.handle?.trim() || user?.email?.trim() || user?.displayName?.trim();
+
   if (login) return { login, name: user?.displayName ?? null, avatarUrl };
   const bot = actor.app ?? actor.serviceAccount;
   const name = bot?.displayName?.trim() || bot?.id?.trim();
+
   return name ? { login: name, name, avatarUrl, isBot: true } : null;
 }
 
@@ -264,11 +285,12 @@ export function preparedMergeability(pullRequest: OriginPullRequest): PullReques
   if (!pullRequest.head.sha || pullRequest.version?.headSha !== pullRequest.head.sha)
     return "unknown";
   const state = pullRequest.version?.potentialMergeCommit?.state;
-  return state === "prepared"
-    ? "mergeable"
-    : state === "merge_conflict"
-      ? "conflicting"
-      : "unknown";
+
+  return Match.value(state).pipe(
+    Match.when("prepared", () => "mergeable" as const),
+    Match.when("merge_conflict", () => "conflicting" as const),
+    Match.orElse(() => "unknown" as const),
+  );
 }
 
 export const OriginMergeabilitySchema = Schema.Struct({
@@ -283,6 +305,7 @@ export const OriginGitRefSchema = Schema.Struct({
 
 export function originState(pullRequest: OriginPullRequest): PullRequestState {
   if (pullRequest.merged || pullRequest.mergedAt || pullRequest.state === "merged") return "merged";
+
   return pullRequest.state === "closed" ? "closed" : "open";
 }
 
@@ -297,21 +320,30 @@ export function originUpdatedAt(pullRequest: OriginPullRequest): string {
 
 export function toOriginChangeRequest(pullRequest: OriginPullRequest): ChangeRequest {
   const updatedAt = timestamp(pullRequest.updatedAt);
-  return {
+
+  let changeRequest: ChangeRequest = {
     provider: SourceControlProviderKind.make("cursor-origin"),
     number: pullRequest.number,
     title: pullRequest.title,
     url: pullRequest.webUrl,
     baseRefName: pullRequest.base.ref,
     headRefName: pullRequest.head.ref,
-    ...(pullRequest.head.sha ? { headSha: pullRequest.head.sha } : {}),
     state: originState(pullRequest),
-    ...(pullRequest.draft ? { isDraft: true } : {}),
     closedAt: timestamp(pullRequest.closedAt),
     mergedAt: timestamp(pullRequest.mergedAt),
     updatedAt:
       updatedAt === null ? Option.none() : Option.map(DateTime.make(updatedAt), DateTime.toUtc),
   };
+
+  if (pullRequest.head.sha) {
+    changeRequest = { ...changeRequest, headSha: pullRequest.head.sha };
+  }
+
+  if (pullRequest.draft) {
+    changeRequest = { ...changeRequest, isDraft: true };
+  }
+
+  return changeRequest;
 }
 
 export function originCheck(
@@ -333,6 +365,7 @@ export function originCheck(
               : run.conclusion === "action_required"
                 ? "action-required"
                 : "failure";
+
   return {
     name: run.name,
     status,
@@ -345,6 +378,7 @@ export function checksState(
   checks: ReadonlyArray<PullRequestCheck>,
 ): PullRequestChecksState | null {
   if (checks.length === 0) return null;
+
   if (
     checks.some(
       (check) =>
@@ -354,7 +388,9 @@ export function checksState(
     )
   )
     return "failing";
+
   if (checks.some((check) => check.status === "pending")) return "pending";
+
   return "passing";
 }
 
@@ -370,6 +406,7 @@ export function originFilesPatch(
       const action = file.status === "copied" ? "copy" : "rename";
       const before = quoteGitPatchPath(`a/${oldPath}`);
       const after = quoteGitPatchPath(`b/${file.filename}`);
+
       const header = [
         `diff --git ${before} ${after}`,
         ...(added ? ["new file mode 100644"] : removed ? ["deleted file mode 100644"] : []),
@@ -381,7 +418,9 @@ export function originFilesPatch(
             ]
           : []),
       ];
+
       if (!file.patch) return `${header.join("\n")}\n`;
+
       return [
         ...header,
         `--- ${added ? "/dev/null" : before}`,
@@ -398,14 +437,17 @@ export function originFilesPatch(
 function originPullNumber(reference: string): number | null {
   const match = /^#?(\d+)$/u.exec(reference.trim());
   const number = Number(match?.[1]);
+
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 }
 
 /** A cursor.com pull request URL names its own repository, which need not be the checkout's. */
 export function pullReference(reference: string) {
   const trimmed = reference.trim();
+
   if (!URL.canParse(trimmed)) return { repository: null, number: originPullNumber(trimmed) };
   // Another host's pull request URL must not resolve to the same number here.
   const link = parseChangeRequestUrl(new URL(trimmed));
+
   return { repository: link?.repository ?? null, number: link?.number ?? null };
 }

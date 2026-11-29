@@ -34,9 +34,11 @@ export function getDesktopCliCommandBridge(): DesktopCliCommandBridge | undefine
 
 const loadDesktopCliCommandState = Effect.fn("loadDesktopCliCommandState")(function* () {
   const bridge = getDesktopCliCommandBridge();
+
   if (!bridge) {
     return yield* new DesktopCliCommandUnavailableError();
   }
+
   return yield* Effect.tryPromise({
     try: (): Promise<DesktopCliCommandState> => bridge.getState(),
     catch: (cause) => new DesktopCliCommandLoadError({ cause }),

@@ -5,6 +5,7 @@ import * as NodeTimers from "node:timers";
 import * as NodeURL from "node:url";
 import * as NodeVM from "node:vm";
 import { parse } from "acorn";
+import * as Predicate from "effect/Predicate";
 
 const expectedDesktopBridgeApis = [
   "getClientPlatform",
@@ -12,18 +13,22 @@ const expectedDesktopBridgeApis = [
   "getPathForFile",
   "pickFolder",
 ];
+
 const clerkPasskeysGlobal = "__clerk_internal_electron_passkeys";
 const preloadExecutionTimeoutMs = 1_000;
+
 const desktopPackage = JSON.parse(
   NodeFS.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 );
+
 const electronVersion = desktopPackage.dependencies.electron;
 
 const isSyntaxNode = (value) =>
-  typeof value === "object" && value !== null && "type" in value && typeof value.type === "string";
+  Predicate.isObject(value) && "type" in value && Predicate.isString(value.type);
 
 const inspectBundle = (source) => {
   const runtimeImports = [];
+
   const visit = (node) => {
     if (node.type === "ImportExpression") {
       throw new Error("Desktop preload bundle contains a dynamic import() call");
@@ -32,12 +37,15 @@ const inspectBundle = (source) => {
     if (node.type === "CallExpression" && node.callee.type === "Identifier") {
       if (node.callee.name === "require") {
         const [argument] = node.arguments;
+
         if (node.arguments.length !== 1 || argument?.type !== "Literal") {
           throw new Error("Desktop preload bundle contains a dynamic require() call");
         }
-        if (typeof argument.value !== "string") {
+
+        if (!Predicate.isString(argument.value)) {
           throw new Error("Desktop preload bundle contains a dynamic require() call");
         }
+
         runtimeImports.push(argument.value);
       }
     }
@@ -54,6 +62,7 @@ const inspectBundle = (source) => {
   };
 
   visit(parse(source, { ecmaVersion: "latest", sourceType: "script" }));
+
   return runtimeImports;
 };
 
@@ -64,6 +73,7 @@ const createSandboxModules = (exposedGlobals) => {
     removeListener: () => undefined,
     sendSync: () => undefined,
   };
+
   const electron = {
     contextBridge: {
       exposeInMainWorld: (name, api) => exposedGlobals.set(name, api),
@@ -94,12 +104,14 @@ const executeBundle = (source, sandboxModules) => {
     platform: process.platform,
     versions: { electron: electronVersion },
   };
+
   const requireSandboxModule = (moduleName) => {
     if (!sandboxModules.has(moduleName)) {
       throw new Error(
         `Unsupported sandbox module requested during preload execution: ${moduleName}`,
       );
     }
+
     return sandboxModules.get(moduleName);
   };
 
@@ -126,6 +138,7 @@ export const verifyPreloadBundle = (source) => {
   const runtimeImports = inspectBundle(source);
   const exposedGlobals = new Map();
   const sandboxModules = createSandboxModules(exposedGlobals);
+
   const unsupportedImports = [...new Set(runtimeImports)]
     .filter((moduleName) => !sandboxModules.has(moduleName))
     .toSorted();
@@ -139,10 +152,13 @@ export const verifyPreloadBundle = (source) => {
   executeBundle(source, sandboxModules);
 
   const desktopBridge = exposedGlobals.get("desktopBridge");
+
   const missingApis = expectedDesktopBridgeApis.filter(
-    (api) => typeof desktopBridge?.[api] !== "function",
+    (api) => !Predicate.isFunction(desktopBridge?.[api]),
   );
+
   if (!exposedGlobals.has("desktopBridge")) missingApis.unshift("desktopBridge exposure");
+
   if (!exposedGlobals.has(clerkPasskeysGlobal)) missingApis.push(`${clerkPasskeysGlobal} exposure`);
 
   if (missingApis.length > 0) {

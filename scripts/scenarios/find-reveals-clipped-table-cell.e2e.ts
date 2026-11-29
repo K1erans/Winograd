@@ -6,6 +6,7 @@ import { test, WEB } from "./t3.ts";
 const MATCH = "quartzneedle";
 const columns = Array.from({ length: 16 }, (_, index) => `DiagnosticsColumn${index + 1}`);
 const row = (cells: string[]) => `| ${cells.join(" | ")} |`;
+
 const TABLE = [
   row(columns),
   row(columns.map(() => "---")),
@@ -33,16 +34,20 @@ test(
           () =>
             browser.evaluate((query) => {
               const active = CSS.highlights.get("t3-thread-find-active");
+
               const match =
                 active &&
                 [...active].find((range) => range instanceof Range && range.toString() === query);
+
               const viewport = match?.startContainer.parentElement?.closest(
                 '.chat-markdown-table-container [data-slot="scroll-area-viewport"]',
               );
+
               if (!(match instanceof Range) || !viewport)
                 return "Table match has no active highlight";
               const rect = match.getBoundingClientRect();
               const clip = viewport.getBoundingClientRect();
+
               return rect.height > 0 && rect.left >= clip.left - 1 && rect.right <= clip.right + 1
                 ? "Selected table match is inside the horizontal viewport"
                 : "Selected table match is clipped horizontally";

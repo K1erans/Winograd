@@ -91,6 +91,7 @@ async function sendDesktopAppActivationRequest(input: {
 }): Promise<DesktopAppActivationResponse> {
   if (input.address.directory !== null) {
     const stat = await NodeFSP.lstat(input.address.directory);
+
     if (
       !stat.isDirectory() ||
       input.userId === undefined ||
@@ -100,6 +101,7 @@ async function sendDesktopAppActivationRequest(input: {
       throw new Error("The desktop app socket directory is not private or owned by this user.");
     }
   }
+
   return new Promise((resolve, reject) => {
     const socket = NodeNet.createConnection(input.address.address);
     socket.setEncoding("utf8");
@@ -116,6 +118,7 @@ async function sendDesktopAppActivationRequest(input: {
       settled = true;
       clearTimeout(timeout);
       socket.destroy();
+
       if (result.type === "success") resolve(result.response);
       else reject(result.error);
     };
@@ -133,14 +136,19 @@ async function sendDesktopAppActivationRequest(input: {
     });
     socket.on("data", (chunk) => {
       buffer += chunk;
+
       if (Buffer.byteLength(buffer, "utf8") > MAX_RESPONSE_BYTES) {
         finish({ type: "failure", error: new Error("The desktop app response is too large.") });
+
         return;
       }
+
       const newline = buffer.indexOf("\n");
+
       if (newline === -1) return;
 
       let parsed: unknown;
+
       try {
         parsed = JSON.parse(buffer.slice(0, newline));
       } catch {
@@ -148,19 +156,25 @@ async function sendDesktopAppActivationRequest(input: {
           type: "failure",
           error: new Error("The desktop app response is not valid JSON."),
         });
+
         return;
       }
+
       if (!isDesktopAppActivationResponse(parsed)) {
         finish({ type: "failure", error: new Error("The desktop app response is invalid.") });
+
         return;
       }
+
       if (parsed.requestId !== input.request.requestId) {
         finish({
           type: "failure",
           error: new Error("The desktop app response did not match this request."),
         });
+
         return;
       }
+
       finish({ type: "success", response: parsed });
     });
     socket.once("error", (error: NodeJS.ErrnoException) => {
@@ -174,15 +188,21 @@ async function sendDesktopAppActivationRequest(input: {
         clearTimeout(timeout);
         socket.destroy();
         resolve(
-          sendDesktopAppActivationRequest({
-            address: input.fallbackAddress,
-            userId: input.userId,
-            request: input.request,
-            ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
-          }),
+          sendDesktopAppActivationRequest(
+            input.timeoutMs === undefined
+              ? { address: input.fallbackAddress, userId: input.userId, request: input.request }
+              : {
+                  address: input.fallbackAddress,
+                  userId: input.userId,
+                  request: input.request,
+                  timeoutMs: input.timeoutMs,
+                },
+          ),
         );
+
         return;
       }
+
       finish({ type: "failure", error });
     });
     socket.once("end", () => {
@@ -203,9 +223,11 @@ const runAppCommand = Effect.fn("cli.app")(function* (flags: {
 }) {
   const environment = yield* appEnvironment;
   const hostPlatform = yield* HostProcess.Platform;
+
   if (Option.isSome(environment.sshConnection) || Option.isSome(environment.sshTty)) {
     return yield* new DesktopAppSshUnsupportedError({});
   }
+
   if (!isDesktopPlatform(hostPlatform)) {
     return yield* new DesktopAppPlatformUnsupportedError({ platform: hostPlatform });
   }
@@ -214,10 +236,13 @@ const runAppCommand = Effect.fn("cli.app")(function* (flags: {
   const configuredBaseDir = Option.getOrUndefined(flags.baseDir) ?? environment.t3Home;
   const baseDir = yield* resolveBaseDir(configuredBaseDir);
   const allowDevFallback = Option.isNone(flags.baseDir) && !environment.t3Home?.trim();
+
   const rawWorkspaceRoot =
     Option.getOrUndefined(flags.workspaceRoot) ?? (yield* HostProcess.WorkingDirectory);
+
   const workspaceRoot = path.resolve(yield* expandHomePath(rawWorkspaceRoot));
   const userId = yield* HostProcess.UserId;
+
   const resolveAddress = (stateSubdirectory: "userdata" | "dev") =>
     resolveDesktopAppControlAddress({
       stateDir: path.join(baseDir, stateSubdirectory),
@@ -226,8 +251,10 @@ const runAppCommand = Effect.fn("cli.app")(function* (flags: {
       userId,
       joinPath: path.join,
     });
+
   const random = yield* SecureRandom.SecureRandom;
   const requestId = yield* random.uuidV4();
+
   const request: DesktopAppActivationRequest = {
     version: DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
     requestId,
@@ -235,17 +262,17 @@ const runAppCommand = Effect.fn("cli.app")(function* (flags: {
     workspaceRoot,
     platform: hostPlatform,
   };
+
   const address = resolveAddress("userdata");
   const fallbackAddress = allowDevFallback ? resolveAddress("dev") : undefined;
 
   const response = yield* Effect.tryPromise({
     try: () =>
-      sendDesktopAppActivationRequest({
-        address,
-        userId,
-        ...(fallbackAddress === undefined ? {} : { fallbackAddress }),
-        request,
-      }),
+      sendDesktopAppActivationRequest(
+        fallbackAddress === undefined
+          ? { address, userId, request }
+          : { address, userId, fallbackAddress, request },
+      ),
     catch: (cause) =>
       new DesktopAppUnreachableError({
         candidateAddresses:
@@ -257,6 +284,7 @@ const runAppCommand = Effect.fn("cli.app")(function* (flags: {
         cause,
       }),
   });
+
   if (!response.ok) {
     return yield* new DesktopAppRequestFailedError({
       code: response.code,

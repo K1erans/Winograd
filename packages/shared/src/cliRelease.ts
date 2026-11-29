@@ -18,6 +18,7 @@ const CLI_ARCHIVE_PLATFORM_KEYS = [
   "win32-arm64",
   "win32-x64",
 ] as const;
+
 export type CliArchivePlatformKey = (typeof CLI_ARCHIVE_PLATFORM_KEYS)[number];
 
 export function cliArchivePlatformKey(
@@ -25,6 +26,7 @@ export function cliArchivePlatformKey(
   arch: string,
 ): CliArchivePlatformKey | undefined {
   const key = `${platform}-${arch}`;
+
   return CLI_ARCHIVE_PLATFORM_KEYS.find((candidate) => candidate === key);
 }
 
@@ -35,6 +37,7 @@ export function cliArchiveTarCommand(
 ): string {
   if (platform !== "win32") return "tar";
   const systemRoot = env["SystemRoot"] ?? env["windir"] ?? "C:\\Windows";
+
   return `${systemRoot}\\System32\\tar.exe`;
 }
 
@@ -55,6 +58,7 @@ export function cliReleaseDownloadBaseUrl(
 export function releaseAssetUrl(baseUrl: string, ...segments: ReadonlyArray<string>): string {
   const url = new URL(baseUrl);
   url.pathname = [url.pathname.replace(/\/+$/, ""), ...segments.map(encodeURIComponent)].join("/");
+
   return url.toString();
 }
 
@@ -69,16 +73,20 @@ export function cliReleaseAssetUrl(
 
 export function parseChecksums(text: string): ReadonlyMap<string, string> {
   const checksums = new Map<string, string>();
+
   for (const line of text.split(/\r?\n/)) {
     const match = /^([0-9a-fA-F]{64})\s+\*?(\S.*)$/.exec(line.trim());
+
     if (match?.[1] !== undefined && match[2] !== undefined) {
       checksums.set(match[2], match[1].toLowerCase());
     }
   }
+
   return checksums;
 }
 
 export type CliReleaseChannel = "stable" | "nightly" | "preview";
+
 export const CLI_RELEASE_CHANNELS: ReadonlyArray<CliReleaseChannel> = [
   "stable",
   "nightly",
@@ -87,6 +95,7 @@ export const CLI_RELEASE_CHANNELS: ReadonlyArray<CliReleaseChannel> = [
 
 export function cliReleaseChannelOf(version: string): CliReleaseChannel {
   const channel = /^[^-+]+-(nightly|preview)\.\d{8}\.\d+$/.exec(version)?.[1];
+
   return channel === "nightly" || channel === "preview" ? channel : "stable";
 }
 
@@ -95,6 +104,7 @@ export function cliReleaseChannelOf(version: string): CliReleaseChannel {
 export function crossesReleaseTrack(fromVersion: string, toVersion: string): boolean {
   const from = cliReleaseChannelOf(fromVersion);
   const to = cliReleaseChannelOf(toVersion);
+
   return from !== to && from !== "preview" && to !== "preview";
 }
 
@@ -113,8 +123,10 @@ export function updateFeedFileName(
   arch: string,
 ): string {
   if (platform === "darwin") return `${channel}-mac.yml`;
+
   if (platform === "linux")
     return arch === "arm64" ? `${channel}-linux-arm64.yml` : `${channel}-linux.yml`;
+
   return `${channel}.yml`;
 }
 
@@ -147,19 +159,27 @@ export function newestCliReleaseVersion(
   for (const release of releases) {
     if (release.draft) continue;
     const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(release.tag_name)?.[1];
+
     if (version === undefined) continue;
+
     if (cliReleaseChannelOf(version) === channel) return version;
   }
+
   return undefined;
 }
 
 const NpmReleaseMigrationManifest = Schema.Struct({
   t3code: Schema.Struct({ databaseMigration: Schema.Int }),
 });
+
 const decodeNpmReleaseMigrationManifest = Schema.decodeUnknownOption(NpmReleaseMigrationManifest);
 
+export interface NpmReleaseManifestInput {
+  readonly t3code?: unknown;
+}
+
 /** Highest database migration a release's server knows, from its npm `wino` manifest. */
-export function npmReleaseDatabaseMigration(manifest: unknown): number | undefined {
+export function npmReleaseDatabaseMigration(manifest: NpmReleaseManifestInput): number | undefined {
   return Option.getOrUndefined(decodeNpmReleaseMigrationManifest(manifest))?.t3code
     .databaseMigration;
 }

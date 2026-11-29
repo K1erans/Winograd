@@ -18,9 +18,11 @@ import { SearchField } from "./SearchField";
 import { findAppBarMenuItem, menuActionsFromAppBarItems } from "./menuActionItems";
 import type { AppBarMenuItem, AppBarProps, AppBarSearch } from "./AppBar.types";
 import { useHasWorkspaceAppBar, WorkspaceAppBar } from "./WorkspaceAppBar.android";
+import { Predicate } from "effect";
 
 function selectMenuItem(items: ReadonlyArray<AppBarMenuItem>, id: string) {
   const action = findAppBarMenuItem(items, id);
+
   if (action && !action.disabled) action.onPress();
 }
 
@@ -33,12 +35,14 @@ interface SearchState {
 
 export function AppBar(barProps: AppBarProps) {
   const { layout } = useAdaptiveWorkspaceLayout();
+
   const props = {
     ...barProps,
     onBack:
       barProps.onBack ??
       (layout.usesSplitView ? barProps.backInSplitView?.onPress : barProps.onBackToList),
   };
+
   return props.search ? (
     <SearchableAppBar {...props} search={props.search} />
   ) : (
@@ -54,25 +58,32 @@ function SearchableAppBar(props: AppBarProps & { readonly search: AppBarSearch }
   const inputRef = useRef<TextInputInstance>(null);
   const inline = search.mode === "inline";
   const controlled = search.active !== undefined;
+
   const searching =
     inline || (controlled ? search.active === true : searchOpen || search.value.length > 0);
+
   const open = () => {
     if (!controlled) setSearchOpen(true);
     search.onOpen?.();
     inputRef.current?.focus();
   };
+
   const close = () => {
     if (!controlled) {
       search.onChangeText("");
       setSearchOpen(false);
       Keyboard.dismiss();
     }
+
     search.onClose?.();
   };
+
   useHardwareBack(searching && !inline && !controlled, () => {
     close();
+
     return true;
   });
+
   return <AppBarView {...props} searchState={{ searching, open, close, inputRef }} />;
 }
 
@@ -89,16 +100,19 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const inBottomSheet = use(BottomSheetContext);
   const inline = search?.mode === "inline";
   const searching = searchState?.searching === true;
+
   const actions = props.refresh
     ? [
         ...(props.actions ?? []),
         { ...props.refresh, icon: "arrow.clockwise" as const, overflowOnly: !inBottomSheet },
       ]
     : props.actions;
+
   const openSearch = () => searchState?.open();
   const closeSearch = () => searchState?.close();
 
   const searchLabel = search?.accessibilityLabel ?? search?.placeholder ?? "";
+
   const searchField =
     search && searchState ? (
       <SearchField
@@ -118,7 +132,8 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
 
   if (inWorkspace) {
     const menu = props.menus?.[0];
-    const icon = typeof menu?.icon === "string" ? menu.icon : menu?.icon.android;
+    const icon = Predicate.isString(menu?.icon) ? menu.icon : menu?.icon.android;
+
     return (
       <WorkspaceAppBar
         title={props.title}
@@ -160,6 +175,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       )}
     </AndroidAnchoredMenu>
   ));
+
   const confirmButton = props.confirm ? (
     <View className="self-center">
       <Button
@@ -171,6 +187,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       />
     </View>
   ) : null;
+
   const options =
     props.embedded || props.sheet ? null : (
       <NativeStackScreenOptions
@@ -184,6 +201,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         optionsVersion={props.optionsVersion}
       />
     );
+
   const header = (
     <AndroidScreenHeader
       title={props.title}
@@ -240,6 +258,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       }
     />
   );
+
   if (!search) {
     return (
       <>
@@ -248,6 +267,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       </>
     );
   }
+
   return (
     <>
       {options}

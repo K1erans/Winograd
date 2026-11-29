@@ -29,6 +29,7 @@ describe("ElectronShell", () => {
       openExternalMock.mockResolvedValue(undefined);
 
       const electronShell = yield* ElectronShell.ElectronShell;
+
       const result = yield* electronShell.openExternal(
         "vscode://vscode-remote/ssh-remote+user%40example.com/home/user/project",
       );
@@ -46,6 +47,7 @@ describe("ElectronShell", () => {
 
       const url =
         "jetbrains://gateway/ssh/environment?h=example.com&launchIde=true&ideHint=IU&projectHint=%2Fhome%2Fuser%2Fproject&u=user";
+
       const electronShell = yield* ElectronShell.ElectronShell;
       const result = yield* electronShell.openExternal(url);
 
@@ -60,6 +62,7 @@ describe("ElectronShell", () => {
 
       const prompt = "grokbot://app/v1/prompt?text=Add%20the%20MCP%20server";
       const electronShell = yield* ElectronShell.ElectronShell;
+
       const results = yield* Effect.forEach(
         [
           prompt,
@@ -91,6 +94,7 @@ describe("ElectronShell", () => {
         "vscode-insiders://file/Users/me/repo/file.md",
         "vscodium://file/C:/Users/me/repo/file.md:3",
       ];
+
       const electronShell = yield* ElectronShell.ElectronShell;
       const results = yield* Effect.forEach(urls, (url) => electronShell.openExternal(url));
 
@@ -119,6 +123,7 @@ describe("ElectronShell", () => {
       openExternalMock.mockResolvedValue(undefined);
 
       const electronShell = yield* ElectronShell.ElectronShell;
+
       const results = yield* Effect.forEach(
         [
           "cursor://user@file/Users/me/repo/file.md",
@@ -147,6 +152,7 @@ describe("ElectronShell", () => {
       openExternalMock.mockResolvedValue(undefined);
 
       const electronShell = yield* ElectronShell.ElectronShell;
+
       const results = yield* Effect.all([
         electronShell.openExternal("zed://extension/attacker"),
         electronShell.openExternal("vscode://ssh/example.com/home/user/project"),
@@ -165,6 +171,7 @@ describe("ElectronShell", () => {
       openExternalMock.mockResolvedValue(undefined);
 
       const electronShell = yield* ElectronShell.ElectronShell;
+
       const results = yield* Effect.all([
         electronShell.openExternal(
           "vscode://user@vscode-remote/ssh-remote+example.com/home/user/project",

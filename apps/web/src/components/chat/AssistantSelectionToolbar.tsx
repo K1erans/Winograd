@@ -35,6 +35,7 @@ export function AssistantSelectionToolbar({
     position: SelectionActionPoint;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
+
   const toolbarRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
@@ -43,6 +44,7 @@ export function AssistantSelectionToolbar({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and clamps its position inside the window before paint
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
+
     if (!toolbar || !selection) return;
     const rect = toolbar.getBoundingClientRect();
     toolbar.style.left = `${Math.max(8, Math.min(selection.position.x, window.innerWidth - rect.width - 8))}px`;
@@ -53,41 +55,55 @@ export function AssistantSelectionToolbar({
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
+
     const update = (pointer: SelectionActionPoint | null) => {
       const nativeSelection = window.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
+
       if (!captured || !messageId) {
         clear();
+
         return;
       }
+
       const rect = captured.range.getBoundingClientRect();
       const viewportRect = viewport.getBoundingClientRect();
+
       if (!isSelectionRectVisible(rect, [viewportRect])) {
         clear();
+
         return;
       }
+
       // A selection can cross blocks with different clipping ancestors.
       const common = captured.range.commonAncestorContainer;
       const walker = document.createTreeWalker(common, NodeFilter.SHOW_TEXT);
       let node = common.nodeType === Node.TEXT_NODE ? common : walker.nextNode();
       let visible = false;
+
       for (; node && !visible; node = walker.nextNode()) {
         if (!captured.range.intersectsNode(node)) continue;
+
         if (node.parentElement && getComputedStyle(node.parentElement).userSelect === "none")
           continue;
         const fragment = document.createRange();
         fragment.selectNodeContents(node);
+
         if (node === captured.range.startContainer) {
           fragment.setStart(node, captured.range.startOffset);
         }
+
         if (node === captured.range.endContainer) {
           fragment.setEnd(node, captured.range.endOffset);
         }
+
         if (!fragment.toString().trim()) continue;
         const lines = Array.from(fragment.getClientRects());
+
         if (!lines.some((line) => isSelectionRectVisible(line, [viewportRect]))) continue;
         const clips: Pick<DOMRect, "left" | "right" | "top" | "bottom">[] = [viewportRect];
+
         for (
           let element = node.parentElement;
           element && element !== viewport;
@@ -96,6 +112,7 @@ export function AssistantSelectionToolbar({
           const style = getComputedStyle(element);
           const clipX = style.overflowX !== "visible";
           const clipY = style.overflowY !== "visible";
+
           if (!clipX && !clipY) continue;
           const bounds = element.getBoundingClientRect();
           const left = bounds.left + element.clientLeft;
@@ -107,13 +124,18 @@ export function AssistantSelectionToolbar({
             bottom: clipY ? top + element.clientHeight : Infinity,
           });
         }
+
         visible = lines.some((line) => isSelectionRectVisible(line, clips));
       }
+
       if (!visible) {
         clear();
+
         return;
       }
+
       const rects = captured.range.getClientRects();
+
       const pointerOnText =
         pointer !== null &&
         Array.from(rects).some(
@@ -123,6 +145,7 @@ export function AssistantSelectionToolbar({
             pointer.y >= line.top - 8 &&
             pointer.y <= line.bottom + 8,
         );
+
       setSelection({
         sourceAnchor: { source: captured.source, range: captured.range, viewport },
         citation: {
@@ -139,6 +162,7 @@ export function AssistantSelectionToolbar({
         }),
       });
     };
+
     const actions = observeSelectionActions({
       element: viewport,
       getActionElement: () => toolbarRef.current,
@@ -147,9 +171,13 @@ export function AssistantSelectionToolbar({
       onSelection: update,
       onDismiss: clear,
     });
+
     actionsRef.current = actions;
+
     const focusActions = (event: KeyboardEvent) => {
       const toolbar = toolbarRef.current;
+
+      // SAFETY: document keyboard events always target a DOM node.
       if (
         event.key !== "Tab" ||
         event.shiftKey ||
@@ -163,14 +191,17 @@ export function AssistantSelectionToolbar({
       ) {
         return;
       }
+
       if (toolbar.disabled) return;
       event.preventDefault();
       event.stopPropagation();
       toolbar.focus({ preventScroll: true });
     };
+
     // Tab belongs to the foreground chat; a background timeline only follows its selection.
     if (!backgroundThread) document.addEventListener("keydown", focusActions, true);
     document.addEventListener("selectionchange", actions.selectionChanged);
+
     return () => {
       document.removeEventListener("keydown", focusActions, true);
       document.removeEventListener("selectionchange", actions.selectionChanged);
@@ -181,16 +212,20 @@ export function AssistantSelectionToolbar({
 
   if (!selection) return null;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+
   const dismiss = () => {
     actionsRef.current?.cancel();
     setSelection(null);
   };
+
   const cite = () => {
     if (tooLong || !onCite(selection.citation, selection.sourceAnchor)) return false;
     window.getSelection()?.removeAllRanges();
     dismiss();
+
     return true;
   };
+
   return createPortal(
     <Button
       ref={toolbarRef}
@@ -205,6 +240,7 @@ export function AssistantSelectionToolbar({
       onClick={cite}
       onKeyDown={(event) => {
         event.stopPropagation();
+
         if (event.key === "Escape" && !event.nativeEvent.isComposing) {
           event.preventDefault();
           dismiss();

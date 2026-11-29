@@ -31,11 +31,14 @@ export function threadReplayEncodedBytes(
   limit: number = THREAD_RESUME_MAX_REPLAY_ENCODED_BYTES,
 ): number {
   let total = 0;
+
   for (const item of items) {
     const encoded = JSON.stringify(item);
     total += Buffer.byteLength(encoded ?? "", "utf8");
+
     if (total > limit) break;
   }
+
   return total;
 }
 
@@ -43,6 +46,15 @@ type ThreadSnapshotStreamItem = Extract<
   OrchestrationV2ThreadStreamItem,
   { readonly kind: "snapshot" }
 >;
+
+interface BoundedSnapshotResponseFields {
+  projection: OrchestrationV2ThreadProjection;
+  historyCursor: BoundedProjectionResult["historyCursor"];
+  hasMoreHistory: boolean;
+  latestLocalTurnOrdinal: BoundedProjectionResult["latestLocalTurnOrdinal"];
+  turnItemsOmitLocalVisible?: true;
+  idTable?: true;
+}
 
 export function boundedSnapshotResponseFields(input: {
   readonly bounded: BoundedProjectionResult;
@@ -55,14 +67,19 @@ export function boundedSnapshotResponseFields(input: {
   // Dedupe keeps shared items one object, which the compaction's identity check needs.
   const projection = input.dedupeBodies ? dedupeSnapshotBodies(capped) : capped;
   const compactProjection = input.compactTurnItems ? omitLocalVisibleTurnItems(projection) : null;
-  return {
+
+  const fields: BoundedSnapshotResponseFields = {
     projection: compactProjection ?? projection,
     historyCursor: bounded.historyCursor,
     hasMoreHistory: bounded.hasMoreHistory,
     latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
-    ...(compactProjection === null ? {} : { turnItemsOmitLocalVisible: true as const }),
-    ...(input.compactIds ? { idTable: true as const } : {}),
   };
+
+  if (compactProjection !== null) fields.turnItemsOmitLocalVisible = true;
+
+  if (input.compactIds) fields.idTable = true;
+
+  return fields;
 }
 
 export function buildBoundedThreadStreamSnapshot(input: {
@@ -76,6 +93,7 @@ export function buildBoundedThreadStreamSnapshot(input: {
     snapshotSequence: input.snapshotSequence,
     projection: projectThreadProjectionForWire(input.projection),
   });
+
   return {
     kind: "snapshot",
     snapshotSequence: input.snapshotSequence,
@@ -110,6 +128,7 @@ export function decideThreadResume(input: {
   ) {
     return { mode: "snapshot" };
   }
+
   return {
     mode: "replay",
     afterSequence: input.afterSequence,

@@ -15,18 +15,22 @@ test(
       browser.evaluate(() => {
         for (const host of document.querySelectorAll("*")) {
           const content = host.shadowRoot?.querySelector("[data-content]");
+
           if (content) return content.textContent ?? "";
         }
+
         return null;
       });
 
     const project = await t3.project("demo", { [FILE]: "Title\nQuarterly draft body\n" });
+
     // User messages render Codex directives through the same Markdown pipeline as replies.
     const thread = await t3.thread({
       project,
       title: "Citation",
       messages: [`See :codex-file-citation{path="${FILE}" line_range_start="2"}`],
     });
+
     await t3.open(thread);
     // A message sent through the CLI shows collapsed under its sender.
     await screen.getByRole("button", /^Agent See/).tap();
@@ -41,15 +45,19 @@ test(
         browser.evaluate((path) => {
           for (const host of document.querySelectorAll("*")) {
             const row = host.shadowRoot?.querySelector(`[data-item-path="${path}"]`);
+
             if (row) return row.getAttribute("aria-selected");
           }
+
           return null;
         }, FILE),
       )
       .toBe("true");
+
     const crumbs = await browser.evaluate(() =>
       [...document.querySelectorAll("[data-file-crumb]")].map((crumb) => crumb.textContent?.trim()),
     );
+
     expect(crumbs).not.toContain(".");
     await app.screenshot("citation-opened");
   },

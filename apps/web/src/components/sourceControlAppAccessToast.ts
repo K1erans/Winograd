@@ -7,6 +7,7 @@ import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { toastManager } from "./ui/toast";
+import { Predicate } from "effect";
 
 /**
  * After a clone, suggests installing the forge app on the repository's owner when the server is
@@ -17,15 +18,19 @@ export async function suggestAppAccessForRemote(
   remoteUrl: string,
 ): Promise<void> {
   const target = appSignInTargetForRemote(remoteUrl);
+
   if (target === null) return;
+
   const result = await runAtomCommand(
     appAtomRegistry,
     sourceControlEnvironment.checkAppAccess,
     { environmentId, input: target.input },
     { label: "check app access", reportFailure: false, reportDefect: false },
   );
-  if (result._tag !== "Success" || result.value.status !== "not-covered") return;
+
+  if (!Predicate.isTagged(result, "Success") || result.value.status !== "not-covered") return;
   const owner = target.input.repository.split("/")[0] ?? target.input.repository;
+
   const id = toastManager.add({
     type: "info",
     title: m(msg("Give {appName} access to {owner}", { appName: target.appSignIn.appName, owner })),

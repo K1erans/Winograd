@@ -72,9 +72,11 @@ describe("orchestration V2 wire projection", () => {
       strategy: "full_thread_summary" as const,
       summary: "PRIVATE_HANDOFF_TRANSCRIPT",
     };
+
     const projected = projectTurnItemForWire(item);
     expect(projected).not.toHaveProperty("summary");
     expect(decodeTurnItem(projected)).toMatchObject({ contextHandoffId: item.contextHandoffId });
+
     const event = {
       id: EventId.make("handoff:wire"),
       type: "turn-item.updated" as const,
@@ -82,6 +84,7 @@ describe("orchestration V2 wire projection", () => {
       occurredAt: base.updatedAt,
       payload: item,
     };
+
     expect(JSON.stringify(projectDomainEventForWire(event))).not.toContain(item.summary);
     expect(item.summary).toBe("PRIVATE_HANDOFF_TRANSCRIPT");
   });
@@ -94,6 +97,7 @@ describe("orchestration V2 wire projection", () => {
       viewedImagePath: "/workspace/reference.png",
       output: { data: "private-image-data" },
     } satisfies OrchestrationV2TurnItem;
+
     const projected = projectTurnItemForWire(item);
     const live = decodeTurnItem(projected);
     const encoded = encodeTurnItemJson(live);
@@ -107,7 +111,8 @@ describe("orchestration V2 wire projection", () => {
   it("keeps transcript bodies out of shell rows", () => {
     const now = DateTime.makeUnsafe("2026-08-13T00:00:00.000Z");
     const threadId = ThreadId.make("thread-shell-budget");
-    const projection = {
+
+    const projection: OrchestrationV2ThreadProjection = {
       thread: {
         createdBy: "user",
         creationSource: "web",
@@ -115,7 +120,7 @@ describe("orchestration V2 wire projection", () => {
         projectId: ProjectId.make("project-shell-budget"),
         title: "Shell payload budget",
         providerInstanceId: ProviderInstanceId.make("codex"),
-        modelSelection: null,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
@@ -133,25 +138,34 @@ describe("orchestration V2 wire projection", () => {
         settledOverride: null,
         settledAt: null,
         deletedAt: null,
+        lastVisitedAt: null,
       },
       runs: [],
       attempts: [],
       runtimeRequests: [],
       messages: [
+        // SAFETY: The shell only measures this message's text; its other fields are never read.
         {
           id: MessageId.make("message-shell-budget"),
           role: "assistant",
           text: "x".repeat(1_000_000),
           updatedAt: now,
-        },
+        } as OrchestrationV2ThreadProjection["messages"][number],
       ],
       providerSessions: [],
       providerThreads: [],
       turnItems: [],
       visibleTurnItems: [],
       plans: [],
+      nodes: [],
+      subagents: [],
+      providerTurns: [],
+      checkpointScopes: [],
+      checkpoints: [],
+      contextHandoffs: [],
+      contextTransfers: [],
       updatedAt: now,
-    } as unknown as OrchestrationV2ThreadProjection;
+    };
 
     const shell = threadShellFromProjection(projection);
 
@@ -180,6 +194,7 @@ describe("orchestration V2 wire projection", () => {
       ...base,
       input: { text: "a".repeat(149) + "😀" + "b".repeat(17_000) },
     });
+
     expect(boundary.type === "dynamic_tool" ? boundary.input : null).toEqual({
       summary: '{"text":"' + "a".repeat(149) + "…",
       truncated: true,
@@ -190,6 +205,7 @@ describe("orchestration V2 wire projection", () => {
     const marker = "\n… output truncated for transport";
     const prefixBytes = 32_768 - Buffer.byteLength(marker);
     const progress = "a".repeat(prefixBytes - 1) + "😀" + "x".repeat(100_000);
+
     const item = {
       ...base,
       type: "subagent" as const,
@@ -202,6 +218,7 @@ describe("orchestration V2 wire projection", () => {
       result: null,
       progress,
     };
+
     const projected = projectTurnItemForWire(item);
     expect(projectTurnItemForWire(projected)).toEqual(projected);
     expect(
@@ -215,6 +232,7 @@ describe("orchestration V2 wire projection", () => {
 
   it("leaves a screenshot's bytes out of the fetched tool output", () => {
     const data = "A".repeat(600_000);
+
     const item = {
       ...base,
       type: "dynamic_tool" as const,
@@ -224,6 +242,7 @@ describe("orchestration V2 wire projection", () => {
         content: [{ type: "image", source: { type: "base64", media_type: "image/png", data } }],
       },
     };
+
     expect(projectTurnItemForDetail(item)).toMatchObject({
       output: { content: [{ type: "image", mimeType: "image/png" }] },
     });
@@ -235,7 +254,9 @@ describe("orchestration V2 wire projection", () => {
       tool: "chart",
       resourceUri: "ui://repro/chart",
     };
+
     const text = { type: "text", text: "Rendered chart" };
+
     const appItem = {
       ...item,
       toolName: "repro.chart",
@@ -244,6 +265,7 @@ describe("orchestration V2 wire projection", () => {
         result: { content: [text, { type: "image", mimeType: "image/png", data }] },
       },
     };
+
     expect(projectTurnItemForDetail(appItem)).toMatchObject({
       output: { t3McpApp, result: { content: [text, { type: "image", mimeType: "image/png" }] } },
     });
@@ -256,6 +278,7 @@ describe("orchestration V2 wire projection", () => {
       t3McpApp,
       result: { content: [text, { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }] },
     };
+
     expect(projectTurnItemForDetail({ ...appItem, output: smallApp })).toMatchObject({
       output: smallApp,
     });
@@ -264,6 +287,7 @@ describe("orchestration V2 wire projection", () => {
       ...appItem,
       output: { t3McpApp: { ...t3McpApp, resourceUri: data }, result: { content: [text] } },
     });
+
     expect(
       JSON.stringify(forged.type === "dynamic_tool" ? forged.output : null).length,
     ).toBeLessThan(270_000);
@@ -274,11 +298,13 @@ describe("orchestration V2 wire projection", () => {
       type: "image",
       source: { type: "base64", media_type: "image/png", data: "AAAA" },
     };
+
     const item = {
       ...base,
       type: "dynamic_tool" as const,
       output: { content: [{ type: "text", text: "x".repeat(300_000) }, image] },
     };
+
     const projected = projectTurnItemForDetail(item);
     const output = projected.type === "dynamic_tool" ? projected.output : null;
     expect(Array.isArray(output) ? output.slice(1) : null).toEqual([
@@ -289,11 +315,13 @@ describe("orchestration V2 wire projection", () => {
 
   it("bounds a tool output made of many images", () => {
     const image = { type: "image", data: "AAAA", mimeType: "image/png" };
+
     const item = {
       ...base,
       type: "dynamic_tool" as const,
       output: Array.from({ length: 10_000 }, () => image),
     };
+
     const projected = projectTurnItemForDetail(item);
     const output = projected.type === "dynamic_tool" ? projected.output : null;
     expect(Array.isArray(output) ? output.length : null).toBe(1 + MAX_TOOL_OUTPUT_IMAGES);
@@ -308,6 +336,7 @@ describe("orchestration V2 wire projection", () => {
       input: "cat missing-file",
       output: "cat: missing-file: No such file or directory",
     };
+
     const projected = projectTurnItemForWire(item);
     expect(projected).not.toHaveProperty("output");
     expect(projected).toMatchObject({ outputIndicatesFailure: true });
@@ -329,6 +358,7 @@ describe("orchestration V2 wire projection", () => {
       output,
       exitCode: 0,
     });
+
     expect(projected).not.toHaveProperty("outputIndicatesFailure");
     expect(projected).toMatchObject({ exitCode: 0, outputOmitted: true });
   });
@@ -344,6 +374,7 @@ describe("orchestration V2 wire projection", () => {
       oldStr: "old code",
       newStr: "new code",
     };
+
     const projected = projectTurnItemForWire(item);
     expect(projected).not.toHaveProperty("diffStr");
     expect(projected).not.toHaveProperty("oldStr");
@@ -359,11 +390,13 @@ describe("orchestration V2 wire projection", () => {
       newStr: "new code",
     });
     expect(projectTurnItemForWire(contentOnly)).not.toHaveProperty("newStr");
+
     const failed = projectTurnItemForWire({
       ...item,
       status: "failed",
       diffStr: "String to replace not found",
     });
+
     expect(failed).toMatchObject({ diffStr: "String to replace not found" });
     expect(failed).not.toHaveProperty("newStr");
   });
@@ -374,6 +407,7 @@ describe("orchestration V2 wire projection", () => {
       structuredContent: { threadId: "child-thread", messageId: "message", text: "PRIVATE_BODY" },
       content: [{ type: "text", text: "PRIVATE_BODY" }],
     };
+
     const event = {
       id: EventId.make("result-event"),
       type: "turn-item.updated" as const,
@@ -381,6 +415,7 @@ describe("orchestration V2 wire projection", () => {
       occurredAt: base.updatedAt,
       payload: { ...base, output },
     };
+
     const projected = projectDomainEventForWire(event);
     expect(projected.payload).toMatchObject({
       output: { isError: true, threadId: "child-thread", messageId: "message" },
@@ -402,9 +437,11 @@ describe("orchestration V2 wire projection", () => {
         payload: { ...base, output: { content: [{ type: "text", text: "PRIVATE_BODY" }] } },
       },
     };
+
     const projected = projectStoredEventForWire(tool);
     expect(projected).toEqual({ ...tool, event: projectDomainEventForWire(tool.event) });
     expect(projectStoredEventForWire(tool)).toBe(projected);
+
     const detached: OrchestrationV2StoredEvent = {
       sequence: 2,
       commandId: null,
@@ -419,6 +456,7 @@ describe("orchestration V2 wire projection", () => {
         },
       },
     };
+
     expect(projectStoredEventForWire(detached)).toBe(detached);
   });
 });
@@ -426,12 +464,14 @@ describe("orchestration V2 wire projection", () => {
 describe("live body deduper", () => {
   const at = base.updatedAt;
   const messageId = MessageId.make("message-live");
+
   const event = (
     sequence: number,
     rest: Pick<OrchestrationV2DomainEvent, "type" | "payload">,
   ): Extract<OrchestrationV2ThreadStreamItem, { kind: "event" }> => ({
     kind: "event",
     sequence,
+    // SAFETY: Callers pair each event type with its own payload shape.
     event: {
       id: EventId.make(`event-${sequence}`),
       threadId: base.threadId,
@@ -439,6 +479,7 @@ describe("live body deduper", () => {
       ...rest,
     } as OrchestrationV2DomainEvent,
   });
+
   const message = (sequence: number, text: string) =>
     event(sequence, {
       type: "message.updated",
@@ -457,6 +498,7 @@ describe("live body deduper", () => {
         updatedAt: at,
       },
     });
+
   const reply = (sequence: number, text: string) =>
     event(sequence, {
       type: "turn-item.updated",
@@ -469,6 +511,7 @@ describe("live body deduper", () => {
         streaming: true,
       },
     });
+
   const payloadOf = (item: OrchestrationV2ThreadStreamItem) =>
     item.kind === "event" ? item.event.payload : undefined;
 
@@ -495,8 +538,10 @@ describe("live body deduper", () => {
       additions: 2,
       deletions: 1,
     }));
+
     const checkpointId = CheckpointId.make("checkpoint-large");
     const scopeId = CheckpointScopeId.make("scope-large");
+
     const captured = event(1, {
       type: "checkpoint.captured",
       payload: {
@@ -514,11 +559,14 @@ describe("live body deduper", () => {
         capturedAt: at,
       },
     });
+
     const item = event(2, {
       type: "turn-item.updated",
       payload: { ...base, type: "checkpoint", checkpointId, scopeId, files },
     });
+
     const dedupe = makeLiveBodyDeduper();
+
     const [record, card] = [captured, item].map((streamed) =>
       dedupe({ ...streamed, event: projectDomainEventForWire(streamed.event) }),
     );

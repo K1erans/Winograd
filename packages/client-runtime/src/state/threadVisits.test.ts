@@ -28,9 +28,11 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
   const threadId = ThreadId.make(threadName);
   const ref = { environmentId, threadId };
+
   const shellAtom = Atom.make<Shell | null>(
     initial === null ? null : { environmentId, id: threadId, ...initial },
   );
+
   // Visits the server accepted; offline ones fail without reaching it.
   const visits: Array<VisitThreadInput> = [];
   const localVisits: Array<string> = [];
@@ -38,6 +40,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   let pendingResult: Effect.Effect<void, string> | undefined;
   const attempts: Array<VisitThreadInput> = [];
   const sessionGenerationAtom = Atom.make(1);
+
   const tracker = createThreadVisitTracker({
     threadShellAtom: () => shellAtom,
     sessionGenerationAtom: () => sessionGenerationAtom,
@@ -48,15 +51,21 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
           attempts.push(value.input);
           const pending = pendingResult;
           pendingResult = undefined;
+
           if (online) visits.push(value.input);
+
           if (pending) return pending;
+
           if (!online) return Effect.fail("disconnected");
+
           return Effect.void;
         }),
     },
     markLocalVisit: (_ref, visitedAt) => localVisits.push(visitedAt),
   });
+
   const registry = AtomRegistry.make();
+
   return {
     ref,
     visits,
@@ -65,6 +74,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
     deferNextVisit: () => {
       const deferred = Deferred.makeUnsafe<void, string>();
       pendingResult = Deferred.await(deferred);
+
       return () => Deferred.doneUnsafe(deferred, Effect.fail("disconnected"));
     },
     reconnect: () => registry.set(sessionGenerationAtom, registry.get(sessionGenerationAtom) + 1),
@@ -93,6 +103,7 @@ it("records the open once, then throttles streaming visits", () => {
     lastVisitedAt: at(0),
     latestRun: null,
   });
+
   t.mount();
   expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
 
@@ -111,6 +122,7 @@ it("sends an unseen completion without waiting for the throttle", () => {
     lastVisitedAt: at(0),
     latestRun: null,
   });
+
   t.mount();
   t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
   expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
@@ -141,6 +153,7 @@ it("keeps a mark-unread on a read thread reopened within the open dedupe window"
     lastVisitedAt: at(10),
     latestRun: { completedAt: at(9) },
   });
+
   claimThreadOpen(environmentId, t.ref.threadId, Date.UTC(2026, 0, 1));
   t.mount();
   t.update({ lastVisitedAt: at(8) });
@@ -161,6 +174,7 @@ it("keeps mark unread sticky after an expired wake is retired", () => {
     latestRun: { completedAt: at(9) },
     wokeAt: at(15),
   });
+
   t.mount();
   expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(15), opened: true }]);
   t.update({ lastVisitedAt: at(15) });
@@ -222,6 +236,7 @@ it("retries a failed visit when the same shell returns after reconnect", async (
     lastVisitedAt: at(0),
     latestRun: null,
   });
+
   t.setOnline(false);
   t.mount();
   await vi.advanceTimersByTimeAsync(0);
@@ -239,6 +254,7 @@ it("does not retry a failed visit the server already shows as seen", async () =>
     lastVisitedAt: at(0),
     latestRun: null,
   });
+
   t.setOnline(false);
   t.mount();
   t.update({ lastVisitedAt: at(10) });
@@ -257,6 +273,7 @@ it("preserves mark unread when an accepted visit fails after the rewind", async 
     lastVisitedAt: at(0),
     latestRun: null,
   });
+
   const fail = t.deferNextVisit();
   t.mount();
   t.update({ lastVisitedAt: at(10) });
@@ -277,11 +294,13 @@ it.each(["unchanged shell", "new shell snapshot"] as const)(
       lastVisitedAt: at(0),
       latestRun: null,
     });
+
     t.setOnline(false);
     const fail = t.deferNextVisit();
     t.mount();
     t.setOnline(true);
     t.reconnect();
+
     if (snapshot === "new shell snapshot") t.update({});
     fail();
     await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
@@ -295,14 +314,17 @@ it("retries rejected opens only once per connection generation", async () => {
     lastVisitedAt: at(0),
     latestRun: null,
   });
+
   t.setOnline(false);
   t.mount();
   await vi.advanceTimersByTimeAsync(0);
+
   for (let second = 1; second < 10; second++) {
     await vi.advanceTimersByTimeAsync(1_000);
     t.update({});
     await vi.advanceTimersByTimeAsync(0);
   }
+
   expect(t.attempts).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(1_000);
   expect(t.attempts).toHaveLength(1);

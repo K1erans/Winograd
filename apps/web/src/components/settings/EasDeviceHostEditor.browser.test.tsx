@@ -9,13 +9,18 @@ import { newEasDeviceHost } from "./easDeviceHostsSettings.logic";
 vi.mock(import("../../state/device"), async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const accountAtom = Atom.make(AsyncResult.initial());
+
   return {
+    // SAFETY: test double; the code under test only calls what this stub implements.
     deviceEasAccountCheck: (() => accountAtom) as never,
+    // SAFETY: test double; the code under test only calls what this stub implements.
     deviceEnvironment: { easAccount: { label: "easAccount" } } as never,
   };
 });
+
 vi.mock(import("./SecretSourceInput"), () => ({
   useSecretSources: () => [],
+  // SAFETY: test double; the code under test only calls what this stub implements.
   SecretSourceInput: (() => <input />) as never,
 }));
 

@@ -13,6 +13,7 @@ export function mergeReviewerCandidates(
   const key = (candidate: PullRequestReviewerCandidate) => `${candidate.kind}:${candidate.id}`;
   const known = new Set(loaded.map(key));
   const hostMatches = new Set(searched.map(key));
+
   return [
     ...loaded.filter(
       (candidate) =>
@@ -37,6 +38,7 @@ export interface ReviewerSearchInput {
 /** What to ask the host for, or null when the loaded page already answers the query. */
 export function hostReviewerQuery(input: ReviewerSearchInput): string | null {
   const debounced = input.debouncedQuery.trim();
+
   return input.searchable && input.loaded?.truncated === true && debounced.length > 0
     ? debounced
     : null;
@@ -52,6 +54,14 @@ export type ReviewerTruncation =
   | "search-failed"
   | "search-truncated";
 
+interface ReviewerCandidateView {
+  readonly candidates: ReadonlyArray<PullRequestReviewerCandidate>;
+  /** Nothing matches yet and the host has not answered, which is not "nobody matches". */
+  readonly searchPending: boolean;
+  readonly searchError: string | null;
+  readonly truncation: ReviewerTruncation | null;
+}
+
 export function reviewerCandidateView(
   input: ReviewerSearchInput & {
     readonly search: {
@@ -60,24 +70,21 @@ export function reviewerCandidateView(
       readonly error: string | null;
     };
   },
-): {
-  readonly candidates: ReadonlyArray<PullRequestReviewerCandidate>;
-  /** Nothing matches yet and the host has not answered, which is not "nobody matches". */
-  readonly searchPending: boolean;
-  readonly searchError: string | null;
-  readonly truncation: ReviewerTruncation | null;
-} {
+): ReviewerCandidateView {
   const query = input.query.trim();
   const hostQuery = hostReviewerQuery(input);
   // Only once the debounce has caught up, or rows matching the previous text would linger.
   const searched = hostQuery !== null && hostQuery === query;
+
   const candidates = mergeReviewerCandidates(
     input.loaded?.candidates ?? [],
     searched ? (input.search.data?.candidates ?? []) : [],
     query,
   );
+
   const searching = input.searchable && input.loaded?.truncated === true && query.length > 0;
   const searchError = searched ? input.search.error : null;
+
   const truncation: ReviewerTruncation | null =
     input.loaded?.truncated !== true
       ? null
@@ -92,6 +99,7 @@ export function reviewerCandidateView(
               : input.search.data?.truncated === true
                 ? "search-truncated"
                 : null;
+
   return {
     candidates,
     searchPending: candidates.length === 0 && searching && (!searched || input.search.isPending),

@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import {
+  type PullRequestAnchorRange,
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,
   pullRequestDiffPathMatches,
@@ -12,6 +13,7 @@ const gitlab = "https://gitlab.com/group/repo/-/merge_requests/7";
 const forgejo = "https://codeberg.org/owner/repo/pulls/7";
 
 const url = "https://github.com/owner/repo/pull/7";
+
 it.each(["discussion_r123", "r123", "discussion-diff-123R5-L9", "discussion-diff-123"])(
   "resolves review comment alias %s",
   (hash) => {
@@ -22,6 +24,7 @@ it.each(["discussion_r123", "r123", "discussion-diff-123R5-L9", "discussion-diff
     expect(pullRequestAnchorMatchesUrl("discussion_r123", `${url}#${hash}`)).toBe(true);
   },
 );
+
 it.each([
   "pullrequestreview-123",
   "issuecomment-123",
@@ -32,6 +35,7 @@ it.each([
 ])("preserves timeline anchor %s", (anchor) => {
   expect(parsePullRequestAnchor(`${url}#${anchor}`)).toEqual({ kind: "timeline", anchor });
 });
+
 it("normalizes and matches mixed-case timeline anchors", () => {
   for (const [raw, canonical] of [
     ["ISSUECOMMENT-123", "issuecomment-123"],
@@ -47,6 +51,7 @@ it("normalizes and matches mixed-case timeline anchors", () => {
     expect(pullRequestAnchorMatchesUrl(canonical, `${url}#${raw}`)).toBe(true);
   }
 });
+
 it.each(["a".repeat(32), "b".repeat(64)])(
   "reads file and cross-side line ranges for %s",
   (digest) => {
@@ -67,6 +72,7 @@ it.each(["a".repeat(32), "b".repeat(64)])(
     });
   },
 );
+
 it.each([
   [
     "src/hello world.ts",
@@ -92,6 +98,7 @@ it.each([
     expect(pullRequestDiffPathMatches(digest, "other.ts")).toBe(false);
   }
 });
+
 it("handles encoded hashes and rejects invalid line numbers and URLs", () => {
   expect(parsePullRequestAnchor(`${url}#%64iscussion_r123`)).toEqual({
     kind: "timeline",
@@ -100,6 +107,7 @@ it("handles encoded hashes and rejects invalid line numbers and URLs", () => {
   expect(parsePullRequestAnchor(`${url}#diff-abcR0`)).toBeNull();
   expect(parsePullRequestAnchor(`${url}#diff-abcR9999999999999999999`)).toBeNull();
   const sha = "c".repeat(40);
+
   for (const anchor of [
     `${sha}_0_0`,
     `${sha}_1_9999999999999999999`,
@@ -107,6 +115,7 @@ it("handles encoded hashes and rejects invalid line numbers and URLs", () => {
   ]) {
     expect(parsePullRequestAnchor(`${gitlab}/diffs#${anchor}`)).toMatchObject({ range: null });
   }
+
   expect(parsePullRequestAnchor(`${gitlab}/diffs#${sha}_0_5`)).toEqual({
     kind: "diff",
     digest: sha,
@@ -137,13 +146,20 @@ it("keeps the commit scope of a PR diff permalink", () => {
 
 it("reads GitLab file and line anchors, letting a removed old line win", () => {
   const digest = "c".repeat(40);
-  const diff = (range: object | null, at = digest) => ({ kind: "diff", digest: at, range });
+
+  const diff = (range: PullRequestAnchorRange | null, at = digest) => ({
+    kind: "diff",
+    digest: at,
+    range,
+  });
+
   const line = (start: number, side: "left" | "right") => ({
     start,
     side,
     end: start,
     endSide: side,
   });
+
   expect(parsePullRequestAnchor(`${gitlab}/diffs#${digest}`)).toEqual(diff(null));
   expect(parsePullRequestAnchor(`${gitlab}/diffs#diff-content-${digest}`)).toEqual(diff(null));
   expect(parsePullRequestAnchor(`${gitlab}/diffs?file=${digest}`)).toEqual(diff(null));
@@ -183,6 +199,7 @@ it.each([
   for (const hash of ["", "#unknown", "#diff-abcR0", "#diff-abcR9999999999999999999", "#%ZZ"]) {
     expect(parsePullRequestAnchor(`${path}${hash}`)).toEqual({ kind });
   }
+
   expect(parsePullRequestAnchor(`${path}#issuecomment-123`)).toEqual({
     kind: "timeline",
     anchor: "issuecomment-123",
@@ -191,6 +208,7 @@ it.each([
 
 it("finds a review with no text of its own through the earliest comment it posted", () => {
   const review = `${url}#pullrequestreview-9`;
+
   const threads = [
     {
       comments: [
@@ -200,6 +218,7 @@ it("finds a review with no text of its own through the earliest comment it poste
       ],
     },
   ];
+
   expect(resolvePullRequestReviewAnchor("pullrequestreview-9", [], threads)).toBe("discussion_r2");
   expect(resolvePullRequestReviewAnchor("PullRequestReview-9", [], threads)).toBe("discussion_r2");
   // A review shown in its own right, an unknown review and other anchors are kept.

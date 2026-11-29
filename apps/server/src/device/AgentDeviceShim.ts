@@ -7,6 +7,7 @@ import * as Path from "effect/Path";
 
 const SHIM_DIR = "device/bin";
 const TARGETS_DIR = "device/targets";
+
 const STALE_RUNTIME =
   "This agent-device command is out of date because Winograd moved or updated its runtime. Call device_open again for a fresh one.";
 
@@ -242,16 +243,20 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
   yield* fs.makeDirectory(input.dir, { recursive: true });
   const launcherPath = path.join(input.dir, "agent-device-launcher.mjs");
   yield* fs.writeFileString(launcherPath, launcherSource(node, input.entryPath, input.boundArgs));
+
   if (platform === "win32") {
     const script = `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nif not exist "${node}" (echo ${STALE_RUNTIME} 1>&2 & exit /b 1)\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${node}" "${launcherPath}" %*\r\n`;
     const scriptPath = path.join(input.dir, "agent-device.cmd");
     yield* fs.writeFileString(scriptPath, script);
+
     return scriptPath;
   }
+
   const script = `#!/bin/sh\n[ -x ${quoteShell(node)} ] || { echo ${quoteShell(STALE_RUNTIME)} >&2; exit 1; }\nexport ELECTRON_RUN_AS_NODE=1\nexec ${quoteShell(node)} ${quoteShell(launcherPath)} "$@"\n`;
   const scriptPath = path.join(input.dir, "agent-device");
   yield* fs.writeFileString(scriptPath, script);
   yield* fs.chmod(scriptPath, 0o755);
+
   return scriptPath;
 });
 
@@ -263,6 +268,7 @@ export const ensureAgentDeviceShim = Effect.fn("AgentDeviceShim.ensure")(functio
   const path = yield* Path.Path;
   const shimDir = path.join(input.stateDir, SHIM_DIR);
   yield* writeLauncher({ dir: shimDir, entryPath: input.entryPath, boundArgs: [] });
+
   return shimDir;
 });
 
@@ -277,6 +283,7 @@ export const bindAgentDeviceLauncher = Effect.fn("AgentDeviceShim.bind")(functio
   readonly targetArgs: ReadonlyArray<string>;
 }) {
   const path = yield* Path.Path;
+
   return yield* writeLauncher({
     dir: path.join(input.stateDir, TARGETS_DIR, input.session),
     entryPath: input.entryPath,

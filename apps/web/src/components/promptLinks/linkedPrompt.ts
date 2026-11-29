@@ -27,6 +27,7 @@ export function placeLinkedPrompt(
   notes: ReadonlyArray<string> = [],
 ): void {
   warnAboutHiddenCharacters(prompt);
+
   const place = () => {
     useComposerDraftStore.getState().setPrompt(target, prompt.text);
     toastManager.add({
@@ -35,11 +36,15 @@ export function placeLinkedPrompt(
       description: [m(msg("Read it before you send.")), ...notes].join(" "),
     });
   };
+
   const existing = useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "";
+
   if (existing.trim().length === 0 || existing === prompt.text) {
     place();
+
     return;
   }
+
   const id = toastManager.add({
     type: "info",
     title: m(msg("Linked prompt ready")),

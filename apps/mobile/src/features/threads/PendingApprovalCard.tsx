@@ -1,10 +1,7 @@
 import { Button } from "../../components/ui/Button";
-import type {
-  ProviderApprovalDecision,
-  ProviderApprovalOption,
-  RuntimeRequestId,
-} from "@t3tools/contracts";
+import type { ProviderApprovalOption, RuntimeRequestId } from "@t3tools/contracts";
 import {
+  type ApprovalResponder,
   type ApprovalTextPart,
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
@@ -18,20 +15,19 @@ import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import type { PendingApproval } from "../../lib/threadActivity";
+import { Match } from "effect";
 
 export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;
   readonly approval: PendingApproval;
   readonly respondingApprovalId: RuntimeRequestId | null;
-  readonly onRespond: (
-    requestId: RuntimeRequestId,
-    decision: ProviderApprovalDecision,
-  ) => Promise<unknown>;
+  readonly onRespond: ApprovalResponder;
 }
 
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
+
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
     { decision: "accept", label: gt("Allow once") },
     { decision: "acceptForSession", label: gt("Allow session") },
@@ -40,14 +36,17 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       label: gt("Decline", { $context: "verb, rejects the approval request" }),
     },
   ];
+
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = props.approval.responseCapability === "live";
   const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
   const [explanationOpen, setExplanationOpen] = useState(false);
   // Winograd's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
+
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
+
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
       <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
@@ -126,13 +125,11 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           <Button
             key={option.decision}
             label={option.label}
-            tone={
-              option.decision === "accept"
-                ? "primary"
-                : option.decision === "decline"
-                  ? "danger"
-                  : "secondary"
-            }
+            tone={Match.value(option.decision).pipe(
+              Match.when("accept", () => "primary" as const),
+              Match.when("decline", () => "danger" as const),
+              Match.orElse(() => "secondary" as const),
+            )}
             disabled={disabled || !props.canOperateThread}
             onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
             fullWidth
@@ -157,6 +154,7 @@ function ApprovalTextScroll(props: {
   readonly fromEnd?: boolean;
 }) {
   const box = useRef<ComponentRef<typeof ScrollView>>(null);
+
   return (
     <ScrollView
       ref={box}

@@ -15,6 +15,7 @@ import {
 } from "../ui/alert-dialog";
 import { Button, InlineButton } from "../ui/button";
 import { useT3ConnectAccountPage } from "./T3ConnectAccountPages";
+import { Match } from "effect";
 
 export function RemoveT3ConnectEnvironmentDialog({
   environmentLabel,
@@ -30,17 +31,22 @@ export function RemoveT3ConnectEnvironmentDialog({
   const accountPage = useT3ConnectAccountPage();
   const gt = useGT();
   const discovery = useRelayEnvironmentDiscovery();
+
   const registration = environmentId
     ? Discovery.relayEnvironmentRegistration(discovery, environmentId)
     : "unknown";
+
   const [shown, setShown] = useState({ label: environmentLabel, registration });
+
   if (
     environmentLabel !== null &&
     (environmentLabel !== shown.label || registration !== shown.registration)
   ) {
     setShown({ label: environmentLabel, registration });
   }
+
   const openAccountPage = accountPage.open;
+
   const accountPageLink = openAccountPage ? (
     <InlineButton
       onClick={() => {
@@ -73,18 +79,20 @@ export function RemoveT3ConnectEnvironmentDialog({
               <T>This forgets its pairing, credentials, and cached threads here.</T>
             </AlertDialogDescription>
             <AlertDialogDescription>
-              {shown.registration === "registered" ? (
-                <T>
-                  It stays on your T3 Connect account and keeps its host space. Deregister it in{" "}
-                  <Var>{accountPageLink}</Var> to free it.
-                </T>
-              ) : shown.registration === "unregistered" ? (
-                gt("It's no longer on your T3 Connect account.")
-              ) : (
-                <T>
-                  This doesn't change your T3 Connect account. To deregister it there, use{" "}
-                  <Var>{accountPageLink}</Var>.
-                </T>
+              {Match.value(shown.registration).pipe(
+                Match.when("registered", () => (
+                  <T>
+                    It stays on your T3 Connect account and keeps its host space. Deregister it in{" "}
+                    <Var>{accountPageLink}</Var> to free it.
+                  </T>
+                )),
+                Match.when("unregistered", () => gt("It's no longer on your T3 Connect account.")),
+                Match.orElse(() => (
+                  <T>
+                    This doesn't change your T3 Connect account. To deregister it there, use{" "}
+                    <Var>{accountPageLink}</Var>.
+                  </T>
+                )),
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>

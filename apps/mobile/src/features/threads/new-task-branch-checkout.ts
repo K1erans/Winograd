@@ -4,8 +4,10 @@ import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
+import { Predicate } from "effect";
 
 export type BranchCheckoutResult = AtomCommandResult<VcsRef, unknown>;
+
 type BranchCheckoutFailure = Extract<BranchCheckoutResult, { readonly _tag: "Failure" }>;
 
 export interface BranchCheckoutRequest {
@@ -30,6 +32,7 @@ const RequestKey = Schema.fromJsonString(
     Schema.NullOr(Schema.String),
   ]),
 );
+
 const encodeRequestKey = Schema.encodeSync(RequestKey);
 const decodeRequestKey = Schema.decodeSync(RequestKey);
 
@@ -48,6 +51,7 @@ export function branchCheckoutRequestKey(request: BranchCheckoutRequest): string
 function requestFromKey(key: string): BranchCheckoutRequest {
   const [flowKey, routeKey, environmentId, workspaceRoot, branch, worktreePath] =
     decodeRequestKey(key);
+
   return { flowKey, routeKey, environmentId, workspaceRoot, branch, worktreePath };
 }
 
@@ -63,7 +67,7 @@ interface CheckoutEntry {
  * tied to the request, not to an atom node: the node can be removed and rebuilt
  * (a render read before the subscription commits) without running it again.
  */
-export function makeNewTaskBranchCheckouts(deps: {
+export function createNewTaskBranchCheckouts(deps: {
   readonly run: (request: BranchCheckoutRequest) => Promise<BranchCheckoutResult>;
   /** Holds navigation until the checkout settles and its route is released. */
   readonly holdNavigation: (operation: Promise<unknown>) => void;
@@ -84,25 +88,32 @@ export function makeNewTaskBranchCheckouts(deps: {
 
   function start(key: string): Promise<BranchCheckoutResult> {
     const existing = entries.get(key);
+
     if (existing) return existing.checkout;
     const request = requestFromKey(key);
+
     // A route asks for one checkout at a time; a superseded request no longer
     // owns the route's failure handling or holds navigation.
     for (const [otherKey, other] of entries) {
       if (other.request.flowKey === request.flowKey) abandon(otherKey, other);
     }
+
     const released = Promise.withResolvers<void>();
     const checkout = tail.then(() => deps.run(request));
     tail = checkout.catch(() => undefined);
     const entry: CheckoutEntry = { request, checkout, release: released.resolve, abandoned: false };
     entries.set(key, entry);
+
     const handled = checkout.then(async (result) => {
-      if (result._tag === "Success") return;
+      if (Predicate.isTagged(result, "Success")) return;
       await released.promise;
+
       if (!entry.abandoned) deps.onFailure(request, result);
     });
+
     // Navigation waits for the failure handling too, so its goBack lands first.
     deps.holdNavigation(Promise.allSettled([handled, released.promise]));
+
     return checkout;
   }
 

@@ -17,12 +17,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-
-interface TraceEventLike {
-  readonly name?: unknown;
-  readonly timeUnixNano?: unknown;
-  readonly attributes?: unknown;
-}
+import { Predicate } from "effect";
 
 export interface TraceDiagnosticsOptions {
   readonly traceFilePath: string;
@@ -67,54 +62,56 @@ export function toRotatedTracePaths(
   maxFiles: number,
 ): ReadonlyArray<string> {
   const backupCount = Math.max(0, Math.floor(maxFiles));
+
   const backups = Array.from(
     { length: backupCount },
     (_, index) => `${traceFilePath}.${backupCount - index}`,
   );
+
   return [...backups, traceFilePath];
 }
 
-function isRecordObject(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null;
+// Arrays index to undefined fields, so rejecting them matches reading them as empty records.
+function isRecordObject(value: Schema.Json | undefined): value is Schema.JsonObject {
+  return Predicate.isObject(value);
 }
 
-function toStringValue(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0 ? value : null;
+function toStringValue(value: Schema.Json | undefined): string | null {
+  return Predicate.isString(value) && value.trim().length > 0 ? value : null;
 }
 
-function toNumberValue(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
+function toNumberValue(value: Schema.Json | undefined): number | null {
+  return Predicate.isNumber(value) && Number.isFinite(value) ? value : null;
 }
 
-function unixNanoToDateTime(value: unknown): DateTime.Utc | null {
+function unixNanoToDateTime(value: Schema.Json | undefined): DateTime.Utc | null {
   const text = toStringValue(value);
+
   if (!text) return null;
+
   try {
     const millis = Number(BigInt(text) / 1_000_000n);
+
     return Option.getOrNull(DateTime.make(millis));
   } catch {
     return null;
   }
 }
 
-function readExitTag(exit: unknown): string | null {
+function readExitTag(exit: Schema.Json | undefined): string | null {
   if (!isRecordObject(exit) || !("_tag" in exit)) return null;
+
   return toStringValue(exit._tag);
 }
 
-function readExitCause(exit: unknown): string {
+function readExitCause(exit: Schema.Json | undefined): string {
   if (!isRecordObject(exit) || !("cause" in exit)) return "Failure";
+
   return toStringValue(exit.cause)?.trim() ?? "Failure";
 }
 
-function isTraceEvent(value: unknown): value is TraceEventLike {
-  return typeof value === "object" && value !== null;
-}
-
-function readEventAttributes(event: TraceEventLike): Readonly<Record<string, unknown>> {
-  return typeof event.attributes === "object" && event.attributes !== null
-    ? (event.attributes as Readonly<Record<string, unknown>>)
-    : {};
+function readEventAttributes(event: Schema.JsonObject): Schema.JsonObject {
+  return isRecordObject(event.attributes) ? event.attributes : {};
 }
 
 function makeEmptyDiagnostics(input: {
@@ -149,7 +146,7 @@ function makeEmptyDiagnostics(input: {
 }
 
 function isNotFoundError(error: PlatformError.PlatformError): boolean {
-  return error.reason._tag === "NotFound";
+  return Predicate.isTagged(error.reason, "NotFound");
 }
 
 function insertBounded<A>(
@@ -164,6 +161,7 @@ function insertBounded<A>(
 
   items.push(item);
   items.sort(order);
+
   if (items.length > limit) {
     items.length = limit;
   }
@@ -199,6 +197,7 @@ export function makeTraceDiagnosticsAggregator(
     string,
     { count: number; failureCount: number; totalDurationMs: number; maxDurationMs: number }
   >();
+
   const failuresByKey = new Map<string, ServerTraceDiagnosticsFailureSummary>();
   const latestFailures: ServerTraceDiagnosticsRecentFailure[] = [];
   const slowestSpans: ServerTraceDiagnosticsSpanOccurrence[] = [];
@@ -208,16 +207,19 @@ export function makeTraceDiagnosticsAggregator(
   const addLine = (line: string) => {
     if (line.trim().length === 0) return;
 
-    let parsed: unknown;
+    let parsed: Schema.Json;
+
     try {
       parsed = JSON.parse(line);
     } catch {
       parseErrorCount += 1;
+
       return;
     }
 
     if (!isRecordObject(parsed)) {
       parseErrorCount += 1;
+
       return;
     }
 
@@ -230,6 +232,7 @@ export function makeTraceDiagnosticsAggregator(
 
     if (!name || !traceId || !spanId || durationMs === null || !endedAt) {
       parseErrorCount += 1;
+
       return;
     }
 
@@ -245,11 +248,14 @@ export function makeTraceDiagnosticsAggregator(
     const status = isRecordObject(parsed.status) ? parsed.status : {};
     const attributes = isRecordObject(parsed.attributes) ? parsed.attributes : {};
     const isFailure = exitTag === "Failure" || status.code === "2";
+
     const isInterrupted =
       exitTag === "Interrupted" ||
       attributes["effect.fiber.interrupted"] === true ||
       (status.code === "1" && status.message === "Interrupted");
+
     if (isFailure) failureCount += 1;
+
     if (isInterrupted) interruptionCount += 1;
 
     const spanSummary = spansByName.get(name) ?? {
@@ -258,16 +264,20 @@ export function makeTraceDiagnosticsAggregator(
       totalDurationMs: 0,
       maxDurationMs: 0,
     };
+
     spanSummary.count += 1;
     spanSummary.totalDurationMs += durationMs;
     spanSummary.maxDurationMs = Math.max(spanSummary.maxDurationMs, durationMs);
+
     if (isFailure) spanSummary.failureCount += 1;
     spansByName.set(name, spanSummary);
 
     const spanItem = { name, durationMs, endedAt, traceId, spanId };
+
     if (durationMs >= slowSpanThresholdMs) {
       slowSpanCount += 1;
     }
+
     insertBounded(slowestSpans, spanItem, TOP_LIMIT, slowestFirst);
 
     if (isFailure) {
@@ -275,6 +285,7 @@ export function makeTraceDiagnosticsAggregator(
         exitTag === "Failure"
           ? readExitCause(parsed.exit)
           : (toStringValue(status.message)?.trim() ?? "Failure");
+
       insertBounded(latestFailures, { ...spanItem, cause }, RECENT_LIMIT, latestEndedFirst);
 
       const failureKey = `${name}\0${cause}`;
@@ -292,13 +303,15 @@ export function makeTraceDiagnosticsAggregator(
 
     if (Array.isArray(parsed.events)) {
       for (const rawEvent of parsed.events) {
-        if (!isTraceEvent(rawEvent)) continue;
+        if (!isRecordObject(rawEvent)) continue;
         const attributes = readEventAttributes(rawEvent);
         const level = toStringValue(attributes["effect.logLevel"]);
+
         if (!level) continue;
 
         logLevelCounts[level] = (logLevelCounts[level] ?? 0) + 1;
         const normalizedLevel = level.toLowerCase();
+
         if (
           normalizedLevel !== "warning" &&
           normalizedLevel !== "warn" &&
@@ -409,6 +422,7 @@ export const make = Effect.gen(function* () {
       const slowSpanThresholdMs = options.slowSpanThresholdMs ?? DEFAULT_SLOW_SPAN_THRESHOLD_MS;
       const paths = toRotatedTracePaths(options.traceFilePath, options.maxFiles);
       const aggregator = makeTraceDiagnosticsAggregator(slowSpanThresholdMs);
+
       const results = yield* Effect.forEach(
         paths,
         (path) =>
@@ -426,8 +440,10 @@ export const make = Effect.gen(function* () {
           ),
         { concurrency: 1 },
       );
+
       const foundFile = results.some((result) => Result.isSuccess(result) && result.success);
       const readFailure = results.find(Result.isFailure);
+
       const readFailureError = readFailure
         ? ({
             kind: "trace-file-read-failed",
@@ -450,12 +466,17 @@ export const make = Effect.gen(function* () {
         });
       }
 
-      return aggregator.finish({
-        traceFilePath: options.traceFilePath,
-        scannedFilePaths: paths,
-        readAt,
-        ...(readFailureError ? { partialFailure: true, error: readFailureError } : {}),
-      });
+      return aggregator.finish(
+        readFailureError
+          ? {
+              traceFilePath: options.traceFilePath,
+              scannedFilePaths: paths,
+              readAt,
+              partialFailure: true,
+              error: readFailureError,
+            }
+          : { traceFilePath: options.traceFilePath, scannedFilePaths: paths, readAt },
+      );
     },
   );
 
@@ -468,5 +489,6 @@ export const readTraceDiagnostics = Effect.fn("TraceDiagnostics.readTraceDiagnos
   options: TraceDiagnosticsOptions,
 ): Effect.fn.Return<ServerTraceDiagnosticsResult, never, TraceDiagnostics> {
   const diagnostics = yield* TraceDiagnostics;
+
   return yield* diagnostics.read(options);
 });

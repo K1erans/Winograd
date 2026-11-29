@@ -10,9 +10,11 @@ import { runPromise, test, WEB } from "./t3.ts";
 const panelConditionedEnter = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const keybindingsPath = (yield* Path.Path).join(T3_HOME, "userdata/keybindings.json");
+
   const original = (yield* fs.exists(keybindingsPath))
     ? yield* fs.readFileString(keybindingsPath)
     : null;
+
   return {
     save: fs.writeFileString(
       keybindingsPath,
@@ -30,6 +32,7 @@ test(
   WEB,
   async ({ t3, app, screen }) => {
     const keybindings = await runPromise(panelConditionedEnter);
+
     try {
       await runPromise(keybindings.save);
       const project = await t3.project("demo");

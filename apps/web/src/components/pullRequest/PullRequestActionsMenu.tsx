@@ -63,6 +63,7 @@ import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate } from "effect";
 
 /** Everything else the reader can do with the pull request, behind the header's overflow button. */
 export function PullRequestActionsMenu({
@@ -171,46 +172,60 @@ export function PullRequestActionsMenu({
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const actionPending = pendingAction !== null;
   const maintainerEditsHintId = useId();
+
   const updatePullRequest = useAtomCommand(pullRequestEnvironment.update, {
     reportFailure: false,
   });
+
   const [maintainerEditsChoice, setMaintainerEditsChoice] = useState<MaintainerEditsChoice | null>(
     null,
   );
+
   const [maintainerEditsSaving, setMaintainerEditsSaving] = useState(false);
+
   const maintainerEditsChoiceKept = maintainerEditsChoiceInForce(
     maintainerEditsChoice,
     pullRequestKey,
     observedAt,
     maintainerEditsSaving,
   );
+
   if (maintainerEditsChoiceKept !== maintainerEditsChoice) {
     setMaintainerEditsChoice(maintainerEditsChoiceKept);
   }
+
   const maintainerCanModify = maintainerEditsChoiceKept?.value ?? detail.maintainerCanModify;
+
   const canSaveMaintainerEdits =
     canWriteSourceControl && environmentConnected && !maintainerEditsSaving;
+
   const saveMaintainerEdits = async (value: boolean) => {
     if (!canSaveMaintainerEdits) return;
     const previousChoice = maintainerEditsChoice;
     setMaintainerEditsChoice({ key: pullRequestKey, observedAt, value });
     setMaintainerEditsSaving(true);
+
     const result = await updatePullRequest({
       environmentId,
       input: { ...reference, maintainerCanModify: value },
     });
+
     setMaintainerEditsSaving(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       setMaintainerEditsChoice(previousChoice);
       toastManager.add({
         type: "error",
         title: m(msg("Could not save maintainer access")),
         description: readableFailure(squashAtomCommandFailure(result), m(msg("Try again."))),
       });
+
       return;
     }
+
     onMaintainerEditsSaved();
   };
+
   return (
     <Menu>
       <SharedTooltipTrigger
@@ -410,6 +425,7 @@ export function PullRequestActionsMenu({
                 {showsDraftToggle || showsMergeNow || showsAutoMerge ? <MenuSeparator /> : null}
                 <MenuRadioGroup
                   value={selectedMergeMethod}
+                  // SAFETY: every radio item in this group is keyed by a merge method.
                   onValueChange={(method) => onSelectMergeMethod(method as PullRequestMergeMethod)}
                 >
                   {allowedMergeMethods.map((method) => (

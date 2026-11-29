@@ -49,21 +49,26 @@ export function CloudEnvironmentRows(props: CloudEnvironmentRowsProps) {
   if (props.showcaseSignedIn !== undefined) {
     return props.showcaseSignedIn ? <CloudEnvironmentRowsContent {...props} /> : null;
   }
+
   // No cloud config means no `ClerkProvider` either, so `useAuth` would throw.
   if (!hasCloudPublicConfig()) {
     return <ConnectedOnlyCloudEnvironmentRows {...props} />;
   }
+
   return <SignedInCloudEnvironmentRows {...props} />;
 }
 
 function SignedInCloudEnvironmentRows(props: CloudEnvironmentRowsProps) {
   const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+
   if (!isSignedIn) return <ConnectedOnlyCloudEnvironmentRows {...props} />;
+
   return <CloudEnvironmentRowsContent {...props} />;
 }
 
 function ConnectedOnlyCloudEnvironmentRows(props: CloudEnvironmentRowsProps) {
   if (props.connectedCloudEnvironments.length === 0) return null;
+
   return <CloudEnvironmentRowsContent {...props} discoveryAvailable={false} />;
 }
 
@@ -73,10 +78,13 @@ function CloudEnvironmentRowsContent(
   const gt = useGT();
   const controller = useConnectionController();
   const discoveryAvailable = props.discoveryAvailable ?? true;
+
   const availableCloudEnvironments = discoveryAvailable
     ? (props.showcaseAvailableEnvironments ?? controller.availableRelayEnvironments)
     : [];
+
   const [expandedErrorId, setExpandedErrorId] = useState<string | null>(null);
+
   const hasCloudRows =
     props.connectedCloudEnvironments.length > 0 || availableCloudEnvironments.length > 0;
 
@@ -185,20 +193,26 @@ function ConnectedCloudEnvironmentRow(props: {
   readonly onToggleError: () => void;
 }) {
   const gt = useGT();
+
   const serverConfig = useAtomValue(
     serverEnvironment.configValueAtom(props.environment.environmentId),
   );
+
   const unsupported = props.environment.connectionState === "unsupported";
+
   const presentation = useAtomValue(
     environmentPresentations.presentationAtom(props.environment.environmentId),
   );
+
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
   const enabled = props.environment.isEnabled && !unsupported;
   const { diagnosis } = useConnectionDiagnosis(props.environment.environmentId, presentation);
   const [lastDescriptor, setLastDescriptor] = useState(props.descriptor);
+
   if (props.descriptor !== undefined && props.descriptor !== lastDescriptor) {
     setLastDescriptor(props.descriptor);
   }
+
   return (
     <CloudEnvironmentRowShell
       opensDetails={props.onOpen !== undefined}
@@ -237,6 +251,7 @@ function CloudEnvironmentRow(props: {
   readonly onToggleError: () => void;
 }) {
   const m = useMessages();
+
   const presentation = availableCloudEnvironmentPresentation(
     {
       isStatusPending: props.environment.availability === "checking",
@@ -295,46 +310,62 @@ function CloudEnvironmentRowShell(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+
   const isRetrying =
     props.connectionState === "connecting" || props.connectionState === "reconnecting";
+
   const shouldPulse = isRetrying;
+
+  const status = {
+    phase: props.connectionState,
+    error: props.connectionError,
+    traceId: props.connectionErrorTraceId,
+  };
+
+  const withI18nError =
+    props.i18nConnectionError === undefined
+      ? status
+      : { ...status, i18nError: props.i18nConnectionError };
+
   const statusText =
     props.statusText ??
     environmentStatusText(
-      {
-        phase: props.connectionState,
-        error: props.connectionError,
-        ...(props.i18nConnectionError === undefined
-          ? {}
-          : { i18nError: props.i18nConnectionError }),
-        traceId: props.connectionErrorTraceId,
-        ...(props.awaitingApproval ? { awaitingApproval: true as const } : {}),
-      },
+      props.awaitingApproval
+        ? { ...withI18nError, awaitingApproval: true as const }
+        : withI18nError,
       m,
     );
+
   const statusClassName =
     props.connectionError && props.connectionState !== "unsupported" && !props.awaitingApproval
       ? "text-danger-foreground"
       : "text-foreground-muted";
+
   const [errorMeasurement, setErrorMeasurement] = useState<{
     readonly text: string;
     readonly lineCount: number;
   } | null>(null);
+
   const errorTraceId = props.connectionErrorTraceId;
+
   const measuredErrorText = errorTraceId
     ? `${statusText} ${gt("Trace ID:")} ${errorTraceId}`
     : statusText;
+
   const errorLineCount =
     errorMeasurement?.text === measuredErrorText ? errorMeasurement.lineCount : 0;
+
   const errorCanExpand = props.connectionError !== null && errorLineCount > 1;
   const isErrorExpanded = errorCanExpand && props.errorExpanded;
   const StatusContainer = errorCanExpand ? Pressable : View;
   const ContentContainer = props.onOpen || props.onRemove ? Pressable : View;
   const ChevronContainer = props.onOpen || props.onRemove ? Pressable : View;
+
   const onMeasuredErrorTextLayout = (event: TextLayoutEvent) => {
     if (!props.connectionError) {
       return;
     }
+
     const nextLineCount = event.nativeEvent.lines.length;
     setErrorMeasurement((currentMeasurement) =>
       currentMeasurement?.text === measuredErrorText &&
@@ -343,11 +374,13 @@ function CloudEnvironmentRowShell(props: {
         : { text: measuredErrorText, lineCount: nextLineCount },
     );
   };
+
   const rowActionLabel = props.onOpen
     ? gt("Manage {environment}", { environment: props.label })
     : props.onRemove
       ? gt("Remove {environment} from this device", { environment: props.label })
       : undefined;
+
   return (
     <View collapsable={false} className="flex-row items-center gap-3 bg-grouped-card px-4 py-3.5">
       <ContentContainer
@@ -450,6 +483,7 @@ function CloudEnvironmentRowShell(props: {
 
 function CopyTraceIdButton(props: { readonly traceId: string }) {
   const gt = useGT();
+
   return (
     <Button
       label={gt("Copy trace ID")}

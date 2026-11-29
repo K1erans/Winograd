@@ -56,6 +56,7 @@ export const requestAgentNotificationPermission: Effect.Effect<
     try: () => Notifications.getPermissionsAsync(),
     catch: (cause) => new NotificationPermissionReadError({ cause }),
   });
+
   if (existing.granted) {
     return { type: "granted" };
   }
@@ -75,6 +76,7 @@ export const requestAgentNotificationPermission: Effect.Effect<
       }),
     catch: (cause) => new NotificationPermissionRequestError({ cause }),
   });
+
   return requested.granted
     ? { type: "granted" }
     : { type: "denied", canAskAgain: requested.canAskAgain };

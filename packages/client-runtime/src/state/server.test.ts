@@ -76,17 +76,35 @@ import {
 import { errorDisplayMessage, errorI18nMessage } from "../errors/translatable.ts";
 import { runAtomCommand } from "./runtime.ts";
 import { applyServerConfigProjection } from "./serverConfigProjection.ts";
+import { Predicate, Match } from "effect";
 
-const CONFIG = {
+type FakeRpcMethods = {
+  readonly [Method in keyof WsRpcProtocolClient]?: (...args: never) => object;
+};
+
+// SAFETY: each test stubs only the RPC methods the code under test calls on this client.
+const fakeRpcClient = (methods: FakeRpcMethods = {}) => methods as WsRpcProtocolClient;
+
+function partialFake<T>(fake: Partial<T>): T {
+  // SAFETY: each test stubs only the members the code under test reads from this fake.
+  return fake as T;
+}
+
+type Fixture<T> = T extends object ? { readonly [K in keyof T]?: Fixture<T[K]> } : T;
+
+function fixture<T>(value: Fixture<T>): T {
+  // SAFETY: fixtures set only the fields the code under test reads; the rest stay unread.
+  return value as T;
+}
+
+const CONFIG = fixture<ServerConfig>({
   availableEditors: [],
   issues: [],
-  keybindings: {},
-  keybindingsConfigPath: null,
-  observability: null,
+  keybindings: [],
   providers: [],
   settings: {},
   environment: { capabilities: { environmentThemes: true } },
-} as unknown as ServerConfig;
+});
 
 const snapshotEvent = (config: ServerConfig): ServerConfigStreamEvent => ({
   version: 1,
@@ -118,6 +136,9 @@ describe("update restart reconnect nudges", () => {
     Effect.gen(function* () {
       const readyEvents =
         yield* Queue.unbounded<Parameters<typeof matchesServerUpdateReadyEvent>[1]>();
+
+      // SAFETY: a test-built ready event carrying only the fields the update checks read.
+
       const ready = (serverVersion: string) =>
         ({
           version: 1 as const,
@@ -128,8 +149,10 @@ describe("update restart reconnect nudges", () => {
             environment: { serverVersion },
           },
         }) as Parameters<typeof matchesServerUpdateReadyEvent>[1];
+
       yield* Queue.offerAll(readyEvents, [ready("0.0.30"), ready("0.0.31")]);
       const retries = yield* Ref.make(0);
+
       const disconnect = new RpcClientError.RpcClientError({
         reason: new Socket.SocketCloseError({ code: 1006 }),
       });
@@ -147,9 +170,11 @@ describe("update restart reconnect nudges", () => {
   it.effect("observes a fast reconnect even when the caller awaits it later", () =>
     Effect.gen(function* () {
       const states = yield* Queue.unbounded<{ readonly phase: string }>();
+
       const reconnected = yield* waitForNextEnvironmentReconnect(Stream.fromQueue(states)).pipe(
         Effect.forkChild,
       );
+
       yield* Queue.offerAll(states, [
         { phase: "connected" },
         { phase: "backoff" },
@@ -165,15 +190,18 @@ describe("update restart reconnect nudges", () => {
       const subscriptionStarted = yield* Deferred.make<void>();
       const states = yield* Queue.unbounded<{ readonly phase: string }>();
       const commits = yield* Ref.make(0);
+
       const disconnect = new RpcClientError.RpcClientError({
         reason: new Socket.SocketCloseError({ code: 1006 }),
       });
+
       const stateChanges = Stream.unwrap(
         Deferred.succeed(subscriptionStarted, undefined).pipe(
           Effect.andThen(Deferred.await(allowSubscription)),
           Effect.as(Stream.fromQueue(states)),
         ),
       );
+
       const retry = yield* runDesktopCommitWithReconnectObserver(
         stateChanges,
         Ref.update(commits, (count) => count + 1).pipe(
@@ -194,6 +222,7 @@ describe("update restart reconnect nudges", () => {
   it.effect("retries once per backoff entry instead of only the first", () =>
     Effect.gen(function* () {
       const retries = yield* Ref.make(0);
+
       const states = [
         { phase: "backoff" },
         { phase: "connecting" },
@@ -251,16 +280,21 @@ describe("accepted server update recovery", () => {
     Effect.gen(function* () {
       const { loss, resumes } = scenario;
       const method = "method" in scenario ? scenario.method : "boot-service";
+
       const trackMismatch = new ServerSelfUpdateError({
         reason:
           "This Stable build can't update from the Nightly track on its own. Switch the update track back to Stable, or use Review beside Update track to retry the switch to Nightly.",
         trackMismatch: { buildChannel: "latest", savedChannel: "nightly" },
       });
+
       const observing = yield* Deferred.make<void>();
       const cancelFiber = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
       const oldReadyObserved = yield* Deferred.make<void>();
+
       const readyEvents =
         yield* Queue.unbounded<Parameters<typeof matchesServerUpdateReadyEvent>[1]>();
+
+      // SAFETY: only the update capabilities are replaced; the update flow reads no others.
       const config = {
         ...CONFIG,
         environment: {
@@ -272,6 +306,9 @@ describe("accepted server update recovery", () => {
           },
         },
       } as ServerConfig;
+
+      // SAFETY: a test-built ready event carrying only the fields the update checks read.
+
       const ready = (serverVersion: string) =>
         ({
           version: 1,
@@ -279,8 +316,10 @@ describe("accepted server update recovery", () => {
           type: "ready",
           payload: { at: "2026-09-01T00:00:00.000Z", environment: { serverVersion } },
         }) as Parameters<typeof matchesServerUpdateReadyEvent>[1];
+
       let requested = false;
-      const client = {
+
+      const client = fakeRpcClient({
         [WS_METHODS.subscribeServerConfig]: () => Stream.never,
         // Before the request, a boot-service update reads the accepting server's ready.
         [WS_METHODS.subscribeServerLifecycle]: () =>
@@ -300,6 +339,7 @@ describe("accepted server update recovery", () => {
           Stream.unwrap(
             Effect.sync(() => {
               requested = true;
+
               return loss === "no_progress"
                 ? Stream.empty
                 : Stream.make({ type: "progress" as const, stage: "downloading" as const });
@@ -307,28 +347,33 @@ describe("accepted server update recovery", () => {
           ).pipe(
             Stream.concat(
               Stream.fromEffect(
-                loss === "cancel"
-                  ? Effect.fiber.pipe(
+                Match.value(loss).pipe(
+                  Match.when("cancel", () =>
+                    Effect.fiber.pipe(
                       Effect.flatMap((fiber) => Deferred.succeed(cancelFiber, fiber)),
                       Effect.andThen(Effect.never),
-                    )
-                  : loss === "interrupt"
-                    ? Effect.interrupt
-                    : Effect.fail(
-                        loss === "server_error"
-                          ? new ServerSelfUpdateError({
-                              reason: "Archive verification failed.",
-                            })
-                          : loss === "track_mismatch"
-                            ? trackMismatch
-                            : new RpcClientError.RpcClientError({
-                                reason: new Socket.SocketCloseError({ code: 1006 }),
-                              }),
-                      ),
+                    ),
+                  ),
+                  Match.when("interrupt", () => Effect.interrupt),
+                  Match.when("server_error", () =>
+                    Effect.fail(
+                      new ServerSelfUpdateError({ reason: "Archive verification failed." }),
+                    ),
+                  ),
+                  Match.when("track_mismatch", () => Effect.fail(trackMismatch)),
+                  Match.orElse(() =>
+                    Effect.fail(
+                      new RpcClientError.RpcClientError({
+                        reason: new Socket.SocketCloseError({ code: 1006 }),
+                      }),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
@@ -338,64 +383,83 @@ describe("accepted server update recovery", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       });
+
       const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_id, effect) =>
         Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+
       const runStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["runStream"] = (
         _id,
         stream,
       ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-      const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
-        run,
-        runStream,
-        followStream: runStream,
-        stateChanges: () => Stream.never,
-        retryNow: () => Effect.void,
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+      const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of(
+        fixture<EnvironmentRegistry.EnvironmentRegistry["Service"]>({
+          run,
+          runStream,
+          followStream: runStream,
+          stateChanges: () => Stream.never,
+          retryNow: () => Effect.void,
+        }),
+      );
+
       const runtime = Atom.runtime(
         Layer.mergeAll(
           Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
           Layer.succeed(RpcPermissionGuard, { authorize: () => Effect.void }),
-          Layer.succeed(Persistence.EnvironmentCacheStore, {
-            loadServerConfig: () => Effect.succeedNone,
-          } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+          Layer.succeed(
+            Persistence.EnvironmentCacheStore,
+            partialFake<Persistence.EnvironmentCacheStore["Service"]>({
+              loadServerConfig: () => Effect.succeedNone,
+            }),
+          ),
         ),
       );
+
       const atoms = createServerEnvironmentAtoms(runtime, {
         initialConfigValueAtom: () => Atom.make(config),
       });
+
       const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
         Effect.sync(() => value.dispose()),
       );
+
       // The registry drops an unmounted atom's value while the update is still running.
       yield* AtomRegistry.mount(registry, serverUpdateStateAtom(TARGET.environmentId));
+
       const pending = runAtomCommand(
         registry,
         atoms.updateServer,
         { environmentId: TARGET.environmentId, input: { targetVersion: "0.0.31" } },
         { reportFailure: false, reportDefect: false },
       );
+
       if (loss === "cancel") {
         yield* Fiber.interrupt(yield* Deferred.await(cancelFiber));
         const cancelled = yield* Effect.promise(() => pending);
         expect(cancelled._tag).toBe("Failure");
-        if (cancelled._tag === "Failure")
+
+        if (Predicate.isTagged(cancelled, "Failure"))
           expect(Cause.hasInterruptsOnly(cancelled.cause)).toBe(true);
         expect(registry.get(serverUpdateStateAtom(TARGET.environmentId))).toEqual({
           status: "idle",
         });
         expect(yield* Deferred.isDone(observing)).toBe(false);
+
         return;
       }
+
       const first = yield* Effect.raceFirst(
         Effect.promise(() => pending).pipe(Effect.as("settled")),
         Deferred.await(observing).pipe(Effect.as("observing")),
       );
+
       if (!resumes) {
         expect(first).toBe("settled");
         const failure = yield* Effect.promise(() => pending);
         expect(AsyncResult.isFailure(failure)).toBe(true);
         const failed = registry.get(serverUpdateStateAtom(TARGET.environmentId));
         expect(failed).toMatchObject({ status: "failed" });
+
         if (
           loss === "track_mismatch" &&
           AsyncResult.isFailure(failure) &&
@@ -408,8 +472,10 @@ describe("accepted server update recovery", () => {
           expect(errorDisplayMessage(cause)).toBe(trackMismatch.message);
           expect(serverUpdateFailureText(failed)).toBe(trackMismatch.message);
         }
+
         return;
       }
+
       expect(first).toBe("observing");
       expect(registry.get(serverUpdateStateAtom(TARGET.environmentId))).toMatchObject({
         status: "running",
@@ -434,9 +500,11 @@ const makeConfigPersistenceHarness = Effect.fn("test.makeConfigPersistenceHarnes
   machineCatalogs?: Stream.Stream<ReadonlyArray<FetchedMachineCatalog>>,
 ) {
   const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
-  const client = {
+
+  const client = fakeRpcClient({
     [WS_METHODS.subscribeServerConfig]: () => Stream.fromQueue(events),
-  } as unknown as WsRpcProtocolClient;
+  });
+
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
     state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
@@ -446,6 +514,7 @@ const makeConfigPersistenceHarness = Effect.fn("test.makeConfigPersistenceHarnes
     disconnect: Effect.void,
     retryNow: Effect.void,
   });
+
   const cache = Persistence.EnvironmentCacheStore.of({
     loadShell: () => Effect.succeedNone,
     saveShell: () => Effect.void,
@@ -460,6 +529,7 @@ const makeConfigPersistenceHarness = Effect.fn("test.makeConfigPersistenceHarnes
     clearVcsRefs: () => Effect.void,
     clear: () => Effect.void,
   });
+
   const state = yield* makeEnvironmentServerConfigState(
     { environmentThemes: true, usageLimitSources: true },
     machineCatalogs,
@@ -467,8 +537,10 @@ const makeConfigPersistenceHarness = Effect.fn("test.makeConfigPersistenceHarnes
     Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
     Effect.provideService(Persistence.EnvironmentCacheStore, cache),
   );
+
   const send = Effect.fn("test.sendConfigEvent")(function* (event: ServerConfigStreamEvent) {
     yield* Queue.offer(events, event);
+
     return yield* SubscriptionRef.changes(state).pipe(
       Stream.filter(Option.isSome),
       Stream.map((value) => value.value),
@@ -477,6 +549,7 @@ const makeConfigPersistenceHarness = Effect.fn("test.makeConfigPersistenceHarnes
       Effect.map(Option.getOrThrow),
     );
   });
+
   return { send, state };
 });
 
@@ -484,6 +557,7 @@ describe("server state projection", () => {
   it.effect("skips duplicate keybinding saves but persists changed keybindings", () =>
     Effect.gen(function* () {
       const saved = yield* Ref.make<ReadonlyArray<ServerConfig>>([]);
+
       const keybindingsEvent = (key: string): ServerConfigStreamEvent => ({
         version: 1,
         type: "keybindingsUpdated",
@@ -504,11 +578,13 @@ describe("server state projection", () => {
           issues: [],
         },
       });
+
       yield* Effect.scoped(
         Effect.gen(function* () {
           const h = yield* makeConfigPersistenceHarness((_id, config) =>
             Ref.update(saved, (values) => [...values, config]),
           );
+
           const first = yield* h.send(keybindingsEvent("p"));
           yield* TestClock.adjust("500 millis");
           expect(yield* Ref.get(saved)).toEqual([first.config]);
@@ -530,6 +606,7 @@ describe("server state projection", () => {
     () =>
       Effect.gen(function* () {
         const saved = yield* Ref.make<ReadonlyArray<ServerConfig>>([]);
+
         const observability = {
           logsDirectoryPath: "/synthetic/logs",
           localTracingEnabled: false,
@@ -537,16 +614,21 @@ describe("server state projection", () => {
           otlpMetricsEnabled: false,
           otlpLogsEnabled: false,
         };
+
         yield* Effect.scoped(
           Effect.gen(function* () {
             const h = yield* makeConfigPersistenceHarness((_id, config) =>
               Ref.update(saved, (values) => [...values, config]),
             );
+
             const first = yield* h.send(snapshotEvent({ ...CONFIG, observability }));
             yield* TestClock.adjust("500 millis");
+
+            // SAFETY: the same entries as `observability`, only in reverse order.
             const reordered = Object.fromEntries(
               Object.entries(observability).toReversed(),
             ) as typeof observability;
+
             for (const next of [
               { ...CONFIG, observability: reordered },
               { ...CONFIG, observability: { ...reordered, otlpTracesUrl: undefined } },
@@ -561,13 +643,16 @@ describe("server state projection", () => {
               yield* TestClock.adjust("10 seconds");
               expect.soft(yield* Ref.get(saved)).toEqual([first.config]);
             }
+
             const writesBeforeChange = (yield* Ref.get(saved)).length;
+
             const changed = yield* h.send(
               snapshotEvent({
                 ...CONFIG,
                 observability: { ...observability, otlpTracesUrl: "https://traces.example.test" },
               }),
             );
+
             yield* TestClock.adjust("10 seconds");
             expect((yield* Ref.get(saved)).length).toBe(writesBeforeChange + 1);
             expect((yield* Ref.get(saved)).at(-1)).toEqual(changed.config);
@@ -584,9 +669,11 @@ describe("server state projection", () => {
           const h = yield* makeConfigPersistenceHarness((_id, config) =>
             Ref.update(saved, (values) => [...values, config]),
           );
+
           yield* h.send(snapshotEvent(CONFIG));
           yield* TestClock.adjust("500 millis");
           expect((yield* Ref.get(saved)).length).toBe(1);
+
           for (const event of [
             {
               version: 1,
@@ -628,8 +715,10 @@ describe("server state projection", () => {
           ] satisfies ReadonlyArray<ServerConfigStreamEvent>) {
             const projection = yield* h.send(event);
             expect(projection.latestEvent).toBe(event);
+
             if (event.type === "environmentThemesUpdated")
               expect(projection.config.environmentThemes).toEqual(event.payload.themes);
+
             if (event.type === "usageLimitSourcesUpdated")
               expect(projection.config.usageLimitSources).toEqual(event.payload.sources);
             yield* TestClock.adjust("10 seconds");
@@ -648,29 +737,36 @@ describe("server state projection", () => {
       const otherInstanceId = ProviderInstanceId.make("codex");
       const thirdInstanceId = ProviderInstanceId.make("cursor");
       const slashCommands = [{ name: "compact" }];
+
       // What the server sends: a digest in place of the two lists.
       const snapshot = (catalogDigest = "d1") =>
-        snapshotEvent({
-          ...CONFIG,
-          providers: [
-            { instanceId, slashCommands: [], skills: [], catalogDigest },
-            { instanceId: otherInstanceId, slashCommands: [], skills: [], catalogDigest: "c1" },
-            { instanceId: thirdInstanceId, slashCommands: [], skills: [], catalogDigest: "t1" },
-          ],
-        } as unknown as ServerConfig);
+        snapshotEvent(
+          fixture<ServerConfig>({
+            ...CONFIG,
+            providers: [
+              { instanceId, slashCommands: [], skills: [], catalogDigest },
+              { instanceId: otherInstanceId, slashCommands: [], skills: [], catalogDigest: "c1" },
+              { instanceId: thirdInstanceId, slashCommands: [], skills: [], catalogDigest: "t1" },
+            ],
+          }),
+        );
+
       yield* Effect.scoped(
         Effect.gen(function* () {
           const h = yield* makeConfigPersistenceHarness(
             (_id, config) => Ref.update(saved, (values) => [...values, config]),
             Stream.fromQueue(catalogs),
           );
+
           yield* h.send(snapshot());
           yield* Queue.offer(catalogs, [{ instanceId, digest: "d1", slashCommands, skills: [] }]);
+
           const loaded = yield* SubscriptionRef.changes(h.state).pipe(
             Stream.map((value) => Option.getOrThrow(value).config.providers[0]),
             Stream.filter((provider) => provider?.loadedCatalogDigest === "d1"),
             Stream.runHead,
           );
+
           expect(Option.getOrThrow(loaded)?.slashCommands).toEqual(slashCommands);
 
           yield* TestClock.adjust("10 seconds");
@@ -693,11 +789,13 @@ describe("server state projection", () => {
             late,
             { instanceId: otherInstanceId, digest: "c1", slashCommands: [], skills: [] },
           ]);
+
           const settled = yield* SubscriptionRef.changes(h.state).pipe(
             Stream.map((value) => Option.getOrThrow(value).config.providers),
             Stream.filter((providers) => providers[1]?.loadedCatalogDigest === "c1"),
             Stream.runHead,
           );
+
           expect(Option.getOrThrow(settled)[0]).toMatchObject({
             slashCommands,
             loadedCatalogDigest: "d1",
@@ -710,11 +808,13 @@ describe("server state projection", () => {
             newer,
             { instanceId: thirdInstanceId, digest: "t1", slashCommands: [], skills: [] },
           ]);
+
           const kept = yield* SubscriptionRef.changes(h.state).pipe(
             Stream.map((value) => Option.getOrThrow(value).config.providers),
             Stream.filter((providers) => providers[2]?.loadedCatalogDigest === "t1"),
             Stream.runHead,
           );
+
           expect(Option.getOrThrow(kept)[0]).toMatchObject({ loadedCatalogDigest: "d1" });
           const advanced = yield* h.send(snapshot("d2"));
           expect(advanced.config.providers[0]).toMatchObject({
@@ -735,6 +835,7 @@ describe("server state projection", () => {
           const h = yield* makeConfigPersistenceHarness((_id, config) =>
             Ref.update(saved, (values) => [...values, config]),
           );
+
           yield* h.send(snapshotEvent(CONFIG));
           yield* TestClock.adjust("500 millis");
           yield* h.send(snapshotEvent(changed));
@@ -753,6 +854,7 @@ describe("server state projection", () => {
           const h = yield* makeConfigPersistenceHarness((_id, config) =>
             Effect.gen(function* () {
               const values = yield* Ref.updateAndGet(attempts, (values) => [...values, config]);
+
               if (values.length === 1)
                 return yield* new Persistence.ConnectionPersistenceError({
                   operation: "save-server-config",
@@ -760,6 +862,7 @@ describe("server state projection", () => {
                 });
             }),
           );
+
           yield* h.send(snapshotEvent(CONFIG));
           yield* TestClock.adjust("500 millis");
           yield* h.send({ version: 1, type: "usageLimitSourcesUpdated", payload: { sources: [] } });
@@ -813,6 +916,7 @@ describe("server state projection", () => {
       targetVersion: "0.0.31",
       method: "respawn" as const,
     };
+
     const disconnect = new RpcClientError.RpcClientError({
       reason: new Socket.SocketCloseError({ code: 1006 }),
     });
@@ -823,6 +927,7 @@ describe("server state projection", () => {
         Option.some(result),
         Exit.fail(disconnect),
       );
+
       expect(resumed).toEqual(result);
     });
   });
@@ -877,6 +982,7 @@ describe("server state projection", () => {
       fromVersion: "0.0.30",
       targetVersion: "0.0.31",
     };
+
     const failed = {
       status: "failed" as const,
       stage: "installing" as const,
@@ -898,6 +1004,9 @@ describe("server state projection", () => {
         method: "boot-service" as const,
         updateId: "update-1",
       };
+
+      // SAFETY: a test-built ready event carrying only the fields the update checks read.
+
       const ready = (status: "committed" | "rolled-back") =>
         ({
           version: 1 as const,
@@ -906,23 +1015,29 @@ describe("server state projection", () => {
           payload: {
             at: "2026-08-01T00:00:00.000Z",
             environment: { serverVersion: status === "committed" ? "0.0.31" : "0.0.30" },
-            updateOutcome: {
-              id: "update-1",
-              fromVersion: "0.0.30",
-              targetVersion: "0.0.31",
-              status,
-              ...(status === "rolled-back" ? { reason: "prepared-timeout" } : {}),
-            },
+            updateOutcome:
+              status === "rolled-back"
+                ? {
+                    id: "update-1",
+                    fromVersion: "0.0.30",
+                    targetVersion: "0.0.31",
+                    status,
+                    reason: "prepared-timeout",
+                  }
+                : { id: "update-1", fromVersion: "0.0.30", targetVersion: "0.0.31", status },
           },
         }) as Parameters<typeof matchesServerUpdateReadyEvent>[1];
 
       expect(matchesServerUpdateReadyEvent(result, ready("committed"))).toBe(true);
       yield* validateServerUpdateReadyEvent(result, ready("committed"));
+
       const rollback = yield* Effect.flip(
         validateServerUpdateReadyEvent(result, ready("rolled-back")),
       );
+
       expect(rollback.message).toBe("prepared-timeout");
       const foreign = ready("rolled-back");
+
       const foreignRollback = yield* Effect.flip(
         validateServerUpdateReadyEvent(result, {
           ...foreign,
@@ -932,6 +1047,7 @@ describe("server state projection", () => {
           },
         }),
       );
+
       expect(foreignRollback).toMatchObject({
         status: "failed",
         reason: "The service launcher resumed without committing the requested server version.",
@@ -940,6 +1056,7 @@ describe("server state projection", () => {
   );
 
   it("requires tokenless desktop updates to reach the target version", () => {
+    // SAFETY: a test-built ready event carrying only the fields the update checks read.
     const ready = (serverVersion: string) =>
       ({
         version: 1 as const,
@@ -984,6 +1101,7 @@ describe("server state projection", () => {
       applyServerConfigProjection(Option.none(), { version: 1, type: "snapshot", config: CONFIG }),
       { version: 1, type: "environmentThemesUpdated", payload: { themes } },
     );
+
     expect(Option.getOrThrow(withThemes).config.environmentThemes).toEqual(themes);
 
     const afterReconnect = applyServerConfigProjection(withThemes, {
@@ -991,31 +1109,38 @@ describe("server state projection", () => {
       type: "snapshot",
       config: CONFIG,
     });
+
     expect(Option.getOrThrow(afterReconnect).config.environmentThemes).toEqual(themes);
   });
 
   it("keeps a current welcome on ready and rejects a buffered welcome from the old session", () => {
-    const firstSession = session({} as WsRpcProtocolClient);
-    const secondSession = session({} as WsRpcProtocolClient);
-    const welcome = {
-      environment: {} as ServerLifecycleWelcomePayload["environment"],
+    const firstSession = session(fakeRpcClient());
+    const secondSession = session(fakeRpcClient());
+
+    const welcome = fixture<ServerLifecycleWelcomePayload>({
+      environment: {},
       cwd: "/repo",
       projectName: "repo",
-    } as ServerLifecycleWelcomePayload;
+    });
+
     const initial = {
       currentSession: firstSession,
       welcomeSession: firstSession,
       welcome: null,
     };
+
     const afterWelcome = applyServerWelcomeEvent(initial, firstSession, {
       type: "welcome",
       payload: welcome,
     });
+
     const afterReady = applyServerWelcomeEvent(afterWelcome, firstSession, {
       type: "ready",
       payload: {},
     });
+
     const afterSwitch = { ...afterReady, currentSession: secondSession };
+
     const afterBufferedOldWelcome = applyServerWelcomeEvent(afterSwitch, firstSession, {
       type: "welcome",
       payload: { ...welcome, cwd: "/stale" },
@@ -1033,17 +1158,21 @@ describe("server state projection", () => {
         readonly type: "welcome" | "ready";
         readonly payload: unknown;
       }>();
+
       const firstSubscribed = yield* Deferred.make<void>();
-      const firstClient = {
+
+      const firstClient = fakeRpcClient({
         [WS_METHODS.subscribeServerLifecycle]: () =>
           Stream.fromEffect(Deferred.succeed(firstSubscribed, undefined)).pipe(
             Stream.drain,
             Stream.concat(Stream.fromQueue(firstEvents)),
           ),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const firstSession = session(firstClient);
-      const secondSession = session({} as WsRpcProtocolClient);
+      const secondSession = session(fakeRpcClient());
       const supervisorSession = yield* SubscriptionRef.make(Option.some(firstSession));
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
@@ -1053,20 +1182,23 @@ describe("server state projection", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-      const staleWelcome = {
-        environment: {} as ServerLifecycleWelcomePayload["environment"],
+
+      const staleWelcome = fixture<ServerLifecycleWelcomePayload>({
+        environment: {},
         cwd: "/stale",
         projectName: "stale",
-      } as ServerLifecycleWelcomePayload;
+      });
 
       yield* Effect.scoped(
         Effect.gen(function* () {
           const state = yield* makeEnvironmentServerWelcomeState().pipe(
             Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
           );
+
           yield* Deferred.await(firstSubscribed);
 
           supervisorSession.value = Option.some(secondSession);
+
           const handled = yield* SubscriptionRef.changes(state).pipe(
             Stream.filter(
               (value) => value.currentSession === secondSession || value.welcome === staleWelcome,
@@ -1075,6 +1207,7 @@ describe("server state projection", () => {
             Effect.map(Option.getOrThrow),
             Effect.forkChild,
           );
+
           yield* Queue.offer(firstEvents, { type: "welcome", payload: staleWelcome });
 
           const next = yield* Fiber.join(handled);
@@ -1088,17 +1221,21 @@ describe("server state projection", () => {
   it.effect("reads the authoritative session after waiting for the welcome state lock", () =>
     Effect.gen(function* () {
       const firstSubscribed = yield* Deferred.make<void>();
-      const firstClient = {
+
+      const firstClient = fakeRpcClient({
         [WS_METHODS.subscribeServerLifecycle]: () =>
           Stream.fromEffect(Deferred.succeed(firstSubscribed, undefined)).pipe(Stream.drain),
-      } as unknown as WsRpcProtocolClient;
-      const secondClient = {
+      });
+
+      const secondClient = fakeRpcClient({
         [WS_METHODS.subscribeServerLifecycle]: () => Stream.never,
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const firstSession = session(firstClient);
       const secondSession = session(secondClient);
-      const thirdSession = session({} as WsRpcProtocolClient);
+      const thirdSession = session(fakeRpcClient());
       const supervisorSession = yield* SubscriptionRef.make(Option.some(firstSession));
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
@@ -1114,7 +1251,9 @@ describe("server state projection", () => {
           const state = yield* makeEnvironmentServerWelcomeState().pipe(
             Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
           );
+
           yield* Deferred.await(firstSubscribed);
+
           const changed = yield* SubscriptionRef.changes(state).pipe(
             Stream.filter((value) => value.currentSession !== firstSession),
             Stream.runHead,
@@ -1144,19 +1283,24 @@ describe("server state projection", () => {
         readonly type: "welcome" | "ready";
         readonly payload: unknown;
       }>();
+
       const secondEvents = yield* Queue.unbounded<{
         readonly type: "welcome" | "ready";
         readonly payload: unknown;
       }>();
-      const firstClient = {
+
+      const firstClient = fakeRpcClient({
         [WS_METHODS.subscribeServerLifecycle]: () => Stream.fromQueue(firstEvents),
-      } as unknown as WsRpcProtocolClient;
-      const secondClient = {
+      });
+
+      const secondClient = fakeRpcClient({
         [WS_METHODS.subscribeServerLifecycle]: () => Stream.fromQueue(secondEvents),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const firstSession = session(firstClient);
       const secondSession = session(secondClient);
       const supervisorSession = yield* SubscriptionRef.make(Option.some(firstSession));
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
@@ -1166,22 +1310,25 @@ describe("server state projection", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-      const firstWelcome = {
-        environment: {} as ServerLifecycleWelcomePayload["environment"],
+
+      const firstWelcome = fixture<ServerLifecycleWelcomePayload>({
+        environment: {},
         cwd: "/first",
         projectName: "first",
-      } as ServerLifecycleWelcomePayload;
-      const secondWelcome = {
-        environment: {} as ServerLifecycleWelcomePayload["environment"],
+      });
+
+      const secondWelcome = fixture<ServerLifecycleWelcomePayload>({
+        environment: {},
         cwd: "/second",
         projectName: "second",
-      } as ServerLifecycleWelcomePayload;
+      });
 
       yield* Effect.scoped(
         Effect.gen(function* () {
           const state = yield* makeEnvironmentServerWelcomeState().pipe(
             Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
           );
+
           const nextResolved = (
             predicate: (value: ServerLifecycleWelcomePayload | null) => boolean,
           ) =>
@@ -1195,6 +1342,7 @@ describe("server state projection", () => {
           const first = yield* nextResolved((value) => value === firstWelcome).pipe(
             Effect.forkChild,
           );
+
           yield* Queue.offer(firstEvents, { type: "welcome", payload: firstWelcome });
           expect(yield* Fiber.join(first)).toBe(firstWelcome);
 
@@ -1206,6 +1354,7 @@ describe("server state projection", () => {
           const second = yield* nextResolved((value) => value === secondWelcome).pipe(
             Effect.forkChild,
           );
+
           yield* Queue.offer(secondEvents, { type: "welcome", payload: secondWelcome });
           expect(yield* Fiber.join(second)).toBe(secondWelcome);
         }),
@@ -1215,11 +1364,8 @@ describe("server state projection", () => {
 
   it("prefers an active session config over cache until a live event arrives", () => {
     const config = (source: string, serverVersion: string) =>
-      ({
-        ...CONFIG,
-        environment: { serverVersion },
-        settings: { source },
-      }) as unknown as ServerConfig;
+      fixture<ServerConfig>({ ...CONFIG, environment: { serverVersion }, cwd: source });
+
     const cached = config("cache", "0.0.29");
     const staleLive = config("stale-live", "0.0.29");
     const initial = config("session", "0.0.30");
@@ -1260,31 +1406,39 @@ describe("server state projection", () => {
   it("merges fetched workspace snapshots only from servers that omit them", () => {
     const claude = ProviderInstanceId.make("claudeAgent");
     const codex = ProviderInstanceId.make("codex");
+
     const snapshot = (cwd: string, command: string) => ({
       cwd,
       checkedAt: "2026-10-25T00:00:00.000Z",
       slashCommands: [{ name: command }],
       skills: [],
     });
+
     const provider = (
       instanceId: ProviderInstanceId,
       workspaceSnapshots?: ReadonlyArray<ReturnType<typeof snapshot>>,
       slashCommands: ReadonlyArray<{ readonly name: string }> = [],
     ) =>
-      ({
-        instanceId,
-        enabled: true,
-        slashCommands,
-        skills: [],
-        ...(workspaceSnapshots ? { workspaceSnapshots } : {}),
-      }) as unknown as ServerConfig["providers"][number];
+      fixture<ServerConfig["providers"][number]>(
+        workspaceSnapshots
+          ? { instanceId, enabled: true, slashCommands, skills: [], workspaceSnapshots }
+          : {
+              instanceId,
+              enabled: true,
+              slashCommands,
+              skills: [],
+            },
+      );
+
     const configWith = (onDemand: boolean, providers: ServerConfig["providers"]) =>
-      ({
+      fixture<ServerConfig>({
         ...CONFIG,
         environment: { capabilities: { providerWorkspaceSnapshotsOnDemand: onDemand } },
         providers,
-      }) as unknown as ServerConfig;
+      });
+
     const claudeA = snapshot("/a", "claude");
+
     const record = (
       current: Parameters<typeof recordFetchedWorkspaceSnapshot>[0],
       instanceId: ProviderInstanceId,
@@ -1300,14 +1454,17 @@ describe("server state projection", () => {
 
     let fetched = record([], claude, false, [provider(claude, [claudeA])]);
     fetched = record(fetched, codex, false, [provider(codex, [snapshot("/a", "codex")])]);
+
     const merged = withFetchedWorkspaceSnapshots(
       configWith(true, [provider(claude), provider(codex)]),
       fetched,
     );
+
     expect(merged.providers[0]?.workspaceSnapshots).toEqual([claudeA]);
     // An unchanged answer keeps the cache, so config readers do not re-render.
     expect(
       record(fetched, claude, false, [
+        // SAFETY: a JSON round trip of a plain JSON value keeps its shape.
         provider(claude, [JSON.parse(JSON.stringify(claudeA)) as typeof claudeA]),
       ]),
     ).toBe(fetched);
@@ -1315,9 +1472,12 @@ describe("server state projection", () => {
     // Health checks and usage updates leave the snapshot in place.
     expect(
       withFetchedWorkspaceSnapshots(
-        configWith(true, [
-          { ...provider(claude), checkedAt: "2026-10-25T00:09:00.000Z", usageLimits: {} },
-        ] as unknown as ServerConfig["providers"]),
+        configWith(
+          true,
+          fixture<ServerConfig["providers"]>([
+            { ...provider(claude), checkedAt: "2026-10-25T00:09:00.000Z", usageLimits: {} },
+          ]),
+        ),
         fetched,
       ).providers[0]?.workspaceSnapshots,
     ).toEqual([claudeA]);
@@ -1333,27 +1493,34 @@ describe("server state projection", () => {
     // A server rescan that changed the skills retires the snapshot fetched before it.
     expect(
       withFetchedWorkspaceSnapshots(
-        configWith(true, [
-          { ...provider(claude), workspaceRescannedAt: "2026-10-25T00:09:00.000Z" },
-        ] as unknown as ServerConfig["providers"]),
+        configWith(
+          true,
+          fixture<ServerConfig["providers"]>([
+            { ...provider(claude), workspaceRescannedAt: "2026-10-25T00:09:00.000Z" },
+          ]),
+        ),
         fetched,
       ).providers[0]?.workspaceSnapshots,
     ).toBeUndefined();
 
     // A catalog digest stands for the lists: loading them keeps the snapshot, a new digest retires it.
+    // SAFETY: a provider entry with its catalog digest set, still a provider entry.
     const digested = (catalogDigest: string, slashCommands: ReadonlyArray<{ name: string }> = []) =>
       ({ ...provider(claude, undefined, slashCommands), catalogDigest }) as ReturnType<
         typeof provider
       >;
+
     const fetchedByDigest = recordFetchedWorkspaceSnapshot(
       [],
       { instanceId: claude, cwd: "/a", fresh: false },
       [provider(claude, [claudeA])],
       digested("d1"),
     );
+
     const snapshotsFor = (current: ReturnType<typeof provider>) =>
       withFetchedWorkspaceSnapshots(configWith(true, [current]), fetchedByDigest).providers[0]
         ?.workspaceSnapshots;
+
     expect(snapshotsFor(digested("d1", [{ name: "loaded" }]))).toEqual([claudeA]);
     expect(snapshotsFor(digested("d2"))).toBeUndefined();
 
@@ -1368,9 +1535,11 @@ describe("server state projection", () => {
   it.effect("starts from cached configuration and persists the live projection", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
-      const client = {
+
+      const client = fakeRpcClient({
         [WS_METHODS.subscribeServerConfig]: () => Stream.fromQueue(events),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
@@ -1380,7 +1549,9 @@ describe("server state projection", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
       const savedConfigs = yield* Queue.unbounded<ServerConfig>();
+
       const cache = Persistence.EnvironmentCacheStore.of({
         loadShell: () => Effect.succeedNone,
         saveShell: () => Effect.void,
@@ -1402,6 +1573,7 @@ describe("server state projection", () => {
             Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
             Effect.provideService(Persistence.EnvironmentCacheStore, cache),
           );
+
           expect(Option.getOrThrow(yield* SubscriptionRef.get(state)).config).toBe(CONFIG);
 
           const providers: ServerConfig["providers"] = [];
@@ -1410,6 +1582,7 @@ describe("server state projection", () => {
             type: "providerStatuses",
             payload: { providers },
           });
+
           const projected = yield* SubscriptionRef.changes(state).pipe(
             Stream.filter((value) =>
               Option.match(value, {
@@ -1419,6 +1592,7 @@ describe("server state projection", () => {
             ),
             Stream.runHead,
           );
+
           expect(Option.getOrThrow(Option.getOrThrow(projected)).config.providers).toEqual(
             providers,
           );
@@ -1432,9 +1606,11 @@ describe("server state projection", () => {
   it.effect("shows a reported stall but never caches it", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
-      const client = {
+
+      const client = fakeRpcClient({
         [WS_METHODS.subscribeServerConfig]: () => Stream.fromQueue(events),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
@@ -1444,7 +1620,9 @@ describe("server state projection", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
       const savedConfigs = yield* Queue.unbounded<ServerConfig>();
+
       const cache = Persistence.EnvironmentCacheStore.of({
         loadShell: () => Effect.succeedNone,
         saveShell: () => Effect.void,
@@ -1466,6 +1644,7 @@ describe("server state projection", () => {
             Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
             Effect.provideService(Persistence.EnvironmentCacheStore, cache),
           );
+
           expect(Option.getOrThrow(yield* SubscriptionRef.get(state)).config).toBe(CONFIG);
 
           const lastEventLoopStall = {
@@ -1474,11 +1653,13 @@ describe("server state projection", () => {
             loadAverage: 219.4,
             cpuCount: 18,
           };
+
           yield* Queue.offer(events, {
             version: 1,
             type: "snapshot",
             config: { ...CONFIG, lastEventLoopStall },
           });
+
           const projected = yield* SubscriptionRef.changes(state).pipe(
             Stream.filter((value) =>
               Option.match(value, {
@@ -1488,6 +1669,7 @@ describe("server state projection", () => {
             ),
             Stream.runHead,
           );
+
           expect(Option.getOrThrow(Option.getOrThrow(projected)).config.lastEventLoopStall).toEqual(
             lastEventLoopStall,
           );
@@ -1501,29 +1683,36 @@ describe("server state projection", () => {
 });
 
 describe("launcher update resume", () => {
-  const UPDATE_CONFIG = {
+  const UPDATE_CONFIG = fixture<ServerConfig>({
     ...CONFIG,
     environment: {
       serverVersion: "0.0.30",
       capabilities: { serverSelfUpdate: "boot-service", serverSelfUpdateProgress: true },
     },
-  } as unknown as ServerConfig;
+  });
+
+  // SAFETY: a test-built ready event carrying only the fields the update checks read.
 
   const ready = (at: string, serverVersion: string, updateOutcome?: ServerSelfUpdateOutcome) =>
     ({
       version: 1,
       sequence: 1,
       type: "ready",
-      payload: { at, environment: { serverVersion }, ...(updateOutcome ? { updateOutcome } : {}) },
+      payload: updateOutcome
+        ? { at, environment: { serverVersion }, updateOutcome }
+        : { at, environment: { serverVersion } },
     }) as ServerLifecycleStreamEvent;
+
   const after = (delay: Duration.Input, event: ServerLifecycleStreamEvent) =>
     Stream.fromEffect(Effect.as(Effect.sleep(delay), event));
+
   const committed = (id: string, fromVersion: string, targetVersion: string) => ({
     id,
     fromVersion,
     targetVersion,
     status: "committed" as const,
   });
+
   const ACCEPTING = ready("2026-08-01T00:00:00.000Z", "0.0.30");
   const REPLACEMENT = ready("2026-08-01T00:05:00.000Z", "0.0.31");
 
@@ -1537,7 +1726,8 @@ describe("launcher update resume", () => {
     const started = yield* Deferred.make<void>();
     const resumeSubscribed = yield* Deferred.make<void>();
     let acknowledged = false;
-    const client = {
+
+    const client = fakeRpcClient({
       [WS_METHODS.subscribeServerConfig]: () => Stream.never,
       [WS_METHODS.serverUpdateServerWithProgress]: () =>
         Stream.fromEffect(
@@ -1545,6 +1735,7 @@ describe("launcher update resume", () => {
             Effect.andThen(
               Effect.sync(() => {
                 acknowledged = true;
+
                 return {
                   type: "complete" as const,
                   result: {
@@ -1561,19 +1752,23 @@ describe("launcher update resume", () => {
         const events = acknowledged
           ? Deferred.succeed(resumeSubscribed, undefined).pipe(Effect.as(host.resumed))
           : Effect.succeed(host.accepting);
+
         const reconnect =
           !acknowledged && host.reconnectAfterBaseline === true
             ? SubscriptionRef.set(supervisor.session, Option.some(updateSession()))
             : Effect.void;
+
         return Stream.unwrap(
           Deferred.succeed(started, undefined).pipe(Effect.andThen(events)),
         ).pipe(Stream.concat(Stream.never), Stream.ensuring(reconnect));
       },
-    } as unknown as WsRpcProtocolClient;
+    });
+
     const updateSession = (): RpcSession => ({
       ...session(client),
       initialConfig: Effect.succeed(UPDATE_CONFIG),
     });
+
     const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
       target: TARGET,
       state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
@@ -1583,18 +1778,25 @@ describe("launcher update resume", () => {
       disconnect: Effect.void,
       retryNow: Effect.void,
     } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
     type Environments = EnvironmentRegistry.EnvironmentRegistry["Service"];
+
     const run: Environments["run"] = (_environmentId, effect) =>
       Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+
     const runStream: Environments["runStream"] = (_environmentId, stream) =>
       Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-    const environments = EnvironmentRegistry.EnvironmentRegistry.of({
-      run,
-      runStream,
-      followStream: runStream,
-      stateChanges: () => Stream.never,
-      retryNow: () => Effect.void,
-    } as unknown as Environments);
+
+    const environments = EnvironmentRegistry.EnvironmentRegistry.of(
+      fixture<Environments>({
+        run,
+        runStream,
+        followStream: runStream,
+        stateChanges: () => Stream.never,
+        retryNow: () => Effect.void,
+      }),
+    );
+
     const cache = Persistence.EnvironmentCacheStore.of({
       loadShell: () => Effect.succeedNone,
       saveShell: () => Effect.void,
@@ -1609,6 +1811,7 @@ describe("launcher update resume", () => {
       clearVcsRefs: () => Effect.void,
       clear: () => Effect.void,
     });
+
     // Share the test clock so the command's timers and the host's restart run on TestClock.
     const runtime = Atom.runtime(
       Layer.mergeAll(
@@ -1618,13 +1821,17 @@ describe("launcher update resume", () => {
         Layer.succeed(Scheduler.Scheduler, yield* Scheduler.Scheduler),
       ),
     );
+
     const initialConfigValueAtom = Atom.make(UPDATE_CONFIG);
+
     const atoms = createServerEnvironmentAtoms(runtime, {
       initialConfigValueAtom: () => initialConfigValueAtom,
     });
+
     const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
       Effect.sync(() => registry.dispose()),
     );
+
     const updateStateAtom = serverUpdateStateAtom(TARGET.environmentId);
     yield* AtomRegistry.mount(registry, updateStateAtom);
 
@@ -1636,6 +1843,7 @@ describe("launcher update resume", () => {
         { reportFailure: false, reportDefect: false, signal },
       ),
     ).pipe(Effect.forkScoped);
+
     return {
       // The host saw its first call: the update request or a lifecycle subscription.
       started: Deferred.await(started),
@@ -1658,6 +1866,7 @@ describe("launcher update resume", () => {
         accepting: Stream.make(ACCEPTING),
         resumed: after("1 second", ACCEPTING).pipe(Stream.concat(after("1 minute", REPLACEMENT))),
       });
+
       yield* update.resumeSubscribed;
 
       yield* TestClock.adjust("1 second");
@@ -1675,6 +1884,7 @@ describe("launcher update resume", () => {
           accepting: after("3 seconds", ACCEPTING),
           resumed: after("1 second", REPLACEMENT),
         });
+
         yield* update.started;
         yield* TestClock.adjust("3 seconds");
         yield* update.resumeSubscribed;
@@ -1705,6 +1915,7 @@ describe("launcher update resume", () => {
             ),
           ),
         });
+
         yield* update.resumeSubscribed;
 
         yield* TestClock.adjust("1 second");
@@ -1725,6 +1936,7 @@ describe("launcher update resume", () => {
             ready("2026-08-01T00:05:00.000Z", "0.0.31", committed("update-1", "0.0.30", "0.0.31")),
           ),
         });
+
         yield* update.started;
 
         yield* TestClock.adjust("5 seconds");
@@ -1739,6 +1951,7 @@ describe("provider setup commands", () => {
     Effect.gen(function* () {
       const requested = yield* Queue.unbounded<ProviderInstanceId>();
       const release = yield* Deferred.make<void>();
+
       const installState = (driver: string): ProviderInstallState => ({
         driver: ProviderDriverKind.make(driver),
         operationId: null,
@@ -1750,13 +1963,15 @@ describe("provider setup commands", () => {
         canRemove: false,
         message: null,
       });
-      const client = {
+
+      const client = fakeRpcClient({
         [WS_METHODS.providerInstallStart]: ({ instanceId }: ProviderSetupInput) =>
           Queue.offer(requested, instanceId).pipe(
             Effect.andThen(Deferred.await(release)),
             Effect.as(installState(instanceId)),
           ),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
@@ -1766,28 +1981,35 @@ describe("provider setup commands", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
       const runtime = Atom.runtime(
         Layer.merge(
-          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
-            run: (_environmentId, effect) =>
-              Effect.provideService(
-                effect,
-                EnvironmentSupervisor.EnvironmentSupervisor,
-                supervisor,
-              ),
-          } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+          Layer.succeed(
+            EnvironmentRegistry.EnvironmentRegistry,
+            partialFake<EnvironmentRegistry.EnvironmentRegistry["Service"]>({
+              run: (_environmentId, effect) =>
+                Effect.provideService(
+                  effect,
+                  EnvironmentSupervisor.EnvironmentSupervisor,
+                  supervisor,
+                ),
+            }),
+          ),
           Layer.succeed(
             Persistence.EnvironmentCacheStore,
-            {} as Persistence.EnvironmentCacheStore["Service"],
+            partialFake<Persistence.EnvironmentCacheStore["Service"]>({}),
           ),
         ),
       );
+
       const atoms = createServerEnvironmentAtoms(runtime, {
         initialConfigValueAtom: () => Atom.make(CONFIG),
       });
+
       const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
         Effect.sync(() => registry.dispose()),
       );
+
       const install = (instanceId: string) =>
         Effect.forkChild(
           Effect.exit(
@@ -1805,15 +2027,13 @@ describe("provider setup commands", () => {
       const antigravity = yield* install("antigravity");
       yield* Deferred.succeed(release, undefined);
 
-      expect(yield* Fiber.join(codex)).toMatchObject({
-        _tag: "Success",
-        value: { driver: "codex" },
-      });
+      const codexResult = yield* Fiber.join(codex);
+      expect(Predicate.isTagged(codexResult, "Success")).toBe(true);
+      expect(codexResult).toMatchObject({ value: { driver: "codex" } });
       expect(yield* Fiber.join(duplicateCodex)).toEqual(yield* Fiber.join(codex));
-      expect(yield* Fiber.join(antigravity)).toMatchObject({
-        _tag: "Success",
-        value: { driver: "antigravity" },
-      });
+      const antigravityResult = yield* Fiber.join(antigravity);
+      expect(Predicate.isTagged(antigravityResult, "Success")).toBe(true);
+      expect(antigravityResult).toMatchObject({ value: { driver: "antigravity" } });
       expect(yield* Queue.takeAll(requested)).toEqual(["antigravity"]);
     }),
   );
@@ -1822,12 +2042,14 @@ describe("provider setup commands", () => {
     Effect.gen(function* () {
       const updateStarted = yield* Deferred.make<void>();
       const settingsSaved = yield* Deferred.make<void>();
-      const client = {
+
+      const client = fakeRpcClient({
         [WS_METHODS.serverUpdateProvider]: () =>
           Deferred.succeed(updateStarted, undefined).pipe(Effect.andThen(Effect.never)),
         [WS_METHODS.serverUpdateSettings]: () =>
           Deferred.succeed(settingsSaved, undefined).pipe(Effect.as(CONFIG.settings)),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
@@ -1837,25 +2059,31 @@ describe("provider setup commands", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
       const runtime = Atom.runtime(
         Layer.merge(
-          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
-            run: (_environmentId, effect) =>
-              Effect.provideService(
-                effect,
-                EnvironmentSupervisor.EnvironmentSupervisor,
-                supervisor,
-              ),
-          } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+          Layer.succeed(
+            EnvironmentRegistry.EnvironmentRegistry,
+            partialFake<EnvironmentRegistry.EnvironmentRegistry["Service"]>({
+              run: (_environmentId, effect) =>
+                Effect.provideService(
+                  effect,
+                  EnvironmentSupervisor.EnvironmentSupervisor,
+                  supervisor,
+                ),
+            }),
+          ),
           Layer.succeed(
             Persistence.EnvironmentCacheStore,
-            {} as Persistence.EnvironmentCacheStore["Service"],
+            partialFake<Persistence.EnvironmentCacheStore["Service"]>({}),
           ),
         ),
       );
+
       const atoms = createServerEnvironmentAtoms(runtime, {
         initialConfigValueAtom: () => Atom.make(CONFIG),
       });
+
       const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
         Effect.sync(() => registry.dispose()),
       );
@@ -1891,6 +2119,7 @@ describe("provider setup commands", () => {
         }),
         Effect.forkChild,
       );
+
       yield* TestClock.adjust(Duration.seconds(1));
       expect(yield* Fiber.join(saved)).toBe(true);
     }),
@@ -1906,16 +2135,19 @@ describe("resource telemetry history", () => {
     ([atomKey, method]) =>
       Effect.gen(function* () {
         vi.useFakeTimers();
+
         try {
           yield* Effect.scoped(
             Effect.gen(function* () {
               let reads = 0;
-              const client = {
+
+              const client = fakeRpcClient({
                 [method]: () =>
                   Effect.sync(() => ({
                     retainedSampleCount: reads++,
                   })),
-              } as unknown as WsRpcProtocolClient;
+              });
+
               const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
                 target: TARGET,
                 state: yield* SubscriptionRef.make<SupervisorConnectionState>({
@@ -1928,51 +2160,66 @@ describe("resource telemetry history", () => {
                 disconnect: Effect.void,
                 retryNow: Effect.void,
               });
-              const environments = EnvironmentRegistry.EnvironmentRegistry.of({
-                run: (_id, effect) =>
-                  Effect.provideService(
-                    effect,
-                    EnvironmentSupervisor.EnvironmentSupervisor,
-                    supervisor,
-                  ),
-                followStream: (_id, stream) =>
-                  Stream.provideService(
-                    stream,
-                    EnvironmentSupervisor.EnvironmentSupervisor,
-                    supervisor,
-                  ),
-              } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+              const environments = EnvironmentRegistry.EnvironmentRegistry.of(
+                partialFake<EnvironmentRegistry.EnvironmentRegistry["Service"]>({
+                  run: (_id, effect) =>
+                    Effect.provideService(
+                      effect,
+                      EnvironmentSupervisor.EnvironmentSupervisor,
+                      supervisor,
+                    ),
+                  followStream: (_id, stream) =>
+                    Stream.provideService(
+                      stream,
+                      EnvironmentSupervisor.EnvironmentSupervisor,
+                      supervisor,
+                    ),
+                }),
+              );
+
               const runtime = Atom.runtime(
                 Layer.merge(
                   Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
-                  Layer.succeed(Persistence.EnvironmentCacheStore, {
-                    loadServerConfig: () => Effect.succeedNone,
-                  } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+                  Layer.succeed(
+                    Persistence.EnvironmentCacheStore,
+                    partialFake<Persistence.EnvironmentCacheStore["Service"]>({
+                      loadServerConfig: () => Effect.succeedNone,
+                    }),
+                  ),
                 ),
               );
+
               const atoms = createServerEnvironmentAtoms(runtime, {
                 initialConfigValueAtom: () => Atom.make(CONFIG),
               });
+
               const registry = yield* Effect.acquireRelease(
                 Effect.sync(AtomRegistry.make),
                 (value) => Effect.sync(() => value.dispose()),
               );
+
               const history: Atom.Atom<
                 AsyncResult.AsyncResult<{ readonly retainedSampleCount: number }, Error>
               > = atoms[atomKey]({
                 environmentId: TARGET.environmentId,
                 input: { windowMs: 900_000, bucketMs: 30_000 },
               });
+
               const unmount = registry.mount(history);
+
               const initial = yield* AtomRegistry.getResult(registry, history, {
                 suspendOnWaiting: true,
               });
+
               expect(initial.retainedSampleCount).toBe(0);
               yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5_000));
               expect(reads).toBe(2);
+
               const updated = yield* AtomRegistry.getResult(registry, history, {
                 suspendOnWaiting: true,
               });
+
               expect(updated.retainedSampleCount).toBe(1);
               unmount();
               yield* Effect.promise(() => vi.advanceTimersByTimeAsync(10_000));

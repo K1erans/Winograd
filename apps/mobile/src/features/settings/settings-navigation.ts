@@ -49,10 +49,14 @@ export function restoreSettingsLinkState(
   const routes = [...state.routes];
   const list = routes.findIndex((route) => route.name === "Settings");
   const first = routes.findIndex((route) => isSettingsRoute(route.name));
+
   if (first < 0) return state;
+
   if (list < 0) routes.splice(first, 0, { name: "Settings" });
   const top = routes.at(-1);
+
   if (page && top?.name === "Settings") routes.push({ name: page });
+
   return routes.length === state.routes.length
     ? state
     : { ...state, index: routes.length - 1, routes };
@@ -73,21 +77,24 @@ type RouteLike = { readonly name: string; readonly key?: string; readonly params
 export function settingsNavigationState<State extends { readonly routes: readonly RouteLike[] }>(
   state: State,
   page: SettingsPageName | undefined,
-  params?: object,
+  params?: RouteLike["params"],
   key?: string,
 ) {
   const home = state.routes.find((route) => route.name === "Home") ?? { name: "Home" };
   const list = state.routes.find((route) => route.name === "Settings") ?? { name: "Settings" };
+
   const current = page
     ? state.routes.find(
         (route) => route.name === page && JSON.stringify(route.params) === JSON.stringify(params),
       )
     : undefined;
+
   const routes = [
     home,
     list,
     ...(page ? [current ?? (key ? { key, name: page, params } : { name: page, params })] : []),
   ];
+
   return { ...state, index: routes.length - 1, routes };
 }
 
@@ -100,8 +107,12 @@ export function settingsLinkAction(
   current: NavigationState | undefined,
 ) {
   const top = link.routes.at(-1);
+
   if (!current || !top || top.state || !isSettingsRoute(top.name)) return undefined;
+  // SAFETY: isSettingsRoute admitted this linked route name, and the linking config only
+  // produces root route names.
   const page = top.name === "Settings" ? undefined : (top.name as SettingsPageName);
+
   return {
     type: "RESET" as const,
     payload: settingsNavigationState(current, page, top.params),
@@ -129,6 +140,7 @@ export function leaveSettingsPage(
 ) {
   const state = rootStackState(navigation);
   const below = state?.routes[state.index - 1];
+
   if (state && columns && below?.name === "Settings") {
     dispatchRootStackReset(navigation, state, settingsNavigationState(state, fallback));
   } else {

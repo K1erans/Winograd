@@ -12,6 +12,7 @@ import { readPreviewStreamAccess } from "~/state/previewStream";
 import { readPreparedConnection } from "~/state/session";
 import { previewStateAtom, type ThreadPreviewState } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { Predicate } from "effect";
 
 interface WebKitVideo {
   webkitSetPresentationMode?: (mode: string) => void;
@@ -33,6 +34,7 @@ const emit = () => {
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
+
   return () => listeners.delete(listener);
 };
 
@@ -41,11 +43,15 @@ export const serverPictureInPictureKey = (threadId: string, tabId: string) =>
 
 export function supportsServerPictureInPicture(): boolean {
   if (typeof document === "undefined") return false;
-  if (typeof HTMLCanvasElement.prototype.captureStream !== "function") return false;
+
+  if (!Predicate.isFunction(HTMLCanvasElement.prototype.captureStream)) return false;
+  // SAFETY: WebKit's presentation-mode members are optional, so a probe of the prototype reads
+  // undefined where they are missing.
   const video = HTMLVideoElement.prototype as HTMLVideoElement & WebKitVideo;
+
   return (
-    (document.pictureInPictureEnabled && typeof video.requestPictureInPicture === "function") ||
-    typeof video.webkitSetPresentationMode === "function"
+    (document.pictureInPictureEnabled && Predicate.isFunction(video.requestPictureInPicture)) ||
+    Predicate.isFunction(video.webkitSetPresentationMode)
   );
 }
 
@@ -79,8 +85,10 @@ export async function openServerPictureInPicture(input: {
   canvas.height = seed?.height ?? 400;
   // The capture emits a frame per draw, so the seed is drawn after it starts.
   const stream = canvas.captureStream();
+
   if (seed) context?.drawImage(seed, 0, 0);
   else context?.fillRect(0, 0, canvas.width, canvas.height);
+  // SAFETY: WebKit's presentation-mode members are optional, so other engines read undefined.
   const video = document.createElement("video") as HTMLVideoElement & WebKitVideo;
   video.muted = true;
   video.playsInline = true;
@@ -96,16 +104,22 @@ export async function openServerPictureInPicture(input: {
   let refusals = 0;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let stopWatchingPreview = () => {};
+
   const onLeave = () => {
     if (active === current) closeServerPictureInPicture();
   };
+
   const connect = async (refresh: boolean) => {
     const access = await readPreviewStreamAccess(input.environmentId, refresh);
+
     if (stopped) return;
+
     if (!access) {
       closeServerPictureInPicture();
+
       return;
     }
+
     client = createPreviewStreamClient(
       {
         access,
@@ -124,10 +138,13 @@ export async function openServerPictureInPicture(input: {
         onConnectedChange: () => undefined,
         onUnauthorized: () => {
           if (stopped) return;
+
           if (refusals >= 5) {
             onLeave();
+
             return;
           }
+
           retryTimer = setTimeout(() => void connect(true), 1_000 * 2 ** refusals++);
         },
         onGone: onLeave,
@@ -138,37 +155,44 @@ export async function openServerPictureInPicture(input: {
   const onPresentationMode = () => {
     if (video.webkitPresentationMode !== "picture-in-picture") onLeave();
   };
+
   const current: ActivePictureInPicture = {
     key: serverPictureInPictureKey(input.threadId, input.tabId),
     stop: () => {
       stopped = true;
       stopWatchingPreview();
+
       if (retryTimer !== null) clearTimeout(retryTimer);
       client?.stop();
       painter.stop();
       video.removeEventListener("leavepictureinpicture", onLeave);
       video.removeEventListener("webkitpresentationmodechanged", onPresentationMode);
+
       if (document.pictureInPictureElement === video) {
         void document.exitPictureInPicture().catch(() => undefined);
       } else if (video.webkitPresentationMode === "picture-in-picture") {
         video.webkitSetPresentationMode?.("inline");
       }
+
       for (const track of stream.getTracks()) track.stop();
       video.srcObject = null;
       video.remove();
     },
   };
+
   active = current;
   emit();
 
   try {
     await video.play();
+
     if (video.readyState < HTMLMediaElement.HAVE_METADATA) {
       await new Promise((resolve) =>
         video.addEventListener("loadedmetadata", resolve, { once: true }),
       );
     }
-    if (document.pictureInPictureEnabled && typeof video.requestPictureInPicture === "function") {
+
+    if (document.pictureInPictureEnabled && Predicate.isFunction(video.requestPictureInPicture)) {
       video.addEventListener("leavepictureinpicture", onLeave);
       await video.requestPictureInPicture();
     } else {
@@ -180,10 +204,13 @@ export async function openServerPictureInPicture(input: {
     onLeave();
     throw error;
   }
+
   if (active === current) {
     const atom = previewStateAtom(scopedThreadKey(input));
+
     const closeForPdf = (state: ThreadPreviewState) => {
       const navigation = state.sessions[input.tabId]?.navStatus;
+
       if (
         navigation?._tag === "Success" &&
         // The base the client loads asset PDFs through now; a connection can change route.
@@ -195,9 +222,11 @@ export async function openServerPictureInPicture(input: {
         onLeave();
       }
     };
+
     // PDFs render in the client and cannot appear in the server's video stream.
     stopWatchingPreview = appAtomRegistry.subscribe(atom, closeForPdf);
     closeForPdf(appAtomRegistry.get(atom));
+
     if (active === current) void connect(false);
   }
 }

@@ -144,6 +144,7 @@ const make = Effect.gen(function* () {
       yield* Effect.gen(function* () {
         const updatedAt = DateTime.formatIso(yield* DateTime.now);
         const registration = input.registration;
+
         const [current] = yield* db
           .select({
             activityPushToken: relayLiveActivities.activityPushToken,
@@ -156,6 +157,7 @@ const make = Effect.gen(function* () {
               eq(relayLiveActivities.deviceId, registration.deviceId),
             ),
           );
+
         // Foreground token refresh must retain the original arming time or grace can swallow an owed end event.
         const armedAt =
           (current?.activityPushToken === registration.activityPushToken
@@ -379,6 +381,7 @@ const make = Effect.gen(function* () {
                   eq(relayMobileDevices.deviceId, input.deviceId),
                 ),
               );
+
             return;
           }
 

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import type * as Schema from "effect/Schema";
 import {
   appendDeviceEventLog,
   DEVICE_EVENT_LOG_LIMIT,
@@ -11,6 +12,7 @@ describe("foreground app events", () => {
 
   it("clears the last app when it exits and ignores malformed events", () => {
     let source: FakeEventSource;
+
     class FakeEventSource {
       onmessage: ((event: { data: string }) => void) | null = null;
       addEventListener(_type: string, listener: (event: { data: string }) => void) {
@@ -21,8 +23,10 @@ describe("foreground app events", () => {
         source = this;
       }
     }
+
     vi.stubGlobal("EventSource", FakeEventSource);
     const onChange = vi.fn();
+
     const stop = subscribeDeviceForeground(
       {
         platform: "ios",
@@ -31,7 +35,8 @@ describe("foreground app events", () => {
       },
       onChange,
     );
-    const emit = (data: unknown) => source.onmessage?.({ data: JSON.stringify(data) });
+
+    const emit = (data: Schema.Json) => source.onmessage?.({ data: JSON.stringify(data) });
     emit({ bundleId: "com.example.app", pid: 123 });
     emit({ bundleId: null });
     emit({ bundleId: "com.example.other" });

@@ -44,6 +44,7 @@ describe("recallableComposerPrompt", () => {
   it("preserves a malformed annotation containing a nested opening tag", () => {
     const text =
       "Prompt\n<preview_annotation>\nouter literal\n<preview_annotation>\ninner\n</preview_annotation>";
+
     expect(recallableComposerPrompt(text)).toBe(text);
   });
   it("does not strip a terminal label embedded in ordinary prose", () => {
@@ -56,6 +57,7 @@ describe("recallableComposerPrompt", () => {
   it("strips legacy send-time context blocks and the ultrathink prefix", () => {
     const sent =
       "Ultrathink:\nInvestigate this\n\n<terminal_context>\n- Terminal 1 lines 12-13:\n  12 | git status\n  13 | On branch main\n</terminal_context>\n\n<element_context>\n- <button>:\n  url: https://example.com\n</element_context>";
+
     expect(recallableComposerPrompt(sent)).toBe("Investigate this");
   });
 
@@ -72,6 +74,7 @@ describe("recallableComposerPrompt", () => {
   ])("removes only the matching legacy terminal label from %s", (typed, expected) => {
     const sent =
       typed + "\n\n<terminal_context>\n- Terminal 1 line 4:\n  4 | ls\n</terminal_context>";
+
     expect(recallableComposerPrompt(sent)).toBe(expected);
   });
 
@@ -86,6 +89,7 @@ describe("recallableComposerPrompt", () => {
   it("removes canonical references without restoring dangling chips", () => {
     const sent =
       "Look at [Terminal](t3-context://v1/terminal/term-1) please\n    indented  code\n![image](t3-context://v1/image/img-1)";
+
     expect(recallableComposerPrompt(sent)).toBe("Look at please\n    indented  code");
     expect(recallableComposerPrompt("![image](t3-context://v1/image/img-1)")).toBe("");
   });
@@ -99,6 +103,7 @@ describe("buildComposerPromptHistoryEntries", () => {
       { id: "m3", role: "user", text: "other" },
       { id: "m4", role: "user", text: "same" },
     ]);
+
     expect(collapsed.map(({ id, prompt }) => ({ id, prompt }))).toEqual([
       { id: "m2", prompt: "same" },
       { id: "m3", prompt: "other" },
@@ -108,17 +113,21 @@ describe("buildComposerPromptHistoryEntries", () => {
 
   it("keeps thread and machine mentions with the records the draft needs to resolve them", () => {
     const environmentId = EnvironmentId.make("env-1");
+
     const thread = threadContextRecord(
       { environmentId, threadId: ThreadId.make("thread-1") },
       "Correct invoice charge categories",
     );
+
     const unmentioned = threadContextRecord(
       { environmentId, threadId: ThreadId.make("thread-2") },
       "Removed before send",
     );
+
     const machine = environmentContextRecord(environmentId, "Build box");
     const threadChip = formatComposerContextReference(thread);
     const machineChip = formatComposerContextReference(machine);
+
     const [entry] = buildComposerPromptHistoryEntries([
       {
         id: "m1",
@@ -127,17 +136,20 @@ describe("buildComposerPromptHistoryEntries", () => {
         context: { version: 1, records: [thread, unmentioned, machine] },
       },
     ]);
+
     expect(entry).toEqual({
       id: "m1",
       prompt: `Agent in ${threadChip} finished on ${machineChip}. See`,
       mentions: { threadContexts: [thread], environmentContexts: [machine] },
     });
+
     const recalled = stepComposerPromptHistory({
       direction: "backward",
       entries: [entry!],
       position: null,
       currentPrompt: "",
     });
+
     expect(recalled?.mentions).toEqual({
       threadContexts: [thread],
       environmentContexts: [machine],
@@ -156,6 +168,7 @@ describe("buildComposerPromptHistoryEntries", () => {
       { id: "m3", role: "user", text: "from agent", createdBy: "agent", creationSource: "mcp" },
       { id: "m4", role: "user", text: "from server", createdBy: "agent", creationSource: "server" },
     ]);
+
     expect(typed.map((entry) => entry.id)).toEqual(["m1"]);
   });
 });
@@ -194,19 +207,23 @@ describe("stepComposerPromptHistory", () => {
       { id: "m2", role: "user", text: "B" },
       { id: "m3", role: "user", text: "A" },
     ]);
+
     const older = stepComposerPromptHistory({
       direction: "backward",
       entries: grown,
       position: { entryId: "m1", recalled: "A" },
       currentPrompt: "A",
     });
+
     expect(older?.prompt).toBe("zeroth");
+
     const missing = stepComposerPromptHistory({
       direction: "forward",
       entries: grown,
       position: { entryId: "gone", recalled: "not sent" },
       currentPrompt: "not sent",
     });
+
     expect(missing).toBeNull();
   });
 
@@ -215,12 +232,14 @@ describe("stepComposerPromptHistory", () => {
       { id: "m1", role: "user", text: "first" },
       { id: "m3", role: "user", text: "A" },
     ]);
+
     const step = stepComposerPromptHistory({
       direction: "backward",
       entries: collapsed,
       position: { entryId: "m2", recalled: "A" },
       currentPrompt: "A",
     });
+
     expect(step?.prompt).toBe("first");
   });
 });

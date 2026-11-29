@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { Command } from "effect/cli";
 import { HttpClient, HttpClientError, HttpClientResponse, UrlParams } from "effect/http";
@@ -17,6 +18,7 @@ import {
   notifyDiscordReleaseCommand,
   postDiscordWebhook,
 } from "./notify-discord-release.ts";
+import { Predicate } from "effect";
 
 const latestAnnouncement = {
   target: "latest",
@@ -27,12 +29,14 @@ const latestAnnouncement = {
   releaseUrl: new URL("https://github.com/pingdotgg/t3code/releases/tag/v1.2.3"),
   timestamp: "2026-05-01T01:41:00.000Z",
 } as const;
+
 const nightlyAnnouncement = { ...latestAnnouncement, target: "prerelease" } as const;
 const webhookUrl = new URL("https://discord.com/api/webhooks/123456/test-secret-token");
 const intro = "A new Winograd prerelease is available for nightly testers.";
 const notes = `## What's Changed\n* Fix remote reconnection by @contributor in https://github.com/pingdotgg/t3code/pull/10\n* Improve thread search in https://github.com/pingdotgg/t3code/pull/11\n\n**Full Changelog**: https://github.com/pingdotgg/t3code/compare/v1.2.2...v1.2.3`;
 const formattedNotes = `## What's Changed\n* [Fix remote reconnection](https://github.com/pingdotgg/t3code/pull/10) by [@contributor](https://github.com/contributor)\n* [Improve thread search](https://github.com/pingdotgg/t3code/pull/11)\n\n[Full Changelog](https://github.com/pingdotgg/t3code/compare/v1.2.2...v1.2.3)`;
 const runCli = Command.runWith(notifyDiscordReleaseCommand, { version: "0.0.0" });
+
 const cliArgs = (target: "latest" | "prerelease") => [
   target,
   "--role-id",
@@ -46,9 +50,11 @@ const cliArgs = (target: "latest" | "prerelease") => [
   "--release-url",
   latestAnnouncement.releaseUrl.href,
 ];
+
 const configLayer = ConfigProvider.layer(
   ConfigProvider.fromEnv({ env: { DISCORD_WEBHOOK_URL: webhookUrl.href } }),
 );
+
 const PayloadSchema = Schema.fromJsonString(
   Schema.Struct({
     content: Schema.String,
@@ -61,17 +67,23 @@ const PayloadSchema = Schema.fromJsonString(
     ),
   }),
 );
+
 const decodePayload = Schema.decodeUnknownSync(PayloadSchema);
+
 const payloadDescription = (payloads: ReturnType<typeof buildDiscordReleaseAnnouncement>) =>
   payloads.flatMap((payload) => payload.embeds.map((embed) => embed.description)).join("");
+
 const captureClient = (requests: string[], status = 204) =>
   Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) => {
       assert.deepStrictEqual(UrlParams.getAll(request.urlParams, "wait"), ["true"]);
       assert.equal(request.body._tag, "Uint8Array");
-      if (request.body._tag !== "Uint8Array") return Effect.die("Expected JSON request body");
+
+      if (!Predicate.isTagged(request.body, "Uint8Array"))
+        return Effect.die("Expected JSON request body");
       requests.push(new TextDecoder().decode(request.body.body));
+
       return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status })));
     }),
   );
@@ -81,12 +93,14 @@ function assertDiscordLimits(payloads: ReturnType<typeof buildDiscordReleaseAnno
     assert.ok(payload.content.length <= 2000);
     assert.equal(payload.embeds.length, 1);
     let total = 0;
+
     for (const embed of payload.embeds) {
       assert.ok(embed.title.length <= 256);
       assert.ok(embed.description.length <= 4096);
       assert.ok(embed.footer.text.length <= 2048);
       total += embed.title.length + embed.description.length + embed.footer.text.length;
     }
+
     assert.ok(total <= 6000);
   }
 }
@@ -116,6 +130,7 @@ it("keeps stable announcements short even when a long changelog is provided", ()
 it("links contributor profiles and escapes brackets in change titles and bot handles", () => {
   const releaseNotes =
     "* Fix [web] links by @octo-user in https://github.com/pingdotgg/t3code/pull/12\n* Bump dependencies by @dependabot[bot] in https://github.com/pingdotgg/t3code/pull/13";
+
   const payloads = buildDiscordReleaseAnnouncement({ ...nightlyAnnouncement, releaseNotes });
   assert.equal(
     payloadDescription(payloads),
@@ -126,6 +141,7 @@ it("links contributor profiles and escapes brackets in change titles and bot han
 it("preserves custom notes and links outside generated GitHub pull request entries", () => {
   const releaseNotes =
     "## Migration\n* Written by @someone in the docs\n* Commit https://github.com/pingdotgg/t3code/commit/abc123\n[Guide](https://example.com/guide)";
+
   assert.equal(
     payloadDescription(buildDiscordReleaseAnnouncement({ ...nightlyAnnouncement, releaseNotes })),
     `${intro}\n\n${releaseNotes}`,
@@ -160,22 +176,28 @@ it("splits long notes at line boundaries without dropping changes or the compari
       { length: 150 },
       (_, i) => `* Change ${i} in https://github.com/pingdotgg/t3code/pull/${i}\n`,
     ).join("") + notes;
+
   const payloads = buildDiscordReleaseAnnouncement({
     ...nightlyAnnouncement,
     releaseNotes: longNotes,
   });
+
   assert.ok(payloads.length > 2);
+
   const formattedChanges = Array.from(
     { length: 150 },
     (_, i) => `* [Change ${i}](https://github.com/pingdotgg/t3code/pull/${i})\n`,
   ).join("");
+
   assert.equal(payloadDescription(payloads), `${intro}\n\n${formattedChanges}${formattedNotes}`);
   assertDiscordLimits(payloads);
+
   for (const [index, payload] of payloads.entries()) {
     assert.deepStrictEqual(payload.allowed_mentions, {
       parse: [],
       roles: index === 0 ? [latestAnnouncement.roleId] : [],
     });
+
     if (index > 0) {
       assert.equal(payload.content, "");
       assert.equal(
@@ -183,6 +205,7 @@ it("splits long notes at line boundaries without dropping changes or the compari
         `Changelog continued (${index + 1}/${payloads.length})`,
       );
     }
+
     if (index < payloads.length - 1) assert.ok(payload.embeds[0]?.description.endsWith("\n"));
     assert.equal(payload.embeds[0]?.url, nightlyAnnouncement.releaseUrl.href);
   }
@@ -191,22 +214,27 @@ it("splits long notes at line boundaries without dropping changes or the compari
 it("handles oversized lines, words, and Unicode without losing or breaking characters", () => {
   const longNotes =
     "a".repeat(9000) + "\n" + "🦋".repeat(4500) + "\n" + "word ".repeat(2000).trim();
+
   const payloads = buildDiscordReleaseAnnouncement({
     ...nightlyAnnouncement,
     releaseNotes: longNotes,
   });
+
   assertDiscordLimits(payloads);
   assert.equal(payloadDescription(payloads), `${intro}\n\n${longNotes}`);
+
   for (const payload of payloads) assert.ok(payload.embeds[0]?.description.isWellFormed());
 });
 
 it("accepts exactly 4096 description characters and splits the next character", () => {
   const releaseNotes = "x".repeat(4096 - intro.length - 2);
   assert.equal(buildDiscordReleaseAnnouncement({ ...nightlyAnnouncement, releaseNotes }).length, 1);
+
   const longer = buildDiscordReleaseAnnouncement({
     ...nightlyAnnouncement,
     releaseNotes: releaseNotes + "x",
   });
+
   assert.equal(longer.length, 2);
   assert.equal(payloadDescription(longer), `${intro}\n\n${releaseNotes}x`);
   assertDiscordLimits(longer);
@@ -215,21 +243,25 @@ it("accepts exactly 4096 description characters and splits the next character", 
 it("suppresses everyone, here, user, and role mentions on every message", () => {
   const mentions = `@everyone @here <@123> <@!123> <@&456> <@&${nightlyAnnouncement.roleId}>`;
   const inert = mentions.replaceAll("@", "@\u200b");
+
   const payloads = buildDiscordReleaseAnnouncement({
     ...nightlyAnnouncement,
     releaseName: mentions,
     releaseNotes: `${mentions}\n`.repeat(100) + notes,
   });
+
   assert.ok(payloads.length > 1);
   assert.equal(
     payloadDescription(payloads),
     `${intro}\n\n${`${inert}\n`.repeat(100)}${formattedNotes}`,
   );
+
   for (const [index, payload] of payloads.entries()) {
     assert.deepStrictEqual(payload.allowed_mentions, {
       parse: [],
       roles: index === 0 ? [latestAnnouncement.roleId] : [],
     });
+
     if (index === 0) assert.equal(payload.embeds[0]?.title, inert);
     assert.ok(!payload.content.includes("@everyone"));
     assert.ok(!payload.content.includes("@here"));
@@ -256,6 +288,7 @@ it.effect("retains safe request context without leaking the webhook URL or neste
   Effect.gen(function* () {
     const payload = buildDiscordReleaseAnnouncement(latestAnnouncement)[0]!;
     const logs: string[] = [];
+
     const client = Layer.succeed(
       HttpClient.HttpClient,
       HttpClient.make((request) =>
@@ -269,6 +302,7 @@ it.effect("retains safe request context without leaking the webhook URL or neste
         ),
       ),
     );
+
     const error = yield* postDiscordWebhook(webhookUrl, payload, latestAnnouncement).pipe(
       Effect.tapCause(Effect.logError),
       Effect.provide([
@@ -281,7 +315,8 @@ it.effect("retains safe request context without leaking the webhook URL or neste
       ]),
       Effect.flip,
     );
-    if (error._tag !== "DiscordReleaseWebhookRequestError")
+
+    if (!Predicate.isTagged(error, "DiscordReleaseWebhookRequestError"))
       assert.fail(`Unexpected error: ${error._tag}`);
     assert.equal(error.reason, "EncodeError");
     assert.equal(error.target, "latest");
@@ -307,12 +342,14 @@ it.effect(
           ),
         ),
       );
+
       const error = yield* postDiscordWebhook(
         webhookUrl,
         buildDiscordReleaseAnnouncement(latestAnnouncement)[0]!,
         latestAnnouncement,
       ).pipe(Effect.provide(client), Effect.flip);
-      if (error._tag !== "DiscordReleaseWebhookResponseError")
+
+      if (!Predicate.isTagged(error, "DiscordReleaseWebhookResponseError"))
         assert.fail(`Unexpected error: ${error._tag}`);
       assert.equal(error.status, 400);
       assert.equal(error.tag, latestAnnouncement.tag);
@@ -325,6 +362,7 @@ function workflowRun(workflow: string, stepName: string) {
   assert.ok(step, `Missing workflow step: ${stepName}`);
   const run = step.split("        run: |\n")[1];
   assert.ok(run, `Missing run block: ${stepName}`);
+
   return run
     .split("\n")
     .map((line) => line.replace(/^          /, ""))
@@ -338,19 +376,24 @@ it.layer(NodeServices.layer)("Discord release CLI and workflow", (it) => {
       const path = yield* Path.Path;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const temp = yield* fs.makeTempDirectoryScoped({ prefix: "discord release " });
+
       const workflow = yield* fs.readFileString(
         yield* path.fromFileUrl(new URL("../.github/workflows/release.yml", import.meta.url)),
       );
+
       const publishedNotes =
         Array.from({ length: 50 }, () => notes).join("\n\n") +
         '\n* Literal $(touch "$RUNNER_TEMP/executed") and `touch "$RUNNER_TEMP/executed"`';
+
       const read = workflowRun(workflow, "Read published release notes");
+
       const shellEnv = {
         RUNNER_TEMP: temp,
         RELEASE_TAG: nightlyAnnouncement.tag,
         RELEASE_CHANNEL: "nightly",
         FIXTURE_NOTES: publishedNotes,
       };
+
       const readStatus = yield* spawner.exitCode(
         ChildProcess.make(
           "bash",
@@ -362,21 +405,26 @@ it.layer(NodeServices.layer)("Discord release CLI and workflow", (it) => {
           { env: shellEnv },
         ),
       );
+
       assert.equal(readStatus, 0);
       assert.equal(yield* fs.readFileString(`${temp}/discord-release-notes.md`), publishedNotes);
-      const replacements: Record<string, string> = {
-        "needs.preflight.outputs.release_name": latestAnnouncement.releaseName,
-        "needs.preflight.outputs.version": latestAnnouncement.version,
-        "needs.preflight.outputs.tag": latestAnnouncement.tag,
-        "github.repository": "pingdotgg/t3code",
-      };
+
+      const replacements = new Map([
+        ["needs.preflight.outputs.release_name", latestAnnouncement.releaseName],
+        ["needs.preflight.outputs.version", latestAnnouncement.version],
+        ["needs.preflight.outputs.tag", latestAnnouncement.tag],
+        ["github.repository", "pingdotgg/t3code"],
+      ]);
+
       const announce = workflowRun(workflow, "Announce prerelease on Discord").replace(
         /\$\{\{ (.*?) \}\}/g,
         (_, key: string) => {
-          assert.ok(replacements[key], `Unexpected expression: ${key}`);
-          return replacements[key]!;
+          assert.ok(replacements.get(key), `Unexpected expression: ${key}`);
+
+          return replacements.get(key)!;
         },
       );
+
       const announceStatus = yield* spawner.exitCode(
         ChildProcess.make(
           "bash",
@@ -384,6 +432,7 @@ it.layer(NodeServices.layer)("Discord release CLI and workflow", (it) => {
           { env: { RUNNER_TEMP: temp, DISCORD_MENTION_ROLE_ID: latestAnnouncement.roleId } },
         ),
       );
+
       assert.equal(announceStatus, 0);
       const args = (yield* fs.readFileString(`${temp}/args`)).split("\0").slice(1, -1);
       const requests: string[] = [];
@@ -394,6 +443,7 @@ it.layer(NodeServices.layer)("Discord release CLI and workflow", (it) => {
         payloads.flatMap((payload) => payload.embeds.map((embed) => embed.description)).join(""),
         `${intro}\n\n${Array.from({ length: 50 }, () => formattedNotes).join("\n\n")}\n* Literal $(touch "$RUNNER_TEMP/executed") and \`touch "$RUNNER_TEMP/executed"\``,
       );
+
       for (const [index, payload] of payloads.entries())
         assert.deepStrictEqual(payload.allowed_mentions, {
           parse: [],
@@ -453,11 +503,13 @@ it.layer(NodeServices.layer)("Discord release CLI and workflow", (it) => {
   it.effect("fails before sending when the requested nightly notes file cannot be read", () =>
     Effect.gen(function* () {
       const requests: string[] = [];
+
       const result = yield* runCli([
         ...cliArgs("prerelease"),
         "--release-notes-file",
         "/missing-nightly-notes.md",
       ]).pipe(Effect.provide([configLayer, captureClient(requests)]), Effect.result);
+
       assert.equal(result._tag, "Failure");
       assert.deepStrictEqual(requests, []);
     }),
@@ -470,10 +522,12 @@ it.layer(NodeServices.layer)("Discord release CLI and workflow", (it) => {
       const file = `${temp}/notes.md`;
       yield* fs.writeFileString(file, notes.repeat(100));
       const requests: string[] = [];
+
       const result = yield* runCli([...cliArgs("prerelease"), "--release-notes-file", file]).pipe(
         Effect.provide([configLayer, captureClient(requests, 400)]),
         Effect.result,
       );
+
       assert.equal(result._tag, "Failure");
       assert.equal(requests.length, 1);
     }),
@@ -482,6 +536,7 @@ it.layer(NodeServices.layer)("Discord release CLI and workflow", (it) => {
   it.effect("does not expose an invalid webhook secret in configuration errors", () =>
     Effect.gen(function* () {
       const requests: string[] = [];
+
       const result = yield* runCli(cliArgs("latest")).pipe(
         Effect.provide([
           ConfigProvider.layer(
@@ -491,8 +546,10 @@ it.layer(NodeServices.layer)("Discord release CLI and workflow", (it) => {
         ]),
         Effect.result,
       );
-      assert.equal(result._tag, "Failure");
-      if (result._tag === "Failure")
+
+      assert.isTrue(Result.isFailure(result));
+
+      if (Result.isFailure(result))
         assert.ok(!Cause.pretty(Cause.fail(result.failure)).includes("test-secret-token"));
       assert.deepStrictEqual(requests, []);
     }),

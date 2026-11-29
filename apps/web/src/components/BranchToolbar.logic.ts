@@ -15,17 +15,19 @@ import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { m, type MessageResolver } from "../i18n/messages";
 import { deriveCanInterruptRunningThread } from "../session-logic";
+
 export { deriveLocalBranchNameFromRemoteRef, sanitizeNewRefName } from "@t3tools/shared/git";
 
 const isGitCommandError = Schema.is(GitCommandError);
 
 // A toast clamps to a few lines, so Git failures show their sanitized detail
 // rather than the message's operation and cwd prefix.
-export function toBranchActionErrorMessage(error: unknown): string {
-  if (isGitCommandError(error)) {
-    return error.reason === undefined ? error.detail : `${error.detail} (${error.reason})`;
+export function toBranchActionErrorMessage(cause: unknown): string {
+  if (isGitCommandError(cause)) {
+    return cause.reason === undefined ? cause.detail : `${cause.detail} (${cause.reason})`;
   }
-  return thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
+
+  return thrownErrorMessage(cause, m) ?? m(msg("An error occurred."));
 }
 
 export interface EnvironmentOption {
@@ -41,12 +43,14 @@ export const ADD_TO_MACHINE_LABEL_CLASS =
   "flex min-w-0 items-center gap-1.5 opacity-55 in-data-highlighted:opacity-100 in-data-popup-open:opacity-100";
 
 export const EnvMode = Schema.Literals(["local", "worktree"]);
+
 export type EnvMode = typeof EnvMode.Type;
 
 const GENERIC_LOCAL_ENVIRONMENT_LABELS = new Set(["local", "local environment"]);
 
 function normalizeDisplayLabel(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
+
   return trimmed && trimmed.length > 0 ? trimmed : null;
 }
 
@@ -65,8 +69,10 @@ export function resolveEnvironmentOptionLabel(
   if (input.isPrimary) {
     const preferredLocalLabel = [runtimeLabel, savedLabel].find((label) => {
       if (!label) return false;
+
       return !GENERIC_LOCAL_ENVIRONMENT_LABELS.has(label.toLowerCase());
     });
+
     return preferredLocalLabel ?? resolve(msg("This device"));
   }
 
@@ -78,6 +84,7 @@ export function shouldShowEnvironmentIndicator(input: {
   canPickEnvironment: boolean;
 }): boolean {
   if (input.canPickEnvironment) return true;
+
   return input.activeEnvironment !== null && !input.activeEnvironment.isPrimary;
 }
 
@@ -145,6 +152,7 @@ export function resolveLockedWorkspaceLabel(
 ): string {
   if (activeWorktreePath)
     return activeWorktreePath.split(/[\\/]/).findLast(Boolean) ?? resolve(msg("Worktree"));
+
   return effectiveEnvMode === "worktree"
     ? resolveEnvModeLabel("worktree", resolve)
     : resolve(msg("Local checkout"));
@@ -165,6 +173,7 @@ export function resolvePreviousWorktreeSeed(input: {
   currentWorktreePath: string | null;
 }): PreviousWorktreeSeed | null {
   let latest: { branch: string | null; worktreePath: string; updatedAt: number } | null = null;
+
   for (const thread of input.threads) {
     if (
       !thread.worktreePath ||
@@ -173,10 +182,13 @@ export function resolvePreviousWorktreeSeed(input: {
     ) {
       continue;
     }
+
     const updatedAt = toSortableTimestamp(thread.updatedAt);
+
     if (updatedAt === null) {
       continue;
     }
+
     if (latest === null || updatedAt > latest.updatedAt) {
       latest = {
         branch: thread.branch,
@@ -185,6 +197,7 @@ export function resolvePreviousWorktreeSeed(input: {
       };
     }
   }
+
   return latest === null ? null : { branch: latest.branch, worktreePath: latest.worktreePath };
 }
 
@@ -204,12 +217,15 @@ export function resolveEffectiveEnvMode(input: {
   preparingWorktree?: boolean;
 }): EnvMode {
   const { activeWorktreePath, hasServerThread, draftThreadEnvMode, preparingWorktree } = input;
+
   if (!hasServerThread) {
     if (activeWorktreePath) {
       return "local";
     }
+
     return draftThreadEnvMode === "worktree" ? "worktree" : "local";
   }
+
   return activeWorktreePath || preparingWorktree ? "worktree" : "local";
 }
 
@@ -219,12 +235,15 @@ export function resolveDraftEnvModeAfterBranchChange(input: {
   effectiveEnvMode: EnvMode;
 }): EnvMode {
   const { nextWorktreePath, currentWorktreePath, effectiveEnvMode } = input;
+
   if (nextWorktreePath) {
     return "worktree";
   }
+
   if (effectiveEnvMode === "worktree" && !currentWorktreePath) {
     return "worktree";
   }
+
   return "local";
 }
 
@@ -235,9 +254,11 @@ export function resolveBranchToolbarValue(input: {
   currentGitBranch: string | null;
 }): string | null {
   const { envMode, activeWorktreePath, activeThreadBranch, currentGitBranch } = input;
+
   if (envMode === "worktree" && !activeWorktreePath) {
     return activeThreadBranch ?? currentGitBranch;
   }
+
   return currentGitBranch ?? activeThreadBranch;
 }
 
@@ -298,15 +319,18 @@ export function resolveBranchTriggerLabel(
     resolvedActiveBranchIsRemote,
     startFromOrigin,
   } = input;
+
   if (!resolvedActiveBranch) {
     return resolve(msg("Select ref"));
   }
+
   if (effectiveEnvMode === "worktree" && !activeWorktreePath) {
     // Only the server can determine a local branch's configured remote.
     return startFromOrigin && resolvedActiveBranchIsRemote === false
       ? resolve(msg("From {branch} (remote)", { branch: resolvedActiveBranch }))
       : resolve(msg("From {branch}", { branch: resolvedActiveBranch }));
   }
+
   return resolvedActiveBranch;
 }
 
@@ -324,12 +348,15 @@ export function resolveLocalCheckoutBranchMismatch(input: {
   currentGitBranch: string | null;
 }): { threadBranch: string; currentBranch: string } | null {
   const { effectiveEnvMode, activeWorktreePath, activeThreadBranch, currentGitBranch } = input;
+
   if (effectiveEnvMode !== "local" || activeWorktreePath !== null) {
     return null;
   }
+
   if (!activeThreadBranch || !currentGitBranch || activeThreadBranch === currentGitBranch) {
     return null;
   }
+
   return { threadBranch: activeThreadBranch, currentBranch: currentGitBranch };
 }
 
@@ -344,7 +371,15 @@ export function resolveConfirmedSelectedRef(
   const checkedOut =
     freshRead?.refs.some((ref) => ref.name === listedRef.name && !ref.isRemote && ref.current) ??
     false;
+
   return checkedOut ? listedRef : { ...listedRef, worktreePath: null };
+}
+
+interface BranchSelectionTarget {
+  checkoutCwd: string;
+  nextWorktreePath: string | null;
+  reuseExistingWorktree: boolean;
+  staysInActiveCheckout: boolean;
 }
 
 export function resolveBranchSelectionTarget(input: {
@@ -352,12 +387,7 @@ export function resolveBranchSelectionTarget(input: {
   activeProjectCheckoutRoot?: string | undefined;
   activeWorktreePath: string | null;
   refName: Pick<VcsRef, "isDefault" | "worktreePath">;
-}): {
-  checkoutCwd: string;
-  nextWorktreePath: string | null;
-  reuseExistingWorktree: boolean;
-  staysInActiveCheckout: boolean;
-} {
+}): BranchSelectionTarget {
   const { activeProjectCwd, activeWorktreePath, refName } = input;
 
   if (refName.worktreePath) {
@@ -366,7 +396,9 @@ export function resolveBranchSelectionTarget(input: {
       input.activeProjectCheckoutRoot === undefined
         ? workspaceRelativeFilePath(activeProjectCwd, refName.worktreePath) !== null
         : workspaceRelativeFilePath(input.activeProjectCheckoutRoot, refName.worktreePath) === ".";
+
     const nextWorktreePath = isProjectCheckout ? null : refName.worktreePath;
+
     return {
       checkoutCwd: refName.worktreePath,
       nextWorktreePath,
@@ -419,11 +451,13 @@ export function shouldIncludeBranchPickerItem(input: {
   }
 
   const lowerItemValue = itemValue.toLowerCase();
+
   if (lowerItemValue.includes(normalizedQuery)) {
     return true;
   }
 
   const sanitizedQuery = sanitizeNewRefName(normalizedQuery);
+
   return (
     sanitizedQuery.length > 0 &&
     sanitizedQuery !== normalizedQuery &&

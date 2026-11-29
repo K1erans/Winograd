@@ -51,11 +51,14 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
   const gt = useGT();
   const m = useMessages();
   const composerFloatingLayerProps = useComposerMenuProps();
+
   const shortcutLabel = shortcutLabelForCommand(
     useAtomValue(primaryServerKeybindingsAtom),
     "composer.workspace",
   );
+
   const showPreviousWorktree = Boolean(previousWorktreeLabel && onUsePreviousWorktree);
+
   const envModeItems = [
     {
       value: "local",
@@ -114,8 +117,11 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
       onValueChange={(value: string | null) => {
         if (value === PREVIOUS_WORKTREE_SELECT_VALUE) {
           onUsePreviousWorktree?.();
+
           return;
         }
+
+        // SAFETY: envModeItems' remaining values are all EnvMode literals.
         onEnvModeChange(value as EnvMode);
       }}
       items={envModeItems}

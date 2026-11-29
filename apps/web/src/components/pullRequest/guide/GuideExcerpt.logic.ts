@@ -21,10 +21,13 @@ export function excerptLoader(
   ) {
     return null;
   }
+
   return async () => {
     const loaded = await loadDiffFiles(file);
     const oldContents = excerptExpansionOldContents(loaded.newFile.contents, sliceRows);
+
     if (oldContents === null) return loaded;
+
     return {
       newFile: loaded.newFile,
       oldFile: {

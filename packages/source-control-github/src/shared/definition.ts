@@ -20,6 +20,7 @@ import { icon } from "./icon.ts";
 import { gitHubReferenceAutolinks } from "./referenceAutolinks.ts";
 
 const CHECKOUT_COMMAND = /^gh\s+pr\s+checkout\s+(.+)$/i;
+
 const CHANGE_REQUEST_REFERENCE =
   /^https?:\/\/[^/?#\s]+\/[^/\s]+\/[^/\s]+\/pull\/(\d+)(?:[/?#].*)?$/i;
 
@@ -34,11 +35,13 @@ const KIND = SourceControlProviderKind.make("github");
 
 function isGitHubHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
+
   return host === "github.com" || host.endsWith(".ghe.com") || host.split(".").includes("github");
 }
 
 function isRepositoryPath(repository: string): boolean {
   const segments = repository.split("/");
+
   return (
     segments.length === 2 &&
     // GitHub owner and repository names are only these characters, so nothing here can
@@ -56,6 +59,7 @@ export const APP_SIGN_IN: SourceControlAppSignIn = {
 };
 
 export const settings = makeProviderSettingsSchema(hostCredentialSettingsFields);
+
 export type GitHubSettings = typeof settings.Type;
 
 export const definition = defineSourceControl({
@@ -87,8 +91,11 @@ export const definition = defineSourceControl({
   defaultCloneTransport: "https",
   changeRequestUrl: ({ host, repository, number, remoteUrl, webUrl }) => {
     if (!Number.isSafeInteger(number) || number < 1) return null;
+
     if (webUrl) return changeRequestUrlBelow(webUrl, `pull/${number}`);
+
     if (!isRepositoryPath(repository)) return null;
+
     try {
       return new URL(`/${repository}/pull/${number}`, remoteWebOrigin(host, remoteUrl)).toString();
     } catch {
@@ -110,9 +117,11 @@ export const definition = defineSourceControl({
   // GitHub writes every bare reference through `/issues/`, including pull requests.
   changeRequestUrlFromReferenceAutolink: (url) => {
     const match = isGitHubHost(url.hostname) ? ISSUE_PATH.exec(url.pathname) : null;
+
     if (match?.[1] === undefined || match[2] === undefined) return null;
     const candidate = new URL(url);
     candidate.pathname = `/${match[1]}/pull/${match[2]}`;
+
     return candidate.toString();
   },
   changeRequestActions: new Set([

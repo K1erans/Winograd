@@ -8,6 +8,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function AboutVersionTitle() {
   const gt = useGT();
+
   const { copyToClipboard } = useCopyToClipboard<void>({
     target: {
       target: "version",

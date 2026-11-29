@@ -193,6 +193,8 @@ export function keybindingSearchAnchorId<Command extends KeybindingCommand>(comm
   return `keybinding-${command}` as const;
 }
 
+// SAFETY: search indexes source strings, which are plain text; returning each one unchanged is a
+// valid resolution for every MessageResolver call made here.
 const untranslated = ((message) => message) as MessageResolver;
 
 const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right) =>
@@ -201,14 +203,23 @@ const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right
   const defaultKeys = DEFAULT_KEYBINDINGS.filter((binding) => binding.command === command).map(
     (binding) => binding.key,
   );
-  return {
-    id: keybindingSearchAnchorId(command),
-    title: commandLabel(command, untranslated),
-    to: "/settings/keybindings" as const,
-    searchTerms: [command, ...defaultKeys],
-    secondary: true,
-    ...(defaultKeys.length === 0 ? { targetId: "keybindings" } : {}),
-  };
+
+  return defaultKeys.length === 0
+    ? {
+        id: keybindingSearchAnchorId(command),
+        title: commandLabel(command, untranslated),
+        to: "/settings/keybindings" as const,
+        searchTerms: [command, ...defaultKeys],
+        secondary: true,
+        targetId: "keybindings",
+      }
+    : {
+        id: keybindingSearchAnchorId(command),
+        title: commandLabel(command, untranslated),
+        to: "/settings/keybindings" as const,
+        searchTerms: [command, ...defaultKeys],
+        secondary: true,
+      };
 });
 
 export function sourceControlHostSettingsSearchId(kind: string) {
@@ -225,6 +236,7 @@ export function sourceControlHostSearchItems(
     if (!definition.settings) return [];
     const names = [definition.label, ...(definition.searchKeywords ?? [])].join(" ");
     const { credentials } = definition;
+
     return [
       {
         id: sourceControlHostSettingsSearchId(definition.kind),
@@ -248,6 +260,7 @@ export function sourceControlHostSearchItems(
 const SOURCE_CONTROL_HOST_LABELS = sourceControlClients.definitions
   .map((definition) => definition.label)
   .join(" ");
+
 const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
   .flatMap((definition) => [definition.label, ...(definition.searchKeywords ?? [])])
   .join(" ");
@@ -1562,50 +1575,68 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/archived": "project-defaults",
 };
 
-const RENAMED_SETTINGS_PATHS: Readonly<Record<string, SettingsPath>> = {
-  "/settings/integrations": "/settings/browser",
-  "/settings/storage": "/settings/maintenance",
-  "/settings/beta": "/settings/labs",
-};
+const RENAMED_SETTINGS_PATHS: ReadonlyMap<string, SettingsPath> = new Map([
+  ["/settings/integrations", "/settings/browser"],
+  ["/settings/storage", "/settings/maintenance"],
+  ["/settings/beta", "/settings/labs"],
+]);
+
 const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/general",
   "/settings/appearance",
   "/settings/source-control",
   "/settings/connections",
-  ...Object.keys(RENAMED_SETTINGS_PATHS),
+  ...RENAMED_SETTINGS_PATHS.keys(),
 ]);
+
 // Section anchors that moved but are not search results themselves.
-const MOVED_SECTION_ANCHORS: Readonly<Record<string, SettingsPath>> = {
-  "authorized-clients": "/settings/access",
-  "text-generation": "/settings/threads",
-  about: "/settings/about",
-};
+const MOVED_SECTION_ANCHORS: ReadonlyMap<string, SettingsPath> = new Map([
+  ["authorized-clients", "/settings/access"],
+  ["text-generation", "/settings/threads"],
+  ["about", "/settings/about"],
+]);
 
 /** Where an old settings link now lives. Its anchor finds the page its row moved to. */
 export function movedSettingsPath(pathname: string, hash: string): SettingsPath | null {
   if (!SPLIT_SETTINGS_PATHS.has(pathname)) return null;
   const items: readonly SettingsSearchItem[] = SETTINGS_SEARCH_ITEMS;
+
   const anchored = hash
     ? (items.find((item) => item.id === hash) ?? items.find((item) => item.targetId === hash))
     : undefined;
+
   const to =
-    anchored?.to ?? MOVED_SECTION_ANCHORS[hash] ?? RENAMED_SETTINGS_PATHS[pathname] ?? null;
+    anchored?.to ?? MOVED_SECTION_ANCHORS.get(hash) ?? RENAMED_SETTINGS_PATHS.get(pathname) ?? null;
+
   return to === pathname ? null : to;
 }
 
 export function getSettingsSearchTargetScope(targetId: string) {
   const items: readonly SettingsSearchItem[] = SETTINGS_SEARCH_ITEMS;
+
   const item =
     items.find((candidate) => candidate.id === targetId) ??
     items.find((candidate) => candidate.targetId === targetId);
-  return item
-    ? {
-        title: item.title,
-        scope: item.scope ?? SETTINGS_CATEGORY_SCOPES[item.to],
-        ...(item.requiresThreadAutoSettlement ? { requiresThreadAutoSettlement: true } : {}),
-        ...(item.agentFeedbackOnly ? { agentFeedbackOnly: true } : {}),
-      }
-    : null;
+
+  if (!item) return null;
+
+  const target: SettingsSearchTargetScope = {
+    title: item.title,
+    scope: item.scope ?? SETTINGS_CATEGORY_SCOPES[item.to],
+  };
+
+  if (item.requiresThreadAutoSettlement) target.requiresThreadAutoSettlement = true;
+
+  if (item.agentFeedbackOnly) target.agentFeedbackOnly = true;
+
+  return target;
+}
+
+interface SettingsSearchTargetScope {
+  readonly title: string;
+  readonly scope: SettingsSearchScope | null;
+  requiresThreadAutoSettlement?: true;
+  agentFeedbackOnly?: true;
 }
 
 interface AutoSettlementSearchEnvironment {
@@ -1622,10 +1653,13 @@ export function getThreadAutoSettlementSearchAvailability(
     (environment) =>
       environment.connection.phase === "connected" && environment.serverConfig !== null,
   );
+
   const eligibleEnvironmentIds = connected.map((environment) => environment.environmentId);
+
   const selected = connected.filter((environment) =>
     scope?.environmentIds.includes(environment.environmentId),
   );
+
   return {
     eligibleEnvironmentIds,
     isTargetAvailable:
@@ -1661,19 +1695,19 @@ export function isSettingsSearchScopeAvailable(
   }
 }
 
-function searchableSetting(id: SettingsSearchItemId): {
-  readonly id: string;
-  readonly title: string;
-} {
+function searchableSetting(id: SettingsSearchItemId) {
   const { id: anchorId, title } = SEARCH_ITEMS_BY_ID.get(id)!;
+
   return { id: anchorId, title };
 }
 
 /** `searchableSetting` with its title in the active language, for spreading onto a row. */
 export function useSearchableSetting() {
   const m = useMessages();
+
   return (id: SettingsSearchItemId) => {
     const setting = searchableSetting(id);
+
     return { ...setting, title: m(setting.title) };
   };
 }
@@ -1682,6 +1716,7 @@ export function filterAvailableSettingsSearchItems(
   availability: SettingsSearchAvailability,
 ): ReadonlyArray<SettingsSearchItem> {
   const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
+
   return items.filter(
     (item) =>
       (!item.cloudOnly || availability.hasCloudPublicConfig) &&
@@ -1707,6 +1742,7 @@ export function settingsForThisPlatform(
   items: ReadonlyArray<SettingsSearchItem>,
 ): ReadonlyArray<SettingsSearchItem> {
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
+
   return items.filter(
     (item) =>
       (isElectron || item.desktopOnly !== true) &&
@@ -1718,8 +1754,11 @@ export function settingsForThisPlatform(
 
 function titleMatchRank(title: string, query: string, queryTokens: ReadonlyArray<string>): number {
   if (title === query) return 5;
+
   if (title.startsWith(query)) return 4;
+
   if (title.includes(query)) return 3;
+
   return queryTokens.every((token) => title.includes(token)) ? 2 : 0;
 }
 
@@ -1729,6 +1768,7 @@ export function searchSettings(
   translate: (message: string) => string = (message) => message,
 ): ReadonlyArray<SettingsSearchItem> {
   const normalizedQuery = normalizeSearchText(query);
+
   if (normalizedQuery.length === 0) return [];
   const queryTokens = normalizedQuery.split(" ");
 
@@ -1739,6 +1779,7 @@ export function searchSettings(
       const displayedTitle = normalizeSearchText(translate(item.title));
       const navLabel = SETTINGS_NAV_LABELS[item.to];
       const displayedNavLabel = translate(navLabel);
+
       const fields = [
         title,
         normalizeSearchText(SETTINGS_SECTION_LABELS[item.to]),
@@ -1751,6 +1792,7 @@ export function searchSettings(
         ...(item.searchTerms ?? []).map(normalizeSearchText),
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(translate(term))),
       ];
+
       if (!queryTokens.every((token) => fields.some((field) => field.includes(token)))) return [];
 
       const rank = Math.max(
@@ -1758,6 +1800,7 @@ export function searchSettings(
         titleMatchRank(displayedTitle, normalizedQuery, queryTokens),
         fields.some((field) => field.includes(normalizedQuery)) ? 1 : 0,
       );
+
       return [{ item, index, rank }];
     })
     .toSorted(

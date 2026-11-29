@@ -30,6 +30,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<OrchestrationV2ShellSnapshot | null>(v2ShellSnapshot),
   );
+
   const catalogValueAtom = Atom.make({
     isReady: true,
     entries: new Map(
@@ -48,6 +49,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
       ]),
     ),
   });
+
   return {
     registry: AtomRegistry.make(),
     snapshotAtom,
@@ -64,6 +66,7 @@ describe("v2 thread shell lists", () => {
   it("builds no child index while no child asks for input", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     let parentIdReads = 0;
+
     const child = {
       ...v2ThreadShell,
       id: ThreadId.make("child"),
@@ -74,10 +77,12 @@ describe("v2 thread shell lists", () => {
         // Nothing is pending, so only the child index would read parent ids.
         get parentThreadId() {
           parentIdReads++;
+
           return v2ThreadShell.id;
         },
       },
     };
+
     const inputs = threads.childThreadInputsAtom({ environmentId, threadId: v2ThreadShell.id });
     const dispose = registry.mount(inputs);
     registry.set(snapshotAtom(environmentId), {
@@ -92,10 +97,12 @@ describe("v2 thread shell lists", () => {
 
   it("preserves ordered reference arrays when a middle thread changes", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
+
     const snapshot = {
       ...v2ShellSnapshot,
       threads: ["a", "b", "c"].map((id) => ({ ...v2ThreadShell, id: ThreadId.make(id) })),
     };
+
     registry.set(snapshotAtom(environmentId), snapshot);
     const dispose = registry.mount(threads.threadRefsAtom);
     const before = registry.get(threads.threadRefsAtom);
@@ -116,6 +123,7 @@ describe("v2 thread shell lists", () => {
   it("keeps navigation stable on hidden subagent updates and retains user forks", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const root = v2ThreadShell;
+
     const child = {
       ...root,
       id: ThreadId.make("child"),
@@ -125,11 +133,13 @@ describe("v2 thread shell lists", () => {
         relationshipToParent: "subagent" as const,
       },
     };
+
     const fork = {
       ...child,
       id: ThreadId.make("fork"),
       lineage: { ...child.lineage, relationshipToParent: "fork" as const },
     };
+
     const snapshot = { ...v2ShellSnapshot, threads: [root, child, fork] };
     registry.set(snapshotAtom(environmentId), snapshot);
     const dispose = registry.mount(threads.navigationThreadShellsAtom);
@@ -148,6 +158,7 @@ describe("v2 thread shell lists", () => {
   it("keeps a live subagent question inside the parent without flagging its thread", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const root = v2ThreadShell;
+
     const child = {
       ...root,
       id: ThreadId.make("child"),
@@ -165,6 +176,7 @@ describe("v2 thread shell lists", () => {
         createdAt: v2Now,
       },
     };
+
     const inputs = threads.childThreadInputsAtom({ environmentId, threadId: root.id });
     const dispose = registry.mount(inputs);
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, child] });
@@ -198,6 +210,7 @@ describe("v2 thread shell lists", () => {
   it("flags the parent while a live subagent waits on a secret card", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const root = v2ThreadShell;
+
     const child = {
       ...root,
       id: ThreadId.make("child"),
@@ -217,6 +230,7 @@ describe("v2 thread shell lists", () => {
         userOnly: true,
       },
     };
+
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, child] });
     expect(
       registry.get(threads.threadShellAtom({ environmentId, threadId: root.id }))
@@ -228,6 +242,7 @@ describe("v2 thread shell lists", () => {
   it("rolls a side chat's questions and approvals up to its parent row", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const root = v2ThreadShell;
+
     const sideChat = {
       ...root,
       id: ThreadId.make("side-chat"),
@@ -241,6 +256,7 @@ describe("v2 thread shell lists", () => {
         sideChat: true,
       },
     };
+
     const request = { id: RuntimeRequestId.make("ask"), createdAt: v2Now };
     const parentRef = { environmentId, threadId: root.id };
     const parent = threads.threadShellAtom(parentRef);
@@ -248,6 +264,7 @@ describe("v2 thread shell lists", () => {
     const disposeParent = registry.mount(parent);
     const disposeInputs = registry.mount(inputs);
     const disposeNavigation = registry.mount(threads.navigationThreadShellsAtom);
+
     const withRequest = (
       kind: "user_input" | "command",
       options: { readonly blocking?: boolean } = {},
@@ -258,11 +275,10 @@ describe("v2 thread shell lists", () => {
           root,
           {
             ...sideChat,
-            pendingRuntimeRequest: {
-              ...request,
-              kind,
-              ...(options.blocking === undefined ? {} : { blocking: options.blocking }),
-            },
+            pendingRuntimeRequest:
+              options.blocking === undefined
+                ? { ...request, kind }
+                : { ...request, kind, blocking: options.blocking },
           },
         ],
       });
@@ -293,6 +309,7 @@ describe("v2 thread shell lists", () => {
       },
       pendingRuntimeRequest: { ...request, kind: "command" as const },
     };
+
     const sideChats = threads.sideChatsAtom(parentRef);
     const disposeSideChats = registry.mount(sideChats);
     registry.set(snapshotAtom(environmentId), {
@@ -317,6 +334,7 @@ describe("v2 thread shell lists", () => {
 
   it("brings a parent back from Working while a nested subagent waits for approval", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
+
     const child = {
       ...v2ThreadShell,
       id: ThreadId.make("review"),
@@ -329,11 +347,13 @@ describe("v2 thread shell lists", () => {
         relationshipToParent: "subagent" as const,
       },
     };
+
     const grandchild = {
       ...child,
       id: ThreadId.make("review-helper"),
       lineage: { ...child.lineage, parentThreadId: child.id },
     };
+
     const root = {
       ...v2ThreadShell,
       latestRunId: RunId.make("root-run"),
@@ -342,11 +362,13 @@ describe("v2 thread shell lists", () => {
         { taskId: "review", kind: "subagent" as const, childThreadId: child.id },
       ],
     };
+
     const approval = {
       id: RuntimeRequestId.make("cat-file"),
       kind: "command" as const,
       createdAt: v2Now,
     };
+
     const parent = threads.threadShellAtom({ environmentId, threadId: root.id });
     const inputs = threads.childThreadInputsAtom({ environmentId, threadId: root.id });
     const disposeParent = registry.mount(parent);
@@ -383,7 +405,9 @@ describe("v2 thread shell lists", () => {
       environmentId,
       remoteEnvironmentId,
     ]);
+
     const parent = v2ThreadShell;
+
     const task = {
       ...v2ThreadShell,
       id: ThreadId.make("remote-task"),
@@ -392,6 +416,7 @@ describe("v2 thread shell lists", () => {
       activityRunStatus: "running" as const,
       delegatedFrom: { environmentId, threadId: parent.id, title: parent.title },
     };
+
     const helper = {
       ...task,
       id: ThreadId.make("remote-helper"),
@@ -402,11 +427,13 @@ describe("v2 thread shell lists", () => {
         relationshipToParent: "subagent" as const,
       },
     };
+
     const approval = {
       id: RuntimeRequestId.make("cat-file"),
       kind: "command" as const,
       createdAt: v2Now,
     };
+
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
     registry.set(snapshotAtom(remoteEnvironmentId), {
       ...v2ShellSnapshot,
@@ -417,10 +444,12 @@ describe("v2 thread shell lists", () => {
     const disposeNavigation = registry.mount(threads.navigationThreadShellsAtom);
     const disposeParent = registry.mount(threads.threadShellAtom(parentRef));
     const disposeInputs = registry.mount(inputs);
+
     const listed = () =>
       registry
         .get(threads.navigationThreadShellsAtom)
         .map((thread) => `${thread.environmentId}/${thread.id}`);
+
     expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
 
     // The helper the task started there asks for approval: the parent here hears of it.
@@ -485,39 +514,47 @@ describe("v2 thread shell lists", () => {
 
   it("brings an approval up a chain of tasks across three environments to its root", () => {
     const thirdEnvironmentId = EnvironmentId.make("third-environment-v2");
+
     const { registry, threads, snapshotAtom } = makeHarness([
       environmentId,
       remoteEnvironmentId,
       thirdEnvironmentId,
     ]);
+
     const root = v2ThreadShell;
+
     const running = {
       creationSource: "mcp" as const,
       status: "running" as const,
       activityRunStatus: "running" as const,
     };
+
     const task = {
       ...v2ThreadShell,
       ...running,
       id: ThreadId.make("remote-task"),
       delegatedFrom: { environmentId, threadId: root.id, title: root.title },
     };
+
     const nestedTask = {
       ...v2ThreadShell,
       ...running,
       id: ThreadId.make("third-task"),
       delegatedFrom: { environmentId: remoteEnvironmentId, threadId: task.id, title: task.title },
     };
+
     // A task the middle one delegates back to the root's own environment.
     const returningTask = {
       ...nestedTask,
       id: ThreadId.make("returning-task"),
     };
+
     const approval = {
       id: RuntimeRequestId.make("cat-file"),
       kind: "command" as const,
       createdAt: v2Now,
     };
+
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root] });
     registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [task] });
     registry.set(snapshotAtom(thirdEnvironmentId), {
@@ -560,9 +597,12 @@ describe("v2 thread shell lists", () => {
       environmentId,
       remoteEnvironmentId,
     ]);
+
     const dispose = registry.mount(threads.navigationThreadShellsAtom);
+
     const environmentsOf = () =>
       new Set(registry.get(threads.navigationThreadShellsAtom).map((t) => t.environmentId));
+
     expect(environmentsOf()).toEqual(new Set([environmentId, remoteEnvironmentId]));
 
     const setRemotePaused = (paused: boolean) => {
@@ -574,6 +614,7 @@ describe("v2 thread shell lists", () => {
       });
       registry.set(catalogValueAtom, { ...catalog, entries });
     };
+
     setRemotePaused(true);
     expect(environmentsOf()).toEqual(new Set([environmentId]));
     setRemotePaused(false);
@@ -584,19 +625,24 @@ describe("v2 thread shell lists", () => {
 
   it("preserves project memberships on updates and keeps the same thread separate per environment", () => {
     const harness = makeHarness([environmentId, remoteEnvironmentId]);
+
     const otherThread = {
       ...v2ThreadShell,
       id: ThreadId.make("other-thread"),
       projectId: otherProjectId,
     };
+
     const snapshot = { ...v2ShellSnapshot, threads: [v2ThreadShell, otherThread] };
     harness.registry.set(harness.snapshotAtom(environmentId), snapshot);
     const membershipAtom = harness.threads.environmentThreadRefsByProjectAtom(environmentId);
+
     const listAtom = harness.threads.threadShellsForProjectRefsAtom([
       { environmentId: remoteEnvironmentId, projectId: v2ThreadShell.projectId },
       { environmentId, projectId: v2ThreadShell.projectId },
     ]);
+
     const disposeList = harness.registry.mount(listAtom);
+
     try {
       const membership = harness.registry.get(membershipAtom);
       const before = harness.registry.get(listAtom);
@@ -633,6 +679,7 @@ describe("v2 thread shell lists", () => {
   it("keeps the quiet shell through streaming ticks and follows every change once the run stops", () => {
     const harness = makeHarness();
     const runId = RunId.make("streaming-run");
+
     const running: OrchestrationV2ThreadShell = {
       ...v2ThreadShell,
       latestRunId: runId,
@@ -641,17 +688,20 @@ describe("v2 thread shell lists", () => {
       itemCount: 1,
       visibleItemCount: 1,
     };
+
     const setThread = (thread: OrchestrationV2ThreadShell, sequence: number) =>
       harness.registry.set(harness.snapshotAtom(environmentId), {
         ...v2ShellSnapshot,
         snapshotSequence: sequence,
         threads: [thread],
       });
+
     const at = (seconds: number) => DateTime.add(v2Now, { seconds });
     setThread(running, 1);
     const ref = { environmentId, threadId: v2ThreadShell.id };
     const quietAtom = harness.threads.quietThreadShellAtom(ref);
     const dispose = harness.registry.mount(quietAtom);
+
     try {
       const first = harness.registry.get(quietAtom);
       setThread({ ...running, updatedAt: at(1), itemCount: 4, visibleItemCount: 3 }, 2);
@@ -667,6 +717,7 @@ describe("v2 thread shell lists", () => {
         activeRunId: null,
         status: "completed",
       };
+
       setThread({ ...stopped, title: "Renamed", updatedAt: at(3) }, 4);
       const completed = harness.registry.get(quietAtom);
       expect(completed).not.toBe(renamed);
@@ -682,6 +733,7 @@ describe("v2 thread shell lists", () => {
   it("keeps the quiet shell list through streaming ticks", () => {
     const harness = makeHarness();
     const runId = RunId.make("streaming-list-run");
+
     const running: OrchestrationV2ThreadShell = {
       ...v2ThreadShell,
       latestRunId: runId,
@@ -690,15 +742,18 @@ describe("v2 thread shell lists", () => {
       itemCount: 1,
       visibleItemCount: 1,
     };
+
     const setThread = (thread: OrchestrationV2ThreadShell, sequence: number) =>
       harness.registry.set(harness.snapshotAtom(environmentId), {
         ...v2ShellSnapshot,
         snapshotSequence: sequence,
         threads: [thread],
       });
+
     setThread(running, 1);
     const listAtom = harness.threads.quietThreadShellsAtom;
     const dispose = harness.registry.mount(listAtom);
+
     try {
       const first = harness.registry.get(listAtom);
       expect(first).toHaveLength(1);
@@ -717,11 +772,14 @@ describe("v2 thread shell lists", () => {
 
 describe("resolveListedAncestorThreadRef", () => {
   type Thread = Parameters<typeof resolveListedAncestorThreadRef>[1][number];
+
   const otherEnvironmentId = EnvironmentId.make("environment-other");
+
   const ref = (environment: EnvironmentId, threadId: ThreadId) => ({
     environmentId: environment,
     threadId,
   });
+
   const listed = (
     id: string,
     environment = environmentId,
@@ -734,6 +792,7 @@ describe("resolveListedAncestorThreadRef", () => {
     delegatedFrom: null,
     ...overrides,
   });
+
   const subagentOf = (id: string, parentId: ThreadId, environment = environmentId) =>
     listed(id, environment, {
       lineage: {
@@ -742,14 +801,17 @@ describe("resolveListedAncestorThreadRef", () => {
         relationshipToParent: "subagent",
       },
     });
+
   const rowOf = (threadId: ThreadId, environment: EnvironmentId, threads: readonly Thread[]) =>
     resolveListedAncestorThreadRef(ref(environment, threadId), threads);
 
   it("maps an open subagent to its nearest listed ancestor", () => {
     const root = listed("thread-root");
+
     const fork = listed("thread-fork", environmentId, {
       lineage: { rootThreadId: root.id, parentThreadId: root.id, relationshipToParent: "fork" },
     });
+
     const child = subagentOf("thread-child", root.id);
     const grandchild = subagentOf("thread-grandchild", child.id);
     const forkChild = subagentOf("thread-fork-child", fork.id);
@@ -771,6 +833,7 @@ describe("resolveListedAncestorThreadRef", () => {
 
   it("maps an open task a linked environment delegated to its listed parent", () => {
     const parent = listed("thread-parent", remoteEnvironmentId);
+
     const task = listed("thread-task", environmentId, {
       delegatedFrom: { environmentId: remoteEnvironmentId, threadId: parent.id, title: "Parent" },
     });

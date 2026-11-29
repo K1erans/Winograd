@@ -5,6 +5,7 @@ import { Toast } from "../../components/ui/Toast";
 import { useBarInset } from "../../components/ui/useBarInset";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import type { GitActionProgress } from "../../state/use-vcs-action-state";
+import { Match } from "effect";
 
 export function GitActionProgressOverlay(props: {
   readonly progress: GitActionProgress;
@@ -15,11 +16,13 @@ export function GitActionProgressOverlay(props: {
   const { progress, onDismiss } = props;
   const openPullRequest = props.onOpenPullRequest;
   const top = useBarInset() + 8;
+
   const handlePress = () => {
     if (progress.prUrl) {
       void (openPullRequest
         ? openPullRequest(progress.prUrl)
         : tryOpenExternalUrl(progress.prUrl, "pull-request"));
+
       return;
     }
   };
@@ -41,13 +44,11 @@ export function GitActionProgressOverlay(props: {
         singleLine
         message={progress.label ?? gt("Source control")}
         description={progress.description ?? undefined}
-        tone={
-          progress.phase === "error"
-            ? "danger"
-            : progress.phase === "success"
-              ? "success"
-              : "default"
-        }
+        tone={Match.value(progress.phase).pipe(
+          Match.when("error", () => "danger" as const),
+          Match.when("success", () => "success" as const),
+          Match.orElse(() => "default" as const),
+        )}
         busy={progress.phase === "running"}
         action={
           progress.prUrl

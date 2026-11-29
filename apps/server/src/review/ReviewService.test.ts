@@ -28,12 +28,14 @@ function layer(input: {
   readonly gitWorktrees?: ReadonlyArray<string>;
 }) {
   const projectRoots = input.projectRoots ?? [];
+
   return ReviewService.layer.pipe(
     Layer.provide(KnownWorkspaces.layer),
     Layer.provide(
       Layer.effectDiscard(
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+
           for (const [index, thread] of (input.threadWorktrees ?? []).entries()) {
             yield* sql`
               INSERT INTO orchestration_v2_projection_threads (
@@ -58,23 +60,31 @@ function layer(input: {
                 new ProjectStore.ProjectStoreV2Error({ operation: "list", cause: "offline" }),
               )
             : Effect.succeed(
-                projectRoots.map((workspaceRoot, index) => ({
-                  id: ProjectId.make(`project-${index}`),
-                  title: `Project ${index}`,
-                  workspaceRoot,
-                  ...(index === 0 && input.trackedFolders !== undefined
+                projectRoots.map((workspaceRoot, index) =>
+                  index === 0 && input.trackedFolders !== undefined
                     ? {
+                        id: ProjectId.make(`project-${index}`),
+                        title: `Project ${index}`,
+                        workspaceRoot,
                         trackedFolders: input.trackedFolders.map((path) => ({
                           path,
                           name: path,
                         })),
+                        defaultModelSelection: null,
+                        scripts: [],
+                        createdAt: "2026-01-01T00:00:00.000Z",
+                        updatedAt: "2026-01-01T00:00:00.000Z",
                       }
-                    : {}),
-                  defaultModelSelection: null,
-                  scripts: [],
-                  createdAt: "2026-01-01T00:00:00.000Z",
-                  updatedAt: "2026-01-01T00:00:00.000Z",
-                })),
+                    : {
+                        id: ProjectId.make(`project-${index}`),
+                        title: `Project ${index}`,
+                        workspaceRoot,
+                        defaultModelSelection: null,
+                        scripts: [],
+                        createdAt: "2026-01-01T00:00:00.000Z",
+                        updatedAt: "2026-01-01T00:00:00.000Z",
+                      },
+                ),
               ),
       }),
     ),
@@ -85,6 +95,7 @@ function layer(input: {
         detect: (request) =>
           Effect.sync(() => {
             input.detectCalls?.push({ cwd: request.cwd });
+
             return null;
           }),
       }),
@@ -116,6 +127,7 @@ describe("ReviewService", () => {
 
       const error = yield* Effect.gen(function* () {
         const review = yield* ReviewService.ReviewService;
+
         return yield* review.getDiffPreview({ cwd: outsideRoot }).pipe(Effect.flip);
       }).pipe(Effect.provide(layer({ workspaceRoot, baseDir, detectCalls })));
 
@@ -139,6 +151,7 @@ describe("ReviewService", () => {
 
       const result = yield* Effect.gen(function* () {
         const review = yield* ReviewService.ReviewService;
+
         return yield* review.getDiffPreview({ cwd: previous });
       }).pipe(
         Effect.provide(
@@ -150,15 +163,19 @@ describe("ReviewService", () => {
           }),
         ),
       );
+
       assert.strictEqual(result.cwd, previous);
 
       const rootLink = `${baseDir}/root-link`;
       yield* fs.symlink("/", rootLink);
+
       for (const worktreesDirectory of ["/", rootLink]) {
         const error = yield* Effect.gen(function* () {
           const review = yield* ReviewService.ReviewService;
+
           return yield* review.getDiffPreview({ cwd: outsideRoot }).pipe(Effect.flip);
         }).pipe(Effect.provide(layer({ workspaceRoot, baseDir, worktreesDirectory })));
+
         assert.strictEqual(error._tag, "VcsRepositoryDetectionError");
       }
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -179,6 +196,7 @@ describe("ReviewService", () => {
       const review = (cwd: string, projectRoots: ReadonlyArray<string> | "unavailable") =>
         Effect.gen(function* () {
           const service = yield* ReviewService.ReviewService;
+
           return yield* service.getDiffPreview({ cwd });
         }).pipe(Effect.provide(layer({ workspaceRoot, baseDir, projectRoots })));
 
@@ -187,6 +205,7 @@ describe("ReviewService", () => {
       const dottedChild = `${projectRoot}/..feature`;
       yield* fs.makeDirectory(dottedChild);
       assert.strictEqual((yield* review(dottedChild, [projectRoot])).cwd, dottedChild);
+
       for (const [cwd, projectRoots] of [
         [sibling, [projectRoot]],
         [projectRoot, []],
@@ -221,6 +240,7 @@ describe("ReviewService", () => {
       ) =>
         Effect.gen(function* () {
           const service = yield* ReviewService.ReviewService;
+
           return yield* service.getDiffPreview({ cwd });
         }).pipe(Effect.provide(layer({ workspaceRoot, baseDir, projectRoots, trackedFolders })));
 
@@ -231,6 +251,7 @@ describe("ReviewService", () => {
       assert.strictEqual((yield* review(linked, [repository])).cwd, linked);
       // A tracked folder that is gone stays known, as a missing project folder does.
       assert.strictEqual((yield* review(missing, [missing])).cwd, missing);
+
       for (const [cwd, trackedFolders, projectRoots] of [
         [untracked, [repository], [projectRoot]],
         [outside, [repository], [projectRoot]],
@@ -259,6 +280,7 @@ describe("ReviewService", () => {
       const review = (cwd: string) =>
         Effect.gen(function* () {
           const service = yield* ReviewService.ReviewService;
+
           return yield* service.getDiffPreview({ cwd });
         }).pipe(
           Effect.provide(
@@ -281,6 +303,7 @@ describe("ReviewService", () => {
       for (const cwd of [bound, `${bound}/sub`]) {
         assert.strictEqual((yield* review(cwd)).cwd, cwd);
       }
+
       for (const cwd of [deleted, unbound, claimed, `${process.cwd()}/t3-review-relative`]) {
         const error = yield* review(cwd).pipe(Effect.flip);
         assert.strictEqual(error._tag, "VcsRepositoryDetectionError");
@@ -293,14 +316,17 @@ describe("ReviewService", () => {
       const fs = yield* FileSystem.FileSystem;
       const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-workspace-" });
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-base-" });
+
       const managed = yield* fs.realPath(
         yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-worktrees-" }),
       );
+
       const checkout = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-checkout-" });
       yield* fs.symlink(checkout, `${managed}/feature`);
 
       const result = yield* Effect.gen(function* () {
         const review = yield* ReviewService.ReviewService;
+
         return yield* review.getDiffPreview({ cwd: checkout });
       }).pipe(
         Effect.provide(
@@ -312,6 +338,7 @@ describe("ReviewService", () => {
           }),
         ),
       );
+
       assert.strictEqual(result.cwd, checkout);
     }).pipe(Effect.provide(NodeServices.layer)),
   );

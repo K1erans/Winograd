@@ -43,8 +43,10 @@ export async function showPullRequestLinkContextMenu({
   readonly source: ContextMenuSource;
 }): Promise<void> {
   const api = readLocalApi();
+
   if (!api) return;
   let action: PullRequestLinkContextMenuAction | null = null;
+
   try {
     action = await api.contextMenu.show(
       pullRequestLinkContextMenuItems(openLabel),
@@ -54,6 +56,7 @@ export async function showPullRequestLinkContextMenu({
   } catch {
     return;
   }
+
   try {
     if (action === "copy-link")
       await writeTextToClipboard(url, {

@@ -12,6 +12,7 @@ describe("cliRelease", () => {
         "",
       ].join("\n"),
     );
+
     expect(checksums.get("t3-1.2.3-linux-x64.tar.gz")).toBe("a".repeat(64));
     expect(checksums.get("t3-1.2.3-win32-x64.zip")).toBe("b".repeat(64));
     expect(checksums.size).toBe(2);
@@ -34,6 +35,7 @@ describe("cliRelease", () => {
       { tag_name: "v1.2.3" },
       { tag_name: "v1.2.3-nightly.20260911.2" },
     ];
+
     expect(newestCliReleaseVersion(releases, "preview")).toBe("1.2.4-preview.20260912.8");
     expect(newestCliReleaseVersion(releases, "nightly")).toBe("1.2.4-nightly.20260912.7");
     expect(newestCliReleaseVersion(releases, "stable")).toBe("1.2.3");

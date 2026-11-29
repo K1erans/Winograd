@@ -21,10 +21,12 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
+
         const dbPath = path.join(
           yield* fs.makeTempDirectoryScoped({ prefix: "t3-inspect-" }),
           "statev2.sqlite",
         );
+
         yield* fs.writeFileString(dbPath, "not a database");
         const failure = yield* Effect.flip(maintenance.inspect(dbPath));
         assert.equal(failure._tag, "DatabaseInspectError");
@@ -84,8 +86,10 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           yield* sql`SELECT value FROM v1_data`;
           const failure = yield* Effect.flip(maintenance.removeLegacyDatabase(dbPath));
           assert.deepEqual(yield* sql`SELECT value FROM v1_data`, [{ value: "rollback" }]);
+
           return failure;
         }).pipe(Effect.provide(openLegacy));
+
         assert.equal(refused._tag, "DatabaseInUseError");
         assert.isTrue(yield* fs.exists(legacy));
 
@@ -109,6 +113,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
                   yield* fs.writeFileString(`${legacy}-wal`, "leftover WAL");
                   yield* fs.writeFileString(`${legacy}-shm`, "leftover SHM");
                 }
+
                 yield* fs.remove(target, options);
               }),
           }),
@@ -133,6 +138,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         const dbPath = path.join(baseDir, "userdata", "statev2.sqlite");
         const files = DatabaseMaintenance.reclaimFiles(path, dbPath);
         yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
+
         const autoVacuum = Effect.flatMap(
           SqlClient.SqlClient,
           (sql) => sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`,
@@ -140,6 +146,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           Effect.map((rows) => rows[0]?.auto_vacuum),
           Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })),
         );
+
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           yield* sql`PRAGMA auto_vacuum = NONE`;
@@ -184,10 +191,12 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const dbPath = path.join(
           yield* fs.makeTempDirectoryScoped({ prefix: "t3-reclaim-space-" }),
           "statev2.sqlite",
         );
+
         assert.isNull(yield* DatabaseMaintenance.reclaimSpaceShortfall(dbPath, 1024));
         const huge = 2 ** 60;
         const shortfall = yield* DatabaseMaintenance.reclaimSpaceShortfall(dbPath, huge);
@@ -240,11 +249,14 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
 
         const sizeBefore = (yield* fs.stat(dbPath)).size;
+
         const refused = yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           yield* sql`SELECT value FROM retained_data`;
+
           return yield* maintenance.compact(dbPath).pipe(Effect.flip);
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
         assert.equal(refused._tag, "DatabaseInUseError");
         assert.equal((yield* fs.stat(dbPath)).size, sizeBefore);
 
@@ -252,6 +264,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         const pauses: number[] = [];
         let activeNanos = 0n;
         const steps: string[] = [];
+
         const result = yield* maintenance
           .compact(dbPath, (step) => Effect.sync(() => steps.push(step)))
           .pipe(
@@ -265,6 +278,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
                 }),
             }),
           );
+
         assert.deepEqual(pauses, [], "offline doctor must not throttle compaction");
         assert.deepEqual(steps, ["prune-events", "vacuum", "rebuild-search", "checkpoint"]);
         assert.equal(result.deletedReceiptCount, 51);

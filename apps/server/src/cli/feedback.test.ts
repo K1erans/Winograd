@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Runtime from "effect/Runtime";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
@@ -28,6 +29,7 @@ import { feedbackCommand } from "./feedback.ts";
 
 vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
+
   return {
     ...actual,
     layerRuntime: Layer.mock(actual.EnvironmentAuth)({
@@ -53,7 +55,7 @@ const listedPaths = (command: Command.Command.Any, path: string): ReadonlyArray<
 
 it("feedback subjects name every listed t3 command", () => {
   expect([...T3_CLI_COMMANDS].sort()).toEqual(
-    [...listedPaths(makeCli({ cloudEnabled: true }), "t3")].sort(),
+    [...listedPaths(makeCli({ cloudEnabled: true }), "wino")].sort(),
   );
 });
 
@@ -67,18 +69,23 @@ const hidden = (tool: string) =>
 const expectOneLine = (args: ReadonlyArray<string>, baseDir: string, stderr: string) =>
   Effect.gen(function* () {
     const before = (yield* TestConsole.errorLines).length;
+
     const error = yield* Command.runWith(feedbackCommand, { version: "0.0.0" })([
       ...args,
       "--base-dir",
       baseDir,
     ]).pipe(Effect.flip);
+
     const lines = (yield* TestConsole.errorLines).slice(before);
     expect(lines, args.join(" ")).toHaveLength(1);
     expect(String(lines[0]), args.join(" ")).toContain(stderr);
+
     if (stderr === FEEDBACK_OFF_MESSAGE) expect(lines).toEqual([FEEDBACK_OFF_MESSAGE]);
-    expect((error as { readonly [Runtime.errorReported]?: boolean })[Runtime.errorReported]).toBe(
-      false,
-    );
+    expect(
+      Predicate.hasProperty(error, Runtime.errorReported)
+        ? error[Runtime.errorReported]
+        : undefined,
+    ).toBe(false);
   });
 
 it.effect("points to Labs only when the server hides the feedback tool", () =>
@@ -87,11 +94,14 @@ it.effect("points to Labs only when the server hides the feedback tool", () =>
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-feedback-cli-" });
     const runtimeStatePath = path.join(baseDir, "userdata", "server-runtime.json");
+
     const runtimeState = yield* makePersistedServerRuntimeState({
       config: { host: "127.0.0.1", devUrl: undefined },
       port: 3_773,
     });
+
     const submit = ["--kind", "bug", "--subject", "general", "--expected", "a", "--actual", "b"];
+
     const cases: ReadonlyArray<{
       readonly args: ReadonlyArray<string>;
       readonly running?: false;
@@ -117,24 +127,29 @@ it.effect("points to Labs only when the server hides the feedback tool", () =>
       },
       { args: submit, running: false, stderr: "No running Winograd server uses" },
     ];
+
     for (const { args, running, call, stderr } of cases) {
       yield* running === false
         ? fs.remove(runtimeStatePath, { force: true })
         : persistServerRuntimeState({ path: runtimeStatePath, state: runtimeState });
+
       using _session = vi
         .spyOn(McpBridge, "mcpToolSession")
         .mockReturnValue(Effect.succeed({ call: call ?? (() => Effect.die("no call expected")) }));
 
       yield* expectOneLine(args, baseDir, stderr);
     }
+
     // Off is read from the settings file alone: listing opened no database, so none exists.
     const dbPath = path.join(baseDir, "userdata", "statev2.sqlite");
     expect(yield* fs.exists(dbPath)).toBe(false);
+
     const turnOn = (dir: string) =>
       fs.writeFileString(
         path.join(dir, "userdata", "settings.json"),
         JSON.stringify({ agentFeedback: { mode: "auto" } }),
       );
+
     const listJson = (dir: string) =>
       Command.runWith(feedbackCommand, { version: "0.0.0" })([
         "list",
@@ -166,9 +181,11 @@ it.effect("points to Labs only when the server hides the feedback tool", () =>
     const older = yield* fs.makeTempDirectoryScoped({ prefix: "t3-feedback-cli-" });
     yield* fs.makeDirectory(path.join(older, "userdata"), { recursive: true });
     yield* turnOn(older);
+
     const olderDatabase = new NodeSqlite.DatabaseSync(
       path.join(older, "userdata", "statev2.sqlite"),
     );
+
     olderDatabase.exec("CREATE TABLE projection_projects (project_id TEXT)");
     olderDatabase.close();
     expect(yield* listJson(older)).toEqual([]);
@@ -176,12 +193,14 @@ it.effect("points to Labs only when the server hides the feedback tool", () =>
     // On, the list prints each stored report whole, trace included, with no server running.
     yield* turnOn(baseDir);
     yield* Effect.scoped(Layer.build(SqlitePersistence.layerFromPath(dbPath)));
+
     const trace = {
       turns: 1,
       textTurns: 0,
       truncated: false,
       entries: [{ turn: 1, type: "user", length: 4 }],
     };
+
     const database = new NodeSqlite.DatabaseSync(dbPath);
     database
       .prepare(

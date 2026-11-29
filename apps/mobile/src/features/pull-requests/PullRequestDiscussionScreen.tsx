@@ -61,17 +61,22 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
   const permissions = usePullRequestPermissions(params, detail.data);
   const refresh = useAtomRefresh(composerPullRequests.activity(target));
   const reply = useAtomCommand(composerPullRequests.replyToThread, { reportFailure: false });
+
   const resolve = useAtomCommand(composerPullRequests.setThreadResolution, {
     reportFailure: false,
   });
+
   const loadMore = useAtomCommand(composerPullRequests.threadComments, { reportFailure: false });
+
   const thread =
     activity.data &&
     pullRequestConversationThreads(activity.data).find(
       (thread) => thread.id === params.discussionId,
     );
+
   const filePath = thread?.path ?? null;
   const [body, setBody] = useState("");
+
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
     projectId: params.projectId,
@@ -79,6 +84,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
     onChangeValue: setBody,
     support: detail.data?.capabilities ?? null,
   });
+
   const [extra, setExtra] = useState<readonly PullRequestThreadComment[]>([]);
   const [cursor, setCursor] = useState<string | null | undefined>();
   const [busy, setBusy] = useState(false);
@@ -95,6 +101,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
     setExtra([]);
     setCursor(undefined);
   });
+
   const operation = async (run: () => Promise<AtomCommandResult<unknown, unknown> | undefined>) => {
     if (pending.current) return;
     pending.current = true;
@@ -104,6 +111,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
     const result = await run();
     pending.current = false;
     setBusy(false);
+
     if (result && AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       setError(
@@ -113,60 +121,79 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       );
     }
   };
+
   const post = () =>
     operation(async () => {
       if (!permissions.canReply || !body.trim() || !thread) return undefined;
       const submitted = body;
+
       const response = await reply({
         ...target,
         input: { ...target.input, threadId: thread.id, body: submitted },
       });
+
       if (AsyncResult.isFailure(response)) return response;
       setBody((current) => (current === submitted ? "" : current));
       setNotice(gt("Reply posted."));
       refresh();
+
       return response;
     });
+
   const toggleResolved = () =>
     operation(async () => {
       if (!thread || !permissions.canResolve) return undefined;
+
       const response = await resolve({
         ...target,
         input: { ...target.input, threadId: thread.id, resolved: !thread.isResolved },
       });
+
       if (AsyncResult.isSuccess(response)) refresh();
+
       return response;
     });
+
   const nextCursor = cursor === undefined ? thread?.nextCommentsCursor : cursor;
+
   const more = () =>
     operation(async () => {
       if (!thread || !nextCursor) return undefined;
+
       const response = await loadMore({
         ...target,
         input: { ...target.input, threadId: thread.id, cursor: nextCursor },
       });
+
       if (AsyncResult.isFailure(response)) return response;
       setExtra((comments) => [...comments, ...response.value.comments]);
       setCursor(response.value.nextCursor);
+
       return response;
     });
+
   const comments = [
     ...new Map(
       [...extra, ...(thread?.comments ?? [])].map((comment) => [comment.id, comment]),
     ).values(),
   ].sort((left, right) => compareTimestamps(left.createdAt, right.createdAt));
+
   const scrollRef = useRef<ScrollViewInstance>(null);
   const pendingTop = useRef<number | null>(null);
   const positionedComment = useRef<string | null>(null);
   const location = parsePullRequestAnchor(params.navigationUrl);
+
   const anchor =
     location?.kind === "timeline"
       ? resolvePullRequestReviewAnchor(location.anchor, [], [{ comments }])
       : null;
+
   const canReply = permissions.canReply && Boolean(thread);
+
   const resolveLabel = thread?.isResolved
     ? gt("Unresolve", { $context: "review thread" })
     : gt("Resolve", { $context: "review thread" });
+
   return (
     <PullRequestMarkdownRepository params={params} changeRequest={detail.data}>
       <KeyboardAvoidingView

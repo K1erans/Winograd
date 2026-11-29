@@ -10,6 +10,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { Predicate } from "effect";
 
 export type ThreadMoveDestination =
   | "up"
@@ -25,14 +26,17 @@ export function threadOrderAfterMove(
   movedId: string,
   destination: ThreadMoveDestination,
 ): string[] | null {
-  if (typeof destination === "object" && destination.section === "settled") return null;
+  if (!Predicate.isString(destination) && destination.section === "settled") return null;
   const from = orderedIds.indexOf(movedId);
-  if (from < 0 && (typeof destination === "string" || destination.section === undefined))
+
+  if (from < 0 && (Predicate.isString(destination) || destination.section === undefined))
     return null;
   const result = orderedIds.filter((id) => id !== movedId);
   let to: number;
-  if (typeof destination === "string") {
+
+  if (Predicate.isString(destination)) {
     to = from + (destination === "up" ? -1 : 1);
+
     if (to < 0 || to >= orderedIds.length) return null;
   } else {
     if (destination.targetId === null) {
@@ -40,12 +44,15 @@ export function threadOrderAfterMove(
       to = destination.placement === "before" ? 0 : result.length;
     } else {
       const target = result.indexOf(destination.targetId);
+
       if (target < 0) return null;
       to = target + (destination.placement === "after" ? 1 : 0);
     }
   }
+
   if (to === from) return null;
   result.splice(to, 0, movedId);
+
   return result;
 }
 
@@ -91,6 +98,7 @@ export function createThreadMovePlanner(input: {
   readonly reorderableEnvironmentIds: ReadonlySet<EnvironmentId>;
 }) {
   const orderedIds = input.ordered.map(rowId);
+
   // Hidden rows keep their stored key: only stored keys can collide with a write.
   const keysById = new Map([
     ...(input.allThreads ?? input.ordered).map(
@@ -98,16 +106,20 @@ export function createThreadMovePlanner(input: {
     ),
     ...input.ordered.map((row) => [rowId(row), rowOrder(row, input.section).key] as const),
   ]);
+
   const writableIds = new Set(
     (input.allThreads ?? input.ordered)
       .filter((row) => input.reorderableEnvironmentIds.has(row.environmentId))
       .map(rowId),
   );
+
   return (movedId: string, direction: ThreadMoveDestination) => {
     if (!writableIds.has(movedId)) return null;
     const nextIds = threadOrderAfterMove(orderedIds, movedId, direction);
+
     if (nextIds === null) return null;
     const assignments = planPinnedReorder({ orderedIds: nextIds, keysById, movedId });
+
     return assignments === null ||
       assignments.length === 0 ||
       assignments.some((assignment) => !writableIds.has(assignment.id))
@@ -130,26 +142,35 @@ export function computeThreadMoveAvailability(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
 }): Map<string, ThreadMoveAvailability> {
   const result = new Map<string, ThreadMoveAvailability>();
+
   if (input.pendingOrder != null) return result;
   const rows = input.ordered;
+
   if (rows.length < 2) {
     for (const row of rows) result.set(rowId(row), { canMoveUp: false, canMoveDown: false });
+
     return result;
   }
+
   const orderedIds: string[] = [];
   const indexById = new Map<string, number>();
+
   for (const row of rows) {
     const id = rowId(row);
     indexById.set(id, orderedIds.length);
     orderedIds.push(id);
   }
+
   const keysById = new Map<string, string | null>();
   const writableIds = new Set<string>();
+
   for (const row of input.allThreads ?? input.ordered) {
     const id = rowId(row);
     keysById.set(id, storedKey(row, input.section));
+
     if (input.reorderableEnvironmentIds.has(row.environmentId)) writableIds.add(id);
   }
+
   for (const row of rows) keysById.set(rowId(row), rowOrder(row, input.section).key);
   const reservedKeys = new Set<string>();
   keysById.forEach((key, id) => {
@@ -157,57 +178,78 @@ export function computeThreadMoveAvailability(input: {
   });
   // Swaps affect at most two positions; precomputed totals allow constant-size availability checks.
   const midpoints = new Map<string, string | null>();
+
   const fastPathKey = (beforeKey: string | null, afterKey: string | null): string | null => {
     const memoKey = `${beforeKey ?? ""}\u0000${afterKey ?? ""}`;
     const cached = midpoints.get(memoKey);
+
     if (cached !== undefined) return cached;
     let key = pinOrderKeyBetween(beforeKey, afterKey);
+
     while (key !== null && reservedKeys.has(key)) key = pinOrderKeyBetween(key, afterKey);
     midpoints.set(memoKey, key);
+
     return key;
   };
+
   const spreadKeys = generateSpreadPinOrderKeys(orderedIds.length + reservedKeys.size)
     .filter((key) => !reservedKeys.has(key))
     .slice(0, orderedIds.length);
+
   const currentKeys = orderedIds.map((id) => keysById.get(id) ?? null);
   const writableRow = orderedIds.map((id) => writableIds.has(id));
   let baselineWrites = 0;
   let baselineUnwritableWrites = 0;
+
   for (let position = 0; position < orderedIds.length; position += 1) {
     if (currentKeys[position] === spreadKeys[position]) continue;
     baselineWrites += 1;
+
     if (!writableRow[position]) baselineUnwritableWrites += 1;
   }
+
   const rewriteViable = (index: number): boolean => {
     let writes = baselineWrites;
     let unwritableWrites = baselineUnwritableWrites;
+
     for (const position of [index, index + 1]) {
       const other = position === index ? index + 1 : index;
+
       if (currentKeys[position] !== spreadKeys[position]) {
         writes -= 1;
+
         if (!writableRow[position]) unwritableWrites -= 1;
       }
+
       if (currentKeys[other] !== spreadKeys[position]) {
         writes += 1;
+
         if (!writableRow[other]) unwritableWrites += 1;
       }
     }
+
     return writes > 0 && unwritableWrites === 0;
   };
+
   for (const row of rows) {
     const movedId = rowId(row);
     const denied = { canMoveUp: false, canMoveDown: false };
+
     if (!writableIds.has(movedId)) {
       result.set(movedId, denied);
       continue;
     }
+
     const index = indexById.get(movedId);
+
     if (index === undefined) {
       result.set(movedId, denied);
       continue;
     }
+
     const adjacentAvailable = (towardUp: boolean): boolean => {
       const shifted = index + (towardUp ? -1 : 1);
+
       if (shifted < 0 || shifted >= orderedIds.length) return false;
       const beforeIndex = towardUp ? index - 2 : index + 1;
       const afterIndex = towardUp ? index - 1 : index + 2;
@@ -215,17 +257,22 @@ export function computeThreadMoveAvailability(input: {
       const afterId = afterIndex >= orderedIds.length ? null : (orderedIds[afterIndex] ?? null);
       const beforeKey = beforeId === null ? null : (keysById.get(beforeId) ?? null);
       const afterKey = afterId === null ? null : (keysById.get(afterId) ?? null);
+
       if ((beforeId === null || beforeKey != null) && (afterId === null || afterKey != null)) {
         const key = fastPathKey(beforeKey, afterKey);
+
         if (key !== null) return true;
       }
+
       return rewriteViable(Math.min(index, shifted));
     };
+
     result.set(movedId, {
       canMoveUp: adjacentAvailable(true),
       canMoveDown: adjacentAvailable(false),
     });
   }
+
   return result;
 }
 
@@ -237,7 +284,9 @@ export function createPendingThreadOrder(input: {
   readonly assignments: readonly { readonly id: string; readonly orderKey: string }[];
 }): PendingThreadOrder {
   const orderedIds = threadOrderAfterMove(input.ordered.map(rowId), input.movedId, input.direction);
+
   if (orderedIds === null) throw new Error("Cannot begin an invalid thread move");
+
   return {
     section: input.section,
     orderedIds,
@@ -256,16 +305,21 @@ export function reconcilePendingThreadOrder(
 ): PendingThreadOrder | null {
   if (ordered.length !== pending.before.size) return null;
   const confirmed = new Set(pending.confirmed);
+
   for (const row of ordered) {
     const id = rowId(row);
     const before = pending.before.get(id);
     const current = rowOrder(row, pending.section);
+
     if (before === undefined || current.anchor !== before.anchor) return null;
     const assigned = pending.assignments.get(id);
+
     if (assigned !== undefined && current.key === assigned) confirmed.add(id);
     else if (current.key !== before.key || confirmed.has(id)) return null;
   }
+
   if (pending.commandsComplete && confirmed.size === pending.assignments.size) return null;
+
   return confirmed.size === pending.confirmed.size ? pending : { ...pending, confirmed };
 }
 
@@ -276,6 +330,7 @@ export function applyPendingThreadOrder<T extends OrderRow>(
 ): T[] {
   if (pending == null || pending.section !== section) return [...rows];
   const rank = new Map(pending.orderedIds.map((id, index) => [id, index]));
+
   return [...rows].sort(
     (left, right) => (rank.get(rowId(left)) ?? Infinity) - (rank.get(rowId(right)) ?? Infinity),
   );
@@ -287,6 +342,7 @@ export function threadDropLifecycle(
   now: string,
 ) {
   if (section === "pinned") return { pin: true, unpin: false, unsettle: false, unsnooze: false };
+
   return {
     pin: false,
     unpin: thread.pinnedAt != null,
@@ -303,13 +359,19 @@ export function threadDragAction(
   resolve: MessageResolver = m,
 ) {
   if (destination === "snoozed") return null;
+
   if (destination === "settled")
     return source === "settled"
       ? null
       : resolve(msg("Settle", { $context: "verb, thread action" }));
+
   if (source === destination) return resolve(msg("Reorder", { $context: "verb, thread action" }));
+
   if (destination === "pinned") return resolve(msg("Pin", { $context: "verb, thread action" }));
+
   if (source === "pinned") return resolve(msg("Unpin", { $context: "verb, thread action" }));
+
   if (source === "settled") return resolve(msg("Unsettle", { $context: "verb, thread action" }));
+
   return resolve(msg("Unsnooze", { $context: "verb, thread action" }));
 }

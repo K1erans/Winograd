@@ -12,6 +12,7 @@ export default [
     },
     Effect.fn(function* (request) {
       const event = JSON.parse(request.body);
+
       if (event.status !== "failed") return yield* stop("the deploy did not fail");
       yield* agent("investigate", {
         project: "proj-1",

@@ -51,16 +51,22 @@ import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { loadCursorSdk } from "./sdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
+import { Predicate, Match } from "effect";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
 const cursorBackendUrl = await vi.hoisted(async () => {
-  const NodeNet = await import("node:net");
+  const [NodeNet, HoistedPredicate] = await Promise.all([
+    import("node:net"),
+    import("effect/Predicate"),
+  ]);
+
   const probe = NodeNet.createServer();
   await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
   const address = probe.address();
   await new Promise((resolve) => probe.close(resolve));
-  const url = `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
+  const url = `http://127.0.0.1:${HoistedPredicate.isObject(address) ? address.port : 0}`;
   process.env.CURSOR_BACKEND_URL = url;
+
   return url;
 });
 
@@ -78,9 +84,11 @@ describe("CursorAdapterV2", () => {
     ({ status, model, lateModel }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
+
         const workspace = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "cursor-v2-lifecycle-",
         });
+
         const instanceId = ProviderInstanceId.make("cursor");
         const threadId = ThreadId.make("cursor-lifecycle-thread");
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -95,11 +103,13 @@ describe("CursorAdapterV2", () => {
         });
         let sentWithMcpOverride = true;
         const modelSelection = { instanceId, model: "composer-2.5" };
+
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: workspace,
         });
+
         const adapter = yield* makeCursorAdapterV2({
           instanceId,
           environment: { HOME: workspace },
@@ -114,38 +124,55 @@ describe("CursorAdapterV2", () => {
                 send: (input) =>
                   Effect.gen(function* () {
                     sentWithMcpOverride = Object.hasOwn(input.options ?? {}, "mcpServers");
+
+                    interface MockTaskArgs {
+                      description: string;
+                      prompt: string;
+                      subagentType: { kind: string };
+                      model?: string | undefined;
+                      agentId: string;
+                      mode: "unspecified";
+                    }
+
                     // Recorded tasks stream partial args before start, then end without completion; live runs cannot force this.
-                    const taskToolCall = {
-                      type: "task" as const,
-                      args: {
-                        description: "Review",
-                        prompt: "Review the code.",
-                        subagentType: { kind: "unspecified" },
-                        ...(model === undefined ? {} : { model }),
-                        agentId: "cursor-task-agent",
-                        mode: "unspecified" as const,
-                      },
+                    const baseTaskArgs: MockTaskArgs = {
+                      description: "Review",
+                      prompt: "Review the code.",
+                      subagentType: { kind: "unspecified" },
+                      agentId: "cursor-task-agent",
+                      mode: "unspecified",
                     };
+
+                    if (model !== undefined) baseTaskArgs.model = model;
+
                     const updates =
                       lateModel !== undefined
                         ? (["tool-call-started", "tool-call-completed"] as const)
                         : (["partial-tool-call", "tool-call-started"] as const);
+
                     for (const type of updates) {
+                      const taskArgs = { ...baseTaskArgs };
+
+                      if (type === "tool-call-completed") {
+                        taskArgs.model = lateModel ?? undefined;
+                      }
+
                       yield* input.onDelta!({
                         type,
                         modelCallId: "model-call",
                         callId: "task-call",
                         toolCall: {
-                          ...taskToolCall,
-                          args: {
-                            ...taskToolCall.args,
-                            ...(type === "tool-call-completed"
-                              ? { model: lateModel ?? undefined }
-                              : {}),
-                          },
+                          type: "task" as const,
+                          args: taskArgs,
                         },
                       });
                     }
+
+                    const readOpenResult = {
+                      status: "success" as const,
+                      value: { fileSize: 3, content: "ok\n", totalLines: 1 },
+                    };
+
                     const readUpdates: ReadonlyArray<InteractionUpdate> = [
                       {
                         type: "tool-call-started",
@@ -157,18 +184,17 @@ describe("CursorAdapterV2", () => {
                         type,
                         modelCallId: "native-model-call",
                         callId: "read-open",
-                        toolCall: {
-                          type: "read" as const,
-                          args: { path: "open.txt" },
-                          ...(type === "tool-call-completed"
+                        toolCall:
+                          type === "tool-call-completed"
                             ? {
-                                result: {
-                                  status: "success" as const,
-                                  value: { fileSize: 3, content: "ok\n", totalLines: 1 },
-                                },
+                                type: "read" as const,
+                                args: { path: "open.txt" },
+                                result: readOpenResult,
                               }
-                            : {}),
-                        },
+                            : {
+                                type: "read" as const,
+                                args: { path: "open.txt" },
+                              },
                       })),
                       {
                         type: "tool-call-completed",
@@ -190,9 +216,11 @@ describe("CursorAdapterV2", () => {
                         },
                       },
                     ];
+
                     for (const update of readUpdates) {
                       yield* input.onDelta!(update);
                     }
+
                     return {
                       agentId: "native-cursor-lifecycle",
                       runId: "native-cursor-run",
@@ -210,17 +238,20 @@ describe("CursorAdapterV2", () => {
           }),
           Effect.provide(TestProviderHost.layer({ cwd: workspace })),
         );
+
         const runtime = yield* adapter.openSession({
           threadId,
           providerSessionId: ProviderSessionId.make("cursor-lifecycle-session"),
           modelSelection,
           runtimePolicy,
         });
+
         const providerThread = yield* runtime.ensureThread({
           threadId,
           modelSelection,
           runtimePolicy,
         });
+
         assert.equal(providerThread.nativeMetadata?.cursorStoreCwd, workspace);
         const now = yield* DateTime.now;
         yield* runtime.startTurn({
@@ -264,10 +295,12 @@ describe("CursorAdapterV2", () => {
             attachments: [],
           },
         });
+
         const events = yield* runtime.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runCollect,
         );
+
         assert.isTrue(sentWithMcpOverride);
         const rows = events.filter((event) => event.type === "subagent.updated");
         assert.equal(rows[0]?.subagent.status, "running");
@@ -284,9 +317,15 @@ describe("CursorAdapterV2", () => {
                 : "failed",
         );
         assert.isNotNull(rows.at(-1)?.subagent.completedAt);
-        const unfinished =
-          status === "finished" ? "interrupted" : status === "error" ? "failed" : "cancelled";
+
+        const unfinished = Match.value(status).pipe(
+          Match.when("finished", () => "interrupted"),
+          Match.when("error", () => "failed"),
+          Match.orElse(() => "cancelled"),
+        );
+
         const finalReads = new Map<string, { status: string; output: unknown; done: boolean }>();
+
         for (const event of events) {
           if (
             event.type === "turn_item.updated" &&
@@ -300,12 +339,15 @@ describe("CursorAdapterV2", () => {
             });
           }
         }
+
         const finalNodes = new Map<string, string>();
+
         for (const event of events) {
           if (event.type === "node.updated" && event.node.kind === "tool_call") {
             finalNodes.set(String(event.node.nativeItemRef?.nativeId), event.node.status);
           }
         }
+
         assert.deepEqual(Object.fromEntries(finalReads), {
           "Read secret.txt": { status: unfinished, output: undefined, done: true },
           "Read open.txt": {
@@ -528,17 +570,21 @@ describe("CursorAdapterV2", () => {
   ])("ends the turn with $reason", ({ updates = [], wait, failure, answers, usage, contextFill }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const workspace = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "cursor-v2-failure-",
       });
+
       const instanceId = ProviderInstanceId.make("cursor");
       const threadId = ThreadId.make("cursor-failure-thread");
       const modelSelection = { instanceId, model: "claude-fable-5" };
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,
       });
+
       const adapter = yield* makeCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
@@ -556,6 +602,7 @@ describe("CursorAdapterV2", () => {
                   for (const update of updates) {
                     yield* input.onDelta!(update).pipe(Effect.orDie);
                   }
+
                   return {
                     agentId: "native-cursor-failure",
                     runId: "native-cursor-run",
@@ -567,17 +614,20 @@ describe("CursorAdapterV2", () => {
         }),
         Effect.provide(TestProviderHost.layer({ cwd: workspace })),
       );
+
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("cursor-failure-session"),
         modelSelection,
         runtimePolicy,
       });
+
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
       });
+
       const now = yield* DateTime.now;
       yield* runtime.startTurn({
         threadId,
@@ -620,14 +670,17 @@ describe("CursorAdapterV2", () => {
           attachments: [],
         },
       });
+
       const events = yield* runtime.events.pipe(
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runCollect,
       );
+
       const terminal = events.find((event) => event.type === "turn.terminal");
       assert.equal(terminal?.status, failure === null ? "completed" : "failed");
       assert.equal(terminal?.failure?.class, failure?.class);
       assert.equal(terminal?.failure?.message, failure?.message);
+
       if (answers !== undefined) {
         assert.deepEqual(
           events.flatMap((event) =>
@@ -638,11 +691,13 @@ describe("CursorAdapterV2", () => {
           answers,
         );
       }
+
       if (usage !== undefined) {
         const completedTurn = events.findLast(
           (event) =>
             event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
         );
+
         assert(completedTurn?.type === "provider_turn.updated");
         assert.deepInclude(completedTurn.providerTurn.turnTokenUsage, usage);
         assert.deepInclude(completedTurn.providerTurn.tokenUsage, contextFill);
@@ -664,11 +719,13 @@ describe("CursorAdapterV2", () => {
       const instanceId = ProviderInstanceId.make("cursor");
       const threadId = ThreadId.make("cursor-transport-error-thread");
       const modelSelection = { instanceId, model: "composer-2.5" };
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,
       });
+
       const adapter = yield* makeCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
@@ -685,6 +742,7 @@ describe("CursorAdapterV2", () => {
                   sendCalls += 1;
                   summarizeRequests.push(input.summarize === true);
                   const runId = `native-cursor-run-${sendCalls}`;
+
                   return {
                     agentId: "native-cursor-error",
                     runId,
@@ -706,18 +764,22 @@ describe("CursorAdapterV2", () => {
         }),
         Effect.provide(TestProviderHost.layer({ cwd: workspace })),
       );
+
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("cursor-error-session"),
         modelSelection,
         runtimePolicy,
       });
+
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
       });
+
       const now = yield* DateTime.now;
+
       const appThread = {
         id: threadId,
         projectId: ProjectId.make("cursor-error-project"),
@@ -741,6 +803,7 @@ describe("CursorAdapterV2", () => {
         lastVisitedAt: null,
         deletedAt: null,
       };
+
       yield* runtime.startTurn({
         threadId,
         providerThread,
@@ -760,11 +823,14 @@ describe("CursorAdapterV2", () => {
           attachments: [],
         },
       });
+
       const first = yield* runtime.events.pipe(
         Stream.filter((event) => event.type === "turn.terminal"),
         Stream.runHead,
       );
+
       assert.isTrue(Option.isSome(first));
+
       if (Option.isSome(first)) {
         assert.equal(first.value.status, "failed");
         assert.equal(first.value.failure?.class, "transport_error");
@@ -790,10 +856,12 @@ describe("CursorAdapterV2", () => {
           attachments: [],
         },
       });
+
       const compactionEvents = yield* runtime.events.pipe(
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runCollect,
       );
+
       assert.deepEqual(summarizeRequests, [false, true]);
       assert.notInclude(JSON.stringify(compactionEvents), "Summary of the conversation so far");
     }).pipe(
@@ -807,19 +875,23 @@ describe("CursorAdapterV2", () => {
   it.effect("marks failed turns as promptDropped only when Cursor did not checkpoint the run", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const workspace = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "cursor-v2-dropped-",
       });
+
       const checkpointedRuns = new Set<string>();
       let sendCalls = 0;
       const instanceId = ProviderInstanceId.make("cursor");
       const threadId = ThreadId.make("cursor-dropped-thread");
       const modelSelection = { instanceId, model: "gemini-4-neon" };
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,
       });
+
       const adapter = yield* makeCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
@@ -837,6 +909,7 @@ describe("CursorAdapterV2", () => {
                 Effect.sync(() => {
                   sendCalls += 1;
                   const runId = `native-cursor-run-${sendCalls}`;
+
                   return {
                     agentId: "native-cursor-dropped",
                     runId,
@@ -856,18 +929,22 @@ describe("CursorAdapterV2", () => {
         }),
         Effect.provide(TestProviderHost.layer({ cwd: workspace })),
       );
+
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("cursor-dropped-session"),
         modelSelection,
         runtimePolicy,
       });
+
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
       });
+
       const now = yield* DateTime.now;
+
       const appThread = {
         id: threadId,
         projectId: ProjectId.make("cursor-dropped-project"),
@@ -891,6 +968,7 @@ describe("CursorAdapterV2", () => {
         lastVisitedAt: null,
         deletedAt: null,
       };
+
       const runFailed = (ordinal: number) =>
         Effect.gen(function* () {
           yield* runtime.startTurn({
@@ -912,15 +990,19 @@ describe("CursorAdapterV2", () => {
               attachments: [],
             },
           });
+
           const events = yield* runtime.events.pipe(
             Stream.takeUntil((event) => event.type === "turn.terminal"),
             Stream.runCollect,
           );
+
           const terminal = events.find((event) => event.type === "turn.terminal");
+
           const turn = events.findLast(
             (event) =>
               event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
           );
+
           return {
             terminal: terminal?.type === "turn.terminal" ? terminal : undefined,
             turn: turn?.type === "provider_turn.updated" ? turn.providerTurn : undefined,
@@ -943,6 +1025,7 @@ describe("CursorAdapterV2", () => {
       // After a restart no turn ends to report it, so the next turn start asks instead.
       const kept = (nativeTurnId: string) =>
         runtime.nativeTurnKept!({ providerThread, nativeTurnId });
+
       assert.isFalse(yield* kept("native-cursor-run-1"));
       assert.isTrue(yield* kept("native-cursor-run-2"));
     }).pipe(
@@ -966,6 +1049,7 @@ describe("CursorAdapterV2", () => {
       const instanceId = ProviderInstanceId.make("cursor");
       const threadId = ThreadId.make("cursor-device-thread");
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+
       const setDeviceAccess = (device: boolean) =>
         mcpSessions.set({
           environmentId: EnvironmentId.make("cursor-device-environment"),
@@ -977,12 +1061,15 @@ describe("CursorAdapterV2", () => {
           browserToolsAvailable: true,
           capabilities: new Set(device ? ["device"] : []),
         });
+
       const modelSelection = { instanceId, model: "composer-2.5" };
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,
       });
+
       const adapter = yield* makeCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
@@ -991,6 +1078,7 @@ describe("CursorAdapterV2", () => {
           assertComplete: Effect.void,
           open: (openInput) => {
             const agentId = openInput.agentId ?? `native-cursor-device-${++createdAgents}`;
+
             return Effect.succeed({
               agentId,
               listMessages: Effect.succeed([]),
@@ -1007,13 +1095,14 @@ describe("CursorAdapterV2", () => {
               send: (input) =>
                 Effect.sync(() => {
                   sentMessages.push(
-                    typeof input.message === "string" ? input.message : input.message.text,
+                    Predicate.isString(input.message) ? input.message : input.message.text,
                   );
                   const runId = `native-cursor-run-${sentMessages.length}`;
                   const status = nextRunStatus;
                   const summaryCompleted = nextSummaryCompleted;
                   nextRunStatus = "finished";
                   nextSummaryCompleted = undefined;
+
                   return {
                     agentId,
                     runId,
@@ -1024,14 +1113,23 @@ describe("CursorAdapterV2", () => {
                           ...summaryCompleted,
                         }).pipe(Effect.orDie);
                       }
-                      return {
-                        id: runId,
-                        requestId: `native-request-${sentMessages.length}`,
-                        status,
-                        ...(status === "error" ? { error: { message: "transient failure" } } : {}),
-                        model: { id: input.options?.model?.id ?? "composer-2.5" },
-                        durationMs: 1,
-                      };
+
+                      return status === "error"
+                        ? {
+                            id: runId,
+                            requestId: `native-request-${sentMessages.length}`,
+                            status,
+                            error: { message: "transient failure" },
+                            model: { id: input.options?.model?.id ?? "composer-2.5" },
+                            durationMs: 1,
+                          }
+                        : {
+                            id: runId,
+                            requestId: `native-request-${sentMessages.length}`,
+                            status,
+                            model: { id: input.options?.model?.id ?? "composer-2.5" },
+                            durationMs: 1,
+                          };
                     }),
                     cancel: Effect.void,
                   };
@@ -1041,18 +1139,22 @@ describe("CursorAdapterV2", () => {
         }),
         Effect.provide(TestProviderHost.layer({ cwd: workspace })),
       );
+
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("cursor-device-session"),
         modelSelection,
         runtimePolicy,
       });
+
       let providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
       });
+
       const now = yield* DateTime.now;
+
       const appThread = {
         id: threadId,
         projectId: ProjectId.make("cursor-device-project"),
@@ -1076,9 +1178,11 @@ describe("CursorAdapterV2", () => {
         lastVisitedAt: null,
         deletedAt: null,
       };
+
       // Starts at run 5: a conversation from before device instructions existed, now resumed.
       let runOrdinal = 4;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
+
       const send = Effect.fnUntraced(function* (
         compact = false,
         nativeThreadHasTurns?: boolean,
@@ -1091,14 +1195,15 @@ describe("CursorAdapterV2", () => {
         runOrdinal += 1;
         nextRunStatus = options?.status ?? "finished";
         nextSummaryCompleted = options?.summaryCompleted;
+
         const turnModelSelection =
           options?.model === undefined ? modelSelection : { instanceId, model: options.model };
-        const turnInput = {
+
+        const turnInputBase = {
           threadId,
           providerThread,
           modelSelection: turnModelSelection,
           runtimePolicy,
-          ...(nativeThreadHasTurns === undefined ? {} : { nativeThreadHasTurns }),
           runId: RunId.make(`cursor-device-run-${runOrdinal}`),
           runOrdinal,
           providerTurnOrdinal: runOrdinal,
@@ -1113,21 +1218,32 @@ describe("CursorAdapterV2", () => {
             attachments: [],
           },
         };
+
+        const turnInput =
+          nativeThreadHasTurns === undefined
+            ? turnInputBase
+            : { ...turnInputBase, nativeThreadHasTurns };
+
         yield* compact ? runtime.compactThread!(turnInput) : runtime.startTurn(turnInput);
+
         const events = yield* runtime.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runCollect,
         );
+
         const providerTurn = events.findLast((event) => event.type === "provider_turn.updated");
+
         if (providerTurn?.type === "provider_turn.updated")
           lastProviderTurn = providerTurn.providerTurn;
         const sent = sentMessages.at(-1)!;
+
         return {
           orchestration: sent.includes("## Winograd orchestration"),
           devices: sent.includes("## Winograd devices"),
           runtime: sent.includes("<runtime_info>"),
         };
       });
+
       const told = (orchestration: boolean, devices: boolean, runtime: boolean) => ({
         orchestration,
         devices,
@@ -1207,6 +1323,7 @@ describe("CursorAdapterV2", () => {
 
       const keptTurn = lastProviderTurn!;
       yield* send(false, undefined, { model: "gemini-4-neon" });
+
       const rollbackToKept = runtime.rollbackThread({
         providerThread,
         target: {
@@ -1217,6 +1334,7 @@ describe("CursorAdapterV2", () => {
         },
         providerThreadTurns: [keptTurn],
       });
+
       rewindFails = true;
       yield* Effect.flip(rollbackToKept);
       rewindFails = false;
@@ -1247,6 +1365,7 @@ describe("CursorAdapterV2", () => {
         },
         providerThreadTurns: [],
       });
+
       assert.strictEqual(rolledBack.providerThread.id, providerThread.id);
       assert.notStrictEqual(
         rolledBack.providerThread.nativeThreadRef?.nativeId,
@@ -1280,11 +1399,13 @@ describe("CursorAdapterV2", () => {
       const instanceId = ProviderInstanceId.make("cursor");
       const threadId = ThreadId.make("cursor-steer-thread");
       const modelSelection = { instanceId, model: "composer-2.5" };
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,
       });
+
       const adapter = yield* makeCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
@@ -1306,12 +1427,13 @@ describe("CursorAdapterV2", () => {
                 Effect.gen(function* () {
                   if (input.resume === true) resumedRuns.push(sentMessages.length + 1);
                   sentMessages.push(
-                    typeof input.message === "string" ? input.message : input.message.text,
+                    Predicate.isString(input.message) ? input.message : input.message.text,
                   );
                   const runId = `native-cursor-run-${sentMessages.length}`;
                   const ended = yield* Deferred.make<"finished" | "cancelled">();
                   runEnds.push(ended);
                   runDeltas.push((update) => input.onDelta!(update).pipe(Effect.orDie));
+
                   return {
                     agentId: "native-cursor-steer",
                     runId,
@@ -1332,18 +1454,22 @@ describe("CursorAdapterV2", () => {
         }),
         Effect.provide(TestProviderHost.layer({ cwd: workspace })),
       );
+
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("cursor-steer-session"),
         modelSelection,
         runtimePolicy,
       });
+
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
       });
+
       const now = yield* DateTime.now;
+
       const appThread = {
         id: threadId,
         projectId: ProjectId.make("cursor-steer-project"),
@@ -1367,6 +1493,7 @@ describe("CursorAdapterV2", () => {
         lastVisitedAt: null,
         deletedAt: null,
       };
+
       const turnInput = (runOrdinal: number, text: string) => ({
         threadId,
         providerThread,
@@ -1386,7 +1513,9 @@ describe("CursorAdapterV2", () => {
           attachments: [],
         },
       });
+
       const { message: _message, ...resumeBase } = turnInput(4, "");
+
       const resumeInput = (runOrdinal: number) => ({
         ...resumeBase,
         runId: RunId.make(`cursor-steer-run-${runOrdinal}`),
@@ -1395,11 +1524,11 @@ describe("CursorAdapterV2", () => {
         attemptId: RunAttemptId.make(`cursor-steer-attempt-${runOrdinal}`),
         messageId: MessageId.make(`cursor-steer-message-${runOrdinal}`),
       });
+
       const unknown = yield* Effect.flip(runtime.resumeTurn!(resumeInput(1)));
-      assert(unknown._tag === "ProviderAdapterTurnStartError");
-      assert.strictEqual(
-        (unknown.cause as { readonly _tag?: string })._tag,
-        "ProviderResumeUnsupportedError",
+      assert(Predicate.isTagged(unknown, "ProviderAdapterTurnStartError"));
+      assert(
+        Predicate.isTagged(unknown.cause, "ProviderResumeUnsupportedError"),
         "nothing Cursor checkpointed and no known stopped request: nothing to resume",
       );
       assert.lengthOf(sentMessages, 0);
@@ -1408,12 +1537,14 @@ describe("CursorAdapterV2", () => {
       const steerText = "No wait, a pig please.";
 
       yield* runtime.startTurn(turnInput(1, firstPrompt));
+
       const started = Option.getOrThrow(
         yield* runtime.events.pipe(
           Stream.filter((event) => event.type === "provider_turn.updated"),
           Stream.runHead,
         ),
       );
+
       assert(started.type === "provider_turn.updated");
       yield* runtime.interruptTurn({ providerThread, providerTurnId: started.providerTurn.id });
       assert.isTrue(
@@ -1462,6 +1593,7 @@ describe("CursorAdapterV2", () => {
             Stream.runHead,
           ),
         );
+
         assert(running.type === "provider_turn.updated");
         yield* runtime.interruptTurn({ providerThread, providerTurnId: running.providerTurn.id });
       });
@@ -1553,11 +1685,13 @@ describe("CursorAdapterV2", () => {
       const instanceId = ProviderInstanceId.make("cursor");
       const threadId = ThreadId.make("cursor-search-thread");
       const modelSelection = { instanceId, model: "composer-2.5" };
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,
       });
+
       const emptyLsNode = {
         childrenDirs: [],
         childrenFiles: [],
@@ -1565,33 +1699,42 @@ describe("CursorAdapterV2", () => {
         fullSubtreeExtensionCounts: {},
         numFiles: 0,
       };
+
+      const mcpWeatherResult = {
+        status: "success" as const,
+        value: {
+          content: [
+            { text: { text: "Preview complete" } },
+            { image: { data: "iVBORw0KGgo=", mimeType: "image/png" } },
+          ],
+          isError: false,
+        },
+      };
+
       const updates: ReadonlyArray<InteractionUpdate> = [
         ...(["tool-call-started", "tool-call-completed"] as const).map((type) => ({
           type,
           modelCallId: "native-model-call",
           callId: "mcp-weather",
-          toolCall: {
-            type: "mcp" as const,
-            args: {
-              providerIdentifier: "weather",
-              toolName: "get_weather",
-              args: { city: "Berlin" },
-            },
-            ...(type === "tool-call-completed"
+          toolCall:
+            type === "tool-call-completed"
               ? {
-                  result: {
-                    status: "success" as const,
-                    value: {
-                      content: [
-                        { text: { text: "Preview complete" } },
-                        { image: { data: "iVBORw0KGgo=", mimeType: "image/png" } },
-                      ],
-                      isError: false,
-                    },
+                  type: "mcp" as const,
+                  args: {
+                    providerIdentifier: "weather",
+                    toolName: "get_weather",
+                    args: { city: "Berlin" },
                   },
+                  result: mcpWeatherResult,
                 }
-              : {}),
-          },
+              : {
+                  type: "mcp" as const,
+                  args: {
+                    providerIdentifier: "weather",
+                    toolName: "get_weather",
+                    args: { city: "Berlin" },
+                  },
+                },
         })),
         {
           type: "tool-call-completed",
@@ -1805,6 +1948,7 @@ describe("CursorAdapterV2", () => {
           event: { case: "exit", value: { code: 0 }, toolCallId: "slow-shell" },
         },
       ];
+
       const adapter = yield* makeCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
@@ -1823,6 +1967,7 @@ describe("CursorAdapterV2", () => {
                       yield* input.onDelta(update).pipe(Effect.orDie);
                     }
                   }
+
                   return {
                     agentId: "native-cursor-search",
                     runId: "native-cursor-run",
@@ -1840,17 +1985,20 @@ describe("CursorAdapterV2", () => {
         }),
         Effect.provide(TestProviderHost.layer({ cwd: workspace })),
       );
+
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("cursor-search-session"),
         modelSelection,
         runtimePolicy,
       });
+
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
       });
+
       const now = yield* DateTime.now;
       yield* runtime.startTurn({
         threadId,
@@ -1893,10 +2041,12 @@ describe("CursorAdapterV2", () => {
           attachments: [],
         },
       });
+
       const events = yield* runtime.events.pipe(
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runCollect,
       );
+
       const mcpItems = events.flatMap((event) =>
         event.type === "turn_item.updated" &&
         event.turnItem.type === "dynamic_tool" &&
@@ -1904,10 +2054,12 @@ describe("CursorAdapterV2", () => {
           ? [event.turnItem]
           : [],
       );
+
       assert.deepEqual(
         mcpItems.map((item) => item.status),
         ["running", "completed"],
       );
+
       for (const item of mcpItems) {
         assert.equal(item.title, "get weather");
         assert.deepEqual(item.toolSource, {
@@ -1917,6 +2069,7 @@ describe("CursorAdapterV2", () => {
         });
         assert.deepEqual(item.input, { city: "Berlin" });
       }
+
       const shellItemIds = new Map(
         events.flatMap((event) =>
           event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
@@ -1924,6 +2077,7 @@ describe("CursorAdapterV2", () => {
             : [],
         ),
       );
+
       assert.deepEqual(
         events.flatMap((event) =>
           event.type === "command_output.delta"
@@ -1935,6 +2089,7 @@ describe("CursorAdapterV2", () => {
       assert.deepEqual(toolOutputImages(mcpItems.at(-1)?.output), [
         { mimeType: "image/png", data: "iVBORw0KGgo=" },
       ]);
+
       const fileSearchItems = events.flatMap((event) =>
         event.type === "turn_item.updated" &&
         event.turnItem.type === "file_search" &&
@@ -1942,6 +2097,7 @@ describe("CursorAdapterV2", () => {
           ? [event.turnItem]
           : [],
       );
+
       const readItems = events.flatMap((event) =>
         event.type === "turn_item.updated" &&
         event.turnItem.type === "dynamic_tool" &&
@@ -1950,6 +2106,7 @@ describe("CursorAdapterV2", () => {
           ? [event.turnItem]
           : [],
       );
+
       assert.deepEqual(
         readItems.map((item) => ({ title: item.title, input: item.input })),
         [{ title: "Read src/env.ts", input: { path: "src/env.ts" } }],
@@ -2035,11 +2192,13 @@ describe("CursorAdapterV2", () => {
       const instanceId = ProviderInstanceId.make("cursor");
       const threadId = ThreadId.make("cursor-task-ls-thread");
       const modelSelection = { instanceId, model: "composer-2.5" };
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,
       });
+
       // The SDK serializes subagent steps with protobuf toJson(), which omits empty repeated fields.
       const conversationSteps = [
         {
@@ -2091,6 +2250,7 @@ describe("CursorAdapterV2", () => {
           },
         },
       ];
+
       const adapter = yield* makeCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
@@ -2111,6 +2271,7 @@ describe("CursorAdapterV2", () => {
                     agentId: "cursor-task-agent",
                     mode: "unspecified" as const,
                   };
+
                   yield* input.onDelta!({
                     type: "tool-call-started",
                     modelCallId: "model-call",
@@ -2134,6 +2295,7 @@ describe("CursorAdapterV2", () => {
                       },
                     },
                   });
+
                   return {
                     agentId: "native-cursor-task-ls",
                     runId: "native-cursor-run",
@@ -2151,17 +2313,20 @@ describe("CursorAdapterV2", () => {
         }),
         Effect.provide(TestProviderHost.layer({ cwd: workspace })),
       );
+
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("cursor-task-ls-session"),
         modelSelection,
         runtimePolicy,
       });
+
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
       });
+
       const now = yield* DateTime.now;
       yield* runtime.startTurn({
         threadId,
@@ -2204,26 +2369,40 @@ describe("CursorAdapterV2", () => {
           attachments: [],
         },
       });
+
       const events = yield* runtime.events.pipe(
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runCollect,
       );
+
       const terminal = events.find((event) => event.type === "turn.terminal");
       assert.equal(terminal?.status, "completed");
+
       const childThreadId = events.findLast((event) => event.type === "subagent.updated")?.subagent
         .childThreadId;
+
       assert.isDefined(childThreadId);
       assert.deepEqual(
         events.flatMap((event): ReadonlyArray<unknown> => {
           if (event.type !== "turn_item.updated" || event.turnItem.threadId !== childThreadId) {
             return [];
           }
+
           const item = event.turnItem;
-          return item.type === "file_search"
-            ? [{ status: item.status, pattern: item.pattern, results: item.results ?? [] }]
-            : item.type === "dynamic_tool"
-              ? [{ status: item.status, toolName: item.toolName, output: item.output }]
-              : [];
+
+          return Match.value(item).pipe(
+            Match.when({ type: "file_search" }, (searchItem) => [
+              {
+                status: searchItem.status,
+                pattern: searchItem.pattern,
+                results: searchItem.results ?? [],
+              },
+            ]),
+            Match.when({ type: "dynamic_tool" }, (toolItem) => [
+              { status: toolItem.status, toolName: toolItem.toolName, output: toolItem.output },
+            ]),
+            Match.orElse(() => []),
+          );
         }),
         [
           {
@@ -2251,6 +2430,7 @@ describe("CursorAdapterV2", () => {
   it.effect("streams Cursor Task updates into the child thread before the task completes", () =>
     Effect.gen(function* () {
       const read = { type: "read" as const, args: { path: "package.json" } };
+
       const { events, childThreadId } = yield* runCursorTaskTurn(
         [
           { type: "thinking-delta", text: "Reading package.json." },
@@ -2289,20 +2469,24 @@ describe("CursorAdapterV2", () => {
           { assistantMessage: { text: "The name is fixture." } },
         ],
       );
+
       const taskCompletedAt = events.findIndex(
         (event) => event.type === "subagent.updated" && event.subagent.status === "completed",
       );
+
       const childItems = events.flatMap((event, index) =>
         event.type === "turn_item.updated" && event.turnItem.threadId === childThreadId
           ? [{ index, item: event.turnItem }]
           : [],
       );
+
       for (const type of ["reasoning", "dynamic_tool", "assistant_message"] as const) {
         assert.isTrue(
           childItems.some(({ index, item }) => item.type === type && index < taskCompletedAt),
           `${type} reached the child thread before the task completed`,
         );
       }
+
       assert.deepEqual(
         childItems.flatMap(({ item }): ReadonlyArray<unknown> =>
           item.status !== "completed"
@@ -2383,18 +2567,23 @@ describe("CursorAdapterV2", () => {
           { assistantMessage: { text: "Saved answer." } },
         ],
       );
+
       const finalItems = new Map<string, string>();
+
       for (const event of events) {
         if (event.type !== "turn_item.updated" || event.turnItem.threadId !== childThreadId) {
           continue;
         }
+
         const item = event.turnItem;
+
         if (item.type === "dynamic_tool") {
           finalItems.set(item.title ?? "", item.status);
         } else if (item.type === "assistant_message") {
           finalItems.set(item.text, item.status);
         }
       }
+
       assert.deepEqual(Object.fromEntries(finalItems), {
         "Read open.json": "completed",
         "Read lost.json": "interrupted",
@@ -2417,16 +2606,20 @@ describe("CursorAdapterV2", () => {
       const instanceId = ProviderInstanceId.make("cursor");
       const threadId = ThreadId.make("cursor-shell-thread");
       const modelSelection = { instanceId, model: "composer-2.5" };
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,
       });
+
       const chunks = Array.from({ length: 3000 }, (_, index) => `${index}`.padEnd(255, ".") + "\n");
+
       const shell = {
         type: "shell" as const,
         args: { command: "yes", workingDirectory: workspace },
       };
+
       const adapter = yield* makeCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
@@ -2446,12 +2639,14 @@ describe("CursorAdapterV2", () => {
                     callId: "shell-call",
                     toolCall: shell,
                   });
+
                   for (const chunk of chunks) {
                     yield* input.onDelta!({
                       type: "shell-output-delta",
                       event: { case: "stdout", value: { data: chunk }, toolCallId: "shell-call" },
                     });
                   }
+
                   yield* input.onDelta!({
                     type: "tool-call-completed",
                     modelCallId: "model-call",
@@ -2470,6 +2665,7 @@ describe("CursorAdapterV2", () => {
                       },
                     },
                   });
+
                   return {
                     agentId: "native-cursor-shell",
                     runId: "native-cursor-run",
@@ -2486,17 +2682,20 @@ describe("CursorAdapterV2", () => {
         }),
         Effect.provide(TestProviderHost.layer({ cwd: workspace })),
       );
+
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("cursor-shell-session"),
         modelSelection,
         runtimePolicy,
       });
+
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
       });
+
       const now = yield* DateTime.now;
       yield* runtime.startTurn({
         threadId,
@@ -2539,10 +2738,12 @@ describe("CursorAdapterV2", () => {
           attachments: [],
         },
       });
+
       const events = yield* runtime.events.pipe(
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runCollect,
       );
+
       const output = events
         .flatMap((event) =>
           event.type === "turn_item.updated" &&
@@ -2552,6 +2753,7 @@ describe("CursorAdapterV2", () => {
             : [],
         )
         .at(-1);
+
       assert.equal(output, chunks.join("").slice(-256 * 1024));
     }).pipe(
       Effect.scoped,
@@ -2566,23 +2768,30 @@ describe("CursorAdapterV2", () => {
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
+
         const workspace = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "cursor-v2-background-",
         });
+
         const instanceId = ProviderInstanceId.make("cursor");
         const threadId = ThreadId.make("cursor-background-thread");
         const modelSelection = { instanceId, model: "composer-2.5" };
+
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: workspace,
         });
+
         const wakes: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
         const stopped: Array<string> = [];
+
         let report: (
           event: CursorAgentSdk.CursorBackgroundShellEvent,
         ) => Effect.Effect<void> = () => Effect.void;
+
         const shell = (id: string) => ({ id, pid: Number(id) * 10, command: `sleep ${id}` });
+
         const adapter = yield* makeCursorAdapterV2({
           instanceId,
           environment: { HOME: workspace },
@@ -2599,6 +2808,7 @@ describe("CursorAdapterV2", () => {
                     report = input.onBackgroundShell!;
                     yield* input.onStartupPhase!("plugins");
                     yield* input.onStartupPhase!("plugins");
+
                     for (const id of ["6", "7", "8"]) {
                       yield* report({
                         ...shell(id),
@@ -2606,6 +2816,7 @@ describe("CursorAdapterV2", () => {
                         stop: () => stopped.push(id),
                       });
                     }
+
                     return {
                       agentId: "native-cursor-background",
                       runId: "native-cursor-run",
@@ -2619,6 +2830,7 @@ describe("CursorAdapterV2", () => {
                           exitCode: 0,
                           outputPath: undefined,
                         });
+
                         return {
                           id: "native-cursor-run",
                           requestId: "native-request",
@@ -2637,17 +2849,20 @@ describe("CursorAdapterV2", () => {
           }),
           Effect.provide(TestProviderHost.layer({ cwd: workspace })),
         );
+
         const runtime = yield* adapter.openSession({
           threadId,
           providerSessionId: ProviderSessionId.make("cursor-background-session"),
           modelSelection,
           runtimePolicy,
         });
+
         const providerThread = yield* runtime.ensureThread({
           threadId,
           modelSelection,
           runtimePolicy,
         });
+
         const now = yield* DateTime.now;
         yield* runtime.startTurn({
           threadId,
@@ -2690,10 +2905,12 @@ describe("CursorAdapterV2", () => {
             attachments: [],
           },
         });
+
         const events = yield* runtime.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runCollect,
         );
+
         // The phase the SDK reported while starting is published once and cleared when the run starts.
         assert.deepEqual(
           events.flatMap((event) =>
@@ -2703,6 +2920,7 @@ describe("CursorAdapterV2", () => {
           ),
           ["plugins", null],
         );
+
         const listed = (
           update: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
         ): ReadonlyArray<unknown> =>
@@ -2718,11 +2936,13 @@ describe("CursorAdapterV2", () => {
                 ]
               : [],
           );
+
         const nextUpdate = runtime.events.pipe(
           Stream.take(1),
           Stream.runCollect,
           Effect.map(listed),
         );
+
         assert.deepStrictEqual(listed(events).at(-1), { tasks: ["7", "8"], sessionScoped: false });
         // Idle release keeps the session while a shell runs.
         assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
@@ -2838,11 +3058,13 @@ describe("CursorAdapterV2", () => {
       const threadId = ThreadId.make("cursor-custom-model-thread");
       const catalogModel = { instanceId, model: "composer-2.5" };
       const customModel = { instanceId, model: "deepseek/deepseek-v4.1-flash" };
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,
       });
+
       // The SDK checks every create, resume, and send model against the account catalog.
       const checkModel = (method: string, model: { readonly id: string } | undefined) =>
         model === undefined || model.id === "composer-2.5"
@@ -2856,6 +3078,7 @@ describe("CursorAdapterV2", () => {
                 ),
               }),
             );
+
       const adapter = yield* makeCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
@@ -2877,18 +3100,21 @@ describe("CursorAdapterV2", () => {
         }),
         Effect.provide(TestProviderHost.layer({ cwd: workspace })),
       );
+
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("cursor-custom-model-session"),
         modelSelection: catalogModel,
         runtimePolicy,
       });
+
       const expected =
         'Cursor cannot run the model "deepseek/deepseek-v4.1-flash". Cursor only runs models from your Cursor account. Choose one of those, or use OpenCode for OpenRouter and other API-key models.';
 
       const createFailure = yield* runtime
         .ensureThread({ threadId, modelSelection: customModel, runtimePolicy })
         .pipe(Effect.flip);
+
       assert.equal(makeProviderFailure({ cause: createFailure }).message, expected);
 
       const providerThread = yield* runtime.ensureThread({
@@ -2896,7 +3122,9 @@ describe("CursorAdapterV2", () => {
         modelSelection: catalogModel,
         runtimePolicy,
       });
+
       const now = yield* DateTime.now;
+
       const sendFailure = yield* runtime
         .startTurn({
           threadId,
@@ -2940,6 +3168,7 @@ describe("CursorAdapterV2", () => {
           },
         })
         .pipe(Effect.flip);
+
       assert.equal(makeProviderFailure({ cause: sendFailure }).message, expected);
     }).pipe(
       Effect.scoped,
@@ -2968,6 +3197,7 @@ describe("CursorAdapterV2", () => {
         USERPROFILE: home,
         CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
       });
+
       const agent = yield* Effect.acquireRelease(
         Effect.promise(() =>
           Agent.create(
@@ -2990,6 +3220,7 @@ describe("CursorAdapterV2", () => {
         ),
         (agent) => Effect.sync(() => agent.close()),
       );
+
       yield* Effect.promise(() => agent.send("Commit hello.txt."));
 
       assert.deepEqual(yield* Deferred.await(backend.requestContext), {
@@ -3010,9 +3241,11 @@ describe("CursorAdapterV2", () => {
         USERPROFILE: home,
         CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
       });
+
       const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
         Effect.provide(CursorSdk.layer),
       );
+
       const open = (model: string) =>
         Effect.acquireRelease(
           runner.open({
@@ -3051,6 +3284,7 @@ describe("CursorAdapterV2", () => {
       interactionMode: "default" as const,
       cwd: "/tmp/cursor-adapter",
     };
+
     assert.deepEqual(
       cursorRuntimeAgentPolicy(
         {
@@ -3192,6 +3426,7 @@ describe("CursorAdapterV2", () => {
 
   it("injects thread-scoped MCP credentials without logging them", () => {
     const threadId = ThreadId.make("thread-cursor-mcp");
+
     const mcpSession = {
       environmentId: EnvironmentId.make("environment-cursor-mcp"),
       threadId,
@@ -3227,6 +3462,7 @@ describe("CursorAdapterV2", () => {
       mcpSession,
       platform: "linux",
     });
+
     assert.deepEqual(options.mcpServers, cursorMcpServers(mcpSession));
 
     const logged = JSON.stringify(CursorAgentSdk.loggedCursorAgentOptions(options));
@@ -3241,7 +3477,9 @@ describe("CursorAdapterV2", () => {
       mcpSession: undefined,
       platform: "linux" as const,
     };
+
     const policy = { cwd: "/workspace", interactionMode: "default" as const };
+
     for (const runtimeMode of [
       "approval-required",
       "auto",
@@ -3252,11 +3490,13 @@ describe("CursorAdapterV2", () => {
         ...input,
         runtimePolicy: { ...policy, runtimeMode },
       });
+
       assert.equal(
         options.local?.settingSources?.includes("project"),
         runtimeMode === "full-access",
       );
     }
+
     const unrestrictedOverrides = makeCursorAgentOptions({
       ...input,
       runtimePolicy: {
@@ -3266,7 +3506,9 @@ describe("CursorAdapterV2", () => {
         sandboxPolicy: { type: "dangerFullAccess" },
       },
     });
+
     assert.notInclude(unrestrictedOverrides.local?.settingSources ?? [], "project");
+
     for (const restriction of [
       { approvalPolicy: "on-request" as const },
       { sandboxPolicy: { type: "readOnly" as const } },
@@ -3275,6 +3517,7 @@ describe("CursorAdapterV2", () => {
         ...input,
         runtimePolicy: { ...policy, runtimeMode: "full-access", ...restriction },
       });
+
       assert.notInclude(options.local?.settingSources ?? [], "project");
     }
   });
@@ -3285,16 +3528,20 @@ describe("CursorAdapterV2", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const scratch = yield* fileSystem.realPath(
           yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-mcp-" }),
         );
+
         const workspace = path.join(scratch, "workspace");
         const home = path.join(scratch, "home");
+
         const loadServers = () =>
           cursorWorkspaceMcpServers(cwd, { MCP_TYPE: "stdio" }, { includeProject: true }).pipe(
             Effect.provideService(HostProcess.HomeDirectory, home),
             Effect.provideService(HostProcess.Environment, {}),
           );
+
         // Cursor resolves the project root through symlinks, as git does.
         yield* fileSystem.makeDirectory(path.join(workspace, "packages", "app"), {
           recursive: true,
@@ -3302,11 +3549,13 @@ describe("CursorAdapterV2", () => {
         yield* fileSystem.symlink(workspace, path.join(scratch, "link"));
         const cwd = path.join(scratch, "link", "packages", "app");
         yield* spawnAndCollect("git", ChildProcess.make("git", ["init", workspace]));
+
         // Git prints forward slashes on Windows, and the loader passes its spelling through.
         const projectRoot = (yield* spawnAndCollect(
           "git",
           ChildProcess.make("git", ["rev-parse", "--show-toplevel"], { cwd }),
         )).stdout.trim();
+
         yield* fileSystem.makeDirectory(path.join(workspace, ".cursor"), { recursive: true });
         yield* fileSystem.makeDirectory(path.join(home, ".cursor"), { recursive: true });
         yield* fileSystem.writeFileString(
@@ -3367,13 +3616,19 @@ describe("CursorAdapterV2", () => {
         });
         const t3Servers = cursorMcpServers(yield* mcpSessions.read(threadId));
         const modelSelection = { instanceId, model: "composer-2.5" };
+
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd,
         });
+
         let openedWith: CursorAgentSdk.CursorAgentSdkOpenInput["options"] | undefined;
-        const sentWith: Array<Record<string, unknown> | undefined> = [];
+
+        const sentWith: Array<
+          NonNullable<CursorAgentSdk.CursorAgentSdkOpenInput["options"]["mcpServers"]> | undefined
+        > = [];
+
         const adapter = yield* makeCursorAdapterV2({
           instanceId,
           environment: {
@@ -3388,12 +3643,14 @@ describe("CursorAdapterV2", () => {
             open: (input) =>
               Effect.sync(() => {
                 openedWith = input.options;
+
                 return {
                   agentId: "native-cursor-mcp",
                   listMessages: Effect.succeed([]),
                   close: Effect.void,
                   send: (sendInput) => {
                     sentWith.push(sendInput.options?.mcpServers);
+
                     return Effect.die("sent");
                   },
                 };
@@ -3401,19 +3658,23 @@ describe("CursorAdapterV2", () => {
           }),
           Effect.provide(TestProviderHost.layer({ cwd })),
         );
+
         const runtime = yield* adapter.openSession({
           threadId,
           providerSessionId: ProviderSessionId.make("cursor-mcp-session"),
           modelSelection,
           runtimePolicy,
         });
+
         const providerThread = yield* runtime
           .ensureThread({ threadId, modelSelection, runtimePolicy })
           .pipe(
             Effect.provideService(HostProcess.HomeDirectory, home),
             Effect.provideService(HostProcess.Environment, {}),
           );
+
         const now = yield* DateTime.now;
+
         const sendTurn = (ordinal: number, turnPolicy = runtimePolicy) =>
           runtime
             .startTurn({
@@ -3476,6 +3737,7 @@ describe("CursorAdapterV2", () => {
           },
           "cwd-only": { command: "node", args: ["server.mjs"], cwd: projectRoot },
         };
+
         // The agent is created with T3's server only; the resolved servers go with each turn.
         assert.deepEqual(openedWith?.mcpServers, t3Servers);
         yield* sendTurn(1);
@@ -3500,6 +3762,7 @@ describe("CursorAdapterV2", () => {
           path.join(home, ".cursor", "projects", projectDirectory, "mcp-disabled.json"),
           "[]",
         );
+
         for (const [index, runtimeMode] of (
           ["approval-required", "auto-accept-edits", "auto"] as const
         ).entries()) {
@@ -3509,6 +3772,7 @@ describe("CursorAdapterV2", () => {
             ...t3Servers,
           });
         }
+
         yield* fileSystem.writeFileString(
           path.join(workspace, ".cursor", "mcp.json"),
           JSON.stringify({ mcpServers: { plain: { command: "node", args: ["server.mjs"] } } }),
@@ -3543,9 +3807,11 @@ describe("CursorAdapterV2", () => {
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
+
         const workspace = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "cursor-v2-steer-",
         });
+
         const path = yield* Path.Path;
         const skill = path.join(workspace, ".cursor", "skills", "review");
         yield* fileSystem.makeDirectory(skill, { recursive: true });
@@ -3562,6 +3828,7 @@ describe("CursorAdapterV2", () => {
         const steered: string[] = [];
         let cancelled = 0;
         let outcome: "complete_delivered" | "revert_to_followup" = "complete_delivered";
+
         const finished = yield* Deferred.make<{
           readonly id: string;
           readonly requestId: string;
@@ -3569,14 +3836,17 @@ describe("CursorAdapterV2", () => {
           readonly model: { readonly id: string };
           readonly durationMs: number;
         }>();
+
         const instanceId = ProviderInstanceId.make("cursor");
         const threadId = ThreadId.make("cursor-steer-thread");
         const modelSelection = { instanceId, model: "composer-2.5" };
+
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: workspace,
         });
+
         const adapter = yield* makeCursorAdapterV2({
           instanceId,
           environment: { HOME: workspace },
@@ -3609,6 +3879,7 @@ describe("CursorAdapterV2", () => {
                     steer: (text) =>
                       Effect.sync(() => {
                         steered.push(text);
+
                         return outcome;
                       }),
                   }),
@@ -3616,22 +3887,27 @@ describe("CursorAdapterV2", () => {
           }),
           Effect.provide(TestProviderHost.layer({ cwd: workspace })),
         );
+
         const runtime = yield* adapter.openSession({
           threadId,
           providerSessionId: ProviderSessionId.make("cursor-steer-session"),
           modelSelection,
           runtimePolicy,
         });
+
         assert.equal(
           runtime.providerSession.capabilities.turns.activeSteeringAcceptsAttachments,
           false,
         );
+
         const providerThread = yield* runtime.ensureThread({
           threadId,
           modelSelection,
           runtimePolicy,
         });
+
         const now = yield* DateTime.now;
+
         const turn = {
           threadId,
           providerThread,
@@ -3673,10 +3949,12 @@ describe("CursorAdapterV2", () => {
             attachments: [],
           },
         };
+
         const providerTurnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
           driver: CursorAgentSdk.CURSOR_PROVIDER,
           nativeTurnId: "native-cursor-steer-run",
         });
+
         yield* runtime.startTurn(turn);
         yield* runtime.steerTurn({
           threadId,
@@ -3710,6 +3988,7 @@ describe("CursorAdapterV2", () => {
         assert.include(steered.at(-1), "Ask one question at a time.");
 
         outcome = "revert_to_followup";
+
         const declined = yield* runtime
           .steerTurn({
             threadId,
@@ -3725,6 +4004,7 @@ describe("CursorAdapterV2", () => {
             },
           })
           .pipe(Effect.exit);
+
         if (!Exit.isFailure(declined)) return yield* Effect.die("Expected a declined steer");
         assert.equal(steered.at(-1), "Stop and do this.");
         assert.equal(cancelled, 0);
@@ -3903,12 +4183,15 @@ describe("CursorAdapterV2", () => {
   it.effect("reopens a fresh session when a cached worker session is no longer alive", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const workspace = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3code-cursor-dead-worker-",
       });
+
       const instanceId = ProviderInstanceId.make("cursor");
       const threadId = ThreadId.make("cursor-dead-worker-thread");
       const modelSelection = { instanceId, model: "composer-2.5" };
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
@@ -3928,10 +4211,12 @@ describe("CursorAdapterV2", () => {
           assertComplete: Effect.void,
           open: (input) => {
             const sessionNumber = opens.length + 1;
-            opens.push({
-              operation: input.operation,
-              ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
-            });
+            opens.push(
+              input.agentId === undefined
+                ? { operation: input.operation }
+                : { operation: input.operation, agentId: input.agentId },
+            );
+
             return Effect.succeed({
               agentId: "native-cursor-reopen",
               isAlive: () => (sessionNumber === 1 ? firstAlive : true),
@@ -3941,6 +4226,7 @@ describe("CursorAdapterV2", () => {
               }),
               send: () => {
                 sends.push(sessionNumber);
+
                 return Effect.succeed({
                   agentId: "native-cursor-reopen",
                   runId: `run-${sessionNumber}`,
@@ -3967,11 +4253,13 @@ describe("CursorAdapterV2", () => {
         modelSelection,
         runtimePolicy,
       });
+
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
       });
+
       assert.deepEqual(opens, [{ operation: "create" }]);
 
       // Simulate the first worker terminating after ensureThread.
@@ -4018,10 +4306,12 @@ describe("CursorAdapterV2", () => {
           attachments: [],
         },
       });
+
       const events = yield* runtime.events.pipe(
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runCollect,
       );
+
       assert.equal(events.find((event) => event.type === "turn.terminal")?.status, "completed");
       assert.equal(firstClosed, 1);
       assert.deepEqual(opens, [
@@ -4077,11 +4367,13 @@ const runCursorTaskTurn = Effect.fnUntraced(function* (
   const instanceId = ProviderInstanceId.make("cursor");
   const threadId = ThreadId.make("cursor-task-thread");
   const modelSelection = { instanceId, model: "composer-2.5" };
+
   const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
     runtimeMode: "full-access",
     interactionMode: "default",
     cwd: workspace,
   });
+
   const args = {
     description: "Explore",
     prompt: "Read package.json.",
@@ -4089,6 +4381,7 @@ const runCursorTaskTurn = Effect.fnUntraced(function* (
     agentId: "cursor-task-agent",
     mode: "unspecified" as const,
   };
+
   const adapter = yield* makeCursorAdapterV2({
     instanceId,
     environment: { HOME: workspace },
@@ -4108,6 +4401,7 @@ const runCursorTaskTurn = Effect.fnUntraced(function* (
                 callId: "task-call",
                 toolCall: { type: "task", args },
               });
+
               for (const taskUpdate of taskUpdates) {
                 yield* input.onDelta!({
                   type: "tool-call-delta",
@@ -4116,6 +4410,7 @@ const runCursorTaskTurn = Effect.fnUntraced(function* (
                   taskUpdate,
                 });
               }
+
               yield* input.onDelta!({
                 type: "tool-call-completed",
                 modelCallId: "model-call",
@@ -4133,6 +4428,7 @@ const runCursorTaskTurn = Effect.fnUntraced(function* (
                   },
                 },
               });
+
               return {
                 agentId: "native-cursor-task",
                 runId: "native-cursor-run",
@@ -4150,12 +4446,14 @@ const runCursorTaskTurn = Effect.fnUntraced(function* (
     }),
     Effect.provide(TestProviderHost.layer({ cwd: workspace })),
   );
+
   const runtime = yield* adapter.openSession({
     threadId,
     providerSessionId: ProviderSessionId.make("cursor-task-session"),
     modelSelection,
     runtimePolicy,
   });
+
   const providerThread = yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
   const now = yield* DateTime.now;
   yield* runtime.startTurn({
@@ -4199,14 +4497,19 @@ const runCursorTaskTurn = Effect.fnUntraced(function* (
       attachments: [],
     },
   });
+
   const events = yield* runtime.events.pipe(
     Stream.takeUntil((event) => event.type === "turn.terminal"),
     Stream.runCollect,
   );
+
   assert.equal(events.find((event) => event.type === "turn.terminal")?.status, "completed");
+
   const childThreadId = events.findLast((event) => event.type === "subagent.updated")?.subagent
     .childThreadId;
+
   assert.isDefined(childThreadId);
+
   return { events, childThreadId };
 });
 
@@ -4225,14 +4528,17 @@ const fakeCursorBackend = Effect.gen(function* () {
     readonly commitAttributionMessage: string | undefined;
     readonly prAttributionMessage: string | undefined;
   }>();
+
   const requestContextExec = protoField(
     2,
     Buffer.concat([Buffer.from([0x08, 0x01]), protoField(15, Buffer.from("ctx")), protoField(10)]),
   );
+
   const models = ["composer-2"];
   const runFrame = Buffer.alloc(5 + requestContextExec.length);
   runFrame.writeUInt32BE(requestContextExec.length, 1);
   requestContextExec.copy(runFrame, 5);
+
   const server = NodeHttp.createServer((request, response) => {
     const chunks: Array<Buffer> = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -4241,19 +4547,23 @@ const fakeCursorBackend = Effect.gen(function* () {
         case "/auth/exchange_user_api_key":
           response.setHeader("content-type", "application/json");
           response.end(JSON.stringify({ accessToken: "synthetic-access-token" }));
+
           return;
         case "/v1/models":
           response.setHeader("content-type", "application/json");
           response.end(JSON.stringify({ items: models.map((id) => ({ id })) }));
+
           return;
         case "/agent.v1.AgentService/RunSSE":
           response.writeHead(200, { "content-type": "application/connect+proto" });
           response.write(runFrame);
+
           return;
         case "/aiserver.v1.BidiService/BidiAppend": {
           const appended = protoGet(Buffer.concat(chunks), 1);
           const clientMessage = Buffer.from(appended?.toString() ?? "", "hex");
           const success = protoPath(clientMessage, [2, 10, 1]);
+
           if (success !== undefined) {
             const context = protoGet(success, 1);
             Deferred.doneUnsafe(
@@ -4266,16 +4576,20 @@ const fakeCursorBackend = Effect.gen(function* () {
                   }),
             );
           }
+
           response.setHeader("content-type", "application/proto");
           response.end();
+
           return;
         }
+
         default:
           response.statusCode = 404;
           response.end();
       }
     });
   });
+
   yield* Effect.acquireRelease(
     Effect.callback<void>((resume) => {
       server.listen(Number(new URL(cursorBackendUrl).port), "127.0.0.1", () => resume(Effect.void));
@@ -4286,16 +4600,20 @@ const fakeCursorBackend = Effect.gen(function* () {
         server.close(() => resume(Effect.void));
       }),
   );
+
   return { requestContext, models };
 });
 
 function protoVarint(value: number): Buffer {
   const bytes: Array<number> = [];
+
   while (value > 0x7f) {
     bytes.push((value & 0x7f) | 0x80);
     value >>>= 7;
   }
+
   bytes.push(value);
+
   return Buffer.from(bytes);
 }
 
@@ -4305,20 +4623,25 @@ function protoField(fieldNumber: number, value: Buffer = Buffer.alloc(0)): Buffe
 
 function protoGet(message: Buffer, fieldNumber: number): Buffer | undefined {
   let offset = 0;
+
   const readVarint = () => {
     let value = 0;
     let shift = 0;
     let byte: number;
+
     do {
       byte = message[offset++] ?? 0;
       value += (byte & 0x7f) * 2 ** shift;
       shift += 7;
     } while (byte & 0x80);
+
     return value;
   };
+
   while (offset < message.length) {
     const key = readVarint();
     const wireType = key & 7;
+
     if (wireType === 0) {
       readVarint();
     } else if (wireType === 1) {
@@ -4327,17 +4650,21 @@ function protoGet(message: Buffer, fieldNumber: number): Buffer | undefined {
       offset += 4;
     } else {
       const length = readVarint();
+
       if (Math.floor(key / 8) === fieldNumber) return message.subarray(offset, offset + length);
       offset += length;
     }
   }
+
   return undefined;
 }
 
 function protoPath(message: Buffer, fieldNumbers: ReadonlyArray<number>): Buffer | undefined {
   let current: Buffer | undefined = message;
+
   for (const fieldNumber of fieldNumbers) {
     current = current === undefined ? undefined : protoGet(current, fieldNumber);
   }
+
   return current;
 }

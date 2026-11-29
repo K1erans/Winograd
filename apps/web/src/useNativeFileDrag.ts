@@ -10,6 +10,7 @@ import { hostEnvironmentIdAtom } from "./state/primaryEnvironment";
 import { useEnvironmentScope } from "./state/session";
 import { toastManager } from "./components/ui/toast";
 import { m } from "./i18n/messages";
+import { Predicate } from "effect";
 
 export function useNativeFileDrag(
   environmentId: EnvironmentId | null | undefined,
@@ -17,12 +18,14 @@ export function useNativeFileDrag(
 ) {
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const canOperate = useEnvironmentScope(environmentId ?? null, AuthOrchestrationOperateScope);
+
   const enabled =
-    typeof window.desktopBridge?.startFileDrag === "function" &&
+    Predicate.isFunction(window.desktopBridge?.startFileDrag) &&
     (isMacPlatform(navigator.platform) || isWindowsPlatform(navigator.platform)) &&
     environmentId != null &&
     environmentId === hostEnvironmentId &&
     canOperate;
+
   return {
     draggable: enabled || undefined,
     onDragStart: (event: DragEvent<HTMLElement>) => {
@@ -34,15 +37,17 @@ export function useNativeFileDrag(
       window.addEventListener("pointerup", () => (released = true), { once: true });
       void (async () => {
         const { path } = splitFilePathPosition(await resolvePath());
+
         if (released) return;
         const started = await window.desktopBridge?.startFileDrag({ environmentId, path });
+
         if (!started) throw new Error(m(msg("The file is unavailable on this computer.")));
-      })().catch((error: unknown) => {
+      })().catch((cause: unknown) => {
         if (released) return;
         toastManager.add({
           type: "error",
           title: m(msg("Unable to drag file")),
-          description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+          description: thrownErrorMessage(cause, m) ?? m(msg("An error occurred.")),
         });
       });
     },

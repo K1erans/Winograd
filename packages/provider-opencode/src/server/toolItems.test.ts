@@ -1,5 +1,6 @@
 import { ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Predicate from "effect/Predicate";
 import { describe, expect, it } from "vite-plus/test";
 import {
   MAX_TOOL_OUTPUT_IMAGES,
@@ -19,6 +20,7 @@ describe("openCodeToolOutput", () => {
       { uri: "data:image/png;base64,", mime: "image/png" },
       { uri: "data:image/png;base64,iVBORw0KGgo=", mime: "image/png" },
     ]);
+
     expect(toolOutputImages(output)).toEqual([{ mimeType: "image/png", data: "iVBORw0KGgo=" }]);
     expect(output).toEqual({
       content: [
@@ -28,6 +30,7 @@ describe("openCodeToolOutput", () => {
     });
     expect(openCodeToolOutput("Text result")).toBe("Text result");
     const oversized = "A".repeat(MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH + 4);
+
     const bounded = openCodeToolOutput(
       "Preview complete",
       Array.from({ length: MAX_TOOL_OUTPUT_IMAGES + 2 }, (_, index) => ({
@@ -35,7 +38,8 @@ describe("openCodeToolOutput", () => {
         mime: "image/png",
       })),
     );
-    expect(typeof bounded === "object" ? bounded.content.length : 0).toBe(
+
+    expect(Predicate.isObject(bounded) ? bounded.content.length : 0).toBe(
       MAX_TOOL_OUTPUT_IMAGES + 1,
     );
     const images = toolOutputImages(bounded);
@@ -89,6 +93,7 @@ describe("openCodeToolTurnItem", () => {
         completedMetadata: undefined,
       },
     );
+
     expect(item).toMatchObject({ type: "file_change", fileName: "src/index.ts", ...expected });
   });
 
@@ -119,6 +124,7 @@ describe("openCodeToolTurnItem", () => {
         completedMetadata: undefined,
       },
     );
+
     expect(item).toMatchObject({
       type: "file_search",
       pattern: "export const \\w+",

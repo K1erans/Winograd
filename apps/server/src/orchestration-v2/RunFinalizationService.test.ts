@@ -45,6 +45,7 @@ const finalizationLayer = (
 ) => {
   const usedRepositoryScopeId = CheckpointScopeId.make(`${scopeId}_api`);
   const idleRepositoryScopeId = CheckpointScopeId.make(`${scopeId}_docs`);
+
   const repositoryCheckpoint = (repositoryScopeId: CheckpointScopeId, checkpointRunId: RunId) => ({
     scopeId: repositoryScopeId,
     runId: checkpointRunId,
@@ -53,6 +54,7 @@ const finalizationLayer = (
     status: "ready" as const,
     ref: CheckpointRef.make(`refs/t3/test/${repositoryScopeId}`),
   });
+
   return RunFinalization.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -107,15 +109,18 @@ it.effect("completes finalization when the post-checkpoint workspace refresh fai
   const runId = RunId.make("run_refresh_failure");
   const scopeId = CheckpointScopeId.make("scope_refresh_failure");
   const captured: string[] = [];
+
   const layer = finalizationLayer(scopeId, runId, captured, () =>
     Effect.gen(function* () {
       captured.push("refresh");
+
       return yield* new RunFinalization.RunFinalizationRefreshError({
         cwd: "/repo",
         cause: new Error("Git command timed out"),
       });
     }),
   );
+
   return Effect.gen(function* () {
     const service = yield* RunFinalization.RunFinalizationService;
     yield* service.finalize({ threadId, runId, scopeId });
@@ -131,14 +136,18 @@ it.effect("completes finalization without waiting for the display refresh", () =
   const steps: string[] = [];
   const release = Deferred.makeUnsafe<void>();
   const refreshed = Deferred.makeUnsafe<void>();
+
   const layer = finalizationLayer(scopeId, runId, steps, () =>
     Deferred.await(release).pipe(Effect.andThen(Deferred.succeed(refreshed, undefined))),
   );
+
   return Effect.gen(function* () {
     const service = yield* RunFinalization.RunFinalizationService;
+
     const finalize = yield* service
       .finalize({ threadId, runId, scopeId })
       .pipe(Effect.timeoutOption("1 minute"), Effect.forkChild({ startImmediately: true }));
+
     yield* TestClock.adjust("1 minute");
     assert.isTrue(
       Option.isSome(yield* Fiber.join(finalize)),
@@ -187,6 +196,7 @@ it.effect.each(
   const lookedUp = Deferred.makeUnsafe<void>();
   const threadId = ThreadId.make("thread-pr-refresh");
   const runId = RunId.make("completed-run");
+
   const layer = RunFinalization.layerObserver.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -210,11 +220,13 @@ it.effect.each(
           // Requested synchronously by refresh; the lookup itself runs in the background.
           refreshPullRequestStatus: (cwd) => {
             refreshed.push(cwd);
+
             return Deferred.succeed(lookedUp, undefined).pipe(Effect.as(null));
           },
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadShell: () =>
+            // SAFETY: run finalization reads only the shell fields this fake sets.
             Effect.succeed({
               id: threadId,
               branch: scenario.branch,
@@ -224,9 +236,11 @@ it.effect.each(
       ),
     ),
   );
+
   return Effect.gen(function* () {
     const observer = yield* RunFinalization.RunFinalizationObserver;
     yield* observer.refresh({ cwd: "/repo", threadId, runId });
+
     if (scenario.expected.length > 0) yield* Deferred.await(lookedUp);
     assert.deepEqual(refreshed, [...scenario.expected]);
   }).pipe(Effect.provide(layer));
@@ -235,6 +249,7 @@ it.effect.each(
 it.effect("returns from the post-turn refresh without waiting for the PR lookup", () => {
   const threadId = ThreadId.make("thread-slow-forge");
   const runId = RunId.make("completed-run");
+
   const layer = RunFinalization.layerObserver.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -257,6 +272,7 @@ it.effect("returns from the post-turn refresh without waiting for the PR lookup"
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadShell: () =>
+            // SAFETY: run finalization reads only the shell fields this fake sets.
             Effect.succeed({
               id: threadId,
               branch: "feature",
@@ -266,11 +282,14 @@ it.effect("returns from the post-turn refresh without waiting for the PR lookup"
       ),
     ),
   );
+
   return Effect.gen(function* () {
     const observer = yield* RunFinalization.RunFinalizationObserver;
+
     const refresh = yield* observer
       .refresh({ cwd: "/repo", threadId, runId })
       .pipe(Effect.timeoutOption("1 minute"), Effect.forkChild({ startImmediately: true }));
+
     yield* TestClock.adjust("1 minute");
     const result = yield* Fiber.join(refresh);
     assert.isTrue(
@@ -286,6 +305,7 @@ it.effect("replaces a still-running PR lookup when a newer turn finishes", () =>
   const firstInterrupted = Deferred.makeUnsafe<void>();
   const secondLookedUp = Deferred.makeUnsafe<void>();
   let lookups = 0;
+
   const layer = RunFinalization.layerObserver.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -313,6 +333,7 @@ it.effect("replaces a still-running PR lookup when a newer turn finishes", () =>
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadShell: () =>
+            // SAFETY: run finalization reads only the shell fields this fake sets.
             Effect.succeed({
               id: threadId,
               branch: "feature",
@@ -322,6 +343,7 @@ it.effect("replaces a still-running PR lookup when a newer turn finishes", () =>
       ),
     ),
   );
+
   return Effect.gen(function* () {
     const observer = yield* RunFinalization.RunFinalizationObserver;
     yield* observer.refresh({ cwd: "/repo", threadId, runId });
@@ -369,6 +391,7 @@ const layerIdentityRefresh = <R>(
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadShell: () =>
+            // SAFETY: run finalization reads only the shell fields this fake sets.
             Effect.succeed({
               id: identityThreadId,
               projectId: identityProjectId,
@@ -377,6 +400,7 @@ const layerIdentityRefresh = <R>(
             } as OrchestrationV2ThreadShell),
         }),
         Layer.mock(ProjectService.ProjectService)({
+          // SAFETY: run finalization reads only the project's id and workspace root.
           getById: () => Effect.succeedSome({ id: identityProjectId, workspaceRoot } as Project),
         }),
       ),
@@ -387,11 +411,14 @@ it.effect("resolves the identity of a project whose remote was added during the 
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const processRunner = yield* ProcessRunner.ProcessRunner;
+
     const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-run-finalization-identity-test-",
     });
+
     const git = (args: ReadonlyArray<string>) =>
       processRunner.run({ command: "git", args: ["-C", workspaceRoot, ...args] });
+
     yield* git(["init"]);
 
     yield* Effect.gen(function* () {
@@ -426,6 +453,7 @@ it.effect("resolves the identity of a project whose remote was added during the 
 
 it.effect("returns from the post-turn refresh while the identity resolver is still running", () => {
   const workspaceRoot = "/repo-stubbed-identity";
+
   const identity: RepositoryIdentity = {
     canonicalKey: "example.test/stubbed-identity",
     locator: {
@@ -434,27 +462,33 @@ it.effect("returns from the post-turn refresh while the identity resolver is sti
       remoteUrl: "https://example.test/stubbed-identity.git",
     },
   };
+
   const releaseResolver = Deferred.makeUnsafe<void>();
   let remoteAdded = false;
+
   const resolver = Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
     resolve: (_cwd, options) =>
       options?.refresh
         ? Deferred.await(releaseResolver).pipe(
             Effect.map(() => {
               remoteAdded = true;
+
               return identity;
             }),
           )
         : Effect.sync(() => (remoteAdded ? identity : null)),
   });
+
   return Effect.gen(function* () {
     const enrichment = yield* ProjectEnrichment.ProjectEnrichmentService;
     assert.isNull(yield* enrichment.readRepositoryIdentity(workspaceRoot));
     const changes = yield* enrichment.subscribeChanges;
     const observer = yield* RunFinalization.RunFinalizationObserver;
+
     const refresh = yield* observer
       .refresh({ cwd: workspaceRoot, threadId: identityThreadId, runId: identityRunId })
       .pipe(Effect.timeoutOption("1 minute"), Effect.forkChild({ startImmediately: true }));
+
     yield* TestClock.adjust("1 minute");
     assert.isTrue(
       Option.isSome(yield* Fiber.join(refresh)),

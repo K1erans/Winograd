@@ -16,15 +16,21 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import type { DeepPartial } from "@t3tools/shared/Struct";
+
+// SAFETY: fixtures fill only the fields the code under test reads.
+const fixture = <T>(value: DeepPartial<T>) => value as T;
 
 it("uses the thread provider for stale background work without provider threads", async () => {
   const threadId = ThreadId.make("thread_recovery_background_no_provider_threads");
   const runId = RunId.make("run_recovery_background_no_provider_threads");
   const itemId = TurnItemId.make("turn_item_recovery_background_no_provider_threads");
   const providerInstanceId = ProviderInstanceId.make("codex");
+
   let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
     null;
-  const projection = {
+
+  const projection = fixture<OrchestrationV2ThreadProjection>({
     thread: { id: threadId, providerInstanceId },
     runtimeRequests: [],
     providerSessions: [],
@@ -45,7 +51,8 @@ it("uses the thread provider for stale background work without provider threads"
         status: "running",
       },
     ],
-  } as unknown as OrchestrationV2ThreadProjection;
+  });
+
   const layer = ProviderRuntimeRecovery.layer.pipe(
     Layer.provide(ServerSettings.layerTest()),
     Layer.provide(
@@ -57,6 +64,8 @@ it("uses the thread provider for stale background work without provider threads"
         Layer.mock(EventSink.EventSinkV2)({
           commitCommand: (input) => {
             committedInput = input;
+
+            // SAFETY: the code under test reads only committed and cancelledEffectCount from a commit result.
             return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
           },
         }),
@@ -73,9 +82,11 @@ it("uses the thread provider for stale background work without provider threads"
 
   await Effect.gen(function* () {
     yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
+
     const event = committedInput?.events.find(
       (candidate) => candidate.type === "turn-item.updated",
     );
+
     expect(event?.providerInstanceId).toBe(providerInstanceId);
     expect(event?.type === "turn-item.updated" ? event.payload.status : null).toBe("cancelled");
   }).pipe(Effect.provide(layer), Effect.runPromise);

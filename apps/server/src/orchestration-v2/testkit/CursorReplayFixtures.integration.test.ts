@@ -16,6 +16,7 @@ describe("Cursor replay fixtures", () => {
   const cursorSteeringProvider = findReplayFixture("message_steering")?.providers.find(
     (provider) => provider.driver === "cursor",
   );
+
   if (cursorSteeringProvider !== undefined) {
     it.effect("executes explicit Cursor restart_active through the recorded SDK boundary", () =>
       runReplayFixture({

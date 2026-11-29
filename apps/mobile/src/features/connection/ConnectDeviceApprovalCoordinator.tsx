@@ -16,6 +16,7 @@ import { useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { AsyncResult } from "effect/reactivity";
 import {
   type ConnectDeviceApprovalPrompt,
   connectDeviceApprovalPrompts,
@@ -29,11 +30,14 @@ import {
  */
 export function ConnectDeviceApprovalCoordinator() {
   const { environments } = useEnvironments();
+
   const connected = environments.filter(
     (environment) =>
       environment.connection.phase === "connected" && environment.serverConfig !== undefined,
   );
+
   const managed = useEnvironmentsWithScope(connected, AuthAccessWriteScope);
+
   return (
     <>
       {connected
@@ -41,6 +45,7 @@ export function ConnectDeviceApprovalCoordinator() {
         .map((environment) => {
           const approvalRequired =
             environment.serverConfig?.settings.requireConnectDeviceApproval === true;
+
           return (
             <Fragment key={environment.environmentId}>
               {approvalRequired ? (
@@ -75,6 +80,7 @@ const announcedHosts = new Map<
 
 const loadSeenThrough = async (environmentId: EnvironmentId) => {
   const preferences = await loadPreferences().catch(() => null);
+
   return preferences === null
     ? null
     : { seenThrough: preferences.connectDevicesSeenThrough?.[environmentId] };
@@ -93,8 +99,10 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((notice, ans
     const host = announcedHosts.get(notice.environmentId);
     const seen = host ? await loadSeenThrough(notice.environmentId) : null;
     const current = announcedHosts.get(notice.environmentId);
+
     if (!current || seen === null || seen.seenThrough === undefined) return answer("done");
     const { unseen, newest } = unseenConnectDevices(current.devices, seen.seenThrough);
+
     if (unseen.length === 0) return answer("done");
     const [firstDevice = ""] = unseen.map(({ client: device }) => describeConnectDevice(device));
     Dialog.alert(
@@ -135,23 +143,29 @@ function NewConnectDeviceWatcher(props: {
   const access = useEnvironmentQuery(
     authEnvironment.accessChanges({ environmentId: props.environmentId, input: null }),
   );
+
   // Older servers omit the list.
   const devices = access.data?.type === "snapshot" ? access.data.payload.connectDevices : undefined;
 
   const check = useEffectEvent(async (current: ReadonlyArray<AuthConnectDevice>) => {
     announcedHosts.set(props.environmentId, { label: props.environmentLabel, devices: current });
     const seen = await loadSeenThrough(props.environmentId);
+
     // The host went away while preferences loaded.
     if (seen === null || announcedHosts.get(props.environmentId)?.devices !== current) return;
     const { unseen, newest } = unseenConnectDevices(current, seen.seenThrough);
+
     if (!props.announce || unseen.length === 0) {
       if (seen.seenThrough !== newest) await markConnectDevicesSeen(props.environmentId, newest);
+
       return;
     }
+
     newDeviceNotices.offer([
       { pairingLinkId: `${props.environmentId}:${newest}`, environmentId: props.environmentId },
     ]);
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a device this phone has not announced opens a native alert
   useEffect(() => {
     if (devices !== undefined) void check(devices);
@@ -159,6 +173,7 @@ function NewConnectDeviceWatcher(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets this host and drops its queued notice when it goes away
   useEffect(() => {
     const environmentId = props.environmentId;
+
     return () => {
       announcedHosts.delete(environmentId);
       newDeviceNotices.drop((notice) => notice.environmentId === environmentId);
@@ -187,6 +202,7 @@ const approvalPrompts = createApprovalPromptQueue<QueuedApprovalPrompt>((prompt,
       if (outcome === "done" || !watchedEnvironments.has(prompt.environmentId)) {
         return answer("done");
       }
+
       if (outcome === "gone") {
         return Dialog.alert(
           m(msg("Request no longer waiting")),
@@ -195,8 +211,10 @@ const approvalPrompts = createApprovalPromptQueue<QueuedApprovalPrompt>((prompt,
           { onDismiss: () => answer("done") },
         );
       }
+
       const retryIfWatched = () =>
         answer(watchedEnvironments.has(prompt.environmentId) ? "retry" : "done");
+
       Dialog.alert(
         failure,
         m(msg("The request is still waiting. Try again.")),
@@ -205,6 +223,7 @@ const approvalPrompts = createApprovalPromptQueue<QueuedApprovalPrompt>((prompt,
         { onDismiss: () => answer("later") },
       );
     });
+
   Dialog.alert(
     prompt.title,
     prompt.message,
@@ -230,8 +249,10 @@ function EnvironmentApprovalWatcher(props: {
   const access = useEnvironmentQuery(
     authEnvironment.accessChanges({ environmentId: props.environmentId, input: null }),
   );
+
   const approve = useAtomCommand(authEnvironment.approveConnectDevice, { reportFailure: false });
   const deny = useAtomCommand(authEnvironment.revokePairingLink, { reportFailure: false });
+
   const pairingLinks =
     access.data?.type === "snapshot" ? access.data.payload.pairingLinks : undefined;
 
@@ -241,6 +262,7 @@ function EnvironmentApprovalWatcher(props: {
       pairingLinks: links,
       shownIds: approvalPrompts.known,
     });
+
     approvalPrompts.offer(
       prompts.map((prompt) => ({
         ...prompt,
@@ -250,20 +272,22 @@ function EnvironmentApprovalWatcher(props: {
             environmentId: props.environmentId,
             input: { pairingLinkId: prompt.pairingLinkId },
           }).then((result) =>
-            result._tag !== "Success" ? "failed" : result.value.approved ? "done" : "gone",
+            !AsyncResult.isSuccess(result) ? "failed" : result.value.approved ? "done" : "gone",
           ),
         deny: () =>
           deny({ environmentId: props.environmentId, input: { id: prompt.pairingLinkId } }).then(
             (result) =>
-              result._tag !== "Success" ? "failed" : result.value.revoked ? "done" : "gone",
+              !AsyncResult.isSuccess(result) ? "failed" : result.value.revoked ? "done" : "gone",
           ),
       })),
     );
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this host with the module-level prompt queue and drops its prompts when it goes away
   useEffect(() => {
     const environmentId = props.environmentId;
     watchedEnvironments.add(environmentId);
+
     return () => {
       watchedEnvironments.delete(environmentId);
       approvalPrompts.drop((prompt) => prompt.environmentId === environmentId);

@@ -1,7 +1,16 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { DEFAULT_BROWSER_PROFILE_ID, INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  FILL_PREVIEW_VIEWPORT,
+  INCOGNITO_BROWSER_PROFILE_ID,
+  type ClientSettings,
+} from "@t3tools/contracts";
 
-const settings = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+interface SettingsFixture {
+  current: Partial<ClientSettings>;
+}
+
+const settings = vi.hoisted((): SettingsFixture => ({ current: {} }));
 
 vi.mock("~/hooks/useSettings", () => ({
   getClientSettings: () => settings.current,
@@ -13,13 +22,14 @@ const { getBrowserDefaults } = await import("./browserDefaults");
 
 const withDefaultProfile = (browserDefaultProfileId: string) => {
   settings.current = {
-    browserDefaultViewport: { _tag: "fill" },
+    browserDefaultViewport: FILL_PREVIEW_VIEWPORT,
     browserDefaultZoomFactor: 1,
     browserDefaultAppearance: "system",
     browserAutoShowFloatingPreview: true,
     browserProfiles: [{ id: "work", name: "Work", kind: "persistent" }],
     browserDefaultProfileId,
   };
+
   return getBrowserDefaults();
 };
 

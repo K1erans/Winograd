@@ -22,11 +22,13 @@ const FakeConfig = Schema.Struct({ account: Schema.String });
 
 const personal = SecretProviderId.make("personal");
 const work = SecretProviderId.make("work");
+
 const fake = (account: string) => ({
   kind: FAKE_KIND,
   label: account,
   config: { account },
 });
+
 const ref = (reference: string, provider = personal): SecretReference => ({ provider, reference });
 
 function fakeDriver(
@@ -34,6 +36,7 @@ function fakeDriver(
   wait: (references: ReadonlyArray<string>) => Effect.Effect<void> = () => Effect.void,
 ) {
   const reads: Array<{ readonly account: string; readonly references: ReadonlyArray<string> }> = [];
+
   const driver = defineSecretProviderDriver({
     kind: FAKE_KIND,
     definition: defineSecretProvider({
@@ -49,11 +52,13 @@ function fakeDriver(
         Effect.andThen(
           Effect.sync(() => {
             reads.push({ account, references });
+
             return references.map((reference) => answer(account, reference));
           }),
         ),
       ),
   });
+
   return { driver, reads };
 }
 
@@ -69,6 +74,7 @@ const resolverLayer = (
 describe("SecretResolver", () => {
   it.effect("reads a reference once and holds it", () => {
     const { driver, reads } = fakeDriver(() => "sk-live");
+
     return Effect.gen(function* () {
       const resolver = yield* SecretResolver.SecretResolver;
       const token = ref("fake://openai");
@@ -82,6 +88,7 @@ describe("SecretResolver", () => {
   it.effect("holds a failed read until invalidated, then reads again", () => {
     let locked = true;
     const { driver, reads } = fakeDriver(() => (locked ? undefined : "sk-live"));
+
     return Effect.gen(function* () {
       const resolver = yield* SecretResolver.SecretResolver;
       const token = ref("fake://openai");
@@ -101,6 +108,7 @@ describe("SecretResolver", () => {
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
       const unlock = yield* Deferred.make<void>();
+
       const { driver } = fakeDriver(
         () => "sk-live",
         (references) =>
@@ -108,6 +116,7 @@ describe("SecretResolver", () => {
             ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(unlock)))
             : Effect.void,
       );
+
       yield* Effect.gen(function* () {
         const resolver = yield* SecretResolver.SecretResolver;
         yield* resolver.read([ref("fake://cached")]);
@@ -123,6 +132,7 @@ describe("SecretResolver", () => {
 
   it.effect("invalidates every reference when none are named", () => {
     const { driver, reads } = fakeDriver(() => "sk-live");
+
     return Effect.gen(function* () {
       const resolver = yield* SecretResolver.SecretResolver;
       const token = ref("fake://openai");
@@ -136,6 +146,7 @@ describe("SecretResolver", () => {
 
   it.effect("reads each distinct reference of a provider in one call, in input order", () => {
     const { driver, reads } = fakeDriver((_, reference) => reference.toUpperCase());
+
     return Effect.gen(function* () {
       const resolver = yield* SecretResolver.SecretResolver;
 
@@ -148,6 +159,7 @@ describe("SecretResolver", () => {
 
   it.effect("reads each provider separately", () => {
     const { driver, reads } = fakeDriver((account, reference) => `${account}:${reference}`);
+
     return Effect.gen(function* () {
       const resolver = yield* SecretResolver.SecretResolver;
 
@@ -163,6 +175,7 @@ describe("SecretResolver", () => {
   it.effect("reads again when the provider's config changes", () => {
     let account = "a";
     const { driver, reads } = fakeDriver((account, reference) => `${account}:${reference}`);
+
     return Effect.gen(function* () {
       const resolver = yield* SecretResolver.SecretResolver;
       const token = ref("fake://openai");
@@ -179,6 +192,7 @@ describe("SecretResolver", () => {
 
   it.effect("does not call a driver for what it cannot read, and reads it later", () => {
     const { driver, reads } = fakeDriver(() => "sk-live");
+
     const providers: ServerSettings["secretProviders"] = {
       [personal]: fake("a"),
       [SecretProviderId.make("vault")]: {
@@ -187,6 +201,7 @@ describe("SecretResolver", () => {
       },
       [SecretProviderId.make("broken")]: { kind: FAKE_KIND, label: "Broken", config: {} },
     };
+
     return Effect.gen(function* () {
       const resolver = yield* SecretResolver.SecretResolver;
 

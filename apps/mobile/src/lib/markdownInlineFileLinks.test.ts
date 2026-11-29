@@ -17,6 +17,7 @@ describe("absolute paths in prose", () => {
   it("become links without corrupting the source around them", () => {
     const path =
       "/tmp/claude-1000/-home-user--t3-worktrees-app-t3-abc123/session/scratchpad/notes.md";
+
     expect(rewrite(`Saved to ${path}.`)).toBe(`Saved to [${path}](<${path}>).`);
     expect(
       markdownForNativeRendering(
@@ -27,6 +28,7 @@ describe("absolute paths in prose", () => {
     expect(rewrite(String.raw`See \* and /tmp/notes.md.`)).toBe(
       String.raw`See \* and [/tmp/notes.md](</tmp/notes.md>).`,
     );
+
     for (const decoded of [String.raw`See /tmp/a\_b.md.`, "See /tmp/a&copy;.md."])
       expect(rewrite(decoded)).toBe(decoded);
   });
@@ -74,11 +76,14 @@ describe("inline code that names a file", () => {
   ])("preserves the two-pass output for every streamed prefix: %s", (_name, fixture) => {
     for (const ending of ["\n", "\r\n", "\r"]) {
       const document = fixture.replaceAll("\n", ending);
+
       for (let length = 0; length <= document.length; length++) {
         const prefix = document.slice(0, length);
+
         const expected = previousTableBreaks(
           previousFileLinks(markdownWithHtml(prefix), ENRICHED_INLINE_FILE_LINK_REGEX),
         );
+
         expect(
           markdownForNativeRendering(prefix, ENRICHED_INLINE_FILE_LINK_REGEX),
           JSON.stringify(prefix),
@@ -93,6 +98,7 @@ describe("inline code that names a file", () => {
     expect(rewrite("See `src/math.ts:2` and `./README.md`.")).toBe(
       "See [src/math.ts:2](<src/math.ts:2>) and [./README.md](<./README.md>).",
     );
+
     for (const path of [
       "src/數學.ts:2",
       "數學/math.ts:2",
@@ -109,6 +115,7 @@ describe("inline code that names a file", () => {
   it("keeps commands, identifiers and URLs as code", () => {
     const markdown =
       "Run `vp test run`, `/usr/bin/python3 -m venv .venv`, call `useMemo`, open `https://example.com/a.ts`.";
+
     expect(rewrite(markdown)).toBe(markdown);
   });
 
@@ -131,18 +138,22 @@ describe("inline code that names a file", () => {
 
 // Freeze the pre-optimization passes so shared transform regressions cannot change the oracle.
 const parser = unified().use(remarkParse).use(remarkGfm);
+
 type MarkdownNode = Root | RootContent;
+
 const INLINE_CODE_SPAN = /`+([^`\r\n]+)`+/g;
 
 function previousFileLinks(markdown: string, fileLink: RegExp): string {
   if (![...markdown.matchAll(INLINE_CODE_SPAN)].some(([, code]) => fileLink.test(code!.trim())))
     return markdown;
   const edits: Array<{ start: number; end: number; content: string }> = [];
+
   const visit = (node: MarkdownNode) => {
     if (node.type === "inlineCode") {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
       const escaped = node.value.replace(/[\\[\]&]/g, "\\$&");
+
       if (
         start !== undefined &&
         end !== undefined &&
@@ -157,9 +168,12 @@ function previousFileLinks(markdown: string, fileLink: RegExp): string {
     } else if (node.type !== "link" && node.type !== "linkReference" && "children" in node)
       node.children.forEach(visit);
   };
+
   visit(parser.parse(markdown));
+
   for (const edit of edits.toReversed())
     markdown = markdown.slice(0, edit.start) + edit.content + markdown.slice(edit.end);
+
   return markdown;
 }
 
@@ -167,6 +181,7 @@ function previousFileLinks(markdown: string, fileLink: RegExp): string {
 function isTableDelimiterRow(line: string): boolean {
   if (!line.includes("-")) return false;
   const row = line.replace(/^[ \t>]+/, "").trim();
+
   return row
     .replace(/^\||\|$/g, "")
     .split("|")
@@ -177,9 +192,11 @@ function isTableDelimiterRow(line: string): boolean {
 function mayHaveTableUnderText(markdown: string): boolean {
   if (!markdown.includes("|")) return false;
   const lines = markdown.split(/\r\n|\r|\n/);
+
   for (let index = 2; index < lines.length; index += 1) {
     if (isTableDelimiterRow(lines[index]!) && /[^\s>]/.test(lines[index - 2]!)) return true;
   }
+
   return false;
 }
 
@@ -191,11 +208,13 @@ function mayHaveTableUnderText(markdown: string): boolean {
 function previousTableBreaks(markdown: string): string {
   if (!mayHaveTableUnderText(markdown)) return markdown;
   const lineStarts: number[] = [];
+
   const visit = (node: MarkdownNode) => {
     if (!("children" in node)) return;
     node.children.forEach((child, index) => {
       const previous = node.children[index - 1];
       const start = child.position?.start;
+
       if (
         child.type === "table" &&
         previous?.type === "paragraph" &&
@@ -211,16 +230,20 @@ function previousTableBreaks(markdown: string): string {
       visit(child);
     });
   };
+
   visit(parser.parse(markdown));
+
   for (const lineStart of lineStarts.toReversed()) {
     // The header row may be a lazy line without its container markers (`>` or list indent),
     // so copy the delimiter row's markers onto the blank line and the header row.
     const [, header = "", cells = "", ending = "\n", markers = ""] =
       /^([ \t>]*)([^\r\n]*)(\r\n|\r|\n)([ \t>]*)/.exec(markdown.slice(lineStart)) ?? [];
+
     markdown =
       markdown.slice(0, lineStart) +
       `${markers.trimEnd()}${ending}${markers}${cells}` +
       markdown.slice(lineStart + header.length + cells.length);
   }
+
   return markdown;
 }

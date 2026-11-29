@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
   foldSearchQuery,
@@ -26,10 +27,12 @@ import { getThreadSortTimestamp } from "./threadSort.ts";
 // together than THREAD_OPEN_DEDUPE_MS anyway, so skipping them saves a command
 // and a broadcast while flipping between threads.
 const sentThreadOpens = new Map<string, number>();
+
 // When this client last opened each thread, sent or not, so recent threads
 // follow quick switches the server merges.
 const localThreadOpens = new Map<string, number>();
 let localThreadOpensVersion = 0;
+
 /**
  * Records that this client opened a thread, and says whether to send the open
  * to the server now.
@@ -38,10 +41,13 @@ export function claimThreadOpen(environmentId: EnvironmentId, threadId: string, 
   const key = `${environmentId}:${threadId}`;
   localThreadOpens.set(key, now);
   localThreadOpensVersion += 1;
+
   if (now - (sentThreadOpens.get(key) ?? Number.NEGATIVE_INFINITY) < THREAD_OPEN_DEDUPE_MS) {
     return false;
   }
+
   sentThreadOpens.set(key, now);
+
   return true;
 }
 
@@ -74,6 +80,7 @@ export const ThreadSearchScope = Schema.Struct({
   environmentLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   titlesOnly: Schema.optionalKey(Schema.Boolean),
 });
+
 export type ThreadSearchScope = typeof ThreadSearchScope.Type;
 
 const ThreadSearchKey = Schema.fromJsonString(
@@ -86,6 +93,7 @@ const ThreadSearchKey = Schema.fromJsonString(
     ]),
   ]),
 );
+
 const decodeThreadSearchKey = Schema.decodeUnknownOption(ThreadSearchKey);
 const EMPTY_SEARCH_ROWS: ThreadSearchResultsState["rows"] = [];
 const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
@@ -96,6 +104,7 @@ export function makeThreadSearchKey(
   scope: ThreadSearchScope = {},
 ): string {
   const sorted = [...environmentIds].sort((left, right) => left.localeCompare(right));
+
   return JSON.stringify(Object.keys(scope).length === 0 ? [sorted, query] : [sorted, query, scope]);
 }
 
@@ -125,14 +134,17 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
   const results = Atom.family((key: string) =>
     Atom.make((get): ThreadSearchResultsState => {
       const parsedKey = parseThreadSearchKey(key);
+
       if (Option.isNone(parsedKey)) {
         return { matches: [], isLoading: false, failed: false, rows: EMPTY_SEARCH_ROWS };
       }
 
       const [environmentIds, query, scope = {}] = parsedKey.value;
+
       // The server needs a word of three or more letters to match messages.
       const searchMessages =
         scope.titlesOnly !== true && messageSearchTokens(query).long.length > 0;
+
       const matches: EnvironmentThreadSearchMatch[] = [];
       const rows: Array<ThreadSearchResultsState["rows"][number]> = [];
       let isLoading = false;
@@ -143,27 +155,33 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
         const before = options.olderSettledBefore
           ? get(options.olderSettledBefore(environmentId))
           : null;
+
         if (!searchMessages && before === null) continue;
         const label = scope.environmentLabels?.[environmentId];
-        const result = get(
-          options.getSearchAtom(environmentId, {
-            query,
-            ...(before === null
-              ? {}
-              : {
-                  olderSettledBefore: before,
-                  ...(scope.projectIds === undefined ? {} : { projectIds: scope.projectIds }),
-                  ...(label === undefined ? {} : { environmentLabel: label }),
-                  ...(searchMessages ? {} : { titlesOnly: true }),
-                }),
-          }),
-        );
+
+        const searchInput: Types.Mutable<OrchestrationV2SearchThreadsInput> = { query };
+
+        if (before !== null) {
+          searchInput.olderSettledBefore = before;
+
+          if (scope.projectIds !== undefined) searchInput.projectIds = scope.projectIds;
+
+          if (label !== undefined) searchInput.environmentLabel = label;
+
+          if (!searchMessages) searchInput.titlesOnly = true;
+        }
+
+        const result = get(options.getSearchAtom(environmentId, searchInput));
+
         isLoading ||= result.waiting;
         asked += 1;
+
         if (AsyncResult.isFailure(result)) failures += 1;
         const value = AsyncResult.getOrElse(result, () => null);
+
         if (value !== null) {
           matches.push(...value.matches.map((match) => ({ ...match, environmentId })));
+
           if (value.threads !== undefined && value.threads.length > 0) {
             rows.push({
               environmentId,
@@ -181,19 +199,25 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
       };
     }).pipe(Atom.withLabel(`${options.labelPrefix}:${key}`)),
   );
+
   const rowsAtom = Atom.family((rowsKey: string) => {
+    // SAFETY: the family key is always JSON.stringify([key, environmentId]).
     const [key, environmentId] = JSON.parse(rowsKey) as [string, EnvironmentId];
     let previous = EMPTY_READS;
+
     return Atom.make((get) => {
       const next = get(results(key)).rows.flatMap((row) =>
         row.environmentId === environmentId ? [row.read] : [],
       );
+
       if (next.length === previous.length && next.every((read, index) => read === previous[index]))
         return previous;
       previous = next.length === 0 ? EMPTY_READS : next;
+
       return previous;
     }).pipe(Atom.withLabel(`${options.labelPrefix}-rows:${rowsKey}`));
   });
+
   return {
     results,
     /** One environment's older settled rows for a search key, for `mountRows`. */
@@ -227,6 +251,7 @@ export function threadSearchSubject(
 ): ThreadSearchSubject {
   // A keystroke ranks the same shells again, so a subject is built once per shell.
   const cached = subjectCache.get(thread);
+
   if (
     cached !== undefined &&
     cached.projectTitle === projectTitle &&
@@ -235,6 +260,7 @@ export function threadSearchSubject(
   ) {
     return cached.subject;
   }
+
   const subject = buildThreadSearchSubject(thread, projectTitle, environmentLabel);
   subjectCache.set(thread, {
     projectTitle,
@@ -242,6 +268,7 @@ export function threadSearchSubject(
     opensVersion: localThreadOpensVersion,
     subject,
   });
+
   return subject;
 }
 
@@ -262,6 +289,7 @@ function buildThreadSearchSubject(
 ): ThreadSearchSubject {
   const activityAt = getThreadSortTimestamp(thread, "updated_at");
   const localOpenedAt = localThreadOpens.get(`${thread.environmentId}:${thread.id}`) ?? 0;
+
   return {
     id: thread.id,
     title: thread.title,
@@ -304,6 +332,7 @@ export function nextShownOrder(
   if (previous?.query !== query) {
     return { query, keys: ranked, shown: Math.min(limit, ranked.length) };
   }
+
   const listed = new Set(ranked);
   const kept = previous.keys.slice(0, previous.shown).filter((key) => listed.has(key));
   const held = new Set(kept);
@@ -311,15 +340,18 @@ export function nextShownOrder(
   const rest = ranked.filter((key) => !held.has(key));
   const arrived = rest.filter((key) => !seen.has(key)).length;
   const keys = [...kept, ...rest];
+
   const shown = Math.min(
     keys.length,
     limit + LATE_ROOM,
     Math.max(limit, kept.length + Math.min(arrived, LATE_ROOM)),
   );
+
   const unchanged =
     shown === previous.shown &&
     keys.length === previous.keys.length &&
     keys.every((key, index) => key === previous.keys[index]);
+
   return unchanged ? previous : { query, keys, shown };
 }
 
@@ -342,6 +374,7 @@ export function visibleThreadSearch(
   if (ready !== null) return ready;
   const current = foldSearchQuery(query);
   const before = foldSearchQuery(previous?.query ?? "");
+
   return previous !== null &&
     current.length > 0 &&
     before.length > 0 &&

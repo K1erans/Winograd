@@ -1,7 +1,9 @@
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
+  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   appState: "background" as string | null,
   nativeCheckSupported: true,
   platform: "ios",
@@ -18,6 +20,7 @@ vi.mock("expo", () => ({
     }),
   }),
 }));
+
 vi.mock("react-native", () => ({
   Platform: {
     get OS() {
@@ -31,6 +34,7 @@ vi.mock("react-native", () => ({
     addEventListener: (_event: string, listener: (state: string) => void) => {
       mocks.listeners.add(listener);
       mocks.subscribed.resolve();
+
       return { remove: () => mocks.listeners.delete(listener) };
     },
   },
@@ -39,23 +43,31 @@ vi.mock("react-native", () => ({
 vi.mock("../persistence/layer", async () => {
   const Effect = await import("effect/Effect");
   const Layer = await import("effect/Layer");
+
   return { layer: Layer.effectDiscard(Effect.promise(mocks.readStorage)) };
 });
+
 vi.mock("../features/cloud/dpop", async () => ({
   layer: (await import("effect/Layer")).empty,
 }));
+
 vi.mock("../features/cloud/managedRelayLayer", async () => {
   const Layer = await import("effect/Layer");
+
   return { layer: () => Layer.empty };
 });
+
 vi.mock("../features/cloud/publicConfig", () => ({
   resolveCloudPublicConfig: () => ({ relay: { url: null } }),
 }));
+
 vi.mock("../features/observability/tracing", async () => ({
   layer: (await import("effect/Layer")).empty,
 }));
+
 vi.mock("@t3tools/client-runtime/rpc", async () => {
   const Layer = await import("effect/Layer");
+
   return { layerRemoteHttpClient: () => Layer.empty };
 });
 
@@ -89,6 +101,7 @@ describe("protected storage startup", () => {
       mocks.nativeCheckSupported = scenario.nativeCheckSupported ?? true;
       mocks.isProtectedDataAvailable.mockImplementation(async () => {
         if (scenario.checkRejects) throw new Error("Protected data check unavailable.");
+
         return false;
       });
       mocks.readStorage.mockImplementation(async () => {
@@ -101,13 +114,16 @@ describe("protected storage startup", () => {
       await Promise.race([mocks.subscribed.promise, startup]);
       expect(mocks.readStorage).not.toHaveBeenCalled();
       mocks.appState = "inactive";
+
       for (const listener of mocks.listeners) listener("inactive");
       await Promise.resolve();
       expect(mocks.readStorage).not.toHaveBeenCalled();
 
       mocks.appState = "active";
+
       for (const listener of mocks.listeners) listener("active");
-      expect(await startup).toMatchObject({ _tag: "Success", value: "ready" });
+      const startupExit = await startup;
+      expect(Exit.isSuccess(startupExit) ? startupExit.value : startupExit).toBe("ready");
       expect(await runtime.runPromise(Effect.succeed("still ready"))).toBe("still ready");
       expect(mocks.readStorage).toHaveBeenCalledOnce();
       expect(mocks.listeners.size).toBe(0);

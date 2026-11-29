@@ -56,6 +56,7 @@ const NO_BLOBS = { readBlobs: () => Effect.succeed(new Map()) };
 
 function side(prefix: string, lines: number, width: number): string {
   const pad = "z".repeat(width);
+
   return `${Array.from({ length: lines }, (_, line) => `${prefix} ${line} ${pad}`).join("\n")}\n`;
 }
 
@@ -94,8 +95,10 @@ const readSlice = (input: {
               peakInFlight = Math.max(peakInFlight, inFlight);
               // Yield like a subprocess to exercise concurrency.
               const answersAfter = input.paths.length - input.paths.indexOf(item.path);
+
               for (let turn = 0; turn < answersAfter; turn += 1) yield* Effect.yieldNow;
               inFlight -= 1;
+
               if (refused.has(item.path)) {
                 return yield* new AzureDevOpsPullRequestCli.AzureDevOpsPullRequestReadError({
                   command: "az",
@@ -104,8 +107,11 @@ const readSlice = (input: {
                   cause: "refused",
                 });
               }
+
               const isOldSide = item.commit !== ITERATION.headCommit;
+
               if (isOldSide && created.has(item.path)) return { contents: "", isBinary: false };
+
               return {
                 contents: side(isOldSide ? "old" : "new", input.lines, input.width),
                 isBinary: false,
@@ -115,13 +121,18 @@ const readSlice = (input: {
       ),
     );
 
-    const slice = yield* provider.getDiff({
-      cwd: "/w",
-      repository: "acme/web",
-      host: "dev.azure.com",
-      number: 7,
-      ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
-    });
+    const slice = yield* provider.getDiff(
+      input.cursor === undefined
+        ? { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 }
+        : {
+            cwd: "/w",
+            repository: "acme/web",
+            host: "dev.azure.com",
+            number: 7,
+            cursor: input.cursor,
+          },
+    );
+
     return { slice, reads, peakInFlight };
   });
 
@@ -161,6 +172,7 @@ describe("getChangeRequest", () => {
         host: "dev.azure.com",
         number: 7,
       });
+
       expect(detail.headSha).toBe("new-head");
       expect(detail.changedFiles).toBe(0);
     }),
@@ -190,12 +202,14 @@ describe("getChangeRequest", () => {
             }),
           ),
         );
+
         const detail = yield* provider.getChangeRequest({
           cwd: "/w",
           repository: "acme/web",
           host: "dev.azure.com",
           number: 7,
         });
+
         expect(detail.headSha).toBeUndefined();
         expect(detail.changedFiles).toBe(0);
       }),
@@ -207,6 +221,7 @@ describe("getChangeRequest", () => {
       Effect.gen(function* () {
         let reads = 0;
         const release = yield* Deferred.make<void>();
+
         const provider = yield* make.pipe(
           Effect.provide(
             Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
@@ -226,15 +241,18 @@ describe("getChangeRequest", () => {
             }),
           ),
         );
+
         const input = { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 };
 
         // Clients request detail and conversation together; both start before the read returns.
         const detail = yield* Effect.forkChild(provider.getChangeRequest(input), {
           startImmediately: true,
         });
+
         const activity = yield* Effect.forkChild(provider.getChangeRequestActivity(input), {
           startImmediately: true,
         });
+
         yield* Deferred.succeed(release, undefined);
         yield* Fiber.join(detail);
         yield* Fiber.join(activity);
@@ -252,6 +270,7 @@ describe("policy checks", () => {
     host: "dev.azure.com",
     number: 7,
   };
+
   const check = (status: PullRequestCheckStatus): PullRequestCheck => ({
     name: "PR validation",
     status,
@@ -259,6 +278,7 @@ describe("policy checks", () => {
     url: null,
     required: true,
   });
+
   const readFailure = new AzureDevOpsPullRequestCli.AzureDevOpsPullRequestReadError({
     command: "az",
     cwd: "/w",
@@ -333,6 +353,7 @@ describe("getDiff reads", () => {
                 yield* Effect.yieldNow;
                 yield* Effect.yieldNow;
                 inFlight -= 1;
+
                 return { contents: side("new", 2, 4), isBinary: false };
               }),
           }),
@@ -351,6 +372,7 @@ describe("getDiff reads", () => {
   it.effect("reads a slice's files in one blob batch, and per file only what it missed", () =>
     Effect.gen(function* () {
       const paths = ["a.ts", "b.ts", "c.ts", "gone.ts", "added.ts"];
+
       const changes = [
         ...["a.ts", "b.ts", "c.ts"].map((path) => ({
           ...change(path),
@@ -360,6 +382,7 @@ describe("getDiff reads", () => {
         { ...change("gone.ts", "deleted"), objectId: null, originalObjectId: "GONE-OLD" },
         { ...change("added.ts", "new"), objectId: "ADDED-NEW", originalObjectId: null },
       ];
+
       const batches: ReadonlyArray<string>[] = [];
       const reads: string[] = [];
 
@@ -372,6 +395,7 @@ describe("getDiff reads", () => {
             readBlobs: (input) =>
               Effect.sync(() => {
                 batches.push(input.objectIds);
+
                 // Azure left one side of b.ts out, as it does for a file only it can decode.
                 return new Map(
                   input.objectIds
@@ -388,6 +412,7 @@ describe("getDiff reads", () => {
             readItemContent: (item) =>
               Effect.sync(() => {
                 reads.push(`${item.commit}:${item.path}`);
+
                 return {
                   contents: side(item.commit === ITERATION.headCommit ? "new" : "old", 2, 4),
                   isBinary: false,
@@ -448,10 +473,12 @@ describe("getDiff reads", () => {
             readBlobs: (input) =>
               Effect.sync(() => {
                 batchSizes.push(input.objectIds.length);
+
                 return new Map(
                   input.objectIds.map((id) => {
                     const at = Number(id.slice(1, id.indexOf(".")));
                     const lines = id.endsWith("-new") ? added(at) : 0;
+
                     return [
                       id,
                       { contents: lines === 0 ? "" : side("+", lines, 1), isBinary: false },
@@ -493,6 +520,7 @@ describe("getDiff reads", () => {
             listIterationChanges: () =>
               Effect.sync(() => {
                 changeReads += 1;
+
                 return { changes: paths.map((path) => change(path)), truncated: false };
               }),
             readItemContent: (item) =>
@@ -503,14 +531,13 @@ describe("getDiff reads", () => {
           }),
         ),
       );
+
       const readDiff = (cursor?: string) =>
-        provider.getDiff({
-          cwd: "/w",
-          repository: "acme/web",
-          host: "dev.azure.com",
-          number: 7,
-          ...(cursor === undefined ? {} : { cursor }),
-        });
+        provider.getDiff(
+          cursor === undefined
+            ? { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 }
+            : { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7, cursor },
+        );
 
       const first = yield* readDiff();
       const second = yield* readDiff(first.nextCursor ?? undefined);
@@ -597,6 +624,7 @@ describe("what one diff slice spends", () => {
   it.effect("carries on from where the last slice stopped", () =>
     Effect.gen(function* () {
       const paths = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"];
+
       const read = yield* readSlice({
         paths,
         lines: 100,
@@ -620,6 +648,7 @@ describe("what one diff slice spends", () => {
             getPullRequest: (input) =>
               Effect.sync(() => {
                 readsOf.set(input.number, (readsOf.get(input.number) ?? 0) + 1);
+
                 return { ...PULL_REQUEST, number: input.number };
               }),
             listIterations: () => Effect.succeed([ITERATION]),
@@ -634,6 +663,7 @@ describe("what one diff slice spends", () => {
         provider.getDiff({ cwd: "/w", repository: "acme/web", host: "dev.azure.com", number });
 
       yield* readDiff(HOT);
+
       for (let filled = 0; filled < LOCATION_CACHE_CAPACITY; filled += 1) {
         yield* readDiff(HOT + 1 + filled);
         yield* readDiff(HOT);

@@ -32,8 +32,10 @@ export function assertClaudeNestedBackgroundSubagentWakeOutput(
     const subagent = projection.subagents.find((agent) => agent.nativeTaskRef?.nativeId === taskId);
     assert.isDefined(subagent, `missing subagent for task ${taskId}`);
     assert.equal(subagent.status, "completed");
+
     return subagent;
   };
+
   const child = byTask(CHILD_TASK_ID);
   const grandchild = byTask(GRANDCHILD_TASK_ID);
   assert.equal(child.parentNodeId, projection.runs[0]?.rootNodeId);
@@ -42,10 +44,13 @@ export function assertClaudeNestedBackgroundSubagentWakeOutput(
   const wakeMessage = projection.messages.find(
     (message) => message.id === projection.runs[1]?.userMessageId,
   );
+
   assert.equal(wakeMessage?.text, "CHILD_DONE", "the child's end opens the wake");
+
   if (child.childThreadId === null) {
     throw new Error("The child subagent is missing its child thread.");
   }
+
   assert.deepEqual(backgroundNotifications(projection), [
     {
       summary: `Subagent "${child.title}" finished`,

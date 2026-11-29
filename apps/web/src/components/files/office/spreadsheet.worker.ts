@@ -78,6 +78,7 @@ serveWorker<SheetMethods>({
   },
   resize: (input) => {
     const opened = active(input.sheet);
+
     if (
       !Number.isInteger(input.index) ||
       input.index < 0 ||
@@ -85,26 +86,32 @@ serveWorker<SheetMethods>({
       !Number.isFinite(input.delta)
     )
       throw new Error("Invalid track resize");
+
     const rect = opened.workbook.cellRect(
       input.sheet,
       input.axis === "row" ? input.index : 0,
       input.axis === "column" ? input.index : 0,
     );
+
     const column = input.axis === "column";
     const digitWidth = opened.view.digitWidth;
     const current = column ? rect.w : rect.h;
     const maximum = column ? maximumColumnWidth * digitWidth : maximumRowHeight;
     const target = current + input.delta;
+
     const size = Math.max(
       minimumTrackSize,
       Math.min(maximum, column ? Math.round(target) : target),
     );
+
     const operation = column
       ? { type: "setColWidth", sheet: input.sheet, col: input.index, width: size / digitWidth }
       : { type: "setRowHeight", sheet: input.sheet, row: input.index, height: size * 0.75 };
+
     opened.info = opened.workbook.applyOps([operation]).sheetInfo;
     opened.ends.clear();
     const { chartWidth, chartHeight } = layout(opened.workbook, input.sheet);
+
     return { info: opened.info, chartWidth, chartHeight };
   },
   frame: async (input) => {
@@ -310,6 +317,7 @@ function measureEnd(
 /** The cells of a range on a sheet as the engine reads them, row by row; undefined when it cannot. */
 function read(opened: Opened, sheet: number, range: CellRange) {
   if ((range.bottom - range.top + 1) * (range.right - range.left + 1) > 200_000) return undefined;
+
   const target: XlsxRangeTarget = {
     sheetId: opened.info.sheetIds[sheet]!,
     range: {

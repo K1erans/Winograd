@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type { Mutable } from "effect/Types";
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -47,6 +48,7 @@ import { DIFF_FILES, pullRequestDetail, sourceFile } from "../core/fixture.ts";
 import { serveFakeGitHub, type FakeGitHub } from "../core/forge.ts";
 import { compareSeries, Floors, noiseOfSeries } from "../core/report.ts";
 import { machineLoad, MetricsError, output, runAbRounds } from "../core/run.ts";
+import { Predicate } from "effect";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../../..");
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
@@ -65,6 +67,7 @@ const prepareBenchProject = (forge: FakeGitHub) =>
     const author = ["-c", "user.email=bench@t3.codes", "-c", "user.name=bench"];
     yield* git(["branch", "-M", "main"]);
     yield* fs.makeDirectory(NodePath.join(workspace, "src"), { recursive: true });
+
     for (let index = 0; index < DIFF_FILES; index++)
       yield* fs.writeFileString(
         NodePath.join(workspace, `src/module${index}.ts`),
@@ -72,6 +75,7 @@ const prepareBenchProject = (forge: FakeGitHub) =>
       );
     yield* git(["add", "."]);
     yield* git([...author, "commit", "-qm", "modules"]);
+
     // The feature branch commits these, so its diff against main is the pull request's weight.
     for (let index = 0; index < DIFF_FILES; index++)
       yield* fs.writeFileString(
@@ -87,17 +91,24 @@ const processMemory = Effect.fn("mobileMetrics.processMemory")(function* (
   raw: string,
 ) {
   const out = yield* device.run(["perf", "memory", "sample", "--json"]).pipe(Effect.option);
+
   if (Option.isNone(out)) return null;
   yield* Effect.promise(() => NodeFSP.writeFile(raw, out.value));
-  const memory = (
-    JSON.parse(out.value) as { data?: { metrics?: { memory?: Record<string, unknown> } } }
-  ).data?.metrics?.memory;
+
+  // SAFETY: agent-device's --json metrics output nests a JSON object under data.metrics.memory.
+  const memory = (JSON.parse(out.value) as { data?: { metrics?: { memory?: Schema.JsonObject } } })
+    .data?.metrics?.memory;
+
   if (!memory || memory.available === false) return null;
+
   const field =
-    ["physFootprintKb", "footprintKb", "totalPssKb", "residentMemoryKb", "totalRssKb"].find(
-      (key) => typeof memory[key] === "number",
-    ) ?? Object.keys(memory).find((key) => /Kb$/.test(key) && typeof memory[key] === "number");
-  return field ? Math.round(((memory[field] as number) / 1024) * 10) / 10 : null;
+    ["physFootprintKb", "footprintKb", "totalPssKb", "residentMemoryKb", "totalRssKb"].find((key) =>
+      Predicate.isNumber(memory[key]),
+    ) ?? Object.keys(memory).find((key) => /Kb$/.test(key) && Predicate.isNumber(memory[key]));
+
+  const kilobytes = field === undefined ? undefined : memory[field];
+
+  return Predicate.isNumber(kilobytes) ? Math.round((kilobytes / 1024) * 10) / 10 : null;
 });
 
 const memorySample = Effect.fn("mobileMetrics.memory")(function* (
@@ -108,17 +119,21 @@ const memorySample = Effect.fn("mobileMetrics.memory")(function* (
   const heap = yield* device.evaluate("__t3Behavior.heap()").pipe(
     Effect.map((value) => {
       // Older probes return the byte count itself.
-      if (typeof value === "number") return value;
+      if (Predicate.isNumber(value)) return value;
+      // SAFETY: newer probes return JSON of the shape { bytes: number | null }.
       const parsed = JSON.parse(String(value)) as { bytes: number | null };
+
       return parsed.bytes;
     }),
     Effect.orElseSucceed(() => null),
   );
+
   const sample: Memory = {
     label,
-    heapMB: typeof heap === "number" ? Math.round((heap / 1_048_576) * 10) / 10 : null,
+    heapMB: Predicate.isNumber(heap) ? Math.round((heap / 1_048_576) * 10) / 10 : null,
     processMB: yield* processMemory(device, NodePath.join(out, `memory-${label}.json`)),
   };
+
   return sample;
 });
 
@@ -145,6 +160,7 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
   const forge = yield* serveFakeGitHub({ detail: pullRequestDetail() });
   const fs = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   const session = yield* startSession({
     out: options.out,
     host: options.host,
@@ -168,6 +184,7 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
         ),
     },
   });
+
   const { env, device } = session;
   const short = yield* env.launch("Bench short", "Hi. [[eval:reply]]");
   yield* env.settled(short);
@@ -175,36 +192,45 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
   const sideChat = yield* env.forkSideChat(short, "Bench side chat");
   yield* env.send(sideChat, "Hi from the side. [[eval:reply]]");
   yield* env.settled(sideChat);
+
   const fixtures: Fixtures = {
     sideChat: { id: sideChat, title: "Bench side chat" },
     short: { id: short, title: "Bench short" },
     long: { id: session.longThread, title: session.longTitle },
   };
+
   const supported = yield* device
     .evaluate("typeof __t3Behavior.perfStart")
     .pipe(Effect.orElseSucceed(() => "undefined"));
+
   if (supported !== "function") {
     const reason = "this checkout's behavior probe has no perf window";
+
     return {
       steps: [],
       memory: [],
       skipped: options.cases.map((name) => ({ case: name, reason })),
     } satisfies Run;
   }
+
   yield* Effect.sleep("3 seconds");
   const memory: Memory[] = [yield* memorySample(device, "launch", options.out)];
   const steps: Step[] = [];
   const skipped: Array<{ case: string; reason: string }> = [];
   const visited = new Set<string>();
+
   for (let round = 1; round <= options.rounds; round++) {
     for (const name of options.cases) {
       const ctx: CaseContext = { session, device, fixtures, round, visited };
+
       const result = yield* CASES[name](ctx).pipe(
         Effect.map((measured) => ({ measured })),
         Effect.catch((error) => Effect.succeed({ error: error.message })),
       );
+
       if ("error" in result) {
         yield* log(`${name} round ${round}: ${result.error}`);
+
         // What was on screen, so a selector that missed can be fixed from the labels.
         const labels = yield* device.nodes.pipe(
           Effect.map((nodes) =>
@@ -214,6 +240,7 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
           ),
           Effect.orElseSucceed(() => []),
         );
+
         yield* Effect.promise(() =>
           NodeFSP.writeFile(
             NodePath.join(options.out, `${name}-r${round}-screen.txt`),
@@ -225,6 +252,7 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
         yield* device.reload(session.seeded).pipe(Effect.ignore);
       } else {
         steps.push(...result.measured);
+
         for (const step of result.measured)
           yield* log(
             `${name} ${step.step} r${round}: content ${step.contentMs ?? "–"} settled ${step.settledMs ?? "–"} commits ${step.commits}`,
@@ -232,16 +260,20 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
       }
     }
   }
+
   memory.push(yield* memorySample(device, "after-cases", options.out));
   const soak: SoakSample[] = [];
+
   const sample = Effect.fn("mobileMetrics.soakSample")(function* (iteration: number, name: string) {
     const at = yield* memorySample(device, `soak-${iteration}-${name}`, options.out);
     soak.push({ iteration, case: name, heapMB: at.heapMB, processMB: at.processMB });
+
     // What the app retains, so heap growth can be traced to atoms or mounted components.
     const retention = yield* device
       .evaluate("__t3Behavior.retention()")
       .pipe(Effect.orElseSucceed(() => null));
-    if (typeof retention === "string")
+
+    if (Predicate.isString(retention))
       yield* Effect.promise(() =>
         NodeFSP.appendFile(
           NodePath.join(options.out, "soak-retention.ndjson"),
@@ -250,7 +282,9 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
       );
     yield* log(`soak ${iteration} ${name}: heap ${at.heapMB} MB, process ${at.processMB} MB`);
   });
+
   if (options.soak > 0) yield* sample(0, "start");
+
   for (let iteration = 1; iteration <= options.soak; iteration++) {
     for (const name of SOAK_CASES) {
       const ctx: CaseContext = {
@@ -260,22 +294,26 @@ const measureOnce = Effect.fn("mobileMetrics.measureOnce")(function* (options: M
         round: options.rounds + iteration,
         visited,
       };
+
       const ran = yield* CASES[name](ctx).pipe(
         Effect.as(true),
         Effect.catch((error) =>
           log(`soak ${iteration} ${name}: ${error.message}`).pipe(Effect.as(false)),
         ),
       );
+
       if (!ran) yield* device.reload(session.seeded).pipe(Effect.ignore);
       yield* sample(iteration, name);
     }
   }
-  return {
-    steps,
-    memory,
-    ...(soak.length ? { soak } : {}),
-    ...(skipped.length ? { skipped } : {}),
-  } satisfies Run;
+
+  const result: Mutable<Run> = { steps, memory };
+
+  if (soak.length) result.soak = soak;
+
+  if (skipped.length) result.skipped = skipped;
+
+  return result;
 }, Effect.scoped);
 
 /** Leases the device for a command, keeps the lease alive, and releases it at the end. */
@@ -285,11 +323,13 @@ const withLease = Effect.fn("mobileMetrics.withLease")(function* <A, E, R>(
   use: (access: PoolAccess, device: PoolDevice) => Effect.Effect<A, E, R>,
 ) {
   const runId = DateTime.formatIso(yield* DateTime.now).replaceAll(/[:.]/g, "-");
+
   return yield* Effect.acquireUseRelease(
     Effect.promise(async () => {
       await NodeFSP.mkdir(out, { recursive: true });
       const access = await openPool(REPO_ROOT, out);
       let device: PoolDevice | null = null;
+
       try {
         device = await leaseAndInstall(
           {
@@ -305,6 +345,7 @@ const withLease = Effect.fn("mobileMetrics.withLease")(function* <A, E, R>(
         );
         const renewing = renewWhileRunning(access, device.session);
         const crashing = releaseOnCrash(device, access);
+
         return {
           access,
           device,
@@ -365,12 +406,15 @@ const writeMetrics = Effect.fn("mobileMetrics.write")(function* (
 
 const readMetrics = Effect.fn("mobileMetrics.read")(function* (file: string) {
   const fs = yield* FileSystem.FileSystem;
+
   return yield* fs.readFileString(file).pipe(Effect.flatMap(decodeMetrics));
 });
 
 const readFloors = Effect.fn("mobileMetrics.readFloors")(function* (file: Option.Option<string>) {
   const fs = yield* FileSystem.FileSystem;
+
   if (Option.isNone(file)) return undefined;
+
   return yield* fs.readFileString(file.value).pipe(Effect.flatMap(decodeFloors));
 });
 
@@ -382,10 +426,12 @@ const report = Effect.fn("mobileMetrics.report")(function* (
   floors: Floors | undefined,
 ) {
   const workload = workloadDifferences(before, after);
+
   if (workload.differ.length > 0)
     return yield* new MetricsError({
       message: `the files ran different workloads (${workload.differ.join("; ")}); rerun one side with the other's settings`,
     });
+
   const { table, regressed, improved, noisy, compared } = compareSeries(
     flatten(before),
     flatten(after),
@@ -397,17 +443,23 @@ const report = Effect.fn("mobileMetrics.report")(function* (
     threshold,
     floors,
   );
+
   yield* Console.log(table);
+
   if (before.meta.renders !== after.meta.renders)
     yield* Console.error(
       "Warning: one side counted renders, which slows commits; compare like with like",
     );
+
   if (compared === 0) return yield* new MetricsError({ message: "the two files share no metric" });
+
   if (noisy.length)
     yield* Console.error(
       `Moved, but not gated (too noisy, or one run a side): ${noisy.join(", ")}`,
     );
+
   if (improved.length) yield* Console.error(`Better: ${improved.join(", ")}`);
+
   if (regressed.length === 0) return;
   yield* Console.error(`Worse: ${regressed.join(", ")}`);
   yield* Effect.sync(() => {
@@ -426,10 +478,13 @@ const casesOf = (list: string) => {
     .split(",")
     .map((entry) => entry.trim())
     .filter(Boolean);
+
   if (named.length === 0) return Effect.succeed(CASE_NAMES);
+
   if (named.includes("switches"))
     named.splice(named.indexOf("switches"), 1, "switch-short", "switch-long", "switch-working");
-  const unknown = named.filter((entry) => !(CASE_NAMES as ReadonlyArray<string>).includes(entry));
+  const unknown = named.filter((entry) => !CASE_NAMES.some((name) => name === entry));
+
   return unknown.length
     ? Effect.fail(
         new MetricsError({
@@ -488,10 +543,12 @@ const measureFlags = {
     Flag.optional,
   ),
 };
+
 const thresholdFlag = Flag.Int("threshold").pipe(
   Flag.withDescription("Percent a metric must move, past its floor, to count."),
   Flag.withDefault(10),
 );
+
 const floorsFlag = Flag.String("floors").pipe(
   Flag.withDescription("Floors file from `noise --out`."),
   Flag.optional,
@@ -517,9 +574,11 @@ const runCommand = Command.make(
     yield* checkBuild(input);
     const meta = yield* metaFor(checkout, { ...input, cases });
     const artifacts = `${out.replace(/\.json$/, "")}-artifacts`;
+
     const measured = yield* withLease(artifacts, input.device, (access, device) =>
       Effect.gen(function* () {
         if (checkout !== REPO_ROOT) yield* Effect.promise(() => device.install(checkout));
+
         return yield* measureOnce({
           checkout,
           out: NodePath.join(artifacts, "run-1"),
@@ -535,10 +594,12 @@ const runCommand = Command.make(
         });
       }),
     );
+
     const metrics: MobileMetrics = {
       meta: { ...meta, loadAfter: yield* machineLoad },
       runs: [measured],
     };
+
     yield* writeMetrics(out, metrics);
     yield* Console.log(summaryTable(metrics));
   }),
@@ -570,16 +631,20 @@ const abCommand = Command.make(
     const cases = yield* casesOf(input.cases);
     yield* checkBuild(input);
     const floors = yield* readFloors(input.floors);
+
     const checkouts = [
       NodePath.resolve(input.checkoutA),
       NodePath.resolve(input.checkoutB),
     ] as const;
+
     const metas = [
       yield* metaFor(checkouts[0], { ...input, cases }),
       yield* metaFor(checkouts[1], { ...input, cases }),
     ] as const;
+
     const host = Option.getOrElse(input.host, reachableHost);
     let launches = 0;
+
     const saved = yield* withLease(outDir, input.device, (access, device) =>
       runAbRounds({
         rounds: input.abRounds,
@@ -587,6 +652,7 @@ const abCommand = Command.make(
         runSide: Effect.fn("mobileMetrics.abSide")(function* (side: 0 | 1) {
           // Each side's dev client, from the cache when both share a native fingerprint.
           yield* Effect.promise(() => device.install(checkouts[side]));
+
           return yield* measureOnce({
             checkout: checkouts[side],
             out: NodePath.join(outDir, `${side === 0 ? "a" : "b"}-${++launches}`),
@@ -606,11 +672,14 @@ const abCommand = Command.make(
             meta: { ...metas[side], loadAfter: yield* machineLoad },
             runs: [...runs],
           };
+
           yield* writeMetrics(NodePath.join(outDir, side === 0 ? "a.json" : "b.json"), file);
+
           return file;
         }),
       }),
     );
+
     yield* report(saved[0], saved[1], input.threshold, floors);
   }),
 ).pipe(
@@ -652,20 +721,25 @@ const noiseCommand = Command.make(
   },
   Effect.fn("mobileMetrics.noise")(function* (input) {
     const fs = yield* FileSystem.FileSystem;
+
     const pairs = yield* Effect.forEach(input.dirs, (dir) =>
       Effect.gen(function* () {
         const a = yield* readMetrics(NodePath.join(dir, "a.json"));
         const b = yield* readMetrics(NodePath.join(dir, "b.json"));
         const settings = workloadDifferences(a, b, [...WORKLOAD_KEYS, ...PROBE_KEYS]).differ;
+
         if (a.meta.commit !== b.meta.commit || settings.length > 0)
           return yield* new MetricsError({
             message: `${dir}: floors need one commit against itself with one set of settings`,
           });
+
         return [flatten(a), flatten(b)] as const;
       }),
     );
+
     const { floors, table } = noiseOfSeries(pairs, "ios-simulator");
     yield* Console.log(table);
+
     if (Option.isSome(input.out))
       yield* fs.writeFileString(input.out.value, `${yield* encodeFloors(floors)}\n`);
   }),

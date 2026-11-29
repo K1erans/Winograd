@@ -48,7 +48,7 @@ export function forkableSourceRunStatusError(
   return `Fork source run ${run.id} is ${run.status}; in-progress and rolled-back runs cannot be forked.`;
 }
 
-export interface ThreadForkServiceV2Shape {
+export interface ThreadForkServiceV2Api {
   readonly plan: (input: {
     readonly sourceProjection: Pick<OrchestrationV2ThreadProjection, "thread">;
     /** Null only for a side chat whose parent has no stable run yet. */
@@ -68,7 +68,7 @@ export interface ThreadForkServiceV2Shape {
 
 export class ThreadForkServiceV2 extends Context.Service<
   ThreadForkServiceV2,
-  ThreadForkServiceV2Shape
+  ThreadForkServiceV2Api
 >()("wino/orchestration-v2/ThreadForkService/ThreadForkServiceV2") {}
 
 export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
@@ -77,6 +77,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
     plan: Effect.fn("ThreadForkService.plan")(function* (input) {
       const { sourceRun } = input;
       const sourceLineage = input.sourceProjection.thread.lineage;
+
       // A task a linked environment delegated here is a subagent of a remote thread.
       if (
         input.sideChat &&
@@ -92,6 +93,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
             : "A subagent cannot start a side chat.",
         });
       }
+
       if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
         return yield* new ThreadForkPlanError({
           sourceThreadId: input.sourceProjection.thread.id,
@@ -99,6 +101,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           cause: forkableSourceRunStatusError(sourceRun),
         });
       }
+
       // The remote parent delegated the source thread, not its forks.
       // Nor is a fork a step of the run its source was one of.
       const {
@@ -106,6 +109,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         workflowRun: _workflowRun,
         ...inherited
       } = input.sourceProjection.thread;
+
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
         // PR context follows the conversation; watching remains the source thread's responsibility.
@@ -120,12 +124,18 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         titleRegeneration: null,
         titleRenamed: false,
         activeProviderThreadId: null,
-        lineage: {
-          parentThreadId: input.sourceProjection.thread.id,
-          relationshipToParent: "fork",
-          rootThreadId: input.sourceProjection.thread.lineage.rootThreadId,
-          ...(input.sideChat ? { sideChat: true } : {}),
-        },
+        lineage: input.sideChat
+          ? {
+              parentThreadId: input.sourceProjection.thread.id,
+              relationshipToParent: "fork",
+              rootThreadId: input.sourceProjection.thread.lineage.rootThreadId,
+              sideChat: true,
+            }
+          : {
+              parentThreadId: input.sourceProjection.thread.id,
+              relationshipToParent: "fork",
+              rootThreadId: input.sourceProjection.thread.lineage.rootThreadId,
+            },
         forkedFrom:
           sourceRun === null
             ? null
@@ -149,6 +159,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         opens: null,
         deletedAt: null,
       };
+
       const transfer: OrchestrationV2ContextTransfer = {
         id: input.transferId,
         type: "fork",
@@ -177,6 +188,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         updatedAt: input.createdAt,
         consumedAt: null,
       };
+
       return { targetThread, transfer };
     }),
   }),

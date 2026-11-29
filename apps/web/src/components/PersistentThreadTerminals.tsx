@@ -72,41 +72,55 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   const terminalActions = useThreadTerminalActions(threadRef);
   const serverThread = useQuietThreadShell(threadRef);
   const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
+
   const projectRef = serverThread
     ? scopeProjectRef(serverThread.environmentId, serverThread.projectId)
     : draftThread
       ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
       : null;
+
   const project = useProject(projectRef);
+
   const terminalUiState = useTerminalUiStateStore((state) =>
     selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef),
   );
+
   const visible = active && terminalUiState.terminalOpen;
   const metadata = useTerminalDrawerSessions(threadRef.environmentId, threadId);
   const knownTerminalSessions = metadata?.sessions;
   const snapshotId = metadata?.snapshotId;
+
   const panelSurfaces = useRightPanelStore(
     (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).surfaces,
   );
+
   const panelTerminalIds = new Set(
     panelSurfaces.flatMap((surface) => (surface.kind === "terminal" ? surface.terminalIds : [])),
   );
+
   const drawerTerminalSessions =
     knownTerminalSessions?.filter((session) => !panelTerminalIds.has(session.target.terminalId)) ??
     [];
+
   const terminalLabelsById = new Map<string, string>();
+
   for (const session of drawerTerminalSessions) {
     terminalLabelsById.set(
       session.target.terminalId,
       resolveTerminalSessionLabel(session.target.terminalId, session.state.summary, messages),
     );
   }
+
   const terminalLaunchLocationsById = new Map<string, TerminalLaunchLocationWithEnv>();
+
   for (const session of drawerTerminalSessions) {
     const summary = session.state.summary;
+
     if (!project || !summary) continue;
+
     const worktreePathForLaunch =
       launchContext !== null ? launchContext.worktreePath : summary.worktreePath;
+
     terminalLaunchLocationsById.set(session.target.terminalId, {
       cwd: launchContext?.cwd ?? summary.cwd,
       worktreePath: worktreePathForLaunch,
@@ -116,14 +130,18 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
       }),
     });
   }
+
   const serverOrderedTerminalIds = drawerTerminalSessions.map(
     (session) => session.target.terminalId,
   );
+
   const storeSetTerminalHeight = useTerminalUiStateStore((state) => state.setTerminalHeight);
   const storeSplitTerminal = useTerminalUiStateStore((state) => state.splitTerminal);
+
   const storeSplitTerminalVertical = useTerminalUiStateStore(
     (state) => state.splitTerminalVertical,
   );
+
   const storeNewTerminal = useTerminalUiStateStore((state) => state.newTerminal);
   const storeSetActiveTerminal = useTerminalUiStateStore((state) => state.setActiveTerminal);
   const storeCloseTerminal = useTerminalUiStateStore((state) => state.closeTerminal);
@@ -136,6 +154,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   }, [reconcileTerminalIds, serverOrderedTerminalIds, snapshotId, threadRef]);
   const worktreePath = serverThread?.worktreePath ?? draftThread?.worktreePath ?? null;
   const effectiveWorktreePath = launchContext !== null ? launchContext.worktreePath : worktreePath;
+
   const cwd =
     launchContext?.cwd ??
     (project
@@ -144,6 +163,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
           worktreePath: effectiveWorktreePath,
         })
       : null);
+
   const runtimeEnv = project
     ? projectScriptRuntimeEnv({
         project: { cwd: project.workspaceRoot },
@@ -157,26 +177,33 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
 
   const launchDrawerTerminal = (place: (terminalId: string) => void) => {
     if (!cwd) return;
+
     const launched = terminalActions.launchTerminal({
       place,
       location: { cwd, worktreePath: effectiveWorktreePath },
     });
+
     if (!launched) return;
+
     if (visible) focusTerminal(threadRef, launched.terminalId);
     void launched.result;
   };
+
   const splitTerminal = useStableCallback(() =>
     launchDrawerTerminal((terminalId) => storeSplitTerminal(threadRef, terminalId)),
   );
+
   const splitTerminalVertical = useStableCallback(() =>
     launchDrawerTerminal((terminalId) => storeSplitTerminalVertical(threadRef, terminalId)),
   );
+
   const createNewTerminal = useStableCallback(() =>
     launchDrawerTerminal((terminalId) => storeNewTerminal(threadRef, terminalId)),
   );
 
   const activateTerminal = (terminalId: string) => {
     storeSetActiveTerminal(threadRef, terminalId);
+
     if (visible) focusTerminal(threadRef, terminalId);
   };
 
@@ -184,6 +211,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     if (!terminalActions.canWrite()) return;
     terminalActions.closeTerminalSession(terminalId);
     storeCloseTerminal(threadRef, terminalId);
+
     if (visible) focusActiveDrawerTerminal(threadRef);
   });
 
@@ -191,6 +219,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     if (!visible) {
       return;
     }
+
     onAddTerminalContext(selection);
   };
 
@@ -281,45 +310,59 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
   const messages = useMessages();
   const serverThread = useQuietThreadShell(threadRef);
   const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
+
   const projectRef = serverThread
     ? scopeProjectRef(serverThread.environmentId, serverThread.projectId)
     : draftThread
       ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
       : null;
+
   const project = useProject(projectRef);
+
   const knownTerminalSessions = useKnownTerminalSessions({
     environmentId: threadRef.environmentId,
     threadId: threadRef.threadId,
   });
+
   const threadWorktreePath = serverThread?.worktreePath ?? draftThread?.worktreePath ?? null;
+
   const activeSummary =
     knownTerminalSessions?.find((session) => session.target.terminalId === surface.activeTerminalId)
       ?.state.summary ?? null;
+
   const worktreePath = resolveTerminalWorktreePath({
     launchContext,
     summary: activeSummary,
     threadWorktreePath,
   });
+
   const cwd =
     launchContext?.cwd ??
     activeSummary?.cwd ??
     (project ? projectScriptCwd({ project: { cwd: project.workspaceRoot }, worktreePath }) : null);
+
   const runtimeEnv = project
     ? projectScriptRuntimeEnv({ project: { cwd: project.workspaceRoot }, worktreePath })
     : {};
+
   const terminalLabelsById = new Map<string, string>();
   const terminalLaunchLocationsById = new Map<string, TerminalLaunchLocationWithEnv>();
+
   for (const terminalId of surface.terminalIds) {
     const summary =
       knownTerminalSessions?.find((session) => session.target.terminalId === terminalId)?.state
         .summary ?? null;
+
     terminalLabelsById.set(terminalId, resolveTerminalSessionLabel(terminalId, summary, messages));
+
     if (!project) continue;
+
     const terminalWorktreePath = resolveTerminalWorktreePath({
       launchContext,
       summary,
       threadWorktreePath,
     });
+
     terminalLaunchLocationsById.set(terminalId, {
       cwd:
         launchContext?.cwd ??
@@ -351,11 +394,13 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
       terminalIds={surface.terminalIds}
       activeTerminalId={surface.activeTerminalId}
       terminalGroups={[
-        {
-          id: surface.id,
-          terminalIds: surface.terminalIds,
-          ...(surface.splitDirection === "vertical" ? { splitDirection: "vertical" as const } : {}),
-        },
+        surface.splitDirection === "vertical"
+          ? {
+              id: surface.id,
+              terminalIds: surface.terminalIds,
+              splitDirection: "vertical" as const,
+            }
+          : { id: surface.id, terminalIds: surface.terminalIds },
       ]}
       activeTerminalGroupId={surface.id}
       onSplitTerminal={onSplitTerminal}

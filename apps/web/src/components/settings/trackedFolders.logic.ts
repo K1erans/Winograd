@@ -11,6 +11,7 @@ import {
 /** Relative to the project folder when inside it, absolute otherwise. */
 export function trackedFolderDisplayPath(path: string, workspaceRoot: string): string {
   const relative = workspaceRelativeFilePath(path, workspaceRoot);
+
   return relative === null || relative === "." ? path : relative;
 }
 
@@ -24,7 +25,9 @@ export function resolveTrackedFolderInput(input: {
   readonly exactEntryPath: string | null;
 }): ProjectTrackedFolder | null {
   const query = input.query.trim();
+
   if (query.length === 0) return null;
+
   const rawPath =
     input.exactEntryPath ??
     (hasTrailingPathSeparator(query) && input.listedDirectoryPath !== null
@@ -32,11 +35,14 @@ export function resolveTrackedFolderInput(input: {
       : isAbsolutePath(query)
         ? query
         : null);
+
   if (rawPath === null) return null;
   const path = normalizeProjectPathForDispatch(rawPath);
   // `ProjectTrackedFolder.name` takes at most 128 characters.
   const basename = fileBasename(path).trimStart();
   const name = basename.slice(0, splitsSurrogatePair(basename, 128) ? 127 : 128).trimEnd();
+
   if (path.length === 0 || name.length === 0) return null;
+
   return { path, name };
 }

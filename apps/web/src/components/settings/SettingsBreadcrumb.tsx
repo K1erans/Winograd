@@ -9,15 +9,16 @@ import { SETTINGS_SECTION_LABELS } from "./settingsSearch";
 
 const SETTINGS_LABEL = msg("Settings");
 
-const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, string>> = {
-  ...SETTINGS_SECTION_LABELS,
-  "/settings/diagnostics": msg("Diagnostics"),
-  "/settings/open-source-licenses": msg("Open source licenses"),
-};
+const SETTINGS_BREADCRUMB_LABELS: ReadonlyMap<string, string> = new Map([
+  ...Object.entries(SETTINGS_SECTION_LABELS),
+  ["/settings/diagnostics", msg("Diagnostics")],
+  ["/settings/open-source-licenses", msg("Open source licenses")],
+]);
 
 function settingsBreadcrumbLabel(pathname: string): string | null {
   const normalizedPathname = pathname.replace(/\/+$/, "") || "/";
-  return SETTINGS_BREADCRUMB_LABELS[normalizedPathname] ?? null;
+
+  return SETTINGS_BREADCRUMB_LABELS.get(normalizedPathname) ?? null;
 }
 
 export function SettingsBreadcrumb({ pathname }: { pathname: string }) {

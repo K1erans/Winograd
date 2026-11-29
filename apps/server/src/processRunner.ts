@@ -7,6 +7,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import type * as Types from "effect/Types";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -59,6 +60,7 @@ const formatProcessInvocation = (input: {
   readonly spawnCwd?: string | undefined;
 }): string => {
   const executionCwd = input.spawnCwd ?? input.cwd;
+
   return executionCwd === undefined
     ? `'${input.command}'`
     : `'${input.command}' in '${executionCwd}'`;
@@ -135,6 +137,7 @@ export const ProcessRunError = Schema.Union([
   ProcessReadError,
   ProcessTimeoutError,
 ]);
+
 export type ProcessRunError = typeof ProcessRunError.Type;
 
 export class ProcessRunner extends Context.Service<
@@ -145,6 +148,7 @@ export class ProcessRunner extends Context.Service<
 >()("wino/processRunner") {}
 
 const DEFAULT_TIMEOUT = "60 seconds";
+
 // Keep SIGTERM-ignoring helpers from blocking timeouts or graceful shutdown.
 const FORCE_KILL_AFTER = "1 second";
 const DEFAULT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
@@ -195,6 +199,7 @@ const collectText = Effect.fnUntraced(function* (input: {
       () => ({ chunks: [], bytes: 0 }),
       (state, chunk) => {
         const remainingBytes = input.maxOutputBytes - state.bytes;
+
         if (chunk.byteLength > remainingBytes) {
           return Effect.fail(
             new ProcessOutputLimitError({
@@ -210,6 +215,7 @@ const collectText = Effect.fnUntraced(function* (input: {
         }
 
         state.chunks.push(chunk);
+
         return Effect.succeed({
           chunks: state.chunks,
           bytes: state.bytes + chunk.byteLength,
@@ -238,6 +244,7 @@ function finalizeRunProcess<R>(
       if (Option.isSome(result)) {
         return Effect.succeed(result.value);
       }
+
       if (timeoutBehavior === "timedOutResult") {
         return Effect.succeed({
           stdout: "",
@@ -250,6 +257,7 @@ function finalizeRunProcess<R>(
           stderrInvalidUtf8: false,
         } satisfies ProcessRunOutput);
       }
+
       return Effect.fail(
         new ProcessTimeoutError({
           command: input.command,
@@ -274,6 +282,7 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
   const outputMode = input.outputMode ?? "error";
   const truncatedMarker = input.truncatedMarker ?? "";
   const extendEnv = input.env !== undefined;
+
   const spawnCommand = yield* resolveSpawnCommand(
     input.command,
     input.args,
@@ -292,25 +301,28 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
       cause,
     });
 
+  const spawnOptions: Types.Mutable<ChildProcess.CommandOptions> = {
+    shell: spawnCommand.shell,
+    forceKillAfter: FORCE_KILL_AFTER,
+  };
+
+  const spawnCwd = input.spawnCwd ?? input.cwd;
+
+  if (spawnCwd) spawnOptions.cwd = spawnCwd;
+
+  if (input.env !== undefined) {
+    spawnOptions.env = input.env;
+    spawnOptions.extendEnv = extendEnv;
+  }
+
   const spawn = spawner
-    .spawn(
-      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-        ...((input.spawnCwd ?? input.cwd) ? { cwd: input.spawnCwd ?? input.cwd } : {}),
-        ...(input.env !== undefined
-          ? {
-              env: input.env,
-              extendEnv,
-            }
-          : {}),
-        shell: spawnCommand.shell,
-        forceKillAfter: FORCE_KILL_AFTER,
-      }),
-    )
+    .spawn(ChildProcess.make(spawnCommand.command, spawnCommand.args, spawnOptions))
     .pipe(
       Effect.mapError(toSpawnError),
       // Synchronous spawn throws arrive as defects; recover them too so callers see typed spawn failures.
       Effect.catchDefect((cause) => Effect.fail(toSpawnError(cause))),
     );
+
   const child = yield* input.onSpawn === undefined
     ? spawn
     : spawn.pipe(
@@ -320,6 +332,7 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
 
   const stdin = input.stdin;
   const onStdoutChunk = input.onStdoutChunk;
+
   const writeStdin =
     stdin === undefined
       ? Effect.void

@@ -11,6 +11,7 @@ import { segmentedControlColors } from "./segmentedControlColors";
 import { AppText } from "./AppText";
 import { useControlTheme } from "./useControlTheme";
 import type { SegmentedControlProps } from "./SegmentedControl.types";
+import { Predicate } from "effect";
 
 export type { SegmentedControlProps } from "./SegmentedControl.types";
 
@@ -24,14 +25,17 @@ export function SegmentedControl<Value extends string | number>(
   const selectedIndex = props.options.findIndex((option) => option.value === props.selected);
   const segmentWidth = props.options.length ? Math.max(0, width - 6) / props.options.length : 0;
   const direction = I18nManager.isRTL ? -1 : 1;
+
   // The index animates, not the offset, so a resize moves the selection without sliding it.
   const selectedPosition = useDerivedValue(() =>
     withTiming(selectedIndex, { duration: reduceMotion ? 0 : 160 }),
   );
+
   const selectionStyle = useAnimatedStyle(() => ({
     width: segmentWidth,
     transform: [{ translateX: selectedPosition.value * segmentWidth * direction }],
   }));
+
   const { trackColor, selectedColor, selectedTextColor, mutedColor } = segmentedControlColors(
     colors,
     colorScheme,
@@ -39,6 +43,7 @@ export function SegmentedControl<Value extends string | number>(
     Platform.OS,
     themeId,
   );
+
   const minHeight = props.size === "compact" ? 32 : Platform.OS === "android" ? 40 : 36;
 
   return (
@@ -65,9 +70,10 @@ export function SegmentedControl<Value extends string | number>(
         ) : null}
         {props.options.map((option) => {
           const selected = option.value === props.selected;
+
           return (
             <Pressable
-              key={`${typeof option.value}:${option.value}`}
+              key={`${Predicate.isString(option.value) ? "string" : "number"}:${option.value}`}
               accessibilityRole={props.role ?? "button"}
               accessibilityLabel={option.accessibilityLabel ?? option.label}
               accessibilityState={{ selected }}

@@ -5,6 +5,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Data from "effect/Data";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { recordFaviconForThread } from "~/browserFaviconStore";
@@ -30,6 +31,7 @@ function originOf(url: string): string | null {
  */
 export function createCaptureActivity(tabId: string) {
   let release: (() => void) | null = null;
+
   const update = (capturing: boolean) => {
     if (capturing && !release) release = acquireBrowserSurfaceActivity(tabId);
     else if (!capturing && release) {
@@ -37,6 +39,7 @@ export function createCaptureActivity(tabId: string) {
       release = null;
     }
   };
+
   return { update, release: () => update(false) };
 }
 
@@ -58,18 +61,23 @@ export function usePreviewBridge(input: {
   const lastReportedTitle = useRef<string | null>(null);
   const lastDesktopNavStatus = useRef<DesktopPreviewTabState["navStatus"] | null>(null);
   const captureActivity = useRef<ReturnType<typeof createCaptureActivity> | null>(null);
+
   const handleStateChange = useEffectEvent(
     (changedTabId: string, state: DesktopPreviewTabState): void => {
       if (changedTabId !== runtimeTabId) return;
+
       if (shouldClearBrowserPointer(lastDesktopNavStatus.current, state.navStatus)) {
         clearBrowserPointer(runtimeTabId);
       }
+
       lastDesktopNavStatus.current = state.navStatus;
       captureActivity.current?.update(state.capturing);
       applyPreviewDesktopState(stableThreadRef, tabId, projectDesktopState(state));
+
       if (state.favicon) {
         recordFaviconForThread(stableThreadRef, state.favicon);
       }
+
       const reported = buildReportInput({
         threadId: stableThreadRef.threadId,
         tabId,
@@ -78,6 +86,7 @@ export function usePreviewBridge(input: {
         lastReportedKind: lastReportedKind.current,
         lastReportedTitle: lastReportedTitle.current,
       });
+
       if (!reported || serverDriven) return;
       lastReportedUrl.current = reported.lastReportedUrl;
       lastReportedKind.current = reported.lastReportedKind;
@@ -88,6 +97,7 @@ export function usePreviewBridge(input: {
       });
     },
   );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to preview bridge state changes and capture activity for the current tab
   useEffect(() => {
     if (!previewBridge || typeof window === "undefined") return;
@@ -98,9 +108,11 @@ export function usePreviewBridge(input: {
     const activity = createCaptureActivity(runtimeTabId);
     captureActivity.current = activity;
     const unsubscribe = previewBridge.onStateChange(handleStateChange);
+
     return () => {
       unsubscribe();
       activity.release();
+
       if (captureActivity.current === activity) captureActivity.current = null;
     };
   }, [
@@ -117,25 +129,29 @@ function shouldClearBrowserPointer(
   current: DesktopPreviewTabState["navStatus"],
 ): boolean {
   if (!previous) return false;
+
   if (current.kind === "Loading" && previous.kind !== "Loading") return true;
+
   if (current.kind === "Idle" || previous.kind === "Idle") return false;
+
   return current.url !== previous.url;
 }
+
+const NavStatus = Data.taggedEnum<PreviewSessionSnapshot["navStatus"]>();
 
 function projectDesktopNavStatus(
   status: DesktopPreviewTabState["navStatus"],
 ): PreviewSessionSnapshot["navStatus"] {
   switch (status.kind) {
     case "Idle":
-      return { _tag: "Idle" };
+      return NavStatus.Idle();
     case "LoadFailed":
-      return {
-        _tag: "LoadFailed",
+      return NavStatus.LoadFailed({
         url: status.url,
         title: status.title,
         code: status.code,
         description: status.description,
-      };
+      });
     default:
       return { _tag: status.kind, url: status.url, title: status.title };
   }
@@ -143,6 +159,7 @@ function projectDesktopNavStatus(
 
 export function projectDesktopState(state: DesktopPreviewTabState): DesktopPreviewOverlay {
   const navOrigin = state.navStatus.kind === "Idle" ? null : originOf(state.navStatus.url);
+
   return {
     hasWebContents: state.webContentsId !== null,
     navStatus: projectDesktopNavStatus(state.navStatus),
@@ -174,6 +191,7 @@ export function buildReportInput(args: {
 } | null {
   const { threadId, tabId, state, lastReportedUrl, lastReportedKind, lastReportedTitle } = args;
   const status = state.navStatus;
+
   if (status.kind === "Idle") return null;
 
   const sameAsLast =
@@ -181,6 +199,7 @@ export function buildReportInput(args: {
     status.kind === lastReportedKind &&
     status.url === lastReportedUrl &&
     status.title === lastReportedTitle;
+
   if (sameAsLast) return null;
 
   const base = {
@@ -189,6 +208,7 @@ export function buildReportInput(args: {
     canGoBack: state.canGoBack,
     canGoForward: state.canGoForward,
   };
+
   return {
     input: {
       ...base,

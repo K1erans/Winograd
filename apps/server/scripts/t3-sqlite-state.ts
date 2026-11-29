@@ -15,8 +15,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { Argument, Command, Flag } from "effect/cli";
 
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { Predicate } from "effect";
 
 export const SqliteStateOperation = Schema.Literals(["query", "exec"]);
+
 export type SqliteStateOperation = typeof SqliteStateOperation.Type;
 
 export class SqliteStateMultipleSqlSourcesError extends Schema.TaggedError<SqliteStateMultipleSqlSourcesError>()(
@@ -97,23 +99,28 @@ const SqliteStateValue = Schema.Union([
   Schema.Number,
   Schema.Array(Schema.Number),
 ]);
+
 const SqliteStateRow = Schema.Record(Schema.String, SqliteStateValue);
+
 const SqliteStateQueryResult = Schema.Struct({
   operation: Schema.Literal("query"),
   database: Schema.String,
   rows: Schema.Array(SqliteStateRow),
 });
+
 const SqliteStateExecResult = Schema.Struct({
   operation: Schema.Literal("exec"),
   database: Schema.String,
   backup: Schema.String,
 });
+
 const SqliteStateResult = Schema.Union([SqliteStateQueryResult, SqliteStateExecResult]);
 const encodeSqliteStateResult = Schema.encodeEffect(fromJsonStringPretty(SqliteStateResult));
 
 export type SqliteStateResult = typeof SqliteStateResult.Type;
 
 type RawSqliteValue = null | string | number | bigint | Uint8Array;
+
 type RawSqliteRow = Readonly<Record<string, RawSqliteValue>>;
 
 export interface RunSqliteStateInput {
@@ -134,6 +141,7 @@ const resolveSqlSource = Effect.fn("resolveSqliteStateSqlSource")(function* (
   if (sql !== undefined && file !== undefined) {
     return yield* new SqliteStateMultipleSqlSourcesError();
   }
+
   if (sql === undefined && file === undefined) {
     return yield* new SqliteStateMissingSqlSourceError();
   }
@@ -141,9 +149,11 @@ const resolveSqlSource = Effect.fn("resolveSqliteStateSqlSource")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   let source: string;
+
   if (sql !== undefined) {
     source = sql;
   } else {
+    // SAFETY: the guards above reject both-or-neither, so file is set when sql is not.
     const filePath = path.resolve(file as string);
     source = yield* fs
       .readFileString(filePath)
@@ -151,20 +161,25 @@ const resolveSqlSource = Effect.fn("resolveSqliteStateSqlSource")(function* (
   }
 
   const trimmed = source.trim();
+
   if (trimmed.length === 0) {
     return yield* new SqliteStateEmptySqlError();
   }
+
   return trimmed;
 });
 
 function normalizeSqliteValue(value: RawSqliteValue): typeof SqliteStateValue.Type {
-  if (typeof value === "bigint") {
+  if (Predicate.isBigInt(value)) {
     const numericValue = Number(value);
+
     return Number.isSafeInteger(numericValue) ? numericValue : value.toString();
   }
+
   if (value instanceof Uint8Array) {
     return Array.from(value);
   }
+
   return value;
 }
 
@@ -188,11 +203,13 @@ export const runSqliteState = Effect.fn("runSqliteState")(function* (
   if (!(yield* fs.exists(databasePath))) {
     return yield* new SqliteStateDatabaseMissingError({ databasePath });
   }
+
   if (input.operation === "exec") {
     const [canonicalBaseDir, canonicalSharedHome] = yield* Effect.all([
       fs.realPath(baseDir),
       fs.realPath(sharedHome).pipe(Effect.orElseSucceed(() => sharedHome)),
     ]);
+
     if (canonicalBaseDir === canonicalSharedHome) {
       return yield* new SqliteStateSharedHomeMutationError();
     }
@@ -209,6 +226,7 @@ export const runSqliteState = Effect.fn("runSqliteState")(function* (
         Effect.provideService(SqlClient.SafeIntegers, true),
         Effect.map((rows) => rows.map(normalizeSqliteRow)),
       );
+
       return {
         operation: "query",
         database: databasePath,

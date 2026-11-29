@@ -30,6 +30,7 @@ describe("tailscale endpoint provider", () => {
         networkInterfaces: protonAndTailscaleInterfaces,
         statusJson: `{"Self":{"TailscaleIPs":["100.74.126.34"]}}`,
       });
+
       assert.deepEqual(
         endpoints.map((endpoint) => endpoint.httpBaseUrl),
         ["http://100.74.126.34:3773/"],
@@ -49,6 +50,7 @@ describe("tailscale endpoint provider", () => {
             },
             statusJson,
           });
+
           assert.deepEqual(
             endpoints.map((endpoint) => endpoint.httpBaseUrl),
             ["http://100.74.126.34:3773/"],
@@ -73,6 +75,7 @@ describe("tailscale endpoint provider", () => {
           },
           statusJson: null,
         });
+
         assert.deepEqual(
           endpoints.map((endpoint) => endpoint.httpBaseUrl),
           ["http://100.74.126.34:3773/"],

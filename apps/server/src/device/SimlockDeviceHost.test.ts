@@ -11,6 +11,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import type { Json, JsonObject } from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -19,6 +20,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as SimlockDeviceHost from "./SimlockDeviceHost.ts";
+import { Predicate } from "effect";
 
 const GATEWAY = "https://simlock.test:4700";
 
@@ -60,7 +62,7 @@ const fakePool = (
     /** The gateway's `lease.maxTtlMs`: leases expire one TTL after their last renewal. */
     readonly maxTtlMs?: number;
     /** What `GET /v1/status` answers; no enrolled phones by default. */
-    readonly status?: unknown;
+    readonly status?: Json;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -71,46 +73,62 @@ const fakePool = (
     let leases = 0;
     let renewStatus = 200;
     let statusCode = 200;
-    let catalog: unknown = CATALOG;
+    let catalog: Json = CATALOG;
     let leaseDeadline = Infinity;
+
     const http = HttpClient.make((request) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const url = new URL(request.url);
         requests.push(`${request.method} ${url.pathname}`);
-        const json = (body: unknown, status = 200) =>
+
+        const json = (body: Json, status = 200) =>
           HttpClientResponse.fromWeb(request, Response.json(body, { status }));
+
         if (request.headers.authorization !== "Bearer agent-token")
           return json({ error: { code: "UNAUTHENTICATED", message: "Unknown bearer token" } }, 401);
+
         if (url.pathname === "/v1/catalog") return json(catalog);
+
         if (url.pathname === "/v1/status") return json(options.status ?? {}, statusCode);
+
         if (url.pathname.endsWith("/renew") && options.maxTtlMs !== undefined) {
           if (now >= leaseDeadline) return json({}, 404);
-          const body =
-            request.body._tag === "Uint8Array"
-              ? (JSON.parse(new TextDecoder().decode(request.body.body)) as { ttlMs?: number })
-              : {};
+
+          // SAFETY: the host's renew request body is `{ ttlMs }`.
+          const body = Predicate.isTagged(request.body, "Uint8Array")
+            ? (JSON.parse(new TextDecoder().decode(request.body.body)) as { ttlMs?: number })
+            : {};
+
           if ((body.ttlMs ?? 0) > options.maxTtlMs)
             return json({ error: { code: "BAD_REQUEST", message: "ttlMs exceeds maxTtlMs" } }, 400);
           leaseDeadline = now + (body.ttlMs ?? options.maxTtlMs);
+
           return json({});
         }
+
         if (url.pathname.endsWith("/renew")) return json({}, renewStatus);
+
         if (request.method === "DELETE") return json({}, 202);
+
         return json({}, 404);
       }),
     );
+
     const runner = ProcessRunner.ProcessRunner.of({
       run: (input) =>
         Effect.gen(function* () {
           const args = input.args.slice(1);
-          commands.push({ args, ...(input.cwd ? { cwd: input.cwd } : {}) });
+          commands.push(input.cwd ? { args, cwd: input.cwd } : { args });
           const command = args[0];
           const session = args[args.indexOf("--session") + 1]!;
           const configFile = args[args.indexOf("--config") + 1]!;
+
+          // SAFETY: writeAgentDeviceConfig writes the config file with a string `stateDir`.
           const stateDir = (
             JSON.parse(yield* fs.readFileString(configFile)) as { stateDir: string }
           ).stateDir;
+
           if (command === "open") {
             if (options.failOpen) {
               return {
@@ -124,20 +142,25 @@ const fakePool = (
                 stderrInvalidUtf8: false,
               };
             }
+
             if (options.holdOpen) {
               yield* Deferred.succeed(options.holdOpen.entered, undefined);
               yield* Deferred.await(options.holdOpen.proceed);
             }
+
             const dir = path.join(stateDir, "remote-connections");
             yield* fs.makeDirectory(dir, { recursive: true });
             yield* fs.writeFileString(
               path.join(dir, `${session}.json`),
               JSON.stringify({ leaseId: `lease-${++leases}` }),
             );
+
             if (options.maxTtlMs !== undefined)
               leaseDeadline = (yield* Clock.currentTimeMillis) + options.maxTtlMs;
           }
+
           if (command === "screenshot") yield* fs.writeFile(args[1]!, new Uint8Array([1, 2, 3]));
+
           return {
             stdout: "{}",
             stderr: "",
@@ -150,7 +173,9 @@ const fakePool = (
           };
         }).pipe(Effect.orDie),
     });
+
     const ran = (command: string) => commands.filter(({ args }) => args[0] === command);
+
     return {
       http,
       runner,
@@ -159,7 +184,7 @@ const fakePool = (
       endLeases: () => {
         renewStatus = 404;
       },
-      setCatalog: (next: unknown) => {
+      setCatalog: (next: Json) => {
         catalog = next;
       },
       setStatusCode: (next: number) => {
@@ -287,7 +312,7 @@ describe("Simlock device host", () => {
 
   it.effect("offers enrolled phones on usable workers and leases one as a physical device", () =>
     Effect.gen(function* () {
-      const phone = (model: string, overrides: Record<string, unknown> = {}) => ({
+      const phone = (model: string, overrides: JsonObject = {}) => ({
         spec: { platform: "ios", model, osVersion: "26.1" },
         state: "ready",
         physical: true,
@@ -295,6 +320,7 @@ describe("Simlock device host", () => {
         workerId: "worker-a",
         ...overrides,
       });
+
       const pool = yield* fakePool({
         status: {
           workers: [
@@ -311,10 +337,12 @@ describe("Simlock device host", () => {
           ],
         },
       });
+
       pool.setStatusCode(503);
       const scope = yield* Scope.make();
       const host = yield* makeHost(pool, config(), scope);
       const ready = yield* host.ensureReady(() => Effect.void);
+
       const names = (devices: ReadonlyArray<{ readonly name: string; readonly version: string }>) =>
         devices.map((device) => `${device.name} ${device.version}`);
 
@@ -385,17 +413,21 @@ describe("Simlock device host", () => {
   it.effect("sends saved and machine tokens only to the gateway each belongs to", () =>
     Effect.gen(function* () {
       const pool = yield* fakePool();
+
       const availability = (baseUrl: string) =>
         Effect.gen(function* () {
           const scope = yield* Scope.make();
+
           const host = yield* makeHost(pool, config({ agentToken: "" }), scope).pipe(
             Effect.provideService(HostProcess.Environment, {
               AGENT_DEVICE_DAEMON_BASE_URL: baseUrl,
               AGENT_DEVICE_DAEMON_AUTH_TOKEN: "agent-token",
             }),
           );
+
           const result = yield* host.platformAvailability("ios");
           yield* Scope.close(scope, Exit.void);
+
           return result;
         });
 
@@ -443,12 +475,14 @@ describe("Simlock device host", () => {
     Effect.gen(function* () {
       const pool = yield* fakePool();
       const scope = yield* Scope.make();
+
       const host = yield* makeHost(pool, config({ agentToken: tokenSource }), scope).pipe(
         Effect.provideService(HostProcess.Environment, {
           AGENT_DEVICE_DAEMON_BASE_URL: `${GATEWAY}/v1/agent-device`,
           AGENT_DEVICE_DAEMON_AUTH_TOKEN: "agent-token",
         }),
       );
+
       const availability = yield* host.platformAvailability("ios");
       expect(availability.available).toBe(false);
       expect(availability.reason).toContain('secret provider "homelab"');
@@ -486,6 +520,7 @@ describe("Simlock device host", () => {
       const pool = yield* fakePool({
         failOpen: { error: { message: "No device matches.", hint: "Retry." } },
       });
+
       const scope = yield* Scope.make();
       const host = yield* makeHost(pool, config(), scope);
       const ready = yield* host.ensureReady(() => Effect.void);
@@ -515,6 +550,7 @@ describe("Simlock device host", () => {
           },
         },
       });
+
       const scope = yield* Scope.make();
       const host = yield* makeHost(pool, config(), scope);
       const ready = yield* host.ensureReady(() => Effect.void);
@@ -529,10 +565,13 @@ describe("Simlock device host", () => {
       const oddPool = yield* fakePool({
         failOpen: { error: { message: "Invalid daemon response", details: { line: 17 } } },
       });
+
       const oddScope = yield* Scope.make();
+
       const oddReady = yield* (yield* makeHost(oddPool, config(), oddScope)).ensureReady(
         () => Effect.void,
       );
+
       const [oddDevice] = (yield* oddReady.devices.list).devices;
       const oddFailure = yield* oddReady.devices.boot(oddDevice!).pipe(Effect.flip);
       expect(oddFailure.message).toContain("Invalid daemon response");
@@ -586,6 +625,7 @@ describe("Simlock device host", () => {
         entered: yield* Deferred.make<void>(),
         proceed: yield* Deferred.make<void>(),
       };
+
       const pool = yield* fakePool({ holdOpen });
       const host = yield* makeHost(pool, config(), yield* Scope.make());
       const ready = yield* host.ensureReady(() => Effect.void);

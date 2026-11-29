@@ -105,12 +105,14 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
   "digit shortcut with focus in $focus toggles an option: $toggles",
   async ({ control, toggles }) => {
     const onToggleOption = vi.fn();
+
     await using screen = await render(
       <>
         {control}
         {panel(onToggleOption)}
       </>,
     );
+
     await expect.element(screen.getByText("Incremental")).toBeVisible();
     screen.getByLabelText("Focused").element().focus();
 
@@ -133,14 +135,17 @@ it.each<{ focus: string; html: string; nested?: boolean; typed: string; toggles:
   "digit shortcut with focus in $focus inside a shadow root toggles an option: $toggles",
   async ({ html, nested, typed, toggles }) => {
     const onToggleOption = vi.fn();
+
     await using screen = await render(
       <>
         <div data-testid="shadow-host" />
         {panel(onToggleOption)}
       </>,
     );
+
     await expect.element(screen.getByText("Incremental")).toBeVisible();
     let root = screen.getByTestId("shadow-host").element().attachShadow({ mode: "open" });
+
     if (nested)
       root = root.appendChild(document.createElement("div")).attachShadow({ mode: "open" });
     root.innerHTML = html;

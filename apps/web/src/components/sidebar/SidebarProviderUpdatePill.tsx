@@ -12,6 +12,7 @@ import {
   type ProviderUpdateSidebarPillView,
 } from "../ProviderUpdateLaunchNotification.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Match } from "effect";
 
 // Matches the pill's `duration-180` class.
 const PROVIDER_UPDATE_PILL_EXIT_MS = 180;
@@ -55,14 +56,12 @@ export function SidebarProviderUpdatePill() {
   const [dismissAfterExitKeys, setDismissAfterExitKeys] = useState<ReadonlyArray<string>>([]);
   const [visibleAfterIso, setVisibleAfterIso] = useState<string | undefined>();
   const effectiveVisibleAfterIso = visibleAfterIso ?? latestProviderCheckedAt(providers);
+
   const view = getProviderUpdateSidebarPillView(
     providers,
-    {
-      ...(effectiveVisibleAfterIso !== undefined
-        ? { visibleAfterIso: effectiveVisibleAfterIso }
-        : {}),
-      dismissedKeys,
-    },
+    effectiveVisibleAfterIso !== undefined
+      ? { visibleAfterIso: effectiveVisibleAfterIso, dismissedKeys }
+      : { dismissedKeys },
     messages,
   );
 
@@ -73,9 +72,11 @@ export function SidebarProviderUpdatePill() {
   const openProviderSettings = () => {
     void navigate({ to: "/settings/providers" });
   };
+
   const displayedView = renderedView?.key === view?.key ? view : (renderedView ?? view);
   const dismissAfterVisibleMs = displayedView?.dismissAfterVisibleMs;
   const viewKey = displayedView?.key ?? null;
+
   const showDismissProgress =
     dismissAfterVisibleMs !== undefined &&
     displayedView?.tone !== "loading" &&
@@ -89,6 +90,7 @@ export function SidebarProviderUpdatePill() {
     if (exitingKey === key) {
       return;
     }
+
     setPendingView(nextView);
     setExitingKey(key);
     setDismissAfterExitKeys(dismissKeys);
@@ -114,6 +116,7 @@ export function SidebarProviderUpdatePill() {
     if (dismissAfterExitKeys.length > 0) {
       setDismissedKeys((previous) => new Set([...previous, ...dismissAfterExitKeys]));
     }
+
     setRenderedView(pendingView);
     setPendingView(null);
     setExitingKey(null);
@@ -125,6 +128,7 @@ export function SidebarProviderUpdatePill() {
     if (exitingKey === null) return;
     // A cancelled or skipped CSS transition must not keep a hidden spinner mounted.
     const timeoutId = window.setTimeout(finishExit, PROVIDER_UPDATE_PILL_EXIT_MS);
+
     return () => window.clearTimeout(timeoutId);
   }, [exitingKey]);
 
@@ -133,9 +137,11 @@ export function SidebarProviderUpdatePill() {
     if (!dismissAfterVisibleMs || !viewKey) {
       return;
     }
+
     if (exitingKey === viewKey) {
       return;
     }
+
     const timeoutId = window.setTimeout(() => {
       exitAfterVisible(viewKey);
     }, dismissAfterVisibleMs);
@@ -165,6 +171,7 @@ export function SidebarProviderUpdatePill() {
             PROVIDER_UPDATE_PILL_PROGRESS_STYLES[displayedView.tone]
           }`}
           style={
+            // SAFETY: CSSProperties has no custom-property keys; this object only sets one CSS variable.
             {
               "--provider-update-pill-dismiss-ms": `${dismissAfterVisibleMs}ms`,
             } as CSSProperties
@@ -181,14 +188,11 @@ export function SidebarProviderUpdatePill() {
             className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
             onClick={openProviderSettings}
           >
-            {displayedView.tone === "loading" ? (
-              <Spinner size="sm" className="shrink-0" />
-            ) : displayedView.tone === "success" ? (
-              <CircleCheckIcon className="size-3.5 shrink-0" />
-            ) : displayedView.tone === "error" ? (
-              <TriangleAlertIcon className="size-3.5 shrink-0" />
-            ) : (
-              <DownloadIcon className="size-3.5 shrink-0" />
+            {Match.value(displayedView.tone).pipe(
+              Match.when("loading", () => <Spinner size="sm" className="shrink-0" />),
+              Match.when("success", () => <CircleCheckIcon className="size-3.5 shrink-0" />),
+              Match.when("error", () => <TriangleAlertIcon className="size-3.5 shrink-0" />),
+              Match.orElse(() => <DownloadIcon className="size-3.5 shrink-0" />),
             )}
             <span className="min-w-0 wrap-break-word">{displayedView.title}</span>
           </button>

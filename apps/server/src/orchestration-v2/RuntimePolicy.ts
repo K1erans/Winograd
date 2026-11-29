@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -58,6 +59,7 @@ export const RuntimePolicyV2Error = Schema.Union([
   RuntimePolicyResolveError,
   RuntimePolicyAboveCeilingError,
 ]);
+
 export type RuntimePolicyV2Error = typeof RuntimePolicyV2Error.Type;
 
 export const RuntimePolicyV2Override = Schema.Struct({
@@ -66,16 +68,17 @@ export const RuntimePolicyV2Override = Schema.Struct({
   sandboxPolicy: Schema.optional(Schema.Unknown),
   reasoningEffort: Schema.optional(Schema.String),
 });
+
 export type RuntimePolicyV2Override = typeof RuntimePolicyV2Override.Type;
 
-export interface RuntimePolicyV2Shape {
+export interface RuntimePolicyV2Api {
   readonly resolve: (input: {
     readonly thread: OrchestrationV2AppThread;
     readonly modelSelection: ModelSelection;
   }) => Effect.Effect<ProviderAdapter.ProviderAdapterV2RuntimePolicy, RuntimePolicyV2Error>;
 }
 
-export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePolicyV2Shape>()(
+export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePolicyV2Api>()(
   "wino/orchestration-v2/RuntimePolicy/RuntimePolicyV2",
 ) {}
 
@@ -95,6 +98,7 @@ const refuseAboveCeiling = (
   thread: OrchestrationV2AppThread,
 ) => {
   const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
+
   return managedPolicy !== undefined &&
     maxRuntimeMode !== undefined &&
     isRuntimeModeAbove(thread.runtimeMode, maxRuntimeMode)
@@ -119,9 +123,11 @@ export const layerEnforcingCeiling: Layer.Layer<
   Effect.gen(function* () {
     const base = yield* RuntimePolicyV2;
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
+
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolveWithinCeiling")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
+
         return yield* base.resolve(input);
       }),
     });
@@ -144,14 +150,17 @@ export const layerFromProjectStore: Layer.Layer<
     // The same ceiling the orchestrator enforces, fixed for the server's life.
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
+
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
+
         const supportedRuntimeModes =
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
+
         const cwd =
           input.thread.worktreePath ??
           (yield* projects.get(input.thread.projectId).pipe(
@@ -177,6 +186,7 @@ export const layerFromProjectStore: Layer.Layer<
               }),
             ),
           ));
+
         // The turn can still run in its own cwd, as a single-folder thread does.
         const workspace = yield* workspaceFolders
           .forThread({
@@ -190,13 +200,18 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
-        return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+
+        const policy: Types.Mutable<ProviderAdapter.ProviderAdapterV2RuntimePolicy> = {
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,
-          ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
-          ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
-        });
+        };
+
+        if (maxRuntimeMode !== undefined) policy.maxRuntimeMode = maxRuntimeMode;
+
+        if (workspace !== undefined && workspace.folders.length > 0) policy.workspace = workspace;
+
+        return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make(policy);
       }),
     });
   }),
@@ -209,26 +224,33 @@ export function layerWithOverride(
     RuntimePolicyV2,
     Effect.gen(function* () {
       const base = yield* RuntimePolicyV2;
+
       return {
         resolve: (input) =>
           base.resolve(input).pipe(
-            Effect.map((policy) =>
-              ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-                ...policy,
-                ...(override.cwd === undefined ? {} : { cwd: override.cwd }),
-                ...(override.approvalPolicy === undefined
-                  ? {}
-                  : { approvalPolicy: override.approvalPolicy }),
-                ...(override.sandboxPolicy === undefined
-                  ? {}
-                  : { sandboxPolicy: override.sandboxPolicy }),
-                ...(override.reasoningEffort === undefined
-                  ? {}
-                  : { reasoningEffort: override.reasoningEffort }),
-              }),
-            ),
+            Effect.map((policy) => {
+              const overridden: Types.Mutable<ProviderAdapter.ProviderAdapterV2RuntimePolicy> & {
+                reasoningEffort?: string;
+              } = { ...policy };
+
+              if (override.cwd !== undefined) overridden.cwd = override.cwd;
+
+              if (override.approvalPolicy !== undefined) {
+                overridden.approvalPolicy = override.approvalPolicy;
+              }
+
+              if (override.sandboxPolicy !== undefined) {
+                overridden.sandboxPolicy = override.sandboxPolicy;
+              }
+
+              if (override.reasoningEffort !== undefined) {
+                overridden.reasoningEffort = override.reasoningEffort;
+              }
+
+              return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make(overridden);
+            }),
           ),
-      } satisfies RuntimePolicyV2Shape;
+      } satisfies RuntimePolicyV2Api;
     }),
   );
 }

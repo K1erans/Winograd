@@ -11,14 +11,17 @@ type EditingSubject = Pick<
 
 function sameLogin(one: string | null | undefined, other: string | null | undefined): boolean {
   if (one == null || other == null) return false;
+
   return one.trim().toLowerCase() === other.trim().toLowerCase();
 }
 
 export function canEditPullRequestChangeRequest(detail: EditingSubject): boolean {
   if (detail.capabilities.edit?.changeRequest !== true) return false;
+
   if (detail.viewerPermissions.editChangeRequest !== undefined) {
     return detail.viewerPermissions.editChangeRequest;
   }
+
   return (
     sameLogin(detail.viewer, detail.author?.login) ||
     detail.viewerPermissions.actions.includes("merge")
@@ -58,7 +61,9 @@ export function maintainerEditsChoiceInForce<
   saving: boolean,
 ): Choice | null {
   if (choice === null || choice.key !== key) return null;
+
   if (saving) return choice.observedAt === observedAt ? choice : { ...choice, observedAt };
+
   return observedAt !== undefined && choice.observedAt === observedAt ? choice : null;
 }
 
@@ -87,6 +92,7 @@ export function startDescriptionSave(
   body: string,
 ): DescriptionDraft {
   const saves = draft?.key === detail.url ? draft.saves : 0;
+
   return { key: detail.url, observedAt: detail.observedAt, body, saves: saves + 1 };
 }
 
@@ -98,6 +104,7 @@ export function settleDescriptionSave(
 ): DescriptionDraft | null {
   if (draft === null || draft.key !== key || draft.saves === 0) return draft;
   const saves = draft.saves - 1;
+
   return { ...draft, saves, body: saved || saves > 0 ? draft.body : null };
 }
 
@@ -107,8 +114,11 @@ export function canEditPullRequestComment(
   comment: Pick<PullRequestComment, "author" | "canEdit" | "kind">,
 ): boolean {
   if (detail.capabilities.edit?.comment !== true) return false;
+
   if (comment.kind !== "issue-comment" && comment.kind !== "review-comment") return false;
+
   if (comment.canEdit !== undefined) return comment.canEdit;
+
   return sameLogin(detail.viewer, comment.author?.login);
 }
 

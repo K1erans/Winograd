@@ -52,6 +52,7 @@ export function restartContinuationBlocked(
   settled: boolean,
 ): boolean {
   const { thread } = projection;
+
   if (
     thread.archivedAt !== null ||
     thread.deletedAt !== null ||
@@ -60,12 +61,14 @@ export function restartContinuationBlocked(
   )
     return true;
   const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
+
   if (
     !settled &&
     turn !== undefined &&
     (turn.status === "completed" || turn.status === "failed" || turn.status === "interrupted")
   )
     return true;
+
   const waitingRequest = projection.runtimeRequests.some(
     (request) =>
       request.kind !== "dynamic_tool_call" &&
@@ -77,7 +80,9 @@ export function restartContinuationBlocked(
           turn !== undefined &&
           turn.id === request.providerTurnId)),
   );
+
   if (waitingRequest) return true;
+
   return projection.turnItems.some(
     (item) =>
       item.type === "secret_request" &&
@@ -105,20 +110,25 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
       turnItemRunIds: [source.id],
       turnItemTypes: ["run_interrupt_request"],
     });
+
     if (turnItems.some((item) => item.runId === source.id && item.type === "run_interrupt_request"))
       return true;
     const { lineage, forkedFrom } = thread;
+
     const taskId =
       source.delegatedTaskId ?? (forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined);
+
     if (
       lineage.relationshipToParent !== "subagent" ||
       lineage.parentThreadId === null ||
       taskId === undefined
     )
       return false;
+
     const task = (yield* getThreadRecords(lineage.parentThreadId, ["subagents"], {
       subagentIds: [taskId],
     })).subagents.find((candidate) => candidate.id === taskId);
+
     // A settled task no longer owns later work in its thread.
     if (
       task === undefined ||
@@ -127,6 +137,7 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
       !isOrchestrationV2WorkActive(task.status)
     )
       return false;
+
     return (
       (yield* getThreadRecords(lineage.parentThreadId, ["turnItems"], {
         turnItemTypes: ["run_interrupt_request"],
@@ -144,6 +155,7 @@ function hasOpenAwaitedWork(
   const openItem = projection.turnItems.some((item) => {
     if (item.status !== "pending" && item.status !== "running" && item.status !== "waiting")
       return false;
+
     if (
       item.type === "subagent" &&
       item.origin === "app_owned" &&
@@ -151,12 +163,14 @@ function hasOpenAwaitedWork(
     )
       return false;
     const work = cancelledTurnItemWork(item);
+
     return (
       work !== undefined &&
       isAwaitedWork(work) &&
       awaitingProviderThreadId(item, projection.runs) === providerThread.id
     );
   });
+
   return (
     openItem ||
     (providerThread.ownerNodeId === null &&
@@ -189,17 +203,25 @@ export function restartContinuationRun(
         : latest,
     undefined,
   );
+
   if (!run) return;
+
   const preparedContinuation =
     run.status === "starting" && run.restartContinuationOfRunId !== undefined;
+
   const settled = run.status === "completed" || run.status === "waiting";
+
   if (run.status !== "running" && !preparedContinuation && !settled) return;
+
   if (restartContinuationBlocked(projection, run, now, settled)) return;
   const liveTurnRequired = !preparedContinuation && !settled;
+
   if (projection.thread.providerInstanceId !== run.providerInstanceId) return;
+
   const providerThread = projection.providerThreads.find(
     (thread) => thread.id === run.providerThreadId,
   );
+
   if (
     !providerThread ||
     providerThread.appThreadId !== projection.thread.id ||
@@ -213,9 +235,11 @@ export function restartContinuationRun(
     providerThread.status === "archived"
   )
     return;
+
   const session = projection.providerSessions.find(
     (candidate) => candidate.id === providerThread.providerSessionId,
   );
+
   // Adapters remain ready during turns; only stopped or failed sessions rule out liveness.
   if (
     session === undefined ||
@@ -224,7 +248,9 @@ export function restartContinuationRun(
     (!preparedContinuation && (session.status === "stopped" || session.status === "error"))
   )
     return;
+
   if (settled) return hasOpenAwaitedWork(projection, providerThread) ? run : undefined;
+
   if (
     liveTurnRequired &&
     !projection.providerTurns.some(
@@ -235,6 +261,7 @@ export function restartContinuationRun(
     )
   )
     return;
+
   return run;
 }
 
@@ -247,21 +274,26 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
   }) {
     const settings = yield* ServerSettings.ServerSettingsService;
     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+
     if (!enabled) return;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const messageId = MessageId.make(`message:restart-continuation:${input.sourceRunId}`);
+
     const projection = yield* threads.getThreadRecords(
       input.threadId,
       ["messages", "runs", "providerTurns", "attempts", "runtimeRequests", "turnItems"],
       { messageIds: [messageId], turnItemTypes: ["secret_request"] },
     );
+
     if (
       !resolveProjectSettings(enabled, projection.thread.projectId).settings
         .continueThreadsAfterServerUpdate
     )
       return;
+
     if (projection.messages.some((message) => message.id === messageId)) return;
     const source = projection.runs.find((run) => run.id === input.sourceRunId);
+
     if (
       !source ||
       !(
@@ -276,6 +308,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       )
     )
       return;
+
     if (
       projection.runs.some(
         (run) =>
@@ -286,12 +319,15 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       )
     )
       return;
+
     if (projection.thread.providerInstanceId !== source.providerInstanceId) return;
     // A turn that keeps crashing the server would otherwise restart it forever.
     let chainLength = 0;
+
     const loopWindowStart =
       DateTime.toEpochMillis(source.completedAt ?? source.requestedAt) -
       CONTINUATION_LOOP_WINDOW_MS;
+
     for (
       let run: OrchestrationV2Run | undefined = source;
       run?.restartContinuationOfRunId !== undefined && chainLength < MAX_CONTINUATION_CHAIN;
@@ -300,6 +336,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       if (DateTime.toEpochMillis(run.requestedAt) < loopWindowStart) break;
       chainLength += 1;
     }
+
     if (
       input.processLossCount === undefined
         ? chainLength >= MAX_CONTINUATION_CHAIN
@@ -309,29 +346,37 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         threadId: input.threadId,
         sourceRunId: input.sourceRunId,
       });
+
       return;
     }
+
     if (yield* restartStopRequested(threads.getThreadRecords, projection.thread, source)) return;
+
     const sourceMessage = (yield* threads.getThreadRecords(input.threadId, ["messages"], {
       messageIds: [source.userMessageId],
     })).messages.find((message) => message.id === source.userMessageId);
+
     if (sourceMessage !== undefined && isNativeMaintenanceCommand(sourceMessage)) return;
+
     const note = restartContinuationNote(
       source,
       projection.runs,
       projection.providerTurns,
       projection.attempts,
     );
+
     const noteText =
       note.work.length === 0
         ? undefined
         : restartCancelledBackgroundWorkNote(note.work, input.cause);
+
     const text =
       noteText === undefined
         ? CONTINUE_PROMPT
         : note.settled
           ? noteText
           : `${noteText}\n\n${CONTINUE_PROMPT}`;
+
     yield* threads
       .dispatch({
         type: "message.dispatch",

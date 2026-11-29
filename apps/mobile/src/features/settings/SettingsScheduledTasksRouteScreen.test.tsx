@@ -6,7 +6,8 @@ import {
   ScheduledTaskId,
   type ScheduledTask,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { DateTimePickerChangeEvent } from "@expo/ui/community/datetime-picker";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -16,13 +17,16 @@ const { Children, mocks } = vi.hoisted(() => ({
   mocks: {
     upsert: vi.fn(),
     alert: vi.fn(),
+    // SAFETY: empty seeds widened to the values tests assign later.
     tasks: [] as ScheduledTask[],
+    // SAFETY: empty seeds widened to the values tests assign later.
     timePicker: null as {
       value: Date;
-      onValueChange: (event: unknown, selected: Date) => void;
+      onValueChange: (event: DateTimePickerChangeEvent, selected: Date) => void;
     } | null,
   },
 }));
+
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: Children,
@@ -31,24 +35,33 @@ vi.mock("react-native", () => ({
     <button onClick={onPress}>{children}</button>
   ),
 }));
+
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ isFocused: () => false }),
   usePreventRemove: () => {},
 }));
+
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+
 vi.mock("@expo/ui/community/datetime-picker", () => ({
   DateTimePicker: (props: NonNullable<typeof mocks.timePicker>) => {
     mocks.timePicker = props;
+
     return null;
   },
 }));
+
 vi.mock("../../components/ui/Dialog", () => ({ alert: mocks.alert }));
+
 vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+
 vi.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,
   ENVIRONMENT_MACHINE_SYMBOLS: {},
 }));
+
 vi.mock("../../components/ui/Menu", () => ({
   Menu: ({
     actions,
@@ -63,26 +76,37 @@ vi.mock("../../components/ui/Menu", () => ({
       </button>
     )),
 }));
+
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
+
 vi.mock("./components/SettingsScreen", () => ({ SettingsScreen: Children }));
+
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
+
 vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
   useSettingsEnvironmentMenu: () => null,
 }));
+
 vi.mock("./components/ScheduledTaskPromptField", () => ({ ScheduledTaskPromptField: () => null }));
+
 vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({
   useSelectWorkspaceDetail: () => vi.fn(),
 }));
+
 vi.mock("../../state/threads", () => ({ threadFamilies: {} }));
+
 vi.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: vi.fn() }));
+
 vi.mock("../voice-input/useVoiceInputController", () => ({
   useVoiceInputController: () => ({ blocksSubmission: false }),
 }));
+
 vi.mock("../../components/ui/Button", () => ({
   Button: ({ label, onPress }: { label: string; onPress: () => void }) => (
     <button onClick={onPress}>{label}</button>
   ),
 }));
+
 vi.mock("../../components/ui/SegmentedControl", () => ({
   SegmentedControl: ({
     options,
@@ -97,6 +121,7 @@ vi.mock("../../components/ui/SegmentedControl", () => ({
       </button>
     )),
 }));
+
 vi.mock("../../components/ui/ThemedSwitch", () => ({
   ThemedSwitch: ({
     value,
@@ -106,6 +131,7 @@ vi.mock("../../components/ui/ThemedSwitch", () => ({
     onValueChange: (value: boolean) => void;
   }) => <button onClick={() => onValueChange(!value)}>Toggle enabled</button>,
 }));
+
 vi.mock("../../state/entities", () => ({
   useProjects: () => [
     { environmentId: "environment", id: "project", title: "Project" },
@@ -115,6 +141,7 @@ vi.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => null,
   useThreadShell: () => null,
 }));
+
 vi.mock("./settings-environment-filter", () => ({
   useSettingsEnvironmentFilter: () => ({
     selectedTargets: [{ environmentId: "environment", label: "Environment" }],
@@ -126,25 +153,35 @@ vi.mock("./settings-environment-filter", () => ({
     projectGroups: [],
   }),
 }));
+
 vi.mock("../../lib/modelOptions", () => ({
   buildModelOptions: () => [],
   resolveDefaultableModelSelection: () => null,
   resolveNewTaskModelSelection: () => null,
 }));
-vi.mock("../../state/session", () => ({
-  readEnvironmentScope: () => true,
-  usePreparedConnection: () => ({ _tag: "None" }),
-}));
+
+vi.mock("../../state/session", async () => {
+  const { Option } = await import("effect");
+
+  return {
+    readEnvironmentScope: () => true,
+    usePreparedConnection: () => Option.none(),
+  };
+});
+
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
     scheduledTasksLive: () => ({}),
     upsertScheduledTask: { permissionAtom: () => Atom.make(true) },
   },
 }));
+
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({ data: { tasks: mocks.tasks, threads: [] } }),
 }));
+
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.upsert }));
+
 vi.mock("../../state/queries", () => ({
   usePaginatedBranches: () => ({ refs: [], data: null, error: null }),
 }));
@@ -159,14 +196,17 @@ import { SettingsScheduledTaskEditRouteScreen } from "./SettingsScheduledTasksRo
 
 let root: Root;
 let container: HTMLDivElement;
+
 beforeEach(() => {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   container = document.createElement("div");
   root = createRoot(container);
   mocks.alert.mockReset();
   mocks.upsert.mockReset();
   mocks.timePicker = null;
-  mocks.upsert.mockResolvedValue({ _tag: "Success" });
+  mocks.upsert.mockResolvedValue(AsyncResult.success(undefined));
+
   const task: ScheduledTask = {
     id: ScheduledTaskId.make("task"),
     title: "Task",
@@ -192,6 +232,7 @@ beforeEach(() => {
     lastRunError: null,
     runCount: 0,
   };
+
   mocks.tasks = [task];
   const draft = editDraft(task);
   startScheduledTaskEditor({
@@ -207,17 +248,22 @@ beforeEach(() => {
     ),
   );
 });
+
 afterEach(() => {
   act(() => root.unmount());
   appAtomRegistry.set(scheduledTaskEditorSessionAtom, null);
 });
+
 function button(label: string) {
   const element = Array.from(container.querySelectorAll("button")).find(
     (button) => button.textContent === label,
   );
+
   if (!element) throw new Error(`Missing button: ${label}`);
+
   return element;
 }
+
 describe("scheduled task batched edits", () => {
   it("submits the selected interval when saved before React commits", async () => {
     await act(async () => {
@@ -266,6 +312,7 @@ describe("scheduled task batched edits", () => {
   });
   it("keeps the target project when an old picker fires after changing environments", () => {
     const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+
     if (!editor) throw new Error("Missing editor");
     act(() => startScheduledTaskEditor({ ...editor, draft: { ...editor.draft, task: null } }));
     act(() => {
@@ -280,12 +327,14 @@ describe("scheduled task batched edits", () => {
   });
   it("keeps a fixed time on a DST spring-forward day in the phone's zone", () => {
     const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+
     if (!editor) throw new Error("Missing editor");
     const previousZone = process.env.TZ;
     process.env.TZ = "America/New_York";
     vi.useFakeTimers({ toFake: ["Date"] });
     // 02:00 to 02:59 does not exist in New York on this day.
     vi.setSystemTime(new Date("2026-03-08T12:00:00-04:00"));
+
     try {
       act(() =>
         startScheduledTaskEditor({
@@ -293,18 +342,26 @@ describe("scheduled task batched edits", () => {
           draft: { ...editor.draft, schedule: { ...editor.draft.schedule, timeOfDay: "02:30" } },
         }),
       );
+
       const timeRow = Array.from(container.querySelectorAll("button")).find((element) =>
         element.textContent?.startsWith("Time"),
       );
+
       if (!timeRow) throw new Error("Missing time row");
       const label = timeRow.textContent;
       act(() => timeRow.click());
       const picker = mocks.timePicker;
+
       if (!picker) throw new Error("Missing time picker");
       // Native pickers keep the value's date and set the chosen local hour and minute.
       const picked = new Date(picker.value);
       picked.setHours(2, 30);
-      act(() => picker.onValueChange({}, picked));
+      act(() =>
+        picker.onValueChange(
+          { nativeEvent: { timestamp: picked.getTime(), utcOffset: 0 } },
+          picked,
+        ),
+      );
       expect({
         label,
         pickerTime: [picker.value.getHours(), picker.value.getMinutes()],
@@ -321,6 +378,7 @@ describe("scheduled task batched edits", () => {
       });
     } finally {
       vi.useRealTimers();
+
       if (previousZone === undefined) delete process.env.TZ;
       else process.env.TZ = previousZone;
     }

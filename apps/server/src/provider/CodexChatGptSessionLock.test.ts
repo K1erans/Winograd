@@ -15,6 +15,7 @@ import { withChatGptSessionLock } from "./CodexChatGptSessionLock.ts";
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 const lockModule = NodeModule.createRequire(import.meta.url).resolve("proper-lockfile");
 const instanceId = ProviderInstanceId.make("cross-process-test");
+
 const probe = (directory: string) =>
   Effect.promise(async () => {
     const { stdout } = await execFile(process.execPath, [
@@ -31,6 +32,7 @@ const probe = (directory: string) =>
       lockModule,
       NodePath.join(directory, "session.bin"),
     ]);
+
     return stdout;
   });
 
@@ -39,12 +41,14 @@ it.live("excludes another process and releases after the credential update", () 
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped();
+
       const blocked = yield* withChatGptSessionLock(
         directory,
         "session",
         instanceId,
         probe(directory),
       );
+
       assert.strictEqual(blocked, "blocked");
       assert.strictEqual(yield* probe(directory), "acquired");
     }),
@@ -57,15 +61,18 @@ it.live("releases the cross-process lease when the operation is interrupted", ()
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped();
       const entered = yield* Deferred.make<void>();
+
       const operation = yield* withChatGptSessionLock(
         directory,
         "session",
         instanceId,
         Effect.gen(function* () {
           yield* Deferred.succeed(entered, undefined);
+
           return yield* Effect.never;
         }),
       ).pipe(Effect.forkScoped);
+
       yield* Deferred.await(entered);
       assert.strictEqual(yield* probe(directory), "blocked");
       yield* Fiber.interrupt(operation);

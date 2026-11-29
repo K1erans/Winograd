@@ -12,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -41,8 +42,10 @@ it.effect("rejects a stale form save after deletion while preserving explicit-id
       Layer.mock(ThreadManagementService.ThreadManagementService)({}),
       Layer.mock(SecretRequests.SecretRequests)({}),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
+
       const input = yield* decodeUpsertInput({
         id: "scheduled-task:edit-after-delete",
         title: "Review",
@@ -55,6 +58,7 @@ it.effect("rejects a stale form save after deletion while preserving explicit-id
         runtimeMode: "full-access",
         interactionMode: "default",
       });
+
       const created = yield* service.upsert(input);
       const edit = yield* decodeUpsertInput({ ...input, requireExisting: true, title: "Edited" });
       expect((yield* service.upsert(edit)).task.title).toBe("Edited");
@@ -75,6 +79,7 @@ it.effect("preserves a due run when a save only pads the scheduled hour", () =>
       { year: 2026, month: 7, day: 1, hour: 9, minute: 0, second: 0, millisecond: 0 },
       { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
     );
+
     yield* TestClock.setTime(DateTime.toEpochMillis(dueAt) - 1_000);
 
     const layerDependencies = Layer.mergeAll(
@@ -89,8 +94,10 @@ it.effect("preserves a due run when a save only pads the scheduled hour", () =>
       Layer.mock(ThreadManagementService.ThreadManagementService)({}),
       Layer.mock(SecretRequests.SecretRequests)({}),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
+
       const input = yield* decodeUpsertInput({
         commandId: "schedule-time-format",
         title: "Morning review",
@@ -104,16 +111,19 @@ it.effect("preserves a due run when a save only pads the scheduled hour", () =>
         interactionMode: "default",
         creationSource: "mcp",
       });
+
       const created = yield* service.upsert(input);
       const expectedDueAt = DateTime.formatIso(DateTime.toUtc(dueAt));
       expect(created.task.nextRunAt).toBe(expectedDueAt);
 
       yield* TestClock.setTime(DateTime.toEpochMillis(dueAt) + 1_000);
+
       const update = yield* decodeUpsertInput({
         ...input,
         id: created.task.id,
         schedule: { type: "fixed_time", timeOfDay: "09:00" },
       });
+
       const updated = yield* service.upsert(update);
       expect(updated.task.nextRunAt).toBe(expectedDueAt);
       expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(expectedDueAt);
@@ -122,6 +132,7 @@ it.effect("preserves a due run when a save only pads the scheduled hour", () =>
         ...update,
         schedule: { type: "fixed_time", timeOfDay: "09:30" },
       });
+
       expect(rescheduled.task.nextRunAt).toBe(
         DateTime.formatIso(DateTime.toUtc(DateTime.add(dueAt, { minutes: 30 }))),
       );
@@ -132,6 +143,7 @@ it.effect("preserves a due run when a save only pads the scheduled hour", () =>
 it.effect("keeps the task list order when a toggle or edit rewrites updated_at", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
+
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
       Scheduler.layer,
@@ -144,8 +156,10 @@ it.effect("keeps the task list order when a toggle or edit rewrites updated_at",
       Layer.mock(ThreadManagementService.ThreadManagementService)({}),
       Layer.mock(SecretRequests.SecretRequests)({}),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
+
       const input = (id: string) => ({
         id,
         title: id,
@@ -158,6 +172,7 @@ it.effect("keeps the task list order when a toggle or edit rewrites updated_at",
         runtimeMode: "full-access",
         interactionMode: "default",
       });
+
       const listedIds = service
         .list()
         .pipe(Effect.map(({ tasks }) => tasks.map((task) => String(task.id))));
@@ -184,20 +199,25 @@ it.effect("keeps the task list order when a toggle or edit rewrites updated_at",
 it.effect("keeps one queued occurrence of a recurring task while its bound thread is busy", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
+
     // The bound thread's own run never finishes, so every scheduled send lands
     // in its queue and stays there.
+    // SAFETY: partial run fake; the service reads only id, status and userMessageId.
     const activeRun = {
       id: RunId.make("run:busy"),
       status: "running",
       userMessageId: MessageId.make("message:busy"),
     } as OrchestrationV2Run;
+
     const thread = yield* Ref.make<{
       readonly runs: ReadonlyArray<OrchestrationV2Run>;
       readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
     }>({ runs: [activeRun], messages: [] });
+
     const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const sql = yield* SqlClient.SqlClient;
     const outcomeDuringLookup = yield* Ref.make(false);
+
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
       ManagedPolicy.layerTest(),
@@ -220,21 +240,29 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       Layer.mock(ThreadManagementService.ThreadManagementService)({
         sendToThread: (input) =>
           Ref.modify(thread, (current) => {
+            // SAFETY: partial run fake; the service reads only id, status and userMessageId.
             const run = {
               id: RunId.make(`run:${input.messageId}`),
               status: "queued",
               userMessageId: input.messageId,
             } as OrchestrationV2Run;
-            const message = {
+
+            const messageFields = {
               id: input.messageId,
               threadId: input.threadId,
               runId: run.id,
               role: "user",
               text: input.text,
-              ...(input.scheduledTaskId === undefined
-                ? {}
-                : { scheduledTaskId: input.scheduledTaskId }),
-            } as OrchestrationV2ConversationMessage;
+            };
+
+            // SAFETY: partial message fake; the service reads only these fields.
+            const message = (
+              input.scheduledTaskId === undefined
+                ? messageFields
+                : { ...messageFields, scheduledTaskId: input.scheduledTaskId }
+            ) as OrchestrationV2ConversationMessage;
+
+            // SAFETY: send result fake; the service reads only delivery, run and message.
             return [
               {
                 delivery: "queued",
@@ -254,8 +282,11 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
               yield* sql`UPDATE scheduled_tasks SET last_run_status = 'failed',
                 last_run_error = 'Provider failed' WHERE task_id = 'scheduled-task:busy-thread'`;
             }
+
+            // SAFETY: the records fake carries only the runs and messages the service reads.
             return (yield* Ref.get(thread)) as never;
           }).pipe(Effect.orDie),
+        // SAFETY: thread shell fake; the service reads only projectId, deletedAt and archivedAt.
         getThreadShell: () =>
           Effect.succeed({
             projectId: "project-busy-thread",
@@ -265,8 +296,10 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       }),
       Layer.mock(SecretRequests.SecretRequests)({}),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
+
       const { task } = yield* service.upsert(
         yield* decodeUpsertInput({
           id: "scheduled-task:busy-thread",
@@ -298,6 +331,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
                 .filter((message) => message?.scheduledTaskId === taskId).length,
           ),
         );
+
       const queuedOccurrences = queuedOccurrencesOf(task.id);
       expect(yield* queuedOccurrences).toBe(1);
       // Skipped intervals still move the schedule forward.
@@ -341,6 +375,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       // Once the queued copies start, the next interval sends again.
       yield* Ref.update(thread, (current) => ({
         ...current,
+        // SAFETY: spreading a run and changing only its status keeps it a valid run.
         runs: current.runs.map((run) =>
           run.status === "queued" ? ({ ...run, status: "running" } as OrchestrationV2Run) : run,
         ),
@@ -368,6 +403,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
           interactionMode: "default",
         }),
       );
+
       yield* service.runNow({ id: once.id });
       yield* TestClock.adjust("61 seconds");
       yield* Effect.flatten(Ref.get(runDueWork));
@@ -382,6 +418,7 @@ it.effect(
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
       const launched = yield* Deferred.make<string>();
+
       const layerDependencies = Layer.mergeAll(
         NodeCrypto.layer,
         Scheduler.layer,
@@ -389,6 +426,7 @@ it.effect(
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({
           launch: (input) =>
             Deferred.succeed(launched, input.title).pipe(
+              // SAFETY: launch result fake; the service reads only threadId.
               Effect.as({ threadId: "thread-idle-poll", resumed: false } as never),
             ),
         }),
@@ -399,6 +437,7 @@ it.effect(
         Layer.mock(ThreadManagementService.ThreadManagementService)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
       );
+
       yield* Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
         // The first poll finds no tasks and remembers that nothing is due.
@@ -417,6 +456,7 @@ it.effect(
             interactionMode: "default",
           }),
         );
+
         const created = yield* service.upsert(
           yield* decodeUpsertInput({
             title: "Idle poll",
@@ -430,6 +470,7 @@ it.effect(
             interactionMode: "default",
           }),
         );
+
         // This poll records the new task's due time; the later ones must still fire it.
         yield* TestClock.adjust("6 seconds");
         yield* TestClock.adjust("60 seconds");
@@ -445,8 +486,10 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
         { year: 2026, month: 7, day, hour, minute, second: 0, millisecond: 0 },
         { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
       );
+
     yield* TestClock.setTime(DateTime.toEpochMillis(at(8)));
     const launches = yield* Ref.make(0);
+
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
       Scheduler.layer,
@@ -454,6 +497,7 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({
         launch: () =>
           Ref.update(launches, (count) => count + 1).pipe(
+            // SAFETY: launch result fake; the service reads only threadId.
             Effect.as({ threadId: "thread-missed-slot", resumed: false } as never),
           ),
       }),
@@ -464,6 +508,7 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
       Layer.mock(ThreadManagementService.ThreadManagementService)({}),
       Layer.mock(SecretRequests.SecretRequests)({}),
     );
+
     const withServer = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       effect.pipe(
         Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))),
@@ -472,6 +517,7 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
     const taskId = yield* withServer(
       Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
+
         const { task } = yield* service.upsert(
           yield* decodeUpsertInput({
             title: "Morning bookkeeping",
@@ -485,17 +531,21 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
             interactionMode: "default",
           }),
         );
+
         yield* service.runNow({ id: task.id });
+
         return task.id;
       }),
     );
 
     // The server is off across the 09:00 slot and comes back at 09:30.
     yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 30)));
+
     const [listed] = yield* withServer(
       Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
         yield* TestClock.adjust("6 seconds");
+
         return (yield* service.list()).tasks;
       }),
     );
@@ -520,24 +570,29 @@ it.effect(
           { year: 2026, month: 7, day, hour, minute, second: 0, millisecond: 0 },
           { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
         );
+
       yield* TestClock.setTime(DateTime.toEpochMillis(at(6)));
       const slowStarted = yield* Deferred.make<void>();
       const releaseSlow = yield* Deferred.make<void>();
       const lastProcessed = yield* Deferred.make<void>();
+
       const layerDependencies = Layer.mergeAll(
         NodeCrypto.layer,
         Scheduler.layer,
         ManagedPolicy.layerTest(),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+          // SAFETY: launch result fake; the service reads only threadId.
           launch: (input) =>
-            (input.title === "Slow"
-              ? Deferred.succeed(slowStarted, undefined).pipe(
+            Match.value(input.title).pipe(
+              Match.when("Slow", () =>
+                Deferred.succeed(slowStarted, undefined).pipe(
                   Effect.andThen(Deferred.await(releaseSlow)),
-                )
-              : input.title === "Last"
-                ? Deferred.succeed(lastProcessed, undefined)
-                : Effect.void
-            ).pipe(Effect.as({ threadId: `thread-${input.title}`, resumed: false } as never)),
+                ),
+              ),
+              Match.when("Last", () => Deferred.succeed(lastProcessed, undefined)),
+              Match.orElse(() => Effect.void),
+              Effect.as({ threadId: `thread-${input.title}`, resumed: false } as never),
+            ),
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: "/projects",
@@ -546,16 +601,19 @@ it.effect(
         Layer.mock(ThreadManagementService.ThreadManagementService)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
       );
+
       const withServer = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         effect.pipe(
           Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))),
         );
+
       const upsert = (
         title: string,
         schedule: { type: "interval"; everyMs: number } | { type: "fixed_time"; timeOfDay: string },
       ) =>
         Effect.gen(function* () {
           const service = yield* ScheduledTaskService.ScheduledTaskService;
+
           const { task } = yield* service.upsert(
             yield* decodeUpsertInput({
               title,
@@ -569,6 +627,7 @@ it.effect(
               interactionMode: "default",
             }),
           );
+
           return task.id;
         });
 
@@ -578,10 +637,13 @@ it.effect(
           yield* upsert("Slow", { type: "interval", everyMs: 60 * 60 * 1000 });
           const id = yield* upsert("Morning", { type: "fixed_time", timeOfDay: "08:00" });
           yield* upsert("Last", { type: "interval", everyMs: 150 * 60 * 1000 });
+
           return id;
         }),
       );
+
       yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 30)));
+
       const morning = yield* withServer(
         Effect.gen(function* () {
           const service = yield* ScheduledTaskService.ScheduledTaskService;
@@ -590,6 +652,7 @@ it.effect(
           yield* service.runNow({ id: morningId });
           yield* Deferred.succeed(releaseSlow, undefined);
           yield* Deferred.await(lastProcessed);
+
           return (yield* service.list()).tasks.find((task) => task.id === morningId);
         }),
       );

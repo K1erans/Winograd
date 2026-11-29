@@ -23,9 +23,11 @@ import type {
   ImageWorkerResults,
   ImageWorkerTask,
 } from "./imageCompression.worker";
+import { Predicate } from "effect";
 
 const MAX_DIMENSION = IMAGE_ATTACHMENT_MAX_EDGE;
 export const MAX_STASH_IMAGE_DATA_URL_CHARS = 1_300_000;
+
 /** Bound source decoding: enormous ImageBitmaps can OOM the tab before resizing. */
 export const MAX_COMPRESSIBLE_SOURCE_BYTES = 50 * 1024 * 1024;
 const MAX_HEIC_DECODE_PIXELS = 64_000_000;
@@ -57,6 +59,7 @@ export function isHeicImageFile(file: Pick<File, "name" | "type">): boolean {
   if (HEIC_IMAGE_MIME_TYPE.test(file.type)) {
     return true;
   }
+
   return (
     (file.type === "" || file.type.toLowerCase() === "application/octet-stream") &&
     HEIC_IMAGE_EXTENSION.test(file.name)
@@ -75,26 +78,33 @@ function findHeicMetadataBox(
   type: number,
 ): HeicMetadataBox | null {
   let offset = startOffset;
+
   while (offset + 8 <= endOffset) {
     let size = view.getUint32(offset);
     let headerSize = 8;
+
     if (size === 1) {
       if (offset + 16 > endOffset) return null;
       const extendedSize = view.getBigUint64(offset + 8);
+
       if (extendedSize > BigInt(Number.MAX_SAFE_INTEGER)) return null;
       size = Number(extendedSize);
       headerSize = 16;
     } else if (size === 0) {
       size = endOffset - offset;
     }
+
     if (size < headerSize || size > endOffset - offset) return null;
 
     const nextOffset = offset + size;
+
     if (view.getUint32(offset + 4) === type) {
       return { payloadOffset: offset + headerSize, endOffset: nextOffset };
     }
+
     offset = nextOffset;
   }
+
   return null;
 }
 
@@ -102,10 +112,13 @@ function findHeicMetadataBox(
 function heicColorIsDisplayP3(view: DataView, box: HeicMetadataBox): boolean {
   if (box.payloadOffset + 6 > box.endOffset) return false;
   const colorType = view.getUint32(box.payloadOffset);
+
   if (colorType === 0x6e636c78) return view.getUint16(box.payloadOffset + 4) === 12;
+
   if (colorType === 0x70726f66 || colorType === 0x72494343) {
     return iccProfileIsDisplayP3(view, box.payloadOffset + 4, box.endOffset);
   }
+
   return false;
 }
 
@@ -118,40 +131,53 @@ async function readHeicMetadata(file: File): Promise<HeicMetadataResult> {
   const metadata = await file.slice(0, MAX_IMAGE_METADATA_BYTES).arrayBuffer();
   const view = new DataView(metadata);
   const meta = findHeicMetadataBox(view, 0, view.byteLength, 0x6d657461);
+
   if (!meta || meta.payloadOffset + 4 > meta.endOffset) return unreadable;
   const properties = findHeicMetadataBox(view, meta.payloadOffset + 4, meta.endOffset, 0x69707270);
+
   if (!properties) return unreadable;
+
   const containers = findHeicMetadataBox(
     view,
     properties.payloadOffset,
     properties.endOffset,
     0x6970636f,
   );
+
   if (!containers) return unreadable;
 
   let offset = containers.payloadOffset;
   let foundImageDimensions = false;
+
   while (offset < containers.endOffset) {
     const image = findHeicMetadataBox(view, offset, containers.endOffset, 0x69737065);
+
     if (!image) break;
+
     if (image.payloadOffset + 12 > image.endOffset) return unreadable;
     const width = view.getUint32(image.payloadOffset + 4);
     const height = view.getUint32(image.payloadOffset + 8);
+
     if (width === 0 || height === 0) return unreadable;
+
     if (width > MAX_HEIC_DECODE_PIXELS / height) return { ok: false, reason: "too-large" };
     foundImageDimensions = true;
     offset = image.endOffset;
   }
+
   if (!foundImageDimensions) return unreadable;
 
   let displayP3 = false;
   offset = containers.payloadOffset;
+
   while (!displayP3 && offset < containers.endOffset) {
     const color = findHeicMetadataBox(view, offset, containers.endOffset, 0x636f6c72);
+
     if (!color) break;
     displayP3 = heicColorIsDisplayP3(view, color);
     offset = color.endOffset;
   }
+
   return { ok: true, displayP3 };
 }
 
@@ -159,10 +185,12 @@ export function readFileAsDataUrl(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.addEventListener("load", () => {
-      if (typeof reader.result === "string") {
+      if (Predicate.isString(reader.result)) {
         resolve(reader.result);
+
         return;
       }
+
       reject(new Error(m(msg("Could not read image data."))));
     });
     reader.addEventListener("error", () => {
@@ -182,9 +210,11 @@ export function dataUrlToFile(dataUrl: string, name: string, mimeType: string): 
   const payload = dataUrl.slice(dataUrl.indexOf(",") + 1);
   const binary = atob(payload);
   const bytes = new Uint8Array(binary.length);
+
   for (let index = 0; index < binary.length; index += 1) {
     bytes[index] = binary.charCodeAt(index);
   }
+
   return new File([bytes], name, { type: mimeType });
 }
 
@@ -192,13 +222,14 @@ function fileNameForMimeType(name: string, mimeType: string): string {
   const extension = mimeType === "image/webp" ? ".webp" : ".jpg";
   const dotIndex = name.lastIndexOf(".");
   const base = dotIndex > 0 ? name.slice(0, dotIndex) : name;
+
   return `${base}${extension}`;
 }
 
 function canRecompress(): boolean {
   return (
-    typeof createImageBitmap === "function" &&
-    (typeof OffscreenCanvas === "function" || typeof document !== "undefined")
+    Predicate.isFunction(globalThis.createImageBitmap) &&
+    (Predicate.isFunction(globalThis.OffscreenCanvas) || typeof document !== "undefined")
   );
 }
 
@@ -213,15 +244,19 @@ function settleImageWorkerTask(id: number, response: ImageWorkerResponse | null)
 }
 
 function startImageWorker(): Worker | null {
-  if (imageWorker || imageWorkerUnavailable || typeof Worker !== "function") return imageWorker;
+  if (imageWorker || imageWorkerUnavailable || !Predicate.isFunction(globalThis.Worker))
+    return imageWorker;
+
   try {
     imageWorker = new Worker(new URL("./imageCompression.worker.ts", import.meta.url), {
       type: "module",
     });
   } catch {
     imageWorkerUnavailable = true;
+
     return null;
   }
+
   imageWorker.addEventListener("message", (event: MessageEvent<ImageWorkerResponse>) =>
     settleImageWorkerTask(event.data.id, event.data),
   );
@@ -229,8 +264,10 @@ function startImageWorker(): Worker | null {
     imageWorkerUnavailable = true;
     imageWorker?.terminate();
     imageWorker = null;
+
     for (const id of pendingImageWorkerTasks.keys()) settleImageWorkerTask(id, null);
   });
+
   return imageWorker;
 }
 
@@ -244,12 +281,16 @@ async function runInImageWorker<Task extends ImageWorkerTask>(
   transfer: Transferable[] = [],
 ): Promise<{ value: ImageWorkerResults[Task["kind"]] } | null> {
   const worker = startImageWorker();
+
   if (!worker) return null;
   const id = nextImageWorkerId++;
+
   const response = await new Promise<ImageWorkerResponse | null>((resolve) => {
     pendingImageWorkerTasks.set(id, resolve);
     worker.postMessage({ id, task }, transfer);
   });
+
+  // SAFETY: the worker answers each id with the result of the task posted under that id.
   return response && "value" in response
     ? { value: response.value as ImageWorkerResults[Task["kind"]] }
     : null;
@@ -257,19 +298,22 @@ async function runInImageWorker<Task extends ImageWorkerTask>(
 
 export const encodeCanvas: EncodeCanvas = async (canvas, colorSpace, quality, mimeType) => {
   if (
-    typeof OffscreenCanvas === "function" &&
+    Predicate.isFunction(globalThis.OffscreenCanvas) &&
     canvas instanceof OffscreenCanvas &&
     startImageWorker()
   ) {
     const bitmap = await createImageBitmap(canvas);
+
     // The worker may have failed during the snapshot; then this falls back below.
     const encoded = await runInImageWorker(
       { kind: "encode", bitmap, colorSpace, mimeType, quality },
       [bitmap],
     );
+
     if (encoded) return encoded.value;
     bitmap.close();
   }
+
   return encodeCanvasOnThisThread(canvas, colorSpace, quality, mimeType);
 };
 
@@ -282,6 +326,7 @@ function cacheComposerImageThumbnail(
 ): Promise<string | null> {
   composerThumbnails.set(file, thumbnail);
   void thumbnail.then((src) => settledComposerThumbnails.set(file, src));
+
   return thumbnail;
 }
 
@@ -305,23 +350,29 @@ export function createComposerImageThumbnail(file: File): Promise<string | null>
  */
 export async function inheritComposerImageThumbnail(source: File, target: File): Promise<void> {
   const sourceThumbnail = composerThumbnails.get(source);
+
   if (source === target || !sourceThumbnail || composerThumbnails.has(target)) return;
   cacheComposerImageThumbnail(
     target,
     sourceThumbnail.then((src) => src ?? renderComposerImageThumbnail(target)),
   );
   const src = await sourceThumbnail;
+
   if (src) settledComposerThumbnails.set(target, src);
 }
 
 async function renderComposerImageThumbnail(file: File): Promise<string | null> {
   if (isHeicImageFile(file)) return prepareHeicImage(file).thumbnail;
+
   // Placeholders thumbnail the uncompressed source, which can be big enough to OOM the decode.
   if (!canRecompress() || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) return null;
+
   try {
     const inWorker = await runInImageWorker({ kind: "thumbnail", file });
+
     if (inWorker) return inWorker.value;
     const blob = await renderThumbnail(file, encodeCanvas);
+
     return blob ? await readFileAsDataUrl(blob) : null;
   } catch {
     return null;
@@ -334,6 +385,7 @@ async function renderComposerImageThumbnailFromBitmap(
 ): Promise<string | null> {
   try {
     const blob = await renderThumbnailFromBitmap(bitmap, colorSpace, encodeCanvas);
+
     return blob ? await readFileAsDataUrl(blob) : null;
   } catch {
     return null;
@@ -351,6 +403,7 @@ async function encodeWithinBudget(
   const width = Math.max(1, Math.round(bitmap.width * scale));
   const height = Math.max(1, Math.round(bitmap.height * scale));
   const target = createCanvas(width, height, colorSpace);
+
   if (!target) return null;
 
   // Probe the codec before drawing; JPEG needs a white matte because it has no alpha.
@@ -364,15 +417,19 @@ async function encodeWithinBudget(
     target.context.fillStyle = "#ffffff";
     target.context.fillRect(0, 0, width, height);
   }
+
   target.context.drawImage(bitmap, 0, 0, width, height);
 
   for (const quality of QUALITY_STEPS) {
     const encoded = await encodeCanvas(target.canvas, colorSpace, quality, mimeType);
+
     if (!encoded) break;
+
     if (dataUrlLength(encoded) <= budgetChars) {
       return { blob: encoded, mimeType, imageSize: { width, height } };
     }
   }
+
   return null;
 }
 
@@ -391,6 +448,7 @@ async function reencodeWithinBudget(
 
   let bitmap: ImageBitmap;
   let colorSpace: PredefinedColorSpace;
+
   try {
     colorSpace = await readImageColorSpace(file);
     bitmap = await createImageBitmap(file);
@@ -402,9 +460,11 @@ async function reencodeWithinBudget(
     // Shrink the previous target; using MAX_DIMENSION leaves smaller images unchanged.
     const baseDimension = Math.min(MAX_DIMENSION, Math.max(bitmap.width, bitmap.height));
     let encodeFailed = false;
+
     for (const dimensionScale of [1, ...FALLBACK_SCALE_STEPS]) {
       const targetDimension = Math.max(1, Math.round(baseDimension * dimensionScale));
       let encoded: Awaited<ReturnType<typeof encodeWithinBudget>>;
+
       try {
         encoded = await encodeWithinBudget(
           bitmap,
@@ -417,7 +477,9 @@ async function reencodeWithinBudget(
         encodeFailed = true;
         continue;
       }
+
       encodeFailed = false;
+
       if (encoded) {
         return {
           ok: true,
@@ -427,6 +489,7 @@ async function reencodeWithinBudget(
         };
       }
     }
+
     return { ok: false, reason: encodeFailed ? "unreadable" : "too-large" };
   } finally {
     bitmap.close();
@@ -449,10 +512,13 @@ export async function compressImageForStash(
         },
       };
     }
+
     const reencoded = await reencodeWithinBudget(file, budgetChars);
+
     if (!reencoded.ok) {
       return reencoded;
     }
+
     return {
       ok: true,
       image: {
@@ -472,12 +538,16 @@ async function fitImageFileToMaxEdge(
   file: File,
 ): Promise<{ file: File; imageSize: ImageSize } | null> {
   const mimeType = downscalableImageMimeType(file.type);
+
   if (!mimeType || !canRecompress() || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) return null;
+
   try {
     const fitted =
       (await runInImageWorker({ kind: "fit", file, mimeType, quality: QUALITY_STEPS[0] })) ??
       ({ value: await fitImageToMaxEdge(file, mimeType, QUALITY_STEPS[0], encodeCanvas) } as const);
+
     if (!fitted.value) return null;
+
     return {
       file: new File([fitted.value.blob], file.name, {
         type: mimeType,
@@ -496,24 +566,31 @@ export async function compressImageToByteLimit(
   options?: { preferredMimeType?: "image/jpeg"; sourceSizeBytes?: number },
 ): Promise<CompressImageFileResult> {
   const fitted = await fitImageFileToMaxEdge(file);
+
   if (fitted && fitted.file.size <= maxBytes) {
     return { ok: true, file: fitted.file, recompressed: true, imageSize: fitted.imageSize };
   }
+
   if (!fitted && file.size <= maxBytes) {
     return { ok: true, file, recompressed: false };
   }
+
   if ((options?.sourceSizeBytes ?? file.size) > MAX_COMPRESSIBLE_SOURCE_BYTES) {
     return { ok: false, reason: "too-large" };
   }
+
   const budgetChars = Math.floor(maxBytes / 3) * 4;
+
   const reencoded = await reencodeWithinBudget(
     fitted?.file ?? file,
     budgetChars,
     options?.preferredMimeType,
   );
+
   if (!reencoded.ok) {
     return reencoded;
   }
+
   return {
     ok: true,
     file: new File(
@@ -530,25 +607,31 @@ const heicPreparations = new WeakMap<
   File,
   { image: Promise<CompressImageFileResult>; thumbnail: Promise<string | null> }
 >();
+
 // Preparing tiles share full-size decodes, so keep only one HEIC bitmap alive at a time.
 let heicPreparationQueue = Promise.resolve();
 
 function prepareHeicImage(file: File) {
   const cached = heicPreparations.get(file);
+
   if (cached) return cached;
   let resolveThumbnail!: (src: string | null) => void;
+
   const thumbnail = new Promise<string | null>((resolve) => {
     resolveThumbnail = resolve;
   });
+
   const image = heicPreparationQueue
     .then(() => convertHeicImage(file, resolveThumbnail))
     .finally(() => resolveThumbnail(null));
+
   heicPreparationQueue = image.then(
     () => undefined,
     () => undefined,
   );
   const preparation = { image, thumbnail };
   heicPreparations.set(file, preparation);
+
   return preparation;
 }
 
@@ -557,9 +640,11 @@ async function readPixelsAsDisplayP3(
   { width, height }: ImageSize,
 ): Promise<ImageBitmap | undefined> {
   const raw = createCanvas(width, height, "srgb");
+
   if (!raw) return undefined;
   raw.context.drawImage(bitmap, 0, 0, width, height);
   const pixels = raw.context.getImageData(0, 0, width, height);
+
   return createImageBitmap(new ImageData(pixels.data, width, height, { colorSpace: "display-p3" }));
 }
 
@@ -572,38 +657,48 @@ async function convertHeicImage(
   }
 
   let bitmap: ImageBitmap | undefined;
+
   try {
     const metadata = await readHeicMetadata(file);
+
     if (!metadata.ok) return metadata;
-    bitmap =
-      typeof createImageBitmap === "function"
-        ? await createImageBitmap(file).catch(() => undefined)
-        : undefined;
+    bitmap = Predicate.isFunction(globalThis.createImageBitmap)
+      ? await createImageBitmap(file).catch(() => undefined)
+      : undefined;
     const decodedNatively = bitmap !== undefined;
+
     if (!bitmap) {
       const { heicTo } = await import("heic-to/csp");
       bitmap = await heicTo({ blob: file, type: "bitmap" });
     }
+
     const imageSize = fitImageAttachmentSize(bitmap) ?? {
       width: bitmap.width,
       height: bitmap.height,
     };
+
     // heic-to ignores the color profile and hands back the raw Display P3 values as sRGB.
     if (!decodedNatively && metadata.displayP3) {
       const source = bitmap;
       bitmap = await readPixelsAsDisplayP3(source, imageSize);
       source.close();
+
       if (!bitmap) return { ok: false, reason: "unreadable" };
     }
+
     const colorSpace = metadata.displayP3 ? "display-p3" : "srgb";
     const surface = createCanvas(imageSize.width, imageSize.height, colorSpace);
+
     if (!surface) return { ok: false, reason: "unreadable" };
     surface.context.drawImage(bitmap, 0, 0, imageSize.width, imageSize.height);
+
     const [converted] = await Promise.all([
       encodeCanvas(surface.canvas, colorSpace, QUALITY_STEPS[0], "image/jpeg"),
       renderComposerImageThumbnailFromBitmap(bitmap, colorSpace).then(onThumbnail),
     ]);
+
     if (!converted) return { ok: false, reason: "unreadable" };
+
     return {
       ok: true,
       file: new File([converted], fileNameForMimeType(file.name || "image", "image/jpeg"), {
@@ -626,7 +721,9 @@ export async function prepareImageForAttachment(
 ): Promise<CompressImageFileResult> {
   if (!isHeicImageFile(file)) return compressImageToByteLimit(file, maxBytes);
   const prepared = await prepareHeicImage(file).image;
+
   if (!prepared.ok || prepared.file.size <= maxBytes) return prepared;
+
   const result = await compressImageToByteLimit(prepared.file, maxBytes, {
     preferredMimeType: "image/jpeg",
     sourceSizeBytes: file.size,

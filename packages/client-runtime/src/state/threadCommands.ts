@@ -127,21 +127,23 @@ export function createThreadEnvironmentAtoms<R, E>(
   shellStatusAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellStatus>,
 ) {
   const scheduler = createAtomCommandScheduler();
+
   const concurrency = {
     mode: "serial" as const,
     key: ({ environmentId, input }: { environmentId: string; input: { threadId: string } }) =>
       JSON.stringify([environmentId, input.threadId]),
   };
+
   const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (
     input: LoadEarlierThreadHistoryInput,
   ) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const controller = yield* Effect.serviceOption(ThreadHistoryController.ThreadHistoryController);
+
     if (Option.isNone(controller)) {
-      return {
-        _tag: "noop",
-      } satisfies ThreadHistoryController.ThreadHistoryLoadEarlierResult;
+      return ThreadHistoryController.ThreadHistoryLoadEarlierResult.noop();
     }
+
     return yield* controller.value.loadEarlier(
       supervisor.target.environmentId,
       input.threadId,
@@ -159,6 +161,7 @@ export function createThreadEnvironmentAtoms<R, E>(
   ) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const controller = yield* Effect.serviceOption(ThreadHistoryController.ThreadHistoryController);
+
     return yield* interruptThreadTurn(input).pipe(
       Effect.ensuring(
         Option.match(controller, {
@@ -177,11 +180,13 @@ export function createThreadEnvironmentAtoms<R, E>(
   }) {
     const random = yield* SecureRandom.SecureRandom;
     const requestId = CommandId.make(yield* random.uuidV4());
+
     const result = yield* updateThreadMetadata({
       threadId: input.threadId,
       regenerateTitle: true,
       commandId: requestId,
     });
+
     return { requestId, sequence: result.sequence };
   });
 
@@ -190,6 +195,7 @@ export function createThreadEnvironmentAtoms<R, E>(
   const rowActionsAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make(0).pipe(Atom.keepAlive),
   );
+
   const rowAction = <W extends { readonly environmentId: EnvironmentId }, A, E>(
     command: AtomCommand<W, A, E>,
   ): AtomCommand<W, A, E> => ({
@@ -197,6 +203,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     run: (registry, target) =>
       Effect.suspend(() => {
         registry.update(rowActionsAtom(target.environmentId), (count) => count + 1);
+
         return command.run(registry, target);
       }),
   });
@@ -205,10 +212,12 @@ export function createThreadEnvironmentAtoms<R, E>(
   const mcpSignedInAtFamily = Atom.family((_key: string) =>
     Atom.make<number | null>(null).pipe(Atom.keepAlive),
   );
+
   const mcpSignInKey = (
     environmentId: EnvironmentId,
     input: { readonly threadId: ThreadId; readonly server: string },
   ) => JSON.stringify([environmentId, input.threadId, input.server]);
+
   const markMcpSignedIn = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
@@ -218,20 +227,26 @@ export function createThreadEnvironmentAtoms<R, E>(
     registry.update(mcpSignedInAtFamily(mcpSignInKey(environmentId, input)), (current) =>
       Math.max(current ?? 0, Date.parse(signedInAt)),
     );
+
   const mcpNoticeSignedInFamily = Atom.family((key: string) => {
+    // SAFETY: the family key is always JSON.stringify([signInKey, noticeAt]).
     const [signInKey, noticeAt] = JSON.parse(key) as [string, number];
+
     // A notice newer than the sign-in means the server needs one again.
     return Atom.make((get) => {
       const signedInAt = get(mcpSignedInAtFamily(signInKey));
+
       return signedInAt !== null && noticeAt <= signedInAt;
     });
   });
+
   /** Whether a sign-in notice, by its environment time, came before the server was signed in. */
   const mcpSignedInAtom = (
     environmentId: EnvironmentId,
     input: { readonly threadId: ThreadId; readonly server: string; readonly noticeAt: number },
   ) =>
     mcpNoticeSignedInFamily(JSON.stringify([mcpSignInKey(environmentId, input), input.noticeAt]));
+
   const sent = {
     armTitleRegeneration: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:regenerate-title",
@@ -531,6 +546,7 @@ export function createThreadEnvironmentAtoms<R, E>(
         Effect.sync(() => markMcpSignedIn(registry, environmentId, input, result.signedInAt)),
     }),
   };
+
   const commands = {
     ...sent,
     delete: rowAction(sent.delete),
@@ -543,6 +559,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
   };
+
   const triage = createThreadTriageOutbox({
     runtime,
     sourceSnapshotAtom: snapshotAtom,
@@ -559,22 +576,28 @@ export function createThreadEnvironmentAtoms<R, E>(
             input: { threadId, commandId, snoozedUntil: action.snoozedUntil },
           }),
   });
+
   const optimistic = createOptimisticThreadLifecycle(triage.snapshotAtom);
+
   const settle = optimistic.wrap(commands.settle, (thread, _input, now, accepted) =>
     applySettle(thread, now, accepted),
   );
+
   const snooze = optimistic.wrap(commands.snooze, (thread, input, now, accepted) =>
     applySnooze(thread, input.snoozedUntil, now, accepted),
   );
+
   const disconnectedAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const connection = AsyncResult.getOrElse(
         get(environmentConnectionAtom(runtime, environmentId)),
         () => null,
       );
+
       return connection !== null && connectionProjectionPhase(connection[0]) === "disconnected";
     }),
   );
+
   const regenerateTitle = {
     label: commands.armTitleRegeneration.label,
     run: (
@@ -594,6 +617,7 @@ export function createThreadEnvironmentAtoms<R, E>(
         ),
       ),
   };
+
   return {
     ...commands,
     regenerateTitle,
@@ -642,20 +666,26 @@ export function createThreadEnvironmentAtoms<R, E>(
       ...thread,
       autoSettleDisabledAt: input.enabled ? null : (thread.autoSettleDisabledAt ?? now),
     })),
-    pin: optimistic.wrap(commands.pin, (thread, input, now) => ({
-      ...thread,
-      pinnedAt: thread.pinnedAt ?? now,
-      pinOrderKey: thread.pinnedAt == null ? (input.orderKey ?? null) : thread.pinOrderKey,
-      ...(thread.settledOverride === "settled"
+    pin: optimistic.wrap(commands.pin, (thread, input, now) =>
+      thread.settledOverride === "settled"
         ? {
+            ...thread,
+            pinnedAt: thread.pinnedAt ?? now,
+            pinOrderKey: thread.pinnedAt == null ? (input.orderKey ?? null) : thread.pinOrderKey,
             settledOverride: "active" as const,
             settledAt: null,
             unsettledAt: now,
+            snoozedUntil: null,
+            snoozedAt: null,
           }
-        : {}),
-      snoozedUntil: null,
-      snoozedAt: null,
-    })),
+        : {
+            ...thread,
+            pinnedAt: thread.pinnedAt ?? now,
+            pinOrderKey: thread.pinnedAt == null ? (input.orderKey ?? null) : thread.pinOrderKey,
+            snoozedUntil: null,
+            snoozedAt: null,
+          },
+    ),
     unpin: optimistic.wrap(commands.unpin, (thread) => ({
       ...thread,
       pinnedAt: null,

@@ -38,9 +38,11 @@ import { textDirection } from "~/textDirection";
 
 function useCitationSourceLinkProps(citation: AssistantCitation) {
   const navigate = useNavigate();
+
   const sourceThread = useQuietThreadShell(
     scopeThreadRef(citation.environmentId, citation.threadId),
   );
+
   return {
     ...assistantCitationRoute(citation, sourceThread),
     "data-markdown-copy": serializeAssistantCitation(citation),
@@ -48,6 +50,7 @@ function useCitationSourceLinkProps(citation: AssistantCitation) {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
         return;
       }
+
       event.preventDefault();
       void navigate(assistantCitationNavigation(citation, sourceThread));
     },
@@ -82,6 +85,7 @@ function ResponseCard({
   trailing: boolean;
 }) {
   const linkProps = useCitationSourceLinkProps(citation);
+
   return (
     // One copy boundary for the card and its comment, so a copied card carries the comment once.
     <span
@@ -129,6 +133,7 @@ export function AssistantCitationEmbed({
   const gt = useGT();
   const wholeResponse = citation.prefix === "" && citation.suffix === "";
   const { comment, ...quoted } = citation;
+
   return (
     <ResponseCard
       citation={citation}
@@ -168,6 +173,7 @@ export function ResponseReplyCard({
   trailing: boolean;
 }) {
   const gt = useGT();
+
   return (
     <ResponseCard
       citation={record.citation}
@@ -205,8 +211,10 @@ export function AssistantCitationChip({
   const draftCommentRef = useRef<string | null>(null);
   const dictationRef = useRef<AssistantCitationCommentDictation>(null);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
+
   const [unavailableSourceAnchor, setUnavailableSourceAnchor] =
     useState<AssistantCitationSourceAnchor | null>(null);
+
   const commentOpen = commentEditor?.open ?? false;
   const sourceAnchor = commentEditor?.sourceAnchor;
   const activeSourceAnchor = sourceAnchor === unavailableSourceAnchor ? undefined : sourceAnchor;
@@ -214,58 +222,74 @@ export function AssistantCitationChip({
   useEffect(() => {
     if (!commentOpen) draftCommentRef.current = null;
   }, [commentOpen]);
+
   const settleDraft = (reason: string): boolean => {
     const dismissal = resolveAssistantCitationCommentDismissal({
       reason,
       draft: draftCommentRef.current,
       savedComment: citation.comment,
     });
+
     if (dismissal.kind === "commit") return commentEditor?.onSave(dismissal.comment) ?? true;
+
     return dismissal.kind !== "keep-open";
   };
+
   // Closing unmounts the editor, which would discard its dictation, so it stays open until that lands.
   const settleDraftOnClose = (reason: string): boolean => {
     const finishing =
       reason !== "escape-key" &&
       dictationRef.current?.finish((comment) => {
         draftCommentRef.current = comment;
+
         if (settleDraft(reason)) commentEditor?.onOpenChange(false);
       });
+
     return !finishing && settleDraft(reason);
   };
+
   // The timeline virtualizes rows, so a vanished source is routine; the user may still be typing.
   const onSourceUnavailable = useEffectEvent(() => {
     if (sourceAnchor) setUnavailableSourceAnchor(sourceAnchor);
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the cited DOM source while the comment editor is open and reacts when it disappears
   useEffect(() => {
     if (!commentOpen || sourceAnchor === unavailableSourceAnchor) return;
     const anchor = sourceAnchor ?? findAssistantCitationSourceAnchor(document, citation);
+
     if (!anchor) return;
+
     return observeAssistantCitationCommentSource({
       anchor,
       citation,
       onUnavailable: onSourceUnavailable,
     });
   }, [citation, commentOpen, sourceAnchor, unavailableSourceAnchor]);
+
   const popupAnchor = activeSourceAnchor
     ? {
         contextElement: activeSourceAnchor.source,
         getBoundingClientRect: () => {
           const rects = activeSourceAnchor.range.getClientRects();
+
           const rect =
             rects.item(rects.length - 1) ?? activeSourceAnchor.range.getBoundingClientRect();
+
           // Code blocks and tables scroll sideways inside the message, so the cited
           // text can end in their hidden overflow. Base UI only shifts the popup while
           // it still touches the anchor, so clamp the anchor to the message's width.
           const bounds = activeSourceAnchor.source.getBoundingClientRect();
           const left = Math.min(Math.max(rect.left, bounds.left), bounds.right);
           const right = Math.max(Math.min(rect.right, bounds.right), left);
+
           return new DOMRect(left, rect.top, right - left, rect.height);
         },
       }
     : undefined;
+
   const label = assistantCitationLabel(citation);
+
   const composerSourceLink = (
     <Link
       {...sourceLinkProps}
@@ -278,6 +302,7 @@ export function AssistantCitationChip({
       </ContextChipLabel>
     </Link>
   );
+
   return (
     <ContextChip
       kind="citation"
@@ -292,8 +317,10 @@ export function AssistantCitationChip({
           onOpenChange={(open, eventDetails) => {
             if (!open && !settleDraftOnClose(eventDetails.reason)) {
               eventDetails.cancel();
+
               return;
             }
+
             commentEditor.onOpenChange(open);
           }}
         >
@@ -316,24 +343,28 @@ export function AssistantCitationChip({
               anchor={popupAnchor}
               initialFocus={() => {
                 const input = commentInputRef.current;
+
                 if (input) {
                   input.focus({ preventScroll: true });
                   input.setSelectionRange(input.value.length, input.value.length);
                   // Moving the caret doesn't scroll a long comment to it.
                   input.scrollTop = input.scrollHeight;
                 }
+
                 return false;
               }}
               finalFocus={
                 commentEditor.onRestoreFocus
                   ? () => {
                       const activeElement = document.activeElement;
+
                       if (
                         activeElement === document.body ||
                         (activeElement !== null && commentPopupRef.current?.contains(activeElement))
                       ) {
                         commentEditor.onRestoreFocus?.();
                       }
+
                       return false;
                     }
                   : undefined
@@ -357,6 +388,7 @@ export function AssistantCitationChip({
                 onSubmit={(comment) => {
                   if (!commentEditor.onSave(comment)) return false;
                   commentEditor.onOpenChange(false);
+
                   return true;
                 }}
                 {...(commentEditor.onSaveAndSend
@@ -364,6 +396,7 @@ export function AssistantCitationChip({
                       onSubmitAndSend: (comment: string) => {
                         if (!commentEditor.onSaveAndSend?.(comment)) return false;
                         commentEditor.onOpenChange(false);
+
                         return true;
                       },
                     }

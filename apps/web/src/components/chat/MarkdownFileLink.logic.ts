@@ -41,6 +41,7 @@ export function markdownFileCopyMenuItems({
       title: m(msg("Full path")),
     },
   ];
+
   if (workspaceRelativePath !== null) {
     const position = targetPath.slice(splitFilePathPosition(targetPath).path.length);
     items.unshift({
@@ -50,6 +51,7 @@ export function markdownFileCopyMenuItems({
       title: m(msg("Relative path")),
     });
   }
+
   return items;
 }
 

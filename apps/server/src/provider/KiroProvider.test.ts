@@ -7,6 +7,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
@@ -32,6 +33,7 @@ interface CliOutput {
 
 function processHandle(output: CliOutput) {
   const answered = Effect.sleep(output.delay ?? 0);
+
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(900_000_002),
     exitCode: Effect.as(answered, ChildProcessSpawner.ExitCode(output.code)),
@@ -53,6 +55,7 @@ function processHandle(output: CliOutput) {
 }
 
 const KIRO_ACP_ARGS = "acp --agent-engine=v3 --auth-method=cli";
+
 const decodeRequest = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({ id: Schema.Union([Schema.String, Schema.Number]), method: Schema.String }),
@@ -63,27 +66,35 @@ const decodeRequest = Schema.decodeUnknownSync(
  * A `kiro-cli acp` that answers `initialize` and `_kiro/config/template` and
  * fails anything else, so a probe that opened a session would fail.
  */
-const acpProcess = (template: unknown) =>
+const acpProcess = <Template>(template: Template) =>
   Effect.gen(function* () {
     const output = yield* Queue.unbounded<Uint8Array>();
     const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+
     const terminate = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
       Effect.andThen(Queue.shutdown(output)),
       Effect.asVoid,
     );
+
     const reply = (line: string) => {
       const request = decodeRequest(line);
-      const response =
-        request.method === "initialize"
-          ? { result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } }
-          : request.method === "_kiro/config/template"
-            ? { result: template }
-            : { error: { code: -32601, message: `${request.method} is not scripted` } };
+
+      const response = Match.value(request.method).pipe(
+        Match.when("initialize", () => ({
+          result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+        })),
+        Match.when("_kiro/config/template", () => ({ result: template })),
+        Match.orElse((method) => ({
+          error: { code: -32601, message: `${method} is not scripted` },
+        })),
+      );
+
       return Queue.offer(
         output,
         encoder.encode(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, ...response })}\n`),
       );
     };
+
     return ChildProcessSpawner.makeHandle({
       pid: ChildProcessSpawner.ProcessId(900_000_003),
       exitCode: Deferred.await(exited),
@@ -108,15 +119,18 @@ const acpProcess = (template: unknown) =>
   });
 
 /** Answers `kiro-cli` invocations by their arguments and records which ran. */
-function kiroCli(outputs: Record<string, CliOutput>, template?: unknown) {
+function kiroCli<Template>(outputs: Record<string, CliOutput>, template?: Template) {
   const invoked: Array<string> = [];
+
   const spawner = ChildProcessSpawner.make((command) => {
     const args = ChildProcess.isStandardCommand(command) ? command.args.join(" ") : "";
     invoked.push(args);
+
     return args === KIRO_ACP_ARGS && template !== undefined
       ? acpProcess(template)
       : Effect.succeed(processHandle(outputs[args] ?? { stdout: "", code: 127 }));
   });
+
   return { invoked, spawner };
 }
 
@@ -126,9 +140,11 @@ const check = (
 ) =>
   Effect.gen(function* () {
     const cli = kiroCli(outputs, options.template);
+
     const snapshot = yield* checkKiroProviderStatus(options.settings ?? settings, {}).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, cli.spawner),
     );
+
     return { snapshot, invoked: cli.invoked };
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
@@ -154,6 +170,7 @@ describe("KiroProvider", () => {
         "--version": { stdout: "kiro-cli 2.27.0\n", code: 0, delay: row.delay },
         "whoami --format json": { stdout: '{"accountType":"ApiKey","email":null}\n', code: 0 },
       }).pipe(Effect.forkChild);
+
       yield* TestClock.adjust("10 seconds");
       const { snapshot } = yield* Fiber.join(fiber);
       assert.equal(snapshot.status, row.status);
@@ -167,6 +184,7 @@ describe("KiroProvider", () => {
       const { snapshot, invoked } = yield* check({
         "--version": { stdout: "kiro-cli 2.27.0\n", code: 1 },
       });
+
       assert.equal(snapshot.status, "error");
       assert.isTrue(snapshot.installed);
       assert.equal(snapshot.message, "Kiro CLI is installed but failed to run.");
@@ -182,6 +200,7 @@ describe("KiroProvider", () => {
         "--version": { stdout: "kiro-cli 2.27.0\n", code: 0 },
         "whoami --format json": { stdout: '{"account":null}\n', code: 1 },
       });
+
       assert.equal(snapshot.status, "error");
       assert.equal(snapshot.version, "2.27.0");
       assert.equal(snapshot.auth.status, "unauthenticated");
@@ -195,6 +214,7 @@ describe("KiroProvider", () => {
         "--version": { stdout: "kiro-cli 2.27.0\n", code: 0 },
         "whoami --format json": { stdout: '{"accountType":"ApiKey","email":null}\n', code: 0 },
       });
+
       assert.equal(snapshot.status, "ready");
       assert.equal(snapshot.auth.status, "authenticated");
       // The version advisory is what the compatibility check and update UI read.
@@ -220,6 +240,7 @@ describe("KiroProvider", () => {
         "whoami --format json": { stdout: '{"accountType":"SocialGitHub"}\n', code: 0 },
         "chat --list-models --format json": { stdout: `${KIRO_MODEL_LIST}\n`, code: 0 },
       });
+
       assert.deepEqual(
         snapshot.models.map((model) => [model.slug, model.name, model.isDefault === true]),
         [
@@ -237,6 +258,7 @@ describe("KiroProvider", () => {
         "--version": { stdout: "kiro-cli 2.27.0\n", code: 0 },
         "whoami --format json": { stdout: '{"accountType":"SocialGitHub"}\n', code: 0 },
       };
+
       const listed = yield* check({
         ...signedIn,
         "chat --list-models --format json": {
@@ -247,6 +269,7 @@ describe("KiroProvider", () => {
           code: 0,
         },
       });
+
       assert.deepEqual(
         listed.snapshot.models.map((model) => [model.slug, model.name]),
         [
@@ -256,11 +279,13 @@ describe("KiroProvider", () => {
         ],
       );
       assert.equal(kiroDefaultModelId(listed.snapshot.models), "claude-sonnet-4.5");
+
       // An unparsable list keeps the built-in entry, which falls back to `auto`.
       const unlisted = yield* check({
         ...signedIn,
         "chat --list-models --format json": { stdout: "not json\n", code: 0 },
       });
+
       assert.equal(unlisted.snapshot.models[0]?.name, "Kiro default");
       assert.equal(kiroDefaultModelId(unlisted.snapshot.models), "auto");
     }),
@@ -276,6 +301,7 @@ describe("KiroProvider", () => {
           code: 0,
         },
       });
+
       assert.deepEqual(
         snapshot.models.map((model) => [model.slug, model.name, model.isDefault === true]),
         [
@@ -310,9 +336,11 @@ describe("KiroProvider", () => {
         "whoami --format json": { stdout: '{"accountType":"SocialGitHub"}\n', code: 0 },
         "chat --list-models --format json": { stdout: KIRO_EFFORT_MODEL_LIST, code: 0 },
       });
+
       const reasoning = snapshot.models.map((model) => {
         const descriptors = model.capabilities?.optionDescriptors ?? [];
         const select = descriptors.find((descriptor) => descriptor.id === "reasoningEffort");
+
         return select?.type === "select"
           ? {
               slug: model.slug,
@@ -323,6 +351,7 @@ describe("KiroProvider", () => {
             }
           : { slug: model.slug, descriptors: descriptors.length };
       });
+
       assert.deepEqual(reasoning, [
         // Kiro default and models without effort get no Reasoning select.
         { slug: "default", descriptors: 0 },
@@ -387,6 +416,7 @@ describe("KiroProvider", () => {
           settings: { ...settings, customModels: ["my-model"] },
         },
       );
+
       assert.deepEqual(
         snapshot.models.map((model) => [
           model.slug,
@@ -435,6 +465,7 @@ describe("KiroProvider", () => {
         },
       ],
     };
+
     const descriptor = kiroAgentDescriptor(template);
     assert.deepEqual(descriptor, {
       id: "mode",
@@ -449,10 +480,12 @@ describe("KiroProvider", () => {
         { id: "planner", label: "planner" },
       ],
     });
+
     // The default follows the agent Kiro starts sessions on.
     const onSpec = kiroAgentDescriptor({
       configOptions: [{ ...template.configOptions[0], currentValue: "spec" }],
     });
+
     assert.equal(onSpec?.type === "select" ? onSpec.currentValue : undefined, "spec");
     assert.deepEqual(
       onSpec?.type === "select" ? onSpec.options.filter((choice) => choice.isDefault) : [],
@@ -477,6 +510,7 @@ describe("KiroProvider", () => {
         "whoami --format json": { stdout: '{"account":null}\n', code: 1 },
         "chat --list-models --format json": { stdout: `${KIRO_MODEL_LIST}\n`, code: 0 },
       });
+
       assert.notInclude(invoked, "chat --list-models --format json");
       assert.deepEqual(
         snapshot.models.map((model) => model.slug),

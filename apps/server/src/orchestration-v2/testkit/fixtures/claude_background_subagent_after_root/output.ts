@@ -16,6 +16,7 @@ import { CLAUDE_BACKGROUND_SUBAGENT_AFTER_ROOT_PROMPT } from "./input.ts";
 
 const SUBAGENT_TEXTS = ["SUB_STEP_1", "SUB_STEP_2", "SUB_FINAL_REPORT"];
 const SUBAGENT_COMMANDS = ["sleep 3 && echo SUB_DONE_1", "sleep 3 && echo SUB_DONE_2"];
+
 const SUBAGENT_PROGRESS = [
   "Running Sleep 3 seconds then echo SUB_DONE_1",
   "Running Sleep 3 seconds then echo SUB_DONE_2",
@@ -43,9 +44,11 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
 
   const parentTexts = assistantTexts(projection);
   assert.includeMembers([...parentTexts], ["ROOT_STARTED", "ROOT_WAKE_DONE"]);
+
   for (const text of SUBAGENT_TEXTS) {
     assert.notInclude(parentTexts, text, `subagent text ${text} leaked into the parent thread`);
   }
+
   for (const command of SUBAGENT_COMMANDS) {
     assert.isFalse(
       commandTexts(projection).some((input) => input.includes(command)),
@@ -62,9 +65,11 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
   const subagentNode = projection.nodes.find((node) => node.id === subagent?.id);
   assert.equal(subagentNode?.status, "completed");
   assert.equal(subagentNode?.runId, projection.runs[0]?.id);
+
   const wakeMessage = projection.messages.find(
     (message) => message.id === projection.runs[1]?.userMessageId,
   );
+
   assert.equal(wakeMessage?.text, "SUB_FINAL_REPORT");
   assert.isFalse(
     result.domainEvents.some(
@@ -73,9 +78,11 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
         (event.payload.pendingBackgroundTasks?.length ?? 0) > 0,
     ),
   );
+
   if (subagent?.childThreadId == null) {
     throw new Error("The background subagent is missing its child thread.");
   }
+
   assert.deepEqual(backgroundNotifications(projection), [
     {
       summary: 'Subagent "Background subagent test" finished',
@@ -90,19 +97,23 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
     SUBAGENT_TEXTS,
     "the child thread shows the subagent's narration in order and its final report once",
   );
+
   for (const command of SUBAGENT_COMMANDS) {
     assert.isTrue(
       commandTexts(childProjection).some((input) => input.includes(command)),
       `subagent command ${command} must be in the child thread`,
     );
   }
+
   const continuationStartIndex = result.domainEvents.findIndex(
     (event) =>
       event.type === "run.updated" &&
       event.payload.id === projection.runs[1]?.id &&
       event.payload.status === "starting",
   );
+
   assert.isAtLeast(continuationStartIndex, 0);
+
   const assertStoredWhileIdle = (
     label: string,
     matches: (event: OrchestrationV2DomainEvent) => boolean,
@@ -111,6 +122,7 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
     assert.isAtLeast(index, 0, `${label} is stored`);
     assert.isBelow(index, continuationStartIndex, `${label} is stored before the root wakes`);
   };
+
   for (const text of SUBAGENT_TEXTS) {
     assertStoredWhileIdle(
       `subagent text ${text}`,
@@ -120,6 +132,7 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
         event.payload.text.trim() === text,
     );
   }
+
   for (const command of SUBAGENT_COMMANDS) {
     assertStoredWhileIdle(
       `completed subagent command ${command}`,
@@ -131,6 +144,7 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
         event.payload.input.includes(command),
     );
   }
+
   for (const progress of SUBAGENT_PROGRESS) {
     assertStoredWhileIdle(
       `subagent progress "${progress}"`,
@@ -140,6 +154,7 @@ export function assertClaudeBackgroundSubagentAfterRootOutput(
         event.payload.progress === progress,
     );
   }
+
   assert.isFalse(
     result.domainEvents
       .slice(continuationStartIndex)

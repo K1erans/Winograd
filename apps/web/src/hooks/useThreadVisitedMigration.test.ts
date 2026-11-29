@@ -9,16 +9,21 @@ import { environmentThreadShells } from "../state/threads";
 import { makeThreadFixture } from "../test-fixtures";
 import { startThreadVisitedMigration } from "./useThreadVisitedMigration";
 
-const state = vi.hoisted(() => ({
-  localVisits: {} as Record<string, string>,
-}));
+interface VisitedMigrationState {
+  localVisits: Record<string, string>;
+}
+
+const state = vi.hoisted((): VisitedMigrationState => ({ localVisits: {} }));
 
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({ runAtomCommand: vi.fn() }));
+
 vi.mock("../uiStateStore", () => ({
   useUiStateStore: { getState: () => ({ threadLastVisitedAtById: state.localVisits }) },
 }));
+
 vi.mock("../state/threads", async () => {
   const { Atom } = await import("effect/reactivity");
+
   return {
     environmentThreadShells: {
       threadShellsAtom: Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]),
@@ -38,19 +43,25 @@ function setup(threads: ReadonlyArray<EnvironmentThreadShell>, local = localVisi
   );
   vi.mocked(runAtomCommand).mockReset().mockResolvedValue(AsyncResult.success(undefined));
   const tasks: Array<() => void> = [];
+
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
       tasks.push(task);
+
       return () => {};
     },
   });
+
   const shells = environmentThreadShells.threadShellsAtom;
+
   if (!Atom.isWritable(shells)) throw new Error("Expected writable test shell state");
   registry.set(shells, threads);
   const stop = startThreadVisitedMigration(registry);
+
   return {
     setThreads(next: ReadonlyArray<EnvironmentThreadShell>) {
       registry.set(shells, next);
+
       for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) task();
     },
     [Symbol.dispose]() {

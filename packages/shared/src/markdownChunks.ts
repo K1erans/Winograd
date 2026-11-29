@@ -6,21 +6,27 @@ import { maskMarkdownFrontmatter } from "./markdownFrontmatter.ts";
 
 // About one screen of rendered Markdown; parsing costs up to ~40 ms per KB with tables and math.
 const CHUNK_TARGET_CHARS = 4 * 1024;
+
 // A chunk past this (one huge fence or HTML block) is too slow to parse at once; show source.
 export const LARGE_MARKDOWN_CHUNK_MAX_CHARS = 128 * 1024;
+
 // A backtick fence's info string cannot contain a backtick, so "```a``` is inline" is a code span.
 const FENCE_OPEN = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/;
 const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]|\r?$)/;
+
 // A thematic break, or a "---" setext underline; no paragraph stays open after either. A lone
 // "===" is paragraph text unless it underlines one, so it is left out.
 const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})\r?$/;
+
 // A column-0 paragraph, quote or table after a blank line closes any open list, quote or table.
 const BLOCK_START = /^[\p{L}\p{N}`[!|>]/u;
 const LIST_ITEM = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|(?=\r?$))/;
+
 // Further markers on an item's first line open nested items that start on the same line.
 const NESTED_LIST_MARKERS = /^(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|(?=\r?$)))+/;
 const BLOCK_QUOTE = /^ {0,3}>/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
+
 // CommonMark HTML blocks of types 1-5 and display math run past blank lines until their closer.
 const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
   [/^ {0,3}<(?:script|pre|style|textarea)(?=[\s>]|$)/i, /<\/(?:script|pre|style|textarea)>/i],
@@ -35,13 +41,16 @@ const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
 // CommonMark type-6 block tags start an HTML block even with trailing text or across lines.
 const HTML_BLOCK_TAG =
   /^ {0,3}<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t>]|\/>|\r?$)/i;
+
 // CommonMark type-7 HTML blocks require a complete standalone open or closing tag on the line.
 const HTML_STANDALONE_TAG =
   /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t\r"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*\r?$/;
+
 const BLANK_LINE = /^[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
 const flowParser = unified().use(remarkParse).use(remarkGfm).freeze();
 const HTML_FLOW_MAX_CHARS = 8 * 1024;
+
 // Parsing is far slower than the line scan, so a whole document shares one budget.
 const HTML_PARSE_BUDGET_CHARS = 16 * 1024;
 
@@ -49,32 +58,39 @@ function indentationColumn(whitespace: string, column = 0): number {
   for (const character of whitespace) {
     column += character === "\t" ? 4 - (column % 4) : 1;
   }
+
   return column;
 }
 
 // A <details> or <table> wraps the Markdown between its tags, across the blank lines that end
 // each HTML block, so a cut waits until the ones an HTML block opened are closed.
 const WRAPPER_TAG = /<(\/?)(?:details|table)(?=[\s/>]|$)/gi;
+
 // An end tag that never comes, or back-to-back wrappers, must not make one huge piece.
 const WRAPPED_MAX_CHARS = 32 * 1024;
 
 function withoutComments(line: string): string {
   let kept = "";
   let at = 0;
+
   for (let open = line.indexOf("<!--"); open !== -1; open = line.indexOf("<!--", at)) {
     const close = line.indexOf("-->", open + 4);
+
     if (close === -1) break;
     kept += line.slice(at, open);
     at = close + 3;
   }
+
   return kept + line.slice(at);
 }
 
 function openedWrappers(line: string): number {
   let opened = 0;
+
   for (const [, closing] of withoutComments(line).matchAll(WRAPPER_TAG)) {
     opened += closing ? -1 : 1;
   }
+
   return opened;
 }
 
@@ -93,10 +109,12 @@ function opensNonParagraph(text: string): boolean {
 /** Null means the block ends on this line. Undefined means no block opens. */
 function blockCloser(line: string): ((line: string) => boolean) | null | undefined {
   const fence = FENCE_OPEN.exec(line)?.[1];
+
   if (fence) {
     return (next) => {
       const match = FENCE_OPEN.exec(next);
       const closer = match?.[1];
+
       return (
         match !== null &&
         closer !== undefined &&
@@ -106,11 +124,15 @@ function blockCloser(line: string): ((line: string) => boolean) | null | undefin
       );
     };
   }
+
   for (const [open, close] of SPANNING_BLOCKS) {
     const opener = open.exec(line)?.[0];
+
     if (opener === undefined) continue;
+
     return close.test(line.slice(opener.length)) ? null : (next) => close.test(next);
   }
+
   return HTML_BLOCK_TAG.test(line) ? closesAtBlankLine : undefined;
 }
 
@@ -122,6 +144,7 @@ export interface MarkdownChunk {
 
 const FRONTMATTER_OPEN = /^\uFEFF?---[ \t]*\r?$/;
 const FRONTMATTER_CLOSE = /^(?:---|\.\.\.)[ \t]*\r?$/;
+
 // Cap the lookahead for a frontmatter closer; a leading rule with none is a thematic break.
 const FRONTMATTER_MAX_LINES = 1000;
 
@@ -129,8 +152,10 @@ const FRONTMATTER_MAX_LINES = 1000;
 function nextLineBreak(text: string, from: number): number {
   for (let i = from; i < text.length; i++) {
     const code = text.charCodeAt(i);
+
     if (code === 10 || (code === 13 && text.charCodeAt(i + 1) !== 10)) return i;
   }
+
   return text.length;
 }
 
@@ -141,6 +166,7 @@ const hasFrontmatterClose = (lines: readonly string[]) =>
 const LINK_DEFINITION_START = /^ {0,3}\[(?!\^)/;
 const LINK_LABEL_MAX_CHARS = 999;
 const LINK_TITLE_START = /^[ \t]*(["'(])/;
+
 // Definitions past this are not repeated into every piece; their parse cost would outweigh links.
 const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024;
 const SHARED_FOOTNOTES_MAX_CHARS = 64 * 1024;
@@ -152,26 +178,35 @@ const definitionParser = unified().use(remarkParse);
 
 function hasDefinitionLabel(lines: readonly string[], start: number): boolean {
   const opener = LINK_DEFINITION_START.exec(lines[start]!);
+
   if (!opener) return false;
 
   let column = opener[0].length;
   let labelChars = 0;
+
   for (let index = start; index < lines.length; index++) {
     const line = lines[index]!;
+
     if (BLANK_LINE.test(line)) return false;
     const end = line.endsWith("\r") ? line.length - 1 : line.length;
+
     for (; column < end && labelChars <= LINK_LABEL_MAX_CHARS; column++, labelChars++) {
       const char = line[column];
+
       if (char === "]") return line[column + 1] === ":";
+
       if (char === "[") return false;
+
       if (char === "\\" && /[\\[\]]/.test(line[column + 1] ?? "")) {
         column++;
         labelChars++;
       }
     }
+
     if (labelChars > LINK_LABEL_MAX_CHARS) return false;
     column = 0;
   }
+
   return false;
 }
 
@@ -189,14 +224,20 @@ function endsDefinitionRun(line: string) {
 function findTitleEnd(lines: readonly string[], start: number, opener: RegExpExecArray) {
   const closer = opener[1] === "(" ? ")" : opener[1];
   let column = opener[0].length;
+
   for (let index = start; index < lines.length; index++) {
     const line = lines[index]!;
+
     if (endsDefinitionRun(line)) return;
+
     for (; column < line.length; column++) {
       const char = line[column];
+
       if (char === closer) return BLANK_LINE.test(line.slice(column + 1)) ? index : undefined;
+
       if (char === "\\" && (line[column + 1] === closer || line[column + 1] === "\\")) column++;
     }
+
     column = 0;
   }
 }
@@ -204,13 +245,17 @@ function findTitleEnd(lines: readonly string[], start: number, opener: RegExpExe
 function readLinkDefinitions(lines: readonly string[], start: number) {
   const definitions = new Map<number, { text?: string; end: number; identifier: string }>();
   let chars = lines[start]!.length;
+
   if (chars >= SHARED_DEFINITIONS_MAX_CHARS) return definitions;
   let end = start + 1;
   let capped = false;
+
   for (; end < lines.length; end++) {
     const line = lines[end]!;
+
     if (endsDefinitionRun(line)) break;
     chars += line.length + 1;
+
     if (chars >= SHARED_DEFINITIONS_MAX_CHARS) {
       capped = true;
       break;
@@ -219,10 +264,12 @@ function readLinkDefinitions(lines: readonly string[], start: number) {
 
   const text = lines.slice(start, end).join("\n");
   let partialTitleStart: number | undefined;
+
   for (const node of definitionParser.parse(text).children) {
     if (node.type !== "definition" || !node.position) break;
     const { start: from, end: to } = node.position;
     const firstLine = start + from.line - 1;
+
     if (!LINK_DEFINITION_START.test(lines[firstLine]!)) break;
     const lastLine = start + to.line - 1;
     definitions.set(firstLine, {
@@ -235,6 +282,7 @@ function readLinkDefinitions(lines: readonly string[], start: number) {
         ? firstLine
         : undefined;
   }
+
   if (partialTitleStart !== undefined) {
     // Retry at the candidate's label before looking beyond the batch limit.
     if (partialTitleStart !== start) {
@@ -243,21 +291,26 @@ function readLinkDefinitions(lines: readonly string[], start: number) {
       const titleStart = definitions.get(start)!.end + 1;
       const opener = LINK_TITLE_START.exec(lines[titleStart]!)!;
       const titleEnd = findTitleEnd(lines, titleStart, opener);
+
       if (titleEnd !== undefined && titleEnd >= end) {
         const full = definitionParser.parse(lines.slice(start, titleEnd + 1).join("\n"))
           .children[0];
+
         if (full?.type === "definition" && full.title != null) {
           definitions.set(start, { end: titleEnd, identifier: full.identifier });
         }
       }
     }
   }
+
   return definitions;
 }
 
 function isSpanningBlockOpen(line: string): boolean {
   const firstChar = line.trimStart()[0];
+
   if (firstChar !== "<" && firstChar !== "$") return false;
+
   return SPANNING_BLOCKS.some(([open]) => open.test(line));
 }
 
@@ -280,19 +333,27 @@ const FOOTNOTE_INDENT_AFTER_QUOTE = /^[ \t]? {0,3}$/;
 function linkDestinationEnd(text: string, start: number): number {
   // Every scan stops at the next `(` or `<`, so the scans of one paragraph do not overlap.
   let j = start;
+
   if (text[j] === "<") {
     for (j++; j < text.length && text[j] !== ">"; j++) {
       if (text[j] === "<" || text[j] === "\n") return -1;
+
       if (text[j] === "\\") j++;
     }
+
     return text[j + 1] === ")" ? j + 1 : -1;
   }
+
   for (; j < text.length; j++) {
     const c = text[j]!;
+
     if (c === ")") return j;
+
     if (c === "(" || c === "<" || /\s/.test(c)) return -1;
+
     if (c === "\\") j++;
   }
+
   return -1;
 }
 
@@ -309,55 +370,73 @@ function extractFootnoteRefs(text: string, definedKeys: ReadonlySet<string>): st
   let scanned = 0;
   let prefixEnd = 0;
   let quoteEnd = 0;
+
   const isAtLineStart = (i: number) => {
     for (; scanned < i; scanned++) {
       const c = text[scanned];
+
       if (c === "\n") prefixEnd = quoteEnd = scanned + 1;
       else if (prefixEnd === scanned && (c === " " || c === "\t" || c === ">")) {
         prefixEnd++;
+
         if (c === ">") quoteEnd = prefixEnd;
       }
     }
+
     return prefixEnd === i && FOOTNOTE_INDENT_AFTER_QUOTE.test(text.slice(quoteEnd, i));
   };
+
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
+
     if (ch === "\\") {
       i++;
       continue;
     }
+
     if (ch === "`") {
       let ticks = 1;
+
       while (text[i + ticks] === "`") ticks++;
       let j = i + ticks;
       let closed = -1;
+
       while (j < text.length) {
         if (text[j] === "`") {
           let run = 1;
+
           while (text[j + run] === "`") run++;
+
           if (run === ticks) {
             closed = j + run - 1;
             break;
           }
+
           j += run;
           continue;
         }
+
         j++;
       }
+
       if (closed !== -1) i = closed;
       else i += ticks - 1;
       continue;
     }
+
     if (ch === "$" && text[i + 1] !== "$" && i >= mathUnclosedUntil) {
       const next = text[i + 1];
+
       if (next !== undefined && next !== " " && next !== "\t" && next !== "\n") {
         let j = i + 1;
         let closed = -1;
+
         while (j < text.length && text[j] !== "\n") {
           if (text[j] === "\\") {
             j += 2;
             continue;
           }
+
           if (
             text[j] === "$" &&
             text[j + 1] !== "$" &&
@@ -367,51 +446,68 @@ function extractFootnoteRefs(text: string, definedKeys: ReadonlySet<string>): st
             closed = j;
             break;
           }
+
           j++;
         }
+
         if (closed !== -1) {
           i = closed;
           continue;
         }
+
         mathUnclosedUntil = j;
       }
     }
+
     if (ch === "<" && !commentUnclosed && text.startsWith("<!--", i)) {
       const close = text.indexOf("-->", i + 4);
+
       if (close !== -1) {
         i = close + 2;
         continue;
       }
+
       commentUnclosed = true;
     }
+
     if (ch === "[" && text[i + 1] !== "^") openBrackets++;
+
     if (ch === "]" && openBrackets > 0) {
       openBrackets--;
       const end = text[i + 1] === "(" ? linkDestinationEnd(text, i + 2) : -1;
+
       if (end !== -1) {
         i = end;
         continue;
       }
     }
+
     if (ch === "[" && text[i + 1] === "^") {
       let j = i + 2;
+
       while (j < text.length) {
         const c = text[j]!;
+
         if (c === "]" || c === "[" || /\s/.test(c)) break;
         j++;
       }
+
       if (j > i + 2 && text[j] === "]") {
         const isDefAtLineStart = text[j + 1] === ":" && isAtLineStart(i);
+
         if (!isDefAtLineStart) {
           const label = text.slice(i + 2, j);
+
           if (definedKeys.has(label.toLowerCase())) {
             refs.push(label);
           }
         }
+
         i = j;
       }
     }
   }
+
   return refs;
 }
 
@@ -480,6 +576,7 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
   const finishFootnoteDef = () => {
     if (activeFootnoteLabel !== null && activeFootnoteLines !== null) {
       const block = activeFootnoteLines.join("\n").trimEnd();
+
       if (footnoteChars + block.length < SHARED_FOOTNOTES_MAX_CHARS) {
         capturedFootnoteKeys.add(activeFootnoteLabel.toLowerCase());
         capturedFootnoteLabels.push(activeFootnoteLabel);
@@ -490,6 +587,7 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
         footnoteCapExceeded = true;
       }
     }
+
     inFootnoteDef = false;
     activeFootnoteLabel = null;
     activeFootnoteLines = null;
@@ -498,12 +596,14 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
 
   const sourceLines: string[] = [];
   const lineStarts: number[] = [];
+
   for (let start = 0; start <= text.length;) {
     const end = nextLineBreak(text, start);
     sourceLines.push(text.slice(start, end));
     lineStarts.push(start);
     start = end + 1;
   }
+
   // Slices the source so each piece keeps its own line endings and the break after it.
   const flush = (endLine: number) => {
     const from = lineStarts[chunkStartLine]!;
@@ -511,6 +611,7 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
     const separator = text[to];
     const chunk = { text: text.slice(from, to), lines: endLine - chunkStartLine };
     chunks.push(separator === "\n" || separator === "\r" ? { ...chunk, separator } : chunk);
+
     if (mayHaveFootnotes) chunkLineRanges.push([chunkStartLine, endLine]);
     chunkStartLine = endLine;
     heldCut = 0;
@@ -522,16 +623,19 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
   let parsedThrough = 0;
   let htmlStarts: Set<number> | undefined;
   let parseBudget = HTML_PARSE_BUDGET_CHARS;
+
   const resetFlow = (start: number) => {
     flowStart = start;
     parsedThrough = start;
     htmlStarts = undefined;
   };
+
   for (const [lineIndex, line] of sourceLines.entries()) {
     const chars = lineStarts[lineIndex]! - lineStarts[chunkStartLine]!;
     const blank = BLANK_LINE.test(line);
     const whitespace = /^[ \t]*/.exec(line)![0];
     const indent = indentationColumn(whitespace);
+
     if (emptyListItem && (blank || indent < listContentIndent)) listContentIndent = Infinity;
     emptyListItem = false;
     const dedented = indent < listContentIndent;
@@ -546,6 +650,7 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
     } else if (first && FRONTMATTER_OPEN.test(line) && hasFrontmatterClose(sourceLines)) {
       closes = (next) => {
         openedFence = FRONTMATTER_CLOSE.test(next);
+
         return openedFence;
       };
     } else if (lineIndex > definitionEnd) {
@@ -558,6 +663,7 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
             if (activeFootnoteLines !== null) {
               activeFootnoteLines.push(...pendingFootnoteBlanks, line);
             }
+
             pendingFootnoteBlanks = [];
             handledAsFootnote = true;
           } else {
@@ -575,11 +681,13 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
 
       if (!handledAsFootnote) {
         if (chars >= WRAPPED_MAX_CHARS) openWrappers = 0;
+
         const cutPoint =
           !ambiguousHtml &&
           chars >= targetChars &&
           ((line.startsWith("#") && ATX_HEADING.test(line)) ||
             (afterBlankLine && BLOCK_START.test(line) && !LIST_ITEM.test(line)));
+
         if (cutPoint && openWrappers === 0) flush(lineIndex);
         else if (cutPoint) heldCut = lineIndex;
 
@@ -594,10 +702,12 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
 
         const fnMatch =
           mayHaveFootnotes && line.includes("[^") ? FOOTNOTE_DEFINITION_START.exec(line) : null;
+
         if (fnMatch) {
           const label = fnMatch[1]!;
           const key = label.toLowerCase();
           inFootnoteDef = true;
+
           if (!seenFootnoteKeys.has(key)) {
             seenFootnoteKeys.add(key);
             activeFootnoteLabel = label;
@@ -607,12 +717,14 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
             activeFootnoteLabel = null;
             activeFootnoteLines = null;
           }
+
           pendingFootnoteBlanks = [];
           openedFence = false;
           handledAsFootnote = true;
         } else {
           const closer = blockCloser(line);
           closes = closer ?? null;
+
           if (closer === null || ATX_HEADING.test(line) || THEMATIC_BREAK.test(line)) {
             resetFlow(lineIndex + 1);
           } else if (closer === undefined && HTML_STANDALONE_TAG.test(line)) {
@@ -622,10 +734,13 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
               let end = flowStart;
               let flowChars = 0;
               const maxChars = Math.min(HTML_FLOW_MAX_CHARS, parseBudget);
+
               for (; end < sourceLines.length; end++) {
                 const next = sourceLines[end]!;
                 flowChars += next.length + 1;
+
                 if (flowChars > maxChars || BLANK_LINE.test(next)) break;
+
                 // Include the boundary line, which can end a lazy container continuation.
                 if (
                   ATX_HEADING.test(next) ||
@@ -636,12 +751,15 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
                   break;
                 }
               }
+
               parsedThrough = end;
               htmlStarts = new Set();
+
               if (lineIndex < end) {
                 const flowText = sourceLines.slice(flowStart, end).join("\n");
                 parseBudget -= flowText.length;
                 const flow = flowParser.parse(flowText);
+
                 for (const node of flow.children) {
                   if (node.type === "html" && node.position) {
                     htmlStarts.add(flowStart + node.position.start.line - 1);
@@ -649,9 +767,11 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
                 }
               }
             }
+
             if (lineIndex === flowStart || htmlStarts?.has(lineIndex)) closes = closesAtBlankLine;
             else if (lineIndex >= parsedThrough) ambiguousHtml = true;
           }
+
           const afterFence = afterHeading && openedFence && dedented;
           const fence = FENCE_OPEN.test(line);
           // Fence tracking ignores lists, so it finds the real end of a fence indented two or more
@@ -666,24 +786,30 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
           let itemContent = item ? content.slice(item[0].length) : "";
           const itemIsEmpty = BLANK_LINE.test(itemContent);
           const markerKind = marker?.at(-1);
+
           const continuesList =
             dedented && listContentIndent !== Infinity && markerKind === listMarker;
+
           const opensItem: boolean =
             item !== null &&
             (!paragraphOpen ||
               continuesList ||
               (!itemIsEmpty && (!/^\d/.test(marker!) || /^1[.)]$/.test(marker!))));
+
           let startsIndentedCode = false;
+
           if (item && opensItem) {
             const markerEnd = indent + item[1]!.length;
             const paddedColumn = indentationColumn(item[2]!, markerEnd);
             emptyListItem = dedented && itemIsEmpty;
             // Empty items and items starting with indented code use one column of padding.
             startsIndentedCode = paddedColumn - markerEnd > 4;
+
             if (dedented) {
               listContentIndent = itemIsEmpty || startsIndentedCode ? markerEnd + 1 : paddedColumn;
               listMarker = markerKind!;
             }
+
             itemContent = itemContent.replace(NESTED_LIST_MARKERS, "");
           } else if (
             dedented &&
@@ -693,7 +819,9 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
             // Dedented prose can still be a lazy continuation until a block boundary.
             listContentIndent = Infinity;
           }
+
           let isDefinition = false;
+
           // A definition cannot interrupt a paragraph, so it follows a blank line, a heading,
           // a closing code fence or frontmatter, or another definition.
           if (
@@ -705,6 +833,7 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
               interruptedFootnote)
           ) {
             let definition = pendingDefinitions?.get(lineIndex);
+
             if (
               !definition &&
               definitionChars < SHARED_DEFINITIONS_MAX_CHARS &&
@@ -713,9 +842,11 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
               pendingDefinitions = readLinkDefinitions(sourceLines, lineIndex);
               definition = pendingDefinitions.get(lineIndex);
             }
+
             if (definition) {
               isDefinition = true;
               definitionEnd = definition.end;
+
               if (!omittedDefinitions.has(definition.identifier)) {
                 if (
                   definition.text !== undefined &&
@@ -729,6 +860,7 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
               }
             }
           }
+
           paragraphOpen =
             !blank &&
             !isDefinition &&
@@ -739,6 +871,7 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
                 !startsIndentedCode &&
                 !opensNonParagraph(itemContent)
               : !opensNonParagraph(line));
+
           if (
             isBodyLine !== null &&
             closes === null &&
@@ -756,6 +889,7 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
     if (closes === closesAtBlankLine)
       openWrappers = Math.max(0, openWrappers + openedWrappers(line));
     first = false;
+
     // A piece too large to render goes back to the last cut a wrapper held.
     if (
       heldCut > chunkStartLine &&
@@ -765,20 +899,25 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
       flush(heldCut);
       openWrappers = 0;
     }
+
     afterBlankLine = blank;
+
     if (afterBlankLine) {
       ambiguousHtml = false;
       resetFlow(lineIndex + 1);
     }
+
     afterHeading =
       !handledAsFootnote &&
       closes === null &&
       (openedFence || ATX_HEADING.test(line) || THEMATIC_BREAK.test(line));
   }
+
   if (inFootnoteDef) finishFootnoteDef();
   flush(sourceLines.length);
 
   let footnotes: MarkdownFootnotes | undefined;
+
   if (
     isBodyLine !== null &&
     !footnoteCapExceeded &&
@@ -786,22 +925,29 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
     capturedFootnoteKeys.size > 0
   ) {
     let anyRef = false;
+
     const chunkRefs: string[][] = chunkLineRanges.map(([start, end]) => {
       const refs: string[] = [];
       let block: string[] = [];
+
       const flushBlock = () => {
         if (block.length === 0) return;
         refs.push(...extractFootnoteRefs(block.join("\n"), capturedFootnoteKeys));
         block = [];
       };
+
       for (let i = start; i < end; i++) {
         if (isBodyLine[i] === 1) block.push(sourceLines[i]!);
         else flushBlock();
       }
+
       flushBlock();
+
       if (refs.length > 0) anyRef = true;
+
       return refs;
     });
+
     if (anyRef) {
       footnotes = {
         stubs: capturedFootnoteLabels.map((label) => `[^${label}]: .`).join("\n"),
@@ -829,6 +975,7 @@ export function joinMarkdownChunks(chunks: readonly MarkdownChunk[]): string {
 export function withMarkdownDefinitions(text: string, definitions: string): string {
   if (!definitions) return text;
   const masked = maskMarkdownFrontmatter(text);
+
   return masked.startsWith("\uFEFF")
     ? `\uFEFF${definitions}\n\n${masked.slice(1)}`
     : `${definitions}\n\n${masked}`;
@@ -857,7 +1004,9 @@ export function prepareMarkdownChunk(
       offsetShift: definitions ? definitions.length + 2 : 0,
     };
   }
+
   const refsInChunk = footnotes.chunkRefs[chunkIndex];
+
   if (!refsInChunk || refsInChunk.length === 0) {
     return {
       text: withMarkdownDefinitions(chunkText, definitions),
@@ -865,14 +1014,20 @@ export function prepareMarkdownChunk(
       footnotesMode: "omit",
     };
   }
+
   const priorRefs: string[] = [];
+
   for (let i = 0; i < chunkIndex; i++) {
     const refs = footnotes.chunkRefs[i];
+
     if (refs) priorRefs.push(...refs);
   }
+
   const prefixParts: string[] = [];
+
   if (definitions) prefixParts.push(definitions);
   prefixParts.push(footnotes.stubs);
+
   if (priorRefs.length > 0) {
     prefixParts.push(priorRefs.map((label) => `[^${label}]`).join(" "));
   } else {
@@ -880,7 +1035,9 @@ export function prepareMarkdownChunk(
     // cannot be absorbed as a continuation of that stub.
     prefixParts.push("<!-- -->");
   }
+
   const prefix = prefixParts.join("\n\n");
+
   return {
     text: withMarkdownDefinitions(chunkText, prefix),
     offsetShift: prefix.length + 2,
@@ -901,22 +1058,28 @@ export function buildMarkdownFootnotesSection(
 ): MarkdownFootnotesSection | null {
   if (!footnotes || !footnotes.definitions) return null;
   const allRefs = footnotes.chunkRefs.flat();
+
   if (allRefs.length === 0) return null;
   const parts: string[] = [];
+
   if (definitions) parts.push(definitions);
   parts.push(allRefs.map((label) => `[^${label}]`).join(" "));
   parts.push(footnotes.definitions);
   const text = parts.join("\n\n");
   const { definitionSpans } = footnotes;
+
   return {
     text,
     fileOffset: (offset) => {
       let start = text.length - footnotes.definitions.length;
+
       for (const [fileStart, length] of definitionSpans) {
         if (offset < start) return null;
+
         if (offset < start + length) return fileStart + offset - start;
         start += length + 2;
       }
+
       return null;
     },
   };
@@ -932,22 +1095,29 @@ export function findFootnoteRefChunkIndex(
   const numberByKey = new Map<string, number>();
   const countByNumber = new Map<number, number>();
   let nextNumber = 1;
+
   for (let chunkIndex = 0; chunkIndex < footnotes.chunkRefs.length; chunkIndex++) {
     const refs = footnotes.chunkRefs[chunkIndex];
+
     if (!refs) continue;
+
     for (const label of refs) {
       const key = label.toLowerCase();
       let num = numberByKey.get(key);
+
       if (num === undefined) {
         num = nextNumber++;
         numberByKey.set(key, num);
       }
+
       const occ = (countByNumber.get(num) ?? 0) + 1;
       countByNumber.set(num, occ);
+
       if (num === fnNumber && occ === occurrence) {
         return chunkIndex;
       }
     }
   }
+
   return null;
 }

@@ -10,6 +10,7 @@ import { DiffCommentAnnotation } from "./DiffCommentAnnotation";
 it("leaves IME keys in a diff comment to the composition", async () => {
   const onCancel = vi.fn();
   const onComment = vi.fn();
+
   await using screen = await render(
     <DiffCommentAnnotation
       kind="draft"
@@ -19,13 +20,16 @@ it("leaves IME keys in a diff comment to the composition", async () => {
       onComment={onComment}
     />,
   );
+
   const heard: Array<{ key: string; consumed: boolean }> = [];
+
   using _observer = {
     [Symbol.dispose]: registerCommands(
       {},
       { observe: (event, consumed) => heard.push({ key: event.key, consumed }) },
     ),
   };
+
   const draft = screen.getByRole("textbox", { name: "Comment on lines 3" });
   await draft.fill("Draft");
 
@@ -36,18 +40,21 @@ it("leaves IME keys in a diff comment to the composition", async () => {
       { key: "Enter", metaKey: true },
     ]) {
       const label = JSON.stringify({ ...keys, ...composing });
+
       const event = new KeyboardEvent("keydown", {
         ...keys,
         ...composing,
         bubbles: true,
         cancelable: true,
       });
+
       await act(() => draft.element().dispatchEvent(event));
       expect(event.defaultPrevented, label).toBe(false);
       // The right panel sheet and pull requests page close on an Escape that reaches them.
       expect(heard, label).toEqual([]);
     }
   }
+
   expect(onCancel).not.toHaveBeenCalled();
   expect(onComment).not.toHaveBeenCalled();
 
@@ -61,9 +68,12 @@ it("leaves IME keys in a diff comment to the composition", async () => {
 
 it("Escape cancels a diff comment without closing the right panel sheet", async () => {
   const onCloseSheet = vi.fn();
+
   function Draft() {
     const [open, setOpen] = useState(true);
+
     if (!open) return null;
+
     return (
       <DiffCommentAnnotation
         kind="draft"
@@ -74,12 +84,15 @@ it("Escape cancels a diff comment without closing the right panel sheet", async 
       />
     );
   }
+
   await using _screen = await render(
     <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
       <Draft />
     </RightPanelSheet>,
   );
+
   const draft = page.getByRole("textbox", { name: "Comment on lines 3" });
+  // SAFETY: the located element is the comment textarea, an HTMLElement.
   await act(() => (draft.element() as HTMLElement).focus());
 
   await userEvent.keyboard("{Escape}");

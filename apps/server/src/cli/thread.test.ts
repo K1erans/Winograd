@@ -34,12 +34,15 @@ import {
   resolveProject,
   threadCommand,
   type ThreadTools,
+  type ToolArguments,
   titleFromMessage,
   waitForRun,
 } from "./thread.ts";
+import { Predicate } from "effect";
 
 vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
+
   return {
     ...actual,
     layerRuntime: Layer.mock(actual.EnvironmentAuth)({
@@ -70,6 +73,7 @@ it.effect("list includes delegated threads across pages and still leaves out sub
       }),
     });
     const projectId = ProjectId.make("project-1");
+
     const item = (id: string) => ({
       threadId: id,
       projectId,
@@ -93,12 +97,16 @@ it.effect("list includes delegated threads across pages and still leaves out sub
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
     });
+
     const root = item("root");
+
     const delegated = {
       ...item("delegated"),
       delegatedFrom: { environmentId: "env-1", threadId: "remote", title: "Remote" },
     };
+
     const subagent = { ...item("child"), parentThreadId: "root", relationshipToParent: "subagent" };
+
     using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
       Effect.succeed({
         call: (tool, args) => {
@@ -109,9 +117,11 @@ it.effect("list includes delegated threads across pages and still leaves out sub
                 nextCursor: null,
               },
             });
+
           if (tool === "t3_thread_list") {
             const all = args.includeSubagents ? [root, subagent, delegated] : [root];
             const cursor = Number(args.cursor);
+
             return Effect.succeed({
               structuredContent: {
                 projectId,
@@ -122,10 +132,12 @@ it.effect("list includes delegated threads across pages and still leaves out sub
               },
             });
           }
+
           return Effect.die(`unexpected ${tool} call`);
         },
       }),
     );
+
     yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "list",
       "--project",
@@ -134,9 +146,12 @@ it.effect("list includes delegated threads across pages and still leaves out sub
       "--base-dir",
       baseDir,
     ]);
+
+    // SAFETY: `wino thread list --json` prints an array of threads as its last line.
     const listed = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as Array<{
       threadId: string;
     }>;
+
     assert.deepStrictEqual(
       listed.map((entry) => entry.threadId),
       ["root", "delegated"],
@@ -160,9 +175,11 @@ it.effect(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const root = yield* fs
         .makeTempDirectoryScoped({ prefix: "t3-thread-project-path-" })
         .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+
       const home = path.join(root, "home");
       const cwd = path.join(root, "current");
       const workspaceRoot = path.join(home, "My Project");
@@ -172,6 +189,7 @@ it.effect(
       yield* fs.makeDirectory(nestedRoot, { recursive: true });
       yield* fs.makeDirectory(cwd);
       yield* Effect.promise(() => NodeFSP.symlink(workspaceRoot, aliasRoot, "junction"));
+
       const projects = [
         { id: ProjectId.make("current-project"), title: "Current", workspaceRoot: cwd },
         { id: ProjectId.make("home-project"), title: "Home", workspaceRoot: home },
@@ -190,6 +208,7 @@ it.effect(
         },
         { id: ProjectId.make("~/literal-id"), title: "Exact id", workspaceRoot: cwd },
       ];
+
       yield* persistServerRuntimeState({
         path: path.join(baseDir, "userdata", "server-runtime.json"),
         state: yield* makePersistedServerRuntimeState({
@@ -197,6 +216,7 @@ it.effect(
           port: 3_773,
         }),
       });
+
       using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
         Effect.succeed({
           call: (tool, args) => {
@@ -267,15 +287,18 @@ it.effect("does not sign in to whatever took over a dead server's port", () =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-dead-server-" });
+
     const state = yield* makePersistedServerRuntimeState({
       config: { host: "127.0.0.1", devUrl: undefined },
       port: 3_773,
     });
+
     yield* persistServerRuntimeState({
       path: path.join(baseDir, "userdata", "server-runtime.json"),
       // Above Linux's PID ceiling, as in pair.test.ts: no process can hold it.
       state: { ...state, pid: 4_194_305 },
     });
+
     using session = vi
       .spyOn(McpBridge, "mcpToolSession")
       .mockReturnValue(Effect.die("no session should open"));
@@ -303,18 +326,23 @@ it.effect("does not sign in to whatever took over a dead server's port", () =>
 
 /** Answers each tool call with the next scripted response for that tool. */
 const scriptedTools = (script: Record<string, Array<unknown>>) => {
-  const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
-  const call = ((tool: string, args: unknown) => {
+  const calls: Array<{ readonly tool: string; readonly args: ToolArguments }> = [];
+
+  // SAFETY: each test scripts responses its tools' success schemas decode to.
+  const call = ((tool: string, args: ToolArguments) => {
     calls.push({ tool, args });
     const next = script[tool]?.shift();
+
     return next === undefined ? Effect.die(`unscripted ${tool} call`) : Effect.succeed(next);
   }) as ThreadTools["call"];
+
   return { tools: { call } satisfies ThreadTools, calls };
 };
 
 it.effect("--wait follows the sent run to its continuation's terminal status", () =>
   Effect.gen(function* () {
     const continuation = RunId.make("run-2");
+
     const { tools, calls } = scriptedTools({
       t3_thread_wait: [
         { threadId, runId, status: "running", timedOut: true },
@@ -353,6 +381,7 @@ const laterRunReads = (
 it.effect("--wait lasts until background work the agent waits on wakes it and that run ends", () =>
   Effect.gen(function* () {
     const wakeRun = RunId.make("run-2");
+
     const { tools, calls } = scriptedTools({
       t3_thread_wait: [
         { threadId, runId, status: "completed", timedOut: false },
@@ -394,6 +423,7 @@ it.effect(
     Effect.gen(function* () {
       const wakeRun = RunId.make("run-2");
       const ownOnly = { recentRuns: [{ runId, ordinal: 1, status: "completed" }] };
+
       const withWake = (status: string) => [
         {
           recentRuns: [
@@ -403,6 +433,7 @@ it.effect(
         },
         { thread: {}, items: [], nextPosition: null, hasMore: false },
       ];
+
       const { tools } = scriptedTools({
         t3_thread_wait: [
           { threadId, runId, status: "completed", timedOut: false },
@@ -448,6 +479,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const sentRun = RunId.make("run-2");
+
       const { tools } = scriptedTools({
         t3_thread_wait: [
           { threadId, runId, status: "completed", timedOut: false },
@@ -567,13 +599,19 @@ it.effect("--output-schema reads a ~/ path from the home directory", () =>
 const timelineTools = (types: ReadonlyArray<string>) => {
   const items = types.map((type, position) => ({ position, itemId: `item-${position}`, type }));
   const served: Array<number> = [];
-  const call = ((_tool: string, input: unknown) => {
+
+  // SAFETY: the timeline read answers with the page fields the CLI decodes.
+  const call = ((_tool: string, input: ToolArguments) => {
+    // SAFETY: the CLI pages the timeline with a limit and, after the first page, a position.
     const args = input as { readonly afterPosition?: number; readonly limit: number };
+
     const isMessage = (item: (typeof items)[number]) =>
       ["user_message", "assistant_message", "proposed_plan"].includes(item.type);
+
     if (args.afterPosition === undefined) {
       const page = items.filter(isMessage).slice(-args.limit);
       served.push(page.length);
+
       return Effect.succeed({
         thread: { itemCount: items.length },
         items: page,
@@ -581,17 +619,23 @@ const timelineTools = (types: ReadonlyArray<string>) => {
         hasMore: false,
       });
     }
+
     // Scanning one match past the page keeps reads of huge fixtures linear.
     const matching: typeof items = [];
+
     for (let position = args.afterPosition + 1; position < items.length; position++) {
       const item = items[position]!;
+
       if (isMessage(item)) {
         matching.push(item);
+
         if (matching.length > args.limit) break;
       }
     }
+
     const page = matching.slice(0, args.limit);
     served.push(page.length);
+
     return Effect.succeed({
       thread: { itemCount: items.length },
       items: page,
@@ -599,11 +643,13 @@ const timelineTools = (types: ReadonlyArray<string>) => {
       hasMore: matching.length > page.length,
     });
   }) as ThreadTools["call"];
+
   const latest = (count: number) =>
     items
       .filter((item) => item.type === "user_message" || item.type === "assistant_message")
       .slice(-count)
       .map((item) => item.itemId);
+
   return { tools: { call } satisfies ThreadTools, served, latest };
 };
 
@@ -621,21 +667,29 @@ it.effect("show retains pull request metadata when reading a later message windo
       watching: false,
       watchStartedAt: null,
     } as const;
-    const call = ((_tool: string, input: unknown) => {
+
+    // SAFETY: the timeline read answers with the page fields the CLI decodes.
+    const call = ((_tool: string, input: ToolArguments) => {
+      // SAFETY: the CLI pages the timeline with a limit and, after the first page, a position.
       const args = input as { afterPosition?: number; limit: number };
       const first = args.afterPosition === undefined && args.limit === 1;
+
       return Effect.succeed({
-        thread: {
-          itemCount: 200,
-          status: first ? "running" : "completed",
-          pullRequestCount: 1,
-          ...(first ? { pullRequests: [link], openPullRequestCount: 1 } : {}),
-        },
+        thread: first
+          ? {
+              itemCount: 200,
+              status: first ? "running" : "completed",
+              pullRequestCount: 1,
+              pullRequests: [link],
+              openPullRequestCount: 1,
+            }
+          : { itemCount: 200, status: first ? "running" : "completed", pullRequestCount: 1 },
         items: first ? [] : [{ position: 199, itemId: "message", type: "assistant_message" }],
         nextPosition: 199,
         hasMore: false,
       });
     }) as ThreadTools["call"];
+
     const { thread } = yield* readLatestMessages({ call }, threadId, 1);
     assert.strictEqual(thread.status, "completed");
     assert.deepStrictEqual(thread.pullRequests, [link]);
@@ -700,6 +754,7 @@ it.effect("show rejects a negative --messages before reaching the server", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-show-messages-" });
+
     const show = (messages: string) =>
       Command.runWith(threadCommand, { version: "0.0.0" })([
         "show",
@@ -711,13 +766,17 @@ it.effect("show rejects a negative --messages before reaching the server", () =>
       ]).pipe(Effect.flip);
 
     const error = yield* show("-1");
-    if (!CliError.isCliError(error) || error._tag !== "ShowHelp") {
+
+    if (!CliError.isCliError(error) || !Predicate.isTagged(error, "ShowHelp")) {
       assert.fail(`Expected ShowHelp, got ${String(error)}`);
     }
+
     const flagError = error.errors[0];
+
     if (flagError?._tag !== "InvalidValue") {
       assert.fail(`Expected InvalidValue, got ${String(flagError?._tag)}`);
     }
+
     assert.strictEqual(flagError.option, "messages");
     assert.strictEqual(flagError.value, "-1");
     // Zero is valid: it shows the thread's state with no messages.
@@ -747,6 +806,7 @@ it.effect("show gives the latest run's last error only when that run did not com
       nextPosition: null,
       hasMore: false,
     };
+
     const { tools, calls } = scriptedTools({ t3_thread_read: [page] });
 
     assert.strictEqual(
@@ -754,9 +814,11 @@ it.effect("show gives the latest run's last error only when that run did not com
       "Usage limit reached",
     );
     assert.deepInclude(calls[0]?.args, { view: "activity" });
+
     for (const status of ["completed", "running", "queued", "idle"] as const) {
       assert.isNull(yield* latestRunError(tools, { threadId, status, latestRunId: runId }), status);
     }
+
     assert.lengthOf(calls, 1);
   }),
 );
@@ -817,8 +879,10 @@ it.live("resolves a path inside a git worktree of the project's repository to th
       title: path.basename(workspaceRoot),
       workspaceRoot,
     });
+
     const sample = project("project-sample", repo);
     const featureProject = project("project-feature", feature);
+
     const resolveFrom = (
       projects: ReadonlyArray<ReturnType<typeof project>>,
       workingDirectory: string,

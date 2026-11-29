@@ -33,6 +33,7 @@ function malformedSource(count: number, overrides: Partial<UsageSource> = {}): U
 describe("usage source messages", () => {
   it("combines different skipped-record counts into one warning", () => {
     const codex = malformedSource(1);
+
     const claude = malformedSource(11, {
       fingerprint: { ...codex.fingerprint, provider: "claude", resolvedHomePath: "/demo/claude" },
     });
@@ -49,6 +50,7 @@ describe("usage source messages", () => {
     "combines hosts reporting $first and $second skipped records once per source",
     ({ first, second, total }) => {
       const source = malformedSource(first);
+
       const otherHost = malformedSource(second, {
         fingerprint: { ...source.fingerprint, hostId: "other-demo-host" },
       });
@@ -67,6 +69,7 @@ describe("usage source messages", () => {
 
   it("keeps different machines with the same hostname and home path distinct", () => {
     const source = malformedSource(1);
+
     const otherMachine = malformedSource(11, {
       fingerprint: { ...source.fingerprint, volumeId: "other-demo-volume" },
     });
@@ -94,6 +97,7 @@ describe("usage source messages", () => {
         physicalSourceId: "physical-claude-projects",
       },
     });
+
     const wsl = malformedSource(3, {
       fingerprint: {
         ...windows.fingerprint,
@@ -115,6 +119,7 @@ describe("usage source messages", () => {
 
     it("keeps sources distinct without a shared alias or with different providers", () => {
       const { physicalSourceId: _omitted, ...legacy } = wsl.fingerprint;
+
       for (const fingerprint of [
         legacy,
         { ...wsl.fingerprint, physicalSourceId: "other-directory" },
@@ -130,6 +135,7 @@ describe("usage source messages", () => {
   it("retains other diagnostics beside the combined warning", () => {
     const source = malformedSource(1);
     const readFailure = "2 transcript path(s) could not be read; usage may be incomplete.";
+
     const cursor = malformedSource(0, {
       fingerprint: { ...source.fingerprint, provider: "cursor" },
       status: "ok",
@@ -151,6 +157,7 @@ describe("usage source messages", () => {
 
   it("includes cached diagnostics when a transcript directory is missing", () => {
     const source = malformedSource(1);
+
     const missing = malformedSource(2, {
       fingerprint: { ...source.fingerprint, hostId: "other-demo-host" },
       status: "missing",
@@ -181,6 +188,7 @@ describe("usage source messages", () => {
 describe("hourly usage formatting", () => {
   it("keeps requested zones separate when formatting repeated calls", () => {
     const instant = "2026-08-11T12:37:00.000Z";
+
     for (const zone of ["UTC", "America/New_York", "Asia/Kathmandu", "UTC"]) {
       expect(formatHourShort(instant, zone)).toBe(
         new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric" }).format(
@@ -188,6 +196,7 @@ describe("hourly usage formatting", () => {
         ),
       );
     }
+
     expect(() => formatHourShort(instant, "Etc/Unknown")).toThrow(RangeError);
     expect(formatHourShort("invalid", "UTC")).toBe("invalid");
   });
@@ -205,9 +214,11 @@ describe("hourly usage formatting", () => {
 
   it("uses a 12-hour clock in locales that default to 24-hour", () => {
     const instant = "2026-11-24T18:03:00.000Z";
+
     for (const locale of ["fr", "de", "es"]) {
       expect(formatHourShort(instant, "UTC", true, locale)).not.toContain("18");
     }
+
     expect(formatDateTimeShort(instant, "UTC", true, "fr")).not.toContain("18");
     expect(formatHourShort(instant, "UTC", false, "es")).toBe("18:00");
   });
@@ -222,6 +233,7 @@ describe("hourly usage formatting", () => {
 
   it("degrades an unknown resolved zone to UTC instead of crashing", () => {
     const resolved = new Intl.DateTimeFormat().resolvedOptions();
+
     const resolvedOptions = vi
       .spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
       .mockReturnValue({ ...resolved, timeZone: "Etc/Unknown" });

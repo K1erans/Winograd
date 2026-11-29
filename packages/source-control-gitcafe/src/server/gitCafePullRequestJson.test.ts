@@ -14,6 +14,7 @@ const decodeDiff = Schema.decodeUnknownSync(GitCafePullRequestJson.GitCafeDiff);
 const decodeChecks = Schema.decodeUnknownSync(GitCafePullRequestJson.GitCafeChecks);
 
 const timestamp = "2026-09-12T12:00:00Z";
+
 const actor = {
   kind: "local",
   actorId: "act_one",
@@ -21,6 +22,7 @@ const actor = {
   displayName: null,
   avatarUrl: "/avatars/one",
 };
+
 const pull = {
   id: "pr_one",
   number: 7,
@@ -35,6 +37,7 @@ const pull = {
   updatedAt: timestamp,
   version: 1,
 };
+
 const detail = {
   ...pull,
   draft: false,
@@ -44,6 +47,7 @@ const detail = {
   sourceRepo: null,
   capabilities: { comment: true, review: true, merge: true, edit: true, moderate: true },
 };
+
 const lineComment = {
   author: actor,
   body: "Review",
@@ -54,6 +58,7 @@ const lineComment = {
   commitOid: "abcdef",
   resolvedAt: null,
 };
+
 const capabilities = (overrides: Record<string, boolean> = {}) => ({
   edit: false,
   hide: false,
@@ -63,20 +68,32 @@ const capabilities = (overrides: Record<string, boolean> = {}) => ({
   unresolve: false,
   ...overrides,
 });
+
 const noReviews = decodeReviews({ items: [], next: null });
 const noCommits = decodeCommits({ items: [], headOid: "abcdef", truncated: false, next: null });
+
 const activity = (
-  comments: ReadonlyArray<Record<string, unknown>>,
-  extra: { readonly reactions?: unknown; readonly host?: string } = {},
+  comments: ReadonlyArray<Schema.Json>,
+  extra: { readonly reactions?: Schema.Json; readonly host?: string } = {},
 ) =>
-  GitCafePullRequestJson.toActivity({
-    comments: decodeComments({ items: comments, next: null }),
-    reviews: noReviews,
-    commits: noCommits,
-    headOid: "abcdef",
-    host: extra.host ?? "git.cafe",
-    ...(extra.reactions === undefined ? {} : { reactions: decodeReactions(extra.reactions) }),
-  });
+  GitCafePullRequestJson.toActivity(
+    extra.reactions === undefined
+      ? {
+          comments: decodeComments({ items: comments, next: null }),
+          reviews: noReviews,
+          commits: noCommits,
+          headOid: "abcdef",
+          host: extra.host ?? "git.cafe",
+        }
+      : {
+          comments: decodeComments({ items: comments, next: null }),
+          reviews: noReviews,
+          commits: noCommits,
+          headOid: "abcdef",
+          host: extra.host ?? "git.cafe",
+          reactions: decodeReactions(extra.reactions),
+        },
+  );
 
 describe("toChangeRequest", () => {
   it("reads draft state, the repository host's URLs and absolute avatars", () => {
@@ -84,6 +101,7 @@ describe("toChangeRequest", () => {
       repository: "owner/repo",
       host: "staging.git.cafe",
     });
+
     assert.strictEqual(row.state, "open");
     assert.isTrue(row.isDraft);
     assert.strictEqual(row.url, "https://staging.git.cafe/owner/repo/pulls/7");
@@ -115,6 +133,7 @@ describe("toChangeRequest", () => {
       }),
       { repository: "owner/repo", host: "git.cafe" },
     );
+
     assert.strictEqual(row.author?.login, "remote-user");
     assert.deepStrictEqual(row.reviewRequestLogins, ["alice", "upstream", "linked-local"]);
   });
@@ -134,13 +153,19 @@ describe("toChangeRequest", () => {
         }),
         { repository: "owner/repo", host: "git.cafe" },
       );
+
     assert.isTrue(row("bot").author?.isBot);
     assert.isUndefined(row("user").author?.isBot);
   });
 });
 
 describe("toViewerPermissions", () => {
-  const permissions = (overrides: Record<string, unknown>) =>
+  type DetailOverrides = {
+    readonly lockedAt?: string | null;
+    readonly capabilities?: typeof detail.capabilities;
+  };
+
+  const permissions = (overrides: DetailOverrides) =>
     GitCafePullRequestJson.toViewerPermissions(decodePullDetail({ ...detail, ...overrides }));
 
   it("keeps a locked conversation's composer for moderators only", () => {
@@ -149,6 +174,7 @@ describe("toViewerPermissions", () => {
         lockedAt: timestamp,
         capabilities: { comment: true, review: false, merge: false, edit: false, moderate },
       });
+
     assert.isFalse(locked(false).comment);
     assert.isFalse(locked(false).resolve);
     assert.isTrue(locked(true).comment);
@@ -171,6 +197,7 @@ describe("toActivity", () => {
       headOid: "abcdef",
       host: "git.cafe",
     });
+
     assert.deepStrictEqual(result.reviewThreads.map((thread) => thread.id).toSorted(), [
       "thread-one",
       "thread-two",
@@ -183,6 +210,7 @@ describe("toActivity", () => {
       { ...lineComment, id: "root", threadId: "root", resolvedAt },
       { ...lineComment, id: "reply", threadId: "root", resolvedAt: null },
     ]);
+
     assert.strictEqual(result.reviewThreads.length, 1);
     assert.strictEqual(result.reviewThreads[0]?.isResolved, resolvedAt !== null);
     assert.strictEqual(result.reviewThreads[0]?.comments.length, 2);
@@ -204,6 +232,7 @@ describe("toActivity", () => {
       },
       { ...lineComment, id: "silent", threadId: "silent", path: null, line: null, side: null },
     ]);
+
     const canEdit = (id: string) => result.comments.find((comment) => comment.id === id)?.canEdit;
     assert.strictEqual(canEdit("root"), false);
     assert.strictEqual(canEdit("reply"), true);
@@ -259,12 +288,14 @@ describe("toActivity", () => {
         },
       },
     );
+
     const thumbsUp = {
       content: "thumbs-up",
       count: 3,
       actors: ["alice"],
       viewerHasReacted: true,
     } as const;
+
     assert.deepStrictEqual(result.reactions, [
       { content: "rocket", count: 1, actors: ["alice"], viewerHasReacted: false },
     ]);
@@ -314,11 +345,14 @@ describe("toStack", () => {
         ],
       },
     });
+
     assert.isNotNull(stack);
+
     const result = GitCafePullRequestJson.toStack(stack!, {
       repository: "owner/repo",
       host: "staging.git.cafe",
     });
+
     assert.strictEqual(result.url, "https://staging.git.cafe/owner/repo/stacks/3");
     assert.strictEqual(result.base, "main");
     assert.deepStrictEqual(result.layers, [
@@ -356,6 +390,7 @@ describe("toDiff", () => {
         ],
       }),
     );
+
     assert.isTrue(patch.endsWith(`${origin}value\n\\ No newline at end of file\n`));
   });
 
@@ -386,6 +421,7 @@ describe("toDiff", () => {
         ],
       }),
     );
+
     assert.strictEqual(patch.split("\\ No newline at end of file").length - 1, 1);
   });
 
@@ -415,6 +451,7 @@ describe("toDiff", () => {
         ],
       }),
     );
+
     assert.include(patch, changed ? "similarity index 0%\n" : "similarity index 100%\n");
     assert.include(patch, "rename from before.ts\nrename to after.ts\n");
   });
@@ -445,6 +482,7 @@ describe("toDiff", () => {
       ],
       truncated: false,
     });
+
     assert.include(GitCafePullRequestJson.toDiff(diff).patch, "@@ -1,1 +1,1 @@\n-old\n+new\n");
   });
 
@@ -453,6 +491,7 @@ describe("toDiff", () => {
       items: [{ path: "large.ts", oldPath: null, status: "modified", tooLarge: true, hunks: [] }],
       truncated: false,
     });
+
     const result = GitCafePullRequestJson.toDiff(diff);
     assert.isTrue(result.truncated);
     assert.deepStrictEqual(result.omittedFileStats, [
@@ -475,6 +514,7 @@ describe("toDiff", () => {
         truncated: false,
       }),
     );
+
     assert.include(patch, "rename from old image.png");
     assert.include(patch, "Binary files a/old image.png and b/new image.png differ");
   });
@@ -486,6 +526,7 @@ describe("toDiff", () => {
         truncated: false,
       }),
     );
+
     assert.include(patch, 'diff --git "a/two\\nlines\\tname.ts" "b/two\\nlines\\tname.ts"');
     assert.notInclude(patch, "two\nlines");
   });
@@ -504,6 +545,7 @@ describe("toChecks", () => {
       summary: null,
       detailsUrl: null,
     });
+
     const checks = GitCafePullRequestJson.toChecks(
       decodeChecks({
         items: [
@@ -517,6 +559,7 @@ describe("toChecks", () => {
         next: null,
       }),
     );
+
     assert.deepStrictEqual(
       checks.map((item) => [item.name, item.status]),
       [
@@ -541,10 +584,12 @@ describe("toChecks", () => {
       summary: null,
       detailsUrl: null,
     });
+
     const statusOf = (items: ReadonlyArray<ReturnType<typeof run>>) =>
       GitCafePullRequestJson.toChecks(decodeChecks({ items, next: null })).map(
         (check) => check.status,
       );
+
     assert.deepStrictEqual(statusOf([run("99", "failure"), run("100", "success")]), ["success"]);
     assert.deepStrictEqual(statusOf([run("101", "failure"), run("100", "success")]), ["failure"]);
     // Another app's run of the same name is a separate check, not a re-run.

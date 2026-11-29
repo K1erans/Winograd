@@ -206,6 +206,7 @@ describe("ACP Registry probe", () => {
   it("preserves grouped model values and advertises reasoning choices", () => {
     const codexModel = '["codex","gpt-6.1-sol"]';
     const goModel = '["opencode-go","deepseek-v4.1-flash"]';
+
     const result = acpRegistryProbeResult(instanceId, {
       sessionId: "probe-session",
       initializeResult: { protocolVersion: 1 },
@@ -280,6 +281,7 @@ describe("ACP Registry probe", () => {
         modelId: `model-${index}`,
         name: `Model ${index}`,
       }));
+
       const result = acpRegistryProbeResult(instanceId, {
         sessionId: "probe-session",
         initializeResult: { protocolVersion: 1 },
@@ -389,6 +391,7 @@ describe("ACP Registry probe", () => {
           },
         }),
     });
+
     const input = {
       instanceId,
       settings: decodeSettings({ agentId: "mock-agent" }),
@@ -424,6 +427,7 @@ describe("ACP Registry probe", () => {
         const fs = yield* FileSystem.FileSystem;
         const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-probe-delete-" });
         const requestLogPath = NodePath.join(directory, "requests.ndjson");
+
         const catalog = AcpRegistrySupport.AcpRegistryCatalog.of({
           search: () => Effect.die("unused search"),
           prepare: () => Effect.die("unused prepare"),
@@ -444,12 +448,19 @@ describe("ACP Registry probe", () => {
               spawn: {
                 command: "node",
                 args: [mockAgentPath],
-                env: {
-                  ...process.env,
-                  T3_ACP_V2_MANAGEMENT: "1",
-                  T3_ACP_REQUEST_LOG_PATH: requestLogPath,
-                  ...(deleteOutcome === "fails" ? { T3_ACP_FAIL_DELETE_SESSION: "1" } : {}),
-                },
+                env:
+                  deleteOutcome === "fails"
+                    ? {
+                        ...process.env,
+                        T3_ACP_V2_MANAGEMENT: "1",
+                        T3_ACP_REQUEST_LOG_PATH: requestLogPath,
+                        T3_ACP_FAIL_DELETE_SESSION: "1",
+                      }
+                    : {
+                        ...process.env,
+                        T3_ACP_V2_MANAGEMENT: "1",
+                        T3_ACP_REQUEST_LOG_PATH: requestLogPath,
+                      },
               },
             }),
         });
@@ -460,6 +471,7 @@ describe("ACP Registry probe", () => {
           cwd: process.cwd(),
           environment: process.env,
         }).pipe(Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog));
+
         expect(result.probe.ready).toBe(true);
         expect(result.probe.sessionManagement.canDelete).toBe(true);
 
@@ -467,6 +479,7 @@ describe("ACP Registry probe", () => {
           .split("\n")
           .filter((line) => line.length > 0)
           .map((line) => JSON.parse(line));
+
         expect(requests.filter((request) => request.method === "session/delete")).toEqual([
           expect.objectContaining({ params: { sessionId: "mock-session-1" } }),
         ]);
@@ -495,6 +508,7 @@ await import(pathToFileURL(agentPath).href);
       const userPatch = NodePath.join(directory, "user-patch.json");
       yield* fs.writeFileString(userPatch, "[]");
       const commandArgs = ["--profile", "acp", "--patch", userPatch];
+
       const catalog = AcpRegistrySupport.AcpRegistryCatalog.of({
         search: () => Effect.die("unused search"),
         prepare: () => Effect.die("unused prepare"),
@@ -511,12 +525,14 @@ await import(pathToFileURL(agentPath).href);
             },
           }),
       });
+
       const result = yield* probeAcpRegistryConfiguration({
         instanceId,
         settings: decodeSettings({ source: "local", commandPath: "dsh", commandArgs }),
         cwd: directory,
         environment: process.env,
       }).pipe(Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog));
+
       expect(result.probe.ready).toBe(true);
       expect(result.probe.models.length).toBeGreaterThan(0);
 
@@ -548,6 +564,7 @@ await import(pathToFileURL(agentPath).href);
         const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-title-" });
         const requestLogPath = NodePath.join(directory, "requests.ndjson");
         let failResolution = false;
+
         const catalog = AcpRegistrySupport.AcpRegistryCatalog.of({
           search: () => Effect.die("unused search"),
           prepare: () => Effect.die("unused prepare"),
@@ -579,6 +596,7 @@ await import(pathToFileURL(agentPath).href);
                   },
                 }),
         });
+
         const textGeneration = yield* makeAcpRegistryTextGeneration({
           instanceId,
           settings: decodeSettings({ agentId: "mock-agent", customModels }),
@@ -593,6 +611,7 @@ await import(pathToFileURL(agentPath).href);
 
         expect(result.title).toBe("Migrate Sessions to Postgres");
         failResolution = true;
+
         const failure = yield* textGeneration
           .generateThreadTitle({
             cwd: process.cwd(),
@@ -600,14 +619,17 @@ await import(pathToFileURL(agentPath).href);
             modelSelection: { instanceId, model: "default" },
           })
           .pipe(Effect.result);
+
+        expect(failure).toHaveProperty("_tag", "Failure");
         expect(failure).toMatchObject({
-          _tag: "Failure",
           failure: { detail: "The ACP text generation request failed." },
         });
+
         const requests = (yield* fs.readFileString(requestLogPath))
           .split("\n")
           .filter((line) => line.length > 0)
           .map((line) => JSON.parse(line));
+
         expect(
           requests.filter((request) => request.method === "session/set_config_option"),
         ).toHaveLength(writes);
@@ -624,10 +646,12 @@ await import(pathToFileURL(agentPath).href);
     const advertised = normalizeAcpRegistryAuthMethods([
       { id: "grok-login", name: "Log in with Grok" },
     ]);
+
     const cause = new EffectAcpErrors.AcpRequestError({
       code: -32000,
       errorMessage: "login required",
     });
+
     const authFailure = acpRegistryProbeFailure(cause, advertised);
     expect(authFailure.reason).toBe("authentication_failed");
     expect(authFailure.message).toBe("The ACP agent could not complete authentication.");
@@ -648,10 +672,12 @@ await import(pathToFileURL(agentPath).href);
         }),
       ).reason,
     ).toBe("authentication_failed");
+
     const genericCause = new EffectAcpErrors.AcpTransportError({
       detail: "connection closed",
       cause: "closed",
     });
+
     const genericFailure = acpRegistryProbeFailure(genericCause);
     expect(genericFailure.reason).toBe("probe_failed");
     expect(genericFailure.message).toBe("The ACP agent could not create a test session.");

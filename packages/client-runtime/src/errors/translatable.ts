@@ -1,16 +1,18 @@
 import { decodeMsg, decodeOptions, mFallback } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 import * as Schema from "effect/Schema";
+import { Predicate } from "effect";
 
 /**
  * One or more `msg()` sentences shown together, joined by a space. Errors carry it beside
  * their English `message` so logs and English comparisons keep working.
  */
 export type MarkedText = ReadonlyArray<string>;
+
 export const MarkedText = Schema.Array(Schema.String);
 
 function englishSentence(marked: string): string {
-  return typeof decodeOptions(marked)?.$_source === "string" ? decodeMsg(marked) : marked;
+  return Predicate.isString(decodeOptions(marked)?.$_source) ? decodeMsg(marked) : marked;
 }
 
 export function markedTextEnglish(text: MarkedText): string {
@@ -22,25 +24,30 @@ export function resolveMarkedText(text: MarkedText, resolve: MFunctionType = mFa
 }
 
 /** `detail` in English plus the marked text, for errors whose `message` reads `detail`. */
-export function translatableDetail(...text: MarkedText): {
+interface TranslatableDetail {
   readonly detail: string;
   readonly i18nMessage: MarkedText;
-} {
+}
+
+export function translatableDetail(...text: MarkedText): TranslatableDetail {
   return { detail: markedTextEnglish(text), i18nMessage: text };
 }
 
 /** `message` in English plus the marked text. */
-export function translatableMessage(...text: MarkedText): {
+interface TranslatableMessage {
   readonly message: string;
   readonly i18nMessage: MarkedText;
-} {
+}
+
+export function translatableMessage(...text: MarkedText): TranslatableMessage {
   return { message: markedTextEnglish(text), i18nMessage: text };
 }
 
-export function errorI18nMessage(error: unknown): MarkedText | undefined {
-  if (typeof error !== "object" || error === null || !("i18nMessage" in error)) return undefined;
-  const text = error.i18nMessage;
-  return Array.isArray(text) && text.every((sentence) => typeof sentence === "string")
+export function errorI18nMessage(cause: unknown): MarkedText | undefined {
+  if (!Predicate.isObjectOrArray(cause) || !("i18nMessage" in cause)) return undefined;
+  const text = cause.i18nMessage;
+
+  return Array.isArray(text) && text.every((sentence) => Predicate.isString(sentence))
     ? text
     : undefined;
 }
@@ -50,14 +57,17 @@ export function errorI18nMessage(error: unknown): MarkedText | undefined {
  * otherwise its non-empty `message`, otherwise null.
  */
 export function errorDisplayMessage(
-  error: unknown,
+  cause: unknown,
   resolve: MFunctionType = mFallback,
 ): string | null {
-  const text = errorI18nMessage(error);
+  const text = errorI18nMessage(cause);
+
   if (text !== undefined) return resolveMarkedText(text, resolve);
-  if (typeof error !== "object" || error === null || !("message" in error)) return null;
-  return typeof error.message === "string" && error.message.trim().length > 0
-    ? error.message
+
+  if (!Predicate.isObjectOrArray(cause) || !("message" in cause)) return null;
+
+  return Predicate.isString(cause.message) && cause.message.trim().length > 0
+    ? cause.message
     : null;
 }
 
@@ -66,12 +76,13 @@ export function errorDisplayMessage(
  * marked text, and null for anything that is not an `Error`.
  */
 export function thrownErrorMessage(
-  error: unknown,
+  cause: unknown,
   resolve: MFunctionType = mFallback,
 ): string | null {
-  if (!(error instanceof Error)) return null;
-  const text = errorI18nMessage(error);
-  return text === undefined ? error.message : resolveMarkedText(text, resolve);
+  if (!(cause instanceof Error)) return null;
+  const text = errorI18nMessage(cause);
+
+  return text === undefined ? cause.message : resolveMarkedText(text, resolve);
 }
 
 /** Carries another error's message, and its marked text when it has one, into `detail`. */
@@ -80,6 +91,7 @@ export function detailFromError(error: { readonly message: string }): {
   readonly i18nMessage?: MarkedText;
 } {
   const text = errorI18nMessage(error);
+
   return text === undefined
     ? { detail: error.message }
     : { detail: error.message, i18nMessage: text };
@@ -91,6 +103,7 @@ export function messageFromError(error: { readonly message: string }): {
   readonly i18nMessage?: MarkedText;
 } {
   const text = errorI18nMessage(error);
+
   return text === undefined
     ? { message: error.message }
     : { message: error.message, i18nMessage: text };

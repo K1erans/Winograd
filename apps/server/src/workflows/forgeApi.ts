@@ -37,6 +37,7 @@ export const issues = {
       "sort",
       "limit",
     ]);
+
     return forge((all) => all.issues.list(query));
   },
   read: (issue: IssueAddress) => forge((all) => all.issues.read(issue)),
@@ -46,6 +47,7 @@ export const issues = {
     forge((all) => all.issues.setState(issue, state)),
   create: (input: Parameters<WorkflowForge["Service"]["issues"]["create"]>[0]) => {
     checkOptions("issues.create", input, ["project", "title", "body", "labels", "assignees"]);
+
     return forge((all) => all.issues.create(input));
   },
 };
@@ -59,6 +61,7 @@ export const pullRequests = {
   opened: pullRequestsOpened,
   list: (query: Parameters<WorkflowForge["Service"]["pullRequests"]["list"]>[0]) => {
     checkOptions("pullRequests.list", query, ["project", "state", "query", "limit"]);
+
     return forge((all) => all.pullRequests.list(query));
   },
   read: (pullRequest: PullRequestAddress) => forge((all) => all.pullRequests.read(pullRequest)),
@@ -71,6 +74,7 @@ export const pullRequests = {
     options?: Parameters<WorkflowForge["Service"]["pullRequests"]["act"]>[2],
   ) => {
     checkOptions("pullRequests.act", options, ["mergeMethod"]);
+
     return forge((all) => all.pullRequests.act(pullRequest, action, options));
   },
   /**
@@ -85,6 +89,7 @@ export const pullRequests = {
     options: { readonly until: PullRequestUntil; readonly timeout?: Duration.Input },
   ): Effect.Effect<Option.Option<PullRequestStanding>, never, InRun> => {
     checkOptions(`pullRequests.wait("${name}")`, options, ["until", "timeout"]);
+
     return Effect.orDie(
       waitAs("wait", name, {
         returns: PullRequestStanding,

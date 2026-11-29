@@ -23,6 +23,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
 import { createEnvironmentCommand } from "./runtime.ts";
+import { Predicate } from "effect";
 
 const MINT_TIMEOUT_MS = 8_000;
 const PEER_PAIRING_CODE_LABEL = "Winograd link";
@@ -48,9 +49,11 @@ const mintPairingCredential = Effect.fn("clientRuntime.state.mintPairingCredenti
   payload: AuthCreatePairingCredentialInput,
 ): Effect.fn.Return<AuthPairingCredentialResult, PeerPairingCodeError, HttpClient.HttpClient> {
   const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+
   const remoteAuthorization = yield* Effect.serviceOption(
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
   );
+
   const minted = yield* executeAuthenticatedEnvironmentHttpRequest({
     prepared,
     signer,
@@ -65,14 +68,15 @@ const mintPairingCredential = Effect.fn("clientRuntime.state.mintPairingCredenti
       (cause) =>
         new PeerPairingCodeError({
           reason:
-            cause._tag === "EnvironmentScopeRequiredError" ||
-            cause._tag === "EnvironmentOperationForbiddenError"
+            Predicate.isTagged(cause, "EnvironmentScopeRequiredError") ||
+            Predicate.isTagged(cause, "EnvironmentOperationForbiddenError")
               ? "not_allowed"
               : "unavailable",
           cause,
         }),
     ),
   );
+
   return minted;
 });
 
@@ -80,12 +84,14 @@ const mintPairingCredential = Effect.fn("clientRuntime.state.mintPairingCredenti
 const mintOnEnvironment = Effect.fnUntraced(function* (payload: AuthCreatePairingCredentialInput) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+
   if (Option.isNone(prepared)) {
     return yield* new PeerPairingCodeError({
       reason: "unavailable",
       cause: "The environment is not connected.",
     });
   }
+
   if (
     payload.purpose === "peer-link" &&
     prepared.value.descriptor?.capabilities.peerLinkPairingCodes !== true
@@ -95,6 +101,7 @@ const mintOnEnvironment = Effect.fnUntraced(function* (payload: AuthCreatePairin
       cause: "The environment does not support peer-link pairing codes.",
     });
   }
+
   return yield* mintPairingCredential(prepared.value, payload);
 });
 

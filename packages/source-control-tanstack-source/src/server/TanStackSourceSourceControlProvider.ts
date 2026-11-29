@@ -19,6 +19,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -30,6 +31,7 @@ import * as Hosts from "./tanStackSourceHosts.ts";
 import * as Json from "./tanStackSourceJson.ts";
 
 const HOST = TanStackSource.TANSTACK_SOURCE_HOST;
+
 /** Pull requests from one branch name, across forks, read in full when looking one up. */
 const MAX_BRANCH_MATCHES = 20;
 const LABEL = "TanStack Source";
@@ -43,6 +45,7 @@ export function effectiveAccount(
   choice: string | undefined,
 ) {
   const usable = accounts.filter((entry) => entry.host === HOST && entry.authenticated);
+
   return (
     usable.find((entry) => entry.environmentVariable !== null) ??
     (choice === undefined ? undefined : usable.find((entry) => entry.account === choice)) ??
@@ -53,19 +56,29 @@ export function effectiveAccount(
 
 const decodeUser = Schema.decodeEffect(Schema.fromJsonString(Json.SourceUser));
 
+type DiscoveryAuthAccount = NonNullable<SourceControlProviderAuth["accounts"]>[number];
+
 const authAccounts = (accounts: ReturnType<typeof parseTanStackSourceAuthStatus>) =>
-  accounts
-    .filter((entry) => entry.account !== "")
-    .map((entry) => ({
+  accounts.flatMap((entry): ReadonlyArray<DiscoveryAuthAccount> => {
+    if (entry.account === "") return [];
+
+    let account: DiscoveryAuthAccount = {
       host: entry.host,
       account: entry.account,
       active: entry.active,
       authenticated: entry.authenticated,
-      ...(entry.error === null ? {} : { error: entry.error }),
-      ...(entry.environmentVariable === null
-        ? {}
-        : { environmentVariable: entry.environmentVariable }),
-    }));
+    };
+
+    if (entry.error !== null) {
+      account = { ...account, error: entry.error };
+    }
+
+    if (entry.environmentVariable !== null) {
+      account = { ...account, environmentVariable: entry.environmentVariable };
+    }
+
+    return [account];
+  });
 
 /**
  * `src` has no version flag, so its sign-in status is the only probe. A saved token or SRC_TOKEN
@@ -99,10 +112,12 @@ export const makeDiscovery = Effect.gen(function* () {
     const current = yield* sourceControlHost.settings
       .getWithSecrets(TanStackSource.definition.kind)
       .pipe(Effect.orElseSucceed(() => undefined));
+
     const settings = readSourceControlHostSettings(
       TanStackSource.settings,
       current?.sourceControlHosts[TanStackSource.definition.kind],
     );
+
     // An absent src is never spawned; a saved token or SRC_TOKEN still answers through the API.
     const status = (yield* isExecutableOnPath("src"))
       ? yield* sourceControlHost.process
@@ -119,12 +134,15 @@ export const makeDiscovery = Effect.gen(function* () {
           })
           .pipe(Effect.result)
       : undefined;
+
     const installed =
       status !== undefined && (Result.isSuccess(status) || !isMissingExecutable(status.failure));
+
     const accounts =
       status !== undefined && Result.isSuccess(status)
         ? parseTanStackSourceAuthStatus(`${status.success.stdout}\n${status.success.stderr}`)
         : [];
+
     const item = (fields: {
       readonly auth: SourceControlProviderAuth;
       readonly available: boolean;
@@ -153,6 +171,7 @@ export const makeDiscovery = Effect.gen(function* () {
     const saved = yield* Effect.result(
       requireSettingsSecretLiteral(settings.tokens[HOST], current?.secretProviders ?? {}),
     );
+
     if (Result.isFailure(saved))
       return item({
         available: true,
@@ -164,9 +183,11 @@ export const makeDiscovery = Effect.gen(function* () {
       });
     const savedToken = saved.success.trim() !== "";
     const envToken = TanStackSourceCredentials.environmentToken(HOST, environment) !== null;
+
     if (savedToken || envToken) {
       const tokenSource = savedToken ? "the token saved in Settings" : "SRC_TOKEN";
       const answer = yield* viewer;
+
       return item({
         available: true,
         auth: Result.isSuccess(answer)
@@ -200,12 +221,14 @@ export const makeDiscovery = Effect.gen(function* () {
         auth: providerAuth({ status: "unknown", detail: INSTALL_HINT }),
       });
     const chosen = effectiveAccount(accounts, settings.hosts[HOST]?.account);
+
     if (chosen !== undefined)
       return item({
         available: true,
         auth: providerAuth({ status: "authenticated", host: HOST, account: chosen.account }),
       });
     const failed = accounts.find((entry) => entry.host === HOST);
+
     return item({
       available: true,
       auth: providerAuth({
@@ -241,6 +264,7 @@ interface Target {
 
 const cloneUrls = (target: Target, cloneUrl?: string) => {
   const url = cloneUrl ?? `${Hosts.webRepositoryUrl(target.host, target.repository)}.git`;
+
   // Source serves git over HTTPS only.
   return { nameWithOwner: target.repository, url, sshUrl: url };
 };
@@ -251,13 +275,12 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
 
   const error = (operation: string, cwd: string, detail: string, cause?: unknown) =>
-    new SourceControlProviderError({
-      provider: TanStackSource.definition.kind,
-      operation,
-      cwd,
-      detail,
-      ...(cause === undefined ? {} : { cause }),
-    });
+    new SourceControlProviderError(
+      cause === undefined
+        ? { provider: TanStackSource.definition.kind, operation, cwd, detail }
+        : { provider: TanStackSource.definition.kind, operation, cwd, detail, cause },
+    );
+
   const read = <S extends Schema.Codec<unknown, unknown, never, never>>(
     operation: string,
     cwd: string,
@@ -285,16 +308,21 @@ export const make = Effect.gen(function* () {
   ) {
     const named =
       input.repository === undefined ? null : Hosts.parseTanStackSourceRemote(input.repository);
+
     if (named) return named;
+
     if (input.repository !== undefined) {
       const repository = Hosts.tanStackSourceRepositoryPath(input.repository);
+
       if (repository !== null) return { host: HOST, repository } satisfies Target;
+
       return yield* error(
         operation,
         input.cwd,
         "A TanStack Source repository is named owner/name or by its source.tanstack.com URL.",
       );
     }
+
     const remoteUrl =
       input.context?.remoteUrl ??
       (yield* host.git.resolvePrimaryRemoteName(input.cwd).pipe(
@@ -303,35 +331,49 @@ export const make = Effect.gen(function* () {
           error(operation, input.cwd, "Could not read the TanStack Source remote.", cause),
         ),
       ));
+
     const remote = remoteUrl ? Hosts.parseTanStackSourceRemote(remoteUrl) : null;
+
     if (remote) return remote;
+
     return yield* error(operation, input.cwd, "No TanStack Source repository remote was found.");
   });
 
   const toChangeRequest = (target: Target, pull: Json.SourcePullDetail): ChangeRequest => {
     const headRepository = pull.headRepo ?? target.repository;
     const headBranch = Json.headBranchName(pull.head);
+
     // A pull request synced from a GitHub fork names its head only by its pull ref.
     const crossRepository =
       headRepository.toLowerCase() !== target.repository.toLowerCase() ||
       headBranch.startsWith("refs/");
+
     const updatedAt = pull.mergedAt ?? pull.createdAt;
-    return {
+
+    let changeRequest: ChangeRequest = {
       provider: TanStackSource.definition.kind,
       number: pull.number,
       title: pull.title,
       url: Json.pullUrl(target.host, target.repository, pull.number),
       baseRefName: pull.base,
       headRefName: headBranch,
-      ...(pull.headSha ? { headSha: pull.headSha } : {}),
       state: pull.state,
-      ...(pull.draft ? { isDraft: true } : {}),
       mergedAt: pull.mergedAt === null ? null : Json.iso(pull.mergedAt),
       updatedAt: Option.some(DateTime.makeUnsafe(updatedAt)),
       isCrossRepository: crossRepository,
       headRepositoryNameWithOwner: headRepository,
       headRepositoryOwnerLogin: headRepository.split("/")[0] ?? null,
     };
+
+    if (pull.headSha) {
+      changeRequest = { ...changeRequest, headSha: pull.headSha };
+    }
+
+    if (pull.draft) {
+      changeRequest = { ...changeRequest, isDraft: true };
+    }
+
+    return changeRequest;
   };
 
   const readPull = (operation: string, cwd: string, target: Target, number: number) =>
@@ -348,16 +390,20 @@ export const make = Effect.gen(function* () {
     readonly reference: string;
   }) {
     const link = TanStackSource.parsePullRequestUrl(input.reference.trim());
+
     const target: Target = link
       ? { host: HOST, repository: link.repository }
       : yield* resolveTarget("getChangeRequest", input);
+
     const number = link ? link.number : Number(/^#?([1-9]\d*)$/u.exec(input.reference.trim())?.[1]);
+
     if (!Number.isSafeInteger(number) || number < 1)
       return yield* error(
         "getChangeRequest",
         input.cwd,
         "A TanStack Source pull request is a number or a source.tanstack.com pull request URL.",
       );
+
     return yield* readPull("getChangeRequest", input.cwd, target, number);
   });
 
@@ -372,23 +418,28 @@ export const make = Effect.gen(function* () {
         const branch = SourceControlProvider.sourceBranch(input);
         const limit = input.limit ?? 20;
         const query = new URLSearchParams({ head: branch });
+
         if (input.state !== "all") query.set("state", input.state);
+
         const page = yield* read(
           "listChangeRequests",
           input.cwd,
           { host: target.host, path: `/repos/${target.repository}/pulls?${query}` },
           Json.SourcePulls,
         );
+
         // List rows name neither the base nor the head's repository, so matches are read in full
         // and the limit counts only those whose head is the one asked for.
         const matches = page.items
           .filter((pull) => Json.headBranchName(pull.head) === branch)
           .slice(0, MAX_BRANCH_MATCHES);
+
         const details = yield* Effect.forEach(
           matches,
           (pull) => readPull("listChangeRequests", input.cwd, target, pull.number),
           { concurrency: 4 },
         );
+
         const owned = details.filter(
           (detail) =>
             (!source?.repository ||
@@ -397,6 +448,7 @@ export const make = Effect.gen(function* () {
             (!source?.owner ||
               detail.headRepositoryOwnerLogin?.toLowerCase() === source.owner.toLowerCase()),
         );
+
         return owned.slice(0, limit);
       },
     ),
@@ -405,21 +457,27 @@ export const make = Effect.gen(function* () {
       "TanStackSourceSourceControlProvider.privateChangeRequestRemote",
     )(function* (input) {
       const target = yield* resolveTarget("privateChangeRequestRemote", input);
+
       const companion = yield* read(
         "privateChangeRequestRemote",
         input.cwd,
         { host: target.host, method: "POST", path: `/repos/${target.repository}/private-remote` },
         Repository,
       );
+
       return { url: companion.cloneUrl, repository: `${companion.owner}/${companion.name}` };
     }),
     createChangeRequest: Effect.fn("TanStackSourceSourceControlProvider.createChangeRequest")(
       function* (input) {
-        const target = yield* resolveTarget("createChangeRequest", {
-          ...input,
-          ...(input.target?.repository ? { repository: input.target.repository } : {}),
-        });
+        const target = yield* resolveTarget(
+          "createChangeRequest",
+          input.target?.repository
+            ? { ...input, repository: input.target.repository }
+            : { ...input },
+        );
+
         const source = SourceControlProvider.sourceControlRefFromInput(input);
+
         if (
           (source?.repository &&
             source.repository.toLowerCase() !== target.repository.toLowerCase()) ||
@@ -431,6 +489,7 @@ export const make = Effect.gen(function* () {
             input.cwd,
             "TanStack Source opens pull requests from a branch of the same repository. Push the branch there first.",
           );
+
         const body = yield* fileSystem
           .readFileString(input.bodyFile)
           .pipe(
@@ -443,20 +502,35 @@ export const make = Effect.gen(function* () {
               ),
             ),
           );
+
+        interface CreatePullBody {
+          readonly title: string;
+          readonly head: string;
+          readonly base: string;
+          body?: string;
+          draft?: boolean;
+          private?: boolean;
+        }
+
+        const payload: CreatePullBody = {
+          title: input.title,
+          head: SourceControlProvider.sourceBranch(input),
+          base: input.target?.refName ?? input.baseRefName,
+        };
+
+        if (body.trim().length > 0) payload.body = body;
+
+        if (input.draft === true) payload.draft = true;
+
+        if (input.private === true) payload.private = true;
+
         yield* api
           .request({
             host: target.host,
             operation: "createChangeRequest",
             method: "POST",
             path: `/repos/${target.repository}/pulls`,
-            body: {
-              title: input.title,
-              head: SourceControlProvider.sourceBranch(input),
-              base: input.target?.refName ?? input.baseRefName,
-              ...(body.trim().length === 0 ? {} : { body }),
-              ...(input.draft === true ? { draft: true } : {}),
-              ...(input.private === true ? { private: true } : {}),
-            },
+            body: payload,
           })
           .pipe(
             Effect.mapError((cause) =>
@@ -468,12 +542,14 @@ export const make = Effect.gen(function* () {
     getRepositoryCloneUrls: Effect.fn("TanStackSourceSourceControlProvider.getRepositoryCloneUrls")(
       function* (input) {
         const target = yield* resolveTarget("getRepositoryCloneUrls", input);
+
         const repository = yield* read(
           "getRepositoryCloneUrls",
           input.cwd,
           { host: target.host, path: `/repos/${target.repository}` },
           Repository,
         );
+
         return cloneUrls(
           { host: target.host, repository: `${repository.owner}/${repository.name}` },
           repository.cloneUrl,
@@ -484,6 +560,7 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const target = yield* resolveTarget("createRepository", input);
         const [owner, name] = target.repository.split("/");
+
         const created = yield* read(
           "createRepository",
           input.cwd,
@@ -495,6 +572,7 @@ export const make = Effect.gen(function* () {
           },
           Repository,
         );
+
         return cloneUrls(
           { host: target.host, repository: `${created.owner}/${created.name}` },
           created.cloneUrl,
@@ -504,12 +582,14 @@ export const make = Effect.gen(function* () {
     getDefaultBranch: Effect.fn("TanStackSourceSourceControlProvider.getDefaultBranch")(
       function* (input) {
         const target = yield* resolveTarget("getDefaultBranch", input);
+
         const repository = yield* read(
           "getDefaultBranch",
           input.cwd,
           { host: target.host, path: `/repos/${target.repository}` },
           Repository,
         );
+
         return repository.defaultBranch;
       },
     ),
@@ -518,12 +598,15 @@ export const make = Effect.gen(function* () {
     checkoutChangeRequest: Effect.fn("TanStackSourceSourceControlProvider.checkoutChangeRequest")(
       function* (input) {
         const pull = yield* getPull(input);
+
         const target = yield* resolveTarget("checkoutChangeRequest", input).pipe(
           Effect.orElseSucceed(() => null),
         );
+
         const pullRepository = Hosts.tanStackSourceRepositoryPath(
           new URL(pull.url).pathname.split("/pull/")[0] ?? "",
         );
+
         const git = host.git;
         yield* Effect.gen(function* () {
           const remoteName =
@@ -537,16 +620,20 @@ export const make = Effect.gen(function* () {
                   preferredName: "source",
                   url: `${Hosts.webRepositoryUrl(HOST, pullRepository ?? "")}.git`,
                 });
+
           const operation = "TanStackSourceSourceControlProvider.checkoutChangeRequest";
           const branches = yield* git.listLocalBranchNames(input.cwd);
+
           const companion =
             pullRepository !== null &&
             pull.headRepositoryNameWithOwner?.toLowerCase() ===
               `${pullRepository}.private`.toLowerCase()
               ? pull.headRepositoryNameWithOwner
               : null;
+
           if (!pull.isCrossRepository || companion !== null) {
             const localBranch = pull.headRefName;
+
             const remoteBranch = {
               cwd: input.cwd,
               remoteName:
@@ -559,9 +646,11 @@ export const make = Effect.gen(function* () {
                     }),
               remoteBranch: localBranch,
             };
+
             if (input.force !== true && !branches.includes(localBranch))
               yield* git.fetchRemoteBranch({ ...remoteBranch, localBranch });
             else yield* git.fetchRemoteTrackingBranch(remoteBranch);
+
             if (input.force === true)
               yield* git.execute({
                 operation,
@@ -577,6 +666,7 @@ export const make = Effect.gen(function* () {
                 ],
               });
             yield* git.setBranchUpstream({ ...remoteBranch, branch: localBranch });
+
             // Whatever push defaults say, this branch must not be published to the public remote.
             if (companion !== null)
               yield* git.writeConfigValue({
@@ -585,8 +675,10 @@ export const make = Effect.gen(function* () {
                 value: remoteBranch.remoteName,
               });
             yield* Effect.scoped(git.switchRef({ cwd: input.cwd, refName: localBranch }));
+
             return;
           }
+
           // A fork's head, or one synced from GitHub, is only reachable through its pull ref.
           const localBranch = `pr-${pull.number}`;
           const tracking = `refs/remotes/${remoteName}/pull/${pull.number}`;
@@ -601,10 +693,12 @@ export const make = Effect.gen(function* () {
           // or local commits, are never switched to, moved or lost.
           const ownerKey = `branch.${localBranch}.t3TanstackSourcePull`;
           const owner = `${pullRepository ?? ""}#${pull.number}`;
+
           if (exists && input.force !== true) {
             const recorded = yield* git
               .readConfigValue(input.cwd, ownerKey)
               .pipe(Effect.orElseSucceed(() => null));
+
             const behind =
               recorded === owner &&
               (yield* git
@@ -617,6 +711,7 @@ export const make = Effect.gen(function* () {
                   Effect.as(true),
                   Effect.orElseSucceed(() => false),
                 ));
+
             if (!behind)
               return yield* error(
                 "checkoutChangeRequest",
@@ -626,6 +721,7 @@ export const make = Effect.gen(function* () {
                   : `Local branch ${localBranch} was not made for pull request #${pull.number}. Rename it, or check out with force to replace it.`,
               );
           }
+
           if (exists)
             yield* git.execute({
               operation,
@@ -638,7 +734,7 @@ export const make = Effect.gen(function* () {
           yield* Effect.scoped(git.switchRef({ cwd: input.cwd, refName: localBranch }));
         }).pipe(
           Effect.mapError((cause) =>
-            cause._tag === "SourceControlProviderError"
+            Predicate.isTagged(cause, "SourceControlProviderError")
               ? cause
               : error(
                   "checkoutChangeRequest",

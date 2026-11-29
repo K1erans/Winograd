@@ -4,6 +4,7 @@ import { Fragment, useState, type ReactNode } from "react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
 import * as Cause from "effect/Cause";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import {
@@ -56,6 +57,7 @@ import {
   type SimlockTokenEntry,
 } from "./simlockDeviceHostsSettings.logic";
 import { useHostConnectionChecks } from "./useHostConnectionChecks";
+import { Predicate } from "effect";
 
 const deviceHostStatesAtom = environmentAtomList("web-device-host-states", (environmentId) =>
   deviceEnvironment.state({ environmentId, input: {} }),
@@ -63,6 +65,7 @@ const deviceHostStatesAtom = environmentAtomList("web-device-host-states", (envi
 
 const failureMessage = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause);
+
   return error instanceof Error
     ? (thrownErrorMessage(error, resolveNow) ?? error.message)
     : String(error);
@@ -125,18 +128,23 @@ function hostStatus(
 ): SourceStatus | undefined {
   if (!state) return { tone: "pending", label: resolve(msg("Loading")) };
   const status = state.hostStatuses[hostId];
+
   switch (status?.status) {
     case "ready": {
       const incomplete = incompleteListings(status);
+
       if (incomplete.length === 0) return undefined;
+
       const label =
         incomplete.length > 1
           ? resolve(msg("Device list may be incomplete"))
           : incomplete[0] === "ios"
             ? resolve(msg("iOS list may be incomplete"))
             : resolve(msg("Android list may be incomplete"));
+
       return { tone: "warning", label, detail: status.detail };
     }
+
     case "installing":
     case "starting":
       return { tone: "pending", label: resolve(msg("Starting")), detail: status.detail };
@@ -170,18 +178,23 @@ export function DeviceSourcesSettings(props: {
   const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
   const [editing, setEditing] = useState<Editing | null>(null);
   const [busy, setBusy] = useState(false);
+
   const label = (environment: (typeof environments)[number]) =>
     settingsScopeEnvironmentLabel(environment, environments);
+
   const targets = environments.map((environment) => ({
     environmentId: environment.environmentId,
     label: label(environment),
     connected: environment.connection.phase === "connected",
   }));
+
   const { testConnection } = useHostConnectionChecks(targets);
   const ids = connectedEnvironments.map((environment) => environment.environmentId);
   const results = useAtomValue(deviceHostStatesAtom(environmentIdsKey(ids)));
+
   const members = connectedEnvironments.map((environment, index) => {
     const result = results[index];
+
     return {
       environmentId: environment.environmentId,
       label: label(environment),
@@ -189,6 +202,7 @@ export function DeviceSourcesSettings(props: {
       state: result ? Option.getOrUndefined(AsyncResult.value(result)) : undefined,
     };
   });
+
   // Environments with devices off are left out: the switch above already says so.
   const active = members.filter((member) => member.settings?.enableDeviceSupport);
   const simlockEnabled = members.some((member) => member.settings?.simlockDeviceHostsEnabled);
@@ -201,11 +215,14 @@ export function DeviceSourcesSettings(props: {
     failedTitle: string,
   ) => {
     if (projectScope) return false;
+
     const name = (environmentId: EnvironmentId) =>
       members.find((member) => member.environmentId === environmentId)?.label ?? environmentId;
+
     const unwritable = patches.filter(
       (patch) => !readEnvironmentScope(patch.environmentId, AuthSettingsWriteScope),
     );
+
     if (unwritable.length > 0) {
       toastManager.add({
         type: "error",
@@ -214,23 +231,31 @@ export function DeviceSourcesSettings(props: {
           environments: unwritable.map((patch) => name(patch.environmentId)).join(", "),
         }),
       });
+
       return false;
     }
+
     setBusy(true);
+
     const outcomes = await Promise.all(
       patches.map((patch) =>
         update({ environmentId: patch.environmentId, input: { patch: patch.patch } }),
       ),
     );
+
     setBusy(false);
+
     const failed = patches.flatMap((patch, index) => {
       const outcome = outcomes[index];
-      return outcome && outcome._tag === "Failure"
+
+      return outcome && Predicate.isTagged(outcome, "Failure")
         ? [`${name(patch.environmentId)}: ${failureMessage(outcome.cause)}`]
         : [];
     });
+
     if (failed.length === 0) return true;
     toastManager.add({ type: "error", title: failedTitle, description: failed.join("\n") });
+
     return false;
   };
 
@@ -242,21 +267,26 @@ export function DeviceSourcesSettings(props: {
   ) => {
     try {
       const saved = await write(
-        members
-          .filter((member) => !only || only.has(member.environmentId))
-          .map((member) => ({
-            environmentId: member.environmentId,
-            patch: {
-              deviceHosts: updateDeviceHosts(
-                member.settings?.deviceHosts ?? [],
-                host,
-                remove,
-                original,
-              ),
-            },
-          })),
+        members.flatMap((member) =>
+          !only || only.has(member.environmentId)
+            ? [
+                {
+                  environmentId: member.environmentId,
+                  patch: {
+                    deviceHosts: updateDeviceHosts(
+                      member.settings?.deviceHosts ?? [],
+                      host,
+                      remove,
+                      original,
+                    ),
+                  },
+                },
+              ]
+            : [],
+        ),
         remove ? gt("Device host not removed everywhere") : gt("Device host not saved everywhere"),
       );
+
       if (saved) setEditing(null);
     } catch (error) {
       toastManager.add({
@@ -276,6 +306,7 @@ export function DeviceSourcesSettings(props: {
     previous?: EasDeviceHostConfig,
   ) => {
     const keepToken = previous !== undefined && host.accessToken === previous.accessToken;
+
     const saved = await write(
       members.map((member) => ({
         environmentId: member.environmentId,
@@ -290,6 +321,7 @@ export function DeviceSourcesSettings(props: {
       })),
       remove ? gt("Expo host not removed everywhere") : gt("Expo host not saved everywhere"),
     );
+
     if (saved) setEditing(null);
   };
 
@@ -298,12 +330,15 @@ export function DeviceSourcesSettings(props: {
     label: member.label,
     hosts: member.settings?.simlockDeviceHosts ?? [],
   }));
+
   const saveSimlock = async (
     host: SimlockDeviceHostConfig,
     tokens: ReadonlyMap<EnvironmentId, SimlockTokenEntry>,
   ) => {
     const plan = planSimlockDeviceHostSave(simlockEnvironments, host, tokens);
+
     if ("problem" in plan) return;
+
     const saved = await write(
       plan.patches.map((patch) => ({
         environmentId: patch.environmentId,
@@ -311,33 +346,47 @@ export function DeviceSourcesSettings(props: {
       })),
       gt("Simlock host not saved everywhere"),
     );
+
     if (saved) setEditing(null);
   };
+
   const removeSimlock = (host: SimlockDeviceHostConfig) =>
     void write(
-      simlockEnvironments
-        .filter((environment) => environment.hosts.some((candidate) => candidate.id === host.id))
-        .map((environment) => ({
-          environmentId: environment.environmentId,
-          patch: { simlockDeviceHosts: updateSimlockDeviceHosts(environment.hosts, host, true) },
-        })),
+      simlockEnvironments.flatMap((environment) =>
+        environment.hosts.some((candidate) => candidate.id === host.id)
+          ? [
+              {
+                environmentId: environment.environmentId,
+                patch: {
+                  simlockDeviceHosts: updateSimlockDeviceHosts(environment.hosts, host, true),
+                },
+              },
+            ]
+          : [],
+      ),
       gt("Simlock host not removed everywhere"),
     );
 
   const [testingHosts, setTestingHosts] = useState<ReadonlySet<string>>(new Set());
+
   const testSsh = async ({ host, members }: DeviceHostGroup) => {
     const check = testConnection(host);
+
     if (!check) return;
     // Every member's id, so the row that remains after an environment drops out stays pending.
     const ids = members.map((member) => member.host.id);
     setTestingHosts((current) => new Set([...current, ...ids]));
+
     const checked = await check.finally(() =>
       setTestingHosts((current) => {
         const next = new Set(current);
+
         for (const id of ids) next.delete(id);
+
         return next;
       }),
     );
+
     const failed = targets.filter((target) => checked[target.environmentId]?.status === "failed");
     toastManager.add({
       type: failed.length ? "error" : "success",
@@ -351,6 +400,7 @@ export function DeviceSourcesSettings(props: {
         ? failed
             .map((target) => {
               const result = checked[target.environmentId];
+
               return `${target.label}: ${result?.status === "failed" ? result.error : gt("failed", { $context: "connection check result" })}`;
             })
             .join("\n")
@@ -401,9 +451,11 @@ export function DeviceSourcesSettings(props: {
         : gt("Simulators and emulators installed on this environment's machine."),
     environments: active.map((member) => {
       const local = member.state?.hosts.find((host) => host.kind === "local");
+
       const status = local
         ? hostStatus(member.state, local.id, m)
         : hostStatus(member.state, "", m);
+
       return {
         environmentId: member.environmentId,
         label: member.label,
@@ -430,6 +482,7 @@ export function DeviceSourcesSettings(props: {
       hosts: member.settings?.deviceHosts ?? [],
     })),
   );
+
   const sshGroups =
     grouped ??
     // Hosts that cannot be matched across environments stay one row per environment.
@@ -439,6 +492,7 @@ export function DeviceSourcesSettings(props: {
         members: [{ environmentId: member.environmentId, label: member.label, host }],
       })),
     );
+
   for (const group of sshGroups) {
     const host = group.host;
     const holders = new Set(group.members.map((member) => member.environmentId));
@@ -453,11 +507,14 @@ export function DeviceSourcesSettings(props: {
         const held = group.members.find(
           (candidate) => candidate.environmentId === member.environmentId,
         );
+
         if (!held)
           return { environmentId: member.environmentId, label: member.label, added: false };
+
         const status = testing
           ? ({ tone: "pending", label: gt("Testing connection") } as const)
           : hostStatus(member.state, held.host.id, m);
+
         return {
           environmentId: member.environmentId,
           label: member.label,
@@ -478,7 +535,11 @@ export function DeviceSourcesSettings(props: {
       }),
       actions: rowActions(
         () =>
-          setEditing({ kind: "ssh", host, original: host, ...(grouped ? {} : { only: holders }) }),
+          setEditing(
+            grouped
+              ? { kind: "ssh", host, original: host }
+              : { kind: "ssh", host, original: host, only: holders },
+          ),
         () => void saveSsh(host, true, host, holders),
         <MenuItem onClick={() => void testSsh(group)}>
           <T>Test connection</T>
@@ -489,18 +550,24 @@ export function DeviceSourcesSettings(props: {
 
   if (props.supportsEas) {
     const easHosts = new Map<string, EasDeviceHostConfig>();
+
     for (const member of members)
       for (const host of member.settings?.easDeviceHosts ?? [])
         if (!easHosts.has(host.id)) easHosts.set(host.id, host);
+
     for (const host of easHosts.values()) {
       const holders = members.filter((member) =>
         (member.settings?.easDeviceHosts ?? []).some((candidate) => candidate.id === host.id),
       );
+
       const [firstHolder] = holders;
+
       if (!firstHolder) continue;
+
       const checkOn = (
         holders.find((member) => member.environmentId === primary?.environmentId) ?? firstHolder
       ).environmentId;
+
       rows.push({
         key: `eas:${host.id}`,
         shared: true,
@@ -511,17 +578,16 @@ export function DeviceSourcesSettings(props: {
           const added = (member.settings?.easDeviceHosts ?? []).some(
             (candidate) => candidate.id === host.id,
           );
-          return {
-            environmentId: member.environmentId,
-            label: member.label,
-            added,
-            ...(added
-              ? {
-                  status: hostStatus(member.state, host.id, m),
-                  platforms: hostPlatforms(member.state, host.id),
-                }
-              : {}),
-          };
+
+          return added
+            ? {
+                environmentId: member.environmentId,
+                label: member.label,
+                added,
+                status: hostStatus(member.state, host.id, m),
+                platforms: hostPlatforms(member.state, host.id),
+              }
+            : { environmentId: member.environmentId, label: member.label, added };
         }),
         actions: rowActions(
           () => setEditing({ kind: "eas", host, isNew: false, environmentId: checkOn }),
@@ -533,9 +599,11 @@ export function DeviceSourcesSettings(props: {
 
   if (props.supportsSimlock && simlockEnabled) {
     const simlockHosts = new Map<string, SimlockDeviceHostConfig>();
+
     for (const environment of simlockEnvironments)
       for (const host of environment.hosts)
         if (!simlockHosts.has(host.id)) simlockHosts.set(host.id, host);
+
     for (const host of simlockHosts.values()) {
       const edit = () => setEditing({ kind: "simlock", host, isNew: false });
       rows.push({
@@ -548,8 +616,10 @@ export function DeviceSourcesSettings(props: {
           const held = (member.settings?.simlockDeviceHosts ?? []).find(
             (candidate) => candidate.id === host.id,
           );
+
           if (!held)
             return { environmentId: member.environmentId, label: member.label, added: false };
+
           return {
             environmentId: member.environmentId,
             label: member.label,
@@ -617,37 +687,42 @@ export function DeviceSourcesSettings(props: {
       {rows.map((row) => (
         <DeviceSourceRow key={row.key} row={row} />
       ))}
-      {editing?.kind === "ssh" ? (
-        <DeviceHostEditor
-          key={editing.host.id}
-          host={editing.host}
-          isNew={editing.original === null}
-          targets={targets}
-          busy={busy}
-          onSave={(host) => void saveSsh(host, false, editing.original ?? host, editing.only)}
-          onClose={() => setEditing(null)}
-        />
-      ) : editing?.kind === "eas" ? (
-        <EasDeviceHostEditor
-          key={editing.host.id}
-          environmentId={editing.environmentId}
-          host={editing.host}
-          isNew={editing.isNew}
-          busy={busy}
-          onSave={(host) => void saveEas(host, false, editing.isNew ? undefined : editing.host)}
-          onClose={() => setEditing(null)}
-        />
-      ) : editing?.kind === "simlock" ? (
-        <SimlockDeviceHostEditor
-          key={editing.host.id}
-          host={editing.host}
-          isNew={editing.isNew}
-          environments={simlockEnvironments}
-          busy={busy}
-          onSave={(host, tokens) => void saveSimlock(host, tokens)}
-          onClose={() => setEditing(null)}
-        />
-      ) : null}
+      {Match.value(editing).pipe(
+        Match.when({ kind: "ssh" }, (ssh) => (
+          <DeviceHostEditor
+            key={ssh.host.id}
+            host={ssh.host}
+            isNew={ssh.original === null}
+            targets={targets}
+            busy={busy}
+            onSave={(host) => void saveSsh(host, false, ssh.original ?? host, ssh.only)}
+            onClose={() => setEditing(null)}
+          />
+        )),
+        Match.when({ kind: "eas" }, (eas) => (
+          <EasDeviceHostEditor
+            key={eas.host.id}
+            environmentId={eas.environmentId}
+            host={eas.host}
+            isNew={eas.isNew}
+            busy={busy}
+            onSave={(host) => void saveEas(host, false, eas.isNew ? undefined : eas.host)}
+            onClose={() => setEditing(null)}
+          />
+        )),
+        Match.when({ kind: "simlock" }, (simlock) => (
+          <SimlockDeviceHostEditor
+            key={simlock.host.id}
+            host={simlock.host}
+            isNew={simlock.isNew}
+            environments={simlockEnvironments}
+            busy={busy}
+            onSave={(host, tokens) => void saveSimlock(host, tokens)}
+            onClose={() => setEditing(null)}
+          />
+        )),
+        Match.orElse(() => null),
+      )}
     </SettingsSection>
   );
 }
@@ -661,11 +736,14 @@ const PLATFORMS = [
 function SourcePlatforms(props: { row: SourceRow }) {
   const added = props.row.environments.filter((environment) => environment.added);
   const known = added.filter((environment) => environment.platforms !== undefined);
-  return PLATFORMS.filter(({ platform }) =>
+
+  return PLATFORMS.flatMap((entry) =>
     known.some((environment) =>
-      environment.platforms?.some((candidate) => candidate.platform === platform),
-    ),
-  ).map((entry) => <PlatformIcon key={entry.platform} {...entry} row={props.row} known={known} />);
+      environment.platforms?.some((candidate) => candidate.platform === entry.platform),
+    )
+      ? [<PlatformIcon key={entry.platform} {...entry} row={props.row} known={known} />]
+      : [],
+  );
 }
 
 function PlatformIcon(props: {
@@ -676,14 +754,17 @@ function PlatformIcon(props: {
   known: ReadonlyArray<SourceEnvironment>;
 }) {
   const gt = useGT();
+
   const headingLabels = {
     Connected: gt("Connected"),
     Available: gt("Available", { $context: "device platform status" }),
     "Not available": gt("Not available"),
     "Not added": gt("Not added"),
   };
+
   const availability = (environment: SourceEnvironment) =>
     environment.platforms?.find((candidate) => candidate.platform === props.platform);
+
   const availableOn = props.known.filter((environment) => availability(environment)?.available);
   const several = props.row.environments.length > 1;
   const available = availableOn.length > 0;
@@ -691,14 +772,17 @@ function PlatformIcon(props: {
   // A shared source usually answers the same everywhere, so its answer is given once. Each
   // environment still signs in to it on its own, which is where they can differ.
   const sharedAnswer = props.known.map(availability).find(Boolean);
+
   const uniform = props.known.every(
     (environment) =>
       availability(environment)?.available === sharedAnswer?.available &&
       availability(environment)?.reason === sharedAnswer?.reason,
   );
+
   const unavailableOn = props.known.filter((environment) => !availability(environment)?.available);
   const connected = props.row.environments.filter((environment) => environment.added);
   const notAdded = props.row.environments.filter((environment) => !environment.added);
+
   return (
     <Popover>
       <PopoverTrigger
@@ -768,6 +852,7 @@ function PlatformIcon(props: {
                           heading === "Not available"
                             ? availability(environment)?.reason
                             : undefined;
+
                         return (
                           <dd key={environment.environmentId}>
                             <span className="block truncate">{environment.label}</span>
@@ -787,6 +872,7 @@ function PlatformIcon(props: {
           <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
             {props.known.map((environment) => {
               const entry = availability(environment);
+
               return (
                 <Fragment key={environment.environmentId}>
                   <dt className="text-muted-foreground">{environment.label}</dt>
@@ -812,12 +898,15 @@ function PlatformIcon(props: {
 function DeviceSourceRow(props: { row: SourceRow }) {
   const { row } = props;
   const several = row.environments.length > 1;
+
   const issues = row.environments.filter(
     (environment): environment is SourceEnvironment & { status: SourceStatus } =>
       environment.status !== undefined,
   );
+
   const problems = issues.filter((environment) => environment.status.tone !== "pending");
   const pending = issues.find((environment) => environment.status.tone === "pending");
+
   return (
     <div className="flex items-center gap-3 border-t border-border/60 px-3 py-3 first:border-t-0 sm:px-4">
       <div className="min-w-0 flex-1">

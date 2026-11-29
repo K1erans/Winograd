@@ -17,7 +17,9 @@ export const PendingThreadTriage = Schema.Struct({
   /** The thread as the user saw it; if it shows otherwise on reconnect, the change is dropped. */
   seen: Schema.String,
 });
+
 export type PendingThreadTriage = typeof PendingThreadTriage.Type;
+
 export type PendingThreadTriages = ReadonlyArray<PendingThreadTriage>;
 
 const Stored = Schema.fromJsonString(Schema.Struct({ entries: Schema.Array(PendingThreadTriage) }));
@@ -37,7 +39,7 @@ export class ThreadTriageOutboxStorageError extends Schema.TaggedError<ThreadTri
  * Settle and snooze taken while an environment is offline, kept apart from the environment
  * cache so clearing the cache does not drop them. Removing the environment does.
  */
-export interface ThreadTriageOutboxStoreShape {
+export interface ThreadTriageOutboxStoreService {
   /** Stores `change(stored)` in one step and returns it. Returning `stored` itself only reads. */
   readonly update: (
     change: (stored: PendingThreadTriages) => PendingThreadTriages,
@@ -55,22 +57,28 @@ export function makeThreadTriageOutboxStore(
   modify: (
     next: (stored: string | null) => string | null,
   ) => Effect.Effect<void, ThreadTriageOutboxStorageError>,
-): ThreadTriageOutboxStoreShape {
+): ThreadTriageOutboxStoreService {
   // Platforms whose `modify` reads and writes in separate steps rely on this to not interleave.
   const lock = Semaphore.makeUnsafe(1);
-  const update: ThreadTriageOutboxStoreShape["update"] = (change) =>
+
+  const update: ThreadTriageOutboxStoreService["update"] = (change) =>
     lock.withPermits(1)(
       Effect.suspend(() => {
         let result: PendingThreadTriages = [];
+
         return modify((raw) => {
           const decoded = raw === null ? undefined : decodeStored(raw);
+
           const stored =
             decoded !== undefined && Exit.isSuccess(decoded) ? decoded.value.entries : [];
+
           result = change(stored);
+
           return result === stored ? null : encodeStored({ entries: result });
         }).pipe(Effect.map(() => result));
       }),
     );
+
   return {
     update,
     clearEnvironment: (environmentId) =>
@@ -82,11 +90,12 @@ export function makeThreadTriageOutboxStore(
   };
 }
 
-export class ThreadTriageOutboxStore extends Context.Reference<ThreadTriageOutboxStoreShape>(
+export class ThreadTriageOutboxStore extends Context.Reference<ThreadTriageOutboxStoreService>(
   "@t3tools/client-runtime/state/ThreadTriageOutboxStore",
   {
     defaultValue: () => {
       let value: string | null = null;
+
       return makeThreadTriageOutboxStore((next) =>
         Effect.sync(() => {
           value = next(value) ?? value;

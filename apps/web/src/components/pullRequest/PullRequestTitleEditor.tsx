@@ -17,6 +17,7 @@ import { readableFailure } from "./pullRequestDetail.logic";
 import { canEditPullRequestChangeRequest } from "@t3tools/client-runtime/pull-request-editing";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
+import { Predicate } from "effect";
 
 /** The pull request title, which the reader can rename in place when the host allows it. */
 export function PullRequestTitleEditor({
@@ -33,27 +34,34 @@ export function PullRequestTitleEditor({
   canWriteSourceControl: boolean;
 }) {
   const update = useAtomCommand(pullRequestEnvironment.update, { reportFailure: false });
+
   const [titleScope, setTitleScope] = useState<{
     readonly pullRequestKey: string;
     readonly text: string;
   } | null>(null);
+
   const titleDraft = titleScope?.pullRequestKey === pullRequestKey ? titleScope.text : null;
   const gt = useGT();
   const [titleSaving, setTitleSaving] = useState(false);
 
   const saveTitle = async (next: string) => {
     const title = next.trim();
+
     if (!canWriteSourceControl || titleSaving) return;
+
     if (title.length === 0 || title === detail.title) {
       setTitleScope(null);
+
       return;
     }
+
     setTitleSaving(true);
     // The new title shows while the host takes it, so the editor closes at once.
     setTitleScope(null);
     const result = await update({ environmentId, input: { ...reference, title } });
     setTitleSaving(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       setTitleScope({ pullRequestKey, text: title });
       toastManager.add({
         type: "error",
@@ -86,6 +94,7 @@ export function PullRequestTitleEditor({
       </PullRequestDetailTitleRow>
     );
   }
+
   return (
     <div className="space-y-2">
       <Input
@@ -102,6 +111,7 @@ export function PullRequestTitleEditor({
         onChange={(event) => setTitleScope({ pullRequestKey, text: event.target.value })}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
           if (event.key === "Enter") {
             event.preventDefault();
             void saveTitle(titleDraft);

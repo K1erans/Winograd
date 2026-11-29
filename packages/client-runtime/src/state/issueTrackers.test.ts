@@ -27,10 +27,12 @@ describe("issueTrackerScopeOptions", () => {
         { key: "OPS", name: "Operations" },
       ],
     };
+
     const full = [
       "ENG",
       ...Array.from({ length: MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES }, (_, i) => `T${i}`),
     ];
+
     const options = issueTrackerScopeOptions(tracker, full);
     expect(options.find((scope) => scope.key === "OPS")?.addable).toBe(false);
     expect(options.find((scope) => scope.key === "ENG")?.addable).toBe(true);

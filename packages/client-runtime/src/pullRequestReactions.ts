@@ -102,6 +102,7 @@ export function pullRequestReactionTooltip(
   locale = "en",
 ): string {
   const viewerHasRoom = reaction.actors.length < reaction.count;
+
   const names =
     reaction.viewerHasReacted && viewerHasRoom
       ? [
@@ -109,12 +110,15 @@ export function pullRequestReactionTooltip(
           ...reaction.actors,
         ]
       : [...reaction.actors];
+
   const shown = names.slice(0, Math.min(NAMED_ACTOR_LIMIT, reaction.count));
   const others = Math.max(0, reaction.count - shown.length);
+
   const parts = [
     ...shown,
     ...(others > 0 ? [countRemainder(others, shown.length > 0, resolve)] : []),
   ];
+
   return reactedWith(reaction.content, formatConjunctionList(parts, locale, resolve), resolve);
 }
 
@@ -138,18 +142,24 @@ export function applyPendingPullRequestReactions(
 ): ReadonlyArray<PullRequestReaction> {
   if (pending.size === 0) return reactions;
   const byContent = new Map(reactions.map((reaction) => [reaction.content, reaction] as const));
+
   for (const [content, { reacted }] of pending) {
     const current = byContent.get(content);
+
     if (current === undefined) {
       if (reacted) {
         byContent.set(content, { content, count: 1, actors: [], viewerHasReacted: true });
       }
+
       continue;
     }
+
     if (current.viewerHasReacted === reacted) continue;
     const count = current.count + (reacted ? 1 : -1);
+
     if (count <= 0) byContent.delete(content);
     else byContent.set(content, { ...current, count, viewerHasReacted: reacted });
   }
+
   return PULL_REQUEST_REACTION_ORDER.flatMap((content) => byContent.get(content) ?? []);
 }

@@ -3,7 +3,11 @@ import {
   followLinkedThread,
   type LinkedThreadView as LinkedThreadState,
 } from "@t3tools/client-runtime/linked-thread";
-import { EnvironmentId, type OrchestrationV2ThreadHistoryPage } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  PeerLinkThreadReadError,
+  type OrchestrationV2ThreadHistoryPage,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -20,8 +24,10 @@ vi.mock("@react-navigation/native", () => ({
   useIsFocused: () => true,
   useNavigation: () => ({}),
 }));
+
 vi.mock("react-native", () => {
   const Container = ({ children }: { children: ReactNode }) => <div>{children}</div>;
+
   return {
     AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
     Platform: { OS: "android" },
@@ -31,8 +37,11 @@ vi.mock("react-native", () => {
     View: Container,
   };
 });
+
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
+
 vi.mock("../../components/ui/Button", () => ({
   Button: (props: { label: string; disabled?: boolean; onPress: () => void }) => (
     <button type="button" disabled={props.disabled} onClick={props.onPress}>
@@ -40,22 +49,32 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
+
 vi.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children: ReactNode }) => children,
 }));
+
 vi.mock("../../native/SelectableMarkdownText", () => ({ SelectableMarkdownText: () => null }));
+
 vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
+
 vi.mock("../../state/linkedThread", () => ({
   useConnectLinkedEnvironment: () => ({ state: { phase: "idle" } }),
   useLinkedThreadView: vi.fn(),
 }));
+
 vi.mock("../../state/peerLinks", () => ({ peerLinkEnvironment: {} }));
+
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => ({}) }));
+
 vi.mock("../files/FileMarkdownPreview", () => ({ useMarkdownPreviewStyles: () => ({}) }));
+
 vi.mock("./ReadOnlyComposerBar", () => ({
   ReadOnlyComposerBar: ({ children }: { children: ReactNode }) => children,
 }));
+
 vi.mock("./thread-inspector-header", () => ({ ThreadInspectorHeader: () => null }));
+
 vi.mock("./useOpenLinkedThread", () => ({ useOpenLinkedThread: () => undefined }));
 
 it.effect(
@@ -65,6 +84,7 @@ it.effect(
       vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
       const container = document.createElement("div");
       const root = createRoot(container);
+
       const target = {
         viaEnvironmentId: EnvironmentId.make("via"),
         environmentId: EnvironmentId.make("linked"),
@@ -72,19 +92,27 @@ it.effect(
         label: "Linked test environment",
         title: null,
       };
+
       const warning = "Linked test environment is not answering this environment";
       const pageError = "Could not load earlier turns. Try again.";
+
       const loadEarlier = () =>
         [...container.querySelectorAll("button")].find(
           (button) => button.textContent === "Load earlier",
         )!;
 
       try {
-        const unavailable = { _tag: "PeerLinkThreadReadError", reason: "unreachable" };
+        const unavailable = new PeerLinkThreadReadError({
+          reason: "unreachable",
+          label: null,
+          message: "",
+        });
+
         const pages =
           yield* Queue.unbounded<
             Effect.Effect<OrchestrationV2ThreadHistoryPage, typeof unavailable>
           >();
+
         const views = yield* Queue.unbounded<LinkedThreadState>();
         yield* followLinkedThread({
           items: Stream.make({

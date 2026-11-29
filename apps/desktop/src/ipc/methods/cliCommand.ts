@@ -4,9 +4,9 @@ import * as Schema from "effect/Schema";
 
 import * as DesktopCliCommand from "../../app/DesktopCliCommand.ts";
 import * as IpcChannels from "../channels.ts";
-import { makeIpcMethod } from "../DesktopIpc.ts";
+import * as DesktopIpc from "../DesktopIpc.ts";
 
-export const getCliCommandState = makeIpcMethod({
+export const getCliCommandState = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.CLI_COMMAND_GET_STATE_CHANNEL,
   payload: Schema.Void,
   result: DesktopCliCommandStateSchema,
@@ -15,7 +15,7 @@ export const getCliCommandState = makeIpcMethod({
   }),
 });
 
-export const installCliCommand = makeIpcMethod({
+export const installCliCommand = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.CLI_COMMAND_INSTALL_CHANNEL,
   payload: Schema.Void,
   result: DesktopCliCommandStateSchema,
@@ -24,7 +24,7 @@ export const installCliCommand = makeIpcMethod({
   }),
 });
 
-export const uninstallCliCommand = makeIpcMethod({
+export const uninstallCliCommand = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.CLI_COMMAND_UNINSTALL_CHANNEL,
   payload: Schema.Void,
   result: DesktopCliCommandStateSchema,
@@ -33,7 +33,7 @@ export const uninstallCliCommand = makeIpcMethod({
   }),
 });
 
-export const addCliCommandToPath = makeIpcMethod({
+export const addCliCommandToPath = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.CLI_COMMAND_ADD_TO_PATH_CHANNEL,
   payload: Schema.Void,
   result: DesktopCliCommandStateSchema,

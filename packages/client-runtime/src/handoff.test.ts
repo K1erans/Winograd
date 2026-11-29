@@ -5,6 +5,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
+import type { DeepPartial } from "@t3tools/shared/Struct";
 import { describe, expect, it } from "vite-plus/test";
 import {
   resolveHandoffEndpoints,
@@ -13,13 +14,18 @@ import {
   type HandoffTimelineRun,
 } from "./handoff.ts";
 
+// SAFETY: fixtures fill only the fields the handoff resolvers read.
+const fixture = <T>(value: DeepPartial<T>) => value as T;
+
 const from = ProviderInstanceId.make("codex_personal");
 const to = ProviderInstanceId.make("claudeAgent");
+
 const item = {
   runId: RunId.make("target"),
   fromProviderInstanceIds: [from],
   toProviderInstanceId: to,
 };
+
 const run = (
   id: string,
   ordinal: number,
@@ -38,6 +44,7 @@ describe("handoff endpoints shared by web and mobile", () => {
       { instanceId: from, model: "source-a" },
       { instanceId: from, model: "source-b" },
     ];
+
     expect(
       resolveHandoffEndpoints({ ...item, fromModelSelections, toModel: "destination" }, [
         run("target", 2, to, "later-model"),
@@ -55,6 +62,7 @@ describe("handoff endpoints shared by web and mobile", () => {
       run("target", 3, to, "destination"),
       run("source", 2, from, "source-model"),
     ];
+
     expect(resolveHandoffEndpoints(item, runs)).toEqual({
       from: [{ instanceId: from, model: "source-model" }],
       to: { instanceId: to, model: "destination" },
@@ -75,7 +83,7 @@ describe("handoff endpoints shared by web and mobile", () => {
   });
 });
 
-const projection = {
+const projection = fixture<OrchestrationV2ThreadProjection>({
   runs: [
     {
       ...run("source", 1, from, "source"),
@@ -85,12 +93,13 @@ const projection = {
     },
   ],
   visibleTurnItems: [{ item: { type: "user_message" } }],
-} as unknown as OrchestrationV2ThreadProjection;
+});
 
 describe("pending context handoff", () => {
   it("removes the preview while the handoff starts", () => {
     const selection = { instanceId: to, model: "destination" };
-    const providers = [{ instanceId: from }] as unknown as ServerProvider[];
+    const providers = fixture<ServerProvider[]>([{ instanceId: from }]);
+
     const starting = {
       ...projection,
       runs: [
@@ -119,6 +128,7 @@ describe("pending context handoff", () => {
     "keeps the preview when an unstarted handoff run is %s",
     (status) => {
       const selection = { instanceId: to, model: "destination" };
+
       const unstarted = {
         ...projection,
         runs: [
@@ -154,21 +164,26 @@ describe("pending context handoff", () => {
   it("stays hidden while the thread's timeline is empty", () => {
     const empty = { ...projection, visibleTurnItems: [] };
     expect(resolvePendingHandoff(empty, { instanceId: to, model: "first" }, [])).toBeNull();
+
     // Paging can leave a window of only tool rows after the prompt.
-    const toolRowsOnly = {
+    const toolRowsOnly = fixture<OrchestrationV2ThreadProjection>({
       ...projection,
       visibleTurnItems: [{ item: { type: "command_execution" } }],
-    } as unknown as OrchestrationV2ThreadProjection;
+    });
+
     expect(
       resolvePendingHandoff(toolRowsOnly, { instanceId: to, model: "first" }, [])?.to.model,
     ).toBe("first");
   });
   it("resumes compatible account overlays without showing a handoff", () => {
-    const providers = [from, to].map((instanceId) => ({
-      instanceId,
-      driver: "codex",
-      continuation: { groupKey: "shared" },
-    })) as unknown as ServerProvider[];
+    const providers = fixture<ServerProvider[]>(
+      [from, to].map((instanceId) => ({
+        instanceId,
+        driver: "codex",
+        continuation: { groupKey: "shared" },
+      })),
+    );
+
     expect(
       resolvePendingHandoff(projection, { instanceId: to, model: "target" }, providers),
     ).toBeNull();
@@ -176,14 +191,16 @@ describe("pending context handoff", () => {
 });
 
 describe("model switch change", () => {
-  const selection = (model: string, options?: Record<string, string>) => ({
-    instanceId: from,
-    model,
-    ...(options === undefined
-      ? {}
-      : { options: Object.entries(options).map(([id, value]) => ({ id, value })) }),
-  });
-  const providers = [
+  const selection = (model: string, options?: Record<string, string>) =>
+    options === undefined
+      ? { instanceId: from, model }
+      : {
+          instanceId: from,
+          model,
+          options: Object.entries(options).map(([id, value]) => ({ id, value })),
+        };
+
+  const providers = fixture<ServerProvider[]>([
     {
       instanceId: from,
       models: ["gpt", "mini"].map((slug) => ({
@@ -204,7 +221,7 @@ describe("model switch change", () => {
         },
       })),
     },
-  ] as unknown as ServerProvider[];
+  ]);
 
   it("shows only what changed, reading an unset effort as the default", () => {
     expect(
@@ -238,7 +255,7 @@ describe("model switch change", () => {
           from: selection("plain", { reasoningEffort: "low" }),
           to: selection("plain", { reasoningEffort: "high" }),
         },
-        [{ instanceId: from, models: [{ slug: "plain" }] }] as unknown as ServerProvider[],
+        fixture<ServerProvider[]>([{ instanceId: from, models: [{ slug: "plain" }] }]),
       ),
     ).toBeNull();
   });

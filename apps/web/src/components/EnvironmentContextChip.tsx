@@ -18,6 +18,7 @@ export function EnvironmentContextChip(props: {
   const gt = useGT();
   const environment = useEnvironment(props.record.environmentId);
   const label = environment?.label.trim() || props.record.label;
+
   return (
     <SharedTooltipTrigger
       render={

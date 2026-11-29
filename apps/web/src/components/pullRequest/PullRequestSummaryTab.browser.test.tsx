@@ -4,9 +4,12 @@ import {
   type ClientSettings,
 } from "@t3tools/contracts";
 import { EnvironmentId, ProjectId, type PullRequestDetailView } from "@t3tools/contracts";
+import { Cause } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
+// SAFETY: widens the initial timestamp format so tests can switch between the three formats.
 const state = vi.hoisted(() => ({
   update: vi.fn(),
   canUpdate: true,
@@ -18,25 +21,32 @@ vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openL
 
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
+  // SAFETY: the summary only calls the update command this hook returns.
   useAtomCommand: (() => state.update) as never,
 }));
+
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
   useEnvironmentScope: () => true,
 }));
+
 vi.mock(import("~/hooks/useSettings"), async (original) => ({
   ...(await original()),
-  useClientSettings: ((select?: (settings: ClientSettings) => unknown) => {
+  // SAFETY: matches the hook's call forms, with and without a selector.
+  useClientSettings: (<Selected,>(select?: (settings: ClientSettings) => Selected) => {
     const settings = { ...DEFAULT_CLIENT_SETTINGS, timestampFormat: state.timestampFormat };
+
     return select ? select(settings) : settings;
   }) as never,
 }));
+
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const allowed = Atom.make(true);
   const denied = Atom.make(false);
+
   return {
     ...actual,
     pullRequestEnvironment: {
@@ -51,7 +61,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
 
 function setup() {
   state.update.mockReset();
-  state.update.mockResolvedValue({ _tag: "Success", value: undefined });
+  state.update.mockResolvedValue(AsyncResult.success(undefined));
   state.canUpdate = true;
   state.timestampFormat = "locale";
   state.openLink.mockClear();
@@ -133,13 +143,16 @@ const tab = (value = detail) => (
 async function render(value = detail) {
   const screen = await renderUi(tab(value));
   const { container } = screen;
+
   const heading = (title: string) => {
     const section = container.querySelector(`section[aria-label="${title}"]`);
     expect(section, `section ${title}`).not.toBeNull();
+
     return [...section!.querySelectorAll("button")].find(
       (button) => button.querySelector("span")?.textContent === title,
     )!;
   };
+
   return Object.assign(screen, {
     click: (title: string) => act(async () => heading(title).click()),
     expanded: (title: string) => heading(title).getAttribute("aria-expanded"),
@@ -149,7 +162,7 @@ async function render(value = detail) {
 
 it("keeps an unsaved description when collapsed and reopened, and after a failed save", async () => {
   setup();
-  state.update.mockResolvedValue({ _tag: "Failure", cause: new Error("offline") });
+  state.update.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("offline"))));
   await using screen = await render();
   await act(async () =>
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
@@ -170,7 +183,8 @@ it("keeps an unsaved description when collapsed and reopened, and after a failed
 
 it("ticks a description checkbox placed after an attachment and edits from the ticked body", async () => {
   setup();
-  let finishSave = (_result: unknown) => {};
+  let finishSave = (_result: AsyncResult.AsyncResult<undefined, Error>) => {};
+
   state.update.mockReturnValueOnce(new Promise((resolve) => (finishSave = resolve)));
   const body = "Intro\n\nhttps://example.com/shot.png\n\n## Test plan\n- [ ] First\n- [ ] Second";
   const ticked = body.replace("- [ ] Second", "- [x] Second");
@@ -184,7 +198,7 @@ it("ticks a description checkbox placed after an attachment and edits from the t
     input: expect.objectContaining({ number: 1, body: ticked }),
   });
   expect([...boxes()].map((box) => box.checked)).toEqual([false, true]);
-  await act(async () => finishSave({ _tag: "Success", value: undefined }));
+  await act(async () => finishSave(AsyncResult.success(undefined)));
 
   // The host has not been read since the save, so the editor starts from the ticked body.
   await act(async () =>
@@ -202,6 +216,7 @@ it("leaves description checkboxes read-only without the right to edit it", async
       screen.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.disabled,
     ).toBe(true);
   }
+
   state.canUpdate = false;
   await using screen = await render({ ...detail, body });
   expect(screen.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.disabled).toBe(
@@ -213,6 +228,7 @@ it("fixes an overview thread as its opening remark, since it has no line to atta
   setup();
   const author = { login: "reviewer", name: null, avatarUrl: null };
   const note = { author, createdAt: "2026-09-01T00:00:00Z", url: null };
+
   const remark = {
     ...note,
     id: "10",
@@ -221,7 +237,9 @@ it("fixes an overview thread as its opening remark, since it has no line to atta
     path: null,
     reviewState: null,
   };
+
   const onFixFinding = vi.fn();
+
   const value: PullRequestDetailView = {
     ...detail,
     comments: [remark],
@@ -237,6 +255,7 @@ it("fixes an overview thread as its opening remark, since it has no line to atta
       },
     ],
   };
+
   await using screen = await renderUi(
     <PullRequestSummaryTab
       scrollerRef={() => {}}
@@ -260,6 +279,7 @@ it("shows a comment's exact time in the chosen 24-hour clock", async () => {
   setup();
   state.timestampFormat = "24-hour";
   const createdAt = "2026-09-01T17:30:00Z";
+
   const comment = {
     id: "10",
     kind: "review-comment" as const,
@@ -270,6 +290,7 @@ it("shows a comment's exact time in the chosen 24-hour clock", async () => {
     path: null,
     reviewState: null,
   };
+
   await using screen = await render({ ...detail, comments: [comment], commentCount: 1 });
 
   await userEvent.hover(screen.container.querySelector(`time[datetime="${createdAt}"]`)!);
@@ -281,6 +302,7 @@ it("shows a comment's exact time in the chosen 24-hour clock", async () => {
 
 it("keeps the chosen comment order when the right panel remounts the tab", async () => {
   setup();
+
   const comment = (id: string, createdAt: string) => ({
     id,
     kind: "review-comment" as const,
@@ -291,11 +313,13 @@ it("keeps the chosen comment order when the right panel remounts the tab", async
     path: null,
     reviewState: null,
   });
+
   const value = {
     ...detail,
     comments: [comment("10", "2026-09-01T10:00:00Z"), comment("11", "2026-09-02T10:00:00Z")],
     commentCount: 2,
   };
+
   {
     await using screen = await render(value);
     await userEvent.click(screen.getByRole("button", { name: "Show oldest comments first" }));
@@ -303,6 +327,7 @@ it("keeps the chosen comment order when the right panel remounts the tab", async
       .element(screen.getByRole("button", { name: "Show newest comments first" }))
       .toBeVisible();
   }
+
   // Switching to another right-panel tab unmounts the pull request surface.
   await using screen = await render(value);
   await expect
@@ -314,19 +339,23 @@ it("comes back at the scroll position it left when the right panel remounts the 
   setup();
   const body = Array.from({ length: 80 }, (_, index) => `Paragraph ${index}`).join("\n\n");
   const value = { ...detail, body, url: "https://github.com/owner/repo/pull/2" };
+
   const mount = async (shown = value) => {
     const container = document.createElement("div");
     container.className = "flex h-[300px]";
     const screen = await renderUi(tab(shown), { container });
     const scroller = container.querySelector<HTMLElement>("[data-pull-request-summary-scroll]")!;
+
     return Object.assign(screen, { scroller });
   };
+
   {
     await using screen = await mount();
     screen.scroller.scrollTop = 500;
     await vi.waitFor(() => expect(screen.scroller.scrollTop).toBe(500));
     await act(async () => screen.scroller.dispatchEvent(new Event("scroll")));
   }
+
   // The tab can come back before the content that reached that position has loaded.
   await using screen = await mount({ ...value, body: "Paragraph 0" });
   await screen.rerender(tab(value));
@@ -341,6 +370,7 @@ it("scrolls from the keyboard after a click inside it", async () => {
   const body = Array.from({ length: 80 }, (_, index) => `Paragraph ${index}`).join("\n\n");
   const container = document.createElement("div");
   container.className = "flex h-[300px]";
+
   await using screen = await renderUi(
     // The panel area takes focus itself, so a click on plain text lands on it unless the tab can.
     <div {...workspaceAreaProps("panel", 4, "Workspace panel")} className="flex min-w-0 flex-1">
@@ -348,6 +378,7 @@ it("scrolls from the keyboard after a click inside it", async () => {
     </div>,
     { container },
   );
+
   const scroller = container.querySelector<HTMLElement>("[data-pull-request-summary-scroll]")!;
   await userEvent.click(screen.getByText("Paragraph 0", { exact: true }));
   await userEvent.keyboard("{PageDown}");
@@ -357,6 +388,7 @@ it("scrolls from the keyboard after a click inside it", async () => {
 it("opens comment timestamps through the link-target setting, not a popup", async () => {
   setup();
   const author = { login: "reviewer", name: null, avatarUrl: null };
+
   const comment = (id: string, reviewState: string | null) => ({
     id,
     kind: "review" as const,
@@ -367,17 +399,20 @@ it("opens comment timestamps through the link-target setting, not a popup", asyn
     path: null,
     reviewState,
   });
+
   // The dismissed review renders as a collapsed card; show it with the resolved filter on.
   localStorage.setItem(
     "t3code:pull-request-comment-filter:v1",
     JSON.stringify({ bots: false, resolved: true }),
   );
+
   try {
     await using screen = await render({
       ...detail,
       comments: [comment("1", null), comment("2", "DISMISSED")],
       commentCount: 2,
     });
+
     for (const id of ["1", "2"]) {
       const href = `${detail.url}#review-${id}`;
       const link = screen.container.querySelector(`a[href="${href}"]`);
@@ -397,6 +432,7 @@ it("opens comment timestamps through the link-target setting, not a popup", asyn
 
 it("opens a comment author's profile through the link-target setting, not a popup", async () => {
   setup();
+
   await using screen = await render({
     ...detail,
     comments: [
@@ -413,11 +449,14 @@ it("opens a comment author's profile through the link-target setting, not a popu
     ],
     commentCount: 1,
   });
+
   const link = await vi.waitFor(() => {
     const found = screen.container.querySelector('a[aria-label="Open reviewer\'s profile"]');
     expect(found).not.toBeNull();
+
     return found!;
   });
+
   const href = link.getAttribute("href")!;
   const click = new MouseEvent("click", { bubbles: true, cancelable: true });
   link.dispatchEvent(click);
@@ -429,6 +468,7 @@ it("opens a comment author's profile through the link-target setting, not a popu
 
 it("opens a thread's remaining replies through the link-target setting, not a popup", async () => {
   setup();
+
   await using screen = await render({
     ...detail,
     reviewThreads: [
@@ -452,13 +492,17 @@ it("opens a thread's remaining replies through the link-target setting, not a po
       },
     ],
   });
+
   const link = await vi.waitFor(() => {
     const found = [...screen.container.querySelectorAll("a")].find(
       (anchor) => anchor.textContent === "View on host",
     );
+
     expect(found).toBeDefined();
+
     return found!;
   });
+
   const click = new MouseEvent("click", { bubbles: true, cancelable: true });
   link.dispatchEvent(click);
 

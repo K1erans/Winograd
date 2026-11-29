@@ -52,6 +52,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
+
   const realPath = (folder: string) =>
     fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
 
@@ -68,15 +69,19 @@ const make = Effect.gen(function* () {
         () => new ScratchThreadPromotionError({ reason: "Thread not found." }),
       ),
     );
+
     const project = yield* projects
       .getById(thread.projectId)
       .pipe(Effect.mapError(fail("Could not read the thread's project.")));
+
     const folder = thread.worktreePath ?? Option.getOrUndefined(project)?.workspaceRoot;
     const scratchRoot = Option.getOrUndefined(yield* managedFolders.scratchRoot);
     const isScratch = yield* managedFolders.isScratchProject(thread.projectId);
+
     // A thread already rooted at its folder is a partial earlier promotion; finish it.
     const alreadyPromoted =
       Option.isSome(project) && project.value.workspaceRoot === folder && !isScratch;
+
     if (
       folder === undefined ||
       scratchRoot === undefined ||
@@ -91,8 +96,11 @@ const make = Effect.gen(function* () {
     const snapshot = yield* Effect.flatten(
       threads.readShellSnapshot({ worktreePath: folder }),
     ).pipe(Effect.mapError(fail("Could not read the threads in this folder.")));
+
     const moveSet = new Map<ThreadId, OrchestrationV2ThreadShell>();
+
     if (isScratch) moveSet.set(thread.id, thread);
+
     for (const candidate of [...snapshot.threads, ...snapshot.archivedThreads]) {
       if (yield* managedFolders.isScratchProject(candidate.projectId)) {
         moveSet.set(candidate.id, candidate);
@@ -103,6 +111,7 @@ const make = Effect.gen(function* () {
       const records = yield* threads
         .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
         .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
+
       if (threadHasUnfinishedWork(records)) {
         return yield* new ScratchThreadPromotionError({
           reason: `"${candidate.title}" is still working. Finish or stop it first.`,
@@ -116,6 +125,7 @@ const make = Effect.gen(function* () {
         yield* scheduledTasks
           .moveThreadTasks({ threadIds: [...moveSet.keys()], projectId })
           .pipe(Effect.mapError(fail("Could not move the thread's scheduled tasks.")));
+
         for (const candidate of moveSet.values()) {
           const commandId = CommandId.make(`scratch-promotion:${yield* randomId}`);
           yield* threads
@@ -127,6 +137,7 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.mapError(fail(`Could not move "${candidate.title}". Try again.`)));
         }
+
         return { projectId };
       }),
     );
@@ -140,6 +151,7 @@ const make = Effect.gen(function* () {
     workspaceRoot: string,
   ) {
     const id = yield* randomId;
+
     return yield* projects
       .bootstrap({
         commandId: CommandId.make(`scratch-promotion-project:${id}`),

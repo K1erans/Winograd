@@ -23,6 +23,10 @@ import { vi } from "vite-plus/test";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
 
+// SAFETY: each fake defines the finder methods its test drives, with only the result fields the
+// search index reads; a missing method would fail that test loudly.
+const fakeFinder = <Fake extends object>(fake: Fake) => fake as FileFinder;
+
 const testLayer = VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer));
 
 afterEach(() => {
@@ -47,6 +51,7 @@ it.live("image searches match the image subset of a file search without fetching
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const vcsProcess = yield* VcsProcess.VcsProcess;
+
     const writeFiles = Effect.fn(function* (root: string, relativePaths: ReadonlyArray<string>) {
       for (const relativePath of relativePaths) {
         yield* fileSystem.makeDirectory(path.dirname(path.join(root, relativePath)), {
@@ -78,9 +83,11 @@ it.live("image searches match the image subset of a file search without fetching
     const fileSearch = vi.spyOn(FileFinder.prototype, "fileSearchAsync");
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd);
     yield* searchIndex.search("", 200, undefined, true);
+
     const nativeResult = yield* Effect.promise(
       (): ReturnType<FileFinder["fileSearchAsync"]> => fileSearch.mock.results[0]?.value,
     );
+
     if (!nativeResult.ok) return yield* Effect.die(nativeResult.error);
     expect(nativeResult.value.items.length).toBeLessThanOrEqual(201);
 
@@ -107,6 +114,7 @@ it.live("image searches match the image subset of a file search without fetching
     ]) {
       const ordinary = yield* searchIndex.search(query, 1000, "file");
       const expected = ordinary.entries.filter((entry) => isProjectFaviconPath(entry.path));
+
       for (const limit of [1, 200]) {
         const images = yield* searchIndex.search(query, limit, "directory", true);
         expect(images, `query=${query} limit=${limit}`).toEqual({
@@ -154,6 +162,7 @@ it.effect("fetches past a first page of Git-ignored results", () =>
         fileItem("hidden/c.ts"),
         fileItem("src/a.ts"),
       ];
+
       const fileSearch = vi.fn(async (_query: string, options?: { pageSize?: number }) => ({
         ok: true as const,
         value: {
@@ -163,7 +172,8 @@ it.effect("fetches past a first page of Git-ignored results", () =>
           totalFiles: items.length,
         },
       }));
-      const finder = {
+
+      const finder = fakeFinder({
         destroy: vi.fn(),
         waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
         getScanProgressAsync: async () => ({
@@ -172,7 +182,8 @@ it.effect("fetches past a first page of Git-ignored results", () =>
         }),
         watchAsync: async () => ({ ok: true as const, value: () => undefined }),
         fileSearchAsync: fileSearch,
-      } as unknown as FileFinder;
+      });
+
       vi.spyOn(FileFinder, "create").mockReturnValueOnce({ ok: true, value: finder });
 
       const searchIndex = yield* WorkspaceSearchIndex.make(cwd);
@@ -190,7 +201,8 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     Effect.scoped(
       Effect.gen(function* () {
         const items = [fileItem("dir\\one/report.txt")];
-        const finder = {
+
+        const finder = fakeFinder({
           destroy: vi.fn(),
           waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
           getScanProgressAsync: async () => ({
@@ -202,7 +214,8 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
             ok: true as const,
             value: { items, scores: [], totalMatched: 1, totalFiles: 1 },
           })),
-        } as unknown as FileFinder;
+        });
+
         vi.spyOn(FileFinder, "create").mockReturnValueOnce({ ok: true, value: finder });
 
         const searchIndex = yield* WorkspaceSearchIndex.make("/workspace/project");
@@ -216,10 +229,12 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
 it.effect("continues whole-word searches after a filtered grep page", () =>
   Effect.scoped(
     Effect.gen(function* () {
+      // SAFETY: fff's cursor is opaque; the index only hands it back to grepAsync.
       const nextCursor = {
         __brand: "GrepCursor",
         _offset: 1,
       } as GrepCursor;
+
       const grepResult = (
         lineContent: string,
         matchRanges: Array<[number, number]>,
@@ -249,6 +264,7 @@ it.effect("continues whole-word searches after a filtered grep page", () =>
         filteredFileCount: 1,
         nextCursor: cursor,
       });
+
       const grep = vi.fn(async (_query: string, options?: GrepOptions) =>
         options?.cursor
           ? { ok: true as const, value: grepResult("needle", [[0, 6]], null) }
@@ -257,7 +273,8 @@ it.effect("continues whole-word searches after a filtered grep page", () =>
               value: grepResult("needleSuffix", [[0, 6]], nextCursor),
             },
       );
-      const finder = {
+
+      const finder = fakeFinder({
         destroy: vi.fn(),
         waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
         getScanProgressAsync: async () => ({
@@ -266,10 +283,12 @@ it.effect("continues whole-word searches after a filtered grep page", () =>
         }),
         watchAsync: async () => ({ ok: true as const, value: () => undefined }),
         grepAsync: grep,
-      } as unknown as FileFinder;
+      });
+
       vi.spyOn(FileFinder, "create").mockReturnValueOnce({ ok: true, value: finder });
 
       const searchIndex = yield* WorkspaceSearchIndex.make("/workspace/project", "content");
+
       const result = yield* searchIndex.searchContents({
         query: "needle",
         limit: 1,
@@ -309,6 +328,7 @@ it.live("answers content searches with git grep while a slow content index build
       args: ["init"],
       cwd: repoRoot,
     });
+
     // User git config must not change git grep's records or make it refuse --untracked.
     for (const setting of ["grep.column", "grep.fullName", "submodule.recurse"]) {
       yield* vcsProcess.run({
@@ -318,6 +338,7 @@ it.live("answers content searches with git grep while a slow content index build
         cwd: repoRoot,
       });
     }
+
     const cwd = path.join(repoRoot, "project");
     yield* fileSystem.makeDirectory(cwd);
     yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "ignored.txt\n");
@@ -333,6 +354,7 @@ it.live("answers content searches with git grep while a slow content index build
     yield* fileSystem.writeFileString(path.join(cwd, "out/deep/g.txt"), "needle\n");
 
     let isWarmupComplete = false;
+
     const grep = vi.fn(async () => ({
       ok: true as const,
       value: {
@@ -344,7 +366,8 @@ it.live("answers content searches with git grep while a slow content index build
         nextCursor: null,
       } satisfies GrepResult,
     }));
-    const finder = {
+
+    const finder = fakeFinder({
       destroy: vi.fn(),
       waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: false })),
       getScanProgressAsync: async () => ({
@@ -353,11 +376,13 @@ it.live("answers content searches with git grep while a slow content index build
       }),
       watchAsync: async () => ({ ok: true as const, value: () => undefined }),
       grepAsync: grep,
-    } as unknown as FileFinder;
-    const noPcreFinder = {
+    });
+
+    const noPcreFinder = fakeFinder({
       ...finder,
       waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
-    } as unknown as FileFinder;
+    });
+
     vi.spyOn(FileFinder, "create")
       .mockReturnValueOnce({ ok: true, value: finder })
       .mockReturnValueOnce({ ok: true, value: noPcreFinder })
@@ -366,6 +391,7 @@ it.live("answers content searches with git grep while a slow content index build
       .mockReturnValueOnce({ ok: true, value: noPcreFinder });
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+
     const search = (input: Partial<Parameters<typeof searchIndex.searchContents>[0]>) =>
       searchIndex.searchContents({
         query: "needle",
@@ -465,6 +491,7 @@ it.live("answers content searches with git grep while a slow content index build
           }),
         ),
       );
+
     const regexInput = {
       query: "ne+dles?",
       limit: 10,
@@ -472,20 +499,24 @@ it.live("answers content searches with git grep while a slow content index build
       wholeWord: true,
       useRegex: true,
     };
+
     const noPcreIndex = yield* failingGitIndex(
       "-P",
       "fatal: cannot use Perl-compatible regexes when not compiled with USE_LIBPCRE\n",
     );
+
     expect((yield* noPcreIndex.searchContents(regexInput)).regexFallbackError).toBeUndefined();
     expect(grep).toHaveBeenCalledTimes(1);
     const noRangesIndex = yield* failingGitIndex("-o", "fatal: unexpected failure\n");
     yield* noRangesIndex.searchContents(regexInput);
     expect(grep).toHaveBeenCalledTimes(2);
+
     // Ranges output cut off after line 1: line 2 is left out and the result says so.
     const cutRangesIndex = yield* failingGitIndex("-o", "", {
       exitCode: 0,
       stdout: "src/a.ts\u00001\u00007\u0000Needle\nsrc/a.ts\u00002",
     });
+
     expect(yield* cutRangesIndex.searchContents(regexInput)).toEqual({
       matches: [
         {
@@ -497,12 +528,14 @@ it.live("answers content searches with git grep while a slow content index build
       ],
       truncated: true,
     });
+
     // A column that does not point at its text (a file edited between the two runs, or invalid
     // UTF-8 before the match) still lands on that text, never on other text.
     const staleRangesIndex = yield* failingGitIndex("-o", "", {
       exitCode: 0,
       stdout: "src/a.ts\u00001\u00001\u0000Needle\n",
     });
+
     expect(
       (yield* staleRangesIndex.searchContents(regexInput)).matches.map(
         (match) => match.matchRanges,
@@ -531,9 +564,11 @@ it.live("answers content searches with git grep while a slow content index build
     // Outside a UTF-8 locale, git's `.` matches one byte of `中`.
     yield* fileSystem.writeFileString(path.join(cwd, "src/cjk.ts"), "x中 y\n");
     vi.stubEnv("LC_ALL", "C");
+
     const partialCharacter = yield* search({ query: "x.", wholeWord: true, useRegex: true }).pipe(
       Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
     );
+
     expect(partialCharacter.matches.map((match) => [match.path, match.matchRanges])).toEqual([
       ["src/cjk.ts", [{ start: 0, end: 2 }]],
     ]);
@@ -551,6 +586,7 @@ it.live("answers content searches with git grep while a slow content index build
         `token ${"a".repeat(505)}😀`,
       ].join("\n"),
     );
+
     const longLines = (input: Partial<Parameters<typeof searchIndex.searchContents>[0]>) =>
       search({ query: "token", ...input }).pipe(
         Effect.map((result) =>
@@ -561,12 +597,14 @@ it.live("answers content searches with git grep while a slow content index build
           ]),
         ),
       );
+
     const wholeWordLines = [
       [1, 512, []],
       [3, 512, [{ start: 2, end: 7 }]],
       [4, 512, []],
       [5, 511, [{ start: 0, end: 5 }]],
     ];
+
     expect(yield* longLines({ wholeWord: true })).toEqual(wholeWordLines);
     expect(yield* longLines({ query: "tok+en", wholeWord: true, useRegex: true })).toEqual(
       wholeWordLines,
@@ -583,6 +621,7 @@ it.live("answers content searches with git grep while a slow content index build
     if (HostProcess.Platform.defaultValue() !== "win32") {
       const newlinePath = "src/one\ntwo.txt";
       yield* fileSystem.writeFileString(path.join(cwd, newlinePath), "unique_lf_needle\n");
+
       for (const input of [
         { query: "unique_lf_needle" },
         { query: "unique_lf_n.+", useRegex: true },
@@ -596,6 +635,7 @@ it.live("answers content searches with git grep while a slow content index build
           },
         ]);
       }
+
       yield* fileSystem.remove(path.join(cwd, newlinePath));
     }
 
@@ -618,11 +658,13 @@ function fakeSymlinkFinder(
 ) {
   const watchers: Array<(events: ReadonlyArray<WatchEvent>) => void> = [];
   let watchFailures = options.watchFailures ?? 0;
+
   // fff's pageIndex is an offset into the results, not a page number.
   const directorySearch = vi.fn(
     async (_query: string, searchOptions?: { pageIndex?: number; pageSize?: number }) => {
       const offset = searchOptions?.pageIndex ?? 0;
       const items = directories.slice(offset, offset + (searchOptions?.pageSize ?? 100));
+
       return {
         ok: true as const,
         value: {
@@ -632,11 +674,13 @@ function fakeSymlinkFinder(
       };
     },
   );
+
   const indexedItems = (options.indexed ?? []).map((entry) => ({
     type: entry.kind,
     item: { relativePath: entry.path, fileName: entry.path.split("/").at(-1) },
   }));
-  const finder = {
+
+  const finder = fakeFinder({
     destroy: vi.fn(),
     waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
     // fff's isScanning waits on the picker lock on the JS thread.
@@ -654,22 +698,28 @@ function fakeSymlinkFinder(
     watchAsync: async (callback: (events: ReadonlyArray<WatchEvent>) => void) => {
       if (watchFailures > 0) {
         watchFailures -= 1;
+
         return { ok: false as const, error: "File system watcher is not ready" };
       }
+
       watchers.push(callback);
+
       return { ok: true as const, value: () => undefined };
     },
     directorySearchAsync: directorySearch,
     fileSearchAsync: async () => {
       const items = indexedItems.flatMap((entry) => (entry.type === "file" ? [entry.item] : []));
+
       return { ok: true as const, value: { items, scores: [], totalMatched: items.length } };
     },
     mixedSearchAsync: async () => ({
       ok: true as const,
       value: { items: indexedItems, totalMatched: indexedItems.length },
     }),
-  } as unknown as FileFinder;
+  });
+
   vi.spyOn(FileFinder, "create").mockReturnValueOnce({ ok: true, value: finder });
+
   return {
     directorySearch,
     notifyWatchers: (events: ReadonlyArray<WatchEvent>) =>
@@ -693,10 +743,12 @@ it.effect("reads symlinks again after the watcher reports a change", () =>
       const { directorySearch, notifyWatchers } = fakeSymlinkFinder([]);
 
       const searchIndex = yield* WorkspaceSearchIndex.make(cwd);
+
       const concurrent = yield* Effect.all(
         Array.from({ length: 8 }, () => listedPaths(searchIndex)),
         { concurrency: "unbounded" },
       );
+
       yield* fileSystem.remove(path.join(cwd, "old-link.ts"));
       yield* fileSystem.symlink("a.ts", path.join(cwd, "new-link.ts"));
       const beforeNotice = yield* listedPaths(searchIndex);
@@ -735,6 +787,7 @@ it.effect("answers from the last symlink scan while a slow rescan runs", () =>
       const gate = yield* Deferred.make<void>();
       let holdIgnoreChecks = false;
       const vcsProcess = yield* VcsProcess.VcsProcess;
+
       const searchIndex = yield* WorkspaceSearchIndex.make(cwd).pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
           ...vcsProcess,
@@ -744,6 +797,7 @@ it.effect("answers from the last symlink scan while a slow rescan runs", () =>
               : vcsProcess.run(input),
         }),
       );
+
       expect(yield* listedPaths(searchIndex)).toEqual(["old-link.ts"]);
 
       holdIgnoreChecks = true;
@@ -772,6 +826,7 @@ it.effect("keeps symlinks once the watcher subscribes after starting late", () =
 
       const searchIndex = yield* WorkspaceSearchIndex.make(cwd);
       const scansAfterRound: number[] = [];
+
       for (let round = 0; round < 5; round += 1) {
         expect(yield* listedPaths(searchIndex)).toEqual(["link.ts"]);
         expect(yield* listedPaths(searchIndex)).toEqual(["link.ts"]);
@@ -891,9 +946,11 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const home = yield* fs.realPath(
           yield* fs.makeTempDirectoryScoped({ prefix: "t3-search-home-" }),
         );
+
         yield* fs.makeDirectory(path.join(home, "OneDrive", "Remix"), { recursive: true });
         yield* fs.writeFileString(path.join(home, "OneDrive", "Remix", "part.stl"), "solid part\n");
         yield* Effect.acquireRelease(
@@ -960,6 +1017,7 @@ it.live.each([
     yield* fileSystem.writeFileString(path.join(cwd, "fold.txt"), "\u017f\ns\n\u212a\nk\n");
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+
     const result = yield* searchIndex.searchContents({
       query,
       limit: 500,

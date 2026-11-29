@@ -26,6 +26,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
     import("../../test/fakeEnvironment"),
     import("effect/Layer"),
   ]);
+
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
@@ -43,14 +44,18 @@ it("shows the titled preview inside and outside search results from a collapsed 
     boringSidebarEnabled: true,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
+
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${first.id}`] }),
   );
+
   await router.load();
+
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
     router: false,
   });
+
   const folder = page.getByRole("button", { name: /^render/ });
   await expect.element(folder).toHaveAttribute("aria-expanded", "true");
   // A removed row fades out as a clone without its test id, so match the live row only.
@@ -64,6 +69,7 @@ it("shows the titled preview inside and outside search results from a collapsed 
   const result = page.getByRole("option", { name: /Thread search-target/ });
   await expect.element(result).toBeVisible();
   const bounds = result.element().getBoundingClientRect();
+
   const pointer = (type: string, x: number, y: number) =>
     new PointerEvent(type, {
       bubbles: true,
@@ -75,9 +81,11 @@ it("shows the titled preview inside and outside search results from a collapsed 
       clientX: x,
       clientY: y,
     });
+
   using _release = {
     [Symbol.dispose]: () => document.dispatchEvent(pointer("pointerup", -100, 100)),
   };
+
   await act(() => {
     result.element().dispatchEvent(pointer("pointerdown", bounds.x + 10, bounds.y + 10));
     document.dispatchEvent(pointer("pointermove", bounds.x + 30, bounds.y + 10));
@@ -109,6 +117,7 @@ it("shows the titled preview inside and outside search results from a collapsed 
 
 it("keeps focus in the search box when a click picks a search result", async () => {
   const onSelect = vi.fn();
+
   await using screen = await render(
     <>
       <input aria-label="Search threads" />
@@ -134,6 +143,7 @@ it("keeps focus in the search box when a click picks a search result", async () 
       </ul>
     </>,
   );
+
   const search = screen.getByRole("textbox", { name: "Search threads" });
   await userEvent.click(search);
   await userEvent.click(screen.getByRole("option"));

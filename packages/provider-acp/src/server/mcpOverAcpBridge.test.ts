@@ -2,10 +2,11 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
-import { makeAcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
+import { AcpMcpOverAcpError, makeAcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
 
 describe("AcpMcpOverAcpBridge", () => {
   it.effect("forwards authenticated MCP requests and closes the negotiated session", () =>
@@ -15,12 +16,15 @@ describe("AcpMcpOverAcpBridge", () => {
       const listQueued = Promise.withResolvers<void>();
       const deleteStarted = Promise.withResolvers<void>();
       const deleteResponse = Promise.withResolvers<void>();
+
       const requests: Array<{
         readonly method: string;
         readonly headers: Headers;
         readonly body: unknown;
       }> = [];
+
       let deletes = 0;
+
       const bridge = yield* makeAcpMcpOverAcpBridge({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
@@ -31,21 +35,28 @@ describe("AcpMcpOverAcpBridge", () => {
           const headers = new Headers(init?.headers);
           const body = init?.body === undefined ? null : JSON.parse(String(init.body));
           requests.push({ method, headers, body });
+
           if (method === "DELETE") {
             if (++deletes > 1) return new Response(null, { status: 204 });
             deleteStarted.resolve();
             await deleteResponse.promise;
+
             return new Response(null, { status: 503 });
           }
-          if (body === null || typeof body !== "object") return new Response(null, { status: 202 });
+
+          if (!Predicate.isObjectOrArray(body)) return new Response(null, { status: 202 });
+          // SAFETY: the bridge sends JSON-RPC objects; fields are read as unknown and compared to literals.
           const request = body as { readonly id?: unknown; readonly method?: unknown };
+
           if (request.method === "initialize") {
             initializeStarted.resolve();
             await initializeResponse.promise;
           }
+
           if (request.method === "notifications/initialized") {
             return new Response(null, { status: 202 });
           }
+
           return new Response(
             JSON.stringify({
               jsonrpc: "2.0",
@@ -64,17 +75,22 @@ describe("AcpMcpOverAcpBridge", () => {
 
       const connected = yield* bridge.connect({ serverId: "t3-code" });
       expect(connected).toEqual({ connectionId: "connection-1" });
+
       const initialize = yield* bridge
         .message({ connectionId: connected.connectionId, method: "initialize" })
         .pipe(Effect.forkChild);
+
       yield* Effect.promise(() => initializeStarted.promise);
+
       const list = yield* Effect.gen(function* () {
         listQueued.resolve();
+
         return yield* bridge.message({
           connectionId: connected.connectionId,
           method: "tools/list",
         });
       }).pipe(Effect.forkChild);
+
       yield* Effect.promise(() => listQueued.promise);
       initializeResponse.resolve();
       expect(yield* Fiber.join(initialize)).toMatchObject({ protocolVersion: "2025-06-18" });
@@ -83,14 +99,18 @@ describe("AcpMcpOverAcpBridge", () => {
         connectionId: connected.connectionId,
         method: "notifications/initialized",
       });
+
       // Calls during a close are refused; a rejected close restores the connection for a retry.
       const rejected = yield* bridge
         .disconnect({ connectionId: connected.connectionId })
         .pipe(Effect.flip, Effect.forkChild);
+
       yield* Effect.promise(() => deleteStarted.promise);
+
       const closing = yield* bridge
         .message({ connectionId: connected.connectionId, method: "tools/list" })
         .pipe(Effect.flip);
+
       expect(closing.message).toContain("Unknown MCP-over-ACP connection");
       deleteResponse.resolve();
       expect((yield* Fiber.join(rejected)).message).toContain("HTTP 503");
@@ -109,6 +129,7 @@ describe("AcpMcpOverAcpBridge", () => {
   it.effect("aborts an in-flight HTTP request when the ACP call is interrupted", () =>
     Effect.gen(function* () {
       const started = Promise.withResolvers<AbortSignal>();
+
       const bridge = yield* makeAcpMcpOverAcpBridge({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
@@ -116,13 +137,17 @@ describe("AcpMcpOverAcpBridge", () => {
         fetchImplementation: (_url, init) => {
           if (!init?.signal) throw new Error("Missing cancellation signal");
           started.resolve(init.signal);
+
           return new Promise<Response>(() => {});
         },
       });
+
       const connected = yield* bridge.connect({ serverId: "t3-code" });
+
       const request = yield* bridge
         .message({ connectionId: connected.connectionId, method: "tools/list" })
         .pipe(Effect.forkChild);
+
       const signal = yield* Effect.promise(() => started.promise);
       yield* Fiber.interrupt(request);
       expect(signal.aborted).toBe(true);
@@ -133,35 +158,44 @@ describe("AcpMcpOverAcpBridge", () => {
     Effect.gen(function* () {
       const waitStarted = Promise.withResolvers<void>();
       const waitResponse = Promise.withResolvers<Response>();
-      const reply = (id: unknown, result: unknown) =>
+
+      const reply = <I, R>(id: I, result: R) =>
         new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), {
           headers: { "content-type": "application/json", "mcp-session-id": "session-42" },
         });
+
       const bridge = yield* makeAcpMcpOverAcpBridge({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
         allocateConnectionId: Effect.succeed("connection-1"),
         fetchImplementation: (_url, init) => {
+          // SAFETY: the bridge always POSTs a JSON-RPC object body; fields are read as unknown.
           const request = JSON.parse(String(init?.body)) as {
             readonly id?: unknown;
             readonly method?: unknown;
           };
+
           if (request.method === "initialize") {
             return Promise.resolve(reply(request.id, { protocolVersion: "2025-06-18" }));
           }
+
           if (request.method === "tools/call") {
             waitStarted.resolve();
+
             return waitResponse.promise;
           }
+
           return Promise.resolve(reply(request.id, { tools: [] }));
         },
       });
+
       const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
       yield* bridge.message({ connectionId, method: "initialize" });
 
       const wait = yield* bridge
         .message({ connectionId, method: "tools/call", params: { name: "t3_thread_wait" } })
         .pipe(Effect.forkChild);
+
       yield* Effect.promise(() => waitStarted.promise);
       expect(yield* bridge.message({ connectionId, method: "tools/list" })).toEqual({ tools: [] });
 
@@ -176,6 +210,7 @@ describe("AcpMcpOverAcpBridge", () => {
       const deleteResponse = Promise.withResolvers<Response>();
       const deleteSignals: AbortSignal[] = [];
       let nextConnectionId = 0;
+
       const bridge = yield* makeAcpMcpOverAcpBridge({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
@@ -185,9 +220,13 @@ describe("AcpMcpOverAcpBridge", () => {
             if (!init.signal) throw new Error("Missing cancellation signal");
             deleteSignals.push(init.signal);
             deleteStarted.resolve();
+
             return deleteResponse.promise;
           }
+
+          // SAFETY: the bridge numbers every outbound JSON-RPC request it POSTs.
           const request = JSON.parse(String(init?.body)) as { readonly id: number };
+
           return Promise.resolve(
             new Response(
               JSON.stringify({
@@ -205,10 +244,12 @@ describe("AcpMcpOverAcpBridge", () => {
           );
         },
       });
+
       for (let index = 0; index < 16; index++) {
         const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
         yield* bridge.message({ connectionId, method: "initialize" });
       }
+
       const scope = yield* Scope.make();
       yield* Scope.addFinalizer(scope, bridge.dispose);
       const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
@@ -238,14 +279,15 @@ describe("AcpMcpOverAcpBridge", () => {
         fetchImplementation: () => Promise.resolve(new Response(null, { status: 202 })),
       });
 
-      expect(yield* bridge.connect({ serverId: "other" }).pipe(Effect.flip)).toMatchObject({
-        _tag: "AcpMcpOverAcpError",
-      });
+      expect(yield* bridge.connect({ serverId: "other" }).pipe(Effect.flip)).toBeInstanceOf(
+        AcpMcpOverAcpError,
+      );
       expect(
         yield* bridge.message({ connectionId: "missing", method: "tools/list" }).pipe(Effect.flip),
-      ).toMatchObject({ _tag: "AcpMcpOverAcpError" });
+      ).toBeInstanceOf(AcpMcpOverAcpError);
 
       const connected = yield* bridge.connect({ serverId: "t3-code" });
+
       const failure = yield* bridge
         .message({
           connectionId: connected.connectionId,
@@ -253,6 +295,7 @@ describe("AcpMcpOverAcpBridge", () => {
           params: { payload: "x".repeat(8 * 1024 * 1024) },
         })
         .pipe(Effect.flip);
+
       expect(failure.message).toContain("exceeds 8 MiB");
     }),
   );

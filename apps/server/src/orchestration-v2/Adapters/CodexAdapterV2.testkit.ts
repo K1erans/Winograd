@@ -43,6 +43,7 @@ export const CodexOrchestratorReplayHarnessError = Schema.Union([
   CodexReplay.CodexAppServerReplayError,
   ProviderAdapterDriverCreateError,
 ]);
+
 export type CodexOrchestratorReplayHarnessError = typeof CodexOrchestratorReplayHarnessError.Type;
 
 export function withCodexReplayChildMetadata(
@@ -58,16 +59,20 @@ export function withCodexReplayChildMetadata(
     transcript.entries.flatMap((entry) => {
       if (entry.type !== "emit_inbound" || !Predicate.isObject(entry.frame)) return [];
       const params = entry.frame.params;
+
       if (!Predicate.isObject(params) || !Predicate.isObject(params.item)) return [];
       const item = params.item;
-      if (item.type === "subAgentActivity" && typeof item.agentThreadId === "string") {
+
+      if (item.type === "subAgentActivity" && Predicate.isString(item.agentThreadId)) {
         return [item.agentThreadId];
       }
+
       return item.type === "collabAgentToolCall" && Array.isArray(item.receiverThreadIds)
         ? item.receiverThreadIds.filter(Predicate.isString)
         : [];
     }),
   );
+
   return {
     ...client,
     raw: {
@@ -76,7 +81,7 @@ export function withCodexReplayChildMetadata(
         (method === "thread/read" || method === "thread/resume") &&
         Predicate.isObject(params) &&
         (method === "thread/read" ? params.includeTurns === false : params.excludeTurns === true) &&
-        typeof params.threadId === "string" &&
+        Predicate.isString(params.threadId) &&
         childThreadIds.has(params.threadId)
           ? readMetadata(params.threadId, method)
           : client.raw.request(method, params),
@@ -84,11 +89,13 @@ export function withCodexReplayChildMetadata(
   };
 }
 
-function metadataFromTranscript(transcript: ProviderReplayTranscript): {
+interface ReplayTranscriptMetadata {
   readonly provider?: string;
   readonly protocol?: string;
   readonly scenario?: string;
-} {
+}
+
+function metadataFromTranscript(transcript: ProviderReplayTranscript): ReplayTranscriptMetadata {
   return {
     provider: transcript.provider,
     protocol: transcript.protocol,
@@ -104,6 +111,7 @@ export function layer(input: {
     input.driver === undefined
       ? CodexReplay.layerReplay(input.transcript)
       : CodexReplay.layerReplayWithDriver(input.driver);
+
   const layerReplayClientFactory = Layer.succeed(CodexAdapterV2.CodexAppServerClientFactory, {
     open: (openInput) =>
       Effect.gen(function* () {
@@ -117,16 +125,19 @@ export function layer(input: {
               }),
           ),
         );
+
         return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
           Effect.map((client) => withCodexReplayChildMetadata(client, input.transcript)),
           Effect.provide(context),
         );
       }),
   });
+
   const layerServerConfig = Layer.effect(
     ServerConfig.ServerConfig,
     makeReplayServerConfig(input.transcript.scenario).pipe(Effect.orDie),
   ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
   const layerRegistry = ProviderAdapterRegistry.layerFromAdaptersEffect(
     CodexAdapterV2.createCodexAdapterV2({
       instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
@@ -177,9 +188,11 @@ export const CodexOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness
     return Layer.effectContext(
       Effect.gen(function* () {
         const replayGate = options.replayGate;
+
         if (replayGate !== undefined) {
           yield* Effect.addFinalizer(() => Effect.sync(() => replayGate.releaseAll()));
         }
+
         const driver = yield* CodexReplay.makeReplayDriver(
           transcript,
           replayGate === undefined
@@ -189,6 +202,7 @@ export const CodexOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness
                   Effect.promise((signal) => replayGate.beforeEmit(entry.label, signal)),
               },
         );
+
         return yield* Layer.build(layer({ transcript, driver }));
       }),
     );

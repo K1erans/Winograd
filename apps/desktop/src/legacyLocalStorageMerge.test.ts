@@ -4,6 +4,7 @@ import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
 
 const memoryStorage = (initial: Record<string, string> = {}) => {
   const items = new Map(Object.entries(initial));
+
   return {
     items,
     getItem: (key: string) => items.get(key) ?? null,
@@ -49,9 +50,11 @@ describe("mergeLegacyLocalStorage", () => {
   it("appends V1 stash entries after V2's without duplicating ids", () => {
     const storage = memoryStorage({ "t3code:prompt-stash:v2": stash("new", "shared") });
     mergeLegacyLocalStorage(storage, { "t3code:prompt-stash:v2": stash("shared", "old") });
+
     const ids = JSON.parse(storage.getItem("t3code:prompt-stash:v2")!).state.entries.map(
       (entry: { id: string }) => entry.id,
     );
+
     assert.deepStrictEqual(ids, ["new", "shared", "old"]);
   });
 
@@ -59,6 +62,7 @@ describe("mergeLegacyLocalStorage", () => {
     const storage = memoryStorage({
       "t3code:composer-drafts:v1": drafts(9, "env:shared", "v2 text"),
     });
+
     const legacy = JSON.parse(drafts(9, "env:shared", "v1 text"));
     legacy.state.draftsByThreadKey["env:old"] = { prompt: "v1 only" };
     mergeLegacyLocalStorage(storage, { "t3code:composer-drafts:v1": JSON.stringify(legacy) });
@@ -79,9 +83,11 @@ describe("mergeLegacyLocalStorage", () => {
     const v1Ids = Array.from({ length: 10 }, (_, index) => `v1-${index}`);
     const storage = memoryStorage({ "t3code:prompt-stash:v2": stash(...v2Ids) });
     mergeLegacyLocalStorage(storage, { "t3code:prompt-stash:v2": stash(...v1Ids) });
+
     const ids = JSON.parse(storage.getItem("t3code:prompt-stash:v2")!).state.entries.map(
       (entry: { id: string }) => entry.id,
     );
+
     assert.deepStrictEqual(ids, [...v2Ids, ...v1Ids.slice(0, 5)]);
   });
 
@@ -92,10 +98,12 @@ describe("mergeLegacyLocalStorage", () => {
       if (key === "t3code:theme") throw new DOMException("full", "QuotaExceededError");
       setItem(key, value);
     };
+
     const complete = mergeLegacyLocalStorage(storage, {
       "t3code:theme": "dark",
       "t3code:last-editor": "zed",
     });
+
     assert.equal(storage.getItem("t3code:last-editor"), "zed");
     assert.isFalse(complete);
   });

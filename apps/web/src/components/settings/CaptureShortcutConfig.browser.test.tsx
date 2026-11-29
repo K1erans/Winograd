@@ -13,13 +13,18 @@ const bridge = vi.hoisted(() => ({
   applySnapShotConfig: vi.fn(),
   setSnapShotShortcutSuppressed: vi.fn(),
 }));
+
 const toast = vi.hoisted(() => vi.fn());
+
+// SAFETY: the fake bridge implements the methods the config calls.
 vi.mock(import("../../lib/desktopSnapShot"), async (original) => ({
   ...(await original()),
   getDesktopSnapShotBridge: () => bridge as never,
 }));
+
 vi.mock(import("../ui/toast"), async (original) => {
   const actual = await original();
+
   return { ...actual, toastManager: { ...actual.toastManager, add: toast } };
 });
 
@@ -34,6 +39,7 @@ const preview: DesktopCaptureConfigPreview = {
   shortcut: "Ctrl+Shift+2",
   operation: "install",
 };
+
 const complete = vi.fn<() => Promise<void>>();
 
 function setup() {
@@ -45,6 +51,7 @@ function setup() {
     .mockResolvedValue({ backupPath: "/config/backup", warning: null });
   complete.mockReset().mockResolvedValue(undefined);
   toast.mockClear();
+
   return { [Symbol.dispose]: () => platform.mockRestore() };
 }
 
@@ -60,11 +67,15 @@ async function renderConfig(desktop: "niri" | "hyprland" = "niri") {
     shortcutConfigPath: preview.path,
     shortcutBinding: "manual binding",
   };
+
   const screen = await render(<CaptureShortcutConfig state={state} onComplete={complete} />);
   const { container } = screen;
+
   const button = (label: string) =>
     [...container.querySelectorAll("button")].find((element) => element.textContent === label);
+
   const recorder = () => container.querySelector<HTMLButtonElement>("[data-keybinding-capture]")!;
+
   return Object.assign(screen, {
     button,
     recorder,

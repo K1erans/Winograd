@@ -19,6 +19,7 @@ function asset() {
   screen.geometry.translate(0, 0, 0.043);
   screen.name = "device-screen";
   root.add(body, screen);
+
   return { root, screen, body };
 }
 

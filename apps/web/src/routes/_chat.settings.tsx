@@ -31,6 +31,7 @@ import {
 
 function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void }) {
   const { changedSettingLabels, restoreDefaults } = useSettingsRestore(onRestored);
+
   return (
     <Button
       size="xs"
@@ -51,11 +52,14 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   const { environments } = useEnvironments();
   const gt = useGT();
   const m = useMessages();
+
   // A pending navigation's hash targets the page still loading, not the one on screen.
   const hash = useLocation({
     select: (location) => (location.pathname === pathname ? location.hash : ""),
   });
+
   const searchTarget = getSettingsSearchTargetScope(hash);
+
   const agentFeedbackAvailability = searchTarget?.agentFeedbackOnly
     ? {
         eligibleEnvironmentIds: environments
@@ -73,11 +77,13 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
           ),
       }
     : null;
+
   const targetAvailability =
     agentFeedbackAvailability ??
     (searchTarget?.requiresThreadAutoSettlement
       ? getThreadAutoSettlementSearchAvailability(environments, scope)
       : null);
+
   if (
     scope.kind !== "unavailable" &&
     searchTarget &&
@@ -101,6 +107,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
       </SettingsScopeNotice>
     );
   }
+
   if (
     scope.kind !== "unavailable" &&
     searchTarget &&
@@ -112,6 +119,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
       searchTarget.scope === "checkout"
         ? searchTarget.scope
         : "all";
+
     return (
       <SettingsScopeNotice target={target} targetId={hash}>
         {gt(
@@ -121,15 +129,18 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
       </SettingsScopeNotice>
     );
   }
+
   if (SETTINGS_DEVICE_ONLY_PATHS.has(pathname) || pathname === "/settings/projects") {
     return children;
   }
+
   if (scope.kind === "unavailable")
     return (
       <SettingsPageContainer>
         <p className="text-sm text-muted-foreground">{scope.message}</p>
       </SettingsPageContainer>
     );
+
   if (scope.kind === "environment" && connectedEnvironments.length === 0) {
     return (
       <SettingsPageContainer>
@@ -141,6 +152,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
       </SettingsPageContainer>
     );
   }
+
   return children;
 }
 
@@ -150,10 +162,12 @@ function SettingsContentLayout() {
   const navPathname = useLocation({ select: (location) => location.pathname });
   const pathname = useRenderedSettingsPathname();
   const { search, environment } = useSettingsScope();
+
   const contentScopeKey =
     pathname === "/settings/diagnostics" || pathname === "/settings/providers"
       ? environment?.environmentId
       : JSON.stringify(search);
+
   const [restoreSignal, setRestoreSignal] = useState(0);
 
   return (
@@ -188,6 +202,7 @@ function SettingsRouteLayout() {
   const navigate = Route.useNavigate();
   const router = useRouter();
   const pathname = useRenderedSettingsPathname();
+
   return (
     <SettingsScopeProvider
       search={rawSearch}
@@ -221,7 +236,9 @@ export const Route = createFileRoute("/_chat/settings")({
     if (location.pathname === "/settings") {
       throw redirect({ to: "/settings/general", replace: true });
     }
+
     const moved = movedSettingsPath(location.pathname, location.hash);
+
     if (moved) throw redirect({ to: moved, search: true, hash: true, replace: true });
   },
   component: SettingsRouteLayout,

@@ -35,6 +35,7 @@ export function PreviewPanel({
   const available = usePreviewAvailable(threadRef.environmentId);
   const gt = useGT();
   const canOperatePreview = useEnvironmentScope(threadRef.environmentId, AuthPreviewOperateScope);
+
   if (!canOperatePreview || !available) {
     return (
       <PreviewPanelShell mode={mode}>

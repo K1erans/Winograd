@@ -15,6 +15,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as NonBlockingSpawner from "./NonBlockingSpawner.ts";
+import { Predicate } from "effect";
 
 vi.mock("node:fs/promises", { spy: true });
 
@@ -36,6 +37,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const root = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
+
       for (const [file, mode] of [
         ["stale/tool", 0o644],
         ["fresh/tool", 0o755],
@@ -50,6 +52,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         yield* fileSystem.writeFileString(`${root}/${file}`, `#!/bin/sh\necho ${file} "$@"\n`);
         yield* fileSystem.chmod(`${root}/${file}`, mode);
       }
+
       yield* fileSystem.makeDirectory(`${root}/target/subdir`);
       yield* fileSystem.symlink(`${root}/target/subdir`, `${root}/link`);
       const PATH = `${root}/stale:${root}/fresh`;
@@ -95,6 +98,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
           cwd: `${root}/missing/..`,
         }),
       };
+
       for (const [name, command] of Object.entries(commands)) {
         const native = yield* outcome(command).pipe(Effect.provide(NodeServices.layer));
         expect(yield* outcome(command).pipe(Effect.provide(wrapped)), name).toEqual(native);
@@ -107,19 +111,23 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       const fileSystem = yield* FileSystem.FileSystem;
       const directory = yield* fileSystem.makeTempDirectoryScoped();
       const received: Array<ChildProcess.StandardCommand> = [];
+
       const record = (command: ChildProcess.Command): void => {
-        if (command._tag === "StandardCommand") received.push(command);
+        if (Predicate.isTagged(command, "StandardCommand")) received.push(command);
         else [command.left, command.right].forEach(record);
       };
+
       const recording = Layer.effect(
         ChildProcessSpawner.ChildProcessSpawner,
         Effect.map(ChildProcessSpawner.ChildProcessSpawner, (native) =>
           ChildProcessSpawner.make((command) => {
             record(command);
+
             return native.spawn(command);
           }),
         ),
       ).pipe(Layer.provideMerge(NodeServices.layer));
+
       const commands = [
         ChildProcess.make("true", [], { cwd: directory }),
         ChildProcess.make("true", []),
@@ -130,6 +138,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
           ChildProcess.pipeTo(ChildProcess.make("cat", [], { cwd: directory })),
         ),
       ];
+
       yield* Effect.forEach(commands, (command) =>
         ChildProcessSpawner.ChildProcessSpawner.use((spawner) => spawner.exitCode(command)).pipe(
           Effect.exit,
@@ -146,6 +155,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
     Effect.gen(function* () {
       const allArrived = yield* Deferred.make<void>();
       let arrivals = 0;
+
       // Each spawn resolves its cwd, then starts its check within microtasks.
       const arrivalPath = Layer.effect(
         Path.Path,
@@ -153,26 +163,32 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
           ...path,
           resolve: (...segments: ReadonlyArray<string>) => {
             if (++arrivals === 3) setImmediate(() => Deferred.doneUnsafe(allArrived, Effect.void));
+
             return path.resolve(...segments);
           },
         })),
       );
+
       const hung: Array<() => void> = [];
       let releasing = false;
       let running = 0;
       let mostRunning = 0;
+
       using _access = vi.spyOn(NodeFSP, "access").mockImplementation(
         () =>
           new Promise<void>((_resolve, reject) => {
             mostRunning = Math.max(mostRunning, ++running);
+
             const fail = () => {
               running--;
               reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
             };
+
             if (releasing) fail();
             else hung.push(fail);
           }),
       );
+
       const spawns = yield* Effect.forEach(
         ["a", "b", "c"],
         (name) =>
@@ -189,9 +205,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         ),
         Effect.forkChild,
       );
+
       yield* Deferred.await(allArrived);
       expect(mostRunning).toBe(2);
       releasing = true;
+
       for (const fail of hung.splice(0)) fail();
       yield* Fiber.join(spawns);
       expect(mostRunning).toBe(2);

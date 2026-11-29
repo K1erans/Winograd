@@ -46,6 +46,7 @@ import {
   type ThreadDevicePreview,
 } from "./threadDevicePreviews";
 import { createShakeDetector } from "./shakeDetector";
+import { Predicate } from "effect";
 
 const OVERLAY_ENTERING = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
 const OVERLAY_EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
@@ -65,7 +66,9 @@ export function DevicePreviewRouteScreen({ route }: DevicePreviewRouteScreenProp
   useEffect(() => {
     if (isBlankLink) onClose();
   }, [isBlankLink, onClose]);
+
   if (isBlankLink) return null;
+
   return (
     <DevicePreviewScreen
       environmentId={EnvironmentId.make(environmentId)}
@@ -110,10 +113,13 @@ export function DevicePreviewScreen({
   const state = useEnvironmentQuery(deviceEnvironment.state({ environmentId, input: {} }));
   const previews = threadDevicePreviews(state.data, threadId);
   const preview = selectedThreadDevicePreview(previews, selectedKey);
+
   const onInputConnected = async (connected: boolean) => {
     setInputConnected(connected);
+
     if (!connected) setControlsVisible(true);
   };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the focused route through the navigator once the thread has no device previews
   useEffect(() => {
     if (focused && state.data !== null && previews.length === 0) onClose();
@@ -123,21 +129,25 @@ export function DevicePreviewScreen({
     if (!focused || !foreground || embedded) return;
     const shaken = createShakeDetector();
     Accelerometer.setUpdateInterval(50);
+
     const subscription = Accelerometer.addListener((sample) => {
       if (!shaken({ ...sample, timestamp: sample.timestamp * 1000 })) return;
       void Haptics.selectionAsync();
       setControlsVisible((visible) => !visible);
     });
+
     return () => subscription.remove();
   }, [focused, foreground, embedded]);
   useHardwareBack(!controlsVisible, () => {
     setControlsVisible(true);
+
     return true;
   });
 
   const shutDownDevice = async () => {
     if (!preview || shuttingDown) return;
     setShuttingDown(true);
+
     const result = await shutdown({
       environmentId,
       input: {
@@ -146,7 +156,8 @@ export function DevicePreviewScreen({
         platform: preview.session.platform,
       },
     }).finally(() => setShuttingDown(false));
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       Dialog.alert(m(msg("Could not shut down device")), String(Cause.squash(result.cause)));
     }
   };
@@ -249,7 +260,9 @@ export function DevicePreviewScreen({
       onPress: () => void shutDownDevice(),
     },
   ];
+
   const pressHome = () => streamRef.current?.home();
+
   const menuItems: AppBarMenuItem[] = [
     ...(previews.length > 1
       ? [
@@ -269,6 +282,7 @@ export function DevicePreviewScreen({
       : []),
     ...controls,
   ];
+
   return (
     <View className="flex-1" style={{ backgroundColor: themeVariables["--color-sheet-solid"] }}>
       {embedded ? (
@@ -378,6 +392,7 @@ export function DevicePreviewScreen({
 
 function DeviceOptionsMenu({ items }: { readonly items: ReadonlyArray<AppBarMenuItem> }) {
   const gt = useGT();
+
   return (
     <Menu
       actions={menuActionsFromAppBarItems(items)}
@@ -385,6 +400,7 @@ function DeviceOptionsMenu({ items }: { readonly items: ReadonlyArray<AppBarMenu
       title={gt("Device options")}
       onPressAction={({ nativeEvent }) => {
         const action = findAppBarMenuItem(items, nativeEvent.event);
+
         if (action && !action.disabled) action.onPress();
       }}
     >
@@ -410,6 +426,7 @@ function OpenDevicePreview({
   const [viewer] = useState(uuidv4);
   const { access, error, refresh } = useDeviceHubAccess(environmentId, session.hostId, viewer);
   const onUnauthorized = async () => refresh();
+
   return access ? (
     <DeviceStreamWebView
       ref={streamRef}

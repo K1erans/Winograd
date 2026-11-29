@@ -10,6 +10,7 @@ import { StyleSheet } from "react-native";
 import type { DraftComposerFileAttachment } from "../lib/composerImages";
 import { loadLocalAttachmentPreview } from "../lib/localAttachmentPreview";
 import { cachedVideoThumbnail, loadVideoThumbnail } from "../lib/videoThumbnails";
+import { Predicate } from "effect";
 
 interface VideoThumbnailTarget {
   readonly cacheKey: string;
@@ -23,7 +24,7 @@ const videoThumbnailAtom = Atom.family((target: VideoThumbnailTarget) =>
       loadVideoThumbnail(
         target.cacheKey,
         async (sourceSignal) =>
-          typeof target.source === "string"
+          Predicate.isString(target.source)
             ? { uri: target.source, dispose: () => undefined }
             : loadLocalAttachmentPreview(target.source, sourceSignal),
         signal,
@@ -44,15 +45,18 @@ export function VideoThumbnailImage(props: {
   const { cacheKey, source } = props;
   // Extraction starts only while the screen is focused; leaving it skips queued loads.
   const isFocused = useIsFocused();
+
   const loaded = useAtomValue(
     source && isFocused ? videoThumbnailAtom({ cacheKey, source }) : noVideoThumbnail,
   );
+
   const thumbnail =
-    (loaded._tag === "Success" ? loaded.value : null) ?? cachedVideoThumbnail(cacheKey);
+    (Predicate.isTagged(loaded, "Success") ? loaded.value : null) ?? cachedVideoThumbnail(cacheKey);
 
   // iOS draws a frame object the moment its prop is set, with the contentFit the view has then,
   // and a later contentFit never refits it. Send the frame after mount so contentFit is set first.
   const [laidOut, setLaidOut] = useState(false);
+
   return (
     <Image
       onLayout={() => setLaidOut(true)}

@@ -2,7 +2,15 @@ import * as NodeVM from "node:vm";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import type { CdpParams } from "./CdpRelay.ts";
 import { routeMouseToFrame, sendPageCommand, toKeyboardInputEvents } from "./GuestInput.ts";
+import { Match } from "effect";
+
+// SAFETY: sendPageCommand touches only the WebContents members each fake defines.
+const asWebContents = <Fake extends object>(fake: Fake) => fake as Fake & Electron.WebContents;
+
+// SAFETY: sendPageCommand calls only `sendCommand` on the debugger.
+const asDebugger = <Fake extends object>(fake: Fake) => fake as Fake & Electron.Debugger;
 
 const makeGuest = ({
   focused,
@@ -16,6 +24,7 @@ const makeGuest = ({
       ? { result: { value: focusedDocument } }
       : { result: {} },
   );
+
   const webContents = {
     focusedFrame: focused ? {} : null,
     insertText: vi.fn(async () => {}),
@@ -23,16 +32,12 @@ const makeGuest = ({
     reload: vi.fn(),
     reloadIgnoringCache: vi.fn(),
   };
+
   return {
     webContents,
     sendCommand,
-    send: (method: string, params: Record<string, unknown>) =>
-      sendPageCommand(
-        webContents as unknown as Electron.WebContents,
-        { sendCommand } as unknown as Electron.Debugger,
-        method,
-        params,
-      ),
+    send: (method: string, params: CdpParams) =>
+      sendPageCommand(asWebContents(webContents), asDebugger({ sendCommand }), method, params),
   };
 };
 
@@ -47,23 +52,22 @@ describe("preview guest input", () => {
   it("stops the guest navigation without stopping its embedder", async () => {
     let guestLoading = true;
     let hostLoading = true;
+
     const guest = {
       stop: () => {
         guestLoading = false;
       },
     };
+
     const debuggee = {
       sendCommand: async () => {
         hostLoading = false;
+
         return {};
       },
     };
-    await sendPageCommand(
-      guest as unknown as Electron.WebContents,
-      debuggee as unknown as Electron.Debugger,
-      "Page.stopLoading",
-      {},
-    );
+
+    await sendPageCommand(asWebContents(guest), asDebugger(debuggee), "Page.stopLoading", {});
     expect(guestLoading).toBe(false);
     expect(hostLoading).toBe(true);
   });
@@ -108,41 +112,55 @@ describe("preview guest input", () => {
   ])(
     "preserves host focus for $method in $sessionId with $outcome",
     async ({ sessionId, method, type, outcome }) => {
-      const document = { activeElement: {} as object };
+      const document = { activeElement: {} };
+
       const composer = {
         isConnected: true,
         focus: () => {
           document.activeElement = composer;
         },
       };
+
       const preview = { tagName: "WEBVIEW", getWebContentsId: () => 7 };
       const otherField = { tagName: "INPUT" };
       document.activeElement = composer;
       const context = NodeVM.createContext({ document });
+
       const host = {
         isDestroyed: () => false,
         executeJavaScript: async (script: string) => NodeVM.runInContext(script, context),
       };
+
       const guest = { id: 7, focusedFrame: null, hostWebContents: host };
+
       const debuggee = {
         sendCommand: async () => {
           document.activeElement = outcome === "other-field" ? otherField : preview;
+
           if (outcome === "removed") composer.isConnected = false;
+
           if (outcome === "failure") throw new Error("Pointer failed");
+
           return {};
         },
       };
+
       const result = sendPageCommand(
-        guest as unknown as Electron.WebContents,
-        debuggee as unknown as Electron.Debugger,
+        asWebContents(guest),
+        asDebugger(debuggee),
         method,
         { type, x: 10, y: 10, button: "left" },
         sessionId,
       );
+
       if (outcome === "failure") await expect(result).rejects.toThrow("Pointer failed");
       else await result;
       expect(document.activeElement).toBe(
-        outcome === "other-field" ? otherField : outcome === "removed" ? preview : composer,
+        Match.value(outcome).pipe(
+          Match.when("other-field", () => otherField),
+          Match.when("removed", () => preview),
+          Match.orElse(() => composer),
+        ),
       );
       expect(Object.keys(context)).toEqual(["document"]);
     },
@@ -151,44 +169,54 @@ describe("preview guest input", () => {
   it.each([{ userClicksStuckTab: false }, { userClicksStuckTab: true }])(
     "keeps the right focus when a sibling press finishes beside a stuck one, user clicks: $userClicksStuckTab",
     async ({ userClicksStuckTab }) => {
-      const document = { activeElement: {} as object };
+      const document = { activeElement: {} };
+
       const composer = {
         isConnected: true,
         focus: () => {
           document.activeElement = composer;
         },
       };
+
       document.activeElement = composer;
       const context = NodeVM.createContext({ document });
+
       const host = {
         isDestroyed: () => false,
         executeJavaScript: async (script: string) => NodeVM.runInContext(script, context),
       };
+
       const previews = new Map(
         [7, 8].map((id) => [id, { tagName: "WEBVIEW", getWebContentsId: () => id }]),
       );
+
       const stuckPressFocused = Promise.withResolvers<void>();
       const stuckPressEnds = Promise.withResolvers<void>();
+
       const press = (id: number) => {
         const debuggee = {
           sendCommand: async () => {
             document.activeElement = previews.get(id)!;
+
             if (id === 7) {
               stuckPressFocused.resolve();
               await stuckPressEnds.promise;
             } else if (userClicksStuckTab) {
               document.activeElement = previews.get(7)!;
             }
+
             return {};
           },
         };
+
         return sendPageCommand(
-          { id, focusedFrame: null, hostWebContents: host } as unknown as Electron.WebContents,
-          debuggee as unknown as Electron.Debugger,
+          asWebContents({ id, focusedFrame: null, hostWebContents: host }),
+          asDebugger(debuggee),
           "Input.dispatchMouseEvent",
           { type: "mousePressed", x: 10, y: 10, button: "left" },
         );
       };
+
       // A press held open, as by a page's confirm() on mousedown, must not block or win focus.
       const stuck = press(7);
       await stuckPressFocused.promise;
@@ -226,6 +254,7 @@ describe("preview guest input", () => {
       const captureStarted = Promise.withResolvers<void>();
       const finishCapture = Promise.withResolvers<void>();
       const events: Array<unknown> = [];
+
       const guest = {
         id: 7,
         focusedFrame: null,
@@ -237,20 +266,20 @@ describe("preview guest input", () => {
           },
         },
       };
+
       const debuggee = {
-        sendCommand: async (_method: string, params: Record<string, unknown>) => {
+        sendCommand: async (_method: string, params: CdpParams) => {
           events.push(params["type"]);
+
           if (failPress && params["type"] === press) throw new Error("Press failed");
+
           return {};
         },
       };
+
       const send = (type: string) =>
-        sendPageCommand(
-          guest as unknown as Electron.WebContents,
-          debuggee as unknown as Electron.Debugger,
-          method,
-          { type },
-        );
+        sendPageCommand(asWebContents(guest), asDebugger(debuggee), method, { type });
+
       const pressed = send(press);
       await captureStarted.promise;
       const released = send(release);
@@ -266,36 +295,45 @@ describe("preview guest input", () => {
 
   describe("mouse input over a cross-site frame of a guest the window does not show", () => {
     type Box = readonly [left: number, top: number, right: number, bottom: number];
+
     // Boxes are in each frame's viewport. The page is scrolled 1000px and holds a cross-site
     // frame with a 10px border and a same-site frame; the cross-site frame, scrolled 300px,
     // holds another cross-site frame.
-    const documents: Record<
+    const documents = new Map<
       string,
       {
         readonly ownFrameId: string;
         readonly scroll: { readonly pageX: number; readonly pageY: number };
         readonly owners: ReadonlyArray<{ border: Box; content: Box; frameId: string }>;
       }
-    > = {
-      page: {
-        ownFrameId: "MAIN",
-        scroll: { pageX: 0, pageY: 1000 },
-        owners: [
-          { border: [0, 89, 620, 409], content: [10, 99, 610, 399], frameId: "CROSS" },
-          { border: [700, 0, 900, 200], content: [700, 0, 900, 200], frameId: "SAME" },
-        ],
-      },
-      "session-cross": {
-        ownFrameId: "CROSS",
-        scroll: { pageX: 0, pageY: 300 },
-        owners: [
-          { border: [100, 100, 300, 300], content: [100, 100, 300, 300], frameId: "NESTED" },
-        ],
-      },
-      "session-nested": { ownFrameId: "NESTED", scroll: { pageX: 0, pageY: 0 }, owners: [] },
-    };
+    >([
+      [
+        "page",
+        {
+          ownFrameId: "MAIN",
+          scroll: { pageX: 0, pageY: 1000 },
+          owners: [
+            { border: [0, 89, 620, 409], content: [10, 99, 610, 399], frameId: "CROSS" },
+            { border: [700, 0, 900, 200], content: [700, 0, 900, 200], frameId: "SAME" },
+          ],
+        },
+      ],
+      [
+        "session-cross",
+        {
+          ownFrameId: "CROSS",
+          scroll: { pageX: 0, pageY: 300 },
+          owners: [
+            { border: [100, 100, 300, 300], content: [100, 100, 300, 300], frameId: "NESTED" },
+          ],
+        },
+      ],
+      ["session-nested", { ownFrameId: "NESTED", scroll: { pageX: 0, pageY: 0 }, owners: [] }],
+    ]);
+
     const inside = ([left, top, right, bottom]: Box, x: number, y: number) =>
       x >= left && x < right && y >= top && y < bottom;
+
     const makeFramedGuest = (
       frameSessions: ReadonlyMap<string, string> = new Map([
         ["CROSS", "session-cross"],
@@ -305,51 +343,67 @@ describe("preview guest input", () => {
     ) => {
       const input: Array<{ sessionId: string | undefined; x: unknown; y: unknown }> = [];
       const lookups: Array<{ sessionId: string | undefined; x: unknown; y: unknown }> = [];
-      const sendCommand = vi.fn(
-        async (method: string, params: Record<string, unknown>, sessionId?: string) => {
-          const document = documents[sessionId ?? "page"]!;
-          if (method === "Page.getLayoutMetrics") {
-            if (sessionId !== undefined && sessionId === unansweredLookup) {
-              return new Promise(() => {});
-            }
-            return { cssLayoutViewport: document.scroll };
+
+      const sendCommand = vi.fn(async (method: string, params: CdpParams, sessionId?: string) => {
+        const document = documents.get(sessionId ?? "page")!;
+
+        if (method === "Page.getLayoutMetrics") {
+          if (sessionId !== undefined && sessionId === unansweredLookup) {
+            return new Promise(() => {});
           }
-          if (method === "DOM.getNodeForLocation") {
-            lookups.push({ sessionId, x: params["x"], y: params["y"] });
-            // Chromium hit-tests in document coordinates.
-            const x = (params["x"] as number) - document.scroll.pageX;
-            const y = (params["y"] as number) - document.scroll.pageY;
-            const index = document.owners.findIndex(({ border }) => inside(border, x, y));
-            return { backendNodeId: index + 1, frameId: document.ownFrameId };
-          }
-          const owner = document.owners[(params["backendNodeId"] as number) - 1];
-          // A miss lands on the document's root element, which names the document's own frame.
-          if (method === "DOM.describeNode") {
-            return { node: { frameId: owner?.frameId ?? document.ownFrameId } };
-          }
-          if (method === "DOM.getBoxModel") {
-            const [left, top, right, bottom] = owner!.content;
-            return { model: { content: [left, top, right, top, right, bottom, left, bottom] } };
-          }
-          input.push({ sessionId, x: params["x"], y: params["y"] });
-          return {};
-        },
-      );
-      const debuggee = { sendCommand } as unknown as Electron.Debugger;
-      const send = (params: Record<string, unknown>, routed: boolean) =>
+
+          return { cssLayoutViewport: document.scroll };
+        }
+
+        if (method === "DOM.getNodeForLocation") {
+          lookups.push({ sessionId, x: params["x"], y: params["y"] });
+          // Chromium hit-tests in document coordinates.
+          // SAFETY: the routed lookup always sends numeric document coordinates.
+          const x = (params["x"] as number) - document.scroll.pageX;
+          // SAFETY: the routed lookup always sends numeric document coordinates.
+          const y = (params["y"] as number) - document.scroll.pageY;
+          const index = document.owners.findIndex(({ border }) => inside(border, x, y));
+
+          return { backendNodeId: index + 1, frameId: document.ownFrameId };
+        }
+
+        // SAFETY: describeNode and getBoxModel calls carry the backendNodeId the lookup returned.
+        const owner = document.owners[(params["backendNodeId"] as number) - 1];
+
+        // A miss lands on the document's root element, which names the document's own frame.
+        if (method === "DOM.describeNode") {
+          return { node: { frameId: owner?.frameId ?? document.ownFrameId } };
+        }
+
+        if (method === "DOM.getBoxModel") {
+          const [left, top, right, bottom] = owner!.content;
+
+          return { model: { content: [left, top, right, top, right, bottom, left, bottom] } };
+        }
+
+        input.push({ sessionId, x: params["x"], y: params["y"] });
+
+        return {};
+      });
+
+      const debuggee = asDebugger({ sendCommand });
+
+      const send = (params: CdpParams, routed: boolean) =>
         sendPageCommand(
-          {} as Electron.WebContents,
+          asWebContents({}),
           debuggee,
           "Input.dispatchMouseEvent",
           params,
           undefined,
           routed ? routeMouseToFrame(debuggee, frameSessions, () => () => {}) : undefined,
         );
+
       const click = async (x: number, y: number, routed = true) => {
         for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
           await send({ type, x, y }, routed);
         }
       };
+
       return { click, send, input, lookups };
     };
 
@@ -382,6 +436,7 @@ describe("preview guest input", () => {
 
     it("gives the page an event whose frame never answers its lookup", async () => {
       vi.useFakeTimers();
+
       try {
         const guest = makeFramedGuest(undefined, "session-cross");
         const stalled = guest.click(75, 116);
@@ -418,10 +473,11 @@ describe("preview guest input", () => {
   it("asks before typing into an unfocused guest, once its focus lookup has answered", async () => {
     const guest = makeGuest({ focused: false });
     let held = false;
+
     const type = () =>
       sendPageCommand(
-        guest.webContents as unknown as Electron.WebContents,
-        { sendCommand: guest.sendCommand } as unknown as Electron.Debugger,
+        asWebContents(guest.webContents),
+        asDebugger({ sendCommand: guest.sendCommand }),
         "Input.insertText",
         { text: "note" },
         undefined,
@@ -430,6 +486,7 @@ describe("preview guest input", () => {
           if (held) throw new Error("Held");
         },
       );
+
     const typing = type();
     // The lookup is on its way; the hold starts before it answers.
     held = true;

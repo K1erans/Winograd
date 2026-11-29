@@ -51,7 +51,9 @@ type UsageTone = "error" | "warning" | null;
 
 function limitTone(left: number): UsageTone {
   if (left <= 10) return "error";
+
   if (left <= 20) return "warning";
+
   return null;
 }
 
@@ -67,6 +69,7 @@ export function ThreadDetailsUsage({
   const now = Date.parse(`${nowMinute}:00Z`);
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
+
   if (!resolved && quotas.length === 0) return null;
 
   return (
@@ -100,6 +103,7 @@ function InstanceRows({
   const gt = useGT();
   const m = useMessages();
   const notice = limitsNotice(limits, m);
+
   if (notice) {
     return (
       <UsageRow
@@ -112,25 +116,31 @@ function InstanceRows({
       />
     );
   }
+
   return limits.windows.map((window) => <LimitRow key={window.id} window={window} now={now} />);
 }
 
 /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
 export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
+
   const used =
     maxTokens !== null && usage.usedPercentage !== null
       ? Math.round(Math.max(0, Math.min(100, usage.usedPercentage)))
       : null;
+
   const threshold = usage.autoCompactThreshold ?? null;
+
   const tick =
     maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
       ? (threshold / maxTokens) * 100
       : null;
+
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
   const usedTokens = formatContextWindowTokens(usage.usedTokens);
+
   return (
     <ThreadDetailsSection
       headingId="thread-details-context-heading"
@@ -198,6 +208,7 @@ function LimitRow({
   const pace = paceOf(window, now);
   const timeLeft = paceRemainingPercent(window, now);
   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
+
   return (
     <UsageRow
       label={window.label}
@@ -242,6 +253,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
   const sourceLabels = [...from.hubs, ...(from.signedIn ? [gt("Signed-in accounts")] : [])];
   const next = nextPoolReset(window, now);
   const resetsAt = next?.member.window.resetsAt;
+
   const reset =
     next && resetsAt
       ? {
@@ -249,6 +261,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
           time: formatUpcomingTimestamp(resetsAt, timestampFormat, now, undefined, m),
         }
       : null;
+
   return (
     <UsageRow
       label={window.label}
@@ -318,6 +331,7 @@ function UsageRow({
   readonly opensUsage?: boolean;
 }) {
   const gt = useGT();
+
   const rowProps = {
     "aria-label": gt("{label}: {value}", { label, value: ariaValue }),
     className: cn(
@@ -327,6 +341,7 @@ function UsageRow({
         : "cursor-default",
     ),
   };
+
   return (
     <Tooltip>
       <TooltipTrigger

@@ -45,6 +45,7 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate } from "effect";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -66,8 +67,11 @@ function resolveRenameCommit(input: {
   readonly originalTitle: string;
 }): { action: "commit"; title: string } | { action: "reject-empty" } | { action: "noop" } {
   const trimmed = input.title.trim();
+
   if (trimmed.length === 0) return { action: "reject-empty" };
+
   if (trimmed === input.originalTitle) return { action: "noop" };
+
   return { action: "commit", title: trimmed };
 }
 
@@ -92,19 +96,24 @@ export const ChatHeader = memo(function ChatHeader({
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
+
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
   );
+
   const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
+
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
+
   const [renaming, setRenaming] = useState<{
     threadId: ThreadId;
     environmentId: EnvironmentId;
     title: string;
   } | null>(null);
+
   if (
     renaming !== null &&
     (renaming.threadId !== activeThreadId ||
@@ -113,23 +122,29 @@ export const ChatHeader = memo(function ChatHeader({
   ) {
     setRenaming(null);
   }
+
   const renamingTitle =
     canOperateThread &&
     renaming?.threadId === activeThreadId &&
     renaming.environmentId === activeThreadEnvironmentId
       ? renaming.title
       : null;
+
   const isRenamingTitle = renamingTitle !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the breadcrumb list DOM via ResizeObserver, a frame and font loads to collapse the parent title
   useEffect(() => {
     const list = breadcrumbContainerRef.current?.querySelector("ol");
+
     if (!list || !parentThreadLink) return;
+
     const measure = () => {
       const gap = Number.parseFloat(getComputedStyle(list).columnGap) || 0;
+
       const width = Array.from(list.children).reduce(
         (total, item) => {
           const label = item.querySelector('[data-slot="workspace-breadcrumb-text"]');
           const ellipsis = item.querySelector("[data-parent-breadcrumb-ellipsis]");
+
           return (
             total +
             (item.firstElementChild?.getBoundingClientRect().width ?? 0) +
@@ -141,12 +156,15 @@ export const ChatHeader = memo(function ChatHeader({
         },
         gap * (list.children.length - 1),
       );
+
       setCollapseParentTitle(width > list.clientWidth);
     };
+
     measure();
     const frame = requestAnimationFrame(measure);
     document.fonts.addEventListener("loadingdone", measure);
     const stopObserving = observeResize(list, measure);
+
     return () => {
       cancelAnimationFrame(frame);
       document.fonts.removeEventListener("loadingdone", measure);
@@ -161,6 +179,7 @@ export const ChatHeader = memo(function ChatHeader({
     isRenamingTitle,
   ]);
   const renameCommittedRef = useRef(false);
+
   const startRename = () => {
     if (
       !isServerThread ||
@@ -174,23 +193,29 @@ export const ChatHeader = memo(function ChatHeader({
       title: activeThreadTitle,
     });
   };
+
   const commitRename = (title: string) => {
     setRenaming(null);
+
     if (!readEnvironmentScope(activeThreadEnvironmentId, AuthOrchestrationOperateScope)) return;
+
     const resolution = resolveRenameCommit({
       title,
       originalTitle: renamingTitle ?? activeThreadTitle,
     });
+
     if (resolution.action === "reject-empty") {
       toastManager.add({ type: "warning", title: gt("Thread title cannot be empty") });
+
       return;
     }
+
     if (resolution.action === "noop") return;
     void updateThreadMetadata({
       environmentId: activeThreadEnvironmentId,
       input: { threadId: activeThreadId, title: resolution.title },
     }).then((result) => {
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
@@ -200,6 +225,7 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
+
   const { openMenu, closeMenu } = useThreadActionMenu({
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
@@ -207,24 +233,32 @@ export const ChatHeader = memo(function ChatHeader({
     onFind: onFindInThread,
     canShareWithGuest,
   });
+
   const openMenuFromTitle = (event: ReactMouseEvent<HTMLButtonElement>) => {
     if (isTrailingDoubleClick(event.detail)) return;
     const rect = event.currentTarget.getBoundingClientRect();
     openMenu({ x: rect.left, y: rect.bottom + 4 }, contextMenuSourceOf(event));
   };
+
   // A native menu takes the second click, so only the in-page menu lets a double-click reach here.
   const handleTitleDoubleClick = (event: ReactMouseEvent) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+
+    // SAFETY: mouse events on the title target rendered HTML elements.
     if ((event.target as HTMLElement).closest("[data-thread-title-chevron]") !== null) return;
     closeMenu();
     startRename();
   };
+
   const handleHeaderContextMenu = (event: ReactMouseEvent) => {
     if (renamingTitle !== null) return;
+
     if (!isServerThread && onOpenProjectSettings === undefined) return;
     event.preventDefault();
+
     if (!isServerThread) {
       const api = readLocalApi();
+
       if (!api) return;
       void api.contextMenu
         .show(
@@ -235,12 +269,16 @@ export const ChatHeader = memo(function ChatHeader({
         .then((action) => {
           if (action === "project-settings") onOpenProjectSettings?.();
         });
+
       return;
     }
+
     openMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
   };
+
   const handleRenameKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
     if (event.key === "Enter") {
       renameCommittedRef.current = true;
       commitRename(event.currentTarget.value);
@@ -250,6 +288,7 @@ export const ChatHeader = memo(function ChatHeader({
       setRenaming(null);
     }
   };
+
   return (
     <div
       ref={breadcrumbContainerRef}
@@ -341,13 +380,16 @@ export const ChatHeader = memo(function ChatHeader({
               defaultValue={renamingTitle}
               onBlur={(event) => {
                 if (renameCommittedRef.current) return;
+
                 if (
                   event.relatedTarget instanceof HTMLElement &&
                   event.relatedTarget.closest("button")
                 ) {
                   setRenaming(null);
+
                   return;
                 }
+
                 commitRename(event.currentTarget.value);
               }}
               onFocus={(event) => event.currentTarget.select()}

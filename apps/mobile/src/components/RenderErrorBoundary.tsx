@@ -28,13 +28,15 @@ export interface RenderFailureProps {
 
 const COMPONENT_STACK_HEADING = "Component stack:";
 
-function errorDetails(error: unknown, componentStack?: string): string {
+function errorDetails(cause: unknown, componentStack?: string): string {
   let description: string;
+
   try {
-    description = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    description = cause instanceof Error ? (cause.stack ?? cause.message) : String(cause);
   } catch {
     description = "Unknown render error";
   }
+
   return componentStack
     ? `${description}\n${COMPONENT_STACK_HEADING}\n${componentStack}`
     : description;
@@ -60,16 +62,17 @@ export class RenderErrorBoundary extends Component<
     ) {
       return { failed: false, error: null, componentStack: undefined, resetKeys };
     }
+
     return null;
   }
 
-  static getDerivedStateFromError(error: unknown): Partial<RenderErrorBoundaryState> {
-    return { failed: true, error };
+  static getDerivedStateFromError(cause: unknown): Partial<RenderErrorBoundaryState> {
+    return { failed: true, error: cause };
   }
 
-  override componentDidCatch(error: unknown, info: { componentStack?: string }) {
+  override componentDidCatch(cause: unknown, info: { componentStack?: string }) {
     // A caught render error never reaches Observe's global handler.
-    Observe.reportError(error);
+    Observe.reportError(cause);
     this.setState({ componentStack: info.componentStack });
   }
 
@@ -79,9 +82,11 @@ export class RenderErrorBoundary extends Component<
 
   override render() {
     if (!this.state.failed) return this.props.children;
+
     const fallback =
       this.props.renderFallback ??
       ((props: RenderFailureProps) => <RenderFailureView {...props} />);
+
     return fallback({
       details: errorDetails(this.state.error, this.state.componentStack),
       retry: this.retry,
@@ -98,6 +103,7 @@ export function RenderFailureView(
 ) {
   const gt = useGT();
   const title = props.title ?? gt("This screen couldn't be displayed");
+
   return (
     <ScrollView
       className="flex-1 bg-screen"

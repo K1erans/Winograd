@@ -4,6 +4,7 @@ import { createMessageTimeFormatter, formatMessageTimestamp } from "./messageTim
 
 describe("formatMessageTimestamp", () => {
   const now = new Date(2026, 10, 8, 20, 0).getTime();
+
   const time = (date: Date) =>
     date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
@@ -26,10 +27,13 @@ describe("formatMessageTimestamp", () => {
     const sameDay = "2026-11-07T04:45:43.877Z";
     const earlierInWeek = "2026-11-04T20:00:00.000Z";
     const nowMs = Date.parse(sameDay);
+
     const timeIn = (iso: string, timeZone: string) =>
       new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone });
+
     const dayIn = (iso: string, timeZone: string) =>
       new Date(iso).toLocaleDateString(undefined, { month: "numeric", day: "numeric", timeZone });
+
     try {
       // Node re-resolves the default zone when TZ is assigned, like the OS zone changing.
       process.env.TZ = "America/New_York";
@@ -45,6 +49,7 @@ describe("formatMessageTimestamp", () => {
       );
     } finally {
       vi.useRealTimers();
+
       if (previous === undefined) delete process.env.TZ;
       else process.env.TZ = previous;
     }

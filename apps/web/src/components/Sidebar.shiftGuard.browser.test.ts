@@ -8,6 +8,7 @@ function mountList(container: HTMLElement, names: readonly string[]) {
   list.style.cssText = "position: relative; margin: 0; padding: 0; width: 200px; list-style: none";
   const pressed: string[] = [];
   const rows = new Map<string, HTMLLIElement>();
+
   const add = (name: string) => {
     const row = document.createElement("li");
     row.style.height = "40px";
@@ -18,9 +19,11 @@ function mountList(container: HTMLElement, names: readonly string[]) {
     list.append(row);
     rows.set(name, row);
   };
+
   for (const name of names) add(name);
   container.append(list);
   const guard = createSidebarShiftGuard(list);
+
   return {
     pressed,
     guard,
@@ -36,6 +39,7 @@ function mountList(container: HTMLElement, names: readonly string[]) {
 function manualClock() {
   let now = 0;
   const spy = vi.spyOn(performance, "now").mockImplementation(() => now);
+
   return {
     advance: (ms: number) => void (now += ms),
     [Symbol.dispose]: () => spy.mockRestore(),
@@ -46,6 +50,7 @@ function manualClock() {
 function duringPress(act: () => void) {
   const listener = () => act();
   window.addEventListener("pointerdown", listener, { capture: true, once: true });
+
   return {
     [Symbol.dispose]: () => window.removeEventListener("pointerdown", listener, { capture: true }),
   };
@@ -142,6 +147,7 @@ describe("sidebar shift guard", () => {
 
     list.remove("A");
     list.guard.update();
+
     using _hold = duringPress(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift" }));
       const other = { bubbles: true, pointerId: 9 };
@@ -149,6 +155,7 @@ describe("sidebar shift guard", () => {
       screen.container.dispatchEvent(new PointerEvent("pointerup", other));
       clock.advance(1_000);
     });
+
     await userEvent.click(list.button("B"));
     expect(list.pressed).toEqual([]);
   });

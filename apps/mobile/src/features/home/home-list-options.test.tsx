@@ -1,31 +1,49 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { AtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentId } from "@t3tools/contracts";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-const harness = vi.hoisted(() => ({ saved: [] as unknown[] }));
+import type { saveMobilePreferences } from "../../state/preferences";
+
+type SavedPreferences =
+  typeof saveMobilePreferences extends AtomCommand<infer W, infer _A, infer _E> ? W : never;
+
+interface Harness {
+  saved: SavedPreferences[];
+}
+
+const harness = vi.hoisted((): Harness => ({ saved: [] }));
 
 vi.mock("../../state/preferences", () => ({ saveMobilePreferences: {} }));
-vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: () => async (value: unknown) => {
-    harness.saved.push(value);
-    return { _tag: "Success", value: undefined };
-  },
-}));
+
+vi.mock("../../state/use-atom-command", async () => {
+  const { AsyncResult } = await import("effect/reactivity");
+
+  return {
+    useAtomCommand: () => async (value: SavedPreferences) => {
+      harness.saved.push(value);
+
+      return AsyncResult.success(undefined);
+    },
+  };
+});
 
 import { HomeListOptionsProvider, useHomeListOptions } from "./home-list-options";
 
-const ENVIRONMENT = "env-1" as EnvironmentId;
+const ENVIRONMENT = EnvironmentId.make("env-1");
 const AVAILABLE = new Set([ENVIRONMENT]);
 
 it("saves the scope from every update made in one event", async () => {
   harness.saved = [];
   let controls: ReturnType<typeof useHomeListOptions> | undefined;
+
   function Probe() {
     const result = useHomeListOptions(AVAILABLE);
     useLayoutEffect(() => {
       controls = result;
     });
+
     return null;
   }
 

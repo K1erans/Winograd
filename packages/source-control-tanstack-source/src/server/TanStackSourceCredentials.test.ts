@@ -17,12 +17,14 @@ function harness(
   env: NodeJS.ProcessEnv = {},
 ) {
   const calls: Array<SourceControlHost.SourceControlProcessInput> = [];
+
   const layer = TanStackSourceCredentials.layer.pipe(
     Layer.provideMerge(
       TestSourceControlHost.layer({
         process: {
           run: (input) => {
             calls.push(input);
+
             return run(input);
           },
         },
@@ -31,6 +33,7 @@ function harness(
     Layer.provide(Layer.succeed(HostProcess.Environment, env)),
     Layer.provide(Layer.succeed(HostProcess.WorkingDirectory, "/server")),
   );
+
   return { layer, calls };
 }
 
@@ -60,6 +63,7 @@ describe("TanStackSourceCredentials", () => {
     const { layer, calls } = harness(() => Effect.succeed(processOutput("tsp_cli\n")), {
       SRC_TOKEN: "tsp_env",
     });
+
     return Effect.gen(function* () {
       const credentials = yield* TanStackSourceCredentials.TanStackSourceCredentials;
       const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
@@ -84,6 +88,7 @@ describe("TanStackSourceCredentials", () => {
         ? notSignedIn(input)
         : Effect.succeed(processOutput("tsp_active\n")),
     );
+
     return Effect.gen(function* () {
       const credentials = yield* TanStackSourceCredentials.TanStackSourceCredentials;
       const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
@@ -111,6 +116,7 @@ describe("TanStackSourceCredentials", () => {
     const { layer, calls } = harness(() => Effect.succeed(processOutput("tsp_cli\n")), {
       SRC_TOKEN: "tsp_env",
     });
+
     return Effect.gen(function* () {
       const credentials = yield* TanStackSourceCredentials.TanStackSourceCredentials;
       const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;

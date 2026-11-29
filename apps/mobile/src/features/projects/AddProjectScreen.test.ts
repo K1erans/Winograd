@@ -15,30 +15,51 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { act, Children, createElement, isValidElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({
+interface ExistingProjectFixture {
+  environmentId: string;
+  id: string;
+  title: string;
+  workspaceRoot: string;
+  repositoryIdentity?: { canonicalKey: string };
+}
+
+interface MockState {
+  scopes: Set<string>;
+  baseDirectory: string;
+  projects: string[];
+  existingProjects: ExistingProjectFixture[];
+  cloneDestinations: string[];
+  createResult: Promise<unknown> | null;
+  createNewResult: Promise<unknown> | null;
+  startCloneResult: Promise<unknown> | null;
+  lookupRepository: Mock;
+  connectionStates: Record<string, EnvironmentConnectionPhase>;
+  newProjectsRoot: string | null;
+  waitForProject: Mock;
+  dispatch: Mock;
+  alert: Mock;
+  navigationState: NavigationState | undefined;
+  environments: Array<{ environmentId: string; environmentLabel: string }>;
+}
+
+const state = vi.hoisted((): MockState => ({
   scopes: new Set<string>(),
   baseDirectory: "",
-  projects: [] as string[],
-  existingProjects: [] as {
-    environmentId: string;
-    id: string;
-    title: string;
-    workspaceRoot: string;
-    repositoryIdentity?: { canonicalKey: string };
-  }[],
-  cloneDestinations: [] as string[],
-  createResult: null as Promise<unknown> | null,
-  createNewResult: null as Promise<unknown> | null,
-  startCloneResult: null as Promise<unknown> | null,
+  projects: [],
+  existingProjects: [],
+  cloneDestinations: [],
+  createResult: null,
+  createNewResult: null,
+  startCloneResult: null,
   lookupRepository: vi.fn(),
-  connectionStates: {} as Record<string, EnvironmentConnectionPhase>,
-  newProjectsRoot: null as string | null,
+  connectionStates: {},
+  newProjectsRoot: null,
   waitForProject: vi.fn(),
   dispatch: vi.fn(),
   alert: vi.fn(),
-  navigationState: undefined as NavigationState | undefined,
+  navigationState: undefined,
   environments: [{ environmentId: "environment", environmentLabel: "Environment" }],
 }));
 
@@ -46,6 +67,8 @@ function loadRouters() {
   const requireNavigation = NodeModule.createRequire(
     NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
   );
+
+  // SAFETY: @react-navigation/native re-exports these from its @react-navigation/routers dependency.
   return requireNavigation("@react-navigation/routers") as {
     StackRouter: typeof import("@react-navigation/native").StackRouter;
     StackActions: typeof import("@react-navigation/native").StackActions;
@@ -55,19 +78,27 @@ function loadRouters() {
 
 vi.mock("../layout/workspace/useSelectWorkspaceDetail", async () => {
   const { selectWorkspaceDetail } = await import("../layout/workspace/workspace-detail-selection");
+
   return {
     useSelectWorkspaceDetail: () => (detail: Parameters<typeof selectWorkspaceDetail>[0]) =>
       state.dispatch(selectWorkspaceDetail(detail)),
   };
 });
+
 vi.mock("../../native/StackHeader", () => ({
   nativeHeaderScrollEdgeEffects: () => undefined,
 }));
+
 vi.mock("../../components/ui/NavigationRow", () => ({ NavigationRow: "NavigationRow" }));
+
 vi.mock("../../components/ui/Button", () => ({ Button: "Button" }));
+
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: "ScrollView" }));
+
 vi.mock("../settings/components/SettingsScreen", () => ({ SettingsScreen: "SettingsScreen" }));
+
 vi.mock("../../components/ui/ThemedSwitch", () => ({ ThemedSwitch: "Switch" }));
+
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   ActivityIndicator: "ActivityIndicator",
@@ -76,6 +107,7 @@ vi.mock("react-native", () => ({
   ScrollView: "ScrollView",
   View: "View",
 }));
+
 vi.mock("@react-navigation/native", () => ({
   useRoute: () => state.navigationState?.routes[state.navigationState.index],
   useNavigation: () => ({
@@ -92,26 +124,35 @@ vi.mock("@react-navigation/native", () => ({
         ],
       },
   }),
-  CommonActions: { reset: (input: unknown) => input },
+  CommonActions: { reset: <Input>(input: Input) => input },
   StackActions: {
-    push: (name: string, params: unknown) => ({ type: "PUSH", payload: { name, params } }),
+    push: <Params>(name: string, params: Params) => ({ type: "PUSH", payload: { name, params } }),
   },
 }));
+
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ bottom: 0 }),
 }));
+
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: "SymbolView" }));
+
 vi.mock("../../components/ui/AppText", () => ({ AppText: "Text", AppTextInput: "TextInput" }));
+
 vi.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: "EnvironmentMachineSymbol",
 }));
+
 vi.mock("../../components/ui/ErrorBanner", () => ({ ErrorBanner: "ErrorBanner" }));
+
 vi.mock("./SourceControlIcon", () => ({ SourceControlIcon: "SourceControlIcon" }));
+
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "project" }));
+
 vi.mock("../../state/session", () => ({
   useEnvironmentScope: (_environmentId: string, scope: string) => state.scopes.has(scope),
   readEnvironmentScope: (_environmentId: string, scope: string) => state.scopes.has(scope),
 }));
+
 vi.mock("../../state/entities", () => ({
   useProjects: () => state.existingProjects,
   waitForProject: state.waitForProject,
@@ -127,6 +168,7 @@ vi.mock("../../state/entities", () => ({
       ],
     ]),
 }));
+
 vi.mock("../../state/use-remote-environment-registry", () => ({
   useRemoteEnvironmentRuntime: () => ({ connectionState: "connected" }),
   useRemoteConnectionStatus: () => ({
@@ -141,7 +183,11 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
     ),
   }),
 }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: (command: unknown) => command }));
+
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: <Command>(command: Command) => command,
+}));
+
 // Only filesystem.browse of `~` answers, with the host's home as its parentPath.
 vi.mock("../../state/use-atom-query-runner", () => ({
   useAtomQueryRunner:
@@ -155,22 +201,29 @@ vi.mock("../../state/use-atom-query-runner", () => ({
               : undefined,
           ),
 }));
+
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
+
 vi.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
 }));
+
 vi.mock("../../state/filesystem", () => ({ filesystemEnvironment: {} }));
+
 vi.mock("../../state/sourceControl", () => ({
   sourceControlEnvironment: {
-    discovery: (input: unknown) => input,
+    discovery: <Input>(input: Input) => input,
     startProjectClone: async ({ input }: { input: { destinationPath: string } }) => {
       state.cloneDestinations.push(input.destinationPath);
+
       if (state.startCloneResult) return state.startCloneResult;
       NodeFS.mkdirSync(input.destinationPath);
+
       return AsyncResult.success(undefined);
     },
   },
 }));
+
 vi.mock("../../state/projects", () => ({
   projectEnvironment: {
     createNew: () => state.createNewResult,
@@ -180,7 +233,9 @@ vi.mock("../../state/projects", () => ({
           AsyncResult.failure(Cause.fail(new Error("Project creation denied"))),
         );
       }
+
       state.projects.push(input.workspaceRoot);
+
       return state.createResult ?? Promise.resolve(AsyncResult.success(undefined));
     },
   },
@@ -200,50 +255,59 @@ import {
   AddProjectSourceScreen,
 } from "./AddProjectScreen";
 import { AddProjectSourceRoute } from "./AddProjectSourceRoute";
+import { Predicate } from "effect";
 
-function findAction(
-  node: ReactNode,
-  label: string,
-  includeDisabled = false,
-): (() => unknown) | null {
+function findAction(node: ReactNode, label: string, includeDisabled = false): (() => void) | null {
   if (Array.isArray(node)) {
     for (const child of node) {
       const action = findAction(child, label, includeDisabled);
+
       if (action) return action;
     }
+
     return null;
   }
+
   if (
     !isValidElement<{
       label?: string;
       title?: string;
-      onPress?: () => unknown;
+      onPress?: () => void;
       disabled?: boolean;
       children?: ReactNode;
     }>(node)
   ) {
     return null;
   }
+
   if ((node.props.label ?? node.props.title) === label) {
     return node.props.disabled && !includeDisabled ? null : (node.props.onPress ?? null);
   }
+
   return findAction(node.props.children, label, includeDisabled);
 }
 
 const mountedRoots: ReturnType<typeof createRoot>[] = [];
+
 afterEach(() => {
   for (const root of mountedRoots.splice(0)) act(() => root.unmount());
 });
+
 function renderScreen(render: () => ReactNode) {
+  // SAFETY: React reads this optional flag from the global object in test environments.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(document.createElement("div"));
   mountedRoots.push(root);
   let screen: ReactNode;
+
   function Observer() {
     screen = render();
+
     return null;
   }
+
   act(() => root.render(createElement(Observer)));
+
   return screen;
 }
 
@@ -261,6 +325,7 @@ it.each([
       url: "https://github.com/example/slow",
       sshUrl: "git@github.com:example/slow.git",
     });
+
     const lookup = Promise.withResolvers<typeof repository>();
     const duplicateLookup = Promise.withResolvers<typeof repository>();
     state.lookupRepository
@@ -273,10 +338,13 @@ it.each([
     const flow = mountProjectFlow(false, false, false, "AddProjectRepository");
     flow.setParams({ environmentId: "environment", source: "github" });
     let screen: ReactNode;
+
     function RepositoryScreen() {
       screen = AddProjectRepositoryScreen({ environmentId: "environment", source: "github" });
+
       return null;
     }
+
     function withRepositoryInput(
       node: ReactNode,
       action: (input: {
@@ -294,7 +362,9 @@ it.each([
         ) {
           return;
         }
+
         const { onChangeText, onSubmitEditing } = child.props;
+
         if (onChangeText && onSubmitEditing) {
           action({ onChangeText, onSubmitEditing });
         } else {
@@ -302,29 +372,37 @@ it.each([
         }
       });
     }
+
+    // SAFETY: React reads this optional flag from the global object in test environments.
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const root = createRoot(document.createElement("div"));
     mountedRoots.push(root);
     await act(() => root.render(createElement(RepositoryScreen)));
     await act(() => withRepositoryInput(screen, (input) => input.onChangeText("example/slow")));
     const submit = findAction(screen, "Lookup repository");
+
     if (!submit) throw new Error("Repository lookup action missing");
+
     try {
       if (replaceBeforeSubmit) flow.setParams({ source: "gitlab" });
       await act(() => {
         if (repeatSubmit) {
           withRepositoryInput(screen, (input) => input.onSubmitEditing());
         }
+
         void submit();
       });
+
       if (!replaceBeforeSubmit) {
         expect(state.lookupRepository).toHaveBeenCalledWith("example/slow");
+
         if (changeParams) {
           flow.setParams({ source: "gitlab" });
         } else {
           flow.back();
         }
       }
+
       if (unmount) await act(() => root.render(null));
       await act(async () => {
         lookup.resolve(repository);
@@ -352,7 +430,9 @@ function cloneAction() {
     "Clone project",
     true,
   );
+
   if (!action) throw new Error("Clone action missing");
+
   return action;
 }
 
@@ -412,6 +492,7 @@ describe("clone project permissions", () => {
         repositoryIdentity: { canonicalKey },
       },
     ];
+
     try {
       await cloneAction()();
 
@@ -432,6 +513,7 @@ function mountProjectFlow(
   const { StackRouter, StackActions, CommonActions } = loadRouters();
   const base = StackRouter({});
   const router = { ...base, ...workspaceDetailRouter(base) };
+
   const options = {
     routeNames: [
       "Home",
@@ -448,26 +530,35 @@ function mountProjectFlow(
     routeParamList: {},
     routeGetIdList: {},
   };
+
   let current = router.getInitialState(options);
   const home = current.routes[0]!;
+
   const apply = (action: Parameters<typeof router.getStateForAction>[1]) => {
     const next = router.getStateForAction(current, action, options);
+
     if (!next || next.stale !== false) throw new Error("Navigation action rejected");
     current = next;
     state.navigationState = current;
   };
+
   if (withPullRequest) {
     apply(StackActions.push("PullRequest", { number: 123 }));
     apply(StackActions.push("PullRequestFile", { path: "file.ts" }));
   }
+
   const underlyingRoutes = current.routes;
+
   if (withDraft) {
     apply(StackActions.push("Thread", { draft: { projectId: "previous-project" } }));
   }
+
   const draftKey = withDraft ? current.routes[current.index]!.key : null;
+
   for (const name of [...(withChooser ? ["NewTaskProject"] : []), "AddProject", screenName]) {
     apply(StackActions.push(name));
   }
+
   state.navigationState = current;
   state.dispatch.mockImplementation((action) =>
     apply(
@@ -476,6 +567,7 @@ function mountProjectFlow(
         : CommonActions.reset(action),
     ),
   );
+
   return {
     home,
     draftKey,
@@ -483,7 +575,8 @@ function mountProjectFlow(
     flowRoutes: current.routes.slice(underlyingRoutes.length),
     getState: () => current,
     back: () => apply(StackActions.pop()),
-    setParams: (params: object) => apply(CommonActions.setParams(params)),
+    setParams: (params: Parameters<typeof CommonActions.setParams>[0]) =>
+      apply(CommonActions.setParams(params)),
     push: (name: string) => apply(StackActions.push(name)),
   };
 }
@@ -496,13 +589,17 @@ describe("add project source environment", () => {
       { environmentId: "environment", environmentLabel: "Environment" },
       { environmentId: "another-environment", environmentLabel: "Another environment" },
     ];
+    // SAFETY: React reads this optional flag from the global object in test environments.
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const root = createRoot(document.createElement("div"));
     let screen: ReactNode;
+
     function SourceObserver() {
       screen = AddProjectSourceScreen({ environmentId: "environment" });
+
       return null;
     }
+
     try {
       for (const phase of ["available", "offline", "error"] as const) {
         state.connectionStates = { environment: phase };
@@ -510,9 +607,11 @@ describe("add project source environment", () => {
         expect(findAction(screen, "Local folder")).toBeNull();
         expect(state.dispatch).not.toHaveBeenCalled();
       }
+
       state.connectionStates = {};
       await act(() => root.render(createElement(SourceObserver)));
       const reconnectedLocal = findAction(screen, "Local folder");
+
       if (!reconnectedLocal) throw new Error("Reconnected local folder action missing");
       reconnectedLocal();
       expect(state.dispatch).toHaveBeenLastCalledWith({
@@ -523,9 +622,11 @@ describe("add project source environment", () => {
       await act(() => root.render(createElement(SourceObserver)));
       expect(findAction(screen, "Local folder")).toBeNull();
       const select = findAction(screen, "Another environment");
+
       if (!select) throw new Error("Connected environment selection missing");
       await act(() => select());
       const local = findAction(screen, "Local folder");
+
       if (!local) throw new Error("Manually selected local folder action missing");
       local();
       expect(state.dispatch).toHaveBeenLastCalledWith({
@@ -548,23 +649,29 @@ describe("add project source environment", () => {
       { environmentId: "another-environment", environmentLabel: "Another environment" },
     ];
     state.connectionStates = { environment: "connecting" };
+    // SAFETY: React reads this optional flag from the global object in test environments.
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const root = createRoot(document.createElement("div"));
     let screen: ReactNode;
+
     function SourceObserver() {
       screen = AddProjectSourceScreen({ environmentId: "environment" });
+
       return null;
     }
+
     try {
       await act(() => root.render(createElement(SourceObserver)));
       expect(findAction(screen, "Local folder")).toBeNull();
       expect(navigation.getState().routes.at(-1)?.name).toBe("AddProject");
       const select = findAction(screen, "Another environment");
+
       if (!select) throw new Error("Connected environment selection missing");
       await act(() => select());
       state.connectionStates = {};
       await act(() => root.render(createElement(SourceObserver)));
       const local = findAction(screen, "Local folder");
+
       if (!local) throw new Error("Local folder action missing");
       local();
       expect(navigation.getState().routes.at(-1)).toMatchObject({
@@ -586,18 +693,23 @@ describe("add project source environment", () => {
       { environmentId: "environment", environmentLabel: "Environment" },
       { environmentId: "another-environment", environmentLabel: "Another environment" },
     ];
+    // SAFETY: React reads this optional flag from the global object in test environments.
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const root = createRoot(document.createElement("div"));
-    let actions: { local: () => unknown; selectEnvironment: () => unknown } | undefined;
+    let actions: { local: () => void; selectEnvironment: () => void } | undefined;
+
     function SourceRouteObserver(props: { environmentId?: string | string[] }) {
       const route = AddProjectSourceRoute({ route: { params: props } });
       const screen = AddProjectSourceScreen(route.props);
       const local = findAction(screen, "Local folder");
       const selectEnvironment = findAction(screen, "Environment");
+
       if (!local || !selectEnvironment) throw new Error("Source actions missing");
       actions = { local, selectEnvironment };
+
       return null;
     }
+
     const openLocalFolder = (environmentId: string) => {
       state.dispatch.mockClear();
       actions!.local();
@@ -607,6 +719,7 @@ describe("add project source environment", () => {
       });
       navigation.back();
     };
+
     try {
       await act(() =>
         root.render(createElement(SourceRouteObserver, { environmentId: "environment" })),
@@ -648,11 +761,14 @@ describe("local project navigation", () => {
     const projected = Promise.withResolvers<unknown>();
     state.createResult = created.promise;
     state.waitForProject.mockReturnValue(projected.promise);
+
     const submit = findAction(
       renderScreen(() => AddProjectLocalFolderScreen({ environmentId: "environment" })),
       "Add project",
     );
+
     if (!submit) throw new Error("Add project action missing");
+
     return { created, projected, submit };
   }
 
@@ -680,6 +796,7 @@ describe("local project navigation", () => {
         workspaceRoot: "/home/tester/projects/bike-documents",
       },
     ];
+
     try {
       const { created, projected, submit } = setup("~/projects/bike-documents/");
       state.scopes.add(AuthFilesystemReadScope);
@@ -735,18 +852,24 @@ describe("local project navigation", () => {
     state.createNewResult = created.promise;
     state.waitForProject.mockImplementation(() => {
       waitingForProject.resolve();
+
       return projected.promise;
     });
     const navigation = mountProjectFlow(false, true, true, "AddProjectNew");
+    // SAFETY: React reads this optional flag from the global object in test environments.
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const root = createRoot(document.createElement("div"));
     let screen: ReactNode;
+
     function NewProjectObserver() {
       screen = AddProjectNewScreen({ environmentId: "environment" });
+
       return null;
     }
+
     function enterName(node: ReactNode): boolean {
       if (Array.isArray(node)) return node.some(enterName);
+
       if (
         !isValidElement<{
           placeholder?: string;
@@ -755,18 +878,23 @@ describe("local project navigation", () => {
         }>(node)
       )
         return false;
+
       if (node.props.placeholder === "Project name") {
         node.props.onChangeText!("new-project");
+
         return true;
       }
+
       return enterName(node.props.children);
     }
+
     try {
       await act(() => root.render(createElement(NewProjectObserver)));
       await act(() => {
         expect(enterName(screen)).toBe(true);
       });
       const submit = findAction(screen, "Create project");
+
       if (!submit) throw new Error("Create project action missing");
       await act(async () => {
         submit();
@@ -834,10 +962,13 @@ describe("local folder path", () => {
     if (Array.isArray(node)) {
       for (const child of node) {
         const input = findPathInput(child);
+
         if (input) return input;
       }
+
       return null;
     }
+
     if (
       !isValidElement<{
         value?: string;
@@ -848,8 +979,11 @@ describe("local folder path", () => {
     ) {
       return null;
     }
+
     const { value, onChangeText, onSubmit } = node.props;
-    if (typeof value === "string" && onChangeText && onSubmit) return { value, onChangeText };
+
+    if (Predicate.isString(value) && onChangeText && onSubmit) return { value, onChangeText };
+
     return findPathInput(node.props.children);
   }
 
@@ -861,15 +995,20 @@ describe("local folder path", () => {
       { environmentId: "environment", environmentLabel: "Environment" },
       { environmentId: "another-environment", environmentLabel: "Another environment" },
     ];
+    // SAFETY: React reads this optional flag from the global object in test environments.
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const root = createRoot(document.createElement("div"));
     const renderedPaths: string[] = [];
     let input: ReturnType<typeof findPathInput> = null;
+
     function LocalFolderObserver(props: { environmentId?: string }) {
       input = findPathInput(AddProjectLocalFolderScreen(props));
+
       if (input) renderedPaths.push(input.value);
+
       return null;
     }
+
     return {
       renderedPaths,
       get path() {

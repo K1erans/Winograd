@@ -8,15 +8,18 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 
 import * as Electron from "electron";
 
 // Remote editor deep links and local editor file links must reach the OS handler.
 const SAFE_WEB_PROTOCOLS = new Set(["http:", "https:"]);
+
 const REMOTE_EDITOR_PROTOCOLS = new Set(
   REMOTE_CAPABLE_EDITOR_IDS.flatMap((id) => {
     const scheme = remoteSchemeForEditor(id);
+
     return scheme === undefined ? [] : [`${scheme}:`];
   }),
 );
@@ -39,23 +42,27 @@ const isRemoteEditorUrl = (url: URL) =>
   REMOTE_EDITOR_PROTOCOLS.has(url.protocol) &&
   url.username.length === 0 &&
   url.password.length === 0 &&
-  (url.protocol === "zed:"
-    ? url.host === "ssh" && ZED_SSH_PATHNAME.test(url.pathname)
-    : url.protocol === "jetbrains:"
-      ? url.host === "gateway" &&
+  Match.value(url.protocol).pipe(
+    Match.when("zed:", () => url.host === "ssh" && ZED_SSH_PATHNAME.test(url.pathname)),
+    Match.when(
+      "jetbrains:",
+      () =>
+        url.host === "gateway" &&
         url.pathname === "/ssh/environment" &&
-        (url.searchParams.get("h") ?? "").length > 0
-      : url.host === "vscode-remote" &&
+        (url.searchParams.get("h") ?? "").length > 0,
+    ),
+    Match.orElse(
+      () =>
+        url.host === "vscode-remote" &&
         url.pathname.startsWith("/ssh-remote+") &&
-        url.pathname.length > "/ssh-remote+".length);
+        url.pathname.length > "/ssh-remote+".length,
+    ),
+  );
 
-export function parseSafeExternalUrl(rawUrl: unknown): Option.Option<string> {
-  if (typeof rawUrl !== "string") {
-    return Option.none();
-  }
-
+export function parseSafeExternalUrl(rawUrl: string): Option.Option<string> {
   try {
     const url = new URL(rawUrl);
+
     return SAFE_WEB_PROTOCOLS.has(url.protocol) ||
       isAppLaunchUrl(url) ||
       isRemoteEditorUrl(url) ||
@@ -68,7 +75,7 @@ export function parseSafeExternalUrl(rawUrl: unknown): Option.Option<string> {
 }
 
 /** Links that open in the browser, for callers such as popups that carry no identity. */
-export const parseWebExternalUrl = (rawUrl: unknown): Option.Option<string> =>
+export const parseWebExternalUrl = (rawUrl: string): Option.Option<string> =>
   Option.filter(parseSafeExternalUrl(rawUrl), (url) =>
     SAFE_WEB_PROTOCOLS.has(new URL(url).protocol),
   );
@@ -76,7 +83,7 @@ export const parseWebExternalUrl = (rawUrl: unknown): Option.Option<string> =>
 export class ElectronShell extends Context.Service<
   ElectronShell,
   {
-    readonly openExternal: (rawUrl: unknown) => Effect.Effect<boolean>;
+    readonly openExternal: (rawUrl: string) => Effect.Effect<boolean>;
     readonly openSystemSettings: (pane: SystemSettingsPane) => Effect.Effect<boolean>;
     readonly copyText: (text: string) => Effect.Effect<void>;
   }

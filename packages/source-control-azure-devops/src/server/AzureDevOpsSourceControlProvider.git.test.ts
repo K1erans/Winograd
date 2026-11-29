@@ -25,31 +25,38 @@ const withRepository = <A, E>(
 ) =>
   Effect.gen(function* () {
     const host = yield* SourceControlHost.SourceControlHost;
+
     const cwd = yield* Effect.acquireRelease(
       Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-azure-template-"))),
       (directory) => Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true })),
     );
+
     const git = (...args: string[]) =>
       host.git
         .execute({ operation: "AzureDevOpsTemplate.test", cwd, args })
         .pipe(Effect.map((result) => result.stdout.trim()));
+
     const write = (path: string, contents: string) =>
       Effect.sync(() => {
         NodeFS.mkdirSync(NodePath.dirname(NodePath.join(cwd, path)), { recursive: true });
         NodeFS.writeFileSync(NodePath.join(cwd, path), contents);
       });
+
     const commit = Effect.gen(function* () {
       yield* git("add", "-A");
       yield* git("commit", "--allow-empty", "-m", "Add pull request templates");
     });
+
     yield* git("init", "--initial-branch=main");
     yield* git("config", "user.email", "test@example.com");
     yield* git("config", "user.name", "Test User");
     yield* git("config", "core.autocrlf", "false");
     yield* git("remote", "add", "origin", cwd);
+
     const provider = yield* AzureDevOpsSourceControlProvider.make.pipe(
       Effect.provide(Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({})),
     );
+
     return yield* test({
       git,
       write,

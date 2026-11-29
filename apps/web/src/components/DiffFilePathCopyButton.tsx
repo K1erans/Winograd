@@ -16,6 +16,7 @@ export function DiffFilePathCopyButton({
 }) {
   const gt = useGT();
   const ref = useRef<HTMLButtonElement>(null);
+
   const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
     onError: (error) => showAnchoredCopyErrorToast(ref, error),
     timeout: ANCHORED_COPY_TOAST_TIMEOUT_MS,

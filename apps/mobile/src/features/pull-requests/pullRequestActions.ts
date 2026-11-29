@@ -60,6 +60,7 @@ export function pullRequestActionLabel(
   resolve: MessageResolver = m,
 ): string {
   const term = changeRequestTermKind(terminology);
+
   switch (action) {
     case "merge":
       return resolve(
@@ -128,6 +129,7 @@ export function resolveMergeMethod(
   lastUsed: PullRequestMergeMethod | undefined,
 ) {
   const methods = allowedMergeMethods(pr);
+
   return (
     [selected, projectDefault, lastUsed, "squash" as const].find(
       (method) => method != null && methods.includes(method),
@@ -144,11 +146,16 @@ export function allowedUpdateMethods(pr: ActionDetail) {
 export function canPerformPullRequestAction(pr: ActionDetail, action: PullRequestAction) {
   if (!pr.capabilities.actions.includes(action) || !pr.viewerPermissions.actions.includes(action))
     return false;
+
   if (action === "reopen") return pr.state === "closed";
+
   if (action === "revert") return pr.state === "merged";
+
   if (action === "delete-branch")
     return pr.state !== "open" && pr.capabilities.deleteBranch === true;
+
   if (pr.state !== "open") return false;
+
   switch (action) {
     case "update-branch":
       return allowedUpdateMethods(pr).length > 0;
@@ -176,6 +183,7 @@ export function mergeUnavailableReason(
   resolve: MessageResolver = m,
 ) {
   const term = changeRequestTermKind(terminology);
+
   if (pr.state === "merged")
     return resolve(
       msg(
@@ -183,6 +191,7 @@ export function mergeUnavailableReason(
         { term },
       ),
     );
+
   if (pr.state === "closed")
     return resolve(
       msg(
@@ -190,9 +199,12 @@ export function mergeUnavailableReason(
         { term },
       ),
     );
+
   if (!connectionAllowsWrites) return resolve(msg("This environment connection is read-only."));
+
   if (!pr.capabilities.actions.includes("merge"))
     return resolve(msg("This provider does not support merging here."));
+
   if (!pr.viewerPermissions.actions.includes("merge"))
     return resolve(
       msg(
@@ -200,11 +212,15 @@ export function mergeUnavailableReason(
         { term },
       ),
     );
+
   if (pr.isDraft) return resolve(msg("Mark this draft ready for review before merging."));
+
   if (pr.mergeability === "conflicting")
     return resolve(msg("Resolve the branch conflicts before merging."));
+
   if (!allowedMergeMethods(pr).length)
     return resolve(msg("This repository has no available merge methods."));
+
   return null;
 }
 

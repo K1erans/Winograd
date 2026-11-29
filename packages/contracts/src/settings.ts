@@ -63,21 +63,30 @@ import {
   SpeechModelUnloadTimeout,
   SpeechPostProcessingPromptSettings,
 } from "./speech.ts";
+import { Predicate } from "effect";
 
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
+
 export type TimestampFormat = typeof TimestampFormat.Type;
+
 const DEFAULT_TIMESTAMP_FORMAT: TimestampFormat = "locale";
 
 export const DiffLayout = Schema.Literals(["stacked", "split"]);
+
 export type DiffLayout = typeof DiffLayout.Type;
+
 const DEFAULT_DIFF_LAYOUT: DiffLayout = "stacked";
 
 export const SidebarProjectSortOrder = Schema.Literals(["updated_at", "created_at", "manual"]);
+
 export type SidebarProjectSortOrder = typeof SidebarProjectSortOrder.Type;
+
 export const DEFAULT_SIDEBAR_PROJECT_SORT_ORDER: SidebarProjectSortOrder = "updated_at";
 
 export const SidebarThreadSortOrder = Schema.Literals(["updated_at", "created_at"]);
+
 export type SidebarThreadSortOrder = typeof SidebarThreadSortOrder.Type;
+
 const DEFAULT_SIDEBAR_THREAD_SORT_ORDER: SidebarThreadSortOrder = "updated_at";
 
 export const SidebarProjectGroupingMode = Schema.Literals([
@@ -85,21 +94,27 @@ export const SidebarProjectGroupingMode = Schema.Literals([
   "repository_path",
   "separate",
 ]);
+
 export type SidebarProjectGroupingMode = typeof SidebarProjectGroupingMode.Type;
+
 const DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE: SidebarProjectGroupingMode = "repository";
 export const MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 1;
 export const MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 90;
+
 export const SidebarAutoSettleAfterDays = Schema.Number.check(
   Schema.isBetween({
     minimum: MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
     maximum: MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   }),
 );
+
 export type SidebarAutoSettleAfterDays = typeof SidebarAutoSettleAfterDays.Type;
+
 const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays = 7;
 
 export const MAX_SNOOZE_PRESET_MINUTES = 30 * 24 * 60;
 export const MAX_SNOOZE_PRESETS = 8;
+
 export const SnoozePresetDay = Schema.Literals([
   "today",
   "tomorrow",
@@ -111,7 +126,9 @@ export const SnoozePresetDay = Schema.Literals([
   "saturday",
   "sunday",
 ]);
+
 export type SnoozePresetDay = typeof SnoozePresetDay.Type;
+
 /** `after` wakes a fixed time from now. `at` wakes at a local time; a weekday is its next occurrence after today. */
 export const SnoozePresetSetting = Schema.Union([
   Schema.Struct({
@@ -124,10 +141,13 @@ export const SnoozePresetSetting = Schema.Union([
     time: Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/)),
   }),
 ]);
+
 export type SnoozePresetSetting = typeof SnoozePresetSetting.Type;
+
 export const SnoozePresetSettings = Schema.Array(SnoozePresetSetting).check(
   Schema.isMaxLength(MAX_SNOOZE_PRESETS),
 );
+
 export const DEFAULT_SNOOZE_PRESETS: ReadonlyArray<SnoozePresetSetting> = [
   { kind: "after", minutes: 60 },
   { kind: "after", minutes: 180 },
@@ -138,63 +158,84 @@ export const DEFAULT_SNOOZE_PRESETS: ReadonlyArray<SnoozePresetSetting> = [
 
 export const MIN_GLASS_OPACITY = 40;
 export const MAX_GLASS_OPACITY = 100;
+
 export const GlassOpacity = Schema.Int.check(
   Schema.isBetween({
     minimum: MIN_GLASS_OPACITY,
     maximum: MAX_GLASS_OPACITY,
   }),
 );
+
 export type GlassOpacity = typeof GlassOpacity.Type;
+
 const DEFAULT_GLASS_OPACITY: GlassOpacity = 80;
 
 export const MIN_APPEARANCE_CONTRAST = 50;
 export const MAX_APPEARANCE_CONTRAST = 200;
+
 export const AppearanceContrast = Schema.Int.check(
   Schema.isBetween({ minimum: MIN_APPEARANCE_CONTRAST, maximum: MAX_APPEARANCE_CONTRAST }),
 );
+
 export type AppearanceContrast = typeof AppearanceContrast.Type;
+
 const DEFAULT_APPEARANCE_CONTRAST: AppearanceContrast = 100;
 export const MIN_PANEL_ANIMATION_DURATION_MS = 0;
 export const MAX_PANEL_ANIMATION_DURATION_MS = 400;
+
 export const PanelAnimationDurationMs = Schema.Int.check(
   Schema.isBetween({
     minimum: MIN_PANEL_ANIMATION_DURATION_MS,
     maximum: MAX_PANEL_ANIMATION_DURATION_MS,
   }),
 );
+
 export type PanelAnimationDurationMs = typeof PanelAnimationDurationMs.Type;
+
 const DEFAULT_PANEL_ANIMATION_DURATION_MS: PanelAnimationDurationMs = 0;
 
 export const MIN_INTERFACE_FONT_SIZE = 12;
 export const MAX_INTERFACE_FONT_SIZE = 20;
+
 export const InterfaceFontSize = Schema.Int.check(
   Schema.isBetween({ minimum: MIN_INTERFACE_FONT_SIZE, maximum: MAX_INTERFACE_FONT_SIZE }),
 );
+
 export type InterfaceFontSize = typeof InterfaceFontSize.Type;
+
 export const DEFAULT_INTERFACE_FONT_SIZE: InterfaceFontSize = 16;
 
 export const MIN_PROMPT_FONT_SIZE = 12;
 export const MAX_PROMPT_FONT_SIZE = 20;
+
 export const PromptFontSize = Schema.Int.check(
   Schema.isBetween({ minimum: MIN_PROMPT_FONT_SIZE, maximum: MAX_PROMPT_FONT_SIZE }),
 );
+
 export type PromptFontSize = typeof PromptFontSize.Type;
+
 export const DEFAULT_PROMPT_FONT_SIZE: PromptFontSize = 14;
 
 export const MIN_CODE_FONT_SIZE = 10;
 export const MAX_CODE_FONT_SIZE = 18;
+
 export const CodeFontSize = Schema.Int.check(
   Schema.isBetween({ minimum: MIN_CODE_FONT_SIZE, maximum: MAX_CODE_FONT_SIZE }),
 );
+
 export type CodeFontSize = typeof CodeFontSize.Type;
+
 export const DEFAULT_CODE_FONT_SIZE: CodeFontSize = 13;
 
 export const MIN_TERMINAL_FONT_SIZE = 8;
 export const MAX_TERMINAL_FONT_SIZE = 20;
+
 export const TerminalFontSize = Schema.Int.check(
   Schema.isBetween({ minimum: MIN_TERMINAL_FONT_SIZE, maximum: MAX_TERMINAL_FONT_SIZE }),
 );
+
 export type TerminalFontSize = typeof TerminalFontSize.Type;
+
 const DEFAULT_TERMINAL_FONT_SIZE: TerminalFontSize = 12;
 
 // "artwork" follows the running channel and shows nothing on Latest. The fixed artwork
@@ -206,7 +247,9 @@ export const EnvironmentIdentificationMode = Schema.Literals([
   "pill",
   "none",
 ]);
+
 export type EnvironmentIdentificationMode = typeof EnvironmentIdentificationMode.Type;
+
 export const DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE: EnvironmentIdentificationMode = "artwork";
 
 export const SnapShotKeyChord = KeybindingShortcut.check(
@@ -220,18 +263,26 @@ export const SnapShotKeyChord = KeybindingShortcut.check(
       "Snapshot shortcut requires a modifier.",
   ),
 );
+
 export type SnapShotKeyChord = typeof SnapShotKeyChord.Type;
+
 export const SNAP_SHOT_MODIFIERS = ["shift", "meta", "control", "alt"] as const;
 export const SnapShotModifier = Schema.Literals(SNAP_SHOT_MODIFIERS);
+
 export type SnapShotModifier = typeof SnapShotModifier.Type;
+
 export const SnapShotShortcut = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("both-shift-keys") }),
   Schema.Struct({ kind: Schema.Literal("modifier-pair"), modifier: SnapShotModifier }),
   SnapShotKeyChord,
 ]);
+
 export type SnapShotShortcut = typeof SnapShotShortcut.Type;
+
 export const SnapShotSound = Schema.Literals(["soft-pop", "camera-shutter"]);
+
 export type SnapShotSound = typeof SnapShotSound.Type;
+
 const DEFAULT_SNAP_SHOT_SOUND: SnapShotSound = "soft-pop";
 
 export type SnapShotModifierPairShortcut = Extract<SnapShotShortcut, { readonly kind: string }>;
@@ -254,6 +305,7 @@ const APPLE_MODIFIER_LABELS: Record<SnapShotModifier, string> = {
   control: "Control",
   alt: "Option",
 };
+
 const OTHER_MODIFIER_LABELS: Record<SnapShotModifier, string> = {
   shift: "Shift",
   meta: "Super",
@@ -263,8 +315,10 @@ const OTHER_MODIFIER_LABELS: Record<SnapShotModifier, string> = {
 
 export function snapShotModifierPairLabel(modifier: SnapShotModifier, apple: boolean): string {
   const label = (apple ? APPLE_MODIFIER_LABELS : OTHER_MODIFIER_LABELS)[modifier];
+
   return `${label} + ${label}`;
 }
+
 const DEFAULT_SNAP_SHOT_SHORTCUT: SnapShotShortcut = {
   kind: "both-shift-keys",
 };
@@ -275,10 +329,13 @@ export const NotificationMode = Schema.Literals([
   "sound",
   "notifications-and-sound",
 ]);
+
 export type NotificationMode = typeof NotificationMode.Type;
 
 export const QuitConfirmationMode = Schema.Literals(["direct", "hold", "double-click"]);
+
 export type QuitConfirmationMode = typeof QuitConfirmationMode.Type;
+
 const DEFAULT_QUIT_CONFIRMATION_MODE: QuitConfirmationMode = "hold";
 
 const LegacyConfirmQuit = Schema.Boolean.pipe(
@@ -294,34 +351,45 @@ const LegacyConfirmQuit = Schema.Boolean.pipe(
 const QuitConfirmationModeSetting = Schema.Union([QuitConfirmationMode, LegacyConfirmQuit]);
 
 export const FontFamilyPreference = Schema.String.check(Schema.isMaxLength(200));
+
 export type FontFamilyPreference = typeof FontFamilyPreference.Type;
 
 /** Clients apply each environment theme set once; later local choices persist until the next set. Empty clears it. */
 export const DefaultThemePreference = Schema.String.check(Schema.isMaxLength(64));
+
 // Excluded from RPC patches so t3 theme set can validate syntax and resolvability.
 export type DefaultThemePreference = typeof DefaultThemePreference.Type;
 
 /** A mode clients apply once per set, like the default theme. Empty sets none. */
 export const DefaultAppearancePreference = Schema.Literals(["", "light", "dark", "system"]);
+
 export type DefaultAppearancePreference = typeof DefaultAppearancePreference.Type;
 
 export const DEFAULT_BROWSER_VIEWPORT: PreviewViewportSetting = FILL_PREVIEW_VIEWPORT;
 export const DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW = true;
+
 export {
   BROWSER_RECORDING_FRAME_RATES,
   BrowserRecordingFrameRate,
   DEFAULT_BROWSER_RECORDING_FRAME_RATE,
 } from "./preview.ts";
+
 export const BrowserLinkTarget = Schema.Literals(["system", "app"]);
+
 export type BrowserLinkTarget = typeof BrowserLinkTarget.Type;
+
 export const DEFAULT_BROWSER_LINK_TARGET: BrowserLinkTarget = "system";
+
 /**
  * Where a plain click opens a subagent, a side chat or a linked environment's thread: beside the
  * thread you are in, or in its place. A modified click opens it in the other one.
  */
 export const SideThreadOpenTarget = Schema.Literals(["panel", "main"]);
+
 export type SideThreadOpenTarget = typeof SideThreadOpenTarget.Type;
+
 const DEFAULT_SIDE_THREAD_OPEN_TARGET: SideThreadOpenTarget = "panel";
+
 /**
  * What the address bar searches with when the input is not an address.
  * "custom" uses `browserCustomSearchUrl`, a template with `%s` for the query.
@@ -335,9 +403,12 @@ export const BrowserSearchEngine = Schema.Literals([
   "ecosia",
   "custom",
 ]);
+
 export type BrowserSearchEngine = typeof BrowserSearchEngine.Type;
+
 export const DEFAULT_BROWSER_SEARCH_ENGINE: BrowserSearchEngine = "duckduckgo";
 export const BROWSER_CUSTOM_SEARCH_URL_MAX_LENGTH = 2048;
+
 export const BrowserCustomSearchUrl = Schema.String.check(
   Schema.isMaxLength(BROWSER_CUSTOM_SEARCH_URL_MAX_LENGTH),
 );
@@ -350,28 +421,35 @@ export const LoadBalancingWeights = Schema.Record(
 export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
 
 export const ChatWidth = Schema.Literals(["comfortable", "wide", "full"]);
+
 export type ChatWidth = typeof ChatWidth.Type;
 
 /** How wide inline HTML previews grow: "chat" keeps them in the chat column. */
 export const HtmlPreviewWidth = Schema.Literals(["chat", "wide", "full"]);
+
 export type HtmlPreviewWidth = typeof HtmlPreviewWidth.Type;
 
 /** How the composer shows reasoning effort: the level's name, or rising bars. */
 export const EffortDisplay = Schema.Literals(["label", "bars"]);
+
 export type EffortDisplay = typeof EffortDisplay.Type;
 
 export const ToolCallVisibility = Schema.Literals(["showAll", "hideSuccessful", "hideAll", "zen"]);
+
 export type ToolCallVisibility = typeof ToolCallVisibility.Type;
 
 /** What the open thread reads to a screen reader: turn status, the agent's in-between messages too, or every step. */
 export const ScreenReaderAnnouncements = Schema.Literals(["status", "messages", "everything"]);
+
 export type ScreenReaderAnnouncements = typeof ScreenReaderAnnouncements.Type;
 
 export const ModelFavorite = Schema.Struct({
   provider: ProviderInstanceId,
   model: TrimmedNonEmptyString,
 });
+
 export const ModelFavorites = Schema.Array(ModelFavorite);
+
 export const ProviderModelPreferences = Schema.Record(
   ProviderInstanceId,
   Schema.Struct({
@@ -379,18 +457,21 @@ export const ProviderModelPreferences = Schema.Record(
     modelOrder: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   }),
 );
+
 export type ModelPreferences = {
   readonly favorites: typeof ModelFavorites.Type;
   readonly providerModelPreferences: typeof ProviderModelPreferences.Type;
 };
 
 export const VoiceShortcutMode = Schema.Literals(["auto", "hold", "toggle"]);
+
 export type VoiceShortcutMode = typeof VoiceShortcutMode.Type;
 
 export const VoiceMicrophoneEntry = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("default") }),
   Schema.Struct({ kind: Schema.Literal("device"), deviceId: Schema.String, label: Schema.String }),
 ]);
+
 export type VoiceMicrophoneEntry = typeof VoiceMicrophoneEntry.Type;
 
 /**
@@ -411,6 +492,7 @@ export const VoiceTranscriptionDestination = Schema.Union([
     model: CloudSpeechModelId,
   }),
 ]);
+
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
 export const ClientSettingsSchema = Schema.Struct({
@@ -618,6 +700,7 @@ export const ClientSettingsSchema = Schema.Struct({
   // KaTeX out of the render path entirely.
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
+
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 
 export const DEFAULT_CLIENT_SETTINGS: ClientSettings = Schema.decodeSync(ClientSettingsSchema)({});
@@ -634,6 +717,7 @@ export const UsageModelPriceOverride = Schema.Struct({
   cacheReadCostPerMillionTokens: Schema.optionalKey(UsageModelTokenPrice),
   cacheWriteCostPerMillionTokens: Schema.optionalKey(UsageModelTokenPrice),
 });
+
 export type UsageModelPriceOverride = typeof UsageModelPriceOverride.Type;
 
 export const makeBinaryPathSetting = (fallback: string) =>
@@ -700,6 +784,7 @@ export function secretSetting<S extends Schema.Top>(schema: S): S["Rebuild"] {
 /** A masked form field is a credential too, so none is saved or sent to clients as plain text. */
 export function isSecretSetting(schema: Schema.Top): boolean {
   const annotations = Schema.resolveAnnotationsKey(schema) ?? Schema.resolveAnnotations(schema);
+
   return (
     annotations?.settingsSecret === true ||
     annotations?.providerSettingsForm?.control === "password"
@@ -780,6 +865,7 @@ export const CodexSettings = makeProviderSettingsSchema(
     order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs"],
   },
 );
+
 export type CodexSettings = typeof CodexSettings.Type;
 
 const CLAUDE_AUTO_COMPACT_WINDOW_PATTERN = /^(?:|[1-9]\d{5}|1000000)$/;
@@ -789,7 +875,9 @@ export const IDLE_COMPACTION_MODES = [
   { value: "beforeCacheExpires", label: "Before the cache expires (beta)" },
   { value: "off", label: "Never" },
 ] as const;
+
 export const IdleCompactionMode = Schema.Literals(IDLE_COMPACTION_MODES.map((mode) => mode.value));
+
 export type IdleCompactionMode = typeof IdleCompactionMode.Type;
 
 // Shipped clients reject the whole server config unless `compactIdleThreads` is boolean.
@@ -800,6 +888,7 @@ const INSTANCE_IDLE_COMPACTION_MODES = [
   { value: "default", label: "Use default" },
   ...IDLE_COMPACTION_MODES,
 ] as const;
+
 const InstanceIdleCompaction = Schema.Literals(
   INSTANCE_IDLE_COMPACTION_MODES.map((mode) => mode.value),
 );
@@ -873,6 +962,7 @@ export const ClaudeSettings = makeProviderSettingsSchema(
     order: ["binaryPath", "homePath", "autoCompactWindow", "idleCompaction", "launchArgs"],
   },
 );
+
 export type ClaudeSettings = typeof ClaudeSettings.Type;
 
 export const ANTIGRAVITY_AUTH_METHODS = [
@@ -881,10 +971,13 @@ export const ANTIGRAVITY_AUTH_METHODS = [
   { value: "gemini-api-key", label: "Gemini API key" },
   { value: "agent-platform", label: "Agent Platform (Vertex AI)" },
 ] as const satisfies ReadonlyArray<ProviderSettingsFormOption>;
+
 export const AntigravityAuthMethod = Schema.Literals(
   ANTIGRAVITY_AUTH_METHODS.map((method) => method.value),
 );
+
 export type AntigravityAuthMethod = typeof AntigravityAuthMethod.Type;
+
 const antigravityGcpFieldVisibility = {
   field: "authMethod",
   values: ["oauth-business", "agent-platform"],
@@ -963,6 +1056,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
   },
   { order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"] },
 );
+
 export type AntigravitySettings = typeof AntigravitySettings.Type;
 
 export const UsageLimitSourceConfig = Schema.Struct({
@@ -975,9 +1069,11 @@ export const UsageLimitSourceConfig = Schema.Struct({
   ),
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
+
 export type UsageLimitSourceConfig = typeof UsageLimitSourceConfig.Type;
 
 export const TextGeneratorKind = Schema.Literals(["openaiCompatible", "anthropic"]);
+
 export type TextGeneratorKind = typeof TextGeneratorKind.Type;
 
 const TextGeneratorBaseUrl = TrimmedNonEmptyString.check(
@@ -985,6 +1081,7 @@ const TextGeneratorBaseUrl = TrimmedNonEmptyString.check(
   Schema.makeFilter((value) => {
     try {
       const url = new URL(value);
+
       return (
         (url.protocol === "http:" || url.protocol === "https:") &&
         !url.username &&
@@ -1006,12 +1103,14 @@ export const TextGeneratorConfig = Schema.Struct({
   apiKey: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed("")), secretSetting),
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
+
 export type TextGeneratorConfig = typeof TextGeneratorConfig.Type;
 
 export const TextGeneratorModel = Schema.Struct({
   id: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
 });
+
 export type TextGeneratorModel = typeof TextGeneratorModel.Type;
 
 export const ListTextGeneratorModelsInput = Schema.Struct({
@@ -1028,6 +1127,7 @@ export const ListTextGeneratorModelsInput = Schema.Struct({
   /** With `test`, the model to try; a cheap listed one when omitted. */
   model: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type ListTextGeneratorModelsInput = typeof ListTextGeneratorModelsInput.Type;
 
 export const ListTextGeneratorModelsResult = Schema.Struct({
@@ -1035,6 +1135,7 @@ export const ListTextGeneratorModelsResult = Schema.Struct({
   /** The model that answered, when `test` was set. */
   testedModel: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type ListTextGeneratorModelsResult = typeof ListTextGeneratorModelsResult.Type;
 
 export class TextGeneratorError extends Schema.TaggedError<TextGeneratorError>()(
@@ -1047,6 +1148,7 @@ export class TextGeneratorError extends Schema.TaggedError<TextGeneratorError>()
 }
 
 export const SecretProviderKind = SecretProviderSlug.pipe(Schema.brand("SecretProviderKind"));
+
 export type SecretProviderKind = typeof SecretProviderKind.Type;
 
 export const SecretProviderLabel = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
@@ -1057,6 +1159,7 @@ export const SecretProviderConfig = Schema.Struct({
   label: TrimmedNonEmptyString,
   config: Schema.optionalKey(Schema.Unknown),
 });
+
 export type SecretProviderConfig = typeof SecretProviderConfig.Type;
 
 // Limits that may change later are enforced on writes only, never on the stored envelope. The
@@ -1067,6 +1170,7 @@ const SecretProviderConfigWrite = Schema.Struct({
 });
 
 export const SourceControlHostSettings = Schema.Record(Schema.String, Schema.Unknown);
+
 export type SourceControlHostSettings = typeof SourceControlHostSettings.Type;
 
 export const ObservabilitySettings = Schema.Struct({
@@ -1074,6 +1178,7 @@ export const ObservabilitySettings = Schema.Struct({
   otlpMetricsUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   otlpLogsUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
 });
+
 export type ObservabilitySettings = typeof ObservabilitySettings.Type;
 
 export const SourceControlWritingStyleMode = Schema.Literals([
@@ -1081,6 +1186,7 @@ export const SourceControlWritingStyleMode = Schema.Literals([
   "conventional_commits",
   "custom",
 ]);
+
 export type SourceControlWritingStyleMode = typeof SourceControlWritingStyleMode.Type;
 
 export const SourceControlWritingStyleSettings = Schema.Struct({
@@ -1092,6 +1198,7 @@ export const SourceControlWritingStyleSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),
 });
+
 export type SourceControlWritingStyleSettings = typeof SourceControlWritingStyleSettings.Type;
 
 const LegacySourceControlWritingStyle = TrimmedString.pipe(
@@ -1116,6 +1223,7 @@ const SourceControlWritingStyleSetting = Schema.Union([
 ]);
 
 export const BranchNamingMode = Schema.Literals(["static", "semantic", "custom"]);
+
 export type BranchNamingMode = typeof BranchNamingMode.Type;
 
 export interface BranchNamingOptions {
@@ -1132,7 +1240,9 @@ export const BackgroundActivityProfile = Schema.Literals([
   "performance",
   "battery-saver",
 ]);
+
 export type BackgroundActivityProfile = typeof BackgroundActivityProfile.Type;
+
 export const DEFAULT_BACKGROUND_ACTIVITY_PROFILE: BackgroundActivityProfile = "balanced";
 
 export const BackgroundActivityProfileSelection = Schema.Literals([
@@ -1141,6 +1251,7 @@ export const BackgroundActivityProfileSelection = Schema.Literals([
   "battery-saver",
   "custom",
 ]);
+
 export type BackgroundActivityProfileSelection = typeof BackgroundActivityProfileSelection.Type;
 
 export const BackgroundActivityOverrides = Schema.Struct({
@@ -1153,6 +1264,7 @@ export const BackgroundActivityOverrides = Schema.Struct({
   pauseWhenClientLowPower: Schema.optionalKey(Schema.Boolean),
   pauseWhenOnBattery: Schema.optionalKey(Schema.Boolean),
 });
+
 export type BackgroundActivityOverrides = typeof BackgroundActivityOverrides.Type;
 
 export const BackgroundActivitySettings = Schema.Struct({
@@ -1163,18 +1275,22 @@ export const BackgroundActivitySettings = Schema.Struct({
   baseProfile: Schema.optionalKey(BackgroundActivityProfile),
   overrides: BackgroundActivityOverrides.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 }).pipe(Schema.withDecodingDefault(Effect.succeed({})));
+
 export type BackgroundActivitySettings = typeof BackgroundActivitySettings.Type;
 
 export const ResponseStreamingMode = Schema.Literals(["turn", "paragraph"]);
+
 export type ResponseStreamingMode = typeof ResponseStreamingMode.Type;
 
 /** `on-request`: agents report only when the user asks. `auto`: they also report on their own. */
 export const AgentFeedbackMode = Schema.Literals(["off", "on-request", "auto"]);
+
 export type AgentFeedbackMode = typeof AgentFeedbackMode.Type;
 
 const StorageRetentionDays = Schema.NullOr(
   Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3650 })),
 );
+
 const SettledWorktreeRetentionDays = Schema.NullOr(
   Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3650 })),
 );
@@ -1184,6 +1300,7 @@ export const WorktreeKeepWhen = Schema.Literals([
   "uncommitted-changes",
   "tracked-changes",
 ]);
+
 export type WorktreeKeepWhen = typeof WorktreeKeepWhen.Type;
 
 export const WorktreeCleanupRules = Schema.Struct({
@@ -1198,6 +1315,7 @@ export const WorktreeCleanupRules = Schema.Struct({
   worktreeOnDelete: Schema.Boolean,
   worktreeUnchanged: Schema.Boolean,
 });
+
 export type WorktreeCleanupRules = typeof WorktreeCleanupRules.Type;
 
 export const WorktreeCleanup = Schema.NullOr(
@@ -1206,6 +1324,7 @@ export const WorktreeCleanup = Schema.NullOr(
     Schema.Struct({ mode: Schema.Literal("custom"), rules: WorktreeCleanupRules }),
   ]),
 );
+
 export type WorktreeCleanup = typeof WorktreeCleanup.Type;
 
 export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
@@ -1237,11 +1356,13 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "responseStreamingMode",
   "speechProjectCustomWords",
 ] as const;
+
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
 export const ProjectProviderInstanceOverride = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
 });
+
 export type ProjectProviderInstanceOverride = typeof ProjectProviderInstanceOverride.Type;
 
 /** Absent keys inherit; null is a value for nullable settings.
@@ -1277,7 +1398,8 @@ export const ProjectSettingsOverrides = Schema.Struct({
   providerInstances: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, ProjectProviderInstanceOverride),
   ),
-} satisfies Record<ProjectScopedServerSettingKey | "providerInstances", unknown>);
+} satisfies Record<ProjectScopedServerSettingKey | "providerInstances", Schema.Top>);
+
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
 
 // Whole-entry writers must round-trip unknown keys; keep the type closed to catch misspellings.
@@ -1294,6 +1416,7 @@ export const keepUnknownOverrideKeys = <Entry extends Schema.Struct<Schema.Struc
 export function isNullableProjectSettingsOverride(key: ProjectScopedServerSettingKey): boolean {
   return NULLABLE_PROJECT_SETTINGS_OVERRIDES.has(key);
 }
+
 const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettingKey> = new Set<
   {
     [K in ProjectScopedServerSettingKey]: null extends ProjectSettingsOverrides[K] ? K : never;
@@ -1322,6 +1445,7 @@ export const DatabaseStorageStatus = Schema.Struct({
   /** Why the last repair started from Settings failed. */
   reclaimFailure: Schema.optionalKey(Schema.String),
 });
+
 export type DatabaseStorageStatus = typeof DatabaseStorageStatus.Type;
 
 export class DatabaseReclaimError extends Schema.TaggedError<DatabaseReclaimError>()(
@@ -1343,6 +1467,7 @@ export function shouldRecommendDatabaseCompaction(status: DatabaseStorageStatus)
 /** Offline minutes the repair takes, at 30 s per GiB of live data (a BB-1 NVMe disk took 21 s). */
 export function databaseReclaimMinutes(status: DatabaseStorageStatus): number {
   const liveGiB = (status.databaseBytes - status.reclaimableBytes) / 1024 ** 3;
+
   return Math.max(1, Math.ceil(liveGiB / 2));
 }
 
@@ -1357,7 +1482,9 @@ export const StorageCleanupReportEntry = Schema.Struct({
   bytes: Schema.NullOr(Schema.Number).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   files: Schema.NullOr(Schema.Number).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
 });
+
 export type StorageCleanupReportEntry = typeof StorageCleanupReportEntry.Type;
+
 export const StorageCleanupReport = Schema.Struct({
   trigger: Schema.Literals(["automatic", "manual"]),
   startedAt: Schema.String,
@@ -1367,6 +1494,7 @@ export const StorageCleanupReport = Schema.Struct({
   omittedCount: Schema.Number,
   bytesFreed: Schema.Number.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
 });
+
 export type StorageCleanupReport = typeof StorageCleanupReport.Type;
 
 export const StorageCleanupSettings = Schema.Struct({
@@ -1385,10 +1513,12 @@ export const StorageCleanupSettings = Schema.Struct({
   ),
   logsAfterDays: StorageRetentionDays.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
 });
+
 export type StorageCleanupSettings = typeof StorageCleanupSettings.Type;
 
 export const DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT = 500;
 export const MAX_WORKFLOW_SKIPPED_RUNS_KEPT = 10_000;
+
 const WorkflowSkippedRunsKept = Schema.Int.check(
   Schema.isBetween({ minimum: 0, maximum: MAX_WORKFLOW_SKIPPED_RUNS_KEPT }),
 );
@@ -1401,6 +1531,7 @@ const UsageHistoryRetentionDays = Schema.Union([
 const CloudSpeechCredential = SettingsSecretValue.pipe(
   Schema.withDecodingDefault(Effect.succeed("")),
 );
+
 export const CloudSpeechCredentials = Schema.Struct({
   openai: CloudSpeechCredential,
   xai: CloudSpeechCredential,
@@ -1517,7 +1648,7 @@ export const ServerSettings = Schema.Struct({
     Schema.decodeTo(
       Schema.Array(Schema.String),
       SchemaTransformation.transform<ReadonlyArray<string>, ReadonlyArray<unknown>>({
-        decode: (values) => values.filter((value) => typeof value === "string"),
+        decode: (values) => values.filter((value) => Predicate.isString(value)),
         encode: (values) => values,
       }),
     ),
@@ -1659,16 +1790,17 @@ export const ServerSettings = Schema.Struct({
   /** Sent by the Usage tab with each summary request to this environment; edit in settings.json. Invalid values are ignored. */
   usageModelFilter: ForwardCompatibleOptional(UsageModelFilter),
 });
+
 export type ServerSettings = typeof ServerSettings.Type;
 
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeSync(ServerSettings)({});
 
-export const providerInstanceConfigEnabledFlag = (config: unknown): boolean | undefined => {
-  if (config === null || typeof config !== "object" || Array.isArray(config)) {
+export const providerInstanceConfigEnabledFlag = <T>(config: T): boolean | undefined => {
+  if (!Predicate.isObject(config) || !Predicate.hasProperty(config, "enabled")) {
     return undefined;
   }
-  const enabled = (config as { readonly enabled?: unknown }).enabled;
-  return typeof enabled === "boolean" ? enabled : undefined;
+
+  return Predicate.isBoolean(config.enabled) ? config.enabled : undefined;
 };
 
 // Must match each driver's enabled decoding default.
@@ -1692,9 +1824,11 @@ export const resolveProviderInstanceEnabled = (
   instance: Pick<ProviderInstanceConfig, "driver" | "enabled" | "config">,
 ): boolean => {
   const configEnabled = providerInstanceConfigEnabledFlag(instance.config);
+
   if (instance.enabled === false || configEnabled === false) {
     return false;
   }
+
   return instance.enabled ?? configEnabled ?? defaultEnabledForDriver(instance.driver);
 };
 
@@ -1707,10 +1841,13 @@ export const resolveProjectProviderInstanceEnabled = (
     projectId === null
       ? undefined
       : settings.projectSettingsOverrides[projectId]?.providerInstances?.[instanceId]?.enabled;
+
   if (override !== undefined) return override;
+
   const instanceConfig = Object.hasOwn(settings.providerInstances, instanceId)
     ? settings.providerInstances[instanceId]
     : undefined;
+
   return instanceConfig !== undefined
     ? resolveProviderInstanceEnabled(instanceConfig)
     : isUnconfiguredDefaultInstanceEnabled(instanceId);
@@ -1744,7 +1881,7 @@ type IdleCompactionSettings = Pick<ServerSettings, "compactIdleThreads" | "idleC
 /** The environment-wide idle compaction mode, from whichever field the settings carry. */
 export const globalIdleCompaction = (settings: IdleCompactionSettings): IdleCompactionMode =>
   settings.idleCompaction ??
-  (typeof settings.compactIdleThreads === "string"
+  (Predicate.isString(settings.compactIdleThreads)
     ? settings.compactIdleThreads
     : settings.compactIdleThreads
       ? "beforeCacheExpires"
@@ -1758,7 +1895,7 @@ export const withIdleCompaction = <S extends IdleCompactionSettings>(
 
 /** Whether a server reads modes, rather than only the boolean switch from before them. */
 export const readsIdleCompactionModes = (settings: IdleCompactionSettings) =>
-  settings.idleCompaction !== undefined || typeof settings.compactIdleThreads === "string";
+  settings.idleCompaction !== undefined || Predicate.isString(settings.compactIdleThreads);
 
 /**
  * The patch that sets `mode` in the form the server's settings show it reads:
@@ -1779,10 +1916,12 @@ export const resolveIdleCompaction = (
   const instance = Object.hasOwn(settings.providerInstances, instanceId)
     ? settings.providerInstances[instanceId]
     : undefined;
+
   const override = decodeClaudeSettings(instance?.config ?? {}).pipe(
     Option.map((config) => config.idleCompaction),
     Option.getOrElse(() => "default" as const),
   );
+
   return override === "default" ? globalIdleCompaction(settings) : override;
 };
 
@@ -1803,6 +1942,7 @@ export const ServerSettingsOperation = Schema.Literals([
   "write-managed-setting",
   "use-disallowed-provider",
 ]);
+
 export type ServerSettingsOperation = typeof ServerSettingsOperation.Type;
 
 /** Why a provider the administrator's policy leaves out cannot be used. */
@@ -1828,23 +1968,28 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
     if (this.operation === "write-managed-setting") {
       return `${this.managedSetting ?? "This setting"} is managed by ${this.managedBy ?? "your organization"} and cannot be changed.`;
     }
+
     if (this.operation === "use-disallowed-provider") {
       return disallowedProviderMessage(
         this.managedBy,
         this.providerLabel ?? this.providerInstanceId ?? "this",
       );
     }
+
     const provider =
       this.providerInstanceId === undefined ? "" : ` for provider ${this.providerInstanceId}`;
+
     const variable =
       this.environmentVariable === undefined
         ? ""
         : ` and environment variable ${this.environmentVariable}`;
+
     return `Server settings ${this.operation} failed${provider}${variable} at ${this.settingsPath}.`;
   }
 }
 
 export type UnifiedSettings = Omit<ServerSettings, keyof ModelPreferences> & ClientSettings;
+
 export const DEFAULT_UNIFIED_SETTINGS: UnifiedSettings = {
   ...DEFAULT_SERVER_SETTINGS,
   ...DEFAULT_CLIENT_SETTINGS,
@@ -2050,6 +2195,7 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Record(TrimmedNonEmptyString, Schema.NullOr(TrimmedNonEmptyString)),
   ),
 });
+
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
 /** The theme service sets theme defaults after it validates them, so clients cannot. */
@@ -2074,8 +2220,10 @@ export function requiredScopesForServerSettingsPatch(
   let changesProviders = false;
   let changesSettings = false;
   let changesAccess = false;
+
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
+
     if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
       changesAccess = true;
     } else if (
@@ -2090,12 +2238,15 @@ export function requiredScopesForServerSettingsPatch(
       changesSettings = true;
     }
   }
+
   // A reference can name any secret the store holds; choosing where one goes is provider authority.
   if (containsSecretReference(patch)) changesProviders = true;
+
   // Removing a secret provider also clears the settings fields that read from it.
   if (Object.values(patch.secretProviders ?? {}).some((entry) => entry === null)) {
     changesSettings = true;
   }
+
   return [
     ...(changesSettings || (!changesProviders && !changesAccess) ? [AuthSettingsWriteScope] : []),
     ...(changesProviders ? [AuthProvidersManageScope] : []),
@@ -2112,6 +2263,7 @@ export function requiredScopesForProjectMutation(
   if (mutation.type === "project.delete" || mutation.scripts === undefined) {
     return [AuthOrchestrationOperateScope];
   }
+
   return [
     ...new Set([
       AuthOrchestrationOperateScope,
@@ -2213,4 +2365,5 @@ export const ClientSettingsPatch = Schema.Struct({
   wordWrap: Schema.optionalKey(Schema.Boolean),
   mathRenderingEnabled: Schema.optionalKey(Schema.Boolean),
 });
+
 export type ClientSettingsPatch = typeof ClientSettingsPatch.Type;

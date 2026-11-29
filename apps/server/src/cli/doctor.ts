@@ -17,6 +17,7 @@ import * as CliService from "./service.ts";
 const formatBytes = (bytes: number) => {
   const mebibytes = (bytes / 1024 ** 2).toFixed(1);
   const kibibytes = Math.ceil(bytes / 1024);
+
   return Number(mebibytes) >= 1024
     ? `${(bytes / 1024 ** 3).toFixed(2)} GiB`
     : kibibytes >= 1024
@@ -26,6 +27,7 @@ const formatBytes = (bytes: number) => {
 
 const formatElapsed = (nanos: bigint) => {
   const seconds = Number(nanos / 1_000_000_000n);
+
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
 
@@ -49,6 +51,7 @@ const lockServerHome = Effect.fn("runDoctor.lockServerHome")(function* (paths: {
           Effect.map(Option.filter((state) => isProcessAlive(state.pid))),
           Effect.orElseSucceed(() => Option.none()),
         );
+
         return yield* new DatabaseMaintenance.DatabaseInUseError({
           path: paths.dbPath,
           cause,
@@ -73,10 +76,12 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
     `Database: ${formatBytes(status.databaseBytes)}, ${formatBytes(status.reclaimableBytes)} reclaimable.`,
   );
   const legacyRecords = status.legacyOnlyRecords;
+
   if (status.legacyDatabaseBytes !== null) {
     yield* Console.log(
       `Database from before 0.1.0: ${formatBytes(status.legacyDatabaseBytes)}, kept for rolling back.`,
     );
+
     if (legacyRecords === null) {
       yield* Console.log(
         "  Could not check for missing projects or threads. Keep the old database.",
@@ -87,6 +92,7 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
       );
     }
   }
+
   const repairs = [
     ...(status.incrementalVacuumEnabled && status.reclaimableBytes === 0
       ? []
@@ -118,28 +124,37 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
           },
         ]),
   ];
+
   if (repairs.length === 0) {
     yield* Console.log("Nothing to repair.");
+
     return;
   }
+
   for (const repair of repairs) {
     yield* Console.log(
       `\n${repair.title}${repair.recommended ? " (recommended)" : ""}\n  ${repair.description}`,
     );
   }
+
   if (options.dryRun) {
     yield* Console.log("\nDry run: nothing changed.");
+
     return;
   }
+
   const interactive = options.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
+
   if (!options.fix && !interactive) {
     yield* Console.log(
       "\nRun in a terminal to choose repairs, or pass --fix for the recommended ones.",
     );
+
     return;
   }
+
   const selected = options.fix
-    ? repairs.filter((repair) => repair.recommended).map((repair) => repair.id)
+    ? repairs.flatMap((repair) => (repair.recommended ? [repair.id] : []))
     : yield* Prompt.run(
         Prompt.MultiSelect({
           message: "Choose repairs to run",
@@ -150,24 +165,29 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
           })),
         }),
       ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed([]) }));
+
   if (selected.length === 0) {
     yield* Console.log(
       options.fix
         ? "No recommended repairs; nothing changed."
         : "No repairs selected; nothing changed.",
     );
+
     return;
   }
+
   if (selected.includes("database")) {
     const service = yield* BootService.BootService;
     yield* Console.log("\nReclaiming database space. Each step is shown as it starts.");
     const startedAt = yield* Clock.monotonicTimeNanos;
+
     const reportStep = (step: DatabaseMaintenance.DatabaseCompactStep) =>
       Clock.monotonicTimeNanos.pipe(
         Effect.flatMap((now) =>
           Console.log(`  [${formatElapsed(now - startedAt)}] ${COMPACT_STEP_LABELS[step]}`),
         ),
       );
+
     // Report the repair before restarting, which can fail independently.
     yield* service.withStopped(
       lockServerHome(paths).pipe(
@@ -185,6 +205,7 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
       ),
     );
   }
+
   if (selected.includes("legacy")) {
     // Only pre-0.1.0 servers use this file; removal refuses while they hold it open.
     yield* maintenance.removeLegacyDatabase(databasePath);
@@ -209,9 +230,11 @@ export const doctorCommand = Command.make("doctor", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const logLevel = yield* GlobalFlag.LogLevel;
+
       const config = yield* resolveCliAuthConfig(flags, logLevel, {
         prepareDirectories: !flags.dryRun,
       });
+
       yield* runDoctor(config, { fix: flags.fix, dryRun: flags.dryRun }).pipe(
         Effect.provide(Layer.merge(DatabaseMaintenance.layer, CliService.layer(config))),
       );

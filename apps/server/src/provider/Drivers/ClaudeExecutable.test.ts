@@ -29,6 +29,7 @@ function withWindowsResolution(input: {
   readonly existingFiles?: ReadonlyArray<string>;
 }) {
   const existing = new Set(input.existingFiles ?? []);
+
   return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.provideService(HostProcess.Platform, "win32"),
@@ -120,14 +121,18 @@ describe("claudeProgramReader", () => {
     const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-program-" });
     const bin = NodePath.join(root, "bin");
     const link = NodePath.join(bin, "claude");
+
     const version = (name: string) => {
       const file = NodePath.join(root, "versions", name);
       NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
       NodeFS.writeFileSync(file, "#!/bin/sh\n", { mode: 0o755 });
+
       return file;
     };
+
     NodeFS.mkdirSync(bin);
     NodeFS.symlinkSync(version("1.0.0"), link);
+
     return {
       bin,
       update: () => {

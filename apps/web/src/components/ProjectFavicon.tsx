@@ -32,12 +32,14 @@ export type ProjectFaviconProject = Pick<
   EnvironmentProject,
   "environmentId" | "workspaceRoot" | "title" | "faviconPath" | "projectIcon"
 >;
+
 export function ProjectFavicon(input: {
   project: ProjectFaviconProject;
   className?: string | undefined;
   fallbackIcon?: ComponentType<{ className?: string }>;
 }) {
   const { project } = input;
+
   if (project.projectIcon?.kind === "monogram") {
     return (
       <ProjectMonogram
@@ -47,6 +49,7 @@ export function ProjectFavicon(input: {
       />
     );
   }
+
   if (project.projectIcon?.kind === "emoji") {
     return (
       <ProjectFaviconFallback
@@ -56,13 +59,16 @@ export function ProjectFavicon(input: {
       />
     );
   }
+
   if (project.projectIcon?.kind === "lucide") {
     const colorClassName = projectIconColorClassName(project.projectIcon.color);
+
     const iconClassName = cn(
       "inline-flex size-3.5 shrink-0 items-center justify-center",
       colorClassName,
       input.className,
     );
+
     return (
       <span aria-hidden="true" className={iconClassName}>
         <Suspense fallback={<DynamicProjectIconFallback />}>
@@ -74,16 +80,19 @@ export function ProjectFavicon(input: {
       </span>
     );
   }
+
   return <AutomaticProjectFavicon {...input} />;
 }
 
 function AutomaticProjectFavicon(input: Parameters<typeof ProjectFavicon>[0]) {
   const { project } = input;
+
   const target = {
     environmentId: project.environmentId,
     cwd: project.workspaceRoot,
     faviconPath: project.faviconPath,
   };
+
   const src = useAtomValue(projectFaviconUrlAtom(target));
   const FallbackIcon = input.fallbackIcon ?? FolderCodeIcon;
 
@@ -129,6 +138,7 @@ function ProjectFaviconFallback({
 }) {
   if (projectName && projectName.trim().length > 0) {
     const identity = deriveProjectIdentity(projectName);
+
     return (
       <ProjectMonogram text={identity.monogram} color={identity.color} className={className} />
     );
@@ -167,11 +177,14 @@ function ProjectFaviconImage({
   const [displayedSrc, setDisplayedSrc] = useState<string | null>(() =>
     src.startsWith("data:image/") ? src : null,
   );
+
   // One refresh per failure: a fresh URL for a file that cannot load would fail again.
   const [refreshedAfterError, setRefreshedAfterError] = useState(false);
   const isLoading = displayedSrc !== src;
+
   const handleLoadError = (failedSrc: string) => {
     setDisplayedSrc((currentSrc) => (currentSrc === failedSrc ? null : currentSrc));
+
     if (failedSrc.startsWith("data:") || refreshedAfterError) return;
     setRefreshedAfterError(true);
     onRemoteLoadError();

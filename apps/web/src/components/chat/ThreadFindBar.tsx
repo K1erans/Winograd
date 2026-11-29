@@ -50,29 +50,37 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
   const hasQuery = props.query.trim().length > 0;
   const noResults = hasQuery && !props.status && props.matchCount === 0;
   let label = "";
+
   if (hasQuery) {
     label = props.counting ? "1/…" : formatThreadFindCount(props.activeIndex, props.matchCount);
   }
+
   if (props.status === "loading") label = gt("Searching…");
+
   if (props.status === "error") label = gt("Search failed");
   const [storedAnnouncement, setAnnouncement] = useState<ThreadFindAnnouncement | null>(null);
+
   const announcement = nextThreadFindAnnouncement(storedAnnouncement, {
     navigationId: props.navigationId,
     text: label,
     settled: props.settled || props.status === "loading",
     provisional: props.status !== null,
   });
+
   if (announcement !== storedAnnouncement) setAnnouncement(announcement);
 
   if (!props.open) return null;
 
   const navigationDisabled =
     props.matchCount === 0 || props.status === "loading" || props.counting === true;
+
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+
     if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
+
       if (event.shiftKey) props.onPrevious();
       else props.onNext();
     }

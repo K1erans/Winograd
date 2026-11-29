@@ -38,6 +38,7 @@ export function assertTodoListCursorOutput(
   const conversationalItems = projection.turnItems.filter(
     (item) => item.type === "assistant_message" || item.type === "reasoning",
   );
+
   assert.deepEqual(
     conversationalItems.map((item) => item.type),
     [

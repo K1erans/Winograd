@@ -149,6 +149,7 @@ import { subscribePullRequestFileJump } from "./pullRequestFileJump";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
+import { Match, type Types } from "effect";
 
 function usePullRequestActivityRows(params: PullRequestParams, filter: ActivityFilter) {
   const navigation = useNavigation();
@@ -157,8 +158,10 @@ function usePullRequestActivityRows(params: PullRequestParams, filter: ActivityF
   const detail = useEnvironmentQuery(composerPullRequests.detail(requestTarget(params)));
   const permissions = usePullRequestPermissions(params, detail.data);
   const filtered = result.data ? filterPullRequestActivity(result.data, filter) : null;
+
   const rows = (() => {
     if (!filtered) return [];
+
     const rows = pullRequestTimelineRows(
       filtered.activity,
       params,
@@ -167,6 +170,7 @@ function usePullRequestActivityRows(params: PullRequestParams, filter: ActivityF
       filter.newestFirst,
       messages,
     );
+
     if (!rows.length)
       rows.push({
         key: "empty",
@@ -177,9 +181,12 @@ function usePullRequestActivityRows(params: PullRequestParams, filter: ActivityF
           </Text>
         ),
       });
+
     return rows;
   })();
+
   const location = parsePullRequestAnchor(params.navigationUrl);
+
   const anchor =
     location?.kind !== "timeline"
       ? null
@@ -190,20 +197,24 @@ function usePullRequestActivityRows(params: PullRequestParams, filter: ActivityF
             result.data.reviewThreads,
           )
         : location.anchor;
+
   const targetComment = anchor
     ? result.data?.comments.find((comment) => pullRequestAnchorMatchesUrl(anchor, comment.url))
     : null;
+
   const targetThread = anchor
     ? result.data &&
       pullRequestConversationThreads(result.data).find((thread) =>
         thread.comments.some((comment) => pullRequestAnchorMatchesUrl(anchor, comment.url)),
       )
     : null;
+
   const targetKey = targetThread
     ? `discussion:${targetThread.id}`
     : targetComment
       ? `comment:${targetComment.id}`
       : null;
+
   return {
     rows,
     targetKey,
@@ -222,6 +233,7 @@ function PullRequestIdentity(props: {
   const gt = useGT();
   const messages = useMessages();
   const status = pullRequestStatus({ state: pr.state, isDraft: pr.isDraft === true }, messages);
+
   return (
     <View className="gap-3">
       <View className="flex-row flex-wrap items-center gap-2">
@@ -306,19 +318,24 @@ function PullRequestLabels(props: {
   const navigation = useNavigation();
   const gt = useGT();
   const connected = usePullRequestConnected(props.params.environmentId);
+
   const canWrite = useAtomValue(
     composerPullRequests.setLabels.permissionAtom(requestTarget(props.params).environmentId),
   );
+
   const editable =
     connected &&
     canWrite &&
     props.pr.capabilities.labels === true &&
     props.pr.viewerPermissions.labels !== false;
+
   if (!props.pr.labels.length && !editable) return null;
+
   return (
     <Animated.View layout={PR_ROW_LAYOUT} className="flex-row flex-wrap gap-2">
       {props.pr.labels.map((label) => {
         const color = pullRequestLabelColor(label.color);
+
         // Tinted like the list row's label pills, at the overview's chip size.
         return (
           <View
@@ -363,6 +380,7 @@ function PullRequestOverview(props: {
   readonly onDescriptionExpandedChange: (expanded: boolean) => void;
 }) {
   const { pr } = props;
+
   return (
     <View className="gap-5">
       <PullRequestStackCard params={props.params} state={props.stack} />
@@ -413,6 +431,7 @@ const NO_TAB_ROWS: ReadonlyArray<{ readonly key: string; readonly content: React
 
 function usePullRequestToolbarHeight(bottomInset: number) {
   const { buttonSize } = useAndroidControlSizing();
+
   return useState(() => (Platform.OS === "android" ? bottomInset + buttonSize + 40 : 0));
 }
 
@@ -431,53 +450,65 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const params = useMemo(() => pullRequestParams(route.params), [route.params]);
   usePullRequestEnvironmentFallback(params);
   const connected = usePullRequestConnected(params.environmentId);
+
   const [chosenSection, setSection] = useState<"overview" | "activity" | "guide">(() => {
     const kind = parsePullRequestAnchor(params.navigationUrl)?.kind;
+
     return kind === "timeline" || kind === "commits" ? "activity" : "overview";
   });
+
   const requestedSection = useRef(chosenSection);
   const [listAnimationsReady, setListAnimationsReady] = useState(false);
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const filesContent = usePullRequestFilesSection(params);
   const guidesEnabled = useReviewGuidesEnabled(params);
+
   // The guide tab goes away while guides are off and overview stands in. The pick is kept, so
   // guides coming back (a settings reload, a reconnect) return to the guide the user chose.
   const shown = (tab: typeof chosenSection) =>
     !guidesEnabled && tab === "guide" ? "overview" : tab;
+
   const section = shown(chosenSection);
   const activity = usePullRequestActivityFilter(parsePullRequestAnchor(params.navigationUrl)?.kind);
   const activityFilter = activity.filter;
   const activityContent = usePullRequestActivityRows(params, activityFilter);
   const scrollOffsets = useRef<Record<string, number>>({});
+
   // The offset of the tab last shown, and which tab that was: a tab standing in for a hidden guide
   // has its own offset, which only its next scroll would record here.
   const currentScrollOffset = useRef<{ tab: typeof section; offset: number }>({
     tab: "overview",
     offset: -contentTopInset,
   });
+
   const bodyY = useRef(0);
   const [headerHeight, setHeaderHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const scrollViews = useRef<Partial<Record<typeof section, LegendListRef | null>>>({});
+
   // AnimatedLegendList re-attaches its handle and sets state whenever its ref changes,
   // so an inline ref in the tab map loops the screen into "Maximum update depth exceeded".
   const [listRefs] = useState(() => {
     const listRef = (tab: typeof section) => (list: LegendListRef | null) => {
       scrollViews.current[tab] = list;
     };
+
     return {
       overview: listRef("overview"),
       guide: listRef("guide"),
       activity: listRef("activity"),
     };
   });
+
   const selectSection = (next: typeof section) => {
     if (next === section) return;
     const from = shown(requestedSection.current);
+
     const current =
       currentScrollOffset.current.tab === from
         ? currentScrollOffset.current.offset
         : (scrollOffsets.current[from] ?? -contentTopInset);
+
     scrollOffsets.current[section] = current;
     const headerEnd = Math.max(-contentTopInset, bodyY.current - contentTopInset);
     const offset = pullRequestTabOffset(current, scrollOffsets.current[next], headerEnd);
@@ -487,15 +518,16 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     scrollViews.current[next]?.scrollToOffset({ offset, animated: false });
     setSection(next);
   };
+
   const followLink = useEffectEvent(() => {
     const target = parsePullRequestAnchor(params.navigationUrl);
+
     if (target?.kind === "diff" || target?.kind === "code") {
       const commit = pullRequestLinkCommit(params.navigationUrl);
-      navigation.navigate("PullRequestFile", {
-        ...params,
-        path: "",
-        ...(commit ? { commit } : {}),
-      });
+      navigation.navigate(
+        "PullRequestFile",
+        commit ? { ...params, path: "", commit } : { ...params, path: "" },
+      );
     } else if (target?.kind === "timeline") {
       selectSection("activity");
       activity.showTimeline();
@@ -510,6 +542,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       selectSection("overview");
     }
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a link selects its native PR section or diff even when the route is reused
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- URL navigation selects the PR section and makes its target visible
@@ -520,10 +553,12 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const activityTargetIndex = activityContent.rows.findIndex(
     (row) => row.key === activityContent.targetKey,
   );
+
   const openedDiscussion = useRef<string | null>(null);
   const positionedActivity = useRef<string | null>(null);
   // Rows above the target measure in after the first jump, so it is held until the user scrolls.
   const heldActivityRow = useRef<number | null>(null);
+
   const positionActivityRow = (index: number) =>
     void scrollViews.current.activity?.scrollToIndex({
       index,
@@ -531,16 +566,20 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       viewOffset: contentTopInset + 12,
       animated: false,
     });
+
   const revealActivity = useEffectEvent(() => {
     const key = `${params.navigationUrl}:${params.navigationId ?? 0}`;
+
     if (activityContent.targetThread && openedDiscussion.current !== key) {
       openedDiscussion.current = key;
       navigation.navigate("PullRequestDiscussion", {
         ...params,
         discussionId: activityContent.targetThread.id,
       });
+
       return;
     }
+
     // Later filter or refresh changes move the row; they must not pull the user back to it.
     if (activityTargetIndex >= 0 && positionedActivity.current !== key) {
       positionedActivity.current = key;
@@ -549,6 +588,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       positionActivityRow(activityTargetIndex + 1);
     }
   });
+
   const targetThreadId = activityContent.targetThread?.id;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals the requested activity once its asynchronous rows arrive
   useEffect(() => {
@@ -572,19 +612,24 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const permissions = usePullRequestPermissions(params, pr);
   const description = usePullRequestDescription(params, pr, permissions.canEditChangeRequest);
   const action = usePullRequestAction(params, pr);
+
   const maintainerEdits = usePullRequestMaintainerEdits(
     params,
     pr,
     permissions.canEditMaintainerEdits,
   );
+
   const showsDeleteBranch = pr !== null && canPerformPullRequestAction(pr, "delete-branch");
+
   const stateAction = action.available("close")
     ? "close"
     : action.available("reopen")
       ? "reopen"
       : null;
+
   const runStateAction = () =>
     stateAction === "close" ? action.confirmClose() : void action.perform("reopen");
+
   const confirmDeleteBranch = () =>
     pr &&
     action.confirm(
@@ -595,10 +640,12 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
         repository: pr.headRepositoryNameWithOwner ?? pr.repository,
       }),
     );
+
   const stack = usePullRequestStack(params, pr);
   const refreshActivity = useAtomRefresh(composerPullRequests.activity(requestTarget(params)));
   const refreshGuide = useAtomRefresh(composerPullRequests.reviewGuide(requestTarget(params)));
   const registry = use(RegistryContext);
+
   const refresh = () =>
     pullRefresh.onRefresh(async (signal) => {
       const target = requestTarget(params);
@@ -608,12 +655,15 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
         { environmentId: target.environmentId, input: { reference: target.input } },
         { reportFailure: false },
       );
+
       if (signal.aborted) return;
+
       if (guidesEnabled) refreshGuide();
       stack.refresh();
       refreshActivity();
       filesContent.refresh();
     });
+
   const jumpToFiles = () => {
     scrollViews.current.overview?.scrollToIndex({
       index: 0,
@@ -623,15 +673,19 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     });
     pendingFilesJump.current = false;
   };
+
   const openFiles = () => {
     if (section === "overview") jumpToFiles();
     else {
       pendingFilesJump.current = true;
       selectSection("overview");
+
       if (filesY.current > 0) requestAnimationFrame(jumpToFiles);
     }
   };
+
   const verticalControls = usePullRequestVerticalControls();
+
   const pullRequestMenu: AppBarMenu = {
     title: gt(
       "{term, select, mr {Merge request} cr {Change request} other {Pull request}} actions",
@@ -748,6 +802,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
         : []),
     ],
   };
+
   // Built outside the tab map: an update that leaves a tab's body as it was hands its list the
   // same element, so the list skips re-rendering the body.
   const overviewBody = (
@@ -782,6 +837,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
             className="mt-8 border-t border-border-subtle pt-3"
             onLayout={(event) => {
               filesY.current = event.nativeEvent.layout.y;
+
               if (pendingFilesJump.current) {
                 requestAnimationFrame(() => {
                   if (shown(requestedSection.current) === "overview") jumpToFiles();
@@ -795,11 +851,13 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       ) : null}
     </View>
   );
+
   const guideBody = guidesEnabled ? (
     <View>
       <PullRequestGuideContent params={params} visible={section === "guide"} />
     </View>
   ) : null;
+
   const activityBody = (
     <View>
       <PullRequestActivityFilters
@@ -814,6 +872,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       />
     </View>
   );
+
   return (
     <PullRequestMarkdownRepository params={params} changeRequest={pr}>
       <View className="flex-1 android:bg-header ios:bg-screen">
@@ -828,174 +887,183 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
           menus={verticalControls ? undefined : [pullRequestMenu]}
         />
         <ScreenContent onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}>
-          {(["overview", "guide", "activity"] as const)
-            .filter((tab) => tab !== "guide" || guidesEnabled)
-            .map((tab) => (
-              <View
-                key={tab}
-                style={[StyleSheet.absoluteFill, { opacity: section === tab ? 1 : 0 }]}
-                pointerEvents={section === tab ? "auto" : "none"}
-                accessibilityElementsHidden={section !== tab}
-                importantForAccessibility={section === tab ? "auto" : "no-hide-descendants"}
-              >
-                <AnimatedLegendList
-                  ref={listRefs[tab]}
-                  // The scroll view owns its resting offset. LegendList keeps the first
-                  // initialScrollOffset it gets, and the first render has the window's top
-                  // inset (0 on the folded iPhone Duo), not the header's.
-                  onScrollBeginDrag={
-                    tab === "activity"
-                      ? () => {
-                          heldActivityRow.current = null;
+          {(["overview", "guide", "activity"] as const).flatMap((tab) =>
+            tab !== "guide" || guidesEnabled
+              ? [
+                  <View
+                    key={tab}
+                    style={[StyleSheet.absoluteFill, { opacity: section === tab ? 1 : 0 }]}
+                    pointerEvents={section === tab ? "auto" : "none"}
+                    accessibilityElementsHidden={section !== tab}
+                    importantForAccessibility={section === tab ? "auto" : "no-hide-descendants"}
+                  >
+                    <AnimatedLegendList
+                      ref={listRefs[tab]}
+                      // The scroll view owns its resting offset. LegendList keeps the first
+                      // initialScrollOffset it gets, and the first render has the window's top
+                      // inset (0 on the folded iPhone Duo), not the header's.
+                      onScrollBeginDrag={
+                        tab === "activity"
+                          ? () => {
+                              heldActivityRow.current = null;
+                            }
+                          : undefined
+                      }
+                      onScroll={(event) => {
+                        const offset = event.nativeEvent.contentOffset.y;
+                        scrollOffsets.current[tab] = offset;
+
+                        if (shown(requestedSection.current) === tab)
+                          currentScrollOffset.current = { tab, offset };
+                      }}
+                      className="flex-1"
+                      renderScrollComponent={Platform.OS === "ios" ? NativeScrollView : undefined}
+                      contentInsetAdjustmentBehavior="never"
+                      contentInset={
+                        Platform.OS === "ios"
+                          ? { top: contentTopInset, bottom: contentBottomInset }
+                          : undefined
+                      }
+                      refreshControl={
+                        <RefreshControl
+                          refreshing={section === tab && pullRefresh.refreshing}
+                          onRefresh={refresh}
+                        />
+                      }
+                      alwaysBounceVertical
+                      scrollsToTop={section === tab}
+                      onItemSizeChanged={({ itemKey }) => {
+                        const held = heldActivityRow.current;
+
+                        if (tab === "activity" && held !== null) {
+                          // A filter or refresh that moved the row ends the hold.
+                          if (held !== activityTargetIndex + 1) heldActivityRow.current = null;
+                          else positionActivityRow(held);
+
+                          return;
                         }
-                      : undefined
-                  }
-                  onScroll={(event) => {
-                    const offset = event.nativeEvent.contentOffset.y;
-                    scrollOffsets.current[tab] = offset;
-                    if (shown(requestedSection.current) === tab)
-                      currentScrollOffset.current = { tab, offset };
-                  }}
-                  className="flex-1"
-                  renderScrollComponent={Platform.OS === "ios" ? NativeScrollView : undefined}
-                  contentInsetAdjustmentBehavior="never"
-                  contentInset={
-                    Platform.OS === "ios"
-                      ? { top: contentTopInset, bottom: contentBottomInset }
-                      : undefined
-                  }
-                  refreshControl={
-                    <RefreshControl
-                      refreshing={section === tab && pullRefresh.refreshing}
-                      onRefresh={refresh}
-                    />
-                  }
-                  alwaysBounceVertical
-                  scrollsToTop={section === tab}
-                  onItemSizeChanged={({ itemKey }) => {
-                    const held = heldActivityRow.current;
-                    if (tab === "activity" && held !== null) {
-                      // A filter or refresh that moved the row ends the hold.
-                      if (held !== activityTargetIndex + 1) heldActivityRow.current = null;
-                      else positionActivityRow(held);
-                      return;
-                    }
-                    if (
-                      tab !== "overview" ||
-                      section !== "overview" ||
-                      itemKey !== "overview:body" ||
-                      !pendingDescriptionJump.current
-                    )
-                      return;
-                    pendingDescriptionJump.current = false;
-                    scrollViews.current.overview?.scrollToIndex({
-                      index: 0,
-                      viewPosition: 0,
-                      viewOffset: -descriptionY.current,
-                      animated: false,
-                    });
-                  }}
-                  contentContainerStyle={{
-                    paddingHorizontal: 16,
-                    paddingTop: 8,
-                    paddingBottom: 24 + (Platform.OS === "android" ? toolbarHeight : 0),
-                    // Short tabs must still be tall enough to preserve the collapsed header.
-                    minHeight: Math.max(
-                      0,
-                      viewportHeight + headerHeight - contentTopInset - contentBottomInset,
-                    ),
-                  }}
-                  data={[
-                    {
-                      key: `${tab}:body`,
-                      content:
-                        tab === "overview"
-                          ? overviewBody
-                          : tab === "guide"
-                            ? guideBody
-                            : activityBody,
-                    },
-                    // Each tab has its own list, so rows keep their own keys and, unchanged,
-                    // their identity: a list re-renders only the rows that changed.
-                    ...(tab === "overview"
-                      ? identity
-                        ? filesContent.rows
-                        : NO_TAB_ROWS
-                      : tab === "activity"
-                        ? tabContent.rows
-                        : NO_TAB_ROWS),
-                  ]}
-                  keyExtractor={(row) => row.key}
-                  getItemType={(row) => (row.key === `${tab}:body` ? row.key : tab)}
-                  // Animating overview fights clipped markdown and collapse scroll correction; file rows can still fade.
-                  itemLayoutAnimation={tab === "overview" ? undefined : PR_ROW_LAYOUT}
-                  onLoad={() => setListAnimationsReady(true)}
-                  renderItem={({ item }) => (
-                    <Animated.View
-                      key={item.key}
-                      entering={
-                        listAnimationsReady && item.key !== `${tab}:body` ? PR_ROW_ENTER : undefined
-                      }
-                      exiting={
-                        listAnimationsReady && item.key !== `${tab}:body` ? PR_ROW_EXIT : undefined
-                      }
-                    >
-                      <PullRequestMediaVisibleContext value={section === tab}>
-                        {item.content}
-                      </PullRequestMediaVisibleContext>
-                    </Animated.View>
-                  )}
-                  recycleItems={false}
-                  estimatedItemSize={tab === "overview" ? 64 : 220}
-                  maintainVisibleContentPosition={false}
-                  ListHeaderComponent={
-                    <>
-                      <PullRequestReadStatus
-                        pending={result.isPending && !identity}
-                        error={result.error}
-                        terminology={terminology}
-                      />
-                      {identity ? (
-                        <View
-                          className="gap-5 pb-5"
-                          onLayout={(event) => {
-                            bodyY.current = event.nativeEvent.layout.height;
-                            setHeaderHeight(event.nativeEvent.layout.height);
-                          }}
+
+                        if (
+                          tab !== "overview" ||
+                          section !== "overview" ||
+                          itemKey !== "overview:body" ||
+                          !pendingDescriptionJump.current
+                        )
+                          return;
+                        pendingDescriptionJump.current = false;
+                        scrollViews.current.overview?.scrollToIndex({
+                          index: 0,
+                          viewPosition: 0,
+                          viewOffset: -descriptionY.current,
+                          animated: false,
+                        });
+                      }}
+                      contentContainerStyle={{
+                        paddingHorizontal: 16,
+                        paddingTop: 8,
+                        paddingBottom: 24 + (Platform.OS === "android" ? toolbarHeight : 0),
+                        // Short tabs must still be tall enough to preserve the collapsed header.
+                        minHeight: Math.max(
+                          0,
+                          viewportHeight + headerHeight - contentTopInset - contentBottomInset,
+                        ),
+                      }}
+                      data={[
+                        {
+                          key: `${tab}:body`,
+                          content: Match.value(tab).pipe(
+                            Match.when("overview", () => overviewBody),
+                            Match.when("guide", () => guideBody),
+                            Match.orElse(() => activityBody),
+                          ),
+                        },
+                        // Each tab has its own list, so rows keep their own keys and, unchanged,
+                        // their identity: a list re-renders only the rows that changed.
+                        ...Match.value(tab).pipe(
+                          Match.when("overview", () =>
+                            identity ? filesContent.rows : NO_TAB_ROWS,
+                          ),
+                          Match.when("activity", () => tabContent.rows),
+                          Match.orElse(() => NO_TAB_ROWS),
+                        ),
+                      ]}
+                      keyExtractor={(row) => row.key}
+                      getItemType={(row) => (row.key === `${tab}:body` ? row.key : tab)}
+                      // Animating overview fights clipped markdown and collapse scroll correction; file rows can still fade.
+                      itemLayoutAnimation={tab === "overview" ? undefined : PR_ROW_LAYOUT}
+                      onLoad={() => setListAnimationsReady(true)}
+                      renderItem={({ item }) => (
+                        <Animated.View
+                          key={item.key}
+                          entering={
+                            listAnimationsReady && item.key !== `${tab}:body`
+                              ? PR_ROW_ENTER
+                              : undefined
+                          }
+                          exiting={
+                            listAnimationsReady && item.key !== `${tab}:body`
+                              ? PR_ROW_EXIT
+                              : undefined
+                          }
                         >
-                          <PullRequestIdentity pr={identity} params={params} />
-                          {/* UIKit draws the tapped control's glass lens outside the hidden
+                          <PullRequestMediaVisibleContext value={section === tab}>
+                            {item.content}
+                          </PullRequestMediaVisibleContext>
+                        </Animated.View>
+                      )}
+                      recycleItems={false}
+                      estimatedItemSize={tab === "overview" ? 64 : 220}
+                      maintainVisibleContentPosition={false}
+                      ListHeaderComponent={
+                        <>
+                          <PullRequestReadStatus
+                            pending={result.isPending && !identity}
+                            error={result.error}
+                            terminology={terminology}
+                          />
+                          {identity ? (
+                            <View
+                              className="gap-5 pb-5"
+                              onLayout={(event) => {
+                                bodyY.current = event.nativeEvent.layout.height;
+                                setHeaderHeight(event.nativeEvent.layout.height);
+                              }}
+                            >
+                              <PullRequestIdentity pr={identity} params={params} />
+                              {/* UIKit draws the tapped control's glass lens outside the hidden
                               tab's opacity, so only the visible tab mounts the control. */}
-                          {Platform.OS !== "ios" || section === tab ? (
-                            <SegmentedControl
-                              options={[
-                                { value: "overview", label: gt("Overview") },
-                                ...(guidesEnabled
-                                  ? [
-                                      {
-                                        value: "guide" as const,
-                                        label: gt("Guide", { $context: "review guide tab" }),
-                                      },
-                                    ]
-                                  : []),
-                                { value: "activity", label: gt("Activity") },
-                              ]}
-                              selected={section}
-                              onSelect={selectSection}
-                              role="tab"
-                              size="compact"
-                            />
-                          ) : (
-                            <View style={{ height: 32 }} />
-                          )}
-                        </View>
-                      ) : null}
-                    </>
-                  }
-                  ListFooterComponent={tab === "overview" ? filesContent.footer : null}
-                />
-              </View>
-            ))}
+                              {Platform.OS !== "ios" || section === tab ? (
+                                <SegmentedControl
+                                  options={[
+                                    { value: "overview", label: gt("Overview") },
+                                    ...(guidesEnabled
+                                      ? [
+                                          {
+                                            value: "guide" as const,
+                                            label: gt("Guide", { $context: "review guide tab" }),
+                                          },
+                                        ]
+                                      : []),
+                                    { value: "activity", label: gt("Activity") },
+                                  ]}
+                                  selected={section}
+                                  onSelect={selectSection}
+                                  role="tab"
+                                  size="compact"
+                                />
+                              ) : (
+                                <View style={{ height: 32 }} />
+                              )}
+                            </View>
+                          ) : null}
+                        </>
+                      }
+                      ListFooterComponent={tab === "overview" ? filesContent.footer : null}
+                    />
+                  </View>,
+                ]
+              : [],
+          )}
         </ScreenContent>
         <PullRequestActionToolbar
           pr={pr}
@@ -1020,10 +1088,13 @@ type PullRequestFileRouteProps = StaticScreenProps<
 export function PullRequestFileRouteScreen(props: PullRequestFileRouteProps) {
   const navigation =
     useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList, "PullRequestFile">>();
+
   const ready = usePullRequestDiffEntry(navigation);
   const gt = useGT();
+
   if (ready) return <PullRequestFileRouteContent {...props} />;
   const title = props.route.params.commit ? gt("Commit changes") : gt("Changes");
+
   return (
     <View className="flex-1 bg-screen">
       <AppBar title={title} onBack={() => navigation.goBack()} />
@@ -1043,25 +1114,31 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   const [toolbarHeight, setToolbarHeight] = usePullRequestToolbarHeight(insets.bottom);
   const commit = route.params.commit;
   const detail = useEnvironmentQuery(composerPullRequests.detail(requestTarget(route.params)));
+
   const terminology = sourceControlClients.get(
     (detail.data ?? route.params.initialSummary)?.provider,
   ).changeRequest;
+
   const result = usePullRequestDiff(route.params, terminology);
+
   // Other screens open files with the link's params spread in; only the link's own entry follows it.
   const linkAnchor =
     route.params.path === "" &&
     (route.params.commit ?? null) === pullRequestLinkCommit(route.params.navigationUrl)
       ? parsePullRequestAnchor(route.params.navigationUrl)
       : null;
+
   const linkPath =
     linkAnchor?.kind === "diff" && result.parsed.kind === "files"
       ? result.parsed.files.find((file) => pullRequestDiffPathMatches(linkAnchor.digest, file.path))
           ?.path
       : undefined;
+
   const filter = usePullRequestFileFilter(
     result.parsed,
     linkPath ?? (route.params.focus ? route.params.path : undefined),
   );
+
   const { refresh: refreshDetail } = detail;
   useFocusEffect(refreshDetail);
   const { loadMore } = result;
@@ -1072,11 +1149,14 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   const permissions = usePullRequestPermissions(route.params, detail.data);
   const scopeKey = pullRequestReviewKey(route.params);
   const [diffHead, setDiffHead] = useState({ scopeKey, sha: detail.data?.headSha ?? null });
+
   if (diffHead.scopeKey !== scopeKey || (!diffHead.sha && detail.data?.headSha))
     setDiffHead({ scopeKey, sha: detail.data?.headSha ?? null });
+
   const staleDiff = Boolean(
     !commit && diffHead.sha && detail.data?.headSha && diffHead.sha !== detail.data.headSha,
   );
+
   const canCommentOnDiff =
     permissions.canInlineComment &&
     !commit &&
@@ -1085,9 +1165,11 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     !result.isPending &&
     !result.withheldRefetching &&
     !result.error;
+
   const activity = useEnvironmentQuery(composerPullRequests.activity(requestTarget(route.params)));
   const baseData = useMemo(() => getCachedNativeReviewDiffData({ parsedDiff: parsed }), [parsed]);
   const highlightFiles = usePullRequestDiffHighlightFiles(route.params, parsed, baseData.files);
+
   const data = useMemo(
     () =>
       annotatePullRequestDiff(
@@ -1108,43 +1190,59 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       messages,
     ],
   );
-  const viewedIds = data.files
-    .filter((file) => (commit ? commitViewedPaths.has(file.path) : viewed.isViewed(file.path)))
-    .map((file) => file.id);
+
+  const viewedIds = data.files.flatMap((file) =>
+    (commit ? commitViewedPaths.has(file.path) : viewed.isViewed(file.path)) ? [file.id] : [],
+  );
+
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
   const selectedRow = data.rows.find((row) => row.id === selectedRowId);
   const selectedFile = data.files.find((file) => file.id === selectedRow?.fileId);
+
   const { draftId: replacingDraftId, resetOnReload } = reviewDraftReplacement(
     reviewDraft.draft,
     reviewDraft.ready ? diffHead.sha : null,
     route.params.replacingDraftId,
   );
+
   const commentOnLine = (rowId = selectedRowId) => {
     const row = data.rows.find((row) => row.id === rowId);
     const file = data.files.find((file) => file.id === row?.fileId);
+
     if (!row || !file || !diffHead.sha || !canCommentOnDiff) return;
     const position = reviewPosition(row);
+
     if (!position) return;
+
     const oldPath =
       parsed.kind === "files"
         ? parsed.files.find((entry) => entry.id === file.id)?.previousPath
         : null;
-    navigation.navigate("PullRequestInlineComment", {
-      ...route.params,
-      ...(replacingDraftId ? { draftId: replacingDraftId } : {}),
-      path: file.path,
-      ...(oldPath ? { oldPath } : {}),
-      position,
-      headSha: diffHead.sha,
-      code: row.content ?? "",
-    });
+
+    const commentParams: Types.Mutable<ReactNavigation.RootParamList["PullRequestInlineComment"]> =
+      {
+        ...route.params,
+        path: file.path,
+        position,
+        headSha: diffHead.sha,
+        code: row.content ?? "",
+      };
+
+    if (replacingDraftId) commentParams.draftId = replacingDraftId;
+
+    if (oldPath) commentParams.oldPath = oldPath;
+
+    navigation.navigate("PullRequestInlineComment", commentParams);
   };
+
   const [pickedPath, setJumpPath] = useState<string | null>(null);
   const jumpPath = pickedPath ?? linkPath ?? route.params.path;
+
   const requestedFile =
     result.parsed.kind === "files"
       ? result.parsed.files.find((file) => file.path === jumpPath)
       : undefined;
+
   const targetFile =
     data.files.find((file) => file.path === jumpPath) ??
     (linkAnchor?.kind === "diff" && !linkPath
@@ -1152,7 +1250,9 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       : !jumpPath || requestedFile
         ? data.files[0]
         : undefined);
+
   const linkRange = pickedPath === null && linkAnchor?.kind === "diff" ? linkAnchor.range : null;
+
   const range =
     linkRange &&
     resolvePullRequestAnchorRange(linkRange, (line) =>
@@ -1161,6 +1261,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
           row.fileId === targetFile?.id && row.change === "delete" && row.oldLineNumber === line,
       ),
     );
+
   const focus =
     route.params.focus ??
     (range
@@ -1171,41 +1272,54 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
           endSide: range.endSide === "left" ? ("old" as const) : ("new" as const),
         }
       : undefined);
+
   const focusedRows = guideFocusedRows(data.rows, targetFile?.id, focus);
+
   const focusIndex = focusedRows.length
     ? data.rows.findIndex((row) => row.id === focusedRows[0]?.id)
     : -1;
+
   const [foldChoices, setFoldChoices] = useState<FileDiffFoldChoices>(() => new Map());
   const [foldScope, setFoldScope] = useState(`${scopeKey}:${commit ?? "all"}`);
   const [revealedFileId, setRevealedFileId] = useState<string | null>(null);
+
   if (foldScope !== `${scopeKey}:${commit ?? "all"}`) {
     setFoldScope(`${scopeKey}:${commit ?? "all"}`);
     setFoldChoices(new Map());
     setRevealedFileId(null);
   }
+
   const requestedFileId =
     (jumpPath ? data.files.find((file) => file.path === jumpPath)?.id : null) ?? null;
+
   // A linked file must stay open if its Viewed response arrives after the first native draw.
   if (requestedFileId !== revealedFileId) {
     setRevealedFileId(requestedFileId);
+
     if (requestedFileId)
       setFoldChoices((current) => withFileDiffFold(current, requestedFileId, false));
   }
+
   const viewedIdSet = new Set(viewedIds);
-  const collapsedIds = data.files
-    .filter((file) => isFileDiffCollapsed(file.id, null, foldChoices, viewedIdSet.has(file.id)))
-    .map((file) => file.id);
+
+  const collapsedIds = data.files.flatMap((file) =>
+    isFileDiffCollapsed(file.id, null, foldChoices, viewedIdSet.has(file.id)) ? [file.id] : [],
+  );
+
   const [visibleFileId, setVisibleFileId] = useState<string | null>(null);
   const nativeView = useRef<NativeReviewDiffViewHandle>(null);
   // The filter the current jump was made under. Hiding or showing test files replaces the rows,
   // so a jump made under the other filter has to run again. Native applies the entry
   // destination before its first viewport, so the first one counts as made.
   const jumpedUnder = useRef<boolean | null>(targetFile ? filter.hideTestFiles : null);
+
   const hasTestFiles =
     result.parsed.kind === "files" &&
     result.parsed.files.some((file) => isTestChangedFile(file.path));
+
   const jumpStarted = () =>
     jumpedUnder.current !== null && (!hasTestFiles || jumpedUnder.current === filter.hideTestFiles);
+
   const scrollToFile = (fileId: string) => {
     if (!nativeView.current) return;
     jumpedUnder.current = filter.hideTestFiles;
@@ -1213,22 +1327,27 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       jumpedUnder.current = null;
     });
   };
+
   const routeKey = useRoute().key;
+
   const jumpToFile = useEffectEvent((path: string) => {
     setJumpPath(path);
     setSelectedRowId(null);
     jumpedUnder.current = null;
     const file = data.files.find((entry) => entry.path === path);
+
     if (!file) return;
     setFoldChoices((current) => withFileDiffFold(current, file.id, false));
     scrollToFile(file.id);
   });
+
   // Subscribed for the whole screen, so a pick made while the diff is still loading is kept for
   // the first draw.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to pull request file jump requests for the screen's lifetime
   useEffect(() => subscribePullRequestFileJump(routeKey, (path) => jumpToFile(path)), [routeKey]);
   const { nativeReviewDiffStyle } = useAppearanceCodeSurface();
   const { themeAppearance, appearance, setCodeWordBreak } = useAppearancePreferences();
+
   const bridge = useNativeReviewDiffBridge({
     threadKey: null,
     sectionId: `pull-request:${route.params.repository}:${route.params.number}:${commit ?? "all"}`,
@@ -1239,6 +1358,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     selectedRowIds: selectedRowId ? [selectedRowId] : focusedRows.map((row) => row.id),
     canHighlight: true,
   });
+
   const [NativeDiffView] = useState(() => resolveNativeReviewDiffView());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests the next page of the paged diff query until the jump target file has loaded
   useEffect(() => {
@@ -1246,8 +1366,10 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   }, [targetFile, loadMore]);
   const lastFileRowIndex = data.rows.findLastIndex((row) => row.kind === "file");
   const lastFileId = data.rows[lastFileRowIndex]?.fileId;
+
   const lastShownRowIndex =
     lastFileId && collapsedIds.includes(lastFileId) ? lastFileRowIndex : data.rows.length - 1;
+
   const onDebug: NonNullable<NativeReviewDiffViewProps["onDebug"]> = (event) =>
     handlePullRequestDiffDebugEvent(event, {
       rowCount: data.rows.length,
@@ -1263,28 +1385,36 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       onDebug: bridge.onDebug,
       loadMore,
     });
+
   const onToggleFile: NonNullable<NativeReviewDiffViewProps["onToggleFile"]> = (event) => {
     const id = event.nativeEvent.fileId;
+
     if (!id) return;
     setFoldChoices((current) =>
       withFileDiffFold(current, id, !isFileDiffCollapsed(id, null, current, viewedIdSet.has(id))),
     );
   };
+
   const visibleFile = data.files.find((file) => file.id === visibleFileId) ?? targetFile;
+
   const toggleTestFiles = () => {
     setJumpPath(visibleFile?.path ?? route.params.path);
     setSelectedRowId(null);
     filter.toggle();
   };
+
   const title = commit ? gt("Commit changes") : gt("Changes");
+
   const reportedFileCount = filter.hideTestFiles
     ? undefined
     : commit
       ? activity.data?.commits.find((entry) => entry.oid === commit)?.changedFiles
       : detail.data?.changedFiles;
+
   const seekingFile = !targetFile && result.nextCursor !== null;
   const loadingDiff = (result.isPending && !data.rows.length) || (seekingFile && !result.error);
   const verticalControls = usePullRequestVerticalControls();
+
   const diffMenu: AppBarMenu = {
     title: gt("Diff options"),
     icon: "ellipsis",
@@ -1354,6 +1484,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
         : []),
     ],
   };
+
   return (
     <View className="flex-1 android:bg-header ios:bg-screen">
       <AppBar
@@ -1431,36 +1562,45 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
                 onPressLine={(event) => {
                   const rowId = event.nativeEvent.rowId ?? null;
                   setSelectedRowId(rowId);
+
                   if (event.nativeEvent.gesture !== "longPress") commentOnLine(rowId);
                 }}
                 onToggleViewedFile={(event) => {
                   const file = data.files.find((file) => file.id === event.nativeEvent.fileId);
+
                   if (!file || (!commit && !viewed.canToggle)) return;
                   setFoldChoices((current) => withFileDiffFold(current, file.id, undefined));
+
                   if (commit)
                     setCommitViewedPaths((current) => {
                       const next = new Set(current);
+
                       if (next.has(file.path)) next.delete(file.path);
                       else next.add(file.path);
+
                       return next;
                     });
                   else void viewed.toggle(file.path);
                 }}
                 onPressNotice={(event) => {
                   const file = data.files.find((file) => file.id === event.nativeEvent.fileId);
+
                   if (file) result.loadWithheldFile(file.path);
                 }}
                 onToggleComment={(event) => {
                   const id = event.nativeEvent.commentId;
+
                   if (id?.startsWith("discussion:"))
                     navigation.navigate("PullRequestDiscussion", {
                       ...route.params,
                       discussionId: id.slice("discussion:".length),
                     });
+
                   if (id?.startsWith("draft:")) {
                     const draft = reviewDraft.draft.comments.find(
                       (draft) => draft.id === id.slice("draft:".length),
                     );
+
                     if (draft)
                       navigation.navigate("PullRequestInlineComment", {
                         ...route.params,

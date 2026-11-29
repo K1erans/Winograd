@@ -29,6 +29,7 @@ import {
   parseWslRuntimeRoot,
   windowsToWslPathImpl,
 } from "./DesktopWslEnvironment.ts";
+import { Predicate } from "effect";
 
 // The install script only fails the way this file cares about when a real shell
 // runs it, so find one that has the tools it needs: bash directly on Linux, and
@@ -38,18 +39,23 @@ const REQUIRED_SHELL_TOOLS = ["flock", "sha256sum", "tar", "mktemp"] as const;
 
 const posixShellRunner = (() => {
   const candidates = [
+    // SAFETY: the code under test only touches the ReadonlyArray<string> members this fake provides.
     { file: "bash", args: [] as ReadonlyArray<string> },
+    // SAFETY: the code under test only touches the ReadonlyArray<string> members this fake provides.
     { file: "wsl.exe", args: ["-e", "bash"] as ReadonlyArray<string> },
   ];
+
   const probe = [
     "[ -d /proc/1 ] || exit 1",
     ...REQUIRED_SHELL_TOOLS.map((tool) => `command -v ${tool} >/dev/null || exit 1`),
   ].join("\n");
+
   return (
     candidates.find((candidate) => {
       const result = NodeChildProcess.spawnSync(candidate.file, [...candidate.args, "-c", probe], {
         encoding: "utf8",
       });
+
       return result.status === 0;
     }) ?? null
   );
@@ -57,12 +63,14 @@ const posixShellRunner = (() => {
 
 const runShell = (script: string) => {
   if (posixShellRunner === null) throw new Error("no POSIX shell runner available");
+
   // Pass the script on stdin, as production does, to avoid matching its own /proc scan.
   const result = NodeChildProcess.spawnSync(
     posixShellRunner.file,
     [...posixShellRunner.args, "-s"],
     { input: script, encoding: "utf8" },
   );
+
   return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 };
 
@@ -86,7 +94,9 @@ const holdInstallLock = (lock: string) =>
 
 const readField = (stdout: string, field: string) => {
   const line = stdout.split("\n").find((candidate) => candidate.startsWith(`${field}:`));
+
   if (line === undefined) throw new Error(`missing ${field} in fixture output: ${stdout}`);
+
   return line.slice(field.length + 1).trim();
 };
 
@@ -130,6 +140,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         `printf 'archiveSha:%s\\n' "$(sha256sum "$work/wsl-runtime.tar.gz" | cut -d ' ' -f 1)"`,
       ].join("\n"),
     );
+
     expect(result.status, result.stderr).toBe(0);
 
     const work = readField(result.stdout, "work");
@@ -137,6 +148,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     const archivePath = `${work}/wsl-runtime.tar.gz`;
     const archiveSha = readField(result.stdout, "archiveSha");
     const runtimeId = `sha256-${archiveSha}`;
+
     // WSL does not inherit HOME; embed the fixture's override in the script.
     const installScript = (archive = archivePath, sha = archiveSha, t3Home: string | null = null) =>
       [
@@ -144,6 +156,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         "export HOME",
         buildWslRuntimeInstallScript(archive, runtimeId, sha, t3Home),
       ].join("\n");
+
     return {
       work,
       archivePath,
@@ -180,6 +193,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     const fixture = createFixture();
     expect(fixture.install().status).toBe(0);
     const nodeBin = `${fixture.work}/home/.nvm/versions/node/v24.15.0/bin`;
+
     const setup = runShell(
       [
         "set -eu",
@@ -188,6 +202,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         `chmod +x ${sh(`${nodeBin}/node`)}`,
       ].join("\n"),
     );
+
     expect(setup.status, setup.stderr).toBe(0);
 
     const probe = probeFixture(fixture);
@@ -214,6 +229,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         buildWslRuntimeProbeScript(),
       ].join("\n"),
     );
+
     expect(probe.status, probe.stderr).toBe(0);
     expect(parseT3Home(probe.stdout)).toBe(t3Home);
   });
@@ -221,6 +237,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
   it("keeps the inherited PATH when bash is unavailable", () => {
     const fixture = createFixture();
     expect(fixture.install().status).toBe(0);
+
     const probe = runShell(
       [
         "bash() { return 127; }",
@@ -273,6 +290,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     const fixture = createFixture();
     expect(fixture.install().status).toBe(0);
     const brokenEntry = "#!/bin/sh\nexit 42\n";
+
     const corrupt = runShell(
       [
         "set -eu",
@@ -281,6 +299,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         `sha256sum ${sh(fixture.serverEntry)} | cut -d ' ' -f 1 > ${sh(`${fixture.runtimeRoot}/.t3code-wsl-runtime-ready`)}`,
       ].join("\n"),
     );
+
     expect(corrupt.status, corrupt.stderr).toBe(0);
     expect(runShell(`${sh(fixture.serverEntry)} --version`).status).toBe(42);
 
@@ -305,6 +324,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
 
   it("extracts once when two installs race for the same cache", () => {
     const fixture = createFixture();
+
     const raced = runShell(
       [
         "set -eu",
@@ -344,6 +364,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
 
   it("leaves no half-built cache when extraction fails", () => {
     const fixture = createFixture();
+
     const truncated = runShell(
       [
         "set -eu",
@@ -353,6 +374,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         `printf 'sha:%s\\n' "$(sha256sum "$work/truncated.tar.gz" | cut -d ' ' -f 1)"`,
       ].join("\n"),
     );
+
     expect(truncated.status, truncated.stderr).toBe(0);
 
     const failed = fixture.install(
@@ -362,9 +384,11 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
 
     expect(failed.status).not.toBe(0);
     expect(parseWslRuntimeRoot(failed.stdout)).toBeNull();
+
     const leftovers = runShell(
       `set -eu\nfind ${sh(fixture.runtimeParent)} -mindepth 1 -maxdepth 1 -type d`,
     );
+
     expect(leftovers.stdout.trim()).toBe("");
   });
 
@@ -376,15 +400,18 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(refused.status).not.toBe(0);
     expect(refused.stderr).toContain("does not match its recorded SHA-256");
     expect(parseWslRuntimeRoot(refused.stdout)).toBeNull();
+
     const leftovers = runShell(
       `set -eu\nfind ${sh(fixture.runtimeParent)} -mindepth 1 -maxdepth 1 -type d`,
     );
+
     expect(leftovers.stdout.trim()).toBe("");
   });
 
   it("leases a warm cache across the prepare-to-spawn handoff", () => {
     const fixture = createFixture();
     expect(fixture.install().status).toBe(0);
+
     const selected = runShell(
       [
         "set -eu",
@@ -419,11 +446,14 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
             if (!ChildProcess.isStandardCommand(command) || command.command !== "wsl.exe") {
               return local.spawn(command);
             }
+
             const args = command.args.map((word) =>
               Redacted.isRedacted(word) ? Redacted.value(word) : word,
             );
+
             while (args.length > 0) {
               const flag = args[0];
+
               if (flag === "-d" || flag === "--distribution" || flag === "--cd") {
                 args.splice(0, 2);
               } else if (flag === "--" || flag === "--exec" || flag === "-e") {
@@ -433,6 +463,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
                 break;
               }
             }
+
             const [file = "sh", ...rest] =
               args[0] === "wslpath"
                 ? [
@@ -443,6 +474,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
                     args.at(-1) ?? "",
                   ]
                 : args;
+
             return local.spawn(
               ChildProcess.make(file, rest, {
                 ...command.options,
@@ -465,6 +497,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
               Effect.map(
                 Path.Path,
                 (path) =>
+                  // SAFETY: the code under test only uses the DesktopEnvironment members this fake implements.
                   ({ platform: "win32", path }) as DesktopEnvironment.DesktopEnvironment["Service"],
               ),
             ),
@@ -475,6 +508,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
 
     it.live("installs the runtime when wslpath cannot translate the archive's Windows path", () => {
       const fixture = createFixture();
+
       return Effect.gen(function* () {
         const wsl = yield* DesktopWslEnvironment;
         // The archive's Windows path; with no drives mounted, wslpath cannot map it into the distro.
@@ -569,7 +603,7 @@ const registrySpawner = (keys: ReadonlyArray<string>) =>
         all: Stream.empty,
         exitCode: Effect.succeed(
           ChildProcessSpawner.ExitCode(
-            command._tag === "StandardCommand" &&
+            Predicate.isTagged(command, "StandardCommand") &&
               command.command === "reg.exe" &&
               [SERVICES_ROOT, ...keys].some((key) => command.args.includes(key))
               ? 0
@@ -614,6 +648,7 @@ describe("makeIsAvailable", () => {
       const denied = new TextEncoder().encode(
         "ERROR: Registry editing has been disabled by your administrator.\r\n",
       );
+
       const blockedRegistry = ChildProcessSpawner.make(() =>
         Effect.succeed(
           ChildProcessSpawner.makeHandle({
@@ -631,6 +666,7 @@ describe("makeIsAvailable", () => {
           }),
         ),
       );
+
       const available = yield* makeIsAvailable("win32", "/windows").pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -641,6 +677,7 @@ describe("makeIsAvailable", () => {
         ),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, blockedRegistry),
       );
+
       assert.isTrue(available);
     }),
   );
@@ -661,8 +698,10 @@ describe("windowsToWslPathImpl", () => {
     Effect.gen(function* () {
       const spawned: Array<ChildProcess.Command> = [];
       const stdout = Stream.make(new TextEncoder().encode("/mnt/c/a$b & c;(d)\n"));
+
       const spawner = ChildProcessSpawner.make((command) => {
         spawned.push(command);
+
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),

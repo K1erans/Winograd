@@ -23,6 +23,7 @@ import { environmentThreadShells, threadEnvironment } from "../../state/threads"
 import { useAtomCommand } from "../../state/use-atom-command";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { Predicate } from "effect";
 
 export type SideChatMessage = Pick<
   StartThreadTurnInput["message"],
@@ -57,6 +58,7 @@ export function useStartSideChat() {
     settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
   ): Promise<boolean> => {
     const targetThreadId = ThreadId.make(uuidv4());
+
     const fork = await forkSideChat({
       environmentId: source.environmentId,
       input: {
@@ -66,31 +68,41 @@ export function useStartSideChat() {
         creationSource: "mobile",
       },
     });
-    if (fork._tag === "Failure") {
+
+    if (Predicate.isTagged(fork, "Failure")) {
       alertFailure(fork, gt("Could not start a side chat."));
+
       return false;
     }
+
     // Drops the empty side chat a failed start leaves behind; one that got its message stays.
     const discard = () =>
       void deleteThread({
         environmentId: source.environmentId,
         input: { threadId: targetThreadId, onlyIfUnused: true },
       });
+
     const targetRef = scopeThreadRef(source.environmentId, targetThreadId);
+
     if (!(await waitForThreadShell(targetRef))) {
       Dialog.alert(
         gt("Side chat not started"),
         gt("The side chat was created, but it did not reach this device."),
       );
       discard();
+
       return false;
     }
+
     const sideChat = appAtomRegistry.get(environmentThreadShells.threadShellAtom(targetRef));
+
     if (sideChat === null) {
       Dialog.alert(gt("Side chat not started"), gt("The side chat is no longer available."));
       discard();
+
       return false;
     }
+
     if (settings.runtimeMode !== sideChat.runtimeMode) {
       const mode = await setRuntimeMode({
         environmentId: source.environmentId,
@@ -100,13 +112,17 @@ export function useStartSideChat() {
           createdAt: new Date().toISOString(),
         },
       });
-      if (mode._tag === "Failure") {
+
+      if (Predicate.isTagged(mode, "Failure")) {
         alertFailure(mode, gt("Could not set the side chat's permission mode."));
         discard();
+
         return false;
       }
     }
+
     const { titleSeed, ...content } = message;
+
     const turn = await startTurn({
       environmentId: source.environmentId,
       input: {
@@ -119,12 +135,16 @@ export function useStartSideChat() {
         createdAt: new Date().toISOString(),
       },
     });
-    if (turn._tag === "Failure") {
+
+    if (Predicate.isTagged(turn, "Failure")) {
       alertFailure(turn, gt("Could not send the side chat message."));
       discard();
+
       return false;
     }
+
     openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
+
     return true;
   };
 }

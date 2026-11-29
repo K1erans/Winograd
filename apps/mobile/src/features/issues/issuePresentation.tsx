@@ -20,13 +20,16 @@ import { issueTarget, type IssueParams } from "./issueParams";
 
 // Open and completed wear the pull request colors for open and merged; closed any other way
 // than completed is grey, because work that stopped must not look like work that finished.
-export function issueStatus(state: IssueState): {
+export interface IssueStatusPresentation {
   readonly label: string;
   readonly icon: AppSymbolName;
   readonly tint: string;
   readonly text: string;
-} {
+}
+
+export function issueStatus(state: IssueState): IssueStatusPresentation {
   const label = state.name;
+
   if (state.category === "open")
     return {
       label,
@@ -34,6 +37,7 @@ export function issueStatus(state: IssueState): {
       tint: "accent-adaptive-emerald-600-400",
       text: "text-adaptive-emerald-600-400",
     };
+
   if (state.closeReason !== undefined && state.closeReason !== "completed")
     return {
       label,
@@ -41,6 +45,7 @@ export function issueStatus(state: IssueState): {
       tint: "accent-icon-muted",
       text: "text-foreground-muted",
     };
+
   return {
     label,
     icon: "checkmark.circle",
@@ -53,11 +58,14 @@ export function issueStatus(state: IssueState): {
 export function useIssueAccess(params: IssueParams, detail: IssueDetail | null | undefined) {
   const messages = useMessages();
   const connected = usePullRequestConnected(params.environmentId);
+
   const canWrite = useAtomValue(
     issueEnvironment.update.permissionAtom(issueTarget(params).environmentId),
   );
+
   if (!detail) return null;
   const access = issueWriteAccess(detail, connected && canWrite, messages);
+
   return {
     ...access,
     blocked: connected
@@ -73,13 +81,16 @@ export function issueCommandError(
   resolve: MessageResolver = m,
 ) {
   if (!AsyncResult.isFailure(result)) return null;
+
   if (isAtomCommandInterrupted(result)) return resolve(ENVIRONMENT_REQUEST_INTERRUPTED);
   const cause = squashAtomCommandFailure(result);
+
   return cause instanceof Error ? cause.message : resolve(msg("The tracker refused it."));
 }
 
 export function IssueLabelPill({ label }: { readonly label: IssueLabel }) {
   const color = pullRequestLabelColor(label.color);
+
   return (
     <View
       className="max-w-full flex-row items-center gap-1.5 rounded-2xl bg-grouped-card px-3 py-1"

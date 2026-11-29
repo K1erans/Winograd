@@ -17,27 +17,34 @@ it("Esc in the license search closes it without closing Settings", async () => {
     sourceUrl: null,
     version: "19.0.0",
   };
+
   const realFetch = globalThis.fetch.bind(globalThis);
+
   using _fetch = stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
     (input instanceof Request ? input.url : String(input)).endsWith("/third-party-licenses.json")
       ? Promise.resolve(Response.json({ schemaVersion: 1, entries: [entry] }))
       : realFetch(input, init),
   );
+
   await using _screen = await render(
     <AppRouteModal label="Settings">
       <OpenSourceLicensesPanel />
     </AppRouteModal>,
     { router: "/settings/open-source-licenses" },
   );
+
   const settings = page.getByRole("dialog", { name: "Settings" });
   const search = page.getByRole("searchbox", { name: "Search open-source licenses" });
+
   const openSearch = async () => {
     const button = page.getByRole("button", { name: "Search open-source licenses" });
     await expect.element(button).toBeVisible();
+    // SAFETY: getByRole("button") resolves to an HTML button element.
     (button.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
     await expect.element(search).toHaveFocus();
   };
+
   await openSearch();
   await search.fill("react");
 

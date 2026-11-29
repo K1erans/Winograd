@@ -10,6 +10,7 @@ import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { type TimelineWorkEntry, type TimelineRow } from "./timelineRowContext";
 import { type WorkEntryIconName } from "./TimelineToolActivityIcon";
+import { Predicate } from "effect";
 
 export function toolGroupSummaryIconName(
   kind: Extract<TimelineRow, { kind: "work-toggle" }>["summaryKind"],
@@ -54,28 +55,33 @@ export function toolGroupSummaryIconName(
   }
 }
 
-export function workToneIcon(tone: TimelineWorkEntry["tone"]): {
+interface WorkToneIcon {
   iconName: WorkEntryIconName;
   className: string;
-} {
+}
+
+export function workToneIcon(tone: TimelineWorkEntry["tone"]): WorkToneIcon {
   if (tone === "error") {
     return {
       iconName: "circle-alert",
       className: "text-foreground/92",
     };
   }
+
   if (tone === "thinking") {
     return {
       iconName: "brain",
       className: "text-icon-muted",
     };
   }
+
   if (tone === "info") {
     return {
       iconName: "check",
       className: "text-muted-foreground",
     };
   }
+
   return {
     iconName: "zap",
     className: "text-foreground/92",
@@ -86,9 +92,11 @@ export function workEntryRawCommand(
   workEntry: Pick<TimelineWorkEntry, "command" | "rawCommand">,
 ): string | null {
   const rawCommand = workEntry.rawCommand?.trim();
+
   if (!rawCommand || !workEntry.command) {
     return null;
   }
+
   return rawCommand === workEntry.command.trim() ? null : rawCommand;
 }
 
@@ -101,43 +109,52 @@ export function buildToolCallExpandedBody(
 ): string | null {
   const blocks: string[] = [];
   const seen = new Set<string>([visibleLabel.trim()]);
+
   const addBlock = (value: string | null | undefined) => {
     const text = value?.trim();
+
     if (!text || seen.has(text)) return;
     seen.add(text);
     blocks.push(text);
   };
+
   if (workEntry.itemType === "dynamic_tool" && workEntry.toolData !== undefined) {
     const input =
       workEntry.structuredPayload?.type === "dynamic_tool"
         ? workEntry.structuredPayload.input
-        : workEntry.toolData !== null &&
-            typeof workEntry.toolData === "object" &&
-            "input" in workEntry.toolData
+        : Predicate.isObjectOrArray(workEntry.toolData) && "input" in workEntry.toolData
           ? workEntry.toolData.input
           : undefined;
+
     if (input !== undefined) {
       addBlock(resolve(msg("Tool input\n{input}", { input: JSON.stringify(input, null, 2) })));
     }
   }
+
   const command = workEntry.command?.trim();
   const raw = workEntryRawCommand(workEntry);
+
   if (command === visibleLabel.trim()) {
     seen.add(command);
   } else {
     addBlock(raw ?? command);
   }
+
   const detail = workEntry.detail?.trim();
+
   if (detail !== viewedImagePath?.trim()) {
     addBlock(detail);
   }
+
   const viewedImagePaths = new Set(
     viewedImagePath
       ? [viewedImagePath.trim(), formatWorkspaceRelativePath(viewedImagePath, workspaceRoot)]
       : [],
   );
+
   const changedFiles = (workEntry.changedFiles ?? []).flatMap((filePath) => {
     const formattedPath = formatWorkspaceRelativePath(filePath, workspaceRoot);
+
     return viewedImagePaths.has(filePath) ||
       viewedImagePaths.has(formattedPath) ||
       filePath.trim() === detail ||
@@ -145,9 +162,11 @@ export function buildToolCallExpandedBody(
       ? []
       : [formattedPath];
   });
+
   if (changedFiles.length > 0) {
     addBlock([...new Set(changedFiles)].join("\n"));
   }
+
   return blocks.length > 0 ? blocks.join("\n\n") : null;
 }
 
@@ -155,6 +174,7 @@ export function workEntryIconName(workEntry: TimelineWorkEntry): WorkEntryIconNa
   if (workEntry.structuredPayload?.type === "notification") {
     if (workEntry.structuredPayload.outcome === "failed") return "circle-alert";
     const source = workEntry.structuredPayload.source;
+
     switch (source.kind) {
       case "subagent":
       case "delegated_task":
@@ -169,28 +189,36 @@ export function workEntryIconName(workEntry: TimelineWorkEntry): WorkEntryIconNa
         return "t3-code";
       default:
         source satisfies never;
+
         return "zap";
     }
   }
+
   if (workEntry.itemType === "system_notice") {
     return workEntry.structuredPayload?.type === "system_notice" &&
       workEntry.structuredPayload.level === "info"
       ? "zap"
       : "circle-alert";
   }
+
   if (workEntry.itemType === "user_input_request" || workEntry.itemType === "approval_request") {
     return "message-circle";
   }
+
   if (workEntry.itemType === "todo_list") return "list-todo";
+
   if (workEntry.toolSurface) return workEntry.toolSurface;
+
   if (
     workEntry.structuredPayload?.type === "dynamic_tool" &&
     isJavaScriptReplTool(workEntry.structuredPayload.toolName)
   )
     return "code";
   const toolPresentation = resolveWorkEntryToolPresentation(workEntry, undefined, m);
+
   if (toolPresentation) return toolPresentation.icon;
   const action = toolGroupAction(workEntry);
+
   if (action !== "other") return toolGroupSummaryIconName(action);
 
   switch (workEntry.itemType) {
@@ -223,9 +251,11 @@ const thoughtPreviews = new Map<string, MarkdownExtensions>();
 /** Compact reasoning keeps formulas while flattening other Markdown into label text. */
 export function thoughtPreviewMarkdown(fallback: string): MarkdownExtensions {
   let extensions = thoughtPreviews.get(fallback);
+
   if (!extensions) {
     extensions = { preview: { fallback, maxLength: THOUGHT_PREVIEW_MAX_LENGTH } };
     thoughtPreviews.set(fallback, extensions);
   }
+
   return extensions;
 }

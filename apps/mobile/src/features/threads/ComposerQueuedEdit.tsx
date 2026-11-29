@@ -1,3 +1,4 @@
+import { attachmentResource } from "./assetResources";
 import { Button } from "../../components/ui/Button";
 import type { ChatAttachment, EnvironmentId } from "@t3tools/contracts";
 import { Image } from "expo-image";
@@ -14,6 +15,7 @@ export function ComposerQueuedEditBanner(props: {
   readonly onCancel: () => void;
 }) {
   const gt = useGT();
+
   return (
     <View className="flex-row items-center gap-2 px-4 pb-2">
       <SymbolView name="pencil" size={12} tintColorClassName="accent-foreground-muted" />
@@ -38,6 +40,7 @@ export function ComposerQueuedEditAttachments(props: {
   readonly onRemove: (attachmentId: string) => void;
 }) {
   if (props.attachments.length === 0) return null;
+
   return (
     <ScrollView
       horizontal
@@ -68,13 +71,14 @@ function QueuedEditAttachmentChip(props: {
   const gt = useGT();
   const { attachment } = props;
   const isImage = attachment.mimeType.startsWith("image/");
-  const resource = {
-    _tag: "attachment",
+
+  const resource = attachmentResource({
     attachmentId: attachment.id,
     fileName: attachment.name,
     mimeType: attachment.mimeType,
     disposition: "inline",
-  } as const;
+  });
+
   const url = useAssetUrl(props.environmentId, isImage ? resource : null);
 
   return (

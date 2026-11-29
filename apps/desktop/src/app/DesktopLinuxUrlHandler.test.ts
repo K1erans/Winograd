@@ -20,6 +20,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopAssets from "./DesktopAssets.ts";
 import * as DesktopLinuxUrlHandler from "./DesktopLinuxUrlHandler.ts";
+import { partialFake } from "../testing/partialFake.ts";
 
 interface RecordedRegistration {
   readonly directories: string[];
@@ -31,19 +32,24 @@ interface RecordedRegistration {
 
 const ICON_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 
-const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {}) =>
-  DesktopEnvironment.DesktopEnvironment.of({
-    platform: "linux",
-    isPackaged: true,
-    isDevelopment: false,
-    displayName: "Winograd (Alpha)",
-    linuxDesktopEntryName: "com.t3tools.T3Code.desktop",
-    linuxApplicationsDir: "/home/alice/.local/share/applications",
-    desktopLauncherPath: Option.none(),
-    appImagePath: Option.some("/home/alice/Applications/T3-Code.AppImage"),
-    path,
-    ...overrides,
-  } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
+const makeEnvironment = (
+  path: Path.Path,
+  overrides: Partial<DesktopEnvironment.DesktopEnvironment["Service"]> = {},
+) =>
+  DesktopEnvironment.DesktopEnvironment.of(
+    partialFake<DesktopEnvironment.DesktopEnvironment["Service"]>({
+      platform: "linux",
+      isPackaged: true,
+      isDevelopment: false,
+      displayName: "Winograd (Alpha)",
+      linuxDesktopEntryName: "com.t3tools.T3Code.desktop",
+      linuxApplicationsDir: "/home/alice/.local/share/applications",
+      desktopLauncherPath: Option.none(),
+      appImagePath: Option.some("/home/alice/Applications/T3-Code.AppImage"),
+      path,
+      ...overrides,
+    }),
+  );
 
 const mockProcess = (exitCode: number, stalled = false) =>
   ChildProcessSpawner.makeHandle({
@@ -63,7 +69,7 @@ const mockProcess = (exitCode: number, stalled = false) =>
 const layerHandler = (
   recorded: RecordedRegistration,
   input: {
-    readonly environment?: Record<string, unknown>;
+    readonly environment?: Partial<DesktopEnvironment.DesktopEnvironment["Service"]>;
     readonly processSpawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     readonly updateDesktopDatabaseExitCode?: number;
     readonly updateDesktopDatabaseStalled?: boolean;
@@ -131,29 +137,36 @@ const layerHandler = (
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) => {
             if (input.processSpawner) return input.processSpawner.spawn(command);
-            const childProcess = command as unknown as {
+
+            // SAFETY: the code under test only spawns standard commands with plain string arguments.
+            const childProcess = command as {
               readonly command: string;
               readonly args: ReadonlyArray<string>;
             };
+
             if (childProcess.command === "update-desktop-database") {
               assert.isTrue(
                 recorded.files.length > 0 || input.existingEntry !== undefined,
                 "the desktop entry must exist before refreshing the MIME cache",
               );
             }
+
             recorded.commands.push({
               command: childProcess.command,
               args: childProcess.args,
             });
+
             const exitCode =
               childProcess.command === "update-desktop-database"
                 ? (input.updateDesktopDatabaseExitCode ?? 0)
                 : (input.xdgMimeExitCode ?? 0);
+
             const handle = mockProcess(
               exitCode,
               childProcess.command === "update-desktop-database" &&
                 input.updateDesktopDatabaseStalled === true,
             );
+
             return childProcess.command === "update-desktop-database" &&
               input.updateDesktopDatabaseStarted
               ? Deferred.succeed(input.updateDesktopDatabaseStarted, undefined).pipe(
@@ -218,11 +231,13 @@ describe("DesktopLinuxUrlHandler", () => {
   ])("finds the launch path an update from $from to $to removed", ({ from, to, restored }) => {
     for (const dir of ["/home/alice/Applications", '/home/al ice/My "100%" $Apps\\x']) {
       const previous = dir + "/" + from;
+
       const previousEntry = DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
         displayName: "Winograd (Beta)",
         execTarget: previous,
         scheme: "t3code",
       });
+
       assert.equal(
         DesktopLinuxUrlHandler.replacedVersionedAppImagePath({
           previousEntry,
@@ -289,10 +304,10 @@ describe("DesktopLinuxUrlHandler", () => {
 
     return Effect.gen(function* () {
       yield* runRegister(recorded, {
-        environment: { desktopLauncherPath: Option.some("/opt/Winograd/t3code") },
+        environment: { desktopLauncherPath: Option.some("/opt/Winograd Desktop/wino") },
       });
 
-      assert.include(recorded.files[0]?.content, 'Exec="/opt/Winograd/t3code" %U');
+      assert.include(recorded.files[0]?.content, 'Exec="/opt/Winograd Desktop/wino" %U');
     });
   });
 
@@ -327,6 +342,7 @@ describe("DesktopLinuxUrlHandler", () => {
   it.effect("installs a persistent icon even when the desktop entry is already current", () => {
     const recorded = emptyRecording();
     const iconPath = "/home/alice/.local/share/icons/com.t3tools.T3Code.desktop.png";
+
     return Effect.gen(function* () {
       yield* runRegister(recorded, {
         iconSource: "/tmp/.mount_T3/resources/icon.png",
@@ -346,6 +362,7 @@ describe("DesktopLinuxUrlHandler", () => {
 
   it.effect("still registers the handler when installing its icon fails", () => {
     const recorded = emptyRecording();
+
     return Effect.gen(function* () {
       yield* runRegister(recorded, {
         iconSource: "/tmp/.mount_T3/resources/icon.png",
@@ -423,13 +440,17 @@ describe("DesktopLinuxUrlHandler", () => {
           const recorded = emptyRecording();
           const spawned = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
           const ready = yield* Deferred.make<void>();
+
           const processSpawner = ChildProcessSpawner.make((command) =>
             Effect.gen(function* () {
               if (!ChildProcess.isStandardCommand(command)) {
                 return yield* Effect.die("expected a single registration command");
               }
+
               recorded.commands.push({ command: command.command, args: command.args.map(String) });
+
               if (command.command !== stalledHelper) return mockProcess(0);
+
               const child = yield* realSpawner.spawn(
                 ChildProcess.make(
                   nodeExecutable,
@@ -442,15 +463,19 @@ describe("DesktopLinuxUrlHandler", () => {
                   { ...command.options, stdout: "pipe" },
                 ),
               );
+
               yield* Deferred.succeed(spawned, child);
               yield* Stream.runHead(child.stdout);
               yield* Deferred.succeed(ready, undefined);
+
               return child;
             }),
           );
+
           const registration = yield* runRegister(recorded, { processSpawner }).pipe(
             Effect.forkScoped,
           );
+
           const child = yield* Deferred.await(spawned);
           yield* Effect.addFinalizer(() =>
             child.isRunning.pipe(
@@ -465,11 +490,13 @@ describe("DesktopLinuxUrlHandler", () => {
           yield* Fiber.join(registration);
 
           const exit = yield* Effect.exit(child.exitCode);
+
           if (Exit.isFailure(exit)) {
             assert.include(Cause.pretty(exit.cause), "SIGKILL");
           } else {
             assert.fail(`${stalledHelper} exited with ${exit.value} instead of being force-killed`);
           }
+
           assert.deepEqual(
             recorded.commands.map(({ command }) => command),
             ["update-desktop-database", "xdg-mime"],
@@ -482,7 +509,7 @@ describe("DesktopLinuxUrlHandler", () => {
 interface ThemeIconRun {
   readonly root: string;
   readonly commands: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }>;
-  readonly iconCacheOptions?: Array<Record<string, unknown>>;
+  readonly iconCacheOptions?: Array<ChildProcess.CommandOptions>;
   readonly sourceMissing?: boolean;
   readonly iconCacheExitCode?: number;
   readonly iconCacheSpawnFails?: boolean;
@@ -538,17 +565,21 @@ const registerWithRealFileSystem = (run: ThemeIconRun) =>
             Layer.succeed(
               ChildProcessSpawner.ChildProcessSpawner,
               ChildProcessSpawner.make((command) => {
-                const childProcess = command as unknown as {
+                // SAFETY: the code under test only spawns standard commands with plain string arguments.
+                const childProcess = command as {
                   readonly command: string;
                   readonly args: ReadonlyArray<string>;
                 };
+
                 run.commands.push({ command: childProcess.command, args: childProcess.args });
+
                 if (childProcess.command !== "gtk-update-icon-cache") {
                   return Effect.succeed(mockProcess(0));
                 }
-                run.iconCacheOptions?.push(
-                  (command as unknown as { readonly options: Record<string, unknown> }).options,
-                );
+
+                if (ChildProcess.isStandardCommand(command))
+                  run.iconCacheOptions?.push(command.options);
+
                 if (run.iconCacheSpawnFails) {
                   return Effect.fail(
                     PlatformError.systemError({
@@ -559,10 +590,13 @@ const registerWithRealFileSystem = (run: ThemeIconRun) =>
                     }),
                   );
                 }
+
                 const exitCode = run.iconCacheExitCode ?? 0;
                 const handle = mockProcess(exitCode, run.iconCacheStalled === true);
+
                 const refreshed =
                   exitCode === 0 && run.onIconCacheRefresh ? run.onIconCacheRefresh : Effect.void;
+
                 return refreshed.pipe(
                   Effect.andThen(
                     run.iconCacheStarted
@@ -590,14 +624,17 @@ const themeIconFixture = (source: Uint8Array) =>
     const appsDir = path.join(hicolorDir, "256x256", "apps");
     const cachePath = path.join(hicolorDir, "icon-theme.cache");
     const pastSeconds = 1_600_000_000;
+
     const seedCache = Effect.gen(function* () {
       yield* fileSystem.makeDirectory(appsDir, { recursive: true });
       yield* fileSystem.writeFile(cachePath, new Uint8Array([0]));
       yield* fileSystem.utimes(cachePath, pastSeconds, pastSeconds);
     });
+
     const rewriteCache = fileSystem
       .writeFile(cachePath, new Uint8Array([1]))
       .pipe(Effect.orDie, Effect.provideService(FileSystem.FileSystem, fileSystem));
+
     return { root, hicolorDir, appsDir, cachePath, pastSeconds, seedCache, rewriteCache };
   });
 
@@ -618,6 +655,7 @@ it.layer(NodeServices.layer)("DesktopLinuxUrlHandler theme icons", (it) => {
         "com.t3tools.T3Code.png",
         "com.t3tools.t3code.png",
       ]);
+
       for (const name of ["com.t3tools.t3code", "com.t3tools.T3Code"]) {
         const target = path.join(fixture.appsDir, `${name}.png`);
         assert.deepEqual([...(yield* fileSystem.readFile(target))], [...icon]);
@@ -625,10 +663,12 @@ it.layer(NodeServices.layer)("DesktopLinuxUrlHandler theme icons", (it) => {
       }
 
       yield* registerWithRealFileSystem(run);
+
       for (const name of ["com.t3tools.t3code", "com.t3tools.T3Code"]) {
         const info = yield* fileSystem.stat(path.join(fixture.appsDir, `${name}.png`));
         assert.equal(Option.getOrThrow(info.mtime).getTime(), fixture.pastSeconds * 1000);
       }
+
       assert.isFalse(yield* fileSystem.exists(fixture.cachePath));
       assert.equal(iconCacheRuns(run), 0);
     }),
@@ -644,9 +684,11 @@ it.layer(NodeServices.layer)("DesktopLinuxUrlHandler theme icons", (it) => {
       const upper = path.join(fixture.appsDir, "com.t3tools.T3Code.png");
       yield* fileSystem.writeFile(lower, new Uint8Array([3, 2, 1]));
       yield* fileSystem.writeFile(upper, new Uint8Array([1, 2, 3]));
+
       for (const target of [lower, upper]) {
         yield* fileSystem.utimes(target, fixture.pastSeconds, fixture.pastSeconds);
       }
+
       const run: ThemeIconRun = {
         root: fixture.root,
         commands: [],
@@ -672,11 +714,13 @@ it.layer(NodeServices.layer)("DesktopLinuxUrlHandler theme icons", (it) => {
       const path = yield* Path.Path;
       const fixture = yield* themeIconFixture(new Uint8Array([1, 2, 3]));
       yield* fixture.seedCache;
+
       const run: ThemeIconRun = {
         root: fixture.root,
         commands: [],
         onIconCacheRefresh: fixture.rewriteCache,
       };
+
       const future = fixture.pastSeconds + 10 * 365 * 24 * 60 * 60;
       yield* fileSystem.utimes(fixture.cachePath, future, future);
 
@@ -704,6 +748,7 @@ it.layer(NodeServices.layer)("DesktopLinuxUrlHandler theme icons", (it) => {
         commands: [],
         onIconCacheRefresh: fixture.rewriteCache,
       };
+
       yield* registerWithRealFileSystem(recovering);
       yield* registerWithRealFileSystem(recovering);
       assert.equal(iconCacheRuns(recovering), 1);
@@ -721,11 +766,13 @@ it.layer(NodeServices.layer)("DesktopLinuxUrlHandler theme icons", (it) => {
       );
 
       yield* fixture.seedCache;
+
       const missingTool: ThemeIconRun = {
         root: fixture.root,
         commands: [],
         iconCacheSpawnFails: true,
       };
+
       yield* registerWithRealFileSystem(missingTool);
       assert.deepEqual(
         missingTool.commands.map(({ command }) => command),

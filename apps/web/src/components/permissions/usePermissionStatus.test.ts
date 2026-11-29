@@ -4,11 +4,13 @@ import { createPermissionPoller } from "./usePermissionStatus";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
+  let reject!: (cause: unknown) => void;
+
   const promise = new Promise<T>((res, rej) => {
     resolve = res;
     reject = rej;
   });
+
   return { promise, resolve, reject };
 }
 
@@ -56,10 +58,13 @@ describe("createPermissionPoller", () => {
 
   it("keeps the last status on failure and clears the error on the next success", async () => {
     let fail = false;
+
     const check = vi.fn(async () => {
       if (fail) throw new Error("unavailable");
+
       return { screen: true };
     });
+
     const poller = createPermissionPoller(check, { screen: false });
     const stop = poller.subscribe(() => {});
 

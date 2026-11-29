@@ -11,16 +11,38 @@ import type { ThreadActionMenuId } from "../components/threadActionMenu.logic";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
+
   const promise = new Promise<T>((complete) => {
     resolve = complete;
   });
+
   return { promise, resolve };
 }
 
-const state = vi.hoisted(() => ({
+interface LatestRunFixture {
+  readonly status: string;
+  readonly completedAt: string | null;
+}
+
+interface ActionMenuFixture {
+  granted: Set<string>;
+  effects: string[];
+  latestRun: LatestRunFixture | null;
+  completed: ReturnType<typeof deferred<void>>;
+  show: ReturnType<
+    typeof vi.fn<
+      (
+        items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
+        position: { x: number; y: number },
+      ) => Promise<ThreadActionMenuId | null>
+    >
+  >;
+}
+
+const state = vi.hoisted((): ActionMenuFixture => ({
   granted: new Set<string>(),
-  effects: [] as string[],
-  latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
+  effects: [],
+  latestRun: null,
   completed: deferred<void>(),
   show: vi.fn<
     (
@@ -36,18 +58,22 @@ function recordEffect(action: string) {
 }
 
 vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
+
 vi.mock("react", () => ({
-  useCallback: (callback: unknown) => callback,
-  useMemo: (factory: () => unknown) => factory(),
+  useCallback: <T>(callback: T) => callback,
+  useMemo: <T>(factory: () => T) => factory(),
 }));
+
 vi.mock("@tanstack/react-router", () => ({
   useRouter: () => ({ navigate: async () => recordEffect("project-settings") }),
 }));
+
 vi.mock("../state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.granted.has(environmentId),
   readEnvironmentScopeDenied: (environmentId: string) => !state.granted.has(environmentId),
 }));
+
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
@@ -63,63 +89,79 @@ vi.mock("../state/entities", () => ({
   }),
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
+
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
+
 vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
+
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async () => {
     recordEffect("metadata");
+
     return AsyncResult.success(undefined);
   },
 }));
+
 vi.mock("../localApi", () => ({
   readLocalApi: () => ({
     contextMenu: { show: state.show, close: () => {} },
     dialogs: {
       confirm: async () => {
         recordEffect("confirm");
+
         return false;
       },
     },
   }),
 }));
+
 vi.mock("@t3tools/client-runtime/state/project-grouping", () => ({
   deriveLogicalProjectKeyFromSettings: () => "project",
   derivePhysicalProjectKey: () => "project",
   selectProjectGroupingSettings: () => ({}),
 }));
+
 vi.mock("../sidebarProjectGrouping", () => ({
   buildPhysicalToLogicalProjectKeyMap: () => new Map(),
 }));
+
 vi.mock("../uiStateStore", () => ({
-  useUiStateStore: (select: (store: unknown) => unknown) =>
+  useUiStateStore: <T>(select: (store: { markThreadUnread: () => void }) => T) =>
     select({
       markThreadUnread: () => recordEffect("mark-unread"),
     }),
 }));
+
 vi.mock("../components/ui/toast", () => ({
-  stackedThreadToast: (toast: unknown) => toast,
+  stackedThreadToast: <T>(toast: T) => toast,
   toastManager: { add: () => state.completed.resolve() },
 }));
+
 vi.mock("../components/Sidebar.snooze", () => ({
   resolveSnoozePresets: () => [
     { id: "hour", label: "In 1 hour", whenLabel: "3 PM", snoozedUntil: "2099-01-01T00:00:00Z" },
   ],
   snoozeWakeDescription: () => "later",
 }));
+
 vi.mock("./useCopyToClipboard", () => ({
   useCopyToClipboard: () => ({ copyToClipboard: () => recordEffect("copy") }),
 }));
+
 vi.mock("./useHandleNewThread", () => ({
   useNewThreadHandler: () => async () => recordEffect("draft"),
 }));
-vi.mock("./useSettings", () => ({
-  useClientSettings: (select: (settings: unknown) => unknown) =>
-    select({
-      confirmThreadDelete: true,
-      confirmThreadArchive: true,
-      timestampFormat: "12-hour",
-    }),
-}));
+
+vi.mock("./useSettings", () => {
+  const settings = {
+    confirmThreadDelete: true,
+    confirmThreadArchive: true,
+    timestampFormat: "12-hour",
+  };
+
+  return { useClientSettings: <T>(select: (value: typeof settings) => T) => select(settings) };
+});
+
 vi.mock("./useThreadActions", () => ({
   canTurnThreadIntoProject: () => false,
   useThreadActions: () =>
@@ -138,6 +180,7 @@ vi.mock("./useThreadActions", () => ({
         action,
         async () => {
           recordEffect(action === "markThreadUnread" ? "mark-unread" : action);
+
           return AsyncResult.success(undefined);
         },
       ]),
@@ -150,7 +193,9 @@ const target = {
   environmentId: EnvironmentId.make("secondary"),
   threadId: ThreadId.make("thread"),
 };
+
 const position = { x: 10, y: 20 };
+
 const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => void } = {}) =>
   useThreadActionMenu({
     threadRef: target,

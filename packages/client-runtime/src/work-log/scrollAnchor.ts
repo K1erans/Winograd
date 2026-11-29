@@ -10,12 +10,15 @@ export function resolveWorkGroupScrollAnchor(state: {
   let high = state.data.length - 1;
   let index = 0;
   let rowTop = state.positionAtIndex(0);
+
   if (rowTop === undefined || !Number.isFinite(rowTop)) return undefined;
 
   while (low <= high) {
     const middle = Math.floor((low + high) / 2);
     const top = state.positionAtIndex(middle);
+
     if (top === undefined || !Number.isFinite(top)) return undefined;
+
     if (top <= scrollOffset) {
       index = middle;
       rowTop = top;

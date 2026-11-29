@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { codexAuthDeliveryUrl, readCodexAuthDelivery } from "@t3tools/shared/codexAuthHandoff";
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { receiveCodexAuthCallback, cancelCodexAuthCallback } from "./CodexAuthCallback.ts";
+import { Predicate } from "effect";
 
 // Holds every probe socket until all ports are read, so one call never returns the same port twice.
 async function freePorts(count: number) {
@@ -11,20 +12,28 @@ async function freePorts(count: number) {
   await Promise.all(
     servers.map((server) => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))),
   );
+
   const ports = servers.map((server) => {
     const address = server.address();
-    if (!address || typeof address === "string") throw new Error("address");
+
+    if (!address || Predicate.isString(address)) throw new Error("address");
+
     return address.port;
   });
+
   await Promise.all(
     servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))),
   );
+
   return ports;
 }
+
 async function freePort() {
   const [port] = await freePorts(1);
+
   return port!;
 }
+
 function request(port: number, state = "a".repeat(43)) {
   const url = new URL("https://auth.openai.com/api/accounts/authorize");
   url.search = new URLSearchParams({
@@ -35,8 +44,10 @@ function request(port: number, state = "a".repeat(43)) {
     code_challenge_method: "S256",
     code_challenge: "b".repeat(43),
   }).toString();
+
   return url.toString();
 }
+
 function callback(authorizationUrl: string) {
   const request = new URL(authorizationUrl);
   const url = new URL(request.searchParams.get("redirect_uri")!);
@@ -45,6 +56,7 @@ function callback(authorizationUrl: string) {
     code: "test-code",
     client_id: "oaiapp_test",
   }).toString();
+
   return url.toString();
 }
 
@@ -56,6 +68,7 @@ describe("desktop Codex callback helper", () => {
     const expected = callback(authorizationUrl);
     const opening = Promise.withResolvers<boolean>();
     onTestFinished(() => opening.resolve(true));
+
     const checkResponse = async () => {
       const invalid = new URL(expected);
       invalid.searchParams.set("state", "foreign");
@@ -64,17 +77,22 @@ describe("desktop Codex callback helper", () => {
       expect(response.headers.get("cache-control")).toBe("no-store");
       expect(await response.text()).not.toContain("test-code");
     };
+
     let responseChecked!: Promise<void>;
+
     const received = await receiveCodexAuthCallback(authorizationUrl, () => {
       responseChecked = checkResponse();
+
       return responseChecked.then(() => opening.promise);
     });
+
     await responseChecked;
     expect(received).toBe(expected);
   });
   it("returns hosted web to the exact instance and environment without putting the code in its query", async () => {
     const authorizationUrl = request(await freePort());
     const expected = callback(authorizationUrl);
+
     const input = {
       authorizationUrl,
       returnUrl: "https://app.t3.codes/settings/providers?environmentId=remote-one&instanceId=work",
@@ -82,6 +100,7 @@ describe("desktop Codex callback helper", () => {
       instanceId: ProviderInstanceId.make("work"),
       flowId: "flow-one",
     };
+
     const openBrowser = async () => {
       const response = await fetch(expected, { redirect: "manual" });
       expect(response.status).toBe(303);
@@ -89,8 +108,10 @@ describe("desktop Codex callback helper", () => {
       expect(new URL(delivery).searchParams.has("code")).toBe(false);
       expect(readCodexAuthDelivery(delivery)?.callbackUrl).toBe(expected);
       expect(readCodexAuthDelivery(delivery)?.returnUrl).toBe(input.returnUrl);
+
       return true;
     };
+
     let opening!: Promise<boolean>;
     await receiveCodexAuthCallback(
       authorizationUrl,
@@ -114,16 +135,19 @@ describe("desktop Codex callback helper", () => {
           async () => {
             if (external) abort.abort();
             else cancelCodexAuthCallback(authorizationUrl);
+
             return opening.promise;
           },
           undefined,
           abort.signal,
         ),
       ).rejects.toThrow("cancelled");
+
       if (signal.aborted) return;
       expect(
         await receiveCodexAuthCallback(authorizationUrl, async () => {
           await fetch(callback(authorizationUrl));
+
           return true;
         }),
       ).toBe(callback(authorizationUrl));
@@ -135,18 +159,23 @@ describe("desktop Codex callback helper", () => {
     const b = request(portB!, "c".repeat(43));
     const openedA = Promise.withResolvers<void>();
     const openedB = Promise.withResolvers<void>();
+
     const receiveA = receiveCodexAuthCallback(a, async () => {
       openedA.resolve();
       await openedB.promise;
       await fetch(callback(a));
+
       return true;
     });
+
     const receiveB = receiveCodexAuthCallback(b, async () => {
       openedB.resolve();
       await openedA.promise;
       await fetch(callback(b));
+
       return true;
     });
+
     expect(await Promise.all([receiveA, receiveB])).toEqual([callback(a), callback(b)]);
   });
 });

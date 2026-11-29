@@ -70,6 +70,7 @@ function resolveDesktopClerkFrontendApiHostname(
   publishableKey: string | undefined,
 ): string | undefined {
   const normalizedKey = publishableKey?.trim();
+
   if (!normalizedKey) return undefined;
 
   try {
@@ -111,8 +112,10 @@ export const make = Effect.gen(function* () {
   // Clerk skips the profile lock on macOS. Interrupt before runtime construction because quit is asynchronous.
   if (!(yield* electronApp.requestSingleInstanceLock)) {
     yield* electronApp.quit;
+
     return yield* Effect.interrupt;
   }
+
   // Chromium opens these caches at the first event-loop turn, before ready.
   yield* DesktopUserData.clearStaleGpuCaches({
     userDataPath,
@@ -120,18 +123,23 @@ export const make = Effect.gen(function* () {
   });
 
   const pendingSecondInstances: Array<readonly string[]> = [];
+
   let handleSecondInstance = (argv: readonly string[]) => {
     pendingSecondInstances.push(argv);
   };
-  yield* electronApp.on("second-instance", (_event: unknown, argv: readonly string[]) => {
+
+  yield* electronApp.on("second-instance", (_event: Electron.Event, argv: readonly string[]) => {
     handleSecondInstance(argv);
   });
   // macOS hands a launch link to open-url, which can fire before configure runs.
   const pendingOpenUrls: Array<string> = [];
+
   let handleOpenUrl = (url: string) => {
     pendingOpenUrls.push(url);
+
     return true;
   };
+
   yield* electronApp.on("open-url", (event: { preventDefault: () => void }, url: string) => {
     if (handleOpenUrl(url)) event.preventDefault();
   });
@@ -173,6 +181,7 @@ export const make = Effect.gen(function* () {
       const startProviderAuthHandoff = (value: string | undefined) => {
         if (!value) return false;
         const request = readCodexAuthHandoff(value, environment.isDevelopment);
+
         if (!request) return false;
         void runPromise(
           Effect.gen(function* () {
@@ -195,15 +204,19 @@ export const make = Effect.gen(function* () {
             Effect.catch(() => Effect.logWarning("Could not complete ChatGPT desktop handoff.")),
           ),
         );
+
         return true;
       };
+
       const resumeProviderAuth = (value: string | undefined) => {
         const destination = providerAuthReturnUrl(value);
         const expectedOrigin = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://app`;
+
         if (!destination?.startsWith(`${expectedOrigin}/`)) return false;
         void runPromise(
           Effect.gen(function* () {
             const mainWindow = yield* electronWindow.currentMainOrFirst;
+
             if (Option.isNone(mainWindow)) return;
             yield* Effect.promise(() => mainWindow.value.loadURL(destination));
             yield* electronWindow.reveal(mainWindow.value);
@@ -213,26 +226,34 @@ export const make = Effect.gen(function* () {
             ),
           ),
         );
+
         return true;
       };
+
       const openAppLink = (value: string | undefined) => {
         if (!value || (promptLinkAppPath(value) === null && readPairingAppLink(value) === null))
           return false;
         void runPromise(webLinks.receive(value));
+
         return true;
       };
+
       const args = yield* HostProcess.Arguments;
       args.some((value) => startProviderAuthHandoff(value) || openAppLink(value));
+
       const openWebLink = (url: string) => {
         if (!DesktopWebLinks.isWebLink(url)) return false;
         void runPromise(webLinks.receive(url));
+
         return true;
       };
+
       handleOpenUrl = (url) =>
         startProviderAuthHandoff(url) ||
         resumeProviderAuth(url) ||
         openWebLink(url) ||
         openAppLink(url);
+
       for (const url of pendingOpenUrls.splice(0)) handleOpenUrl(url);
       yield* electronApp.on("open-file", (event: { preventDefault: () => void }, path: string) => {
         if (!DesktopWebLinks.isWebPageFile(path)) return;
@@ -250,10 +271,12 @@ export const make = Effect.gen(function* () {
         void runPromise(
           Effect.gen(function* () {
             const mainWindow = yield* electronWindow.currentMainOrFirst;
+
             if (Option.isSome(mainWindow)) yield* electronWindow.reveal(mainWindow.value);
           }),
         );
       };
+
       for (const argv of pendingSecondInstances.splice(0)) handleSecondInstance(argv);
     }).pipe(Effect.withSpan("desktop.clerk.configure")),
   });

@@ -51,13 +51,16 @@ it.effect("a new database returns freed pages online without losing data", () =>
     const before = yield* freePages;
     assert.isAbove(before, 1024);
     const spans: Array<Tracer.NativeSpan> = [];
+
     const tracer = Tracer.make({
       span(options) {
         const span = new Tracer.NativeSpan(options);
         spans.push(span);
+
         return span;
       },
     });
+
     yield* storage.reclaim.pipe(Effect.withTracer(tracer), Effect.withTracerEnabled(true));
     assert.equal(before - (yield* freePages), 1024);
     assert.lengthOf(spans, 1);
@@ -87,6 +90,7 @@ const compactionLayer = (
 
 const minute = 60_000;
 const startupTime = Date.UTC(2026, 9, 19);
+
 const emptyCompaction = {
   deletedEventCount: 0,
   deletedReceiptCount: 0,
@@ -104,14 +108,17 @@ it.effect("remembers completion only after the paced pass finishes", () =>
     const betweenPagesReached = yield* Deferred.make<void>();
     const completed = yield* Deferred.make<void>();
     const timestampWritten = yield* Deferred.make<void>();
+
     const compact = (betweenPages: Effect.Effect<void> = Effect.void) =>
       Effect.gen(function* () {
         yield* Effect.sleep(30);
         yield* Deferred.succeed(betweenPagesReached, undefined);
         yield* betweenPages;
         yield* Deferred.succeed(completed, undefined);
+
         return emptyCompaction;
       });
+
     yield* Effect.gen(function* () {
       yield* TestClock.adjust(minute);
       yield* TestClock.adjust(30);
@@ -165,16 +172,19 @@ it.effect(
       const path = yield* Path.Path;
       const config = yield* ServerConfig.ServerConfig;
       const files = DatabaseMaintenance.reclaimFiles(path, config.dbPath);
+
       const request = Effect.flatMap(
         DatabaseStorage.DatabaseStorage,
         (storage) => storage.requestReclaim,
       );
+
       const restarted = yield* Deferred.make<void>();
       const restart = Deferred.succeed(restarted, undefined).pipe(Effect.asVoid);
 
       // Nothing starts a server run by hand again, so it keeps pointing at the command.
       const unsupervised = yield* request.pipe(Effect.flip, Effect.provide(reclaimLayer(null)));
       assert.equal(unsupervised._tag, "DatabaseReclaimError");
+
       // A database that already shrinks on its own (or a stale dialog after another client's
       // repair) has nothing to reclaim, so it must not restart.
       for (const autoVacuum of ["FULL", "INCREMENTAL"] as const) {
@@ -182,18 +192,22 @@ it.effect(
           Effect.flip,
           Effect.provide(reclaimLayer(restart, autoVacuum)),
         );
+
         assert.equal(refused._tag, "DatabaseReclaimError", autoVacuum);
       }
+
       assert.isFalse(yield* fs.exists(files.request));
 
       yield* fs.writeFileString(files.failure, "an earlier failure");
       yield* Effect.gen(function* () {
         const storage = yield* DatabaseStorage.DatabaseStorage;
+
         const shownFailure = storage.status.pipe(
           Stream.filter((status) => status !== null),
           Stream.runHead,
           Effect.map((status) => Option.getOrThrow(status)?.reclaimFailure),
         );
+
         assert.equal(yield* shownFailure, "an earlier failure");
         yield* storage.requestReclaim;
         // The retry clears it at once, so Settings shows the restart, not the old failure.
@@ -221,6 +235,7 @@ it.effect(
         path.join(path.dirname(config.dbPath), "compacted-at"),
         String(startupTime - minute),
       );
+
       const contentRows = Effect.flatMap(
         SqlClient.SqlClient,
         (sql) => sql<{ readonly count: number }>`

@@ -20,13 +20,15 @@ import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
 // Contracts decides each stage's English label; this table only makes that text translatable.
-const WORKTREE_SETUP_STAGE_LABELS: Readonly<Record<string, string>> = {
-  "Fetch base branch": msg("Fetch base branch"),
-  "Check out files": msg("Check out files"),
-  "Init submodules": msg("Init submodules"),
-  "Run setup script": msg("Run setup script"),
-  "Start agent": msg("Start agent"),
-};
+const WORKTREE_SETUP_STAGE_LABELS = new Map<string, string>(
+  Object.entries({
+    "Fetch base branch": msg("Fetch base branch"),
+    "Check out files": msg("Check out files"),
+    "Init submodules": msg("Init submodules"),
+    "Run setup script": msg("Run setup script"),
+    "Start agent": msg("Start agent"),
+  }),
+);
 
 /** @public */
 export function worktreeSetupStageLabel(
@@ -34,7 +36,8 @@ export function worktreeSetupStageLabel(
   resolve: MFunctionType = mFallback,
 ): string {
   const english = contractsWorktreeSetupStageLabel(id);
-  return resolve(WORKTREE_SETUP_STAGE_LABELS[english] ?? english);
+
+  return resolve(WORKTREE_SETUP_STAGE_LABELS.get(english) ?? english);
 }
 
 const PROJECT_CLONE_STAGE_LABELS: Record<ProjectCloneStage, string> = {
@@ -59,10 +62,13 @@ export function projectCloneProgressSummary(
   resolve: MFunctionType = mFallback,
 ): string {
   const parts = [projectCloneStageLabel(snapshot.stage, resolve)];
+
   if (snapshot.percent !== null) parts.push(`${snapshot.percent}%`);
+
   // The detail carries git's last transfer speed, which a stall makes a lie.
   if (snapshot.stalled) parts.push(resolve(msg("Stalled", { $context: "git clone progress" })));
   else if (snapshot.detail) parts.push(snapshot.detail);
+
   return parts.join(" · ");
 }
 
@@ -121,6 +127,7 @@ export function managedRuntimeModeDenial(
   resolve: MFunctionType = mFallback,
 ): string | undefined {
   const ceiling = summary?.limits?.maxRuntimeMode;
+
   return summary !== undefined && ceiling !== undefined && isRuntimeModeAbove(mode, ceiling)
     ? managedRuntimeModeCeilingMessage(summary.organization, ceiling, resolve)
     : undefined;
@@ -133,7 +140,9 @@ export function providerRuntimeModeLimitMessage(
   resolve: MFunctionType = mFallback,
 ): string | undefined {
   const limit = limits?.find((candidate) => candidate.mode === mode);
+
   if (limit === undefined) return undefined;
+
   // Only Claude's auto mode reports limits today.
   switch (limit.reason) {
     case "managed-settings":
@@ -328,5 +337,6 @@ export function sourceControlInstallHintText(
   resolve: MFunctionType = mFallback,
 ): string {
   const known = INSTALL_HINTS.find((entry) => mFallback(entry) === hint);
+
   return known === undefined ? hint : resolve(known);
 }

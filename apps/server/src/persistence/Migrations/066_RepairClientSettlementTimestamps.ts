@@ -3,11 +3,19 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
+interface SettlementRepair {
+  readonly occurredAt: string;
+  readonly cutoff: number;
+  activityAt: string | null;
+  activityTime: number;
+}
+
 const timestamp = (value: string | null) =>
   value === null ? undefined : Option.getOrUndefined(DateTime.make(value));
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+
   // Manual settles have the same shape; only the affected builds' dense sweeps qualify.
   const settlements = yield* sql<{ readonly thread_id: string; readonly occurred_at: string }>`
     WITH
@@ -62,19 +70,23 @@ export default Effect.gen(function* () {
     SELECT DISTINCT thread_id, occurred_at FROM automatic_settlements
     ORDER BY thread_id, occurred_at
   `;
+
   const byThread = Map.groupBy(settlements, (settlement) => settlement.thread_id);
 
   for (const [threadId, sweeps] of byThread) {
-    const repairs = sweeps.map((sweep) => ({
+    const repairs = sweeps.map((sweep): SettlementRepair => ({
       occurredAt: sweep.occurred_at,
       cutoff: DateTime.toEpochMillis(DateTime.makeUnsafe(sweep.occurred_at)),
-      activityAt: null as string | null,
+      activityAt: null,
       activityTime: -Infinity,
     }));
+
     const recordActivity = (value: string | null) => {
       const date = timestamp(value);
+
       if (date === undefined) return;
       const time = DateTime.toEpochMillis(date);
+
       for (const repair of repairs) {
         if (time <= repair.cutoff && time > repair.activityTime) {
           repair.activityAt = value;
@@ -90,6 +102,7 @@ export default Effect.gen(function* () {
           AND julianday(created_at) <= julianday(${repair.occurredAt})
         ORDER BY julianday(created_at) DESC LIMIT 1
       `;
+
       recordActivity(messages[0]?.created_at ?? null);
     }
 
@@ -99,10 +112,12 @@ export default Effect.gen(function* () {
       string,
       { state: "running" | "completed" | "interrupted" | "error"; checkpoint: number | null }
     >();
+
     const runningTurnIds = new Set<string>();
     let activeTurnId: string | null = null;
     let afterSequence = 0;
     const pageSize = 500;
+
     while (true) {
       const events = yield* sql<{
         readonly sequence: number;
@@ -142,8 +157,10 @@ export default Effect.gen(function* () {
           )
         ORDER BY sequence LIMIT ${pageSize}
       `;
+
       for (const event of events) {
         const turn = event.turn_id === null ? undefined : turns.get(event.turn_id);
+
         switch (event.event_type) {
           case "thread.created":
             turns.clear();
@@ -155,9 +172,11 @@ export default Effect.gen(function* () {
             break;
           case "thread.session-set": {
             activeTurnId = event.status === "running" ? event.session_turn_id : null;
+
             const endedAt = timestamp(event.session_updated_at)
               ? event.session_updated_at
               : event.occurred_at;
+
             if (activeTurnId !== null) {
               for (const id of runningTurnIds) {
                 if (id !== activeTurnId) {
@@ -166,7 +185,9 @@ export default Effect.gen(function* () {
                   recordActivity(endedAt);
                 }
               }
+
               const active = turns.get(activeTurnId);
+
               if (active === undefined) {
                 turns.set(activeTurnId, { state: "running", checkpoint: null });
                 runningTurnIds.add(activeTurnId);
@@ -192,25 +213,32 @@ export default Effect.gen(function* () {
                       : "completed";
                 recordActivity(endedAt);
               }
+
               runningTurnIds.clear();
             }
+
             break;
           }
+
           case "thread.message-sent":
             if (event.role !== "assistant" || event.turn_id === null) break;
             recordActivity(event.created_at);
+
             if (event.streaming === 0 && activeTurnId !== event.turn_id) {
               if (turn === undefined || turn.state === "running") recordActivity(event.updated_at);
+
               if (turn === undefined) {
                 turns.set(event.turn_id, { state: "completed", checkpoint: null });
               } else if (turn.state === "running") {
                 turn.state = "completed";
               }
+
               runningTurnIds.delete(event.turn_id);
             } else if (turn === undefined) {
               turns.set(event.turn_id, { state: "running", checkpoint: null });
               runningTurnIds.add(event.turn_id);
             }
+
             break;
           case "thread.turn-interrupt-requested":
             if (event.turn_id === null) break;
@@ -233,11 +261,13 @@ export default Effect.gen(function* () {
                     : "completed",
               checkpoint: event.checkpoint,
             });
+
             if (turns.get(event.turn_id)!.state === "running") {
               runningTurnIds.add(event.turn_id);
             } else {
               runningTurnIds.delete(event.turn_id);
             }
+
             break;
           case "thread.reverted":
             for (const [id, previous] of turns) {
@@ -246,9 +276,11 @@ export default Effect.gen(function* () {
                 runningTurnIds.delete(id);
               }
             }
+
             break;
         }
       }
+
       if (events.length < pageSize) break;
       afterSequence = events.at(-1)!.sequence;
     }

@@ -8,16 +8,19 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo");
+
     const linked = await t3.thread({
       project,
       title: "Release notes",
       messages: ["Draft the notes"],
     });
+
     const thread = await t3.thread({
       project,
       title: "Follow-up",
       messages: ["Start a follow-up"],
     });
+
     await t3.open(thread);
     const composer = screen.getByRole("textbox");
     await composer.tap();
@@ -27,7 +30,9 @@ test(
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", `\uFEFF~~~\n${link}\n~~~\n${link}`);
       const editor = document.activeElement;
+
       if (!editor?.matches('[contenteditable="true"]')) throw new Error("Composer is not focused");
+
       return editor.dispatchEvent(
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );

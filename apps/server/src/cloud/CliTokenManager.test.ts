@@ -17,6 +17,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
+import { Predicate } from "effect";
 
 const TEST_ENV = {
   T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",
@@ -33,9 +34,11 @@ const TestIdTokenHeaderJson = Schema.fromJsonString(Schema.Struct({ alg: Schema.
 const TestIdTokenPayloadJson = Schema.fromJsonString(Schema.Struct({ email: Schema.String }));
 const encodeTestIdTokenHeader = Schema.encodeSync(TestIdTokenHeaderJson);
 const encodeTestIdTokenPayload = Schema.encodeSync(TestIdTokenPayloadJson);
+
 const idTokenWithEmail = (() => {
   const header = Base64Url.encode(encodeTestIdTokenHeader({ alg: "none" }));
   const payload = Base64Url.encode(encodeTestIdTokenPayload({ email: "theo@example.test" }));
+
   return `${header}.${payload}.`;
 })();
 
@@ -48,6 +51,7 @@ const TestTokenResponseJson = Schema.fromJsonString(
     token_type: Schema.String,
   }),
 );
+
 const encodeTestTokenResponse = Schema.encodeSync(TestTokenResponseJson);
 
 const provideTestEnv = Effect.provide(
@@ -69,6 +73,7 @@ const DEVICE_AUTHORIZATION_BODY = JSON.stringify({
 });
 
 const oauthError = (error: string) => ({ status: 400, body: JSON.stringify({ error }) });
+
 const tokenGranted = {
   status: 200,
   body: encodeTestTokenResponse({
@@ -85,15 +90,20 @@ const layerDeviceFlow = (server: DeviceFlowServer) =>
     HttpClient.HttpClient,
     HttpClient.make((request) =>
       Effect.suspend(() => {
-        const body =
-          request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
+        const body = Predicate.isTagged(request.body, "Uint8Array")
+          ? new TextDecoder().decode(request.body.body)
+          : "";
+
         server.requests.push({ url: request.url, params: new URLSearchParams(body) });
+
         const reply = request.url.endsWith("/oauth/device_authorization")
           ? { status: 200, body: DEVICE_AUTHORIZATION_BODY }
           : ((server.tokenReplies.length > 1
               ? server.tokenReplies.shift()
               : server.tokenReplies[0]) ?? oauthError("invalid_grant"));
+
         if (reply === "stall") return Effect.never;
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -145,10 +155,12 @@ it.effect(
       const releasePersist = yield* Deferred.make<void>();
       let stored = expiredStoredToken;
       let reads = 0;
+
       const httpClient = HttpClient.make((request) =>
         Effect.gen(function* () {
           yield* Deferred.succeed(requestStarted, undefined);
           yield* Deferred.await(releaseRequest);
+
           return HttpClientResponse.fromWeb(
             request,
             Response.json({
@@ -160,10 +172,12 @@ it.effect(
           );
         }),
       );
+
       const secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
         get: () =>
           Effect.sync(() => {
             reads++;
+
             return Option.some(stored);
           }),
         set: (_name, value) =>
@@ -184,23 +198,31 @@ it.effect(
           ),
           "refresh failed before reaching the endpoint",
         );
+
         const waiter = yield* manager.getExisting.pipe(
           Effect.forkChild({ startImmediately: true }),
         );
+
         yield* Fiber.interrupt(waiter);
         assert.equal(reads, 1, "queued caller must not read credentials during refresh");
+
         const interruption = yield* Fiber.interrupt(refresh).pipe(
           Effect.forkChild({ startImmediately: true }),
         );
+
         yield* Deferred.succeed(releaseRequest, undefined);
+
         const reachedPersist = yield* Effect.raceFirst(
           Deferred.await(persistStarted).pipe(Effect.as(true)),
           Fiber.await(refresh).pipe(Effect.as(false)),
         );
+
         assert.isTrue(reachedPersist, "shutdown discarded the rotated credential");
+
         const reader = yield* manager.getExisting.pipe(
           Effect.forkChild({ startImmediately: true }),
         );
+
         assert.equal(reads, 1, "credential lock must cover persistence");
         yield* Deferred.succeed(releasePersist, undefined);
         yield* Fiber.join(interruption);
@@ -262,6 +284,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           requests: [],
           tokenReplies: [oauthError("authorization_pending"), tokenGranted],
         };
+
         const prompts: Array<CliTokenManager.DeviceAuthorizationPrompt> = [];
 
         const fiber = yield* CliTokenManager.deviceAuthorizationLogin((prompt) =>
@@ -293,6 +316,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
 
         const polls = tokenRequests(server.requests);
         assert.lengthOf(polls, 2);
+
         for (const poll of polls) {
           assert.equal(poll.url, "https://clerk.example.test/oauth/token");
           assert.equal(
@@ -314,6 +338,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           provideTestEnv,
           Effect.forkChild,
         );
+
         // 5 s interval, a 10 s request timeout, then the 10 s slowed-down interval.
         yield* TestClock.adjust(Duration.seconds(25));
 
@@ -336,6 +361,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           Effect.flip,
           Effect.forkChild,
         );
+
         yield* TestClock.adjust(Duration.seconds(5));
         const result = yield* Fiber.join(fiber);
 

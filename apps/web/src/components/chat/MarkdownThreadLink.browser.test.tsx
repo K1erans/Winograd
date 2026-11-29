@@ -15,46 +15,67 @@ import {
 } from "../../markdown-clipboard";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { MarkdownThreadLink } from "./MarkdownThreadLink";
+import { Match } from "effect";
 
 const HERE = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("here"));
 const panel = () => selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, HERE);
 
-const state = vi.hoisted(() => ({
-  reply: null as unknown,
-  remote: null as unknown,
-  cached: null as unknown,
-  linked: new Map<string, string>(),
-  connected: [] as Array<string>,
-}));
+interface ThreadLinkStubs {
+  reply: unknown;
+  remote: unknown;
+  cached: unknown;
+  linked: Map<string, string>;
+  connected: Array<string>;
+}
+
+const state = vi.hoisted(
+  (): ThreadLinkStubs => ({
+    reply: null,
+    remote: null,
+    cached: null,
+    linked: new Map(),
+    connected: [],
+  }),
+);
+
 vi.mock(import("../../state/entities"), () => ({
+  // SAFETY: the stub keeps the hook's call shape; tests store whatever shell each case needs.
   useThreadShell: ((ref: { environmentId: string } | null) =>
-    ref?.environmentId === "remote"
-      ? state.remote
-      : ref?.environmentId === "saved-vm"
-        ? state.cached
-        : null) as never,
+    Match.value(ref?.environmentId).pipe(
+      Match.when("remote", () => state.remote),
+      Match.when("saved-vm", () => state.cached),
+      Match.orElse(() => null),
+    )) as never,
   useThreadRefs: (enabled = true) =>
     enabled
       ? [{ environmentId: EnvironmentId.make("remote"), threadId: ThreadId.make("older-thread") }]
       : [],
   useProject: (ref: { projectId: string } | null) =>
+    // SAFETY: the chip reads only the project title.
     ref?.projectId === "essay-project" ? ({ title: "Essays" } as never) : null,
 }));
+
 vi.mock(import("../../state/environments"), () => ({
   // The click rule reads the client setting, whose module asks for these.
+  // SAFETY: the settings module only needs these hooks to exist.
   useEnvironments: (() => []) as never,
+  // SAFETY: the settings module only needs these hooks to exist.
   usePrimaryEnvironment: (() => null) as never,
   useEnvironmentIdentities: () => [
     { environmentId: EnvironmentId.make("environment"), label: "Here" },
     { environmentId: EnvironmentId.make("remote"), label: "Remote" },
     { environmentId: EnvironmentId.make("saved-vm"), label: "Saved VM" },
   ],
+  // SAFETY: the stub returns plain strings in place of branded environment ids.
   useConnectedEnvironmentIds: () => state.connected as never,
 }));
+
 vi.mock(import("../../state/peerLinks"), () => ({
+  // SAFETY: the stub keeps the hook's call shape with plain string ids.
   useLinkedEnvironments: ((environmentId: string | null) =>
     environmentId === null ? new Map() : state.linked) as never,
 }));
+
 vi.mock(import("../ProjectFavicon"), () => ({
   ProjectFavicon: () => (
     <span role="img" aria-label="Essays project icon">
@@ -62,11 +83,15 @@ vi.mock(import("../ProjectFavicon"), () => ({
     </span>
   ),
 }));
+
 vi.mock(import("../ThreadChipHoverCard"), () => ({ ThreadChipHoverCard: () => <span /> }));
+
 vi.mock(import("../contextChipParts"), () => ({
   UnresolvedChip: ({ label }: { label: string }) => <span>{label}</span>,
 }));
+
 vi.mock(import("../../state/orchestration"), () => ({
+  // SAFETY: the link reads only threadLinkMetadata, which returns the atom the test installs.
   orchestrationEnvironment: { threadLinkMetadata: () => state.reply } as never,
 }));
 
@@ -74,6 +99,7 @@ function setup() {
   const reply = Atom.make<
     AsyncResult.AsyncResult<Record<string, { title: string; projectId: ProjectId | null }>, string>
   >(AsyncResult.initial());
+
   state.reply = reply;
   state.linked = new Map();
   state.cached = null;
@@ -90,6 +116,7 @@ function setup() {
       relationshipToParent: null,
     },
   };
+
   return { reply, registry: AtomRegistry.make() };
 }
 
@@ -104,6 +131,7 @@ it.each([
     using _registry = { [Symbol.dispose]: () => registry.dispose() };
     const environmentId = EnvironmentId.make("environment");
     const threadId = ThreadId.make(encoded ? "older%2Dthread" : "older-thread");
+
     await using screen = await render(
       <RegistryContext value={registry}>
         <MarkdownThreadLink
@@ -113,6 +141,7 @@ it.each([
         />
       </RegistryContext>,
     );
+
     await expect
       .element(screen.getByRole("link", { name: "Thread, Thread", exact: true }))
       .toBeVisible();
@@ -123,17 +152,17 @@ it.each([
     await act(() =>
       registry.set(
         reply,
-        AsyncResult.success({
-          [threadId]: { title: "Older essay", projectId: ProjectId.make("essay-project") },
-          ...(encoded
+        AsyncResult.success(
+          encoded
             ? {
+                [threadId]: { title: "Older essay", projectId: ProjectId.make("essay-project") },
                 "older-thread": {
                   title: "Decoded essay",
                   projectId: ProjectId.make("essay-project"),
                 },
               }
-            : {}),
-        }),
+            : { [threadId]: { title: "Older essay", projectId: ProjectId.make("essay-project") } },
+        ),
       ),
     );
     const link = screen.getByRole("link", { name: "Thread, Older essay" });
@@ -145,6 +174,7 @@ it.each([
         `/environment/${encodeURIComponent(threadId)}`,
       ),
     );
+
     if (encoded) {
       await act(() =>
         registry.set(
@@ -161,7 +191,9 @@ it.each([
         expect(screen.router?.state.location.pathname).toBe("/environment/older-thread"),
       );
     }
+
     await act(() => registry.set(reply, AsyncResult.success({})));
+
     if (legacy) {
       const remote = screen.getByRole("link", { name: "Thread, Remote thread" });
       await expect.element(remote).toBeVisible();
@@ -180,6 +212,7 @@ it.each([
 it("names a thread on a machine this client has no connection to, without waiting on it", async () => {
   const { registry } = setup();
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
+
   await using screen = await render(
     <RegistryContext value={registry}>
       <MarkdownThreadLink
@@ -189,6 +222,7 @@ it("names a thread on a machine this client has no connection to, without waitin
       />
     </RegistryContext>,
   );
+
   await expect
     .element(screen.getByText("Thread on another machine", { exact: true }))
     .toBeVisible();
@@ -204,19 +238,23 @@ it.for([
   state.linked = new Map([[linkedId, "fs-17"]]);
   const environmentId = EnvironmentId.make("environment");
   const link = { environmentId: EnvironmentId.make(linkedId), threadId: ThreadId.make("there") };
+
   await using screen = await render(
     <RegistryContext value={registry}>
       <MarkdownThreadLink environmentId={environmentId} threadRef={HERE} link={link} label={null} />
     </RegistryContext>,
   );
+
   const chip = screen.getByRole("button", { name: "Thread, Thread on fs-17" });
   await chip.click();
+
   const surface = linkedThreadSurface({
     viaEnvironmentId: environmentId,
     ...link,
     label: "fs-17",
     title: null,
   });
+
   expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: surface.id, surfaces: [surface] });
   await chip.click();
   expect(panel().surfaces).toHaveLength(1);
@@ -236,11 +274,13 @@ it("reads through the link when a disconnected machine's thread is only cached h
   state.cached = { id: ThreadId.make("there"), title: "Cached title", projectId: null };
   const environmentId = EnvironmentId.make("environment");
   const link = { environmentId: EnvironmentId.make("saved-vm"), threadId: ThreadId.make("there") };
+
   await using screen = await render(
     <RegistryContext value={registry}>
       <MarkdownThreadLink environmentId={environmentId} threadRef={HERE} link={link} label={null} />
     </RegistryContext>,
   );
+
   await screen.getByRole("button", { name: "Thread, Cached title" }).click();
   expect(panel().surfaces).toEqual([
     linkedThreadSurface({
@@ -258,6 +298,7 @@ it("opens a linked machine's thread directly once this client is connected to it
   state.linked = new Map([["saved-vm", "fs-17"]]);
   state.connected = ["environment", "saved-vm"];
   registry.set(reply, AsyncResult.success({ there: { title: "Fix the build", projectId: null } }));
+
   await using screen = await render(
     <RegistryContext value={registry}>
       <MarkdownThreadLink
@@ -268,6 +309,7 @@ it("opens a linked machine's thread directly once this client is connected to it
       />
     </RegistryContext>,
   );
+
   await expect.element(screen.getByText("Fix the build")).toBeVisible();
   await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
 });
@@ -276,6 +318,7 @@ it("keeps a linked environment thread label when copying a table", async () => {
   const { registry } = setup();
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
   state.linked = new Map([["linked-vm", "fs-17"]]);
+
   await using screen = await render(
     <RegistryContext value={registry}>
       <table>
@@ -304,6 +347,7 @@ it("keeps a linked environment thread label when copying a table", async () => {
       </table>
     </RegistryContext>,
   );
+
   const table = screen.container.querySelector("table")!;
   expect(serializeTableElementToCsv(table)).toBe("Thread,Status\nLinked thread,ready");
   expect(serializeTableElementToMarkdown(table)).toBe(

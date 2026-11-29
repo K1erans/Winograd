@@ -39,6 +39,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 const CODEX_TIMEOUT_MS = 180_000;
 const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
+
 // Plugins/apps add MCP servers; use trailing config overrides because --disable loses to user -c flags.
 // Codex also reads the legacy connectors key for apps.
 const CODEX_NO_PLUGIN_ARGS = [
@@ -49,9 +50,11 @@ const CODEX_NO_PLUGIN_ARGS = [
   "--config",
   "features.apps=false",
 ] as const;
+
 const CodexMcpServers = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ name: Schema.String, enabled: Schema.Boolean })),
 );
+
 const decodeCodexMcpServers = Schema.decodeEffect(CodexMcpServers);
 
 // mcp_servers={} merges instead of replacing; disable named entries and quote dotted names.
@@ -59,12 +62,15 @@ const codexMcpServersOff = (names: ReadonlyArray<string>): string | null =>
   names.length === 0
     ? null
     : `mcp_servers={${names.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",")}}`;
+
 // Codex splits -c keys at the first "=" and on every dot, so only those names take a dotted flag.
 const codexMcpServerOffFlags = (names: ReadonlyArray<string>) =>
   names
     .filter((name) => !name.includes(".") && !name.includes("="))
     .flatMap((name) => ["--config", `mcp_servers.${name}.enabled=false`]);
+
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
 export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(function* (
   codexConfig: CodexSettings,
   environment?: NodeJS.ProcessEnv,
@@ -125,9 +131,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         ),
       );
 
-  const encodeJsonForOperation = (
+  const encodeJsonForOperation = <A>(
     operation: TextGenerationOperations.Operation,
-    value: unknown,
+    value: A,
   ): Effect.Effect<string, TextGenerationError> =>
     encodeJsonString(value).pipe(
       Effect.mapError(
@@ -148,6 +154,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     }
 
     const imagePaths: string[] = [];
+
     for (const attachment of attachments) {
       if (attachment.type !== "image") {
         continue;
@@ -157,15 +164,20 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         attachmentsDir: serverConfig.attachmentsDir,
         attachment,
       });
+
       if (!resolvedPath || !path.isAbsolute(resolvedPath)) {
         continue;
       }
+
       const fileInfo = yield* fileSystem.stat(resolvedPath).pipe(Effect.orElseSucceed(() => null));
+
       if (!fileInfo || fileInfo.type !== "File") {
         continue;
       }
+
       imagePaths.push(resolvedPath);
     }
+
     return imagePaths;
   });
 
@@ -181,6 +193,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         [...input.launchArgs, ...CODEX_NO_PLUGIN_ARGS, "mcp", "list", "--json"],
         { env: input.env },
       );
+
       const child = yield* commandSpawner.spawn(
         ChildProcess.make(spawnCommand.command, spawnCommand.args, {
           env: input.env,
@@ -189,6 +202,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           forceKillAfter: "1 second",
         }),
       );
+
       const [stdout, , exitCode] = yield* Effect.all(
         [
           child.stdout.pipe(Stream.decodeText(), Stream.mkString),
@@ -197,13 +211,16 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         ],
         { concurrency: "unbounded" },
       );
+
       if (exitCode !== 0) {
         yield* Effect.logWarning("codex mcp list failed; text generation keeps its MCP servers", {
           reason: "exit",
           exitCode,
         });
+
         return [];
       }
+
       const servers = yield* decodeCodexMcpServers(stdout).pipe(
         Effect.tapError(() =>
           Effect.logWarning("codex mcp list failed; text generation keeps its MCP servers", {
@@ -211,6 +228,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           }),
         ),
       );
+
       return servers.filter((server) => server.enabled).map((server) => server.name);
     },
     Effect.scoped,
@@ -241,11 +259,14 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     S["DecodingServices"]
   > {
     const imagePaths = yield* materializeImageAttachments(attachments);
+
     const schemaJson = yield* encodeJsonForOperation(
       operation,
       toJsonSchemaObject(outputSchemaJson),
     );
+
     const schemaPath = yield* writeTempFile(operation, "codex-schema", schemaJson);
+
     const outputPath = yield* writeTempFile(operation, "codex-output", "").pipe(
       Effect.onError(() => removeTempFileDir(schemaPath)),
     );
@@ -258,6 +279,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
             ),
           )
         : undefined;
+
       const effectiveConfig = resolved?.config ?? codexConfig;
       const effectiveEnvironment = resolved?.environment ?? resolvedEnvironment;
       const models = yield* getModels;
@@ -265,6 +287,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const listed = models.filter((candidate) => !candidate.isCustom);
       // An unlisted slug is one this account can't run, e.g. gpt-6-luna on a ChatGPT login.
       const requestedFamily = codexModelFamily(requestedModel);
+
       const matchedModel =
         models.find((candidate) => candidate.slug === requestedModel)?.slug ??
         // Managed snapshots omit configured custom models; send those as requested.
@@ -272,44 +295,48 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           (entry) => entry.slug === requestedModel,
         )?.slug ??
         listed.find((candidate) => codexModelFamily(candidate.slug) === requestedFamily)?.slug;
+
       const model =
         matchedModel ??
         listed.find((candidate) => candidate.isDefault)?.slug ??
         listed.find((candidate) => !candidate.isLegacy)?.slug ??
         listed[0]?.slug ??
         requestedModel;
+
       // The selection's options were chosen for the requested model and may not fit a fallback.
       const fellBack = matchedModel === undefined && model !== requestedModel;
       const launchArgs = resolveCodexLaunchArgs(effectiveConfig.launchArgs, effectiveEnvironment);
+
       const reasoningEffort =
         (fellBack
           ? undefined
           : getModelSelectionStringOptionValue(modelSelection, "reasoningEffort")) ??
         DEFAULT_TEXT_GENERATION_REASONING_EFFORT;
+
       const serviceTier =
         resolved || fellBack ? undefined : getCodexServiceTierOptionValue(modelSelection);
+
       const binary = effectiveConfig.binaryPath || "codex";
-      const env = {
-        ...codexAppServerEnvironment(effectiveEnvironment),
-        ...(effectiveConfig.homePath
-          ? {
-              CODEX_HOME: expandHomePath(
-                effectiveConfig.homePath,
-                yield* HostProcess.HomeDirectory,
-              ),
-            }
-          : {}),
-      };
+
+      const env = effectiveConfig.homePath
+        ? {
+            ...codexAppServerEnvironment(effectiveEnvironment),
+            CODEX_HOME: expandHomePath(effectiveConfig.homePath, yield* HostProcess.HomeDirectory),
+          }
+        : { ...codexAppServerEnvironment(effectiveEnvironment) };
+
       const enabledMcpServers = yield* listEnabledMcpServers({
         binary,
         cwd,
         env,
         launchArgs: codexMcpListLaunchArgs(launchArgs),
       });
+
       const mcpServersOff = codexMcpServersOff(enabledMcpServers);
       const execLaunchArgs = codexExecLaunchArgs(launchArgs);
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
+
       const spawnCommand = yield* resolveSpawnCommand(
         binary,
         [
@@ -345,6 +372,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         ],
         { env: effectiveEnvironment },
       );
+
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         env,
         cwd,
@@ -380,6 +408,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         const stderrDetail = stderr.trim();
         const stdoutDetail = stdout.trim();
         const detail = stderrDetail.length > 0 ? stderrDetail : stdoutDetail;
+
         return yield* new TextGenerationError({
           operation,
           detail:

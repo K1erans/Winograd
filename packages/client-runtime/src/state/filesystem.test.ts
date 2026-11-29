@@ -32,6 +32,7 @@ describe("filesystem read access", () => {
         session: { authenticated: true, scopes: [AuthFilesystemReadScope] },
         sessionError: null,
       } as const;
+
       expect(resolveFilesystemReadAccess(input)).toEqual({
         canReadFiles: true,
         isPending: false,
@@ -158,11 +159,13 @@ describe("filesystem browse model", () => {
     expect(filterFilesystemBrowseEntries([entry, composed], "D\u00e9veloppement").exactEntry).toBe(
       composed,
     );
+
     // Two spellings that both normalize to the query are ambiguous; neither is picked.
     const angstroms = [
       { name: "\u212B", fullPath: "/home/me/\u212B" },
       { name: "A\u030A", fullPath: "/home/me/A\u030A" },
     ];
+
     expect(filterFilesystemBrowseEntries(angstroms, "\u00C5").exactEntry).toBeNull();
   });
 });
@@ -197,6 +200,7 @@ describe("browse entry filtering", () => {
     name,
     fullPath: `~/code/${name}`,
   }));
+
   const names = (query: string) =>
     filterFilesystemBrowseEntries(entries, query).visibleEntries.map((entry) => entry.name);
 
@@ -213,10 +217,12 @@ describe("browse entry filtering", () => {
 
   it("ranks a word-start match in a long name above any substring match", () => {
     const longName = `${"a".repeat(240)}-foo`;
+
     const folders = [
       { name: "xfoo", fullPath: "~/xfoo" },
       { name: longName, fullPath: "~/long" },
     ];
+
     expect(
       filterFilesystemBrowseEntries(folders, "foo").visibleEntries.map((entry) => entry.name),
     ).toEqual([longName, "xfoo"]);

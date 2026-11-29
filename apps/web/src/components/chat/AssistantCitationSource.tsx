@@ -13,8 +13,10 @@ import { observeResize } from "~/lib/observeResize";
 const CITATION_PULSE_DURATION_MS = 650;
 const CITATION_HIGHLIGHT_HOLD_MS = 1575;
 const CITATION_HIGHLIGHT_FADE_MS = 450;
+
 const CITATION_HIGHLIGHT_TOTAL_MS =
   1.5 * CITATION_PULSE_DURATION_MS + CITATION_HIGHLIGHT_HOLD_MS + CITATION_HIGHLIGHT_FADE_MS;
+
 const CITATION_HIGHLIGHT_OPACITY = "--assistant-citation-highlight-opacity";
 const CITATION_HIGHLIGHT_PEAK = 0.45;
 const COMMENT_HIGHLIGHT_NAME = "t3-assistant-citation-comment";
@@ -32,31 +34,39 @@ export function observeAssistantCitationCommentSource({
   const registry = typeof CSS !== "undefined" ? CSS.highlights : undefined;
   let highlight: Highlight | null = null;
   let stopped = false;
+
   const observer = new MutationObserver((records) => {
     if (stopped) return;
     const sourceChanged = records.some((record) => source.contains(record.target));
     validate(sourceChanged);
   });
+
   const dispose = () => {
     if (stopped) return;
     stopped = true;
     observer.disconnect();
+
     if (!highlight) return;
     highlight.delete(range);
+
     if (highlight.size === 0 && registry?.get(COMMENT_HIGHLIGHT_NAME) === highlight) {
       registry.delete(COMMENT_HIGHLIGHT_NAME);
     }
   };
+
   const unavailable = () => {
     if (stopped) return;
     dispose();
     onUnavailable();
   };
+
   const validate = (sourceChanged: boolean): boolean => {
     if (!source.isConnected || !viewport.contains(source)) {
       unavailable();
+
       return false;
     }
+
     if (
       sourceChanged ||
       range.collapsed ||
@@ -64,24 +74,32 @@ export function observeAssistantCitationCommentSource({
       !source.contains(range.endContainer)
     ) {
       const repaired = resolveAssistantCitationRange(source, citation);
+
       if (!repaired) {
         unavailable();
+
         return false;
       }
+
       range.setStart(repaired.startContainer, repaired.startOffset);
       range.setEnd(repaired.endContainer, repaired.endOffset);
     }
+
     return true;
   };
 
   if (!validate(false)) return dispose;
+
   if (typeof Highlight !== "undefined" && registry) {
     const existing = registry.get(COMMENT_HIGHLIGHT_NAME);
     highlight = existing ?? new Highlight();
     highlight.add(range);
+
     if (!existing) registry.set(COMMENT_HIGHLIGHT_NAME, highlight);
   }
+
   observer.observe(viewport, { childList: true, subtree: true, characterData: true });
+
   return dispose;
 }
 
@@ -113,8 +131,10 @@ function observeAssistantCitationSource({
   list: LegendListRef;
 }) {
   const activation = request.activationRef.current;
+
   if (activation.dismissed) return;
   const scrollNode = list.getScrollableNode();
+
   if (!(scrollNode instanceof HTMLElement)) return;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let highlighted: Highlight | null = null;
@@ -125,6 +145,7 @@ function observeAssistantCitationSource({
   let stopped = false;
   let pulseAnimation: Animation | null = null;
   let canReplaceSelection = !activation.scrolled;
+
   const ownsSelection = (selection: Selection | null) =>
     selected !== null &&
     selection?.rangeCount === 1 &&
@@ -133,47 +154,62 @@ function observeAssistantCitationSource({
     selected.range.startOffset === selected.snapshot.startOffset &&
     selected.range.endContainer === selected.snapshot.endContainer &&
     selected.range.endOffset === selected.snapshot.endOffset;
+
   const clear = () => {
     if (highlighted && CSS.highlights.get("t3-assistant-citation") === highlighted) {
       CSS.highlights.delete("t3-assistant-citation");
     }
+
     highlighted = null;
     ownedRange = null;
     const selection = selected ? root.ownerDocument.getSelection() : null;
+
     if (selected && ownsSelection(selection)) selection?.removeRange(selected.range);
     selected = null;
     delete root.dataset.citationHighlighted;
   };
+
   const finishHighlight = () => {
     if (stopped) return;
     activation.dismissed = true;
     dispose();
   };
+
   const highlight = () => {
     frame = null;
+
     if (stopped || activation.dismissed || !root.isConnected || !scrollNode.contains(root)) {
       clear();
+
       return;
     }
+
     if (
       activation.pulse &&
       performance.now() - activation.pulse.startedAt >= CITATION_HIGHLIGHT_TOTAL_MS
     ) {
       finishHighlight();
+
       return;
     }
+
     const state = list.getState();
     const index = state.indexByKey(itemKey);
+
     if (index === undefined || !(state.sizeAtIndex(index) > 0)) return;
     const range = resolveAssistantCitationRange(root, request.citation);
     const rect = (range ?? root).getBoundingClientRect();
+
     if (rect.height <= 0 || scrollNode.clientHeight <= 0) {
       clear();
+
       return;
     }
+
     if (!activation.scrolled) {
       if (scrolling) return;
       const scrollRect = scrollNode.getBoundingClientRect();
+
       const offset = Math.max(
         0,
         Math.min(
@@ -181,15 +217,18 @@ function observeAssistantCitationSource({
           state.scroll + rect.top - scrollRect.top - Math.min(120, scrollNode.clientHeight / 3),
         ),
       );
+
       if (Math.abs(offset - state.scroll) > 1) {
         scrolling = true;
         void list.scrollToOffset({ offset, animated: !reducedMotion }).then(
           () => {
             scrolling = false;
+
             if (!stopped && !activation.dismissed) schedule();
           },
           () => {
             scrolling = false;
+
             if (stopped || activation.dismissed) return;
             activation.dismissed = true;
             clear();
@@ -201,19 +240,23 @@ function observeAssistantCitationSource({
             });
           },
         );
+
         return;
       }
+
       if (rect.bottom <= scrollRect.top || rect.top >= scrollRect.bottom) return;
       activation.scrolled = true;
       request.onComplete();
       // Screen readers follow focus, not scroll; leave someone already typing alone.
       const active = root.ownerDocument.activeElement;
+
       if (
         !(active instanceof HTMLElement) ||
         !(active.isContentEditable || active.matches("input, textarea, select"))
       ) {
         root.focus({ preventScroll: true });
       }
+
       if (!range) {
         toastManager.add({
           type: "warning",
@@ -222,10 +265,13 @@ function observeAssistantCitationSource({
         });
       }
     }
+
     if (!range) {
       finishHighlight();
+
       return;
     }
+
     if (typeof Highlight !== "undefined" && typeof CSS !== "undefined" && CSS.highlights) {
       highlighted = new Highlight(range);
       CSS.highlights.set("t3-assistant-citation", highlighted);
@@ -233,6 +279,7 @@ function observeAssistantCitationSource({
       root.dataset.citationHighlighted = "true";
     } else {
       const selection = root.ownerDocument.getSelection();
+
       if (selection && (canReplaceSelection || ownsSelection(selection))) {
         selection.removeAllRanges();
         selection.addRange(range);
@@ -242,14 +289,17 @@ function observeAssistantCitationSource({
         root.dataset.citationHighlighted = "true";
       } else {
         finishHighlight();
+
         return;
       }
     }
+
     if (!pulseAnimation) {
       const pulse = (activation.pulse ??= {
         startedAt: performance.now(),
         reducedMotion,
       });
+
       const at = (milliseconds: number) => milliseconds / CITATION_HIGHLIGHT_TOTAL_MS;
       const holdEnd = at(CITATION_HIGHLIGHT_TOTAL_MS - CITATION_HIGHLIGHT_FADE_MS);
       pulseAnimation = root.animate(
@@ -280,20 +330,24 @@ function observeAssistantCitationSource({
       void pulseAnimation.finished.then(finishHighlight, () => {});
     }
   };
+
   const schedule = () => {
     if (frame !== null) cancelAnimationFrame(frame);
     frame = requestAnimationFrame(highlight);
   };
+
   const observer = new MutationObserver((records) => {
     const rangeMoved =
       ownedRange !== null &&
       (ownedRange.collapsed ||
         !root.contains(ownedRange.startContainer) ||
         !root.contains(ownedRange.endContainer));
+
     if (rangeMoved) {
       canReplaceSelection ||= selected !== null && ownsSelection(root.ownerDocument.getSelection());
       clear();
     }
+
     if (
       rangeMoved ||
       records.some(
@@ -305,14 +359,17 @@ function observeAssistantCitationSource({
       schedule();
     }
   });
+
   observer.observe(scrollNode, { childList: true, characterData: true, subtree: true });
   const stopObservingResize = observeResize([root, scrollNode], schedule);
   const state = list.getState();
+
   const unsubscribe = [
     state.listenToPosition(itemKey, schedule),
     state.listen("totalSize", schedule),
     state.listen("headerSize", schedule),
   ];
+
   const cancelScroll = () => {
     if (scrolling) {
       scrolling = false;
@@ -325,20 +382,26 @@ function observeAssistantCitationSource({
       });
     }
   };
+
   activation.cancelScroll = cancelScroll;
   schedule();
+
   const dispose = () => {
     if (stopped) return;
     stopped = true;
     cancelScroll();
     pulseAnimation?.cancel();
+
     if (frame !== null) cancelAnimationFrame(frame);
     observer.disconnect();
     stopObservingResize();
+
     for (const stop of unsubscribe) stop();
+
     if (activation.cancelScroll === cancelScroll) delete activation.cancelScroll;
     clear();
   };
+
   return dispose;
 }
 
@@ -362,7 +425,9 @@ export function AssistantCitationSource({
   useEffect(() => {
     const root = rootRef.current;
     const list = listRef.current;
+
     if (!root || !list || !request || request.citation.messageId !== messageId) return;
+
     return observeAssistantCitationSource({ root, itemKey, request, list });
   }, [itemKey, listRef, messageId, request]);
 

@@ -16,6 +16,7 @@ const FOLDS = [
   { id: "half", angle: 90 },
   { id: "open", angle: 180 },
 ] as const;
+
 const STANDS = [
   { id: "laptop", label: msg("Laptop stand") },
   { id: "tent", label: msg("Tent stand") },
@@ -32,12 +33,14 @@ export function DeviceDuoControls(props: {
   const m = useMessages();
   const { fold, stand, phoneVertical: reportedVertical, settled } = duoFoldState(screen);
   const [settledVertical, setSettledVertical] = useState(reportedVertical);
+
   if (settled && settledVertical !== reportedVertical) setSettledVertical(reportedVertical);
   const [standVertical, setStandVertical] = useState(settledVertical);
   const phoneVertical = stand ? standVertical : settledVertical;
   // Only one command can wait; defer fold controls until stand rotation and queued commands settle in the
   // correct display frame.
   const foldWaits = props.state.pending && (stand || props.state.requested?.control === "pose");
+
   const foldLabels = {
     closed: gt("Closed", { $context: "iPhone Duo fold shape" }),
     half: phoneVertical
@@ -45,6 +48,7 @@ export function DeviceDuoControls(props: {
       : gt("Laptop", { $context: "iPhone Duo fold shape" }),
     open: gt("Open", { $context: "iPhone Duo fold shape" }),
   };
+
   const button = (
     key: string,
     label: string,
@@ -72,8 +76,10 @@ export function DeviceDuoControls(props: {
       {glyph}
     </SharedTooltipTrigger>
   );
+
   const group =
     "pointer-events-auto flex shrink-0 flex-col items-center gap-1 rounded-full border border-border/50 bg-background/80 p-1 shadow-sm";
+
   return (
     <div aria-label={gt("iPhone Duo stands")} className="flex flex-col items-center gap-2">
       <div role="group" aria-label={gt("Fold shape")} className={group}>

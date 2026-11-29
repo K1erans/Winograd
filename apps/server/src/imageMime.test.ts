@@ -23,6 +23,7 @@ describe("imageMime", () => {
   it("rejects payload with characters outside the base64 alphabet", () => {
     expect(parseBase64DataUrl("data:image/png;base64,SGVs!bG8=")).toBeNull();
     expect(parseBase64DataUrl("data:image/png;base64,SGVs,bG8=")).toBeNull();
+
     for (const space of ["\v", "\u00a0", "\u2003"]) {
       expect(parseBase64DataUrl(`data:image/png;base64,SGVs${space}bG8=`)).toBeNull();
     }

@@ -5,6 +5,7 @@ import { m, type MessageResolver } from "../../../i18n/messages";
 
 export function reviewGuideState(data: PullRequestReviewGuideResult | null) {
   const guide = data?.guide ?? null;
+
   return {
     guide,
     running: data?.run?._tag === "Running",
@@ -27,6 +28,7 @@ export function guideNoticeState(
   resolve: MessageResolver = m,
 ) {
   const { guide, stale, failure } = reviewGuideState(state.data);
+
   if (state.running) {
     return {
       kind: "writing" as const,
@@ -41,7 +43,9 @@ export function guideNoticeState(
       action: guide ? resolve(msg("Rewriting…")) : resolve(msg("Writing guide…")),
     };
   }
+
   const error = state.startError ?? failure;
+
   if (error) {
     return {
       kind: "failed" as const,
@@ -50,6 +54,7 @@ export function guideNoticeState(
       action: resolve(msg("Try again")),
     };
   }
+
   if (state.error) {
     return {
       kind: "unavailable" as const,
@@ -58,6 +63,7 @@ export function guideNoticeState(
       action: resolve(msg("Try again")),
     };
   }
+
   if (!state.data) {
     return {
       kind: "loading" as const,
@@ -66,6 +72,7 @@ export function guideNoticeState(
       action: resolve(msg("Loading guide…")),
     };
   }
+
   if (stale) {
     return {
       kind: "stale" as const,
@@ -76,6 +83,7 @@ export function guideNoticeState(
       action: resolve(msg("Rewrite guide")),
     };
   }
+
   return {
     kind: guide ? ("ready" as const) : ("empty" as const),
     title: resolve(msg("Review guide")),

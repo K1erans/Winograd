@@ -20,6 +20,7 @@ import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAuthFlow from "./providerAuthFlow.ts";
+import { Predicate } from "effect";
 
 const instanceId = ProviderInstanceId.make("auth-flow-test");
 const method = { id: "browser", name: "Browser", description: null, type: "agent" as const };
@@ -27,6 +28,7 @@ const method = { id: "browser", name: "Browser", description: null, type: "agent
 it.effect("distinguishes pending method discovery from an agent with no sign-in methods", () =>
   Effect.gen(function* () {
     const discovered = yield* Deferred.make<ReadonlyArray<typeof method>>();
+
     const controller = yield* ProviderAuthFlow.make({
       instanceId,
       credentialBinding: { owner: "provider", key: "shared-agent" },
@@ -34,16 +36,20 @@ it.effect("distinguishes pending method discovery from an agent with no sign-in 
       authenticate: () => Effect.void,
       logout: Effect.void,
     });
+
     const pending = yield* controller
       .subscribe("owner")
       .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+
     assert.isUndefined(pending.methods);
     yield* Deferred.succeed(discovered, []);
+
     const ready = yield* controller.subscribe("owner").pipe(
       Stream.filter((state) => state.methods !== undefined),
       Stream.runHead,
       Effect.map(Option.getOrThrow),
     );
+
     assert.deepEqual(ready.methods, []);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -53,6 +59,7 @@ const makeHarness = Effect.gen(function* () {
   const verified = yield* Deferred.make<void>();
   const started = yield* Deferred.make<void>();
   let attempts = 0;
+
   const controller = yield* ProviderAuthFlow.make({
     instanceId,
     credentialBinding: { owner: "provider", key: "shared-agent" },
@@ -79,12 +86,14 @@ const makeHarness = Effect.gen(function* () {
       }),
     logout: Effect.void,
   });
+
   const phase = (phase: ProviderAuthState["phase"], owner = "owner") =>
     controller.subscribe(owner).pipe(
       Stream.filter((state) => state.phase === phase),
       Stream.runHead,
       Effect.map(Option.getOrThrow),
     );
+
   return { controller, phase, started, verified, attempts: () => attempts };
 });
 
@@ -93,22 +102,30 @@ it.effect("requires owner consent and provider verification before success", () 
     const { controller, phase, started, verified, attempts } = yield* makeHarness;
     const state = yield* controller.start("owner");
     yield* Deferred.await(started);
+
     const response = {
       instanceId,
       flowId: state.flowId!,
       interactionId: "consent",
       response: { type: "browser" as const, action: "accept" as const },
     };
+
     const other = yield* phase("waiting", "other");
     assert.isNull(other.interaction);
     assert.isNull(other.flowId);
     assert.isTrue(
-      (yield* controller.respond!("other", response).pipe(Effect.result))._tag === "Failure",
+      Predicate.isTagged(
+        yield* controller.respond!("other", response).pipe(Effect.result),
+        "Failure",
+      ),
     );
     assert.isTrue(
-      (yield* controller.respond!("owner", { ...response, interactionId: "stale" }).pipe(
-        Effect.result,
-      ))._tag === "Failure",
+      Predicate.isTagged(
+        yield* controller.respond!("owner", { ...response, interactionId: "stale" }).pipe(
+          Effect.result,
+        ),
+        "Failure",
+      ),
     );
     yield* controller.start("owner");
     assert.strictEqual(attempts(), 1);
@@ -127,12 +144,15 @@ it.effect("cancellation rejects late consent and permits another login", () =>
     yield* controller.cancel("owner", state.flowId!);
     assert.strictEqual((yield* phase("cancelled")).phase, "cancelled");
     assert.isTrue(
-      (yield* controller.respond!("owner", {
-        instanceId,
-        flowId: state.flowId!,
-        interactionId: "consent",
-        response: { type: "browser", action: "accept" },
-      }).pipe(Effect.result))._tag === "Failure",
+      Predicate.isTagged(
+        yield* controller.respond!("owner", {
+          instanceId,
+          flowId: state.flowId!,
+          interactionId: "consent",
+          response: { type: "browser", action: "accept" },
+        }).pipe(Effect.result),
+        "Failure",
+      ),
     );
     const next = yield* controller.start("other");
     assert.notStrictEqual(next.flowId, state.flowId);
@@ -154,7 +174,7 @@ it.effect("closes admitted provider processes and blocks new ones while login is
     yield* Deferred.await(started);
     assert.isTrue(closed);
     assert.isTrue(
-      (yield* controller.withAccess!(Effect.void).pipe(Effect.result))._tag === "Failure",
+      Predicate.isTagged(yield* controller.withAccess!(Effect.void).pipe(Effect.result), "Failure"),
     );
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -197,6 +217,7 @@ it.effect.each([
   ({ interaction, response }) =>
     Effect.gen(function* () {
       const received = yield* Deferred.make<ProviderAuthResponse>();
+
       const controller = yield* ProviderAuthFlow.make({
         instanceId,
         credentialBinding: { owner: "t3", key: "binding" },
@@ -208,20 +229,26 @@ it.effect.each([
             );
             yield* Deferred.await(received);
             yield* context.verifying;
+
             return yield* Effect.never;
           }),
         logout: Effect.void,
       });
+
       const state = yield* controller.start("owner");
+
       const pending = yield* controller.subscribe("owner").pipe(
         Stream.filter((state) => state.phase === "waiting"),
         Stream.runHead,
         Effect.map(Option.getOrThrow),
       );
+
       assert.deepStrictEqual(pending.interaction, interaction);
+
       const hidden = yield* controller
         .subscribe("other")
         .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+
       assert.isNull(hidden.interaction);
       yield* controller.respond!("owner", {
         instanceId,
@@ -230,11 +257,13 @@ it.effect.each([
         response,
       });
       assert.deepStrictEqual(yield* Deferred.await(received), response);
+
       const verifying = yield* controller.subscribe("owner").pipe(
         Stream.filter((state) => state.phase === "verifying"),
         Stream.runHead,
         Effect.map(Option.getOrThrow),
       );
+
       assert.isNull(verifying.interaction);
       assert.notInclude(verifying.message ?? "", "private-token");
       yield* controller.cancel("owner", state.flowId!);
@@ -258,17 +287,22 @@ it.effect("shows a device code only to its owner without treating it as authenti
           .pipe(Effect.andThen(Effect.never)),
       logout: Effect.void,
     });
+
     const start = yield* controller.start("owner");
+
     const waiting = yield* controller.subscribe("owner").pipe(
       Stream.filter((state) => state.phase === "waiting"),
       Stream.runHead,
       Effect.map(Option.getOrThrow),
     );
+
     assert.strictEqual(waiting.interaction?.type, "deviceCode");
     assert.strictEqual(waiting.authorizationUrl, "https://example.com/device");
+
     const other = yield* controller
       .subscribe("other")
       .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+
     assert.isNull(other.interaction);
     assert.isNull(other.authorizationUrl);
     yield* controller.cancel("owner", start.flowId!);
@@ -299,12 +333,15 @@ it.effect.each([
       authenticate: () => failure,
       logout: Effect.void,
     });
+
     yield* controller.start("owner");
+
     const failed = yield* controller.subscribe("owner").pipe(
       Stream.filter((state) => state.phase === "failed"),
       Stream.runHead,
       Effect.map(Option.getOrThrow),
     );
+
     assert.strictEqual(failed.message, message);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -316,6 +353,7 @@ const makeBlockingResponseHarness = Effect.gen(function* () {
   const cleanupFinished = yield* Deferred.make<void>();
   const authenticationFinished = yield* Deferred.make<void>();
   let responses = 0;
+
   const controller = yield* ProviderAuthFlow.make({
     instanceId,
     credentialBinding: { owner: "t3", key: "blocked-response" },
@@ -333,6 +371,7 @@ const makeBlockingResponseHarness = Effect.gen(function* () {
             Effect.gen(function* () {
               responses++;
               yield* Deferred.succeed(entered, undefined);
+
               return yield* Effect.never;
             }).pipe(
               Effect.ensuring(
@@ -348,19 +387,23 @@ const makeBlockingResponseHarness = Effect.gen(function* () {
       }),
     logout: Effect.void,
   });
+
   const start = yield* controller.start("owner");
   yield* controller.subscribe("owner").pipe(
     Stream.filter((state) => state.phase === "waiting"),
     Stream.runHead,
   );
+
   const input = {
     instanceId,
     flowId: start.flowId!,
     interactionId: "blocked",
     response: { type: "browser" as const, action: "accept" as const },
   };
+
   const response = yield* controller.respond!("owner", input).pipe(Effect.exit, Effect.forkChild);
   yield* Deferred.await(entered);
+
   return {
     controller,
     input,
@@ -381,11 +424,13 @@ it.effect.each(["cancel", "logout"] as const)(
       const duplicate = yield* Effect.flip(harness.controller.respond!("owner", harness.input));
       assert.include(duplicate.detail, "already in progress");
       assert.equal(harness.responses(), 1);
+
       const stopping = yield* (
         action === "cancel"
           ? harness.controller.cancel("owner", harness.input.flowId)
           : harness.controller.logout(Effect.void)
       ).pipe(Effect.forkChild);
+
       yield* Deferred.await(harness.cleanupStarted);
       assert.isTrue(yield* harness.controller.isChangingCredentials!);
       assert.isUndefined(stopping.pollUnsafe());
@@ -410,11 +455,13 @@ it.effect(
       const denied = yield* Effect.flip(harness.controller.withAccess!(Effect.void));
       assert.include(denied.detail, "changing");
       yield* Deferred.succeed(harness.cleanupReleased, undefined);
+
       const succeeded = yield* harness.controller.subscribe("owner").pipe(
         Stream.filter((state) => state.phase === "succeeded"),
         Stream.runHead,
         Effect.map(Option.getOrThrow),
       );
+
       assert.equal(succeeded.phase, "succeeded");
       assert.isTrue(yield* Deferred.isDone(harness.cleanupFinished));
       assert.isTrue(Exit.isFailure(yield* Fiber.join(harness.response)));
@@ -425,9 +472,11 @@ it.effect(
 it.effect("closing the controller scope interrupts and drains its adapter response", () =>
   Effect.gen(function* () {
     const scope = yield* Scope.make();
+
     const harness = yield* makeBlockingResponseHarness.pipe(
       Effect.provideService(Scope.Scope, scope),
     );
+
     const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
     yield* Deferred.await(harness.cleanupStarted);
     assert.isUndefined(closing.pollUnsafe());
@@ -442,6 +491,7 @@ it.effect("a failed method refresh keeps the last discovered methods", () =>
   Effect.gen(function* () {
     let fail = false;
     let removed = false;
+
     const controller = yield* ProviderAuthFlow.make({
       instanceId,
       credentialBinding: { owner: "provider", key: "shared-agent" },
@@ -459,12 +509,15 @@ it.effect("a failed method refresh keeps the last discovered methods", () =>
           removed = true;
         }),
     });
+
     yield* controller.refreshMethods!;
     fail = true;
     yield* controller.refreshMethods!;
+
     const state = yield* controller
       .subscribe("owner")
       .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+
     assert.deepEqual(state.methods, [method]);
     assert.strictEqual(state.message, "interrupted");
     const error = yield* Effect.flip(controller.removeMethod!(method.id));
@@ -472,9 +525,11 @@ it.effect("a failed method refresh keeps the last discovered methods", () =>
     assert.strictEqual(error.detail, "interrupted");
     fail = false;
     yield* controller.refreshMethods!;
+
     const refreshed = yield* controller
       .subscribe("owner")
       .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+
     assert.deepEqual(refreshed.methods, []);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -505,6 +560,7 @@ it.effect("profile import stops owned sessions and gates access until credential
       authenticate: () => Effect.void,
       logout: Effect.void,
     });
+
     let closed = false;
     yield* controller.withAccess!(
       Effect.addFinalizer(() =>
@@ -515,16 +571,20 @@ it.effect("profile import stops owned sessions and gates access until credential
     );
     const writing = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
+
     const imported = yield* controller.adoptCredentials!(
       Deferred.succeed(writing, undefined).pipe(Effect.andThen(Deferred.await(release))),
       Effect.sync(() => {
         assert.isTrue(closed);
       }),
     ).pipe(Effect.forkChild);
+
     yield* Deferred.await(writing);
+
     const denied = yield* controller.withAccess!(Effect.succeed("old credential process")).pipe(
       Effect.result,
     );
+
     assert.strictEqual(denied._tag, "Failure");
     yield* Deferred.succeed(release, undefined);
     assert.strictEqual((yield* Fiber.join(imported)).phase, "succeeded");

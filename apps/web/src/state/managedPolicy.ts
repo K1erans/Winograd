@@ -11,6 +11,7 @@ export function useManagedPolicy(
   environmentId: EnvironmentId | null | undefined,
 ): ManagedPolicySummary | undefined {
   const serverConfigs = useServerConfigs();
+
   return environmentId == null ? undefined : serverConfigs.get(environmentId)?.managedPolicy;
 }
 
@@ -28,8 +29,10 @@ export function firstManagedDenial(
 ): string | undefined {
   for (const policy of policies) {
     const denial = deny(policy);
+
     if (denial !== undefined) return denial;
   }
+
   return undefined;
 }
 
@@ -64,9 +67,12 @@ export function managedInstanceLocks(
   resolve: MessageResolver = m,
 ): ManagedInstanceLocks | undefined {
   const paths = policy?.limits?.providers?.lockedInstanceFields?.[driver];
+
   if (policy === undefined || paths === undefined || paths.length === 0) return undefined;
+
   const fieldsUnder = (prefix: string) =>
     new Set(paths.flatMap((path) => (path.startsWith(prefix) ? [path.slice(prefix.length)] : [])));
+
   return {
     configKeys: fieldsUnder("config."),
     environmentNames: fieldsUnder("environment."),

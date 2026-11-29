@@ -11,18 +11,22 @@ const PID_OFFSET = 20;
 
 function readStat(pid: number): { state: string; parent: number; startTime: bigint } | undefined {
   let stat: string;
+
   try {
     stat = NodeFS.readFileSync(`/proc/${pid}/stat`, "utf8");
   } catch {
     return undefined;
   }
+
   // proc(5): the command name is in parentheses and may itself contain ") ".
   const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
   const parent = Number(fields[1]);
   const startTime = fields[19];
+
   if (fields[0] === undefined || !Number.isSafeInteger(parent) || !/^\d+$/.test(startTime ?? "")) {
     return undefined;
   }
+
   return { state: fields[0], parent, startTime: BigInt(startTime!) };
 }
 
@@ -30,11 +34,13 @@ function readStat(pid: number): { state: string; parent: number; startTime: bigi
 export const linuxProcessIdentity: MacProcessAuditToken = {
   read(pid) {
     const stat = readStat(pid);
+
     // A zombie holds no lock and cannot be signalled into exiting.
     if (stat === undefined || stat.state === "Z") return undefined;
     const token = Buffer.alloc(TOKEN_BYTES);
     token.writeBigUInt64LE(stat.startTime);
     token.writeUInt32LE(pid, PID_OFFSET);
+
     return token.toString("hex");
   },
   executable(pid) {
@@ -47,12 +53,15 @@ export const linuxProcessIdentity: MacProcessAuditToken = {
   parent: (pid) => readStat(pid)?.parent,
   signal(token, name) {
     const pid = Buffer.from(token, "hex").readUInt32LE(PID_OFFSET);
+
     // Node has no pidfd signal; checking the start time first leaves only a reuse race of
     // microseconds, after the record's process was already seen as this backend.
     if (linuxProcessIdentity.read(pid) !== token) return;
+
     try {
       NodeProcess.kill(pid, name);
     } catch (error) {
+      // SAFETY: process.kill throws ErrnoException for signal delivery failures.
       if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
     }
   },

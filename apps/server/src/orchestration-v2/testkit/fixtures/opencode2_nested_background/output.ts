@@ -40,18 +40,21 @@ export function assertOpenCode2NestedBackgroundOutput(
 
   const indexOf = (predicate: (event: (typeof result.domainEvents)[number]) => boolean) =>
     result.domainEvents.findIndex(predicate);
+
   const rootTurnEnded = indexOf(
     (event) =>
       event.type === "run.updated" &&
       event.payload.id === projection.runs[0]?.id &&
       event.payload.status === "completed",
   );
+
   const grandchildDone = indexOf(
     (event) =>
       event.type === "subagent.updated" &&
       event.payload.id === grandchild.id &&
       event.payload.status === "completed",
   );
+
   // The run completes at turn end; its checkpoint capture settles after the grandchild.
   const runCaptured = indexOf(
     (event) =>
@@ -59,6 +62,7 @@ export function assertOpenCode2NestedBackgroundOutput(
       event.payload.id === projection.runs[0]?.id &&
       event.payload.checkpointId !== null,
   );
+
   assert.isAtLeast(rootTurnEnded, 0);
   assert.isAbove(grandchildDone, rootTurnEnded, "the thread's turn ends before the grandchild");
   assert.isAbove(runCaptured, grandchildDone, "the run's capture waits for the grandchild");

@@ -37,6 +37,7 @@ import * as SourceControlDiscovery from "./SourceControlDiscovery.ts";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 
 const kind = SourceControlProviderKind.make;
+const NOT_FOUND: PlatformError.SystemErrorTag = "NotFound";
 
 // Serves both the host's runs and the server's own VCS probes, whose inputs share these fields.
 const run = (
@@ -46,20 +47,23 @@ const run = (
   >,
 ): Effect.Effect<SourceControlHost.SourceControlProcessOutput, VcsError> => {
   const context = { operation: input.operation, command: input.command, cwd: input.cwd };
+
   if (input.command === "slow-cli") {
     return Effect.fail(new VcsProcessTimeoutError({ ...context, timeoutMs: 5_000 }));
   }
+
   if (input.command === "broken-cli") {
     return Effect.fail(
       new VcsProcessExitError({ ...context, exitCode: 1, detail: "broken-cli: bad install" }),
     );
   }
+
   if (input.command === "absent-cli") {
     return Effect.fail(
       new VcsProcessSpawnError({
         ...context,
         cause: PlatformError.systemError({
-          _tag: "NotFound",
+          _tag: NOT_FOUND,
           module: "ChildProcess",
           method: "spawn",
           pathOrDescriptor: input.command,
@@ -67,6 +71,7 @@ const run = (
       }),
     );
   }
+
   if (input.args[0] === "--version") {
     return input.command === "missing-cli"
       ? Effect.fail(
@@ -79,6 +84,7 @@ const run = (
         )
       : Effect.succeed(TestSourceControlHost.processOutput(`${input.command} version test\n`));
   }
+
   return Effect.succeed(
     TestSourceControlHost.processOutput(`signed in as ${input.command}-user\n`),
   );
@@ -187,11 +193,14 @@ it.effect("explains a CLI whose version probe failed instead of advising an inst
   Effect.gen(function* () {
     const discovery = yield* SourceControlDiscovery.SourceControlDiscovery;
     const result = yield* discovery.discover;
+
     const item = (name: string) => {
       const found = result.sourceControlProviders.find((entry) => entry.kind === kind(name));
       assert.isDefined(found);
+
       return found;
     };
+
     const authDetail = (name: string) => Option.getOrElse(item(name).auth.detail, () => "");
 
     assert.notInclude(item("slow").installHint, "Install slow.");
@@ -228,13 +237,15 @@ it.effect("explains a CLI whose version probe failed instead of advising an inst
 );
 
 it.effect("answers once the slowest probe does instead of after every probe in turn", () => {
-  const delays: Record<string, Duration.Input> = {
-    "git --version": "1 second",
-    "slow-version-cli --version": "3 seconds",
-    "slow-version-cli auth": "1 second",
-  };
+  const delays = new Map<string, Duration.Input>([
+    ["git --version", "1 second"],
+    ["slow-version-cli --version", "3 seconds"],
+    ["slow-version-cli auth", "1 second"],
+  ]);
+
   const timedRun: typeof run = (input) =>
-    run(input).pipe(Effect.delay(delays[`${input.command} ${input.args[0]}`] ?? Duration.zero));
+    run(input).pipe(Effect.delay(delays.get(`${input.command} ${input.args[0]}`) ?? Duration.zero));
+
   return Effect.gen(function* () {
     const discovery = yield* SourceControlDiscovery.SourceControlDiscovery;
     const fiber = yield* Effect.forkChild(discovery.discover);
@@ -269,12 +280,15 @@ it.effect.each(["darwin", "linux"] as const)(
               : Object.assign(new Error("spawn Unknown system error -86"), { errno: -86 }),
         }),
       );
+
     return Effect.gen(function* () {
       const discovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const result = yield* discovery.discover;
+
       for (const item of [...result.versionControlSystems, ...result.sourceControlProviders]) {
         if (item.kind === kind("gamma")) continue;
         assert.strictEqual(item.status, "missing");
+
         if (platform === "darwin" && item.executable !== "missing-cli") {
           assert.include(
             item.installHint,
@@ -317,11 +331,13 @@ it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         Effect.sync(() => {
           const saved = { PATH: env.PATH, SHELL: env.SHELL };
           env.SHELL = loginShell;
+
           return saved;
         }),
         (saved) =>
           Effect.sync(() => {
             env.PATH = saved.PATH;
+
             if (saved.SHELL === undefined) delete env.SHELL;
             else env.SHELL = saved.SHELL;
           }),
@@ -334,6 +350,7 @@ it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       yield* fs.writeFileString(path.join(home, ".profile"), 'export PATH="$HOME/fakebin:$PATH"\n');
 
       const discovery = yield* SourceControlDiscovery.SourceControlDiscovery;
+
       const jj = (yield* discovery.discover).versionControlSystems.find(
         (item) => item.kind === "jj",
       );

@@ -23,6 +23,7 @@ function Chrome() {
 it("names the page on screen, not the one still loading", async () => {
   const slowPage = Promise.withResolvers<void>();
   const root = createRootRoute({ component: Chrome });
+
   const router = createRouter({
     routeTree: root.addChildren([
       createRoute({
@@ -40,6 +41,7 @@ it("names the page on screen, not the one still loading", async () => {
     ]),
     history: createMemoryHistory({ initialEntries: ["/settings/general"] }),
   });
+
   await using screen = await render(<RouterProvider router={router} />, { router: false });
   const chrome = screen.getByTestId("chrome");
   await expect.element(chrome).toHaveTextContent("/settings/general");

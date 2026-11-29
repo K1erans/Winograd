@@ -39,20 +39,30 @@ export function detectPullRequestComposerTrigger(
 ): PullRequestComposerTrigger | null {
   const end = Math.max(0, Math.min(text.length, cursor));
   const next = text[end];
+
   if (next !== undefined && !/\s/.test(next)) return null;
   let start = end;
+
   while (start > 0 && !/\s/.test(text[start - 1] ?? "")) start -= 1;
   const match = TOKEN.exec(text.slice(start, end));
+
   if (!match) return null;
   const sigil = match[2];
+
   if (sigil === "#" || sigil === "!") {
     return support.referenceSigils?.includes(sigil)
       ? { kind: "reference", sigil, query: match[3] ?? "", rangeStart: start, rangeEnd: end }
       : null;
   }
+
   return support.mentions === true
     ? { kind: "mention", sigil: "@", query: match[1] ?? "", rangeStart: start, rangeEnd: end }
     : null;
+}
+
+export interface PullRequestCompletionInsertion {
+  text: string;
+  cursor: number;
 }
 
 /** Replaces the trigger with `token` and leaves the caret past the space after it. */
@@ -60,12 +70,15 @@ export function insertPullRequestCompletion(
   text: string,
   trigger: PullRequestComposerTrigger,
   token: string,
-): { text: string; cursor: number } {
+): PullRequestCompletionInsertion {
   const followedBySpace = /[ \t]/.test(text[trigger.rangeEnd] ?? "");
+
   if (!followedBySpace) {
     return replaceTextRange(text, trigger.rangeStart, trigger.rangeEnd, `${token} `);
   }
+
   const inserted = replaceTextRange(text, trigger.rangeStart, trigger.rangeEnd, token);
+
   return { ...inserted, cursor: inserted.cursor + 1 };
 }
 
@@ -79,7 +92,9 @@ export function pullRequestCompletionKey(
   let end = MAX_COMPLETION_SEARCH_UNITS;
   const before = trigger.query.charCodeAt(end - 1);
   const after = trigger.query.charCodeAt(end);
+
   if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end -= 1;
+
   return `${trigger.sigil}${trigger.query.slice(0, end)}`;
 }
 
@@ -102,6 +117,7 @@ export function narrowPullRequestMentions<A extends { login: string; name: strin
   limit: number,
 ): A[] {
   const needle = typed.toLowerCase();
+
   return users
     .filter(
       (user) =>
@@ -120,6 +136,7 @@ export function narrowPullRequestReferences<
   limit: number,
 ): A[] {
   const needle = trigger.query.toLowerCase();
+
   return candidates
     .filter(
       (candidate) =>
@@ -145,6 +162,7 @@ export function pullRequestCompletions(
   limit: number,
 ): ReadonlyArray<PullRequestCompletion> {
   if (trigger === null) return [];
+
   return trigger.kind === "mention"
     ? narrowPullRequestMentions(options?.authors ?? [], trigger.query, limit).map((actor) => ({
         kind: "mention",

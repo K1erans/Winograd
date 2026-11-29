@@ -14,7 +14,8 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { enrichProviderSnapshotWithVersionAdvisory } from "@t3tools/provider-core/server/maintenanceResolver";
-import { fetchLatestFxVersion, makeFxMaintenance } from "./maintenance.ts";
+import { fetchLatestFxVersion, createFxMaintenance } from "./maintenance.ts";
+import { Predicate } from "effect";
 
 const snapshot: ServerProvider = {
   instanceId: ProviderInstanceId.make("fx"),
@@ -43,19 +44,25 @@ it.layer(maintenanceLayer)("fx maintenance", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const prefix = yield* fs
         .makeTempDirectoryScoped({ prefix: "t3-fx-brew-" })
         .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+
       const brewPath = path.join(prefix, "bin", "brew");
       yield* fs.makeDirectory(path.dirname(brewPath), { recursive: true });
       yield* fs.writeFileString(brewPath, "");
       let reportedPrefix = prefix;
+
       const spawner = ChildProcessSpawner.make((command) => {
-        if (command._tag !== "StandardCommand") return Effect.die("Expected a brew probe");
+        if (!Predicate.isTagged(command, "StandardCommand"))
+          return Effect.die("Expected a brew probe");
+
         const output =
           command.args[0] === "--prefix"
             ? reportedPrefix
             : JSON.stringify({ formulae: [{ versions: { stable: "0.0.14" } }] });
+
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
@@ -72,6 +79,7 @@ it.layer(maintenanceLayer)("fx maintenance", (it) => {
           }),
         );
       });
+
       const context = {
         binaryPath: path.join(prefix, "bin", "fx"),
         resolvedCommandPath: path.join(prefix, "bin", "fx"),
@@ -79,13 +87,18 @@ it.layer(maintenanceLayer)("fx maintenance", (it) => {
         platform: "darwin" as const,
         env: { PATH: "" },
       };
-      const resolver = makeFxMaintenance(Effect.die("Homebrew must not use fx's release channel"));
+
+      const resolver = createFxMaintenance(
+        Effect.die("Homebrew must not use fx's release channel"),
+      );
+
       const capabilities = yield* resolver
         .resolve(context)
         .pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provideService(HostProcess.Platform, "darwin"),
         );
+
       expect(capabilities.update).toMatchObject({
         executable: brewPath,
         args: ["upgrade", "fx-agent"],
@@ -116,7 +129,8 @@ it.layer(maintenanceLayer)("fx maintenance", (it) => {
   it.effect("offers `fx upgrade` on the instance's own binary once a newer release is out", () =>
     Effect.gen(function* () {
       const binaryPath = "/opt/tools/custom fx";
-      const capabilities = yield* makeFxMaintenance(
+
+      const capabilities = yield* createFxMaintenance(
         fetchLatestFxVersion().pipe(
           Effect.provideService(HttpClient.HttpClient, serving(new Response("v0.0.15\n"))),
         ),
@@ -127,6 +141,7 @@ it.layer(maintenanceLayer)("fx maintenance", (it) => {
         platform: "darwin",
         env: { HOME: "/home/fx" },
       });
+
       expect(capabilities.update).toMatchObject({
         executable: binaryPath,
         args: ["upgrade"],
@@ -141,6 +156,7 @@ it.layer(maintenanceLayer)("fx maintenance", (it) => {
         Effect.provideService(HttpClient.HttpClient, serving(new Response("unused"))),
         Effect.provide(ProviderLatestVersions.layer),
       );
+
       expect(enriched.versionAdvisory).toMatchObject({
         status: "behind_latest",
         currentVersion: "0.0.13",
@@ -149,11 +165,12 @@ it.layer(maintenanceLayer)("fx maintenance", (it) => {
         updateCommand: `'${binaryPath}' upgrade`,
       });
 
-      const resolver = makeFxMaintenance(Effect.succeed("0.0.15"));
+      const resolver = createFxMaintenance(Effect.succeed("0.0.15"));
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-fx-mise-" });
       const wrapperPath = path.join(directory, "fx");
+
       for (const { managedPath, env } of [
         { managedPath: "/home/fx/.local/share/mise/installs/fx/0.0.15/bin/fx", env: {} },
         { managedPath: "/home/fx/.local/share/mise/shims/fx", env: {} },
@@ -189,7 +206,9 @@ it.layer(maintenanceLayer)("fx maintenance", (it) => {
             platform: "linux",
             env,
           });
+
           expect(managed.update).toBeNull();
+
           const managedSnapshot = yield* enrichProviderSnapshotWithVersionAdvisory(
             snapshot,
             managed,
@@ -200,6 +219,7 @@ it.layer(maintenanceLayer)("fx maintenance", (it) => {
             Effect.provideService(HttpClient.HttpClient, serving(new Response("unused"))),
             Effect.provide(ProviderLatestVersions.layer),
           );
+
           expect(managedSnapshot.versionAdvisory).toMatchObject({
             status: "behind_latest",
             latestVersion: "0.0.15",
@@ -208,8 +228,10 @@ it.layer(maintenanceLayer)("fx maintenance", (it) => {
           expect(managed.installPath).toBe(paths.realCommandPath);
         }
       }
+
       for (const command of ["x", "exec"]) {
         yield* fs.writeFileString(wrapperPath, `#!/bin/sh\nexec mise ${command} -- fx "$@"\n`);
+
         const managed = yield* resolver.resolve({
           binaryPath: wrapperPath,
           resolvedCommandPath: wrapperPath,
@@ -217,10 +239,12 @@ it.layer(maintenanceLayer)("fx maintenance", (it) => {
           platform: "linux",
           env: { MISE_SHIMS_DIR: directory, MISE_SYSTEM_SHIMS_DIR: directory },
         });
+
         expect(managed.update).toBeNull();
         expect(managed.installPath).toBe(wrapperPath);
         expect(yield* managed.lookupLatestVersion!).toBe("0.0.15");
       }
+
       yield* fs.writeFileString(wrapperPath, "#!/bin/sh\nexit 0\n");
       expect(
         (yield* resolver.resolve({
@@ -253,16 +277,21 @@ it.layer(maintenanceLayer)("fx maintenance", (it) => {
         const latest = yield* fetchLatestFxVersion().pipe(
           Effect.provideService(HttpClient.HttpClient, serving(response)),
         );
+
         expect(latest).toBeNull();
       }
-      expect((yield* makeFxMaintenance(Effect.succeed("0.0.15")).resolve(null)).update).toBeNull();
+
+      expect(
+        (yield* createFxMaintenance(Effect.succeed("0.0.15")).resolve(null)).update,
+      ).toBeNull();
     }),
   );
 
   it.effect("offers no update or latest version on macOS 14, which newer fx cannot run on", () =>
     Effect.gen(function* () {
       const binaryPath = "/opt/tools/fx";
-      const capabilities = yield* makeFxMaintenance(Effect.succeed("0.0.15"))
+
+      const capabilities = yield* createFxMaintenance(Effect.succeed("0.0.15"))
         .resolve({
           binaryPath,
           resolvedCommandPath: binaryPath,
@@ -271,6 +300,7 @@ it.layer(maintenanceLayer)("fx maintenance", (it) => {
           env: {},
         })
         .pipe(Effect.provideService(HostProcess.KernelRelease, "23.6.0"));
+
       expect(capabilities.update).toBeNull();
       expect(capabilities.lookupLatestVersion).toBeUndefined();
     }),

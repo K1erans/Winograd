@@ -8,6 +8,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ProviderUserInputAnswers,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -33,16 +34,19 @@ const PARENT = ThreadId.make("thread:snapshot-body:parent");
 const FORK = ThreadId.make("thread:snapshot-body:fork");
 const parentRun = RunId.make("run:snapshot-body:parent");
 const ITEMS = 1_200;
+
 // Escapes, a lone surrogate, astral and two-byte text: every JSON.stringify string rule.
 const TEXT = 'quote " slash \\ tab \t nl \n nul \u0000 lone \ud800 astral 𝄞 界';
 
 // What HttpApiBuilder sends: JSON.stringify of the endpoint's own success codec (toCodecJson).
+// SAFETY: the threadSnapshot endpoint has one success schema, a contract codec that needs no services.
 const encodeAsEndpoint = Schema.encodeUnknownSync(
   [...EnvironmentHttpApi.groups.orchestration.endpoints.threadSnapshot.success][0] as Schema.Codec<
     unknown,
     unknown
   >,
 );
+
 const referenceBody = (snapshot: OrchestrationV2ThreadDetailSnapshot) =>
   Buffer.from(JSON.stringify(encodeAsEndpoint(snapshot)), "utf8");
 
@@ -95,6 +99,7 @@ const threadCreated = (
 
 const runCreated = (threadId: ThreadId, runId: RunId, at: DateTime.Utc) => {
   const rootNodeId = NodeId.make(`node:${runId}`);
+
   return {
     id: EventId.make(`event:${runId}:created`),
     type: "run.created",
@@ -146,6 +151,7 @@ const item = (
     completedAt: at,
     updatedAt: at,
   };
+
   const payloads: ReadonlyArray<OrchestrationV2TurnItem> = [
     {
       ...base,
@@ -188,34 +194,47 @@ const item = (
       result: ordinal % 2 === 0 ? null : TEXT,
     },
   ];
-  return {
-    id: EventId.make(`event:${threadId}:item:${ordinal}`),
-    type: "turn-item.updated",
-    threadId,
-    ...(runId === null ? {} : { runId }),
-    occurredAt: at,
-    payload: payloads[ordinal % payloads.length]!,
-  };
+
+  return runId === null
+    ? {
+        id: EventId.make(`event:${threadId}:item:${ordinal}`),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: at,
+        payload: payloads[ordinal % payloads.length]!,
+      }
+    : {
+        id: EventId.make(`event:${threadId}:item:${ordinal}`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: at,
+        payload: payloads[ordinal % payloads.length]!,
+      };
 };
 
 const seed = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const at = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+
   const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
     threadCreated(PARENT, at),
     runCreated(PARENT, parentRun, at),
     ...Array.from({ length: ITEMS }, (_, index) => item(PARENT, parentRun, index + 1, at)),
     // Larger than a chunk, astral throughout, at both offsets: chunks split inside one member.
     ...["", "x"].map((prefix, index) => {
+      // SAFETY: item() always builds a turn-item.updated event.
       const event = item(PARENT, parentRun, 1_000 * ITEMS + index * 5, at) as Extract<
         OrchestrationV2DomainEvent,
         { type: "turn-item.updated" }
       >;
+
       return { ...event, payload: { ...event.payload, input: prefix + "𝄞".repeat(600_000) } };
     }),
     threadCreated(FORK, at, parentRun),
     ...Array.from({ length: 40 }, (_, index) => item(FORK, null, index + 1, at)),
   ];
+
   for (const event of events) yield* projections.apply(event);
 });
 
@@ -227,10 +246,18 @@ const seededStore = <E>(events: Effect.Effect<void, E, ProjectionStore.Projectio
 
 const TestLayer = seededStore(seed);
 
-const cycle: Record<string, unknown> = {};
+interface Cycle {
+  self?: Cycle;
+}
+
+const cycle: Cycle = {};
+
 cycle.self = cycle;
+
 const sparse: Array<number> = [];
+
 sparse[2] = 3;
+
 // Values JSON cannot carry, for a field the schema leaves unknown.
 const NOT_JSON_VALUES: ReadonlyArray<unknown> = [
   undefined,
@@ -243,8 +270,9 @@ const NOT_JSON_VALUES: ReadonlyArray<unknown> = [
   sparse,
 ];
 
-const runtimeRequests = (answerSets: ReadonlyArray<Readonly<Record<string, unknown>>>) => {
+const runtimeRequests = (answerSets: ReadonlyArray<ProviderUserInputAnswers>) => {
   const at = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+
   return answerSets.map((answers, index) => ({
     id: RuntimeRequestId.make(`runtime-request:snapshot-body:${index}`),
     nodeId: NodeId.make(`node:${parentRun}`),
@@ -263,14 +291,18 @@ it.layer(TestLayer)("thread snapshot body", (it) => {
   it.effect("streams a long thread and its fork as the endpoint encodes them", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
+
       for (const threadId of [PARENT, FORK]) {
         const { snapshotSequence, projection } = yield* projections.getThreadSnapshot(threadId);
+
         const snapshot = {
           snapshotSequence,
           projection: projectThreadProjectionForWire(projection),
         };
+
         const streamed = yield* streamedBody(snapshot);
         assert.isTrue(streamed.bytes.equals(referenceBody(snapshot)));
+
         if (threadId === PARENT) {
           assert.strictEqual(snapshot.projection.turnItems.length, ITEMS + 2);
           assert.isTrue(
@@ -296,20 +328,26 @@ it.layer(TestLayer)("thread snapshot body", (it) => {
       const { snapshotSequence, projection } = yield* projections.getThreadSnapshot(PARENT);
       const wire = projectThreadProjectionForWire(projection);
       const [first, ...rest] = wire.turnItems;
+
+      const invalidStatus: string = "unknown";
+
       const invalid = {
         snapshotSequence,
         projection: {
           ...wire,
           turnItems: [
-            { ...first!, status: "unknown" } as unknown as OrchestrationV2TurnItem,
+            // SAFETY: deliberately invalid; the encoder must reject a status outside the schema.
+            { ...first!, status: invalidStatus } as OrchestrationV2TurnItem,
             ...rest,
           ],
         },
       };
+
       const notJson = NOT_JSON_VALUES.map((value) => ({ value })).map((answers) => ({
         snapshotSequence,
         projection: { ...wire, runtimeRequests: runtimeRequests([answers]) },
       }));
+
       for (const snapshot of [invalid, ...notJson]) {
         assert.throws(() => referenceBody(snapshot));
         const error = yield* encodeThreadSnapshotBody(snapshot).pipe(Effect.flip);
@@ -322,12 +360,16 @@ it.layer(TestLayer)("thread snapshot body", (it) => {
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const { snapshotSequence, projection } = yield* projections.getThreadSnapshot(FORK);
+
       // Deeper than a recursive writer, or one JSON.stringify call, can go: with and without bulk.
-      const nest = (leaf: unknown) => {
-        let deep = leaf;
+      const nest = (leaf: string) => {
+        let deep: unknown = leaf;
+
         for (let depth = 0; depth < 3_000; depth++) deep = depth % 2 === 0 ? [deep] : { deep };
+
         return deep;
       };
+
       const snapshot = {
         snapshotSequence,
         projection: {
@@ -344,6 +386,7 @@ it.layer(TestLayer)("thread snapshot body", (it) => {
           ]),
         },
       };
+
       const streamed = yield* streamedBody(snapshot);
       assert.isTrue(streamed.bytes.equals(referenceBody(snapshot)));
       assert.isAtMost(streamed.largestChunk, 1024 * 1024);
@@ -354,24 +397,30 @@ it.layer(TestLayer)("thread snapshot body", (it) => {
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const { snapshotSequence, projection } = yield* projections.getThreadSnapshot(FORK);
-      const snapshot = (deep: unknown) => ({
+
+      const snapshot = (deep: ProviderUserInputAnswers[string]) => ({
         snapshotSequence,
         projection: {
           ...projectThreadProjectionForWire(projection),
           runtimeRequests: runtimeRequests([{ deep }]),
         },
       });
+
       // A two-byte string puts JSON.stringify on its recursive path, which this depth overflows.
       let deep: unknown = "𝄞".repeat(10);
       let deepJson = JSON.stringify(deep);
+
       for (let depth = 0; depth < 20_000; depth++) {
         deep = depth % 2 === 0 ? [deep] : { deep };
         deepJson = depth % 2 === 0 ? `[${deepJson}]` : `{"deep":${deepJson}}`;
       }
+
       assert.throws(() => JSON.stringify(deep), RangeError);
+
       const expected = referenceBody(snapshot("placeholder"))
         .toString("utf8")
         .replace('"deep":"placeholder"', () => `"deep":${deepJson}`);
+
       const streamed = yield* streamedBody(snapshot(deep));
       assert.strictEqual(streamed.bytes.toString("utf8"), expected);
     }),

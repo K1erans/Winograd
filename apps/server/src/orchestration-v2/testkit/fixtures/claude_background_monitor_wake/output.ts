@@ -27,9 +27,11 @@ export function assertClaudeBackgroundMonitorWakeOutput(
   const projection = projectionFor(result, transcript.scenario);
   assertSemanticProjectionIntegrity(projection);
   assertUserMessagesInclude(projection, [CLAUDE_BACKGROUND_MONITOR_WAKE_PROMPT]);
+
   const monitorItem = projection.turnItems.find(
     (item) => item.nativeItemRef?.nativeId === "toolu_019b4EUbhEcYP4TS7vZn27N1",
   );
+
   assert.isDefined(monitorItem);
 
   const rosterTasks = result.domainEvents
@@ -37,8 +39,10 @@ export function assertClaudeBackgroundMonitorWakeOutput(
       event.type === "provider-thread.updated" ? (event.payload.pendingBackgroundTasks ?? []) : [],
     )
     .filter((task) => task.taskId === MONITOR_TASK_ID);
+
   // The first roster precedes task_started linking the Monitor call, so that entry reads command.
   assert.isAbove(rosterTasks.length, 1);
+
   for (const { runId, ...task } of rosterTasks.slice(1)) {
     // Adapter rosters carry no run; server rewrites of the stored thread carry the projection's stamp.
     if (runId !== undefined) assert.equal(runId, monitorItem?.runId);
@@ -53,6 +57,7 @@ export function assertClaudeBackgroundMonitorWakeOutput(
       sourceThreadId: monitorItem?.threadId,
     });
   }
+
   assert.deepEqual(projection.providerThreads[0]?.pendingBackgroundTasks ?? [], []);
 
   assert.deepEqual(backgroundNotifications(projection), [
@@ -64,10 +69,12 @@ export function assertClaudeBackgroundMonitorWakeOutput(
   ]);
 
   const [rootRun, wakeRun] = projection.runs;
+
   const assistantTexts = (runId: string | undefined) =>
     projection.turnItems.flatMap((item) =>
       item.runId === runId && item.type === "assistant_message" ? [item.text.trim()] : [],
     );
+
   assert.deepEqual(assistantTexts(rootRun?.id), ["STARTED"]);
   assert.deepEqual(assistantTexts(wakeRun?.id), ["WAKE_DONE"]);
 

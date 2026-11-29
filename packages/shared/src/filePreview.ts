@@ -3,12 +3,14 @@ import {
   isWorkspaceImagePreviewPath,
   mediaMimeTypeFromExtension,
 } from "./mediaPreview.ts";
+
 export {
   isWorkspaceAudioPreviewPath,
   isWorkspaceImagePreviewPath,
   mediaKindFromPath,
   mediaMimeTypeFromExtension,
 } from "./mediaPreview.ts";
+
 import { GENERIC_MIME_TYPES } from "./image.ts";
 import { parseUrl } from "./url.ts";
 import { videoMimeType } from "./video.ts";
@@ -18,18 +20,24 @@ const EPUB_PREVIEW_PATH = "/epub-preview.html";
 export function epubPreviewRequest(url: URL): { src: string; name: string } | null {
   const params = new URLSearchParams(url.hash.slice(1));
   const path = params.get("file");
+
   if (!path?.startsWith("/api/assets/")) return null;
   const asset = parseUrl(path, url.origin);
+
   if (asset?.origin !== url.origin || !asset.pathname.startsWith("/api/assets/")) return null;
+
   return { src: asset.href, name: params.get("name")?.slice(0, 300) || "EPUB" };
 }
 
 export function epubPreviewUrl(uri: string, name: string) {
   const asset = parseUrl(uri);
+
   if (!asset || (asset.protocol !== "https:" && asset.protocol !== "http:")) return null;
+
   if (!asset.pathname.startsWith("/api/assets/") || asset.username || asset.password) return null;
   const viewer = new URL(EPUB_PREVIEW_PATH, asset.origin);
   viewer.hash = new URLSearchParams({ file: asset.pathname + asset.search, name }).toString();
+
   return viewer.href;
 }
 
@@ -66,14 +74,22 @@ export function filePreviewKind(
   const generic = !mime || GENERIC_MIME_TYPES.has(mime) || mime === "text/plain";
   const richDocuments = options?.richDocuments !== false;
   const office = richDocuments ? officePreviewKind(file) : null;
+
   if (office) return office;
   const binary = binaryPreviewKind(file);
+
   if (binary) return binary;
+
   if (mime === "application/pdf") return "pdf";
+
   if (mime === "text/html") return "html";
+
   if (mime === "text/markdown" || mime === "text/x-markdown") return "markdown";
+
   if (richDocuments && mime === "text/vnd.mermaid") return "mermaid";
+
   if (richDocuments && mime.startsWith("font/")) return "font";
+
   // Linux's MIME database also assigns .otf to OpenDocument formula templates.
   // FontFace validates the actual bytes before a specimen is shown.
   if (
@@ -82,20 +98,33 @@ export function filePreviewKind(
     mime === "application/vnd.oasis.opendocument.formula-template"
   )
     return "font";
+
   if (mime.startsWith("image/")) return "image";
+
   if (mime.startsWith("video/") && !generic) return "video";
+
   if (mime.startsWith("audio/")) return "audio";
+
   if (generic) {
     if (extension === ".pdf") return "pdf";
+
     if (/^\.html?$/.test(extension)) return "html";
+
     if (/^\.(md|markdown|mdown|mkd|mdx)$/.test(extension)) return "markdown";
+
     if (richDocuments && /^\.(mmd|mermaid)$/.test(extension)) return "mermaid";
+
     if (richDocuments && isWorkspaceFontPreviewPath(name)) return "font";
+
     if (richDocuments && extension === ".rtf") return "text";
     const media = mediaMimeTypeFromExtension(extension);
+
     if (media?.startsWith("image/")) return "image";
+
     if (media?.startsWith("video/")) return "video";
+
     if (audioMimeTypeFromExtension(extension) !== null) return "audio";
+
     if (
       /^\.(txt|log|json|jsonc|jsonl|ndjson|yaml|yml|toml|ini|conf|config|env|csv|tsv|xml|css|scss|sass|less|js|jsx|mjs|cjs|ts|tsx|mts|cts|py|pyi|rb|go|rs|swift|kt|kts|java|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|fish|sql|graphql|gql|vue|svelte|r|lua|ex|exs|erl|hs|clj|dart|diff|patch|lock|properties|gradle)$/.test(
         extension,
@@ -106,6 +135,7 @@ export function filePreviewKind(
     )
       return "text";
   }
+
   if (
     mime.startsWith("text/") ||
     /^(application\/(json|.*\+json|xml|.*\+xml|javascript|x-javascript|yaml|x-yaml|toml|sql))$/.test(
@@ -113,6 +143,7 @@ export function filePreviewKind(
     )
   )
     return "text";
+
   return "unsupported";
 }
 
@@ -132,8 +163,10 @@ export function binaryPreviewKind(file: {
   readonly mimeType?: string;
 }): "archive" | "sqlite" | null {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+
   if (["application/vnd.sqlite3", "application/x-sqlite3", "application/x-sqlite"].includes(mime))
     return "sqlite";
+
   if (
     [
       "application/zip",
@@ -147,9 +180,11 @@ export function binaryPreviewKind(file: {
     ].includes(mime)
   )
     return "archive";
+
   if (mime && !GENERIC_MIME_TYPES.has(mime) && mime !== "text/plain") return null;
   const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
   const inferred = BINARY_MIME_TYPES.get(extension);
+
   return inferred === "application/vnd.sqlite3" ? "sqlite" : inferred ? "archive" : null;
 }
 
@@ -169,14 +204,31 @@ const OFFICE_MIME_TYPES = {
 
 export type OfficePreviewKind = keyof typeof OFFICE_MIME_TYPES;
 
+const OFFICE_PREVIEW_KINDS: ReadonlyArray<OfficePreviewKind> = [
+  "docx",
+  "xlsx",
+  "pptx",
+  "odt",
+  "ods",
+  "odp",
+  "rtf",
+  "epub",
+  "ipynb",
+];
+
+const OFFICE_MIME_TYPE_BY_KIND = new Map<string, string>(Object.entries(OFFICE_MIME_TYPES));
+
 export function officePreviewKind(file: {
   readonly name: string;
   readonly mimeType?: string;
 }): OfficePreviewKind | null {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+
   if (mime === "text/rtf") return "rtf";
-  for (const kind of Object.keys(OFFICE_MIME_TYPES) as OfficePreviewKind[]) {
+
+  for (const kind of OFFICE_PREVIEW_KINDS) {
     if (mime === OFFICE_MIME_TYPES[kind]) return kind;
+
     if (
       (!mime ||
         GENERIC_MIME_TYPES.has(mime) ||
@@ -188,6 +240,7 @@ export function officePreviewKind(file: {
     )
       return kind;
   }
+
   return null;
 }
 
@@ -202,17 +255,21 @@ function decodeBoundedText(bounded: Uint8Array, truncated: boolean) {
       return new TextDecoder(encoding, { fatal: true }).decode(bounded, { stream: truncated });
     } catch {}
   }
+
   return null;
 }
 
 export function decodeFilePreviewText(bytes: Uint8Array, truncated = false) {
   const bounded = bytes.subarray(0, FILE_TEXT_PREVIEW_MAX_BYTES);
+
   if (bounded.some((byte) => byte === 0))
     throw new Error("This file contains binary data and cannot be shown as text.");
   const isTruncated = truncated || bytes.length > bounded.length;
   const text = decodeBoundedText(bounded, isTruncated);
+
   if (text === null)
     throw new Error("This file is not UTF-8 text. Open it in another app to view its contents.");
+
   return { text, truncated: isTruncated };
 }
 
@@ -237,21 +294,21 @@ export function isWorkspaceFontPreviewPath(path: string): boolean {
 
 export function hostPreviewMimeTypeFromExtension(extension: string): string | null {
   if (!/^\.[a-z0-9-]+$/i.test(extension)) return null;
+
   return (
     mediaMimeTypeFromExtension(extension) ??
     audioMimeTypeFromExtension(extension) ??
     BROWSER_MIME_TYPE_BY_EXTENSION.get(extension.toLowerCase()) ??
     FONT_MIME_TYPE_BY_EXTENSION.get(extension.toLowerCase()) ??
     BINARY_MIME_TYPES.get(extension.toLowerCase()) ??
-    (Object.hasOwn(OFFICE_MIME_TYPES, extension.toLowerCase().slice(1))
-      ? OFFICE_MIME_TYPES[extension.toLowerCase().slice(1) as OfficePreviewKind]
-      : null) ??
+    OFFICE_MIME_TYPE_BY_KIND.get(extension.toLowerCase().slice(1)) ??
     null
   );
 }
 
 function hasPreviewExtension(path: string, extensions: ReadonlyArray<string>): boolean {
   const literalPath = path.toLowerCase();
+
   return extensions.some((extension) => literalPath.endsWith(extension));
 }
 

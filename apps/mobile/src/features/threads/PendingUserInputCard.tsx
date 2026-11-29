@@ -2,6 +2,10 @@ import { Button } from "../../components/ui/Button";
 import { QuestionAttachments } from "./QuestionAttachments";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
+import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+
+export type UserInputAction = () => Promise<AtomCommandResult<unknown, unknown> | undefined>;
+
 import {
   markdownProseDirection,
   textDirection,
@@ -65,12 +69,13 @@ export interface PendingUserInputCardProps {
     questionId: string,
     customAnswer: string,
   ) => void;
-  readonly onSubmit: () => Promise<unknown>;
-  readonly onDismiss: () => Promise<unknown>;
+  readonly onSubmit: UserInputAction;
+  readonly onDismiss: UserInputAction;
 }
 
 function proseDirectionStyle(text: string, setDirection: TextDirection | undefined) {
   const direction = textDirection(text);
+
   return {
     ...(direction ? { direction, writingDirection: direction } : null),
     textAlign: (direction === "rtl") === (setDirection === "rtl") ? "left" : "right",
@@ -89,23 +94,40 @@ function QuestionText(props: {
   const markdown = useLiveThreadLinkLabels(props.markdown, props.environmentId);
   const navigation = useNavigation();
   const openPullRequest = useOpenPullRequest();
+
   const openLink = (href: string) => {
     const link = resolveMarkdownLinkPresentation(href);
+
     if (link.kind !== "file") {
       void openPullRequest(href);
+
       return;
     }
+
     const path = resolveFileLinkPath(props.workspaceRoot, link.path);
+
     if (path === null) return;
-    navigation.navigate("ThreadFile", {
-      environmentId: String(props.environmentId),
-      threadId: String(props.threadId),
-      path: fileRoutePathSegments(
-        resolveWorkspaceRelativeFilePath(props.workspaceRoot, path) ?? path,
-      ),
-      ...(link.line ? { line: String(link.line) } : {}),
-    });
+    navigation.navigate(
+      "ThreadFile",
+      link.line
+        ? {
+            environmentId: String(props.environmentId),
+            threadId: String(props.threadId),
+            path: fileRoutePathSegments(
+              resolveWorkspaceRelativeFilePath(props.workspaceRoot, path) ?? path,
+            ),
+            line: String(link.line),
+          }
+        : {
+            environmentId: String(props.environmentId),
+            threadId: String(props.threadId),
+            path: fileRoutePathSegments(
+              resolveWorkspaceRelativeFilePath(props.workspaceRoot, path) ?? path,
+            ),
+          },
+    );
   };
+
   return (
     <SelectableMarkdownText
       markdown={markdown}
@@ -127,6 +149,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
   const responseDisabled = !canRespond || isResponding;
+
   const setDirection = markdownProseDirection(
     props.pendingUserInput.questions
       .flatMap((question) => [
@@ -141,23 +164,28 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const barHeightRef = useRef(0);
   const cardHeightRef = useRef(0);
   const cardHeight = useSharedValue(0);
+
   const notifyCoverage = () => {
     // The card resizes with the keyboard every frame, so easing each sample would leave the
     // feed inset and floating controls trailing it.
     cardCoverage.set(Math.max(0, cardHeightRef.current - barHeightRef.current));
   };
+
   const handleBarLayout = (event: LayoutChangeEvent) => {
     barHeightRef.current = event.nativeEvent.layout.height;
     notifyCoverage();
   };
+
   const handleCardLayout = (event: LayoutChangeEvent) => {
     cardHeightRef.current = event.nativeEvent.layout.height;
     cardHeight.set(event.nativeEvent.layout.height);
     notifyCoverage();
   };
+
   const cardAnimatedStyle = useAnimatedStyle(() => {
     const progress = cardProgress.value;
     const travel = Platform.OS === "android" ? cardCoverage.value : cardHeight.value;
+
     return {
       maxHeight: maxHeight.value,
       opacity:
@@ -167,10 +195,12 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       transform: [{ translateY: (1 - progress) * travel }],
     };
   });
+
   // Android hit-tests inside the parent; its height is also the space the card takes below the feed.
   const androidBoundsStyle = useAnimatedStyle(() => ({
     paddingTop: cardCoverage.value * cardProgress.value,
   }));
+
   const overlayHeightStyle = useAnimatedStyle(() => ({ height: maxHeight.value }));
 
   const stopButton = props.onStopThread ? (
@@ -183,6 +213,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       onPress={props.onStopThread}
     />
   ) : null;
+
   const bar = (
     <View
       onLayout={handleBarLayout}
@@ -231,6 +262,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       {stopButton}
     </View>
   );
+
   const card = (
     <Animated.View
       onLayout={handleCardLayout}
@@ -285,6 +317,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         ) : null}
         {props.pendingUserInput.questions.map((question) => {
           const draft = props.drafts[question.id];
+
           return (
             <View key={question.id} className="gap-2 pt-1">
               <Text
@@ -305,8 +338,10 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                 {question.options.map((option) => {
                   const optionValue = option.value ?? option.label.trim();
                   const selected = isPendingUserInputOptionSelected(question, draft, optionValue);
+
                   const description =
                     option.description !== option.label ? option.description : undefined;
+
                   return (
                     <View key={optionValue} className="gap-1.5">
                       <Pressable
@@ -401,6 +436,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       ) : null}
     </Animated.View>
   );
+
   return (
     <Animated.View
       className="relative"

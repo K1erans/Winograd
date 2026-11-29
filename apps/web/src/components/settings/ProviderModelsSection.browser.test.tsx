@@ -37,9 +37,11 @@ function section(props: Partial<ComponentProps<typeof ProviderModelsSection>>) {
 
 it("lists a favorite the provider no longer reports so it can be unstarred", async () => {
   const onToggleFavorite = vi.fn();
+
   await using screen = await render(
     section({ favoriteModels: ["retired-model"], onToggleFavorite }),
   );
+
   await screen.getByRole("button", { name: "Remove retired-model from favorites" }).click();
   expect(onToggleFavorite).toHaveBeenCalledWith("retired-model");
 });
@@ -48,9 +50,11 @@ it("keeps custom model drafts until they save, so a failed save can be retried",
   const saves: Array<(saved: boolean) => void> = [];
   const onChange = () => new Promise<boolean>((resolve) => saves.push(resolve));
   const kept = { slug: "kept-model", name: "kept-model", capabilities: null };
+
   await using screen = await render(
     section({ onChange, models: [{ ...kept, isCustom: true }], customModels: [kept] }),
   );
+
   const addCustomModel = screen.getByRole("button", { name: "Add custom model" });
   const input = screen.getByRole("textbox");
   const add = screen.getByRole("button", { name: "Add", exact: true });
@@ -91,9 +95,11 @@ it("keeps changes typed while an earlier save succeeds", async () => {
   const saves: Array<(saved: boolean) => void> = [];
   const onChange = () => new Promise<boolean>((resolve) => saves.push(resolve));
   const kept = { slug: "kept-model", name: "kept-model", capabilities: null };
+
   await using screen = await render(
     section({ onChange, models: [{ ...kept, isCustom: true }], customModels: [kept] }),
   );
+
   await screen.getByRole("button", { name: "Edit kept-model", exact: true }).click();
   const displayName = screen.getByRole("textbox", { name: "Display name", exact: true });
   const save = screen.getByRole("button", { name: "Save", exact: true });
@@ -118,6 +124,7 @@ function StatefulModelsSection() {
   const [hiddenModels, setHiddenModels] = useState<ReadonlyArray<string>>(
     models.map((model) => model.slug),
   );
+
   return section({ models, hiddenModels, onHiddenModelsChange: setHiddenModels });
 }
 
@@ -153,12 +160,14 @@ it("regroups the list when all models are disabled and enabled again", async () 
 
 it("cancels adding or editing a custom model on Escape without closing Settings", async () => {
   const kept = { slug: "kept-model", name: "kept-model", capabilities: null };
+
   await using _screen = await render(
     <AppRouteModal label="Settings">
       {section({ models: [{ ...kept, isCustom: true }], customModels: [kept] })}
     </AppRouteModal>,
     { router: "/settings/providers" },
   );
+
   const settings = page.getByRole("dialog", { name: "Settings" });
 
   await userEvent.click(page.getByRole("button", { name: "Add custom model" }));
@@ -187,13 +196,16 @@ it("clears the model filter on Escape without closing Settings", async () => {
     isCustom: false,
     capabilities: null,
   }));
+
   await using _screen = await render(
     <AppRouteModal label="Settings">{section({ models: manyModels })}</AppRouteModal>,
     { router: "/settings/providers" },
   );
+
   const settings = page.getByRole("dialog", { name: "Settings" });
   const filter = page.getByRole("textbox", { name: "Filter models" });
   await userEvent.type(filter, "gpt 1");
+
   for (const composition of [
     { key: "Escape", isComposing: true, keyCode: 27 },
     { key: "Escape", isComposing: false, keyCode: 229 },

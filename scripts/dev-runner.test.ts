@@ -19,7 +19,9 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
+import { ChildProcess, ChildProcessSpawner, CommandLine } from "effect/process";
 import { vi } from "vite-plus/test";
 
 import {
@@ -31,6 +33,7 @@ import {
 } from "./dev-runner.ts";
 
 const emptyConfigLayer = ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }));
+
 const netServiceLayer = Layer.succeed(NetService.NetService, {
   canListenOnHost: () => Effect.succeed(true),
   probeListenOnHost: () => Effect.succeed(true),
@@ -43,10 +46,9 @@ const netServiceLayer = Layer.succeed(NetService.NetService, {
 function mockProcess(exit: number | PlatformError.PlatformError) {
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
-    exitCode:
-      typeof exit === "number"
-        ? Effect.succeed(ChildProcessSpawner.ExitCode(exit))
-        : Effect.fail(exit),
+    exitCode: Predicate.isNumber(exit)
+      ? Effect.succeed(ChildProcessSpawner.ExitCode(exit))
+      : Effect.fail(exit),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -61,6 +63,7 @@ function mockProcess(exit: number | PlatformError.PlatformError) {
 
 // The runner locks its home on disk, so tests never point it at a shared path.
 const devServerHome = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3code-dev-runner-"));
+
 afterAll(() => NodeFS.rmSync(devServerHome, { recursive: true, force: true }));
 
 const devServerInput = {
@@ -94,6 +97,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           port: undefined,
           devUrl: undefined,
         } as const;
+
         const web = yield* createDevRunnerEnv({ ...input, mode: "dev" });
         const desktop = yield* createDevRunnerEnv({ ...input, mode: "dev:desktop" });
 
@@ -116,7 +120,9 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           port: undefined,
           devUrl: undefined,
         } as const;
+
         const byDefault = yield* createDevRunnerEnv({ ...input, baseEnv: {} });
+
         const optedIn = yield* createDevRunnerEnv({
           ...input,
           baseEnv: { T3CODE_TELEMETRY_ENABLED: "true" },
@@ -249,6 +255,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
     it.effect("advances until all required ports are available", () =>
       Effect.gen(function* () {
         const taken = new Set([13773, 5733, 13774, 5734]);
+
         const offset = yield* findFirstAvailableOffset({
           startOffset: 0,
           requireServerPort: true,
@@ -263,6 +270,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
     it.effect("skips browser-blocked web ports before probing availability", () =>
       Effect.gen(function* () {
         const probed: Array<{ port: number; role: string | undefined }> = [];
+
         const offset = yield* findFirstAvailableOffset({
           // 5733 + 833 = 6566, which browsers block as sane-port.
           startOffset: 833,
@@ -270,6 +278,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           requireWebPort: true,
           checkPortAvailability: (port, role) => {
             probed.push({ port, role });
+
             return Effect.succeed(true);
           },
         });
@@ -300,22 +309,26 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
       (code) =>
         Effect.gen(function* () {
           let listenCalls = 0;
+
           const spy = vi.spyOn(NodeNet.Server.prototype, "listen").mockImplementation(function (
             this: NodeNet.Server,
           ) {
             listenCalls += 1;
             process.nextTick(() => this.emit("error", Object.assign(new Error(code), { code })));
+
             return this;
           });
+
           const exit = yield* findFirstAvailableOffset({
             startOffset: 0,
             requireServerPort: true,
             requireWebPort: true,
           }).pipe(Effect.provide(NetService.layer), Effect.exit);
+
           spy.mockRestore();
 
-          assert.isTrue(exit._tag === "Failure");
-          const cause = exit._tag === "Failure" ? Cause.pretty(exit.cause) : "";
+          assert.isTrue(Exit.isFailure(exit));
+          const cause = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
           assert.notInclude(cause, "DevRunnerPortExhaustedError");
           assert.include(cause, code);
           assert.include(cause, "13773");
@@ -340,6 +353,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
               const overlapped = inFlightCount > 1;
               await Promise.resolve();
               inFlightCount -= 1;
+
               return !overlapped;
             }),
         );
@@ -366,6 +380,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           hasExplicitDevUrl: false,
           checkPortAvailability: (port, role) => {
             probed.push({ port, role });
+
             return Effect.succeed(true);
           },
         });
@@ -382,6 +397,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
     it.effect("uses a shared fallback offset for dev mode", () =>
       Effect.gen(function* () {
         const taken = new Set([13773, 5733]);
+
         const offsets = yield* resolveModePortOffsets({
           mode: "dev",
           startOffset: 0,
@@ -397,6 +413,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
     it.effect("keeps server offset stable for dev:web and only shifts web offset", () =>
       Effect.gen(function* () {
         const taken = new Set([5733]);
+
         const offsets = yield* resolveModePortOffsets({
           mode: "dev:web",
           startOffset: 0,
@@ -412,6 +429,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
     it.effect("shifts only server offset for dev:server", () =>
       Effect.gen(function* () {
         const taken = new Set([13773]);
+
         const offsets = yield* resolveModePortOffsets({
           mode: "dev:server",
           startOffset: 0,
@@ -447,6 +465,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         method: "spawn",
         description: "vp was not found",
       });
+
       const spawnerLayer = Layer.succeed(
         ChildProcessSpawner.ChildProcessSpawner,
         ChildProcessSpawner.make(() => Effect.fail(cause)),
@@ -459,9 +478,10 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           Effect.flip,
         );
 
-        if (error._tag !== "DevRunnerProcessError") {
+        if (!Predicate.isTagged(error, "DevRunnerProcessError")) {
           assert.fail(`Unexpected error: ${error._tag}`);
         }
+
         assert.equal(error.operation, "spawn");
         assert.equal(error.mode, "dev:server");
         assert.equal(error.executable, "vp");
@@ -484,17 +504,22 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
       ({ built, cargoFails, expectBuild }) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
-          const spawned: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> =
-            [];
+
+          const spawned: Array<{
+            readonly command: string;
+            readonly args: ReadonlyArray<CommandLine.Word>;
+          }> = [];
+
           const warnings: Array<string> = [];
+
           const spawnerLayer = Layer.succeed(
             ChildProcessSpawner.ChildProcessSpawner,
             ChildProcessSpawner.make((command) => {
-              const spawn = command as unknown as {
-                readonly command: string;
-                readonly args: ReadonlyArray<string>;
-              };
+              // SAFETY: the dev runner spawns only standard commands, never pipelines.
+              const spawn = command as ChildProcess.StandardCommand;
+
               spawned.push({ command: spawn.command, args: spawn.args });
+
               return spawn.command === "cargo" && cargoFails
                 ? Effect.succeed(mockProcess(101))
                 : Effect.succeed(mockProcess(0));
@@ -526,11 +551,14 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
 
           const cargo = spawned.filter((spawn) => spawn.command === "cargo");
           assert.lengthOf(cargo, expectBuild ? 1 : 0);
+
           if (expectBuild) {
             assert.includeMembers([...cargo[0]!.args], ["build", "--locked", "--release"]);
-            assert.isTrue(cargo[0]!.args.at(-1)!.endsWith("Cargo.toml"));
+            assert.isTrue(String(cargo[0]!.args.at(-1)).endsWith("Cargo.toml"));
           }
+
           assert.lengthOf(warnings, cargoFails ? 1 : 0);
+
           if (cargoFails) assert.include(warnings[0]!, "vp run build:resource-monitor");
           // A failed build never blocks dev.
           assert.equal(spawned.at(-1)?.command, "vp");
@@ -560,6 +588,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
     it.effect("expands a home-relative T3 home the way the server does", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
+
         const homeFor = (t3Home: string) =>
           createDevRunnerEnv({
             mode: "dev",
@@ -609,9 +638,10 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           Effect.flip,
         );
 
-        if (error._tag !== "DevRunnerHostNotProxiableError") {
+        if (!Predicate.isTagged(error, "DevRunnerHostNotProxiableError")) {
           assert.fail(`Unexpected error: ${error._tag}`);
         }
+
         assert.equal(error.mode, "dev");
         assert.equal(error.host, "192.168.1.10");
         assert.include(error.message, "0.0.0.0");
@@ -630,23 +660,25 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         readonly host?: string;
       }) =>
         Effect.gen(function* () {
-          let captured: Record<string, string | undefined> | undefined;
-          let vpArgs: ReadonlyArray<string> = [];
-          const tailscaleCalls: Array<ReadonlyArray<string>> = [];
+          let captured: ChildProcess.StandardCommand["options"]["env"];
+          let vpArgs: ReadonlyArray<CommandLine.Word> = [];
+          const tailscaleCalls: Array<ReadonlyArray<CommandLine.Word>> = [];
+
           const spawnerLayer = Layer.succeed(
             ChildProcessSpawner.ChildProcessSpawner,
             ChildProcessSpawner.make((command) => {
-              const spawned = command as unknown as {
-                readonly command: string;
-                readonly args: ReadonlyArray<string>;
-                readonly options?: { readonly env?: Record<string, string | undefined> };
-              };
+              // SAFETY: the dev runner spawns only standard commands, never pipelines.
+              const spawned = command as ChildProcess.StandardCommand;
+
               if (spawned.command === "vp") {
                 captured = spawned.options?.env;
                 vpArgs = spawned.args;
+
                 return Effect.succeed(mockProcess(0));
               }
+
               tailscaleCalls.push(spawned.args);
+
               return Effect.succeed(
                 ChildProcessSpawner.makeHandle({
                   pid: ChildProcessSpawner.ProcessId(2),
@@ -783,9 +815,10 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           Effect.flip,
         );
 
-        if (error._tag !== "DevRunnerProcessExitError") {
+        if (!Predicate.isTagged(error, "DevRunnerProcessExitError")) {
           assert.fail(`Unexpected error: ${error._tag}`);
         }
+
         assert.equal(error.mode, "dev:server");
         assert.equal(error.executable, "vp");
         assert.equal(error.argumentCount, 5);
@@ -805,6 +838,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             NodePath.join(root, ".git"),
             "gitdir: /elsewhere/.git/worktrees/x\n",
           );
+
           return root;
         }),
         (root) => Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
@@ -816,15 +850,14 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         readonly ambientHome: string | undefined;
       }) =>
         Effect.gen(function* () {
-          let captured: Record<string, string | undefined> | undefined;
+          let captured: ChildProcess.StandardCommand["options"]["env"];
+
           const spawnerLayer = Layer.succeed(
             ChildProcessSpawner.ChildProcessSpawner,
             ChildProcessSpawner.make((command) => {
-              captured = (
-                command as {
-                  readonly options?: { readonly env?: Record<string, string | undefined> };
-                }
-              ).options?.env;
+              // SAFETY: the dev runner spawns only standard commands, never pipelines.
+              captured = (command as ChildProcess.StandardCommand).options.env;
+
               return Effect.succeed(mockProcess(0));
             }),
           );
@@ -848,11 +881,13 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         Effect.gen(function* () {
           const path = yield* Path.Path;
           const root = yield* makeWorktree;
+
           const home = yield* spawnedHome({
             t3Home: path.join(root, "explicit-home"),
             cwd: root,
             ambientHome: path.join(root, "ambient-home"),
           });
+
           assert.equal(home, path.join(path.resolve(root), "explicit-home"));
         }).pipe(Effect.scoped),
       );
@@ -861,11 +896,13 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         Effect.gen(function* () {
           const path = yield* Path.Path;
           const root = yield* makeWorktree;
+
           const home = yield* spawnedHome({
             t3Home: "   ",
             cwd: root,
             ambientHome: path.join(root, "ambient-home"),
           });
+
           assert.equal(home, path.join(path.resolve(root), ".t3"));
         }).pipe(Effect.scoped),
       );
@@ -874,11 +911,13 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         Effect.gen(function* () {
           const path = yield* Path.Path;
           const root = yield* makeWorktree;
+
           const home = yield* spawnedHome({
             t3Home: undefined,
             cwd: root,
             ambientHome: path.join(root, "ambient-home"),
           });
+
           assert.equal(home, path.join(path.resolve(root), ".t3"));
         }).pipe(Effect.scoped),
       );
@@ -893,16 +932,18 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
 
           const spawnedArgs = (seed: boolean | undefined) =>
             Effect.gen(function* () {
-              const spawned: Array<ReadonlyArray<string>> = [];
+              const spawned: Array<ReadonlyArray<CommandLine.Word>> = [];
+
               const spawnerLayer = Layer.succeed(
                 ChildProcessSpawner.ChildProcessSpawner,
                 ChildProcessSpawner.make((command) => {
-                  spawned.push(
-                    (command as unknown as { readonly args: ReadonlyArray<string> }).args,
-                  );
+                  // SAFETY: the dev runner spawns only standard commands, never pipelines.
+                  spawned.push((command as ChildProcess.StandardCommand).args);
+
                   return Effect.succeed(mockProcess(0));
                 }),
               );
+
               yield* runDevRunnerWithInput({ ...devServerInput, t3Home: undefined, seed }).pipe(
                 Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
                 Effect.provideService(HostProcess.Platform, "linux"),
@@ -912,8 +953,9 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
                 // Each run is its own runner process, which releases the state directory lock.
                 Effect.scoped,
               );
+
               return spawned.filter((args) =>
-                args.some((arg) => arg.endsWith("migrate-dev-db.ts")),
+                args.some((arg) => String(arg).endsWith("migrate-dev-db.ts")),
               );
             });
 
@@ -947,12 +989,15 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             const source = path.join(home, ".t3", "userdata", "statev2.sqlite");
             NodeFS.mkdirSync(path.dirname(source), { recursive: true });
             NodeFS.writeFileSync(source, "");
-            const spawned: Array<ReadonlyArray<string>> = [];
+            const spawned: Array<ReadonlyArray<CommandLine.Word>> = [];
             const warnings: Array<string> = [];
+
             const spawnerLayer = Layer.succeed(
               ChildProcessSpawner.ChildProcessSpawner,
               ChildProcessSpawner.make((command) => {
-                spawned.push((command as unknown as { readonly args: ReadonlyArray<string> }).args);
+                // SAFETY: the dev runner spawns only standard commands, never pipelines.
+                spawned.push((command as ChildProcess.StandardCommand).args);
+
                 return Effect.succeed(mockProcess(0));
               }),
             );
@@ -986,7 +1031,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             );
 
             assert.equal(
-              spawned.some((args) => args.some((arg) => arg.endsWith("migrate-dev-db.ts"))),
+              spawned.some((args) => args.some((arg) => String(arg).endsWith("migrate-dev-db.ts"))),
               shouldSeed,
             );
             assert.deepStrictEqual(spawned.at(-1), [
@@ -995,6 +1040,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
               "dev",
               ...devServerInput.runArgs,
             ]);
+
             if (shouldSeed) {
               assert.deepStrictEqual(warnings, []);
             } else {
@@ -1011,11 +1057,13 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           const path = yield* Path.Path;
           const root = yield* makeWorktree;
           const ambientHome = path.join(root, "ambient-home");
+
           const home = yield* spawnedHome({
             t3Home: undefined,
             cwd: NodeOS.tmpdir(),
             ambientHome,
           });
+
           assert.equal(home, path.resolve(ambientHome));
         }).pipe(Effect.scoped),
       );

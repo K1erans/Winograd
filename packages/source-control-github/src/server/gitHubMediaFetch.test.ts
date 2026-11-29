@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -10,13 +12,21 @@ import * as GitHubMediaFetch from "./gitHubMediaFetch.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 
 const PR_REPOSITORY = "enterprise/private";
+const decodeRenderContext = Schema.decodeUnknownOption(Schema.Struct({ context: Schema.String }));
+
+interface RecordedMediaRequest {
+  url: string;
+  authorization?: string;
+  range?: string;
+}
 
 /** An SSO organization: the upload URL answers with a sign-in page, a rendered signed URL with bytes. */
 const makeSsoFixture = (uploadUrl: string) => {
   const state = { account: "account-a", expired: new Set<string>() };
   const rendered: Array<GitHubRest.GitHubRestInput> = [];
   const signedUrls: Array<string> = [];
-  const requests: Array<{ url: string; authorization?: string; range?: string }> = [];
+  const requests: Array<RecordedMediaRequest> = [];
+
   const credential = (host: string) =>
     Effect.sync(() => ({
       host,
@@ -24,6 +34,7 @@ const makeSsoFixture = (uploadUrl: string) => {
       fingerprint: state.account,
       source: "gh" as const,
     }));
+
   const layer = Layer.mergeAll(
     Layer.mock(GitHubCredentials.GitHubCredentials)({ get: credential }),
     Layer.mock(GitHubRest.GitHubRest)({
@@ -31,9 +42,12 @@ const makeSsoFixture = (uploadUrl: string) => {
         Effect.sync(() => {
           rendered.push(input);
           const signed = `https://private-user-images.githubusercontent.com/1/upload.mp4?jwt=${state.account}-${rendered.length}&x=1`;
+
           const inRepository =
-            (input.body as { readonly context?: string } | undefined)?.context === PR_REPOSITORY;
+            Option.getOrUndefined(decodeRenderContext(input.body))?.context === PR_REPOSITORY;
+
           if (inRepository) signedUrls.push(signed);
+
           return {
             status: 200,
             headers: {},
@@ -47,13 +61,18 @@ const makeSsoFixture = (uploadUrl: string) => {
       HttpClient.HttpClient,
       HttpClient.make((request) =>
         Effect.sync(() => {
-          requests.push({
-            url: request.url,
-            ...(request.headers.authorization
-              ? { authorization: request.headers.authorization }
-              : {}),
-            ...(request.headers.range ? { range: request.headers.range } : {}),
-          });
+          const recorded: RecordedMediaRequest = { url: request.url };
+
+          if (request.headers.authorization) {
+            recorded.authorization = request.headers.authorization;
+          }
+
+          if (request.headers.range) {
+            recorded.range = request.headers.range;
+          }
+
+          requests.push(recorded);
+
           if (request.url === uploadUrl) {
             return HttpClientResponse.fromWeb(
               request,
@@ -62,8 +81,10 @@ const makeSsoFixture = (uploadUrl: string) => {
               }),
             );
           }
+
           expect(signedUrls).toContain(request.url);
           const status = state.expired.has(request.url) ? 403 : request.headers.range ? 206 : 200;
+
           return HttpClientResponse.fromWeb(
             request,
             new Response(null, { status, headers: { "content-type": "video/mp4" } }),
@@ -72,6 +93,7 @@ const makeSsoFixture = (uploadUrl: string) => {
       ),
     ),
   );
+
   return { layer, state, rendered, signedUrls, requests };
 };
 
@@ -79,12 +101,15 @@ describe("GitHubMediaFetch", () => {
   it.effect("loads private media immediately after login with the GitHub credential", () => {
     let lookups = 0;
     const authorizations: Array<string | undefined> = [];
+
     return Effect.gen(function* () {
       const fetchMedia = yield* GitHubMediaFetch.make;
+
       const request = {
         url: "https://raw.githubusercontent.com/owner/repo/main/shot.png",
         headers: {},
       };
+
       expect((yield* fetchMedia(request))?.status).toBe(404);
       expect((yield* fetchMedia(request))?.status).toBe(200);
       expect((yield* fetchMedia(request))?.status).toBe(200);
@@ -111,6 +136,7 @@ describe("GitHubMediaFetch", () => {
         HttpClient.HttpClient,
         HttpClient.make((request) => {
           authorizations.push(request.headers.authorization);
+
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -129,12 +155,15 @@ describe("GitHubMediaFetch", () => {
     const object = "\x89PNG real object bytes";
     const oid = "5a8f16132efe3eb67a8dea335571beac2745147010dabcedde78dbe708e6bccd";
     const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${object.length}\n`;
+
     return Effect.gen(function* () {
       const fetchMedia = yield* GitHubMediaFetch.make;
+
       const response = yield* fetchMedia({
         url: "https://raw.githubusercontent.com/owner/repo/HEAD/art/background.png",
         headers: {},
       });
+
       expect(response?.status).toBe(200);
       expect(yield* response!.text).toBe(object);
     }).pipe(
@@ -157,17 +186,21 @@ describe("GitHubMediaFetch", () => {
         HttpClient.HttpClient,
         HttpClient.make((request) => {
           const url = new URL(request.url);
+
           const respond = (body: string | null, init: ResponseInit) =>
             Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body, init)));
+
           if (url.hostname === "raw.githubusercontent.com") {
             return respond(pointer, { headers: { "content-type": "text/plain; charset=utf-8" } });
           }
+
           if (
             url.hostname === "media.githubusercontent.com" ||
             url.hostname === "lfs.example.com"
           ) {
             return respond(object, { headers: { "content-type": "image/png" } });
           }
+
           if (url.pathname.endsWith(".git/info/lfs/objects/batch")) {
             return respond(
               JSON.stringify({
@@ -182,6 +215,7 @@ describe("GitHubMediaFetch", () => {
               { headers: { "content-type": "application/vnd.git-lfs+json" } },
             );
           }
+
           return respond(null, { status: 404 });
         }),
       ),
@@ -191,12 +225,15 @@ describe("GitHubMediaFetch", () => {
 
   it.effect("keeps the credential off the object store a redirect hands the media to", () => {
     const authorizations: Array<[string, string | undefined]> = [];
+
     return Effect.gen(function* () {
       const fetchMedia = yield* GitHubMediaFetch.make;
+
       const response = yield* fetchMedia({
         url: "https://github.com/user-attachments/assets/1a1842fb",
         headers: { range: "bytes=0-1" },
       });
+
       expect(response?.status).toBe(200);
       expect(authorizations).toEqual([
         ["github.com", "Bearer signed-in"],
@@ -222,6 +259,7 @@ describe("GitHubMediaFetch", () => {
         HttpClient.make((request) => {
           const url = new URL(request.url);
           authorizations.push([url.hostname, request.headers.authorization]);
+
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -243,6 +281,7 @@ describe("GitHubMediaFetch", () => {
     () => {
       const url = "https://github.com/user-attachments/assets/explicit-pr-context";
       const fixture = makeSsoFixture(url);
+
       return Effect.gen(function* () {
         const fetchMedia = yield* GitHubMediaFetch.make;
         const request = { url, headers: {}, repository: PR_REPOSITORY };
@@ -270,6 +309,7 @@ describe("GitHubMediaFetch", () => {
   it.effect("renders a legacy upload in the repository its path names", () => {
     const url = `https://github.com/${PR_REPOSITORY}/assets/123/legacy`;
     const fixture = makeSsoFixture(url);
+
     return Effect.gen(function* () {
       const fetchMedia = yield* GitHubMediaFetch.make;
       const response = yield* fetchMedia({ url, headers: {}, repository: "personal/unrelated" });
@@ -284,6 +324,7 @@ describe("GitHubMediaFetch", () => {
     const url = "https://github.com/user-attachments/assets/cache-lifecycle";
     const fixture = makeSsoFixture(url);
     const request = { url, headers: {}, repository: PR_REPOSITORY };
+
     return Effect.gen(function* () {
       const fetchMedia = yield* GitHubMediaFetch.make;
       yield* fetchMedia(request);

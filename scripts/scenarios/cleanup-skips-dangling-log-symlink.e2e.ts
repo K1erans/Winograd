@@ -18,6 +18,7 @@ test(
     const settingsPath = `${T3_HOME}/userdata/settings.json`;
     const logFixture = `${T3_HOME}/userdata/logs/00-cleanup-fixture`;
     const expiredLog = `${logFixture}/server.log.1`;
+
     const original = await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(settingsPath)),
     );
@@ -38,9 +39,11 @@ test(
       await deleteNow.tap();
       await screen.getByRole("button", "Deleting…", { exact: true }).waitFor({ state: "hidden" });
       await screen.getByRole("button", /^Last run/).tap();
+
       const logsResult = browser
         .locator('#storage-cleanup-last-run [data-slot="settings-row"]')
         .filter({ has: screen.getByText("Rotated logs", { exact: true }) });
+
       await logsResult.getByText("No expired files", { exact: true }).waitFor();
 
       await runPromise(
@@ -55,6 +58,7 @@ test(
 
       await deleteNow.tap();
       await logsResult.scrollIntoView();
+
       try {
         await expect(logsResult).toContainText("Removed 1 rotated logs");
       } finally {

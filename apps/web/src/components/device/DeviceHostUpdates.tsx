@@ -15,13 +15,17 @@ export function DeviceHostUpdates({
   const gt = useGT();
   const retry = useAtomCommand(deviceEnvironment.list);
   const [pending, setPending] = useState<string | null>(null);
+
   if (state.hostStatus === "disabled") return null;
+
   return (
     <div className="space-y-2">
       {state.hosts.map((host) => {
         const status = state.hostStatuses[host.id];
+
         if (!status || !["installing", "starting", "failed"].includes(status.status)) return null;
         const failed = status.status === "failed";
+
         return (
           <div
             key={host.id}

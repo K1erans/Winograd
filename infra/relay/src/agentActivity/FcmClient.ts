@@ -18,11 +18,15 @@ const ServiceAccount = Schema.Struct({
   client_email: Schema.NonEmptyString,
   private_key: Schema.NonEmptyString,
 });
+
 const decodeServiceAccount = Schema.decodeUnknownOption(Schema.fromJsonString(ServiceAccount));
+
 const decodeAccessToken = Schema.decodeUnknownEffect(
   Schema.Struct({ access_token: Schema.NonEmptyString }),
 );
+
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
 const decodeFcmError = Schema.decodeUnknownOption(
   Schema.Struct({
     error: Schema.Struct({
@@ -61,17 +65,27 @@ export class FcmClient extends Context.Service<
   }
 >()("t3code-relay/agentActivity/FcmClient") {}
 
+interface FcmAndroidMessageConfig {
+  readonly priority: "HIGH";
+  readonly ttl: "300s";
+  collapse_key?: string;
+  restricted_package_name?: string;
+}
+
 const make = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;
   const signer = yield* FcmAssertionSigner.FcmAssertionSigner;
   const client = yield* HttpClient.HttpClient;
+
   const account = config.fcmServiceAccount
     ? decodeServiceAccount(Redacted.value(config.fcmServiceAccount))
     : Option.none();
+
   const authorize = Effect.gen(function* () {
     if (Option.isNone(account))
       return yield* new FcmClientError({ operation: "configuration", status: null });
     const now = yield* DateTime.now;
+
     const assertion = yield* signer
       .sign({
         privateKey: account.value.private_key,
@@ -83,6 +97,7 @@ const make = Effect.gen(function* () {
           (cause) => new FcmClientError({ operation: "authorize", status: null, cause }),
         ),
       );
+
     const response = yield* client
       .execute(
         HttpClientRequest.post("https://oauth2.googleapis.com/token").pipe(
@@ -98,8 +113,10 @@ const make = Effect.gen(function* () {
           (cause) => new FcmClientError({ operation: "authorize", status: null, cause }),
         ),
       );
+
     if (response.status !== 200)
       return yield* new FcmClientError({ operation: "authorize", status: response.status });
+
     return yield* response.json.pipe(
       Effect.timeout(FCM_HTTP_STAGE_TIMEOUT),
       Effect.flatMap(decodeAccessToken),
@@ -109,6 +126,7 @@ const make = Effect.gen(function* () {
       ),
     );
   });
+
   const [accessToken, invalidateToken] = yield* Effect.cachedInvalidateWithTTL(
     authorize,
     "50 minutes",
@@ -118,9 +136,24 @@ const make = Effect.gen(function* () {
     send: Effect.fn("relay.fcm.send")(function* (input) {
       if (new TextEncoder().encode(encodeJson(input.data)).length > 4096)
         return yield* new FcmClientError({ operation: "send", status: null });
+
       if (Option.isNone(account))
         return yield* new FcmClientError({ operation: "configuration", status: null });
       const token = yield* accessToken.pipe(Effect.tapError(() => invalidateToken));
+
+      const android: FcmAndroidMessageConfig = {
+        priority: "HIGH",
+        ttl: "300s",
+      };
+
+      if (!input.alert) {
+        android.collapse_key = "t3-agent-activity";
+      }
+
+      if (input.packageName) {
+        android.restricted_package_name = input.packageName;
+      }
+
       const response = yield* HttpClientRequest.post(
         `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(account.value.project_id)}/messages:send`,
       ).pipe(
@@ -129,27 +162,27 @@ const make = Effect.gen(function* () {
           message: {
             token: input.token,
             data: input.data,
-            android: {
-              priority: "HIGH",
-              ttl: "300s",
-              ...(!input.alert ? { collapse_key: "t3-agent-activity" } : {}),
-              ...(input.packageName ? { restricted_package_name: input.packageName } : {}),
-            },
+            android,
           },
         }),
         Effect.flatMap(client.execute),
         Effect.timeout(FCM_HTTP_STAGE_TIMEOUT),
         Effect.mapError((cause) => new FcmClientError({ operation: "send", status: null, cause })),
       );
+
       if (response.status >= 200 && response.status < 300) return { unregistered: false };
+
       if (response.status === 401) yield* invalidateToken;
+
       const body = yield* response.json.pipe(
         Effect.timeout(FCM_HTTP_STAGE_TIMEOUT),
         Effect.mapError(
           (cause) => new FcmClientError({ operation: "send", status: response.status, cause }),
         ),
       );
+
       const decoded = decodeFcmError(body);
+
       const unregistered =
         Option.isSome(decoded) &&
         decoded.value.error.details?.some(
@@ -157,7 +190,9 @@ const make = Effect.gen(function* () {
             detail["@type"] === "type.googleapis.com/google.firebase.fcm.v1.FcmError" &&
             detail.errorCode === "UNREGISTERED",
         ) === true;
+
       if (unregistered) return { unregistered: true };
+
       return yield* new FcmClientError({ operation: "send", status: response.status });
     }),
   });

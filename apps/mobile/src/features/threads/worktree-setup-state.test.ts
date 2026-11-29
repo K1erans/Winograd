@@ -5,6 +5,7 @@ import * as DateTime from "effect/DateTime";
 import { resolveWorktreeSetupSnapshot } from "./worktree-setup-state";
 
 const threadId = ThreadId.make("setup-thread");
+
 const running: WorktreeSetupSnapshot = {
   threadId,
   sequence: 1,
@@ -40,12 +41,14 @@ describe("mobile worktree setup handoff", () => {
         followUpSent: false,
       }),
     ).toBeNull();
+
     const afterFirstMessageEdit = {
       live: held,
       recorded: null,
       followUpSent: false,
       runs: [{ startedAt: DateTime.makeUnsafe(running.startedAt) }, { startedAt: null }],
     };
+
     expect(resolveVisibleWorktreeSetup(afterFirstMessageEdit)).toBeNull();
     expect(resolveWorktreeSetupSnapshot(threadId, undefined, held)).toBe(done);
   });

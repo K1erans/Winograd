@@ -13,6 +13,8 @@ import {
   MESSAGE_STEERING_INITIAL_PROMPT,
   MESSAGE_STEERING_STEER_PROMPT,
   projectionFor,
+  field,
+  replayFrame,
 } from "../shared.ts";
 
 export function assertCursorMessageSteeringOutput(
@@ -34,13 +36,12 @@ export function assertCursorMessageSteeringOutput(
   assertAssistantTextIncludes(projection, "steering fixture observed");
 
   assert.lengthOf(projection.runs, 1, "steering must preserve the app run");
+
   const nativeSteer = transcript.entries.some(
     (entry) =>
-      entry.type === "expect_outbound" &&
-      typeof entry.frame === "object" &&
-      entry.frame !== null &&
-      Reflect.get(entry.frame, "type") === "run.steer",
+      entry.type === "expect_outbound" && field(replayFrame(entry), "type") === "run.steer",
   );
+
   assert.deepEqual(
     projection.attempts.map((attempt) => [attempt.reason, attempt.status]),
     nativeSteer

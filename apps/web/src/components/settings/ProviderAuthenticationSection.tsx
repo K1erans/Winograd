@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
+import * as Predicate from "effect/Predicate";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -54,6 +55,7 @@ export function ProviderAuthenticationSection({
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, commands);
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, commands);
   const [methodId, setMethodId] = useState("");
+  // SAFETY: an empty object holds no entries, so it is a valid Record<string, string>.
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -62,25 +64,31 @@ export function ProviderAuthenticationSection({
   const terminalSending = useRef(false);
   const auth = query.data;
   const interaction = auth?.interaction;
+
   const active =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
+
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && auth?.phase === "succeeded");
+
   const isDiscovering =
     provider.driver === "acpRegistry" &&
     !active &&
     !signedIn &&
     !query.error &&
     auth?.methods === undefined;
+
   const needsExternalSetup =
     !active &&
     !signedIn &&
     (provider.setup?.canAuthenticate === false ||
       (provider.driver === "acpRegistry" && auth?.methods?.length === 0));
+
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
+
   const accountDescription = active
     ? auth?.phase === "starting"
       ? (auth.message ?? (usesCredentials ? gt("Connecting…") : gt("Starting sign-in…")))
@@ -102,10 +110,12 @@ export function ProviderAuthenticationSection({
           : usesCredentials
             ? gt("Connect on {environment} to load models.", { environment: environmentLabel })
             : gt("Sign in on {environment}.", { environment: environmentLabel });
+
   const statusMessage = auth?.phase === "failed" ? auth.message : null;
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
+
   const url =
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
@@ -117,9 +127,11 @@ export function ProviderAuthenticationSection({
     setPending(true);
     setError(null);
     let succeeded = false;
+
     try {
       const result = await command();
-      if (result._tag === "Success") succeeded = true;
+
+      if (Predicate.isTagged(result, "Success")) succeeded = true;
       else if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
         setError(
@@ -131,13 +143,16 @@ export function ProviderAuthenticationSection({
     } catch {
       setError(gt("Provider sign-in failed. Try again."));
     }
+
     pendingRef.current = false;
     setPending(false);
+
     return succeeded;
   }
 
   async function send(response: ProviderAuthResponse) {
     if (!auth?.flowId || !interaction) return false;
+
     return run(() =>
       respond({
         environmentId,
@@ -148,19 +163,26 @@ export function ProviderAuthenticationSection({
 
   async function openBrowser() {
     if (!url || readOnly) return;
+
     if (!isWebUrl(url)) {
       setError(gt("This sign-in link is not a web address, so it was not opened."));
+
       return;
     }
+
     const requiresConsent = interaction?.type === "browser" && interaction.requiresConsent;
     // Reserve tabs before awaiting consent; browsers block later opens.
     const pending = requiresConsent && !window.desktopBridge ? window.open("", "_blank") : null;
+
     if (pending) pending.opener = null;
+
     try {
       if (requiresConsent && !(await send({ type: "browser", action: "accept" }))) {
         pending?.close();
+
         return;
       }
+
       if (pending) pending.location.href = url;
       else await ensureLocalApi().shell.openExternal(url);
       setError(null);
@@ -258,8 +280,10 @@ export function ProviderAuthenticationSection({
                           "Failed to copy Provider sign-in link to the clipboard.",
                         ),
                       });
+
                       void (async () => {
                         await copied;
+
                         if (interaction?.type === "browser" && interaction.requiresConsent)
                           await send({ type: "browser", action: "accept" });
                       })().catch(() => setError(gt("Could not copy the sign-in link.")));
@@ -310,12 +334,10 @@ export function ProviderAuthenticationSection({
                   void run(() =>
                     start({
                       environmentId,
-                      input: {
-                        instanceId,
-                        ...(methodId && auth?.methods?.some((method) => method.id === methodId)
-                          ? { methodId }
-                          : {}),
-                      },
+                      input:
+                        methodId && auth?.methods?.some((method) => method.id === methodId)
+                          ? { instanceId, methodId }
+                          : { instanceId },
                     }),
                   )
                 }
@@ -392,6 +414,7 @@ export function ProviderAuthenticationSection({
                   outputOffset={interaction.outputOffset}
                   onResponse={(response) => {
                     if (readOnly || !auth?.flowId) return;
+
                     for (
                       let offset = 0;
                       offset < Math.max(1, response.data.length);
@@ -407,14 +430,17 @@ export function ProviderAuthenticationSection({
                         },
                       });
                     }
+
                     if (terminalSending.current) return;
                     terminalSending.current = true;
                     void (async () => {
                       while (terminalQueue.current.length > 0) {
                         const input = terminalQueue.current.shift()!;
                         const result = await respond({ environmentId, input });
-                        if (result._tag !== "Success") {
+
+                        if (!Predicate.isTagged(result, "Success")) {
                           terminalQueue.current = [];
+
                           if (!isAtomCommandInterrupted(result))
                             setError(gt("The provider sign-in terminal is no longer available."));
                           break;
@@ -473,6 +499,7 @@ export function ProviderAuthenticationSection({
               className="grid gap-2 py-2 text-sm leading-normal"
               onSubmit={(event) => {
                 event.preventDefault();
+
                 if (!auth?.flowId || !values.callback?.trim()) return;
                 void run(() =>
                   complete({

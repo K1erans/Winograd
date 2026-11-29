@@ -10,21 +10,14 @@ import {
   assertVisibleTurnItemsMirrorLocalTurnItems,
   projectionFor,
   TURN_INTERRUPT_MID_TOOL_PROMPT,
+  field,
+  replayFrame,
+  type ReplayFrame,
 } from "../shared.ts";
 
-function frameType(frame: unknown): string | undefined {
-  return typeof frame === "object" && frame !== null
-    ? (Reflect.get(frame, "type") as string | undefined)
-    : undefined;
-}
-
-function cursorUpdateType(frame: unknown): string | undefined {
-  if (frameType(frame) !== "interaction.update") {
-    return undefined;
-  }
-  const update = Reflect.get(frame as object, "update");
-  return typeof update === "object" && update !== null
-    ? (Reflect.get(update, "type") as string | undefined)
+function cursorUpdateType(frame: ReplayFrame): ReplayFrame {
+  return field(frame, "type") === "interaction.update"
+    ? field(field(frame, "update"), "type")
     : undefined;
 }
 
@@ -34,11 +27,14 @@ export function assertTurnInterruptMidToolCursorOutput(
 ) {
   const toolStartedIndex = transcript.entries.findIndex(
     (entry) =>
-      entry.type === "emit_inbound" && cursorUpdateType(entry.frame) === "tool-call-started",
+      entry.type === "emit_inbound" && cursorUpdateType(replayFrame(entry)) === "tool-call-started",
   );
+
   const cancelIndex = transcript.entries.findIndex(
-    (entry) => entry.type === "expect_outbound" && frameType(entry.frame) === "run.cancel",
+    (entry) =>
+      entry.type === "expect_outbound" && field(replayFrame(entry), "type") === "run.cancel",
   );
+
   assert.isAtLeast(toolStartedIndex, 0);
   assert.isAbove(cancelIndex, toolStartedIndex);
   assertBaseProjection({ result, transcript, runCount: 1, runStatuses: ["interrupted"] });
@@ -55,9 +51,11 @@ export function assertTurnInterruptMidToolCursorOutput(
   assertUserMessagesInclude(projection, [TURN_INTERRUPT_MID_TOOL_PROMPT]);
 
   const commandItem = projection.turnItems.find((item) => item.type === "command_execution");
+
   const interruptRequest = projection.turnItems.find(
     (item) => item.type === "run_interrupt_request",
   );
+
   const interruptResult = projection.turnItems.find((item) => item.type === "run_interrupt_result");
   assert.isDefined(commandItem);
   assert.isDefined(interruptRequest);

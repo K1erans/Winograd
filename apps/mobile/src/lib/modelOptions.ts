@@ -24,6 +24,7 @@ import {
 } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import { Predicate, type Types } from "effect";
 
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
 function disallowedProviderText(organization: string | undefined, label: string): string {
@@ -36,6 +37,7 @@ function disallowedProviderText(organization: string | undefined, label: string)
         }),
       );
 }
+
 export type ModelOption = {
   readonly key: string;
   readonly label: string;
@@ -81,9 +83,13 @@ function providerDisplayLabel(provider: {
   readonly instanceId: string;
 }): string {
   if (provider.displayName) return provider.displayName;
+
   if (provider.driver === "codex") return "Codex";
+
   if (provider.driver === "claudeAgent") return "Claude";
+
   if (provider.driver === "pi") return "Pi";
+
   return provider.instanceId;
 }
 
@@ -97,6 +103,7 @@ function isProviderEnabledForProject(
   if (!provider) {
     return false;
   }
+
   return config?.settings
     ? resolveProjectProviderInstanceEnabled(config.settings, projectId, provider.instanceId)
     : provider.enabled;
@@ -110,6 +117,7 @@ function isProjectDisabledOverride(
   if (!projectId || !config?.settings) {
     return false;
   }
+
   return (
     config.settings.projectSettingsOverrides[projectId]?.providerInstances?.[instanceId]
       ?.enabled === false
@@ -127,6 +135,7 @@ function isDisabledForProject(
   if (isProjectDisabledOverride(config, instanceId, projectId)) {
     return true;
   }
+
   return provider !== undefined && !isProviderEnabledForProject(config, provider, projectId);
 }
 
@@ -156,9 +165,11 @@ function normalizeSelectionOptions(
   if (!capabilities) {
     return selection;
   }
+
   if (!selection.options?.length) {
     return { instanceId: selection.instanceId, model: selection.model };
   }
+
   const options = buildExplicitProviderOptionSelectionsFromDescriptors(
     getProviderOptionDescriptors({
       caps: capabilities,
@@ -166,6 +177,7 @@ function normalizeSelectionOptions(
     }),
     selection.options,
   );
+
   return options
     ? { ...selection, options }
     : {
@@ -181,6 +193,7 @@ export function serverConfigForCwd<C extends T3ServerConfig | null | undefined>(
 ): C {
   if (!config) return config;
   const providers = resolveProvidersForCwd(config.providers, cwd);
+
   return providers === config.providers ? config : { ...config, providers };
 }
 
@@ -193,17 +206,22 @@ export function isModelSelectionUnavailable(
   if (!config || !selection) {
     return false;
   }
+
   const provider = config.providers.find(
     (candidate) => candidate.instanceId === selection.instanceId,
   );
+
   if (isDisabledForProject(config, provider, selection.instanceId, projectId)) {
     return true;
   }
+
   const driver =
     provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
+
   if (isDriverDisallowed(config, driver)) {
     return true;
   }
+
   return (
     driver === "antigravity" &&
     (!provider ||
@@ -214,15 +232,22 @@ export function isModelSelectionUnavailable(
   );
 }
 
+interface UnavailableModelSelectionDescription {
+  readonly title: string;
+  readonly detail: string;
+}
+
 export function describeUnavailableModelSelection(
   config: T3ServerConfig | null | undefined,
   selection: ModelSelection,
   projectId: ProjectId | null,
-): { readonly title: string; readonly detail: string } {
+): UnavailableModelSelectionDescription {
   const provider = config?.providers.find(
     (candidate) => candidate.instanceId === selection.instanceId,
   );
+
   const driver = selectionDriver(config, selection.instanceId);
+
   if (isDriverDisallowed(config, driver)) {
     const label = providerDisplayLabel({
       driver: driver ?? selection.instanceId,
@@ -231,6 +256,7 @@ export function describeUnavailableModelSelection(
         config?.settings?.providerInstances[selection.instanceId]?.displayName,
       instanceId: selection.instanceId,
     });
+
     return {
       title: m(msg("Provider not allowed")),
       detail: m(
@@ -240,6 +266,7 @@ export function describeUnavailableModelSelection(
       ),
     };
   }
+
   return isDisabledForProject(config, provider, selection.instanceId, projectId)
     ? {
         title: m(msg("Model turned off for this project")),
@@ -263,14 +290,18 @@ export function resolveSelectableModelSelection(
   if (!selection || !config) {
     return selection;
   }
+
   const provider = config.providers.find(
     (candidate) => candidate.instanceId === selection.instanceId,
   );
+
   const driver =
     provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
+
   if (driver === "antigravity") {
     return isProjectDisabledOverride(config, selection.instanceId, projectId) ? null : selection;
   }
+
   return provider &&
     isProviderEnabledForProject(config, provider, projectId) &&
     provider.installed &&
@@ -285,11 +316,14 @@ export function resolveDefaultableModelSelection(
   projectId: ProjectId | null,
 ): ModelSelection | null {
   const usable = resolveSelectableModelSelection(config, selection, projectId);
+
   if (!usable || !config) {
     return usable;
   }
+
   const provider = config.providers.find((candidate) => candidate.instanceId === usable.instanceId);
   const model = provider?.models.find((candidate) => candidate.slug === usable.model);
+
   return provider?.driver !== "antigravity" && model?.isLegacy === true ? null : usable;
 }
 
@@ -322,6 +356,7 @@ export function withStoredThreadModelOptions(
   ) {
     return selection;
   }
+
   return { ...selection, options: stored.options };
 }
 
@@ -333,56 +368,86 @@ export function buildModelOptions(
   includeHidden = false,
 ): ReadonlyArray<ModelOption> {
   const options = new Map<string, ModelOption>();
+
   const lockedProvider = config?.providers.find(
     (provider) => provider.instanceId === providerInstanceId,
   );
+
   const matchesLockedProvider = (provider: T3ServerConfig["providers"][number]) => {
     if (providerInstanceId === undefined || provider.instanceId === providerInstanceId) return true;
+
     if (!lockedProvider || provider.driver !== lockedProvider.driver) return false;
     const groupKey = lockedProvider.continuation?.groupKey;
+
     if (groupKey) return provider.continuation?.groupKey === groupKey;
+
     return provider.driver !== "antigravity";
   };
+
   const registryAgentId = (instanceId: ModelSelection["instanceId"]) => {
     const configValue = config?.settings?.providerInstances[instanceId]?.config;
-    if (configValue === null || typeof configValue !== "object") return undefined;
+
+    if (!Predicate.isObjectOrArray(configValue)) return undefined;
     const agentId = "agentId" in configValue ? configValue.agentId : undefined;
+
     return "source" in configValue && configValue.source === "local"
       ? undefined
-      : typeof agentId === "string"
+      : Predicate.isString(agentId)
         ? agentId.trim() || undefined
         : undefined;
   };
+
   const badgeEntries = (config?.providers ?? []).map((provider) => ({
     driverKind: provider.driver,
     enabled: provider.enabled,
     acpRegistryAgentId: registryAgentId(provider.instanceId),
   }));
+
   const providerBadgeFor = (instanceId: ModelSelection["instanceId"]) => {
     const snapshot = config?.providers.find((provider) => provider.instanceId === instanceId);
     const instance = config?.settings?.providerInstances[instanceId];
     const driver = snapshot?.driver ?? instance?.driver;
+
     if (!driver) return undefined;
+
     const accentColor = normalizeProviderAccentColor(
       snapshot?.accentColor ?? instance?.accentColor,
     );
-    return {
-      displayName: resolveProviderInstanceDisplayName({
-        instanceId,
-        driver,
-        displayName: snapshot?.displayName ?? instance?.displayName,
-      }),
-      ...(accentColor ? { accentColor } : {}),
-      showBadge: shouldShowInstanceBadge(
-        {
-          driverKind: driver,
+
+    return accentColor
+      ? {
+          displayName: resolveProviderInstanceDisplayName({
+            instanceId,
+            driver,
+            displayName: snapshot?.displayName ?? instance?.displayName,
+          }),
           accentColor,
-          acpRegistryAgentId: registryAgentId(instanceId),
-          enabled: snapshot?.enabled ?? instance?.enabled ?? false,
-        },
-        badgeEntries,
-      ),
-    };
+          showBadge: shouldShowInstanceBadge(
+            {
+              driverKind: driver,
+              accentColor,
+              acpRegistryAgentId: registryAgentId(instanceId),
+              enabled: snapshot?.enabled ?? instance?.enabled ?? false,
+            },
+            badgeEntries,
+          ),
+        }
+      : {
+          displayName: resolveProviderInstanceDisplayName({
+            instanceId,
+            driver,
+            displayName: snapshot?.displayName ?? instance?.displayName,
+          }),
+          showBadge: shouldShowInstanceBadge(
+            {
+              driverKind: driver,
+              accentColor,
+              acpRegistryAgentId: registryAgentId(instanceId),
+              enabled: snapshot?.enabled ?? instance?.enabled ?? false,
+            },
+            badgeEntries,
+          ),
+        };
   };
 
   for (const provider of config?.providers ?? []) {
@@ -399,43 +464,44 @@ export function buildModelOptions(
 
     const providerLabel = providerDisplayLabel(provider);
     const providerBadge = providerBadgeFor(provider.instanceId);
+
     const updateRequired = provider.updateRequiredModels?.length
-      ? {
-          driver: provider.driver,
-          updateRequiredModels: provider.updateRequiredModels,
-          ...(provider.versionAdvisory ? { versionAdvisory: provider.versionAdvisory } : {}),
-        }
+      ? provider.versionAdvisory
+        ? {
+            driver: provider.driver,
+            updateRequiredModels: provider.updateRequiredModels,
+            versionAdvisory: provider.versionAdvisory,
+          }
+        : { driver: provider.driver, updateRequiredModels: provider.updateRequiredModels }
       : undefined;
+
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hiddenModels = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
+
     const models = provider.models.filter(
       (model) => includeHidden || model.isCustom || !hiddenModels.has(model.slug),
     );
+
     if (order.size > 0)
       models.sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));
+
     for (const model of models) {
       const key = `${provider.instanceId}:${model.slug}`;
       const shortName = resolveModelShortName(model, provider.driver);
-      options.set(key, {
+
+      const option: Types.Mutable<ModelOption> = {
         key,
         label: model.name,
-        ...(shortName ? { shortName } : {}),
         subtitle: model.subProvider ?? "",
         providerKey: provider.instanceId,
         providerLabel,
         providerDriver: provider.driver,
         providerBadge,
-        ...(provider.supportedRuntimeModes === undefined
-          ? {}
-          : { supportedRuntimeModes: provider.supportedRuntimeModes }),
-        ...(provider.iconUrl ? { providerIconUrl: provider.iconUrl } : {}),
         isHidden: !model.isCustom && hiddenModels.has(model.slug),
         canHide: !model.isCustom,
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
-        ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
-        ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
         capabilities: model.capabilities,
         selection: normalizeSelectionOptions(
           {
@@ -444,7 +510,20 @@ export function buildModelOptions(
           },
           model.capabilities,
         ),
-      });
+      };
+
+      if (shortName) option.shortName = shortName;
+
+      if (provider.supportedRuntimeModes !== undefined) {
+        option.supportedRuntimeModes = provider.supportedRuntimeModes;
+      }
+
+      if (provider.iconUrl) option.providerIconUrl = provider.iconUrl;
+
+      if (updateRequired) option.providerUpdateRequired = updateRequired;
+
+      if (provider.subProviders?.length) option.providerSubProviders = provider.subProviders;
+      options.set(key, option);
     }
   }
 
@@ -461,6 +540,7 @@ export function buildModelOptions(
   ) {
     const key = `${fallbackModelSelection.instanceId}:${fallbackModelSelection.model}`;
     const existing = options.get(key);
+
     if (existing) {
       options.set(key, {
         ...existing,
@@ -473,24 +553,29 @@ export function buildModelOptions(
       const provider = config?.providers.find(
         (candidate) => candidate.instanceId === fallbackModelSelection.instanceId,
       );
+
       const instanceConfig = config?.settings?.providerInstances[fallbackModelSelection.instanceId];
+
       const model = provider?.models.find(
         (candidate) => candidate.slug === fallbackModelSelection.model,
       );
+
       const providerDriver =
         provider?.driver ?? instanceConfig?.driver ?? fallbackModelSelection.instanceId;
+
       const providerLabel = providerDisplayLabel({
         driver: providerDriver,
         displayName: provider?.displayName ?? instanceConfig?.displayName,
         instanceId: fallbackModelSelection.instanceId,
       });
+
       const shortName = model
         ? resolveModelShortName(model, isProviderDriverKind(providerDriver) ? providerDriver : null)
         : undefined;
-      options.set(key, {
+
+      const option: Types.Mutable<ModelOption> = {
         key,
         label: model?.name ?? fallbackModelSelection.model,
-        ...(shortName ? { shortName } : {}),
         subtitle: model?.subProvider ?? "",
         providerKey: fallbackModelSelection.instanceId,
         providerLabel,
@@ -498,14 +583,21 @@ export function buildModelOptions(
         providerBadge: providerBadgeFor(fallbackModelSelection.instanceId),
         isDefault: false,
         isLegacy: model?.isLegacy === true,
-        ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
-        (provider !== undefined && !isProviderEnabledForProject(config, provider, projectId)) ||
-        provider?.updateRequiredModels?.some((gated) => gated.slug === fallbackModelSelection.model)
-          ? { isUnavailable: true }
-          : {}),
         capabilities: model?.capabilities ?? null,
         selection: fallbackModelSelection,
-      });
+      };
+
+      if (shortName) option.shortName = shortName;
+
+      if (
+        isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
+        (provider !== undefined && !isProviderEnabledForProject(config, provider, projectId)) ||
+        provider?.updateRequiredModels?.some((gated) => gated.slug === fallbackModelSelection.model)
+      ) {
+        option.isUnavailable = true;
+      }
+
+      options.set(key, option);
     }
   }
 
@@ -522,8 +614,10 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
       subProviders: ModelOption["providerSubProviders"];
     }
   >();
+
   for (const option of options) {
     const existing = groups.get(option.providerKey);
+
     if (existing) {
       existing.models.push(option);
       existing.updateRequired ??= option.providerUpdateRequired;
@@ -538,11 +632,17 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
     }
   }
 
-  return [...groups.entries()].map(([providerKey, group]) => ({
-    providerKey,
-    providerLabel: group.providerLabel,
-    models: group.models,
-    ...(group.updateRequired ? { updateRequired: group.updateRequired } : {}),
-    ...(group.subProviders ? { subProviders: group.subProviders } : {}),
-  }));
+  return [...groups.entries()].map(([providerKey, group]) => {
+    const providerGroup: Types.Mutable<ProviderGroup> = {
+      providerKey,
+      providerLabel: group.providerLabel,
+      models: group.models,
+    };
+
+    if (group.updateRequired) providerGroup.updateRequired = group.updateRequired;
+
+    if (group.subProviders) providerGroup.subProviders = group.subProviders;
+
+    return providerGroup;
+  });
 }

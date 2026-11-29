@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 const require = NodeModule.createRequire(import.meta.url);
 const { compileModsAsync } = require("expo/config-plugins");
 const { getConfig } = require("expo/config");
+
 const template = NodeChildProcess.execFileSync(
   "tar",
   [
@@ -17,6 +18,7 @@ const template = NodeChildProcess.execFileSync(
   ],
   { encoding: "utf8" },
 );
+
 const projectRoots = [];
 
 afterEach(() => {
@@ -26,15 +28,19 @@ afterEach(() => {
 async function prebuildMainActivity(contents) {
   const projectRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "display-metrics-plugin-"));
   projectRoots.push(projectRoot);
+
   const activityPath = NodePath.join(
     projectRoot,
     "android/app/src/main/java/com/helloworld/MainActivity.kt",
   );
+
   NodeFS.mkdirSync(NodePath.dirname(activityPath), { recursive: true });
   NodeFS.writeFileSync(activityPath, contents);
+
   const { exp } = getConfig(NodePath.resolve(import.meta.dirname, ".."), {
     isModdedConfig: true,
   });
+
   // Keep the app's registration order: Expo executes same-type mods in reverse.
   // Unrelated native-file mods need the rest of a complete prebuild project.
   const mainActivity = exp.mods?.android?.mainActivity;
@@ -42,6 +48,7 @@ async function prebuildMainActivity(contents) {
     { ...exp, mods: { android: mainActivity ? { mainActivity } : {} } },
     { projectRoot, platforms: ["android"] },
   );
+
   return NodeFS.readFileSync(activityPath, "utf8");
 }
 
@@ -51,7 +58,9 @@ function methodBody(contents, name) {
       new RegExp(`^  (?:override|private) fun ${name}\\([^]*?\\) \\{\\n([^]*?)^  \\}`, "gm"),
     ),
   ];
+
   expect(methods, `exactly one ${name} declaration`).toHaveLength(1);
+
   return methods[0][1].trim();
 }
 

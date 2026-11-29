@@ -22,17 +22,21 @@ export function WorkflowRunsAbout({
 }) {
   const gt = useGT();
   const enabled = useWorkflowEnvironmentIds().includes(environmentId);
+
   const about = useEnvironmentQuery(
     enabled ? serverEnvironment.workflowRunsAbout({ environmentId, input: item }) : null,
   );
+
   if (!about.data || about.data.runs.length === 0) return null;
   const nodes = allWorkflowRunNodes(groupWorkflowRuns([], about.data.runs, about.data.questions));
+
   return (
     <section className="mt-3 space-y-1">
       <h3 className="text-xs font-medium text-muted-foreground">{gt("Workflow runs")}</h3>
       <ul className="space-y-0.5">
         {nodes.map((node) => {
           const question = node.questions[0];
+
           return (
             <li key={node.run.runId}>
               <Link

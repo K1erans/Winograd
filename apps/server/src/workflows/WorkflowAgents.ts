@@ -46,6 +46,7 @@ export const AgentTurn = Schema.Struct({
   /** Why no turn was started, for a step that takes that as an answer. The ids are then empty. */
   failed: Schema.optional(Schema.String),
 });
+
 export type AgentTurn = typeof AgentTurn.Type;
 
 export const AgentResult = Schema.Struct({
@@ -59,6 +60,7 @@ export const AgentResult = Schema.Struct({
   /** What the agent submitted against the output schema, when it did. */
   output: Schema.optional(Schema.Json),
 });
+
 export type AgentResult = typeof AgentResult.Type;
 
 /** What a continued thread says to options that only shape a new one. */

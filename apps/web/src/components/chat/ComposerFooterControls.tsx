@@ -22,6 +22,7 @@ export type RuntimeModeOption = {
   mode: RuntimeMode;
   disabledReason?: string;
 } & (typeof runtimeModeConfig)[RuntimeMode];
+
 export const ComposerFooterModeControls = memo(function ComposerFooterModeControls(props: {
   runtimeMode: RuntimeMode;
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
@@ -40,15 +41,19 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
   const composerFloatingLayerProps = useComposerMenuProps();
   const [open, setOpen] = useComposerMenuState(props.hidden);
   const permissionsChipRef = useRef<HTMLButtonElement>(null);
+
   const runtimeModeOption =
     props.runtimeModeOptions.find((option) => option.mode === props.runtimeMode) ??
     resolveRuntimeModeOption("approval-required", messages);
+
   const RuntimeModeIcon = runtimeModeOption.icon;
+
   // The chip opens the same Permissions toggle used in the model picker and the overflow menu.
   const permissionsTooltip = gt("Permissions: {mode}. {description}", {
     mode: runtimeModeOption.label,
     description: runtimeModeOption.description,
   });
+
   const permissionsChip = (
     <Menu
       open={open}
@@ -118,12 +123,15 @@ export function ComposerPermissionsSection(props: {
   // Hover or keyboard focus previews a mode's name and description before a pick.
   const [previewMode, setPreviewMode] = useState<RuntimeMode | null>(null);
   const shownMode = previewMode ?? props.runtimeMode;
+
   const shown =
     props.runtimeModeOptions.find((option) => option.mode === shownMode) ??
     resolveRuntimeModeOption("approval-required", messages);
+
   const descriptionId = useId();
   // Mounted only while a picker is open, so this asks the server again each time one opens.
   useProviderRuntimeModeLimits(use(RuntimeModeLimitsTargetContext), "picker");
+
   return (
     <div data-composer-permissions className="grid w-72 gap-1.5 px-2 py-1.5">
       <div className="font-medium text-muted-foreground text-xs">
@@ -139,11 +147,14 @@ export function ComposerPermissionsSection(props: {
         // Menus navigate with Up/Down only; the row reads horizontally, so Left/Right move too.
         onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+
           const items = Array.from(
             event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
           );
+
           const index = items.findIndex((item) => item === document.activeElement);
           const next = items[index + (event.key === "ArrowRight" ? 1 : -1)];
+
           if (index < 0 || !next) return;
           event.preventDefault();
           event.stopPropagation();
@@ -152,6 +163,7 @@ export function ComposerPermissionsSection(props: {
       >
         {props.runtimeModeOptions.map((option) => {
           const OptionIcon = option.icon;
+
           return (
             <MenuPrimitive.RadioItem
               key={option.mode}
@@ -299,22 +311,29 @@ export function ComposerModelPicker({
   ) => void;
 }) {
   const { instanceEntries, modelOptionsByInstance } = pickerProps;
+
   const toggleModel = (instanceId: ProviderInstanceId, model: string) => {
     const current = multipleModelSelections ?? [selectedModelSelection];
+
     const matchesModel = (selection: ModelSelection) => {
       if (selection.instanceId !== instanceId) return false;
       const entry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
+
       const resolvedModel = resolveModelPickerSelectedModel({
         driverKind: entry?.driverKind,
         model: selection.model,
         options: modelOptionsByInstance?.get(selection.instanceId) ?? [],
       });
+
       return (resolvedModel?.slug ?? selection.model) === model;
     };
+
     const exists = current.some(matchesModel);
+
     const next = exists
       ? current.filter((selection) => !matchesModel(selection))
       : [...current, createModelSelection(instanceId, model)];
+
     if (next.length > 1) {
       onMultipleModelSelectionsChange(next);
     } else {
@@ -325,16 +344,14 @@ export function ComposerModelPicker({
       });
     }
   };
+
   return (
     <ProviderModelPicker
       {...pickerProps}
       {...(multipleModelsEnabled
-        ? {
-            ...(multipleModelSelections !== null
-              ? { selectedModels: multipleModelSelections }
-              : {}),
-            onToggleModel: toggleModel,
-          }
+        ? multipleModelSelections !== null
+          ? { selectedModels: multipleModelSelections, onToggleModel: toggleModel }
+          : { onToggleModel: toggleModel }
         : {})}
       onInstanceModelChange={(instanceId, model) => {
         onMultipleModelSelectionsChange(null);

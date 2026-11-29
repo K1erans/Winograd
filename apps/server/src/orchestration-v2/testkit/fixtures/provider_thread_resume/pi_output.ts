@@ -9,30 +9,31 @@ import {
   projectionFor,
   PROVIDER_THREAD_RESUME_FIRST_PROMPT,
   PROVIDER_THREAD_RESUME_SECOND_PROMPT,
+  field,
+  replayFrame,
 } from "../shared.ts";
 
 const FIRST_FINAL = "provider thread resume fixture first turn complete";
 const SECOND_FINAL = "provider thread resume fixture second turn complete";
-
-function field(value: unknown, key: string): unknown {
-  return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
-}
 
 export function assertPiProviderThreadResumeOutput(
   result: OrchestratorV2ScenarioResult,
   transcript: ProviderReplayTranscript,
 ) {
   const processStarts = transcript.entries.flatMap((entry) =>
-    entry.type === "expect_outbound" && field(entry.frame, "type") === "process_start"
-      ? [entry.frame]
+    entry.type === "expect_outbound" && field(replayFrame(entry), "type") === "process_start"
+      ? [replayFrame(entry)]
       : [],
   );
+
   assert.lengthOf(processStarts, 2, "the idle release must retire the first Pi process");
+
   const switches = transcript.entries.flatMap((entry) =>
-    entry.type === "expect_outbound" && field(entry.frame, "type") === "switch_session"
+    entry.type === "expect_outbound" && field(replayFrame(entry), "type") === "switch_session"
       ? [entry]
       : [],
   );
+
   const resumedArgs = field(processStarts[1], "args");
   assert.deepEqual(
     Array.isArray(resumedArgs) ? resumedArgs.slice(0, 4) : resumedArgs,
@@ -58,9 +59,11 @@ export function assertPiProviderThreadResumeOutput(
     projection.providerThreads[0]?.nativeThreadRef?.nativeId,
     "/pi-sessions/session-1.jsonl",
   );
+
   const answers = projection.turnItems.flatMap((item) =>
     item.type === "assistant_message" ? [item.text] : [],
   );
+
   assert.lengthOf(answers, 2);
   assert.include(answers[1], FIRST_FINAL, "the resumed session must remember the first answer");
   assert.include(answers[1], SECOND_FINAL);

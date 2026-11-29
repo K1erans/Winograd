@@ -15,9 +15,11 @@ it.layer(NodeServices.layer)("sync-reference-repos", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const rootDir = yield* fs.makeTempDirectoryScoped({
         prefix: "sync-reference-repos-version-",
       });
+
       yield* fs.writeFileString(
         path.join(rootDir, "pnpm-workspace.yaml"),
         "catalog:\n  alchemy: 2.0.0-beta.84\n  effect: 4.0.0-beta.73\n",
@@ -35,9 +37,11 @@ it.layer(NodeServices.layer)("sync-reference-repos", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const rootDir = yield* fs.makeTempDirectoryScoped({
         prefix: "sync-reference-repos-plan-",
       });
+
       yield* fs.writeFileString(
         path.join(rootDir, "pnpm-workspace.yaml"),
         "catalog:\n  effect: 4.0.0-beta.73\n",

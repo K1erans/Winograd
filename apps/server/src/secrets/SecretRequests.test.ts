@@ -34,6 +34,22 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SecretRequests from "./SecretRequests.ts";
 
 const threadId = ThreadId.make("thread-orchestrator");
+
+interface SecretRequestItemFixture {
+  readonly id: typeof turnItemId;
+  readonly threadId: ThreadId;
+  readonly runId: string;
+  readonly nodeId: string;
+  readonly type: "secret_request";
+  readonly label: string;
+  readonly reason: string;
+  readonly url: string;
+  readonly secretStatus: string;
+  delivery?: "file";
+  fields?: ReadonlyArray<{ readonly name: string; readonly label: string }>;
+}
+
+const ALREADY_EXISTS: PlatformError.SystemErrorTag = "AlreadyExists";
 const turnItemId = TurnItemId.make("turn-item:secret-request:1");
 const projectId = ProjectId.make("project-1");
 const decodeSecretInput = Schema.decodeUnknownEffect(OrchestratorMcpRequestSecretInput);
@@ -41,9 +57,11 @@ const decodeSecretInputExit = Schema.decodeUnknownExit(OrchestratorMcpRequestSec
 
 const FAKE_KIND = SecretProviderKind.make("fake");
 const vault = SecretProviderId.make("vault");
+
 /** Reads `fake://` references from `values` while unlocked, as a password manager would. */
 const fakeVault = () => {
   const state = { unlocked: true, values: new Map([["fake://github/token", "ghp_from_vault"]]) };
+
   const driver = defineSecretProviderDriver({
     kind: FAKE_KIND,
     definition: defineSecretProvider({
@@ -59,6 +77,7 @@ const fakeVault = () => {
         references.map((reference) => (state.unlocked ? state.values.get(reference) : undefined)),
       ),
   });
+
   return {
     state,
     layer: SecretResolver.layer({
@@ -93,95 +112,155 @@ const withService = <A, E>(
     let secretStatus = "pending";
     let failedRecords = options.failedRecords ?? 0;
     const requestThreadId = options.threadId ?? threadId;
+
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
       NodeServices.layer,
       options.resolver ?? fakeVault().layer,
       Layer.succeed(
         ServerSecretStore.ServerSecretStore,
-        ServerSecretStore.ServerSecretStore.of({
-          ...(options.directory === undefined ? {} : { directory: options.directory }),
-          get: (name) => Effect.yieldNow.pipe(Effect.as(Option.fromNullishOr(stored.get(name)))),
-          set: (name, value) => Effect.sync(() => void stored.set(name, value)),
-          create: (name, value) =>
-            stored.has(name)
-              ? Effect.fail(
-                  new ServerSecretStore.SecretStorePersistError({
-                    resource: name,
-                    cause: new PlatformError.PlatformError(
-                      new PlatformError.SystemError({
-                        _tag: "AlreadyExists",
-                        module: "FileSystem",
-                        method: "open",
-                      }),
-                    ),
-                  } as never),
-                )
-              : Effect.sync(() => void stored.set(name, value)).pipe(
-                  Effect.andThen(options.afterCreate ?? Effect.void),
-                ),
-          getOrCreateRandom: (name, bytes) =>
-            Effect.sync(() => {
-              const existing = stored.get(name);
-              if (existing) return existing;
-              const value = new Uint8Array(bytes).fill(7);
-              stored.set(name, value);
-              return value;
-            }),
-          remove: (name) =>
-            options.removeFails
-              ? Effect.fail(
-                  new ServerSecretStore.SecretStorePersistError({
-                    resource: name,
-                    cause: new Error("read-only"),
+        ServerSecretStore.ServerSecretStore.of(
+          options.directory === undefined
+            ? {
+                get: (name) =>
+                  Effect.yieldNow.pipe(Effect.as(Option.fromNullishOr(stored.get(name)))),
+                set: (name, value) => Effect.sync(() => void stored.set(name, value)),
+                create: (name, value) =>
+                  stored.has(name)
+                    ? Effect.fail(
+                        // SAFETY: the store context fields are optional; `resource` and `cause` are enough.
+                        new ServerSecretStore.SecretStorePersistError({
+                          resource: name,
+                          cause: PlatformError.systemError({
+                            _tag: ALREADY_EXISTS,
+                            module: "FileSystem",
+                            method: "open",
+                          }),
+                        } as never),
+                      )
+                    : Effect.sync(() => void stored.set(name, value)).pipe(
+                        Effect.andThen(options.afterCreate ?? Effect.void),
+                      ),
+                getOrCreateRandom: (name, bytes) =>
+                  Effect.sync(() => {
+                    const existing = stored.get(name);
+
+                    if (existing) return existing;
+                    const value = new Uint8Array(bytes).fill(7);
+                    stored.set(name, value);
+
+                    return value;
                   }),
-                )
-              : Effect.sync(() => void stored.delete(name)),
-        }),
+                remove: (name) =>
+                  options.removeFails
+                    ? Effect.fail(
+                        // SAFETY: the store context fields are optional; `resource` and `cause` are enough.
+                        new ServerSecretStore.SecretStorePersistError({
+                          resource: name,
+                          cause: new Error("read-only"),
+                        }),
+                      )
+                    : Effect.sync(() => void stored.delete(name)),
+              }
+            : {
+                directory: options.directory,
+                get: (name) =>
+                  Effect.yieldNow.pipe(Effect.as(Option.fromNullishOr(stored.get(name)))),
+                set: (name, value) => Effect.sync(() => void stored.set(name, value)),
+                create: (name, value) =>
+                  stored.has(name)
+                    ? Effect.fail(
+                        // SAFETY: the store context fields are optional; `resource` and `cause` are enough.
+                        new ServerSecretStore.SecretStorePersistError({
+                          resource: name,
+                          cause: PlatformError.systemError({
+                            _tag: ALREADY_EXISTS,
+                            module: "FileSystem",
+                            method: "open",
+                          }),
+                        } as never),
+                      )
+                    : Effect.sync(() => void stored.set(name, value)).pipe(
+                        Effect.andThen(options.afterCreate ?? Effect.void),
+                      ),
+                getOrCreateRandom: (name, bytes) =>
+                  Effect.sync(() => {
+                    const existing = stored.get(name);
+
+                    if (existing) return existing;
+                    const value = new Uint8Array(bytes).fill(7);
+                    stored.set(name, value);
+
+                    return value;
+                  }),
+                remove: (name) =>
+                  options.removeFails
+                    ? Effect.fail(
+                        // SAFETY: the store context fields are optional; `resource` and `cause` are enough.
+                        new ServerSecretStore.SecretStorePersistError({
+                          resource: name,
+                          cause: new Error("read-only"),
+                        }),
+                      )
+                    : Effect.sync(() => void stored.delete(name)),
+              },
+        ),
       ),
       Layer.mock(ThreadManagementService.ThreadManagementService)({
         // Reads yield like a real store, so two answers can both see a pending card.
-        getThreadRecords: () =>
-          Effect.yieldNow.pipe(
+        getThreadRecords: () => {
+          const turnItem: SecretRequestItemFixture = {
+            id: turnItemId,
+            threadId: requestThreadId,
+            runId: "run-1",
+            nodeId: "node-root",
+            type: "secret_request",
+            label: "GitHub token",
+            reason: "Used as GH_TOKEN.",
+            url: "https://github.com/settings/tokens",
+            secretStatus,
+          };
+
+          if (options.delivery !== undefined) turnItem.delivery = options.delivery;
+
+          if (options.fields !== undefined) turnItem.fields = options.fields;
+
+          return Effect.yieldNow.pipe(
+            // SAFETY: the service reads only these thread, run, and turn item fields.
             Effect.as({
               thread: { projectId },
               runs: [{ id: "run-1", status: options.runStatus ?? "running" }],
-              turnItems: [
-                {
-                  id: turnItemId,
-                  threadId: requestThreadId,
-                  runId: "run-1",
-                  nodeId: "node-root",
-                  type: "secret_request",
-                  label: "GitHub token",
-                  reason: "Used as GH_TOKEN.",
-                  url: "https://github.com/settings/tokens",
-                  ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
-                  ...(options.fields === undefined ? {} : { fields: options.fields }),
-                  secretStatus,
-                },
-              ],
+              turnItems: [turnItem],
             } as never),
-          ),
+          );
+        },
         dispatch: (command) => {
           if (command.type === "secret_request.record" && failedRecords > 0) {
             failedRecords -= 1;
+
+            // SAFETY: the service maps any dispatch failure to `record_failed` without reading it.
             return Effect.fail(new Error("orchestrator unavailable") as never);
           }
+
           return Effect.sync(() => {
             dispatched.push(command);
+
             if (options.closedFirst && command.type === "secret_request.record") {
               secretStatus = "cancelled";
             } else if (command.type === "secret_request.record" && secretStatus === "pending") {
               secretStatus = command.secretStatus;
             }
+
+            // SAFETY: the service ignores the dispatch result.
             return {} as never;
           });
         },
       }),
     );
+
     return yield* Effect.gen(function* () {
       const service = yield* SecretRequests.SecretRequests;
+
       return yield* body({ service, stored, dispatched });
     }).pipe(Effect.provide(SecretRequests.layer.pipe(Layer.provide(layerDependencies))));
   });
@@ -203,11 +282,13 @@ it.effect("a saved answer becomes a one-use ref, and the thread only learns it w
         answer: { type: "save", secret: "ghp_secret" },
       });
       assert.equal(dispatched.length, 1);
+      // SAFETY: the first dispatched command is the secret request record, an object.
       assert.include(dispatched[0] as object, {
         type: "secret_request.record",
         secretStatus: "saved",
         url: "https://github.com/settings/tokens",
       });
+      // SAFETY: the first dispatched command is the secret request record, an object.
       assert.notInclude(Object.values(dispatched[0] as object).map(String), "ghp_secret");
 
       const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
@@ -230,6 +311,7 @@ it.effect("a secret provider reference is read once and saved like a typed value
           reference: { provider: vault, reference: "fake://github/token" },
         },
       });
+      // SAFETY: the first dispatched command is the secret request record, an object.
       assert.include(dispatched[0] as object, { secretStatus: "saved" });
       assert.notInclude(JSON.stringify(dispatched), "fake://");
       const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
@@ -243,13 +325,16 @@ it.effect(
   () => {
     const { state, layer } = fakeVault();
     state.unlocked = false;
+
     return withService(
       ({ service, stored, dispatched }) =>
         Effect.gen(function* () {
           const reference = { provider: vault, reference: "fake://github/token" };
+
           const locked = yield* service
             .answer({ threadId, turnItemId, answer: { type: "reference", reference } })
             .pipe(Effect.flip);
+
           assert.equal(locked.reason, "reference_unreadable");
           assert.include(locked.message, '"Vault"');
           assert.deepEqual(dispatched, []);
@@ -282,6 +367,7 @@ it.effect("a reference to a secret provider that is not configured fails", () =>
           },
         })
         .pipe(Effect.flip);
+
       assert.equal(error.reason, "reference_unreadable");
       assert.include(error.message, '"constructor"');
       assert.deepEqual(dispatched, []);
@@ -298,11 +384,13 @@ it.effect("two concurrent uses of one ref hand the value out once", () =>
         answer: { type: "save", secret: "ghp_secret" },
       });
       const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+
       const results = yield* Effect.forEach(
         [service.consume({ ref, projectId }), service.consume({ ref, projectId })],
         Effect.result,
         { concurrency: "unbounded" },
       );
+
       assert.deepEqual(results.map((result) => result._tag).toSorted(), ["Failure", "Success"]);
     }),
   ),
@@ -315,6 +403,7 @@ it.effect("a save that loses to the card closing deletes the value and says so",
         const error = yield* service
           .answer({ threadId, turnItemId, answer: { type: "save", secret: "ghp_secret" } })
           .pipe(Effect.flip);
+
         assert.equal(error.reason, "agent_stopped");
         assert.isFalse(valuesOf(stored).some((value) => value.includes("ghp_secret")));
       }),
@@ -329,6 +418,7 @@ it.effect("a save whose record failed can be saved again", () =>
         const failed = yield* service
           .answer({ threadId, turnItemId, answer: { type: "save", secret: "ghp_secret" } })
           .pipe(Effect.flip);
+
         assert.equal(failed.reason, "record_failed");
         yield* service.answer({
           threadId,
@@ -351,9 +441,11 @@ it.effect("a ref only works in the project it was entered for", () =>
         answer: { type: "save", secret: "ghp_secret" },
       });
       const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+
       const elsewhere = yield* service
         .consume({ ref, projectId: ProjectId.make("project-other") })
         .pipe(Effect.flip);
+
       assert.include(elsewhere.message, "does not exist");
       assert.equal(yield* service.consume({ ref, projectId }), "ghp_secret");
     }),
@@ -366,9 +458,11 @@ it.effect("declining stores nothing, and a request is answered once", () =>
       yield* service.answer({ threadId, turnItemId, answer: { type: "decline" } });
       assert.deepEqual(valuesOf(stored), []);
       assert.isTrue(Option.isNone(yield* service.savedRef({ threadId, turnItemId })));
+
       const late = yield* service
         .answer({ threadId, turnItemId, answer: { type: "save", secret: "ghp_secret" } })
         .pipe(Effect.flip);
+
       assert.include(late.message, "already answered");
       assert.equal(dispatched.length, 1);
       assert.deepEqual(valuesOf(stored), []);
@@ -379,13 +473,16 @@ it.effect("declining stores nothing, and a request is answered once", () =>
 it.effect("traces and counts a saved answer without ever recording the value", () =>
   Effect.gen(function* () {
     const spans: Array<Tracer.NativeSpan> = [];
+
     const tracer = Tracer.make({
       span: (options) => {
         const span = new Tracer.NativeSpan(options);
         spans.push(span);
+
         return span;
       },
     });
+
     const counted = Metric.snapshot.pipe(
       Effect.map((snapshots) => {
         const found = snapshots.find(
@@ -393,9 +490,11 @@ it.effect("traces and counts a saved answer without ever recording the value", (
             snapshot.id === "t3_secret_refs_consumed_total" &&
             snapshot.attributes?.result === "used",
         );
+
         return found?.type === "Counter" ? Number(found.state.count) : 0;
       }),
     );
+
     const before = yield* counted;
     yield* withService(({ service }) =>
       Effect.gen(function* () {
@@ -409,10 +508,12 @@ it.effect("traces and counts a saved answer without ever recording the value", (
       }),
     ).pipe(Effect.withTracer(tracer));
     assert.equal((yield* counted) - before, 1);
+
     const recorded = spans.flatMap((span) => [
       span.name,
       ...Array.from(span.attributes.values(), String),
     ]);
+
     assert.include(recorded, "SecretRequests.answer");
     assert.include(recorded, "SecretRequests.consume");
     assert.isFalse(recorded.some((value) => value.includes("ghp_secret")));
@@ -423,6 +524,7 @@ it.effect("works in threads with long ids, such as a delegated subagent's", () =
   const delegatedThreadId = ThreadId.make(
     `thread:delegated-task:command%3Amcp%3A${"a".repeat(36)}%3Adelegate-task%3Arelease-notes-v0.2.0-${"b".repeat(40)}`,
   );
+
   return withService(
     ({ service, stored }) =>
       Effect.gen(function* () {
@@ -432,9 +534,11 @@ it.effect("works in threads with long ids, such as a delegated subagent's", () =
           answer: { type: "save", secret: "ghp_secret" },
         });
         assert.isTrue(Array.from(stored.keys()).every((name) => name.length < 100));
+
         const ref = Option.getOrThrow(
           yield* service.savedRef({ threadId: delegatedThreadId, turnItemId }),
         );
+
         assert.equal(yield* service.consume({ ref, projectId }), "ghp_secret");
       }),
     { threadId: delegatedThreadId },
@@ -448,6 +552,7 @@ it.effect("refuses an answer once the agent that asked has stopped", () =>
         const late = yield* service
           .answer({ threadId, turnItemId, answer: { type: "save", secret: "ghp_secret" } })
           .pipe(Effect.flip);
+
         assert.include(late.message, "has stopped");
         assert.deepEqual(valuesOf(stored), []);
         assert.equal(dispatched.length, 0);
@@ -480,6 +585,7 @@ it.effect("a file request moves its value to an owner-only file, once", () =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
+
     const file = yield* withService(
       ({ service, stored, dispatched }) =>
         Effect.gen(function* () {
@@ -488,19 +594,23 @@ it.effect("a file request moves its value to an owner-only file, once", () =>
             turnItemId,
             answer: { type: "save", secret: "cf_token'$(id)" },
           });
+          // SAFETY: the first dispatched command is the secret request record, an object.
           assert.include(dispatched[0] as object, { secretStatus: "saved", delivery: "file" });
           const file = singleFile(yield* service.saveToFile({ threadId, turnItemId }));
           assert.equal(yield* fs.readFileString(file), "cf_token'$(id)");
           assert.deepEqual(valuesOf(stored), []);
+
           if ((yield* HostProcess.Platform) !== "win32") {
             assert.equal((yield* fs.stat(file)).mode & 0o777, 0o600);
             assert.equal((yield* fs.stat(path.dirname(file))).mode & 0o777, 0o700);
           }
+
           // A retried request_secret gets the same file; the value is never a ref again.
           assert.deepEqual(yield* service.saveToFile({ threadId, turnItemId }), { file });
           const ref = SecretRef.make(`secret-ref:${path.basename(file)}`);
           const reused = yield* service.consume({ ref, projectId }).pipe(Effect.flip);
           assert.equal(reused.reason, "ref_unavailable");
+
           return file;
         }),
       { delivery: "file", directory },
@@ -525,6 +635,7 @@ it.effect("a fields request keeps each value apart and delivers one file per fie
         Effect.gen(function* () {
           const answer = (values: Record<string, string>) =>
             service.answer({ threadId, turnItemId, answer: { type: "save", values } });
+
           // An older client answers with one secret; a partial answer is just as wrong.
           for (const wrong of [
             service.answer({ threadId, turnItemId, answer: { type: "save", secret: "pw" } }),
@@ -533,6 +644,7 @@ it.effect("a fields request keeps each value apart and delivers one file per fie
           ]) {
             assert.equal((yield* wrong.pipe(Effect.flip)).reason, "fields_mismatch");
           }
+
           assert.deepEqual(valuesOf(stored), []);
           // A failed record removes every field's value, not just the first.
           const failed = yield* answer({ email: "qa@acme.dev", password: "pw" }).pipe(Effect.flip);
@@ -540,7 +652,9 @@ it.effect("a fields request keeps each value apart and delivers one file per fie
           assert.deepEqual(valuesOf(stored), []);
 
           yield* answer({ email: "qa@acme.dev", password: "hunter2" });
+          // SAFETY: the first dispatched command is the secret request record, an object.
           assert.include(dispatched[0] as object, { secretStatus: "saved", delivery: "file" });
+          // SAFETY: the secret request record carries the request's optional `fields`.
           assert.deepEqual((dispatched[0] as { fields?: unknown }).fields, [
             { name: "email", label: "Email" },
             { name: "password", label: "Password" },
@@ -580,9 +694,11 @@ it.effect("two racing answers to a fields card never mix their values", () =>
               turnItemId,
               answer: { type: "save", values: { email: `${who}@acme.dev`, password: `${who}-pw` } },
             });
+
           const results = yield* Effect.forEach([answer("a"), answer("b")], Effect.result, {
             concurrency: "unbounded",
           });
+
           assert.deepEqual(results.map((result) => result._tag).toSorted(), ["Failure", "Success"]);
           const saved = yield* service.saveToFile({ threadId, turnItemId });
           const files = "files" in saved ? saved.files : {};
@@ -615,6 +731,7 @@ it.effect("a fields answer interrupted between two values keeps neither", () =>
               answer: { type: "save", values: { email: "a@acme.dev", password: "a-pw" } },
             })
             .pipe(Effect.forkChild);
+
           yield* Deferred.await(firstStored);
           yield* Fiber.interrupt(fiber);
           assert.deepEqual(valuesOf(stored), []);
@@ -703,14 +820,18 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
     const path = yield* Path.Path;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
     const spans: Array<Tracer.NativeSpan> = [];
+
     const tracer = Tracer.make({
       span: (options) => {
         const span = new Tracer.NativeSpan(options);
         spans.push(span);
+
         return span;
       },
     });
+
     const pasted = "4829'$(id) 16";
+
     const file = yield* withService(
       ({ service, stored, dispatched }) =>
         Effect.gen(function* () {
@@ -720,13 +841,16 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
             requestKey: "key-1",
             value: pasted,
           });
+
           assert.equal(path.dirname(file), path.join(directory, "files"));
           assert.match(path.basename(file), /^[0-9a-f]{32}$/);
           assert.equal(yield* fs.readFileString(file), pasted);
+
           if ((yield* HostProcess.Platform) !== "win32") {
             assert.equal((yield* fs.stat(file)).mode & 0o777, 0o600);
             assert.equal((yield* fs.stat(path.dirname(file))).mode & 0o777, 0o700);
           }
+
           // No card and no stored copy: the thread never hears of it.
           assert.deepEqual(dispatched, []);
           assert.deepEqual(valuesOf(stored), []);
@@ -741,6 +865,7 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
             file,
           );
           assert.equal(yield* fs.readFileString(file), pasted);
+
           // Another key, or the same key from another provider session, gets its own file.
           const other = yield* service.savePasted({
             threadId,
@@ -748,27 +873,33 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
             requestKey: "key-2",
             value: "x",
           });
+
           assert.notEqual(other, file);
+
           const otherSession = yield* service.savePasted({
             threadId,
             requestNamespace: "session-b",
             requestKey: "key-1",
             value: "y",
           });
+
           assert.notEqual(otherSession, file);
           assert.equal(yield* fs.readFileString(file), pasted);
           // Its name is not a ref to the value.
           const ref = SecretRef.make(`secret-ref:${path.basename(file)}`);
           const reused = yield* service.consume({ ref, projectId }).pipe(Effect.flip);
           assert.equal(reused.reason, "ref_unavailable");
+
           return file;
         }).pipe(Effect.withTracer(tracer)),
       { directory },
     );
+
     const recorded = spans.flatMap((span) => [
       span.name,
       ...Array.from(span.attributes.values(), String),
     ]);
+
     assert.include(recorded, "SecretRequests.savePasted");
     assert.isFalse(recorded.some((value) => value.includes("4829")));
 
@@ -787,24 +918,30 @@ it.effect("a pasted secret keeps its exact bytes from the tool input to the file
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
     const pasted = "  pa ss\tword\t ";
+
     const input = yield* decodeSecretInput({
       label: "Staging password",
       reason: "Signs in the QA account.",
       value: pasted,
     });
+
     assert.equal(input.value, pasted);
+
     const empty = decodeSecretInputExit({
       label: "Staging password",
       reason: "Signs in the QA account.",
       value: "",
     });
+
     assert.isTrue(Exit.isFailure(empty));
+
     for (const url of ["https://?state=x", "javascript:alert(1)"]) {
       assert.isTrue(
         Exit.isFailure(decodeSecretInputExit({ label: "Code", reason: "Sign in.", url })),
         url,
       );
     }
+
     const file = yield* withService(
       ({ service }) =>
         service.savePasted({
@@ -815,6 +952,7 @@ it.effect("a pasted secret keeps its exact bytes from the tool input to the file
         }),
       { directory },
     );
+
     assert.equal(yield* fs.readFileString(file), pasted);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -825,6 +963,7 @@ it.effect("a pasted secret is refused without a secrets directory", () =>
       const failed = yield* service
         .savePasted({ threadId, requestNamespace: "session-a", requestKey: "key-1", value: "4829" })
         .pipe(Effect.flip);
+
       assert.equal(failed.reason, "store_failed");
     }),
   ),

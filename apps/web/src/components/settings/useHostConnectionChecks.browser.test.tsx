@@ -6,16 +6,20 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({ test: vi.fn() }));
+
 function setup() {
   state.test.mockReset();
 }
 
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   useAtomCommand: (() => state.test) as never,
 }));
+
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   readEnvironmentScope: (() => true) as never,
 }));
 
@@ -30,6 +34,7 @@ function Harness({
   onReady: (run: ReturnType<typeof useHostConnectionChecks>) => void;
 }) {
   onReady(useHostConnectionChecks(targets));
+
   return null;
 }
 
@@ -48,6 +53,7 @@ describe("useHostConnectionChecks", () => {
       ),
     );
     let checks!: ReturnType<typeof useHostConnectionChecks>;
+
     await using _screen = await render(<Harness onReady={(next) => (checks = next)} />, {
       router: false, // the hook reads no route state
     });

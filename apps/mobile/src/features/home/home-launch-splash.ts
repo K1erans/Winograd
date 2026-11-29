@@ -9,11 +9,14 @@ export function createLaunchSplashHomeRows() {
   let settled = false;
   const listeners = new Set<() => void>();
   const pending = () => !settled && holds > 0;
+
   const change = (apply: () => void) => {
     const before = pending();
     apply();
+
     if (pending() !== before) for (const listener of listeners) listener();
   };
+
   return {
     pending,
     /**
@@ -25,6 +28,7 @@ export function createLaunchSplashHomeRows() {
       change(() => {
         holds += 1;
       });
+
       return () => {
         if (!held) return;
         held = false;
@@ -43,6 +47,7 @@ export function createLaunchSplashHomeRows() {
       }),
     subscribe: (onChange: () => void) => {
       listeners.add(onChange);
+
       return () => {
         listeners.delete(onChange);
       };
@@ -71,5 +76,6 @@ export function splashCanHide(input: {
   readonly waitEnded: boolean;
 }): boolean {
   if (!input.preferencesReady) return false;
+
   return input.waitEnded || (input.shellCachesRead && !input.homeRowsPending);
 }

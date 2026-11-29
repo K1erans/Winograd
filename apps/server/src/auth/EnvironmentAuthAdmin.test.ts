@@ -21,6 +21,7 @@ const layerServerConfig = (
     ServerConfig.ServerConfig,
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
+
       return {
         ...config,
         ...overrides,
@@ -77,11 +78,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const phone = yield* sessions.issue({ subject: "one-time-token" });
         const bot = yield* sessions.issue({ subject: "cli-issued-session" });
+
         const startup = (ipAddress: string) =>
           sessions.issue({
             subject: EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
             client: { deviceType: "unknown", ipAddress },
           });
+
         const startupPhone = yield* startup("192.168.1.20");
         const startupBrowser = yield* startup("127.0.0.1");
         yield* environmentAuth.createPairingLink({ subject: "one-time-token" });
@@ -136,6 +139,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           subject: "one-time-token",
           label: "CI phone",
         });
+
         // An app approval code is never listed.
         yield* environmentAuth.issuePairingCredential({ access: "auto" });
         const listedBeforeRevoke = yield* environmentAuth.listPairingLinks();
@@ -161,6 +165,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const issued = yield* environmentAuth.issueSession({
           label: "deploy-bot",
         });
+
         const verified = yield* sessionCredentials.verify(issued.token);
         const listedBeforeRevoke = yield* environmentAuth.listSessions();
         const revoked = yield* environmentAuth.revokeSession(issued.sessionId);

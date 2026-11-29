@@ -42,6 +42,7 @@ import {
   type PullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate } from "effect";
 
 const CARD_CLASS =
   "mx-3 my-2 rounded-xl border border-border/70 bg-background p-3 text-sm shadow-sm";
@@ -57,13 +58,16 @@ function submitKeys(input: {
     // Unclaimed, an IME Escape would reach the pull requests page and leave it.
     if (event.nativeEvent.isComposing || event.keyCode === 229) {
       event.stopPropagation();
+
       return;
     }
+
     if (event.key === "Escape" && input.onCancel) {
       event.preventDefault();
       event.stopPropagation();
       input.onCancel();
     }
+
     if (isCommentSubmitShortcut(event, input.value, input.pending, input.allowEmpty)) {
       event.preventDefault();
       input.onSubmit();
@@ -75,10 +79,14 @@ export function toViewerSide(side: PullRequestDiffSide) {
   return side === "left" ? ("deletions" as const) : ("additions" as const);
 }
 
-export function getReviewPositionAnchor(position: PullRequestReviewPosition): {
-  line: number;
-  side: PullRequestDiffSide;
-} {
+export interface PullRequestReviewAnchor {
+  readonly line: number;
+  readonly side: PullRequestDiffSide;
+}
+
+export function getReviewPositionAnchor(
+  position: PullRequestReviewPosition,
+): PullRequestReviewAnchor {
   switch (position.kind) {
     case "added":
       return { line: position.newLine, side: "right" };
@@ -100,6 +108,7 @@ export function PendingReviewCommentCard({
   onRemove: () => void;
 }) {
   const gt = useGT();
+
   return (
     <div
       className={cn(CARD_CLASS, "border-dashed")}
@@ -138,20 +147,26 @@ export function InlineReviewThreads({
   const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
   // A conversation seen open stays shown once resolved, so it does not vanish under the reader.
   const open = threads.filter((thread) => !thread.isResolved);
+
   if (open.some((thread) => !shown.has(thread.id))) {
     setShown(new Set([...shown, ...open.map((thread) => thread.id)]));
   }
+
   const resolved = threads.filter((thread) => thread.isResolved);
   const expanded = resolved.every((thread) => shown.has(thread.id));
   const authors = new Map<string, PullRequestActor | null>();
+
   for (const comment of resolved.flatMap((thread) => thread.comments)) {
     authors.set(comment.author?.login ?? "ghost", comment.author);
   }
+
   if (authors.size === 0) authors.set("ghost", null);
+
   const label = gt(
     "{count, plural, =1 {Resolved conversation} other {{count} resolved conversations}}",
     { count: resolved.length },
   );
+
   return (
     <>
       {resolved.length > 0 ? (
@@ -240,14 +255,18 @@ export function ReviewThreadCard({
   const [savingEdit, setSavingEdit] = useState(false);
   const sendingRef = useRef(false);
   const replyRef = useRef<HTMLTextAreaElement>(null);
+
   const [loadedPage, setLoadedPage] = useState<
     (PullRequestThreadCommentsResult & { readonly threadId: string }) | null
   >(null);
+
   const [loadingMore, setLoadingMore] = useState(false);
   const currentPage = loadedPage?.threadId === thread.id ? loadedPage : null;
   const comments = mergePullRequestThreadComments(thread.comments, currentPage?.comments ?? []);
+
   const nextCommentsCursor =
     currentPage === null ? (thread.nextCommentsCursor ?? null) : currentPage.nextCursor;
+
   const commentCount = thread.commentCount ?? comments.length;
 
   const saveEdit = async (commentId: string, body: string) => {
@@ -255,6 +274,7 @@ export function ReviewThreadCard({
     setSavingEdit(true);
     const saved = await onEditComment(commentId, body);
     setSavingEdit(false);
+
     if (saved) {
       setLoadedPage((previous) =>
         previous?.threadId === thread.id
@@ -270,11 +290,14 @@ export function ReviewThreadCard({
 
   const send = async (text: string) => {
     const trimmed = text.trim();
+
     if (trimmed.length === 0 || pending || sendingRef.current) return;
     sendingRef.current = true;
     const result = await settlePromise(() => onReply(trimmed));
     sendingRef.current = false;
-    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+
+    if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
+
     if (!result.value) return;
     // Replies return no comment; retain loaded data and reopen pagination for a later read.
     setLoadedPage((previous) =>
@@ -288,13 +311,16 @@ export function ReviewThreadCard({
     setReply("");
     setReplying(false);
   };
+
   const loadMore = async () => {
     if (nextCommentsCursor === null || loadingMore) return;
     setLoadingMore(true);
     const result = await settlePromise(() => onLoadMore(nextCommentsCursor));
     setLoadingMore(false);
-    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+
+    if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
     const page = result.value;
+
     if (page === null) return;
     setLoadedPage((previous) => ({
       threadId: thread.id,

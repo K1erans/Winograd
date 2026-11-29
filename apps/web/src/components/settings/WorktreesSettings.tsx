@@ -21,6 +21,7 @@ function StartFromRemoteRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+
   return (
     <SettingsRow
       serverScoped

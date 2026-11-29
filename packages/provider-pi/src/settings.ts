@@ -38,4 +38,5 @@ export const PiSettings = makeProviderSettingsSchema(
     order: ["binaryPath", "launchArgs"],
   },
 );
+
 export type PiSettings = typeof PiSettings.Type;

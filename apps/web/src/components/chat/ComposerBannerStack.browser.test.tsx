@@ -14,7 +14,9 @@ import {
 } from "./ComposerBannerStack";
 
 function notice(title: string, group?: ComposerBannerStackItem["group"]): ComposerBannerStackItem {
-  return { id: title, variant: "default", icon: <InfoIcon />, title, ...(group ? { group } : {}) };
+  return group
+    ? { id: title, variant: "default", icon: <InfoIcon />, title, group }
+    : { id: title, variant: "default", icon: <InfoIcon />, title };
 }
 
 it("puts machine notices first, whatever order the notices arrive in", async () => {
@@ -54,20 +56,26 @@ it("leaves out the details button when only a link's hit area reaches past the t
   // Phones lay out in device pixels, so a range can measure one float32 step (2^-17 px at
   // this size) wider than its element. Headless Chromium's rects agree exactly.
   const rangeRect = Range.prototype.getBoundingClientRect;
+
   using _rangeRect = vi
     .spyOn(Range.prototype, "getBoundingClientRect")
     .mockImplementation(function (this: Range) {
       const rect = rangeRect.call(this);
+
       return new DOMRect(rect.x, rect.y, rect.width + 2 ** -17, rect.height);
     });
+
   // The flicker is a details button that mounts and then unmounts, so record every insertion.
   const inserted: Node[] = [];
   using observing = new DisposableStack();
+
   const mutations = new MutationObserver((records) =>
     inserted.push(...records.flatMap((record) => [...record.addedNodes])),
   );
+
   mutations.observe(document.body, { childList: true, subtree: true });
   observing.defer(() => mutations.disconnect());
+
   await using screen = await render(
     noticeRow(
       "20rem",
@@ -81,6 +89,7 @@ it("leaves out the details button when only a link's hit area reaches past the t
   );
 
   await expect.element(screen.getByText("Review")).toBeVisible();
+
   const details = [
     ...inserted,
     ...mutations.takeRecords().flatMap((record) => [...record.addedNodes]),
@@ -90,6 +99,7 @@ it("leaves out the details button when only a link's hit area reaches past the t
       (node.matches('[aria-label="Show details"]') ||
         node.querySelector('[aria-label="Show details"]')),
   );
+
   expect(details).toEqual([]);
 });
 
@@ -128,9 +138,11 @@ it("shows the details button while text or nested text is cut, until it fits aga
 it("opens the details of a long notice right above its button", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1280, 800);
+
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
   };
+
   const script = Array.from({ length: 400 }, (_, line) => `echo "line ${line}"`).join("\n");
   const container = document.createElement("div");
   container.style.cssText = "position: fixed; bottom: 4rem; right: 4rem;";
@@ -145,6 +157,7 @@ it("opens the details of a long notice right above its button", async () => {
     const gap =
       details.element().getBoundingClientRect().top -
       popup.element().getBoundingClientRect().bottom;
+
     expect(gap).toBeGreaterThanOrEqual(0);
     expect(gap).toBeLessThan(8);
   });

@@ -20,6 +20,7 @@ import {
   DraftId,
 } from "../../composerDraftStore";
 import { openPullRequestThreadDialog } from "./ChatOverlayHosts";
+
 interface PullRequestDraftThreadInput {
   readonly routeKind: "server" | "draft";
   readonly draftId: DraftId | null;
@@ -46,12 +47,16 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
     isServerThread,
     canCheckoutPullRequestIntoThread,
   } = input;
+
   const navigate = useNavigate();
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
+
   const getDraftSessionByLogicalProjectKey = useComposerDraftStore(
     (store) => store.getDraftSessionByLogicalProjectKey,
   );
+
   const getDraftSession = useComposerDraftStore((store) => store.getDraftSession);
+
   const setLogicalProjectDraftThreadId = useComposerDraftStore(
     (store) => store.setLogicalProjectDraftThreadId,
   );
@@ -60,9 +65,11 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
     if (!canCheckoutPullRequestIntoThread) {
       return;
     }
+
     if (activeThreadKey === null) return;
     openPullRequestThreadDialog(activeThreadKey, reference);
   };
+
   const openPullRequestDialogStable = useStableCallback(openPullRequestDialog);
 
   const openOrReuseProjectDraftThread = async (input: {
@@ -74,12 +81,16 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
     if (!activeProject) {
       throw new Error(m(msg("No active project is available for this pull request.")));
     }
+
     const activeProjectRef = scopeProjectRef(activeProject.environmentId, activeProject.id);
+
     const logicalProjectKey = deriveLogicalProjectKeyFromSettings(
       activeProject,
       projectGroupingSettings,
     );
+
     const storedDraftSession = getDraftSessionByLogicalProjectKey(logicalProjectKey);
+
     if (storedDraftSession) {
       setDraftThreadContext(storedDraftSession.draftId, input);
       setLogicalProjectDraftThreadId(
@@ -91,16 +102,19 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
           ...input,
         },
       );
+
       if (routeKind !== "draft" || draftId !== storedDraftSession.draftId) {
         await navigate({
           to: "/draft/$draftId",
           params: buildDraftThreadRouteParams(storedDraftSession.draftId),
         });
       }
+
       return storedDraftSession.threadId;
     }
 
     const activeDraftSession = routeKind === "draft" && draftId ? getDraftSession(draftId) : null;
+
     if (!isServerThread && activeDraftSession?.logicalProjectKey === logicalProjectKey && draftId) {
       setDraftThreadContext(draftId, input);
       setLogicalProjectDraftThreadId(logicalProjectKey, activeProjectRef, draftId, {
@@ -110,6 +124,7 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
         interactionMode: activeDraftSession.interactionMode,
         ...input,
       });
+
       return activeDraftSession.threadId;
     }
 
@@ -127,6 +142,7 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
       to: "/draft/$draftId",
       params: buildDraftThreadRouteParams(nextDraftId),
     });
+
     return nextThreadId;
   };
 
@@ -143,7 +159,9 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
       checkoutPullRequest: { url: input.pullRequestUrl, branch: input.branch },
     });
   };
+
   const handlePreparedPullRequestThreadStable = useStableCallback(handlePreparedPullRequestThread);
+
   return {
     handlePreparedPullRequestThreadStable,
     openPullRequestDialogStable,

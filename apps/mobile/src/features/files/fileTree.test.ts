@@ -9,6 +9,7 @@ it("flattens a wide expanded directory without exceeding argument limits", () =>
     kind: "file" as const,
     children: [],
   }));
+
   const nodes = [{ path: "root", name: "root", kind: "directory" as const, children }];
   const rows = flattenFileTree({ nodes, expanded: new Set(["root"]) });
   expect(rows).toHaveLength(children.length + 1);
@@ -29,7 +30,9 @@ it("prunes unmatched subtrees without losing adjacent rows or their depths", () 
     { kind: "file", path: "root/c/hidden.txt" },
     { kind: "file", path: "tail.txt" },
   ]);
+
   const expanded = new Set(["root", "root/a", "root/b", "root/c"]);
+
   const rows = (searchResultPaths: ReadonlySet<string> | null) =>
     flattenFileTree({ nodes, expanded, searchResultPaths }).map(
       ({ node, depth }) => `${depth}:${node.path}`,

@@ -40,6 +40,7 @@ function hostedBrowserSessions(
 ) {
   const activeSessions = Object.entries(previewByThreadKey).flatMap(([threadKey, previewState]) => {
     const threadRef = parseScopedThreadKey(threadKey);
+
     return threadRef
       ? Object.values(previewState.sessions)
           .filter(
@@ -57,6 +58,7 @@ function hostedBrowserSessions(
           }))
       : [];
   });
+
   // Electron destroys a moved webview's guest, so the render order must not follow the server's
   // updatedAt order. Any fixed order works; this one is not a display order.
   return activeSessions.toSorted((left, right) =>
@@ -66,15 +68,18 @@ function hostedBrowserSessions(
 
 function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
   let lastSerializedTheme = "";
+
   const syncTheme = () => {
     const theme = readPreviewAnnotationTheme();
     const serializedTheme = JSON.stringify(theme);
+
     if (serializedTheme === lastSerializedTheme) return;
     lastSerializedTheme = serializedTheme;
     void preview.setAnnotationTheme(theme).catch(() => {
       lastSerializedTheme = "";
     });
   };
+
   // App services start before the first paint, when the theme styles may not be applied yet.
   const frameId = window.requestAnimationFrame(syncTheme);
   const observer = new MutationObserver(syncTheme);
@@ -88,6 +93,7 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
     subtree: true,
     characterData: true,
   });
+
   return () => {
     window.cancelAnimationFrame(frameId);
     observer.disconnect();
@@ -100,6 +106,7 @@ function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEve
     readActivePreviewSessions(),
     appAtomRegistry.get(primaryEnvironmentIdAtom),
   ).find((session) => session.runtimeTabId === tabId);
+
   if (!source) return;
   void openUrlInPreview({
     threadRef: source.threadRef,
@@ -113,7 +120,9 @@ function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEve
 /** App-lifetime listeners for the desktop preview bridge: annotation theme, agent pointer, links. */
 export function startElectronBrowserHost(): () => void {
   const preview = window.desktopBridge?.preview;
+
   if (!preview) return () => {};
+
   const disposers = [
     startAnnotationThemeSync(preview),
     preview.onPointerEvent((event) => {
@@ -126,6 +135,7 @@ export function startElectronBrowserHost(): () => void {
       );
     }),
   ];
+
   return () => {
     for (const dispose of disposers) dispose();
   };
@@ -138,10 +148,12 @@ export function ElectronBrowserHost() {
   const sessions = hostedBrowserSessions(previewByThreadKey, primaryEnvironmentId);
 
   if (!isElectron) return null;
+
   return (
     <div className="contents" data-electron-browser-host>
       {sessions.map(({ threadRef, snapshot, runtimeTabId, pictureInPicture, zoomFactor }) => {
-        const url = snapshot.navStatus._tag === "Idle" ? null : snapshot.navStatus.url;
+        const url = "url" in snapshot.navStatus ? snapshot.navStatus.url : null;
+
         return (
           <AuthorizedBrowserWebview
             key={runtimeTabId}
@@ -174,7 +186,9 @@ function AuthorizedBrowserWebview(props: ComponentProps<typeof HostedBrowserWebv
     props.threadRef.environmentId,
     AuthPreviewOperateScope,
   );
+
   const profileId = useTabProfileId(props.profileId);
+
   return canOperatePreview ? <HostedBrowserWebview {...props} profileId={profileId} /> : null;
 }
 
@@ -183,8 +197,10 @@ function useTabProfileId(profileId: string | undefined): string | undefined {
   const hydrated = useClientSettingsHydrated();
   const defaultProfileId = useBrowserDefaults().profileId;
   const [fallback, setFallback] = useState<string | undefined>(undefined);
+
   if (profileId === undefined && hydrated && fallback === undefined) {
     setFallback(defaultProfileId);
   }
+
   return profileId ?? fallback;
 }

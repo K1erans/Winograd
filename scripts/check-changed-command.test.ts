@@ -11,11 +11,13 @@ function fixture() {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3 check & (vp) % ! ")),
   );
+
   const write = (file: string, content: string) => {
     const path = NodePath.join(root, file);
     NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
     NodeFS.writeFileSync(path, content);
   };
+
   NodeFS.copyFileSync(
     NodePath.join(import.meta.dirname, "check-changed-command.ts"),
     NodePath.join(root, "command.ts"),
@@ -57,6 +59,7 @@ function fixture() {
   );
   const cwd = NodePath.join(root, "temporary install");
   NodeFS.mkdirSync(cwd);
+
   return {
     cwd,
     run(mode: string, args: Array<string>, status: number) {
@@ -93,6 +96,7 @@ it.each(["linux", "darwin"] as const)("keeps the existing %s launcher", (platfor
 
 it.each(["sync", "async"])("launches the Windows CLI without a shim (%s)", (mode) => {
   using project = fixture();
+
   const args = [
     "fmt",
     "--check",
@@ -102,6 +106,7 @@ it.each(["sync", "async"])("launches the Windows CLI without a shim (%s)", (mode
     "",
     "& echo injected>injected.txt",
   ];
+
   const result = project.run(mode, args, 0);
   expect(result.error).toBeUndefined();
   expect(result.status).toBe(0);

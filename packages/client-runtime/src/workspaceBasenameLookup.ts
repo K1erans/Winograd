@@ -5,6 +5,7 @@ import {
   isWindowsAbsolutePath,
   resolveWorkspaceFilePath,
 } from "@t3tools/shared/path";
+import { Predicate } from "effect";
 
 export const WORKSPACE_BASENAME_LOOKUP_LIMIT = 25;
 
@@ -15,11 +16,13 @@ export interface WorkspaceEntryCandidate {
 
 function basenameOfPath(path: string): string {
   const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+
   return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
 }
 
 export function needsWorkspaceBasenameLookup(relativePath: string): boolean {
   const trimmed = relativePath.trim();
+
   return (
     trimmed !== "." &&
     trimmed !== ".." &&
@@ -34,14 +37,18 @@ export function pickWorkspaceBasenameMatch(
   entries: ReadonlyArray<WorkspaceEntryCandidate>,
 ): string | null {
   const target = basename.trim();
+
   if (!target) return null;
   const files = entries.filter((entry) => entry.kind === "file");
   const exact = files.find((entry) => basenameOfPath(entry.path) === target);
+
   if (exact) return exact.path;
   const folded = target.toLowerCase();
+
   const foldedMatches = files.filter(
     (entry) => basenameOfPath(entry.path).toLowerCase() === folded,
   );
+
   return foldedMatches.length === 1 ? (foldedMatches[0]?.path ?? null) : null;
 }
 
@@ -50,15 +57,19 @@ function stripRepeatedWorkspacePrefix(relativePath: string, cwd: string): string
   if (isAbsolutePath(relativePath)) return null;
   const pathSegments = relativePath.split(/[\\/]+/);
   const cwdSegments = cwd.split(/[\\/]+/).filter(Boolean);
+
   const fold = isWindowsAbsolutePath(cwd)
     ? (segment: string | undefined) => segment?.toLowerCase()
     : (segment: string | undefined) => segment;
+
   for (let count = Math.min(cwdSegments.length, pathSegments.length - 1); count > 0; count--) {
     const prefix = cwdSegments.slice(-count);
+
     if (prefix.every((segment, index) => fold(segment) === fold(pathSegments[index]))) {
       return pathSegments.slice(count).join("/") || null;
     }
   }
+
   return null;
 }
 
@@ -68,10 +79,13 @@ function stripRepeatedWorkspacePrefix(relativePath: string, cwd: string): string
  */
 export function workspaceLinkLookupQuery(relativePath: string, cwd: string): string | null {
   const trimmed = relativePath.trim();
+
   if (isAbsolutePath(trimmed) || /^(?:\.{1,2}|~)[\\/]/.test(trimmed) || /[\\/]$/.test(trimmed)) {
     return null;
   }
+
   if (needsWorkspaceBasenameLookup(trimmed)) return trimmed;
+
   return stripRepeatedWorkspacePrefix(trimmed, cwd) ?? trimmed;
 }
 
@@ -82,8 +96,10 @@ export function pickWorkspaceLinkMatch(
   entries: ReadonlyArray<WorkspaceEntryCandidate>,
 ): string | null {
   const trimmed = relativePath.trim();
+
   if (needsWorkspaceBasenameLookup(trimmed)) return pickWorkspaceBasenameMatch(trimmed, entries);
   const matches = workspaceQualifiedPathMatches(trimmed, cwd, entries);
+
   return matches.length === 1 ? (matches[0] ?? null) : null;
 }
 
@@ -93,13 +109,17 @@ function workspaceQualifiedPathMatches(
   entries: ReadonlyArray<WorkspaceEntryCandidate>,
 ): ReadonlyArray<string> {
   const stripped = stripRepeatedWorkspacePrefix(relativePath, cwd);
+
   const strippedMatch =
     stripped === null ? null : pickStrippedWorkspaceMatch(stripped, cwd, entries);
+
   if (strippedMatch !== null) return [strippedMatch];
   const suffix = relativePath.replaceAll("\\", "/");
+
   return entries.flatMap((entry) => {
     if (entry.kind !== "file") return [];
     const path = entry.path.replaceAll("\\", "/");
+
     return path === suffix || path.endsWith(`/${suffix}`) ? [entry.path] : [];
   });
 }
@@ -110,11 +130,15 @@ function pickStrippedWorkspaceMatch(
   entries: ReadonlyArray<WorkspaceEntryCandidate>,
 ): string | null {
   const caseInsensitive = isWindowsAbsolutePath(cwd);
+
   const key = (path: string) => {
     const normalized = path.replaceAll("\\", "/");
+
     return caseInsensitive ? normalized.toLowerCase() : normalized;
   };
+
   const files = entries.filter((entry) => entry.kind === "file");
+
   return files.find((entry) => key(entry.path) === key(strippedPath))?.path ?? null;
 }
 
@@ -133,20 +157,26 @@ export function pickProjectLinkMatch(
   const target = relativePath.trim();
   const isBasename = needsWorkspaceBasenameLookup(target);
   const folded = target.toLowerCase();
+
   const isFoldedMatch = (entry: WorkspaceEntryCandidate) =>
     entry.kind === "file" && basenameOfPath(entry.path).toLowerCase() === folded;
+
   const matches = new Map<string, string>();
   let rootHits = 0;
+
   const addMatch = (path: string) => {
     // Windows paths that differ only by case stay distinct: a directory can be case-sensitive.
     const key = isWindowsAbsolutePath(path) ? path.replaceAll("/", "\\") : path;
+
     if (!matches.has(key)) matches.set(key, path);
   };
+
   for (const { root, entries } of searches) {
     if (isBasename) {
       if (!entries.some(isFoldedMatch)) continue;
       rootHits += 1;
       const match = pickWorkspaceBasenameMatch(target, entries);
+
       if (match !== null) addMatch(resolveWorkspaceFilePath(match, root));
     } else {
       for (const match of workspaceQualifiedPathMatches(target, root, entries)) {
@@ -154,6 +184,7 @@ export function pickProjectLinkMatch(
       }
     }
   }
+
   if (isBasename && rootHits > 1) {
     // A root's pick, or a root left ambiguous by case, can hide another file elsewhere.
     for (const { root, entries } of searches) {
@@ -162,6 +193,7 @@ export function pickProjectLinkMatch(
       }
     }
   }
+
   return matches.size === 1 ? ([...matches.values()][0] ?? null) : null;
 }
 
@@ -182,8 +214,10 @@ export async function findAgentDirectoryMatch(
   for (const directory of directories.slice(0, AGENT_DIRECTORY_SEARCH_LIMIT)) {
     const { root, entries } = await searchRoot(directory);
     const match = pickWorkspaceLinkMatch(relativePath, root, entries);
+
     if (match !== null) return resolveWorkspaceFilePath(match, root);
   }
+
   return null;
 }
 
@@ -197,24 +231,31 @@ function cdOperands(script: string): Array<string> {
   const operands: Array<string> = [];
   let words: Array<string> = [];
   let wordOpen = false;
+
   const endCommand = () => {
     const [name = "", ...rest] = words;
+
     if (name === "cd") {
       const operand = rest.find((word) => !CD_OPTION.test(word));
+
       if (operand !== undefined) operands.push(operand);
     } else if (SHELL_NAME.test(name)) {
       const flag = rest.findIndex((word) => /^-[a-zA-Z]*c$/.test(word));
       const inner = flag < 0 ? undefined : rest[rest[flag + 1] === "--" ? flag + 2 : flag + 1];
+
       if (inner !== undefined && /^(["']).*\1$/s.test(inner)) {
         operands.push(...cdOperands(inner.slice(1, -1)));
       }
     }
+
     words = [];
     wordOpen = false;
   };
+
   for (const [token] of script.matchAll(SHELL_TOKEN)) {
     // A here-document's body is data, and where it ends is the shell's to say.
     if (!/^["'#]/.test(token) && token.includes("<<")) break;
+
     if (/^[;&|()\n]/.test(token)) endCommand();
     else if (/^[ \t]/.test(token) || (!wordOpen && token.startsWith("#"))) wordOpen = false;
     else if (wordOpen) words[words.length - 1] += token;
@@ -223,16 +264,21 @@ function cdOperands(script: string): Array<string> {
       wordOpen = true;
     }
   }
+
   endCommand();
+
   return operands;
 }
 
 function literalDirectory(operand: string): string | null {
   const path = /^["']/.test(operand) ? operand.slice(1, -1) : operand;
+
   // The shell would expand these, and only it knows to what.
   if (!isAbsolutePath(path) || /[$`*?[\]{}"']/.test(path)) return null;
+
   // Search roots are local directories; the server stats each one.
   if (isNetworkPath(path)) return null;
+
   return path.includes("\\") && !isWindowsAbsolutePath(path) ? null : path;
 }
 
@@ -253,17 +299,24 @@ export function agentWorkingDirectories(
   reply: TimelineItemSource,
 ): ReadonlyArray<string> {
   const directories = new Set<string>();
+
   const replyIndex = items.findIndex(
     (row) => row.sourceThreadId === reply.sourceThreadId && row.sourceItemId === reply.sourceItemId,
   );
+
   for (let index = replyIndex - 1; index >= 0; index--) {
     const item = items[index]?.item;
-    if (item?.type !== "command_execution" || typeof item.input !== "string") continue;
+
+    if (item?.type !== "command_execution" || !Predicate.isString(item.input)) continue;
+
     for (const operand of cdOperands(item.input).reverse()) {
       const directory = literalDirectory(operand);
+
       if (directory !== null) directories.add(directory);
+
       if (directories.size === FILESYSTEM_METADATA_BATCH_LIMIT) return [...directories];
     }
   }
+
   return [...directories];
 }

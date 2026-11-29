@@ -17,6 +17,8 @@ import {
 const requireNavigation = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
 );
+
+// SAFETY: this resolves the same @react-navigation/routers that @react-navigation/native re-exports.
 const { StackRouter } = requireNavigation("@react-navigation/routers") as {
   StackRouter: typeof import("@react-navigation/native").StackRouter;
 };
@@ -47,22 +49,26 @@ describe("workspace presentation envelope", () => {
   it("keeps card settings in the detail history and restores it after system Back closes a sheet", () => {
     const router = StackRouter({});
     const state = history([home, thread, settings]);
+
     const routerOptions = {
       routeNames: [...state.routeNames, "ReviewSheet", "ReviewDetails"],
       routeParamList: {},
       routeGetIdList: {},
     };
+
     const opened = router.getStateForAction(
       { ...state, routeNames: routerOptions.routeNames },
       { type: "PUSH", payload: { name: "ReviewSheet" } },
       routerOptions,
     );
+
     if (!opened || opened.stale !== false) throw new Error("Expected an opened sheet history");
     const projection = projectStackPresentation(opened, isOverlay);
     expect(projection.workspace).toEqual(state.routes);
     expect(projection.workspace.at(-1)).toBe(settings);
     expect(projection.overlays.map((route) => route.name)).toEqual(["ReviewSheet"]);
     const closed = router.getStateForAction(opened, { type: "GO_BACK" }, routerOptions);
+
     if (!closed || closed.stale !== false) throw new Error("Expected a restored workspace history");
     expect(projectStackPresentation(closed, isOverlay)).toEqual({
       workspace: state.routes,
@@ -78,11 +84,13 @@ describe("workspace presentation envelope", () => {
       workspace: [home, thread],
       overlays: [sheet, page],
     });
+
     const closed = StackRouter({}).getStateForAction(
       state,
       nativeWorkspacePopAction(state, sheet.key)!,
       { routeNames: state.routeNames, routeParamList: {}, routeGetIdList: {} },
     );
+
     if (!closed || closed.stale !== false) throw new Error("Expected a dismissed sheet history");
     expect(projectStackPresentation(closed, isOverlay)).toEqual({
       workspace: [home, thread],
@@ -149,11 +157,13 @@ describe("native workspace dismissal", () => {
   it("dismisses a sheet and its pushed pages without removing the underlying draft", () => {
     const state = history([home, thread, settings, legal]);
     const action = nativeWorkspacePopAction(state, settings.key)!;
+
     const next = StackRouter({}).getStateForAction(state, action, {
       routeNames: state.routeNames,
       routeParamList: {},
       routeGetIdList: {},
     });
+
     expect(next?.routes).toEqual([home, thread]);
     expect(next?.routes[1]).toBe(thread);
     expect(next?.index).toBe(1);
@@ -189,44 +199,55 @@ describe("native card pop handoff", () => {
     routeParamList: {},
     routeGetIdList: {},
   };
+
   it("keeps a newly opened screen when an earlier swipe dismissal arrives late", () => {
     const state = history([home, thread, files, settings]);
+
     const next = StackRouter({}).getStateForAction(
       state,
       nativeStackPopAction(state, files.key)!,
       routerOptions,
     );
+
     expect(next?.routes).toEqual([home, thread, settings]);
     expect(next?.index).toBe(2);
+
     if (!next || next.stale !== false) throw new Error("Expected a rehydrated router history");
     expect(nativeStackPopAction(next, files.key)).toBeNull();
   });
   it("acknowledges a native pop to an earlier page without consuming a newer push", () => {
     const state = history([home, thread, files, settings]);
+
     const next = StackRouter({}).getStateForAction(
       state,
       nativeStackPopAction(state, files.key, home.key)!,
       routerOptions,
     );
+
     expect(next?.routes).toEqual([home, settings]);
     expect(next?.index).toBe(1);
   });
   it("allows reopening the same page after its destination finishes appearing", () => {
     const state = history([home, thread, files]);
     const router = StackRouter({});
+
     const popped = router.getStateForAction(
       state,
       nativeStackPopAction(state, files.key, thread.key)!,
       routerOptions,
     );
+
     if (!popped || popped.stale !== false) throw new Error("Expected a rehydrated router history");
+
     const reopened = router.getStateForAction(
       popped,
       { type: "NAVIGATE", payload: { name: files.name, params: files.params } },
       routerOptions,
     );
+
     expect(reopened?.routes.map((route) => route.name)).toEqual(["Home", "Thread", "ThreadFiles"]);
     expect(reopened?.routes.at(-1)?.key).not.toBe(files.key);
+
     if (!reopened || reopened.stale !== false)
       throw new Error("Expected a rehydrated router history");
     expect(nativeStackPopAction(reopened, files.key)).toBeNull();
@@ -246,37 +267,46 @@ describe("collapsed split Back", () => {
     routeParamList: {},
     routeGetIdList: {},
   };
+
   type Appearance = "willAppear" | "didAppear" | "willDisappear" | "didDisappear";
+
   // UIKit's appearance callbacks for one collapsed transition, against the router at each step.
   function replay(
     steps: ReadonlyArray<readonly [Appearance, string, StackNavigationState<ParamListBase>]>,
   ) {
     let column: CollapsedSplitColumn = { visible: "secondary", leaving: null };
     let pop: ReturnType<typeof nativeStackPopAction> = null;
+
     for (const [type, key, state] of steps) {
       const transition = collapsedSplitTransition(column, { type, key }, state, home.key);
       column = transition.column;
       pop ??= transition.pop;
     }
+
     return { visible: column.visible, pop };
   }
 
   it("returns the router to the list so the next selection opens a new detail", () => {
     const state = history([home, thread]);
+
     const back = replay([
       ["willDisappear", thread.key, state],
       ["willAppear", home.key, state],
       ["didAppear", home.key, state],
     ]);
+
     expect(back.visible).toBe("primary");
     const router = StackRouter({});
     const listed = router.getStateForAction(state, back.pop!, routerOptions);
     expect(listed?.routes).toEqual([home]);
+
     if (!listed || listed.stale !== false) throw new Error("Expected a rehydrated router history");
+
     const select = {
       type: "NAVIGATE",
       payload: { name: "Thread", params: { threadId: "next" } },
     } as const;
+
     expect(router.getStateForAction(listed, select, routerOptions)?.routes[1]?.key).not.toBe(
       thread.key,
     );
@@ -287,10 +317,12 @@ describe("collapsed split Back", () => {
   it("clears every detail while keeping a presentation opened during the Back animation", () => {
     const leaving = history([home, thread, files]);
     const presented = history([home, thread, files, settings]);
+
     const { pop } = replay([
       ["willDisappear", files.key, leaving],
       ["didAppear", home.key, presented],
     ]);
+
     expect(StackRouter({}).getStateForAction(presented, pop!, routerOptions)?.routes).toEqual([
       home,
       settings,
@@ -299,12 +331,14 @@ describe("collapsed split Back", () => {
 
   it("keeps the detail when it appears again before the list finishes appearing", () => {
     const state = history([home, thread]);
+
     const cancelledSwipe = replay([
       ["willDisappear", thread.key, state],
       ["willAppear", home.key, state],
       ["willAppear", thread.key, state],
       ["didAppear", thread.key, state],
     ]);
+
     expect(cancelledSwipe).toEqual({ visible: "secondary", pop: null });
     expect(
       replay([
@@ -317,12 +351,14 @@ describe("collapsed split Back", () => {
 
   it("forgets the leaving detail when a full-screen presentation covers it", () => {
     const state = history([home, thread]);
+
     const leavingAfter = (steps: ReadonlyArray<readonly [Appearance, string]>) =>
       steps.reduce<CollapsedSplitColumn>(
         (column, [type, key]) =>
           collapsedSplitTransition(column, { type, key }, state, home.key).column,
         { visible: "secondary", leaving: null },
       ).leaving;
+
     expect(
       leavingAfter([
         ["willDisappear", thread.key],

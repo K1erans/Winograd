@@ -27,12 +27,15 @@ export function assertClaudeNestedSubagentModelOutput(
 
   const rootNodeId = projection.runs[0]?.rootNodeId;
   assert.isDefined(rootNodeId);
+
   const byTask = (taskId: string) => {
     const subagent = projection.subagents.find((agent) => agent.nativeTaskRef?.nativeId === taskId);
     assert.isDefined(subagent, `missing subagent for task ${taskId}`);
     assert.equal(subagent.status, "completed");
+
     return subagent;
   };
+
   const outer = byTask(OUTER_TASK_ID);
   const nested = byTask(NESTED_TASK_ID);
 
@@ -53,6 +56,7 @@ export function assertClaudeNestedSubagentModelOutput(
   if (nested.childThreadId === null) {
     throw new Error("nested subagent is missing its child thread");
   }
+
   const nestedChild = result.projections.get(nested.childThreadId);
   assert.isDefined(nestedChild);
   assert.equal(nestedChild.thread.modelSelection.model, SUBAGENT_MODEL);

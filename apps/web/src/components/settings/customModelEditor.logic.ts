@@ -1,8 +1,12 @@
 import {
+  type BooleanProviderOptionDescriptor,
   type ModelCapabilities,
   ProviderDriverKind,
+  type ProviderOptionChoice,
   type ProviderOptionDescriptor,
+  type SelectProviderOptionDescriptor,
 } from "@t3tools/contracts";
+import type * as Types from "effect/Types";
 import { type CustomModelDefinition, createModelCapabilities } from "@t3tools/shared/model";
 import { msg } from "gt-react";
 
@@ -136,8 +140,10 @@ export const DESCRIPTOR_PRESETS_BY_KIND: Partial<
 };
 
 let nextKey = 0;
+
 function newEditorKey(): string {
   nextKey += 1;
+
   return `k${nextKey}`;
 }
 
@@ -173,30 +179,46 @@ function descriptorToEditor(descriptor: ProviderOptionDescriptor): EditorDescrip
   const promptInjected = new Set(
     descriptor.type === "select" ? (descriptor.promptInjectedValues ?? []) : [],
   );
+
   const choices =
     descriptor.type === "select"
       ? descriptor.options.filter((option) => !promptInjected.has(option.id))
       : [];
+
   const defaultChoice =
     choices.find((option) => option.id === descriptor.currentValue) ??
     choices.find((option) => option.isDefault);
-  return {
+
+  const editor: Types.Mutable<EditorDescriptor> = {
     key: newEditorKey(),
     type: descriptor.type,
     id: descriptor.id,
     label: descriptor.label,
-    ...(descriptor.description !== undefined ? { description: descriptor.description } : {}),
-    ...(descriptor.type === "boolean" && descriptor.currentValue !== undefined
-      ? { currentBooleanValue: descriptor.currentValue }
-      : {}),
-    choices: choices.map((option) => ({
-      key: newEditorKey(),
-      id: option.id,
-      label: option.label,
-      ...(option.description !== undefined ? { description: option.description } : {}),
-      isDefault: option === defaultChoice,
-    })),
+    choices: choices.map((option) =>
+      option.description !== undefined
+        ? {
+            key: newEditorKey(),
+            id: option.id,
+            label: option.label,
+            description: option.description,
+            isDefault: option === defaultChoice,
+          }
+        : {
+            key: newEditorKey(),
+            id: option.id,
+            label: option.label,
+            isDefault: option === defaultChoice,
+          },
+    ),
   };
+
+  if (descriptor.description !== undefined) editor.description = descriptor.description;
+
+  if (descriptor.type === "boolean" && descriptor.currentValue !== undefined) {
+    editor.currentBooleanValue = descriptor.currentValue;
+  }
+
+  return editor;
 }
 
 export function draftFromDefinition(entry: CustomModelDefinition): CustomModelDraft {
@@ -222,31 +244,42 @@ export function validateDraft(
   resolve: MessageResolver = m,
 ): string | null {
   const seenIds = new Set<string>();
+
   for (const [index, descriptor] of draft.descriptors.entries()) {
     const position = index + 1;
     const id = descriptor.id.trim();
+
     if (!id) return resolve(msg("Option {position} needs an id.", { position }));
+
     if (seenIds.has(id))
       return resolve(msg('Option {position}: id "{id}" is used twice.', { position, id }));
     seenIds.add(id);
+
     if (!descriptor.label.trim())
       return resolve(msg("Option {position} needs a label.", { position }));
+
     if (descriptor.type !== "select") continue;
+
     if (descriptor.choices.length === 0)
       return resolve(msg("Option {position} needs at least one choice.", { position }));
     const seenChoices = new Set<string>();
+
     for (const choice of descriptor.choices) {
       const choiceId = choice.id.trim();
+
       if (!choiceId)
         return resolve(msg("Option {position} has a choice without a value.", { position }));
+
       if (seenChoices.has(choiceId)) {
         return resolve(
           msg('Option {position}: choice "{choiceId}" is used twice.', { position, choiceId }),
         );
       }
+
       seenChoices.add(choiceId);
     }
   }
+
   return null;
 }
 
@@ -254,34 +287,56 @@ export function definitionFromDraft(draft: CustomModelDraft): CustomModelDefinit
   const descriptors: ProviderOptionDescriptor[] = draft.descriptors.map((descriptor) => {
     const id = descriptor.id.trim();
     const label = descriptor.label.trim();
+
     if (descriptor.type === "boolean") {
-      return {
+      const booleanDescriptor: Types.Mutable<BooleanProviderOptionDescriptor> = {
         id,
         label,
         type: "boolean",
-        ...(descriptor.description !== undefined ? { description: descriptor.description } : {}),
-        ...(descriptor.currentBooleanValue !== undefined
-          ? { currentValue: descriptor.currentBooleanValue }
-          : {}),
       };
+
+      if (descriptor.description !== undefined) {
+        booleanDescriptor.description = descriptor.description;
+      }
+
+      if (descriptor.currentBooleanValue !== undefined) {
+        booleanDescriptor.currentValue = descriptor.currentBooleanValue;
+      }
+
+      return booleanDescriptor;
     }
-    const options = descriptor.choices.map((choice) => ({
-      id: choice.id.trim(),
-      label: choice.label.trim() || choice.id.trim(),
-      ...(choice.description !== undefined ? { description: choice.description } : {}),
-      ...(choice.isDefault ? { isDefault: true } : {}),
-    }));
+
+    const options = descriptor.choices.map((choice) => {
+      const option: Types.Mutable<ProviderOptionChoice> = {
+        id: choice.id.trim(),
+        label: choice.label.trim() || choice.id.trim(),
+      };
+
+      if (choice.description !== undefined) option.description = choice.description;
+
+      if (choice.isDefault) option.isDefault = true;
+
+      return option;
+    });
+
     const currentValue = options.find((option) => option.isDefault)?.id;
-    return {
+
+    const selectDescriptor: Types.Mutable<SelectProviderOptionDescriptor> = {
       id,
       label,
       type: "select",
-      ...(descriptor.description !== undefined ? { description: descriptor.description } : {}),
       options,
-      ...(currentValue ? { currentValue } : {}),
     };
+
+    if (descriptor.description !== undefined) selectDescriptor.description = descriptor.description;
+
+    if (currentValue) selectDescriptor.currentValue = currentValue;
+
+    return selectDescriptor;
   });
+
   const name = draft.name.trim();
+
   return {
     slug: draft.slug,
     name: name || draft.slug,

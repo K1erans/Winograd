@@ -46,6 +46,7 @@ export function GhostBar({ className }: { className?: string | undefined }) {
 
 const TITLE_WIDTHS = ["w-3/5", "w-2/5", "w-1/2", "w-2/3", "w-2/5", "w-3/5", "w-1/2"];
 const META_WIDTHS = ["w-2/5", "w-1/3", "w-2/5", "w-1/4", "w-1/3", "w-2/5", "w-1/3"];
+
 const DEFAULT_DETAIL_TABS = [
   { value: "summary", label: msg("Summary", { $context: "pull request tab" }) },
   { value: "timeline", label: msg("Timeline", { $context: "pull request tab" }) },
@@ -54,6 +55,7 @@ const DEFAULT_DETAIL_TABS = [
 
 export function PullRequestListGhost({ rows = 7, caption }: { rows?: number; caption?: string }) {
   const gt = useGT();
+
   return (
     <div role="status" aria-label={caption ?? gt("Loading pull requests")} className="space-y-0.5">
       {/* Outside the pulse so the explanation stays readable. */}
@@ -111,6 +113,7 @@ export function PullRequestDetailGhost({
   const resolve = useMessages();
   const openLink = useOpenLink(threadRef);
   const tabs = requestedTabs ?? resolveFilterOptions(DEFAULT_DETAIL_TABS, resolve);
+
   const seed = summary
     ? {
         ...entry,
@@ -118,7 +121,9 @@ export function PullRequestDetailGhost({
         isDraft: summary.isDraft ?? entry?.isDraft,
       }
     : entry;
+
   const terminology = sourceControlClients.get(seed?.provider).changeRequest;
+
   const statePresentation = seed
     ? resolvePullRequestState(
         {
@@ -128,13 +133,16 @@ export function PullRequestDetailGhost({
         resolve,
       )
     : null;
+
   // Passing list rollups can omit workflows awaiting approval; wait for detail.
   const checksPresentation =
     seed?.checksState === "failing" || seed?.checksState === "pending"
       ? pullRequestChecksStatePresentation(seed.checksState, resolve)
       : null;
+
   const checkout = checkoutCommand ?? null;
   const changedFiles = summary?.changedFiles ?? null;
+
   const selectedTab =
     tabs.find((item) => item.value === activeTab)?.value ?? tabs[0]?.value ?? "summary";
 
@@ -445,6 +453,7 @@ export function PullRequestDetailGhost({
 
 export function PullRequestPeopleGhost({ rows = 4 }: { rows?: number }) {
   const gt = useGT();
+
   return (
     <div
       role="status"
@@ -463,6 +472,7 @@ export function PullRequestPeopleGhost({ rows = 4 }: { rows?: number }) {
 
 export function PullRequestTimelineGhost({ rows = 6 }: { rows?: number }) {
   const gt = useGT();
+
   return (
     <div
       role="status"
@@ -490,6 +500,7 @@ export function PullRequestConversationGhost({
   terminology: ChangeRequestTerminology;
 }) {
   const gt = useGT();
+
   return (
     <div
       role="status"

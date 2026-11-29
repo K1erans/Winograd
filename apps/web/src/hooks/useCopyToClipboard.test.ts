@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { COMPOSER_CONTEXT_CLIPBOARD_MIME } from "@t3tools/shared/composerContextClipboard";
 
-import { writePngToClipboard, writeTextToClipboard } from "./useCopyToClipboard";
+import {
+  ClipboardApiUnavailableError,
+  ClipboardWriteError,
+  writePngToClipboard,
+  writeTextToClipboard,
+} from "./useCopyToClipboard";
 
 describe("writeTextToClipboard", () => {
   it("reserves plain text even when an extra flavor attempts to replace it", async () => {
@@ -21,6 +26,7 @@ describe("writeTextToClipboard", () => {
         "text/html": "<b>original</b>",
       }),
     ).resolves.toBe(true);
+    // SAFETY: write received instances of the stubbed ClipboardItem, which keeps its data map.
     const items = write.mock.calls[0]![0] as Array<{ data: Record<string, Blob> }>;
     expect(await items[0]!.data["text/plain"]!.text()).toBe("original");
   });
@@ -43,7 +49,7 @@ describe("writeTextToClipboard", () => {
         { "text/html": "<table></table>" },
         { requireHtml: true },
       ),
-    ).rejects.toMatchObject({ _tag: "ClipboardWriteError" });
+    ).rejects.toBeInstanceOf(ClipboardWriteError);
     expect(writeText).not.toHaveBeenCalled();
     await expect(writeTextToClipboard("plain")).resolves.toBe(true);
     expect(writeText).toHaveBeenCalledWith("plain");
@@ -72,6 +78,7 @@ describe("writeTextToClipboard", () => {
       }),
     ).resolves.toBe(true);
 
+    // SAFETY: write received instances of the stubbed ClipboardItem, which keeps its data map.
     const items = write.mock.calls[0]![0] as Array<{ data: Record<string, Blob> }>;
     const html = await items[0]!.data["text/html"]!.text();
     expect(html).toContain(rich);
@@ -94,12 +101,14 @@ describe("writePngToClipboard", () => {
       },
     );
     let finish: (png: Blob) => void = () => {};
+
     const png = new Promise<Blob>((resolve) => {
       finish = resolve;
     });
 
     const copied = writePngToClipboard(() => png);
     expect(write).toHaveBeenCalledTimes(1);
+    // SAFETY: write received instances of the stubbed ClipboardItem, which keeps its data map.
     const items = write.mock.calls[0]![0] as Array<{ data: Record<string, Promise<Blob>> }>;
     expect(items[0]!.data["image/png"]).toBe(png);
     finish(new Blob([], { type: "image/png" }));
@@ -119,9 +128,7 @@ describe("writePngToClipboard", () => {
     const png = Promise.reject(new Error("the render failed"));
     const handled = vi.spyOn(png, "catch");
 
-    await expect(writePngToClipboard(() => png)).rejects.toMatchObject({
-      _tag: "ClipboardWriteError",
-    });
+    await expect(writePngToClipboard(() => png)).rejects.toBeInstanceOf(ClipboardWriteError);
     // The clipboard never read the image, so only the copy's own handler covers its rejection.
     expect(handled).toHaveBeenCalled();
   });
@@ -130,9 +137,7 @@ describe("writePngToClipboard", () => {
     vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn() } });
     const draw = vi.fn(async () => new Blob());
 
-    await expect(writePngToClipboard(draw)).rejects.toMatchObject({
-      _tag: "ClipboardApiUnavailableError",
-    });
+    await expect(writePngToClipboard(draw)).rejects.toBeInstanceOf(ClipboardApiUnavailableError);
     expect(draw).not.toHaveBeenCalled();
   });
 });

@@ -21,8 +21,10 @@ export function foregroundNotificationBehavior(
   deepLinkOnScreen: string | null,
 ): NotificationBehavior {
   const target = extractAgentNotificationDeepLink({ notification });
+
   if (target !== null && target === deepLinkOnScreen) {
     return SUPPRESS;
   }
+
   return SHOW;
 }

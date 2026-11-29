@@ -18,6 +18,7 @@ const EnvironmentKeyPair = Schema.Struct({
   privateKey: Schema.String,
   publicKey: Schema.String,
 });
+
 type EnvironmentKeyPair = typeof EnvironmentKeyPair.Type;
 
 const EnvironmentKeyPairJson = Schema.fromJsonString(EnvironmentKeyPair);
@@ -47,12 +48,15 @@ const readEnvironmentKeyPair = Effect.fn("readEnvironmentKeyPair")(function* (
   secrets: ServerSecretStore.ServerSecretStore["Service"],
 ) {
   const encoded = yield* secrets.get(CLOUD_LINK_KEY_PAIR);
+
   if (Option.isNone(encoded)) {
     return Option.none<EnvironmentKeyPair>();
   }
+
   const decoded = yield* decodeEnvironmentKeyPair(bytesToString(encoded.value)).pipe(
     Effect.mapError(keyPairDecodeError),
   );
+
   return Option.some(decoded);
 });
 
@@ -63,6 +67,7 @@ const persistEnvironmentKeyPair = Effect.fn("persistEnvironmentKeyPair")(functio
   const encoded = yield* encodeEnvironmentKeyPair(keyPair).pipe(
     Effect.mapError(keyPairEncodeError),
   );
+
   return yield* secrets.create(CLOUD_LINK_KEY_PAIR, stringToBytes(encoded)).pipe(
     Effect.as(keyPair),
     Effect.catchIf(ServerSecretStore.isSecretStoreError, (error) =>
@@ -84,12 +89,14 @@ export const getOrCreateEnvironmentKeyPairFromSecretStore = Effect.fn(function* 
   secrets: ServerSecretStore.ServerSecretStore["Service"],
 ) {
   const existing = yield* readEnvironmentKeyPair(secrets);
+
   if (Option.isSome(existing)) {
     return existing.value;
   }
 
   const existingPrivate = yield* secrets.get(CLOUD_LINK_PRIVATE_KEY);
   const existingPublic = yield* secrets.get(CLOUD_LINK_PUBLIC_KEY);
+
   if (Option.isSome(existingPrivate) && Option.isSome(existingPublic)) {
     return yield* persistEnvironmentKeyPair(secrets, {
       privateKey: bytesToString(existingPrivate.value),
@@ -111,6 +118,7 @@ export const getOrCreateEnvironmentKeyPairFromSecretStore = Effect.fn(function* 
     ),
     Effect.orDie,
   );
+
   return yield* persistEnvironmentKeyPair(secrets, keyPair);
 });
 
@@ -122,7 +130,7 @@ export class EnvironmentSigningKey extends Context.Service<
     readonly publicKey: string;
     readonly sign: (input: {
       readonly typ: string;
-      readonly payload: Readonly<Record<string, unknown>>;
+      readonly payload: object;
     }) => Effect.Effect<string, RelayJwtError>;
   }
 >()("wino/cloud/environmentKeys/EnvironmentSigningKey") {}
@@ -135,6 +143,7 @@ export const layer = Layer.effect(
     const keyPair = yield* getOrCreateEnvironmentKeyPairFromSecretStore(secrets);
     // Parsed lazily so corrupt key material fails Connect operations, not server startup.
     let privateKey: Jwk.PrivateKey | undefined;
+
     return EnvironmentSigningKey.of({
       publicKey: keyPair.publicKey,
       sign: Effect.fn("EnvironmentSigningKey.sign")(function* (input) {
@@ -145,6 +154,7 @@ export const layer = Layer.effect(
             ),
           );
         }
+
         return yield* signRelayJwt({ ...input, privateKey }).pipe(
           Effect.provideService(Signature.Signature, signature),
         );

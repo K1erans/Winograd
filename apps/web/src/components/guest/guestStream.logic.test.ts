@@ -123,6 +123,7 @@ describe("applyGuestStreamEvent", () => {
         hasMoreHistory: true,
       },
     };
+
     const page = (id: string, nextCursor: string | null) => ({
       snapshotSequence: 1,
       items: [
@@ -137,16 +138,19 @@ describe("applyGuestStreamEvent", () => {
       nextCursor,
       hasMoreHistory: nextCursor !== null,
     });
+
     const live = apply([windowed, itemEvent(2, reply("a1", "Hi"))]);
     expect(live.historyCursor).toBe("cursor-1");
     // A page fetched before a reconnect moved the cursor changes nothing.
     const stale = { type: "history-page" as const, cursor: "cursor-0", page: page("old", null) };
     expect(applyGuestStreamEvent(live, stale)).toBe(live);
+
     const merged = applyGuestStreamEvent(live, {
       type: "history-page",
       cursor: "cursor-1",
       page: page("o1", null),
     });
+
     expect(itemIds(merged)).toEqual(["o1", "a1"]);
     expect(merged.historyCursor).toBeNull();
   });
@@ -162,6 +166,7 @@ describe("applyGuestStreamEvent", () => {
       { type: "view", view },
       { type: "view", view: { ...view, shareId: GuestShareId.make("share-2") } },
     ]);
+
     expect(state.ended).toBe(true);
     expect(state.view?.shareId).toBe(view.shareId);
   });
@@ -173,12 +178,15 @@ describe("applyGuestStreamEvent", () => {
       status: "pending" as const,
       submittedAt: "2026-10-23T10:00:00.000Z",
     };
+
     const sent = { ...waiting, status: "sent" as const };
+
     const queued = apply([
       { type: "view", view: { ...view, messages: [waiting] } },
       snapshot(1),
       { type: "view", view: { ...view, messages: [sent] } },
     ]);
+
     expect([...queued.awaitingRowIds]).toEqual([waiting.id]);
 
     // Once placed, a later snapshot whose window no longer holds the row must not resurrect it.
@@ -200,6 +208,7 @@ describe("applyGuestStreamEvent", () => {
       ],
       queued,
     );
+
     const historyPlaced = applyGuestStreamEvent(windowed, {
       type: "history-page",
       cursor: "cursor-1",
@@ -218,12 +227,15 @@ describe("applyGuestStreamEvent", () => {
         hasMoreHistory: false,
       },
     });
+
     expect(historyPlaced.awaitingRowIds.size).toBe(0);
+
     // The row is outside the reconnect's window again; the Sent bubble must not come back.
     const reconnected = apply(
       [{ type: "view", view: { ...view, messages: [sent] } }, snapshot(4)],
       historyPlaced,
     );
+
     expect(
       unplacedGuestMessages(
         reconnected.view!.messages,
@@ -258,9 +270,11 @@ describe("unplacedGuestMessages", () => {
       message("dismissed", "dismissed", "2026-10-23T10:01:00.000Z"),
       message("old-history", "sent", "2026-10-23T09:00:00.000Z"),
     ];
+
     const seen = new Set(
       ["placed", "queued", "dismissed", "late"].map((id) => GuestMessageId.make(id)),
     );
+
     const items = [
       {
         position: 0,
@@ -270,6 +284,7 @@ describe("unplacedGuestMessages", () => {
         item: guestMessageRow("u1", GuestMessageId.make("placed")),
       },
     ];
+
     expect(unplacedGuestMessages(messages, items, seen).map((m) => m.id)).toEqual([
       "queued",
       "dismissed",

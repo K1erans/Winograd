@@ -15,6 +15,7 @@ import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubSourceControlProvider from "./GitHubSourceControlProvider.ts";
+import { Match } from "effect";
 
 const unknownContext = (baseUrl: string) => ({
   provider: { kind: SourceControlProviderKind.make("unknown"), name: "Unknown", baseUrl },
@@ -43,19 +44,28 @@ it.effect.each([
 ] as const)("claims a custom-host remote with $name", (scenario) =>
   Effect.gen(function* () {
     const hosts: Array<string> = [];
+
     const discovery = yield* makeDiscovery((host) => {
       hosts.push(host);
-      return scenario.credential === "found"
-        ? Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:fingerprint` })
-        : scenario.credential === "disabled"
-          ? Effect.fail(new GitHubCredentials.GitHubHostDisabledError({ host }))
-          : Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host }));
+
+      return Match.value(scenario.credential).pipe(
+        Match.when("found", () =>
+          Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:fingerprint` }),
+        ),
+        Match.when("disabled", () =>
+          Effect.fail(new GitHubCredentials.GitHubHostDisabledError({ host })),
+        ),
+        Match.orElse(() => Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host }))),
+      );
     });
+
     if (discovery.type !== "managed-cli") return assert.fail("expected a managed CLI");
+
     const provider = yield* discovery.refineUnknownRemote({
       cwd: "/repo",
       context: unknownContext("https://code.example.test"),
     });
+
     assert.deepStrictEqual(
       provider,
       scenario.claimed
@@ -73,10 +83,13 @@ it.effect.each([
 it.effect("asks for no credential when the identity resolver left the base URL empty", () =>
   Effect.gen(function* () {
     const hosts: Array<string> = [];
+
     const discovery = yield* makeDiscovery((host) => {
       hosts.push(host);
+
       return Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:fingerprint` });
     });
+
     if (discovery.type !== "managed-cli") return assert.fail("expected a managed CLI");
     assert.strictEqual(
       yield* discovery.refineUnknownRemote({ cwd: "/repo", context: unknownContext("") }),
@@ -98,11 +111,14 @@ it.effect.each([
         ? Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:fingerprint` })
         : Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host })),
     );
+
     if (discovery.type !== "managed-cli") return assert.fail("expected a managed CLI");
+
     const provider = yield* discovery.refineUnknownRemote({
       cwd: "/repo",
       context: { ...unknownContext(`https://${host}`), remoteUrl },
     });
+
     assert.deepStrictEqual(provider, {
       kind: SourceControlProviderKind.make("github"),
       name: "GitHub",
@@ -112,6 +128,7 @@ it.effect.each([
 );
 
 const decodeSettings = Schema.decodeSync(ServerSettings);
+
 const referencedTokenSettings = decodeSettings({
   sourceControlHosts: {
     github: { tokens: { "github.com": { provider: "vault", reference: "op://v/gh" } } },
@@ -141,12 +158,14 @@ it.effect.each([
 ])("reports $name saved GitHub token instead of another credential", (scenario) =>
   Effect.gen(function* () {
     const paths: Array<string> = [];
+
     const discovery = yield* GitHubSourceControlProvider.makeDiscovery.pipe(
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(GitHubRest.GitHubRest)({
             rest: (input) => {
               paths.push(input.path);
+
               return Effect.succeed({
                 status: 200,
                 headers: {},
@@ -162,6 +181,7 @@ it.effect.each([
             SourceControlHost.SourceControlHost,
             Effect.gen(function* () {
               const host = yield* SourceControlHost.SourceControlHost;
+
               return {
                 ...host,
                 settings: {
@@ -196,6 +216,7 @@ it.effect.each([
       ),
       Effect.provideService(HostProcess.Environment, { GH_TOKEN: "environment-token" }),
     );
+
     if (discovery.type !== "managed-cli") return assert.fail("expected a managed CLI");
     const item = yield* discovery.probe("/repo");
     const authenticated = scenario.status === "authenticated";

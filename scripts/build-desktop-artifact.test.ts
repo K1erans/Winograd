@@ -22,6 +22,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import {
+  type DesktopBuildConfig,
   buildDesktopBundles,
   copyDesktopBuildArtifacts,
   DesktopBuildManifestRestoreError,
@@ -76,6 +77,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 const encodeModuleUrl = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
+
 const decodePackageVersion = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ version: Schema.String })),
 );
@@ -85,13 +87,14 @@ const decodePackageVersion = Schema.decodeUnknownEffect(
 const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(function* (input: {
   readonly root: string;
   readonly stem: string;
-  readonly extraMembers?: ReadonlyArray<string>;
-  readonly omitMembers?: ReadonlyArray<string>;
+  readonly extraMembers?: ReadonlyArray<string> | undefined;
+  readonly omitMembers?: ReadonlyArray<string> | undefined;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const contentRoot = path.join(input.root, "content");
+
   const members = [
     `${input.stem}/t3`,
     `${input.stem}/client/index.html`,
@@ -99,12 +102,15 @@ const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(
     `${input.stem}/node_modules/node-pty/build/Release/pty.node`,
     ...(input.extraMembers ?? []),
   ].filter((member) => !(input.omitMembers ?? []).includes(member));
+
   for (const member of members) {
     const memberPath = path.join(contentRoot, member);
     yield* fs.makeDirectory(path.dirname(memberPath), { recursive: true });
     yield* fs.writeFileString(memberPath, member);
   }
+
   const archiveName = `${input.stem}.tar.gz`;
+
   const tar = yield* spawner.spawn(
     // GNU tar reads a drive letter in an absolute archive path as a remote host.
     ChildProcess.make("tar", ["-czf", archiveName, "-C", contentRoot, "."], {
@@ -114,12 +120,15 @@ const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(
       stderr: "pipe",
     }),
   );
+
   assert.equal(Number(yield* tar.exitCode), 0);
+
   return path.join(input.root, archiveName);
 });
 
 function mockProcess(exitCode: number, stdout = "") {
   const encodedStdout = new TextEncoder().encode(stdout);
+
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
@@ -146,9 +155,11 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const tempDir = yield* fs.makeTempDirectoryScoped({
     prefix: "t3-windows-payload-test-",
   });
+
   const sourceDir = path.join(tempDir, "server-source");
   const serverEntryPath = path.join(sourceDir, "apps/server/dist/bin.mjs");
   const nativePath = path.join(sourceDir, "node_modules/native/addon.node");
@@ -165,12 +176,14 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   const resourcesDir = path.join(packagedAppDir, "resources");
   yield* fs.makeDirectory(path.join(resourcesDir, "resource-monitor"), { recursive: true });
   yield* fs.copyFile(generatedAsarPath, path.join(resourcesDir, WINDOWS_SERVER_ASAR_RESOURCE));
+
   if (input.copyUnpackedNatives) {
     yield* fs.copy(
       `${generatedAsarPath}.unpacked`,
       path.join(resourcesDir, `${WINDOWS_SERVER_ASAR_RESOURCE}.unpacked`),
     );
   }
+
   yield* fs.writeFileString(
     path.join(resourcesDir, "resource-monitor/t3-resource-monitor.exe"),
     "monitor",
@@ -181,6 +194,7 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
 
   if (input.wslRuntime !== undefined) {
     const stem = wslRuntimeArchiveStem(WINDOWS_PAYLOAD_FIXTURE_VERSION, input.targetArch ?? "x64");
+
     const sourceArchivePath =
       input.wslRuntime === "loose-server-tree"
         ? yield* makeLinuxCliArchiveFixture({
@@ -192,20 +206,22 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
         : yield* makeLinuxCliArchiveFixture({
             root: path.join(tempDir, "wsl-runtime"),
             stem,
-            ...(input.wslRuntime === "missing-pty" || input.ptyPrebuildArch !== undefined
-              ? { omitMembers: [`${stem}/node_modules/node-pty/build/Release/pty.node`] }
-              : {}),
-            ...(input.ptyPrebuildArch !== undefined
-              ? {
-                  extraMembers: [
+            omitMembers:
+              input.wslRuntime === "missing-pty" || input.ptyPrebuildArch !== undefined
+                ? [`${stem}/node_modules/node-pty/build/Release/pty.node`]
+                : undefined,
+            extraMembers:
+              input.ptyPrebuildArch !== undefined
+                ? [
                     `${stem}/node_modules/node-pty/prebuilds/linux-${input.ptyPrebuildArch}/pty.node`,
-                  ],
-                }
-              : {}),
+                  ]
+                : undefined,
           });
+
     const archivePath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_NAME);
     const hashPath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_HASH_NAME);
     yield* stageWslRuntimeArchive({ sourceArchivePath, archivePath, hashPath });
+
     if (input.wslRuntime === "bad-digest") {
       yield* fs.writeFileString(hashPath, `${"0".repeat(64)}\n`);
     }
@@ -233,14 +249,17 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
   yield* fs.writeFileString(serverEntryPath, input.serverEntrySource ?? "console.log('server');\n");
 
   const stageDistDir = path.join(tempDir, "dist");
+
   const resourcesDir = path.join(
     stageDistDir,
     input.resourcesPath ?? "mac-arm64/Winograd.app/Contents/Resources",
   );
+
   yield* fs.makeDirectory(resourcesDir, { recursive: true });
   yield* Effect.promise(() =>
     createPackageWithOptions(sourceDir, path.join(resourcesDir, "app.asar"), {}),
   );
+
   return { stageDistDir } as const;
 });
 
@@ -255,11 +274,13 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         '{ "scripts": { "build:desktop": "node build.cjs" } }',
       );
       const original = '{ "version": "0.0.42", "private": true }\n';
+
       for (const relativePath of releasePackageFiles) {
         const filePath = path.join(root, relativePath);
         yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
         yield* fs.writeFileString(filePath, original);
       }
+
       yield* fs.writeFileString(
         path.join(root, "build.cjs"),
         `require("node:fs").writeFileSync("version.txt", require("./apps/server/package.json").version);`,
@@ -277,6 +298,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
              Effect.scoped, Effect.provide(NodeServices.layer)));
            process.stdout.write(result);`,
       );
+
       const first = yield* Effect.forkChild(
         Effect.exit(buildDesktopBundles(root, "0.0.43", false)).pipe(
           Effect.provideService(FileSystem.FileSystem, {
@@ -291,12 +313,15 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           }),
         ),
       );
+
       yield* Deferred.await(restoring);
       yield* Effect.gen(function* () {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
         const child = yield* spawner.spawn(
           ChildProcess.make(process.execPath, [contenderPath, root]),
         );
+
         const [stdout, stderr, exitCode] = yield* Effect.all(
           [
             child.stdout.pipe(Stream.decodeText, Stream.mkString),
@@ -305,17 +330,21 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           ],
           { concurrency: "unbounded" },
         );
+
         assert.equal(Number(exitCode), 0, stderr);
         assert.equal(stdout, "DesktopBuildAlreadyRunningError");
       }).pipe(Effect.ensuring(Deferred.succeed(resume, undefined)));
       const firstExit = yield* Fiber.join(first);
       assert.isTrue(Exit.isSuccess(firstExit));
       assert.equal(yield* fs.readFileString(path.join(root, "version.txt")), "0.0.43");
+
       for (const relativePath of releasePackageFiles) {
         assert.equal(yield* fs.readFileString(path.join(root, relativePath)), original);
       }
+
       yield* buildDesktopBundles(root, "0.0.44", false);
       assert.equal(yield* fs.readFileString(path.join(root, "version.txt")), "0.0.44");
+
       for (const relativePath of releasePackageFiles) {
         assert.equal(yield* fs.readFileString(path.join(root, relativePath)), original);
       }
@@ -328,13 +357,16 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-interrupted-build-" });
       const original = '{ "version": "0.0.42", "private": true }\n';
+
       for (const relativePath of releasePackageFiles) {
         const filePath = path.join(root, relativePath);
         yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
         yield* fs.writeFileString(filePath, original);
       }
+
       const started = yield* Deferred.make<void>();
       const childStopped = yield* Deferred.make<{ lockExists: boolean; version: string }>();
+
       const build = yield* Effect.forkChild(
         buildDesktopBundles(root, "0.0.43", false).pipe(
           Effect.provideService(
@@ -347,9 +379,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
                 () =>
                   Effect.gen(function* () {
                     const lockExists = yield* fs.exists(path.join(root, ".desktop-build.lock"));
+
                     const manifest = yield* decodePackageVersion(
                       yield* fs.readFileString(path.join(root, releasePackageFiles[0])),
                     );
+
                     yield* Deferred.succeed(childStopped, {
                       lockExists,
                       version: manifest.version,
@@ -361,10 +395,13 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           Effect.scoped,
         ),
       );
+
       yield* Deferred.await(started);
+
       const aligned = yield* decodePackageVersion(
         yield* fs.readFileString(path.join(root, releasePackageFiles[0])),
       );
+
       assert.equal(aligned.version, "0.0.43");
       yield* Fiber.interrupt(build);
       assert.deepEqual(yield* Deferred.await(childStopped), {
@@ -372,9 +409,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         version: "0.0.43",
       });
       assert.isFalse(yield* fs.exists(path.join(root, ".desktop-build.lock")));
+
       for (const relativePath of releasePackageFiles) {
         assert.equal(yield* fs.readFileString(path.join(root, relativePath)), original);
       }
+
       yield* buildDesktopBundles(root, "0.0.44", false).pipe(
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
@@ -392,18 +431,22 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-build-version-" });
+
         const packageJson = `{
           "name": "desktop-version-fixture",
           "version": "0.0.42",
           "scripts": { "build:desktop": "node build.cjs" }
         }`;
+
         yield* fs.writeFileString(path.join(root, "package.json"), packageJson);
         const version = "0.0.43-nightly.20260920.2018";
         const matchingPath = "packages/contracts/package.json";
+
         const originals = releasePackageFiles.map((relativePath, index) => ({
           relativePath,
           contents: `{ "version": "${relativePath === matchingPath ? version : `0.0.${index + 1}`}", "name": "${relativePath}" }\r\n`,
         }));
+
         const afterBuild = originals.map(({ relativePath, contents }) => ({
           relativePath,
           contents:
@@ -411,11 +454,13 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
               ? `${JSON.stringify({ version, name: matchingPath, description: "edited during compilation" })}\n`
               : contents,
         }));
+
         for (const { relativePath, contents } of originals) {
           const filePath = path.join(root, relativePath);
           yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
           yield* fs.writeFileString(filePath, contents);
         }
+
         yield* fs.writeFileString(
           path.join(root, "build.cjs"),
           `require("node:fs").writeFileSync("version.txt", [
@@ -433,16 +478,20 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           yield* fs.readFileString(path.join(root, "version.txt")),
           [version, version, version, version].join("\n"),
         );
+
         for (const { relativePath, contents } of afterBuild) {
           assert.equal(yield* fs.readFileString(path.join(root, relativePath)), contents);
         }
+
         assert.equal(yield* fs.readFileString(path.join(root, "package.json")), packageJson);
         yield* fs.writeFileString(path.join(root, "build.cjs"), "process.exit(1);");
         const failure = yield* Effect.flip(buildDesktopBundles(root, "0.0.44", false));
         assert.instanceOf(failure, BuildCommandFailedError);
+
         for (const { relativePath, contents } of afterBuild) {
           assert.equal(yield* fs.readFileString(path.join(root, relativePath)), contents);
         }
+
         const invalidPath = releasePackageFiles[releasePackageFiles.length - 1]!;
         yield* fs.writeFileString(path.join(root, invalidPath), "invalid manifest");
         // A successful child would leave a marker if partial alignment accidentally starts it.
@@ -452,12 +501,14 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         );
         const alignmentFailure = yield* Effect.flip(buildDesktopBundles(root, "0.0.44", false));
         assert.instanceOf(alignmentFailure, ReleasePackageManifestError);
+
         for (const { relativePath, contents } of afterBuild) {
           assert.equal(
             yield* fs.readFileString(path.join(root, relativePath)),
             relativePath === invalidPath ? "invalid manifest" : contents,
           );
         }
+
         assert.isFalse(yield* fs.exists(path.join(root, "unexpected-build.txt")));
         assert.isFalse(yield* fs.exists(path.join(root, ".desktop-build.lock")));
         assert.equal(yield* fs.readFileString(path.join(root, "package.json")), packageJson);
@@ -477,18 +528,22 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       );
       yield* fs.writeFileString(path.join(root, "build.cjs"), "process.exit(0);");
       const original = '{ "version": "0.0.42" }\n';
+
       for (const relativePath of releasePackageFiles) {
         const filePath = path.join(root, relativePath);
         yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
         yield* fs.writeFileString(filePath, original);
       }
+
       const failedPath = path.join(root, releasePackageFiles[0]);
+
       const writeFailure = PlatformError.systemError({
         _tag: "PermissionDenied",
         module: "FileSystem",
         method: "writeFileString",
         pathOrDescriptor: failedPath,
       });
+
       const failure = yield* Effect.flip(buildDesktopBundles(root, "0.0.43", false)).pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
@@ -498,8 +553,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
               : fs.writeFileString(filePath, contents, options),
         }),
       );
+
       assert.instanceOf(failure, DesktopBuildManifestRestoreError);
       assert.notEqual(yield* fs.readFileString(failedPath), original);
+
       for (const relativePath of releasePackageFiles.slice(1)) {
         assert.equal(yield* fs.readFileString(path.join(root, relativePath)), original);
       }
@@ -517,6 +574,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         undefined,
         undefined,
       );
+
       const release = yield* createBuildConfig(
         "mac",
         "dmg",
@@ -604,6 +662,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     Effect.gen(function* () {
       const appImageName = (version: string) =>
         createBuildConfig("linux", "AppImage", version, false, false, undefined, undefined).pipe(
+          // SAFETY: createBuildConfig always sets appImage.artifactName for Linux AppImage builds.
           Effect.map((config) => (config.appImage as { artifactName: string }).artifactName),
         );
 
@@ -635,7 +694,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             undefined,
             undefined,
           );
-          const mac = config.mac as { extendInfo: Record<string, unknown> };
+
+          // SAFETY: createBuildConfig always sets mac.extendInfo for macOS builds.
+          const mac = config.mac as { extendInfo: DesktopBuildConfig };
+
           for (const key of [
             "NSCalendarsUsageDescription",
             "NSCalendarsFullAccessUsageDescription",
@@ -658,8 +720,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       const path = yield* Path.Path;
       const { allowBuilds = {} } = yield* readWorkspaceConfig();
       const repoRoot = path.join(import.meta.dirname, "..");
+
       for (const key of Object.keys(allowBuilds)) {
         const tarball = key.split("@file:")[1]?.replace(/\(patch_hash=[a-f0-9]+\)$/, "");
+
         if (tarball === undefined) continue;
         assert.isTrue(
           yield* fs.exists(path.join(repoRoot, tarball)),
@@ -724,10 +788,13 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-helpers-" });
         const nodeModules = path.join(root, "node_modules");
         const destination = path.join(root, "resources/node_modules/@cursor");
+
         const cursorDirectory = symlinksSupported
           ? path.join(root, "store/@cursor")
           : path.join(nodeModules, "@cursor");
+
         yield* fs.makeDirectory(path.join(cursorDirectory, "sdk"), { recursive: true });
+
         if (symlinksSupported) {
           yield* fs.makeDirectory(path.join(nodeModules, "@cursor"), { recursive: true });
           yield* fs.symlink(
@@ -735,6 +802,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             path.join(nodeModules, "@cursor/sdk"),
           );
         }
+
         const helpers = [
           "sdk-darwin-arm64/bin/rg",
           "sdk-darwin-arm64/bin/cursorsandbox",
@@ -744,12 +812,15 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           "sdk-darwin-arm64/package.json",
           "sdk-win32-x64/bin/rg.exe",
         ];
+
         for (const helper of helpers) {
           const source = path.join(cursorDirectory, helper);
           yield* fs.makeDirectory(path.dirname(source), { recursive: true });
           yield* fs.writeFileString(source, "fixture helper", { mode: 0o755 });
         }
+
         yield* stageCursorSdkPlatformPackages(nodeModules, destination);
+
         for (const helper of helpers) {
           assert.equal(yield* fs.readFileString(path.join(destination, helper)), "fixture helper");
           const packagedPath = `node_modules/@cursor/${helper}`;
@@ -771,10 +842,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   it("drops the other architecture's Darwin prebuilds from single-architecture Mac builds", () => {
     const excludes = (arch: "arm64" | "x64" | "universal", file: string) =>
       resolveMacFileExclusions(arch).some((glob) => NodePath.matchesGlob(file, glob.slice(1)));
+
     const x64 = [
       "node_modules/node-pty/prebuilds/darwin-x64/pty.node",
       "node_modules/objc-js/prebuilds/darwin-x64/node.napi.node",
     ];
+
     const arm64 = [
       "node_modules/node-pty/prebuilds/darwin-arm64/pty.node",
       "node_modules/objc-js/prebuilds/darwin-arm64/node.napi.armv8.node",
@@ -785,6 +858,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.isFalse(excludes("x64", file), file);
       assert.isFalse(excludes("universal", file), file);
     }
+
     for (const file of arm64) {
       assert.isTrue(excludes("x64", file), file);
       assert.isFalse(excludes("arm64", file), file);
@@ -797,10 +871,13 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const tempDir = yield* fs.makeTempDirectoryScoped({
           prefix: "t3-windows-architecture-test-",
         });
+
         const sourceDir = path.join(tempDir, "server");
+
         const nativeFiles = [
           "node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe",
           "node_modules/node-pty/prebuilds/win32-arm64/conpty/OpenConsole.exe",
@@ -863,17 +940,22 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-windows-preflight-" });
         const pythonPath = path.join(tempDir, "python.exe");
         yield* fs.writeFileString(pythonPath, "python");
+
         const spawner = Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) => {
-            const childProcess = command as unknown as { readonly command: string };
+            // SAFETY: the preflight probes spawn only standard commands, never pipelines.
+            const childProcess = command as ChildProcess.StandardCommand;
+
             const fails =
               childProcess.command === "rustc" ||
               childProcess.command === "powershell.exe" ||
               childProcess.command === pythonPath;
+
             return Effect.succeed(mockProcess(fails ? 1 : 0));
           }),
         );
+
         const error = yield* preflightWindowsDesktopBuild({
           arch: "x64",
           bundlesWslRuntime: true,
@@ -906,11 +988,14 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const pythonPath = path.join(tempDir, "python.exe");
         yield* fs.writeFileString(pythonPath, "python");
         const commands: string[] = [];
+
         const spawner = Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) => {
-            const childProcess = command as unknown as { readonly command: string };
+            // SAFETY: the preflight probes spawn only standard commands, never pipelines.
+            const childProcess = command as ChildProcess.StandardCommand;
             commands.push(childProcess.command);
+
             return Effect.succeed(mockProcess(childProcess.command === "powershell.exe" ? 1 : 0));
           }),
         );
@@ -947,22 +1032,25 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-python2-preflight-" });
         const pythonPath = path.join(tempDir, "python");
         yield* fs.writeFileString(pythonPath, "python2");
+
         const spawner = Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) => {
-            const childProcess = command as unknown as {
-              readonly command: string;
-              readonly args: ReadonlyArray<string>;
-            };
+            // SAFETY: the preflight probes spawn only standard commands, never pipelines.
+            const childProcess = command as ChildProcess.StandardCommand;
+
             if (childProcess.command === "python") {
               return Effect.succeed(mockProcess(0, `${pythonPath}\n`));
             }
+
             if (childProcess.command === pythonPath) {
               return Effect.succeed(mockProcess(1));
             }
+
             return Effect.succeed(mockProcess(0));
           }),
         );
+
         const error = yield* preflightWindowsDesktopBuild({
           arch: "x64",
           bundlesWslRuntime: false,
@@ -995,6 +1083,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+
         const result = yield* validateWindowsPackagedPayload({
           stageDistDir: fixture.stageDistDir,
           appExecutableName: fixture.appExecutableName,
@@ -1008,6 +1097,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           asarPath: secondAsarPath,
           arch: "x64",
         });
+
         const [firstAsar, secondAsar] = yield* Effect.all([
           fs.readFile(fixture.generatedAsarPath),
           fs.readFile(secondAsarPath),
@@ -1032,6 +1122,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             targetArch,
             ptyPrebuildArch: targetArch,
           });
+
           const result = yield* validateWindowsPackagedPayload({
             stageDistDir: fixture.stageDistDir,
             appExecutableName: fixture.appExecutableName,
@@ -1056,6 +1147,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             targetArch,
             ptyPrebuildArch: targetArch === "x64" ? "arm64" : "x64",
           });
+
           const error = yield* validateWindowsPackagedPayload({
             stageDistDir: fixture.stageDistDir,
             appExecutableName: fixture.appExecutableName,
@@ -1077,6 +1169,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           copyUnpackedNatives: true,
           wslRuntime: "valid",
         });
+
         const error = yield* validateWindowsPackagedPayload({
           stageDistDir: fixture.stageDistDir,
           appExecutableName: fixture.appExecutableName,
@@ -1095,6 +1188,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     Effect.scoped(
       Effect.gen(function* () {
         const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+
         const error = yield* validateWindowsPackagedPayload({
           stageDistDir: fixture.stageDistDir,
           appExecutableName: fixture.appExecutableName,
@@ -1116,6 +1210,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           copyUnpackedNatives: true,
           wslRuntime: "missing-pty",
         });
+
         const error = yield* validateWindowsPackagedPayload({
           stageDistDir: fixture.stageDistDir,
           appExecutableName: fixture.appExecutableName,
@@ -1141,6 +1236,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           copyUnpackedNatives: true,
           wslRuntime: "bad-digest",
         });
+
         const error = yield* validateWindowsPackagedPayload({
           stageDistDir: fixture.stageDistDir,
           appExecutableName: fixture.appExecutableName,
@@ -1156,18 +1252,14 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   );
 
   it.effect("probes fff through the packaged Windows primary instead of helper executables", () => {
-    const commands: Array<{
-      readonly command: string;
-      readonly args: ReadonlyArray<string>;
-      readonly options: {
-        readonly cwd?: string;
-        readonly env?: Readonly<Record<string, string | undefined>>;
-      };
-    }> = [];
+    const commands: Array<ChildProcess.StandardCommand> = [];
+
     const spawnerLayer = Layer.succeed(
       ChildProcessSpawner.ChildProcessSpawner,
       ChildProcessSpawner.make((command) => {
-        commands.push(command as unknown as (typeof commands)[number]);
+        // SAFETY: the build spawns only standard commands, never pipelines.
+        commands.push(command as ChildProcess.StandardCommand);
+
         return Effect.succeed(mockProcess(0));
       }),
     );
@@ -1186,6 +1278,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const primaryProbe = commands.find(
           (command) => command.options.env?.ELECTRON_RUN_AS_NODE === "1",
         );
+
         if (primaryProbe === undefined) return assert.fail("Windows primary probe was not spawned");
 
         assert.equal(
@@ -1221,10 +1314,13 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
   it.effect("refuses a Linux build on a host that cannot build the browser secret helper", () => {
     const commands: Array<{ readonly command: string }> = [];
+
     const spawnerLayer = Layer.succeed(
       ChildProcessSpawner.ChildProcessSpawner,
       ChildProcessSpawner.make((command) => {
-        commands.push(command as unknown as (typeof commands)[number]);
+        // SAFETY: the build spawns only standard commands, never pipelines.
+        commands.push(command as ChildProcess.StandardCommand);
+
         return Effect.succeed(mockProcess(0));
       }),
     );
@@ -1237,6 +1333,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         arch: "x64",
         verbose: false,
       }).pipe(Effect.flip);
+
       assert.instanceOf(error, LinuxBrowserSecretHostError);
       assert.equal(error.hostPlatform, "darwin");
       assert.include(error.message, "Linux host");
@@ -1253,16 +1350,14 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   });
 
   it.effect("skips the primary native probe for cross-architecture Windows payloads", () => {
-    const commands: Array<{
-      readonly command: string;
-      readonly options: {
-        readonly env?: Readonly<Record<string, string | undefined>>;
-      };
-    }> = [];
+    const commands: Array<ChildProcess.StandardCommand> = [];
+
     const spawnerLayer = Layer.succeed(
       ChildProcessSpawner.ChildProcessSpawner,
       ChildProcessSpawner.make((command) => {
-        commands.push(command as unknown as (typeof commands)[number]);
+        // SAFETY: the build spawns only standard commands, never pipelines.
+        commands.push(command as ChildProcess.StandardCommand);
+
         return Effect.succeed(mockProcess(0));
       }),
     );
@@ -1334,6 +1429,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     Effect.scoped(
       Effect.gen(function* () {
         const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: false });
+
         const error = yield* validateWindowsPackagedPayload({
           stageDistDir: fixture.stageDistDir,
           appExecutableName: fixture.appExecutableName,
@@ -1356,10 +1452,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+
         const nativePath = path.join(
           fixture.packagedAppDir,
           "resources/server.asar.unpacked/node_modules/native/addon.node",
         );
+
         yield* fs.remove(nativePath);
         yield* fs.makeDirectory(nativePath);
 
@@ -1369,6 +1467,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           targetArch: "x64",
           appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
         }).pipe(Effect.flip);
+
         assert.instanceOf(nativeError, WindowsPackagedPayloadValidationError);
         assert.equal(nativeError.reason, "unpacked-native-missing");
         assert.deepStrictEqual(nativeError.missingFiles, [
@@ -1377,10 +1476,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
         yield* fs.remove(nativePath, { recursive: true });
         yield* fs.writeFileString(nativePath, "native-binary");
+
         const resourceMonitorPath = path.join(
           fixture.packagedAppDir,
           "resources/resource-monitor/t3-resource-monitor.exe",
         );
+
         yield* fs.remove(resourceMonitorPath);
         yield* fs.makeDirectory(resourceMonitorPath);
 
@@ -1390,6 +1491,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           targetArch: "x64",
           appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
         }).pipe(Effect.flip);
+
         assert.instanceOf(resourceMonitorError, WindowsPackagedPayloadValidationError);
         assert.equal(resourceMonitorError.reason, "resource-monitor-missing");
         assert.deepStrictEqual(resourceMonitorError.missingFiles, [
@@ -1403,6 +1505,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     Effect.scoped(
       Effect.gen(function* () {
         const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+
         const error = yield* validateWindowsPackagedPayload({
           stageDistDir: fixture.stageDistDir,
           appExecutableName: fixture.appExecutableName,
@@ -1422,10 +1525,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     Effect.scoped(
       Effect.gen(function* () {
         const path = yield* Path.Path;
+
         const fixture = yield* makeWindowsPayloadFixture({
           copyUnpackedNatives: true,
           serverEntrySource: 'import "t3code-deliberately-missing-package";\n',
         });
+
         const error = yield* verifyPackagedBundleIsSelfContained({
           asarPath: path.join(fixture.packagedAppDir, "resources", WINDOWS_SERVER_ASAR_RESOURCE),
           verbose: false,
@@ -1443,6 +1548,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const fixture = yield* makePackagedAppFixture({
           serverEntrySource: 'import "t3code-deliberately-missing-package";\n',
         });
+
         const error = yield* validateMacPackagedPayload({
           stageDistDir: fixture.stageDistDir,
         }).pipe(Effect.flip);
@@ -1468,9 +1574,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const marker = path.join(yield* fs.makeTempDirectoryScoped(), "ran");
+
         const fixture = yield* makePackagedAppFixture({
           serverEntrySource: `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "");\n`,
         });
+
         yield* validateMacPackagedPayload({ stageDistDir: fixture.stageDistDir });
         assert.isFalse(yield* fs.exists(marker));
       }),
@@ -1487,11 +1595,13 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const workflow = yield* fs.readFileString(
         yield* path.fromFileUrl(
           new URL("../.github/workflows/desktop-macos-preview-publish.yml", import.meta.url),
         ),
       );
+
       const { jobs } = yield* Schema.decodeEffect(
         fromYaml(
           Schema.Struct({
@@ -1505,10 +1615,13 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           }),
         ),
       )(workflow);
+
       const packaging = Object.values(jobs).filter(
         (job) => job.uses === "./.github/workflows/release-desktop.yml",
       );
+
       assert.isNotEmpty(packaging);
+
       for (const job of packaging) assert.strictEqual(job.with?.untrusted_bundle, true);
     }),
   );
@@ -1544,20 +1657,25 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+
         const fixture = yield* makePackagedAppFixture({
           resourcesPath: "linux-arm64-unpacked/resources",
           serverEntrySource: 'import "t3code-deliberately-missing-package";\n',
         });
+
         const error = yield* validateLinuxPackagedPayload({
           stageDistDir: fixture.stageDistDir,
         }).pipe(Effect.flip);
+
         assert.instanceOf(error, BundleNotSelfContainedError);
         assert.include(error.output, "t3code-deliberately-missing-package");
 
         const emptyStage = yield* fs.makeTempDirectoryScoped({ prefix: "t3-linux-payload-test-" });
+
         const missing = yield* validateLinuxPackagedPayload({ stageDistDir: emptyStage }).pipe(
           Effect.flip,
         );
+
         assert.instanceOf(missing, LinuxPackagedAppMissingError);
       }),
     ),
@@ -1570,6 +1688,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           copyUnpackedNatives: true,
           serverEntrySource: 'import "t3code-deliberately-missing-package";\n',
         });
+
         yield* validateWindowsPackagedPayload({
           stageDistDir: fixture.stageDistDir,
           appExecutableName: fixture.appExecutableName,
@@ -1609,6 +1728,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       T3CODE_CLERK_PASSKEY_RP_DOMAINS:
         " Clerk.Example.com,example.clerk.accounts.dev,clerk.example.com ",
     });
+
     const entitlements = renderMacPasskeyEntitlements(configuration, {
       touchIdKeychainAccessGroup: undefined,
       browserPasskeys: false,
@@ -1634,8 +1754,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
   it("grants in-app browser passkey entitlements only when the provisioning profile does", () => {
     const configuration = { appId: "com.t3tools.t3code", teamId: "ABC1234567" };
+
     const profile = (entitlements: string, outside = "") =>
       `0\x82\x1f\x9a\x06\t*\x86H<?xml version="1.0"?><plist version="1.0"><dict>${outside}<key>Entitlements</key><dict>${entitlements}</dict></dict></plist>\x00\x01`;
+
     const teamWildcardGroups = `<key>keychain-access-groups</key>
       <array>
         <string>ABC1234567.*</string>
@@ -1689,6 +1811,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         configuration,
       ),
     );
+
     assert.match(
       entitlements,
       /<key>keychain-access-groups<\/key>\s*<array>\s*<string>ABC1234567\.com\.t3tools\.t3code\.webauthn<\/string>\s*<\/array>/u,
@@ -1706,6 +1829,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       } catch (error) {
         return error;
       }
+
       return assert.fail("Expected passkey signing configuration to fail.");
     };
 
@@ -1713,6 +1837,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       T3CODE_APPLE_TEAM_ID: "ABC1234567",
       T3CODE_CLERK_PASSKEY_RP_DOMAINS: "example.clerk.accounts.dev",
     });
+
     assert.instanceOf(missingProfileError, MissingMacPasskeyProvisioningProfileError);
     assert.equal(
       missingProfileError.message,
@@ -1721,11 +1846,13 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
     const unsafeDomain =
       "https://domain-user:domain-secret@example.clerk.accounts.dev/path?token=query-secret";
+
     const invalidDomainError = captureError({
       T3CODE_APPLE_TEAM_ID: "ABC1234567",
       T3CODE_MACOS_PROVISIONING_PROFILE: "/tmp/t3code.provisionprofile",
       T3CODE_CLERK_PASSKEY_RP_DOMAINS: unsafeDomain,
     });
+
     assert.instanceOf(invalidDomainError, InvalidMacPasskeyRpDomainError);
     assert.equal(invalidDomainError.reason, "scheme-not-allowed");
     assert.equal(invalidDomainError.inputLength, unsafeDomain.length);
@@ -1746,11 +1873,13 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         }),
       /Invalid passkey RP domain/u,
     );
+
     const invalidPublishableKeyError = captureError({
       T3CODE_APPLE_TEAM_ID: "ABC1234567",
       T3CODE_MACOS_PROVISIONING_PROFILE: "/tmp/t3code.provisionprofile",
       T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_%",
     });
+
     assert.instanceOf(invalidPublishableKeyError, InvalidMacPasskeyPublishableKeyError);
     assert.ok(invalidPublishableKeyError.cause);
     assert.equal(invalidPublishableKeyError.message, "T3CODE_CLERK_PUBLISHABLE_KEY is invalid.");
@@ -1773,17 +1902,21 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     Effect.gen(function* () {
       const signedWinConfig = (hostPlatform: string) =>
         createBuildConfig("win", "nsis", "1.2.3", true, false, undefined, undefined).pipe(
-          Effect.map((config) => config.win as Record<string, unknown>),
+          // SAFETY: createBuildConfig always sets the win section for Windows builds.
+          Effect.map((config) => config.win as DesktopBuildConfig),
           Effect.provideService(HostProcess.Platform, hostPlatform),
         );
 
       const onWindows = yield* signedWinConfig("win32");
-      assert.equal((onWindows.azureSignOptions as Record<string, unknown>).publisherName, "T3");
+      // SAFETY: signed Windows builds on a Windows host set azureSignOptions from config.
+      assert.equal((onWindows.azureSignOptions as DesktopBuildConfig).publisherName, "T3");
       assert.notProperty(onWindows, "signtoolOptions");
 
       const onLinux = yield* signedWinConfig("linux");
       assert.notProperty(onLinux, "azureSignOptions");
-      const signtoolOptions = onLinux.signtoolOptions as Record<string, unknown>;
+      // SAFETY: signed Windows builds off Windows set signtoolOptions with a sign hook path.
+      const signtoolOptions = onLinux.signtoolOptions as DesktopBuildConfig;
+      // SAFETY: the jsign hook is always a resolved file path string.
       assert.match(signtoolOptions.sign as string, /scripts[\\/]lib[\\/]windows-jsign\.ts$/);
       assert.deepStrictEqual(signtoolOptions.signingHashAlgorithms, ["sha256"]);
       assert.deepStrictEqual(signtoolOptions.publisherName, ["T3"]);
@@ -1816,10 +1949,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wsl-runtime-stage-" });
+
         const sourceArchivePath = yield* makeLinuxCliArchiveFixture({
           root,
           stem: "t3-1.2.3-linux-x64",
         });
+
         const stageAppDir = path.join(root, "app");
         const archivePath = path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE.from);
         const hashPath = path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE.from);
@@ -1830,6 +1965,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           fs.readFile(sourceArchivePath),
           fs.readFile(archivePath),
         ]);
+
         assert.deepStrictEqual(staged, source);
         const hash = yield* fs.readFileString(hashPath);
         assert.equal(hash, `${NodeCrypto.createHash("sha256").update(source).digest("hex")}\n`);
@@ -1905,9 +2041,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
 it("keeps the prefix of a UNC path instead of going relative", () => {
   const paths = ancestorNodeModulesPaths("\\\\server\\share\\tmp\\app", "\\");
+
   for (const candidate of paths) {
     assert.ok(candidate.startsWith("\\\\server\\share"), candidate);
   }
+
   assert.deepStrictEqual(paths[0], "\\\\server\\share\\tmp\\node_modules");
 });
 
@@ -1936,6 +2074,7 @@ it.effect.skipIf(!symlinksSupported)("rebases packaged links into the isolated t
       destination,
       "node_modules/.pnpm/example@1/node_modules/example",
     );
+
     const resolvedCopiedPackage = yield* fs.realPath(copiedPackage);
     assert.equal(
       yield* fs.readLink(path.join(destination, "node_modules/example-relative")),

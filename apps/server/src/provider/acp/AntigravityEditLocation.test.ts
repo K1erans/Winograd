@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { ANTIGRAVITY_EDIT_DIFF_OMITTED, antigravityEditPatch } from "./AntigravityEditLocation.ts";
+import { Match } from "effect";
 
 const path = "/workspace/app.ts";
+
 const file = Array.from({ length: 20 }, (_, i) =>
-  i === 9
-    ? "const target = 10;"
-    : i === 14
-      ? "const other = 15;"
-      : `const line${i + 1} = ${i + 1};`,
+  Match.value(i).pipe(
+    Match.when(9, () => "const target = 10;"),
+    Match.when(14, () => "const other = 15;"),
+    Match.orElse(() => `const line${i + 1} = ${i + 1};`),
+  ),
 ).join("\n");
+
 const replace = { TargetContent: "const target = 10;", ReplacementContent: "const target = 100;" };
 const header = `--- ${path}\n+++ ${path}\n`;
 
@@ -17,6 +20,7 @@ describe("antigravityEditPatch", () => {
   it("finds the target inside the announced search range, in either argument casing", () => {
     const expected = `${header}@@ -10,1 +10,1 @@\n-const target = 10;\n+const target = 100;\n`;
     const readPreEditFile = () => file;
+
     for (const rawInput of [
       { ...replace, StartLine: 5, EndLine: 20 },
       {
@@ -40,11 +44,13 @@ describe("antigravityEditPatch", () => {
     ]) {
       expect(antigravityEditPatch({ path, rawInput, readPreEditFile })).toBe(expected);
     }
+
     for (const rawInput of [replace, { ReplacementChunks: [replace] }]) {
       expect(
         antigravityEditPatch({ path, rawInput, locations: [{ path, line: 5 }], readPreEditFile }),
       ).toBe(expected);
     }
+
     // A hunk replaces whole lines, so a match inside a line is not a placement.
     expect(
       antigravityEditPatch({
@@ -87,16 +93,19 @@ describe("antigravityEditPatch", () => {
         readPreEditFile: () => crlf,
       }),
     ).toBe(expected);
+
     // A change to the line ending alone has no LF hunk to place.
     const endingOnly = {
       TargetContent: "const target = 10;\r\n",
       ReplacementContent: "const target = 10;\n",
     };
+
     for (const readPreEditFile of [() => crlf, undefined]) {
       expect(antigravityEditPatch({ path, rawInput: endingOnly, readPreEditFile })).toBe(
         ANTIGRAVITY_EDIT_DIFF_OMITTED,
       );
     }
+
     // A multi-line target written with LF still finds its lines in a CRLF file.
     expect(
       antigravityEditPatch({
@@ -131,6 +140,7 @@ describe("antigravityEditPatch", () => {
 
   it("labels repeated or unmatched snippets instead of placing them at line 1", () => {
     const snippet = `${header}@@ -1,1 +1,1 @@ snippet, line unknown\n-const target = 10;\n+const target = 100;\n`;
+
     for (const readPreEditFile of [
       () => `${file}\n${file}`,
       () => "unrelated\n",
@@ -162,6 +172,7 @@ describe("antigravityEditPatch", () => {
       },
       readPreEditFile: () => file,
     });
+
     expect(patch).toBe(
       [
         header.trimEnd(),
@@ -193,6 +204,7 @@ describe("antigravityEditPatch", () => {
       },
       readPreEditFile: () => file,
     });
+
     expect(patch).toBe(ANTIGRAVITY_EDIT_DIFF_OMITTED);
   });
 
@@ -204,6 +216,7 @@ describe("antigravityEditPatch", () => {
   it("omits the preview once an edit exceeds the shared diff budget", () => {
     const lines = (prefix: string, count: number) =>
       Array.from({ length: count }, (_, index) => `${prefix} ${index} ${"x".repeat(8)}`).join("\n");
+
     // A 7,000-line wholesale replacement, as one chunk.
     expect(
       antigravityEditPatch({
@@ -215,12 +228,14 @@ describe("antigravityEditPatch", () => {
         },
       }),
     ).toBe(ANTIGRAVITY_EDIT_DIFF_OMITTED);
+
     // Chunks that each fit, but not together.
     const chunk = (start: number) => ({
       TargetContent: lines(`old-${start}`, 300),
       ReplacementContent: lines(`new-${start}`, 300),
       StartLine: start,
     });
+
     expect(
       antigravityEditPatch({
         path,

@@ -23,13 +23,16 @@ import { describe, expect } from "vite-plus/test";
 
 import { makeCli } from "../binCli.ts";
 import { PersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import { Match } from "effect";
 
 const liveProcess = Effect.acquireRelease(
   Effect.promise(async () => {
     const child = NodeChildProcess.spawn(process.execPath, ["-e", "process.stdin.resume()"], {
       stdio: ["pipe", "ignore", "ignore"],
     });
+
     await NodeEvents.EventEmitter.once(child, "spawn");
+
     return child;
   }),
   (child) =>
@@ -46,6 +49,7 @@ const encodeRuntimeState = Schema.encodeEffect(Schema.fromJsonString(PersistedSe
 const setProcessEnv = (name: string, value: string) => {
   const previous = process.env[name];
   process.env[name] = value;
+
   return () => {
     if (previous === undefined) delete process.env[name];
     else process.env[name] = previous;
@@ -77,7 +81,7 @@ async function startFakeDesktop(input: {
   readonly stateSubdirectory?: "userdata" | "dev";
   readonly platform: NodeJS.Platform;
   readonly userId: number | undefined;
-  readonly reply?: (request: DesktopAppActivationRequest) => unknown;
+  readonly reply?: (request: DesktopAppActivationRequest) => Schema.Json;
 }) {
   const target = resolveDesktopAppControlAddress({
     stateDir: NodePath.join(input.baseDir, input.stateSubdirectory ?? "userdata"),
@@ -86,6 +90,7 @@ async function startFakeDesktop(input: {
     userId: input.userId,
     joinPath: NodePath.join,
   });
+
   if (target.directory !== null) {
     await NodeFSP.mkdir(target.directory, { recursive: true, mode: 0o700 });
     await NodeFSP.unlink(target.address).catch((error: NodeJS.ErrnoException) => {
@@ -94,15 +99,19 @@ async function startFakeDesktop(input: {
   }
 
   const received: DesktopAppActivationRequest[] = [];
+
   const server = NodeNet.createServer((socket) => {
     socket.setEncoding("utf8");
     let buffer = "";
     socket.on("data", (chunk) => {
       buffer += chunk;
       const newline = buffer.indexOf("\n");
+
       if (newline === -1) return;
+      // SAFETY: the CLI under test writes one activation request per line.
       const request = JSON.parse(buffer.slice(0, newline)) as DesktopAppActivationRequest;
       received.push(request);
+
       const response = input.reply
         ? input.reply(request)
         : {
@@ -112,9 +121,11 @@ async function startFakeDesktop(input: {
             projectId: "project-1",
             threadId: `thread-${received.length}`,
           };
+
       socket.end(`${JSON.stringify(response)}\n`);
     });
   });
+
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(target.address, resolve);
@@ -125,6 +136,7 @@ async function startFakeDesktop(input: {
     received,
     close: async () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
+
       if (target.directory !== null) {
         await NodeFSP.unlink(target.address).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== "ENOENT") throw error;
@@ -139,6 +151,7 @@ const fakeDesktop = Effect.fn(function* (
 ) {
   const platform = yield* HostProcess.Platform;
   const userId = yield* HostProcess.UserId;
+
   return yield* Effect.acquireRelease(
     Effect.promise(() => startFakeDesktop({ ...input, platform, userId })),
     (server) => Effect.promise(() => server.close()),
@@ -161,6 +174,7 @@ describe("t3 server command safety", () => {
     withTempDirectory("t3-cli-unknown-", (root) =>
       Effect.gen(function* () {
         const baseDir = NodePath.join(root, "home");
+
         for (const word of [
           "account",
           "login",
@@ -173,6 +187,7 @@ describe("t3 server command safety", () => {
             Effect.provideService(HostProcess.Platform, "linux"),
             Effect.flip,
           );
+
           expect(String(error)).toContain(`Unknown command "${word}"`);
           expect(yield* pathExists(word)).toBe(word === "package.json");
           expect(yield* pathExists(baseDir)).toBe(false);
@@ -198,6 +213,7 @@ describe("t3 server command safety", () => {
         const statePath = NodePath.join(stateDir, "server-runtime.json");
         const child = yield* liveProcess;
         assert(child.pid !== undefined);
+
         const record = yield* encodeRuntimeState({
           version: 1,
           pid: child.pid,
@@ -206,10 +222,12 @@ describe("t3 server command safety", () => {
           startedAt: "2026-10-01T00:00:00.000Z",
           serviceManaged: true,
         });
+
         yield* Effect.promise(() => NodeFSP.mkdir(stateDir, { recursive: true }));
         yield* Effect.promise(() => NodeFSP.writeFile(statePath, record));
         const newDirectory = NodePath.join(root, "new-project");
         const platform = yield* HostProcess.Platform;
+
         for (const args of [
           [],
           ["start"],
@@ -226,6 +244,7 @@ describe("t3 server command safety", () => {
             ),
             Effect.flip,
           );
+
           expect(String(error)).toContain("A Winograd server is already running");
           expect(yield* Effect.promise(() => NodeFSP.readFile(statePath, "utf8"))).toBe(record);
           expect(yield* pathExists(newDirectory)).toBe(false);
@@ -244,6 +263,7 @@ describe("wino app", () => {
     (unsafe) =>
       Effect.gen(function* () {
         const platform = yield* HostProcess.Platform;
+
         if (platform === "win32") return;
         yield* withTempDirectory(
           "t3-app-unsafe-",
@@ -256,13 +276,20 @@ describe("wino app", () => {
               const baseDir = NodePath.join(root, ".t3");
               const userId = yield* HostProcess.UserId;
               assert(userId !== undefined);
-              const expectedUserId =
-                unsafe === "missing owner" ? undefined : unsafe === "owner" ? userId + 1 : userId;
+
+              const expectedUserId = Match.value(unsafe).pipe(
+                Match.when("missing owner", () => undefined),
+                Match.when("owner", () => userId + 1),
+                Match.orElse(() => userId),
+              );
+
               const desktop = yield* fakeDesktop({ baseDir }).pipe(
                 Effect.provideService(HostProcess.UserId, expectedUserId),
               );
+
               const directory = desktop.directory;
               assert(directory !== null);
+
               if (unsafe === "permissions") {
                 yield* Effect.promise(() => NodeFSP.chmod(directory, 0o755));
               } else if (unsafe === "symlink") {
@@ -270,16 +297,16 @@ describe("wino app", () => {
                 yield* Effect.promise(() => NodeFSP.rename(directory, moved));
                 yield* Effect.promise(() => NodeFSP.symlink(moved, directory));
               }
+
               const result = yield* runCli(["app"]).pipe(
                 Effect.provideService(HostProcess.HomeDirectory, root),
                 Effect.provideService(HostProcess.UserId, expectedUserId),
                 Effect.result,
               );
+
               expect(desktop.received).toEqual([]);
-              expect(result).toMatchObject({
-                _tag: "Failure",
-                failure: { _tag: "DesktopAppUnreachableError" },
-              });
+              expect(result).toHaveProperty("_tag", "Failure");
+              expect(result).toHaveProperty("failure._tag", "DesktopAppUnreachableError");
             }).pipe(Effect.scoped),
           "/tmp",
         );
@@ -346,8 +373,8 @@ describe("wino app", () => {
         const flagError = yield* runCli(["app", "--base-dir", baseDir]).pipe(Effect.flip);
         const envError = yield* runCli(["app"], { T3CODE_HOME: baseDir }).pipe(Effect.flip);
 
-        expect(flagError).toMatchObject({ _tag: "DesktopAppUnreachableError" });
-        expect(envError).toMatchObject({ _tag: "DesktopAppUnreachableError" });
+        expect(flagError).toHaveProperty("_tag", "DesktopAppUnreachableError");
+        expect(envError).toHaveProperty("_tag", "DesktopAppUnreachableError");
         expect(development.received).toHaveLength(0);
       }).pipe(Effect.provideService(HostProcess.HomeDirectory, root), Effect.scoped),
     ),
@@ -359,6 +386,7 @@ describe("wino app", () => {
       withTempDirectory("t3-app-response-test-", (root) =>
         Effect.gen(function* () {
           const baseDir = NodePath.join(root, ".t3");
+
           const desktop = yield* fakeDesktop({
             baseDir,
             reply: (request) =>
@@ -372,15 +400,17 @@ describe("wino app", () => {
                   }
                 : { invalid: true },
           });
+
           const development = yield* fakeDesktop({ baseDir, stateSubdirectory: "dev" });
 
           const error = yield* runCli(["app"]).pipe(Effect.flip);
 
           expect(desktop.received).toHaveLength(1);
           expect(development.received).toHaveLength(0);
+
           if (responseKind === "failure") {
+            expect(error).toHaveProperty("_tag", "DesktopAppRequestFailedError");
             expect(error).toMatchObject({
-              _tag: "DesktopAppRequestFailedError",
               code: "project-create-failed",
               requestId: desktop.received[0]?.requestId,
               workspaceRoot: yield* HostProcess.WorkingDirectory,
@@ -392,8 +422,8 @@ describe("wino app", () => {
               },
             });
           } else {
+            expect(error).toHaveProperty("_tag", "DesktopAppUnreachableError");
             expect(error).toMatchObject({
-              _tag: "DesktopAppUnreachableError",
               cause: { message: "The desktop app response is invalid." },
             });
           }

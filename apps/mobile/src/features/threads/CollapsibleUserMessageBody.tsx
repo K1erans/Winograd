@@ -28,6 +28,7 @@ export function CollapsibleUserMessageBody(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the fold depends on the rendered height; measuring before paint avoids one unfolded frame
   useLayoutEffect(() => {
     const height = contentRef.current?.getBoundingClientRect().height;
+
     if (height !== undefined) setTallEnough(isTallEnoughToFold(height));
   }, []);
   const canCollapse = props.collapsible && tallEnough;

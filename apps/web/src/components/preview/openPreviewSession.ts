@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/contracts";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 
 import { resolveBrowserDefaults } from "~/browser/browserDefaults";
@@ -17,7 +18,7 @@ import { BrowserSettingsReadError, isBrowserSettingsReadError } from "~/browser/
 import { previewRuntimeFor } from "~/browser/previewRuntime";
 import { applyPreviewServerSnapshot, rememberPreviewUrl } from "~/previewStateStore";
 
-interface OpenPreviewSessionInput<E> {
+export interface OpenPreviewSessionInput<E> {
   openPreview: (input: {
     readonly environmentId: EnvironmentId;
     readonly input: PreviewOpenInput;
@@ -38,36 +39,49 @@ export async function openPreviewSession<E>(
   const defaults = await resolveBrowserDefaults().catch(
     (cause: unknown) => new BrowserSettingsReadError({ cause }),
   );
+
   if (isBrowserSettingsReadError(defaults)) {
     return AsyncResult.failure(Cause.fail(defaults));
   }
+
   const runtime = input.runtime ?? previewRuntimeFor(input.threadRef.environmentId);
+
+  const baseInput = {
+    threadId: input.threadRef.threadId,
+    viewport: input.viewport ?? defaults.viewport,
+    profileId: input.profileId ?? defaults.profileId,
+  };
+
+  const urlInput = input.url === undefined ? baseInput : { ...baseInput, url: input.url };
+
+  const openInput: PreviewOpenInput =
+    runtime === undefined || runtime === "desktop"
+      ? urlInput
+      : {
+          ...urlInput,
+          runtime,
+          zoomFactor: input.zoomFactor ?? defaults.zoomFactor,
+          colorScheme: input.colorScheme ?? defaults.appearance,
+        };
+
   const result = await input.openPreview({
     environmentId: input.threadRef.environmentId,
-    input: {
-      threadId: input.threadRef.threadId,
-      ...(input.url === undefined ? {} : { url: input.url }),
-      viewport: input.viewport ?? defaults.viewport,
-      profileId: input.profileId ?? defaults.profileId,
-      ...(runtime === undefined || runtime === "desktop"
-        ? {}
-        : {
-            runtime,
-            zoomFactor: input.zoomFactor ?? defaults.zoomFactor,
-            colorScheme: input.colorScheme ?? defaults.appearance,
-          }),
-    },
+    input: openInput,
   });
-  if (result._tag === "Failure") {
+
+  if (Predicate.isTagged(result, "Failure")) {
     return result;
   }
+
   const snapshot = result.value;
   applyPreviewServerSnapshot(input.threadRef, snapshot);
+
   if (input.url !== undefined) {
     rememberPreviewUrl(
       input.threadRef,
-      snapshot.navStatus._tag === "Idle" ? input.url : snapshot.navStatus.url,
+      Predicate.hasProperty(snapshot.navStatus, "url") ? snapshot.navStatus.url : input.url,
     );
   }
+
   return result;
 }

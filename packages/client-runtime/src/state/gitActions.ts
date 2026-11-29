@@ -66,6 +66,7 @@ export function buildMenuItems(
   const isBehind = gitStatus.behindCount > 0;
   const canPushWithoutUpstream = hasOriginRemote && !gitStatus.hasUpstream;
   const canCommit = !isBusy && hasChanges;
+
   const canPush =
     !isBusy &&
     hasBranch &&
@@ -73,6 +74,7 @@ export function buildMenuItems(
     !isBehind &&
     gitStatus.aheadCount > 0 &&
     (gitStatus.hasUpstream || canPushWithoutUpstream);
+
   const canCreatePr =
     !isBusy &&
     hasBranch &&
@@ -80,6 +82,7 @@ export function buildMenuItems(
     (gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) > 0 &&
     !isBehind &&
     (gitStatus.hasUpstream || canPushWithoutUpstream);
+
   const canOpenPr = !isBusy && hasOpenPr;
 
   return [
@@ -178,6 +181,7 @@ export function resolveQuickAction(
         action: "commit",
       };
     }
+
     if (hasOpenPr || isDefaultBranch) {
       return {
         label: resolve(msg("Commit & push")),
@@ -186,6 +190,7 @@ export function resolveQuickAction(
         action: "commit_push",
       };
     }
+
     return {
       label: resolve(msg("Commit, push & {shortLabel}", { shortLabel: terminology.shortLabel })),
       disabled: false,
@@ -203,6 +208,7 @@ export function resolveQuickAction(
           kind: "open_pr",
         };
       }
+
       return {
         label: resolve(msg("Push", { $context: "verb, git action" })),
         disabled: true,
@@ -218,6 +224,7 @@ export function resolveQuickAction(
         ),
       };
     }
+
     if (!isAhead) {
       if (hasOpenPr) {
         return {
@@ -226,6 +233,7 @@ export function resolveQuickAction(
           kind: "open_pr",
         };
       }
+
       return {
         label: resolve(msg("Push", { $context: "verb, git action" })),
         disabled: true,
@@ -233,6 +241,7 @@ export function resolveQuickAction(
         hint: resolve(msg("No local commits to push.")),
       };
     }
+
     if (hasOpenPr || isDefaultBranch) {
       return {
         label: resolve(msg("Push", { $context: "verb, git action" })),
@@ -241,6 +250,7 @@ export function resolveQuickAction(
         action: "push",
       };
     }
+
     return {
       label: resolve(msg("Push & create {shortLabel}", { shortLabel: terminology.shortLabel })),
       disabled: false,
@@ -275,6 +285,7 @@ export function resolveQuickAction(
         action: "push",
       };
     }
+
     return {
       label: resolve(msg("Push & create {shortLabel}", { shortLabel: terminology.shortLabel })),
       disabled: false,
@@ -318,8 +329,11 @@ export function getGitActionDisabledReason(
   resolve: MFunctionType = mFallback,
 ): string | null {
   const { item, gitStatus, isBusy, hasOriginRemote } = input;
+
   if (!item.disabled) return null;
+
   if (isBusy) return resolve(msg("Git action in progress."));
+
   if (!gitStatus) return resolve(msg("Git status is unavailable."));
 
   const hasBranch = gitStatus.refName !== null;
@@ -333,6 +347,7 @@ export function getGitActionDisabledReason(
     if (!hasChanges) {
       return resolve(msg("Worktree is clean. Make changes before committing."));
     }
+
     return resolve(msg("Commit is currently unavailable."));
   }
 
@@ -340,18 +355,23 @@ export function getGitActionDisabledReason(
     if (!hasBranch) {
       return resolve(msg("Detached HEAD: checkout a branch before pushing."));
     }
+
     if (hasChanges) {
       return resolve(msg("Commit or stash local changes before pushing."));
     }
+
     if (isBehind) {
       return resolve(msg("Branch is behind upstream. Pull/rebase before pushing."));
     }
+
     if (!gitStatus.hasUpstream && !hasOriginRemote) {
       return resolve(msg('Add an "origin" remote before pushing.'));
     }
+
     if (!isAhead) {
       return resolve(msg("No local commits to push."));
     }
+
     return resolve(msg("Push is currently unavailable."));
   }
 
@@ -360,6 +380,7 @@ export function getGitActionDisabledReason(
       msg("View {shortLabel} is currently unavailable.", { shortLabel: terminology.shortLabel }),
     );
   }
+
   if (!hasBranch) {
     return resolve(
       msg(
@@ -368,6 +389,7 @@ export function getGitActionDisabledReason(
       ),
     );
   }
+
   if (!gitStatus.hasUpstream && !hasOriginRemote) {
     return resolve(
       msg(
@@ -376,6 +398,7 @@ export function getGitActionDisabledReason(
       ),
     );
   }
+
   if ((gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) <= 0) {
     return resolve(
       msg(
@@ -384,6 +407,7 @@ export function getGitActionDisabledReason(
       ),
     );
   }
+
   if (isBehind) {
     return resolve(
       msg(
@@ -392,6 +416,7 @@ export function getGitActionDisabledReason(
       ),
     );
   }
+
   return resolve(
     msg("Create {shortLabel} is currently unavailable.", { shortLabel: terminology.shortLabel }),
   );
@@ -418,6 +443,7 @@ export function requiresDefaultBranchConfirmation(
   isDefaultBranch: boolean,
 ): boolean {
   if (!isDefaultBranch) return false;
+
   return (
     action === "push" ||
     action === "create_pr" ||
@@ -451,6 +477,7 @@ export function resolveDefaultBranchActionDialogCopy(
         continueLabel: resolve(msg("Commit & push to {branch}", { branch: branchLabel })),
       };
     }
+
     return {
       title: resolve(msg("Push to default branch?")),
       description: resolve(
@@ -481,6 +508,7 @@ export function resolveDefaultBranchActionDialogCopy(
       continueLabel: resolve(msg("Commit, push & create {shortLabel}", { shortLabel })),
     };
   }
+
   return {
     title: resolve(msg("Push & create {shortLabel} from default branch?", { shortLabel })),
     description: resolve(

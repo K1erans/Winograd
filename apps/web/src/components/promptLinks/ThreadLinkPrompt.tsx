@@ -14,6 +14,7 @@ const handledLinkKeys = new Set<string>();
 
 export function ThreadLinkPrompt({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const navigate = useNavigate();
+
   const location = useLocation({
     select: (current) => ({
       key: current.state.__TSR_key ?? current.href,
@@ -27,10 +28,13 @@ export function ThreadLinkPrompt({ threadRef }: { readonly threadRef: ScopedThre
   useEffect(() => {
     // A pending navigation shows the next location while the params still name this thread.
     if (!isThreadRoutePathname(location.pathname, threadRef)) return;
+
     if (!new URLSearchParams(location.search).has("prompt")) return;
+
     if (!handledLinkKeys.has(location.key)) {
       handledLinkKeys.add(location.key);
       const parsed = parseThreadLinkPrompt(location.search, m);
+
       if (!parsed.ok) {
         toastManager.add(
           stackedThreadToast({
@@ -43,6 +47,7 @@ export function ThreadLinkPrompt({ threadRef }: { readonly threadRef: ScopedThre
         placeLinkedPrompt(threadRef, parsed.value);
       }
     }
+
     void navigate({
       href: `${location.pathname}${withoutPromptLinkParams(location.search)}`,
       replace: true,

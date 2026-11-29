@@ -33,13 +33,16 @@ export const make = Effect.gen(function* () {
   const compactWhenDue = Effect.fn("IdleCompactionService.compactWhenDue")(
     function* (threadId: ThreadId, completedRunId: RunId) {
       let runId = completedRunId;
+
       // Loops after the wait or a retarget: the thread may have moved on.
       while (true) {
         const current = yield* settings.getSettings;
         const thread = yield* projections.getThread(threadId);
+
         const claudeInstance = Object.hasOwn(current.providerInstances, thread.providerInstanceId)
           ? current.providerInstances[thread.providerInstanceId]?.driver === "claudeAgent"
           : thread.providerInstanceId === "claudeAgent";
+
         if (
           !claudeInstance ||
           resolveIdleCompaction(current, thread.providerInstanceId) !== "beforeCacheExpires" ||
@@ -50,8 +53,10 @@ export const make = Effect.gen(function* () {
           )
         )
           return;
+
         const activeProviderThreadIds =
           thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId];
+
         const records = yield* projections.getThreadRecords(
           threadId,
           [
@@ -78,6 +83,7 @@ export const make = Effect.gen(function* () {
             contextTransferStatuses: ["pending"],
           },
         );
+
         if (
           resolveIdleCompaction(current, records.thread.providerInstanceId) !==
             "beforeCacheExpires" ||
@@ -88,24 +94,30 @@ export const make = Effect.gen(function* () {
           )
         )
           return;
+
         const latestRun = records.runs
           .filter((run) => run.status !== "cancelled" || run.startedAt !== null)
           .reduce<(typeof records.runs)[number] | undefined>(
             (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
             undefined,
           );
+
         // A late update for an earlier run replaced the latest run's timer, so take it over.
         if (latestRun?.status === "completed" && latestRun.id !== runId) {
           runId = latestRun.id;
           continue;
         }
+
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
         const window = idleCompactionWindow(records, nowMs);
+
         if (window?.runId !== runId) return;
+
         if (nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;
         }
+
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           // One compaction per completed run, even across duplicate events.
@@ -119,6 +131,7 @@ export const make = Effect.gen(function* () {
           idleCompaction: "beforeCacheExpires",
           dispatchMode: { type: "start_immediately" },
         });
+
         return;
       }
     },
@@ -139,5 +152,6 @@ export const make = Effect.gen(function* () {
       ),
     );
   });
+
   return { start };
 });

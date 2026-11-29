@@ -32,6 +32,7 @@ export function profileStartupModules(session, events, threadId) {
       args: { stage, url, ...attributes },
     });
   };
+
   const toUrl = (file) =>
     file instanceof URL
       ? file.href
@@ -40,31 +41,40 @@ export function profileStartupModules(session, events, threadId) {
           ? file
           : NodeURL.pathToFileURL(file).href
         : undefined;
+
   const inject = (source, statement, preserveDirectives) => {
     let offset = source.startsWith("#!") ? source.indexOf("\n") + 1 : 0;
+
     if (preserveDirectives) {
       for (;;) {
         const trivia = /^(?:\s+|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/.exec(
           source.slice(offset),
         )[0];
+
         offset += trivia.length;
+
         if (!/^["']/.test(source.slice(offset))) break;
+
         const directive = /^(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')\s*;/.exec(
           source.slice(offset),
         );
+
         // Leave ambiguous semicolon-free prologues untouched rather than changing strict-mode semantics.
         if (!directive) return undefined;
         offset += directive[0].length;
       }
     }
+
     return source.slice(0, offset) + statement + source.slice(offset);
   };
+
   const registry = {
     begin(url) {
       if (active) evaluating.set(url, now());
     },
     end(url) {
       const start = evaluating.get(url);
+
       if (start === undefined) return;
       record("evaluate", url, start, now(), {
         format: "esm",
@@ -75,6 +85,7 @@ export function profileStartupModules(session, events, threadId) {
     cjsBegin(filename) {
       const url = toUrl(filename),
         pending = compiling.get(url);
+
       if (!pending) return;
       pending.evaluationStart = now();
       record("prepare", url, pending.start, pending.evaluationStart, {
@@ -86,20 +97,24 @@ export function profileStartupModules(session, events, threadId) {
       if (installed) return;
       installed = true;
       const loader = Object.getPrototypeOf(job.loader);
+
       for (const method of [
         "loadAndTranslate",
         "loadAndTranslateForRequireInImportedCJS",
         "loadAndTranslateForImportInRequiredESM",
       ]) {
         const original = loader[method];
+
         if (typeof original !== "function") continue;
         loader[method] = function (url, ...args) {
           const start = now();
+
           try {
             return original.call(this, url, ...args);
           } finally {
             const moduleUrl = typeof url === "string" ? url : url.url;
             const pending = loaded.get(moduleUrl);
+
             if (pending && pending.start >= start)
               record("prepare", moduleUrl, pending.start, now(), {
                 format: pending.format,
@@ -108,17 +123,22 @@ export function profileStartupModules(session, events, threadId) {
               });
           }
         };
+
         restorers.push(() => {
           loader[method] = original;
         });
       }
+
       const prototype = Object.getPrototypeOf(Object.getPrototypeOf(job)),
         link = prototype.syncLink;
+
       prototype.syncLink = function (...args) {
         const start = now(),
           parent = currentLink,
           id = ++nextLink;
+
         currentLink = { id, url: this.url };
+
         try {
           return link.apply(this, args);
         } finally {
@@ -131,11 +151,13 @@ export function profileStartupModules(session, events, threadId) {
           currentLink = parent;
         }
       };
+
       restorers.push(() => {
         prototype.syncLink = link;
       });
     },
   };
+
   globalThis[registryKey] = registry;
   NodeModule.default[registryKey] = registry;
 
@@ -143,9 +165,11 @@ export function profileStartupModules(session, events, threadId) {
   // One pause obtains the live loader; subsequent measurements use synchronous method boundaries.
   const source = process.binding("natives")["internal/modules/esm/module_job"].split("\n");
   const classLine = source.findIndex((line) => line.includes("class ModuleJob extends"));
+
   const lineNumber = source.findIndex(
     (line, index) => index > classLine && line.includes("this.linked = this.link("),
   );
+
   const paused = ({ params }) => {
     if (!breakpoint || !params.hitBreakpoints?.includes(breakpoint)) return;
     const start = now();
@@ -166,7 +190,9 @@ export function profileStartupModules(session, events, threadId) {
     record("instrumentation-setup", "node:esm-loader", start, now());
     session.post("Debugger.resume");
   };
+
   session.on("Debugger.paused", paused);
+
   if (lineNumber >= 0)
     session.post(
       "Debugger.setBreakpointByUrl",
@@ -182,27 +208,35 @@ export function profileStartupModules(session, events, threadId) {
   const readFileSync = NodeFS.default.readFileSync;
   NodeFS.default.readFileSync = function (file, ...args) {
     const url = toUrl(file);
+
     if (!url || !/\.[cm]?[jt]sx?(?:$|\?)/.test(url)) return readFileSync.call(this, file, ...args);
     const start = now();
+
     try {
       return readFileSync.call(this, file, ...args);
     } finally {
       record("read", url, start, now());
     }
   };
+
   const compile = NodeModule.default.prototype._compile;
   NodeModule.default.prototype._compile = function (source, filename, ...args) {
     const url = toUrl(filename),
       pending = { start: now() };
+
     const format = args[0] ?? loaded.get(url)?.format;
+
     const isEsm =
       format === "module" ||
       format === "module-typescript" ||
       /(^|[;\n])\s*(?:import[\s.]|export\s)/.test(source);
+
     const annotated = isEsm
       ? undefined
       : inject(source, `module.constructor.${registryKey}?.cjsBegin(__filename);`, true);
+
     compiling.set(url, pending);
+
     try {
       return compile.call(this, annotated ?? source, filename, ...args);
     } finally {
@@ -211,6 +245,7 @@ export function profileStartupModules(session, events, threadId) {
         importedBy: this.parent?.filename ? toUrl(this.parent.filename) : undefined,
         sourceBytes: Buffer.byteLength(source),
       });
+
       if (pending.evaluationStart !== undefined)
         record("evaluate", url, pending.evaluationStart, end, {
           format: "commonjs",
@@ -219,6 +254,7 @@ export function profileStartupModules(session, events, threadId) {
       compiling.delete(url);
     }
   };
+
   NodeModule.syncBuiltinESMExports();
 
   return {
@@ -226,8 +262,10 @@ export function profileStartupModules(session, events, threadId) {
       if (!url.startsWith("file:")) return result;
       const format = result.format;
       let source = result.source;
+
       if (typeof source !== "string" && ArrayBuffer.isView(source))
         source = Buffer.from(source.buffer, source.byteOffset, source.byteLength).toString("utf8");
+
       if (typeof source === "string" && (format === "module" || format === "module-typescript")) {
         // A module-local globalThis binding would put the injected access in its temporal dead zone.
         if (!/\b(?:const|let|var|class|function|as)\s+globalThis\b/.test(source)) {
@@ -237,24 +275,31 @@ export function profileStartupModules(session, events, threadId) {
           result = { ...result, source };
         }
       }
+
       loaded.set(url, { start: now(), format });
+
       return result;
     },
     finish() {
       const end = now();
+
       for (const [url, start] of evaluating)
         record("evaluate", url, start, end, { incomplete: true });
       record("instrumentation-status", "node:esm-loader", end, end, { installed });
       active = false;
+
       if (breakpoint) session.post("Debugger.removeBreakpoint", { breakpointId: breakpoint });
       session.off("Debugger.paused", paused);
       session.post("Debugger.disable");
+
       for (const restore of restorers.reverse()) restore();
       NodeFS.default.readFileSync = readFileSync;
       NodeModule.default.prototype._compile = compile;
       NodeModule.syncBuiltinESMExports();
+
       if (previousRegistry === undefined) delete globalThis[registryKey];
       else globalThis[registryKey] = previousRegistry;
+
       if (previousModuleRegistry === undefined) delete NodeModule.default[registryKey];
       else NodeModule.default[registryKey] = previousModuleRegistry;
     },

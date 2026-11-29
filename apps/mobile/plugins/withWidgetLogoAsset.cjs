@@ -13,6 +13,7 @@ const IMAGE_SET = "T3Mark.imageset";
 const SVG_NAME = "T3Mark.svg";
 
 const CATALOG_CONTENTS = JSON.stringify({ info: { author: "expo", version: 1 } }, null, 2) + "\n";
+
 const IMAGE_SET_CONTENTS =
   JSON.stringify(
     {
@@ -38,6 +39,7 @@ function withAssetFiles(config) {
       fs.writeFileSync(path.join(catalogDir, "Contents.json"), CATALOG_CONTENTS);
       fs.writeFileSync(path.join(imageSetDir, "Contents.json"), IMAGE_SET_CONTENTS);
       fs.copyFileSync(source, path.join(imageSetDir, SVG_NAME));
+
       return cfg;
     },
   ]);
@@ -46,6 +48,7 @@ function withAssetFiles(config) {
 function withAssetWiring(config) {
   return withXcodeProject(config, (cfg) => {
     addWidgetAssetCatalog(cfg.modResults, { targetName: TARGET_NAME });
+
     return cfg;
   });
 }

@@ -15,5 +15,6 @@ export function vitePlusCommand(
       [NodeURL.fileURLToPath(import.meta.resolve("vite-plus/bin")), ...args],
     ];
   }
+
   return ["vp", [...args]];
 }

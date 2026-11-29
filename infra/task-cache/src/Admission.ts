@@ -24,10 +24,12 @@ const make = Effect.gen(function* () {
   // Never queue fibers across Worker requests: their async contexts cannot cross request boundaries.
   const stores = yield* Semaphore.make(2);
   const reads = yield* Semaphore.make(4);
+
   return Admission.of({
     // The caller owns the request span; admission adds no second span per request.
     withPermit: Effect.fnUntraced(function* (store, task) {
       const result = yield* (store ? stores : reads).withPermitsIfAvailable(1)(task);
+
       return Option.isSome(result) ? result.value : yield* new AdmissionRejected();
     }),
   });

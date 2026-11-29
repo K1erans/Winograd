@@ -20,6 +20,7 @@ describe("pull request review drafts", () => {
   it("removes only the line comments included in a submitted snapshot", () => {
     const store = usePullRequestReviewStore.getState();
     store.addComment("review-a", comment("submitted"));
+
     const submittedIds =
       usePullRequestReviewStore.getState().drafts["review-a"]?.map((entry) => entry.id) ?? [];
 
@@ -37,6 +38,7 @@ describe("pull request review drafts", () => {
       repository: "owner/repo",
       number: 7,
     };
+
     const publicKey = pullRequestReviewKey({ ...reference, host: "github.com" });
     const enterpriseKey = pullRequestReviewKey({ ...reference, host: "github.example.com" });
     const store = usePullRequestReviewStore.getState();
@@ -69,6 +71,7 @@ describe("pull request review drafts", () => {
     vi.stubGlobal("localStorage", createMemoryStorage());
     vi.useFakeTimers();
     vi.resetModules();
+
     try {
       const before = await import("./pullRequestReviewStore");
       before.usePullRequestReviewStore.getState().addComment("review-a", comment("drafted"));

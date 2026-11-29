@@ -33,6 +33,7 @@ import * as Stream from "effect/Stream";
 
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import type { ProjectConflictError } from "./ProjectService.ts";
+import { Match } from "effect";
 
 export class ProjectCloneTracker extends Context.Service<
   ProjectCloneTracker,
@@ -69,6 +70,7 @@ export interface ProjectCloneHooks {
 }
 
 const DONE_RETENTION = "30 seconds";
+
 // Git prints nothing while a transfer waits on the network, and the kernel can
 // take 15+ minutes to give up on a dead connection. Without this the banner
 // keeps showing the last transfer speed as if data were still arriving.
@@ -77,6 +79,7 @@ const STALL_AFTER = "20 seconds";
 function clampText(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
   const end = splitsSurrogatePair(text, maxLength - 1) ? maxLength - 2 : maxLength - 1;
+
   return `${text.slice(0, end)}…`;
 }
 
@@ -111,6 +114,7 @@ export const make = Effect.gen(function* () {
   const list = Ref.get(clones).pipe(
     Effect.map((current) => Array.from(current.values(), (tracked) => tracked.snapshot)),
   );
+
   const publish = list.pipe(Effect.flatMap((snapshots) => PubSub.publish(changes, snapshots)));
 
   const modify = (
@@ -119,17 +123,20 @@ export const make = Effect.gen(function* () {
   ): Effect.Effect<ProjectCloneSnapshot | null> =>
     Ref.modify(clones, (current) => {
       const existing = current.get(projectId);
+
       if (!existing) return [null, current] as const;
       const nextTracked = mutate(existing);
       const nextSnapshot = { ...nextTracked.snapshot, sequence: ++sequence };
       const next = new Map(current);
       next.set(projectId, { ...nextTracked, snapshot: nextSnapshot });
+
       return [nextSnapshot, next] as const;
     }).pipe(Effect.tap((snapshot) => (snapshot ? publish : Effect.void)));
 
   const clearRetention = (projectId: ProjectId) => {
     const fiber = retentionFibers.get(projectId);
     retentionFibers.delete(projectId);
+
     return fiber ? Fiber.interrupt(fiber).pipe(Effect.ignore) : Effect.void;
   };
 
@@ -138,6 +145,7 @@ export const make = Effect.gen(function* () {
       if (!current.has(projectId)) return current;
       const next = new Map(current);
       next.delete(projectId);
+
       return next;
     }).pipe(Effect.andThen(publish));
 
@@ -145,6 +153,7 @@ export const make = Effect.gen(function* () {
     projectId: ProjectId,
   ) {
     yield* clearRetention(projectId);
+
     const fiber = yield* remove(projectId).pipe(
       Effect.delay(DONE_RETENTION),
       Effect.ensuring(
@@ -154,6 +163,7 @@ export const make = Effect.gen(function* () {
       ),
       Effect.forkDetach,
     );
+
     retentionFibers.set(projectId, fiber);
   });
 
@@ -213,6 +223,7 @@ export const make = Effect.gen(function* () {
         error: error === null ? null : clampText(error, PROJECT_CLONE_ERROR_MAX_LENGTH),
       },
     }));
+
     if (phase === "done") yield* scheduleRemoval(projectId);
   });
 
@@ -222,6 +233,7 @@ export const make = Effect.gen(function* () {
   ) {
     const pulses = yield* Queue.sliding<void>(1);
     yield* watchForStall(projectId, pulses).pipe(Effect.forkScoped);
+
     return yield* repositories.cloneRepository(
       {
         remoteUrl: tracked.input.cloneUrl,
@@ -260,13 +272,16 @@ export const make = Effect.gen(function* () {
   const launch = Effect.fn("ProjectCloneTracker.launch")(function* (projectId: ProjectId) {
     const current = yield* Ref.get(clones);
     const tracked = current.get(projectId);
+
     if (!tracked) return;
     const fiber = yield* runClone(projectId, tracked).pipe(Effect.forkIn(cloneScope));
     yield* Ref.update(clones, (map) => {
       const existing = map.get(projectId);
+
       if (!existing) return map;
       const next = new Map(map);
       next.set(projectId, { ...existing, fiber });
+
       return next;
     });
   });
@@ -274,10 +289,12 @@ export const make = Effect.gen(function* () {
   const moveClaim = (from: ProjectId, to: ProjectId) =>
     Ref.modify(clones, (current) => {
       const claim = current.get(from);
+
       if (!claim || current.has(to)) return [false, current] as const;
       const next = new Map(current);
       next.delete(from);
       next.set(to, { ...claim, snapshot: { ...claim.snapshot, projectId: to } });
+
       return [true, next] as const;
     });
 
@@ -285,6 +302,7 @@ export const make = Effect.gen(function* () {
     function* (input, hooks) {
       const prepared = yield* repositories.prepareClone(input);
       const startedAt = yield* nowIso;
+
       const snapshot: ProjectCloneSnapshot = {
         projectId: input.projectId,
         remoteUrl: prepared.remoteUrl,
@@ -300,18 +318,22 @@ export const make = Effect.gen(function* () {
         endedAt: null,
         sequence: ++sequence,
       };
+
       const claim = yield* Ref.modify(clones, (current) => {
         const overlapping = Array.from(current.values()).filter(
           (tracked) =>
             tracked.snapshot.projectId === input.projectId ||
             tracked.input.destinationPath === prepared.destinationPath,
         );
+
         // Only a running clone owns its destination; a failed or cancelled one
         // left nothing behind, so a fresh start supersedes it.
         if (overlapping.some((tracked) => tracked.snapshot.phase === "running")) {
           return [null, current] as const;
         }
+
         const next = new Map(current);
+
         for (const stale of overlapping) next.delete(stale.snapshot.projectId);
         next.set(input.projectId, {
           snapshot,
@@ -324,20 +346,25 @@ export const make = Effect.gen(function* () {
             protocol: input.protocol ?? "auto",
           },
         });
+
         return [overlapping.map((stale) => stale.snapshot.projectId), next] as const;
       });
+
       const alreadyInProgress = new SourceControlRepositoryError({
         operation: "cloneRepository",
         provider: input.provider ?? SourceControlProviderKind.make("unknown"),
         detail: "A clone into this destination is already in progress.",
       });
+
       if (claim === null) return yield* alreadyInProgress;
       // A superseded done entry's pending removal would otherwise delete the new claim.
       yield* Effect.forEach(claim, clearRetention, { discard: true });
+
       // Finish or release the claim despite disconnects; a claim without a fiber cannot be cancelled or retried.
       const projectId = yield* Effect.uninterruptible(
         Effect.gen(function* () {
           yield* clearRetention(input.projectId);
+
           // Register before creation so racing thread.create and project.delete see the clone.
           const projectId = yield* hooks
             .createProject({
@@ -359,11 +386,14 @@ export const make = Effect.gen(function* () {
                   ),
               }),
             );
+
           yield* publish;
           yield* launch(projectId);
+
           return projectId;
         }).pipe(Effect.tapError(() => remove(input.projectId))),
       );
+
       return {
         projectId,
         cwd: prepared.destinationPath,
@@ -380,17 +410,21 @@ export const make = Effect.gen(function* () {
     function* (projectId) {
       const current = yield* Ref.get(clones);
       const tracked = current.get(projectId);
+
       if (!tracked || tracked.snapshot.phase !== "running" || !tracked.fiber) return false;
       // Finish cancellation despite disconnects to avoid dead fibers behind running snapshots.
       yield* Effect.uninterruptible(
         Effect.gen(function* () {
           yield* Fiber.interrupt(tracked.fiber!);
           const after = yield* get(projectId);
+
           if (after?.phase === "done") return;
+
           if (after?.phase === "running") yield* finish(projectId, "cancelled", null);
           yield* repositories.discardClone(tracked.input.destinationPath).pipe(Effect.ignore);
         }),
       );
+
       return true;
     },
   );
@@ -399,12 +433,14 @@ export const make = Effect.gen(function* () {
     function* (projectId) {
       const current = yield* Ref.get(clones);
       const tracked = current.get(projectId);
+
       if (
         !tracked ||
         (tracked.snapshot.phase !== "failed" && tracked.snapshot.phase !== "cancelled")
       ) {
         return false;
       }
+
       yield* repositories.discardClone(tracked.input.destinationPath);
       const startedAt = yield* nowIso;
       yield* modify(projectId, (entry) => ({
@@ -422,6 +458,7 @@ export const make = Effect.gen(function* () {
         },
       }));
       yield* launch(projectId);
+
       return true;
     },
   );
@@ -431,14 +468,18 @@ export const make = Effect.gen(function* () {
   )(function* (projectId) {
     const current = yield* Ref.get(clones);
     const tracked = current.get(projectId);
+
     if (!tracked) return;
+
     if (tracked.fiber) yield* Fiber.interrupt(tracked.fiber);
     // Git may have finished while the interrupt was landing; the project
     // is going away either way, but a complete checkout is the user's.
     const after = yield* get(projectId);
+
     if (after?.phase !== "done") {
       yield* repositories.discardClone(tracked.input.destinationPath).pipe(Effect.ignore);
     }
+
     yield* clearRetention(projectId);
     yield* remove(projectId);
   });
@@ -486,24 +527,31 @@ const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
  * client can start a thread on an empty tree, and no attachment copies are made
  * for a command that is about to be refused.
  */
+/** The part of a turn's bootstrap that names the project a new thread goes in. */
+interface CloneCommandBootstrap {
+  readonly createThread?: { readonly projectId?: ProjectId };
+}
+
 export const rejectCommandsDuringClone = Effect.fn("ProjectCloneTracker.rejectCommandsDuringClone")(
   function* (
     tracker: ProjectCloneTracker["Service"],
     command: {
       readonly type: string;
       readonly projectId?: ProjectId;
-      readonly bootstrap?: unknown;
+      readonly bootstrap?: CloneCommandBootstrap;
     },
   ): Effect.fn.Return<void, OrchestrationDispatchCommandError> {
-    const projectId =
-      command.type === "thread.create"
-        ? (command.projectId ?? null)
-        : command.type === "thread.turn.start"
-          ? bootstrapProjectId(command.bootstrap)
-          : null;
+    const projectId = Match.value(command.type).pipe(
+      Match.when("thread.create", () => command.projectId ?? null),
+      Match.when("thread.turn.start", () => command.bootstrap?.createThread?.projectId ?? null),
+      Match.orElse(() => null),
+    );
+
     if (projectId === null) return;
     const clone = yield* tracker.get(projectId);
+
     if (clone === null || clone.phase === "done") return;
+
     return yield* new OrchestrationDispatchCommandError({
       message:
         clone.phase === "running"
@@ -513,15 +561,11 @@ export const rejectCommandsDuringClone = Effect.fn("ProjectCloneTracker.rejectCo
   },
 );
 
-function bootstrapProjectId(bootstrap: unknown): ProjectId | null {
-  if (typeof bootstrap !== "object" || bootstrap === null) return null;
-  const createThread = (bootstrap as { createThread?: { projectId?: ProjectId } }).createThread;
-  return createThread?.projectId ?? null;
-}
-
 function describeCloneFailure(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
+
   if (isSourceControlRepositoryError(error)) return error.detail;
+
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
     : "The repository could not be cloned.";

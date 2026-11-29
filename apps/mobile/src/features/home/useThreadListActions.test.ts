@@ -13,74 +13,109 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({
-  connectedEnvironmentIds: [] as EnvironmentId[],
-  pendingOrder: null as object | null,
+interface RecordedRequest {
+  action: string;
+  environmentId: string;
+  input: { threadId: string; orderKey?: string; snoozedUntil?: string; reason?: string };
+}
+
+interface RecordedAlert {
+  title: string;
+  buttons?: { text: string; onPress?: () => void }[];
+}
+
+interface MockState {
+  connectedEnvironmentIds: EnvironmentId[];
+  pendingOrder: object | null;
+  dropBusy: boolean;
+  holdingRows: boolean;
+  failedAction: string | null;
+  titleOutcome: ThreadTitleRegenerationOutcome | null;
+  archivedRefreshes: string[];
+  onArchivedRefresh: (() => void) | undefined;
+  scopes: Map<string, Set<string>>;
+  shells: EnvironmentThreadShell[];
+  requests: RecordedRequest[];
+  dialogs: { onConfirm: () => void }[];
+  alerts: RecordedAlert[];
+  afterRequest: (() => void) | undefined;
+  unsettleValue: unknown;
+  heldActions: Map<string, Promise<void>>;
+}
+
+const state = vi.hoisted((): MockState => ({
+  connectedEnvironmentIds: [],
+  pendingOrder: null,
   dropBusy: false,
   holdingRows: false,
-  failedAction: null as string | null,
-  titleOutcome: null as ThreadTitleRegenerationOutcome | null,
-  archivedRefreshes: [] as string[],
-  onArchivedRefresh: undefined as (() => void) | undefined,
+  failedAction: null,
+  titleOutcome: null,
+  archivedRefreshes: [],
+  onArchivedRefresh: undefined,
   scopes: new Map<string, Set<string>>(),
-  shells: [] as EnvironmentThreadShell[],
-  requests: [] as {
-    action: string;
-    environmentId: string;
-    input: { threadId: string; orderKey?: string; snoozedUntil?: string; reason?: string };
-  }[],
-  dialogs: [] as { onConfirm: () => void }[],
-  alerts: [] as {
-    title: string;
-    buttons?: { text: string; onPress?: () => void }[];
-  }[],
-  afterRequest: undefined as (() => void) | undefined,
-  unsettleValue: undefined as unknown,
+  shells: [],
+  requests: [],
+  dialogs: [],
+  alerts: [],
+  afterRequest: undefined,
+  unsettleValue: undefined,
   heldActions: new Map<string, Promise<void>>(),
 }));
 
 vi.mock("react", () => ({
-  useCallback: (callback: unknown) => callback,
-  useRef: (current: unknown) => ({ current }),
+  useCallback: <Callback>(callback: Callback) => callback,
+  useRef: <Current>(current: Current) => ({ current }),
 }));
+
 vi.mock("../../lib/useStableCallback", () => ({
-  useStableCallback: (callback: unknown) => callback,
+  useStableCallback: <Callback>(callback: Callback) => callback,
 }));
+
 vi.mock("react-native", () => ({
   Alert: {
     alert: (title: string, _message: string, buttons?: { text: string; onPress?: () => void }[]) =>
       state.alerts.push({ title, buttons }),
   },
 }));
+
 vi.mock("expo-haptics", () => ({
   impactAsync: async () => {},
   ImpactFeedbackStyle: { Light: "light" },
 }));
+
 vi.mock("../../components/ui/Dialog", () => ({
   alert: (title: string, _message: string, buttons?: { text: string; onPress?: () => void }[]) =>
     state.alerts.push({ title, buttons }),
   confirm: (dialog: { onConfirm: () => void }) => state.dialogs.push(dialog),
 }));
+
 vi.mock("../archive/useArchivedThreadSnapshots", () => ({
   refreshArchivedThreadsForEnvironment: (environmentId: string) => {
     state.archivedRefreshes.push(environmentId);
     state.onArchivedRefresh?.();
   },
 }));
+
 vi.mock("../../state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     state.scopes.get(environmentId)?.has(scope) === true,
   readEnvironmentScopeDenied: (environmentId: string, scope: string) =>
     state.scopes.get(environmentId)?.has(scope) !== true,
 }));
+
 vi.mock("../../state/presentation", () => ({
   connectedEnvironmentIdsAtom: "connected-environments",
 }));
+
 vi.mock("../../state/server", () => ({
   environmentServerConfigsAtom: "server-configs",
 }));
+
 vi.mock("../../state/atom-registry", async () => {
   const registry = (await import("effect/reactivity")).AtomRegistry.make();
+
+  type RegistryValue = Parameters<typeof registry.set>[1];
+
   const stub = {
     set: (_atom: string, value: boolean) => {
       state.dropBusy = value;
@@ -113,29 +148,33 @@ vi.mock("../../state/atom-registry", async () => {
                     ]),
                   ),
   };
+
   // Real atoms such as composerDraftsAtom go to a real registry; strings are stubbed state.
   return {
     appAtomRegistry: {
-      get: (atom: unknown) =>
-        typeof atom === "string"
-          ? stub.get(atom)
-          : registry.get(atom as Parameters<typeof registry.get>[0]),
-      set: (atom: unknown, value: unknown) =>
-        typeof atom === "string"
-          ? stub.set(atom, value as boolean)
-          : registry.set(atom as Parameters<typeof registry.set>[0], value),
+      get: (atom: string | Parameters<typeof registry.get>[0]) =>
+        Predicate.isString(atom) ? stub.get(atom) : registry.get(atom),
+      set: (atom: string | Parameters<typeof registry.set>[0], value: RegistryValue) =>
+        Predicate.isString(atom)
+          ? // SAFETY: the only string atom this suite writes is the boolean thread-drop-busy flag.
+            stub.set(atom, value as boolean)
+          : registry.set(atom, value),
     },
   };
 });
+
 vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: (command: unknown) => command,
+  useAtomCommand: <Command>(command: Command) => command,
 }));
+
 vi.mock("../../state/use-thread-outbox", () => ({ queuedThreadKeysAtom: "queued-thread-keys" }));
+
 vi.mock("../../state/thread-order", () => ({
   threadDropBusyAtom: "thread-drop-busy",
   getPendingThreadOrder: () => state.pendingOrder,
   beginPendingThreadOrder: () => {
     state.pendingOrder = {};
+
     return {
       isPending: () => state.pendingOrder !== null,
       complete: () => {
@@ -147,6 +186,7 @@ vi.mock("../../state/thread-order", () => ({
     };
   },
 }));
+
 vi.mock("../../state/threads", () => ({
   environmentThreadShells: { threadShellsAtom: "thread-shells" },
   steadyNavigationThreadShellsAtom: "thread-shells",
@@ -176,18 +216,21 @@ vi.mock("../../state/threads", () => ({
         }) => {
           state.requests.push({ action, ...request });
           await state.heldActions.get(action);
+
           if (!state.scopes.get(request.environmentId)?.has(AuthOrchestrationOperateScope)) {
             return AsyncResult.failure(Cause.fail(new Error("Thread operation denied")));
           }
+
           if (action === state.failedAction)
             return AsyncResult.failure(Cause.fail(new Error("Server rejected action")));
           state.afterRequest?.();
+
           return AsyncResult.success(
-            action === "regenerateTitle"
-              ? state.titleOutcome
-              : action === "unsettle"
-                ? state.unsettleValue
-                : undefined,
+            Match.value(action).pipe(
+              Match.when("regenerateTitle", () => state.titleOutcome),
+              Match.when("unsettle", () => state.unsettleValue),
+              Match.orElse(() => undefined),
+            ),
           );
         },
       ]),
@@ -199,6 +242,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
 import { dismissThreadUndoNotice, readThreadUndoNotice } from "./thread-undo-notice";
 import { useThreadListActions } from "./useThreadListActions";
+import { Predicate, Match } from "effect";
 
 const primaryEnvironmentId = EnvironmentId.make("primary");
 const otherEnvironmentId = EnvironmentId.make("other");
@@ -380,6 +424,7 @@ describe("thread reorder connection availability", () => {
     ];
     state.scopes.get(otherEnvironmentId)?.add(AuthOrchestrationOperateScope);
     state.connectedEnvironmentIds = [primaryEnvironmentId];
+
     return moved;
   };
 
@@ -416,6 +461,7 @@ describe("thread reorder connection availability", () => {
         pinOrderKey: section === "pinned" ? "m" : null,
         activeOrderKey: section === "active" ? "m" : null,
       });
+
       state.shells = [
         moved,
         makeThread({
@@ -511,6 +557,7 @@ describe("thread action undo", () => {
       actions.unsettleThread(thread),
       actions.settleThread(thread),
     ];
+
     settleResponse.resolve();
 
     expect(await Promise.all(pending)).toEqual([true, true, true]);
@@ -523,6 +570,7 @@ describe("thread action undo", () => {
       pinOrderKey: "m",
       snoozedUntil: "2099-01-01T09:00:00.000Z",
     });
+
     expect(await useThreadListActions().settleThread(thread)).toBe(true);
     const undo = readThreadUndoNotice()!.undo;
     expect(readThreadUndoNotice()?.action).toBe("Settled");
@@ -563,6 +611,7 @@ describe("thread action undo", () => {
         pinOrderKey: "m",
         snoozedUntil,
       });
+
       await useThreadListActions().unpinThread(thread);
       expect(readThreadUndoNotice()?.action).toBe("Unpinned");
       await readThreadUndoNotice()!.undo();
@@ -575,6 +624,7 @@ describe("thread action undo", () => {
         action: "pin",
         input: { threadId: thread.id, orderKey: "m" },
       });
+
       if (restoresSnooze) {
         expect(state.requests[2]).toMatchObject({
           action: "snooze",
@@ -589,11 +639,13 @@ describe("thread action undo", () => {
     "%s plans its undo from the live row when the list holds an older one",
     async (handler) => {
       const held = makeThread({ pinnedAt: "2026-09-02T00:00:00.000Z", pinOrderKey: "m" });
+
       const live = makeThread({
         pinnedAt: "2026-09-02T00:00:00.000Z",
         pinOrderKey: "t",
         snoozedUntil: "2099-01-01T09:00:00.000Z",
       });
+
       state.shells = [live];
       await useThreadListActions()[handler](held);
       await readThreadUndoNotice()!.undo();
@@ -610,6 +662,7 @@ describe("thread action undo", () => {
       pinnedAt: "2026-09-02T00:00:00.000Z",
       snoozedUntil: "2099-01-01T09:00:00.000Z",
     });
+
     await useThreadListActions().unpinThread(thread);
     state.failedAction = "pin";
     await readThreadUndoNotice()!.undo();
@@ -638,6 +691,7 @@ describe("thread action undo", () => {
       pinnedAt: "2026-09-02T00:00:00.000Z",
       snoozedUntil: "2099-01-01T09:00:00.000Z",
     });
+
     await useThreadListActions().settleThread(thread);
     state.failedAction = "unsettle";
     await readThreadUndoNotice()!.undo();
@@ -689,6 +743,7 @@ describe("thread archive guard", () => {
         updatedAt: "2026-09-02T00:00:00.000Z",
       },
     });
+
     expect(await useThreadListActions().archiveThread(thread)).toBe(false);
     expect(state.requests).toEqual([]);
     expect(state.archivedRefreshes).toEqual([]);

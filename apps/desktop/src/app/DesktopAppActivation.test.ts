@@ -17,6 +17,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import { afterEach, describe, expect } from "vite-plus/test";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -25,6 +26,7 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import { startDesktopAppControlServer } from "./DesktopAppActivation.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import { partialFake } from "../testing/partialFake.ts";
 
 const openServers: Array<{ close: () => Promise<void> }> = [];
 
@@ -48,7 +50,10 @@ function request(requestId: string, platform: NodeJS.Platform): DesktopAppActiva
     requestId,
     type: "open-workspace",
     workspaceRoot: NodePath.join(NodeOS.tmpdir(), "project"),
-    platform: platform === "win32" ? "win32" : platform === "darwin" ? "darwin" : "linux",
+    platform: Match.value(platform).pipe(
+      Match.whenOr("win32", "darwin", (supported) => supported),
+      Match.orElse(() => "linux" as const),
+    ),
   };
 }
 
@@ -67,6 +72,7 @@ function startOkServer(target: ReturnType<typeof makeTarget>, userId: number | u
     onReclaimError: () => undefined,
   }).then((server) => {
     openServers.push(server);
+
     return server;
   });
 }
@@ -81,8 +87,10 @@ function exchange(address: string, payload: DesktopAppActivationRequest) {
     socket.on("data", (chunk) => {
       buffer += chunk;
       const newline = buffer.indexOf("\n");
+
       if (newline === -1) return;
       socket.destroy();
+      // SAFETY: the code under test only touches the DesktopAppActivationResponse members this fake provides.
       resolve(JSON.parse(buffer.slice(0, newline)) as DesktopAppActivationResponse);
     });
   });
@@ -97,9 +105,11 @@ describe("desktop app control server", () => {
         const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-app-cancel-test-"));
         const target = makeTarget(NodePath.join(root, "userdata"), platform, userId);
         let resolveCanceled: (requestId: string) => void = () => undefined;
+
         const canceled = new Promise<string>((resolve) => {
           resolveCanceled = resolve;
         });
+
         const server = await startDesktopAppControlServer({
           ...target,
           userId,
@@ -107,6 +117,7 @@ describe("desktop app control server", () => {
           cancel: resolveCanceled,
           onReclaimError: () => undefined,
         });
+
         openServers.push(server);
         const socket = NodeNet.createConnection(target.address);
         await new Promise<void>((resolve, reject) => {
@@ -131,6 +142,7 @@ describe("desktop app control server", () => {
     Effect.gen(function* () {
       const platform = yield* HostProcess.Platform;
       const userId = yield* HostProcess.UserId;
+
       if (platform === "win32") return;
       yield* Effect.promise(async () => {
         const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-app-takeover-test-"));
@@ -152,6 +164,7 @@ describe("desktop app control server", () => {
     Effect.gen(function* () {
       const platform = yield* HostProcess.Platform;
       const userId = yield* HostProcess.UserId;
+
       if (platform === "win32") return;
       yield* Effect.promise(async () => {
         const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-app-reclaim-test-"));
@@ -176,17 +189,21 @@ describe("desktop app control server", () => {
     Effect.gen(function* () {
       const platform = yield* HostProcess.Platform;
       const userId = yield* HostProcess.UserId;
+
       const root = yield* Effect.acquireRelease(
         Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-app-crash-test-"))),
         (dir) => Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true })),
       );
+
       const stateDir = NodePath.join(root, "userdata");
       const target = makeTarget(stateDir, platform, userId);
 
       let resolveDispatched: () => void = () => undefined;
+
       const dispatched = new Promise<void>((resolve) => {
         resolveDispatched = resolve;
       });
+
       const webContents = Object.assign(new NodeEvents.EventEmitter(), {
         isDestroyed: () => false,
         send: (channel: string) => {
@@ -196,20 +213,34 @@ describe("desktop app control server", () => {
 
       const layer = DesktopAppActivation.layer.pipe(
         Layer.provide(
-          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
-            stateDir,
-            platform,
-          } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+          Layer.succeed(
+            DesktopEnvironment.DesktopEnvironment,
+            partialFake<DesktopEnvironment.DesktopEnvironment["Service"]>({
+              stateDir,
+              platform,
+            }),
+          ),
         ),
         Layer.provide(
-          Layer.succeed(DesktopWindow.DesktopWindow, {
-            activate: Effect.void,
-          } as unknown as DesktopWindow.DesktopWindow["Service"]),
+          Layer.succeed(
+            DesktopWindow.DesktopWindow,
+            partialFake<DesktopWindow.DesktopWindow["Service"]>({
+              activate: Effect.void,
+            }),
+          ),
         ),
         Layer.provide(
-          Layer.succeed(ElectronWindow.ElectronWindow, {
-            main: Effect.succeedSome({ webContents } as unknown as Electron.BrowserWindow),
-          } as unknown as ElectronWindow.ElectronWindow["Service"]),
+          Layer.succeed(
+            ElectronWindow.ElectronWindow,
+            partialFake<ElectronWindow.ElectronWindow["Service"]>({
+              main: Effect.succeedSome(
+                partialFake<Electron.BrowserWindow>({
+                  // SAFETY: an EventEmitter with isDestroyed and send covers what activation uses.
+                  webContents: webContents as Electron.WebContents,
+                }),
+              ),
+            }),
+          ),
         ),
         Layer.provide(NodeServices.layer),
       );

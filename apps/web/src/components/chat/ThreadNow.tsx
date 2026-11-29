@@ -60,6 +60,7 @@ function ThreadNowLine({
 
 function ThreadSyncLine({ phase }: { readonly phase: ThreadSyncPhase }) {
   const m = useMessages();
+
   return (
     <div
       className={lineClassName}

@@ -36,6 +36,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
     import("../../test/fakeEnvironment"),
     import("effect/Layer"),
   ]);
+
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
@@ -53,7 +54,9 @@ function coldClaudeThread(threadId = "thread-claude") {
     instanceId: CLAUDE,
     model: "claude-opus-4-6",
   });
+
   const at = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
+
   const providerThread: OrchestrationV2ProviderThread = {
     id: ProviderThreadId.make("provider-thread-claude"),
     driver: CLAUDE_DRIVER,
@@ -75,27 +78,34 @@ function coldClaudeThread(threadId = "thread-claude") {
     createdAt: at,
     updatedAt: at,
   };
+
   return { ...thread, providerThreads: [providerThread] };
 }
 
 it("sends a Codex follow-up on a cold Claude thread without compacting first", async () => {
   const thread = coldClaudeThread();
+
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
     providers: [CLAUDE_PROVIDER, CODEX_PROVIDER],
   });
+
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
+
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
+
   await router.load();
+
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
     router: false,
   });
+
   await expect.element(page.getByText(`Answer 2 for ${thread.id}.`)).toBeVisible();
   const compactAndSend = page.getByRole("button", { name: "Compact and send" });
   await expect.element(compactAndSend).toBeVisible();
@@ -120,6 +130,7 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
         ? [{ text: command.text, instanceId: command.modelSelection?.instanceId }]
         : [],
     );
+
   const sent = { text: "keep going", instanceId: CODEX_PROVIDER.instanceId };
   await vi.waitFor(() => expect(messages()).toContainEqual(sent));
   expect(messages()).toEqual([sent]);
@@ -129,9 +140,11 @@ it("drops the compact offer on a cold Claude thread while /clear is armed", asyn
   // At phone width, dismissing the fresh-session notice collapses the composer and hides the chip.
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1280, 800);
+
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
   };
+
   // The first test's model pick stays on thread-claude's draft, so this one uses its own thread.
   const thread = coldClaudeThread("thread-claude-cleared");
   using _environment = installFakeEnvironment([thread], { providers: [CLAUDE_PROVIDER] });
@@ -139,14 +152,18 @@ it("drops the compact offer on a cold Claude thread while /clear is armed", asyn
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
+
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
+
   await router.load();
+
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
     router: false,
   });
+
   await expect.element(page.getByText(`Answer 2 for ${thread.id}.`)).toBeVisible();
   const chip = page.getByRole("button", { name: "Compact 250k tokens of history before sending" });
   const compactAndSend = page.getByRole("button", { name: "Compact and send" });
@@ -172,14 +189,17 @@ it("/compact stays in the slash menu while a turn runs, since a typed command qu
     instanceId: CLAUDE,
     model: "claude-opus-4-6",
   });
+
   using _environment = installFakeEnvironment([history], { providers: [CLAUDE_PROVIDER] });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
+
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${history.id}`] }),
   );
+
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
   await expect.element(page.getByText(`Answer 1 for ${history.id}.`)).toBeVisible();

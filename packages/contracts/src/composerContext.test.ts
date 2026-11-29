@@ -13,7 +13,7 @@ const decodeContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
 
 const base = { version: 1, contextId: "ctx_1" } as const;
 
-const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<string, unknown>> = {
+const knownRecords = {
   image: {
     ...base,
     kind: "image",
@@ -139,7 +139,7 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
       { threadId: "thread-3", title: "review pr 413", environmentId: "environment-2" },
     ],
   },
-};
+} satisfies Record<(typeof COMPOSER_CONTEXT_KINDS)[number], typeof ComposerContextRecord.Encoded>;
 
 describe("ComposerContextRecord", () => {
   it("keeps unknown kinds with their payload", () => {
@@ -149,6 +149,7 @@ describe("ComposerContextRecord", () => {
       label: "Future",
       payload: { anything: [1, 2, 3] },
     });
+
     expect(Option.getOrThrow(decoded)).toEqual({
       version: 1,
       contextId: "ctx_1",
@@ -180,6 +181,7 @@ describe("ComposerContextRecord", () => {
 
   it("preserves leading and trailing whitespace in review comment and mention paths", () => {
     const encodeContext = Schema.encodeUnknownSync(Schema.toCodecJson(OrchestrationMessageContext));
+
     const records = [
       {
         ...knownRecords["review-comment"],
@@ -213,6 +215,7 @@ describe("OrchestrationMessageContext", () => {
         value: "y".repeat(8_000),
       })),
     };
+
     expect(Option.isSome(decodeRecord(record))).toBe(true);
     expect(() => decodeContext({ version: 1, records: [record] })).not.toThrow();
     expect(() =>
@@ -246,6 +249,7 @@ describe("OrchestrationMessageContext", () => {
         { ...base, contextId: "ctx_4", kind: "future-kind", label: "y", payload: { n: 1n } },
       ],
     });
+
     expect(decodeContext(wire).records.map((record) => record.contextId)).toEqual(["ctx_1"]);
   });
 
@@ -264,6 +268,7 @@ describe("OrchestrationMessageContext", () => {
         { ...knownRecords.terminal, contextId: "ctx_2" },
       ],
     });
+
     expect(context.records.map((record) => record.kind)).toEqual(["skill", "terminal"]);
   });
 

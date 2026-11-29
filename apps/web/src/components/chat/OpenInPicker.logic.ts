@@ -10,12 +10,14 @@ export function shouldShowOpenInPicker(input: {
   readonly remoteOpenMode: RemoteOpenMode;
 }): boolean {
   if (!input.activeProjectName) return false;
+
   if (
     input.activeThreadEnvironmentId === input.primaryEnvironmentId ||
     input.activeThreadEnvironmentId === input.hostEnvironmentId
   ) {
     return true;
   }
+
   return input.remoteOpenMode !== "local-exec";
 }
 
@@ -31,5 +33,6 @@ export function fileManagerActionForPath(input: {
   readonly canReveal: boolean;
 }): FileManagerAction {
   if (input.isFolder) return "open";
+
   return input.isSettled && input.canReveal ? "reveal" : "unavailable";
 }

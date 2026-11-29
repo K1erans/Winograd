@@ -1,5 +1,5 @@
 import {
-  type AuthMcpApprovalDecision,
+  AuthMcpApprovalDecision,
   type AuthMcpApprovalDetails,
   type AuthMcpClientAccess,
   isRuntimeModeAbove,
@@ -17,6 +17,7 @@ export function resolveMcpAccess(
   hasCode: boolean,
 ): AuthMcpClientAccess {
   const access = requested ?? (hasCode ? "auto" : "read-only");
+
   return access !== "read-only" &&
     ceiling !== undefined &&
     isRuntimeModeAbove(access, ceiling.maxRuntimeMode)
@@ -34,16 +35,18 @@ export function resolveApprovalDecision(input: {
   readonly details: AuthMcpApprovalDetails;
 }): Exclude<AuthMcpApprovalDecision, { readonly _tag: "deny" }> | null {
   const code = input.code.trim();
+
   if (code.length > 0) {
-    return {
-      _tag: "pairing-code",
+    return AuthMcpApprovalDecision.members[1].make({
       access: parseMcpApprovalCode(code)?.access ?? input.access,
       code,
-    };
+    });
   }
+
   const { csrfToken, oneClickAccess } = input.details;
+
   return csrfToken !== undefined && (oneClickAccess ?? []).includes(input.access)
-    ? { _tag: "browser-session", access: input.access, csrfToken }
+    ? AuthMcpApprovalDecision.members[2].make({ access: input.access, csrfToken })
     : null;
 }
 
@@ -53,11 +56,13 @@ export function resolveApprovalDecision(input: {
  */
 export function agentRedirectUrl(url: string): string | null {
   let parsed: URL;
+
   try {
     parsed = new URL(url);
   } catch {
     return null;
   }
+
   return parsed.protocol === "https:" ||
     (parsed.protocol === "http:" && isLoopbackHost(parsed.hostname))
     ? parsed.toString()

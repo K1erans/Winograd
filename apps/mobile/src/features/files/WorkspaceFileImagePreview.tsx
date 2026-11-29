@@ -80,6 +80,7 @@ export function WorkspaceFileImagePreview(props: {
   readonly actionsSource?: MediaActionsSource;
 }) {
   const gt = useGT();
+
   if (props.uri === null) {
     return <FilePreviewLoading message={gt("Preparing image preview...")} background="card" />;
   }

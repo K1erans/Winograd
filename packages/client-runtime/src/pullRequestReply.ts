@@ -12,9 +12,12 @@ export function isStalePullRequestReply(
   reply: ObservedPullRequest,
 ): boolean {
   if (shown.state === "merged" && reply.state !== "merged") return true;
+
   if (shown.updatedAt !== undefined && reply.updatedAt !== undefined) {
     const updated = Date.parse(reply.updatedAt) - Date.parse(shown.updatedAt);
+
     if (Number.isFinite(updated) && updated !== 0) return updated < 0;
   }
+
   return (reply.observedAt ?? -Infinity) < (shown.observedAt ?? -Infinity);
 }

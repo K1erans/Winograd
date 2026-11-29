@@ -11,6 +11,7 @@ import { FULL_TEXT_MAX_BYTES, RENDERED_MAX_LINES } from "./largeTextProtocol";
 
 // A slow download swaps in what has arrived this often, so the reader is not left at 1 MB.
 const SWAP_INTERVAL = "1 second";
+
 // Switching back to a recently closed file reuses its text instead of downloading it again.
 const RECENT_FILE_TTL_MS = 60_000;
 
@@ -21,9 +22,11 @@ interface Downloaded {
 
 function countNewlines(text: string): number {
   let lines = 0;
+
   for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
     lines += 1;
   }
+
   return lines;
 }
 
@@ -64,13 +67,18 @@ export type FullFileText =
 /** A file past the 1 MB read: the preview at once, then the full file as it downloads. */
 export function useFullFileText(src: string, preview: string): FullFileText {
   const result = useAtomValue(fullFileTextAtom(src));
+
   if (AsyncResult.isFailure(result)) return "failed";
+
   if (!AsyncResult.isSuccess(result)) return { text: preview, done: false };
+
   if (tooLarge(result.value)) return "too-large";
+
   if (!result.waiting) return { text: result.value.text, done: true };
   // Whole lines only, so the last row does not flicker as it fills in; the first swap can still
   // hold less than the preview already shows.
   const text = result.value.text.slice(0, result.value.text.lastIndexOf("\n") + 1);
+
   return { text: text.length >= preview.length ? text : preview, done: false };
 }
 
@@ -78,6 +86,7 @@ export function useFullFileText(src: string, preview: string): FullFileText {
 const fullFileMarkdownAtom = Atom.family((src: string) =>
   Atom.make((get) => {
     const result = get(fullFileTextAtom(src));
+
     return AsyncResult.isSuccess(result) && !result.waiting && !tooLarge(result.value)
       ? splitMarkdown(result.value.text)
       : null;

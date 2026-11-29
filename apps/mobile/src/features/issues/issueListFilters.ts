@@ -21,6 +21,7 @@ export function unofferedIssueFilters(
   },
 ): IssueListFilters {
   const login = filters.assignee?.login;
+
   return {
     labels: filters.labels.filter((name) => !offered.labels.some((label) => label.name === name)),
     assignee: offered.assignees.some((actor) => actor.login === login) ? null : filters.assignee,

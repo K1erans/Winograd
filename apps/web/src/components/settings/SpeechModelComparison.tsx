@@ -41,6 +41,7 @@ export function orderSpeechLanguages(
 ) {
   const order = [...new Set([...preferred, ...commonLanguages])];
   const rank = new Map(order.map((code, index) => [code, index]));
+
   return languages.toSorted(
     (left, right) =>
       (rank.get(left) ?? order.length) - (rank.get(right) ?? order.length) ||
@@ -63,6 +64,7 @@ export function ModelBenchmarks({
   const locale = useLocale();
   const data = model.benchmark;
   const seconds = tier === undefined ? undefined : data?.secondsPer30s[tier];
+
   const visible = !data
     ? []
     : languages.length
@@ -70,10 +72,12 @@ export function ModelBenchmarks({
       : [model.languages.find((code) => data.accuracy[code]) ?? model.languages[0]].filter(
           (code): code is string => code !== undefined,
         );
+
   return (
     <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
       {visible.map((code) => {
         const score = data?.accuracy[code];
+
         return (
           <span key={code}>
             {score ? (

@@ -18,6 +18,7 @@ describe("nativePullRequestMarkdown", () => {
   it("leaves code, links, images, escapes and definitions alone", () => {
     const text =
       "`#123 @person abc1234`\n\n```\n#123\n```\n\n[#123](https://example.com) ![#123](image.png) https://example.com/#123 user@example.com \\#123 1234567\n\n[ref]: https://example.com/#123";
+
     expect(nativePullRequestMarkdown(text, github, false).markdown).toBe(text);
   });
 
@@ -33,12 +34,14 @@ describe("nativePullRequestMarkdown", () => {
       provider: "forgejo",
       url: "https://codeberg.org/acme/web/pulls/7",
     });
+
     expect(nativePullRequestMarkdown("Closes #123", forgejo, false).markdown).toBe("Closes #123");
   });
 
   it("expands GitHub emoji aliases in prose and link labels, mapping offsets back", () => {
     const text =
       "- [ ] Ship :tada: #1 `:tada:`\n- [ ] [:+1: docs](https://x.dev/:tada:) https://x.dev/:tada: :asterisk:";
+
     const native = nativePullRequestMarkdown(text, github, true);
     expect(native.markdown).toBe(
       "- [ ] Ship 🎉 [#1](https://github.com/team/repo/issues/1) `:tada:`\n- [ ] [👍 docs](https://x.dev/:tada:) https://x.dev/:tada: \\*️⃣",

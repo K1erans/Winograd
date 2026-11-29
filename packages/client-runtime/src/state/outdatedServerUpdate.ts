@@ -58,19 +58,23 @@ export function createOutdatedServerUpdateCommand<E>(
       const targetVersion = target.input.targetVersion;
       const fromVersion = target.fromVersion ?? targetVersion;
       let currentStage: ServerUpdateStage = "downloading";
+
       const setStage = (stage: ServerUpdateStage) =>
         Effect.sync(() => {
           currentStage = stage;
           atomRegistry.set(stateAtom, { status: "running", stage, fromVersion, targetVersion });
         });
+
       return setStage(currentStage).pipe(
         Effect.andThen(updateOutdatedHost(target.environmentId, target.input, setStage)),
         Effect.onExit((exit) =>
           Effect.sync(() => {
             if (Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)) {
               atomRegistry.set(stateAtom, { status: "idle" });
+
               return;
             }
+
             atomRegistry.set(stateAtom, {
               status: "failed",
               stage: currentStage,

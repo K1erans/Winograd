@@ -32,42 +32,69 @@ export function useOpenIssueLink(
   const allProjects = useProjects();
   const serverConfigs = useServerConfigs();
   const navigate = useNavigate();
+
   return (event, targetUrl, targetEnvironmentId, trackers) => {
     if (event.metaKey || event.ctrlKey) return false;
     const resolvedPanelRef = panelRef ?? threadRef;
     // A list page's panel ref is a placeholder, not an environment; the link names its own.
     const environmentId = threadRef?.environmentId ?? targetEnvironmentId;
+
     if (resolvedPanelRef === undefined || environmentId === undefined) return false;
+
     if (serverConfigs.get(environmentId)?.environment.capabilities.issues !== true) return false;
+
     const target = resolveIssueLinkTarget({
       url: targetUrl,
       projects: allProjects.filter((project) => project.environmentId === environmentId),
       trackers,
     });
+
     if (target === null) return false;
     event.preventDefault();
     event.stopPropagation();
-    const surface = {
-      projectId: target.ref.projectId,
-      tracker: target.ref.tracker,
-      ...(target.ref.host === undefined ? {} : { host: target.ref.host }),
-      scope: target.ref.scope,
-      key: target.ref.key,
-      url: targetUrl,
-    };
+
+    const surface =
+      target.ref.host === undefined
+        ? {
+            projectId: target.ref.projectId,
+            tracker: target.ref.tracker,
+            scope: target.ref.scope,
+            key: target.ref.key,
+            url: targetUrl,
+          }
+        : {
+            projectId: target.ref.projectId,
+            tracker: target.ref.tracker,
+            host: target.ref.host,
+            scope: target.ref.scope,
+            key: target.ref.key,
+            url: targetUrl,
+          };
+
     // A list page's panel is the Issues page's: the pull request list's own panel shows pull
     // requests only. Opening the tab here, not only through the URL, also brings back one that
     // is already open.
     if (resolvedPanelRef === PULL_REQUESTS_PANEL_REF || resolvedPanelRef === ISSUES_PANEL_REF) {
       useRightPanelStore.getState().openIssue(ISSUES_PANEL_REF, { ...surface, environmentId });
-      const selection = {
-        selectedEnvironmentId: environmentId,
-        selectedProjectId: target.ref.projectId,
-        ...(target.ref.host === undefined ? {} : { selectedHost: target.ref.host }),
-        tracker: target.ref.tracker,
-        scope: target.ref.scope,
-        key: target.ref.key,
-      };
+
+      const selection =
+        target.ref.host === undefined
+          ? {
+              selectedEnvironmentId: environmentId,
+              selectedProjectId: target.ref.projectId,
+              tracker: target.ref.tracker,
+              scope: target.ref.scope,
+              key: target.ref.key,
+            }
+          : {
+              selectedEnvironmentId: environmentId,
+              selectedProjectId: target.ref.projectId,
+              selectedHost: target.ref.host,
+              tracker: target.ref.tracker,
+              scope: target.ref.scope,
+              key: target.ref.key,
+            };
+
       // Already on the Issues page, the list keeps the filters it is showing.
       if (window.location.pathname === "/issues") {
         void navigate({
@@ -78,12 +105,19 @@ export function useOpenIssueLink(
       } else {
         void navigate({ to: "/issues", search: { ...readIssueListPreferences(), ...selection } });
       }
+
       return true;
     }
-    useRightPanelStore.getState().openIssue(resolvedPanelRef, {
-      ...(resolvedPanelRef.environmentId === environmentId ? {} : { environmentId }),
-      ...surface,
-    });
+
+    useRightPanelStore
+      .getState()
+      .openIssue(
+        resolvedPanelRef,
+        resolvedPanelRef.environmentId === environmentId
+          ? { ...surface }
+          : { environmentId, ...surface },
+      );
+
     return true;
   };
 }

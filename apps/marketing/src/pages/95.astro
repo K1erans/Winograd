@@ -43,6 +43,7 @@ const agents = [
     artwork: "Blue and violet software box with a floating chrome triangle and metallic spheres.",
   },
 ];
+
 const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").split("");
 ---
 
@@ -234,6 +235,7 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
         const maximized = document.body.classList.toggle("maximized");
         maximizeButton.setAttribute("aria-pressed", String(maximized));
         maximizeButton.setAttribute("aria-label", maximized ? "Restore window size" : "Maximize window");
+
         if (!maximized) moveWindow(windowX, windowY);
       }
 
@@ -242,6 +244,7 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
 
         titleBar.addEventListener("pointerdown", (event) => {
           if (!event.isPrimary || event.button !== 0 || document.body.classList.contains("maximized")) return;
+
           if (event.target instanceof Element && event.target.closest("button")) return;
           drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, x: windowX, y: windowY };
           titleBar.focus({ preventScroll: true });
@@ -252,10 +255,12 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
           if (!drag || event.pointerId !== drag.pointerId) return;
           moveWindow(drag.x + event.clientX - drag.startX, drag.y + event.clientY - drag.startY);
         });
+
         const stopDrag = () => {
           drag = undefined;
           titleBar.classList.remove("dragging");
         };
+
         titleBar.addEventListener("pointerup", stopDrag);
         titleBar.addEventListener("pointercancel", stopDrag);
         titleBar.addEventListener("lostpointercapture", stopDrag);
@@ -266,6 +271,7 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
         titleBar.addEventListener("keydown", (event) => {
           if (event.target !== titleBar || event.altKey || event.ctrlKey || event.metaKey) return;
           const step = event.shiftKey ? 1 : 10;
+
           switch (event.key) {
             case "ArrowLeft": moveWindow(windowX - step, windowY); break;
             case "ArrowRight": moveWindow(windowX + step, windowY); break;
@@ -273,6 +279,7 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
             case "ArrowDown": moveWindow(windowX, windowY + step); break;
             default: return;
           }
+
           event.preventDefault();
         });
       }
@@ -293,6 +300,7 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
           if (!salesWindow || !minimizedMessage) return;
           salesWindow.hidden = false;
           minimizedMessage.hidden = true;
+
           if (startMenu) startMenu.open = false;
           moveWindow(windowX, windowY);
           minimizeButton?.focus({ preventScroll: true });
@@ -306,6 +314,7 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
         close: { title: "Close the future?", message: "You are about to return to a world with too many terminal windows. Are you sure? Our sales department would prefer that you download Winograd." },
         help: { title: "Windows Help", message: "It looks like you're trying to ship software. Have you tried putting all your coding agents in one app? Click Get Winograd. No paperclip will follow you home." },
       };
+
       const dialog = document.querySelector<HTMLDialogElement>("#sales-dialog");
       const dialogTitle = document.querySelector<HTMLElement>("#dialog-title");
       const dialogMessage = document.querySelector<HTMLElement>("#dialog-message");
@@ -313,13 +322,16 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
       document.querySelectorAll<HTMLButtonElement>("[data-dialog]").forEach((button) => {
         button.addEventListener("click", () => {
           const kind = button.dataset.dialog;
+
           if (!dialog || !dialogTitle || !dialogMessage) return;
+
           if (kind !== "recycle" && kind !== "close" && kind !== "help") return;
           dialogTitle.textContent = messages[kind].title;
           dialogMessage.textContent = messages[kind].message;
           dialog.showModal();
         });
       });
+
       document.querySelectorAll<HTMLButtonElement>("[data-dismiss]").forEach((button) => {
         button.addEventListener("click", () => dialog?.close());
       });
@@ -330,6 +342,7 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
           startMenu.querySelector("summary")?.focus();
         }
       });
+
       document.addEventListener("click", (event) => {
         if (startMenu?.open && event.target instanceof Node && !startMenu.contains(event.target)) {
           startMenu.open = false;
@@ -339,8 +352,10 @@ const userDigits = MARKETING_STATS.users.replaceAll(",", "").padStart(7, "0").sp
       const copyButton = document.querySelector<HTMLButtonElement>("#copy-command");
       const command = document.querySelector<HTMLInputElement>("#run-command");
       const feedback = document.querySelector<HTMLElement>("#command-feedback");
+
       copyButton?.addEventListener("click", async () => {
         if (!command || !feedback) return;
+
         try {
           await navigator.clipboard.writeText(command.value);
           feedback.textContent = "Copied! Paste it in your terminal. Welcome to the future.";

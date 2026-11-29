@@ -12,6 +12,7 @@ import type {
   EnvironmentId,
   SettingsSecretValue,
   SourceControlProviderDiscoveryItem,
+  SourceControlHostSettings,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -34,14 +35,17 @@ import { SourceControlIcon } from "../../projects/SourceControlIcon";
 import type { SettingsTarget } from "../settings-environment-filter";
 import { SettingsProviderRow } from "./SettingsProviderRow";
 import { SettingsSection } from "./SettingsSection";
+import { Predicate } from "effect";
+import { AsyncResult } from "effect/reactivity";
 
 const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
   const error = squashAtomCommandFailure(result);
+
   return error instanceof Error ? error.message : m(msg("The settings could not be saved."));
 };
 
 const hasToken = (token: SettingsSecretValue | undefined) =>
-  typeof token === "string" ? token.length > 0 : token !== undefined;
+  Predicate.isString(token) ? token.length > 0 : token !== undefined;
 
 export const sourceControlProviderReady = (item: SourceControlProviderDiscoveryItem) =>
   item.status === "available" && item.auth.status === "authenticated";
@@ -52,24 +56,33 @@ export function sourceControlProviderSummary(
   resolve: MessageResolver = m,
 ): string {
   const installHint = sourceControlInstallHintText(item.installHint, resolve);
+
   if (item.status !== "available")
     return resolve(msg("Not available on this server: {hint}", { hint: installHint }));
   const { auth } = item;
   const detail = Option.getOrNull(auth.detail);
+
   if (auth.status === "authenticated") {
     const account = Option.getOrNull(auth.account);
+
     if (account && detail)
       return resolve(msg("Authenticated as {account} · {detail}", { account, detail }));
+
     if (account) return resolve(msg("Authenticated as {account}", { account }));
+
     if (detail) return resolve(msg("Authenticated · {detail}", { detail }));
+
     return resolve(msg("Authenticated"));
   }
+
   if (auth.status === "unauthenticated") {
     if (!item.executable) return resolve(msg("Available. {hint}", { hint: installHint }));
+
     if (auth.accounts?.some((entry) => entry.authenticated))
       return (
         detail ?? resolve(msg("Every {provider} host is turned off.", { provider: item.label }))
       );
+
     return resolve(
       msg(
         "Not authenticated on this server. Sign in with the {tool} tool on the server host, or save a token here.",
@@ -77,6 +90,7 @@ export function sourceControlProviderSummary(
       ),
     );
   }
+
   return resolve(
     msg("Could not verify {provider}. {detail}", {
       provider: item.label,
@@ -94,6 +108,7 @@ export function SourceControlProvidersSection(props: {
   readonly canWrite: (environmentId: EnvironmentId) => boolean;
 }) {
   const gt = useGT();
+
   return (
     <>
       {props.environments.map((environment) => (
@@ -121,17 +136,22 @@ function EnvironmentProviders(props: {
   const messages = useMessages();
   const { environment } = props;
   const { environmentId } = environment;
+
   const discovery = useEnvironmentQuery(
     sourceControlEnvironment.discovery({ environmentId, input: {} }),
   );
+
   const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "save source control providers",
   });
+
   const navigation = useNavigation();
   const items = discovery.data?.sourceControlProviders ?? [];
   const offered = environment.serverConfig.settings.offeredSourceControlProviders;
   const disabled = props.disabled || !canUpdate;
+
   if (items.length === 0) {
     return discovery.error ? (
       <SettingsSection title={props.title} footer={discovery.error}>
@@ -141,10 +161,12 @@ function EnvironmentProviders(props: {
       </SettingsSection>
     ) : null;
   }
+
   return (
     <SettingsSection title={props.title}>
       {items.map((item, index) => {
         const definition = sourceControlClients.find(item.kind);
+
         return (
           <SettingsProviderRow
             key={item.kind}
@@ -198,18 +220,22 @@ export function SourceControlTokenForm(props: {
   const gt = useGT();
   const { definition, credentials } = props;
   const { environmentId } = props.environment;
+
   // Translates the GitHub definition's English `tokenAccess`, as the web settings do.
   const tokenAccess =
     definition.kind === "github"
       ? gt("read and write access to pull requests and contents")
       : credentials.tokenAccess;
+
   const { tokens } = readHostCredentialSettings(
     props.environment.serverConfig.settings,
     definition.kind,
   );
+
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: `save ${definition.label} token`,
   });
+
   const defaultHost = definition.publicHost ?? "";
   const [host, setHost] = useState(defaultHost);
   const [draft, setDraft] = useState("");
@@ -217,6 +243,7 @@ export function SourceControlTokenForm(props: {
   const [failure, setFailure] = useState<string | null>(null);
   const target = host.trim().toLowerCase();
   const saved = hasToken(tokens[target]);
+
   const savedHosts = Object.entries(tokens)
     .filter(([, value]) => hasToken(value))
     .map(([name]) => name);
@@ -225,6 +252,7 @@ export function SourceControlTokenForm(props: {
     if (!target) return;
     setSaving(true);
     setFailure(null);
+
     const result = await updateSettings({
       environmentId,
       // Send the whole map; other tokens' redaction markers preserve their values.
@@ -234,15 +262,21 @@ export function SourceControlTokenForm(props: {
         },
       },
     });
+
     setSaving(false);
-    if (result._tag !== "Success") {
+
+    if (!AsyncResult.isSuccess(result)) {
       setFailure(saveFailure(result));
+
       return;
     }
+
     setDraft("");
     props.onSaved();
   };
+
   const locked = props.disabled || saving;
+
   return (
     <View className="gap-3 p-4">
       <Text className="text-xs leading-relaxed text-foreground-muted">
@@ -336,19 +370,23 @@ type HostSettings = NonNullable<SourceControlDefinition["settings"]>;
 function hostSettingsFields(settings: HostSettings) {
   const order = Schema.resolveAnnotations(settings)?.providerSettingsFormSchema?.order ?? [];
   const position = (key: string) => (order.includes(key) ? order.indexOf(key) : order.length);
+
   return Object.keys(settings.fields)
     .sort((left, right) => position(left) - position(right))
     .flatMap((key) => {
       const field = settings.fields[key]!;
       const annotations = Schema.resolveAnnotationsKey(field) ?? Schema.resolveAnnotations(field);
       const form = annotations?.providerSettingsForm ?? {};
+
       if (form.hidden) return [];
+
       return [
         {
           key,
-          label: typeof annotations?.title === "string" ? annotations.title : key,
-          description:
-            typeof annotations?.description === "string" ? annotations.description : undefined,
+          label: Predicate.isString(annotations?.title) ? annotations.title : key,
+          description: Predicate.isString(annotations?.description)
+            ? annotations.description
+            : undefined,
           placeholder: form.placeholder,
           secret: form.control === "password",
         },
@@ -367,41 +405,56 @@ export function SourceControlHostFieldsForm(props: {
   const gt = useGT();
   const { definition } = props;
   const { environmentId } = props.environment;
-  const saved: Readonly<Record<string, unknown>> =
+
+  const saved: SourceControlHostSettings =
     props.environment.serverConfig.settings.sourceControlHosts[definition.kind] ?? {};
+
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: `save ${definition.label} settings`,
   });
+
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const fields = hostSettingsFields(props.settings);
+
   const isSet = (key: string) => {
     const value = saved[key];
-    return typeof value === "string" ? value.length > 0 : value !== undefined;
+
+    return Predicate.isString(value) ? value.length > 0 : value !== undefined;
   };
+
   const changed = Object.fromEntries(
     Object.entries(drafts).flatMap(([key, value]) => (value.trim() ? [[key, value.trim()]] : [])),
   );
+
   const save = async (patch: Record<string, string>) => {
     setSaving(true);
     setFailure(null);
+
     const result = await updateSettings({
       environmentId,
       input: { patch: { sourceControlHosts: { [definition.kind]: patch } } },
     });
+
     setSaving(false);
-    if (result._tag !== "Success") {
+
+    if (!AsyncResult.isSuccess(result)) {
       setFailure(saveFailure(result));
+
       return;
     }
+
     setDrafts({});
     props.onSaved();
   };
+
   const locked = props.disabled || saving;
+
   const submit = () => {
     if (Object.keys(changed).length > 0) void save(changed);
   };
+
   return (
     <View className="gap-4 p-4">
       {fields.map((field) => (
@@ -428,7 +481,7 @@ export function SourceControlHostFieldsForm(props: {
               autoCapitalize="none"
               autoCorrect={false}
               placeholder={
-                typeof saved[field.key] === "string" && saved[field.key] !== ""
+                Predicate.isString(saved[field.key]) && saved[field.key] !== ""
                   ? String(saved[field.key])
                   : field.placeholder
               }

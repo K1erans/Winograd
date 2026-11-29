@@ -12,6 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -38,6 +39,7 @@ export class ServerEnvironmentIdPersistenceError extends Schema.TaggedError<Serv
     if (this.operation === "initialize") {
       return `Server environment ID file is missing or empty after initialization at '${this.environmentIdPath}'.`;
     }
+
     return `Server environment ID ${this.operation} failed at '${this.environmentIdPath}'.`;
   }
 }
@@ -99,6 +101,7 @@ const makeIdentity = Effect.gen(function* () {
           }),
       ),
     );
+
     if (!exists) {
       return null;
     }
@@ -124,18 +127,18 @@ const makeIdentity = Effect.gen(function* () {
         mode === "recover"
           ? `${serverConfig.environmentIdPath}.recovery`
           : serverConfig.environmentIdPath;
+
       const tempPath = yield* fileSystem.makeTempFileScoped({
         directory: serverConfig.stateDir,
         prefix: ".environment-id-",
       });
+
       yield* fileSystem.writeFileString(tempPath, `${value}\n`);
       // Publish the completed file without replacing an ID created by another process.
-      yield* fileSystem.link(tempPath, destinationPath).pipe(
-        Effect.catchIf(
-          (cause) => cause.reason._tag === "AlreadyExists",
-          () => Effect.void,
-        ),
-      );
+      yield* fileSystem
+        .link(tempPath, destinationPath)
+        .pipe(Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.void));
+
       if (mode === "recover") {
         // Keep the recovery ID so delayed initializers also publish the same winner.
         yield* fileSystem.remove(tempPath);
@@ -156,6 +159,7 @@ const makeIdentity = Effect.gen(function* () {
 
   const environmentIdRaw = yield* Effect.gen(function* () {
     const persisted = yield* readPersistedEnvironmentId;
+
     if (persisted) {
       return persisted;
     }
@@ -163,20 +167,24 @@ const makeIdentity = Effect.gen(function* () {
     const generated = yield* random.uuidV4();
     yield* persistEnvironmentId(generated, "create");
     let winner = yield* readPersistedEnvironmentId;
+
     if (winner === null) {
       yield* persistEnvironmentId(generated, "recover");
       winner = yield* readPersistedEnvironmentId;
     }
+
     if (winner === null) {
       return yield* new ServerEnvironmentIdPersistenceError({
         operation: "initialize",
         environmentIdPath: serverConfig.environmentIdPath,
       });
     }
+
     return winner;
   });
 
   const environmentId = EnvironmentId.make(environmentIdRaw);
+
   return ServerEnvironmentIdentity.of({
     getEnvironmentId: Effect.succeed(environmentId),
   });
@@ -196,11 +204,14 @@ export const make = Effect.gen(function* () {
   const label = yield* resolveServerEnvironmentLabel({ cwdBaseName });
   const machine = yield* detectServerEnvironmentMachineKind();
   const launcher = yield* resolveServiceLauncherMode();
+
   const serverSelfUpdate = resolveServerSelfUpdateCapability({
     desktopManaged: serverConfig.mode === "desktop",
     launcherManaged: launcher.managed,
   });
+
   const serverInstallation = serverSelfUpdate === null ? yield* resolveServerInstallation : null;
+
   // The desktop reports whether it can install updates; requests travel over its control fd.
   const desktopAppUpdate =
     serverSelfUpdate === "desktop-managed" &&
@@ -208,107 +219,120 @@ export const make = Effect.gen(function* () {
     serverConfig.desktopTelemetryControlFd !== undefined;
 
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
-  const descriptor: ExecutionEnvironmentDescriptor = {
+
+  const capabilities: Types.Mutable<ExecutionEnvironmentDescriptor["capabilities"]> = {
+    repositoryIdentity: true,
+    connectionProbe: true,
+    attachmentUploads: true,
+    accessTokenRenewal: true,
+    questionAttachments: true,
+    fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
+    pullRequests: true,
+    pullRequestChecks: true,
+    issues: true,
+    linkedThreadRefreshes: true,
+    issueLinkedThreads: true,
+    issueTrackerAccounts: true,
+    sideChats: true,
+    vcsBranchStatus: true,
+    inlineMessageContext: true,
+    requiredWorktreeBootstrap: true,
+    threadSettlement: true,
+    threadAutoSettlement: true,
+    storageCleanup: true,
+    storageCleanupRun: true,
+    databaseStorage: true,
+    otlpEndpointCheck: true,
+    secretSourceCheck: true,
+    projectWorktreeCleanup: true,
+    settledWorktreeCleanup: true,
+    worktreesDirectory: true,
+    threadAutoSettlementScope: true,
+    threadRestartContinuation: true,
+    projectSettingsOverrides: true,
+    projectProviderInstanceOverrides: true,
+    threadSnooze: true,
+    threadForceStop: true,
+    environmentThemes: true,
+    usageLimitSources: true,
+    providerWorkspaceSnapshotsOnDemand: true,
+    modelCatalogRefresh: true,
+    usagePriceOverrides: true,
+    usageModelAliases: true,
+    threadPinning: true,
+    threadPinReorder: true,
+    threadActiveReorder: true,
+    threadAutoSettleOptOut: true,
+    threadProjectFromScratch: true,
+    threadTitleRegeneration: true,
+    commandOutputStreaming: true,
+    threadVisitedTracking: true,
+    threadPullRequests: true,
+    threadPullRequestWatch: true,
+    pullRequestStackActions: true,
+    threadPullRequestLinking: true,
+    serverResolvedCommandContext: true,
+    threadStop: true,
+    previewTunnelSetting: true,
+    environmentIcon: true,
+    projectCloneTracking: true,
+    projectOrganization: true,
+    ignoredFileListing: true,
+    ignoredFileSearch: true,
+    triage: true,
+    oneTimeSchedules: true,
+    freshContext: true,
+    scheduledTaskThreadModes: true,
+    npmReleaseLookup: true,
+    voiceTranscription: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),
+    cloudVoiceTranscription: true,
+    serverBrowser: true,
+    peerLinks: true,
+    mcpModeLimitHeader: true,
+    linkFence: true,
+    linkThreadStream: true,
+    linkClientPairing: true,
+    linkPairingForLink: true,
+    mcpApprovalCodes: true,
+    peerLinkPairingCodes: true,
+    mcpHostedApproval: true,
+    shellThreadFamilies: true,
+    shellOlderSettled: true,
+    agentFeedback: true,
+  };
+
+  if (hostPlatform === "darwin") capabilities.fastWorktreeCheckout = true;
+
+  if (hostPlatform !== "win32") capabilities.localServerStop = true;
+
+  if (serverSelfUpdate !== null) capabilities.serverSelfUpdate = serverSelfUpdate;
+
+  if (serverInstallation !== null) capabilities.serverInstallation = serverInstallation;
+
+  if (serverSelfUpdate === "boot-service" || desktopAppUpdate) {
+    capabilities.serverSelfUpdateProgress = true;
+  }
+
+  if (serverSelfUpdate === "boot-service") capabilities.serverUpdateStaging = true;
+
+  if (desktopAppUpdate) {
+    capabilities.desktopAppUpdate = true;
+    capabilities.desktopAppChannelSwitch = true;
+  }
+
+  const descriptor: Types.Mutable<ExecutionEnvironmentDescriptor> = {
     environmentId,
     label,
-    platform: {
-      os: platformOs(hostPlatform),
-      arch: platformArch(hostArchitecture),
-      ...(machine === null ? {} : { machine }),
-    },
+    platform:
+      machine === null
+        ? { os: platformOs(hostPlatform), arch: platformArch(hostArchitecture) }
+        : { os: platformOs(hostPlatform), arch: platformArch(hostArchitecture), machine },
     serverVersion: packageJson.version,
     orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-    ...(databaseMigration === undefined ? {} : { databaseMigration }),
-    capabilities: {
-      repositoryIdentity: true,
-      connectionProbe: true,
-      attachmentUploads: true,
-      accessTokenRenewal: true,
-      questionAttachments: true,
-      fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
-      pullRequests: true,
-      pullRequestChecks: true,
-      issues: true,
-      linkedThreadRefreshes: true,
-      issueLinkedThreads: true,
-      issueTrackerAccounts: true,
-      sideChats: true,
-      vcsBranchStatus: true,
-      inlineMessageContext: true,
-      requiredWorktreeBootstrap: true,
-      threadSettlement: true,
-      threadAutoSettlement: true,
-      storageCleanup: true,
-      storageCleanupRun: true,
-      databaseStorage: true,
-      otlpEndpointCheck: true,
-      secretSourceCheck: true,
-      projectWorktreeCleanup: true,
-      settledWorktreeCleanup: true,
-      worktreesDirectory: true,
-      ...(hostPlatform === "darwin" ? { fastWorktreeCheckout: true } : {}),
-      threadAutoSettlementScope: true,
-      threadRestartContinuation: true,
-      projectSettingsOverrides: true,
-      projectProviderInstanceOverrides: true,
-      threadSnooze: true,
-      threadForceStop: true,
-      environmentThemes: true,
-      usageLimitSources: true,
-      providerWorkspaceSnapshotsOnDemand: true,
-      modelCatalogRefresh: true,
-      usagePriceOverrides: true,
-      usageModelAliases: true,
-      threadPinning: true,
-      threadPinReorder: true,
-      threadActiveReorder: true,
-      threadAutoSettleOptOut: true,
-      threadProjectFromScratch: true,
-      threadTitleRegeneration: true,
-      commandOutputStreaming: true,
-      threadVisitedTracking: true,
-      threadPullRequests: true,
-      threadPullRequestWatch: true,
-      pullRequestStackActions: true,
-      threadPullRequestLinking: true,
-      serverResolvedCommandContext: true,
-      threadStop: true,
-      ...(hostPlatform === "win32" ? {} : { localServerStop: true }),
-      previewTunnelSetting: true,
-      environmentIcon: true,
-      projectCloneTracking: true,
-      projectOrganization: true,
-      ignoredFileListing: true,
-      ignoredFileSearch: true,
-      triage: true,
-      oneTimeSchedules: true,
-      freshContext: true,
-      scheduledTaskThreadModes: true,
-      npmReleaseLookup: true,
-      voiceTranscription: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),
-      cloudVoiceTranscription: true,
-      ...(serverSelfUpdate === null ? {} : { serverSelfUpdate }),
-      ...(serverInstallation === null ? {} : { serverInstallation }),
-      ...(serverSelfUpdate === "boot-service" || desktopAppUpdate
-        ? { serverSelfUpdateProgress: true }
-        : {}),
-      ...(serverSelfUpdate === "boot-service" ? { serverUpdateStaging: true } : {}),
-      ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
-      serverBrowser: true,
-      peerLinks: true,
-      mcpModeLimitHeader: true,
-      linkFence: true,
-      linkThreadStream: true,
-      linkClientPairing: true,
-      linkPairingForLink: true,
-      mcpApprovalCodes: true,
-      peerLinkPairingCodes: true,
-      mcpHostedApproval: true,
-      shellThreadFamilies: true,
-      shellOlderSettled: true,
-      agentFeedback: true,
-    },
+    capabilities,
   };
+
+  if (databaseMigration !== undefined) descriptor.databaseMigration = databaseMigration;
 
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),

@@ -16,12 +16,14 @@ describe("userFacingDispatchErrorMessage", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-database-error-" });
+
       const cause = yield* Effect.void.pipe(
         Effect.provide(
           NodeSqliteClient.layer({ filename: path.join(directory, "missing", "state.sqlite") }),
         ),
         Effect.flip,
       );
+
       const message = userFacingDispatchErrorMessage({
         message: "Failed to dispatch orchestration command message.dispatch (command-1).",
         cause: toPersistenceSqlError("OrchestrationEventStore.append:query")(cause),
@@ -72,6 +74,7 @@ describe("userFacingDispatchErrorMessage", () => {
   it("keeps unknown SQL failures contextual without exposing driver text or parameters", () => {
     const cause = Object.assign(new Error("private-query-data"), { errcode: 1 });
     const error = new SqlError({ reason: classifySqliteError(cause) });
+
     const message = userFacingDispatchErrorMessage({
       cause: toPersistenceSqlError("OrchestrationEventStore.append:query")(error),
     });

@@ -8,7 +8,8 @@ import * as Redacted from "effect/Redacted";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { makeExpoApi, resolveExpoCredential, type ExpoCredential } from "./ExpoApi.ts";
+import { createExpoApi, resolveExpoCredential, type ExpoCredential } from "./ExpoApi.ts";
+import { Predicate } from "effect";
 
 const header = (credential: ExpoCredential) => ({
   source: credential.source,
@@ -27,12 +28,14 @@ describe("Expo credentials", () => {
         path.join(home, ".expo", "state.json"),
         JSON.stringify({ auth: { sessionSecret: "session-secret", username: "julius" } }),
       );
+
       const resolve = (saved: string, env: NodeJS.ProcessEnv) =>
         resolveExpoCredential(saved).pipe(
           Effect.provideService(HostProcess.HomeDirectory, home),
           Effect.provideService(HostProcess.Environment, env),
           Effect.map(header),
         );
+
       expect(yield* resolve(" saved ", { EXPO_TOKEN: "env-token" })).toEqual({
         source: "settings",
         name: "authorization",
@@ -67,6 +70,7 @@ describe("Expo credentials", () => {
         Effect.provideService(HostProcess.Environment, env),
         Effect.flip,
       );
+
       expect(error._tag).toBe("ExpoInvalidCredentialError");
       expect(error.message).not.toContain(saved || "abc def");
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -82,13 +86,16 @@ describe("Expo API", () => {
   it.effect("sends the credential and reads session endpoints once the simulator is ready", () =>
     Effect.gen(function* () {
       const requests: Array<{ headers: Record<string, string>; body: unknown }> = [];
+
       const http = HttpClient.make((request) =>
         Effect.sync(() => {
-          const body =
-            request.body._tag === "Uint8Array"
-              ? (JSON.parse(new TextDecoder().decode(request.body.body)) as { variables: unknown })
-              : null;
+          // SAFETY: the Expo client sends GraphQL bodies, which always carry `variables`.
+          const body = Predicate.isTagged(request.body, "Uint8Array")
+            ? (JSON.parse(new TextDecoder().decode(request.body.body)) as { variables: unknown })
+            : null;
+
           requests.push({ headers: request.headers, body });
+
           return HttpClientResponse.fromWeb(
             request,
             Response.json({
@@ -111,7 +118,8 @@ describe("Expo API", () => {
           );
         }),
       );
-      const session = yield* makeExpoApi(http, credential).session("session-1");
+
+      const session = yield* createExpoApi(http, credential).session("session-1");
       expect(requests[0]?.headers["expo-session"]).toBe("session-secret");
       expect(requests[0]?.body).toMatchObject({ variables: { id: "session-1" } });
       expect(session.status).toBe("IN_PROGRESS");
@@ -134,7 +142,8 @@ describe("Expo API", () => {
           }),
         ),
       );
-      const error = yield* makeExpoApi(http, credential).viewer.pipe(Effect.flip);
+
+      const error = yield* createExpoApi(http, credential).viewer.pipe(Effect.flip);
       expect(error.message).toContain("Expo's API is unreachable");
       expect(JSON.stringify(error)).not.toContain("session-secret");
       expect(error.cause).toBeUndefined();
@@ -147,31 +156,41 @@ describe("Expo API", () => {
     Effect.gen(function* () {
       const respond = (response: Response) =>
         HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, response)));
-      const graphQl = yield* makeExpoApi(
+
+      const graphQl = yield* createExpoApi(
         respond(Response.json({ errors: [{ message: "Feature not enabled" }] })),
         credential,
       )
         .stop("session-1")
         .pipe(Effect.flip);
+
       expect(graphQl.message).toBe("Expo could not stop a simulator session: Feature not enabled");
-      const rejected = yield* makeExpoApi(respond(new Response("no", { status: 401 })), credential)
+
+      const rejected = yield* createExpoApi(
+        respond(new Response("no", { status: 401 })),
+        credential,
+      )
         .stop("session-1")
         .pipe(Effect.flip);
+
       expect(rejected.message).toBe(
         "Expo could not stop a simulator session: the eas login session was rejected (HTTP 401)",
       );
-      const serverError = yield* makeExpoApi(
+
+      const serverError = yield* createExpoApi(
         respond(Response.json({ errors: [{ message: "Internal server error" }] }, { status: 502 })),
         credential,
       )
         .stop("session-1")
         .pipe(Effect.flip);
+
       expect(serverError.message).toBe(
         "Expo could not stop a simulator session: Internal server error",
       );
+
       // What Expo answers a refused request with: Apollo's default code, the
       // user's fault, and null data.
-      const expoRefusal = yield* makeExpoApi(
+      const expoRefusal = yield* createExpoApi(
         respond(
           Response.json({
             errors: [
@@ -192,7 +211,8 @@ describe("Expo API", () => {
       )
         .stop("session-1")
         .pipe(Effect.flip);
-      const internalError = yield* makeExpoApi(
+
+      const internalError = yield* createExpoApi(
         respond(
           Response.json({
             errors: [
@@ -207,7 +227,8 @@ describe("Expo API", () => {
       )
         .stop("session-1")
         .pipe(Effect.flip);
-      const transient = yield* makeExpoApi(
+
+      const transient = yield* createExpoApi(
         respond(
           Response.json({
             errors: [
@@ -222,7 +243,8 @@ describe("Expo API", () => {
       )
         .stop("session-1")
         .pipe(Effect.flip);
-      const ran = yield* makeExpoApi(
+
+      const ran = yield* createExpoApi(
         respond(
           Response.json({
             data: { deviceRunSession: { stopDeviceRunSession: null } },
@@ -235,7 +257,8 @@ describe("Expo API", () => {
       )
         .stop("session-1")
         .pipe(Effect.flip);
-      const fault = yield* makeExpoApi(
+
+      const fault = yield* createExpoApi(
         respond(
           Response.json({
             errors: [{ message: "Something went wrong", extensions: { errorType: "INTERNAL" } }],
@@ -245,7 +268,8 @@ describe("Expo API", () => {
       )
         .stop("session-1")
         .pipe(Effect.flip);
-      const echoed = yield* makeExpoApi(
+
+      const echoed = yield* createExpoApi(
         respond(
           Response.json({
             errors: [{ message: `Session session-secret is not yours (${"x".repeat(400)})` }],
@@ -255,11 +279,13 @@ describe("Expo API", () => {
       )
         .stop("session-1")
         .pipe(Effect.flip);
+
       // A message that echoes the credential loses it, and is bounded.
       expect(echoed.message).toContain("Session [redacted] is not yours");
       expect(echoed.message).not.toContain("session-secret");
       expect(echoed.message.length).toBeLessThan(400);
-      const userError = yield* makeExpoApi(
+
+      const userError = yield* createExpoApi(
         respond(
           Response.json({
             errors: [
@@ -271,6 +297,7 @@ describe("Expo API", () => {
       )
         .stop("session-1")
         .pipe(Effect.flip);
+
       // Expo answered and refused the first three: nothing was done. GraphQL
       // errors at a server error, a transient, internal or other non-user
       // error, or errors beside data, may come from a request that ran.

@@ -9,6 +9,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { readGtkPrimaryPasteEnabled } from "./DesktopPrimaryPaste.ts";
+import { Predicate } from "effect";
 
 const encoder = new TextEncoder();
 
@@ -24,10 +25,9 @@ const spawnerWithStdout = (
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
         stdin: Sink.drain,
-        stdout:
-          typeof stdout === "function"
-            ? stdout(command._tag === "StandardCommand" ? command.command : "")
-            : stdout,
+        stdout: Predicate.isFunction(stdout)
+          ? stdout(Predicate.isTagged(command, "StandardCommand") ? command.command : "")
+          : stdout,
         stderr: Stream.empty,
         all: Stream.empty,
         getInputFd: () => Sink.drain,
@@ -68,19 +68,24 @@ describe("readGtkPrimaryPasteEnabled", () => {
       const unset = spawnerWithStdout((command) =>
         command === "gsettings" ? Stream.make(encoder.encode("false\n")) : Stream.empty,
       );
+
       assert.isFalse(yield* read(unset, "ubuntu:GNOME"));
       assert.isTrue(yield* read(unset, "XFCE"));
       assert.isTrue(yield* read(unset, ""));
+
       const userSet = spawnerWithStdout((command) =>
         command === "dconf" ? Stream.make(encoder.encode("false\n")) : Stream.empty,
       );
+
       assert.isFalse(yield* read(userSet, "Hyprland"));
+
       // Without dconf-cli, the effective value is the best evidence of an opt-out.
       const noDconf = ChildProcessSpawner.make((command) =>
-        command._tag === "StandardCommand" && command.command === "dconf"
+        Predicate.isTagged(command, "StandardCommand") && command.command === "dconf"
           ? Effect.fail(notFound)
           : spawnerWithStdout(Stream.make(encoder.encode("false\n"))).spawn(command),
       );
+
       assert.isFalse(yield* read(noDconf, "XFCE"));
     }),
   );

@@ -12,6 +12,7 @@ function withV(version: string): string {
 
 // The stable cask lags npm; the conflicting claude-code@latest cask tracks it.
 const HOMEBREW_STABLE_CASK_UPDATE_COMMAND = "brew upgrade --cask claude-code";
+
 const HOMEBREW_LATEST_CASK_SWITCH_COMMAND =
   "brew uninstall --cask claude-code && brew install --cask claude-code@latest";
 
@@ -22,6 +23,7 @@ type UpdateRequiredProvider = Pick<
 
 function matchingUpdateRequiredModels(provider: UpdateRequiredProvider, searchQuery: string) {
   const query = searchQuery.trim().toLocaleLowerCase();
+
   return (provider.updateRequiredModels ?? []).filter(
     (model) =>
       query.length === 0 ||
@@ -43,6 +45,7 @@ function channelLatestVersionBelow(
   minVersion: string,
 ): string | null {
   const latestVersion = provider.versionAdvisory?.latestVersion;
+
   return latestVersion &&
     parseSemver(latestVersion) &&
     parseSemver(minVersion) &&
@@ -57,6 +60,7 @@ export function providerUpdateChannelLags(
   searchQuery = "",
 ): boolean {
   const models = matchingUpdateRequiredModels(provider, searchQuery);
+
   return (
     models.length > 0 && channelLatestVersionBelow(provider, highestMinVersion(models)) !== null
   );
@@ -69,20 +73,26 @@ export function formatProviderUpdateRequiredNotice(
   locale = "en",
 ): string | null {
   const models = matchingUpdateRequiredModels(provider, searchQuery);
+
   if (models.length === 0) return null;
   const minVersion = highestMinVersion(models);
+
   const providerName =
     provider.driver === "claudeAgent"
       ? CLAUDE_CODE_NAME
       : (PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver);
+
   const version = withV(minVersion);
+
   const names = formatConjunctionList(
     models.map((model) => model.name),
     locale,
     resolve,
   );
+
   const runtime = provider.driver === "codex" ? "codex" : "other";
   const latestVersion = channelLatestVersionBelow(provider, minVersion);
+
   if (
     latestVersion &&
     provider.driver === "claudeAgent" &&
@@ -101,6 +111,7 @@ export function formatProviderUpdateRequiredNotice(
       ),
     );
   }
+
   if (latestVersion) {
     return resolve(
       msg(
@@ -109,6 +120,7 @@ export function formatProviderUpdateRequiredNotice(
       ),
     );
   }
+
   return resolve(
     msg(
       "{runtime, select, codex {Update the Codex CLI to {version} or newer to use {names}.} other {Update {providerName} to {version} or newer to use {names}.}}",

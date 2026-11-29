@@ -23,6 +23,7 @@ describe("matchInlineSkills", () => {
     const first = { name: "design", displayName: "Design" };
     const duplicate = { name: "design", displayName: "Other design" };
     const namespaced = { name: "pdf:pdf" };
+
     const matches = [
       ...matchInlineSkills("Use $design then $missing and $pdf:pdf, $pdf:pdf $design", [
         first,
@@ -30,6 +31,7 @@ describe("matchInlineSkills", () => {
         namespaced,
       ]),
     ];
+
     expect(matches).toEqual([
       { start: 4, end: 11, skill: first, rawText: "$design" },
       { start: 40, end: 48, skill: namespaced, rawText: "$pdf:pdf" },

@@ -28,7 +28,9 @@ import {
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
 } from "./ShellStream.ts";
+import { Predicate } from "effect";
 
+// SAFETY: test fixture; an empty shell snapshot needs no project or thread rows.
 const emptyShellSnapshot = {
   schemaVersion: 1,
   snapshotSequence: 0,
@@ -38,6 +40,7 @@ const emptyShellSnapshot = {
 } as OrchestrationV2ShellSnapshot;
 
 describe("subagent shell events", () => {
+  // SAFETY: test fixture; shouldPublishShellApplicationEvent only reads threadId, type, and payload.type.
   const stored = (threadId: string, type: string, itemType = "command_execution") =>
     ({ event: { threadId, type, payload: { type: itemType } } }) as ApplicationStoredEvent;
 
@@ -49,6 +52,7 @@ describe("subagent shell events", () => {
     expect(
       shouldPublishShellApplicationEvent(stored("child", "turn-item.updated"), subagents),
     ).toBe(false);
+
     for (const itemType of ["secret_request", "link_request", "user_message"]) {
       expect(
         shouldPublishShellApplicationEvent(
@@ -57,6 +61,7 @@ describe("subagent shell events", () => {
         ),
       ).toBe(true);
     }
+
     expect(shouldPublishShellApplicationEvent(stored("child", "node.updated"), subagents)).toBe(
       false,
     );
@@ -70,6 +75,8 @@ describe("subagent shell events", () => {
 
   it("tracks subagents created after the subscription starts", () => {
     const subagents = new Set<string>();
+
+    // SAFETY: test fixture; shouldPublishShellApplicationEvent only reads threadId, type, and payload lineage.
     const created = {
       event: {
         threadId: "new-child",
@@ -77,6 +84,7 @@ describe("subagent shell events", () => {
         payload: { lineage: { relationshipToParent: "subagent" } },
       },
     } as ApplicationStoredEvent;
+
     expect(shouldPublishShellApplicationEvent(created, subagents)).toBe(true);
     expect(
       shouldPublishShellApplicationEvent(stored("new-child", "message.updated"), subagents),
@@ -94,8 +102,10 @@ it.effect("coalesces a slow shell subscriber by identity and location in sequenc
       Extract<OrchestrationV2ShellStreamItem, { readonly sequence: number }>,
       Cause.Done
     >();
+
     const drained = yield* Deferred.make<void>();
     const shell = shellFixture({ id: ThreadId.make("same"), title: "Before" });
+
     const project = {
       id: ProjectId.make("same"),
       title: "Before",
@@ -106,12 +116,14 @@ it.effect("coalesces a slow shell subscriber by identity and location in sequenc
       createdAt: "2026-09-01T00:00:00Z",
       updatedAt: "2026-09-01T00:00:00Z",
     };
+
     const initial = {
       kind: "thread.updated" as const,
       sequence: 1,
       location: "active" as const,
       thread: shell,
     };
+
     const updates = [
       { kind: "project.updated", sequence: 2, project },
       { ...initial, sequence: 3 },
@@ -128,12 +140,14 @@ it.effect("coalesces a slow shell subscriber by identity and location in sequenc
       { ...initial, sequence: 10, thread: { ...shell, title: "Recreated" } },
       { kind: "thread.removed", sequence: 11, location: "archive", threadId: shell.id },
     ] satisfies Array<Extract<OrchestrationV2ShellStreamItem, { readonly sequence: number }>>;
+
     const pull = yield* Stream.toPull(
       bufferShellLiveStream(
         Stream.fromQueue(input).pipe(Stream.ensuring(Deferred.succeed(drained, undefined))),
         { maxItems: 6, maxSerializedBytes: 1_500 },
       ),
     );
+
     yield* Queue.offer(input, initial);
     expect(yield* pull).toEqual([initial]);
     yield* Queue.offerAll(input, updates);
@@ -145,6 +159,7 @@ it.effect("coalesces a slow shell subscriber by identity and location in sequenc
 );
 
 function shellFixture(overrides: Partial<OrchestrationV2ThreadShell>): OrchestrationV2ThreadShell {
+  // SAFETY: test fixture; the shell helpers under test only read id, archivedAt, and the overridden fields.
   return { id: "thread-a", archivedAt: null, ...overrides } as OrchestrationV2ThreadShell;
 }
 
@@ -176,18 +191,21 @@ describe("omitIdleSubagentShells", () => {
       row("queued", "root", { status: "queued" }),
       row("asking", "root", {
         pendingRuntimeRequest: {
+          // SAFETY: test fixture; the trim only checks that a pending request exists, not its id brand.
           id: "request" as never,
           kind: "user_input",
           createdAt: DateTime.makeUnsafe(0),
         },
       }),
       row("background", "root", {
+        // SAFETY: test fixture; the trim only checks the background task kind.
         pendingBackgroundTasks: [{ kind: "subagent" } as never],
       }),
       // Idle, but a woken grandchild walks through it to reach the root's badge.
       row("middle", "root"),
       row("grandchild", "middle"),
     ];
+
     expect(omitIdleSubagentShells(threads).map((thread) => thread.id)).toEqual([
       "root",
       "running",
@@ -204,6 +222,7 @@ describe("omitIdleSubagentShells", () => {
     expect(omitted.threads.map((thread) => thread.id)).toEqual(["root"]);
     expect(
       shouldPublishShellApplicationEvent(
+        // SAFETY: test fixture; shouldPublishShellApplicationEvent only reads threadId, type, and payload.type.
         {
           event: {
             threadId: "idle",
@@ -220,6 +239,7 @@ describe("omitIdleSubagentShells", () => {
 describe("omitOlderSettledShells", () => {
   const DAY = 24 * 60 * 60 * 1000;
   const now = DateTime.makeUnsafe(100 * DAY);
+
   const row = (
     id: string,
     settledDaysAgo: number | null,
@@ -242,7 +262,9 @@ describe("omitOlderSettledShells", () => {
         settledDaysAgo === null ? null : DateTime.makeUnsafe(100 * DAY - settledDaysAgo * DAY),
       ...overrides,
     });
+
   const newest = Array.from({ length: 25 }, (_, index) => row(`new-${index}`, index / 10));
+
   const omit = (threads: ReadonlyArray<OrchestrationV2ThreadShell>) =>
     omitOlderSettledShells({ threads, snapshotSequence: 7, now });
 
@@ -255,6 +277,7 @@ describe("omitOlderSettledShells", () => {
         sideChat: true,
       },
     });
+
     const result = omit([
       ...newest,
       sideChat,
@@ -262,6 +285,7 @@ describe("omitOlderSettledShells", () => {
       row("b-old", 40),
       row("unsettled", null),
     ]);
+
     expect(result.threads.map((thread) => thread.id)).toEqual([
       ...newest.map((thread) => thread.id),
       "side-chat",
@@ -317,6 +341,7 @@ describe("omitOlderSettledShells", () => {
         },
       }),
     ];
+
     const result = omit(threads);
     expect(result.threads.map((thread) => thread.id).slice(25)).toEqual([
       "snoozed",
@@ -332,15 +357,16 @@ describe("omitOlderSettledShells", () => {
 
 describe("shellStreamItemsFromInitialSnapshot", () => {
   it("keeps thread rows out of the metadata-only enrichment frame", () => {
-    const snapshot = {
+    // SAFETY: test fixture; enrichment only reads a project's id and workspace root.
+    const project = (id: string, workspaceRoot: string) =>
+      ({ id, workspaceRoot }) as OrchestrationV2ShellSnapshot["projects"][number];
+
+    const snapshot: OrchestrationV2ShellSnapshot = {
       ...emptyShellSnapshot,
-      projects: [
-        { id: "project-a", workspaceRoot: "/workspace/a" },
-        { id: "project-b", workspaceRoot: "/workspace/b" },
-      ],
+      projects: [project("project-a", "/workspace/a"), project("project-b", "/workspace/b")],
       threads: [shellFixture({})],
       archivedThreads: [shellFixture({ id: ThreadId.make("thread-archived"), archivedAt: null })],
-    } as unknown as OrchestrationV2ShellSnapshot;
+    };
 
     const items = shellStreamItemsFromInitialSnapshot({
       snapshot,
@@ -369,7 +395,9 @@ describe("composeShellStreamWithEnrichment", () => {
         PubSub.sliding<{ readonly workspaceRoot: string }>(256),
         PubSub.shutdown,
       );
+
       const subscription = yield* PubSub.subscribe(changes);
+
       const pull = yield* Stream.toPull(
         composeShellStreamWithEnrichment({
           initial: Stream.empty,
@@ -409,6 +437,7 @@ describe("composeShellStreamWithEnrichment", () => {
         ),
         Stream.runCollect,
       );
+
       expect(resumed.flatMap((item) => item.resolvedRepositoryIdentityRoots ?? [])).toEqual([
         "/workspace/pending",
         ...laterRoots,
@@ -420,12 +449,14 @@ describe("composeShellStreamWithEnrichment", () => {
     Effect.gen(function* () {
       const update = yield* Deferred.make<void>();
       const closed = yield* Deferred.make<void>();
+
       const initial = {
         kind: "thread.removed" as const,
         sequence: 1,
         location: "active" as const,
         threadId: ThreadId.make("thread-a"),
       };
+
       const pull = yield* Stream.toPull(
         composeShellStreamWithEnrichment({
           initial: Stream.empty,
@@ -441,17 +472,22 @@ describe("composeShellStreamWithEnrichment", () => {
           enrichment: Stream.empty,
         }),
       );
+
       expect(yield* pull).toEqual([initial]);
       // Let the merge producer run while the client still withholds its ACK.
       yield* Effect.yieldNow;
       yield* Deferred.succeed(update, undefined);
       yield* Deferred.await(closed);
+
       const result = yield* Stream.fromPull(Effect.succeed(pull)).pipe(
         Stream.runDrain,
         Effect.result,
       );
+
       expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") expect(result.failure._tag).toBe("LiveStreamBufferError");
+
+      if (Predicate.isTagged(result, "Failure"))
+        expect(result.failure._tag).toBe("LiveStreamBufferError");
     }),
   );
 
@@ -459,10 +495,13 @@ describe("composeShellStreamWithEnrichment", () => {
     "emits every initial item before enrichment even when enrichment is already ready",
     () =>
       Effect.gen(function* () {
+        // SAFETY: test fixture; the stream only reads snapshotSequence from an otherwise empty snapshot.
         const initialSnapshot = {
           ...emptyShellSnapshot,
           snapshotSequence: 5,
         } as OrchestrationV2ShellSnapshot;
+
+        // SAFETY: test fixture; the stream only reads snapshotSequence from an otherwise empty snapshot.
         const enrichmentSnapshot = {
           ...emptyShellSnapshot,
           snapshotSequence: 10,
@@ -472,12 +511,14 @@ describe("composeShellStreamWithEnrichment", () => {
           snapshot: initialSnapshot,
           resolvedRepositoryIdentityRoots: ["/workspace/a"],
         });
+
         const enrichment = Stream.make(
           shellStreamItemFromEnrichmentRefresh({
             snapshot: enrichmentSnapshot,
             changes: [{ workspaceRoot: "/workspace/b" }],
           }),
         );
+
         const tail = Stream.make(
           { kind: "synchronized" as const },
           {
@@ -503,6 +544,7 @@ describe("composeShellStreamWithEnrichment", () => {
             "resolvedRepositoryIdentityRoots" in item &&
             item.resolvedRepositoryIdentityRoots?.includes("/workspace/b"),
         );
+
         expect(enrichmentIndex).toBeGreaterThanOrEqual(initialItems.length);
 
         for (let index = 0; index < initialItems.length; index++) {
@@ -523,10 +565,12 @@ describe("dedupeShellEnrichment", () => {
     createdAt: "2026-09-01T00:00:00Z",
     updatedAt: "2026-09-01T00:00:00Z",
   };
+
   const initial = {
     kind: "snapshot" as const,
     snapshot: { ...emptyShellSnapshot, projects: [project] },
   };
+
   const marked = { ...initial, resolvedRepositoryIdentityRoots: [project.workspaceRoot] };
 
   it.effect(
@@ -537,14 +581,17 @@ describe("dedupeShellEnrichment", () => {
           ...marked,
           snapshot: { ...marked.snapshot, snapshotSequence: 10, projects: [{ ...project }] },
         };
+
         const progressed = {
           ...repeated,
           resolvedRepositoryIdentityRoots: [project.workspaceRoot, "/workspace/b"],
         };
+
         const changed = {
           ...progressed,
           snapshot: { ...progressed.snapshot, projects: [{ ...project, title: "Renamed" }] },
         };
+
         const items = yield* Stream.make(
           initial,
           marked,
@@ -553,6 +600,7 @@ describe("dedupeShellEnrichment", () => {
           changed,
           changed,
         ).pipe(dedupeShellEnrichment, Stream.runCollect);
+
         expect(items).toEqual([initial, marked, progressed, changed]);
         const resumed = Stream.make(marked, repeated).pipe(dedupeShellEnrichment);
         expect(yield* Stream.runCollect(resumed)).toEqual([marked]);
@@ -564,10 +612,12 @@ describe("dedupeShellEnrichment", () => {
     Effect.gen(function* () {
       const removed = { kind: "project.removed" as const, projectId: project.id, sequence: 2 };
       const updated = { kind: "project.updated" as const, project, sequence: 3 };
+
       const withThreads = {
         ...marked,
         snapshot: { ...marked.snapshot, threads: [shellFixture({})] },
       };
+
       const values = [
         initial,
         initial,
@@ -579,6 +629,7 @@ describe("dedupeShellEnrichment", () => {
         withThreads,
         withThreads,
       ];
+
       expect(
         yield* Stream.fromIterable(values).pipe(dedupeShellEnrichment, Stream.runCollect),
       ).toEqual(values);
@@ -595,6 +646,7 @@ describe("dedupeShellEnrichment", () => {
           location: "active" as const,
           sequence: 2,
         };
+
         const resolved = {
           ...marked,
           snapshot: {
@@ -614,6 +666,7 @@ describe("dedupeShellEnrichment", () => {
             ],
           },
         };
+
         expect(
           yield* Stream.make(marked, delta, marked, resolved, marked).pipe(
             dedupeShellEnrichment,
@@ -626,6 +679,7 @@ describe("dedupeShellEnrichment", () => {
 
 describe("skipUnchangedThreadShells", () => {
   const at = (ms: number) => DateTime.makeUnsafe(Date.parse("2026-10-01T00:00:00.000Z") + ms);
+
   const shell = (
     id: string,
     overrides: Partial<OrchestrationV2ThreadShell> = {},
@@ -662,15 +716,18 @@ describe("skipUnchangedThreadShells", () => {
     deletedAt: null,
     ...overrides,
   });
+
   type Step =
     | { readonly advanceMs: number }
     | Exclude<OrchestrationV2ShellStreamItem, { readonly kind: "snapshot" | "synchronized" }>;
+
   const updated = (sequence: number, thread: OrchestrationV2ThreadShell): Step => ({
     kind: "thread.updated",
     sequence,
     location: "active",
     thread,
   });
+
   const run = (steps: ReadonlyArray<Step>) =>
     Stream.fromIterable(steps).pipe(
       Stream.mapEffect((step) =>
@@ -691,6 +748,7 @@ describe("skipUnchangedThreadShells", () => {
         { kind: "thread.removed", sequence: 2, location: "active", threadId: ThreadId.make("a") },
         updated(3, shell("a")),
       ]);
+
       expect(sent).toEqual([1, 2, 3]);
     }),
   );

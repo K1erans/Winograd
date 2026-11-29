@@ -16,16 +16,26 @@ const savedPositions = createPositionMemory<{
   readonly cell: number;
   readonly offset: number;
 }>();
+
 const cellsOf = (root: HTMLElement) => root.querySelectorAll(":scope > div > section");
 
 // Saved notebooks must not load URLs or turn authored links into app actions.
 const NOTEBOOK_MARKDOWN: MarkdownExtensions = { inert: true };
 
+const NOTEBOOK_SOURCE_EXTENSIONS = new Map([
+  ["python", "py"],
+  ["javascript", "js"],
+  ["typescript", "ts"],
+  ["julia", "jl"],
+]);
+
 function NotebookSource(props: { readonly name: string; readonly text: string }) {
   const [height, setHeight] = useState(Math.min(360, props.text.split("\n").length * 20 + 16));
+
   const measure = (node: HTMLElement) => {
     setHeight(Math.min(360, Math.ceil(node.getBoundingClientRect().height)));
   };
+
   return (
     <div className="flex min-h-0 flex-col" style={{ height }}>
       <ReadOnlySourcePreview {...props} onPostRender={measure} />
@@ -43,78 +53,100 @@ export default function NotebookPreview(props: {
   const [saved] = useState(() => savedPositions.get(positionKey));
   const [visible, setVisible] = useState(saved?.visible ?? 20);
   const scroll = useRef<HTMLDivElement>(null);
+
   const savePosition = (root: HTMLElement, expanded: number) => {
     const top = root.getBoundingClientRect().top;
     const cells = Array.from(cellsOf(root));
+
     const cell = Math.max(
       0,
       cells.findIndex((node) => node.getBoundingClientRect().bottom > top),
     );
+
     savedPositions.set(positionKey, {
       visible: expanded,
       cell,
       offset: top - (cells[cell]?.getBoundingClientRect().top ?? top),
     });
   };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Return a reopened notebook to its saved cell once the cells have laid out.
   useLayoutEffect(() => {
     const root = scroll.current;
     const cell = saved && root ? cellsOf(root)[saved.cell] : undefined;
+
     if (!root || !saved || !cell) return;
     root.scrollTop +=
       cell.getBoundingClientRect().top - root.getBoundingClientRect().top + saved.offset;
   }, [saved]);
+
   const [outputView, setOutputView] = useState(() => ({
     mounted: new Set<string>(),
     heights: new Map<string, number>(),
   }));
+
   const outputCount = props.notebook.cells
     .slice(0, visible)
     .reduce(
       (count, cell) => count + cell.outputs.filter((output) => output.kind === "html").length,
       0,
     );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe output visibility and measure departing outputs to bound iframe lifetimes while preserving scroll height.
   useEffect(() => {
     const root = scroll.current;
+
     if (!root || !outputCount) return;
     const inView = new Set<Element>();
     const nearby = new Set<Element>();
     let active = new Set<Element>();
     const outputKey = (node: Element) => node.getAttribute("data-notebook-output")!;
+
     const track = (candidates: Set<Element>) => (entries: IntersectionObserverEntry[]) => {
       for (const entry of entries) {
         if (entry.isIntersecting) candidates.add(entry.target);
         else candidates.delete(entry.target);
       }
+
       // Mount every visible output. Only preload while the total is below 16.
       const next = new Set(inView);
+
       for (const node of nearby) {
         if (next.size >= 16) break;
         next.add(node);
       }
+
       const departing = [...active].filter((node) => !next.has(node));
+
       if (active.size === next.size && departing.length === 0) return;
-      const measured = departing
-        .map((node) => [outputKey(node), node.clientHeight] as const)
-        .filter(([, height]) => height > 0);
+
+      const measured = departing.flatMap((node) => {
+        const height = node.clientHeight;
+
+        return height > 0 ? [[outputKey(node), height] as const] : [];
+      });
+
       active = next;
       setOutputView((old) => ({
         mounted: new Set(Array.from(next, outputKey)),
         heights: new Map([...old.heights, ...measured]),
       }));
     };
+
     const viewportObserver = new IntersectionObserver(track(inView), { root });
     const preloadObserver = new IntersectionObserver(track(nearby), { root, rootMargin: "160px" });
+
     for (const node of root.querySelectorAll("[data-notebook-output]")) {
       viewportObserver.observe(node);
       preloadObserver.observe(node);
     }
+
     return () => {
       viewportObserver.disconnect();
       preloadObserver.disconnect();
     };
   }, [outputCount]);
+
   return (
     <>
       <div
@@ -158,7 +190,7 @@ export default function NotebookPreview(props: {
                 />
               ) : cell.source.trim() ? (
                 <NotebookSource
-                  name={`cell.${cell.kind === "code" ? (({ python: "py", javascript: "js", typescript: "ts", julia: "jl" } as Record<string, string>)[props.notebook.language] ?? props.notebook.language) : "txt"}`}
+                  name={`cell.${cell.kind === "code" ? (NOTEBOOK_SOURCE_EXTENSIONS.get(props.notebook.language) ?? props.notebook.language) : "txt"}`}
                   text={cell.source}
                 />
               ) : null}
@@ -166,6 +198,7 @@ export default function NotebookPreview(props: {
                 const key = `${index}-${outputIndex}`;
                 const mounted = outputView.mounted.has(key);
                 const estimatedHeight = outputView.heights.get(key) ?? 80;
+
                 return (
                   <div
                     key={outputIndex}
@@ -175,27 +208,27 @@ export default function NotebookPreview(props: {
                       minHeight: output.kind === "html" && !mounted ? estimatedHeight : undefined,
                     }}
                   >
-                    {output.kind === "html" ? (
-                      mounted ? (
-                        <DocumentPages
-                          html={output.text}
-                          name={gt("Cell {number} HTML output", { number: String(index + 1) })}
-                          output
-                          estimatedOutputHeight={estimatedHeight}
-                        />
-                      ) : null
-                    ) : output.kind === "image" ? (
+                    {output.kind === "html" && mounted ? (
+                      <DocumentPages
+                        html={output.text}
+                        name={gt("Cell {number} HTML output", { number: String(index + 1) })}
+                        output
+                        estimatedOutputHeight={estimatedHeight}
+                      />
+                    ) : null}
+                    {output.kind === "image" ? (
                       <img
                         src={output.text}
                         alt={gt("Cell {number} output", { number: String(index + 1) })}
                         loading="lazy"
                         className="max-h-96 max-w-full p-4 object-contain"
                       />
-                    ) : (
+                    ) : null}
+                    {output.kind === "text" ? (
                       <pre className="overflow-x-auto p-4 text-xs whitespace-pre-wrap break-words">
                         {output.text}
                       </pre>
-                    )}
+                    ) : null}
                   </div>
                 );
               })}

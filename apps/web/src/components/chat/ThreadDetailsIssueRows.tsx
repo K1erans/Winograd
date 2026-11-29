@@ -43,6 +43,7 @@ function LinkedIssueRow({
   const state = detail === null ? null : issueStatePresentation(detail.state);
   const Icon = state?.Icon ?? IssueGlyph.issue;
   const title = detail?.title ?? link.title;
+
   const anchorProps = {
     href: link.url,
     target: "_blank",
@@ -50,13 +51,16 @@ function LinkedIssueRow({
     "aria-label": gt("Issue {key}: {title}", { key: link.displayKey, title }),
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
+
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+
       if (configs.get(threadRef.environmentId)?.environment.capabilities.issues !== true) return;
       event.preventDefault();
       useRightPanelStore.getState().openIssue(threadRef, link);
       onOpen?.();
     },
   };
+
   const glyph = (
     <Icon
       aria-hidden={state === null ? true : undefined}
@@ -65,6 +69,7 @@ function LinkedIssueRow({
       className={cn("size-4 shrink-0", state?.toneClassName ?? "text-muted-foreground")}
     />
   );
+
   const comments =
     detail !== null && detail.commentCount > 0 ? (
       <span
@@ -78,6 +83,7 @@ function LinkedIssueRow({
         <span aria-hidden>{detail.commentCount}</span>
       </span>
     ) : null;
+
   const trackerIcon = (
     <trackerPresentation.Icon
       role="img"
@@ -85,6 +91,7 @@ function LinkedIssueRow({
       className="size-3 shrink-0"
     />
   );
+
   const lines = (
     <>
       {glyph}
@@ -105,6 +112,7 @@ function LinkedIssueRow({
       />
     </>
   );
+
   return compact ? (
     <div className="pb-1.5">
       <SharedTooltipTrigger
@@ -158,6 +166,7 @@ export function ThreadDetailsIssueRows({
   const [expandedThread, setExpandedThread] = useState<string | null>(null);
   const threadKey = scopedThreadKey(threadRef);
   const expanded = expandedThread === threadKey;
+
   const row = (link: ThreadIssueLink) => (
     <LinkedIssueRow
       key={threadIssueKeyOf(link)}
@@ -168,8 +177,11 @@ export function ThreadDetailsIssueRows({
       onOpen={onOpen}
     />
   );
+
   const [first, ...rest] = links;
+
   if (first === undefined || !compact || rest.length === 0) return <>{links.map(row)}</>;
+
   return (
     <>
       {row(first)}

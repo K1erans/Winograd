@@ -70,18 +70,22 @@ import {
   MCP_HTTP_PATH,
 } from "./httpCors.ts";
 import { requestUrl } from "./requestUrl.ts";
+import { Predicate } from "effect";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
 const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
 // Opaque origin blocks cookies, storage and API access while allowing scripts.
 // Agent HTML can open without a click, so disallow blocking modals.
 const HTML_CONTENT_SECURITY_POLICY =
   "sandbox allow-scripts allow-forms allow-popups allow-downloads";
 
 const XML_DOCUMENT_MIME_TYPE_PATTERN = /(?:\/xml(?:$|-)|\+xml$)/i;
+
 // Proxies may strip disposition; force document-capable downloads to octet-stream.
 const DOWNLOAD_MIME_TYPE_PATTERN = /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/;
+
 const isSafeDownloadMimeType = (mimeType: string): boolean =>
   DOWNLOAD_MIME_TYPE_PATTERN.test(mimeType) &&
   !/^text\/html$/i.test(mimeType.trim()) &&
@@ -90,7 +94,9 @@ const isSafeDownloadMimeType = (mimeType: string): boolean =>
 // The served type and its sandbox policy come from this one answer, so they cannot disagree.
 const inlineAssetMimeType = (filePath: string, claimed: string | undefined): string => {
   const claimedType = claimed?.split(";", 1)[0]?.trim().toLowerCase();
+
   if (claimedType !== undefined && DOWNLOAD_MIME_TYPE_PATTERN.test(claimedType)) return claimedType;
+
   return (
     hostPreviewMimeTypeFromExtension(/\.[^./\\]+$/.exec(filePath)?.[0] ?? "") ??
     Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream")
@@ -101,18 +107,35 @@ export function downloadContentDisposition(fileName?: string): string {
   if (fileName === undefined) {
     return "attachment";
   }
+
   // toWellFormed: encodeURIComponent throws URIError on unpaired surrogates.
   const sanitized = fileName.toWellFormed().replace(/[\p{Cc}"\\]/gu, "_");
   const asciiFallback = sanitized.replace(/[^\u0020-\u007e]/g, "_");
   const needsExtended = asciiFallback !== sanitized;
+
   const extendedName = encodeURIComponent(sanitized).replace(
     /['()*]/g,
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
   );
+
   return `attachment; filename="${asciiFallback}"${
     needsExtended ? `; filename*=UTF-8''${extendedName}` : ""
   }`;
 }
+
+// A type alias, not an interface, so it stays assignable to the response's header record.
+type AssetResponseHeaders = {
+  "Cache-Control": string;
+  "X-Content-Type-Options": string;
+  "Content-Type": string;
+  "Content-Disposition"?: string;
+  "Content-Security-Policy"?: string;
+  "Content-Length"?: string;
+  "Content-Range"?: string;
+  "Accept-Ranges"?: string;
+  "Last-Modified"?: string;
+  ETag?: string;
+};
 
 export function assetResponseHeaders(
   filePath: string,
@@ -121,8 +144,9 @@ export function assetResponseHeaders(
     readonly fileName?: string;
     readonly mimeType?: string;
   },
-): Record<string, string> {
+): AssetResponseHeaders {
   const base = { "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff" };
+
   if (options?.download) {
     return {
       ...base,
@@ -134,7 +158,9 @@ export function assetResponseHeaders(
           : "application/octet-stream",
     };
   }
+
   const mimeType = inlineAssetMimeType(filePath, options?.mimeType);
+
   if (mimeType === "text/html") {
     return {
       ...base,
@@ -142,30 +168,37 @@ export function assetResponseHeaders(
       "Content-Security-Policy": HTML_CONTENT_SECURITY_POLICY,
     };
   }
-  return {
-    ...base,
-    "Content-Type": mimeType,
-    // XML types render as documents, so they get the same policy as SVG.
-    ...(XML_DOCUMENT_MIME_TYPE_PATTERN.test(mimeType)
-      ? { "Content-Security-Policy": SVG_CONTENT_SECURITY_POLICY }
-      : {}),
-  };
+
+  const headers: AssetResponseHeaders = { ...base, "Content-Type": mimeType };
+
+  // XML types render as documents, so they get the same policy as SVG.
+  if (XML_DOCUMENT_MIME_TYPE_PATTERN.test(mimeType)) {
+    headers["Content-Security-Policy"] = SVG_CONTENT_SECURITY_POLICY;
+  }
+
+  return headers;
 }
 
 function assetByteRange(header: string, size: bigint) {
   const match = /^bytes=(\d*)-(\d*)$/i.exec(header.trim());
+
   if (!match || (!match[1] && !match[2])) return null;
   const first = match[1] ? BigInt(match[1]) : null;
   const last = match[2] ? BigInt(match[2]) : null;
+
   if (first !== null && last !== null && last < first) return null;
+
   if (size === 0n || (first !== null && first >= size) || (first === null && last === 0n)) {
     return { _tag: "Unsatisfiable" as const };
   }
+
   const start = first ?? (last! >= size ? 0n : size - last!);
   const end = first === null || last === null || last >= size ? size - 1n : last;
+
   if (!Number.isSafeInteger(Number(start)) || !Number.isSafeInteger(Number(end))) {
     return { _tag: "Unsatisfiable" as const };
   }
+
   return {
     _tag: "Range" as const,
     offset: start,
@@ -188,19 +221,23 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   method: "GET" | "HEAD" = "GET",
 ) {
   const headers = assetResponseHeaders(asset.path, asset);
+
   if (asset.renderIntent === "file-preview") {
     // The signed URL stays the same while the workspace file changes, so a reload must revalidate.
     headers["Cache-Control"] = "private, no-cache";
   }
+
   if (
     asset.renderIntent === "mcp-app" &&
     !asset.download &&
     headers["Content-Type"] === "text/html; charset=utf-8"
   ) {
     const bytes = yield* readMcpAppHtml(asset.path);
+
     if (bytes === null) {
       return HttpServerResponse.text("MCP app is too large to preview.", { status: 413 });
     }
+
     const body = pipe(
       new TextDecoder().decode(bytes),
       injectMcpAppThemeBootstrap,
@@ -209,17 +246,21 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       injectMcpAppDocumentBootstrap,
       (html) => new TextEncoder().encode(html),
     );
+
     headers["Content-Length"] = String(body.byteLength);
+
     return method === "HEAD"
       ? HttpServerResponse.empty({ status: 200, headers })
       : HttpServerResponse.uint8Array(body, { headers });
   }
+
   if (
     asset.renderIntent === "file-preview" &&
     !asset.download &&
     headers["Content-Type"] === "text/html; charset=utf-8"
   ) {
     const bytes = yield* readMcpAppHtml(asset.path);
+
     // A page too large to buffer is served as is, without scroll restoration.
     if (bytes !== null) {
       const script = new TextEncoder().encode(FILE_PREVIEW_SCROLL_SCRIPT);
@@ -227,34 +268,41 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       body.set(bytes);
       body.set(script, bytes.byteLength);
       headers["Content-Length"] = String(body.byteLength);
+
       return method === "HEAD"
         ? HttpServerResponse.empty({ status: 200, headers })
         : HttpServerResponse.uint8Array(body, { headers });
     }
   }
+
   const mediaFile = asset.file;
   const mediaInfo = mediaFile ? yield* statMediaFile(asset.path, mediaFile) : undefined;
   const isMedia = /^(?:audio|video)\//i.test(asset.mimeType ?? "");
+
   if (isMedia) {
     // Without file identity, validators cannot guarantee byte equality; attachments must also expire with their URL.
     headers["Cache-Control"] = "private, no-store";
   }
+
   let status = 200;
   let offset = 0n;
   let bytesToRead: bigint | undefined;
   {
     headers["Accept-Ranges"] = "bytes";
+
     // If-Range requires a matching validator. A full response is safe when we cannot validate it.
     if (method === "GET" && rangeHeader && ifRangeHeader === undefined) {
       const fs = yield* FileSystem.FileSystem;
       const info = mediaInfo ?? (yield* fs.stat(asset.path));
       const range = assetByteRange(rangeHeader, info.size);
+
       if (range?._tag === "Unsatisfiable") {
         return HttpServerResponse.empty({
           status: 416,
           headers: { ...headers, "Content-Range": `bytes */${info.size}` },
         });
       }
+
       if (range?._tag === "Range") {
         status = 206;
         offset = range.offset;
@@ -263,30 +311,38 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       }
     }
   }
+
   if (mediaFile && mediaInfo) {
     const size = bytesToRead ?? mediaInfo.size;
     headers["Content-Length"] = String(size);
+
     if (!isMedia) {
       headers["Last-Modified"] = mediaInfo.mtime.toUTCString();
       headers.ETag = `W/"${mediaInfo.size.toString(16)}-${mediaInfo.mtimeMs.toString(16)}"`;
     }
+
     if (method === "HEAD" || size === 0n) {
       return HttpServerResponse.empty({ status, headers });
     }
+
     const body = streamMediaFile(mediaFile, offset, size);
+
     if (!body) {
       return HttpServerResponse.text("File is too large to preview.", { status: 413 });
     }
+
     return HttpServerResponse.stream(body, {
       status,
       headers,
     });
   }
+
   return yield* HttpServerResponse.file(asset.path, { status, offset, bytesToRead, headers });
 });
 
 // The default body limit for API routes. Routes that take more set their own limit.
 export const API_MAX_BODY_BYTES = 1024 * 1024;
+
 export const layerApiBodyLimit = HttpRouter.middleware(
   Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(API_MAX_BODY_BYTES)),
 ).layer;
@@ -299,12 +355,14 @@ function withVaryOrigin(
   response: HttpServerResponse.HttpServerResponse,
 ): HttpServerResponse.HttpServerResponse {
   const existing = response.headers.vary;
+
   if (
     existing !== undefined &&
     existing.split(",").some((token) => token.trim().toLowerCase() === "origin")
   ) {
     return response;
   }
+
   return HttpServerResponse.setHeader(
     response,
     "vary",
@@ -316,6 +374,7 @@ export const layerBrowserApiCors = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const devOrigin = config.devUrl?.origin;
+
     // Credentialed dev requests need explicit Vite/Electron origins; originless desktop/native
     // requests and packaged servers use the non-credentialed wildcard.
     const wildcardCors = HttpMiddleware.cors({
@@ -323,6 +382,7 @@ export const layerBrowserApiCors = Layer.unwrap(
       allowedHeaders: browserApiCorsAllowedHeaders,
       maxAge: 600,
     });
+
     const devCors = devOrigin
       ? HttpMiddleware.cors({
           allowedOrigins: [devOrigin, ...DESKTOP_RENDERER_ORIGINS, ...config.devAllowedOrigins],
@@ -332,17 +392,23 @@ export const layerBrowserApiCors = Layer.unwrap(
           maxAge: 600,
         })
       : undefined;
+
     return HttpRouter.middleware(
       (httpEffect) => {
         const withWildcardCors = wildcardCors(httpEffect);
         const withDevCors = devCors ? devCors(httpEffect) : undefined;
+
         return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
           if (request.url.split("?", 1)[0] === MCP_HTTP_PATH) return httpEffect;
+
           if (!withDevCors) return withWildcardCors;
+
           if (request.headers.origin !== undefined) return withDevCors;
+
           if (request.method === "OPTIONS") {
             return Effect.map(withWildcardCors, withVaryOrigin);
           }
+
           return HttpEffect.appendPreResponseHandler((_request, response) =>
             Effect.succeed(withVaryOrigin(response)),
           ).pipe(Effect.andThen(withWildcardCors));
@@ -358,6 +424,7 @@ function isLoopbackHostname(hostname: string): boolean {
     .trim()
     .toLowerCase()
     .replace(/^\[(.*)\]$/, "$1");
+
   return LOOPBACK_HOSTNAMES.has(normalizedHostname);
 }
 
@@ -366,6 +433,7 @@ function resolveDevRedirectUrl(devUrl: URL, requestUrl: URL): string {
   redirectUrl.pathname = requestUrl.pathname;
   redirectUrl.search = requestUrl.search;
   redirectUrl.hash = requestUrl.hash;
+
   return redirectUrl.toString();
 }
 
@@ -376,6 +444,7 @@ const authenticateRawRouteWithScope =
   ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+
     const session = yield* serverAuth.authenticateHttpRequest(request).pipe(
       Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
         failEnvironmentAuthInvalid(
@@ -387,6 +456,7 @@ const authenticateRawRouteWithScope =
         failEnvironmentInternal("internal_error", error),
       ),
     );
+
     if (!session.scopes.includes(scope)) {
       return yield* failEnvironmentScopeRequired(scope);
     }
@@ -397,10 +467,12 @@ export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
   "metadata",
   Effect.fnUntraced(function* (handlers) {
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+
     return handlers.handle(
       "descriptor",
       Effect.fn("environment.metadata.descriptor")(function* (args) {
         yield* annotateEnvironmentRequest(args.endpoint.name);
+
         return yield* serverEnvironment.getDescriptor;
       }, traceRelayRequest),
     );
@@ -416,9 +488,11 @@ export const layerDesktopReadinessProofRoute = HttpRouter.add(
     const config = yield* ServerConfig.ServerConfig;
     const request = yield* HttpServerRequest.HttpServerRequest;
     const secret = config.desktopReadinessSecret;
+
     const challenge = Option.getOrUndefined(requestUrl(request))?.searchParams.get(
       DESKTOP_READINESS_CHALLENGE_PARAM,
     );
+
     if (
       secret === undefined ||
       !challenge ||
@@ -426,6 +500,7 @@ export const layerDesktopReadinessProofRoute = HttpRouter.add(
     ) {
       return HttpServerResponse.empty({ status: 404 });
     }
+
     return HttpServerResponse.text(yield* desktopReadinessProof(secret, challenge));
   }),
 );
@@ -495,6 +570,7 @@ const UNTRACED_REQUEST_PATHS: ReadonlySet<string> = new Set([OTLP_TRACES_PROXY_P
 // HttpRouter.serve builds routes privately; provide the server-wide TracerDisabledWhen to the served layer.
 const layerUntracedRequests = Layer.succeed(HttpMiddleware.TracerDisabledWhen)((request) => {
   const queryIndex = request.url.indexOf("?");
+
   return UNTRACED_REQUEST_PATHS.has(
     queryIndex === -1 ? request.url : request.url.slice(0, queryIndex),
   );
@@ -509,9 +585,9 @@ export const withUntracedRequests = Layer.provide(layerUntracedRequests);
 export const withRootRequestSpans = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
   Layer.fromBuild((memoMap, scope) =>
     Layer.buildWithMemoMap(layer, memoMap, scope).pipe(
-      // ParentSpan is optional to every reader, so removing it leaves R satisfied.
       Effect.updateContext(
         (context: Context.Context<R>) =>
+          // SAFETY: ParentSpan is optional to every reader, so removing it leaves R satisfied.
           Context.omit(Tracer.ParentSpan)(context) as Context.Context<R>,
       ),
     ),
@@ -523,12 +599,14 @@ export const layerAssetRoute = HttpRouter.add(
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = requestUrl(request);
+
     if (Option.isNone(url)) {
       return HttpServerResponse.text("Bad Request", { status: 400 });
     }
 
     const suffix = url.value.pathname.slice(`${ASSET_ROUTE_PREFIX}/`.length);
     const separatorIndex = suffix.indexOf("/");
+
     if (separatorIndex <= 0) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
@@ -537,15 +615,18 @@ export const layerAssetRoute = HttpRouter.add(
       suffix.slice(0, separatorIndex),
       suffix.slice(separatorIndex + 1),
     );
+
     if (!asset) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
+
     if (asset.kind === "bytes") {
       return HttpServerResponse.uint8Array(asset.bytes, {
         contentType: asset.mimeType,
         headers: { "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff" },
       });
     }
+
     if (asset.kind === "source-control-media") {
       return yield* sourceControlMediaResponse(asset, request.headers).pipe(
         Effect.tapError((cause) =>
@@ -564,6 +645,7 @@ export const layerAssetRoute = HttpRouter.add(
         ),
       );
     }
+
     return yield* assetFileResponse(
       asset,
       request.method === "GET" ? request.headers.range : undefined,
@@ -582,20 +664,25 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = requestUrl(request);
+
     if (Option.isNone(url)) {
       return HttpServerResponse.text("Bad Request", { status: 400 });
     }
 
     const token = url.value.pathname.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length);
+
     if (!token) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
+
     const claims = yield* validateAttachmentUploadToken(token);
+
     if (!claims) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
 
     const contentLengthHeader = request.headers["content-length"];
+
     if (
       contentLengthHeader !== undefined &&
       (!Number.isInteger(Number(contentLengthHeader)) ||
@@ -609,6 +696,7 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
     // Keep the request stream in the route scope until the response is sent.
     const bodyPull = yield* Stream.toPull(request.stream);
     const stored = yield* storeAttachmentUpload(claims, Stream.fromPull(Effect.succeed(bodyPull)));
+
     return stored.ok
       ? HttpServerResponse.empty({ status: 204 })
       : HttpServerResponse.text(stored.detail, { status: stored.status });
@@ -631,11 +719,14 @@ const decodeBuildManifest = Schema.decodeUnknownEffect(
 
 const loadImmutableBuildAssets = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
+
   const staticDir =
     config.staticDir ?? (config.devUrl ? yield* ServerConfig.resolveStaticDir() : undefined);
+
   if (!staticDir) return new Set<string>();
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   return yield* fileSystem.readFileString(path.join(staticDir, ".vite", "manifest.json")).pipe(
     Effect.flatMap(decodeBuildManifest),
     Effect.map(
@@ -655,16 +746,20 @@ const loadImmutableBuildAssets = Effect.gen(function* () {
 const openStaticFile = Effect.fn("openStaticFile")(function* (filePath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const pathInfo = yield* fileSystem.stat(filePath).pipe(Effect.orElseSucceed(() => null));
+
   if (pathInfo?.type !== "File") return null;
+
   const file = yield* fileSystem.open(filePath, { flag: "r" }).pipe(
     Effect.catchTags({
       PlatformError: (error) =>
-        error.reason._tag === "NotFound" ? Effect.succeed(null) : Effect.fail(error),
+        Predicate.isTagged(error.reason, "NotFound") ? Effect.succeed(null) : Effect.fail(error),
     }),
   );
+
   // Electron asar can stat and read files even when opening a handle returns NotFound.
   // Refresh path metadata because the file may have been replaced since the first stat.
   const info = yield* file === null ? fileSystem.stat(filePath) : file.stat;
+
   return info.type === "File" ? { file, info } : null;
 });
 
@@ -675,7 +770,9 @@ const streamStaticFile = (file: FileSystem.File, size: bigint) =>
       if (offset >= size) return;
       const remaining = size - offset;
       const bytes = yield* file.readAlloc(Number(remaining < 65_536n ? remaining : 65_536n));
+
       if (Option.isNone(bytes)) return;
+
       return [bytes.value, offset + BigInt(bytes.value.byteLength)] as const;
     }),
   );
@@ -696,6 +793,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     }
 
     const config = yield* ServerConfig.ServerConfig;
+
     if (config.devUrl && isDevProxiedPath(url.value.pathname)) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
@@ -708,6 +806,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
 
     const staticDir =
       config.staticDir ?? (config.devUrl ? yield* ServerConfig.resolveStaticDir() : undefined);
+
     if (!staticDir && config.devUrl) {
       // `vp run dev --share --built` prints the pairing URL before its first
       // web build lands in apps/web/dist. Reload until it does.
@@ -716,6 +815,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
         { status: 503, contentType: "text/html", headers: { "Retry-After": "2" } },
       );
     }
+
     if (!staticDir) {
       return HttpServerResponse.text("No static directory configured and no dev URL set.", {
         status: 503,
@@ -729,6 +829,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     const hasRawLeadingParentSegment = rawStaticRelativePath.startsWith("..");
     const staticRelativePath = path.normalize(rawStaticRelativePath).replace(/^[/\\]+/, "");
     const hasPathTraversalSegment = staticRelativePath.startsWith("..");
+
     if (
       staticRelativePath.length === 0 ||
       hasRawLeadingParentSegment ||
@@ -743,40 +844,50 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       candidate.startsWith(staticRoot.endsWith(path.sep) ? staticRoot : `${staticRoot}${path.sep}`);
 
     let filePath = path.resolve(staticRoot, staticRelativePath);
+
     if (!isWithinStaticRoot(filePath)) {
       return HttpServerResponse.text("Invalid static file path", { status: 400 });
     }
 
     const ext = path.extname(filePath);
+
     if (!ext) {
       filePath = path.resolve(filePath, "index.html");
+
       if (!isWithinStaticRoot(filePath)) {
         return HttpServerResponse.text("Invalid static file path", { status: 400 });
       }
     }
 
     let opened = yield* openStaticFile(filePath);
+
     if (!opened) {
       filePath = path.resolve(staticRoot, "index.html");
       opened = yield* openStaticFile(filePath);
+
       if (!opened) {
         return HttpServerResponse.text("Not Found", { status: 404 });
       }
     }
+
     const fileInfo = opened.info;
     const mimeType = Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream");
     const isHtml = mimeType === "text/html";
 
     // A hash-like name is not enough: custom static files can use the same naming pattern.
     const relativePath = path.relative(staticRoot, filePath).replaceAll("\\", "/");
+
     const immutable =
       !isHtml &&
       /^assets\/.+-[\w-]{8}\.[^/]+$/.test(relativePath) &&
       immutableBuildAssets.has(relativePath);
+
     const cacheControl = immutable ? "public, max-age=31536000, immutable" : "no-cache";
+
     const validators = (info: FileSystem.File.Info) => {
       // Deployments can preserve HTML size and mtime while changing its bundle URLs.
       const modifiedAt = isHtml ? undefined : Option.getOrUndefined(info.mtime);
+
       return modifiedAt
         ? {
             ETag: `W/"${info.size.toString(16)}-${modifiedAt.getTime().toString(16)}"`,
@@ -784,21 +895,23 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
           }
         : {};
     };
-    const headers: Record<string, string> = {
-      "Cache-Control": cacheControl,
-      ...(isHtml ? SPA_FRAME_HEADERS : {}),
-      ...validators(fileInfo),
-    };
+
+    const headers: Record<string, string> = isHtml
+      ? { "Cache-Control": cacheControl, ...SPA_FRAME_HEADERS, ...validators(fileInfo) }
+      : { "Cache-Control": cacheControl, ...validators(fileInfo) };
+
     const etag = headers.ETag;
     const lastModified = headers["Last-Modified"];
 
     // If-None-Match precedes dates and uses weak GET/HEAD comparison even across compression.
     const ifNoneMatch = request.headers["if-none-match"];
     const ifModifiedSince = request.headers["if-modified-since"];
+
     const unchanged =
       ifNoneMatch !== undefined
         ? ifNoneMatch.split(",").some((value) => {
             const candidate = value.trim();
+
             return (
               candidate === "*" ||
               (etag !== undefined && candidate.replace(/^W\//i, "") === etag.slice(2))
@@ -807,6 +920,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
         : ifModifiedSince !== undefined &&
           lastModified !== undefined &&
           Date.parse(lastModified) <= Date.parse(ifModifiedSince);
+
     if (!isHtml && unchanged) {
       return HttpServerResponse.empty({
         status: 304,
@@ -815,20 +929,28 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     }
 
     const contentType = isHtml ? "text/html; charset=utf-8" : mimeType;
+
     if (opened.file === null && request.method !== "HEAD") {
       const fileSystem = yield* FileSystem.FileSystem;
       // Complete fallback reads before success headers; stream errors arrive too late for a 500.
       const bytes = yield* fileSystem.readFile(filePath);
       const info = yield* fileSystem.stat(filePath);
+
       return HttpServerResponse.uint8Array(bytes, {
-        headers: {
-          "Cache-Control": cacheControl,
-          ...(isHtml ? SPA_FRAME_HEADERS : {}),
-          ...validators({ ...info, size: ByteSize.bytes(bytes.byteLength) }),
-        },
+        headers: isHtml
+          ? {
+              "Cache-Control": cacheControl,
+              ...SPA_FRAME_HEADERS,
+              ...validators({ ...info, size: ByteSize.bytes(bytes.byteLength) }),
+            }
+          : {
+              "Cache-Control": cacheControl,
+              ...validators({ ...info, size: ByteSize.bytes(bytes.byteLength) }),
+            },
         contentType,
       });
     }
+
     // The request scope closes the handle for GET, HEAD, 304, errors, and cancellation.
     // HEAD still passes through compression, which selects headers without reading the stream.
     return HttpServerResponse.stream(

@@ -13,6 +13,7 @@ function remember(key: string, image: SentImageHandoff) {
   if (!Number.isFinite(image.aspectRatio) || image.aspectRatio <= 0) return;
   images.delete(key);
   images.set(key, image);
+
   if (images.size > MAX_ENTRIES) images.delete(images.keys().next().value!);
 }
 

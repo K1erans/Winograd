@@ -16,12 +16,12 @@ export class TurnItemPositionStoreError extends Schema.TaggedError<TurnItemPosit
 
 const isTurnItemPositionStoreError = Schema.is(TurnItemPositionStoreError);
 
-export interface TurnItemPositionStoreV2Shape {
+export interface TurnItemPositionStoreV2Api {
   readonly allocate: (input: {
     readonly threadId: ThreadId;
     readonly turnItemId: TurnItemId;
     readonly runId: RunId | null;
-    readonly runOrdinal?: number;
+    readonly runOrdinal?: number | undefined;
     // `run_start` takes the run's unused first slot, ahead of its items, and appends once it is taken.
     readonly placement?: "append" | "run_start";
     // Keep an existing position even when it lies outside the run's range.
@@ -35,7 +35,7 @@ export interface TurnItemPositionStoreV2Shape {
 
 export class TurnItemPositionStoreV2 extends Context.Service<
   TurnItemPositionStoreV2,
-  TurnItemPositionStoreV2Shape
+  TurnItemPositionStoreV2Api
 >()("wino/orchestration-v2/TurnItemPositionStore/TurnItemPositionStoreV2") {}
 
 export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlClient> = Layer.effect(
@@ -43,7 +43,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
 
-    const allocate: TurnItemPositionStoreV2Shape["allocate"] =
+    const allocate: TurnItemPositionStoreV2Api["allocate"] =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(
         function* ({
@@ -60,6 +60,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId}
           LIMIT 1
         `;
+
           const runRows =
             runId === null || suppliedRunOrdinal !== undefined
               ? []
@@ -69,10 +70,12 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
                 WHERE thread_id = ${threadId} AND run_id = ${runId}
                 LIMIT 1
               `;
+
           const runOrdinal = suppliedRunOrdinal ?? runRows[0]?.ordinal ?? null;
           const lowerBound = runOrdinal === null ? 0 : runOrdinal * 1_000_000;
           const upperBound = runOrdinal === null ? 999_999 : lowerBound + 999_999;
           const current = existing[0]?.ordinal;
+
           if (current !== undefined) {
             // A steer that missed its turn starts the next run; it moves into that run's range.
             if (
@@ -82,6 +85,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
             ) {
               return current;
             }
+
             yield* sql`
             UPDATE orchestration_v2_turn_item_positions
             SET ordinal = (
@@ -111,13 +115,16 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
             ON CONFLICT(thread_id, turn_item_id) DO NOTHING
           `;
           }
+
           const rows = yield* sql<{ readonly ordinal: number }>`
           SELECT ordinal
           FROM orchestration_v2_turn_item_positions
           WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId}
           LIMIT 1
         `;
+
           const ordinal = rows[0]?.ordinal;
+
           if (ordinal === undefined) {
             return yield* new TurnItemPositionStoreError({
               threadId,
@@ -125,6 +132,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
               cause: "Position allocation returned no row.",
             });
           }
+
           return ordinal;
         },
         (effect, { threadId, turnItemId }) =>
@@ -147,7 +155,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           runId: item.runId,
           // Queued steers keep their submission order until their run starts (see Orchestrator).
           keepExisting: item.status === "pending",
-          ...(runOrdinal === undefined ? {} : { runOrdinal }),
+          runOrdinal,
         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
       }),
     });

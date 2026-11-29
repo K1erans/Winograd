@@ -37,6 +37,7 @@ import {
   FeedbackTrace,
   type FeedbackSource,
 } from "./FeedbackReport.ts";
+import { Predicate } from "effect";
 
 const CARD_PREFIX = "turn-item:feedback-request:";
 
@@ -116,17 +117,30 @@ const make = Effect.gen(function* () {
     conversationTrace?: AgentFeedbackTrace,
   ) =>
     threads
-      .dispatch({
-        type: "feedback_request.record",
-        commandId: CommandId.make(`feedback-request:${card.reportId}:${feedbackStatus}`),
-        threadId: card.threadId,
-        runId: card.runId,
-        nodeId: card.nodeId,
-        turnItemId: TurnItemId.make(`${CARD_PREFIX}${card.reportId}`),
-        preview: card.preview,
-        ...(conversationTrace === undefined ? {} : { conversationTrace }),
-        feedbackStatus,
-      })
+      .dispatch(
+        conversationTrace === undefined
+          ? {
+              type: "feedback_request.record",
+              commandId: CommandId.make(`feedback-request:${card.reportId}:${feedbackStatus}`),
+              threadId: card.threadId,
+              runId: card.runId,
+              nodeId: card.nodeId,
+              turnItemId: TurnItemId.make(`${CARD_PREFIX}${card.reportId}`),
+              preview: card.preview,
+              feedbackStatus,
+            }
+          : {
+              type: "feedback_request.record",
+              commandId: CommandId.make(`feedback-request:${card.reportId}:${feedbackStatus}`),
+              threadId: card.threadId,
+              runId: card.runId,
+              nodeId: card.nodeId,
+              turnItemId: TurnItemId.make(`${CARD_PREFIX}${card.reportId}`),
+              preview: card.preview,
+              conversationTrace,
+              feedbackStatus,
+            },
+      )
       .pipe(Effect.mapError(storageError));
 
   /** The unprompted report the next one would pass the limit of, or undefined. */
@@ -135,12 +149,16 @@ const make = Effect.gen(function* () {
       const [row] = yield* sql<{ readonly count: number }>`
         SELECT COUNT(*) AS count FROM agent_feedback
         WHERE run_id = ${runId} AND user_requested = 0`;
+
       return (row?.count ?? 0) >= MAX_REPORTS_PER_TURN ? ("turn" as const) : undefined;
     }
+
     const since = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { hours: 1 }));
+
     const [row] = yield* sql<{ readonly count: number }>`
       SELECT COUNT(*) AS count FROM agent_feedback
       WHERE run_id IS NULL AND created_at > ${since}`;
+
     return (row?.count ?? 0) >= MAX_REPORTS_OUTSIDE_TURNS_PER_HOUR ? ("hour" as const) : undefined;
   });
 
@@ -154,13 +172,16 @@ const make = Effect.gen(function* () {
     runId: RunId | null,
   ) {
     const traceJson = yield* encodeTrace(report.trace).pipe(Effect.mapError(storageError));
+
     const write = (mode: AgentFeedbackMode) =>
       sql.withTransaction(
         Effect.gen(function* () {
           if (!report.userRequested) {
             const limited = yield* overLimit(runId);
+
             if (limited !== undefined) return yield* new FeedbackLimitError({ scope: limited });
           }
+
           // Last before the insert: the mode can change while a card waits.
           yield* allowedBy(mode, report.userRequested, report.source);
           yield* sql`INSERT INTO agent_feedback ${sql.insert({
@@ -182,15 +203,16 @@ const make = Effect.gen(function* () {
           })}`;
         }),
       );
+
     yield* settings
       .withSettingsSnapshot(({ agentFeedback: { mode } }) =>
         report.userRequested ? write(mode) : lock.withPermit(write(mode)),
       )
       .pipe(
         Effect.mapError((error) =>
-          error._tag === "FeedbackLimitError" ||
-          error._tag === "FeedbackOffError" ||
-          error._tag === "FeedbackNotRequestedError"
+          Predicate.isTagged(error, "FeedbackLimitError") ||
+          Predicate.isTagged(error, "FeedbackOffError") ||
+          Predicate.isTagged(error, "FeedbackNotRequestedError")
             ? error
             : storageError(error),
         ),
@@ -203,27 +225,34 @@ const make = Effect.gen(function* () {
     dimensions: Partial<ProviderDimensions>,
   ) {
     const { kind, subject, expected, actual, workaround, trace, userRequested, source } = report;
+
     // A report links to no install. One that left without the user seeing it carries only its
     // categories; the agent's text stays in the local copy.
     const sent = yield* analytics.record(
       "agent.feedback",
-      {
-        kind,
-        subject,
-        ...(userRequested ? { expected, actual, workaround } : {}),
-        trace,
-        userRequested,
-        source,
-        ...dimensions,
-      },
+      userRequested
+        ? {
+            kind,
+            subject,
+            expected,
+            actual,
+            workaround,
+            trace,
+            userRequested,
+            source,
+            ...dimensions,
+          }
+        : { kind, subject, trace, userRequested, source, ...dimensions },
       { anonymous: true },
     );
+
     if (!sent) {
       // A failed clear leaves the report reading as sent, on purpose: uncertain reads as sent.
       yield* sql`UPDATE agent_feedback SET sent = 0 WHERE id = ${report.id}`.pipe(
         Effect.mapError(storageError),
       );
     }
+
     return sent;
   });
 
@@ -243,7 +272,9 @@ const make = Effect.gen(function* () {
       threadId,
       createdAt: DateTime.formatIso(yield* DateTime.now),
     };
+
     yield* insert(report, runId);
+
     return { ...report, sent: yield* deliver(report, dimensions) };
   });
 
@@ -254,9 +285,11 @@ const make = Effect.gen(function* () {
           SELECT COUNT(*) AS count FROM orchestration_v2_projection_turn_items
           WHERE thread_id = ${card.threadId} AND run_id = ${card.runId}
             AND type = 'feedback_request'`.pipe(Effect.mapError(storageError));
+
         if ((shown?.count ?? 0) >= MAX_REPORTS_PER_TURN) {
           return yield* new FeedbackLimitError({ scope: "cards" });
         }
+
         yield* record(card, "pending", card.conversationTrace ?? undefined);
       }),
     );
@@ -267,10 +300,13 @@ const make = Effect.gen(function* () {
       "orchestration_v2.thread_id": input.threadId,
       "agent_feedback.answer": input.answer,
     });
+
     const fail = (reason: AgentFeedbackRequestError["reason"]) =>
       Effect.fail(new AgentFeedbackRequestError({ reason }));
+
     const recordFailed = (cause: unknown) =>
       new AgentFeedbackRequestError({ reason: "record_failed", cause });
+
     const { turnItems } = yield* threads
       .getThreadRecords(input.threadId, ["turnItems"], {
         turnItemTypes: ["feedback_request"],
@@ -279,7 +315,9 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError((cause) => new AgentFeedbackRequestError({ reason: "load_failed", cause })),
       );
+
     const item = turnItems.find((candidate) => candidate.id === input.turnItemId);
+
     // A fork lists the cards it inherited; only the thread that asked answers one.
     if (
       item?.type !== "feedback_request" ||
@@ -290,21 +328,26 @@ const make = Effect.gen(function* () {
     ) {
       return yield* fail("not_found");
     }
+
     if (item.feedbackStatus !== "pending") return yield* fail("already_answered");
+
     const card = {
       reportId: item.id.slice(CARD_PREFIX.length),
       threadId: input.threadId,
       runId: item.runId,
       nodeId: item.nodeId,
     };
+
     // Settles the card with the trace it sent. Without one, it keeps only the outline.
     const settle = (status: AgentFeedbackRequestStatus, trace = item.preview.trace) =>
       record({ ...card, preview: { ...item.preview, trace } }, status);
+
     const { runs } = yield* threads
       .getThreadRecords(input.threadId, ["runs"], { runIds: [card.runId] })
       .pipe(
         Effect.mapError((cause) => new AgentFeedbackRequestError({ reason: "load_failed", cause })),
       );
+
     const run = runs.find((candidate) => candidate.id === card.runId);
     const providerList = yield* providers.getProviders;
 
@@ -316,21 +359,27 @@ const make = Effect.gen(function* () {
           const [waiting] = yield* sql<{ readonly waiting: number }>`
             SELECT 1 AS waiting FROM orchestration_v2_projection_turn_items
             WHERE turn_item_id = ${item.id} AND status = 'waiting'`;
+
           if (waiting === undefined) return yield* fail("already_answered");
+
           // Stored before its card was settled, by a crash or a failed record: settle it now. A
           // report not known to be refused reads as sent.
           const [stored] = yield* sql<{ readonly sent: number; readonly trace: string | null }>`
             SELECT sent, trace FROM agent_feedback WHERE id = ${card.reportId}`;
+
           if (stored !== undefined) {
             if (stored.sent !== 1) return yield* settle("cancelled");
+
             return yield* settle("sent", yield* decodeTrace(stored.trace));
           }
+
           if (input.answer === "decline") return yield* settle("declined");
 
           const trace =
             input.includeConversation === true && item.conversationTrace !== undefined
               ? item.conversationTrace
               : item.preview.trace;
+
           const report = {
             ...item.preview,
             trace,
@@ -340,18 +389,23 @@ const make = Effect.gen(function* () {
             threadId: input.threadId,
             createdAt: DateTime.formatIso(yield* DateTime.now),
           };
+
           const off = yield* insert(report, card.runId).pipe(
             Effect.as(false),
             Effect.catchTags({ FeedbackOffError: () => Effect.succeed(true) }),
           );
+
           if (off) {
             yield* settle("cancelled");
+
             return yield* fail("feedback_off");
           }
+
           const sent = yield* deliver(
             report,
             run === undefined ? {} : providerDimensions(providerList, run.modelSelection),
           );
+
           // Telemetry off keeps the report on this machine, so the card says not sent.
           yield* sent ? settle("sent", trace) : settle("cancelled");
         }),

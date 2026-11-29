@@ -49,6 +49,7 @@ describe("GitCafe change request URLs", () => {
         repositoryUrl: "https://git.cafe/PingDotGG/T3Code",
       });
     }
+
     expect(parse("https://staging.git.cafe/team/repo/pull/7/files")).toMatchObject({
       host: "staging.git.cafe",
       repository: "team/repo",

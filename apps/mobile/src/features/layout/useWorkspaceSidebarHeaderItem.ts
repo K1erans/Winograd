@@ -6,7 +6,9 @@ import { useSidebarToggle } from "./useSidebarToggle";
 export function useWorkspaceSidebarHeaderItem() {
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const toggle = useSidebarToggle();
+
   if (!toggle) return null;
+
   return withNativeGlassHeaderItem({
     axisBehavior: usesNativeWorkspaceColumns ? "horizontalOnly" : undefined,
     accessibilityLabel: toggle.accessibilityLabel,

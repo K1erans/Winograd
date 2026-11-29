@@ -6,31 +6,41 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";
 
-const state = vi.hoisted(() => ({
-  projects: [] as EnvironmentProject[],
-  routeParams: {} as Record<string, string>,
-  preview: vi.fn(),
-  openLink: vi.fn(async () => undefined),
-  navigate: vi.fn(async (): Promise<void> => undefined),
-  openScratchProject: vi.fn(async () => null),
-  confirm: vi.fn(async (_message: string) => true),
-  connectPairing: vi.fn(async (_input: { pairingUrl: string }) => ({ _tag: "Success" })),
-  localEnvironmentDisabled: false,
-}));
+const state = await vi.hoisted(async () => {
+  const { AsyncResult } = await import("effect/reactivity");
+  const projects: EnvironmentProject[] = [];
+  const routeParams: Record<string, string> = {};
+
+  return {
+    projects,
+    routeParams,
+    preview: vi.fn(),
+    openLink: vi.fn(async () => undefined),
+    navigate: vi.fn(async (): Promise<void> => undefined),
+    openScratchProject: vi.fn(async () => null),
+    confirm: vi.fn(async (_message: string) => true),
+    connectPairing: vi.fn(async (_input: { pairingUrl: string }) => AsyncResult.success(undefined)),
+    localEnvironmentDisabled: false,
+  };
+});
 
 // One connected primary environment that can read pull requests. Its project list and
 // discovery flag start empty so a test can deliver links before they arrive.
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
+  // SAFETY: the coordinator only calls the returned navigate function.
   useNavigate: (() => state.navigate) as never,
+  // SAFETY: the coordinator only reads navigate and the first match's params.
   useRouter: (() => ({
     navigate: state.navigate,
     state: { matches: [{ params: state.routeParams }] },
   })) as never,
 }));
+
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
-  usePrimaryEnvironmentId: () => "local" as EnvironmentId,
+  usePrimaryEnvironmentId: () => EnvironmentId.make("local"),
+  // SAFETY: the coordinator only reads environmentId, connection.phase, and serverConfig.
   usePrimaryEnvironment: (() =>
     state.localEnvironmentDisabled
       ? null
@@ -40,35 +50,45 @@ vi.mock(import("../../state/environments"), async (original) => ({
           serverConfig: {},
         }) as never,
 }));
+
 vi.mock(import("../../localEnvironment"), () => ({
   isLocalEnvironmentDisabled: () => state.localEnvironmentDisabled,
 }));
+
 vi.mock(import("../../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const capabilities = { pullRequests: true, threadPullRequests: true };
+
   return {
     ...(await original()),
+    // SAFETY: the coordinator only reads environment.capabilities from each server config.
     environmentServerConfigsAtom: Atom.make(
       new Map([["local", { environment: { capabilities } }]]),
     ) as never,
   };
 });
+
 vi.mock(import("../../state/shell"), async (original) => {
   const { Atom } = await import("effect/reactivity");
+
   return {
     ...(await original()),
     allReachableShellsLiveAtom: Atom.make(false).pipe(Atom.keepAlive),
   };
 });
+
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   readProjects: () => state.projects,
   readThreadShell: (ref: { threadId: string }) =>
+    // SAFETY: the coordinator only reads projectId and worktreePath from the thread shell.
     ref.threadId === "thread" ? ({ projectId: "effect", worktreePath: null } as never) : null,
   readProject: () => state.projects[0] ?? null,
 }));
+
 vi.mock(import("../../hooks/useScratchProject"), async (original) => ({
   ...(await original()),
+  // SAFETY: the coordinator only uses scratchEnvironmentId and openScratchProject.
   useScratchProject: (() => ({
     scratchEnvironmentId: () => "local",
     openScratchProject: state.openScratchProject,
@@ -78,20 +98,30 @@ vi.mock(import("../../hooks/useScratchProject"), async (original) => ({
 vi.mock("../../state/use-atom-query-runner", () => ({
   useAtomQueryRunner: () => state.preview,
 }));
+
 vi.mock("../../browser/useOpenLink", () => ({ useOpenLink: () => state.openLink }));
+
 vi.mock(import("../../confirmDialog"), async (original) => ({
   ...(await original()),
   requestConfirmDialog: state.confirm,
 }));
+
 vi.mock(import("../../connection/onboarding"), async (original) => ({
   ...(await original()),
+  // SAFETY: the mocked useAtomCommand below recognizes this sentinel and never runs it as an atom.
   connectPairing: "connectPairing" as never,
 }));
+
 vi.mock(import("../../state/use-atom-command"), async (original) => {
   const actual = await original();
+
   return {
     ...actual,
-    useAtomCommand: ((command: unknown, options: never) =>
+    // SAFETY: the mock forwards every real command atom to the actual hook unchanged.
+    useAtomCommand: ((
+      command: Parameters<typeof actual.useAtomCommand>[0] | "connectPairing",
+      options: never,
+    ) =>
       command === "connectPairing"
         ? state.connectPairing
         : actual.useAtomCommand(command as never, options)) as never,
@@ -108,9 +138,12 @@ import {
 } from "../../rightPanelStore";
 import { DesktopWebLinkCoordinator } from "./DesktopWebLinkCoordinator";
 
+// SAFETY: the shell mock above replaces this atom with a writable Atom.make(false).
 const discoverySettled = allReachableShellsLiveAtom as Atom.Writable<boolean>;
 const environmentId = EnvironmentId.make("local");
 const projectId = ProjectId.make("effect");
+
+// SAFETY: the coordinator only reads these fields of a project.
 const project = {
   id: projectId,
   workspaceRoot: "/workspace/effect",
@@ -126,7 +159,9 @@ const project = {
     },
   },
 } as EnvironmentProject;
+
 const pullRequestUrl = "https://github.com/Effect-TS/effect/pull/9339";
+
 const pullRequestView = {
   to: "/pull-requests",
   search: {
@@ -167,6 +202,7 @@ async function mount(...urls: string[]) {
       webLinks: {
         onOpen: (listener: (url: string) => void) => {
           deliver = listener;
+
           return () => undefined;
         },
         setReady: async (ready: boolean) => {
@@ -182,6 +218,7 @@ async function mount(...urls: string[]) {
       </AppAtomRegistryProvider>,
     ),
   );
+
   return stack.move();
 }
 
@@ -192,9 +229,11 @@ it("holds a launch PR link until project discovery settles, then opens the PR vi
   expect(state.openScratchProject).not.toHaveBeenCalled();
 
   state.projects = [project];
+
   const navigated = new Promise<void>((resolve) => {
     state.navigate.mockImplementationOnce(async () => resolve());
   });
+
   await act(async () => {
     appAtomRegistry.set(discoverySettled, true);
     await navigated;
@@ -217,6 +256,7 @@ it.each([
   expect(state.preview).not.toHaveBeenCalled();
 
   state.projects = [
+    // SAFETY: the coordinator only reads these fields of a project.
     {
       ...project,
       repositoryIdentity: {
@@ -293,10 +333,12 @@ it("does not spend the pairing token when the user declines", async () => {
   setup();
   const otherPairingUrl = "https://other.example.com/pair#token=XYZ789";
   state.confirm.mockResolvedValueOnce(false);
+
   await using _coordinator = await mount(
     pairLink,
     `t3code://pair?pairingUrl=${encodeURIComponent(otherPairingUrl)}`,
   );
+
   await vi.waitFor(() => expect(state.connectPairing).toHaveBeenCalled());
   expect(state.confirm).toHaveBeenCalledTimes(2);
   expect(state.connectPairing).toHaveBeenCalledExactlyOnceWith({ pairingUrl: otherPairingUrl });
@@ -305,11 +347,13 @@ it("does not spend the pairing token when the user declines", async () => {
 it("skips a repeat of a pairing link that already paired", async () => {
   setup();
   const otherPairingUrl = "https://other.example.com/pair#token=XYZ789";
+
   await using _coordinator = await mount(
     pairLink,
     pairLink,
     `t3code://pair?pairingUrl=${encodeURIComponent(otherPairingUrl)}`,
   );
+
   await vi.waitFor(() =>
     expect(state.connectPairing).toHaveBeenLastCalledWith({ pairingUrl: otherPairingUrl }),
   );
@@ -337,9 +381,11 @@ it("holds a launch PR link with Local environment disabled until discovery settl
   expect(state.openScratchProject).not.toHaveBeenCalled();
 
   state.projects = [project];
+
   const navigated = new Promise<void>((resolve) => {
     state.navigate.mockImplementationOnce(async () => resolve());
   });
+
   await act(async () => {
     appAtomRegistry.set(discoverySettled, true);
     await navigated;

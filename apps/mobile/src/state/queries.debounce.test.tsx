@@ -9,7 +9,7 @@ import { expect, it, vi } from "vite-plus/test";
 const mocks = vi.hoisted(() => ({
   sessionAtom: {},
   searchEntriesAtom: {},
-  searchEntries: vi.fn((): unknown => mocks.searchEntriesAtom),
+  searchEntries: vi.fn(() => mocks.searchEntriesAtom),
   listRefs: vi.fn(),
   refresh: vi.fn(),
 }));
@@ -17,22 +17,30 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => mocks.sessionAtom },
 }));
+
 vi.mock("./presentation", () => ({
   useEnvironmentPresentation: () => ({
     isReady: true,
     presentation: { connection: { phase: "connected", error: null } },
   }),
 }));
+
 vi.mock("./pull-requests", () => ({ composerPullRequests: {} }));
+
 vi.mock("./projects", () => ({
   projectEnvironment: { searchEntries: mocks.searchEntries },
 }));
+
 vi.mock("./atom-registry", () => ({ appAtomRegistry: { refresh: mocks.refresh } }));
+
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
+
 vi.mock("./vcs", () => ({ vcsEnvironment: { listRefs: mocks.listRefs } }));
+
 vi.mock("./threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
+
 vi.mock("./query", () => ({
-  useEnvironmentQuery: (atom: unknown) => ({
+  useEnvironmentQuery: <QueryAtom,>(atom: QueryAtom) => ({
     data:
       atom === mocks.sessionAtom
         ? { authenticated: true, scopes: [AuthFilesystemReadScope] }
@@ -52,13 +60,16 @@ import {
 } from "./queries";
 
 function setup() {
+  // SAFETY: React reads this optional test-environment flag from globalThis; setting it opts into act().
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   mocks.searchEntries.mockClear();
   const root = createRoot(document.createElement("div"));
   let latest: ReturnType<typeof useComposerPathSearch> | null = null;
+
   function Probe({ target }: { readonly target: ComposerPathSearchTarget }) {
     latest = useComposerPathSearch(target);
+
     return null;
   }
 
@@ -151,10 +162,14 @@ it.each([
 });
 
 it("keeps compiled branch results stable and resets pagination for a new target or refresh", () => {
+  // SAFETY: React reads this optional test-environment flag from globalThis; setting it opts into act().
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const registry = AtomRegistry.make();
+
   const pages = Atom.family((key: string) => {
+    // SAFETY: listRefs keys are JSON tuples of [environmentId, cwd, cursor] built by the mock below.
     const [, cwd, cursor] = JSON.parse(key) as [string, string, number | null];
+
     return Atom.make(
       AsyncResult.success({
         refs: [
@@ -167,6 +182,7 @@ it("keeps compiled branch results stable and resets pagination for a new target 
       }),
     );
   });
+
   mocks.listRefs.mockImplementation(
     ({
       environmentId,
@@ -178,20 +194,25 @@ it("keeps compiled branch results stable and resets pagination for a new target 
   );
   mocks.refresh.mockClear();
   const root = createRoot(document.createElement("div"));
+
   using _cleanup = {
     [Symbol.dispose]() {
       act(() => root.unmount());
       registry.dispose();
     },
   };
+
   let current: ReturnType<typeof usePaginatedBranches>;
+
   function Probe({ target }: { target: VcsRefTarget }) {
     const result = usePaginatedBranches(target);
     useLayoutEffect(() => {
       current = result;
     });
+
     return null;
   }
+
   const render = (cwd: string | null, options: Partial<VcsRefTarget> = {}) =>
     act(() =>
       root.render(
@@ -200,6 +221,7 @@ it("keeps compiled branch results stable and resets pagination for a new target 
         </RegistryContext.Provider>,
       ),
     );
+
   render("/repo");
   const first = current!;
   render("/repo");

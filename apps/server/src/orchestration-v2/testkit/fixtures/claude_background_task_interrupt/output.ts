@@ -26,9 +26,11 @@ export function assertClaudeBackgroundTaskInterruptOutput(
       event.type === "provider-thread.updated" &&
       event.payload.pendingBackgroundTasks?.some((task) => task.taskId === BACKGROUND_TASK_ID),
   );
+
   const interruptedIndex = result.domainEvents.findIndex(
     (event) => event.type === "run.updated" && event.payload.status === "interrupted",
   );
+
   assert.isAtLeast(rosterIndex, 0, "the background task must reach the roster before interrupt");
   assert.isAbove(interruptedIndex, rosterIndex);
   assert.equal(projection.providerThreads[0]?.status, "idle");

@@ -16,6 +16,7 @@ async function renderPicker(ui: ReactNode) {
   stack.use(vi.spyOn(HTMLElement.prototype, "setPointerCapture").mockImplementation(() => {}));
   const screen = stack.use(await render(ui));
   const environment = stack.move();
+
   return Object.assign(screen, {
     [Symbol.asyncDispose]: () => environment.disposeAsync(),
   });
@@ -23,7 +24,9 @@ async function renderPicker(ui: ReactNode) {
 
 function byLabel<T extends HTMLElement = HTMLElement>(label: string) {
   const element = document.querySelector<T>(`[aria-label="${label}"]`);
+
   if (!element) throw new Error(`No element labelled ${label}`);
+
   return element;
 }
 
@@ -56,13 +59,16 @@ function pointer(label: string, type: string, xFraction: number, yFraction = 0.5
 
 async function renderThemeField(value: string) {
   const onChange = vi.fn();
+
   const field = (current: string) => (
     <ThemeColorField role="accent" value={current} onChange={onChange} />
   );
+
   await using stack = new AsyncDisposableStack();
   const screen = stack.use(await renderPicker(field(value)));
   await open("Choose Accent color color");
   stack.move();
+
   return Object.assign(screen, {
     onChange,
     echo: (current: string) => screen.rerender(field(current)),
@@ -71,6 +77,7 @@ async function renderThemeField(value: string) {
 
 function ControlledThemeField() {
   const [value, setValue] = useState("#408080");
+
   return <ThemeColorField role="accent" value={value} onChange={(_, next) => setValue(next)} />;
 }
 
@@ -118,13 +125,16 @@ describe("theme color field", () => {
 
 async function renderAccentPicker(value: string) {
   const onCommit = vi.fn();
+
   const picker = (current: string) => (
     <ProviderAccentColorPicker displayName="Codex" value={current} onCommit={onCommit} />
   );
+
   await using stack = new AsyncDisposableStack();
   const screen = stack.use(await renderPicker(picker(value)));
   await open("Change accent color for Codex");
   stack.move();
+
   return Object.assign(screen, {
     onCommit,
     echo: (current: string) => screen.rerender(picker(current)),
@@ -134,6 +144,7 @@ async function renderAccentPicker(value: string) {
 describe("provider accent color picker", () => {
   it("leaves the optional color unset when the preview is dismissed", async () => {
     const onCommit = vi.fn();
+
     await using _screen = await renderPicker(
       <ProviderAccentColorPicker
         displayName="Example provider"
@@ -151,6 +162,7 @@ describe("provider accent color picker", () => {
 
   it("adds the displayed default without adjusting a color control", async () => {
     const onCommit = vi.fn();
+
     await using screen = await renderPicker(
       <ProviderAccentColorPicker
         displayName="Example provider"
@@ -173,6 +185,7 @@ describe("provider accent color picker", () => {
 
   it("lets keyboard users add the displayed default", async () => {
     const onCommit = vi.fn();
+
     await using screen = await renderPicker(
       <ProviderAccentColorPicker
         displayName="Example provider"
@@ -197,6 +210,7 @@ describe("provider accent color picker", () => {
 
   it("keeps live color editing and allows clearing back to unset", async () => {
     const onCommit = vi.fn();
+
     await using screen = await renderPicker(
       <ProviderAccentColorPicker
         displayName="Example provider"

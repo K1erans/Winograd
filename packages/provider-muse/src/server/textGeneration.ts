@@ -18,6 +18,7 @@ import {
   createMuseSdkHost,
   createMuseSdkHostEffect,
   MuseSdkError,
+  type MuseNotification,
   type MuseSdkHost,
 } from "./sdk.ts";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
@@ -39,8 +40,10 @@ import {
   sanitizePrTitle,
   toJsonSchemaObject,
 } from "@t3tools/provider-core/server/textGenerationUtils";
+import { Predicate } from "effect";
 
 const SessionStarted = Schema.Struct({ session: Schema.Struct({ sessionId: Schema.String }) });
+
 const ItemNotification = Schema.Struct({
   sessionId: Schema.String,
   item: Schema.Struct({
@@ -53,11 +56,13 @@ const ItemNotification = Schema.Struct({
     truncated: Schema.optionalKey(Schema.Boolean),
   }),
 });
+
 const TurnError = Schema.Struct({
   kind: Schema.optionalKey(Schema.String),
   message: Schema.String,
   quota: Schema.optionalKey(Schema.Unknown),
 });
+
 const TurnCompleted = Schema.Struct({
   sessionId: Schema.String,
   turnId: Schema.String,
@@ -65,18 +70,21 @@ const TurnCompleted = Schema.Struct({
   reason: Schema.optionalKey(Schema.String),
   error: Schema.optionalKey(TurnError),
 });
+
 const ApprovalRequested = Schema.Struct({
   sessionId: Schema.String,
   approvalId: Schema.String,
-  currentRequirementId: Schema.Unknown,
+  currentRequirementId: Schema.Json,
   availableChoices: Schema.Array(
     Schema.Struct({ choiceId: Schema.String, decision: Schema.String }),
   ),
 });
+
 const UserInputRequested = Schema.Struct({
   sessionId: Schema.String,
   userInputId: Schema.String,
 });
+
 const decodeSession = Schema.decodeUnknownSync(SessionStarted);
 const decodeItem = Schema.decodeUnknownSync(ItemNotification);
 const decodeCompleted = Schema.decodeUnknownSync(TurnCompleted);
@@ -87,6 +95,7 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 type Operation = keyof ProviderTextGeneration;
+
 class MuseTurnFailure extends Schema.TaggedError<MuseTurnFailure>()("MuseTurnFailure", {
   turnError: TurnError,
 }) {
@@ -94,18 +103,23 @@ class MuseTurnFailure extends Schema.TaggedError<MuseTurnFailure>()("MuseTurnFai
     return this.turnError.message;
   }
 }
+
 const isMuseTurnFailure = Schema.is(MuseTurnFailure);
 
 function museFailureDetail(cause: unknown): string {
   const error =
     isMuseSdkError(cause) && isMuseTurnFailure(cause.cause) ? cause.cause.turnError : undefined;
+
   // Muse sends `quota` only for quota exhaustion, which it still labels `modelError`.
   if (error?.quota !== undefined || isMuseUsageLimitFailure(error?.message))
     return "Muse Code usage limit reached. Try again after it resets.";
+
   if (error?.kind === "authRequired")
     return "Muse Code is not signed in. Run `muse login` on this T3 server host.";
+
   if (error?.kind === "modelError")
     return "Muse Code's model request failed. Try again or choose another Muse model.";
+
   return "Muse Code text generation failed. Check Muse login and availability on this T3 server host.";
 }
 
@@ -121,22 +135,29 @@ async function generateMuseText(
   const turnId = host.connection.mintCommandId();
   const messages = new Map<string, (typeof ItemNotification.Type)["item"]>();
   let resolveCompletion: (text: string) => void = () => {};
-  let rejectCompletion: (error: unknown) => void = () => {};
+  let rejectCompletion: (error: Error) => void = () => {};
+
   const completion = new Promise<string>((resolve, reject) => {
     resolveCompletion = resolve;
     rejectCompletion = reject;
   });
+
   // Notifications may settle the turn before the turn/start acknowledgement arrives.
   void completion.catch(() => {});
-  const rejectInteractive = async (method: string, params: Record<string, unknown>) => {
-    if (method === "approval/requested") {
+
+  const rejectInteractive = async (notification: MuseNotification) => {
+    const params = notification.params ?? {};
+
+    if (notification.method === "approval/requested") {
       const approval = decodeApproval(params);
+
       if (approval.sessionId !== sessionId) return;
       rejectCompletion(new Error("Muse requested an interactive action during text generation."));
       const deny = approval.availableChoices.find((choice) => choice.decision === "denied");
+
       if (deny) {
         await host.connection.command("approval/decide", {
-          sessionId,
+          sessionId: approval.sessionId,
           approvalId: approval.approvalId,
           requirementId: approval.currentRequirementId,
           choiceId: deny.choiceId,
@@ -144,29 +165,36 @@ async function generateMuseText(
       }
     } else {
       const request = decodeUserInput(params);
+
       if (request.sessionId !== sessionId) return;
       rejectCompletion(new Error("Muse requested an interactive action during text generation."));
       await host.connection.command("userInput/cancel", {
-        sessionId,
+        sessionId: request.sessionId,
         userInputId: request.userInputId,
         reason: "Winograd text generation cannot request user input.",
       });
     }
   };
+
   host.connection.onNotification((notification) => {
     try {
       if (notification.method === "item/completed" || notification.method === "item/updated") {
         const { item, sessionId: itemSessionId } = decodeItem(notification.params);
+
         if (itemSessionId !== sessionId || item.turnId !== turnId || item.kind !== "agentMessage")
           return;
         const previous = messages.get(item.itemId);
+
         if (!previous || item.revision > previous.revision) messages.set(item.itemId, item);
       } else if (notification.method === "turn/completed") {
         const completed = decodeCompleted(notification.params);
+
         if (completed.sessionId !== sessionId || completed.turnId !== turnId) return;
+
         if (completed.terminal === "completed") {
           // A turn may include commentary before its final structured answer.
           const answer = [...messages.values()].findLast((item) => !item.retracted);
+
           if (answer?.truncated) {
             rejectCompletion(new Error("Muse text generation returned a truncated response."));
           } else {
@@ -176,6 +204,7 @@ async function generateMuseText(
           const error =
             completed.error ??
             (completed.reason !== undefined ? { message: completed.reason } : undefined);
+
           rejectCompletion(
             error
               ? new MuseTurnFailure({ turnError: error })
@@ -186,14 +215,14 @@ async function generateMuseText(
         notification.method === "approval/requested" ||
         notification.method === "userInput/requested"
       ) {
-        void rejectInteractive(notification.method, notification.params ?? {}).catch(
-          rejectCompletion,
+        void rejectInteractive(notification).catch((error) =>
+          rejectCompletion(error instanceof Error ? error : new Error(String(error))),
         );
       } else if (notification.method === "view/gap") {
         rejectCompletion(new Error("Muse text generation lost part of its response."));
       }
     } catch (error) {
-      rejectCompletion(error);
+      rejectCompletion(error instanceof Error ? error : new Error(String(error)));
     }
   });
   host.connection.onProtocolError(rejectCompletion);
@@ -208,35 +237,53 @@ async function generateMuseText(
   void host.exited.then(() => {
     rejectCompletion(new Error("Muse exited before text generation completed."));
   });
-  const onAbort = () => rejectCompletion(signal.reason);
+
+  const onAbort = () =>
+    rejectCompletion(
+      signal.reason instanceof Error
+        ? signal.reason
+        : new Error("Muse text generation aborted.", { cause: signal.reason }),
+    );
+
   signal.addEventListener("abort", onAbort, { once: true });
+
   try {
     signal.throwIfAborted();
+
     const started = decodeSession(
-      await host.connection.command("session/start", {
-        workspaceRoot,
-        providerId: "meta",
-        ...(modelId ? { modelId } : {}),
-        approvalMode: "denyUnmatched",
-      }),
+      await host.connection.command(
+        "session/start",
+        modelId
+          ? { workspaceRoot, providerId: "meta", modelId, approvalMode: "denyUnmatched" }
+          : { workspaceRoot, providerId: "meta", approvalMode: "denyUnmatched" },
+      ),
     );
+
     sessionId = started.session.sessionId;
+
     const acknowledged = host.connection.command(
       "turn/start",
-      {
-        sessionId,
-        input: [{ type: "text", text: prompt }],
-        ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
-      },
+      reasoningEffort !== undefined
+        ? { sessionId, input: [{ type: "text", text: prompt }], reasoningEffort }
+        : { sessionId, input: [{ type: "text", text: prompt }] },
       { commandId: turnId },
     );
+
     return await Promise.race([acknowledged.then(() => completion), completion]);
   } finally {
     signal.removeEventListener("abort", onAbort);
   }
 }
 
-export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(function* (
+interface MutableTextGenerationHostOptions {
+  binaryPath: string;
+  cwd: string;
+  environment?: NodeJS.ProcessEnv;
+  readOnly: boolean;
+  sessionLogging: boolean;
+}
+
+export const createMuseTextGeneration = Effect.fn("createMuseTextGeneration")(function* (
   settings: MuseSettings,
   options: {
     readonly environment?: NodeJS.ProcessEnv;
@@ -246,6 +293,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
 ) {
   const { environment, modelCatalog = Effect.succeed([]), createHost } = options;
   const fileSystem = yield* FileSystem.FileSystem;
+
   const runMuseJson = Effect.fn("runMuseJson")(function* <S extends Schema.Top>(input: {
     operation: Operation;
     prompt: string;
@@ -253,45 +301,54 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     modelSelection: ModelSelection;
   }): Effect.fn.Return<S["Type"], TextGenerationError, S["DecodingServices"]> {
     const { operation } = input;
+
     if (!settings.enabled) {
       return yield* new TextGenerationError({ operation, detail: "Muse Code is disabled." });
     }
+
     const selectedModel = input.modelSelection.model.trim();
     const models = yield* modelCatalog;
+
     const catalogModel =
       selectedModel && selectedModel !== MUSE_DEFAULT_MODEL
         ? models.find((model) => model.slug === selectedModel)
         : models.find((model) => model.isDefault && !model.isCustom);
+
     const modelId =
       selectedModel && selectedModel !== MUSE_DEFAULT_MODEL ? selectedModel : catalogModel?.slug;
+
     const reasoningEffort = resolveMuseReasoningEffort(
       catalogModel?.capabilities ?? museModelCapabilities(),
       getModelSelectionStringOptionValue(input.modelSelection, "reasoningEffort") ??
         DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
     );
+
     const jsonSchema = yield* encodeJson(toJsonSchemaObject(input.outputSchema)).pipe(
       Effect.mapError(
         (cause) => new TextGenerationError({ operation, detail: "Invalid output schema.", cause }),
       ),
     );
+
     const response = yield* Effect.gen(function* () {
       // Metadata requests already include their context and do not need checkout configuration.
       const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-muse-text-" });
+
+      const hostOptions: MutableTextGenerationHostOptions = {
+        binaryPath: settings.binaryPath,
+        cwd,
+        readOnly: true,
+        // Muse derives SDK turn events from its session log, including completion.
+        sessionLogging: true,
+      };
+
+      if (environment) hostOptions.environment = environment;
+
       const host = yield* Effect.acquireRelease(
-        createMuseSdkHostEffect(
-          {
-            binaryPath: settings.binaryPath,
-            cwd,
-            ...(environment ? { environment } : {}),
-            readOnly: true,
-            // Muse derives SDK turn events from its session log, including completion.
-            sessionLogging: true,
-          },
-          createHost,
-        ),
+        createMuseSdkHostEffect(hostOptions, createHost),
         (host: MuseSdkHost) => Effect.promise(() => host.close()),
         { interruptible: true },
       );
+
       return yield* Effect.tryPromise({
         try: (signal) =>
           generateMuseText(
@@ -323,7 +380,9 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         }),
       ),
     );
+
     const decodeOutput = Schema.decodeEffect(input.outputSchema);
+
     return yield* decodeJson(extractJsonObject(response)).pipe(
       Effect.flatMap(decodeOutput),
       Effect.mapError(
@@ -345,14 +404,16 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
       ...buildCommitMessagePrompt({ ...input, includeBranch: input.includeBranch === true }),
       modelSelection: input.modelSelection,
     });
-    return {
-      subject: sanitizeCommitSubject(generated.subject),
-      body: generated.body.trim(),
-      ...("branch" in generated && typeof generated.branch === "string"
-        ? { branch: sanitizeFeatureBranchName(generated.branch) }
-        : {}),
-    };
+
+    return "branch" in generated && Predicate.isString(generated.branch)
+      ? {
+          subject: sanitizeCommitSubject(generated.subject),
+          body: generated.body.trim(),
+          branch: sanitizeFeatureBranchName(generated.branch),
+        }
+      : { subject: sanitizeCommitSubject(generated.subject), body: generated.body.trim() };
   });
+
   const generatePrContent: ProviderTextGeneration["generatePrContent"] = Effect.fn(
     "MuseTextGeneration.generatePrContent",
   )(function* (input) {
@@ -361,8 +422,10 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
       ...buildPrContentPrompt(input),
       modelSelection: input.modelSelection,
     });
+
     return { title: sanitizePrTitle(generated.title), body: generated.body.trim() };
   });
+
   const generateBranchName: ProviderTextGeneration["generateBranchName"] = Effect.fn(
     "MuseTextGeneration.generateBranchName",
   )(function* (input) {
@@ -371,8 +434,10 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
       ...buildBranchNamePrompt(input),
       modelSelection: input.modelSelection,
     });
+
     return { branch: sanitizeBranchFragment(generated.branch) };
   });
+
   const generateThreadTitle: ProviderTextGeneration["generateThreadTitle"] = Effect.fn(
     "MuseTextGeneration.generateThreadTitle",
   )(function* (input) {
@@ -381,8 +446,10 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
       ...buildThreadTitlePrompt(input),
       modelSelection: input.modelSelection,
     });
+
     return { title: yield* generatedThreadTitle(generated.title) };
   });
+
   const generateTranscriptionPostProcessing: ProviderTextGeneration["generateTranscriptionPostProcessing"] =
     Effect.fn("MuseTextGeneration.generateTranscriptionPostProcessing")(function* (input) {
       return yield* runMuseJson({
@@ -392,8 +459,10 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
+
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
+
   return {
     generateCommitMessage,
     generatePrContent,

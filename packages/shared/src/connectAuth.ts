@@ -30,6 +30,7 @@ export function buildConnectAuthorizeRequestUrl(input: {
     [CONNECT_AUTH_CHALLENGE_PARAM, input.challenge],
     [CONNECT_AUTH_PORT_PARAM, String(input.loopbackPort)],
   ]).toString();
+
   return url.toString();
 }
 
@@ -38,9 +39,11 @@ export function readConnectAuthorizeRequest(url: URL): ConnectAuthorizeRequest |
   const state = params.get(CONNECT_AUTH_STATE_PARAM)?.trim() ?? "";
   const challenge = params.get(CONNECT_AUTH_CHALLENGE_PARAM)?.trim() ?? "";
   const loopbackPort = parseLoopbackPort(params.get(CONNECT_AUTH_PORT_PARAM)?.trim() ?? "");
+
   if (!state || !challenge || loopbackPort === null) {
     return null;
   }
+
   return { state, challenge, loopbackPort };
 }
 
@@ -48,7 +51,9 @@ function parseLoopbackPort(value: string): number | null {
   if (!/^\d{1,5}$/.test(value)) {
     return null;
   }
+
   const port = Number(value);
+
   return port >= 1 && port <= 65535 ? port : null;
 }
 
@@ -73,5 +78,6 @@ export function buildConnectClerkAuthorizeUrl(input: {
   url.searchParams.set("state", input.state);
   url.searchParams.set("code_challenge", input.challenge);
   url.searchParams.set("code_challenge_method", "S256");
+
   return url.toString();
 }

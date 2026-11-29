@@ -32,6 +32,7 @@ import { resolveHostCliCommand } from "./invocation.ts";
 import * as CliService from "./service.ts";
 
 type Route = "connect" | "lan";
+
 type Routes = Readonly<Record<Route, boolean>>;
 
 /** How other devices reach this machine now. */
@@ -64,13 +65,17 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const service = yield* (yield* BootService.BootService).status;
   const { entries } = yield* CliService.readServiceEnv(baseDir);
+
   // Parsed as the server parses it.
   const lan = yield* Config.Boolean("T3CODE_LAN")
     .pipe(Config.option)
     .parse(ConfigProvider.fromEnv({ env: entries }));
+
   const secrets = yield* ServerSecretStore.ServerSecretStore;
+
   const connectRevoked =
     hasCloudPublicConfig && Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED));
+
   const connect = hasCloudPublicConfig
     ? connectEnabled({
         cliDesired: yield* CliState.readCliDesiredCloudLink,
@@ -79,8 +84,10 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
         revoked: connectRevoked,
       })
     : null;
+
   // Another home's service doesn't read this home's service.env.
   const servesThisHome = service.installed && service.otherBaseDir === undefined;
+
   return {
     service,
     connect,
@@ -101,10 +108,12 @@ export const planRoutes = (
   flags: { readonly connect: Option.Option<boolean>; readonly lan: Option.Option<boolean> },
 ) => {
   const ask = Option.isNone(flags.connect) && Option.isNone(flags.lan);
+
   const start = {
     connect: setup.connect === true || (ask && !setup.installed && setup.connect !== null),
     lan: setup.lan,
   };
+
   return {
     routes: {
       connect: Option.getOrElse(flags.connect, () => start.connect),
@@ -131,8 +140,10 @@ const resolveHints = Effect.fn("cli.up.resolve_hints")(function* (baseDir: Optio
     onNone: () => [],
     onSome: (dir) => ["--base-dir", dir],
   });
+
   const command = (subcommand: string, args: ReadonlyArray<string> = []) =>
     Effect.map(resolveHostCliCommand(subcommand, [...baseDirArgs, ...args]), (r) => r.command);
+
   return {
     run: yield* command(""),
     pair: yield* command("pair"),
@@ -141,10 +152,12 @@ const resolveHints = Effect.fn("cli.up.resolve_hints")(function* (baseDir: Optio
     connect: yield* command("connect"),
   };
 });
+
 type Hints = Effect.Success<ReturnType<typeof resolveHints>>;
 
 const formatSetup = (setup: Setup, hints: Hints) => {
   const { service } = setup;
+
   // This home's access settings reach no service, so only the service is shown.
   if (service.otherBaseDir !== undefined) {
     return [
@@ -153,6 +166,7 @@ const formatSetup = (setup: Setup, hints: Hints) => {
       `Pass \`${BootService.formatBootServiceBaseDirOption(service.otherBaseDir)}\` to manage it.`,
     ].join("\n");
   }
+
   const rows: ReadonlyArray<readonly [string, string]> = [
     [
       "Service",
@@ -185,6 +199,7 @@ const formatSetup = (setup: Setup, hints: Hints) => {
             : "off",
     ],
   ];
+
   const notes = [
     ...(setup.host === undefined && setup.lan
       ? ["Anyone on your LAN or tailnet can reach the port. A pairing code is the only lock."]
@@ -193,6 +208,7 @@ const formatSetup = (setup: Setup, hints: Hints) => {
       ? [`Older installs keep LAN access on. Turn it off: \`${hints.upNoLan}\`.`]
       : []),
   ];
+
   return [
     ...rows.map(([label, value]) => `  ${label.padEnd(15)}${value}`),
     ...(notes.length === 0 ? [] : ["", ...notes]),
@@ -225,12 +241,15 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
 }) {
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const service = yield* BootService.BootService;
+
   const baseDirArgs = Option.match(flags.baseDir, {
     onNone: () => [],
     onSome: (dir) => ["--base-dir", dir],
   });
+
   const hints = yield* resolveHints(flags.baseDir);
   const before = yield* readSetup();
+
   // Before any question or write: install would refuse only after both.
   if (before.service.otherBaseDir !== undefined) {
     return yield* new BootService.BootServiceOtherBaseDirError({
@@ -238,6 +257,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       baseDir,
     });
   }
+
   if (before.connect === null && Option.getOrElse(flags.connect, () => false)) {
     return yield* new CliError.UserError({
       cause: "connect",
@@ -246,17 +266,21 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   }
 
   const current = { connect: before.connect === true, lan: before.lan };
+
   // A publish-only link is not "on", but a rollback must put it back.
   const priorPublishOnly =
     hasCloudPublicConfig &&
     (yield* CliState.readCliDesiredCloudLink) &&
     (yield* CliState.readCliDesiredLinkMode) === "publish_only";
+
   const plan = planRoutes({ ...before, installed: before.service.installed }, flags);
   const interactive = !flags.yes && interactiveTerminal();
   let routes = plan.routes;
+
   if (plan.ask.length > 0 && interactive) {
     if (before.service.installed)
       yield* Console.log(`Current setup\n${formatSetup(before, hints)}\n`);
+
     const picked = yield* Prompt.run(
       Prompt.MultiSelect({
         message: "Allow connections through:",
@@ -270,6 +294,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
         })),
       }),
     ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(null) }));
+
     if (picked === null) return yield* Console.log("Nothing changed.");
     routes = { connect: picked.includes("connect"), lan: picked.includes("lan") };
   } else if (plan.ask.length > 0 && !flags.yes && !before.service.installed) {
@@ -280,36 +305,48 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       }, or use --yes for the default. See \`wino up --help\`.`,
     });
   }
+
   if (routes.connect && !current.connect) yield* requireConnectAllowed;
+
   if (routes.lan && !current.lan) {
     const policy = yield* ManagedPolicy.ManagedPolicy;
+
     if (!ManagedLimits.allowsRemoteClients(policy)) {
       return yield* ManagedLimits.refuseRemoteClients(policy);
     }
   }
+
   // Nothing to run in the background, but a route left on still gets turned off.
   if (!before.service.installed && !routes.connect && !routes.lan) {
     if (current.connect || before.connectRevoked) {
       yield* disconnectCloud({ clearAuthorization: false });
     }
+
     if (current.lan) yield* CliService.writeServiceEnv(baseDir, { T3CODE_LAN: "false" });
+
     return yield* Console.log(formatNextSteps(routes, false, hints));
   }
+
   const { installedVersion } = before.service;
+
   const newer =
     installedVersion !== undefined &&
     compareExactServiceVersions(installedVersion, packageJson.version) > 0;
+
   // Asked before anything changes, so a declined restart leaves service.env
   // matching what the running service read when it started.
   // A stopped service of this version is not current, so reconcile starts it;
   // a newer one is left alone and needs this restart to start.
   const stopped = before.service.problems?.includes("service-stopped") === true;
+
   const restart =
     before.service.installed &&
     (before.service.current || newer) &&
     (needsRestart(current, routes) || stopped);
+
   // An older or broken service is reinstalled, which restarts it too.
   const update = before.service.installed && !before.service.current && !newer && !stopped;
+
   if ((restart || update) && interactive && !stopped) {
     const confirmed = yield* Prompt.run(
       Prompt.Confirm({
@@ -319,6 +356,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
         initial: true,
       }),
     ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
+
     if (!confirmed) return yield* Console.log("Nothing changed.");
   }
 
@@ -327,19 +365,23 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       headless: flags.headless,
       installRelayClient: true,
     });
+
     if (linked === null) return;
     yield* Console.log(
       `✓ Signed in to T3 Connect${linked.identity ? ` as ${linked.identity}` : ""}`,
     );
   }
+
   // A running server unlinks live; when that fails, only a restart stops its tunnel.
   const unlinkFailed =
     !routes.connect && (current.connect || before.connectRevoked)
       ? (yield* disconnectCloud({ clearAuthorization: false })).status === "failed"
       : false;
+
   const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.T3CODE_LAN;
   // Also with no service manager: the file records the choice that `wino status` shows.
   yield* CliService.writeServiceEnv(baseDir, { T3CODE_LAN: String(routes.lan) });
+
   // When the service step fails, an installed service still runs with the old
   // value, so the file goes back to match it.
   // A new T3 Connect link is undone too, with any tunnel the failed start saved, so a
@@ -355,11 +397,13 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
         ),
       )
     : Effect.void;
+
   // A failed update or restart may still have started the service with the new
   // settings, so restart it once more on the old ones.
   const rollBack = before.service.installed
     ? restoreServiceEnv.pipe(Effect.andThen(service.restart.pipe(Effect.ignore)))
     : Effect.void;
+
   if (before.host !== undefined) {
     yield* Console.warn(
       `T3CODE_HOST=${before.host} in service.env overrides the network choice. Remove it to apply it.`,
@@ -372,25 +416,31 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       // Explicit either way, so a T3CODE_LAN in the shell cannot override the choice.
       routes.lan ? "--lan" : "--no-lan",
     ]);
+
     yield* Console.log(`${reason} Keep this command running:\n  ${command}`);
     // A host wins over --lan and --no-lan, as it does in service.env.
     const shellHost = (yield* HostProcess.Environment).T3CODE_HOST;
+
     if (shellHost !== undefined) {
       yield* Console.warn(
         `T3CODE_HOST=${shellHost} in this shell overrides that choice. Unset it before you run the command.`,
       );
     }
   });
+
   let started = false;
+
   if (!before.service.supported) {
     yield* printServeCommand("Background service unavailable.");
   } else {
     if (newer) {
       yield* Console.log(`Keeping installed service version t3@${installedVersion}.`);
     }
+
     if (update && !interactive) {
       yield* Console.log("Updating Winograd. Running agent turns will stop.");
     }
+
     const result = newer
       ? ({ changed: false } as const)
       : yield* CliService.reconcileService().pipe(
@@ -400,6 +450,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
           }),
           Effect.tapError(() => rollBack),
         );
+
     if ("failed" in result && before.service.installed) {
       // The old service still runs, so a foreground server would clash with it.
       yield* restoreServiceEnv;
@@ -422,6 +473,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
             initial: true,
           }),
         ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) })));
+
       if (!confirmed) {
         const { command } = yield* resolveHostCliCommand("service restart", baseDirArgs);
         yield* Console.log(`Run \`${command}\` to turn T3 Connect off.`);
@@ -429,19 +481,24 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
         if (!interactive && !stopped) {
           yield* Console.log("Restarting Winograd. Running agent turns will stop.");
         }
+
         const outcome = yield* service.restart.pipe(Effect.tapError(() => rollBack));
+
         if (outcome === "queued") {
           yield* Console.log("Restart queued. This session will disconnect.");
         }
+
         if (outcome === "skipped") {
           yield* Console.log(
             "The installed service was not restarted. Run `wino service status` to see why.",
           );
         }
+
         started = outcome === "restarted";
       }
     }
   }
+
   if (started && routes.connect && !current.connect) yield* waitForReachability();
 
   const after = yield* readSetup();
@@ -546,6 +603,7 @@ export const statusCommand = Command.make("status", {
       const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
         quietLogs: flags.json,
       });
+
       // Only what readSetup reads: no database, unlike the T3 Connect commands.
       const setup = yield* readSetup().pipe(
         Effect.provide(
@@ -554,6 +612,7 @@ export const statusCommand = Command.make("status", {
           ),
         ),
       );
+
       if (flags.json) return yield* Console.log(setupJson(setup));
       const hints = yield* resolveHints(flags.baseDir);
       yield* Console.log(

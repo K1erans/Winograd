@@ -40,6 +40,7 @@ describe("uiStateStore pure functions", () => {
 
   it("marks a completed thread unread using the server completion timestamp", () => {
     const threadId = ThreadId.make("thread-1");
+
     const initialState = makeUiState({
       threadLastVisitedAtById: {
         [threadId]: "2026-02-25T12:35:00.000Z",
@@ -98,7 +99,7 @@ describe("parsePersistedState", () => {
     const parsed = parsePersistedState({
       projectExpandedById: {
         logical: false,
-        invalid: "no" as unknown as boolean,
+        invalid: JSON.parse('"no"'),
       },
       projectOrder: ["physical-b", "", "physical-a", "physical-b"],
       threadLastVisitedAtById: {
@@ -134,6 +135,7 @@ describe("parsePersistedState", () => {
       expandedProjectCwds: ["/repo/a"],
       projectOrderCwds: ["/repo/b", "/repo/a"],
     });
+
     const projectAKey = legacyProjectCwdPreferenceKey("/repo/a");
     const projectBKey = legacyProjectCwdPreferenceKey("/repo/b");
 
@@ -146,6 +148,7 @@ describe("parsePersistedState", () => {
 
 function createLocalStorageStub(): Storage {
   const store = new Map<string, string>();
+
   return {
     clear: () => {
       store.clear();
@@ -191,9 +194,10 @@ describe("uiStateStore persistence", () => {
 
     persistState(state);
 
-    const persisted = JSON.parse(
+    const persisted: PersistedUiState = JSON.parse(
       localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}",
-    ) as PersistedUiState;
+    );
+
     expect(persisted).toEqual({
       projectExpandedById: {
         logical: false,
@@ -216,9 +220,9 @@ describe("uiStateStore persistence", () => {
     const keys = ["github.com/pingdotgg/t3code", "github.com/pingdotgg/uploadthing"];
     persistState(makeUiState({ sidebarProjectScopeKeys: keys }));
 
-    const persisted = JSON.parse(
+    const persisted: PersistedUiState = JSON.parse(
       localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}",
-    ) as PersistedUiState;
+    );
 
     expect(parsePersistedState(persisted).sidebarProjectScopeKeys).toEqual(keys);
   });
@@ -226,9 +230,9 @@ describe("uiStateStore persistence", () => {
   it("keeps a single-project scope readable by older clients", () => {
     persistState(makeUiState({ sidebarProjectScopeKeys: ["github.com/pingdotgg/t3code"] }));
 
-    const persisted = JSON.parse(
+    const persisted: PersistedUiState = JSON.parse(
       localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}",
-    ) as PersistedUiState;
+    );
 
     expect(persisted.sidebarProjectScopeKey).toBe("github.com/pingdotgg/t3code");
   });
@@ -240,8 +244,9 @@ describe("uiStateStore persistence", () => {
     expect(resolveProjectExpanded(migrated.projectExpandedById, [projectBKey])).toBe(false);
 
     persistState({ ...migrated, pullRequestMergeMethod: "squash" });
+
     const reloaded = parsePersistedState(
-      JSON.parse(localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}") as PersistedUiState,
+      JSON.parse(localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}"),
     );
 
     expect(resolveProjectExpanded(reloaded.projectExpandedById, [projectAKey])).toBe(true);

@@ -14,6 +14,7 @@ function RevealList(props: {
   readonly inPlace?: boolean;
 }) {
   const revealActiveRow = useActiveRowReveal(props.reveal, props.activeKey, props.inPlace);
+
   return (
     <ul aria-label="Threads" style={{ height: ROW_HEIGHT_PX * 4, overflowY: "auto", margin: 0 }}>
       {props.rowKeys.map((key) => (
@@ -33,6 +34,7 @@ function RevealList(props: {
 // Reads the sidebar context like the real thread list, so opening the sheet re-renders it.
 function SheetRevealList(props: Parameters<typeof RevealList>[0]) {
   useSidebar();
+
   return <RevealList {...props} />;
 }
 
@@ -43,11 +45,13 @@ describe("useActiveRowReveal", () => {
   it("scrolls an off-screen row into view when the route opens its thread", async () => {
     const reveal = newReveal();
     const keys = rowKeys(50);
+
     await using screen = await render(
       <RevealList reveal={reveal} rowKeys={keys} activeKey="thread-0" />,
       // No router: the route arrives as the activeKey prop.
       { router: false },
     );
+
     const target = screen.getByText("thread-40", { exact: true });
     await expect.element(target).not.toBeInViewport();
 
@@ -59,11 +63,13 @@ describe("useActiveRowReveal", () => {
   it("leaves the list where it is when the user clicked the row that opened the thread", async () => {
     const reveal = newReveal();
     const keys = rowKeys(50);
+
     await using screen = await render(
       <RevealList reveal={reveal} rowKeys={keys} activeKey="thread-0" />,
       // No router: the route arrives as the activeKey prop.
       { router: false },
     );
+
     await userEvent.hover(screen.getByText("thread-2", { exact: true }));
     // Even a no-op scroll forces a layout of the thread being opened.
     using scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
@@ -76,11 +82,13 @@ describe("useActiveRowReveal", () => {
 
   it("leaves the list where it is when the open draft's first send lists its thread", async () => {
     const reveal = newReveal();
+
     await using screen = await render(
       <RevealList reveal={reveal} rowKeys={rowKeys(40)} activeKey="thread-0" />,
       // No router: the route arrives as the activeKey prop.
       { router: false },
     );
+
     // A new draft names no thread until it is sent.
     await screen.rerender(<RevealList reveal={reveal} rowKeys={rowKeys(40)} activeKey={null} />);
 
@@ -95,11 +103,13 @@ describe("useActiveRowReveal", () => {
   it("reveals a focused row scrolled out of view when the keyboard opens its thread", async () => {
     const reveal = newReveal();
     const keys = rowKeys(50);
+
     await using screen = await render(
       <RevealList reveal={reveal} rowKeys={keys} activeKey="thread-0" />,
       // No router: the route arrives as the activeKey prop.
       { router: false },
     );
+
     const target = screen.getByText("thread-40", { exact: true });
     target.element().focus({ preventScroll: true });
     await expect.element(target).not.toBeInViewport();
@@ -111,6 +121,7 @@ describe("useActiveRowReveal", () => {
 
   it("reveals the active row when it mounts after the shells arrive", async () => {
     const reveal = newReveal();
+
     // The route already names the thread, but its environment's shells have not
     // listed it yet.
     await using screen = await render(
@@ -118,6 +129,7 @@ describe("useActiveRowReveal", () => {
       // No router: the route arrives as the activeKey prop.
       { router: false },
     );
+
     await expect.element(screen.getByText("thread-4", { exact: true })).toBeInTheDocument();
 
     await screen.rerender(
@@ -130,11 +142,13 @@ describe("useActiveRowReveal", () => {
   it("reveals a thread reopened after a thread whose row never mounted", async () => {
     const reveal = newReveal();
     const keys = rowKeys(50);
+
     await using screen = await render(
       <RevealList reveal={reveal} rowKeys={keys} activeKey="thread-40" />,
       // No router: the route arrives as the activeKey prop.
       { router: false },
     );
+
     const target = screen.getByText("thread-40", { exact: true });
     await expect.element(target).toBeInViewport();
     screen.getByRole("list", { name: "Threads" }).element().scrollTop = 0;
@@ -156,6 +170,7 @@ describe("useActiveRowReveal", () => {
         // No router: the route arrives as the activeKey prop.
         { router: false },
       );
+
       await expect.element(screen.getByText("thread-40", { exact: true })).toBeInViewport();
     }
 
@@ -165,6 +180,7 @@ describe("useActiveRowReveal", () => {
       // No router: the route arrives as the activeKey prop.
       { router: false },
     );
+
     await expect.element(screen.getByText("thread-40", { exact: true })).toBeInViewport();
   });
 
@@ -173,6 +189,7 @@ describe("useActiveRowReveal", () => {
     using observe = vi.spyOn(ResizeObserver.prototype, "observe");
     using unobserve = vi.spyOn(ResizeObserver.prototype, "unobserve");
     using disconnect = vi.spyOn(ResizeObserver.prototype, "disconnect");
+
     await using screen = await render(
       <div hidden>
         <RevealList reveal={reveal} rowKeys={rowKeys(50)} activeKey="thread-40" />
@@ -180,6 +197,7 @@ describe("useActiveRowReveal", () => {
       // No router: the route arrives as the activeKey prop.
       { router: false },
     );
+
     const row = screen.getByText("thread-40", { exact: true }).element();
     expect(observe).toHaveBeenCalledWith(row);
 
@@ -194,6 +212,7 @@ describe("useActiveRowReveal", () => {
   it("reveals the open thread when the closed narrow sheet opens", async () => {
     await page.viewport(390, 844);
     const reveal = newReveal();
+
     await using screen = await render(
       <SidebarProvider>
         <Sidebar>

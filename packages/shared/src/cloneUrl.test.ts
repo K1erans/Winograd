@@ -138,6 +138,7 @@ describe("cloneUrlForProtocol", () => {
     expect(cloneUrlForProtocol("https://[2001:db8::1]/org/repo.git", "ssh")).toBe(
       "git@[2001:db8::1]:org/repo.git",
     );
+
     for (const [literal, encoded] of [
       ["my repo.git", "my%20repo.git"],
       ["repo%20name.git", "repo%2520name.git"],
@@ -149,6 +150,7 @@ describe("cloneUrlForProtocol", () => {
       expect(cloneUrlForProtocol(scp, "https")).toBe(https);
       expect(cloneUrlForProtocol(`ssh://git@host.example/team/${encoded}`, "https")).toBe(https);
     }
+
     expect(cloneUrlForProtocol("ssh://git@host.example/team/repo%20name#1?.git", "https")).toBe(
       "https://host.example/team/repo%20name%231%3F.git",
     );
@@ -204,11 +206,13 @@ describe("cloneUrlRepositoryPath", () => {
       expect(cloneUrlRepositoryPath(`https://${segment}/owner/repo.git`)).toBeNull();
       expect(cloneUrlRepositoryPath(`https://github.com/owner/${segment}.git`)).toBeNull();
     }
+
     expect(cloneUrlRepositoryPath("https://github.com/acme/repo.git")).toBe("github.com/acme/repo");
     expect(cloneUrlRepositoryPath("ssh://git@gitlab.com:2222/group/sub/repo.git")).toBe(
       "gitlab.com/group/sub/repo",
     );
     expect(cloneUrlRepositoryPath("C:/repos/project.git")).toBeNull();
+
     for (const prefix of ["https://host.example/", "ssh://git@host.example/"]) {
       expect(cloneUrlRepositoryPath(`${prefix}Research%20Tools/r%C3%A9sum%C3%A9.git`)).toBe(
         "host.example/Research Tools/résumé",
@@ -220,6 +224,7 @@ describe("cloneUrlRepositoryPath", () => {
       expect(cloneUrlRepositoryPath(`${prefix}team/repo%20.git`)).toBeNull();
       expect(cloneUrlRepositoryPath(`${prefix}team/bad%FF.git`)).toBeNull();
     }
+
     expect(cloneUrlRepositoryPath("git@forge.example:team#1/spec#2026.git")).toBe(
       "forge.example/team#1/spec#2026",
     );

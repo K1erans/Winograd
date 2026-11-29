@@ -14,6 +14,7 @@ export const SettingsSidebarContext = createContext<{ readonly selected: string 
 
 export function SettingsSection(props: ComponentProps<typeof ListSection>) {
   if (!use(SettingsSidebarContext)) return <ListSection {...props} />;
+
   return (
     <View className="gap-1">
       {props.title ? (

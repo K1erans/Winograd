@@ -9,7 +9,9 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 
 export function ChatGptSharingStatus({ provider }: { provider: ServerProvider | null }) {
   const gt = useGT();
+
   if (!usesChatGptSharing(provider)) return null;
+
   return (
     <View className="flex-row items-center justify-between gap-3 px-3 py-1">
       <Pressable

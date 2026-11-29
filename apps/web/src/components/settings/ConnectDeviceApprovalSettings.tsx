@@ -21,9 +21,10 @@ import {
 } from "./ConnectionsSettings.logic";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { SettingsSection } from "./settingsLayout";
+import { Predicate } from "effect";
 
 function reportFailure(title: string, result: Parameters<typeof isAtomCommandInterrupted>[0]) {
-  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+  if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);
   toastManager.add(
     stackedThreadToast({
@@ -68,8 +69,10 @@ export function ConnectDeviceApprovalSettings({
     <SettingsSection id="connect-devices" title={gt("T3 Connect devices")}>
       {requests.map((request) => {
         const connectRequest = request.connectDeviceRequest;
+
         if (!connectRequest) return null;
         const busy = busyId === request.id;
+
         return (
           <div key={request.id} className={ITEM_ROW_CLASSNAME}>
             <div className={ITEM_ROW_INNER_CLASSNAME}>
@@ -126,6 +129,7 @@ export function ConnectDeviceApprovalSettings({
       })}
       {devices.map((device) => {
         const busy = busyId === device.proofKeyThumbprint;
+
         return (
           <div key={device.proofKeyThumbprint} className={ITEM_ROW_CLASSNAME}>
             <div className={ITEM_ROW_INNER_CLASSNAME}>

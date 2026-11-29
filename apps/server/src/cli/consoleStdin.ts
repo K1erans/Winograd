@@ -32,6 +32,12 @@ const isMissingInput = (fd: number) => {
   }
 };
 
+/** The private stream state Node's own stdin uses to release a pending read. */
+interface NodeReadStreamInternals {
+  _handle?: { reading: boolean; readStop(): void };
+  _readableState: { reading: boolean };
+}
+
 /** Call before reading process.stdin. Returns the reopened fd for children, or undefined without changing stdin. */
 export function attachConsoleStdin(): number | undefined {
   const needed = needsConsoleStdin({
@@ -40,27 +46,33 @@ export function attachConsoleStdin(): number | undefined {
     stdinMissing: isMissingInput(0),
     stdoutIsConsole: NodeTty.isatty(1),
   });
+
   // The launcher marker must not propagate to child shells or t3 processes.
   delete process.env.T3CODE_DESKTOP_CLI_LAUNCHER;
+
   if (!needed) return undefined;
   let fd: number;
+
   try {
     fd = NodeFS.openSync("\\\\.\\CONIN$", "r+");
   } catch {
     return undefined;
   }
+
   if (!NodeTty.isatty(fd)) {
     NodeFS.closeSync(fd);
+
     return undefined;
   }
+
   const stdin = new NodeTty.ReadStream(fd);
   // Like Node's built-in stdin, release pending console reads before a child takes over.
   stdin.on("pause", () => {
-    const internal = stdin as unknown as {
-      _handle?: { reading: boolean; readStop(): void };
-      _readableState: { reading: boolean };
-    };
+    // SAFETY: Node's tty.ReadStream carries these private fields; Node's own stdin reads them alike.
+    const internal = stdin as NodeTty.ReadStream & NodeReadStreamInternals;
+
     const handle = internal._handle;
+
     if (!handle) return;
     internal._readableState.reading = false;
     handle.reading = false;
@@ -68,6 +80,7 @@ export function attachConsoleStdin(): number | undefined {
   });
   Object.defineProperty(process, "stdin", { value: stdin, configurable: true, enumerable: true });
   consoleStdinFd = fd;
+
   return fd;
 }
 

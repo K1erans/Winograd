@@ -17,6 +17,7 @@ export const getUpdateState = DesktopIpc.makeIpcMethod({
   result: DesktopUpdateStateSchema,
   handler: Effect.fn("desktop.ipc.updates.getState")(function* () {
     const updates = yield* DesktopUpdates.DesktopUpdates;
+
     return yield* updates.getState;
   }),
 });
@@ -30,6 +31,7 @@ export const setUpdateChannel = DesktopIpc.makeIpcMethod({
   result: DesktopUpdateStateSchema,
   handler: Effect.fn("desktop.ipc.updates.setChannel")(function* ({ channel, minimumVersion }) {
     const updates = yield* DesktopUpdates.DesktopUpdates;
+
     return yield* updates.setChannel(channel, { minimumVersion });
   }),
 });
@@ -40,6 +42,7 @@ export const downloadUpdate = DesktopIpc.makeIpcMethod({
   result: DesktopUpdateActionResultSchema,
   handler: Effect.fn("desktop.ipc.updates.download")(function* () {
     const updates = yield* DesktopUpdates.DesktopUpdates;
+
     return yield* updates.download;
   }),
 });
@@ -51,8 +54,10 @@ export const installUpdate = DesktopIpc.makeIpcMethod({
   result: DesktopUpdateActionResultSchema,
   handler: Effect.fn("desktop.ipc.updates.install")(function* (expectedVersion) {
     const updates = yield* DesktopUpdates.DesktopUpdates;
+
     if (expectedVersion === undefined) return yield* updates.install;
     const { accepted, completed, state } = yield* updates.installPrepared(expectedVersion);
+
     return { accepted, completed, state };
   }),
 });
@@ -63,6 +68,7 @@ export const checkForUpdate = DesktopIpc.makeIpcMethod({
   result: DesktopUpdateCheckResultSchema,
   handler: Effect.fn("desktop.ipc.updates.check")(function* () {
     const updates = yield* DesktopUpdates.DesktopUpdates;
+
     return yield* updates.check("web-ui");
   }),
 });

@@ -4,6 +4,7 @@ import { test, WEB } from "./t3.ts";
 
 // The thread CLI takes at most 120,000 characters per message: 3,000 lines of ten "the".
 const SEEDED_MATCHES = 30_000;
+
 const LONG_MESSAGE = Array.from({ length: SEEDED_MATCHES / 10 }, () =>
   "the ".repeat(10).trim(),
 ).join("\n");
@@ -35,11 +36,13 @@ test(
   WEB,
   async ({ t3, app, screen, browser }) => {
     const project = await t3.project("find-paint");
+
     const thread = await t3.thread({
       project,
       title: "Paint bound proof",
       messages: [LONG_MESSAGE],
     });
+
     await t3.open(thread);
     await expect(screen.getByText("first fixture turn complete", { exact: false })).toBeVisible({
       timeout: 120_000,
@@ -66,6 +69,7 @@ test(
         active: number;
         onScreen: number;
       }>(paint);
+
       expect(painted.onScreen).toBeGreaterThan(0);
       expect(painted.registered).toBeLessThan(5_000);
     } finally {

@@ -4,11 +4,13 @@ import { test, WEB } from "./t3.ts";
 
 test("Find in thread matches İstanbul with istanbul", WEB, async ({ t3, app, screen, browser }) => {
   const project = await t3.project("demo");
+
   const thread = await t3.thread({
     project,
     title: "Travel notes",
     messages: ["Travel notes for İstanbul"],
   });
+
   await t3.open(thread);
   await screen.getByRole("button", /^Agent Travel notes for İstanbul/).tap();
   await browser
@@ -18,6 +20,7 @@ test("Find in thread matches İstanbul with istanbul", WEB, async ({ t3, app, sc
 
   await browser.keyboard.press("Control+f");
   await screen.getByRole("searchbox", "Find in thread").fill("istanbul");
+
   try {
     await expect
       .poll(

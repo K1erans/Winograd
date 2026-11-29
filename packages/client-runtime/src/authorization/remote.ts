@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import {
@@ -24,22 +25,31 @@ import {
 } from "../rpc/http.ts";
 
 export { RemoteEnvironmentAuthUndeclaredStatusError } from "../rpc/http.ts";
+
 export type RemoteEnvironmentAuthError = RemoteEnvironmentRequestError;
 
 const DEFAULT_REMOTE_REQUEST_TIMEOUT_MS = 10_000;
 const isUndeclaredStatusError = Schema.is(RemoteEnvironmentAuthUndeclaredStatusError);
 
+interface ClientMetadataTokenExchangeFields {
+  client_label?: NonNullable<AuthClientPresentationMetadata["label"]>;
+  client_device_type?: NonNullable<AuthClientPresentationMetadata["deviceType"]>;
+  client_os?: NonNullable<AuthClientPresentationMetadata["os"]>;
+}
+
 const clientMetadataTokenExchangeFields = (
   clientMetadata: AuthClientPresentationMetadata | undefined,
 ) => {
   const displayOs = clientMetadata?.os;
-  return {
-    ...(clientMetadata?.label ? { client_label: clientMetadata.label } : {}),
-    ...(clientMetadata?.deviceType ? { client_device_type: clientMetadata.deviceType } : {}),
-    ...(displayOs && displayOs !== "unknown" && displayOs !== "other"
-      ? { client_os: displayOs }
-      : {}),
-  };
+  const fields: ClientMetadataTokenExchangeFields = {};
+
+  if (clientMetadata?.label) fields.client_label = clientMetadata.label;
+
+  if (clientMetadata?.deviceType) fields.client_device_type = clientMetadata.deviceType;
+
+  if (displayOs && displayOs !== "unknown" && displayOs !== "other") fields.client_os = displayOs;
+
+  return fields;
 };
 
 /** Hashes of who is connecting. Only hashes leave the client. */
@@ -56,10 +66,14 @@ export const readClientOwnerParams = Effect.gen(function* () {
   const session = yield* Effect.serviceOption(ClientCapabilities.CloudSession);
   const account = Option.isSome(session) ? yield* session.value.identity : Option.none();
   const device = yield* (yield* ClientCapabilities.AnalyticsDevice).id;
-  return {
-    ...(Option.isSome(account) ? { connect: hashTelemetryId(account.value.accountId) } : {}),
-    ...(Option.isSome(device) ? { device: hashTelemetryId(device.value) } : {}),
-  } satisfies ClientOwnerParams;
+
+  const owners: Types.Mutable<ClientOwnerParams> = {};
+
+  if (Option.isSome(account)) owners.connect = hashTelemetryId(account.value.accountId);
+
+  if (Option.isSome(device)) owners.device = hashTelemetryId(device.value);
+
+  return owners;
 });
 
 export const appendClientConnectionParams = (
@@ -71,9 +85,11 @@ export const appendClientConnectionParams = (
   if (clientMetadata?.surface) {
     url.searchParams.set("clientSurface", clientMetadata.surface);
   }
+
   if (clientMetadata?.appVersion) {
     url.searchParams.set("clientAppVersion", clientMetadata.appVersion);
   }
+
   if (clientMetadata?.deviceType) {
     const deviceType =
       clientMetadata.deviceType === "mobile"
@@ -81,33 +97,42 @@ export const appendClientConnectionParams = (
         : clientMetadata.deviceType === "desktop" || clientMetadata.deviceType === "tablet"
           ? clientMetadata.deviceType
           : "unknown";
+
     url.searchParams.set("clientDeviceType", deviceType);
   }
+
   if (clientMetadata?.os) {
     url.searchParams.set("clientOs", clientMetadata.os);
   }
+
   if (clientMetadata?.surface === "web") {
     if (clientMetadata.webDeployment) {
       url.searchParams.set("clientWebDeployment", clientMetadata.webDeployment);
     }
+
     if (clientMetadata.browser) {
       url.searchParams.set("clientBrowser", clientMetadata.browser);
     }
   }
+
   if (clientMetadata?.surface === "mobile") {
     if (clientMetadata.osMajorVersion !== undefined) {
       url.searchParams.set("clientOsMajorVersion", String(clientMetadata.osMajorVersion));
     }
+
     if (clientMetadata.deviceModel) {
       url.searchParams.set("clientDeviceModel", clientMetadata.deviceModel);
     }
   }
+
   if (connectionMethod) {
     url.searchParams.set("connectionMethod", connectionMethod);
   }
+
   if (owners?.connect) {
     url.searchParams.set("clientOwner", owners.connect);
   }
+
   if (owners?.device) {
     url.searchParams.set("clientDevice", owners.device);
   }
@@ -126,21 +151,31 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
   readonly timeoutMs?: number;
 }) {
   const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+
   const response = yield* executeEnvironmentHttpRequest(
     environmentEndpointUrl(input.httpBaseUrl, "/oauth/token"),
     input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
     client.token({
       headers: { dpop: input.dpopProof },
-      payload: {
-        grant_type: AuthTokenExchangeGrantType,
-        subject_token: input.credential,
-        subject_token_type: input.credentialType ?? AuthEnvironmentBootstrapTokenType,
-        requested_token_type: AuthAccessTokenType,
-        ...(input.scopes ? { scope: encodeOAuthScope(input.scopes) } : {}),
-        ...clientMetadataTokenExchangeFields(input.clientMetadata),
-      },
+      payload: input.scopes
+        ? {
+            grant_type: AuthTokenExchangeGrantType,
+            subject_token: input.credential,
+            subject_token_type: input.credentialType ?? AuthEnvironmentBootstrapTokenType,
+            requested_token_type: AuthAccessTokenType,
+            scope: encodeOAuthScope(input.scopes),
+            ...clientMetadataTokenExchangeFields(input.clientMetadata),
+          }
+        : {
+            grant_type: AuthTokenExchangeGrantType,
+            subject_token: input.credential,
+            subject_token_type: input.credentialType ?? AuthEnvironmentBootstrapTokenType,
+            requested_token_type: AuthAccessTokenType,
+            ...clientMetadataTokenExchangeFields(input.clientMetadata),
+          },
     }),
   );
+
   return response;
 });
 
@@ -154,19 +189,28 @@ export const bootstrapRemoteBearerSession = Effect.fn(
   readonly timeoutMs?: number;
 }) {
   const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+
   return yield* executeEnvironmentHttpRequest(
     environmentEndpointUrl(input.httpBaseUrl, "/oauth/token"),
     input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
     client.token({
       headers: {},
-      payload: {
-        grant_type: AuthTokenExchangeGrantType,
-        subject_token: input.credential,
-        subject_token_type: AuthEnvironmentBootstrapTokenType,
-        requested_token_type: AuthAccessTokenType,
-        ...(input.scopes ? { scope: encodeOAuthScope(input.scopes) } : {}),
-        ...clientMetadataTokenExchangeFields(input.clientMetadata),
-      },
+      payload: input.scopes
+        ? {
+            grant_type: AuthTokenExchangeGrantType,
+            subject_token: input.credential,
+            subject_token_type: AuthEnvironmentBootstrapTokenType,
+            requested_token_type: AuthAccessTokenType,
+            scope: encodeOAuthScope(input.scopes),
+            ...clientMetadataTokenExchangeFields(input.clientMetadata),
+          }
+        : {
+            grant_type: AuthTokenExchangeGrantType,
+            subject_token: input.credential,
+            subject_token_type: AuthEnvironmentBootstrapTokenType,
+            requested_token_type: AuthAccessTokenType,
+            ...clientMetadataTokenExchangeFields(input.clientMetadata),
+          },
     }),
   );
 });
@@ -179,6 +223,7 @@ export const fetchRemoteSessionState = Effect.fn(
   readonly timeoutMs?: number;
 }) {
   const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+
   return yield* executeEnvironmentHttpRequest(
     environmentEndpointUrl(input.httpBaseUrl, "/api/auth/session"),
     input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
@@ -224,6 +269,7 @@ export const issueRemoteWebSocketTicket = Effect.fn(
 }) {
   const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
   const headers = { authorization: `Bearer ${input.bearerToken}` };
+
   return yield* issueWebSocketTicketWithFallback(input.use, (use) =>
     executeEnvironmentHttpRequest(
       environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
@@ -248,6 +294,7 @@ export const issueRemoteDpopWebSocketTicket = Effect.fn(
 }) {
   const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
   const fallbackProof = input.fallbackProof;
+
   return yield* issueWebSocketTicketWithFallback(
     input.use,
     (use) =>
@@ -255,7 +302,9 @@ export const issueRemoteDpopWebSocketTicket = Effect.fn(
         // The proof names the path it signs, so the fallback request needs its own.
         const dpopProof =
           use === input.use || fallbackProof === undefined ? input.dpopProof : yield* fallbackProof;
+
         const headers = { authorization: `DPoP ${input.accessToken}`, dpop: dpopProof };
+
         return yield* executeEnvironmentHttpRequest(
           environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
           input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
@@ -270,9 +319,11 @@ export const issueRemoteDpopWebSocketTicket = Effect.fn(
 
 function rpcSocketUrl(wsBaseUrl: string): URL {
   const url = new URL(wsBaseUrl);
+
   if (url.pathname === "" || url.pathname === "/") {
     url.pathname = "/ws";
   }
+
   return url;
 }
 
@@ -286,12 +337,16 @@ export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
   readonly connectionMethod?: ClientConnectionMethod;
   readonly timeoutMs?: number;
 }) {
-  const issued = yield* issueRemoteWebSocketTicket({
-    httpBaseUrl: input.httpBaseUrl,
-    bearerToken: input.bearerToken,
-    use: "rpc",
-    ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
-  });
+  const issued = yield* issueRemoteWebSocketTicket(
+    input.timeoutMs
+      ? {
+          httpBaseUrl: input.httpBaseUrl,
+          bearerToken: input.bearerToken,
+          use: "rpc",
+          timeoutMs: input.timeoutMs,
+        }
+      : { httpBaseUrl: input.httpBaseUrl, bearerToken: input.bearerToken, use: "rpc" },
+  );
 
   const url = rpcSocketUrl(input.wsBaseUrl);
   url.searchParams.set("wsTicket", Redacted.value(issued.ticket));
@@ -301,6 +356,7 @@ export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
     input.connectionMethod,
     yield* readClientOwnerParams,
   );
+
   return url.toString();
 });
 
@@ -329,26 +385,46 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
     url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath("rpc")),
     accessToken: input.accessToken,
   });
-  const issued = yield* issueRemoteDpopWebSocketTicket({
-    httpBaseUrl: input.httpBaseUrl,
-    accessToken: input.accessToken,
-    dpopProof: ticketProof,
-    use: "rpc",
-    fallbackProof: Effect.suspend(() =>
-      input.createProof({
-        method: "POST",
-        url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(undefined)),
-        accessToken: input.accessToken,
-      }),
-    ),
-    ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
-  });
+
+  const issued = yield* issueRemoteDpopWebSocketTicket(
+    input.timeoutMs
+      ? {
+          httpBaseUrl: input.httpBaseUrl,
+          accessToken: input.accessToken,
+          dpopProof: ticketProof,
+          use: "rpc",
+          fallbackProof: Effect.suspend(() =>
+            input.createProof({
+              method: "POST",
+              url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(undefined)),
+              accessToken: input.accessToken,
+            }),
+          ),
+          timeoutMs: input.timeoutMs,
+        }
+      : {
+          httpBaseUrl: input.httpBaseUrl,
+          accessToken: input.accessToken,
+          dpopProof: ticketProof,
+          use: "rpc",
+          fallbackProof: Effect.suspend(() =>
+            input.createProof({
+              method: "POST",
+              url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(undefined)),
+              accessToken: input.accessToken,
+            }),
+          ),
+        },
+  );
+
   const url = rpcSocketUrl(input.wsBaseUrl);
+
   const upgradeProof = yield* input.createProof({
     method: "GET",
     url: `${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}${url.pathname}`,
     accessToken: Redacted.value(issued.ticket),
   });
+
   url.searchParams.set("wsTicket", Redacted.value(issued.ticket));
   url.searchParams.set("dpop", upgradeProof);
   appendClientConnectionParams(
@@ -357,5 +433,6 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
     input.connectionMethod,
     yield* readClientOwnerParams,
   );
+
   return url.toString();
 });

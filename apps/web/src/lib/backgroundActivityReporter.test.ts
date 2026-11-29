@@ -19,12 +19,15 @@ describe("wasRecentlyInteracted", () => {
     Effect.gen(function* () {
       const environmentId = EnvironmentId.make("environment-observation-test");
       const scope = { type: "vcs-status" as const, cwd: "/repo" };
+
       const releasePassive = yield* observeBackgroundActivitySubscription({
         environmentId,
         method: WS_METHODS.subscribeVcsStatus,
         input: { cwd: scope.cwd, includeRemote: false },
       });
+
       expect(retainedBackgroundScopes(environmentId)).toEqual([]);
+
       const release = yield* observeBackgroundActivitySubscription({
         environmentId,
         method: WS_METHODS.subscribeVcsStatus,
@@ -45,11 +48,13 @@ describe("wasRecentlyInteracted", () => {
     Effect.gen(function* () {
       const firstEnvironmentId = EnvironmentId.make("a");
       const secondEnvironmentId = EnvironmentId.make("a:vcs-status:b");
+
       const releaseFirst = yield* observeBackgroundActivitySubscription({
         environmentId: firstEnvironmentId,
         method: WS_METHODS.subscribeVcsStatus,
         input: { cwd: "b:vcs-status:c" },
       });
+
       const releaseSecond = yield* observeBackgroundActivitySubscription({
         environmentId: secondEnvironmentId,
         method: WS_METHODS.subscribeVcsStatus,
@@ -71,10 +76,12 @@ describe("wasRecentlyInteracted", () => {
 describe("layer", () => {
   beforeEach(() => {
     const target = new EventTarget();
+
     const listeners = {
       addEventListener: target.addEventListener.bind(target),
       removeEventListener: target.removeEventListener.bind(target),
     };
+
     vi.stubGlobal("window", {
       ...listeners,
       localStorage: { getItem: () => "client", setItem: () => undefined },
@@ -92,14 +99,18 @@ describe("layer", () => {
       const entries = yield* SubscriptionRef.make(
         new Map([[EnvironmentId.make("environment-reporter-test"), {}]]),
       );
+
       let calls = 0;
+
+      // SAFETY: the reporter reads only `entries` and `run` from the registry service.
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
         entries,
         run: () => {
           calls += 1;
+
           return calls === 1 ? Effect.failCause(Cause.interrupt()) : Effect.void;
         },
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      } as never);
 
       yield* Layer.build(
         layer.pipe(Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry))),
@@ -117,14 +128,18 @@ describe("layer", () => {
       const entries = yield* SubscriptionRef.make(
         new Map([[EnvironmentId.make("environment-reporter-test"), {}]]),
       );
+
       let calls = 0;
+
+      // SAFETY: the reporter reads only `entries` and `run` from the registry service.
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
         entries,
         run: () => {
           calls += 1;
+
           return calls === 1 ? Effect.never : Effect.void;
         },
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      } as never);
 
       yield* Layer.build(
         layer.pipe(Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry))),

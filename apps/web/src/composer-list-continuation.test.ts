@@ -56,6 +56,7 @@ describe("composer list continuation", () => {
 
   it("lifts an empty nested item one level per press before leaving the list", () => {
     let value = "1. parent\n   1. child\n      1. ";
+
     for (const expected of [
       "1. parent\n   1. child\n   2. ",
       "1. parent\n   1. child\n2. ",

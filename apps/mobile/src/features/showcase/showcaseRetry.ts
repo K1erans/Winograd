@@ -16,6 +16,7 @@ async function runAttemptWithTimeout(
   timeoutMs: number,
 ): Promise<boolean> {
   let timeout: ReturnType<typeof setTimeout> | null = null;
+
   try {
     return await Promise.race([
       operation(),
@@ -39,7 +40,9 @@ export async function retryShowcaseOperation(
 
   while (!options.isCancelled()) {
     if (await runAttemptWithTimeout(operation, attemptTimeoutMs)) return true;
+
     if (!options.isCancelled()) await delay(retryDelayMs);
   }
+
   return false;
 }

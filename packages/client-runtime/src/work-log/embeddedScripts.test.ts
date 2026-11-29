@@ -6,8 +6,10 @@ function scriptsOf(command: string) {
   return embeddedScripts(command).map((script) => {
     script.starts.forEach((start, index) => {
       expect(start).toBeLessThan(script.ends[index]!);
+
       if (index > 0) expect(start).toBeGreaterThanOrEqual(script.ends[index - 1]!);
     });
+
     return [
       script.language,
       script.text,
@@ -149,14 +151,17 @@ describe("withEmbeddedScripts", () => {
   function tokenize(text: string, language: string) {
     if (language === "unknown") throw new Error("Language not found");
     let lineStart = 0;
+
     return text.split(/\r?\n/u).map((line) => {
       const tokens = [...line.matchAll(/\S+|\s+/gu)].map((match) => ({
         content: match[0],
         offset: lineStart + match.index,
         color: language,
       }));
+
       lineStart +=
         line.length + (text.slice(lineStart + line.length).match(/^\r?\n/u)?.[0].length ?? 0);
+
       return tokens;
     });
   }
@@ -166,6 +171,7 @@ describe("withEmbeddedScripts", () => {
     expect(lines.map((line) => line.map((token) => token.content).join("")).join("\n")).toBe(
       code.replaceAll("\r\n", "\n"),
     );
+
     return lines.flat().map((token) => [token.content, token.color]);
   }
 
@@ -187,8 +193,10 @@ describe("withEmbeddedScripts", () => {
   it("keeps the surrounding colors where a grammar is missing", () => {
     const code = "cat > x.ts <<'EOF'\r\nbody\r\nEOF";
     const [script] = embeddedScripts(code);
+
     const characterColors = (scripts: ReturnType<typeof embeddedScripts>) =>
       colorsOf(code, scripts).flatMap(([content, color]) => [...content!].map(() => color));
+
     expect(characterColors([{ ...script!, language: "unknown" }])).toEqual(characterColors([]));
   });
 });

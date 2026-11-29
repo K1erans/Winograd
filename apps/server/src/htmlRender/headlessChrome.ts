@@ -12,6 +12,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { publicProxy } from "./publicProxy.ts";
+import { Predicate } from "effect";
 
 export class HtmlRenderBrowserError extends Schema.TaggedError<HtmlRenderBrowserError>()(
   "HtmlRenderBrowserError",
@@ -30,6 +31,7 @@ export class HtmlRenderBrowserError extends Schema.TaggedError<HtmlRenderBrowser
         : this.signal !== undefined
           ? ` (signal ${this.signal})`
           : "";
+
     return `Headless Chrome could not render the page: ${this.reason}${exit}.`;
   }
 }
@@ -46,6 +48,7 @@ const MAX_CONSOLE_TEXT_CHARS = 500;
 const VIEWPORT_HEIGHT = 800;
 const MAX_CAPTURE_HEIGHT = 4_000;
 const CAPTURE_TIMEOUT = "20 seconds";
+
 // Chrome blocks file access; images arrive inlined. Browser-only .localhost permits secure contexts and HTTP resources.
 // publicProxy blocks local networks; pinning the main frame and forbidding popups keeps captures on the page.
 const PAGE_ORIGIN = "http://t3-page.localhost";
@@ -64,21 +67,25 @@ const CdpMessage = Schema.fromJsonString(
     id: Schema.optional(Schema.Number),
     method: Schema.optional(Schema.String),
     sessionId: Schema.optional(Schema.String),
-    params: Schema.optional(Schema.Unknown),
+    params: Schema.optional(Schema.Json),
     result: Schema.optional(Schema.Unknown),
     error: Schema.optional(Schema.Struct({ message: Schema.String })),
   }),
 );
+
 const decodeCdpMessage = Schema.decodeUnknownOption(CdpMessage);
 const encodeCdpCommand = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
 const RemoteObject = Schema.Struct({
   type: Schema.String,
   value: Schema.optional(Schema.Unknown),
   description: Schema.optional(Schema.String),
 });
+
 const decodeConsoleApiCalled = Schema.decodeUnknownOption(
   Schema.Struct({ type: Schema.String, args: Schema.Array(RemoteObject) }),
 );
+
 const decodeExceptionThrown = Schema.decodeUnknownOption(
   Schema.Struct({
     exceptionDetails: Schema.Struct({
@@ -87,6 +94,7 @@ const decodeExceptionThrown = Schema.decodeUnknownOption(
     }),
   }),
 );
+
 const decodeRequestPaused = Schema.decodeUnknownOption(
   Schema.Struct({
     requestId: Schema.String,
@@ -95,6 +103,7 @@ const decodeRequestPaused = Schema.decodeUnknownOption(
     resourceType: Schema.optional(Schema.String),
   }),
 );
+
 const decodeLogEntryAdded = Schema.decodeUnknownOption(
   Schema.Struct({
     entry: Schema.Struct({
@@ -109,53 +118,71 @@ const clipConsoleText = (text: string) => {
   if (text.length <= MAX_CONSOLE_TEXT_CHARS) return text;
   // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
   const last = text.charCodeAt(MAX_CONSOLE_TEXT_CHARS - 1);
+
   const end =
     last >= 0xd800 && last <= 0xdbff ? MAX_CONSOLE_TEXT_CHARS - 1 : MAX_CONSOLE_TEXT_CHARS;
+
   return `${text.slice(0, end)}…`;
 };
 
 const remoteObjectText = (value: typeof RemoteObject.Type) =>
-  typeof value.value === "string"
+  Predicate.isString(value.value)
     ? value.value
     : (value.description ?? (value.value === undefined ? value.type : String(value.value)));
 
-const CONSOLE_LEVELS: Readonly<Record<string, ConsoleMessage["level"]>> = {
-  log: "log",
-  debug: "log",
-  dir: "log",
-  dirxml: "log",
-  table: "log",
-  trace: "log",
-  info: "info",
-  warning: "warning",
-  error: "error",
-  assert: "error",
-};
+const CONSOLE_LEVELS = new Map<string, ConsoleMessage["level"]>([
+  ["log", "log"],
+  ["debug", "log"],
+  ["dir", "log"],
+  ["dirxml", "log"],
+  ["table", "log"],
+  ["trace", "log"],
+  ["info", "info"],
+  ["warning", "warning"],
+  ["error", "error"],
+  ["assert", "error"],
+]);
 
-const consoleMessageFromEvent = (method: string, params: unknown): ConsoleMessage | undefined => {
+interface BrowserExit {
+  readonly exitCode?: number;
+  readonly signal?: string;
+  readonly cause?: unknown;
+}
+
+const consoleMessageFromEvent = (
+  method: string,
+  params: Schema.Json | undefined,
+): ConsoleMessage | undefined => {
   if (method === "Runtime.consoleAPICalled") {
     const event = Option.getOrUndefined(decodeConsoleApiCalled(params));
-    const level = event === undefined ? undefined : CONSOLE_LEVELS[event.type];
+    const level = event === undefined ? undefined : CONSOLE_LEVELS.get(event.type);
+
     return event && level ? { level, text: event.args.map(remoteObjectText).join(" ") } : undefined;
   }
+
   if (method === "Runtime.exceptionThrown") {
     const details = Option.getOrUndefined(decodeExceptionThrown(params))?.exceptionDetails;
+
     return details
       ? { level: "error", text: details.exception?.description ?? details.text }
       : undefined;
   }
+
   if (method === "Log.entryAdded") {
     const entry = Option.getOrUndefined(decodeLogEntryAdded(params))?.entry;
+
     return entry && (entry.level === "error" || entry.level === "warning")
       ? { level: entry.level, text: entry.url ? `${entry.text} ${entry.url}` : entry.text }
       : undefined;
   }
+
   return undefined;
 };
 
 // Wait for fonts and two paint frames to capture late layout.
 const SETTLE_EXPRESSION =
   "document.fonts.ready.then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))";
+
 // scrollHeight is at least viewport height; use the root box for shorter pages.
 const MEASURE_EXPRESSION =
   "(() => { const root = document.documentElement; return root.scrollHeight > root.clientHeight ? root.scrollHeight : root.getBoundingClientRect().height; })()";
@@ -182,12 +209,15 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
   readonly profileDirectory: string;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   const proxy = yield* publicProxy.pipe(
     Effect.mapError(
       (cause) => new HtmlRenderBrowserError({ reason: "the preview proxy could not start", cause }),
     ),
   );
+
   const outgoing = yield* Queue.unbounded<Uint8Array>();
+
   const child = yield* spawner
     .spawn(
       ChildProcess.make(
@@ -237,6 +267,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     );
 
   let stderrTail = "";
+
   const stderrReader = yield* child.stderr.pipe(
     Stream.decodeText(),
     Stream.runForEach((text) =>
@@ -252,11 +283,12 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     number,
     { readonly method: string; readonly reply: Deferred.Deferred<unknown, BrowserFailure> }
   >();
+
   const pages = new Map<string, PageEvents>();
   let disconnected: BrowserFailure | undefined;
   let nextId = 0;
 
-  const post = (method: string, params: Record<string, unknown>, sessionId?: string) =>
+  const post = (method: string, params: Schema.JsonObject, sessionId?: string) =>
     Queue.offer(
       outgoing,
       new TextEncoder().encode(
@@ -277,10 +309,13 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
   // Incoming messages share the session span; frame acknowledgements are frequent.
   const receive = Effect.fnUntraced(function* (raw: string) {
     const message = Option.getOrUndefined(decodeCdpMessage(raw));
+
     if (message?.id !== undefined) {
       const waiter = pending.get(message.id);
       pending.delete(message.id);
+
       if (!waiter) return yield* Effect.void;
+
       return yield* message.error
         ? Deferred.fail(
             waiter.reply,
@@ -291,25 +326,33 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
           )
         : Deferred.succeed(waiter.reply, message.result);
     }
+
     const sessionId = message?.sessionId;
     const page = sessionId === undefined ? undefined : pages.get(sessionId);
+
     if (sessionId === undefined || !page || !message?.method) return yield* Effect.void;
+
     if (message.method === "Page.loadEventFired") {
       return yield* page.loaded ? Deferred.succeed(page.loaded, undefined) : Effect.void;
     }
+
     if (message.method === "Fetch.requestPaused") {
       const paused = Option.getOrUndefined(decodeRequestPaused(message.params));
+
       if (!paused) return yield* Effect.void;
       const body = page.body;
       const url = paused.request.url.split("#", 1)[0]!;
+
       if (url === PAGE_URL && body !== undefined) {
         return yield* fulfillPage(sessionId, paused.requestId, body);
       }
+
       // Subframes may show other sites covered by Local Network Access; the main frame stays on T3's page.
       const otherSiteFrame =
         paused.resourceType === "Document" &&
         paused.frameId !== page.mainFrameId &&
         !url.startsWith(`${PAGE_ORIGIN}/`);
+
       return yield* otherSiteFrame
         ? post("Fetch.continueRequest", { requestId: paused.requestId }, sessionId)
         : post(
@@ -318,37 +361,47 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
             sessionId,
           );
     }
+
     const consoleMessage = consoleMessageFromEvent(message.method, message.params);
+
     if (!consoleMessage) return yield* Effect.void;
+
     if (page.consoleMessages.length >= MAX_CONSOLE_MESSAGES) {
       page.omittedConsoleMessages += 1;
+
       return yield* Effect.void;
     }
+
     page.consoleMessages.push({
       level: consoleMessage.level,
       text: clipConsoleText(consoleMessage.text.replaceAll(PAGE_URL, PAGE_NAME)),
     });
+
     return yield* Effect.void;
   });
 
   // Startup aborts close the pipe; let stderr drain to recover the reason.
   const disconnect = Effect.gen(function* () {
     yield* Fiber.await(stderrReader).pipe(Effect.timeout("1 second"), Effect.ignore);
+
     const exit = yield* child.exitCode.pipe(
-      Effect.map((code): { exitCode?: number; signal?: string; cause?: unknown } => ({
+      Effect.map((code): BrowserExit => ({
         exitCode: code,
       })),
       Effect.catch((error) => {
         const signal = EXIT_SIGNAL.exec(String(error.cause))?.[1];
+
         return Effect.succeed(signal === undefined ? { cause: error } : { signal, cause: error });
       }),
       Effect.timeoutOption("1 second"),
     );
+
     const error = new HtmlRenderBrowserError({
       reason: "the browser exited unexpectedly",
       output: stderrTail,
       ...Option.getOrElse(exit, () => ({})),
     });
+
     disconnected = error;
     const waiters = [...pending.values()];
     pending.clear();
@@ -367,13 +420,16 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     Stream.runForEach((text) => {
       const complete: Array<string> = [];
       let start = 0;
+
       for (let end = text.indexOf("\0"); end !== -1; end = text.indexOf("\0", start)) {
         partial.push(text.slice(start, end));
         complete.push(partial.join(""));
         partial = [];
         start = end + 1;
       }
+
       if (start < text.length) partial.push(text.slice(start));
+
       return Effect.forEach(complete, receive, { discard: true });
     }),
     Effect.ignore,
@@ -395,7 +451,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
 
   const send = Effect.fn("headlessChrome.send")(function* <A>(
     method: string,
-    params: Record<string, unknown>,
+    params: Schema.JsonObject,
     result: Schema.Decoder<A>,
     sessionId?: string,
   ) {
@@ -403,12 +459,17 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     const id = ++nextId;
     const reply = yield* Deferred.make<unknown, BrowserFailure>();
     pending.set(id, { method, reply });
-    const message = encodeCdpCommand({ id, method, params, ...(sessionId ? { sessionId } : {}) });
+
+    const message = encodeCdpCommand(
+      sessionId ? { id, method, params, sessionId } : { id, method, params },
+    );
+
     yield* Queue.offer(outgoing, new TextEncoder().encode(`${message}\0`));
+
     return yield* Deferred.await(reply).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(result)),
       Effect.mapError((error) =>
-        error._tag === "HtmlRenderBrowserError"
+        Predicate.isTagged(error, "HtmlRenderBrowserError")
           ? error
           : new HtmlRenderBrowserError({
               reason: `${method} returned an unexpected result`,
@@ -431,11 +492,13 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       { url: "about:blank", browserContextId },
       Schema.Struct({ targetId: Schema.String }),
     );
+
     const { sessionId } = yield* send(
       "Target.attachToTarget",
       { targetId, flatten: true },
       Schema.Struct({ sessionId: Schema.String }),
     );
+
     const events: PageEvents = {
       // A page target's id is its main frame's id.
       mainFrameId: targetId,
@@ -444,6 +507,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       consoleMessages: [],
       omittedConsoleMessages: 0,
     };
+
     pages.set(sessionId, events);
     yield* send("Page.enable", {}, Ignored, sessionId);
     yield* send("Runtime.enable", {}, Ignored, sessionId);
@@ -488,15 +552,18 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       const loaded = yield* Deferred.make<void, BrowserFailure>();
       events.body = body;
       events.loaded = loaded;
+
       const navigation = yield* send(
         "Page.navigate",
         { url: `${PAGE_URL}${urlFragment}` },
         Navigation,
         sessionId,
       );
+
       if (navigation.errorText) {
         return yield* new HtmlRenderBrowserError({ reason: "the page could not be opened" });
       }
+
       yield* Deferred.await(loaded);
       yield* send(
         "Runtime.evaluate",
@@ -504,12 +571,14 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         Ignored,
         sessionId,
       );
+
       const measured = yield* send(
         "Runtime.evaluate",
         { expression: MEASURE_EXPRESSION, returnByValue: true },
         Measured,
         sessionId,
       );
+
       return Math.max(0, Math.ceil(measured.result.value));
     });
 
@@ -558,6 +627,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
 
 const scratchDirectory = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
+
   return yield* Effect.acquireRelease(
     fileSystem.makeTempDirectory({ prefix: "t3-html-preview-" }),
     (directory) => fileSystem.remove(directory, { recursive: true }).pipe(Effect.ignore),
@@ -580,15 +650,18 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
   }) {
     const path = yield* Path.Path;
     const directory = yield* scratchDirectory;
+
     const browser = yield* launchBrowser({
       executable: input.executable,
       noSandbox: input.noSandbox,
       profileDirectory: path.join(directory, "profile"),
     });
+
     const page = yield* browser.openPage(input.width, input.appearance);
     const contentHeight = yield* page.load(pageBody(input.html), input.urlFragment);
     const capturedHeight = Math.max(1, Math.min(contentHeight, MAX_CAPTURE_HEIGHT));
     const png = yield* page.screenshot(capturedHeight);
+
     return {
       png,
       contentHeight,
@@ -618,12 +691,15 @@ export const measureHtmlHeights = Effect.fn("headlessChrome.measureHtmlHeights")
 }) {
   const path = yield* Path.Path;
   const directory = yield* scratchDirectory;
+
   const browser = yield* launchBrowser({
     executable: input.executable,
     noSandbox: input.noSandbox,
     profileDirectory: path.join(directory, "profile"),
   });
+
   const body = pageBody(input.html);
+
   return yield* Effect.forEach(
     input.widths,
     (width) =>

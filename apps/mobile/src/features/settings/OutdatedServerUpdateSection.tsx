@@ -48,13 +48,16 @@ export function OutdatedServerUpdateSection({
     setCheckErrorDismissed(false);
     startCheck(async () => {
       const description = await describe(environmentId);
+
       if (AsyncResult.isFailure(description)) throw squashAtomCommandFailure(description);
+
       return description.value.serverVersion;
     });
   }
 
   function requestUpdate() {
     const targetVersion = release?.targetVersion;
+
     if (busy || !release || !targetVersion) return;
     Dialog.alert(
       gt("Update {environment}?", { environment: label }),

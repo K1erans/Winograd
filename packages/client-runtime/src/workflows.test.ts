@@ -1,5 +1,6 @@
 import {
   applyWorkflowRunsUpdate,
+  WorkflowRunsChange,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunReference,
@@ -64,6 +65,7 @@ const run = (runId: string, fields: Partial<WorkflowRun> = {}): WorkflowRun => (
   endedAt: null,
   ...fields,
 });
+
 const step = (
   name: string,
   kind: WorkflowStep["kind"],
@@ -84,10 +86,14 @@ const step = (
   endedAt: to,
   ...fields,
 });
-const question = (runId: string, request: unknown = { title: "Ship?" }): WorkflowQuestion => ({
+
+const question = (
+  runId: string,
+  request: WorkflowQuestion["request"] = { title: "Ship?" },
+): WorkflowQuestion => ({
   runId,
   name: "approve",
-  request: request as never,
+  request,
   askedAt: at(1),
   thread: null,
 });
@@ -118,6 +124,7 @@ describe("groupWorkflowRuns", () => {
       ],
       [question("asks")],
     );
+
     expect(groups.needsYou.map((node) => node.run.runId)).toEqual(["parent", "asks"]);
     expect(groups.needsYou[0]?.children.map((node) => node.run.runId)).toEqual(["child"]);
     expect(
@@ -151,7 +158,9 @@ describe("groupWorkflowRuns", () => {
       [run("old", { endedAt: at(2), updatedAt: at(2) }), run("live", { workflow: "report" })],
       [],
     );
+
     expect(defaultWorkflowRunId(quiet)).toBe("live");
+
     const over = groupWorkflowRuns(
       registered,
       [
@@ -160,6 +169,7 @@ describe("groupWorkflowRuns", () => {
       ],
       [],
     );
+
     expect(defaultWorkflowRunId(over)).toBe("last");
     expect(defaultWorkflowRunId(groupWorkflowRuns(registered, [], []))).toBeNull();
   });
@@ -172,8 +182,10 @@ describe("the list of runs", () => {
   it("gives a run the word the thread list would, and says what it is at", () => {
     const told = (fields: Partial<WorkflowRun>, questions?: ReadonlyArray<WorkflowQuestion>) => {
       const node = only(fields, questions);
+
       return `${workflowRunState(node).word}: ${workflowRunNow(node)}`;
     };
+
     expect(told({ status: "waiting", detail: "agent review" })).toBe("Working: review is working");
     expect(told({ status: "waiting", detail: "sleep night" })).toBe("Sleeping: Sleeping at night");
     expect(told({ status: "waiting", detail: "ci" })).toBe("Waiting: Waiting for ci");
@@ -200,6 +212,7 @@ describe("the list of runs", () => {
       ],
       [question("child")],
     );
+
     const parent = allWorkflowRunNodes(groups)[0]!;
     expect(workflowRunState(parent).word).toBe("Needs you");
     expect(workflowRunNow(parent)).toBe("Check web: Asks: Ship?");
@@ -216,9 +229,12 @@ describe("the list of runs", () => {
       ],
       [],
     );
+
     const lists = workflowRunLists(groups);
+
     const ids = (nodes: ReadonlyArray<{ readonly run: WorkflowRun }>) =>
       nodes.map((node) => node.run.runId);
+
     expect(ids(lists["needs-you"])).toEqual(["stuck"]);
     expect(ids(lists.running)).toEqual(["busy"]);
     expect(ids(lists.all)).toEqual(["stuck", "busy", "new", "old"]);
@@ -229,6 +245,7 @@ describe("the list of runs", () => {
         groupWorkflowRuns([], [run("old", { status: "completed", endedAt: at(1) })], []),
       ),
     ).toBe("all");
+
     const invoked = workflowRunLists(
       groupWorkflowRuns(
         [],
@@ -236,6 +253,7 @@ describe("the list of runs", () => {
         [],
       ),
     ).all;
+
     expect(ids(invoked.filter((node) => workflowRunInvolves(node, "check")))).toEqual(["parent"]);
   });
 
@@ -252,10 +270,10 @@ describe("the list of runs", () => {
         ],
       },
     ];
-    const asked = (runId: string, kind?: string): WorkflowQuestion => ({
-      ...question(runId),
-      ...(kind === undefined ? {} : { kind }),
-    });
+
+    const asked = (runId: string, kind?: string): WorkflowQuestion =>
+      kind === undefined ? { ...question(runId) } : { ...question(runId), kind };
+
     const needsYou = workflowRunLists(
       groupWorkflowRuns(
         registered,
@@ -275,6 +293,7 @@ describe("the list of runs", () => {
         ],
       ),
     )["needs-you"];
+
     const kinds = workflowQuestionKinds([{ workflows: registered, nodes: needsYou }]);
     // A kind the run's workflow does not declare is counted with the questions of no kind.
     expect(kinds).toEqual([
@@ -282,10 +301,12 @@ describe("the list of runs", () => {
       { kind: "intended", label: "Bug or intended?", count: 2 },
       { kind: WORKFLOW_OTHER_KIND, label: null, count: 2 },
     ]);
+
     const asking = (kind: string) =>
       needsYou
         .filter((node) => workflowRunAsksKind(registered, node, kind))
         .map((node) => node.run.runId);
+
     // A run is found by a question of one it invoked, which is answered from it.
     expect(asking("intended").toSorted()).toEqual(["a", "b"]);
     expect(asking("feature")).toEqual(["a"]);
@@ -302,14 +323,17 @@ describe("the list of runs", () => {
         },
       ]),
     ).toEqual([]);
+
     const plain = {
       workflows: [],
       nodes: workflowRunLists(
         groupWorkflowRuns([], [run("c", { status: "waiting" })], [asked("c")]),
       )["needs-you"],
     };
+
     // With no kind on any question there is nothing to tell apart, and no filter.
     expect(workflowQuestionKinds([plain])).toEqual([]);
+
     // Another environment's kind is counted with it, so its questions are the other ones.
     const typed = {
       workflows: registered,
@@ -317,6 +341,7 @@ describe("the list of runs", () => {
         groupWorkflowRuns(registered, [run("a", { status: "waiting" })], [asked("a", "feature")]),
       )["needs-you"],
     };
+
     expect(workflowQuestionKinds([typed, plain])).toEqual([
       { kind: "feature", label: "Feature wanted?", count: 1 },
       { kind: WORKFLOW_OTHER_KIND, label: null, count: 1 },
@@ -343,6 +368,7 @@ describe("the list of runs", () => {
       run("parent"),
       run("child", { status: "skipped", endedAt: at(1), parentRunId: "parent" }),
     ];
+
     expect(listedWorkflowRuns(runs, false)).toEqual({ runs: [runs[1], runs[2]], skipped: 1 });
     expect(listedWorkflowRuns(runs, true)).toEqual({ runs, skipped: 1 });
   });
@@ -363,14 +389,19 @@ describe("applyWorkflowRunsUpdate", () => {
       runs: [run("c", { startedAt: at(3) }), run("b", { startedAt: at(2) }), run("a")],
       questions: [question("b"), question("c")],
     });
+
     const later = { ...question("d"), askedAt: at(2) };
-    const next = applyWorkflowRunsUpdate(first, {
-      _tag: "changed",
-      runs: [run("b", { startedAt: at(2), status: "completed" }), run("d", { startedAt: at(4) })],
-      removed: ["a"],
-      questions: [later, question("c", { title: "Ship now?" })],
-      closed: [{ runId: "b", name: "approve" }],
-    });
+
+    const next = applyWorkflowRunsUpdate(
+      first,
+      WorkflowRunsChange.make({
+        runs: [run("b", { startedAt: at(2), status: "completed" }), run("d", { startedAt: at(4) })],
+        removed: ["a"],
+        questions: [later, question("c", { title: "Ship now?" })],
+        closed: [{ runId: "b", name: "approve" }],
+      }),
+    );
+
     expect(next.runs.map((entry) => [entry.runId, entry.status])).toEqual([
       ["d", "running"],
       ["c", "running"],
@@ -415,6 +446,7 @@ describe("workflowAgentSummary", () => {
   it("lets the longest prose of a result speak when no closing words were kept", () => {
     const summary =
       "The draft is stored per thread id, and a reload before the thread exists drops it for good.";
+
     expect(workflowAgentSummary({ said: null, result: { verdict: "merge", summary } })).toEqual({
       said: summary,
       facts: [{ label: "verdict", value: "merge" }],
@@ -426,6 +458,7 @@ describe("workflowSaidStart", () => {
   it("cuts a long reply where a paragraph ends", () => {
     const said =
       "It is a real bug.\n\n**Where:** line 5.\n\n**Reproduced:** yes, with 3660 seconds.";
+
     expect(workflowSaidStart(said, 200)).toBeNull();
     expect(workflowSaidStart(said, 40)).toBe("It is a real bug.\n\n**Where:** line 5.");
     expect(workflowSaidStart(said, 10)).toBe("It is a real bug.");
@@ -439,6 +472,7 @@ describe("buildWorkflowTimeline", () => {
   it("keeps the beats of a run and folds the bookkeeping between them", () => {
     const parent = run("r", { startedAt: at(0), endedAt: at(10) });
     const child = run("c", { parentRunId: "r", parentStep: "check", title: "Check web" });
+
     const timeline = buildWorkflowTimeline({
       run: parent,
       children: [child],
@@ -457,6 +491,7 @@ describe("buildWorkflowTimeline", () => {
         step("publish", "step", at(9), at(9), { status: "failed", detail: "503" }),
       ],
     });
+
     expect(
       timeline.rows.map((row) =>
         row.kind === "quick"
@@ -480,22 +515,28 @@ describe("buildWorkflowTimeline", () => {
     // Read as a feed, the two reviews are one row, and the path has a stop per row that matters.
     const feed = buildWorkflowFeed(timeline);
     expect(
-      feed.map((row) =>
-        row.kind === "together"
-          ? row.beats.map((beat) => beat.name).join("+")
-          : row.kind === "quick"
-            ? "quick"
-            : row.name,
-      ),
+      feed.map((row) => {
+        switch (row.kind) {
+          case "together":
+            return row.beats.map((beat) => beat.name).join("+");
+          case "quick":
+            return "quick";
+          default:
+            return row.name;
+        }
+      }),
     ).toEqual(["quick", "triage", "review-a+review-b", "quick", "check", "build", "publish"]);
+
     // The flow opens where the run needs someone, then where it failed, then on how it ended.
     const focus = (status: WorkflowRun["status"], questions: ReadonlyArray<string> = []) =>
       workflowFlowFocus({ rows: feed, status, ended: status === "completed", questions });
+
     expect(focus("waiting", ["approve"])).toBe("question:approve");
     expect(focus("paused")).toBe("step:publish");
     expect(focus("completed")).toBe("end");
     expect(focus("running")).toBe("step:publish");
     expect(workflowPausedBeat(feed, "paused")?.name).toBe("publish");
+
     // A failure the workflow caught, with the run going on after it, is not where it paused.
     const caught = buildWorkflowFeed(
       buildWorkflowTimeline({
@@ -508,6 +549,7 @@ describe("buildWorkflowTimeline", () => {
         ],
       }),
     );
+
     expect(workflowPausedBeat(caught, "paused")).toBeNull();
     expect(workflowFlowFocus({ rows: caught, status: "paused", ended: false, questions: [] })).toBe(
       "pause",
@@ -521,11 +563,13 @@ describe("buildWorkflowTimeline", () => {
       nowMs: Date.parse(at(4)),
       steps: [step("fix", "agent", at(1), null)],
     });
+
     const [fix] = timeline.rows;
     expect(fix?.kind === "agent" ? [fix.endMs - fix.startMs, timeline.endMs] : null).toEqual([
       180_000,
       Date.parse(at(4)),
     ]);
+
     // Six started at once and a clock a minute behind: still one row, and no time runs backwards.
     const wide = buildWorkflowTimeline({
       run: run("r", { startedAt: at(1) }),
@@ -536,6 +580,7 @@ describe("buildWorkflowTimeline", () => {
         ...["b", "c", "d", "e", "f"].map((name) => step(name, "sleep", at(1), null)),
       ],
     });
+
     expect(
       buildWorkflowFeed(wide).map((row) => (row.kind === "together" ? row.beats.length : 1)),
     ).toEqual([6]);
@@ -579,6 +624,7 @@ describe("readWorkflowQuestion", () => {
   it("reads what each choice does, which need a reason, and the links that open on the web even where URL.parse is missing", () => {
     const parse = URL.parse;
     Reflect.deleteProperty(URL, "parse");
+
     try {
       expect(
         readWorkflowQuestion(
@@ -639,6 +685,7 @@ describe("workflowAnswer", () => {
   it("calls an answer the viewer's own by its session, never by its name", () => {
     const own = (result: Record<string, string>, sessionId: string | null | undefined) =>
       isOwnWorkflowAnswer(workflowAnswer({ choice: "Yes", ...result })!, sessionId);
+
     const fromBrowser = { answeredBy: "Chrome on Linux", answeredBySession: "session-a" };
     expect(own(fromBrowser, "session-a")).toBe(true);
     // Another browser the server gives the same name.
@@ -665,18 +712,21 @@ describe("workflow references", () => {
     origin: "step",
     ...fields,
   });
+
   const issue = (key: string) =>
     reference({
       key,
       address: { projectId: "p1", tracker: "github", scope: "me/app", key },
       steps: ["triage"],
     });
+
   const pullRequest = reference({
     kind: "pullRequest",
     key: "pr",
     address: { projectId: "p1", host: "github.com", repository: "me/app", number: 418 },
     steps: ["fix", "checks"],
   });
+
   const machine = reference({ kind: "machine", address: { id: 1 }, title: "box-1" });
 
   it("names each by what its kind calls it, and a kind it does not know by its title", () => {
@@ -702,6 +752,7 @@ describe("workflow references", () => {
     expect(workflowReferenceThreadId(issue("412"))).toBeNull();
     const canParse = URL.canParse;
     Reflect.deleteProperty(URL, "canParse");
+
     try {
       expect(
         workflowReferenceLabel(

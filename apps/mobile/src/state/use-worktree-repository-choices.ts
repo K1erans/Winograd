@@ -30,6 +30,7 @@ export function useWorktreeRepositoryChoices(
   > | null,
 ): WorktreeRepositoryChoices {
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
+
   const folders = useEnvironmentQuery(
     project !== null && tracksFolders
       ? filesystemEnvironment.listFolders({
@@ -38,15 +39,19 @@ export function useWorktreeRepositoryChoices(
         })
       : null,
   );
+
   if (project === null || !tracksFolders) return NO_TRACKED_FOLDERS;
+
   if (folders.data === null) {
     // Unknown, whether loading or unreadable: the server decides, so a worktree send it cannot
     // serve fails there and never runs in the original checkouts.
     return { choices: null, tracksGitRepositories: true };
   }
+
   const choices = worktreeRepositoryChoices({
     folders: folders.data.folders,
     projectRoot: project.workspaceRoot,
   });
+
   return { choices, tracksGitRepositories: choices.length > 0 };
 }

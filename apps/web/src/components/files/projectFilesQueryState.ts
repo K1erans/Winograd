@@ -19,14 +19,18 @@ import { useFilesystemReadAccess } from "~/state/filesystem";
 import { projectEnvironment } from "~/state/projects";
 import { useProjectPathSearch } from "~/state/queries";
 import { revisionedQuery } from "~/state/revisionedQuery";
+import { Predicate } from "effect";
 
 const EMPTY_PROJECT_FILE_PATH = "";
+
 const EMPTY_PROJECT_ENTRIES_QUERY_ATOM = Atom.make(
   AsyncResult.initial<ProjectListEntriesResult, never>(false),
 );
+
 const EMPTY_PROJECT_FILE_QUERY_ATOM = Atom.make(
   AsyncResult.initial<ProjectReadFileResult, never>(false),
 ).pipe(Atom.withLabel("project-file-query:empty"));
+
 export function optimisticFileAtom(
   environmentId: EnvironmentId,
   cwd: string,
@@ -64,7 +68,7 @@ function getProjectEntriesQueryAtom(
 ) {
   return projectEnvironment.listEntries({
     environmentId,
-    input: { cwd, ...(directoryPath !== undefined ? { directoryPath } : {}) },
+    input: directoryPath !== undefined ? { cwd, directoryPath } : { cwd },
   });
 }
 
@@ -75,11 +79,10 @@ export function getProjectFileQueryAtom(
 ) {
   return projectEnvironment.readFile({
     environmentId,
-    input: {
-      cwd,
-      relativePath: relativePath ?? EMPTY_PROJECT_FILE_PATH,
-      ...(relativePath === T3_PROJECT_FILE_NAME ? { allowMissing: true } : {}),
-    },
+    input:
+      relativePath === T3_PROJECT_FILE_NAME
+        ? { cwd, relativePath: relativePath ?? EMPTY_PROJECT_FILE_PATH, allowMissing: true }
+        : { cwd, relativePath: relativePath ?? EMPTY_PROJECT_FILE_PATH },
   });
 }
 
@@ -90,9 +93,11 @@ export function setProjectFileQueryData(
   contents: string,
 ): void {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
+
   if (!unsavedFileMounts.has(atom)) {
     unsavedFileMounts.set(atom, appAtomRegistry.mount(atom));
   }
+
   appAtomRegistry.set(atom, {
     saved: false,
     data: {
@@ -118,9 +123,11 @@ export function getProjectFileContents(
   relativePath: string,
 ): string | undefined {
   const optimistic = getOptimisticProjectFileQueryData(environmentId, cwd, relativePath);
+
   if (optimistic) return optimistic.contents;
   const result = appAtomRegistry.get(getProjectFileQueryAtom(environmentId, cwd, relativePath));
   const data = Option.getOrUndefined(AsyncResult.value(result));
+
   return data?.exists === false ? undefined : data?.contents;
 }
 
@@ -130,6 +137,7 @@ export function getUnsavedProjectFileQueryData(
   relativePath: string,
 ): ProjectReadFileResult | null {
   const optimistic = appAtomRegistry.get(optimisticFileAtom(environmentId, cwd, relativePath));
+
   return !optimistic?.saved ? (optimistic?.data ?? null) : null;
 }
 
@@ -141,6 +149,7 @@ export function confirmProjectFileQueryData(
 ): boolean {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
   const optimisticFile = appAtomRegistry.get(atom);
+
   if (optimisticFile?.data.contents !== contents) return false;
 
   const queryAtom = getProjectFileQueryAtom(environmentId, cwd, relativePath);
@@ -151,6 +160,7 @@ export function confirmProjectFileQueryData(
   });
   releaseUnsavedFile(atom);
   appAtomRegistry.refresh(queryAtom);
+
   return true;
 }
 
@@ -161,6 +171,7 @@ export function resolveProjectFileQueryData(
   data: ProjectReadFileResult | null,
 ): ProjectReadFileResult | null {
   if (relativePath === null) return data;
+
   return appAtomRegistry.get(optimisticFileAtom(environmentId, cwd, relativePath))?.data ?? data;
 }
 
@@ -174,12 +185,13 @@ export function clearProjectFileQueryData(
   releaseUnsavedFile(atom);
 }
 
-function failureCause<A>(result: AsyncResult.AsyncResult<A, unknown>): unknown {
-  return result._tag === "Failure" ? Cause.squash(result.cause) : null;
+function failureCause<A>(result: AsyncResult.AsyncResult<A, unknown>) {
+  return Predicate.isTagged(result, "Failure") ? Cause.squash(result.cause) : null;
 }
 
 function errorMessage(cause: unknown, resolve: MessageResolver): string | null {
   if (cause === null) return null;
+
   return thrownErrorMessage(cause, resolve) ?? resolve(msg("Workspace query failed."));
 }
 
@@ -195,12 +207,15 @@ export function useProjectEntriesQuery(
 ): ProjectQueryState<ProjectListEntriesResult> {
   const fileAccess = useFilesystemReadAccess(environmentId, resolve);
   const { canReadFiles } = fileAccess;
+
   const atom = canReadFiles
     ? getProjectEntriesQueryAtom(environmentId, cwd, directoryPath)
     : EMPTY_PROJECT_ENTRIES_QUERY_ATOM;
+
   const result = useAtomValue(revisionedQuery(atom, canReadFiles ? revision : undefined));
   const refreshAtom = useAtomRefresh(atom);
   const refresh = () => refreshAtom();
+
   return {
     data: AsyncResult.getOrElse(result, () => null),
     error: fileAccess.isPending
@@ -223,13 +238,9 @@ export function useProjectFilePickerQuery(
   resolve: MessageResolver = m,
 ) {
   const search = useProjectPathSearch(
-    {
-      environmentId,
-      cwd,
-      query,
-      kind: "file",
-      ...(options?.imageOnly ? { imageOnly: true } : {}),
-    },
+    options?.imageOnly
+      ? { environmentId, cwd, query, kind: "file", imageOnly: true }
+      : { environmentId, cwd, query, kind: "file" },
     limit,
     { allowEmptyQuery: true },
     resolve,
@@ -254,18 +265,22 @@ export function useProjectFileQuery(
   const fileAccess = useFilesystemReadAccess(environmentId, resolve);
   const { canReadFiles } = fileAccess;
   const isQueryEnabled = enabled;
+
   const atom =
     enabled && canReadFiles
       ? getProjectFileQueryAtom(environmentId, cwd, relativePath)
       : EMPTY_PROJECT_FILE_QUERY_ATOM;
+
   const result = useAtomValue(atom);
   const refreshAtom = useAtomRefresh(atom);
   const refresh = () => refreshAtom();
   const readData = AsyncResult.getOrElse(result, () => null);
   const isMissing = readData?.exists === false;
+
   const optimisticResult = useAtomValue(
     optimisticFileAtom(environmentId, cwd, relativePath ?? EMPTY_PROJECT_FILE_PATH),
   );
+
   const optimisticFile = relativePath === null ? null : optimisticResult;
   const cause = failureCause(result);
   const readError = isProjectReadFileError(cause) ? cause : null;

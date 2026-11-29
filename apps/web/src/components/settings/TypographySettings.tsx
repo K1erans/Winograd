@@ -43,16 +43,20 @@ import {
   revealSettingsSearchTarget,
   useSearchableSetting,
 } from "./settingsSearch";
+import { Predicate } from "effect";
 
 let fontDefaultFamilies: { readonly sans: string | null; readonly code: string | null } | undefined;
 
 function resolveFontDefaultFamilies() {
   if (fontDefaultFamilies !== undefined) return fontDefaultFamilies;
+
   const families = {
     sans: resolveDefaultFamilyLabel(DEFAULT_SANS_FONT_STACK) ?? null,
     code: resolveDefaultFamilyLabel(DEFAULT_CODE_FONT_STACK) ?? null,
   };
+
   if (document.fonts.status === "loaded") fontDefaultFamilies = families;
+
   return families;
 }
 
@@ -61,6 +65,7 @@ function useFontDefaultFamilies() {
   const settings = useScopedSettings();
   const [defaults] = useState(resolveFontDefaultFamilies);
   const sans = defaults.sans ?? gt("System default");
+
   return {
     sans,
     code: defaults.code ?? gt("System monospace"),
@@ -74,6 +79,7 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const defaults = useFontDefaultFamilies();
+
   return (
     <FontFamilySettingsRow
       {...searchableSetting("interface-font")}
@@ -108,6 +114,7 @@ function PromptFontRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const defaults = useFontDefaultFamilies();
+
   return (
     <FontFamilySettingsRow
       {...searchableSetting("prompt-font")}
@@ -152,6 +159,7 @@ function CodeFontRow({
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const defaults = useFontDefaultFamilies();
+
   return (
     <FontFamilySettingsRow
       {...searchableSetting("code-font")}
@@ -188,6 +196,7 @@ function TerminalFontRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const defaults = useFontDefaultFamilies();
+
   return (
     <FontFamilySettingsRow
       {...searchableSetting("terminal-font")}
@@ -231,7 +240,9 @@ function FontSmoothingRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+
   if (!isMacPlatform(navigator.platform)) return null;
+
   return (
     <SettingsRow
       {...searchableSetting("font-smoothing")}
@@ -262,6 +273,7 @@ function WordWrapRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+
   return (
     <SettingsRow
       {...searchableSetting("word-wrap")}
@@ -305,6 +317,7 @@ function SeparateFontsRow({
 }) {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
+
   return (
     <SettingsRow
       {...searchableSetting("separate-fonts")}
@@ -325,6 +338,7 @@ function SeparateFontsRow({
 function SimpleFontRows() {
   const gt = useGT();
   const settings = useScopedSettings();
+
   return (
     <>
       <InterfaceFontRow preview={<PromptFontPreview />} />
@@ -357,11 +371,13 @@ function SimpleFontRows() {
 export function TypographySection() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
+
   const [advanced, setAdvanced] = useLocalStorage(
     TYPOGRAPHY_ADVANCED_STORAGE_KEY,
     false,
     Schema.Boolean,
   );
+
   // A deep link or history step must persist the flag too: the terminal reads it, so advanced
   // rows without it would make terminal font edits do nothing. The rows follow the target
   // directly so its row mounts in the first commit; the target clears once handled.
@@ -370,8 +386,10 @@ export function TypographySection() {
   useEffect(() => {
     if (searchTargetId !== null) revealSettingsSearchTarget(searchTargetId);
   }, [searchTargetId]);
+
   const showAdvanced =
     advanced || (searchTargetId !== null && isAdvancedTypographyTarget(searchTargetId));
+
   return (
     <SettingsSection id="typography" title={gt("Typography")}>
       {showAdvanced ? <FontSettingsGroup /> : <SimpleFontRows />}
@@ -427,18 +445,22 @@ function FontFamilySettingsRow({
   // Each pending commit remembers the value it was typed against, so one that outlives
   // an external change (hydration, reset, picker selection) drops its stale draft.
   const commitTimerRef = useRef<{ readonly id: number; readonly value: string } | null>(null);
+
   const cancelPendingCommit = () => {
     if (commitTimerRef.current !== null) window.clearTimeout(commitTimerRef.current.id);
     commitTimerRef.current = null;
   };
+
   // Bumped on every external value change, so a pending commit typed before one never lands,
   // even if the value has since changed back to what it was typed against.
   const [adopted, setAdopted] = useState({ value, generation: 0 });
+
   if (adopted.value !== value) {
     setAdopted({ value, generation: adopted.generation + 1 });
     setDraft(value);
     setDraftSettled(true);
   }
+
   const readAdoptedGeneration = useEffectEvent(() => adopted.generation);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the pending commit timer on unmount
   useEffect(
@@ -447,33 +469,43 @@ function FontFamilySettingsRow({
     },
     [],
   );
+
   const acceptsFamily = (candidate: string) =>
     isFontFamilyAvailable(candidate) && (!requireMonospace || isMonospaceFamily(candidate));
+
   const commitDraft = (next: string) => {
     setDraftSettled(true);
+
     if (next.trim().length === 0 || acceptsFamily(next)) {
       onValueChange(next);
     }
   };
+
   const flushDraft = () => {
     const pending = commitTimerRef.current;
     cancelPendingCommit();
+
     if (pending !== null && pending.value === value) commitDraft(draft);
   };
+
   const draftTrimmed = draft.trim();
   const draftPending = draftSettled && draftTrimmed.length > 0 && draftTrimmed !== trimmed;
+
   const resetToDefault = () => {
     cancelPendingCommit();
     setDraft(defaultValue);
     setDraftSettled(true);
     onReset();
   };
+
   const resetAction =
     value !== defaultValue || size.value !== size.defaultValue ? (
       <SettingResetButton ariaLabel={resetLabel} onClick={resetToDefault} />
     ) : null;
+
   const fontEnumeration = useFontEnumeration();
   const [inputFocused, setInputFocused] = useState(false);
+
   const familyControl =
     fontEnumeration.status === "granted" ? (
       <FontFamilyPicker
@@ -511,6 +543,7 @@ function FontFamilySettingsRow({
           commitTimerRef.current = {
             id: window.setTimeout(() => {
               commitTimerRef.current = null;
+
               if (readAdoptedGeneration() === typedInGeneration) commitDraft(next);
             }, 400),
             value: typedAgainst,
@@ -518,7 +551,9 @@ function FontFamilySettingsRow({
         }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
           if (event.key === "Enter") flushDraft();
+
           if (event.key === "Escape" && draft !== value) {
             // Discard uncommitted typing without closing the settings page,
             // which is what an unhandled Escape does.
@@ -534,14 +569,16 @@ function FontFamilySettingsRow({
         value={draft}
       />
     );
+
   const control = (
     <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto @min-[32rem]/settings-row:flex-nowrap">
       <div className="min-w-36 flex-1 sm:w-44 sm:flex-none">{familyControl}</div>
       <Select
         value={String(size.value)}
         onValueChange={(next) => {
-          if (typeof next !== "string") return;
+          if (!Predicate.isString(next)) return;
           const parsed = Number(next);
+
           if (Number.isInteger(parsed) && parsed >= size.min && parsed <= size.max) {
             size.onChange(parsed);
           }
@@ -562,6 +599,7 @@ function FontFamilySettingsRow({
       </Select>
     </div>
   );
+
   return (
     <SettingsRow
       {...(id !== undefined ? { id } : {})}

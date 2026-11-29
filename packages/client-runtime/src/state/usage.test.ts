@@ -21,7 +21,9 @@ const input = {
   untilDay: UsageDay.make("2026-09-05"),
   timeZone: "UTC",
 };
+
 const pricing = { status: "fresh" as const, source: "test", fetchedAt: null, knownModels: 1 };
+
 const summary: UsageSummary = {
   ...input,
   contractVersion: USAGE_CONTRACT_VERSION,
@@ -31,7 +33,9 @@ const summary: UsageSummary = {
   pricing,
   scanDurationMs: 1,
 };
+
 const registries: AtomRegistry.AtomRegistry[] = [];
+
 afterEach(() => {
   for (const registry of registries.splice(0)) registry.dispose();
 });
@@ -39,30 +43,43 @@ afterEach(() => {
 function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {}) {
   const registry = AtomRegistry.make();
   registries.push(registry);
+
   const environments = ids.map((id) => {
     const environmentId = EnvironmentId.make(id);
+
     const rates = Promise.withResolvers<
       AsyncResult.Success<typeof pricing> | AsyncResult.Failure<never, Error>
     >();
+
     const scan = Promise.withResolvers<UsageSummary>();
     const scanStarted = Promise.withResolvers<void>();
+
+    // SAFETY: partial presentation with only the connection phase the refresh reads.
     const presentation = Atom.make({
       connection: { phase: "connected" },
     } as EnvironmentPresentation | null);
+
     const query = Atom.make(
       Effect.promise(() => {
         scanStarted.resolve();
+
         return scan.promise;
       }),
     );
+
     return { environmentId, rates, scan, scanStarted, presentation, query };
   });
+
   function get(environmentId: EnvironmentId) {
     const environment = environments.find((entry) => entry.environmentId === environmentId);
+
     if (!environment) throw new Error(`Unknown environment: ${environmentId}`);
+
     return environment;
   }
+
   const requested: { environmentId: EnvironmentId; input: UsageSummaryInput }[] = [];
+
   const options = {
     registry,
     environmentIds: environments.map((entry) => entry.environmentId),
@@ -70,6 +87,7 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
     server: {
       usageSummary: (target: { environmentId: EnvironmentId; input: UsageSummaryInput }) => {
         requested.push(target);
+
         return get(target.environmentId).query;
       },
       usageModelFilterAtom: (environmentId: EnvironmentId) =>
@@ -95,6 +113,7 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
       presentationAtom: (environmentId: EnvironmentId) => get(environmentId).presentation,
     },
   } satisfies Parameters<typeof refreshUsage>[0];
+
   return { registry, environments, requested, refresh: () => refreshUsage(options) };
 }
 
@@ -104,11 +123,14 @@ describe("manual usage refresh", () => {
       environments: [environment],
       refresh,
     } = harness();
+
     const entry = environment!;
     let finished = false;
+
     const refreshing = refresh().then(() => {
       finished = true;
     });
+
     expect(finished).toBe(false);
     entry.rates.resolve(
       result === "success"
@@ -124,14 +146,18 @@ describe("manual usage refresh", () => {
 
   it("rescans each environment with its own configured model filter", async () => {
     const modelFilter = { include: [{ provider: "claude" as const, model: "orbit-1" }] };
+
     const { environments, requested, refresh } = harness(["filtered", "plain"], {
       filtered: modelFilter,
     });
+
     const refreshing = refresh();
+
     for (const entry of environments) {
       entry.rates.resolve(AsyncResult.success(pricing));
       entry.scan.resolve(summary);
     }
+
     await refreshing;
     expect(requested).toEqual([
       { environmentId: "filtered", input: { ...input, modelFilter } },
@@ -145,6 +171,7 @@ describe("manual usage refresh", () => {
       environments: [environment],
       refresh,
     } = harness();
+
     const entry = environment!;
     const refreshing = refresh();
     entry.rates.resolve(AsyncResult.success(pricing));
@@ -158,9 +185,11 @@ describe("manual usage refresh", () => {
     const [healthy, recovering] = environments;
     registry.set(recovering!.presentation, null);
     let finished = false;
+
     const refreshing = refresh().then(() => {
       finished = true;
     });
+
     for (const entry of environments) entry.rates.resolve(AsyncResult.success(pricing));
     await healthy!.scanStarted.promise;
     expect(finished).toBe(false);
@@ -175,19 +204,25 @@ describe("manual usage refresh", () => {
       environments: [environment],
       refresh,
     } = harness();
+
     const entry = environment!;
     let reads = 0;
     const rescanned = Promise.withResolvers<void>();
+
     const query = Atom.make(
       Effect.promise(() => {
         reads += 1;
+
         if (reads > 1) {
           rescanned.resolve();
+
           return Promise.resolve(summary);
         }
+
         return new Promise<UsageSummary>(() => {});
       }),
     );
+
     entry.query = query;
     const unmount = registry.mount(query);
     expect(reads).toBe(1);
@@ -223,12 +258,14 @@ describe("reset credit failure text", () => {
       operation: "consume-reset-credit",
       detail: "This provider is disabled.",
     });
+
     expect(resetCreditFailureText(AsyncResult.failure(Cause.fail(refused)))).toBe(
       "This provider is disabled.",
     );
     expect(resetCreditFailureText(AsyncResult.failure(Cause.die("Socket closed")))).toBe(
       "Socket closed",
     );
+
     for (const cause of [Cause.fail({}), Cause.interrupt()]) {
       expect(resetCreditFailureText(AsyncResult.failure(cause))).toBe(
         "Could not use the reset credit.",

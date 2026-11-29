@@ -14,11 +14,13 @@ describe("mergeProviderInstanceEnvironment", () => {
   ])("expands configured provider homes set to $value", ({ value, tail }) =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
+
       const baseEnv = {
         CODEX_HOME: "~/.inherited-codex",
         CLAUDE_CONFIG_DIR: "~/.inherited-claude",
         GROK_HOME: "~/.inherited-grok",
       };
+
       const environment = yield* mergeProviderInstanceEnvironment(
         [
           { name: "CODEX_HOME", value, sensitive: false },
@@ -122,12 +124,16 @@ describe("mergeProviderInstanceEnvironment", () => {
           GSETTINGS_SCHEMA_DIR: `${appDir}/usr/share/glib-2.0/schemas`,
         });
 
-        expect(merged).toEqual({
-          PATH: ":/usr/bin",
-          LD_LIBRARY_PATH: keptLibraryPath,
-          XDG_DATA_DIRS: "/usr/share",
-          ...(environment ? { CUSTOM_VALUE: "set" } : {}),
-        });
+        expect(merged).toEqual(
+          environment
+            ? {
+                PATH: ":/usr/bin",
+                LD_LIBRARY_PATH: keptLibraryPath,
+                XDG_DATA_DIRS: "/usr/share",
+                CUSTOM_VALUE: "set",
+              }
+            : { PATH: ":/usr/bin", LD_LIBRARY_PATH: keptLibraryPath, XDG_DATA_DIRS: "/usr/share" },
+        );
       }),
   );
 
@@ -138,6 +144,7 @@ describe("mergeProviderInstanceEnvironment", () => {
           [{ name: "Https_Proxy", value: "http://gateway", sensitive: false }],
           { HTTPS_PROXY: "http://mine", PATH: "/bin" },
         ).pipe(Effect.provideService(HostProcess.Platform, platform));
+
       // A home variable in another spelling is still expanded.
       expect(
         yield* mergeProviderInstanceEnvironment(

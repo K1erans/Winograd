@@ -140,14 +140,18 @@ export const SecretStoreError = Schema.Union([
   SecretStoreDecodeError,
   SecretStoreEncodeError,
 ]);
+
 export type SecretStoreError = typeof SecretStoreError.Type;
+
 export const isSecretStoreError = Schema.is(SecretStoreError);
 
 const isPlatformError = (value: unknown): value is PlatformError.PlatformError =>
   Predicate.isTagged(value, "PlatformError");
 
 export const isSecretAlreadyExistsError = (error: SecretStoreError): boolean =>
-  "cause" in error && isPlatformError(error.cause) && error.cause.reason._tag === "AlreadyExists";
+  "cause" in error &&
+  isPlatformError(error.cause) &&
+  Predicate.isTagged(error.cause.reason, "AlreadyExists");
 
 export class ServerSecretStore extends Context.Service<
   ServerSecretStore,
@@ -187,7 +191,9 @@ export const make = Effect.gen(function* () {
     /[/\\\0]/.test(name)
       ? Effect.fail(new SecretStoreNameError({ resource: `secret ${JSON.stringify(name)}` }))
       : Effect.succeed(path.join(serverConfig.secretsDir, `${name}.bin`));
+
   const emptySecretRepair = yield* Semaphore.make(1);
+
   const isMissingOrNonEmpty = (secret: Option.Option<Uint8Array>) =>
     Option.isNone(secret) || secret.value.byteLength > 0;
 
@@ -197,7 +203,7 @@ export const make = Effect.gen(function* () {
         fileSystem.readFile(secretPath).pipe(
           Effect.map((bytes) => Option.some(Uint8Array.from(bytes))),
           Effect.catch((cause) =>
-            cause.reason._tag === "NotFound"
+            Predicate.isTagged(cause.reason, "NotFound")
               ? Effect.succeedNone
               : Effect.fail(
                   new SecretStoreReadError({
@@ -228,6 +234,7 @@ export const make = Effect.gen(function* () {
       ),
       Effect.flatMap((uuid) => {
         const tempPath = `${secretPath}.${uuid}.tmp`;
+
         return Effect.gen(function* () {
           yield* fileSystem.writeFile(tempPath, value);
           yield* fileSystem.chmod(tempPath, 0o600);
@@ -267,6 +274,7 @@ export const make = Effect.gen(function* () {
       ),
       Effect.flatMap((uuid) => {
         const tempPath = `${secretPath}.${uuid}.tmp`;
+
         return Effect.gen(function* () {
           yield* Effect.scoped(
             Effect.gen(function* () {
@@ -350,7 +358,7 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((secretPath) =>
         fileSystem.remove(secretPath).pipe(
           Effect.catch((cause) =>
-            cause.reason._tag === "NotFound"
+            Predicate.isTagged(cause.reason, "NotFound")
               ? Effect.void
               : Effect.fail(
                   new SecretStoreRemoveError({

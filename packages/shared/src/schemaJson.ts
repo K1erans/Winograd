@@ -9,11 +9,14 @@ export const decodeJsonResult = <S extends Schema.Codec<unknown, unknown, never,
   schema: S,
 ) => {
   const decode = Schema.decodeExit(Schema.fromJsonString(schema));
+
   return (input: string) => {
     const result = decode(input);
+
     if (Exit.isFailure(result)) {
       return Result.fail(result.cause);
     }
+
     return Result.succeed(result.value);
   };
 };
@@ -50,11 +53,13 @@ export const fromLenientJson = <S extends Schema.Top>(schema: S) =>
 
 export function extractJsonObject(raw: string): string {
   const trimmed = raw.trim();
+
   if (trimmed.length === 0) {
     return trimmed;
   }
 
   const start = trimmed.indexOf("{");
+
   if (start < 0) {
     return trimmed;
   }
@@ -62,8 +67,10 @@ export function extractJsonObject(raw: string): string {
   let depth = 0;
   let inString = false;
   let escaping = false;
+
   for (let index = start; index < trimmed.length; index += 1) {
     const char = trimmed[index];
+
     if (inString) {
       if (escaping) {
         escaping = false;
@@ -72,6 +79,7 @@ export function extractJsonObject(raw: string): string {
       } else if (char === '"') {
         inString = false;
       }
+
       continue;
     }
 
@@ -87,6 +95,7 @@ export function extractJsonObject(raw: string): string {
 
     if (char === "}") {
       depth -= 1;
+
       if (depth === 0) {
         return trimmed.slice(start, index + 1);
       }

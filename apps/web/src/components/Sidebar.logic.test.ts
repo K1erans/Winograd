@@ -63,6 +63,7 @@ import {
   pendingSidebarRouteReveal,
   resolveSidebarRouteReveal,
 } from "./sidebar/routeReveal";
+import { Match } from "effect";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
 
@@ -74,14 +75,18 @@ describe("deleteSelectedThreadEntries", () => {
 
   it("waits for each delete and excludes only earlier successes from worktree checks", async () => {
     let resolveDelete!: (result: typeof success) => void;
+
     const pendingDelete = new Promise<typeof success>((resolve) => {
       resolveDelete = resolve;
     });
+
     const worktreeChecks: { threadKey: string; deletedThreadKeys: string[] }[] = [];
+
     const deletion = deleteSelectedThreadEntries({
       entries,
       delete: async ({ threadKey }, deletedThreadKeys) => {
         worktreeChecks.push({ threadKey, deletedThreadKeys: [...deletedThreadKeys] });
+
         return threadKey === "one" ? pendingDelete : success;
       },
     });
@@ -104,12 +109,16 @@ describe("deleteSelectedThreadEntries", () => {
   it("continues after ordinary failures and keeps the first failure", async () => {
     const laterFailure = AsyncResult.failure(Cause.fail(new Error("Later failure")));
     const deletedKeysAtLastEntry: string[][] = [];
+
     const outcome = await deleteSelectedThreadEntries({
       entries: [...entries, { threadKey: "four" }],
       delete: async ({ threadKey }, deletedThreadKeys) => {
         if (threadKey === "one") return failure;
+
         if (threadKey === "three") return laterFailure;
+
         if (threadKey === "four") deletedKeysAtLastEntry.push([...deletedThreadKeys]);
+
         return success;
       },
     });
@@ -126,10 +135,12 @@ describe("deleteSelectedThreadEntries", () => {
     { firstResult: failure, deletedThreadKeys: new Set<string>(), firstFailure: failure },
   ])("stops on interruption and preserves earlier results %#", async (testCase) => {
     const attemptedThreadKeys: string[] = [];
+
     const outcome = await deleteSelectedThreadEntries({
       entries,
       delete: async ({ threadKey }) => {
         attemptedThreadKeys.push(threadKey);
+
         return threadKey === "one" ? testCase.firstResult : interrupted;
       },
     });
@@ -147,7 +158,7 @@ function makeLatestRun(overrides?: {
   startedAt?: string | null;
 }): NonNullable<Thread["latestRun"]> {
   return {
-    runId: "turn-1" as never,
+    runId: RunId.make("turn-1"),
     status: "completed",
     assistantMessageId: null,
     requestedAt: "2026-03-09T10:00:00.000Z",
@@ -273,6 +284,7 @@ describe("resolveSidebarThreadStatus", () => {
       lastError: "Plan limit reached",
       lastErrorClass: "usage_limit" as const,
     };
+
     expect(resolveSidebarThreadStatus({ ...idle, runtime: limited })).toBe("limited");
     expect(
       resolveSidebarThreadStatus({ ...idle, runtime: { ...limited, status: "running" } }),
@@ -331,6 +343,7 @@ describe("resolveSidebarThreadStatus", () => {
       [{ ...idle, runtime: { ...runtime, status: "completed" as const } }, null],
       [idle, null],
     ] as const;
+
     for (const [thread, title] of cases) {
       expect(resolveWindowTitleThreadStatus(thread)).toBe(title);
     }
@@ -346,6 +359,7 @@ describe("resolveSidebarRowStatus", () => {
     lastError: "Provider turn failed.",
     updatedAt: "2026-03-09T10:05:00.000Z",
   };
+
   const failed = {
     hasActionableProposedPlan: false,
     hasPendingApprovals: false,
@@ -373,6 +387,7 @@ describe("resolveSidebarRowStatus", () => {
         latestRun: { ...makeLatestRun(), status },
         lastVisitedAt: "2026-03-09T10:01:00.000Z",
       };
+
       expect(hasUnseenCompletion(stopped)).toBe(false);
       expect(resolveThreadStatusPill({ thread: stopped })).toBeNull();
     }
@@ -390,13 +405,16 @@ describe("searchSidebarThreads", () => {
     latestUserMessageAt,
     opens: null,
   });
+
   const threads = [
     searchThread("thread-1", "Fix workspace search", "2026-10-20T00:00:00.000Z"),
     searchThread("thread-2", "Review providers", "2026-10-22T00:00:00.000Z"),
     searchThread("thread-3", "WORKTREE cleanup", "2026-09-01T00:00:00.000Z"),
     searchThread("thread-4", "Homework notes", "2026-10-22T00:00:00.000Z"),
   ];
+
   const now = Date.parse("2026-10-23T00:00:00.000Z");
+
   const contentKeys = (...ids: ReadonlyArray<string>) =>
     new Set(
       ids.map((id) =>
@@ -437,6 +455,7 @@ describe("resolveWorkingStartedAt", () => {
     "shares the detail timer when a newer run is %s",
     (status) => {
       const activityStartedAt = "2026-03-09T10:00:00.000Z";
+
       const latestRun = {
         ...makeLatestRun(),
         runId: RunId.make("newer-run"),
@@ -444,6 +463,7 @@ describe("resolveWorkingStartedAt", () => {
         startedAt: null,
         completedAt: status === "queued" ? null : "2026-03-09T10:05:00.000Z",
       };
+
       for (const updatedAt of ["2026-03-09T10:30:00.000Z", "2026-03-09T10:50:00.000Z"]) {
         const activeRuntime = { ...runtime, updatedAt, activityStartedAt };
         expect(resolveWorkingStartedAt({ latestRun, runtime: activeRuntime })).toBe(
@@ -453,6 +473,7 @@ describe("resolveWorkingStartedAt", () => {
           activityStartedAt,
         );
       }
+
       expect(
         deriveActiveWorkStartedAt(
           latestRun,
@@ -476,7 +497,7 @@ describe("resolveThreadStatusPill", () => {
       status: "running" as const,
       providerName: "Codex",
       providerInstanceId: ProviderInstanceId.make("codex"),
-      activeRunId: "turn-1" as never,
+      activeRunId: RunId.make("turn-1"),
       lastError: null,
       updatedAt: "2026-03-09T10:00:00.000Z",
     },
@@ -585,10 +606,12 @@ describe("resolveThreadStatusPill", () => {
         lastError: "Provider turn failed.",
       },
     };
+
     expect(resolveThreadStatusPill({ thread: failed })).toMatchObject({
       label: "Failed",
       pulse: false,
     });
+
     // The failure sends the thread to the inbox, so its pill must not say it is still waiting.
     const watching = {
       ...failed,
@@ -601,14 +624,17 @@ describe("resolveThreadStatusPill", () => {
         },
       ],
     };
+
     expect(isSidebarThreadWorking(watching)).toBe(false);
     expect(resolveThreadStatusPill({ thread: watching })).toMatchObject({ label: "Failed" });
+
     // A run blocked on another thread is still waiting, as its sidebar row says.
     const blocked = {
       ...watching,
       runtime: { ...failed.runtime, status: "running" as const },
       blockedOnThreadWait: true,
     };
+
     expect(resolveSidebarThreadStatus(blocked)).toBe("waiting");
     expect(resolveThreadStatusPill({ thread: blocked })).toMatchObject({ label: "Waiting" });
   });
@@ -644,6 +670,7 @@ describe("resolveThreadStatusPill", () => {
 
 function makeProject(overrides: Partial<Project> = {}): Project {
   const { defaultModelSelection, ...rest } = overrides;
+
   return {
     id: ProjectId.make("project-1"),
     environmentId: localEnvironmentId,
@@ -791,6 +818,7 @@ describe("sortScopedProjectsForSidebar", () => {
   it("keeps identical project ids in different environments separate", () => {
     const remoteEnvironmentId = EnvironmentId.make("environment-remote");
     const sharedProjectId = ProjectId.make("shared-project");
+
     const projects = [
       makeProject({
         environmentId: localEnvironmentId,
@@ -803,6 +831,7 @@ describe("sortScopedProjectsForSidebar", () => {
         title: "Remote project",
       }),
     ];
+
     const threads = [
       makeThread({
         environmentId: localEnvironmentId,
@@ -834,6 +863,7 @@ describe("sortScopedProjectsForSidebar", () => {
         updatedAt: "2026-03-09T10:00:00.000Z",
       }),
     ];
+
     const threads = [
       makeThread({
         id: ThreadId.make("thread-visible"),
@@ -862,6 +892,7 @@ describe("sortSidebarV2ProjectGroups", () => {
     const olderProjectId = ProjectId.make("project-older");
     const newerProjectId = ProjectId.make("project-newer");
     const olderRootThreadId = ThreadId.make("thread-older-root");
+
     const projects = [
       {
         ...makeProject({ id: olderProjectId, title: "A older project" }),
@@ -874,6 +905,7 @@ describe("sortSidebarV2ProjectGroups", () => {
         memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: newerProjectId }],
       },
     ];
+
     const threads = [
       makeThread({
         id: olderRootThreadId,
@@ -909,22 +941,27 @@ describe("pinOrderKeyBetween", () => {
   it("stays strictly ordered under repeated top insertion", () => {
     let head: string | null = null;
     const keys: string[] = [];
+
     for (let i = 0; i < 100; i += 1) {
       const key: string = pinOrderKeyBetween(null, head)!;
       expect(key).not.toBeNull();
+
       if (head !== null) expect(key < head).toBe(true);
       keys.push(key);
       head = key;
     }
+
     expect(new Set(keys).size).toBe(100);
   });
 
   it("stays strictly ordered under repeated middle insertion", () => {
     let low = pinOrderKeyBetween(null, null)!;
     let high = pinOrderKeyBetween(low, null)!;
+
     for (let i = 0; i < 100; i += 1) {
       const key: string = pinOrderKeyBetween(low, high)!;
       expect(low < key && key < high).toBe(true);
+
       if (i % 2 === 0) low = key;
       else high = key;
     }
@@ -1054,6 +1091,7 @@ describe("unseen completion with background work", () => {
       lastVisitedAt: DateTime.makeUnsafe("2026-06-20T00:59:00.000Z"),
       pendingBackgroundTasks: [{ taskId: "background-work", ...expected.task }],
     });
+
     const status = resolveSidebarThreadStatus(thread);
     const isUnread = hasUnseenCompletion(thread);
 
@@ -1082,12 +1120,14 @@ describe("Working shelf (beta)", () => {
     lastError: null,
     updatedAt: "2026-03-09T10:00:00.000Z",
   };
+
   const backgroundTask = {
     taskId: "bg-1",
     description: "Watch build",
     kind: "monitor" as const,
     awaited: true as const,
   };
+
   const idle = {
     hasActionableProposedPlan: false,
     hasPendingApprovals: false,
@@ -1096,6 +1136,7 @@ describe("Working shelf (beta)", () => {
     latestRun: makeLatestRun(),
     runtime: null,
   };
+
   const waiting = {
     ...idle,
     runtime: { ...runtime, status: "idle" as const },
@@ -1153,6 +1194,7 @@ describe("Working shelf (beta)", () => {
           unsettledAt: "2026-03-09T11:30:00.000Z",
         }),
       ]);
+
       expect(sorted.map((entry) => entry.id)).toEqual(["old-finished-now", "reopened", "new"]);
     });
 
@@ -1161,10 +1203,12 @@ describe("Working shelf (beta)", () => {
         createdAt: "2026-03-09T09:00:00.000Z",
         completedAt: null,
       });
+
       const finished = thread("finished", {
         createdAt: "2026-03-09T09:30:00.000Z",
         completedAt: "2026-03-09T11:00:00.000Z",
       });
+
       expect(sortInboxThreadsByReturn([finished, waiting]).map((entry) => entry.id)).toEqual([
         "finished",
         "asks-approval",
@@ -1179,11 +1223,13 @@ describe("Working shelf (beta)", () => {
 
   describe("dragging", () => {
     const marker = (name: SidebarListMarker): SidebarListItem => ({ kind: "marker", marker: name });
+
     const row = (key: string, section: SidebarSection): SidebarListItem => ({
       kind: "thread",
       key,
       section,
     });
+
     const items: readonly SidebarListItem[] = [
       marker("pinned-header"),
       row("p1", "pinned"),
@@ -1252,7 +1298,9 @@ describe("Working shelf (beta)", () => {
         ]),
         activeReorderableKeys: new Set(["a1", "a2"]),
       });
+
       expect(plan.kind).toBe("move-active");
+
       if (plan.kind !== "move-active") return;
       expect(plan.assignments.map(({ id }) => id)).toEqual(["a2", "a1"]);
       const [a2, a1] = plan.assignments.map(({ orderKey }) => orderKey);
@@ -1271,18 +1319,21 @@ describe("Working shelf (beta)", () => {
         ]),
         activeReorderableKeys: new Set(["a2"]),
       });
+
       expect(above.kind === "move-active" && above.assignments[0]!.orderKey < "m").toBe(true);
     });
 
     describe("reordering with cached offline configuration", () => {
       const onlineEnvironmentId = EnvironmentId.make("online");
       const offlineEnvironmentId = EnvironmentId.make("offline");
+
       const capabilities = {
         repositoryIdentity: true,
         threadPinning: true,
         threadPinReorder: true,
         threadActiveReorder: true,
       };
+
       const config = (environmentId: EnvironmentId) => ({
         environment: {
           environmentId,
@@ -1292,10 +1343,12 @@ describe("Working shelf (beta)", () => {
           capabilities,
         },
       });
+
       const serverConfigs = new Map([
         [onlineEnvironmentId, config(onlineEnvironmentId)],
         [offlineEnvironmentId, config(offlineEnvironmentId)],
       ]);
+
       const thread = (
         id: string,
         environmentId = onlineEnvironmentId,
@@ -1303,20 +1356,28 @@ describe("Working shelf (beta)", () => {
       ) => ({
         id: ThreadId.make(id),
         environmentId,
-        createdAt: `2026-03-09T${id === "offline" ? "12" : id === "online" ? "11" : "10"}:00:00.000Z`,
+        createdAt: `2026-03-09T${Match.value(id).pipe(
+          Match.when("offline", () => "12"),
+          Match.when("online", () => "11"),
+          Match.orElse(() => "10"),
+        )}:00:00.000Z`,
         activeOrderKey: key,
         pinOrderKey: key,
       });
+
       const keyOf = (entry: ReturnType<typeof thread>) =>
         scopedThreadKey(scopeThreadRef(entry.environmentId, entry.id));
+
       const online = thread("online");
       const offline = thread("offline", offlineEnvironmentId);
+
       const membership = (connectedEnvironmentIds = [onlineEnvironmentId]) =>
         resolveSidebarReorderableThreadKeys({
           threads: [online, offline],
           serverConfigs,
           connectedEnvironmentIds,
         });
+
       const planDrop = (input: {
         section: "active" | "pinned";
         rows: ReturnType<typeof thread>[];
@@ -1330,18 +1391,22 @@ describe("Working shelf (beta)", () => {
           serverConfigs,
           connectedEnvironmentIds: input.connectedEnvironmentIds ?? [onlineEnvironmentId],
         });
+
         const sort = (rows: typeof input.rows) =>
           input.section === "active"
             ? sortActiveThreadsByOrderKey(rows)
             : sortPinnedThreadsByOrderKey(rows);
+
         const originalOrder = sort(input.rows).map(keyOf);
         const targetOrder = input.order.map(keyOf);
+
         const keysById = new Map(
           input.rows.map((entry) => [
             keyOf(entry),
             input.section === "active" ? activeThreadSortKey(entry) : entry.pinOrderKey,
           ]),
         );
+
         const plan = planSidebarThreadDrop({
           activeKey: keyOf(input.moved),
           activeSection: input.from ?? input.section,
@@ -1353,6 +1418,7 @@ describe("Working shelf (beta)", () => {
           reorderableKeys: writable.draggableThreadKeys,
           activeReorderableKeys: writable.activeReorderableThreadKeys,
         });
+
         const assignments =
           plan.kind === "move-active" || plan.kind === "reorder-pinned"
             ? plan.assignments
@@ -1364,7 +1430,9 @@ describe("Working shelf (beta)", () => {
                     : [{ id: keyOf(input.moved), orderKey: plan.orderKey }]),
                 ]
               : [];
+
         const assignedKeys = new Map(assignments.map(({ id, orderKey }) => [id, orderKey]));
+
         const actualOrder = sort(
           input.rows.map((entry) => ({
             ...entry,
@@ -1395,6 +1463,7 @@ describe("Working shelf (beta)", () => {
           connectedEnvironmentIds: [onlineEnvironmentId, offlineEnvironmentId],
           serverConfigs: new Map([[onlineEnvironmentId, config(onlineEnvironmentId)]]),
         });
+
         expect([...changed.draggableThreadKeys]).toEqual([keyOf(online)]);
         expect([...changed.activeReorderableThreadKeys]).toEqual([keyOf(online)]);
       });
@@ -1429,6 +1498,7 @@ describe("Working shelf (beta)", () => {
       it("rejects rebalancing a keyed offline bound in pinned", () => {
         const bound = thread("offline", offlineEnvironmentId, "m");
         const neighbor = thread("neighbor");
+
         const result = planDrop({
           section: "pinned",
           rows: [bound, online, neighbor],
@@ -1442,6 +1512,7 @@ describe("Working shelf (beta)", () => {
 
       it("rejects crossing the frozen keyless boundary in pinned", () => {
         const bound = { ...offline, createdAt: "2026-03-09T10:00:00.000Z" };
+
         const result = planDrop({
           section: "pinned",
           rows: [bound, online],
@@ -1458,11 +1529,14 @@ describe("Working shelf (beta)", () => {
         ["an arranged", "m"],
       ] as const)("moves %s thread anywhere around an offline one in active", (_, key) => {
         const neighbor = thread("neighbor");
+
         const moved = {
           ...thread("moved", onlineEnvironmentId, key),
           createdAt: "2026-03-09T09:00:00.000Z",
         };
+
         const rows = [offline, neighbor, moved];
+
         for (const order of [
           [moved, offline, neighbor],
           [offline, moved, neighbor],
@@ -1477,8 +1551,10 @@ describe("Working shelf (beta)", () => {
         "allows realizable moves beside a frozen keyless row in %s",
         (section) => {
           const neighbor = thread("neighbor");
+
           const order =
             section === "active" ? [offline, neighbor, online] : [online, neighbor, offline];
+
           const result = planDrop({
             section,
             rows: [offline, online, neighbor],
@@ -1495,6 +1571,7 @@ describe("Working shelf (beta)", () => {
 
       it("checks fallback assignments to other rows at the pinned boundary", () => {
         const neighbor = thread("neighbor");
+
         const result = planDrop({
           section: "pinned",
           rows: [offline, online, neighbor],
@@ -1542,6 +1619,7 @@ describe("Working shelf (beta)", () => {
         ]),
         activeTimeOrdered: true,
       };
+
       expect(
         planSidebarThreadDrop({
           ...base,
@@ -1629,6 +1707,7 @@ describe("resolveSidebarRouteReveal", () => {
     // The user scoped away from the open thread, then went to a thread whose row
     // never mounted, then came back.
     const reveal = { observedKey: hiddenKey, pendingKey: null };
+
     const resolve = (routeKey: string) =>
       resolveSidebarRouteReveal({
         reveal,
@@ -1639,6 +1718,7 @@ describe("resolveSidebarRouteReveal", () => {
         delegatedUnderParent: new Set(),
         findThread,
       });
+
     resolve("environment-test:unlisted");
     expect(resolve(hiddenKey)).toEqual({ pendingKey: hiddenKey, widensScope: true });
   });
@@ -1664,6 +1744,7 @@ describe("sidebarFolderExpansionKeys", () => {
       projectKey: "github.com/pingdotgg/t3code",
       memberProjects: [{ physicalProjectKey: "local:/code/t3code", workspaceRoot: "/code/t3code" }],
     });
+
     const cwdKey = keys.at(-1)!;
 
     expect(resolveProjectExpanded({}, keys)).toBe(true);
@@ -1678,11 +1759,13 @@ describe("groupSidebarThreadsByProject", () => {
     const t3code = ProjectId.make("t3code");
     const t3codeRemote = ProjectId.make("t3code-remote");
     const fleet = ProjectId.make("fleet");
+
     const thread = (id: string, environmentId: EnvironmentId, projectId: ProjectId) => ({
       id,
       environmentId,
       projectId,
     });
+
     const groups = [
       {
         projectKey: "t3code",
@@ -1708,6 +1791,7 @@ describe("groupSidebarThreadsByProject", () => {
       thread("orphan", localEnvironmentId, ProjectId.make("deleted")),
       thread("b", remoteEnvironmentId, t3codeRemote),
     ];
+
     const summarize = (keepEmpty: (group: (typeof groups)[number]) => boolean) =>
       groupSidebarThreadsByProject(groups, threads, keepEmpty).map((folder) => ({
         projectKey: folder.group.projectKey,
@@ -1739,6 +1823,7 @@ describe("resolveSidebarFolderDot", () => {
       lastVisitedAt: "2026-03-09T10:06:00.000Z",
       runtime: null,
     };
+
     const runtime = {
       status: "running" as const,
       activeRunId: null,
@@ -1747,8 +1832,10 @@ describe("resolveSidebarFolderDot", () => {
       lastError: null,
       updatedAt: "2026-03-09T10:00:00.000Z",
     };
+
     const working = { ...idle, runtime };
     const unread = { ...idle, lastVisitedAt: "2026-03-09T10:04:00.000Z" };
+
     const limited = {
       ...idle,
       runtime: { ...runtime, status: "failed" as const, lastErrorClass: "usage_limit" as const },
@@ -1779,11 +1866,13 @@ describe("resolveScopedNewThreadProjectRef", () => {
   const local = { environmentId: "env-local", projectId: "api" };
   const remote = { environmentId: "env-remote", projectId: "api-remote" };
   const api = { environmentId: "env-local", id: "api", memberProjectRefs: [local, remote] };
+
   const web = {
     environmentId: "env-local",
     id: "web",
     memberProjectRefs: [{ environmentId: "env-local", projectId: "web" }],
   };
+
   const viewedWeb = { environmentId: "env-local", projectId: "web" };
 
   it("starts in the one scoped project even while another project's thread is open", () => {
@@ -1845,6 +1934,7 @@ describe("filterSidebarProjectScopeItems", () => {
       { value: "all", label: "All projects" },
       { value: "p1", label: "project" },
     ];
+
     const filter = (query: string) =>
       filterSidebarProjectScopeItems({
         items,

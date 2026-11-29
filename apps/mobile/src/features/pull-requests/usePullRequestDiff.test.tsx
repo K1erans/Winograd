@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({ diff: vi.fn() }));
+
 vi.mock("../../state/pull-requests", () => ({ composerPullRequests: { diff: mocks.diff } }));
 
 import {
@@ -31,13 +32,16 @@ function patch(
 }
 
 function setup() {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const registry = AtomRegistry.make();
+
   const requests: {
     cursor: string | null;
     resolve: (value: PullRequestDiffResult) => void;
     reject: (error: Error) => void;
   }[] = [];
+
   const queries = Atom.family((cursor: string | null) =>
     Atom.make(
       Effect.tryPromise({
@@ -50,11 +54,13 @@ function setup() {
       }),
     ).pipe(Atom.keepAlive),
   );
+
   mocks.diff.mockImplementation((target: { input: { cursor?: string } }) =>
     queries(target.input.cursor ?? null),
   );
   const root = createRoot(document.createElement("div"));
   let current: ReturnType<typeof usePullRequestDiff>;
+
   function Probe() {
     const result = usePullRequestDiff(
       {
@@ -65,11 +71,14 @@ function setup() {
       },
       sourceControlClients.get("github").changeRequest,
     );
+
     useLayoutEffect(() => {
       current = result;
     });
+
     return null;
   }
+
   act(() =>
     root.render(
       <RegistryContext.Provider value={registry}>
@@ -77,6 +86,7 @@ function setup() {
       </RegistryContext.Provider>,
     ),
   );
+
   return {
     requests,
     remount() {
@@ -122,33 +132,43 @@ it("reuses the parsed snapshot when a new route reads the same query result", as
 
 function setupEntry() {
   vi.useFakeTimers();
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const frames = new Map<number, FrameRequestCallback>();
   let frameId = 0;
+
   const requestFrame = vi
     .spyOn(globalThis, "requestAnimationFrame")
     .mockImplementation((callback) => {
       frames.set(++frameId, callback);
+
       return frameId;
     });
+
   const cancelFrame = vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation((id) => {
     if (id != null) frames.delete(id);
   });
+
   const listeners = new Map<string, (event: { data: { closing: boolean } }) => void>();
+
   const navigation = {
     addListener(
       type: "transitionStart" | "transitionEnd",
       listener: (event: { data: { closing: boolean } }) => void,
     ) {
       listeners.set(type, listener);
+
       return () => {
         listeners.delete(type);
       };
     },
   };
+
   const events: string[] = [];
+
   const prepare = vi.fn(() => {
     events.push("prepare");
+
     return getCachedNativeReviewDiffData({
       parsedDiff: reviewModel.buildReviewParsedDiff(
         patch("first.ts").patch + patch("neighbor.ts").patch,
@@ -156,20 +176,26 @@ function setupEntry() {
       ),
     });
   });
+
   function Body() {
     const [data] = useState(prepare);
+
     return <div>{data.files.map((file) => file.path).join(",")}</div>;
   }
+
   function Entry() {
     const ready = usePullRequestDiffEntry(navigation);
     useLayoutEffect(() => {
       events.push(ready ? "body-commit" : "shell-commit");
     }, [ready]);
+
     return ready ? <Body /> : <div>Opening changes</div>;
   }
+
   const container = document.createElement("div");
   const root = createRoot(container);
   act(() => root.render(<Entry />));
+
   return {
     prepare,
     events,
@@ -213,14 +239,17 @@ it.each(["unanimated", "missing-completion"] as const)(
   "opens the diff after a %s presentation without stranding the shell",
   (presentation) => {
     using screen = setupEntry();
+
     if (presentation === "missing-completion") screen.event("transitionStart");
     screen.frame();
     expect(screen.prepare).not.toHaveBeenCalled();
     screen.frame();
+
     if (presentation === "missing-completion") {
       expect(screen.prepare).not.toHaveBeenCalled();
       screen.fallback();
     }
+
     expect(screen.prepare).toHaveBeenCalledOnce();
   },
 );
@@ -239,6 +268,7 @@ it("retries a failed continuation without discarding loaded files or restarting 
   await screen.succeed(2, patch("second.ts"));
   expect(screen.current.error).toBeNull();
   expect(screen.current.parsed.kind).toBe("files");
+
   if (screen.current.parsed.kind !== "files") throw new Error("Expected files");
   expect(screen.current.parsed.files.map((file) => file.path)).toEqual(["first.ts", "second.ts"]);
   expect(screen.current.nextCursor).toBeNull();
@@ -250,6 +280,7 @@ it.each(["failed", "loaded"] as const)(
     using screen = setup();
     await screen.succeed(0, patch("first.ts", "second"));
     act(() => screen.current.loadMore());
+
     if (continuation === "failed") await screen.fail(1);
     else await screen.succeed(1, patch("second.ts"));
 
@@ -273,6 +304,7 @@ it.each(["failed", "loaded"] as const)(
     expect(screen.current.isPending).toBe(true);
     await screen.succeed(3, patch("second.ts", null, "pushed"));
     expect(screen.current.patch).not.toContain("+new");
+
     if (screen.current.parsed.kind !== "files") throw new Error("Expected files");
     expect(screen.current.parsed.files.map((file) => file.path)).toEqual(["first.ts", "second.ts"]);
   },
@@ -305,6 +337,7 @@ it("keeps only the pull request a route names", () => {
     navigationUrl: "https://git.example.com/owner/repo/pull/1#discussion_r1",
     navigationId: 2,
   };
+
   const routeParams = { ...pullRequest, commit: "abc1234", path: "src/index.ts" };
   expect(pullRequestParams(routeParams)).toEqual(pullRequest);
 });

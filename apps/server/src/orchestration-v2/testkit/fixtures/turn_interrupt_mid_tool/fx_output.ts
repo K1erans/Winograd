@@ -10,16 +10,9 @@ import {
   assertVisibleTurnItemsMirrorLocalTurnItems,
   projectionFor,
   TURN_INTERRUPT_MID_TOOL_PROMPT,
+  field,
+  replayFrame,
 } from "../shared.ts";
-
-function acpFrame(entry: ProviderReplayTranscript["entries"][number]) {
-  return entry.type === "runtime_exit"
-    ? undefined
-    : (entry.frame as {
-        readonly method?: string;
-        readonly params?: { readonly update?: { sessionUpdate?: string; status?: string } };
-      });
-}
 
 /** fx 0.0.15 answers Stop by failing the running command itself; T3 still shows it interrupted. */
 export function assertTurnInterruptMidToolFxOutput(
@@ -27,15 +20,19 @@ export function assertTurnInterruptMidToolFxOutput(
   transcript: ProviderReplayTranscript,
 ) {
   const cancelIndex = transcript.entries.findIndex(
-    (entry) => entry.type === "expect_outbound" && acpFrame(entry)?.method === "session/cancel",
+    (entry) =>
+      entry.type === "expect_outbound" && field(replayFrame(entry), "method") === "session/cancel",
   );
+
   const failedAfterCancel = transcript.entries.findIndex(
     (entry, index) =>
       index > cancelIndex &&
       entry.type === "emit_inbound" &&
-      acpFrame(entry)?.params?.update?.sessionUpdate === "tool_call_update" &&
-      acpFrame(entry)?.params?.update?.status === "failed",
+      field(field(field(replayFrame(entry), "params"), "update"), "sessionUpdate") ===
+        "tool_call_update" &&
+      field(field(field(replayFrame(entry), "params"), "update"), "status") === "failed",
   );
+
   assert.isAtLeast(cancelIndex, 0);
   assert.isAbove(failedAfterCancel, cancelIndex, "fx fails the cut-off command after Stop");
   assertBaseProjection({ result, transcript, runCount: 1, runStatuses: ["interrupted"] });

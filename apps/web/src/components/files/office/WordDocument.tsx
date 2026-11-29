@@ -16,6 +16,7 @@ import {
   type WordLink,
 } from "./word-protocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { Match } from "effect";
 
 type Opened = {
   pages: readonly WordPageSize[];
@@ -36,12 +37,15 @@ export default function WordDocument(props: {
     const controller = new AbortController();
     const worker = new Worker(new URL("./document.worker.ts", import.meta.url), { type: "module" });
     const engine = createWorkerClient<WordMethods>(worker);
-    const fail = (error: unknown) => {
-      if (!controller.signal.aborted) onError(error);
+
+    const fail = (cause: unknown) => {
+      if (!controller.signal.aborted) onError(cause);
     };
+
     worker.addEventListener("error", fail);
     worker.addEventListener("messageerror", fail);
     const buffer = bytes.slice(0);
+
     const paint = async (
       index: number,
       canvas: HTMLCanvasElement,
@@ -54,30 +58,41 @@ export default function WordDocument(props: {
         { index, scale, ratio: window.devicePixelRatio || 1 },
         { key: `paint:${index}`, signal },
       );
+
       void engine
         .call("build", { index: index + 1 }, { key: "build", signal })
         .catch(() => undefined);
+
       if (!painted) return;
       const context = canvas.getContext("bitmaprenderer");
+
       if (!context || signal.aborted) {
         painted.bitmap.close();
+
         return;
       }
+
       canvas.width = painted.bitmap.width;
       canvas.height = painted.bitmap.height;
       context.transferFromImageBitmap(painted.bitmap);
+
       if (again || !painted.vectors.length) return;
       const bitmaps = await Promise.all(painted.vectors.map(rasterize));
+
       if (signal.aborted) {
         bitmaps.forEach((value) => value.bitmap?.close());
+
         return;
       }
+
       await engine.call("vectors", bitmaps, {
         transfer: bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : [])),
         signal,
       });
+
       if (!signal.aborted) await paint(index, canvas, scale, signal, true);
     };
+
     void engine
       .call("open", { bytes: buffer }, { transfer: [buffer], signal: controller.signal })
       .then(async (first) => {
@@ -92,11 +107,15 @@ export default function WordDocument(props: {
                 }),
               ),
         );
+
         if (!first.loading) return;
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
         while (!controller.signal.aborted) {
           const step = await engine.call("layout", undefined, { signal: controller.signal });
+
           if (!step.done) continue;
+
           if (step.pages.length > 1000) throw new Error(m(msg("Preview limited to 1,000 pages.")));
           setOpened({ pages: step.pages, paint, engine });
           onDetails(
@@ -110,17 +129,22 @@ export default function WordDocument(props: {
         }
       })
       .catch(fail);
+
     return () => {
       controller.abort();
       engine.close();
     };
   }, [bytes, onDetails, onError]);
+
   if (!opened) return <FileSurfaceLoading />;
+
   const follow = (link: WordLink) => {
     if (link.kind === "external") {
       window.open(link.url, "_blank", "noopener,noreferrer");
+
       return;
     }
+
     void opened.engine
       .call("bookmark", { name: link.bookmark })
       .then((target) => {
@@ -128,6 +152,7 @@ export default function WordDocument(props: {
       })
       .catch(onError);
   };
+
   return (
     <OfficePages
       pages={opened.pages}
@@ -163,8 +188,10 @@ function WordTextLayer(props: {
       .call("text", { index: index }, { signal: controller.signal })
       .then(setSpans)
       .catch(() => undefined);
+
     return () => controller.abort();
   }, [engine, index, page]);
+
   return (
     <div
       className="absolute inset-0 select-text overflow-hidden whitespace-pre text-transparent selection:bg-primary/30 selection:text-transparent"
@@ -199,10 +226,15 @@ function WordTextLayer(props: {
             {span.text}
           </span>
         );
+
         return (
           <Fragment key={index}>
             {span.title ? <SharedTooltipTrigger render={text} label={span.title} /> : text}
-            {span.after === "br" ? <br /> : span.after === "tab" ? "\t" : null}
+            {Match.value(span.after).pipe(
+              Match.when("br", () => <br />),
+              Match.when("tab", () => "\t"),
+              Match.orElse(() => null),
+            )}
           </Fragment>
         );
       })}

@@ -15,6 +15,7 @@ function makeHarness(
 ) {
   const written: Array<string> = [];
   const requests: Array<{ readonly headers: Headers; readonly body: string }> = [];
+
   const bridge = runAcpMcpStdioBridge({
     endpoint: "http://127.0.0.1:1/mcp",
     authorization: "Bearer bridge-test",
@@ -27,15 +28,18 @@ function makeHarness(
     fetchImplementation: async (_url, init) => {
       const request = new Request("http://127.0.0.1:1/mcp", init);
       requests.push({ headers: request.headers, body: String(init?.body ?? "") });
+
       return responder(request);
     },
   });
+
   return { input, written, requests, bridge };
 }
 
 function pendingFetch(started: Deferred.Deferred<AbortSignal | undefined>) {
   return (_url: string, init?: RequestInit): Promise<Response> => {
     Deferred.doneUnsafe(started, Effect.succeed(init?.signal ?? undefined));
+
     return new Promise(() => {});
   };
 }
@@ -43,11 +47,13 @@ function pendingFetch(started: Deferred.Deferred<AbortSignal | undefined>) {
 describe("AcpMcpStdioBridge", () => {
   it("prints structured results once in the terminal while retaining other content and errors", async () => {
     const originalEnvironment = process.env;
+
     using _environment = {
       [Symbol.dispose]: () => {
         process.env = originalEnvironment;
       },
     };
+
     process.env = {
       ...originalEnvironment,
       T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:1/mcp",
@@ -56,17 +62,22 @@ describe("AcpMcpStdioBridge", () => {
     const structuredContent = { taskId: "task-1", status: "failed" };
     const explanation = { type: "text", text: "The command failed." };
     const image = { type: "image", data: "image-data", mimeType: "image/png" };
+
     const result = {
       structuredContent,
       content: [{ type: "text", text: JSON.stringify(structuredContent) }, explanation, image],
       isError: true,
     };
+
     using fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
       if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      // SAFETY: the bridge only ever sends JSON-RPC request bodies, so the parsed body is that message shape.
       const message = JSON.parse(String(init?.body)) as { id?: string; method: string };
+
       if (message.method === "notifications/initialized") {
         return new Response(null, { status: 202 });
       }
+
       return Response.json(
         {
           jsonrpc: "2.0",
@@ -76,6 +87,7 @@ describe("AcpMcpStdioBridge", () => {
         { headers: { "mcp-session-id": "session-42" } },
       );
     });
+
     using output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
 
     await runAcpMcpCliFastPath("acp-mcp-call", ["task_status", '{"taskId":"task-1"}']);
@@ -91,28 +103,36 @@ describe("AcpMcpStdioBridge", () => {
 
   it("reads the arguments from stdin when given -", async () => {
     const originalEnvironment = process.env;
+
     using _environment = {
       [Symbol.dispose]: () => {
         process.env = originalEnvironment;
       },
     };
+
     process.env = {
       ...originalEnvironment,
       T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:1/mcp",
       T3_ACP_MCP_AUTHORIZATION: "Bearer bridge-test",
     };
     const calls: Array<unknown> = [];
+
     using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
       if (init?.method === "DELETE") return new Response(null, { status: 204 });
+
+      // SAFETY: the bridge only ever sends JSON-RPC request bodies, so the parsed body is that message shape.
       const message = JSON.parse(String(init?.body)) as {
         id?: string;
         method: string;
         params?: unknown;
       };
+
       if (message.method === "notifications/initialized") {
         return new Response(null, { status: 202 });
       }
+
       if (message.method === "tools/call") calls.push(message.params);
+
       return Response.json({
         jsonrpc: "2.0",
         id: message.id,
@@ -120,12 +140,13 @@ describe("AcpMcpStdioBridge", () => {
           message.method === "initialize" ? { protocolVersion: "2025-06-18" } : { content: [] },
       });
     });
+
     using _output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
-    using _stdin = vi
-      .spyOn(process, "stdin", "get")
-      .mockReturnValue(
-        NodeStream.Readable.from(['{"task":"say \\"hi\\"",', '"mode":"async"}\r\n']) as never,
-      );
+
+    using _stdin = vi.spyOn(process, "stdin", "get").mockReturnValue(
+      // SAFETY: the bridge only reads stdin as an async-iterable byte stream, which Readable.from provides.
+      NodeStream.Readable.from(['{"task":"say \\"hi\\"",', '"mode":"async"}\r\n']) as never,
+    );
 
     await runAcpMcpCliFastPath("acp-mcp-call", ["delegate_task", "-"]);
 
@@ -137,8 +158,10 @@ describe("AcpMcpStdioBridge", () => {
   it.effect("forwards requests and replays the session id and protocol version", () =>
     Effect.gen(function* () {
       const { input, written, requests, bridge } = makeHarness((request) => {
+        // SAFETY: the bridge only ever sends JSON-RPC request bodies, so the parsed body is that message shape.
         const body = JSON.parse(String(requests.at(-1)?.body ?? "{}")) as { id?: number };
         void request;
+
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
@@ -151,6 +174,7 @@ describe("AcpMcpStdioBridge", () => {
           },
         );
       });
+
       const fiber = yield* Effect.forkChild(bridge);
 
       input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" })}\n`);
@@ -170,12 +194,15 @@ describe("AcpMcpStdioBridge", () => {
   it.effect("acknowledges notifications silently and synthesizes errors for failed requests", () =>
     Effect.gen(function* () {
       let call = 0;
+
       const { input, written, bridge } = makeHarness(() => {
         call += 1;
+
         return call === 1
           ? new Response(null, { status: 202 })
           : new Response("upstream broke", { status: 500 });
       });
+
       const fiber = yield* Effect.forkChild(bridge);
 
       input.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
@@ -196,6 +223,7 @@ describe("AcpMcpStdioBridge", () => {
       const { input, written, requests, bridge } = makeHarness(
         () => new Response(null, { status: 202 }),
       );
+
       const fiber = yield* Effect.forkChild(bridge);
 
       input.end("{not-json}\n");
@@ -217,7 +245,9 @@ describe("AcpMcpStdioBridge", () => {
         // Object mode keeps the two writes as separate chunks instead of one buffered read.
         new NodeStream.PassThrough({ objectMode: true }),
       );
+
       const fiber = yield* Effect.forkChild(bridge);
+
       // JSON.stringify leaves both separators unescaped, as MCP stdio clients send them.
       const message = JSON.stringify({
         jsonrpc: "2.0",
@@ -245,17 +275,22 @@ describe("AcpMcpStdioBridge", () => {
       let resolveResponseController!: (
         controller: ReadableStreamDefaultController<Uint8Array>,
       ) => void;
+
       const responseControllerReady = new Promise<ReadableStreamDefaultController<Uint8Array>>(
         (resolve) => {
           resolveResponseController = resolve;
         },
       );
+
       let firstWrite: (() => void) | undefined;
+
       const firstWritten = new Promise<void>((resolve) => {
         firstWrite = resolve;
       });
+
       const input = new NodeStream.PassThrough();
       const written: Array<string> = [];
+
       const fiber = yield* Effect.forkChild(
         runAcpMcpStdioBridge({
           endpoint: "http://127.0.0.1:1/mcp",
@@ -303,11 +338,14 @@ describe("AcpMcpStdioBridge", () => {
     Effect.gen(function* () {
       let responseController: ReadableStreamDefaultController<Uint8Array> | undefined;
       let serverRequestWritten: (() => void) | undefined;
+
       const serverRequestReachedClient = new Promise<void>((resolve) => {
         serverRequestWritten = resolve;
       });
+
       const input = new NodeStream.PassThrough();
       const written: Array<string> = [];
+
       const fiber = yield* Effect.forkChild(
         runAcpMcpStdioBridge({
           endpoint: "http://127.0.0.1:1/mcp",
@@ -316,15 +354,18 @@ describe("AcpMcpStdioBridge", () => {
           output: {
             write: (chunk) => {
               written.push(chunk);
+
               if (JSON.parse(chunk).id === "server-request-1") serverRequestWritten?.();
             },
           },
           fetchImplementation: async (_url, init) => {
+            // SAFETY: the bridge only ever sends JSON-RPC request bodies, so the parsed body is that message shape.
             const body = JSON.parse(String(init?.body ?? "{}")) as {
               readonly id?: unknown;
               readonly method?: unknown;
               readonly result?: unknown;
             };
+
             if (body.method === "tools/call") {
               return new Response(
                 new ReadableStream<Uint8Array>({
@@ -340,11 +381,13 @@ describe("AcpMcpStdioBridge", () => {
                 { headers: { "content-type": "text/event-stream" } },
               );
             }
+
             expect(body).toMatchObject({ id: "server-request-1", result: { action: "accept" } });
             responseController?.enqueue(
               new TextEncoder().encode('data: {"jsonrpc":"2.0","id":7,"result":{}}\n\n'),
             );
             responseController?.close();
+
             return new Response(null, { status: 202 });
           },
         }),
@@ -367,14 +410,17 @@ describe("AcpMcpStdioBridge", () => {
       let resolveResponseController!: (
         controller: ReadableStreamDefaultController<Uint8Array>,
       ) => void;
+
       const responseControllerReady = new Promise<ReadableStreamDefaultController<Uint8Array>>(
         (resolve) => {
           resolveResponseController = resolve;
         },
       );
+
       const methods: Array<string> = [];
       const input = new NodeStream.PassThrough();
       const written: Array<string> = [];
+
       const fiber = yield* Effect.forkChild(
         runAcpMcpStdioBridge({
           endpoint: "http://127.0.0.1:1/mcp",
@@ -382,10 +428,13 @@ describe("AcpMcpStdioBridge", () => {
           input,
           output: { write: (chunk) => written.push(chunk) },
           fetchImplementation: async (_url, init) => {
+            // SAFETY: the bridge only ever sends JSON-RPC request bodies, so the parsed body is that message shape.
             const body = JSON.parse(String(init?.body ?? "{}")) as {
               readonly method?: string;
             };
+
             methods.push(body.method ?? "");
+
             if (body.method === "tools/call") {
               return new Response(
                 new ReadableStream<Uint8Array>({
@@ -394,11 +443,13 @@ describe("AcpMcpStdioBridge", () => {
                 { headers: { "content-type": "text/event-stream" } },
               );
             }
+
             const controller = await responseControllerReady;
             controller.enqueue(
               new TextEncoder().encode('data: {"jsonrpc":"2.0","id":7,"result":{}}\n\n'),
             );
             controller.close();
+
             return new Response(null, { status: 202 });
           },
         }),
@@ -420,6 +471,7 @@ describe("AcpMcpStdioBridge", () => {
   it.effect("aborts the pending fetch when a tool call is interrupted", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<AbortSignal | undefined>();
+
       const fiber = yield* mcpToolSession({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
@@ -440,23 +492,28 @@ describe("AcpMcpStdioBridge", () => {
   it.effect("answers a server ping that arrives before the tool result on its SSE stream", () =>
     Effect.gen(function* () {
       const sent: Array<{ id?: unknown; method?: string; result?: unknown }> = [];
+
       const result = yield* mcpToolSession({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
         clientName: "t3-code-acp-cli",
         fetchImplementation: async (_url, init) => {
           if (init?.method === "DELETE") return new Response(null, { status: 204 });
+          // SAFETY: the bridge only ever sends JSON-RPC request bodies, so the parsed body is that message shape.
           const message = JSON.parse(String(init?.body)) as (typeof sent)[number];
           sent.push(message);
+
           if (message.method === "initialize") {
             return Response.json(
               { jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-06-18" } },
               { headers: { "mcp-session-id": "session-42" } },
             );
           }
+
           if (message.method !== "tools/call") return new Response(null, { status: 202 });
           const ping = { jsonrpc: "2.0", id: "server-ping", method: "ping" };
           const reply = { jsonrpc: "2.0", id: message.id, result: { content: [] } };
+
           return new Response(
             `data: ${JSON.stringify(ping)}\n\ndata: ${JSON.stringify(reply)}\n\n`,
             { headers: { "content-type": "text/event-stream" } },
@@ -475,17 +532,22 @@ describe("AcpMcpStdioBridge", () => {
   it.effect("keeps the server's JSON-RPC error on a failed tool call", () =>
     Effect.gen(function* () {
       const rpcError = { code: -32602, message: "Tool 't3_feedback' not found" };
+
       const error = yield* mcpToolSession({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
         clientName: "t3-thread-cli",
         fetchImplementation: async (_url, init) => {
           if (init?.method === "DELETE") return new Response(null, { status: 204 });
+          // SAFETY: the bridge only ever sends JSON-RPC request bodies, so the parsed body is that message shape.
           const message = JSON.parse(String(init?.body)) as { id?: unknown; method?: string };
+
           if (message.method === "initialize") {
             return Response.json({ jsonrpc: "2.0", id: message.id, result: {} });
           }
+
           if (message.method !== "tools/call") return new Response(null, { status: 202 });
+
           return Response.json({ jsonrpc: "2.0", id: message.id, error: rpcError });
         },
       }).pipe(
@@ -503,6 +565,7 @@ describe("AcpMcpStdioBridge", () => {
     Effect.gen(function* () {
       const started = yield* Deferred.make<AbortSignal | undefined>();
       const input = new NodeStream.PassThrough();
+
       const fiber = yield* runAcpMcpStdioBridge({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
@@ -523,6 +586,7 @@ describe("AcpMcpStdioBridge", () => {
       const seenHeaders: Array<string | null> = [];
       const input = new NodeStream.PassThrough();
       const written: Array<string> = [];
+
       const bridge = runAcpMcpStdioBridge({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
@@ -537,9 +601,11 @@ describe("AcpMcpStdioBridge", () => {
           seenHeaders.push(
             new Request("http://127.0.0.1:1/mcp", init).headers.get("t3-tool-exposure"),
           );
+
           return Response.json({ jsonrpc: "2.0", id: 1, result: { tools: [] } });
         },
       });
+
       input.end(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`);
       yield* bridge;
       expect(seenHeaders).toEqual(["deferred-proxy"]);

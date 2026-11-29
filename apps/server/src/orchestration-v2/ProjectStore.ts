@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
+import type * as Types from "effect/Types";
 
 export class ProjectStoreV2Error extends Schema.TaggedError<ProjectStoreV2Error>()(
   "ProjectStoreV2Error",
@@ -48,6 +49,7 @@ export const ProjectRow = Schema.Struct({
   updatedAt: IsoDateTime,
   deletedAt: Schema.NullOr(IsoDateTime),
 });
+
 export type ProjectRow = typeof ProjectRow.Type;
 
 const ProjectDbRow = Schema.Struct({
@@ -229,10 +231,11 @@ export const make = Effect.gen(function* () {
     );
 
   const list: ProjectStoreV2["Service"]["list"] = (options) =>
-    selectRows({
-      ...(options?.projectIds === undefined ? {} : { projectIds: options.projectIds }),
-      includeDeleted: options?.includeDeleted === true,
-    }).pipe(NodeSqliteClient.readOnly, mapError("list"));
+    selectRows(
+      options?.projectIds === undefined
+        ? { includeDeleted: options?.includeDeleted === true }
+        : { projectIds: options.projectIds, includeDeleted: options?.includeDeleted === true },
+    ).pipe(NodeSqliteClient.readOnly, mapError("list"));
 
   const findActiveByWorkspaceRoot: ProjectStoreV2["Service"]["findActiveByWorkspaceRoot"] = (
     workspaceRoot,
@@ -247,6 +250,7 @@ export const make = Effect.gen(function* () {
     function* (event) {
       if (event.type === "project.created") {
         const payload = event.payload;
+
         return yield* upsertRow({
           projectId: payload.projectId,
           title: payload.title,
@@ -266,9 +270,12 @@ export const make = Effect.gen(function* () {
           deletedAt: null,
         }).pipe(mapError("apply"));
       }
+
       const existing = yield* get(event.payload.projectId, { includeDeleted: true });
+
       if (Option.isNone(existing)) return;
       const row = existing.value;
+
       if (event.type === "project.deleted") {
         return yield* upsertRow({
           ...row,
@@ -276,26 +283,40 @@ export const make = Effect.gen(function* () {
           updatedAt: event.payload.deletedAt,
         }).pipe(mapError("apply"));
       }
+
       const payload = event.payload;
-      yield* upsertRow({
-        ...row,
-        ...(payload.title === undefined ? {} : { title: payload.title, hasCustomTitle: true }),
-        ...(payload.workspaceRoot === undefined ? {} : { workspaceRoot: payload.workspaceRoot }),
-        ...(payload.defaultModelSelection === undefined
-          ? {}
-          : { defaultModelSelection: payload.defaultModelSelection }),
-        ...(payload.defaultThreadEnvMode === undefined
-          ? {}
-          : { defaultThreadEnvMode: payload.defaultThreadEnvMode }),
-        ...(payload.autoPull === undefined ? {} : { autoPull: payload.autoPull }),
-        ...(payload.faviconPath === undefined ? {} : { faviconPath: payload.faviconPath }),
-        ...(payload.projectIcon === undefined ? {} : { projectIcon: payload.projectIcon }),
-        ...(payload.scripts === undefined ? {} : { scripts: payload.scripts }),
-        ...(payload.trackedFolders === undefined ? {} : { trackedFolders: payload.trackedFolders }),
-        ...(payload.pinnedAt === undefined ? {} : { pinnedAt: payload.pinnedAt }),
-        ...(payload.archivedAt === undefined ? {} : { archivedAt: payload.archivedAt }),
-        updatedAt: payload.updatedAt,
-      }).pipe(mapError("apply"));
+      const updated: Types.Mutable<ProjectRow> = { ...row, updatedAt: payload.updatedAt };
+
+      if (payload.title !== undefined) {
+        updated.title = payload.title;
+        updated.hasCustomTitle = true;
+      }
+
+      if (payload.workspaceRoot !== undefined) updated.workspaceRoot = payload.workspaceRoot;
+
+      if (payload.defaultModelSelection !== undefined) {
+        updated.defaultModelSelection = payload.defaultModelSelection;
+      }
+
+      if (payload.defaultThreadEnvMode !== undefined) {
+        updated.defaultThreadEnvMode = payload.defaultThreadEnvMode;
+      }
+
+      if (payload.autoPull !== undefined) updated.autoPull = payload.autoPull;
+
+      if (payload.faviconPath !== undefined) updated.faviconPath = payload.faviconPath;
+
+      if (payload.projectIcon !== undefined) updated.projectIcon = payload.projectIcon;
+
+      if (payload.scripts !== undefined) updated.scripts = payload.scripts;
+
+      if (payload.trackedFolders !== undefined) updated.trackedFolders = payload.trackedFolders;
+
+      if (payload.pinnedAt !== undefined) updated.pinnedAt = payload.pinnedAt;
+
+      if (payload.archivedAt !== undefined) updated.archivedAt = payload.archivedAt;
+
+      yield* upsertRow(updated).pipe(mapError("apply"));
     },
   );
 

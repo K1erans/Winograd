@@ -28,6 +28,7 @@ const TONE_CLASS_NAMES = {
 export function Button(props: ButtonProps) {
   const [containerClassName, labelClassName] = TONE_CLASS_NAMES[props.tone ?? "secondary"];
   const disabled = Boolean(props.disabled || props.loading);
+
   return (
     <Pressable
       accessibilityRole="button"

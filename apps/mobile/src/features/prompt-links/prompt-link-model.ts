@@ -2,29 +2,47 @@ import type { PromptLinkRepository } from "@t3tools/shared/promptLinks";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { Predicate } from "effect";
 
 const PROMPT_LINK_PARAM_KEYS = ["prompt", "repo", "pr", "provider", "model"] as const;
 
-type RouteParams = Readonly<Record<string, unknown>> | undefined;
+/** React Navigation params must stay serializable, so a JSON-like value covers every one. */
+export type RouteParamValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | ReadonlyArray<RouteParamValue>
+  | { readonly [key: string]: RouteParamValue };
+
+export interface RouteParamRecord {
+  readonly [key: string]: RouteParamValue;
+}
+
+type RouteParams = RouteParamRecord | undefined;
 
 export function promptLinkSearchFromParams(
   params: RouteParams,
   keys: ReadonlyArray<string> = PROMPT_LINK_PARAM_KEYS,
 ): string | null {
   const search = new URLSearchParams();
+
   for (const key of keys) {
     const raw = params?.[key];
     const value = Array.isArray(raw) ? raw[0] : raw;
-    if (typeof value === "string") search.set(key, value);
+
+    if (Predicate.isString(value)) search.set(key, value);
   }
+
   return search.size > 0 ? search.toString() : null;
 }
 
-export function withoutPromptLinkParams(params: object | undefined): Record<string, unknown> {
+const PROMPT_LINK_PARAM_KEY_SET: ReadonlySet<string> = new Set(PROMPT_LINK_PARAM_KEYS);
+
+export function withoutPromptLinkParams(params: RouteParams): RouteParamRecord {
   return Object.fromEntries(
-    Object.entries(params ?? {}).filter(
-      ([key]) => !(PROMPT_LINK_PARAM_KEYS as ReadonlyArray<string>).includes(key),
-    ),
+    Object.entries(params ?? {}).filter(([key]) => !PROMPT_LINK_PARAM_KEY_SET.has(key)),
   );
 }
 
@@ -62,6 +80,7 @@ export function promptLinkNotice(
 
 export function linkedThreadDraftAction(currentText: string, prompt: string) {
   if (currentText.trim().length === 0) return "fill" as const;
+
   return currentText === prompt ? ("keep" as const) : ("ask" as const);
 }
 
@@ -80,11 +99,13 @@ export function latestThreadEnvironmentIds<Id extends string>(
   threads: ReadonlyArray<{ readonly environmentId: Id; readonly updatedAt: string }>,
 ): ReadonlyArray<Id> {
   const latest = new Map<Id, string>();
+
   for (const thread of threads) {
     if (thread.updatedAt > (latest.get(thread.environmentId) ?? "")) {
       latest.set(thread.environmentId, thread.updatedAt);
     }
   }
+
   return Array.from(latest.keys()).sort((left, right) =>
     (latest.get(right) ?? "").localeCompare(latest.get(left) ?? ""),
   );
@@ -98,11 +119,18 @@ export const promptLinkRepositoryName = (repository: PromptLinkRepository) =>
  * state after the parse must hold the link's screen. A link that never lands there, or whose
  * screen is left before its target is ready, is dropped so it cannot apply on a later visit.
  */
+export interface PromptLinkStep<Link> {
+  readonly pending: Link | null;
+  readonly resolve: Link | null;
+}
+
 export function stepPendingPromptLink<Link>(
   link: Link,
   input: { readonly screenOnStack: boolean; readonly ready: boolean },
-): { readonly pending: Link | null; readonly resolve: Link | null } {
+): PromptLinkStep<Link> {
   if (!input.screenOnStack) return { pending: null, resolve: null };
+
   if (input.ready) return { pending: null, resolve: link };
+
   return { pending: link, resolve: null };
 }

@@ -54,6 +54,7 @@ const client: McpInvocationScope = {
 
 const fixture = Effect.gen(function* () {
   const schedules = yield* Schedules.ScheduledTaskService;
+
   const { task } = yield* schedules.upsert({
     title: "Scheduled review",
     prompt: "Review",
@@ -65,6 +66,7 @@ const fixture = Effect.gen(function* () {
     runtimeMode: "full-access",
     interactionMode: "default",
   });
+
   return { schedules, id: task.id };
 });
 
@@ -73,10 +75,12 @@ const layer = Schedules.layer.pipe(Layer.provideMerge(dependencies));
 it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>
   Effect.gen(function* () {
     const { schedules, id } = yield* fixture;
+
     const editing = {
       ...schedules,
       list: () => schedules.list().pipe(Effect.tap(() => schedules.delete({ id }))),
     };
+
     const result = yield* Mcp.OrchestratorMcpService.pipe(
       Effect.flatMap((mcp) =>
         mcp.updateScheduledTask(client, { scheduledTaskId: id, enabled: false }),
@@ -85,6 +89,7 @@ it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>
       Effect.provideService(Schedules.ScheduledTaskService, editing),
       Effect.result,
     );
+
     expect((yield* schedules.list()).tasks).toEqual([]);
     expect(result._tag).toBe("Failure");
   }).pipe(Effect.provide(layer)),

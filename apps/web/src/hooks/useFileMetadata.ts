@@ -29,6 +29,7 @@ export function getFileMetadataQueryAtom(
 ) {
   const uri = /^file:\/\//iu.test(path) ? parseFileUrlHref(path) : null;
   const hostPath = splitFilePathPosition(path).path;
+
   const targetPath = normalizeProjectPathForComparison(
     uri
       ? safeDecodeURIComponent(uri.path)
@@ -36,17 +37,19 @@ export function getFileMetadataQueryAtom(
         ? hostPath
         : resolvePathLinkTarget(hostPath, cwd),
   );
+
   const absolute = isAbsolutePath(targetPath) || targetPath.startsWith("~/");
+
   return (
     // Servers stat what they are asked about, and a network path leaks the
     // Windows user's NTLM credentials to its host before any chip is clicked.
     absolute && !isNetworkPath(targetPath) && targetPath.length <= 512
       ? projectEnvironment.fileMetadata({
           environmentId,
-          input: {
-            path: targetPath,
-            ...(threadRef?.environmentId === environmentId ? { threadId: threadRef.threadId } : {}),
-          },
+          input:
+            threadRef?.environmentId === environmentId
+              ? { path: targetPath, threadId: threadRef.threadId }
+              : { path: targetPath },
         })
       : null
   );
@@ -59,6 +62,7 @@ export function useFileMetadata(
 ) {
   const canRead = useEnvironmentScope(environmentId ?? null, AuthFilesystemReadScope);
   const threadRef = useContext(FileMetadataThreadContext);
+
   return useEnvironmentQuery(
     environmentId && canRead ? getFileMetadataQueryAtom(environmentId, path, cwd, threadRef) : null,
   ).data;

@@ -44,6 +44,7 @@ it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemor
           FROM projection_projects
           WHERE project_id = ${projectId}
         `;
+
         assert.strictEqual(rows[0]?.defaultModelSelection, JSON.stringify(modelSelection));
         const project = Option.getOrNull(yield* projects.get(projectId));
         assert.deepStrictEqual(project?.defaultModelSelection, modelSelection);
@@ -103,6 +104,7 @@ it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemor
       Effect.gen(function* () {
         const projects = yield* ProjectStore.ProjectStoreV2;
         const projectId = ProjectId.make("project-renamed");
+
         const event = {
           aggregateKind: "project",
           aggregateId: projectId,
@@ -112,10 +114,12 @@ it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemor
           correlationId: null,
           metadata: {},
         } as const;
+
         const hasCustomTitle = () =>
           projects
             .getShell(projectId)
             .pipe(Effect.map((shell) => Option.getOrNull(shell)?.hasCustomTitle));
+
         yield* projects.apply({
           ...event,
           sequence: 1,

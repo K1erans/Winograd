@@ -41,21 +41,25 @@ import type { SettingsTarget } from "./settings-environment-filter";
 /** The environment a detail page edits, once it is connected, and whether this session may. */
 function useDetailEnvironment(environmentId: EnvironmentId) {
   const { environments } = useEnvironments();
+
   const environment = environments.find(
     (entry): entry is SettingsTarget =>
       entry.environmentId === environmentId &&
       entry.connection.phase === "connected" &&
       entry.serverConfig !== null,
   );
+
   const writable = useEnvironmentsWithScope(
     environment ? [environment] : [],
     AuthSettingsWriteScope,
   );
+
   return { environment, canWrite: writable.has(environmentId) };
 }
 
 function DetailPage(props: { readonly title: string; readonly children: ReactNode }) {
   const insets = useSafeAreaInsets();
+
   return (
     <SettingsScreen title={props.title}>
       <ScrollView
@@ -89,14 +93,17 @@ export function SettingsSourceControlProviderRouteScreen({
   const { environmentId, kind } = route.params;
   const { environment, canWrite } = useDetailEnvironment(environmentId);
   const definition = sourceControlClients.find(kind);
+
   const discovery = useEnvironmentQuery(
     sourceControlEnvironment.discovery({ environmentId, input: {} }),
   );
+
   const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const item = discovery.data?.sourceControlProviders.find((entry) => entry.kind === kind);
   const credentials = definition?.credentials;
   const appSignIn = item?.appSignIn === true ? credentials?.appSignIn : undefined;
   const disabled = !canWrite || !canUpdate;
+
   return (
     <DetailPage
       title={
@@ -174,21 +181,27 @@ export function SettingsIssueTrackerRouteScreen({
   const messages = useMessages();
   const { environmentId } = route.params;
   const { environment, canWrite } = useDetailEnvironment(environmentId);
+
   const query = useEnvironmentQuery(
     issueTrackerEnvironment.connections({ environmentId, input: {} }),
   );
+
   const canEdit = useAtomValue(issueTrackerEnvironment.connect.permissionAtom(environmentId));
+
   const tracker = [...(query.data?.trackers ?? []), ...(query.data?.accounts ?? [])].find(
     (entry) => entry.tracker === route.params.tracker && entry.accountId === route.params.accountId,
   );
+
   const disabled = !canWrite || !canEdit;
   const usable = tracker?.connected === true && tracker.account !== null;
+
   const canAddAccount =
     tracker !== undefined &&
     route.params.accountId === undefined &&
     (tracker.connected ||
       (query.data?.accounts ?? []).some((account) => account.tracker === tracker.tracker)) &&
     environment?.serverConfig.environment.capabilities.issueTrackerAccounts === true;
+
   return (
     <DetailPage title={tracker?.displayName ?? gt("Issue tracker")}>
       {!environment || !tracker ? (

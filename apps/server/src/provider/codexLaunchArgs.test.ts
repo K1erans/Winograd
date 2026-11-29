@@ -67,6 +67,7 @@ describe("codexExecLaunchArgs", () => {
   it("keeps user hooks, apps, and plugins off during text generation", () => {
     const launchArgs =
       "--enable hooks --enable=hooks --enable codex_hooks --enable=codex_hooks --enable apps --enable=apps --enable connectors --enable=connectors --enable plugins --enable=plugins --enable foo --disable hooks";
+
     NodeAssert.deepStrictEqual(codexExecLaunchArgs(launchArgs), [
       "--enable",
       "foo",

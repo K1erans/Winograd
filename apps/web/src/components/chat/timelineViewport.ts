@@ -25,10 +25,13 @@ export function nextListOpening(
   identity: string,
 ): TimelineListOpening {
   if (!listMounted) return current.mounted ? { mounted: false } : current;
+
   if (!current.mounted) return { mounted: true, identity };
+
   if (current.identity !== null && current.identity !== identity) {
     return { mounted: true, identity: null };
   }
+
   return current;
 }
 
@@ -64,6 +67,7 @@ export interface TimelineViewport {
 
 const UP_KEYS = new Set(["PageUp", "Home", "ArrowUp"]);
 const DOWN_KEYS = new Set(["PageDown", "End", "ArrowDown", " "]);
+
 // Wide enough for an overlay scrollbar, which takes no layout space (macOS Firefox).
 const SCROLLBAR_HIT_PX = 16;
 
@@ -80,15 +84,19 @@ export function attachTimelineViewport(
   const listeners = new Set<(navigation: TimelineNavigation) => void>();
   const followReleasedListeners = new Set<() => void>();
   let programmaticHolds = 0;
+
   const emit = (navigation: TimelineNavigation) => {
     for (const listener of listeners) listener(navigation);
   };
+
   const handleWheel = (event: WheelEvent) => {
     if (event.ctrlKey || !isTimelineScrollTarget(event.target, scrollNode, event.deltaY, event))
       return;
     emit({ source: "wheel", direction: event.deltaY < 0 ? "up" : "down" });
   };
+
   const handleTouchMove = () => emit({ source: "touch" });
+
   // Scrollbar drags produce no wheel/touch events. The scroll node's own padding
   // also targets it, so only a press at its trailing edge counts.
   const handlePointerDown = (event: PointerEvent) =>
@@ -99,11 +107,13 @@ export function attachTimelineViewport(
         scrollNode.getBoundingClientRect().right - event.clientX <=
           Math.max(SCROLLBAR_HIT_PX, scrollNode.offsetWidth - scrollNode.clientWidth),
     });
+
   // Clicking message text can leave DOM focus on body, and keyboard scrolling
   // bypasses wheel and pointer events, so scroll keys are heard app-wide.
   // Body keys belong to the main timeline; a side chat's hears only its own.
   const handleKeyDown = (event: KeyboardEvent, consumed: boolean) => {
     const direction = UP_KEYS.has(event.key) ? "up" : DOWN_KEYS.has(event.key) ? "down" : null;
+
     if (
       direction === null ||
       consumed ||
@@ -123,20 +133,24 @@ export function attachTimelineViewport(
     ) {
       return;
     }
+
     emit({ source: "key", key: event.key, direction });
   };
+
   // Input inside an embedded frame reaches none of the listeners above, but
   // its scroll still chains out to the timeline.
   const scrolledUp = createUpwardScrollDetector({
     top: scrollNode.scrollTop,
     height: scrollNode.scrollHeight,
   });
+
   // Only a frame's input reaches the timeline unseen. Any other unexplained upward move is not
   // the reader's: the browser clamps scrollTop when content briefly shrinks.
   const frameHasInput = () =>
     scrollNode.querySelector("iframe:hover") !== null ||
     (document.activeElement instanceof HTMLIFrameElement &&
       scrollNode.contains(document.activeElement));
+
   const handleScroll = () => {
     if (
       scrolledUp({
@@ -155,21 +169,28 @@ export function attachTimelineViewport(
       emit({ source: "scroll" });
     }
   };
+
   const frameHeights = new WeakMap<HTMLIFrameElement, number>();
+
   const handleFrameResize = (event: MessageEvent) => {
     const height = readHtmlRenderContentHeight(event.data);
+
     if (height === undefined) return;
+
     const frame = [...scrollNode.querySelectorAll("iframe")].find(
       (frame) => frame.contentWindow === event.source,
     );
+
     if (!frame) return;
     const previous = frameHeights.get(frame);
     frameHeights.set(frame, height);
+
     if (previous !== undefined && previous !== height && document.activeElement === frame) {
       emit({ source: "command", releasesFollow: true });
       onFrameResize?.(frame);
     }
   };
+
   // Run before frame listeners resize rows, so an accordion cannot drag the reader to the end.
   window.addEventListener("message", handleFrameResize, true);
   scrollNode.addEventListener("scroll", handleScroll, { passive: true });
@@ -177,16 +198,19 @@ export function attachTimelineViewport(
   scrollNode.addEventListener("touchmove", handleTouchMove, { passive: true });
   scrollNode.addEventListener("pointerdown", handlePointerDown, { passive: true });
   const unregisterKeyDown = registerCommands({}, { observe: handleKeyDown });
+
   return {
     scrollNode,
     subscribe: (listener) => {
       listeners.add(listener);
+
       return () => listeners.delete(listener);
     },
     navigate: ({ releasesFollow }) => emit({ source: "command", releasesFollow }),
     holdProgrammaticScroll: () => {
       programmaticHolds += 1;
       let released = false;
+
       return () => {
         if (released) return;
         released = true;
@@ -198,6 +222,7 @@ export function attachTimelineViewport(
     },
     onFollowReleased: (listener) => {
       followReleasedListeners.add(listener);
+
       return () => followReleasedListeners.delete(listener);
     },
     dispose: () => {

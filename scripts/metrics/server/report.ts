@@ -2,6 +2,7 @@
 import * as Schema from "effect/Schema";
 
 import { bootstrapMedianDifference, loadWarnings, MachineState, round } from "../core/report.ts";
+import { Predicate, Match } from "effect";
 
 const Window = Schema.Struct({
   cpuPct: Schema.Number,
@@ -23,10 +24,14 @@ const Window = Schema.Struct({
   gcCount: Schema.optional(Schema.Number),
   gcPauseMs: Schema.optional(Schema.Number),
 });
+
 export type Window = typeof Window.Type;
+
 const Spread = Schema.Struct({ median: Schema.Number, p90: Schema.Number });
 const FirstWord = Schema.Struct({ toRequestMs: Spread, toDoneMs: Spread });
+
 export type FirstWord = typeof FirstWord.Type;
+
 const Scaling = Schema.Struct({
   heapMBPerThread: Schema.Number,
   rssMBPerThread: Schema.Number,
@@ -35,6 +40,7 @@ const Scaling = Schema.Struct({
   /** Each measured point as [threads, cpuPct, wakeupsPerSec, rssMB, heapAfterGcMB]; not compared. */
   points: Schema.Array(Schema.Array(Schema.NullOr(Schema.Number))),
 });
+
 const Soak = Schema.Struct({
   minutes: Schema.Number,
   heapMBPerHour: Schema.Number,
@@ -54,6 +60,7 @@ const WorkingPoint = Schema.Struct({
   /** Send to the client seeing the run end. */
   turnMs: Spread,
 });
+
 export type WorkingPoint = typeof WorkingPoint.Type;
 
 const Reconnect = Schema.Struct({
@@ -141,15 +148,20 @@ export const Measured = Schema.Struct({
     }),
   ),
 });
+
 export type Measured = typeof Measured.Type;
 
 const Hotspot = Schema.Struct({ frame: Schema.String, value: Schema.Number });
+
 export type Hotspot = typeof Hotspot.Type;
+
 const ProfileSummary = Schema.Struct({
   cpuMs: Schema.Array(Hotspot),
   allocatedMB: Schema.Array(Hotspot),
 });
+
 export type ProfileSummary = typeof ProfileSummary.Type;
+
 export const HeapGrowth = Schema.Struct({
   constructor: Schema.String,
   count: Schema.Number,
@@ -162,6 +174,7 @@ export const RetainerGrowth = Schema.Struct({
   MB: Schema.Number,
   retainedMB: Schema.Number,
 });
+
 export type RetainerGrowth = typeof RetainerGrowth.Type;
 
 export const ServerMetrics = Schema.Struct({
@@ -175,13 +188,16 @@ export const ServerMetrics = Schema.Struct({
   soakHeapGrowth: Schema.optional(Schema.Array(HeapGrowth)),
   soakRetainerGrowth: Schema.optional(Schema.Array(RetainerGrowth)),
 });
+
 export type ServerMetrics = typeof ServerMetrics.Type;
 
 /** `ps -o time=` CPU time, `[[dd-]hh:]mm:ss[.ss]`, in seconds; NaN for anything else. */
 export function parsePsCpuTime(text: string) {
   const match = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+(?:\.\d+)?)$/.exec(text.trim());
+
   if (match === null) return Number.NaN;
   const [, days = "0", hours = "0", minutes = "0", seconds = "0"] = match;
+
   return ((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 + Number(seconds);
 }
 
@@ -199,10 +215,13 @@ export function parseRunSelection(input: {
   | { readonly error: string } {
   const only = input.only.split(",").filter(Boolean);
   const unknown = only.filter((name) => !input.scenarios.includes(name));
+
   if (unknown.length > 0) return { error: `unknown scenario: ${unknown.join(", ")}` };
+
   const threads = input.threads
     .split(",")
     .map((count) => (count.trim() === "" ? Number.NaN : Number(count)));
+
   if (
     threads.some(
       (count, index) => !Number.isInteger(count) || count < 0 || count < (threads[index - 1] ?? 0),
@@ -210,42 +229,51 @@ export function parseRunSelection(input: {
   ) {
     return { error: "--threads takes ascending counts such as 0,5,10,20" };
   }
+
   if (!Number.isInteger(input.soak) || input.soak < 0)
     return { error: "--soak takes minutes, 0 for none" };
+
   return { only: input.soak > 0 && only.length === 0 ? ["none"] : only, threads };
 }
 
 export function spread(values: ReadonlyArray<number>) {
   const sorted = values.toSorted((a, b) => a - b);
   const at = (q: number) => sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)];
+
   return { median: Math.round(at(0.5) ?? 0), p90: Math.round(at(0.9) ?? 0) };
 }
 
 /** Least-squares slope of y over x. */
 export function slope(points: ReadonlyArray<readonly [number, number]>) {
   const n = points.length;
+
   if (n < 2) return 0;
   const mx = points.reduce((sum, [x]) => sum + x, 0) / n;
   const my = points.reduce((sum, [, y]) => sum + y, 0) / n;
   let numerator = 0;
   let denominator = 0;
+
   for (const [x, y] of points) {
     numerator += (x - mx) * (y - my);
     denominator += (x - mx) ** 2;
   }
+
   return denominator === 0 ? 0 : numerator / denominator;
 }
 
 /** Numeric leaves by dotted path, such as `quiet.cpuPct` or `firstWord.worktree.toRequestMs.p90`. */
 export function flatten(measured: Measured): Map<string, number> {
   const values = new Map<string, number>();
+
   const visit = (value: unknown, path: string) => {
-    if (typeof value === "number") values.set(path, value);
-    else if (value && typeof value === "object") {
+    if (Predicate.isNumber(value)) values.set(path, value);
+    else if (Predicate.isObjectOrArray(value)) {
       for (const [key, child] of Object.entries(value)) visit(child, path ? `${path}.${key}` : key);
     }
   };
+
   visit(measured, "");
+
   return values;
 }
 
@@ -326,17 +354,20 @@ export const NOISE_RULES: ReadonlyArray<NoiseRule> = [
 // Estimated from one quick A/A run (3 rounds) on a 4-vCPU Azure Windows Server 2025 VM on
 // 2026-11-23, rounded up. Consulted before NOISE_RULES on that OS. macOS has no A/A run yet and
 // takes the defaults.
-const NOISE_RULE_OVERRIDES: Partial<Record<string, ReadonlyArray<NoiseRule>>> = {
-  win32: [
-    informational(/^working\.active\.20\.toRequestMs\.p90$/),
-    { pattern: /^working\.rssMBPerThread$/, floor: 0.6, gate: true },
-    { pattern: /^scaling\.rssMBPerThread$/, floor: 0.5, gate: true },
-    { pattern: /^working\.active\.\d+\.rssMB$/, floor: 10, gate: true },
-    { pattern: /^working\.active\.\d+\.loopDelayP99Ms$/, floor: 6, gate: true },
-    { pattern: /^pipeline\.loopDelayP99Ms$/, floor: 8, gate: true },
-    { pattern: /^streaming\.heapAfterGcMB$/, floor: 1.5, gate: true },
+const NOISE_RULE_OVERRIDES = new Map<string, ReadonlyArray<NoiseRule>>([
+  [
+    "win32",
+    [
+      informational(/^working\.active\.20\.toRequestMs\.p90$/),
+      { pattern: /^working\.rssMBPerThread$/, floor: 0.6, gate: true },
+      { pattern: /^scaling\.rssMBPerThread$/, floor: 0.5, gate: true },
+      { pattern: /^working\.active\.\d+\.rssMB$/, floor: 10, gate: true },
+      { pattern: /^working\.active\.\d+\.loopDelayP99Ms$/, floor: 6, gate: true },
+      { pattern: /^pipeline\.loopDelayP99Ms$/, floor: 8, gate: true },
+      { pattern: /^streaming\.heapAfterGcMB$/, floor: 1.5, gate: true },
+    ],
   ],
-};
+]);
 
 /**
  * The rules for the platform (`meta.platform`, e.g. `win32-x64`) every file recorded. Files from
@@ -344,13 +375,16 @@ const NOISE_RULE_OVERRIDES: Partial<Record<string, ReadonlyArray<NoiseRule>>> = 
  */
 export function noiseRulesFor(files: ReadonlyArray<ServerMetrics>) {
   const platforms = [...new Set(files.map(({ meta }) => String(meta.platform ?? "")))];
+
   if (platforms.length !== 1) {
     return {
       rules: NOISE_RULES,
       warning: `the files come from ${platforms.join(" and ")}, so the default noise floors apply`,
     };
   }
-  const overrides = NOISE_RULE_OVERRIDES[platforms[0]!.split("-")[0]!] ?? [];
+
+  const overrides = NOISE_RULE_OVERRIDES.get(platforms[0]!.split("-")[0]!) ?? [];
+
   return { rules: [...overrides, ...NOISE_RULES], warning: undefined };
 }
 
@@ -361,6 +395,7 @@ export function noiseRule(metric: string, rules: ReadonlyArray<NoiseRule> = NOIS
 /** Why two files cannot be compared at all: a quick run measures shorter windows than a full one. */
 export function profileMismatch(before: ServerMetrics, after: ServerMetrics) {
   const profile = (metrics: ServerMetrics) => metrics.meta.profile ?? "full";
+
   return profile(before) === profile(after)
     ? undefined
     : `before is a ${profile(before)} run and after a ${profile(after)} one; compare quick runs only with quick runs`;
@@ -387,6 +422,7 @@ const isMetric = (metric: string) =>
 const median = (values: ReadonlyArray<number>) => {
   const sorted = values.toSorted((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
+
   return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
 };
 
@@ -406,15 +442,18 @@ function sameWakeupMethod(
       : metric.endsWith("wakeupsPerSec")
         ? metric.slice(0, -"wakeupsPerSec".length)
         : "";
+
   return !window || a.has(`${window}loopSamples`) === b.has(`${window}loopSamples`);
 }
 
 /** Why a directory is not an A/A pair: its files must record one and the same commit. */
 export function noisePairProblem(dir: string, a: ServerMetrics, b: ServerMetrics) {
   const commits = [a.meta.commit, b.meta.commit];
-  if (commits.some((commit) => typeof commit !== "string" || commit === "")) {
+
+  if (commits.some((commit) => !Predicate.isString(commit) || commit === "")) {
     return `${dir}: a.json or b.json records no commit, so it cannot be shown to be an A/A run`;
   }
+
   return commits[0] === commits[1]
     ? undefined
     : `${dir}: a.json is ${commits[0]} and b.json ${commits[1]}; noise floors need one commit against itself`;
@@ -423,11 +462,13 @@ export function noisePairProblem(dir: string, a: ServerMetrics, b: ServerMetrics
 /** Every metric's values across a file's runs. */
 const collect = (metrics: ServerMetrics) => {
   const values = new Map<string, number[]>();
+
   for (const run of metrics.runs) {
     for (const [metric, value] of flatten(run)) {
       values.set(metric, [...(values.get(metric) ?? []), value]);
     }
   }
+
   return values;
 };
 
@@ -435,6 +476,7 @@ const collect = (metrics: ServerMetrics) => {
 const ceilSignificant = (value: number) => {
   if (value <= 0) return 0;
   const step = 10 ** (Math.floor(Math.log10(value)) - 1);
+
   return round(Math.ceil(value / step) * step, 6);
 };
 
@@ -464,11 +506,14 @@ export function noiseReport(
   rules: ReadonlyArray<NoiseRule> = noiseRulesFor(pairs.flat()).rules,
 ) {
   const found = new Map<string, { medians: number[]; halfWidth: number; aaDifference: number }>();
+
   for (const [before, after] of pairs) {
     const a = collect(before);
     const b = collect(after);
+
     for (const [metric, x] of a) {
       const y = b.get(metric);
+
       if (!y || !isMetric(metric) || !sameWakeupMethod(metric, a, b)) continue;
       const [low, high] = bootstrapMedianDifference(x, y);
       const entry = found.get(metric) ?? { medians: [], halfWidth: 0, aaDifference: 0 };
@@ -478,9 +523,11 @@ export function noiseReport(
       found.set(metric, entry);
     }
   }
+
   const rows: NoiseRow[] = [...found].map(([metric, entry]) => {
     const middle = median(entry.medians);
     const rule = noiseRule(metric, rules);
+
     return {
       metric,
       median: round(middle, 2),
@@ -492,6 +539,7 @@ export function noiseReport(
       suggestedGate: entry.halfWidth <= Math.abs(middle) * NOISY_SHARE,
     };
   });
+
   const lines = [
     "| metric | median | ± A/A interval | A/A diff | floor | estimated floor | gated | suggest gating |",
     "| :-- | --: | --: | --: | --: | --: | :-: | :-: |",
@@ -500,6 +548,7 @@ export function noiseReport(
         `| ${row.metric} | ${row.median} | ${row.halfWidth} | ${row.aaDifference} | ${row.floor} | ${row.suggestedFloor}${row.suggestedFloor > row.floor ? " ⚠" : ""} | ${row.gate ? "yes" : "no"} | ${row.suggestedGate ? "yes" : "no"} |`,
     ),
   ];
+
   return { rows, table: lines.join("\n") };
 }
 
@@ -513,6 +562,7 @@ export function compareMetrics(
   const gating = rules ?? forPlatform.rules;
   const a = collect(before);
   const b = collect(after);
+
   const lines = [
     "### Server metrics (lower is better, except throughput per minute)",
     "",
@@ -521,18 +571,22 @@ export function compareMetrics(
     "| metric | before | after | change | 95% interval | |",
     "| :-- | --: | --: | --: | --: | :-- |",
   ];
+
   const regressed: string[] = [];
   const improved: string[] = [];
   let compared = 0;
   const informational: string[] = [];
+
   for (const metric of new Set([...a.keys(), ...b.keys()])) {
     if (!isMetric(metric)) continue;
     const x = a.get(metric);
     const y = b.get(metric);
+
     if (!x || !y) {
       lines.push(`| ${metric} | ${x ? median(x) : "–"} | ${y ? median(y) : "–"} | n/a | | |`);
       continue;
     }
+
     // Wakeups include the delay sampler's only when `loopSamples` sits beside them, so a file
     // from before the sampler and one from after measured different things. The per-thread fit
     // comes from the quiet windows.
@@ -540,6 +594,7 @@ export function compareMetrics(
       lines.push(`| ${metric} | ${median(x)} | ${median(y)} | not comparable | | |`);
       continue;
     }
+
     compared++;
     const mx = median(x);
     const my = median(y);
@@ -550,24 +605,29 @@ export function compareMetrics(
     const [low, high] = repeated ? bootstrapMedianDifference(x, y) : [my - mx, my - mx];
     const up = low > limit ? "worse" : high < -limit ? "better" : "";
     const moved = higherIsBetter(metric) ? { worse: "better", better: "worse", "": "" }[up] : up;
+
     if (moved && !rule.gate) informational.push(metric);
     else if (moved === "worse") regressed.push(metric);
     else if (moved === "better") improved.push(metric);
     const verdict = rule.gate ? moved : moved ? `${moved} (noisy, not gated)` : "noisy";
     const percent = mx === 0 ? (my === 0 ? 0 : Infinity) : ((my - mx) / Math.abs(mx)) * 100;
+
     const shown = Number.isFinite(percent)
       ? `${percent > 0 ? "+" : ""}${Math.round(percent)}%`
       : "new";
+
     const interval = repeated ? `${round(low, 2)} to ${round(high, 2)}` : "";
     lines.push(
       `| ${metric} | ${round(mx, 2)} | ${round(my, 2)} | ${shown} | ${interval} | ${verdict} |`,
     );
   }
+
   const warnings = [
     ...(rules || !forPlatform.warning ? [] : [forPlatform.warning]),
     ...loadWarnings("before", before),
     ...loadWarnings("after", after),
   ];
+
   return { table: lines.join("\n"), regressed, improved, informational, compared, warnings };
 }
 
@@ -576,7 +636,9 @@ const CallFrame = Schema.Struct({
   url: Schema.String,
   lineNumber: Schema.Number,
 });
+
 type CallFrame = typeof CallFrame.Type;
+
 export const CpuProfile = Schema.Struct({
   nodes: Schema.Array(
     Schema.Struct({ callFrame: CallFrame, hitCount: Schema.optional(Schema.Number) }),
@@ -585,16 +647,19 @@ export const CpuProfile = Schema.Struct({
   startTime: Schema.Number,
   endTime: Schema.Number,
 });
+
 interface HeapProfileNode {
   readonly callFrame: CallFrame;
   readonly selfSize: number;
   readonly children: ReadonlyArray<HeapProfileNode>;
 }
+
 const HeapProfileNode: Schema.Codec<HeapProfileNode> = Schema.Struct({
   callFrame: CallFrame,
   selfSize: Schema.Number,
   children: Schema.Array(Schema.suspend(() => HeapProfileNode)),
 });
+
 export const HeapProfile = Schema.Struct({ head: HeapProfileNode });
 
 const shortUrl = (url: string) =>
@@ -603,8 +668,10 @@ const shortUrl = (url: string) =>
     .split(/[\\/]/)
     .slice(-3)
     .join("/");
+
 const frameName = (frame: CallFrame) =>
   `${frame.functionName || "(anonymous)"} ${frame.url ? `${shortUrl(frame.url)}:${frame.lineNumber + 1}` : ""}`.trim();
+
 const top = (totals: Map<string, number>, digits: number): Hotspot[] =>
   [...totals]
     .toSorted((a, b) => b[1] - a[1])
@@ -618,22 +685,29 @@ export function summarizeProfiles(
 ): ProfileSummary {
   const perSampleMs = (cpu.endTime - cpu.startTime) / 1_000 / Math.max(1, cpu.samples?.length ?? 1);
   const cpuTotals = new Map<string, number>();
+
   for (const node of cpu.nodes) {
     if (!node.hitCount || node.callFrame.functionName === "(idle)") continue;
     const name = frameName(node.callFrame);
     cpuTotals.set(name, (cpuTotals.get(name) ?? 0) + node.hitCount * perSampleMs);
   }
+
   const allocations = new Map<string, number>();
+
   const visit = (node: HeapProfileNode) => {
     const name = frameName(node.callFrame);
     allocations.set(name, (allocations.get(name) ?? 0) + node.selfSize / 1e6);
+
     for (const child of node.children) visit(child);
   };
+
   visit(heap.head);
+
   return { cpuMs: top(cpuTotals, 0), allocatedMB: top(allocations, 1) };
 }
 
 const TypeNames = Schema.Array(Schema.Union([Schema.Array(Schema.String), Schema.String]));
+
 export const HeapSnapshot = Schema.Struct({
   snapshot: Schema.Struct({
     meta: Schema.Struct({
@@ -647,6 +721,7 @@ export const HeapSnapshot = Schema.Struct({
   edges: Schema.Array(Schema.Number),
   strings: Schema.Array(Schema.String),
 });
+
 type HeapSnapshot = typeof HeapSnapshot.Type;
 
 /** Self size by constructor from a V8 heap snapshot. */
@@ -658,20 +733,23 @@ export function heapByConstructor(snapshot: HeapSnapshot) {
   const nameAt = fields.indexOf("name");
   const sizeAt = fields.indexOf("self_size");
   const totals = new Map<string, { count: number; bytes: number }>();
+
   for (let index = 0; index < snapshot.nodes.length; index += fields.length) {
     const type = types[snapshot.nodes[index + typeAt]!] ?? "?";
     const label = snapshot.strings[snapshot.nodes[index + nameAt]!] ?? "";
-    const name =
-      type === "object"
-        ? label.slice(0, 80)
-        : type === "closure"
-          ? `(closure) ${label.slice(0, 60)}`
-          : `(${type.replace(/^(concatenated|sliced) /, "")})`;
+
+    const name = Match.value(type).pipe(
+      Match.when("object", () => label.slice(0, 80)),
+      Match.when("closure", () => `(closure) ${label.slice(0, 60)}`),
+      Match.orElse(() => `(${type.replace(/^(concatenated|sliced) /, "")})`),
+    );
+
     const entry = totals.get(name) ?? { count: 0, bytes: 0 };
     entry.count++;
     entry.bytes += snapshot.nodes[index + sizeAt]!;
     totals.set(name, entry);
   }
+
   return totals;
 }
 
@@ -681,12 +759,13 @@ export function heapGrowth(
   after: ReturnType<typeof heapByConstructor>,
 ) {
   return [...after]
-    .map(([name, { count, bytes }]) => ({
-      constructor: name,
-      count: count - (before.get(name)?.count ?? 0),
-      bytes: bytes - (before.get(name)?.bytes ?? 0),
-    }))
-    .filter((entry) => entry.bytes > 0)
+    .flatMap(([name, { count, bytes }]) => {
+      const grown = bytes - (before.get(name)?.bytes ?? 0);
+
+      return grown > 0
+        ? [{ constructor: name, count: count - (before.get(name)?.count ?? 0), bytes: grown }]
+        : [];
+    })
     .toSorted((a, b) => b.bytes - a.bytes)
     .slice(0, 25)
     .map(({ bytes, ...entry }) => ({ ...entry, MB: round(bytes / 1e6, 2) }));
@@ -712,12 +791,17 @@ export function heapRetainers(snapshot: HeapSnapshot, minBytes = 16_000, pathByt
   const { meta } = snapshot.snapshot;
   const nodeFields = meta.node_fields.length;
   const edgeFields = meta.edge_fields.length;
+
   const list = (names: typeof meta.node_types) => {
     const first = names[0];
+
     return Array.isArray(first) ? first : [];
   };
+
   const nodeTypes = list(meta.node_types);
   const edgeTypes = list(meta.edge_types);
+
+  // SAFETY: V8 heap snapshots always list these node and edge fields in their meta.
   const [typeAt, nameAt, idAt, sizeAt, edgeCountAt] = [
     "type",
     "name",
@@ -725,21 +809,28 @@ export function heapRetainers(snapshot: HeapSnapshot, minBytes = 16_000, pathByt
     "self_size",
     "edge_count",
   ].map((field) => meta.node_fields.indexOf(field)) as [number, number, number, number, number];
+
+  // SAFETY: V8 heap snapshots always list these edge fields in their meta.
   const [edgeTypeAt, edgeNameAt, toAt] = ["type", "name_or_index", "to_node"].map((field) =>
     meta.edge_fields.indexOf(field),
   ) as [number, number, number];
+
   const { nodes, edges, strings } = snapshot;
   const count = nodes.length / nodeFields;
   const firstEdge = new Uint32Array(count + 1);
+
   for (let node = 0, offset = 0; node < count; node++) {
     firstEdge[node] = offset;
     offset += nodes[node * nodeFields + edgeCountAt]! * edgeFields;
     firstEdge[node + 1] = offset;
   }
+
   const weak = edgeTypes.indexOf("weak");
   const shortcut = edgeTypes.indexOf("shortcut");
+
   const strong = (edge: number) =>
     edges[edge + edgeTypeAt] !== weak && edges[edge + edgeTypeAt] !== shortcut;
+
   const target = (edge: number) => edges[edge + toAt]! / nodeFields;
 
   // Postorder from the root, then dominators by Cooper, Harvey and Kennedy's iteration.
@@ -753,12 +844,15 @@ export function heapRetainers(snapshot: HeapSnapshot, minBytes = 16_000, pathByt
   stack[depth++] = 0;
   seen[0] = 1;
   cursor[0] = firstEdge[0]!;
+
   while (depth > 0) {
     const node = stack[depth - 1]!;
+
     if (cursor[node]! < firstEdge[node + 1]!) {
       const edge = cursor[node]!;
       cursor[node] = edge + edgeFields;
       const next = target(edge);
+
       if (strong(edge) && !seen[next]) {
         seen[next] = 1;
         cursor[next] = firstEdge[next]!;
@@ -770,49 +864,67 @@ export function heapRetainers(snapshot: HeapSnapshot, minBytes = 16_000, pathByt
       order[visited++] = node;
     }
   }
+
   const predecessorStart = new Uint32Array(count + 1);
+
   for (let node = 0; node < count; node++) {
     if (!seen[node]) continue;
+
     for (let edge = firstEdge[node]!; edge < firstEdge[node + 1]!; edge += edgeFields) {
       if (strong(edge)) predecessorStart[target(edge) + 1]!++;
     }
   }
+
   for (let node = 0; node < count; node++) predecessorStart[node + 1]! += predecessorStart[node]!;
   const predecessors = new Int32Array(predecessorStart[count]!);
   const fill = predecessorStart.slice(0, count);
+
   for (let node = 0; node < count; node++) {
     if (!seen[node]) continue;
+
     for (let edge = firstEdge[node]!; edge < firstEdge[node + 1]!; edge += edgeFields) {
       if (strong(edge)) predecessors[fill[target(edge)]!++] = node;
     }
   }
+
   const dominator = new Int32Array(count).fill(-1);
   dominator[0] = 0;
+
   const intersect = (left: number, right: number) => {
     while (left !== right) {
       while (postorder[left]! < postorder[right]!) left = dominator[left]!;
+
       while (postorder[right]! < postorder[left]!) right = dominator[right]!;
     }
+
     return left;
   };
+
   for (let changed = true; changed;) {
     changed = false;
+
     for (let index = visited - 2; index >= 0; index--) {
       const node = order[index]!;
       let found = -1;
+
       for (let at = predecessorStart[node]!; at < predecessorStart[node + 1]!; at++) {
         const predecessor = predecessors[at]!;
+
         if (dominator[predecessor] === -1) continue;
         found = found === -1 ? predecessor : intersect(predecessor, found);
       }
+
       if (found !== -1 && dominator[node] !== found) {
         dominator[node] = found;
         changed = true;
       }
     }
   }
+
   const retained = new Float64Array(count);
+
   for (let node = 0; node < count; node++) retained[node] = nodes[node * nodeFields + sizeAt]!;
+
   for (let index = 0; index < visited - 1; index++) {
     const node = order[index]!;
     retained[dominator[node]!]! += retained[node]!;
@@ -825,35 +937,49 @@ export function heapRetainers(snapshot: HeapSnapshot, minBytes = 16_000, pathByt
   let tail = 0;
   queue[tail++] = 0;
   parent[0] = 0;
+
   while (head < tail) {
     const node = queue[head++]!;
+
     for (let edge = firstEdge[node]!; edge < firstEdge[node + 1]!; edge += edgeFields) {
       const next = target(edge);
+
       if (!strong(edge) || parent[next] !== -1) continue;
       parent[next] = node;
       parentEdge[next] = edge;
       queue[tail++] = next;
     }
   }
+
   const nodeType = (node: number) => nodeTypes[nodes[node * nodeFields + typeAt]!] ?? "?";
+
   const label = (node: number) => {
     const type = nodeType(node);
+
     if (TEXT_NODES.has(type)) return `(${type})`;
     const name = strings[nodes[node * nodeFields + nameAt]!] ?? "";
     const shown = name.length > 60 || /["'`\n\\]|:\/\/|(^|\s)\/[\w.]/.test(name) ? "?" : name;
+
     if (type === "object") return shown;
+
     if (type === "closure") return `${shown || "(anonymous)"}()`;
+
     return `(${type}${shown ? ` ${shown}` : ""})`;
   };
+
   const edgeName = (edge: number) => {
     const type = edgeTypes[edges[edge + edgeTypeAt]!];
     const value = edges[edge + edgeNameAt]!;
+
     if (type === "element" || type === "hidden") return `[${value}]`;
     const name = strings[value] ?? "";
+
     return IDENTIFIER.test(name) ? name : "<key>";
   };
+
   const pathTo = (node: number) => {
     const steps: string[] = [];
+
     for (let at = node; at !== 0 && steps.length < 40; at = parent[at]!) {
       if (parent[at] === -1) return "(unreachable)";
       const from = parent[at]!;
@@ -862,12 +988,17 @@ export function heapRetainers(snapshot: HeapSnapshot, minBytes = 16_000, pathByt
           ? edgeName(parentEdge[at]!)
           : `${label(from)}.${edgeName(parentEdge[at]!)}`,
       );
+
       if (nodeType(from) === "synthetic") break;
     }
+
     const shown = steps.reverse();
+
     return [...(shown.length > 6 ? ["…", ...shown.slice(-6)] : shown), label(node)].join(" → ");
   };
+
   const result = new Map<number, Retainer>();
+
   for (let node = 0; node < count; node++) {
     if (!seen[node] || retained[node]! < minBytes) continue;
     result.set(nodes[node * nodeFields + idAt]!, {
@@ -881,6 +1012,7 @@ export function heapRetainers(snapshot: HeapSnapshot, minBytes = 16_000, pathByt
             : pathTo(node),
     });
   }
+
   return result;
 }
 
@@ -895,39 +1027,51 @@ export function retainerGrowth(
   minBytes = 1_000_000,
 ) {
   const last = snapshots.at(-1);
+
   if (last === undefined || snapshots.length < 2) return [];
   const growth = new Map<number, number>();
+
   for (const [id, { retained, path }] of last) {
     if (path === "" || path.startsWith("(synthetic")) continue;
+
     const sizes = [
       ...snapshots.slice(0, -1).map((snapshot) => snapshot.get(id)?.retained ?? 0),
       retained,
     ];
+
     const grewEachTime = sizes.every((size, index) => index === 0 || size > sizes[index - 1]!);
     const grown = retained - sizes[0]!;
+
     if (grewEachTime && grown >= minBytes) growth.set(id, grown);
   }
+
   const ancestors = (id: number) => {
     const found: number[] = [];
+
     for (let at = last.get(id)?.dominator; at !== undefined && found.length < 500;) {
       found.push(at);
       at = last.get(at)?.dominator;
     }
+
     return found;
   };
+
   // Deepest first, so every descendant is decided before its ancestors: a row is left out
   // only when a reported descendant holds at least 80% of its growth.
   const heldBelow = new Map<number, number>();
   const kept: Array<[number, number]> = [];
   const depth = new Map([...growth.keys()].map((id) => [id, ancestors(id).length]));
   const order = [...growth].toSorted((a, b) => depth.get(b[0])! - depth.get(a[0])!);
+
   for (const [id, grown] of order) {
     if ((heldBelow.get(id) ?? 0) >= grown * 0.8) continue;
     kept.push([id, grown]);
+
     for (const ancestor of ancestors(id)) {
       heldBelow.set(ancestor, Math.max(heldBelow.get(ancestor) ?? 0, grown));
     }
   }
+
   const rows: RetainerGrowth[] = kept
     .toSorted((a, b) => b[1] - a[1])
     .slice(0, 10)
@@ -936,10 +1080,12 @@ export function retainerGrowth(
       MB: round(grown / 1e6, 2),
       retainedMB: round(last.get(id)!.retained / 1e6, 2),
     }));
+
   return rows;
 }
 
 const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.String));
+
 const spellings: ReadonlyArray<(path: string) => string> = [
   (path) => path,
   // Inside a JSON string, with every escape JSON applies: backslashes, quotes, control characters.
@@ -955,6 +1101,7 @@ export function pathSpellings(path: string) {
 /** Each spelling of `from` with the same spelling of `to`, for a textual rewrite. */
 export function pathRewrites(from: string, to: string) {
   const pairs = new Map(spellings.map((spell) => [spell(from), spell(to)] as const));
+
   return [...pairs];
 }
 
@@ -970,6 +1117,7 @@ export function nextActivityReport(
   latestMs = 40_000,
 ) {
   const due = lastSentAt + intervalMs;
+
   return { waitMs: Math.max(0, due - now), late: Math.max(due, now) - lastSentAt > latestMs };
 }
 

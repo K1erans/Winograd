@@ -3,7 +3,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import { type ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 
@@ -23,13 +23,14 @@ const LOADER_ERROR =
 
 const hostReporting = (output: { readonly version: string; readonly ldd: string }) => {
   const commands: Array<string> = [];
+
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.sync(() => {
-      const { command: name, args } = command as unknown as {
-        readonly command: string;
-        readonly args: ReadonlyArray<string>;
-      };
+      // SAFETY: the host probes spawn single commands, never pipelines.
+      const { command: name, args } = command as ChildProcess.StandardCommand;
+
       commands.push([name, ...args].join(" "));
+
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
@@ -45,6 +46,7 @@ const hostReporting = (output: { readonly version: string; readonly ldd: string 
       });
     }),
   );
+
   return { spawner, commands };
 };
 
@@ -59,6 +61,7 @@ const diagnose = (input: {
     ldd: input.ldd,
     version: input.version ?? LOADER_ERROR,
   });
+
   return PreviewBrowserHost.diagnoseLaunchFailure({
     executable: "/home/me/.t3/tools/chrome-headless-shell/linux64/154/chrome-headless-shell",
     output: input.output,
@@ -80,6 +83,7 @@ describe("diagnoseLaunchFailure", () => {
         output: PreviewBrowserHost.NO_SANDBOX_SIGNATURE,
         ldd: "",
       });
+
       expect(error).toBeInstanceOf(PreviewBrowserHost.PreviewBrowserRootError);
       expect(error?.message).toContain("T3 server is running as root");
       expect(error?.message).toContain("T3 server's environment and restart the server");
@@ -97,6 +101,7 @@ describe("diagnoseLaunchFailure", () => {
         output: PreviewBrowserHost.NO_SANDBOX_SIGNATURE,
         ldd: "",
       });
+
       expect(error).toBeInstanceOf(PreviewBrowserHost.PreviewBrowserSandboxError);
       expect(error?.message).toContain("Run `sudo t3 browser setup` on the host");
     }),
@@ -109,8 +114,9 @@ describe("diagnoseLaunchFailure", () => {
         output: "error while loading shared libraries: libglib-2.0.so.0",
         ldd: LDD_IN_BARE_DEBIAN,
       });
+
+      expect(error).toBeInstanceOf(PreviewBrowserHost.PreviewBrowserLibrariesError);
       expect(error).toMatchObject({
-        _tag: "PreviewBrowserLibrariesError",
         libraries: ["libglib-2.0.so.0", "libnss3.so", "libX11.so.6"],
       });
       expect(error?.message).toContain("Run `sudo t3 browser setup` on the host");
@@ -126,6 +132,7 @@ describe("diagnoseLaunchFailure", () => {
         ldd: LDD_IN_BARE_DEBIAN,
         version: "Google Chrome for Testing 154.0.8037.92\n",
       });
+
       expect(error).toBeUndefined();
     }),
   );

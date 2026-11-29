@@ -7,6 +7,7 @@ export const PullRequestReviewGuideAttention = Schema.Struct({
   kind: Schema.Literals(["tradeoff", "contract", "product", "risk", "accessibility"]),
   note: TrimmedNonEmptyString,
 });
+
 export type PullRequestReviewGuideAttention = typeof PullRequestReviewGuideAttention.Type;
 
 export const PullRequestReviewGuideExcerpt = Schema.Struct({
@@ -16,6 +17,7 @@ export const PullRequestReviewGuideExcerpt = Schema.Struct({
   end: PositiveInt,
   caption: Schema.String,
 });
+
 export type PullRequestReviewGuideExcerpt = typeof PullRequestReviewGuideExcerpt.Type;
 
 export const PullRequestReviewGuideNote = Schema.Struct({
@@ -24,6 +26,7 @@ export const PullRequestReviewGuideNote = Schema.Struct({
   title: TrimmedNonEmptyString,
   body: Schema.String,
 });
+
 export type PullRequestReviewGuideNote = typeof PullRequestReviewGuideNote.Type;
 
 export const PullRequestReviewGuideStop = Schema.Struct({
@@ -40,6 +43,7 @@ export const PullRequestReviewGuideStop = Schema.Struct({
   notes: Schema.Array(PullRequestReviewGuideNote),
   questions: Schema.Array(TrimmedNonEmptyString),
 });
+
 export type PullRequestReviewGuideStop = typeof PullRequestReviewGuideStop.Type;
 
 export const PullRequestReviewGuide = Schema.Struct({
@@ -48,6 +52,7 @@ export const PullRequestReviewGuide = Schema.Struct({
   modelSelection: ModelSelection,
   stops: Schema.Array(PullRequestReviewGuideStop),
 });
+
 export type PullRequestReviewGuide = typeof PullRequestReviewGuide.Type;
 
 export const PullRequestReviewGuideRun = Schema.Union([
@@ -61,6 +66,7 @@ export const PullRequestReviewGuideRun = Schema.Union([
     detail: TrimmedNonEmptyString,
   }),
 ]);
+
 export type PullRequestReviewGuideRun = typeof PullRequestReviewGuideRun.Type;
 
 export const PullRequestReviewGuideResult = Schema.Struct({
@@ -68,4 +74,5 @@ export const PullRequestReviewGuideResult = Schema.Struct({
   run: Schema.NullOr(PullRequestReviewGuideRun),
   currentHeadSha: Schema.NullOr(TrimmedNonEmptyString),
 });
+
 export type PullRequestReviewGuideResult = typeof PullRequestReviewGuideResult.Type;

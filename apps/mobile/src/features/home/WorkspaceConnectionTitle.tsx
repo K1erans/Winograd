@@ -36,22 +36,27 @@ export function WorkspaceConnectionStatusProvider(props: { readonly children: Re
   const hasStatus = presentation !== null;
   // When the current status run began; a gap in the status restarts the delay.
   const [statusSince, setStatusSince] = useState(() => (hasStatus ? Date.now() : null));
+
   if (hasStatus !== (statusSince !== null)) {
     // oxlint-disable-next-line react/purity -- Reads the clock only in the render-phase adjustment that runs when the status appears.
     setStatusSince(hasStatus ? Date.now() : null);
   }
+
   const since = hasStatus ? statusSince : null;
   const fadeStarted = useDeadlinePassed(since === null ? null : since + STATUS_SHOW_DELAY_MS);
+
   const fadeEnded = useDeadlinePassed(
     since === null ? null : since + STATUS_SHOW_DELAY_MS + FADE_IN_MS,
   );
 
   const label = presentation?.label;
   const showsProgress = presentation?.showsProgress ?? false;
+
   const status =
     label === undefined || since === null || !fadeStarted
       ? null
       : { label, showsProgress, fadeIn: !fadeEnded };
+
   return <ConnectionStatusContext value={status}>{props.children}</ConnectionStatusContext>;
 }
 
@@ -67,12 +72,15 @@ function StatusFadeIn(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the Animated opacity fade-in and stops it on cleanup
   useEffect(() => {
     if (!animate) return;
+
     const animation = Animated.timing(opacity, {
       duration: FADE_IN_MS,
       toValue: 1,
       useNativeDriver: false,
     });
+
     animation.start();
+
     return () => animation.stop();
   }, [animate, opacity]);
 

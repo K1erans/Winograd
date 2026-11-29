@@ -100,13 +100,17 @@ describe("applyWslEnableSelection", () => {
     const calls: Array<string> = [];
     let persistedWslOnly = true;
     let persistedDistro: string | null = "Ubuntu";
+
     const setWslDistro = vi.fn(async (distro: string | null) => {
       calls.push(`setWslDistro:${distro ?? "default"}`);
       persistedDistro = distro;
+
       return { ...baseWslState, distro, wslOnly: persistedWslOnly };
     });
+
     const setWslBackendEnabled = vi.fn(async (enabled: boolean) => {
       calls.push(`setWslBackendEnabled:${enabled}`);
+
       return {
         ...baseWslState,
         enabled,
@@ -114,9 +118,11 @@ describe("applyWslEnableSelection", () => {
         wslOnly: persistedWslOnly,
       };
     });
+
     const setWslOnly = vi.fn(async (enabled: boolean) => {
       calls.push(`setWslOnly:${enabled}`);
       persistedWslOnly = enabled;
+
       return { ...baseWslState, distro: persistedDistro, wslOnly: enabled };
     });
 

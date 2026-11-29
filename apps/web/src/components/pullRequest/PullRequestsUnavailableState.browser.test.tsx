@@ -1,10 +1,15 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 const { openLink, useOpenLink } = vi.hoisted(() => {
   const openLink = vi.fn(async () => {});
-  return { openLink, useOpenLink: vi.fn((_threadRef: unknown) => openLink) };
+
+  return {
+    openLink,
+    useOpenLink: vi.fn((_threadRef: ScopedThreadRef | null | undefined) => openLink),
+  };
 });
+
 vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink }));
 
 import { render } from "../../../test/render";
@@ -26,6 +31,7 @@ it("opens the host through the link-target setting, not a popup", async () => {
       }}
     />,
   );
+
   const link = screen.container.querySelector("a")!;
   const click = new MouseEvent("click", { bubbles: true, cancelable: true });
   link.dispatchEvent(click);

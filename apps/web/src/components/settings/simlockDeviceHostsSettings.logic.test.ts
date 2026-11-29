@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { SecretProviderId, type EnvironmentId } from "@t3tools/contracts";
+import { SecretProviderId, EnvironmentId } from "@t3tools/contracts";
 
 import {
   newSimlockDeviceHost,
@@ -37,12 +37,14 @@ describe("Simlock device host settings", () => {
   });
 
   it("saves the shared fields everywhere and each environment's own token, if it has one", () => {
-    const mbp = "mbp" as EnvironmentId;
-    const cups = "cups" as EnvironmentId;
+    const mbp = EnvironmentId.make("mbp");
+    const cups = EnvironmentId.make("cups");
+
     const environments = [
       { environmentId: mbp, label: "mbp", hosts: [{ ...host, agentToken: "<redacted>" }] },
       { environmentId: cups, label: "cups", hosts: [] },
     ];
+
     const draft = { ...host, label: "Pool", agentToken: "" };
 
     expect(

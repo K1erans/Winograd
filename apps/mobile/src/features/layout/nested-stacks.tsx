@@ -16,6 +16,7 @@ import { pageRoute } from "./route-options";
 export function useSheetStackOptions(): AppScreenOptions {
   const theme = useUniwindTheme();
   const background = theme["--color-sheet-solid"];
+
   return {
     ...pageRoute({ itemStyle: "standard" }),
     animation: Platform.OS === "android" ? "default" : "slide_from_right",
@@ -40,6 +41,7 @@ export function StandaloneStack(props: {
   readonly children: ReactNode;
 }) {
   const navigationTheme = useMobileNavigationTheme(props.surface);
+
   return (
     <NavigationIndependentTree>
       <NavigationContainer theme={navigationTheme}>

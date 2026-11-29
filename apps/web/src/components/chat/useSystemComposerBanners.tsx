@@ -6,6 +6,7 @@ import { type EnvironmentId } from "@t3tools/contracts";
 import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
+import { Predicate, type Types } from "effect";
 import { useNavigate } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -69,32 +70,39 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     automaticEnvironment,
     autoUpdateEnvironments,
   } = input;
+
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
   const retryEnvironment = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
+
   const setEnvironmentEnabled = useAtomCommand(environmentCatalog.setEnabled, {
     reportFailure: false,
   });
+
   const activeEnvironmentConnectionPhase = activeEnvironment?.connection.phase ?? "available";
+
   const activeReconnectingEnvironmentId =
     activeEnvironmentConnectionPhase === "connecting" ||
     activeEnvironmentConnectionPhase === "reconnecting"
       ? (activeEnvironment?.environmentId ?? null)
       : null;
+
   // Each reconnect attempt gets its own grace period, including a later one to
   // the same environment.
   const reconnectWarningGraceElapsed = useEnvironmentStateHeldFor(
     activeReconnectingEnvironmentId,
     ENVIRONMENT_RECONNECT_WARNING_GRACE_MS,
   );
+
   const handleReconnectActiveEnvironment = async (environmentId: EnvironmentId) => {
     // A retry does nothing while the environment is switched off.
     const result =
       activeEnvironment?.entry.enabled === false
         ? await setEnvironmentEnabled({ environmentId, enabled: true })
         : await retryEnvironment(environmentId);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add(
         stackedThreadToast({
@@ -105,23 +113,29 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       );
     }
   };
+
   const handleReconnectActiveEnvironmentStable = useStableCallback(
     handleReconnectActiveEnvironment,
   );
+
   const disconnectDelayElapsed = useEnvironmentDisconnectDelay(
     activeEnvironmentUnavailable && activeEnvironment ? activeEnvironment.environmentId : null,
   );
+
   const canDisconnectActiveEnvironment =
     disconnectDelayElapsed &&
     activeEnvironment !== null &&
-    activeEnvironment.entry.target._tag !== "PrimaryConnectionTarget" &&
+    !Predicate.isTagged(activeEnvironment.entry.target, "PrimaryConnectionTarget") &&
     !isDesktopLocalConnectionTarget(activeEnvironment.entry.target);
+
   const [disconnectingEnvironment, setDisconnectingEnvironment] = useState(false);
+
   const handleDisconnectActiveEnvironment = async (environmentId: EnvironmentId) => {
     setDisconnectingEnvironment(true);
     const result = await setEnvironmentEnabled({ environmentId, enabled: false });
     setDisconnectingEnvironment(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add(
@@ -132,40 +146,52 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
           }),
         );
       }
+
       return;
     }
+
     void navigate({ to: "/", replace: true });
   };
+
   const handleDisconnectActiveEnvironmentStable = useStableCallback(
     handleDisconnectActiveEnvironment,
   );
+
   const autoBalanceUpdateBanner = useAutoBalanceUpdateBanner(autoUpdateEnvironments);
   const versionMismatch = resolveServerConfigVersionMismatch(serverConfig, messages);
+
   const versionMismatchServerName =
     hasMultipleRegisteredEnvironments && activeThreadEnvironmentId !== null
       ? (activeEnvironment?.label ?? serverConfig?.environment.label ?? activeThreadEnvironmentId)
       : null;
+
   const versionMismatchServerLabel =
     versionMismatchServerName !== null
       ? gt("{environment} server", { environment: versionMismatchServerName })
       : gt("server", { $context: "noun, the Winograd server" });
+
   const serverUpdateEnvironmentId = activeThreadEnvironmentId;
   const versionMismatchSelfUpdate = resolveServerSelfUpdateCapability(serverConfig);
   const versionMismatchInstallation = serverConfig?.environment.capabilities.serverInstallation;
   const versionMismatchDesktopAppUpdate = supportsDesktopAppUpdate(serverConfig);
+
   const serverUpdateState = useAtomValue(
     serverEnvironment.updateStateAtom(serverUpdateEnvironmentId),
   );
+
   const [dismissedServerUpdateState, setDismissedServerUpdateState] = useState<
     typeof serverUpdateState | null
   >(null);
+
   const serverUpdateFailureDismissed =
     serverUpdateState === dismissedServerUpdateState ||
     isServerUpdateFailureDismissed(serverUpdateState);
+
   return (() => {
     const items: ComposerBannerStackItem[] = [];
     const updateRunning = serverUpdateState.status === "running";
     const unavailableConnection = activeEnvironmentUnavailableState?.connection ?? null;
+
     const disconnectAction =
       canDisconnectActiveEnvironment && activeEnvironmentUnavailableState ? (
         <Button
@@ -182,19 +208,24 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
           <T>Disconnect server</T>
         </Button>
       ) : undefined;
+
     const environmentReconnecting =
       unavailableConnection !== null &&
       (unavailableConnection.phase === "connecting" ||
         unavailableConnection.phase === "reconnecting");
+
     const awaitingApproval = unavailableConnection?.awaitingApproval === true;
+
     const suppressUnavailableBanner =
       environmentReconnecting &&
       !awaitingApproval &&
       (updateRunning || !reconnectWarningGraceElapsed);
+
     const showUnavailableBanner =
       activeEnvironmentUnavailableState !== null &&
       unavailableConnection !== null &&
       !suppressUnavailableBanner;
+
     if (showUnavailableBanner) {
       items.push({
         id: `environment-unavailable:${activeEnvironmentUnavailableState.environmentId}`,
@@ -237,6 +268,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         ),
       });
     }
+
     // An available update is offered by the sidebar's update pill; the composer only shows one
     // that is running or failed, since either explains what this thread's server is doing.
     if (
@@ -246,7 +278,8 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       !serverUpdateFailureDismissed
     ) {
       const updateFailed = serverUpdateState.status === "failed";
-      items.push({
+
+      const serverUpdateItem: Types.Mutable<ComposerBannerStackItem> = {
         id: `server-version:${serverUpdateEnvironmentId}`,
         variant: updateFailed ? "error" : "default",
         group: "environment",
@@ -281,18 +314,21 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
             variant="ghost"
           />
         ),
-        ...(updateFailed
-          ? {
-              dismissLabel: gt("Dismiss update notice"),
-              onDismiss: () => {
-                dismissServerUpdateFailure(serverUpdateState);
-                setDismissedServerUpdateState(serverUpdateState);
-              },
-            }
-          : {}),
-      });
+      };
+
+      if (updateFailed) {
+        serverUpdateItem.dismissLabel = gt("Dismiss update notice");
+        serverUpdateItem.onDismiss = () => {
+          dismissServerUpdateFailure(serverUpdateState);
+          setDismissedServerUpdateState(serverUpdateState);
+        };
+      }
+
+      items.push(serverUpdateItem);
     }
+
     if (autoBalanceUpdateBanner) items.push(autoBalanceUpdateBanner);
+
     return items;
-  })() as ComposerBannerStackItem[];
+  })();
 }

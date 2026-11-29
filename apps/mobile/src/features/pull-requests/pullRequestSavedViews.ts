@@ -27,6 +27,7 @@ export function pullRequestViewMatches(
         .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
       controls.filters.excludedLabels ? [...controls.filters.excludedLabels].sort() : undefined,
     ]);
+
   return key(view) === key(scope);
 }
 

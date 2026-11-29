@@ -24,6 +24,7 @@ export function assertOpenCode2PermissionOutput(
   const requests = projection.runtimeRequests.toSorted((left, right) =>
     left.createdAt < right.createdAt ? -1 : 1,
   );
+
   assert.deepEqual(
     requests.map((request) => [request.kind, request.status, request.decision]),
     [

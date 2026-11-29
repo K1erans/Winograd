@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { Predicate } from "effect";
 
 const ENV_FILES = [".env", NodePath.join("infra", "relay", ".env")];
 
@@ -14,34 +15,45 @@ const markerDir = NodePath.join(worktree, ".t3");
 const runningMarker = NodePath.join(markerDir, "setup-running");
 const doneMarker = NodePath.join(markerDir, "setup-done");
 const failedMarker = NodePath.join(markerDir, "setup-failed");
+
 NodeFS.rmSync(doneMarker, { force: true });
+
 NodeFS.rmSync(failedMarker, { force: true });
+
 NodeFS.mkdirSync(markerDir, { recursive: true });
+
 NodeFS.writeFileSync(runningMarker, `${process.pid}\n`);
+
 let failureDetail = "";
+
 process.on("uncaughtExceptionMonitor", (error) => {
   failureDetail = error.stack ?? String(error);
 });
+
 process.on("exit", (code) => {
   if (code === 0) NodeFS.writeFileSync(doneMarker, "");
   else NodeFS.writeFileSync(failedMarker, `Setup exited with code ${code}.\n${failureDetail}\n`);
   NodeFS.rmSync(runningMarker, { force: true });
 });
+
 // A cancelled setup must still leave a marker, or agents would wait forever.
 // During install, the signal goes on to the installer and setup exits when the
 // install output closes. Any child the shell leaves behind holds that output
 // open, so no marker appears while `vp i` can still write node_modules.
 let cancelSignal: NodeJS.Signals | undefined;
 let activeInstall: NodeChildProcess.ChildProcess | undefined;
+
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(signal, () => {
     cancelSignal = signal;
+
     if (activeInstall) activeInstall.kill(signal);
     else process.exit(1);
   });
 }
 
 const projectRoot = process.env.T3CODE_PROJECT_ROOT;
+
 if (!projectRoot) {
   throw new Error("T3CODE_PROJECT_ROOT is not set. Run this through the t3.json setup action.");
 }
@@ -54,8 +66,11 @@ const install = NodeChildProcess.spawn("vp i --frozen-lockfile -- --yes", {
   shell: true,
   stdio: ["ignore", "pipe", "pipe"],
 });
+
 activeInstall = install;
+
 let installOutput = "";
+
 for (const [source, target] of [
   [install.stdout, process.stdout],
   [install.stderr, process.stderr],
@@ -66,8 +81,11 @@ for (const [source, target] of [
     installOutput = (installOutput + chunk).slice(-8_000);
   });
 }
+
 const installStatus = await new Promise<number | null>((resolve) => install.on("close", resolve));
+
 activeInstall = undefined;
+
 if (installStatus !== 0 || cancelSignal) {
   failureDetail = cancelSignal
     ? `Cancelled by ${cancelSignal}.`
@@ -80,8 +98,9 @@ if (installStatus !== 0 || cancelSignal) {
 const storeDir: unknown = JSON.parse(
   NodeFS.readFileSync(NodePath.join(worktree, "node_modules", ".modules.yaml"), "utf8"),
 ).storeDir;
+
 if (
-  typeof storeDir === "string" &&
+  Predicate.isString(storeDir) &&
   NodeFS.statSync(storeDir).dev !== NodeFS.statSync(NodePath.join(worktree, "node_modules")).dev
 ) {
   process.stderr.write(
@@ -103,14 +122,19 @@ if (
 for (const file of ENV_FILES) {
   const source = NodePath.join(projectRoot, file);
   const sourceStat = NodeFS.lstatSync(source, { throwIfNoEntry: false });
+
   if (!sourceStat) continue;
+
   if (!sourceStat.isFile()) {
     process.stderr.write(`Skipping ${file}: ${source} is not a regular file.\n`);
     continue;
   }
+
   const target = NodePath.join(worktree, file);
   const existing = NodeFS.lstatSync(target, { throwIfNoEntry: false });
+
   if (existing && !existing.isSymbolicLink()) continue;
+
   if (existing) NodeFS.rmSync(target);
   NodeFS.symlinkSync(source, target);
 }

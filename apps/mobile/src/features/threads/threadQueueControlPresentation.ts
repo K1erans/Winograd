@@ -52,17 +52,19 @@ export function resolveThreadQueueRowControls(input: {
   };
 }
 
-export function buildCancelQueuedRunCommand(input: {
-  readonly environmentId: EnvironmentId;
-  readonly runId: RunId;
-  readonly threadId: ThreadId;
-}): {
+export interface CancelQueuedRunCommand {
   readonly environmentId: EnvironmentId;
   readonly input: {
     readonly runId: RunId;
     readonly threadId: ThreadId;
   };
-} {
+}
+
+export function buildCancelQueuedRunCommand(input: {
+  readonly environmentId: EnvironmentId;
+  readonly runId: RunId;
+  readonly threadId: ThreadId;
+}): CancelQueuedRunCommand {
   return {
     environmentId: input.environmentId,
     input: {

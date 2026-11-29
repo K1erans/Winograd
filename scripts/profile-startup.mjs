@@ -12,6 +12,7 @@ import { profileStartupModules } from "./profile-startup-modules.mjs";
 
 const directory = process.env.T3CODE_STARTUP_PROFILE_DIR;
 const isLauncher = process.argv[1] === NodeURL.fileURLToPath(import.meta.url);
+
 if (directory && !isLauncher) {
   NodeFS.mkdirSync(directory, { recursive: true });
   const { threadId } = NodeWorkerThreads;
@@ -29,6 +30,7 @@ if (directory && !isLauncher) {
 
   const measure = (name, operation, cat = "module", attributes = {}) => {
     const start = NodePerfHooks.performance.now();
+
     try {
       return operation();
     } finally {
@@ -58,9 +60,11 @@ if (directory && !isLauncher) {
       });
     }
   };
+
   const observer = new NodePerfHooks.PerformanceObserver((list) =>
     recordMeasures(list.getEntries()),
   );
+
   observer.observe({ entryTypes: ["measure"] });
   const execFileSync = NodeChildProcess.default.execFileSync;
   NodeChildProcess.default.execFileSync = function (file, ...args) {
@@ -70,17 +74,20 @@ if (directory && !isLauncher) {
       "subprocess",
     );
   };
+
   NodeModule.syncBuiltinESMExports();
 
   const hooks = NodeModule.registerHooks({
     resolve(specifier, context, next) {
       const attributes = { specifier, parentURL: context.parentURL };
+
       return measure(
         `resolve ${specifier}`,
         () => {
           const result = next(specifier, context);
           attributes.url = result.url;
           attributes.format = result.format;
+
           return result;
         },
         "module",
@@ -92,11 +99,13 @@ if (directory && !isLauncher) {
         url,
         format: context.format,
       });
+
       return moduleDetails.sourceReady(url, result);
     },
   });
 
   let finished = false;
+
   const finish = () => {
     if (finished) return;
     finished = true;
@@ -128,6 +137,7 @@ if (directory && !isLauncher) {
       }),
     );
   };
+
   // Bound the capture without keeping dev servers or short-lived helpers alive.
   setTimeout(finish, 20_000).unref();
   process.once("exit", finish);
@@ -138,7 +148,9 @@ if (isLauncher) {
     directory ??
       NodePath.join(".t3/startup-profiles", new Date().toISOString().replaceAll(":", "-")),
   );
+
   console.log(`[profile-startup] Writing CPU profiles and timeline events to ${output}`);
+
   const child = NodeChildProcess.spawn(
     process.execPath,
     ["scripts/dev-runner.ts", "dev", ...process.argv.slice(2)],
@@ -153,6 +165,7 @@ if (isLauncher) {
       },
     },
   );
+
   process.on("SIGINT", () => child.kill("SIGINT"));
   process.on("SIGTERM", () => child.kill("SIGTERM"));
   child.on("error", (error) => {

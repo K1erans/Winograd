@@ -21,6 +21,7 @@ export function resolveUserMessageIntentBadge(
       ),
     };
   }
+
   switch (intent) {
     case "steer":
       return {

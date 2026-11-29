@@ -1,11 +1,12 @@
 import { memo, useRef } from "react";
 import { describe, expect, it } from "vite-plus/test";
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 
 import { act, render } from "../../../test/render";
 import { THREAD_CONTEXT_DROP_EVENT, useThreadContextDrop } from "./threadContextDrag";
 
-const ENVIRONMENT_ID = "environment-local" as EnvironmentId;
+const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
 
 // ChatComposer is memoized and reused across thread navigation; each render's
 // drop callback must write into the draft of the thread it last rendered.
@@ -21,6 +22,7 @@ const ComposerDropTarget = memo(function ComposerDropTarget({
     if (!isActive()) return;
     drafts.get(draftKey)?.push(...refs.map((ref) => ref.threadId));
   });
+
   return <div data-drop-target ref={targetRef} />;
 });
 
@@ -34,6 +36,7 @@ const StableKeyDropTarget = memo(function StableKeyDropTarget({
   useThreadContextDrop(targetRef, ENVIRONMENT_ID, "thread-a", (refs) => {
     received.push(...refs.map((ref) => ref.threadId));
   });
+
   return <div data-drop-target ref={targetRef} />;
 });
 
@@ -49,8 +52,9 @@ describe("useThreadContextDrop", () => {
 
     const dropped: ScopedThreadRef = {
       environmentId: ENVIRONMENT_ID,
-      threadId: "thread-dropped" as ThreadId,
+      threadId: ThreadId.make("thread-dropped"),
     };
+
     const target = screen.container.querySelector("[data-drop-target]");
     expect(target).not.toBeNull();
     await act(() => {
@@ -73,7 +77,7 @@ describe("useThreadContextDrop", () => {
     await act(() => {
       target!.dispatchEvent(
         new CustomEvent(THREAD_CONTEXT_DROP_EVENT, {
-          detail: [{ environmentId: ENVIRONMENT_ID, threadId: "thread-dropped" as ThreadId }],
+          detail: [{ environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("thread-dropped") }],
         }),
       );
     });

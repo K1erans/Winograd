@@ -26,6 +26,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makePiAdapterV2, PI_PROVIDER } from "./adapter.ts";
+import type { PiRpcValue } from "./rpc.ts";
 
 const layerTest = Layer.mergeAll(
   NodeServices.layer,
@@ -35,6 +36,7 @@ const layerTest = Layer.mergeAll(
 );
 
 const time = (seconds: number) => DateTime.makeUnsafe(seconds * 1000);
+
 const entry = (
   id: string,
   parentId: string | null,
@@ -47,11 +49,13 @@ const entry = (
   timestamp: DateTime.formatIso(time(seconds)),
   message: { role, content: [] },
 });
+
 const ref = (nativeId: string, strength: "strong" | "weak" = "strong") => ({
   driver: PI_PROVIDER,
   nativeId,
   strength,
 });
+
 const decodeRequest = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -78,12 +82,14 @@ it.effect.each([
   Effect.gen(function* () {
     const repro =
       scenario === "a checkpoint recorded before upgrading, followed by a session switch";
+
     const fs = yield* FileSystem.FileSystem;
     const dir = yield* fs.makeTempDirectoryScoped();
     const oldFile = `${dir}/old.jsonl`;
     const currentFile = `${dir}/current.jsonl`;
     const previousForkFile = `${dir}/previous-fork.jsonl`;
     const forkedFile = `${dir}/forked.jsonl`;
+
     const oldEntries = [
       entry("u1", null, "user", 10),
       entry("a1", "u1", "assistant", 15),
@@ -91,21 +97,27 @@ it.effect.each([
       entry("steer", "u2", "user", 33),
       entry("a2", "steer", "assistant", 35),
     ];
+
     const inherited = scenario === "checkpoint inherited by a prior fork";
     const handoffEntry = entry("u3", inherited ? "a2" : null, "user", 50);
+
     const newEntries =
       scenario === "command-only handoff"
         ? []
         : inherited
           ? [...oldEntries, handoffEntry]
           : [handoffEntry];
+
     const repeated = scenario === "repeated rollback after a handoff";
     const oldSuffix = repeated || scenario === "handoff prompt left in the source";
+
     const sessions = new Map([
       [oldFile, oldSuffix ? [...oldEntries, entry("discarded", "a2", "user", 45)] : oldEntries],
       [currentFile, newEntries],
     ]);
+
     if (repeated) sessions.set(previousForkFile, [...oldEntries, entry("u3", "a2", "user", 50)]);
+
     for (const [file, entries] of sessions) {
       yield* fs.writeFileString(
         file,
@@ -122,31 +134,40 @@ it.effect.each([
     let pending = "";
     const encoder = new TextEncoder();
     const decoder = new TextDecoder();
+
     const stdin = Sink.forEach((chunk: Uint8Array) =>
       Effect.gen(function* () {
         const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n");
         pending = lines.pop() ?? "";
+
         for (const line of lines) {
           const request = decodeRequest(line);
           const entries = sessions.get(liveFile) ?? [];
-          let data: unknown = {};
+          let data: PiRpcValue = {};
           let error: string | undefined;
+
           if (request.type === "get_state") data = { sessionFile: liveFile };
+
           if (request.type === "get_entries")
             data = { entries, leafId: entries.at(-1)?.id ?? null };
+
           if (request.type === "switch_session") {
             if (request.sessionPath !== undefined && sessions.has(request.sessionPath)) {
               liveFile = request.sessionPath;
               sessionRequests.push({ type: "switch_session", file: liveFile });
+
               if (scenario === "switch timed out after attaching") {
                 yield* Deferred.succeed(switchApplied, undefined);
                 continue;
               }
+
               data = { cancelled: false };
             } else error = "Session not found";
           }
+
           if (request.type === "fork") {
             const index = entries.findIndex(({ id }) => id === request.entryId);
+
             if (index === -1) error = "Invalid entry ID for forking";
             else {
               sessionRequests.push({ type: "fork", file: liveFile });
@@ -155,6 +176,7 @@ it.effect.each([
               data = { cancelled: false };
             }
           }
+
           yield* Queue.offer(
             output,
             encoder.encode(
@@ -171,6 +193,7 @@ it.effect.each([
         }
       }),
     );
+
     const spawner = ChildProcessSpawner.make(() =>
       Effect.succeed(
         ChildProcessSpawner.makeHandle({
@@ -188,54 +211,67 @@ it.effect.each([
         }),
       ),
     );
+
     const instanceId = ProviderInstanceId.make("pi");
+
     const adapter = yield* makePiAdapterV2({
       instanceId,
       settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
       environment: {},
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
     const threadId = ThreadId.make("pi-rollback");
     const modelSelection = { instanceId, model: "default" };
+
     const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
       runtimeMode: "full-access",
       interactionMode: "default",
       cwd: process.cwd(),
     });
+
     const runtime = yield* adapter.openSession({
       threadId,
       providerSessionId: ProviderSessionId.make("pi-rollback"),
       modelSelection,
       runtimePolicy,
     });
+
     const events = yield* runtime.events.pipe(Stream.runDrain, Effect.result, Effect.forkScoped);
     const providerThread = yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
+
     const turns = (repeated ? [1, 2, 3, 4] : [1, 2, 3]).map(
-      (ordinal): OrchestrationV2ProviderTurn => ({
-        id: ProviderTurnId.make(`turn-${ordinal}`),
-        providerThreadId: providerThread.id,
-        nodeId: NodeId.make(`node-${ordinal}`),
-        runAttemptId: null,
-        nativeTurnRef:
-          ordinal === 3 && scenario === "command-only handoff"
-            ? null
-            : ordinal === 3 && (scenario === "uncaptured handoff" || repro)
-              ? ref("uncaptured", "weak")
-              : ref(`u${ordinal}`),
-        ...(scenario === "legacy turns" || (repro && ordinal < 3)
-          ? {}
+      (ordinal): OrchestrationV2ProviderTurn => {
+        const baseTurn: OrchestrationV2ProviderTurn = {
+          id: ProviderTurnId.make(`turn-${ordinal}`),
+          providerThreadId: providerThread.id,
+          nodeId: NodeId.make(`node-${ordinal}`),
+          runAttemptId: null,
+          nativeTurnRef:
+            ordinal === 3 && scenario === "command-only handoff"
+              ? null
+              : ordinal === 3 && (scenario === "uncaptured handoff" || repro)
+                ? ref("uncaptured", "weak")
+                : ref(`u${ordinal}`),
+          ordinal,
+          status: "completed",
+          startedAt: time(ordinal * 20 - 10),
+          completedAt: time(ordinal * 20),
+        };
+
+        return scenario === "legacy turns" || (repro && ordinal < 3)
+          ? baseTurn
           : {
+              ...baseTurn,
               nativeThreadRef: ref(
                 ordinal < 3 ? oldFile : ordinal === 3 && repeated ? previousForkFile : currentFile,
               ),
-            }),
-        ordinal,
-        status: "completed",
-        startedAt: time(ordinal * 20 - 10),
-        completedAt: time(ordinal * 20),
-      }),
+            };
+      },
     );
+
     const shouldFork = scenario === "earlier checkpoint" || scenario === "legacy turns";
     const target = turns[shouldFork ? 0 : 1]!;
+
     const rollback = runtime.rollbackThread({
       providerThread,
       target: {
@@ -246,6 +282,7 @@ it.effect.each([
       },
       providerThreadTurns: turns,
     });
+
     if (scenario === "switch timed out after attaching") {
       const attempt = yield* rollback.pipe(Effect.result, Effect.forkChild);
       yield* Deferred.await(switchApplied);
@@ -255,8 +292,10 @@ it.effect.each([
       yield* Fiber.join(events);
       assert.include(["error", "stopped"], runtime.providerSession.status);
       assert.deepEqual(sessionRequests, [{ type: "switch_session", file: oldFile }]);
+
       return;
     }
+
     if (repro) {
       const restored = yield* rollback.pipe(Effect.result);
       assert.equal(restored._tag, "Success");
@@ -264,8 +303,10 @@ it.effect.each([
         sessions.get(liveFile)?.map(({ id }) => id),
         ["u1", "a1", "u2", "steer", "a2"],
       );
+
       return;
     }
+
     const restored = yield* rollback;
     assert.equal(
       restored.providerThread.nativeThreadRef?.nativeId,

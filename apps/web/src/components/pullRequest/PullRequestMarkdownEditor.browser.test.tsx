@@ -11,8 +11,10 @@ const permissions = vi.hoisted(() => ({
 
 vi.mock(import("~/state/session"), async (original) => {
   const { useSyncExternalStore } = await import("react");
+
   const canWrite = (environmentId: string | null, scope: string) =>
     scope === AuthSourceControlWriteScope && permissions.allowed.has(environmentId ?? "");
+
   return {
     ...(await original()),
     readEnvironmentScope: canWrite,
@@ -20,6 +22,7 @@ vi.mock(import("~/state/session"), async (original) => {
       useSyncExternalStore(
         (listener) => {
           permissions.listeners.add(listener);
+
           return () => permissions.listeners.delete(listener);
         },
         () => canWrite(environmentId, scope),
@@ -88,7 +91,9 @@ function button(screen: Screen, label: string) {
   const match = [...screen.container.querySelectorAll("button")].find(
     (element) => element.textContent === label,
   );
+
   expect(match, `button ${label}`).toBeDefined();
+
   return match!;
 }
 
@@ -178,9 +183,12 @@ it("Escape cancels the edit without closing the right panel sheet", async () => 
   setup();
   permissions.allowed.add(secondary);
   const onCloseSheet = vi.fn();
+
   function EditableComment() {
     const [editing, setEditing] = useState(true);
+
     if (!editing) return <p>Original description</p>;
+
     return (
       <PullRequestMarkdownEditor
         value="Original description"
@@ -197,11 +205,13 @@ it("Escape cancels the edit without closing the right panel sheet", async () => 
       />
     );
   }
+
   await using _screen = await render(
     <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
       <EditableComment />
     </RightPanelSheet>,
   );
+
   const textarea = page.getByRole("textbox", { name: "Pull request description" });
   await expect.element(textarea).toHaveFocus();
 

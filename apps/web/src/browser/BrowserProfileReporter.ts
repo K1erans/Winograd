@@ -24,12 +24,15 @@ export interface ProfileReport {
 /** Server-browser environments this client may operate, with the config each currently runs. */
 const reportTargetsAtom = Atom.make((get) => {
   const targets = new Map<EnvironmentId, EnvironmentServerConfig>();
+
   for (const [environmentId, config] of get(environmentPresentations.serverConfigsAtom)) {
     if (!config.environment.capabilities.serverBrowser) continue;
     const session = get(environmentSession.sessionStateAtom(environmentId));
+
     if (!sessionHasScope(session, AuthPreviewOperateScope)) continue;
     targets.set(environmentId, config);
   }
+
   return targets;
 }).pipe(Atom.withLabel("browser-profile-report-targets"));
 
@@ -40,15 +43,19 @@ const reportTargetsAtom = Atom.make((get) => {
  */
 export function startBrowserProfileReporting(): () => void {
   const reported: ReportedProfiles = new Map();
+
   const report = () => {
     if (!getClientSettingsHydratedSnapshot()) return;
     const settings = getClientSettings();
+
     const input: ProfileReport = {
       profiles: settings.browserProfiles,
       defaultProfileId: settings.browserDefaultProfileId,
       recordingFrameRate: settings.browserRecordingFrameRate,
     };
+
     const targets = appAtomRegistry.get(reportTargetsAtom);
+
     for (const environmentId of takeDueProfileReports(reported, targets, input)) {
       void runAtomCommand(
         appAtomRegistry,
@@ -58,12 +65,15 @@ export function startBrowserProfileReporting(): () => void {
       );
     }
   };
+
   const unsubscribes = [
     appAtomRegistry.subscribe(reportTargetsAtom, report),
     subscribeClientSettings(report),
     subscribeClientSettingsHydration(report),
   ];
+
   report();
+
   return () => {
     for (const unsubscribe of unsubscribes) unsubscribe();
   };
@@ -87,13 +97,17 @@ export function takeDueProfileReports(
   for (const environmentId of reported.keys()) {
     if (!targets.has(environmentId)) reported.delete(environmentId);
   }
+
   const due: EnvironmentId[] = [];
+
   for (const [environmentId, config] of targets) {
     const last = reported.get(environmentId);
+
     if (last && last.config === config && sameReportInput(last.input, input)) continue;
     reported.set(environmentId, { config, input });
     due.push(environmentId);
   }
+
   return due;
 }
 

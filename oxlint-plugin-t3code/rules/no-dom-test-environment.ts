@@ -1,6 +1,8 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
+import * as Predicate from "effect/Predicate";
 
 const DOM_ENVIRONMENT_PACKAGE = /^(?:jsdom|happy-dom)(?:\/|$)/u;
+
 const MESSAGE =
   "Select test environments in Vitest project configuration instead of a per-file pragma or a DOM emulator import. Web DOM tests belong in *.browser.test.{ts,tsx}.";
 
@@ -12,13 +14,15 @@ export default defineRule({
   create(context) {
     const checkImport = (source: ESTree.Node | null) => {
       if (source === null) return;
+
       const value =
         source.type === "Literal"
           ? source.value
           : source.type === "TemplateLiteral" && source.expressions.length === 0
             ? source.quasis[0]?.value.cooked
             : undefined;
-      if (typeof value === "string" && DOM_ENVIRONMENT_PACKAGE.test(value)) {
+
+      if (Predicate.isString(value) && DOM_ENVIRONMENT_PACKAGE.test(value)) {
         context.report({ node: source, message: MESSAGE });
       }
     };
@@ -26,6 +30,7 @@ export default defineRule({
     return {
       Program() {
         const index = context.sourceCode.text.indexOf("@vitest-environment");
+
         if (index !== -1) {
           context.report({ loc: context.sourceCode.getLocFromIndex(index), message: MESSAGE });
         }

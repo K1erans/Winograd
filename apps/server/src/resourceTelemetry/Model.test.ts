@@ -69,6 +69,7 @@ function desktopSnapshot(
   electronProcesses: ReadonlyArray<DesktopElectronProcessMetric>,
 ): DesktopHostTelemetrySnapshot {
   const sampledAt = DateTime.makeUnsafe(sampledAtUnixMs);
+
   return {
     version: 1,
     type: "desktopTelemetry",
@@ -141,6 +142,7 @@ describe("resource telemetry process model", () => {
 
   it("deduplicates Electron metrics and classifies Electron descendants", () => {
     const electronStart = 10_000;
+
     const result = merge({
       native: nativeSnapshot(BASE_TIME_MS, [
         processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 }),
@@ -183,14 +185,17 @@ describe("resource telemetry process model", () => {
       processSample({ pid: 301, ppid: 300, startTimeMs: 3_000, cpuPercent: 3 }),
       processSample({ pid: 900, ppid: SERVER_PID, startTimeMs: 3_000, cpuPercent: 1 }),
     ];
+
     const desktop = desktopSnapshot(BASE_TIME_MS, [
       electronMetric({ pid: 300, creationTimeMs: 1_000, type: "Browser" }),
     ]);
+
     const first = merge({
       sidecarPid: 900,
       native: nativeSnapshot(BASE_TIME_MS, samples),
       desktop,
     });
+
     const result = merge({
       sidecarPid: 900,
       previous: first,
@@ -271,6 +276,7 @@ describe("resource telemetry process model", () => {
         }),
       ]),
     });
+
     const second = merge({
       previous: first,
       native: nativeSnapshot(
@@ -304,6 +310,7 @@ describe("resource telemetry process model", () => {
       ]),
       desktop: desktopSnapshot(BASE_TIME_MS + 10_000, []),
     });
+
     const second = merge({
       previous: first,
       native: nativeSnapshot(
@@ -332,12 +339,14 @@ describe("resource telemetry process model", () => {
       type: "Browser",
       cpuPercent: 50,
     });
+
     const first = merge({
       native: nativeSnapshot(BASE_TIME_MS, [
         processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 1_000 }),
       ]),
       desktop: desktopSnapshot(BASE_TIME_MS, [metric]),
     });
+
     const second = merge({
       previous: first,
       native: nativeSnapshot(
@@ -377,6 +386,7 @@ describe("resource telemetry process model", () => {
       counters: emptyTelemetryCounters(),
       updatePrevious: true,
     });
+
     const reused = mergeProcesses({
       serverPid: SERVER_PID,
       sidecarPid: Option.none(),
@@ -418,6 +428,7 @@ describe("resource telemetry process model", () => {
         }),
       ]),
     });
+
     const second = merge({
       previous: first,
       native: nativeSnapshot(
@@ -436,6 +447,7 @@ describe("resource telemetry process model", () => {
         2,
       ),
     });
+
     const server = second.processes[0]!;
 
     expect(server.cpuPercent).toBe(25);
@@ -460,6 +472,7 @@ describe("resource telemetry process model", () => {
         }),
       ]),
     });
+
     const second = merge({
       previous: first,
       native: nativeSnapshot(
@@ -477,6 +490,7 @@ describe("resource telemetry process model", () => {
         2,
       ),
     });
+
     const desktopOnly = mergeProcesses({
       serverPid: SERVER_PID,
       sidecarPid: Option.none(),
@@ -522,6 +536,7 @@ describe("resource telemetry process model", () => {
         }),
       ]),
     });
+
     const decreased = merge({
       previous: first,
       native: nativeSnapshot(
@@ -539,6 +554,7 @@ describe("resource telemetry process model", () => {
         2,
       ),
     });
+
     const delayed = merge({
       previous: decreased,
       native: nativeSnapshot(
@@ -575,6 +591,7 @@ describe("resource telemetry process model", () => {
         processSample({ pid: 200, ppid: SERVER_PID, startTimeMs: 2_000 }),
       ]),
     });
+
     const second = merge({
       previous: first,
       native: nativeSnapshot(
@@ -593,6 +610,7 @@ describe("resource telemetry process model", () => {
         2,
       ),
     });
+
     const reused = second.processes.find((process) => process.identity.pid === 200)!;
 
     expect(reused.identity.startTimeMs).toBe(9_000);

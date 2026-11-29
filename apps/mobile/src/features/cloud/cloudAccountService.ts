@@ -26,6 +26,7 @@ import {
 import { removeCloudEnvironments } from "./cloud-drafts";
 import { clearConnectOnboardingRequest, requestConnectOnboarding } from "./connectOnboarding";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
+import { Predicate } from "effect";
 
 type ClerkInstance = ReturnType<typeof getClerkInstance>;
 
@@ -59,7 +60,9 @@ const cleanUpCloudAccount = async (
     reportFailure: false,
     reportDefect: false,
   });
-  if (removal._tag !== "Success") throw squashAtomCommandFailure(removal);
+
+  if (!Predicate.isTagged(removal, "Success")) throw squashAtomCommandFailure(removal);
+
   const results = await Promise.all([
     settleAsyncResult(() =>
       runtime.runPromiseExit(
@@ -76,6 +79,7 @@ const cleanUpCloudAccount = async (
         ]
       : []),
   ]);
+
   for (const result of results) {
     reportAtomCommandResult(result, { label: "cloud account cleanup" });
   }
@@ -94,14 +98,17 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
   cleanUp: ({ source, accountId, wasActive }) => cleanUpCloudAccount(source, accountId, wasActive),
   prepare: async ({ source, accountId, isCurrent }) => {
     const storedAccount = await getComposerCloudAccountId();
+
     if (storedAccount !== null && storedAccount !== accountId) {
       await cleanUpCloudAccount(source, storedAccount, false);
     }
+
     if (!isCurrent()) return;
     await restoreCloudComposerDrafts(accountId);
   },
   activate: ({ source, accountId, isAccountTransition }) => {
     activateCloudRelayAccount(accountId, clerkTokenReader(source));
+
     // Issued after cleanup so the sheet never lists the previous account's environments.
     if (isAccountTransition) requestConnectOnboarding(accountId);
   },

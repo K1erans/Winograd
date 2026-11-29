@@ -32,6 +32,7 @@ it.each(["plain", "formatted"] as const)(
         </table>
       </div>
     );
+
     const url = (length: number) => `https://github.com/search?q=${"a".repeat(length)}`;
     await using screen = await render(link(url(128)));
     const initialElementCount = screen.container.querySelectorAll("a *").length;
@@ -44,6 +45,7 @@ it.each(["plain", "formatted"] as const)(
       expect(anchor.getAttribute("href")).toBe(longUrl);
       expect(anchor.textContent).toBe(longUrl + (kind === "formatted" ? " details" : ""));
       expect(anchor.querySelectorAll("*")).toHaveLength(initialElementCount);
+
       if (kind === "formatted")
         expect(anchor.querySelector("strong")?.textContent).toBe(" details");
       expect(table.scrollWidth).toBeLessThanOrEqual(

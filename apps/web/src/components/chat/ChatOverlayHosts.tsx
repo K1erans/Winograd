@@ -45,10 +45,13 @@ function makeThreadOverlayAtom<T>(label: string): ThreadOverlayAtom<T> {
     Atom.keepAlive,
     Atom.withLabel(`chat:${label}`),
   );
+
   registerThreadOverlay((threadKey) => {
     const entry = appAtomRegistry.get(atom);
+
     if (entry !== null && entry.threadKey !== threadKey) closeThreadOverlay(atom);
   });
+
   return atom;
 }
 
@@ -58,6 +61,7 @@ function closeThreadOverlay<T>(atom: ThreadOverlayAtom<T>): void {
 
 function useThreadOverlay<T>(atom: ThreadOverlayAtom<T>, threadKey: string | null): T | null {
   const entry = useAtomValue(atom);
+
   return threadKey !== null && entry?.threadKey === threadKey ? entry.value : null;
 }
 
@@ -85,7 +89,9 @@ export function PullRequestThreadDialogHost(props: {
   }) => Promise<void> | void;
 }) {
   const state = useThreadOverlay(pullRequestThreadDialogAtom, props.threadKey);
+
   if (state === null) return null;
+
   return (
     <PullRequestThreadDialog
       key={state.key}
@@ -115,6 +121,7 @@ export function DeviceSetupDialogHost(props: {
 }) {
   const open = useThreadOverlay(deviceSetupDialogAtom, props.threadKey) !== null;
   const { threadRef } = props;
+
   return (
     <Dialog
       open={open}
@@ -151,6 +158,7 @@ export function BranchRestoreConfirmHost(props: {
   readonly onConfirm: () => void;
 }) {
   const open = useThreadOverlay(branchRestoreConfirmAtom, props.threadKey) !== null;
+
   return (
     <AlertDialog
       open={open}
@@ -220,8 +228,10 @@ export function RevertConfirmHost(props: {
   readonly onConfirm: (turnCount: number, messageId: MessageId, restoreFiles: boolean) => void;
 }) {
   const pending = useThreadOverlay(revertConfirmAtom, props.threadKey);
+
   const checkpoint =
     pending === null ? undefined : findRevertCheckpoint(props.projection, pending.turnCount);
+
   // Only a missing snapshot depends on the task folder: its repositories may still restore.
   const taskFolderQuery = useEnvironmentQuery(
     checkpoint?.status === "missing" && props.taskFolderPath !== null
@@ -231,6 +241,7 @@ export function RevertConfirmHost(props: {
         })
       : null,
   );
+
   const fileRestore =
     // The server refuses file restore outside an isolated worktree.
     props.projection === null || props.worktreePath === null
@@ -240,11 +251,13 @@ export function RevertConfirmHost(props: {
           checkpoint,
           taskFolder: taskFolderQuery.data?.taskFolder,
         });
+
   const confirm = (restoreFiles: boolean) => {
     if (pending === null || (restoreFiles && fileRestore === null)) return;
     closeThreadOverlay(revertConfirmAtom);
     props.onConfirm(pending.turnCount, pending.messageId, restoreFiles);
   };
+
   return (
     <AlertDialog
       open={pending !== null}

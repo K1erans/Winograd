@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import type * as Types from "effect/Types";
 
 import {
   ServerAuthDpopReplayKeyCalculationError,
@@ -18,6 +19,7 @@ import {
 } from "./EnvironmentAuth.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import { requestUrl } from "../requestUrl.ts";
+import { Predicate } from "effect";
 
 export const DPOP_REPLAY_MARKER_PREFIX = "dpop-proof-";
 
@@ -63,31 +65,42 @@ export const checkRequestDpopProof = Effect.fn("dpop.checkRequestDpopProof")(fun
 }) {
   const proof = input.proof ?? input.request.headers.dpop;
   const url = requestUrl(input.request);
+
   if (Option.isNone(url)) {
     return yield* new ServerAuthInvalidCredentialError({
       diagnostic: "Invalid DPoP request URL.",
     });
   }
+
   const now = yield* DateTime.now;
-  const result = verifyDpopProof({
+
+  const verifyInput: Types.Mutable<Parameters<typeof verifyDpopProof>[0]> = {
     proof,
     method: input.request.method,
     url: url.value.href,
     nowEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
-    ...(input.expectedThumbprint ? { expectedThumbprint: input.expectedThumbprint } : {}),
-    ...(input.expectedAccessToken ? { expectedAccessToken: input.expectedAccessToken } : {}),
-  });
+  };
+
+  if (input.expectedThumbprint) verifyInput.expectedThumbprint = input.expectedThumbprint;
+
+  if (input.expectedAccessToken) verifyInput.expectedAccessToken = input.expectedAccessToken;
+
+  const result = verifyDpopProof(verifyInput);
+
   if (!result.ok) {
     yield* Effect.annotateCurrentSpan({
       "environment.dpop.failure_code": result.code,
     });
+
     return yield* new ServerAuthInvalidCredentialError({
       diagnostic: result.reason,
       dpopFailureReason: mapDpopFailureReason(result.code),
     });
   }
+
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const digest = yield* Digest.Digest;
+
   const consume: Effect.Effect<void, ServerAuthInvalidCredentialError | ServerAuthInternalError> =
     Effect.gen(function* () {
       const replayKey = yield* digest
@@ -101,6 +114,7 @@ export const checkRequestDpopProof = Effect.fn("dpop.checkRequestDpopProof")(fun
               }),
           ),
         );
+
       yield* secretStore
         .create(
           `${DPOP_REPLAY_MARKER_PREFIX}${replayKey}`,
@@ -117,16 +131,19 @@ export const checkRequestDpopProof = Effect.fn("dpop.checkRequestDpopProof")(fun
           Effect.catchIf(ServerSecretStore.isSecretStoreError, (error) =>
             Effect.gen(function* () {
               const mapped = mapDpopReplayStoreError(error);
-              if (mapped._tag === "ServerAuthInvalidCredentialError") {
+
+              if (Predicate.isTagged(mapped, "ServerAuthInvalidCredentialError")) {
                 yield* Effect.annotateCurrentSpan({
                   "environment.dpop.failure_code": mapped.dpopFailureReason,
                 });
               }
+
               return yield* mapped;
             }),
           ),
         );
     });
+
   return { thumbprint: result.thumbprint, consume };
 });
 
@@ -135,5 +152,6 @@ export const verifyRequestDpopProof = Effect.fn("dpop.verifyRequestDpopProof")(f
 ) {
   const proof = yield* checkRequestDpopProof(input);
   yield* proof.consume;
+
   return proof.thumbprint;
 });

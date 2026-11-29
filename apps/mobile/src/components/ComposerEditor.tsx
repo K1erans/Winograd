@@ -73,30 +73,38 @@ export function ComposerEditor({
   const draft = useComposerDraft(draftKey ?? null);
   const readResetGeneration = useComposerDraftResetGeneration(draftKey ?? null);
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
+
   const preferredEnterBehavior = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.composerEnterBehavior
     : undefined;
+
   const contextHistory = createComposerDraftContextHistory();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the attachment file leases held for native text undo when the history is replaced or unmounts
   useEffect(() => () => contextHistory.dispose(), [contextHistory]);
+
   const changeText = (text: string) => {
     const restored = contextHistory.restore(
       text,
       draftKey ? getComposerDraftSnapshot(draftKey) : draft,
     );
+
     props.onChangeText(text);
+
     if (draftKey) {
       setComposerDraftContext(draftKey, restored.context);
       appendComposerDraftAttachments(draftKey, restored.attachments, { restore: true });
     }
   };
+
   const [selected, setSelected] = useState<{ source: string; start: number; end: number } | null>(
     null,
   );
+
   const linkedEnvironments = useLinkedEnvironments(environmentId ?? null);
   const models = useModelMentions(environmentId ?? draft.project?.environmentId, props.value);
   const contextImports = useAtomValue(composerContextImportsAtom);
   const importing = draftKey ? contextImports[draftKey] === true : false;
+
   const pasteContext = async (
     clipboard: Parameters<NonNullable<NativeComposerEditorProps["onPasteContext"]>>[0],
   ) => {
@@ -111,8 +119,10 @@ export function ComposerEditor({
     const operation = startComposerDraftOperation(draftKey);
     const { signal } = operation;
     setComposerContextImporting(draftKey, true);
+
     const settled = await settlePromise(async () => {
       const retained = getComposerDraftAfterSelection(draftKey, insertion);
+
       const result = await importComposerContextClipboard(
         clipboard,
         retained.attachments.length,
@@ -121,25 +131,33 @@ export function ComposerEditor({
         environmentId,
         linkedEnvironments,
       );
+
       if (signal.aborted) return;
+
       if (!result) {
         insertComposerDraftText(draftKey, clipboard.text, insertion);
+
         return;
       }
+
       if (!insertComposerDraftContext(draftKey, result, insertion)) {
         Dialog.alert(
           gt("Could not paste context"),
           gt("Remove some attachments or context items from the draft, then paste again."),
         );
+
         return;
       }
+
       const warnings: string[] = [];
+
       if (result.failures.length > 0)
         warnings.push(
           gt(
             "Some attachments could not be copied. Reconnect to the source environment and copy them again.",
           ),
         );
+
       if (result.skippedThreads.length > 0)
         warnings.push(
           gt(
@@ -150,14 +168,17 @@ export function ComposerEditor({
             },
           ),
         );
+
       if (warnings.length > 0)
         Dialog.alert(
           gt("Some context is unavailable"),
           [...warnings, gt("Those references are marked unavailable.")].join("\n\n"),
         );
     });
+
     operation.finish();
     setComposerContextImporting(draftKey, false);
+
     if (AsyncResult.isFailure(settled) && !signal.aborted) {
       const error = squashAtomCommandFailure(settled);
       Dialog.alert(
@@ -168,6 +189,7 @@ export function ComposerEditor({
       );
     }
   };
+
   const clipboardFragment =
     environmentId && draft.context
       ? encodeComposerContextFragment({
@@ -176,6 +198,7 @@ export function ComposerEditor({
           records: draft.context.records.map((record) => {
             if (!("attachmentId" in record)) return record;
             const attachment = draft.attachments.find((entry) => entry.id === record.attachmentId);
+
             return {
               ...record,
               attachmentId:
@@ -186,41 +209,54 @@ export function ComposerEditor({
           }),
         })
       : "";
+
   const openThreadLink = useOpenThreadLink(environmentId ?? null);
+
   const selectedReference = selected
     ? collectComposerContextReferences(selected.source)[0]
     : undefined;
+
   const selectedCitation = selected
     ? collectAssistantCitations(selected.source)[0]?.citation
     : undefined;
+
   const selectedSkillName = selected?.source.match(/^\p{Sc}(.+)$/u)?.[1];
+
   const selectedSkill = selectedSkillName
     ? props.skills?.find((skill) => skill.name === selectedSkillName)
     : undefined;
+
   const record = draft.context?.records.find(
     (entry) => entry.contextId === selectedReference?.contextId,
   );
+
   const removeSelected =
     props.readOnly || props.editable === false
       ? undefined
       : () => {
           if (!selected) return;
+
           if (props.value.slice(selected.start, selected.end) === selected.source) {
             changeText(props.value.slice(0, selected.start) + props.value.slice(selected.end));
             props.onSelectionChange?.({ start: selected.start, end: selected.start });
           }
+
           setSelected(null);
         };
+
   const commentSelectedCitation =
     props.readOnly || props.editable === false || !selected || !selectedCitation
       ? undefined
       : (comment: string) => {
           if (props.value.slice(selected.start, selected.end) !== selected.source) return;
+
           const next = serializeAssistantCitation(
             withAssistantCitationComment(selectedCitation, comment),
           );
+
           const text =
             props.value.slice(0, selected.start) + next + props.value.slice(selected.end);
+
           if (!assistantCitationDraftWithinLimit(text)) {
             Dialog.alert(
               gt("Could not update quote"),
@@ -228,13 +264,17 @@ export function ComposerEditor({
                 "This comment would make the message too long to send. Shorten the comment or draft.",
               ),
             );
+
             return;
           }
+
           const cursor = selected.start + next.length;
+
           if (draftKey)
             rememberComposerDraftSelection(draftKey, text, { start: cursor, end: cursor });
           changeText(text);
         };
+
   return (
     <>
       {/* Reset revision history with the recreated iOS view without aborting context imports. */}
@@ -253,23 +293,34 @@ export function ComposerEditor({
         onContextPress={(selection) => {
           if (chipsInert) {
             onInertChipPress?.();
+
             return;
           }
+
           const path = composerMentionPath(selection.source, draft.context);
+
           if (path && onOpenMention) {
             onOpenMention(path);
+
             return;
           }
+
           const model = enrichedModelReference(selection.source, models);
+
           if (model) {
             Dialog.alert(model.label, enrichedModelDetails(model));
+
             return;
           }
+
           const document = composerDocumentAttachment(selection.source, draft.context);
+
           if (document && onOpenAttachment) {
             onOpenAttachment(document);
+
             return;
           }
+
           setSelected(selection);
         }}
         onSelectionChange={(selection) => {
@@ -351,6 +402,7 @@ export function ComposerEditor({
     </>
   );
 }
+
 export type {
   ComposerEditorHandle,
   ComposerEditorSelection,

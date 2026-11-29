@@ -42,19 +42,39 @@ function selectChoices(
 ): ReadonlyArray<ProviderOptionChoice> {
   const seen = new Set<string>();
   const choices: Array<ProviderOptionChoice> = [];
+
   for (const candidate of candidates) {
     const id = choiceId(candidate.value);
+
     if (id === undefined || seen.has(id)) continue;
     seen.add(id);
     const description = boundedText(candidate.description, MAX_DESCRIPTION_LENGTH);
-    choices.push({
-      id,
-      label: boundedText(candidate.name, MAX_TEXT_LENGTH) || id,
-      ...(description ? { description } : {}),
-    });
+    const label = boundedText(candidate.name, MAX_TEXT_LENGTH) || id;
+    choices.push(description ? { id, label, description } : { id, label });
+
     if (choices.length === MAX_OPTION_CHOICES) break;
   }
+
   return choices;
+}
+
+interface MutableBooleanOptionDescriptor {
+  id: string;
+  label: string;
+  description?: string;
+  type: "boolean";
+  currentValue: boolean;
+  role?: "mode";
+}
+
+interface MutableSelectOptionDescriptor {
+  id: string;
+  label: string;
+  description?: string;
+  type: "select";
+  options: ReadonlyArray<ProviderOptionChoice>;
+  currentValue?: string;
+  role?: "reasoning" | "mode";
 }
 
 export function acpProviderOptionDescriptors(input: {
@@ -71,54 +91,75 @@ export function acpProviderOptionDescriptors(input: {
     if (option.category === "model" || option.category === "collaboration_mode") {
       continue;
     }
+
     const id = boundedOpaqueValue(option.id, MAX_TEXT_LENGTH);
+
     if (id === undefined || seen.has(id)) continue;
     seen.add(id);
+    const label = boundedText(option.name, MAX_TEXT_LENGTH) || id;
     const description = boundedText(option.description, MAX_DESCRIPTION_LENGTH);
-    const base = {
-      id,
-      label: boundedText(option.name, MAX_TEXT_LENGTH) || id,
-      ...(description ? { description } : {}),
-    } as const;
+
     if (option.type === "boolean") {
       if (option.category === "mode") hasModeCategory = true;
-      descriptors.push({
-        ...base,
+
+      const descriptor: MutableBooleanOptionDescriptor = {
+        id,
+        label,
         type: "boolean",
         currentValue: option.currentValue,
-        ...(option.category === "mode" ? { role: "mode" as const } : {}),
-      });
+      };
+
+      if (description) descriptor.description = description;
+
+      if (option.category === "mode") descriptor.role = "mode";
+      descriptors.push(descriptor);
+
       if (descriptors.length === MAX_OPTION_DESCRIPTORS) return descriptors;
       continue;
     }
+
     const choices = selectChoices(flattenSelectChoices(option.options));
+
     if (choices.length === 0) {
       seen.delete(id);
       continue;
     }
+
     if (option.category === "mode") hasModeCategory = true;
     const isThoughtLevel = isAcpThoughtLevelOption(option);
+
     if (isThoughtLevel) {
       mirroredModeChoiceSets.push(new Set(choices.map((choice) => choice.id)));
     }
+
     const currentValue = choiceId(option.currentValue);
-    descriptors.push({
-      ...base,
+
+    const descriptor: MutableSelectOptionDescriptor = {
+      id,
+      label,
       type: "select",
       options: choices,
-      ...(currentValue && choices.some((choice) => choice.id === currentValue)
-        ? { currentValue }
-        : {}),
-      ...(isThoughtLevel
-        ? { role: "reasoning" as const }
-        : option.category === "mode"
-          ? { role: "mode" as const }
-          : {}),
-    });
+    };
+
+    if (description) descriptor.description = description;
+
+    if (currentValue && choices.some((choice) => choice.id === currentValue)) {
+      descriptor.currentValue = currentValue;
+    }
+
+    if (isThoughtLevel) {
+      descriptor.role = "reasoning";
+    } else if (option.category === "mode") {
+      descriptor.role = "mode";
+    }
+
+    descriptors.push(descriptor);
+
     if (descriptors.length === MAX_OPTION_DESCRIPTORS) return descriptors;
   }
 
   const modeState = input.modeState;
+
   if (modeState !== undefined && !hasModeCategory) {
     const choices = selectChoices(
       modeState.availableModes.map((mode) => ({
@@ -127,28 +168,34 @@ export function acpProviderOptionDescriptors(input: {
         description: mode.description,
       })),
     );
+
     const currentValue = choiceId(modeState.currentModeId);
+
     // Some agents duplicate modes in config options; show each control once.
     const duplicatesKnownModeDescriptor = mirroredModeChoiceSets.some(
       (choiceIds) =>
         choiceIds.size === choices.length && choices.every((choice) => choiceIds.has(choice.id)),
     );
+
     if (
       choices.length > 1 &&
       !duplicatesKnownModeDescriptor &&
       !seen.has(ACP_SESSION_MODE_OPTION_ID)
     ) {
-      descriptors.push({
+      const descriptor: MutableSelectOptionDescriptor = {
         id: ACP_SESSION_MODE_OPTION_ID,
         label: "Mode",
         description: "Session mode advertised by the ACP agent.",
         type: "select",
         options: choices,
-        ...(currentValue && choices.some((choice) => choice.id === currentValue)
-          ? { currentValue }
-          : {}),
         role: "mode",
-      });
+      };
+
+      if (currentValue && choices.some((choice) => choice.id === currentValue)) {
+        descriptor.currentValue = currentValue;
+      }
+
+      descriptors.push(descriptor);
     }
   }
 

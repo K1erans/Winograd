@@ -13,9 +13,11 @@ async function loadCliMain(): Promise<typeof import("./binMain.ts")> {
   const require = NodeModule.createRequire(import.meta.url);
   // require() resolves links in the executable path, such as a Windows junction.
   const cliUrl = NodeURL.pathToFileURL(require.resolve(process.execPath)).href;
+
   const hook = NodeModule.registerHooks({
     load(url, context, next) {
       if (url !== cliUrl) return next(url, context);
+
       return {
         format: "module",
         source: new Uint8Array(NodeSea.getRawAsset("binMain.mjs")),
@@ -23,7 +25,9 @@ async function loadCliMain(): Promise<typeof import("./binMain.ts")> {
       };
     },
   });
+
   try {
+    // SAFETY: the load hook above serves the embedded binMain.mjs bundle for this exact URL.
     return require(process.execPath) as typeof import("./binMain.ts");
   } finally {
     hook.deregister();
@@ -50,7 +54,9 @@ if (
   // else go through the full CLI.
   const launcher =
     process.argv[2] === "__service-launcher" ? await import("./cli/serviceLauncher.ts") : undefined;
+
   const launcherOptions = launcher?.parseServiceLauncherArgs(process.argv.slice(3));
+
   if (launcher !== undefined && launcherOptions !== undefined) {
     await launcher.runServiceLauncherCli(launcherOptions);
   } else if (process.argv[2] === "__process-launcher") {

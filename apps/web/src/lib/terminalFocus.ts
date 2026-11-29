@@ -8,10 +8,14 @@ export type TerminalFocusOwner = "drawer" | "right-panel";
 
 export function getTerminalFocusOwner(): TerminalFocusOwner | null {
   const activeElement = document.activeElement;
+
   if (!(activeElement instanceof HTMLElement)) return null;
+
   if (!activeElement.isConnected) return null;
   const owner = activeElement.closest<HTMLElement>("[data-terminal-owner]")?.dataset.terminalOwner;
+
   if (owner === "drawer" || owner === "right-panel") return owner;
+
   return null;
 }
 
@@ -22,6 +26,7 @@ export function isTerminalFocused(): boolean {
 export function subscribeToTerminalFocusChanges(listener: () => void): () => void {
   window.addEventListener("focusin", listener, true);
   window.addEventListener("focusout", listener, true);
+
   return () => {
     window.removeEventListener("focusin", listener, true);
     window.removeEventListener("focusout", listener, true);
@@ -38,14 +43,17 @@ interface TerminalFocusTarget {
 
 const focusTargets = new Set<TerminalFocusTarget>();
 const lastThreadFocus = new Map<string, "composer" | { terminalId: string }>();
+
 // One request at a time: the newest terminal the user asked for wins, so an
 // older request never fires later and steals focus.
 let pendingFocus: { readonly threadKey: string; readonly terminalId: string } | null = null;
+
 // The thread ChatView currently shows, and the thread a navigating handler
 // asked to focus a terminal in. The mark outlives `pendingFocus`: the new
 // thread's viewports mount and consume the handler's request in the commit's
 // layout phase, before ChatView's thread-enter effect runs.
 let enteredThreadKey: string | null = null;
+
 // Drawer visibility reruns reuse the root; a remounted chat must not inherit parked requests.
 const lastEnteredThreadByRoot = new WeakMap<HTMLElement, string>();
 let navigationRequestThreadKey: string | null = null;
@@ -64,6 +72,7 @@ function focusMountedTarget(threadKey: string, terminalId: string): boolean {
       return true;
     }
   }
+
   return false;
 }
 
@@ -86,6 +95,7 @@ export function focusActiveDrawerTerminal(threadRef: ScopedThreadRef): void {
     useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
     threadRef,
   );
+
   if (terminalOpen && activeTerminalId) focusTerminal(threadRef, activeTerminalId);
   else cancelTerminalFocus(threadRef);
 }
@@ -96,7 +106,9 @@ export function focusActivePanelTerminal(threadRef: ScopedThreadRef): void {
     useRightPanelStore.getState().byThreadKey,
     threadRef,
   );
+
   const surface = isOpen ? surfaces.find((candidate) => candidate.id === activeSurfaceId) : null;
+
   if (surface?.kind === "terminal") focusTerminal(threadRef, surface.activeTerminalId);
 }
 
@@ -112,6 +124,7 @@ export function focusPanelTerminalAfterClose(
     useRightPanelStore.getState().byThreadKey,
     threadRef,
   );
+
   if (activeSurfaceId !== previousActiveSurfaceId) focusActivePanelTerminal(threadRef);
 }
 
@@ -132,19 +145,24 @@ export function restoreFocusOnThreadEnter(
   content: { readonly root: HTMLElement; readonly focusComposer: () => void },
 ): () => void {
   const threadKey = scopedThreadKey(threadRef);
+
   const requestedByHandler =
     navigationRequestThreadKey === threadKey ||
     (lastEnteredThreadByRoot.get(content.root) === threadKey &&
       pendingFocus?.threadKey === threadKey);
+
   if (!requestedByHandler) pendingFocus = null;
   lastEnteredThreadByRoot.set(content.root, threadKey);
   navigationRequestThreadKey = null;
   enteredThreadKey = threadKey;
   const previous = lastThreadFocus.get(threadKey);
+
   const remember = () => {
     const element = content.root.ownerDocument.activeElement;
+
     if (!element) return;
     const terminal = Array.from(focusTargets).find((target) => target.element?.contains(element));
+
     if (terminal) {
       if (scopedThreadKey(terminal.threadRef) === threadKey)
         lastThreadFocus.set(threadKey, { terminalId: terminal.terminalId });
@@ -155,16 +173,21 @@ export function restoreFocusOnThreadEnter(
       lastThreadFocus.set(threadKey, "composer");
     }
   };
+
   content.root.ownerDocument.addEventListener("focusin", remember);
+
   if (!requestedByHandler) {
     const drawer = selectThreadTerminalUiState(
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
       threadRef,
     );
+
     const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
+
     const panelTerminal = panel.isOpen
       ? panel.surfaces.find((surface) => surface.id === panel.activeSurfaceId)
       : null;
+
     if (previous === "composer") {
       content.focusComposer();
     } else if (
@@ -181,9 +204,12 @@ export function restoreFocusOnThreadEnter(
       focusTerminal(threadRef, drawer.activeTerminalId);
     } else content.focusComposer();
   }
+
   if (requestedByHandler) remember();
+
   return () => {
     content.root.ownerDocument.removeEventListener("focusin", remember);
+
     // A handler navigating elsewhere marks its target before this cleanup runs.
     if (enteredThreadKey === threadKey) enteredThreadKey = null;
   };
@@ -200,6 +226,7 @@ function cancelTerminalFocus(threadRef: ScopedThreadRef): void {
  */
 export function consumePendingTerminalFocus(threadRef: ScopedThreadRef, terminalId: string): void {
   const threadKey = scopedThreadKey(threadRef);
+
   if (isPending(threadKey, terminalId) && focusMountedTarget(threadKey, terminalId)) {
     pendingFocus = null;
   }
@@ -207,9 +234,11 @@ export function consumePendingTerminalFocus(threadRef: ScopedThreadRef, terminal
 
 export function registerTerminalFocusTarget(target: TerminalFocusTarget): () => void {
   focusTargets.add(target);
+
   if (isPending(scopedThreadKey(target.threadRef), target.terminalId) && target.focus()) {
     pendingFocus = null;
   }
+
   return () => {
     focusTargets.delete(target);
   };
@@ -231,5 +260,6 @@ export function focusTerminalViewport(input: {
   if (!input.canOperate || !input.visible) return false;
   input.mount.focus({ preventScroll: true });
   input.surface?.focus();
+
   return input.mount.contains(document.activeElement);
 }

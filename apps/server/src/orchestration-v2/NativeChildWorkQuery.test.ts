@@ -87,12 +87,14 @@ const records = (olderRun: string, rootThreadSession: string) => ({
 const readChildren = (olderRun: string, rootThreadSession = ROOT) =>
   Effect.gen(function* () {
     const query = yield* NativeChildWorkQuery.NativeChildWorkQuery;
+
     return (yield* query.getNativeChildWork({ threadId: childThreadId })).children;
   }).pipe(
     Effect.provide(
       NativeChildWorkQuery.layer.pipe(
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
+            // SAFETY: records() builds the run and session rows the child work query reads.
             getThreadRecords: () => Effect.succeed(records(olderRun, rootThreadSession) as never),
           }),
         ),

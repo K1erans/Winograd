@@ -51,16 +51,20 @@ import * as OrchestrationHttp from "./http.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { Predicate } from "effect";
 
 const decodeBounded = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot)),
 );
+
 const decodeHistoryPage = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage)),
 );
+
 const decodeStreamItem = Schema.decodeUnknownSync(
   Schema.toCodecJson(OrchestrationV2ThreadStreamItem),
 );
+
 const encodeStreamItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadStreamItem));
 
 const provider = ProviderInstanceId.make("codex");
@@ -81,9 +85,11 @@ const store = Layer.mergeAll(
   ),
   SqlitePersistence.layerMemory,
 );
+
 const management = Layer.unwrap(
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
+
     return Layer.mock(ThreadManagementService.ThreadManagementService)({
       ensureLegacyTranscript: () => Effect.void,
       getThreadSnapshot: (id) => projections.getThreadSnapshot(id).pipe(Effect.orDie),
@@ -102,6 +108,7 @@ const management = Layer.unwrap(
 class OrchestrationApi extends HttpApi.make("environment").add(
   EnvironmentHttpApi.groups.orchestration,
 ) {}
+
 const auth = Layer.succeed(EnvironmentAuthenticatedAuth, (effect) =>
   effect.pipe(
     Effect.provideService(EnvironmentAuthenticatedPrincipal, {
@@ -154,6 +161,7 @@ function runCreated(
   at: DateTime.Utc,
 ): OrchestrationV2DomainEvent {
   const rootNodeId = NodeId.make(`node:${runId}`);
+
   return {
     id: EventId.make(`event:${runId}:created`),
     type: "run.created",
@@ -209,23 +217,34 @@ function itemUpdated(
     completedAt: at,
     updatedAt: at,
   };
+
   const payload: OrchestrationV2TurnItem =
     type === "command_execution"
       ? { ...base, type, input: `echo ${key}`, output: `output ${key}`, exitCode: 0 }
       : { ...base, type, message: key };
-  return {
-    id: EventId.make(`event:${threadId}:${key}`),
-    type: "turn-item.updated",
-    threadId,
-    ...(runId === null ? {} : { runId }),
-    occurredAt: at,
-    payload,
-  };
+
+  return runId === null
+    ? {
+        id: EventId.make(`event:${threadId}:${key}`),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: at,
+        payload,
+      }
+    : {
+        id: EventId.make(`event:${threadId}:${key}`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: at,
+        payload,
+      };
 }
 
 // A conversation turn whose records (message, checkpoint, subagent) repeat in its turn items.
 function bodiesEvents(at: DateTime.Utc): OrchestrationV2DomainEvent[] {
   const event = (key: string, rest: Pick<OrchestrationV2DomainEvent, "type" | "payload">) =>
+    // SAFETY: callers pair each event type with its own payload shape.
     ({
       id: EventId.make(`event:${BODIES}:${key}`),
       threadId: BODIES,
@@ -233,9 +252,11 @@ function bodiesEvents(at: DateTime.Utc): OrchestrationV2DomainEvent[] {
       occurredAt: at,
       ...rest,
     }) as OrchestrationV2DomainEvent;
-  const item = (key: string, ordinal: number, fields: object) =>
+
+  const item = (key: string, ordinal: number, fields: Partial<OrchestrationV2TurnItem>) =>
     event(`${key}-item`, {
       type: "turn-item.updated",
+      // SAFETY: `fields` supplies the type-specific members that complete the common turn-item base.
       payload: {
         id: TurnItemId.make(`turn-item:${BODIES}:${key}`),
         threadId: BODIES,
@@ -254,6 +275,7 @@ function bodiesEvents(at: DateTime.Utc): OrchestrationV2DomainEvent[] {
         ...fields,
       } as OrchestrationV2TurnItem,
     });
+
   const message = (key: string, role: "user" | "assistant", text: string) =>
     event(`${key}-message`, {
       type: "message.updated",
@@ -272,7 +294,9 @@ function bodiesEvents(at: DateTime.Utc): OrchestrationV2DomainEvent[] {
         updatedAt: at,
       },
     });
+
   const files = [{ path: "src/index.ts", kind: "modified", additions: 4, deletions: 2 }];
+
   return [
     threadCreated(BODIES, at),
     runCreated(BODIES, bodiesRun, at),
@@ -291,7 +315,7 @@ function bodiesEvents(at: DateTime.Utc): OrchestrationV2DomainEvent[] {
       type: "subagent",
       subagentId: bodiesSubagent(at).id,
       origin: "app_owned",
-      driver: "codex",
+      driver: ProviderDriverKind.make("codex"),
       providerInstanceId: provider,
       childThreadId: null,
       prompt: bodiesSubagent(at).prompt,
@@ -357,12 +381,15 @@ function bodiesSubagent(at: DateTime.Utc): OrchestrationV2Subagent {
 // Live after the snapshot: a reply pair, then a subagent update that repeats its prompt.
 function bodiesLiveTail(): OrchestrationV2StoredEvent[] {
   const at = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+
   const [reply, replyItem] = bodiesEvents(at).filter((event) =>
     String(event.id).includes(":reply-"),
   );
+
   return [
     reply!,
     replyItem!,
+    // SAFETY: a subagent.updated event carrying a full subagent payload.
     {
       id: EventId.make(`event:${BODIES}:task-progress`),
       type: "subagent.updated",
@@ -377,6 +404,7 @@ function bodiesLiveTail(): OrchestrationV2StoredEvent[] {
 const seed = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const at = yield* DateTime.now;
+
   const events: OrchestrationV2DomainEvent[] = [
     threadCreated(PARENT, at),
     runCreated(PARENT, parentRun, at),
@@ -392,6 +420,7 @@ const seed = Effect.gen(function* () {
     itemUpdated(LONG, longRun, "result", 92, at, "run_interrupt_result"),
     ...bodiesEvents(at),
   ];
+
   for (const event of events) yield* projections.apply(event);
 });
 
@@ -409,6 +438,7 @@ const TestLayer = Layer.mergeAll(
 const withHttp = <A>(use: (get: (path: string) => Promise<Response>) => Promise<A>) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<Layer.Success<typeof TestLayer>>();
+
     const appLayer = HttpApiBuilder.layer(OrchestrationApi).pipe(
       Layer.provide(OrchestrationHttp.layer),
       Layer.provide(auth),
@@ -417,6 +447,7 @@ const withHttp = <A>(use: (get: (path: string) => Promise<Response>) => Promise<
       Layer.provide(Etag.layerWeak),
       Layer.provide(NodeServices.layer),
     );
+
     return yield* Effect.acquireUseRelease(
       Effect.sync(() => HttpRouter.toWebHandler(appLayer, { disableLogger: true })),
       ({ handler }) =>
@@ -439,9 +470,12 @@ const firstSnapshot = (input: Parameters<typeof subscribeOrchestrationV2Thread>[
   subscribeOrchestrationV2Thread(input).pipe(
     Effect.flatMap((stream) => Stream.runHead(stream)),
     Effect.map((head) => {
-      if (head._tag !== "Some" || head.value.kind !== "snapshot") throw new Error("No snapshot");
+      if (!Predicate.isTagged(head, "Some") || head.value.kind !== "snapshot")
+        throw new Error("No snapshot");
       const decoded = decodeStreamItem(JSON.parse(JSON.stringify(encodeStreamItem(head.value))));
+
       if (decoded.kind !== "snapshot") throw new Error("No snapshot");
+
       return { raw: head.value, decoded };
     }),
   );
@@ -475,6 +509,7 @@ it.layer(TestLayer)("compact bounded snapshot transport", (it) => {
         const { projection: _legacyProjection, ...legacyRest } = legacy;
         assert.deepStrictEqual(compactRest, legacyRest);
         assert.deepStrictEqual(boundedSnapshotProjection(compact), legacy.projection);
+
         return { legacy, compact };
       }).pipe(
         Effect.tap(({ legacy }) =>
@@ -547,11 +582,13 @@ it.layer(TestLayer)("compact bounded snapshot transport", (it) => {
     it.effect("WS: bounded snapshots stay unchanged unless the client opts in", () =>
       Effect.gen(function* () {
         const legacy = yield* firstSnapshot({ threadId, acceptBoundedSnapshot: true });
+
         const compact = yield* firstSnapshot({
           threadId,
           acceptBoundedSnapshot: true,
           acceptCompactTurnItems: true,
         });
+
         const full = yield* firstSnapshot({ threadId, acceptCompactTurnItems: true });
 
         assert.isUndefined(legacy.decoded.turnItemsOmitLocalVisible);
@@ -593,15 +630,18 @@ it.layer(TestLayer)("compact bounded snapshot transport", (it) => {
             assert.notInclude(compactBody, marker);
             assert.include(dedupedBody, marker);
           }
+
           assert.isBelow(dedupedBody.length, compactBody.length);
           assert.deepStrictEqual(
             boundedSnapshotProjection(decodeBounded(dedupedBody)),
             boundedSnapshotProjection(decodeBounded(compactBody)),
           );
+
           // The client sends both opt-ins: bodies restore after the ID table resolves.
           const tabledBody = await (
             await get(`${base}?compactTurnItems=1&dedupeBodies=1&compactIds=1`)
           ).text();
+
           assert.property(JSON.parse(tabledBody), "ids");
           assert.deepStrictEqual(
             boundedSnapshotProjection(decodeBounded(tabledBody)),
@@ -625,22 +665,29 @@ it.layer(TestLayer)("compact bounded snapshot transport", (it) => {
                 ),
               ),
             );
+
           const bounded = { acceptBoundedSnapshot: true, acceptCompactTurnItems: true };
+
           for (const mode of [bounded, {}]) {
             const [plainSnapshot, ...plainTail] = yield* subscribe(mode);
+
             const [dedupedSnapshot, ...dedupedTail] = yield* subscribe({
               ...mode,
               acceptDedupedBodies: true,
             });
+
             if (plainSnapshot?.kind !== "snapshot" || dedupedSnapshot?.kind !== "snapshot") {
               throw new Error("No snapshot");
             }
+
             assert.deepStrictEqual(
               boundedSnapshotProjection(dedupedSnapshot),
               boundedSnapshotProjection(plainSnapshot),
             );
+
             const payloads = (tail: typeof plainTail) =>
               tail.map((item) => (item.kind === "event" ? item.event.payload : null));
+
             const [reply, replyItem, progress] = payloads(plainTail);
             assert.deepStrictEqual(payloads(dedupedTail), [
               reply,

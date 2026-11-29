@@ -2,178 +2,185 @@ import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
 import { m } from "./i18n/messages";
+import { Predicate } from "effect";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<string, string> }>> = {
-  archive: [
-    { tag: "rect", attrs: { width: "20", height: "5", x: "2", y: "3", rx: "1" } },
-    { tag: "path", attrs: { d: "M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" } },
-    { tag: "path", attrs: { d: "M10 12h4" } },
-  ],
-  check: [{ tag: "path", attrs: { d: "M20 6 9 17l-5-5" } }],
-  timer: [
-    { tag: "line", attrs: { x1: "10", x2: "14", y1: "2", y2: "2" } },
-    { tag: "line", attrs: { x1: "12", x2: "15", y1: "14", y2: "11" } },
-    { tag: "circle", attrs: { cx: "12", cy: "14", r: "8" } },
-  ],
-  "chevron-right": [{ tag: "path", attrs: { d: "m9 19 7-7-7-7" } }],
-  "circle-check": [
-    { tag: "circle", attrs: { cx: "12", cy: "12", r: "10" } },
-    { tag: "path", attrs: { d: "m9 12 2 2 4-4" } },
-  ],
-  clock: [
-    { tag: "path", attrs: { d: "M12 6v6l4 2" } },
-    { tag: "circle", attrs: { cx: "12", cy: "12", r: "10" } },
-  ],
-  pencil: [
-    {
-      tag: "path",
-      attrs: {
-        d: "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
+type IconPathElement = { readonly tag: string; readonly attrs: Readonly<Record<string, string>> };
+
+const ICON_PATHS = new Map<string, ReadonlyArray<IconPathElement>>(
+  Object.entries({
+    archive: [
+      { tag: "rect", attrs: { width: "20", height: "5", x: "2", y: "3", rx: "1" } },
+      { tag: "path", attrs: { d: "M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" } },
+      { tag: "path", attrs: { d: "M10 12h4" } },
+    ],
+    check: [{ tag: "path", attrs: { d: "M20 6 9 17l-5-5" } }],
+    timer: [
+      { tag: "line", attrs: { x1: "10", x2: "14", y1: "2", y2: "2" } },
+      { tag: "line", attrs: { x1: "12", x2: "15", y1: "14", y2: "11" } },
+      { tag: "circle", attrs: { cx: "12", cy: "14", r: "8" } },
+    ],
+    "chevron-right": [{ tag: "path", attrs: { d: "m9 19 7-7-7-7" } }],
+    "circle-check": [
+      { tag: "circle", attrs: { cx: "12", cy: "12", r: "10" } },
+      { tag: "path", attrs: { d: "m9 12 2 2 4-4" } },
+    ],
+    clock: [
+      { tag: "path", attrs: { d: "M12 6v6l4 2" } },
+      { tag: "circle", attrs: { cx: "12", cy: "12", r: "10" } },
+    ],
+    pencil: [
+      {
+        tag: "path",
+        attrs: {
+          d: "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
+        },
       },
-    },
-    { tag: "path", attrs: { d: "m15 5 4 4" } },
-  ],
-  copy: [
-    { tag: "rect", attrs: { width: "14", height: "14", x: "8", y: "8", rx: "2", ry: "2" } },
-    { tag: "path", attrs: { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" } },
-  ],
-  folder: [
-    {
-      tag: "path",
-      attrs: {
-        d: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+      { tag: "path", attrs: { d: "m15 5 4 4" } },
+    ],
+    copy: [
+      { tag: "rect", attrs: { width: "14", height: "14", x: "8", y: "8", rx: "2", ry: "2" } },
+      { tag: "path", attrs: { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" } },
+    ],
+    folder: [
+      {
+        tag: "path",
+        attrs: {
+          d: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+        },
       },
-    },
-  ],
-  "git-branch": [
-    { tag: "line", attrs: { x1: "6", x2: "6", y1: "3", y2: "15" } },
-    { tag: "circle", attrs: { cx: "18", cy: "6", r: "3" } },
-    { tag: "circle", attrs: { cx: "6", cy: "18", r: "3" } },
-    { tag: "path", attrs: { d: "M18 9a9 9 0 0 1-9 9" } },
-  ],
-  hash: [
-    { tag: "line", attrs: { x1: "4", x2: "20", y1: "9", y2: "9" } },
-    { tag: "line", attrs: { x1: "4", x2: "20", y1: "15", y2: "15" } },
-    { tag: "line", attrs: { x1: "10", x2: "8", y1: "3", y2: "21" } },
-    { tag: "line", attrs: { x1: "16", x2: "14", y1: "3", y2: "21" } },
-  ],
-  "mail-open": [
-    {
-      tag: "path",
-      attrs: {
-        d: "M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z",
+    ],
+    "git-branch": [
+      { tag: "line", attrs: { x1: "6", x2: "6", y1: "3", y2: "15" } },
+      { tag: "circle", attrs: { cx: "18", cy: "6", r: "3" } },
+      { tag: "circle", attrs: { cx: "6", cy: "18", r: "3" } },
+      { tag: "path", attrs: { d: "M18 9a9 9 0 0 1-9 9" } },
+    ],
+    hash: [
+      { tag: "line", attrs: { x1: "4", x2: "20", y1: "9", y2: "9" } },
+      { tag: "line", attrs: { x1: "4", x2: "20", y1: "15", y2: "15" } },
+      { tag: "line", attrs: { x1: "10", x2: "8", y1: "3", y2: "21" } },
+      { tag: "line", attrs: { x1: "16", x2: "14", y1: "3", y2: "21" } },
+    ],
+    "mail-open": [
+      {
+        tag: "path",
+        attrs: {
+          d: "M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z",
+        },
       },
-    },
-    { tag: "path", attrs: { d: "m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10" } },
-  ],
-  "message-square": [
-    {
-      tag: "path",
-      attrs: {
-        d: "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z",
+      { tag: "path", attrs: { d: "m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10" } },
+    ],
+    "message-square": [
+      {
+        tag: "path",
+        attrs: {
+          d: "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z",
+        },
       },
-    },
-  ],
-  "message-square-plus": [
-    {
-      tag: "path",
-      attrs: {
-        d: "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z",
+    ],
+    "message-square-plus": [
+      {
+        tag: "path",
+        attrs: {
+          d: "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z",
+        },
       },
-    },
-    { tag: "path", attrs: { d: "M12 8v6" } },
-    { tag: "path", attrs: { d: "M9 11h6" } },
-  ],
-  pin: [
-    { tag: "path", attrs: { d: "M12 17v5" } },
-    {
-      tag: "path",
-      attrs: {
-        d: "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
+      { tag: "path", attrs: { d: "M12 8v6" } },
+      { tag: "path", attrs: { d: "M9 11h6" } },
+    ],
+    pin: [
+      { tag: "path", attrs: { d: "M12 17v5" } },
+      {
+        tag: "path",
+        attrs: {
+          d: "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
+        },
       },
-    },
-  ],
-  "pin-off": [
-    { tag: "path", attrs: { d: "M12 17v5" } },
-    { tag: "path", attrs: { d: "M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89" } },
-    { tag: "path", attrs: { d: "m2 2 20 20" } },
-    {
-      tag: "path",
-      attrs: {
-        d: "M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11",
+    ],
+    "pin-off": [
+      { tag: "path", attrs: { d: "M12 17v5" } },
+      { tag: "path", attrs: { d: "M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89" } },
+      { tag: "path", attrs: { d: "m2 2 20 20" } },
+      {
+        tag: "path",
+        attrs: {
+          d: "M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11",
+        },
       },
-    },
-  ],
-  "refresh-cw": [
-    { tag: "path", attrs: { d: "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" } },
-    { tag: "path", attrs: { d: "M21 3v5h-5" } },
-    { tag: "path", attrs: { d: "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" } },
-    { tag: "path", attrs: { d: "M8 16H3v5" } },
-  ],
-  settings: [
-    {
-      tag: "path",
-      attrs: {
-        d: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.51a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z",
+    ],
+    "refresh-cw": [
+      { tag: "path", attrs: { d: "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" } },
+      { tag: "path", attrs: { d: "M21 3v5h-5" } },
+      { tag: "path", attrs: { d: "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" } },
+      { tag: "path", attrs: { d: "M8 16H3v5" } },
+    ],
+    settings: [
+      {
+        tag: "path",
+        attrs: {
+          d: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.51a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z",
+        },
       },
-    },
-    { tag: "circle", attrs: { cx: "12", cy: "12", r: "3" } },
-  ],
-  "user-plus": [
-    { tag: "path", attrs: { d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" } },
-    { tag: "circle", attrs: { cx: "9", cy: "7", r: "4" } },
-    { tag: "line", attrs: { x1: "19", x2: "19", y1: "8", y2: "14" } },
-    { tag: "line", attrs: { x1: "22", x2: "16", y1: "11", y2: "11" } },
-  ],
-  "folder-plus": [
-    { tag: "path", attrs: { d: "M12 10v6" } },
-    { tag: "path", attrs: { d: "M9 13h6" } },
-    {
-      tag: "path",
-      attrs: {
-        d: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+      { tag: "circle", attrs: { cx: "12", cy: "12", r: "3" } },
+    ],
+    "user-plus": [
+      { tag: "path", attrs: { d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" } },
+      { tag: "circle", attrs: { cx: "9", cy: "7", r: "4" } },
+      { tag: "line", attrs: { x1: "19", x2: "19", y1: "8", y2: "14" } },
+      { tag: "line", attrs: { x1: "22", x2: "16", y1: "11", y2: "11" } },
+    ],
+    "folder-plus": [
+      { tag: "path", attrs: { d: "M12 10v6" } },
+      { tag: "path", attrs: { d: "M9 13h6" } },
+      {
+        tag: "path",
+        attrs: {
+          d: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+        },
       },
-    },
-  ],
-  "folder-tree": [
-    {
-      tag: "path",
-      attrs: {
-        d: "M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z",
+    ],
+    "folder-tree": [
+      {
+        tag: "path",
+        attrs: {
+          d: "M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z",
+        },
       },
-    },
-    {
-      tag: "path",
-      attrs: {
-        d: "M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z",
+      {
+        tag: "path",
+        attrs: {
+          d: "M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z",
+        },
       },
-    },
-    { tag: "path", attrs: { d: "M3 5a2 2 0 0 0 2 2h3" } },
-    { tag: "path", attrs: { d: "M3 3v13a2 2 0 0 0 2 2h3" } },
-  ],
-  "text-search": [
-    { tag: "path", attrs: { d: "M21 5H3" } },
-    { tag: "path", attrs: { d: "M10 12H3" } },
-    { tag: "path", attrs: { d: "M10 19H3" } },
-    { tag: "circle", attrs: { cx: "17", cy: "15", r: "3" } },
-    { tag: "path", attrs: { d: "m21 19-1.9-1.9" } },
-  ],
-  trash: [
-    { tag: "path", attrs: { d: "M3 6h18" } },
-    { tag: "path", attrs: { d: "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" } },
-    { tag: "path", attrs: { d: "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" } },
-    { tag: "line", attrs: { x1: "10", x2: "10", y1: "11", y2: "17" } },
-    { tag: "line", attrs: { x1: "14", x2: "14", y1: "11", y2: "17" } },
-  ],
-};
+      { tag: "path", attrs: { d: "M3 5a2 2 0 0 0 2 2h3" } },
+      { tag: "path", attrs: { d: "M3 3v13a2 2 0 0 0 2 2h3" } },
+    ],
+    "text-search": [
+      { tag: "path", attrs: { d: "M21 5H3" } },
+      { tag: "path", attrs: { d: "M10 12H3" } },
+      { tag: "path", attrs: { d: "M10 19H3" } },
+      { tag: "circle", attrs: { cx: "17", cy: "15", r: "3" } },
+      { tag: "path", attrs: { d: "m21 19-1.9-1.9" } },
+    ],
+    trash: [
+      { tag: "path", attrs: { d: "M3 6h18" } },
+      { tag: "path", attrs: { d: "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" } },
+      { tag: "path", attrs: { d: "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" } },
+      { tag: "line", attrs: { x1: "10", x2: "10", y1: "11", y2: "17" } },
+      { tag: "line", attrs: { x1: "14", x2: "14", y1: "11", y2: "17" } },
+    ],
+  }),
+);
 
 function createIconElement(name: string, tone: "neutral" | "destructive"): SVGSVGElement | null {
-  const paths = ICON_PATHS[name];
-  if (!paths || typeof document.createElementNS !== "function") {
+  const paths = ICON_PATHS.get(name);
+
+  if (!paths || !Predicate.isFunction(document.createElementNS)) {
     return null;
   }
+
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("xmlns", SVG_NS);
@@ -189,26 +196,33 @@ function createIconElement(name: string, tone: "neutral" | "destructive"): SVGSV
       ? "size-4.5 shrink-0 sm:size-4"
       : "size-4.5 shrink-0 text-muted-foreground sm:size-4",
   );
+
   for (const node of paths) {
     const child = document.createElementNS(SVG_NS, node.tag);
+
     for (const [key, value] of Object.entries(node.attrs)) {
       child.setAttribute(key, value);
     }
+
     svg.appendChild(child);
   }
+
   return svg;
 }
 
 function clampMenuPosition(menu: HTMLDivElement, preferredLeft: number, preferredTop: number) {
   const rect = menu.getBoundingClientRect();
+
   const left = Math.min(
     Math.max(4, preferredLeft),
     Math.max(4, window.innerWidth - rect.width - 4),
   );
+
   const top = Math.min(
     Math.max(4, preferredTop),
     Math.max(4, window.innerHeight - rect.height - 4),
   );
+
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
 }
@@ -217,17 +231,20 @@ function isNodeWithinMenuStack(target: EventTarget | null, menuStack: readonly H
   if (typeof Node !== "undefined" && target instanceof Node) {
     return menuStack.some((menu) => menu.contains(target));
   }
-  if (!target || typeof target !== "object") {
-    return false;
-  }
 
+  // Non-DOM targets (tests, detached fakes) link to their container through `parent`.
   let current: unknown = target;
-  while (current && typeof current === "object") {
-    if (menuStack.includes(current as HTMLDivElement)) {
+
+  while (Predicate.isObjectOrArray(current)) {
+    const candidate = current;
+
+    if (menuStack.some((menu) => Object.is(menu, candidate))) {
       return true;
     }
-    current = (current as { parent?: unknown }).parent;
+
+    current = Predicate.hasProperty(candidate, "parent") ? candidate.parent : undefined;
   }
+
   return false;
 }
 
@@ -248,11 +265,14 @@ export function showContextMenuFallback<T extends string>(
   source?: ContextMenuSource,
 ): Promise<T | null> {
   dismissContextMenu();
+
   return new Promise<T | null>((resolve) => {
     let focusedElement = document.activeElement;
+
     while (focusedElement?.shadowRoot?.activeElement) {
       focusedElement = focusedElement.shadowRoot.activeElement;
     }
+
     const previouslyFocusedElement = focusedElement instanceof HTMLElement ? focusedElement : null;
     const menuStack: HTMLDivElement[] = [];
     const submenuTriggerStack: Array<HTMLButtonElement | undefined> = [];
@@ -265,23 +285,30 @@ export function showContextMenuFallback<T extends string>(
       if (isDisposed) {
         return;
       }
+
       isDisposed = true;
+
       if (activeContextMenuDismiss === dismiss) {
         activeContextMenuDismiss = null;
       }
+
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("contextmenu", onContextMenu, true);
       document.removeEventListener("focusin", onFocusIn);
       window.removeEventListener("blur", onWindowBlur);
+
       const shouldRestoreFocus =
         restoreFocus && isNodeWithinMenuStack(document.activeElement, menuStack);
+
       for (const menu of menuStack) {
         menu.remove();
       }
+
       if (shouldRestoreFocus && previouslyFocusedElement?.isConnected) {
         previouslyFocusedElement.focus({ preventScroll: true });
       }
+
       resolve(result);
     };
 
@@ -294,16 +321,22 @@ export function showContextMenuFallback<T extends string>(
         event.metaKey
       )
         return;
+
       const level = menuStack.findIndex((menu) =>
         isNodeWithinMenuStack(document.activeElement, [menu]),
       );
+
       if (level < 0) return;
       const menu = menuStack[level]!;
+
       const buttons = [...menu.querySelectorAll<HTMLButtonElement>("button")].filter(
         (button) => !button.disabled,
       );
-      const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+
+      const active = document.activeElement;
+      const index = buttons.findIndex((button) => button === active);
       let target: HTMLButtonElement | undefined;
+
       switch (event.key) {
         case "ArrowDown":
           target = buttons[(index + 1) % buttons.length];
@@ -333,21 +366,26 @@ export function showContextMenuFallback<T extends string>(
         // Fall through to cancel this submenu only.
         case "Escape": {
           const parent = submenuTriggerStack[level];
+
           if (parent) {
             parent.focus({ preventScroll: true });
             closeMenusFromLevel(level);
           } else cleanup(null);
           break;
         }
+
         case "Tab":
           // Tab closes the menu and continues from the element that opened it.
           cleanup(null);
+
           return;
         default:
           return;
       }
+
       event.preventDefault();
       event.stopPropagation();
+
       if (target && target !== submenuTriggerStack[level + 1]) closeMenusFromLevel(level + 1);
       target?.focus({ preventScroll: true });
       target?.scrollIntoView({ block: "nearest" });
@@ -356,12 +394,14 @@ export function showContextMenuFallback<T extends string>(
     const onFocusIn = (event: FocusEvent) => {
       if (!isNodeWithinMenuStack(event.target, menuStack)) cleanup(null, false);
     };
+
     const onWindowBlur = () => cleanup(null, false);
 
     const onPointerDown = (event: PointerEvent) => {
       if (!canDismissFromPointer || isNodeWithinMenuStack(event.target, menuStack)) {
         return;
       }
+
       cleanup(null);
     };
 
@@ -369,6 +409,7 @@ export function showContextMenuFallback<T extends string>(
       if (!canDismissFromPointer || isNodeWithinMenuStack(event.target, menuStack)) {
         return;
       }
+
       event.preventDefault();
       cleanup(null);
     };
@@ -428,8 +469,9 @@ export function showContextMenuFallback<T extends string>(
         }
 
         const hasChildren = Array.isArray(item.children) && item.children.length > 0;
+
         const isLeafDestructive =
-          !hasChildren && (item.destructive === true || item.id === ("delete" as T));
+          !hasChildren && (item.destructive === true || item.id === "delete");
 
         const button = document.createElement("button");
         button.type = "button";
@@ -438,8 +480,10 @@ export function showContextMenuFallback<T extends string>(
         button.tabIndex = -1;
         button.setAttribute("role", "menuitem");
         button.setAttribute("aria-disabled", String(isDisabled));
+
         const rowBase =
           "flex w-full cursor-default select-none items-center gap-2 rounded-sm px-2 py-1 text-left outline-none transition-colors sm:min-h-7 sm:text-sm min-h-8 text-base";
+
         button.className = isDisabled
           ? `${rowBase} pointer-events-none cursor-not-allowed text-muted-foreground opacity-64`
           : isLeafDestructive
@@ -447,19 +491,22 @@ export function showContextMenuFallback<T extends string>(
             : `${rowBase} text-foreground hover:bg-accent hover:text-accent-foreground`;
         button.style.cssText =
           "display:flex;width:100%;min-height:1.75rem;align-items:center;gap:0.5rem;border:0;border-radius:var(--radius-sm);background:transparent;padding:0.25rem 0.5rem;color:var(--contrast-foreground);font-family:var(--font-sans,system-ui,sans-serif);font-size:0.875rem;line-height:1.25rem;text-align:left;cursor:default;";
+
         if (isLeafDestructive) {
           button.style.color = "var(--destructive-foreground)";
         }
+
         if (isDisabled) {
           button.style.color = "var(--contrast-muted-foreground)";
           button.style.opacity = "0.64";
           button.style.pointerEvents = "none";
         }
 
-        if (typeof item.checked === "boolean") {
+        if (Predicate.isBoolean(item.checked)) {
           button.setAttribute("role", "menuitemradio");
           button.setAttribute("aria-checked", item.checked ? "true" : "false");
           const check = item.checked ? createIconElement("check", "neutral") : null;
+
           if (check) {
             button.appendChild(check);
           } else {
@@ -469,14 +516,15 @@ export function showContextMenuFallback<T extends string>(
             spacer.setAttribute("aria-hidden", "true");
             button.appendChild(spacer);
           }
-        } else if (typeof item.iconImage === "string") {
+        } else if (Predicate.isString(item.iconImage)) {
           const image = document.createElement("img");
           image.src = item.iconImage;
           image.alt = "";
           image.className = "size-4.5 shrink-0 sm:size-4";
           button.appendChild(image);
-        } else if (typeof item.icon === "string") {
+        } else if (Predicate.isString(item.icon)) {
           const icon = createIconElement(item.icon, isLeafDestructive ? "destructive" : "neutral");
+
           if (icon) {
             button.appendChild(icon);
           }
@@ -502,6 +550,7 @@ export function showContextMenuFallback<T extends string>(
           button.setAttribute("aria-haspopup", "menu");
           button.setAttribute("aria-expanded", "false");
           const chevron = createIconElement("chevron-right", "neutral");
+
           if (chevron) {
             chevron.setAttribute(
               "class",
@@ -516,6 +565,7 @@ export function showContextMenuFallback<T extends string>(
         if (!isDisabled) {
           let isHovered = false;
           let isFocused = false;
+
           const updateHighlight = () => {
             const isHighlighted = isHovered || isFocused;
             button.style.background = isHighlighted
@@ -531,6 +581,7 @@ export function showContextMenuFallback<T extends string>(
                 ? "var(--destructive-foreground)"
                 : "var(--contrast-foreground)";
           };
+
           button.addEventListener("mouseenter", () => {
             button.focus({ preventScroll: true });
             isHovered = true;
@@ -558,15 +609,18 @@ export function showContextMenuFallback<T extends string>(
               button.setAttribute("aria-expanded", "true");
 
               const childMenu = menuStack[level + 1];
+
               if (!childMenu) {
                 return;
               }
+
               if (focusFirstItem) {
                 [...childMenu.querySelectorAll<HTMLButtonElement>("button")]
                   .find((childButton) => !childButton.disabled)
                   ?.focus();
               }
             };
+
             button.addEventListener("mouseenter", () => {
               openSubmenu();
             });
@@ -592,11 +646,13 @@ export function showContextMenuFallback<T extends string>(
       menu.addEventListener("mouseenter", () => {
         closeMenusFromLevel(level + 1);
       });
+
       // Like a native menu, take thumb Back/Forward presses instead of letting Chromium
       // run the app router's history underneath.
       const swallowThumbButton = (event: MouseEvent) => {
         if (event.button === 3 || event.button === 4) event.preventDefault();
       };
+
       menu.addEventListener("mousedown", swallowThumbButton);
       menu.addEventListener("mouseup", swallowThumbButton);
 
@@ -607,8 +663,10 @@ export function showContextMenuFallback<T extends string>(
       requestAnimationFrame(() => {
         if (!parentTrigger) {
           clampMenuPosition(menu, preferredLeft, preferredTop);
+
           return;
         }
+
         // A fixed menu near the right edge shrinks to the space left; measure its real width.
         menu.style.width = "max-content";
         menu.style.maxWidth = "min(24rem, calc(100vw - 0.5rem))";
@@ -625,6 +683,7 @@ export function showContextMenuFallback<T extends string>(
     document.addEventListener("contextmenu", onContextMenu, true);
     openMenu(items, position?.x ?? 0, position?.y ?? 0, 0);
     activeContextMenuDismiss = dismiss;
+
     // A keyboard-opened menu starts on its first action, a pointer-opened one on the menu itself.
     // Without a source, guess from :focus-visible, which screen reader browse mode does not set.
     // Text fields always match :focus-visible, so they say nothing about how the menu opened.
@@ -632,9 +691,11 @@ export function showContextMenuFallback<T extends string>(
       source === "keyboard" ||
       (previouslyFocusedElement?.matches(":focus-visible") &&
         !previouslyFocusedElement.matches('input, textarea, select, [contenteditable="true"]'));
+
     const firstAction = openedFromKeyboard
       ? menuStack[0]?.querySelector<HTMLButtonElement>("button:not(:disabled)")
       : null;
+
     (firstAction ?? menuStack[0])?.focus({ preventScroll: true });
     document.addEventListener("focusin", onFocusIn);
     window.addEventListener("blur", onWindowBlur);

@@ -12,14 +12,17 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import type * as Types from "effect/Types";
 import * as Path from "effect/Path";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { Predicate } from "effect";
 
 const DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY = 512;
+
 // Minute-by-minute sweeps need cached hits; clone, publish and PR discovery force refresh.
 const DEFAULT_POSITIVE_CACHE_TTL = Duration.minutes(15);
 const DEFAULT_NEGATIVE_CACHE_TTL = Duration.minutes(1);
@@ -44,11 +47,14 @@ export class RepositoryIdentityResolver extends Context.Service<
 // Local paths such as GitButler's gb-local=. would give unrelated repos the same identity.
 function isLocalRemoteUrl(url: string): boolean {
   if (/^file:/i.test(url)) return true;
+
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) return false;
+
   if (/^[a-z]:[\\/]/i.test(url)) return true;
   // Git treats `host:path` as scp-style only when the colon precedes any slash.
   const colonIndex = url.indexOf(":");
   const slashIndex = url.search(/[\\/]/);
+
   return colonIndex === -1 || (slashIndex !== -1 && slashIndex < colonIndex);
 }
 
@@ -56,11 +62,14 @@ function isLocalRemoteUrl(url: string): boolean {
 // A configured URL that names a forge wins; a shorthand like `gh:` is known only once rewritten.
 function parseConfiguredRemoteUrls(config: string): Map<string, string> {
   const urls = new Map<string, string>();
+
   for (const line of config.split("\n")) {
     const match = /^remote\.(\S+)\.url (.+)$/u.exec(line);
+
     // Git fetches from the first of several configured URLs.
     if (match?.[1] && match[2] && !urls.has(match[1])) urls.set(match[1], match[2]);
   }
+
   return urls;
 }
 
@@ -69,18 +78,22 @@ function parseRemoteFetchUrls(
   configuredUrls: ReadonlyMap<string, string>,
 ): Map<string, string> {
   const remotes = new Map<string, string>();
+
   for (const line of stdout.split(/\r?\n/)) {
     // Git uses a tab before the URL and one space before the direction; both can occur in URLs.
     // Partial clones append the promisor filter, e.g. `(fetch) [blob:none]`.
     const match = /^(\S+)\t(.+) \((fetch|push)\)(?:\s+\[[^\]]+\])?$/.exec(line);
+
     if (!match) continue;
     const [, remoteName = "", fetchUrl = "", direction = ""] = match;
     const configuredUrl = configuredUrls.get(remoteName);
+
     const remoteUrl =
       configuredUrl !== undefined &&
       (sourceControlDefinitions.recognizeRemote(configuredUrl)?.kind ?? "unknown") !== "unknown"
         ? configuredUrl
         : fetchUrl;
+
     if (
       direction !== "fetch" ||
       remoteName.length === 0 ||
@@ -89,9 +102,11 @@ function parseRemoteFetchUrls(
     ) {
       continue;
     }
+
     // The identity names the remote, not the login used to reach it.
     remotes.set(remoteName, withoutRemoteUrlCredentials(remoteUrl));
   }
+
   return remotes;
 }
 
@@ -105,23 +120,29 @@ function pickMarkedRemote(
   const marks = resolved.split("\n").flatMap((line) => {
     const match = /^remote\.(.+)\.gh-resolved\s+(\S+)$/u.exec(line.trim());
     const remoteUrl = match?.[1] === undefined ? undefined : remotes.get(match[1]);
+
     return match?.[1] && match[2] && remoteUrl
       ? [{ remoteName: match[1], remoteUrl, value: match[2] }]
       : [];
   });
+
   // gh's choice is ambiguous with several marks; GitHubSourceControlProvider ignores them too.
   const [mark, ...others] = marks;
+
   if (!mark || others.length > 0) return null;
+
   if (mark.value === "base") return { remoteName: mark.remoteName, remoteUrl: mark.remoteUrl };
   // Compare hosts with HTTP ports kept: one hostname can serve separate forges on two ports.
   const host = parseGitRemoteHost(mark.remoteUrl)?.host;
   const markedPath = mark.value.toLowerCase();
+
   const [remoteName, remoteUrl] =
     [...remotes.entries()].find(
       ([, url]) =>
         parseGitRemoteHost(url)?.host === host &&
         normalizeGitRemoteUrl(url).split("/").slice(1).join("/") === markedPath,
     ) ?? [];
+
   return remoteName && remoteUrl ? { remoteName, remoteUrl } : null;
 }
 
@@ -130,10 +151,12 @@ function pickPrimaryRemote(
   resolved: string,
 ): { readonly remoteName: string; readonly remoteUrl: string } | null {
   const marked = pickMarkedRemote(remotes, resolved);
+
   if (marked) return marked;
 
   for (const preferredRemoteName of ["upstream", "origin"] as const) {
     const remoteUrl = remotes.get(preferredRemoteName);
+
     if (remoteUrl) {
       return { remoteName: preferredRemoteName, remoteUrl };
     }
@@ -141,13 +164,16 @@ function pickPrimaryRemote(
 
   const [remoteName, remoteUrl] =
     [...remotes.entries()].toSorted(([left], [right]) => left.localeCompare(right))[0] ?? [];
+
   return remoteName && remoteUrl ? { remoteName, remoteUrl } : null;
 }
 
 function repositoryPathOf(canonicalKey: string, remoteUrl: string): string {
   const canonicalPath = canonicalKey.split("/").slice(1).join("/");
   const displayPath = repositoryPathFromRemoteUrl(remoteUrl);
+
   if (displayPath === null) return canonicalPath;
+
   // A host that names repositories literally keeps the `.git` the display path drops.
   return (
     [displayPath, `${displayPath}.git`].find(
@@ -167,10 +193,13 @@ const IPV4 = /^[\d.]+$/u;
 const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRemoteUrl")(
   function* (remoteUrl: string) {
     const match = isSshRemoteUrl(remoteUrl) ? SSH_REMOTE.exec(remoteUrl.trim()) : null;
+
     if (!match) return remoteUrl;
     const [, scheme = "", user = "", host = "", rest = ""] = match;
+
     if (sourceControlDefinitions.findByPublicHost(host)) return remoteUrl;
     const processRunner = yield* ProcessRunner.ProcessRunner;
+
     const result = yield* processRunner
       .run({
         command: "ssh",
@@ -181,13 +210,16 @@ const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRe
         timeoutBehavior: "timedOutResult",
       })
       .pipe(Effect.option);
-    if (result._tag === "None" || result.value.code !== 0) return remoteUrl;
+
+    if (Predicate.isTagged(result, "None") || result.value.code !== 0) return remoteUrl;
+
     const hostName = result.value.stdout
       .split("\n")
       .find((line) => line.startsWith("hostname "))
       ?.slice("hostname ".length)
       .trim()
       .toLowerCase();
+
     if (
       hostName === undefined ||
       !SSH_HOST_NAME.test(hostName) ||
@@ -197,6 +229,7 @@ const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRe
     ) {
       return remoteUrl;
     }
+
     return `${scheme}${user}${hostName}${rest}`;
   },
 );
@@ -208,9 +241,13 @@ function buildRepositoryOrigin(
 ): RepositoryIdentity["origin"] {
   if (!originUrl) return undefined;
   const originKey = sourceControlDefinitions.repositoryKeyFromRemote(originKeyUrl ?? originUrl);
+
   if (originKey === canonicalKey) return undefined;
   const displayName = repositoryPathOf(originKey, originUrl);
-  return { canonicalKey: originKey, remoteUrl: originUrl, ...(displayName ? { displayName } : {}) };
+
+  return displayName
+    ? { canonicalKey: originKey, remoteUrl: originUrl, displayName }
+    : { canonicalKey: originKey, remoteUrl: originUrl };
 }
 
 function buildRepositoryIdentity(input: {
@@ -229,7 +266,7 @@ function buildRepositoryIdentity(input: {
   const repositoryName = repositoryPathSegments.at(-1);
   const origin = buildRepositoryOrigin(input.originUrl, input.originKeyUrl, canonicalKey);
 
-  return {
+  const identity: Types.Mutable<RepositoryIdentity> = {
     canonicalKey,
     locator: {
       source: "git-remote",
@@ -237,12 +274,19 @@ function buildRepositoryIdentity(input: {
       remoteUrl: input.remoteUrl,
     },
     rootPath: input.rootPath,
-    ...(repositoryPath ? { displayName: repositoryPath } : {}),
-    ...(sourceControlProvider ? { provider: sourceControlProvider.kind } : {}),
-    ...(owner ? { owner } : {}),
-    ...(repositoryName ? { name: repositoryName } : {}),
-    ...(origin ? { origin } : {}),
   };
+
+  if (repositoryPath) identity.displayName = repositoryPath;
+
+  if (sourceControlProvider) identity.provider = sourceControlProvider.kind;
+
+  if (owner) identity.owner = owner;
+
+  if (repositoryName) identity.name = repositoryName;
+
+  if (origin) identity.origin = origin;
+
+  return identity;
 }
 
 class RepositoryIdentityCacheKey extends Data.Class<{
@@ -268,6 +312,7 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
       Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
       Effect.orElseSucceed(() => true),
     );
+
     if (!isFolder) return null;
 
     // git is always a real executable; cmd shell mode would split spaced paths on re-tokenization.
@@ -279,12 +324,15 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
         timeoutBehavior: "timedOutResult",
       })
       .pipe(Effect.option);
-    if (topLevelResult._tag === "None" || topLevelResult.value.timedOut) {
+
+    if (Predicate.isTagged(topLevelResult, "None") || topLevelResult.value.timedOut) {
       return null;
     }
+
     if (topLevelResult.value.code === 0) {
       // Git appends LF on every platform; a preceding CR belongs to the path.
       const rootPath = topLevelResult.value.stdout.replace(/\n$/, "");
+
       return rootPath.length > 0
         ? new RepositoryIdentityCacheKey({ rootPath, isBare: false })
         : null;
@@ -298,6 +346,7 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
       // An explicit --git-dir fails unless the folder has this entry; a symlink counts even
       // when its target is missing, as git reads a symlinked HEAD's target text.
       const target = path.join(cwd, entry);
+
       const hasEntry = yield* fileSystem.exists(target).pipe(
         Effect.flatMap((exists) =>
           exists
@@ -309,7 +358,9 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
         ),
         Effect.orElseSucceed(() => true),
       );
+
       if (!hasEntry) continue;
+
       const bareResult = yield* processRunner
         .run({
           command: "git",
@@ -325,16 +376,20 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
           timeoutBehavior: "timedOutResult",
         })
         .pipe(Effect.option);
-      if (bareResult._tag === "None" || bareResult.value.timedOut) return null;
+
+      if (Predicate.isTagged(bareResult, "None") || bareResult.value.timedOut) return null;
+
       if (bareResult.value.code !== 0) continue;
 
       const [isBare, ...rootLines] = bareResult.value.stdout.split("\n");
       const rootPath = rootLines.join("\n").replace(/\n$/, "");
+
       // A checkout's .git directory contains remotes but is not a project root.
       return isBare === "true" && rootPath.length > 0
         ? new RepositoryIdentityCacheKey({ rootPath, isBare: true })
         : null;
     }
+
     return null;
   },
 );
@@ -346,6 +401,7 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
 ): Effect.fn.Return<RepositoryIdentity | null, never, ProcessRunner.ProcessRunner> {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const env = gitEnv(yield* HostProcess.Platform);
+
   const runGit = (args: ReadonlyArray<string>) =>
     processRunner
       .run({
@@ -355,6 +411,7 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
         timeoutBehavior: "timedOutResult",
       })
       .pipe(Effect.option);
+
   const [remoteResult, configResult] = yield* Effect.all(
     [
       runGit(["remote", "-v"]),
@@ -362,25 +419,33 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
     ],
     { concurrency: "unbounded" },
   );
-  if (remoteResult._tag === "None" || remoteResult.value.code !== 0) {
+
+  if (Predicate.isTagged(remoteResult, "None") || remoteResult.value.code !== 0) {
     return null;
   }
 
   // Exits 1 when no key matches.
   const resolved =
-    configResult._tag === "Some" && configResult.value.code === 0 ? configResult.value.stdout : "";
+    Predicate.isTagged(configResult, "Some") && configResult.value.code === 0
+      ? configResult.value.stdout
+      : "";
+
   const remotes = parseRemoteFetchUrls(
     remoteResult.value.stdout,
     parseConfiguredRemoteUrls(resolved),
   );
+
   const remote = pickPrimaryRemote(remotes, resolved);
+
   if (!remote) return null;
   const originUrl = remotes.get("origin");
   const keyUrl = yield* sshResolvedRemoteUrl(remote.remoteUrl);
+
   const originKeyUrl =
     originUrl === undefined || originUrl === remote.remoteUrl
       ? keyUrl
       : yield* sshResolvedRemoteUrl(originUrl);
+
   return buildRepositoryIdentity({
     ...remote,
     keyUrl,
@@ -398,6 +463,7 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   const path = yield* Path.Path;
   const cacheCapacity = options.cacheCapacity ?? DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY;
   const refine = options.refine ?? Effect.succeed;
+
   const timeToLive = (exit: Exit.Exit<unknown>) =>
     Exit.match(exit, {
       onSuccess: (value) =>
@@ -434,8 +500,11 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     function* (cwd, options) {
       if (options?.refresh) yield* Cache.invalidate(repositoryRootCache, cwd);
       const cacheKey = yield* Cache.get(repositoryRootCache, cwd);
+
       if (cacheKey === null) return null;
+
       if (options?.refresh) yield* Cache.invalidate(repositoryIdentityCache, cacheKey);
+
       return yield* Cache.get(repositoryIdentityCache, cacheKey);
     },
   );

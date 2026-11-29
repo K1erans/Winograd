@@ -208,6 +208,7 @@ describe("acpProviderOptionDescriptors", () => {
 
   it("preserves canonical opaque option values and omits values the wire would mutate", () => {
     const exactValue = "value:with:opaque-markers";
+
     const descriptors = acpProviderOptionDescriptors({
       configOptions: [
         {

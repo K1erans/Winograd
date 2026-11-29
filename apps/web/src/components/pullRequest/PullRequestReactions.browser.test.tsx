@@ -1,11 +1,15 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { Cause } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({ send: vi.fn() }));
+
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => state.send }));
+
 vi.mock("~/state/pullRequests", () => ({ pullRequestEnvironment: { setReaction: {} } }));
 
 import { PullRequestReactionBar } from "./PullRequestReactions";
@@ -14,13 +18,18 @@ it("keeps the latest reaction choice when an older toggle fails", async () => {
   state.send.mockReset();
   let failFirst = () => {};
   let finishLater = () => {};
+
   state.send
-    .mockReturnValueOnce(new Promise((resolve) => (failFirst = () => resolve({ _tag: "Failure" }))))
-    .mockReturnValue(
+    .mockReturnValueOnce(
       new Promise(
-        (resolve) => (finishLater = () => resolve({ _tag: "Success", value: undefined })),
+        (resolve) =>
+          (failFirst = () => resolve(AsyncResult.failure(Cause.fail(new Error("offline"))))),
       ),
+    )
+    .mockReturnValue(
+      new Promise((resolve) => (finishLater = () => resolve(AsyncResult.success(undefined)))),
     );
+
   await using screen = await render(
     <PullRequestReactionBar
       environmentId={EnvironmentId.make("test")}
@@ -30,6 +39,7 @@ it("keeps the latest reaction choice when an older toggle fails", async () => {
       onRefresh={() => {}}
     />,
   );
+
   await userEvent.click(screen.getByRole("button", { name: "thumbs up, 1", exact: true }));
   await userEvent.click(screen.getByRole("button", { name: "thumbs up, 2", exact: true }));
   await userEvent.click(screen.getByRole("button", { name: "thumbs up, 1", exact: true }));

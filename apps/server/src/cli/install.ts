@@ -33,13 +33,16 @@ export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliI
 /** `<T3 home>/runtime/versions/<version>/t3`: the layout the install scripts and npm launcher share. */
 const standaloneRuntime = Effect.gen(function* () {
   const path = yield* Path.Path;
+
   if (!(yield* HostProcess.IsExecutable)) return Option.none();
   const executable = yield* HostProcess.ExecutablePath;
   const versionsDir = path.dirname(path.dirname(executable));
   const runtimeDir = path.dirname(versionsDir);
+
   if (path.basename(versionsDir) !== "versions" || path.basename(runtimeDir) !== "runtime") {
     return Option.none();
   }
+
   return Option.some({ executable, versionsDir, runtimeDir });
 });
 
@@ -52,25 +55,31 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const home = yield* HostProcess.HomeDirectory;
   const runtime = yield* standaloneRuntime;
   const windows = platform === "win32";
+
   if (Option.isNone(runtime)) {
     const script = windows
       ? "irm https://t3.codes/install.ps1 | iex"
       : "curl -fsSL https://t3.codes/install.sh | sh";
+
     return yield* new CliInstallError({
       reason: `Only the standalone wino can install itself. Use \`${script}\`, or Settings in the desktop app.`,
     });
   }
+
   const { executable, versionsDir, runtimeDir } = runtime.value;
+
   // cmd.exe expands `%` and reads the shim in the OEM code page, so such a path would not run.
   if (windows && /[%\u0080-\uffff]/.test(executable)) {
     return yield* new CliInstallError({
       reason: `A wino.cmd cannot run ${executable}, because the path has % or non-ASCII characters. Keep using npx wino.`,
     });
   }
+
   // Absolute, so the PATH hint never adds a folder that changes with the working directory.
   const binDir = path.resolve(
     environment.T3CODE_INSTALL_BIN_DIR?.trim() || path.join(home, ".local", "bin"),
   );
+
   const name = windows ? "wino.cmd" : "wino";
   const link = path.join(binDir, name);
   const failed = (reason: string) => (cause: unknown) => new CliInstallError({ reason, cause });
@@ -80,6 +89,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const realVersionsDir = yield* fs
     .realPath(versionsDir)
     .pipe(Effect.orElseSucceed(() => versionsDir));
+
   const current = windows
     ? yield* fs.readFileString(link).pipe(Effect.map(generatedWindowsShimTarget), Effect.option)
     : yield* fs.readLink(link).pipe(
@@ -91,11 +101,13 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
         Effect.option,
         Effect.map(Option.filter((target) => target !== undefined)),
       );
+
   // A dangling symlink is occupied too: writing the shim would follow it.
   const occupied =
     Option.isSome(current) ||
     (yield* fs.exists(link)) ||
     Option.isSome(yield* fs.readLink(link).pipe(Effect.option));
+
   if (
     occupied &&
     !(
@@ -115,6 +127,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   yield* fs
     .makeDirectory(binDir, { recursive: true })
     .pipe(Effect.mapError(failed(`Could not create ${binDir}.`)));
+
   // An empty spot is created exclusively, so a file that appears after the check above is kept.
   if (windows) {
     yield* fs
@@ -131,6 +144,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
     yield* fs.realPath(binDir).pipe(Effect.orElseSucceed(() => binDir)),
     name,
   );
+
   yield* recordPinnedRuntimeLauncher({
     baseDir: path.dirname(runtimeDir),
     launcher: recorded,
@@ -145,32 +159,44 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   // resolve() drops trailing separators, so `~/.local/bin/` on PATH still matches.
   const normalize = (value: string) =>
     windows ? path.resolve(value).toLowerCase() : path.resolve(value);
+
   const same = (entry: string) => entry !== "" && normalize(entry) === normalize(binDir);
   const rawPath = environment.PATH ?? environment.Path ?? "";
   const entries = rawPath === "" ? [] : rawPath.split(windows ? ";" : ":");
   let cwd = yield* Effect.catchDefect(HostProcess.WorkingDirectory, () => Effect.undefined);
+
   // A t3 earlier on PATH runs instead, and an added folder goes last. Runner caches (npx's own
   // .bin) are not installs.
   const firstOther = Effect.gen(function* () {
     for (const entry of entries) {
       const absolute = path.isAbsolute(entry);
+
       if ((windows || absolute) && same(entry)) return null;
       const dir = absolute ? entry : windows || !cwd ? undefined : path.resolve(cwd, entry);
+
       if (dir === undefined || detectCliRunner(`${dir}/`) !== null) continue;
+
       for (const name of windows ? ["wino.cmd", "wino.exe"] : ["wino"]) {
         const candidate = path.join(dir, name);
+
         if (!(yield* resolveCommandPath(candidate, { env: environment }))) continue;
+
         if (windows) return candidate;
         const resolved = yield* fs.realPath(candidate).pipe(Effect.orElseSucceed(() => candidate));
+
         if (normalize(resolved) !== normalize(recorded)) return candidate;
+
         if (absolute) return null;
         cwd = undefined; // Ours already won in cwd; later relative entries lose.
       }
     }
+
     return undefined;
   });
+
   // null: this launcher runs first; a path: another t3 does; undefined: no t3 on PATH.
   const found = yield* firstOther;
+
   return {
     link,
     onPath: found === null,
@@ -200,22 +226,28 @@ const reportInstalled = Effect.fn("cli.install.report")(function* (
   installed: Effect.Success<ReturnType<typeof installCli>>,
 ) {
   yield* Console.log(`Installed wino ${packageJson.version} at ${installed.link}.`);
+
   if (installed.shadowedBy !== undefined) {
     return yield* Console.log(
       `Another wino at ${installed.shadowedBy} runs first, so run ${installed.link} to use this one.`,
     );
   }
+
   if (installed.onPath) return yield* Console.log("Run `wino` to get started.");
+
   if (installed.pathCommand === undefined) {
     return yield* Console.log(`Add ${installed.binDir} to your PATH, then run \`wino\`.`);
   }
+
   if ((yield* HostProcess.Platform) === "win32") {
     yield* Console.log(
       `${installed.binDir} is not on your PATH yet. In this PowerShell window, run:`,
     );
     yield* Console.log(`  ${installed.pathCommand}`);
+
     return yield* Console.log("Then run `wino`. For new windows, add the folder to your PATH.");
   }
+
   yield* Console.log(`${installed.binDir} is not on your PATH yet. Add it with:`);
   yield* Console.log(`  ${installed.pathCommand}`);
   yield* Console.log("Then open a new terminal and run `wino`.");
@@ -246,9 +278,11 @@ const SKIPPED_ARGUMENTS = new Set([
 const topLevelCommand = (args: ReadonlyArray<string>) => {
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
+
     if (arg === "--log-level" || arg === "--completions") index++;
     else if (!arg.startsWith("-")) return arg;
   }
+
   return undefined;
 };
 
@@ -258,12 +292,14 @@ const PROMPT_TIMEOUT = Duration.seconds(30);
 /** `/proc/<pid>/stat` fields after the parenthesized command name: state ppid pgrp session tty_nr tpgid. */
 export const isForegroundProcStat = (stat: string) => {
   const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+
   return fields[2] !== undefined && fields[2] !== "" && fields[2] === fields[5];
 };
 
 /** Output of `ps -o tpgid=,pgid=`; tpgid is -1 without a controlling terminal. */
 export const isForegroundPs = (output: string) => {
   const [tpgid, pgid] = output.trim().split(/\s+/);
+
   return tpgid !== undefined && tpgid !== "" && tpgid === pgid;
 };
 
@@ -274,13 +310,17 @@ export const isForegroundPs = (output: string) => {
 export const inTerminalForeground = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
+
   if (platform === "win32") return true;
+
   if (platform === "linux") {
     return isForegroundProcStat(
       yield* fs.readFileString("/proc/self/stat").pipe(Effect.orElseSucceed(() => "")),
     );
   }
+
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   return isForegroundPs(
     yield* spawner
       .string(
@@ -310,16 +350,23 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const environment = yield* HostProcess.Environment;
+
   if (!input.interactive || environment.CI || environment.SUDO_USER) return true;
+
   if (environment.TERM === "dumb") return true;
+
   // `npx --yes` asks for no prompts; npm passes it on to the command as npm_config_yes.
   if (environment.npm_config_yes === "true") return true;
+
   // `--json=true` and `-y=true` are the same flags.
   if (input.args.some((arg) => SKIPPED_ARGUMENTS.has(arg.split("=")[0]!))) return true;
   const command = topLevelCommand(input.args);
+
   if (command === "install" || command === "uninstall") return true;
+
   if (detectCliRunner(yield* resolveEntryPath) === null) return true;
   const runtime = yield* standaloneRuntime;
+
   if (Option.isNone(runtime)) return true;
   const { runtimeDir } = runtime.value;
 
@@ -327,9 +374,11 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
   // Runners put their own cache's node_modules/.bin on PATH, so skip those.
   const windows = platform === "win32";
   const names = windows ? ["wino.cmd", "wino.exe"] : ["wino"];
+
   const launchers = yield* fs
     .readFileString(path.join(runtimeDir, "launchers"))
     .pipe(Effect.orElseSucceed(() => ""));
+
   const candidates = [
     ...launchers.split(/\r?\n/).filter((launcher) => path.isAbsolute(launcher)),
     path.join(path.dirname(runtimeDir), "bin", windows ? "wino.cmd" : "wino"),
@@ -340,6 +389,7 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
       )
       .flatMap((directory) => names.map((name) => path.join(directory, name))),
   ];
+
   for (const candidate of candidates) {
     if (yield* resolveCommandPath(candidate, { env: environment })) return true;
   }
@@ -347,23 +397,31 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
   const declinedFile = path.join(runtimeDir, "install-prompt-declined");
   const declined = yield* fs.readFileString(declinedFile).pipe(Effect.orElseSucceed(() => ""));
   const minor = minorRelease(packageJson.version);
+
   if (declined.trim() === minor) return true;
+
   if (!(yield* input.foreground)) return true;
 
   const installHint = `Run \`${yield* resolveCliCommand("install")}\` any time.`;
   const saveDecline = fs.writeFileString(declinedFile, `${minor}\n`).pipe(Effect.ignore);
   const answer = yield* input.confirm.pipe(Effect.timeoutOption(PROMPT_TIMEOUT));
+
   if (Option.isNone(answer)) {
     yield* saveDecline;
     yield* Console.log(`\nNo answer, so wino was not installed. ${installHint}\n`);
+
     return true;
   }
+
   if (answer.value === undefined) return false;
+
   if (!answer.value) {
     yield* saveDecline;
     yield* Console.log(`Skipped. ${installHint}\n`);
+
     return true;
   }
+
   yield* installCli().pipe(
     Effect.flatMap(reportInstalled),
     Effect.catch((error) =>
@@ -371,6 +429,7 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
     ),
   );
   yield* Console.log("");
+
   return true;
 });
 

@@ -31,8 +31,11 @@ export function isSnoozedForNotification(
   now: number,
 ): boolean {
   if (effectiveSnoozed(thread, { now: new Date(now).toISOString() })) return true;
+
   if (completedAt === null) return false;
+
   if (thread.snoozedAt != null && completedAt < Date.parse(thread.snoozedAt)) return false;
+
   return effectiveSnoozed(thread, { now: new Date(completedAt).toISOString() });
 }
 
@@ -41,28 +44,35 @@ export function createThreadNotificationGate<Key>(
 ) {
   // The newest completion already notified, or deliberately skipped.
   const handled = new Map<Key, number>();
+
   // Wake completions waiting out the grace, by completion time; no timer while paused.
   const releases = new Map<
     Key,
     { readonly at: number; readonly timer: ReturnType<typeof setTimeout> | undefined }
   >();
+
   const release = (key: Key, at: number) => {
     const timer = setTimeout(() => {
       releases.delete(key);
       handled.set(key, at);
       notify(key, "completion");
     }, RELEASED_COMPLETION_GRACE_MS);
+
     releases.set(key, { at, timer });
   };
+
   const skip = (key: Key, at: number | null) => {
     if (at !== null && at > (handled.get(key) ?? -Infinity)) handled.set(key, at);
   };
+
   const cancel = (key: Key) => {
     clearTimeout(releases.get(key)?.timer);
     releases.delete(key);
   };
+
   // Attention keys with a request id seen since the thread last stopped needing attention.
   const attended = new Map<Key, Set<string>>();
+
   const attend = (
     key: Key,
     prior: ThreadNotificationObservation | undefined,
@@ -70,15 +80,21 @@ export function createThreadNotificationGate<Key>(
   ): boolean => {
     if (next.attention === null) {
       attended.delete(key);
+
       return false;
     }
+
     if (next.requestId === null) return next.attention !== prior?.attention;
     const seen = attended.get(key);
+
     if (seen?.has(next.attention)) return false;
+
     if (seen) seen.add(next.attention);
     else attended.set(key, new Set([next.attention]));
+
     return true;
   };
+
   return {
     observe(
       key: Key,
@@ -89,25 +105,37 @@ export function createThreadNotificationGate<Key>(
       // The grace survives updates that keep the wake's completion; anything else cancels it.
       const pending = releases.get(key);
       const silenced = options.archived || options.quiet || options.snoozed;
+
       if (pending?.at === next.completedAt && !silenced) {
         if (pending.timer === undefined) release(key, pending.at);
+
         return;
       }
+
       cancel(key);
+
       // The first sighting, archived or snoozed threads, and stopped or silent runs never notify completion.
       if (!prior || silenced) skip(key, next.completedAt);
       const fresh = attend(key, prior, next);
+
       if (!prior || options.archived) return;
+
       if (fresh) {
         notify(key, "input");
+
         return;
       }
+
       const at = next.completedAt;
+
       if (!next.settled || at === null || at <= (handled.get(key) ?? -Infinity)) return;
+
       if (next.backgroundWake) {
         release(key, at);
+
         return;
       }
+
       handled.set(key, at);
       notify(key, "completion");
     },
@@ -121,7 +149,9 @@ export function createThreadNotificationGate<Key>(
     /** Forgets threads that left the snapshot. */
     retain(keys: ReadonlySet<Key>): void {
       for (const key of handled.keys()) if (!keys.has(key)) handled.delete(key);
+
       for (const key of releases.keys()) if (!keys.has(key)) cancel(key);
+
       for (const key of attended.keys()) if (!keys.has(key)) attended.delete(key);
     },
     clear(): void {

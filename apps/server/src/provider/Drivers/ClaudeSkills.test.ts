@@ -92,6 +92,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
       const configDir = path.join(tempDir, "claude-home");
       const marketplace = path.join(tempDir, "marketplace");
+
       const marketplaceJson = JSON.stringify({
         name: "shared-root",
         plugins: [
@@ -99,10 +100,12 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           { name: "collection-b", source: "./", strict: false, skills: ["./skills/skill-two"] },
         ],
       });
+
       // `claude plugin install` copies the whole repository into each plugin's cache folder.
       const installs = ["collection-a", "collection-b"].map((name) =>
         path.join(configDir, "plugins", "cache", "shared-root", name, "abc123"),
       );
+
       for (const root of [marketplace, ...installs]) {
         yield* writeSkill(path.join(root, "skills"), "skill-one", "# One");
         yield* writeSkill(path.join(root, "skills"), "skill-two", "# Two");
@@ -112,6 +115,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           marketplaceJson,
         );
       }
+
       yield* fs.writeFileString(
         path.join(configDir, "plugins", "known_marketplaces.json"),
         JSON.stringify({
@@ -160,9 +164,11 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       yield* fs.makeDirectory(path.join(workspace, ".git"), { recursive: true });
       yield* fs.makeDirectory(nestedWorkspace, { recursive: true });
       yield* fs.symlink(workspace, aliasedWorkspace);
+
       for (const install of [userInstall, projectInstall, localInstall, managedInstall]) {
         yield* writeSkill(path.join(install, "skills"), "review", "# Review");
       }
+
       yield* fs.writeFileString(
         path.join(configDir, "plugins", "installed_plugins.json"),
         JSON.stringify({
@@ -244,6 +250,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       );
       const separateRepository = path.join(workspace, "separate");
       yield* fs.makeDirectory(path.join(separateRepository, ".git"), { recursive: true });
+
       for (const cwd of [undefined, path.join(tempDir, "elsewhere"), separateRepository]) {
         const elsewhere = yield* discoverClaudeSkills({ homePath: configDir }, cwd);
         assert.deepEqual(
@@ -254,6 +261,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           ],
         );
       }
+
       const worktree = path.join(tempDir, "worktree");
       const worktreeGitDirectory = path.join(workspace, ".git", "worktrees", "fixture");
       yield* fs.makeDirectory(worktree);
@@ -281,10 +289,12 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       // Real path: macOS temp dirs sit behind a /var -> /private/var symlink.
       const tempDir = yield* fs.realPath(
         yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" }),
       );
+
       const configDir = path.join(tempDir, "claude-home");
       const workspace = path.join(tempDir, "workspace");
       const otherProject = path.join(tempDir, "other", "packages", "app");
@@ -297,11 +307,13 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const sameRepoInstall = path.join(configDir, "plugins", "same-repo");
       yield* writeSkill(path.join(elsewhereInstall, "skills"), "elsewhere", "# Elsewhere");
       yield* writeSkill(path.join(sameRepoInstall, "skills"), "same-repo", "# Same repo");
+
       const records = Array.from({ length: 4 }, () => ({
         scope: "project",
         projectPath: otherProject,
         installPath: elsewhereInstall,
       }));
+
       const plugins = ["a@shop", "b@shop", "c@shop"];
       yield* fs.writeFileString(
         path.join(configDir, "plugins", "installed_plugins.json"),
@@ -322,15 +334,18 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       );
 
       const probed: Array<string> = [];
+
       const skills = yield* discoverClaudeSkills({ homePath: configDir }, workspace).pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
           exists: (target) => {
             probed.push(target);
+
             return fs.exists(target);
           },
         }),
       );
+
       assert.strictEqual(
         probed.filter((target) => target === path.join(otherProject, ".git")).length,
         1,
@@ -429,8 +444,10 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const configDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
       const synced = path.join(configDir, "plugins", "synced");
       const organization = "11111111-2222-4333-8444-555555555555";
+
       const writeBucket = Effect.fn(function* (account: string, skillSuffix = "") {
         const bucket = path.join(synced, `${organization}_${account}`);
+
         const plugins = [
           {
             pluginId: "plugin_01pstack",
@@ -447,6 +464,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
             skill: "design-critique",
           },
         ];
+
         for (const plugin of plugins) {
           const pluginDir = path.join(bucket, plugin.directory);
           yield* writeSkill(path.join(pluginDir, "skills"), plugin.skill + skillSuffix, "# Synced");
@@ -456,20 +474,21 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
             JSON.stringify({ name: plugin.prefix ?? plugin.name }),
           );
         }
+
         yield* fs.writeFileString(
           path.join(bucket, "manifest.json"),
           JSON.stringify({
             lastUpdated: 1761990000000,
-            plugins: plugins.map(({ pluginId, name, generation }) => ({
-              pluginId,
-              name,
-              ...(generation ? { generation } : {}),
-            })),
+            plugins: plugins.map(({ pluginId, name, generation }) =>
+              generation ? { pluginId, name, generation } : { pluginId, name },
+            ),
           }),
         );
         yield* fs.writeFileString(path.join(synced, `.bucket-${organization}_${account}`), "");
+
         return bucket;
       });
+
       const bucket = yield* writeBucket("66666666-7777-4888-9999-aaaaaaaaaaaa");
       yield* writeBucket("77777777-8888-4999-aaaa-bbbbbbbbbbbb", "-other-account");
       yield* fs.writeFileString(
@@ -540,6 +559,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const bucketName = "11111111-2222-4333-8444-555555555555_unbound";
       const synced = path.join(configDir, "plugins", "synced");
       const bucket = path.join(synced, bucketName);
+
       for (const [directory, prefix, skill] of [
         ["pstack", "pstack", "poteto-mode"],
         ["pstack-copy", "pstack", "copied"],
@@ -548,6 +568,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         ["PSTACK", "PSTACK", "shouted"],
       ] as const) {
         yield* writeSkill(path.join(bucket, directory, "skills"), skill, "# Synced");
+
         if (prefix === undefined) continue;
         yield* fs.makeDirectory(path.join(bucket, directory, ".claude-plugin"));
         yield* fs.writeFileString(
@@ -555,6 +576,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           JSON.stringify({ name: prefix }),
         );
       }
+
       yield* fs.writeFileString(
         path.join(bucket, "manifest.json"),
         JSON.stringify({
@@ -575,16 +597,19 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           },
         }),
       );
+
       const names = (enabled: boolean) =>
         Effect.gen(function* () {
           yield* fs.writeFileString(
             path.join(configDir, "settings.json"),
             JSON.stringify({ enabledPlugins: { "tools@shop": enabled, "pstack@shop": true } }),
           );
+
           const skills = yield* discoverClaudeSkills({ homePath: configDir }, undefined, {
             CLAUDE_CODE_ORGANIZATION_UUID: "11111111-2222-4333-8444-555555555555",
             CLAUDE_CODE_ACCOUNT_UUID: "not-a-uuid",
           });
+
           return skills.map((skill) => skill.name);
         });
 
@@ -615,8 +640,10 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
       const configDir = path.join(tempDir, "claude-home");
       const workspace = path.join(tempDir, "workspace");
+
       const bucketName =
         "11111111-2222-4333-8444-555555555555_66666666-7777-4888-9999-aaaaaaaaaaaa";
+
       const synced = path.join(configDir, "plugins", "synced");
       yield* writeSkill(path.join(synced, bucketName, "pstack", "skills"), "poteto-mode", "# S");
       yield* fs.writeFileString(
@@ -629,14 +656,17 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         path.join(workspace, ".claude", "settings.json"),
         '{"syncClaudeAiPlugins":false}',
       );
+
       const environment = {
         CLAUDE_CODE_ORGANIZATION_UUID: "11111111-2222-4333-8444-555555555555",
         CLAUDE_CODE_ACCOUNT_UUID: "66666666-7777-4888-9999-AAAAAAAAAAAA",
       };
+
       const names = Effect.map(
         discoverClaudeSkills({ homePath: configDir }, workspace, environment),
         (skills) => skills.map((skill) => skill.name),
       );
+
       assert.deepEqual(yield* names, ["pstack:poteto-mode"]);
       yield* fs.writeFileString(
         path.join(workspace, ".claude", "settings.local.json"),
@@ -703,6 +733,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const skills = yield* discoverClaudeSkills({ homePath: configDir }, workspace, {
         CLAUDE_CODE_PLUGIN_DIRS: inherited,
       });
+
       assert.deepEqual(
         skills.map(({ name, scope, description }) => ({ name, scope, description })),
         [
@@ -847,6 +878,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       );
 
       assert.deepEqual(yield* discoverClaudeSkills({ homePath: configDir }, workspace), []);
+
       for (const launchArgs of [
         `--add-dir "${extraDir}"`,
         `--add-dir="${extraDir}"`,
@@ -868,6 +900,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           },
         ]);
       }
+
       const settings = { homePath: configDir, launchArgs: `--add-dir "${extraDir}"` };
       const skills = yield* discoverClaudeSkills(settings, workspace);
       assert.deepEqual(
@@ -887,6 +920,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       );
       const projectSkills = yield* discoverClaudeSkills(settings, workspace);
       assert.equal(projectSkills[0]?.description, "Project copy.");
+
       for (const launchArgs of ["--add-dir", '--add-dir=""', '--add-dir "extra skills"']) {
         const settings = { homePath: configDir, launchArgs };
         assert.deepEqual(yield* discoverClaudeSkills(settings), []);
@@ -941,16 +975,22 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         path.join(programData, "ClaudeCode", "managed-settings.json"),
         '{"skillOverrides":{"deploy":"off"}}',
       );
+
       for (const ProgramFiles of [undefined, "", programFiles]) {
-        const legacySkills = yield* discoverClaudeSkills({ homePath: configDir }, workspace, {
-          PROGRAMDATA: programData,
-          ...(ProgramFiles !== undefined ? { ProgramFiles } : {}),
-        });
+        const legacySkills = yield* discoverClaudeSkills(
+          { homePath: configDir },
+          workspace,
+          ProgramFiles !== undefined
+            ? { PROGRAMDATA: programData, ProgramFiles }
+            : { PROGRAMDATA: programData },
+        );
+
         assert.deepEqual(
           legacySkills,
           skills.map((skill) => ({ ...skill, enabled: false })),
         );
       }
+
       yield* writeSkill(
         path.join(programFiles, "ClaudeCode", ".claude", "skills"),
         "deploy",
@@ -964,6 +1004,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         path.join(programFiles, "ClaudeCode", "managed-settings.json"),
         '{"skillOverrides":{"deploy":"on"}}',
       );
+
       const managedSkills = yield* discoverClaudeSkills({ homePath: configDir }, workspace, {
         ProgramFiles: programFiles,
         PROGRAMDATA: programData,
@@ -1039,6 +1080,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const skillsDir = path.join(configDir, "skills");
 
       yield* writeSkill(skillsDir, "no-frontmatter", "# Just a heading\n");
+
       for (const [directoryName, field] of [
         ["broken-yaml", "name: [unclosed"],
         ["broken-tools", "allowed-tools: [Read, Write"],
@@ -1050,6 +1092,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           ["---", "description: Run: browser objectives.", field, "---"].join("\n"),
         );
       }
+
       yield* fs.makeDirectory(skillsDir, { recursive: true });
       yield* fs.writeFileString(path.join(skillsDir, "README.md"), "not a skill");
 
@@ -1092,9 +1135,11 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         "explicit-skill",
         ["---", "name: explicit-skill", "---"].join("\n"),
       );
+
       const explicitSkills = yield* discoverClaudeSkills({ homePath: explicitHome }, undefined, {
         CLAUDE_CONFIG_DIR: environmentConfigDir,
       });
+
       assert.deepEqual(
         explicitSkills.map((skill) => skill.name),
         ["explicit-skill"],
@@ -1232,6 +1277,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           ["---", `name: ${name}`, "---", "", "# Body"].join("\n"),
         );
       }
+
       // Claude ignores the entire override map when any value is an unknown string or boolean.
       yield* fs.writeFileString(
         path.join(configDir, "settings.json"),
@@ -1267,6 +1313,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           ["---", `name: ${name}`, "---", "", "# Body"].join("\n"),
         );
       }
+
       yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
       yield* fs.makeDirectory(path.join(repo, ".claude"), { recursive: true });
       yield* fs.makeDirectory(path.join(workspace, ".claude"), { recursive: true });

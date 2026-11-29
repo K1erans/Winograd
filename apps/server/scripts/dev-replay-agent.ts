@@ -9,13 +9,17 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
+import { Predicate, Match } from "effect";
+import type * as Schema from "effect/Schema";
 
-interface LogicalFrame {
+type Json = Schema.Json;
+
+type LogicalFrame = {
   readonly kind: "notification" | "request" | "response";
   readonly method: string;
-  readonly params?: unknown;
-  readonly result?: unknown;
-}
+  readonly params?: Json;
+  readonly result?: Json;
+};
 
 interface ReplayEntry {
   readonly type: "emit_inbound" | "expect_outbound" | "runtime_exit" | "transcript_start";
@@ -27,9 +31,9 @@ interface JsonRpcMessage {
   readonly jsonrpc?: string;
   readonly id?: string | number | null;
   readonly method?: string;
-  readonly params?: Record<string, unknown>;
-  readonly result?: unknown;
-  readonly error?: unknown;
+  readonly params?: Schema.JsonObject;
+  readonly result?: Json;
+  readonly error?: Json;
 }
 
 export interface ReplayTurn {
@@ -97,9 +101,12 @@ const WORDS_PER_CHUNK = 3;
 
 function isReplayedFrame(frame: LogicalFrame): boolean {
   if (frame.kind === "request") return REPLAYED_REQUESTS.has(frame.method);
+
   if (frame.kind !== "notification" || frame.method !== "session/update") return false;
+  // SAFETY: optional chaining tolerates any session/update params; only a string tag is used.
   const update = (frame.params as { update?: { sessionUpdate?: unknown } } | undefined)?.update;
-  return typeof update?.sessionUpdate === "string" && REPLAYED_UPDATES.has(update.sessionUpdate);
+
+  return Predicate.isString(update?.sessionUpdate) && REPLAYED_UPDATES.has(update.sessionUpdate);
 }
 
 /** Splits a recorded transcript into the turns that follow each `session/prompt`. */
@@ -107,11 +114,15 @@ export function parseReplayTurns(ndjson: string): ReadonlyArray<ReplayTurn> {
   const turns: Array<{ frames: Array<ReplayTurn["frames"][number]>; stopReason: string }> = [];
   // Frames after a prompt's response belong to background work, not to that turn.
   let turn: (typeof turns)[number] | undefined;
+
   for (const line of ndjson.split("\n")) {
     if (line.trim().length === 0) continue;
+    // SAFETY: transcripts are fixtures written by our replay recorders in this shape.
     const entry = JSON.parse(line) as ReplayEntry;
     const frame = entry.frame;
+
     if (frame === undefined) continue;
+
     if (
       entry.type === "expect_outbound" &&
       frame.kind === "request" &&
@@ -121,17 +132,23 @@ export function parseReplayTurns(ndjson: string): ReadonlyArray<ReplayTurn> {
       turns.push(turn);
       continue;
     }
+
     if (entry.type !== "emit_inbound" || turn === undefined) continue;
+
     if (frame.kind === "response" && frame.method === "session/prompt") {
+      // SAFETY: optional chaining tolerates any prompt result; the value is checked as a string.
       const stopReason = (frame.result as { stopReason?: unknown } | undefined)?.stopReason;
-      if (typeof stopReason === "string") turn.stopReason = stopReason;
+
+      if (Predicate.isString(stopReason)) turn.stopReason = stopReason;
       turn = undefined;
       continue;
     }
+
     if (isReplayedFrame(frame)) {
       turn.frames.push(entry.afterMs === undefined ? { frame } : { frame, afterMs: entry.afterMs });
     }
   }
+
   return turns;
 }
 
@@ -139,56 +156,83 @@ export function parseReplayTurns(ndjson: string): ReadonlyArray<ReplayTurn> {
 export function streamChunks(text: string): ReadonlyArray<string> {
   const words = text.match(/\S+\s*|\s+/g) ?? [];
   const chunks: Array<string> = [];
+
   for (let index = 0; index < words.length; index += WORDS_PER_CHUNK) {
     chunks.push(words.slice(index, index + WORDS_PER_CHUNK).join(""));
   }
+
   return chunks.length === 0 ? [text] : chunks;
 }
 
 /** Fills the live session, workspace, and per-prompt tool ids, so repeated turns add rows. */
 function materialize(
-  value: unknown,
+  value: Json,
   live: { readonly sessionId: string; readonly workspace: string; readonly turnKey: string },
-): unknown {
-  if (typeof value === "string") return value.replaceAll("<workspace>", live.workspace);
-  if (Array.isArray(value)) return value.map((entry) => materialize(entry, live));
-  if (typeof value !== "object" || value === null) return value;
+): Json {
+  if (Predicate.isString(value)) return value.replaceAll("<workspace>", live.workspace);
+
+  if (isJsonArray(value)) return value.map((entry) => materialize(entry, live));
+
+  if (!isJsonObject(value)) return value;
+
   return Object.fromEntries(
     Object.entries(value).map(([key, entry]) => [
       key,
-      key === "sessionId"
-        ? live.sessionId
-        : key === "toolCallId"
-          ? `${live.turnKey}-${String(entry)}`
-          : materialize(entry, live),
+      Match.value(key).pipe(
+        Match.when("sessionId", () => live.sessionId),
+        Match.when("toolCallId", () => `${live.turnKey}-${String(entry)}`),
+        Match.orElse(() => materialize(entry, live)),
+      ),
     ]),
   );
 }
 
+function isJsonArray(value: Json): value is Schema.JsonArray {
+  return Array.isArray(value);
+}
+
+function isJsonObject(value: Json): value is Schema.JsonObject {
+  return Predicate.isObject(value) && !Array.isArray(value);
+}
+
 /** The tool call a permission answer rejected, if the user declined or cancelled. */
-function permissionRejectedToolCallId(request: LogicalFrame, answer: unknown): string | undefined {
+function permissionRejectedToolCallId(
+  request: LogicalFrame,
+  answer: Json | undefined,
+): string | undefined {
   if (request.method !== "session/request_permission") return undefined;
+
+  // SAFETY: recorded session/request_permission params follow the ACP request shape.
   const params = request.params as {
     toolCall?: { toolCallId?: string };
     options?: ReadonlyArray<{ optionId: string; kind: string }>;
   };
+
+  // SAFETY: optional chaining tolerates any answer; fields are only compared to strings.
   const outcome = (answer as { outcome?: { outcome?: string; optionId?: string } } | undefined)
     ?.outcome;
+
   const chosen = params.options?.find((option) => option.optionId === outcome?.optionId);
   const rejected = outcome?.outcome !== "selected" || chosen?.kind.startsWith("reject") === true;
+
   return rejected ? params.toolCall?.toolCallId : undefined;
 }
 
 function runAgent(): void {
   const turnsByScenario = new Map<string, ReadonlyArray<ReplayTurn>>();
+
   const loadTurns = (scenarioId: string) => {
     const cached = turnsByScenario.get(scenarioId);
+
     if (cached !== undefined) return cached;
     const scenario = SCENARIOS.find((candidate) => candidate.id === scenarioId) ?? SCENARIOS[0];
+
     const turns = parseReplayTurns(
       NodeFS.readFileSync(new URL(scenario.file, import.meta.url), "utf8"),
     );
+
     turnsByScenario.set(scenarioId, turns);
+
     return turns;
   };
 
@@ -196,11 +240,13 @@ function runAgent(): void {
     string,
     { cwd: string; model: string; promptCount: number; cancel: (() => void) | undefined }
   >();
-  const pendingAgentRequests = new Map<string, (result: unknown) => void>();
+
+  const pendingAgentRequests = new Map<string, (result: Json | undefined) => void>();
   let nextAgentRequestId = 1;
 
   const send = (message: JsonRpcMessage) =>
     process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+
   // Resolves when `promise` settles or the turn is cancelled, whichever comes first.
   const untilAbort = (promise: Promise<unknown>, signal: AbortSignal) =>
     new Promise<void>((resolve) => {
@@ -212,6 +258,7 @@ function runAgent(): void {
         resolve();
       });
     });
+
   const sleep = (ms: number, signal: AbortSignal) =>
     untilAbort(
       new Promise((resolve) => setTimeout(resolve, Math.min(ms, MAX_RECORDED_DELAY_MS))),
@@ -226,23 +273,33 @@ function runAgent(): void {
     const session = sessions.get(sessionId)!;
     // Random, so a session loaded after a restart cannot reuse earlier tool rows.
     const live = { sessionId, workspace: session.cwd, turnKey: NodeCrypto.randomUUID() };
+
     for (const recorded of turn.frames) {
+      // SAFETY: materialize only rewrites leaf values, so the frame keeps its shape.
       const frame = materialize(recorded.frame, live) as LogicalFrame;
+
       if (frame.kind === "request") {
         await sleep(recorded.afterMs ?? FRAME_DELAY_MS, signal);
+
         if (signal.aborted) return;
         const id = nextAgentRequestId++;
-        let answer: unknown;
+        let answer: Json | undefined;
+
         const response = new Promise((resolve) =>
           pendingAgentRequests.set(String(id), (result) => resolve((answer = result))),
         );
-        send({ id, method: frame.method, params: frame.params as Record<string, unknown> });
+
+        // SAFETY: replayed requests are ACP requests, whose params are always objects.
+        send({ id, method: frame.method, params: frame.params as Schema.JsonObject });
         await untilAbort(response, signal);
         pendingAgentRequests.delete(String(id));
         // The client answers "cancelled" when the user stops the turn mid-request.
+        // SAFETY: optional chaining tolerates any answer; the field is only compared to a string.
         const outcome = (answer as { outcome?: { outcome?: string } } | undefined)?.outcome;
+
         if (signal.aborted || outcome?.outcome === "cancelled") return "cancelled";
         const toolCallId = permissionRejectedToolCallId(frame, answer);
+
         if (toolCallId === undefined) continue;
         // The recording only has the approved path, so a rejection ends the turn here.
         send({
@@ -252,21 +309,29 @@ function runAgent(): void {
             update: { sessionUpdate: "tool_call_update", toolCallId, status: "failed" },
           },
         });
+
         return;
       }
-      const params = frame.params as { update: { sessionUpdate: string; content?: unknown } };
+
+      // SAFETY: isReplayedFrame admitted only session/update notifications with a string tag.
+      const params = frame.params as { update: { sessionUpdate: string; content?: Json } };
+      // SAFETY: only read as text content; other content kinds fail the type check below.
       const content = params.update.content as { type?: string; text?: string } | undefined;
+
       const text =
         (params.update.sessionUpdate === "agent_message_chunk" ||
           params.update.sessionUpdate === "agent_thought_chunk") &&
         content?.type === "text"
           ? content.text
           : undefined;
+
       // Live recordings hold one frame per token, so text defaults to the chunk pace.
       const firstDelay = recorded.afterMs ?? (text === undefined ? FRAME_DELAY_MS : CHUNK_DELAY_MS);
       const chunks = text === undefined ? [undefined] : streamChunks(text);
+
       for (const [index, chunk] of chunks.entries()) {
         await sleep(index === 0 ? firstDelay : CHUNK_DELAY_MS, signal);
+
         if (signal.aborted) return;
         send({
           method: frame.method,
@@ -279,8 +344,9 @@ function runAgent(): void {
     }
   };
 
-  const handleRequest = async (message: JsonRpcMessage): Promise<unknown> => {
+  const handleRequest = async (message: JsonRpcMessage): Promise<Json> => {
     const params = message.params ?? {};
+
     switch (message.method) {
       case "initialize":
         return {
@@ -298,35 +364,53 @@ function runAgent(): void {
         // Loading after a restart keeps the thread usable; T3 already holds its history.
         const sessionId =
           message.method === "session/load" ? String(params.sessionId) : NodeCrypto.randomUUID();
-        const cwd = typeof params.cwd === "string" ? params.cwd : process.cwd();
+
+        const cwd = Predicate.isString(params.cwd) ? params.cwd : process.cwd();
         sessions.set(sessionId, { cwd, model: SCENARIOS[0].id, promptCount: 0, cancel: undefined });
-        return {
-          ...(message.method === "session/new" ? { sessionId } : {}),
-          models: {
-            currentModelId: SCENARIOS[0].id,
-            availableModels: SCENARIOS.map((scenario) => ({
-              modelId: scenario.id,
-              name: scenario.name,
-            })),
-          },
-        };
+
+        return message.method === "session/new"
+          ? {
+              sessionId,
+              models: {
+                currentModelId: SCENARIOS[0].id,
+                availableModels: SCENARIOS.map((scenario) => ({
+                  modelId: scenario.id,
+                  name: scenario.name,
+                })),
+              },
+            }
+          : {
+              models: {
+                currentModelId: SCENARIOS[0].id,
+                availableModels: SCENARIOS.map((scenario) => ({
+                  modelId: scenario.id,
+                  name: scenario.name,
+                })),
+              },
+            };
       }
+
       case "session/set_model": {
         const session = sessions.get(String(params.sessionId));
+
         if (!SCENARIOS.some((scenario) => scenario.id === params.modelId)) {
           throw Object.assign(new Error(`Unknown replay scenario ${String(params.modelId)}`), {
             code: -32602,
           });
         }
+
         if (session !== undefined && session.model !== params.modelId) {
           session.model = String(params.modelId);
           session.promptCount = 0;
         }
+
         return {};
       }
+
       case "session/prompt": {
         const sessionId = String(params.sessionId);
         const session = sessions.get(sessionId);
+
         if (session === undefined) throw new Error(`Unknown session ${sessionId}`);
         const turns = loadTurns(session.model);
         const turn = turns[session.promptCount % Math.max(turns.length, 1)];
@@ -334,11 +418,13 @@ function runAgent(): void {
         const controller = new AbortController();
         session.cancel = () => controller.abort();
         let ended: "cancelled" | undefined;
+
         try {
           if (turn !== undefined) ended = await playTurn(sessionId, turn, controller.signal);
         } finally {
           session.cancel = undefined;
         }
+
         return {
           stopReason:
             controller.signal.aborted || ended === "cancelled"
@@ -346,9 +432,11 @@ function runAgent(): void {
               : (turn?.stopReason ?? "end_turn"),
         };
       }
+
       case "session/close":
         sessions.get(String(params.sessionId))?.cancel?.();
         sessions.delete(String(params.sessionId));
+
         return {};
       case "authenticate":
       case "session/set_mode":
@@ -362,24 +450,32 @@ function runAgent(): void {
   input.on("line", (line) => {
     if (line.trim().length === 0) return;
     let message: JsonRpcMessage;
+
     try {
+      // SAFETY: T3 writes JSON-RPC messages to the agent's stdin.
       message = JSON.parse(line) as JsonRpcMessage;
     } catch {
       process.stderr.write(`dev replay agent ignored a line that is not JSON\n`);
+
       return;
     }
+
     if (message.method === undefined) {
       const resolve = pendingAgentRequests.get(String(message.id));
       pendingAgentRequests.delete(String(message.id));
       resolve?.(message.result);
+
       return;
     }
+
     if (message.id === undefined || message.id === null) {
       if (message.method === "session/cancel") {
         sessions.get(String(message.params?.sessionId))?.cancel?.();
       }
+
       return;
     }
+
     const id = message.id;
     handleRequest(message).then(
       (result) => send({ id, result }),

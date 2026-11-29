@@ -86,28 +86,31 @@ const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "palettePrevious",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
 ];
+
 const ROW_HEIGHT = 50;
+
 // The "In messages" label above the first message match; server results always come last.
 const SECTION_LABEL_HEIGHT = 26;
 
-const ACTION_ICONS: Record<string, AppSymbolName> = {
-  newTask: "square.and.pencil",
-  newThread: "square.and.pencil",
-  addProject: "folder.badge.plus",
-  settings: "gearshape",
-  appearance: "paintbrush",
-  environments: "desktopcomputer",
-  usage: "chart.bar.xaxis",
-  archive: "archivebox",
-  files: "doc.text",
-  terminal: "terminal",
-  review: PullRequestGlyph.pullRequest,
-  copyThreadReference: "link",
-};
+const ACTION_ICONS = new Map<string, AppSymbolName>([
+  ["newTask", "square.and.pencil"],
+  ["newThread", "square.and.pencil"],
+  ["addProject", "folder.badge.plus"],
+  ["settings", "gearshape"],
+  ["appearance", "paintbrush"],
+  ["environments", "desktopcomputer"],
+  ["usage", "chart.bar.xaxis"],
+  ["archive", "archivebox"],
+  ["files", "doc.text"],
+  ["terminal", "terminal"],
+  ["review", PullRequestGlyph.pullRequest],
+  ["copyThreadReference", "link"],
+]);
 
 function itemIcon(item: CommandPaletteItem): AppSymbolName {
   if (item.kind === "thread") return "text.bubble";
-  return ACTION_ICONS[item.key] ?? "ellipsis";
+
+  return ACTION_ICONS.get(item.key) ?? "ellipsis";
 }
 
 function PaletteRow(props: {
@@ -121,10 +124,13 @@ function PaletteRow(props: {
   const foregroundClassName = props.selected
     ? "text-thread-selected-foreground"
     : "text-foreground";
+
   const mutedForegroundClassName = props.selected
     ? "text-thread-selected-foreground-muted"
     : "text-foreground-muted";
+
   const m = useMessages();
+
   return (
     <RowPressable
       accessibilityRole="button"
@@ -253,6 +259,7 @@ export function CommandPalette(props: {
   // The palette floats above every column, so it keeps itself inside the window's side insets
   // and to one side of a book fold.
   const bounds = deriveBottomControlInsets(useNativeLayoutMetrics());
+
   const searchEnvironmentIds = useMemo(
     () =>
       environments
@@ -260,26 +267,32 @@ export function CommandPalette(props: {
         .map((environment) => environment.environmentId),
     [environments],
   );
+
   // The palette matches environment names when there are several; older rows must match the same.
   const environmentLabels =
     environments.length > 1
       ? Object.fromEntries(
           searchEnvironmentIds.flatMap((environmentId) => {
             const label = savedConnectionsById[environmentId]?.environmentLabel;
+
             return label === undefined ? [] : [[environmentId, label]];
           }),
         )
       : undefined;
+
   const search = useThreadSearch(
     searchEnvironmentIds,
     query.startsWith(">") ? "" : query,
     environmentLabels === undefined ? {} : { environmentLabels },
   );
+
   const serverConfigs = useServerConfigs();
   const startTriage = useStartTriage();
   const newTaskFlow = useNewTaskFlow();
+
   const draftEnvironmentId =
     useActiveNewTask() === null ? null : (newTaskFlow.selectedProject?.environmentId ?? null);
+
   const triageEnvironmentId = pickTriageEnvironment({
     // The route names the machine even before the thread shell loads.
     onScreen: activeThreadRef?.environmentId ?? draftEnvironmentId,
@@ -287,16 +300,20 @@ export function CommandPalette(props: {
     supportsTriage: (environmentId) =>
       serverConfigs.get(environmentId)?.environment.capabilities.triage === true,
   });
+
   const canTriage =
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     triageEnvironmentId !== null &&
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
+
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
+
   const contentMatchByKey = new Map(
     search.matches
       .filter((match) => match.source === "user" || match.source === "assistant")
       .map((match) => [scopedThreadKey(match.environmentId, match.threadId), match]),
   );
+
   const items = useMemo(() => {
     const actions: CommandPaletteItem[] = [
       {
@@ -356,6 +373,7 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsArchive"),
       },
     ];
+
     if (canTriage) {
       const triageEnvironmentLabel = savedConnectionsById[triageEnvironmentId]?.environmentLabel;
       actions.push({
@@ -371,12 +389,15 @@ export function CommandPalette(props: {
         run: () => void startTriage(triageEnvironmentId),
       });
     }
+
     const projectByKey = new Map(
       projects.map((project) => [scopedProjectKey(project.environmentId, project.id), project]),
     );
+
     const activeProject = activeThread
       ? projectByKey.get(scopedProjectKey(activeThread.environmentId, activeThread.projectId))
       : null;
+
     if (activeProject) {
       actions.unshift({
         key: "newThread",
@@ -397,6 +418,7 @@ export function CommandPalette(props: {
           }),
       });
     }
+
     if (activeThreadRef) {
       const threadActions = [
         ["files", gt("Go to file"), ["open", "files", "browse", "search"]],
@@ -404,6 +426,7 @@ export function CommandPalette(props: {
         ["review", gt("Review changes"), ["diff", "git", "pull request"]],
         ["copyThreadReference", gt("Copy PR link or thread"), ["reference", "clipboard"]],
       ] as const;
+
       actions.push(
         ...threadActions.map(([command, title, searchTerms]) => ({
           key: command,
@@ -413,6 +436,7 @@ export function CommandPalette(props: {
           run: () => runCommand(command),
         })),
       );
+
       if (canShareWithGuest) {
         actions.push({
           key: "shareWithGuest",
@@ -423,7 +447,9 @@ export function CommandPalette(props: {
         });
       }
     }
+
     const openProjects = projects.filter((project) => project.archivedAt == null);
+
     const projectItems: CommandPaletteItem[] = [
       ...openProjects.filter((project) => project.pinnedAt != null),
       ...openProjects.filter((project) => project.pinnedAt == null),
@@ -450,6 +476,7 @@ export function CommandPalette(props: {
           },
         }),
     }));
+
     const threadItems: CommandPaletteItem[] = threads
       .filter(
         (thread) =>
@@ -462,9 +489,11 @@ export function CommandPalette(props: {
       )
       .map((thread) => {
         const project = projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId));
+
         const environment =
           savedConnectionsById[thread.environmentId]?.environmentLabel ?? thread.environmentId;
-        return {
+
+        const item: CommandPaletteItem = {
           key: scopedThreadKey(thread.environmentId, thread.id),
           kind: "thread",
           title: thread.title || gt("Untitled thread"),
@@ -475,23 +504,26 @@ export function CommandPalette(props: {
             project?.title,
             environments.length > 1 ? environment : null,
           ),
-          // Last among threads: picking the thread already open does nothing.
-          ...(thread.environmentId === activeThread?.environmentId && thread.id === activeThread.id
-            ? { secondary: true }
-            : {}),
           run: () =>
             selectDetail({
               name: "Thread",
               params: { environmentId: String(thread.environmentId), threadId: String(thread.id) },
             }),
         };
+
+        // Last among threads: picking the thread already open does nothing.
+        return thread.environmentId === activeThread?.environmentId && thread.id === activeThread.id
+          ? { ...item, secondary: true }
+          : item;
       });
+
     // Recent means used recently: written in or opened, whichever is later.
     threadItems.sort(
       (left, right) =>
         (right.threadSearch ? threadRecentUse(right.threadSearch) : 0) -
         (left.threadSearch ? threadRecentUse(left.threadSearch) : 0),
     );
+
     return [...actions, ...projectItems, ...threadItems];
   }, [
     selectTab,
@@ -511,12 +543,15 @@ export function CommandPalette(props: {
     triageEnvironmentId,
     gt,
   ]);
+
   const rankedMessageKeys = useMemo(() => {
     const subjectByKey = new Map(
       items.flatMap((item) => (item.threadSearch ? [[item.key, item.threadSearch] as const] : [])),
     );
+
     const keyOf = (match: EnvironmentThreadSearchMatch) =>
       scopedThreadKey(match.environmentId, match.threadId);
+
     return rankMessageMatches(
       search.matches,
       (match) => subjectByKey.get(keyOf(match)),
@@ -525,27 +560,35 @@ export function CommandPalette(props: {
       { withoutTitleMatches: true },
     ).map(keyOf);
   }, [items, now, query, search.matches]);
+
   // Rows already shown keep their places when a slower environment answers.
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
+
   const messageOrder = nextShownOrder(
     shownOrder,
     search.query,
     rankedMessageKeys,
     PALETTE_MESSAGE_LIMIT,
   );
+
   if (messageOrder !== shownOrder) setShownOrder(messageOrder);
+
   const messageMatchKeys = useMemo(
     () => messageOrder.keys.slice(0, messageOrder.shown),
     [messageOrder.keys, messageOrder.shown],
   );
+
   const results = useMemo(() => {
     const ranked = filterCommandPaletteItems(items, query, messageMatchKeys, now);
+
     // Recent threads leave out the open one, which would always lead them.
     const activeKey = activeThread
       ? scopedThreadKey(activeThread.environmentId, activeThread.id)
       : null;
+
     return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
   }, [activeThread, items, messageMatchKeys, now, query]);
+
   const runResult = (item: CommandPaletteResult) => {
     const thread =
       item.kind === "thread" && query.trim() && !query.startsWith(">")
@@ -553,12 +596,16 @@ export function CommandPalette(props: {
             (candidate) => scopedThreadKey(candidate.environmentId, candidate.id) === item.key,
           )
         : undefined;
+
     // A message result opens the thread at that message.
     const messageId = item.fromMessages ? contentMatchByKey.get(item.key)?.messageId : undefined;
+
     if (messageId) requestThreadMessageJump(item.key, messageId);
+
     // A pick sends its open with the query, always, so the server records it;
     // the thread screen then skips its own open. The open thread is no pick.
     if (thread && !item.secondary) claimThreadOpen(thread.environmentId, thread.id, Date.now());
+
     if (thread && thread.lastVisitedAt !== undefined && !item.secondary) {
       void visitThread({
         environmentId: thread.environmentId,
@@ -570,13 +617,17 @@ export function CommandPalette(props: {
         },
       });
     }
+
     item.run();
   };
+
   const firstMessageIndex = results.findIndex((item) => item.fromMessages);
+
   const selectedIndex = Math.max(
     0,
     results.findIndex((item) => item.key === selection),
   );
+
   const selectedKey = results[selectedIndex]?.key;
   // The native list follows the highlighted row. Key presses move it, but so do
   // live thread updates and late message matches that reorder or drop the
@@ -593,15 +644,18 @@ export function CommandPalette(props: {
 
   const dismissed = useRef(false);
   const dismissFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const handleDismissed = () => {
     if (dismissFallback.current !== null) clearTimeout(dismissFallback.current);
     dismissFallback.current = null;
+
     if (dismissed.current) return;
     dismissed.current = true;
     // Present navigation sheets only after UIKit has dismissed this modal.
     props.onClose();
     pendingAction.current?.();
   };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the dismiss fallback timer on unmount
   useEffect(
     () => () => {
@@ -629,6 +683,7 @@ export function CommandPalette(props: {
       );
     } else {
       const item = results[threadJumpIndex(command)];
+
       if (item) close(() => runResult(item));
     }
   }
@@ -694,6 +749,7 @@ export function CommandPalette(props: {
                     submitBehavior="submit"
                     onSubmitEditing={() => {
                       const item = results[selectedIndex];
+
                       if (item) close(() => runResult(item));
                     }}
                   />

@@ -17,6 +17,7 @@ describe("composer typing guard", () => {
         requestIds: ["question"],
         now: 1200,
       });
+
       state = updateComposerTypingGuard(state, { type });
       expect([...state.held]).toEqual([]);
       const released = state.held;
@@ -40,6 +41,7 @@ describe("composer typing guard", () => {
       requestIds: ["question"],
       now: 0,
     });
+
     const held = state.held;
     state = updateComposerTypingGuard(state, { type: "focus" });
     state = updateComposerTypingGuard(state, { type: "type", now: 1000 });

@@ -111,15 +111,19 @@ it.effect("keeps malformed source URLs encodable for config subscribers", () =>
 
 it.effect("publishes validated HTTP quotas as display-only accounts", () => {
   const window = { id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 35 };
+
   const accounts = [
     { id: "account", label: "External plan", providerInstanceId: "work-codex", windows: [window] },
   ];
+
   let usedPercent = 35;
   let oversized = false;
+
   const client = HttpClient.make((request, url) =>
     Effect.sync(() => {
       expect(url.href).toBe("https://quota.test/v1");
       expect(request.headers.authorization).toBe("Bearer test-token");
+
       return HttpClientResponse.fromWeb(
         request,
         new Response(
@@ -133,6 +137,7 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
                   }),
                 ),
               );
+
               if (oversized) controller.enqueue(new Uint8Array(1024 * 1024).fill(32));
               controller.close();
             },
@@ -141,6 +146,7 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
       );
     }),
   );
+
   return Effect.gen(function* () {
     const sources = yield* UsageLimitSources.make;
     yield* sources.refresh;
@@ -187,17 +193,21 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
 
 it.effect("reads a management key from its secret provider", () => {
   const authorizations: Array<string | undefined> = [];
+
   const keySource = (reference: string) => ({
     provider: SecretProviderId.make("homelab"),
     reference,
   });
+
   return Effect.gen(function* () {
     const sources = yield* UsageLimitSources.make;
+
     const snapshots = yield* sources.streamChanges.pipe(
       Stream.filter((next) => next.length > 0),
       Stream.runHead,
       Effect.flatMap(Effect.fromOption),
     );
+
     expect(snapshots.map(({ id, error }) => ({ id, error }))).toEqual([
       { id: "resolved-hub", error: undefined },
       {
@@ -242,6 +252,7 @@ it.effect("reads a management key from its secret provider", () => {
         HttpClient.make((request) =>
           Effect.sync(() => {
             authorizations.push(request.headers.authorization);
+
             return HttpClientResponse.fromWeb(request, Response.json({ files: [] }));
           }),
         ),
@@ -255,14 +266,18 @@ it.effect("keeps an account's last good reading when the hub's next read of it i
   let refused = true;
   let workspace = "account-a";
   let listsIdentity = true;
+
   const readAccount = Effect.gen(function* () {
     const sources = yield* UsageLimitSources.make;
+
     return Effect.gen(function* () {
       yield* sources.refresh;
       const [source] = yield* sources.current;
+
       return source?.accounts[0]?.usageLimits;
     });
   });
+
   return Effect.gen(function* () {
     const read = yield* readAccount;
     // Nothing to keep yet: the account stays listed as unreadable.
@@ -311,21 +326,20 @@ it.effect("keeps an account's last good reading when the hub's next read of it i
                 request,
                 Response.json({
                   files: [
-                    {
-                      id: "first.json",
-                      auth_index: "a",
-                      provider: "codex",
-                      ...(listsIdentity
-                        ? {
-                            email: "first@example.com",
-                            id_token: { chatgpt_account_id: workspace },
-                          }
-                        : {}),
-                    },
+                    listsIdentity
+                      ? {
+                          id: "first.json",
+                          auth_index: "a",
+                          provider: "codex",
+                          email: "first@example.com",
+                          id_token: { chatgpt_account_id: workspace },
+                        }
+                      : { id: "first.json", auth_index: "a", provider: "codex" },
                   ],
                 }),
               );
             }
+
             const usage = {
               plan_type: "pro",
               rate_limit: {
@@ -336,6 +350,7 @@ it.effect("keeps an account's last good reading when the hub's next read of it i
                 },
               },
             };
+
             return HttpClientResponse.fromWeb(
               request,
               Response.json(
@@ -354,6 +369,7 @@ it.effect("keeps an account's last good reading when the hub's next read of it i
 
 const NOW = Date.parse("2026-11-13T12:00:00.000Z");
 const at = (hours: number) => DateTime.formatIso(DateTime.makeUnsafe(NOW + hours * 3_600_000));
+
 const spent = (id: string, hours: number): ServerProviderUsageWindow => ({
   id,
   kind: "weekly",
@@ -361,6 +377,7 @@ const spent = (id: string, hours: number): ServerProviderUsageWindow => ({
   usedPercent: 100,
   resetsAt: at(hours),
 });
+
 const hub = (
   accounts: ReadonlyArray<{
     driver?: string;
@@ -373,16 +390,32 @@ const hub = (
   kind: "cliproxy",
   label: "hub",
   checkedAt: at(0),
-  accounts: accounts.map((account, index) => ({
-    id: `account-${index}`,
-    driver: ProviderDriverKind.make(account.driver ?? "claudeAgent"),
-    ...(account.models ? { models: account.models } : {}),
-    usageLimits: {
-      checkedAt: at(0),
-      windows: account.windows ?? [],
-      ...(account.unavailable ? { unavailable: { reason: "probeFailed" as const } } : {}),
-    },
-  })),
+  accounts: accounts.map((account, index) =>
+    account.models
+      ? {
+          id: `account-${index}`,
+          driver: ProviderDriverKind.make(account.driver ?? "claudeAgent"),
+          models: account.models,
+          usageLimits: account.unavailable
+            ? {
+                checkedAt: at(0),
+                windows: account.windows ?? [],
+                unavailable: { reason: "probeFailed" as const },
+              }
+            : { checkedAt: at(0), windows: account.windows ?? [] },
+        }
+      : {
+          id: `account-${index}`,
+          driver: ProviderDriverKind.make(account.driver ?? "claudeAgent"),
+          usageLimits: account.unavailable
+            ? {
+                checkedAt: at(0),
+                windows: account.windows ?? [],
+                unavailable: { reason: "probeFailed" as const },
+              }
+            : { checkedAt: at(0), windows: account.windows ?? [] },
+        },
+  ),
 });
 
 it.each([
@@ -485,6 +518,7 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
   Effect.gen(function* () {
     yield* TestClock.setTime(NOW);
     const roomLeft = { ...hub([{ windows: [spent("five_hour", 2)] }]), origin: "http://hub.test" };
+
     const cached = {
       ...roomLeft,
       accounts: roomLeft.accounts.map((account) => ({
@@ -495,10 +529,13 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
         },
       })),
     };
+
     let current: ReadonlyArray<UsageLimitSourceSnapshot> = [cached];
+
     let refresh: Effect.Effect<void> = Effect.sync(() => {
       current = [roomLeft];
     });
+
     const lookup = UsageLimitSources.UsageLimitResetFallback.pipe(
       Effect.flatMap((fallback) =>
         fallback.resetAt(ProviderDriverKind.make("claudeAgent"), "http://hub.test", null),
@@ -514,6 +551,7 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
         ),
       ),
     );
+
     // The last poll saw room; the account was spent after it.
     expect(yield* lookup).toBe(at(2));
     current = [cached];

@@ -12,6 +12,7 @@ import { checkpointWorkspace } from "./replayWorkspace.ts";
 const git = (cwd: string, args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
     return yield* spawner.string(ChildProcess.make("git", args, { cwd }));
   });
 
@@ -30,8 +31,8 @@ it.layer(NodeServices.layer)("checkpointWorkspace", (it) => {
   // `git bisect run` and `git rebase --exec` export GIT_DIR to what they run, and hooks add
   // GIT_INDEX_FILE. In a linked worktree both are absolute paths into the shared repository.
   it.effect.each([
-    { runner: "git bisect run", selectors: ["GIT_DIR"] },
-    { runner: "a git hook", selectors: ["GIT_DIR", "GIT_INDEX_FILE"] },
+    { runner: "git bisect run", selectors: ["GIT_DIR"] as const },
+    { runner: "a git hook", selectors: ["GIT_DIR", "GIT_INDEX_FILE"] as const },
   ])("keeps to its own repository when run under $runner", ({ selectors }) =>
     Effect.gen(function* () {
       yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
@@ -61,10 +62,11 @@ it.layer(NodeServices.layer)("checkpointWorkspace", (it) => {
       const worktreeIndex = path.join(worktreeGitDir, "index");
       const before = yield* repositoryState(repo, worktree, worktreeIndex);
 
-      const inherited: Record<string, string> = {
+      const inherited = {
         GIT_DIR: worktreeGitDir,
         GIT_INDEX_FILE: worktreeIndex,
       };
+
       for (const name of selectors) vi.stubEnv(name, inherited[name]);
       const workspace = yield* checkpointWorkspace("decoy-guard", { "src/a.txt": "a\n" });
       vi.unstubAllEnvs();

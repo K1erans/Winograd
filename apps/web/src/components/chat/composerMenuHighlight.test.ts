@@ -9,6 +9,7 @@ describe("resolveComposerMenuActiveItemId", () => {
       currentSearchKey: "path:src",
       highlightedSearchKey: "path:src",
     };
+
     const cleared = resolveComposerMenuActiveItemId({ ...search, items: [] });
     expect(cleared).toBeNull();
     expect(

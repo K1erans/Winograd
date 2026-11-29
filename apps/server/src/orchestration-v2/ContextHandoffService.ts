@@ -27,7 +27,8 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
-import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+import type { ProjectionStoreV2 } from "./ProjectionStore.ts";
+import { Predicate } from "effect";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
   "ContextHandoffPrepareError",
@@ -45,76 +46,78 @@ export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandof
 }
 
 export const ContextHandoffServiceV2Error = Schema.Union([ContextHandoffPrepareError]);
-export type ContextHandoffServiceV2Error = typeof ContextHandoffServiceV2Error.Type;
 
-export interface ContextHandoffServiceV2Shape {
-  readonly prepareLegacyImport: (input: {
-    readonly threadId: ThreadId;
-    readonly targetRunId: RunId;
-    readonly toProviderThreadId: ProviderThreadId;
-    readonly toProviderInstanceId: ProviderInstanceId;
-    readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
-    readonly createdAt: DateTime.Utc;
-  }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
-  readonly prepareForkDelta: (input: {
-    readonly sourceThreadId: ThreadId;
-    readonly targetThreadId: ThreadId;
-    readonly targetRunId: RunId;
-    readonly transferId: OrchestrationV2ContextHandoff["transferId"];
-    readonly fromProviderThreadIds: ReadonlyArray<ProviderThreadId>;
-    readonly toProviderThreadId: ProviderThreadId;
-    readonly fromProviderInstanceId: ProviderInstanceId;
-    readonly toProviderInstanceId: ProviderInstanceId;
-    readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-    readonly deltaItems: ReadonlyArray<OrchestrationV2TurnItem>;
-    readonly createdAt: DateTime.Utc;
-  }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
-  readonly prepareProviderHandoff: (input: {
-    readonly threadId: ThreadId;
-    /** Thread the items came from, when it is not `threadId` (a fork's source). */
-    readonly sourceThreadId?: ThreadId;
-    readonly targetRunId: RunId;
-    readonly transferId: OrchestrationV2ContextHandoff["transferId"];
-    readonly fromProviderThreadIds: ReadonlyArray<ProviderThreadId>;
-    readonly toProviderThreadId: ProviderThreadId;
-    readonly fromProviderInstanceId: ProviderInstanceId;
-    readonly toProviderInstanceId: ProviderInstanceId;
-    readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-    readonly runs?: ReadonlyArray<OrchestrationV2Run>;
-    readonly strategy: Extract<
-      OrchestrationV2ContextHandoff["strategy"],
-      "delta_since_target_last_seen" | "full_thread_summary"
-    >;
-    readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
-    readonly createdAt: DateTime.Utc;
-  }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
-  /** Parent activity after the fork point, prepended to a side chat's first provider turn. */
-  readonly prepareSideChatContext: (input: {
-    readonly threadId: ThreadId;
-    readonly parentThreadId: ThreadId;
-    readonly targetRunId: RunId;
-    readonly transferId: NonNullable<OrchestrationV2ContextHandoff["transferId"]>;
-    readonly toProviderThreadId: ProviderThreadId;
-    readonly fromProviderInstanceId: ProviderInstanceId;
-    readonly toProviderInstanceId: ProviderInstanceId;
-    readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-    readonly parentItems: ReadonlyArray<OrchestrationV2TurnItem>;
-    readonly createdAt: DateTime.Utc;
-  }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
-}
+export type ContextHandoffServiceV2Error = typeof ContextHandoffServiceV2Error.Type;
 
 export class ContextHandoffServiceV2 extends Context.Service<
   ContextHandoffServiceV2,
-  ContextHandoffServiceV2Shape
+  {
+    readonly prepareLegacyImport: (input: {
+      readonly threadId: ThreadId;
+      readonly targetRunId: RunId;
+      readonly toProviderThreadId: ProviderThreadId;
+      readonly toProviderInstanceId: ProviderInstanceId;
+      readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+      readonly createdAt: DateTime.Utc;
+    }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
+    readonly prepareForkDelta: (input: {
+      readonly sourceThreadId: ThreadId;
+      readonly targetThreadId: ThreadId;
+      readonly targetRunId: RunId;
+      readonly transferId: OrchestrationV2ContextHandoff["transferId"];
+      readonly fromProviderThreadIds: ReadonlyArray<ProviderThreadId>;
+      readonly toProviderThreadId: ProviderThreadId;
+      readonly fromProviderInstanceId: ProviderInstanceId;
+      readonly toProviderInstanceId: ProviderInstanceId;
+      readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
+      readonly deltaItems: ReadonlyArray<OrchestrationV2TurnItem>;
+      readonly createdAt: DateTime.Utc;
+    }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
+    readonly prepareProviderHandoff: (input: {
+      readonly threadId: ThreadId;
+      /** Thread the items came from, when it is not `threadId` (a fork's source). */
+      readonly sourceThreadId?: ThreadId;
+      readonly targetRunId: RunId;
+      readonly transferId: OrchestrationV2ContextHandoff["transferId"];
+      readonly fromProviderThreadIds: ReadonlyArray<ProviderThreadId>;
+      readonly toProviderThreadId: ProviderThreadId;
+      readonly fromProviderInstanceId: ProviderInstanceId;
+      readonly toProviderInstanceId: ProviderInstanceId;
+      readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
+      readonly runs?: ReadonlyArray<OrchestrationV2Run>;
+      readonly strategy: Extract<
+        OrchestrationV2ContextHandoff["strategy"],
+        "delta_since_target_last_seen" | "full_thread_summary"
+      >;
+      readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+      readonly createdAt: DateTime.Utc;
+    }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
+    /** Parent activity after the fork point, prepended to a side chat's first provider turn. */
+    readonly prepareSideChatContext: (input: {
+      readonly threadId: ThreadId;
+      readonly parentThreadId: ThreadId;
+      readonly targetRunId: RunId;
+      readonly transferId: NonNullable<OrchestrationV2ContextHandoff["transferId"]>;
+      readonly toProviderThreadId: ProviderThreadId;
+      readonly fromProviderInstanceId: ProviderInstanceId;
+      readonly toProviderInstanceId: ProviderInstanceId;
+      readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
+      readonly parentItems: ReadonlyArray<OrchestrationV2TurnItem>;
+      readonly createdAt: DateTime.Utc;
+    }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
+  }
 >()("wino/orchestration-v2/ContextHandoffService/ContextHandoffServiceV2") {}
 
 function compactText(text: string, maxLength = 240): string {
   const compacted = text.replace(/\s+/g, " ").trim();
+
   if (compacted.length <= maxLength) {
     return compacted;
   }
+
   const end = maxLength - 3;
   const last = compacted.charCodeAt(end - 1);
+
   return `${compacted.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end)}...`;
 }
 
@@ -125,12 +128,15 @@ export function visibleDeltaRunOrdinals(
   const ordinalByRunId = new Map(projection.runs.map((run) => [run.id, run.ordinal]));
   let from = Infinity;
   let to = -Infinity;
+
   for (const item of items) {
     const ordinal = item.runId === null ? undefined : ordinalByRunId.get(item.runId);
+
     if (ordinal === undefined) continue;
     from = Math.min(from, ordinal);
     to = Math.max(to, ordinal);
   }
+
   return from === Infinity ? { from: 1, to: 1 } : { from, to };
 }
 
@@ -144,6 +150,7 @@ export function visibleConversationItems(
     attempts: projection.attempts,
     items,
   });
+
   return items.filter(visible);
 }
 
@@ -152,7 +159,7 @@ type ForkHistorySource = Pick<OrchestrationV2ThreadProjection, "thread" | "runs"
 /** Visible rows of `source`'s own runs through `throughRun` since its latest `/clear` boundary. */
 const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHistoryItems")(
   function* (
-    projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords" | "getForkSourceRunIds">,
+    projectionStore: Pick<ProjectionStoreV2["Service"], "getThreadRecords" | "getForkSourceRunIds">,
     source: ForkHistorySource,
     throughRun: Pick<OrchestrationV2Run, "ordinal">,
     fork: OrchestrationV2AppThread,
@@ -160,6 +167,7 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
     const inheritedRunIds = fork.lineage.sideChat
       ? null
       : new Set(yield* projectionStore.getForkSourceRunIds(fork.id));
+
     const throughRuns = source.runs
       .filter((run) => run.ordinal <= throughRun.ordinal && (inheritedRunIds?.has(run.id) ?? true))
       .map((run) =>
@@ -170,13 +178,16 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
             }
           : run,
       );
+
     const { turnItems } = yield* projectionStore.getThreadRecords(source.thread.id, ["turnItems"], {
       turnItemRunIds: [
         ...throughRuns.map((run) => run.id),
         ...(source.thread.historyOrigin === "v1_import" ? [null] : []),
       ],
     });
+
     const bounded = turnItemsSinceContextBoundary({ runs: throughRuns, turnItems });
+
     return {
       items: visibleConversationItems(
         { runs: throughRuns, attempts: source.attempts },
@@ -191,12 +202,13 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
 export const readInheritedHandoffItems = Effect.fn(
   "orchestrationV2.contextHandoff.readInheritedHandoffItems",
 )(function* (
-  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords" | "getForkSourceRunIds">,
+  projectionStore: Pick<ProjectionStoreV2["Service"], "getThreadRecords" | "getForkSourceRunIds">,
   thread: OrchestrationV2AppThread,
 ) {
   const segments: Array<ReadonlyArray<OrchestrationV2TurnItem>> = [];
   const seen = new Set([thread.id]);
   let current = thread;
+
   while (
     current.forkedFrom?.type === "run" &&
     current.lineage.sideChat !== true &&
@@ -204,16 +216,21 @@ export const readInheritedHandoffItems = Effect.fn(
   ) {
     const { threadId, runId } = current.forkedFrom;
     seen.add(threadId);
+
     const source = yield* projectionStore
       .getThreadRecords(threadId, ["runs", "attempts"])
       .pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
+
     const forkRun = source?.runs.find((run) => run.id === runId);
+
     if (source === null || forkRun === undefined) break;
     const own = yield* readOwnHistoryItems(projectionStore, source, forkRun, current);
     segments.unshift(own.items);
+
     if (own.cleared) break;
     current = source.thread;
   }
+
   return segments.flat();
 });
 
@@ -221,13 +238,15 @@ export const readInheritedHandoffItems = Effect.fn(
 export const readForkHistoryItems = Effect.fn(
   "orchestrationV2.contextHandoff.readForkHistoryItems",
 )(function* (
-  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords" | "getForkSourceRunIds">,
+  projectionStore: Pick<ProjectionStoreV2["Service"], "getThreadRecords" | "getForkSourceRunIds">,
   source: ForkHistorySource,
   throughRun: Pick<OrchestrationV2Run, "ordinal">,
   fork: OrchestrationV2AppThread,
 ) {
   const own = yield* readOwnHistoryItems(projectionStore, source, throughRun, fork);
+
   if (own.cleared) return own.items;
+
   return [...(yield* readInheritedHandoffItems(projectionStore, source.thread)), ...own.items];
 });
 
@@ -258,8 +277,10 @@ function makeForkDeltaSummary(input: {
 }): string {
   const itemLines = input.deltaItems.flatMap((item) => {
     const line = summarizeDeltaItem(item);
+
     return line === null ? [] : [line];
   });
+
   return [
     "Merge-back context from forked conversation.",
     `Source thread: ${input.sourceThreadId}`,
@@ -280,25 +301,32 @@ export function makeSideChatContext(input: {
 }): string {
   const framing =
     "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
+
   const header = "Main thread activity since this side chat's starting point:";
   const truncated = "- Earlier items truncated.";
   const footer = `Use t3_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`;
   const kept: Array<string> = [];
   let omitted = false;
+
   // The cap covers the whole block, so the fixed lines are reserved before any digest line.
   let remaining =
     SIDE_CHAT_CONTEXT_MAX_CHARS - [framing, "", header, truncated, "", footer].join("\n").length;
+
   for (let index = input.digest.length - 1; index >= 0; index--) {
     const item = input.digest[index]!;
-    const line = typeof item === "string" ? item : summarizeDeltaItem(item);
+    const line = Predicate.isString(item) ? item : summarizeDeltaItem(item);
+
     if (line === null) continue;
+
     if (line.length + 1 > remaining) {
       omitted = true;
       break;
     }
+
     kept.unshift(line);
     remaining -= line.length + 1;
   }
+
   return [
     framing,
     ...(kept.length === 0 ? [] : ["", header, ...(omitted ? [truncated] : []), ...kept]),
@@ -322,14 +350,18 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
         return [];
     }
   });
+
   const header =
     "Imported conversation history from the previous Winograd orchestrator. Use it as context; do not repeat it unless the user asks.";
+
   const maxChars = 32_000;
   const selected: Array<string> = [];
   let remaining = maxChars - header.length - 2;
+
   for (const section of sections.toReversed()) {
     if (remaining <= 0) break;
     const fullSection = `${section.label}:\n${section.body}`;
+
     if (fullSection.length <= remaining) {
       selected.unshift(fullSection);
       remaining -= fullSection.length + 2;
@@ -338,22 +370,27 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
 
     const prefix = `${section.label}:\n... `;
     const bodyBudget = remaining - prefix.length;
+
     if (bodyBudget <= 0) continue;
 
     const initialStart = section.body.length - bodyBudget;
     let bodyStart = Math.max(0, initialStart);
+
     if (
       bodyStart > 0 &&
       !/\s/.test(section.body[bodyStart - 1] ?? "") &&
       !/\s/.test(section.body[bodyStart] ?? "")
     ) {
       const nextWhitespace = section.body.slice(bodyStart).search(/\s/);
+
       if (nextWhitespace !== -1) {
         bodyStart += nextWhitespace;
       }
     }
+
     const codeUnitAtStart = section.body.charCodeAt(bodyStart);
     const codeUnitBeforeStart = section.body.charCodeAt(bodyStart - 1);
+
     if (
       codeUnitAtStart >= 0xdc00 &&
       codeUnitAtStart <= 0xdfff &&
@@ -362,19 +399,23 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
     ) {
       bodyStart += 1;
     }
+
     const bodySuffix = section.body.slice(bodyStart).trimStart();
+
     if (bodySuffix.length === 0) continue;
 
     const suffix = `${prefix}${bodySuffix}`;
     selected.unshift(suffix);
     remaining -= suffix.length + 2;
   }
+
   return [header, ...selected].join("\n\n");
 }
 
 const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffService.layer")(
   function* () {
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
+
     const historyBudget = handoffByteCap(
       yield* handoffTokenCapConfig.pipe(Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP)),
     );
@@ -406,15 +447,19 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
                 }),
             ),
           );
+
         const coverage = handoffCoverage({ ...input, coveredRunOrdinals: { from: 1, to: 1 } });
+
         const selected = selectHistory({
           messages: input.items.flatMap((item) => {
             const message = historicalMessage(item);
+
             return message === null ? [] : [message];
           }),
           coverage,
           budget: historyBudget,
         });
+
         return {
           id: handoffId,
           transferId: null,
@@ -472,19 +517,23 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
                 }),
             ),
           );
+
         const coverage = handoffCoverage({
           threadId: input.sourceThreadId,
           coveredRunOrdinals: input.coveredRunOrdinals,
           items: input.deltaItems,
         });
+
         const selected = selectHistory({
           messages: input.deltaItems.flatMap((item) => {
             const message = historicalMessage(item);
+
             return message === null ? [] : [message];
           }),
           coverage,
           budget: historyBudget,
         });
+
         return {
           id: handoffId,
           transferId: input.transferId,
@@ -548,26 +597,30 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               }),
           ),
         );
+
       const runStatuses = new Map(input.runs?.map((run) => [run.id, run.status]));
+
       const coverage = handoffCoverage({
         ...input,
         threadId: input.sourceThreadId ?? input.threadId,
       });
+
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
           const message = historicalMessage(item);
+
           return message === null
             ? []
             : [
-                {
-                  ...message,
-                  ...(item.runId === null ? {} : { runStatus: runStatuses.get(item.runId) }),
-                },
+                item.runId === null
+                  ? { ...message }
+                  : { ...message, runStatus: runStatuses.get(item.runId) },
               ];
         }),
         coverage,
         budget: historyBudget,
       });
+
       return {
         id: handoffId,
         transferId: input.transferId,
@@ -594,7 +647,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
 
     const prepareSideChatContext = Effect.fn(
       "orchestrationV2.contextHandoff.prepareSideChatContext",
-    )(function* (input: Parameters<ContextHandoffServiceV2Shape["prepareSideChatContext"]>[0]) {
+    )(function* (
+      input: Parameters<ContextHandoffServiceV2["Service"]["prepareSideChatContext"]>[0],
+    ) {
       const handoffId = yield* idAllocator.allocate
         .contextHandoff({
           threadId: input.threadId,
@@ -613,6 +668,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               }),
           ),
         );
+
       return {
         id: handoffId,
         transferId: input.transferId,

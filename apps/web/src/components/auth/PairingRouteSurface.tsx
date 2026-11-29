@@ -17,9 +17,11 @@ import { Input } from "../ui/input";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { m, type MessageResolver } from "../../i18n/messages";
+import { Predicate, Match } from "effect";
 
 export function PairingPendingSurface() {
   const gt = useGT();
+
   return (
     <StandalonePage>
       <StandalonePageHeader
@@ -60,6 +62,7 @@ export function PairingRouteSurface({
 
     if (submitError) {
       setErrorMessage(submitError);
+
       return;
     }
 
@@ -146,10 +149,13 @@ export function HostedPairingRouteSurface() {
   const connectPairingEnvironment = useAtomCommand(connectPairing, {
     reportFailure: false,
   });
+
   const [request] = useState(readHostedPairingRequest);
+
   // The origin shows the scheme along with the host.
   const [origin] = useState(() => {
     if (!request) return null;
+
     try {
       return new URL(
         resolveRemotePairingTarget({ host: request.host, pairingCode: request.token }).httpBaseUrl,
@@ -158,10 +164,13 @@ export function HostedPairingRouteSurface() {
       return null;
     }
   });
+
   const gt = useGT();
+
   const [status, setStatus] = useState<"confirm" | "pairing" | "paired" | "error">(
     origin ? "confirm" : "error",
   );
+
   const [message, setMessage] = useState(() =>
     origin
       ? m(msg("This link adds a backend to this browser. Continue only if you trust it."))
@@ -169,6 +178,7 @@ export function HostedPairingRouteSurface() {
         ? m(msg("This pairing link has an invalid backend host."))
         : m(msg("This pairing link is missing its backend host or token.")),
   );
+
   const [canRetry, setCanRetry] = useState(false);
   // Nothing is sent to the link's host until the user confirms.
   // The token stays in the URL until then: the root route picks this page from it.
@@ -179,6 +189,7 @@ export function HostedPairingRouteSurface() {
       setStatus("error");
       setMessage(gt("This pairing link is missing its backend host or token."));
       setCanRetry(false);
+
       return;
     }
 
@@ -188,6 +199,7 @@ export function HostedPairingRouteSurface() {
         gt("This one-time pairing token was already submitted. Request a new pairing link."),
       );
       setCanRetry(false);
+
       return;
     }
 
@@ -201,13 +213,15 @@ export function HostedPairingRouteSurface() {
       host: request.host,
       pairingCode: request.token,
     });
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       setStatus("paired");
       setMessage(
         request.label
           ? gt("{environment} is saved in this browser.", { environment: request.label })
           : gt("The environment is saved in this browser."),
       );
+
       return;
     }
 
@@ -225,15 +239,12 @@ export function HostedPairingRouteSurface() {
   return (
     <StandalonePage>
       <StandalonePageHeader
-        title={
-          status === "paired"
-            ? gt("Backend paired")
-            : status === "error"
-              ? gt("Pairing failed")
-              : status === "confirm"
-                ? gt("Add this backend?")
-                : gt("Pairing backend")
-        }
+        title={Match.value(status).pipe(
+          Match.when("paired", () => gt("Backend paired")),
+          Match.when("error", () => gt("Pairing failed")),
+          Match.when("confirm", () => gt("Add this backend?")),
+          Match.orElse(() => gt("Pairing backend")),
+        )}
         description={message}
       />
 
@@ -295,13 +306,13 @@ export function HostedPairingRouteSurface() {
   );
 }
 
-function errorMessageFromUnknown(error: unknown): string {
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message;
+function errorMessageFromUnknown(cause: unknown): string {
+  if (cause instanceof Error && cause.message.trim().length > 0) {
+    return cause.message;
   }
 
-  if (typeof error === "string" && error.trim().length > 0) {
-    return error;
+  if (Predicate.isString(cause) && cause.trim().length > 0) {
+    return cause;
   }
 
   return m(msg("Authentication failed."));

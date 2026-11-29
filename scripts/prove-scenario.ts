@@ -43,7 +43,9 @@ const E2EReport = Schema.Struct({
     ),
   }),
 });
+
 type E2EReport = typeof E2EReport.Type;
+
 const decodeReport = Schema.decodeUnknownEffect(Schema.fromJsonString(E2EReport));
 const encodeProof = Schema.encodeEffect(fromJsonStringPretty(Schema.Unknown));
 
@@ -52,12 +54,12 @@ export interface SideResult {
   /** `error`: the scenario could not run, which says nothing about the behavior. */
   readonly status: "passed" | "failed" | "error";
   readonly title: string;
-  readonly message?: string;
+  readonly message?: string | undefined;
   /**
    * For `error`, what stopped: `app` when the app did not start or no test ran, `scenario` when
    * the app ran and the scenario stopped before its assertion, such as on a control it did not find.
    */
-  readonly stopped?: "app" | "scenario";
+  readonly stopped?: "app" | "scenario" | undefined;
   readonly steps: ReadonlyArray<{ readonly step: string; readonly status: string }>;
   /** Capture paths under the run's results directory, in the order the scenario took them. */
   readonly captures: ReadonlyArray<string>;
@@ -75,11 +77,13 @@ export function readSide(
   // One scenario is one test: with several, a pass in the first could hide a failure in another.
   const result = executed.length === 1 ? executed[0] : undefined;
   const attempt = result?.attempts.at(-1);
+
   if (result === undefined || attempt === undefined) {
     const message =
       executed.length > 1
         ? `the scenario file ran ${executed.length} tests; a proof needs exactly one`
         : "e2e wrote no report: the app did not start, or no test was selected";
+
     return {
       sha,
       status: "error",
@@ -91,13 +95,16 @@ export function readSide(
       videos: [],
     };
   }
+
   const files = (kind: string) =>
     (attempt.artifacts ?? []).flatMap((artifact) =>
       artifact.kind === kind && artifact.path !== undefined
         ? [`${resultsDir}/${artifact.path}`]
         : [],
     );
+
   const error = attempt.error;
+
   // e2e exits 0 for a skipped test too, and a test that did not run proves nothing.
   const status =
     attempt.status === "passed"
@@ -105,17 +112,19 @@ export function readSide(
       : error?.code === "ASSERTION_FAILED"
         ? "failed"
         : "error";
+
   return {
     sha,
     status,
     // A test that ended with an error of its own got as far as the app.
-    ...(status === "error" ? { stopped: error === undefined ? "app" : "scenario" } : {}),
+    stopped: status !== "error" ? undefined : error === undefined ? "app" : "scenario",
     title: result.titlePath.join(" > "),
-    ...(error === undefined
-      ? attempt.status === "passed"
-        ? {}
-        : { message: `the test ended ${attempt.status ?? "without a status"}` }
-      : { message: `${error.code}: ${error.message}` }),
+    message:
+      error !== undefined
+        ? `${error.code}: ${error.message}`
+        : attempt.status === "passed"
+          ? undefined
+          : `the test ended ${attempt.status ?? "without a status"}`,
     steps: attempt.steps.map((step) => ({
       // The sign-in step's label holds the run's pairing token.
       step: `${step.api} ${step.label?.includes("token=") ? "<pairing link>" : (step.label ?? "")}`,
@@ -127,6 +136,7 @@ export function readSide(
 }
 
 const short = (sha: string) => sha.slice(0, 10);
+
 const captureLabel = (path: string) =>
   (path.split("/").at(-1) ?? "")
     .replace(/\.png$/, "")
@@ -138,6 +148,7 @@ export function buildProof(base: SideResult, head: SideResult, link: (path: stri
   const baseSha = `\`${short(base.sha)}\``;
   const headSha = `\`${short(head.sha)}\``;
   const broken = base.status === "error" ? base : head.status === "error" ? head : undefined;
+
   const verdict =
     broken !== undefined
       ? `Not proven: the scenario could not run on ${broken === base ? `base ${baseSha}` : `head ${headSha}`} (${broken.message ?? "unknown error"}).${broken.stopped === "scenario" ? " The app ran and the scenario stopped before its assertion: fix the scenario and run it again." : ""}`
@@ -150,16 +161,20 @@ export function buildProof(base: SideResult, head: SideResult, link: (path: stri
           : `Not proven: the scenario fails on base ${baseSha} and still fails on head ${headSha}.`;
 
   const labels = [...new Set([...base.captures, ...head.captures].map(captureLabel))];
+
   const cell = (side: string, result: SideResult, label: string) => {
     const capture = result.captures.find((path) => captureLabel(path) === label);
+
     return capture === undefined
       ? ""
       : `![${side} ${short(result.sha)}: ${label}](${link(capture)})`;
   };
+
   const outcome = (result: SideResult) =>
     result.status === "passed"
       ? "✅ passed"
       : `${result.status === "failed" ? "❌ failed" : "⚠️ could not run"}<br>${(result.message ?? "").replaceAll("\n", "<br>").replaceAll("|", "\\|").replaceAll("<br><br>", "<br>")}`;
+
   const markdown = [
     `### Scenario: ${head.title || base.title}`,
     "",
@@ -173,6 +188,7 @@ export function buildProof(base: SideResult, head: SideResult, link: (path: stri
     ),
     "",
   ].join("\n");
+
   return {
     scenario: head.title || base.title,
     failsOnBase: base.status === "failed",
@@ -194,6 +210,7 @@ export function buildProof(base: SideResult, head: SideResult, link: (path: stri
 const roots = Effect.gen(function* () {
   const path = yield* Path.Path;
   const scripts = yield* path.fromFileUrl(new URL(".", import.meta.url));
+
   return { scripts, repo: path.dirname(path.resolve(scripts)) };
 });
 
@@ -208,15 +225,18 @@ const withCheckout = Effect.fn("prove.withCheckout")(function* <A, E, R>(
 ) {
   const { repo } = yield* roots;
   const clean = (yield* git(["status", "--porcelain", "--untracked-files=no"])).length === 0;
+
   if (clean && (yield* git(["rev-parse", "HEAD"])) === sha) return yield* use(repo);
   // Beside this checkout, not in the temp directory, so tooling resolves as it does here.
   const worktree = `${repo}-scenario-${short(sha)}`;
+
   // A run that was killed left its worktree behind, and git refuses to add over it.
   const discard = git(["worktree", "remove", "--force", worktree]).pipe(
     Effect.ignore,
     Effect.andThen(git(["worktree", "prune"])),
     Effect.ignore,
   );
+
   return yield* Effect.acquireUseRelease(
     discard.pipe(
       Effect.andThen(git(["worktree", "add", "--quiet", "--detach", "--force", worktree, sha])),
@@ -254,10 +274,12 @@ const runSide = Effect.fn("prove.runSide")(function* (
       },
     ),
   );
+
   const report = yield* fs.readFileString(path.join(outDir, "report.json")).pipe(
     Effect.flatMap(decodeReport),
     Effect.orElseSucceed(() => undefined),
   );
+
   const result = readSide(sha, path.join(outDir, "results"), report);
   // Written as each side ends, so a proof whose second side is cut short still has its first.
   yield* fs
@@ -266,6 +288,7 @@ const runSide = Effect.fn("prove.runSide")(function* (
       `${yield* encodeProof(result)}\n`,
     )
     .pipe(Effect.ignore);
+
   return result;
 });
 
@@ -273,6 +296,7 @@ const runSide = Effect.fn("prove.runSide")(function* (
 const targetOf = Effect.fn("prove.targetOf")(function* (scenarioPath: string) {
   const fs = yield* FileSystem.FileSystem;
   const source = yield* fs.readFileString(scenarioPath).pipe(Effect.orElseSucceed(() => ""));
+
   return source.includes("t3-mobile") ? "ios" : "web";
 });
 
@@ -282,7 +306,9 @@ const upload = Effect.fn("prove.upload")(function* (
   captures: ReadonlyArray<string>,
 ) {
   const [command = "", ...args] = uploadCommand.split(/\s+/).filter(Boolean);
+
   if (captures.length === 0) return new Map<string, string>();
+
   return yield* run(command, [...args, ...captures]).pipe(
     Effect.map((result) => result.stdout.trim().split("\n")),
     // Lines pair with captures by position, so a different count would mislabel every image.
@@ -319,18 +345,22 @@ const prove = Effect.fn("prove")(function* (input: {
   const target = Option.getOrElse(input.target, () => "") || (yield* targetOf(scenarioPath));
   const base = yield* runSide("base", input.base, scenarioPath, target);
   const head = yield* runSide("head", input.head, scenarioPath, target);
+
   const links = Option.isSome(input.uploadCommand)
     ? yield* upload(input.uploadCommand.value, [...base.captures, ...head.captures])
     : new Map<string, string>();
+
   const proof = buildProof(
     base,
     head,
     (capture) => links.get(capture) ?? path.relative(proveDir, capture),
   );
+
   const json = yield* encodeProof(proof);
   yield* fs.writeFileString(path.join(proveDir, "proof.md"), proof.markdown);
   yield* fs.writeFileString(path.join(proveDir, "proof.json"), `${json}\n`);
   yield* Console.log(json);
+
   return proof.failsOnBase && proof.passesOnHead
     ? 0
     : proof.couldNotRun === "scenario"

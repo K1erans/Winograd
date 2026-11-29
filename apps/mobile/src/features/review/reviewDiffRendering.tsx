@@ -10,24 +10,31 @@ const REVIEW_DIFF_LINE_HEIGHT = MOBILE_CODE_SURFACE.rowHeight;
 
 export function renderVisibleWhitespace(value: string): string {
   const expandedTabs = value.replace(/\t/g, "    ");
+
   return expandedTabs.replace(/^( +)/, (leading) => leading.replaceAll(" ", "\u00A0"));
 }
 
 export function changeTone(change: ReviewRenderableLineRow["change"]): string {
   if (change === "add") return "bg-emerald-500/10";
+
   if (change === "delete") return "bg-rose-500/10";
+
   return "bg-card";
 }
 
 function changeBarTone(change: ReviewRenderableLineRow["change"]): string {
   if (change === "add") return "bg-emerald-400";
+
   if (change === "delete") return "bg-rose-400";
+
   return "bg-border/50";
 }
 
 function diffHighlightColor(change: ReviewRenderableLineRow["change"]): string | undefined {
   if (change === "add") return "rgba(16, 185, 129, 0.24)";
+
   if (change === "delete") return "rgba(244, 63, 94, 0.24)";
+
   return undefined;
 }
 
@@ -36,6 +43,7 @@ export function ReviewChangeBar(props: {
   readonly height?: number;
 }) {
   const height = props.height ?? REVIEW_DIFF_LINE_HEIGHT;
+
   if (props.change === "delete") {
     return (
       <View className="w-[5px] overflow-hidden" style={{ height }}>
@@ -68,6 +76,7 @@ export function DiffTokenText(props: {
 }) {
   const fontSize = props.fontSize ?? MOBILE_CODE_SURFACE.fontSize;
   const lineHeight = props.lineHeight ?? MOBILE_CODE_SURFACE.rowHeight;
+
   if (!props.tokens || props.tokens.length === 0) {
     return (
       <NativeText
@@ -104,6 +113,7 @@ export function DiffTokenText(props: {
             token.fontStyle !== null && (token.fontStyle & 2) === 2
               ? ("700" as const)
               : ("500" as const);
+
           const fontStyle =
             token.fontStyle !== null && (token.fontStyle & 1) === 1
               ? ("italic" as const)
@@ -136,9 +146,11 @@ export function DiffTokenText(props: {
 function tokenStartOffsets(tokens: ReadonlyArray<{ readonly content: string }>): number[] {
   const starts: number[] = [];
   let offset = 0;
+
   for (const token of tokens) {
     starts.push(offset);
     offset += token.content.length;
   }
+
   return starts;
 }

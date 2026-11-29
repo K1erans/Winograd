@@ -11,6 +11,7 @@ it("names the open right-panel dialog", async () => {
       <div>Panel content</div>
     </RightPanelSheet>,
   );
+
   const dialog = page.getByRole("dialog");
   await expect.element(dialog).toBeVisible();
   await expect.element(dialog).not.toHaveAccessibleName("");
@@ -18,6 +19,7 @@ it("names the open right-panel dialog", async () => {
 
 it("stays open when a held Esc repeats after closing a nested menu", async () => {
   const onClose = vi.fn();
+
   await using _screen = await render(
     <RightPanelSheet open animationDurationMs={0} onClose={onClose}>
       <Menu>
@@ -28,9 +30,11 @@ it("stays open when a held Esc repeats after closing a nested menu", async () =>
       </Menu>
     </RightPanelSheet>,
   );
+
   const trigger = page.getByRole("button", { name: "Add panel surface" });
   await expect.element(trigger).toBeVisible();
 
+  // SAFETY: the trigger locator resolves to a rendered button element.
   (trigger.element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(page.getByRole("menu")).toBeVisible();

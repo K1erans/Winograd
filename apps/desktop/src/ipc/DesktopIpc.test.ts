@@ -14,6 +14,18 @@ it.effect("answers only the main window's top frame", () =>
     const mainFrame = {};
     const invoke = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
     const sync = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
+
+    const mainWebContents: Partial<Electron.WebContents> = {
+      id: 1,
+      // SAFETY: ElectronWebContents.mainFrame is compared by reference in DesktopIpc.layer.
+      mainFrame: mainFrame as Electron.WebFrameMain,
+    };
+
+    const mainWindow: Partial<Electron.BrowserWindow> = {
+      // SAFETY: DesktopIpc.layer only inspects main.webContents.id and mainFrame.
+      webContents: mainWebContents as Electron.WebContents,
+    };
+
     const ipc = yield* DesktopIpc.DesktopIpc.pipe(
       Effect.provide(
         DesktopIpc.layer({
@@ -24,14 +36,14 @@ it.effect("answers only the main window's top frame", () =>
         }).pipe(
           Layer.provide(
             Layer.mock(ElectronWindow.ElectronWindow, {
-              main: Effect.succeedSome({
-                webContents: { id: 1, mainFrame },
-              } as unknown as Electron.BrowserWindow),
+              // SAFETY: DesktopIpc.layer only reads webContents from the main BrowserWindow.
+              main: Effect.succeedSome(mainWindow as Electron.BrowserWindow),
             }),
           ),
         ),
       ),
     );
+
     yield* ipc.handle(
       DesktopIpc.makeIpcMethod({
         channel: "token",
@@ -47,17 +59,22 @@ it.effect("answers only the main window's top frame", () =>
       appSubframe: { sender: { id: 1 }, senderFrame: {} },
       previewGuest: { sender: { id: 2 }, senderFrame: {} },
     };
-    const results: Record<string, unknown> = {};
-    for (const [name, sender] of Object.entries(senders)) {
-      const event = { ...sender, returnValue: "unset" as unknown };
-      sync.get("token-sync")!(event);
-      results[name] = [
-        yield* Effect.promise(() =>
-          Promise.resolve(invoke.get("token")!(sender, undefined)).catch(() => "rejected"),
-        ),
-        event.returnValue,
-      ];
-    }
+
+    const results = Object.fromEntries(
+      yield* Effect.forEach(Object.entries(senders), ([name, sender]) =>
+        Effect.gen(function* () {
+          const event: DesktopIpc.DesktopIpcSyncEvent = { ...sender, returnValue: "unset" };
+          sync.get("token-sync")!(event);
+
+          const invokeResult = yield* Effect.promise(() =>
+            Promise.resolve(invoke.get("token")!(sender, undefined)).catch(() => "rejected"),
+          );
+
+          return [name, [invokeResult, event.returnValue]] as const;
+        }),
+      ),
+    );
+
     assert.deepEqual(results, {
       app: ["secret", "secret"],
       appSubframe: ["rejected", undefined],

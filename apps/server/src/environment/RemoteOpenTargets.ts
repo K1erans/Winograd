@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
+import { staleWhileRevalidate } from "./staleWhileRevalidate.ts";
 
 const SSH_PORT = 22;
 const TARGETS_CACHE_TTL = "60 seconds";
@@ -31,12 +31,14 @@ export const make = Effect.gen(function* () {
       net.hasListenerOnHost(SSH_PORT, "::1"),
       (ipv4, ipv6) => ipv4 || ipv6,
     );
+
     const username = yield* HostProcess.Username;
 
     const tailscaleStatus = yield* readTailscaleStatus.pipe(
       Effect.orElseSucceed(() => null),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
+
     const magicDnsName =
       tailscaleStatus?.running === false ? null : (tailscaleStatus?.magicDnsName ?? null);
 
@@ -46,43 +48,48 @@ export const make = Effect.gen(function* () {
       // sshd may listen only on the tailnet address (ListenAddress), and Tailscale SSH
       // needs no local sshd; tailscaled alone does not prove an SSH route.
       if (magicDnsName === null) return targets;
+
       const tailnetSshdListening = yield* Effect.forEach(
         tailscaleStatus?.tailnetIpv4Addresses ?? [],
         (address) => net.hasListenerOnHost(SSH_PORT, address),
       ).pipe(Effect.map((listening) => listening.includes(true)));
+
       const sshRoute =
         tailnetSshdListening ||
         (yield* readTailscaleSshEnabled.pipe(
           Effect.orElseSucceed(() => false),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         ));
+
       if (sshRoute) {
-        targets.push({
-          kind: "tailscale",
-          host: magicDnsName,
-          ...(username === null ? {} : { username }),
-        });
+        targets.push(
+          username === null
+            ? { kind: "tailscale", host: magicDnsName }
+            : { kind: "tailscale", host: magicDnsName, username },
+        );
       }
+
       return targets;
     }
 
     if (magicDnsName !== null) {
-      targets.push({
-        kind: "tailscale",
-        host: magicDnsName,
-        ...(username === null ? {} : { username }),
-      });
+      targets.push(
+        username === null
+          ? { kind: "tailscale", host: magicDnsName }
+          : { kind: "tailscale", host: magicDnsName, username },
+      );
     }
 
     // hostname() may be an FQDN; mDNS always uses <first-label>.local.
     const hostname = yield* HostProcess.Hostname;
     const shortHostname = hostname.split(".")[0]?.trim();
+
     if (shortHostname !== undefined && shortHostname.length > 0) {
-      targets.push({
-        kind: "mdns",
-        host: `${shortHostname}.local`,
-        ...(username === null ? {} : { username }),
-      });
+      targets.push(
+        username === null
+          ? { kind: "mdns", host: `${shortHostname}.local` }
+          : { kind: "mdns", host: `${shortHostname}.local`, username },
+      );
     }
 
     return targets;
@@ -90,7 +97,7 @@ export const make = Effect.gen(function* () {
 
   // Advertised on every client connect; probing sshd and tailscaled is slow
   // on a loaded host, so serve the last result while it refreshes.
-  const resolveTargets = yield* makeStaleWhileRevalidate(discoverTargets, TARGETS_CACHE_TTL);
+  const resolveTargets = yield* staleWhileRevalidate(discoverTargets, TARGETS_CACHE_TTL);
 
   return RemoteOpenTargets.of({
     resolveTargets: Effect.fn("RemoteOpenTargets.resolveTargets")(function () {

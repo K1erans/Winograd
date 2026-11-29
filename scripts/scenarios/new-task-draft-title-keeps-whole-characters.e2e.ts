@@ -3,6 +3,7 @@ import { expect } from "e2e";
 import { IOS, test } from "./t3-mobile.ts";
 
 const KEPT = "a".repeat(68);
+
 // The emoji's two UTF-16 units straddle unit 69, where a draft's title is cut.
 const PROMPT = `${KEPT}😀 and the rest of the prompt`;
 

@@ -9,11 +9,13 @@ const { startDrag, getFileIcon } = vi.hoisted(() => ({
   startDrag: vi.fn(),
   getFileIcon: vi.fn(async () => "file-icon"),
 }));
+
 vi.mock("electron", () => ({ app: { getFileIcon } }));
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import { startFileDrag } from "./fileDrag.ts";
+import { partialFake } from "../../testing/partialFake.ts";
 
 it.effect("only drags existing absolute paths from the host environment and app window", () =>
   Effect.gen(function* () {
@@ -25,17 +27,27 @@ it.effect("only drags existing absolute paths from the host environment and app 
     const filePath = path.join(stateDir, "file with spaces.txt");
     yield* fs.writeFileString(filePath, "file");
     yield* fs.writeFileString(path.join(stateDir, "environment-id"), "host\n");
+
     const run = (environmentId: string, target: string, platform = "darwin", sender = 1) =>
       startFileDrag.handler({ environmentId, path: target }, { sender: { id: sender } }).pipe(
+        // SAFETY: the code under test only uses the DesktopEnvironment members this fake implements.
         Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
           path,
           stateDir,
           platform,
         } as DesktopEnvironment.DesktopEnvironment["Service"]),
-        Effect.provideService(ElectronWindow.ElectronWindow, {
-          main: Effect.succeedSome({ webContents: { id: 1, startDrag } }),
-        } as unknown as ElectronWindow.ElectronWindow["Service"]),
+        Effect.provideService(
+          ElectronWindow.ElectronWindow,
+          partialFake<ElectronWindow.ElectronWindow["Service"]>({
+            main: Effect.succeedSome(
+              partialFake<Electron.BrowserWindow>({
+                webContents: partialFake<Electron.WebContents>({ id: 1, startDrag }),
+              }),
+            ),
+          }),
+        ),
       );
+
     assert.isFalse(yield* run("remote", filePath));
     assert.isFalse(yield* run("host", "relative.txt"));
     assert.isFalse(yield* run("host", `${filePath}:12`));

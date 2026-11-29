@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { Predicate } from "effect";
 import {
   linkBackBlockLabel,
   linkBatchFailureLabel,
@@ -81,10 +82,12 @@ export function LinkedEnvironmentsSettings({
 }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
+
   const links = useEnvironmentQuery(
     peerLinkEnvironment.list({ environmentId, input: {} }),
     useMessages(),
   );
+
   // Links made outside this client bump nothing the shared list reads, so showing the panel
   // asks again. Listing probes every linked environment, too costly for a timer nobody asked for.
   // A list still loading counts as read now, so the next return to the window asks again.
@@ -102,6 +105,7 @@ export function LinkedEnvironmentsSettings({
   const search = searchableSetting("linked-environments");
   // A batch needs at least two other machines this app has saved.
   const otherMachines = useEnvironments().environments.length - 1;
+
   return (
     <SettingsSection
       {...(isSearchTarget ? { id: search.id } : {})}
@@ -155,6 +159,7 @@ function LinkedEnvironmentRow({
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
   const { busy, forget } = useForgetPeerLink(environmentId, link);
   const status = peerLinkStatusText(health, gt);
+
   return (
     <div className={ITEM_ROW_CLASSNAME}>
       <div className={ITEM_ROW_INNER_CLASSNAME}>
@@ -200,6 +205,7 @@ function LinkedEnvironmentRow({
 function LinkEnvironmentAction({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
+
   return (
     <LinkEnvironmentDialog
       environmentId={environmentId}
@@ -259,22 +265,28 @@ export function LinkEnvironmentDialog({
   const source = useEnvironment(environmentId);
   const saved = useLinkableMachines(environmentId, open);
   const routes = useLinkThroughRoutes(environmentId, open);
+
   // Machines this app has no entry for are still pickable when one of its environments links
   // to them at full access.
   const machines = [
     ...saved,
-    ...[...routes.values()]
-      .filter((route) => saved.every((machine) => machine.environmentId !== route.environmentId))
-      .map((route) => ({
-        environmentId: route.environmentId,
-        label: route.label,
-        machine: "server" as const,
-        connected: false,
-        connectOnly: false,
-        linked: false,
-        urls: route.urls,
-      })),
+    ...[...routes.values()].flatMap((route) =>
+      saved.every((machine) => machine.environmentId !== route.environmentId)
+        ? [
+            {
+              environmentId: route.environmentId,
+              label: route.label,
+              machine: "server" as const,
+              connected: false,
+              connectOnly: false,
+              linked: false,
+              urls: route.urls,
+            },
+          ]
+        : [],
+    ),
   ];
+
   // Null until the user picks; with no other machines known, only an address is left.
   const [choice, setChoice] = useState<string | null>(prefill?.choice ?? null);
   const [address, setAddress] = useState(prefill?.address ?? "");
@@ -287,22 +299,26 @@ export function LinkEnvironmentDialog({
   const inFlight = useRef(false);
   const formId = useId();
   const link = useAtomCommand(peerLinkEnvironment.link, { label: LINK_COMMAND_LABEL });
+
   const linkOnTarget = useAtomCommand(peerLinkEnvironment.link, {
     label: "link environment back",
     // The failure cause holds the request, and with it the code; keep it out of the console.
     reportFailure: false,
     reportDefect: false,
   });
+
   const pairThrough = useAtomCommand(peerLinkEnvironment.pairLink, {
     label: "pair link through a linked environment",
     // The answer is a credential; keep it out of the console.
     reportFailure: false,
     reportDefect: false,
   });
+
   // Machines that would not give a code through a link, so the dialog asks for one instead.
   const [throughFailed, setThroughFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const [alsoLinkBack, setAlsoLinkBack] = useState(false);
   const selected = choice ?? (machines.length === 0 ? ANOTHER_ADDRESS : null);
+
   // Only for the machine the dialog opened for: another choice or address is another machine.
   const prefilledThrough =
     prefill?.through !== undefined &&
@@ -310,12 +326,14 @@ export function LinkEnvironmentDialog({
     address === (prefill.address ?? "")
       ? prefill.through
       : null;
+
   const machine = machines.find((candidate) => candidate.environmentId === selected) ?? null;
   const targetId = machine?.environmentId ?? null;
   const connected = usePreparedConnection(targetId);
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
   // A picked machine that left the list has no address here either.
   const needsAddress = selected !== null && (machine === null || machine.urls.length === 0);
+
   // This client mints a code there when it is connected with a session that may
   // create pairing links, and only for its own addresses: anything can answer
   // as that machine at one typed in, so that one gets a code the user fetched.
@@ -325,10 +343,13 @@ export function LinkEnvironmentDialog({
     Option.isSome(connected) &&
     mayMint &&
     !mintFailed.has(targetId);
+
   // Minting with this client's own session there comes first: it needs no third machine.
   const throughCandidate =
     prefilledThrough ?? (targetId === null || canMint ? null : (routes.get(targetId) ?? null));
+
   const via = useEnvironment(throughCandidate?.viaEnvironmentId ?? null);
+
   // The environment holding the link refuses a level this client's session there does not hold.
   const mayPairThrough = useAtomValue(
     peerLinkEnvironment.pairLink.permissionAtom(
@@ -338,6 +359,7 @@ export function LinkEnvironmentDialog({
         : { environmentId: throughCandidate.environmentId, access },
     ),
   );
+
   const through =
     throughCandidate !== null &&
     via !== null &&
@@ -345,15 +367,19 @@ export function LinkEnvironmentDialog({
     !throughFailed.has(throughCandidate.environmentId)
       ? throughCandidate
       : null;
+
   const linkBack = useLinkBackOffers(environmentId, targetId === null ? [] : [targetId], open);
   const backOffer = linkBack.offerFor(targetId);
+
   const ready =
     through !== null ||
     (selected !== null &&
       (!needsAddress || address.trim().length > 0) &&
       (canMint || pairingCode.trim().length > 0));
+
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
+
     if (!next) {
       setChoice(prefill?.choice ?? null);
       setAddress(prefill?.address ?? "");
@@ -364,25 +390,36 @@ export function LinkEnvironmentDialog({
       setAlsoLinkBack(false);
     }
   };
+
   // Settles to what to link with, or null after reporting why the linked machine gave no code.
   const resolveThrough = async (target: NonNullable<typeof through>) => {
     const asked = await pairThrough({
       environmentId: target.viaEnvironmentId,
       input: { environmentId: target.environmentId, access },
     });
-    if (asked._tag === "Success" && asked.value.type === "credential") {
+
+    if (Predicate.isTagged(asked, "Success") && asked.value.type === "credential") {
       const [url, ...alternateUrls] = asked.value.urls;
+
       if (url !== undefined) {
-        return {
-          url,
-          ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
-          expectedEnvironmentId: asked.value.environmentId,
-          expectedLabel: asked.value.label,
-          pairingCode: asked.value.credential,
-        };
+        return alternateUrls.length > 0
+          ? {
+              url,
+              alternateUrls,
+              expectedEnvironmentId: asked.value.environmentId,
+              expectedLabel: asked.value.label,
+              pairingCode: asked.value.credential,
+            }
+          : {
+              url,
+              expectedEnvironmentId: asked.value.environmentId,
+              expectedLabel: asked.value.label,
+              pairingCode: asked.value.credential,
+            };
       }
     }
-    if (asked._tag === "Failure" && isAtomCommandInterrupted(asked)) return null;
+
+    if (Predicate.isTagged(asked, "Failure") && isAtomCommandInterrupted(asked)) return null;
     setThroughFailed((failed) => new Set(failed).add(target.environmentId));
     failureToast(
       gt("{via} could not get a pairing code from {target}", {
@@ -391,28 +428,47 @@ export function LinkEnvironmentDialog({
       }),
       gt("Enter its address and a pairing code from it instead."),
     );
+
     return null;
   };
+
   // Settles to the code to link with, or null after reporting why there is none.
   const resolvePairingCode = async () => {
     if (!canMint || targetId === null) return pairingCode.trim();
     const minted = await mintPairingCodeOn(targetId, access);
+
     if (Result.isSuccess(minted)) return minted.success;
     setMintFailed((failed) => new Set(failed).add(targetId));
     failureToast(
       gt("Could not link the environment"),
       linkRequestFailureMessage(minted.failure, resolveMessage),
     );
+
     return null;
   };
+
   const submit = async () => {
     const [url, ...alternateUrls] =
       machine === null || needsAddress ? [address.trim()] : machine.urls;
+
     if (inFlight.current || !ready || url === undefined) return;
     inFlight.current = true;
     setBusy(true);
     const throughInput = through === null ? null : await resolveThrough(through);
     const code = through === null ? await resolvePairingCode() : null;
+
+    const addressed = alternateUrls.length > 0 ? { url, alternateUrls } : { url };
+
+    // A typed address links alone: only this app's own addresses name a machine.
+    const directTarget =
+      machine === null || needsAddress
+        ? addressed
+        : {
+            ...addressed,
+            expectedEnvironmentId: machine.environmentId,
+            expectedLabel: machine.label,
+          };
+
     const result =
       through !== null
         ? throughInput === null
@@ -422,17 +478,9 @@ export function LinkEnvironmentDialog({
           ? null
           : await link({
               environmentId,
-              input: {
-                url,
-                ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
-                // A typed address links alone: only this app's own addresses name a machine.
-                ...(machine === null || needsAddress
-                  ? {}
-                  : { expectedEnvironmentId: machine.environmentId, expectedLabel: machine.label }),
-                pairingCode: code,
-                access,
-              },
+              input: { ...directTarget, pairingCode: code, access },
             });
+
     // The link back is its own link, made on the other machine: it never undoes this one.
     const back =
       result?._tag === "Success" &&
@@ -448,16 +496,20 @@ export function LinkEnvironmentDialog({
             mint: mintPairingCodeOn,
             link: async (input) => {
               const reverse = await linkOnTarget({ environmentId: targetId, input });
-              return reverse._tag === "Success"
+
+              return Predicate.isTagged(reverse, "Success")
                 ? Result.succeed(reverse.value)
                 : Result.fail(squashAtomCommandFailure(reverse));
             },
           })
         : null;
+
     inFlight.current = false;
     setBusy(false);
+
     if (result === null) return;
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       const names = { source: source?.label ?? "", target: result.value.label };
       toastManager.add({
         type: "success",
@@ -466,17 +518,20 @@ export function LinkEnvironmentDialog({
             ? gt("Linked {source} and {target} both ways", names)
             : gt("Linked {label}", { label: result.value.label }),
       });
+
       if (back?.kind === "failed") {
         failureToast(
           gt("Could not link {target} back to {source}", names),
           back.detail ?? linkBatchFailureLabel(back.failure, m),
         );
       }
+
       handleOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
       failureToast(gt("Could not link the environment"), String(squashAtomCommandFailure(result)));
     }
   };
+
   return (
     <Dialog
       open={open}
@@ -550,6 +605,7 @@ export function LinkEnvironmentDialog({
                   value={address}
                   onChange={(event) => {
                     setAddress(event.target.value);
+
                     // Machines found after typing began must not hide the address being typed.
                     if (choice === null) setChoice(ANOTHER_ADDRESS);
                   }}
@@ -668,6 +724,7 @@ export function useForgetPeerLink(environmentId: EnvironmentId, link: PeerLinkSu
   const gt = useGT();
   const unlink = useAtomCommand(peerLinkEnvironment.unlink, { label: UNLINK_COMMAND_LABEL });
   const [busy, setBusy] = useState(false);
+
   const forget = async () => {
     const confirmed = await (requestConfirmDialog(
       gt(
@@ -676,11 +733,13 @@ export function useForgetPeerLink(environmentId: EnvironmentId, link: PeerLinkSu
       ),
       { variant: "destructive" },
     ) ?? Promise.resolve(false));
+
     if (!confirmed) return;
     setBusy(true);
     const result = await unlink({ environmentId, input: { environmentId: link.environmentId } });
     setBusy(false);
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       if (result.value.removed && result.value.endedThere !== true) {
         toastManager.add({
           type: "warning",
@@ -695,5 +754,6 @@ export function useForgetPeerLink(environmentId: EnvironmentId, link: PeerLinkSu
       failureToast(gt("Could not forget the link"), String(squashAtomCommandFailure(result)));
     }
   };
+
   return { busy, forget };
 }

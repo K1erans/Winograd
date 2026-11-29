@@ -60,9 +60,11 @@ function createDesktopNetworkAccessStateAtom(
 ) {
   const loadDesktopNetworkAccess = Effect.fn("loadDesktopNetworkAccess")(function* () {
     const bridge = getBridge();
+
     if (!bridge) {
       return yield* new DesktopNetworkAccessUnavailableError();
     }
+
     const [serverExposureState, advertisedEndpoints] = yield* Effect.all(
       [
         Effect.tryPromise({
@@ -76,6 +78,7 @@ function createDesktopNetworkAccessStateAtom(
       ],
       { concurrency: "unbounded" },
     );
+
     return {
       advertisedEndpoints,
       serverExposureState,

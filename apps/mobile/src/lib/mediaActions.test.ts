@@ -2,6 +2,7 @@ import {
   AuthFilesystemReadScope,
   EnvironmentId,
   ThreadId,
+  type AssetResource,
   type AuthSessionState,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -24,52 +25,67 @@ vi.mock("react", () => ({
   useRef: <A>(current: A) => ({ current }),
   useState: <A>(initial: A) => [initial, () => {}],
 }));
+
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+
 vi.mock("gt-react-native", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react-native")>();
+
   return { ...gt, useGT: () => gt.mFallback, useMessages: () => gt.mFallback };
 });
+
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ navigate: state.navigate }),
 }));
+
 vi.mock("./markdownLinks", () => ({
   normalizeNativeMarkdownUrl: (uri: string) => uri,
 }));
+
 vi.mock("../state/assets", () => ({
-  useRefreshAssetUrl: (environmentId: string, resource: unknown) => () =>
+  useRefreshAssetUrl: (environmentId: string, resource: AssetResource) => () =>
     state.refresh(environmentId, resource),
 }));
+
 vi.mock("../state/session", () => ({
   environmentSession: { sessionStateAtom: (environmentId: string) => environmentId },
 }));
+
 vi.mock("../state/query", () => ({
   useEnvironmentQuery: (environmentId: string) => ({
     data: state.sessions.get(environmentId) ?? null,
     error: null,
   }),
 }));
+
 vi.mock("../state/atom-registry", () => ({
   appAtomRegistry: {
     get: (environmentId: string) => {
       const session = state.sessions.get(environmentId);
+
       return session === undefined ? AsyncResult.initial() : AsyncResult.success(session);
     },
   },
 }));
+
 vi.mock("./attachmentDownload", () => ({
   downloadAndShareAttachment: state.download,
   downloadAttachmentForPreview: state.downloadPreview,
   shareLocalAttachment: state.shareLocal,
 }));
+
 vi.mock("./saveImageToLibrary", () => ({
   canSaveImageToLibrary: (mimeType: string) => mimeType === "image/png",
   saveImageToLibrary: state.saveImage,
 }));
+
 vi.mock("expo-haptics", () => ({
   notificationAsync: async () => {},
   NotificationFeedbackType: { Success: "success" },
 }));
+
 vi.mock("./copyTextWithHaptic", () => ({ copyTextWithHaptic: state.copy }));
+
 vi.mock("./localAttachmentPreview", () => ({
   loadLocalAttachmentPreview: async () => ({ share: state.shareDraft, dispose: vi.fn() }),
 }));
@@ -80,10 +96,12 @@ import type { MediaActionsSource } from "./mediaActionsSource";
 const environmentId = EnvironmentId.make("media-environment");
 const otherEnvironmentId = EnvironmentId.make("other-environment");
 const threadId = ThreadId.make("media-thread");
+
 const granted: Pick<AuthSessionState, "authenticated" | "scopes"> = {
   authenticated: true,
   scopes: [AuthFilesystemReadScope],
 };
+
 const denied: Pick<AuthSessionState, "authenticated" | "scopes"> = {
   authenticated: true,
   scopes: [],
@@ -169,6 +187,7 @@ it("stops before downloading if access is revoked while the URL is refreshed", a
   state.sessions.set(environmentId, granted);
   state.refresh.mockImplementation(async () => {
     state.sessions.set(environmentId, denied);
+
     return "https://host.test/image.png";
   });
 

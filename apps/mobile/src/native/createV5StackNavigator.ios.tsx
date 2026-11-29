@@ -66,6 +66,7 @@ export function V5CardStackView(
   // Back reveals the card beneath; a full-screen presentation covers the card without revealing one.
   const cardRevealed = useRef(false);
   const { onNativePopChange } = props;
+
   const setNativePopSource = useCallback(
     (key: string | null) => {
       nativePopSource.current = key;
@@ -73,6 +74,7 @@ export function V5CardStackView(
     },
     [onNativePopChange],
   );
+
   const [screens, setScreens] = useState({
     completedNativeDismissals: new Set<string>(),
     nativeCompletingPops: new Set<string>(),
@@ -81,6 +83,7 @@ export function V5CardStackView(
     observedRoutes: props.state.routes,
     observedDescriptors: props.descriptors,
   });
+
   if (
     screens.observedRoutes !== props.state.routes ||
     screens.observedDescriptors !== props.descriptors
@@ -90,6 +93,7 @@ export function V5CardStackView(
       props.state.routes,
       screens.completedNativeDismissals,
     );
+
     const active = new Set(props.state.routes.map((route) => route.key));
     const retainedKeys = new Set(routes.map((route) => route.key));
     setScreens({
@@ -109,6 +113,7 @@ export function V5CardStackView(
       observedDescriptors: props.descriptors,
     });
   }
+
   // Retain the real descriptor through dismissal; placeholders reject setOptions and dispatch.
   const nativeDismiss = useCallback(
     (key: string) => {
@@ -118,14 +123,18 @@ export function V5CardStackView(
         const completedNativeDismissals = new Set(current.completedNativeDismissals);
         const nativeCompletingPops = new Set(current.nativeCompletingPops);
         nativeCompletingPops.delete(key);
+
         if (attached) {
           completedNativeDismissals.add(key);
+
           return { ...current, completedNativeDismissals, nativeCompletingPops };
         }
+
         // Clean delayed callbacks immediately; the router already removed this route and will not update again.
         completedNativeDismissals.delete(key);
         const descriptors = { ...current.descriptors };
         delete descriptors[key];
+
         return {
           ...current,
           completedNativeDismissals,
@@ -134,17 +143,21 @@ export function V5CardStackView(
           descriptors,
         };
       });
+
       if (nativePopSource.current === key) setNativePopSource(null);
       const action = nativeStackPopAction(state, key);
+
       if (action) props.navigation.dispatch(action);
     },
     [props.navigation, setNativePopSource, setScreens],
   );
+
   const removeDismissed = (key: string) => {
     if (!props.navigation.getState().routes.some((route) => route.key === key)) {
       setScreens((current) => {
         const descriptors = { ...current.descriptors };
         delete descriptors[key];
+
         return {
           ...current,
           routes: current.routes.filter((route) => route.key !== key),
@@ -153,14 +166,17 @@ export function V5CardStackView(
       });
     }
   };
+
   return (
     <View className="flex-1 bg-screen">
       <Stack.Host>
         {screens.routes.map((route, index) => {
           const descriptor = props.descriptors[route.key] ?? screens.descriptors[route.key];
+
           if (!descriptor) return null;
           const options = slotScreenOptions(slot, route.key, descriptor.options);
           const attached = props.state.routes.some((current) => current.key === route.key);
+
           return (
             <Stack.Screen
               key={route.key}
@@ -178,6 +194,7 @@ export function V5CardStackView(
               }}
               onWillAppear={() => {
                 cardRevealed.current = true;
+
                 if (index === 0) props.onRootVisibilityChange?.(true);
                 props.navigation.emit({
                   type: "transitionStart",
@@ -187,17 +204,21 @@ export function V5CardStackView(
               }}
               onDidAppear={() => {
                 const source = nativePopSource.current;
+
                 if (source === route.key) {
                   setNativePopSource(null);
                 } else if (source) {
                   const state = props.navigation.getState();
                   const action = nativeStackPopAction(state, source, route.key);
+
                   if (action) {
                     const sourceIndex = state.routes.findIndex((current) => current.key === source);
+
                     // Keep children until UIKit's dismissal callback; early router removal would enqueue a second pop.
                     const poppedKeys = state.routes
                       .slice(sourceIndex - action.payload.count + 1, sourceIndex + 1)
                       .map((popped) => popped.key);
+
                     setScreens((current) => ({
                       ...current,
                       nativeCompletingPops: new Set([
@@ -209,6 +230,7 @@ export function V5CardStackView(
                     props.navigation.dispatch(action);
                   }
                 }
+
                 props.navigation.emit({
                   type: "transitionEnd",
                   target: route.key,
@@ -218,11 +240,13 @@ export function V5CardStackView(
               onWillDisappear={() => {
                 if (index === 0) props.onRootVisibilityChange?.(false);
                 const state = props.navigation.getState();
+
                 // Only native Back leaves the disappearing card active; JS navigation already changed history.
                 if (state.index > 0 && state.routes[state.index]?.key === route.key) {
                   cardRevealed.current = false;
                   setNativePopSource(route.key);
                 }
+
                 props.navigation.emit({
                   type: "transitionStart",
                   target: route.key,
@@ -233,6 +257,7 @@ export function V5CardStackView(
                 if (nativePopSource.current === route.key && !cardRevealed.current) {
                   setNativePopSource(null);
                 }
+
                 props.navigation.emit({
                   type: "transitionEnd",
                   target: route.key,
@@ -253,6 +278,7 @@ export function V5CardStackView(
                   <NativeColumnContent
                     backgroundColor={StyleSheet.flatten(options.contentStyle)?.backgroundColor}
                     insetHorizontally={
+                      // SAFETY: this navigator's screens are configured with AppNativeStackNavigationOptions.
                       (options as AppNativeStackNavigationOptions).nativeContentInsetHorizontally
                     }
                   >
@@ -274,12 +300,15 @@ export function V5StackView(props: V5StackViewProps) {
   const groups = partitionStackPresentations(props.state.routes, (route) => {
     return isPresentedRoute(props.descriptors[route.key]?.options);
   });
+
   const routes = groups.map((group) => group[0]!);
+
   const descriptors = Object.fromEntries(
     groups.map((group) => {
       const first = group[0]!;
       const descriptor = props.descriptors[first.key]!;
       const visibleRoute = group.at(-1)!;
+
       return [
         first.key,
         {
@@ -302,6 +331,7 @@ export function V5StackView(props: V5StackViewProps) {
       ];
     }),
   );
+
   return (
     <NativeStackView
       presentationEnvelope
@@ -341,7 +371,9 @@ function V5Navigator({
     screenLayout,
     UNSTABLE_router,
   });
+
   const StackView = V5StackView;
+
   return (
     <NavigationContent>
       <StackView
@@ -363,6 +395,7 @@ type V5TypeBag<ParamList extends ParamListBase, NavigatorID extends string | und
   NativeStackTypeBag<ParamList, NavigatorID>,
   "Navigator"
 > & { Navigator: typeof V5StackNavigator };
+
 export function createV5StackNavigator<
   const ParamList extends ParamListBase,
   const NavigatorID extends string | undefined = string | undefined,

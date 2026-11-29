@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
+import { Match } from "effect";
 
 describe("SessionControl", () => {
   it("replaces waiting hover work without changing the running action or delaying the following click", async () => {
@@ -9,20 +10,25 @@ describe("SessionControl", () => {
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
     const events: Array<number | string> = [];
+
     const running = control.humanLatest("viewer", "hover:0", undefined, async () => {
       events.push("running");
       started.resolve();
       await finish.promise;
     });
+
     await started.promise;
+
     const moves = Array.from({ length: 120 }, (_, position) =>
       control.humanLatest("viewer", "hover:0", undefined, async () => {
         events.push(position);
       }),
     );
+
     const click = control.human("viewer", async () => {
       events.push("click");
     });
+
     finish.resolve();
     await Promise.all([running, ...moves, click]);
     expect(events).toEqual(["running", 119, "click"]);
@@ -36,21 +42,27 @@ describe("SessionControl", () => {
       const finish = Promise.withResolvers<void>();
       const events: string[] = [];
       const running = control.human("viewer", () => finish.promise);
+
       const before = control.humanLatest("viewer", "hover:0", undefined, async () => {
         events.push("before");
       });
+
       const recordBarrier = async () => {
         events.push("barrier");
       };
-      const between =
-        barrier === "modifiers"
-          ? control.humanLatest("viewer", "hover:2", undefined, recordBarrier)
-          : barrier === "system"
-            ? control.system(recordBarrier)
-            : control.human("viewer", recordBarrier);
+
+      const between = Match.value(barrier).pipe(
+        Match.when("modifiers", () =>
+          control.humanLatest("viewer", "hover:2", undefined, recordBarrier),
+        ),
+        Match.when("system", () => control.system(recordBarrier)),
+        Match.orElse(() => control.human("viewer", recordBarrier)),
+      );
+
       const after = control.humanLatest("viewer", "hover:0", undefined, async () => {
         events.push("after");
       });
+
       finish.resolve();
       await Promise.all([running, before, between, after]);
       expect(events).toEqual(["before", "barrier", "after"]);
@@ -63,17 +75,21 @@ describe("SessionControl", () => {
     const finish = Promise.withResolvers<void>();
     const events: string[] = [];
     const running = control.human("viewer", () => finish.promise);
+
     const stale = control.humanLatest("viewer", "hover", undefined, async () => {
       events.push("stale");
     });
+
     await expect(
       control.humanLatest("other", "hover", undefined, async () => {
         events.push("other");
       }),
     ).rejects.toThrow(BrowserControlInterrupted);
+
     const latest = control.humanLatest("viewer", "hover", undefined, async () => {
       events.push("latest");
     });
+
     finish.resolve();
     await Promise.all([running, stale, latest]);
     expect(events).toEqual(["latest"]);
@@ -87,24 +103,32 @@ describe("SessionControl", () => {
       const started = Promise.withResolvers<void>();
       const finish = Promise.withResolvers<void>();
       const events: string[] = [];
+
       const running = control.human("viewer", () => {
         started.resolve();
+
         return finish.promise;
       });
+
       await started.promise;
+
       const stale = expect(
         control.humanLatest("viewer", "hover", undefined, async () => {
           events.push("stale");
         }),
       ).rejects.toThrow(BrowserControlInterrupted);
+
       const released = control[handoff]("viewer");
       const retaken = control.take("viewer");
+
       const fresh = control.humanLatest("viewer", "hover", undefined, async () => {
         events.push("fresh");
       });
+
       const latest = control.humanLatest("viewer", "hover", undefined, async () => {
         events.push("latest");
       });
+
       finish.resolve();
       await Promise.all([running, stale, released, retaken, fresh, latest]);
       expect(events).toEqual(["latest"]);
@@ -117,11 +141,15 @@ describe("SessionControl", () => {
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
     const events: string[] = [];
+
     const running = control.human("viewer", () => {
       started.resolve();
+
       return finish.promise;
     });
+
     await started.promise;
+
     const waiting = [1, 2].map((position) =>
       expect(
         control.humanLatest("viewer", "hover", undefined, async () => {
@@ -129,6 +157,7 @@ describe("SessionControl", () => {
         }),
       ).rejects.toThrow("closed"),
     );
+
     const closed = control.close();
     await expect(
       control.humanLatest("viewer", "hover", undefined, async () => {
@@ -146,16 +175,19 @@ describe("SessionControl", () => {
     const finish = Promise.withResolvers<void>();
     const events: string[] = [];
     const running = control.human("viewer", () => finish.promise);
+
     const first = expect(
       control.humanLatest("viewer", "hover", undefined, async () => {
         events.push("superseded");
       }),
     ).rejects.toThrow("dispatch failed");
+
     const last = expect(
       control.humanLatest("viewer", "hover", undefined, async () => {
         throw new Error("dispatch failed");
       }),
     ).rejects.toThrow("dispatch failed");
+
     finish.resolve();
     await Promise.all([running, first, last]);
     await control.humanLatest("viewer", "hover", undefined, async () => {
@@ -169,20 +201,25 @@ describe("SessionControl", () => {
     await control.take("viewer");
     const committed = Promise.withResolvers<void>();
     const events: string[] = [];
+
     const navigation = control.human("viewer", async () => {
       control.track(
         committed.promise.then(() => {
           events.push("navigation committed");
         }),
       );
+
       return "started";
     });
+
     const first = control.humanLatest("viewer", "hover", undefined, async () => {
       events.push("superseded");
     });
+
     const latest = control.humanLatest("viewer", "hover", undefined, async () => {
       events.push("latest");
     });
+
     await expect(navigation).resolves.toBe("started");
     expect(events).toEqual([]);
     committed.resolve();
@@ -194,10 +231,13 @@ describe("SessionControl", () => {
     const control = new SessionControl("agent");
     const committed = Promise.withResolvers<void>();
     const events: string[] = [];
+
     const navigation = control.agent("agent", async () => {
       control.track(committed.promise.then(() => events.push("navigation committed")));
+
       return "started";
     });
+
     const next = control.agent("agent", async () => events.push("next action"));
     await expect(navigation).resolves.toBe("started");
     expect(events).toEqual([]);
@@ -237,16 +277,20 @@ describe("SessionControl", () => {
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
     const events: string[] = [];
+
     const running = control.agent("agent", async () => {
       events.push("agent started");
       started.resolve();
       await finish.promise;
       events.push("agent finished");
     });
+
     await started.promise;
+
     const queued = expect(
       control.agent("agent", async () => events.push("stale agent action")),
     ).rejects.toThrow(BrowserControlInterrupted);
+
     const takeover = control.take("viewer");
     const typing = control.human("viewer", async () => events.push("human typed"));
     await expect(control.agent("agent", async () => "late action")).rejects.toThrow(
@@ -281,15 +325,19 @@ describe("SessionControl", () => {
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
     const events: string[] = [];
+
     const running = control.human("viewer", async () => {
       started.resolve();
       await finish.promise;
       events.push("human finished");
     });
+
     await started.promise;
+
     const queued = expect(
       control.human("viewer", async () => events.push("stale human action")),
     ).rejects.toThrow(BrowserControlInterrupted);
+
     const disconnected = control.disconnect("viewer");
     const resumed = control.agent("agent", async () => events.push("agent resumed"));
     expect(control.generation).toBe(2);
@@ -303,18 +351,24 @@ describe("SessionControl", () => {
     const control = new SessionControl("agent");
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
+
     const running = control.agent("agent", async () => {
       started.resolve();
       await finish.promise;
     });
+
     await started.promise;
+
     const staleAgent = expect(control.agent("agent", async () => "stale")).rejects.toThrow(
       BrowserControlInterrupted,
     );
+
     const takeover = expect(control.take("viewer")).rejects.toThrow(BrowserControlInterrupted);
+
     const staleHuman = expect(control.human("viewer", async () => "stale")).rejects.toThrow(
       BrowserControlInterrupted,
     );
+
     const release = control.release("viewer");
     const resumed = control.agent("agent", async () => "fresh");
     finish.resolve();
@@ -326,11 +380,14 @@ describe("SessionControl", () => {
     const control = new SessionControl("agent");
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
+
     const running = control.agent("agent", async () => {
       started.resolve();
       await finish.promise;
+
       return "finished";
     });
+
     await started.promise;
     const queued = expect(control.agent("agent", async () => "stale")).rejects.toThrow("closed");
     const closed = control.close();

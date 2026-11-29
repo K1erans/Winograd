@@ -9,21 +9,26 @@ import type { WorkspaceEnvironment } from "../../state/workspaceModel";
 import type { PullRequestEnvironmentTarget } from "./pullRequestEnvironmentFallback";
 
 const mocks = vi.hoisted(() => ({
+  // SAFETY: empty seeds widened to the fixtures each test assigns.
   environments: [] as ReadonlyArray<WorkspaceEnvironment>,
   isReady: true,
+  // SAFETY: empty seeds widened to the fixtures each test assigns.
   projects: [] as ReadonlyArray<EnvironmentProject>,
   navigation: { setParams: vi.fn<(params: Partial<PullRequestEnvironmentTarget>) => void>() },
 }));
 
 vi.mock("@react-navigation/native", async () => {
   const { useEffect } = await import("react");
+
   return {
     useNavigation: () => mocks.navigation,
     // The screen under test is focused, so its focus effect runs like an effect.
     useFocusEffect: (effect: () => void) => useEffect(effect, [effect]),
   };
 });
+
 vi.mock("../../state/entities", () => ({ useProjects: () => mocks.projects }));
+
 vi.mock("../../state/workspace", () => ({
   useWorkspaceEnvironments: () => mocks.environments,
   useConnectionsReady: () => mocks.isReady,
@@ -49,6 +54,7 @@ function environment(
 }
 
 function setup() {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.isReady = true;
   mocks.environments = [environment("requested", "connecting"), environment("copy", "connected")];
@@ -56,15 +62,17 @@ function setup() {
     { environmentId: "requested", id: "original" },
     { environmentId: "copy", id: "copy-project" },
   ].map(
-    (project) =>
+    (project): EnvironmentProject =>
+      // SAFETY: the fallback only reads a project's environmentId, id and repository canonicalKey.
       ({
         ...project,
         repositoryIdentity: { canonicalKey: "github.com/owner/repo" },
-      }) as unknown as EnvironmentProject,
+      }) as never,
   );
   const container = document.createElement("div");
   const root = createRoot(container);
   mocks.navigation.setParams = vi.fn();
+
   function Probe() {
     const [params, updateParams] = useState({
       environmentId: "requested",
@@ -72,14 +80,17 @@ function setup() {
       repository: "owner/repo",
       host: "github.com",
     });
+
     useEffect(() => {
       mocks.navigation.setParams.mockImplementation((next) =>
         updateParams((previous) => ({ ...previous, ...next })),
       );
     }, []);
     usePullRequestEnvironmentFallback(params);
+
     return <span>{`${params.environmentId}/${params.projectId}`}</span>;
   }
+
   return {
     render() {
       act(() => root.render(<Probe />));
@@ -102,6 +113,7 @@ it("keeps the requested target while the catalog initializes or its enabled conn
   expect(mocks.navigation.setParams).not.toHaveBeenCalled();
 
   mocks.isReady = true;
+
   for (const phase of ["available", "connecting", "reconnecting", "connected"] as const) {
     mocks.environments = [environment("requested", phase), environment("copy", "connected")];
     screen.render();

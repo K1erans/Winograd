@@ -1,48 +1,72 @@
 import { render } from "../../../test/render";
-import { DEFAULT_SERVER_SETTINGS, type ServerObservability } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  OtlpEndpointCheckResult,
+  type OtlpEndpointCheckInput,
+  type ServerObservability,
+} from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
+interface FakeServerConfig {
+  environment: { capabilities: { otlpEndpointCheck?: boolean } };
+  observability?: ServerObservability;
+}
+
+interface OtlpEndpointCheckCall {
+  readonly environmentId: string;
+  readonly input: OtlpEndpointCheckInput;
+}
+
+// SAFETY: every test assigns `observability` before rendering, and the config only widens optional fields.
 const { state, updateSettings, checkOtlpEndpoint, checkOtlpEndpointCommand } = vi.hoisted(() => ({
   state: {
     observability: {} as typeof DEFAULT_SERVER_SETTINGS.observability,
-    serverConfig: { environment: { capabilities: {} } } as {
-      environment: { capabilities: { otlpEndpointCheck?: boolean } };
-      observability?: ServerObservability;
-    },
+    serverConfig: { environment: { capabilities: {} } } as FakeServerConfig,
   },
   updateSettings: vi.fn(async () => ({ _tag: "Success" as const, value: undefined })),
-  checkOtlpEndpoint: vi.fn(async (_request: unknown) => ({
+  checkOtlpEndpoint: vi.fn(async (_request: OtlpEndpointCheckCall) => ({
     _tag: "Success" as const,
     value: { _tag: "Accepted" as const, latencyMs: 12 },
   })),
   checkOtlpEndpointCommand: { permissionAtom: () => null },
 }));
 
+// SAFETY: the settings only read boolean atoms through this hook.
 vi.mock(import("@effect/atom-react"), async (original) => ({
   ...(await original()),
   useAtomValue: (() => true) as never,
 }));
+
+type MockedCommand = string | typeof checkOtlpEndpointCommand;
+
+// SAFETY: each fake returns the settled result shape the settings read from that command.
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: ((command: unknown) =>
+  useAtomCommand: ((command: MockedCommand) =>
     command === "updateSettings"
       ? updateSettings
       : command === checkOtlpEndpointCommand
         ? checkOtlpEndpoint
         : vi.fn()) as never,
 }));
+
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
+
   return {
     ...actual,
+    // SAFETY: these stand-ins only reach the mocked useAtomCommand above, which keys on them.
     serverEnvironment: {
       ...actual.serverEnvironment,
       updateSettings: "updateSettings",
       checkOtlpEndpoint: checkOtlpEndpointCommand,
-    } as unknown as typeof actual.serverEnvironment,
+    } as never,
   };
 });
+
+// SAFETY: the settings read only the scope kind and these environment fields.
 vi.mock(import("./SettingsScopeContext"), async (original) => ({
   ...(await original()),
   useSettingsScope: (() => ({
@@ -54,9 +78,11 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
     },
   })) as never,
 }));
+
+// SAFETY: `state` holds the observability settings the selectors read.
 vi.mock(import("./useScopedSettings"), async (original) => ({
   ...(await original()),
-  useScopedSettings: ((select: (settings: typeof state) => unknown) => select(state)) as never,
+  useScopedSettings: (<T,>(select: (settings: typeof state) => T) => select(state)) as never,
 }));
 
 import { TelemetryExportSettings } from "./TelemetryExportSettings";
@@ -78,18 +104,22 @@ describe("TelemetryExportSettings", () => {
 
     const { container } = screen;
     const field = (id: string) => container.querySelector<HTMLInputElement>(`#${id}`)!;
+
     async function replace(id: string, value: string) {
       await userEvent.clear(field(id));
       await userEvent.type(field(id), value);
     }
+
     await replace("otlpTracesUrl", "http://draft/v1/traces");
     await replace("otlpTracesUrl", "http://old/v1/traces");
     state.observability = { ...state.observability, otlpTracesUrl: "http://other/v1/traces" };
     await screen.rerender(<TelemetryExportSettings />);
     await replace("otlpMetricsUrl", "http://new/v1/metrics");
+
     const save = [...container.querySelectorAll("button")].find(
       (button) => button.textContent === "Save",
     )!;
+
     await userEvent.click(save);
 
     expect(updateSettings).toHaveBeenCalledExactlyOnceWith({
@@ -168,9 +198,12 @@ describe("TelemetryExportSettings", () => {
     await userEvent.click(testTraces);
     await expect.element(testTraces).toBeDisabled();
 
-    corrected.resolve({ _tag: "Success", value: { _tag: "Accepted", latencyMs: 22 } });
-    first.resolve({ _tag: "Success", value: { _tag: "Accepted", latencyMs: 11 } });
-    latest.resolve({ _tag: "Success", value: { _tag: "Accepted", latencyMs: 33 } });
+    const accepted = (latencyMs: number) =>
+      AsyncResult.success(OtlpEndpointCheckResult.members[0].make({ latencyMs }));
+
+    corrected.resolve(accepted(22));
+    first.resolve(accepted(11));
+    latest.resolve(accepted(33));
 
     await expect.element(screen.getByText("Connected · 33 ms")).toBeInTheDocument();
   });

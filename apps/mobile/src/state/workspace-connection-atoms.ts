@@ -15,6 +15,7 @@ export function createWorkspaceConnectionAtoms(input: {
 }) {
   const { environmentsAtom } = createEnvironmentSummaryAtoms(input);
   const isReadyAtom = input.catalogValueAtom.pipe(Atom.map((catalog) => catalog.isReady));
+
   const stateAtom = Atom.make((get) =>
     projectWorkspaceConnectionState({
       isReady: get(isReadyAtom),
@@ -22,5 +23,6 @@ export function createWorkspaceConnectionAtoms(input: {
       environments: get(environmentsAtom),
     }),
   ).pipe(Atom.withLabel("mobile:workspace-connection-state"));
+
   return { environmentsAtom, stateAtom, isReadyAtom };
 }

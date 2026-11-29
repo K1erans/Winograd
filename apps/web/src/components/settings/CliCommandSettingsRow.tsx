@@ -31,14 +31,14 @@ export function useDesktopCliCommand() {
     setPending(true);
     void bridge[action]()
       .then(refreshDesktopCliCommandState)
-      .catch((error: unknown) => {
+      .catch((cause: unknown) => {
         toastManager.add(
           stackedThreadToast({
             type: "error",
             title: m(FAILURE_TITLES[action]),
             description:
-              error instanceof Error
-                ? (thrownErrorMessage(error, m) ?? error.message)
+              cause instanceof Error
+                ? (thrownErrorMessage(cause, m) ?? cause.message)
                 : m(msg("Something went wrong.")),
           }),
         );
@@ -60,6 +60,7 @@ export function CliCommandSettingsRow() {
 
   if (!state?.supported) return null;
   const installed = state.installedPath !== null;
+
   const description = state.shadowedBy
     ? resolve(
         msg("Another wino at {path} runs first in a new terminal. Remove it to use Winograd's.", {

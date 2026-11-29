@@ -34,27 +34,35 @@ export function createTerminalPasteSession(): TerminalPasteSession {
     queueSingle: boolean,
   ) => {
     const chunks = chunkTerminalWrite(data);
+
     const run = async () => {
       let started = false;
+
       try {
         for (const [index, chunk] of chunks.entries()) {
           if (!isCurrent()) return;
           const phase = terminalWritePhase(index, chunks.length);
           started ||= phase === "start";
+
           if (!(await send(chunk, phase))) return;
         }
+
         started = false;
       } finally {
         if (started) await send("", "abort");
       }
     };
+
     if (writeTail === null && !queueSingle && chunks.length <= 1) return run();
     const pending = (writeTail ?? Promise.resolve()).then(run, run);
     writeTail = pending;
+
     const clear = () => {
       if (writeTail === pending) writeTail = null;
     };
+
     void pending.then(clear, clear);
+
     return pending;
   };
 
@@ -65,6 +73,7 @@ export function createTerminalPasteSession(): TerminalPasteSession {
 
     liveness() {
       const target = liveTarget;
+
       return () => liveTarget === target;
     },
 
@@ -76,17 +85,21 @@ export function createTerminalPasteSession(): TerminalPasteSession {
 
     async paste({ readText, write, onReadError }) {
       const target = liveTarget;
+
       if (target === null) {
         return;
       }
+
       const request = ++latestRequest;
       const isCurrent = () => liveTarget === target && latestRequest === request;
 
       let text: string;
+
       try {
         text = await readText();
       } catch (cause) {
         onReadError(cause);
+
         return;
       }
 

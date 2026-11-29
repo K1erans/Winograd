@@ -35,6 +35,7 @@ const LinkChallengeClaims = Schema.Struct({
   liveActivitiesEnabled: Schema.Boolean,
   managedTunnelsEnabled: Schema.Boolean,
 });
+
 export type LinkChallengeClaims = typeof LinkChallengeClaims.Type;
 
 const RelayDpopAccessTokenClaims = Schema.Struct({
@@ -48,6 +49,7 @@ const RelayDpopAccessTokenClaims = Schema.Struct({
   scope: Schema.String,
   cnf: Schema.Struct({ jkt: Schema.String }),
 });
+
 export type RelayDpopAccessTokenClaims = Omit<typeof RelayDpopAccessTokenClaims.Type, "scope"> & {
   readonly scope: ReadonlyArray<RelayDpopAccessTokenScope>;
 };
@@ -148,6 +150,7 @@ const make = Effect.gen(function* () {
           ) {
             return null;
           }
+
           return claims;
         }),
         Effect.orElseSucceed(() => null),
@@ -196,6 +199,7 @@ const make = Effect.gen(function* () {
             clientId: claims.client_id,
             scope: claims.scope,
           });
+
           return scopes === null ? null : { ...claims, scope: scopes };
         }),
         Effect.orElseSucceed(() => null),

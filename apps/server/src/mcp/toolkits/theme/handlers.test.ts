@@ -23,6 +23,7 @@ import { ThemeToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment:theme");
 const threadId = ThreadId.make("thread:theme");
+
 const AGENT_THEME = {
   name: "Agent Look",
   appearance: "dark",
@@ -62,8 +63,10 @@ it.effect("applies the theme through the service and reports a refusal as an inv
             : Effect.void,
       }),
     );
+
     yield* Effect.gen(function* () {
       const toolkit = yield* ThemeToolkit;
+
       const call = (params: Parameters<typeof toolkit.handle<"t3_theme_set">>[1]) =>
         toolkit.handle("t3_theme_set", params).pipe(
           Stream.unwrap,

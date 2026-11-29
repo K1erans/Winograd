@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,13 +16,24 @@ function ns(ms: number): string {
   return String(BigInt(ms) * 1_000_000n);
 }
 
+/** The span exit as the trace exporter writes it. */
+type TraceExit = Data.TaggedEnum<{
+  Success: {};
+  Failure: { readonly cause: string };
+  Interrupted: { readonly cause: string };
+}>;
+
+const TraceExit = Data.taggedEnum<TraceExit>();
+
+const PERMISSION_DENIED: PlatformError.SystemErrorTag = "PermissionDenied";
+
 function record(input: {
   readonly name: string;
   readonly traceId: string;
   readonly spanId: string;
   readonly startMs: number;
   readonly durationMs: number;
-  readonly exit?: { readonly _tag: "Success" | "Failure" | "Interrupted"; readonly cause?: string };
+  readonly exit?: TraceExit;
   readonly events?: ReadonlyArray<unknown>;
 }) {
   return JSON.stringify({
@@ -37,7 +49,7 @@ function record(input: {
     attributes: {},
     events: input.events ?? [],
     links: [],
-    exit: input.exit ?? { _tag: "Success" },
+    exit: input.exit ?? TraceExit.Success(),
   });
 }
 
@@ -47,6 +59,7 @@ const readAt = DateTime.makeUnsafe("2026-05-05T10:00:00.000Z");
 function aggregateLines(lines: ReadonlyArray<string>) {
   const aggregator = TraceDiagnostics.makeTraceDiagnosticsAggregator();
   lines.forEach(aggregator.addLine);
+
   return aggregator.finish({
     traceFilePath,
     scannedFilePaths: TraceDiagnostics.toRotatedTracePaths(traceFilePath, 1),
@@ -107,7 +120,7 @@ describe("TraceDiagnostics", () => {
           spanId: "span-b",
           startMs: 2_000,
           durationMs: 1_500,
-          exit: { _tag: "Failure", cause: "Provider crashed" },
+          exit: TraceExit.Failure({ cause: "Provider crashed" }),
           events: [
             {
               name: "provider failed",
@@ -122,7 +135,7 @@ describe("TraceDiagnostics", () => {
           spanId: "span-c",
           startMs: 4_000,
           durationMs: 250,
-          exit: { _tag: "Failure", cause: "Provider crashed" },
+          exit: TraceExit.Failure({ cause: "Provider crashed" }),
         }),
         record({
           name: "git.status",
@@ -130,7 +143,7 @@ describe("TraceDiagnostics", () => {
           spanId: "span-d",
           startMs: 5_000,
           durationMs: 25,
-          exit: { _tag: "Interrupted", cause: "Interrupted" },
+          exit: TraceExit.Interrupted({ cause: "Interrupted" }),
           events: [
             {
               name: "status delayed",
@@ -192,7 +205,7 @@ describe("TraceDiagnostics", () => {
               spanId: "span-b",
               startMs: 2_000,
               durationMs: 1_500,
-              exit: { _tag: "Failure", cause: "Provider crashed: café 🔥" },
+              exit: TraceExit.Failure({ cause: "Provider crashed: café 🔥" }),
             }),
             "",
           ].join("\r\n"),
@@ -206,7 +219,7 @@ describe("TraceDiagnostics", () => {
               spanId: "span-c",
               startMs: 3_000,
               durationMs: 25,
-              exit: { _tag: "Interrupted", cause: "Interrupted" },
+              exit: TraceExit.Interrupted({ cause: "Interrupted" }),
               events: [
                 {
                   name: "status delayed ⏳",
@@ -222,11 +235,12 @@ describe("TraceDiagnostics", () => {
               spanId: "span-d",
               startMs: 4_000,
               durationMs: 250,
-              exit: { _tag: "Failure", cause: "Provider crashed: café 🔥" },
+              exit: TraceExit.Failure({ cause: "Provider crashed: café 🔥" }),
             }),
           ].join("\n"),
         ],
       ]);
+
       const encoder = new TextEncoder();
 
       const diagnostics = yield* readTraces({
@@ -247,13 +261,15 @@ describe("TraceDiagnostics", () => {
   it.effect("keeps loaded trace data when one rotated trace file fails to read", () =>
     Effect.gen(function* () {
       const readFailure = PlatformError.systemError({
-        _tag: "PermissionDenied",
+        _tag: PERMISSION_DENIED,
         module: "FileSystem",
         method: "open",
         description: "permission denied",
         pathOrDescriptor: `${traceFilePath}.1`,
       });
-      const logAnnotations: Array<Record<string, unknown>> = [];
+
+      const logAnnotations: Array<typeof References.CurrentLogAnnotations.Service> = [];
+
       const logger = Logger.make<unknown, void>((options) => {
         logAnnotations.push({ ...options.fiber.getRef(References.CurrentLogAnnotations) });
       });
@@ -289,6 +305,7 @@ describe("TraceDiagnostics", () => {
       const failureLog = logAnnotations.find(
         (annotations) => annotations.traceFilePath === `${traceFilePath}.1`,
       );
+
       assert.exists(failureLog);
       assert.deepStrictEqual(failureLog, {
         traceFilePath: `${traceFilePath}.1`,

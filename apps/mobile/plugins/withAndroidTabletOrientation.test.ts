@@ -56,12 +56,14 @@ async function prebuildAndroid(input = { manifest: MANIFEST, mainActivity: MAIN_
     slug: "t3code",
     orientation: "portrait",
   });
+
   // Prebuild registers Expo's orientation mod after app plugins. Mods run in
   // reverse order, so our plugin must remove the portrait lock Expo writes.
   await compileModsAsync(AndroidConfig.Orientation.withOrientation(config), {
     projectRoot,
     platforms: ["android"],
   });
+
   return {
     manifest: NodeFS.readFileSync(manifestPath, "utf8"),
     mainActivity: NodeFS.readFileSync(activityPath, "utf8"),
@@ -71,6 +73,8 @@ async function prebuildAndroid(input = { manifest: MANIFEST, mainActivity: MAIN_
 describe("withAndroidTabletOrientation", () => {
   it("generates an unlocked launcher manifest while preserving rotation and fold handling", async () => {
     const { manifest } = await prebuildAndroid();
+
+    // SAFETY: the prebuild under test writes a complete AndroidManifest.xml.
     const mainActivity = AndroidConfig.Manifest.getMainActivityOrThrow(
       (await XML.parseXMLAsync(manifest)) as AndroidConfig.Manifest.AndroidManifest,
     );
@@ -91,12 +95,14 @@ describe("withAndroidTabletOrientation", () => {
       /private fun applyTabletOrientation\(\)\s*\{\s*requestedOrientation = if \(resources\.configuration\.smallestScreenWidthDp >= 600\)\s*\{\s*ActivityInfo\.SCREEN_ORIENTATION_FULL_USER\s*\} else \{\s*ActivityInfo\.SCREEN_ORIENTATION_PORTRAIT\s*\}/,
     );
     expect(await prebuildAndroid(once)).toEqual(once);
+
     const existingActivity = once.mainActivity
       .replace(
         "override fun onCreate(savedInstanceState: Bundle?) {\n    applyTabletOrientation()",
         "override fun onCreate(savedInstanceState: Bundle?) {",
       )
       .replace("super.onCreate(null)", "super.onCreate(null)\n    applyTabletOrientation()");
+
     expect(await prebuildAndroid({ ...once, mainActivity: existingActivity })).toEqual(once);
   });
 });

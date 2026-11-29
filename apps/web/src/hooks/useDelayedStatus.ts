@@ -11,8 +11,11 @@ export function useDelayedStatus<A>(key: string, value: A | null, showDelayMs?: 
   const [state, setState] = useState(() =>
     stepDelayedStatus<A>(null, { key, value, deadlinePassed: false, showDelayMs }, Date.now),
   );
+
   const deadlinePassed = useDeadlinePassed(delayedStatusDeadline(state));
   const next = stepDelayedStatus(state, { key, value, deadlinePassed, showDelayMs }, Date.now);
+
   if (next !== state) setState(next);
+
   return shownDelayedStatus(next, key);
 }

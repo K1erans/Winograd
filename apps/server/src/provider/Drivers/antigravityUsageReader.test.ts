@@ -13,11 +13,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
 
-import { makeAntigravityUsageCache, readAntigravityUsage } from "./antigravityUsageReader.ts";
+import { createAntigravityUsageCache, readAntigravityUsage } from "./antigravityUsageReader.ts";
 
 const openDatabase = Effect.fn("openDatabase")(function* (filename: string) {
   const context = yield* Layer.build(NodeSqliteClient.layer({ filename }));
   const sql = Context.get(context, SqlClient.SqlClient);
+
   return {
     exec: (statement: string) => sql.unsafe(statement),
     run: (statement: string, params: ReadonlyArray<unknown>) => sql.unsafe(statement, params),
@@ -36,25 +37,30 @@ const seedDatabase = <E>(
 
 const tempDir = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
+
   return yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-test-" });
 });
 
 function protoNumber(field: number, value: number): number[] {
   const varint = (number: number) => {
     const bytes: number[] = [];
+
     do {
       const byte = number % 128;
       number = Math.floor(number / 128);
       bytes.push(byte + (number > 0 ? 128 : 0));
     } while (number > 0);
+
     return bytes;
   };
+
   return [...varint(field * 8), ...varint(value)];
 }
 
 function protoBytes(field: number, bytes: readonly number[]): number[] {
   const encoded = protoNumber(field, bytes.length);
   encoded[0] = encoded[0]! + 2;
+
   return [...encoded, ...bytes];
 }
 
@@ -77,10 +83,11 @@ describe("readAntigravityUsage", () => {
       const path = yield* Path.Path;
       const fs = yield* FileSystem.FileSystem;
       const dir = yield* tempDir;
-      const cache = makeAntigravityUsageCache();
+      const cache = createAntigravityUsageCache();
       yield* seedDatabase(path.join(dir, "a-usage.db"), (db) =>
         Effect.gen(function* () {
           yield* createTables(db);
+
           for (const [idx, id] of [9001, 9002, 1319].entries()) {
             yield* db.run("INSERT INTO steps VALUES (?, ?)", [
               idx,
@@ -95,6 +102,7 @@ describe("readAntigravityUsage", () => {
       yield* seedDatabase(evidence, (db) =>
         Effect.gen(function* () {
           yield* createTables(db);
+
           for (const [idx, [id, name]] of (
             [
               [9001, "Gemini 9.1 Flash (High)"],
@@ -137,6 +145,7 @@ describe("readAntigravityUsage", () => {
       yield* seedDatabase(path.join(dir, "conflicts.db"), (db) =>
         Effect.gen(function* () {
           yield* createTables(db);
+
           for (const [idx, name] of ["Gemini 9.1 Flash", "Gemini 9.2 Flash"].entries()) {
             yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
               idx,
@@ -157,6 +166,7 @@ describe("readAntigravityUsage", () => {
               ),
             ]);
           }
+
           for (const [idx, id] of [1319, 9003].entries()) {
             yield* db.run("INSERT INTO steps VALUES (?, ?)", [
               10 + idx,
@@ -169,6 +179,7 @@ describe("readAntigravityUsage", () => {
               ),
             ]);
           }
+
           yield* db.run("INSERT INTO steps VALUES (?, ?)", [
             2,
             new Uint8Array(protoBytes(9, [...protoNumber(1, 1319), ...protoNumber(2, 10)])),
@@ -218,6 +229,7 @@ describe("readAntigravityUsage", () => {
         const path = yield* Path.Path;
         const dir = yield* tempDir;
         const stamp = protoNumber(1, 1780000000);
+
         const usage = [
           ...protoNumber(2, 100),
           ...protoNumber(3, 40),
@@ -226,22 +238,26 @@ describe("readAntigravityUsage", () => {
           ...protoNumber(9, 10),
           ...protoText(11, "response-1"),
         ];
+
         const retry = [
           ...protoNumber(1, 1026),
           ...protoNumber(2, 12),
           ...protoNumber(3, 3),
           ...protoText(11, "retry-1"),
         ];
+
         const generation = protoBytes(1, [
           ...protoBytes(4, usage),
           ...protoText(19, "Gemini 3 Pro"),
           ...protoBytes(9, protoBytes(4, stamp)),
         ]);
+
         const step = [
           ...protoBytes(9, usage),
           ...protoBytes(8, stamp),
           ...protoBytes(28, protoBytes(2, retry)),
         ];
+
         yield* seedDatabase(path.join(dir, "session-1.db"), (db) =>
           Effect.gen(function* () {
             yield* createTables(db);
@@ -282,6 +298,7 @@ describe("readAntigravityUsage", () => {
       yield* seedDatabase(path.join(dir, "model-switch.db"), (db) =>
         Effect.gen(function* () {
           yield* createTables(db);
+
           for (const [idx, name] of ["Gemini 3 Pro", "Claude Opus 4.6"].entries()) {
             yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
               idx,
@@ -353,16 +370,19 @@ describe("readAntigravityUsage", () => {
           ["gemini-3.8-flash-high", "gemini-3.8-flash"],
         ],
       );
+
       const table = parseRateTable({
         "gemini-3.7-flash": { input_cost_per_token: 0.75e-6, output_cost_per_token: 3.75e-6 },
         "gemini-3.8-flash": { input_cost_per_token: 0.75e-6, output_cost_per_token: 3.75e-6 },
         "gemini-3.5-flash": { input_cost_per_token: 0.5e-6, output_cost_per_token: 3e-6 },
       });
+
       const priced = records(result).map((record) => priceUsage(table, record));
       assert.deepStrictEqual(
         priced.map(({ costSource }) => costSource),
         Array(4).fill("modelPriced"),
       );
+
       for (const [index, expected] of [7.5e-6, 8.25e-6, 6e-6, 75e-6].entries()) {
         assert.closeTo(priced[index]!.costUsd, expected, 1e-12);
       }
@@ -376,6 +396,7 @@ describe("readAntigravityUsage", () => {
       yield* seedDatabase(path.join(dir, "effort.db"), (db) =>
         Effect.gen(function* () {
           yield* createTables(db);
+
           for (const [idx, name] of [
             "gemini-4-argon-high",
             "gemini-4-argon",
@@ -400,11 +421,13 @@ describe("readAntigravityUsage", () => {
               new Uint8Array(protoBytes(9, protoNumber(2, 10 + idx))),
             ]);
           }
+
           // Orchestrator (Neon), MODEL_PLACEHOLDER_M537, with no name in the metadata.
           yield* db.run("INSERT INTO steps VALUES (?, ?)", [
             20,
             new Uint8Array(protoBytes(9, [...protoNumber(1, 1537), ...protoNumber(2, 30)])),
           ]);
+
           for (const [offset, id] of [1525, 1527].entries()) {
             yield* db.run("INSERT INTO steps VALUES (?, ?)", [
               21 + offset,
@@ -447,6 +470,7 @@ describe("readAntigravityUsage", () => {
       yield* seedDatabase(path.join(dir, "effort-names.db"), (db) =>
         Effect.gen(function* () {
           yield* createTables(db);
+
           // agy sometimes leaves field 19 empty and only the display name in field 21 names the model.
           for (const [idx, [id, field, name]] of (
             [
@@ -461,6 +485,7 @@ describe("readAntigravityUsage", () => {
               new Uint8Array(protoBytes(1, [...protoNumber(3, id), ...protoText(field, name)])),
             ]);
           }
+
           for (const [offset, id] of [1532, 1318].entries()) {
             yield* db.run("INSERT INTO steps VALUES (?, ?)", [
               50 + offset,
@@ -531,11 +556,13 @@ describe("readAntigravityUsage", () => {
         const path = yield* Path.Path;
         const dir = yield* tempDir;
         const roots = [path.join(dir, "first"), path.join(dir, "second")];
+
         for (const [index, root] of roots.entries()) {
           yield* fileSystem.makeDirectory(root);
           yield* seedDatabase(path.join(root, `session-${index}.db`), (db) =>
             Effect.gen(function* () {
               yield* db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
+
               for (const identity of [7, 12]) {
                 const usage = [
                   ...protoNumber(1, 246),
@@ -543,6 +570,7 @@ describe("readAntigravityUsage", () => {
                   ...protoText(11, `response-${index}-${identity}`),
                   ...protoText(identity, `shared-${identity}`),
                 ];
+
                 yield* db.run("INSERT INTO steps VALUES (?, ?)", [
                   identity,
                   new Uint8Array(protoBytes(9, usage)),
@@ -551,6 +579,7 @@ describe("readAntigravityUsage", () => {
             }),
           );
         }
+
         const result = yield* readAntigravityUsage(roots, 0);
         assert.deepStrictEqual(result.errors, []);
         assert.strictEqual(result.files.length, 2);
@@ -570,17 +599,20 @@ describe("readAntigravityUsage", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const dir = yield* tempDir;
+
       for (const fallback of ["mtime", "trajectory"]) {
         const file = path.join(dir, `${fallback}.db`);
         yield* seedDatabase(file, (db) =>
           Effect.gen(function* () {
             yield* createTables(db);
+
             if (fallback === "trajectory") {
               yield* db.exec("CREATE TABLE trajectory_metadata_blob (data BLOB)");
               yield* db.run("INSERT INTO trajectory_metadata_blob VALUES (?)", [
                 new Uint8Array(protoBytes(2, protoNumber(1, 1780000200))),
               ]);
             }
+
             for (const [index, seconds] of [1780000000, 1780000200].entries()) {
               const usage = [...protoNumber(2, 10), ...protoText(11, `${fallback}-${index}`)];
               yield* db.run("INSERT INTO steps VALUES (?, ?)", [
@@ -601,6 +633,7 @@ describe("readAntigravityUsage", () => {
         );
         yield* fileSystem.utimes(file, 1780000000, 1780000000);
       }
+
       const result = yield* readAntigravityUsage(dir, 1780000100000);
       assert.deepStrictEqual(result.errors, []);
       const read = records(result);
@@ -634,10 +667,12 @@ describe("readAntigravityUsage", () => {
       yield* db.exec("PRAGMA journal_mode = WAL");
       yield* db.exec("PRAGMA wal_autocheckpoint = 0");
       yield* db.exec("CREATE TABLE gen_metadata (idx INTEGER, data BLOB)");
+
       const insert = (idx: number, responseId: string) =>
         db.run("INSERT INTO gen_metadata VALUES (?, ?)", [idx, antigravityGeneration(responseId)]);
+
       yield* insert(0, "r-1");
-      const cache = makeAntigravityUsageCache();
+      const cache = createAntigravityUsageCache();
       const first = yield* readAntigravityUsage(dir, 0, cache);
       assert.strictEqual(records(first).length, 1);
 
@@ -721,15 +756,18 @@ describe("readAntigravityUsage", () => {
         Effect.gen(function* () {
           yield* createTables(db);
           yield* db.exec("BEGIN");
+
           for (let idx = 99; idx >= 0; idx--) {
             yield* db.run("INSERT INTO steps VALUES (?, ?)", [idx, stepUsage(`s-${idx}`)]);
           }
+
           for (const idx of [1, 0]) {
             yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
               idx,
               antigravityGeneration(`g-${idx}`),
             ]);
           }
+
           yield* db.exec("COMMIT");
         }),
       );

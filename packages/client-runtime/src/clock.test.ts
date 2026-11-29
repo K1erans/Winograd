@@ -135,10 +135,12 @@ describe("secondTick", () => {
   it("keeps one timer when a subscriber replaces itself during a tick", () => {
     vi.useFakeTimers({ now: 0 });
     let unsubscribeNext = () => {};
+
     const unsubscribe = secondTick.subscribe(() => {
       unsubscribe();
       unsubscribeNext = secondTick.subscribe(() => {});
     });
+
     vi.advanceTimersByTime(1_000);
     expect(vi.getTimerCount()).toBe(1);
     unsubscribeNext();

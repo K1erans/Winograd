@@ -16,29 +16,35 @@ const threadA = ThreadId.make("thread-a");
 const threadB = ThreadId.make("thread-b");
 
 function message(id: string, previewUrl?: string): ChatMessage {
-  return {
-    id: MessageId.make(id),
-    role: "user",
-    text: id,
-    runId: null,
-    createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
-    streaming: false,
-    ...(previewUrl
-      ? {
-          attachments: [
-            {
-              type: "image",
-              id: `${id}-image`,
-              name: "image.png",
-              mimeType: "image/png",
-              sizeBytes: 1,
-              previewUrl,
-            },
-          ],
-        }
-      : {}),
-  } as ChatMessage;
+  return previewUrl
+    ? {
+        id: MessageId.make(id),
+        role: "user",
+        text: id,
+        runId: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        streaming: false,
+        attachments: [
+          {
+            type: "image",
+            id: `${id}-image`,
+            name: "image.png",
+            mimeType: "image/png",
+            sizeBytes: 1,
+            previewUrl,
+          },
+        ],
+      }
+    : {
+        id: MessageId.make(id),
+        role: "user",
+        text: id,
+        runId: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        streaming: false,
+      };
 }
 
 const ids = (...values: string[]) => new Set(values.map((value) => MessageId.make(value)));
@@ -49,6 +55,7 @@ describe("optimistic user messages", () => {
       message("m1"),
       message("m2", "blob:two"),
     ]);
+
     state = reconcileOptimisticUserMessages(state, threadA, ids("m1", "m2"));
     expect(state.messages).toEqual([]);
     expect(state.handoff).toEqual({ m2: ["blob:two"] });
@@ -65,6 +72,7 @@ describe("optimistic user messages", () => {
     let state = applyOptimisticUserMessagesAction(emptyOptimisticUserMessages(threadA), threadA, [
       message("a1"),
     ]);
+
     state = reconcileOptimisticUserMessages(state, threadB, ids());
     state = reconcileOptimisticUserMessages(state, threadA, ids());
     expect(state).toEqual(emptyOptimisticUserMessages(threadA));
@@ -78,6 +86,7 @@ describe("optimistic user messages", () => {
       threadB,
       ids(),
     );
+
     expect(applyOptimisticUserMessagesAction(state, threadA, [message("a2")])).toBe(state);
   });
 
@@ -98,9 +107,11 @@ describe("optimistic user messages", () => {
     const previews = createOptimisticBlobPreviews();
     const sent = message("m1", "blob:m1");
     previews.track(threadA, sent);
+
     let state = applyOptimisticUserMessagesAction(emptyOptimisticUserMessages(threadA), threadA, [
       sent,
     ]);
+
     state = reconcileOptimisticUserMessages(state, threadA, ids("m1"));
     previews.handOff(state);
 
@@ -116,9 +127,11 @@ describe("optimistic user messages", () => {
     const previews = createOptimisticBlobPreviews();
     const sent = message("m1", "blob:m1");
     previews.track(threadA, sent);
+
     const state = applyOptimisticUserMessagesAction(emptyOptimisticUserMessages(threadA), threadA, [
       sent,
     ]);
+
     previews.handOff(reconcileOptimisticUserMessages(state, threadA, ids()));
 
     previews.release(threadA, sent);
@@ -144,16 +157,19 @@ class FakeImage {
 describe("handoff preloads", () => {
   it("reports a handoff loaded, and revokes its blobs, once every server preview loads", async () => {
     vi.stubGlobal("Image", FakeImage);
+
     try {
       using revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
       FakeImage.created.length = 0;
       const registry = AtomRegistry.make();
+
       const atom = loadedHandoffMessageIdsAtom(
         JSON.stringify([
           ["m-loaded", ["https://server/a.png", "https://server/b.png"], ["blob:a", "blob:b"]],
           ["m-failed", ["https://server/c.png"], ["blob:c"]],
         ]),
       );
+
       const release = registry.mount(atom);
       const image = (src: string) => FakeImage.created.find((candidate) => candidate.src === src);
 

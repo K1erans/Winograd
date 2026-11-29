@@ -1,5 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import type { InteractionUpdate, RunResult, SteerAckOutcome } from "@cursor/sdk";
+import type { RunResult, SteerAckOutcome } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ProviderReplayEntry,
@@ -29,6 +29,7 @@ import {
 } from "@t3tools/provider-cursor/testing";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { RuntimePolicyV2Override } from "../RuntimePolicy.ts";
+import { Predicate } from "effect";
 
 const CursorAgentSdkReplayTranscript = Schema.Struct({
   provider: Schema.Literal(CursorAgentSdk.CURSOR_PROVIDER),
@@ -38,7 +39,9 @@ const CursorAgentSdkReplayTranscript = Schema.Struct({
   metadata: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   entries: Schema.Array(ProviderReplayEntry),
 });
+
 export type CursorAgentSdkReplayTranscript = typeof CursorAgentSdkReplayTranscript.Type;
+
 const decodeCursorAgentSdkReplayTranscript = Schema.decodeUnknownEffect(
   CursorAgentSdkReplayTranscript,
 );
@@ -117,7 +120,9 @@ export const CursorAgentSdkReplayError = Schema.Union([
   CursorReplayIncompleteError,
   CursorReplayRuntimeError,
 ]);
+
 export type CursorAgentSdkReplayError = typeof CursorAgentSdkReplayError.Type;
+
 const isCursorAgentSdkReplayError = Schema.is(CursorAgentSdkReplayError);
 const isCursorAgentSdkRunnerError = Schema.is(CursorAgentSdk.CursorAgentSdkRunnerError);
 
@@ -125,9 +130,11 @@ export const CursorOrchestratorReplayHarnessError = Schema.Union([
   CursorAgentSdkReplayError,
   ProviderAdapterDriverCreateError,
 ]);
+
 export type CursorOrchestratorReplayHarnessError = typeof CursorOrchestratorReplayHarnessError.Type;
 
 type CursorProtocolPayload = CursorAgentSdk.CursorAgentSdkProtocolLogEvent["payload"];
+
 type CursorOutgoingFrame = Extract<
   CursorAgentSdk.CursorAgentSdkProtocolLogEvent,
   { readonly direction: "outgoing" }
@@ -137,13 +144,14 @@ function stableStringify(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map(stableStringify).join(",")}]`;
   }
-  if (typeof value === "object" && value !== null) {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record)
+
+  if (Predicate.isObject(value)) {
+    return `{${Object.keys(value)
       .toSorted()
-      .map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`)
+      .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
       .join(",")}}`;
   }
+
   return JSON.stringify(value);
 }
 
@@ -151,25 +159,31 @@ function normalizeContextHandoffText(value: string): string {
   if (!value.startsWith("Context handoff (")) {
     return value;
   }
+
   const marker = "\n\nUser message:\n";
   const markerIndex = value.indexOf(marker);
   const headerEnd = value.indexOf(":\n");
+
   if (markerIndex === -1 || headerEnd === -1 || headerEnd >= markerIndex) {
     return value;
   }
+
   return `${value.slice(0, headerEnd + 2)}<dynamic-summary>${value.slice(markerIndex)}`;
 }
 
 function normalizeFrame(value: unknown): unknown {
-  if (typeof value === "string") {
+  if (Predicate.isString(value)) {
     return normalizeContextHandoffText(value);
   }
+
   if (Array.isArray(value)) {
     return value.map(normalizeFrame);
   }
-  if (typeof value !== "object" || value === null) {
+
+  if (!Predicate.isObjectOrArray(value)) {
     return value;
   }
+
   return Object.fromEntries(
     Object.entries(value).map(([key, entry]) => [key, normalizeFrame(entry)]),
   );
@@ -179,14 +193,13 @@ function sameFrame(left: unknown, right: unknown): boolean {
   return stableStringify(normalizeFrame(left)) === stableStringify(normalizeFrame(right));
 }
 
-function makeSignal(): {
-  readonly promise: Promise<void>;
-  readonly resolve: () => void;
-} {
+function makeSignal() {
   let resolve = () => {};
+
   const promise = new Promise<void>((onResolve) => {
     resolve = onResolve;
   });
+
   return { promise, resolve };
 }
 
@@ -198,6 +211,7 @@ function replayRunnerError(
   if (isCursorAgentSdkRunnerError(cause)) {
     return cause;
   }
+
   return new CursorAgentSdk.CursorAgentSdkRunnerError({
     method,
     cause: isCursorAgentSdkReplayError(cause)
@@ -221,6 +235,7 @@ export function makeCursorAgentSdkReplayRunner(
   const recordFailure = <Error extends CursorAgentSdkReplayError>(error: Error): Error => {
     failure = error;
     cursorAdvanced.resolve();
+
     return error;
   };
 
@@ -239,7 +254,9 @@ export function makeCursorAgentSdkReplayRunner(
     if (failure !== null) {
       throw failure;
     }
+
     const entry = transcript.entries[cursor];
+
     if (entry === undefined) {
       return fail(
         new CursorReplayExhaustedError({
@@ -249,6 +266,7 @@ export function makeCursorAgentSdkReplayRunner(
         }),
       );
     }
+
     if (entry.type !== "expect_outbound" || !sameFrame(entry.frame, actual)) {
       return fail(
         new CursorReplayFrameMismatchError({
@@ -259,6 +277,7 @@ export function makeCursorAgentSdkReplayRunner(
         }),
       );
     }
+
     advance();
   };
 
@@ -266,12 +285,12 @@ export function makeCursorAgentSdkReplayRunner(
     type: Type,
   ): Extract<CursorProtocolPayload, { readonly type: Type }> => {
     const entry = transcript.entries[cursor];
+
     if (
       entry === undefined ||
       entry.type !== "emit_inbound" ||
-      typeof entry.frame !== "object" ||
-      entry.frame === null ||
-      Reflect.get(entry.frame, "type") !== type
+      !Predicate.hasProperty(entry.frame, "type") ||
+      entry.frame.type !== type
     ) {
       return fail(
         new CursorReplayFrameMismatchError({
@@ -282,8 +301,11 @@ export function makeCursorAgentSdkReplayRunner(
         }),
       );
     }
+
+    // SAFETY: the recorded frame carries the requested type, and each type has one payload shape.
     const frame = entry.frame as Extract<CursorProtocolPayload, { readonly type: Type }>;
     advance();
+
     return frame;
   };
 
@@ -296,7 +318,9 @@ export function makeCursorAgentSdkReplayRunner(
         if (failure !== null) {
           return yield* failure;
         }
+
         const entry = transcript.entries[cursor];
+
         if (entry === undefined) {
           return yield* recordFailure(
             new CursorReplayExhaustedError({
@@ -306,14 +330,15 @@ export function makeCursorAgentSdkReplayRunner(
             }),
           );
         }
+
         if (entry.type === "expect_outbound") {
-          const type =
-            typeof entry.frame === "object" && entry.frame !== null
-              ? Reflect.get(entry.frame, "type")
-              : undefined;
+          const frame = entry.frame;
+
           if (
-            (type !== "run.cancel" && type !== "run.steer") ||
-            Reflect.get(entry.frame as object, "runId") !== runId
+            !Predicate.hasProperty(frame, "type") ||
+            (frame.type !== "run.cancel" && frame.type !== "run.steer") ||
+            !Predicate.hasProperty(frame, "runId") ||
+            frame.runId !== runId
           ) {
             return yield* recordFailure(
               new CursorReplayFrameMismatchError({
@@ -324,15 +349,19 @@ export function makeCursorAgentSdkReplayRunner(
               }),
             );
           }
+
           const signal = cursorAdvanced;
           yield* Effect.promise(() => signal.promise);
           continue;
         }
+
         if (entry.type === "runtime_exit") {
           advance();
+
           if (entry.status === "success") {
             continue;
           }
+
           return yield* recordFailure(
             new CursorReplayRuntimeError({
               scenario: transcript.scenario,
@@ -341,11 +370,8 @@ export function makeCursorAgentSdkReplayRunner(
             }),
           );
         }
-        if (
-          typeof entry.frame !== "object" ||
-          entry.frame === null ||
-          typeof Reflect.get(entry.frame, "type") !== "string"
-        ) {
+
+        if (!Predicate.hasProperty(entry.frame, "type") || !Predicate.isString(entry.frame.type)) {
           return yield* recordFailure(
             new CursorReplayFrameMismatchError({
               scenario: transcript.scenario,
@@ -355,7 +381,10 @@ export function makeCursorAgentSdkReplayRunner(
             }),
           );
         }
+
+        // SAFETY: the recorded inbound frame has a string type, and recorded payloads are protocol frames.
         const frame = entry.frame as CursorProtocolPayload;
+
         if (frame.type === "interaction.update") {
           if (frame.runId !== runId) {
             return yield* recordFailure(
@@ -367,6 +396,7 @@ export function makeCursorAgentSdkReplayRunner(
               }),
             );
           }
+
           advance();
           yield* (sendInput.onDelta?.(frame.update) ?? Effect.void).pipe(
             Effect.mapError((cause) =>
@@ -382,8 +412,10 @@ export function makeCursorAgentSdkReplayRunner(
           yield* Effect.yieldNow;
           continue;
         }
+
         if (frame.type === "run.steered") {
           const ack = steerAcks.get(frame.runId);
+
           if (ack === undefined || frame.runId !== runId) {
             return yield* recordFailure(
               new CursorReplayFrameMismatchError({
@@ -394,11 +426,13 @@ export function makeCursorAgentSdkReplayRunner(
               }),
             );
           }
+
           advance();
           steerAcks.delete(runId);
           yield* Deferred.succeed(ack, frame.outcome);
           continue;
         }
+
         if (frame.type === "run.completed") {
           if (frame.result.id !== runId) {
             return yield* recordFailure(
@@ -410,9 +444,12 @@ export function makeCursorAgentSdkReplayRunner(
               }),
             );
           }
+
           advance();
+
           return frame.result;
         }
+
         return yield* recordFailure(
           new CursorReplayFrameMismatchError({
             scenario: transcript.scenario,
@@ -428,13 +465,22 @@ export function makeCursorAgentSdkReplayRunner(
     open: (input: CursorAgentSdk.CursorAgentSdkOpenInput) =>
       Effect.try({
         try: () => {
-          assertOutbound({
-            type: "agent.open",
-            operation: input.operation,
-            ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
-            options: CursorAgentSdk.loggedCursorAgentOptions(input.options),
-          });
+          assertOutbound(
+            input.agentId === undefined
+              ? {
+                  type: "agent.open",
+                  operation: input.operation,
+                  options: CursorAgentSdk.loggedCursorAgentOptions(input.options),
+                }
+              : {
+                  type: "agent.open",
+                  operation: input.operation,
+                  agentId: input.agentId,
+                  options: CursorAgentSdk.loggedCursorAgentOptions(input.options),
+                },
+          );
           const opened = consumeInbound("agent.opened");
+
           const session: CursorAgentSdk.CursorAgentSdkSession = {
             agentId: opened.agentId,
             send: (sendInput) =>
@@ -446,6 +492,7 @@ export function makeCursorAgentSdkReplayRunner(
                     options: CursorAgentSdk.loggedCursorSendOptions(sendInput.options),
                   });
                   const started = consumeInbound("run.started");
+
                   const run: CursorAgentSdk.CursorAgentSdkRun = {
                     runId: started.runId,
                     agentId: started.agentId,
@@ -462,6 +509,7 @@ export function makeCursorAgentSdkReplayRunner(
                           assertOutbound({ type: "run.steer", runId: started.runId, text }),
                         catch: (cause) => replayRunnerError(transcript, cause, "replay.run.steer"),
                       });
+
                       return yield* Deferred.await(ack);
                     }),
                     cancel: Effect.try({
@@ -473,6 +521,7 @@ export function makeCursorAgentSdkReplayRunner(
                       catch: (cause) => replayRunnerError(transcript, cause, "replay.run.cancel"),
                     }),
                   };
+
                   return run;
                 },
                 catch: (cause) => replayRunnerError(transcript, cause, "replay.session.send"),
@@ -483,6 +532,7 @@ export function makeCursorAgentSdkReplayRunner(
                   type: "agent.messages.list",
                   agentId: opened.agentId,
                 });
+
                 return consumeInbound("agent.messages").messages;
               },
               catch: (cause) => replayRunnerError(transcript, cause, "replay.agent.messages.list"),
@@ -496,6 +546,7 @@ export function makeCursorAgentSdkReplayRunner(
               catch: (cause) => replayRunnerError(transcript, cause, "replay.agent.close"),
             }),
           };
+
           return session;
         },
         catch: (cause) => replayRunnerError(transcript, cause, "replay.agent.open"),
@@ -505,6 +556,7 @@ export function makeCursorAgentSdkReplayRunner(
         if (failure !== null) {
           throw failure;
         }
+
         if (cursor !== transcript.entries.length) {
           throw new CursorReplayIncompleteError({
             scenario: transcript.scenario,
@@ -526,6 +578,7 @@ function layerCursorAgentSdkReplay(
   },
 ): Layer.Layer<CursorAgentSdk.CursorAgentSdkRunner> {
   const runner = options?.runner ?? makeCursorAgentSdkReplayRunner(transcript);
+
   return Layer.effect(
     CursorAgentSdk.CursorAgentSdkRunner,
     Effect.gen(function* () {
@@ -534,6 +587,7 @@ function layerCursorAgentSdkReplay(
           ? Effect.void
           : runner.assertComplete.pipe(Effect.orDie),
       );
+
       return CursorAgentSdk.CursorAgentSdkRunner.of(runner);
     }),
   );
@@ -552,15 +606,18 @@ export function layer(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-replay-home-" });
+
       return { HOME: home };
     }).pipe(Effect.orDie),
   ).pipe(Layer.provide(NodeServices.layer));
+
   return ProviderAdapterRegistry.layerFromAdaptersEffect(
     Effect.gen(function* () {
       const adapter = yield* makeCursorAdapterV2({
         instanceId: CURSOR_DEFAULT_INSTANCE_ID,
         environment: yield* HostProcess.Environment,
       });
+
       return [adapter];
     }),
   ).pipe(
@@ -576,11 +633,7 @@ export function layer(
   );
 }
 
-function metadataFromTranscript(transcript: ProviderReplayTranscript): {
-  readonly provider?: string;
-  readonly protocol?: string;
-  readonly scenario?: string;
-} {
+function metadataFromTranscript(transcript: ProviderReplayTranscript) {
   return {
     provider: transcript.provider,
     protocol: transcript.protocol,
@@ -616,36 +669,45 @@ function sanitizeReplayText(
   );
 }
 
-function sanitizeReplayValue(
-  value: unknown,
+// Sanitizing rewrites only string contents and record keys, so the value keeps its shape.
+function sanitizeReplayValue<A>(
+  value: A,
   replacements: ReadonlyArray<readonly [string, string]>,
-): unknown {
-  if (typeof value === "string") {
-    return sanitizeReplayText(value, replacements);
+): A {
+  if (Predicate.isString(value)) {
+    // SAFETY: A is a string here, and replacing text within it yields another string.
+    return sanitizeReplayText(value, replacements) as A;
   }
+
   if (Array.isArray(value)) {
-    return value.map((entry) => sanitizeReplayValue(entry, replacements));
+    // SAFETY: mapping each element through sanitizeReplayValue keeps the array's element shape.
+    return value.map((entry) => sanitizeReplayValue(entry, replacements)) as A;
   }
-  if (typeof value !== "object" || value === null) {
+
+  if (!Predicate.isObjectOrArray(value)) {
     return value;
   }
+
+  // SAFETY: each field keeps its sanitized value; only recorded secret text in keys is replaced.
   return Object.fromEntries(
     Object.entries(value).map(([key, entry]) => [
       sanitizeReplayText(key, replacements),
       sanitizeReplayValue(entry, replacements),
     ]),
-  );
+  ) as A;
 }
 
-function serializeCursorRecordingError(cause: unknown): unknown {
-  if (typeof cause !== "object" || cause === null) {
+function serializeCursorRecordingError(cause: unknown) {
+  if (!Predicate.isObjectOrArray(cause)) {
     return cause;
   }
+
   return {
-    name: typeof Reflect.get(cause, "name") === "string" ? Reflect.get(cause, "name") : "Error",
+    name:
+      Predicate.hasProperty(cause, "name") && Predicate.isString(cause.name) ? cause.name : "Error",
     message:
-      typeof Reflect.get(cause, "message") === "string"
-        ? Reflect.get(cause, "message")
+      Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message)
+        ? cause.message
         : String(cause),
   };
 }
@@ -703,26 +765,32 @@ export const recordCursorAgentSdkReplayTranscript = Effect.fn(
 )(function* (input: CursorReplayRecordingInput) {
   const invalid = (reason: string) =>
     new CursorReplayRecordingError({ scenario: input.scenario, reason });
+
   const outsidePrompts = (index: number | undefined) =>
     index !== undefined && (index < 0 || index >= input.prompts.length);
+
   if (
     input.transcriptPrompts !== undefined &&
     input.transcriptPrompts.length !== input.prompts.length
   ) {
     return yield* invalid("Cursor transcript prompts must match the runtime prompt count.");
   }
+
   if (input.interruptAfterToolStart === true && input.prompts.length !== 1) {
     return yield* invalid("Cursor interrupt recordings require exactly one prompt.");
   }
+
   if (
     input.interruptAfterToolStart === true &&
     input.interruptAfterRunStartPromptIndex !== undefined
   ) {
     return yield* invalid("Cursor recordings cannot use both interrupt triggers.");
   }
+
   if (outsidePrompts(input.interruptAfterRunStartPromptIndex)) {
     return yield* invalid("Cursor interrupt prompt index is outside the prompt list.");
   }
+
   if (outsidePrompts(input.restartBeforePromptIndex)) {
     return yield* invalid("Cursor restart prompt index is outside the prompt list.");
   }
@@ -730,34 +798,51 @@ export const recordCursorAgentSdkReplayTranscript = Effect.fn(
   const entries: Array<ProviderReplayEntry> = [];
   const interactionMode = input.interactionMode ?? "default";
   const threadId = ThreadId.make("thread:cursor-replay");
-  const options = makeCursorAgentOptions({
-    ...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
-    modelSelection: input.modelSelection,
-    runtimePolicy: recordingRuntimePolicy({
-      cwd: input.cwd,
-      interactionMode,
-      ...(input.runtimePolicyOverride === undefined
-        ? {}
-        : { override: input.runtimePolicyOverride }),
-    }),
-    threadId,
-    mcpSession: undefined,
-    platform: yield* HostProcess.Platform,
-  });
+
+  const options = makeCursorAgentOptions(
+    input.apiKey === undefined
+      ? {
+          modelSelection: input.modelSelection,
+          runtimePolicy: recordingRuntimePolicy(
+            input.runtimePolicyOverride === undefined
+              ? { cwd: input.cwd, interactionMode }
+              : { cwd: input.cwd, interactionMode, override: input.runtimePolicyOverride },
+          ),
+          threadId,
+          mcpSession: undefined,
+          platform: yield* HostProcess.Platform,
+        }
+      : {
+          apiKey: input.apiKey,
+          modelSelection: input.modelSelection,
+          runtimePolicy: recordingRuntimePolicy(
+            input.runtimePolicyOverride === undefined
+              ? { cwd: input.cwd, interactionMode }
+              : { cwd: input.cwd, interactionMode, override: input.runtimePolicyOverride },
+          ),
+          threadId,
+          mcpSession: undefined,
+          platform: yield* HostProcess.Platform,
+        },
+  );
+
   const sendOptions = {
     model: cursorSdkModelSelection(input.modelSelection),
     mode: interactionMode === "plan" ? "plan" : "agent",
   } as const;
+
   // Agents search parent directories too; normalize the recording host's temp layout.
   const replacements: ReadonlyArray<readonly [string, string]> = [
     [input.cwd, input.transcriptCwd ?? `/tmp/cursor-replay-${input.scenario}`],
     [input.cwd.slice(0, input.cwd.lastIndexOf("/")), "/tmp"],
   ];
+
   let runsStarted = 0;
   let resuming = false;
 
   const frameLabel = (frame: CursorProtocolPayload): string => {
     const beforeNextPrompt = `before-prompt-${runsStarted + 1}`;
+
     switch (frame.type) {
       case "agent.open":
         return resuming ? `agent.resume:${beforeNextPrompt}` : "agent.open";
@@ -781,10 +866,10 @@ export const recordCursorAgentSdkReplayTranscript = Effect.fn(
       case "interaction.update":
         return {
           ...frame,
-          update: sanitizeReplayValue(frame.update, replacements) as InteractionUpdate,
+          update: sanitizeReplayValue(frame.update, replacements),
         };
       case "run.completed":
-        return { ...frame, result: sanitizeReplayValue(frame.result, replacements) as RunResult };
+        return { ...frame, result: sanitizeReplayValue(frame.result, replacements) };
       default:
         return frame;
     }
@@ -797,26 +882,34 @@ export const recordCursorAgentSdkReplayTranscript = Effect.fn(
   const recordFrame = (event: CursorAgentSdk.CursorAgentSdkProtocolLogEvent) =>
     Effect.sync(() => {
       const frame = event.payload;
+
       if (frame.type === "agent.open") {
         resuming = frame.operation === "resume";
       }
+
       if (frame.type === "run.start") {
         runsStarted += 1;
       }
+
       const entry: ProviderReplayEntry = {
         type: event.direction === "outgoing" ? "expect_outbound" : "emit_inbound",
         label: frameLabel(frame),
         frame: transcriptFrame(frame),
       };
+
       if (heldUntilCancel !== undefined && frame.type !== "run.cancel") {
         heldUntilCancel.push(entry);
+
         return;
       }
+
       entries.push(entry);
+
       if (frame.type === "run.cancel" && heldUntilCancel !== undefined) {
         entries.push(...heldUntilCancel);
         heldUntilCancel = undefined;
       }
+
       if (
         awaitingToolStart &&
         frame.type === "interaction.update" &&
@@ -826,6 +919,7 @@ export const recordCursorAgentSdkReplayTranscript = Effect.fn(
         heldUntilCancel = [];
       }
     });
+
   const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => recordFrame);
 
   const awaitSignal = (signal: Deferred.Deferred<void>, description: string) =>
@@ -851,36 +945,46 @@ export const recordCursorAgentSdkReplayTranscript = Effect.fn(
     const toolStarted = yield* Deferred.make<void>();
     const cancelSent = yield* Deferred.make<void>();
     let sent = false;
+
     const run = yield* session.send({
       message: prompt,
       options: sendOptions,
       onDelta: (update) =>
         Effect.gen(function* () {
           yield* Deferred.succeed(firstUpdate, undefined);
+
           if (input.interruptAfterToolStart !== true || update.type !== "tool-call-started") {
             return;
           }
+
           const first = yield* Deferred.succeed(toolStarted, undefined);
+
           if (first && sent) {
             yield* Deferred.await(cancelSent);
           }
         }),
     });
+
     sent = true;
     const waiting = yield* run.wait.pipe(Effect.forkChild({ startImmediately: true }));
+
     if (input.steerAfterRunStartPromptIndex === index) {
       yield* awaitSignal(firstUpdate, "Cursor SDK activity before steering");
       const steerText = input.prompts[index + 1];
+
       if (run.steer === undefined || steerText === undefined)
         return yield* invalid("Steering requires a following prompt and Run.steer.");
       const outcome = yield* run.steer(steerText);
+
       if (outcome !== "complete_delivered")
         return yield* invalid("The running turn did not accept the steer.");
     }
+
     if (interruptAfterRunStart) {
       yield* awaitSignal(firstUpdate, "Cursor SDK run activity before interrupt");
       yield* run.cancel;
     }
+
     if (input.interruptAfterToolStart === true) {
       yield* awaitSignal(toolStarted, "Cursor SDK tool-call-started before interrupt");
       // Synchronous tool-call-started cancellation crashes @cursor/sdk with AbortError (1.0.22, 1.0.31, 1.0.32); defer 10 ms.
@@ -889,6 +993,7 @@ export const recordCursorAgentSdkReplayTranscript = Effect.fn(
       yield* Deferred.succeed(cancelSent, undefined);
       yield* Fiber.join(cancelling);
     }
+
     yield* Fiber.join(waiting).pipe(
       Effect.catchIf(
         (error) =>
@@ -931,9 +1036,11 @@ export const recordCursorAgentSdkReplayTranscript = Effect.fn(
     );
 
   const restartAt = input.restartBeforePromptIndex ?? input.prompts.length;
+
   const nativeAgentId = yield* withAgent({ operation: "create" }, (session) =>
     runPrompts(session, 0, restartAt).pipe(Effect.as(session.agentId)),
   );
+
   if (restartAt < input.prompts.length) {
     yield* withAgent({ operation: "resume", agentId: nativeAgentId }, (session) =>
       runPrompts(session, restartAt, input.prompts.length),

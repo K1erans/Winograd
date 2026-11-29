@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Owns Playwright resources and their idle timer outside the Effect runtime.
 import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
 import { constVoid } from "effect/Function";
+import type * as Schema from "effect/Schema";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
@@ -11,13 +12,15 @@ import { sandboxDisabled } from "./PreviewBrowserHost.ts";
 
 // Playwright needs its files on disk. createRequire also resolves it from a Node SEA executable.
 const requirePlaywright = NodeModule.createRequire(import.meta.url);
+
 const loadPlaywright = () =>
+  // SAFETY: this resolves the installed playwright-core package, whose types are imported here.
   requirePlaywright("playwright-core") as typeof import("playwright-core");
 
 const BADGE_STUB = `if (typeof WorkerNavigator === "function") for (const name of ["setAppBadge", "clearAppBadge"]) WorkerNavigator.prototype[name] = () => Promise.resolve();`;
 
 interface CdpSession {
-  send(method: string, params?: object): Promise<unknown>;
+  send(method: string, params?: Schema.JsonObject): Promise<Schema.JsonObject>;
   createChildSession(...args: ReadonlyArray<unknown>): CdpSession;
 }
 
@@ -25,17 +28,21 @@ interface CdpSession {
 // worker that calls navigator.setAppBadge. Playwright resumes each worker itself, so the stub
 // can only go in ahead of that resume through its in-process session; without it nothing is stubbed.
 const stubWorkerBadges = (client: Browser | BrowserContext) => {
-  const { _connection: connection } = client as unknown as {
+  // SAFETY: Playwright's client objects carry a private `_connection`; every member is optional
+  // because it is not public API, and a missing one leaves workers unstubbed.
+  const { _connection: connection } = client as typeof client & {
     readonly _connection?: {
       readonly toImpl?: (
-        client: unknown,
+        client: Browser | BrowserContext,
       ) =>
         | { readonly _session?: CdpSession; readonly _browser?: { readonly _session?: CdpSession } }
         | undefined;
     };
   };
+
   const impl = connection?.toImpl?.(client);
   const root = impl?._browser?._session ?? impl?._session;
+
   if (!root) return;
   const createChildSession = root.createChildSession.bind(root);
   root.createChildSession = (...args) => {
@@ -45,8 +52,10 @@ const stubWorkerBadges = (client: Browser | BrowserContext) => {
       if (method === "Runtime.runIfWaitingForDebugger") {
         void send("Runtime.evaluate", { expression: BADGE_STUB }).catch(constVoid);
       }
+
       return send(method, params);
     };
+
     return session;
   };
 };
@@ -61,7 +70,7 @@ interface Options {
   readonly launcher?: (
     executable: string,
   ) => Promise<{ readonly path: string; readonly release: () => Promise<void> } | undefined>;
-  readonly diagnose?: (executable: string, cause: unknown) => Promise<unknown>;
+  readonly diagnose?: (executable: string, cause: unknown) => Promise<Error | undefined>;
   readonly env?: NodeJS.ProcessEnv;
   /** Names Chrome in the browser's own user agent, which is all a service worker ever sends. */
   readonly chrome: { readonly version: string; readonly platform: NodeJS.Platform };
@@ -88,6 +97,7 @@ const chromeToken = (major: string) => `Chrome/${major}.0.0.0`;
 const chromeUserAgent = (chrome: Options["chrome"]) => {
   const major = /^\d+/.exec(chrome.version)?.[0];
   const system = UA_SYSTEMS[chrome.platform];
+
   return major && system
     ? `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) ${chromeToken(major)} Safari/537.36`
     : null;
@@ -102,12 +112,15 @@ const chromeIdentity = (
   const version = /^(?:Headless)?Chrome\/((\d+)[\d.]*)/.exec(browser.product);
   const fullVersion = version?.[1];
   const major = version?.[2];
+
   if (!version || !fullVersion || !major) return null;
+
   const brands = (names: (version: string) => string) => [
     { brand: "Chromium", version: names(major) },
     { brand: "Google Chrome", version: names(major) },
     { brand: "Not A(Brand", version: names("99") },
   ];
+
   return {
     userAgent: browser.userAgent.replace(/HeadlessChrome\/[\d.]+/, chromeToken(major)),
     userAgentMetadata: {
@@ -130,6 +143,7 @@ export const presentAsChrome = async (
 ) => {
   const browser = await cdp.send("Browser.getVersion");
   const identity = chromeIdentity(browser, { ...host, release: NodeOS.release() });
+
   if (identity) await cdp.send("Emulation.setUserAgentOverride", identity);
 };
 
@@ -151,6 +165,7 @@ export class ServerBrowserContexts {
     const env = this.options.env ?? process.env;
     // A page's override never reaches its workers, so the browser itself must name Chrome.
     const userAgent = chromeUserAgent(this.options.chrome);
+
     return {
       executable,
       env,
@@ -169,9 +184,11 @@ export class ServerBrowserContexts {
 
   private async launch<A>(executable: string, start: (executablePath: string) => Promise<A>) {
     let release: (() => Promise<void>) | undefined;
+
     try {
       const launcher = await this.options.launcher?.(executable);
       release = launcher?.release;
+
       return await start(launcher?.path ?? executable);
     } catch (cause) {
       throw (await this.options.diagnose?.(executable, cause)) ?? cause;
@@ -184,20 +201,25 @@ export class ServerBrowserContexts {
     if (!this.browser) {
       const launched = this.launchOptions().then(async ({ executable, ...options }) => {
         const { chromium } = loadPlaywright();
+
         const browser = await this.launch(executable, (executablePath) =>
           chromium.launch({ ...options, executablePath }),
         );
+
         stubWorkerBadges(browser);
         browser.on("disconnected", () => {
           if (this.browser === launched) this.browser = undefined;
         });
+
         return browser;
       });
+
       this.browser = launched;
       void launched.catch(() => {
         if (this.browser === launched) this.browser = undefined;
       });
     }
+
     return this.browser;
   }
 
@@ -205,9 +227,11 @@ export class ServerBrowserContexts {
     clearTimeout(this.idleTimer);
     this.pendingSharedContexts++;
     const launched = this.sharedBrowser();
+
     try {
       const context = await (await launched).newContext(options);
       context.on("close", () => this.retireWhenIdle(launched));
+
       return context;
     } finally {
       this.pendingSharedContexts--;
@@ -217,6 +241,7 @@ export class ServerBrowserContexts {
 
   private retireWhenIdle(launched: Promise<Browser>) {
     const delay = this.options.idleBrowserMs;
+
     if (delay === undefined || this.closing || this.pendingSharedContexts > 0) return;
     clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => void this.retire(launched), delay);
@@ -225,7 +250,9 @@ export class ServerBrowserContexts {
 
   private async retire(launched: Promise<Browser>) {
     const browser = await launched.catch(() => undefined);
+
     if (!browser || this.browser !== launched || this.pendingSharedContexts > 0) return;
+
     if (browser.contexts().length > 0) return;
     // Cleared first, so a request during the close launches a fresh browser.
     this.browser = undefined;
@@ -236,8 +263,10 @@ export class ServerBrowserContexts {
     if (this.closing) return Promise.reject(new Error("The preview browser is closed."));
     const key = JSON.stringify([profileId, isolationKey ?? null]);
     const cached = this.contexts.get(key);
+
     if (cached) return cached;
     const cleared = this.clearing.get(key)?.catch(constVoid) ?? Promise.resolve();
+
     const pending = cleared
       .then(() => this.createContext(profileId, isolationKey))
       .then(async (context) => {
@@ -245,29 +274,37 @@ export class ServerBrowserContexts {
           if (this.contexts.get(key) === pending) this.contexts.delete(key);
           this.options.onContextClose?.(context);
         });
+
         for (const page of context.pages()) await page.close().catch(constVoid);
+
         if (this.closing) {
           await context.close().catch(constVoid);
           throw new Error("The preview browser is closed.");
         }
+
         return context;
       });
+
     this.contexts.set(key, pending);
     void pending.catch(() => {
       if (this.contexts.get(key) === pending) this.contexts.delete(key);
     });
+
     return pending;
   }
 
   private async createContext(profileId: string, isolationKey?: string) {
     const contextOptions = { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 };
+
     if (isolationKey !== undefined || profileId === INCOGNITO_BROWSER_PROFILE_ID) {
       return this.sharedContext(contextOptions);
     }
+
     const directory = this.profileDirectory(profileId);
     await NodeFSP.mkdir(directory, { recursive: true });
     const { executable, ...options } = await this.launchOptions();
     const { chromium } = loadPlaywright();
+
     const context = await this.launch(executable, (executablePath) =>
       chromium.launchPersistentContext(directory, {
         ...options,
@@ -275,12 +312,15 @@ export class ServerBrowserContexts {
         executablePath,
       }),
     );
+
     stubWorkerBadges(context);
+
     return context;
   }
 
   private profileDirectory(profileId: string) {
     const encoded = encodeURIComponent(profileId);
+
     return NodePath.join(
       this.options.profilesDir,
       profileId === "." || profileId === ".." ? encoded.replaceAll(".", "%2E") : encoded,
@@ -290,9 +330,11 @@ export class ServerBrowserContexts {
   async scratchPage() {
     if (this.closing) throw new Error("The preview browser is closed.");
     const context = await this.sharedContext();
+
     try {
       const page = await context.newPage();
       page.once("close", () => void context.close().catch(constVoid));
+
       return page;
     } catch (cause) {
       await context.close().catch(constVoid);
@@ -305,10 +347,12 @@ export class ServerBrowserContexts {
     // Only a same-machine desktop backend gets the browser channel, so uploads can pass file paths.
     const browser = await chromium.connectOverCDP(endpoint, { isLocal: true, timeout: 15_000 });
     const page = browser.contexts().flatMap((context) => context.pages())[0];
+
     if (!page) {
       await browser.close().catch(constVoid);
       throw new Error("The desktop tab has no page.");
     }
+
     return { browser, page };
   }
 
@@ -316,17 +360,23 @@ export class ServerBrowserContexts {
     if (profileId === INCOGNITO_BROWSER_PROFILE_ID) return;
     const key = JSON.stringify([profileId, null]);
     const existing = this.clearing.get(key);
+
     if (existing) return existing;
+
     const clearing = (async () => {
       const pending = this.contexts.get(key);
+
       if (pending) {
         this.contexts.delete(key);
         const context = await pending.catch(() => undefined);
         await context?.close();
       }
+
       await NodeFSP.rm(this.profileDirectory(profileId), { recursive: true, force: true });
     })();
+
     this.clearing.set(key, clearing);
+
     try {
       await clearing;
     } finally {
@@ -336,6 +386,7 @@ export class ServerBrowserContexts {
 
   close() {
     this.closing ??= this.dispose();
+
     return this.closing;
   }
 

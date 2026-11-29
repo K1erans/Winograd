@@ -43,6 +43,7 @@ const CHAT_ROUTE_ID = "/_chat";
  */
 export function installChatRouteCommands(router: AnyRouter): () => void {
   const handleNewThread = createNewThreadHandler(router);
+
   const scratch = createScratchProjectActions({
     environments: () =>
       [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(
@@ -54,35 +55,45 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
   });
 
   const readRouteTarget = () => resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+
   const readRouteThreadRef = () => {
     const target = readRouteTarget();
+
     return target?.kind === "server" ? target.threadRef : null;
   };
+
   const readRouteEnvironmentId = () => {
     const target = readRouteTarget();
+
     if (!target) return null;
+
     return target.kind === "server"
       ? target.threadRef.environmentId
       : (useComposerDraftStore.getState().getDraftSession(target.draftId)?.environmentId ?? null);
   };
+
   const readPreviewOpen = () => {
     const threadRef = readRouteThreadRef();
+
     // Store-only on purpose: the URL-aware arbitration lives in ChatView's
     // preview toggle, which the action bus reaches.
     return threadRef
       ? selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, threadRef) === "preview"
       : false;
   };
+
   const readThreadContext = () => {
     const lastUsedProjectKey = readLastUsedProjectKey();
     const target = readRouteTarget();
     const drafts = useComposerDraftStore.getState();
     const activeThread = target?.kind === "server" ? readThreadShell(target.threadRef) : null;
+
     const activeDraftThread = target
       ? target.kind === "server"
         ? drafts.getDraftThread(target.threadRef)
         : drafts.getDraftSession(target.draftId)
       : null;
+
     return {
       activeDraftThread,
       activeThread: activeThread ?? undefined,
@@ -96,6 +107,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       handleNewThread,
     };
   };
+
   // Grouped like the sidebar, so the shortcut and the New thread button agree.
   const readProjectGroups = () =>
     buildSidebarProjectSnapshots({
@@ -105,6 +117,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       primaryEnvironmentId: appAtomRegistry.get(primaryEnvironmentIdAtom),
       resolveEnvironmentLabel: () => null,
     });
+
   const canOperatePreview = (environmentId: EnvironmentId) =>
     readEnvironmentScope(environmentId, AuthPreviewOperateScope);
 
@@ -126,8 +139,10 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     (event) => {
       claim(event);
       const environmentId = readRouteEnvironmentId();
+
       if (environmentId && canOperatePreview(environmentId)) dispatchPreviewAction(action);
     };
+
   // Unclaimed, zoom keys reach the desktop menu accelerators or the browser's own zoom.
   const zoomCommand =
     (action: PreviewAction): CommandHandler =>
@@ -141,15 +156,18 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       "chat.newLocal": startNewLocal,
       "chat.newWithoutProject": (event) => {
         const { activeThread, activeDraftThread } = readThreadContext();
+
         const environmentId = scratch.scratchEnvironmentId(
           activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null,
         );
+
         if (environmentId === null) return;
         claim(event);
         void scratch.startScratchThread(environmentId);
       },
       "chat.new": (event) => {
         const groups = readProjectGroups();
+
         if (
           !shouldCreateNewThreadInCurrentProject(
             false,
@@ -159,16 +177,20 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         ) {
           claim(event);
           openCommandPalette({ open: "new-thread-in" });
+
           return;
         }
+
         startNewLocal(event);
       },
       "preview.toggle": (event) => {
         claim(event);
         const threadRef = readRouteThreadRef();
+
         if (!threadRef || (!canOperatePreview(threadRef.environmentId) && !readPreviewOpen())) {
           return;
         }
+
         if (!isPreviewAvailableFor(threadRef.environmentId)) {
           toastManager.add(
             stackedThreadToast({
@@ -177,8 +199,10 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
               description: m(msg("Open Winograd in the desktop app to use the in-app preview.")),
             }),
           );
+
           return;
         }
+
         dispatchPreviewAction("toggle-panel");
       },
       "preview.refresh": previewCommand("refresh"),
@@ -189,6 +213,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       // Unclaimed, the browser's own find runs when no thread handles panel find.
       "preview.find": (event) => {
         const environmentId = readRouteEnvironmentId();
+
         if (!environmentId || !canOperatePreview(environmentId)) return false;
         claim(event);
         dispatchPreviewAction("find");
@@ -201,6 +226,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         !isCommandPaletteOpen(),
       context: () => {
         const threadRef = readRouteThreadRef();
+
         return {
           terminalOpen: threadRef
             ? selectThreadTerminalUiState(
@@ -214,6 +240,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       onKeyDown: (event) => {
         if (event.key !== "Escape") return false;
         const selection = useThreadSelectionStore.getState();
+
         if (selection.selectedThreadKeys.size === 0) return false;
         event.preventDefault();
         selection.clearSelection();

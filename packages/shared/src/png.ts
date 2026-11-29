@@ -10,15 +10,21 @@ export const extractPng = <Buffer extends ArrayBufferLike>(
   const start = bytes.findIndex((_, index) =>
     PNG_SIGNATURE.every((value, offset) => bytes[index + offset] === value),
   );
+
   if (start < 0) return undefined;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
   for (let chunk = start + PNG_SIGNATURE.length; chunk + 12 <= bytes.length;) {
     const end = chunk + 12 + view.getUint32(chunk);
+
     if (end > bytes.length) return undefined;
+
     if (String.fromCharCode(...bytes.subarray(chunk + 4, chunk + 8)) === "IEND") {
       return bytes.subarray(start, end);
     }
+
     chunk = end;
   }
+
   return undefined;
 };

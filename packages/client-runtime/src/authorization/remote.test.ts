@@ -14,20 +14,25 @@ import {
 } from "./remote.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as RpcHttp from "../rpc/http.ts";
+import { Predicate } from "effect";
 
 const isEnvironmentAuthInvalidError = Schema.is(EnvironmentAuthInvalidError);
+const encodeAuthInvalid = Schema.encodeSync(EnvironmentAuthInvalidError);
 
 type FetchCall = readonly [input: RequestInfo | URL, init: RequestInit];
 
 const recordedFetch = (...responses: ReadonlyArray<Response>) => {
   const calls: Array<FetchCall> = [];
   let responseIndex = 0;
+
   const fetchFn = ((input, init) => {
     calls.push([input, init ?? {}]);
     const response = responses[responseIndex++];
+
     if (!response) {
       return Promise.reject(new Error("Unexpected fetch call"));
     }
+
     return Promise.resolve(response);
   }) satisfies typeof fetch;
 
@@ -49,6 +54,7 @@ const expectFetchCall = (
 ): void => {
   const call = calls[index - 1];
   expect(call).toBeDefined();
+
   if (!call) {
     return;
   }
@@ -64,7 +70,8 @@ const expectFetchCall = (
 
   if ("body" in expected) {
     const body = init.body;
-    if (typeof body === "string") {
+
+    if (Predicate.isString(body)) {
       expect(body).toBe(expected.body);
     } else if (body instanceof Uint8Array) {
       expect(new TextDecoder().decode(body)).toBe(expected.body);
@@ -101,6 +108,7 @@ describe("remote environment authorization", () => {
           os: "iOS",
         },
       }).pipe(provideRemoteHttp(fetch.fetchFn));
+
       yield* issueRemoteDpopWebSocketTicket({
         httpBaseUrl: "https://remote.example.com/",
         accessToken: token.access_token,
@@ -111,7 +119,7 @@ describe("remote environment authorization", () => {
         url: "https://remote.example.com/oauth/token",
         method: "POST",
         headers: { dpop: "token-proof", "content-type": "application/x-www-form-urlencoded" },
-        body: "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=one-time-credential&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&client_label=T3+Code+Mobile&client_device_type=mobile&client_os=iOS",
+        body: "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=one-time-credential&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&client_label=Winograd+Mobile&client_device_type=mobile&client_os=iOS",
       });
       expectFetchCall(fetch.calls, 2, {
         url: "https://remote.example.com/api/auth/websocket-ticket",
@@ -157,12 +165,13 @@ describe("remote environment authorization", () => {
     Effect.gen(function* () {
       const fetch = recordedFetch(
         Response.json(
-          {
-            _tag: "EnvironmentAuthInvalidError",
-            code: "auth_invalid",
-            reason: "missing_credential",
-            traceId: "trace-auth-test",
-          },
+          encodeAuthInvalid(
+            new EnvironmentAuthInvalidError({
+              code: "auth_invalid",
+              reason: "missing_credential",
+              traceId: "trace-auth-test",
+            }),
+          ),
           { status: 401 },
         ),
       );
@@ -173,6 +182,7 @@ describe("remote environment authorization", () => {
       }).pipe(provideRemoteHttp(fetch.fetchFn), Effect.flip);
 
       expect(isEnvironmentAuthInvalidError(error)).toBe(true);
+
       if (isEnvironmentAuthInvalidError(error)) {
         expect(error.reason).toBe("missing_credential");
         expect(error.traceId).toBe("trace-auth-test");
@@ -218,6 +228,7 @@ describe("remote environment authorization", () => {
       const fetch = recordedFetch(
         Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
       );
+
       const proofs: Array<{ method: string; url: string; accessToken: string }> = [];
 
       const url = yield* resolveRemoteDpopWebSocketConnectionUrl({
@@ -226,6 +237,7 @@ describe("remote environment authorization", () => {
         accessToken: "dpop-access-token",
         createProof: (input) => {
           proofs.push(input);
+
           return Effect.succeed(`proof-${proofs.length}`);
         },
         connectionMethod: "relay",
@@ -255,6 +267,7 @@ describe("remote environment authorization", () => {
       const fetch = recordedFetch(
         Response.json({ ticket: "media-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
       );
+
       yield* issueRemoteDpopWebSocketTicket({
         httpBaseUrl: "https://remote.example.com/",
         accessToken: "dpop-access-token",
@@ -275,6 +288,7 @@ describe("remote environment authorization", () => {
         Response.json({ message: "Not Found" }, { status: 404 }),
         Response.json({ ticket: "old-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
       );
+
       const proofs: Array<{ method: string; url: string; accessToken: string }> = [];
 
       const url = yield* resolveRemoteDpopWebSocketConnectionUrl({
@@ -283,6 +297,7 @@ describe("remote environment authorization", () => {
         accessToken: "dpop-access-token",
         createProof: (input) => {
           proofs.push(input);
+
           return Effect.succeed(`proof-${proofs.length}`);
         },
       }).pipe(provideRemoteHttp(fetch.fetchFn));

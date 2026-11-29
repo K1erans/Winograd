@@ -28,6 +28,7 @@ function ChatIndexRouteView() {
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
+
     if (environments.length === 0) return <HostedEmptyState />;
   }
 
@@ -51,6 +52,7 @@ function IndexDraftLanding() {
       threads,
       "updated_at",
     )[0] ?? null;
+
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
@@ -59,10 +61,13 @@ function IndexDraftLanding() {
     if (mostRecentProject === null || startedAttemptRef.current === attempt || !isStillOnIndex()) {
       return;
     }
+
     const projectRef = scopeProjectRef(mostRecentProject.environmentId, mostRecentProject.id);
+
     if (readProject(projectRef) === null) {
       return;
     }
+
     startedAttemptRef.current = attempt;
     void handleNewThread(projectRef, { replace: true })
       .then((opened) => {
@@ -87,6 +92,7 @@ function IndexDraftLanding() {
       />
     ) : null;
   }
+
   // A pending environment cannot prove the workspace is empty.
   return bootstrapped ? <NoProjectsHero /> : null;
 }
@@ -94,6 +100,7 @@ function IndexDraftLanding() {
 function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
   const gt = useGT();
   const contentArea = workspaceAreaProps("home", 1, gt("Home", { $context: "the home screen" }));
+
   return (
     <SidebarInset
       {...contentArea}

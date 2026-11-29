@@ -43,9 +43,11 @@ describe("VcsDriverRegistry", () => {
               const command = normalizeGitArgs(input.args).join(" ");
               calls.push(command);
               let repoDir: string | null = input.cwd;
+
               while (repoDir !== null && !(yield* fs.exists(path.join(repoDir, ".git")))) {
                 repoDir = repoDir === rootDir ? null : path.dirname(repoDir);
               }
+
               if (repoDir === null) {
                 return {
                   ...processOutput(""),
@@ -53,11 +55,13 @@ describe("VcsDriverRegistry", () => {
                   stderr: "fatal: not a git repository",
                 };
               }
+
               if (command === DETECT_COMMAND) {
                 return processOutput(
                   `true\n${repoDir}\n${path.relative(input.cwd, path.join(repoDir, ".git"))}\n`,
                 );
               }
+
               return processOutput("");
             }).pipe(
               Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -97,6 +101,7 @@ describe("VcsDriverRegistry", () => {
 
       yield* Effect.gen(function* () {
         const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
+
         for (const [repoRel, cwdRel] of [
           ["project", "project"],
           ["..cache", path.join("..cache", "sub")],
@@ -133,6 +138,7 @@ describe("VcsDriverRegistry", () => {
       }).pipe(Effect.provide(makeDiskBackedLayer(repoDir, calls)));
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+
   const makeFailingLayer = (detectOutput: VcsProcess.VcsProcessOutput) =>
     Layer.effect(VcsDriverRegistry.VcsDriverRegistry, VcsDriverRegistry.make).pipe(
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -171,6 +177,7 @@ describe("VcsDriverRegistry", () => {
           }),
         ),
       );
+
       assert.equal(probeFailure, null);
 
       // A newline in the root path makes detection ask for it again, and main surfaced that failure.
@@ -179,6 +186,7 @@ describe("VcsDriverRegistry", () => {
         Effect.provide(makeFailingLayer(processOutput("true\n/re\npo\n.git\n"))),
         Effect.flip,
       );
+
       assert.equal(fallbackFailure._tag, "VcsProcessExitError");
     }),
   );

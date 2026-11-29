@@ -36,25 +36,31 @@ export function ComposerContextPermissions(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+
   const shortcutLabel = shortcutLabelForCommand(
     useAtomValue(primaryServerKeybindingsAtom),
     "composer.mode",
   );
+
   const { mode, modes } = resolveCompatibleRuntimeMode(
     props.runtimeMode,
     props.supportedRuntimeModes,
   );
+
   const limitsFor = runtimeModeLimitsTarget(props.environmentId, props.instanceId, props.cwd);
+
   const options = resolveRuntimeModeOptions(
     modes,
     useManagedPolicy(props.environmentId),
     messages,
     useProviderRuntimeModeLimits(limitsFor),
   );
+
   const composerMenuProps = useComposerMenuProps();
   const [open, setOpen] = useComposerMenuState(use(HiddenThreadContext));
   const { icon: Icon } = runtimeModeConfig[mode];
   const label = messages(runtimeModeConfig[mode].label);
+
   return (
     <Menu open={open} onOpenChange={setOpen}>
       <SharedTooltipTrigger

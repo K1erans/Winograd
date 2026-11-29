@@ -13,23 +13,29 @@ const RELATIONSHIPS = "http://schemas.openxmlformats.org/officeDocument/2006/rel
 
 async function workbook() {
   const archive = new JSZip();
+
   const sheets = SHEETS.map(
     (name, index) => `<sheet name="${name}" sheetId="${index + 1}" r:id="sheet${index + 1}"/>`,
   ).join("");
+
   archive.file(
     "xl/workbook.xml",
     `<workbook xmlns:r="${RELATIONSHIPS}"><sheets>${sheets}</sheets></workbook>`,
   );
+
   const relationships = SHEETS.map(
     (_, index) =>
       `<Relationship Id="sheet${index + 1}" Type="${RELATIONSHIPS}/worksheet" Target="worksheets/sheet${index + 1}.xml"/>`,
   ).join("");
+
   archive.file("xl/_rels/workbook.xml.rels", `<Relationships>${relationships}</Relationships>`);
+
   for (const [index] of SHEETS.entries())
     archive.file(
       `xl/worksheets/sheet${index + 1}.xml`,
       `<worksheet><sheetData><row r="1"><c r="A1"><v>${index + 1}</v></c></row></sheetData></worksheet>`,
     );
+
   return archive.generateAsync({ type: "uint8array" });
 }
 
@@ -39,10 +45,12 @@ test(
   async ({ t3, app, screen, browser }) => {
     const project = await t3.project("demo", { "budget.xlsx": await workbook() });
     const archive = await JSZip.loadAsync(await workbook());
+
     const manifest = (await archive.file("xl/workbook.xml")!.async("string")).replace(
       '<sheet name="Forecast"',
       '<sheet state="hidden" name="Forecast"',
     );
+
     archive.file("xl/workbook.xml", manifest);
     const wraparound = await archive.generateAsync({ type: "uint8array" });
     await Effect.gen(function* () {
@@ -70,11 +78,14 @@ test(
       const first = document.querySelector<HTMLButtonElement>(
         '[role="tablist"] [role="tab"][aria-selected="true"]',
       )!;
+
       first.focus();
+
       for (let press = 0; press < 2; press++)
         document.activeElement?.dispatchEvent(
           new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
         );
+
       return null;
     });
     await screen.getByRole("grid", /Actuals|Forecast/).waitFor();
@@ -105,11 +116,14 @@ test(
       const first = document.querySelector<HTMLButtonElement>(
         '[role="tablist"] [role="tab"][aria-selected="true"]',
       )!;
+
       const pressRight = () =>
         document.activeElement?.dispatchEvent(
           new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
         );
+
       const postMessage = Worker.prototype.postMessage;
+
       return await new Promise<{ ok: boolean; selectedAtSecondPress: string | null }>((resolve) => {
         Worker.prototype.postMessage = function (
           this: Worker,
@@ -118,13 +132,17 @@ test(
         ) {
           if (message.method === "show") {
             Worker.prototype.postMessage = postMessage;
+
             const onReply = (event: MessageEvent<{ id: number; ok: boolean }>) => {
               if (event.data.id !== message.id) return;
               this.removeEventListener("message", onReply);
+
               if (event.data.ok !== true) {
                 resolve({ ok: false, selectedAtSecondPress: null });
+
                 return;
               }
+
               // The worker client has queued the first layout, and React has yet to commit it.
               queueMicrotask(() => {
                 const selected = first.getAttribute("aria-selected");
@@ -132,14 +150,19 @@ test(
                 resolve({ ok: true, selectedAtSecondPress: selected });
               });
             };
+
             this.addEventListener("message", onReply);
           }
-          Reflect.apply(postMessage, this, [message, options]);
+
+          // A transfer list is the same as `{ transfer }` to postMessage.
+          postMessage.call(this, message, Array.isArray(options) ? { transfer: options } : options);
         };
+
         first.focus();
         pressRight();
       });
     });
+
     expect(showSucceeded).toBe(true);
     expect(selectedAtSecondPress).toBe("true");
     await expect(overview).toBeFocused();

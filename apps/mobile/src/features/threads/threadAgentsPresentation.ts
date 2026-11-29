@@ -59,15 +59,19 @@ export function subagentThreadTarget(
   if (subagent.childThreadId !== null) {
     return { environmentId, threadId: subagent.childThreadId };
   }
+
   const remote = subagent.remoteChild;
+
   if (remote === undefined) return null;
   const target = { environmentId: remote.environmentId, threadId: remote.threadId };
+
   const open = resolveLinkedThreadOpen({
     environmentId: remote.environmentId,
     viaEnvironmentId: environmentId,
     own: ownConnection(remote.environmentId),
     linked: isLinked(remote.environmentId),
   });
+
   return open === "direct"
     ? target
     : { ...target, linked: { viaEnvironmentId: environmentId, label: remote.label } };
@@ -78,16 +82,22 @@ function rowTitle(
   resolve: MessageResolver,
 ): string {
   const title = subagent.title?.trim();
+
   if (title) return formatSubagentDisplayTitle(title);
   const prompt = subagent.prompt.trim();
+
   if (prompt.length === 0) return resolve(msg("Subagent"));
+
   return promptTitle(prompt);
 }
 
 function rowTone(status: OrchestrationV2Subagent["status"]): SubagentRowTone {
   if (isActiveSubagentStatus(status)) return "working";
+
   if (status === "completed") return "completed";
+
   if (status === "failed") return "failed";
+
   return "stopped";
 }
 
@@ -123,6 +133,7 @@ export function resolveSubagentRowPresentation(
   resolve: MessageResolver = m,
 ): SubagentRowPresentation {
   const live = isActiveSubagentStatus(subagent.status);
+
   return {
     title: rowTitle(subagent, resolve),
     detail: subagentDetailPreview(subagent),
@@ -147,10 +158,13 @@ export interface WorkflowRailItem {
 
 function railTone(members: ReadonlyArray<RuntimeSubagent>): WorkflowRailTone {
   if (members.every((member) => member.status === "pending")) return "queued";
+
   if (members.some((member) => isActiveSubagentStatus(member.status) || member.status === "idle")) {
     return "working";
   }
+
   if (members.some((member) => member.status === "failed")) return "failed";
+
   return members.every((member) => member.status === "completed") ? "completed" : "stopped";
 }
 
@@ -163,6 +177,7 @@ export function workflowRail(
     title: phase.title,
     members: phase.members,
   }));
+
   if (group.unphasedMembers.length > 0) {
     items.push({
       key: "unphased",
@@ -173,6 +188,7 @@ export function workflowRail(
       members: group.unphasedMembers,
     });
   }
+
   return items.map((item) => ({
     ...item,
     completedCount: item.members.filter((member) => member.status === "completed").length,
@@ -186,9 +202,12 @@ export function nextWorkflowSelection(
   tapped?: string,
 ): string | null {
   const open = rail.some((item) => item.key === selected) ? selected : null;
+
   if (tapped !== undefined) return tapped === open ? null : tapped;
+
   if (open !== null) return null;
   const filled = rail.filter((item) => item.members.length > 0);
+
   return (
     (
       filled.find((item) => item.tone === "working") ??
@@ -210,9 +229,11 @@ export function workflowMemberMetadata(
   const model = member.model?.trim()
     ? resolveSubagentMetadata({ model: member.model, provider }, resolve).modelLabel
     : null;
+
   const slug = provider
     ? resolveSelectableModel(provider.driver, member.model, provider.models)
     : null;
+
   const effortChoice = provider?.models
     .find((candidate) => candidate.slug === slug)
     ?.capabilities?.optionDescriptors?.flatMap((descriptor) =>
@@ -222,6 +243,7 @@ export function workflowMemberMetadata(
         : [],
     )
     .find((option) => option.id === member.effort);
+
   return {
     model,
     effort: member.effort ? (effortChoice?.label ?? capitalize(member.effort)) : null,
@@ -254,6 +276,7 @@ export function resolveSubagentStopTarget(
   >,
 ) {
   if (!isActiveSubagentStatus(subagent.status)) return null;
+
   if (subagent.workflow !== undefined) {
     return subagent.status === "running" &&
       subagent.origin === "provider_native" &&
@@ -265,12 +288,14 @@ export function resolveSubagentStopTarget(
         }
       : null;
   }
+
   if (subagent.origin === "app_owned" && subagent.childThreadId !== null) {
     return {
       kind: "subagent" as const,
       input: { threadId: subagent.threadId, subagentId: subagent.id },
     };
   }
+
   if (
     subagent.origin === "provider_native" &&
     subagent.driver === "claudeAgent" &&
@@ -283,5 +308,6 @@ export function resolveSubagentStopTarget(
       input: { threadId: subagent.threadId, subagentId: subagent.id },
     };
   }
+
   return null;
 }

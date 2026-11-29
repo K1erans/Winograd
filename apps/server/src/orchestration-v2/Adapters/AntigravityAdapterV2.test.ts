@@ -36,6 +36,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Predicate from "effect/Predicate";
+import type * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
@@ -61,6 +64,7 @@ import {
   makeAntigravityAdapterV2,
 } from "./AntigravityAdapterV2.ts";
 
+// SAFETY: these tests call only pure flavor hooks, which never read the stubbed services.
 const flavor = makeAntigravityAcpAdapterFlavor({
   instanceId: ProviderInstanceId.make("antigravity-test"),
   random: undefined as never,
@@ -93,6 +97,7 @@ describe("AntigravityAdapterV2 flavor", () => {
       status: "completed",
       data: { rawOutput: "Started two agents." },
     });
+
     assert.equal(batch?.status, "running");
     assert.equal(batch?.prompt, "Started two agents.");
     assert.isNull(batch?.result);
@@ -110,6 +115,7 @@ describe("AntigravityAdapterV2 flavor", () => {
         },
       },
     });
+
     assert.equal(launch?.title, "Readme Reader");
     assert.equal(launch?.prompt, "Read README.md");
 
@@ -123,6 +129,7 @@ describe("AntigravityAdapterV2 flavor", () => {
         rawInput: { TypeName: "research", Role: "Codebase Researcher", Prompt: "Read README.md" },
       },
     });
+
     assert.equal(single?.status, "running");
     assert.equal(single?.title, "Codebase Researcher");
     assert.equal(single?.prompt, "Read README.md");
@@ -135,6 +142,7 @@ describe("AntigravityAdapterV2 flavor", () => {
         { optionId: "dev", name: "dev", kind: "allow_once" },
       ]),
     );
+
     assert.isDefined(question);
     assert.deepEqual(
       question?.question.options.map((option) => option.label),
@@ -158,6 +166,7 @@ describe("AntigravityAdapterV2 flavor", () => {
         { optionId: "opt-dev", name: "dev", kind: "allow_once" },
       ]),
     );
+
     assert.strictEqual(question?.question.allowCustomAnswer, false);
     assert.deepEqual(
       question?.question.options.map((option) => option.value),
@@ -179,6 +188,8 @@ describe("AntigravityAdapterV2 flavor", () => {
         { const: "pnpm", title: "pnpm" },
       ],
     });
+
+    // SAFETY: a form-mode elicitation shaped as agy sends it, with requestedSchema properties.
     const form = flavor.extractElicitationForm?.({
       sessionId: "session-1",
       mode: "form",
@@ -193,6 +204,7 @@ describe("AntigravityAdapterV2 flavor", () => {
         },
       },
     } as EffectAcpSchema.CreateElicitationRequest);
+
     assert.deepEqual(
       form?.questions.map((question) => question.question),
       [
@@ -200,6 +212,7 @@ describe("AntigravityAdapterV2 flavor", () => {
         "Which package manager should the docs site use?",
       ],
     );
+
     for (const question of form?.questions ?? []) {
       assert.notStrictEqual(question.header, question.question);
     }
@@ -229,19 +242,23 @@ describe("AntigravityAdapterV2 compaction", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const crypto = yield* SecureRandom.SecureRandom;
+
         const mockAgentPath = yield* path.fromFileUrl(
           new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
         );
+
         const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-compact-" });
         const requestLog = path.join(logs, "requests.ndjson");
         const instanceId = ProviderInstanceId.make("antigravity-compaction-test");
         const goalSupport = yield* Ref.make(false);
         const startupMilestone = yield* Deferred.make<void>();
         const consumeStartupCommands = yield* Deferred.make<void>();
+
         const workspaceCommands = yield* Ref.make<{
           readonly names: ReadonlyArray<string>;
           readonly cwd: string;
         } | null>(null);
+
         const adapter = yield* makeAntigravityAdapterV2({
           instanceId,
           selfInvocation: yield* resolveSelfInvocation(),
@@ -274,7 +291,7 @@ describe("AntigravityAdapterV2 compaction", () => {
             Effect.tap(() => Deferred.succeed(startupMilestone, undefined)),
           ),
           onSessionEvent: (event, cwd) =>
-            event._tag === "AvailableCommandsUpdated"
+            Predicate.isTagged(event, "AvailableCommandsUpdated")
               ? Deferred.await(consumeStartupCommands).pipe(
                   Effect.andThen(Ref.set(goalSupport, nativeGoals)),
                   Effect.andThen(
@@ -286,13 +303,16 @@ describe("AntigravityAdapterV2 compaction", () => {
                 )
               : Effect.void,
         });
+
         const threadId = ThreadId.make("thread-antigravity-compaction");
         const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: process.cwd(),
         });
+
         const opening = yield* adapter
           .openSession({
             threadId,
@@ -301,6 +321,7 @@ describe("AntigravityAdapterV2 compaction", () => {
             runtimePolicy,
           })
           .pipe(Effect.forkScoped);
+
         yield* Deferred.await(startupMilestone);
         yield* Deferred.succeed(consumeStartupCommands, undefined);
         const session = yield* Fiber.join(opening);
@@ -312,11 +333,13 @@ describe("AntigravityAdapterV2 compaction", () => {
         assert.isDefined(compactThread);
         assert.equal(session.providerSession.capabilities.turns.supportsNativeGoals, nativeGoals);
         assert.equal((yield* adapter.getCapabilities()).turns.supportsNativeGoals, nativeGoals);
+
         const providerThread = yield* session.ensureThread({
           threadId,
           modelSelection,
           runtimePolicy,
         });
+
         const turnInput = makeTurnInput({
           threadId,
           providerThread,
@@ -326,12 +349,15 @@ describe("AntigravityAdapterV2 compaction", () => {
           now: yield* DateTime.now,
           messageText: "Compact the conversation.",
         });
+
         if (compact) {
           yield* compactThread!(turnInput);
+
           const events = yield* session.events.pipe(
             Stream.takeUntil((event) => event.type === "turn.terminal"),
             Stream.runCollect,
           );
+
           assert.isTrue(
             events.some(
               (event) =>
@@ -345,12 +371,15 @@ describe("AntigravityAdapterV2 compaction", () => {
           assert.instanceOf(error, ProviderAdapter.ProviderAdapterTurnStartError);
           assert.instanceOf(error.cause, ProviderAdapter.ProviderCompactionUnsupportedError);
         }
+
+        // SAFETY: the mock agent logs one JSON-RPC request object per line.
         const prompts = (yield* fileSystem.readFileString(requestLog))
           .trim()
           .split("\n")
           .map((line) => JSON.parse(line) as { method?: string; params?: { prompt?: unknown } })
           .filter((request) => request.method === "session/prompt")
           .map((request) => request.params?.prompt);
+
         assert.deepEqual(prompts, compact ? [[{ type: "text", text: "/compact" }]] : []);
 
         const goalEvents = yield* session.events.pipe(
@@ -358,15 +387,18 @@ describe("AntigravityAdapterV2 compaction", () => {
           Stream.runCollect,
           Effect.forkScoped,
         );
+
         yield* session.startTurn({
           ...turnInput,
           message: { ...turnInput.message, text: "/goal Count to 3" },
         });
+
         const goals = Array.from(yield* Fiber.join(goalEvents)).flatMap((event) =>
           event.type === "provider_thread.updated" && event.providerThread.goal !== undefined
             ? [event.providerThread.goal]
             : [],
         );
+
         assert.deepEqual(
           goals,
           nativeGoals ? [{ objective: "Count to 3", status: "active" }, null] : [],
@@ -401,6 +433,7 @@ describe("AntigravityAdapterV2 session open", () => {
   ] as const)("classifies $name during session open", ({ cause, requiresSignIn }) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("antigravity-sign-in-test");
+
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
@@ -408,7 +441,9 @@ describe("AntigravityAdapterV2 session open", () => {
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
       });
+
       const threadId = ThreadId.make("thread-antigravity-sign-in");
+
       const error = yield* adapter
         .openSession({
           threadId,
@@ -423,8 +458,8 @@ describe("AntigravityAdapterV2 session open", () => {
         .pipe(Effect.flip);
 
       assert.equal(error._tag, "ProviderAdapterOpenSessionError");
-      assert.equal(
-        error._tag === "ProviderAdapterOpenSessionError" && error.requiresSignIn,
+      assert.equal<boolean | undefined>(
+        Predicate.isTagged(error, "ProviderAdapterOpenSessionError") && error.requiresSignIn,
         requiresSignIn,
       );
     }).pipe(Effect.provide(layerSession)),
@@ -438,10 +473,13 @@ describe("AntigravityAdapterV2 client file system", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const host = yield* ProviderHost.ProviderHost;
+
       const mockAgentPath = yield* path.fromFileUrl(
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
+
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+
       // effect-acp keeps the last handler registered per method; so does this.
       let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
       let writeTextFile: Parameters<RuntimeService["handleWriteTextFile"]>[0] | undefined;
@@ -449,6 +487,7 @@ describe("AntigravityAdapterV2 client file system", () => {
       const requestLog = path.join(logs, "requests.ndjson");
       const crypto = yield* SecureRandom.SecureRandom;
       const instanceId = ProviderInstanceId.make("antigravity-containment-test");
+
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
@@ -479,31 +518,40 @@ describe("AntigravityAdapterV2 client file system", () => {
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
       });
+
       const workspace = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-antigravity-workspace-",
       });
+
       const outside = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-antigravity-outside-",
       });
+
       const outsideFile = path.join(outside, "secret.txt");
       yield* fileSystem.writeFileString(outsideFile, "secret");
       const attachment = path.join(host.paths.attachmentsDir, "pasted.txt");
       yield* fileSystem.writeFileString(attachment, "pasted");
 
       const threadId = ThreadId.make("thread-antigravity-containment");
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,
       });
+
       const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+
       const session = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("provider-session-antigravity-containment"),
         modelSelection,
         runtimePolicy,
       });
+
       yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+
+      // SAFETY: the mock agent logs one JSON-RPC request object per line.
       const requests = (yield* fileSystem.readFileString(requestLog))
         .trim()
         .split("\n")
@@ -518,6 +566,7 @@ describe("AntigravityAdapterV2 client file system", () => {
               };
             },
         );
+
       const initialize = requests.find((request) => request.method === "initialize");
       // agy runs shell commands from its lexicographically first root, so attachments
       // must reach it through client reads, never as an extra workspace root.
@@ -530,36 +579,45 @@ describe("AntigravityAdapterV2 client file system", () => {
       });
       assert.equal(initialize?.params?.clientInfo?.name, "t3-code");
       assert.isUndefined(writeTextFile);
+
       if (readTextFile === undefined) {
         return yield* Effect.die("Antigravity sessions must serve client file reads");
       }
+
       const context = (method: string) => ({ requestId: `test-${method}`, method });
 
       const insidePath = path.join(workspace, "src", "inside.ts");
       yield* fileSystem.makeDirectory(path.dirname(insidePath), { recursive: true });
       yield* fileSystem.writeFileString(insidePath, "inside");
+
       const pasted = yield* readTextFile(
         { sessionId: "mock-session-1", path: attachment },
         context("fs/read_text_file"),
       );
+
       assert.equal(pasted.content, "pasted");
       yield* fileSystem.writeFileString(insidePath, "\uFEFFfirst\né中🙂\nlast");
+
       const sliced = yield* readTextFile(
         { sessionId: "mock-session-1", path: insidePath, line: 2, limit: 1 },
         context("fs/read_text_file"),
       );
+
       assert.equal(sliced.content, "é中🙂");
       yield* fileSystem.writeFileString(insidePath, "inside");
+
       for (const [name, bytes] of [
         ["image.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
         ["data.bin", new Uint8Array([0x61, 0, 0x62])],
       ] as const) {
         const binaryPath = path.join(workspace, name);
         yield* fileSystem.writeFile(binaryPath, bytes);
+
         const binaryRead = yield* readTextFile(
           { sessionId: "mock-session-1", path: binaryPath },
           context("fs/read_text_file"),
         ).pipe(Effect.flip);
+
         assert.propertyVal(binaryRead, "code", -32602, `${name} is refused as binary`);
       }
 
@@ -567,20 +625,25 @@ describe("AntigravityAdapterV2 client file system", () => {
         { sessionId: "mock-session-1", path: outsideFile },
         context("fs/read_text_file"),
       ).pipe(Effect.exit);
+
       assert.isTrue(Exit.isFailure(outsideRead));
       const linkPath = path.join(workspace, "linked-secret.txt");
       yield* fileSystem.symlink(outsideFile, linkPath);
+
       const linkedRead = yield* readTextFile(
         { sessionId: "mock-session-1", path: linkPath },
         context("fs/read_text_file"),
       ).pipe(Effect.exit);
+
       assert.isTrue(Exit.isFailure(linkedRead), "a read through an escaping symlink is denied");
       const insideLink = path.join(workspace, "inside-link.ts");
       yield* fileSystem.symlink(insidePath, insideLink);
+
       const viaInsideLink = yield* readTextFile(
         { sessionId: "mock-session-1", path: insideLink },
         context("fs/read_text_file"),
       );
+
       assert.equal(viaInsideLink.content, "inside");
     }).pipe(Effect.provide(layerSession)),
   );
@@ -593,12 +656,16 @@ describe("AntigravityAdapterV2 workspace changes", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const crypto = yield* SecureRandom.SecureRandom;
+
       const mockAgentPath = yield* path.fromFileUrl(
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
+
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+
       const promptReceived = yield* Deferred.make<Parameters<RuntimeService["prompt"]>[0]>();
       const host = yield* ProviderHost.ProviderHost;
+
       const document = ChatFileAttachment.make({
         type: "file",
         id: "native-pdf",
@@ -606,10 +673,12 @@ describe("AntigravityAdapterV2 workspace changes", () => {
         mimeType: "application/pdf",
         sizeBytes: 9,
       });
+
       const documentPath = host.resolveAttachmentPath(document)!;
       yield* fileSystem.writeFileString(documentPath, "%PDF-1.7");
       let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
       const instanceId = ProviderInstanceId.make("antigravity-workspace-change-test");
+
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
@@ -653,29 +722,35 @@ describe("AntigravityAdapterV2 workspace changes", () => {
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
       });
+
       const workspaceA = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-a-" });
       const workspaceB = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-b-" });
       yield* fileSystem.writeFileString(path.join(workspaceA, "a.txt"), "from a");
       yield* fileSystem.writeFileString(path.join(workspaceB, "b.txt"), "from b");
+
       const policyFor = (cwd: string) =>
         ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd,
         });
+
       const threadId = ThreadId.make("thread-antigravity-workspace-change");
       const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+
       const session = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("provider-session-antigravity-workspace-change"),
         modelSelection,
         runtimePolicy: policyFor(workspaceA),
       });
+
       const providerThread = yield* session.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy: policyFor(workspaceA),
       });
+
       const now = yield* DateTime.now;
       yield* session
         .startTurn({
@@ -738,19 +813,25 @@ describe("AntigravityAdapterV2 workspace changes", () => {
         ],
       );
       assert.include(JSON.stringify(sent.prompt), JSON.stringify(documentPath).slice(1, -1));
+
       if (readTextFile === undefined) {
         return yield* Effect.die("Antigravity sessions must serve client file requests");
       }
+
       const context = { requestId: "test-read", method: "fs/read_text_file" };
+
       const fromB = yield* readTextFile(
         { sessionId: "mock-session-1", path: path.join(workspaceB, "b.txt") },
         context,
       );
+
       assert.equal(fromB.content, "from b");
+
       const fromA = yield* readTextFile(
         { sessionId: "mock-session-1", path: path.join(workspaceA, "a.txt") },
         context,
       ).pipe(Effect.exit);
+
       assert.isTrue(Exit.isFailure(fromA), "the previous workspace is no longer readable");
     }).pipe(Effect.provide(layerSession)),
   );
@@ -764,16 +845,21 @@ describe("AntigravityAdapterV2 silent prompts", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const crypto = yield* SecureRandom.SecureRandom;
+
       const mockAgentPath = yield* path.fromFileUrl(
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
+
       const profileDirectory = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-antigravity-silent-",
       });
+
       const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
       yield* fileSystem.makeDirectory(conversations, { recursive: true });
+
       const appendStep = (type: number, status: number, payload: string) => {
         const database = new NodeSqlite.DatabaseSync(path.join(conversations, "mock-session-1.db"));
+
         try {
           database.exec(
             "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
@@ -785,12 +871,16 @@ describe("AntigravityAdapterV2 silent prompts", () => {
           database.close();
         }
       };
+
       // USER_INPUT before the prompt, so the outcome check reads only this turn's steps.
       appendStep(14, 3, "Summarize the README.");
+
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+
       let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
       const replied = yield* Deferred.make<void>();
       const instanceId = ProviderInstanceId.make("antigravity-silent-reply-test");
+
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
@@ -819,6 +909,7 @@ describe("AntigravityAdapterV2 silent prompts", () => {
                   const fiber = yield* runtime
                     .prompt(request, promptOptions)
                     .pipe(Effect.forkChild);
+
                   yield* Deferred.await(promptOptions!.dispatched!);
                   yield* sessionUpdate!(
                     normalizeAntigravitySessionUpdate({
@@ -831,6 +922,7 @@ describe("AntigravityAdapterV2 silent prompts", () => {
                   );
                   appendStep(15, 3, "The README describes Winograd.");
                   yield* Deferred.succeed(replied, undefined);
+
                   return yield* Fiber.join(fiber);
                 }),
             })),
@@ -838,29 +930,35 @@ describe("AntigravityAdapterV2 silent prompts", () => {
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
       });
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: process.cwd(),
       });
+
       const threadId = ThreadId.make("thread-antigravity-silent-reply");
       const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+
       const session = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("provider-session-antigravity-silent-reply"),
         modelSelection,
         runtimePolicy,
       });
+
       const providerThread = yield* session.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
       });
+
       const terminal = yield* session.events.pipe(
         Stream.filter((event) => event.type === "turn.terminal"),
         Stream.runHead,
         Effect.forkScoped,
       );
+
       const now = yield* DateTime.now;
       yield* session
         .startTurn(
@@ -894,10 +992,13 @@ describe("AntigravityAdapterV2 html_render pages", () => {
       const path = yield* Path.Path;
       const crypto = yield* SecureRandom.SecureRandom;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+
       const mockAgentPath = yield* path.fromFileUrl(
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
+
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+
       let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
       const instanceId = ProviderInstanceId.make("antigravity-html-render-test");
       const threadId = ThreadId.make("thread-antigravity-html-render");
@@ -910,32 +1011,38 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         authorizationHeader: "Bearer antigravity-html-render-token",
         browserToolsAvailable: true,
       });
+
       const page = (name: string) => ({
         attachmentId: `${threadId}-${name}-html`,
         title: "Revenue",
         height: 240,
       });
+
       // Long enough that Antigravity bounds the html the adapter sees.
       const rows = Array.from({ length: 500 }, (_, row) => `<tr><td>Row ${row}</td></tr>`);
       const report = { html: `<table>${rows.join("")}</table>`, title: "Revenue", height: 240 };
       const failed = { ...report, html: "<p>Revenue</p>" };
       const errored = { ...report, html: "<p>Revenue error</p>" };
+
       const telemetry = {
         html: `<ul>${rows.join("").replaceAll("tr", "li")}</ul>`,
         title: "Telemetry",
         height: 411,
       };
+
       const proxied = {
         html: "<p>Proxied chart</p>",
         title: "Proxied",
         height: 300,
       };
+
       let capturedMcpServers:
         | {
             readonly stdio: ReadonlyArray<EffectAcpSchema.McpServer>;
             readonly http: ReadonlyArray<EffectAcpSchema.McpServer>;
           }
         | undefined;
+
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
@@ -944,6 +1051,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
             stdio: input.mcpServers ?? [],
             http: input.httpMcpServers ?? [],
           };
+
           return makeAntigravityAcpRuntime({
             ...input,
             childProcessSpawner,
@@ -975,12 +1083,14 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                             update,
                           }),
                         );
+
                   const calls = [
                     ["published", report],
                     ["unpublished", { ...report, html: "<p>Costs</p>" }],
                     ["failed", failed],
                     ["error", errored],
                   ] as const;
+
                   for (const [toolCallId, rawInput] of calls) {
                     yield* send({
                       sessionUpdate: "tool_call",
@@ -991,9 +1101,11 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                       rawInput,
                     });
                   }
+
                   yield* mcpSessions.recordHtmlRender(threadId, report, page("report"));
                   yield* mcpSessions.recordHtmlRender(threadId, failed, page("failed"));
                   yield* mcpSessions.recordHtmlRender(threadId, errored, page("error"));
+
                   for (const [toolCallId, status] of [
                     ["unpublished", "completed"],
                     ["failed", "failed"],
@@ -1007,12 +1119,14 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                       rawOutput: `Summary of ${toolCallId}`,
                     });
                   }
+
                   yield* send({
                     sessionUpdate: "tool_call_update",
                     toolCallId: "error",
                     status: "completed",
                     rawOutput: { result: { isError: true, content: [] } },
                   });
+
                   for (const [name, rawInput] of [
                     ["failed", failed],
                     ["error", errored],
@@ -1043,6 +1157,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                       rawOutput: `Summary of ${toolCallId}`,
                     });
                   }
+
                   yield* mcpSessions.recordHtmlRender(threadId, report, page("replacement"));
                   yield* send({
                     sessionUpdate: "tool_call_update",
@@ -1090,6 +1205,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                     toolCallId: "tool-call-proxy",
                     status: "completed",
                   });
+
                   return { stopReason: "end_turn" as const };
                 }),
             })),
@@ -1098,23 +1214,28 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
       });
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: process.cwd(),
       });
+
       const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+
       const session = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("provider-session-antigravity-html-render"),
         modelSelection,
         runtimePolicy,
       });
+
       const providerThread = yield* session.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
       });
+
       const now = yield* DateTime.now;
       yield* session.startTurn({
         appThread: {
@@ -1157,22 +1278,27 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         modelSelection,
         runtimePolicy,
       });
+
       const events = Array.from(
         yield* session.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runCollect,
         ),
       );
+
       const tool = (nativeId: string) => {
         const event = events.findLast(
           (event) =>
             event.type === "turn_item.updated" &&
             event.turnItem.nativeItemRef?.nativeId === nativeId,
         );
+
         if (event?.type !== "turn_item.updated" || event.turnItem.type !== "dynamic_tool") {
           return undefined;
         }
+
         const item = event.turnItem;
+
         return {
           status: item.status,
           toolName: item.toolName,
@@ -1216,6 +1342,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         ),
         [page("report"), page("report"), page("replacement"), page("replacement")],
       );
+
       for (const name of ["failed-retry", "error-retry", "agy-1.5.8", "tool-call-proxy"]) {
         assert.deepEqual(tool(name), {
           status: "completed",
@@ -1224,6 +1351,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
           output: { htmlRender: page(name) },
         });
       }
+
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, report), undefined);
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, failed), undefined);
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, errored), undefined);
@@ -1232,8 +1360,10 @@ describe("AntigravityAdapterV2 html_render pages", () => {
       assert.isDefined(capturedMcpServers);
       const stdioServer = capturedMcpServers!.stdio[0];
       const httpServer = capturedMcpServers!.http[0];
+
       const stdioEnv =
         stdioServer !== undefined && !("type" in stdioServer) ? (stdioServer.env ?? []) : [];
+
       const httpHeaders =
         httpServer !== undefined &&
         "type" in httpServer &&
@@ -1241,6 +1371,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         Array.isArray(httpServer.headers)
           ? httpServer.headers
           : [];
+
       assert.isTrue(
         stdioEnv.some(
           (entry) => entry.name === "T3_ACP_MCP_TOOL_EXPOSURE" && entry.value === "deferred-proxy",
@@ -1249,11 +1380,9 @@ describe("AntigravityAdapterV2 html_render pages", () => {
       assert.isTrue(
         httpHeaders.some(
           (entry) =>
-            typeof entry === "object" &&
-            entry !== null &&
-            "name" in entry &&
+            Predicate.hasProperty(entry, "name") &&
             entry.name === "t3-tool-exposure" &&
-            "value" in entry &&
+            Predicate.hasProperty(entry, "value") &&
             entry.value === "deferred-proxy",
         ),
       );
@@ -1268,10 +1397,13 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         const path = yield* Path.Path;
         const crypto = yield* SecureRandom.SecureRandom;
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+
         const mockAgentPath = yield* path.fromFileUrl(
           new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
         );
+
         type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+
         let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
         let promptIndex = 0;
         let turn1Epoch = 0;
@@ -1283,6 +1415,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         const lateErrorText = "Late explicit error.";
         const unfinishedText = "Still running when turn ended.";
         const largeShot = "A".repeat(12 * 1024 * 1024);
+
         const adapter = yield* makeAntigravityAdapterV2({
           instanceId,
           selfInvocation: yield* resolveSelfInvocation(),
@@ -1307,6 +1440,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                 prompt: () =>
                   Effect.gen(function* () {
                     promptIndex += 1;
+
                     const send = (update: EffectAcpSchema.SessionUpdate) =>
                       sessionUpdate === undefined
                         ? Effect.die("the adapter must handle session updates")
@@ -1316,10 +1450,11 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                               update,
                             }),
                           );
+
                     const startTool = (
                       toolCallId: string,
                       toolName: string,
-                      rawInput: Record<string, unknown>,
+                      rawInput: Schema.JsonObject,
                     ) =>
                       send({
                         sessionUpdate: "tool_call",
@@ -1329,17 +1464,18 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                         status: "in_progress",
                         rawInput,
                       });
+
                     const updateTool = (
                       toolCallId: string,
                       status: "in_progress" | "completed" | "failed",
-                      rawOutput?: unknown,
+                      rawOutput?: Schema.Json,
                     ) =>
-                      send({
-                        sessionUpdate: "tool_call_update",
-                        toolCallId,
-                        status,
-                        ...(rawOutput === undefined ? {} : { rawOutput }),
-                      });
+                      send(
+                        rawOutput === undefined
+                          ? { sessionUpdate: "tool_call_update", toolCallId, status }
+                          : { sessionUpdate: "tool_call_update", toolCallId, status, rawOutput },
+                      );
+
                     const recordSend = (message: string) =>
                       mcpSessions.recordToolResult(
                         threadId,
@@ -1361,6 +1497,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                         message: unfinishedText,
                       });
                       yield* updateTool("turn2-leaked-check", "completed", "Summary of turn 2");
+
                       return { stopReason: "end_turn" as const };
                     }
 
@@ -1503,24 +1640,30 @@ describe("AntigravityAdapterV2 html_render pages", () => {
           withProcess: (_stop, task) => task,
           defaultModel: Effect.undefined,
         });
+
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: process.cwd(),
         });
+
         const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+
         const session = yield* adapter.openSession({
           threadId,
           providerSessionId: ProviderSessionId.make("provider-session-antigravity-mcp-result"),
           modelSelection,
           runtimePolicy,
         });
+
         const providerThread = yield* session.ensureThread({
           threadId,
           modelSelection,
           runtimePolicy,
         });
+
         const now = yield* DateTime.now;
+
         const runTurn = (ordinal: number) =>
           Effect.gen(function* () {
             yield* session.startTurn(
@@ -1534,6 +1677,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                 modelSelection,
               }),
             );
+
             return Array.from(
               yield* session.events.pipe(
                 Stream.takeUntil((event) => event.type === "turn.terminal"),
@@ -1541,18 +1685,22 @@ describe("AntigravityAdapterV2 html_render pages", () => {
               ),
             );
           });
+
         const turn1Events = yield* runTurn(1);
         const turn2Events = yield* runTurn(2);
+
         const toolIn = (events: ReadonlyArray<(typeof turn1Events)[number]>, nativeId: string) => {
           const event = events.findLast(
             (event) =>
               event.type === "turn_item.updated" &&
               event.turnItem.nativeItemRef?.nativeId === nativeId,
           );
+
           return event?.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool"
             ? event.turnItem
             : undefined;
         };
+
         const tool = (nativeId: string) => toolIn(turn1Events, nativeId);
 
         const sendEmptyUpdates = turn1Events.flatMap((event) =>
@@ -1563,12 +1711,14 @@ describe("AntigravityAdapterV2 html_render pages", () => {
             ? [event.turnItem]
             : [],
         );
+
         assert.deepEqual(
           sendEmptyUpdates.map((update) => sentMessageFromToolItem(update)),
           [statusUpdate, statusUpdate],
         );
         assert.strictEqual(sentMessageFromToolItem(tool("send-streaming")!), inProgressText);
         assert.strictEqual(sentMessageFromToolItem(tool("send-streaming-unpublished")!), undefined);
+
         const erroredUpdates = turn1Events.flatMap((event) =>
           event.type === "turn_item.updated" &&
           event.turnItem.type === "dynamic_tool" &&
@@ -1577,12 +1727,15 @@ describe("AntigravityAdapterV2 html_render pages", () => {
             ? [event.turnItem]
             : [],
         );
+
         assert.strictEqual(erroredUpdates.length, 2);
+
         for (const update of erroredUpdates) {
           assert.strictEqual(compactDynamicToolOutput(update.output)?.isError, true);
           assert.include(JSON.stringify(update.output), "Denied by policy");
           assert.strictEqual(sentMessageFromToolItem(update), undefined);
         }
+
         assert.strictEqual(sentMessageFromToolItem(tool("send-late")!), lateText);
         assert.strictEqual(sentMessageFromToolItem(tool("send-late-unpublished")!), undefined);
         const lateErrorSibling = tool("send-late-error-sibling");
@@ -1629,7 +1782,7 @@ const withoutPromptInactivityTimeout = (flavor: AcpAdapterV2Flavor, drop: boolea
  * for `run_command` once `WaitMsBeforeAsync` passes. The test sends every later frame.
  */
 const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")(function* (
-  commandInput: Record<string, unknown>,
+  commandInput: Schema.JsonObject,
   /** The prompt launches one agy 1.5 subagent instead; its records live below this profile. */
   detachedChildProfile?: string,
   /** agy 1.5.11 answers a steered prompt once the next one arrives, which runs to `releaseSteer`. */
@@ -1644,27 +1797,35 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const path = yield* Path.Path;
   const crypto = yield* SecureRandom.SecureRandom;
+
   const mockAgentPath = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
   );
+
   type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+
   let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
   let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+
   const send = (update: EffectAcpSchema.SessionUpdate) =>
     sessionUpdate === undefined
       ? Effect.die("the adapter must handle session updates")
       : sessionUpdate(normalizeAntigravitySessionUpdate({ sessionId: "mock-session-1", update }));
+
   const command = {
     toolCallId: "call_fetch",
     kind: "execute",
     title: "node fetch_throughput.mjs",
     rawInput: { CommandLine: "node fetch_throughput.mjs", ...commandInput },
   } as const;
+
   let cancels = 0;
+
   const prompts: Array<{
     readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
     readonly released: Deferred.Deferred<void> | undefined;
   }> = [];
+
   const steered = yield* Deferred.make<void>();
   const releaseSteer = yield* Deferred.make<void>();
   let terminate: AntigravityAdapterV2RuntimeInput["onTermination"];
@@ -1675,12 +1836,18 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const threadId = ThreadId.make("thread-antigravity-wake");
   const selfInvocation = yield* resolveSelfInvocation();
   const profileDirectory = options?.profileDirectory ?? detachedChildProfile;
-  const adapterOptions: AntigravityAdapterV2Options = {
+
+  const continuationRequests: NonNullable<AntigravityAdapterV2Options["continuationRequests"]> = {
+    offer: (request) => Effect.sync(() => void offers.push(request)),
+  };
+
+  const adapterOptions: Types.Mutable<AntigravityAdapterV2Options> = {
     instanceId,
     selfInvocation,
-    continuationRequests: { offer: (request) => Effect.sync(() => void offers.push(request)) },
+    continuationRequests,
     makeRuntime: (input) => {
       terminate = input.onTermination;
+
       return makeAntigravityAcpRuntime({
         ...input,
         childProcessSpawner,
@@ -1688,10 +1855,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
           command: process.execPath,
           args: [mockAgentPath],
           cwd: input.cwd,
-          env: {
-            T3_ACP_ANTIGRAVITY: "1",
-            ...(steering === undefined ? {} : { T3_ACP_AGENT_VERSION: steering.agentVersion }),
-          },
+          env:
+            steering === undefined
+              ? { T3_ACP_ANTIGRAVITY: "1" }
+              : { T3_ACP_ANTIGRAVITY: "1", T3_ACP_AGENT_VERSION: steering.agentVersion },
         },
       }).pipe(
         Effect.provideService(SecureRandom.SecureRandom, crypto),
@@ -1711,14 +1878,18 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
           prompt: (payload, promptOptions) =>
             Effect.gen(function* () {
               prompts.push({ prompt: payload.prompt, released: promptOptions?.released });
+
               if (promptOptions?.dispatched !== undefined) {
                 yield* Deferred.succeed(promptOptions.dispatched, undefined);
               }
+
               if (prompts.length > 1) {
                 yield* Deferred.succeed(steered, undefined);
                 yield* Deferred.await(releaseSteer);
+
                 return { stopReason: "end_turn" as const };
               }
+
               if (options?.initialToolCalls !== undefined) {
                 for (const toolUpdate of options.initialToolCalls) {
                   yield* send(toolUpdate);
@@ -1737,12 +1908,15 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
                       },
                 );
               }
+
               yield* send({
                 sessionUpdate: "agent_message_chunk",
                 content: { type: "text", text: "I'll render once the fetch finishes." },
               });
               yield* send(usage);
+
               if (steering?.holdsFirstPrompt === true) yield* Deferred.await(steered);
+
               return { stopReason: "end_turn" as const };
             }),
         })),
@@ -1750,8 +1924,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     },
     withProcess: (_stop, task) => task,
     defaultModel: Effect.undefined,
-    ...(profileDirectory === undefined ? {} : { profileDirectory }),
   };
+
+  if (profileDirectory !== undefined) adapterOptions.profileDirectory = profileDirectory;
+
   const adapter =
     options === undefined
       ? yield* makeAntigravityAdapterV2(adapterOptions)
@@ -1768,45 +1944,53 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             options.withoutPromptInactivityTimeout === true,
           ),
           selfInvocation,
-          ...(adapterOptions.continuationRequests === undefined
-            ? {}
-            : { continuationRequests: adapterOptions.continuationRequests }),
+          continuationRequests,
           testHooks: {
             onDeferredFinalizeScheduled: (debounce) => Queue.offer(scheduledFinalizes, debounce),
           },
         });
+
   const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
     runtimeMode: "full-access",
     interactionMode: "default",
     cwd: process.cwd(),
   });
+
   const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+
   const session = yield* adapter.openSession({
     threadId,
     providerSessionId: ProviderSessionId.make("provider-session-antigravity-wake"),
     modelSelection,
     runtimePolicy,
   });
+
   const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
   yield* session.events.pipe(
     Stream.runForEach((event) => Queue.offer(events, event)),
     Effect.forkScoped,
   );
+
   const until = (done: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
     Effect.gen(function* () {
       const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+
       while (true) {
         const event = yield* Queue.take(events);
         seen.push(event);
+
         if (done(event)) return seen;
       }
     });
+
   const providerThread = yield* session.ensureThread({
     threadId,
     modelSelection,
     runtimePolicy,
   });
+
   const now = yield* DateTime.now;
+
   const startTurn = (ordinal: number, continuation: boolean) =>
     session.startTurn({
       appThread: {
@@ -1892,6 +2076,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     Effect.gen(function* () {
       const { command, usage, offers, send, startTurn, throughTerminal, requestPermission } =
         yield* openSessionWithRunningCommand({ IsDaemon: true, WaitMsBeforeAsync: 500 });
+
       yield* startTurn(1, false);
       const promptTerminal = (yield* throughTerminal).at(-1);
       assert.equal(promptTerminal?.type === "turn.terminal" && promptTerminal.status, "completed");
@@ -1905,6 +2090,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       assert.lengthOf(offers, 1, "the finished daemon must wake the thread");
       // The agent can ask before the app has started the continuation run.
       const followUp = { toolCallId: "call_analyze", kind: "execute", title: "node analyze.mjs" };
+
       const permission = yield* requestPermission(
         {
           sessionId: "mock-session-1",
@@ -1916,6 +2102,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         },
         { requestId: "permission-1", method: "session/request_permission" },
       ).pipe(Effect.forkScoped({ startImmediately: true }));
+
       yield* offers[0]!.dispatchIfCurrent!(Effect.void);
       yield* startTurn(2, true);
       assert.deepEqual(yield* Fiber.join(permission), {
@@ -1947,11 +2134,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         ),
         "the reply belongs to the continuation run",
       );
+
       const finished = continued.findLast(
         (event) =>
           event.type === "turn_item.updated" &&
           event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
       );
+
       assert.equal(finished?.type === "turn_item.updated" && finished.turnItem.status, "completed");
       assert.lengthOf(offers, 1, "one wake is one run");
     }).pipe(Effect.provide(layerSession)),
@@ -1963,8 +2152,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     Effect.gen(function* () {
       const { command, usage, offers, send, startTurn, until, throughPromptSettled } =
         yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
+
       yield* startTurn(1, false);
       yield* throughPromptSettled;
+
       // Progress keeps a command past the post-settle hold bound, which counts silence only.
       for (const minute of [10, 20, 30]) {
         yield* TestClock.adjust("10 minutes");
@@ -1975,6 +2166,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           rawOutput: { output: `fetched ${minute} pages` },
         });
       }
+
       yield* TestClock.adjust("10 minutes");
       yield* send({
         sessionUpdate: "tool_call_update",
@@ -2003,6 +2195,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     Effect.gen(function* () {
       const { command, offers, startTurn, until, throughPromptSettled } =
         yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
+
       yield* startTurn(1, false);
       const prompt = yield* throughPromptSettled;
 
@@ -2019,11 +2212,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       );
       assert.equal(terminal?.type === "turn.terminal" && terminal.failure, null);
       assert.lengthOf(offers, 0, "a silent command produces no wake on its own");
+
       const commandItem = [...prompt, ...run].findLast(
         (event) =>
           event.type === "turn_item.updated" &&
           event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
       );
+
       assert.isTrue(
         commandItem?.type === "turn_item.updated" && commandItem.turnItem.status === "completed",
         "the silent command is no longer left as live activity on a settled run",
@@ -2046,6 +2241,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             },
           ],
         });
+
       yield* startTurn(1, false);
       yield* throughPromptSettled;
       yield* TestClock.adjust("61 minutes");
@@ -2074,8 +2270,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     Effect.gen(function* () {
       const { command, usage, send, startTurn, until, throughPromptSettled, requestPermission } =
         yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
+
       yield* startTurn(1, false);
       yield* throughPromptSettled;
+
       const question = yield* requestPermission(
         {
           sessionId: "mock-session-1",
@@ -2087,6 +2285,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         },
         { requestId: "question-1", method: "session/request_permission" },
       ).pipe(Effect.forkScoped({ startImmediately: true }));
+
       yield* TestClock.adjust("31 minutes");
       yield* Fiber.interrupt(question);
       yield* send({
@@ -2120,6 +2319,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-race-" });
+
         const generated = (kind: string) =>
           path.join(
             profile,
@@ -2129,22 +2329,26 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             ".system_generated",
             kind,
           );
+
         const writeFile = (directory: string, name: string, body: string) =>
           fileSystem
             .makeDirectory(directory, { recursive: true })
             .pipe(Effect.andThen(fileSystem.writeFileString(path.join(directory, name), body)));
+
         const cmd1 = {
           toolCallId: "call_gates",
           kind: "execute",
           title: "bin/gates back",
           rawInput: { CommandLine: "bin/gates back", WaitMsBeforeAsync: 10000 },
         } as const;
+
         const cmd2 = {
           toolCallId: "call_tests",
           kind: "execute",
           title: "bin/session test",
           rawInput: { CommandLine: "bin/session test", WaitMsBeforeAsync: 10000 },
         } as const;
+
         const { usage, offers, scheduledFinalizes, send, startTurn, until, throughPromptSettled } =
           yield* openSessionWithRunningCommand({}, undefined, undefined, {
             profileDirectory: profile,
@@ -2153,6 +2357,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               { sessionUpdate: "tool_call", ...cmd2, status: "in_progress" },
             ],
           });
+
         yield* startTurn(1, false);
         yield* throughPromptSettled;
 
@@ -2258,23 +2463,27 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
 
         // Advance past the 3-second debounce.
         yield* TestClock.adjust("3 seconds");
+
         if (batched) {
           const run = yield* until((event) => event.type === "turn.terminal");
           const terminal = run.at(-1);
           assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
           assert.include(JSON.stringify(run), "gates and tests both passed.");
           assert.lengthOf(offers, 0);
+
           return;
         }
 
         // Pending wake for command 2 must extend into the 2-minute quiet window before finalizing.
         assert.equal(yield* Queue.take(scheduledFinalizes), "2 minutes");
+
         if (stalls) {
           yield* TestClock.adjust("2 minutes");
           const run = yield* until((event) => event.type === "turn.terminal");
           const terminal = run.at(-1);
           assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
           assert.lengthOf(offers, 0);
+
           return;
         }
 
@@ -2341,6 +2550,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-pre-settle-" });
+
         const generated = (kind: string) =>
           path.join(
             profile,
@@ -2350,16 +2560,19 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             ".system_generated",
             kind,
           );
+
         const writeFile = (directory: string, name: string, body: string) =>
           fileSystem
             .makeDirectory(directory, { recursive: true })
             .pipe(Effect.andThen(fileSystem.writeFileString(path.join(directory, name), body)));
+
         const cmd = {
           toolCallId: "call_mix",
           kind: "execute",
           title: "python3 voice.py mix",
           rawInput: { CommandLine: "python3 voice.py mix", WaitMsBeforeAsync: 10000 },
         } as const;
+
         yield* writeFile(
           generated("messages"),
           "msg-1.json",
@@ -2369,6 +2582,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             sender: "mock-session-1/task-1",
           }),
         );
+
         const { usage, offers, scheduledFinalizes, send, startTurn, until, throughPromptSettled } =
           yield* openSessionWithRunningCommand({}, undefined, undefined, {
             profileDirectory: profile,
@@ -2382,6 +2596,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               },
             ],
           });
+
         yield* startTurn(1, false);
         yield* throughPromptSettled;
         assert.equal(yield* Queue.take(scheduledFinalizes), "2 minutes");
@@ -2416,15 +2631,18 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     Effect.gen(function* () {
       const { session, providerThread, startTurn, throughPromptSettled } =
         yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
+
       yield* startTurn(1, false);
       yield* throughPromptSettled;
       const taskIds = ["mock-session-1/task-2"];
       assert.isDefined(session.awaitBackgroundTasks, "t3_background_wait must not be unsupported");
+
       const result = yield* session.awaitBackgroundTasks!({
         providerThread,
         taskIds,
         awaited: true,
       });
+
       assert.deepEqual(result.matched, taskIds);
     }).pipe(Effect.provide(layerSession)),
   );
@@ -2437,17 +2655,21 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         agentVersion: "1.5.11",
         holdsFirstPrompt: true,
       });
+
       const { session, providerThread, command, usage, send, startTurn, until } = opened;
       assert.isTrue(session.providerSession.capabilities.turns.supportsActiveSteering);
       yield* startTurn(1, false);
+
       const started = yield* until(
         (event) =>
           event.type === "turn_item.updated" &&
           event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
       );
+
       const providerTurnId = started.flatMap((event) =>
         event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
       )[0]!;
+
       yield* send({
         sessionUpdate: "tool_call",
         toolCallId: "call_artist",
@@ -2498,15 +2720,19 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       const terminal = run.at(-1);
       assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
       assert.include(JSON.stringify(run), "Switching to opus subagents.");
+
       const finished = run.findLast(
         (event) =>
           event.type === "turn_item.updated" &&
           event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
       );
+
       assert.equal(finished?.type === "turn_item.updated" && finished.turnItem.status, "completed");
+
       const subagentStatuses = run.flatMap((event) =>
         event.type === "subagent.updated" ? [event.subagent.status] : [],
       );
+
       assert.notInclude(subagentStatuses, "interrupted");
       assert.equal(subagentStatuses.at(-1), "idle");
     }).pipe(Effect.provide(layerSession)),
@@ -2520,8 +2746,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         undefined,
         { agentVersion: "1.5.11", holdsFirstPrompt: false },
       );
+
       const { session, providerThread, command, offers, send, startTurn, until, throughTerminal } =
         opened;
+
       yield* startTurn(1, false);
       yield* throughTerminal;
       yield* send({
@@ -2535,11 +2763,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       yield* startTurn(2, true);
       const followUp = { toolCallId: "call_build", kind: "execute", title: "vp run build" };
       yield* send({ sessionUpdate: "tool_call", ...followUp, status: "in_progress" });
+
       const continued = yield* until(
         (event) =>
           event.type === "turn_item.updated" &&
           event.turnItem.nativeItemRef?.nativeId === followUp.toolCallId,
       );
+
       const providerTurnId = continued.flatMap((event) =>
         event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
       )[0]!;
@@ -2559,6 +2789,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           },
         })
         .pipe(Effect.exit);
+
       assert.isTrue(
         Exit.isSuccess(steer),
         `a working wake run must accept a steer: ${String(Exit.isFailure(steer) && steer.cause)}`,
@@ -2584,9 +2815,11 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-kids-" });
+
       const records = (conversationId: string, kind: string) =>
         path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
-      const write = (directory: string, name: string, value: unknown) =>
+
+      const write = (directory: string, name: string, value: Schema.Json) =>
         fileSystem
           .makeDirectory(directory, { recursive: true })
           .pipe(
@@ -2594,22 +2827,28 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
             ),
           );
+
       yield* write(records("mock-session-1", "subagents"), "child-1.json", {});
       yield* write(records("child-1", "messages"), "launch.json", {
         sender: "mock-session-1",
         sourceMetadata: { tool: { toolCall: { id: "call_research", name: "invoke_subagent" } } },
       });
+
       const opened = yield* openSessionWithRunningCommand({}, profile, {
         agentVersion: "1.5.11",
         holdsFirstPrompt: false,
       });
+
       const { session, providerThread, usage, send, startTurn, until, throughPromptSettled } =
         opened;
+
       yield* startTurn(1, false);
       const prompt = yield* throughPromptSettled;
+
       const providerTurnId = prompt.flatMap((event) =>
         event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
       )[0]!;
+
       yield* TestClock.adjust("10 minutes");
 
       yield* session.steerTurn({
@@ -2638,9 +2877,11 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       const terminal = run.at(-1);
       assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
       assert.include(JSON.stringify(run), "I'll have the footnotes checked too.");
+
       const subagentStatuses = run.flatMap((event) =>
         event.type === "subagent.updated" ? [event.subagent.status] : [],
       );
+
       assert.notInclude(subagentStatuses, "interrupted");
       assert.equal(subagentStatuses.at(-1), "idle");
     }).pipe(Effect.provide(layerSession)),
@@ -2708,9 +2949,11 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-kids-" });
+
       const records = (conversationId: string, kind: string) =>
         path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
-      const write = (directory: string, name: string, value: unknown) =>
+
+      const write = (directory: string, name: string, value: Schema.Json) =>
         fileSystem
           .makeDirectory(directory, { recursive: true })
           .pipe(
@@ -2718,22 +2961,28 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
             ),
           );
+
       yield* write(records("mock-session-1", "subagents"), "child-1.json", {});
       yield* write(records("child-1", "messages"), "launch.json", {
         sender: "mock-session-1",
         sourceMetadata: { tool: { toolCall: { id: "call_research", name: "invoke_subagent" } } },
       });
+
       const opened = yield* openSessionWithRunningCommand({}, profile, {
         agentVersion: "1.5.11",
         holdsFirstPrompt: false,
       });
+
       const { session, providerThread, usage, send, startTurn, until, throughPromptSettled } =
         opened;
+
       yield* startTurn(1, false);
       const prompt = yield* throughPromptSettled;
+
       const providerTurnId = prompt.flatMap((event) =>
         event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
       )[0]!;
+
       const launched = prompt.findLast((event) => event.type === "subagent.updated");
       assert.equal(launched?.type === "subagent.updated" && launched.subagent.status, "running");
       yield* TestClock.adjust("10 minutes");
@@ -2762,9 +3011,11 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         sessionUpdate: "agent_message_chunk",
         content: { type: "text", text: "Checking the footnotes now." },
       });
+
       const midTurn = yield* until((event) =>
         JSON.stringify(event).includes("Checking the footnotes now."),
       );
+
       assert.include(
         midTurn.flatMap((event) =>
           event.type === "subagent.updated" ? [event.subagent.status] : [],
@@ -2786,9 +3037,11 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-kids-" });
+
       const records = (conversationId: string, kind: string) =>
         path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
-      const write = (directory: string, name: string, value: unknown) =>
+
+      const write = (directory: string, name: string, value: Schema.Json) =>
         fileSystem
           .makeDirectory(directory, { recursive: true })
           .pipe(
@@ -2796,25 +3049,32 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
             ),
           );
+
       yield* write(records("mock-session-1", "subagents"), "child-1.json", {});
       yield* write(records("child-1", "messages"), "launch.json", {
         sender: "mock-session-1",
         sourceMetadata: { tool: { toolCall: { id: "call_research", name: "invoke_subagent" } } },
       });
+
       const report = write(records("mock-session-1", "messages"), "report.json", {
         sender: "child-1",
       });
+
       if (duringPrompt) yield* report;
 
       const { usage, offers, send, startTurn, until, throughPromptSettled } =
         yield* openSessionWithRunningCommand({}, profile);
+
       yield* startTurn(1, false);
+
       const statuses = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
         events.flatMap((event) =>
           event.type === "subagent.updated" ? [event.subagent.status] : [],
         );
+
       const prompt = yield* throughPromptSettled;
       assert.equal(statuses(prompt).at(-1), duringPrompt ? "idle" : "running");
+
       if (!duringPrompt) {
         yield* TestClock.adjust("10 minutes");
         yield* report;
@@ -2825,6 +3085,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         yield* send(usage);
         yield* TestClock.adjust("3 seconds");
       }
+
       const run = yield* until((event) => event.type === "turn.terminal");
       const terminal = run.at(-1);
       assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
@@ -2844,12 +3105,15 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const profile = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-antigravity-subagent-live-",
         });
+
         const records = (conversationId: string, kind: string) =>
           path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
-        const writeJson = (directory: string, name: string, value: unknown) =>
+
+        const writeJson = (directory: string, name: string, value: Schema.Json) =>
           fileSystem
             .makeDirectory(directory, { recursive: true })
             .pipe(
@@ -2857,8 +3121,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
                 fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
               ),
             );
+
         const writeTranscript = (lines: ReadonlyArray<unknown>) => {
           const directory = records("child-1", "logs");
+
           return fileSystem
             .makeDirectory(directory, { recursive: true })
             .pipe(
@@ -2922,13 +3188,16 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
 
         const { usage, send, startTurn, until, throughPromptSettled } =
           yield* openSessionWithRunningCommand({}, profile);
+
         yield* startTurn(1, false);
         const promptEvents = yield* throughPromptSettled;
 
         const childThread = promptEvents.find((event) => event.type === "app_thread.created");
         assert.isDefined(childThread);
+
         const childThreadId =
           childThread?.type === "app_thread.created" ? childThread.appThread.id : undefined;
+
         assert.isDefined(childThreadId);
 
         // Give the live transcript follower a poll tick while the subagent is still running.
@@ -2999,11 +3268,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           string,
           Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }>["turnItem"]
         >();
+
         for (const event of allEvents) {
           if (event.type === "turn_item.updated" && event.turnItem.threadId === childThreadId) {
             childItemsById.set(String(event.turnItem.id), event.turnItem);
           }
         }
+
         const childItems = [...childItemsById.values()].toSorted((a, b) => a.ordinal - b.ordinal);
         assert.deepEqual(
           childItems.map((item) => item.type),
@@ -3068,12 +3339,15 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const profile = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-antigravity-subagent-trailing-",
         });
+
         const records = (conversationId: string, kind: string) =>
           path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
-        const writeJson = (directory: string, name: string, value: unknown) =>
+
+        const writeJson = (directory: string, name: string, value: Schema.Json) =>
           fileSystem
             .makeDirectory(directory, { recursive: true })
             .pipe(
@@ -3081,8 +3355,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
                 fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
               ),
             );
+
         const writeTranscript = (lines: ReadonlyArray<unknown>) => {
           const directory = records("child-1", "logs");
+
           return fileSystem
             .makeDirectory(directory, { recursive: true })
             .pipe(
@@ -3106,6 +3382,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             tool: { toolCall: { id: "call_research", name: "invoke_subagent" } },
           },
         });
+
         const preReplySteps = [
           {
             step_index: 0,
@@ -3121,6 +3398,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           },
           { step_index: 2, type: "GENERIC", status: "DONE", content: "Message sent." },
         ];
+
         yield* writeTranscript(preReplySteps);
         yield* writeJson(records("mock-session-1", "messages"), "report.json", {
           sender: "child-1",
@@ -3128,12 +3406,15 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
 
         const { startTurn, until, throughPromptSettled, session, providerThread } =
           yield* openSessionWithRunningCommand({}, profile);
+
         const runKeepsIngesting = session.hasPendingBackgroundWorkForThread!(providerThread);
         yield* startTurn(1, false);
         const promptEvents = yield* throughPromptSettled;
         const childThread = promptEvents.find((event) => event.type === "app_thread.created");
+
         const childThreadId =
           childThread?.type === "app_thread.created" ? childThread.appThread.id : undefined;
+
         assert.isDefined(childThreadId);
 
         // Child became Idle as soon as report.json landed, before its closing PLANNER_RESPONSE flushed.
@@ -3156,18 +3437,21 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           },
         ]);
         yield* TestClock.adjust("2 seconds");
+
         const trailingEvents = yield* until(
           (event) =>
             event.type === "turn_item.updated" &&
             event.turnItem.threadId === childThreadId &&
             event.turnItem.type === "assistant_message",
         );
+
         const assistantItem = trailingEvents.findLast(
           (event) =>
             event.type === "turn_item.updated" &&
             event.turnItem.threadId === childThreadId &&
             event.turnItem.type === "assistant_message",
         );
+
         assert.equal(
           assistantItem?.type === "turn_item.updated" &&
             assistantItem.turnItem.type === "assistant_message"
@@ -3177,10 +3461,12 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         );
         // The drain ends with a subagent event, so the run re-checks and stops ingesting.
         let pending = true;
+
         for (let attempt = 0; attempt < 2 && pending; attempt += 1) {
           yield* until((event) => event.type === "subagent.updated");
           pending = yield* runKeepsIngesting;
         }
+
         assert.isFalse(pending);
       }).pipe(Effect.provide(layerSession)),
   );
@@ -3190,8 +3476,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       // No records: nothing proves a child is at work, so none may hold a run open.
       const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-kids-" });
+
       const { usage, offers, send, startTurn, throughTerminal } =
         yield* openSessionWithRunningCommand({}, profile);
+
       yield* startTurn(1, false);
       yield* throughTerminal;
       yield* send({
@@ -3229,16 +3517,22 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         yield* opened.startTurn(1, false);
         const started = yield* opened.throughPromptSettled;
         const turn = started.find((event) => event.type === "provider_turn.updated");
+
         if (turn?.type !== "provider_turn.updated") return assert.fail("the turn must start");
+
         if (ending === "the agent exiting") {
           yield* opened.runtimeDies;
         } else {
-          yield* opened.session.interruptTurn({
+          const interrupt = {
             providerThread: opened.providerThread,
             providerTurnId: turn.providerTurn.id,
-            ...(ending === "Stop" ? { requestRuntimeRestart: true } : {}),
-          });
+          };
+
+          yield* opened.session.interruptTurn(
+            ending === "Stop" ? { ...interrupt, requestRuntimeRestart: true } : interrupt,
+          );
         }
+
         const terminal = (yield* opened.throughTerminal).at(-1);
         assert.equal(terminal?.type === "turn.terminal" && terminal.status, status);
         assert.equal(opened.cancels(), cancels);
@@ -3254,6 +3548,7 @@ describe("AntigravityAdapterV2 executed model", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-model-" });
+
       const logs = path.join(
         profile,
         "antigravity-acp",
@@ -3262,6 +3557,7 @@ describe("AntigravityAdapterV2 executed model", () => {
         ".system_generated",
         "logs",
       );
+
       yield* fileSystem.makeDirectory(logs, { recursive: true });
       yield* fileSystem.writeFileString(
         path.join(logs, "transcript.jsonl"),
@@ -3279,20 +3575,24 @@ describe("AntigravityAdapterV2 executed model", () => {
           .map((line) => JSON.stringify(line))
           .join("\n") + "\n",
       );
+
       const { startTurn, throughTerminal } = yield* openSessionWithRunningCommand(
         {},
         undefined,
         undefined,
         { profileDirectory: profile, initialToolCalls: [] },
       );
+
       yield* startTurn(1, false);
       const run = yield* throughTerminal;
       const terminal = run.at(-1);
       assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+
       const completed = run.findLast(
         (event) =>
           event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
       );
+
       assert.equal(
         completed?.type === "provider_turn.updated" && completed.providerTurn.model,
         "gemini-test-high",
@@ -3306,6 +3606,7 @@ describe("AntigravityAdapterV2 executed model", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-model-" });
+
       const logs = path.join(
         profile,
         "antigravity-acp",
@@ -3314,6 +3615,7 @@ describe("AntigravityAdapterV2 executed model", () => {
         ".system_generated",
         "logs",
       );
+
       yield* fileSystem.makeDirectory(logs, { recursive: true });
       yield* fileSystem.writeFileString(
         path.join(logs, "transcript.jsonl"),
@@ -3331,22 +3633,27 @@ describe("AntigravityAdapterV2 executed model", () => {
           .map((line) => JSON.stringify(line))
           .join("\n") + "\n",
       );
+
       const { startTurn, throughTerminal } = yield* openSessionWithRunningCommand(
         {},
         undefined,
         undefined,
         { profileDirectory: profile, initialToolCalls: [] },
       );
+
       yield* startTurn(1, false);
       const run = yield* throughTerminal;
+
       const completed = run.findLast(
         (event) =>
           event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
       );
+
       const models =
         completed?.type === "provider_turn.updated"
           ? completed.providerTurn.turnTokenUsage?.models
           : undefined;
+
       assert.equal(models?.length, 1);
     }).pipe(Effect.provide(layerSession)),
   );
@@ -3359,15 +3666,19 @@ describe("AntigravityAdapterV2 subagent reads", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const crypto = yield* SecureRandom.SecureRandom;
+
       const mockAgentPath = yield* path.fromFileUrl(
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
+
       const workspace = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-antigravity-reads-",
       });
+
       const outside = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-antigravity-reads-outside-",
       });
+
       const served = path.join(workspace, "served.ts");
       yield* fileSystem.writeFileString(served, "export {};");
       const denied = path.join(outside, "secret.txt");
@@ -3375,11 +3686,14 @@ describe("AntigravityAdapterV2 subagent reads", () => {
       const unseen = path.join(workspace, "unseen.ts");
       const retried = path.join(workspace, "retried.ts");
       const stepError = 'Model produced invalid output. ("model output error")';
+
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+
       let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
       let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
       const instanceId = ProviderInstanceId.make("antigravity-subagent-reads-test");
       const threadId = ThreadId.make("thread-antigravity-subagent-reads");
+
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
@@ -3412,12 +3726,15 @@ describe("AntigravityAdapterV2 subagent reads", () => {
                   if (sessionUpdate === undefined || readTextFile === undefined) {
                     return yield* Effect.die("the adapter must handle updates and reads");
                   }
+
                   const send = sessionUpdate;
                   const handleRead = readTextFile;
+
                   const update = (update: EffectAcpSchema.SessionUpdate) =>
                     send(
                       normalizeAntigravitySessionUpdate({ sessionId: "mock-session-1", update }),
                     );
+
                   // The agent's own view_file never reaches T3, so it must not take a served read.
                   const reads = [
                     ["call_native", served, "Running view_file"],
@@ -3427,6 +3744,7 @@ describe("AntigravityAdapterV2 subagent reads", () => {
                     ["call_denied", denied, "Running client_view_file"],
                     ["call_unseen", unseen, "Running client_view_file"],
                   ] as const;
+
                   for (const [toolCallId, target, title] of reads) {
                     yield* update({
                       sessionUpdate: "tool_call",
@@ -3438,16 +3756,19 @@ describe("AntigravityAdapterV2 subagent reads", () => {
                       locations: [{ path: target }],
                     });
                   }
+
                   const serve = (target: string) =>
                     handleRead(
                       { sessionId: "subagent-conversation", path: target },
                       { requestId: `read-${target}`, method: "fs/read_text_file" },
                     ).pipe(Effect.exit);
+
                   yield* serve(served);
                   yield* serve(retried);
                   yield* fileSystem.writeFileString(retried, "export {};").pipe(Effect.orDie);
                   yield* serve(retried);
                   yield* serve(denied);
+
                   for (const [toolCallId] of reads) {
                     yield* update({
                       sessionUpdate: "tool_call_update",
@@ -3456,6 +3777,7 @@ describe("AntigravityAdapterV2 subagent reads", () => {
                       rawOutput: stepError,
                     });
                   }
+
                   return { stopReason: "end_turn" as const };
                 }),
             })),
@@ -3463,23 +3785,28 @@ describe("AntigravityAdapterV2 subagent reads", () => {
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
       });
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,
       });
+
       const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+
       const session = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("provider-session-antigravity-subagent-reads"),
         modelSelection,
         runtimePolicy,
       });
+
       const providerThread = yield* session.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
       });
+
       const now = yield* DateTime.now;
       yield* session.startTurn({
         appThread: {
@@ -3522,18 +3849,21 @@ describe("AntigravityAdapterV2 subagent reads", () => {
         modelSelection,
         runtimePolicy,
       });
+
       const events = Array.from(
         yield* session.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runCollect,
         ),
       );
+
       const read = (nativeId: string) => {
         const event = events.findLast(
           (event) =>
             event.type === "turn_item.updated" &&
             event.turnItem.nativeItemRef?.nativeId === nativeId,
         );
+
         return event?.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool"
           ? { status: event.turnItem.status, output: event.turnItem.output }
           : undefined;
@@ -3546,6 +3876,7 @@ describe("AntigravityAdapterV2 subagent reads", () => {
             event.turnItem.nativeItemRef?.nativeId === nativeId &&
             event.turnItem.status === status,
         );
+
       // T3 completes a served read itself instead of leaving it running until the flush.
       assert.isAbove(firstEvent("call_served", "completed"), -1);
       assert.isBelow(firstEvent("call_served", "completed"), firstEvent("call_native", "failed"));
@@ -3569,12 +3900,16 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const path = yield* Path.Path;
       const crypto = yield* SecureRandom.SecureRandom;
+
       const mockAgentPath = yield* path.fromFileUrl(
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
+
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+
       const modesSet: Array<string> = [];
       const instanceId = ProviderInstanceId.make("antigravity-ceiling-test");
+
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
@@ -3601,6 +3936,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
       });
+
       const threadId = ThreadId.make("thread-antigravity-ceiling");
       yield* adapter.openSession({
         threadId,
@@ -3616,6 +3952,7 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
           cwd: process.cwd(),
         }),
       });
+
       return modesSet;
     }).pipe(Effect.provide(layerSession), Effect.scoped);
 
@@ -3644,11 +3981,14 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const path = yield* Path.Path;
       const crypto = yield* SecureRandom.SecureRandom;
+
       const mockAgentPath = yield* path.fromFileUrl(
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
+
       let runtime: AcpSessionRuntime.AcpSessionRuntime["Service"] | undefined;
       const instanceId = ProviderInstanceId.make("antigravity-plan-exit-test");
+
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
@@ -3673,34 +4013,41 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
       });
+
       const threadId = ThreadId.make("thread-antigravity-plan-exit");
       const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+
       const planPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "plan",
         cwd: process.cwd(),
       });
+
       const session = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("provider-session-antigravity-plan-exit"),
         modelSelection,
         runtimePolicy: planPolicy,
       });
+
       const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
       yield* session.events.pipe(
         Stream.runForEach((event) => Queue.offer(events, event)),
         Effect.forkScoped,
       );
+
       const providerThread = yield* session.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy: planPolicy,
       });
+
       const supervisedPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "approval-required",
         interactionMode: "default",
         cwd: process.cwd(),
       });
+
       yield* session.startTurn(
         makeTurnInput({
           threadId,
@@ -3729,14 +4076,19 @@ describe("AntigravityAdapterV2 session system prompt", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const crypto = yield* SecureRandom.SecureRandom;
+
         const mockAgentPath = yield* path.fromFileUrl(
           new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
         );
+
         const logs = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-log-" });
         const requestLog = path.join(logs, "requests.ndjson");
+
         type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+
         const promptReceived = yield* Deferred.make<Parameters<RuntimeService["prompt"]>[0]>();
         const instanceId = ProviderInstanceId.make("antigravity-system-prompt-test");
+
         const adapter = yield* makeAntigravityAdapterV2({
           instanceId,
           selfInvocation: yield* resolveSelfInvocation(),
@@ -3768,25 +4120,31 @@ describe("AntigravityAdapterV2 session system prompt", () => {
           withProcess: (_stop, task) => task,
           defaultModel: Effect.undefined,
         });
+
         const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-ag-sp-" });
+
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: workspace,
         });
+
         const threadId = ThreadId.make("thread-antigravity-system-prompt");
         const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+
         const session = yield* adapter.openSession({
           threadId,
           providerSessionId: ProviderSessionId.make("provider-session-antigravity-system-prompt"),
           modelSelection,
           runtimePolicy,
         });
+
         const providerThread = yield* session.ensureThread({
           threadId,
           modelSelection,
           runtimePolicy,
         });
+
         const now = yield* DateTime.now;
         yield* session
           .startTurn({
@@ -3832,11 +4190,14 @@ describe("AntigravityAdapterV2 session system prompt", () => {
           })
           .pipe(Effect.forkScoped);
         const sent = JSON.stringify((yield* Deferred.await(promptReceived)).prompt);
+
+        // SAFETY: the mock agent logs one JSON-RPC request object per line.
         const sessionNew = (yield* fileSystem.readFileString(requestLog))
           .trim()
           .split("\n")
           .map((line) => JSON.parse(line) as { method?: string; params?: { _meta?: unknown } })
           .find((request) => request.method === "session/new");
+
         const append = JSON.stringify(sessionNew?.params?._meta ?? null);
         // Identity stays per turn either way.
         assert.include(sent, "through the Antigravity harness, as gemini-test-low");
@@ -3852,13 +4213,17 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const path = yield* Path.Path;
       const crypto = yield* SecureRandom.SecureRandom;
+
       const mockAgentPath = yield* path.fromFileUrl(
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
+
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+
       let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
       const instanceId = ProviderInstanceId.make("antigravity-update-steps-test");
       const threadId = ThreadId.make("thread-antigravity-update-steps");
+
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
@@ -3892,6 +4257,7 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
                             update,
                           }),
                         );
+
                   const calls = [
                     [
                       { title: "Create a.txt", status: "in_progress" },
@@ -3902,6 +4268,7 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
                       { title: "Create b.txt", status: "in_progress" },
                     ],
                   ];
+
                   for (const [index, steps] of calls.entries()) {
                     const toolCallId = `update-steps-${index + 1}`;
                     yield* send({
@@ -3918,6 +4285,7 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
                       status: "completed",
                     });
                   }
+
                   return { stopReason: "end_turn" as const };
                 }),
             })),
@@ -3925,23 +4293,28 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
       });
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: process.cwd(),
       });
+
       const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+
       const session = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("provider-session-antigravity-update-steps"),
         modelSelection,
         runtimePolicy,
       });
+
       const providerThread = yield* session.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
       });
+
       const now = yield* DateTime.now;
       yield* session.startTurn({
         appThread: {
@@ -3984,6 +4357,7 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
         modelSelection,
         runtimePolicy,
       });
+
       const events = Array.from(
         yield* session.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
@@ -3996,12 +4370,15 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
           ? [event.turnItem.toolName]
           : [],
       );
+
       assert.deepEqual(toolRows, []);
+
       const plans = events.flatMap((event) =>
         event.type === "plan.updated" && event.plan.kind === "todo_list"
           ? [event.plan.steps.map((step) => [step.text, step.status])]
           : [],
       );
+
       assert.deepEqual(plans.at(-1), [
         ["Create a.txt", "completed"],
         ["Create b.txt", "running"],

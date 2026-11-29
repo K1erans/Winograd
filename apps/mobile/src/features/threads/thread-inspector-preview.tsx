@@ -42,6 +42,7 @@ export function ThreadInspectorPreview(props: {
   const navigation = useNavigation();
   const focused = useIsFocused();
   const { target } = props;
+
   const maximizeDevice = (deviceKey: string | null) => {
     props.onOpen({ ...target, deviceKey: deviceKey ?? undefined });
     navigation.navigate("ThreadDevicePreview", {
@@ -50,7 +51,9 @@ export function ThreadInspectorPreview(props: {
       deviceKey: deviceKey ?? undefined,
     });
   };
+
   if (!focused) return null;
+
   return (
     <ThreadInspectorNavigationContext value={props.onOpen}>
       <InspectorContentScope>
@@ -112,6 +115,7 @@ function LinkedThread(props: {
   readonly linked: NonNullable<ThreadInspectorTarget["linked"]>;
 }) {
   const navigation = useNavigation();
+
   const params = linkedThreadRouteParams(
     {
       environmentId: EnvironmentId.make(props.thread.environmentId),
@@ -123,6 +127,7 @@ function LinkedThread(props: {
     },
     props.linked.title ?? null,
   );
+
   return (
     <LinkedThreadView
       target={{

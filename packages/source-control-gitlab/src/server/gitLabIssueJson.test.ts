@@ -59,7 +59,9 @@ describe("decodeIssueNotesJson", () => {
         },
       ]),
     );
+
     expect(Result.isSuccess(decoded)).toBe(true);
+
     if (!Result.isSuccess(decoded)) return;
     expect(decoded.success.events.map((event) => [event.kind, event.detail])).toEqual([
       ["renamed", expected],

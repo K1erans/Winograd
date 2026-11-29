@@ -92,6 +92,7 @@ describe("thread settings sheet state", () => {
       { id: "effort", value: "high" },
       { id: "serviceTier", value: "priority" },
     ];
+
     rememberModelOptions("codex", "gpt-other", remembered);
     const pressed = modelOption("gpt-other");
 
@@ -103,10 +104,12 @@ describe("thread settings sheet state", () => {
     });
 
     expect(pending?.selection).toEqual({ ...pressed.selection, options: remembered });
+
     const preview = getProviderOptionDescriptors({
       caps: pressed.capabilities!,
       selections: pending?.selection.options,
     });
+
     expect(preview.map(({ id, currentValue }) => ({ id, value: currentValue }))).toEqual(
       remembered,
     );
@@ -127,10 +130,12 @@ describe("thread settings sheet state", () => {
     });
 
     expect(pending?.selection).toEqual(pressed.selection);
+
     const preview = getProviderOptionDescriptors({
       caps: pressed.capabilities!,
       selections: pending?.selection.options,
     });
+
     expect(preview.map(({ id, currentValue }) => ({ id, value: currentValue }))).toEqual([
       { id: "effort", value: "medium" },
       { id: "serviceTier", value: "default" },
@@ -166,6 +171,7 @@ describe("thread settings sheet state", () => {
   it("finds legacy models by search without enabling Show legacy models", () => {
     const current = modelOption("gpt-next");
     const legacy = { ...modelOption("claude-opus-4-8"), label: "Claude Opus 4.8", isLegacy: true };
+
     const visible = (query: string) =>
       visibleCatalogModels({
         models: [current, legacy],

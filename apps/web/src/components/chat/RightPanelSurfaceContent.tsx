@@ -5,6 +5,7 @@ import type {
   IssueTrackerKind,
   PreviewAnnotationPayload,
   ProjectId,
+  PullRequestRef,
   ResolvedKeybindingsConfig,
   ScopedThreadRef,
   ThreadLinkedPullRequest,
@@ -17,7 +18,11 @@ import SideThreadPane from "./SideThreadPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
-import { type RightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
+import {
+  type IssueSurfaceTarget,
+  type RightPanelSurface,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import {
   PersistentThreadTerminalPanel,
   type PersistentThreadTerminalPanelProps,
@@ -32,11 +37,38 @@ import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel"
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
 );
+
 const DiffPanel = lazy(() => import("../DiffPanel"));
+
 const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
+
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+
+type PullRequestSurfaceTarget = Parameters<
+  ReturnType<typeof useRightPanelStore.getState>["openPullRequest"]
+>[1];
+
+function openPullRequestFromSurface(
+  threadRef: ScopedThreadRef,
+  surfaceEnvironmentId: string | undefined,
+  reference: PullRequestRef,
+) {
+  const pullRequest = {
+    projectId: reference.projectId,
+    repository: reference.repository,
+    number: reference.number,
+  };
+
+  const target: PullRequestSurfaceTarget =
+    surfaceEnvironmentId === undefined
+      ? pullRequest
+      : { environmentId: surfaceEnvironmentId, ...pullRequest };
+
+  if (reference.host) target.host = reference.host;
+  useRightPanelStore.getState().openPullRequest(threadRef, target);
+}
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -89,7 +121,9 @@ export function RightPanelSurfaceContent(props: {
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
+
   if (surface === null) return null;
+
   switch (surface.kind) {
     case "preview":
       return (
@@ -127,7 +161,9 @@ export function RightPanelSurfaceContent(props: {
       );
     case "pull-request": {
       const pullRequest = props.pullRequest;
+
       if (!pullRequest.capabilityKnown) return <PullRequestDetailGhost />;
+
       if (!pullRequest.supported) {
         return (
           <PullRequestsUnavailableState
@@ -136,32 +172,35 @@ export function RightPanelSurfaceContent(props: {
           />
         );
       }
+
       return (
         <PullRequestDetailPanel
           getShortcutContext={props.getShortcutContext}
           shortcutsEnabled={visible && props.activeSurfaceId === surface.id}
           key={`${scopedThreadKey(threadRef)}:${surface.id}`}
           environmentId={
+            // SAFETY: the surface keeps the environment id it was opened with as a plain string.
             (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId
           }
           onSelectPullRequest={(reference) => {
-            useRightPanelStore.getState().openPullRequest(threadRef, {
-              ...(surface.environmentId === undefined
-                ? {}
-                : { environmentId: surface.environmentId }),
-              projectId: reference.projectId,
-              repository: reference.repository,
-              number: reference.number,
-              ...(reference.host ? { host: reference.host } : {}),
-            });
+            openPullRequestFromSurface(threadRef, surface.environmentId, reference);
           }}
           threadRef={threadRef}
-          reference={{
-            projectId: surface.projectId as ProjectId,
-            ...(surface.host ? { host: surface.host } : {}),
-            repository: surface.repository,
-            number: surface.number,
-          }}
+          reference={
+            // SAFETY: the surface keeps the ids of the reference it was opened with as plain strings.
+            surface.host
+              ? {
+                  projectId: surface.projectId as ProjectId,
+                  host: surface.host,
+                  repository: surface.repository,
+                  number: surface.number,
+                }
+              : {
+                  projectId: surface.projectId as ProjectId,
+                  repository: surface.repository,
+                  number: surface.number,
+                }
+          }
           initialTab={surface.detailTab ?? "summary"}
           revealUrl={surface.revealUrl}
           onRevealSettled={(revealUrl) => {
@@ -184,8 +223,10 @@ export function RightPanelSurfaceContent(props: {
         />
       );
     }
+
     case "issue":
       if (!props.pullRequest.capabilityKnown) return <PullRequestDetailGhost />;
+
       if (!props.issuesSupported) {
         return (
           <PullRequestsUnavailableState
@@ -194,39 +235,43 @@ export function RightPanelSurfaceContent(props: {
           />
         );
       }
+
       return (
         <IssueDetailPanel
           key={`${surface.environmentId ?? props.environmentId}:${surface.id}`}
           environmentId={
+            // SAFETY: the surface keeps the environment id it was opened with as a plain string.
             (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId
           }
-          reference={{
-            projectId: surface.projectId as ProjectId,
-            tracker: surface.tracker as IssueTrackerKind,
-            ...(surface.host ? { host: surface.host } : {}),
-            scope: surface.scope,
-            key: surface.key,
-          }}
+          reference={
+            // SAFETY: the surface keeps the ids of the reference it was opened with as plain strings.
+            surface.host
+              ? {
+                  projectId: surface.projectId as ProjectId,
+                  tracker: surface.tracker as IssueTrackerKind,
+                  host: surface.host,
+                  scope: surface.scope,
+                  key: surface.key,
+                }
+              : {
+                  projectId: surface.projectId as ProjectId,
+                  tracker: surface.tracker as IssueTrackerKind,
+                  scope: surface.scope,
+                  key: surface.key,
+                }
+          }
           threadRef={threadRef}
           onSelectPullRequest={(reference) => {
-            useRightPanelStore.getState().openPullRequest(threadRef, {
-              ...(surface.environmentId === undefined
-                ? {}
-                : { environmentId: surface.environmentId }),
-              projectId: reference.projectId,
-              repository: reference.repository,
-              number: reference.number,
-              ...(reference.host ? { host: reference.host } : {}),
-            });
+            openPullRequestFromSurface(threadRef, surface.environmentId, reference);
           }}
           onSelectIssue={({ host, ...reference }) => {
-            useRightPanelStore.getState().openIssue(threadRef, {
-              ...(surface.environmentId === undefined
-                ? {}
-                : { environmentId: surface.environmentId }),
-              ...reference,
-              ...(host ? { host } : {}),
-            });
+            const target: IssueSurfaceTarget =
+              surface.environmentId === undefined
+                ? { ...reference }
+                : { environmentId: surface.environmentId, ...reference };
+
+            if (host) target.host = host;
+            useRightPanelStore.getState().openIssue(threadRef, target);
           }}
         />
       );
@@ -272,7 +317,9 @@ export function RightPanelSurfaceContent(props: {
     case "file": {
       const files = props.files;
       const attachment = surface.kind === "file" ? surface.attachment : undefined;
+
       if (!attachment && (files.projectName === null || !files.workspaceRoot)) return null;
+
       return (
         <Suspense fallback={null}>
           <FilePreviewPanel

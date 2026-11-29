@@ -23,6 +23,7 @@ export function useSidebarProjectGroups() {
   const environments = useEnvironmentIdentities();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const resolve = useMessages();
+
   const orderedProjects = orderItemsByPreferredIds({
     items: projects,
     preferredIds: projectOrder,
@@ -32,9 +33,11 @@ export function useSidebarProjectGroups() {
       legacyProjectCwdPreferenceKey(project.workspaceRoot),
     ],
   });
+
   const labels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
+
   const unsortedGroups = buildSidebarProjectSnapshots(
     {
       projects: sortOrder === "manual" ? orderedProjects : projects,
@@ -45,5 +48,6 @@ export function useSidebarProjectGroups() {
     },
     resolve,
   );
+
   return sortSidebarV2ProjectGroups(unsortedGroups, threads, sortOrder, delegatedUnderParent);
 }

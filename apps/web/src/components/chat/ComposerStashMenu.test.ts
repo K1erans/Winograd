@@ -27,6 +27,7 @@ describe("stashEntrySnippet", () => {
       contextId: toComposerContextId("readme"),
       label: "README.md",
     });
+
     expect(stashEntrySnippet(entry(`Summarize ${file} please`))).toBe("Summarize README.md please");
   });
 

@@ -40,6 +40,7 @@ describe("projectScripts helpers", () => {
       icon: "test" as const,
       runOnWorktreeCreate: false,
     });
+
     const settings = {
       ...DEFAULT_UNIFIED_SETTINGS,
       projectSettingsFolded: false,
@@ -48,9 +49,11 @@ describe("projectScripts helpers", () => {
         [ProjectId.make("a")]: { defaultProjectScripts: [script("test")] },
       },
     };
+
     const ids = projectScriptIdsInEnvironment(settings, [
       { id: ProjectId.make("b"), scripts: [script("build")] },
     ]);
+
     expect(new Set(ids)).toEqual(new Set(["lint", "test", "build"]));
     expect(nextProjectScriptId("Test", ids)).toBe("test-2");
   });
@@ -96,6 +99,7 @@ describe("projectScripts helpers", () => {
       previewUrl: null,
       autoOpenPreview: false,
     } as const;
+
     const holder = {
       id: "holder",
       name: "Holder",

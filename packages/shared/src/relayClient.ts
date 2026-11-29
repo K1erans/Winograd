@@ -27,8 +27,10 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { isWindowsRenameLock } from "./atomicWrite.ts";
 import * as HostProcess from "./HostProcess.ts";
+import { Predicate } from "effect";
 
 export const CLOUDFLARED_VERSION = "2026.10.4";
+
 // Minimum for --output support and the eMudhra fix, which 2026.10.2 macOS builds lack.
 export const CLOUDFLARED_MIN_VERSION = "2026.10.3";
 const CLOUDFLARED_PATH_ENV_NAME = "T3CODE_CLOUDFLARED_PATH";
@@ -138,9 +140,11 @@ const CLOUDFLARED_RELEASE_ASSETS: Readonly<
 
 const INSTALL_LOCK_RETRY_COUNT = 100;
 const INSTALL_LOCK_RETRY_DELAY = "100 millis";
+
 // Legacy locks have no owner; allow both ten-minute download stages and the install tail.
 const INSTALL_LOCK_LEGACY_STALE_MS = 30 * 60 * 1_000;
 const VERSION_PROBE_TIMEOUT = "10 seconds";
+
 // Antivirus scans can hold the first launch of a freshly downloaded binary for 20-30 s.
 const INSTALL_VALIDATION_TIMEOUT = "2 minutes";
 
@@ -153,6 +157,7 @@ const trimmedString = (name: string) =>
     Config.map(
       Option.flatMap((value) => {
         const trimmed = value.trim();
+
         return trimmed.length > 0 ? Option.some(trimmed) : Option.none();
       }),
     ),
@@ -167,7 +172,7 @@ export interface CloudflaredRelayClientOptions {
   readonly releaseAsset?: CloudflaredReleaseAsset;
 }
 
-export interface RelayClientShape {
+export interface RelayClientService {
   readonly resolve: Effect.Effect<RelayClientStatus>;
   readonly install: Effect.Effect<AvailableRelayClient, RelayClientInstallError>;
   readonly installWithProgress: (
@@ -181,7 +186,7 @@ export function isPinnedManagedRelayClient(client: AvailableRelayClient): boolea
   return client.source === "managed" && client.version === CLOUDFLARED_VERSION;
 }
 
-export class RelayClient extends Context.Service<RelayClient, RelayClientShape>()(
+export class RelayClient extends Context.Service<RelayClient, RelayClientService>()(
   "@t3tools/shared/relayClient",
 ) {}
 
@@ -200,17 +205,20 @@ const VERSION_PATTERN = /\b(\d{4})\.(\d{1,2})\.(\d+)\b/u;
 
 function parseVersion(value: string): readonly [number, number, number] | null {
   const match = VERSION_PATTERN.exec(value);
+
   return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
 }
 
 export function compareCloudflaredVersions(left: string, right: string): number {
   const a = parseVersion(left) ?? [0, 0, 0];
   const b = parseVersion(right) ?? [0, 0, 0];
+
   return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 }
 
 export function parseCloudflaredVersionOutput(output: string): string | null {
   const version = parseVersion(output);
+
   return version ? version.join(".") : null;
 }
 
@@ -221,10 +229,16 @@ class VersionProbeKey extends Data.Class<{
 }> {}
 
 function isLockContention(error: PlatformError.PlatformError): boolean {
-  const code = (error.reason.cause as NodeJS.ErrnoException | undefined)?.code;
+  const cause = error.reason.cause;
+
+  const code =
+    Predicate.isObject(cause) && "code" in cause && Predicate.isString(cause.code)
+      ? cause.code
+      : undefined;
+
   return (
-    error.reason._tag === "AlreadyExists" ||
-    error.reason._tag === "BadResource" ||
+    Predicate.isTagged(error.reason, "AlreadyExists") ||
+    Predicate.isTagged(error.reason, "BadResource") ||
     code === "ENOTEMPTY" ||
     isWindowsRenameLock(error)
   );
@@ -232,17 +246,20 @@ function isLockContention(error: PlatformError.PlatformError): boolean {
 
 function parseLockOwnerPid(owner: string): number | null {
   const separator = owner.indexOf("-");
+
   if (separator <= 0) return null;
   const pid = Number(owner.slice(0, separator));
+
   return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
 }
 
 function processIsAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
+
     return true;
   } catch (error) {
-    return (error as { readonly code?: unknown }).code !== "ESRCH";
+    return !(Predicate.isObject(error) && "code" in error && error.code === "ESRCH");
   }
 }
 
@@ -268,7 +285,7 @@ const wrapInstallFailure =
 export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function* (
   options: CloudflaredRelayClientOptions,
 ): Effect.fn.Return<
-  RelayClientShape,
+  RelayClientService,
   never,
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
@@ -289,15 +306,19 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
   const releaseAsset = options.releaseAsset ?? resolveReleaseAsset(platform, arch);
   const loadCloudflaredConfig = Effect.suspend(() => CloudflaredConfig).pipe(Effect.orDie);
   const managedRoot = path.join(options.baseDir, "tools", "cloudflared");
+
   const managedPathFor = (version: string) =>
     path.join(managedRoot, version, `${platform}-${arch}`, executableFileName(platform));
+
   const managedPath = managedPathFor(CLOUDFLARED_VERSION);
 
   const isExecutableFile = Effect.fn("cloudflared.isExecutableFile")(function* (
     executablePath: string,
   ) {
     const info = yield* fileSystem.stat(executablePath).pipe(Effect.option);
+
     if (Option.isNone(info) || info.value.type !== "File") return false;
+
     return platform === "win32" || (info.value.mode & 0o111) !== 0;
   });
 
@@ -324,10 +345,14 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
         Exit.isSuccess(exit) && exit.value !== null ? Duration.infinity : Duration.zero,
     },
   );
+
   const probeVersion = Effect.fn("cloudflared.probeVersion")(function* (executablePath: string) {
     const info = yield* fileSystem.stat(executablePath).pipe(Effect.option);
+
     if (Option.isNone(info) || info.value.type !== "File") return null;
+
     if (platform !== "win32" && (info.value.mode & 0o111) === 0) return null;
+
     return yield* Cache.get(
       versionCache,
       new VersionProbeKey({
@@ -344,17 +369,21 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
     expectedVersion?: string,
   ) {
     const version = yield* probeVersion(executablePath);
+
     if (version === null || compareCloudflaredVersions(version, CLOUDFLARED_MIN_VERSION) < 0) {
       return null;
     }
+
     if (expectedVersion !== undefined && version !== expectedVersion) {
       yield* Effect.logWarning("Ignoring a managed relay client that reports another version", {
         executablePath,
         expectedVersion,
         version,
       });
+
       return null;
     }
+
     return { status: "available", executablePath, source, version } satisfies AvailableRelayClient;
   });
 
@@ -363,6 +392,7 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
     const entries = yield* fileSystem
       .readDirectory(managedRoot)
       .pipe(Effect.orElseSucceed(() => []));
+
     return entries
       .filter(
         (entry) =>
@@ -377,59 +407,78 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
     const rawPathValue = (yield* HostProcess.Environment).PATH;
     // POSIX keeps the raw value, so trimming never turns " :/bin" into an empty entry.
     const pathValue = platform === "win32" ? rawPathValue?.trim() : rawPathValue;
+
     if (!pathValue) return null;
     const delimiter = platform === "win32" ? ";" : ":";
     const cwd = yield* HostProcess.WorkingDirectory;
+
     for (const directory of pathValue.split(delimiter)) {
       // POSIX shells search the working directory for an empty entry. Resolve it now: the
       // connector may be launched from elsewhere.
       const workingDirectoryEntry = directory === "" && platform !== "win32";
       const entry = platform === "win32" ? directory.trim().replace(/^"|"$/gu, "") : directory;
+
       if (entry.length === 0 && !workingDirectoryEntry) continue;
+
       const candidate = workingDirectoryEntry
         ? path.resolve(cwd, executableFileName(platform))
         : path.join(entry, executableFileName(platform));
+
       if (!(yield* isExecutableFile(candidate))) continue;
       const available = yield* compatibleCandidate(candidate, "path");
+
       if (available) return available;
       yield* Effect.logWarning("Skipping an incompatible relay client on PATH", {
         executablePath: candidate,
         minimumVersion: CLOUDFLARED_MIN_VERSION,
       });
     }
+
     return null;
   });
 
   const missingStatus: RelayClientStatus = { status: "missing", version: CLOUDFLARED_VERSION };
+
   const unsupportedStatus: RelayClientStatus = {
     status: "unsupported",
     platform,
     arch,
     version: CLOUDFLARED_VERSION,
   };
-  const resolve: RelayClientShape["resolve"] = Effect.gen(function* () {
+
+  const resolve: RelayClientService["resolve"] = Effect.gen(function* () {
     const config = yield* loadCloudflaredConfig;
+
     if (Option.isSome(config.executableOverride)) {
       const override = yield* compatibleCandidate(config.executableOverride.value, "override");
+
       if (override) return override;
       yield* Effect.logWarning(
         `${CLOUDFLARED_PATH_ENV_NAME} must point to cloudflared ${CLOUDFLARED_MIN_VERSION} or newer`,
         { executablePath: config.executableOverride.value },
       );
+
       return missingStatus;
     }
+
     const pinned = yield* compatibleCandidate(managedPath, "managed");
+
     if (pinned) return pinned;
+
     for (const version of yield* olderManagedVersions) {
       const older = yield* compatibleCandidate(managedPathFor(version), "managed");
+
       if (older) return older;
     }
+
     const pathExecutable = yield* resolvePathExecutable;
+
     if (pathExecutable) return pathExecutable;
+
     return releaseAsset ? missingStatus : unsupportedStatus;
   }).pipe(Effect.withSpan("cloudflared.resolve"));
 
-  const pruneManagedVersions: RelayClientShape["pruneManagedVersions"] = Effect.gen(function* () {
+  const pruneManagedVersions: RelayClientService["pruneManagedVersions"] = Effect.gen(function* () {
     // Retain the newest older release for rollback or older servers that cannot redownload it.
     for (const version of (yield* olderManagedVersions).slice(1)) {
       // Windows cannot delete another server's running connector; retry next prune.
@@ -465,7 +514,9 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
         stderr: "ignore",
       }),
     );
+
     const exitCode = Number(yield* child.exitCode);
+
     if (exitCode !== 0) {
       return yield* new CloudflaredCommandError({ command, exitCode });
     }
@@ -476,6 +527,7 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
     report: (stage: RelayClientInstallProgressStage) => Effect.Effect<void>,
   ) {
     yield* report("downloading");
+
     const response = yield* httpClient.execute(HttpClientRequest.get(asset.url)).pipe(
       Effect.timeout(CLOUDFLARED_DOWNLOAD_TIMEOUT),
       Effect.flatMap(HttpClientResponse.filterStatusOk),
@@ -488,6 +540,7 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
           }),
       ),
     );
+
     const bytes = new Uint8Array(
       yield* response.arrayBuffer.pipe(
         Effect.timeout(CLOUDFLARED_DOWNLOAD_TIMEOUT),
@@ -501,7 +554,9 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
         ),
       ),
     );
+
     yield* report("verifying");
+
     const checksum = yield* digest.digest(Digest.sha256, bytes).pipe(
       Effect.mapError(
         (cause) =>
@@ -512,12 +567,14 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
           }),
       ),
     );
+
     if (Hex.encode(checksum) !== asset.sha256) {
       return yield* new RelayClientInstallError({
         reason: "invalid_checksum",
         message: "Downloaded relay client checksum did not match the pinned release.",
       });
     }
+
     return bytes;
   });
 
@@ -540,12 +597,15 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
     lockPath: string,
   ) {
     const owner = `${process.pid}-${yield* random.uuidV4()}`;
+
     const candidate = yield* Effect.acquireRelease(
       fileSystem.makeTempDirectory({ directory: path.dirname(lockPath), prefix: ".lock-" }),
       (directory) =>
         fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
     );
+
     yield* fileSystem.writeFileString(path.join(candidate, owner), "");
+
     for (let attempt = 0; attempt < INSTALL_LOCK_RETRY_COUNT; attempt += 1) {
       const acquired = yield* Effect.acquireRelease(
         // Publish a populated directory atomically, with no ownerless acquisition window.
@@ -555,22 +615,29 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
         Effect.as(true),
         Effect.catchIf(isLockContention, () => Effect.succeed(false)),
       );
+
       if (acquired) return;
 
       const lockInfo = yield* fileSystem.stat(lockPath).pipe(Effect.option);
+
       if (Option.isNone(lockInfo)) continue;
+
       if (lockInfo.value.type === "Directory") {
         const owners = yield* fileSystem
           .readDirectory(lockPath)
           .pipe(Effect.orElseSucceed(() => []));
+
         let recovered = owners.length === 0;
+
         for (const entry of owners) {
           const pid = parseLockOwnerPid(entry);
+
           if (pid !== null && !processIsAlive(pid)) {
             yield* releaseOwnedLock(lockPath, entry);
             recovered = true;
           }
         }
+
         if (recovered) {
           yield* removeEmptyLock(lockPath);
           continue;
@@ -578,14 +645,17 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
       } else {
         const now = yield* Clock.currentTimeMillis;
         const mtime = lockInfo.value.mtime;
+
         if (Option.isSome(mtime) && now - mtime.value.getTime() > INSTALL_LOCK_LEGACY_STALE_MS) {
           // Nonrecursive removal also refuses a populated directory that replaced this file.
           yield* fileSystem.remove(lockPath, { force: true }).pipe(Effect.ignore);
           continue;
         }
       }
+
       yield* Effect.sleep(INSTALL_LOCK_RETRY_DELAY);
     }
+
     return yield* new RelayClientInstallError({
       reason: "install_locked",
       message: "Another relay client installation is still in progress.",
@@ -597,16 +667,22 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
   ) {
     yield* report("checking");
     const config = yield* loadCloudflaredConfig;
+
     if (Option.isSome(config.executableOverride)) {
       const override = yield* compatibleCandidate(config.executableOverride.value, "override");
+
       if (override) return override;
+
       return yield* new RelayClientInstallError({
         reason: "override_missing",
         message: `${CLOUDFLARED_PATH_ENV_NAME} must point to cloudflared ${CLOUDFLARED_MIN_VERSION} or newer.`,
       });
     }
+
     const existing = yield* compatibleCandidate(managedPath, "managed", CLOUDFLARED_VERSION);
+
     if (existing) return existing;
+
     if (!releaseAsset) {
       return yield* new RelayClientInstallError({
         reason: "unsupported_platform",
@@ -634,18 +710,22 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
           ),
       }),
     );
+
     return yield* Effect.gen(function* () {
       const afterLock = yield* compatibleCandidate(managedPath, "managed", CLOUDFLARED_VERSION);
+
       if (afterLock) return afterLock;
 
       const tempDirectory = yield* fileSystem.makeTempDirectoryScoped({
         directory: managedDirectory,
         prefix: ".install-",
       });
+
       const archivePath = path.join(
         tempDirectory,
         releaseAsset.archive === "tgz" ? "cloudflared.tgz" : executableFileName(platform),
       );
+
       const download = yield* downloadAsset(releaseAsset, report);
       yield* report("installing");
       yield* fileSystem
@@ -653,19 +733,23 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
         .pipe(wrapInstallFailure("write_failed", "Could not write the relay client download."));
 
       const executablePath = path.join(tempDirectory, executableFileName(platform));
+
       if (releaseAsset.archive === "tgz") {
         yield* runCommand("tar", ["-xzf", archivePath, "-C", tempDirectory]).pipe(
           wrapInstallFailure("write_failed", "Could not extract the relay client."),
         );
       }
+
       if (platform !== "win32") {
         yield* fileSystem
           .chmod(executablePath, 0o755)
           .pipe(wrapInstallFailure("write_failed", "Could not make the relay client executable."));
       }
+
       yield* report("validating");
       // Verify the pin so mislabeled assets cannot cause repeated redownloads.
       const installedVersion = yield* runVersionProbe(executablePath, INSTALL_VALIDATION_TIMEOUT);
+
       if (installedVersion !== CLOUDFLARED_VERSION) {
         return yield* new RelayClientInstallError({
           reason: "validation_failed",
@@ -687,6 +771,7 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
       yield* renameWhenUnlocked(stagedPath, managedPath).pipe(
         wrapInstallFailure("write_failed", "Could not activate the relay client."),
       );
+
       return {
         status: "available",
         executablePath: managedPath,
@@ -708,7 +793,8 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
       ),
     );
   });
-  const installWithProgress: RelayClientShape["installWithProgress"] = (report) =>
+
+  const installWithProgress: RelayClientService["installWithProgress"] = (report) =>
     installSemaphore.withPermit(
       installUnlocked((stage) =>
         report({
@@ -717,6 +803,7 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
         }),
       ).pipe(Effect.scoped),
     );
+
   const install = installWithProgress(() => Effect.void);
 
   return RelayClient.of({ resolve, install, installWithProgress, pruneManagedVersions });

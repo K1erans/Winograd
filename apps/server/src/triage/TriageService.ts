@@ -13,7 +13,7 @@ import * as Path from "effect/Path";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { buildTriageAppPrompt, type TriageSourceClone } from "./triagePrompt.ts";
+import { buildTriageAppPrompt, SourceClone, type TriageSourceClone } from "./triagePrompt.ts";
 import { triageSourceCacheDir, writeTriageSession } from "./triageSession.ts";
 
 const T3CODE_REPOSITORY_URL = "https://github.com/pingdotgg/t3code";
@@ -57,11 +57,14 @@ export const pickSourceRef = (lsRemoteOutput: string, version: string) => {
       .filter((fields): fields is [string, string] => fields.length === 2)
       .map(([commit, ref]) => [ref, commit]),
   );
+
   const tag = `v${version}`;
   // Annotated tags list the tag object first and the commit as `^{}`.
   const tagCommit = commits.get(`refs/tags/${tag}^{}`) ?? commits.get(`refs/tags/${tag}`);
+
   if (tagCommit !== undefined) return { ref: tag, commit: tagCommit };
   const mainCommit = commits.get("refs/heads/main");
+
   return mainCommit === undefined ? undefined : { ref: "main", commit: mainCommit };
 };
 
@@ -124,9 +127,11 @@ const make = Effect.gen(function* () {
   // Release tags never move, so one lookup serves every later session. Builds
   // with no tag track main, which does move, so they look it up each time.
   let releaseSource: { readonly ref: string; readonly commit: string } | undefined;
+
   const resolveSource = Effect.fn("TriageService.resolveSource")(function* () {
     if (releaseSource !== undefined) return releaseSource;
     const tag = `refs/tags/v${serverVersion}`;
+
     const listed = yield* runGit(
       "resolveSourceRef",
       sourceDir,
@@ -134,8 +139,11 @@ const make = Effect.gen(function* () {
       // Triage still starts without source; a dead network should not stall it.
       5_000,
     );
+
     const source = pickSourceRef(listed.stdout, serverVersion);
+
     if (source?.ref !== "main") releaseSource = source;
+
     return source;
   });
 
@@ -148,14 +156,16 @@ const make = Effect.gen(function* () {
   const startSourceClone = Effect.fn("TriageService.startSourceClone")(function* () {
     yield* fs.makeDirectory(sourceDir, { recursive: true });
     const source = yield* resolveSource();
+
     if (source === undefined) {
-      return {
-        _tag: "failed",
+      return SourceClone.failed({
         serverVersion,
         reason: "the repository listed neither the release tag nor main.",
-      } satisfies TriageSourceClone;
+      });
     }
+
     const directory = path.join(sourceDir, source.commit);
+
     if (yield* fs.exists(directory)) {
       // Our clones appear only when complete, but an agent may have cloned
       // here by hand and stopped partway.
@@ -166,14 +176,15 @@ const make = Effect.gen(function* () {
             Effect.orElseSucceed(() => ""),
           )
         : "";
+
       return head === source.commit
-        ? ({ _tag: "cloned", directory, serverVersion, ...source } as const)
-        : ({
-            _tag: "failed",
+        ? SourceClone.cloned({ directory, serverVersion, ...source })
+        : SourceClone.failed({
             serverVersion,
             reason: `${directory} exists but is not a complete checkout of ${source.commit}. Remove it first.`,
-          } satisfies TriageSourceClone);
+          });
     }
+
     if (!cloning.has(source.commit)) {
       cloning.add(source.commit);
       yield* cloneSource(source.commit).pipe(
@@ -182,20 +193,20 @@ const make = Effect.gen(function* () {
         Effect.forkIn(serviceScope),
       );
     }
-    return { _tag: "cloning", directory, serverVersion, ...source } as const;
+
+    return SourceClone.cloning({ directory, serverVersion, ...source });
   });
 
   const prepare: TriageService["Service"]["prepare"] = Effect.fn("TriageService.prepare")(
     function* (input) {
       const sourceClone = yield* startSourceClone().pipe(
         Effect.catch((error) =>
-          Effect.succeed<TriageSourceClone>({
-            _tag: "failed",
-            serverVersion,
-            reason: error.message,
-          }),
+          Effect.succeed<TriageSourceClone>(
+            SourceClone.failed({ serverVersion, reason: error.message }),
+          ),
         ),
       );
+
       const session = yield* writeTriageSession({
         baseDir: config.baseDir,
         paths: config,
@@ -207,6 +218,7 @@ const make = Effect.gen(function* () {
         Effect.provideService(Path.Path, path),
         Effect.mapError((cause) => new ServerPrepareTriageError({ cause })),
       );
+
       return { prompt: buildTriageAppPrompt(session.promptFilePath) };
     },
   );

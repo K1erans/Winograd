@@ -16,6 +16,7 @@ import { v2Project, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
 it("does not expose an archived snapshot failure message", () => {
   const environmentId = EnvironmentId.make("env-sensitive");
+
   const snapshotsAtom = createArchivedThreadSnapshotsAtomFamily<Error>({
     getSnapshotAtom: () =>
       Atom.make(
@@ -29,6 +30,7 @@ it("does not expose an archived snapshot failure message", () => {
     anyEnvironmentHidingAtom: Atom.make(false),
     labelPrefix: "test:archived-thread-snapshots",
   });
+
   const registry = AtomRegistry.make();
 
   expect(registry.get(snapshotsAtom(makeArchivedThreadsEnvironmentKey([environmentId])))).toEqual({
@@ -44,6 +46,7 @@ describe("archived delegated tasks follow their parent on another machine", () =
   const parentEnvironmentId = EnvironmentId.make("env-parent");
   const taskEnvironmentId = EnvironmentId.make("env-task");
   const parentId = ThreadId.make("thread-parent");
+
   const page = (
     threads: OrchestrationV2ArchivedShellSnapshot["threads"],
   ): OrchestrationV2ArchivedShellSnapshot => ({
@@ -52,6 +55,7 @@ describe("archived delegated tasks follow their parent on another machine", () =
     projects: [v2Project],
     threads,
   });
+
   const taskPage = page([
     {
       ...v2ThreadShell,
@@ -59,6 +63,7 @@ describe("archived delegated tasks follow their parent on another machine", () =
       delegatedFrom: { environmentId: parentEnvironmentId, threadId: parentId, title: "p" },
     },
   ]);
+
   const archivedTaggedParent = page([{ ...v2ThreadShell, id: parentId, tags: ["private"] }]);
 
   it.each([
@@ -93,7 +98,9 @@ describe("archived delegated tasks follow their parent on another machine", () =
       anyEnvironmentHidingAtom: Atom.make(true),
       labelPrefix: "test:archived-thread-snapshots",
     });
+
     const registry = AtomRegistry.make();
+
     const { snapshots } = registry.get(
       snapshotsAtom(
         makeArchivedThreadsEnvironmentKey(
@@ -101,6 +108,7 @@ describe("archived delegated tasks follow their parent on another machine", () =
         ),
       ),
     );
+
     const taskSnapshot = snapshots.find((entry) => entry.environmentId === taskEnvironmentId);
     expect(taskSnapshot?.snapshot.threads.length).toBe(tasks);
     registry.dispose();

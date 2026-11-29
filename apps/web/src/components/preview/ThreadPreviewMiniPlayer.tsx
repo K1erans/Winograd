@@ -75,6 +75,7 @@ import {
   resolvePreviewMiniPlayerSourceSize,
 } from "./previewMiniPlayerLayout";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { Predicate } from "effect";
 
 interface Props {
   readonly threadRef: ScopedThreadRef;
@@ -132,20 +133,26 @@ const miniPlayerDeviceViewId = (
 function useBrowserMiniPlayerSource(threadRef: ScopedThreadRef | null, tabId: string | null) {
   const previewState = useThreadPreviewState(threadRef);
   const snapshot = tabId === null ? null : (previewState.sessions[tabId] ?? null);
+
   const runtimeTabId =
     threadRef && tabId !== null
       ? previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId)
       : null;
+
   const desktopOverlay = tabId === null ? null : (previewState.desktopByTabId[tabId] ?? null);
   const layoutZoomFactor = useBrowserLayoutZoomFactor(desktopOverlay?.zoomFactor ?? 1);
+
   const fittedSourceContent = useBrowserSurfaceStore((state) =>
     runtimeTabId === null ? null : (state.byTabId[runtimeTabId]?.fittedSourceContent ?? null),
   );
+
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
+
   const serverTab =
     threadRef !== null &&
     snapshot?.runtime === "server" &&
     !rendersServerTabNatively(threadRef.environmentId, primaryEnvironmentId, snapshot);
+
   const streamViewport = useStreamedSourceSize((state) =>
     threadRef &&
     tabId !== null &&
@@ -154,6 +161,7 @@ function useBrowserMiniPlayerSource(threadRef: ScopedThreadRef | null, tabId: st
       ? state.viewport
       : null,
   );
+
   const sourceSize: PreviewMiniPlayerSize =
     serverTab && streamViewport
       ? streamViewport
@@ -162,6 +170,7 @@ function useBrowserMiniPlayerSource(threadRef: ScopedThreadRef | null, tabId: st
           fittedSourceContent,
           layoutZoomFactor,
         );
+
   return { serverEpoch: previewState.serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize };
 }
 
@@ -171,23 +180,30 @@ export function useThreadPreviewCanvasSource(
   miniPlayer: PreviewMiniPlayerState | null,
 ): ChatCanvasPreview | null {
   const source = miniPlayer?.source ?? null;
+
   const browser = useBrowserMiniPlayerSource(
     threadRef,
     source?.kind === "browser" ? source.tabId : null,
   );
+
   const sourceKey = source ? previewMiniPlayerSourceKey(source) : null;
+
   const screen = useAtomValue(
     threadRef && source?.kind === "device"
       ? deviceStreamScreenAtom(miniPlayerDeviceViewId(threadRef, source))
       : NO_DEVICE_SCREEN_ATOM,
   );
+
   const heldSource = useHeldSourceSize((state) =>
     threadRef && sourceKey !== null && state?.key === streamedSourceKey(threadRef, sourceKey)
       ? state.source
       : null,
   );
+
   if (!miniPlayer || !source || sourceKey === null) return null;
+
   if (source.kind === "browser" && !browser.snapshot) return null;
+
   return {
     key: sourceKey,
     width: miniPlayer.width,
@@ -203,6 +219,7 @@ export function useThreadPreviewCanvasSource(
 
 export function ThreadPreviewMiniPlayer({ threadRef, miniPlayer }: Props) {
   const { source } = miniPlayer;
+
   return source.kind === "browser" ? (
     <BrowserMiniPlayer
       key={source.tabId}
@@ -223,16 +240,22 @@ export function ThreadPreviewMiniPlayer({ threadRef, miniPlayer }: Props) {
 function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly tabId: string }) {
   const gt = useGT();
   const httpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
+
   const { serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize } =
     useBrowserMiniPlayerSource(threadRef, tabId);
+
   const runtimeTabId = previewRuntimeTabId(threadRef, serverEpoch, tabId);
   const recordingTabIds = useActiveBrowserRecordingTabIds();
+
   const recording =
     recordingTabIds.has(runtimeTabId) ||
     findActiveBrowserRecordingRuntimeTabId(threadRef, tabId) !== null;
+
   const serverSurfaceRef = useRef<ServerBrowserHandle | null>(null);
+
   const serverPictureInPicture =
     useServerPictureInPictureKey() === serverPictureInPictureKey(threadRef.threadId, tabId);
+
   const viewportKey = streamedSourceKey(
     threadRef,
     previewMiniPlayerSourceKey(browserMiniPlayerSource(tabId)),
@@ -257,6 +280,7 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
         const operation = desktopOverlay?.pictureInPicture
           ? previewBridge.pictureInPicture.close
           : previewBridge.pictureInPicture.open;
+
         await operation(runtimeTabId);
       }
     } catch (error) {
@@ -271,12 +295,17 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
   };
 
   if (!snapshot) return null;
-  const pdfUrl =
-    snapshot.navStatus._tag === "Success"
-      ? previewPdfAssetUrl(snapshot.navStatus.url, httpBaseUrl)
-      : null;
-  const loadFailed = snapshot.navStatus._tag === "LoadFailed" ? snapshot.navStatus : null;
+
+  const pdfUrl = Predicate.isTagged(snapshot.navStatus, "Success")
+    ? previewPdfAssetUrl(snapshot.navStatus.url, httpBaseUrl)
+    : null;
+
+  const loadFailed = Predicate.isTagged(snapshot.navStatus, "LoadFailed")
+    ? snapshot.navStatus
+    : null;
+
   const poppedOut = serverTab ? serverPictureInPicture : Boolean(desktopOverlay?.pictureInPicture);
+
   const canPopOut = serverTab
     ? poppedOut || (pdfUrl === null && supportsServerPictureInPicture())
     : true;
@@ -385,11 +414,14 @@ function DeviceMiniPlayer({
   const viewId = miniPlayerDeviceViewId(threadRef, source);
   const screen = useAtomValue(deviceStreamScreenAtom(viewId));
   const sourceSize = resolveDeviceMiniPlayerSourceSize(source.platform, screen);
+
   const device = deviceState.devices.find(
     (entry) => entry.hostId === source.hostId && entry.id === source.deviceId,
   );
+
   const host = deviceState.hosts.find((entry) => entry.id === source.hostId);
   const hostLabel = host?.label ?? gt("Device host");
+
   const cornerRadius = (player: PreviewMiniPlayerSize) =>
     resolveDeviceMiniPlayerCornerRadius(source.platform, player);
 
@@ -467,11 +499,14 @@ function MiniPlayerShell({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- document pointerdown listener closes the open pill on an outside press
   useEffect(() => {
     if (!pillOpen) return;
+
     const dismiss = (event: PointerEvent) => {
       if (event.target instanceof Node && handleRef.current?.contains(event.target)) return;
       setPillOpen(false);
     };
+
     document.addEventListener("pointerdown", dismiss, true);
+
     return () => document.removeEventListener("pointerdown", dismiss, true);
   }, [pillOpen]);
   const container = canvas?.container ?? null;
@@ -489,16 +524,20 @@ function MiniPlayerShell({
   /** Every way a gesture stops comes through here; returns the gesture it ended. */
   const finishGesture = () => {
     const gesture = gestureRef.current;
+
     if (!gesture) return null;
     gestureRef.current = null;
     handleTappedRef.current = false;
     const handle = captureRef.current;
     captureRef.current = null;
+
     if (handle?.hasPointerCapture(gesture.pointerId)) {
       handle.releasePointerCapture(gesture.pointerId);
     }
+
     if (gesture.direction === null) return gesture;
     useHeldSourceSize.setState((state) => (state?.key === heldSourceKey ? null : state), true);
+
     const settled =
       frame && container
         ? settlePreviewMiniPlayerResize({
@@ -509,19 +548,24 @@ function MiniPlayerShell({
             container,
           })
         : null;
+
     if (settled) {
       usePreviewMiniPlayerStore
         .getState()
         .resize(threadRef, sourceKey, settled.width, { x: settled.x, y: settled.y });
     }
+
     return gesture;
   };
+
   const endInterruptedGesture = useEffectEvent(() => {
     finishGesture();
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window blur ends a gesture whose release went to another window, and unmount ends one in progress
   useEffect(() => {
     window.addEventListener("blur", endInterruptedGesture);
+
     return () => {
       window.removeEventListener("blur", endInterruptedGesture);
       useHeldSourceSize.setState((state) => (state?.key === heldSourceKey ? null : state), true);
@@ -545,9 +589,11 @@ function MiniPlayerShell({
       moved: false,
     };
     captureRef.current = event.currentTarget;
+
     if (direction !== null) {
       useHeldSourceSize.setState({ key: heldSourceKey, source: sourceSize }, true);
     }
+
     event.currentTarget.setPointerCapture(event.pointerId);
     event.preventDefault();
     event.stopPropagation();
@@ -555,19 +601,27 @@ function MiniPlayerShell({
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLElement>) => {
     const gesture = gestureRef.current;
+
     if (!gesture || !container) return;
     const step = stepPreviewMiniPlayerGesture(gesture, event, container);
+
     if (step.kind === "ignore") return;
+
     if (step.kind === "end") {
       finishGesture();
+
       return;
     }
+
     if (!gesture.moved) gestureRef.current = { ...gesture, moved: true };
     const store = usePreviewMiniPlayerStore.getState();
+
     if (step.kind === "move") {
       store.move(threadRef, sourceKey, step.position);
+
       return;
     }
+
     store.resize(threadRef, sourceKey, step.frame.width, { x: step.frame.x, y: step.frame.y });
   };
 

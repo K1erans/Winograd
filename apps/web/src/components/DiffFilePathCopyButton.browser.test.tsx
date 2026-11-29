@@ -11,10 +11,12 @@ it("explains a denied clipboard write and lets the same path be copied again", a
       <DiffFilePathCopyButton filePath="apps/web/src/index.ts" workspaceRoot="/repo" />
     </AnchoredToastProvider>,
   );
+
   using write = vi
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValueOnce(new DOMException("Clipboard access denied", "NotAllowedError"))
     .mockResolvedValue(undefined);
+
   using _console = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
   const copy = screen.getByRole("button", { name: "Copy file path" });
@@ -35,6 +37,7 @@ it("copies a Windows workspace's file path with Windows separators", async () =>
       <DiffFilePathCopyButton filePath="apps/web/src/index.ts" workspaceRoot="C:\repo" />
     </AnchoredToastProvider>,
   );
+
   using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
 
   await screen.getByRole("button", { name: "Copy file path" }).click();

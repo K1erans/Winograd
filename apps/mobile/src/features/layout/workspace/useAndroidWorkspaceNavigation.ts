@@ -5,6 +5,7 @@ import { returnToAndroidWorkspaceList } from "../../../lib/android-workspace-nav
 
 export function useWorkspaceBackNavigation() {
   const navigation = useNavigation();
+
   return () => {
     if (Platform.OS === "android") returnToAndroidWorkspaceList(navigation);
     else if (navigation.canGoBack()) navigation.goBack();
@@ -17,13 +18,17 @@ export function useAndroidWorkspaceBack() {
   useFocusEffect(
     useCallback(() => {
       if (Platform.OS !== "android") return;
+
       const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
         if (Keyboard.isVisible()) Keyboard.dismiss();
         else goBack();
+
         return true;
       });
+
       return () => subscription.remove();
     }, [goBack]),
   );
+
   return goBack;
 }

@@ -6,10 +6,17 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
 
-const state = vi.hoisted(() => ({ respond: vi.fn(), approvalsAtom: null as unknown }));
+interface ApprovalStubs {
+  respond: ReturnType<typeof vi.fn>;
+  approvalsAtom: unknown;
+}
+
+const state = vi.hoisted((): ApprovalStubs => ({ respond: vi.fn(), approvalsAtom: null }));
 
 vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
+
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.respond }));
+
 vi.mock("../../state/threads", () => ({
   childThreadApprovalsAtom: () => state.approvalsAtom,
   threadEnvironment: { respondToApproval: {} },
@@ -22,10 +29,12 @@ function setup() {
   state.respond
     .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Child environment offline"))))
     .mockResolvedValueOnce(AsyncResult.success(undefined));
+
   const thread = {
     environmentId: EnvironmentId.make("child-env"),
     threadId: ThreadId.make("child"),
   };
+
   state.approvalsAtom = Atom.make<ReadonlyArray<ChildThreadApproval>>([
     {
       thread,
@@ -39,6 +48,7 @@ function setup() {
       },
     },
   ]);
+
   return thread;
 }
 

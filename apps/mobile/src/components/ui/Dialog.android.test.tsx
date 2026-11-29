@@ -4,14 +4,17 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 // Every click handler a button was rendered with, so a test can deliver a
 // native event that was dispatched against an older render.
-const renderedClicks = vi.hoisted(() => [] as Array<() => void>);
+const renderedClicks = vi.hoisted(() => new Array<() => void>());
 
 vi.mock("@expo/ui/jetpack-compose", () => {
   const Slot = (props: { readonly children?: ReactNode }) => <div>{props.children}</div>;
+
   const Button = (props: { readonly children?: ReactNode; readonly onClick?: () => void }) => {
     if (props.onClick) renderedClicks.push(props.onClick);
+
     return <button onClick={props.onClick}>{props.children}</button>;
   };
+
   return {
     AlertDialog: Object.assign(Slot, {
       Title: Slot,
@@ -26,18 +29,22 @@ vi.mock("@expo/ui/jetpack-compose", () => {
     Icon: () => null,
     OutlinedTextField: Object.assign(Slot, { Label: Slot, Placeholder: Slot }),
     Text: Slot,
-    useNativeState: (value: unknown) => ({ get: () => value }),
+    useNativeState: <Value,>(value: Value) => ({ get: () => value }),
   };
 });
+
 vi.mock("./NativeThemeHost.android", () => ({
   NativeThemeHost: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
 }));
+
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeVariables: {} }),
 }));
+
 vi.mock("../../features/settings/appearance/useScaledTextRole", () => ({
   useScaledTextRole: () => ({}),
 }));
+
 vi.mock("../../lib/mobileTheme", () => ({ themeColorWithContrast: () => "#ffffff" }));
 
 import * as Dialog from "./Dialog.android";
@@ -51,6 +58,7 @@ function mountHost() {
   const root = createRoot(container);
   roots.push(root);
   act(() => root.render(<Dialog.Host />));
+
   return { root, container };
 }
 

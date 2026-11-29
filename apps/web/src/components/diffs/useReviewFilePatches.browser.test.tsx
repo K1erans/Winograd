@@ -8,7 +8,9 @@ import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 
 type PatchAtom = Atom.Writable<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>;
+
 const state = vi.hoisted(() => ({ patches: new Map<string, PatchAtom>() }));
+
 vi.mock("~/state/review", () => ({
   reviewEnvironment: {
     diffFilePatch: (target: {
@@ -16,12 +18,14 @@ vi.mock("~/state/review", () => ({
     }) => {
       const key = JSON.stringify([target.input.cacheKey, target.input.request.file.path]);
       let atom = state.patches.get(key);
+
       if (!atom) {
         atom = Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>(
           AsyncResult.initial(),
         );
         state.patches.set(key, atom);
       }
+
       return atom;
     },
   },
@@ -55,6 +59,7 @@ function Probe({ source }: { source: ReviewDiffPreviewSource }) {
     previewInput: { cwd: "/project", metadataOnly: true },
     preview: null,
   });
+
   return (
     <>
       <button onClick={() => files.requestFile("f.txt")}>Open f</button>
@@ -76,19 +81,23 @@ it("retains automatic and explicitly opened files through metadata insertion, re
   const registry = AtomRegistry.make();
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
   const tracked = source(["b.txt", "c.txt", "d.txt", "e.txt", "f.txt"], "tracked");
+
   const view = (source: ReviewDiffPreviewSource) => (
     <RegistryContext.Provider value={registry}>
       <Probe source={source} />
     </RegistryContext.Provider>
   );
+
   await using screen = await render(view(tracked));
   await userEvent.click(screen.getByRole("button", { name: "Open f" }));
   const atom = [...state.patches].find(([key]) => JSON.parse(key)[1] === "f.txt")![1];
+
   const loaded = AsyncResult.success({
     ...tracked,
     diff: "diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -1 +1 @@\n-old\n+new\n",
     files: tracked.files!.filter((f) => f.path === "f.txt"),
   });
+
   await act(() => registry.set(atom, loaded));
   await expect.element(screen.getByText("f.txt:loaded")).toBeVisible();
   const automatic = [...state.patches].find(([key]) => JSON.parse(key)[1] === "e.txt")![1];
@@ -132,11 +141,13 @@ it("preserves deletion and addition patches for a file replaced by a symlink", a
   const registry = AtomRegistry.make();
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
   const metadata = source(["entry"], "type-change");
+
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
       <Probe source={metadata} />
     </RegistryContext.Provider>,
   );
+
   const atom = [...state.patches.values()][0]!;
   await act(() =>
     registry.set(

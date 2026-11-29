@@ -20,20 +20,31 @@ import { Profiler, useState, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-const state = vi.hoisted(() => ({
-  threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
-  workflow: null as unknown,
-  commandResult: undefined as unknown,
-}));
+interface QueueStubs {
+  threadState: Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>;
+  workflow: unknown;
+  commandResult: unknown;
+}
+
+const state = vi.hoisted(
+  (): QueueStubs => ({
+    // SAFETY: the threads mock below installs the real atom before any component reads it.
+    threadState: null as never,
+    workflow: null,
+    commandResult: undefined,
+  }),
+);
 
 vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
   ...(await importOriginal()),
+  // SAFETY: each test stores a workflow shaped like the fields the control reads.
   deriveThreadQueueWorkflowState: (() => state.workflow) as never,
 }));
 
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   // The linked environment is connected, but its thread is not in the loaded shell.
+  // SAFETY: the control reads only the shell title.
   useQuietThreadShell: ((target: { readonly environmentId: string } | null) =>
     target === null || target.environmentId === "environment:linked"
       ? null
@@ -42,12 +53,14 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 
 vi.mock(import("../../state/environments"), async (importOriginal) => ({
   ...(await importOriginal()),
+  // SAFETY: the control only checks whether the environment exists.
   useEnvironment: ((environmentId: string | null) =>
     environmentId === "environment:linked" ? { environmentId } : null) as never,
 }));
 
 vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
+  // SAFETY: the control reads only the scheduled task titles.
   useEnvironmentQuery: (() => ({
     data: { tasks: [{ id: "task:webhook", title: "PR dispatcher" }] },
   })) as never,
@@ -57,6 +70,7 @@ vi.mock(import("../../state/query"), async (importOriginal) => ({
 vi.mock(import("../../state/threads"), async (importOriginal) => {
   const { createEnvironmentThreadDetailAtoms, EMPTY_ENVIRONMENT_THREAD_STATE } =
     await import("@t3tools/client-runtime/state/threads");
+
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const Option = await import("effect/Option");
   const { makeThreadProjectionFixture } = await import("../../test-fixtures");
@@ -66,6 +80,7 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
       data: Option.some(makeThreadProjectionFixture()),
     }),
   ).pipe(Atom.keepAlive);
+
   return {
     ...(await importOriginal()),
     environmentThreadDetails: createEnvironmentThreadDetailAtoms(() => state.threadState),
@@ -74,11 +89,13 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
 
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
+  // SAFETY: each test stores the command result shape the control handles.
   useAtomCommand: (() => async () => state.commandResult) as never,
 }));
 
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
   ...(await importOriginal()),
+  // SAFETY: the stub keeps the hook's call shape and returns one URL per resource.
   useAssetUrls: ((_environmentId: never, resources: ReadonlyArray<{ attachmentId: string }>) =>
     resources.map((resource) => `https://assets.test/${resource.attachmentId}`)) as never,
 }));
@@ -99,9 +116,9 @@ function setup() {
 }
 
 const baseProps = {
-  environmentId: "environment:test" as never,
+  environmentId: EnvironmentId.make("environment:test"),
   optimisticMessages: [],
-  threadId: "thread:test" as never,
+  threadId: ThreadId.make("thread:test"),
   editingRunId: null,
   editBlockedReason: null,
   onEditQueuedRun: () => undefined,
@@ -119,6 +136,7 @@ it.each([false, true])(
   "opens queued images in the existing gallery, pending=%s",
   async (pending) => {
     setup();
+
     const attachments = ["first.png", "second.png"].map((name) => ({
       type: "image" as const,
       id: name,
@@ -126,6 +144,7 @@ it.each([false, true])(
       mimeType: "image/png",
       sizeBytes: 128,
     }));
+
     state.workflow = {
       activeRun: null,
       queuedRuns: pending
@@ -138,8 +157,10 @@ it.each([false, true])(
             },
           ],
     };
+
     function QueueWithGallery() {
       const [preview, setPreview] = useState<ExpandedImagePreview | null>(null);
+
       return (
         <>
           <QueuedRunsControl
@@ -167,6 +188,7 @@ it.each([false, true])(
         </>
       );
     }
+
     await using _screen = await renderUi(<QueueWithGallery />);
 
     await page.getByRole("button", { name: "Preview second.png", exact: true }).click();
@@ -183,6 +205,7 @@ it.each([false, true])(
 it("previews assistant quotes as readable text and preserves the citation when editing", async () => {
   setup();
   const quotedText = "Cache the parsed config per worktree.";
+
   const quote = serializeAssistantCitation({
     version: 1,
     environmentId: EnvironmentId.make("environment:test"),
@@ -194,12 +217,15 @@ it("previews assistant quotes as readable text and preserves the citation when e
     prefix: "",
     suffix: "",
   });
+
   const quoteAndText = `${quote}\n\nWhy per worktree?`;
+
   const inlineImage = formatComposerContextReference({
     kind: "image",
     contextId: toComposerContextId("header"),
     label: "header.png",
   });
+
   state.workflow = {
     activeRun: { id: "run:active" },
     canPromoteToSteer: true,
@@ -242,37 +268,39 @@ it("previews assistant quotes as readable text and preserves the citation when e
 
 it("shows who sent a queued message and folds automation and agent prompts", async () => {
   setup();
-  const message = (id: string, fields: Record<string, unknown>) => ({
+
+  const message = <Fields extends object>(id: string, fields: Fields) => ({
     id,
     role: "user",
     createdAt: DateTime.makeUnsafe("2026-10-27T12:00:00.000Z"),
     ...fields,
   });
+
   state.workflow = {
     activeRun: { id: "run:active" },
     canPromoteToSteer: true,
     queuedRuns: [
-      [
-        "run:automation",
-        "GitHub labeled a pull request.\nFollow the runbook.",
-        {
+      {
+        runId: "run:automation",
+        text: "GitHub labeled a pull request.\nFollow the runbook.",
+        fields: {
           createdBy: "agent",
           scheduledTaskId: "task:webhook",
         },
-      ],
-      [
-        "run:agent",
-        "Review finished.",
-        {
+      },
+      {
+        runId: "run:agent",
+        text: "Review finished.",
+        fields: {
           createdBy: "agent",
           creationSource: "provider",
           senderThreadId: "thread:lead",
         },
-      ],
-      [
-        "run:linked",
-        "Linked review finished.",
-        {
+      },
+      {
+        runId: "run:linked",
+        text: "Linked review finished.",
+        fields: {
           createdBy: "agent",
           creationSource: "mcp",
           linkedSender: {
@@ -281,20 +309,20 @@ it("shows who sent a queued message and folds automation and agent prompts", asy
             title: "Title when sent",
           },
         },
-      ],
-      [
-        "run:server",
-        "Continue where you left off.",
-        {
+      },
+      {
+        runId: "run:server",
+        text: "Continue where you left off.",
+        fields: {
           createdBy: "agent",
           creationSource: "server",
         },
-      ],
-    ].map(([runId, text, fields]) => ({
+      },
+    ].map(({ runId, text, fields }) => ({
       run: { id: runId, userMessageId: `${runId}:message` },
       text,
       attachments: [],
-      message: message(`${runId}:message`, { text, ...(fields as object) }),
+      message: message(`${runId}:message`, { text, ...fields }),
     })),
   };
   const onOpenThread = vi.fn();
@@ -334,6 +362,7 @@ it("stays inside the timeline scroller instead of growing the chat column", asyn
       },
     ],
   };
+
   // Mirrors ChatView: a scrollable column, a positioned wrapper, then a non-positioned scroller.
   await using screen = await renderUi(
     <div data-testid="column" style={{ height: 200, overflowY: "auto" }}>
@@ -345,6 +374,7 @@ it("stays inside the timeline scroller instead of growing the chat column", asyn
       </div>
     </div>,
   );
+
   await expect.element(page.getByText("Later", { exact: true })).toBeInTheDocument();
   const column = screen.getByTestId("column").element();
   expect(column.scrollHeight).toBe(column.clientHeight);
@@ -367,6 +397,7 @@ it("does not re-render while assistant text streams into the thread", async () =
   const base = makeThreadProjectionFixture();
   // Each delta replaces only the streaming reply; every other item keeps its identity.
   const timeline = makeStreamingTimelineFixture().visibleTurnItems;
+
   const thread = (text: string, done = false) => {
     const items = timeline.map((entry) =>
       entry.item.type === "assistant_message" && entry.item.streaming
@@ -378,6 +409,7 @@ it("does not re-render while assistant text streams into the thread", async () =
           }
         : entry,
     );
+
     return AsyncResult.success<EnvironmentThreadState>({
       ...EMPTY_ENVIRONMENT_THREAD_STATE,
       data: Option.some({
@@ -387,11 +419,13 @@ it("does not re-render while assistant text streams into the thread", async () =
       }),
     });
   };
+
   const registry = AtomRegistry.make();
   await using stack = new AsyncDisposableStack();
   stack.defer(() => registry.dispose());
   registry.set(state.threadState, thread("Hel"));
   let renders = 0;
+
   await using _screen = await renderUi(
     <RegistryContext.Provider value={registry}>
       <Profiler id="queue" onRender={() => (renders += 1)}>
@@ -399,6 +433,7 @@ it("does not re-render while assistant text streams into the thread", async () =
       </Profiler>
     </RegistryContext.Provider>,
   );
+
   await expect.element(page.getByText("Run the tests next", { exact: true })).toBeVisible();
   const settled = renders;
 
@@ -434,6 +469,7 @@ it("tells the user why Send now was rejected", async () => {
       }),
     ),
   );
+
   await using _screen = await renderUi(
     <ToastProvider timeout={0}>
       <QueuedRunsControl {...baseProps} />

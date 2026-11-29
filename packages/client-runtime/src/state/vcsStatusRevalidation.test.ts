@@ -11,23 +11,32 @@ function setup(options: { readonly connected?: boolean; readonly wake?: boolean 
   const connectedAtom = Atom.make(options.connected ?? false);
   const wakes = new Set<() => void>();
   const run = vi.fn(() => Effect.succeed(null));
-  const family = createVcsStatusRevalidationAtomFamily({
-    refreshStatus: { label: "refresh-status", run },
-    ...(options.connected === undefined ? {} : { connected: () => connectedAtom }),
-    ...(options.wake
+
+  const base = { refreshStatus: { label: "refresh-status", run } };
+
+  const connected =
+    options.connected === undefined ? base : { ...base, connected: () => connectedAtom };
+
+  const family = createVcsStatusRevalidationAtomFamily(
+    options.wake
       ? {
+          ...connected,
           subscribeWake: (wake: () => void) => {
             wakes.add(wake);
+
             return () => wakes.delete(wake);
           },
           wakeDebounceMs: 250,
         }
-      : {}),
-  });
+      : connected,
+  );
+
   const registry = AtomRegistry.make();
+
   const wake = () => {
     for (const listener of wakes) listener();
   };
+
   return { registry, family, connectedAtom, run, wakes, wake };
 }
 
@@ -62,6 +71,7 @@ describe("createVcsStatusRevalidationAtomFamily", () => {
 
   it("debounces wake signals and stops listening with the last subscriber", () => {
     vi.useFakeTimers();
+
     try {
       const { registry, family, run, wakes, wake } = setup({ wake: true });
       const unmount = registry.mount(family({ environmentId, cwd: "/repo" }));

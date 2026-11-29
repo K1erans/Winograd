@@ -18,10 +18,8 @@ interface ComposerPendingApprovalActionsProps {
   canRespond: boolean;
   disabled?: boolean;
   options?: ReadonlyArray<ProviderApprovalOption> | undefined;
-  onRespondToApproval: (
-    requestId: RuntimeRequestId,
-    decision: ProviderApprovalDecision,
-  ) => Promise<unknown>;
+  /** Fire-and-forget: the caller owns pending state and error reporting. */
+  onRespondToApproval: (requestId: RuntimeRequestId, decision: ProviderApprovalDecision) => void;
 }
 
 const DEFAULT_APPROVAL_OPTIONS = [
@@ -53,9 +51,11 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   const m = useMessages();
   // Provider options carry server-authored labels; only the built-in defaults are translated.
   const optionLabel = (label: string) => (options === DEFAULT_APPROVAL_OPTIONS ? m(label) : label);
+
   const primaryOptions = options.filter(
     (option) => option.decision === "decline" || option.decision === "accept",
   );
+
   const moreOptions = options.filter(
     (option) => option.decision !== "decline" && option.decision !== "accept",
   );
@@ -72,6 +72,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
             }
           },
         };
+
         const content = (
           <>
             {option.warning ? <TriangleAlertIcon className="size-3 shrink-0" /> : null}
@@ -80,6 +81,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
             </span>
           </>
         );
+
         const button =
           presentation === "inline" ? (
             <InlineButton
@@ -99,6 +101,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
               {content}
             </Button>
           );
+
         return option.warning ? (
           <SharedTooltipTrigger key={option.decision} render={button} label={option.warning} />
         ) : (
@@ -141,6 +144,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
                   </span>
                 </MenuItem>
               );
+
               return option.warning ? (
                 <SharedTooltipTrigger key={option.decision} render={item} label={option.warning} />
               ) : (

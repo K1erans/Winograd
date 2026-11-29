@@ -30,10 +30,14 @@ import { engineTag, type WorkflowDefinition } from "./workflow.ts";
 import * as Workflows from "./Workflows.ts";
 
 /** Waits to be let go. */
+const PERMISSION_DENIED: PlatformError.SystemErrorTag = "PermissionDenied";
+const UPDATED: FileSystem.WatchEvent.Update["_tag"] = "Update";
+
 const hold = `T3.workflow("hold", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
   Effect.map(T3.wait("go", { returns: Schema.String }), (said) => Option.getOrElse(said, () => "nobody")),
 );
 `;
+
 const greet = (says: string) => `const { workflow } = T3;
 workflow("greet", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
   Effect.succeed(${JSON.stringify(says)}),
@@ -66,6 +70,7 @@ const setup = Effect.fn("setup")(function* (
     ),
     database,
   );
+
   const made = WorkflowRuntime.make(
     Effect.succeed(
       (definitions: ReadonlyArray<WorkflowDefinition>) =>
@@ -83,6 +88,7 @@ const setup = Effect.fn("setup")(function* (
     directory,
     Effect.succeed(true),
   ).pipe(Effect.provideService(FileSystem.FileSystem, wrap(fileSystem)));
+
   return { fileSystem, at, directory, made, runtime: Layer.effectContext(made) };
 });
 
@@ -116,38 +122,49 @@ it.effect(
           dropped.problems[0]?.message ?? "",
           "hold@1 is no longer defined, and 1 of its runs",
         );
+
         // Nor one that exports something shaped like a workflow without what the engine walks.
-        const shaped = yield* definitions.save(
+        const lookalike = yield* definitions.save(
           "shaped.ts",
           'export default [{ name: "shaped", version: 1, body: () => Effect.void }];\n',
         );
-        assert.include(shaped.problems[0]?.message ?? "", "is not a workflow");
+
+        assert.include(lookalike.problems[0]?.message ?? "", "is not a workflow");
+
         // Nor one with an option nothing reads, or a time a schedule cannot fire at.
         const misspelt = yield* definitions.save(
           "misspelt.ts",
           'T3.workflow("misspelt", { version: 1, payload: Schema.Struct({}), retries: 2 }, () => Effect.void);\n',
         );
+
         assert.include(misspelt.problems[0]?.message ?? "", "does not take `retries`");
+
         const late = yield* definitions.save(
           "late.ts",
           'T3.workflow("late", { version: 1, payload: T3.Tick, triggers: [T3.daily("9am")] }, () => Effect.void);\n',
         );
+
         assert.include(late.problems[0]?.message ?? "", "24-hour time");
+
         const banana = yield* definitions.save(
           "banana.ts",
           'T3.workflow("banana", { version: 1, payload: T3.Tick, triggers: [T3.every("banana")] }, () => Effect.void);\n',
         );
+
         assert.include(banana.problems[0]?.message ?? "", 'Write one such as "5 minutes"');
+
         const twoHooks = yield* definitions.save(
           "hooks.ts",
           'T3.workflow("hooks", { version: 1, payload: T3.WebhookRequest, triggers: [T3.webhook("in"), T3.webhook("in")] }, () => Effect.void);\n',
         );
+
         assert.include(twoHooks.problems[0]?.message ?? "", 'two hooks named "in"');
         assert.include((yield* definitions.remove("hold.ts")).problems[0]?.message ?? "", "hold@1");
         assert.deepStrictEqual(
           (yield* definitions.read).files.map((file) => file.name),
           ["hold.ts"],
         );
+
         // The same change made outside the app is refused as a whole: the file still reads as the
         // version that runs, until it is put back.
         const told = (wanted: boolean) =>
@@ -155,15 +172,18 @@ it.effect(
             Stream.filter((snapshot) => (snapshot.definition?.problem != null) === wanted),
             Stream.runHead,
           );
+
         yield* fileSystem.writeFileString(at("hold.ts"), greet("hello"));
         yield* told(true);
         assert.deepStrictEqual(
           (yield* definitions.read).files.map((file) => file.workflows),
           [["hold@1"]],
         );
+
         // Only that file is held back: another file's change still runs, and the held one says why.
         const other =
           'T3.workflow("other", { version: 1, payload: Schema.Struct({}) }, () => Effect.void);\n';
+
         // A file the folder's naming leaves out says so, instead of never running without a word.
         yield* fileSystem.writeFileString(at("my flow.ts"), other);
         assert.deepStrictEqual(yield* definitions.save("other.ts", other), {
@@ -209,6 +229,7 @@ it.effect(
             Stream.filter((snapshot) => (snapshot.definition?.problem != null) === wanted),
             Stream.runHead,
           );
+
         yield* fileSystem.writeFileString(at("greet.ts"), "T3.workflow(");
         yield* problem(true);
         const read = yield* definitions.read;
@@ -237,9 +258,11 @@ it.effect(
         );
         // A file taken away takes its workflows with it.
         assert.deepStrictEqual(yield* definitions.remove("greet.ts"), saved);
+
         const gone = yield* workflows
           .start("greet", {}, { idempotencyKey: "g4" })
           .pipe(Effect.flip);
+
         assert.equal(gone._tag, "WorkflowNotRegisteredError");
         // With no file left, nothing runs, and the runs that ended can still be read.
         assert.deepStrictEqual(yield* definitions.remove("hold.ts"), saved);
@@ -263,6 +286,7 @@ it.effect(
       let refuse = false;
       // What each engine was built to run. One that registers `broken` does not come up.
       const builds: Array<ReadonlyArray<string>> = [];
+
       // No file events: only the runtime's own retry can pick up what changed.
       const { at, fileSystem, runtime } = yield* setup(
         (real) => ({
@@ -271,7 +295,7 @@ it.effect(
             refuse
               ? Effect.fail(
                   PlatformError.systemError({
-                    _tag: "PermissionDenied",
+                    _tag: PERMISSION_DENIED,
                     module: "FileSystem",
                     method: "exists",
                     pathOrDescriptor: target,
@@ -285,6 +309,7 @@ it.effect(
             ? Layer.effect(Workflows.Workflows, Effect.die(new Error("broken took it down")))
             : Layer.sync(Workflows.Workflows, () => {
                 builds.push(definitions.map(engineTag));
+
                 return Workflows.disabled;
               }),
       );
@@ -292,10 +317,12 @@ it.effect(
       yield* Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
         const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+
         const revision = Effect.map(
           Stream.runHead(Workflows.wholeLists(workflows.watch)),
           (snapshot) => Option.getOrThrow(snapshot).definition?.revision ?? 0,
         );
+
         refuse = true;
         // Written, but the folder could not be listed, so it is not said to run.
         const unlisted = yield* definitions.save("greet.ts", greet("hi"));
@@ -329,6 +356,35 @@ it.effect(
             .definition?.problem ?? "",
           "did not start",
         );
+
+        // Reported workflows stay aligned with the restored engine, not the failed boot target.
+        const degradedRead = yield* definitions.read;
+        assert.deepStrictEqual(
+          degradedRead.files.map((file) => [file.name, file.workflows]),
+          [
+            ["broken.ts", []],
+            ["greet.ts", ["greet@1"]],
+            ["hold.ts", ["hold@1"]],
+          ],
+        );
+
+        // Removing the boot failure lets the periodic degraded retry recover without another save.
+        yield* fileSystem.remove(at("broken.ts"));
+        const degradedRevision = degradedRead.revision;
+        yield* TestClock.adjust("15 seconds");
+        yield* Workflows.wholeLists(workflows.watch).pipe(
+          Stream.filter((snapshot) => (snapshot.definition?.revision ?? 0) > degradedRevision),
+          Stream.runHead,
+        );
+        const recoveredRead = yield* definitions.read;
+        assert.isNull(recoveredRead.problem);
+        assert.deepStrictEqual(
+          recoveredRead.files.map((file) => [file.name, file.workflows]),
+          [
+            ["greet.ts", ["greet@1"]],
+            ["hold.ts", ["hold@1"]],
+          ],
+        );
       }).pipe(Effect.provide(runtime), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
@@ -351,11 +407,13 @@ it.effect("a file that never finishes loading is given up on, and later files st
 it.effect("a file loads whatever kinds its asks name, and only a malformed `asks` is refused", () =>
   Effect.gen(function* () {
     const { at, fileSystem } = yield* setup();
+
     const sorter = (asks: string) => `const { workflow, ask } = T3;
 workflow("sorter", { version: 1, payload: Schema.Struct({})${asks} }, () =>
   ask("sort", { kind: "feture", title: "Which way?", choices: ["Yes", "No"] }),
 );
 `;
+
     // A kind the workflow does not declare, and one on a workflow that declares none.
     for (const asks of [', asks: { feature: "Feature wanted?" }', ""]) {
       yield* fileSystem.writeFileString(at("sorter.ts"), sorter(asks));
@@ -365,6 +423,7 @@ workflow("sorter", { version: 1, payload: Schema.Struct({})${asks} }, () =>
         [asks === "" ? [] : ["feature"]],
       );
     }
+
     yield* fileSystem.writeFileString(at("sorter.ts"), sorter(', asks: { feature: "" }'));
     const refused = yield* WorkflowRuntime.loadDefinitions(at("sorter.ts"), 1).pipe(Effect.flip);
     assert.include(String(refused.cause), 'asks gives the kind "feature" no label');
@@ -398,6 +457,7 @@ it.live("a file without imports or exports loads again after it changes", () =>
     const { at, fileSystem } = yield* setup();
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     yield* fileSystem.writeFileString(at("greet.ts"), greet("hi"));
+
     const twice = `
       import * as NodeFS from "node:fs";
       import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -413,6 +473,7 @@ import * as Effect from "effect/Effect";
       });
       console.log(JSON.stringify(await Effect.runPromise(Effect.provide(program, NodeServices.layer))));
     `;
+
     const child = yield* spawner.spawn(
       ChildProcess.make(
         process.execPath,
@@ -420,6 +481,7 @@ import * as Effect from "effect/Effect";
         { cwd: import.meta.dirname },
       ),
     );
+
     const [stdout, stderr] = yield* Effect.all(
       [
         child.stdout.pipe(Stream.decodeText(), Stream.mkString),
@@ -427,6 +489,7 @@ import * as Effect from "effect/Effect";
       ],
       { concurrency: "unbounded" },
     );
+
     assert.equal(stdout.trim(), "[1,1]", stderr);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
@@ -435,22 +498,26 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
   Effect.gen(function* () {
     // The folder's changes are told by hand, so the test does not hang on a watcher starting.
     const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
+
     const { fileSystem, at, runtime } = yield* setup((fileSystem) => ({
       ...fileSystem,
       watch: () => Stream.fromQueue(changed),
     }));
+
     yield* Effect.gen(function* () {
       const workflows = yield* Workflows.Workflows;
       const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
       const held = yield* workflows.start("hold", {}, { idempotencyKey: "h" });
       yield* workflows.waitFor(held.runId, (run) => run.status === "waiting");
+
       const problem = (wanted: boolean) =>
         Workflows.wholeLists(workflows.watch).pipe(
           Stream.filter((snapshot) => (snapshot.definition?.problem != null) === wanted),
           Stream.runHead,
         );
+
       yield* fileSystem.writeFileString(at("hold.ts"), greet("hello"));
-      yield* Queue.offer(changed, { _tag: "Update", path: at("hold.ts") });
+      yield* Queue.offer(changed, { _tag: UPDATED, path: at("hold.ts") });
       yield* problem(true);
       yield* workflows.signal({ runId: held.runId, wait: "go" }, "go on", { id: "s1" });
       yield* workflows.waitFor(held.runId, (run) => run.status === "completed");
@@ -474,6 +541,7 @@ it.effect(
     Effect.gen(function* () {
       const ended = yield* Deferred.make<AgentResult>();
       const started = yield* Deferred.make<void>();
+
       const { fileSystem, at, runtime } = yield* setup(undefined, undefined, {
         start: (input) =>
           Effect.as(Deferred.succeed(started, undefined), {
@@ -483,6 +551,7 @@ it.effect(
         result: () => Deferred.await(ended),
         interrupt: () => Effect.succeed("stopped" as const),
       });
+
       yield* fileSystem.writeFileString(
         at("helper.ts"),
         `T3.workflow("helper", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
@@ -490,16 +559,20 @@ it.effect(
 );
 `,
       );
+
       const ticking = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         Effect.raceFirst(effect, Effect.forever(TestClock.adjust("1 second")));
+
       yield* Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
         const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+
         const helped = yield* ticking(
           Effect.gen(function* () {
             const run = yield* workflows.start("helper", {}, { idempotencyKey: "a" });
             yield* Deferred.await(started);
             yield* workflows.waitFor(run.runId, (row) => row.status === "waiting");
+
             return run;
           }),
         );
@@ -508,23 +581,28 @@ it.effect(
         // step to finish would never stop: the step is not given up on, and the turn does not end.
         // The swap cannot be interrupted, so a stuck save is unblocked by ending the turn.
         const saving = yield* Effect.forkChild(definitions.save("greet.ts", greet("hello")));
+
         const saved = yield* Fiber.await(saving).pipe(
           Effect.timeoutOption("10 seconds"),
           TestClock.withLive,
         );
+
         if (Option.isNone(saved)) {
           yield* Deferred.succeed(ended, { ending: "completed", detail: "", reply: "late" });
           yield* ticking(Fiber.await(saving));
           assert.fail("The reload waited for the agent's turn to end.");
         }
+
         assert.isTrue(Exit.isSuccess(saved.value) && saved.value.value.changed);
         assert.equal((yield* workflows.get(helped.runId)).run.status, "waiting");
 
         // The turn ends after the reload, and the new engine carries its result into the run.
         yield* Deferred.succeed(ended, { ending: "completed", detail: "", reply: "all done" });
+
         const done = yield* ticking(
           workflows.waitFor(helped.runId, (run) => run.status === "completed"),
         );
+
         assert.equal(done.result, "all done");
       }).pipe(Effect.provide(runtime), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -540,6 +618,7 @@ it.effect(
         at("counted.ts"),
         "globalThis.t3GatedLoads = (globalThis.t3GatedLoads ?? 0) + 1;\nexport default [];\n",
       );
+      // SAFETY: only counted.ts writes t3GatedLoads, and it writes a number.
       const loads = () => (globalThis as { t3GatedLoads?: number }).t3GatedLoads ?? 0;
       yield* Effect.gen(function* () {
         const { turn, context } = yield* WorkflowRuntime.gate(made, directory);

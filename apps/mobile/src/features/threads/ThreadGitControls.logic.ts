@@ -9,6 +9,7 @@ function truncateMiddle(value: string, maxLength: number): string {
   const tailStart = value.length - Math.floor((maxLength - 1) / 2);
   const headEnd = splitsSurrogatePair(value, headLength) ? headLength - 1 : headLength;
   const tailFrom = splitsSurrogatePair(value, tailStart) ? tailStart + 1 : tailStart;
+
   return `${value.slice(0, headEnd)}…${value.slice(tailFrom)}`;
 }
 

@@ -28,15 +28,18 @@ const serializedSizes = new WeakMap<object, number>();
 
 function serializedSize(value: object): number {
   const cached = serializedSizes.get(value);
+
   if (cached !== undefined) {
     return cached;
   }
+
   const bytes = Buffer.byteLength(JSON.stringify(value));
   serializedSizes.set(value, bytes);
+
   return bytes;
 }
 
-export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* (limits?: {
+export const createLiveStreamBudget = Effect.fn("createLiveStreamBudget")(function* (limits?: {
   readonly maxItems?: number;
   readonly maxSerializedBytes?: number;
 }) {
@@ -53,9 +56,11 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
       if (!retained.delete(item)) {
         continue;
       }
+
       retainedSerializedBytes -= item.serializedBytes;
     }
   };
+
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => release(retained)).pipe(
       Effect.andThen(Deferred.succeed(cleanupComplete, undefined)),
@@ -80,6 +85,7 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
       maxItems,
       maxSerializedBytes,
     });
+
     return yield* failure;
   });
 
@@ -88,15 +94,19 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
       if (failure) {
         return Effect.fail(failure);
       }
+
       const serializedBytes = serializedSize(payload);
       const nextItems = retained.size + 1;
       const nextSerializedBytes = retainedSerializedBytes + serializedBytes;
+
       if (nextItems > maxItems || nextSerializedBytes > maxSerializedBytes) {
         return overflow(nextItems, nextSerializedBytes);
       }
+
       const item = { value, serializedBytes };
       retained.add(item);
       retainedSerializedBytes = nextSerializedBytes;
+
       return Effect.succeed(item);
     });
 
@@ -109,27 +119,36 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
       if (failure) {
         return Effect.fail(failure);
       }
+
       const next = values.map((value) => ({
         value,
         serializedBytes: serializedSize(payload(value)),
       }));
+
       let nextItems = retained.size + next.length;
+
       let nextSerializedBytes =
         retainedSerializedBytes + next.reduce((sum, item) => sum + item.serializedBytes, 0);
+
       for (const item of previous) {
         if (retained.has(item)) {
           nextItems -= 1;
           nextSerializedBytes -= item.serializedBytes;
         }
       }
+
       if (nextItems > maxItems || nextSerializedBytes > maxSerializedBytes) {
         return overflow(nextItems, nextSerializedBytes);
       }
+
       release(previous);
+
       for (const item of next) {
         retained.add(item);
       }
+
       retainedSerializedBytes = nextSerializedBytes;
+
       return Effect.succeed(next);
     });
 
@@ -138,9 +157,11 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
       Effect.gen(function* () {
         yield* check;
         const sourceScope = yield* Scope.fork(yield* Effect.scope);
+
         const source = {
           pull: yield* Stream.toPull(stream).pipe(Scope.provide(sourceScope)),
         };
+
         let inFlight: ReadonlyArray<RetainedLiveItem<A>> = [];
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
@@ -160,6 +181,7 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
                 Effect.andThen(
                   Effect.sync(() => {
                     const delivered = new Set<RetainedLiveItem<unknown>>(inFlight);
+
                     for (const item of retained) {
                       if (!delivered.has(item)) {
                         release([item]);
@@ -172,6 +194,7 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
           }),
           Effect.forkScoped,
         );
+
         return Effect.gen(function* () {
           // RpcServer requests the next batch after ACK; dequeueing does not end delivery.
           release(inFlight);
@@ -180,6 +203,7 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
           const items = yield* Effect.raceFirst(source.pull, Deferred.await(failed));
           inFlight = items;
           yield* check;
+
           return Arr.map(items, (item) => item.value);
         });
       }),
@@ -197,7 +221,7 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
   };
 });
 
-type LiveStreamBudget = Effect.Success<ReturnType<typeof makeLiveStreamBudget>>;
+type LiveStreamBudget = Effect.Success<ReturnType<typeof createLiveStreamBudget>>;
 
 type LiveStreamLimits = {
   readonly maxItems?: number;
@@ -213,14 +237,18 @@ const retainLiveStream = Effect.fn("LiveStreamBudget.retainLiveStream")(function
     RetainedLiveItem<A>,
     E | LiveStreamBufferError | Cause.Done
   >();
+
   let closed = false;
+
   const close = Effect.fn("LiveStreamBudget.close")(function* (error?: LiveStreamBufferError) {
     if (closed) return;
     closed = true;
     budget.release(yield* Queue.clear(queue).pipe(Effect.orElseSucceed(() => [])));
+
     if (error) yield* Queue.fail(queue, error);
     yield* Queue.shutdown(queue);
   });
+
   yield* Effect.addFinalizer(() => close());
   yield* budget.failed.pipe(Effect.catchTags({ LiveStreamBufferError: close }), Effect.forkScoped);
   yield* source.pipe(
@@ -237,6 +265,7 @@ const retainLiveStream = Effect.fn("LiveStreamBudget.retainLiveStream")(function
     ),
     Effect.forkScoped({ startImmediately: true }),
   );
+
   return Stream.fromQueue(queue);
 });
 
@@ -248,11 +277,12 @@ export const bufferLatestLiveStream = <A extends { readonly sequence: number }, 
 ) =>
   Stream.unwrap(
     Effect.gen(function* () {
-      const budget = yield* makeLiveStreamBudget(limits);
+      const budget = yield* createLiveStreamBudget(limits);
       const ready = yield* Queue.bounded<void, E | LiveStreamBufferError | Cause.Done>(1);
       const mutex = yield* Semaphore.make(1);
       const pending = new Map<string, RetainedLiveItem<A>>();
       let closed = false;
+
       const close = (error?: LiveStreamBufferError) =>
         mutex.withPermit(
           Effect.gen(function* () {
@@ -260,10 +290,12 @@ export const bufferLatestLiveStream = <A extends { readonly sequence: number }, 
             closed = true;
             budget.release(pending.values());
             pending.clear();
+
             if (error) yield* Queue.fail(ready, error);
             yield* Queue.shutdown(ready);
           }),
         );
+
       yield* Effect.addFinalizer(() => close());
       yield* budget.failed.pipe(
         Effect.catchTags({ LiveStreamBufferError: close }),
@@ -274,13 +306,16 @@ export const bufferLatestLiveStream = <A extends { readonly sequence: number }, 
           mutex.withPermit(
             Effect.gen(function* () {
               yield* budget.check;
+
               if (closed) return;
               const identity = key(value);
               const previous = pending.get(identity);
+
               if (previous && previous.value.sequence >= value.sequence) return;
               const wasEmpty = pending.size === 0;
               const [item] = yield* budget.replace(previous ? [previous] : [], [value]);
               pending.set(identity, item!);
+
               // Only the empty-to-nonempty transition needs a wakeup; replacements
               // must not leave another token after this batch has drained.
               if (wasEmpty) yield* Queue.offer(ready, undefined);
@@ -294,6 +329,7 @@ export const bufferLatestLiveStream = <A extends { readonly sequence: number }, 
         ),
         Effect.forkScoped({ startImmediately: true }),
       );
+
       return budget.deliver(
         Stream.fromPull(
           Effect.succeed(
@@ -304,8 +340,12 @@ export const bufferLatestLiveStream = <A extends { readonly sequence: number }, 
                     const items = Array.from(pending.values()).sort(
                       (left, right) => left.value.sequence - right.value.sequence,
                     );
+
                     pending.clear();
+
                     // Moving to delivery preserves the budget charge until ACK.
+                    // SAFETY: a ready token is offered only when pending goes from empty to
+                    // non-empty, and each token drains pending once, so it holds an item here.
                     return items as Arr.NonEmptyArray<RetainedLiveItem<A>>;
                   }),
                 ),
@@ -341,10 +381,11 @@ export const replayAndBufferProjectedLiveEvents = <
 ) =>
   Stream.unwrap(
     Effect.gen(function* () {
-      const budget = yield* makeLiveStreamBudget(limits);
+      const budget = yield* createLiveStreamBudget(limits);
       const subscriptionScope = yield* Scope.fork(yield* Effect.scope);
       const subscription = yield* input.subscribe.pipe(Scope.provide(subscriptionScope));
       let throughSequence = input.afterSequence ?? 0;
+
       const live = yield* retainLiveStream(
         // Take one event at a time so no uncharged PubSub batch is retained.
         Stream.fromEffectRepeat(PubSub.take(subscription)).pipe(
@@ -356,10 +397,12 @@ export const replayAndBufferProjectedLiveEvents = <
         ),
         budget,
       );
+
       const replay = Stream.unwrap(
         input.latestSequence.pipe(
           Effect.map((highWater) => {
             throughSequence = Math.max(highWater, input.afterSequence ?? 0);
+
             return input.replay(highWater).pipe(
               // The finite database page is independent of the live tail.
               // Charge only the item being delivered so a fast reader can
@@ -371,6 +414,7 @@ export const replayAndBufferProjectedLiveEvents = <
           }),
         ),
       );
+
       return budget.deliver(
         Stream.concat(
           replay,
@@ -378,6 +422,7 @@ export const replayAndBufferProjectedLiveEvents = <
             Stream.filter((item) => {
               if (item.value.sequence > throughSequence) return true;
               budget.release([item]);
+
               return false;
             }),
           ),

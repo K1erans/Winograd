@@ -22,6 +22,7 @@ export type OtelSignal = Data.TaggedEnum<{
     readonly headers: Readonly<Record<string, string>> | undefined;
   };
 }>;
+
 export const OtelSignal = Data.taggedEnum<OtelSignal>();
 
 export interface OtelEnvironment {
@@ -35,6 +36,7 @@ export interface OtelEnvironment {
 
 const blankAsUnset = (value: string | undefined): string | undefined => {
   const trimmed = value?.trim();
+
   return trimmed === undefined || trimmed === "" ? undefined : trimmed;
 };
 
@@ -67,6 +69,7 @@ const flag = (
       Config.String(name).pipe(
         Config.map((raw): Flag => {
           const value = raw.trim();
+
           return value === ""
             ? { value: undefined }
             : { value: undefined, warning: invalid(value) };
@@ -119,9 +122,11 @@ const readOrWarn = <A>(
     Config.option,
     Config.map((option): Setting<A> => {
       const raw = blankAsUnset(Option.getOrUndefined(option));
+
       if (raw === undefined) {
         return { value: undefined };
       }
+
       return Option.match(parse(raw), {
         onNone: () => ({ value: undefined, warning }),
         onSome: (value) => ({ value }),
@@ -138,6 +143,7 @@ const NOT_EXPORTED = "so the signals it configures are not exported";
 
 const endpoint = (name: string) =>
   readOrWarn(name, parseHttpUrl, `${name} is not an http or https URL, ${NOT_EXPORTED}`);
+
 const decodeOtlpProtocol = Schema.decodeUnknownOption(OtlpProtocol);
 
 // The specification reads enum values case-insensitively.
@@ -169,9 +175,11 @@ const exporter = (name: string): Config.Config<Setting<Exporter>> =>
         .split(",")
         .map((entry) => entry.trim().toLowerCase())
         .filter((entry) => entry !== "");
+
       const ignored = [...new Set(entries.filter((entry) => !isExporter(entry)))];
       const known = new Set(entries.filter(isExporter));
       const value = known.has("otlp") ? "otlp" : known.has("none") ? "none" : undefined;
+
       return ignored.length === 0
         ? { value }
         : {
@@ -205,6 +213,7 @@ const withSignalPath = (signal: OtlpSignalName, base: URL) => {
   const url = new URL(base);
   const slash = url.pathname.endsWith("/") ? "" : "/";
   url.pathname += `${slash}v1/${signal.toLowerCase()}`;
+
   return url;
 };
 
@@ -222,24 +231,32 @@ const signal = (
   if (exporter.value === "none") {
     return { signal: OtelSignal.Off(), used: [exporter] };
   }
+
   const resolved = endpointSignal(name, own, generic);
+
   return { signal: resolved.signal, used: [exporter, ...resolved.used] };
 };
 
 const endpointSignal = (name: OtlpSignalName, own: Settings, generic: Settings): ResolvedSignal => {
   const ownEndpoint = isClaimed(own.endpoint);
   const endpoint = ownEndpoint ? own.endpoint : generic.endpoint;
+
   if (endpoint.value === undefined) {
     const signal = endpoint.warning === undefined ? OtelSignal.Unset() : OtelSignal.Off();
+
     return { signal, used: [endpoint] };
   }
+
   const protocol = claimed(own.protocol, generic.protocol);
   const headers = claimed(own.headers, generic.headers);
   const used = [endpoint, protocol, headers];
+
   if (protocol.warning !== undefined || headers.warning !== undefined) {
     return { signal: OtelSignal.Off(), used };
   }
+
   const url = ownEndpoint ? endpoint.value : withSignalPath(name, endpoint.value);
+
   return {
     signal: OtelSignal.Export({
       url: url.toString(),
@@ -283,6 +300,7 @@ export const load: Effect.Effect<OtelEnvironment> = Config.all({
 }).pipe(
   Effect.map(({ t3, spec, resource, generic, exporters, ...own }) => {
     const disabled = t3.value ?? spec.value ?? false;
+
     const signals = disabled
       ? undefined
       : {
@@ -290,15 +308,18 @@ export const load: Effect.Effect<OtelEnvironment> = Config.all({
           metrics: signal("METRICS", exporters.metrics, own.metrics, generic),
           logs: signal("LOGS", exporters.logs, own.logs, generic),
         };
+
     const used = new Set(
       signals === undefined ? [] : Object.values(signals).flatMap((resolved) => resolved.used),
     );
+
     const warnings = [
       t3.warning,
       spec.warning,
       resource.warning,
       ...Array.from(used, (setting) => setting.warning),
     ].filter((warning) => warning !== undefined);
+
     if (disabled) {
       warnings.push(
         t3.value
@@ -306,6 +327,7 @@ export const load: Effect.Effect<OtelEnvironment> = Config.all({
           : "OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it; set T3CODE_OTEL_SDK_DISABLED=false to export anyway",
       );
     }
+
     return {
       disabled,
       warnings,
@@ -339,6 +361,7 @@ const CI_VARIABLES = [
 export const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
   CI_VARIABLES.some((name) => {
     const value = env[name]?.trim().toLowerCase();
+
     return value !== undefined && value !== "" && value !== "false" && value !== "0";
   });
 
@@ -381,7 +404,9 @@ export const resolveSignalEndpoint = (
   if (otel.disabled) {
     return undefined;
   }
+
   const t3Url = blankAsUnset(t3.url);
+
   if (t3Url !== undefined) {
     return {
       url: t3Url,
@@ -390,6 +415,7 @@ export const resolveSignalEndpoint = (
       variable: `T3CODE_OTLP_${signal.toUpperCase()}_URL`,
     };
   }
+
   return OtelSignal.$match(otel[signal], {
     Export: ({ url, variable, protocol, headers }): SignalEndpoint => ({
       url,
@@ -403,7 +429,9 @@ export const resolveSignalEndpoint = (
       // The desktop forwards the saved setting as its bootstrap URL, so only a differing one is
       // the desktop's own.
       const url = blankAsUnset(fallback.bootstrapUrl) ?? settingsUrl;
+
       if (url === undefined) return undefined;
+
       return { url, export: t3.export, source: url === settingsUrl ? "settings" : "bootstrap" };
     },
   });

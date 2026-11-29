@@ -66,6 +66,7 @@ import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Match, Predicate } from "effect";
 
 const ProjectIconPickerDialog = lazy(() =>
   import("./ProjectIconPickerDialog").then((module) => ({
@@ -88,9 +89,11 @@ function CheckoutGroupingSelect({ member }: { member: SidebarProjectGroupMember 
   const m = useMessages();
   const overrideKey = derivePhysicalProjectKey(member);
   const globalMode = useClientSettings((settings) => settings.sidebarProjectGroupingMode);
+
   const selection = useClientSettings(
     (settings) => settings.sidebarProjectGroupingOverrides?.[overrideKey] ?? "inherit",
   );
+
   return (
     <Select
       value={selection}
@@ -187,6 +190,7 @@ export function ProjectSettingsPanel({
   const pathname = useLocation({ select: (location) => location.pathname });
 
   const selected = groups.find((group) => group.projectKey === projectKey) ?? null;
+
   const members =
     selected?.memberProjects.filter(
       (member) =>
@@ -196,6 +200,7 @@ export function ProjectSettingsPanel({
 
   // Retain group members so grouping-rule changes can follow the project to its new group.
   const [lastSelection, setLastSelection] = useState<ProjectSelection | null>(null);
+
   if (selected && members.length > 0) {
     const current: ProjectSelection = {
       key: selected.projectKey,
@@ -203,6 +208,7 @@ export function ProjectSettingsPanel({
       checkoutKey,
       memberKeys: members.map((member) => member.physicalProjectKey),
     };
+
     if (!sameProjectSelection(lastSelection, current)) setLastSelection(current);
   }
 
@@ -217,6 +223,7 @@ export function ProjectSettingsPanel({
           ),
         )
       : undefined;
+
   if (successor) {
     return (
       <Navigate
@@ -243,6 +250,7 @@ export function ProjectSettingsPanel({
       </div>
     );
   }
+
   if (members.length === 0)
     return (
       <p className="p-8 text-sm text-muted-foreground">
@@ -250,6 +258,7 @@ export function ProjectSettingsPanel({
       </p>
     );
   const scopedGroup = scopeProjectSettingsGroup(selected, members);
+
   return (
     <ProjectDetail
       key={`${selected.projectKey}:${environmentId ?? "all"}:${checkoutKey ?? "all"}`}
@@ -274,25 +283,33 @@ function ProjectDetail({
   const navigate = useNavigate({ from: "/settings" });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
+
   const environmentById = new Map(
     environments.map((environment) => [environment.environmentId, environment]),
   );
+
   const editableIds = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
+
   const canEditGroup = group.memberProjects.every((member) =>
     editableIds.has(member.environmentId),
   );
+
   const filePickerProject =
     group.memberProjects.find(
       (member) => environmentById.get(member.environmentId)?.serverConfig != null,
     ) ?? group.memberProjects[0]!;
+
   const threads = useThreadShells();
+
   const deleteProject = useOrchestrationCommand(projectEnvironment.delete, {
     reportFailure: false,
   });
+
   const projectNameEditedRef = useRef(false);
 
   const faviconPath = group.faviconPath ?? null;
   const projectIcon = group.projectIcon ?? null;
+
   const pickProjectFavicon =
     typeof window !== "undefined" &&
     group.memberProjects.every(
@@ -304,14 +321,18 @@ function ProjectDetail({
       : undefined;
 
   const { updateProjectGroup, canOrganizeProjectGroup } = useProjectGroupUpdate();
+
   const updateAllMembers = (
     input: ProjectGroupUpdate | ((member: SidebarProjectGroupMember) => ProjectGroupUpdate),
     failureTitle: string,
   ) => updateProjectGroup(group.memberProjects, input, failureTitle);
+
   const canOrganize =
     allMembers.every((member) => editableIds.has(member.environmentId)) &&
     canOrganizeProjectGroup(allMembers);
+
   const [isOrganizing, setIsOrganizing] = useState(false);
+
   const organize = async (input: ProjectGroupUpdate, failureTitle: string) => {
     setIsOrganizing(true);
     await updateProjectGroup(allMembers, input, failureTitle);
@@ -320,11 +341,14 @@ function ProjectDetail({
 
   const renameGroup = async (input: HTMLInputElement, wasEdited: boolean) => {
     const title = input.value.trim();
+
     if (!title) {
       input.value = group.displayName;
       toastManager.add({ type: "warning", title: gt("Project title cannot be empty") });
+
       return;
     }
+
     if (!projectGroupTitleNeedsUpdate(group.memberProjects, title, wasEdited)) return;
     await updateAllMembers({ title }, gt("Failed to rename project"));
   };
@@ -333,13 +357,16 @@ function ProjectDetail({
   const [iconPickerOpen, setIconPickerOpen] = useComposerMenuState(!canEditGroup);
   const [isSavingFavicon, setIsSavingFavicon] = useState(false);
   const savingFaviconRef = useRef(false);
+
   const setProjectIcon = async (input: Parameters<typeof updateAllMembers>[0]) => {
     if (savingFaviconRef.current) return;
     savingFaviconRef.current = true;
     setIsSavingFavicon(true);
     await updateAllMembers(input, gt("Failed to update project icon"));
+
     for (const member of group.memberProjects) {
-      const update = typeof input === "function" ? input(member) : input;
+      const update = Predicate.isFunction(input) ? input(member) : input;
+
       if (update.faviconPath === undefined || update.projectIcon) continue;
       refreshProjectFaviconUrl({
         environmentId: member.environmentId,
@@ -347,11 +374,13 @@ function ProjectDetail({
         faviconPath: update.faviconPath,
       });
     }
+
     savingFaviconRef.current = false;
     setIsSavingFavicon(false);
   };
 
   const hasMultipleCheckouts = group.memberProjects.length > 1;
+
   const canResetScratchTitle =
     group.memberProjects.every((member) => member.isScratch) &&
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
@@ -359,6 +388,7 @@ function ProjectDetail({
   const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
     if (checkProjectAccess(members, gt("Failed to remove project"))) return;
     const api = readLocalApi();
+
     if (!api) return;
 
     const { projectThreads, isWholeGroup, confirmationMessage } = planProjectRemoval(
@@ -372,13 +402,17 @@ function ProjectDetail({
       },
       resolveMessage,
     );
+
     const confirmed = await settlePromise(() =>
       api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
     );
-    if (confirmed._tag === "Failure" || !confirmed.value) return;
+
+    if (Predicate.isTagged(confirmed, "Failure") || !confirmed.value) return;
+
     if (checkProjectAccess(members, gt("Failed to remove project"))) return;
 
     const draftStore = useComposerDraftStore.getState();
+
     const remainingMember = allMembers.find(
       (candidate) =>
         !members.some(
@@ -386,11 +420,14 @@ function ProjectDetail({
             member.environmentId === candidate.environmentId && member.id === candidate.id,
         ),
     );
+
     for (const member of members) {
       if (checkProjectAccess([member], gt("Failed to remove project"))) return;
+
       const memberThreads = projectThreads.filter(
         (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
       );
+
       const result = mapAtomCommandResult(
         await deleteProject({
           environmentId: member.environmentId,
@@ -401,10 +438,13 @@ function ProjectDetail({
         }),
         () => undefined,
       );
-      if (result._tag === "Failure") {
+
+      if (Predicate.isTagged(result, "Failure")) {
         reportProjectFailure(gt('Failed to remove "{title}"', { title: member.title }), result);
+
         return;
       }
+
       const projectRef = scopeProjectRef(member.environmentId, member.id);
       await waitForProjectRemoval(projectRef);
       releaseProjectDraftUploads(
@@ -412,6 +452,7 @@ function ProjectDetail({
         memberThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
       );
       const projectDraftThread = draftStore.getDraftThreadByProjectRef(projectRef);
+
       if (projectDraftThread && remainingMember) {
         draftStore.setDraftThreadContext(projectDraftThread.draftId, {
           projectRef: scopeProjectRef(remainingMember.environmentId, remainingMember.id),
@@ -421,6 +462,7 @@ function ProjectDetail({
       } else if (projectDraftThread) {
         draftStore.clearDraftThread(projectDraftThread.draftId);
       }
+
       draftStore.clearProjectDraftThreadId(projectRef);
     }
 
@@ -434,11 +476,14 @@ function ProjectDetail({
   };
 
   const checkoutsByEnvironment = new Map<EnvironmentId, SidebarProjectGroupMember[]>();
+
   for (const member of group.memberProjects) {
     const members = checkoutsByEnvironment.get(member.environmentId);
+
     if (members) members.push(member);
     else checkoutsByEnvironment.set(member.environmentId, [member]);
   }
+
   // A lone checkout is removed from the Danger section, but it still needs its grouping
   // rule here so "Keep separate" can be undone.
   const checkoutControls = (member: SidebarProjectGroupMember) => (
@@ -459,6 +504,7 @@ function ProjectDetail({
       ) : null}
     </div>
   );
+
   const checkoutChoices = (
     <SettingsSection title={gt("Checkouts")}>
       <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
@@ -478,15 +524,18 @@ function ProjectDetail({
             />
           ));
         }
+
         const firstMember = members[0]!;
         const hasMultiple = members.length > 1;
         const environment = environmentById.get(environmentId);
+
         const labels = environment
           ? settingsScopeEnvironmentLabels(environment, environments)
           : {
               primary: firstMember.environmentLabel ?? gt("Environment"),
               secondary: environmentId,
             };
+
         return (
           <SettingsRow
             key={environmentId}
@@ -591,6 +640,7 @@ function ProjectDetail({
                 }}
                 onKeyDown={(event) => {
                   if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
                   if (event.key === "Enter") event.currentTarget.blur();
                 }}
               />
@@ -598,15 +648,12 @@ function ProjectDetail({
           />
           <SettingsRow
             title={gt("Project icon")}
-            description={
-              projectIcon?.kind === "lucide"
-                ? `${projectIcon.name} · ${projectIcon.color}`
-                : projectIcon?.kind === "monogram"
-                  ? `${projectIcon.text} · ${projectIcon.color}`
-                  : projectIcon?.kind === "emoji"
-                    ? projectIcon.emoji
-                    : (faviconPath ?? gt("Automatic"))
-            }
+            description={Match.value(projectIcon).pipe(
+              Match.when({ kind: "lucide" }, (icon) => `${icon.name} · ${icon.color}`),
+              Match.when({ kind: "monogram" }, (icon) => `${icon.text} · ${icon.color}`),
+              Match.when({ kind: "emoji" }, (icon) => icon.emoji),
+              Match.orElse(() => faviconPath ?? gt("Automatic")),
+            )}
             resetAction={
               group.memberProjects.some((member) => !hasDefaultProjectIcon(member)) ? (
                 <SettingResetButton

@@ -22,7 +22,9 @@ export function stopSubline(
   resolve: MFunctionType = mFallback,
 ): string {
   const count = stopFilePaths(stop).length;
+
   if (count === 0) return resolve(msg("Context, no code"));
+
   return resolve(msg("{count, plural, one {{count} file} other {{count} files}}", { count }));
 }
 
@@ -45,6 +47,7 @@ export function fileDiffRows(file: FileDiffMetadata): ReadonlyArray<DiffRow> {
   file.hunks.forEach((hunk, hunkIndex) => {
     let oldAt = hunk.deletionStart;
     let newAt = hunk.additionStart;
+
     for (const content of hunk.hunkContent) {
       if (content.type === "context") {
         for (let offset = 0; offset < content.lines; offset += 1) {
@@ -60,8 +63,10 @@ export function fileDiffRows(file: FileDiffMetadata): ReadonlyArray<DiffRow> {
           oldAt += 1;
           newAt += 1;
         }
+
         continue;
       }
+
       for (let offset = 0; offset < content.deletions; offset += 1) {
         rows.push({
           kind: "deletion",
@@ -74,6 +79,7 @@ export function fileDiffRows(file: FileDiffMetadata): ReadonlyArray<DiffRow> {
         });
         oldAt += 1;
       }
+
       for (let offset = 0; offset < content.additions; offset += 1) {
         rows.push({
           kind: "addition",
@@ -88,6 +94,7 @@ export function fileDiffRows(file: FileDiffMetadata): ReadonlyArray<DiffRow> {
       }
     }
   });
+
   return rows;
 }
 
@@ -96,19 +103,25 @@ export function excerptRows(
   excerpt: Pick<PullRequestReviewGuideExcerpt, "side" | "start" | "end">,
 ): ReadonlyArray<DiffRow> {
   const lineOf = (row: DiffRow) => (excerpt.side === "new" ? row.newLine : row.oldLine);
+
   const inRange = (row: DiffRow) => {
     const line = lineOf(row);
+
     return line !== null && line >= excerpt.start && line <= excerpt.end;
   };
+
   let first = rows.findIndex(inRange);
+
   if (first === -1) return [];
   let last = rows.findLastIndex(inRange);
   const sameHunk = (index: number, anchor: number) => rows[index]?.hunk === rows[anchor]?.hunk;
+
   if (excerpt.side === "new" && rows[first]?.kind === "addition") {
     while (first > 0 && rows[first - 1]?.kind === "deletion" && sameHunk(first - 1, first)) {
       first -= 1;
     }
   }
+
   if (excerpt.side === "old" && rows[last]?.kind === "deletion") {
     while (
       last < rows.length - 1 &&
@@ -118,6 +131,7 @@ export function excerptRows(
       last += 1;
     }
   }
+
   return rows.slice(first, last + 1);
 }
 
@@ -133,8 +147,10 @@ export function rowsToPatch(
   const newName = quoteGitPatchPath(`b/${path}`);
   const lines = [`diff --git ${oldName} ${newName}`, `--- ${oldName}`, `+++ ${newName}`];
   let start = 0;
+
   while (start < rows.length) {
     let end = start;
+
     while (end + 1 < rows.length && rows[end + 1]?.hunk === rows[start]?.hunk) end += 1;
     const group = rows.slice(start, end + 1);
     const head = group[0]!;
@@ -144,12 +160,16 @@ export function rowsToPatch(
     const oldStart = oldCount === 0 ? Math.max(head.oldAt - 1, 0) : head.oldAt;
     const newStart = newCount === 0 ? Math.max(head.newAt - 1, 0) : head.newAt;
     lines.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`);
+
     for (const row of group) {
       lines.push(`${ROW_PREFIX[row.kind]}${row.text.replace(/\n$/, "")}`);
+
       if (!row.text.endsWith("\n")) lines.push("\\ No newline at end of file");
     }
+
     start = end + 1;
   }
+
   return `${lines.join("\n")}\n`;
 }
 
@@ -162,37 +182,48 @@ export function excerptExpansionOldContents(
   rows: ReadonlyArray<DiffRow>,
 ): string | null {
   const head = rows[0];
+
   if (head === undefined || rows.some((row) => row.hunk !== head.hunk)) return null;
   const newLines = newContents.match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const before = head.newAt - 1;
   const newCount = rows.filter((row) => row.newLine !== null).length;
   const oldBefore = head.oldAt - 1;
   const prefix = newLines.slice(0, before);
+
   const oldPrefix =
     oldBefore >= prefix.length
       ? [...Array.from({ length: oldBefore - prefix.length }, () => "\n"), ...prefix]
       : prefix.slice(prefix.length - oldBefore);
-  const oldRows = rows.filter((row) => row.oldLine !== null).map((row) => row.text);
+
+  const oldRows = rows.flatMap((row) => (row.oldLine !== null ? [row.text] : []));
   const suffix = newLines.slice(before + newCount);
+
   // Synthetic context still needs its own line after an old EOF row.
   if (suffix.length > 0 && oldRows.at(-1)?.endsWith("\n") === false) oldRows.push("\n");
+
   return [...oldPrefix, ...oldRows, ...suffix].join("");
 }
 
 export function letterStopNotes(stop: PullRequestReviewGuideStop) {
   const lettered = stop.notes.map((note, index) => ({ marker: noteMarker(index), note }));
+
   const byExcerpt = stop.excerpts.map((excerpt) => {
     const lines = new Map<number, Array<{ marker: string; title: string }>>();
+
     for (const { marker, note } of lettered) {
       if (note.path !== excerpt.path || note.line < excerpt.start || note.line > excerpt.end) {
         continue;
       }
+
       const entry = { marker, title: note.title };
       const list = lines.get(note.line);
+
       if (list === undefined) lines.set(note.line, [entry]);
       else list.push(entry);
     }
+
     return [...lines].map(([line, markers]) => ({ line, markers }));
   });
+
   return { lettered, byExcerpt };
 }

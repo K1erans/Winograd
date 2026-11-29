@@ -41,10 +41,12 @@ const dependencies = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
 );
+
 const layerTest = ProviderHostLive.layer.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(dependencies),
 );
+
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
@@ -57,13 +59,16 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
   const path = yield* Path.Path;
   const node = yield* HostProcess.ExecutablePath;
   const environment = yield* HostProcess.Environment;
+
   const agent = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
   );
+
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-executable-" });
   const executable = path.join(root, "agy");
   const target = path.join(root, "runtime");
   const versionFile = path.join(root, "version");
+
   const writeRuntime = (file: string, version: string) =>
     fs
       .writeFileString(
@@ -81,9 +86,11 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
         ].join("\n"),
       )
       .pipe(Effect.andThen(fs.chmod(file, 0o755)));
+
   const initialTarget = symlink ? path.join(root, "original-runtime") : executable;
   yield* writeRuntime(initialTarget, "variable");
   yield* fs.writeFileString(versionFile, "1.5.12");
+
   if (symlink) yield* fs.symlink(initialTarget, executable);
 
   const installation = yield* AntigravityInstallation.makeAntigravityInstallation({
@@ -91,20 +98,23 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
     releaseAsset: null,
     updateChecksEnabled: Effect.succeed(false),
   });
+
   const instance = yield* AntigravityDriver.create({
     instanceId: ProviderInstanceId.make(path.basename(root)),
     displayName: "Antigravity",
     enabled: true,
-    config: {
-      ...AntigravityDriver.defaultConfig(),
-      ...(source === "override" ? { binaryPath: executable } : {}),
-    },
+    config:
+      source === "override"
+        ? { ...AntigravityDriver.defaultConfig(), binaryPath: executable }
+        : { ...AntigravityDriver.defaultConfig() },
     environment: [
       { name: "PATH", value: `${root}:${environment.PATH ?? ""}`, sensitive: false },
       { name: "T3_ACP_ANTIGRAVITY", value: "1", sensitive: false },
     ],
   }).pipe(Effect.provideService(AntigravityInstallation.AntigravityInstallation, installation));
+
   if (!instance.refreshModels) return yield* Effect.die("Antigravity model refresh is missing");
+
   return {
     fs,
     executable,
@@ -137,6 +147,7 @@ it.layer(layerTest)("external Antigravity runtime health", (it) => {
           version: "1.5.0",
           message: refused.detail,
         });
+
         if (upgrade === "in-place upgrade") {
           yield* h.writeRuntime(h.executable, "1.5.12");
         } else if (upgrade === "symlink retarget") {
@@ -151,11 +162,14 @@ it.layer(layerTest)("external Antigravity runtime health", (it) => {
           );
           yield* h.refresh();
         }
+
         const snapshot = yield* h.check;
         expect(snapshot.status).toBe(expectedStatus);
+
         if (upgrade === "in-place upgrade" || upgrade === "symlink retarget") {
           expect(snapshot.version).toBeNull();
         }
+
         if (upgrade === "handshake without a version") {
           expect(snapshot).toMatchObject({ version: "1.5.0", message: refused.detail });
         }
@@ -183,11 +197,13 @@ it.layer(layerTest)("external Antigravity runtime health", (it) => {
           authorizationHeader: "Bearer fixture",
           browserToolsAvailable: false,
         });
+
         const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "approval-required",
           interactionMode: "default",
           cwd: h.root,
         });
+
         const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
         yield* Effect.scoped(
           Effect.gen(function* () {
@@ -197,6 +213,7 @@ it.layer(layerTest)("external Antigravity runtime health", (it) => {
               modelSelection,
               runtimePolicy,
             });
+
             yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
           }),
         );

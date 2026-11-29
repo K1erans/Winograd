@@ -18,9 +18,12 @@ export function partitionOnboardingProjects<T extends AgentSessionProjectCandida
     available: candidates,
     recent: candidates.filter((candidate) => {
       if (candidate.git === null) return false;
+
       if (candidate.threadCount < DEFAULT_SELECTION_MIN_THREADS) return false;
+
       if (candidate.lastActiveAt === null) return false;
       const lastActiveAt = Date.parse(candidate.lastActiveAt);
+
       return lastActiveAt >= cutoff && lastActiveAt <= now;
     }),
   };
@@ -37,7 +40,9 @@ export interface OnboardingProjectGroup<T> {
 
 function latestActivity(left: string | null, right: string | null): string | null {
   if (left === null) return right;
+
   if (right === null) return left;
+
   return left > right ? left : right;
 }
 
@@ -55,9 +60,11 @@ export function groupOnboardingProjects<
       other.push(candidate);
       continue;
     }
+
     const git = candidate.git ?? { remoteKey: null, repository: null };
     const key = git.remoteKey === null ? `path:${candidate.path}` : `remote:${git.remoteKey}`;
     const existing = groups.get(key);
+
     if (existing === undefined) {
       groups.set(key, {
         key,
@@ -69,6 +76,7 @@ export function groupOnboardingProjects<
       });
       continue;
     }
+
     existing.candidates.push(candidate);
     groups.set(key, {
       ...existing,
@@ -79,8 +87,11 @@ export function groupOnboardingProjects<
 
   const repositories = [...groups.values()].sort((left, right) => {
     if (left.lastActiveAt === right.lastActiveAt) return left.label.localeCompare(right.label);
+
     if (left.lastActiveAt === null) return 1;
+
     if (right.lastActiveAt === null) return -1;
+
     return right.lastActiveAt.localeCompare(left.lastActiveAt);
   });
 
@@ -100,7 +111,9 @@ export function resolveOnboardingProjectId(
   if (candidate.projectId !== undefined) return candidate.projectId;
   const environmentProjects = projects.filter((project) => project.environmentId === environmentId);
   const currentRootMatch = findProjectByPath(environmentProjects, candidate.path);
+
   if (currentRootMatch !== undefined) return currentRootMatch.id;
+
   return null;
 }
 
@@ -120,12 +133,14 @@ export function isNewOnboardingProject(
         `${project.environmentId}\u0000${normalizeProjectPathForComparison(project.workspaceRoot)}`,
     ),
   );
+
   return (
     environmentId: EnvironmentId,
     candidate: Pick<AgentSessionProjectCandidate, "path" | "projectId">,
   ) => {
     if (candidate.projectId !== undefined) return false;
     const path = normalizeProjectPathForComparison(candidate.path);
+
     return path.length === 0 || !roots.has(`${environmentId}\u0000${path}`);
   };
 }
@@ -137,26 +152,36 @@ export function resolveOnboardingLandingProject<T>(
 ): T | undefined {
   for (const path of selection) {
     const project = projectsWithImportedHistory.get(path);
+
     if (project !== undefined) return project;
   }
+
   for (const path of selection) {
     const project = completedProjects.get(path);
+
     if (project !== undefined) return project;
   }
+
   return undefined;
 }
 
-export function splitOnboardingProjectPath(path: string): {
+interface OnboardingProjectPathParts {
   readonly name: string;
   readonly parent: string;
-} {
+}
+
+export function splitOnboardingProjectPath(path: string): OnboardingProjectPathParts {
   if (/^[A-Za-z]:[\\/]+$/.test(path) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]*$/.test(path)) {
     return { name: path, parent: "" };
   }
+
   const trimmed = path.replace(/[\\/]+$/, "");
   const separatorIndex = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+
   if (trimmed.length === 0) return { name: path, parent: "" };
+
   if (separatorIndex < 0) return { name: trimmed, parent: "" };
+
   return { name: trimmed.slice(separatorIndex + 1), parent: trimmed.slice(0, separatorIndex + 1) };
 }
 

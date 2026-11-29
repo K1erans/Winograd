@@ -41,6 +41,7 @@ it.effect.each(["sqlite"] as const)(
       const runId = RunId.make("run:completion-reads");
       const messageId = MessageId.make("message:completion-reads");
       const instanceId = ProviderInstanceId.make("codex");
+
       const thread: OrchestrationV2AppThread = {
         id: threadId,
         projectId: ProjectId.make("project:completion-reads"),
@@ -64,6 +65,7 @@ it.effect.each(["sqlite"] as const)(
         lastVisitedAt: null,
         deletedAt: null,
       };
+
       const run: OrchestrationV2Run = {
         id: runId,
         threadId,
@@ -81,6 +83,7 @@ it.effect.each(["sqlite"] as const)(
         checkpointId: null,
         contextHandoffId: null,
       };
+
       const putThread = (value: OrchestrationV2AppThread) =>
         store.apply({
           id: EventId.make(`event:thread:${value.id}`),
@@ -89,6 +92,7 @@ it.effect.each(["sqlite"] as const)(
           occurredAt: now,
           payload: value,
         });
+
       const putRun = (value: OrchestrationV2Run) =>
         store.apply({
           id: EventId.make(`event:run:${value.id}:${value.status}`),
@@ -98,6 +102,7 @@ it.effect.each(["sqlite"] as const)(
           occurredAt: now,
           payload: value,
         });
+
       yield* putThread(thread);
       yield* putRun(run);
       const scopeId = CheckpointScopeId.make("startup:shared-scope");
@@ -143,6 +148,7 @@ it.effect.each(["sqlite"] as const)(
           createdAt: now,
         },
       });
+
       const message = {
         id: messageId,
         threadId,
@@ -158,6 +164,7 @@ it.effect.each(["sqlite"] as const)(
         updatedAt: now,
         delegatedCompletion: { parentRunId: RunId.make("parent-run"), generation: 1, taskIds: [] },
       };
+
       yield* store.apply({
         id: EventId.make("event:input"),
         type: "message.updated",
@@ -168,6 +175,7 @@ it.effect.each(["sqlite"] as const)(
       });
       const oldRunId = RunId.make("run:old");
       yield* putRun({ ...run, id: oldRunId, ordinal: 1, status: "completed" });
+
       const item = {
         id: TurnItemId.make("item:history"),
         threadId,
@@ -187,6 +195,7 @@ it.effect.each(["sqlite"] as const)(
         input: "echo history",
         output: "historical result",
       };
+
       yield* store.apply({
         id: EventId.make("item-event"),
         type: "turn-item.updated",
@@ -195,6 +204,7 @@ it.effect.each(["sqlite"] as const)(
         occurredAt: now,
         payload: item,
       });
+
       if (storage === "sqlite") {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`INSERT INTO orchestration_v2_projection_messages
@@ -208,10 +218,12 @@ it.effect.each(["sqlite"] as const)(
             'tool_call', 'completed', 2, ${DateTime.formatIso(now)}, '{"obsolete":true}')`;
         assert.equal((yield* Effect.exit(store.getThreadProjection(threadId)))._tag, "Failure");
       }
+
       const selected = yield* store.getThreadRecords(threadId, ["runs", "messages"], {
         runIds: [runId],
         messageIds: [messageId],
       });
+
       assert.deepEqual(Object.keys(selected).sort(), ["messages", "runs", "thread"]);
       assert.deepEqual(
         selected.runs.map((r) => r.id),
@@ -263,11 +275,13 @@ it.effect.each(["sqlite"] as const)(
         [],
       );
       assert.deepEqual(yield* store.getThreadAttachmentIds(threadId), []);
+
       if (storage === "sqlite") {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json = json_object('text', ${"x".repeat(512_000)}, 'attachments', json_array(json_object('id', 'attachment:old'))) WHERE message_id = 'obsolete-history'`;
         assert.deepEqual(yield* store.getThreadAttachmentIds(threadId), ["attachment:old"]);
       }
+
       const page = yield* store.getTimelinePage(threadId, { view: "activity", limit: 1 });
       assert.deepEqual(
         page.items.map((row) => row.item),
@@ -311,10 +325,13 @@ it.effect.each(["sqlite"] as const)(
         payload: { ...item, id: resultId },
       });
       assert.isFalse(yield* store.hasUnpairedRunInterruptRequest(threadId, item.id, resultId));
+
       if (storage === "sqlite") {
         const sql = yield* SqlClient.SqlClient;
+
         const original = yield* sql<{ payload_json: string }>`SELECT payload_json
           FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${item.id}`;
+
         yield* sql`UPDATE orchestration_v2_projection_turn_items
           SET payload_json = 'invalid JSON' WHERE turn_item_id = ${item.id}`;
         assert.isTrue(
@@ -327,6 +344,7 @@ it.effect.each(["sqlite"] as const)(
         yield* sql`UPDATE orchestration_v2_projection_turn_items
           SET payload_json = ${original[0]!.payload_json} WHERE turn_item_id = ${item.id}`;
       }
+
       for (const text of ["/compact", " \t/COMPACT\n", "\u00a0/compact\u3000"]) {
         yield* store.apply({
           id: EventId.make("compact-input"),
@@ -338,12 +356,14 @@ it.effect.each(["sqlite"] as const)(
         });
         assert.isFalse((yield* store.getTurnStartContext(threadId, runId)).hasConversation);
       }
+
       const marker = {
         ...message,
         id: MessageId.make("old-compact"),
         runId: oldRunId,
         text: "\t/COMPACT\n",
       };
+
       yield* store.apply({
         id: EventId.make("old-compact-input"),
         type: "message.updated",
@@ -396,6 +416,7 @@ it.effect.each(["sqlite"] as const)(
         yield* store.getTurnStartContext(ThreadId.make("missing"), runId).pipe(Effect.flip),
         ProjectionStore.ProjectionStoreThreadNotFoundError,
       );
+
       const file = {
         type: "file" as const,
         id: "message-file",
@@ -403,6 +424,7 @@ it.effect.each(["sqlite"] as const)(
         mimeType: "application/pdf",
         sizeBytes: 12,
       };
+
       yield* store.apply({
         id: EventId.make("attachment:message-event"),
         type: "message.updated",
@@ -480,6 +502,7 @@ it.effect(
       const forkId = ThreadId.make("thread:fork-target");
       const sourceRunId = RunId.make("run:fork-source-third");
       const forkRunId = RunId.make("run:fork-compact");
+
       const source: OrchestrationV2AppThread = {
         id: sourceId,
         projectId: ProjectId.make("project:fork-compact"),
@@ -503,6 +526,7 @@ it.effect(
         lastVisitedAt: null,
         deletedAt: null,
       };
+
       const fork: OrchestrationV2AppThread = {
         ...source,
         id: forkId,
@@ -510,6 +534,7 @@ it.effect(
         lineage: { parentThreadId: sourceId, relationshipToParent: "fork", rootThreadId: sourceId },
         forkedFrom: { type: "run", threadId: sourceId, runId: sourceRunId },
       };
+
       const run = (threadId: ThreadId, id: RunId, status: OrchestrationV2Run["status"]) =>
         ({
           id,
@@ -528,6 +553,7 @@ it.effect(
           checkpointId: null,
           contextHandoffId: null,
         }) satisfies OrchestrationV2Run;
+
       const userMessage = (threadId: ThreadId, runId: RunId, text: string) =>
         store.apply({
           id: EventId.make(`event:message:${runId}`),
@@ -550,6 +576,7 @@ it.effect(
             updatedAt: now,
           },
         });
+
       for (const thread of [source, fork]) {
         yield* store.apply({
           id: EventId.make(`event:thread:${thread.id}`),
@@ -559,6 +586,7 @@ it.effect(
           payload: thread,
         });
       }
+
       for (const [threadId, value] of [
         [sourceId, run(sourceId, sourceRunId, "completed")],
         [forkId, run(forkId, forkRunId, "queued")],
@@ -572,6 +600,7 @@ it.effect(
           payload: value,
         });
       }
+
       yield* userMessage(sourceId, sourceRunId, "THIRD");
       yield* store.apply({
         id: EventId.make("event:fork-transfer"),

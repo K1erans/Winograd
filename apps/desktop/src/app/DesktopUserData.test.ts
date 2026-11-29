@@ -59,13 +59,16 @@ it.effect.each([
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const userDataPath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-gpu-cache-" });
+
     for (const name of gpuCacheDirectories) {
       yield* fs.makeDirectory(path.join(userDataPath, name), { recursive: true });
       yield* fs.writeFileString(path.join(userDataPath, name, "data_0"), "44.10.0 shaders");
     }
+
     yield* fs.makeDirectory(path.join(userDataPath, "Local Storage"), { recursive: true });
     yield* fs.writeFileString(path.join(userDataPath, "Local Storage", "LOCK"), "profile");
     yield* fs.writeFileString(path.join(userDataPath, "Local State"), "profile");
+
     if (marker !== undefined) {
       yield* fs.writeFileString(path.join(userDataPath, "gpu-cache-electron-version"), marker);
     }
@@ -73,9 +76,11 @@ it.effect.each([
     yield* clearStaleGpuCaches({ userDataPath, electronVersion: "44.10.1" });
 
     const survivingCaches: Array<string> = [];
+
     for (const name of gpuCacheDirectories) {
       if (yield* fs.exists(path.join(userDataPath, name))) survivingCaches.push(name);
     }
+
     assert.deepStrictEqual(survivingCaches, []);
     assert.equal(
       yield* fs.readFileString(path.join(userDataPath, "Local Storage", "LOCK")),
@@ -115,6 +120,7 @@ it.effect("keeps GPU caches built on the first launch of a fresh install", () =>
 it.effect("retries on the next launch when a GPU cache cannot be removed", () =>
   Effect.gen(function* () {
     const writes: Array<string> = [];
+
     const fileSystem = FileSystem.makeNoop({
       remove: (path) =>
         Effect.fail(

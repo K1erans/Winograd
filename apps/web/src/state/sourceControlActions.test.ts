@@ -9,26 +9,39 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({
-  scopes: new Map<string, Set<string>>(),
-  requests: [] as { action: string; environmentId: string | null }[],
-}));
+interface SourceControlRequest {
+  action: string;
+  environmentId: string | null;
+}
 
-vi.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
+interface SourceControlFixture {
+  scopes: Map<string, Set<string>>;
+  requests: SourceControlRequest[];
+}
+
+const state = vi.hoisted((): SourceControlFixture => ({ scopes: new Map(), requests: [] }));
+
+vi.mock("react", () => ({ useCallback: <T>(callback: T) => callback }));
+
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => ({ operation: null, error: null, isRunning: false }),
 }));
+
 vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
+
 vi.mock("../components/sourceControlAppAccessToast", () => ({
   suggestAppAccessForRemote: () => Promise.resolve(),
 }));
+
 vi.mock("./session", () => ({
   useEnvironmentScope: (environmentId: string, scope: string) =>
     state.scopes.get(environmentId)?.has(scope) === true,
   readEnvironmentScope: (environmentId: string, scope: string) =>
     state.scopes.get(environmentId)?.has(scope) === true,
 }));
+
 vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ refresh: () => {} }) }));
+
 vi.mock("./use-atom-command", () => ({
   useAtomCommand:
     (command: { action: string; environmentId?: string }) =>
@@ -37,22 +50,30 @@ vi.mock("./use-atom-command", () => ({
         action: command.action,
         environmentId: input.environmentId ?? command.environmentId ?? null,
       });
+
       return AsyncResult.success({});
     },
 }));
+
 vi.mock("./vcs", () => ({
   vcsEnvironment: { init: { action: "init" }, pull: { action: "pull" }, status: () => "status" },
   vcsActionManager: {
     stateAtom: () => "state",
     resetError: () => {},
-    track: (_registry: unknown, _target: unknown, _input: unknown, execute: () => unknown) =>
-      execute(),
+    track: <Registry, Target, Input, A>(
+      _registry: Registry,
+      _target: Target,
+      _input: Input,
+      execute: () => A,
+    ) => execute(),
     runStackedAction: (scope: { environmentId: string }) => ({ action: "stack", ...scope }),
   },
 }));
+
 vi.mock("./sourceControl", () => ({
   sourceControlEnvironment: { publishRepository: { action: "publish" } },
 }));
+
 vi.mock("./git", () => ({
   gitEnvironment: { preparePullRequestThread: { action: "prepare" } },
 }));
@@ -64,16 +85,19 @@ import {
   useVcsInitAction,
   useVcsPullAction,
 } from "./sourceControlActions";
+import { Predicate } from "effect";
 
 const primary = EnvironmentId.make("primary");
 const secondary = EnvironmentId.make("secondary");
 const scope = { environmentId: secondary, cwd: "/repo" };
 const threadId = ThreadId.make("thread");
+
 const cases = [
   {
     name: "init",
     create: () => {
       const action = useVcsInitAction(scope);
+
       return { isAllowed: action.isAllowed, run: () => action.run() };
     },
   },
@@ -81,6 +105,7 @@ const cases = [
     name: "pull",
     create: () => {
       const action = useVcsPullAction(scope);
+
       return { isAllowed: action.isAllowed, run: () => action.run() };
     },
   },
@@ -88,6 +113,7 @@ const cases = [
     name: "stack",
     create: () => {
       const action = useGitStackedAction(scope);
+
       return {
         isAllowed: action.isAllowed,
         run: () => action.run({ actionId: "action", action: "commit" }),
@@ -98,6 +124,7 @@ const cases = [
     name: "publish",
     create: () => {
       const action = useSourceControlPublishRepositoryAction(scope);
+
       return {
         isAllowed: action.isAllowed,
         run: () =>
@@ -115,6 +142,7 @@ const cases = [
     name: "prepare",
     create: () => {
       const action = usePreparePullRequestThreadAction(scope);
+
       return {
         isAllowed: action.isAllowed,
         run: () => action.run({ reference: "1", mode: "local" }),
@@ -160,15 +188,19 @@ describe("pull request worktree attachment permission", () => {
     "mode %s / thread %s / task grant %s",
     async (mode, attachedThreadId, operate, allowed) => {
       state.scopes.get(secondary)!.add(AuthSourceControlWriteScope);
+
       if (operate) state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
-      const result = await usePreparePullRequestThreadAction(scope).run({
-        reference: "1",
-        mode,
-        ...(attachedThreadId !== undefined ? { threadId: attachedThreadId } : {}),
-      });
+
+      const result = await usePreparePullRequestThreadAction(scope).run(
+        attachedThreadId !== undefined
+          ? { reference: "1", mode, threadId: attachedThreadId }
+          : { reference: "1", mode },
+      );
+
       expect(result._tag).toBe(allowed ? "Success" : "Failure");
       expect(state.requests).toHaveLength(allowed ? 1 : 0);
-      if (result._tag === "Failure") {
+
+      if (Predicate.isTagged(result, "Failure")) {
         expect(Cause.squash(result.cause)).toMatchObject({
           requiredScope: AuthOrchestrationOperateScope,
         });
@@ -180,8 +212,10 @@ describe("pull request worktree attachment permission", () => {
     "reads the fresh task grant before attaching a worktree: %s",
     async (allowed) => {
       state.scopes.get(secondary)!.add(AuthSourceControlWriteScope);
+
       if (!allowed) state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
       const action = usePreparePullRequestThreadAction(scope);
+
       if (allowed) state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
       else state.scopes.get(secondary)!.delete(AuthOrchestrationOperateScope);
       const result = await action.run({ reference: "1", mode: "worktree", threadId });
@@ -192,11 +226,13 @@ describe("pull request worktree attachment permission", () => {
 
   it("still requires source-control permission when the task grant is present", async () => {
     state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+
     const result = await usePreparePullRequestThreadAction(scope).run({
       reference: "1",
       mode: "worktree",
       threadId,
     });
+
     expect(result._tag).toBe("Failure");
     expect(state.requests).toEqual([]);
   });

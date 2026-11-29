@@ -6,11 +6,14 @@ type Step = Omit<ThreadFindAnnouncement, "provisional"> & { readonly provisional
 function replay(steps: readonly Step[]) {
   let current: ThreadFindAnnouncement | null = null;
   const spoken: string[] = [];
+
   for (const step of steps) {
     const next = nextThreadFindAnnouncement(current, { provisional: false, ...step });
+
     if (next.text !== (current?.text ?? "")) spoken.push(next.text);
     current = next;
   }
+
   return spoken;
 }
 

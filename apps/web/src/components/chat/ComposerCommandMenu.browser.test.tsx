@@ -5,6 +5,7 @@ import { render } from "../../../test/render";
 import { ComposerCommandMenu, type ComposerCommandItem } from "./ComposerCommandMenu";
 
 const LONG = "A description long enough to be cut off in a narrow menu row";
+
 const items: ComposerCommandItem[] = Array.from({ length: 30 }, (_, index) => ({
   id: `command:${index}`,
   type: "slash-command",
@@ -33,6 +34,7 @@ function Menu(props: { activeItemId: string }) {
 const tooltipText = () =>
   document.querySelector('[data-slot="tooltip-popup"]:not([data-ending-style])')?.textContent ??
   null;
+
 const viewport = () => document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
 
 it("closes the highlighted row's description tooltip when the menu scrolls", async () => {

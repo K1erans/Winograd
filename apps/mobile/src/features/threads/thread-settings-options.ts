@@ -64,6 +64,7 @@ export function withManagedRuntimeModeLimits(
     const reason = policies
       .map((policy) => managedRuntimeModeDenial(policy, choice.mode, resolve))
       .find((denial) => denial !== undefined);
+
     return reason === undefined ? choice : { ...choice, disabledReason: reason };
   });
 }
@@ -78,9 +79,11 @@ export function withProviderRuntimeModeLimits(
   resolve: MessageResolver = m,
 ): ReadonlyArray<RuntimeModeChoice> {
   if (limits === undefined || limits.length === 0) return choices;
+
   return choices.map((choice) => {
     if (choice.disabledReason !== undefined) return choice;
     const reason = providerRuntimeModeLimitMessage(limits, choice.mode, resolve);
+
     return reason === undefined ? choice : { ...choice, disabledReason: reason };
   });
 }

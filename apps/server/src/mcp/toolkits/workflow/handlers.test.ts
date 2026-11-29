@@ -14,6 +14,8 @@ import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as WorkflowHandlers from "./handlers.ts";
 import { WorkflowToolkit } from "./tools.ts";
 
+type ToolArguments = (typeof McpSchema.CallTool.payloadSchema.Type)["arguments"];
+
 const fullAccess = { sessionId: "session-1", label: "t3 CLI", access: "full-access" } as const;
 const supervised = { sessionId: "session-2", label: "Bot", access: "approval-required" } as const;
 
@@ -45,6 +47,7 @@ it.effect("start passes an explicit null payload through and defaults an omitted
     const payloads: Array<unknown> = [];
     yield* Effect.gen(function* () {
       const toolkit = yield* WorkflowToolkit;
+
       for (const input of [{ input: null }, {}]) {
         yield* toolkit
           .handle("t3_workflow", {
@@ -61,8 +64,10 @@ it.effect("start passes an explicit null payload through and defaults an omitted
           start: (_workflow, input) =>
             Effect.sync(() => {
               payloads.push(input);
+
               return { runId: "run-1" };
             }),
+          // SAFETY: the handler reads only the steps and references of a run read.
           get: () => Effect.succeed({ run: undefined, steps: [], references: [] } as never),
         }),
       ),
@@ -74,8 +79,10 @@ it.effect("start passes an explicit null payload through and defaults an omitted
 it.effect("signal refuses a run destination mixed with a channel destination", () =>
   Effect.gen(function* () {
     const delivered: Array<unknown> = [];
+
     const results = yield* Effect.gen(function* () {
       const toolkit = yield* WorkflowToolkit;
+
       return yield* Effect.forEach(
         [
           { runId: "run-1", wait: "review", channel: "other" },
@@ -97,23 +104,30 @@ it.effect("signal refuses a run destination mixed with a channel destination", (
           signal: (address) =>
             Effect.sync(() => {
               delivered.push(address);
+
               return "delivered" as const;
             }),
         }),
       ),
     );
+
     for (const result of results.slice(0, -1)) {
       expect(result).toMatchObject({ code: "invalid_request" });
     }
+
     expect(results.at(-1)).toEqual({ delivery: "delivered" });
     expect(delivered).toEqual([{ runId: "run-1", wait: "review" }]);
   }),
 );
 
+// SAFETY: the handler reads only the steps and references of a run read.
 const emptyRun = { run: undefined, steps: [], references: [] } as never;
-const call = (input: Record<string, unknown>) =>
+
+const call = (input: ToolArguments) =>
   Effect.gen(function* () {
     const toolkit = yield* WorkflowToolkit;
+
+    // SAFETY: each call passes arguments shaped like the t3_workflow parameters for the action it names.
     return yield* toolkit.handle("t3_workflow", input as never).pipe(
       Stream.unwrap,
       Stream.runCollect,
@@ -135,6 +149,7 @@ it.effect("a caller below the broadest mode reads runs but does not start or cha
   Effect.gen(function* () {
     const reached: Array<string> = [];
     const reach = (name: string) => () => Effect.sync(() => void reached.push(name));
+
     const results = yield* Effect.forEach(
       [...changes, { action: "list" }, { action: "questions" }],
       call,
@@ -158,9 +173,11 @@ it.effect("a caller below the broadest mode reads runs but does not start or cha
         ),
       ),
     );
+
     for (const result of results.slice(0, changes.length)) {
       expect(result).toMatchObject({ code: "capability_denied" });
     }
+
     expect(reached).toEqual([]);
     expect(results.slice(changes.length)).toEqual([{ runs: [] }, { questions: [] }]);
   }),
@@ -169,10 +186,13 @@ it.effect("a caller below the broadest mode reads runs but does not start or cha
 it.effect("hook paths go only to a caller at the broadest mode", () =>
   Effect.gen(function* () {
     const hooks = [{ workflow: "release", name: "push", path: "/api/hooks/wf-release.push/token" }];
+
     const read = (client: McpInvocationContext.McpClientCaller) =>
       call({ action: "hooks" }).pipe(
+        // SAFETY: the handler passes the hook list through unread, so these rows need only the fields asserted.
         Effect.provide(handlersWith({ hooks: Effect.succeed(hooks as never) }, { client })),
       );
+
     expect(yield* read(fullAccess)).toEqual({ hooks });
     const refused = yield* read(supervised);
     expect(refused).toMatchObject({ code: "capability_denied" });
@@ -184,14 +204,17 @@ it.effect("under an administrator's ceiling, a caller at the ceiling starts runs
   Effect.gen(function* () {
     const start = { action: "start", workflow: "release", idempotencyKey: "trial" };
     const started: Array<string> = [];
+
     const workflows = {
       start: (name: string) => Effect.sync(() => (started.push(name), { runId: "run-1" })),
       get: () => Effect.succeed(emptyRun),
     };
+
     const narrowedTo = (runtimeMode: "auto" | "approval-required") => ({
       runtimeModeCeiling: "auto" as const,
       client: { ...fullAccess, narrowedTo: { runtimeMode, interactionMode: "default" as const } },
     });
+
     expect(
       yield* call(start).pipe(Effect.provide(handlersWith(workflows, narrowedTo("auto")))),
     ).toEqual({ steps: [], references: [] });
@@ -208,16 +231,28 @@ it.effect("under an administrator's ceiling, a caller at the ceiling starts runs
 it.effect("questions are narrowed to a kind, and runs to a tag", () =>
   Effect.gen(function* () {
     const filters: Array<unknown> = [];
-    const question = (name: string, kind?: string) => ({
-      runId: "run-1",
-      name,
-      request: { title: name, choices: ["Yes"] },
-      ...(kind === undefined ? {} : { kind }),
-      askedAt: "2026-11-20T00:00:00.000Z",
-      thread: null,
-    });
+
+    const question = (name: string, kind?: string) =>
+      kind === undefined
+        ? {
+            runId: "run-1",
+            name,
+            request: { title: name, choices: ["Yes"] },
+            askedAt: "2026-11-20T00:00:00.000Z",
+            thread: null,
+          }
+        : {
+            runId: "run-1",
+            name,
+            request: { title: name, choices: ["Yes"] },
+            kind,
+            askedAt: "2026-11-20T00:00:00.000Z",
+            thread: null,
+          };
+
     const results = yield* Effect.gen(function* () {
       const toolkit = yield* WorkflowToolkit;
+
       return yield* Effect.forEach(
         [
           { action: "questions" as const, kind: "feature" },
@@ -242,11 +277,13 @@ it.effect("questions are narrowed to a kind, and runs to a tag", () =>
           list: (filter) =>
             Effect.sync(() => {
               filters.push(filter);
+
               return [];
             }),
         }),
       ),
     );
+
     expect(results[0]).toMatchObject({ questions: [{ name: "wanted" }] });
     expect(results[1]).toMatchObject({
       questions: [{ name: "wanted" }, { name: "meant" }, { name: "plain" }],
@@ -280,6 +317,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const named: Array<string | undefined> = [];
+
       const scope: McpInvocationContext.McpInvocationScope = {
         environmentId: EnvironmentId.make("environment:workflow"),
         requestNamespace: "client:workflow",
@@ -288,13 +326,16 @@ it.effect(
         capabilities: new Set(["orchestration" as const]),
         issuedAt: 0,
       };
+
       const thread = {
         threadId: ThreadId.make("thread:triage"),
         providerSessionId: "provider:triage",
         providerInstanceId: ProviderInstanceId.make("codex"),
       };
+
       const result = yield* Effect.gen(function* () {
         const server = yield* McpServer.McpServer;
+
         const answer = (invocation: McpInvocationContext.McpInvocationScope) =>
           server
             .callTool({
@@ -324,6 +365,7 @@ it.effect(
                 }),
               ),
             );
+
         // A full-access thread with every capability, and with or without a client beside it.
         const refusals = yield* Effect.forEach(
           [
@@ -332,7 +374,9 @@ it.effect(
           ],
           (invocation) => answer(invocation).pipe(Effect.flip),
         );
+
         const sent = yield* answer(scope);
+
         return { refusals: refusals.map((error) => error.message), sent: sent.isError };
       }).pipe(
         Effect.provide(
@@ -349,6 +393,7 @@ it.effect(
           ),
         ),
       );
+
       expect(result.refusals).toEqual([
         "Tool 't3_workflow' not found",
         "Tool 't3_workflow' not found",
@@ -361,6 +406,7 @@ it.effect(
 it.effect("withdraw names the caller who withdrew the question and says whether it was open", () =>
   Effect.gen(function* () {
     const calls: Array<unknown> = [];
+
     const result = yield* call({
       action: "withdraw",
       runId: "run-1",
@@ -375,6 +421,7 @@ it.effect("withdraw names the caller who withdrew the question and says whether 
         }),
       ),
     );
+
     expect(calls).toEqual([["run-1", "wanted", { by: "t3 CLI", reason: "settled elsewhere" }]]);
     expect(result).toEqual({ withdrawal: "not_open", steps: [], references: [] });
   }),

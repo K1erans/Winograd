@@ -25,7 +25,9 @@ export function menuItemIconName(
   icon: "commit" | "push" | "pr",
 ): ComponentProps<typeof SymbolView>["name"] {
   if (icon === "commit") return "checkmark.circle";
+
   if (icon === "push") return "arrow.up.circle";
+
   return "arrow.up.right.circle";
 }
 
@@ -50,6 +52,7 @@ export function statusSummary(
   }
 
   const parts: string[] = [];
+
   if (gitStatus.hasWorkingTreeChanges) {
     const fileCount = gitStatus.workingTree?.files.length ?? 0;
     parts.push(
@@ -62,6 +65,7 @@ export function statusSummary(
   } else {
     parts.push(resolve(msg("Clean", { $context: "git working tree has no changes" })));
   }
+
   if ((gitStatus.aheadCount ?? 0) > 0) {
     parts.push(
       resolve(
@@ -71,6 +75,7 @@ export function statusSummary(
       ),
     );
   }
+
   if ((gitStatus.behindCount ?? 0) > 0) {
     parts.push(
       resolve(
@@ -80,10 +85,12 @@ export function statusSummary(
       ),
     );
   }
+
   if (gitStatus.pr?.state === "open") {
     const term = changeRequestTermKind(
       sourceControlClients.get(gitStatus.sourceControlProvider?.kind).changeRequest,
     );
+
     parts.push(
       resolve(
         msg(

@@ -12,6 +12,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as Predicate from "effect/Predicate";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
@@ -25,6 +26,7 @@ import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 vi.mock("node:net", { spy: true });
 
 const checkedAt = "2026-10-19T00:00:00.000Z";
+
 const connected = {
   pid: 1,
   readyConnections: 4,
@@ -32,7 +34,9 @@ const connected = {
   origin: null,
   protocol: "quic",
 };
+
 const notConnected = { pid: 1, readyConnections: 0, hostname: null, origin: null, protocol: null };
+
 const facts = (overrides: Partial<ReachabilityFacts>): ReachabilityFacts => ({
   managedTunnelConfigured: true,
   connector: connected,
@@ -149,7 +153,7 @@ const reachabilityLayer = (
                 HttpClientResponse.fromWeb(
                   request,
                   new Response(
-                    typeof body === "object" && "cloudflareError" in body
+                    Predicate.hasProperty(body, "cloudflareError")
                       ? cloudflareErrorPage(request, body.cloudflareError)
                       : body,
                     { status },
@@ -171,6 +175,7 @@ const mockEdgeConnect = () =>
   vi.spyOn(NodeNet, "connect").mockImplementation(() => {
     const socket = new NodeNet.Socket();
     queueMicrotask(() => socket.emit("connect"));
+
     return socket;
   });
 
@@ -182,11 +187,13 @@ describe("ConnectReachability stale connector recovery", () => {
       // Cloudflare answers 530 while cloudflared still reports four ready connections.
       let status = 530;
       let body = { cloudflareError: 1033 };
+
       const layer = reachabilityLayer(
         Effect.sync(() => ({ status, body })),
         (pid, stillDead) =>
           stillDead.pipe(Effect.tap((dead) => (dead ? Queue.offer(restarts, pid) : Effect.void))),
       );
+
       // The scheduled checks run in the layer's scope, so the assertions run inside it.
       yield* Effect.gen(function* () {
         const reachability = yield* ConnectReachability.ConnectReachability;
@@ -229,13 +236,16 @@ describe("ConnectReachability stale connector recovery", () => {
       const healthyRequested = yield* Deferred.make<void>();
       const healthyAnswer = yield* Deferred.make<void>();
       let status = 530;
+
       const layer = reachabilityLayer(
         Effect.gen(function* () {
           const served = status;
+
           if (served === 200) {
             yield* Deferred.succeed(healthyRequested, undefined);
             yield* Deferred.await(healthyAnswer);
           }
+
           return { status: served, body: { cloudflareError: 1033 } };
         }),
         (_pid, stillDead) =>
@@ -249,6 +259,7 @@ describe("ConnectReachability stale connector recovery", () => {
             ),
           ),
       );
+
       yield* Effect.gen(function* () {
         const reachability = yield* ConnectReachability.ConnectReachability;
         const startedAt = yield* Clock.currentTimeMillis;
@@ -283,13 +294,16 @@ describe("ConnectReachability stale connector recovery", () => {
       const releaseRestart = yield* Deferred.make<void>();
       const guardChecks = yield* Queue.unbounded<boolean>();
       let status = 530;
+
       const layer = reachabilityLayer(
         Effect.gen(function* () {
           const served = status;
+
           if (served === 200) {
             yield* Deferred.succeed(healthyRequested, undefined);
             yield* Deferred.await(healthyAnswer);
           }
+
           return { status: served, body: { cloudflareError: 1033 } };
         }),
         (_pid, stillDead) =>
@@ -298,9 +312,11 @@ describe("ConnectReachability stale connector recovery", () => {
             yield* Deferred.await(releaseRestart);
             const accepted = yield* stillDead;
             yield* Queue.offer(guardChecks, accepted);
+
             return accepted;
           }),
       );
+
       yield* Effect.gen(function* () {
         const reachability = yield* ConnectReachability.ConnectReachability;
         yield* reachability.check;
@@ -333,14 +349,17 @@ describe("ConnectReachability stale connector recovery", () => {
       const restarts = yield* Queue.unbounded<number>();
       let status = 530;
       let requests = 0;
+
       const layer = reachabilityLayer(
         Effect.sync(() => {
           requests += 1;
+
           return { status, body: { cloudflareError: 1033 } };
         }),
         (pid, stillDead) =>
           stillDead.pipe(Effect.tap((dead) => (dead ? Queue.offer(restarts, pid) : Effect.void))),
       );
+
       yield* Effect.gen(function* () {
         const reachability = yield* ConnectReachability.ConnectReachability;
         yield* reachability.check;
@@ -363,21 +382,25 @@ describe("ConnectReachability stale connector recovery", () => {
     Effect.gen(function* () {
       using _connect = mockEdgeConnect();
       let markBodyRead = () => {};
+
       const bodyRead = new Promise<void>((resolve) => {
         markBodyRead = resolve;
       });
+
       const layer = reachabilityLayer(
         Effect.sync(() => ({
           status: 530,
           body: new ReadableStream({
             pull: () => {
               markBodyRead();
+
               return new Promise<void>(() => {});
             },
           }),
         })),
         () => Effect.succeed(false),
       );
+
       yield* Effect.gen(function* () {
         const reachability = yield* ConnectReachability.ConnectReachability;
         const check = yield* Effect.forkChild(reachability.check);
@@ -412,9 +435,11 @@ describe("ConnectReachability DNS failures", () => {
     Effect.gen(function* () {
       using _connect = mockEdgeConnect();
       const layer = reachabilityLayer(lookupFailed("EBUSY"), () => Effect.succeed(false));
+
       const result = yield* ConnectReachability.ConnectReachability.use(
         (reachability) => reachability.check,
       ).pipe(Effect.provide(layer));
+
       expect(result).toMatchObject({ status: "unreachable", cause: "dns_failed" });
     }),
   );
@@ -424,6 +449,7 @@ describe("ConnectReachability DNS failures", () => {
   it.effect("says whether the name exists in public DNS", () =>
     Effect.gen(function* () {
       using _connect = mockEdgeConnect();
+
       for (const [lookupCode, dnsStatus, reason] of [
         ["ENOTFOUND", 0, "old cached answer"],
         ["ENOTFOUND", 3, "missing from public DNS"],
@@ -437,9 +463,11 @@ describe("ConnectReachability DNS failures", () => {
               : lookupFailed(lookupCode),
           () => Effect.succeed(false),
         );
+
         const result = yield* ConnectReachability.ConnectReachability.use(
           (reachability) => reachability.check,
         ).pipe(Effect.provide(layer));
+
         expect(result).toMatchObject({
           cause: "dns_failed",
           reason: expect.stringContaining(reason),
@@ -455,6 +483,7 @@ describe("T3 Connect troubleshooting links", () => {
       new URL("../../../../docs/user/t3-connect-troubleshooting.md", import.meta.url),
       "utf8",
     );
+
     // GitHub's heading anchors: lowercase, drop punctuation, spaces become hyphens.
     const anchors = new Set(
       [...guide.matchAll(/^#{2,3} (.+)$/gm)].map(([, heading]) =>
@@ -464,6 +493,7 @@ describe("T3 Connect troubleshooting links", () => {
           .replace(/ /g, "-"),
       ),
     );
+
     for (const section of T3_CONNECT_TROUBLESHOOTING_SECTIONS) {
       expect(anchors, section).toContain(section);
     }

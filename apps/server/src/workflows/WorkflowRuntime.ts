@@ -16,6 +16,7 @@ import type {
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -23,12 +24,16 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
+import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import type * as Types from "effect/Types";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -43,13 +48,17 @@ const definitionsOverride = Config.String("T3CODE_WORKFLOWS").pipe(Config.option
 
 // An editor saves in several writes, and a save from here is followed by its own file event.
 const RELOAD_SETTLE = "300 millis";
+
 // How often a change held back by unfinished runs is tried again, so it goes in once they end.
 const HELD_RETRY = "15 seconds";
+
 // A folder that could not be listed is looked at again, since no file event may follow.
 const LIST_RETRY = "30 seconds";
+
 // A leading dot is how a file is kept out: a draft being checked, an editor's swap file.
 // One name in the folder, never a path: the name is also the key a save and a removal go by.
 const DEFINITION_FILE = /^[A-Za-z0-9_][\w.-]*\.(ts|mts|js|mjs)$/;
+
 const NAMING =
   "Name the file with letters, digits, dashes, underscores and dots, ending in .ts: for example release.ts.";
 
@@ -79,21 +88,26 @@ export class WorkflowDefinitions extends Context.Service<
 >()("wino/workflows/WorkflowRuntime/WorkflowDefinitions") {}
 
 const isDefinition = (value: unknown): value is WorkflowDefinition =>
-  typeof value === "object" &&
-  value !== null &&
-  typeof (value as WorkflowDefinition).name === "string" &&
-  typeof (value as WorkflowDefinition).version === "number" &&
-  typeof (value as WorkflowDefinition).body === "function" &&
+  Predicate.isObjectOrArray(value) &&
+  Predicate.hasProperty(value, "name") &&
+  Predicate.isString(value.name) &&
+  Predicate.hasProperty(value, "version") &&
+  Predicate.isNumber(value.version) &&
+  Predicate.hasProperty(value, "body") &&
+  Predicate.isFunction(value.body) &&
   // The engine walks these at start, and a file can export an object that only looks like one.
-  Array.isArray((value as WorkflowDefinition).triggers) &&
-  Array.isArray((value as WorkflowDefinition).resumeAfter) &&
-  typeof (value as WorkflowDefinition).asks === "object" &&
-  (value as WorkflowDefinition).asks !== null;
+  Predicate.hasProperty(value, "triggers") &&
+  Array.isArray(value.triggers) &&
+  Predicate.hasProperty(value, "resumeAfter") &&
+  Array.isArray(value.resumeAfter) &&
+  Predicate.hasProperty(value, "asks") &&
+  Predicate.isObjectOrArray(value.asks);
 
 // The API is handed to a file as globals, which the whole process shares, so files load one at
 // a time. A load that was given up on still runs, so `T3.workflow` registers with the load whose
 // code calls it, and with none once that load is over.
 const loading = Semaphore.makeUnsafe(1);
+
 // A file whose top-level code never settles would otherwise hold every later load. Real time,
 // since importing a module is.
 const LOAD_DEADLINE_MS = 20_000;
@@ -102,7 +116,9 @@ interface Evaluation {
   readonly registered: Array<unknown>;
   open: boolean;
 }
+
 const evaluating = new NodeAsyncHooks.AsyncLocalStorage<Evaluation>();
+
 // Counts loads across runtimes: one started again would otherwise get back the modules of the last.
 let loads = 0;
 const required = NodeModule.createRequire(import.meta.url);
@@ -110,6 +126,7 @@ const required = NodeModule.createRequire(import.meta.url);
 /** A file with no `import` or `export` loads as CommonJS, which Node keeps by path, not address. */
 const forget = (file: string) => {
   delete required.cache[file];
+
   try {
     delete required.cache[NodeFS.realpathSync(file)];
   } catch {
@@ -119,27 +136,35 @@ const forget = (file: string) => {
 
 const within = <A>(work: Promise<A>, ms: number): Promise<A | undefined> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
+
   const late = new Promise<undefined>((resolve) => {
     // @effect-diagnostics-next-line globalTimers:off -- an import runs on real time, not a test clock.
     timer = setTimeout(resolve, ms, undefined);
   });
+
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 };
 
 const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyArray<unknown>> => {
   const api = await import("./api.ts");
   const { Duration, Effect: effect, Option: option, Schedule, Schema: schema, ...t3 } = api;
+
+  // SAFETY: the wrapper passes its arguments through to `api.workflow` and returns its result.
   const workflow = ((...input: Parameters<typeof api.workflow>) => {
     const current = evaluating.getStore();
+
     if (current === undefined || !current.open) {
       throw new Error(
         "T3.workflow was called after its file finished loading. Call it at the top of the file.",
       );
     }
+
     const definition = api.workflow(...input);
     current.registered.push(definition);
+
     return definition;
   }) as typeof api.workflow;
+
   Object.assign(globalThis, {
     T3: { ...t3, workflow },
     Effect: effect,
@@ -148,21 +173,22 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
     Duration,
     Schedule,
   });
+
+  // SAFETY: a module namespace is an object, and every field read here is optional and unknown.
   const loaded = (await evaluating.run(evaluation, () => import(url))) as {
     readonly default?: unknown;
     "module.exports"?: unknown;
   };
+
   // A file with no `import` or `export` loads as CommonJS, whose default is its `module.exports`:
   // an empty object unless the file set one, which says nothing about what it defines.
   const commonJs = "module.exports" in loaded;
+
   const exported =
-    commonJs &&
-    typeof loaded.default === "object" &&
-    loaded.default !== null &&
-    !Array.isArray(loaded.default) &&
-    Object.keys(loaded.default).length === 0
+    commonJs && Predicate.isObject(loaded.default) && Object.keys(loaded.default).length === 0
       ? undefined
       : loaded.default;
+
   // One workflow exported by itself is as good as a list of one.
   const listed =
     exported === undefined
@@ -172,11 +198,13 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
         : isDefinition(exported)
           ? [exported]
           : undefined;
+
   if (listed === undefined) {
     throw new Error(
       "The default export is not a workflow or a list of them. Call T3.workflow(…), or export what it returned.",
     );
   }
+
   return [...new Set([...evaluation.registered, ...listed])];
 };
 
@@ -193,10 +221,12 @@ export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(func
   const path = yield* Path.Path;
   const file = path.resolve(module);
   const url = NodeURL.pathToFileURL(file).href + (load === 0 ? "" : `?${load}`);
+
   const definitions = yield* Effect.tryPromise({
     try: () => {
       const evaluation: Evaluation = { registered: [], open: true };
       forget(file);
+
       return within(evaluate(url, evaluation), deadlineMs).finally(() => {
         evaluation.open = false;
         forget(file);
@@ -204,18 +234,21 @@ export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(func
     },
     catch: (cause) => new WorkflowDefinitionsLoadError({ module, cause }),
   }).pipe(loading.withPermits(1));
+
   if (definitions === undefined) {
     return yield* new WorkflowDefinitionsLoadError({
       module,
       cause: `It did not finish loading within ${deadlineMs / 1000} seconds. Something at the top of the file waits for good.`,
     });
   }
+
   if (!definitions.every(isDefinition)) {
     return yield* new WorkflowDefinitionsLoadError({
       module,
       cause: "Something it exports is not a workflow. Export only what `T3.workflow` returned.",
     });
   }
+
   return definitions;
 });
 
@@ -231,7 +264,12 @@ const loadProblem = (
   // Node names the place as `file:///…/name.ts:12` or `…/name.ts:12:5`, with a `?n` when reloaded.
   const at = stack.split(name).find((rest) => /^(\?\d+)?:\d+/.test(rest));
   const line = at === undefined ? undefined : Number(/^(?:\?\d+)?:(\d+)/.exec(at)?.[1]);
-  return { message: text(cause), file, ...(line === undefined ? {} : { line }) };
+
+  const problem: Types.Mutable<WorkflowDefinitionProblem> = { message: text(cause), file };
+
+  if (line !== undefined) problem.line = line;
+
+  return problem;
 };
 
 /**
@@ -251,35 +289,42 @@ const definitionProblems = (
   readonly clash: boolean;
 }> => {
   const where = new Map<string, Array<string>>();
+
   for (const file of files) {
     for (const definition of file.definitions) {
       where.set(engineTag(definition), [...(where.get(engineTag(definition)) ?? []), file.name]);
     }
   }
+
   const waiting = new Map<string, number>();
+
   for (const run of unfinished) {
     const tag = engineTag({ name: run.workflow, version: run.version });
+
     if (!where.has(tag)) waiting.set(tag, (waiting.get(tag) ?? 0) + 1);
   }
+
   return [
-    ...[...where]
-      .filter(([, names]) => names.length > 1)
-      .map(([tag, names]) => ({
-        problem: {
-          message: `${tag} is defined twice, in ${[...new Set(names)].join(" and ")}. A workflow's name and version name one body.`,
-        },
-        files: [...new Set(names)],
-        clash: true,
-      })),
+    ...[...where].flatMap(([tag, names]) =>
+      names.length > 1
+        ? [
+            {
+              problem: {
+                message: `${tag} is defined twice, in ${[...new Set(names)].join(" and ")}. A workflow's name and version name one body.`,
+              },
+              files: [...new Set(names)],
+              clash: true,
+            },
+          ]
+        : [],
+    ),
     ...[...waiting].map(([tag, runs]) => ({
       problem: {
         message: `${tag} is no longer defined, and ${runs} of its runs ${runs === 1 ? "has" : "have"} not ended. Keep that version until they end, or cancel them first.`,
       },
-      files: [...before]
-        .filter(([, definitions]) =>
-          definitions.some((definition) => engineTag(definition) === tag),
-        )
-        .map(([name]) => name),
+      files: [...before].flatMap(([name, definitions]) =>
+        definitions.some((definition) => engineTag(definition) === tag) ? [name] : [],
+      ),
       clash: false,
     })),
   ];
@@ -306,38 +351,151 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const outer = yield* Scope.Scope;
   const services = yield* Effect.context<R | Path.Path>();
 
+  type EngineState = Data.TaggedEnum<{
+    Cold: {};
+    Running: {
+      readonly scope: Scope.Closeable | undefined;
+      readonly definitions: ReadonlyArray<WorkflowDefinition>;
+      readonly imported: boolean;
+    };
+    Degraded: {
+      readonly scope: Scope.Closeable | undefined;
+      readonly runningDefinitions: ReadonlyArray<WorkflowDefinition>;
+      readonly targetDefinitions: ReadonlyArray<WorkflowDefinition>;
+      readonly imported: boolean;
+      readonly error: string;
+    };
+  }>;
+
+  const EngineState = Data.taggedEnum<EngineState>();
+
+  type FileChangeState = Data.TaggedEnum<{
+    Clean: {};
+    Broken: { readonly problem: WorkflowDefinitionProblem };
+    Pending: {
+      readonly definitions: ReadonlyArray<WorkflowDefinition> | null;
+      readonly heldProblems: ReadonlyArray<WorkflowDefinitionProblem>;
+    };
+  }>;
+
+  const FileChangeState = Data.taggedEnum<FileChangeState>();
+
+  interface FileEntry {
+    readonly seenSource: string | undefined;
+    readonly activeDefinitions: ReadonlyArray<WorkflowDefinition> | undefined;
+    readonly change: FileChangeState;
+  }
+
+  interface DefinitionsSnapshot {
+    readonly revision: number;
+    readonly problem: string | null;
+    readonly activeByFile: ReadonlyMap<string, ReadonlyArray<string>>;
+    readonly problemsByFile: ReadonlyMap<string, ReadonlyArray<WorkflowDefinitionProblem>>;
+    readonly heldByFile: ReadonlyMap<string, ReadonlyArray<WorkflowDefinitionProblem>>;
+    readonly globalProblems: ReadonlyArray<WorkflowDefinitionProblem>;
+  }
+
   // One reload at a time, and callers during one wait for the engine that comes out of it.
   const lock = yield* Semaphore.make(1);
   let ready = Deferred.makeUnsafe<Workflows.Workflows["Service"]>();
-  let engineScope: Scope.Closeable | undefined;
-  let running: ReadonlyArray<WorkflowDefinition> = [];
-  let imported = false;
-  /** Each file as it was last looked at, so one that did not change is not loaded again. */
-  const seen = new Map<string, string>();
-  /** The last version of each file that loaded, which runs while a newer one does not. */
-  const good = new Map<string, ReadonlyArray<WorkflowDefinition>>();
-  /** Files that loaded or went away since, kept apart until the change as a whole is taken. */
-  const pending = new Map<string, ReadonlyArray<WorkflowDefinition> | null>();
-  const broken = new Map<string, WorkflowDefinitionProblem>();
-  /** Files whose change clashes with another file or drops what a run needs, and why. */
-  const held = new Map<string, Array<WorkflowDefinitionProblem>>();
-  let between: ReadonlyArray<WorkflowDefinitionProblem> = [];
+  let engineState: EngineState = EngineState.Cold();
+  const fileEntries = new Map<string, FileEntry>();
+  let standingProblems: ReadonlyArray<WorkflowDefinitionProblem> = [];
   /** Code files in the folder that are not loaded because of their name. */
   let misnamed: ReadonlyArray<WorkflowDefinitionProblem> = [];
-  let retrying = false;
-  let unstarted = false;
+  const listRetryScheduledRef = yield* Ref.make(false);
+
   const state = yield* SubscriptionRef.make<{ revision: number; problem: string | null }>({
     revision: 0,
     problem: null,
   });
+
+  const snapshotRef = yield* Ref.make<DefinitionsSnapshot>({
+    revision: 0,
+    problem: null,
+    activeByFile: new Map(),
+    problemsByFile: new Map(),
+    heldByFile: new Map(),
+    globalProblems: [],
+  });
+
+  const activeFilesMap = () => {
+    const result = new Map<string, ReadonlyArray<WorkflowDefinition>>();
+
+    for (const [name, entry] of fileEntries) {
+      if (entry.activeDefinitions !== undefined) result.set(name, entry.activeDefinitions);
+    }
+
+    return result;
+  };
+
+  const runningDefinitions = (): ReadonlyArray<WorkflowDefinition> =>
+    EngineState.$match(engineState, {
+      Cold: () => [],
+      Running: (running) => running.definitions,
+      Degraded: (degraded) => degraded.runningDefinitions,
+    });
+
+  const hasHeldFiles = () => {
+    for (const entry of fileEntries.values()) {
+      if (Predicate.isTagged(entry.change, "Pending") && entry.change.heldProblems.length > 0)
+        return true;
+    }
+
+    return false;
+  };
+
+  const betweenProblems = (): ReadonlyArray<WorkflowDefinitionProblem> =>
+    Predicate.isTagged(engineState, "Degraded")
+      ? [...standingProblems, { message: engineState.error }]
+      : standingProblems;
+
   const told = (problem: WorkflowDefinitionProblem) =>
     problem.file === undefined ? problem.message : `${problem.file}: ${problem.message}`;
-  const report = Effect.suspend(() => {
-    const problems = [...broken.values(), ...[...held.values()].flat(), ...misnamed, ...between];
-    return SubscriptionRef.update(state, (current) => ({
-      revision: current.revision + 1,
-      problem: problems.length === 0 ? null : problems.map(told).join("\n"),
-    }));
+
+  const report = Effect.gen(function* () {
+    const activeByFile = new Map<string, ReadonlyArray<string>>();
+    const problemsByFile = new Map<string, ReadonlyArray<WorkflowDefinitionProblem>>();
+    const heldByFile = new Map<string, ReadonlyArray<WorkflowDefinitionProblem>>();
+    const allProblems: Array<WorkflowDefinitionProblem> = [];
+
+    for (const [name, entry] of fileEntries) {
+      if (entry.activeDefinitions !== undefined) {
+        activeByFile.set(name, entry.activeDefinitions.map(engineTag));
+      }
+
+      if (Predicate.isTagged(entry.change, "Broken")) {
+        problemsByFile.set(name, [entry.change.problem]);
+        allProblems.push(entry.change.problem);
+      } else if (
+        Predicate.isTagged(entry.change, "Pending") &&
+        entry.change.heldProblems.length > 0
+      ) {
+        problemsByFile.set(name, entry.change.heldProblems);
+        heldByFile.set(name, entry.change.heldProblems);
+        allProblems.push(...entry.change.heldProblems);
+      }
+    }
+
+    const globalProblems = [...misnamed, ...betweenProblems()];
+    allProblems.push(...globalProblems);
+
+    const problem = allProblems.length === 0 ? null : allProblems.map(told).join("\n");
+
+    const nextState = yield* SubscriptionRef.modify(state, (current) => {
+      const updated = { revision: current.revision + 1, problem };
+
+      return [updated, updated] as const;
+    });
+
+    yield* Ref.set(snapshotRef, {
+      revision: nextState.revision,
+      problem: nextState.problem,
+      activeByFile,
+      problemsByFile,
+      heldByFile,
+      globalProblems,
+    });
   });
 
   /** Every name in the folder, or the one file. */
@@ -345,13 +503,17 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     if (single) {
       return (yield* fileSystem.exists(target)) ? [path.basename(target)] : [];
     }
+
     // A folder that is not there yet is empty. One that cannot be read just now is not: it
     // fails, and what was loaded stays.
     if (!(yield* fileSystem.exists(directory))) return [];
+
     return (yield* fileSystem.readDirectory(directory)).toSorted();
   });
+
   const definitionNames = (all: ReadonlyArray<string>) =>
     all.filter((entry) => DEFINITION_FILE.test(entry));
+
   const names = Effect.map(entries, definitionNames);
 
   /** A fresh engine for these definitions in its own scope, or the failure that stopped it. */
@@ -360,69 +522,106 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   ) {
     const scope = yield* Scope.fork(outer);
     const layerEngine = yield* engine;
-    imported = true;
+
     const built = yield* Effect.suspend(() =>
       Layer.buildWithScope(layerEngine(definitions), scope),
     ).pipe(Effect.provideContext(services), Effect.exit);
-    if (Exit.isFailure(built)) yield* Scope.close(scope, Exit.void);
-    else engineScope = scope;
-    return built;
+
+    if (Exit.isFailure(built)) {
+      yield* Scope.close(scope, Exit.void);
+
+      return Exit.failCause(built.cause);
+    }
+
+    return Exit.succeed({ scope, context: built.value });
   });
 
   const boot = Effect.fn("WorkflowRuntime.boot")(
     function* (definitions: ReadonlyArray<WorkflowDefinition>) {
       const next = Deferred.makeUnsafe<Workflows.Workflows["Service"]>();
       ready = next;
-      const previous = running;
-      if (engineScope !== undefined) yield* Scope.close(engineScope, Exit.void);
-      engineScope = undefined;
-      running = [];
-      if (definitions.length === 0 && !imported && !(yield* kept)) {
+      const previous = runningDefinitions();
+      const previousScope = "scope" in engineState ? engineState.scope : undefined;
+      const wasImported = "imported" in engineState && engineState.imported;
+
+      if (previousScope !== undefined) yield* Scope.close(previousScope, Exit.void);
+
+      if (definitions.length === 0 && !wasImported && !(yield* kept)) {
+        engineState = EngineState.Running({ scope: undefined, definitions: [], imported: false });
         yield* Deferred.succeed(next, Workflows.disabled);
-        return null;
+
+        return { _tag: "Started" as const };
       }
+
       const built = yield* build(definitions);
+
       if (Exit.isSuccess(built)) {
-        running = definitions;
-        yield* Deferred.succeed(next, Context.get(built.value, Workflows.Workflows));
+        engineState = EngineState.Running({
+          scope: built.value.scope,
+          definitions,
+          imported: true,
+        });
+        yield* Deferred.succeed(next, Context.get(built.value.context, Workflows.Workflows));
+
         if (definitions.length > 0) {
           yield* Effect.logInfo("Workflows registered", {
             directory,
             workflows: definitions.map(engineTag),
           });
         }
-        return null;
+
+        return { _tag: "Started" as const };
       }
+
+      const error = `The workflow engine did not start: ${text(Cause.squash(built.cause))}`;
       // What ran before comes back, so definitions that cannot start take nothing down.
       const restored = yield* build(previous);
+
       if (Exit.isSuccess(restored)) {
-        running = previous;
-        yield* Deferred.succeed(next, Context.get(restored.value, Workflows.Workflows));
+        engineState = EngineState.Degraded({
+          scope: restored.value.scope,
+          runningDefinitions: previous,
+          targetDefinitions: definitions,
+          imported: true,
+          error,
+        });
+        yield* Deferred.succeed(next, Context.get(restored.value.context, Workflows.Workflows));
       } else {
+        engineState = EngineState.Degraded({
+          scope: undefined,
+          runningDefinitions: [],
+          targetDefinitions: definitions,
+          imported: true,
+          error,
+        });
         // Nobody may be left waiting on an engine that never came up.
         yield* Deferred.succeed(next, Workflows.disabled);
       }
-      return `The workflow engine did not start: ${text(Cause.squash(built.cause))}`;
+
+      return { _tag: "Failed" as const, error };
     },
     // Once `ready` is replaced it must be settled, or every caller waits on it for good.
     Effect.uninterruptible,
   );
 
   const unfinished = Effect.suspend(() =>
-    running.length === 0
+    runningDefinitions().length === 0
       ? Effect.succeed([])
       : Effect.flatMap(Deferred.await(ready), (service) => service.unfinished),
   );
+
   /** The workflows the file at `from` defines, or what is wrong with it as the file `name`. */
   const load = Effect.fn("WorkflowRuntime.load")(function* (from: string, name: string) {
     const definitions = yield* loadDefinitions(from, ++loads).pipe(
       Effect.provideContext(services),
       Effect.result,
     );
-    return definitions._tag === "Failure"
+
+    return Result.isFailure(definitions)
       ? ({ problem: loadProblem(definitions.failure, from, name) } as const)
       : ({ definitions: definitions.success } as const);
   });
+
   /** What would run with these files, in the folder's order. */
   const gathered = (files: ReadonlyMap<string, ReadonlyArray<WorkflowDefinition>>) =>
     [...files]
@@ -431,26 +630,35 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 
   // Set once `reload` exists, which it schedules again; the indirection keeps its type inferred.
   let retryLater: Effect.Effect<void> = Effect.void;
+
   /** Take in what changed in the folder, and run the result unless something is wrong with it. */
   const reload = Effect.fn("WorkflowRuntime.reload")(function* () {
     const listed = yield* Effect.option(entries);
+
     if (Option.isNone(listed)) {
       yield* Effect.logWarning(
         "The workflows folder could not be read; its workflows stay as they are",
       );
       yield* retryLater;
+
       return false;
     }
+
     const present = definitionNames(listed.value);
     // A leading dot keeps a file out on purpose; any other code file left out is a surprise.
     const wasMisnamed = misnamed;
-    misnamed = listed.value
-      .filter((entry) => /^[^.].*\.(ts|mts|js|mjs)$/.test(entry) && !DEFINITION_FILE.test(entry))
-      .map((entry) => ({ message: `It is not loaded. ${NAMING}`, file: entry }));
+    misnamed = listed.value.flatMap((entry) =>
+      /^[^.].*\.(ts|mts|js|mjs)$/.test(entry) && !DEFINITION_FILE.test(entry)
+        ? [{ message: `It is not loaded. ${NAMING}`, file: entry }]
+        : [],
+    );
+
     const renamed =
       misnamed.map((problem) => problem.file).join("/") !==
       wasMisnamed.map((problem) => problem.file).join("/");
+
     let changed = false;
+
     for (const problem of misnamed) {
       if (!wasMisnamed.some((known) => known.file === problem.file)) {
         yield* Effect.logWarning(
@@ -459,104 +667,180 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         );
       }
     }
+
     for (const name of present) {
       const file = path.join(directory, name);
       const source = yield* fileSystem.readFileString(file).pipe(Effect.option);
-      if (Option.isNone(source) || seen.get(name) === source.value) continue;
-      seen.set(name, source.value);
+      const existing = fileEntries.get(name);
+
+      if (Option.isNone(source) || existing?.seenSource === source.value) continue;
       changed = true;
       const loaded = yield* load(file, name);
+
       if (loaded.definitions === undefined) {
-        broken.set(name, loaded.problem);
-        pending.delete(name);
+        fileEntries.set(name, {
+          seenSource: source.value,
+          activeDefinitions: existing?.activeDefinitions,
+          change: FileChangeState.Broken({ problem: loaded.problem }),
+        });
         yield* Effect.logWarning("A workflow definitions file was not loaded", loaded.problem);
         continue;
       }
-      broken.delete(name);
-      pending.set(name, loaded.definitions);
+
+      fileEntries.set(name, {
+        seenSource: source.value,
+        activeDefinitions: existing?.activeDefinitions,
+        change: FileChangeState.Pending({ definitions: loaded.definitions, heldProblems: [] }),
+      });
     }
-    for (const name of [...seen.keys()].filter((known) => !present.includes(known))) {
-      seen.delete(name);
-      pending.set(name, null);
-      broken.delete(name);
+
+    for (const [name, entry] of [...fileEntries]) {
+      if (entry.seenSource === undefined || present.includes(name)) continue;
+      fileEntries.set(name, {
+        seenSource: undefined,
+        activeDefinitions: entry.activeDefinitions,
+        change: FileChangeState.Pending({ definitions: null, heldProblems: [] }),
+      });
       changed = true;
     }
+
     // Asked again while something stands between files: the runs that held a version may be over.
-    if (!changed && between.length === 0 && held.size === 0) {
+    if (
+      !changed &&
+      standingProblems.length === 0 &&
+      !hasHeldFiles() &&
+      !Predicate.isTagged(engineState, "Degraded")
+    ) {
       if (renamed) yield* report;
+
       return true;
     }
+
     const runs = yield* unfinished;
+    const good = activeFilesMap();
+    const pending = new Map<string, ReadonlyArray<WorkflowDefinition> | null>();
+
+    for (const [name, entry] of fileEntries) {
+      if (Predicate.isTagged(entry.change, "Pending")) pending.set(name, entry.change.definitions);
+    }
+
     // A change that clashes is held back like a file that does not load: that file keeps its last
     // good version, a new one stays out, and every other change is taken.
-    held.clear();
+    const held = new Map<string, Array<WorkflowDefinitionProblem>>();
     let next = new Map(good);
     let problems: ReturnType<typeof definitionProblems> = [];
     let blamed = true;
+
     while (blamed) {
       blamed = false;
       next = new Map(good);
+
       for (const [name, definitions] of pending) {
         if (held.has(name)) continue;
+
         if (definitions === null) next.delete(name);
         else next.set(name, definitions);
       }
+
       problems = definitionProblems(gathered(next), runs, good);
+
       for (const { problem, files: involved, clash } of problems) {
         const changing = involved.filter((name) => pending.has(name) && !held.has(name));
+
         // Between new files that define the same workflow, the first in the folder's order stays.
         const culprits =
           clash && changing.length === involved.length ? changing.slice(1) : changing;
+
         for (const name of culprits) {
           held.set(name, [...(held.get(name) ?? []), { ...problem, file: name }]);
           blamed = true;
         }
       }
     }
+
+    for (const [name, definitions] of pending) {
+      const existing = fileEntries.get(name)!;
+      fileEntries.set(name, {
+        ...existing,
+        change: FileChangeState.Pending({ definitions, heldProblems: held.get(name) ?? [] }),
+      });
+    }
+
     if (held.size > 0) {
       yield* Effect.logWarning("Some workflow definition changes were not taken", {
         problems: [...held.values()].flat(),
       });
     }
+
     // What is left was so before any of these changes, so it holds none of them back.
     const standing = problems.map((entry) => entry.problem);
+
     if (standing.length > 0) {
       yield* Effect.logWarning("Workflow definitions have problems", { problems: standing });
     }
+
     const taking = [...pending.keys()].filter((name) => !held.has(name));
+
     // An engine that did not start is tried again, as the runs it tripped on may have ended.
-    if (taking.length === 0 && !unstarted) {
-      between = standing;
+    if (taking.length === 0 && !Predicate.isTagged(engineState, "Degraded")) {
+      standingProblems = standing;
       yield* report;
+
       return true;
     }
-    good.clear();
-    for (const [name, definitions] of next) good.set(name, definitions);
-    for (const name of taking) pending.delete(name);
-    const failed = yield* boot(gathered(next).flatMap((file) => file.definitions));
-    unstarted = failed !== null;
-    between = failed === null ? standing : [...standing, { message: failed }];
+
+    const bootResult = yield* boot(gathered(next).flatMap((file) => file.definitions));
+
+    if (Predicate.isTagged(bootResult, "Started")) {
+      for (const name of taking) {
+        const entry = fileEntries.get(name);
+
+        if (entry === undefined || !Predicate.isTagged(entry.change, "Pending")) continue;
+
+        if (entry.change.definitions === null) {
+          if (entry.seenSource === undefined) fileEntries.delete(name);
+          else {
+            fileEntries.set(name, {
+              seenSource: entry.seenSource,
+              activeDefinitions: undefined,
+              change: FileChangeState.Clean(),
+            });
+          }
+        } else {
+          fileEntries.set(name, {
+            seenSource: entry.seenSource,
+            activeDefinitions: entry.change.definitions,
+            change: FileChangeState.Clean(),
+          });
+        }
+      }
+    }
+
+    standingProblems = standing;
     yield* report;
+
     return true;
   });
 
-  retryLater = Effect.suspend(() => {
-    if (retrying) return Effect.void;
-    retrying = true;
-    return Effect.suspend(() => {
-      retrying = false;
-      return lock.withPermits(1)(reload());
-    }).pipe(
-      Effect.delay(LIST_RETRY),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),
-      ),
-      Effect.forkIn(outer),
-      Effect.asVoid,
-    );
-  });
+  retryLater = Ref.modify(listRetryScheduledRef, (scheduled) =>
+    scheduled ? ([false, true] as const) : ([true, true] as const),
+  ).pipe(
+    Effect.flatMap((shouldSchedule) =>
+      shouldSchedule
+        ? Effect.andThen(Ref.set(listRetryScheduledRef, false), lock.withPermits(1)(reload())).pipe(
+            Effect.delay(LIST_RETRY),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),
+            ),
+            Effect.forkIn(outer),
+            Effect.asVoid,
+          )
+        : Effect.void,
+    ),
+  );
 
   yield* lock.withPermits(1)(reload());
+
   // No file defines anything yet, though runs kept from before may still be read.
   if (!(yield* Deferred.isDone(ready))) yield* boot([]);
 
@@ -580,7 +864,11 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 
   yield* Effect.sleep(HELD_RETRY).pipe(
     Effect.andThen(
-      Effect.suspend(() => (held.size > 0 ? lock.withPermits(1)(reload()) : Effect.void)),
+      lock.withPermits(1)(
+        Effect.suspend(() =>
+          hasHeldFiles() || Predicate.isTagged(engineState, "Degraded") ? reload() : Effect.void,
+        ),
+      ),
     ),
     Effect.catchCause((cause) =>
       Effect.logWarning("Reloading workflow definitions failed", Cause.pretty(cause)),
@@ -590,6 +878,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   );
 
   const current = Effect.suspend(() => Deferred.await(ready));
+
   // A watcher outlives the engine it began on: each reload hands it the next one's stream.
   const followed = <A>(pick: (service: Workflows.Workflows["Service"]) => Stream.Stream<A>) =>
     SubscriptionRef.changes(state).pipe(
@@ -597,6 +886,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         Stream.unwrap(Effect.map(current, pick)).pipe(Stream.map((value) => [value, at] as const)),
       ),
     );
+
   const service = Workflows.Workflows.of({
     start: Effect.fn("Workflows.start")(function* (...input) {
       return yield* (yield* current).start(...input);
@@ -631,13 +921,16 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         // Noted before the engine is read, so a reload that lands in between is still heard of.
         const { revision } = yield* SubscriptionRef.get(state);
         const live = yield* current;
+
         const reloaded = SubscriptionRef.changes(state).pipe(
           Stream.filter((at) => at.revision !== revision),
           Stream.runHead,
         );
+
         const waited = yield* live
           .waitFor(...input)
           .pipe(Effect.asSome, Effect.raceFirst(Effect.as(reloaded, Option.none())));
+
         if (Option.isSome(waited)) return waited.value;
       }
     }),
@@ -665,6 +958,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   });
 
   const alone = { message: `This server reads its workflows from ${target} alone.` };
+
   /** Why `name` cannot be a file here, if it cannot. */
   const refused = (name: string): WorkflowDefinitionProblem | undefined =>
     single && name !== path.basename(target)
@@ -672,12 +966,15 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       : DEFINITION_FILE.test(name)
         ? undefined
         : { message: NAMING };
+
   /** What is wrong with the folder once `change` is made to the files that load. */
   const wouldBreak = Effect.fn("WorkflowRuntime.wouldBreak")(function* (
     change: (files: Map<string, ReadonlyArray<WorkflowDefinition>>) => void,
   ) {
+    const good = activeFilesMap();
     const files = new Map(good);
     change(files);
+
     return definitionProblems(gathered(files), yield* unfinished, good).map(
       (entry) => entry.problem,
     );
@@ -687,24 +984,37 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     changed: false,
     problems,
   });
+
   /** What keeps a change to the file `name` from running, once it is made on disk. */
   const taken = Effect.fn("WorkflowRuntime.taken")(function* (name: string) {
     const listed = yield* reload();
-    const problem = broken.get(name);
+    const entry = fileEntries.get(name);
+
+    const fileProblems: ReadonlyArray<WorkflowDefinitionProblem> =
+      entry === undefined
+        ? []
+        : FileChangeState.$match(entry.change, {
+            Clean: () => [],
+            Broken: (broken) => [broken.problem],
+            Pending: (pending) => pending.heldProblems,
+          });
+
     return {
       changed: true,
       problems: listed
-        ? [...(problem === undefined ? [] : [problem]), ...(held.get(name) ?? []), ...between]
+        ? [...fileProblems, ...betweenProblems()]
         : [{ message: `${directory} could not be read just now, so the change does not run yet.` }],
     };
   });
 
   const save = Effect.fn("WorkflowRuntime.save")(function* (name: string, source: string) {
     const no = refused(name);
+
     if (no !== undefined) return refusal([no]);
     const file = path.join(directory, name);
     // Beside the real file, so what it imports resolves the same way. The dot keeps it out.
     const draft = path.join(directory, `.${name}.check-${loads + 1}${path.extname(name)}`);
+
     const checked = yield* fileSystem.writeFileString(draft, source).pipe(
       Effect.andThen(load(draft, name)),
       Effect.ensuring(Effect.ignore(fileSystem.remove(draft))),
@@ -715,26 +1025,34 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
           } as const),
       }),
     );
+
     if (!("definitions" in checked)) return refusal([checked.problem]);
     const definitions = checked.definitions;
     const problems = yield* wouldBreak((files) => files.set(name, definitions));
+
     if (problems.length > 0) return refusal(problems);
     const written = yield* fileSystem.writeFileString(file, source).pipe(Effect.result);
-    if (written._tag === "Failure") {
+
+    if (Result.isFailure(written)) {
       return refusal([{ message: `Could not write ${file}: ${text(written.failure)}` }]);
     }
+
     return yield* taken(name);
   });
 
   const remove = Effect.fn("WorkflowRuntime.remove")(function* (name: string) {
     const no = single ? alone : refused(name);
+
     if (no !== undefined) return refusal([no]);
     const problems = yield* wouldBreak((files) => files.delete(name));
+
     if (problems.length > 0) return refusal(problems);
     const removed = yield* fileSystem.remove(path.join(directory, name)).pipe(Effect.result);
-    if (removed._tag === "Failure") {
+
+    if (Result.isFailure(removed)) {
       return refusal([{ message: `Could not delete ${name}: ${text(removed.failure)}` }]);
     }
+
     return yield* taken(name);
   });
 
@@ -743,31 +1061,37 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       WorkflowDefinitions,
       WorkflowDefinitions.of({
         read: Effect.gen(function* () {
-          const files = yield* Effect.forEach(
+          const sources = yield* Effect.forEach(
             yield* Effect.orElseSucceed(names, () => []),
             (name) =>
               fileSystem.readFileString(path.join(directory, name)).pipe(
                 Effect.orElseSucceed(() => ""),
-                Effect.map((source) => {
-                  const problem = broken.get(name);
-                  return {
-                    name,
-                    source,
-                    workflows: (good.get(name) ?? []).map(engineTag),
-                    problems: [
-                      ...(problem === undefined ? [] : [problem]),
-                      ...(held.get(name) ?? []),
-                    ],
-                  };
-                }),
+                Effect.map((source) => [name, source] as const),
               ),
           );
-          const at = yield* SubscriptionRef.get(state);
+
+          const snap = yield* Ref.get(snapshotRef);
+
+          const files = sources.map(([name, source]) => ({
+            name,
+            source,
+            workflows: snap.activeByFile.get(name) ?? [],
+            problems: snap.problemsByFile.get(name) ?? [],
+          }));
+
           // A file held back after it was deleted has no entry of its own to say so.
-          const gone = [...held]
+          const gone = [...snap.heldByFile]
             .filter(([name]) => !files.some((file) => file.name === name))
             .flatMap(([, problems]) => problems);
-          return { directory, single, files, problems: [...misnamed, ...between, ...gone], ...at };
+
+          return {
+            directory,
+            single,
+            files,
+            problems: [...snap.globalProblems, ...gone],
+            revision: snap.revision,
+            problem: snap.problem,
+          };
         }),
         save: Effect.fn("WorkflowDefinitions.save")(function* (name, source) {
           return yield* lock.withPermits(1)(save(name, source));
@@ -799,6 +1123,7 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
   const target = path.resolve(where);
   const single = DEFINITION_FILE.test(path.basename(target));
   const off = { message: Workflows.OFF };
+
   const offDefinitions = WorkflowDefinitions.of({
     read: Effect.succeed({
       directory: single ? path.dirname(target) : target,
@@ -815,6 +1140,7 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
       return yield* Effect.succeed({ changed: false, problems: [off] });
     }),
   });
+
   const offContext = Context.make(Workflows.Workflows, Workflows.off).pipe(
     Context.add(WorkflowDefinitions, offDefinitions),
   );
@@ -828,18 +1154,24 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
   const turn = Effect.fn("WorkflowRuntime.turn")(
     function* (on: boolean) {
       if (on === (scope !== undefined)) return;
+
       const next =
         Deferred.makeUnsafe<Context.Context<Workflows.Workflows | WorkflowDefinitions>>();
+
       ready = next;
+
       if (scope !== undefined) yield* Scope.close(scope, Exit.void);
       scope = undefined;
+
       if (on) {
         const opened = yield* Scope.fork(outer);
+
         const started = yield* runtime.pipe(
           Effect.provideService(Scope.Scope, opened),
           Effect.provideContext(services),
           Effect.exit,
         );
+
         if (Exit.isSuccess(started)) {
           scope = opened;
           yield* Deferred.succeed(next, started.value);
@@ -848,6 +1180,7 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
           yield* Effect.logWarning("Workflows did not start", Cause.pretty(started.cause));
         }
       }
+
       if (scope === undefined) yield* Deferred.succeed(next, offContext);
       yield* SubscriptionRef.update(turns, (count) => count + 1);
       yield* Effect.logInfo(scope === undefined ? "Workflows are off" : "Workflows are on");
@@ -860,11 +1193,13 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
   const live = Effect.suspend(() => Deferred.await(ready));
   const current = Effect.map(live, Context.get(Workflows.Workflows));
   const definitions = Effect.map(live, Context.get(WorkflowDefinitions));
+
   // A watcher outlives a turn: each one hands it the next service's stream.
   const followed = <A>(pick: (service: Workflows.Workflows["Service"]) => Stream.Stream<A>) =>
     SubscriptionRef.changes(turns).pipe(
       Stream.switchMap(() => Stream.unwrap(Effect.map(current, pick))),
     );
+
   const service = Workflows.Workflows.of({
     start: Effect.fn("Workflows.start")(function* (...input) {
       return yield* (yield* current).start(...input);
@@ -898,13 +1233,16 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
       while (true) {
         const turned = yield* SubscriptionRef.get(turns);
         const service = yield* current;
+
         const next = SubscriptionRef.changes(turns).pipe(
           Stream.filter((count) => count !== turned),
           Stream.runHead,
         );
+
         const waited = yield* service
           .waitFor(...input)
           .pipe(Effect.asSome, Effect.raceFirst(Effect.as(next, Option.none())));
+
         if (Option.isSome(waited)) return waited.value;
       }
     }),
@@ -961,6 +1299,7 @@ export const layer = Layer.effectContext(
     const settings = yield* ServerSettings.ServerSettingsService;
     const where = Option.getOrElse(override, () => config.workflowsDir);
     const changes = yield* settings.subscribeChanges;
+
     const gated = yield* gate(
       make(
         Effect.map(
@@ -978,16 +1317,19 @@ export const layer = Layer.effectContext(
       ),
       where,
     );
+
     const enabled = yield* settings.getSettings.pipe(
       Effect.map((current) => current.workflowsEnabled),
       Effect.orElseSucceed(() => false),
     );
+
     yield* gated.turn(enabled);
     yield* changes.pipe(
       Stream.map((current) => current.workflowsEnabled),
       Stream.runForEach(gated.turn),
       Effect.forkScoped,
     );
+
     return gated.context;
   }),
 );

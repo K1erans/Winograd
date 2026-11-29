@@ -5,6 +5,21 @@ import { claudeRateLimitEventToUpdate, claudeUsageResponseToLimits } from "./cla
 const checkedAt = "2026-07-18T10:00:00.000Z";
 const noNames = { overageIncluded: undefined } as const;
 
+// `model_scoped` is newer than the pinned SDK typings, so it rides in through a spread.
+const fableAndGhostModelScoped = {
+  model_scoped: [
+    { display_name: "Fable", utilization: 73, resets_at: "2026-07-24T08:59:00Z" },
+    { display_name: "Ghost", utilization: null, resets_at: null },
+  ],
+};
+
+const ghostAndFableModelScoped = {
+  model_scoped: [
+    { display_name: "Ghost", utilization: null, resets_at: null },
+    { display_name: "Fable", utilization: 5, resets_at: null },
+  ],
+};
+
 describe("claudeUsageResponseToLimits", () => {
   it("maps the session, weekly, and model-scoped weekly windows", () => {
     expect(
@@ -16,12 +31,7 @@ describe("claudeUsageResponseToLimits", () => {
             five_hour: { utilization: 54, resets_at: "2026-07-18T14:39:00Z" },
             seven_day: { utilization: 18.4, resets_at: "2026-07-24T08:59:00+00:00" },
             seven_day_opus: { utilization: 3, resets_at: null },
-            ...({
-              model_scoped: [
-                { display_name: "Fable", utilization: 73, resets_at: "2026-07-24T08:59:00Z" },
-                { display_name: "Ghost", utilization: null, resets_at: null },
-              ],
-            } as object),
+            ...fableAndGhostModelScoped,
             extra_usage: {
               is_enabled: false,
               monthly_limit: null,
@@ -72,12 +82,7 @@ describe("claudeUsageResponseToLimits", () => {
         response: {
           rate_limits_available: true,
           rate_limits: {
-            ...({
-              model_scoped: [
-                { display_name: "Ghost", utilization: null, resets_at: null },
-                { display_name: "Fable", utilization: 5, resets_at: null },
-              ],
-            } as object),
+            ...ghostAndFableModelScoped,
           },
         },
       }).names,
@@ -128,6 +133,7 @@ describe("claudeUsageResponseToLimits", () => {
       },
     },
   };
+
   const monthlyWindow = {
     id: "monthly_spend",
     kind: "monthly",
@@ -142,6 +148,7 @@ describe("claudeUsageResponseToLimits", () => {
         windows: [monthlyWindow],
       },
     );
+
     const response = {
       ...enterpriseResponse,
       rate_limits: {
@@ -154,6 +161,7 @@ describe("claudeUsageResponseToLimits", () => {
         },
       },
     };
+
     expect(claudeUsageResponseToLimits({ checkedAt, response }).limits.windows).toEqual([
       {
         id: "five_hour",
@@ -179,9 +187,11 @@ describe("claudeUsageResponseToLimits", () => {
         extra_usage: { ...enterpriseResponse.rate_limits.extra_usage, utilization: 9 },
       },
     };
+
     expect(claudeUsageResponseToLimits({ checkedAt, response }).limits.windows).toEqual([
       monthlyWindow,
     ]);
+
     const utilizationOnly = {
       ...response,
       rate_limits: {
@@ -194,6 +204,7 @@ describe("claudeUsageResponseToLimits", () => {
         },
       },
     };
+
     expect(
       claudeUsageResponseToLimits({ checkedAt, response: utilizationOnly }).limits.windows,
     ).toEqual([monthlyWindow]);
@@ -208,6 +219,7 @@ describe("claudeUsageResponseToLimits", () => {
         extra_usage: { is_enabled: true, used_credits: 0, monthly_limit: 0, utilization: null },
       },
     };
+
     expect(claudeUsageResponseToLimits({ checkedAt, response }).limits).toEqual({
       checkedAt,
       windows: [],
@@ -217,6 +229,7 @@ describe("claudeUsageResponseToLimits", () => {
 
   it("omits disabled budgets and refuses invalid money without an enabled fallback", () => {
     const rateLimits = enterpriseResponse.rate_limits;
+
     const response = {
       ...enterpriseResponse,
       rate_limits: {
@@ -225,6 +238,7 @@ describe("claudeUsageResponseToLimits", () => {
         extra_usage: { ...rateLimits.extra_usage, is_enabled: false },
       },
     };
+
     expect(claudeUsageResponseToLimits({ checkedAt, response }).limits.windows).toEqual([]);
     response.rate_limits.spend = {
       ...rateLimits.spend,
@@ -268,9 +282,11 @@ describe("claudeRateLimitEventToUpdate", () => {
   it("lands the streamed overage-included bucket on the row the probe named", () => {
     const event = {
       status: "allowed",
+      // SAFETY: the CLI streams this bucket type before the pinned SDK union lists it.
       rateLimitType: "seven_day_overage_included" as never,
       utilization: 0.4,
     } as const;
+
     expect(claudeRateLimitEventToUpdate(event, noNames)).toBeUndefined();
     expect(claudeRateLimitEventToUpdate(event, { overageIncluded: "Fable" })).toEqual({
       windows: [

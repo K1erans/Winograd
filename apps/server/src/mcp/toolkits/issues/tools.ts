@@ -55,6 +55,7 @@ export const IssueTargetInput = Schema.Struct({
     }),
   ),
 });
+
 export type IssueTargetInput = typeof IssueTargetInput.Type;
 
 const ThreadTargetInput = Schema.Struct({
@@ -129,6 +130,7 @@ export const IssueToolError = Schema.Union([
   IssueProjectNotFoundError,
   IssueLinkFailedError,
 ]);
+
 export type IssueToolError = typeof IssueToolError.Type;
 
 /** How a tool names an issue back: enough to pass to any other issue tool. */
@@ -139,7 +141,9 @@ const IssueKeyIdentity = {
   scope: Schema.String,
   key: Schema.String,
 };
+
 const IssueIdentity = { ...IssueKeyIdentity, url: Schema.String };
+
 /** A write named by key alone never read the issue, so it has no URL to hand back. */
 const IssueIdentityAfterWrite = { ...IssueKeyIdentity, url: Schema.optional(Schema.String) };
 
@@ -154,6 +158,7 @@ export const IssueEntry = Schema.Struct({
   updatedAt: Schema.String,
   commentCount: Schema.Int,
 });
+
 export type IssueEntry = typeof IssueEntry.Type;
 
 export const ListIssuesResult = Schema.Struct({
@@ -162,6 +167,7 @@ export const ListIssuesResult = Schema.Struct({
   nextCursors: Schema.Record(Schema.String, Schema.String),
   errors: Schema.Array(Schema.Struct({ projectId: ProjectId, message: Schema.String })),
 });
+
 export type ListIssuesResult = typeof ListIssuesResult.Type;
 
 export const ReadIssueResult = Schema.Struct({
@@ -201,12 +207,14 @@ export const ReadIssueResult = Schema.Struct({
     }),
   ),
 });
+
 export type ReadIssueResult = typeof ReadIssueResult.Type;
 
 export const CreateIssueResult = Schema.Struct({
   ...IssueIdentity,
   displayKey: Schema.String,
 });
+
 export type CreateIssueResult = typeof CreateIssueResult.Type;
 
 export const IssueWriteResult = Schema.Struct({ ...IssueIdentityAfterWrite });
@@ -218,6 +226,7 @@ export const ThreadIssueEntry = Schema.Struct({
   displayKey: Schema.String,
   title: Schema.String,
 });
+
 export type ThreadIssueEntry = typeof ThreadIssueEntry.Type;
 
 export const LinkIssueResult = Schema.Struct({
@@ -226,6 +235,7 @@ export const LinkIssueResult = Schema.Struct({
     description: "True when the issue was linked to this thread before the call.",
   }),
 });
+
 export type LinkIssueResult = typeof LinkIssueResult.Type;
 
 export const UnlinkIssueResult = Schema.Struct({
@@ -234,11 +244,13 @@ export const UnlinkIssueResult = Schema.Struct({
     description: "False when the issue was not linked to this thread to begin with.",
   }),
 });
+
 export type UnlinkIssueResult = typeof UnlinkIssueResult.Type;
 
 export const ListThreadIssuesResult = Schema.Struct({
   issues: Schema.Array(ThreadIssueEntry),
 });
+
 export type ListThreadIssuesResult = typeof ListThreadIssuesResult.Type;
 
 const ListIssuesTool = Tool.make("list_issues", {

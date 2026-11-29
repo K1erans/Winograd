@@ -22,9 +22,11 @@ export interface TerminalMenuSession {
 
 const terminalMenuSessionOrder = Order.make<TerminalMenuSession>((left, right) => {
   const comparison = left.terminalId.localeCompare(right.terminalId, undefined, { numeric: true });
+
   if (comparison === 0) {
     return 0;
   }
+
   return comparison < 0 ? -1 : 1;
 });
 
@@ -32,11 +34,14 @@ export function basename(input: string | null): string | null {
   if (!input) {
     return null;
   }
+
   // A backslash is a legal character in POSIX folder names, so only Windows paths split on it.
   if (isWindowsAbsolutePath(input)) {
     return fileBasename(input);
   }
+
   const normalized = input.replace(/\/+$/, "");
+
   return normalized.length === 0 ? "/" : normalized.slice(normalized.lastIndexOf("/") + 1);
 }
 
@@ -52,12 +57,15 @@ export function getTerminalStatusLabel(
       ? resolve(msg("Task running", { $context: "terminal status" }))
       : resolve(msg("Ready", { $context: "terminal status" }));
   }
+
   if (input.status === "starting") {
     return resolve(msg("Starting", { $context: "terminal status" }));
   }
+
   if (input.status === "exited") {
     return resolve(msg("Exited", { $context: "terminal status" }));
   }
+
   if (input.status === "error") {
     return resolve(msg("Error", { $context: "terminal status" }));
   }
@@ -134,6 +142,7 @@ export function previousLiveTerminalId(input: {
     ),
     terminalMenuSessionOrder,
   );
+
   if (live.length === 0) {
     return null;
   }
@@ -142,6 +151,7 @@ export function previousLiveTerminalId(input: {
     (session) =>
       session.terminalId.localeCompare(input.exitedTerminalId, undefined, { numeric: true }) < 0,
   );
+
   return (below[below.length - 1] ?? live[0])?.terminalId ?? null;
 }
 
@@ -159,9 +169,14 @@ export function resolveProjectScriptTerminalId(input: {
 
 export function projectScriptMenuIcon(icon: ProjectScript["icon"]) {
   if (icon === "test") return "flask";
+
   if (icon === "lint") return "checklist";
+
   if (icon === "configure") return "wrench.and.screwdriver";
+
   if (icon === "build") return "hammer";
+
   if (icon === "debug") return "ladybug";
+
   return "play";
 }

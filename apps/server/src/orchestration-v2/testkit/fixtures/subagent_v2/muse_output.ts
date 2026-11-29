@@ -31,14 +31,17 @@ export function assertMuseSubagentV2Output(
   assert.isNotEmpty(subagent.prompt);
   assert.match(subagent.result ?? "", /^Hello\.?$/u);
   assert.isNotNull(subagent.completedAt);
+
   if (subagent.childThreadId === null) throw new Error("The subagent has no child thread");
 
   const row = projection.turnItems.find(
     (item) => item.type === "subagent" && item.subagentId === subagent.id,
   );
+
   assert.equal(row?.type === "subagent" ? row.childThreadId : undefined, subagent.childThreadId);
 
   const child = result.projections.get(subagent.childThreadId);
+
   if (child === undefined) throw new Error("The child thread has no projection");
   assert.equal(child.thread.lineage.parentThreadId, projection.thread.id);
   assert.equal(child.thread.lineage.relationshipToParent, "subagent");

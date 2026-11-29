@@ -12,5 +12,6 @@ export function issueViewMatches(view: IssueSavedViewScope, scope: IssueSavedVie
       [...value.labels].sort(),
       value.assignee?.login ?? null,
     ]);
+
   return key(view) === key(scope);
 }

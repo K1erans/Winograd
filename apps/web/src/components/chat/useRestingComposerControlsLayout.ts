@@ -9,10 +9,12 @@ export function useRestingComposerControlsLayout(
 ) {
   const [controls, setControls] = useState<HTMLDivElement | null>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
+
   const attachControls = (element: HTMLDivElement | null) => {
     controlsRef.current = element;
     setControls(element);
   };
+
   const [layout, setLayout] = useState<{
     hiddenCount: number;
     iconOnlyCount?: number;
@@ -21,11 +23,14 @@ export function useRestingComposerControlsLayout(
 
   const measure = () => {
     const currentHost = useControlsAsHost ? controls : host;
+
     if (currentHost === null || !controls) return;
 
     const measurement = measureRestingComposerControls(controls);
+
     if (!measurement) return;
     const style = getComputedStyle(currentHost);
+
     const hostWidth =
       currentHost.clientWidth -
       (Number.parseFloat(style.paddingInlineStart) || 0) -
@@ -37,6 +42,7 @@ export function useRestingComposerControlsLayout(
         hostWidth,
         previous: current,
       });
+
       return next.hiddenCount === current.hiddenCount &&
         next.iconOnlyCount === current.iconOnlyCount &&
         next.visible === current.visible
@@ -48,8 +54,10 @@ export function useRestingComposerControlsLayout(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes control resize, DOM mutations and font loading to measure which controls fit
   useLayoutEffect(() => {
     const currentHost = useControlsAsHost ? controls : host;
+
     if (!currentHost || !controls) return;
     let stopObserving = () => {};
+
     const observeControls = () => {
       stopObserving();
       stopObserving = observeResize(
@@ -64,10 +72,12 @@ export function useRestingComposerControlsLayout(
       );
       measure();
     };
+
     observeControls();
     const mutations = new MutationObserver(observeControls);
     mutations.observe(controls, { childList: true, subtree: true, characterData: true });
     document.fonts.addEventListener("loadingdone", measure);
+
     return () => {
       stopObserving();
       mutations.disconnect();

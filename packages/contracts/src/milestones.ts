@@ -19,6 +19,7 @@ import { ThreadPullRequestKey } from "./threadPullRequest.ts";
  * needs the full state reads it from those stores.
  */
 export const MilestoneId = TrimmedNonEmptyString.pipe(Schema.brand("MilestoneId"));
+
 export type MilestoneId = typeof MilestoneId.Type;
 
 /** Who caused a milestone, as far as the server knows. */
@@ -27,6 +28,7 @@ export const MilestoneActor = Schema.Struct({
   id: Schema.optional(TrimmedNonEmptyString),
   label: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type MilestoneActor = typeof MilestoneActor.Type;
 
 const MilestoneEnvelope = Schema.Struct({
@@ -45,6 +47,7 @@ const MilestoneEnvelope = Schema.Struct({
 
 /** `approval` covers command, file and permission prompts; `user_input` covers questions. */
 export const MilestoneInputKind = Schema.Literals(["user_input", "approval"]);
+
 export type MilestoneInputKind = typeof MilestoneInputKind.Type;
 
 /** Which workflow run a workflow milestone is about. Its envelope names no project or thread. */
@@ -142,6 +145,7 @@ export const MilestoneEvent = Schema.Union([
     detail: Schema.NullOr(Schema.String),
   }),
 ]);
+
 export type MilestoneEvent = typeof MilestoneEvent.Type;
 
 export const MilestoneEventType = Schema.Literals([
@@ -158,6 +162,7 @@ export const MilestoneEventType = Schema.Literals([
   "workflow.run_resumed",
   "workflow.run_ended",
 ]);
+
 export type MilestoneEventType = typeof MilestoneEventType.Type;
 
 export const MilestoneFilter = Schema.Struct({
@@ -171,6 +176,7 @@ export const MilestoneFilter = Schema.Struct({
   /** Absent reads as false: subagent threads and invoked runs churn and are rarely news. */
   includeSubagentChildren: Schema.optional(Schema.Boolean),
 });
+
 export type MilestoneFilter = typeof MilestoneFilter.Type;
 
 /** Whether `event` is one `filter` asks for. Each given list must contain the event's value. */

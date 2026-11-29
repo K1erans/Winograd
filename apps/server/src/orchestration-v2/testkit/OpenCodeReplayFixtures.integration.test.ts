@@ -1,6 +1,8 @@
 import { describe, it } from "@effect/vitest";
 import type { ProviderReplayEntry } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 
 import { OpenCodeOrchestratorReplayHarness } from "../Adapters/OpenCodeAdapterV2.testkit.ts";
 import {
@@ -14,6 +16,7 @@ import {
   runReplayFixture,
   type ReplayFixtureCase,
 } from "./ProviderReplayFixtures.ts";
+import { field, type ReplayFrame, replayFrame } from "./fixtures/shared.ts";
 
 // OpenCode fixtures are recorded against either the v1 or the v2 HTTP protocol.
 function runOpenCodeReplayFixture(input: ReplayFixtureCase) {
@@ -38,6 +41,7 @@ describe("OpenCode replay fixtures", () => {
     ).flatMap(([fixtureName, label]) => {
       const fixture = findReplayFixture(fixtureName);
       const provider = fixture?.providers[0];
+
       return fixture === undefined || provider === undefined
         ? []
         : [[fixtureName, label, fixture, provider] as const];
@@ -63,6 +67,16 @@ describe("OpenCode replay fixtures", () => {
 
 function undecodableEvent(entry: ProviderReplayEntry): ProviderReplayEntry {
   if (entry.type !== "emit_inbound") return entry;
-  const frame = entry.frame as { readonly event: Record<string, unknown> };
-  return { ...entry, frame: { ...frame, event: { ...frame.event, durable: "not-an-envelope" } } };
+  const frame = replayFrame(entry);
+  const event = field(frame, "event");
+
+  if (!isJsonObject(frame) || !isJsonObject(event)) {
+    throw new Error(`Replay entry ${entry.label} has no event object to corrupt.`);
+  }
+
+  return { ...entry, frame: { ...frame, event: { ...event, durable: "not-an-envelope" } } };
+}
+
+function isJsonObject(value: ReplayFrame): value is Schema.JsonObject {
+  return Predicate.isObject(value);
 }

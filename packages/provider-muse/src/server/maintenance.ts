@@ -19,6 +19,7 @@ import { parseGenericCliVersion } from "@t3tools/provider-core/server/snapshotPr
 
 const DRIVER = ProviderDriverKind.make("muse");
 const MUSE_CHANNELS = new Set(["muse-stable", "muse-canary"]);
+
 const ChannelManifest = Schema.Struct({
   version: Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+-R\d+(?:\.\d+)?$/)),
 });
@@ -48,29 +49,40 @@ export const museMaintenance: ProviderMaintenanceCapabilitiesResolver = {
       ...makeManualOnlyProviderMaintenanceCapabilities({ provider: DRIVER, packageName: null }),
       compareVersions: compareMuseVersions,
     };
+
     if (!context || context.platform === "win32") return manual;
+
     const mise = yield* resolveMiseProviderMaintenance(
       { provider: DRIVER, packageName: null },
       { tool: "muse" },
       context,
     );
+
     if (mise) return { ...mise, compareVersions: compareMuseVersions };
     const fs = yield* FileSystem.FileSystem;
+
     const isLauncher = yield* Effect.gen(function* () {
       const stat = yield* fs.stat(context.realCommandPath);
+
       if (Number(stat.size) > 128 * 1_024) return false;
       const source = yield* fs.readFileString(context.realCommandPath);
+
       return source.includes("muse-code/launcher-") && source.includes("MUSE_SYNC_UPDATE");
     }).pipe(Effect.orElseSucceed(() => false));
+
     if (!isLauncher) return manual;
+
     // The launcher has no `update` subcommand. Its documented launch environment
     // forces a synchronous refresh of this executable's own installation.
-    const updateEnv = {
-      ...(context.env.MUSE_CHANNEL ? { MUSE_CHANNEL: context.env.MUSE_CHANNEL } : {}),
-      MUSE_NO_AUTO_UPDATE: "0",
-      MUSE_SYNC_UPDATE: "1",
-      MUSE_UPDATE_INTERVAL_SECONDS: "0",
-    };
+    const updateEnv = context.env.MUSE_CHANNEL
+      ? {
+          MUSE_CHANNEL: context.env.MUSE_CHANNEL,
+          MUSE_NO_AUTO_UPDATE: "0",
+          MUSE_SYNC_UPDATE: "1",
+          MUSE_UPDATE_INTERVAL_SECONDS: "0",
+        }
+      : { MUSE_NO_AUTO_UPDATE: "0", MUSE_SYNC_UPDATE: "1", MUSE_UPDATE_INTERVAL_SECONDS: "0" };
+
     return {
       ...makeProviderMaintenanceCapabilities({
         provider: DRIVER,
@@ -100,10 +112,12 @@ export const latestMuseVersion = Effect.fn("latestMuseVersion")(function* (
   options?: { readonly fresh?: boolean },
 ) {
   const channel = environment.MUSE_CHANNEL || "muse-stable";
+
   if (!MUSE_CHANNELS.has(channel)) return null;
   const channelUrl = `https://api.meta.ai/muse-code/channels/${channel}`;
   const client = yield* HttpClient.HttpClient;
   const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
+
   return yield* latestVersions.cached(
     `muse:${channelUrl}`,
     client.execute(HttpClientRequest.get(channelUrl)).pipe(
@@ -130,6 +144,7 @@ export const enrichMuseSnapshot = Effect.fn("enrichMuseSnapshot")(function* (inp
 }) {
   const { snapshot } = input;
   const options = { enableProviderUpdateChecks: input.enableProviderUpdateChecks };
+
   // Mise names the version it would install, so its answer alone counts.
   if (input.maintenanceCapabilities.lookupLatestVersion) {
     return yield* enrichProviderSnapshotWithVersionAdvisory(
@@ -138,10 +153,12 @@ export const enrichMuseSnapshot = Effect.fn("enrichMuseSnapshot")(function* (inp
       options,
     );
   }
+
   const latestVersion =
     input.enableProviderUpdateChecks && snapshot.enabled && snapshot.installed && snapshot.version
       ? yield* latestMuseVersion(input.environment)
       : null;
+
   return yield* enrichProviderSnapshotWithVersionAdvisory(
     snapshot,
     { ...input.maintenanceCapabilities, latestVersion },

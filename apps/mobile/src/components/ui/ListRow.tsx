@@ -14,14 +14,16 @@ export function ListRow(
   },
 ) {
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
+
   return (
     <RowPressable
       accessibilityRole="button"
       accessibilityLabel={[props.label, props.description, props.detail].filter(Boolean).join(", ")}
-      accessibilityState={{
-        disabled: Boolean(props.disabled),
-        ...(props.selected === undefined ? {} : { checked: props.selected }),
-      }}
+      accessibilityState={
+        props.selected === undefined
+          ? { disabled: Boolean(props.disabled) }
+          : { disabled: Boolean(props.disabled), checked: props.selected }
+      }
       disabled={props.disabled}
       onPress={props.onPress}
       android_ripple={{ color: rippleStyle.backgroundColor }}

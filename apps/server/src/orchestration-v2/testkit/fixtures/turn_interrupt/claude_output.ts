@@ -32,6 +32,7 @@ export function assertTurnInterruptClaudeOutput(
   const interruptRequest = projection.turnItems.find(
     (item) => item.type === "run_interrupt_request",
   );
+
   const interruptResult = projection.turnItems.find((item) => item.type === "run_interrupt_result");
   assert.isDefined(interruptRequest);
   assert.isDefined(interruptResult);

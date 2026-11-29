@@ -18,6 +18,7 @@ export function DeviceToolVersions({
   error?: string | undefined;
 }) {
   const selected = kind ? tools?.[kind] : undefined;
+
   const version =
     selected?.runningVersion ??
     (selected?.installedVersions.includes(selected.requiredVersion)
@@ -25,9 +26,11 @@ export function DeviceToolVersions({
       : selected?.installedVersions
           .toSorted((a, b) => a.localeCompare(b, undefined, { numeric: true }))
           .at(-1));
+
   const gt = useGT();
   const m = useMessages();
   const label = kind === "hub" ? msg("Device hub") : msg("Agent device");
+
   return (
     <Popover>
       <PopoverTrigger
@@ -61,31 +64,34 @@ export function DeviceToolVersions({
                 [msg("Device hub"), tools.hub],
                 [msg("Agent device"), tools.agent],
               ] as const
-            )
-              .filter(([name]) => !kind || name === label)
-              .map(([name, tool]) => (
-                <div key={name} className="space-y-2 py-3 first:pt-0 last:pb-0">
-                  {!kind ? <p className="text-xs font-medium">{m(name)}</p> : null}
-                  <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-xs">
-                    <dt className="text-muted-foreground">
-                      <T context="running tool version">Running</T>
-                    </dt>
-                    <dd className="text-right font-mono">
-                      {tool.runningVersion ?? gt("Not running")}
-                    </dd>
-                    <dt className="text-muted-foreground">
-                      <T context="required tool version">Required</T>
-                    </dt>
-                    <dd className="text-right font-mono">{tool.requiredVersion}</dd>
-                    <dt className="text-muted-foreground">
-                      <T context="installed tool versions">Installed</T>
-                    </dt>
-                    <dd className="text-right font-mono break-words">
-                      {tool.installedVersions.join(", ") || gt("None", { $context: "no versions" })}
-                    </dd>
-                  </dl>
-                </div>
-              ))}
+            ).flatMap(([name, tool]) =>
+              kind && name !== label
+                ? []
+                : [
+                    <div key={name} className="space-y-2 py-3 first:pt-0 last:pb-0">
+                      {!kind ? <p className="text-xs font-medium">{m(name)}</p> : null}
+                      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-xs">
+                        <dt className="text-muted-foreground">
+                          <T context="running tool version">Running</T>
+                        </dt>
+                        <dd className="text-right font-mono">
+                          {tool.runningVersion ?? gt("Not running")}
+                        </dd>
+                        <dt className="text-muted-foreground">
+                          <T context="required tool version">Required</T>
+                        </dt>
+                        <dd className="text-right font-mono">{tool.requiredVersion}</dd>
+                        <dt className="text-muted-foreground">
+                          <T context="installed tool versions">Installed</T>
+                        </dt>
+                        <dd className="text-right font-mono break-words">
+                          {tool.installedVersions.join(", ") ||
+                            gt("None", { $context: "no versions" })}
+                        </dd>
+                      </dl>
+                    </div>,
+                  ],
+            )}
           </div>
         ) : (
           <p className="mt-3 text-xs text-muted-foreground">

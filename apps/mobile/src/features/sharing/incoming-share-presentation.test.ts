@@ -11,18 +11,21 @@ describe("incoming share presentation", () => {
       isShareSheetPresented: false,
       pendingShareId: "share-1",
     });
+
     expect(presented.shareIdToPresent).toBe("share-1");
 
     const whilePresented = transitionIncomingSharePresentation(presented.state, {
       isShareSheetPresented: true,
       pendingShareId: "share-1",
     });
+
     expect(whilePresented).toEqual({ state: presented.state, shareIdToPresent: null });
 
     const dismissed = transitionIncomingSharePresentation(whilePresented.state, {
       isShareSheetPresented: false,
       pendingShareId: "share-1",
     });
+
     expect(dismissed.state.dismissedShareId).toBe("share-1");
 
     expect(
@@ -38,10 +41,12 @@ describe("incoming share presentation", () => {
       presentedShareId: null,
       dismissedShareId: "share-1",
     };
+
     const consumed = transitionIncomingSharePresentation(dismissed, {
       isShareSheetPresented: false,
       pendingShareId: null,
     });
+
     expect(consumed.state).toEqual(EMPTY_INCOMING_SHARE_PRESENTATION_STATE);
 
     expect(

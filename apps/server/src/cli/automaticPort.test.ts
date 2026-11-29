@@ -10,6 +10,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProcessRunner from "../processRunner.ts";
 import * as AutomaticPort from "./automaticPort.ts";
 
+const NOT_FOUND_TAG: PlatformError.SystemErrorTag = "NotFound";
+
 const WSL_KERNEL = "6.6.87.2-microsoft-standard-WSL2\n";
 const NETSTAT_PATH = "/windows/c/Windows/System32/netstat.exe";
 
@@ -41,7 +43,8 @@ interface Scenario {
 const select = (scenario: Scenario) => {
   const commands: string[] = [];
   const reserved = [...(scenario.reservedPorts ?? [50_001])];
-  const net: NetService.NetServiceShape = {
+
+  const net: NetService.NetServiceApi = {
     canListenOnHost: () => Effect.succeed(true),
     probeListenOnHost: () => Effect.succeed(true),
     hasListenerOnHost: () => Effect.succeed(false),
@@ -54,8 +57,10 @@ const select = (scenario: Scenario) => {
           : preferred,
       ),
   };
+
   const run: ProcessRunner.ProcessRunner["Service"]["run"] = (input) => {
     commands.push(input.command);
+
     if (input.command === "wslpath") {
       if (scenario.wslpathMissing) {
         return Effect.fail(
@@ -63,15 +68,17 @@ const select = (scenario: Scenario) => {
             command: input.command,
             argumentCount: input.args.length,
             cause: PlatformError.systemError({
-              _tag: "NotFound",
+              _tag: NOT_FOUND_TAG,
               module: "ChildProcess",
               method: "spawn",
             }),
           }),
         );
       }
+
       return Effect.succeed(output(`${NETSTAT_PATH}\n`));
     }
+
     if (input.args.includes("tcpv6")) {
       return Effect.succeed(
         output(
@@ -80,8 +87,10 @@ const select = (scenario: Scenario) => {
         ),
       );
     }
+
     return Effect.succeed(output(listening(scenario.windowsPorts ?? [])));
   };
+
   const layer = Layer.mergeAll(
     Layer.succeed(NetService.NetService, net),
     Layer.succeed(ProcessRunner.ProcessRunner, { run }),
@@ -91,16 +100,18 @@ const select = (scenario: Scenario) => {
           ? Effect.succeed(scenario.kernelRelease)
           : Effect.fail(
               PlatformError.systemError({
-                _tag: "NotFound",
+                _tag: NOT_FOUND_TAG,
                 module: "FileSystem",
                 method: "readFileString",
               }),
             ),
     }),
   );
+
   return Effect.gen(function* () {
     const selectAutomaticPort = yield* AutomaticPort.make;
     const port = yield* selectAutomaticPort(3773, scenario.host);
+
     return { port, commands };
   }).pipe(Effect.provide(layer));
 };
@@ -125,6 +136,7 @@ describe("automatic port selection", () => {
         windowsPortsV6: [50_001],
         reservedPorts: [50_001, 50_002],
       });
+
       expect(result.port).toBe(50_002);
     }),
   );
@@ -138,6 +150,7 @@ describe("automatic port selection", () => {
         host: "0.0.0.0",
         preferredOccupiedOnLan: true,
       });
+
       expect(result.port).toBe(50_002);
     }),
   );
@@ -145,12 +158,14 @@ describe("automatic port selection", () => {
   it.effect("fails with an actionable error when every fallback belongs to Windows", () =>
     Effect.gen(function* () {
       const ports = Array.from({ length: 8 }, (_, index) => 50_001 + index);
+
       const error = yield* select({
         kernelRelease: WSL_KERNEL,
         windowsPorts: [3773],
         windowsPortsV6: ports,
         reservedPorts: ports,
       }).pipe(Effect.flip);
+
       expect(error).toBeInstanceOf(CliError.UserError);
       expect(error.cause).toContain("--port");
     }),
@@ -163,6 +178,7 @@ describe("automatic port selection", () => {
         windowsPorts: [3773],
         tcpv6ExitCode: 1,
       });
+
       expect(partial.port).toBe(3773);
 
       const noInterop = yield* select({ kernelRelease: WSL_KERNEL, wslpathMissing: true });

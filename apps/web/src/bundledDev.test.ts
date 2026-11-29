@@ -16,16 +16,19 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-bootstrap-"));
   const output = NodePath.join(root, "output");
   let resolveBundle!: (files: Map<string, string>) => void;
-  let rejectBundle!: (error: unknown) => void;
+  let rejectBundle!: (cause: unknown) => void;
+
   const bundled = new Promise<Map<string, string>>((resolve, reject) => {
     resolveBundle = resolve;
     rejectBundle = reject;
   });
+
   let server: Awaited<ReturnType<typeof createServer>> | undefined;
 
   try {
     await NodeFSP.mkdir(NodePath.join(root, "src/lib"), { recursive: true });
     await NodeFSP.writeFile(NodePath.join(root, "package.json"), '{"type":"module"}');
+
     for (const file of [
       "index.html",
       "src/bootstrap.ts",
@@ -34,6 +37,7 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
     ]) {
       await NodeFSP.copyFile(new URL(`../${file}`, import.meta.url), NodePath.join(root, file));
     }
+
     await NodeFSP.writeFile(
       NodePath.join(root, "src/shared.tsx"),
       "export function Shared() { return <div>ready</div>; }",
@@ -87,6 +91,7 @@ export const startup = Promise.resolve().then(() => globalThis.onStarted(Shared(
       server: { host: "127.0.0.1", port: 0 },
     });
     await server.listen();
+
     for (const [file, code] of await bundled) {
       const target = NodePath.join(output, file);
       await NodeFSP.mkdir(NodePath.dirname(target), { recursive: true });

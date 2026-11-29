@@ -44,6 +44,10 @@ import {
   threadRuntimeHasInterruptibleRun,
 } from "./threadExecution.ts";
 
+// SAFETY: fixtures fill in only the projection fields the run derivation reads.
+const projectionFixture = <Fields extends object>(fields: Fields) =>
+  fields as Fields & typeof v2Projection;
+
 const now = DateTime.makeUnsafe("2026-07-28T10:00:00.000Z");
 
 function request(
@@ -89,6 +93,7 @@ describe("thread execution presentation", () => {
     const providerThreadId = ProviderThreadId.make("native-status-thread");
     const sessionId = ProviderSessionId.make("native-status-session");
     const statuses = [{ key: "watch", text: "Watching" }];
+
     const projection = {
       thread: { ...v2Projection.thread, activeProviderThreadId: providerThreadId },
       providerThreads: [
@@ -103,6 +108,7 @@ describe("thread execution presentation", () => {
         },
       ],
     };
+
     expect(deriveProviderExtensionStatuses(projection)).toEqual(statuses);
     expect(
       deriveProviderExtensionStatuses({
@@ -157,6 +163,7 @@ describe("thread execution presentation", () => {
 
   it("derives the current root failure without inheriting errors from children or previous runs", () => {
     const failed = { ...run("limited", 1, "failed"), rootNodeId: NodeId.make("root") };
+
     const item = {
       id: TurnItemId.make("limit-error"),
       threadId: v2Projection.thread.id,
@@ -180,6 +187,7 @@ describe("thread execution presentation", () => {
         retryable: null,
       },
     };
+
     const projection = { ...v2Projection, runs: [failed], turnItems: [item] };
     expect(deriveThreadRuntime(projection)).toMatchObject({
       lastError: "Plan limit reached",
@@ -188,14 +196,17 @@ describe("thread execution presentation", () => {
     });
     // A retried run fails again through the same item, so only its failure time tells it apart.
     const later = DateTime.makeUnsafe("2026-07-28T10:05:00.000Z");
+
     const source = (input: Partial<Parameters<typeof deriveThreadRuntime>[0]>) =>
       deriveThreadRuntime({ ...projection, ...input })?.lastErrorSource;
+
     expect(source({ turnItems: [{ ...item, completedAt: later, updatedAt: later }] })).toBe(
       "limit-error@2026-07-28T10:05:00.000Z",
     );
     expect(source({ turnItems: [{ ...item, updatedAt: later }] })).toBe(
       "limit-error@2026-07-28T10:00:00.000Z",
     );
+
     const session = (lastError: string) => ({
       id: ProviderSessionId.make("failed-session"),
       driver: ProviderDriverKind.make("pi"),
@@ -203,11 +214,13 @@ describe("thread execution presentation", () => {
       status: "error" as const,
       cwd: "/repo",
       model: null,
+      // SAFETY: these runs never read the session's provider capabilities.
       capabilities: {} as never,
       createdAt: now,
       updatedAt: later,
       lastError,
     });
+
     // A session that repeats the failure keeps its source, whatever the session's own updates.
     expect(source({ providerSessions: [session("Plan limit reached")] })).toBe(
       "limit-error@2026-07-28T10:00:00.000Z",
@@ -262,7 +275,8 @@ describe("thread execution presentation", () => {
     const sessionId = ProviderSessionId.make("stopped-session");
     const attemptId = RunAttemptId.make("stopped-attempt");
     const stopped = { ...run("stopped", 1, "interrupted"), providerThreadId };
-    const projection = {
+
+    const projection = projectionFixture({
       ...v2Projection,
       runs: [stopped],
       attempts: [{ id: attemptId, runId: stopped.id, attemptOrdinal: 1, reason: "initial" }],
@@ -271,7 +285,8 @@ describe("thread execution presentation", () => {
       providerSessions: [
         { id: sessionId, capabilities: { turns: { supportsNativeResume: nativeResume } } },
       ],
-    } as unknown as typeof v2Projection;
+    });
+
     expect(deriveResumableRunId(projection, null)).toBe(resumes ? stopped.id : null);
   });
 
@@ -295,7 +310,9 @@ describe("thread execution presentation", () => {
       rootNodeId: NodeId.make("root"),
       completedAt: now,
     };
+
     const queued = run("queued", 2, "queued");
+
     const item = {
       id: TurnItemId.make("limit-error"),
       threadId: v2Projection.thread.id,
@@ -319,6 +336,7 @@ describe("thread execution presentation", () => {
         retryable: null,
       },
     };
+
     const projection = { ...v2Projection, runs: [failed, queued], turnItems: [item] };
 
     expect(deriveLatestThreadRun(projection)?.runId).toBe(failed.id);
@@ -329,21 +347,25 @@ describe("thread execution presentation", () => {
       lastErrorClass: "usage_limit",
     });
     expect(deriveResumableRunId(projection, deriveThreadRuntime(projection))).toBe(failed.id);
+
     const cancelledQueued = {
       ...run("cancelled-queued", 3, "cancelled"),
       startedAt: null,
       completedAt: now,
     };
+
     expect(
       usageLimitBlockedRun([failed, queued, cancelledQueued], projection.turnItems, null)?.id,
     ).toBe(failed.id);
     expect(
       deriveThreadRuntime({ ...projection, runs: [failed, queued, cancelledQueued] }),
     ).toMatchObject({ status: "failed", lastErrorClass: "usage_limit" });
+
     const providerError = {
       ...projection,
       turnItems: [{ ...item, failure: { ...item.failure, class: "provider_error" as const } }],
     };
+
     expect(deriveThreadRuntime(providerError)).toMatchObject({
       status: "queued",
       lastErrorClass: null,
@@ -373,6 +395,7 @@ describe("thread execution presentation", () => {
   it("marks an open run whose provider turn already ended", () => {
     const attemptId = RunAttemptId.make("attempt-open");
     const openRun = { ...run("run-open", 1, "running"), activeAttemptId: attemptId };
+
     const providerTurn = (status: "running" | "failed") => ({
       id: ProviderTurnId.make("provider-turn-open"),
       providerThreadId: ProviderThreadId.make("provider-thread-open"),
@@ -384,6 +407,7 @@ describe("thread execution presentation", () => {
       startedAt: now,
       completedAt: status === "running" ? null : now,
     });
+
     const projection = (status: "running" | "failed") => ({
       ...v2Projection,
       runs: [openRun],
@@ -402,6 +426,7 @@ describe("thread execution presentation", () => {
   it("labels an open run whose provider has not started a turn", () => {
     const attemptId = RunAttemptId.make("attempt-starting");
     const openRun = { ...run("run-starting", 1, "running"), activeAttemptId: attemptId };
+
     const session = {
       id: ProviderSessionId.make("session-starting"),
       driver: ProviderDriverKind.make("claudeAgent"),
@@ -410,11 +435,13 @@ describe("thread execution presentation", () => {
       cwd: "/repo",
       model: null,
       // The label reads only the driver.
+      // SAFETY: these runs never read the session's provider capabilities.
       capabilities: {} as never,
       createdAt: now,
       updatedAt: now,
       lastError: null,
     };
+
     const starting = { ...v2Projection, runs: [openRun], providerSessions: [session] };
 
     expect(deriveThreadActivityRun(starting)?.providerStartingLabel).toBe("Starting Claude");
@@ -434,21 +461,25 @@ describe("thread execution presentation", () => {
         providerSessions: [{ ...session, startupPhase: "a-later-server's-phase" }],
       })?.providerStartingLabel,
     ).toBe("Starting Claude");
+
     // A session shared by several threads shows its phase only on the thread it names.
     const sharedPhase = (threadId: ThreadId) =>
       deriveThreadActivityRun({
         ...starting,
         providerSessions: [{ ...session, startupPhase: "mcp", startupPhaseThreadId: threadId }],
       })?.providerStartingLabel;
+
     expect(sharedPhase(v2Projection.thread.id)).toBe("Starting Claude MCP servers");
     expect(sharedPhase(ThreadId.make("another-thread"))).toBe("Starting Claude");
     expect(
       deriveThreadActivityRun({ ...starting, providerSessions: [] })?.providerStartingLabel,
     ).toBe("Starting");
+
     // Before its session exists, the run still names its provider from the instances the client knows.
     const unopened = deriveThreadActivityRun({ ...starting, providerSessions: [] }, [
       { instanceId: openRun.providerInstanceId, driver: session.driver },
     ]);
+
     expect(unopened?.providerStartingLabel).toBe("Starting Claude");
     expect(unopened?.providerStarting).toEqual({
       instanceId: openRun.providerInstanceId,
@@ -456,6 +487,7 @@ describe("thread execution presentation", () => {
     });
 
     const providerTurnId = ProviderTurnId.make("provider-turn-starting");
+
     const turnStarted = {
       ...starting,
       providerTurns: [
@@ -472,6 +504,7 @@ describe("thread execution presentation", () => {
         },
       ],
     };
+
     expect(deriveThreadActivityRun(turnStarted)?.providerStartingLabel).toBeUndefined();
 
     // A provider can still be preparing after its turn opens; its phase shows until the first output.
@@ -479,7 +512,9 @@ describe("thread execution presentation", () => {
       ...turnStarted,
       providerSessions: [{ ...session, startupPhase: "connecting" }],
     };
+
     expect(deriveThreadActivityRun(connecting)?.providerStartingLabel).toBe("Connecting to Claude");
+
     const reasoning = {
       id: TurnItemId.make("first-output"),
       threadId: v2Projection.thread.id,
@@ -498,6 +533,7 @@ describe("thread execution presentation", () => {
       completedAt: null,
       updatedAt: now,
     };
+
     expect(
       deriveThreadActivityRun({ ...connecting, turnItems: [reasoning] })?.providerStartingLabel,
     ).toBeUndefined();
@@ -524,6 +560,7 @@ describe("thread execution presentation", () => {
       runs: [held],
       thread: { ...projection.thread, activeProviderThreadId: null },
     };
+
     expect(deriveLatestThreadRun(onlyHeld)).toBeNull();
     expect(deriveThreadRuntime(onlyHeld)).toBeNull();
   });
@@ -606,6 +643,7 @@ describe("presentRunStop", () => {
     type,
     message: "Stopped by user",
   });
+
   const running = run("run-stopping", 1, "running");
   const request = signal("run_interrupt_request", running.id);
 
@@ -657,6 +695,7 @@ describe("presentRunStop", () => {
 
 describe("deriveRunlessWorkStartedAt", () => {
   const later = DateTime.makeUnsafe("2026-07-28T10:05:00.000Z");
+
   const rootTurn = (
     status: OrchestrationV2ExecutionNode["status"],
     startedAt = now,
@@ -700,6 +739,7 @@ describe("deriveRunlessWorkStartedAt", () => {
       },
       nodes: [rootTurn("running", later)],
     };
+
     expect(deriveRunlessWorkStartedAt(projection)).toBe("2026-07-28T10:05:00.000Z");
     expect(deriveThreadRuntime(projection)).toBeNull();
   });
@@ -731,6 +771,7 @@ describe("deriveProviderSubagentStatus", () => {
     startedAt: now,
     completedAt: now,
   };
+
   const child = (creationSource: "provider" | "mcp") => ({
     ...v2Projection,
     thread: {
@@ -754,6 +795,7 @@ describe("deriveProviderSubagentStatus", () => {
 describe("provider-reported model selection", () => {
   const selected = v2Projection.thread.modelSelection;
   const reported = { ...selected, options: [{ id: "reasoningEffort", value: "default" }] };
+
   const providerThread = {
     id: ProviderThreadId.make("active"),
     driver: ProviderDriverKind.make("codex"),
@@ -772,6 +814,7 @@ describe("provider-reported model selection", () => {
     updatedAt: now,
     nativeMetadata: { modelSelection: reported },
   };
+
   const projection = {
     ...v2Projection,
     thread: { ...v2Projection.thread, activeProviderThreadId: providerThread.id },
@@ -820,6 +863,7 @@ describe("formatModelSelectionEffort", () => {
         }),
       },
     ];
+
     const selection = createModelSelection(
       ProviderInstanceId.make("claudeAgent"),
       "claude-opus-5-5",
@@ -867,16 +911,19 @@ describe("formatModelSelectionEffort", () => {
         }),
       },
     ];
+
     const antigravitySelection = createModelSelection(
       ProviderInstanceId.make("antigravity"),
       "gemini-4-neon",
       [{ id: "thought_level", value: "high" }],
     );
+
     const customSelection = createModelSelection(
       ProviderInstanceId.make("acpRegistry"),
       "acp-custom-agent",
       [{ id: "custom_thinking_mode", value: "deep" }],
     );
+
     const uncatalogedSelection = createModelSelection(
       ProviderInstanceId.make("antigravity"),
       "gemini-4-neon-preview",
@@ -934,6 +981,7 @@ describe("presentProviderGoal", () => {
         { objective: "Ship the feature", status: "active", tokensUsed, tokenBudget: 2_000_000 },
         true,
       ).usage;
+
     expect(usage(999_499)).toBe("999k / 2m tokens");
     expect(usage(999_500)).toBe("1m / 2m tokens");
     expect(usage(999_999)).toBe("1m / 2m tokens");
@@ -953,12 +1001,15 @@ describe("presentProviderGoal", () => {
 });
 
 // A Japanese catalogue for the duration units only, keyed by source message like the real one.
-const JAPANESE_UNITS: Record<string, string> = {
-  "{minutes}m {seconds}s": "{minutes}分{seconds}秒",
-};
+const JAPANESE_UNITS: ReadonlyMap<string, string> = new Map([
+  ["{minutes}m {seconds}s", "{minutes}分{seconds}秒"],
+]);
+
+// SAFETY: it has the call shape of MFunctionType and returns a string for every message.
 const japaneseUnits = ((encodedMsg: string, options?: Parameters<MFunctionType>[1]) => {
-  const vars: Record<string, unknown> = { ...decodeOptions(encodedMsg), ...options };
-  const translated = JAPANESE_UNITS[String(vars.$_source)];
+  const vars = { ...decodeOptions(encodedMsg), ...options };
+  const translated = JAPANESE_UNITS.get(String(vars.$_source));
+
   return translated === undefined
     ? mFallback(encodedMsg, options)
     : translated.replace(/\{(\w+)\}/g, (_, key: string) => String(vars[key]));
@@ -999,6 +1050,7 @@ describe("presentPendingBackgroundWork", () => {
         description: `/bin/zsh -lc "mv a.ts b.ts\ncat > b.ts <<'EOF'\nexport {};\nEOF"`,
       },
     ]);
+
     expect(presentation?.items[0]?.label).toBe("mv a.ts b.ts\ncat > b.ts <<'EOF'\nexport {};\nEOF");
   });
 });

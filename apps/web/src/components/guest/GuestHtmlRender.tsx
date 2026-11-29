@@ -34,17 +34,21 @@ export function GuestHtmlRender({
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   const [contentHeight, setContentHeight] = useState<number>();
+
   // The theme rides in the fragment for the first paint; later changes are posted. The page sits
   // inline among the shared messages, so its scrollIntoView calls are contained.
   const [src] = useState(
     () =>
       `${GUEST_RENDER_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&item=${encodeURIComponent(itemId)}${htmlRenderThemeFragment(theme)}${HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`,
   );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the frame box and follows its width with a ResizeObserver before paint
   useLayoutEffect(() => {
     const box = boxRef.current;
+
     if (!box) return;
     setWidth(box.clientWidth);
+
     return observeResize(box, ([entry]) => {
       if (entry) setWidth(entry.contentRect.width);
     });
@@ -57,14 +61,19 @@ export function GuestHtmlRender({
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const frame = frameRef.current;
+
       if (frame === null || event.source !== frame.contentWindow) return;
       const height = readHtmlRenderContentHeight(event.data);
+
       if (height !== undefined) {
         setContentHeight(height);
+
         return;
       }
+
       // Only while the reader is using this frame, so a page cannot open links on its own.
       const link = readHtmlRenderLinkRequest(event.data);
+
       if (
         link === undefined ||
         document.activeElement !== frame ||
@@ -72,10 +81,13 @@ export function GuestHtmlRender({
       ) {
         return;
       }
+
       window.open(link.url, "_blank", "noopener,noreferrer");
       frame.contentWindow?.postMessage(htmlRenderResult(link.id), "*");
     };
+
     window.addEventListener("message", onMessage);
+
     return () => window.removeEventListener("message", onMessage);
   }, []);
 

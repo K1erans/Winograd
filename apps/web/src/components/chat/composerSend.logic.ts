@@ -10,9 +10,12 @@ export function composerDraftContentChanged(
   after: ComposerThreadDraftState | null,
 ): boolean {
   if (before === after) return false;
+
   if (!before || !after) return true;
+
   const sameIds = (left: ReadonlyArray<{ id: string }>, right: ReadonlyArray<{ id: string }>) =>
     left.length === right.length && left.every((item, index) => item.id === right[index]?.id);
+
   return (
     before.prompt !== after.prompt ||
     !sameIds(before.images, after.images) ||
@@ -33,6 +36,7 @@ export function referencedThreadContexts(draft: {
 }): ReadonlyArray<ThreadContextRecord> {
   if (draft.threadContexts.length === 0) return [];
   const referenced = new Set(collectInlineContextIds(draft.prompt));
+
   return draft.threadContexts.filter((record) => referenced.has(record.contextId));
 }
 
@@ -53,11 +57,13 @@ export function loadBalancingSendWarning(
       ),
     };
   }
+
   const noMachineReadsEveryThread =
     input.threadContexts.length > 0 &&
     !input.candidateEnvironmentIds.some((environmentId) =>
       input.threadContexts.every((record) => record.environmentId === environmentId),
     );
+
   return {
     title: resolve(msg("Choose a machine to continue")),
     description: noMachineReadsEveryThread
@@ -86,6 +92,7 @@ export function multipleModelSendBlock(input: {
   readonly branch: string | null;
 }): "server-outdated" | "needs-new-git-thread" | null {
   if (!input.serverSupportsWorktreeBootstrap) return "server-outdated";
+
   if (
     !input.isLocalDraftThread ||
     !input.isGitRepo ||
@@ -94,6 +101,7 @@ export function multipleModelSendBlock(input: {
   ) {
     return "needs-new-git-thread";
   }
+
   return null;
 }
 
@@ -112,11 +120,14 @@ export function approvalRedirectNotice(
       ? resolve(msg("Approval declined. Your message changed, so it wasn't sent."))
       : resolve(msg("Your message changed, so it wasn't sent."));
   }
+
   if (input.approvalResponding) {
     return resolve(msg("An approval is already being answered, so your message wasn't sent."));
   }
+
   if (input.declined && input.approvalArrived) {
     return resolve(msg("Another approval arrived, so your message wasn't sent."));
   }
+
   return null;
 }

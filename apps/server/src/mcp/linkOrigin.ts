@@ -31,6 +31,7 @@ export const callerLinkOrigin = (
 /** The link that fences a caller, if any: one paired below full access. */
 export const fencingLinkOrigin = (caller: Pick<Caller, "scope" | "caller">) => {
   const origin = callerLinkOrigin(caller);
+
   return origin !== undefined && linkOriginIsFenced(origin) ? origin : undefined;
 };
 
@@ -49,6 +50,7 @@ export const assertSameLink = (
   target: Pick<OrchestrationV2ThreadShell, "id" | "linkOrigin">,
 ) => {
   const origin = fencingLinkOrigin(caller);
+
   return origin === undefined || target.linkOrigin?.sessionId === origin.sessionId
     ? Effect.void
     : Effect.fail(outsideLink(origin, `it may change only threads that link started.`));
@@ -57,6 +59,7 @@ export const assertSameLink = (
 /** Fenced work never changes what the environment already has: projects, settings, scheduled runs. */
 export const assertNotLinked = (caller: Pick<Caller, "scope" | "caller">, what: string) => {
   const origin = fencingLinkOrigin(caller);
+
   return origin === undefined
     ? Effect.void
     : Effect.fail(outsideLink(origin, `it cannot ${what}.`));
@@ -65,6 +68,7 @@ export const assertNotLinked = (caller: Pick<Caller, "scope" | "caller">, what: 
 /** A fenced caller is held below full access by its link, not its thread, so the refusal names the link. */
 export const assertFullAccessNamingLink = (caller: Caller, message: string, what: string) => {
   const origin = fencingLinkOrigin(caller);
+
   return assertFullAccess(
     caller,
     origin === undefined

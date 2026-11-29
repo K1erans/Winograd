@@ -8,6 +8,7 @@ import { act, render } from "../../../../test/render";
 import Spreadsheet from "./Spreadsheet";
 import { createWorkerClient } from "./worker-rpc";
 import type { SheetMethods } from "./sheet-protocol";
+import { Predicate } from "effect";
 
 it.each([
   ["Calibri", 15],
@@ -33,19 +34,25 @@ it.each([
       '<worksheet><sheetFormatPr defaultColWidth="30"/><sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData></worksheet>',
     );
     const { prepareOffice } = await import("../officeArchive");
+
     const { bytes, view } = await prepareOffice(
       await archive.generateAsync({ type: "arraybuffer" }),
       "xlsx",
     );
+
     const client = createWorkerClient<SheetMethods>(
       new Worker(new URL("./spreadsheet.worker.ts", import.meta.url), { type: "module" }),
     );
+
     try {
       await client.call("open", { bytes, view: view! });
+
       const width = async () => {
         const position = await client.call("position", { sheet: 0, cell: { row: 0, col: 0 } });
+
         return position!.next.x - position!.start.x;
       };
+
       const initialWidth = 30 * digitWidth;
       expect(await width()).toBe(initialWidth);
       await client.call("resize", { sheet: 0, axis: "column", index: 0, delta: 35 });
@@ -72,6 +79,7 @@ it.each([false, true])(
       "xl/_rels/workbook.xml.rels",
       '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>',
     );
+
     for (const sheet of [1, 2])
       archive.file(
         `xl/worksheets/sheet${sheet}.xml`,
@@ -103,16 +111,20 @@ it.each([false, true])(
       ),
     );
     const bytes = await archive.generateAsync({ type: "arraybuffer" });
+
     const client = createWorkerClient<SheetMethods>(
       new Worker(new URL("./spreadsheet.worker.ts", import.meta.url), { type: "module" }),
     );
+
     try {
       const opened = await client.call("open", {
         bytes,
         view: { digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } },
       });
+
       expect(opened!.layout.chartWidth).toBeGreaterThan(0);
       expect(opened!.layout.chartHeight).toBeGreaterThan(0);
+
       if (frozen) {
         const viewport = {
           sheet: 0,
@@ -122,6 +134,7 @@ it.each([false, true])(
           offset: { x: 0, y: 0 },
           wider: undefined,
         };
+
         const clipped = await client.call("frame", { ...viewport, x: 32, y: 10 });
         expect(clipped!.grid!.colOffsets[2]! - clipped!.grid!.colOffsets[1]!).toBeCloseTo(32, 0);
         expect(clipped!.grid!.rowOffsets[2]! - clipped!.grid!.rowOffsets[1]!).toBeCloseTo(10, 0);
@@ -133,13 +146,16 @@ it.each([false, true])(
         expect(resized!.grid!.rowOffsets[2]! - resized!.grid!.rowOffsets[1]!).toBeCloseTo(21, 0);
         resized!.bitmap.close();
       }
+
       const other = await client.call("position", { sheet: 1, cell: { row: 0, col: 0 } });
+
       const widened = await client.call("resize", {
         sheet: 0,
         axis: "column",
         index: 0,
         delta: 81,
       });
+
       expect(widened.chartWidth - opened!.layout.chartWidth).toBeCloseTo(frozen ? 1 : 81, 0);
       const taller = await client.call("resize", { sheet: 0, axis: "row", index: 0, delta: 40 });
       expect(taller.chartHeight - opened!.layout.chartHeight).toBeCloseTo(frozen ? 1 : 40, 0);
@@ -150,13 +166,16 @@ it.each([false, true])(
       await client.call("show", { sheet: 1 });
       await client.call("show", { sheet: 0 });
       const position = await client.call("position", { sheet: 0, cell: { row: 0, col: 0 } });
+
       if (!frozen) {
         expect(position!.next.x - position!.start.x).toBeCloseTo(145, 0);
         expect(position!.next.y - position!.start.y).toBeCloseTo(60, 0);
       }
+
       expect(
         await client.call("cells", { sheet: 0, range: { top: 0, bottom: 0, left: 0, right: 0 } }),
       ).toEqual([["42"]]);
+
       const frame = await client.call("frame", {
         sheet: 0,
         x: 0,
@@ -167,17 +186,21 @@ it.each([false, true])(
         offset: { x: 0, y: 0 },
         wider: undefined,
       });
+
       expect(frame?.grid?.colOffsets[1]).toBeCloseTo(145, 0);
       expect(frame?.grid?.rowOffsets[1]).toBeCloseTo(60, 0);
+
       if (frozen) {
         expect(frame?.frozen.width).toBeCloseTo(145, 0);
         expect(frame?.frozen.height).toBeCloseTo(60, 0);
         expect(frame?.grid?.colIndices).not.toContain(1);
         expect(frame?.grid?.rowIndices).not.toContain(1);
       }
+
       frame?.bitmap.close();
       await client.call("resize", { sheet: 0, axis: "column", index: 0, delta: 10_000 });
       await client.call("resize", { sheet: 0, axis: "row", index: 0, delta: -10_000 });
+
       const limited = await client.call("frame", {
         sheet: 0,
         x: 0,
@@ -188,6 +211,7 @@ it.each([false, true])(
         offset: { x: 0, y: 0 },
         wider: undefined,
       });
+
       expect(limited!.grid!.colOffsets[1]).toBeCloseTo(255 * 7, 0);
       expect(limited!.grid!.rowOffsets[1]).toBeCloseTo(16, 0);
       limited!.bitmap.close();
@@ -218,9 +242,11 @@ it.each([false, true])(
       `<worksheet>${frozen ? '<sheetViews><sheetView workbookViewId="0"><pane xSplit="1" ySplit="1" state="frozen" topLeftCell="B2"/></sheetView></sheetViews>' : ""}<sheetData><row r="2"><c r="B2" t="inlineStr"><is><t>${"M".repeat(60)}</t></is></c></row><row r="4"><c r="C4" t="inlineStr" s="1"><is><t>MMMM</t></is></c></row></sheetData><mergeCells><mergeCell ref="C4:C40"/></mergeCells></worksheet>`,
     );
     const bytes = await archive.generateAsync({ type: "arraybuffer" });
+
     const client = createWorkerClient<SheetMethods>(
       new Worker(new URL("./spreadsheet.worker.ts", import.meta.url), { type: "module" }),
     );
+
     const inked = async (
       at: { x: number; y: number },
       area: { x: number; y: number; width: number; height: number },
@@ -234,15 +260,18 @@ it.each([false, true])(
         offset: { x: 0, y: 0 },
         wider: undefined,
       });
+
       const canvas = new OffscreenCanvas(frame!.bitmap.width, frame!.bitmap.height);
       const context = canvas.getContext("2d")!;
       context.drawImage(frame!.bitmap, 0, 0);
       frame!.bitmap.close();
       const pixels = context.getImageData(area.x, area.y, area.width, area.height).data;
+
       return pixels.some(
         (value, index) => index % 4 === 0 && value < 128 && pixels[index + 3]! > 0,
       );
     };
+
     try {
       await client.call("open", {
         bytes,
@@ -278,6 +307,7 @@ it("requests current dimensions after resizing and scrolling away and back befor
   const container = document.createElement("div");
   Object.assign(container.style, { display: "flex", width: "500px", height: "300px" });
   const onError = vi.fn();
+
   await using screen = await render(
     createElement(Spreadsheet, {
       bytes,
@@ -287,6 +317,7 @@ it("requests current dimensions after resizing and scrolling away and back befor
     }),
     { container },
   );
+
   await expect.element(screen.getByRole("grid", { name: "Sample" })).toBeVisible();
   const root = screen.getByRole("grid", { name: "Sample" }).element();
   const canvas = root.querySelector("canvas")!;
@@ -295,23 +326,30 @@ it("requests current dimensions after resizing and scrolling away and back befor
     expect(canvas.getContext("2d")!.getImageData(10, 10, 1, 1).data[0]).toBeLessThan(255);
   });
   const postMessage = Worker.prototype.postMessage;
-  const pending: { worker: Worker; message: unknown; options: unknown }[] = [];
+
+  type WorkerMessage = Parameters<Worker["postMessage"]>[0];
+
+  type WorkerMessageOptions = Transferable[] | StructuredSerializeOptions | undefined;
+
+  const pending: { worker: Worker; message: WorkerMessage; options: WorkerMessageOptions }[] = [];
+
+  const forward = (worker: Worker, message: WorkerMessage, options: WorkerMessageOptions) =>
+    postMessage.call(worker, message, Array.isArray(options) ? { transfer: options } : options);
+
   using _frames = vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
     this: Worker,
-    message: unknown,
+    message: WorkerMessage,
     options?: Transferable[] | StructuredSerializeOptions,
   ) {
-    if (
-      typeof message === "object" &&
-      message !== null &&
-      "method" in message &&
-      message.method === "frame"
-    ) {
+    if (Predicate.isObjectOrArray(message) && "method" in message && message.method === "frame") {
       pending.push({ worker: this, message, options });
+
       return;
     }
-    Reflect.apply(postMessage, this, [message, options]);
+
+    forward(this, message, options);
   });
+
   // Synthetic pointer events have no browser pointer to capture.
   using _capture = vi.spyOn(root, "setPointerCapture").mockImplementation(() => {});
   using _release = vi.spyOn(root, "releasePointerCapture").mockImplementation(() => {});
@@ -329,7 +367,8 @@ it("requests current dimensions after resizing and scrolling away and back befor
   await vi.waitFor(() => expect(pending).toHaveLength(3));
   expect(pending[2]!.message).toMatchObject({ input: { x: 0, y: 0 } });
   const frame = pending[2]!;
-  if (typeof frame.message !== "object" || frame.message === null || !("id" in frame.message))
+
+  if (!Predicate.isObjectOrArray(frame.message) || !("id" in frame.message))
     throw new Error("Missing frame request id");
   frame.worker.dispatchEvent(
     new MessageEvent("message", {
@@ -343,7 +382,7 @@ it("requests current dimensions after resizing and scrolling away and back befor
   await vi.waitFor(() => expect(pending).toHaveLength(4));
   const retry = pending[3]!;
   expect(retry.message).toMatchObject({ input: { x: 0, y: 0 } });
-  Reflect.apply(postMessage, retry.worker, [retry.message, retry.options]);
+  forward(retry.worker, retry.message, retry.options);
   await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
   const ratio = window.devicePixelRatio || 1;
   await vi.waitFor(() => {
@@ -371,6 +410,7 @@ it("Escape cancels a column resize without closing the panel sheet", async () =>
   );
   const bytes = await archive.generateAsync({ type: "arraybuffer" });
   const onCloseSheet = vi.fn();
+
   await using _screen = await render(
     createElement(RightPanelSheet, {
       animationDurationMs: 0,
@@ -388,6 +428,7 @@ it("Escape cancels a column resize without closing the panel sheet", async () =>
       ),
     }),
   );
+
   const grid = page.getByRole("grid", { name: "Sample" });
   await expect.element(grid).toBeVisible();
   const root = grid.element();

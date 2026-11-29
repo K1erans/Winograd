@@ -20,6 +20,7 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { shortcutToKeybindingInput } from "./KeybindingsSettings.logic";
 import { useSnapShotShortcutRecorder } from "./useSnapShotShortcutRecorder";
+import { Predicate } from "effect";
 
 const DEFAULT_SHORTCUT = parseKeybindingShortcut("Ctrl+Shift+2")!;
 
@@ -33,7 +34,7 @@ export function CaptureShortcutConfig({
   state: DesktopSnapShotState;
   disabled?: boolean;
   onBusyChange?: (busy: boolean) => void;
-  onSaved?: () => Promise<unknown>;
+  onSaved?: () => Promise<DesktopSnapShotState | undefined>;
   onComplete?: () => Promise<void>;
 }) {
   const gt = useGT();
@@ -51,6 +52,7 @@ export function CaptureShortcutConfig({
   const niri = state.linuxBackend === "niri";
   const desktop = niri ? "Niri" : "Hyprland";
   const shortcutKeys = (keys ?? preview?.shortcut)?.trim();
+
   const recorder = useSnapShotShortcutRecorder({
     shortcut: shortcutKeys
       ? (parseKeybindingShortcut(shortcutKeys.replace(/super/gi, "meta")) ?? DEFAULT_SHORTCUT)
@@ -72,7 +74,9 @@ export function CaptureShortcutConfig({
       setError(null);
     },
   });
+
   const actionBusy = busy || recorder.recording;
+
   const diff =
     preview && changed
       ? parseDiffFromFile(
@@ -80,46 +84,57 @@ export function CaptureShortcutConfig({
           { name: preview.path, contents: preview.after },
         )
       : null;
+
   const begin = (phase: "reading" | "writing") => {
     setWorking(phase);
     onBusyChange?.(true);
     setError(null);
   };
+
   const end = () => {
     setWorking(null);
     onBusyChange?.(false);
   };
+
   const read = async (chooseFile = customFile, operation: "install" | "remove" = "install") => {
     if (actionBusy || !bridge) return;
     begin("reading");
     setPreview(null);
     setResult(null);
     setCustomFile(chooseFile);
+
     const previewed = await settlePromise(() =>
-      bridge.previewSnapShotConfig({
-        operation,
-        chooseFile,
-        ...(keys?.trim() ? { shortcut: keys.trim() } : {}),
-      }),
+      bridge.previewSnapShotConfig(
+        keys?.trim() ? { operation, chooseFile, shortcut: keys.trim() } : { operation, chooseFile },
+      ),
     );
-    if (previewed._tag === "Success") {
+
+    if (Predicate.isTagged(previewed, "Success")) {
       setPreview(previewed.value);
     } else {
       const cause = Cause.squash(previewed.cause);
-      setError({
-        message: gt("Couldn't prepare the changes. Check Advanced for help."),
-        ...(cause instanceof Error ? { detail: cause.message } : {}),
-      });
+      setError(
+        cause instanceof Error
+          ? {
+              message: gt("Couldn't prepare the changes. Check Advanced for help."),
+              detail: cause.message,
+            }
+          : { message: gt("Couldn't prepare the changes. Check Advanced for help.") },
+      );
     }
+
     end();
   };
+
   const apply = async () => {
     if (actionBusy || !preview || !bridge) return;
     begin("writing");
+
     const saved = await settlePromise(async () => {
       const applied = await bridge.applySnapShotConfig(preview.id);
       setResult(applied);
       await onSaved?.();
+
       if (!applied.warning && preview.operation === "install" && onComplete) {
         toastManager.add({
           type: "success",
@@ -129,14 +144,20 @@ export function CaptureShortcutConfig({
         await onComplete();
       }
     });
-    if (saved._tag === "Failure") {
+
+    if (Predicate.isTagged(saved, "Failure")) {
       const cause = Cause.squash(saved.cause);
-      setError({
-        message: gt("Couldn't save your shortcut. Review the changes and try again."),
-        ...(cause instanceof Error ? { detail: cause.message } : {}),
-      });
+      setError(
+        cause instanceof Error
+          ? {
+              message: gt("Couldn't save your shortcut. Review the changes and try again."),
+              detail: cause.message,
+            }
+          : { message: gt("Couldn't save your shortcut. Review the changes and try again.") },
+      );
       setPreview(null);
     }
+
     end();
   };
 

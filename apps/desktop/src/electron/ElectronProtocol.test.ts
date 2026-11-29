@@ -43,15 +43,18 @@ describe("ElectronProtocol", () => {
         assetDirectory: directory,
         clerkFrontendApiHostname: undefined,
       });
+
       const request = (pathname: string, init?: RequestInit) =>
         Effect.promise(() => handler!(new Request(`t3code://app${pathname}`, init)));
 
       const page = yield* request("/settings/connections");
       assert.equal(yield* Effect.promise(() => page.text()), "<html>app</html>");
       assert.include(page.headers.get("content-security-policy") ?? "", "default-src 'self'");
+
       const dottedRoute = yield* request("/environment/thread.with.dots", {
         headers: { accept: "text/html" },
       });
+
       assert.equal(yield* Effect.promise(() => dottedRoute.text()), "<html>app</html>");
 
       const script = yield* request("/app.js?v=1");
@@ -96,6 +99,7 @@ describe("ElectronProtocol", () => {
               }),
             ),
           );
+
           assert.equal(yield* Effect.promise(() => response.text()), "ok");
           assert.include(
             response.headers.get("content-security-policy") ?? "",
@@ -178,6 +182,7 @@ describe("ElectronProtocol", () => {
             targetOrigin: new URL("http://127.0.0.1:3773/"),
             clerkFrontendApiHostname: undefined,
           });
+
           return yield* Effect.promise(() => handler!(new Request("t3code://other/")));
         }),
       );

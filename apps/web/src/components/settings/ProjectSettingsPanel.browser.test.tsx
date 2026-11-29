@@ -31,8 +31,10 @@ import { act, render, type Screen } from "../../../test/render";
 import type { Project } from "../../types";
 
 type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
+
 const state = vi.hoisted(() => ({
   sessions: new Map<EnvironmentId, Atom.Writable<SessionResult>>(),
+  // SAFETY: widens the empty initial value to the type the test assigns later.
   projects: [] as Project[],
   update:
     vi.fn<
@@ -57,8 +59,10 @@ const state = vi.hoisted(() => ({
 // Session grants come from the server; each test drives them through these atoms.
 vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
   const actual = await original();
+
   return {
     ...actual,
+    // SAFETY: wraps the real factory and only swaps the session atom it returns.
     createEnvironmentSessionAtoms: ((
       ...args: Parameters<typeof actual.createEnvironmentSessionAtoms>
     ) => ({
@@ -67,63 +71,86 @@ vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
     })) as typeof actual.createEnvironmentSessionAtoms,
   };
 });
+
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   useEnvironments: (() => ({ environments })) as never,
+  // SAFETY: test double; the code under test only calls what this stub implements.
   readEnvironment: ((id: EnvironmentId) =>
     environments.find((environment) => environment.environmentId === id) ?? null) as never,
   usePrimaryEnvironmentId: () => primaryId,
 }));
+
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   useProjects: (() => state.projects) as never,
   useThreadShells: () => [],
+  // SAFETY: test double; the code under test only calls what this stub implements.
   useServerConfigs: (() =>
     new Map(
       environments.map((environment) => [environment.environmentId, environment.serverConfig]),
     )) as never,
   waitForProjectRemoval: async () => true,
 }));
+
 vi.mock(import("~/state/projects"), async (original) => {
   const actual = await original();
+
   return {
     ...actual,
+    // SAFETY: test double; the mocked useAtomCommand resolves these command names to handlers.
     projectEnvironment: {
       ...actual.projectEnvironment,
       update: "update",
       delete: "delete",
-    } as unknown as typeof actual.projectEnvironment,
+    } as never,
   };
 });
+
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   useAtomCommand: ((command: "update" | "delete") => state[command]) as never,
 }));
+
 vi.mock(import("~/hooks/useSettings"), async (original) => ({
   ...(await original()),
-  useClientSettings: ((selector?: (settings: typeof DEFAULT_CLIENT_SETTINGS) => unknown) =>
-    selector ? selector(DEFAULT_CLIENT_SETTINGS) : DEFAULT_CLIENT_SETTINGS) as never,
+  // SAFETY: test double; the code under test only calls what this stub implements.
+  useClientSettings: (<Selected,>(
+    selector?: (settings: typeof DEFAULT_CLIENT_SETTINGS) => Selected,
+  ) => (selector ? selector(DEFAULT_CLIENT_SETTINGS) : DEFAULT_CLIENT_SETTINGS)) as never,
 }));
+
 vi.mock(import("~/localApi"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   readLocalApi: (() => ({ dialogs: { confirm: state.confirm } })) as never,
 }));
+
 vi.mock(import("~/lib/composerDraftUploads"), async (original) => ({
   ...(await original()),
   releaseProjectDraftUploads: state.releaseUploads,
 }));
+
 // No toaster is mounted in these tests; the guard's error toast is read at this seam.
 vi.mock(import("../ui/toast"), async (original) => {
   const actual = await original();
+
   return { ...actual, toastManager: { ...actual.toastManager, add: state.toast } };
 });
+
 // These sections have separate data sources and their own tests.
 vi.mock(import("./ProjectDefaultsSettings"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   ProjectDefaultsSettings: (() => null) as never,
 }));
+
 vi.mock(import("./ProjectActionsSettings"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   ProjectActionsSettings: (() => null) as never,
 }));
 
@@ -147,6 +174,7 @@ import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScop
 const primaryId = EnvironmentId.make("primary");
 const remoteId = EnvironmentId.make("remote");
 const instanceId = ProviderInstanceId.make("codex");
+
 const environments = [primaryId, remoteId].map((environmentId) => ({
   environmentId,
   label: environmentId,
@@ -157,6 +185,7 @@ const environments = [primaryId, remoteId].map((environmentId) => ({
     environment: { platform: { machine: "server" }, capabilities: { projectOrganization: true } },
   },
 }));
+
 const session = (scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSessionState => ({
   authenticated: true,
   scopes,
@@ -167,20 +196,24 @@ const session = (scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSessionState 
     sessionCookieName: "t3_session",
   },
 });
+
 const writable = () => AsyncResult.success(session([AuthOrchestrationOperateScope]));
 const missingProjectFile = Atom.make(AsyncResult.initial<never, never>());
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
+
   const promise = new Promise<T>((complete) => {
     resolve = complete;
   });
+
   return { promise, resolve };
 }
 
 function setup() {
   vi.clearAllMocks();
   state.sessions.clear();
+
   for (const id of [primaryId, remoteId])
     state.sessions.set(id, Atom.make<SessionResult>(writable()).pipe(Atom.keepAlive));
   state.projects = [primaryId, remoteId].map((environmentId) => ({
@@ -203,14 +236,18 @@ function setup() {
   }));
   state.update.mockImplementation(async ({ environmentId, input }) => {
     const { projectId, ...updates } = input;
+
+    // SAFETY: entries come from a Partial<Project> update, so the rebuilt object is one too.
     const patch = Object.fromEntries(
       Object.entries(updates).filter(([, value]) => value !== undefined),
     ) as Partial<Project>;
+
     state.projects = state.projects.map((project) =>
       project.environmentId === environmentId && project.id === projectId
         ? { ...project, ...patch }
         : project,
     );
+
     return AsyncResult.success(undefined);
   });
   state.delete.mockResolvedValue(AsyncResult.success(undefined));
@@ -230,12 +267,14 @@ function projectKey() {
 async function mountPanel(search: Omit<SettingsScopeSearch, "project"> = {}) {
   const key = projectKey();
   const rootRoute = createRootRoute();
+
   const settingsRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "settings",
     validateSearch: validateSettingsRouteSearch,
     search: { middlewares: [retainSettingsScope] },
   });
+
   const projectsRoute = createRoute({
     getParentRoute: () => settingsRoute,
     path: "projects",
@@ -247,16 +286,21 @@ async function mountPanel(search: Omit<SettingsScopeSearch, "project"> = {}) {
       />
     ),
   });
+
   const query = new URLSearchParams({ project: key });
+
   for (const [name, value] of Object.entries(search)) {
     if (value !== undefined) query.set(name, value);
   }
+
   const router = createRouter({
     routeTree: rootRoute.addChildren([settingsRoute.addChildren([projectsRoute])]),
     history: createMemoryHistory({ initialEntries: [`/settings/projects?${query}`] }),
   });
+
   await router.load();
   await using stack = new AsyncDisposableStack();
+
   const screen = stack.use(
     // The panel's own route tree validates settings search params, which the default router lacks.
     await render(
@@ -266,8 +310,10 @@ async function mountPanel(search: Omit<SettingsScopeSearch, "project"> = {}) {
       { router: false },
     ),
   );
+
   await vi.waitFor(() => expect(nameInput(screen)).not.toBeNull());
   stack.move();
+
   return { ...screen, router };
 }
 
@@ -275,6 +321,7 @@ async function mountSettings(search: SettingsScopeSearch) {
   const searchParams = new URLSearchParams(
     Object.entries(search).flatMap(([key, value]) => (value === undefined ? [] : [[key, value]])),
   );
+
   const route = createRootRoute({
     validateSearch: validateSettingsScopeSearch,
     component: () => (
@@ -286,13 +333,16 @@ async function mountSettings(search: SettingsScopeSearch) {
       </SettingsScopeProvider>
     ),
   });
+
   const router = createRouter({
     routeTree: route,
     history: createMemoryHistory({
       initialEntries: [`/settings/projects?${searchParams.toString()}`],
     }),
   });
+
   await router.load();
+
   // The settings route tree above validates scope search params, which the default router lacks.
   const screen = await render(
     <RegistryContext.Provider value={appAtomRegistry}>
@@ -300,13 +350,16 @@ async function mountSettings(search: SettingsScopeSearch) {
     </RegistryContext.Provider>,
     { router: false },
   );
+
   return { ...screen, router };
 }
 
 const nameInput = (screen: Screen) =>
   screen.container.querySelector<HTMLInputElement>('[aria-label="Project name"]')!;
+
 const removeCheckout = (screen: Screen, root: string) =>
   screen.container.querySelector<HTMLButtonElement>(`[aria-label="Remove checkout ${root}"]`)!;
+
 const removeAll = (screen: Screen) =>
   [...screen.container.querySelectorAll("button")].find((button) =>
     button.textContent?.includes("Remove all entries"),
@@ -505,6 +558,7 @@ describe("project settings permissions", () => {
       await grant(remoteId, result());
       await using screen = await mountPanel();
       expect(nameInput(screen).disabled).toBe(!allowed);
+
       if (!allowed) return;
       await rename(screen, "Renamed");
       expect(state.update).toHaveBeenCalledTimes(2);
@@ -514,8 +568,10 @@ describe("project settings permissions", () => {
 
 describe("project identity reset", () => {
   const scratchIcon = { kind: "lucide", name: "message-square-dashed", color: "gray" } as const;
+
   const resetButton = (screen: Screen, label: string) =>
     screen.container.querySelector<HTMLButtonElement>(`[aria-label="Reset ${label} to default"]`);
+
   const asScratch = (project: Project): Project => ({
     ...project,
     isScratch: true,
@@ -573,19 +629,23 @@ describe("project identity reset", () => {
     setup();
     state.projects = state.projects.map((project) => ({ ...project, faviconPath: "logo.png" }));
     let iconExists = false;
+
     const iconUrl = Atom.make(() =>
       AsyncResult.success({
         expiresAt: 4_000_000_000_000,
         relativeUrl: iconExists ? "/restored-icon.svg" : "/project-favicon-missing",
       }),
     );
+
     using _mount = { [Symbol.dispose]: appAtomRegistry.mount(iconUrl) };
     const createUrl = assetEnvironment.createUrl;
+
     using _createUrl = vi
       .spyOn(assetEnvironment, "createUrl")
       .mockImplementation((target) =>
         target.environmentId === primaryId ? iconUrl : createUrl(target),
       );
+
     state.update
       .mockResolvedValueOnce(AsyncResult.success(undefined))
       .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Save failed"))));
@@ -607,12 +667,14 @@ describe("project identity reset", () => {
 it("opens the fallback search target across all environments from a checkout", async () => {
   setup();
   const root = createRootRoute();
+
   const settings = createRoute({
     getParentRoute: () => root,
     path: "settings",
     validateSearch: validateSettingsRouteSearch,
     search: { middlewares: [retainSettingsScope] },
   });
+
   const threads = createRoute({
     getParentRoute: () => settings,
     path: "threads",
@@ -624,16 +686,20 @@ it("opens the fallback search target across all environments from a checkout", a
       </SettingsScopeProvider>
     ),
   });
+
   const query = new URLSearchParams({
     project: projectKey(),
     machine: primaryId,
     checkout: "primary:/work/primary",
   });
+
   const router = createRouter({
     routeTree: root.addChildren([settings.addChildren([threads])]),
     history: createMemoryHistory({ initialEntries: [`/settings/threads?${query}#fallback-model`] }),
   });
+
   await router.load();
+
   // This route needs the real scope-retention middleware used by settings search.
   await using _screen = await render(
     <RegistryContext.Provider value={appAtomRegistry}>
@@ -641,6 +707,7 @@ it("opens the fallback search target across all environments from a checkout", a
     </RegistryContext.Provider>,
     { router: false },
   );
+
   await userEvent.click(page.getByRole("button", { name: "Open all environments" }));
   await vi.waitFor(() => expect(router.state.location.search).toEqual({}));
   expect(router.state.location.hash).toBe("fallback-model");
@@ -756,11 +823,12 @@ describe("project settings scope", () => {
     setup();
     state.projects = state.projects.filter((project) => project.environmentId === primaryId);
     const key = projectKey();
-    await using screen = await mountSettings({
-      project: key,
-      machine: remoteId,
-      ...(checkout ? { checkout } : {}),
-    });
+
+    await using screen = await mountSettings(
+      checkout
+        ? { project: key, machine: remoteId, checkout }
+        : { project: key, machine: remoteId },
+    );
 
     await expect.element(page.getByText(message, { exact: true })).toBeVisible();
     await expect.element(page.getByRole("button", { name: /^Project scope:/ })).toBeVisible();
@@ -787,6 +855,7 @@ it("returns to the project overview after removal, clearing the selection but ke
   setup();
   state.projects = [state.projects[1]!];
   await using screen = await mountPanel({ machine: remoteId, checkout: "remote:/work/remote" });
+
   const removeProject = [...screen.container.querySelectorAll("button")].find(
     (button) => button.textContent === "Remove project",
   )!;

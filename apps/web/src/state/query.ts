@@ -7,6 +7,7 @@ import { msg } from "gt-react";
 import { useContext } from "react";
 
 import { m, type MessageResolver } from "../i18n/messages";
+import { Predicate } from "effect";
 
 const EMPTY_ASYNC_RESULT_ATOM = Atom.make(AsyncResult.initial<never, never>(false)).pipe(
   Atom.withLabel("web-environment-query:empty"),
@@ -27,6 +28,7 @@ export function formatEnvironmentQueryError(
   resolve: MessageResolver = m,
 ): string {
   const error = Cause.squash(cause);
+
   return (
     (error instanceof Error ? errorDisplayMessage(error, resolve) : null) ??
     resolve(msg("The environment request failed."))
@@ -34,9 +36,9 @@ export function formatEnvironmentQueryError(
 }
 
 function queryUpdatedAt(result: AsyncResult.AsyncResult<unknown, unknown>): number {
-  return result._tag === "Success"
+  return Predicate.isTagged(result, "Success")
     ? result.timestamp
-    : result._tag === "Failure"
+    : Predicate.isTagged(result, "Failure")
       ? (Option.getOrNull(result.previousSuccess)?.timestamp ?? 0)
       : 0;
 }
@@ -48,14 +50,18 @@ export function useEnvironmentQuery<A, E>(
   const selectedAtom = atom ?? EMPTY_ASYNC_RESULT_ATOM;
   const result = useAtomValue(selectedAtom);
   const refresh = useAtomRefresh(selectedAtom);
+
   return {
     data: AsyncResult.getOrElse(result, () => null),
     dataUpdatedAt: queryUpdatedAt(result),
-    error: result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, resolve) : null,
-    failure:
-      result._tag === "Failure" ? Option.getOrNull(Cause.findErrorOption(result.cause)) : null,
+    error: Predicate.isTagged(result, "Failure")
+      ? formatEnvironmentQueryError(result.cause, resolve)
+      : null,
+    failure: Predicate.isTagged(result, "Failure")
+      ? Option.getOrNull(Cause.findErrorOption(result.cause))
+      : null,
     isPending: atom !== null && result.waiting,
-    isSuccess: result._tag === "Success",
+    isSuccess: Predicate.isTagged(result, "Success"),
     refresh,
   };
 }
@@ -69,21 +75,27 @@ export function useEnvironmentQuerySelector<A, E, B>(
 }
 
 type QueryResultAtom = Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>;
+
 const queryIsNewerAtoms = new WeakMap<
   QueryResultAtom,
   WeakMap<QueryResultAtom, Atom.Atom<boolean>>
 >();
+
 function queryIsNewerAtom(query: QueryResultAtom, than: QueryResultAtom): Atom.Atom<boolean> {
   let byThan = queryIsNewerAtoms.get(query);
+
   if (byThan === undefined) {
     byThan = new WeakMap();
     queryIsNewerAtoms.set(query, byThan);
   }
+
   let atom = byThan.get(than);
+
   if (atom === undefined) {
     atom = Atom.make((get) => queryUpdatedAt(get(query)) >= queryUpdatedAt(get(than)));
     byThan.set(than, atom);
   }
+
   return atom;
 }
 
@@ -97,11 +109,17 @@ export function useEnvironmentQueryIsNewer(
 }
 
 /** Returns refresh and call-time pending state without subscribing to it. */
+export interface EnvironmentQueryRefresh {
+  readonly refresh: () => void;
+  readonly isPending: () => boolean;
+}
+
 export function useEnvironmentQueryRefresh<A, E>(
   atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null,
-): { readonly refresh: () => void; readonly isPending: () => boolean } {
+): EnvironmentQueryRefresh {
   const registry = useContext(RegistryContext);
   const selectedAtom = atom ?? EMPTY_ASYNC_RESULT_ATOM;
   const refresh = useAtomRefresh(selectedAtom);
+
   return { refresh, isPending: () => atom !== null && registry.get(selectedAtom).waiting };
 }

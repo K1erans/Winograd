@@ -14,13 +14,16 @@ import * as HostResources from "./HostResources.ts";
 
 // An 8-CPU host; every cpus() call advances each CPU by 100 ms at `host.busy` utilization.
 const host = vi.hoisted(() => ({ busy: 0, reads: 0 }));
+
 vi.mock("node:os", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeOS>();
+
   return {
     ...actual,
     totalmem: () => 4 * 1024 ** 3,
     cpus: () => {
       const elapsed = 100 * host.reads++;
+
       const times = {
         user: elapsed * host.busy,
         nice: 0,
@@ -28,10 +31,12 @@ vi.mock("node:os", async (importOriginal) => {
         idle: elapsed * (1 - host.busy),
         irq: 0,
       };
+
       return Array.from({ length: 8 }, () => ({ model: "test", speed: 1, times }));
     },
   };
 });
+
 const setup = (busy = 0) => {
   host.busy = busy;
   host.reads = 0;
@@ -40,6 +45,9 @@ const setup = (busy = 0) => {
 const GiB = 1024 ** 3;
 const MiB = 1024 ** 2;
 const cgroup = "/sys/fs/cgroup/t3.slice/server.scope";
+
+const NOT_FOUND: PlatformError.SystemErrorTag = "NotFound";
+
 const unlimitedCgroup = {
   "/proc/self/cgroup": ["0::/t3.slice/server.scope\n"],
   "/proc/meminfo": [`MemTotal: ${4 * 1024 * 1024} kB\nMemAvailable: ${2 * 1024 * 1024} kB\n`],
@@ -53,24 +61,28 @@ const unlimitedCgroup = {
 // Each path serves its values in order and repeats the last one.
 const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
   const reads = new Map<string, number>();
+
   return HostResources.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         FileSystem.layerNoop({
           readFileString: (path) => {
             const values = files[path];
+
             if (!values) {
               return Effect.fail(
                 PlatformError.systemError({
-                  _tag: "NotFound",
+                  _tag: NOT_FOUND,
                   module: "FileSystem",
                   method: "readFileString",
                   pathOrDescriptor: path,
                 }),
               );
             }
+
             const index = reads.get(path) ?? 0;
             reads.set(path, index + 1);
+
             return Effect.succeed(values[Math.min(index, values.length - 1)]!);
           },
         }),
@@ -88,6 +100,7 @@ const read = Effect.gen(function* () {
   const host = yield* HostResources.HostResources;
   const fiber = yield* Effect.forkChild(host.read);
   yield* TestClock.adjust("200 millis");
+
   return yield* Fiber.join(fiber);
 });
 

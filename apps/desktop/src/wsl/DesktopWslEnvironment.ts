@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -21,6 +22,7 @@ import { parseWslDistroList, type WslDistro } from "./wslPathParsing.ts";
 
 const PROCESS_TERMINATE_GRACE = Duration.seconds(1);
 const LIST_TIMEOUT = Duration.seconds(8);
+
 // Booting a stopped distro needs more time than converting paths in a running one.
 const PRE_WARM_TIMEOUT = Duration.seconds(30);
 const WSLPATH_TIMEOUT = Duration.seconds(10);
@@ -131,13 +133,16 @@ const buildDistroArgs = (distro: string | null): ReadonlyArray<string> =>
 
 const concatChunks = (arrays: ReadonlyArray<Uint8Array>): Uint8Array => {
   let totalLength = 0;
+
   for (const arr of arrays) totalLength += arr.byteLength;
   const out = new Uint8Array(totalLength);
   let offset = 0;
+
   for (const arr of arrays) {
     out.set(arr, offset);
     offset += arr.byteLength;
   }
+
   return out;
 };
 
@@ -185,6 +190,7 @@ const runWslProcess = (
   timeout: Duration.Duration,
 ): Effect.Effect<ShellResult, never, ChildProcessSpawner.ChildProcessSpawner> => {
   const spawner = ChildProcessSpawner.ChildProcessSpawner;
+
   const command = ChildProcess.make("wsl.exe", args, {
     stdin,
     stdout: "pipe",
@@ -196,28 +202,28 @@ const runWslProcess = (
   return Effect.scoped(
     Effect.gen(function* () {
       const spawnerService = yield* spawner;
-      const spawnResult = yield* spawnerService.spawn(command).pipe(
-        Effect.match({
-          onFailure: (error) => ({ _tag: "Failure", error }) as const,
-          onSuccess: (handle) => ({ _tag: "Success", handle }) as const,
-        }),
-      );
-      if (spawnResult._tag === "Failure") {
+
+      const spawnResult = yield* Effect.result(spawnerService.spawn(command));
+
+      if (Result.isFailure(spawnResult)) {
         return {
           exitCode: 127,
           stdout: "",
-          stderr: `\n${spawnResult.error.message}`,
+          stderr: `\n${spawnResult.failure.message}`,
           transportFailure: "spawn",
         } satisfies ShellResult;
       }
-      const handle = spawnResult.handle;
+
+      const handle = spawnResult.success;
+
       // Drain both pipes concurrently to prevent node-gyp output from blocking the child.
       const [stdoutBytes, stderrBytes, exitCode] = yield* Effect.all(
         [Stream.runCollect(handle.stdout), Stream.runCollect(handle.stderr), handle.exitCode],
         { concurrency: "unbounded" },
       );
+
       return {
-        exitCode: exitCode as unknown as number,
+        exitCode,
         stdout: decodeUtf8(concatChunks(stdoutBytes)),
         stderr: decodeUtf8(concatChunks(stderrBytes)),
         transportFailure: null,
@@ -248,6 +254,7 @@ const runWslShell = (
   } = {},
 ): Effect.Effect<ShellResult, never, ChildProcessSpawner.ChildProcessSpawner> => {
   const resolveNode = options.resolveNode !== false;
+
   return runWslProcess(
     resolveNode
       ? [...buildDistroArgs(distro), "--", "bash", "-l", "-s"]
@@ -284,6 +291,7 @@ export const buildWslRuntimeInstallScript = (
   t3Home: string | null,
 ): string => {
   const safeRuntimeId = sanitizeWslRuntimeId(runtimeId);
+
   const readyCheck = [
     "set -eu",
     runtimeParentAssignment(t3Home),
@@ -314,6 +322,7 @@ export const buildWslRuntimeInstallScript = (
     "  exit 0",
     "fi",
   ];
+
   if (linuxArchivePath === null) {
     return [
       ...readyCheck,
@@ -322,6 +331,7 @@ export const buildWslRuntimeInstallScript = (
       `printf 'archiveStage:%s\\n' "$archive_stage"`,
     ].join("\n");
   }
+
   return [
     ...readyCheck,
     `archive_sha=$(sha256sum ${shellQuote(linuxArchivePath)} | cut -d ' ' -f 1)`,
@@ -384,6 +394,7 @@ const ORPHANED_RUNTIME_SCRATCH_MAX_AGE_MINUTES = 120;
 
 export const buildWslRuntimePruneScript = (runtimeId: string, t3Home: string | null): string => {
   const safeRuntimeId = sanitizeWslRuntimeId(runtimeId);
+
   return [
     "set -eu",
     runtimeParentAssignment(t3Home),
@@ -435,8 +446,10 @@ export const buildWslRuntimePruneScript = (runtimeId: string, t3Home: string | n
 const parseAbsolutePathField = (stdout: string, field: string): string | null => {
   const prefix = `${field}:`;
   const line = stdout.split("\n").find((candidate) => candidate.startsWith(prefix));
+
   if (line === undefined) return null;
   const value = line.slice(prefix.length).replace(/\r$/, "");
+
   return value.startsWith("/") ? value : null;
 };
 
@@ -452,6 +465,7 @@ const formatNodePtyProbeFailureReason = (exitCode: number): string | null =>
 
 // Capture login-shell PATH because the server launches provider CLIs by name.
 const RESOLVED_PATH_LINE = `printf 'resolvedPath:%s\\n' "$PATH"`;
+
 // wsl.exe --exec skips the profile, so the server only sees a profile-exported T3CODE_HOME if passed on.
 const T3_HOME_LINE = `printf 't3Home:%s\\n' "\${T3CODE_HOME:-}"`;
 
@@ -521,13 +535,17 @@ const parseToolchainReport = (stdout: string): ToolchainReport => {
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
+
   const missingTools = lines
     .filter((line) => line.startsWith("missing:"))
     .map((line) => line.slice("missing:".length));
+
   const nodeVersionLine = lines.find((line) => line.startsWith("nodeVersion:"));
+
   const nodeVersion = nodeVersionLine
     ? nodeVersionLine.slice("nodeVersion:".length).trim() || null
     : null;
+
   return { missingTools, nodeVersion };
 };
 
@@ -538,6 +556,7 @@ const parseNodePath = (stdout: string): string | null => {
     .filter((line) => line.startsWith("nodePath:"))
     .map((line) => line.slice("nodePath:".length).trim())
     .find((value) => value.length > 0);
+
   return path ?? null;
 };
 
@@ -548,6 +567,7 @@ const parseNodeVersion = (stdout: string): string | null => {
     .filter((line) => line.startsWith("nodeVersion:"))
     .map((line) => line.slice("nodeVersion:".length).trim())
     .find((value) => value.length > 0);
+
   return version ?? null;
 };
 
@@ -555,8 +575,10 @@ const parseNodeVersion = (stdout: string): string | null => {
 export const parseResolvedPath = (stdout: string): string | null => {
   const prefix = "resolvedPath:";
   const line = stdout.split("\n").find((candidate) => candidate.startsWith(prefix));
+
   if (line === undefined) return null;
   const resolvedPath = line.slice(prefix.length).replace(/\r$/, "");
+
   return resolvedPath.length > 0 ? resolvedPath : null;
 };
 
@@ -569,11 +591,13 @@ const formatMissingToolsReason = (
   requiredRange: string | null,
 ): string | null => {
   const nodeMissing = report.missingTools.includes("node");
+
   const nodeOutOfRange =
     !nodeMissing &&
     requiredRange !== null &&
     report.nodeVersion !== null &&
     !satisfiesSemverRange(report.nodeVersion, requiredRange);
+
   const buildToolsMissing = report.missingTools.filter((tool) => tool !== "node");
 
   if (!nodeMissing && !nodeOutOfRange && buildToolsMissing.length === 0) {
@@ -611,20 +635,25 @@ const probeWslRuntimeImpl = Effect.fn("DesktopWslEnvironment.probeWslRuntimeImpl
   const probe = yield* runWslShell(distro, buildWslRuntimeProbeScript(), PROBE_TIMEOUT, {
     resolveNode: false,
   });
+
   const transportFailureReason = formatWslShellTransportFailureReason(
     probe.transportFailure,
     "the login-shell PATH",
   );
+
   if (transportFailureReason !== null) {
     return { ok: false, reason: transportFailureReason } as const;
   }
+
   const resolvedPath = parseResolvedPath(probe.stdout);
+
   if (resolvedPath === null) {
     return {
       ok: false,
       reason: "WSL login-shell PATH could not be resolved during backend preflight.",
     } as const;
   }
+
   return { ok: true, resolvedPath, t3Home: parseT3Home(probe.stdout) } as const;
 });
 
@@ -643,11 +672,13 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
     PROBE_TIMEOUT,
     options,
   );
+
   const nodePath = parseNodePath(probe.stdout);
   const resolvedPath = parseResolvedPath(probe.stdout);
   const t3Home = parseT3Home(probe.stdout);
 
   const transportFailureReason = formatWslShellTransportFailureReason(probe.transportFailure);
+
   if (transportFailureReason !== null) {
     return {
       ok: false,
@@ -663,9 +694,11 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
       TOOLCHAIN_TIMEOUT,
       options,
     );
+
     const toolchainTransportFailure = formatWslShellTransportFailureReason(
       toolchainCheck.transportFailure,
     );
+
     if (toolchainTransportFailure !== null) {
       return {
         ok: false,
@@ -674,10 +707,13 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
         retryLimit: TOOLCHAIN_TRANSPORT_RETRY_LIMIT,
       } as const;
     }
+
     const report = parseToolchainReport(toolchainCheck.stdout);
+
     const reason =
       formatMissingToolsReason(report, options.nodeEngineRange?.trim() || null) ??
       "Node.js was not found in the WSL distro. Install it (e.g. via nvm) and restart the desktop app.";
+
     return { ok: false, reason, fatal: true } as const;
   }
 
@@ -700,23 +736,27 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
 
   if (probe.exitCode === 0) {
     const rawVersion = parseNodeVersion(probe.stdout);
+
     if (
       rawVersion !== null &&
       options.nodeEngineRange &&
       !satisfiesSemverRange(rawVersion, options.nodeEngineRange.trim())
     ) {
       const range = options.nodeEngineRange.trim();
+
       return {
         ok: false,
         reason: `WSL Node.js ${rawVersion} does not satisfy the server's required engine range (${range}). Install a compatible version, and restart the desktop app.`,
         fatal: true,
       } as const;
     }
+
     return { ok: true, nodePath, resolvedPath, t3Home } as const;
   }
 
   if (options.allowBuild !== true) {
     const packagedProbeFailure = formatNodePtyProbeFailureReason(probe.exitCode);
+
     if (packagedProbeFailure !== null) {
       return {
         ok: false,
@@ -732,9 +772,11 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
     TOOLCHAIN_TIMEOUT,
     options,
   );
+
   const toolchainTransportFailure = formatWslShellTransportFailureReason(
     toolchainCheck.transportFailure,
   );
+
   if (toolchainTransportFailure !== null) {
     return {
       ok: false,
@@ -743,6 +785,7 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
       retryLimit: TOOLCHAIN_TRANSPORT_RETRY_LIMIT,
     } as const;
   }
+
   const report = parseToolchainReport(toolchainCheck.stdout);
 
   if (options.allowBuild !== true) {
@@ -756,6 +799,7 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
       },
       options.nodeEngineRange?.trim() || null,
     );
+
     return {
       ok: false,
       reason:
@@ -766,6 +810,7 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
   }
 
   const missingReason = formatMissingToolsReason(report, options.nodeEngineRange?.trim() || null);
+
   if (missingReason !== null) {
     return { ok: false, reason: missingReason, fatal: true } as const;
   }
@@ -776,7 +821,9 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
     BUILD_TIMEOUT,
     options,
   );
+
   const buildTransportFailure = formatWslShellTransportFailureReason(build.transportFailure);
+
   if (buildTransportFailure !== null) {
     return {
       ok: false,
@@ -785,8 +832,10 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
       retryLimit: BUILD_TRANSPORT_RETRY_LIMIT,
     } as const;
   }
+
   if (build.exitCode === 0) return { ok: true, nodePath, resolvedPath, t3Home } as const;
   const trimmedTail = `${build.stdout}${build.stderr}`.trim().slice(-500);
+
   return {
     ok: false,
     reason: `node-pty Linux build failed (exit ${build.exitCode}): ${trimmedTail || "no stderr captured"}`,
@@ -810,6 +859,7 @@ const runWslRuntimeInstall = Effect.fn("desktop.wsl.runRuntimeInstall")(function
     RUNTIME_INSTALL_TIMEOUT,
     { resolveNode: false },
   );
+
   if (install.transportFailure !== null) {
     return {
       ok: false,
@@ -819,19 +869,23 @@ const runWslRuntimeInstall = Effect.fn("desktop.wsl.runRuntimeInstall")(function
           : "WSL runtime installation lost communication with wsl.exe. Retry, or check that the distro is healthy.",
     } as const;
   }
+
   if (install.exitCode !== 0) {
     const trimmedTail = `${install.stdout}${install.stderr}`.trim().slice(-500);
+
     return {
       ok: false,
       reason: `WSL runtime installation failed (exit ${install.exitCode}): ${trimmedTail || "no stderr captured"}`,
     } as const;
   }
+
   return { ok: true, stdout: install.stdout } as const;
 });
 
 const toPrepareWslRuntimeResult = (outcome: WslRuntimeInstallOutcome): PrepareWslRuntimeResult => {
   if (!outcome.ok) return outcome;
   const linuxAppRoot = parseWslRuntimeRoot(outcome.stdout);
+
   return linuxAppRoot === null
     ? {
         ok: false,
@@ -849,20 +903,25 @@ const installWslRuntimeFromHostCopy = Effect.fn("desktop.wsl.installRuntimeFromH
     archiveBytes: Stream.Stream<Uint8Array, PlatformError.PlatformError>,
   ): Effect.fn.Return<PrepareWslRuntimeResult, never, ChildProcessSpawner.ChildProcessSpawner> {
     const staged = yield* runWslRuntimeInstall(distro, archive, t3Home, null);
+
     if (!staged.ok || parseWslRuntimeRoot(staged.stdout) !== null) {
       return toPrepareWslRuntimeResult(staged);
     }
+
     const stage = parseAbsolutePathField(staged.stdout, "archiveStage");
+
     if (stage === null) {
       return {
         ok: false,
         reason: `wslpath conversion failed for ${archive.windowsPath}, and the distro did not provide a directory to copy the runtime archive into.`,
       } as const;
     }
+
     const linuxArchivePath = `${stage}/runtime.tar.gz`;
 
     const copyAndInstall = Effect.gen(function* () {
       const readError = yield* Ref.make(Option.none<PlatformError.PlatformError>());
+
       // dd reads fd 0 itself; reopening /dev/stdin fails when WSL relays stdin as a socket.
       const copy = yield* runWslProcess(
         [...buildDistroArgs(distro), "--exec", "dd", `of=${linuxArchivePath}`, "bs=65536"],
@@ -874,20 +933,25 @@ const installWslRuntimeFromHostCopy = Effect.fn("desktop.wsl.installRuntimeFromH
         ),
         RUNTIME_INSTALL_TIMEOUT,
       );
+
       const failedRead = yield* Ref.get(readError);
+
       if (Option.isSome(failedRead)) {
         return {
           ok: false,
           reason: `Could not read the WSL runtime archive at ${archive.windowsPath}: ${failedRead.value.message}`,
         } as const;
       }
+
       if (copy.transportFailure !== null || copy.exitCode !== 0) {
         const trimmedTail = copy.stderr.trim().slice(-500);
+
         return {
           ok: false,
           reason: `Could not copy the WSL runtime archive into the distro (exit ${copy.exitCode})${trimmedTail ? `: ${trimmedTail}` : ""}`,
         } as const;
       }
+
       return toPrepareWslRuntimeResult(
         yield* runWslRuntimeInstall(distro, archive, t3Home, linuxArchivePath),
       );
@@ -917,8 +981,10 @@ const prepareWslRuntimeImpl = Effect.fn("desktop.wsl.prepareRuntimeImpl")(functi
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
 > {
   const linuxArchivePath = yield* windowsToWslPath(distro, archive.windowsPath);
+
   if (Option.isNone(linuxArchivePath)) {
     const fileSystem = yield* FileSystem.FileSystem;
+
     return yield* installWslRuntimeFromHostCopy(
       distro,
       archive,
@@ -926,6 +992,7 @@ const prepareWslRuntimeImpl = Effect.fn("desktop.wsl.prepareRuntimeImpl")(functi
       fileSystem.stream(archive.windowsPath),
     );
   }
+
   return toPrepareWslRuntimeResult(
     yield* runWslRuntimeInstall(distro, archive, t3Home, linuxArchivePath.value),
   );
@@ -942,6 +1009,7 @@ const pruneWslRuntimesImpl = Effect.fn("desktop.wsl.pruneRuntimesImpl")(function
     RUNTIME_PRUNE_TIMEOUT,
     { resolveNode: false },
   );
+
   if (result.transportFailure === null && result.exitCode === 0) return;
 
   const detail = `${result.stdout}${result.stderr}`.trim().slice(-500);
@@ -959,6 +1027,7 @@ const probeWslDistros: Effect.Effect<
 > = Effect.scoped(
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
     const command = ChildProcess.make("wsl.exe", ["--list", "--verbose"], {
       stdin: "ignore",
       stdout: "pipe",
@@ -966,14 +1035,17 @@ const probeWslDistros: Effect.Effect<
       killSignal: "SIGTERM",
       forceKillAfter: PROCESS_TERMINATE_GRACE,
     });
+
     const handle = yield* spawner.spawn(command);
     const stdoutBytes = yield* Stream.runCollect(handle.stdout);
     const exitCode = yield* handle.exitCode;
-    if ((exitCode as unknown as number) !== 0) {
+
+    if (exitCode !== 0) {
       return yield* new DesktopWslDistroListError({
         reason: `wsl.exe --list --verbose exited with code ${String(exitCode)}`,
       });
     }
+
     return parseWslDistroList(Buffer.from(concatChunks(stdoutBytes)));
   }),
 ).pipe(
@@ -1002,6 +1074,7 @@ const preWarmImpl = (
   Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
       const command = ChildProcess.make("wsl.exe", [...buildDistroArgs(distro), "--", "true"], {
         stdin: "ignore",
         stdout: "ignore",
@@ -1009,6 +1082,7 @@ const preWarmImpl = (
         killSignal: "SIGTERM",
         forceKillAfter: PROCESS_TERMINATE_GRACE,
       });
+
       const handle = yield* spawner.spawn(command);
       yield* handle.exitCode;
     }),
@@ -1020,9 +1094,11 @@ export const windowsToWslPathImpl = (
 ): Effect.Effect<Option.Option<string>, never, ChildProcessSpawner.ChildProcessSpawner> => {
   // wsl.exe interprets backslashes as escape chars; normalize to forward slashes.
   const normalized = windowsPath.replaceAll("\\", "/");
+
   return Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
       const command = ChildProcess.make(
         "wsl.exe",
         // --exec skips the distro shell, which would expand `$`, `&` or `;` in folder names.
@@ -1035,11 +1111,14 @@ export const windowsToWslPathImpl = (
           forceKillAfter: PROCESS_TERMINATE_GRACE,
         },
       );
+
       const handle = yield* spawner.spawn(command);
       const stdoutBytes = yield* Stream.runCollect(handle.stdout);
       const exitCode = yield* handle.exitCode;
-      if ((exitCode as unknown as number) !== 0) return Option.none<string>();
+
+      if (exitCode !== 0) return Option.none<string>();
       const converted = decodeUtf8(concatChunks(stdoutBytes)).trim();
+
       return converted.length > 0 ? Option.some(converted) : Option.none<string>();
     }),
   ).pipe(
@@ -1057,6 +1136,7 @@ const getDistroIpImpl = (
   Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
       // WSL2's first hostname -I address is reachable directly from Windows without wslhost forwarding.
       const command = ChildProcess.make(
         "wsl.exe",
@@ -1069,12 +1149,15 @@ const getDistroIpImpl = (
           forceKillAfter: PROCESS_TERMINATE_GRACE,
         },
       );
+
       const handle = yield* spawner.spawn(command);
       const stdoutBytes = yield* Stream.runCollect(handle.stdout);
       const exitCode = yield* handle.exitCode;
-      if ((exitCode as unknown as number) !== 0) return Option.none<string>();
+
+      if (exitCode !== 0) return Option.none<string>();
       const raw = decodeUtf8(concatChunks(stdoutBytes)).trim();
       const candidate = raw.split(/\s+/).find((part) => IPV4_PATTERN.test(part));
+
       return candidate ? Option.some(candidate) : Option.none<string>();
     }),
   ).pipe(
@@ -1089,6 +1172,7 @@ const getUserHomeImpl = (
   Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
       const command = ChildProcess.make(
         "wsl.exe",
         [
@@ -1106,11 +1190,14 @@ const getUserHomeImpl = (
           forceKillAfter: PROCESS_TERMINATE_GRACE,
         },
       );
+
       const handle = yield* spawner.spawn(command);
       const stdoutBytes = yield* Stream.runCollect(handle.stdout);
       const exitCode = yield* handle.exitCode;
-      if ((exitCode as unknown as number) !== 0) return Option.none<string>();
+
+      if (exitCode !== 0) return Option.none<string>();
       const home = decodeUtf8(concatChunks(stdoutBytes)).trim();
+
       return home.startsWith("/") ? Option.some(home) : Option.none<string>();
     }),
   ).pipe(
@@ -1124,6 +1211,7 @@ const WSL_SERVICE_KEYS = [
   "HKLM\\SYSTEM\\CurrentControlSet\\Services\\WSLService",
   "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LxssManager",
 ] as const;
+
 // Always present; when reg.exe cannot read it (e.g. "Prevent access to registry editing tools"),
 // a failed service query says nothing about WSL, so fall back to trusting wsl.exe.
 const SERVICES_ROOT_KEY = "HKLM\\SYSTEM\\CurrentControlSet\\Services";
@@ -1132,6 +1220,7 @@ const SERVICE_QUERY_TIMEOUT = Duration.seconds(5);
 const wslServiceRegistered = Effect.scoped(
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
     const [rootReadable, ...servicesFound] = yield* Effect.forEach(
       [SERVICES_ROOT_KEY, ...WSL_SERVICE_KEYS],
       (key) =>
@@ -1147,10 +1236,11 @@ const wslServiceRegistered = Effect.scoped(
           )
           .pipe(
             Effect.flatMap((handle) => handle.exitCode),
-            Effect.map((exitCode) => (exitCode as unknown as number) === 0),
+            Effect.map((exitCode) => exitCode === 0),
           ),
       { concurrency: "unbounded" },
     );
+
     return rootReadable === false || servicesFound.includes(true);
   }),
 ).pipe(
@@ -1174,11 +1264,14 @@ export const makeIsAvailable = Effect.fn("DesktopWslEnvironment.makeIsAvailable"
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
   const wslExePath = path.join(windir, "System32", "wsl.exe");
+
   if (!(yield* fileSystem.exists(wslExePath).pipe(Effect.orElseSucceed(() => false)))) {
     return false;
   }
+
   // System32\wsl.exe is also an install stub on Windows without WSL, so check for its service.
   if (!(yield* wslServiceRegistered)) return false;
+
   // A server in WSL reads Linux's policy, never this machine's, so a managed machine runs none.
   return yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
     Effect.map((found) => found === undefined),
@@ -1214,6 +1307,7 @@ export interface DesktopWslEnvironmentTestStub {
 export const layerTest = (stub: DesktopWslEnvironmentTestStub = {}) => {
   const probeDistros: Effect.Effect<readonly WslDistro[], DesktopWslDistroListError> =
     stub.distroListError ? Effect.fail(stub.distroListError) : Effect.succeed(stub.distros ?? []);
+
   return Layer.succeed(
     DesktopWslEnvironment,
     DesktopWslEnvironment.of({
@@ -1298,6 +1392,7 @@ export const layer = Layer.effect(
       ),
       Effect.withSpan("desktop.wsl.isAvailable"),
     );
+
     const isAvailable = Effect.succeed(wslAvailable);
 
     const windowsToWslPath = (distro: string | null, windowsPath: string) =>
@@ -1306,12 +1401,16 @@ export const layer = Layer.effect(
       );
 
     const userHomeCache = new Map<string, string>();
+
     const getUserHome = Effect.fn("desktop.wsl.getUserHome")(function* (distro: string | null) {
       const key = distro ?? "__default__";
       const cached = userHomeCache.get(key);
+
       if (cached !== undefined) return Option.some(cached);
       const resolved = yield* provideSpawner(getUserHomeImpl(distro));
+
       if (Option.isSome(resolved)) userHomeCache.set(key, resolved.value);
+
       return resolved;
     });
 

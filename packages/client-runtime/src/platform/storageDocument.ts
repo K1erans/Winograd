@@ -1,5 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
 
 import {
@@ -10,11 +11,13 @@ import {
 import { type ConnectionTarget, PersistedConnectionTarget } from "../connection/model.ts";
 import * as TokenStore from "../authorization/tokenStore.ts";
 import { StoredPullRequestRoutingPermission } from "../connection/pullRequestRoutingPermissions.ts";
+import { Predicate } from "effect";
 
 export const StoredConnectionCredential = Schema.Struct({
   connectionId: Schema.String,
   credential: ConnectionCredential,
 });
+
 export type StoredConnectionCredential = typeof StoredConnectionCredential.Type;
 
 export const ConnectionCatalogDocument = Schema.Struct({
@@ -30,6 +33,7 @@ export const ConnectionCatalogDocument = Schema.Struct({
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
 });
+
 export type ConnectionCatalogDocument = typeof ConnectionCatalogDocument.Type;
 
 export const EMPTY_CONNECTION_CATALOG_DOCUMENT: ConnectionCatalogDocument = Object.freeze({
@@ -47,6 +51,7 @@ export function replaceCatalogValue<A>(
   next: A,
 ): ReadonlyArray<A> {
   const nextKey = key(next);
+
   return [...values.filter((value) => key(value) !== nextKey), next];
 }
 
@@ -59,14 +64,12 @@ export function removeCatalogValue<A>(
 }
 
 function connectionIdOf(target: ConnectionTarget): string | null {
-  switch (target._tag) {
-    case "PrimaryConnectionTarget":
-    case "RelayConnectionTarget":
-      return null;
-    case "BearerConnectionTarget":
-    case "SshConnectionTarget":
-      return target.connectionId;
-  }
+  return Match.valueTags(target, {
+    PrimaryConnectionTarget: () => null,
+    RelayConnectionTarget: () => null,
+    BearerConnectionTarget: ({ connectionId }) => connectionId,
+    SshConnectionTarget: ({ connectionId }) => connectionId,
+  });
 }
 
 function routeKey(target: ConnectionTarget): string {
@@ -78,8 +81,13 @@ function removeRouteMetadata(
   removed: ReadonlyArray<ConnectionTarget>,
 ): ConnectionCatalogDocument {
   const connectionIds = new Set(removed.flatMap((target) => connectionIdOf(target) ?? []));
-  const relayRemoved = removed.some((target) => target._tag === "RelayConnectionTarget");
+
+  const relayRemoved = removed.some((target) =>
+    Predicate.isTagged(target, "RelayConnectionTarget"),
+  );
+
   const environmentIds = new Set(removed.map((target) => target.environmentId));
+
   return {
     ...document,
     profiles: document.profiles.filter((value) => !connectionIds.has(value.connectionId)),
@@ -108,16 +116,20 @@ export function setRoutesInCatalog(
   routes: ReadonlyArray<PersistedConnectionTarget>,
 ): ConnectionCatalogDocument {
   const kept = new Set(routes.map(routeKey));
+
   const dropped = catalogRoutes(document, environmentId).filter(
     (target) => !kept.has(routeKey(target)),
   );
+
   const firstIndex = document.targets.findIndex((target) => target.environmentId === environmentId);
   const others = document.targets.filter((target) => target.environmentId !== environmentId);
+
   const insertAt =
     firstIndex === -1
       ? others.length
       : document.targets.slice(0, firstIndex).filter((t) => t.environmentId !== environmentId)
           .length;
+
   return {
     ...removeRouteMetadata(document, dropped),
     targets: [...others.slice(0, insertAt), ...routes, ...others.slice(insertAt)],
@@ -131,24 +143,22 @@ export function registerConnectionInCatalog(
 ): ConnectionCatalogDocument {
   const next = setRoutesInCatalog(document, registration.target.environmentId, routes);
 
-  switch (registration._tag) {
-    case "RelayConnectionRegistration":
-      return next;
-    case "BearerConnectionRegistration":
-    case "SshConnectionRegistration":
-      return {
-        ...next,
-        profiles: replaceCatalogValue(
-          next.profiles,
-          (value) => value.connectionId,
-          registration.profile,
-        ),
-        credentials: replaceCatalogValue(next.credentials, (value) => value.connectionId, {
-          connectionId: registration.target.connectionId,
-          credential: registration.credential,
-        }),
-      };
-  }
+  const withProfile = (
+    profiled: Exclude<ConnectionRegistration, { readonly _tag: "RelayConnectionRegistration" }>,
+  ): ConnectionCatalogDocument => ({
+    ...next,
+    profiles: replaceCatalogValue(next.profiles, (value) => value.connectionId, profiled.profile),
+    credentials: replaceCatalogValue(next.credentials, (value) => value.connectionId, {
+      connectionId: profiled.target.connectionId,
+      credential: profiled.credential,
+    }),
+  });
+
+  return Match.valueTags(registration, {
+    RelayConnectionRegistration: () => next,
+    BearerConnectionRegistration: withProfile,
+    SshConnectionRegistration: withProfile,
+  });
 }
 
 export function removeConnectionFromCatalog(
@@ -156,26 +166,37 @@ export function removeConnectionFromCatalog(
   environmentId: EnvironmentId,
 ): ConnectionCatalogDocument {
   const next = setRoutesInCatalog(document, environmentId, []);
-  return {
-    ...next,
-    remoteDpopTokens: removeCatalogValue(
-      next.remoteDpopTokens,
-      (value) => value.environmentId,
-      environmentId,
-    ),
-    disabledEnvironmentIds: removeCatalogValue(
-      next.disabledEnvironmentIds,
-      (value) => value,
-      environmentId,
-    ),
-    ...(next.githubRoutingPermissions === undefined
-      ? {}
-      : {
-          githubRoutingPermissions: next.githubRoutingPermissions.filter(
-            (permission) => permission.environmentId !== environmentId,
-          ),
-        }),
-  };
+
+  return next.githubRoutingPermissions === undefined
+    ? {
+        ...next,
+        remoteDpopTokens: removeCatalogValue(
+          next.remoteDpopTokens,
+          (value) => value.environmentId,
+          environmentId,
+        ),
+        disabledEnvironmentIds: removeCatalogValue(
+          next.disabledEnvironmentIds,
+          (value) => value,
+          environmentId,
+        ),
+      }
+    : {
+        ...next,
+        remoteDpopTokens: removeCatalogValue(
+          next.remoteDpopTokens,
+          (value) => value.environmentId,
+          environmentId,
+        ),
+        disabledEnvironmentIds: removeCatalogValue(
+          next.disabledEnvironmentIds,
+          (value) => value,
+          environmentId,
+        ),
+        githubRoutingPermissions: next.githubRoutingPermissions.filter(
+          (permission) => permission.environmentId !== environmentId,
+        ),
+      };
 }
 
 export function setConnectionEnabledInCatalog(
@@ -184,11 +205,13 @@ export function setConnectionEnabledInCatalog(
   enabled: boolean,
 ): ConnectionCatalogDocument {
   const registered = document.targets.some((target) => target.environmentId === environmentId);
+
   const without = removeCatalogValue(
     document.disabledEnvironmentIds,
     (value) => value,
     environmentId,
   );
+
   return {
     ...document,
     disabledEnvironmentIds: registered && !enabled ? [...without, environmentId] : without,
@@ -201,11 +224,14 @@ export function putRemoteDpopTokenInCatalog(
 ): ConnectionCatalogDocument {
   const registered = document.targets.some(
     (target) =>
-      target._tag === "RelayConnectionTarget" && target.environmentId === token.environmentId,
+      Predicate.isTagged(target, "RelayConnectionTarget") &&
+      target.environmentId === token.environmentId,
   );
+
   if (!registered) {
     return document;
   }
+
   return {
     ...document,
     remoteDpopTokens: replaceCatalogValue(

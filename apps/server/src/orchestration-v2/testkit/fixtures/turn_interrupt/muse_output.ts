@@ -9,6 +9,8 @@ import {
   assertVisibleTurnItemsMirrorLocalTurnItems,
   projectionFor,
   TURN_INTERRUPT_PROMPT,
+  field,
+  replayFrame,
 } from "../shared.ts";
 
 export function assertMuseTurnInterruptOutput(
@@ -20,16 +22,13 @@ export function assertMuseTurnInterruptOutput(
   assertSemanticProjectionIntegrity(projection);
   assertVisibleTurnItemsMirrorLocalTurnItems(projection);
   assertUserMessagesInclude(projection, [TURN_INTERRUPT_PROMPT]);
+
   const outbound = transcript.entries.flatMap((entry) =>
-    entry.type === "expect_outbound" ? [entry.frame] : [],
+    entry.type === "expect_outbound" ? [replayFrame(entry)] : [],
   );
+
   assert.isTrue(
-    outbound.some(
-      (frame) =>
-        typeof frame === "object" &&
-        frame !== null &&
-        Reflect.get(frame, "method") === "turn/interrupt",
-    ),
+    outbound.some((frame) => field(frame, "method") === "turn/interrupt"),
     "Stop must reach Muse as turn/interrupt",
   );
   assert.isFalse(projection.turnItems.some((item) => item.status === "running"));

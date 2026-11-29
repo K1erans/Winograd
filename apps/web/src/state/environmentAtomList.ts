@@ -9,6 +9,7 @@ export function environmentAtomList<A>(
   label: string,
   atom: (environmentId: EnvironmentId) => Atom.Atom<A>,
 ) {
+  // SAFETY: family keys are EnvironmentIds joined with "\n" by the callers.
   return Atom.family((key: string) =>
     Atom.make((get) =>
       key === "" ? [] : (key.split("\n") as EnvironmentId[]).map((id) => get(atom(id))),

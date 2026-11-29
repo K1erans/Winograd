@@ -25,6 +25,7 @@ export function useT3ProjectFileState(
   const contents = query.data && !query.data.truncated ? query.data.contents : null;
   const isPending = query.isPending;
   const refresh = query.refresh;
+
   if (contents === null) {
     return {
       status: isPending ? "loading" : "missing",
@@ -33,9 +34,12 @@ export function useT3ProjectFileState(
       refresh,
     } as const;
   }
+
   const file = parseT3ProjectFile(contents);
+
   if (file === null) {
     return { status: "invalid", file: null, scripts: NO_SCRIPTS, refresh } as const;
   }
+
   return { status: "valid", file, scripts: file.scripts ?? NO_SCRIPTS, refresh } as const;
 }

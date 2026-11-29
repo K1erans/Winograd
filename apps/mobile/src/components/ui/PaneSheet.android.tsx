@@ -4,11 +4,13 @@ import { useResolveClassNames } from "uniwind";
 
 import { BottomSheetContext } from "./BottomSheetContext";
 import type { PaneSheetProps } from "./PaneSheet.types";
+
 export type { PaneSheetProps } from "./PaneSheet.types";
 
 /** A native sheet holding a pane that draws its own bar, which runs up under the drawn grabber. */
 export function PaneSheet({ children, ...props }: PaneSheetProps) {
   const containerStyle = useResolveClassNames("bg-header");
+
   return (
     <FormSheet {...props} preferredCornerRadius={28} nativeContainerStyle={containerStyle}>
       <BottomSheetContext value>

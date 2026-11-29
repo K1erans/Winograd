@@ -10,15 +10,18 @@ import { parseScopedProjectKey } from "@t3tools/client-runtime/environment";
 import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { serverEnvironment } from "./server";
+import { Predicate } from "effect";
 
 export const environmentProjects = createEnvironmentProjectAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: environmentSnapshotAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
+
 export const projectEnvironment = createProjectEnvironmentAtoms(connectionAtomRuntime, {
   projectAtom: environmentProjects.projectAtom,
 });
+
 export const projectContentSearch = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "environment-data:projects:search-contents",
   tag: WS_METHODS.projectsSearchContents,
@@ -29,23 +32,30 @@ export const projectContentSearch = createEnvironmentRpcQueryAtomFamily(connecti
 export const defaultProjectFallbackReadyAtom = Atom.family((projectKey: string | null) =>
   Atom.make((get) => {
     const remembered = projectKey === null ? null : parseScopedProjectKey(projectKey);
+
     if (!remembered) return true;
     const catalog = get(environmentCatalog.catalogValueAtom);
+
     if (!catalog.isReady) return false;
+
     if (
       expectsPrimaryEnvironment() &&
-      !Array.from(catalog.entries.values()).some(
-        (entry) => entry.target._tag === "PrimaryConnectionTarget",
+      !Array.from(catalog.entries.values()).some((entry) =>
+        Predicate.isTagged(entry.target, "PrimaryConnectionTarget"),
       )
     )
       return false;
     const entry = catalog.entries.get(remembered.environmentId);
+
     if (!entry?.enabled || entry.unsupportedReason !== undefined) return true;
+
     if (get(environmentShell.statusAtom(remembered.environmentId)) === "live") return true;
+
     const connection = AsyncResult.getOrElse(
       get(environmentCatalog.stateAtom(remembered.environmentId)),
       () => AVAILABLE_CONNECTION_STATE,
     );
+
     return (
       connection.phase === "offline" ||
       connection.phase === "blocked" ||

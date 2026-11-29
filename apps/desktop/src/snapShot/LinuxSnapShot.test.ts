@@ -4,14 +4,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import {
-  DBusError,
-  Message,
-  MessageType,
-  RequestNameReply,
-  Variant,
-  type MessageBus,
-} from "dbus-next";
+import { DBusError, Message, MessageType, RequestNameReply, Variant } from "dbus-next";
+import * as Schema from "effect/Schema";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 const { connect, resize, imageSize } = vi.hoisted(() => ({
@@ -19,10 +13,12 @@ const { connect, resize, imageSize } = vi.hoisted(() => ({
   resize: vi.fn(() => ({ toPNG: () => Buffer.from("resized") })),
   imageSize: { width: 800, height: 600 },
 }));
+
 vi.mock("dbus-next", async (original) => ({
   ...(await original<typeof import("dbus-next")>()),
   sessionBus: connect,
 }));
+
 vi.mock("electron", () => ({
   nativeImage: {
     createFromBuffer: () => ({
@@ -37,6 +33,7 @@ import { captureLinuxWindow, getLinuxCaptureSupport, readPortalPng } from "./Lin
 
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
 const appId = "com.t3tools.T3Code";
+
 const metadata = {
   title: "Editor",
   appName: "Text Editor",
@@ -44,6 +41,12 @@ const metadata = {
   processId: 42,
   bounds: { x: -100, y: 20, width: 800, height: 600 },
 };
+
+const decodeScreenshotOptions = Schema.decodeUnknownSync(
+  Schema.Struct({
+    handle_token: Schema.optional(Schema.Struct({ value: Schema.String })),
+  }),
+);
 
 class FakeBus extends NodeEvents.EventEmitter {
   calls: Message[] = [];
@@ -82,6 +85,7 @@ class FakeBus extends NodeEvents.EventEmitter {
 
   async call(message: Message) {
     this.calls.push(message);
+
     const reply = (body: unknown[]) =>
       new Message({
         type: MessageType.METHOD_RETURN,
@@ -89,28 +93,35 @@ class FakeBus extends NodeEvents.EventEmitter {
         destination: ":1.23",
         body,
       });
+
     switch (message.member) {
       case "Register":
         if (this.registryError) throw this.registryError;
+
         return reply([]);
       case "GetAll":
         if (message.destination === "org.kde.KWin.ScreenShot2") {
           if (this.kdeError) throw this.kdeError;
+
           if (this.kdeVersion === undefined)
             throw new DBusError("org.freedesktop.DBus.Error.ServiceUnknown", "Absent");
+
           return reply([{ Version: new Variant("u", this.kdeVersion) }]);
         }
+
         if (message.destination === "org.freedesktop.portal.Desktop")
           return reply([
-            {
-              version: new Variant("u", this.portalVersion),
-              ...(this.targets === undefined
-                ? {}
-                : { AvailableTargets: new Variant("u", this.targets) }),
-            },
+            this.targets === undefined
+              ? { version: new Variant("u", this.portalVersion) }
+              : {
+                  version: new Variant("u", this.portalVersion),
+                  AvailableTargets: new Variant("u", this.targets),
+                },
           ]);
+
         if (this.extensionVersion === undefined)
           throw new DBusError("org.freedesktop.DBus.Error.ServiceUnknown", "Absent");
+
         return reply([{ Version: new Variant("u", this.extensionVersion) }]);
       case "GetNameOwner":
         return reply([":1.2"]);
@@ -118,26 +129,32 @@ class FakeBus extends NodeEvents.EventEmitter {
         return reply([]);
       case "Screenshot": {
         if (this.screenshotError) throw this.screenshotError;
-        const options = message.body[1] as Record<string, Variant<unknown>>;
+        const options = decodeScreenshotOptions(message.body[1]);
         const handle = `/org/freedesktop/portal/desktop/request/1_23/${this.differentHandle ? "actual" : options.handle_token?.value}`;
+
         if (this.sendResponse)
           this.signal(
             handle,
             [this.status, { uri: new Variant("s", this.uri) }],
             this.wrongSender ? ":1.99" : ":1.2",
           );
+
         return reply([handle]);
       }
+
       case "Capture":
         if (this.extensionError) throw this.extensionError;
+
         return reply([png, JSON.stringify(metadata)]);
       case "CaptureWithFeedback":
         return reply([png, JSON.stringify(metadata), message.body[1]]);
       case "Activate":
         if (this.activationError) throw this.activationError;
+
         return reply([]);
       case "Animate":
         await this.animation;
+
         return reply([]);
       default:
         throw new Error(`Unexpected method ${message.member}`);
@@ -147,9 +164,10 @@ class FakeBus extends NodeEvents.EventEmitter {
 
 let bus: FakeBus;
 let directory: string;
+
 beforeEach(async () => {
   bus = new FakeBus();
-  connect.mockImplementation(() => bus as unknown as MessageBus);
+  connect.mockImplementation(() => bus);
   directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-portal-test-"));
   bus.uri = NodeURL.pathToFileURL(NodePath.join(directory, "image.png")).href;
   await NodeFSP.writeFile(NodePath.join(directory, "image.png"), png);
@@ -202,6 +220,7 @@ it("uses the standard path when KWin's native capability is missing, but not whe
   bus.kdeError = new DBusError("org.freedesktop.DBus.Error.AccessDenied", "Denied");
   await expect(getLinuxCaptureSupport(appId)).rejects.toThrow("Denied");
 });
+
 afterEach(async () => {
   vi.useRealTimers();
   vi.unstubAllEnvs();

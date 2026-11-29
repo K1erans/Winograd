@@ -1,4 +1,5 @@
 import { T, msg, useMessages, useGT } from "gt-react-native";
+import { AsyncResult } from "effect/reactivity";
 import { pipe } from "effect/Function";
 import {
   feedbackCardPreview,
@@ -41,17 +42,21 @@ export function FeedbackRequestCard(props: {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;
   const [open, setOpen] = useState(false);
+
   if (item.type !== "feedback_request") return null;
   const display = feedbackRequestDisplay(item, visibility, m);
+
   if (display.kind === "pending") {
     return <PendingFeedbackRequest environmentId={props.environmentId} item={item} />;
   }
+
   const icon: AppSymbolName =
     display.kind === "pending-elsewhere"
       ? LOCK_SYMBOL
       : display.outcome === "sent"
         ? "checkmark"
         : "minus";
+
   return (
     <View className="mb-3 gap-2 px-1">
       <Pressable
@@ -76,13 +81,16 @@ function PendingFeedbackRequest(props: {
 }) {
   const m = useMessages();
   const gt = useGT();
+
   const answer = useAtomCommand(serverEnvironment.answerFeedbackRequest, {
     label: "answer feedback request",
     reportFailure: false,
   });
+
   const canAnswer = useAtomValue(
     serverEnvironment.answerFeedbackRequest.permissionAtom(props.environmentId),
   );
+
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [includeConversation, setIncludeConversation] = useState(false);
@@ -94,6 +102,7 @@ function PendingFeedbackRequest(props: {
     inFlight.current = true;
     setSubmitting(true);
     setError(null);
+
     const result = await answer({
       environmentId: props.environmentId,
       input: {
@@ -106,7 +115,8 @@ function PendingFeedbackRequest(props: {
       inFlight.current = false;
       setSubmitting(false);
     });
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+
+    if (AsyncResult.isSuccess(result) || isAtomCommandInterrupted(result)) return;
     pipe(
       squashAtomCommandFailure(result),
       (failure) => feedbackRequestFailureMessage(failure, m),
@@ -174,6 +184,7 @@ function FeedbackPreview({ preview }: { readonly preview: AgentFeedbackPreview }
   const gt = useGT();
 
   const [outlineOpen, setOutlineOpen] = useState(false);
+
   return (
     <View className="gap-2">
       {feedbackPreviewFields(preview, m).map((field) => (

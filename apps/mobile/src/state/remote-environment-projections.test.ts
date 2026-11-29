@@ -1,15 +1,19 @@
 import type {
   EnvironmentPresentation,
   PreparedConnection,
+  PreparedHttpAuthorization,
 } from "@t3tools/client-runtime/connection";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import type { ServerConfig } from "@t3tools/contracts";
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Data from "effect/Data";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 import { createRemoteEnvironmentProjectionAtoms } from "./remote-environment-projections";
+
+const HttpAuthorization = Data.taggedEnum<PreparedHttpAuthorization>();
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const OTHER_ENVIRONMENT_ID = EnvironmentId.make("environment-2");
@@ -46,7 +50,7 @@ function prepared(
     label: `Environment ${environmentId}`,
     httpBaseUrl: `https://${endpoint}.example.test`,
     socketUrl: `wss://${endpoint}.example.test/ws?token=redacted`,
-    httpAuthorization: { _tag: "Bearer", token },
+    httpAuthorization: HttpAuthorization.Bearer({ token }),
     target: target(environmentId, endpoint),
   };
 }
@@ -55,12 +59,15 @@ function makeHarness() {
   const presentationAtoms = Atom.family((environmentId: EnvironmentId) =>
     Atom.make<EnvironmentPresentation | null>(presentation(environmentId)),
   );
+
   const preparedConnectionAtoms = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<Option.Option<PreparedConnection>>(Option.none()),
   );
+
   const serverConfigAtoms = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<ServerConfig | null>(null),
   );
+
   const projections = createRemoteEnvironmentProjectionAtoms({
     presentationAtom: presentationAtoms,
     preparedConnectionAtom: preparedConnectionAtoms,
@@ -79,15 +86,19 @@ function makeHarness() {
 describe("remote environment projections", () => {
   it("shares each environment projection and invalidates only changed inputs", () => {
     const harness = makeHarness();
+
     const firstConsumer = Atom.make((get) =>
       get(harness.projections.savedConnectionAtom(ENVIRONMENT_ID)),
     );
+
     const secondConsumer = Atom.make((get) =>
       get(harness.projections.savedConnectionAtom(ENVIRONMENT_ID)),
     );
+
     const otherConsumer = Atom.make((get) =>
       get(harness.projections.savedConnectionAtom(OTHER_ENVIRONMENT_ID)),
     );
+
     const initial = harness.registry.get(firstConsumer);
     const otherInitial = harness.registry.get(otherConsumer);
 

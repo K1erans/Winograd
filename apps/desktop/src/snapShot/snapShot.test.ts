@@ -150,6 +150,7 @@ describe("accessibleWindowElementTree", () => {
       { width: 1_600, height: 1_200 },
       { locationsReliable: true, verifyDescendantLocations: true },
     );
+
     expect(tree?.root.children[0]?.bounds).toBeNull();
   });
 
@@ -232,6 +233,7 @@ describe("accessibleWindowElementTree", () => {
       bounds: null,
       children: async () => [group],
     };
+
     const tree = await accessibleWindowElementTree(
       { role: "window", name: "Inbox", bounds: null, children: async () => [group] },
       { x: 0, y: 0, width: 800, height: 600 },
@@ -277,6 +279,7 @@ describe("findAccessibleWindow", () => {
     platform: "darwin" as const,
     bundleId: "com.google.Chrome",
   };
+
   const chromeWindow = {
     name: `${chromeCapture.title} - Google Chrome – Profile`,
     bounds: chromeCapture.bounds,
@@ -367,6 +370,7 @@ describe("findAccessibleWindow", () => {
       title: "hello world (Draft) - Text Editor",
       bounds: { x: 479, y: 342, width: 700, height: 520 },
     };
+
     const windows = [{ name: captured.title, bounds: { x: 0, y: 0, width: 700, height: 520 } }];
 
     expect(findAccessibleWindow(windows, captured, "wayland")).toBe(windows[0]);
@@ -385,10 +389,12 @@ describe("findAccessibleWindow", () => {
 
   it("does not guess between client-size and frame-size matches", () => {
     const clientBounds = { x: 100, y: 229, width: 800, height: 571 };
+
     const windows = [
       { name: captured.title, bounds: clientBounds },
       { name: captured.title, bounds: captured.bounds },
     ];
+
     expect(findAccessibleWindow(windows, { ...captured, clientBounds }, "wayland")).toBeUndefined();
     expect(
       findAccessibleWindow(
@@ -496,6 +502,7 @@ describe("isWaylandSession", () => {
           const runtimeDirectory = await mkdtemp(join(tmpdir(), "t3-wayland-"));
           const socketPath = join(runtimeDirectory, "wayland-0");
           const server = createServer();
+
           try {
             expect(isWaylandSession("linux", { XDG_RUNTIME_DIR: runtimeDirectory })).toBe(false);
             await writeFile(socketPath, "");
@@ -521,6 +528,7 @@ describe("isWaylandSession", () => {
                 server.close((error) => (error ? reject(error) : resolve()));
               });
             }
+
             await rm(runtimeDirectory, { recursive: true, force: true });
           }
         });

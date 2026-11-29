@@ -1,4 +1,5 @@
 export const WITHHELD = "[withheld]";
+
 const WEBHOOK_URL_TOKEN =
   /(\/(?:v1\/hooks\/[0-9a-f]{16}|api\/hooks)\/[^/\s"'\\]+\/)[A-Za-z0-9_-]+/g;
 

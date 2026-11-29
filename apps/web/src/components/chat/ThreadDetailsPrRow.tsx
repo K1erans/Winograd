@@ -7,7 +7,7 @@ import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId, PullRequestRef } from "@t3tools/contracts";
+import type { EnvironmentId, PullRequestRef } from "@t3tools/contracts";
 import {
   ArrowUpRightIcon,
   EyeIcon,
@@ -81,10 +81,11 @@ import {
   THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./threadDetailsPanelStyles";
+import { Predicate, Match } from "effect";
 
 // A null checks response is settled; polling cannot find checks.
 const isSettledWithoutChecks = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
-  result._tag === "Success" && result.value === null;
+  Predicate.isTagged(result, "Success") && result.value === null;
 
 export function ThreadDetailsPrRow({
   environmentId,
@@ -117,14 +118,16 @@ export function ThreadDetailsPrRow({
   const serverConfigs = useServerConfigs();
   const supportsPullRequests = serverConfigs.get(environmentId) !== undefined;
   const repository = sourceControlClients.repositorySelector(project?.repositoryIdentity);
+
   const reference: PullRequestRef | null =
     supportsPullRequests && project !== null
       ? linkedReference
-        ? { ...linkedReference, projectId: project.id as ProjectId }
+        ? { ...linkedReference, projectId: project.id }
         : repository !== null
-          ? { projectId: project.id as ProjectId, repository, number }
+          ? { projectId: project.id, repository, number }
           : null
       : null;
+
   const detailAtom =
     reference === null
       ? null
@@ -132,23 +135,29 @@ export function ThreadDetailsPrRow({
           environmentId,
           input: { ...reference, allowStale: false },
         });
+
   // Select query parts because polling rebuilds unchanged results.
   const detailData = useEnvironmentQuerySelector(detailAtom, selectEnvironmentQueryData);
   const detailQuery = useEnvironmentQueryRefresh(detailAtom);
+
   const supportsChecks =
     serverConfigs.get(environmentId)?.environment.capabilities.pullRequestChecks === true;
+
   const checksAtom =
     supportsChecks && reference !== null && detailData !== null
       ? pullRequestEnvironment.checks({ environmentId, input: reference })
       : null;
+
   const checksData = useEnvironmentQuerySelector(checksAtom, selectEnvironmentQueryData);
   const checksSettledEmpty = useEnvironmentQuerySelector(checksAtom, isSettledWithoutChecks);
   const checksQuery = useEnvironmentQueryRefresh(checksAtom);
   const checksAreNewer = useEnvironmentQueryIsNewer(checksAtom, detailAtom);
   const detail = resolvePullRequestDetailChecks(detailData, checksData, checksAreNewer);
+
   const terminology = sourceControlClients.get(
     detail?.provider ?? project?.repositoryIdentity?.provider,
   ).changeRequest;
+
   const term = changeRequestTermKind(terminology);
   const open = reference !== null && (detail?.state ?? pr?.state) === "open";
   const refreshKey = `${environmentId}:${project?.id}:${reference?.host}:${reference?.repository}:${number}`;
@@ -168,6 +177,7 @@ export function ThreadDetailsPrRow({
   });
 
   const [armedMergeHead, setArmedMergeHead] = useState<string>();
+
   const { actionPending, pendingAction, perform } = usePullRequestActionRunner({
     environmentId,
     reference,
@@ -181,38 +191,47 @@ export function ThreadDetailsPrRow({
     // A refused merge usually means the row is stale, so show what the host has now.
     onFailure: () => detailQuery.refresh(),
   });
+
   const { handoff, startHandoff } = usePullRequestHandoffs({ environmentId, detail });
   const lastSelectedMergeMethod = useUiStateStore((state) => state.pullRequestMergeMethod);
+
   const resolveProjectDefaultMergeMethod = usePullRequestDefaultMergeMethodResolver(
     environmentId,
-    (project?.id as ProjectId | undefined) ?? null,
+    project?.id ?? null,
   );
+
   const [confirmingMerge, setConfirmingMerge] = useState(false);
 
   const rowAction =
     pendingAction === "ready" || pendingAction === "merge"
       ? pendingAction
       : resolveThreadPanelPullRequestAction(detail);
+
   if (confirmingMerge && rowAction !== "merge") {
     setConfirmingMerge(false);
   }
+
   const conflicting = isPullRequestConflicting(detail);
   const checksState = detail === null ? "none" : classifyPullRequestChecks(detail.checks);
   const checksRollup = detail === null ? null : pullRequestChecksState(detail.checks);
+
   const selectedMergeMethod = resolvePullRequestMergeMethod(
     allowedPullRequestMergeMethods(detail),
     null,
     resolveProjectDefaultMergeMethod(),
     lastSelectedMergeMethod,
   );
+
   const mergeMethodKey =
     selectedMergeMethod === "fast-forward" ? "fastForward" : selectedMergeMethod;
 
   const handOff = (kind: "conflicts" | "findings", task: PullRequestThreadTask) => {
     if (composerTarget === undefined) {
       void startHandoff(kind, task);
+
       return;
     }
+
     writeHandoffToComposer(composerTarget, task);
     toastManager.add({
       type: "success",
@@ -265,6 +284,7 @@ export function ThreadDetailsPrRow({
           },
           m,
         );
+
   const icon = statePresentation ? (
     <statePresentation.Icon
       aria-hidden
@@ -283,7 +303,9 @@ export function ThreadDetailsPrRow({
     statePresentation ??
     (pr ? resolvePullRequestState({ state: pr.state, isDraft: pr.isDraft === true }, m) : null)
   )?.label.toLowerCase();
+
   const title = (detail?.title ?? pr?.title)?.trim();
+
   const openAriaLabel =
     stateLabel && title
       ? gt(
@@ -347,13 +369,11 @@ export function ThreadDetailsPrRow({
             {detail.state === "open" && checksState !== "none" ? (
               <div className="flex min-w-0 items-center gap-2">
                 <PullRequestCheckStatusIcon
-                  status={
-                    checksState === "failing"
-                      ? "failure"
-                      : checksState === "pending"
-                        ? "pending"
-                        : "success"
-                  }
+                  status={Match.value(checksState).pipe(
+                    Match.when("failing", () => "failure" as const),
+                    Match.when("pending", () => "pending" as const),
+                    Match.orElse(() => "success" as const),
+                  )}
                 />
                 <div className="min-w-0 truncate text-foreground/75">
                   {describePullRequestChecks(detail.checks, m)}
@@ -396,74 +416,73 @@ export function ThreadDetailsPrRow({
     composerTarget === undefined ? (
       <ArrowUpRightIcon aria-hidden className="size-3 shrink-0" />
     ) : null;
-  const trailingAction =
-    rowAction === "resolve"
-      ? {
-          label: gt("Resolve", { $context: "verb, resolves merge conflicts" }),
-          pendingLabel: gt("Preparing..."),
-          pending: handoff === "conflicts",
-          destructive: true,
-          suffix: newThreadSuffix,
-          tooltip:
-            composerTarget === undefined
-              ? gt("Check the branch out and resolve the conflicts in a new thread")
-              : gt("Resolve the conflicts in this thread"),
-          onClick: startResolveConflicts,
-        }
-      : rowAction === "ready"
-        ? {
-            label: gt("Ready", { $context: "verb, marks a draft pull request ready for review" }),
-            pendingLabel: gt("Marking..."),
-            pending: actionPending,
-            destructive: false,
-            suffix: null,
-            tooltip: gt(
-              "Mark this {term, select, mr {merge request} cr {change request} other {pull request}} as ready for review",
-              { term },
-            ),
-            onClick: () => void perform("ready"),
-          }
-        : rowAction === "fix"
-          ? {
-              label: gt("Fix", { $context: "verb, fixes failing checks" }),
-              pendingLabel: gt("Fix", { $context: "verb, fixes failing checks" }),
-              pending: handoff === "findings",
-              destructive: true,
-              suffix:
-                handoff === "findings" ? (
-                  <Spinner size="xs" aria-label={gt("Preparing fix")} />
-                ) : (
-                  newThreadSuffix
-                ),
-              tooltip:
-                composerTarget === undefined
-                  ? gt("Fix the failing checks in a new thread")
-                  : gt("Fix the failing checks in this thread"),
-              onClick: startFixChecks,
-            }
-          : rowAction === "merge"
-            ? {
-                label: gt("Merge", { $context: "verb, merges a pull request" }),
-                pendingLabel: gt("Merging..."),
-                pending: actionPending,
-                destructive: false,
-                suffix: null,
-                tooltip: gt(
-                  "Merge this {term, select, mr {merge request} cr {change request} other {pull request}} ({method, select, merge {merge} squash {squash} rebase {rebase} fastForward {fast-forward} other {merge}})",
-                  {
-                    term,
-                    method: mergeMethodKey,
-                  },
-                ),
-                onClick: () => {
-                  setArmedMergeHead(detail?.headSha);
-                  setConfirmingMerge(true);
-                },
-              }
-            : null;
+
+  const trailingAction = Match.value(rowAction).pipe(
+    Match.when("resolve", () => ({
+      label: gt("Resolve", { $context: "verb, resolves merge conflicts" }),
+      pendingLabel: gt("Preparing..."),
+      pending: handoff === "conflicts",
+      destructive: true,
+      suffix: newThreadSuffix,
+      tooltip:
+        composerTarget === undefined
+          ? gt("Check the branch out and resolve the conflicts in a new thread")
+          : gt("Resolve the conflicts in this thread"),
+      onClick: startResolveConflicts,
+    })),
+    Match.when("ready", () => ({
+      label: gt("Ready", { $context: "verb, marks a draft pull request ready for review" }),
+      pendingLabel: gt("Marking..."),
+      pending: actionPending,
+      destructive: false,
+      suffix: null,
+      tooltip: gt(
+        "Mark this {term, select, mr {merge request} cr {change request} other {pull request}} as ready for review",
+        { term },
+      ),
+      onClick: () => void perform("ready"),
+    })),
+    Match.when("fix", () => ({
+      label: gt("Fix", { $context: "verb, fixes failing checks" }),
+      pendingLabel: gt("Fix", { $context: "verb, fixes failing checks" }),
+      pending: handoff === "findings",
+      destructive: true,
+      suffix:
+        handoff === "findings" ? (
+          <Spinner size="xs" aria-label={gt("Preparing fix")} />
+        ) : (
+          newThreadSuffix
+        ),
+      tooltip:
+        composerTarget === undefined
+          ? gt("Fix the failing checks in a new thread")
+          : gt("Fix the failing checks in this thread"),
+      onClick: startFixChecks,
+    })),
+    Match.when("merge", () => ({
+      label: gt("Merge", { $context: "verb, merges a pull request" }),
+      pendingLabel: gt("Merging..."),
+      pending: actionPending,
+      destructive: false,
+      suffix: null,
+      tooltip: gt(
+        "Merge this {term, select, mr {merge request} cr {change request} other {pull request}} ({method, select, merge {merge} squash {squash} rebase {rebase} fastForward {fast-forward} other {merge}})",
+        {
+          term,
+          method: mergeMethodKey,
+        },
+      ),
+      onClick: () => {
+        setArmedMergeHead(detail?.headSha);
+        setConfirmingMerge(true);
+      },
+    })),
+    Match.orElse(() => null),
+  );
 
   const watching =
     onStopWatching !== undefined && (detail?.state ?? pr?.state ?? "open") === "open";
+
   const watchControl = (part: "secondary" | "icon") =>
     watching ? (
       <SharedTooltipTrigger

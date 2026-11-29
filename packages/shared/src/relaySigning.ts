@@ -1,12 +1,11 @@
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { Predicate } from "effect";
 
-export function stableStringify(value: unknown): string {
+export function stableStringify<T>(value: T): string {
   if (Array.isArray(value)) {
-    return `[${value.map(stableStringify).join(",")}]`;
+    return `[${value.map((entry) => stableStringify(entry)).join(",")}]`;
   }
-  if (isRecord(value)) {
+
+  if (Predicate.isObject(value)) {
     return `{${Object.entries(value)
       .filter(([, entryValue]) => entryValue !== undefined)
       // Code-unit order, not localeCompare: signatures and RFC 7638 thumbprints
@@ -15,5 +14,6 @@ export function stableStringify(value: unknown): string {
       .map(([key, entryValue]) => `${JSON.stringify(key)}:${stableStringify(entryValue)}`)
       .join(",")}}`;
   }
+
   return JSON.stringify(value) ?? "null";
 }

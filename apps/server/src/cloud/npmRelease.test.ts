@@ -17,6 +17,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as NpmRelease from "./npmRelease.ts";
 
 const version = "0.1.5-nightly.20261030.1";
+
 const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
   stdout,
   stderr: "",
@@ -31,6 +32,7 @@ const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
 const noPublicRegistry = HttpClient.make(() =>
   Effect.die("a configured npm lookup must not fall back to public npm"),
 );
+
 // A fake npm on PATH decides whether npm counts as installed.
 const makeService = Effect.fnUntraced(function* (
   run: ProcessRunner.ProcessRunner["Service"]["run"],
@@ -40,9 +42,11 @@ const makeService = Effect.fnUntraced(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const npmBin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-npm-release-" });
+
   for (const name of ["npm", "npm.cmd"]) {
     yield* fs.writeFileString(path.join(npmBin, name), "", { mode: 0o755 });
   }
+
   return yield* NpmRelease.make().pipe(
     Effect.provideService(ProcessRunner.ProcessRunner, { run }),
     Effect.provideService(HttpClient.HttpClient, publicRegistry),
@@ -68,14 +72,18 @@ it.effect.each([
 ])("reads $spec through npm and retains migration compatibility metadata", (fixture) =>
   Effect.gen(function* () {
     const calls: ProcessRunner.ProcessRunInput[] = [];
+
     const service = yield* makeService((input) => {
       calls.push(input);
+
       return Effect.succeed(output(fixture.stdout));
     });
-    const expected = {
-      version,
-      ...(fixture.migration === undefined ? {} : { databaseMigration: fixture.migration }),
-    };
+
+    const expected =
+      fixture.migration === undefined
+        ? { version }
+        : { version, databaseMigration: fixture.migration };
+
     expect(yield* service.get({ spec: fixture.spec })).toEqual(expected);
     expect(yield* service.get({ spec: fixture.spec })).toEqual(expected);
     expect(calls).toHaveLength(1);
@@ -95,6 +103,7 @@ it.effect("treats a registry 404 as unpublished without trying another registry"
     const service = yield* makeService(() =>
       Effect.succeed(output('{"error":{"code":"E404"}}', 1)),
     );
+
     expect(yield* service.get({ spec: version })).toBeNull();
   }),
 );
@@ -122,8 +131,10 @@ it.effect.each([
     const service = yield* makeService(() =>
       result === "spawn failure" ? spawnFailure() : Effect.succeed(result),
     );
+
     const found = yield* service.get({ spec: version }).pipe(Effect.result);
     expect(Result.isFailure(found)).toBe(true);
+
     if (Result.isFailure(found)) {
       expect(found.failure).toBeInstanceOf(ServerNpmReleaseError);
       expect(found.failure.message).not.toContain("sensitive");
@@ -134,19 +145,23 @@ it.effect.each([
 it.effect("falls back to public npm only when npm is not installed", () =>
   Effect.gen(function* () {
     const urls: string[] = [];
+
     const service = yield* makeService(
       () => Effect.die("npm is not installed"),
       HttpClient.make((request) => {
         urls.push(request.url);
+
         const response = request.url.endsWith("/nightly")
           ? new Response(JSON.stringify({ version, t3code: { databaseMigration: 42 } }))
           : request.url.endsWith("/latest")
             ? new Response(new ReadableStream())
             : new Response("{}", { status: 404 });
+
         return Effect.succeed(HttpClientResponse.fromWeb(request, response));
       }),
       false,
     );
+
     expect(yield* service.get({ spec: "nightly" })).toEqual({ version, databaseMigration: 42 });
     expect(yield* service.get({ spec: "9.9.9" })).toBeNull();
     const stalled = yield* service.get({ spec: "latest" }).pipe(Effect.result, Effect.forkChild);
@@ -166,20 +181,24 @@ it.effect("runs at most two npm lookups at once", () =>
     const release = yield* Deferred.make<void>();
     let running = 0;
     let peak = 0;
+
     const service = yield* makeService(() =>
       Effect.gen(function* () {
         peak = Math.max(peak, ++running);
         yield* Queue.offer(started, undefined);
         yield* Deferred.await(release);
         running--;
+
         return output('{"error":{"code":"E404"}}', 1);
       }),
     );
+
     const lookups = yield* Effect.forEach(
       ["1.0.0", "1.0.1", "1.0.2"],
       (spec) => service.get({ spec }),
       { concurrency: "unbounded" },
     ).pipe(Effect.forkChild);
+
     yield* Queue.take(started);
     yield* Queue.take(started);
     yield* Deferred.succeed(release, undefined);

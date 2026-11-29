@@ -76,6 +76,7 @@ export const ContextMenuItemSchema: Schema.Codec<ContextMenuItemSchemaType> = Sc
 // Native menus opened from the keyboard select their first item, which is what
 // moves a screen reader into the menu. Electron assumes a mouse unless told.
 export const ContextMenuSource = Schema.Literals(["mouse", "keyboard"]);
+
 export type ContextMenuSource = typeof ContextMenuSource.Type;
 
 export type DesktopUpdateStatus =
@@ -89,8 +90,11 @@ export type DesktopUpdateStatus =
   | "error";
 
 export type DesktopRuntimeArch = "arm64" | "x64" | "other";
+
 export type DesktopTheme = "light" | "dark" | "system";
+
 export type DesktopUpdateChannel = "latest" | "nightly";
+
 export type DesktopAppStageLabel = "Alpha" | "Beta" | "Dev" | "Nightly";
 
 export const DesktopUpdateStatusSchema = Schema.Literals([
@@ -103,6 +107,7 @@ export const DesktopUpdateStatusSchema = Schema.Literals([
   "downloaded",
   "error",
 ]);
+
 export const DesktopRuntimeArchSchema = Schema.Literals(["arm64", "x64", "other"]);
 export const DesktopThemeSchema = Schema.Literals(["light", "dark", "system"]);
 export const DesktopUpdateChannelSchema = Schema.Literals(["latest", "nightly"]);
@@ -121,6 +126,7 @@ export const DesktopAppBrandingSchema = Schema.Struct({
 });
 
 export const DesktopSnapShotMode = Schema.Literals(["direct", "portal", "unavailable"]);
+
 export type DesktopSnapShotMode = typeof DesktopSnapShotMode.Type;
 
 export const DesktopCaptureExtensionState = Schema.Struct({
@@ -136,6 +142,7 @@ export const DesktopCaptureExtensionState = Schema.Struct({
   ]),
   message: Schema.String,
 });
+
 export type DesktopCaptureExtensionState = typeof DesktopCaptureExtensionState.Type;
 
 export const DesktopCaptureHelperState = Schema.Struct({
@@ -143,6 +150,7 @@ export const DesktopCaptureHelperState = Schema.Struct({
   message: Schema.String,
   feedbackAvailable: Schema.optional(Schema.Boolean),
 });
+
 export type DesktopCaptureHelperState = typeof DesktopCaptureHelperState.Type;
 
 export const DesktopSnapShotSetupAction = Schema.Literals([
@@ -158,6 +166,7 @@ export const DesktopSnapShotSetupAction = Schema.Literals([
   "allow-accessibility",
   "retry-shortcut",
 ]);
+
 export type DesktopSnapShotSetupAction = typeof DesktopSnapShotSetupAction.Type;
 
 export const DesktopCaptureConfigRequest = Schema.Struct({
@@ -165,6 +174,7 @@ export const DesktopCaptureConfigRequest = Schema.Struct({
   chooseFile: Schema.Boolean,
   shortcut: Schema.optional(Schema.String.check(Schema.isMaxLength(80))),
 });
+
 export type DesktopCaptureConfigRequest = typeof DesktopCaptureConfigRequest.Type;
 
 export const DesktopCaptureConfigPreview = Schema.Struct({
@@ -176,12 +186,14 @@ export const DesktopCaptureConfigPreview = Schema.Struct({
   shortcut: Schema.String,
   operation: Schema.Literals(["install", "remove"]),
 });
+
 export type DesktopCaptureConfigPreview = typeof DesktopCaptureConfigPreview.Type;
 
 export const DesktopCaptureConfigApplied = Schema.Struct({
   backupPath: Schema.NullOr(Schema.String),
   warning: Schema.NullOr(Schema.String),
 });
+
 export type DesktopCaptureConfigApplied = typeof DesktopCaptureConfigApplied.Type;
 
 export const DesktopSnapShotState = Schema.Struct({
@@ -210,18 +222,21 @@ export const DesktopSnapShotState = Schema.Struct({
   shortcutVerified: Schema.optional(Schema.Boolean),
   message: Schema.NullOr(Schema.String),
 });
+
 export type DesktopSnapShotState = typeof DesktopSnapShotState.Type;
 
 export const DesktopSnapShotShortcutAvailability = Schema.Struct({
   available: Schema.Boolean,
   message: Schema.NullOr(Schema.String),
 });
+
 export type DesktopSnapShotShortcutAvailability = typeof DesktopSnapShotShortcutAvailability.Type;
 
 export const DesktopSnapShotId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(64),
   Schema.isPattern(/^[a-f0-9-]+$/i),
 );
+
 export type DesktopSnapShotId = typeof DesktopSnapShotId.Type;
 
 /** `id` is absent for failures before a capture exists. */
@@ -232,6 +247,7 @@ export const DesktopSnapShotEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("failed"), id: Schema.optional(DesktopSnapShotId) }),
   Schema.Struct({ type: Schema.Literal("shortcut-changed") }),
 ]);
+
 export type DesktopSnapShotEvent = typeof DesktopSnapShotEvent.Type;
 
 export const DesktopPendingSnapShot = Schema.Struct({
@@ -241,12 +257,14 @@ export const DesktopPendingSnapShot = Schema.Struct({
   sizeBytes: Schema.Int,
   source: SnapShotSource,
 });
+
 export type DesktopPendingSnapShot = typeof DesktopPendingSnapShot.Type;
 
 export const DesktopSnapShot = Schema.Struct({
   ...DesktopPendingSnapShot.fields,
   dataUrl: Schema.String,
 });
+
 export type DesktopSnapShot = typeof DesktopSnapShot.Type;
 
 export const DesktopSnapShotAnimationDestination = Schema.Struct({
@@ -269,6 +287,7 @@ export const DesktopSnapShotAnimationDestination = Schema.Struct({
     }),
   ),
 });
+
 export type DesktopSnapShotAnimationDestination = typeof DesktopSnapShotAnimationDestination.Type;
 
 export interface DesktopRuntimeInfo {
@@ -356,6 +375,7 @@ export const DesktopCliCommandStateSchema = Schema.Struct({
   /** The app's bundled `wino` launcher, which runs without Node or a PATH entry. */
   launcherPath: Schema.NullOr(Schema.String),
 });
+
 export type DesktopCliCommandState = typeof DesktopCliCommandStateSchema.Type;
 
 export interface DesktopUpdateActionResult {
@@ -408,9 +428,11 @@ export const DesktopSshEnvironmentTargetSchema = Schema.Struct({
   username: Schema.NullOr(Schema.String),
   port: Schema.NullOr(Schema.Number),
 });
+
 export type DesktopSshEnvironmentTarget = typeof DesktopSshEnvironmentTargetSchema.Type;
 
 export type DesktopSshHostSource = "ssh-config" | "known-hosts";
+
 export const DesktopSshHostSourceSchema = Schema.Literals(["ssh-config", "known-hosts"]);
 
 export interface DesktopDiscoveredSshHost extends DesktopSshEnvironmentTarget {
@@ -505,6 +527,7 @@ export const PersistedSavedEnvironmentRecordSchema = Schema.Struct({
     }),
   ),
 });
+
 export type PersistedSavedEnvironmentRecord = typeof PersistedSavedEnvironmentRecordSchema.Type;
 
 export type DesktopServerExposureMode = "local-only" | "network-accessible";
@@ -672,7 +695,9 @@ export const DesktopPreviewRecordingInputSchema = Schema.Union([
   }),
   Schema.Struct({ type: Schema.Literal("clear") }),
 ]);
+
 export type DesktopPreviewRecordingInput = typeof DesktopPreviewRecordingInputSchema.Type;
+
 export interface DesktopPreviewRecordingInputEvent {
   readonly tabId: string;
   readonly input: DesktopPreviewRecordingInput;
@@ -946,6 +971,7 @@ export const PreviewAnnotationPayloadSchema: Schema.Codec<PreviewAnnotationPaylo
 );
 
 export type PreviewAnnotationSubmission = "attach" | "send";
+
 export const PreviewAnnotationSubmissionSchema: Schema.Codec<PreviewAnnotationSubmission> =
   Schema.Literals(["attach", "send"]);
 
@@ -954,6 +980,7 @@ export interface PreviewAnnotationSubmissionResult {
   submission: PreviewAnnotationSubmission;
   screenshotFailed?: boolean;
 }
+
 export const PreviewAnnotationSubmissionResultSchema: Schema.Codec<PreviewAnnotationSubmissionResult> =
   Schema.Struct({
     annotation: PreviewAnnotationPayloadSchema,
@@ -1017,6 +1044,7 @@ export const DesktopPortForwardSchema = Schema.Struct({
   /** The same as `remotePort` unless that port was taken here. */
   localPort: PortSchema,
 });
+
 export type DesktopPortForward = typeof DesktopPortForwardSchema.Type;
 
 export const DesktopSharesLoopbackInputSchema = Schema.Struct({ environmentId: EnvironmentId });
@@ -1088,6 +1116,7 @@ export const DesktopMediaReadSchema = Schema.Struct({
   mimeType: Schema.String,
   data: Schema.Uint8Array,
 });
+
 export type DesktopMediaRead = typeof DesktopMediaReadSchema.Type;
 
 /** `value` is the resolved locale from `prepare` and the transcript from `transcribe`. */
@@ -1098,6 +1127,7 @@ export const DesktopAppleSpeechResultSchema = Schema.Union([
     code: Schema.Literals(["unavailable", "unsupported-locale", "failed"]),
   }),
 ]);
+
 export type DesktopAppleSpeechResult = typeof DesktopAppleSpeechResultSchema.Type;
 
 export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
@@ -1107,6 +1137,7 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 });
 
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
+
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
 export interface DesktopBridge {
@@ -1267,6 +1298,7 @@ export const DesktopPreviewAnnotationVoiceConfigSchema = Schema.Struct({
   sessionId: Schema.String.check(Schema.isMaxLength(64)),
   shortcuts: Schema.Array(KeybindingShortcut).check(Schema.isMaxLength(16)),
 });
+
 export type DesktopPreviewAnnotationVoiceConfig =
   typeof DesktopPreviewAnnotationVoiceConfigSchema.Type;
 
@@ -1299,6 +1331,7 @@ export const DesktopPreviewAnnotationVoiceEventSchema = Schema.Struct({
     }),
   ),
 });
+
 export type DesktopPreviewAnnotationVoiceEvent =
   typeof DesktopPreviewAnnotationVoiceEventSchema.Type;
 
@@ -1323,6 +1356,7 @@ export const DesktopPreviewAnnotationVoiceStateSchema = Schema.Struct({
   blocksSubmission: Schema.Boolean,
   draft: Schema.NullOr(Schema.Struct({ text: Schema.String, cursor: Schema.Int })),
 });
+
 export type DesktopPreviewAnnotationVoiceState =
   typeof DesktopPreviewAnnotationVoiceStateSchema.Type;
 

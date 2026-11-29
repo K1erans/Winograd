@@ -2,7 +2,7 @@ import { expect } from "e2e";
 
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { createState, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "The first switch to another machine uses that checkout's project file workspace default",
@@ -11,15 +11,19 @@ test(
     const repository = {
       ".git/config": '[remote "origin"]\n\turl = https://github.com/scenario/demo.git\n',
     };
+
     await t3.project("demo", repository);
-    const second = makeState(SECOND_HOME);
+    const second = createState(SECOND_HOME);
     const server = startSecondServer(app.baseUrl ?? "");
+
     try {
       const { host, token } = await server.ready;
+
       const remoteProject = await second.state.project("demo", {
         ...repository,
         "t3.json": JSON.stringify({ defaultThreadEnvMode: "worktree" }),
       });
+
       await runPromise(run("git", ["branch", "-m", "remote-base"], { cwd: remoteProject }));
 
       await t3.open();

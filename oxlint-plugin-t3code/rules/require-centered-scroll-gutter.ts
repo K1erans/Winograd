@@ -1,19 +1,23 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 
-import { unwrapExpression } from "../utils.ts";
+import { unwrapExpression, type MaybeAstNode } from "../utils.ts";
 
 const SCROLLS_VERTICALLY = /(?:^|:)overflow-(?:y-)?auto$/u;
+
 // Both exemptions must be unprefixed: a variant such as lg: leaves every other state
 // unprotected.
 const RESERVES_GUTTER =
   /^(?:scrollbar-gutter-(?:stable|both)|\[scrollbar-gutter:stable(?:_both-edges)?\])$/u;
+
 const HIDES_SCROLLBAR = /^\[scrollbar-width:none\]$/u;
 const CENTERED_BY_MARGIN = /(?:^|:)mx?-auto$/u;
 const COLUMN = /(?:^|:)flex-col(?:-reverse)?$/u;
 const ALWAYS_COLUMN = /^flex-col(?:-reverse)?$/u;
 const ROW = /(?:^|:)flex-row(?:-reverse)?$/u;
 const CENTERS_COLUMN_ITEMS = /(?:^|:)(?:items-center(?:-safe)?|place-items-center)$/u;
+
 const CENTERS_ROW_ITEMS =
   /(?:^|:)(?:justify-center(?:-safe)?|\[justify-content:safe_center\]|place-items-center|place-content-center)$/u;
 
@@ -22,8 +26,9 @@ interface ClassNames {
   readonly always: Set<string>;
 }
 
-function collectClassNames(node: unknown, classNames: ClassNames, always: boolean) {
+function collectClassNames(node: MaybeAstNode, classNames: ClassNames, always: boolean) {
   const expression = unwrapExpression(node);
+
   if (Option.isNone(expression)) return;
   const value = expression.value;
 
@@ -31,46 +36,58 @@ function collectClassNames(node: unknown, classNames: ClassNames, always: boolea
     for (const className of text?.split(/\s+/u) ?? []) {
       if (!className) continue;
       classNames.possible.add(className);
+
       if (always) classNames.always.add(className);
     }
   };
 
   switch (value.type) {
     case "Literal":
-      if (typeof value.value === "string") addAll(value.value);
+      if (Predicate.isString(value.value)) addAll(value.value);
+
       return;
     case "TemplateLiteral":
       value.quasis.forEach((quasi, index) => {
         // A token touching an interpolation is only part of a class name, such as `${prefix}x`.
         const tokens = (quasi.value.cooked ?? "").split(/\s+/u);
+
         if (index > 0) tokens.shift();
+
         if (!quasi.tail) tokens.pop();
         addAll(tokens.join(" "));
       });
+
       for (const nested of value.expressions) collectClassNames(nested, classNames, always);
+
       return;
     case "JSXExpressionContainer":
       collectClassNames(value.expression, classNames, always);
+
       return;
     case "ConditionalExpression":
       collectClassNames(value.consequent, classNames, false);
       collectClassNames(value.alternate, classNames, false);
+
       return;
     case "LogicalExpression":
       collectClassNames(value.left, classNames, false);
       collectClassNames(value.right, classNames, false);
+
       return;
     case "ArrayExpression":
       for (const element of value.elements) collectClassNames(element, classNames, always);
+
       return;
     case "CallExpression":
       for (const argument of value.arguments) collectClassNames(argument, classNames, always);
+
       return;
   }
 }
 
 function classNamesOf(element: ESTree.JSXElement): ClassNames {
   const classNames: ClassNames = { possible: new Set(), always: new Set() };
+
   for (const attribute of element.openingElement.attributes) {
     if (
       attribute.type === "JSXAttribute" &&
@@ -80,6 +97,7 @@ function classNamesOf(element: ESTree.JSXElement): ClassNames {
       collectClassNames(attribute.value, classNames, true);
     }
   }
+
   return classNames;
 }
 
@@ -99,6 +117,7 @@ export default defineRule({
 
     const report = (scroller: ESTree.JSXElement, { always }: ClassNames) => {
       if (reported.has(scroller)) return;
+
       if (hasClass(always, RESERVES_GUTTER) || hasClass(always, HIDES_SCROLLBAR)) return;
       reported.add(scroller);
       context.report({
@@ -112,25 +131,32 @@ export default defineRule({
       JSXElement(node) {
         const classNames = classNamesOf(node);
         const { possible } = classNames;
+
         if (possible.size === 0) return;
 
         if (hasClass(possible, SCROLLS_VERTICALLY)) {
           const centersColumn =
             hasClass(possible, COLUMN) && hasClass(possible, CENTERS_COLUMN_ITEMS);
+
           const centersRow =
             (!hasClass(classNames.always, ALWAYS_COLUMN) || hasClass(possible, ROW)) &&
             hasClass(possible, CENTERS_ROW_ITEMS);
+
           if (centersColumn || centersRow) report(node, classNames);
         }
 
         if (!hasClass(possible, CENTERED_BY_MARGIN)) return;
+
         for (let ancestor: ESTree.Node | null = node.parent; ancestor; ancestor = ancestor.parent) {
           // An element passed as a prop renders wherever that component puts it.
           if (ancestor.type === "JSXAttribute") return;
+
           if (ancestor.type !== "JSXElement") continue;
           const ancestorClassNames = classNamesOf(ancestor);
+
           if (!hasClass(ancestorClassNames.possible, SCROLLS_VERTICALLY)) continue;
           report(ancestor, ancestorClassNames);
+
           return;
         }
       },

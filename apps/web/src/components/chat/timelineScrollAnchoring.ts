@@ -6,21 +6,28 @@ export interface TimelineRunObservation {
   readonly runId: RunId | null;
 }
 
+interface TimelineRunObservationResult {
+  observation: TimelineRunObservation;
+  anchorMessageId: MessageId | null;
+}
+
 export function observeTimelineRun(
   previous: TimelineRunObservation | null,
   input: TimelineRunObservation & {
     readonly queued: boolean;
     readonly messageId: MessageId | null;
   },
-): { observation: TimelineRunObservation; anchorMessageId: MessageId | null } {
+): TimelineRunObservationResult {
   const observation = {
     threadKey: input.threadKey,
     hydrated: input.hydrated,
     runId: input.queued ? null : input.runId,
   };
+
   if (previous?.threadKey !== input.threadKey || !previous.hydrated) {
     return { observation, anchorMessageId: null };
   }
+
   if (
     !input.hydrated ||
     input.runId === null ||
@@ -30,9 +37,12 @@ export function observeTimelineRun(
   ) {
     return { observation: previous, anchorMessageId: null };
   }
+
   return { observation, anchorMessageId: input.messageId };
 }
+
 import type { RunAttemptId } from "@t3tools/contracts";
+import { Predicate } from "effect";
 
 // Match the titlebar fade inset so draft promotion preserves the first row's position.
 export const CHAT_TIMELINE_ANCHOR_OFFSET = 24;
@@ -50,9 +60,10 @@ interface TimelineListMeasurementState {
 function getRowBottom(state: TimelineListMeasurementState, index: number): number | null {
   const top = state.positionAtIndex(index);
   const height = state.sizeAtIndex(index);
+
   if (
-    typeof top !== "number" ||
-    typeof height !== "number" ||
+    !Predicate.isNumber(top) ||
+    !Predicate.isNumber(height) ||
     !Number.isFinite(top) ||
     !Number.isFinite(height)
   ) {
@@ -74,20 +85,27 @@ export function timelineContentOverflowsViewport(
   if (!state || !state.data || state.data.length === 0) {
     return false;
   }
+
   const scrollLength = state.scrollLength;
-  if (typeof scrollLength !== "number" || !Number.isFinite(scrollLength) || scrollLength <= 0) {
+
+  if (!Predicate.isNumber(scrollLength) || !Number.isFinite(scrollLength) || scrollLength <= 0) {
     return false;
   }
+
   const lastIndex = state.data.length - 1;
   // Overflow can use an unmeasured tail's lower bound.
   const lastTop = state.positionAtIndex(lastIndex);
+
   const lastBottom =
     getRowBottom(state, lastIndex) ??
-    (typeof lastTop === "number" && Number.isFinite(lastTop) ? lastTop + 1 : null);
+    (Predicate.isNumber(lastTop) && Number.isFinite(lastTop) ? lastTop + 1 : null);
+
   if (lastBottom === null) {
     return false;
   }
+
   const visibleScrollLength = Math.max(0, scrollLength - input.composerInset - input.anchorOffset);
+
   return lastBottom > visibleScrollLength;
 }
 
@@ -107,8 +125,10 @@ export function resolveDisclosureRevealScrollDelta({
   readonly anchorOffset: number;
 }): number {
   const hiddenBelow = rowBottom - (viewportBottom - composerOverlayHeight);
+
   if (!(hiddenBelow > 0)) return 0;
   const roomAbove = rowTop - (viewportTop + anchorOffset);
+
   return Math.max(0, Math.min(hiddenBelow, roomAbove));
 }
 
@@ -144,8 +164,10 @@ export function rememberTimelinePosition(
     ...position,
     atEnd: liveFollowEnabled || position.atEnd,
   });
+
   if (rememberedTimelinePositions.size > 100) {
     const oldest = rememberedTimelinePositions.keys().next().value;
+
     if (oldest !== undefined) rememberedTimelinePositions.delete(oldest);
   }
 }

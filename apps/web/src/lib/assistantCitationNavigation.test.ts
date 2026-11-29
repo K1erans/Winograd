@@ -30,6 +30,7 @@ const citation: AssistantCitation = {
 function createCitationRouter(initialEntry = "/environment-one/thread-one") {
   const root = createRootRoute();
   const thread = createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" });
+
   return createRouter({
     routeTree: root.addChildren([thread]),
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
@@ -43,6 +44,7 @@ describe("assistant citation navigation", () => {
 
     expect(assistantCitationFromLocation(router.state.location.href)).toEqual(citation);
     let href = router.history.location.href;
+
     for (let reload = 0; reload < 3; reload++) {
       const reloaded = createCitationRouter(href);
       await reloaded.load();
@@ -139,6 +141,7 @@ describe("assistant citation navigation", () => {
 
 const parentThreadId = ThreadId.make("thread-parent");
 const sideChatCitation = { ...citation, threadId: ThreadId.make("side-chat-one") };
+
 const sideChatShell = {
   lineage: {
     parentThreadId,
@@ -158,6 +161,7 @@ function revealAtRoute(
   sideChatThreadId = sideChatCitation.threadId,
 ) {
   const { pathname, state } = router.state.location;
+
   return revealSideChatCitation(
     router,
     scopeThreadRef(citation.environmentId, ThreadId.make(pathname.split("/").at(-1) ?? "")),

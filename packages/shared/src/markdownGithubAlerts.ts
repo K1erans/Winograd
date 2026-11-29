@@ -1,8 +1,11 @@
+import { Predicate } from "effect";
+import type { Properties } from "hast";
+
 interface MarkdownAstNode {
   type?: string;
   value?: unknown;
   data?: {
-    hProperties?: Record<string, unknown>;
+    hProperties?: Properties;
   };
   children?: MarkdownAstNode[];
 }
@@ -13,19 +16,24 @@ function readGithubAlert(node: MarkdownAstNode): void {
   if (node.type !== "blockquote") return;
   const paragraph = node.children?.[0];
   const text = paragraph?.children?.[0];
-  if (paragraph?.type !== "paragraph" || text?.type !== "text" || typeof text.value !== "string") {
+
+  if (paragraph?.type !== "paragraph" || text?.type !== "text" || !Predicate.isString(text.value)) {
     return;
   }
+
   const match = GITHUB_ALERT_MARKER.exec(text.value);
+
   if (!match?.[1]) return;
 
   const remainder = text.value.slice(match[0].length);
   // An empty remainder may have next-line sibling content; preserve whether the marker ended its line.
   const markerEndsItsLine = /[\r\n]$/.test(match[0]);
+
   if (remainder.length > 0) {
     text.value = remainder;
   } else if (markerEndsItsLine || paragraph.children?.length === 1) {
     paragraph.children?.shift();
+
     if (paragraph.children?.length === 0) {
       node.children?.shift();
     }
@@ -48,6 +56,7 @@ export function remarkGithubAlerts() {
       node.children?.forEach(visit);
       readGithubAlert(node);
     };
+
     visit(tree);
   };
 }

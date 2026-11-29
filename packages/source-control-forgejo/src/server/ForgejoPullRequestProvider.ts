@@ -36,6 +36,7 @@ import {
 } from "./forgejoPullRequestJson.ts";
 import { ForgejoBranchStatusChecks, markRequiredForgejoChecks } from "./forgejoRequiredChecks.ts";
 import { definition } from "../shared/definition.ts";
+import { Match } from "effect";
 
 const isForgejoCliError = Schema.is(ForgejoCli.ForgejoCliError);
 
@@ -61,7 +62,9 @@ const CAPABILITIES: PullRequestCapabilities = {
   reviewers: { request: true, listCandidates: true, searchCandidates: false },
   edit: { changeRequest: true, comment: true },
 };
+
 const USER_SEARCH_LIMIT = 50;
+
 const ForgejoUserSearch = Schema.Struct({
   data: Schema.optional(Schema.NullOr(Schema.Array(ForgejoUser))),
 });
@@ -75,42 +78,71 @@ const UNAVAILABLE_REQUIREMENT = {
 
 const repoPath = (input: ProviderRepositoryRef) =>
   `repos/${input.repository.split("/").map(encodeURIComponent).join("/")}`;
+
 const pullPath = (input: ProviderRepositoryRef & { readonly number: number }) =>
   `${repoPath(input)}/pulls/${input.number}`;
+
 const issuePath = (input: ProviderRepositoryRef & { readonly number: number }) =>
   `${repoPath(input)}/issues/${input.number}`;
+
 // Review IDs differ from the issue-comment IDs used by Forgejo's reactions API.
 const reviewCommentId = (review: typeof ForgejoReview.Type) =>
   /#issuecomment-([1-9]\d*)$/.exec(review.html_url ?? "")?.[1];
 
 const decodePullRequest = decodeJsonResult(ForgejoPullRequest);
 
+type MutableChangeRequestSummary = {
+  -readonly [K in keyof ProviderChangeRequestSummary]: ProviderChangeRequestSummary[K];
+};
+
+interface ForgejoPullPatchBody {
+  title?: string;
+  body?: string;
+}
+
 /** Only the PATCH reply carries the pull request; merge and update reply with an empty body. */
 function forgejoActionSummary(stdout: string): ProviderChangeRequestSummary | undefined {
   const decoded = decodePullRequest(stdout);
+
   if (Result.isFailure(decoded)) return undefined;
   const pr = decoded.success;
   // A state PATCH does not recompute conflicts, so "unknown" there would hide a known conflict.
   const { mergeability, ...summary } = forgejoChangeRequest(pr);
-  return {
+
+  const actionSummary: MutableChangeRequestSummary = {
     ...summary,
-    ...(mergeability === "unknown" ? {} : { mergeability }),
     additions: pr.additions ?? undefined,
     deletions: pr.deletions ?? undefined,
-    ...(pr.head.sha.trim() === "" ? {} : { headSha: pr.head.sha }),
   };
+
+  if (mergeability !== "unknown") actionSummary.mergeability = mergeability;
+
+  if (pr.head.sha.trim() !== "") actionSummary.headSha = pr.head.sha;
+
+  return actionSummary;
 }
 
 export const make = Effect.gen(function* () {
   const cli = yield* ForgejoCli.ForgejoCli;
+
   const failure = (operation: string, detail: string, cause?: unknown) =>
-    new PullRequestProviderError({
-      provider: SourceControlProviderKind.make("forgejo"),
-      operation,
-      reason: "failed",
-      detail,
-      ...(cause === undefined ? {} : { cause }),
-    });
+    new PullRequestProviderError(
+      cause === undefined
+        ? {
+            provider: SourceControlProviderKind.make("forgejo"),
+            operation,
+            reason: "failed",
+            detail,
+          }
+        : {
+            provider: SourceControlProviderKind.make("forgejo"),
+            operation,
+            reason: "failed",
+            detail,
+            cause,
+          },
+    );
+
   const request = (input: ForgejoCli.ForgejoApiInput) =>
     cli.api(input).pipe(
       Effect.mapError(
@@ -133,28 +165,35 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
+
   /** A response, and whether its `link` header points at a further page. */
   const readLinked = Effect.fn("ForgejoPullRequestProvider.readLinked")(function* <A>(
     input: ForgejoCli.ForgejoApiInput,
     schema: Schema.Codec<A, unknown, never, never>,
   ) {
     const result = yield* request(input);
+
     if (result.stdoutTruncated)
       return yield* failure(input.path, "Forgejo response exceeded the output limit.");
     const decoded = decodeJsonResult(schema)(result.stdout);
+
     if (Result.isFailure(decoded))
       return yield* failure(input.path, "Forgejo returned an invalid response.", decoded.failure);
     const links = /^link:\s*(.*)$/im.exec(result.stderr)?.[1];
+
     return { value: decoded.success, next: links !== undefined && /rel="?next"?/i.test(links) };
   });
+
   const read = <A>(
     input: ForgejoCli.ForgejoApiInput,
     schema: Schema.Codec<A, unknown, never, never>,
   ) => readLinked(input, schema).pipe(Effect.map(({ value }) => value));
+
   const readArray = <A>(
     input: ForgejoCli.ForgejoApiInput,
     schema: Schema.Codec<A, unknown, never, never>,
   ) => read(input, Schema.NullOr(Schema.Array(schema))).pipe(Effect.map((rows) => rows ?? []));
+
   const readPage = Effect.fn("ForgejoPullRequestProvider.readPage")(function* <A>(
     input: ForgejoCli.ForgejoApiInput,
     schema: Schema.Codec<A, unknown, never, never>,
@@ -164,18 +203,22 @@ export const make = Effect.gen(function* () {
       ...input,
       path: `${input.path}${input.path.includes("?") ? "&" : "?"}limit=50&page=${index}`,
     });
+
     if (result.stdoutTruncated)
       return yield* failure(input.path, "Forgejo response exceeded the output limit.");
     const decoded = decodeJsonResult(Schema.NullOr(Schema.Array(schema)))(result.stdout);
+
     if (Result.isFailure(decoded))
       return yield* failure(input.path, "Forgejo returned an invalid response.", decoded.failure);
     const rows = decoded.success ?? [];
     const links = /^link:\s*(.*)$/im.exec(result.stderr)?.[1];
+
     return {
       rows,
       more: rows.length > 0 && (links === undefined || /rel="?next"?/i.test(links)),
     };
   });
+
   // Forgejo's default page limit is 50.
   const page = Effect.fn("ForgejoPullRequestProvider.page")(function* <A>(
     input: ForgejoCli.ForgejoApiInput,
@@ -183,14 +226,19 @@ export const make = Effect.gen(function* () {
     limit = 500,
   ) {
     const items: A[] = [];
+
     for (let index = 1; items.length < limit; index++) {
       const { rows, more } = yield* readPage(input, schema, index);
       items.push(...rows);
+
       if (!more) return { items, truncated: false };
     }
+
     return { items, truncated: true };
   });
+
   const write = (input: ForgejoCli.ForgejoApiInput) => request(input).pipe(Effect.asVoid);
+
   const getPull = (input: ProviderRepositoryRef & { readonly number: number }) =>
     read(
       {
@@ -201,13 +249,16 @@ export const make = Effect.gen(function* () {
       },
       ForgejoPullRequest,
     );
+
   const getRepo = (input: ProviderRepositoryRef) =>
     read({ ...input, path: repoPath(input) }, ForgejoRepository);
+
   const getViewer = (input: {
     readonly cwd: string;
     readonly repository?: string;
     readonly host?: string;
   }) => read({ ...input, path: "user" }, ForgejoUser).pipe(Effect.map((user) => user.login));
+
   const permissions = (
     repo: typeof ForgejoRepository.Type,
     pr: typeof ForgejoPullRequest.Type,
@@ -216,6 +267,7 @@ export const make = Effect.gen(function* () {
     const canWrite = repo.permissions?.push ?? false;
     const canEdit = canWrite || pr.user?.login === viewer;
     const active = !repo.archived;
+
     return {
       actions: active
         ? CAPABILITIES.actions.filter((action) =>
@@ -235,6 +287,7 @@ export const make = Effect.gen(function* () {
         active && canWrite ? (repo.allow_rebase_update ? ["merge", "rebase"] : ["merge"]) : [],
     };
   };
+
   const getPermissions = Effect.fn("ForgejoPullRequestProvider.getPermissions")(function* (
     input: ProviderRepositoryRef & { readonly number: number },
   ) {
@@ -242,8 +295,10 @@ export const make = Effect.gen(function* () {
       [getRepo(input), getPull(input), getViewer(input)],
       { concurrency: 3 },
     );
+
     return permissions(repo, pr, viewer);
   });
+
   const readChecks = Effect.fn("ForgejoPullRequestProvider.readChecks")(function* (
     input: ProviderRepositoryRef,
     pr: typeof ForgejoPullRequest.Type,
@@ -263,10 +318,12 @@ export const make = Effect.gen(function* () {
           ) {
             return Effect.succeed({});
           }
+
           return Effect.fail(error);
         },
       }),
     );
+
     const [statuses, policy] = yield* Effect.all(
       [
         page(
@@ -280,10 +337,13 @@ export const make = Effect.gen(function* () {
       ],
       { concurrency: 2 },
     );
+
     return markRequiredForgejoChecks(forgejoChecks(statuses.items, pr.html_url), policy);
   });
+
   const unsupported = (operation: string) =>
     Effect.fail(failure(operation, `Forgejo does not expose ${operation} through its API.`));
+
   const provider: PullRequestProviderApi = {
     kind: SourceControlProviderKind.make("forgejo"),
     capabilities: CAPABILITIES,
@@ -301,16 +361,21 @@ export const make = Effect.gen(function* () {
         // holds, which would throw the row offset off, so one required label is all Forgejo is
         // asked for. The service narrows the rest.
         const single = filters?.labels?.find((group) => group.length === 1)?.[0];
+
         if (single !== undefined) {
           const labels = yield* page({ ...input, path: `${repoPath(input)}/labels` }, ForgejoLabel);
+
           const label = labels.items.find(
             (candidate) => candidate.name.toLowerCase() === single.trim().toLowerCase(),
           );
+
           if (label !== undefined) params.set("labels", String(label.id));
         }
+
         if (filters?.author !== undefined)
           params.set("poster", resolvePullRequestAuthorFilter(filters.author, input.viewer));
         const query = { ...input, path: `${repoPath(input)}/pulls?${params}` };
+
         // Self-hosted servers may cap pages below 50. Establish their actual page size before
         // translating the service's row offset into an API page number.
         const first = yield* readPage(query, Schema.NullOr(ForgejoPullRequest), 1).pipe(
@@ -324,30 +389,38 @@ export const make = Effect.gen(function* () {
                 : Effect.fail(error),
           }),
         );
+
         if (first === null) return { items: [], truncated: false, continues: false };
         const pageSize = first.rows.length || 50;
         const firstIndex = Math.floor(offset / pageSize) + 1;
         let consumed = 0;
         let more = true;
+
         // Forgejo has no `merged` list state: `state=closed` returns merged and
         // closed-unmerged rows alike, so rows are filtered by their mapped state and
         // only matching rows count toward the requested limit.
         for (let index = firstIndex; more && items.length < input.limit; index++) {
           const result =
             index === 1 ? first : yield* readPage(query, Schema.NullOr(ForgejoPullRequest), index);
+
           const rows = result.rows;
           const start = index === firstIndex ? offset % pageSize : 0;
           const countBefore = consumed;
+
           for (const row of rows.slice(start)) {
             if (items.length >= input.limit) break;
             consumed++;
+
             if (!row) continue;
             const changeRequest = forgejoChangeRequest(row);
+
             if (input.state !== "all" && changeRequest.state !== input.state) continue;
             items.push(changeRequest);
           }
+
           more = result.more || rows.length - start > consumed - countBefore;
         }
+
         return { items, truncated: more, continues: true, cursorAdvance: consumed };
       },
     ),
@@ -356,6 +429,7 @@ export const make = Effect.gen(function* () {
     getChangeRequestChecks: Effect.fn("ForgejoPullRequestProvider.getChangeRequestChecks")(
       function* (input) {
         const pr = yield* getPull(input);
+
         return { state: forgejoChangeRequest(pr).state, checks: yield* readChecks(input, pr) };
       },
     ),
@@ -364,7 +438,9 @@ export const make = Effect.gen(function* () {
         [getPull(input), getRepo(input), getViewer(input)],
         { concurrency: 3 },
       );
+
       const checks = yield* readChecks(input, pr);
+
       return {
         ...forgejoChangeRequest(pr),
         headSha: pr.head.sha,
@@ -374,6 +450,7 @@ export const make = Effect.gen(function* () {
         changedFiles: pr.changed_files ?? 0,
         reviewers: (pr.requested_reviewers ?? []).flatMap((user) => {
           const actor = forgejoActor(user);
+
           return actor ? [actor] : [];
         }),
         checks,
@@ -415,6 +492,7 @@ export const make = Effect.gen(function* () {
           ],
           { concurrency: 5 },
         );
+
         const reviewComments = yield* Effect.forEach(
           reviews.items.filter((review) => review.comments_count > 0 && review.state !== "PENDING"),
           (review) =>
@@ -424,8 +502,10 @@ export const make = Effect.gen(function* () {
             ),
           { concurrency: 4 },
         );
+
         const allInline = reviewComments.flat();
         const inline = allInline.slice(0, 500);
+
         const entries = [
           ...comments.items.map((comment) => ({
             comment: forgejoComment(comment),
@@ -446,6 +526,7 @@ export const make = Effect.gen(function* () {
             reactionId: String(comment.id),
           })),
         ];
+
         const enriched = yield* Effect.forEach(
           entries,
           ({ comment, reactionId }) =>
@@ -460,8 +541,10 @@ export const make = Effect.gen(function* () {
             ),
           { concurrency: 4 },
         );
+
         const byId = new Map(enriched.map((comment) => [comment.id, comment]));
         const timeline = enriched.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
+
         return {
           comments: timeline,
           commentCount: timeline.length,
@@ -478,13 +561,17 @@ export const make = Effect.gen(function* () {
     ),
     getFileRevisions: Effect.fn("ForgejoPullRequestProvider.getFileRevisions")(function* (input) {
       const result = yield* request({ ...input, path: `${pullPath(input)}.diff` });
+
       if (result.stdoutTruncated) {
         return yield* failure("getFileRevisions", "Forgejo diff exceeded the output limit.");
       }
+
       const revisions = new Map(parseDiffFileRevisions(result.stdout));
+
       for (const path of input.paths) {
         if (!revisions.has(path)) revisions.set(path, "");
       }
+
       return { revisions, complete: true };
     }),
     getDiff: (input) =>
@@ -503,6 +590,7 @@ export const make = Effect.gen(function* () {
     getDiffFileContents: Effect.fn("ForgejoPullRequestProvider.getDiffFileContents")(
       function* (input) {
         const pr = yield* getPull(input);
+
         const commit = input.commit
           ? yield* read(
               {
@@ -512,8 +600,10 @@ export const make = Effect.gen(function* () {
               ForgejoCommit,
             )
           : null;
+
         const oldRef = commit ? commit.parents[0]?.sha : pr.merge_base || pr.base.sha;
         const newRef = input.commit ?? pr.head.sha;
+
         const content = (repository: string, ref: string, path: string) =>
           read(
             {
@@ -523,6 +613,7 @@ export const make = Effect.gen(function* () {
             },
             Schema.Struct({ content: Schema.String, encoding: Schema.Literal("base64") }),
           ).pipe(Effect.map((file) => Buffer.from(file.content, "base64").toString("utf8")));
+
         const [oldContents, newContents] = yield* Effect.all(
           [
             input.changeType === "new" || !oldRef
@@ -534,6 +625,7 @@ export const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         );
+
         return { oldContents, newContents };
       },
     ),
@@ -546,16 +638,23 @@ export const make = Effect.gen(function* () {
               ...input,
               path: `${pullPath(input)}/merge`,
               method: "POST",
-              body: {
-                Do:
-                  input.mergeMethod === "fast-forward"
-                    ? "fast-forward-only"
-                    : (input.mergeMethod ?? "merge"),
-                delete_branch_after_merge: deleteBranch,
-                ...(input.expectedHeadSha === undefined
-                  ? {}
-                  : { head_commit_id: input.expectedHeadSha }),
-              },
+              body:
+                input.expectedHeadSha === undefined
+                  ? {
+                      Do:
+                        input.mergeMethod === "fast-forward"
+                          ? "fast-forward-only"
+                          : (input.mergeMethod ?? "merge"),
+                      delete_branch_after_merge: deleteBranch,
+                    }
+                  : {
+                      Do:
+                        input.mergeMethod === "fast-forward"
+                          ? "fast-forward-only"
+                          : (input.mergeMethod ?? "merge"),
+                      delete_branch_after_merge: deleteBranch,
+                      head_commit_id: input.expectedHeadSha,
+                    },
             }).pipe(
               Effect.catchTags({
                 // Forgejo merges before deleting the branch, so a refused deletion still merged.
@@ -587,16 +686,20 @@ export const make = Effect.gen(function* () {
           return unsupported(input.action);
       }
     },
-    updateChangeRequest: (input) =>
-      write({
+    updateChangeRequest: (input) => {
+      const body: ForgejoPullPatchBody = {};
+
+      if (input.title !== undefined) body.title = input.title;
+
+      if (input.body !== undefined) body.body = input.body;
+
+      return write({
         ...input,
         path: pullPath(input),
         method: "PATCH",
-        body: {
-          ...(input.title === undefined ? {} : { title: input.title }),
-          ...(input.body === undefined ? {} : { body: input.body }),
-        },
-      }),
+        body,
+      });
+    },
     comment: (input) =>
       write({
         ...input,
@@ -618,19 +721,20 @@ export const make = Effect.gen(function* () {
         path: `${pullPath(input)}/reviews`,
         method: "POST",
         body: {
-          event:
-            input.verdict === "approve"
-              ? "APPROVED"
-              : input.verdict === "request-changes"
-                ? "REQUEST_CHANGES"
-                : "COMMENT",
+          event: Match.value(input.verdict).pipe(
+            Match.when("approve", () => "APPROVED"),
+            Match.when("request-changes", () => "REQUEST_CHANGES"),
+            Match.orElse(() => "COMMENT"),
+          ),
           body: input.body,
           commit_id: input.expectedHeadSha ?? pr.head.sha,
           comments: input.comments.map((comment) => {
             const position = comment.position;
+
             const old =
               position.kind === "deleted" ||
               (position.kind === "context" && position.side === "left");
+
             return {
               path: old ? (comment.oldPath ?? comment.path) : comment.path,
               body: comment.body,
@@ -651,11 +755,13 @@ export const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         );
+
         return {
           candidates: users
             .filter((user) => user.login !== pr.user?.login)
             .flatMap((user) => {
               const actor = forgejoActor(user);
+
               return actor
                 ? [
                     {
@@ -686,6 +792,7 @@ export const make = Effect.gen(function* () {
           [getPull(input), page({ ...input, path: `${repoPath(input)}/labels` }, ForgejoLabel)],
           { concurrency: 2 },
         );
+
         return {
           candidates: labels.items.map((label) => ({
             name: label.name,
@@ -700,6 +807,7 @@ export const make = Effect.gen(function* () {
     listRepositoryLabels: Effect.fn("ForgejoPullRequestProvider.listRepositoryLabels")(
       function* (input) {
         const labels = yield* page({ ...input, path: `${repoPath(input)}/labels` }, ForgejoLabel);
+
         return {
           items: labels.items.map((label) => ({ name: label.name, color: label.color ?? null })),
           truncated: labels.truncated,
@@ -709,11 +817,14 @@ export const make = Effect.gen(function* () {
     searchRepositoryAuthors: Effect.fn("ForgejoPullRequestProvider.searchRepositoryAuthors")(
       function* (input) {
         const query = input.query?.trim() ?? "";
+
         const actors = (users: ReadonlyArray<typeof ForgejoUser.Type>) =>
           users.flatMap((user) => {
             const actor = forgejoActor(user);
+
             return actor ? [actor] : [];
           });
+
         // Before anything is typed the repository's own people stand in; a search reaches
         // contributors from forks, who are never assignable.
         if (query.length === 0) {
@@ -721,8 +832,10 @@ export const make = Effect.gen(function* () {
             { ...input, path: `${repoPath(input)}/assignees` },
             ForgejoUser,
           );
+
           return { items: actors(users), truncated: false };
         }
+
         const found = yield* readLinked(
           {
             ...input,
@@ -730,7 +843,9 @@ export const make = Effect.gen(function* () {
           },
           ForgejoUserSearch,
         );
+
         const users = found.value.data ?? [];
+
         // A server may cap pages below the limit asked for; its `link` header still says more.
         return {
           items: actors(users),
@@ -741,8 +856,10 @@ export const make = Effect.gen(function* () {
     setLabels: Effect.fn("ForgejoPullRequestProvider.setLabels")(function* (input) {
       const labels = yield* page({ ...input, path: `${repoPath(input)}/labels` }, ForgejoLabel);
       const selected = labels.items.filter((label) => input.labels.includes(label.name));
+
       if (selected.length !== input.labels.length)
         return yield* failure("setLabels", "One or more requested labels could not be found.");
+
       if (input.applied)
         yield* write({
           ...input,
@@ -760,20 +877,26 @@ export const make = Effect.gen(function* () {
     }),
     setReaction: Effect.fn("ForgejoPullRequestProvider.setReaction")(function* (input) {
       let commentId = input.subjectId;
+
       if (commentId?.startsWith("review:")) {
         const reviewId = /^review:([1-9]\d*)$/.exec(commentId)?.[1];
+
         if (!reviewId) return yield* failure("setReaction", "Invalid Forgejo review ID.");
+
         const review = yield* read(
           { ...input, path: `${pullPath(input)}/reviews/${reviewId}` },
           ForgejoReview,
         );
+
         commentId = reviewCommentId(review);
+
         if (!commentId)
           return yield* failure(
             "setReaction",
             "Forgejo did not return a comment ID for this review.",
           );
       }
+
       if (commentId && !/^[1-9]\d*$/.test(commentId))
         return yield* failure("setReaction", "Invalid Forgejo comment ID.");
       yield* write({
@@ -788,5 +911,6 @@ export const make = Effect.gen(function* () {
     replyToThread: () => unsupported("thread replies"),
     setThreadResolution: () => unsupported("thread resolution"),
   };
+
   return provider;
 });

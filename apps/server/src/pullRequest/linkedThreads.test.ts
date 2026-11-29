@@ -12,7 +12,10 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { listLinkedPullRequestThreads, makeLinkedThreadsChangeDetector } from "./linkedThreads.ts";
+import {
+  listLinkedPullRequestThreads,
+  createLinkedThreadsChangeDetector,
+} from "./linkedThreads.ts";
 
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -23,6 +26,7 @@ it.effect(
       const sql = yield* SqlClient.SqlClient;
       const createdAt = "2026-09-01T00:00:00.000Z";
       const archivedAt = "2026-09-03T00:00:00.000Z";
+
       const fixtures = [
         {
           id: "forgejo-old",
@@ -107,14 +111,19 @@ it.effect(
           source: "manual",
         },
       ];
+
       for (const fixture of fixtures) {
-        const payload = yield* encodePayload({
+        const fields = {
           linkedPullRequest: null,
           settledOverride: ["settled", "archived"].includes(fixture.id) ? "settled" : null,
           settledAt: fixture.id === "auto-settled" ? archivedAt : null,
-          ...(fixture.id === "side-chat" ? { lineage: { sideChat: true } } : {}),
           pullRequests: [{ ...fixture, linkedAt: createdAt, snapshot: null, stack: null }],
-        });
+        };
+
+        const payload = yield* encodePayload(
+          fixture.id === "side-chat" ? { ...fields, lineage: { sideChat: true } } : fields,
+        );
+
         yield* sql`
         INSERT INTO orchestration_v2_projection_threads (
           thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
@@ -127,6 +136,7 @@ it.effect(
         )
       `;
       }
+
       yield* sql`
         INSERT INTO orchestration_v2_projection_threads (
           thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
@@ -176,11 +186,13 @@ it.effect(
           number: 7,
         })).threads.map((thread) => thread.id),
       ).toEqual(["azure"]);
+
       const result = yield* listLinkedPullRequestThreads({
         host: "GitHub.Com",
         repository: "ACME/WEB",
         number: 7,
       });
+
       expect(result).toEqual({
         threads: [
           { id: "archived", projectId: "project-1", title: "archived", archivedAt, settled: true },
@@ -221,6 +233,7 @@ it.effect(
 it("signals linked-thread changes only when a linked answer could change", () => {
   const now = DateTime.makeUnsafe("2026-11-12T00:00:00.000Z");
   const threadId = ThreadId.make("thread-a");
+
   const link: ThreadPullRequestLink = {
     host: "github.com",
     repository: "acme/web",
@@ -231,6 +244,8 @@ it("signals linked-thread changes only when a linked answer could change", () =>
     snapshot: null,
     stack: null,
   };
+
+  // SAFETY: the change detector reads only these thread fields.
   const base = {
     id: threadId,
     projectId: ProjectId.make("project-a"),
@@ -241,22 +256,27 @@ it("signals linked-thread changes only when a linked answer could change", () =>
     settledAt: null,
     deletedAt: null,
     updatedAt: now,
-  } as unknown as OrchestrationV2AppThread;
+  } as OrchestrationV2AppThread;
+
+  // SAFETY: every event built here carries a thread payload, which is all the detector reads.
   const event = (
     type: OrchestrationV2DomainEvent["type"],
     payload: Partial<OrchestrationV2AppThread>,
   ) => ({ type, threadId, payload: { ...base, ...payload } }) as OrchestrationV2DomainEvent;
-  const changed = makeLinkedThreadsChangeDetector();
+
+  const changed = createLinkedThreadsChangeDetector();
 
   expect(
     [
       event("thread.metadata-updated", { title: "Unlinked rename" }),
       event("thread.pull-request-synced", { pullRequests: [link] }),
+      // SAFETY: the detector ignores watch contents; only their presence matters here.
       event("thread.pull-request-synced", {
         pullRequests: [{ ...link, watch: { since: "2026-11-12T00:00:00.000Z" } as never }],
       }),
       event("thread.visited", { pullRequests: [link] }),
       event("thread.pinned", { pullRequests: [link], settledAt: now }),
+      // SAFETY: the detector reads only the type, thread id, and link of this event.
       { type: "thread.pull-request-link-updated", threadId, payload: link } as never,
       event("thread.metadata-updated", { pullRequests: [link], title: "Renamed" }),
       event("thread.archived", { pullRequests: [link], title: "Renamed", archivedAt: now }),
@@ -281,20 +301,22 @@ it("signals linked-thread changes only when a linked answer could change", () =>
   ]);
 
   const issue = { tracker: "linear", host: "linear.app", scope: "eng", key: "ENG-7" };
-  const issueLinks = makeLinkedThreadsChangeDetector();
+  const issueLinks = createLinkedThreadsChangeDetector();
   expect(
     [
       event("thread.created", {}),
+      // SAFETY: the detector compares issue keys only.
       event("thread.issue-synced", { issues: [issue as never] }),
+      // SAFETY: the detector compares issue keys only.
       event("thread.issue-synced", { issues: [issue as never] }),
       event("thread.issue-synced", { issues: [] }),
     ].map(issueLinks),
   ).toEqual([null, "changed", null, "changed"]);
 
-  const afterRestart = makeLinkedThreadsChangeDetector();
+  const afterRestart = createLinkedThreadsChangeDetector();
   expect(afterRestart(event("thread.created", { title: "New" }))).toBe(null);
   expect(
-    makeLinkedThreadsChangeDetector()(
+    createLinkedThreadsChangeDetector()(
       event("thread.deleted", { pullRequests: [], deletedAt: now }),
     ),
   ).toBe("changed");
@@ -302,6 +324,7 @@ it("signals linked-thread changes only when a linked answer could change", () =>
 
 it("signals when activity reorders the threads linked to a pull request", () => {
   const at = (second: number) => DateTime.makeUnsafe(`2026-11-12T00:00:0${second}.000Z`);
+
   const link = {
     host: "github.com",
     repository: "acme/web",
@@ -309,6 +332,8 @@ it("signals when activity reorders the threads linked to a pull request", () => 
     url: "https://github.com/acme/web/pull/7",
     source: "agent",
   };
+
+  // SAFETY: the detector reads only these event and thread fields.
   const thread = (id: string, second: number, pullRequests: ReadonlyArray<unknown> = [link]) =>
     ({
       type: "thread.pull-request-synced",
@@ -325,19 +350,23 @@ it("signals when activity reorders the threads linked to a pull request", () => 
         deletedAt: null,
         updatedAt: at(second),
       },
-    }) as unknown as OrchestrationV2DomainEvent;
+    }) as OrchestrationV2DomainEvent;
+
+  // SAFETY: the detector reads only the type, thread id, and time of activity events.
   const activity = (id: string, second: number) =>
     ({
       type: "message.updated",
       threadId: ThreadId.make(id),
       occurredAt: at(second),
-    }) as unknown as OrchestrationV2DomainEvent;
-  const changed = makeLinkedThreadsChangeDetector();
+    }) as OrchestrationV2DomainEvent;
+
+  const changed = createLinkedThreadsChangeDetector();
   changed(thread("a", 1));
   changed(thread("b", 2));
 
   expect(
     [
+      // SAFETY: a pinned event carries the same thread payload as the synced one.
       { ...thread("a", 3), type: "thread.pinned" } as OrchestrationV2DomainEvent,
       activity("a", 4),
       activity("b", 5),
@@ -351,9 +380,9 @@ it("signals when activity reorders the threads linked to a pull request", () => 
   ).toEqual(["reordered", "reordered", "reordered", null, "changed", null, "reordered"]);
 
   // Other threads linked to the pull request may have had no event since the restart.
-  const afterRestart = makeLinkedThreadsChangeDetector();
+  const afterRestart = createLinkedThreadsChangeDetector();
   afterRestart(thread("a", 2));
-  expect(
-    afterRestart({ ...thread("a", 6), type: "thread.pinned" } as OrchestrationV2DomainEvent),
-  ).toBe("reordered");
+  // SAFETY: a pinned event carries the same thread payload as the synced one.
+  const pinned = { ...thread("a", 6), type: "thread.pinned" } as OrchestrationV2DomainEvent;
+  expect(afterRestart(pinned)).toBe("reordered");
 });

@@ -24,6 +24,7 @@ test(
         </office:document-content>`,
       )
       .generateAsync({ type: "uint8array" });
+
     const project = await t3.project("demo", { "procedure.odt": document });
     const thread = await t3.thread({ project, title: "Review the procedure", messages: ["Start"] });
     await t3.open(thread);

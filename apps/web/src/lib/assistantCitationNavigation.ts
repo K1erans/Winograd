@@ -34,9 +34,12 @@ function assistantCitationHash(citation: AssistantCitation) {
 
 export function assistantCitationFromLocation(href: string) {
   const hashIndex = href.indexOf("#");
+
   if (hashIndex === -1) return null;
   const hash = href.slice(hashIndex + 1);
+
   if (!hash.startsWith(CITATION_HASH_PREFIX) || hash.length > 140_000) return null;
+
   try {
     return pipe(
       hash.slice(CITATION_HASH_PREFIX.length),
@@ -52,7 +55,9 @@ export function assistantCitationFromLocation(href: string) {
 /** Return paths drop the quote hash so going back does not reveal its source again. */
 export function withoutAssistantCitationHash(href: string) {
   const hashIndex = href.indexOf("#");
+
   if (hashIndex === -1 || !href.startsWith(CITATION_HASH_PREFIX, hashIndex + 1)) return href;
+
   return href.slice(0, hashIndex);
 }
 
@@ -99,6 +104,7 @@ export function revealSideChatCitation(
 ) {
   const { location } = router.state;
   const citation = assistantCitationFromLocation(location.href);
+
   if (
     citation === null ||
     citation.threadId !== sideChatThreadId ||
@@ -107,10 +113,13 @@ export function revealSideChatCitation(
   ) {
     return;
   }
+
   useRightPanelStore
     .getState()
     .openThread(scopeThreadRef(citation.environmentId, parentThreadId), citation.threadId);
+
   if (routeThreadRef.threadId === parentThreadId) return;
+
   return router.navigate({
     to: "/$environmentId/$threadId",
     params: { environmentId: citation.environmentId, threadId: parentThreadId },
@@ -127,10 +136,12 @@ export function useSideChatCitationReveal(
   activation: string,
 ) {
   const router = useRouter();
+
   const sourceRef =
     routeThreadRef && citation?.environmentId === routeThreadRef.environmentId
       ? scopeThreadRef(citation.environmentId, citation.threadId)
       : null;
+
   const parentThreadId = sideChatParentId(useQuietThreadShell(sourceRef));
   const environmentId = routeThreadRef?.environmentId;
   const threadId = routeThreadRef?.threadId;
@@ -145,6 +156,7 @@ export function useSideChatCitationReveal(
     ) {
       return;
     }
+
     void revealSideChatCitation(
       router,
       scopeThreadRef(environmentId, threadId),

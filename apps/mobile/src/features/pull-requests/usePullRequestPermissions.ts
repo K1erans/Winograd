@@ -17,16 +17,21 @@ export function usePullRequestPermissions(params: PullRequestParams, pr: PullReq
   const canComment = useAtomValue(composerPullRequests.comment.permissionAtom(environmentId));
   const canReview = useAtomValue(composerPullRequests.submitReview.permissionAtom(environmentId));
   const canReply = useAtomValue(composerPullRequests.replyToThread.permissionAtom(environmentId));
+
   const canResolve = useAtomValue(
     composerPullRequests.setThreadResolution.permissionAtom(environmentId),
   );
+
   const canUpdate = useAtomValue(composerPullRequests.update.permissionAtom(environmentId));
+
   const canUpdateComment = useAtomValue(
     composerPullRequests.updateComment.permissionAtom(environmentId),
   );
+
   const canSetReaction = useAtomValue(
     composerPullRequests.setReaction.permissionAtom(environmentId),
   );
+
   return {
     connected,
     canInlineComment:

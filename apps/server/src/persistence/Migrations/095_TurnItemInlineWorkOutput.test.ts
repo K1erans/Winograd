@@ -12,6 +12,7 @@ layer("095_TurnItemInlineWorkOutput", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 94 });
+
       const rows: ReadonlyArray<readonly [string, string, object, number]> = [
         ["delegate", "dynamic_tool", { toolName: "mcp__t3_code__delegate_task" }, 1],
         ["html", "dynamic_tool", { toolName: "x", output: { htmlRender: {} } }, 1],
@@ -22,6 +23,7 @@ layer("095_TurnItemInlineWorkOutput", (it) => {
         ["plain", "dynamic_tool", { toolName: "mcp__docs__search", output: "ok" }, 0],
         ["command", "command_execution", { output: "htmlRender" }, 0],
       ];
+
       for (const [id, type, payload] of rows) {
         yield* sql`
           INSERT INTO orchestration_v2_projection_turn_items (
@@ -34,10 +36,12 @@ layer("095_TurnItemInlineWorkOutput", (it) => {
       }
 
       yield* runMigrations({ toMigrationInclusive: 95 });
+
       const flagged = yield* sql<{ readonly turn_item_id: string; readonly inline: number }>`
         SELECT turn_item_id, inline_work_output AS inline
         FROM orchestration_v2_projection_turn_items
       `;
+
       assert.deepStrictEqual(
         new Map(flagged.map((row) => [row.turn_item_id, row.inline])),
         new Map(rows.map(([id, , , inline]) => [id, inline])),

@@ -22,6 +22,7 @@ export function SelectionRow(props: {
   readonly title: string;
 }) {
   const role = props.role ?? "radio";
+
   const row =
     Platform.OS === "android" ? (
       <NavigationRow
@@ -89,7 +90,9 @@ export function SelectionRow(props: {
         ) : null}
       </Pressable>
     );
+
   if (!props.isFirst && !props.isLast) return row;
+
   return (
     <View
       className={cn(

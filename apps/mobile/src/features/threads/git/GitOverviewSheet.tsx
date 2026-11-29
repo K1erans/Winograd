@@ -72,7 +72,9 @@ export function GitOverviewSheet(props: GitOverviewSheetProps) {
   useEffect(() => {
     if (isBlankLink) navigation.goBack();
   }, [isBlankLink, navigation]);
+
   if (isBlankLink) return null;
+
   return <GitOverviewSheetContent {...props} />;
 }
 
@@ -84,16 +86,21 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const presentation = props.presentation ?? "sheet";
   const isInspector = presentation === "inspector";
   const closeInspectorSheet = use(InspectorSheetContext);
+
   const presentRoute = (present: () => void) =>
     closeInspectorSheet ? closeInspectorSheet(present) : present();
+
   const environmentId = EnvironmentId.make(props.route.params.environmentId);
   const threadId = ThreadId.make(props.route.params.threadId);
+
   const { selectedThread, selectedThreadProject, selectedEnvironmentRuntime } =
     useThreadSelection();
+
   const openPullRequest = useOpenPullRequest({
     replace: presentation === "sheet",
     context: selectedThread ?? undefined,
   });
+
   // A tracked repository instead of the thread's own folder: thread-only rows stay off for it.
   const repository = gitRepositoryTargetFromRoute(props.route.params);
   const repositoryParams = gitRepositoryRouteParams(repository);
@@ -102,15 +109,19 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const selectedThreadCwd = repository?.cwd ?? threadWorktree.selectedThreadCwd;
   const threadRef = { environmentId, threadId };
   const pinnedRepositories = useThreadRepositoryPins(threadRef);
+
   const isPinnedRepository =
     repository !== undefined &&
     pinnedRepositories.some((pin) => pin.repositoryPath === repository.key);
+
   const linkedPrLines = useLinkedPullRequestLines(selectedThread, selectedEnvironmentRuntime);
+
   const linkedPrActions = useLinkedPullRequestActions({
     thread: selectedThread,
     project: selectedThreadProject,
     runtime: selectedEnvironmentRuntime,
   });
+
   const gitState = useSelectedThreadGitState(repository);
   const gitActions = useSelectedThreadGitActions(repository);
   const { canWriteSourceControl, canChangeThreadBranch } = gitActions;
@@ -128,6 +139,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
   const projectRepositoryCount = selectedThreadProject?.trackedFolders?.length ?? 0;
   const trackedRepositoryCount = isRepo || repository !== undefined ? 0 : projectRepositoryCount;
+
   // A worktree thread reaches tracked repositories only through its own task folder.
   const taskFolderQuery = useEnvironmentQuery(
     selectedThread !== null && selectedThreadWorktreePath !== null && projectRepositoryCount > 0
@@ -137,11 +149,14 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         })
       : null,
   );
+
   const taskFolder = taskFolderQuery.data?.taskFolder ?? null;
   // Also for a project that tracks nothing: a thread can change a submodule.
   const listsRepositories = repository === undefined && selectedThreadProject !== null;
+
   const reachesTracked =
     projectRepositoryCount > 0 && (selectedThreadWorktreePath === null || taskFolder !== null);
+
   const currentBranchLabel =
     repository !== undefined
       ? repository.name
@@ -151,6 +166,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           selectedThreadProject?.title ??
           gt("Repositories"))
         : (gitStatus.data?.refName ?? selectedThread?.branch ?? gt("Detached HEAD"));
+
   const currentStatusSummary =
     repository !== undefined
       ? gitStatus.data?.isRepo
@@ -166,6 +182,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
               count: trackedRepositoryCount,
             })
           : statusSummary(gitStatus.data, m);
+
   const currentWorktreePath = repository === undefined ? selectedThreadWorktreePath : null;
   const gitOperationLabel = gitState.gitOperationLabel;
   const busy = gitOperationLabel !== null;
@@ -199,6 +216,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
 
   const openExistingPr = async () => {
     const prUrl = gitStatus.data?.pr?.state === "open" ? gitStatus.data.pr.url : null;
+
     if (!prUrl) {
       Dialog.alert(
         gt("{term, select, mr {No open MR} cr {No open change request} other {No open PR}}", {
@@ -209,8 +227,10 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           { term },
         ),
       );
+
       return;
     }
+
     if (!(await openPullRequest(prUrl))) {
       Dialog.alert(
         gt(
@@ -227,6 +247,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
 
   const runActionWithPrompt = async (input: GitActionRequestInput) => {
     if (!canWriteSourceControl) return;
+
     const confirmableAction =
       input.action === "push" ||
       input.action === "create_pr" ||
@@ -234,7 +255,9 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       input.action === "commit_push_pr"
         ? input.action
         : null;
+
     const branchName = gitStatus.data?.refName;
+
     if (
       branchName &&
       confirmableAction &&
@@ -249,6 +272,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           confirmAction: confirmableAction,
         }),
       );
+
       return;
     }
 
@@ -260,11 +284,15 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
 
   const onPressMenuItem = async (item: (typeof menuItems)[number]) => {
     if (item.disabled) return;
+
     if (item.kind === "open_pr") {
       await openExistingPr();
+
       return;
     }
+
     if (!canWriteSourceControl) return;
+
     if (item.dialogAction === "commit") {
       presentRoute(() =>
         navigation.navigate("GitCommit", {
@@ -273,12 +301,16 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           ...repositoryParams,
         }),
       );
+
       return;
     }
+
     if (item.dialogAction === "push") {
       await runActionWithPrompt({ action: "push" });
+
       return;
     }
+
     if (item.dialogAction === "create_pr") {
       await runActionWithPrompt({ action: "create_pr" });
     }
@@ -286,21 +318,27 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
 
   const rowStatusDetail = (item: (typeof menuItems)[number]): string | undefined => {
     const status = gitStatus.data;
+
     if (status == null) {
       return undefined;
     }
+
     if (item.dialogAction === "commit" && status.hasWorkingTreeChanges) {
       const fileCount = status.workingTree?.files.length ?? 0;
+
       return gt("{count, plural, one {{count} file changed} other {{count} files changed}}", {
         count: fileCount,
       });
     }
+
     if (item.dialogAction === "push" && (status.aheadCount ?? 0) > 0) {
       const ahead = status.aheadCount ?? 0;
+
       return gt("{count, plural, one {{count} commit ahead} other {{count} commits ahead}}", {
         count: ahead,
       });
     }
+
     if (item.kind === "open_pr" && status.pr?.number != null) {
       return gt(
         "{term, select, mr {MR #{number} {state, select, open {open} closed {closed} merged {merged} other {{state}}}} cr {change request #{number} {state, select, open {open} closed {closed} merged {merged} other {{state}}}} other {PR #{number} {state, select, open {open} closed {closed} merged {merged} other {{state}}}}}",
@@ -311,6 +349,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         },
       );
     }
+
     return undefined;
   };
 
@@ -323,6 +362,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       repositoryCwd: section.cwd,
       repositoryName: section.name,
     };
+
     // A sheet swaps in place, so closing the repository or running an action lands on the thread.
     if (presentation === "sheet") {
       navigation.dispatch(StackActions.replace("GitOverview", params));
@@ -333,6 +373,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
 
   // Background refreshes also report pending; using that query flag would stick the RefreshControl spinner.
   const [isRefreshing, setIsRefreshing] = useState(false);
+
   const handleRefresh = async () => {
     setIsRefreshing(true);
     await gitActions.refreshSelectedThreadGitStatus();
@@ -414,6 +455,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
                 disabled={busy || !(isRepo || trackedRepositoryCount > 0)}
                 onPress={() => {
                   const params = { environmentId, threadId };
+
                   if (presentation === "sheet") {
                     navigation.dispatch(StackActions.replace("ThreadReview", params));
                   } else {

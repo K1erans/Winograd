@@ -49,6 +49,7 @@ import { Dialog } from "../ui/dialog";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { WizardSteps, WizardPopup, WizardHeader, WizardPanel, WizardFooter } from "../ui/wizard";
+import { Predicate } from "effect";
 
 export function ConnectOnboardingDialog() {
   if (!hasCloudPublicConfig()) return null;
@@ -74,6 +75,7 @@ function ConfiguredConnectOnboardingDialog() {
   const { isLoaded, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
   const gt = useGT();
   const m = useMessages();
+
   const [optOutState, setOptOutState] = useLocalStorage(
     CONNECT_ONBOARDING_OPT_OUT_STORAGE_KEY,
     EMPTY_CONNECT_ONBOARDING_OPT_OUT_STATE,
@@ -81,32 +83,44 @@ function ConfiguredConnectOnboardingDialog() {
   );
 
   const { environments, isReady: environmentsReady } = useEnvironments();
+
   // The empty hosted home already adds account computers after sign-in.
   const homeScreenAddsComputers =
     isHostedStaticApp() && environmentsReady && environments.length === 0;
+
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+
   const primarySessionState = useAtomValue(
     primaryEnvironmentId === null
       ? EMPTY_SESSION_STATE_ATOM
       : environmentSession.sessionStateAtom(primaryEnvironmentId),
   );
+
   const canConfigureRelay = useEnvironmentCanConfigureRelay(primaryEnvironmentId);
+
   // A policy that turns Connect off leaves nothing to publish; reaching other devices still works.
   const connectAllowed =
     managedCapabilityDenial(usePrimaryManagedPolicy(), "connect") === undefined;
+
   const canReadRelay = useEnvironmentScope(primaryEnvironmentId, AuthRelayReadScope);
   const canWriteRelay = useEnvironmentScope(primaryEnvironmentId, AuthRelayWriteScope);
   const canManageRelay = canReadRelay && canWriteRelay && canConfigureRelay && connectAllowed;
   const canRequireDeviceApproval = useEnvironmentScope(primaryEnvironmentId, AuthAccessWriteScope);
+
   const deviceApprovalRequired =
     usePrimaryEnvironment()?.serverConfig?.settings.requireConnectDeviceApproval === true;
+
   const updatePrimarySettings = useUpdatePrimarySettings();
+
   const sessionScopesKnown =
-    primaryEnvironmentId === null ? environmentsReady : primarySessionState._tag !== "Initial";
+    primaryEnvironmentId === null
+      ? environmentsReady
+      : !Predicate.isTagged(primarySessionState, "Initial");
 
   const controller = useCloudLinkController(primaryEnvironmentId);
   const accountPage = useT3ConnectAccountPage();
   const showPublishStep = canManageRelay && controller.linkState.target !== null;
+
   const steps: ReadonlyArray<OnboardingStep> = showPublishStep
     ? ["publish", "devices"]
     : ["devices"];
@@ -132,8 +146,10 @@ function ConfiguredConnectOnboardingDialog() {
   // A signed-in snapshot without userId is incomplete; recording signed-out would fake a fresh sign-in.
   if (isLoaded && !(isSignedIn && !userId)) {
     const nextAccount = isSignedIn && userId ? userId : null;
+
     if (nextAccount !== observedAccount) {
       setObservedAccount(nextAccount);
+
       if (observedAccount !== undefined && nextAccount !== null) {
         setRequestedAccount(nextAccount);
       }
@@ -143,6 +159,7 @@ function ConfiguredConnectOnboardingDialog() {
   if (openForAccount !== null && (!isSignedIn || userId !== openForAccount)) {
     setOpenForAccount(null);
   }
+
   if (requestedAccount !== null && (!isSignedIn || userId !== requestedAccount)) {
     setRequestedAccount(null);
   }
@@ -167,8 +184,10 @@ function ConfiguredConnectOnboardingDialog() {
   }
 
   const linkStateData = controller.linkState.data;
+
   if (openForAccount !== null && !prefilledFromLinkState && linkStateData !== null) {
     setPrefilledFromLinkState(true);
+
     if (
       linkStateData.linked &&
       linkStateData.linkRevoked !== true &&
@@ -183,6 +202,7 @@ function ConfiguredConnectOnboardingDialog() {
     if (isApplying) return;
     const account = openForAccount;
     setOpenForAccount(null);
+
     if (account !== null && dontShowAgain) {
       setOptOutState((state) =>
         state.optOutAccounts.includes(account)
@@ -208,18 +228,22 @@ function ConfiguredConnectOnboardingDialog() {
     // for the save, so a failed save cannot leave the machine reachable without approval.
     if (requireDeviceApproval && !deviceApprovalRequired) {
       setIsApplying(true);
+
       const saved = await new Promise<boolean>((resolve) =>
         updatePrimarySettings(
           { requireConnectDeviceApproval: true },
           { onSaved: () => resolve(true), onFailed: () => resolve(false) },
         ),
       );
+
       setIsApplying(false);
 
       if (!saved || !stillOpenFor(account)) return;
     }
+
     if (!canPublishOnEnvironment(primaryEnvironmentId)) {
       setStep("devices");
+
       return;
     }
 
@@ -230,13 +254,17 @@ function ConfiguredConnectOnboardingDialog() {
     // Onboarding only enables links; both toggles off must preserve existing links.
     if (!exposeEnvironment && !publishAgentActivity) {
       setStep("devices");
+
       return;
     }
+
     setIsApplying(true);
+
     const ok = await controller.reconcileCloudState({
       managedTunnel: exposeEnvironment,
       publish: publishAgentActivity,
     });
+
     setIsApplying(false);
 
     if (!ok || !stillOpenFor(account)) return;
@@ -251,6 +279,7 @@ function ConfiguredConnectOnboardingDialog() {
   };
 
   const openAccountPage = accountPage.open;
+
   // The account page is a Clerk modal, so close this dialog before it opens.
   const leaveForAccountPage = openAccountPage
     ? (page: T3ConnectAccountPageUrl) => {
@@ -283,7 +312,9 @@ function ConfiguredConnectOnboardingDialog() {
               isStepDisabled={() => isApplying}
               onStepChange={(index) => {
                 const next = steps[index];
+
                 if (next === "publish" && !canPublishOnEnvironment(primaryEnvironmentId)) return;
+
                 if (next) setStep(next);
               }}
             />
@@ -382,6 +413,7 @@ function PublishStep({
   readonly onPublishAgentActivityChange: (enabled: boolean) => void;
 }) {
   const gt = useGT();
+
   return (
     <div className="space-y-3">
       <div className="rounded-lg border">
@@ -429,6 +461,7 @@ function OnboardingTunnelLimitAlert({
   readonly onOpenAccountPage: ((page: T3ConnectAccountPageUrl) => void) | null;
 }) {
   const { upgrade } = useManagedTunnelUsage();
+
   return (
     <TunnelLimitAlert
       upgrade={upgrade}
@@ -470,8 +503,9 @@ function OnboardingToggleRow({
 function DevicesStep() {
   const { environments } = useEnvironments();
   const primaryEnvironment = usePrimaryEnvironment();
+
   const savedEnvironments = environments.filter(
-    (environment) => environment.entry.target._tag !== "PrimaryConnectionTarget",
+    (environment) => !Predicate.isTagged(environment.entry.target, "PrimaryConnectionTarget"),
   );
 
   return (

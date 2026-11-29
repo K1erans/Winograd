@@ -7,6 +7,7 @@ function setup() {
   const root = document.createElement("div");
   document.body.append(root);
   const controller = createWorkspaceFocusController(document);
+
   const area = (name: string, order: number, parent: HTMLElement = root) => {
     const element = document.createElement("section");
     element.dataset.workspaceArea = name;
@@ -16,12 +17,17 @@ function setup() {
     button.textContent = name;
     element.append(button);
     parent.append(element);
+
     return { element, button };
   };
+
   const append = (html: string) => {
     root.insertAdjacentHTML("beforeend", html);
+
+    // SAFETY: every fixture appends markup whose last element is an HTML element.
     return root.lastElementChild as HTMLElement;
   };
+
   return {
     area,
     append,
@@ -39,6 +45,7 @@ function conversationScroller(height: number) {
   timeline.style.cssText = `height: ${height}px; overflow-y: auto`;
   timeline.tabIndex = -1;
   timeline.dataset.workspaceFocusDefault = "";
+
   return timeline;
 }
 
@@ -121,6 +128,7 @@ describe("workspace area focus", () => {
     const popup = fixture.append(
       '<div role="listbox" data-slot="select-popup"><button role="option">Choice</button></div>',
     );
+
     const choice = popup.querySelector("button")!;
     choice.focus();
     expect(fixture.controller.move(1)).toBe(false);
@@ -272,6 +280,7 @@ describe("workspace area focus", () => {
     control.textContent = "Submit";
     area.element.append(control);
     control.focus();
+
     if (change === "disabled") control.disabled = true;
     else control.remove();
     const expected = destination === "composer" ? composer.button : area.button;
@@ -292,12 +301,15 @@ describe("workspace area focus", () => {
     const panel = fixture.area("panel", 3);
     const content = document.createElement("div");
     content.setAttribute("data-right-panel-surface-content", "");
+
     const row = (name: string) => {
       const button = document.createElement("button");
       button.textContent = name;
       content.append(button);
+
       return button;
     };
+
     const earlierRow = row("reference-analysis.md");
     const clickedRow = row("print-guide.md");
     panel.element.append(content);
@@ -349,6 +361,7 @@ describe("workspace area focus", () => {
     toggle.setAttribute("aria-label", "Toggle right panel");
     header.append(toggle);
     toggle.focus();
+    // SAFETY: cloneNode returns a node of the same type as the button it copies.
     const moved = toggle.cloneNode() as HTMLButtonElement;
     toggle.remove();
     header.append(moved);
@@ -372,9 +385,11 @@ describe("workspace area focus", () => {
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
     const sidebar = fixture.area("sidebar", 0);
+
     const home = fixture.append(
       '<main data-workspace-area="home" data-workspace-order="1" tabindex="-1" style="height: 200px"></main>',
     );
+
     const outline = () => getComputedStyle(home).outlineStyle;
 
     await userEvent.click(home);

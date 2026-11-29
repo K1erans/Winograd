@@ -14,9 +14,11 @@ export function useOpenThreadLink(viaEnvironmentId: EnvironmentId | null) {
   const openLinkedRead = useOpenLinkedThreadRead();
   const linkedEnvironments = useLinkedEnvironments(viaEnvironmentId);
   const { presentationById } = useEnvironments();
+
   return (thread: ScopedThreadRef, title: string | null = null) => {
     const label = linkedEnvironments.get(thread.environmentId);
     const own = presentationById.get(thread.environmentId);
+
     if (
       viaEnvironmentId !== null &&
       label !== undefined &&
@@ -28,8 +30,10 @@ export function useOpenThreadLink(viaEnvironmentId: EnvironmentId | null) {
       }) === "linked"
     ) {
       openLinkedRead(thread, { viaEnvironmentId, label }, title);
+
       return;
     }
+
     openThread({
       environmentId: String(thread.environmentId),
       threadId: String(thread.threadId),

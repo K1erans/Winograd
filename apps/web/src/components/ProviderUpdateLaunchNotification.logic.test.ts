@@ -67,6 +67,7 @@ function provider(input: {
 }
 
 function updateCandidate(input: Parameters<typeof provider>[0]): ProviderUpdateCandidate {
+  // SAFETY: callers build behind-latest advisories with a latest version, which is what makes a candidate.
   return provider(input) as ProviderUpdateCandidate;
 }
 
@@ -258,6 +259,7 @@ describe("provider update launch notification logic", () => {
     const successView = getProviderUpdateSidebarPillView(providers, {
       visibleAfterIso: sessionStartedAt,
     });
+
     expect(successView).toMatchObject({
       key: "succeeded:codex:2026-04-23T10:01:00.000Z:Provider updated.",
       tone: "success",
@@ -268,6 +270,7 @@ describe("provider update launch notification logic", () => {
       visibleAfterIso: sessionStartedAt,
       dismissedKeys: new Set(["succeeded:codex:2026-04-23T10:01:00.000Z:Provider updated."]),
     });
+
     expect(failureView).toMatchObject({
       key: "failed:claudeAgent:2026-04-23T10:00:00.000Z:Update command exited with code 1.",
       tone: "error",
@@ -289,9 +292,11 @@ describe("provider update launch notification logic", () => {
         output: null,
       },
     });
+
     const claudeView = getProviderUpdateSidebarPillView([claudeUpdated], {
       visibleAfterIso: sessionStartedAt,
     });
+
     expect(claudeView).toMatchObject({ title: "Claude updated: v1.1.0" });
 
     const bothUpdated = [
@@ -310,15 +315,18 @@ describe("provider update launch notification logic", () => {
         },
       }),
     ];
+
     const codexView = getProviderUpdateSidebarPillView(bothUpdated, {
       visibleAfterIso: sessionStartedAt,
       dismissedKeys: new Set(claudeView?.dismissKeys),
     });
+
     expect(codexView).toMatchObject({ tone: "success", title: "Codex updated: v1.2.0" });
 
     const groupedView = getProviderUpdateSidebarPillView(bothUpdated, {
       visibleAfterIso: sessionStartedAt,
     });
+
     expect(groupedView).toMatchObject({ title: "2 providers updated" });
     expect(
       getProviderUpdateSidebarPillView(bothUpdated, {
@@ -331,6 +339,7 @@ describe("provider update launch notification logic", () => {
 
 it("does not offer incompatible latest versions and restores suggestions after policy relaxation", () => {
   const installed = provider({ driver: driver("codex") });
+
   for (const latestVersionStatus of ["broken", "unsupported", "supported", "unknown"] as const) {
     const snapshot: ServerProvider = {
       ...installed,
@@ -342,6 +351,7 @@ it("does not offer incompatible latest versions and restores suggestions after p
         recommendedVersion: null,
       },
     };
+
     const expected = latestVersionStatus === "supported" || latestVersionStatus === "unknown";
     expect(isProviderUpdateCandidate(snapshot)).toBe(expected);
     expect(isProviderSettingsUpdateCandidate(snapshot)).toBe(expected);
@@ -359,6 +369,7 @@ describe("getProviderUpdateRunToastView", () => {
     message,
     output: null,
   });
+
   const run = (
     machineLabel: string,
     providerDriver: string,
@@ -374,6 +385,7 @@ describe("getProviderUpdateRunToastView", () => {
   it("preserves the local server restart instruction after a successful update", () => {
     const message =
       "OpenCode CLI updated. Restart the configured local OpenCode server to use the new version.";
+
     const updated = {
       ...provider({
         driver: driver("opencode"),
@@ -383,6 +395,7 @@ describe("getProviderUpdateRunToastView", () => {
       }),
       installedVersion: "2.2.5",
     };
+
     expect(
       getProviderUpdateRunToastView([
         run("Linux", "opencode", AsyncResult.success({ providers: [updated] })),

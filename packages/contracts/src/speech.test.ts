@@ -20,6 +20,7 @@ const legacyStatus = {
   modelUnloadTimeout: "never",
   gpuDevices: [],
 };
+
 const gpuDevices = [{ id: "gpu", name: "Remote GPU" }];
 
 it.each([
@@ -32,6 +33,7 @@ it.each([
     ...legacyStatus,
     ...settings,
   });
+
   expect(status).toMatchObject({ ...settings, benchmarkTier: tier });
   expect(encodeStatus(status)).toMatchObject({ benchmarkTier: tier });
 
@@ -75,6 +77,7 @@ it.each([
     active: true,
     state: "installed",
   };
+
   const decoded = decodeModel(model);
   expect(decoded.benchmark).toEqual({
     accuracy: model.benchmark.accuracy,
@@ -86,6 +89,7 @@ it.each([
     secondsPer30s: expected.accelerated,
   });
   expect(decodeModel(encoded)).toEqual(decoded);
+
   for (const secondsPer30s of ["2.1", { cpu: 5 }, Number.NaN]) {
     expect(() =>
       decodeModel({

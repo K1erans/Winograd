@@ -23,6 +23,7 @@ class FakeIntersectionObserver {
     this.disconnected = true;
   }
   emit(target: Element, isIntersecting: boolean) {
+    // SAFETY: observeIntersection reads only `target` and `isIntersecting` from entries.
     this.callback([{ target, isIntersecting } as IntersectionObserverEntry]);
   }
 }
@@ -30,12 +31,14 @@ class FakeIntersectionObserver {
 function setup() {
   FakeIntersectionObserver.instances = [];
   vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+
   return {
     [Symbol.dispose]: () => vi.unstubAllGlobals(),
   };
 }
 
-const element = (name: string) => ({ name }) as unknown as Element;
+// SAFETY: the fake observer only uses elements as identity keys.
+const element = (name: string): Element => ({ name }) as never;
 
 describe("observeIntersection", () => {
   it("shares one observer across elements with the same root and options", () => {

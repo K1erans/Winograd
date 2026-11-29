@@ -2,24 +2,34 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as HttpClientError from "effect/http/HttpClientError";
+import * as Schema from "effect/Schema";
+import {
+  RelayAuthInvalidError,
+  RelayEnvironmentLinkProofExpiredError,
+  RelayProtectedError,
+} from "@t3tools/contracts/relay";
 
 import {
   filterRelayResponse,
+  RelayRequestError,
   relayRequestError,
   relayRetryAfterMillis,
   shouldRetryRelayRequest,
 } from "./relayResponse.ts";
+import { Predicate } from "effect";
+
+const encodeRelayError = Schema.encodeSync(RelayProtectedError);
 
 const response = (
   status: number,
-  body: string | Record<string, unknown>,
+  body: string | typeof RelayProtectedError.Encoded,
   headers?: Record<string, string>,
 ) =>
   HttpClientResponse.fromWeb(
     HttpClientRequest.post("https://relay.example.test/v1/client/environment-links"),
-    typeof body === "string"
-      ? new Response(body, { status, ...(headers ? { headers } : {}) })
-      : Response.json(body, { status, ...(headers ? { headers } : {}) }),
+    Predicate.isString(body)
+      ? new Response(body, headers ? { status, headers } : { status })
+      : Response.json(body, headers ? { status, headers } : { status }),
   );
 
 it("reports a transport failure category without exposing request or cause details", () => {
@@ -33,7 +43,8 @@ it("reports a transport failure category without exposing request or cause detai
     }),
   );
 
-  expect(error).toMatchObject({ _tag: "RelayRequestError", rejection: "unavailable" });
+  expect(error).toBeInstanceOf(RelayRequestError);
+  expect(error).toMatchObject({ rejection: "unavailable" });
   expect(error.message).toContain("TransportError");
   expect(error.message).toContain("network connection");
   expect(error.message).not.toContain("relay.example.test");
@@ -44,22 +55,32 @@ it("reports a transport failure category without exposing request or cause detai
 it.effect("retries an expired link proof but not a revoked bearer, both 401", () =>
   Effect.gen(function* () {
     const expired = yield* filterRelayResponse(
-      response(401, {
-        _tag: "RelayEnvironmentLinkProofExpiredError",
-        code: "environment_link_proof_expired",
-        traceId: "trace-expired",
-      }),
-    ).pipe(Effect.mapError(relayRequestError), Effect.flip);
-    const revoked = yield* filterRelayResponse(
-      response(401, {
-        _tag: "RelayAuthInvalidError",
-        code: "auth_invalid",
-        reason: "invalid_bearer",
-        traceId: "trace-auth",
-      }),
+      response(
+        401,
+        encodeRelayError(
+          new RelayEnvironmentLinkProofExpiredError({
+            code: "environment_link_proof_expired",
+            traceId: "trace-expired",
+          }),
+        ),
+      ),
     ).pipe(Effect.mapError(relayRequestError), Effect.flip);
 
-    expect(expired).toMatchObject({ _tag: "RelayRequestError", rejection: "unavailable" });
+    const revoked = yield* filterRelayResponse(
+      response(
+        401,
+        encodeRelayError(
+          new RelayAuthInvalidError({
+            code: "auth_invalid",
+            reason: "invalid_bearer",
+            traceId: "trace-auth",
+          }),
+        ),
+      ),
+    ).pipe(Effect.mapError(relayRequestError), Effect.flip);
+
+    expect(expired).toBeInstanceOf(RelayRequestError);
+    expect(expired).toMatchObject({ rejection: "unavailable" });
     expect(expired.message).toContain("Relay environment link proof expired");
     expect(expired.message).toContain("date and time");
     expect(expired.message).toContain("Trace ID: trace-expired");
@@ -78,7 +99,8 @@ it.effect("reports an unrecognized access denial without printing its response b
       }),
     ).pipe(Effect.flip);
 
-    expect(error).toMatchObject({ _tag: "RelayRequestError", rejection: "forbidden" });
+    expect(error).toBeInstanceOf(RelayRequestError);
+    expect(error).toMatchObject({ rejection: "forbidden" });
     expect(error.message).toContain("HTTP 403");
     expect(error.message).toContain("proxy or firewall");
     expect(error.message).toContain("Cloudflare Ray ID: abcdef1234-IAD");
@@ -91,6 +113,7 @@ it.effect("keeps the relay's Retry-After on a retryable failure", () =>
     const seconds = yield* filterRelayResponse(
       response(503, "paused", { "retry-after": "30" }),
     ).pipe(Effect.flip);
+
     expect(seconds).toMatchObject({ rejection: "unavailable", retryAfterMillis: 30_000 });
     expect(relayRetryAfterMillis({ cause: { cause: seconds } })).toBe(30_000);
 
@@ -98,11 +121,13 @@ it.effect("keeps the relay's Retry-After on a retryable failure", () =>
     const date = yield* filterRelayResponse(
       response(429, "slow down", { "retry-after": "Thu, 01 Jan 1970 00:01:30 GMT" }),
     ).pipe(Effect.flip);
+
     expect(date.retryAfterMillis).toBe(90_000);
 
     const malformed = yield* filterRelayResponse(
       response(503, "paused", { "retry-after": "soon" }),
     ).pipe(Effect.flip);
+
     expect(malformed.retryAfterMillis).toBeUndefined();
   }),
 );
@@ -115,14 +140,17 @@ it.effect.each([
 ])("stops rejected startup links but retries temporary failures: $status", ({ status, attempts }) =>
   Effect.gen(function* () {
     let requests = 0;
+
     const result = yield* Effect.suspend(() => {
       requests++;
+
       return filterRelayResponse(response(requests === 1 ? status : 200, "{}"));
     }).pipe(
       Effect.mapError(relayRequestError),
       Effect.retry({ while: shouldRetryRelayRequest, times: 1 }),
       Effect.result,
     );
+
     expect(requests).toBe(attempts);
     expect(result._tag).toBe(attempts === 1 ? "Failure" : "Success");
   }),

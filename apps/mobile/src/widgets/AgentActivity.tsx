@@ -80,22 +80,28 @@ function AgentActivity(
   "widget";
 
   const text = props.text;
+
   // Hierarchical foregrounds inherit system tint and vibrancy.
   type Foreground = Parameters<typeof foregroundStyle>[0];
+
   const primaryForeground = { type: "hierarchical", style: "primary" } as const;
   const secondaryForeground = { type: "hierarchical", style: "secondary" } as const;
+
   const monochrome =
     environment.widgetRenderingMode === "accented" || environment.widgetRenderingMode === "vibrant";
 
   // iPhone uses dark Live Activity material, macOS light; choose the web palette variant by color scheme.
   const isLightScheme = environment.colorScheme === "light";
+
   const phaseTint = (phase: AgentActivityPhase | undefined): Foreground => {
     if (environment.isLuminanceReduced) {
       return secondaryForeground;
     }
+
     if (monochrome) {
       return primaryForeground;
     }
+
     switch (phase) {
       case "waiting_for_approval":
         return isLightScheme ? "#d97706" : "#fcd34d";
@@ -116,10 +122,14 @@ function AgentActivity(
 
   const phasePriority = (phase: AgentActivityPhase): number => {
     if (phase === "waiting_for_approval" || phase === "waiting_for_input") return 0;
+
     if (phase === "failed") return 1;
+
     if (phase === "running" || phase === "starting") return 2;
+
     return 3;
   };
+
   // Mark in-flight rows stale after expiry so they cannot claim agents still work.
   const activities: ReadonlyArray<AgentActivityRowProps> = environment.isStale
     ? props.activities.map((row) =>
@@ -128,6 +138,7 @@ function AgentActivity(
           : { ...row, phase: "stale", status: text?.outOfDate ?? "Out of date" },
       )
     : props.activities;
+
   const ordered = [...activities].sort((a, b) => phasePriority(a.phase) - phasePriority(b.phase));
   const row0 = ordered[0];
   const row1 = ordered[1];
@@ -138,10 +149,12 @@ function AgentActivity(
   const attentionRows = activities.filter(
     (row) => row.phase === "waiting_for_approval" || row.phase === "waiting_for_input",
   );
+
   const attentionRow = attentionRows[0];
   const failedRow = activities.find((row) => row.phase === "failed");
   const heroRow = attentionRow ?? failedRow ?? row0;
   const tint = phaseTint(heroRow?.phase);
+
   const headerTint = attentionRow
     ? phaseTint(attentionRow.phase)
     : failedRow
@@ -150,39 +163,47 @@ function AgentActivity(
 
   const allDone = props.activeCount === 0;
   const doneLabel = failedRow ? (text?.failed ?? "Failed") : (text?.done ?? "Done");
+
   const outcomeLabel = failedRow
     ? (text?.workFailed ?? "Agent work failed")
     : (text?.workCompleted ?? "Agent work completed");
 
   const agentWord = props.activeCount === 1 ? "agent" : "agents";
+
   const agentsLabel = allDone
     ? outcomeLabel
     : environment.isStale
       ? (text?.statusOutOfDate ?? "Agent status out of date")
       : (text?.activeAgents[String(props.activeCount)] ??
         `${props.activeCount} active ${agentWord}`);
+
   const attentionSuffix =
     attentionRows.length > 0
       ? (text?.needAttention[String(attentionRows.length)] ??
         `${attentionRows.length} need${attentionRows.length === 1 ? "s" : ""} attention`)
       : "";
+
   const activeLabel = allDone
     ? doneLabel
     : environment.isStale
       ? (text?.outOfDate ?? "Out of date")
       : (text?.active[String(props.activeCount)] ?? `${props.activeCount} active`);
+
   const showCompactGlyph = !attentionRow && !failedRow && !allDone && !environment.isStale;
   const summary = attentionSuffix || activeLabel;
 
   // Widget taps target the containing app, so its production scheme is safe in every build.
   const deepLinkRow = attentionRow ?? row0;
+
   const deepLink =
     deepLinkRow && deepLinkRow.deepLink.startsWith("/") && !deepLinkRow.deepLink.startsWith("//")
       ? `t3code://${deepLinkRow.deepLink.slice(1)}`
       : null;
+
   const linkModifiers = deepLink ? [widgetURL(deepLink)] : [];
 
   type SFName = NonNullable<ComponentProps<typeof Image>["systemName"]>;
+
   const phaseSymbol = (phase: AgentActivityPhase): SFName => {
     switch (phase) {
       case "waiting_for_approval":

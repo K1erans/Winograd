@@ -21,6 +21,7 @@ import { usePreparedConnection } from "../../state/session";
 import { AppText } from "./AppText";
 import { MediaPreviewHeader } from "../MediaPreviewHeader";
 import { MediaVideoPlayer } from "../MediaVideoPlayer";
+import { Predicate } from "effect";
 
 export type { VideoPreviewSource } from "../../lib/videoPreviewSource";
 
@@ -40,23 +41,36 @@ function useMediaPlayback(source: MediaVideoPreviewSource): PlaybackState {
   const asset = useAssetUrlState(environmentId, resource);
   const gt = useGT();
   const refreshAssetUrl = useRefreshAssetUrl(environmentId, resource);
-  const uri = mediaVideoPreviewUri(source, asset._tag === "Success" ? asset.url : null);
-  return {
-    uri,
-    ...(resource !== null
-      ? { resolvePlaybackUri: async () => mediaVideoPreviewUri(source, await refreshAssetUrl()) }
-      : {}),
-    unavailable:
-      uri === null &&
-      environmentId !== null &&
-      (connection._tag === "None" || asset._tag === "Failure"),
-    unavailableDetail:
-      asset._tag === "Failure" && asset.reason === "missing-file-access"
-        ? gt("This connection cannot read host files. Pair again with a new link to view it.")
-        : undefined,
-    error: null,
-    actionsSource: source.actionsSource,
-  };
+  const uri = mediaVideoPreviewUri(source, Predicate.isTagged(asset, "Success") ? asset.url : null);
+
+  return resource !== null
+    ? {
+        uri,
+        resolvePlaybackUri: async () => mediaVideoPreviewUri(source, await refreshAssetUrl()),
+        unavailable:
+          uri === null &&
+          environmentId !== null &&
+          (Predicate.isTagged(connection, "None") || Predicate.isTagged(asset, "Failure")),
+        unavailableDetail:
+          Predicate.isTagged(asset, "Failure") && asset.reason === "missing-file-access"
+            ? gt("This connection cannot read host files. Pair again with a new link to view it.")
+            : undefined,
+        error: null,
+        actionsSource: source.actionsSource,
+      }
+    : {
+        uri,
+        unavailable:
+          uri === null &&
+          environmentId !== null &&
+          (Predicate.isTagged(connection, "None") || Predicate.isTagged(asset, "Failure")),
+        unavailableDetail:
+          Predicate.isTagged(asset, "Failure") && asset.reason === "missing-file-access"
+            ? gt("This connection cannot read host files. Pair again with a new link to view it.")
+            : undefined,
+        error: null,
+        actionsSource: source.actionsSource,
+      };
 }
 
 function useLocalPlayback(source: LocalVideoPreviewSource): PlaybackState {
@@ -65,10 +79,13 @@ function useLocalPlayback(source: LocalVideoPreviewSource): PlaybackState {
   const { attachment } = source;
   const preview = useLocalAttachmentPreview(attachment);
   const { uri } = preview;
+
   const error = preview.error
     ? errorDisplayMessage(preview.error, messages) || gt("Could not load this video.")
     : null;
+
   const mimeType = videoMimeType(attachment) ?? attachment.mimeType;
+
   return {
     uri,
     unavailable: error !== null,
@@ -185,7 +202,9 @@ export function VideoPreviewModal(props: {
     props.onRequestClose,
   );
   const { source } = props;
+
   if (source === null) return null;
+
   return source.type === "local" ? (
     <LocalPreviewModal
       key={videoPreviewKey(source)}

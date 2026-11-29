@@ -25,11 +25,15 @@ function storesRawClaudeBashResult(item: CommandExecutionItem): boolean {
 /** The output a command row shows: the stored bytes, except early Claude rows' raw Bash envelopes. */
 export function commandItemOutput(item: CommandExecutionItem): string | undefined {
   const output = item.output;
+
   if (output === undefined || !storesRawClaudeBashResult(item)) return output;
+
   if (!output.trimStart().startsWith('{"stdout"')) return output;
   const parsed = decodeClaudeBashResult(output);
+
   if (Option.isNone(parsed)) return output;
   const out = parsed.value.stdout.trim().length > 0 ? parsed.value.stdout : "";
   const err = parsed.value.stderr.trim().length > 0 ? parsed.value.stderr : "";
+
   return out.length > 0 && err.length > 0 && !out.endsWith("\n") ? `${out}\n${err}` : out + err;
 }

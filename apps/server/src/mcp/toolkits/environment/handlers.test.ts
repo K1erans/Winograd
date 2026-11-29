@@ -31,6 +31,7 @@ it.effect("refuses a preferences update when the caller's turn ends while it wai
     const caller = yield* Ref.make<OrchestrationV2ThreadShell>(liveThreadShell(threadId));
     const updates = yield* Ref.make(0);
     const checked = yield* Deferred.make<void>();
+
     const layerDependencies = Layer.mergeAll(
       ThreadCommandExecutor.layer,
       Layer.succeed(McpInvocationContext.McpInvocationContext, {
@@ -64,21 +65,26 @@ it.effect("refuses a preferences update when the caller's turn ends while it wai
           Ref.update(updates, (count) => count + 1).pipe(Effect.as(DEFAULT_SERVER_SETTINGS)),
       }),
     );
+
     yield* Effect.gen(function* () {
       const toolkit = yield* EnvironmentToolkit;
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const held = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
+
       const holder = yield* executor
         .withLock(
           threadId,
           Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))),
         )
         .pipe(Effect.forkChild);
+
       yield* Deferred.await(held);
+
       const update = yield* toolkit
         .handle("t3_environment_preferences_update", { newWorktreesStartFromOrigin: true })
         .pipe(Stream.unwrap, Stream.runCollect, Effect.forkChild);
+
       yield* Deferred.await(checked);
       yield* Ref.update(caller, (shell) => ({ ...shell, activeRunId: null }));
       yield* Deferred.succeed(release, undefined);

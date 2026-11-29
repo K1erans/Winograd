@@ -27,18 +27,22 @@ export function formatWorkspaceRelativePath(
   const normalizedPath = stripSlashPrefixedWindowsDrive(normalizePathSeparators(position.path));
 
   let displayPath = normalizedPath;
+
   if (workspaceRoot) {
     const normalizedWorkspaceRoot = pipe(
       trimTrailingPathSeparators(workspaceRoot),
       normalizePathSeparators,
       stripSlashPrefixedWindowsDrive,
     );
+
     const workspaceLabel = fileBasename(normalizedWorkspaceRoot);
     const caseInsensitive = isWindowsAbsolutePath(stripSlashPrefixedWindowsDrive(workspaceRoot));
     const pathForCompare = caseInsensitive ? normalizedPath.toLowerCase() : normalizedPath;
+
     const workspaceForCompare = caseInsensitive
       ? normalizedWorkspaceRoot.toLowerCase()
       : normalizedWorkspaceRoot;
+
     const workspaceWithSeparator = `${workspaceForCompare}/`;
     const workspaceLabelWithSeparator = `${caseInsensitive ? workspaceLabel.toLowerCase() : workspaceLabel}/`;
 

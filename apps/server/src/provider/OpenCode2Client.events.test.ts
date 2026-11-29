@@ -27,6 +27,7 @@ const layerServing = (events: ReadonlyArray<unknown>) =>
 
 const connect = Effect.gen(function* () {
   const opencode = yield* OpenCode2Client.OpenCode2Client;
+
   return yield* opencode.connect({ baseUrl: "http://127.0.0.1:4096", password: "secret" });
 });
 
@@ -65,6 +66,7 @@ describe("OpenCode2Client events", () => {
             ),
           ),
         );
+
         const received = yield* (yield* events).pipe(Stream.runCollect);
         assert.deepStrictEqual(received, [
           { type: "unreadable.execution.started", sessionID: "ses_x" },

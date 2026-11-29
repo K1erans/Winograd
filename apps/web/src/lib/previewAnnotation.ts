@@ -14,12 +14,16 @@ export function capturePreviewAnnotationScreenshot(
   annotation: PreviewAnnotationPayload,
 ): PreviewAnnotationCapture {
   if (!annotation.screenshot) return { status: "none" };
+
   try {
     const { dataUrl } = annotation.screenshot;
+
     if (!dataUrl.startsWith(PNG_DATA_URL_PREFIX)) {
       return { status: "failed" };
     }
+
     const file = dataUrlToFile(dataUrl, `preview-annotation-${annotation.id}.png`, "image/png");
+
     return file.size > 0 ? { status: "captured", file } : { status: "failed" };
   } catch {
     return { status: "failed" };

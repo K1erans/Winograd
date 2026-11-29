@@ -10,6 +10,7 @@ import { usePlaybackAudioPlayer } from "../voice-input/usePlaybackAudioPlayer";
 
 function timestamp(seconds: number) {
   const value = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
 }
 
@@ -33,15 +34,18 @@ export function AudioFilePreview(props: { uri: string; onRetry: () => void }) {
     const subscription = AppState.addEventListener("change", (state) => {
       if (state !== "active") playback.pause();
     });
+
     return () => {
       subscription.remove();
       playback.pause();
     };
   }, [playback]);
+
   const seek = (seconds: number) => {
     setSeekError(false);
     void player.seekTo(seconds).catch(() => setSeekError(true));
   };
+
   return (
     <View className="flex-1 items-center justify-center gap-5 p-6">
       <Text className="text-foreground-muted">

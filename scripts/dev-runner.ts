@@ -32,6 +32,7 @@ const BASE_WEB_PORT = 5733;
 const MAX_HASH_OFFSET = 3000;
 const MAX_PORT = 65535;
 const DESKTOP_DEV_LOOPBACK_HOST = "127.0.0.1";
+
 // Browsers block these ports before networking even when curl accepts them.
 // https://fetch.spec.whatwg.org/#port-blocking
 const FETCH_BAD_PORTS = new Set([
@@ -41,14 +42,17 @@ const FETCH_BAD_PORTS = new Set([
   995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668,
   6669, 6679, 6697, 10080,
 ]);
+
 // Dev binds loopback; other interfaces cannot establish port availability.
 const DEV_PORT_PROBE_HOSTS = ["127.0.0.1", "::1"] as const;
+
 // Migration prunes after copying, so large sources also need an automatic-seeding limit.
 const LARGE_DEV_DATABASE_BYTES = 500 * 1024 * 1024;
 
 /** Only loopback and wildcard binds keep the loopback proxy target reachable. */
 export function isProxiableBindHost(host: string): boolean {
   const normalized = host.trim();
+
   return (
     normalized === "" ||
     normalized === "localhost" ||
@@ -63,8 +67,11 @@ export function isProxiableBindHost(host: string): boolean {
 
 function sharedBackendTargetHost(host: string | undefined): string {
   const normalized = host?.trim() ?? "";
+
   if (normalized === "::1" || normalized === "[::1]") return "[::1]";
+
   if (normalized === "localhost") return "localhost";
+
   return "127.0.0.1";
 }
 
@@ -97,12 +104,14 @@ const BUILT_DEV_ARGS = [
 ] as const;
 
 type DevMode = keyof typeof MODE_ARGS;
+
 // Only backend ports honor --host/T3CODE_HOST; web ports stay loopback.
 type PortAvailabilityCheck<R = never> = (
   port: number,
   role?: "server" | "web",
 ) => Effect.Effect<boolean, NetService.NetListenError, R>;
 
+// SAFETY: Object.keys(MODE_ARGS) enumerates the literal keys of MODE_ARGS.
 const DEV_RUNNER_MODES = Object.keys(MODE_ARGS) as Array<DevMode>;
 
 export function isBrowserAllowedPort(port: number): boolean {
@@ -209,16 +218,19 @@ const optionalStringConfig = (name: string): Config.Config<string | undefined> =
     Config.option,
     Config.map((value) => Option.getOrUndefined(value)),
   );
+
 const optionalBooleanConfig = (name: string): Config.Config<boolean | undefined> =>
   Config.Boolean(name).pipe(
     Config.option,
     Config.map((value) => Option.getOrUndefined(value)),
   );
+
 const optionalIntegerConfig = (name: string): Config.Config<number | undefined> =>
   Config.Int(name).pipe(
     Config.option,
     Config.map((value) => Option.getOrUndefined(value)),
   );
+
 const OffsetConfig = Config.all({
   portOffset: optionalIntegerConfig("T3CODE_PORT_OFFSET"),
   devInstance: optionalStringConfig("T3CODE_DEV_INSTANCE"),
@@ -242,6 +254,7 @@ export function resolveOffset(config: {
         }),
       );
     }
+
     return Effect.succeed({
       offset: config.portOffset,
       source: `T3CODE_PORT_OFFSET=${config.portOffset}`,
@@ -249,6 +262,7 @@ export function resolveOffset(config: {
   }
 
   const seed = config.devInstance?.trim();
+
   if (seed) {
     if (/^\d+$/.test(seed)) {
       return Effect.succeed({
@@ -258,12 +272,15 @@ export function resolveOffset(config: {
     }
 
     const offset = ((Hash.string(seed) >>> 0) % MAX_HASH_OFFSET) + 1;
+
     return Effect.succeed({ offset, source: `hashed T3CODE_DEV_INSTANCE=${seed}` });
   }
 
   const worktreePath = config.worktreePath?.trim();
+
   if (worktreePath) {
     const offset = ((Hash.string(worktreePath) >>> 0) % MAX_HASH_OFFSET) + 1;
+
     return Effect.succeed({ offset, source: `worktree ${worktreePath}` });
   }
 
@@ -279,9 +296,11 @@ const resolveBaseDir = Effect.fn("dev-runner.resolveBaseDir")(function* (
   if (configured === "~") {
     return yield* HostProcess.HomeDirectory;
   }
+
   if (configured?.startsWith("~/") || configured?.startsWith("~\\")) {
     return path.join(yield* HostProcess.HomeDirectory, configured.slice(2));
   }
+
   if (configured) {
     return path.resolve(configured);
   }
@@ -334,6 +353,7 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   // The server stores an explicit home's state in userdata, which for ~/.t3 is the live
   // install. Left implicit, dev state goes to ~/.t3/dev.
   const isLiveHome = resolvedBaseDir === path.join(yield* HostProcess.HomeDirectory, ".t3");
+
   if (configuredBaseDir !== undefined && !isLiveHome) {
     output.T3CODE_HOME = resolvedBaseDir;
   } else {
@@ -354,6 +374,7 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
     // An inherited HOST pins Vite's HMR socket via explicitHost in apps/web/vite.config.ts.
     // Only desktop mode should set it.
     delete output.HOST;
+
     if (mode === "dev" || mode === "dev:web") {
       // Browser dev is single-origin: everything (including /ws) is proxied
       // through Vite, so the client must resolve its backend from
@@ -384,6 +405,7 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
 
   // Agent shells inherit the parent T3 server's bind settings; only --host widens the dev server.
   delete output.T3CODE_LAN;
+
   if (!isDesktopMode && host !== undefined) {
     output.T3CODE_HOST = host;
   } else {
@@ -424,10 +446,12 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   return output;
 });
 
-function portPairForOffset(offset: number): {
+interface PortPair {
   readonly serverPort: number;
   readonly webPort: number;
-} {
+}
+
+function portPairForOffset(offset: number): PortPair {
   return {
     serverPort: BASE_SERVER_PORT + offset,
     webPort: BASE_WEB_PORT + offset,
@@ -452,9 +476,11 @@ export const checkPortAvailabilityOnHosts = Effect.fn("dev-runner.checkPortAvail
 
 export function devPortProbeHosts(configuredHost: string | undefined): ReadonlyArray<string> {
   const host = configuredHost?.trim();
-  if (!host || DEV_PORT_PROBE_HOSTS.includes(host as (typeof DEV_PORT_PROBE_HOSTS)[number])) {
+
+  if (!host || DEV_PORT_PROBE_HOSTS.some((probeHost) => probeHost === host)) {
     return DEV_PORT_PROBE_HOSTS;
   }
+
   return [...DEV_PORT_PROBE_HOSTS, host];
 }
 
@@ -464,6 +490,7 @@ const makeDefaultCheckPortAvailability =
     Effect.gen(function* () {
       const net = yield* NetService.NetService;
       const hosts = role === "web" ? DEV_PORT_PROBE_HOSTS : devPortProbeHosts(configuredHost);
+
       return yield* checkPortAvailabilityOnHosts(port, hosts, (candidatePort, host) =>
         net.probeListenOnHost(candidatePort, host),
       );
@@ -490,6 +517,7 @@ export const findFirstAvailableOffset = Effect.fn("dev-runner.findFirstAvailable
   DevRunnerPortExhaustedError | NetService.NetListenError,
   R
 > {
+  // SAFETY: R defaults to NetService whenever checkPortAvailability is omitted.
   const checkPort = (checkPortAvailability ??
     defaultCheckPortAvailability) as PortAvailabilityCheck<R>;
 
@@ -511,9 +539,11 @@ export const findFirstAvailableOffset = Effect.fn("dev-runner.findFirstAvailable
     }
 
     const checks: Array<Effect.Effect<boolean, NetService.NetListenError, R>> = [];
+
     if (requireServerPort) {
       checks.push(checkPort(serverPort, "server"));
     }
+
     if (requireWebPort) {
       checks.push(checkPort(webPort, "web"));
     }
@@ -523,6 +553,7 @@ export const findFirstAvailableOffset = Effect.fn("dev-runner.findFirstAvailable
     }
 
     const availability = yield* Effect.all(checks);
+
     if (availability.every(Boolean)) {
       return candidate;
     }
@@ -559,6 +590,7 @@ export const resolveModePortOffsets = Effect.fn("dev-runner.resolveModePortOffse
   DevRunnerPortExhaustedError | NetService.NetListenError,
   R
 > {
+  // SAFETY: R defaults to NetService whenever checkPortAvailability is omitted.
   const checkPort = (checkPortAvailability ??
     defaultCheckPortAvailability) as PortAvailabilityCheck<R>;
 
@@ -573,6 +605,7 @@ export const resolveModePortOffsets = Effect.fn("dev-runner.resolveModePortOffse
       requireWebPort: true,
       checkPortAvailability: checkPort,
     });
+
     return { serverOffset: startOffset, webOffset };
   }
 
@@ -587,6 +620,7 @@ export const resolveModePortOffsets = Effect.fn("dev-runner.resolveModePortOffse
       requireWebPort: false,
       checkPortAvailability: checkPort,
     });
+
     return { serverOffset, webOffset: serverOffset };
   }
 
@@ -608,6 +642,7 @@ const runRepoScript = Effect.fn("dev-runner.runRepoScript")(function* (
 ) {
   const path = yield* Path.Path;
   const repoRoot = path.dirname(import.meta.dirname);
+
   const exitCode = yield* ChildProcess.make(
     yield* HostProcess.ExecutablePath,
     [path.join(repoRoot, script), ...args],
@@ -617,6 +652,7 @@ const runRepoScript = Effect.fn("dev-runner.runRepoScript")(function* (
     Effect.scoped,
     Effect.orElseSucceed(() => -1),
   );
+
   if (exitCode !== 0) {
     yield* Effect.logWarning(`[dev-runner] ${script} failed; starting anyway.`);
   }
@@ -639,16 +675,20 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
 
   if (input.worktreeHome !== undefined && input.mode !== "dev:web") {
     const stateDir = path.join(input.worktreeHome, "userdata");
+
     for (const name of ["statev2.sqlite", "state.sqlite"]) {
       const file = path.join(stateDir, name);
       const info = yield* fs.stat(file).pipe(Effect.option);
+
       if (Option.isSome(info) && Number(info.value.size) > LARGE_DEV_DATABASE_BYTES) {
         yield* Effect.logWarning(
           `[dev-runner] ${file} is ${Math.round(Number(info.value.size) / 1024 / 1024)} MB. With the dev server stopped, \`vp run migrate-dev-db\` rebuilds statev2.sqlite as a small copy of recent data.`,
         );
       }
     }
+
     const source = path.join(yield* HostProcess.HomeDirectory, ".t3", "userdata", "statev2.sqlite");
+
     // A V1 state.sqlite counts as data too: the server imports it only while
     // statev2.sqlite is missing, so seeding would hide it.
     if (
@@ -657,6 +697,7 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
       !(yield* exists(path.join(stateDir, "state.sqlite")))
     ) {
       const info = yield* fs.stat(source).pipe(Effect.option);
+
       if (Option.isSome(info)) {
         if (Number(info.value.size) > LARGE_DEV_DATABASE_BYTES) {
           yield* Effect.logWarning(
@@ -677,17 +718,21 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
   }
 
   const repoRoot = path.dirname(import.meta.dirname);
+
   // Dev backends load the monitor from its Cargo output, which a fresh
   // checkout or worktree does not have yet.
   if (input.mode !== "dev:web") {
     const crate = path.join(repoRoot, "native/resource-monitor");
+
     const binary =
       (yield* HostProcess.Platform) === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
+
     if (
       !(yield* exists(path.join(crate, "target/release", binary))) &&
       !(yield* exists(path.join(crate, "target/debug", binary)))
     ) {
       yield* Effect.logInfo("[dev-runner] building the resource monitor (first start only).");
+
       const exitCode = yield* ChildProcess.make(
         "cargo",
         ["build", "--locked", "--release", "--manifest-path", path.join(crate, "Cargo.toml")],
@@ -704,6 +749,7 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
         Effect.scoped,
         Effect.orElseSucceed(() => -1),
       );
+
       if (exitCode !== 0) {
         yield* Effect.logWarning(
           "[dev-runner] could not build the resource monitor; starting without process telemetry. Install Rust and run `vp run build:resource-monitor`.",
@@ -783,6 +829,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
   // (gitignored) `.t3` — see @t3tools/shared/devHome for why this must
   // outrank an ambient T3CODE_HOME. `--home-dir` still wins.
   const worktreeHome = yield* resolveWorktreeT3Home(yield* HostProcess.WorkingDirectory);
+
   // Trim before choosing: `--home-dir ""` is not a selection, and treating it
   // as one would skip the worktree default and land on the shared home —
   // exactly the outcome this precedence exists to prevent.
@@ -790,6 +837,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     (input.t3Home?.trim() || undefined) ??
     worktreeHome ??
     (hostEnvironment.T3CODE_HOME?.trim() || undefined);
+
   const env = yield* createDevRunnerEnv({
     mode: input.mode,
     baseEnv: hostEnvironment,
@@ -808,6 +856,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     serverOffset !== offset || webOffset !== offset
       ? ` selectedOffset(server=${serverOffset},web=${webOffset})`
       : "";
+
   const baseDir = env.T3CODE_HOME ?? (yield* DEFAULT_T3_HOME);
 
   yield* Effect.logInfo(
@@ -832,6 +881,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
 
   const sharedWebPort = BASE_WEB_PORT + webOffset;
   let built = false;
+
   if (input.share) {
     if (input.mode === "dev:server") {
       yield* Effect.logInfo("[dev-runner] --share has no effect for dev:server (no web server).");
@@ -845,20 +895,18 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
       // with creating it. An interrupt landing in between would otherwise
       // leave a mapping pointing at a port nothing is listening on.
       const shared = yield* Effect.acquireRelease(
-        shareDevServer({
-          webPort: sharedWebPort,
-          // The backend binds 127.0.0.1 unless --host changes it. A wildcard
-          // still answers there; `--host ::1` binds only the IPv6 loopback, and
-          // `localhost` binds whichever loopback Node resolves first.
-          ...(input.built
-            ? {
-                localTarget: {
-                  port: Number(env.T3CODE_PORT),
-                  host: sharedBackendTargetHost(input.host),
-                },
-              }
-            : {}),
-        }),
+        // The backend binds 127.0.0.1 unless --host changes it. A wildcard
+        // still answers there; `--host ::1` binds only the IPv6 loopback, and
+        // `localhost` binds whichever loopback Node resolves first.
+        input.built
+          ? shareDevServer({
+              webPort: sharedWebPort,
+              localTarget: {
+                port: Number(env.T3CODE_PORT),
+                host: sharedBackendTargetHost(input.host),
+              },
+            })
+          : shareDevServer({ webPort: sharedWebPort }),
         () =>
           unshareDevServer(sharedWebPort).pipe(
             Effect.flatMap((result) =>
@@ -893,9 +941,11 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
         ]
           .filter((entry) => entry && entry.length > 0)
           .join(",");
+
         if (input.devUrl === undefined) {
           env.VITE_DEV_SERVER_URL = shared.url;
         }
+
         if (input.built) {
           built = true;
           env.T3CODE_BUILT_DEV = "1";
@@ -906,6 +956,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
           // few chunk requests.
           env.T3CODE_BUNDLED_DEV = "1";
         }
+
         yield* Effect.logInfo(`[dev-runner] shared on tailnet: ${shared.url}`);
       } else if (input.built) {
         yield* Effect.logWarning(
@@ -925,12 +976,14 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
 
   const args = [...(built ? BUILT_DEV_ARGS : MODE_ARGS[input.mode]), ...input.runArgs];
   const spawnCommand = yield* resolveSpawnCommand("vp", args, { env });
+
   const processContext = {
     mode: input.mode,
     executable: "vp" as const,
     argumentCount: args.length,
     shell: spawnCommand.shell,
   } as const;
+
   const child = yield* ChildProcess.make(spawnCommand.command, spawnCommand.args, {
     stdin: "inherit",
     stdout: "inherit",
@@ -959,6 +1012,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     input.memoryLimitGb === undefined
       ? defaultDevMemoryLimitBytes()
       : input.memoryLimitGb * 1024 ** 3;
+
   const exitCode = yield* child.exitCode.pipe(
     Effect.mapError(
       (cause) =>
@@ -970,6 +1024,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     ),
     Effect.raceFirst(enforceDevMemoryLimit(memoryLimitBytes)),
   );
+
   if (exitCode !== 0) {
     return yield* new DevRunnerProcessExitError({
       ...processContext,

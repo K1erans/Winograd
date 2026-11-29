@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import { type Atom, AsyncResult, type AtomRegistry } from "effect/reactivity";
 import { act, useLayoutEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -19,13 +19,11 @@ type Query = {
     readonly directoryPath?: string;
   };
 };
+
 type Result =
-  | {
-      readonly _tag: "Success";
-      readonly value: ProjectListEntriesResult;
-      readonly timestamp: number;
-    }
-  | { readonly _tag: "Failure"; readonly cause: Cause.Cause<Error> };
+  | AsyncResult.Success<ProjectListEntriesResult, Error>
+  | AsyncResult.Failure<ProjectListEntriesResult, Error>;
+
 type QueryState = {
   success: AsyncResult.Success<ProjectListEntriesResult, Error> | null;
   data: ProjectListEntriesResult;
@@ -38,17 +36,46 @@ type QueryState = {
 const rootEntries: ProjectEntry[] = [{ kind: "directory", path: "src" }];
 const firstTarget = { cwd: "/first", environmentId: EnvironmentId.make("first") };
 
+interface PendingRequest {
+  readonly query: Query;
+  readonly signal?: AbortSignal;
+  readonly resolve: (result: Result) => void;
+}
+
+interface MockState {
+  requests: PendingRequest[];
+  responseTimestamp: number;
+  reconnect: () => void;
+  rootQuery: QueryState;
+  searchQuery: QueryState;
+  results: WeakMap<
+    object,
+    {
+      data: ProjectListEntriesResult;
+      error: string | null;
+      pending: boolean;
+      result: AsyncResult.AsyncResult<ProjectListEntriesResult, Error>;
+    }
+  >;
+}
+
 const mocks = vi.hoisted(() => {
-  const createState = () => ({
-    requests: [] as {
-      readonly query: Query;
-      readonly signal?: AbortSignal;
-      readonly resolve: (result: Result) => void;
-    }[],
+  // setup() replaces both queries before any render reads them.
+  const unsetQuery = (): QueryState => ({
+    success: null,
+    data: { entries: [], truncated: false },
+    error: null,
+    failure: null,
+    isPending: false,
+    refresh: () => {},
+  });
+
+  const createState = (): MockState => ({
+    requests: [],
     responseTimestamp: 0,
     reconnect: () => {},
-    rootQuery: null as unknown as QueryState,
-    searchQuery: null as unknown as QueryState,
+    rootQuery: unsetQuery(),
+    searchQuery: unsetQuery(),
     results: new WeakMap<
       object,
       {
@@ -59,32 +86,44 @@ const mocks = vi.hoisted(() => {
       }
     >(),
   });
+
   return { createState, state: createState() };
 });
 
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
-  executeAtomQuery: (_registry: unknown, query: Query, options: { signal?: AbortSignal }) =>
+  executeAtomQuery: (
+    _registry: AtomRegistry.AtomRegistry,
+    query: Query,
+    options: { signal?: AbortSignal },
+  ) =>
     new Promise<Result>((resolve) =>
       mocks.state.requests.push({ query, signal: options.signal, resolve }),
     ),
 }));
+
 vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: { refresh: () => {} } }));
+
 vi.mock("../../state/projects", () => ({
   projectEnvironment: {
     listEntries: (query: Query) => query,
     searchEntries: (query: Query) => query,
   },
 }));
+
 vi.mock("../../connection/catalog", () => ({
   environmentCatalog: { sessionGenerationAtom: () => ({}) },
 }));
+
 vi.mock("../../state/queries", () => ({ useDebouncedValue: (value: string) => value }));
+
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: (atom: Partial<Query>) => {
     const state = mocks.state;
     const query = atom.input?.query === undefined ? state.rootQuery : state.searchQuery;
+
     if (query.success) return query.success;
     const cached = state.results.get(query);
+
     if (
       cached &&
       cached.data === query.data &&
@@ -93,6 +132,7 @@ vi.mock("@effect/atom-react", () => ({
     ) {
       return cached.result;
     }
+
     const result = query.error
       ? AsyncResult.fail(query.failure ?? new Error(query.error), {
           previousSuccess: Option.some(AsyncResult.success(query.data)),
@@ -101,17 +141,19 @@ vi.mock("@effect/atom-react", () => ({
           waiting: query.isPending,
           timestamp: ++state.responseTimestamp,
         });
+
     state.results.set(query, {
       data: query.data,
       error: query.error,
       pending: query.isPending,
       result,
     });
+
     return result;
   },
   useAtomRefresh: () => mocks.state.rootQuery.refresh,
   useAtomMount: () => {},
-  useAtomSubscribe: (_atom: unknown, callback: () => void) => {
+  useAtomSubscribe: <A,>(_atom: Atom.Atom<A>, callback: () => void) => {
     mocks.state.reconnect = callback;
   },
 }));
@@ -120,6 +162,7 @@ const { Children, Nothing } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   Nothing: () => null,
 }));
+
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: Children,
@@ -138,13 +181,18 @@ vi.mock("react-native", () => ({
     </button>
   ),
 }));
+
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0 }) }));
+
 vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: Nothing }));
+
 vi.mock("../../native/native-layout-metrics", () => ({ useNativeColumnLayoutMetrics: () => null }));
+
 vi.mock("../../components/ui/useBarInset", () => ({
   useContentTopInset: () => 0,
   useContentBottomInset: () => 0,
 }));
+
 vi.mock("@legendapp/list/react-native", () => ({
   LegendList: <T,>(props: {
     data: ReadonlyArray<T>;
@@ -163,6 +211,7 @@ vi.mock("@legendapp/list/react-native", () => ({
     </div>
   ),
 }));
+
 vi.mock("../../components/ui/Button", () => ({
   Button: ({
     label,
@@ -178,22 +227,30 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
+
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: Nothing }));
+
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: Nothing }));
+
 vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+
 vi.mock("../../components/PierreEntryIcon", () => ({ PierreEntryIcon: Nothing }));
+
 vi.mock("../../lib/cn", () => ({ cn: () => "" }));
 
 import { FileTreeBrowser } from "./FileTreeBrowser";
 import { useFileTreeEntries } from "./useFileTreeEntries";
 
 type Hook = typeof useFileTreeEntries;
+
 type Input = Parameters<Hook>[0];
 
 function setup(withBrowser = false) {
+  // SAFETY: React reads this optional flag from the global object in test environments.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const state = mocks.createState();
   mocks.state = state;
+
   const rootQuery: QueryState = {
     success: null,
     data: { entries: rootEntries, truncated: false },
@@ -202,6 +259,7 @@ function setup(withBrowser = false) {
     isPending: false,
     refresh: vi.fn(),
   };
+
   state.rootQuery = rootQuery;
   const searchQuery: QueryState = { ...rootQuery, data: { entries: [], truncated: false } };
   state.searchQuery = searchQuery;
@@ -211,12 +269,14 @@ function setup(withBrowser = false) {
   let current: ReturnType<Hook>;
   let renders = 0;
   let controlledSelection: string | undefined;
+
   function Probe(input: Input) {
     if (++renders > 100 && withBrowser) throw new Error("File tree did not settle");
     const result = useFileTreeEntries(input);
     useLayoutEffect(() => {
       current = result;
     });
+
     return withBrowser ? (
       <FileTreeBrowser
         key={JSON.stringify([input.environmentId, input.cwd])}
@@ -229,17 +289,21 @@ function setup(withBrowser = false) {
       />
     ) : null;
   }
+
   const unmount = () => {
     act(() => root.unmount());
     container.remove();
   };
+
   return {
     requests,
     rootQuery,
     searchQuery,
     get searchSuccess() {
       const result = searchQuery.success ?? state.results.get(searchQuery)?.result;
+
       if (result?._tag !== "Success") throw new Error("Search has not succeeded");
+
       return result;
     },
     get responseTimestamp() {
@@ -267,6 +331,7 @@ function setup(withBrowser = false) {
     press(label: string) {
       renders = 0;
       const button = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
       if (!button) throw new Error(`No row labelled ${label}`);
       act(() => button.click());
     },
@@ -284,17 +349,18 @@ function setup(withBrowser = false) {
     async succeed(index: number, entries: ProjectEntry[] = []) {
       renders = 0;
       await act(async () => {
-        requests[index]!.resolve({
-          _tag: "Success",
-          value: { entries, truncated: false },
-          timestamp: ++state.responseTimestamp,
-        });
+        requests[index]!.resolve(
+          AsyncResult.success(
+            { entries, truncated: false },
+            { timestamp: ++state.responseTimestamp },
+          ),
+        );
       });
     },
     async fail(index: number, message = "Directory unavailable") {
       renders = 0;
       await act(async () => {
-        requests[index]!.resolve({ _tag: "Failure", cause: Cause.fail(new Error(message)) });
+        requests[index]!.resolve(AsyncResult.failure(Cause.fail(new Error(message))));
       });
     },
     [Symbol.dispose]: unmount,
@@ -410,10 +476,12 @@ describe("file tree workspace state", () => {
       0,
       paths.map((path) => ({ kind: "directory", path })),
     );
+
     for (const path of paths) {
       screen.load(path);
       await screen.succeed(screen.requests.length - 1, [{ kind: "file", path: `${path}/file.ts` }]);
     }
+
     screen.updateView(["src", ...paths], `${paths[69]}/file.ts`);
     screen.render({ cwd: "/other" });
     screen.render();
@@ -421,6 +489,7 @@ describe("file tree workspace state", () => {
     expect(screen.current.loadedDirectories.has(paths[69]!)).toBe(true);
     expect(screen.current.expandedPaths.size).toBe(71);
     expect(screen.current.selectedPath).toBe(`${paths[69]}/file.ts`);
+
     for (let index = 1; index <= 8; index++) screen.render({ cwd: `/workspace-${index}` });
     screen.render();
     expect(screen.current.loadedDirectories.size).toBe(0);
@@ -481,6 +550,7 @@ describe("file tree workspace state", () => {
     screen.updateView([], "src/nested/file.ts");
     await screen.succeed(0, [{ kind: "directory", path: "src/nested" }]);
     expect([...screen.current.expandedPaths]).toEqual(["src", "src/nested"]);
+
     if (action === "collapse") {
       screen.updateView([], "src/nested/file.ts");
       expect([...screen.current.expandedPaths]).toEqual([]);
@@ -488,10 +558,12 @@ describe("file tree workspace state", () => {
       screen.render();
       expect([...screen.current.expandedPaths]).toEqual([]);
     }
+
     screen.rootQuery.data = { entries: [], truncated: false };
     screen.render();
     expect([...screen.current.expandedPaths]).toEqual([]);
     expect(screen.current.selectedPath).toBeNull();
+
     if (action === "delete") {
       screen.controlSelection("src/nested/file.ts");
       screen.searchQuery.data = {
@@ -508,6 +580,7 @@ describe("file tree workspace state", () => {
       });
       screen.rootQuery.error = screen.rootQuery.failure.message;
       const requestCount = screen.requests.length;
+
       for (const error of [null, "Search unavailable"]) {
         screen.searchQuery.error = error;
         screen.render({ searchQuery: "nested" });
@@ -534,6 +607,7 @@ describe("file tree workspace state", () => {
       screen.render();
       expect(screen.current.selectedPath).toBe("src/old.ts");
       expect(screen.current.entries.map((entry) => entry.path)).toEqual(["src", "src/old.ts"]);
+
       if (scenario === "missing root") {
         screen.rootQuery.failure = new ProjectListEntriesError({
           cwd: "/first",
@@ -546,13 +620,16 @@ describe("file tree workspace state", () => {
         expect([...screen.current.expandedPaths]).toEqual([]);
         expect([...screen.current.loadedDirectories]).toEqual([]);
       }
+
       screen.rootQuery.error = null;
       screen.rootQuery.failure = null;
       screen.render();
+
       if (scenario === "missing root") {
         expect(screen.current.entries.map((entry) => entry.path)).toEqual(["src"]);
         expect(screen.current.selectedPath).toBeNull();
       }
+
       screen.load();
       expect(screen.requests).toHaveLength(2);
       await screen.succeed(1, []);
@@ -585,6 +662,7 @@ describe("file tree workspace state", () => {
       expect([...screen.current.loadedDirectories]).toEqual(["src", path]);
 
       const cachedSearch = screen.searchSuccess;
+
       for (const searchQuery of ["", "other"]) {
         screen.searchQuery.data = { entries: [], truncated: false };
         screen.render({ searchQuery });
@@ -596,6 +674,7 @@ describe("file tree workspace state", () => {
       }
 
       screen.render();
+
       for (const target of [{ cwd: "/second" }, { environmentId: EnvironmentId.make("second") }]) {
         screen.render(target);
         screen.render();
@@ -610,6 +689,7 @@ describe("file tree workspace state", () => {
         truncated: false,
       };
       screen.render({ searchQuery: "new" });
+
       for (const equalContents of [false, true]) {
         // A later parent listing wins over retained discovery evidence.
         if (path.includes("/")) {
@@ -624,6 +704,7 @@ describe("file tree workspace state", () => {
             { cwd: "/first", directoryPath: "src" },
             { cwd: "/first", directoryPath: path },
           ]);
+
           // The parent settles last so its listing carries the newest response timestamp.
           for (const index of [refreshed, refreshed + 1, refreshed + 3, refreshed + 2]) {
             await screen.succeed(index, []);
@@ -637,6 +718,7 @@ describe("file tree workspace state", () => {
           expect(screen.rootQuery.data).toBe(cachedData);
           screen.render({ searchQuery: "new" });
         }
+
         expect(screen.current.selectedPath).toBeNull();
         expect([...screen.current.expandedPaths]).toEqual(path.includes("/") ? ["src"] : []);
         expect([...screen.current.loadedDirectories]).toEqual(["src"]);
@@ -674,12 +756,14 @@ describe("file tree workspace state", () => {
         expect(screen.current.selectedPath).toBeNull();
         expect([...screen.current.loadedDirectories]).toEqual(["src"]);
         screen.searchQuery.isPending = false;
+
         if (!equalContents) {
           screen.searchQuery.data = {
             ...cachedSearchData,
             entries: [...cachedSearchData.entries, { kind: "file", path: `${path}/added.ts` }],
           };
         }
+
         expect(screen.searchQuery.data === cachedSearchData).toBe(equalContents);
         screen.render({ searchQuery: "new" });
         screen.updateView(expanded, `${path}/file.ts`);

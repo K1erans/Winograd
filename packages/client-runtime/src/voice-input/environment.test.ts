@@ -1,18 +1,25 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, type EnvironmentSpeechModel } from "@t3tools/contracts";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-import { BearerConnectionTarget, type PreparedConnection } from "../connection/model.ts";
+import {
+  BearerConnectionTarget,
+  type PreparedConnection,
+  type PreparedHttpAuthorization,
+} from "../connection/model.ts";
 import { installEnvironmentSpeechModel } from "./environment.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
+const HttpAuthorization = Data.taggedEnum<PreparedHttpAuthorization>();
+
 const PREPARED: PreparedConnection = {
   environmentId: ENVIRONMENT_ID,
   label: "Remote environment",
   httpBaseUrl: "https://remote.example.test",
   socketUrl: "wss://remote.example.test/ws",
-  httpAuthorization: { _tag: "Bearer", token: "token" },
+  httpAuthorization: HttpAuthorization.Bearer({ token: "token" }),
   target: new BearerConnectionTarget({
     environmentId: ENVIRONMENT_ID,
     label: "Remote environment",
@@ -59,10 +66,12 @@ describe("installEnvironmentSpeechModel", () => {
   ])("$name", ({ downloaded, selects }) =>
     Effect.gen(function* () {
       const paths: string[] = [];
+
       const client = HttpClient.make((request) => {
         const path = new URL(request.url).pathname;
         paths.push(path);
         const answer = path.endsWith("/select") ? model("installed", true) : downloaded;
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(request, Response.json({ models: [answer] })),
         );
@@ -83,6 +92,7 @@ describe("installEnvironmentSpeechModel", () => {
   it.effect("keeps the current model when cancellation leaves the weights installed", () =>
     Effect.gen(function* () {
       const downloaded = model("installed", false);
+
       const client = HttpClient.make((request) =>
         Effect.succeed(
           HttpClientResponse.fromWeb(
@@ -95,9 +105,11 @@ describe("installEnvironmentSpeechModel", () => {
           ),
         ),
       );
+
       const { models } = yield* installEnvironmentSpeechModel(PREPARED, downloaded.id).pipe(
         Effect.provideService(HttpClient.HttpClient, client),
       );
+
       expect(models).toEqual([downloaded]);
     }),
   );

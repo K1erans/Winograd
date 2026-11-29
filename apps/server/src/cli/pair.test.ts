@@ -17,9 +17,10 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
+import type * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { ChildProcess, ChildProcessSpawner, CommandLine } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command, CliError } from "effect/cli";
@@ -47,6 +48,7 @@ import {
 
 import packageJson from "../../package.json" with { type: "json" };
 import { buildPairingAppLink } from "@t3tools/shared/remote";
+import { Predicate } from "effect";
 
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
 
@@ -88,9 +90,10 @@ const captureStdout = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   provideCliTestLayers(
     Effect.gen(function* () {
       yield* effect;
+
       return (
-        (yield* TestConsole.logLines).findLast(
-          (line): line is string => typeof line === "string",
+        (yield* TestConsole.logLines).findLast((line): line is string =>
+          Predicate.isString(line),
         ) ?? ""
       );
     }),
@@ -108,7 +111,7 @@ const testDescriptor = {
 const withDescriptorServer = <A, E, R>(
   run: (origin: string) => Effect.Effect<A, E, R>,
   host = "127.0.0.1",
-  descriptor: object = testDescriptor,
+  descriptor: Schema.Json = testDescriptor,
 ) =>
   Effect.acquireUseRelease(
     Effect.callback<NodeHttp.Server>((resume) => {
@@ -116,18 +119,23 @@ const withDescriptorServer = <A, E, R>(
         if (request.url === "/.well-known/t3/environment") {
           response.writeHead(200, { "content-type": "application/json" });
           response.end(JSON.stringify(descriptor));
+
           return;
         }
+
         response.writeHead(404);
         response.end();
       });
+
       server.listen(0, host, () => resume(Effect.succeed(server)));
     }),
     (server) => {
       const address = server.address();
-      if (address === null || typeof address === "string") {
+
+      if (address === null || Predicate.isString(address)) {
         return Effect.die(new Error("Expected a TCP address"));
       }
+
       return run(`http://${host === "::1" ? "[::1]" : host}:${String(address.port)}`);
     },
     (server) => Effect.sync(() => server.close()),
@@ -140,18 +148,23 @@ describe("wino pair", () => {
         Effect.gen(function* () {
           const fetch = yield* FetchHttpClient.Fetch;
           let serving = false;
+
           const spawner = ChildProcessSpawner.make((command) =>
             Effect.gen(function* () {
               if (!ChildProcess.isStandardCommand(command))
                 return yield* Effect.die("Unexpected pipeline");
+
               if (command.args[0] === "serve" && command.args[1] === "--bg") {
                 const target = String(command.args.at(-1));
+
                 const descriptor = yield* Effect.promise(async () =>
                   (await fetch(new URL("/.well-known/t3/environment", target))).json(),
                 );
+
                 expect(descriptor).toEqual(testDescriptor);
                 serving = true;
               }
+
               return ChildProcessSpawner.makeHandle({
                 pid: ChildProcessSpawner.ProcessId(1),
                 exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
@@ -178,6 +191,7 @@ describe("wino pair", () => {
               port: Number(new URL(origin).port),
             }),
           });
+
           const output = yield* captureStdout(
             runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -188,6 +202,7 @@ describe("wino pair", () => {
                   String(input),
                   "https://pair-test.tail.ts.net/.well-known/t3/environment",
                 );
+
                 return serving
                   ? Response.json(testDescriptor)
                   : new Response(null, { status: 503 });
@@ -212,10 +227,14 @@ describe("wino pair", () => {
         withDescriptorServer((otherAppOrigin) =>
           Effect.gen(function* () {
             const fetch = yield* FetchHttpClient.Fetch;
-            const tailscaleCalls: Array<ReadonlyArray<string>> = [];
+            const tailscaleCalls: Array<ReadonlyArray<CommandLine.Word>> = [];
+
             const spawner = ChildProcessSpawner.make((command) => {
-              const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+              if (!Predicate.isTagged(command, "StandardCommand"))
+                return Effect.die("Unexpected command");
+              const { args } = command;
               tailscaleCalls.push(args);
+
               const stdout =
                 args[0] === "status"
                   ? '{"BackendState":"Running","Self":{"DNSName":"host-a.tail.ts.net.","TailscaleIPs":["100.64.0.1"],"CapMap":{"https":null}}}'
@@ -229,6 +248,7 @@ describe("wino pair", () => {
                         },
                       })
                     : "";
+
               return Effect.succeed(
                 ChildProcessSpawner.makeHandle({
                   pid: ChildProcessSpawner.ProcessId(1),
@@ -275,6 +295,7 @@ describe("wino pair", () => {
               [],
             );
             assert.isTrue(Exit.isFailure(exit));
+
             if (Exit.isFailure(exit)) {
               assert.instanceOf(Cause.squash(exit.cause), ServePortOccupiedError);
             }
@@ -311,10 +332,13 @@ describe("wino pair", () => {
         const listed = yield* captureStdout(
           runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]),
         );
+
+        // SAFETY: the CLI's --json listing prints an array of credentials with these fields.
         const credentials = JSON.parse(listed) as ReadonlyArray<{
           readonly label?: string;
           readonly scopes: ReadonlyArray<string>;
         }>;
+
         assert.equal(credentials.length, 1);
         assert.equal(credentials[0]?.label, "wino pair");
         assert.deepEqual(credentials[0]?.scopes, AuthStandardClientScopes);
@@ -407,10 +431,12 @@ describe("wino pair", () => {
       Effect.gen(function* () {
         const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "wino pair pid test-"));
         const statePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
+
         const state = yield* makePersistedServerRuntimeState({
           config: { host: "127.0.0.1", devUrl: undefined },
           port: Number(new URL(origin).port),
         });
+
         yield* persistServerRuntimeState({
           path: statePath,
           state: { ...state, pid: 4_194_305 },
@@ -421,9 +447,11 @@ describe("wino pair", () => {
         );
 
         const rendered = String(
-          typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
+          Predicate.isObjectOrArray(error) && "cause" in error ? error.cause : error,
         );
+
         assert.include(rendered, "No running Winograd server found.");
+
         for (const subcommand of ["serve", "connect"]) {
           const { command } = yield* resolveHostCliCommand(subcommand, ["--base-dir", baseDir]);
           assert.include(rendered, `\`${command}\``);
@@ -481,6 +509,7 @@ describe("wino pair", () => {
           const baseDir = NodeFS.mkdtempSync(
             NodePath.join(NodeOS.tmpdir(), "t3-pair-protocol-test-"),
           );
+
           yield* persistServerRuntimeState({
             path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
             state: yield* makePersistedServerRuntimeState({
@@ -497,6 +526,7 @@ describe("wino pair", () => {
             "server-runtime.json",
           ]);
           assert.isTrue(Exit.isFailure(exit));
+
           if (Exit.isFailure(exit)) {
             assert.include(
               String(Cause.squash(exit.cause)),
@@ -522,14 +552,19 @@ describe("wino pair", () => {
             port: Number(new URL(origin).port),
           }),
         });
-        const tailscaleCalls: Array<ReadonlyArray<string>> = [];
+        const tailscaleCalls: Array<ReadonlyArray<CommandLine.Word>> = [];
+
         const spawner = ChildProcessSpawner.make((command) => {
-          const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+          if (!Predicate.isTagged(command, "StandardCommand"))
+            return Effect.die("Unexpected command");
+          const { args } = command;
           tailscaleCalls.push(args);
+
           const stdout =
             args[0] === "status"
               ? `{"Self":{"DNSName":"pair-test.invalid.","CapMap":{"funnel":null}}}`
               : "";
+
           return Effect.succeed(
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
@@ -573,9 +608,13 @@ describe("wino pair", () => {
           port: 3773,
         }),
       });
+
       const spawner = ChildProcessSpawner.make((command) => {
-        const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+        if (!Predicate.isTagged(command, "StandardCommand"))
+          return Effect.die("Unexpected command");
+        const { args } = command;
         const serve = args[0] === "serve" && args[1] !== "status";
+
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
@@ -615,7 +654,9 @@ describe("wino pair", () => {
             if (String(input) === "http://127.0.0.2:3773/.well-known/t3/environment") {
               return Response.json(testDescriptor);
             }
+
             assert.equal(String(input), "https://pair-test.tail.ts.net/.well-known/t3/environment");
+
             return new Response(null, { status: 503 });
           }),
           Effect.flip,
@@ -639,9 +680,13 @@ describe("wino pair", () => {
           port: 3773,
         }),
       });
+
       const spawner = ChildProcessSpawner.make((command) => {
-        const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+        if (!Predicate.isTagged(command, "StandardCommand"))
+          return Effect.die("Unexpected command");
+        const { args } = command;
         const serve = args[0] === "serve" && args[1] !== "status";
+
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
@@ -681,7 +726,9 @@ describe("wino pair", () => {
             if (String(input) === "http://127.0.0.1:3773/.well-known/t3/environment") {
               return Response.json(testDescriptor);
             }
+
             assert.equal(String(input), "https://pair-test.tail.ts.net/.well-known/t3/environment");
+
             return new Response(null, { status: 503 });
           }),
           Effect.flip,
@@ -744,11 +791,14 @@ describe("auth session revoke", () => {
       Effect.gen(function* () {
         const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-revoke-test-"));
         const statePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
+
+        // SAFETY: the CLI's --json issue output is one credential object with these fields.
         const issued = JSON.parse(
           yield* captureStdout(
             runCli(["auth", "session", "issue", "--base-dir", baseDir, "--json"]),
           ),
         ) as { readonly sessionId: string };
+
         if (recorded) {
           // A port just released has no listener, so connecting to it is refused.
           const port = yield* (yield* NetService.NetService).reserveLoopbackPort("127.0.0.1");
@@ -764,6 +814,7 @@ describe("auth session revoke", () => {
             },
           });
         }
+
         if (lockHeld) {
           yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
             Effect.provide(ProcessRunner.layer),
@@ -772,6 +823,7 @@ describe("auth session revoke", () => {
 
         const requests: Array<{ readonly path: string; readonly body: unknown }> = [];
         const requestStarted = Promise.withResolvers<void>();
+
         const fetch: typeof globalThis.fetch | undefined =
           server === "answers" || server === "fails"
             ? async (input, init) => {
@@ -779,6 +831,7 @@ describe("auth session revoke", () => {
                   path: new URL(String(input)).pathname,
                   body: JSON.parse(String(init?.body)),
                 });
+
                 return server === "answers"
                   ? Response.json({ revoked: true })
                   : new Response(null, { status: 502 });
@@ -786,11 +839,13 @@ describe("auth session revoke", () => {
             : server === "hangs"
               ? (_input, init) => {
                   requestStarted.resolve();
+
                   return new Promise((_resolve, reject) =>
                     init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
                   );
                 }
               : undefined;
+
         const revoke = runCli([
           "auth",
           "session",
@@ -799,16 +854,21 @@ describe("auth session revoke", () => {
           baseDir,
           issued.sessionId,
         ]);
+
         const running = yield* (
           fetch === undefined
             ? revoke
             : revoke.pipe(Effect.provideService(FetchHttpClient.Fetch, fetch))
         ).pipe(Effect.exit, Effect.forkChild);
+
         if (server === "hangs") {
           yield* Effect.promise(() => requestStarted.promise);
           yield* TestClock.adjust("30 seconds");
         }
+
         const exit = yield* Fiber.join(running);
+
+        // SAFETY: the CLI's --json listing prints an array of credentials with these fields.
         const listed = JSON.parse(
           yield* captureStdout(
             runCli(["auth", "session", "list", "--base-dir", baseDir, "--json"]),
@@ -821,11 +881,13 @@ describe("auth session revoke", () => {
             ? [{ path: "/api/auth/clients/revoke", body: { sessionId: issued.sessionId } }]
             : [],
         );
+
         if (outcome === "revoked by server" || outcome === "revoked locally") {
           assert.isTrue(Exit.isSuccess(exit));
         } else {
           assert.include(Cause.pretty(Exit.isFailure(exit) ? exit.cause : Cause.empty), outcome);
         }
+
         // The stub server revokes nothing, and the CLI's own session is gone either way.
         assert.deepEqual(
           listed.map((session) => session.sessionId),
@@ -847,6 +909,7 @@ describe("auth scope options", () => {
         const baseDir = NodeFS.mkdtempSync(
           NodePath.join(NodeOS.tmpdir(), "t3-cli-auth-scopes-test-"),
         );
+
         const output = yield* captureStdout(
           runCli([
             "auth",
@@ -863,10 +926,15 @@ describe("auth scope options", () => {
             "orchestration:read",
           ]),
         );
+
+        // SAFETY: the CLI's --json issue output is one credential object with these fields.
         const issued = JSON.parse(output) as { readonly scopes: ReadonlyArray<string> };
+
         const listOutput = yield* captureStdout(
           runCli(["auth", group, "list", "--base-dir", baseDir, "--json"]),
         );
+
+        // SAFETY: the CLI's --json listing prints an array of credentials with these fields.
         const listed = JSON.parse(listOutput) as ReadonlyArray<{
           readonly scopes: ReadonlyArray<string>;
         }>;
@@ -892,14 +960,17 @@ describe("auth scope options", () => {
         "admin",
       ]).pipe(Effect.provide(layerCliRuntime), Effect.flip);
 
-      if (!CliError.isCliError(error) || error._tag !== "ShowHelp") {
+      if (!CliError.isCliError(error) || !Predicate.isTagged(error, "ShowHelp")) {
         assert.fail(`Expected ShowHelp, got ${String(error)}`);
       }
-      assert.deepEqual(error.commandPath, ["t3", ...command]);
+
+      assert.deepEqual(error.commandPath, ["wino", ...command]);
       const scopeError = error.errors[0];
+
       if (scopeError?._tag !== "InvalidValue") {
         assert.fail(`Expected InvalidValue, got ${String(scopeError?._tag)}`);
       }
+
       assert.equal(scopeError.option, "scope");
       assert.equal(scopeError.value, "admin");
     }),
@@ -912,6 +983,7 @@ describe("auth pairing create --base-url", () => {
     (baseUrl) =>
       Effect.gen(function* () {
         const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-base-url-test-"));
+
         const error = yield* runCli([
           "auth",
           "pairing",
@@ -922,19 +994,23 @@ describe("auth pairing create --base-url", () => {
           baseUrl,
         ]).pipe(Effect.provide(layerCliRuntime), Effect.flip);
 
-        if (!CliError.isCliError(error) || error._tag !== "ShowHelp") {
+        if (!CliError.isCliError(error) || !Predicate.isTagged(error, "ShowHelp")) {
           assert.fail(`Expected ShowHelp, got ${String(error)}`);
         }
+
         const flagError = error.errors[0];
+
         if (flagError?._tag !== "InvalidValue") {
           assert.fail(`Expected InvalidValue, got ${String(flagError?._tag)}`);
         }
+
         assert.equal(flagError.option, "base-url");
         assert.equal(flagError.value, baseUrl);
 
         const listOutput = yield* captureStdout(
           runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]),
         );
+
         assert.deepEqual(JSON.parse(listOutput), []);
       }),
   );
@@ -944,6 +1020,7 @@ describe("auth pairing create --base-url", () => {
     (baseUrl) =>
       Effect.gen(function* () {
         const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-base-url-test-"));
+
         const output = yield* captureStdout(
           runCli([
             "auth",
@@ -956,6 +1033,8 @@ describe("auth pairing create --base-url", () => {
             "--json",
           ]),
         );
+
+        // SAFETY: the CLI's --json issue output is one credential object with these fields.
         const issued = JSON.parse(output) as {
           readonly credential: string;
           readonly pairUrl: string;
@@ -989,6 +1068,7 @@ describe("scripted auth output", () => {
       const lines = yield* provideCliTestLayers(
         Effect.gen(function* () {
           yield* runCli([...command, "--base-dir", baseDir]);
+
           return yield* TestConsole.logLines;
         }),
       );
@@ -996,6 +1076,7 @@ describe("scripted auth output", () => {
       assert.isFalse(NodeFS.existsSync(abandoned));
       assert.lengthOf(lines, 1);
       const output = String(lines[0]);
+
       if (command.includes("--json")) {
         assert.deepEqual(JSON.parse(output), []);
       } else {

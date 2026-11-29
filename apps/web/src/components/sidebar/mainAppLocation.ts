@@ -32,8 +32,10 @@ let initialHistoryIndex = 0;
 /** Remembers where Settings, Usage, and the utility pages lead back to. */
 export function startMainAppLocationTracking(router: AnyRouter): () => void {
   initialHistoryIndex = router.state.location.state.__TSR_index;
+
   const record = () => {
     const { pathname } = router.state.location;
+
     if (isAppModalPage(pathname) || SHELL_LESS_PATHS.has(pathname)) return;
     const href = withoutAssistantCitationHash(router.state.location.href);
     appModalReturnHref = href;
@@ -43,9 +45,12 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     appModalReturnThreadTarget = resolveThreadRouteTarget(
       router.state.matches.at(-1)?.params ?? {},
     );
+
     if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
   };
+
   record();
+
   return router.subscribe("onResolved", record);
 }
 
@@ -56,6 +61,7 @@ export function getAppModalReturnThreadTarget() {
 
 export function useNavigateToMainApp() {
   const navigate = useNavigate();
+
   return () => navigate({ href: mainAppHref ?? "/" });
 }
 
@@ -63,19 +69,23 @@ export function useNavigateToMainApp() {
 export function useCloseAppModal() {
   const navigate = useNavigate();
   const router = useRouter();
+
   return () => {
     const href = appModalReturnHref ?? mainAppHref ?? "/";
     const returnIndex = appModalReturnHistoryIndex ?? 0;
     const steps = router.state.location.state.__TSR_index - returnIndex;
+
     // Stepping back past this document's first entry reloads the page. Written as a negated
     // comparison so a missing (NaN) history index also falls back to client navigation.
     if (!(returnIndex > initialHistoryIndex && steps > 0)) return navigate({ href, replace: true });
+
     // Go back to the entry before the return page and push it again: only a push drops the
     // modal's entries from forward history, and reusing the old entry avoids a duplicate stop.
     const unsubscribe = router.history.subscribe(() => {
       unsubscribe();
       void navigate({ href });
     });
+
     router.history.go(-(steps + 1));
   };
 }

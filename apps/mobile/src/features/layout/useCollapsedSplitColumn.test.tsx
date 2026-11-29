@@ -14,7 +14,8 @@ const left = { key: "thread-a", name: "Thread" };
 const picked = { key: "thread-b", name: "Thread" };
 
 function routerState(routes: ReadonlyArray<{ key: string; name: string }>) {
-  return { key: "stack", index: routes.length - 1, routes } as unknown as NavigationState;
+  // SAFETY: the hook only reads `index` and each route's key and name.
+  return { key: "stack", index: routes.length - 1, routes } as NavigationState;
 }
 
 it("shows a thread picked while folded Back is still revealing the list", () => {
@@ -22,8 +23,10 @@ it("shows a thread picked while folded Back is still revealing the list", () => 
   let state = routerState([home, left]);
   const show = vi.fn();
   const navigation = { getState: () => state, dispatch: vi.fn() };
+  // SAFETY: the hook only calls `show` on the split host.
   const hostRef = { current: { show } as never };
   let split: ReturnType<typeof useCollapsedSplitColumn> | undefined;
+
   function Columns() {
     split = useCollapsedSplitColumn({
       hostRef,
@@ -32,10 +35,13 @@ it("shows a thread picked while folded Back is still revealing the list", () => 
       primaryKey: home.key,
       navigation,
     });
+
     return null;
   }
+
   const root = createRoot(document.createElement("div"));
   const render = () => act(() => root.render(<Columns />));
+
   try {
     render();
     act(() => split!.followAppearance("willDisappear", left.key));

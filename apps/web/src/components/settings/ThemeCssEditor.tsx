@@ -25,29 +25,36 @@ export function ThemeCssEditor({
     if (!document.execCommand("insertText", false, replacement)) {
       editor.setRangeText(replacement, editor.selectionStart, editor.selectionEnd, "end");
     }
+
     onChange(editor.value);
     updatePosition(editor);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const editor = event.currentTarget;
+
     if (event.key === "Escape" && (tabIndents || event.repeat)) {
       event.preventDefault();
       event.stopPropagation();
       setTabIndents(false);
+
       return;
     }
+
     if (event.key === "Tab" && tabIndents) {
       event.preventDefault();
       const start = editor.selectionStart;
       const end = editor.selectionEnd;
       const lineStart = start === 0 ? 0 : editor.value.lastIndexOf("\n", start - 1) + 1;
+
       if (start === end && !event.shiftKey) {
         replaceSelection(editor, "  ");
       } else if (start === end) {
         const indent = editor.value.slice(lineStart).match(/^(?: {1,2}|\t)/)?.[0] ?? "";
+
         if (!indent) return;
         editor.setSelectionRange(lineStart, lineStart + indent.length);
         replaceSelection(editor, "");
@@ -59,14 +66,17 @@ export function ThemeCssEditor({
         // A selection ending at a line's start leaves that next line untouched.
         const blockEnd = end > start && editor.value[end - 1] === "\n" ? end - 1 : end;
         const selected = editor.value.slice(lineStart, blockEnd);
+
         const replacement = selected
           .split("\n")
           .map((line) => (event.shiftKey ? line.replace(/^(?: {1,2}|\t)/, "") : `  ${line}`))
           .join("\n");
+
         editor.setSelectionRange(lineStart, blockEnd);
         replaceSelection(editor, replacement);
         editor.setSelectionRange(lineStart, lineStart + replacement.length);
       }
+
       updatePosition(editor);
     } else if (event.key === "Enter" && editor.selectionStart === editor.selectionEnd) {
       const precedingLine = editor.value.slice(0, editor.selectionStart).split("\n").at(-1) ?? "";

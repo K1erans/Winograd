@@ -2,14 +2,25 @@ import { describe, expect, it } from "@effect/vitest";
 
 import { GROK_COST_USD_TICKS_PER_DOLLAR, parseGrokLine } from "./usage.ts";
 
+interface GrokUsageTestEntry {
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly totalTokens?: number;
+  readonly cachedReadTokens?: number;
+  readonly cacheCreationTokens?: number;
+  readonly reasoningTokens?: number;
+  readonly costUsdTicks?: number;
+  readonly modelCalls?: number;
+}
+
 describe("parseGrokLine", () => {
   function turnCompleted(overrides?: {
     sessionId?: string;
     promptId?: string;
     timestamp?: number;
     agentTimestampMs?: number;
-    usage?: Record<string, unknown>;
-    modelUsage?: Record<string, Record<string, unknown>> | null;
+    usage?: GrokUsageTestEntry;
+    modelUsage?: Record<string, GrokUsageTestEntry> | null;
   }): string {
     const modelUsage =
       overrides && "modelUsage" in overrides
@@ -35,17 +46,29 @@ describe("parseGrokLine", () => {
           sessionUpdate: "turn_completed",
           prompt_id: overrides?.promptId ?? "prompt-1",
           stop_reason: "end_turn",
-          usage: {
-            inputTokens: 20_272,
-            outputTokens: 272,
-            totalTokens: 20_544,
-            cachedReadTokens: 11_264,
-            cacheCreationTokens: 0,
-            reasoningTokens: 180,
-            costUsdTicks: 230_272_000,
-            ...(modelUsage === null ? {} : { modelUsage }),
-            ...overrides?.usage,
-          },
+          usage:
+            modelUsage === null
+              ? {
+                  inputTokens: 20_272,
+                  outputTokens: 272,
+                  totalTokens: 20_544,
+                  cachedReadTokens: 11_264,
+                  cacheCreationTokens: 0,
+                  reasoningTokens: 180,
+                  costUsdTicks: 230_272_000,
+                  ...overrides?.usage,
+                }
+              : {
+                  inputTokens: 20_272,
+                  outputTokens: 272,
+                  totalTokens: 20_544,
+                  cachedReadTokens: 11_264,
+                  cacheCreationTokens: 0,
+                  reasoningTokens: 180,
+                  costUsdTicks: 230_272_000,
+                  modelUsage,
+                  ...overrides?.usage,
+                },
         },
         _meta: {
           eventId: "event-1",
@@ -180,9 +203,11 @@ describe("parseGrokLine", () => {
     const byModel = Object.fromEntries(records.map((record) => [record.model, record]));
     expect(byModel["grok-4.5"]?.reportedCostUsd).toBeCloseTo(0.75, 12);
     expect(byModel["grok-composer-2.5-fast"]?.reportedCostUsd).toBeCloseTo(0.25, 12);
+
     const sum =
       (byModel["grok-4.5"]?.reportedCostUsd ?? 0) +
       (byModel["grok-composer-2.5-fast"]?.reportedCostUsd ?? 0);
+
     expect(sum).toBeCloseTo(1, 12);
   });
 
@@ -212,9 +237,11 @@ describe("parseGrokLine", () => {
     const byModel = Object.fromEntries(records.map((record) => [record.model, record]));
     expect(byModel["grok-4.5"]?.reportedCostUsd).toBeCloseTo(0.4, 12);
     expect(byModel["grok-composer-2.5-fast"]?.reportedCostUsd).toBeCloseTo(0.6, 12);
+
     const sum =
       (byModel["grok-4.5"]?.reportedCostUsd ?? 0) +
       (byModel["grok-composer-2.5-fast"]?.reportedCostUsd ?? 0);
+
     expect(sum).toBeCloseTo(1, 12);
   });
 
@@ -242,9 +269,11 @@ describe("parseGrokLine", () => {
 
   it("keeps later turns that reuse a prompt id after the session resumes in a new process", () => {
     const first = parseGrokLine(turnCompleted({ promptId: "t3-xai-prompt-1" }))[0];
+
     const resumed = parseGrokLine(
       turnCompleted({ promptId: "t3-xai-prompt-1", agentTimestampMs: 1_786_459_000_000 }),
     )[0];
+
     const copied = parseGrokLine(turnCompleted({ promptId: "t3-xai-prompt-1" }))[0];
 
     expect(resumed?.dedupeKey).not.toBe(first?.dedupeKey);

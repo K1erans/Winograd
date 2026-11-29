@@ -58,6 +58,7 @@ describe("pullReference", () => {
       repository: "acme/web",
       number: 7,
     });
+
     for (const branch of ["123/fix", "feature/pull/42", "https://github.com/acme/web/pull/7"])
       assert.deepStrictEqual(pullReference(branch), { repository: null, number: null });
   });

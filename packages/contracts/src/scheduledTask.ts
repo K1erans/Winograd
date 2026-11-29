@@ -56,10 +56,12 @@ function isIsoWithOffset(value: string): boolean {
   const match = ISO_WITH_OFFSET.exec(value);
   // The server stores UTC, which must stay a four-digit year to decode again.
   const time = Date.parse(value);
+
   if (!match || !(time >= YEAR_0000 && time < YEAR_10000)) return false;
   const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+
   return days !== undefined && day >= 1 && day <= days;
 }
 
@@ -86,6 +88,7 @@ const ScheduledTaskWebhookSignatureFields = {
 export const ScheduledTaskWebhookSignature = Schema.Struct(
   ScheduledTaskWebhookSignatureFields,
 ).annotate({ description: "HMAC-SHA256 check on the raw body." });
+
 export type ScheduledTaskWebhookSignature = typeof ScheduledTaskWebhookSignature.Type;
 
 /** Matches how long the relay holds a request for an offline environment. */
@@ -101,6 +104,7 @@ export function isWebhookDedupeTemplate(template: string): boolean {
   const placeholders = /\{\{\s*(?:(?:body|headers|query)(?:\.[^{}.\s]+)*|request)\s*\}\}/g;
   const matches = [...template.matchAll(placeholders)];
   const remainder = template.replace(placeholders, "");
+
   return matches.length > 0 && !remainder.includes("{{") && !remainder.includes("}}");
 }
 
@@ -146,7 +150,9 @@ export const ScheduledTaskWebhookFilter = Schema.Union([
   description:
     "Path: `headers.x-event` or `body.action`. String compare. Objects pass only 'exists'. A `[]` segment matches any array item. `notEquals` passes only if no item equals.",
 });
+
 export type ScheduledTaskWebhookFilter = typeof ScheduledTaskWebhookFilter.Type;
+
 export type ScheduledTaskWebhookFilterOp = ScheduledTaskWebhookFilter["op"];
 
 const ScheduledTaskWebhookFilters = Schema.Array(ScheduledTaskWebhookFilter)
@@ -197,6 +203,7 @@ export const ScheduledTaskSchedule = Schema.Union([
   ScheduledTaskOnceSchedule,
   ScheduledTaskWebhookSchedule,
 ]);
+
 export type ScheduledTaskSchedule = typeof ScheduledTaskSchedule.Type;
 
 export const ScheduledTaskUpsertSchedule = Schema.Union([
@@ -212,9 +219,11 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
   ScheduledTaskOnceSchedule,
   ScheduledTaskUpsertWebhookSchedule,
 ]);
+
 export type ScheduledTaskUpsertSchedule = typeof ScheduledTaskUpsertSchedule.Type;
 
 export const ScheduledTaskRunStatus = Schema.Literals(["never", "running", "succeeded", "failed"]);
+
 export type ScheduledTaskRunStatus = typeof ScheduledTaskRunStatus.Type;
 
 export const ScheduledTaskWebhookEndpoint = Schema.Struct({
@@ -222,6 +231,7 @@ export const ScheduledTaskWebhookEndpoint = Schema.Struct({
   url: Schema.NullOr(TrimmedNonEmptyString),
   hasSecret: Schema.Boolean,
 });
+
 export type ScheduledTaskWebhookEndpoint = typeof ScheduledTaskWebhookEndpoint.Type;
 
 /**
@@ -229,6 +239,7 @@ export type ScheduledTaskWebhookEndpoint = typeof ScheduledTaskWebhookEndpoint.T
  * starts each later run in a new provider session there.
  */
 export const ScheduledTaskThreadMode = Schema.Literals(["new_thread", "continue", "fresh_session"]);
+
 export type ScheduledTaskThreadMode = typeof ScheduledTaskThreadMode.Type;
 
 /** Servers before thread modes omit it; their bound tasks continue the conversation. */
@@ -264,9 +275,11 @@ export const ScheduledTask = Schema.Struct({
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
 });
+
 export type ScheduledTask = typeof ScheduledTask.Type;
 
 export const ScheduledTaskListInput = Schema.Struct({});
+
 export type ScheduledTaskListInput = typeof ScheduledTaskListInput.Type;
 
 export const ScheduledTaskListResult = Schema.Struct({
@@ -274,6 +287,7 @@ export const ScheduledTaskListResult = Schema.Struct({
   /** The server's IANA zone for fixed-time schedules. Absent from older servers. */
   timeZone: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type ScheduledTaskListResult = typeof ScheduledTaskListResult.Type;
 
 export const ScheduledTaskUpsertInput = Schema.Struct({
@@ -301,32 +315,38 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
 });
+
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 
 export const ScheduledTaskSetEnabledInput = Schema.Struct({
   id: ScheduledTaskId,
   enabled: Schema.Boolean,
 });
+
 export type ScheduledTaskSetEnabledInput = typeof ScheduledTaskSetEnabledInput.Type;
 
 export const ScheduledTaskDeleteInput = Schema.Struct({
   id: ScheduledTaskId,
 });
+
 export type ScheduledTaskDeleteInput = typeof ScheduledTaskDeleteInput.Type;
 
 export const ScheduledTaskRunNowInput = Schema.Struct({
   id: ScheduledTaskId,
 });
+
 export type ScheduledTaskRunNowInput = typeof ScheduledTaskRunNowInput.Type;
 
 export const ScheduledTaskRotateWebhookTokenInput = Schema.Struct({
   id: ScheduledTaskId,
 });
+
 export type ScheduledTaskRotateWebhookTokenInput = typeof ScheduledTaskRotateWebhookTokenInput.Type;
 
 export const ScheduledTaskWebhookDeliveryId = TrimmedNonEmptyString.pipe(
   Schema.brand("ScheduledTaskWebhookDeliveryId"),
 );
+
 export type ScheduledTaskWebhookDeliveryId = typeof ScheduledTaskWebhookDeliveryId.Type;
 
 export const ScheduledTaskWebhookDeliveryOutcome = Schema.Literals([
@@ -340,6 +360,7 @@ export const ScheduledTaskWebhookDeliveryOutcome = Schema.Literals([
   "expired",
   "filtered",
 ]);
+
 export type ScheduledTaskWebhookDeliveryOutcome = typeof ScheduledTaskWebhookDeliveryOutcome.Type;
 
 export const ScheduledTaskWebhookDeliverySummary = Schema.Struct({
@@ -356,6 +377,7 @@ export const ScheduledTaskWebhookDeliverySummary = Schema.Struct({
   missingFields: Schema.Array(Schema.String),
   error: Schema.NullOr(Schema.String),
 });
+
 export type ScheduledTaskWebhookDeliverySummary = typeof ScheduledTaskWebhookDeliverySummary.Type;
 
 export const ScheduledTaskWebhookDelivery = Schema.Struct({
@@ -366,6 +388,7 @@ export const ScheduledTaskWebhookDelivery = Schema.Struct({
   bodyTruncated: Schema.Boolean,
   renderedPrompt: Schema.NullOr(Schema.String),
 });
+
 export type ScheduledTaskWebhookDelivery = typeof ScheduledTaskWebhookDelivery.Type;
 
 export const ScheduledTaskListWebhookDeliveriesInput = Schema.Struct({
@@ -377,12 +400,14 @@ export const ScheduledTaskListWebhookDeliveriesInput = Schema.Struct({
    */
   acceptAnyOutcome: Schema.optional(Schema.Boolean),
 });
+
 export type ScheduledTaskListWebhookDeliveriesInput =
   typeof ScheduledTaskListWebhookDeliveriesInput.Type;
 
 export const ScheduledTaskListWebhookDeliveriesResult = Schema.Struct({
   deliveries: Schema.Array(ScheduledTaskWebhookDeliverySummary),
 });
+
 export type ScheduledTaskListWebhookDeliveriesResult =
   typeof ScheduledTaskListWebhookDeliveriesResult.Type;
 
@@ -391,27 +416,32 @@ export const ScheduledTaskGetWebhookDeliveryInput = Schema.Struct({
   deliveryId: ScheduledTaskWebhookDeliveryId,
   acceptAnyOutcome: Schema.optional(Schema.Boolean),
 });
+
 export type ScheduledTaskGetWebhookDeliveryInput = typeof ScheduledTaskGetWebhookDeliveryInput.Type;
 
 export const ScheduledTaskGetWebhookDeliveryResult = Schema.Struct({
   delivery: ScheduledTaskWebhookDelivery,
 });
+
 export type ScheduledTaskGetWebhookDeliveryResult =
   typeof ScheduledTaskGetWebhookDeliveryResult.Type;
 
 export const ScheduledTaskMutationResult = Schema.Struct({
   task: ScheduledTask,
 });
+
 export type ScheduledTaskMutationResult = typeof ScheduledTaskMutationResult.Type;
 
 export const ScheduledTaskDeleteResult = Schema.Struct({
   id: ScheduledTaskId,
 });
+
 export type ScheduledTaskDeleteResult = typeof ScheduledTaskDeleteResult.Type;
 
 export const ScheduledTaskRunNowResult = Schema.Struct({
   task: ScheduledTask,
 });
+
 export type ScheduledTaskRunNowResult = typeof ScheduledTaskRunNowResult.Type;
 
 export class ScheduledTaskError extends Schema.TaggedError<ScheduledTaskError>()(

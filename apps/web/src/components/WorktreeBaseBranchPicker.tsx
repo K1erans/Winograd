@@ -36,9 +36,11 @@ export function WorktreeBaseBranchPicker({
   const messages = useMessages();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+
   const refreshLocalStatusForPicker = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
     reportFailure: false,
   });
+
   const branches = usePaginatedBranches(
     {
       environmentId,
@@ -47,6 +49,7 @@ export function WorktreeBaseBranchPicker({
     },
     messages,
   );
+
   const selectedRefQuery = useEnvironmentQuery(
     cwd && value
       ? vcsEnvironment.listRefs({
@@ -55,9 +58,11 @@ export function WorktreeBaseBranchPicker({
         })
       : null,
   );
+
   const selectedRef =
     branches.refs.find((branch) => branch.name === value) ??
     selectedRefQuery.data?.refs.find((branch) => branch.name === value);
+
   const label = resolveBranchTriggerLabel(
     {
       activeWorktreePath: null,
@@ -68,9 +73,11 @@ export function WorktreeBaseBranchPicker({
     },
     messages,
   );
+
   const branchByName = new Map(branches.refs.map((branch) => [branch.name, branch]));
   const items = [...branchByName.keys()];
   const hasNextPage = branches.data?.nextCursor != null;
+
   const statusText =
     branches.error ??
     (branches.isPending && branches.data === null
@@ -86,13 +93,17 @@ export function WorktreeBaseBranchPicker({
               },
             )
           : null);
+
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
+
     if (next && !open && cwd !== null) {
       void refreshLocalStatusForPicker({ environmentId, input: { cwd } });
     }
+
     if (!next) setQuery("");
   };
+
   return (
     <BranchPicker
       items={items}
@@ -114,6 +125,7 @@ export function WorktreeBaseBranchPicker({
       popupProps={{ align: "start", side: "bottom", className: "flex w-80 flex-col" }}
       renderItem={(name, index) => {
         const branch = branchByName.get(name);
+
         return branch ? (
           <BranchPickerRefItem
             branch={branch}

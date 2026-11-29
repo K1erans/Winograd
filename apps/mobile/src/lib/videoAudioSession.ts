@@ -19,6 +19,7 @@ function mediaPlaybackStarted(): void {
 /** expo-video never deactivates iOS playback, preventing interrupted apps from resuming. Include audio previews to avoid stopping them. */
 function mediaPlaybackStopped(): void {
   playingCount -= 1;
+
   if (playingCount > 0 || Platform.OS !== "ios") return;
   clearTimeout(releaseTimer);
   releaseTimer = setTimeout(() => {
@@ -32,16 +33,19 @@ const fullscreenListeners = new Set<() => void>();
 
 export function fullscreenVideoOpened(): void {
   fullscreenCount += 1;
+
   for (const listener of fullscreenListeners) listener();
 }
 
 export function fullscreenVideoClosed(): void {
   fullscreenCount -= 1;
+
   for (const listener of fullscreenListeners) listener();
 }
 
 function subscribeFullscreenVideo(listener: () => void): () => void {
   fullscreenListeners.add(listener);
+
   return () => {
     fullscreenListeners.delete(listener);
   };
@@ -60,6 +64,7 @@ export function useMediaAudioSessionHold(active: boolean): void {
   useEffect(() => {
     if (!active) return;
     mediaPlaybackStarted();
+
     return () => mediaPlaybackStopped();
   }, [active]);
 }

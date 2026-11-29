@@ -77,6 +77,7 @@ function traitsInput(
 function Column() {
   const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
   const traits = traitsInput(options, (next) => setOptions(next ?? []));
+
   return (
     <>
       <div data-model-picker-effort>
@@ -132,10 +133,12 @@ it("focuses a reasoning level by its first letter without selecting it", async (
   await expect
     .element(screen.getByRole("radio", { name: "Medium" }))
     .toHaveAttribute("aria-checked", "true");
+
   for (const key of ["{Control>}h{/Control}", "{Meta>}h{/Meta}", "{Alt>}h{/Alt}", "{Delete}"]) {
     await userEvent.keyboard(key);
     await expect.element(screen.getByRole("radio", { name: "Low" })).toHaveFocus();
   }
+
   await userEvent.keyboard("H");
   await expect.element(screen.getByRole("radio", { name: "High" })).toHaveFocus();
   // Wraps past the last level back to the first match.

@@ -59,6 +59,7 @@ const stopEarlierBackgroundWork = ({
     const started: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
     const interrupts: ProviderAdapter.ProviderAdapterV2InterruptInput[] = [];
     const interruptCalls = yield* Queue.unbounded<void>();
+
     const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
       instanceId,
       driver,
@@ -67,98 +68,169 @@ const stopEarlierBackgroundWork = ({
       openSession: (input) =>
         Effect.gen(function* () {
           const now = yield* DateTime.now;
-          return {
-            instanceId,
-            driver,
-            providerSessionId: input.providerSessionId,
-            providerSession: {
-              id: input.providerSessionId,
-              driver,
-              providerInstanceId: instanceId,
-              status: "ready",
-              cwd,
-              model: modelSelection.model,
-              capabilities: CodexProviderCapabilitiesV2,
-              createdAt: now,
-              updatedAt: now,
-              lastError: null,
-            },
-            events: Stream.fromQueue(events),
-            ...(failedStart
-              ? {
-                  hasPendingBackgroundWorkForThread: (providerThread) =>
-                    Effect.gen(function* () {
-                      if (
-                        !interrupts.some((input) => input.providerThread.id === providerThread.id)
-                      ) {
-                        return false;
-                      }
-                      if (backgroundWorkAfterStop === "unknown") {
-                        return yield* Effect.die("Background work probe failed");
-                      }
-                      return backgroundWorkAfterStop === "running";
-                    }),
-                }
-              : {}),
-            ensureThread: ({ threadId }) =>
-              Effect.succeed({
-                id: ProviderThreadId.make(`provider-thread:codex:${threadId}`),
+
+          return failedStart
+            ? {
+                instanceId,
                 driver,
-                providerInstanceId: instanceId,
                 providerSessionId: input.providerSessionId,
-                appThreadId: threadId,
-                ownerNodeId: null,
-                nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
-                nativeConversationHeadRef: null,
-                status: "idle",
-                firstRunOrdinal: null,
-                lastRunOrdinal: null,
-                handoffIds: [],
-                forkedFrom: null,
-                createdAt: now,
-                updatedAt: now,
-              }),
-            resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
-            startTurn: (turn) =>
-              Effect.gen(function* () {
-                started.push(turn);
-                yield* Queue.offer(events, {
-                  type: "provider_turn.updated",
+                providerSession: {
+                  id: input.providerSessionId,
                   driver,
-                  providerTurn: {
-                    id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
-                    providerThreadId: turn.providerThread.id,
-                    nodeId: turn.rootNodeId,
-                    runAttemptId: turn.attemptId,
-                    nativeTurnRef: {
+                  providerInstanceId: instanceId,
+                  status: "ready",
+                  cwd,
+                  model: modelSelection.model,
+                  capabilities: CodexProviderCapabilitiesV2,
+                  createdAt: now,
+                  updatedAt: now,
+                  lastError: null,
+                },
+                events: Stream.fromQueue(events),
+                hasPendingBackgroundWorkForThread: (providerThread) =>
+                  Effect.gen(function* () {
+                    if (
+                      !interrupts.some((input) => input.providerThread.id === providerThread.id)
+                    ) {
+                      return false;
+                    }
+
+                    if (backgroundWorkAfterStop === "unknown") {
+                      return yield* Effect.die("Background work probe failed");
+                    }
+
+                    return backgroundWorkAfterStop === "running";
+                  }),
+                ensureThread: ({ threadId }) =>
+                  Effect.succeed({
+                    id: ProviderThreadId.make(`provider-thread:codex:${threadId}`),
+                    driver,
+                    providerInstanceId: instanceId,
+                    providerSessionId: input.providerSessionId,
+                    appThreadId: threadId,
+                    ownerNodeId: null,
+                    nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+                    nativeConversationHeadRef: null,
+                    status: "idle",
+                    firstRunOrdinal: null,
+                    lastRunOrdinal: null,
+                    handoffIds: [],
+                    forkedFrom: null,
+                    createdAt: now,
+                    updatedAt: now,
+                  }),
+                resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+                startTurn: (turn) =>
+                  Effect.gen(function* () {
+                    started.push(turn);
+                    yield* Queue.offer(events, {
+                      type: "provider_turn.updated",
                       driver,
-                      nativeId: `native:${turn.attemptId}`,
-                      strength: "strong",
-                    },
-                    ordinal: turn.providerTurnOrdinal,
-                    status: "running",
-                    startedAt: now,
-                    completedAt: null,
-                  },
-                });
-              }),
-            steerTurn: () => Effect.die("unused"),
-            interruptTurn: (interrupt) =>
-              Effect.sync(() => {
-                interrupts.push(interrupt);
-              }).pipe(Effect.andThen(Queue.offer(interruptCalls, undefined))),
-            respondToRuntimeRequest: () => Effect.die("unused"),
-            readThreadSnapshot: () => Effect.die("unused"),
-            rollbackThread: () => Effect.die("unused"),
-            forkThread: () => Effect.die("unused"),
-          };
+                      providerTurn: {
+                        id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                        providerThreadId: turn.providerThread.id,
+                        nodeId: turn.rootNodeId,
+                        runAttemptId: turn.attemptId,
+                        nativeTurnRef: {
+                          driver,
+                          nativeId: `native:${turn.attemptId}`,
+                          strength: "strong",
+                        },
+                        ordinal: turn.providerTurnOrdinal,
+                        status: "running",
+                        startedAt: now,
+                        completedAt: null,
+                      },
+                    });
+                  }),
+                steerTurn: () => Effect.die("unused"),
+                interruptTurn: (interrupt) =>
+                  Effect.sync(() => {
+                    interrupts.push(interrupt);
+                  }).pipe(Effect.andThen(Queue.offer(interruptCalls, undefined))),
+                respondToRuntimeRequest: () => Effect.die("unused"),
+                readThreadSnapshot: () => Effect.die("unused"),
+                rollbackThread: () => Effect.die("unused"),
+                forkThread: () => Effect.die("unused"),
+              }
+            : {
+                instanceId,
+                driver,
+                providerSessionId: input.providerSessionId,
+                providerSession: {
+                  id: input.providerSessionId,
+                  driver,
+                  providerInstanceId: instanceId,
+                  status: "ready",
+                  cwd,
+                  model: modelSelection.model,
+                  capabilities: CodexProviderCapabilitiesV2,
+                  createdAt: now,
+                  updatedAt: now,
+                  lastError: null,
+                },
+                events: Stream.fromQueue(events),
+                ensureThread: ({ threadId }) =>
+                  Effect.succeed({
+                    id: ProviderThreadId.make(`provider-thread:codex:${threadId}`),
+                    driver,
+                    providerInstanceId: instanceId,
+                    providerSessionId: input.providerSessionId,
+                    appThreadId: threadId,
+                    ownerNodeId: null,
+                    nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+                    nativeConversationHeadRef: null,
+                    status: "idle",
+                    firstRunOrdinal: null,
+                    lastRunOrdinal: null,
+                    handoffIds: [],
+                    forkedFrom: null,
+                    createdAt: now,
+                    updatedAt: now,
+                  }),
+                resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+                startTurn: (turn) =>
+                  Effect.gen(function* () {
+                    started.push(turn);
+                    yield* Queue.offer(events, {
+                      type: "provider_turn.updated",
+                      driver,
+                      providerTurn: {
+                        id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                        providerThreadId: turn.providerThread.id,
+                        nodeId: turn.rootNodeId,
+                        runAttemptId: turn.attemptId,
+                        nativeTurnRef: {
+                          driver,
+                          nativeId: `native:${turn.attemptId}`,
+                          strength: "strong",
+                        },
+                        ordinal: turn.providerTurnOrdinal,
+                        status: "running",
+                        startedAt: now,
+                        completedAt: null,
+                      },
+                    });
+                  }),
+                steerTurn: () => Effect.die("unused"),
+                interruptTurn: (interrupt) =>
+                  Effect.sync(() => {
+                    interrupts.push(interrupt);
+                  }).pipe(Effect.andThen(Queue.offer(interruptCalls, undefined))),
+                respondToRuntimeRequest: () => Effect.die("unused"),
+                readThreadSnapshot: () => Effect.die("unused"),
+                rollbackThread: () => Effect.die("unused"),
+                forkThread: () => Effect.die("unused"),
+              };
         }),
     };
+
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const sink = yield* EventSink.EventSinkV2;
       const threadId = ThreadId.make("thread:background-work-stop");
+
       // This provider never confirms Stop, so Stop gives up waiting at its bound.
       const drainUnconfirmedStop = Effect.gen(function* () {
         const drained = yield* Effect.forkChild(worker.drain());
@@ -166,6 +238,7 @@ const stopEarlierBackgroundWork = ({
         yield* TestClock.adjust("2 seconds");
         yield* Fiber.join(drained);
       });
+
       const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
         orchestrator.streamDomainEvents.pipe(
           Stream.filter(predicate),
@@ -173,6 +246,7 @@ const stopEarlierBackgroundWork = ({
           Stream.runDrain,
           Effect.forkScoped,
         );
+
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("create"),
@@ -187,9 +261,11 @@ const stopEarlierBackgroundWork = ({
         createdBy: "user",
         creationSource: "web",
       });
+
       const running = yield* watch(
         (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
       );
+
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make("start-dev-server"),
@@ -203,6 +279,7 @@ const stopEarlierBackgroundWork = ({
       });
       yield* worker.drain();
       yield* Fiber.join(running);
+
       if (wakeAfterStop) {
         const send = (id: string, provider = false) =>
           orchestrator.dispatch({
@@ -216,6 +293,7 @@ const stopEarlierBackgroundWork = ({
             createdBy: provider ? "agent" : "user",
             creationSource: provider ? "provider" : "web",
           });
+
         yield* send("follow-up");
         yield* orchestrator.dispatch({
           type: "thread.stop",
@@ -240,8 +318,10 @@ const stopEarlierBackgroundWork = ({
         assert.isTrue(after.runs.find((run) => run.id === followUp?.id)?.queueHeld);
         assert.isTrue(after.runs.find((run) => run.id === wake?.id)?.queueHeld);
         assert.lengthOf(started, 1);
+
         return;
       }
+
       const first = started[0]!;
       const codexTurn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
       const devServerId = TurnItemId.make("turn-item:dev-server");
@@ -275,16 +355,20 @@ const stopEarlierBackgroundWork = ({
           },
         ],
       });
+
       if (stalledRun !== undefined) {
         const before = yield* orchestrator.getThreadProjection(threadId);
         const run = before.runs[0]!;
         const node = before.nodes.find((candidate) => candidate.id === run.rootNodeId)!;
         const attempt = before.attempts[0]!;
+
         if (stalledRun === "missing-session-terminal") {
           const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+
           const failed = yield* watch(
             (event) => event.type === "run.updated" && event.payload.status === "failed",
           );
+
           yield* sessions.release({
             providerSessionId: first.providerThread.providerSessionId!,
             reason: "runtime_error",
@@ -316,10 +400,12 @@ const stopEarlierBackgroundWork = ({
             ],
           });
         }
+
         const messageId = MessageId.make("partial-output");
         const item = before.turnItems.find((candidate) => candidate.id === devServerId)!;
         assert.ok(item.type === "command_execution");
         const terminalProviderTurn = stalledRun.endsWith("-terminal");
+
         if (terminalProviderTurn) {
           yield* sink.write({
             events: [
@@ -344,6 +430,7 @@ const stopEarlierBackgroundWork = ({
             ],
           });
         }
+
         yield* sink.write({
           events: [
             {
@@ -390,6 +477,7 @@ const stopEarlierBackgroundWork = ({
         const approvalRequestId = RuntimeRequestId.make("request:stalled-approval");
         const approvalNodeId = NodeId.make("node:stalled-approval");
         const approvalItemId = TurnItemId.make("turn-item:stalled-approval");
+
         if (stalledRun === "returned-interrupt") {
           yield* sink.write({
             events: [
@@ -459,6 +547,7 @@ const stopEarlierBackgroundWork = ({
             ],
           });
         }
+
         if (stalledRun === "superseded-attempt") {
           yield* sink.write({
             events: [
@@ -472,6 +561,7 @@ const stopEarlierBackgroundWork = ({
             ],
           });
         }
+
         yield* orchestrator.dispatch(
           stalledRun === "superseded-attempt"
             ? {
@@ -520,6 +610,7 @@ const stopEarlierBackgroundWork = ({
           interrupted ? 1 : 0,
         );
         assert.isEmpty(after.runs.filter((candidate) => candidate.status === "waiting"));
+
         if (stalledRun === "returned-interrupt") {
           assert.deepEqual(
             [
@@ -530,14 +621,17 @@ const stopEarlierBackgroundWork = ({
             ["cancelled", "interrupted", "interrupted"],
           );
         }
+
         return;
       }
+
       const settled = yield* watch(
         (event) =>
           event.type === "run.updated" &&
           event.payload.id === first.runId &&
           event.payload.status === "completed",
       );
+
       yield* Queue.offer(events, {
         type: "provider_turn.updated",
         driver,
@@ -558,10 +652,13 @@ const stopEarlierBackgroundWork = ({
 
       const codexProviderThread = (yield* orchestrator.getThreadProjection(threadId))
         .providerThreads[0]!;
+
       const backgroundTasks = [
         { taskId: "sleep", description: "Wait before the recheck", kind: "command" as const },
       ];
+
       const otherBackgroundTasks = [{ ...backgroundTasks[0]!, taskId: "other-sleep" }];
+
       const subagentThread = (name: string) =>
         Effect.gen(function* () {
           const subagentThreadId = ThreadId.make(`thread:${name}`);
@@ -607,13 +704,17 @@ const stopEarlierBackgroundWork = ({
               },
             ],
           });
+
           return { threadId: subagentThreadId, rootId };
         });
+
       const { threadId: reviewerThreadId, rootId: reviewerRootId } =
         yield* subagentThread("reviewer");
+
       const tester = yield* subagentThread("tester");
       const nestedSubagentId = NodeId.make("subagent:nested");
       const nestedItemId = TurnItemId.make("turn-item:nested-subagent");
+
       const nested = {
         threadId: reviewerThreadId,
         runId: null,
@@ -630,6 +731,7 @@ const stopEarlierBackgroundWork = ({
         completedAt: null,
         updatedAt: now,
       } as const;
+
       yield* sink.write({
         events: [
           ...(workflowMember
@@ -671,6 +773,7 @@ const stopEarlierBackgroundWork = ({
           },
         ],
       });
+
       if (workflowMember) {
         const memberRoot = (yield* orchestrator.getThreadProjection(tester.threadId)).nodes[0]!;
         yield* sink.write({
@@ -692,6 +795,7 @@ const stopEarlierBackgroundWork = ({
           ],
         });
       }
+
       const settledRun = (input: {
         readonly ordinal: number;
         readonly providerThreadId: ProviderThreadId;
@@ -704,6 +808,7 @@ const stopEarlierBackgroundWork = ({
         const attemptId = RunAttemptId.make(`attempt:${input.ordinal}`);
         const nodeId = NodeId.make(`node:${input.ordinal}`);
         const providerTurnId = ProviderTurnId.make(`provider-turn:${input.ordinal}`);
+
         const events: Array<OrchestrationV2DomainEvent> = [
           {
             id: EventId.make(`run:${input.ordinal}`),
@@ -789,7 +894,9 @@ const stopEarlierBackgroundWork = ({
             },
           },
         ];
+
         const item = input.runningItem;
+
         if (item !== undefined) {
           const base = {
             id: item.id,
@@ -807,6 +914,7 @@ const stopEarlierBackgroundWork = ({
             completedAt: null,
             updatedAt: now,
           } as const;
+
           events.push({
             id: EventId.make(`item:${input.ordinal}`),
             type: "turn-item.updated",
@@ -829,6 +937,7 @@ const stopEarlierBackgroundWork = ({
                     result: null,
                   },
           });
+
           if (item.kind === "subagent") {
             events.push({
               id: EventId.make(`subagent:${input.ordinal}`),
@@ -854,22 +963,34 @@ const stopEarlierBackgroundWork = ({
             });
           }
         }
+
         return { runId, providerTurnId, events };
       };
 
       const watcherId = TurnItemId.make("turn-item:watcher");
       const otherProviderThreadId = ProviderThreadId.make("provider-thread:other");
-      const watcherRun = settledRun({
-        ordinal: 2,
-        providerThreadId: olderStart ? otherProviderThreadId : codexProviderThread.id,
-        ...(olderStart ? {} : { runningItem: { id: watcherId, kind: "command" as const } }),
-      });
+
+      const watcherRun = settledRun(
+        olderStart
+          ? {
+              ordinal: 2,
+              providerThreadId: olderStart ? otherProviderThreadId : codexProviderThread.id,
+            }
+          : {
+              ordinal: 2,
+              providerThreadId: olderStart ? otherProviderThreadId : codexProviderThread.id,
+              runningItem: { id: watcherId, kind: "command" as const },
+            },
+      );
+
       const reviewerId = TurnItemId.make("turn-item:reviewer");
+
       const reviewerRun = settledRun({
         ordinal: 3,
         providerThreadId: codexProviderThread.id,
         runningItem: { id: reviewerId, kind: "subagent" },
       });
+
       const latestRun = settledRun({ ordinal: 4, providerThreadId: otherProviderThreadId });
       yield* sink.write({
         events: [
@@ -880,19 +1001,27 @@ const stopEarlierBackgroundWork = ({
             type: "provider-thread.updated",
             threadId,
             occurredAt: now,
-            payload: {
-              ...codexProviderThread,
-              id: otherProviderThreadId,
-              firstRunOrdinal: 4,
-              lastRunOrdinal: 4,
-              ...(failedStart ? { pendingBackgroundTasks: otherBackgroundTasks } : {}),
-            },
+            payload: failedStart
+              ? {
+                  ...codexProviderThread,
+                  id: otherProviderThreadId,
+                  firstRunOrdinal: 4,
+                  lastRunOrdinal: 4,
+                  pendingBackgroundTasks: otherBackgroundTasks,
+                }
+              : {
+                  ...codexProviderThread,
+                  id: otherProviderThreadId,
+                  firstRunOrdinal: 4,
+                  lastRunOrdinal: 4,
+                },
           },
           ...latestRun.events,
         ],
       });
 
       const failedRun = settledRun({ ordinal: 5, providerThreadId: codexProviderThread.id });
+
       if (failedStart) {
         yield* sink.write({
           events: [
@@ -933,6 +1062,7 @@ const stopEarlierBackgroundWork = ({
             }),
           ],
         });
+
         // The older turn reports an empty roster, but the refused run owns the row now.
         const clear = yield* sink.writeIfProviderThreadOwner({
           providerThreadId: codexProviderThread.id,
@@ -949,10 +1079,13 @@ const stopEarlierBackgroundWork = ({
             },
           ],
         });
+
         assert.isFalse(clear.committed);
+
         const beforeStop = (yield* orchestrator.getThreadProjection(threadId)).providerThreads.find(
           (thread) => thread.id === codexProviderThread.id,
         )!;
+
         assert.equal(beforeStop.lastRunOrdinal, 5);
         assert.deepEqual(beforeStop.pendingBackgroundTasks, backgroundTasks);
       }
@@ -961,6 +1094,7 @@ const stopEarlierBackgroundWork = ({
         const owner = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
           (run) => run.id === latestRun.runId,
         )!;
+
         yield* sink.write({
           events: [
             {
@@ -1012,6 +1146,7 @@ const stopEarlierBackgroundWork = ({
         const older = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
           (run) => run.id === watcherRun.runId,
         )!;
+
         yield* sink.write({
           events: [
             {
@@ -1033,17 +1168,28 @@ const stopEarlierBackgroundWork = ({
               commandId: CommandId.make("stop-background-work"),
               threadId,
             }
-          : {
-              type: "run.interrupt",
-              commandId: CommandId.make("stop-background-work"),
-              threadId,
-              runId: olderStart
-                ? watcherRun.runId
-                : failedStart
-                  ? failedRun.runId
-                  : latestRun.runId,
-              ...(stopWithQueue === undefined ? {} : { holdQueue: true }),
-            },
+          : stopWithQueue === undefined
+            ? {
+                type: "run.interrupt",
+                commandId: CommandId.make("stop-background-work"),
+                threadId,
+                runId: olderStart
+                  ? watcherRun.runId
+                  : failedStart
+                    ? failedRun.runId
+                    : latestRun.runId,
+              }
+            : {
+                type: "run.interrupt",
+                commandId: CommandId.make("stop-background-work"),
+                threadId,
+                runId: olderStart
+                  ? watcherRun.runId
+                  : failedStart
+                    ? failedRun.runId
+                    : latestRun.runId,
+                holdQueue: true,
+              },
       );
       yield* worker.drain();
 
@@ -1055,14 +1201,17 @@ const stopEarlierBackgroundWork = ({
         ],
       );
       const after = yield* orchestrator.getThreadProjection(threadId);
+
       if (olderStart) {
         assert.equal(after.runs.find((run) => run.id === watcherRun.runId)?.status, "interrupted");
       }
+
       if (stopWithQueue !== undefined) {
         assert.equal(after.runs.at(-1)?.status, "queued");
         assert.equal(after.runs.at(-1)?.queueHeld, true);
         assert.lengthOf(started, 1);
       }
+
       assert.deepEqual(
         [devServerId, ...(olderStart ? [] : [watcherId]), reviewerId].map(
           (id) => after.turnItems.find((item) => item.id === id)?.status,
@@ -1073,6 +1222,7 @@ const stopEarlierBackgroundWork = ({
       const reviewerThread = yield* orchestrator.getThreadProjection(reviewerThreadId);
       assert.equal(reviewerThread.nodes[0]?.status, "interrupted");
       assert.equal(reviewerThread.subagents[0]?.status, "interrupted");
+
       if (workflowMember) {
         assert.isUndefined(reviewerThread.turnItems.find((item) => item.id === nestedItemId));
         assert.equal(
@@ -1085,8 +1235,10 @@ const stopEarlierBackgroundWork = ({
           "interrupted",
         );
       }
+
       const testerThread = yield* orchestrator.getThreadProjection(tester.threadId);
       assert.equal(testerThread.nodes[0]?.status, "interrupted");
+
       if (failedStart) {
         assert.deepEqual(
           after.providerThreads.find((candidate) => candidate.id === codexProviderThread.id)

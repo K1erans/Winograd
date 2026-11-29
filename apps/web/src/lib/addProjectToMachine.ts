@@ -20,6 +20,7 @@ import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessT
 import { environmentProjectClonesAtom } from "../state/projectClones";
 import { projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
+import { Predicate } from "effect";
 
 /** Matches the server's read cap: a larger file would arrive truncated. */
 export const COPYABLE_FILE_MAX_BYTES = 1024 * 1024;
@@ -32,6 +33,7 @@ const DEFAULT_COPIED_FILE_NAME = /^(?:\.env(?:\..+)?|\.envrc|\.dev\.vars)$/;
 /** Env files are the ignored files people almost always want on a new machine. */
 export function isDefaultCopiedFile(path: string): boolean {
   const name = path.split("/").at(-1) ?? path;
+
   return DEFAULT_COPIED_FILE_NAME.test(name);
 }
 
@@ -49,6 +51,7 @@ export interface AddProjectToMachineInput {
 
 function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]): string {
   const error = squashAtomCommandFailure(result);
+
   return thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
 }
 
@@ -62,16 +65,20 @@ function waitForClone(environmentId: EnvironmentId, projectId: ProjectId) {
     let seen = false;
     let settled = false;
     let unsubscribe: (() => void) | null = null;
+
     const check = (clones: ReadonlyArray<ProjectCloneSnapshot>) => {
       if (settled) return;
       const clone = clones.find((candidate) => candidate.projectId === projectId);
+
       if (clone) seen = true;
       const result = clone?.phase === "done" ? clone : !clone && seen ? null : undefined;
+
       if (result === undefined) return;
       settled = true;
       unsubscribe?.();
       resolve(result);
     };
+
     unsubscribe = appAtomRegistry.subscribe(atom, check);
     check(appAtomRegistry.get(atom));
   });
@@ -94,6 +101,7 @@ const useFileCopies = create<{ copies: Readonly<Record<string, ProjectFileCopy>>
 function setFileCopy(key: string, copy: ProjectFileCopy | null) {
   useFileCopies.setState(({ copies }) => {
     const { [key]: _previous, ...rest } = copies;
+
     return { copies: copy === null ? rest : { ...rest, [key]: copy } };
   });
 }
@@ -124,15 +132,21 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
         }),
         { label: "Read file to copy", reportFailure: false, refresh: true },
       );
-      if (result._tag === "Failure") return { relativePath, error: failureMessage(result) };
+
+      if (Predicate.isTagged(result, "Failure"))
+        return { relativePath, error: failureMessage(result) };
+
       if (result.value.truncated) return { relativePath, error: m(msg("Too large to copy.")) };
+
       return { relativePath, contents: result.value.contents };
     }),
   );
 
   const requestedRef = { environmentId: input.target.environmentId, projectId: input.projectId };
   const requestedKey = scopedProjectKey(requestedRef);
+
   if (reads.length > 0) setFileCopy(requestedKey, { phase: "copying" });
+
   const started = await runAtomCommand(
     appAtomRegistry,
     sourceControlEnvironment.startProjectClone,
@@ -148,35 +162,45 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
     },
     { label: "Add project to machine", reportFailure: false },
   );
-  if (started._tag === "Failure") {
+
+  if (Predicate.isTagged(started, "Failure")) {
     setFileCopy(requestedKey, null);
     throw new Error(failureMessage(started));
   }
+
   // The server clones for the existing project when one already owns the empty destination.
   const { projectId } = started.value;
   const targetRef = { environmentId: input.target.environmentId, projectId };
   const copyKey = scopedProjectKey(targetRef);
+
   if (projectId !== input.projectId) {
     if (reads.length > 0) {
       setFileCopy(copyKey, { phase: "copying" });
       setFileCopy(requestedKey, null);
     }
   }
+
   void suggestAppAccessForRemote(input.target.environmentId, input.remoteUrl);
+
   if (reads.length === 0) return projectId;
 
   void (async () => {
     const clone = await waitForClone(input.target.environmentId, projectId);
+
     if (!clone) {
       setFileCopy(copyKey, null);
+
       return;
     }
+
     const failed: Array<string> = [];
+
     for (const read of reads) {
       if (!("contents" in read)) {
         failed.push(`${read.relativePath}: ${read.error}`);
         continue;
       }
+
       const written = await runAtomCommand(
         appAtomRegistry,
         projectEnvironment.writeFile,
@@ -192,9 +216,11 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
         },
         { label: "Copy file to machine", reportFailure: false },
       );
-      if (written._tag === "Failure")
+
+      if (Predicate.isTagged(written, "Failure"))
         failed.push(`${read.relativePath}: ${failureMessage(written)}`);
     }
+
     setFileCopy(
       copyKey,
       failed.length === 0
@@ -209,5 +235,6 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
           },
     );
   })();
+
   return projectId;
 }

@@ -9,17 +9,21 @@ describe("generate mobile Uniwind themes", () => {
     const css =
       NodeFS.readFileSync(NodePath.resolve(import.meta.dirname, "../global.css"), "utf8") +
       renderUniwindThemesCSS();
+
     const themes = new Map<string, Map<string, string>>(
       ["light", "dark", ...customThemeNames].map((name) => [name, new Map()]),
     );
+
     for (const [, name, body] of css.matchAll(/@variant ([\w-]+) \{([^}]+)\}/gu)) {
       const variables = themes.get(name!);
+
       for (const [, variable, value] of body!.matchAll(/(--[\w-]+):\s*([^;]+);/gu)) {
         variables?.set(variable!, value!.trim().toLowerCase());
       }
     }
 
     const lightVariables = themes.get("light")!;
+
     for (const [name, variables] of themes) {
       expect([...variables.keys()].sort(), name).toEqual([...lightVariables.keys()].sort());
       const isDark = name === "dark" || name.endsWith("-dark");

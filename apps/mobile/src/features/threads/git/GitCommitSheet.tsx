@@ -1,3 +1,4 @@
+import type { Types } from "effect";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { FitSheet } from "../../../components/ui/FitSheet";
@@ -70,38 +71,51 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
     selectedThread !== null && selectedThreadCwd !== null
       ? `${selectedThread.environmentId}\u0000${selectedThreadCwd}`
       : null;
+
   const retained = useAtomValue(retainedCommitDraftAtom, (entries) =>
     selectionKey === null ? undefined : entries.get(selectionKey),
   );
+
   const setRetainedCommitDraft = useAtomSet(retainedCommitDraftAtom);
   const [dialogCommitMessage, setDialogCommitMessage] = useState(retained?.commitMessage ?? "");
+
   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(
     retained?.excluded ?? new Set(),
   );
+
   const [previousRetained, setPreviousRetained] = useState(retained);
+
   if (previousRetained !== retained) {
     setPreviousRetained(retained);
+
     if (retained === undefined) {
       if (previousRetained?.excluded === excludedFiles) {
         setExcludedFiles(new Set());
       }
+
       if (previousRetained?.commitMessage === dialogCommitMessage) {
         setDialogCommitMessage("");
       }
     }
   }
+
   const [selectionBranch, setSelectionBranch] = useState(
     retained !== undefined ? retained.refName : (gitStatus.data?.refName ?? null),
   );
+
   const [consumedTransfer, setConsumedTransfer] = useState<typeof retained>();
+
   const createdBranch =
     retained !== consumedTransfer && retained?.refName === selectionBranch
       ? retained.createdBranch
       : undefined;
+
   const busy = gitState.gitOperationLabel !== null || createdBranch === null;
+
   if (gitStatus.data && selectionBranch !== gitStatus.data.refName && createdBranch !== null) {
     setSelectionBranch(gitStatus.data.refName);
     setConsumedTransfer(retained);
+
     if (createdBranch !== gitStatus.data.refName) {
       setExcludedFiles(new Set());
     }
@@ -116,30 +130,42 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
   const runCommitAction = async (featureBranch: boolean) => {
     if (!canWriteSourceControl || (featureBranch && !canCreateFeatureBranch)) return;
     const commitMessage = dialogCommitMessage.trim();
+
     const submitted = {
       refName: selectionBranch,
       excluded: excludedFiles,
       commitMessage: dialogCommitMessage,
       createdBranch: featureBranch ? null : createdBranch,
     };
+
     if (selectionKey !== null) {
       setRetainedCommitDraft((entries) => new Map(entries).set(selectionKey, submitted));
     }
+
     navigation.goBack();
     let checkedOutBranch: string | undefined;
-    const result = await gitActions.onRunSelectedThreadGitAction({
+
+    const actionInput: Types.Mutable<
+      Parameters<typeof gitActions.onRunSelectedThreadGitAction>[0]
+    > = {
       action: "commit",
       featureBranch,
-      ...(commitMessage ? { commitMessage } : {}),
-      ...(excludedFiles.size > 0 ? { filePaths: selectedFiles.map((file) => file.path) } : {}),
       onProgress: (event) => {
         if (event.kind === "action_failed") checkedOutBranch = event.createdBranch;
       },
-    });
+    };
+
+    if (commitMessage) actionInput.commitMessage = commitMessage;
+
+    if (excludedFiles.size > 0) actionInput.filePaths = selectedFiles.map((file) => file.path);
+
+    const result = await gitActions.onRunSelectedThreadGitAction(actionInput);
+
     if (selectionKey !== null) {
       setRetainedCommitDraft((entries) => {
         if (entries.get(selectionKey) !== submitted) return entries;
         const next = new Map(entries);
+
         if (result?.commit.status === "created") {
           next.delete(selectionKey);
         } else {
@@ -148,6 +174,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
             createdBranch: checkedOutBranch ?? createdBranch,
           });
         }
+
         return next;
       });
     }
@@ -234,6 +261,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
             const slash = file.path.lastIndexOf("/");
             const name = file.path.slice(slash + 1);
             const directory = slash >= 0 ? file.path.slice(0, slash) : null;
+
             return (
               <Pressable
                 key={file.path}
@@ -244,8 +272,10 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
                 onPress={() =>
                   setExcludedFiles((current) => {
                     const next = new Set(current);
+
                     if (next.has(file.path)) next.delete(file.path);
                     else next.add(file.path);
+
                     return next;
                   })
                 }

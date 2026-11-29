@@ -21,6 +21,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
+import { Predicate } from "effect";
 
 const inputKind = (kind: OrchestrationV2RuntimeRequest["kind"]): MilestoneInputKind | null => {
   switch (kind) {
@@ -52,8 +53,10 @@ const make = Effect.gen(function* () {
   const hub = yield* MilestoneHub.MilestoneHub;
   // A record updated again after a restart is not news unless its change is from after it.
   const since = yield* DateTime.now;
+
   const isNew = (at: DateTime.Utc | string) =>
-    DateTime.isGreaterThanOrEqualTo(typeof at === "string" ? DateTime.makeUnsafe(at) : at, since);
+    DateTime.isGreaterThanOrEqualTo(Predicate.isString(at) ? DateTime.makeUnsafe(at) : at, since);
+
   /** Each thread's waiting guest messages, so a resolution is told once and a closed link is seen. */
   const guestPending = new Map<ThreadId, Map<GuestMessageId, GuestShareId>>();
 
@@ -62,16 +65,27 @@ const make = Effect.gen(function* () {
     thread: OrchestrationV2AppThread,
     occurredAt: DateTime.Utc,
     actor: MilestoneActor,
-  ) => ({
-    id: MilestoneId.make(id),
-    occurredAt: DateTime.formatIso(occurredAt),
-    projectId: thread.projectId,
-    threadId: thread.id,
-    parentThreadId: thread.lineage.parentThreadId,
-    actor,
-    isSubagentChild: thread.lineage.relationshipToParent === "subagent",
-    ...(thread.workflowRun === undefined ? {} : { workflowRunId: thread.workflowRun.runId }),
-  });
+  ) =>
+    thread.workflowRun === undefined
+      ? {
+          id: MilestoneId.make(id),
+          occurredAt: DateTime.formatIso(occurredAt),
+          projectId: thread.projectId,
+          threadId: thread.id,
+          parentThreadId: thread.lineage.parentThreadId,
+          actor,
+          isSubagentChild: thread.lineage.relationshipToParent === "subagent",
+        }
+      : {
+          id: MilestoneId.make(id),
+          occurredAt: DateTime.formatIso(occurredAt),
+          projectId: thread.projectId,
+          threadId: thread.id,
+          parentThreadId: thread.lineage.parentThreadId,
+          actor,
+          isSubagentChild: thread.lineage.relationshipToParent === "subagent",
+          workflowRunId: thread.workflowRun.runId,
+        };
 
   const guestMilestones = (
     thread: OrchestrationV2AppThread,
@@ -81,6 +95,7 @@ const make = Effect.gen(function* () {
     const before = guestPending.get(thread.id) ?? new Map<GuestMessageId, GuestShareId>();
     const pending = new Map<GuestMessageId, GuestShareId>();
     const out: Array<MilestoneEvent> = [];
+
     const resolved = (
       shareId: GuestShareId,
       guestMessageId: GuestMessageId,
@@ -95,18 +110,21 @@ const make = Effect.gen(function* () {
         guestMessageId,
         resolution,
       });
+
     if (share !== null) {
-      const guest: MilestoneActor = {
-        type: "guest",
-        id: share.id,
-        ...(share.guestName === null ? {} : { label: share.guestName }),
-      };
+      const guest: MilestoneActor =
+        share.guestName === null
+          ? { type: "guest", id: share.id }
+          : { type: "guest", id: share.id, label: share.guestName };
+
       for (const message of share.messages) {
         if (message.status !== "pending") {
           if (before.has(message.id)) resolved(share.id, message.id, message.status);
           continue;
         }
+
         pending.set(message.id, share.id);
+
         if (before.has(message.id) || !isNew(message.submittedAt)) continue;
         out.push({
           ...envelope(`thread.guest_request:${message.id}`, thread, occurredAt, guest),
@@ -116,14 +134,17 @@ const make = Effect.gen(function* () {
         });
       }
     }
+
     // Gone from the share without an answer: the link was closed or replaced.
     for (const [guestMessageId, shareId] of before) {
       if (share?.messages.some((message) => message.id === guestMessageId) !== true) {
         resolved(shareId, guestMessageId, "closed");
       }
     }
+
     if (pending.size === 0) guestPending.delete(thread.id);
     else guestPending.set(thread.id, pending);
+
     return out;
   };
 
@@ -131,11 +152,14 @@ const make = Effect.gen(function* () {
   const handle: OrchestrationMilestones["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
       const out: Array<MilestoneEvent> = [];
+
       switch (event.type) {
         case "run.updated": {
           const run = event.payload;
+
           // A queued run cancelled before it started did no work worth telling of.
           if (run.startedAt === null || run.completedAt === null || !isNew(run.completedAt)) return;
+
           if (
             run.status !== "completed" &&
             run.status !== "failed" &&
@@ -144,6 +168,7 @@ const make = Effect.gen(function* () {
           ) {
             return;
           }
+
           const thread = yield* projections.getThread(event.threadId);
           out.push({
             ...envelope(`thread.run_settled:${run.id}`, thread, run.completedAt, {
@@ -156,10 +181,13 @@ const make = Effect.gen(function* () {
           });
           break;
         }
+
         case "runtime-request.updated": {
           const request = event.payload;
           const kind = inputKind(request.kind);
+
           if (kind === null) return;
+
           if (request.status === "pending") {
             if (!isNew(request.createdAt)) return;
             const thread = yield* projections.getThread(event.threadId);
@@ -173,6 +201,7 @@ const make = Effect.gen(function* () {
             });
           } else {
             const at = request.resolvedAt ?? event.occurredAt;
+
             if (!isNew(at)) return;
             const thread = yield* projections.getThread(event.threadId);
             out.push({
@@ -185,15 +214,19 @@ const make = Effect.gen(function* () {
               resolution: request.status,
             });
           }
+
           break;
         }
+
         case "thread.guest-share-updated":
           out.push(...guestMilestones(event.payload, event.occurredAt));
           break;
         case "message.updated": {
           const message = event.payload;
           const source = message.notification?.source;
+
           if (source?.kind !== "monitor" || source.pullRequest === undefined) return;
+
           if (!isNew(message.createdAt)) return;
           const stamps = [source.pullRequest, ...(source.otherPullRequests ?? [])];
           const thread = yield* projections.getThread(event.threadId);
@@ -214,9 +247,11 @@ const make = Effect.gen(function* () {
           });
           break;
         }
+
         default:
           return;
       }
+
       yield* Effect.forEach(out, hub.publish, { discard: true });
     },
     (effect, event) =>

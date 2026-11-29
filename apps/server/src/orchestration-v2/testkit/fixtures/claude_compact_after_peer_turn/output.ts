@@ -9,6 +9,7 @@ export function claudeCompactRuns(projection: OrchestrationV2ThreadProjection) {
   return projection.runs.map((run) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
     const items = projection.turnItems.filter((item) => item.runId === run.id);
+
     return {
       text: message?.text,
       fromUser: message?.createdBy === "user",
@@ -57,6 +58,7 @@ export function assertClaudeCompactAfterPeerTurnOutput(
       projection.providerTurns.find((turn) => turn.runAttemptId === run.activeAttemptId)
         ?.turnTokenUsage,
   );
+
   assert.deepInclude(usage[0], {
     outputTokens: 7,
     otherUsage: { inputTokens: 1015, outputTokens: 12 },

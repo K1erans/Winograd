@@ -35,6 +35,7 @@ describe("upgradeLegacyContextMessage", () => {
       const result = upgradeLegacyContextMessage(
         `Before ${review} after\n<${tag}>\n${body}\n</${tag}>${suffix}`,
       );
+
       expect(result.records[0]).toMatchObject(payload);
       expect(result.records.filter((record) => record.kind === "review-comment")).toHaveLength(
         suffix ? 2 : 1,
@@ -61,6 +62,7 @@ describe("upgradeLegacyContextMessage", () => {
   it("keeps whitespace in review comment file paths and section ids", () => {
     const text =
       '<review_comment sectionId="file:foo.txt " filePath="foo.txt " startIndex="1" endIndex="1">note</review_comment>';
+
     expect(upgradeLegacyContextMessage(text).records[0]).toMatchObject({
       filePath: "foo.txt ",
       sectionId: "file:foo.txt ",
@@ -76,6 +78,7 @@ describe("upgradeLegacyContextMessage", () => {
   it("preserves a review with an unterminated fence", () => {
     const text =
       '<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">\nNote\n```diff\n+ source\n</review_comment>';
+
     expect(upgradeLegacyContextMessage(text)).toEqual({ text, records: [] });
   });
 
@@ -95,6 +98,7 @@ describe("upgradeLegacyContextMessage", () => {
       const upgraded = upgradeLegacyContextMessage(
         `${prompt}\n<terminal_context>\n- Build line 7:\n  output\n</terminal_context>`,
       );
+
       expect(upgraded.text).toBe(
         `${prompt}\n\n[Build line 7](t3-context://v1/terminal/legacy_terminal_1)`,
       );
@@ -118,6 +122,7 @@ describe("upgradeLegacyContextMessage", () => {
         tag === "terminal_context"
           ? "- Build line 7:\n  output"
           : "- <button>:\n  html:\n    <button>Pay</button>";
+
       for (const body of [
         `unexpected prefix\n${entry}`,
         `${entry}\nunexpected suffix`,
@@ -141,15 +146,19 @@ describe("upgradeLegacyContextMessage", () => {
   it("preserves literal review tokens even beside real review blocks", () => {
     const review =
       '<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">note</review_comment>';
+
     const upgraded = upgradeLegacyContextMessage(
       `Literal \uE0000\uE000 before ${review} after \uE0007\uE000`,
     );
+
     expect(upgraded.text).toBe(
       "Literal \uE0000\uE000 before [f.ts line](t3-context://v1/review-comment/legacy_review-comment_1) after \uE0007\uE000",
     );
     expect(upgraded.records).toHaveLength(1);
+
     const unmatched =
       "Literal \uE0000\uE000 <review_comment>invalid</review_comment> \uE00099\uE000";
+
     expect(upgradeLegacyContextMessage(unmatched)).toEqual({ text: unmatched, records: [] });
   });
 
@@ -168,6 +177,7 @@ describe("upgradeLegacyContextMessage", () => {
         "</terminal_context>",
       ].join("\n"),
     );
+
     expect(upgraded.text).toBe(
       "Compare [Terminal line 10](t3-context://v1/terminal/legacy_terminal_2) and [Terminal lines 1-2](t3-context://v1/terminal/legacy_terminal_3) with [Terminal line 1](t3-context://v1/terminal/legacy_terminal_1)",
     );
@@ -200,6 +210,7 @@ describe("upgradeLegacyContextMessage", () => {
       "  7 | done",
       "</terminal_context>",
     ].join("\n");
+
     const upgraded = upgradeLegacyContextMessage(text);
     expect(upgraded.text).toBe(
       "Look at [Terminal 1 lines 509-510](t3-context://v1/terminal/legacy_terminal_1) and [Build line 7](t3-context://v1/terminal/legacy_terminal_2) please",
@@ -256,6 +267,7 @@ describe("upgradeLegacyContextMessage", () => {
       "    color: red;",
       "</element_context>",
     ].join("\n");
+
     const upgraded = upgradeLegacyContextMessage(text);
     expect(upgraded.text).toBe("fix this\n\n[<Button>](t3-context://v1/element/legacy_element_1)");
     expect(upgraded.records).toEqual([
@@ -287,6 +299,7 @@ describe("upgradeLegacyContextMessage", () => {
       "Targets: 1 selected element.",
       "</preview_annotation>",
     ].join("\n");
+
     const upgraded = upgradeLegacyContextMessage(text);
     expect(upgraded.records[0]).toMatchObject({
       kind: "preview-annotation",
@@ -303,6 +316,7 @@ describe("upgradeLegacyContextMessage", () => {
       "and this too",
       "</preview_annotation>",
     ].join("\n");
+
     expect(upgradeLegacyContextMessage(text).records[0]).toMatchObject({
       comment: "Change this\n<div>keep me</div>\nand this too",
     });
@@ -331,6 +345,7 @@ describe("upgradeLegacyContextMessage", () => {
       "</element_context>",
       "</preview_annotation>",
     ].join("\n");
+
     const upgraded = upgradeLegacyContextMessage(text);
     expect(upgraded.text).toBe(
       "bigger\n\n[Checkout](t3-context://v1/preview-annotation/legacy_preview-annotation_1)",
@@ -380,6 +395,7 @@ describe("upgradeLegacyContextMessage", () => {
         "</preview_annotation>",
       ].join("\n"),
     );
+
     expect(upgraded.text).toBe(
       "Explain this\n\n[Checkout](t3-context://v1/preview-annotation/legacy_preview-annotation_1)",
     );
@@ -407,6 +423,7 @@ describe("upgradeLegacyContextMessage", () => {
         "</preview_annotation>",
       ].join("\n"),
     );
+
     expect(upgraded.text).toBe(
       "Compare\n\n[First](t3-context://v1/preview-annotation/legacy_preview-annotation_1) [Second](t3-context://v1/preview-annotation/legacy_preview-annotation_2)",
     );
@@ -427,6 +444,7 @@ describe("upgradeLegacyContextMessage", () => {
       "</review_comment>",
       "After",
     ].join("\n");
+
     const upgraded = upgradeLegacyContextMessage(text);
     expect(upgraded.text).toBe(
       "Before\n[b.ts L4-L6](t3-context://v1/review-comment/legacy_review-comment_1)\nAfter",
@@ -454,6 +472,7 @@ describe("upgradeLegacyContextMessage", () => {
     const upgraded = upgradeLegacyContextMessage(
       `@build:7 ${review}\n\n<terminal_context>\n- Build line 7:\n  output\n</terminal_context>`,
     );
+
     expect(upgraded.text).toBe(
       "[Build line 7](t3-context://v1/terminal/legacy_terminal_1) [f.ts line](t3-context://v1/review-comment/legacy_review-comment_1)",
     );
@@ -485,6 +504,7 @@ describe("upgradeLegacyContextMessage", () => {
       "Page: P",
       "</preview_annotation>",
     ].join("\n");
+
     const upgraded = upgradeLegacyContextMessage(text);
     expect(upgraded.text).toBe(
       [

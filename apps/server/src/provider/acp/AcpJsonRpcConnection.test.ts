@@ -26,11 +26,13 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type * as EffectAcpProtocol from "effect-acp/protocol";
+import { Predicate } from "effect";
 
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const mockAgentPath = NodePath.join(__dirname, "../../../scripts/acp-mock-agent.ts");
 const mockAgentCommand = process.execPath;
 const mockAgentArgs = [mockAgentPath];
+
 const mockRuntimeOptions = {
   spawn: { command: mockAgentCommand, args: mockAgentArgs },
   cwd: process.cwd(),
@@ -42,6 +44,7 @@ const mockRuntimeOptions = {
 const setProcessEnv = (name: string, value: string) => {
   const previous = process.env[name];
   process.env[name] = value;
+
   return () => {
     if (previous === undefined) delete process.env[name];
     else process.env[name] = previous;
@@ -54,17 +57,20 @@ const isPromptStarted = (event: AcpSessionRuntime.AcpSessionRequestLogEvent) =>
 const isOutgoing = (tag: string) => (event: EffectAcpProtocol.AcpProtocolLogEvent) =>
   event.direction === "outgoing" &&
   event.stage === "decoded" &&
-  typeof event.payload === "object" &&
-  event.payload !== null &&
-  Reflect.get(event.payload, "tag") === tag;
+  Predicate.hasProperty(event.payload, "tag") &&
+  event.payload.tag === tag;
 
 // The methods the mock agent read, in order, keeping only the given ones.
 const readReceived = (requestLogPath: string, methods: ReadonlyArray<string>) =>
   NodeFS.readFileSync(requestLogPath, "utf8")
     .split("\n")
     .filter((line) => line.length > 0)
-    .map((line) => (JSON.parse(line) as { readonly method?: string }).method)
-    .filter((method) => method !== undefined && methods.includes(method));
+    .flatMap((line) => {
+      // SAFETY: each request log line is one JSON message the mock agent wrote with an optional method.
+      const method = (JSON.parse(line) as { readonly method?: string }).method;
+
+      return method !== undefined && methods.includes(method) ? [method] : [];
+    });
 
 // Prompts, then cancels while the prompt is held on its way out: in its started request record,
 // in its outgoing protocol log record, or by its fiber yielding every few operations. The cancel
@@ -90,6 +96,7 @@ const promptThenCancel = (input: {
     const testScope = yield* Scope.Scope;
     const runtimeMade = yield* Deferred.make<AcpSessionRuntime.AcpSessionRuntime["Service"]>();
     const cancelledFromLog = yield* Deferred.make<Fiber.Fiber<void, EffectAcpErrors.AcpError>>();
+
     const hold = (
       holdPrompt.cancelOn === "log"
         ? Deferred.await(runtimeMade).pipe(
@@ -103,6 +110,7 @@ const promptThenCancel = (input: {
       Effect.andThen(Deferred.succeed(promptHeld, undefined)),
       Effect.andThen(Deferred.await(promptReleased)),
     );
+
     const runtime = yield* AcpSessionRuntime.make({
       ...mockRuntimeOptions,
       spawn: {
@@ -121,22 +129,26 @@ const promptThenCancel = (input: {
       requestLogger: (event) =>
         holdPrompt.in === "request-log" && isPromptStarted(event) ? hold : Effect.void,
     });
+
     yield* Deferred.succeed(runtimeMade, runtime);
     const cancelReceived = yield* Deferred.make<void>();
     yield* runtime.getEvents().pipe(
       Stream.runForEach((event) => {
-        if (event._tag === "EventStreamBarrier") {
+        if (Predicate.isTagged(event, "EventStreamBarrier")) {
           return Deferred.succeed(event.acknowledge, undefined);
         }
-        if (event._tag === "ThoughtDelta" && event.text === "native-cancel-received") {
+
+        if (Predicate.isTagged(event, "ThoughtDelta") && event.text === "native-cancel-received") {
           return Deferred.succeed(cancelReceived, undefined);
         }
+
         return Effect.void;
       }),
       Effect.forkChild,
     );
     yield* runtime.start();
     const dispatched = yield* Deferred.make<void>();
+
     const prompt = yield* runtime
       .prompt({ prompt: [{ type: "text", text: "first" }] }, { dispatched })
       .pipe(
@@ -145,14 +157,17 @@ const promptThenCancel = (input: {
           : (effect) => effect,
         Effect.forkChild,
       );
+
     // A round trip: whatever was queued before it reaches the agent first.
     const roundTrip = runtime.request("_test/environment", {});
     let cancel: Fiber.Fiber<void, EffectAcpErrors.AcpError>;
+
     if (holdPrompt.in === "scheduler") {
       yield* Deferred.await(dispatched);
       cancel = yield* runtime.cancel.pipe(Effect.forkChild({ startImmediately: true }));
     } else {
       yield* Deferred.await(promptHeld);
+
       if (holdPrompt.cancelOn === "dispatch") {
         cancel = yield* Deferred.await(dispatched).pipe(
           Effect.andThen(runtime.cancel),
@@ -161,20 +176,25 @@ const promptThenCancel = (input: {
       } else {
         cancel = yield* Deferred.await(cancelledFromLog);
       }
+
       yield* roundTrip;
       yield* Deferred.succeed(promptReleased, undefined);
     }
+
     yield* Deferred.await(cancelReceived);
     yield* runtime.request("_test/finish-cancel", {});
     // The agent answers it only after reading every earlier line.
     yield* roundTrip;
+
     const received = readReceived(requestLogPath, [
       "session/prompt",
       "session/cancel",
       "_test/finish-cancel",
     ]);
+
     const promptExit = yield* Fiber.await(prompt);
     yield* Fiber.join(cancel);
+
     return { received, promptExit };
   }).pipe(Effect.scoped);
 
@@ -186,31 +206,43 @@ describe("AcpSessionRuntime", () => {
         const setupReplied = yield* Deferred.make<void>();
         const allowStartup = yield* Deferred.make<void>();
         const events: Array<AcpSessionRuntime.AcpSessionRuntimeEvent> = [];
-        const runtime = yield* AcpSessionRuntime.make({
-          ...mockRuntimeOptions,
-          ...(setupMethod === "session/resume"
+
+        const runtime = yield* AcpSessionRuntime.make(
+          setupMethod === "session/resume"
             ? {
+                ...mockRuntimeOptions,
                 spawn: {
                   ...mockRuntimeOptions.spawn,
                   env: { T3_ACP_SESSION_LIFECYCLE: "1" },
                 },
                 resumeSessionId: "mock-session-1",
                 resumeMethod: "resume" as const,
+                requestLogger: (event) =>
+                  event.method === setupMethod && event.status === "succeeded"
+                    ? Deferred.succeed(setupReplied, undefined).pipe(
+                        Effect.andThen(Deferred.await(allowStartup)),
+                      )
+                    : Effect.void,
               }
-            : {}),
-          requestLogger: (event) =>
-            event.method === setupMethod && event.status === "succeeded"
-              ? Deferred.succeed(setupReplied, undefined).pipe(
-                  Effect.andThen(Deferred.await(allowStartup)),
-                )
-              : Effect.void,
-        });
+            : {
+                ...mockRuntimeOptions,
+                requestLogger: (event) =>
+                  event.method === setupMethod && event.status === "succeeded"
+                    ? Deferred.succeed(setupReplied, undefined).pipe(
+                        Effect.andThen(Deferred.await(allowStartup)),
+                      )
+                    : Effect.void,
+              },
+        );
+
         yield* runtime.getEvents().pipe(
           Stream.runForEach((event) => {
-            if (event._tag === "EventStreamBarrier") {
+            if (Predicate.isTagged(event, "EventStreamBarrier")) {
               return Deferred.succeed(event.acknowledge, undefined);
             }
+
             events.push(event);
+
             return Effect.void;
           }),
           Effect.forkChild,
@@ -244,9 +276,13 @@ describe("AcpSessionRuntime", () => {
     Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.make(mockRuntimeOptions);
       yield* runtime.start();
+
       const updates = yield* Stream.toPull(
-        runtime.getEvents().pipe(Stream.filter((event) => event._tag === "ConfigOptionsUpdated")),
+        runtime
+          .getEvents()
+          .pipe(Stream.filter((event) => Predicate.isTagged(event, "ConfigOptionsUpdated"))),
       );
+
       const selected = yield* runtime.setConfigOption("model", "composer-2");
       expect((yield* updates)[0]?.configOptions).toEqual(selected.configOptions);
       yield* runtime.request("_test/startup-metadata", {});
@@ -260,6 +296,7 @@ describe("AcpSessionRuntime", () => {
       const cancelReceived = yield* Deferred.make<void>();
       const events: Array<AcpSessionRuntime.AcpSessionRuntimeEvent> = [];
       let promptRequests = 0;
+
       const runtime = yield* AcpSessionRuntime.make({
         ...mockRuntimeOptions,
         spawn: {
@@ -273,31 +310,45 @@ describe("AcpSessionRuntime", () => {
               promptRequests += 1;
           }),
       });
+
       yield* runtime.getEvents().pipe(
         Stream.runForEach((event) => {
-          if (event._tag === "EventStreamBarrier") {
+          if (Predicate.isTagged(event, "EventStreamBarrier")) {
             return Deferred.succeed(event.acknowledge, undefined);
           }
+
           events.push(event);
-          if (event._tag === "ToolCallUpdated" && event.toolCall.status === "inProgress") {
+
+          if (
+            Predicate.isTagged(event, "ToolCallUpdated") &&
+            event.toolCall.status === "inProgress"
+          ) {
             return Deferred.succeed(toolStarted, undefined);
           }
-          if (event._tag === "ThoughtDelta" && event.text === "native-cancel-received") {
+
+          if (
+            Predicate.isTagged(event, "ThoughtDelta") &&
+            event.text === "native-cancel-received"
+          ) {
             return Deferred.succeed(cancelReceived, undefined);
           }
+
           return Effect.void;
         }),
         Effect.forkChild,
       );
       yield* runtime.start();
+
       const prompt = yield* runtime
         .prompt({
           prompt: [{ type: "text", text: "first" }],
         })
         .pipe(Effect.forkChild);
+
       yield* Deferred.await(toolStarted);
       const cancellation = yield* runtime.cancel.pipe(Effect.forkChild);
       yield* Deferred.await(cancelReceived);
+
       const replacement = yield* runtime
         .prompt({
           prompt: [{ type: "text", text: "second" }],
@@ -317,23 +368,28 @@ describe("AcpSessionRuntime", () => {
       expect(
         events.some(
           (event) =>
-            event._tag === "ToolCallUpdated" &&
+            Predicate.isTagged(event, "ToolCallUpdated") &&
             event.toolCall.status === "failed" &&
             event.toolCall.detail === "Cancelled.",
         ),
       ).toBe(true);
+
       const cancelledDelta = events.find(
-        (event) => event._tag === "ContentDelta" && event.text === "Request cancelled.",
+        (event) => Predicate.isTagged(event, "ContentDelta") && event.text === "Request cancelled.",
       );
+
       expect(cancelledDelta?._tag).toBe("ContentDelta");
+
       if (cancelledDelta?._tag === "ContentDelta") {
         expect(
           events.filter(
             (event) =>
-              event._tag === "AssistantItemCompleted" && event.itemId === cancelledDelta.itemId,
+              Predicate.isTagged(event, "AssistantItemCompleted") &&
+              event.itemId === cancelledDelta.itemId,
           ),
         ).toHaveLength(1);
       }
+
       expect(yield* Fiber.join(replacement)).toMatchObject({ stopReason: "end_turn" });
       expect(promptRequests).toBe(2);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
@@ -343,6 +399,7 @@ describe("AcpSessionRuntime", () => {
     Effect.gen(function* () {
       const stopped = yield* Deferred.make<string>();
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
       const runtime = yield* AcpSessionRuntime.make(mockRuntimeOptions).pipe(
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
@@ -368,13 +425,16 @@ describe("AcpSessionRuntime", () => {
           stop: (unit) => Deferred.succeed(stopped, unit).pipe(Effect.asVoid),
         }),
       );
+
       yield* runtime.start();
       expect(yield* Deferred.isDone(stopped)).toBe(false);
       yield* runtime.notify("_test/exit", {});
       const events = yield* runtime.getEvents().pipe(Stream.take(1), Stream.runCollect);
       expect(yield* Deferred.await(stopped)).toBe("t3code-acp-test.scope");
       const event = events[0];
-      expect(event).toMatchObject({ _tag: "ConnectionTerminated", error: { code: 19 } });
+      expect(event).toHaveProperty("_tag", "ConnectionTerminated");
+      expect(event).toMatchObject({ error: { code: 19 } });
+
       if (event?._tag !== "ConnectionTerminated") return;
       expect(
         yield* runtime
@@ -400,6 +460,7 @@ describe("AcpSessionRuntime", () => {
   it.effect("retires a native runtime when its prompt caller is interrupted", () =>
     Effect.gen(function* () {
       const dispatched = yield* Deferred.make<void>();
+
       const runtime = yield* AcpSessionRuntime.make({
         ...mockRuntimeOptions,
         spawn: {
@@ -408,7 +469,9 @@ describe("AcpSessionRuntime", () => {
         },
         cancelBehavior: "wait-for-prompt",
       });
+
       yield* runtime.start();
+
       const prompt = yield* runtime
         .prompt(
           {
@@ -417,16 +480,18 @@ describe("AcpSessionRuntime", () => {
           { dispatched },
         )
         .pipe(Effect.forkChild);
+
       yield* Deferred.await(dispatched);
       yield* Fiber.interrupt(prompt);
+
       const events = yield* runtime.getEvents().pipe(
-        Stream.filter((event) => event._tag === "ConnectionTerminated"),
+        Stream.filter((event) => Predicate.isTagged(event, "ConnectionTerminated")),
         Stream.take(1),
         Stream.runCollect,
       );
-      expect(events[0]).toMatchObject({
-        error: { _tag: "AcpTransportError", method: "session/prompt" },
-      });
+
+      expect(events[0]).toHaveProperty("error._tag", "AcpTransportError");
+      expect(events[0]).toMatchObject({ error: { method: "session/prompt" } });
       expect(
         yield* runtime
           .prompt({
@@ -443,17 +508,21 @@ describe("AcpSessionRuntime", () => {
         detail: "Sign in before continuing.",
         cause: undefined,
       });
+
       const runtime = yield* AcpSessionRuntime.make({
         ...mockRuntimeOptions,
         spawn: { ...mockRuntimeOptions.spawn, env: { T3_ACP_FLOOD_STDERR: "1" } },
         onStderr: () => Effect.fail(failure),
       });
+
       expect(yield* runtime.start().pipe(Effect.flip)).toBe(failure);
+
       const events = yield* runtime.getEvents().pipe(
-        Stream.filter((event) => event._tag === "ConnectionTerminated"),
+        Stream.filter((event) => Predicate.isTagged(event, "ConnectionTerminated")),
         Stream.take(1),
         Stream.runCollect,
       );
+
       expect(events[0]?.error).toBe(failure);
       expect(yield* runtime.initialize().pipe(Effect.flip)).toBe(failure);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
@@ -483,6 +552,7 @@ describe("AcpSessionRuntime", () => {
           ],
         },
       });
+
       const error = yield* runtime.start().pipe(Effect.flip);
       assert.instanceOf(error, EffectAcpErrors.AcpProcessExitedError);
       expect(error.code).toBe(testCase.code);
@@ -495,6 +565,7 @@ describe("AcpSessionRuntime", () => {
       expect(error.message).toBe(
         `${testCase.signal ? "ACP process exited after signal SIGTERM" : "ACP process exited with code 1"}\nInvalid project config: Unrecognized key in cli.json\nAuthorization: Bearer [redacted]`,
       );
+
       if (testCase.signal) {
         expect(error.cause).toMatchObject({
           reason: {
@@ -510,23 +581,29 @@ describe("AcpSessionRuntime", () => {
   it.effect("drains large stderr output and keeps auth-sized logging chunks", () =>
     Effect.gen(function* () {
       const lengths: Array<number> = [];
+
       for (const logStderr of [false, true]) {
         yield* Effect.gen(function* () {
-          const runtime = yield* AcpSessionRuntime.make({
-            ...mockRuntimeOptions,
-            spawn: { ...mockRuntimeOptions.spawn, env: { T3_ACP_FLOOD_STDERR: "1" } },
-            ...(logStderr
+          const runtime = yield* AcpSessionRuntime.make(
+            logStderr
               ? {
+                  ...mockRuntimeOptions,
+                  spawn: { ...mockRuntimeOptions.spawn, env: { T3_ACP_FLOOD_STDERR: "1" } },
                   onStderr: (text: string) =>
                     Effect.sync(() => {
                       lengths.push(text.length);
                     }),
                 }
-              : {}),
-          });
+              : {
+                  ...mockRuntimeOptions,
+                  spawn: { ...mockRuntimeOptions.spawn, env: { T3_ACP_FLOOD_STDERR: "1" } },
+                },
+          );
+
           expect(yield* runtime.initialize()).toMatchObject({ protocolVersion: 2 });
         }).pipe(Effect.scoped);
       }
+
       expect(lengths.length).toBeGreaterThan(0);
       expect(Math.max(...lengths)).toBeGreaterThanOrEqual(16_384);
       expect(Math.max(...lengths)).toBeLessThanOrEqual(32_768);
@@ -538,14 +615,17 @@ describe("AcpSessionRuntime", () => {
       const scope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
         Scope.close(scope, Exit.void),
       );
+
       const barrierReceived = yield* Deferred.make<void>();
+
       const runtime = yield* AcpSessionRuntime.make(mockRuntimeOptions).pipe(
         Effect.provideService(Scope.Scope, scope),
       );
+
       yield* runtime.start();
       yield* runtime.getEvents().pipe(
         Stream.runForEach((event) =>
-          event._tag === "EventStreamBarrier"
+          Predicate.isTagged(event, "EventStreamBarrier")
             ? Deferred.succeed(barrierReceived, undefined).pipe(Effect.andThen(Effect.never))
             : Effect.void,
         ),
@@ -556,10 +636,9 @@ describe("AcpSessionRuntime", () => {
       yield* Scope.close(scope, Exit.void);
       yield* Fiber.join(drain);
       yield* runtime.drainEvents;
-      expect(yield* runtime.initialize().pipe(Effect.flip)).toMatchObject({
-        _tag: "AcpTransportError",
-        detail: "The ACP session runtime is closed.",
-      });
+      const closedError = yield* runtime.initialize().pipe(Effect.flip);
+      expect(closedError).toHaveProperty("_tag", "AcpTransportError");
+      expect(closedError).toMatchObject({ detail: "The ACP session runtime is closed." });
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
@@ -576,15 +655,24 @@ describe("AcpSessionRuntime", () => {
           Effect.sync(() => setProcessEnv("T3_ACP_RUNTIME_AMBIENT", "sentinel")),
           (restore) => Effect.sync(restore),
         );
+
         const runtime = yield* AcpSessionRuntime.make({
           ...mockRuntimeOptions,
-          spawn: {
-            command: process.execPath,
-            args: mockAgentArgs,
-            ...(extendEnv === undefined ? {} : { extendEnv }),
-            env: { T3_ACP_RUNTIME_EXPLICIT: "kept" },
-          },
+          spawn:
+            extendEnv === undefined
+              ? {
+                  command: process.execPath,
+                  args: mockAgentArgs,
+                  env: { T3_ACP_RUNTIME_EXPLICIT: "kept" },
+                }
+              : {
+                  command: process.execPath,
+                  args: mockAgentArgs,
+                  extendEnv,
+                  env: { T3_ACP_RUNTIME_EXPLICIT: "kept" },
+                },
         });
+
         yield* runtime.initialize();
         expect(yield* runtime.request("_test/environment", {})).toEqual({
           inherited: false,
@@ -606,6 +694,7 @@ describe("AcpSessionRuntime", () => {
 
   it.effect("prefers MCP-over-ACP only when the agent advertises that transport", () => {
     const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
+
     return Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
       yield* runtime.start();
@@ -613,6 +702,7 @@ describe("AcpSessionRuntime", () => {
       const created = requestEvents.find(
         (event) => event.method === "session/new" && event.status === "started",
       );
+
       expect(created?.payload).toMatchObject({
         mcpServers: [{ type: "acp", name: "t3-code", serverId: "t3-code" }],
       });
@@ -645,6 +735,7 @@ describe("AcpSessionRuntime", () => {
 
   it.effect("supports v2 session deletion and secret-safe provider management", () => {
     const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
+
     return Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
       yield* runtime.start();
@@ -670,6 +761,7 @@ describe("AcpSessionRuntime", () => {
       const setRequest = requestEvents.find(
         (event) => event.method === "providers/set" && event.status === "started",
       );
+
       expect(setRequest?.payload).toMatchObject({
         headers: { Authorization: "[redacted]" },
       });
@@ -697,12 +789,13 @@ describe("AcpSessionRuntime", () => {
 
   it.effect("authenticates explicitly typed v2 agent methods and retries session creation", () => {
     const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
+
     return Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
       const started = yield* runtime.start();
       expect(started.sessionId).toBe("mock-session-1");
       expect(
-        requestEvents.filter((event) => event.status === "started").map((event) => event.method),
+        requestEvents.flatMap((event) => (event.status === "started" ? [event.method] : [])),
       ).toEqual(["initialize", "session/new", "authenticate", "session/new"]);
       expect(
         requestEvents.filter(
@@ -742,6 +835,7 @@ describe("AcpSessionRuntime", () => {
   it.effect("can surface auth-required without authenticating during discovery", () => {
     const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
     let advertisedAuthMethodName: string | undefined;
+
     return Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
       const result = yield* Effect.result(runtime.start());
@@ -749,7 +843,7 @@ describe("AcpSessionRuntime", () => {
       expect(Result.isFailure(result)).toBe(true);
       expect(advertisedAuthMethodName).toBe("Mock agent authentication");
       expect(
-        requestEvents.filter((event) => event.status === "started").map((event) => event.method),
+        requestEvents.flatMap((event) => (event.status === "started" ? [event.method] : [])),
       ).toEqual(["initialize", "session/new"]);
     }).pipe(
       Effect.provide(
@@ -792,6 +886,7 @@ describe("AcpSessionRuntime", () => {
       const promptResult = yield* runtime.prompt({
         prompt: [{ type: "text", text: "hi" }],
       });
+
       expect(promptResult).toMatchObject({ stopReason: "end_turn" });
 
       const notes = Array.from(yield* Stream.runCollect(Stream.take(runtime.getEvents(), 4)));
@@ -802,19 +897,23 @@ describe("AcpSessionRuntime", () => {
         "ContentDelta",
         "AssistantItemCompleted",
       ]);
-      const planUpdate = notes.find((note) => note._tag === "PlanUpdated");
+      const planUpdate = notes.find((note) => Predicate.isTagged(note, "PlanUpdated"));
       expect(planUpdate?._tag).toBe("PlanUpdated");
+
       if (planUpdate?._tag === "PlanUpdated") {
         expect(planUpdate.payload).toMatchObject({
           nativePlanId: "mock-plan",
           kind: "items",
         });
+
         if (planUpdate.payload.kind === "items") {
           expect(planUpdate.payload.plan).toHaveLength(2);
         }
       }
+
       const assistantStart = notes[1];
       const assistantDelta = notes[2];
+
       if (
         assistantStart?._tag === "AssistantItemStarted" &&
         assistantDelta?._tag === "ContentDelta"
@@ -849,8 +948,13 @@ describe("AcpSessionRuntime", () => {
       });
 
       const events = Array.from(yield* Stream.runCollect(Stream.take(runtime.getEvents(), 4)));
-      const assistantStart = events.find((event) => event._tag === "AssistantItemStarted");
+
+      const assistantStart = events.find((event) =>
+        Predicate.isTagged(event, "AssistantItemStarted"),
+      );
+
       expect(assistantStart?._tag).toBe("AssistantItemStarted");
+
       return assistantStart?._tag === "AssistantItemStarted" ? assistantStart.itemId : "";
     }).pipe(
       Effect.provide(
@@ -883,6 +987,7 @@ describe("AcpSessionRuntime", () => {
       const promptResult = yield* runtime.prompt({
         prompt: [{ type: "text", text: "hi" }],
       });
+
       expect(promptResult).toMatchObject({ stopReason: "end_turn" });
 
       const notes = Array.from(yield* Stream.runCollect(Stream.take(runtime.getEvents(), 4)));
@@ -894,11 +999,10 @@ describe("AcpSessionRuntime", () => {
       ]);
       expect(
         notes
-          .filter((note) => note._tag === "ContentDelta")
-          .map((note) => note.text)
+          .flatMap((note) => (Predicate.isTagged(note, "ContentDelta") ? [note.text] : []))
           .join(""),
       ).toBe("root before child root after child");
-      expect(notes.some((note) => note._tag === "ToolCallUpdated")).toBe(false);
+      expect(notes.some((note) => Predicate.isTagged(note, "ToolCallUpdated"))).toBe(false);
     }).pipe(
       Effect.provide(
         AcpSessionRuntime.layer({
@@ -927,6 +1031,7 @@ describe("AcpSessionRuntime", () => {
       const promptResult = yield* runtime.prompt({
         prompt: [{ type: "text", text: "hi" }],
       });
+
       expect(promptResult).toMatchObject({ stopReason: "end_turn" });
 
       const notes = Array.from(yield* Stream.runCollect(Stream.take(runtime.getEvents(), 7)));
@@ -948,6 +1053,7 @@ describe("AcpSessionRuntime", () => {
       expect(firstStarted?._tag).toBe("AssistantItemStarted");
       expect(firstCompleted?._tag).toBe("AssistantItemCompleted");
       expect(secondStarted?._tag).toBe("AssistantItemStarted");
+
       if (
         firstStarted?._tag === "AssistantItemStarted" &&
         firstDelta?._tag === "ContentDelta" &&
@@ -998,15 +1104,17 @@ describe("AcpSessionRuntime", () => {
         "ContentDelta",
         "AssistantItemCompleted",
       ]);
+
       const itemIds = new Set(
         notes.flatMap((note) =>
-          note._tag === "ContentDelta" ||
-          note._tag === "AssistantItemStarted" ||
-          note._tag === "AssistantItemCompleted"
+          Predicate.isTagged(note, "ContentDelta") ||
+          Predicate.isTagged(note, "AssistantItemStarted") ||
+          Predicate.isTagged(note, "AssistantItemCompleted")
             ? [note.itemId]
             : [],
         ),
       );
+
       expect(itemIds.size).toBe(1);
     }).pipe(
       Effect.provide(
@@ -1034,6 +1142,7 @@ describe("AcpSessionRuntime", () => {
       const promptResult = yield* runtime.prompt({
         prompt: [{ type: "text", text: "hi" }],
       });
+
       expect(promptResult).toMatchObject({ stopReason: "end_turn" });
 
       const notes = Array.from(yield* Stream.runCollect(Stream.take(runtime.getEvents(), 3)));
@@ -1042,14 +1151,17 @@ describe("AcpSessionRuntime", () => {
         "ToolCallUpdated",
         "ToolCallUpdated",
       ]);
+
       const toolCalls = notes.flatMap((note) =>
-        note._tag === "ToolCallUpdated" ? [note.toolCall] : [],
+        Predicate.isTagged(note, "ToolCallUpdated") ? [note.toolCall] : [],
       );
+
       expect(toolCalls.map((toolCall) => toolCall.status)).toEqual([
         "pending",
         "inProgress",
         "completed",
       ]);
+
       for (const toolCall of toolCalls) {
         expect(toolCall.title).toBe("Read file");
       }
@@ -1075,6 +1187,7 @@ describe("AcpSessionRuntime", () => {
 
   it.effect("supports negotiated ACP session list, fork, resume, and close methods", () => {
     const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
+
     return Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
       const started = yield* runtime.start();
@@ -1104,7 +1217,7 @@ describe("AcpSessionRuntime", () => {
         )?.payload,
       ).toMatchObject({ sessionId: "mock-session-1-fork" });
       expect(
-        requestEvents.filter((event) => event.status === "started").map((event) => event.method),
+        requestEvents.flatMap((event) => (event.status === "started" ? [event.method] : [])),
       ).toEqual(
         expect.arrayContaining([
           "session/list",
@@ -1114,6 +1227,7 @@ describe("AcpSessionRuntime", () => {
           "logout",
         ]),
       );
+
       // Omitted roots clear an agent's stored ones, so every activation resends them.
       for (const method of ["session/new", "session/fork", "session/resume"]) {
         expect(
@@ -1160,25 +1274,29 @@ describe("AcpSessionRuntime", () => {
 
       const listError = yield* runtime.listSessions().pipe(Effect.flip);
       expect(listError._tag).toBe("AcpRequestError");
-      if (listError._tag === "AcpRequestError") {
+
+      if (Predicate.isTagged(listError, "AcpRequestError")) {
         expect(listError.code).toBe(-32000);
       }
 
       const forkError = yield* runtime.forkSession("mock-session-1").pipe(Effect.flip);
       expect(forkError._tag).toBe("AcpRequestError");
-      if (forkError._tag === "AcpRequestError") {
+
+      if (Predicate.isTagged(forkError, "AcpRequestError")) {
         expect(forkError.code).toBe(-32000);
       }
 
       const resumeError = yield* runtime.resumeSession("mock-session-1").pipe(Effect.flip);
       expect(resumeError._tag).toBe("AcpRequestError");
-      if (resumeError._tag === "AcpRequestError") {
+
+      if (Predicate.isTagged(resumeError, "AcpRequestError")) {
         expect(resumeError.code).toBe(-32000);
       }
 
       const closeError = yield* runtime.closeSession().pipe(Effect.flip);
       expect(closeError._tag).toBe("AcpRequestError");
-      if (closeError._tag === "AcpRequestError") {
+
+      if (Predicate.isTagged(closeError, "AcpRequestError")) {
         expect(closeError.code).toBe(-32000);
       }
     }).pipe(
@@ -1246,11 +1364,12 @@ describe("AcpSessionRuntime", () => {
         sessionLoadReplayIdleGap: "100 millis",
         sessionLoadReplayIdleReadiness: true,
       });
+
       const started = yield* runtime.start();
       expect(started.sessionSetupResult._meta).toMatchObject({ t3SessionLoadReady: "replay_idle" });
 
       yield* runtime.getEvents().pipe(
-        Stream.filter((event) => event._tag === "ConfigOptionsUpdated"),
+        Stream.filter((event) => Predicate.isTagged(event, "ConfigOptionsUpdated")),
         Stream.take(1),
         Stream.runDrain,
         Effect.timeoutOption("5 seconds"),
@@ -1266,6 +1385,7 @@ describe("AcpSessionRuntime", () => {
   it.live("drops a late session/load response when a selection was sent before it", () =>
     Effect.gen(function* () {
       const lateLoadLogged = yield* Deferred.make<void>();
+
       const runtime = yield* AcpSessionRuntime.make({
         ...mockRuntimeOptions,
         spawn: {
@@ -1279,6 +1399,7 @@ describe("AcpSessionRuntime", () => {
         resumeSessionId: "mock-session-1",
         sessionLoadReplayIdleGap: "100 millis",
         sessionLoadReplayIdleReadiness: true,
+        // SAFETY: the mock agent's session/load result is a JSON object; only its optional configOptions is read.
         requestLogger: (event) =>
           event.method === "session/load" &&
           event.status === "succeeded" &&
@@ -1287,6 +1408,7 @@ describe("AcpSessionRuntime", () => {
             ? Deferred.succeed(lateLoadLogged, undefined).pipe(Effect.asVoid)
             : Effect.void,
       });
+
       const started = yield* runtime.start();
       // The agent answers the load before this request, so no config change
       // is visible when the late response arrives.
@@ -1302,6 +1424,7 @@ describe("AcpSessionRuntime", () => {
   it.live("drops a late session/load response when the agent changed mode before it", () =>
     Effect.gen(function* () {
       const lateLoadLogged = yield* Deferred.make<void>();
+
       const runtime = yield* AcpSessionRuntime.make({
         ...mockRuntimeOptions,
         spawn: {
@@ -1321,9 +1444,11 @@ describe("AcpSessionRuntime", () => {
           notification.update.originalSessionUpdate === "current_mode_update"
             ? {
                 ...notification,
+                // SAFETY: the mock agent's raw current_mode_update payload is a well-formed ACP session update.
                 update: notification.update.raw as EffectAcpSchema.SessionNotification["update"],
               }
             : notification,
+        // SAFETY: the mock agent's session/load result is a JSON object; only its optional configOptions is read.
         requestLogger: (event) =>
           event.method === "session/load" &&
           event.status === "succeeded" &&
@@ -1332,6 +1457,7 @@ describe("AcpSessionRuntime", () => {
             ? Deferred.succeed(lateLoadLogged, undefined).pipe(Effect.asVoid)
             : Effect.void,
       });
+
       const started = yield* runtime.start();
       // No mode metadata yet, so the notification leaves the mode state as is.
       expect(yield* runtime.getModeState).toBeUndefined();
@@ -1347,6 +1473,7 @@ describe("AcpSessionRuntime", () => {
       const provisionalLogged = yield* Deferred.make<void>();
       const allowStartup = yield* Deferred.make<void>();
       const lateLoadLogged = yield* Deferred.make<void>();
+
       const runtime = yield* AcpSessionRuntime.make({
         ...mockRuntimeOptions,
         spawn: {
@@ -1363,6 +1490,8 @@ describe("AcpSessionRuntime", () => {
           if (event.method !== "session/load" || event.status !== "succeeded") {
             return Effect.void;
           }
+
+          // SAFETY: the mock agent's session/load result is a JSON object; only its optional configOptions is read.
           return (event.result as { readonly configOptions?: unknown } | undefined)
             ?.configOptions === undefined
             ? Deferred.succeed(provisionalLogged, undefined).pipe(
@@ -1371,6 +1500,7 @@ describe("AcpSessionRuntime", () => {
             : Deferred.succeed(lateLoadLogged, undefined).pipe(Effect.asVoid);
         },
       });
+
       const startup = yield* runtime.start().pipe(Effect.forkChild);
       yield* Deferred.await(provisionalLogged);
       yield* runtime.request("_test/startup-metadata", {});
@@ -1431,7 +1561,7 @@ describe("AcpSessionRuntime", () => {
         "ContentDelta",
         "AssistantItemCompleted",
       ]);
-      expect(notes.some((note) => note._tag === "ToolCallUpdated")).toBe(false);
+      expect(notes.some((note) => Predicate.isTagged(note, "ToolCallUpdated"))).toBe(false);
     }).pipe(
       Effect.provide(
         AcpSessionRuntime.layer({
@@ -1462,6 +1592,7 @@ describe("AcpSessionRuntime", () => {
       const result = yield* runtime.prompt({
         prompt: [{ type: "text", text: "hi" }],
       });
+
       expect(result.stopReason).toBe("end_turn");
     }).pipe(
       Effect.provide(
@@ -1522,13 +1653,15 @@ describe("AcpSessionRuntime", () => {
   it.effect("rejects invalid config option values before sending session/set_config_option", () => {
     const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "acp-runtime-"));
     const requestLogPath = NodePath.join(tempDir, "requests.ndjson");
+
     return Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
       yield* runtime.start();
 
       const error = yield* runtime.setModel("composer-2[fast=false]").pipe(Effect.flip);
       expect(error._tag).toBe("AcpRequestError");
-      if (error._tag === "AcpRequestError") {
+
+      if (Predicate.isTagged(error, "AcpRequestError")) {
         expect(error.code).toBe(-32602);
         expect(error.message).toContain(
           'Invalid value "composer-2[fast=false]" for session config option "model"',
@@ -1539,8 +1672,13 @@ describe("AcpSessionRuntime", () => {
       const recordedRequests = NodeFS.readFileSync(requestLogPath, "utf8")
         .trim()
         .split("\n")
-        .filter((line) => line.length > 0)
-        .map((line) => JSON.parse(line) as { method?: string; params?: { value?: unknown } });
+        .flatMap((line) =>
+          // SAFETY: each request log line is one JSON message the mock agent wrote with an optional method and params.
+          line.length > 0
+            ? [JSON.parse(line) as { method?: string; params?: { value?: unknown } }]
+            : [],
+        );
+
       expect(
         recordedRequests.some(
           (message) =>
@@ -1572,6 +1710,7 @@ describe("AcpSessionRuntime", () => {
   it.effect("sends configured custom models the agent does not advertise", () => {
     const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "acp-runtime-"));
     const requestLogPath = NodePath.join(tempDir, "requests.ndjson");
+
     return Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
       yield* runtime.start();
@@ -1580,13 +1719,16 @@ describe("AcpSessionRuntime", () => {
       const error = yield* runtime.setModel("unconfigured/model").pipe(Effect.flip);
       expect(error._tag).toBe("AcpRequestError");
 
+      // SAFETY: each request log line is one JSON message the mock agent wrote with an optional method and params.
       const sentModels = NodeFS.readFileSync(requestLogPath, "utf8")
         .trim()
         .split("\n")
         .filter((line) => line.length > 0)
         .map((line) => JSON.parse(line) as { method?: string; params?: { value?: unknown } })
-        .filter((message) => message.method === "session/set_config_option")
-        .map((message) => message.params?.value);
+        .flatMap((message) =>
+          message.method === "session/set_config_option" ? [message.params?.value] : [],
+        );
+
       expect(sentModels).toEqual(["cline-free/custom-model"]);
     }).pipe(
       Effect.provide(
@@ -1631,6 +1773,7 @@ describe("AcpSessionRuntime", () => {
   it.effect("fails startup when the agent never answers initialize", () =>
     Effect.gen(function* () {
       const initializeSent = yield* Deferred.make<void>();
+
       const runtime = yield* AcpSessionRuntime.make({
         ...mockRuntimeOptions,
         // A live child that reads stdin and never replies, like one stuck in disk sleep.
@@ -1640,6 +1783,7 @@ describe("AcpSessionRuntime", () => {
             ? Deferred.succeed(initializeSent, undefined)
             : Effect.void,
       });
+
       const startup = yield* runtime.start().pipe(Effect.forkChild);
       yield* Deferred.await(initializeSent);
       yield* TestClock.adjust("30 minutes");
@@ -1656,6 +1800,7 @@ describe("AcpSessionRuntime", () => {
         cancelTimeout: "5 seconds",
         requestLogger: (event) => (isPromptStarted(event) ? Effect.never : Effect.void),
       });
+
       yield* runtime.start();
       const dispatched = yield* Deferred.make<void>();
       yield* runtime
@@ -1678,6 +1823,7 @@ describe("AcpSessionRuntime", () => {
         );
         const requestLogPath = NodePath.join(tempDir, "requests.ndjson");
         let promptsStarted = 0;
+
         const runtime = yield* AcpSessionRuntime.make({
           ...mockRuntimeOptions,
           spawn: { ...mockRuntimeOptions.spawn, env: { T3_ACP_REQUEST_LOG_PATH: requestLogPath } },
@@ -1692,9 +1838,10 @@ describe("AcpSessionRuntime", () => {
           requestLogger: (event) =>
             isPromptStarted(event) && promptsStarted++ === 0 ? Effect.never : Effect.void,
         });
+
         yield* runtime.getEvents().pipe(
           Stream.runForEach((event) =>
-            event._tag === "EventStreamBarrier"
+            Predicate.isTagged(event, "EventStreamBarrier")
               ? Deferred.succeed(event.acknowledge, undefined)
               : Effect.void,
           ),
@@ -1702,14 +1849,18 @@ describe("AcpSessionRuntime", () => {
         );
         yield* runtime.start();
         const dispatched = yield* Deferred.make<void>();
+
         const first = yield* runtime
           .prompt({ prompt: [{ type: "text", text: "first" }] }, { dispatched })
           .pipe(Effect.forkChild);
+
         yield* Deferred.await(dispatched);
         const cancel = yield* runtime.cancel.pipe(Effect.forkChild({ startImmediately: true }));
+
         const next = yield* runtime
           .prompt({ prompt: [{ type: "text", text: "next" }] })
           .pipe(Effect.forkChild);
+
         // The first prompt ends before it is queued, which releases the cancel's wait.
         yield* Effect.sleep("1 second").pipe(
           Effect.andThen(Fiber.interrupt(first)),

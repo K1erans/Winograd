@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import { HttpBody, HttpClient, HttpClientRequest } from "effect/http";
 
 import { GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
+import { Predicate } from "effect";
 
 export const layer = Layer.effect(
   HttpClient.HttpClient,
@@ -14,6 +15,7 @@ export const layer = Layer.effect(
     const fallback = yield* HttpClient.HttpClient;
     const host = yield* SourceControlHost.SourceControlHost;
     const cwd = yield* HostProcess.WorkingDirectory;
+
     const socketPath = yield* host.process
       .run({
         operation: "GitHubHttpClient.config",
@@ -28,27 +30,34 @@ export const layer = Layer.effect(
         Effect.map((output) => output.stdout.trim()),
         Effect.orElseSucceed(() => ""),
       );
+
     if (socketPath === "") return fallback;
 
     const agent = yield* NodeHttpClient.makeAgent({ socketPath, keepAlive: false });
+
     const client = yield* NodeHttpClient.makeNodeHttp.pipe(
       Effect.provideService(NodeHttpClient.HttpAgent, agent),
     );
+
     return HttpClient.make((initialRequest, initialUrl) =>
       Effect.gen(function* () {
         let request = initialRequest;
         let originalUrl = initialUrl;
+
         for (let redirects = 0; ; redirects++) {
           const url = new URL(originalUrl);
           // gh sends plain HTTP over the socket while preserving the API authority.
           url.protocol = "http:";
+
           const response = yield* client.execute(
             request.pipe(
               HttpClientRequest.setUrl(url),
               HttpClientRequest.setHeader("host", originalUrl.host),
             ),
           );
+
           const location = response.headers.location;
+
           if (
             ![301, 302, 303, 307, 308].includes(response.status) ||
             !location ||
@@ -56,15 +65,18 @@ export const layer = Layer.effect(
           ) {
             return response;
           }
+
           const destination = new URL(location, originalUrl);
+
           if (destination.origin !== originalUrl.origin) {
-            if (request.body._tag !== "Empty") return response;
+            if (!Predicate.isTagged(request.body, "Empty")) return response;
             request = request.pipe(
               HttpClientRequest.removeHeader("authorization"),
               HttpClientRequest.removeHeader("proxy-authorization"),
               HttpClientRequest.removeHeader("cookie"),
             );
           }
+
           if (
             ((response.status === 301 || response.status === 302) && request.method === "POST") ||
             (response.status === 303 && request.method !== "GET" && request.method !== "HEAD")
@@ -74,6 +86,7 @@ export const layer = Layer.effect(
               HttpClientRequest.setBody(HttpBody.empty),
             );
           }
+
           yield* Effect.scoped(Effect.asVoid(Stream.toPull(response.stream)));
           request = HttpClientRequest.setUrl(request, destination);
           originalUrl = destination;

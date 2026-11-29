@@ -1,6 +1,7 @@
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId, type PullRequestRef } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -15,21 +16,29 @@ const state = vi.hoisted(() => ({
   newThread: vi.fn(),
   prepareThread: vi.fn(),
 }));
+
 vi.mock(import("~/state/use-atom-command"), () => ({
+  // SAFETY: the action runner only calls the command function, which each test programs.
   useAtomCommand: (() => state.runAction) as never,
 }));
+
 vi.mock(import("~/hooks/useHandleNewThread"), () => ({
+  // SAFETY: the handoff only calls the new-thread handler, which each test inspects.
   useNewThreadHandler: (() => state.newThread) as never,
 }));
+
 vi.mock(import("~/state/sourceControlActions"), () => ({
+  // SAFETY: the handoff only calls the prepare-thread action's run.
   usePreparePullRequestThreadAction: (() => ({ run: state.prepareThread })) as never,
 }));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
+
   const promise = new Promise<T>((done) => {
     resolve = done;
   });
+
   return { promise, resolve };
 }
 
@@ -40,6 +49,7 @@ function MergeButton({ reference }: { reference: PullRequestRef }) {
     headSha: `head-${reference.number}`,
     terminology: sourceControlClients.get(undefined).changeRequest,
   });
+
   return (
     <button type="button" disabled={actionPending} onClick={() => void perform("merge")}>
       {pendingAction === "merge" ? "Merging..." : "Merge"}
@@ -55,11 +65,13 @@ function setup() {
 
 it("keeps pending merges with their pull request when navigating between threads", async () => {
   setup();
+
   const first: PullRequestRef = {
     projectId: ProjectId.make("project"),
     repository: "owner/repo",
     number: 1,
   };
+
   const second = { ...first, number: 2 };
   const firstResult = deferred<{ _tag: "Success"; value: void }>();
   const secondResult = deferred<{ _tag: "Success"; value: void }>();
@@ -94,14 +106,14 @@ it("keeps pending merges with their pull request when navigating between threads
   await expect.element(button).toHaveTextContent("Merging...");
   await expect.element(button).toBeDisabled();
   await act(async () => {
-    firstResult.resolve({ _tag: "Success", value: undefined });
+    firstResult.resolve(AsyncResult.success(undefined));
     await firstResult.promise;
   });
   await expect.element(button).toHaveTextContent("Merge");
   await screen.rerender(<MergeButton reference={second} />);
   await expect.element(button).toHaveTextContent("Merging...");
   await act(async () => {
-    secondResult.resolve({ _tag: "Success", value: undefined });
+    secondResult.resolve(AsyncResult.success(undefined));
     await secondResult.promise;
   });
   await expect.element(button).toHaveTextContent("Merge");
@@ -116,6 +128,7 @@ function FixChecksButton() {
       url: "https://github.com/owner/repo/pull/1",
     },
   });
+
   return (
     <button type="button" onClick={() => void startHandoff("fix", { prompt: "Fix the checks" })}>
       Fix
@@ -125,6 +138,7 @@ function FixChecksButton() {
 
 it("stops a pull request handoff when its loading toast is dismissed", async () => {
   setup();
+
   const prepared = deferred<{
     _tag: "Success";
     value: {
@@ -134,10 +148,12 @@ it("stops a pull request handoff when its loading toast is dismissed", async () 
       pullRequest: { url: string };
     };
   }>();
+
   state.newThread
     .mockResolvedValueOnce({ draftId: "draft-1", threadId: ThreadId.make("thread-1") })
     .mockResolvedValueOnce({ draftId: "draft-2", threadId: ThreadId.make("thread-1") });
   state.prepareThread.mockReturnValueOnce(prepared.promise);
+
   await using screen = await render(
     <ToastProvider>
       <FixChecksButton />
@@ -150,22 +166,21 @@ it("stops a pull request handoff when its loading toast is dismissed", async () 
   await userEvent.click(toast.getByRole("button", { name: "Dismiss notification" }));
   await expect.element(toast).not.toBeInTheDocument();
   await act(async () => {
-    prepared.resolve({
-      _tag: "Success",
-      value: {
+    prepared.resolve(
+      AsyncResult.success({
         branch: "pr-1",
         worktreePath: "/repo-worktrees/pr-1",
         isOnPullRequestHead: true,
         pullRequest: { url: "https://github.com/owner/repo/pull/1" },
-      },
-    });
+      }),
+    );
     await prepared.promise;
   });
 
   expect(state.newThread).toHaveBeenCalledTimes(1);
-  expect(useComposerDraftStore.getState().getComposerDraft("draft-2" as never)?.prompt ?? "").toBe(
-    "",
-  );
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(DraftId.make("draft-2"))?.prompt ?? "",
+  ).toBe("");
 });
 
 function CheckOutButton({
@@ -185,6 +200,7 @@ function CheckOutButton({
       url: `https://github.com/owner/repo/pull/${number}`,
     },
   });
+
   return (
     <button
       type="button"
@@ -206,8 +222,10 @@ it("clears a superseded checkout without adding its task to the draft", async ()
       .setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, draftId, {
         threadId,
       });
+
     return { draftId, threadId };
   });
+
   const success = (number: number) => ({
     _tag: "Success" as const,
     value: {
@@ -217,15 +235,18 @@ it("clears a superseded checkout without adding its task to the draft", async ()
       pullRequest: { url: `https://github.com/owner/repo/pull/${number}` },
     },
   });
+
   const first = deferred<ReturnType<typeof success>>();
   const second = deferred<ReturnType<typeof success>>();
   state.prepareThread.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
   await using screen = await render(
     <ToastProvider>
       <CheckOutButton label="First checkout" prompt="Review the first pull request" />
       <CheckOutButton number={2} label="Second checkout" />
     </ToastProvider>,
   );
+
   const firstButton = screen.getByRole("button", { name: "First checkout" });
   const secondButton = screen.getByRole("button", { name: "Second checkout" });
   await userEvent.click(firstButton);
@@ -248,6 +269,7 @@ it("clears a superseded checkout without adding its task to the draft", async ()
 
 it("moves the draft the user typed into during a checkout onto the checkout", async () => {
   setup();
+
   const prepared = deferred<{
     _tag: "Success";
     value: {
@@ -257,6 +279,7 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
       pullRequest: { url: string };
     };
   }>();
+
   // Like the real handler: a draft with user content is not reused, so a later call opens another.
   state.newThread.mockImplementation(
     async (projectRef, options?: { branch?: string; worktreePath?: string }) => {
@@ -267,10 +290,12 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
         branch: options?.branch ?? null,
         worktreePath: options?.worktreePath ?? null,
       });
+
       return { draftId, threadId: ThreadId.make(`thread-${draftId}`) };
     },
   );
   state.prepareThread.mockReturnValueOnce(prepared.promise);
+
   await using screen = await render(
     <ToastProvider>
       <CheckOutButton />
@@ -284,15 +309,14 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
   // A send from this draft waits for the checkout.
   expect(readPendingWorkspaceDefault(opened)).not.toBeNull();
   await act(async () => {
-    prepared.resolve({
-      _tag: "Success",
-      value: {
+    prepared.resolve(
+      AsyncResult.success({
         branch: "pr-1",
         worktreePath: "/repo-worktrees/pr-1",
         isOnPullRequestHead: true,
         pullRequest: { url: "https://github.com/owner/repo/pull/1" },
-      },
-    });
+      }),
+    );
     await prepared.promise;
   });
   await expect.element(screen.getByRole("dialog", { name: "Checked out" })).toBeVisible();
@@ -312,6 +336,7 @@ it("keeps the destination branch and skips the task when checkout succeeds after
   const draftId = DraftId.make("draft-moved-during-checkout");
   const threadId = ThreadId.make("thread-moved-during-checkout");
   const store = useComposerDraftStore.getState();
+
   const prepared = Promise.withResolvers<{
     _tag: "Success";
     value: {
@@ -321,13 +346,16 @@ it("keeps the destination branch and skips the task when checkout succeeds after
       pullRequest: { url: string };
     };
   }>();
+
   state.newThread.mockImplementation(async (projectRef) => {
     store.setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, draftId, {
       threadId,
     });
+
     return { draftId, threadId };
   });
   state.prepareThread.mockReturnValueOnce(prepared.promise);
+
   await using screen = await render(
     <ToastProvider>
       <FixChecksButton />
@@ -347,15 +375,14 @@ it("keeps the destination branch and skips the task when checkout succeeds after
   await expect(waitingSend).resolves.toBe("moved");
 
   await act(async () => {
-    prepared.resolve({
-      _tag: "Success",
-      value: {
+    prepared.resolve(
+      AsyncResult.success({
         branch: "pr-1",
         worktreePath: "/repo-worktrees/pr-1",
         isOnPullRequestHead: true,
         pullRequest: { url: "https://github.com/owner/repo/pull/1" },
-      },
-    });
+      }),
+    );
     await prepared.promise;
   });
   await expect

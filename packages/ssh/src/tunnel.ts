@@ -12,6 +12,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NetService from "@t3tools/shared/Net";
 import { extractJsonObject, fromLenientJson } from "@t3tools/shared/schemaJson";
 import { satisfiesSemverRange } from "@t3tools/shared/semver";
+import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
@@ -21,6 +22,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -39,6 +41,7 @@ import {
   resolveSshCommand,
   resolveSshTarget,
   runSshCommand,
+  type RunSshCommandOptions,
   shellSingleQuote,
   sshTargetLogFields,
   targetConnectionKey,
@@ -52,20 +55,24 @@ import {
   SshPasswordPromptError,
   SshReadinessError,
 } from "./errors.ts";
+import { Predicate } from "effect";
 
 const DEFAULT_REMOTE_PORT = 3773;
 const REMOTE_PORT_SCAN_WINDOW = 200;
 const SSH_READY_TIMEOUT_MS = 20_000;
 const SSH_READY_PROBE_TIMEOUT_MS = 1_000;
+
 // Probes through the forward pay several link round trips, about 4s at a 1s RTT.
 const SSH_TUNNEL_READY_PROBE_TIMEOUT_MS = 5_000;
 const TUNNEL_SHUTDOWN_TIMEOUT_MS = 2_000;
 const TUNNEL_STDERR_TAIL_CHARS = 16_384;
 const REMOTE_READY_TIMEOUT_MS = 60_000;
 const REMOTE_LAUNCH_BASE_TIMEOUT_MS = 90_000;
+
 // Matches the node-script launch command's ssh run without the launch lock wait.
 const SSH_TUNNEL_CONNECT_TIMEOUT_MS = REMOTE_LAUNCH_BASE_TIMEOUT_MS;
 const SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS = 100;
+
 // Cold archive launches download and extract ~70 MB and may wait on an install lock.
 // Lock waits must outlast both downloads and extraction; SSH must outlast install or wait plus readiness.
 // Leave slack for verification and extraction, which have no timeout.
@@ -75,19 +82,23 @@ const REMOTE_ARCHIVE_LOCK_WAIT_SECONDS = 360;
 const REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS = 900_000;
 const REMOTE_REUSE_READY_TIMEOUT_MS = 2_000;
 const REMOTE_PID_EXIT_WAIT_MS = 2_000;
+
 // The server answers HTTP before it writes server-runtime.json, which is how
 // a launch for another alias finds it.
 const REMOTE_RUNTIME_RECORD_WAIT_SECONDS = 10;
+
 // The desktop update wait runs under the home lock. Its last poll and the
 // adoption after it each add a reuse probe, and the poll adds one sleep.
 const REMOTE_UPDATE_WAIT_MS =
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS +
   2 * (REMOTE_REUSE_READY_TIMEOUT_MS + SSH_READY_PROBE_TIMEOUT_MS) +
   1_000;
+
 // A launch waits this long for a server that holds the home to answer; its
 // last poll adds a reuse probe.
 const REMOTE_OWNER_WAIT_MS =
   REMOTE_READY_TIMEOUT_MS + REMOTE_REUSE_READY_TIMEOUT_MS + SSH_READY_PROBE_TIMEOUT_MS;
+
 // A launch holds the home lock through up to two reuse probes, readiness, two
 // server exit waits, the runtime record wait, the update wait, and the owner
 // wait; each probe may overrun its deadline by one request.
@@ -101,6 +112,7 @@ const REMOTE_LAUNCH_LOCK_WAIT_SECONDS = Math.ceil(
     REMOTE_OWNER_WAIT_MS) /
     1000,
 );
+
 const REMOTE_LAUNCH_TIMEOUT_MS =
   REMOTE_LAUNCH_LOCK_WAIT_SECONDS * 1000 +
   REMOTE_UPDATE_WAIT_MS +
@@ -158,9 +170,11 @@ function sshRunnerLogFields(runner: RemoteT3RunnerOptions | undefined) {
   if (runner?.nodeScriptPath?.trim()) {
     return { runner: "node-script", nodeScriptPath: runner.nodeScriptPath.trim() };
   }
+
   if (runner?.archiveVersion?.trim()) {
     return { runner: "archive", archiveVersion: runner.archiveVersion.trim() };
   }
+
   return { runner: "archive" };
 }
 
@@ -177,7 +191,7 @@ interface SshAuthAttemptInput<T> extends SshAuthOperationInput<T> {
   readonly authSecret: string | null;
 }
 
-export interface SshEnvironmentManagerShape {
+export interface SshEnvironmentManagerService {
   readonly ensureEnvironment: (
     target: DesktopSshEnvironmentTarget,
     options?: { readonly issuePairingToken?: boolean },
@@ -213,13 +227,17 @@ const decodeRemoteJsonOutput = <A, E>(
     Effect.catch((error) =>
       Effect.gen(function* () {
         const jsonObject = extractJsonObject(stdout);
+
         if (jsonObject === stdout.trim()) {
           return yield* Effect.fail(error);
         }
+
         const exit = yield* Effect.exit(decode(jsonObject));
+
         if (Exit.isSuccess(exit)) {
           return exit.value;
         }
+
         return yield* Effect.fail(error);
       }),
     ),
@@ -233,6 +251,7 @@ const decodeRemotePairingOutput = (stdout: string) =>
 
 const remoteNodeEngineCheckMain = function remoteNodeEngineCheckMain() {
   const range = process.argv[2] || "";
+
   const rawVersion =
     process.versions && process.versions.node ? process.versions.node : process.version;
 
@@ -251,6 +270,7 @@ function buildRemoteNodeEngineCheckScript(): string {
 
 function normalizeSshErrorMessage(stderr: string, fallbackMessage: string): string {
   const cleaned = stderr.trim();
+
   return cleaned.length > 0 ? cleaned : fallbackMessage;
 }
 
@@ -263,10 +283,12 @@ function applyScriptPlaceholders(
   replacements: Readonly<Record<string, string>>,
 ): string {
   let result = template;
+
   for (const [token, value] of Object.entries(replacements)) {
     // A replacer function keeps `$$` and other `$` patterns in the value literal.
     result = result.replaceAll(`@@${token}@@`, () => value);
   }
+
   return result;
 }
 
@@ -1156,16 +1178,20 @@ export class SshMissingRunnerError extends Schema.TaggedError<SshMissingRunnerEr
 export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string {
   const nodeScriptPath = input?.nodeScriptPath?.trim() || "";
   const archiveVersion = input?.archiveVersion?.trim() || "";
+
   if (nodeScriptPath === "" && archiveVersion === "") {
     throw new SshMissingRunnerError();
   }
+
   if (archiveVersion !== "" && !EXACT_ARCHIVE_VERSION.test(archiveVersion)) {
     throw new SshInvalidArchiveVersionError({ archiveVersion });
   }
+
   const releaseBaseUrl = cliReleaseDownloadBaseUrl("", input?.releaseBaseUrl ?? undefined).replace(
     /\/v$/u,
     "",
   );
+
   return stripTrailingNewlines(
     applyScriptPlaceholders(REMOTE_RUNNER_SCRIPT, {
       T3_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
@@ -1222,7 +1248,7 @@ function buildRemotePairingScript(stateKey: string, input?: RemoteT3RunnerOption
 
 // Launcher IDs are interpolated into remote shell commands, so only hex passes.
 const validLauncherId = (launcherId: string | null | undefined) =>
-  typeof launcherId === "string" && /^[0-9a-f]{32}$/u.test(launcherId) ? launcherId : null;
+  Predicate.isString(launcherId) && /^[0-9a-f]{32}$/u.test(launcherId) ? launcherId : null;
 
 function buildRemoteStopScript(stateKey: string, launcherId: string | null): string {
   return applyScriptPlaceholders(REMOTE_STOP_SCRIPT, {
@@ -1248,6 +1274,31 @@ const remoteLoginShellArgs = (args = "") => [
   ),
 ];
 
+type MutableRunSshCommandOptions = {
+  -readonly [K in keyof RunSshCommandOptions]: RunSshCommandOptions[K];
+};
+
+function withSshAuthCommandOptions(
+  base: RunSshCommandOptions,
+  input?: SshAuth.SshAuthOptions,
+): RunSshCommandOptions {
+  const options: MutableRunSshCommandOptions = { ...base };
+
+  if (input?.authSecret !== undefined) {
+    options.authSecret = input.authSecret;
+  }
+
+  if (input?.batchMode !== undefined) {
+    options.batchMode = input.batchMode;
+  }
+
+  if (input?.interactiveAuth !== undefined) {
+    options.interactiveAuth = input.interactiveAuth;
+  }
+
+  return options;
+}
+
 export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemoteServer")(
   function* (
     target: DesktopSshEnvironmentTarget,
@@ -1267,22 +1318,28 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
       ...sshRunnerLogFields(runner),
       stateKey,
     });
-    const result = yield* runSshCommand(target, {
-      remoteCommandArgs: remoteLoginShellArgs(launchArgs),
-      stdin: buildRemoteLaunchScript(runner),
-      timeoutMs: isNodeScriptRunner(runner)
-        ? REMOTE_LAUNCH_TIMEOUT_MS
-        : REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
-      ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
-      ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
-      ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
-    });
+
+    const result = yield* runSshCommand(
+      target,
+      withSshAuthCommandOptions(
+        {
+          remoteCommandArgs: remoteLoginShellArgs(launchArgs),
+          stdin: buildRemoteLaunchScript(runner),
+          timeoutMs: isNodeScriptRunner(runner)
+            ? REMOTE_LAUNCH_TIMEOUT_MS
+            : REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
+        },
+        input,
+      ),
+    );
+
     if (!getLastNonEmptyOutputLine(result.stdout)) {
       return yield* new SshLaunchError({
         message: "SSH launch did not return a remote port.",
         stdout: result.stdout,
       });
     }
+
     const parsed = yield* decodeRemoteLaunchOutput(result.stdout).pipe(
       Effect.mapError(
         (cause) =>
@@ -1293,18 +1350,21 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
           }),
       ),
     );
+
     if (!Number.isInteger(parsed.remotePort)) {
       return yield* new SshLaunchError({
         message: `SSH launch returned an invalid remote port: ${String(parsed.remotePort)}.`,
         stdout: result.stdout,
       });
     }
+
     yield* Effect.logInfo("ssh.remoteServer.launch.ready", {
       ...sshTargetLogFields(target),
       remotePort: parsed.remotePort,
       remoteServerKind: parsed.serverKind ?? null,
       stateKey,
     });
+
     return {
       remotePort: parsed.remotePort,
       remoteServerKind: parsed.serverKind ?? null,
@@ -1328,20 +1388,25 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
     ...sshTargetLogFields(target),
     stateKey,
   });
-  const result = yield* runSshCommand(target, {
+
+  const pairingBaseOptions: MutableRunSshCommandOptions = {
     remoteCommandArgs: remoteLoginShellArgs(),
     stdin: buildRemotePairingScript(stateKey, runner),
-    ...(isNodeScriptRunner(runner) ? {} : { timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS }),
-    ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
-    ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
-    ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
-  });
+  };
+
+  if (!isNodeScriptRunner(runner)) {
+    pairingBaseOptions.timeoutMs = REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS;
+  }
+
+  const result = yield* runSshCommand(target, withSshAuthCommandOptions(pairingBaseOptions, input));
+
   if (!getLastNonEmptyOutputLine(result.stdout)) {
     return yield* new SshPairingError({
       message: "SSH pairing did not return a credential.",
       stdout: result.stdout,
     });
   }
+
   const parsed = yield* decodeRemotePairingOutput(result.stdout).pipe(
     Effect.mapError(
       (cause) =>
@@ -1352,16 +1417,19 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
         }),
     ),
   );
+
   if (parsed.credential.trim().length === 0) {
     return yield* new SshPairingError({
       message: "SSH pairing command returned an invalid credential.",
       stdout: result.stdout,
     });
   }
+
   yield* Effect.logDebug("ssh.remoteServer.pairingToken.created", {
     ...sshTargetLogFields(target),
     stateKey,
   });
+
   return {
     credential: parsed.credential,
   };
@@ -1381,13 +1449,16 @@ const stopRemoteServer = Effect.fn("ssh/tunnel.stopRemoteServer")(function* (
     ...sshTargetLogFields(target),
     stateKey,
   });
-  yield* runSshCommand(target, {
-    remoteCommandArgs: ["sh", "-s"],
-    stdin: buildRemoteStopScript(stateKey, validLauncherId(launcherId)),
-    ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
-    ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
-    ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
-  });
+  yield* runSshCommand(
+    target,
+    withSshAuthCommandOptions(
+      {
+        remoteCommandArgs: ["sh", "-s"],
+        stdin: buildRemoteStopScript(stateKey, validLauncherId(launcherId)),
+      },
+      input,
+    ),
+  );
   yield* Effect.logInfo("ssh.remoteServer.stop.succeeded", {
     ...sshTargetLogFields(target),
     stateKey,
@@ -1402,16 +1473,48 @@ const readRemoteServerLogTail = Effect.fn("ssh/tunnel.readRemoteServerLogTail")(
   SshCommandError | SshInvalidTargetError,
   ChildProcessSpawner.ChildProcessSpawner | Digest.Digest | FileSystem.FileSystem | Path.Path
 > {
-  const result = yield* runSshCommand(target, {
-    remoteCommandArgs: ["sh", "-s"],
-    stdin: buildRemoteLogTailScript(yield* remoteStateKey(target)),
-    timeoutMs: 10_000,
-    ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
-    ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
-    ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
-  });
+  const result = yield* runSshCommand(
+    target,
+    withSshAuthCommandOptions(
+      {
+        remoteCommandArgs: ["sh", "-s"],
+        stdin: buildRemoteLogTailScript(yield* remoteStateKey(target)),
+        timeoutMs: 10_000,
+      },
+      input,
+    ),
+  );
+
   return result.stdout.trim();
 });
+
+const ProbeTimeoutCause = Schema.Struct({
+  kind: Schema.Literal("probe-timeout"),
+});
+
+const OverallTimeoutCause = Schema.Struct({
+  kind: Schema.Literal("overall-timeout"),
+  baseUrl: Schema.String,
+  timeoutMs: Schema.Number,
+  lastFailure: Schema.Unknown,
+});
+
+const isProbeTimeoutCause = Schema.is(ProbeTimeoutCause);
+const isOverallTimeoutCause = Schema.is(OverallTimeoutCause);
+
+interface MutableHttpReadinessOptions {
+  baseUrl: string;
+  path?: string;
+  timeoutMs?: number;
+  intervalMs?: number;
+  probeTimeoutMs: number;
+  makeError: (info: {
+    readonly requestUrl: string;
+    readonly probeTimeoutMs: number;
+    readonly attempt: number;
+    readonly cause: unknown;
+  }) => SshReadinessError;
+}
 
 const waitForHttpReady = (input: {
   readonly baseUrl: string;
@@ -1419,60 +1522,70 @@ const waitForHttpReady = (input: {
   readonly intervalMs?: number;
   readonly probeTimeoutMs?: number;
   readonly path?: string;
-}): Effect.Effect<void, SshReadinessError, HttpClient.HttpClient> =>
-  waitForHttpReadyShared({
+}): Effect.Effect<void, SshReadinessError, HttpClient.HttpClient> => {
+  const options: MutableHttpReadinessOptions = {
     baseUrl: input.baseUrl,
-    ...(input.path === undefined ? {} : { path: input.path }),
-    ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
-    ...(input.intervalMs === undefined ? {} : { intervalMs: input.intervalMs }),
     probeTimeoutMs: input.probeTimeoutMs ?? SSH_TUNNEL_READY_PROBE_TIMEOUT_MS,
     makeError: ({ requestUrl, probeTimeoutMs, cause }) => {
-      if (typeof cause === "object" && cause !== null && "kind" in cause) {
-        const kind = (cause as { readonly kind?: unknown }).kind;
-        if (kind === "probe-timeout") {
-          return new SshReadinessError({
-            message: `Backend readiness probe exceeded ${probeTimeoutMs}ms at ${requestUrl}.`,
-            cause,
-          });
-        }
-        if (kind === "overall-timeout") {
-          const overall = cause as unknown as {
-            readonly baseUrl: string;
-            readonly timeoutMs: number;
-            readonly lastFailure: unknown;
-          };
-          return new SshReadinessError({
-            message: `Timed out waiting ${overall.timeoutMs}ms for backend readiness at ${overall.baseUrl}.`,
-            cause: overall.lastFailure,
-          });
-        }
+      if (isProbeTimeoutCause(cause)) {
+        return new SshReadinessError({
+          message: `Backend readiness probe exceeded ${probeTimeoutMs}ms at ${requestUrl}.`,
+          cause,
+        });
       }
+
+      if (isOverallTimeoutCause(cause)) {
+        return new SshReadinessError({
+          message: `Timed out waiting ${cause.timeoutMs}ms for backend readiness at ${cause.baseUrl}.`,
+          cause: cause.lastFailure,
+        });
+      }
+
       return new SshReadinessError({
         message: `Backend readiness probe failed at ${requestUrl}.`,
         cause,
       });
     },
-  });
+  };
+
+  if (input.path !== undefined) {
+    options.path = input.path;
+  }
+
+  if (input.timeoutMs !== undefined) {
+    options.timeoutMs = input.timeoutMs;
+  }
+
+  if (input.intervalMs !== undefined) {
+    options.intervalMs = input.intervalMs;
+  }
+
+  return waitForHttpReadyShared(options);
+};
 
 function isLoopbackHostname(hostname: string): boolean {
   const normalized = hostname
     .trim()
     .toLowerCase()
     .replace(/^\[(.*)\]$/, "$1");
+
   return normalized === "127.0.0.1" || normalized === "::1" || normalized === "localhost";
 }
 
 export const resolveLoopbackSshHttpBaseUrl = Effect.fn("ssh/tunnel.resolveLoopbackSshHttpBaseUrl")(
-  function* (rawHttpBaseUrl: unknown): Effect.fn.Return<string, SshHttpBridgeError> {
+  function* (rawHttpBaseUrl: string): Effect.fn.Return<string, SshHttpBridgeError> {
     return yield* Effect.try({
       try: () => {
-        if (typeof rawHttpBaseUrl !== "string" || rawHttpBaseUrl.trim().length === 0) {
+        if (rawHttpBaseUrl.trim().length === 0) {
           throw new Error("Invalid SSH forwarded http base URL.");
         }
+
         const baseUrl = new URL(rawHttpBaseUrl);
+
         if (!isLoopbackHostname(baseUrl.hostname)) {
           throw new Error("SSH desktop bridge only supports loopback forwarded URLs.");
         }
+
         return baseUrl.toString();
       },
       catch: (cause) =>
@@ -1486,6 +1599,7 @@ export const resolveLoopbackSshHttpBaseUrl = Effect.fn("ssh/tunnel.resolveLoopba
 
 const reserveLocalTunnelPort = Effect.fn("ssh/tunnel.reserveLocalTunnelPort")(function* () {
   const net = yield* NetService.NetService;
+
   return yield* net.reserveLoopbackPort();
 });
 
@@ -1512,6 +1626,30 @@ const waitForTunnelForward = Effect.fn("ssh/tunnel.waitForTunnelForward")(functi
   );
 });
 
+interface MutableSshChildEnvironmentOptions {
+  authSecret?: string | null;
+  interactiveAuth?: boolean;
+}
+
+interface TunnelReadyFailureLogFields {
+  readonly alias: string;
+  readonly hostname: string;
+  readonly username: string | null;
+  readonly port: number | null;
+  readonly command: ReadonlyArray<string>;
+  readonly pid: ChildProcessSpawner.ProcessId;
+  readonly processRunning: boolean | null;
+  processRunningError?: Cause.Cause<PlatformError.PlatformError>;
+  readonly localPort: number;
+  readonly localPortListening: boolean | null;
+  readonly remotePort: number;
+  readonly httpBaseUrl: string;
+  localPortProbeError?: Cause.Cause<NetService.NetError>;
+  remoteLogTail?: string;
+  remoteLogTailError?: Cause.Cause<SshCommandError | SshInvalidTargetError>;
+  readonly cause: SshCommandError | SshInvalidTargetError | SshReadinessError;
+}
+
 const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: {
   readonly key: string;
   readonly resolvedTarget: DesktopSshEnvironmentTarget;
@@ -1535,14 +1673,17 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   | NetService.NetService
 > {
   const hostSpec = yield* buildSshHostSpecEffect(input.resolvedTarget);
-  const childEnvironment = yield* SshAuth.buildSshChildEnvironment({
-    ...(input.authOptions.authSecret === undefined
-      ? {}
-      : { authSecret: input.authOptions.authSecret }),
-    ...(input.authOptions.interactiveAuth === undefined
-      ? {}
-      : { interactiveAuth: input.authOptions.interactiveAuth }),
-  }).pipe(
+  const childEnvOptions: MutableSshChildEnvironmentOptions = {};
+
+  if (input.authOptions.authSecret !== undefined) {
+    childEnvOptions.authSecret = input.authOptions.authSecret;
+  }
+
+  if (input.authOptions.interactiveAuth !== undefined) {
+    childEnvOptions.interactiveAuth = input.authOptions.interactiveAuth;
+  }
+
+  const childEnvironment = yield* SshAuth.buildSshChildEnvironment(childEnvOptions).pipe(
     Effect.mapError(
       (cause) =>
         new SshCommandError({
@@ -1554,6 +1695,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
         }),
     ),
   );
+
   const directArgs = [
     ...baseSshArgs(input.resolvedTarget, {
       batchMode: input.authOptions.batchMode ?? "no",
@@ -1577,9 +1719,11 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     "--",
     hostSpec,
   ];
+
   const { controlPath, scope } = input;
   // The master's own GatewayPorts would otherwise decide the bind address.
   const controlMasterForward = `127.0.0.1:${input.localPort}:127.0.0.1:${input.remotePort}`;
+
   const { args, stdin } =
     controlPath === null
       ? { args: directArgs, stdin: { stream: Stream.empty, endOnDone: true } }
@@ -1602,9 +1746,11 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
           ],
           stdin: "pipe" as const,
         };
+
   const sshCommand = yield* resolveSshCommand;
   const tunnelCommand = [sshCommand, ...args];
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   if (controlPath !== null) {
     const fileSystemService = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
@@ -1627,6 +1773,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
       ),
     );
   }
+
   yield* Effect.logDebug("ssh.tunnel.spawn.start", {
     ...sshTargetLogFields(input.resolvedTarget),
     command: tunnelCommand,
@@ -1635,6 +1782,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     remoteServerKind: input.remoteServerKind,
     httpBaseUrl: input.httpBaseUrl,
   });
+
   const child = yield* spawner
     .spawn(
       ChildProcess.make(sshCommand, args, {
@@ -1659,6 +1807,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
           }),
       ),
     );
+
   yield* Effect.logDebug("ssh.tunnel.spawn.succeeded", {
     ...sshTargetLogFields(input.resolvedTarget),
     command: tunnelCommand,
@@ -1667,6 +1816,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     remotePort: input.remotePort,
     httpBaseUrl: input.httpBaseUrl,
   });
+
   const tunnelEntry: SshTunnelEntry = {
     key: input.key,
     target: input.resolvedTarget,
@@ -1678,8 +1828,10 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     process: child,
     scope,
   };
+
   // Readiness cancels the exit waiter, but diagnostics must drain until the tunnel closes.
   let stderrTail = "";
+
   const stderrDrain = yield* child.stderr.pipe(
     Stream.decodeText(),
     Stream.runForEach((chunk) =>
@@ -1691,6 +1843,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     Effect.ignore,
     Effect.forkIn(scope),
   );
+
   const exitFailure = Effect.all(
     [Fiber.join(stderrDrain), child.exitCode.pipe(Effect.map(Number))],
     { concurrency: "unbounded" },
@@ -1710,6 +1863,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     ),
     Effect.flatMap(([, exitCode]) => {
       const stderr = stderrTail;
+
       const error = new SshCommandError({
         command: tunnelCommand,
         exitCode,
@@ -1719,6 +1873,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
           `SSH tunnel exited unexpectedly for ${input.resolvedTarget.alias} (exit ${exitCode}).`,
         ),
       });
+
       return Effect.logWarning("ssh.tunnel.process.exited", {
         ...sshTargetLogFields(input.resolvedTarget),
         command: tunnelCommand,
@@ -1731,6 +1886,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
       }).pipe(Effect.andThen(Effect.fail(error)));
     }),
   );
+
   yield* Effect.raceFirst(
     waitForTunnelForward({ target: input.resolvedTarget, localPort: input.localPort }).pipe(
       Effect.andThen(
@@ -1756,40 +1912,54 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
       Effect.gen(function* () {
         const net = yield* NetService.NetService;
         const processRunningExit = yield* Effect.exit(child.isRunning);
+
         const localPortAvailableExit = yield* Effect.exit(
           net.canListenOnHost(input.localPort, "127.0.0.1"),
         );
+
         const remoteLogTailExit = yield* Effect.exit(
           readRemoteServerLogTail(input.resolvedTarget, input.authOptions),
         );
+
         const processRunning = Exit.isSuccess(processRunningExit) ? processRunningExit.value : null;
+
         const localPortAvailable = Exit.isSuccess(localPortAvailableExit)
           ? localPortAvailableExit.value
           : null;
+
         const remoteLogTail = Exit.isSuccess(remoteLogTailExit)
           ? remoteLogTailExit.value || null
           : null;
-        yield* Effect.logWarning("ssh.tunnel.ready.failed", {
+
+        const failureFields: TunnelReadyFailureLogFields = {
           ...sshTargetLogFields(input.resolvedTarget),
           command: tunnelCommand,
           pid: child.pid,
           processRunning,
-          ...(Exit.isSuccess(processRunningExit)
-            ? {}
-            : { processRunningError: processRunningExit.cause }),
           localPort: input.localPort,
           localPortListening: localPortAvailable === null ? null : !localPortAvailable,
           remotePort: input.remotePort,
           httpBaseUrl: input.httpBaseUrl,
-          ...(Exit.isSuccess(localPortAvailableExit)
-            ? {}
-            : { localPortProbeError: localPortAvailableExit.cause }),
-          ...(remoteLogTail === null ? {} : { remoteLogTail }),
-          ...(Exit.isSuccess(remoteLogTailExit)
-            ? {}
-            : { remoteLogTailError: remoteLogTailExit.cause }),
           cause,
-        });
+        };
+
+        if (!Exit.isSuccess(processRunningExit)) {
+          failureFields.processRunningError = processRunningExit.cause;
+        }
+
+        if (!Exit.isSuccess(localPortAvailableExit)) {
+          failureFields.localPortProbeError = localPortAvailableExit.cause;
+        }
+
+        if (remoteLogTail !== null) {
+          failureFields.remoteLogTail = remoteLogTail;
+        }
+
+        if (!Exit.isSuccess(remoteLogTailExit)) {
+          failureFields.remoteLogTailError = remoteLogTailExit.cause;
+        }
+
+        yield* Effect.logWarning("ssh.tunnel.ready.failed", failureFields);
       }),
     ),
     Effect.onExit((exit) =>
@@ -1803,12 +1973,13 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
             .pipe(Effect.ignore),
     ),
   );
+
   return tunnelEntry;
 });
 
 const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.make")(function* (
   options: SshEnvironmentManagerOptions = {},
-): Effect.fn.Return<SshEnvironmentManagerShape, never, Scope.Scope> {
+): Effect.fn.Return<SshEnvironmentManagerService, never, Scope.Scope> {
   const managerScope = yield* Scope.Scope;
   const tunnels = new Map<string, SshTunnelEntry>();
   const targetLocks = yield* KeyedLock.make<string>();
@@ -1860,11 +2031,13 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   > {
     const promptService = yield* SshAuth.SshPasswordPrompt;
     const hostSpec = yield* buildSshHostSpecEffect(target);
+
     if (!promptService.isAvailable) {
       yield* Effect.logWarning("ssh.auth.passwordPrompt.unavailable", {
         ...sshTargetLogFields(target),
         attempt,
       });
+
       return yield* new SshPasswordPromptError({
         message: `SSH authentication failed for ${hostSpec}.`,
       });
@@ -1874,25 +2047,30 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       ...sshTargetLogFields(target),
       attempt,
     });
+
     const password = yield* promptService.request({
       attempt,
       destination: target.alias.trim() || target.hostname.trim(),
       username: target.username,
       prompt: `Enter the SSH password or verification code for ${hostSpec}.`,
     });
+
     if (password === null) {
       yield* Effect.logWarning("ssh.auth.passwordPrompt.cancelled", {
         ...sshTargetLogFields(target),
         attempt,
       });
+
       return yield* new SshPasswordPromptError({
         message: `SSH authentication cancelled for ${hostSpec}.`,
       });
     }
+
     yield* Effect.logInfo("ssh.auth.passwordPrompt.received", {
       ...sshTargetLogFields(target),
       attempt,
     });
+
     return password;
   });
 
@@ -1913,12 +2091,15 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         cause: input.error,
       });
       const promptService = yield* SshAuth.SshPasswordPrompt;
+
       if (!promptService.isAvailable) {
         return yield* input.error;
       }
+
       if (input.authSecret !== null) {
         authSecrets.delete(input.key);
       }
+
       if (input.promptCount >= 2 || SshAuth.isSshAgentSigningFailure(input.error)) {
         return yield* input.error;
       }
@@ -1926,6 +2107,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       const nextPromptCount = input.promptCount + 1;
       const nextAuthSecret = yield* promptForPassword(input.target, nextPromptCount);
       authSecrets.set(input.key, nextAuthSecret);
+
       return yield* runWithSshAuthAttempt({
         ...input,
         promptCount: nextPromptCount,
@@ -1938,6 +2120,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     input: SshAuthAttemptInput<T>,
   ): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     const promptService = yield* SshAuth.SshPasswordPrompt;
+
     const authOptions =
       input.authSecret === null
         ? {
@@ -1976,12 +2159,14 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       key: input.key,
     });
     const launcherId = yield* resolveLauncherId;
+
     const remoteLaunch = yield* runWithSshAuth({
       key: input.key,
       target: input.resolvedTarget,
       operation: (authOptions) =>
         launchOrReuseRemoteServer(input.resolvedTarget, authOptions, input.runner, launcherId),
     });
+
     const remotePort = remoteLaunch.remotePort;
     yield* Effect.logDebug("ssh.environment.remotePort.ready", {
       ...sshTargetLogFields(input.resolvedTarget),
@@ -1999,6 +2184,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       remotePort,
     });
     const entryScope = yield* Scope.make("sequential");
+
     const tunnelEntry = yield* runWithSshAuth({
       key: input.key,
       target: input.resolvedTarget,
@@ -2016,6 +2202,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             remoteServerKind: remoteLaunch.remoteServerKind,
             scope: entryScope,
           });
+
         // A fresh login cannot answer a second factor such as Duo, but the user's signed-in
         // ControlMaster already has. Without one, the auth failure goes on to the password prompt.
         return start(null).pipe(
@@ -2033,6 +2220,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         Exit.isSuccess(exit) ? Effect.void : Scope.close(entryScope, Exit.void).pipe(Effect.ignore),
       ),
     );
+
     tunnels.set(input.key, tunnelEntry);
     const spawnerService = yield* ChildProcessSpawner.ChildProcessSpawner;
     const digestService = yield* Digest.Digest;
@@ -2042,18 +2230,22 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       entryScope,
       Effect.gen(function* () {
         const stopRemote = tunnels.get(tunnelEntry.key) === tunnelEntry;
+
         if (stopRemote) {
           tunnels.delete(tunnelEntry.key);
         }
+
         yield* tunnelEntry.process
           .kill({
             killSignal: "SIGTERM",
             forceKillAfter: TUNNEL_SHUTDOWN_TIMEOUT_MS,
           })
           .pipe(Effect.ignore);
+
         if (!stopRemote) {
           return;
         }
+
         yield* Effect.logDebug("ssh.environment.tunnel.finalizer.start", {
           ...sshTargetLogFields(tunnelEntry.target),
           key: tunnelEntry.key,
@@ -2095,6 +2287,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       localPort,
       remotePort,
     });
+
     return tunnelEntry;
   });
 
@@ -2113,10 +2306,13 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         remotePort: entry.remotePort,
       });
       let answered = false;
+
       const markAnswered = Effect.sync(() => {
         answered = true;
       });
+
       const client = yield* HttpClient.HttpClient;
+
       const readinessExit = yield* Effect.exit(
         waitForHttpReady({
           baseUrl: entry.httpBaseUrl,
@@ -2135,6 +2331,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           ),
         ),
       );
+
       // ssh closes the channel when nothing listens remotely, so a forward that
       // is up but got no answer leads to a live server that is only slow.
       const keepSlowForward =
@@ -2142,6 +2339,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         !answered &&
         (yield* entry.process.isRunning.pipe(Effect.orElseSucceed(() => false))) &&
         (yield* (yield* NetService.NetService).hasListenerOnHost(entry.localPort, "127.0.0.1"));
+
       if (keepSlowForward) {
         yield* Effect.logWarning("ssh.environment.tunnel.existing.slow", {
           ...sshTargetLogFields(resolvedTarget),
@@ -2149,8 +2347,10 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           localPort: entry.localPort,
           remotePort: entry.remotePort,
         });
+
         return entry;
       }
+
       if (Exit.isSuccess(readinessExit)) {
         yield* Effect.logDebug("ssh.environment.tunnel.reused", {
           ...sshTargetLogFields(resolvedTarget),
@@ -2158,8 +2358,10 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           localPort: entry.localPort,
           remotePort: entry.remotePort,
         });
+
         return entry;
       }
+
       yield* Effect.logWarning("ssh.environment.tunnel.existing.stale", {
         ...sshTargetLogFields(resolvedTarget),
         key,
@@ -2172,11 +2374,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       yield* closeTunnelEntry(entry);
     }
 
-    return yield* createTunnelEntry({
-      key,
-      resolvedTarget,
-      ...(runner === undefined ? {} : { runner }),
-    }).pipe(
+    return yield* createTunnelEntry(
+      runner === undefined ? { key, resolvedTarget } : { key, resolvedTarget, runner },
+    ).pipe(
       Effect.tapError((cause) =>
         Effect.logWarning("ssh.environment.tunnel.create.failed", {
           ...sshTargetLogFields(resolvedTarget),
@@ -2200,23 +2400,28 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       issuePairingToken: requestOptions?.issuePairingToken === true,
     });
     const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
+
     const resolvedTarget: DesktopSshEnvironmentTarget = {
       ...baseResolved,
-      ...(target.username !== null ? { username: target.username } : {}),
-      ...(target.port !== null ? { port: target.port } : {}),
+      username: target.username ?? baseResolved.username,
+      port: target.port ?? baseResolved.port,
     };
+
     const key = targetConnectionKey(resolvedTarget);
     yield* Effect.logDebug("ssh.environment.target.resolved", {
       ...sshTargetLogFields(resolvedTarget),
       key,
     });
+
     const runner =
       options.resolveCliRunner === undefined ? undefined : yield* options.resolveCliRunner;
+
     yield* Effect.logDebug("ssh.environment.runner.resolved", {
       ...sshTargetLogFields(resolvedTarget),
       ...sshRunnerLogFields(runner),
       key,
     });
+
     return yield* withTargetLock(
       key,
       Effect.gen(function* () {
@@ -2230,6 +2435,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
                 issueRemotePairingToken(entry.target, authOptions, runner),
             })
           : null;
+
         const pairingToken = pairingResult?.credential ?? null;
 
         yield* Effect.logInfo("ssh.environment.ensure.succeeded", {
@@ -2240,15 +2446,27 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           remoteServerKind: entry.remoteServerKind,
           issuedPairingToken: pairingToken !== null,
         });
-        return {
-          // Callers save this target; a port ssh -G resolved would pin the alias's current Port.
-          target: { ...entry.target, port: target.port },
-          httpBaseUrl: entry.httpBaseUrl,
-          wsBaseUrl: entry.wsBaseUrl,
-          pairingToken,
-          remotePort: entry.remotePort,
-          ...(entry.remoteServerKind ? { remoteServerKind: entry.remoteServerKind } : {}),
-        };
+
+        const bootstrap: DesktopSshEnvironmentBootstrap = entry.remoteServerKind
+          ? {
+              // Callers save this target; a port ssh -G resolved would pin the alias's current Port.
+              target: { ...entry.target, port: target.port },
+              httpBaseUrl: entry.httpBaseUrl,
+              wsBaseUrl: entry.wsBaseUrl,
+              pairingToken,
+              remotePort: entry.remotePort,
+              remoteServerKind: entry.remoteServerKind,
+            }
+          : {
+              // Callers save this target; a port ssh -G resolved would pin the alias's current Port.
+              target: { ...entry.target, port: target.port },
+              httpBaseUrl: entry.httpBaseUrl,
+              wsBaseUrl: entry.wsBaseUrl,
+              pairingToken,
+              remotePort: entry.remotePort,
+            };
+
+        return bootstrap;
       }),
     );
   });
@@ -2258,11 +2476,13 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   ): Effect.fn.Return<void, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     yield* Effect.logInfo("ssh.environment.disconnect.start", sshTargetLogFields(target));
     const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
+
     const resolvedTarget: DesktopSshEnvironmentTarget = {
       ...baseResolved,
-      ...(target.username !== null ? { username: target.username } : {}),
-      ...(target.port !== null ? { port: target.port } : {}),
+      username: target.username ?? baseResolved.username,
+      port: target.port ?? baseResolved.port,
     };
+
     const key = targetConnectionKey(resolvedTarget);
     yield* withTargetLock(
       key,
@@ -2273,6 +2493,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           key,
           hasTunnel: entry !== null,
         });
+
         if (entry !== null) {
           // Explicit disconnect owns the remote stop so its failure reaches the caller.
           yield* Effect.gen(function* () {
@@ -2280,6 +2501,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             yield* closeTunnelEntry(entry);
           }).pipe(Effect.uninterruptible);
         }
+
         const launcherId = yield* resolveLauncherId;
         yield* runWithSshAuth({
           key,
@@ -2302,7 +2524,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
  */
 export class SshEnvironmentManager extends Context.Service<
   SshEnvironmentManager,
-  SshEnvironmentManagerShape
+  SshEnvironmentManagerService
 >()("@t3tools/ssh/tunnel/SshEnvironmentManager") {
   static readonly layer = (options: SshEnvironmentManagerOptions = {}) =>
     Layer.effect(SshEnvironmentManager, makeSshEnvironmentManager(options));

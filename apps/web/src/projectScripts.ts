@@ -8,6 +8,8 @@ import {
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Schema from "effect/Schema";
+import type { Mutable } from "effect/Types";
+
 const isScriptRunCommand = Schema.is(SCRIPT_RUN_COMMAND_PATTERN);
 
 export interface ProjectScriptInput {
@@ -23,22 +25,26 @@ export interface ProjectScriptInput {
 }
 
 export function buildProjectScript(id: string, input: ProjectScriptInput): ProjectScript {
-  return {
+  const script: Mutable<ProjectScript> = {
     id,
     name: input.name,
     command: input.command,
     icon: input.icon,
     runOnWorktreeCreate: input.runOnWorktreeCreate,
-    ...(input.runOnWorktreeCreate && input.waitForSetup ? { async: false } : {}),
-    ...(input.runOnSettle ? { runOnSettle: true } : {}),
-    ...(input.stopOnSettle ? { stopOnSettle: true } : {}),
-    ...(input.previewUrl === null
-      ? {}
-      : {
-          previewUrl: input.previewUrl,
-          autoOpenPreview: input.autoOpenPreview,
-        }),
   };
+
+  if (input.runOnWorktreeCreate && input.waitForSetup) script.async = false;
+
+  if (input.runOnSettle) script.runOnSettle = true;
+
+  if (input.stopOnSettle) script.stopOnSettle = true;
+
+  if (input.previewUrl !== null) {
+    script.previewUrl = input.previewUrl;
+    script.autoOpenPreview = input.autoOpenPreview;
+  }
+
+  return script;
 }
 
 export function releaseClaimedRoles(
@@ -47,12 +53,16 @@ export function releaseClaimedRoles(
 ): ProjectScript {
   const releaseSetup = saved.runOnWorktreeCreate && script.runOnWorktreeCreate;
   const releaseSettle = saved.runOnSettle && script.runOnSettle === true;
+
   if (!releaseSetup && !releaseSettle) return script;
-  return {
-    ...script,
-    ...(releaseSetup ? { runOnWorktreeCreate: false } : {}),
-    ...(releaseSettle ? { runOnSettle: false } : {}),
-  };
+
+  const released: Mutable<ProjectScript> = { ...script };
+
+  if (releaseSetup) released.runOnWorktreeCreate = false;
+
+  if (releaseSettle) released.runOnSettle = false;
+
+  return released;
 }
 
 function normalizeScriptId(value: string): string {
@@ -61,26 +71,33 @@ function normalizeScriptId(value: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
+
   if (cleaned.length === 0) {
     return "script";
   }
+
   if (cleaned.length <= MAX_SCRIPT_ID_LENGTH) {
     return cleaned;
   }
+
   return cleaned.slice(0, MAX_SCRIPT_ID_LENGTH).replace(/-+$/g, "") || "script";
 }
 
 export function commandForProjectScript(scriptId: string): KeybindingCommand | null {
   const command = `script.${scriptId}.run`;
+
   return isScriptRunCommand(command) ? command : null;
 }
 
 export function projectScriptIdFromCommand(command: string): string | null {
   const trimmed = command.trim();
+
   if (!isScriptRunCommand(trimmed)) {
     return null;
   }
+
   const [prefix, , suffix] = SCRIPT_RUN_COMMAND_PATTERN.parts;
+
   return trimmed.slice(prefix.literal.length, -suffix.literal.length);
 }
 
@@ -101,18 +118,23 @@ export function projectScriptIdsInEnvironment(
 export function nextProjectScriptId(name: string, existingIds: Iterable<string>): string {
   const taken = new Set(Array.from(existingIds));
   const baseId = normalizeScriptId(name);
+
   if (!taken.has(baseId)) return baseId;
 
   let suffix = 2;
+
   while (suffix < 10_000) {
     const candidate = `${baseId}-${suffix}`;
+
     const safeCandidate =
       candidate.length <= MAX_SCRIPT_ID_LENGTH
         ? candidate
         : `${baseId.slice(0, Math.max(1, MAX_SCRIPT_ID_LENGTH - String(suffix).length - 1))}-${suffix}`;
+
     if (!taken.has(safeCandidate)) {
       return safeCandidate;
     }
+
     suffix += 1;
   }
 
@@ -121,5 +143,6 @@ export function nextProjectScriptId(name: string, existingIds: Iterable<string>)
 
 export function primaryProjectScript(scripts: ReadonlyArray<ProjectScript>): ProjectScript | null {
   const regular = scripts.find((script) => !script.runOnWorktreeCreate && !script.runOnSettle);
+
   return regular ?? scripts.find((script) => !script.runOnSettle) ?? null;
 }

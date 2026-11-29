@@ -44,7 +44,9 @@ const PACE_LABEL = {
 
 function accountName(account: LimitAccount, resolve: MessageResolver) {
   if (account.displayName) return account.displayName;
+
   if (!account.email) return providerClients.get(account.driver)?.label ?? account.driver;
+
   return (
     emailInitials(account.email) || resolve(msg("Account", { $context: "fallback account name" }))
   );
@@ -52,20 +54,24 @@ function accountName(account: LimitAccount, resolve: MessageResolver) {
 
 function emailInitials(email: string) {
   const [local = "", domain = ""] = email.split("@");
+
   return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
 }
 
 function accountHue(email: string) {
   let hash = 0;
+
   for (let index = 0; index < email.length; index += 1) {
     hash = (hash * 31 + email.charCodeAt(index)) | 0;
   }
+
   return Math.abs(hash) % 360;
 }
 
 // Same hashed hue as the web account chip, so an account keeps its color across clients.
 function AccountChip({ email }: { readonly email: string }) {
   const hue = accountHue(email);
+
   return (
     <View
       className="size-5 items-center justify-center rounded-full"
@@ -87,10 +93,12 @@ function PaceGap({
   readonly children: ReactNode;
 }) {
   const [width, setWidth] = useState(0);
+
   const tickX =
     timeLeft === null || width < 6
       ? null
       : Math.min(Math.max((width * timeLeft) / 100, 3), width - 3);
+
   return (
     <View
       pointerEvents="none"
@@ -136,6 +144,7 @@ function AccountSegment({
 }) {
   const patternId = useId().replace(/:/g, "");
   const [size, setSize] = useState({ width: 0, height: 0 });
+
   return (
     <View
       pointerEvents="none"
@@ -197,6 +206,7 @@ function PoolWindowCard({
   const inlineReset = wide && segmentWidth >= 150;
   const inlineName = wide && segmentWidth >= 220;
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
+
   const openAccount = (account: LimitAccount) =>
     navigation.navigate("SettingsUsageAccount", {
       accountKey: account.key,
@@ -204,6 +214,7 @@ function PoolWindowCard({
       windowKind: pool.kind,
       environmentIds,
     });
+
   const summary = (
     <>
       <View className={wide ? "gap-1" : "flex-row items-start justify-between gap-3"}>
@@ -234,6 +245,7 @@ function PoolWindowCard({
       ) : null}
     </>
   );
+
   const bar = (
     <View
       className="flex-row gap-1"
@@ -251,6 +263,7 @@ function PoolWindowCard({
         const timeLeft = paceRemainingPercent(window, now);
         const credits = account.limits.resetCredits?.availableCount ?? 0;
         const resetsIn = resetLabels(window, now, m)?.compact;
+
         return (
           <Pressable
             key={account.key}
@@ -348,6 +361,7 @@ function PoolWindowCard({
       })}
     </View>
   );
+
   const legend = (
     <View>
       {pool.columns.map(({ account, window }, index) => {
@@ -356,6 +370,7 @@ function PoolWindowCard({
         const credits = account.limits.resetCredits?.availableCount ?? 0;
         const reset = resetLabels(window, now, m);
         const resetsIn = reset?.full;
+
         return (
           <Pressable
             key={account.key}
@@ -446,6 +461,7 @@ function PoolWindowCard({
       })}
     </View>
   );
+
   if (wide) {
     return (
       <View className="flex-row items-center gap-6 rounded-[24px] border-continuous bg-grouped-card p-4">
@@ -457,6 +473,7 @@ function PoolWindowCard({
       </View>
     );
   }
+
   return (
     <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
       {summary}
@@ -478,10 +495,12 @@ export function UsageLimitsSection({
   readonly wide?: boolean;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+
   const selected =
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
+
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
@@ -489,6 +508,7 @@ export function UsageLimitsSection({
   const externalLinks = collectExternalUsageLinks(selected, m);
   const colors = useProviderColors();
   const gt = useGT();
+
   return (
     <View className="gap-6">
       {pools.length === 0 &&
@@ -510,6 +530,7 @@ export function UsageLimitsSection({
               <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
               {account.windows.map((window) => {
                 const reset = resetLabels(window, now, m);
+
                 return (
                   <View key={window.id} className="flex-row justify-between gap-3">
                     <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
@@ -526,6 +547,7 @@ export function UsageLimitsSection({
       ))}
       {pools.map((pool) => {
         const windows = displayLimitWindows(pool);
+
         return (
           <Fragment key={pool.driver}>
             <View className="gap-3">
@@ -540,6 +562,7 @@ export function UsageLimitsSection({
                   pool.driver === "cursor"
                     ? cursorUsageWindowDetails(window.id, pool, m)
                     : undefined;
+
                 return (
                   <PoolWindowCard
                     key={`${window.kind}:${window.id}`}
@@ -622,22 +645,28 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const { accountKey, windowId, windowKind, environmentIds } = route.params;
   const now = useNowMinuteMs();
+
   const selectedIds =
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id)));
+
   const selected =
     selectedIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
+
   const accounts = collectLimitAccounts(selected);
   const account = accounts.find((candidate) => candidate.key === accountKey);
+
   const pool = collectLimitPools(accounts, now)
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
+
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
+
   return (
     <SettingsScreen title={gt("Account", { $context: "screen title" })}>
       <ScrollView

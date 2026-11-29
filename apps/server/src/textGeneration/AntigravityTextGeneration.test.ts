@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Deferred from "effect/Deferred";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -28,15 +29,33 @@ import {
   isAntigravityTextGenerationAvailable,
   makeAntigravityTextGeneration,
 } from "./AntigravityTextGeneration.ts";
+import { Predicate, Match } from "effect";
 
 type TextRuntime = Effect.Success<ReturnType<AntigravityTextGenerationOptions["makeRuntime"]>>;
 
+interface FakeRuntimeState {
+  workspaces: Array<string>;
+  closed: Array<string>;
+  prompts: Array<Parameters<TextRuntime["prompt"]>[0]>;
+  selectedModels: Array<string>;
+  selectedModes: Array<string>;
+  promptThinkingLevels: Array<string>;
+  thinkingUpdates: Array<string>;
+  nativeFilesAtClose: Array<boolean>;
+  cancellations: number;
+  stop: Effect.Effect<void> | undefined;
+}
+
+const BarrierEvent = Data.taggedEnum<AcpSessionRuntime.AcpSessionEventStreamBarrier>();
+
 const requestContext = { requestId: "test-request", method: "test" };
 const SESSION_ID = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
+
 const modelSelection = {
   instanceId: ProviderInstanceId.make("antigravity-test"),
   model: "gemini-test",
 };
+
 const encodeMetadata = Schema.encodeEffect(
   Schema.fromJsonString(Schema.Struct({ cwd: Schema.String })),
 );
@@ -80,19 +99,22 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
   yield* fs.writeFileString(path.join(projectDirectory, "keep.txt"), "untouched");
   yield* fs.writeFileString(path.join(conversations, "user-session.db"), "keep native history");
   const enteredPrompt = yield* Deferred.make<void>();
-  const state = {
-    workspaces: [] as Array<string>,
-    closed: [] as Array<string>,
-    prompts: [] as Array<Parameters<TextRuntime["prompt"]>[0]>,
-    selectedModels: [] as Array<string>,
-    selectedModes: [] as Array<string>,
-    promptThinkingLevels: [] as Array<string>,
-    thinkingUpdates: [] as Array<string>,
-    nativeFilesAtClose: [] as Array<boolean>,
+
+  const state: FakeRuntimeState = {
+    workspaces: [],
+    closed: [],
+    prompts: [],
+    selectedModels: [],
+    selectedModes: [],
+    promptThinkingLevels: [],
+    thinkingUpdates: [],
+    nativeFilesAtClose: [],
     cancellations: 0,
-    stop: undefined as Effect.Effect<void> | undefined,
+    stop: undefined,
   };
+
   const outputs = [...(options.outputs ?? ['{"title":"Repair login"}'])];
+
   const incoming: Omit<PromptContext, "cwd" | "emit"> = {
     permission: () => Effect.die("No permission handler."),
     question: () => Effect.die("No question handler."),
@@ -110,6 +132,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
           detail: "Sign in before starting Antigravity.",
         });
       }
+
       const scope = yield* Scope.Scope;
       const child = yield* Effect.forkIn(task, scope);
       state.stop = Fiber.interrupt(child).pipe(Effect.andThen(stop));
@@ -118,6 +141,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
           state.stop = undefined;
         }),
       );
+
       return yield* Fiber.await(child).pipe(
         Effect.flatten,
         Effect.ensuring(Fiber.interrupt(child)),
@@ -143,6 +167,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
         start: () =>
           Effect.gen(function* () {
             if (options.startError) return yield* options.startError;
+
             if (options.startupSkills) {
               for (const directory of [".agents", ".gemini"]) {
                 yield* fs
@@ -150,6 +175,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
                   .pipe(Effect.orDie);
               }
             }
+
             yield* fs.makeDirectory(brainDirectory, { recursive: true }).pipe(Effect.orDie);
             yield* fs.writeFileString(`${sessionBase}.db`, "helper session").pipe(Effect.orDie);
             yield* fs.writeFileString(`${sessionBase}.db-wal`, "helper journal").pipe(Effect.orDie);
@@ -158,6 +184,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
             yield* fs
               .writeFileString(path.join(brainDirectory, "output.txt"), "helper artifact")
               .pipe(Effect.orDie);
+
             return {
               sessionId: nativeSessionId,
               initializeResult: { protocolVersion: 1 },
@@ -168,6 +195,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
         setMode: (mode) =>
           Effect.sync(() => {
             state.selectedModes.push(mode);
+
             return {};
           }),
         getConfigOptions: Effect.sync(() => {
@@ -184,6 +212,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
               ],
             },
           ];
+
           if (currentModel === modelSelection.model) {
             config.push({
               id: "thinking_level",
@@ -197,6 +226,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
               ],
             });
           }
+
           return config;
         }),
         getEvents: () => Stream.fromQueue(events),
@@ -207,15 +237,18 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
           }),
         setConfigOption: (id, value) =>
           Effect.gen(function* () {
-            if (id === "thinking_level" && typeof value === "string") {
+            if (id === "thinking_level" && Predicate.isString(value)) {
               state.thinkingUpdates.push(value);
+
               if (options.rejectThinkingUpdate) {
                 return yield* AcpRequestError.invalidParams(
                   "Thinking level is no longer available.",
                 );
               }
+
               thinkingLevel = value;
             }
+
             return { configOptions: [] };
           }),
         prompt: (request) =>
@@ -223,8 +256,10 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
             state.prompts.push(request);
             state.promptThinkingLevels.push(thinkingLevel);
             yield* Deferred.succeed(enteredPrompt, undefined);
+
             const emit: PromptContext["emit"] = (update, sessionId = nativeSessionId) =>
               sessionUpdate({ sessionId, update });
+
             if (options.prompt) {
               return yield* options.prompt({
                 emit,
@@ -232,6 +267,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
                 cwd,
               });
             }
+
             const output = outputs.shift() ?? '{"title":"Repair login"}';
             yield* emit({
               sessionUpdate: "agent_thought_chunk",
@@ -244,18 +280,20 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
               },
               "another-session",
             );
+
             for (const text of [output.slice(0, 9), output.slice(9)]) {
               yield* emit({
                 sessionUpdate: "agent_message_chunk",
                 content: { type: "text", text },
               });
             }
+
             return { stopReason: "end_turn" };
           }),
         cancel: Effect.gen(function* () {
           state.cancellations += 1;
           const acknowledge = yield* Deferred.make<void>();
-          yield* Queue.offer(events, { _tag: "EventStreamBarrier", acknowledge });
+          yield* Queue.offer(events, BarrierEvent.EventStreamBarrier({ acknowledge }));
           yield* Deferred.await(acknowledge);
         }),
         handleSessionUpdate: (handler) =>
@@ -295,12 +333,16 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     makeRuntime,
     withProcess,
   });
+
   const titleInput = { cwd: projectDirectory, message: "Repair Google login", modelSelection };
+
   const assertCleaned = Effect.gen(function* () {
     expect(state.closed).toEqual(state.workspaces);
+
     for (const workspace of state.workspaces) {
       expect(yield* fs.exists(workspace)).toBe(false);
     }
+
     expect(yield* fs.exists(`${sessionBase}.db`)).toBe(false);
     expect(yield* fs.exists(`${sessionBase}.db-wal`)).toBe(false);
     expect(yield* fs.exists(`${sessionBase}.meta`)).toBe(false);
@@ -310,6 +352,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
       "keep native history",
     );
   });
+
   return {
     fs,
     path,
@@ -340,6 +383,7 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
             '{"title":"  \\"Repair Google login\\"  "}',
           ],
         });
+
         const common = { cwd: fixture.projectDirectory, modelSelection };
         expect(
           yield* fixture.textGeneration.generateCommitMessage({
@@ -395,9 +439,11 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
               Effect.andThen(Effect.never),
             ),
         });
+
         const error = yield* fixture.textGeneration
           .generateThreadTitle(fixture.titleInput)
           .pipe(Effect.flip);
+
         expect(error.detail).toContain("tool work");
         expect(fixture.state.cancellations).toBe(1);
         yield* fixture.assertCleaned;
@@ -407,10 +453,13 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
   it.effect("rejects native permission and choice requests instead of answering them", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture({ prompt: () => Effect.never });
+
       const child = yield* fixture.textGeneration
         .generateThreadTitle(fixture.titleInput)
         .pipe(Effect.forkChild);
+
       yield* Deferred.await(fixture.enteredPrompt);
+
       const reply = yield* fixture.incoming.permission(
         {
           sessionId: SESSION_ID,
@@ -422,6 +471,7 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
         },
         requestContext,
       );
+
       const error = yield* Fiber.join(child).pipe(Effect.flip);
       expect(reply).toEqual({ outcome: { outcome: "cancelled" } });
       expect(error.detail).toContain("permission or user input");
@@ -434,22 +484,29 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
     (kind) =>
       Effect.gen(function* () {
         const fixture = yield* makeFixture({ prompt: () => Effect.never });
+
         const child = yield* fixture.textGeneration
           .generateThreadTitle(fixture.titleInput)
           .pipe(Effect.forkChild);
+
         yield* Deferred.await(fixture.enteredPrompt);
-        const request =
-          kind === "file"
-            ? fixture.incoming.readFile(
-                { sessionId: SESSION_ID, path: "/not-allowed" },
-                requestContext,
-              )
-            : kind === "terminal"
-              ? fixture.incoming.createTerminal(
-                  { sessionId: SESSION_ID, command: "not-allowed" },
-                  requestContext,
-                )
-              : fixture.incoming.extension("_ask_user", {}, requestContext);
+
+        const request = Match.value(kind).pipe(
+          Match.when("file", () =>
+            fixture.incoming.readFile(
+              { sessionId: SESSION_ID, path: "/not-allowed" },
+              requestContext,
+            ),
+          ),
+          Match.when("terminal", () =>
+            fixture.incoming.createTerminal(
+              { sessionId: SESSION_ID, command: "not-allowed" },
+              requestContext,
+            ),
+          ),
+          Match.orElse(() => fixture.incoming.extension("_ask_user", {}, requestContext)),
+        );
+
         const denied = yield* request.pipe(Effect.exit);
         expect(Exit.isFailure(denied)).toBe(true);
         const error = yield* Fiber.join(child).pipe(Effect.flip);
@@ -466,9 +523,11 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
   ])("rejects $detail output and closes the runtime", ({ output, detail }) =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture({ outputs: [output] });
+
       const error = yield* fixture.textGeneration
         .generateThreadTitle(fixture.titleInput)
         .pipe(Effect.flip);
+
       expect(error.detail).toContain(detail);
       yield* fixture.assertCleaned;
     }),
@@ -483,9 +542,11 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
             content: { type: "text", text: '{"title":"Partial title"}' },
           }).pipe(Effect.as({ stopReason: "cancelled" })),
       });
+
       const error = yield* fixture.textGeneration
         .generateThreadTitle(fixture.titleInput)
         .pipe(Effect.flip);
+
       expect(error.detail).toContain("cancelled");
       yield* fixture.assertCleaned;
     }),
@@ -503,9 +564,11 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
         prompt: () =>
           Effect.fail(new AcpRequestError({ code, errorMessage: "Raw provider failure text." })),
       });
+
       const error = yield* fixture.textGeneration
         .generateThreadTitle(fixture.titleInput)
         .pipe(Effect.flip);
+
       expect(error.detail).toBe(detail);
       expect(error.detail).not.toContain("Raw provider failure text.");
       yield* fixture.assertCleaned;
@@ -524,18 +587,22 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const target =
           kind === "symlink"
             ? yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-link-test-" })
             : undefined;
+
         const fixture = yield* makeFixture({
           startupSkills: true,
           prompt: ({ cwd, emit }) =>
             Effect.gen(function* () {
               const entry = path.join(cwd, relativePath);
+
               if (yield* fs.exists(entry).pipe(Effect.orDie)) {
                 yield* fs.remove(entry, { recursive: true }).pipe(Effect.orDie);
               }
+
               yield* (
                 target !== undefined
                   ? fs.symlink(target, entry)
@@ -547,13 +614,17 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
                 sessionUpdate: "agent_message_chunk",
                 content: { type: "text", text: '{"title":"Ignored output"}' },
               });
+
               return { stopReason: "end_turn" };
             }),
         });
+
         const error = yield* fixture.textGeneration
           .generateThreadTitle(fixture.titleInput)
           .pipe(Effect.flip);
+
         expect(error.detail).toContain("wrote files");
+
         if (target !== undefined) expect(yield* fs.exists(target)).toBe(true);
         yield* fixture.assertCleaned;
       }),
@@ -584,16 +655,24 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
           initialModel: initialModel ?? modelSelection.model,
           rejectThinkingUpdate: rejectThinkingUpdate === true,
         });
+
         const result = yield* fixture.textGeneration.generateThreadTitle({
           ...fixture.titleInput,
-          modelSelection: {
-            ...modelSelection,
-            model: initialModel === undefined ? ANTIGRAVITY_DEFAULT_MODEL : modelSelection.model,
-            ...(selected === undefined
-              ? {}
-              : { options: [{ id: "thinking_level", value: selected }] }),
-          },
+          modelSelection:
+            selected === undefined
+              ? {
+                  ...modelSelection,
+                  model:
+                    initialModel === undefined ? ANTIGRAVITY_DEFAULT_MODEL : modelSelection.model,
+                }
+              : {
+                  ...modelSelection,
+                  model:
+                    initialModel === undefined ? ANTIGRAVITY_DEFAULT_MODEL : modelSelection.model,
+                  options: [{ id: "thinking_level", value: selected }],
+                },
         });
+
         expect(result).toEqual({ title: "Repair login" });
         expect(fixture.state.selectedModels).toEqual(
           initialModel === undefined ? [] : [modelSelection.model],
@@ -628,9 +707,11 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       yield* fixture.fs.makeDirectory(configDirectory, { recursive: true });
       yield* fixture.fs.writeFileString(fixture.path.join(configDirectory, name), value);
       expect(yield* isAntigravityTextGenerationAvailable(fixture.profileDirectory)).toBe(available);
+
       const result = yield* fixture.textGeneration
         .generateThreadTitle(fixture.titleInput)
         .pipe(Effect.exit);
+
       expect(Exit.isSuccess(result)).toBe(available);
       expect(fixture.state.workspaces.length).toBe(available ? 1 : 0);
       yield* fixture.assertCleaned;
@@ -640,9 +721,11 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
   it.effect("does not launch during sign-out or before sign-in", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture({ rejectAdmission: true });
+
       const error = yield* fixture.textGeneration
         .generateThreadTitle(fixture.titleInput)
         .pipe(Effect.flip);
+
       expect(error._tag).toBe("TextGenerationError");
       expect(error.detail).toBe("Sign in before starting Antigravity.");
       expect(fixture.state.workspaces).toEqual([]);
@@ -655,10 +738,13 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
     (source) =>
       Effect.gen(function* () {
         const fixture = yield* makeFixture({ prompt: () => Effect.never });
+
         const child = yield* fixture.textGeneration
           .generateThreadTitle(fixture.titleInput)
           .pipe(Effect.forkChild);
+
         yield* Deferred.await(fixture.enteredPrompt);
+
         if (source === "caller") {
           yield* Fiber.interrupt(child);
         } else {
@@ -666,6 +752,7 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
           yield* fixture.state.stop;
           yield* Fiber.await(child);
         }
+
         expect(fixture.state.cancellations).toBe(1);
         yield* fixture.assertCleaned;
       }),
@@ -674,9 +761,11 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
   it.effect("refuses unsafe native session IDs without deleting other files", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture({ sessionId: "../../user-session" });
+
       const error = yield* fixture.textGeneration
         .generateThreadTitle(fixture.titleInput)
         .pipe(Effect.flip);
+
       expect(error.detail).toContain("invalid text helper session ID");
       expect(fixture.state.prompts).toEqual([]);
       expect(yield* fixture.fs.readFileString(`${fixture.sessionBase}.db`)).toBe("helper session");
@@ -708,6 +797,7 @@ it.effect("retains filesystem services supplied only during construction", () =>
     const fixture = yield* makeFixture({ startupSkills: true }).pipe(
       Effect.provide(NodeServices.layer),
     );
+
     expect(yield* fixture.textGeneration.generateThreadTitle(fixture.titleInput)).toEqual({
       title: "Repair login",
     });

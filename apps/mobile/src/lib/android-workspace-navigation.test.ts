@@ -17,6 +17,8 @@ const nativePackage = require.resolve("@react-navigation/native/package.json");
 const requireFromNative = NodeModule.createRequire(nativePackage);
 const corePackage = requireFromNative.resolve("@react-navigation/core/package.json");
 const requireFromCore = NodeModule.createRequire(corePackage);
+
+// SAFETY: @react-navigation/native re-exports these from the same @react-navigation/routers build.
 const { CommonActions, StackActions, StackRouter } = requireFromCore(
   "@react-navigation/routers",
 ) as {
@@ -24,7 +26,9 @@ const { CommonActions, StackActions, StackRouter } = requireFromCore(
   readonly StackActions: typeof import("@react-navigation/native").StackActions;
   readonly StackRouter: typeof import("@react-navigation/native").StackRouter;
 };
+
 const router = StackRouter({});
+
 const options = {
   routeNames: [
     "Home",
@@ -45,10 +49,12 @@ const options = {
   routeParamList: {},
   routeGetIdList: {},
 };
+
 const thread = {
   name: "Thread",
   params: { environmentId: "environment-a", threadId: "thread-a" },
 } as const;
+
 const pullRequest = {
   name: "PullRequest",
   params: {
@@ -65,7 +71,9 @@ function apply(
   action: Parameters<typeof router.getStateForAction>[1],
 ) {
   const result = router.getStateForAction(state, action, options);
+
   if (!result) throw new Error(`Router rejected ${action.type}`);
+
   return router.getRehydratedState(result, options);
 }
 
@@ -77,6 +85,7 @@ function legacyHistory() {
   let state = router.getInitialState(options);
   state = apply(state, StackActions.push(thread.name, thread.params));
   state = apply(state, StackActions.push(pullRequest.name, pullRequest.params));
+
   return state;
 }
 
@@ -87,10 +96,12 @@ function names(state: ReturnType<typeof router.getInitialState>) {
 describe("Android workspace navigation", () => {
   it("returns to the previous page, otherwise to the workspace list", () => {
     const parent = withThread();
+
     let state = apply(
       parent,
       StackActions.push("Thread", { ...thread.params, threadId: "child-a" }),
     );
+
     const navigation = {
       dispatch: (action: RootStackResetAction) => {
         state = apply(state, action);
@@ -101,6 +112,7 @@ describe("Android workspace navigation", () => {
         state = apply(state, StackActions.pop());
       },
     };
+
     const back = () => returnToAndroidWorkspaceList(navigation);
 
     back();
@@ -141,12 +153,15 @@ describe("Android workspace navigation", () => {
   it("opens a linked thread above the current one so Back returns to it", () => {
     const parent = withThread();
     const child = { ...thread.params, threadId: "child-a" };
+
     const open = (
       state: ReturnType<typeof router.getInitialState>,
       target: ReactNavigation.RootParamList["Thread"],
     ) => {
       const step = linkedThreadStep(state, target);
+
       if (step === "stay") return state;
+
       return apply(
         state,
         step === "pop" ? StackActions.pop() : StackActions.push("Thread", target),
@@ -164,6 +179,7 @@ describe("Android workspace navigation", () => {
 
   it("recognizes a parent only when its environment and thread are immediately below", () => {
     const parent = withThread();
+
     const child = apply(
       parent,
       StackActions.push("Thread", { ...thread.params, threadId: "child-a" }),
@@ -187,11 +203,13 @@ describe("Android workspace navigation", () => {
     const root = apply(router.getInitialState(options), StackActions.push("Thread", thread.params));
     const nested = router.getInitialState({ ...options, routeNames: ["Nested", "NestedChild"] });
     const actions: RootStackResetAction[] = [];
+
     const rootNavigation = {
       dispatch: () => undefined,
       getParent: () => undefined,
       getState: () => root,
     };
+
     resetAndroidWorkspace({
       dispatch: (action) => actions.push(action),
       getParent: () => rootNavigation,
@@ -220,7 +238,9 @@ describe("Android workspace navigation", () => {
 
 describe("Android Settings tab", () => {
   type State = ReturnType<typeof router.getInitialState>;
+
   type Tab = AndroidWorkspaceNavigationTab;
+
   const openTab = (state: State, tab: Tab, columns = false) =>
     apply(state, CommonActions.reset(androidWorkspaceTabNavigationState(state, tab, columns)));
 

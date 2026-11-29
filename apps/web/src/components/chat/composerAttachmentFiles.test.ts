@@ -39,6 +39,7 @@ describe("composer attachment files", () => {
 
   it("keeps DNG originals on the file path without changing their bytes", async () => {
     const bytes = new Uint8Array([0x49, 0x49, 0x2a, 0x00, 0x08, 0, 0, 0, 0xfe, 0xff, 0x00, 0x80]);
+
     const files = [
       new File([bytes], "photo.DNG", { type: "image/tiff" }),
       new File([bytes], "photo.dng", { type: "image/png" }),
@@ -177,6 +178,7 @@ describe("composer attachment files", () => {
 
   it("keeps draft-persisted file uploads when the upload capability flips off", () => {
     const environmentId = EnvironmentId.make("environment-1");
+
     const image: ComposerImageAttachment = {
       type: "image",
       id: "image-1",
@@ -186,6 +188,7 @@ describe("composer attachment files", () => {
       previewUrl: "blob:photo",
       file: new File([new Uint8Array([1, 2, 3])], "photo.png", { type: "image/png" }),
     };
+
     const uploadingFile: ComposerFileAttachment = {
       type: "file",
       id: "file-uploading",
@@ -194,6 +197,7 @@ describe("composer attachment files", () => {
       sizeBytes: 3,
       file: new File([new Uint8Array([1, 2, 3])], "fresh.pdf", { type: "application/pdf" }),
     };
+
     const hydratedFile: ComposerFileAttachment = {
       type: "file",
       id: "file-hydrated",
@@ -204,6 +208,7 @@ describe("composer attachment files", () => {
       uploadedAttachmentId: "pending-report-pdf",
       uploadEnvironmentId: environmentId,
     };
+
     const uploadedLocalFile: ComposerFileAttachment = {
       ...uploadingFile,
       id: "file-uploaded-local",

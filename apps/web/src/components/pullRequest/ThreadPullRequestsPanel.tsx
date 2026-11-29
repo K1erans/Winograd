@@ -80,6 +80,7 @@ function ChecksGlyph({
 }) {
   const resolve = useMessages();
   const presentation = pullRequestChecksStatePresentation(state, resolve);
+
   return (
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0" />}
@@ -118,31 +119,48 @@ function LinkRowImpl({
   const openPrLink = useOpenPrLink(threadRef);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
+
   const menuAnchor = menuPosition
     ? { getBoundingClientRect: () => new DOMRect(menuPosition.x, menuPosition.y, 0, 0) }
     : undefined;
+
   const { link, depth, stack } = line;
   const snapshot = link.snapshot;
   const open = snapshot === null || snapshot.state === "open";
   const watching = link.watch !== undefined;
+
   const linkHost =
     sourceControlClients.findByChangeRequestUrl(link.url) ?? UNKNOWN_SOURCE_CONTROL_CLIENT;
+
   const linkHostActions = linkHost.changeRequestActions;
+
   const actionEntry =
     projectId !== null && snapshot !== null && snapshot.state !== "merged"
-      ? {
-          environmentId: threadRef.environmentId,
-          projectId,
-          host: link.host,
-          repository: link.repository,
-          number: link.number,
-          state: snapshot.state,
-          isDraft: snapshot.isDraft,
-          ...(link.stack === null ? {} : { stack: link.stack }),
-        }
+      ? link.stack === null
+        ? {
+            environmentId: threadRef.environmentId,
+            projectId,
+            host: link.host,
+            repository: link.repository,
+            number: link.number,
+            state: snapshot.state,
+            isDraft: snapshot.isDraft,
+          }
+        : {
+            environmentId: threadRef.environmentId,
+            projectId,
+            host: link.host,
+            repository: link.repository,
+            number: link.number,
+            state: snapshot.state,
+            isDraft: snapshot.isDraft,
+            stack: link.stack,
+          }
       : null;
+
   const hasQuickActions =
     actionEntry !== null && pullRequestQuickActions(actionEntry, linkHostActions).length > 0;
+
   return (
     <div
       className={cn(PULL_REQUEST_ROW_CLASS, "relative hover:bg-accent/60")}
@@ -337,6 +355,7 @@ function LinkRowImpl({
           open={menuOpen}
           onOpenChange={(open) => {
             setMenuOpen(open);
+
             if (!open) setMenuPosition(null);
           }}
         >
@@ -395,10 +414,13 @@ const LinkRow = memo(LinkRowImpl);
 
 function latestSyncedAt(links: ReadonlyArray<ThreadPullRequestLink>): string | null {
   let latest: string | null = null;
+
   for (const link of links) {
     const at = link.snapshot?.syncedAt;
+
     if (at !== undefined && (latest === null || at > latest)) latest = at;
   }
+
   return latest;
 }
 
@@ -408,6 +430,7 @@ const lineKey = (line: PullRequestListLine) =>
 export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const configs = useServerConfigs();
+
   if (configs.get(threadRef.environmentId) === undefined) {
     return (
       <PullRequestsUnavailableState
@@ -416,6 +439,7 @@ export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       />
     );
   }
+
   return <EnabledThreadPullRequestsPanel threadRef={threadRef} />;
 }
 
@@ -424,28 +448,35 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const thread = useThreadShell(threadRef);
   const issues = thread?.issues ?? [];
   const projects = useProjects();
+
   const environmentProjects = projects
     .filter((project) => project.environmentId === threadRef.environmentId)
     .toSorted((left, right) =>
       left.id === thread?.projectId ? -1 : right.id === thread?.projectId ? 1 : 0,
     );
+
   // Derive lines before later hooks to preserve compiler caching and avoid LegendList renders.
   const links = visibleThreadPullRequests(thread?.pullRequests ?? []);
   const lines = pullRequestListLines(resolveThreadPullRequestChains(links));
+
   const openCount = links.filter(
     (link) => link.snapshot === null || link.snapshot.state === "open",
   ).length;
+
   const lastSynced = latestSyncedAt(links);
   const linkCount = links.length;
   const modifiers = useShortcutModifierState(true);
+
   const speedMode =
     modifiers.shiftKey && !modifiers.metaKey && !modifiers.ctrlKey && !modifiers.altKey;
+
   const openLinkDialog = () => openLinkPullRequestDialog(threadRef);
   const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: true });
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   const capabilities = useServerConfigs().get(threadRef.environmentId)?.environment.capabilities;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const opensInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
+
   const prefetch = usePullRequestIntentPrefetch((target) =>
     links.some(
       (link) =>
@@ -453,6 +484,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
         link.repository.toLowerCase() === target.repository.toLowerCase(),
     ),
   );
+
   const intendLink = (link: ThreadPullRequestLink | null) => {
     const target =
       link === null || !opensInApp
@@ -463,6 +495,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
             primaryEnvironmentId,
             lendHostProject: true,
           });
+
     prefetch(
       target?.host === undefined
         ? null
@@ -475,8 +508,10 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           },
     );
   };
+
   const supportsWatch = capabilities?.threadPullRequestWatch === true;
   const canStartWatch = thread !== null && canStartThreadPullRequestWatch(thread);
+
   const handleUnlink = (link: ThreadPullRequestLink) => {
     void unlink({
       environmentId: threadRef.environmentId,
@@ -488,6 +523,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       },
     });
   };
+
   const handleSetWatching = (link: ThreadPullRequestLink, watching: boolean) => {
     void watch({
       environmentId: threadRef.environmentId,

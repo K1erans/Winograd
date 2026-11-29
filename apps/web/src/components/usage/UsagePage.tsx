@@ -127,8 +127,10 @@ function usageLoading(
   if (showingKept) {
     return { partial: true, everyProvider: true, providers: new Set<UsageProviderKind>() };
   }
+
   const state = usageLoadingState(selectedEnvironments, refreshingUsage);
   const providers = new Set([...state.providers].filter((p) => !hiddenProviders.has(p)));
+
   return {
     partial: state.everyProvider || providers.size > 0,
     everyProvider: state.everyProvider,
@@ -157,11 +159,14 @@ function UsageModelDialogHost({
   const selectedKey = useAtomValue(selectedUsageModelKeyAtom);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the shared selected-model atom on unmount
   useEffect(() => () => selectUsageModel(null), []);
+
   const model =
     selectedKey === null
       ? undefined
       : models.find((candidate) => `${candidate.provider}:${candidate.model}` === selectedKey);
+
   if (model === undefined) return null;
+
   return (
     <UsageModelDialog
       {...dialogProps}
@@ -182,16 +187,19 @@ export function UsagePage() {
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
+
   const shortcutTitle = (
     option: (typeof METRIC_OPTIONS)[number] | (typeof WINDOW_OPTIONS)[number],
   ) => {
     const shortcut = shortcutLabelForCommand(keybindings, option.command, {
       context: { usagePageOpen: true },
     });
+
     return shortcut
       ? gt("{label} ({shortcut})", { label: m(option.label), shortcut })
       : m(option.label);
   };
+
   const [windowSelection, setWindowSelection] = useState(() => ({
     days: preferences.windowDays,
     window: makeWindow(
@@ -200,6 +208,7 @@ export function UsagePage() {
       preferences.windowDays === 1 ? "hour" : "day",
     ),
   }));
+
   const metric = preferences.metric;
   const showingLimits = metric === "limits";
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -207,11 +216,14 @@ export function UsagePage() {
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
+
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
+
   const hiddenProviders = new Set(preferences.hiddenProviders);
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
+
   const {
     merged: answeredUsage,
     environments,
@@ -220,15 +232,18 @@ export function UsagePage() {
     isPartial,
     refresh,
   } = useUsage(window, selectedEnvironmentIds, hiddenProviders);
+
   const merged = shown?.merged ?? answeredUsage;
   const shownWindow = shown?.window ?? window;
   const shownHourly = shownWindow.resolution === "hour";
   const refreshingUsage = isRefreshing && !showingLimits;
   const showingKept = shown !== null && shown.window !== window;
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
   );
+
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -242,6 +257,7 @@ export function UsagePage() {
     setPreferences(nextPreferences);
     saveUsagePagePreferences(nextPreferences);
   };
+
   const selectWindow = (days: number) => {
     if (!isUsageWindowDays(days)) return;
     updatePreferences({ windowDays: days });
@@ -250,16 +266,19 @@ export function UsagePage() {
       window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
     });
   };
+
   const selectMetric = (nextMetric: UsageMetric) => {
     if (nextMetric === "limits") setLimitsNow(Date.now());
     updatePreferences({ metric: nextMetric });
   };
+
   const refreshLimits = (automatic = false) =>
     // Settled so the timestamp still advances when a refresh throws.
     settlePromise(() =>
       Promise.all(
         Array.from(presentations, ([environmentId, presentation]) => {
           if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(environmentId)) return;
+
           if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
             return refreshUsageLimits(
               environmentId,
@@ -271,8 +290,10 @@ export function UsagePage() {
       ),
     ).then((result) => {
       setLimitsNow(Date.now());
+
       if (!AsyncResult.isSuccess(result)) throw Cause.squash(result.cause);
     });
+
   const onUsageKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (
       event.defaultPrevented ||
@@ -284,25 +305,32 @@ export function UsagePage() {
       return;
 
     const command = resolveUsageShortcut(event, keybindings);
+
     if (command === "usage.open") {
       event.preventDefault();
       event.stopPropagation();
       modalActionsRef.current?.close();
+
       return;
     }
+
     const metricOption = METRIC_OPTIONS.find((option) => option.command === command);
     const periodOption = WINDOW_OPTIONS.find((option) => option.command === command);
+
     if (!metricOption && !periodOption) return;
 
     event.preventDefault();
     event.stopPropagation();
+
     if (metricOption) selectMetric(metricOption.value);
+
     if (periodOption && !showingLimits) selectWindow(periodOption.days);
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window capture keydown listener for usage metric, period, and close shortcuts
   useEffect(() => {
     globalThis.window.addEventListener("keydown", onUsageKeyDown, true);
+
     return () => globalThis.window.removeEventListener("keydown", onUsageKeyDown, true);
   }, []);
 
@@ -316,9 +344,12 @@ export function UsagePage() {
         refreshingRef.current = false;
         setIsRefreshing(false);
       });
+
       return;
     }
+
     const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
+
     if (
       nextWindow.sinceDay !== window.sinceDay ||
       nextWindow.untilDay !== window.untilDay ||
@@ -327,6 +358,7 @@ export function UsagePage() {
     ) {
       setWindowSelection({ days: windowDays, window: nextWindow });
     }
+
     refreshingRef.current = true;
     setIsRefreshing(true);
     void refresh(nextWindow).finally(() => {
@@ -334,29 +366,34 @@ export function UsagePage() {
       setIsRefreshing(false);
     });
   };
+
   const connectedLimitsEnvironments = [...presentations]
-    .filter(
-      ([environmentId, presentation]) =>
-        presentation.connection.phase === "connected" &&
-        presentation.serverConfig !== null &&
-        (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId)),
+    .flatMap(([environmentId, presentation]) =>
+      presentation.connection.phase === "connected" &&
+      presentation.serverConfig !== null &&
+      (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId))
+        ? [environmentId]
+        : [],
     )
-    .map(([environmentId]) => environmentId)
     .sort()
     .join(",");
+
   const autoRefreshLimits = useEffectEvent(() => {
     void refreshLimits(true);
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes provider limits from the server when the connected environment set changes
   useEffect(() => {
     if (showingLimits && connectedLimitsEnvironments) autoRefreshLimits();
   }, [showingLimits, connectedLimitsEnvironments]);
 
   const days = enumerateDays(shownWindow.sinceDay, shownWindow.untilDay);
+
   const hours =
     shownWindow.sinceTime === undefined || shownWindow.untilTime === undefined
       ? []
       : enumerateHourStarts(shownWindow.sinceTime, shownWindow.untilTime);
+
   const showChatGptSharing =
     !hiddenProviders.has("codex") &&
     [...presentationsWithProviders].some(
@@ -375,8 +412,10 @@ export function UsagePage() {
           start: formatDayShort(shownWindow.sinceDay, locale),
           end: formatDayShort(shownWindow.untilDay, locale),
         });
+
   const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label;
   const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
+
   const topbarContent = (
     <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
       <WorkspaceBreadcrumb ariaLabel={gt("Usage breadcrumb")} className="min-w-0">
@@ -423,6 +462,7 @@ export function UsagePage() {
             value={[String(windowDays)]}
             onValueChange={(next) => {
               const value = next[0];
+
               if (value) selectWindow(Number(value));
             }}
           >
@@ -439,6 +479,7 @@ export function UsagePage() {
           value={[metric]}
           onValueChange={(next) => {
             const value = next[0];
+
             if (isUsageMetric(value)) selectMetric(value);
           }}
         >
@@ -645,18 +686,23 @@ function UsageOverview({
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
   // scope.
   const loadingPartial = loading.partial === true;
+
   const loadingProviders = new Set(
     PROVIDER_ORDER.filter((provider) => loading.everyProvider || loading.providers.has(provider)),
   );
+
   const providersWithData = new Set(providersWithUsage(merged.providers));
+
   // Only loading.providers excludes hidden providers without data. Filter a fresh array so the compiler can
   // cache independently.
   const activeProviders = [...PROVIDER_ORDER].filter(
     (provider) => providersWithData.has(provider) || loading.providers.has(provider),
   );
+
   const chartLoadingProviders = new Set(
     activeProviders.filter((provider) => loadingProviders.has(provider)),
   );
+
   const sourceMessages = usageSourceMessages(
     selectedEnvironments.flatMap(
       (environment) =>
@@ -666,17 +712,21 @@ function UsageOverview({
     ),
     m,
   );
+
   const breakdownPeriods: readonly (DailyTotals | HourlyTotals)[] = (
     shownHourly ? merged.hourly : merged.daily
   ).toReversed();
+
   const breakdownModels =
     breakdown === "model" && metric === "tokens"
       ? sortModelsByTokens(merged.models)
       : merged.models;
+
   const breakdownPeak = breakdownModels.reduce(
     (peak, model) => Math.max(peak, metric === "tokens" ? model.totalTokens : model.costUsd),
     0,
   );
+
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
 
   return (
@@ -742,12 +792,15 @@ function UsageOverview({
             const totals = merged.providers.find((entry) => entry.provider === provider);
             const share = metric === "cost" ? (totals?.costShare ?? 0) : (totals?.tokenShare ?? 0);
             const providerSessions = totals?.sessions ?? 0;
+
             const sessionLabel = gt(
               "{count, plural, one {{formatted} session} other {{formatted} sessions}}",
               { count: providerSessions, formatted: formatCount(providerSessions, locale) },
             );
+
             const providerLoading = loadingProviders.has(provider);
             const awaitingData = providerLoading && !providersWithData.has(provider);
+
             return (
               <div key={provider} className="flex flex-col gap-1">
                 <dl className="flex items-baseline justify-between gap-4">
@@ -908,6 +961,7 @@ function UsageOverview({
             value={[breakdown]}
             onValueChange={(next) => {
               const value = next[0];
+
               if (value === "model" || value === "time") setBreakdown(value);
             }}
           >
@@ -957,6 +1011,7 @@ function UsageOverview({
                   const hasBar = value > 0 && breakdownPeak > 0;
                   const share = modelShare(model, metric === "tokens" ? "tokens" : "cost");
                   const rowFigures = figureClass(loadingProviders.has(model.provider));
+
                   return (
                     <tr
                       key={key}
@@ -1103,6 +1158,7 @@ function ProviderMark({
   readonly className: string;
 }) {
   const presentation = PROVIDER_PRESENTATION[provider];
+
   return (
     <ProviderInstanceIcon
       driverKind={presentation.driverKind}
@@ -1149,13 +1205,17 @@ function UsageCoverageNotice({
   const gt = useGT();
   const m = useMessages();
   const failed = environments.filter((environment) => environment.error !== null);
+
   const mismatchByEnvironment = new Map(
     contractMismatches.map((mismatch) => [mismatch.environmentId, mismatch]),
   );
+
   const incompatible = environments.flatMap((environment) => {
     const mismatch = mismatchByEnvironment.get(environment.environmentId);
+
     return mismatch === undefined ? [] : [{ environment, mismatch }];
   });
+
   if (failed.length === 0 && incompatible.length === 0 && duplicateSources.length === 0) {
     return null;
   }
@@ -1212,6 +1272,7 @@ function UsageEnvironmentFilter({
   const gt = useGT();
   const m = useMessages();
   const allSelected = selectedEnvironmentIds === null;
+
   const label = allSelected
     ? gt("All environments")
     : selectedEnvironments.length === 1
@@ -1219,6 +1280,7 @@ function UsageEnvironmentFilter({
       : gt("{count, plural, one {{count} environments} other {{count} environments}}", {
           count: selectedEnvironments.length,
         });
+
   const hasIssue =
     selectedEnvironments.some((environment) => environment.error !== null) ||
     contractMismatches.length > 0;
@@ -1254,7 +1316,9 @@ function UsageEnvironmentFilter({
           const checked =
             selectedEnvironmentIds === null ||
             selectedEnvironmentIds.has(environment.environmentId);
+
           const progress = usageEnvironmentProgress(environment, refreshing);
+
           const status =
             environment.error !== null
               ? gt("Unavailable")
@@ -1273,6 +1337,7 @@ function UsageEnvironmentFilter({
                       : progress.phase === "partway"
                         ? updatingProvidersLabel(progress.providers, providerLabel, m)
                         : gt("Ready", { $context: "environment usage status" });
+
           return (
             <MenuCheckboxItem
               key={environment.environmentId}
@@ -1280,6 +1345,7 @@ function UsageEnvironmentFilter({
               closeOnClick={false}
               onCheckedChange={(nextChecked) => {
                 const next = new Set(selectedEnvironments.map((entry) => entry.environmentId));
+
                 if (nextChecked) next.add(environment.environmentId);
                 else next.delete(environment.environmentId);
                 onSelectionChange(next.size === environments.length ? null : next);
@@ -1337,6 +1403,7 @@ function UsageProviderFilter({
 }) {
   const gt = useGT();
   const visible = PROVIDER_ORDER.filter((provider) => !hiddenProviders.has(provider));
+
   const label =
     visible.length === PROVIDER_ORDER.length
       ? gt("All providers")
@@ -1392,6 +1459,7 @@ function UsageProviderFilter({
 
 function UsageSkeleton() {
   const gt = useGT();
+
   return (
     <>
       <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
@@ -1404,8 +1472,8 @@ function UsageSkeleton() {
             <div key={provider} className="flex flex-col gap-1">
               <div className="flex min-h-5 items-center justify-between gap-4">
                 <span className="flex items-center gap-2">
-                  <Skeleton shape="pill" className="size-2 shrink-0" />
-                  <Skeleton shape="pill" className="size-4 shrink-0" />
+                  <Skeleton variant="pill" className="size-2 shrink-0" />
+                  <Skeleton variant="pill" className="size-4 shrink-0" />
                   <Skeleton className="h-3.5 w-20" />
                 </span>
                 <Skeleton className="h-3.5 w-14" />
@@ -1452,7 +1520,7 @@ function UsageSkeleton() {
           <h2 className="text-sm font-medium text-foreground">
             <T>Breakdown</T>
           </h2>
-          <Skeleton shape="card" className="h-7 w-28" />
+          <Skeleton variant="card" className="h-7 w-28" />
         </div>
         <Skeleton className="h-44" />
       </section>

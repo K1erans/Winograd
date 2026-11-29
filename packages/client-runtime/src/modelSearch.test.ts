@@ -13,6 +13,7 @@ describe("scoreModelPickerSearch", () => {
       },
       "copilot opus",
     );
+
     const fuzzyScore = scoreModelPickerSearch(
       {
         driverKind: "opencode",
@@ -38,6 +39,7 @@ describe("scoreModelPickerSearch", () => {
       },
       "opus 4.7",
     );
+
     const nonFavoriteExactScore = scoreModelPickerSearch(
       {
         driverKind: "cursor",
@@ -172,6 +174,7 @@ describe("rankModelPickerSearch", () => {
     const models = catalog.map((model) =>
       model.name === "Claude Opus 4.5" ? { ...model, isFavorite: true } : model,
     );
+
     expect(search("opus", models).slice(0, 3)).toEqual([
       "Claude Opus 4.5",
       "Claude Opus 5.5",

@@ -4,6 +4,7 @@ import {
   SourceControlProviderKind,
   ThreadId,
   type PullRequestDetailView,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -12,9 +13,11 @@ const linkState = vi.hoisted(() => ({
   openLink: vi.fn(async () => {}),
   useOpenLink: vi.fn(),
 }));
+
 vi.mock(import("~/browser/useOpenLink"), () => ({
-  useOpenLink: (threadRef: unknown) => {
+  useOpenLink: (threadRef: ScopedThreadRef | null | undefined) => {
     linkState.useOpenLink(threadRef);
+
     return linkState.openLink;
   },
 }));
@@ -22,6 +25,7 @@ vi.mock(import("~/browser/useOpenLink"), () => ({
 import { render } from "../../../test/render";
 import "../../index.css";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
+import { Match } from "effect";
 
 const COMMITS = 2000;
 
@@ -95,6 +99,7 @@ it("mounts only the timeline rows near the viewport of a huge pull request", asy
       />
     </div>,
   );
+
   await expect.element(screen.getByText("Commit number 0")).toBeVisible();
   const mounted = screen.container.querySelectorAll("button").length;
   expect(mounted).toBeGreaterThan(0);
@@ -104,7 +109,12 @@ it("mounts only the timeline rows near the viewport of a huge pull request", asy
 it.each(["review", "issue-comment", "resolved-reply"] as const)(
   "reveals a linked %s below the virtual viewport",
   async (kind) => {
-    const url = `${detail.url}#${kind === "review" ? "pullrequestreview-123" : kind === "issue-comment" ? "issuecomment-123" : "discussion_r123"}`;
+    const url = `${detail.url}#${Match.value(kind).pipe(
+      Match.when("review", () => "pullrequestreview-123"),
+      Match.when("issue-comment", () => "issuecomment-123"),
+      Match.orElse(() => "discussion_r123"),
+    )}`;
+
     const linkedDetail: PullRequestDetailView = {
       ...detail,
       comments:
@@ -152,7 +162,9 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
               },
             ],
     };
+
     const settled = vi.fn();
+
     await using screen = await render(
       <div style={{ height: 600 }}>
         <PullRequestTimelineTab
@@ -168,6 +180,7 @@ it.each(["review", "issue-comment", "resolved-reply"] as const)(
         />
       </div>,
     );
+
     await expect.element(screen.getByText("Linked reply", { exact: true })).toBeVisible();
     await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(url));
     await screen.rerender(
@@ -215,6 +228,7 @@ it("gives each comment and review a heading for screen reader navigation", async
       },
     ],
   };
+
   await using screen = await render(
     <div style={{ height: 600 }}>
       <PullRequestTimelineTab
@@ -228,6 +242,7 @@ it("gives each comment and review a heading for screen reader navigation", async
       />
     </div>,
   );
+
   await expect.element(screen.getByRole("heading", { name: /bob approved/i })).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: /1 comment/ }));
   await expect.element(screen.getByText("One question", { exact: true })).toBeVisible();
@@ -239,10 +254,12 @@ it("opens activity host links through the link-target setting", async () => {
   linkState.useOpenLink.mockClear();
   const reviewUrl = `${detail.url}#pullrequestreview-1`;
   const commentUrl = `${detail.url}#issuecomment-2`;
+
   const threadRef = {
     environmentId: EnvironmentId.make("environment"),
     threadId: ThreadId.make("thread-1"),
   };
+
   const commented: PullRequestDetailView = {
     ...detail,
     commits: [],
@@ -269,6 +286,7 @@ it("opens activity host links through the link-target setting", async () => {
       },
     ],
   };
+
   await using screen = await render(
     <div style={{ height: 600 }}>
       <PullRequestTimelineTab
@@ -283,6 +301,7 @@ it("opens activity host links through the link-target setting", async () => {
       />
     </div>,
   );
+
   await userEvent.click(screen.getByRole("button", { name: "Open activity on host" }));
   expect(linkState.useOpenLink).toHaveBeenCalledWith(threadRef);
   expect(linkState.openLink).toHaveBeenLastCalledWith(reviewUrl, {

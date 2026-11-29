@@ -35,6 +35,7 @@ import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.
 
 const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
 const kind = SourceControlProviderKind.make;
+const NOT_FOUND: PlatformError.SystemErrorTag = "NotFound";
 
 class NotAnswered extends Schema.TaggedError<NotAnswered>()("NotAnswered", {}) {}
 
@@ -95,7 +96,7 @@ function makeRegistry(input: {
   readonly run?: SourceControlHost.SourceControlHost["Service"]["process"]["run"];
   readonly settings?: Partial<ServerSettings.ServerSettingsService["Service"]>;
 }) {
-  const driver = {
+  const driver: Partial<VcsDriver.VcsDriver["Service"]> = {
     listRemotes: () =>
       Effect.succeed({
         remotes: input.remotes.map((remote) => ({
@@ -109,9 +110,10 @@ function makeRegistry(input: {
           expiresAt: Option.none(),
         },
       }),
-  } satisfies Partial<VcsDriver.VcsDriver["Service"]>;
+  };
 
   const discovery = input.discovery ?? [claimingCli("gitlab")];
+
   return SourceControlProviderRegistry.makeWithProviders(
     PROVIDERS.map((provider) => ({
       kind: provider.kind,
@@ -146,7 +148,8 @@ function makeRegistry(input: {
                   expiresAt: Option.none(),
                 },
               },
-              driver: driver as unknown as VcsDriver.VcsDriver["Service"],
+              // SAFETY: the registry calls only `listRemotes` on the repository's driver.
+              driver: driver as VcsDriver.VcsDriver["Service"],
             }),
         }),
         TestSourceControlHost.layer({
@@ -171,10 +174,12 @@ const signedIn = (host: string) => () =>
 it.effect("routes an unknown remote to the integration that claims its server", () =>
   Effect.gen(function* () {
     const asked: Array<string> = [];
+
     const registry = yield* makeRegistry({
       remotes: [{ name: "origin", url: "git@self-hosted.example.test:group/project.git" }],
       run: (input) => {
         asked.push([input.command, ...input.args].join(" "));
+
         return signedIn("self-hosted.example.test")();
       },
     });
@@ -196,6 +201,7 @@ it.effect("leaves a remote no integration claims unknown, with its server's addr
     const registry = yield* makeRegistry({
       remotes: [{ name: "origin", url: "git@code.example.test:team/project.git" }],
     });
+
     const handle = yield* registry.resolveHandle({ cwd: "/repo" });
     assert.strictEqual(handle.provider.kind, kind("unknown"));
     assert.strictEqual(handle.context?.provider.baseUrl, "https://code.example.test");
@@ -264,6 +270,7 @@ it.effect(
       const registry = yield* makeRegistry({
         remotes: [{ name: "origin", url: "https://github.com/unrelated/checkout.git" }],
       });
+
       for (const [url, host] of [
         ["https://github.com/team/project/issues/1", "github"],
         ["https://gitlab.com/team/sub/project/-/merge_requests/2", "gitlab"],
@@ -272,6 +279,7 @@ it.effect(
         assert.ok(lookup);
         assert.deepStrictEqual(yield* lookup, { title: `${host} subject`, body: null });
       }
+
       for (const url of [
         "https://example.test/team/project/issues/1",
         "https://codeberg.org/team/project/issues/1",
@@ -293,11 +301,13 @@ it.effect("does not refine a context whose server address is empty", () =>
   Effect.gen(function* () {
     let asked = 0;
     const remoteUrl = "git@githubenterprise.dev.example.com:team/workspace.git";
+
     const registry = yield* makeRegistry({
       remotes: [{ name: "origin", url: remoteUrl }],
       discovery: [
         managedCli("github", ({ context }) => {
           asked += 1;
+
           return Effect.succeed(
             context.provider.baseUrl === ""
               ? null
@@ -306,11 +316,13 @@ it.effect("does not refine a context whose server address is empty", () =>
         }),
       ],
     });
+
     const context = {
       provider: { kind: kind("unknown"), name: "Unknown", baseUrl: "" },
       remoteName: "origin",
       remoteUrl,
     };
+
     assert.deepStrictEqual(
       (yield* registry.resolveHandle({ cwd: "/repo", context })).context,
       context,
@@ -331,7 +343,7 @@ const notFound = (command: string, cwd: string) =>
     operation: "test",
     command,
     cwd,
-    cause: PlatformError.systemError({ _tag: "NotFound", module: "ChildProcess", method: "spawn" }),
+    cause: PlatformError.systemError({ _tag: NOT_FOUND, module: "ChildProcess", method: "spawn" }),
   });
 
 const resolveUnknown = (
@@ -355,22 +367,26 @@ it.effect("asks once for every checkout of a server no integration claims", () =
   Effect.gen(function* () {
     const asked: Array<string> = [];
     const release = yield* Deferred.make<void>();
+
     const registry = yield* makeRegistry({
       remotes: [],
       discovery: [
         claimingCli("gitlab"),
         managedCli("github", ({ context }) => {
           asked.push(`managed ${context.provider.name}`);
+
           return Effect.succeed(null);
         }),
       ],
       run: ({ command, args, cwd }) => {
         asked.push([command, ...args].join(" "));
+
         return Deferred.await(release).pipe(Effect.andThen(Effect.fail(notFound(command, cwd))));
       },
     });
 
     const started = yield* Effect.forEach(["a", "b", "c"], () => Deferred.make<void>());
+
     const callers = yield* Effect.forEach(
       ["a", "b", "c"],
       (repository, index) =>
@@ -379,6 +395,7 @@ it.effect("asks once for every checkout of a server no integration claims", () =
         ),
       { concurrency: "unbounded" },
     ).pipe(Effect.forkChild);
+
     yield* Effect.forEach(started, Deferred.await);
     yield* Deferred.succeed(release, undefined);
     const handles = yield* Fiber.join(callers);
@@ -407,22 +424,26 @@ it.effect("asks again after a check that could not answer", () =>
   Effect.gen(function* () {
     let asks = 0;
     let managedAsks = 0;
+
     const registry = yield* makeRegistry({
       remotes: [],
       discovery: [
         claimingCli("gitlab"),
         managedCli("github", () => {
           managedAsks += 1;
+
           return Effect.fail(new NotAnswered());
         }),
       ],
       run: ({ command, cwd }) => {
         asks += 1;
+
         return Effect.fail(
           new VcsProcessTimeoutError({ operation: "test", command, cwd, timeoutMs: 1 }),
         );
       },
     });
+
     yield* resolveUnknown(registry, "a");
     yield* resolveUnknown(registry, "b");
     assert.strictEqual(asks, 2);
@@ -435,6 +456,7 @@ it.effect("asks again once Settings change", () =>
     const changes = yield* PubSub.unbounded<typeof DEFAULT_SERVER_SETTINGS>();
     const handled = yield* Deferred.make<void>();
     let claims = false;
+
     const registry = yield* makeRegistry({
       remotes: [],
       settings: {
@@ -461,6 +483,7 @@ it.effect("asks again once Settings change", () =>
         ),
       ],
     });
+
     assert.strictEqual((yield* resolveUnknown(registry, "a")).provider.kind, "unknown");
     claims = true;
     assert.strictEqual((yield* resolveUnknown(registry, "b")).provider.kind, "unknown");
@@ -475,6 +498,7 @@ it.effect("asks again once discovery finds a new sign-in, not on every discovery
   Effect.gen(function* () {
     let signedIn = false;
     let refinements = 0;
+
     const registry = yield* makeRegistry({
       remotes: [],
       discovery: [
@@ -490,6 +514,7 @@ it.effect("asks again once discovery finds a new sign-in, not on every discovery
       ],
       run: ({ args }) => {
         if (args.includes("--hostname")) refinements += 1;
+
         return Effect.succeed(
           TestSourceControlHost.processOutput(
             signedIn ? "  ✓ Logged in to git.example.internal as user\n" : "",
@@ -497,6 +522,7 @@ it.effect("asks again once discovery finds a new sign-in, not on every discovery
         );
       },
     });
+
     yield* registry.discover;
     assert.strictEqual((yield* resolveUnknown(registry, "a")).provider.kind, "unknown");
     yield* registry.discover;
@@ -525,6 +551,7 @@ it.effect("answers discovery without waiting on a hosting API that stalls", () =
         },
       ],
     });
+
     const discovering = yield* registry.discover.pipe(Effect.forkChild);
     yield* TestClock.adjust("3 seconds");
     const items = yield* Fiber.join(discovering);

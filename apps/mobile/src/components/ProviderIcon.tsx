@@ -36,10 +36,12 @@ function AcpRegistryProviderIcon(props: {
   readonly size: number;
 }) {
   const iconUrl = resolveOfficialAcpRegistryIconUrl(props.iconUrl);
+
   const [image, setImage] = useState<{
     readonly iconUrl: string;
     readonly status: "loaded" | "failed";
   } | null>(null);
+
   const currentImage = image?.iconUrl === iconUrl ? image : null;
   const loaded = currentImage?.status === "loaded";
 
@@ -84,6 +86,7 @@ export function ProviderIcon(props: ProviderIconProps) {
       />
     );
   }
+
   if (props.provider === "acpRegistry") {
     return <AcpRegistryProviderIcon color={mono} iconUrl={props.iconUrl} size={size} />;
   }
@@ -101,9 +104,11 @@ export function ProviderIcon(props: ProviderIconProps) {
 
   const packageIcon =
     props.provider === "openrouter" ? openRouterIcon : getProviderClient(props.provider)?.icon;
+
   if (packageIcon) {
     const themeFill = (fill: { readonly light: string; readonly dark: string }) =>
       isDarkMode ? fill.dark : fill.light;
+
     return (
       <Svg width={size} height={size} viewBox={packageIcon.viewBox} fill="none">
         <Defs>
@@ -177,6 +182,11 @@ export function ProviderInstanceIcon(props: {
   readonly surfaceColor?: string;
 }) {
   const accentColor = normalizeProviderAccentColor(props.accentColor);
+
+  const badgeBorder = props.surfaceColor ? { borderColor: props.surfaceColor } : undefined;
+  // An undefined inline key still overrides the className color when styles merge.
+  const badgeBackground = accentColor ? { backgroundColor: accentColor } : undefined;
+
   return (
     <View style={{ position: "relative" }}>
       <View style={{ opacity: 0.6 }}>
@@ -196,21 +206,24 @@ export function ProviderInstanceIcon(props: {
               paddingHorizontal: 2,
               borderRadius: 999,
               borderWidth: 1,
-              ...(props.surfaceColor ? { borderColor: props.surfaceColor } : {}),
-              // An undefined inline key still overrides the className color when styles merge.
-              ...(accentColor ? { backgroundColor: accentColor } : {}),
+              ...badgeBorder,
+              ...badgeBackground,
               alignItems: "center",
               justifyContent: "center",
             }}
           >
             <Text
               className={accentColor ? undefined : "text-foreground-muted"}
-              style={{
-                fontSize: 7,
-                fontWeight: "600",
-                lineHeight: 9,
-                ...(accentColor ? { color: providerAccentForegroundColor(accentColor) } : {}),
-              }}
+              style={
+                accentColor
+                  ? {
+                      fontSize: 7,
+                      fontWeight: "600",
+                      lineHeight: 9,
+                      color: providerAccentForegroundColor(accentColor),
+                    }
+                  : { fontSize: 7, fontWeight: "600", lineHeight: 9 }
+              }
             >
               {providerInstanceInitials(props.displayName)}
             </Text>

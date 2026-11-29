@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { makeMcpAppHost, McpAppHostRefusal, type McpAppHostContext } from "./host.ts";
+import type * as Schema from "effect/Schema";
+
+import {
+  makeMcpAppHost,
+  McpAppDownload,
+  McpAppHostRefusal,
+  type McpAppHostContext,
+} from "./host.ts";
 
 const app = {
   attachmentId: "thread-1-app",
@@ -26,7 +33,7 @@ const flush = () => new Promise<void>((resolve) => queueMicrotask(resolve)).then
 
 const initialize = (
   host: ReturnType<typeof makeMcpAppHost>,
-  appCapabilities: Record<string, unknown> = {},
+  appCapabilities: Schema.JsonObject = {},
 ) => {
   host.receive({
     jsonrpc: "2.0",
@@ -38,13 +45,15 @@ const initialize = (
 };
 
 function setup(overrides: Partial<Parameters<typeof makeMcpAppHost>[0]> = {}) {
-  const sent: Array<Record<string, unknown>> = [];
+  const sent: Array<Schema.JsonObject> = [];
   let theme: "light" | "dark" = "dark";
   let mode: "inline" | "fullscreen" = "inline";
+
   const host = makeMcpAppHost({
     app,
     hostVersion: "1.0.0",
-    post: (message) => sent.push(message as Record<string, unknown>),
+    // SAFETY: the host only posts JSON-RPC message objects.
+    post: (message) => sent.push(message as Schema.JsonObject),
     hostContext: () => context(theme, mode),
     callTool: async (input) => ({ content: [{ type: "text", text: `called ${input.name}` }] }),
     readResource: async () => ({ contents: [] }),
@@ -53,6 +62,7 @@ function setup(overrides: Partial<Parameters<typeof makeMcpAppHost>[0]> = {}) {
     updateModelContext: async () => undefined,
     requestDisplayMode: async (next) => {
       mode = next === "fullscreen" ? "fullscreen" : "inline";
+
       return mode;
     },
     downloadFile: async () => undefined,
@@ -60,6 +70,7 @@ function setup(overrides: Partial<Parameters<typeof makeMcpAppHost>[0]> = {}) {
     onSizeChanged: () => undefined,
     ...overrides,
   });
+
   return {
     host,
     sent,
@@ -111,6 +122,7 @@ describe("makeMcpAppHost", () => {
     const { host, sent } = setup({
       callTool: async () => ({ content: [], structuredContent: null, _meta: null }),
     });
+
     host.receive({ jsonrpc: "2.0", id: 1, method: "ui/initialize", params: {} });
     host.receive({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
     host.setToolCall({
@@ -141,6 +153,7 @@ describe("makeMcpAppHost", () => {
         structuredContent: { rendered: true },
       }),
     });
+
     initialize(host);
     host.setToolCall({
       arguments: {},
@@ -156,18 +169,22 @@ describe("makeMcpAppHost", () => {
     host.receive({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "render" } });
     await flush();
 
+    // SAFETY: the host sends this notification with a normalized tool result.
     const notified = sent.find((m) => m.method === "ui/notifications/tool-result")?.params as {
       content: ReadonlyArray<unknown>;
       structuredContent: unknown;
     };
+
     expect(notified.structuredContent).toEqual({ chart: "sales" });
     expect(notified.content).toContainEqual({ type: "text", text: "Chart ready" });
     expect(notified.content).not.toContainEqual(expect.objectContaining({ type: "image" }));
 
+    // SAFETY: the host answers tools/call with a normalized tool result.
     const answered = sent.find((m) => m.id === 2)?.result as {
       content: ReadonlyArray<unknown>;
       structuredContent: unknown;
     };
+
     expect(answered.structuredContent).toEqual({ rendered: true });
     expect(answered.content).toEqual([
       { type: "text", text: "rendered" },
@@ -249,14 +266,17 @@ describe("makeMcpAppHost", () => {
 
   it("proxies tools/call and reports a refusal as a JSON-RPC error", async () => {
     const received: unknown[] = [];
+
     const { host, sent } = setup({
       callTool: async (input) => {
         if (input.name === "delete_everything")
           throw new McpAppHostRefusal({ message: "Declined by the user." });
         received.push(input.arguments);
+
         return { content: [], structuredContent: { ok: true } };
       },
     });
+
     host.receive({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "refresh" } });
     host.receive({
       jsonrpc: "2.0",
@@ -304,6 +324,7 @@ describe("makeMcpAppHost", () => {
       method: "tools/call",
       params: { name: "poll", arguments: { since: 1n } },
     });
+    // SAFETY: every message sent here is a JSON-RPC error response.
     expect(sent.map((message) => (message.error as { code: number }).code)).toEqual([
       -32602, -32601, -32602, -32602,
     ]);
@@ -311,18 +332,23 @@ describe("makeMcpAppHost", () => {
 
   it("refuses requests past the in-flight limit and posts nothing after dispose", async () => {
     let release: () => void = () => undefined;
+
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
+
     const { host, sent } = setup({
       callTool: async () => {
         await gate;
+
         return { content: [] };
       },
     });
+
     for (let id = 0; id < 17; id++) {
       host.receive({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "slow" } });
     }
+
     expect(sent).toEqual([
       { jsonrpc: "2.0", id: 16, error: { code: -32000, message: "Too many requests in flight." } },
     ]);
@@ -385,18 +411,23 @@ describe("makeMcpAppHost", () => {
 
   it("forwards model context and download requests, and declares both", async () => {
     const contexts: Array<unknown> = [];
-    const downloads: Array<ReadonlyArray<{ readonly name: string }>> = [];
+    const downloads: Array<ReadonlyArray<McpAppDownload>> = [];
+
     const { host, sent } = setup({
       updateModelContext: async (update) => void contexts.push(update),
       downloadFile: async (files) => {
         downloads.push(files);
+
         if (files.length > 1) throw new McpAppHostRefusal({ message: "Declined by the user." });
       },
     });
+
     initialize(host);
-    const capabilities = (
-      sent[0]?.result as { hostCapabilities: Record<string, unknown> } | undefined
-    )?.hostCapabilities;
+
+    // SAFETY: the first message answers ui/initialize, whose result carries hostCapabilities.
+    const capabilities = (sent[0]?.result as { hostCapabilities: Schema.JsonObject } | undefined)
+      ?.hostCapabilities;
+
     expect(capabilities?.updateModelContext).toEqual({ text: {}, structuredContent: {} });
     expect(capabilities?.downloadFile).toEqual({});
 
@@ -410,10 +441,12 @@ describe("makeMcpAppHost", () => {
       },
     });
     const longName = `${"a".repeat(199)}😀.csv`;
+
     const embedded = {
       type: "resource",
       resource: { uri: "file:///report.csv", mimeType: "text/csv", text: "a,b" },
     };
+
     host.receive({
       jsonrpc: "2.0",
       id: 2,
@@ -434,12 +467,11 @@ describe("makeMcpAppHost", () => {
       { content: [{ type: "text", text: "2 overdue" }], structuredContent: { overdue: 2 } },
     ]);
     expect(downloads[0]).toEqual([
-      {
-        _tag: "embedded",
+      McpAppDownload.embedded({
         name: "report.csv",
         mimeType: "text/csv",
         bytes: new TextEncoder().encode("a,b"),
-      },
+      }),
     ]);
     const capped = downloads[1]?.[1]?.name ?? "";
     expect(capped.length).toBeLessThanOrEqual(200);
@@ -453,6 +485,7 @@ describe("makeMcpAppHost", () => {
       "https://example.invalid/report.csv#page=2",
       "https://example.invalid/report.csv?next=/noise.json#page=3",
     ];
+
     for (const [index, uri] of unnamedUris.entries()) {
       const id = `download-${index}`;
       const downloadIndex = downloads.length;
@@ -463,7 +496,8 @@ describe("makeMcpAppHost", () => {
         params: { contents: [{ ...embedded, resource: { ...embedded.resource, uri } }] },
       });
       await flush();
-      expect(downloads[downloadIndex]?.[0]).toMatchObject({ _tag: "embedded", name: "report.csv" });
+      expect(downloads[downloadIndex]?.[0]?._tag).toBe("embedded");
+      expect(downloads[downloadIndex]?.[0]).toMatchObject({ name: "report.csv" });
       expect(sent.find((m) => m.id === id)?.result).toEqual({});
     }
   });

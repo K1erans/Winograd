@@ -14,7 +14,9 @@ export function contextImageGallery(
     if (!("attachmentId" in record) || (record.kind !== "image" && imageMimeType(record) === null))
       return [];
     const local = attachments.find((item) => item.id === record.attachmentId);
+
     if (local) return composerImageGallery([local]);
+
     return environmentId
       ? [remoteAttachmentImageSource(environmentId, record.attachmentId, record)]
       : [];

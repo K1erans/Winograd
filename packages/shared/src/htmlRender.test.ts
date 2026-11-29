@@ -23,6 +23,7 @@ describe("injectHtmlRenderBootstrap", () => {
   it("puts the theme ahead of the page's own head content", () => {
     const html =
       "<!doctype html><html><head><style>:root{--background:red}</style></head><body>x</body></html>";
+
     const injected = injectHtmlRenderBootstrap(html);
     const themeAt = injected.indexOf('<style id="t3-theme">');
     expect(themeAt).toBeGreaterThan(injected.indexOf("<head>"));
@@ -50,6 +51,7 @@ describe("injectHtmlRenderBootstrap", () => {
   it("wraps fragments without a head and keeps existing meta tags", () => {
     const fragment =
       '<meta charset="utf-8"><meta data-if="a<b" name="viewport" content="width=device-width"><p>hi</p>';
+
     const injected = injectHtmlRenderBootstrap(fragment);
     expect(injected.startsWith("<!doctype html><head>")).toBe(true);
     expect(injected.match(/charset/g)).toHaveLength(1);
@@ -98,6 +100,7 @@ describe("injectHtmlRenderBootstrap", () => {
     const html =
       '<!-- copy <head> and <meta name="viewport"> here --><html><head>' +
       "<script>const tag = '<meta name=\"viewport\">';</script></head><body>x</body></html>";
+
     const injected = injectHtmlRenderBootstrap(html);
     expect(injected.indexOf('<style id="t3-theme">')).toBeGreaterThan(
       injected.indexOf("<html><head>"),
@@ -108,12 +111,16 @@ describe("injectHtmlRenderBootstrap", () => {
 
 describe("readHtmlRenderLinkRequest", () => {
   it("accepts only http(s) URLs in an MCP Apps ui/open-link request", () => {
-    const link = (url: unknown, modifiers = {}) => ({
+    const link = (
+      url: string,
+      modifiers: { metaKey?: boolean; ctrlKey?: boolean | string } = {},
+    ) => ({
       jsonrpc: "2.0",
       id: 1,
       method: "ui/open-link",
       params: { url, ...modifiers },
     });
+
     expect(readHtmlRenderLinkRequest(link("https://example.com/a"))).toEqual({
       id: 1,
       url: "https://example.com/a",
@@ -140,11 +147,12 @@ describe("readHtmlRenderLinkRequest", () => {
 
 describe("readHtmlRenderImageRequest", () => {
   it("accepts http(s) and inline image URLs in an open-image notification", () => {
-    const image = (params: unknown) => ({
+    const image = (params: { readonly src: string; readonly name?: string }) => ({
       jsonrpc: "2.0",
       method: "t3/notifications/open-image",
       params,
     });
+
     expect(
       readHtmlRenderImageRequest(image({ src: "data:image/png;base64,AA", name: " Chart " })),
     ).toEqual({ images: [{ src: "data:image/png;base64,AA", name: "Chart" }], index: 0 });
@@ -152,9 +160,11 @@ describe("readHtmlRenderImageRequest", () => {
       images: [{ src: "https://example.com/a.png", name: "Image" }],
       index: 0,
     });
+
     const boundaryImage = readHtmlRenderImageRequest(
       image({ src: "https://example.com/a.png", name: "a".repeat(199) + "😀" }),
     );
+
     expect(boundaryImage?.images[0]?.name.isWellFormed()).toBe(true);
     expect(boundaryImage?.images[0]?.name).toBe("a".repeat(199));
     expect(readHtmlRenderImageRequest(image({ src: "javascript:alert(1)" }))).toBeUndefined();
@@ -164,17 +174,20 @@ describe("readHtmlRenderImageRequest", () => {
 
   it("keeps the page's other images, dropping unsafe ones, around the clicked image", () => {
     const b = { src: "https://example.com/b.png", name: "B" };
+
     const params = {
       ...b,
       images: [{ src: "https://example.com/a.png", name: "A" }, { src: "blob:null/1" }, b, null],
       index: 2,
     };
-    const request = (overrides: object) =>
+
+    const request = (overrides: { readonly index?: number }) =>
       readHtmlRenderImageRequest({
         jsonrpc: "2.0",
         method: "t3/notifications/open-image",
         params: { ...params, ...overrides },
       });
+
     expect(request({})).toEqual({
       images: [{ src: "https://example.com/a.png", name: "A" }, b],
       index: 1,

@@ -10,6 +10,7 @@ describe("Muse approval choices", () => {
         { choiceId: "abort", label: "Stop", decision: "abort", scope: "once" },
       ],
     });
+
     expect(choices.get("decline")?.choiceId).toBe("deny");
     expect(choices.get("cancel")?.choiceId).toBe("abort");
   });

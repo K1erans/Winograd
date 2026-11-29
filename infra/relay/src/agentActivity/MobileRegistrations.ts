@@ -1,4 +1,4 @@
-import { makeAggregateState } from "./agentActivityAggregate.ts";
+import { createAggregateState } from "./agentActivityAggregate.ts";
 import type {
   RelayAgentActivitySnapshotResponse,
   RelayDeviceRegistrationRequest,
@@ -67,6 +67,7 @@ const make = Effect.gen(function* () {
           ),
           Effect.ignore,
         );
+
       return { ok: true as const };
     }),
     registerLiveActivity: Effect.fn("relay.mobile_registrations.register_live_activity")(
@@ -88,6 +89,7 @@ const make = Effect.gen(function* () {
             ),
             Effect.ignore,
           );
+
         return { ok: true as const };
       },
     ),
@@ -95,8 +97,9 @@ const make = Effect.gen(function* () {
       function* (input) {
         const activeStates = yield* rows.listForUser({ userId: input.userId });
         const now = yield* DateTime.now;
+
         return {
-          aggregate: makeAggregateState({
+          aggregate: createAggregateState({
             activeStates,
             terminalState: null,
             nowMs: now.epochMilliseconds,
@@ -109,6 +112,7 @@ const make = Effect.gen(function* () {
         "relay.mobile.device_id": input.deviceId,
       });
       yield* devices.unregister(input);
+
       return { ok: true as const };
     }),
   });

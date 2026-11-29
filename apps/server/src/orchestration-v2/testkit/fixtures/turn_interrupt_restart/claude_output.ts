@@ -14,54 +14,32 @@ import {
   projectionFor,
   TURN_INTERRUPT_MID_TOOL_PROMPT,
   TURN_INTERRUPT_RECOVERY_PROMPT,
+  field,
+  replayFrame,
+  replayFrames,
+  type ReplayFrame,
 } from "../shared.ts";
 
-function isReplayFrameWithType(
-  frame: unknown,
-  type: string,
-): frame is { readonly type: string; readonly options?: Record<string, unknown> } {
-  return (
-    typeof frame === "object" &&
-    frame !== null &&
-    "type" in frame &&
-    (frame as { readonly type?: unknown }).type === type
-  );
-}
-
-function frameType(frame: unknown): string | undefined {
-  return typeof frame === "object" && frame !== null && "type" in frame
-    ? (frame as { readonly type?: string }).type
-    : undefined;
-}
-
-function assistantHasToolUse(frame: unknown): boolean {
-  if (frameType(frame) !== "assistant") {
+function assistantHasToolUse(frame: ReplayFrame): boolean {
+  if (field(frame, "type") !== "assistant") {
     return false;
   }
-  const message = (frame as { readonly message?: unknown }).message;
-  const content =
-    typeof message === "object" && message !== null && "content" in message
-      ? (message as { readonly content?: unknown }).content
-      : undefined;
-  return (
-    Array.isArray(content) &&
-    content.some(
-      (part) =>
-        typeof part === "object" &&
-        part !== null &&
-        "type" in part &&
-        (part as { readonly type?: string }).type === "tool_use",
-    )
-  );
+
+  const content = field(field(frame, "message"), "content");
+
+  return Array.isArray(content) && content.some((part) => field(part, "type") === "tool_use");
 }
 
 function assertClaudeInterruptAfterToolUse(transcript: ProviderReplayTranscript) {
   const toolUseIndex = transcript.entries.findIndex(
-    (entry) => entry.type === "emit_inbound" && assistantHasToolUse(entry.frame),
+    (entry) => entry.type === "emit_inbound" && assistantHasToolUse(replayFrame(entry)),
   );
+
   const interruptIndex = transcript.entries.findIndex(
-    (entry) => entry.type === "expect_outbound" && frameType(entry.frame) === "query.interrupt",
+    (entry) =>
+      entry.type === "expect_outbound" && field(replayFrame(entry), "type") === "query.interrupt",
   );
+
   assert.isAtLeast(toolUseIndex, 0, "Claude interrupt fixture must record a started tool use");
   assert.isAbove(
     interruptIndex,
@@ -114,16 +92,14 @@ export function assertTurnInterruptRestartClaudeOutput(
   assert.equal(commandItem.status, "interrupted");
   assert.include(commandItem.input, "node -e");
 
-  const outboundFrames = transcript.entries.flatMap((entry) =>
-    entry.type === "expect_outbound" ? [entry.frame] : [],
+  const outboundFrames = replayFrames(transcript, "expect_outbound");
+  const queryOpenFrames = outboundFrames.filter((frame) => field(frame, "type") === "query.open");
+
+  const interruptFrames = outboundFrames.filter(
+    (frame) => field(frame, "type") === "query.interrupt",
   );
-  const queryOpenFrames = outboundFrames.filter((frame) =>
-    isReplayFrameWithType(frame, "query.open"),
-  );
-  const interruptFrames = outboundFrames.filter((frame) =>
-    isReplayFrameWithType(frame, "query.interrupt"),
-  );
+
   assert.lengthOf(queryOpenFrames, 2);
-  assert.isString(queryOpenFrames[1]?.options?.resume);
+  assert.isString(field(field(queryOpenFrames[1], "options"), "resume"));
   assert.lengthOf(interruptFrames, 1);
 }

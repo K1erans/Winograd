@@ -2,7 +2,9 @@ import * as Schema from "effect/Schema";
 import type * as V2 from "./_generated/schema.gen.ts";
 
 type Meta = AcpMeta | null;
+
 type AcpMeta = NonNullable<V2.InitializeRequest["_meta"]>;
+
 type KnownContentBlock<T extends V2.ContentBlock["type"]> = Extract<
   V2.ContentBlock,
   { readonly type: T }
@@ -21,42 +23,75 @@ export type ContentBlock =
     };
 
 export type AbsolutePath = V2.AbsolutePath;
+
 export type AvailableCommand = Omit<V2.AvailableCommand, "input"> & {
   readonly input?: Extract<V2.AvailableCommandInput, { readonly type: "text" }> | null;
 };
+
 export type CloseSessionRequest = V2.CloseSessionRequest;
+
 export type CloseSessionResponse = V2.CloseSessionResponse;
+
 export type DeleteSessionRequest = V2.DeleteSessionRequest;
+
 export type DeleteSessionResponse = V2.DeleteSessionResponse;
+
 export type ListProvidersRequest = V2.ListProvidersRequest;
+
 export type ListProvidersResponse = V2.ListProvidersResponse;
+
 export type SetProviderRequest = V2.SetProviderRequest;
+
 export type SetProviderResponse = V2.SetProviderResponse;
+
 export type DisableProviderRequest = V2.DisableProviderRequest;
+
 export type DisableProviderResponse = V2.DisableProviderResponse;
+
 export type ConnectMcpRequest = V2.ConnectMcpRequest;
+
 export type ConnectMcpResponse = V2.ConnectMcpResponse;
+
 export type MessageMcpRequest = V2.MessageMcpRequest;
+
 export type MessageMcpNotification = V2.MessageMcpNotification;
+
 export type MessageMcpResponse = V2.MessageMcpResponse;
+
 export type DisconnectMcpRequest = V2.DisconnectMcpRequest;
+
 export type DisconnectMcpResponse = V2.DisconnectMcpResponse;
+
 export type CompleteElicitationNotification = V2.CompleteElicitationNotification;
+
 export type CreateElicitationRequest = V2.CreateElicitationRequest;
+
 export type CreateElicitationResponse = V2.CreateElicitationResponse;
+
 export type ElicitationContentValue = V2.ElicitationContentValue;
+
 export type ForkSessionRequest = Omit<V2.ForkSessionRequest, "mcpServers"> & {
   readonly mcpServers?: ReadonlyArray<McpServer>;
 };
+
 export type ListSessionsRequest = V2.ListSessionsRequest;
+
 export type ListSessionsResponse = V2.ListSessionsResponse;
+
 export type LogoutResponse = V2.LogoutAuthResponse;
+
 export type LogoutRequest = V2.LogoutAuthRequest;
+
 export type StopReason = V2.StopReason;
+
 export type Usage = V2.Usage;
+
 export type TerminalExitStatus = V2.TerminalExitStatus;
+
 export type ToolCallLocation = V2.ToolCallLocation;
+
 export type ToolCallStatus = V2.ToolCallStatus;
+
 export type ToolKind = V2.ToolKind;
 
 export type ClientCapabilities = {
@@ -135,7 +170,9 @@ export type InitializeResponse = {
 };
 
 export type AuthenticateRequest = V2.LoginAuthRequest;
+
 export type AuthenticateResponse = V2.LoginAuthResponse;
+
 export type CancelNotification = V2.CancelSessionNotification;
 
 export type McpServer =
@@ -151,9 +188,11 @@ export type McpServer =
 export type NewSessionRequest = Omit<V2.NewSessionRequest, "mcpServers"> & {
   readonly mcpServers: ReadonlyArray<McpServer>;
 };
+
 export type ResumeSessionRequest = Omit<V2.ResumeSessionRequest, "mcpServers"> & {
   readonly mcpServers?: ReadonlyArray<McpServer>;
 };
+
 export type LoadSessionRequest = Omit<ResumeSessionRequest, "replayFrom">;
 
 export interface SessionMode {
@@ -185,9 +224,11 @@ export interface LoadSessionResponse {
 }
 
 export type ResumeSessionResponse = LoadSessionResponse;
+
 export interface ForkSessionResponse extends NewSessionResponse {}
 
 export type SessionConfigSelectOption = V2.SessionConfigSelectOption;
+
 export type SessionConfigSelectOptions =
   | ReadonlyArray<SessionConfigSelectOption>
   | ReadonlyArray<{
@@ -243,6 +284,7 @@ export interface SetSessionModeResponse {
 export type PromptRequest = Omit<V2.PromptRequest, "prompt"> & {
   readonly prompt: ReadonlyArray<ContentBlock>;
 };
+
 export interface PromptResponse {
   readonly stopReason: StopReason;
   readonly usage?: V2.Usage | null;
@@ -390,6 +432,7 @@ export type RequestPermissionRequest = {
   readonly options: ReadonlyArray<V2.PermissionOption>;
   readonly _meta?: Meta;
 };
+
 export type RequestPermissionResponse = V2.RequestPermissionResponse;
 
 export interface ReadTextFileRequest {
@@ -398,15 +441,19 @@ export interface ReadTextFileRequest {
   readonly line?: number | null;
   readonly limit?: number | null;
 }
+
 export interface ReadTextFileResponse {
   readonly content: string;
 }
+
 export interface WriteTextFileRequest {
   readonly sessionId: string;
   readonly path: string;
   readonly content: string;
 }
+
 export interface WriteTextFileResponse {}
+
 export interface CreateTerminalRequest {
   readonly sessionId: string;
   readonly command: string;
@@ -415,47 +462,66 @@ export interface CreateTerminalRequest {
   readonly cwd?: string | null;
   readonly outputByteLimit?: number | null;
 }
+
 export interface CreateTerminalResponse {
   readonly terminalId: string;
 }
+
 interface TerminalRequest {
   readonly sessionId: string;
   readonly terminalId: string;
 }
+
 export type TerminalOutputRequest = TerminalRequest;
+
 export interface TerminalOutputResponse {
   readonly output: string;
   readonly truncated: boolean;
   readonly exitStatus?: TerminalExitStatus | null;
 }
+
 export type WaitForTerminalExitRequest = TerminalRequest;
+
 export type WaitForTerminalExitResponse = TerminalExitStatus;
+
 export type KillTerminalRequest = TerminalRequest;
+
 export interface KillTerminalResponse {}
+
 export type ReleaseTerminalRequest = TerminalRequest;
+
 export interface ReleaseTerminalResponse {}
 
 // Older v1 agents still advertise and select models through this removed unstable API.
 const LegacyMeta = Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Json)));
+
 export const ModelInfo = Schema.Struct({
   modelId: Schema.String,
   name: Schema.String,
   description: Schema.optionalKey(Schema.NullOr(Schema.String)),
   _meta: LegacyMeta,
 });
+
 export type ModelInfo = typeof ModelInfo.Type;
+
 export const SessionModelState = Schema.Struct({
   currentModelId: Schema.String,
   availableModels: Schema.Array(ModelInfo),
   _meta: LegacyMeta,
 });
+
 export type SessionModelState = typeof SessionModelState.Type;
+
 export const SetSessionModelRequest = Schema.Struct({
   sessionId: Schema.String,
   modelId: Schema.String,
   _meta: LegacyMeta,
 });
+
 export type SetSessionModelRequest = typeof SetSessionModelRequest.Type;
+
 export const SetSessionModelResponse = Schema.Struct({ _meta: LegacyMeta });
+
 export type SetSessionModelResponse = typeof SetSessionModelResponse.Type;
+
 export type PermissionOption = V2.PermissionOption;

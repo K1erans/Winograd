@@ -97,8 +97,42 @@ const taskCacheConfig = cacheUrl
   ? { scripts: false, remote: { url: cacheUrl } }
   : { scripts: false };
 
+const baseTestSetupFiles = [
+  NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/longTempDir.ts", import.meta.url)),
+  NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/providerEnv.ts", import.meta.url)),
+  NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/gitEnv.ts", import.meta.url)),
+];
+
+const fakeTimerTargets: Array<
+  | "setTimeout"
+  | "clearTimeout"
+  | "setInterval"
+  | "clearInterval"
+  | "setImmediate"
+  | "clearImmediate"
+  | "Date"
+  | "performance"
+  | "requestAnimationFrame"
+  | "cancelAnimationFrame"
+  | "requestIdleCallback"
+  | "cancelIdleCallback"
+> = [
+  "setTimeout",
+  "clearTimeout",
+  "setInterval",
+  "clearInterval",
+  "setImmediate",
+  "clearImmediate",
+  "Date",
+  "performance",
+  "requestAnimationFrame",
+  "cancelAnimationFrame",
+  "requestIdleCallback",
+  "cancelIdleCallback",
+];
+
 const baseTestConfig = {
-  environment: "node",
+  environment: "node" as const,
   // Fixture subprocesses must not inherit the outer task runner’s cache policy.
   env: { VP_REMOTE_CACHE: "off", VP_REMOTE_CACHE_URL: "" },
   exclude: TEST_EXCLUDE,
@@ -108,26 +142,9 @@ const baseTestConfig = {
   // Flaky tests are fixed, not retried.
   retry: 0,
   fakeTimers: {
-    toFake: [
-      "setTimeout",
-      "clearTimeout",
-      "setInterval",
-      "clearInterval",
-      "setImmediate",
-      "clearImmediate",
-      "Date",
-      "performance",
-      "requestAnimationFrame",
-      "cancelAnimationFrame",
-      "requestIdleCallback",
-      "cancelIdleCallback",
-    ],
+    toFake: fakeTimerTargets,
   },
-  setupFiles: [
-    NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/longTempDir.ts", import.meta.url)),
-    NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/providerEnv.ts", import.meta.url)),
-    NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/gitEnv.ts", import.meta.url)),
-  ],
+  setupFiles: baseTestSetupFiles,
 };
 
 const testConfig = isRepoRootTestRun
@@ -247,6 +264,8 @@ export default defineConfig({
       "pnpm-lock.yaml",
       "*.tsbuildinfo",
       "**/routeTree.gen.ts",
+      "**/*.gen.ts",
+      "**/_generated/**",
       "**/*.graphql.ts",
       "packages/source-control-github/schema/**",
       "apps/server/schema/**",
@@ -377,6 +396,31 @@ export default defineConfig({
       "anti-slop-effect/prefer-effect-match": "error",
     },
     overrides: [
+      {
+        // Sandboxed preloads cannot load node_modules, the web boot path runs before the app bundle,
+        // WebView-injected scripts stay small, e2e scenarios pass callbacks into the page, and the
+        // startup profiler must not load what it measures, so these stay free of Effect.
+        files: [
+          "apps/desktop/src/preload.ts",
+          "apps/desktop/src/legacyLocalStorageMerge.ts",
+          "apps/desktop/src/preview-pip-preload.ts",
+          "apps/desktop/src/preview/PasskeyBridge.ts",
+          "apps/desktop/src/preview/PickPreload.ts",
+          "apps/desktop/src/preview/RecordingCursor.ts",
+          "apps/web/src/bootstrap.ts",
+          "apps/web/src/lib/bootError.ts",
+          "apps/web/src/lib/chunkReloadGuard.ts",
+          "apps/mobile/src/features/browser/preview-stream.browser.ts",
+          "packages/client-runtime/src/preview/serverBrowserStream.ts",
+          "scripts/scenarios/**/*.e2e.ts",
+          "scripts/profile-startup-modules.mjs",
+        ],
+        rules: {
+          "anti-slop/no-runtime-typeof": "off",
+          "anti-slop-effect/no-manual-tag-comparison": "off",
+          "anti-slop-effect/prefer-effect-match": "off",
+        },
+      },
       {
         files: [
           "**/*.{test,spec,testkit}.{ts,tsx}",

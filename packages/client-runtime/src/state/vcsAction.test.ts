@@ -46,10 +46,18 @@ import {
 } from "./vcsAction.ts";
 import { vcsRefsCacheStateAtom } from "./vcsRefInvalidation.ts";
 
+type FakeRpcMethods = {
+  readonly [Method in keyof WsRpcProtocolClient]?: (...args: never) => object;
+};
+
+// SAFETY: each test stubs only the RPC methods the code under test calls on this client.
+const fakeRpcClient = (methods: FakeRpcMethods) => methods as WsRpcProtocolClient;
+
 const actionId = "action-123";
 const action = "commit_push" as const;
 const cwd = "/repo";
 const environmentId = EnvironmentId.make("environment-1");
+
 const result: GitRunStackedActionResult = {
   action,
   branch: {
@@ -129,6 +137,7 @@ describe("vcsActionState", () => {
     expect(error).toBeInstanceOf(VcsActionTargetKeyParseError);
     expect(error).toMatchObject({ keyLength: key.length, cause: expect.any(SyntaxError) });
     expect(error).not.toHaveProperty("key");
+    // SAFETY: the assertions above checked it is a VcsActionTargetKeyParseError.
     expect((error as Error).message).not.toContain(key);
   });
 
@@ -138,6 +147,7 @@ describe("vcsActionState", () => {
       label: "Running source control action",
       actionId,
     });
+
     const phase = applyVcsActionProgressEvent(
       initial,
       progress({
@@ -149,6 +159,7 @@ describe("vcsActionState", () => {
         label: "Committing...",
       }),
     );
+
     const hook = applyVcsActionProgressEvent(
       phase,
       progress({
@@ -159,6 +170,7 @@ describe("vcsActionState", () => {
         hookName: "post-commit",
       }),
     );
+
     const output = applyVcsActionProgressEvent(
       hook,
       progress({
@@ -171,6 +183,7 @@ describe("vcsActionState", () => {
         text: "hook output",
       }),
     );
+
     const finished = applyVcsActionProgressEvent(
       output,
       progress({
@@ -225,11 +238,14 @@ describe("vcsActionState", () => {
 
   it("normalizes progress only for the matching environment-scoped action", () => {
     const target = { environmentId, cwd };
+
     const otherTarget = {
       environmentId: EnvironmentId.make("environment-2"),
       cwd,
     };
+
     const transportActionId = createVcsActionTransportId(target, actionId);
+
     const event = progress({
       actionId: createVcsActionTransportId(otherTarget, actionId),
       action,
@@ -256,6 +272,7 @@ describe("vcsActionState", () => {
       const target = { environmentId, cwd };
       const transportActionId = createVcsActionTransportId(target, actionId);
       const observed: GitActionProgressEvent[] = [];
+
       const events: GitActionProgressEvent[] = [
         {
           actionId: "unrelated-action",
@@ -304,6 +321,7 @@ describe("vcsActionState", () => {
       const target = { environmentId, cwd };
       const transportActionId = createVcsActionTransportId(target, actionId);
       const remoteMessage = "The remote rejected the push with credential=do-not-log.";
+
       const error = yield* consumeVcsActionProgress(
         Stream.fromIterable<GitActionProgressEvent>([
           {
@@ -344,6 +362,7 @@ describe("vcsActionState", () => {
     Effect.gen(function* () {
       const target = { environmentId, cwd };
       const transportActionId = createVcsActionTransportId(target, actionId);
+
       const error = yield* consumeVcsActionProgress(
         Stream.fromIterable<GitActionProgressEvent>([
           {
@@ -379,18 +398,22 @@ describe("vcsActionState", () => {
   );
 
   it("tracks finite mutations without letting an older completion clear newer state", async () => {
-    const runtime = Atom.runtime(Layer.empty) as unknown as Atom.AtomRuntime<
+    // SAFETY: this test only builds the manager; it never runs an effect that needs these services.
+    const runtime = Atom.runtime(Layer.empty) as Atom.AtomRuntime<
       EnvironmentRegistry.EnvironmentRegistry | Persistence.EnvironmentCacheStore,
       never
     >;
+
     const manager = createVcsActionManager(runtime);
     const registry = AtomRegistry.make();
     const target = { environmentId, cwd };
     let finishFirst!: () => void;
     let failSecond!: (error: Error) => void;
+
     const firstAction = new Promise<AtomCommandResult<void, never>>((resolve) => {
       finishFirst = () => resolve(AsyncResult.success(undefined));
     });
+
     const secondAction = new Promise<AtomCommandResult<void, Error>>((resolve) => {
       failSecond = (error) => resolve(AsyncResult.failure(Cause.fail(error)));
     });
@@ -401,13 +424,16 @@ describe("vcsActionState", () => {
       { operation: "pull", label: "Pulling latest changes" },
       () => firstAction,
     );
+
     const firstActionId = registry.get(manager.stateAtom(target)).actionId;
+
     const second = manager.track(
       registry,
       target,
       { operation: "switch_ref", label: "Switching branch" },
       () => secondAction,
     );
+
     const secondActionId = registry.get(manager.stateAtom(target)).actionId;
 
     finishFirst();
@@ -442,18 +468,22 @@ describe("vcsActionState", () => {
         attempt: 1,
         generation: 1,
       };
+
       const targetKey = { environmentId, cwd };
       const successfulActionId = "invalidate-success";
       const failedActionId = "invalidate-failure";
       const interruptedActionId = "invalidate-interrupted";
       const successfulTransportActionId = createVcsActionTransportId(targetKey, successfulActionId);
       const failedTransportActionId = createVcsActionTransportId(targetKey, failedActionId);
+
       const interruptedTransportActionId = createVcsActionTransportId(
         targetKey,
         interruptedActionId,
       );
+
       const rpcInputs = new Array<GitRunStackedActionInput>();
-      const client = {
+
+      const client = fakeRpcClient({
         [WS_METHODS.gitRunStackedAction]: (input: GitRunStackedActionInput) =>
           (rpcInputs.push(input), input.actionId === successfulTransportActionId)
             ? Stream.make(
@@ -477,7 +507,8 @@ describe("vcsActionState", () => {
                     message: "push failed after creating the branch",
                   }),
                 ),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target,
         state: yield* SubscriptionRef.make(connectionState),
@@ -487,19 +518,25 @@ describe("vcsActionState", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
       const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (
         _environmentId,
         effect,
       ) => Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+
       const runStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["runStream"] = (
         _environmentId,
         stream,
       ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+
+      // SAFETY: registry fake implementing only the methods the code under test calls.
       const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
         run,
         runStream,
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
       const removed = new Array<string>();
+
       const runtime = Atom.runtime(
         Layer.merge(
           Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
@@ -511,15 +548,19 @@ describe("vcsActionState", () => {
           ),
         ),
       );
+
       const manager = createVcsActionManager(runtime);
+
       const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
         Effect.sync(() => registry.dispose()),
       );
+
       const state = vcsRefsCacheStateAtom({ environmentId });
 
       expect(registry.get(state).revision).toBe(0);
       const threadId = ThreadId.make("thread-stacked-action");
       const projectId = ProjectId.make("project-stacked-action");
+
       const successfulResult = yield* Effect.promise(() =>
         runAtomCommand(
           registry,
@@ -577,9 +618,11 @@ describe("vcsActionState", () => {
       );
 
       expect(AsyncResult.isFailure(interruptedResult)).toBe(true);
+
       if (AsyncResult.isFailure(interruptedResult)) {
         expect(Cause.hasInterruptsOnly(interruptedResult.cause)).toBe(true);
       }
+
       expect(registry.get(manager.stateAtom(targetKey))).toEqual(EMPTY_VCS_ACTION_STATE);
       expect(registry.get(state).revision).toBe(3);
       expect(removed).toEqual([`${environmentId}:*`, `${environmentId}:*`, `${environmentId}:*`]);
@@ -590,6 +633,7 @@ describe("vcsActionState", () => {
 vi.mock("./session.ts", () => ({
   createEnvironmentSessionAtoms: () => ({ sessionStateAtom: grantedSessions }),
 }));
+
 const grantedSessions = Atom.family((_id: EnvironmentId) =>
   Atom.make(
     AsyncResult.success({

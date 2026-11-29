@@ -47,12 +47,15 @@ it.effect("names the remote's repository when reading the default branch", () =>
       ),
     ),
   );
+
   const support = Layer.mergeAll(
     TestSourceControlHost.layer({ process: { run } }),
     NodeServices.layer,
   );
+
   return Effect.gen(function* () {
     const provider = yield* AzureDevOpsSourceControlProvider.make;
+
     for (const [remoteUrl, repository, scoped] of [
       ["https://acme@dev.azure.com/acme/project/_git/My%20Repo", "My Repo", true],
       ["https://dev.azure.com/acme/project/_git/My%20Repo?view=x#readme", "My Repo", false],
@@ -64,6 +67,7 @@ it.effect("names the remote's repository when reading the default branch", () =>
       ["https://dev.azure.com/acme/project/_git/%40.env", null, false],
     ] as const) {
       run.mockClear();
+
       const branch = yield* provider.getDefaultBranch({
         cwd: "/repo",
         context: {
@@ -76,14 +80,17 @@ it.effect("names the remote's repository when reading the default branch", () =>
           remoteUrl,
         },
       });
+
       if (repository === null) {
         assert.strictEqual(branch, null, remoteUrl);
         assert.strictEqual(run.mock.calls.length, 0, remoteUrl);
         continue;
       }
+
       assert.strictEqual(branch, "master", remoteUrl);
       const args = [...(run.mock.calls.find(([input]) => input.command !== "git")?.[0].args ?? [])];
       assert.include(args, `--repository=${repository}`, remoteUrl);
+
       // The selected remote names the project, not the checkout's primary remote.
       if (scoped) assert.include(args, "--project=project", remoteUrl);
     }
@@ -121,6 +128,7 @@ it.effect.each([
   ["fetches without resetting an existing branch", ["feature/x"], ["fetchRemoteTrackingBranch"]],
 ] as const)("checks a pull request out with git and %s", ([, localBranches, fetches]) => {
   const calls: Array<string> = [];
+
   return Effect.gen(function* () {
     const provider = yield* AzureDevOpsSourceControlProvider.make;
     yield* provider.checkoutChangeRequest({
@@ -162,14 +170,17 @@ it.effect.each([
               calls.push(
                 `fetchRemoteBranch:${input.remoteName}/${input.remoteBranch}->${input.localBranch}`,
               );
+
               return Effect.void;
             },
             fetchRemoteTrackingBranch: () => {
               calls.push("fetchRemoteTrackingBranch");
+
               return Effect.void;
             },
             switchRef: (input) => {
               calls.push(`switchRef:${input.refName}`);
+
               return Effect.succeed({ refName: input.refName });
             },
           },

@@ -22,10 +22,12 @@ function normalizeTitleSeed(value: string): string {
 function modelMentionsAsSlugs(value: string): string {
   let result = "";
   let cursor = 0;
+
   for (const mention of collectComposerModelMentions(value)) {
     result += value.slice(cursor, mention.start) + mention.model;
     cursor = mention.end;
   }
+
   return result + value.slice(cursor);
 }
 
@@ -38,13 +40,17 @@ export function threadTitleTextFromPrompt(
   resolve: MFunctionType = mFallback,
 ): string {
   const imageIds = new Set<string>();
+
   const prose = replaceComposerContextReferences(value, (reference) => {
     if (reference.kind === "image") {
       imageIds.add(reference.contextId);
+
       return "";
     }
+
     return reference.label;
   });
+
   return (
     normalizeTitleSeed(modelMentionsAsSlugs(composerFileLinksToPlainText(prose))) ||
     (imageIds.size > 0 ? attachedImagesTitle(imageIds.size, resolve) : "")
@@ -56,22 +62,26 @@ export function deriveThreadTitleSeed(
   resolve: MFunctionType = mFallback,
 ): string {
   const text = threadTitleTextFromPrompt(input.text, resolve);
+
   if (text.length > 0) {
     return truncate(text);
   }
 
   const images = input.attachments.filter((attachment) => attachment.type === "image");
+
   if (images.length > 0) {
     return attachedImagesTitle(images.length, resolve);
   }
 
   const attachmentName = normalizeTitleSeed(input.attachments[0]?.name ?? "");
+
   if (attachmentName.length > 0) {
     return truncate(resolve(msg("File: {name}", { name: attachmentName })));
   }
 
   for (const label of input.fallbackLabels ?? []) {
     const normalized = normalizeTitleSeed(label ?? "");
+
     if (normalized.length > 0) {
       return truncate(normalized);
     }

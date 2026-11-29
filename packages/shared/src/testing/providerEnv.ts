@@ -16,6 +16,7 @@ const KEPT_ENV = new Set([
 if (process.env.T3CODE_TEST_KEEP_PROVIDER_ENV !== "1") {
   for (const key of Object.keys(process.env)) {
     if (KEPT_ENV.has(key)) continue;
+
     if (PROVIDER_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))) {
       delete process.env[key];
     }

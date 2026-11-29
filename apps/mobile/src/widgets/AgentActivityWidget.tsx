@@ -32,17 +32,22 @@ export function AgentActivityWidget(
   const family = environment.widgetFamily;
   const accessory = family === "accessoryRectangular";
   const small = family === "systemSmall";
+
   const monochrome =
     environment.widgetRenderingMode === "accented" ||
     environment.widgetRenderingMode === "vibrant" ||
     environment.isLuminanceReduced === true;
+
   const isLightScheme = environment.colorScheme === "light";
 
   type Foreground = Parameters<typeof foregroundStyle>[0];
+
   const primaryForeground = { type: "hierarchical", style: "primary" } as const;
   const secondaryForeground = { type: "hierarchical", style: "secondary" } as const;
+
   const phaseTint = (phase: AgentActivityPhase): Foreground => {
     if (monochrome) return primaryForeground;
+
     switch (phase) {
       case "waiting_for_approval":
         return isLightScheme ? "#d97706" : "#fcd34d";
@@ -60,25 +65,35 @@ export function AgentActivityWidget(
         return isLightScheme ? "#0284c7" : "#7dd3fc";
     }
   };
+
   const phasePriority = (phase: AgentActivityPhase): number => {
     if (phase === "waiting_for_approval" || phase === "waiting_for_input") return 0;
+
     if (phase === "failed") return 1;
+
     if (phase === "running" || phase === "starting") return 2;
+
     return 3;
   };
 
   const loaded = props.activities !== undefined;
+
   const rows = [...(props.activities ?? [])].sort(
     (a, b) => phasePriority(a.phase) - phasePriority(b.phase),
   );
+
   const shown = rows.slice(0, accessory || small ? 2 : 4);
+
   const attentionCount = rows.filter(
     (row) => row.phase === "waiting_for_approval" || row.phase === "waiting_for_input",
   ).length;
+
   const workingCount = rows.filter(
     (row) => row.phase === "running" || row.phase === "starting",
   ).length;
+
   const activeCount = props.activeCount ?? workingCount;
+
   const summary =
     attentionCount > 0
       ? ((small ? text?.needYou : text?.needAttention)?.[String(attentionCount)] ??
@@ -92,7 +107,9 @@ export function AgentActivityWidget(
             : rows.length > 0
               ? (text?.done ?? "Done")
               : "";
+
   const summaryTint = rows[0] ? phaseTint(rows[0].phase) : secondaryForeground;
+
   const emptyMessage = loaded
     ? (props.subtitle ?? text?.noActiveAgents ?? "No active agents")
     : "Open Winograd to load agent activity";
@@ -100,12 +117,14 @@ export function AgentActivityWidget(
   // Widget taps open the containing app, and every build accepts the prod
   // scheme as a link prefix, so dev and preview builds route this too.
   const linkRow = rows[0];
+
   const deepLink =
     linkRow && linkRow.deepLink.startsWith("/") && !linkRow.deepLink.startsWith("//")
       ? `t3code://${linkRow.deepLink.slice(1)}`
       : null;
 
   const background = accessory ? "clear" : isLightScheme ? "#ffffff" : "#1c1c1e";
+
   const rootModifiers = [
     containerBackground(background, "widget"),
     ...(deepLink ? [widgetURL(deepLink)] : []),

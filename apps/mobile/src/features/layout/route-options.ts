@@ -25,12 +25,14 @@ const SOLID_HEADER_OPTIONS: AppScreenOptions = {
 
 function headerOptions(header: HeaderStyle, itemStyle: "editor" | "standard"): AppScreenOptions {
   if (header === "none") return { headerShown: false };
+
   if (header === "glass") {
     // The editor style needs liquid glass, which GLASS_HEADER_OPTIONS already gates it on.
     return itemStyle === "editor"
       ? GLASS_HEADER_OPTIONS
       : { ...GLASS_HEADER_OPTIONS, unstable_navigationItemStyle: undefined };
   }
+
   return {
     ...SOLID_HEADER_OPTIONS,
     unstable_navigationItemStyle:
@@ -90,13 +92,16 @@ export interface SheetRouteOptions {
 
 function sheetDetents(options: SheetRouteOptions): number[] {
   if (options.detent === "full") return [1];
+
   if (options.maxDetent !== undefined) return [options.detent, options.maxDetent];
+
   return formSheetDetents(options.detent, options.androidMaxDetent);
 }
 
 /** A sheet over the workspace: a formSheet with a grabber that closes, never goes back. */
 export function sheetRoute(options: SheetRouteOptions): AppScreenOptions {
   const header = headerOptions(options.header ?? "glass", options.itemStyle ?? "standard");
+
   const shared = {
     ...header,
     ...(options.title === undefined ? undefined : { title: options.title }),
@@ -106,12 +111,16 @@ export function sheetRoute(options: SheetRouteOptions): AppScreenOptions {
     headerBackVisible: false,
     gestureEnabled: true,
   } satisfies AppScreenOptions;
+
   if (Platform.OS === "android" && options.android === "card") {
     return { ...shared, presentation: "card" };
   }
+
   if (Platform.OS === "android" && options.android === "fullScreen") {
     return { ...shared, presentation: "fullScreenModal" };
   }
+
+  // SAFETY: every field comes from AppScreenOptions; the conditional spreads only add AppScreenOptions keys.
   return {
     ...shared,
     presentation: "formSheet",

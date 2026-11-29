@@ -15,11 +15,14 @@ import { icon } from "./icon.ts";
 // Azure DevOps Server runs on any hostname; its `_git` route identifies it.
 const CHANGE_REQUEST_PATH = /^\/((?:[^/]+\/)*_git\/[^/]+)\/pullrequest\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH = /^\/((?:[^/]+\/)*_git\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
+
 // Work items belong to the project: /{organization}/{project}/_workitems/edit/{id}.
 const WORK_ITEM_PATH = /^\/([^/]+\/[^/]+)\/_workitems\/edit\/(\d+)(?:\/|$)/u;
+
 // A legacy organization is its hostname: https://{organization}.visualstudio.com/{project}/...
 const LEGACY_WORK_ITEM_PATH = /^\/([^/]+)\/_workitems\/edit\/(\d+)(?:\/|$)/u;
 const CHECKOUT_COMMAND = /^az\s+repos\s+pr\s+checkout\s+(.+)$/i;
+
 const CHANGE_REQUEST_REFERENCE =
   /^https:\/\/(?:dev\.azure\.com\/[^/\s]+(?:\/[^/\s]+)?|[^/\s]+\.visualstudio\.com(?:\/DefaultCollection)?(?:\/[^/\s]+)?)\/_git\/[^/\s]+\/pullrequest\/(\d+)(?:[/?#].*)?$/i;
 
@@ -43,11 +46,14 @@ function isAzureHostname(hostname: string): boolean {
 function repositoryKeyFromRemote(key: string): string | null {
   const match =
     /^(ssh\.dev\.azure\.com|vs-ssh\.visualstudio\.com)\/v3\/([^/]+)\/([^/]+)\/([^/]+)$/u.exec(key);
+
   if (match === null) {
     // Azure takes a name as written, so its keys keep the `.git` other hosts drop.
     return isAzureHostname(key.split("/", 1)[0]!) ? key : null;
   }
+
   const [, host, organization, project, repository] = match;
+
   return host === "ssh.dev.azure.com"
     ? `dev.azure.com/${organization}/${project}/_git/${repository}`
     : `${organization}.visualstudio.com/${project}/_git/${repository}`;
@@ -66,6 +72,7 @@ function canonicalRepositoryKey(key: string): string | null {
     )
     // Shorthand URLs omit a project named like its repository; DefaultCollection is reserved.
     .replace(/^(dev\.azure\.com\/[^/]+)\/(?:defaultcollection\/)?_git\/([^/]+)$/u, "$1/$2/_git/$2");
+
   return canonical.startsWith("dev.azure.com/") ? canonical : null;
 }
 
@@ -79,10 +86,13 @@ function decodeUrlPathSegment(segment: string): string {
 
 function checkoutCommandId(args: string): string | null {
   const parts = args.trim().split(/\s+/).filter(Boolean);
+
   for (const [index, part] of parts.entries()) {
     if (part === "--id" || part === "-i") return parts[index + 1] ?? null;
+
     if (part.startsWith("--id=")) return part.slice("--id=".length) || null;
   }
+
   return parts.find((part) => !part.startsWith("-")) ?? null;
 }
 
@@ -111,33 +121,41 @@ export const definition = defineSourceControl({
     if (webUrl) return changeRequestUrlBelow(webUrl, `pullrequest/${number}`);
     const key = `${host}/${repository}`.toLowerCase();
     const [canonicalHost = host, ...path] = (canonicalRepositoryKey(key) ?? key).split("/");
+
     return `${remoteWebOrigin(canonicalHost, remoteUrl)}/${path.join("/")}/pullrequest/${number}`;
   },
   commitUrl: (input) => {
     const key = `${input.host}/${input.repository}`.toLowerCase();
     const [host = input.host, ...path] = (canonicalRepositoryKey(key) ?? key).split("/");
+
     return buildCommitUrl({ ...input, host, repository: path.join("/") }, "commit");
   },
   parseCommitUrl: (url) => parseCommitPath(url, COMMIT_PATH),
   // Servers on different ports are different servers, so a port stays in the link.
   parseChangeRequestUrl: (url) => {
     const link = parseChangeRequestPath(url, CHANGE_REQUEST_PATH);
+
     return link === null || url.port === "" ? link : { ...link, authority: url.host.toLowerCase() };
   },
   // A project named with spaces arrives percent-encoded; the binding it is matched against is not.
   parseIssueUrl: (url) => {
     const legacy = url.hostname.toLowerCase().endsWith(".visualstudio.com");
+
     const link =
       parseIssuePath(url, WORK_ITEM_PATH) ??
       (legacy ? parseIssuePath(url, LEGACY_WORK_ITEM_PATH) : null);
+
     if (link === null) return null;
     const scope = link.scope.split("/").map(decodeUrlPathSegment).join("/").toLowerCase();
+
     if (!legacy) return { ...link, scope };
+
     // On legacy hosts the default collection is optional in a work item URL.
     const scopeAlias =
       /^defaultcollection\/([^/]+)$/u.exec(scope)?.[1] ??
       (scope.includes("/") ? undefined : `defaultcollection/${scope}`);
-    return { ...link, scope, ...(scopeAlias === undefined ? {} : { scopeAlias }) };
+
+    return scopeAlias === undefined ? { ...link, scope } : { ...link, scope, scopeAlias };
   },
   changeRequestUrlFromReferenceAutolink: () => null,
   changeRequestActions: new Set([
@@ -158,6 +176,7 @@ export const definition = defineSourceControl({
   reviewSummaryRequired: () => false,
   checkoutCommandArgument: (input) => {
     const args = CHECKOUT_COMMAND.exec(input)?.[1];
+
     return args ? checkoutCommandId(args) : null;
   },
   isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),
@@ -173,6 +192,7 @@ export const definition = defineSourceControl({
   repositorySelector: (identity) => {
     const segments = (identity.displayName ?? "").split("/").filter((part) => part !== "_git");
     const name = identity.name || segments.at(-1);
+
     return name ? decodeUrlPathSegment(name) : null;
   },
   // Work items belong to the project: `organization/project` out of the remote's
@@ -183,16 +203,23 @@ export const definition = defineSourceControl({
       .split("/")
       .filter((part) => part !== "")
       .map(decodeUrlPathSegment);
+
     const at = segments.indexOf("_git");
+
     if (at === 2) return segments.slice(0, at).join("/");
     const repository = segments[at + 1];
+
     if ((at !== 0 && at !== 1) || repository === undefined) return null;
     const host = identity.canonicalKey?.split("/", 1)[0]?.toLowerCase() ?? "";
     const legacy = host.endsWith(".visualstudio.com");
     const [first = ""] = segments;
+
     if (at === 0) return legacy ? repository : null;
+
     if (host === "dev.azure.com") return `${first}/${repository}`;
+
     if (!legacy) return null;
+
     // Work item URLs on a legacy host leave the collection out.
     return first.toLowerCase() === "defaultcollection" ? repository : first;
   },
@@ -202,6 +229,7 @@ export const definition = defineSourceControl({
     if (!isChangeRequestAuthorityOfProject(identity, link)) return false;
     const projectKey = canonicalRepositoryPath(identity.canonicalKey);
     const linkKey = canonicalRepositoryPath(`${link.host}/${link.repository}`);
+
     return (
       (canonicalRepositoryKey(projectKey) ?? projectKey) ===
       (canonicalRepositoryKey(linkKey) ?? linkKey)

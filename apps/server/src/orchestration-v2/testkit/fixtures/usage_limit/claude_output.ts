@@ -10,12 +10,15 @@ export function claudeUsageLimitFailure(
   transcript: ProviderReplayTranscript,
 ) {
   assertBaseProjection({ result, transcript, runCount: 1, runStatuses: ["failed"] });
+
   const error = projectionFor(result, transcript.scenario).turnItems.find(
     (item) => item.type === "error",
   );
+
   if (error?.type !== "error") throw new Error("expected an error turn item");
   assert.equal(error.failure.class, "usage_limit");
   assert.equal(error.failure.code, "api_error_429");
+
   return error.failure;
 }
 

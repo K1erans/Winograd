@@ -7,8 +7,11 @@ import {
 } from "@t3tools/shared/managedPolicyFile";
 
 import { knownDriverLabels } from "./managedProviders.ts";
+import { Predicate } from "effect";
+import * as Data from "effect/Data";
 
 type ValueName = keyof typeof WINDOWS_POLICY_VALUES;
+
 type ListKey = keyof typeof WINDOWS_POLICY_LISTS;
 
 type Element =
@@ -198,6 +201,7 @@ const escapeXml = (text: string) =>
 
 // ADMX keys are relative to the hive the policy class picks.
 const ADMX_KEY = WINDOWS_POLICY_KEY.replace(/^HKLM\\/, "");
+
 const elementId = (element: Element) =>
   element.kind === "checkbox" && element.list !== undefined
     ? `${element.list}_${element.name}`
@@ -205,6 +209,7 @@ const elementId = (element: Element) =>
 
 const admxElement = (element: Element) => {
   const id = elementId(element);
+
   switch (element.kind) {
     case "text":
       return `<text id="${id}" valueName="${element.name}"${
@@ -231,6 +236,7 @@ export function windowsAdmx(): string {
   const body = policies().map((policy) => {
     const head = `<policy name="${policy.id}" class="Machine" displayName="$(string.${policy.id})" explainText="$(string.${policy.id}_Help)" key="${ADMX_KEY}"`;
     const common = `<parentCategory ref="T3Code" />\n      <supportedOn ref="SUPPORTED_T3Code" />`;
+
     if (policy.toggle !== undefined) {
       return `    ${head} valueName="${policy.toggle}">
       ${common}
@@ -238,7 +244,9 @@ export function windowsAdmx(): string {
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>`;
     }
+
     const grouped = Object.hasOwn(WINDOWS_POLICY_GROUPS, policy.id);
+
     return `    ${head}${grouped ? ` valueName="${policy.id}"` : ""} presentation="$(presentation.${policy.id})">
       ${common}${grouped ? '\n      <enabledValue><decimal value="1" /></enabledValue>\n      <disabledValue><decimal value="0" /></disabledValue>' : ""}
       <elements>
@@ -246,6 +254,7 @@ export function windowsAdmx(): string {
       </elements>
     </policy>`;
   });
+
   return `<?xml version="1.0" encoding="utf-8"?>
 <policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
   <policyNamespaces>
@@ -269,6 +278,7 @@ ${body.join("\n")}
 
 const presentationElement = (element: Element) => {
   const id = elementId(element);
+
   switch (element.kind) {
     case "text":
       return `<textBox refId="${id}"><label>${escapeXml(element.label)}</label></textBox>`;
@@ -285,9 +295,12 @@ export function windowsAdml(): string {
     ["T3Code", "Winograd"],
     ["SUPPORTED_T3Code", "Winograd with managed policy support"],
   ];
+
   const presentations: Array<string> = [];
+
   for (const policy of policies()) {
     strings.push([policy.id, policy.title], [`${policy.id}_Help`, policy.help]);
+
     for (const element of policy.elements ?? []) {
       if (element.kind === "enum") {
         for (const item of element.items) {
@@ -295,12 +308,14 @@ export function windowsAdml(): string {
         }
       }
     }
+
     if (policy.elements !== undefined) {
       presentations.push(
         `      <presentation id="${policy.id}">\n        ${policy.elements.map(presentationElement).join("\n        ")}\n      </presentation>`,
       );
     }
   }
+
   return `<?xml version="1.0" encoding="utf-8"?>
 <policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
   <displayName>Winograd</displayName>
@@ -319,17 +334,25 @@ ${presentations.join("\n")}
 
 const plistValue = (value: unknown, indent: string): string => {
   const inner = `${indent}  `;
-  if (typeof value === "string") return `${indent}<string>${escapeXml(value)}</string>`;
-  if (typeof value === "boolean") return `${indent}<${value} />`;
-  if (typeof value === "number") {
+
+  if (Predicate.isString(value)) return `${indent}<string>${escapeXml(value)}</string>`;
+
+  if (Predicate.isBoolean(value)) return `${indent}<${value} />`;
+
+  if (Predicate.isNumber(value)) {
     return Number.isInteger(value)
       ? `${indent}<integer>${value}</integer>`
       : `${indent}<real>${value}</real>`;
   }
+
   if (Array.isArray(value)) {
     return `${indent}<array>\n${value.map((item) => plistValue(item, inner)).join("\n")}\n${indent}</array>`;
   }
-  const entries = Object.entries(value as Record<string, unknown>);
+
+  // SAFETY: strings, booleans, numbers and arrays returned above, and nullPath refuses a policy
+  // holding null, so what is left of a decoded JSON document is an object.
+  const entries = Object.entries(value as object);
+
   return `${indent}<dict>\n${entries
     .map(([key, item]) => `${inner}<key>${escapeXml(key)}</key>\n${plistValue(item, inner)}`)
     .join("\n")}\n${indent}</dict>`;
@@ -341,31 +364,42 @@ const nullPath = (
   path: ReadonlyArray<string>,
 ): ReadonlyArray<string> | undefined => {
   if (value === null) return path;
-  if (typeof value !== "object") return undefined;
+
+  if (!Predicate.isObjectOrArray(value)) return undefined;
+
   for (const [key, item] of Object.entries(value)) {
     const found = nullPath(item, [...path, key]);
+
     if (found !== undefined) return found;
   }
+
   return undefined;
 };
+
+export type PolicyProfileResult = Data.TaggedEnum<{
+  Valid: { readonly profile: string };
+  Invalid: { readonly reason: string };
+}>;
+
+export const PolicyProfileResult = Data.taggedEnum<PolicyProfileResult>();
 
 /** A device configuration profile that installs `document` for `com.t3tools.t3code`. */
 export function macosProfile(
   document: ManagedPolicyDocument,
   uuids: { readonly profile: string; readonly payload: string },
-):
-  | { readonly _tag: "Valid"; readonly profile: string }
-  | { readonly _tag: "Invalid"; readonly reason: string } {
+): PolicyProfileResult {
   // A plist has no null, and a setting may be locked empty.
   const empty = nullPath(document, []);
+
   if (empty !== undefined) {
     const setting =
       empty[0] === "settings" && empty.at(-1) === "value" ? empty.slice(0, -1) : empty;
-    return {
-      _tag: "Invalid",
+
+    return PolicyProfileResult.Invalid({
       reason: `${setting.join(".")} is null, which a configuration profile cannot hold; deploy this policy as a file.`,
-    };
+    });
   }
+
   const profile = {
     PayloadContent: [
       {
@@ -386,13 +420,13 @@ export function macosProfile(
     PayloadUUID: uuids.profile,
     PayloadVersion: 1,
   };
-  return {
-    _tag: "Valid",
+
+  return PolicyProfileResult.Valid({
     profile: `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 ${plistValue(profile, "")}
 </plist>
 `,
-  };
+  });
 }

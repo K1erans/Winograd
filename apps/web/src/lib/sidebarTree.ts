@@ -18,17 +18,21 @@ export function installSidebarTree(root: HTMLElement) {
 
   const isVisibleRow = (row: HTMLElement) => {
     const hidden = row.closest('[hidden], [inert], [aria-hidden="true"]');
+
     // A dialog can temporarily make the whole workspace inert. Keep rows navigable
     // for its return while still excluding exiting row clones.
     return (!hidden || !root.contains(hidden)) && !row.matches(":disabled");
   };
+
   const visibleRows = () =>
     Array.from(root.querySelectorAll<HTMLElement>(ROW)).filter(isVisibleRow);
 
   const ownerRow = (element: HTMLElement) => {
     const row = element.closest<HTMLElement>(ROW);
+
     if (row) return row;
     const linked = element.dataset.sidebarActionFor;
+
     return linked
       ? root.querySelector<HTMLElement>(`[data-sidebar-row="${CSS.escape(linked)}"]`)
       : null;
@@ -44,18 +48,22 @@ export function installSidebarTree(root: HTMLElement) {
   const restoreFocus = () => {
     if (!ownsFocus || focusedId === undefined) return;
     const active = document.activeElement;
+
     const lost =
       active === document.body ||
       (active instanceof HTMLElement &&
         root.contains(active) &&
         active.matches(ROW) &&
         !isVisibleRow(active));
+
     if (!lost) return;
     const rows = visibleRows();
+
     const target =
       rows.find((row) => row.dataset.sidebarRow === focusedId) ??
       rows.find((row) => row.dataset.sidebarRow === focusedParent) ??
       rows[Math.min(Math.max(focusedIndex, 0), rows.length - 1)];
+
     // A settled row moves to the bottom shelf; scrolling after it fights the route reveal.
     target?.focus({ preventScroll: true });
   };
@@ -67,19 +75,26 @@ export function installSidebarTree(root: HTMLElement) {
       event.target instanceof Element
         ? event.target.closest(`${ROW}, button, a[href], input, [tabindex]`)
         : null;
+
     ownsFocus = focusable !== null && root.contains(focusable);
   };
+
   const onFocus = (event: FocusEvent) => {
+    // SAFETY: focus events are only dispatched to Nodes.
     ownsFocus = root.contains(event.target as Node);
+
     if (!ownsFocus || !(event.target instanceof HTMLElement)) return;
     const row = ownerRow(event.target);
+
     if (!row) return;
     focusedId = row.dataset.sidebarRow;
     focusedParent = row.dataset.sidebarParent;
     focusedIndex = visibleRows().indexOf(row);
   };
+
   const onKeyDown = (event: KeyboardEvent) => {
     const row = event.target;
+
     if (
       !event.defaultPrevented &&
       !event.isComposing &&
@@ -93,8 +108,10 @@ export function installSidebarTree(root: HTMLElement) {
       event.preventDefault();
       event.stopPropagation();
       contextMenuRow = row;
+
       return;
     }
+
     if (
       event.defaultPrevented ||
       event.isComposing ||
@@ -104,11 +121,14 @@ export function installSidebarTree(root: HTMLElement) {
       event.shiftKey
     )
       return;
+
     if (!(row instanceof HTMLElement) || !row.matches(ROW)) return;
     const rows = visibleRows();
     const index = rows.indexOf(row);
+
     if (index < 0) return;
     let target: HTMLElement | undefined;
+
     switch (event.key) {
       case "ArrowDown":
         target = rows[Math.min(index + 1, rows.length - 1)];
@@ -140,16 +160,20 @@ export function installSidebarTree(root: HTMLElement) {
       default:
         return;
     }
+
     event.preventDefault();
     event.stopPropagation();
+
     if (target) focusRow(target);
   };
+
   const onKeyUp = (event: KeyboardEvent) => {
     if (!contextMenuRow || (event.key !== "ContextMenu" && event.key !== "F10")) return;
     const row = contextMenuRow;
     contextMenuRow = undefined;
     event.preventDefault();
     event.stopPropagation();
+
     if (document.activeElement !== row || !row.isConnected) return;
     const rect = row.getBoundingClientRect();
     // Like VS Code's list, suppress keydown and open on release. Reuse the row's
@@ -166,6 +190,7 @@ export function installSidebarTree(root: HTMLElement) {
       }),
     );
   };
+
   const observer = new MutationObserver(restoreFocus);
   observer.observe(root, {
     childList: true,
@@ -177,6 +202,7 @@ export function installSidebarTree(root: HTMLElement) {
   document.addEventListener("pointerdown", onPointerDown, true);
   root.addEventListener("keydown", onKeyDown, true);
   root.addEventListener("keyup", onKeyUp, true);
+
   return () => {
     observer.disconnect();
     document.removeEventListener("focusin", onFocus);

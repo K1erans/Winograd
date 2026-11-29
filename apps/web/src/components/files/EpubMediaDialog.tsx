@@ -10,6 +10,7 @@ export function EpubMediaDialog(props: {
   const gt = useGT();
   const media = props.media;
   const src = localBlob(media.getAttribute("src"));
+
   const sources = Array.from(media.querySelectorAll("source"), (source) => (
     <source
       key={`${source.src}:${source.type}`}
@@ -17,6 +18,7 @@ export function EpubMediaDialog(props: {
       type={source.type}
     />
   ));
+
   const tracks = Array.from(media.querySelectorAll("track"), (track) => (
     <track
       key={`${track.src}:${track.kind}:${track.srclang}`}
@@ -27,11 +29,14 @@ export function EpubMediaDialog(props: {
       default={track.default}
     />
   ));
+
   const isVideo = media.localName === "video";
+
   const title =
     media.title ||
     media.getAttribute("aria-label") ||
     (isVideo ? gt("Video preview") : gt("Audio preview"));
+
   return (
     <Dialog
       open

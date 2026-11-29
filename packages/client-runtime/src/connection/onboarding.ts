@@ -45,6 +45,7 @@ import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import { connectionRoutes, routeEntry, sshTargetKey } from "./routes.ts";
+import { Predicate } from "effect";
 
 export interface PairingConnectionInput {
   readonly pairingUrl?: string;
@@ -127,9 +128,11 @@ export const preparePairingRegistration = Effect.fn(
 )(function* (input: PairingConnectionInput) {
   const target = yield* resolvePairingTarget(input);
   const presentation = yield* ClientCapabilities.ClientPresentation;
+
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: target.httpBaseUrl,
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+
   // Checked before redeeming the one-time code, so a wrong link is not spent.
   if (
     input.expectedEnvironmentId !== undefined &&
@@ -137,7 +140,9 @@ export const preparePairingRegistration = Effect.fn(
   ) {
     return yield* differentMachineError(descriptor.label);
   }
+
   const connectionId = bearerConnectionId(descriptor.environmentId, target.httpBaseUrl);
+
   const route = {
     target: new BearerConnectionTarget({
       environmentId: descriptor.environmentId,
@@ -152,19 +157,24 @@ export const preparePairingRegistration = Effect.fn(
       wsBaseUrl: target.wsBaseUrl,
     }),
   };
+
   // The registry checks again under its lease; this early check keeps a refused code unspent.
   if (input.expectedEnvironmentId === undefined) {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     yield* registry.assertKnownAddress({ ...route, profile: Option.some(route.profile) });
   }
+
   const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
+
   // An outdated server is still saved so it can be updated from this client.
   if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
     return yield* compatibilityError;
   }
+
   // A key-bound session renews itself, but only on a host that can renew it. The proof is made
   // before the one-time code is sent, so a device that cannot sign keeps the code for bearer.
   const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+
   const dpopProof =
     descriptor.capabilities.accessTokenRenewal === true && Option.isSome(signer)
       ? yield* signer.value
@@ -174,6 +184,7 @@ export const preparePairingRegistration = Effect.fn(
           })
           .pipe(Effect.option)
       : Option.none<string>();
+
   if (Option.isSome(dpopProof)) {
     const access = yield* exchangeRemoteDpopAccessToken({
       httpBaseUrl: target.httpBaseUrl,
@@ -181,6 +192,7 @@ export const preparePairingRegistration = Effect.fn(
       clientMetadata: presentation.metadata,
       dpopProof: dpopProof.value,
     }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+
     return new BearerConnectionRegistration({
       ...route,
       credential: new DpopConnectionCredential({
@@ -189,6 +201,7 @@ export const preparePairingRegistration = Effect.fn(
       }),
     });
   }
+
   const access = yield* bootstrapRemoteBearerSession({
     httpBaseUrl: target.httpBaseUrl,
     credential: target.credential,
@@ -209,13 +222,16 @@ const registerPairingConnection = Effect.fn(
   const registration = yield* preparePairingRegistration(input);
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const knownAddressOnly = input.expectedEnvironmentId === undefined;
+
   if (!(yield* registry.register(registration, { knownAddressOnly }))) {
     return registration.target.environmentId;
   }
+
   yield* registry.setCompatibility(registration.target.environmentId, null);
   yield* registry
     .setEnabled(registration.target.environmentId, true)
     .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
+
   return registration.target.environmentId;
 });
 
@@ -231,10 +247,12 @@ const reachesEnvironment = Effect.fn("clientRuntime.connection.onboarding.reache
           ...translatableDetail(msg("The environment URL is invalid.")),
         }),
     });
+
     const descriptor = yield* fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
       timeoutMs: REACHABILITY_TIMEOUT_MS,
     });
+
     return descriptor.environmentId === input.environmentId;
   },
   Effect.orElseSucceed(() => false),
@@ -248,22 +266,27 @@ const updateBearerConnection = Effect.fn(
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const saved = (yield* SubscriptionRef.get(registry.entries)).get(input.environmentId);
+
   const route =
     saved === undefined
       ? undefined
-      : connectionRoutes(saved).find(
-          (candidate) => candidate.target._tag === "BearerConnectionTarget",
+      : connectionRoutes(saved).find((candidate) =>
+          Predicate.isTagged(candidate.target, "BearerConnectionTarget"),
         );
+
   const entry = saved === undefined || route === undefined ? saved : routeEntry(saved, route);
+
   const credential =
     entry?.target._tag === "BearerConnectionTarget"
       ? yield* credentials.get(entry.target.connectionId)
       : Option.none();
+
   const registration = yield* prepareBearerConnectionUpdate({
     input,
     entry: Option.fromUndefinedOr(entry),
     credential,
   });
+
   yield* registry.register(registration);
 });
 
@@ -275,10 +298,11 @@ export const prepareBearerConnectionUpdate = Effect.fn(
   readonly credential: Option.Option<ConnectionCredential>;
 }) {
   const entry = Option.getOrNull(options.entry);
+
   if (
     entry === undefined ||
     entry === null ||
-    entry.target._tag !== "BearerConnectionTarget" ||
+    !Predicate.isTagged(entry.target, "BearerConnectionTarget") ||
     Option.isNone(entry.profile) ||
     !isBearerProfile(entry.profile.value)
   ) {
@@ -289,6 +313,7 @@ export const prepareBearerConnectionUpdate = Effect.fn(
   }
 
   const credential = options.credential;
+
   if (Option.isNone(credential)) {
     return yield* new ConnectionBlockedError({
       reason: "authentication",
@@ -297,12 +322,14 @@ export const prepareBearerConnectionUpdate = Effect.fn(
   }
 
   const label = options.input.label.trim();
+
   if (label === "") {
     return yield* new ConnectionBlockedError({
       reason: "configuration",
       ...translatableDetail(msg("Environment label cannot be empty.")),
     });
   }
+
   const httpBaseUrl = yield* Effect.try({
     try: () => normalizeHttpBaseUrl(options.input.httpBaseUrl),
     catch: (cause) =>
@@ -313,7 +340,9 @@ export const prepareBearerConnectionUpdate = Effect.fn(
           : translatableDetail(msg("The environment URL is invalid."))),
       }),
   });
+
   const connectionId = entry.target.connectionId;
+
   return new BearerConnectionRegistration({
     target: new BearerConnectionTarget({
       environmentId: options.input.environmentId,
@@ -359,16 +388,19 @@ const registerSshConnection = Effect.fn(
   "clientRuntime.connection.onboarding.registerSshConnection",
 )(function* (input: SshConnectionInput) {
   const registration = yield* prepareSshRegistration(input);
+
   if (
     input.expectedEnvironmentId !== undefined &&
     registration.target.environmentId !== input.expectedEnvironmentId
   ) {
     return yield* differentMachineError(registration.target.label);
   }
+
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   yield* registry.register(registration, {
     knownAddressOnly: input.expectedEnvironmentId === undefined,
   });
+
   return registration.target.environmentId;
 });
 

@@ -6,11 +6,13 @@ describe("readFilePreviewResponse", () => {
   it("cancels a pending read when its preview closes", async () => {
     const controller = new AbortController();
     let cancelled = false;
+
     const body = new ReadableStream<Uint8Array>({
       cancel() {
         cancelled = true;
       },
     });
+
     const result = readFilePreviewResponse(new Response(body), controller.signal);
     controller.abort();
     await expect(result).rejects.toThrow();
@@ -27,6 +29,7 @@ describe("readFilePreviewResponse", () => {
 
   it("stops consuming an unbounded response and cancels its stream", async () => {
     let cancelled = false;
+
     const body = new ReadableStream<Uint8Array>({
       pull(controller) {
         controller.enqueue(new Uint8Array(FILE_TEXT_PREVIEW_MAX_BYTES).fill(97));
@@ -35,6 +38,7 @@ describe("readFilePreviewResponse", () => {
         cancelled = true;
       },
     });
+
     const result = await readFilePreviewResponse(new Response(body), new AbortController().signal);
     expect(result.text.length).toBe(FILE_TEXT_PREVIEW_MAX_BYTES);
     expect(result.truncated).toBe(true);

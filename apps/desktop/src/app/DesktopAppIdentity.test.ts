@@ -83,6 +83,7 @@ const layerAssets = (png: Option.Option<string>) =>
 
 const layerEnvironment = (overrides: TestEnvironmentInput = {}) => {
   const { env, ...environmentOverrides } = overrides;
+
   return DesktopEnvironment.layer({
     ...defaultEnvironmentInput,
     ...environmentOverrides,

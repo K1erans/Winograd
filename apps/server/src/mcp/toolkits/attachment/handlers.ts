@@ -15,16 +15,19 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { isThreadManagementError, threadManagementFailure } from "../../OrchestratorMcpService.ts";
 import { dispatchFailure, newCommandId, readThread, unavailable } from "../../threadAccess.ts";
 import { AttachmentToolkit } from "./tools.ts";
+import { Predicate } from "effect";
 
 export function resolveAttachmentReferences(
   requested: ReadonlyArray<ChatAttachment>,
   stored: ReadonlyArray<ChatAttachment>,
 ) {
   const owned = new Map(stored.map((attachment) => [attachment.id, attachment]));
+
   return Effect.forEach(requested, (attachment) => {
     const canonical = Claims.attachmentIsPendingUpload(attachment)
       ? attachment
       : owned.get(attachment.id);
+
     return canonical === undefined
       ? Effect.fail(
           new OrchestratorMcpFailure({
@@ -48,6 +51,7 @@ export const layer = McpToolAccess.toLayer(
   Effect.gen(function* () {
     const assetSigner = yield* AssetSigner.AssetSigner;
     const uploadOwners = new Map<string, { readonly owner: string; readonly issuedAt: number }>();
+
     return {
       // A pending upload belongs to its caller until a send claims it, so
       // linked callers may stage the uploads their own sends need.
@@ -58,12 +62,16 @@ export const layer = McpToolAccess.toLayer(
               Effect.provideService(AssetSigner.AssetSigner, assetSigner),
               Effect.mapError(unavailable),
             );
+
             const now = yield* Clock.currentTimeMillis;
+
             for (const [id, entry] of uploadOwners) {
               if (now - entry.issuedAt > UPLOAD_OWNER_TTL_MS) uploadOwners.delete(id);
             }
+
             uploadOwners.set(result.attachmentId, { owner: yield* uploadOwner, issuedAt: now });
             const { origin } = yield* McpInvocationContext.McpInvocationContext;
+
             return origin === undefined
               ? result
               : { ...result, uploadUrl: `${origin}${result.relativeUrl}` };
@@ -79,8 +87,10 @@ export const layer = McpToolAccess.toLayer(
                 message: "Only the caller that prepared a pending upload can discard it.",
               });
             }
+
             yield* Upload.deletePendingAttachment(input.attachmentId);
             uploadOwners.delete(input.attachmentId);
+
             return {};
           }),
         { linkedCallers: "allowed" },
@@ -90,31 +100,49 @@ export const layer = McpToolAccess.toLayer(
         (input) =>
           Effect.gen(function* () {
             const { caller, projection } = yield* readThread(input.threadId, ["messages"]);
+
             if (projection.thread.archivedAt !== null)
               return yield* new OrchestratorMcpFailure({
                 code: "invalid_request",
                 message: "Unarchive the target thread before sending attachments.",
               });
+
             const attachments = yield* resolveAttachmentReferences(
               input.attachments,
               projection.messages.flatMap((message) => message.attachments),
             );
+
             const commandId = yield* newCommandId();
             const messageId = MessageId.make(commandId);
-            const result = yield* ThreadMessageIntake.sendToThread({
-              projectId: projection.thread.projectId,
-              threadId: projection.thread.id,
-              commandId,
-              messageId,
-              ...(caller === undefined ? {} : { senderThreadId: caller.id }),
-              text: input.message ?? "",
-              attachments,
-              mode: "auto",
-              createdBy: "agent",
-              creationSource: "mcp",
-            }).pipe(
+
+            const result = yield* ThreadMessageIntake.sendToThread(
+              caller === undefined
+                ? {
+                    projectId: projection.thread.projectId,
+                    threadId: projection.thread.id,
+                    commandId,
+                    messageId,
+                    text: input.message ?? "",
+                    attachments,
+                    mode: "auto",
+                    createdBy: "agent",
+                    creationSource: "mcp",
+                  }
+                : {
+                    projectId: projection.thread.projectId,
+                    threadId: projection.thread.id,
+                    commandId,
+                    messageId,
+                    senderThreadId: caller.id,
+                    text: input.message ?? "",
+                    attachments,
+                    mode: "auto",
+                    createdBy: "agent",
+                    creationSource: "mcp",
+                  },
+            ).pipe(
               Effect.mapError((error) =>
-                error._tag === "AttachmentClaimError"
+                Predicate.isTagged(error, "AttachmentClaimError")
                   ? new OrchestratorMcpFailure({
                       code: "orchestration_error",
                       message: error.message,
@@ -124,6 +152,7 @@ export const layer = McpToolAccess.toLayer(
                     : dispatchFailure(error),
               ),
             );
+
             return {
               threadId: projection.thread.id,
               messageId,

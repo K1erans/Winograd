@@ -226,6 +226,8 @@ let keyboardLayoutMapPromise: Promise<GhosttyKeyboardLayoutMap | undefined> | un
 
 export function loadGhosttyKeyboardLayoutMap(): Promise<GhosttyKeyboardLayoutMap | undefined> {
   if (keyboardLayoutMapPromise) return keyboardLayoutMapPromise;
+
+  // SAFETY: `navigator.keyboard` is an optional Chromium API absent from lib.dom; the optional chain below tolerates its absence.
   const browserNavigator = globalThis.navigator as
     | (Navigator & {
         readonly keyboard?: {
@@ -233,9 +235,11 @@ export function loadGhosttyKeyboardLayoutMap(): Promise<GhosttyKeyboardLayoutMap
         };
       })
     | undefined;
+
   const keyboard = browserNavigator?.keyboard;
   const promise = keyboard?.getLayoutMap().catch(() => undefined) ?? Promise.resolve(undefined);
   keyboardLayoutMapPromise = promise;
+
   return promise;
 }
 
@@ -245,7 +249,9 @@ export function ghosttyConsumedMods(
   platform = navigator.platform,
 ): number {
   if (event.ctrlKey || event.metaKey || [...event.key].length !== 1) return 0;
+
   if (event.altKey && !isMacPlatform(platform)) return 0;
+
   return (event.shiftKey ? 1 : 0) | (event.altKey ? 1 << 2 : 0);
 }
 
@@ -255,19 +261,26 @@ export function ghosttyUnshiftedCodepoint(
 ): number {
   if ([...event.key].length !== 1) return 0;
   const layoutCharacter = layoutMap?.get(event.code);
+
   if (layoutCharacter && [...layoutCharacter].length === 1) {
     return layoutCharacter.codePointAt(0) ?? 0;
   }
+
   if (/^[A-Z]$/u.test(event.key)) return event.key.charCodeAt(0) + 32;
+
   if (event.shiftKey) {
     const unshiftedCharacter = US_SHIFTED_TO_UNSHIFTED_KEYS.get(event.key);
+
     if (unshiftedCharacter) return unshiftedCharacter.codePointAt(0) ?? 0;
     const lowercase = event.key.toLowerCase();
+
     if (lowercase !== event.key && [...lowercase].length === 1) {
       return lowercase.codePointAt(0) ?? 0;
     }
+
     // Without layout data, the unshifted character is unknown; guessing corrupts Kitty alternate keys.
     return 0;
   }
+
   return event.key.codePointAt(0) ?? 0;
 }

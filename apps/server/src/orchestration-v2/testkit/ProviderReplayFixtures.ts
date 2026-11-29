@@ -4,6 +4,7 @@ import type { OrchestrationV2DomainEvent, ProviderReplayTranscript } from "@t3to
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import type * as Types from "effect/Types";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -38,6 +39,7 @@ const DRIVERS_WITH_REPLAY_FIXTURE_FILES = new Set([
   "opencode",
   "pi",
 ]);
+
 for (const fixture of ORCHESTRATOR_REPLAY_FIXTURES) {
   for (const provider of fixture.providers) {
     if (!DRIVERS_WITH_REPLAY_FIXTURE_FILES.has(provider.driver)) {
@@ -65,12 +67,15 @@ function transcriptEntriesThroughLabel(
   if (label === undefined) {
     return transcript;
   }
+
   const entryIndex = transcript.entries.findIndex(
     (entry) => entry.type === "emit_inbound" && entry.label === label,
   );
+
   if (entryIndex === -1) {
     throw new Error(`${transcript.scenario} is missing inbound transcript label ${label}.`);
   }
+
   return {
     ...transcript,
     entries: transcript.entries.slice(0, entryIndex + 1),
@@ -119,23 +124,28 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
 >(input: ReplayFixtureRun<Transcript, Error, WorkspaceError>) {
   const recordedTranscript = yield* readReplayFixtureTranscript(input.driver.transcriptFile);
   const rawTranscript = input.transformTranscript?.(recordedTranscript) ?? recordedTranscript;
+
   const replayTranscript = materializeReplayTranscriptRuntimeInstructions(
     transcriptEntriesThroughLabel(rawTranscript, input.driver.transcriptEntriesThroughLabel),
     { driver: input.driver.driver, model: input.driver.modelSelection.model },
   );
+
   const fixtureInput = input.buildInput();
   const workspace = yield* checkpointWorkspace(input.fixtureName, fixtureInput.workspaceFiles);
+
   const transcript = yield* input.harness.decodeTranscript(
     input.materializeWorkspace === undefined
       ? replayTranscript
       : yield* input.materializeWorkspace(replayTranscript, workspace),
   );
+
   const materialized = yield* materializeFixtureInput({
     scenario: input.fixtureName,
     fixtureInput,
     driver: input.driver.driver,
     modelSelection: input.driver.modelSelection,
   }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
+
   const scenario = {
     name: `${input.fixtureName}/${input.driver.driver}`,
     transcript,
@@ -148,19 +158,29 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
     },
   };
 
-  const result = yield* runOrchestratorV2ProviderReplayScenario(scenario, input.harness, {
-    ...(input.driver.runContinuationWorker === true ? { runContinuationWorker: true } : {}),
-    ...(input.providerInstances === undefined
-      ? {}
-      : { providerInstances: input.providerInstances }),
-  }).pipe(provideDeterministicTestRuntime);
+  const runOptions: Types.Mutable<
+    NonNullable<Parameters<typeof runOrchestratorV2ProviderReplayScenario>[2]>
+  > = {};
+
+  if (input.driver.runContinuationWorker === true) runOptions.runContinuationWorker = true;
+
+  if (input.providerInstances !== undefined) runOptions.providerInstances = input.providerInstances;
+
+  const result = yield* runOrchestratorV2ProviderReplayScenario(
+    scenario,
+    input.harness,
+    runOptions,
+  ).pipe(provideDeterministicTestRuntime);
+
   input.driver.assertOutput(result, transcript);
   assertProviderNativeSubagentRootTurns(result);
   const expectedAbsentWorkspacePaths = input.driver.expectedAbsentWorkspacePaths;
+
   if (expectedAbsentWorkspacePaths !== undefined) {
     yield* Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       for (const relativePath of expectedAbsentWorkspacePaths) {
         assert.isFalse(
           yield* fs.exists(path.join(workspace, relativePath)),
@@ -169,6 +189,7 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
       }
     }).pipe(Effect.provide(NodeServices.layer));
   }
+
   assert.isFalse(
     result.domainEvents.some(isStreamingAssistantEvent),
     "buffered delivery must not persist streaming assistant artifacts",
@@ -186,16 +207,19 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
       ? { ...input.driver.modelSelection, model: finalModel.model }
       : input.driver.modelSelection,
   );
+
   if (projection.runs.some((run) => run.status === "completed")) {
     const threadStartCheckpoint = projection.checkpoints.find(
       (checkpoint) => checkpoint.ordinalWithinScope === 0 && checkpoint.appRunOrdinal === null,
     );
+
     assert.isDefined(
       threadStartCheckpoint,
       "completed threads must retain an addressable thread-start checkpoint",
     );
     assert.equal(threadStartCheckpoint.status, "ready");
   }
+
   return result;
 });
 

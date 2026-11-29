@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { SecretReference } from "./secretReference.ts";
+import { Predicate } from "effect";
 
 const PROVIDER_SLUG_MAX_CHARS = 64;
 const PROVIDER_SLUG_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
@@ -15,17 +16,20 @@ const slugSchema = TrimmedNonEmptyString.check(
 );
 
 export const ProviderDriverKind = slugSchema.pipe(Schema.brand("ProviderDriverKind"));
+
 export type ProviderDriverKind = typeof ProviderDriverKind.Type;
 
 export const isProviderDriverKind = Schema.is(ProviderDriverKind);
 
 export const ProviderInstanceId = slugSchema.pipe(Schema.brand("ProviderInstanceId"));
+
 export type ProviderInstanceId = typeof ProviderInstanceId.Type;
 
 export const ProviderInstanceEnvironmentVariableName = TrimmedNonEmptyString.check(
   Schema.isMaxLength(ENVIRONMENT_VARIABLE_NAME_MAX_CHARS),
   Schema.isPattern(ENVIRONMENT_VARIABLE_NAME_PATTERN),
 );
+
 export type ProviderInstanceEnvironmentVariableName =
   typeof ProviderInstanceEnvironmentVariableName.Type;
 
@@ -55,15 +59,17 @@ export const ProviderInstanceEnvironmentVariable = StoredProviderInstanceEnviron
       decode: ({ secret, ...variable }) =>
         secret === undefined ? variable : { ...variable, value: secret, sensitive: true },
       encode: ({ value, ...variable }) =>
-        typeof value === "string"
+        Predicate.isString(value)
           ? { ...variable, value }
           : { ...variable, value: "", secret: value },
     }),
   ),
 );
+
 export type ProviderInstanceEnvironmentVariable = typeof ProviderInstanceEnvironmentVariable.Type;
 
 export const ProviderInstanceEnvironment = Schema.Array(ProviderInstanceEnvironmentVariable);
+
 export type ProviderInstanceEnvironment = typeof ProviderInstanceEnvironment.Type;
 
 /** What drivers receive: every secret reference has been read into a plain value. */
@@ -80,6 +86,7 @@ export const ProviderInstanceConfig = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
   config: Schema.optionalKey(Schema.Unknown),
 });
+
 export type ProviderInstanceConfig = typeof ProviderInstanceConfig.Type;
 
 export const ProviderInstanceMutation = Schema.Union([
@@ -98,9 +105,11 @@ export const ProviderInstanceMutation = Schema.Union([
     instanceId: ProviderInstanceId,
   }),
 ]);
+
 export type ProviderInstanceMutation = typeof ProviderInstanceMutation.Type;
 
 export const ProviderInstanceConfigMap = Schema.Record(ProviderInstanceId, ProviderInstanceConfig);
+
 export type ProviderInstanceConfigMap = typeof ProviderInstanceConfigMap.Type;
 
 /** Driver-kind ids keep stored selections routable without migration. */

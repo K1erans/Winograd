@@ -56,12 +56,14 @@ describe("electron development launcher", () => {
 
   it("repairs Electron before loading the package entrypoint", () => {
     const calls = [];
+
     const electronPath = resolveElectronBinaryPath({
       ensureRuntime: () => {
         calls.push("ensure");
       },
       createRequire: () => (specifier) => {
         calls.push(`require:${specifier}`);
+
         return "/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron";
       },
       moduleUrl: import.meta.url,
@@ -96,6 +98,7 @@ describe("electron development launcher", () => {
       desktopRoot: "/repo/apps/desktop",
       environmentFilePath: "/repo/apps/desktop/.electron-runtime/dev-environment.sh",
     });
+
     assert.include(
       script,
       "exec '/repo/apps/desktop/.electron-runtime/Winograd (Dev).app/Contents/MacOS/Electron'",
@@ -106,6 +109,7 @@ describe("electron development launcher", () => {
   it("restores execute permissions on an unchanged launcher", () => {
     const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-launcher-"));
     const launcherPath = NodePath.join(directory, "launcher");
+
     try {
       writeDevelopmentLauncherScript(launcherPath, "/runtime/Electron");
       NodeFS.chmodSync(launcherPath, 0o644);
@@ -163,24 +167,30 @@ async function startupCleanupPattern(desktopDir) {
     },
   });
   assert.isString(pattern);
+
   return pattern;
 }
 
 function makeFakeClock() {
   let now = 0;
   let timers = [];
+
   const schedule = (callback, delay, repeat) => {
     const timer = { callback, due: now + (delay ?? 0), repeat: repeat ? (delay ?? 0) : null };
     timer.handle = { unref: () => timer.handle, ref: () => timer.handle };
     timers.push(timer);
+
     return timer.handle;
   };
+
   const clear = (handle) => {
     timers = timers.filter((timer) => timer.handle !== handle);
   };
+
   const flushMicrotasks = async () => {
     for (let index = 0; index < 50; index += 1) await Promise.resolve();
   };
+
   return {
     setTimeout: (callback, delay) => schedule(callback, delay, false),
     setInterval: (callback, delay) => schedule(callback, delay, true),
@@ -188,17 +198,22 @@ function makeFakeClock() {
     clearInterval: clear,
     async advance(ms) {
       const end = now + ms;
+
       for (;;) {
         await flushMicrotasks();
+
         const next = timers
           .filter((timer) => timer.due <= end)
           .toSorted((a, b) => a.due - b.due)[0];
+
         if (!next) break;
         now = next.due;
+
         if (next.repeat === null) clear(next.handle);
         else next.due = now + Math.max(next.repeat, 1);
         next.callback();
       }
+
       now = end;
       await flushMicrotasks();
     },
@@ -219,6 +234,7 @@ it("dev supervisor stops Electron and exits once its parent process goes away", 
         appSignals.push(signal);
         app.emit("exit", null, signal);
       };
+
       return app;
     },
     process: {
@@ -259,6 +275,7 @@ it
   ])("dev cleanup matches only the literal root argument: %s", async (desktopDir) => {
   const pattern = await startupCleanupPattern(desktopDir);
   const flag = `--t3code-dev-root=${desktopDir}`;
+
   const argvCases = [
     [flag],
     [flag, "main.cjs"],
@@ -267,7 +284,9 @@ it
     [`prefix${flag}`],
     [`--t3code-dev-root=/other${desktopDir}`],
   ];
+
   const children = [];
+
   try {
     for (const args of argvCases) {
       const child = NodeChildProcess.spawn(
@@ -275,6 +294,7 @@ it
         ["-e", "process.send('ready'); setInterval(() => {}, 1000)", "--", ...args],
         { stdio: ["ignore", "ignore", "inherit", "ipc"] },
       );
+
       children.push(child);
       await Promise.race([
         NodeEvents.once(child, "message"),
@@ -283,12 +303,14 @@ it
         }),
       ]);
     }
+
     // Use the native ERE engine, but never execute the launcher's signal-producing command.
     const result = NodeChildProcess.spawnSync(
       "pgrep",
       ["-P", String(process.pid), "-f", "--", pattern],
       { encoding: "utf8" },
     );
+
     assert.equal(result.status, 0, result.stderr);
     const matches = result.stdout.trim().split(/\s+/).map(Number);
     assert.sameMembers(

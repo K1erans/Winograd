@@ -19,6 +19,7 @@ import {
   releaseComposerDraftModelSelection,
   updateComposerDraftSettings,
 } from "./use-composer-drafts";
+import { Predicate } from "effect";
 
 /** Sets an existing thread's pick on the thread, so any next turn runs on it. */
 export function selectThreadModel(
@@ -32,15 +33,19 @@ export function selectThreadModel(
   const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
   // Its own object, so an older reply for an equal pick cannot release this one.
   const modelSelection = { ...value };
+
   const draftKey = activeComposerDraftKey(
     threadKey,
     ref.draftKey ?? threadKey,
     getQueuedRunEdit(threadKey),
   );
+
   if (draftKey !== threadKey && isQueuedRunEditSaving(threadKey)) return;
   updateComposerDraftSettings(draftKey, { modelSelection });
+
   if (draftKey !== threadKey) return;
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+
   // Another instance replaces the live session, which may hold an open question; that pick
   // still waits for a sent message.
   if (
@@ -49,6 +54,7 @@ export function selectThreadModel(
   ) {
     return;
   }
+
   void runAtomCommand(
     appAtomRegistry,
     threadEnvironment.setModelSelection,
@@ -56,7 +62,7 @@ export function selectThreadModel(
     { label: "change model", reportFailure: true, reportDefect: true },
   ).then((result) => {
     // Released on the reply, so a later change from another client shows.
-    if (result._tag === "Success") {
+    if (Predicate.isTagged(result, "Success")) {
       releaseComposerDraftModelSelection(threadKey, modelSelection);
     } else {
       const error = squashAtomCommandFailure(result);

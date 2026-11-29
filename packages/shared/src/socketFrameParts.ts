@@ -1,6 +1,8 @@
 import * as Arr from "effect/Array";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Socket from "effect/socket/Socket";
+import { Predicate } from "effect";
 
 // Old clients omit this; old servers ignore it.
 export const SOCKET_FRAME_PARTS_QUERY_PARAM = "frameParts";
@@ -26,51 +28,77 @@ export function splitSocketFrame(
   const parts: Array<string> = [];
   let start = 0;
   let bytes = PART_PREFIX.length;
+
   for (let index = 0; index < frame.length;) {
     const code = frame.charCodeAt(index);
     const pair = code >= 0xd800 && code <= 0xdbff && index + 1 < frame.length;
     const size = pair ? 4 : code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
+
     if (bytes + size > partBytes) {
       parts.push(PART_PREFIX + frame.slice(start, index));
       start = index;
       bytes = PART_PREFIX.length;
     }
+
     bytes += size;
     index += pair ? 2 : 1;
   }
+
   return Arr.append(parts, frame.slice(start));
 }
 
 /** Server side: sends string frames longer than one part as consecutive parts. */
 export function splitLargeSocketFrames(socket: Socket.Socket): Socket.Socket {
   const split = (chunk: string | Uint8Array): Arr.NonEmptyReadonlyArray<string | Uint8Array> =>
-    typeof chunk === "string" ? splitSocketFrame(chunk) : [chunk];
+    Predicate.isString(chunk) ? splitSocketFrame(chunk) : [chunk];
+
   return Socket.make({
     reader: socket.reader,
     writer: Effect.map(socket.writer, (writer) => ({
       write: (chunk) =>
-        typeof chunk === "string" ? writer.writeAll(splitSocketFrame(chunk)) : writer.write(chunk),
+        Predicate.isString(chunk) ? writer.writeAll(splitSocketFrame(chunk)) : writer.write(chunk),
       writeAll: (chunks) => writer.writeAll(Arr.flatMap(chunks, split)),
     })),
   });
 }
 
+type JoinFrameState = Data.TaggedEnum<{
+  Idle: {};
+  Accumulating: { readonly parts: Array<string> };
+}>;
+
+const JoinFrameState = Data.taggedEnum<JoinFrameState>();
+const isIdle = JoinFrameState.$is("Idle");
+
 /** Client side: joins parts back into whole frames. */
 export function joinSocketFrameParts(socket: Socket.Socket): Socket.Socket {
   return Socket.make({
     reader: Effect.map(socket.reader, (reader) => {
-      let pending = "";
+      let state: JoinFrameState = JoinFrameState.Idle();
+
       const join = (frame: string | Uint8Array) => {
-        if (typeof frame !== "string") return frame;
+        if (!Predicate.isString(frame)) return frame;
+
         if (frame.startsWith(PART_PREFIX)) {
-          pending += frame.slice(PART_PREFIX.length);
+          const part = frame.slice(PART_PREFIX.length);
+
+          if (isIdle(state)) {
+            state = JoinFrameState.Accumulating({ parts: [part] });
+          } else {
+            state.parts.push(part);
+          }
+
           return PART_RECEIVED_FRAME;
         }
-        if (pending === "") return frame;
-        const whole = pending + frame;
-        pending = "";
+
+        if (isIdle(state)) return frame;
+        state.parts.push(frame);
+        const whole = state.parts.join("");
+        state = JoinFrameState.Idle();
+
         return whole;
       };
+
       return {
         upgrade: reader.upgrade,
         pull: Effect.map(reader.pull, Arr.map(join)),

@@ -1,10 +1,12 @@
 import * as Path from "effect/Path";
 import * as AcpError from "./errors.ts";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as Logger from "effect/Logger";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
@@ -15,6 +17,7 @@ import * as Stream from "effect/Stream";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import type * as RpcMessage from "effect/rpc/RpcMessage";
 
 import { it, assert, expect } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -27,43 +30,82 @@ import {
   jsonRpcRequest,
   jsonRpcResponse,
 } from "./_internal/shared.ts";
-import { makeInMemoryStdio, makeTerminationError, makeChildStdio } from "./_internal/stdio.ts";
+import { makeInMemoryStdio, createTerminationError, createChildStdio } from "./_internal/stdio.ts";
+
+const isTransportError = Schema.is(AcpError.AcpTransportError);
+const isProcessExitedError = Schema.is(AcpError.AcpProcessExitedError);
+
+interface CircularNode {
+  self?: CircularNode;
+}
+
+const RpcFromClientEncoded = Data.taggedEnum<RpcMessage.FromClientEncoded>();
+const RpcFromServerEncoded = Data.taggedEnum<RpcMessage.FromServerEncoded>();
+const RpcExitEncoded = Data.taggedEnum<RpcMessage.ResponseExitEncoded["exit"]>();
+
+type RpcCauseReasonEncoded = Extract<
+  RpcMessage.ResponseExitEncoded["exit"],
+  { readonly _tag: "Failure" }
+>["cause"][number];
+
+const RpcCauseReasonEncoded = Data.taggedEnum<RpcCauseReasonEncoded>();
+
+const TestWireEnvelope = Data.taggedEnum<
+  Data.TaggedEnum<{
+    Notification: { readonly tag: string; readonly payload: Schema.Json };
+    Cause: {
+      readonly code: number;
+      readonly message: string;
+      readonly data: ReadonlyArray<RpcCauseReasonEncoded>;
+    };
+  }>
+>();
 
 const SessionCancelNotification = jsonRpcNotification(
   "session/cancel",
   AcpSchema.CancelNotification,
 );
+
 const SessionUpdateNotification = jsonRpcNotification(
   "session/update",
   AcpSchema.SessionNotification,
 );
+
 const ElicitationCompleteNotification = jsonRpcNotification(
   "elicitation/complete",
   AcpSchema.CompleteElicitationNotification,
 );
+
 const RequestPermissionRequest = jsonRpcRequest(
   "session/request_permission",
   AcpSchema.RequestPermissionRequest,
 );
+
 const RequestPermissionResponse = jsonRpcResponse(AcpSchema.RequestPermissionResponse);
 const ExtRequest = jsonRpcRequest("x/test", Schema.Struct({ hello: Schema.String }));
 const ExtResponse = jsonRpcResponse(Schema.Struct({ ok: Schema.Boolean }));
+
 const decodeSessionCancelNotification = Schema.decodeEffect(
   Schema.fromJsonString(SessionCancelNotification),
 );
+
 const decodeExtRequest = Schema.decodeEffect(Schema.fromJsonString(ExtRequest));
+
 const decodeRequestPermissionResponse = Schema.decodeEffect(
   Schema.fromJsonString(RequestPermissionResponse),
 );
+
 const JsonRpcErrorResponse = Schema.Struct({
   jsonrpc: Schema.Literal("2.0"),
   id: Schema.Number,
   error: Schema.Struct({ code: Schema.Number, message: Schema.String }),
 });
+
 const encodeUnknownJsonString = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const encoder = new TextEncoder();
 const MIB = 1024 * 1024;
 const decodeIndex = Schema.decodeUnknownSync(Schema.Struct({ index: Schema.Number }));
+
 const largeNotification = (index: number, textLength: number) =>
   encoder.encode(
     `${encodeUnknownJsonString({
@@ -72,19 +114,26 @@ const largeNotification = (index: number, textLength: number) =>
       params: { index, text: "x".repeat(textLength) },
     })}\n`,
   );
+
 const mockPeerPath = Effect.map(Effect.service(Path.Path), (path) =>
   path.join(import.meta.dirname, "../test/fixtures/acp-mock-peer.ts"),
 );
+
 const mockPeerArgs = (path: string) => [path];
 
 const makeHandle = (env?: Record<string, string>) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const path = yield* Path.Path;
-    const command = ChildProcess.make(process.execPath, mockPeerArgs(yield* mockPeerPath), {
-      cwd: path.join(import.meta.dirname, ".."),
-      ...(env ? { env: { ...process.env, ...env } } : {}),
-    });
+
+    const command = ChildProcess.make(
+      process.execPath,
+      mockPeerArgs(yield* mockPeerPath),
+      env
+        ? { cwd: path.join(import.meta.dirname, ".."), env: { ...process.env, ...env } }
+        : { cwd: path.join(import.meta.dirname, "..") },
+    );
+
     return yield* spawner.spawn(command);
   });
 
@@ -94,6 +143,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
     () =>
       Effect.gen(function* () {
         const { stdio, input, output } = yield* makeInMemoryStdio();
+
         const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
           stdio,
           serverRequestMethods: new Set(),
@@ -101,6 +151,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
 
         const notifications =
           yield* Deferred.make<ReadonlyArray<AcpProtocol.AcpIncomingNotification>>();
+
         yield* transport.incoming.pipe(
           Stream.take(3),
           Stream.runCollect,
@@ -135,6 +186,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
             },
           },
         });
+
         const completionFrame = yield* encodeJsonl(ElicitationCompleteNotification, {
           jsonrpc: "2.0",
           method: "elicitation/complete",
@@ -149,6 +201,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           timed_out: false,
           termination_indeterminate: true,
         };
+
         const cancelledToolFrame = encoder.encode(
           `${encodeUnknownJsonString({
             jsonrpc: "2.0",
@@ -164,10 +217,12 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
             },
           })}\n`,
         );
+
         // Frames split across reads, with one read ending one frame and starting the next.
         const wire = new Uint8Array([...updateFrame, ...completionFrame, ...cancelledToolFrame]);
         const splits = [10, updateFrame.length + 10, wire.length];
         let start = 0;
+
         for (const end of splits) {
           yield* Queue.offer(input, wire.subarray(start, end));
           start = end;
@@ -193,6 +248,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       const { stdio, input } = yield* makeInMemoryStdio();
       const handled = yield* Deferred.make<void>();
       let handledCount = 0;
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
@@ -211,6 +267,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           params: { index },
         }),
       );
+
       yield* Queue.offer(input, encoder.encode(`${messages.join("\n")}\n`));
       yield* Deferred.await(handled);
 
@@ -227,6 +284,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
     Effect.gen(function* () {
       const { stdio, input } = yield* makeInMemoryStdio();
       const handled = yield* Queue.unbounded<number>();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
@@ -252,6 +310,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
     Effect.gen(function* () {
       const { stdio, input } = yield* makeInMemoryStdio();
       const handled = yield* Queue.unbounded<number>();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
@@ -273,12 +332,14 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
     Effect.gen(function* () {
       const { stdio, input } = yield* makeInMemoryStdio();
       const handled = yield* Queue.unbounded<number>();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
         onNotification: (notification) =>
           Queue.offer(handled, decodeIndex(notification.params).index).pipe(Effect.asVoid),
       });
+
       const send = (index: number, textLength: number) =>
         Queue.offer(input, largeNotification(index, textLength)).pipe(
           Effect.andThen(Queue.take(handled)),
@@ -288,6 +349,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       yield* send(2, 6 * MIB);
       const entered = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
+
       const reader = yield* transport.incoming.pipe(
         Stream.map((notification) => decodeIndex(notification.params).index),
         Stream.tap((index) =>
@@ -299,6 +361,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         Stream.runCollect,
         Effect.forkScoped,
       );
+
       yield* Deferred.await(entered);
 
       // Notification 2 is still unread, so 3 and 4 push it past the budget.
@@ -314,11 +377,14 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
   it.effect("delivers every raw notification to a reader that keeps up, then ends", () =>
     Effect.gen(function* () {
       const { stdio, input } = yield* makeInMemoryStdio();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
       });
+
       const received = yield* Queue.unbounded<number>();
+
       const reader = yield* transport.incoming.pipe(
         Stream.map((notification) => decodeIndex(notification.params).index),
         Stream.tap((index) => Queue.offer(received, index)),
@@ -331,6 +397,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         yield* Queue.offer(input, largeNotification(index, 3 * MIB));
         assert.equal(yield* Queue.take(received), index);
       }
+
       yield* Queue.end(input);
 
       assert.deepEqual(yield* Fiber.join(reader), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -341,10 +408,12 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
     Effect.gen(function* () {
       const { stdio } = yield* makeInMemoryStdio();
       const connection = yield* Scope.make();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
       }).pipe(Scope.provide(connection));
+
       const reader = yield* transport.incoming.pipe(Stream.runCollect, Effect.forkScoped);
 
       yield* Scope.close(connection, Exit.void);
@@ -358,6 +427,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       const { stdio, input } = yield* makeInMemoryStdio();
       const handled = yield* Queue.unbounded<number>();
       const terminated = yield* Deferred.make<void>();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio: Stdio.make({
           args: stdio.args,
@@ -370,6 +440,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           Queue.offer(handled, decodeIndex(notification.params).index).pipe(Effect.asVoid),
         onTermination: () => Deferred.succeed(terminated, undefined).pipe(Effect.asVoid),
       });
+
       const deliver = (index: number) =>
         Queue.offer(
           input,
@@ -381,6 +452,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       for (let index = 0; index < 32; index++) {
         assert.equal(yield* deliver(index), index);
       }
+
       // A failed write terminates the connection while the reader keeps running.
       yield* transport.notify("x/fail", {}).pipe(Effect.exit);
       yield* Deferred.await(terminated);
@@ -390,6 +462,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         Stream.map((notification) => decodeIndex(notification.params).index),
         Stream.runCollect,
       );
+
       assert.deepEqual(
         retained,
         Array.from({ length: 32 }, (_, index) => index),
@@ -417,13 +490,15 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
             seen.push({ decoded: notification.params });
           }).pipe(Effect.andThen(Deferred.succeed(done, undefined))),
       });
-      const send = (params: unknown) =>
+
+      const send = (params: Schema.Json) =>
         Queue.offer(
           input,
           encoder.encode(
             `${encodeUnknownJsonString({ jsonrpc: "2.0", method: "session/update", params })}\n`,
           ),
         );
+
       const unreadable = {
         sessionId: "session-1",
         update: {
@@ -432,10 +507,12 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           locations: [{ path: "/work/a.ts" }, { path: 7 }],
         },
       };
+
       const readable = {
         sessionId: "session-1",
         update: { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "completed" },
       };
+
       yield* send(unreadable);
       yield* send(readable);
       yield* TestClock.withLive(Deferred.await(done).pipe(Effect.timeout("2 seconds")));
@@ -456,6 +533,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       const warnings: Array<unknown> = [];
       let terminated = false;
       let transformCalls = 0;
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
@@ -466,6 +544,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           }),
         transformSessionUpdate: (notification) => {
           transformCalls += 1;
+
           return notification;
         },
         onTermination: () =>
@@ -482,23 +561,26 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           ]),
         ),
       );
+
       const received = yield* Deferred.make<AcpProtocol.AcpIncomingNotification>();
       yield* transport.incoming.pipe(
         Stream.runForEach((notification) => Deferred.succeed(received, notification)),
         Effect.forkScoped,
       );
 
-      const send = (params: unknown) =>
+      const send = (params: Schema.Json) =>
         Queue.offer(
           input,
           encoder.encode(
             `${encodeUnknownJsonString({ jsonrpc: "2.0", method: "session/update", params })}\n`,
           ),
         );
+
       const malformed = {
         sessionId: "session-1",
         update: { sessionUpdate: "usage_update", cost: { amount: 1, currency: secret } },
       };
+
       yield* send(malformed);
       yield* send(malformed);
       yield* send({
@@ -509,6 +591,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       const notification = yield* TestClock.withLive(
         Deferred.await(received).pipe(Effect.timeout("2 seconds")),
       );
+
       assert.equal(notification._tag, "SessionUpdate");
       assert.deepEqual(notification.params, {
         sessionId: "session-1",
@@ -565,8 +648,12 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       const error = yield* TestClock.withLive(
         Deferred.await(termination).pipe(Effect.timeout("2 seconds")),
       );
-      assert.instanceOf(error, AcpError.AcpTransportError);
-      assert.equal((error as AcpError.AcpTransportError).operation, "read-input-stream");
+
+      if (!isTransportError(error)) {
+        return assert.fail(`Expected AcpTransportError, got ${error._tag}`);
+      }
+
+      assert.equal(error.operation, "read-input-stream");
     }),
   );
 
@@ -575,6 +662,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
     Effect.gen(function* () {
       const { stdio } = yield* makeInMemoryStdio();
       const events: Array<AcpProtocol.AcpProtocolLogEvent> = [];
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
@@ -592,13 +680,12 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         {
           direction: "outgoing",
           stage: "decoded",
-          payload: {
-            _tag: "Notification",
+          payload: TestWireEnvelope.Notification({
             tag: "session/cancel",
             payload: {
               sessionId: "session-1",
             },
-          },
+          }),
         },
         {
           direction: "outgoing",
@@ -614,11 +701,13 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
     Effect.gen(function* () {
       const { stdio, input } = yield* makeInMemoryStdio();
       const outcome = yield* Deferred.make<string>();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
         onTermination: (error) => Deferred.succeed(outcome, error._tag).pipe(Effect.asVoid),
       });
+
       yield* transport.incoming.pipe(
         Stream.runForEach((notification) => Deferred.succeed(outcome, notification._tag)),
         Effect.forkScoped,
@@ -629,6 +718,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         method: "session/update",
         params: { sessionId: "session-1", update: { sessionUpdate: "plan", entries: [] } },
       });
+
       yield* Queue.offer(input, encoder.encode(`\n\r\n \t\n${update}\n\n`));
 
       assert.equal(yield* Deferred.await(outcome), "SessionUpdate");
@@ -670,6 +760,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
   it.effect("fails notification encoding through the declared ACP error channel", () =>
     Effect.gen(function* () {
       const { stdio } = yield* makeInMemoryStdio();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
@@ -685,7 +776,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         "ACP protocol operation 'encode-message' failed for method 'x/test'.",
       );
 
-      const circular: Record<string, unknown> = {};
+      const circular: CircularNode = {};
       circular.self = circular;
       const circularError = yield* transport.notify("x/test", circular).pipe(Effect.flip);
       assert.instanceOf(circularError, AcpError.AcpProtocolParseError);
@@ -699,6 +790,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           onSuccess: () => assert.fail("Expected request encoding to fail"),
         }),
       );
+
       assert.instanceOf(requestError, AcpError.AcpProtocolParseError);
       assert.deepInclude(requestError, {
         operation: "encode-message",
@@ -711,6 +803,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
   it.effect("does not correlate a string response id with a numeric extension request id", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
@@ -719,6 +812,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       const response = yield* transport
         .request("x/test", { hello: "world" })
         .pipe(Effect.forkScoped);
+
       yield* Queue.take(output);
       yield* Queue.offer(
         input,
@@ -748,6 +842,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
   it.effect("correlates extension response errors with the originating request", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
@@ -756,6 +851,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       const response = yield* transport
         .request("x/private", { hello: "world" })
         .pipe(Effect.forkScoped);
+
       yield* Queue.take(output);
       yield* Queue.offer(
         input,
@@ -763,21 +859,19 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           `${encodeUnknownJsonString({
             jsonrpc: "2.0",
             id: 1,
-            error: {
-              _tag: "Cause",
+            error: TestWireEnvelope.Cause({
               code: -32602,
               message: "Invalid params",
               data: [
-                {
-                  _tag: "Fail",
+                RpcCauseReasonEncoded.Fail({
                   error: {
                     code: -32602,
                     message: "Invalid params",
                     data: { field: "hello" },
                   },
-                },
+                }),
               ],
-            },
+            }),
           })}\n`,
         ),
       );
@@ -788,6 +882,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           onSuccess: () => assert.fail("Expected extension request to fail"),
         }),
       );
+
       assert.instanceOf(error, AcpError.AcpRequestError);
       assert.deepInclude(error, {
         code: -32602,
@@ -872,43 +967,52 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
   it.effect.each([
     {
       name: "typed failure",
-      cause: [{ _tag: "Fail", error: { code: -32602, message: "bad input", data: null } }],
+      cause: [
+        RpcCauseReasonEncoded.Fail({
+          error: { code: -32602, message: "bad input", data: null },
+        }),
+      ],
       error: { code: -32602, message: "bad input", data: null },
     },
     {
       name: "typed failure with interruption",
       cause: [
-        { _tag: "Fail", error: { code: -32602, message: "bad input", data: { field: "name" } } },
-        { _tag: "Interrupt", fiberId: null },
+        RpcCauseReasonEncoded.Fail({
+          error: { code: -32602, message: "bad input", data: { field: "name" } },
+        }),
+        RpcCauseReasonEncoded.Interrupt({ fiberId: null }),
       ],
       error: { code: -32602, message: "bad input", data: { field: "name" } },
     },
     {
       name: "defect",
-      cause: [{ _tag: "Die", defect: "private defect" }],
+      cause: [RpcCauseReasonEncoded.Die({ defect: "private defect" })],
       error: { code: -32603, message: "Internal error" },
     },
     {
       name: "failure with a defect",
       cause: [
-        { _tag: "Fail", error: { code: -32602, message: "bad input" } },
-        { _tag: "Die", defect: "private defect" },
+        RpcCauseReasonEncoded.Fail({ error: { code: -32602, message: "bad input" } }),
+        RpcCauseReasonEncoded.Die({ defect: "private defect" }),
       ],
       error: { code: -32603, message: "Internal error" },
     },
   ] as const)("emits a standard ACP error for a core $name", ({ cause, error }) =>
     Effect.gen(function* () {
       const { stdio, output } = yield* makeInMemoryStdio();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
       });
 
-      yield* transport.serverProtocol.send(0, {
-        _tag: "Exit",
-        requestId: 0,
-        exit: { _tag: "Failure", cause },
-      });
+      yield* transport.serverProtocol.send(
+        0,
+        RpcFromServerEncoded.Exit({
+          requestId: 0,
+          exit: RpcExitEncoded.Failure({ cause }),
+        }),
+      );
 
       assert.deepEqual(JSON.parse(yield* Queue.take(output)), {
         jsonrpc: "2.0",
@@ -940,6 +1044,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           headers: [],
         }),
       );
+
       const decodeJsonRpcErrorResponse = Schema.decodeEffect(
         Schema.fromJsonString(JsonRpcErrorResponse),
       );
@@ -953,10 +1058,12 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
   it.effect("preserves zero-valued ids for inbound core client requests", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(["session/request_permission"]),
       });
+
       const inboundRequest = yield* Deferred.make<unknown>();
 
       yield* transport.serverProtocol
@@ -986,38 +1093,41 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       );
 
       const message = yield* Deferred.await(inboundRequest);
-      assert.deepEqual(message, {
-        _tag: "Request",
-        id: 0,
-        tag: "session/request_permission",
-        payload: {
-          sessionId: "session-1",
-          title: "Allow mock action",
-          subject: {
-            type: "tool_call",
-            toolCall: {
-              toolCallId: "tool-1",
-              title: "Allow mock action",
+      assert.deepEqual(
+        message,
+        RpcFromClientEncoded.Request({
+          id: 0,
+          tag: "session/request_permission",
+          payload: {
+            sessionId: "session-1",
+            title: "Allow mock action",
+            subject: {
+              type: "tool_call",
+              toolCall: {
+                toolCallId: "tool-1",
+                title: "Allow mock action",
+              },
             },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
           },
-          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-        },
-        headers: [],
-      });
+          headers: [],
+        }),
+      );
 
-      yield* transport.serverProtocol.send(0, {
-        _tag: "Exit",
-        requestId: 0,
-        exit: {
-          _tag: "Success",
-          value: {
-            outcome: {
-              outcome: "selected",
-              optionId: "allow",
+      yield* transport.serverProtocol.send(
+        0,
+        RpcFromServerEncoded.Exit({
+          requestId: 0,
+          exit: RpcExitEncoded.Success({
+            value: {
+              outcome: {
+                outcome: "selected",
+                optionId: "allow",
+              },
             },
-          },
-        },
-      });
+          }),
+        }),
+      );
 
       const outbound = yield* Queue.take(output);
       assert.deepEqual(yield* decodeRequestPermissionResponse(outbound), {
@@ -1038,6 +1148,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       const { stdio } = yield* makeInMemoryStdio();
       const acknowledged = yield* Deferred.make<string>();
       const failed = yield* Deferred.make<readonly [string, AcpError.AcpError]>();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
@@ -1047,21 +1158,25 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           Deferred.succeed(failed, [requestId, error]).pipe(Effect.asVoid),
       });
 
-      yield* transport.serverProtocol.send(0, {
-        _tag: "Exit",
-        requestId: "success-1",
-        exit: { _tag: "Success", value: { ok: true } },
-      });
+      yield* transport.serverProtocol.send(
+        0,
+        RpcFromServerEncoded.Exit({
+          requestId: "success-1",
+          exit: RpcExitEncoded.Success({ value: { ok: true } }),
+        }),
+      );
       assert.equal(yield* Deferred.await(acknowledged), "success-1");
 
-      const circular: { self?: unknown } = {};
+      const circular: CircularNode = {};
       circular.self = circular;
       yield* transport.serverProtocol
-        .send(0, {
-          _tag: "Exit",
-          requestId: "failure-1",
-          exit: { _tag: "Success", value: circular },
-        })
+        .send(
+          0,
+          RpcFromServerEncoded.Exit({
+            requestId: "failure-1",
+            exit: RpcExitEncoded.Success({ value: circular }),
+          }),
+        )
         .pipe(Effect.exit);
       const [requestId, error] = yield* Deferred.await(failed);
       assert.equal(requestId, "failure-1");
@@ -1074,6 +1189,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       const writeStarted = yield* Deferred.make<void>();
       const releaseWrite = yield* Deferred.make<void>();
       const acknowledged = yield* Deferred.make<string>();
+
       const stdio = Stdio.make({
         args: Effect.succeed([]),
         stdin: Stream.never,
@@ -1085,18 +1201,22 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           ),
         stderr: () => Sink.drain,
       });
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
         onOutgoingResponse: (requestId) =>
           Deferred.succeed(acknowledged, requestId).pipe(Effect.asVoid),
       });
+
       const sendFiber = yield* transport.serverProtocol
-        .send(0, {
-          _tag: "Exit",
-          requestId: "held-write",
-          exit: { _tag: "Success", value: { ok: true } },
-        })
+        .send(
+          0,
+          RpcFromServerEncoded.Exit({
+            requestId: "held-write",
+            exit: RpcExitEncoded.Success({ value: { ok: true } }),
+          }),
+        )
         .pipe(Effect.forkScoped);
 
       yield* Deferred.await(writeStarted);
@@ -1114,6 +1234,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       const releaseFailure = yield* Deferred.make<void>();
       const failures = yield* Queue.unbounded<string>();
       const terminated = yield* Deferred.make<AcpError.AcpError>();
+
       const stdio = Stdio.make({
         args: Effect.succeed([]),
         stdin: Stream.never,
@@ -1126,20 +1247,25 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
           ),
         stderr: () => Sink.drain,
       });
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
         onOutgoingResponseFailure: (requestId) => Queue.offer(failures, requestId),
         onTermination: (error) => Deferred.succeed(terminated, error).pipe(Effect.asVoid),
       });
+
       const send = (requestId: string) =>
         transport.serverProtocol
-          .send(0, {
-            _tag: "Exit",
-            requestId,
-            exit: { _tag: "Success", value: { ok: true } },
-          })
+          .send(
+            0,
+            RpcFromServerEncoded.Exit({
+              requestId,
+              exit: RpcExitEncoded.Success({ value: { ok: true } }),
+            }),
+          )
           .pipe(Effect.exit);
+
       const current = yield* send("current").pipe(Effect.forkScoped);
       yield* Deferred.await(writeStarted);
       const queued = yield* send("queued").pipe(Effect.forkScoped);
@@ -1159,6 +1285,37 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
     }),
   );
 
+  it.effect("reports the process exit when a write to an exited agent fails first", () =>
+    Effect.gen(function* () {
+      const terminated = yield* Deferred.make<AcpError.AcpError>();
+
+      const stdio = Stdio.make({
+        args: Effect.succeed([]),
+        stdin: Stream.never,
+        stdout: () => Sink.forEach(() => Effect.die("EPIPE")),
+        stderr: () => Sink.drain,
+      });
+
+      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
+        stdio,
+        terminationError: Effect.succeed(
+          new AcpError.AcpProcessExitedError({ signal: "SIGABRT", stderr: "page-size.cc" }),
+        ),
+        serverRequestMethods: new Set(),
+        onTermination: (error) => Deferred.succeed(terminated, error).pipe(Effect.asVoid),
+      });
+
+      yield* transport.notify("session/cancel", {}).pipe(Effect.ignore);
+      const error = yield* Deferred.await(terminated);
+
+      if (!isProcessExitedError(error)) {
+        return assert.fail(`Expected AcpProcessExitedError, got ${error._tag}`);
+      }
+
+      assert.equal(error.stderr, "page-size.cc");
+    }),
+  );
+
   it.effect(
     "atomically rejects an admitted response when the writer closes before queue offer",
     () =>
@@ -1167,12 +1324,14 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         const releaseAdmission = yield* Deferred.make<void>();
         const failures = yield* Queue.unbounded<string>();
         const protocolScope = yield* Scope.make();
+
         const stdio = Stdio.make({
           args: Effect.succeed([]),
           stdin: Stream.never,
           stdout: () => Sink.drain,
           stderr: () => Sink.drain,
         });
+
         const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
           stdio,
           serverRequestMethods: new Set(),
@@ -1184,14 +1343,18 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
               ),
           },
         }).pipe(Effect.provideService(Scope.Scope, protocolScope));
+
         const send = (requestId: string) =>
           transport.serverProtocol
-            .send(0, {
-              _tag: "Exit",
-              requestId,
-              exit: { _tag: "Success", value: { ok: true } },
-            })
+            .send(
+              0,
+              RpcFromServerEncoded.Exit({
+                requestId,
+                exit: RpcExitEncoded.Success({ value: { ok: true } }),
+              }),
+            )
             .pipe(Effect.exit);
+
         const admittedSend = yield* send("admitted").pipe(Effect.forkScoped);
 
         yield* Deferred.await(admitted);
@@ -1207,8 +1370,10 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
   it.effect("drops agent-internal JSON-RPC responses with non-numeric request ids", () =>
     Effect.gen(function* () {
       const { stdio, input } = yield* makeInMemoryStdio();
+
       const notifications =
         yield* Deferred.make<ReadonlyArray<AcpProtocol.AcpIncomingNotification>>();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
@@ -1262,10 +1427,12 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
   it.effect("cleans up interrupted extension requests before a late response arrives", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
       });
+
       const lateResponse = yield* Deferred.make<unknown>();
 
       yield* transport.clientProtocol
@@ -1275,6 +1442,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       const response = yield* transport
         .request("x/test", { hello: "world" })
         .pipe(Effect.forkScoped);
+
       const outbound = yield* Queue.take(output);
       assert.deepEqual(yield* decodeExtRequest(outbound), {
         jsonrpc: "2.0",
@@ -1299,16 +1467,17 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       );
 
       const message = yield* Deferred.await(lateResponse);
-      assert.deepEqual(message, {
-        _tag: "Exit",
-        requestId: 1,
-        exit: {
-          _tag: "Success",
-          value: {
-            ok: true,
-          },
-        },
-      });
+      assert.deepEqual(
+        message,
+        RpcFromServerEncoded.Exit({
+          requestId: 1,
+          exit: RpcExitEncoded.Success({
+            value: {
+              ok: true,
+            },
+          }),
+        }),
+      );
     }),
   );
 
@@ -1316,15 +1485,18 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
       const termination = yield* Deferred.make<AcpError.AcpError>();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         terminationError: Effect.never,
         serverRequestMethods: new Set(),
         onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
       });
+
       const pending = yield* transport
         .request("x/test", { hello: "world" })
         .pipe(Effect.flip, Effect.orDie, Effect.forkScoped);
+
       yield* Queue.take(output);
       yield* Queue.offer(input, encoder.encode('{"jsonrpc":"2.0","id":1,"result":'));
       yield* Queue.end(input);
@@ -1372,13 +1544,16 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
   it.effect("answers a pending request from a final response without a trailing newline", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
       });
+
       const pending = yield* transport
         .request("x/test", { hello: "world" })
         .pipe(Effect.forkScoped);
+
       yield* Queue.take(output);
       yield* Queue.offer(
         input,
@@ -1393,11 +1568,12 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
   it.effect("propagates the real child exit code when the input stream ends", () =>
     Effect.gen(function* () {
       const handle = yield* makeHandle({ ACP_MOCK_EXIT_IMMEDIATELY_CODE: "7" });
-      const firstMessage = yield* Deferred.make<unknown>();
+      const firstMessage = yield* Deferred.make<RpcMessage.FromServerEncoded>();
       const termination = yield* Deferred.make<AcpError.AcpError>();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio: makeChildStdio(handle),
-        terminationError: makeTerminationError(handle),
+        stdio: createChildStdio(handle),
+        terminationError: createTerminationError(handle),
         serverRequestMethods: new Set(),
         onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
       });
@@ -1408,18 +1584,30 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
 
       const message = yield* Deferred.await(firstMessage);
       const exitError = yield* Deferred.await(termination);
-      assert.instanceOf(exitError, AcpError.AcpProcessExitedError);
-      assert.equal((exitError as AcpError.AcpProcessExitedError).code, 7);
-      assert.equal((message as { readonly _tag?: string })._tag, "ClientProtocolError");
-      const defect = (message as { readonly error: { readonly reason: unknown } }).error.reason as {
-        readonly _tag: string;
-        readonly message: string;
-        readonly cause: unknown;
-      };
-      assert.equal(defect._tag, "RpcClientDefect");
+
+      if (!isProcessExitedError(exitError)) {
+        return assert.fail(`Expected AcpProcessExitedError, got ${exitError._tag}`);
+      }
+
+      assert.equal(exitError.code, 7);
+
+      if (!Predicate.isTagged(message, "ClientProtocolError")) {
+        return assert.fail(`Expected ClientProtocolError, got ${message._tag}`);
+      }
+
+      const defect = message.error.reason;
+
+      if (!Predicate.isTagged(defect, "RpcClientDefect")) {
+        return assert.fail(`Expected RpcClientDefect, got ${defect._tag}`);
+      }
+
       assert.equal(defect.message, "ACP protocol terminated.");
-      assert.instanceOf(defect.cause, AcpError.AcpProcessExitedError);
-      assert.equal((defect.cause as AcpError.AcpProcessExitedError).code, 7);
+
+      if (!isProcessExitedError(defect.cause)) {
+        return assert.fail("Expected defect cause to be AcpProcessExitedError");
+      }
+
+      assert.equal(defect.cause.code, 7);
     }),
   );
 
@@ -1428,6 +1616,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       const { stdio, input } = yield* makeInMemoryStdio();
       const terminations = yield* Ref.make(0);
       const writerExit = yield* Deferred.make<{ readonly intentionalEnd: boolean }>();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
@@ -1453,11 +1642,13 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         ACP_MOCK_MALFORMED_OUTPUT: "1",
         ACP_MOCK_MALFORMED_OUTPUT_EXIT_CODE: "23",
       });
+
       const terminationCalls = yield* Ref.make(0);
-      const firstMessage = yield* Deferred.make<unknown>();
+      const firstMessage = yield* Deferred.make<RpcMessage.FromServerEncoded>();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
-        stdio: makeChildStdio(handle),
-        terminationError: makeTerminationError(handle),
+        stdio: createChildStdio(handle),
+        terminationError: createTerminationError(handle),
         serverRequestMethods: new Set(),
         onTermination: () => Ref.update(terminationCalls, (count) => count + 1),
       });
@@ -1468,13 +1659,17 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
 
       const message = yield* Deferred.await(firstMessage);
       assert.equal(yield* Ref.get(terminationCalls), 1);
-      assert.equal((message as { readonly _tag?: string })._tag, "ClientProtocolError");
-      const defect = (message as { readonly error: { readonly reason: unknown } }).error.reason as {
-        readonly _tag: string;
-        readonly message: string;
-        readonly cause: unknown;
-      };
-      assert.equal(defect._tag, "RpcClientDefect");
+
+      if (!Predicate.isTagged(message, "ClientProtocolError")) {
+        return assert.fail(`Expected ClientProtocolError, got ${message._tag}`);
+      }
+
+      const defect = message.error.reason;
+
+      if (!Predicate.isTagged(defect, "RpcClientDefect")) {
+        return assert.fail(`Expected RpcClientDefect, got ${defect._tag}`);
+      }
+
       assert.equal(defect.message, "ACP protocol terminated.");
       assert.instanceOf(defect.cause, AcpError.AcpProtocolParseError);
     }),
@@ -1488,6 +1683,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         const writeStarted = yield* Deferred.make<void>();
         const releaseWrite = yield* Deferred.make<void>();
         const terminated = yield* Deferred.make<AcpError.AcpError>();
+
         const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
           stdio,
           serverRequestMethods: new Set(),
@@ -1500,6 +1696,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
               : Effect.void,
           onTermination: (error) => Deferred.succeed(terminated, error).pipe(Effect.asVoid),
         });
+
         const send = yield* (
           operation === "request"
             ? transport.request("x/test", { hello: "world" })
@@ -1517,6 +1714,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
             onSuccess: () => assert.fail("Expected the send to fail after termination"),
           }),
         );
+
         assert.strictEqual(failure, error);
         assert.equal(yield* Queue.size(output), 0);
       }),

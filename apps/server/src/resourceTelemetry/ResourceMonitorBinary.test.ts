@@ -19,9 +19,11 @@ describe("ResourceMonitorBinary", () => {
   it.effect.skipIf(windowsHost)("resolves an executable override on an unsupported platform", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-resource-monitor-binary-",
       });
+
       const binaryPath = `${baseDir}/custom-resource-monitor`;
       yield* fileSystem.writeFileString(binaryPath, "binary");
       yield* fileSystem.chmod(binaryPath, 0o755);
@@ -42,9 +44,11 @@ describe("ResourceMonitorBinary", () => {
   it.effect("rejects a non-executable POSIX override", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-resource-monitor-binary-",
       });
+
       const binaryPath = `${baseDir}/t3-resource-monitor`;
       yield* fileSystem.writeFileString(binaryPath, "binary");
       yield* fileSystem.chmod(binaryPath, 0o644);
@@ -58,6 +62,7 @@ describe("ResourceMonitorBinary", () => {
           T3CODE_RESOURCE_MONITOR_PATH: binaryPath,
         }),
       );
+
       const error = yield* Effect.flip(service.resolve);
 
       assert.instanceOf(error, ResourceMonitorBinary.ResourceMonitorBinaryNotExecutable);
@@ -69,6 +74,7 @@ describe("ResourceMonitorBinary", () => {
   it.effect("rejects a directory override", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-resource-monitor-binary-",
       });
@@ -81,6 +87,7 @@ describe("ResourceMonitorBinary", () => {
           T3CODE_RESOURCE_MONITOR_PATH: baseDir,
         }),
       );
+
       const error = yield* Effect.flip(service.resolve);
 
       assert.instanceOf(error, ResourceMonitorBinary.ResourceMonitorBinaryNotExecutable);
@@ -94,11 +101,14 @@ describe("ResourceMonitorBinary", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const baseDir = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-resource-monitor-binary-",
         });
+
         const projectDirectory = path.join(baseDir, "repo");
         const distDirectory = path.join(projectDirectory, "apps", "server", "dist");
+
         const binaryDirectory = path.join(
           projectDirectory,
           "native",
@@ -106,6 +116,7 @@ describe("ResourceMonitorBinary", () => {
           "target",
           profile,
         );
+
         const binaryPath = path.join(binaryDirectory, "t3-resource-monitor.exe");
         yield* fileSystem.makeDirectory(distDirectory, { recursive: true });
         yield* fileSystem.makeDirectory(binaryDirectory, { recursive: true });
@@ -136,9 +147,11 @@ describe("ResourceMonitorBinary", () => {
   it.effect("rejects bundled glibc binaries on musl Linux hosts", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-resource-monitor-binary-",
       });
+
       const service = yield* ResourceMonitorBinary.make().pipe(
         Effect.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
         Effect.provideService(HostProcess.Platform, "linux"),
@@ -146,6 +159,7 @@ describe("ResourceMonitorBinary", () => {
         Effect.provideService(HostProcess.LinuxLibc, "musl"),
         Effect.provideService(HostProcess.Environment, {}),
       );
+
       const error = yield* Effect.flip(service.resolve);
 
       assert.instanceOf(error, ResourceMonitorBinary.ResourceMonitorBinaryUnsupported);

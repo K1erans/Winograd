@@ -10,6 +10,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type { ApnsCredentials } from "../Config.ts";
+import { Predicate } from "effect";
 
 export class ApnsJwtEncodingError extends Schema.TaggedError<ApnsJwtEncodingError>()(
   "ApnsJwtEncodingError",
@@ -50,6 +51,7 @@ const encodeApnsJwtHeaderJson = Schema.encodeEffect(
     }),
   ),
 );
+
 const encodeApnsJwtPayloadJson = Schema.encodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
@@ -66,7 +68,7 @@ export interface ApnsJwtSigningInput {
   readonly issuedAtUnixSeconds: number;
 }
 
-export const makeApnsJwt = Effect.fn("relay.apns.make_jwt")(function* (input: ApnsJwtSigningInput) {
+export const signApnsJwt = Effect.fn("relay.apns.make_jwt")(function* (input: ApnsJwtSigningInput) {
   const headerJson = yield* encodeApnsJwtHeaderJson({ alg: "ES256", kid: input.keyId }).pipe(
     Effect.mapError(
       (cause) =>
@@ -79,6 +81,7 @@ export const makeApnsJwt = Effect.fn("relay.apns.make_jwt")(function* (input: Ap
         }),
     ),
   );
+
   const payloadJson = yield* encodeApnsJwtPayloadJson({
     iss: input.teamId,
     iat: input.issuedAtUnixSeconds,
@@ -104,9 +107,11 @@ export const makeApnsJwt = Effect.fn("relay.apns.make_jwt")(function* (input: Ap
     try: () => {
       // RFC 6979 ES256 gives isolates identical JWTs at the same iat; Node crypto only extracts the scalar.
       const scalar = apnsSigningScalar(privateKey);
+
       const signature = p256
         .sign(sha256(new TextEncoder().encode(signingInput)), scalar, { prehash: false })
         .toCompactRawBytes();
+
       return `${signingInput}.${Base64Url.encode(signature)}`;
     },
     catch: (cause) =>
@@ -123,20 +128,26 @@ const signingScalarCache = new Map<string, Uint8Array>();
 
 function apnsSigningScalar(privateKeyPem: string): Uint8Array {
   const cached = signingScalarCache.get(privateKeyPem);
+
   if (cached) {
     return cached;
   }
+
   const jwk = NodeCrypto.createPrivateKey(privateKeyPem.replace(/\\n/g, "\n")).export({
     format: "jwk",
   });
-  if (jwk.crv !== "P-256" || typeof jwk.d !== "string") {
+
+  if (jwk.crv !== "P-256" || !Predicate.isString(jwk.d)) {
     throw new Error("APNs signing key is not a P-256 private key.");
   }
+
   const scalar = Result.getOrThrowWith(
     Base64Url.decode(jwk.d),
     () => new Error("APNs signing key scalar is not valid base64url."),
   );
+
   signingScalarCache.set(privateKeyPem, scalar);
+
   return scalar;
 }
 
@@ -149,5 +160,6 @@ export function apnsProviderTokenCacheKey(input: {
     .update(Redacted.value(input.privateKey))
     .digest("hex")
     .slice(0, 16);
+
   return `${input.teamId}:${input.keyId}:${keyFingerprint}`;
 }

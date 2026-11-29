@@ -6,10 +6,12 @@ import { expect, it } from "@effect/vitest";
 import { cleanup } from "../vendor/vite-plus-remote-cache-cloudflare/src/database.ts";
 import * as Cache from "./Cache.ts";
 import * as Cleanup from "./Cleanup.ts";
+import { createSqliteD1Database, createTestProtocolArtifacts } from "./testBindings.ts";
 
 it.effect("cleans three full disjoint batches within the D1 invocation budget", () =>
   Effect.gen(function* () {
     const sqlite = new NodeSqlite.DatabaseSync(":memory:");
+
     try {
       sqlite.exec(
         NodeFS.readFileSync(
@@ -36,57 +38,43 @@ it.effect("cleans three full disjoint batches within the D1 invocation budget", 
       let queries = 0;
       const claims: string[][] = [];
       const deleted = new Set<string>();
-      const query = () => {
-        if (++queries > 1000) throw new Error("D1 query budget exceeded");
-      };
-      const prepare = (sql: string) => {
-        let args: NodeSqlite.SQLInputValue[] = [];
-        const statement = {
-          bind: (...values: NodeSqlite.SQLInputValue[]) => {
-            args = values.map((value) =>
-              value instanceof ArrayBuffer ? new Uint8Array(value) : value,
-            );
-            return statement;
-          },
-          all: async () => {
-            query();
-            const results = sqlite.prepare(sql).all(...args);
-            if (sql.startsWith("UPDATE generations"))
-              claims.push(results.map((row) => String(row.generation_id)));
-            return { results };
-          },
-          run: async () => {
-            query();
-            if (sql.startsWith("DELETE FROM generations")) {
-              const row = sqlite
-                .prepare(
-                  "SELECT value_object, blob_object FROM generations WHERE generation_id = ?",
-                )
-                .get(args[0]!);
-              expect(deleted.has(String(row!.value_object))).toBe(true);
-              expect(deleted.has(String(row!.blob_object))).toBe(true);
-            }
-            return sqlite.prepare(sql).run(...args);
-          },
-        };
-        return statement;
-      };
-      const env = {
-        GC_BATCH_SIZE: String(Cleanup.batchSize),
-        INDEX: {
-          prepare,
-          batch: async (statements: ReturnType<typeof prepare>[]) =>
-            Promise.all(statements.map((statement) => statement.run())),
+
+      const index = createSqliteD1Database(sqlite, {
+        onQuery: () => {
+          if (++queries > 1000) throw new Error("D1 query budget exceeded");
         },
-        ARTIFACTS: {
-          delete: async (keys: string[]) => {
-            for (const key of keys) {
+        onAll: (sql, results) => {
+          if (sql.startsWith("UPDATE generations")) {
+            claims.push(results.map((row) => String(row.generation_id)));
+          }
+        },
+        onRun: (sql, args) => {
+          if (sql.startsWith("DELETE FROM generations")) {
+            const row = sqlite
+              .prepare("SELECT value_object, blob_object FROM generations WHERE generation_id = ?")
+              .get(args[0]!);
+
+            expect(deleted.has(String(row!.value_object))).toBe(true);
+            expect(deleted.has(String(row!.blob_object))).toBe(true);
+          }
+        },
+      });
+
+      const env: Parameters<typeof cleanup>[0] = {
+        GC_BATCH_SIZE: String(Cleanup.batchSize),
+        INDEX: index,
+        ARTIFACTS: createTestProtocolArtifacts({
+          delete: async (keys) => {
+            const keyList = Array.isArray(keys) ? keys : [keys];
+
+            for (const key of keyList) {
               expect(deleted.has(key)).toBe(false);
               deleted.add(key);
             }
           },
-        },
-      } as unknown as Parameters<typeof cleanup>[0];
+        }),
+      };
+
       yield* Cleanup.run().pipe(
         Effect.provideService(Cache.Cache, {
           handle: () => Effect.die("unused"),

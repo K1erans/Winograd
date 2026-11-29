@@ -10,6 +10,7 @@ import {
 /** `text` with each range in semibold foreground. */
 function HighlightedSearchText(props: { text: string; ranges: ReadonlyArray<SearchRange> }) {
   if (props.ranges.length === 0) return props.text;
+
   return splitSearchText(props.text, props.ranges).map((part) =>
     part.highlighted ? (
       <mark className="bg-transparent font-semibold text-foreground" key={part.start}>
@@ -25,6 +26,7 @@ function HighlightedSearchText(props: { text: string; ranges: ReadonlyArray<Sear
 export function SearchMatchHintLine(props: { hint: SearchMatchHint }) {
   const gt = useGT();
   const messages = useMessages();
+
   return (
     <span className="truncate text-xs text-muted-foreground/85">
       <span className="text-muted-foreground/70">
@@ -43,6 +45,7 @@ export function ThreadSearchMatchExcerpt(props: {
   };
 }) {
   const isUser = props.match.source === "user";
+
   return (
     <span className="truncate text-xs text-muted-foreground/85">
       <span className={isUser ? "text-info-foreground" : "text-success-foreground"}>

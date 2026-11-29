@@ -13,14 +13,19 @@ export function deriveMenuHorizontalPlacement(input: {
   const center = input.anchorX + input.anchorWidth / 2;
   let start = 0;
   let end = input.overlayWidth;
+
   if (input.hinge) {
     if (center < input.hinge.x) end = input.hinge.x;
     else start = input.hinge.x + input.hinge.width;
   }
+
   const width = Math.min(input.desiredWidth, Math.max(0, end - start - 2 * input.margin));
+
   const preferredLeft =
     center <= (start + end) / 2 ? input.anchorX : input.anchorX + input.anchorWidth - width;
+
   const left = Math.min(Math.max(preferredLeft, start + input.margin), end - width - input.margin);
+
   return { left, width };
 }
 
@@ -39,14 +44,17 @@ export function deriveMenuVerticalPlacement(input: {
   const spaceAbove = input.anchorY - input.gap - input.margin;
   const opensDown = spaceBelow >= 280 || spaceBelow >= spaceAbove;
   const maxHeight = Math.min(opensDown ? spaceBelow : spaceAbove, 480);
+
   if (maxHeight < input.minHeight) {
     // Neither side fits (e.g. a code block taller than the screen): overlap the anchor instead.
     const top = Math.max(
       input.margin,
       Math.min(input.anchorY, usableBottom - input.margin - input.minHeight),
     );
+
     return { maxHeight: Math.min(usableBottom - input.margin - top, 480), top };
   }
+
   return opensDown
     ? { maxHeight, top: input.anchorY + input.anchorHeight + input.gap }
     : { maxHeight, bottom: input.overlayHeight - input.anchorY + input.gap };

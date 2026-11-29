@@ -2,11 +2,14 @@ import type {
   ChatGptHandoffState,
   ProviderAuthState,
   ProviderInstallState,
+  ProviderInstanceConfig,
 } from "@t3tools/contracts";
+import { Predicate } from "effect";
 
-export function readCodexSetupMode(config: unknown): "managed" | "existing" {
-  return config !== null &&
-    typeof config === "object" &&
+export function readCodexSetupMode(
+  config: ProviderInstanceConfig["config"],
+): "managed" | "existing" {
+  return Predicate.isObjectOrArray(config) &&
     "setupMode" in config &&
     config.setupMode === "managed"
     ? "managed"
@@ -29,7 +32,9 @@ export function settleProviderInstall(
       ? current
       : null
     : started;
+
   if (state === null || RUNNING_INSTALL_PHASES.has(state.phase)) return undefined;
+
   return state.phase !== "failed" && state.phase !== "cancelled" && state.installedVersion !== null;
 }
 
@@ -44,12 +49,17 @@ export function settleAuthorizationPage(
   flowId: string | null,
 ): string | null | undefined {
   if (state === null || state.flowId === null) return undefined;
+
   if (flowId !== null && state.flowId !== flowId) return undefined;
+
   if (state.phase === "succeeded" || state.phase === "failed" || state.phase === "cancelled")
     return null;
+
   if (state.phase !== "waiting") return undefined;
+
   const url =
     state.interaction?.type === "browser" ? state.interaction.url : state.authorizationUrl;
+
   return url ?? undefined;
 }
 
@@ -57,5 +67,6 @@ export function settleHandoffAuthorizationPage(
   state: ChatGptHandoffState | null,
 ): string | null | undefined {
   if (state === null) return undefined;
+
   return state.phase === "finished" ? null : settleAuthorizationPage(state.state, null);
 }

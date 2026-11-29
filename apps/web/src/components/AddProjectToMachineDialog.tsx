@@ -61,6 +61,7 @@ import { Label } from "./ui/label";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
+import { Match } from "effect";
 
 interface AddProjectToMachineRequest {
   readonly projectRef: ScopedProjectRef;
@@ -95,6 +96,7 @@ function close() {
 export function AddProjectToMachineDialogHost() {
   const request = useRequest((state) => state.request);
   const session = useRequest((state) => state.session);
+
   return request ? <AddProjectToMachineDialog key={session} request={request} /> : null;
 }
 
@@ -109,19 +111,27 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const [targetId, setTargetId] = useState(request.targetEnvironmentId);
   const target = targets.find((t) => t.environmentId === targetId) ?? targets[0] ?? null;
   const source = environments.find((env) => env.environmentId === request.projectRef.environmentId);
+
   // An environment on an older version reports the remote URL as configured, login included.
   const sourceUrl = withoutRemoteUrlCredentials(
     project?.repositoryIdentity?.origin?.remoteUrl ??
       project?.repositoryIdentity?.locator.remoteUrl ??
       "",
   );
+
   const [protocol, setProtocol] = useState<CloneProtocol | null>(() => cloneUrlProtocol(sourceUrl));
   const sshUrl = cloneUrlForProtocol(sourceUrl, "ssh");
   const httpsUrl = cloneUrlForProtocol(sourceUrl, "https");
+
   const remoteUrl =
-    (protocol === "ssh" ? sshUrl : protocol === "https" ? httpsUrl : null) ?? sourceUrl;
+    Match.value(protocol).pipe(
+      Match.when("ssh", () => sshUrl),
+      Match.when("https", () => httpsUrl),
+      Match.orElse(() => null),
+    ) ?? sourceUrl;
 
   const targetEnvironment = environments.find((env) => env.environmentId === target?.environmentId);
+
   const defaultPath = getCloneDestinationPath(
     getAddProjectInitialQuery(targetEnvironment?.serverConfig?.settings.addProjectBaseDirectory),
     getCloneDirectoryPath(
@@ -129,12 +139,14 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       targetEnvironment?.serverConfig?.settings.ghqCloneLayout === true,
     ),
   );
+
   const [pathOverride, setPathOverride] = useState<string | null>(null);
   const destinationPath = pathOverride ?? defaultPath;
 
   const capabilities = source?.serverConfig?.environment.capabilities;
   const canListFiles = capabilities?.ignoredFileListing === true;
   const canSearchFiles = canListFiles && capabilities?.ignoredFileSearch === true;
+
   const allIgnoredFiles = useEnvironmentQuery(
     project && canListFiles
       ? projectEnvironment.listIgnoredFiles({
@@ -143,9 +155,11 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
         })
       : null,
   );
+
   const [fileQuery, setFileQuery] = useState("");
   const sentFileQuery = useDebouncedValue(fileQuery.trim(), 120);
   const searching = canSearchFiles && sentFileQuery.length > 0;
+
   const searchedFiles = useEnvironmentQuery(
     project && searching
       ? projectEnvironment.listIgnoredFiles({
@@ -154,6 +168,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
         })
       : null,
   );
+
   const ignoredFiles = searching ? searchedFiles : allIgnoredFiles;
   const files = ignoredFiles.data?.files ?? [];
   // Keyed by path with the file kept, so picks made under one search survive the next.
@@ -162,6 +177,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const copyable = files.filter((file) => file.byteLength <= COPYABLE_FILE_MAX_BYTES);
   const allCopyableSelected = copyable.every((file) => selectedFiles.has(file.path));
   const atSelectionLimit = selectedFiles.size >= COPIED_FILES_MAX_COUNT;
+
   const selectedBytes = [...selectedFiles.values()].reduce(
     (total, file) => total + file.byteLength,
     0,
@@ -176,18 +192,23 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     project === null ||
     target === null ||
     (canListFiles && allIgnoredFiles.data === null && allIgnoredFiles.error === null);
+
   const toggleFile = (file: ProjectIgnoredFile, checked: boolean) => {
     const next = new Map(selectedFiles);
+
     if (!checked) next.delete(file.path);
     else if (!atSelectionLimit) next.set(file.path, file);
     setSelected(next);
   };
+
   const toggleShownFiles = () => {
     const next = new Map(selectedFiles);
+
     for (const file of copyable) {
       if (allCopyableSelected) next.delete(file.path);
       else if (next.size < COPIED_FILES_MAX_COUNT) next.set(file.path, file);
     }
+
     setSelected(next);
   };
 
@@ -196,8 +217,10 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   // over with whatever was typed in it.
   const openClonedProject = (targetRef: ScopedProjectRef) => {
     const drafts = useComposerDraftStore.getState();
+    // SAFETY: the router only exposes draftId on draft routes, where it is a DraftId.
     const draftId = routeDraftId as DraftId | undefined;
     const draft = draftId ? drafts.getDraftSession(draftId) : null;
+
     if (
       draftId &&
       draft &&
@@ -211,24 +234,31 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
         loadBalancedEnvironmentId: null,
       });
       seedDraftModelSelection(draftId, targetRef);
+
       return;
     }
+
     void handleNewThread(targetRef);
   };
 
   const submit = async () => {
     if (!project || !target || submitting) return;
+
     if (destinationPath.trim().length === 0) {
       setError(gt("Choose a folder on the other machine."));
+
       return;
     }
+
     setSubmitting(true);
     setError(null);
     const requestedId = newProjectId();
+
     // The clone list can arrive before the start reply.
     const releaseToastHold = holdProjectCloneToasts(
       scopeProjectRef(target.environmentId, requestedId),
     );
+
     try {
       const projectId = await addProjectToMachine({
         source: { environmentId: project.environmentId, cwd: project.workspaceRoot },
@@ -243,6 +273,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
         destinationPath: destinationPath.trim(),
         files: [...selectedFiles.keys()],
       });
+
       if (useRequest.getState().request === request) {
         const targetRef = scopeProjectRef(target.environmentId, projectId);
         silenceProjectCloneToasts(targetRef);
@@ -253,6 +284,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       setError(thrownErrorMessage(cause, m) ?? gt("Could not start the clone."));
       setSubmitting(false);
     }
+
     releaseToastHold();
   };
 
@@ -361,6 +393,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                   value={protocol ? [protocol] : []}
                   onValueChange={(next) => {
                     const value = next[0];
+
                     if (value === "ssh" || value === "https") setProtocol(value);
                   }}
                 >
@@ -426,7 +459,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     onKeyDown={(event) => {
                       // Enter would otherwise submit the clone.
                       if (event.key === "Enter") event.preventDefault();
+
                       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
                       if (event.key === "Escape" && (fileQuery || event.repeat)) {
                         event.preventDefault();
                         event.stopPropagation();
@@ -512,6 +547,7 @@ function projectSubdirectory(repositoryRoot: string | undefined, workspaceRoot: 
   if (!repositoryRoot) return "";
   const prefix = repositoryRoot.replace(/[\\/]+$/, "");
   const rest = workspaceRoot.slice(prefix.length);
+
   return workspaceRoot.startsWith(prefix) && /^[\\/]/.test(rest)
     ? rest.slice(1).replaceAll("\\", "/")
     : "";
@@ -521,11 +557,11 @@ function defaultSelection(
   files: readonly ProjectIgnoredFile[],
 ): ReadonlyMap<string, ProjectIgnoredFile> {
   return new Map(
-    files
-      .filter(
-        (file) => file.byteLength <= COPYABLE_FILE_MAX_BYTES && isDefaultCopiedFile(file.path),
-      )
-      .map((file) => [file.path, file]),
+    files.flatMap((file) =>
+      file.byteLength <= COPYABLE_FILE_MAX_BYTES && isDefaultCopiedFile(file.path)
+        ? [[file.path, file]]
+        : [],
+    ),
   );
 }
 
@@ -542,6 +578,7 @@ function IgnoredFileRow({
 }) {
   const gt = useGT();
   const tooLarge = file.byteLength > COPYABLE_FILE_MAX_BYTES;
+
   return (
     <label className="flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-sm not-last:border-b has-disabled:cursor-not-allowed has-disabled:opacity-64">
       <Checkbox

@@ -29,6 +29,7 @@ it.effect("names a mounted server's heads by owner and repository, apart from fo
           },
         }),
       );
+
       expect(changeRequest).toMatchObject({
         headRefName: "greeting",
         isCrossRepository: owner !== "maria",
@@ -39,6 +40,7 @@ it.effect("names a mounted server's heads by owner and repository, apart from fo
         repositoryNameFromRemoteUrl(`https://forgejo.example/forgejo/${owner}/project.git`),
       ).toBe(`${owner}/project`);
     }
+
     expect(repositoryNameFromRemoteUrl("git@forgejo.example:maria/project.git")).toBe(
       "maria/project",
     );

@@ -50,7 +50,9 @@ function withPendingFrom(
   view: GuestShareView,
 ): ReadonlySet<GuestMessageId> {
   const pending = view.messages.filter((message) => message.status === "pending");
+
   if (pending.every((message) => awaiting.has(message.id))) return awaiting;
+
   return new Set([...awaiting, ...pending.map((message) => message.id)]);
 }
 
@@ -60,11 +62,15 @@ function withoutPlaced(
 ): ReadonlySet<GuestMessageId> {
   const placed = items.flatMap((item) => {
     const id = guestMessageIdOf(item);
+
     return id !== undefined && awaiting.has(id) ? [id] : [];
   });
+
   if (placed.length === 0) return awaiting;
   const next = new Set(awaiting);
+
   for (const id of placed) next.delete(id);
+
   return next;
 }
 
@@ -94,7 +100,9 @@ export function applyGuestStreamEvent(
   switch (event.type) {
     case "history-page": {
       const next = applyThreadHistoryPage(state, event.cursor, event.page);
+
       if (next === state) return state;
+
       return {
         ...state,
         ...next,
@@ -104,11 +112,13 @@ export function applyGuestStreamEvent(
         ),
       };
     }
+
     case "view":
       // The page follows the share it names; a view of another one means the link changed.
       if (state.view !== null && state.view.shareId !== event.view.shareId) {
         return { ...state, ended: true };
       }
+
       return {
         ...state,
         view: event.view,
@@ -116,19 +126,23 @@ export function applyGuestStreamEvent(
       };
     case "thread": {
       const next = applyThreadStreamItem(state, event.item);
+
       if (next === state) return state;
+
       const placed =
         event.item.kind === "snapshot"
           ? (next.projection?.visibleTurnItems.map((row) => row.item) ?? [])
           : event.item.kind === "event" && event.item.event.type === "turn-item.updated"
             ? [event.item.event.payload]
             : [];
+
       return {
         ...state,
         ...next,
         awaitingRowIds: withoutPlaced(state.awaitingRowIds, placed),
       };
     }
+
     case "ended":
       return { ...state, ended: true };
   }
@@ -146,6 +160,7 @@ export function unplacedGuestMessages(
   awaitingRowIds: ReadonlySet<GuestMessageId>,
 ): ReadonlyArray<ThreadGuestMessage> {
   const placed = new Set(items.flatMap((row) => guestMessageIdOf(row.item) ?? []));
+
   return messages
     .filter(
       (message) =>
@@ -161,8 +176,10 @@ export function formatGuestExpiry(
   resolve: MessageResolver = m,
 ): string {
   const remainingMs = Date.parse(expiresAt) - nowMs;
+
   if (remainingMs <= 0) return resolve(msg("Expired"));
   const minutes = Math.max(1, Math.floor(remainingMs / 60_000));
+
   return minutes >= 60
     ? resolve(msg("{hours}h left", { hours: Math.floor(minutes / 60) }))
     : resolve(msg("{minutes}m left", { minutes }));
@@ -174,6 +191,7 @@ export function formatGuestExpiry(
  */
 export function inviteShareId(credential: string): string | null {
   const [shareId, signature] = credential.split(".");
+
   return shareId && signature ? shareId : null;
 }
 
@@ -198,15 +216,18 @@ export function guestFilesProblem(
       msg("Attach up to {count} files to a message.", { count: GUEST_MESSAGE_MAX_ATTACHMENTS }),
     );
   }
+
   if (files.reduce((total, file) => total + file.size, 0) > GUEST_MESSAGE_MAX_ATTACHMENT_BYTES) {
     return resolve(msg("Attached files can total up to 10 MB per message."));
   }
+
   const unsupported = files.some(
     (file) =>
       file.size === 0 ||
       (file.type.toLowerCase().startsWith("image/") &&
         !isProviderSendTurnSupportedImageMimeType(file.type)),
   );
+
   return unsupported
     ? resolve(msg("This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP."))
     : null;
@@ -219,6 +240,7 @@ export function guestFilesProblem(
 export function createGuestAttachmentUrls(shareId: string) {
   let previousItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem> | null = null;
   let previous: ReadonlyMap<string, string> = new Map();
+
   return (items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>): ReadonlyMap<string, string> => {
     if (items === previousItems) return previous;
     previousItems = items;
@@ -231,6 +253,7 @@ export function createGuestAttachmentUrls(shareId: string) {
           : [],
       ),
     );
+
     return previous;
   };
 }

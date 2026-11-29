@@ -34,15 +34,19 @@ function ConfiguredConnectOnboardingRouteScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
+
   const { connectedEnvironments, onSetEnvironmentEnabled, onRemoveEnvironmentPress } =
     useRemoteConnections();
+
   const { refreshRelayEnvironments } = useConnectionController();
+
   const { connectedCloudEnvironments } = splitEnvironmentSections({
     connectedEnvironments,
     cloudEnvironments: null,
   });
 
   const [isRefreshing, setIsRefreshing] = useState(false);
+
   const handleRefresh = () => {
     setIsRefreshing(true);
     void refreshRelayEnvironments().finally(() => setIsRefreshing(false));
@@ -59,6 +63,7 @@ function ConfiguredConnectOnboardingRouteScreen() {
         const result = await settlePromise(() => optOutOfConnectOnboarding(userId));
         reportAtomCommandResult(result, { label: "connect onboarding opt-out" });
       }
+
       navigation.goBack();
     })();
   };

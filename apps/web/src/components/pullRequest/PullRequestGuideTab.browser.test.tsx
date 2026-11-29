@@ -1,13 +1,18 @@
 import {
   EnvironmentId,
   ProjectId,
+  ProviderInstanceId,
+  PullRequestReviewGuideRun,
   type PullRequestRef,
   type PullRequestReviewGuide,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+const FailedGuideRun = PullRequestReviewGuideRun.members[1];
+
 vi.mock(import("./guide/useReviewGuideWriter"), () => ({ useReviewGuideWriter: vi.fn() }));
+
 vi.mock(import("./guide/useGuideDiffFiles"), () => ({
   useGuideDiffFiles: () => ({ files: new Map(), loading: false, error: null, retry: () => {} }),
 }));
@@ -35,15 +40,18 @@ const verboseFailure = [
 it("keeps Try again inside a short panel when a failed guide has long diagnostics", async () => {
   const write = vi.fn(async () => {});
   vi.mocked(useReviewGuideWriter).mockReturnValue({
+    // SAFETY: the guide tab reads only isPending and error from the query view.
     query: { isPending: false, error: null } as never,
     data: {
       guide: null,
-      run: {
-        _tag: "Failed",
-        headSha: "head",
-        failedAt: "2026-10-27T16:37:47.661Z",
-        detail: verboseFailure,
-      },
+      run: FailedGuideRun.make(
+        {
+          headSha: "head",
+          failedAt: "2026-10-27T16:37:47.661Z",
+          detail: verboseFailure,
+        },
+        { disableChecks: true },
+      ),
       currentHeadSha: "head",
     },
     running: false,
@@ -90,7 +98,7 @@ it("keeps Try again inside a short panel when a failed guide has long diagnostic
 const threeStopGuide: PullRequestReviewGuide = {
   headSha: "head",
   generatedAt: "2026-11-07T00:00:00.000Z",
-  modelSelection: { instanceId: "codex", model: "gpt-6.1-sol" } as never,
+  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" },
   stops: ["First", "Second", "Third"].map((title) => ({
     title,
     summary: `Prose for the ${title.toLowerCase()} stop.`,
@@ -124,23 +132,27 @@ function ChatBeside({
     }),
     threadFindActive: false,
     composerRef: {
+      // SAFETY: the shortcuts only call insertTextAtEnd on the composer.
       current: {
         insertTextAtEnd: (key: string) => {
           composerKeys.push(key);
+
           return true;
         },
-      } as Partial<ChatComposerHandle> as ChatComposerHandle,
+      } as ChatComposerHandle,
     },
     branchToolbarRef: { current: null },
     closeThreadFind: () => {},
     commands: {},
     fallback: () => undefined,
   });
+
   return <div data-chat-column-maximized-away={maximizedAway ? "true" : "false"} />;
 }
 
 it("steps with J and K beside a chat, also after a stop button or while the chat is maximized away", async () => {
   vi.mocked(useReviewGuideWriter).mockReturnValue({
+    // SAFETY: the guide tab reads only isPending and error from the query view.
     query: { isPending: false, error: null } as never,
     data: { guide: threeStopGuide, run: null, currentHeadSha: "head" },
     running: false,
@@ -168,6 +180,7 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
       />
     </>
   );
+
   await using screen = await render(tree(true));
 
   await userEvent.keyboard("j");
@@ -218,6 +231,7 @@ it("leaves J and K to floating layers, side chats, and IME while stepping inside
       <button>IME action</button>
     </RightPanelSheet>,
   );
+
   await expect.element(page.getByRole("dialog", { name: "Workspace panel" })).toBeVisible();
   page.getByRole("button", { name: "Next stop" }).element().focus();
   await userEvent.keyboard("j");
@@ -232,12 +246,14 @@ it("leaves J and K to floating layers, side chats, and IME while stepping inside
   ] as const) {
     const target = page.getByRole(role, { name }).element();
     target.focus();
+
     for (const key of ["j", "k"]) {
       const event = new KeyboardEvent("keydown", { key, keyCode, bubbles: true, cancelable: true });
       target.dispatchEvent(event);
       expect(event.defaultPrevented, `${name}: ${key}`).toBe(false);
     }
   }
+
   page.getByRole("button", { name: "Next stop" }).element().focus();
   await userEvent.keyboard("j");
   await expect.element(page.getByText("Prose for the third stop.")).toBeVisible();

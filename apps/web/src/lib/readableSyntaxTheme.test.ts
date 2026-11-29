@@ -3,11 +3,13 @@ import { describe, expect, it } from "vite-plus/test";
 import { readableOnLightCode, readableSyntaxColor } from "./readableSyntaxTheme";
 
 function luminance(hex: string): number {
-  const [r, g, b] = [1, 3, 5].map((start) => {
+  const channel = (start: number) => {
     const value = Number.parseInt(hex.slice(start, start + 2), 16) / 255;
+
     return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  }) as [number, number, number];
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
 }
 
 function contrast(foreground: string, background: string): number {
@@ -16,6 +18,7 @@ function contrast(foreground: string, background: string): number {
 
 // pierre-light's faintest syntax colors: yellow, cyan, orange, teal, green, pink.
 const PIERRE_LIGHT_FAINT = ["#d5a910", "#08c0ef", "#d5901c", "#1ca1c7", "#199f43", "#d32a61"];
+
 // Light code surfaces: the code background, added and deleted lines, and changed words on each.
 const LIGHT_CODE_SURFACES = ["#fcfcfc", "#ecf9f4", "#fef0f0", "#ccecdf", "#f8d3d4"];
 

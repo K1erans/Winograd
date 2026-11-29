@@ -42,18 +42,21 @@ const presentationFields = { toolIcon: Schema.optional(ToolActivityIcon) };
 
 const PreviewActionResult = Schema.Struct(presentationFields);
 
+// SAFETY: Tool.annotate only adds an annotation entry; the tool's name, schemas and handler types are unchanged.
 const browserTool = <T extends Tool.Any>(tool: T): T =>
   tool
     .annotate(Tool.OpenWorld, true)
     .annotate(Tool.Destructive, true)
     .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients) as T;
 
+// SAFETY: Tool.annotate only adds an annotation entry; the tool's name, schemas and handler types are unchanged.
 const safeBrowserTool = <T extends Tool.Any>(tool: T): T =>
   tool
     .annotate(Tool.OpenWorld, true)
     .annotate(Tool.Destructive, false)
     .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients) as T;
 
+// SAFETY: Tool.annotate only adds an annotation entry; the tool's name, schemas and handler types are unchanged.
 const readonlyBrowserTool = <T extends Tool.Any>(tool: T): T =>
   safeBrowserTool(tool).annotate(Tool.Readonly, true).annotate(Tool.Idempotent, true) as T;
 

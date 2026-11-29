@@ -60,6 +60,7 @@ function environmentIdentificationOptions(
       ["none", msg("None")],
     ];
   }
+
   if (stageVariant === "nightly") {
     return [
       ["artwork", msg("Nightly artwork")],
@@ -68,6 +69,7 @@ function environmentIdentificationOptions(
       ["none", msg("None")],
     ];
   }
+
   return [
     ["artwork", msg("None")],
     ["nightly-artwork", msg("Nightly artwork")],
@@ -94,6 +96,7 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string> = {
 
 export function AppearanceSettingsPanel() {
   const searchableSetting = useSearchableSetting();
+
   const {
     appearanceMode,
     refreshTheme,
@@ -104,6 +107,7 @@ export function AppearanceSettingsPanel() {
     theme,
     themeHalves,
   } = useTheme();
+
   const gt = useGT();
   const m = useMessages();
   const customThemes = useCustomThemes();
@@ -112,20 +116,25 @@ export function AppearanceSettingsPanel() {
   const updateSettings = useUpdateScopedSettings();
   const environmentStageLabel = useEnvironmentStageLabel();
   const environmentStageVariant = resolveSidebarStageBackdropVariant(environmentStageLabel);
+
   const environmentIdentificationOptionList =
     environmentIdentificationOptions(environmentStageVariant);
+
   const environmentIdentificationLabel = m(
     environmentIdentificationOptionList.find(
       ([value]) => value === settings.environmentIdentificationMode,
     )?.[1] ?? ENVIRONMENT_IDENTIFICATION_LABELS[settings.environmentIdentificationMode],
   );
+
   const effectiveEnvironmentIdentificationMode = useEnvironmentIdentificationMode();
+
   const themeHidesEnvironmentArtwork =
     effectiveEnvironmentIdentificationMode === "pill" &&
     resolveSidebarStageBackdropVariant(
       environmentStageLabel,
       settings.environmentIdentificationMode,
     ) !== null;
+
   const environmentIdentificationDescription = themeHidesEnvironmentArtwork
     ? environmentStageVariant
       ? gt("Only built-in themes show artwork, so this theme shows the version pill.")
@@ -133,22 +142,31 @@ export function AppearanceSettingsPanel() {
     : environmentStageVariant
       ? gt("Choose how Dev and Nightly environments are identified.")
       : gt("Show Dev or Nightly artwork in the sidebar header.");
+
   const glassOpacityRatio =
     (settings.glassOpacity - MIN_GLASS_OPACITY) / (MAX_GLASS_OPACITY - MIN_GLASS_OPACITY);
+
+  // SAFETY: CSSProperties has no index for custom properties; both values are CSS strings.
   const glassOpacitySliderStyle = {
     "--settings-slider-progress": `${glassOpacityRatio * 100}%`,
     "--settings-slider-fill-offset": `${0.5 - glassOpacityRatio}rem`,
   } as CSSProperties;
+
   const appearanceContrastRatio =
     (settings.appearanceContrast - MIN_APPEARANCE_CONTRAST) /
     (MAX_APPEARANCE_CONTRAST - MIN_APPEARANCE_CONTRAST);
+
+  // SAFETY: CSSProperties has no index for custom properties; both values are CSS strings.
   const appearanceContrastSliderStyle = {
     "--settings-slider-progress": `${appearanceContrastRatio * 100}%`,
     "--settings-slider-fill-offset": `${0.5 - appearanceContrastRatio}rem`,
   } as CSSProperties;
+
   const panelAnimationDurationRatio =
     (settings.panelAnimationDurationMs - MIN_PANEL_ANIMATION_DURATION_MS) /
     (MAX_PANEL_ANIMATION_DURATION_MS - MIN_PANEL_ANIMATION_DURATION_MS);
+
+  // SAFETY: CSSProperties has no index for custom properties; both values are CSS strings.
   const panelAnimationDurationSliderStyle = {
     "--settings-slider-progress": `${panelAnimationDurationRatio * 100}%`,
     "--settings-slider-fill-offset": `${0.5 - panelAnimationDurationRatio}rem`,
@@ -206,6 +224,7 @@ export function AppearanceSettingsPanel() {
                 min={MIN_APPEARANCE_CONTRAST}
                 onChange={(event) => {
                   const appearanceContrast = Number(event.currentTarget.value);
+
                   if (
                     Number.isInteger(appearanceContrast) &&
                     appearanceContrast >= MIN_APPEARANCE_CONTRAST &&
@@ -252,6 +271,7 @@ export function AppearanceSettingsPanel() {
                 min={MIN_GLASS_OPACITY}
                 onChange={(event) => {
                   const glassOpacity = Number(event.currentTarget.value);
+
                   if (
                     Number.isInteger(glassOpacity) &&
                     glassOpacity >= MIN_GLASS_OPACITY &&
@@ -440,6 +460,7 @@ export function AppearanceSettingsPanel() {
                     min={MIN_PANEL_ANIMATION_DURATION_MS}
                     onChange={(event) => {
                       const panelAnimationDurationMs = Number(event.currentTarget.value);
+
                       if (
                         Number.isInteger(panelAnimationDurationMs) &&
                         panelAnimationDurationMs >= MIN_PANEL_ANIMATION_DURATION_MS &&
@@ -492,6 +513,7 @@ export function AppearanceSettingsPanel() {
                   const option = environmentIdentificationOptionList.find(
                     ([optionValue]) => optionValue === value,
                   );
+
                   if (option) updateSettings({ environmentIdentificationMode: option[0] });
                 }}
               >

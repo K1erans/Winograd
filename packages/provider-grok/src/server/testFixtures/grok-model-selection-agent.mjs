@@ -8,10 +8,12 @@ import * as NodeReadline from "node:readline";
 const sessionId = "grok-model-selection-session";
 const protocolVersion = Number(process.env.T3_GROK_MOCK_PROTOCOL ?? "1");
 const rejectedEffort = process.env.T3_GROK_MOCK_REJECT_EFFORT;
+
 const models = {
   "grok-4.6": { efforts: ["xhigh", "high", "medium", "low"], defaultEffort: "xhigh" },
   "grok-4.6-fast": { efforts: ["high", "low"], defaultEffort: "high" },
 };
+
 let currentModelId = "grok-4.6";
 let currentEffort = models[currentModelId].defaultEffort;
 const write = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -38,24 +40,33 @@ const configOptions = () => [
 // Returns an error message when Grok would refuse the switch.
 const switchTo = (modelId, effort) => {
   const model = models[modelId];
+
   if (model === undefined) return "Unknown Grok model";
+
   if (effort !== undefined && (effort === rejectedEffort || !model.efforts.includes(effort))) {
     return `Unsupported reasoning effort ${effort}`;
   }
+
   currentEffort = effort ?? (modelId === currentModelId ? currentEffort : model.defaultEffort);
   currentModelId = modelId;
+
   return undefined;
 };
 
 for await (const line of NodeReadline.createInterface({ input: process.stdin })) {
   const request = JSON.parse(line);
+
   if (process.env.T3_ACP_REQUEST_LOG_PATH) {
     NodeFS.appendFileSync(process.env.T3_ACP_REQUEST_LOG_PATH, `${line}\n`);
   }
+
   if (request.id === undefined) continue;
+
   const fail = (message) =>
     write({ jsonrpc: "2.0", id: request.id, error: { code: -32602, message } });
+
   let result;
+
   switch (request.method) {
     case "initialize":
       result = { protocolVersion, agentInfo: { name: "grok", version: "mock" } };
@@ -80,10 +91,12 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       break;
     case "session/set_model": {
       const error = switchTo(request.params.modelId, request.params._meta?.reasoningEffort);
+
       if (error !== undefined) {
         fail(error);
         continue;
       }
+
       write({ jsonrpc: "2.0", id: request.id, result: {} });
       write({
         jsonrpc: "2.0",
@@ -95,21 +108,28 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       });
       continue;
     }
+
     case "session/set_config_option": {
       const { configId, value } = request.params;
-      const error =
-        configId === "model"
-          ? switchTo(value, undefined)
-          : configId === "reasoning_effort"
-            ? switchTo(currentModelId, value)
-            : `Unknown config option ${configId}`;
+      let error;
+
+      if (configId === "model") {
+        error = switchTo(value, undefined);
+      } else if (configId === "reasoning_effort") {
+        error = switchTo(currentModelId, value);
+      } else {
+        error = `Unknown config option ${configId}`;
+      }
+
       if (error !== undefined) {
         fail(error);
         continue;
       }
+
       result = { configOptions: configOptions() };
       break;
     }
+
     case "session/prompt":
       result = { stopReason: "end_turn" };
       break;
@@ -121,5 +141,6 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       });
       continue;
   }
+
   write({ jsonrpc: "2.0", id: request.id, result });
 }

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { nativePullRequestDestination as destination } from "../../lib/pullRequestNavigation";
 
 const context = { environmentId: "remote", projectId: "project" };
+
 const project = (id: string, canonicalKey: string, provider: string, remoteUrl: string) => ({
   id: ProjectId.make(id),
   environmentId: EnvironmentId.make("remote"),
@@ -13,6 +14,7 @@ const project = (id: string, canonicalKey: string, provider: string, remoteUrl: 
     provider: SourceControlProviderKind.make(provider),
   },
 });
+
 const projects = [
   project("project", "github.com/org/repo", "github", "git@github.com:org/repo.git"),
   project("gitlab", "git.example/group/sub/repo", "gitlab", "git@git.example:group/sub/repo.git"),

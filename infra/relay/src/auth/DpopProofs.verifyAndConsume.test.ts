@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import { describe, expect, it } from "@effect/vitest";
+import type { Table } from "drizzle-orm";
 import {
   computeDpopAccessTokenHash,
   computeDpopJwkThumbprint,
@@ -10,8 +11,9 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 
-import * as RelayDb from "../db.ts";
+import { layerFakeRelayDb } from "../testing/fakeRelayDb.ts";
 import { relayDpopProofs } from "../persistence/schema.ts";
 import * as DpopProofs from "./DpopProofs.ts";
 
@@ -33,7 +35,10 @@ function makeDpopProof(input: {
   const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ec", {
     namedCurve: "P-256",
   });
+
+  // SAFETY: Node P-256 EC public key JWK export matches DpopPublicJwk.
   const publicJwk = publicKey.export({ format: "jwk" }) as DpopPublicJwk;
+
   const header = Buffer.from(
     JSON.stringify({
       typ: "dpop+jwt",
@@ -41,19 +46,26 @@ function makeDpopProof(input: {
       jwk: publicJwk,
     }),
   ).toString("base64url");
+
   const payload = Buffer.from(
-    JSON.stringify({
-      htm: input.method,
-      htu: input.url,
-      jti: input.jti,
-      iat: input.iat,
-      ...(input.accessToken ? { ath: computeDpopAccessTokenHash(input.accessToken) } : {}),
-    }),
+    JSON.stringify(
+      input.accessToken
+        ? {
+            htm: input.method,
+            htu: input.url,
+            jti: input.jti,
+            iat: input.iat,
+            ath: computeDpopAccessTokenHash(input.accessToken),
+          }
+        : { htm: input.method, htu: input.url, jti: input.jti, iat: input.iat },
+    ),
   ).toString("base64url");
+
   const signature = NodeCrypto.sign("sha256", Buffer.from(`${header}.${payload}`), {
     key: privateKey,
     dsaEncoding: "ieee-p1363",
   }).toString("base64url");
+
   return {
     proof: `${header}.${payload}.${signature}`,
     thumbprint: computeDpopJwkThumbprint(publicJwk),
@@ -65,37 +77,44 @@ function layer(
     values: DpopProofInsertValues,
   ) => Effect.Effect<ReadonlyArray<{ readonly jti: string }>, { _tag: string }>,
 ) {
-  const fakeDb = {
-    insert: (table: unknown) => {
-      expect(table).toBe(relayDpopProofs);
-      return {
-        values: (values: DpopProofInsertValues) => ({
-          onConflictDoNothing: () => ({
-            returning: () => {
-              return insert(values);
-            },
-          }),
-        }),
-      };
-    },
-  } as unknown as RelayDb.RelayDb["Service"];
-  return DpopProofs.layer.pipe(Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)));
+  return DpopProofs.layer.pipe(
+    Layer.provide(
+      layerFakeRelayDb({
+        insert: (table: Table) => {
+          expect(table).toBe(relayDpopProofs);
+
+          return {
+            values: (values: DpopProofInsertValues) => ({
+              onConflictDoNothing: () => ({
+                returning: () => insert(values),
+              }),
+            }),
+          };
+        },
+      }),
+    ),
+  );
 }
 
 function consumeEachProofOnce() {
   const consumed = new Map<string, string>();
+
   return {
     insert: (values: DpopProofInsertValues) =>
       Effect.sync(() => {
         const key = `${values.thumbprint}:${values.jti}`;
+
         if (consumed.has(key)) {
           return [];
         }
+
         consumed.set(key, values.expiresAt);
+
         return [{ jti: values.jti }];
       }),
     pruneExpired: (now: DateTime.DateTime) => {
       const cutoff = DateTime.formatIso(now);
+
       for (const [key, expiresAt] of consumed) {
         if (expiresAt < cutoff) {
           consumed.delete(key);
@@ -108,6 +127,7 @@ function consumeEachProofOnce() {
 describe("DpopProofReplay.verifyAndConsume", () => {
   it.effect("reports a signed proof outside the time window", () => {
     const now = DateTime.makeUnsafe("2026-05-25T12:00:00.000Z");
+
     const proof = makeDpopProof({
       method: "POST",
       url: "https://relay.example.com/v1/environments/env/connect",
@@ -117,6 +137,7 @@ describe("DpopProofReplay.verifyAndConsume", () => {
 
     return Effect.gen(function* () {
       const replay = yield* DpopProofs.DpopProofReplay;
+
       const error = yield* Effect.flip(
         replay.verifyAndConsume({
           proof: proof.proof,
@@ -127,22 +148,22 @@ describe("DpopProofReplay.verifyAndConsume", () => {
         }),
       );
 
-      expect(error).toMatchObject({
-        _tag: "DpopProofRejected",
-        code: "time_window",
-      });
+      expect(error).toMatchObject(new DpopProofs.DpopProofRejected({ code: "time_window" }));
     }).pipe(Effect.provide(layer(() => Effect.die("unexpected replay persistence"))));
   });
 
   it.effect("rejects replays until a future proof's time window closes", () => {
     const now = DateTime.makeUnsafe("2026-05-25T12:00:00.000Z");
+
     const proof = makeDpopProof({
       method: "POST",
       url: "https://relay.example.com/v1/environments/env/connect",
       iat: Math.floor(now.epochMilliseconds / 1_000) + 300,
       jti: "proof-future",
     });
+
     const persistence = consumeEachProofOnce();
+
     const input = {
       proof: proof.proof,
       method: "POST",
@@ -160,21 +181,21 @@ describe("DpopProofReplay.verifyAndConsume", () => {
         { elapsedMs: 301_000, code: "replayed" },
         { elapsedMs: 600_999, code: "replayed" },
         { elapsedMs: 601_000, code: "time_window" },
-      ]) {
+      ] as const) {
         const retryAt = DateTime.makeUnsafe(now.epochMilliseconds + elapsedMs);
         persistence.pruneExpired(retryAt);
         const result = yield* Effect.result(replay.verifyAndConsume({ ...input, now: retryAt }));
 
-        expect(result, `Replay after ${elapsedMs}ms`).toMatchObject({
-          _tag: "Failure",
-          failure: { _tag: "DpopProofRejected", code },
-        });
+        expect(result, `Replay after ${elapsedMs}ms`).toMatchObject(
+          Result.fail(new DpopProofs.DpopProofRejected({ code })),
+        );
       }
     }).pipe(Effect.provide(layer(persistence.insert)));
   });
 
   it.effect("rejects proofs missing the expected access token hash", () => {
     const now = DateTime.makeUnsafe("2026-05-25T12:00:00.000Z");
+
     const proof = makeDpopProof({
       method: "POST",
       url: "https://relay.example.com/v1/environments/env/connect",
@@ -184,6 +205,7 @@ describe("DpopProofReplay.verifyAndConsume", () => {
 
     return Effect.gen(function* () {
       const replay = yield* DpopProofs.DpopProofReplay;
+
       const error = yield* Effect.flip(
         replay.verifyAndConsume({
           proof: proof.proof,
@@ -195,15 +217,15 @@ describe("DpopProofReplay.verifyAndConsume", () => {
         }),
       );
 
-      expect(error).toMatchObject({
-        _tag: "DpopProofRejected",
-        code: "access_token_hash_mismatch",
-      });
+      expect(error).toMatchObject(
+        new DpopProofs.DpopProofRejected({ code: "access_token_hash_mismatch" }),
+      );
     }).pipe(Effect.provide(layer(() => Effect.die("unexpected DPoP replay persistence"))));
   });
 
   it.effect("accepts proofs bound to the access token hash", () => {
     const now = DateTime.makeUnsafe("2026-05-25T12:00:00.000Z");
+
     const proof = makeDpopProof({
       method: "POST",
       url: "https://relay.example.com/v1/environments/env/status",
@@ -214,6 +236,7 @@ describe("DpopProofReplay.verifyAndConsume", () => {
 
     return Effect.gen(function* () {
       const replay = yield* DpopProofs.DpopProofReplay;
+
       const thumbprint = yield* replay.verifyAndConsume({
         proof: proof.proof,
         method: "POST",
@@ -221,6 +244,7 @@ describe("DpopProofReplay.verifyAndConsume", () => {
         expectedAccessToken: "clerk-access-token",
         now,
       });
+
       const second = yield* Effect.exit(
         replay.verifyAndConsume({
           proof: proof.proof,

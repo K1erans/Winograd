@@ -19,12 +19,15 @@ it("decodes HEIC under the desktop content security policy", async () => {
     };
   </script>`;
   const controller = new AbortController();
+
   try {
     const loaded = new Promise<void>((resolve) =>
       frame.addEventListener("load", () => resolve(), { once: true }),
     );
+
     document.body.append(frame);
     await loaded;
+
     const decoded = new Promise<{ blob?: Blob; error?: string }>((resolve) => {
       window.addEventListener(
         "message",
@@ -34,6 +37,7 @@ it("decodes HEIC under the desktop content security policy", async () => {
         { signal: controller.signal },
       );
     });
+
     frame.contentWindow!.postMessage(
       { bytes, workerUrl: new URL(workerUrl, location.href).href },
       "*",

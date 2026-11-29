@@ -13,10 +13,14 @@ export function resolveProjectScripts(
   project: { id: ProjectId; scripts: readonly ProjectScript[] },
 ): readonly ProjectScript[] {
   const override = settings.projectSettingsOverrides[project.id]?.defaultProjectScripts;
+
   if (override !== undefined) return override;
+
   if (settings.projectSettingsFolded) return settings.defaultProjectScripts;
   const legacy = settings.projectScriptOverrides[project.id];
+
   if (legacy === null) return settings.defaultProjectScripts;
+
   return legacy ?? (project.scripts.length > 0 ? project.scripts : settings.defaultProjectScripts);
 }
 
@@ -40,16 +44,17 @@ export function projectScriptCwd(input: {
 export function projectScriptRuntimeEnv(
   input: ProjectScriptRuntimeEnvInput,
 ): Record<string, string> {
-  const env: Record<string, string> = {
-    T3CODE_PROJECT_ROOT: input.project.cwd,
-  };
+  const entries: Array<[string, string]> = [["T3CODE_PROJECT_ROOT", input.project.cwd]];
+
   if (input.worktreePath) {
-    env.T3CODE_WORKTREE_PATH = input.worktreePath;
+    entries.push(["T3CODE_WORKTREE_PATH", input.worktreePath]);
   }
+
   if (input.extraEnv) {
-    return { ...env, ...input.extraEnv };
+    entries.push(...Object.entries(input.extraEnv));
   }
-  return env;
+
+  return Object.fromEntries(entries);
 }
 
 export function setupProjectScript(scripts: readonly ProjectScript[]): ProjectScript | null {

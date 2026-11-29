@@ -334,18 +334,19 @@ export function buildThreadActionMenuItems(
       icon: "trash",
     },
   ];
+
   return state.canOperate
     ? items
     : items.map((item) =>
         threadActionRequiresOperate(item.id) &&
         !(state.canTriage === true && isThreadTriageAction(item.id))
-          ? {
-              ...item,
-              disabled: true,
-              ...(item.children
-                ? { children: item.children.map((child) => ({ ...child, disabled: true })) }
-                : {}),
-            }
+          ? item.children
+            ? {
+                ...item,
+                disabled: true,
+                children: item.children.map((child) => ({ ...child, disabled: true })),
+              }
+            : { ...item, disabled: true }
           : item,
       );
 }

@@ -10,6 +10,7 @@ export function Progress(props: ProgressProps) {
   const progress = resolveProgress(props);
   const reducedMotion = useReducedMotion();
   const { colors } = useControlTheme();
+
   return (
     <View
       className={props.className}

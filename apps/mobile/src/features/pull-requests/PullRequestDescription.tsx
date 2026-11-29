@@ -41,18 +41,22 @@ export function PullRequestDescription(props: {
   const mediaContext = useContext(PullRequestMediaContext);
   const { themeVariables: colors } = useAppearancePreferences();
   const fadeColor = colors[Platform.OS === "android" ? "--color-sheet-solid" : "--color-screen"];
+
   const content = useMemo(() => {
     const document = parseMarkdownDocument(props.markdown);
+
     const content = pullRequestDescriptionContent(
       document,
       splitPullRequestBody(props.markdown, markdownReferenceDefinitions),
       messages,
     );
+
     return {
       ...content,
       attachments: content.attachments.filter((attachment) => !isBotBadgeImage(attachment.uri)),
     };
   }, [props.markdown, messages]);
+
   const gallery: FilePreviewItem[] = content.attachments
     .filter((attachment) => attachment.kind === "image")
     .map((attachment) => {
@@ -61,8 +65,10 @@ export function PullRequestDescription(props: {
         name: mediaReferenceFileName({ kind: "url", url: attachment.uri }) || gt("Image"),
       };
     });
+
   const canCollapse = collapse !== undefined && bodyHeight > COLLAPSED_HEIGHT;
   const collapsed = canCollapse && !expanded;
+
   return (
     <View className="gap-5">
       <View className="gap-3">

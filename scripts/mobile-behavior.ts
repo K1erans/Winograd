@@ -28,6 +28,7 @@ const TARGETS = [
   { id: "iphone-18-pro", device: "iPhone 18 Pro", form: "phone", behaviorPose: "phone" },
   { id: "ipad-pro-13", device: "iPad Pro 13-inch (M5)", form: "tablet", behaviorPose: "ipad" },
 ] as const;
+
 type Target = (typeof TARGETS)[number];
 
 const log = (scope: string, message: string) => NodeProcess.stderr.write(`[${scope}] ${message}\n`);
@@ -48,6 +49,7 @@ async function runTarget(
   const { pool, config } = access;
   const directory = NodePath.join(outputDirectory, target.id);
   await NodeFSP.mkdir(directory, { recursive: true });
+
   const pose: Pose = {
     id: target.id,
     platform: "ios",
@@ -55,16 +57,21 @@ async function runTarget(
     form: target.form,
     appearance: "light",
   };
+
   let device: Device;
+
   try {
     device = await leaseAndInstall(pose, pool, runId, (message) => log(target.id, message));
   } catch (error) {
     return { target, directory, error: error instanceof Error ? error.message : String(error) };
   }
+
   const stopRenewing = renewWhileRunning(access, device.session);
   const stopCrashGuard = releaseOnCrash(device, access);
+
   try {
     log(target.id, "running the behavior cases");
+
     const child = NodeChildProcess.spawn(
       NodeProcess.execPath,
       [
@@ -85,6 +92,7 @@ async function runTarget(
       ],
       { cwd: REPO_ROOT, env: NodeProcess.env, stdio: ["ignore", "pipe", "pipe"] },
     );
+
     const transcript = NodeFS.createWriteStream(NodePath.join(directory, "run.log"));
     // The scoreboard and any fatal error go to stdout, progress to stderr; the transcript keeps both.
     NodeReadline.createInterface({ input: child.stdout }).on("line", (line) =>
@@ -92,13 +100,17 @@ async function runTarget(
     );
     NodeReadline.createInterface({ input: child.stderr }).on("line", (line) => {
       transcript.write(`${line}\n`);
+
       if (/#\d+: /.test(line)) log(target.id, line);
     });
+
     const code = await new Promise<number>((resolve) =>
       child.on("close", (exit) => resolve(exit ?? 1)),
     );
+
     transcript.end();
     const hasResults = NodeFS.existsSync(NodePath.join(directory, "results.jsonl"));
+
     return hasResults || code === 0
       ? { target, directory }
       : { target, directory, error: `the cases stopped (exit ${code}); see ${directory}/run.log` };
@@ -111,18 +123,25 @@ async function runTarget(
 
 async function main() {
   const args = NodeProcess.argv.slice(2);
+
   const values = (flag: string) =>
     args.flatMap((arg, index) => (args[index - 1] === flag ? [arg] : []));
+
   if (args.includes("--list")) {
     for (const target of TARGETS) NodeProcess.stdout.write(`${target.id}\t${target.device}\n`);
+
     for (const testCase of CASES)
       NodeProcess.stdout.write(`${testCase.id}\t${testCase.kind}\t${testCase.source}\n`);
+
     return;
   }
+
   const selected = values("--device");
   const unknown = selected.filter((id) => !TARGETS.some((target) => target.id === id));
+
   if (unknown.length) throw new Error(`Unknown device ${unknown.join(", ")}. Run with --list.`);
   const targets = TARGETS.filter((target) => selected.length === 0 || selected.includes(target.id));
+
   const passThrough = [
     ...values("--samples").flatMap((value) => ["--samples", value]),
     ...values("--case").flatMap((value) => ["--case", value]),
@@ -132,6 +151,7 @@ async function main() {
   const outputDirectory = NodePath.join(REPO_ROOT, "artifacts/mobile-behavior", runId);
   await NodeFSP.mkdir(outputDirectory, { recursive: true });
   const access = await openPool(REPO_ROOT, outputDirectory);
+
   try {
     // A cache miss builds the dev client, which can outlast a lease, so it is ready first.
     log("behavior", "preparing the ios dev client");
@@ -140,20 +160,26 @@ async function main() {
       ["scripts/mobile-native-client.ts", "ensure", "ios", "--prepare"],
       { cwd: REPO_ROOT, timeoutMs: 1_800_000 },
     );
+
     const runs = await Promise.all(
       targets.map((target) => runTarget(target, access, runId, outputDirectory, passThrough)),
     );
 
     const rows = runs.flatMap((entry) => {
       const file = NodePath.join(entry.directory, "results.jsonl");
+
       if (!NodeFS.existsSync(file)) return [];
+
+      // SAFETY: each line of this file is one SampleRow the behavior run wrote as JSON.
       return NodeFS.readFileSync(file, "utf8")
         .split("\n")
         .filter(Boolean)
         .map((line) => JSON.parse(line) as SampleRow);
     });
+
     const results = resultsFor(rows, CASES);
     const stopped = runs.filter((entry) => entry.error);
+
     const summary = summarize({
       cases: CASES,
       results,
@@ -164,11 +190,14 @@ async function main() {
         ...stopped.map((entry) => `\n**${entry.target.id} did not finish:** ${entry.error}`),
       ].join("\n"),
     });
+
     const summaryFile = NodePath.join(outputDirectory, "summary.md");
     await NodeFSP.writeFile(summaryFile, summary);
     const blocking = blockingResults(results, CASES);
+
     for (const result of blocking)
       log(result.device, `${result.id}: ${result.pass === null ? "incomplete" : "FAIL"}`);
+
     for (const entry of stopped) log(entry.target.id, entry.error!);
     NodeProcess.stdout.write(
       `${JSON.stringify({ summary: summaryFile, cases: results.length, blocking: blocking.length, stopped: stopped.length })}\n`,

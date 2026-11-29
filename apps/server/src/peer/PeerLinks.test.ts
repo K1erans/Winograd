@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -68,6 +69,7 @@ const probeHandlers = McpToolAccess.toLayer(ProbeToolkit, {
     McpInvocationContext.McpInvocationContext.pipe(
       Effect.map((scope) => {
         const modes = McpInvocationContext.clientModeCeiling(scope.client);
+
         return {
           caller: scope.client?.label ?? "none",
           modes: `${modes.runtimeMode}/${modes.interactionMode}`,
@@ -102,6 +104,7 @@ const makeA = (
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
 const box = descriptorOf("environment-box", "Box");
+
 const probe = (
   a: Effect.Success<ReturnType<typeof makeA>>,
   limits: PeerMcpClient.PeerCallLimits = { runtimeMode: "full-access", interactionMode: "default" },
@@ -130,6 +133,7 @@ it.effect("routes peer reads to readers and sees uncommitted link updates", () =
       ServerSecretStore.layer,
       layerReaderDatabase,
     ).pipe(Layer.build);
+
     const links = Context.get(context, PeerLinks.PeerLinks);
     const sql = Context.get(context, SqlClient.SqlClient);
     yield* sql`
@@ -143,9 +147,11 @@ it.effect("routes peer reads to readers and sees uncommitted link updates", () =
     const { queries, trace } = traceSqlRouting();
     yield* links.list.pipe(trace);
     expect(Option.getOrThrow(yield* links.get(box.environmentId).pipe(trace)).label).toBe("Box");
+
     const reads = queries.filter(({ query }) =>
       query.includes("SELECT * FROM peer_environment_links"),
     );
+
     expect(reads).toHaveLength(2);
     expect(reads.map((row) => row.connection)).toEqual(["reader", "reader"]);
     yield* sql.withTransaction(
@@ -171,6 +177,7 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
       const refused = yield* a.links
         .link({ url: b.url, pairingCode: "not-a-code", access: "auto" })
         .pipe(Effect.flip);
+
       expect(refused.reason).toBe("pairing_rejected");
       expect(yield* linkedSessions(b)).toEqual([]);
 
@@ -178,11 +185,13 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
         access: "auto",
         purpose: "peer-link",
       });
+
       const linked = yield* a.links.link({
         url: b.url,
         pairingCode: pairing.credential,
         access: "auto",
       });
+
       expect(linked).toMatchObject({
         environmentId: box.environmentId,
         label: "Box",
@@ -266,6 +275,7 @@ it.effect("a link whose row cannot be stored keeps none of its token", () =>
     Effect.gen(function* () {
       const b = yield* serveB(box);
       const held = yield* Ref.make<ReadonlySet<string>>(new Set());
+
       const noted = Layer.effect(
         ServerSecretStore.ServerSecretStore,
         Effect.map(ServerSecretStore.make, (store) =>
@@ -286,15 +296,18 @@ it.effect("a link whose row cannot be stored keeps none of its token", () =>
           }),
         ),
       );
+
       const a = yield* makeA(laptop, noted);
       yield* a.sql`
         CREATE TRIGGER refuse_link BEFORE INSERT ON peer_environment_links
         BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END
       `;
       const pairing = yield* b.auth.issuePairingCredential();
+
       const failed = yield* a.links
         .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
         .pipe(Effect.flip);
+
       expect(failed.reason).toBe("storage");
       expect(yield* Ref.get(held)).toEqual(new Set());
     }),
@@ -306,10 +319,12 @@ it.effect("two links racing to one peer leave the stored access matching the tok
     Effect.gen(function* () {
       const b = yield* serveB(box);
       const a = yield* makeA(laptop);
+
       const [first, second] = yield* Effect.all(
         [b.auth.issuePairingCredential(), b.auth.issuePairingCredential()],
         { concurrency: 2 },
       );
+
       yield* Effect.all(
         [
           a.links.link({ url: b.url, pairingCode: first.credential, access: "read-only" }),
@@ -340,7 +355,10 @@ const serveRaw = <E, R>(
           Layer.build,
         );
         const address = (yield* HttpServer.HttpServer).address;
-        if (address._tag === "UnixPathAddress") return yield* Effect.die("expected a TCP address");
+
+        if (Predicate.isTagged(address, "UnixPathAddress"))
+          return yield* Effect.die("expected a TCP address");
+
         return `http://127.0.0.1:${address.port}`;
       }).pipe(Effect.provideContext(server)),
     ),
@@ -351,11 +369,13 @@ it.effect("never follows a peer's redirect with the pairing code", () =>
     Effect.gen(function* () {
       const b = yield* serveB(box);
       const received = yield* Ref.make<ReadonlyArray<string>>([]);
+
       const elsewhere = yield* serveRaw((request) =>
         Ref.update(received, (seen) => [...seen, `${request.method} ${request.url}`]).pipe(
           Effect.as(HttpServerResponse.empty({ status: 404 })),
         ),
       );
+
       // Answers as B, then sends every linking request on to another address.
       const front = yield* serveRaw((request) =>
         request.url.startsWith("/.well-known/t3/environment")
@@ -374,6 +394,7 @@ it.effect("never follows a peer's redirect with the pairing code", () =>
               }),
             ),
       );
+
       const a = yield* makeA(laptop);
       const pairing = yield* b.auth.issuePairingCredential();
       yield* a.links
@@ -412,9 +433,11 @@ it.effect("lists a peer asleep at every address as unreachable within one probe 
       const b = yield* serveB(box);
       // Another address of the same machine, asleep too.
       const wake = yield* Deferred.make<void>();
+
       const elsewhere = yield* serveRaw(() =>
         Deferred.await(wake).pipe(Effect.as(HttpServerResponse.empty({ status: 503 }))),
       );
+
       yield* Effect.addFinalizer(() => Deferred.succeed(wake, undefined));
       const a = yield* makeA(laptop);
       const pairing = yield* b.auth.issuePairingCredential();
@@ -439,14 +462,17 @@ it.effect("lists a peer as reachable at another address while its first one slee
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveB(box);
+
       const described = yield* HttpClient.get(`${b.url}/.well-known/t3/environment`).pipe(
         Effect.flatMap((response) => response.text),
         Effect.provide(FetchHttpClient.layer),
       );
+
       // Another address of the same machine that answers.
       const elsewhere = yield* serveRaw(() =>
         Effect.succeed(HttpServerResponse.text(described, { contentType: "application/json" })),
       );
+
       const a = yield* makeA(laptop);
       const pairing = yield* b.auth.issuePairingCredential();
       yield* a.links.link({
@@ -466,13 +492,16 @@ it.effect("resolves a link at its answering address without waiting out a sleepi
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveB(box);
+
       const described = yield* HttpClient.get(`${b.url}/.well-known/t3/environment`).pipe(
         Effect.flatMap((response) => response.text),
         Effect.provide(FetchHttpClient.layer),
       );
+
       const elsewhere = yield* serveRaw(() =>
         Effect.succeed(HttpServerResponse.text(described, { contentType: "application/json" })),
       );
+
       const a = yield* makeA(laptop);
       const pairing = yield* b.auth.issuePairingCredential();
       yield* a.links.link({
@@ -501,12 +530,15 @@ it.effect("cancelling a descriptor probe aborts its request and leaves later res
       const requests = yield* Ref.make(0);
       const entered = yield* Deferred.make<void>();
       const interrupted = yield* Deferred.make<void>();
+
       const holdDescriptor = HttpRouter.middleware(
         (httpEffect) =>
           Effect.gen(function* () {
             const request = yield* HttpServerRequest.HttpServerRequest;
+
             if (request.url.startsWith("/.well-known/t3/environment")) {
               yield* Ref.update(requests, (count) => count + 1);
+
               if (yield* Ref.get(hold)) {
                 return yield* Deferred.succeed(entered, undefined).pipe(
                   Effect.andThen(Effect.never),
@@ -517,14 +549,17 @@ it.effect("cancelling a descriptor probe aborts its request and leaves later res
                 );
               }
             }
+
             return yield* httpEffect;
           }),
         { global: true },
       );
+
       const b = yield* servePeer(
         box,
         Layer.merge(McpHttpServer.toolkitRegistration(ProbeToolkit, probeHandlers), holdDescriptor),
       );
+
       const a = yield* makeA(laptop);
       const pairing = yield* b.auth.issuePairingCredential();
       yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
@@ -549,24 +584,29 @@ it.live("one dropped descriptor request does not list a live peer as unreachable
   Effect.scoped(
     Effect.gen(function* () {
       const dropNext = yield* Ref.make(false);
+
       const dropOnce = HttpRouter.middleware(
         (httpEffect) =>
           Effect.gen(function* () {
             const request = yield* HttpServerRequest.HttpServerRequest;
+
             if (
               request.url.startsWith("/.well-known/t3/environment") &&
               (yield* Ref.getAndSet(dropNext, false))
             ) {
               return HttpServerResponse.empty({ status: 503 });
             }
+
             return yield* httpEffect;
           }),
         { global: true },
       );
+
       const b = yield* servePeer(
         box,
         Layer.merge(McpHttpServer.toolkitRegistration(ProbeToolkit, probeHandlers), dropOnce),
       );
+
       const a = yield* makeA(laptop);
       const pairing = yield* b.auth.issuePairingCredential();
       yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
@@ -634,6 +674,7 @@ it.effect(
       Effect.gen(function* () {
         const b = yield* serveB(box);
         const beforeGet = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+
         const racing = Layer.effect(
           ServerSecretStore.ServerSecretStore,
           Effect.map(ServerSecretStore.make, (store) =>
@@ -647,6 +688,7 @@ it.effect(
             }),
           ),
         );
+
         const a = yield* makeA(laptop, racing);
         const pairing = yield* b.auth.issuePairingCredential();
         yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
@@ -724,17 +766,22 @@ it.effect(
         const b = yield* serveB(
           descriptorOf("environment-box", "Box", { mcpModeLimitHeader: false }),
         );
+
         const a = yield* makeA(laptop);
         const pairing = yield* b.auth.issuePairingCredential();
+
         const older = yield* a.links
           .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
           .pipe(Effect.flip);
+
         expect(older.reason).toBe("incompatible");
         // Nor one whose link's work could reach the user's own threads there.
         yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box", { linkFence: false }));
+
         const unfenced = yield* a.links
           .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
           .pipe(Effect.flip);
+
         expect(unfenced.reason).toBe("incompatible");
 
         // Plain http to a LAN address would carry the code and token in clear.
@@ -745,7 +792,9 @@ it.effect(
             access: "auto",
           })
           .pipe(Effect.flip);
+
         expect(lan.message).toContain("plain http");
+
         const lanAlternate = yield* a.links
           .link({
             url: b.url,
@@ -754,12 +803,15 @@ it.effect(
             access: "auto",
           })
           .pipe(Effect.flip);
+
         expect(lanAlternate.message).toContain("plain http");
 
         yield* Ref.set(b.descriptor, laptop);
+
         const self = yield* a.links
           .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
           .pipe(Effect.flip);
+
         expect(self.reason).toBe("self");
         // Neither attempt spent the pairing code on a session.
         expect(yield* linkedSessions(b)).toEqual([]);
@@ -776,6 +828,7 @@ it.effect(
         const b = yield* serveB(box);
         const a = yield* makeA(laptop);
         const pairing = yield* b.auth.issuePairingCredential();
+
         const linked = yield* a.links.link({
           url: impostor.url,
           alternateUrls: [b.url],
@@ -783,7 +836,9 @@ it.effect(
           access: "auto",
           expectedEnvironmentId: box.environmentId,
         });
+
         expect(linked).toMatchObject({ environmentId: box.environmentId, urls: [b.url] });
+
         // A picked machine is never linked at this machine's own loopback.
         const own = yield* a.links
           .link({
@@ -793,6 +848,7 @@ it.effect(
             expectedEnvironmentId: box.environmentId,
           })
           .pipe(Effect.flip);
+
         expect(own.message).toContain("is this machine");
         yield* probe(a);
         expect(yield* linkedSessions(impostor)).toEqual([]);
@@ -802,9 +858,11 @@ it.effect(
         // An address alone that answers as the linked box never takes over its link.
         yield* Ref.set(impostor.descriptor, box);
         const second = yield* impostor.auth.issuePairingCredential();
+
         const taken = yield* a.links
           .link({ url: impostor.url, pairingCode: second.credential, access: "auto" })
           .pipe(Effect.flip);
+
         expect(taken.message).toContain("already linked");
         expect(yield* linkedSessions(impostor)).toEqual([]);
         expect(Option.getOrUndefined(yield* a.links.get(box.environmentId))?.urls).toEqual([b.url]);
@@ -822,6 +880,7 @@ it.effect("linking a picked machine that answers nowhere names it and links noth
     Effect.gen(function* () {
       const impostor = yield* serveApart(descriptorOf("environment-impostor", "Impostor"));
       const a = yield* makeA(laptop);
+
       const failed = yield* a.links
         .link({
           url: impostor.url,
@@ -832,6 +891,7 @@ it.effect("linking a picked machine that answers nowhere names it and links noth
           expectedLabel: "Box",
         })
         .pipe(Effect.flip);
+
       expect(failed.reason).toBe("unreachable");
       expect(failed.answeredAs).toBe("Impostor");
       expect(failed.message).toBe(
@@ -850,6 +910,7 @@ it.effect("linking a picked machine that answers nowhere names it and links noth
           expectedLabel: "Box",
         })
         .pipe(Effect.flip);
+
       expect(refused.message).toContain("could not reach Box");
       expect(refused.message).toContain("plain http");
     }),
@@ -861,14 +922,18 @@ it.live("linking an address with nothing listening says so, unlike one that is n
     Effect.gen(function* () {
       // Any test worker can reuse a closed ephemeral port; port 2 is privileged and outside that range.
       const closed = "http://127.0.0.1:2";
+
       const notT3 = yield* serveRaw(() =>
         Effect.succeed(
           HttpServerResponse.text("<h1>Not Found</h1>", { status: 404, contentType: "text/html" }),
         ),
       );
+
       const a = yield* makeA(laptop);
+
       const linking = (url: string) =>
         a.links.link({ url, pairingCode: "unused", access: "auto" }).pipe(Effect.flip);
+
       expect((yield* linking(closed)).message).toBe(`${closed} did not answer (ECONNREFUSED).`);
       expect((yield* linking(notT3)).message).toBe(
         `${notT3} answered, but not as a Winograd environment this version understands.`,
@@ -893,7 +958,9 @@ const serveUntrusted = Layer.build(
 ).pipe(
   Effect.map((server) => {
     const address = Context.get(server, HttpServer.HttpServer).address;
-    if (address._tag === "UnixPathAddress") throw new Error("expected a TCP address");
+
+    if (Predicate.isTagged(address, "UnixPathAddress")) throw new Error("expected a TCP address");
+
     return `https://127.0.0.1:${address.port}`;
   }),
 );
@@ -903,9 +970,11 @@ it.effect("names an untrusted certificate instead of calling the peer something 
     Effect.gen(function* () {
       const untrusted = yield* serveUntrusted;
       const a = yield* makeA(laptop);
+
       const failed = yield* a.links
         .link({ url: untrusted, pairingCode: "unused", access: "auto" })
         .pipe(Effect.flip);
+
       expect(failed.reason).toBe("unreachable");
       expect(failed.message).toContain("certificate this machine rejected");
       expect(failed.message).toContain("DEPTH_ZERO_SELF_SIGNED_CERT");
@@ -939,6 +1008,7 @@ it("reads Node's TLS verification code from anywhere in a cause chain", () => {
   ]) {
     expect(PeerLinks.certificateErrorCode({ code })).toBe(code);
   }
+
   const wrapped = { message: "fetch failed", cause: { cause: { code: "INVALID_CA" } } };
   expect(PeerLinks.certificateErrorCode(wrapped)).toBe("INVALID_CA");
   expect(PeerLinks.certificateErrorCode({ cause: { code: "ECONNREFUSED" } })).toBeUndefined();

@@ -6,9 +6,11 @@ import * as Schema from "effect/Schema";
 import { parseTimeOfDay } from "../scheduledTasks/Schedule.ts";
 import { checkOptions, durationOf } from "./options.ts";
 import type { Issue, PullRequest } from "./WorkflowForge.ts";
+import { Predicate } from "effect";
 
 /** The time a scheduled run was due, which is not the time it started. */
 export const Tick = Schema.Struct({ scheduledAt: Schema.String });
+
 export type Tick = typeof Tick.Type;
 
 /** A request to a workflow's hook URL, as it arrived. Header names are lower case. */
@@ -18,6 +20,7 @@ export const WebhookRequest = Schema.Struct({
   query: Schema.String,
   body: Schema.String,
 });
+
 export type WebhookRequest = typeof WebhookRequest.Type;
 
 export interface ScheduleTrigger {
@@ -32,11 +35,13 @@ export interface ScheduleTrigger {
         readonly weekdays?: ReadonlyArray<number>;
       };
 }
+
 export interface WebhookTrigger {
   readonly kind: "webhook";
   readonly name: string;
   readonly key: ((request: WebhookRequest) => string | undefined) | undefined;
 }
+
 /** New issues or pull requests of a project, which the engine looks for by itself. */
 export interface OpenedTrigger {
   readonly kind: "issues" | "pullRequests";
@@ -46,6 +51,7 @@ export interface OpenedTrigger {
   readonly labels?: ReadonlyArray<string> | undefined;
   readonly query?: string | undefined;
 }
+
 /** `Fires` is what the trigger gives the run it starts. */
 export type Trigger<Fires> = (ScheduleTrigger | WebhookTrigger | OpenedTrigger) & {
   readonly fires?: (value: Fires) => void;
@@ -53,12 +59,14 @@ export type Trigger<Fires> = (ScheduleTrigger | WebhookTrigger | OpenedTrigger) 
 
 /** A run every so often, counted from when the last one was started. At least a minute. */
 export const every = (interval: Duration.Input): Trigger<Tick> => {
-  const label = `every(${typeof interval === "bigint" ? `${interval}n` : JSON.stringify(interval)})`;
+  const label = `every(${Predicate.isBigInt(interval) ? `${interval}n` : JSON.stringify(interval)})`;
   const everyMs = Duration.toMillis(durationOf(label, interval));
+
   // The sweep would quietly stretch a shorter one to a minute.
   if (everyMs < 60_000) {
     throw new Error(`${label} is shorter than the shortest, one minute.`);
   }
+
   return { kind: "schedule", id: `every:${everyMs}`, schedule: { type: "interval", everyMs } };
 };
 
@@ -66,6 +74,7 @@ const dailyId = (time: { hour: number; minute: number }, weekdays: ReadonlyArray
   const pad = (part: number) => String(part).padStart(2, "0");
   // None and all seven are both every day, as the schedule reads them.
   const days = weekdays.length === 0 || weekdays.length === 7 ? "all" : weekdays.join(",");
+
   return `daily:${pad(time.hour)}:${pad(time.minute)}:${days}`;
 };
 
@@ -79,9 +88,12 @@ const WEEKDAY = /^[0-6]$/;
 export const currentScheduleId = (id: string): string => {
   const written = /^daily:(.*):([^:]*)$/s.exec(id);
   const time = written === null ? null : parseTimeOfDay(written[1]!);
+
   if (written === null || time === null) return id;
   const days = written[2] === "all" || written[2] === "" ? [] : written[2]!.split(",");
+
   if (!days.every((day) => WEEKDAY.test(day))) return id;
+
   return dailyId(time, [...new Set(days.map(Number))].toSorted());
 };
 
@@ -97,20 +109,27 @@ export const daily = (
   const weekdays = options?.weekdays;
   // Read once here: a time the schedule cannot read would otherwise never fire, without a word.
   const time = parseTimeOfDay(timeOfDay);
+
   if (time === null) {
     throw new Error(`daily("${timeOfDay}") needs a 24-hour time such as "09:00".`);
   }
+
   const days = [...new Set(weekdays)].toSorted();
+
   if (days.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) {
     throw new Error(
       `daily's weekdays are 0 (Sunday) to 6 (Saturday), not ${weekdays?.join(", ")}.`,
     );
   }
+
   return {
     kind: "schedule",
     // From what the schedule reads, not how it was written: `"9:00"` and `"09:00"` are one time.
     id: dailyId(time, days),
-    schedule: { type: "fixed_time", timeOfDay, ...(weekdays === undefined ? {} : { weekdays }) },
+    schedule:
+      weekdays === undefined
+        ? { type: "fixed_time", timeOfDay }
+        : { type: "fixed_time", timeOfDay, weekdays },
   };
 };
 
@@ -124,6 +143,7 @@ export const webhook = (
   options?: { readonly key?: (request: WebhookRequest) => string | undefined },
 ): Trigger<WebhookRequest> => {
   checkOptions(`webhook("${name}")`, options, ["key"]);
+
   return { kind: "webhook", name, key: options?.key };
 };
 
@@ -133,8 +153,10 @@ export const checkTriggers = (
   triggers: ReadonlyArray<ScheduleTrigger | WebhookTrigger | OpenedTrigger>,
 ) => {
   const seen = new Set<string>();
+
   for (const trigger of triggers) {
     const id = trigger.kind === "webhook" ? `webhook:${trigger.name}` : trigger.id;
+
     if (seen.has(id)) {
       throw new Error(
         trigger.kind === "webhook"
@@ -142,6 +164,7 @@ export const checkTriggers = (
           : `workflow("${workflow}") lists the same ${trigger.kind === "schedule" ? "schedule" : "trigger"} twice. List it once.`,
       );
     }
+
     seen.add(id);
   }
 };
@@ -169,6 +192,7 @@ export const issuesOpened = (options: {
   readonly query?: string;
 }): Trigger<Issue> => {
   checkOptions("issues.opened", options, ["project", "labels", "query"]);
+
   return { kind: "issues", id: openedId("issues", options), ...options };
 };
 
@@ -181,5 +205,6 @@ export const pullRequestsOpened = (options: {
   readonly query?: string;
 }): Trigger<PullRequest> => {
   checkOptions("pullRequests.opened", options, ["project", "query"]);
+
   return { kind: "pullRequests", id: openedId("pullRequests", options), ...options };
 };

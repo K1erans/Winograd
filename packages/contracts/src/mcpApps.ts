@@ -13,6 +13,7 @@ export const McpAppCallToolInput = Schema.Struct({
   name: TrimmedNonEmptyString,
   arguments: Schema.Record(Schema.String, Schema.Unknown),
 });
+
 export type McpAppCallToolInput = typeof McpAppCallToolInput.Type;
 
 export const McpAppCallToolResult = Schema.Struct({
@@ -21,12 +22,14 @@ export const McpAppCallToolResult = Schema.Struct({
   isError: Schema.optional(Schema.Boolean),
   _meta: Schema.optional(Schema.Unknown),
 });
+
 export type McpAppCallToolResult = typeof McpAppCallToolResult.Type;
 
 export const McpAppToolInfoInput = Schema.Struct({
   ...McpAppTarget,
   name: TrimmedNonEmptyString,
 });
+
 export type McpAppToolInfoInput = typeof McpAppToolInfoInput.Type;
 
 export const McpAppToolInfo = Schema.Struct({
@@ -35,17 +38,20 @@ export const McpAppToolInfo = Schema.Struct({
   title: Schema.optional(Schema.String),
   tool: Schema.optional(Schema.Unknown),
 });
+
 export type McpAppToolInfo = typeof McpAppToolInfo.Type;
 
 export const McpAppReadResourceInput = Schema.Struct({
   ...McpAppTarget,
   uri: TrimmedNonEmptyString,
 });
+
 export type McpAppReadResourceInput = typeof McpAppReadResourceInput.Type;
 
 export const McpAppReadResourceResult = Schema.Struct({
   contents: Schema.Array(Schema.Unknown),
 });
+
 export type McpAppReadResourceResult = typeof McpAppReadResourceResult.Type;
 
 /** Replaces prior context; no content clears it. */
@@ -55,6 +61,7 @@ export const McpAppUpdateModelContextInput = Schema.Struct({
   content: Schema.optional(Schema.Array(Schema.Unknown)),
   structuredContent: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
 });
+
 export type McpAppUpdateModelContextInput = typeof McpAppUpdateModelContextInput.Type;
 
 export const McpAppRequestErrorReason = Schema.Literals([
@@ -65,6 +72,7 @@ export const McpAppRequestErrorReason = Schema.Literals([
   "unsupported-content",
   "request-failed",
 ]);
+
 export type McpAppRequestErrorReason = typeof McpAppRequestErrorReason.Type;
 
 export class McpAppRequestError extends Schema.TaggedError<McpAppRequestError>()(

@@ -8,6 +8,7 @@ export function guestBubbleClassName(pending: boolean): string {
 /** The guest's name above their message, where "Sent by Winograd" sits for server messages. */
 export function GuestMessageName({ name }: { readonly name: string }) {
   const gt = useGT();
+
   return (
     <p className="me-1 text-2xs text-guest-foreground">
       {name}

@@ -36,6 +36,7 @@ const STALE_TODO_RECORD_KINDS = [
   "providerTurns",
   "checkpoints",
 ] as const;
+
 type StaleTodoRecordCounts = Readonly<Record<(typeof STALE_TODO_RECORD_KINDS)[number], number>>;
 
 /** One new socket, read from the subscribe call until the subscription caught up. */
@@ -106,10 +107,10 @@ const TRANSFER_BUDGET = {
   measuredTurnWebSocketMessages: 8,
 } satisfies ProviderTransferBudget;
 
-const TRANSFER_BUDGETS: Readonly<Record<string, ProviderTransferBudget>> = {
-  codex: TRANSFER_BUDGET,
-  claudeAgent: TRANSFER_BUDGET,
-};
+const TRANSFER_BUDGETS = new Map<string, ProviderTransferBudget>([
+  ["codex", TRANSFER_BUDGET],
+  ["claudeAgent", TRANSFER_BUDGET],
+]);
 
 // Decoded bytes, not wire bytes: phones parse and keep the decoded JSON. About 15% above the
 // observed 95 KB history page, so a page without the ID table (130 KB) or row budgets fails.
@@ -204,7 +205,8 @@ function observedTransfer(run: TransferBudgetRun) {
 export function formatTransferBudgetResult(runs: ReadonlyArray<TransferBudgetRun>): string {
   const providers = Object.fromEntries(
     runs.flatMap((run) => {
-      const ceiling = TRANSFER_BUDGETS[run.provider];
+      const ceiling = TRANSFER_BUDGETS.get(run.provider);
+
       return ceiling ? [[run.provider, { observed: observedTransfer(run), ceiling }]] : [];
     }),
   );
@@ -229,9 +231,11 @@ export function formatTransferBudgetResult(runs: ReadonlyArray<TransferBudgetRun
 
 function formatBytes(bytes: number): string {
   if (bytes < 1_024) return `${bytes} B`;
+
   if (bytes >= 1_024 * 1_024) {
     return `${(bytes / 1_024 / 1_024).toFixed(2)} MiB (${bytes.toLocaleString("en-US")} B)`;
   }
+
   return `${(bytes / 1_024).toFixed(1)} KiB (${bytes.toLocaleString("en-US")} B)`;
 }
 
@@ -244,6 +248,7 @@ function row(
   format: (value: number) => string = formatBytes,
 ): string {
   const status = observed <= maximum ? "PASS" : "FAIL";
+
   return `| ${provider} | ${phase} | ${metric} | ${format(observed)} | ${format(maximum)} | ${status} |`;
 }
 
@@ -402,17 +407,21 @@ export function formatTransferBudgetScenarios(runs: ReadonlyArray<TransferBudget
       ),
     ]),
   );
+
   return `${JSON.stringify({ schemaVersion: 1, providers }, null, 2)}\n`;
 }
 
 export function transferBudgetViolations(runs: ReadonlyArray<TransferBudgetRun>): string[] {
   const violations: string[] = [];
+
   for (const run of runs) {
-    const budget = TRANSFER_BUDGETS[run.provider];
+    const budget = TRANSFER_BUDGETS.get(run.provider);
+
     if (!budget) {
       violations.push(`${run.provider}: no transfer budget is configured`);
       continue;
     }
+
     const checks = [
       ["total thread wire bytes", totalWireBytes(run), budget.totalWireBytes],
       ["thread snapshot wire bytes", run.threadSnapshot.wireBytes, budget.threadSnapshotWireBytes],
@@ -435,12 +444,14 @@ export function transferBudgetViolations(runs: ReadonlyArray<TransferBudgetRun>)
         maximum === undefined ? [] : [[`${phase} ${metric}`, observed, maximum] as const],
       ),
     ] as const;
+
     for (const [metric, observed, maximum] of checks) {
       if (observed > maximum) {
         violations.push(`${run.provider}: ${metric} was ${observed}, maximum ${maximum}`);
       }
     }
   }
+
   return violations;
 }
 
@@ -459,9 +470,11 @@ export function formatTransferBudgetReport(runs: ReadonlyArray<TransferBudgetRun
     "| Provider | Total thread wire | Budget | Result |",
     "| --- | ---: | ---: | --- |",
     ...runs.flatMap((run) => {
-      const budget = TRANSFER_BUDGETS[run.provider];
+      const budget = TRANSFER_BUDGETS.get(run.provider);
+
       if (!budget) return [];
       const observed = observedTransfer(run).totalWireBytes;
+
       return [
         `| ${run.provider} | ${formatBytes(observed)} | ${formatBytes(budget.totalWireBytes)} | ${observed <= budget.totalWireBytes ? "PASS" : "FAIL"} |`,
       ];
@@ -474,7 +487,8 @@ export function formatTransferBudgetReport(runs: ReadonlyArray<TransferBudgetRun
   ];
 
   for (const run of runs) {
-    const budget = TRANSFER_BUDGETS[run.provider];
+    const budget = TRANSFER_BUDGETS.get(run.provider);
+
     if (!budget) continue;
     lines.push(
       row(
@@ -534,6 +548,7 @@ export function formatTransferBudgetReport(runs: ReadonlyArray<TransferBudgetRun
       infoRow(run.provider, "reconnect", "SQL statements", run.reconnectSqlStatements, String),
       ...scenarioRows(run).map(({ phase, metric, unit, observed, maximum }) => {
         const format = unit === "bytes" ? formatBytes : String;
+
         return maximum === undefined
           ? infoRow(run.provider, phase, metric, observed, format)
           : row(run.provider, phase, metric, observed, maximum, format);
@@ -542,6 +557,7 @@ export function formatTransferBudgetReport(runs: ReadonlyArray<TransferBudgetRun
   }
 
   lines.push("", "## Compression diagnostics", "");
+
   for (const run of runs) {
     lines.push(
       `- ${run.provider}: thread snapshot ${formatBytes(run.threadSnapshot.decodedBodyBytes)} decoded to ${formatBytes(run.threadSnapshot.encodedBodyBytes)} gzip.`,

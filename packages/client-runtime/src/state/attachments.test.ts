@@ -6,6 +6,7 @@ import {
   type AttachmentDeleteInput,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Fiber from "effect/Fiber";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
@@ -17,7 +18,15 @@ import {
 } from "./attachments.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
+
+// SAFETY: these upload cycles never read the registry; it is only threaded through to commands.
 const registry = {} as AtomRegistry.AtomRegistry;
+
+class UploadRejected extends Schema.TaggedError<UploadRejected>()("UploadRejected", {
+  status: Schema.Number,
+}) {}
+
+class TransportError extends Schema.TaggedError<TransportError>()("TransportError", {}) {}
 
 type CreateUploadUrlCommand = AtomCommand<
   { readonly environmentId: EnvironmentId; readonly input: AttachmentCreateUploadUrlInput },
@@ -44,6 +53,7 @@ function makeCreateUploadUrl(attachmentId: string): CreateUploadUrlCommand {
 }
 
 const removeCalls: string[] = [];
+
 const remove: RemoveCommand = {
   label: "test:remove",
   run: (_registry, input) =>
@@ -65,6 +75,7 @@ describe("runAttachmentUploadCycle", () => {
       removeCalls.length = 0;
       const transferStarted = Promise.withResolvers<void>();
       let aborted = false;
+
       const cycle = yield* Effect.forkChild(
         runAttachmentUploadCycle({
           registry,
@@ -76,12 +87,14 @@ describe("runAttachmentUploadCycle", () => {
           transport: () =>
             Effect.callback<void>(() => {
               transferStarted.resolve();
+
               return Effect.sync(() => {
                 aborted = true;
               });
             }),
         }),
       );
+
       yield* Effect.promise(() => transferStarted.promise);
       yield* Fiber.interrupt(cycle);
 
@@ -93,6 +106,7 @@ describe("runAttachmentUploadCycle", () => {
   it.effect("keeps the minted id on transfer failure so the caller can retry or release", () =>
     Effect.gen(function* () {
       removeCalls.length = 0;
+
       const result = yield* runAttachmentUploadCycle({
         registry,
         createUploadUrl: makeCreateUploadUrl("pending-failed"),
@@ -100,7 +114,7 @@ describe("runAttachmentUploadCycle", () => {
         environmentId,
         upload: uploadInput,
         resolveUploadUrl: () => "https://environment.test/upload",
-        transport: () => Effect.fail({ _tag: "UploadRejected", status: 413 } as const),
+        transport: () => Effect.fail(new UploadRejected({ status: 413 })),
       });
 
       expect(result).toMatchObject({
@@ -117,16 +131,19 @@ describe("verifyPersistedAttachmentUpload", () => {
   it.effect("hits the server on every verification instead of reusing a cached failure", () =>
     Effect.gen(function* () {
       let lookups = 0;
+
       const assetUrlAtom = Atom.make(
         Effect.promise(() => Promise.resolve()).pipe(
           Effect.flatMap(() => {
             lookups += 1;
+
             return lookups === 1
-              ? Effect.fail({ _tag: "TransportError" } as const)
+              ? Effect.fail(new TransportError())
               : Effect.succeed({ url: "/api/assets/pending-1" });
           }),
         ),
       ).pipe(Atom.swr({ staleTime: 60_000 }), Atom.keepAlive);
+
       const liveRegistry = AtomRegistry.make();
 
       const verify = verifyPersistedAttachmentUpload({

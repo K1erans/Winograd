@@ -12,8 +12,9 @@ type HeaderOptions = {
 
 const harness = vi.hoisted(() => ({
   params: { path: ["first", "guide.pdf"] },
+  // SAFETY: every HeaderOptions field is optional, so an empty object is a valid value.
   appliedOptions: {} as HeaderOptions,
-  renderedItems: [] as NativeStackHeaderItem[],
+  renderedItems: new Array<NativeStackHeaderItem>(),
   setOptionsCalls: 0,
 }));
 
@@ -22,15 +23,18 @@ const harness = vi.hoisted(() => ({
 vi.mock("@react-navigation/native", async () => {
   // vi.mock factories run before the file's imports.
   const { createContext, use } = await vi.importActual<typeof import("react")>("react");
+
   const navigation = {
     setOptions(options: HeaderOptions) {
       harness.setOptionsCalls += 1;
-      const previous: Record<string, unknown> = harness.appliedOptions;
-      const next: Record<string, unknown> = { ...previous, ...options };
+      const previous = harness.appliedOptions;
+      const next = { ...previous, ...options };
       harness.appliedOptions = next;
+      const previousValues = new Map(Object.entries(previous));
+
       if (
         Object.keys(next).length === Object.keys(previous).length &&
-        Object.keys(next).every((key) => next[key] === previous[key])
+        Object.entries(next).every(([key, value]) => previousValues.get(key) === value)
       )
         return;
       harness.renderedItems =
@@ -40,7 +44,9 @@ vi.mock("@react-navigation/native", async () => {
         [];
     },
   };
+
   const navigationContext = createContext<typeof navigation | undefined>(navigation);
+
   return {
     // Outside a workspace tab slot the header writes to the route's navigation.
     NavigationRouteContext: createContext(undefined),
@@ -67,6 +73,7 @@ const ContainerStateContext = createContext<object>({
     throw new Error("Couldn't find a navigation context.");
   },
 });
+
 const containerState = {};
 
 function ConnectingToolbar(props: { readonly label: string }) {
@@ -93,7 +100,10 @@ function renderConnecting(label: string) {
 
 function renderedCustomLabel() {
   const item = harness.renderedItems[0];
+
   if (item?.type !== "custom") throw new Error("Expected the custom header element");
+
+  // SAFETY: the toolbar under test renders its custom item as an element labelled by aria-label.
   return (item.element as ReactElement<{ "aria-label": string }>).props["aria-label"];
 }
 
@@ -125,6 +135,7 @@ it.each(["left", "right", "bottom"] as const)(
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     root = createRoot(document.createElement("div"));
     const onPress = vi.fn();
+
     const render = (path: string) =>
       act(() =>
         root!.render(
@@ -146,20 +157,27 @@ it.each(["left", "right", "bottom"] as const)(
 
     render("first/guide.pdf");
     const [button, menu] = harness.renderedItems;
+
     if (button?.type !== "button" || menu?.type !== "menu") {
       throw new Error("Expected the native button and menu");
     }
+
     const [action, submenu] = menu.menu.items;
+
     if (action?.type !== "action" || submenu?.type !== "submenu") {
       throw new Error("Expected the direct action and submenu");
     }
+
     const nested = submenu.items[0];
+
     if (nested?.type !== "action") throw new Error("Expected the nested action");
+
     const press = () => {
       button.onPress?.();
       action.onPress?.();
       nested.onPress?.();
     };
+
     press();
     expect(onPress.mock.calls).toEqual([
       ["button", "first/guide.pdf"],
@@ -203,6 +221,7 @@ it("gives an untitled inline group no section header", () => {
     ),
   );
   const menu = harness.renderedItems[0];
+
   if (menu?.type !== "menu") throw new Error("Expected the native menu");
   expect(menu.menu.items[0]).toMatchObject({ type: "submenu", inline: true, label: "" });
 });
@@ -224,9 +243,11 @@ it("keeps committed handlers while a replacement render suspends", () => {
   root = createRoot(document.createElement("div"));
   const onPress = vi.fn();
   const pending = new Promise<never>(() => {});
+
   function Suspend(): never {
     throw pending;
   }
+
   const toolbar = (value: string, suspend = false) => (
     <Suspense fallback={null}>
       <NativeHeaderToolbar>
@@ -235,8 +256,10 @@ it("keeps committed handlers while a replacement render suspends", () => {
       {suspend && <Suspend />}
     </Suspense>
   );
+
   act(() => root!.render(toolbar("committed")));
   const button = harness.renderedItems[0];
+
   if (button?.type !== "button") throw new Error("Expected the native button");
 
   act(() => startTransition(() => root!.render(toolbar("pending", true))));
@@ -252,16 +275,20 @@ it("isolates toolbar handlers and ignores retained actions after their toolbar u
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   root = createRoot(document.createElement("div"));
   const onPress = vi.fn();
+
   const toolbar = (id: string, value: string) => (
     <NativeHeaderToolbar key={id}>
       <NativeHeaderToolbar.Button label={id} onPress={() => onPress(id, value)} />
     </NativeHeaderToolbar>
   );
+
   act(() => root!.render([toolbar("first", "initial")]));
   const first = harness.renderedItems[0];
+
   if (first?.type !== "button") throw new Error("Expected the first native button");
   act(() => root!.render([toolbar("first", "initial"), toolbar("second", "initial")]));
   const second = harness.renderedItems[0];
+
   if (second?.type !== "button") throw new Error("Expected the second native button");
 
   act(() => root!.render([toolbar("first", "updated"), toolbar("second", "updated")]));

@@ -9,6 +9,7 @@ import {
 import { ProjectFaviconPath } from "./project.ts";
 import { ToolActivityNativeAppReference } from "./providerRuntime.ts";
 import { EnvironmentThemeId } from "./server.ts";
+import { Predicate } from "effect";
 
 const ASSET_PATH_MAX_LENGTH = 1024;
 
@@ -24,6 +25,7 @@ export const NativeAppIconReference = Schema.Union([
     path: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
   }),
 ]);
+
 export type NativeAppIconReference = typeof NativeAppIconReference.Type;
 
 export const AssetResource = Schema.Union([
@@ -77,17 +79,20 @@ export const AssetResource = Schema.Union([
     repository: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
   }),
 ]);
+
 export type AssetResource = typeof AssetResource.Type;
 
 export const AssetCreateUrlInput = Schema.Struct({
   resource: AssetResource,
 });
+
 export type AssetCreateUrlInput = typeof AssetCreateUrlInput.Type;
 
 export const AssetImageDimensions = Schema.Struct({
   width: NonNegativeInt.check(Schema.isGreaterThanOrEqualTo(1)),
   height: NonNegativeInt.check(Schema.isGreaterThanOrEqualTo(1)),
 });
+
 export type AssetImageDimensions = typeof AssetImageDimensions.Type;
 
 export const AssetCreateUrlResult = Schema.Struct({
@@ -103,6 +108,7 @@ export const AssetCreateUrlResult = Schema.Struct({
   /** Changes only when the file's contents or identity change, unlike `relativeUrl`, which is re-signed on every mint. */
   fileRevision: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
 });
+
 export type AssetCreateUrlResult = typeof AssetCreateUrlResult.Type;
 
 export const ATTACHMENT_UPLOAD_URL_TTL_MS = 10 * 60_000;
@@ -131,6 +137,7 @@ export const AttachmentCreateUploadUrlInput = Schema.Union([
   ImageAttachmentCreateUploadUrlInput,
   FileAttachmentCreateUploadUrlInput,
 ]);
+
 export type AttachmentCreateUploadUrlInput = typeof AttachmentCreateUploadUrlInput.Type;
 
 export const AttachmentCreateUploadUrlResult = Schema.Struct({
@@ -141,11 +148,13 @@ export const AttachmentCreateUploadUrlResult = Schema.Struct({
   ),
   expiresAt: Schema.Number,
 });
+
 export type AttachmentCreateUploadUrlResult = typeof AttachmentCreateUploadUrlResult.Type;
 
 export const AttachmentDeleteInput = Schema.Struct({
   attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
 });
+
 export type AttachmentDeleteInput = typeof AttachmentDeleteInput.Type;
 
 export class AttachmentUploadSigningKeyError extends Schema.TaggedError<AttachmentUploadSigningKeyError>()(
@@ -213,7 +222,8 @@ export class AssetPreviewTypeValidationError extends Schema.TaggedError<AssetPre
   },
 ) {
   override get message(): string {
-    return this.resource._tag === "media-file" || this.resource._tag === "draft-workspace-file"
+    return Predicate.isTagged(this.resource, "media-file") ||
+      Predicate.isTagged(this.resource, "draft-workspace-file")
       ? "Only images, videos, audio, HTML, and PDF files can be previewed."
       : "Only browser documents and images can be previewed.";
   }
@@ -227,7 +237,7 @@ export class AssetWorkspaceAssetInspectionError extends Schema.TaggedError<Asset
   },
 ) {
   override get message(): string {
-    return this.resource._tag === "media-file"
+    return Predicate.isTagged(this.resource, "media-file")
       ? "Failed to inspect the media file."
       : "Failed to inspect the workspace asset.";
   }
@@ -242,9 +252,9 @@ export class AssetWorkspaceAssetNotFoundError extends Schema.TaggedError<AssetWo
   },
 ) {
   override get message(): string {
-    return this.resource._tag === "media-file"
+    return Predicate.isTagged(this.resource, "media-file")
       ? "Media file was not found."
-      : this.resource._tag === "tool-output-image"
+      : Predicate.isTagged(this.resource, "tool-output-image")
         ? "Tool output image was not found."
         : "Workspace asset was not found.";
   }
@@ -346,4 +356,5 @@ export const AssetAccessError = Schema.Union([
   AssetSourceControlMediaUrlValidationError,
   AssetSigningKeyLoadError,
 ]);
+
 export type AssetAccessError = typeof AssetAccessError.Type;

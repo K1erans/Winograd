@@ -29,13 +29,16 @@ function mountClippedViewport() {
   drawer.append(clip);
   document.body.append(drawer);
   const state = { visible: false };
+
   const surface = {
     focus() {
       if (state.visible) input.focus({ preventScroll: true });
     },
   };
+
   const focus = () =>
     focusTerminalViewport({ mount, surface, canOperate: true, visible: state.visible });
+
   return {
     input,
     state,
@@ -48,11 +51,13 @@ describe("focusTerminalViewport", () => {
   it("keeps a request made while the drawer is hidden until it shows", () => {
     const ref = scopeThreadRef(EnvironmentId.make("env"), ThreadId.make("hidden-drawer"));
     using viewport = mountClippedViewport();
+
     const unregister = registerTerminalFocusTarget({
       threadRef: ref,
       terminalId: "a",
       focus: viewport.focus,
     });
+
     using _unregister = { [Symbol.dispose]: unregister };
 
     focusTerminal(ref, "a");
@@ -79,10 +84,12 @@ function mountThread(threadId: string, environmentId = "env") {
   root.append(composer);
   document.body.append(root);
   const drawerState = { visible: true };
+
   const mountTerminal = (id: string) => {
     const input = document.createElement("textarea");
     input.ariaLabel = id;
     root.append(input);
+
     const unregister = registerTerminalFocusTarget({
       threadRef: ref,
       terminalId: id,
@@ -90,9 +97,11 @@ function mountThread(threadId: string, environmentId = "env") {
       focus: () => {
         if (id === "drawer" && !drawerState.visible) return false;
         input.focus();
+
         return document.activeElement === input;
       },
     });
+
     return {
       input,
       [Symbol.dispose]() {
@@ -101,8 +110,10 @@ function mountThread(threadId: string, environmentId = "env") {
       },
     };
   };
+
   useTerminalUiStateStore.getState().ensureTerminal(ref, "drawer", { open: true, active: true });
   useRightPanelStore.getState().openTerminal(ref, "panel");
+
   return {
     ref,
     root,
@@ -122,30 +133,38 @@ describe("thread focus restoration", () => {
       using drawer = thread.mountTerminal("drawer");
       using panel = thread.mountTerminal("panel");
       const leave = thread.enter();
+
       if (control === "panel") document.body.append(panel.input);
       const remount = control === "remounted composer";
+
       const initial =
         control === "composer" || remount
           ? thread.composer
           : control === "drawer"
             ? drawer.input
             : panel.input;
+
       initial.focus();
       expect(document.activeElement).toBe(initial);
+
       if (remount) focusTerminal(thread.ref, "not-ready");
       leave();
       thread.root.hidden = true;
+
       if (!remount) enterOtherThread("other-thread");
       drawer[Symbol.dispose]();
       panel[Symbol.dispose]();
+
       if (remount) thread.root.remove();
       using remountedThread = remount ? mountThread(`return-${control}`) : undefined;
       const returnedThread = remountedThread ?? thread;
       returnedThread.root.hidden = false;
       using remountedDrawer = returnedThread.mountTerminal("drawer");
       using remountedPanel = returnedThread.mountTerminal("panel");
+
       if (control === "panel") document.body.append(remountedPanel.input);
       using _leave = { [Symbol.dispose]: returnedThread.enter() };
+
       const expected =
         control === "composer" || remount
           ? returnedThread.composer

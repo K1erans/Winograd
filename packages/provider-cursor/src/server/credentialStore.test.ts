@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import { makeCursorCredentialStore } from "./credentialStore.ts";
 
 const layerHost = Layer.provideMerge(TestProviderHost.layer(), NodeServices.layer);
+
 const legacyFileText = `{
   "version": 1,
   "backendUrl": "https://api.cursor.com",
@@ -52,9 +53,11 @@ it.effect.each([
     yield* fileSystem.writeFileString(legacyFile, legacy);
     const host = yield* ProviderHost.ProviderHost;
     const instanceId = ProviderInstanceId.make("personal");
+
     if (stored !== undefined) {
       yield* (yield* host.credentials("cursor", instanceId)).set(new TextEncoder().encode(stored));
     }
+
     const migrated = yield* makeCursorCredentialStore(instanceId, legacyFile);
     assert.strictEqual((yield* Effect.promise(() => migrated.store.load()))?.apiKey, expected);
     assert.isFalse(yield* fileSystem.exists(legacyFile));
@@ -69,6 +72,7 @@ it.effect(
       const makeStore = (id: string) => makeCursorCredentialStore(ProviderInstanceId.make(id));
       const personal = yield* makeStore("personal");
       const work = yield* makeStore("work");
+
       const credentials = {
         version: 1 as const,
         backendUrl: "https://api.cursor.com",
@@ -77,6 +81,7 @@ it.effect(
         apiKeyExpiresAtMs: 1000,
         email: "test@example.com",
       };
+
       yield* Effect.promise(() => personal.store.save(credentials));
       yield* Effect.promise(() =>
         work.store.save({ ...credentials, apiKey: "test-only-work-key" }),
@@ -122,12 +127,14 @@ it.effect.each([
   Effect.gen(function* () {
     const instanceId = ProviderInstanceId.make("personal");
     const { store } = yield* makeCursorCredentialStore(instanceId);
+
     const requiredFields: StoredSdkCredentials = {
       version: 1,
       backendUrl: "https://api.cursor.com",
       apiKey: "test-only-key",
       createdAtMs: 100,
     };
+
     const credentials = { ...requiredFields };
     // Match the SDK's runtime values without relying on its stricter declarations.
     Object.assign(credentials, optionalFields);

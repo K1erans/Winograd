@@ -19,6 +19,7 @@ import type {
 } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
+import { Predicate } from "effect";
 
 /** Lowercased names of the states a project treats as finished, read by `closedStateNames`. */
 export type ClosedStates = ReadonlySet<string>;
@@ -61,6 +62,7 @@ export function closedStateNames(types: WorkItemTypes): ClosedStates {
       FINISHED_CATEGORIES.has(state.category) ? [state.name.toLowerCase()] : [],
     ),
   );
+
   return names.length === 0 ? STOCK_CLOSED_STATES : new Set(names);
 }
 
@@ -99,9 +101,11 @@ const WorkItem = Schema.Struct({
 });
 
 const decodeWorkItemEntry = Schema.decodeUnknownExit(WorkItem);
+
 const decodeWorkItemList = decodeJsonResult(
   Schema.Struct({ value: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))) }),
 );
+
 const decodeWorkItem = decodeJsonResult(WorkItem);
 
 type DecodeFailure =
@@ -109,6 +113,7 @@ type DecodeFailure =
 
 function trimmed(value: string | null | undefined): string | null {
   const text = value?.trim() ?? "";
+
   return text.length > 0 ? text : null;
 }
 
@@ -122,27 +127,35 @@ function browserUrl(
   project: string | null,
 ): string | null {
   if (apiUrl === null || apiUrl === undefined || project === null) return null;
+
   const match = /^(https?:\/\/([^/]+))(?:\/([^/]+))?(?:\/[^/]+)?\/_apis\/wit\/workItems\//i.exec(
     apiUrl,
   );
+
   if (match === null) return null;
   const [, origin, host, organization] = match;
+
   // A legacy organization is its hostname, so whatever the path starts with is a project.
   const base = host!.toLowerCase().endsWith(".visualstudio.com")
     ? origin
     : organization === undefined
       ? null
       : `${origin}/${organization}`;
+
   return base === null ? null : `${base}/${encodeURIComponent(project)}/_workitems/edit/${id}`;
 }
 
 function toActor(value: typeof IdentityValue.Type | undefined): IssueActor | null {
   if (value === null || value === undefined) return null;
-  if (typeof value === "string") {
+
+  if (Predicate.isString(value)) {
     const login = trimmed(value);
+
     return login === null ? null : { login, name: null, avatarUrl: null };
   }
+
   const login = trimmed(value.uniqueName) ?? trimmed(value.displayName);
+
   return login === null
     ? null
     : { login, name: trimmed(value.displayName), avatarUrl: trimmed(value.imageUrl) };
@@ -150,6 +163,7 @@ function toActor(value: typeof IdentityValue.Type | undefined): IssueActor | nul
 
 function toIssueState(name: string | null | undefined, closed: ClosedStates): IssueState {
   const state = trimmed(name) ?? "New";
+
   return { category: closed.has(state.toLowerCase()) ? "closed" : "open", name: state };
 }
 
@@ -175,6 +189,7 @@ export interface AzureDevOpsWorkItem extends TrackerIssueSummary {
 /** A Bug has Repro Steps where other types have a Description, and in Agile and CMMI no Description. */
 function bodyFieldOf(fields: typeof Fields.Type): BodyField {
   const bug = trimmed(fields["System.WorkItemType"])?.toLowerCase() === "bug";
+
   return trimmed(fields["System.Description"]) === null &&
     (bug || trimmed(fields["Microsoft.VSTS.TCM.ReproSteps"]) !== null)
     ? "Microsoft.VSTS.TCM.ReproSteps"
@@ -189,11 +204,14 @@ function toWorkItem(raw: typeof WorkItem.Type, closed: ClosedStates): AzureDevOp
   const updatedAt = trimmed(fields["System.ChangedDate"]) ?? createdAt;
   const project = trimmed(fields["System.TeamProject"]);
   const url = browserUrl(raw.url, raw.id, project);
+
   if (raw.id <= 0 || title === null || createdAt === null || updatedAt === null || url === null) {
     return null;
   }
+
   const assignee = toActor(fields["System.AssignedTo"]);
   const bodyField = bodyFieldOf(fields);
+
   return {
     key: String(raw.id),
     displayKey: `#${raw.id}`,
@@ -225,13 +243,17 @@ export function workItemStates(
   item: Pick<AzureDevOpsWorkItem, "workItemType" | "state">,
 ): ReadonlyArray<IssueState> {
   const type = types.find((entry) => entry.name.toLowerCase() === item.workItemType?.toLowerCase());
+
   const own = (type?.states ?? []).flatMap((state): ReadonlyArray<IssueState> => {
     const name = trimmed(state.name);
+
     return name === null
       ? []
       : [{ category: FINISHED_CATEGORIES.has(state.category) ? "closed" : "open", name }];
   });
+
   const states = own.length === 0 ? STOCK_STATES : own;
+
   return states.some((state) => state.name === item.state.name) ? states : [...states, item.state];
 }
 
@@ -243,7 +265,9 @@ export function decodeWorkItemsJson(
   return Result.map(decodeWorkItemList(raw), (page) =>
     (page.value ?? []).flatMap((entry) => {
       const item = decodeWorkItemEntry(entry);
+
       if (Exit.isFailure(item)) return [];
+
       return toWorkItem(item.value, closed) ?? [];
     }),
   );
@@ -258,17 +282,21 @@ export function decodeWorkItemJson(
 }
 
 /** Azure names comment reactions after its own icons; the six it has map onto the contract's. */
-const CONTENT_BY_REACTION: Readonly<Record<string, IssueReactionContent>> = {
-  like: "thumbs-up",
-  dislike: "thumbs-down",
-  heart: "heart",
-  hooray: "hooray",
-  smile: "laugh",
-  confused: "confused",
-};
+const CONTENT_BY_REACTION = new Map<string, IssueReactionContent>([
+  ["like", "thumbs-up"],
+  ["dislike", "thumbs-down"],
+  ["heart", "heart"],
+  ["hooray", "hooray"],
+  ["smile", "laugh"],
+  ["confused", "confused"],
+]);
 
 export function azureDevOpsReactionType(content: IssueReactionContent): string | null {
-  return Object.entries(CONTENT_BY_REACTION).find(([, mapped]) => mapped === content)?.[0] ?? null;
+  for (const [type, mapped] of CONTENT_BY_REACTION) {
+    if (mapped === content) return type;
+  }
+
+  return null;
 }
 
 const Comment = Schema.Struct({
@@ -300,7 +328,8 @@ const decodeCommentEntry = Schema.decodeUnknownExit(Comment);
 
 function toReactions(raw: (typeof Comment.Type)["reactions"]): ReadonlyArray<IssueReaction> {
   return (raw ?? []).flatMap((reaction) => {
-    const content = CONTENT_BY_REACTION[reaction.type.toLowerCase()];
+    const content = CONTENT_BY_REACTION.get(reaction.type.toLowerCase());
+
     return content === undefined || reaction.count <= 0
       ? []
       : [
@@ -324,7 +353,9 @@ export function decodeCommentsJson(
   return Result.map(decodeCommentsPage(raw), (page) => ({
     comments: (page.comments ?? []).flatMap((entry) => {
       const comment = decodeCommentEntry(entry);
+
       if (Exit.isFailure(comment) || comment.value.isDeleted === true) return [];
+
       return [
         {
           id: String(comment.value.id),
@@ -355,11 +386,13 @@ const Update = Schema.Struct({
 const decodeUpdatesPage = decodeJsonResult(
   Schema.Struct({ value: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))) }),
 );
+
 const decodeUpdateEntry = Schema.decodeUnknownExit(Update);
 const decodeIdentityValue = Schema.decodeUnknownExit(IdentityValue);
 
-function identityLogin(value: unknown): string | null {
-  const decoded = decodeIdentityValue(value);
+function decodedIdentityLogin(
+  decoded: Exit.Exit<typeof IdentityValue.Type, Schema.SchemaError>,
+): string | null {
   return Exit.isSuccess(decoded) ? (toActor(decoded.value)?.login ?? null) : null;
 }
 
@@ -379,12 +412,14 @@ export function decodeUpdatesJson(
     count: (page.value ?? []).length,
     events: (page.value ?? []).flatMap((entry) => {
       const update = decodeUpdateEntry(entry);
+
       if (Exit.isFailure(update) || update.value.id === 1) return [];
       const { id, revisedBy, revisedDate } = update.value;
       const fields = update.value.fields ?? {};
       const changedDate = fields["System.ChangedDate"]?.newValue;
-      const createdAt = typeof changedDate === "string" ? changedDate : revisedDate;
+      const createdAt = Predicate.isString(changedDate) ? changedDate : revisedDate;
       const events: IssueEvent[] = [];
+
       const add = (kind: IssueEvent["kind"], detail: string | null) =>
         events.push({
           id: `update-${id}-${events.length}`,
@@ -393,8 +428,10 @@ export function decodeUpdatesJson(
           createdAt,
           detail,
         });
+
       const state = fields["System.State"];
-      if (typeof state?.oldValue === "string" && typeof state.newValue === "string") {
+
+      if (Predicate.isString(state?.oldValue) && Predicate.isString(state.newValue)) {
         const was = toIssueState(state.oldValue, closed);
         const now = toIssueState(state.newValue, closed);
         add(
@@ -406,28 +443,39 @@ export function decodeUpdatesJson(
           now.name,
         );
       }
+
       const title = fields["System.Title"];
-      if (typeof title?.oldValue === "string" && typeof title.newValue === "string") {
+
+      if (Predicate.isString(title?.oldValue) && Predicate.isString(title.newValue)) {
         add("renamed", trimmed(title.newValue));
       }
+
       const tags = fields["System.Tags"];
+
       if (tags !== undefined) {
-        const before = toLabels(typeof tags.oldValue === "string" ? tags.oldValue : null);
-        const after = toLabels(typeof tags.newValue === "string" ? tags.newValue : null);
+        const before = toLabels(Predicate.isString(tags.oldValue) ? tags.oldValue : null);
+        const after = toLabels(Predicate.isString(tags.newValue) ? tags.newValue : null);
+
         for (const tag of before)
           if (!after.some((label) => label.name === tag.name)) add("unlabeled", tag.name);
+
         for (const tag of after)
           if (!before.some((label) => label.name === tag.name)) add("labeled", tag.name);
       }
+
       const assigned = fields["System.AssignedTo"];
+
       if (assigned !== undefined) {
-        const before = identityLogin(assigned.oldValue);
-        const after = identityLogin(assigned.newValue);
+        const before = decodedIdentityLogin(decodeIdentityValue(assigned.oldValue));
+        const after = decodedIdentityLogin(decodeIdentityValue(assigned.newValue));
+
         if (before !== after) {
           if (before !== null) add("unassigned", before);
+
           if (after !== null) add("assigned", after);
         }
       }
+
       return events;
     }),
   }));
@@ -437,7 +485,9 @@ export function decodeUpdatesJson(
 export function pullRequestNumberOf(relation: typeof Relation.Type): number | null {
   if (relation.rel !== "ArtifactLink") return null;
   const match = /^vstfs:\/\/\/Git\/PullRequestId\/(.+)$/.exec(relation.url);
+
   if (match === null) return null;
   const number = decodeURIComponent(match[1]!).split("/").at(-1) ?? "";
+
   return /^[1-9]\d{0,9}$/.test(number) ? Number(number) : null;
 }

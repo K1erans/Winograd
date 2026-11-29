@@ -19,6 +19,10 @@ import { CursorProviderCapabilitiesV2 } from "@t3tools/provider-cursor/testing";
 import { makeGrokAcpAdapterFlavor } from "@t3tools/provider-grok/testing";
 import * as CommandPolicy from "./CommandPolicy.ts";
 
+type GrokAdapterOptions = Parameters<typeof makeGrokAcpAdapterFlavor>[0];
+
+const grokCapabilityOptions: Partial<GrokAdapterOptions> = { makeRuntime: () => Effect.never };
+
 const commandId = CommandId.make("command-policy-test");
 const threadId = ThreadId.make("command-policy-thread");
 const activeRunId = RunId.make("command-policy-active-run");
@@ -38,6 +42,8 @@ function dispatchProjection(
 ): OrchestrationV2ThreadProjection {
   const providerThreadId = ProviderThreadId.make("command-policy-provider-thread");
   const providerSessionId = ProviderSessionId.make("command-policy-provider-session");
+
+  // SAFETY: a fake projection with only the run, message, provider and session fields dispatch policy reads.
   return {
     runs:
       sessionCapabilities === undefined
@@ -62,7 +68,7 @@ function dispatchProjection(
       sessionCapabilities === undefined
         ? []
         : [{ runAttemptId: activeAttemptId, status: "running" }],
-  } as unknown as OrchestrationV2ThreadProjection;
+  } as never;
 }
 
 it("resolves automatic message delivery from authoritative provider capabilities", () => {
@@ -144,10 +150,12 @@ it.each([
     [{ runAttemptId: RunAttemptId.make("previous-attempt"), status: "running" }],
   ],
 ])("queues only automatic delivery when the active run's provider turn %s", (_, providerTurns) => {
-  const projection = {
+  // SAFETY: a fake projection with only the fields dispatch policy reads.
+  const projection: OrchestrationV2ThreadProjection = {
     ...dispatchProjection(baseCapabilities),
     providerTurns,
-  } as unknown as OrchestrationV2ThreadProjection;
+  } as never;
+
   assert.deepEqual(
     CommandPolicy.resolveMessageDispatchIntent(projection, { type: "start_immediately" }, "auto"),
     { type: "queue_after_active" },
@@ -179,6 +187,7 @@ it("queues a steer for a provider that cannot steer either way", () => {
       },
     })),
   );
+
   for (const deliveryIntent of ["auto", "steer"] as const) {
     assert.deepEqual(
       CommandPolicy.resolveMessageDispatchIntent(
@@ -189,6 +198,7 @@ it("queues a steer for a provider that cannot steer either way", () => {
       { type: "queue_after_active" },
     );
   }
+
   assert.deepEqual(
     CommandPolicy.resolveMessageDispatchIntent(projection, {
       type: "steer_active",
@@ -216,18 +226,20 @@ it("queues a steer for a provider that cannot steer either way", () => {
 // regression: #27014 a Grok follow-up cancels the foreground tool the user wanted to finish
 it("does not steer a Grok follow-up by interrupting its running turn", () => {
   const grok = makeGrokAcpAdapterFlavor(
-    { makeRuntime: () => Effect.never } as unknown as Parameters<
-      typeof makeGrokAcpAdapterFlavor
-    >[0],
+    // SAFETY: capability resolution never calls the omitted adapter dependencies.
+    grokCapabilityOptions as GrokAdapterOptions,
     "/home/ada",
   ).capabilities;
+
   const projection = dispatchProjection(grok);
+
   for (const deliveryIntent of ["auto", "steer"] as const) {
     const mode = CommandPolicy.resolveMessageDispatchIntent(
       projection,
       { type: "start_immediately" },
       deliveryIntent,
     );
+
     assert.isFalse(
       mode.type === "steer_active" && !grok.turns.supportsActiveSteering,
       `${deliveryIntent} follow-up resolved to ${mode.type} by interrupt-restart`,
@@ -238,16 +250,17 @@ it("does not steer a Grok follow-up by interrupting its running turn", () => {
 // regression: #37326 a steered Grok follow-up waits for the turn to end instead of interjecting
 it("steers a Grok follow-up into its running turn without restarting it", () => {
   const grok = makeGrokAcpAdapterFlavor(
-    { makeRuntime: () => Effect.never } as unknown as Parameters<
-      typeof makeGrokAcpAdapterFlavor
-    >[0],
+    // SAFETY: capability resolution never calls the omitted adapter dependencies.
+    grokCapabilityOptions as GrokAdapterOptions,
     "/home/ada",
   ).capabilities;
+
   const mode = CommandPolicy.resolveMessageDispatchIntent(
     dispatchProjection(grok),
     { type: "start_immediately" },
     "steer",
   );
+
   assert.strictEqual(mode.type, "steer_active");
   assert.isTrue(grok.turns.supportsActiveSteering);
 });
@@ -263,6 +276,7 @@ it.each([
   ["$skill /context", { type: "steer_active", targetRunId: activeRunId }],
 ] as const)("steers %j only when it is not a slash command", (text, expected) => {
   const projection = dispatchProjection(baseCapabilities);
+
   for (const deliveryIntent of ["auto", "steer"] as const) {
     assert.deepEqual(
       CommandPolicy.resolveMessageDispatch(projection, {
@@ -278,10 +292,12 @@ it.each([
 
 it.each(["/compact", " /LOGOUT "])("queues a steer sent while %s runs", (text) => {
   const projection = dispatchProjection(baseCapabilities);
-  const maintenance = {
+
+  const maintenance: OrchestrationV2ThreadProjection = {
     ...projection,
-    messages: [{ id: userMessageId, text, attachments: [] }],
-  } as unknown as OrchestrationV2ThreadProjection;
+    messages: projection.messages.map((message) => ({ ...message, text })),
+  };
+
   for (const deliveryIntent of ["auto", "steer"] as const) {
     assert.deepEqual(
       CommandPolicy.resolveMessageDispatchIntent(
@@ -292,6 +308,7 @@ it.each(["/compact", " /LOGOUT "])("queues a steer sent while %s runs", (text) =
       { type: "queue_after_active" },
     );
   }
+
   assert.deepEqual(
     CommandPolicy.resolveMessageDispatchIntent(maintenance, {
       type: "steer_active",
@@ -315,12 +332,14 @@ layer("CommandPolicyV2", (it) => {
   it.effect("steers a live Cursor turn in place", () =>
     Effect.gen(function* () {
       const policy = yield* CommandPolicy.CommandPolicyV2;
+
       const result = yield* policy.decideSteeringExecution({
         commandId,
         threadId,
         providerInstanceId: ProviderInstanceId.make("cursor"),
         capabilities: CursorProviderCapabilitiesV2,
       });
+
       assert.equal(result, "active_steering");
     }),
   );
@@ -384,6 +403,7 @@ layer("CommandPolicyV2", (it) => {
     ({ capabilities, hasNativeTurnBoundary, busyStrategy }) =>
       Effect.gen(function* () {
         const policy = yield* CommandPolicy.CommandPolicyV2;
+
         const decide = (sourceBusy: boolean) =>
           policy.decideForkExecution({
             commandId,

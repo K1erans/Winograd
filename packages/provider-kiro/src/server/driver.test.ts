@@ -30,11 +30,13 @@ describe("KiroDriver", () => {
       args: ["acp", "--agent-engine=v3", "--auth-method=cli"],
       cwd: "/work",
     });
+
     const custom = buildKiroAcpSpawnInput(
       decodeSettings({ binaryPath: "/opt/kiro/bin/kiro-cli" }),
       "/work",
       { KIRO_API_KEY: "ksk_test" },
     );
+
     assert.equal(custom.command, "/opt/kiro/bin/kiro-cli");
     assert.deepEqual(custom.args, ["acp", "--agent-engine=v3", "--auth-method=cli"]);
     assert.deepEqual(custom.env, { KIRO_API_KEY: "ksk_test" });
@@ -73,6 +75,7 @@ describe("KiroDriver", () => {
       "arn:aws:codewhisperer:us-east-1:111122223333:profile/EXAMPLE12345",
       "",
     ].join("\n");
+
     assert.deepEqual(kiroAuthFromWhoami({ code: 0, stdout }, {}), {
       status: "authenticated",
       label: "Kiro account",
@@ -97,8 +100,10 @@ const layerTest = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
 function recordingSpawner(launches: Array<string>) {
   return ChildProcessSpawner.make((command) => {
     const standard = ChildProcess.isStandardCommand(command);
+
     if (standard) launches.push(command.command);
     const version = standard && command.args.join(" ") === "--version";
+
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
@@ -122,6 +127,7 @@ it.layer(layerTest)("KiroDriver binary path", (it) => {
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const launches: Array<string> = [];
+
       const instance = yield* KiroDriver.create({
         instanceId: ProviderInstanceId.make("kiro-home"),
         displayName: undefined,
@@ -132,6 +138,7 @@ it.layer(layerTest)("KiroDriver binary path", (it) => {
         Effect.provideService(HostProcess.HomeDirectory, "/test-home"),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, recordingSpawner(launches)),
       );
+
       const snapshot = yield* instance.snapshot.refresh;
       assert.isNotEmpty(launches);
       assert.deepEqual(

@@ -7,7 +7,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
-import { ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { linkedThreadRouteParams } from "./linkedThreadSurface";
@@ -23,7 +23,7 @@ import {
 
 describe("threadRoutes", () => {
   it("matches only the thread's own route pathname", () => {
-    const ref = scopeThreadRef("env-1" as never, ThreadId.make("thread-1"));
+    const ref = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));
 
     expect(isThreadRoutePathname("/env-1/thread-1", ref)).toBe(true);
     expect(isThreadRoutePathname("/env-1/thread-1/", ref)).toBe(true);
@@ -33,7 +33,11 @@ describe("threadRoutes", () => {
     expect(isThreadRoutePathname("/draft/thread-1", ref)).toBe(false);
     expect(isThreadRoutePathname("/env-1/thread-1/extra", ref)).toBe(false);
 
-    const encodedRef = scopeThreadRef("env space" as never, ThreadId.make("mcp:example/part"));
+    const encodedRef = scopeThreadRef(
+      EnvironmentId.make("env space"),
+      ThreadId.make("mcp:example/part"),
+    );
+
     expect(isThreadRoutePathname("/env%20space/mcp%3Aexample%2Fpart", encodedRef)).toBe(true);
     expect(isThreadRoutePathname("/env%20space/mcp%3Aexample%2Fpart/", encodedRef)).toBe(true);
     expect(isThreadRoutePathname("/env%20space/mcp%3Aexample/part", encodedRef)).toBe(false);
@@ -45,7 +49,7 @@ describe("threadRoutes", () => {
     expect(
       isThreadRoutePathname(
         "/env-1/mcp%253Aexample",
-        scopeThreadRef("env-1" as never, ThreadId.make("mcp%3Aexample")),
+        scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("mcp%3Aexample")),
       ),
     ).toBe(true);
   });
@@ -54,12 +58,14 @@ describe("threadRoutes", () => {
     const root = createRootRoute();
     const thread = createRoute({ getParentRoute: () => root, path: "$environmentId/$threadId" });
     const newThread = createRoute({ getParentRoute: () => root, path: "new" });
+
     const router = createRouter({
       routeTree: root.addChildren([thread, newThread]),
       history: createMemoryHistory({ initialEntries: ["/new"] }),
     });
+
     await router.load();
-    const ref = scopeThreadRef("local" as never, ThreadId.make("mcp:example"));
+    const ref = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("mcp:example"));
     await router.navigate({
       to: "/$environmentId/$threadId",
       params: { environmentId: ref.environmentId, threadId: ref.threadId },
@@ -74,8 +80,8 @@ describe("threadRoutes", () => {
   it("does not take a linked environment's thread route for a thread this client can open", () => {
     // The layout reads every match's params untyped, as here.
     const params: Record<string, string> = linkedThreadRouteParams({
-      viaEnvironmentId: "env-1" as never,
-      environmentId: "env-2" as never,
+      viaEnvironmentId: EnvironmentId.make("env-1"),
+      environmentId: EnvironmentId.make("env-2"),
       threadId: ThreadId.make("thread-there"),
     });
 
@@ -87,9 +93,9 @@ describe("threadRoutes", () => {
 
     expect(
       resolveActiveThreadRouteRef(target, {
-        environmentId: "env-1" as never,
+        environmentId: EnvironmentId.make("env-1"),
         threadId: ThreadId.make("draft-thread"),
-        promotedTo: scopeThreadRef("env-2" as never, ThreadId.make("server-thread")),
+        promotedTo: scopeThreadRef(EnvironmentId.make("env-2"), ThreadId.make("server-thread")),
       }),
     ).toEqual({
       environmentId: "env-2",
@@ -99,7 +105,7 @@ describe("threadRoutes", () => {
       resolveActiveThreadRouteRef(
         target,
         null,
-        scopeThreadRef("env-2" as never, ThreadId.make("server-thread")),
+        scopeThreadRef(EnvironmentId.make("env-2"), ThreadId.make("server-thread")),
       ),
     ).toEqual({ environmentId: "env-2", threadId: "server-thread" });
   });
@@ -109,7 +115,7 @@ describe("threadRoutes", () => {
 
     expect(
       resolveActiveThreadRouteRef(target, {
-        environmentId: "env-1" as never,
+        environmentId: EnvironmentId.make("env-1"),
         threadId: ThreadId.make("draft-thread"),
         promotedTo: null,
       }),
@@ -220,6 +226,7 @@ describe("threadRoutes", () => {
         serverThreadDeleted: false,
         draftThreadExists: false,
       };
+
       expect(
         resolveThreadRouteRenderState({
           ...route,

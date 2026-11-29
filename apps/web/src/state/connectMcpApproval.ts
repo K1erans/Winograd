@@ -8,6 +8,7 @@ import * as Result from "effect/Result";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { Predicate } from "effect";
 
 const connectMcpApproval = createConnectMcpApprovalCommand(connectionAtomRuntime);
 
@@ -22,7 +23,8 @@ export async function runConnectMcpApproval(
     { environmentId, call },
     { reportFailure: false },
   );
-  return result._tag === "Success"
+
+  return Predicate.isTagged(result, "Success")
     ? Result.succeed(result.value)
     : Result.fail(squashAtomCommandFailure(result));
 }

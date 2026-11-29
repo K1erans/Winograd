@@ -12,6 +12,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { afterEach, describe, expect, vi } from "vite-plus/test";
 
 import * as RemoteOpenTargets from "./RemoteOpenTargets.ts";
+import { Match } from "effect";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -35,6 +36,7 @@ const layerSpawner = (input: { readonly status: CommandResult; readonly prefs: C
     ChildProcessSpawner.make((command) => {
       const args = ChildProcess.isStandardCommand(command) ? command.args : [];
       const result = args[0] === "debug" ? input.prefs : input.status;
+
       return Effect.succeed(
         ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
@@ -64,11 +66,14 @@ const layerNet = (input: {
     isPortAvailableOnLoopback: () => Effect.succeed(true),
     hasListenerOnHost: (_port, host) =>
       Effect.succeed(
-        host === "127.0.0.1"
-          ? input.ipv4
-          : host === "::1"
-            ? input.ipv6
-            : (host === "100.64.1.2" || host === "bb-1.tail1234.ts.net") && input.tailnet === true,
+        Match.value(host).pipe(
+          Match.when("127.0.0.1", () => input.ipv4),
+          Match.when("::1", () => input.ipv6),
+          Match.orElse(
+            () =>
+              (host === "100.64.1.2" || host === "bb-1.tail1234.ts.net") && input.tailnet === true,
+          ),
+        ),
       ),
     reserveLoopbackPort: () => Effect.succeed(40_000),
     findAvailablePort: (preferred) => Effect.succeed(preferred),
@@ -119,6 +124,7 @@ describe("RemoteOpenTargets", () => {
         hostname: "bb-1",
         username: "t3-user",
       });
+
       expect(targets).toEqual([]);
     }),
   );
@@ -131,6 +137,7 @@ describe("RemoteOpenTargets", () => {
         hostname: "bb-1",
         username: "t3-user",
       });
+
       expect(targets).toEqual([
         { kind: "tailscale", host: "bb-1.tail1234.ts.net", username: "t3-user" },
       ]);
@@ -145,6 +152,7 @@ describe("RemoteOpenTargets", () => {
         hostname: "bb-1",
         username: "t3-user",
       });
+
       expect(targets).toEqual([
         { kind: "tailscale", host: "bb-1.tail1234.ts.net", username: "t3-user" },
       ]);
@@ -159,6 +167,7 @@ describe("RemoteOpenTargets", () => {
         hostname: "bb-1",
         username: null,
       });
+
       expect(targets).toEqual([]);
     }),
   );
@@ -185,6 +194,7 @@ describe("RemoteOpenTargets", () => {
         hostname: "bb-1",
         username: "t3-user",
       });
+
       expect(targets).toEqual([{ kind: "mdns", host: "bb-1.local", username: "t3-user" }]);
     }),
   );
@@ -197,6 +207,7 @@ describe("RemoteOpenTargets", () => {
         hostname: "bb-1",
         username: "t3-user",
       });
+
       expect(targets).toEqual([{ kind: "mdns", host: "bb-1.local", username: "t3-user" }]);
     }),
   );

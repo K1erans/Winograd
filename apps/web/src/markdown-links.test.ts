@@ -120,7 +120,9 @@ describe("chat file chip paths", () => {
 
   it("opens and copies the indexed file for a bare filename, preserving its line and column", async () => {
     const meta = resolveMarkdownFileLinkMeta("user.ts:261:7", cwd);
+
     if (!meta) throw new Error("Expected a file link");
+
     const hostPath = await resolveMarkdownFileHostPath({
       meta,
       cwd,

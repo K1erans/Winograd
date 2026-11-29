@@ -45,13 +45,16 @@ export function matchComposerThreadItems(
   resolve: MFunctionType = mFallback,
 ): ComposerThreadItem[] {
   const query = foldSearchQuery(input.query);
+
   if (query.length === 0) return [];
+
   // Closing an unused side chat deletes it, so only one with a message is offered.
   const isOwnSideChat = (shell: ComposerThreadCandidate) =>
     shell.lineage.sideChat === true &&
     shell.environmentId === input.environmentId &&
     shell.lineage.parentThreadId === input.excludeThreadId &&
     shell.latestUserMessageAt !== null;
+
   const candidates = input.shells.filter(
     (shell) =>
       (shell.environmentId === input.environmentId ||
@@ -60,6 +63,7 @@ export function matchComposerThreadItems(
       shell.archivedAt === null &&
       (isListedThreadLineage(shell.lineage) || isOwnSideChat(shell)),
   );
+
   return rankSearchItems(candidates, (shell, options) =>
     scoreThreadSearch(query, threadSearchSubject(shell, null), input.now, {
       ...options,
@@ -72,6 +76,7 @@ export function matchComposerThreadItems(
         shell.environmentId === input.environmentId
           ? undefined
           : input.linkedEnvironments.get(shell.environmentId);
+
       return {
         id: `thread:${shell.environmentId}:${shell.id}`,
         type: "thread",
@@ -117,25 +122,29 @@ export function matchComposerEnvironmentItems(
   resolve: MFunctionType = mFallback,
 ): ComposerEnvironmentItem[] {
   const query = input.query.trim().toLowerCase();
+
   if (query.length === 0) return [];
   const paired = new Set(input.environments.map((environment) => environment.environmentId));
+
   const linkedOnly = Array.from(input.linkedEnvironments, ([environmentId, label]) => ({
     environmentId,
     label,
     machine: "server" as const,
   })).filter((environment) => !paired.has(environment.environmentId));
-  return [...input.environments, ...linkedOnly]
-    .filter(
-      (environment) =>
-        environment.environmentId !== input.environmentId &&
-        environment.label.toLowerCase().includes(query),
-    )
-    .map((environment) => ({
-      id: `environment:${environment.environmentId}`,
-      type: "environment",
-      environmentId: environment.environmentId,
-      machine: environment.machine,
-      label: environment.label,
-      description: resolve(msg("Machine", { $context: "noun, search result type" })),
-    }));
+
+  return [...input.environments, ...linkedOnly].flatMap((environment) =>
+    environment.environmentId !== input.environmentId &&
+    environment.label.toLowerCase().includes(query)
+      ? [
+          {
+            id: `environment:${environment.environmentId}`,
+            type: "environment",
+            environmentId: environment.environmentId,
+            machine: environment.machine,
+            label: environment.label,
+            description: resolve(msg("Machine", { $context: "noun, search result type" })),
+          },
+        ]
+      : [],
+  );
 }

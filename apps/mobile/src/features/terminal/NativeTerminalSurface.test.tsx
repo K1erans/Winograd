@@ -6,13 +6,22 @@ import {
 import { act, useImperativeHandle, useLayoutEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { NativeSyntheticEvent } from "react-native";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, type Mock, vi } from "vite-plus/test";
 
 import type { NativeTerminalSurfaceProps } from "./nativeTerminalModule";
 
-const mocks = vi.hoisted(() => ({
-  revision: null as number | null,
-  initialBuffers: [] as string[],
+interface SurfaceMocks {
+  revision: number | null;
+  initialBuffers: string[];
+  mounts: Mock;
+  unmounts: Mock;
+  write: Mock<(data: string, reset: boolean) => Promise<void>>;
+  paste: (text: string) => void;
+}
+
+const mocks = vi.hoisted((): SurfaceMocks => ({
+  revision: null,
+  initialBuffers: [],
   mounts: vi.fn(),
   unmounts: vi.fn(),
   write: vi.fn(async (_data: string, _reset: boolean) => {}),
@@ -22,7 +31,9 @@ const mocks = vi.hoisted(() => ({
 function RawView({ ref: nativeRef, initialBuffer, onResize, onPaste }: NativeTerminalSurfaceProps) {
   useLayoutEffect(() => {
     mocks.paste = (text) =>
+      // SAFETY: the surface's paste handler reads only `nativeEvent`.
       onPaste?.({ nativeEvent: { text } } as NativeSyntheticEvent<{ text: string }>);
+
     return () => {
       mocks.paste = () => {};
     };
@@ -30,6 +41,7 @@ function RawView({ ref: nativeRef, initialBuffer, onResize, onPaste }: NativeTer
   useImperativeHandle(nativeRef, () => ({ writeOutput: mocks.write }));
   useLayoutEffect(() => {
     mocks.mounts();
+
     return () => {
       mocks.unmounts();
     };
@@ -38,11 +50,13 @@ function RawView({ ref: nativeRef, initialBuffer, onResize, onPaste }: NativeTer
     mocks.initialBuffers.push(initialBuffer);
   }, [initialBuffer]);
   useLayoutEffect(() => {
+    // SAFETY: the surface's resize handler reads only `nativeEvent`.
     onResize?.({ nativeEvent: { cols: 80, rows: 24 } } as NativeSyntheticEvent<{
       cols: number;
       rows: number;
     }>);
   }, [onResize]);
+
   return null;
 }
 
@@ -51,18 +65,31 @@ vi.mock("expo", () => ({
   requireOptionalNativeModule: () =>
     mocks.revision === null ? {} : { outputRevision: mocks.revision },
 }));
+
 vi.mock("react-native", () => ({ View: ({ children }: { children: ReactNode }) => children }));
+
 vi.mock("../../components/ui/AppText", () => ({ AppText: () => null }));
+
 vi.mock("../../lib/typography", () => ({ MOBILE_TYPOGRAPHY: { label: { fontSize: 10 } } }));
+
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "dark", themeId: "default" }),
 }));
+
 vi.mock("./terminalTheme", () => ({
   buildGhosttyThemeConfig: () => "theme",
   getMobileTerminalTheme: () => ({}),
 }));
 
 import { TerminalSurface } from "./NativeTerminalSurface";
+
+/** The DOM node fields React DOM reads from a root container that renders no host nodes. */
+type FakeHostContainer = Pick<
+  HTMLElement,
+  "nodeType" | "tagName" | "namespaceURI" | "addEventListener" | "removeEventListener"
+> & {
+  readonly ownerDocument: Pick<Document, "nodeType" | "addEventListener" | "removeEventListener">;
+};
 
 function setup(revision: number | null) {
   mocks.revision = revision;
@@ -72,8 +99,10 @@ function setup(revision: number | null) {
   mocks.mounts.mockClear();
   mocks.unmounts.mockClear();
   mocks.paste = () => {};
+
   const document = { nodeType: 9, addEventListener() {}, removeEventListener() {} };
-  const container = {
+
+  const container: FakeHostContainer = {
     nodeType: 1,
     tagName: "DIV",
     namespaceURI: "http://www.w3.org/1999/xhtml",
@@ -81,11 +110,14 @@ function setup(revision: number | null) {
     addEventListener() {},
     removeEventListener() {},
   };
+
   vi.stubGlobal("document", document);
   vi.stubGlobal("window", { document, HTMLIFrameElement: EventTarget });
   vi.stubGlobal("expo", { getViewConfig: () => ({}) });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const root = createRoot(container as unknown as HTMLElement);
+  // SAFETY: React DOM touches only these node fields while rendering a tree of native mocks.
+  const root = createRoot(container as HTMLElement);
+
   return {
     async render(
       state: typeof EMPTY_TERMINAL_BUFFER_STATE,
@@ -127,6 +159,7 @@ it.each([null, 1])(
   "preserves the native view across rollover and uses legacy history on older binaries (revision %s)",
   async (revision) => {
     await using harness = setup(revision);
+
     let state = applyTerminalAttachStreamEvent(
       EMPTY_TERMINAL_BUFFER_STATE,
       {
@@ -137,6 +170,7 @@ it.each([null, 1])(
       },
       8,
     );
+
     await harness.render(state);
     state = applyTerminalAttachStreamEvent(
       state,
@@ -152,6 +186,7 @@ it.each([null, 1])(
     await harness.render(EMPTY_TERMINAL_BUFFER_STATE);
     expect(mocks.mounts).toHaveBeenCalledTimes(1);
     expect(mocks.unmounts).not.toHaveBeenCalled();
+
     if (revision === 1) {
       expect(mocks.initialBuffers).toEqual([""]);
       expect(mocks.write.mock.calls).toEqual([
@@ -163,6 +198,7 @@ it.each([null, 1])(
     } else {
       expect(mocks.write).not.toHaveBeenCalled();
       expect(mocks.initialBuffers).toEqual(["retained", "ined-new"]);
+
       // An older binary recreates its emulator unless the next buffer extends the last one.
       // The buffer is full here, so the erase must not push the earlier output out.
       let cleared = applyTerminalAttachStreamEvent(
@@ -170,6 +206,7 @@ it.each([null, 1])(
         { type: "output", threadId: "thread", terminalId: "term-1", data: "\u001b[?1049h" },
         16,
       );
+
       await harness.render(cleared);
       cleared = applyTerminalAttachStreamEvent(
         cleared,

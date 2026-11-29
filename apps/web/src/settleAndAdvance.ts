@@ -6,6 +6,7 @@ let registeredSettleAndAdvance: SettleAndAdvance | null = null;
 
 export function registerSettleAndAdvance(handler: SettleAndAdvance): () => void {
   registeredSettleAndAdvance = handler;
+
   return () => {
     if (registeredSettleAndAdvance === handler) registeredSettleAndAdvance = null;
   };
@@ -15,5 +16,6 @@ export function registerSettleAndAdvance(handler: SettleAndAdvance): () => void 
 export function settleAndAdvance(threadRef: ScopedThreadRef): boolean {
   if (!registeredSettleAndAdvance) return false;
   registeredSettleAndAdvance(threadRef);
+
   return true;
 }

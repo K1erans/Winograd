@@ -46,14 +46,17 @@ export function movePreparingComposerImagesToThread(
   thread: ScopedThreadRef,
 ): void {
   const images = getPreparingComposerImages(sourceKey);
+
   if (images.length === 0) return;
   const threadKey = scopedThreadKey(thread);
+
   for (const image of images) movedImageThreads.set(image, thread);
   invalidatePendingSubmit(sourceKey);
   usePreparingComposerImageStore.setState(({ byTargetKey }) => {
     const next = { ...byTargetKey };
     delete next[sourceKey];
     next[threadKey] = [...(next[threadKey] ?? NO_PREPARING_IMAGES), ...images];
+
     return { byTargetKey: next };
   });
 }
@@ -81,6 +84,7 @@ export function addPreparingComposerImages(
   if (images.length > 0) {
     heldSends.get(targetKey)?.({ status: "cancelled" });
   }
+
   usePreparingComposerImageStore.setState((state) => ({
     byTargetKey: {
       ...state.byTargetKey,
@@ -105,23 +109,30 @@ export function removePreparingComposerImages(
 ): ReadonlySet<string> {
   const current =
     usePreparingComposerImageStore.getState().byTargetKey[targetKey] ?? NO_PREPARING_IMAGES;
+
   const removed = new Set(
     current.filter((image) => imageIds.has(image.id)).map((image) => image.id),
   );
+
   if (removed.size === 0) return removed;
+
   if (options?.cancelSubmission) invalidatePendingSubmit(targetKey);
   usePreparingComposerImageStore.setState((state) => {
     const remaining = (state.byTargetKey[targetKey] ?? NO_PREPARING_IMAGES).filter(
       (image) => !removed.has(image.id),
     );
+
     const byTargetKey = { ...state.byTargetKey };
+
     if (remaining.length > 0) {
       byTargetKey[targetKey] = remaining;
     } else {
       delete byTargetKey[targetKey];
     }
+
     return { byTargetKey };
   });
+
   return removed;
 }
 
@@ -133,9 +144,11 @@ export type HeldComposerSendResult =
   | { readonly status: "cancelled" };
 
 const heldSends = new Map<string, (result: HeldComposerSendResult) => void>();
+
 const useHeldSendStore = create<{ readonly targetKeys: Readonly<Record<string, true>> }>(() => ({
   targetKeys: {},
 }));
+
 let preparedImagesJoiningDraft = false;
 
 function invalidatePendingSubmit(targetKey: string) {
@@ -155,6 +168,7 @@ export function cancelHeldComposerSend(targetKey: string): void {
 /** Inserts finished images into the draft without counting as an edit to a held send. */
 export function joinPreparedImagesToDraft<T>(insert: () => T): T {
   preparedImagesJoiningDraft = true;
+
   try {
     return insert();
   } finally {
@@ -170,6 +184,7 @@ function composerSendSettingsChanged(
     before && after
       ? !Equal.equals(before.modelSelectionByProvider, after.modelSelectionByProvider)
       : Object.keys((before ?? after)?.modelSelectionByProvider ?? {}).length > 0;
+
   return (
     modelsChanged ||
     (before?.activeProvider ?? null) !== (after?.activeProvider ?? null) ||
@@ -187,8 +202,10 @@ export function watchComposerSendEdits(
   const cancelGeneration = cancelGenerations.get(targetKey);
   let draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
   let changed = false;
+
   const stopWatchingDraft = useComposerDraftStore.subscribe((state) => {
     const next = state.getComposerDraft(draftTarget);
+
     if (!preparedImagesJoiningDraft) {
       changed ||=
         composerSendSettingsChanged(draft, next) ||
@@ -196,17 +213,22 @@ export function watchComposerSendEdits(
           ? composerDraftContentChanged(draft, next)
           : composerDraftHasUserContent(draft ?? next));
     }
+
     draft = next;
   });
+
   const stopWatchingImages = usePreparingComposerImageStore.subscribe(() => {
     if (getPreparingComposerImages(targetKey).some((image) => !submittedImages.has(image))) {
       changed = true;
     }
   });
+
   return () => {
     stopWatchingDraft();
     stopWatchingImages();
+
     if (cancelGenerations.get(targetKey) !== cancelGeneration) return "attachments-cancelled";
+
     return changed ? "edited" : "ready";
   };
 }
@@ -220,10 +242,14 @@ export function holdComposerSend(
   draftTarget: ComposerThreadTarget,
 ): Promise<HeldComposerSendResult> | null {
   const targetKey = composerTargetKey(draftTarget);
+
   if (countPreparingComposerImages(targetKey) === 0) return null;
+
   if (heldSends.has(targetKey)) return Promise.resolve({ status: "cancelled" });
+
   return new Promise((resolve) => {
     let draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
+
     const settle = (result: HeldComposerSendResult) => {
       if (heldSends.get(targetKey) !== settle) return;
       heldSends.delete(targetKey);
@@ -232,26 +258,33 @@ export function holdComposerSend(
       useHeldSendStore.setState((state) => {
         const targetKeys = { ...state.targetKeys };
         delete targetKeys[targetKey];
+
         return { targetKeys };
       });
       resolve(result);
     };
+
     heldSends.set(targetKey, settle);
+
     const stopWatchingImages = usePreparingComposerImageStore.subscribe((state) => {
       if (state.byTargetKey[targetKey]) return;
       // Let joinPreparedImagesToDraft finish inserting compressed images in this tick first.
       queueMicrotask(() => settle({ status: "ready" }));
     });
+
     const stopWatchingDraft = useComposerDraftStore.subscribe((state) => {
       const next = state.getComposerDraft(draftTarget);
+
       if (
         !preparedImagesJoiningDraft &&
         (composerDraftContentChanged(draft, next) || composerSendSettingsChanged(draft, next))
       ) {
         settle({ status: "cancelled" });
       }
+
       draft = next;
     });
+
     useHeldSendStore.setState((state) => ({
       targetKeys: { ...state.targetKeys, [targetKey]: true },
     }));
@@ -261,10 +294,12 @@ export function holdComposerSend(
 /** Drops every image still preparing for the target, so its compression result is discarded. */
 export function cancelPreparingComposerImages(targetKey: string): void {
   invalidatePendingSubmit(targetKey);
+
   if (!usePreparingComposerImageStore.getState().byTargetKey[targetKey]) return;
   usePreparingComposerImageStore.setState((state) => {
     const byTargetKey = { ...state.byTargetKey };
     delete byTargetKey[targetKey];
+
     return { byTargetKey };
   });
 }
@@ -275,27 +310,34 @@ export function cancelPreparingComposerImages(targetKey: string): void {
  */
 export function useSubmitAfterPreparingImages(targetKey: string, blocked = false) {
   const preparing = usePreparingComposerImages(targetKey);
+
   const pendingRef = useRef<{
     readonly targetKey: string;
     readonly cancelGeneration: number;
     readonly submit: () => void;
   } | null>(null);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends only after the render where the compressed images joined the draft
   useEffect(() => {
     const pending = pendingRef.current;
+
     if (!pending) return;
+
     if (
       pending.targetKey !== targetKey ||
       pending.cancelGeneration !== (cancelGenerations.get(targetKey) ?? 0)
     ) {
       pendingRef.current = null;
+
       return;
     }
+
     if (preparing.length > 0 || blocked) return;
     pendingRef.current = null;
     // After the composer's later effects have synced its draft refs to this render.
     queueMicrotask(pending.submit);
   }, [preparing, targetKey, blocked]);
+
   return useStableCallback((submit: () => void) => {
     if (countPreparingComposerImages(targetKey) === 0) return false;
     pendingRef.current = {
@@ -303,6 +345,7 @@ export function useSubmitAfterPreparingImages(targetKey: string, blocked = false
       cancelGeneration: cancelGenerations.get(targetKey) ?? 0,
       submit,
     };
+
     return true;
   });
 }

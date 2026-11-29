@@ -36,6 +36,7 @@ function directions(value: string) {
     schema,
     buildDocJson(value, (name) => ({ label: name, description: null })),
   );
+
   return composerTextDirections(doc).blocks;
 }
 

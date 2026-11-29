@@ -4,10 +4,13 @@ import { loadFileAncestors } from "./loadFileAncestors";
 function queuedLoader() {
   const paths: string[] = [];
   const resolve: Array<() => void> = [];
+
   const load = (path: string) => {
     paths.push(path);
+
     return new Promise<void>((done) => resolve.push(done));
   };
+
   return { paths, resolve, load };
 }
 
@@ -18,6 +21,7 @@ it("stops aborted reveals while a new selection loads independently", async () =
   controller.abort();
   const fresh = queuedLoader();
   const newReveal = loadFileAncestors("new/file.ts", fresh.load, new AbortController());
+
   for (const resolve of [...old.resolve, ...fresh.resolve]) resolve();
   await Promise.all([oldReveal, newReveal]);
   await loadFileAncestors("aborted/path/file.ts", old.load, controller);

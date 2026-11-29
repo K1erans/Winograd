@@ -27,7 +27,9 @@ export function pendingCustomModelSaves(
   storedKey: string,
 ): ReadonlyArray<CustomModelSave> {
   const echoed = saves.findLastIndex((entry) => entry.key === storedKey);
+
   if (echoed >= 0) return saves.slice(echoed + 1);
+
   return saves.flatMap((entry) => (entry.replied ? [] : [{ ...entry, raced: true as const }]));
 }
 

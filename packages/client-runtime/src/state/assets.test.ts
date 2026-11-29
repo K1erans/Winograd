@@ -8,6 +8,7 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -32,22 +33,41 @@ import {
   createProjectFaviconUrlAtomFamily,
   makeRevisionedAssetUrlFamily,
 } from "./assets.ts";
+import { Predicate } from "effect";
+
+const AssetResources = Data.taggedEnum<AssetResource>();
+
+function partialFake<T>(fake: Partial<T>): T {
+  // SAFETY: each test stubs only the members the code under test reads from this fake.
+  return fake as T;
+}
+
+type Fixture<T> = T extends object ? { readonly [K in keyof T]?: Fixture<T[K]> } : T;
+
+function fixture<T>(value: Fixture<T>): T {
+  // SAFETY: fixtures set only the fields the code under test reads; the rest stay unread.
+  return value as T;
+}
 
 describe("project favicon URL cache", () => {
   it("does not reuse another environment, workspace, or selected icon's cached URL", () => {
     const registry = AtomRegistry.make();
+
     const result = Atom.make<AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>>(
       AsyncResult.success({
         expiresAt: 4_000_000_000_000,
         relativeUrl: "/api/assets/token/icon.svg",
       }),
     );
+
     const favicon = createProjectFaviconUrlAtomFamily({
       createUrl: () => result,
       preparedConnection: () => Atom.make(Option.some({ httpBaseUrl: "https://remote.test" })),
     });
+
     const target = { environmentId: EnvironmentId.make("remote"), cwd: "/workspace" };
     const unmount = registry.mount(favicon(target));
+
     try {
       expect(registry.get(favicon(target))).toBe("https://remote.test/api/assets/token/icon.svg");
       registry.set(result, AsyncResult.failure(Cause.die("disconnected")));
@@ -78,16 +98,19 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
   const inFlight = new Map<EnvironmentId, number>();
   const maxInFlight = new Map<EnvironmentId, number>();
   const releases = new Map<EnvironmentId, Queue.Queue<void>>();
+
   const supervisors = new Map<
     EnvironmentId,
     EnvironmentSupervisor.EnvironmentSupervisor["Service"]
   >();
+
   const sessions = new Map<
     EnvironmentId,
     SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>
   >();
+
   const makeSession = (environmentId: EnvironmentId) =>
-    ({
+    fixture<RpcSession.RpcSession>({
       client: {
         [WS_METHODS.assetsCreateUrl]: () =>
           Effect.gen(function* () {
@@ -96,6 +119,7 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
             maxInFlight.set(environmentId, Math.max(maxInFlight.get(environmentId) ?? 0, now));
             yield* Queue.offer(started, environmentId);
             yield* Queue.take(releases.get(environmentId)!);
+
             return { relativeUrl: "/api/assets/token/image.png", expiresAt: 4_000_000_000_000 };
           }).pipe(
             Effect.ensuring(
@@ -105,7 +129,8 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
             ),
           ),
       },
-    }) as unknown as RpcSession.RpcSession;
+    });
+
   for (const environmentId of environmentIds) {
     releases.set(environmentId, yield* Queue.unbounded<void>());
     const session = yield* SubscriptionRef.make(Option.some(makeSession(environmentId)));
@@ -135,12 +160,14 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]),
     );
   }
+
   const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (environmentId, effect) =>
     Effect.provideService(
       effect,
       EnvironmentSupervisor.EnvironmentSupervisor,
       supervisors.get(environmentId)!,
     );
+
   const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
     environmentId,
     stream,
@@ -150,15 +177,18 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
       EnvironmentSupervisor.EnvironmentSupervisor,
       supervisors.get(environmentId)!,
     );
-  const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
-    run,
-    followStream,
-  } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
+  const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of(
+    partialFake<EnvironmentRegistry.EnvironmentRegistry["Service"]>({ run, followStream }),
+  );
+
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+
   const atoms = createAssetEnvironmentAtoms(
     Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry)),
   );
+
   return {
     started,
     inFlight: (environmentId: EnvironmentId) => inFlight.get(environmentId) ?? 0,
@@ -171,7 +201,7 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
         registry.mount(
           atoms.createUrl({
             environmentId,
-            input: { resource: { _tag: "attachment", attachmentId: `image-${index}` } },
+            input: { resource: AssetResources.attachment({ attachmentId: `image-${index}` }) },
           }),
         );
       }
@@ -192,13 +222,16 @@ describe("asset URL requests", () => {
       for (let call = 0; call < ASSET_URL_MAX_IN_FLIGHT; call += 1) {
         yield* Queue.take(harness.started);
       }
+
       expect(harness.inFlight(remote)).toBe(ASSET_URL_MAX_IN_FLIGHT);
 
       // Each answer admits the next waiting request.
       for (let call = 0; call < total; call += 1) {
         yield* harness.release(remote);
+
         if (call < total - ASSET_URL_MAX_IN_FLIGHT) yield* Queue.take(harness.started);
       }
+
       expect(harness.maxInFlight(remote)).toBe(ASSET_URL_MAX_IN_FLIGHT);
     }),
   );
@@ -207,9 +240,11 @@ describe("asset URL requests", () => {
     Effect.gen(function* () {
       const harness = yield* makeAssetUrlHarness([remote, other]);
       harness.mountImages(remote, ASSET_URL_MAX_IN_FLIGHT + 2);
+
       for (let call = 0; call < ASSET_URL_MAX_IN_FLIGHT; call += 1) {
         yield* Queue.take(harness.started);
       }
+
       harness.mountImages(other, 1);
       expect(yield* Queue.take(harness.started)).toBe(other);
       expect(harness.inFlight(remote)).toBe(ASSET_URL_MAX_IN_FLIGHT);
@@ -220,14 +255,17 @@ describe("asset URL requests", () => {
     Effect.gen(function* () {
       const harness = yield* makeAssetUrlHarness([remote]);
       harness.mountImages(remote, ASSET_URL_MAX_IN_FLIGHT * 2);
+
       for (let call = 0; call < ASSET_URL_MAX_IN_FLIGHT; call += 1) {
         yield* Queue.take(harness.started);
       }
 
       yield* harness.replaceSession(remote);
+
       for (let call = 0; call < ASSET_URL_MAX_IN_FLIGHT; call += 1) {
         yield* Queue.take(harness.started);
       }
+
       expect(harness.maxInFlight(remote)).toBe(ASSET_URL_MAX_IN_FLIGHT);
     }),
   );
@@ -241,19 +279,22 @@ describe("desktop-local media fallback", () => {
   // The remote is missing every file; the desktop has one at every absolute path.
   const makeFallback = Effect.fn("TestAssetUrl.makeFallback")(function* () {
     const calls: Array<EnvironmentId> = [];
+
     const supervisor = (environmentId: EnvironmentId) =>
       Effect.gen(function* () {
-        const session = {
+        const session = fixture<RpcSession.RpcSession>({
           client: {
             [WS_METHODS.assetsCreateUrl]: ({ resource }: { resource: AssetResource }) =>
               Effect.suspend(() => {
                 calls.push(environmentId);
+
                 return environmentId === remote
                   ? Effect.fail(new AssetWorkspaceAssetNotFoundError({ resource }))
                   : Effect.succeed({ relativeUrl: "/api/assets/t/local.png", expiresAt: 4e12 });
               }),
           },
-        } as unknown as RpcSession.RpcSession;
+        });
+
         return EnvironmentSupervisor.EnvironmentSupervisor.of({
           target: new PrimaryConnectionTarget({
             environmentId,
@@ -276,45 +317,58 @@ describe("desktop-local media fallback", () => {
           retryNow: Effect.void,
         } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
       });
+
     const supervisors = new Map([
       [remote, yield* supervisor(remote)],
       [local, yield* supervisor(local)],
     ]);
+
     type Registry = EnvironmentRegistry.EnvironmentRegistry["Service"];
+
     const run: Registry["run"] = (environmentId, effect) =>
       Effect.provideService(
         effect,
         EnvironmentSupervisor.EnvironmentSupervisor,
         supervisors.get(environmentId)!,
       );
+
     const followStream: Registry["followStream"] = (environmentId, stream) =>
       Stream.provideService(
         stream,
         EnvironmentSupervisor.EnvironmentSupervisor,
         supervisors.get(environmentId)!,
       );
-    const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
-      run,
-      followStream,
-    } as unknown as Registry);
+
+    const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of(
+      partialFake<Registry>({ run, followStream }),
+    );
+
     const registry = AtomRegistry.make();
     yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+
     const atoms = createAssetEnvironmentAtoms(
       Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry)),
       Atom.make({ environmentId: local, httpBaseUrl: "https://media-local.test" }),
     );
+
     const load = (source: string) => {
       const media = resolveMediaSource(source, { threadId, workspaceRoot: "/tmp/repo" });
+
       if (media?.access !== "environment") throw new Error(`${source} is not host media`);
       calls.length = 0;
+
       return AtomRegistry.getResult(
         registry,
         atoms.createUrl({ environmentId: remote, input: { resource: media.resource } }),
       ).pipe(
         Effect.result,
-        Effect.map((result) => ({ loaded: result._tag === "Success", calls: [...calls] })),
+        Effect.map((result) => ({
+          loaded: Predicate.isTagged(result, "Success"),
+          calls: [...calls],
+        })),
       );
     };
+
     return { load };
   });
 
@@ -332,11 +386,11 @@ describe("desktop-local media fallback", () => {
 });
 
 const revisionedEnvironmentId = EnvironmentId.make("environment-1");
-const revisionedResource: AssetResource = {
-  _tag: "workspace-file",
+
+const revisionedResource = AssetResources["workspace-file"]({
   threadId: ThreadId.make("thread-1"),
   path: "docs/diagram.png",
-};
+});
 
 type MintResult = AsyncResult.AsyncResult<{
   relativeUrl: string;
@@ -345,11 +399,11 @@ type MintResult = AsyncResult.AsyncResult<{
 }>;
 
 const minted = (n: number, fileRevision?: string): MintResult =>
-  AsyncResult.success({
-    relativeUrl: `/a/${n}`,
-    expiresAt: 60 * 60_000,
-    ...(fileRevision === undefined ? {} : { fileRevision }),
-  });
+  AsyncResult.success(
+    fileRevision === undefined
+      ? { relativeUrl: `/a/${n}`, expiresAt: 60 * 60_000 }
+      : { relativeUrl: `/a/${n}`, expiresAt: 60 * 60_000, fileRevision },
+  );
 
 // A stand-in for the asset URL query: a refresh starts a mint (counted, shown as
 // waiting) and `settle` completes the latest one.
@@ -358,13 +412,17 @@ function setup(initial: MintResult) {
   // Node removal runs on the registry's scheduler; `unmount` flushes it so the
   // next mount of the same revision builds a fresh node.
   const scheduled: Array<() => void> = [];
+
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
       scheduled.push(task);
+
       return () => {};
     },
   });
+
   const server = Atom.make(initial).pipe(Atom.keepAlive);
+
   const query = Atom.readable(
     (get) => get(server),
     () => {
@@ -372,28 +430,37 @@ function setup(initial: MintResult) {
       registry.set(server, AsyncResult.waiting(registry.get(server)));
     },
   ).pipe(Atom.keepAlive);
+
   const revisioned = makeRevisionedAssetUrlFamily(
     () => query,
     () => 0,
   );
+
   const atom = (revision: string | null) =>
     revisioned({
       environmentId: revisionedEnvironmentId,
       input: { resource: revisionedResource },
       revision,
     });
+
   const mount = (revision: string | null) => {
     const release = registry.mount(atom(revision));
+
     return () => {
       release();
+
       for (const task of scheduled.splice(0)) task();
     };
   };
+
   const settle = (fileRevision?: string) => registry.set(server, minted(mints + 1, fileRevision));
+
   const url = (revision: string | null) => {
     const result = registry.get(atom(revision));
-    return result._tag === "Success" ? result.value.relativeUrl : null;
+
+    return Predicate.isTagged(result, "Success") ? result.value.relativeUrl : null;
   };
+
   return { mount, settle, url, mints: () => mints };
 }
 

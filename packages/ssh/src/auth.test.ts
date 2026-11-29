@@ -15,6 +15,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 import { buildSshChildEnvironment, isSshAgentSigningFailure, isSshAuthFailure } from "./auth.ts";
+import { Predicate } from "effect";
 
 describe("ssh auth", () => {
   it.effect("detects ssh auth failures from common permission denied messages", () =>
@@ -71,6 +72,7 @@ describe("ssh auth", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-askpass-test-" });
+
       const env = yield* buildSshChildEnvironment({
         authSecret: "super-secret",
         interactiveAuth: true,
@@ -96,6 +98,7 @@ describe("ssh auth", () => {
       const path = yield* Path.Path;
       const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-askpass-test-" });
       const dir = path.join(temp, "askpass");
+
       const cases = [
         {
           banner: "OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2",
@@ -127,13 +130,16 @@ describe("ssh auth", () => {
           runAsNode: undefined,
         },
       ];
+
       for (const testCase of cases) {
         const spawned: Array<ReadonlyArray<string>> = [];
+
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.sync(() => {
-            if (command._tag === "StandardCommand") {
+            if (Predicate.isTagged(command, "StandardCommand")) {
               spawned.push([command.command, ...command.args].map(String));
             }
+
             return ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(123),
               stdout: Stream.empty,
@@ -149,6 +155,7 @@ describe("ssh auth", () => {
             });
           }),
         );
+
         const env = yield* buildSshChildEnvironment({
           authSecret: "super-secret",
           interactiveAuth: true,
@@ -186,10 +193,12 @@ describe("ssh auth", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const askpassPath = () =>
         buildSshChildEnvironment({ interactiveAuth: true, authSecret: "pw" }).pipe(
           Effect.map((env) => env.SSH_ASKPASS ?? ""),
         );
+
       const runtimeDirectoryOf = (askpass: string) => path.dirname(path.dirname(askpass));
 
       const first = yield* askpassPath();
@@ -201,12 +210,14 @@ describe("ssh auth", () => {
       assert.equal(yield* fs.exists(recreated), true);
 
       const cachedOwner = yield* fs.stat(runtimeDirectoryOf(recreated));
+
       const otherUser = yield* askpassPath().pipe(
         Effect.provideService(
           HostProcess.UserId,
           (Option.getOrUndefined(cachedOwner.uid) ?? 0) + 1,
         ),
       );
+
       assert.notEqual(otherUser, recreated);
 
       yield* fs.remove(runtimeDirectoryOf(recreated), { recursive: true });
@@ -222,10 +233,12 @@ describe("ssh auth", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const askpassPath = () =>
           buildSshChildEnvironment({ interactiveAuth: true, authSecret: "pw" }).pipe(
             Effect.map((env) => env.SSH_ASKPASS ?? ""),
           );
+
         const runtimeDirectoryOf = (askpass: string) => path.dirname(path.dirname(askpass));
 
         const first = yield* askpassPath();
@@ -262,11 +275,14 @@ describe("ssh auth", () => {
       let gate: { arrived: Deferred.Deferred<void>; release: Deferred.Deferred<void> } | undefined;
       let fileCalls = 0;
       let helperWrites = 0;
+
       const counted = <A, E>(effect: Effect.Effect<A, E>) =>
         Effect.suspend(() => {
           fileCalls += 1;
+
           return effect;
         });
+
       const trackedFs: FileSystem.FileSystem = {
         ...fs,
         makeTempDirectory: (options) =>
@@ -281,14 +297,17 @@ describe("ssh auth", () => {
               helperWrites += 1;
               const held = gate;
               gate = undefined;
+
               if (held) {
                 yield* Deferred.succeed(held.arrived, undefined);
                 yield* Deferred.await(held.release);
               }
+
               yield* fs.writeFileString(path, data, options);
             }),
           ),
       };
+
       const askpassPath = buildSshChildEnvironment({
         interactiveAuth: true,
         authSecret: "pw",
@@ -296,11 +315,13 @@ describe("ssh auth", () => {
         Effect.map((env) => env.SSH_ASKPASS ?? ""),
         Effect.provideService(FileSystem.FileSystem, trackedFs),
       );
+
       const twoOverlappingCommands = Effect.gen(function* () {
         const held = {
           arrived: yield* Deferred.make<void>(),
           release: yield* Deferred.make<void>(),
         };
+
         gate = held;
         const first = yield* Effect.forkChild(askpassPath);
         yield* Deferred.await(held.arrived);
@@ -308,6 +329,7 @@ describe("ssh auth", () => {
         const second = yield* askpassPath.pipe(Effect.forkChild({ startImmediately: true }));
         assert.equal(fileCalls, callsBefore, "second command touched the files mid-setup");
         yield* Deferred.succeed(held.release, undefined);
+
         return [yield* Fiber.join(first), yield* Fiber.join(second)] as const;
       });
 
@@ -322,17 +344,21 @@ describe("ssh auth", () => {
       assert.equal(helperWrites, 2);
 
       yield* fs.remove(first);
+
       const held = {
         arrived: yield* Deferred.make<void>(),
         release: yield* Deferred.make<void>(),
       };
+
       gate = held;
       const cancelled = yield* Effect.forkChild(askpassPath);
       yield* Deferred.await(held.arrived);
       const callsBeforeCancellation = fileCalls;
+
       const interruption = yield* Fiber.interrupt(cancelled).pipe(
         Effect.forkChild({ startImmediately: true }),
       );
+
       const next = yield* askpassPath.pipe(Effect.forkChild({ startImmediately: true }));
       const callsDuringCancellation = fileCalls;
       yield* Deferred.succeed(held.release, undefined);

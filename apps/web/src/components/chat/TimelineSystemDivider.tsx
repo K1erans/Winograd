@@ -3,6 +3,7 @@ import type { LucideIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { Predicate } from "effect";
 
 export function TimelineSystemDivider(props: {
   readonly label: string;
@@ -15,6 +16,7 @@ export function TimelineSystemDivider(props: {
   readonly onAction?: () => void;
 }) {
   const Icon = props.icon;
+
   const content = (
     <>
       <span
@@ -31,7 +33,7 @@ export function TimelineSystemDivider(props: {
           className={cn(
             "min-w-0 opacity-70",
             props.wrapDetail ? "ml-1.5 wrap-anywhere" : "inline-flex items-center",
-            typeof props.detail === "string" &&
+            Predicate.isString(props.detail) &&
               (props.wrapDetail ? "whitespace-pre-wrap" : "max-w-80 truncate"),
           )}
         >

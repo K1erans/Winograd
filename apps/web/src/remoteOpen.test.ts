@@ -119,7 +119,9 @@ describe("resolveRemoteOpenState", () => {
       ],
       hostEnvironmentId: null,
     });
+
     expect(state).toEqual({ mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } });
+
     if (state.mode !== "remote-links") throw new Error("Expected a remote link");
     expect(
       buildRemoteOpenUrl({ editor: "vscode", ...state.host, absolutePath: "/work/project" }),
@@ -148,7 +150,9 @@ describe("resolveRemoteOpenState", () => {
       remoteOpenTargets: TAILSCALE_TARGETS,
       hostEnvironmentId: null,
     });
+
     expect(state.mode).toBe("remote-links");
+
     if (state.mode !== "remote-links") throw new Error("Expected a remote link");
     expect(
       buildRemoteOpenUrl({ editor: "vscode", ...state.host, absolutePath: "/work/project" }),
@@ -173,7 +177,9 @@ describe("resolveRemoteOpenState", () => {
       ],
       hostEnvironmentId: null,
     });
+
     expect(state.mode).toBe("remote-links");
+
     if (state.mode !== "remote-links") throw new Error("Expected a remote link");
     expect(
       buildRemoteOpenUrl({ editor: "cursor", ...state.host, absolutePath: "/work/project" }),
@@ -201,6 +207,7 @@ describe("resolveRemoteOpenState", () => {
       label: "sol",
       connectionId: "ts-1",
     });
+
     const state = resolveRemoteOpenState({
       target,
       routes: [
@@ -225,7 +232,9 @@ describe("resolveRemoteOpenState", () => {
       ],
       hostEnvironmentId: null,
     });
+
     expect(state).toEqual({ mode: "remote-links", host: { kind: "ssh-alias", host: "sol-alias" } });
+
     if (state.mode !== "remote-links") throw new Error("Expected a remote link");
     expect(
       buildRemoteOpenUrl({ editor: "zed", ...state.host, absolutePath: "/work/project" }),
@@ -287,17 +296,21 @@ describe("buildRemoteOpenUrl", () => {
       username: "vm+demo",
       absolutePath: "/workspace/project",
     });
+
     // VS Code decodes the authority, then Remote-SSH (0.129) takes `authority.split("+")[1]` and
     // reads it as hex-encoded JSON `{ hostName, user }` or as `user@host`.
     const authority = decodeURIComponent(new URL(url ?? "").pathname.split("/")[1] ?? "");
     const destination = authority.split("+")[1] ?? "";
+
     const hexBytes = /^(?:[0-9a-f]{2})+$/i.test(destination)
       ? destination.match(/../g)?.map((byte) => Number.parseInt(byte, 16))
       : undefined;
+
     const resolved =
       hexBytes === undefined
         ? destination.match(/^(?:(?<user>.*)@)?(?<hostName>.+?)$/)?.groups
         : JSON.parse(new TextDecoder().decode(new Uint8Array(hexBytes)));
+
     expect({ user: resolved?.user, hostName: resolved?.hostName }).toEqual({
       user: "vm+demo",
       hostName: "ssh.example.com",
@@ -311,6 +324,7 @@ describe("buildRemoteOpenUrl", () => {
       host: "sol",
       absolutePath: "/work/project",
     });
+
     expect(new URL(url ?? "").searchParams.get("windowId")).toBe("_blank");
   });
 
@@ -343,12 +357,11 @@ describe("buildRemoteOpenUrl", () => {
 
     for (const [editor, isFile, expected] of targets) {
       expect(
-        buildRemoteOpenUrl({
-          editor,
-          host: "sol",
-          absolutePath: "/tmp/my file.md",
-          ...(isFile === undefined ? {} : { isFile }),
-        }),
+        buildRemoteOpenUrl(
+          isFile === undefined
+            ? { editor, host: "sol", absolutePath: "/tmp/my file.md" }
+            : { editor, host: "sol", absolutePath: "/tmp/my file.md", isFile },
+        ),
         `${editor}, isFile=${isFile}`,
       ).toBe(expected);
     }

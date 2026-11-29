@@ -10,11 +10,15 @@ const mocks = vi.hoisted(() => ({
   send: vi.fn(),
   loadURL: vi.fn(),
   stopTracking: vi.fn(),
+  // SAFETY: the code under test only touches the (() => void members this fake provides.
   trackingFailed: undefined as (() => void) | undefined,
+  // SAFETY: undefined is a valid member of this optional callback type.
   settingsChanged: undefined as ((state: SettingsWindow) => void) | undefined,
 }));
+
 const windows = vi.hoisted(
   () =>
+    // SAFETY: an empty array literal is a valid array of any element type.
     [] as Array<{
       destroyed: boolean;
       webContents: { mainFrame: object };
@@ -23,8 +27,10 @@ const windows = vi.hoisted(
       showInactive: ReturnType<typeof vi.fn>;
     }>,
 );
+
 vi.mock("electron", async () => {
   const { EventEmitter } = await import("node:events");
+
   class MockWindow extends EventEmitter {
     destroyed = false;
     webContents = Object.assign(new EventEmitter(), {
@@ -33,7 +39,7 @@ vi.mock("electron", async () => {
       send: mocks.send,
       setWindowOpenHandler: vi.fn(),
     });
-    constructor(_options: unknown) {
+    constructor(_options: Electron.BrowserWindowConstructorOptions) {
       super();
       windows.push(this);
     }
@@ -57,6 +63,7 @@ vi.mock("electron", async () => {
     focus = vi.fn();
     getBounds = () => ({ x: 0, y: 0, width: 800, height: 600 });
   }
+
   return {
     app: {
       getPath: () => "/Applications/Winograd (Nightly).app/Contents/MacOS/Winograd",
@@ -76,8 +83,10 @@ vi.mock("electron", async () => {
     shell: { showItemInFolder: mocks.showItemInFolder },
   };
 });
+
 vi.mock("./MacSettingsWindow.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./MacSettingsWindow.ts")>();
+
   return {
     ...actual,
     watchMacSettingsWindow: (
@@ -86,11 +95,14 @@ vi.mock("./MacSettingsWindow.ts", async (importOriginal) => {
     ) => {
       mocks.settingsChanged = onChange;
       mocks.trackingFailed = onUnavailable;
+
       return mocks.stopTracking;
     },
   };
 });
+
 let helper: MacPermissionHelper;
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
@@ -101,15 +113,20 @@ beforeEach(() => {
   windows.length = 0;
   helper = new MacPermissionHelper();
 });
+
 afterEach(() => {
   helper.close();
   vi.useRealTimers();
 });
+
 const iconPaths = ["/bundle/prod-resources/icon.png"];
+
 const open = () =>
   helper.show("accessibility", "/bundle/mac-permission-preload.cjs", null, iconPaths);
+
 it("does not reopen a superseded helper when its initial probe completes", async () => {
   const pending = Promise.withResolvers<boolean>();
+
   const first = helper.show(
     "full-disk-access",
     "/bundle/mac-permission-preload.cjs",
@@ -117,6 +134,7 @@ it("does not reopen a superseded helper when its initial probe completes", async
     iconPaths,
     () => pending.promise,
   );
+
   await open();
   pending.resolve(false);
   await first;

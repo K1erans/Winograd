@@ -70,6 +70,7 @@ export const updateReleasePackageVersions = Effect.fn("updateReleasePackageVersi
 
   for (const relativePath of releasePackageFiles) {
     const filePath = path.join(rootDir, relativePath);
+
     const packageJsonText = yield* fs.readFileString(filePath).pipe(
       Effect.mapError(
         (cause) =>
@@ -80,6 +81,7 @@ export const updateReleasePackageVersions = Effect.fn("updateReleasePackageVersi
           }),
       ),
     );
+
     const packageJson = yield* decodePackageJson(packageJsonText).pipe(
       Effect.mapError(
         (cause) =>
@@ -90,6 +92,7 @@ export const updateReleasePackageVersions = Effect.fn("updateReleasePackageVersi
           }),
       ),
     );
+
     if (packageJson.version === version) {
       continue;
     }
@@ -104,6 +107,7 @@ export const updateReleasePackageVersions = Effect.fn("updateReleasePackageVersi
           }),
       ),
     );
+
     yield* fs.writeFileString(filePath, `${packageJsonString}\n`).pipe(
       Effect.mapError(
         (cause) =>
@@ -122,6 +126,7 @@ export const updateReleasePackageVersions = Effect.fn("updateReleasePackageVersi
 
 const writeGithubOutput = Effect.fn("writeGithubOutput")(function* (changed: boolean) {
   const fs = yield* FileSystem.FileSystem;
+
   const githubOutputPath = yield* Config.NonEmptyString("GITHUB_OUTPUT").pipe(
     Effect.mapError(
       (cause) =>
@@ -130,6 +135,7 @@ const writeGithubOutput = Effect.fn("writeGithubOutput")(function* (changed: boo
         }),
     ),
   );
+
   yield* fs.writeFileString(githubOutputPath, `changed=${changed}\n`, { flag: "a" }).pipe(
     Effect.mapError(
       (cause) =>

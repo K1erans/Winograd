@@ -36,15 +36,20 @@ function connectionStatusLabel(
   if (!environment.isEnabled && environment.connectionState !== "unsupported") {
     return resolve(msg("Off", { $context: "environment is switched off" }));
   }
+
   return environmentStatusText(
-    {
-      phase: environment.connectionState,
-      error: environment.connectionError,
-      ...(environment.i18nConnectionError === undefined
-        ? {}
-        : { i18nError: environment.i18nConnectionError }),
-      traceId: environment.connectionErrorTraceId,
-    },
+    environment.i18nConnectionError === undefined
+      ? {
+          phase: environment.connectionState,
+          error: environment.connectionError,
+          traceId: environment.connectionErrorTraceId,
+        }
+      : {
+          phase: environment.connectionState,
+          error: environment.connectionError,
+          i18nError: environment.i18nConnectionError,
+          traceId: environment.connectionErrorTraceId,
+        },
     resolve,
   );
 }
@@ -66,38 +71,50 @@ export function ConnectionEnvironmentRow(props: {
   const m = useMessages();
   const [label, setLabel] = useState(props.environment.environmentLabel);
   const [url, setUrl] = useState(props.environment.displayUrl);
+
   const serverConfig = useAtomValue(
     serverEnvironment.configValueAtom(props.environment.environmentId),
   );
+
   const unsupported = props.environment.connectionState === "unsupported";
+
   const presentation = useAtomValue(
     environmentPresentations.presentationAtom(props.environment.environmentId),
   );
+
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
+
   const { diagnosis, state: connectionState } = useConnectionDiagnosis(
     props.environment.environmentId,
     presentation,
   );
+
   const enabled = props.environment.isEnabled && !unsupported;
   const statusLabel = connectionStatusLabel(props.environment, m);
   const statusTraceId = enabled ? props.environment.connectionErrorTraceId : null;
   const hasConnectionFailure = enabled && props.environment.connectionError !== null;
+
   const freeze = enabled
     ? hostFreezeNotice(props.environment.environmentLabel, serverConfig?.lastEventLoopStall, m)
     : null;
+
   const isRetrying =
     enabled &&
     (props.environment.connectionState === "connecting" ||
       props.environment.connectionState === "reconnecting");
+
   const handleSave = async () => {
     const result = await props.onUpdate(props.environment.environmentId, {
       label: label.trim(),
       displayUrl: url.trim(),
     });
+
     if (AsyncResult.isSuccess(result)) {
       props.onToggle();
+
       return;
     }
+
     const error = Cause.squash(result.cause);
     Dialog.alert(
       gt("Could not update environment"),

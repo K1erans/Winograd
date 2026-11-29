@@ -6,6 +6,7 @@ import {
   resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
+import { Predicate } from "effect";
 
 function providerSupportsManualCompaction(
   provider: ProviderInstanceEntry | null | undefined,
@@ -22,10 +23,12 @@ export function hasAvailableCompactionProvider(input: {
   const driverProviders = input.providers.filter(
     (provider) => provider.driverKind === input.driverKind,
   );
+
   const lockedContinuationGroupKey = input.lockedInstanceId
     ? driverProviders.find((provider) => provider.instanceId === input.lockedInstanceId)
         ?.continuationGroupKey
     : undefined;
+
   const compatibleProviders = lockedContinuationGroupKey
     ? driverProviders.filter(
         (provider) => provider.continuationGroupKey === lockedContinuationGroupKey,
@@ -42,12 +45,13 @@ export function formatContextWindowCompactionMessage(
   resolve: MessageResolver = m,
   locale: string = getActiveLocale(),
 ): string {
-  if (typeof autoCompactThreshold === "number" && autoCompactThreshold > 0) {
+  if (Predicate.isNumber(autoCompactThreshold) && autoCompactThreshold > 0) {
     return resolve(
       msg("Compacts automatically at about {tokens} tokens.", {
         tokens: autoCompactThreshold.toLocaleString(locale),
       }),
     );
   }
+
   return resolve(msg("Context compacts automatically when needed."));
 }

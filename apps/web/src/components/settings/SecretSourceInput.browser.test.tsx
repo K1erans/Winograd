@@ -7,6 +7,7 @@ import { SecretSourceInput } from "./SecretSourceInput";
 
 const personal = SecretProviderId.make("personal");
 const work = SecretProviderId.make("work");
+
 const sources = [
   { id: personal, kind: SecretProviderKind.make("one_password"), label: "Personal" },
   { id: work, kind: SecretProviderKind.make("one_password"), label: "Work" },
@@ -24,6 +25,7 @@ describe("SecretSourceInput", () => {
   it("moves a reference to another provider only once one is committed for it", async () => {
     const onSecretChange = vi.fn();
     const onValidityChange = vi.fn();
+
     await using screen = await render(
       <SecretSourceInput
         aria-label="API key"
@@ -51,6 +53,7 @@ describe("SecretSourceInput", () => {
 
   it("removes the reference when its field is cleared", async () => {
     const onSecretChange = vi.fn();
+
     await using screen = await render(
       <SecretSourceInput
         aria-label="API key"
@@ -71,6 +74,7 @@ describe("SecretSourceInput", () => {
   it("rejects a reference 1Password cannot read", async () => {
     const onSecretChange = vi.fn();
     const onValidityChange = vi.fn();
+
     await using screen = await render(
       <SecretSourceInput
         aria-label="API key"

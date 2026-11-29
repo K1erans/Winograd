@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
@@ -10,7 +10,7 @@ function environment(
   isEnabled: boolean,
 ): WorkspaceEnvironment {
   return {
-    environmentId: environmentId as EnvironmentId,
+    environmentId: EnvironmentId.make(environmentId),
     environmentLabel,
     displayUrl: "",
     isRelayManaged: false,

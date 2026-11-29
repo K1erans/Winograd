@@ -5,29 +5,37 @@ import type { Stack as NativeStack } from "react-native-screens";
 import { expect, it, vi } from "vite-plus/test";
 
 type ScreenProps = ComponentProps<typeof NativeStack.Screen>;
+
 const screens = vi.hoisted(() => new Map<string, ScreenProps>());
 
 vi.mock("react-native", () => ({
-  StyleSheet: { flatten: (style: unknown) => style },
+  StyleSheet: { flatten: <Style,>(style: Style) => style },
   View: ({ children }: { children?: ReactNode }) => children,
 }));
+
 vi.mock("react-native-screens", () => ({
   Stack: {
     Host: ({ children }: { children?: ReactNode }) => children,
     Screen: (props: ScreenProps) => {
       screens.set(props.screenKey, props);
+
       return null;
     },
   },
 }));
+
 vi.mock("@react-navigation/native", () => ({
   NavigationContext: createContext(undefined),
   NavigationRouteContext: createContext(undefined),
   usePreventRemoveContext: () => ({ preventedRoutes: {} }),
 }));
+
 vi.mock("@react-navigation/native-stack", () => ({ NativeStackView: () => null }));
+
 vi.mock("./V5StackHeader.ios", () => ({ V5StackHeader: () => null }));
+
 vi.mock("./NativeColumnContent.ios", () => ({ NativeColumnContent: () => null }));
+
 vi.mock("./NativeScrollViewMarker", () => ({
   NativeScrollEdgeEffectsContext: createContext(undefined),
 }));
@@ -38,13 +46,16 @@ const home = { key: "home", name: "Home" };
 const thread = { key: "thread", name: "Thread" };
 
 function fire(key: string, event: "onWillAppear" | "onWillDisappear" | "onDidDisappear") {
+  // SAFETY: the navigator's screen lifecycle handlers ignore the native event argument.
   const handler = screens.get(key)?.[event] as (() => void) | undefined;
+
   if (!handler) throw new Error(`No ${event} for ${key}`);
   act(() => handler());
 }
 
 it("forgets native Back when a full-screen presentation covers the top card", () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
   const state: StackNavigationState<ParamListBase> = {
     key: "stack",
     type: "stack",
@@ -54,19 +65,24 @@ it("forgets native Back when a full-screen presentation covers the top card", ()
     routes: [home, thread],
     preloadedRoutes: [],
   };
+
   const navigation = { getState: () => state, emit: vi.fn(), dispatch: vi.fn() };
+
   const descriptor = (route: typeof home) => ({
     route,
     navigation,
     options: {},
     render: () => null,
   });
+
   const onNativePopChange = vi.fn();
   const root = createRoot(document.createElement("div"));
+
   try {
     act(() =>
       root.render(
         <V5CardStackView
+          // SAFETY: the view reads only these navigator props; the rest of its props are unused here.
           {...({
             state,
             navigation,

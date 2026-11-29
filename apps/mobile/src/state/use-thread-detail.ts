@@ -16,9 +16,11 @@ import { useThreadSelection } from "./use-thread-selection";
 const EMPTY_THREAD_PROJECTION_ATOM = Atom.make<EnvironmentThread | null>(null).pipe(
   Atom.withLabel("mobile-thread-projection:empty"),
 );
+
 const EMPTY_THREAD_STRUCTURE_ATOM = Atom.make<EnvironmentThreadStructure | null>(null).pipe(
   Atom.withLabel("mobile-thread-structure:empty"),
 );
+
 const EMPTY_VISIBLE_TURN_ITEMS_ATOM = Atom.make<
   OrchestrationV2ThreadProjection["visibleTurnItems"]
 >(Object.freeze([])).pipe(Atom.withLabel("mobile-thread-visible-turn-items:empty"));
@@ -30,6 +32,7 @@ export interface ThreadDetailTarget {
 
 export function useSelectedThreadDetailState() {
   const { selectedThreadDetailRef } = useThreadSelection();
+
   return useEnvironmentThread(
     selectedThreadDetailRef?.environmentId ?? null,
     selectedThreadDetailRef?.threadId ?? null,
@@ -58,6 +61,7 @@ export function useQuietThreadStructure(
 
 export function useSelectedThreadProjection(): EnvironmentThread | null {
   const { selectedThreadDetailRef } = useThreadSelection();
+
   return useThreadProjection({
     environmentId: selectedThreadDetailRef?.environmentId ?? null,
     threadId: selectedThreadDetailRef?.threadId ?? null,
@@ -79,6 +83,7 @@ function useThreadVisibleTurnItems(
 
 export function useSelectedThreadVisibleTurnItems(): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const { selectedThreadDetailRef } = useThreadSelection();
+
   return useThreadVisibleTurnItems({
     environmentId: selectedThreadDetailRef?.environmentId ?? null,
     threadId: selectedThreadDetailRef?.threadId ?? null,
@@ -96,11 +101,13 @@ export function useThreadWorktreePath(ref: ScopedThreadRef | null) {
 
 export function useSelectedThreadWorktreePath() {
   const { selectedThreadDetailRef } = useThreadSelection();
+
   return useThreadWorktreePath(selectedThreadDetailRef);
 }
 
 export function useSelectedThreadPendingRequests() {
   const { selectedThreadDetailRef } = useThreadSelection();
+
   return useAtomValue(
     selectedThreadDetailRef === null
       ? EMPTY_PENDING_REQUESTS_ATOM

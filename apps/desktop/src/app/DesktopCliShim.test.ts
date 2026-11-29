@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { type CliShimTarget, renderCliShim } from "./DesktopCliShim.ts";
 
 const directories: Array<string> = [];
+
 afterEach(() => {
   for (const directory of directories.splice(0)) {
     NodeFS.rmSync(directory, { recursive: true, force: true });
@@ -18,6 +19,7 @@ afterEach(() => {
 const tempRoot = () => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-shim-"));
   directories.push(root);
+
   return root;
 };
 
@@ -29,6 +31,7 @@ const writeExecutable = (path: string, content: string) => {
 const writeShim = (root: string, target: CliShimTarget) => {
   const shim = NodePath.join(root, "bin", "wino");
   writeExecutable(shim, renderCliShim({ target, shimPath: shim, t3Home: `${root}/home` }));
+
   return shim;
 };
 
@@ -64,6 +67,7 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
     ].join("\n"),
   );
   const shim = writeShim(root, { kind: "appimage", appImage, executableName: "t3code" });
+
   return { root, image, appImage, shim };
 };
 
@@ -90,15 +94,19 @@ const lines = (stream: NodeJS.ReadableStream) => {
     const parts = buffer.split("\n");
     buffer = parts.pop()!;
     seen.push(...parts);
+
     for (const wake of waiters.splice(0)) wake();
   });
+
   const until = async (match: (line: string) => boolean) => {
     for (;;) {
       const line = seen.find(match);
+
       if (line !== undefined) return line;
       await new Promise<void>((resolve) => waiters.push(resolve));
     }
   };
+
   return { seen, until };
 };
 
@@ -114,20 +122,25 @@ describe("renderCliShim", () => {
     "keeps the AppImage mounted until the server exits after %s to %s",
     async (signal, target) => {
       const { root, shim } = fakeAppImage(true, SLOW_SERVER);
+
       const child = NodeChildProcess.spawn(shim, [], {
         detached: true,
         env: { PATH: process.env.PATH },
         stdio: ["pipe", "pipe", "ignore", "pipe"],
       });
+
       let mounter: number | undefined;
+
       try {
         const stdout = lines(child.stdout!);
+        // SAFETY: the code under test only touches the NodeJS.ReadableStream members this fake provides.
         const events = lines(child.stdio[3] as NodeJS.ReadableStream);
         const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
         await stdout.until((line) => line === "ready");
         mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
 
         process.kill(target === "the launcher" ? child.pid! : -child.pid!, signal);
+
         if (target === "every process") process.kill(mounter, signal);
         // The shell runs pending traps in ascending signal number, and WINCH outnumbers TERM and
         // HUP, so a mounter that also got the group signal unmounts before it answers this probe.
@@ -142,6 +155,7 @@ describe("renderCliShim", () => {
       } finally {
         for (const pid of [-child.pid!, mounter]) {
           if (pid === undefined) continue;
+
           try {
             process.kill(pid, "SIGKILL");
           } catch {}
@@ -172,11 +186,13 @@ describe("renderCliShim", () => {
   it("keeps the install's T3 home under sudo, unless one is set", () => {
     const root = tempRoot();
     writeExecutable(NodePath.join(root, "app"), REPORTER);
+
     const shim = writeShim(root, {
       kind: "direct",
       executable: NodePath.join(root, "app"),
       entry: "/bin.mjs",
     });
+
     expect(run(shim, []).stdout).toContain(`home=${root}/home`);
     expect(run(shim, [], { T3CODE_HOME: "/elsewhere" }).stdout).toContain("home=/elsewhere");
     const relative = NodeChildProcess.spawnSync("./bin/wino", [], { cwd: root, encoding: "utf8" });
@@ -187,11 +203,13 @@ describe("renderCliShim", () => {
     const root = tempRoot();
     const executable = NodePath.join(root, "opt", "Winograd", "t3code");
     writeExecutable(executable, REPORTER);
+
     const shim = writeShim(root, {
       kind: "direct",
       executable,
       entry: "/opt/T3's/app.asar/bin.mjs",
     });
+
     expect(run(shim, ["browser", "setup"]).stdout.split("\n").slice(1)).toEqual([
       "/opt/T3's/app.asar/bin.mjs",
       "browser",
@@ -202,20 +220,24 @@ describe("renderCliShim", () => {
 
   it("writes a Windows launcher that keeps cmd from reinterpreting paths", () => {
     const executable = "C:\\Apps\\R&whoami&X 100%\\!CHANNEL!\\Winograd.exe";
+
     const script = renderCliShim({
       target: { kind: "windows", executable, entry: "C:\\Apps\\server.asar\\bin.mjs" },
       shimPath: "C:\\Users\\José\\.t3\\bin\\wino.cmd",
       t3Home: "C:\\Users\\José\\.t3",
     });
+
     const lines = script.split("\r\n");
     expect(lines).toContain("setlocal EnableExtensions DisableDelayedExpansion");
     expect(lines).toContain("chcp 65001 >nul");
     expect(lines).toContain(
       'if exist "C:\\Apps\\R&whoami&X 100%%\\!CHANNEL!\\Winograd.exe" goto run',
     );
+
     const bare = lines.filter(
       (line) => line.includes("whoami") && !/"[^"]*whoami[^"]*"/.test(line),
     );
+
     expect(bare).toEqual([]);
     expect(lines).toContain('set "T3CODE_CLI_PATH=C:\\Users\\José\\.t3\\bin\\wino.cmd"');
   });

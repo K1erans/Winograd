@@ -27,12 +27,15 @@ export const pruneExpiredReplayMarkers = Effect.fn("replayMarkers.pruneExpired")
   const path = yield* Path.Path;
   const { secretsDir } = yield* ServerConfig.ServerConfig;
   const cutoff = (yield* Clock.currentTimeMillis) - Duration.toMillis(REPLAY_MARKER_MAX_AGE);
+
   const markers = (yield* fileSystem.readDirectory(secretsDir)).filter(
     (name) =>
       name.endsWith(".bin") && REPLAY_MARKER_PREFIXES.some((prefix) => name.startsWith(prefix)),
   );
+
   const [removed, failures] = yield* Effect.partition(markers, (name) => {
     const markerPath = path.join(secretsDir, name);
+
     return fileSystem.stat(markerPath).pipe(
       Effect.flatMap((info) =>
         Option.exists(info.mtime, (mtime) => mtime.getTime() < cutoff)
@@ -42,11 +45,13 @@ export const pruneExpiredReplayMarkers = Effect.fn("replayMarkers.pruneExpired")
       Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
     );
   });
+
   yield* Effect.annotateCurrentSpan({
     "replay_markers.matched": markers.length,
     "replay_markers.removed": removed.filter(Boolean).length,
     "replay_markers.failed": failures.length,
   });
+
   if (failures.length > 0) {
     yield* Effect.logWarning("Failed to prune some replay markers", {
       failed: failures.length,

@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { competingBetween, describeFailure, percentile } from "./report.ts";
@@ -21,6 +22,8 @@ describe("competingBetween", () => {
   });
 });
 
+class TimeoutError extends Schema.TaggedError<TimeoutError>()("TimeoutError", {}) {}
+
 describe("describeFailure", () => {
   it.each([
     ["a plain error", new Error("boom"), "boom"],
@@ -29,7 +32,7 @@ describe("describeFailure", () => {
       new Error("RpcClientError", { cause: new Error("Command x was already handled") }),
       "RpcClientError: Command x was already handled",
     ],
-    ["a tagged error with no message", { _tag: "TimeoutError" }, "TimeoutError"],
+    ["a tagged error with no message", new TimeoutError(), "TimeoutError"],
     [
       "a cause that repeats its wrapper",
       new Error("lost: gone", { cause: new Error("gone") }),

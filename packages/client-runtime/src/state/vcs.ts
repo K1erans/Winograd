@@ -49,6 +49,7 @@ const serverRefsRevisionAtom = Atom.family((_key: string) => Atom.make(0).pipe(A
 const OFFLINE_BRANCH_LIST_LIMIT = 100;
 const VCS_REFS_IDLE_TTL_MS = 30_000;
 const VCS_STATUS_IDLE_TTL_MS = 10_000;
+
 const VCS_REFS_RETRY_SCHEDULE = Schedule.exponential("1 second").pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.seconds(30))),
@@ -81,10 +82,13 @@ export const commitVcsRefsRefresh = Effect.fn("CachedVcsRefsState.commitRefresh"
     Effect.gen(function* () {
       const stateAtom = vcsRefsCacheStateAtom({ environmentId: input.environmentId });
       const state = registry.get(stateAtom);
+
       if (state.revision !== input.expectedRevision) {
         return false;
       }
+
       let persistedCacheReadable = state.persistedCacheReadable;
+
       if (input.persist) {
         if (!persistedCacheReadable) {
           persistedCacheReadable = yield* cache.clearVcsRefs(input.environmentId).pipe(
@@ -101,6 +105,7 @@ export const commitVcsRefsRefresh = Effect.fn("CachedVcsRefsState.commitRefresh"
             ),
           );
         }
+
         yield* cache.saveVcsRefs(input.environmentId, input.cwd, input.refs).pipe(
           Effect.catch((error) =>
             Effect.logWarning("Could not persist cached Git refs.").pipe(
@@ -112,6 +117,7 @@ export const commitVcsRefsRefresh = Effect.fn("CachedVcsRefsState.commitRefresh"
             ),
           ),
         );
+
         if (persistedCacheReadable !== state.persistedCacheReadable) {
           registry.update(stateAtom, (current) =>
             current.revision === input.expectedRevision
@@ -120,6 +126,7 @@ export const commitVcsRefsRefresh = Effect.fn("CachedVcsRefsState.commitRefresh"
           );
         }
       }
+
       return true;
     }),
   );
@@ -140,6 +147,7 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
   const cache = yield* Persistence.EnvironmentCacheStore;
   const environmentId = supervisor.target.environmentId;
   const useCache = canUseVcsRefsCache(input);
+
   const cached =
     useCache && persistedCacheReadable
       ? yield* cache.loadVcsRefs(environmentId, input.cwd).pipe(
@@ -155,18 +163,22 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
           ),
         )
       : Option.none<VcsListRefsResult>();
+
   const refresh = Effect.fn("CachedVcsRefsState.refresh")(function* () {
     const revisionAtom = serverRefsRevisionAtom(
       `${environmentId.length}:${environmentId}${input.cwd}`,
     );
+
     const bypassServerSnapshot =
       expectedRevision !== undefined &&
       registry !== undefined &&
       expectedRevision > registry.get(revisionAtom);
+
     const refs = yield* request(
       WS_METHODS.vcsListRefs,
       bypassServerSnapshot ? { ...input, refresh: true } : input,
     ).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
     const persist = cache.saveVcsRefs(environmentId, input.cwd, refs).pipe(
       Effect.catch((error) =>
         Effect.logWarning("Could not persist cached Git refs.").pipe(
@@ -178,10 +190,13 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
         ),
       ),
     );
+
     if (expectedRevision === undefined || registry === undefined) {
       if (useCache) yield* persist;
+
       return Option.some(refs);
     }
+
     const committed = yield* commitVcsRefsRefresh(registry, cache, {
       environmentId,
       cwd: input.cwd,
@@ -189,7 +204,9 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
       expectedRevision,
       persist: useCache,
     });
+
     if (committed && bypassServerSnapshot) registry.set(revisionAtom, expectedRevision);
+
     return committed ? Option.some(refs) : Option.none<VcsListRefsResult>();
   });
 
@@ -201,6 +218,7 @@ export const makeCachedVcsRefsChanges = Effect.fn("CachedVcsRefsState.makeChange
       }),
     ),
   );
+
   const refreshedRefs = SubscriptionRef.changes(supervisor.session).pipe(
     Stream.map(Option.getOrNull),
     Stream.changes,
@@ -247,6 +265,7 @@ function cachedVcsRefsChanges(
     Stream.unwrap(
       Effect.gen(function* () {
         const registry = yield* AtomRegistry.AtomRegistry;
+
         return yield* makeCachedVcsRefsChanges(
           input,
           expectedRevision,
@@ -267,10 +286,13 @@ export function createVcsEnvironmentAtoms<R, E>(
    * cached page atom and collapsing paginated ref lists mid-scroll.
    */
   const listRefsFamily = Atom.family((key: string) => {
+    // SAFETY: the family key is always JSON.stringify([environmentId, input]).
     const [environmentId, input] = JSON.parse(key) as [EnvironmentId, VcsListRefsInput];
+
     return runtime
       .atom((get) => {
         const state = get(vcsRefsCacheStateAtom({ environmentId }));
+
         return cachedVcsRefsChanges(
           environmentId,
           input,
@@ -283,10 +305,12 @@ export function createVcsEnvironmentAtoms<R, E>(
         Atom.withLabel(`environment-data:vcs:list-refs:${key}`),
       );
   });
+
   const listRefs = (target: {
     readonly environmentId: EnvironmentId;
     readonly input: VcsListRefsInput;
   }) => listRefsFamily(JSON.stringify([target.environmentId, target.input]));
+
   const invalidateRefs = (
     target: { readonly environmentId: EnvironmentId; readonly input: { readonly cwd: string } },
     registry: AtomRegistry.AtomRegistry,
@@ -334,9 +358,11 @@ export function createVcsEnvironmentAtoms<R, E>(
       subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.subscribeVcsStatus>) =>
         subscribe(WS_METHODS.subscribeVcsStatus, input).pipe(
           Stream.mapAccum(
+            // SAFETY: widens the initial null to the accumulator's declared state type.
             () => null as VcsStatusResult | null,
             (current, event) => {
               const next = applyGitStatusStreamEvent(current, event);
+
               return [next, [next]] as const;
             },
           ),
@@ -413,6 +439,9 @@ export function createVcsEnvironmentAtoms<R, E>(
 }
 
 export * from "./gitActions.ts";
+
 export * from "./vcsAction.ts";
+
 export * from "./vcsRef.ts";
+
 export * from "./vcsStatusRevalidation.ts";

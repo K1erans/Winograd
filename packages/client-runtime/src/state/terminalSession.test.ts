@@ -97,16 +97,20 @@ describe("terminal session reducers", () => {
           ? retainTerminalSnapshotHistory(history, budget)
           : { history, historySequenceState }),
       };
+
       const clientBudget = attach ? 8_192 : budget;
+
       let state = applyTerminalAttachStreamEvent(
         EMPTY_TERMINAL_BUFFER_STATE,
         { type: "snapshot", snapshot },
         clientBudget,
       );
+
       const initial = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR);
       const replayed = historySequenceState === undefined ? "" : history;
       expect(initial).toMatchObject({ type: "reset", data: replayed });
       let cursor = initial.cursor;
+
       for (const data of [...chunks, "ok"]) {
         state = applyTerminalAttachStreamEvent(
           state,
@@ -119,6 +123,7 @@ describe("terminal session reducers", () => {
         );
         cursor = update.cursor;
       }
+
       expect(terminalOutputText(state.output)).toBe(replayed + (escapeReplay ?? "") + "ok");
     },
   );
@@ -142,6 +147,7 @@ describe("terminal session reducers", () => {
         },
       ],
     })[0]!;
+
     const attached = applyTerminalAttachStreamEvent(EMPTY_TERMINAL_BUFFER_STATE, {
       type: "error",
       threadId: TARGET.threadId,
@@ -189,6 +195,7 @@ describe("terminal session reducers", () => {
       type: "snapshot",
       snapshot: { ...BASE_SNAPSHOT, cols: 130, rows: 15 },
     });
+
     const activity = {
       type: "activity",
       threadId: TARGET.threadId,
@@ -196,7 +203,9 @@ describe("terminal session reducers", () => {
       hasRunningSubprocess: false,
       label: "Terminal 1",
     } as const;
+
     const narrowed = applyTerminalAttachStreamEvent(attached, { ...activity, cols: 54, rows: 15 });
+
     // Activity from a server without geometry, or a repeat, must not reset the renderer.
     const unchanged = applyTerminalAttachStreamEvent(
       applyTerminalAttachStreamEvent(narrowed, activity),
@@ -213,8 +222,10 @@ describe("terminal session reducers", () => {
       type: "snapshot",
       snapshot: { ...BASE_SNAPSHOT, history: "" },
     });
+
     const cursor = readTerminalOutputUpdate(initial.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
     const data = `${"x".repeat(16_384)}\uFEFF${"y".repeat(20)}`;
+
     const state = applyTerminalAttachStreamEvent(initial, {
       type: "output",
       threadId: TARGET.threadId,
@@ -252,7 +263,9 @@ describe("terminal session reducers", () => {
       { type: "snapshot", snapshot: { ...BASE_SNAPSHOT, history: "é界🙂end" } },
       12,
     );
+
     let cursor = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
+
     for (const [data, expected, retainedBytes] of [
       ["x", "界🙂endx", 11],
       ["yz", "🙂endxyz", 10],
@@ -282,6 +295,7 @@ describe("terminal session reducers", () => {
         { type: "snapshot", snapshot: { ...BASE_SNAPSHOT, history } },
         maxBytes,
       );
+
       expect(terminalOutputText(state.output)).toBe("OK");
 
       // The same text as live output: a mounted terminal still receives every byte, while one
@@ -291,7 +305,9 @@ describe("terminal session reducers", () => {
         { type: "snapshot", snapshot: { ...BASE_SNAPSHOT, history: "" } },
         maxBytes,
       );
+
       const readers = [{ cursor: INITIAL_TERMINAL_OUTPUT_CURSOR, written: "" }];
+
       for (const data of history) {
         live = applyTerminalAttachStreamEvent(
           live,
@@ -299,14 +315,19 @@ describe("terminal session reducers", () => {
           maxBytes,
         );
         readers.push({ cursor: INITIAL_TERMINAL_OUTPUT_CURSOR, written: "" });
+
         for (const reader of readers) {
           const update = readTerminalOutputUpdate(live.output, reader.cursor);
+
           if (update.type === "reset") reader.written = update.data;
+
           if (update.type === "append") reader.written += update.data;
           reader.cursor = update.cursor;
         }
       }
+
       expect(readers[0]!.written).toBe(history);
+
       for (const reader of readers) expect(reader.written).toMatch(replayable);
       expect(terminalOutputText(live.output)).toBe("OK");
     }
@@ -317,8 +338,10 @@ describe("terminal session reducers", () => {
       type: "snapshot",
       snapshot: BASE_SNAPSHOT,
     });
+
     const cursor = readTerminalOutputUpdate(initial.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
     let state = initial;
+
     for (const data of [" one", " two", " three"]) {
       state = applyTerminalAttachStreamEvent(state, {
         type: "output",
@@ -327,6 +350,7 @@ describe("terminal session reducers", () => {
         data,
       });
     }
+
     const update = readTerminalOutputUpdate(state.output, cursor);
     expect(update).toMatchObject({ type: "append", data: " one two three" });
     expect(readTerminalOutputUpdate(state.output, update.cursor).type).toBe("none");
@@ -337,6 +361,7 @@ describe("terminal session reducers", () => {
       type: "snapshot",
       snapshot: { ...BASE_SNAPSHOT, history: "" },
     });
+
     for (let index = 0; index < 512; index += 1) {
       state = applyTerminalAttachStreamEvent(state, {
         type: "output",
@@ -345,20 +370,25 @@ describe("terminal session reducers", () => {
         data: "history\r\n",
       });
     }
+
     const cursor = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
+
     const next = applyTerminalAttachStreamEvent(state, {
       type: "output",
       threadId: TARGET.threadId,
       terminalId: TARGET.terminalId,
       data: "latest\r\n",
     });
+
     let historicalChunkReads = 0;
+
     const chunks = next.output.chunks.map((chunk, index) =>
       index < state.output.chunks.length
         ? {
             ...chunk,
             get startOffset() {
               historicalChunkReads += 1;
+
               return chunk.startOffset;
             },
           }
@@ -377,17 +407,21 @@ describe("terminal session reducers", () => {
       type: "snapshot",
       snapshot: { ...BASE_SNAPSHOT, history: "" },
     });
+
     const staleCursor = readTerminalOutputUpdate(
       initial.output,
       INITIAL_TERMINAL_OUTPUT_CURSOR,
     ).cursor;
+
     const first = applyTerminalAttachStreamEvent(initial, {
       type: "output",
       threadId: TARGET.threadId,
       terminalId: TARGET.terminalId,
       data: "hello",
     });
+
     const caughtUpCursor = readTerminalOutputUpdate(first.output, staleCursor).cursor;
+
     const state = applyTerminalAttachStreamEvent(
       first,
       { type: "output", threadId: TARGET.threadId, terminalId: TARGET.terminalId, data: " world" },
@@ -410,15 +444,18 @@ describe("terminal session reducers", () => {
       type: "snapshot",
       snapshot: BASE_SNAPSHOT,
     });
+
     state = applyTerminalAttachStreamEvent(state, {
       type: "cleared",
       ...TARGET,
       pendingControlSequence: "\u001b]0;Build ",
     });
+
     for (const data of ["pro", "gress"]) {
       state = applyTerminalAttachStreamEvent(state, { type: "output", ...TARGET, data });
       expect(terminalOutputText(state.output)).toBe("");
     }
+
     state = applyTerminalAttachStreamEvent(state, {
       type: "output",
       ...TARGET,
@@ -432,6 +469,7 @@ describe("terminal session reducers", () => {
       type: "snapshot",
       snapshot: BASE_SNAPSHOT,
     });
+
     let cursor = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
     const attachedGeneration = state.output.generation;
     // A socket reconnect resubscribes the same stream, so the server's new snapshot gets no seed.
@@ -457,12 +495,14 @@ describe("terminal session reducers", () => {
       data: `hello${erase}`,
     });
     expect(terminalOutputText(state.output)).toBe("");
+
     const afterClear = applyTerminalAttachStreamEvent(state, {
       type: "output",
       threadId: TARGET.threadId,
       terminalId: TARGET.terminalId,
       data: "next",
     });
+
     expect(terminalOutputText(afterClear.output)).toBe("next");
     state = applyTerminalAttachStreamEvent(state, {
       type: "restarted",
@@ -482,11 +522,14 @@ describe("terminal session reducers", () => {
       type: "snapshot",
       snapshot: BASE_SNAPSHOT,
     });
+
     const cursor = readTerminalOutputUpdate(first.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
+
     const next = applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
       type: "snapshot",
       snapshot: { ...BASE_SNAPSHOT, history: "other" },
     });
+
     expect(next.output.resetVersion).toBe(first.output.resetVersion);
     expect(next.output.nextOffset).toBe(first.output.nextOffset);
     expect(readTerminalOutputUpdate(next.output, cursor)).toMatchObject({
@@ -501,8 +544,10 @@ describe("terminal session reducers", () => {
       type: "snapshot",
       snapshot: { ...BASE_SNAPSHOT, history: "" },
     });
+
     let cursor = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
     const writes = Array.from({ length: 1200 }, (_, index) => ["x", "é", "界", "🙂"][index % 4]!);
+
     for (const [index, data] of writes.entries()) {
       state = applyTerminalAttachStreamEvent(state, {
         type: "output",
@@ -510,8 +555,10 @@ describe("terminal session reducers", () => {
         terminalId: TARGET.terminalId,
         data,
       });
+
       if (index === 99) cursor = readTerminalOutputUpdate(state.output, cursor).cursor;
     }
+
     expect(readTerminalOutputUpdate(state.output, cursor)).toMatchObject({
       type: "append",
       data: writes.slice(100).join(""),

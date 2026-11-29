@@ -7,7 +7,9 @@ import { setFreshSessionPending, useComposerDraftSettings } from "../../state/us
 /** Shown while `/clear` is armed; dismissing it keeps the current session. */
 export function FreshSessionNotice(props: { readonly threadKey: string }) {
   const gt = useGT();
+
   if (useComposerDraftSettings(props.threadKey).freshContext !== true) return null;
+
   return (
     <View className="px-4 pb-3">
       <Notice

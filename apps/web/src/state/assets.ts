@@ -13,14 +13,17 @@ import { isElectron } from "../env";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentProjectClonesAtom } from "./projectClones";
 import { environmentSession } from "./session";
+import { Predicate } from "effect";
 
 const localMediaEnvironment = Atom.make((get) => {
   if (!isElectron) return null;
   const environmentId = get(primaryEnvironmentIdAtom);
+
   if (environmentId === null) return null;
   const connection = get(environmentSession.preparedConnectionValueAtom(environmentId));
   const config = get(environmentSession.initialConfigValueAtom(environmentId));
-  return connection._tag === "None" || config === null
+
+  return Predicate.isTagged(connection, "None") || config === null
     ? null
     : { environmentId, httpBaseUrl: connection.value.httpBaseUrl };
 });

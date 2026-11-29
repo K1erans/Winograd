@@ -1,5 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useThreadActions } from "./useThreadActions";
@@ -20,64 +21,98 @@ const commands = vi.hoisted(() => ({
   unsnooze: vi.fn(),
   reorderActive: vi.fn(),
 }));
+
 const router = vi.hoisted(() => {
   const listeners = new Set<(event: { action: { type: string } }) => void>();
+
   return {
     navigate: vi.fn(async () => {}),
+    // SAFETY: route params start empty; cases add only string params.
     state: { location: { href: "/" }, matches: [{ params: {} as Record<string, string> }] },
     history: {
       listeners,
       subscribe: (listener: (event: { action: { type: string } }) => void) => {
         listeners.add(listener);
+
         return () => listeners.delete(listener);
       },
     },
   };
 });
+
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.fn() }));
+
 vi.mock("../state/session", async (original) => ({
   ...(await original<typeof import("../state/session")>()),
   readEnvironmentScope: () => true,
 }));
+
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
-  useCallback: (callback: unknown) => callback,
-  useMemo: (create: () => unknown) => create(),
-  useRef: (value: unknown) => ({ current: value }),
+  useCallback: <T>(callback: T) => callback,
+  useMemo: <T>(create: () => T) => create(),
+  useRef: <T>(value: T) => ({ current: value }),
 }));
+
 vi.mock("@tanstack/react-router", () => ({ useRouter: () => router }));
+
 vi.mock("./useSettings", () => ({ useClientSettings: () => false }));
+
 vi.mock("./useHandleNewThread", () => ({
   useNewThreadHandler: () => async () => {
     router.state.location.href = "/draft/project";
   },
 }));
+
 vi.mock("../composerDraftStore", () => ({ useComposerDraftStore: () => vi.fn() }));
+
 vi.mock("../lib/composerDraftUploads", () => ({ releaseComposerDraftUploads: vi.fn() }));
+
 vi.mock("../terminalUiStateStore", () => ({ useTerminalUiStateStore: () => vi.fn() }));
+
 vi.mock("../uiStateStore", () => ({ useUiStateStore: () => vi.fn() }));
+
 vi.mock("../lib/announce", () => ({ announce: vi.fn(), cancelAnnouncement: vi.fn() }));
+
 vi.mock("../lib/archivedThreadsState", () => ({ refreshArchivedThreadsForEnvironment: vi.fn() }));
-const threadShell = vi.hoisted(() => ({
-  title: "Thread",
-  pinOrderKey: "a0",
-  pinnedAt: null as string | null,
-  activeOrderKey: null as string | null,
-  unsettledAt: null as string | null,
-  snoozedUntil: null as string | null,
-  projectId: "project",
-  environmentId: "undo-env",
-  session: null,
-}));
+
+interface ThreadShellFixture {
+  title: string;
+  pinOrderKey: string;
+  pinnedAt: string | null;
+  activeOrderKey: string | null;
+  unsettledAt: string | null;
+  snoozedUntil: string | null;
+  projectId: string;
+  environmentId: string;
+  session: null;
+}
+
+const threadShell = vi.hoisted(
+  (): ThreadShellFixture => ({
+    title: "Thread",
+    pinOrderKey: "a0",
+    pinnedAt: null,
+    activeOrderKey: null,
+    unsettledAt: null,
+    snoozedUntil: null,
+    projectId: "project",
+    environmentId: "undo-env",
+    session: null,
+  }),
+);
+
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
 const shellLoaded = vi.hoisted(() => ({ current: true }));
+
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readEnvironmentServerConfigLoaded: () => true,
   readThreadShell: () => (shellLoaded.current ? threadShell : null),
 }));
+
 vi.mock("../state/use-atom-command", () => ({
-  useAtomCommand: (command: unknown) => {
+  useAtomCommand: (command: (typeof threadEnvironment)[keyof typeof threadEnvironment]) => {
     switch (command) {
       case threadEnvironment.pin:
         return commands.pin;
@@ -109,17 +144,21 @@ const target = {
   environmentId: EnvironmentId.make("undo-env"),
   threadId: ThreadId.make("thread"),
 };
+
 function currentUndo() {
   const notice = useThreadUndoNotice.getState().notice;
   expect(notice).not.toBeNull();
+
   return notice!.undo;
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
+
   for (const command of Object.values(commands)) {
-    command.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
+    command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
+
   router.navigate.mockClear();
   router.state.location.href = "/";
   router.state.matches[0]!.params = {};
@@ -129,6 +168,7 @@ beforeEach(() => {
   threadShell.snoozedUntil = null;
   shellLoaded.current = true;
 });
+
 afterEach(() => {
   vi.runAllTimers();
   vi.useRealTimers();
@@ -145,10 +185,12 @@ describe("concurrent thread action Undo", () => {
     "%s retains one undo for concurrent successful requests",
     async (handler, action, inverse, notice) => {
       const actions = useThreadActions();
+
       const run = () =>
         handler === "snoozeThread"
           ? actions.snoozeThread(target, "2099-01-01T09:00:00.000Z")
           : actions[handler](target);
+
       await Promise.all([run(), run()]);
       expect(commands[action]).toHaveBeenCalledTimes(2);
       expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: notice, count: 1 });
@@ -256,7 +298,7 @@ describe("archive navigation", () => {
     let finishArchive!: () => void;
     commands.archive.mockReturnValue(
       new Promise((resolve) => {
-        finishArchive = () => resolve({ _tag: "Success", value: undefined });
+        finishArchive = () => resolve(AsyncResult.success(undefined));
       }),
     );
     const archived = useThreadActions().archiveThread(target);
@@ -279,7 +321,8 @@ describe("delete navigation", () => {
     };
     commands.delete.mockImplementation(async () => {
       for (const listener of router.history.listeners) listener({ action: { type } });
-      return { _tag: "Success", value: undefined };
+
+      return AsyncResult.success(undefined);
     });
     expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
     expect(router.navigate).toHaveBeenCalledTimes(fallsBack ? 1 : 0);
@@ -350,7 +393,7 @@ describe("settle and snooze Undo", () => {
   it("stops settle restoration if restoring the pin fails", async () => {
     threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
     threadShell.snoozedUntil = "2030-01-01T09:00:00.000Z";
-    commands.pin.mockResolvedValue({ _tag: "Failure", cause: Cause.fail(new Error("Pin failed")) });
+    commands.pin.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("Pin failed"))));
     vi.spyOn(toastManager, "add").mockReturnValue("toast");
     await useThreadActions().settleThread(target);
     await currentUndo()();
@@ -361,7 +404,7 @@ describe("settle and snooze Undo", () => {
 
   describe("a settle still waiting to sync", () => {
     const snoozedUntil = "2030-01-01T09:00:00.000Z";
-    const cancelledOnDevice = { _tag: "Success", value: { sequence: 0, cancelledOnDevice: true } };
+    const cancelledOnDevice = AsyncResult.success({ sequence: 0, cancelledOnDevice: true });
 
     it("re-snoozes a thread whose queued snooze the settle replaced", async () => {
       // Snoozed offline: the queued snooze shows the thread snoozed.
@@ -416,11 +459,13 @@ describe("settle and snooze Undo", () => {
 
 describe("archive and delete Undo expiry", () => {
   const otherThread = { environmentId: target.environmentId, threadId: ThreadId.make("other") };
+
   const otherEnvironment = {
     environmentId: EnvironmentId.make("other-env"),
     threadId: target.threadId,
   };
-  const failure = { _tag: "Failure", cause: Cause.fail(new Error("Request failed")) };
+
+  const failure = AsyncResult.failure(Cause.fail(new Error("Request failed")));
 
   describe.each(["archiveThread", "deleteThread"] as const)("%s", (lifecycle) => {
     it.each([
@@ -432,11 +477,13 @@ describe("archive and delete Undo expiry", () => {
       async (handler, inverse) => {
         const sidebar = useThreadActions();
         const header = useThreadActions();
+
         for (const ref of [otherThread, otherEnvironment, target]) {
           await (handler === "snoozeThread"
             ? sidebar.snoozeThread(ref, "2099-01-01T09:00:00.000Z")
             : sidebar[handler](ref));
         }
+
         const staleUndo = currentUndo();
         await header[lifecycle](target);
         await staleUndo();

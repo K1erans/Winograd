@@ -29,10 +29,14 @@ export function planClaudeSkillDispatch(
     const name = match[2] ?? "";
     const skill = skills.get(name);
     const start = (match.index ?? 0) + (match[1]?.length ?? 0);
+
     if (!skill || start < mentionsFrom) return [];
+
     return [{ name, skill, start, end: (match.index ?? 0) + match[0].length }];
   });
+
   const last = mentions.at(-1);
+
   if (!last) {
     return undefined;
   }
@@ -42,14 +46,18 @@ export function planClaudeSkillDispatch(
   const annotated = new Set([last.name]);
   let promptWithInlineSlashes = "";
   let cursor = 0;
+
   for (const mention of mentions) {
     promptWithInlineSlashes += `${prompt.slice(cursor, mention.start)}/${mention.name}`;
+
     if (mention.skill.userInvocationOnly === true && !annotated.has(mention.name)) {
       promptWithInlineSlashes += ` [The user invoked this skill. Follow the instructions at: ${mention.skill.path}]`;
       annotated.add(mention.name);
     }
+
     cursor = mention.end;
   }
+
   promptWithInlineSlashes = `${promptWithInlineSlashes}${prompt.slice(cursor)}`.trimEnd();
 
   return {

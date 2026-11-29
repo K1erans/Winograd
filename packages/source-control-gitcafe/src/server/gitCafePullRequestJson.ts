@@ -47,6 +47,7 @@ const Actor = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("unavailable"), actorId: Schema.String }),
 ]);
+
 type Actor = typeof Actor.Type;
 
 const PullState = Schema.Literals(["open", "closed", "merged"]);
@@ -71,6 +72,7 @@ export const GitCafePull = Schema.Struct({
     ),
   ),
 });
+
 export type GitCafePull = typeof GitCafePull.Type;
 
 export const GitCafePulls = Schema.Struct({
@@ -107,6 +109,7 @@ export const GitCafePullDetail = Schema.Struct({
     moderate: Schema.Boolean,
   }),
 });
+
 export type GitCafePullDetail = typeof GitCafePullDetail.Type;
 
 const CommentCapabilities = Schema.Struct({
@@ -133,6 +136,7 @@ const GitCafeComment = Schema.Struct({
   resolvedAt: Schema.NullOr(IsoDateTime),
   capabilities: Schema.optional(CommentCapabilities),
 });
+
 type GitCafeComment = typeof GitCafeComment.Type;
 
 export const GitCafeComments = Schema.Struct({
@@ -217,6 +221,7 @@ const GitCafeStack = Schema.Struct({
     }),
   ),
 });
+
 export type GitCafeStack = typeof GitCafeStack.Type;
 
 export const GitCafeStackEnvelope = Schema.Struct({ stack: Schema.NullOr(GitCafeStack) });
@@ -256,7 +261,9 @@ const GitCafeDiffFile = Schema.Struct({
     ),
   ),
 });
+
 export type GitCafeDiffFile = typeof GitCafeDiffFile.Type;
+
 export const GitCafeDiffFiles = Schema.Array(GitCafeDiffFile);
 
 export const GitCafeDiff = Schema.Struct({
@@ -310,17 +317,23 @@ interface RepositoryOnHost {
 
 function toActor(actor: Actor, host: string): PullRequestActor | null {
   if (actor.kind === "unavailable") return null;
-  return {
+
+  const result: PullRequestActor = {
     login: actor.kind === "local" ? actor.handle : actor.login,
     name: actor.kind === "local" ? actor.displayName : null,
-    // A mirrored GitHub account says it is a bot by its account type, not its login.
-    ...((actor.kind === "local" && actor.bot === true) ||
-    (actor.kind === "github" && actor.accountType === "bot")
-      ? { isBot: true }
-      : {}),
     // GitCafe serves its own avatars by path, so a relative one is read against the host.
     avatarUrl: actor.avatarUrl === null ? null : new URL(actor.avatarUrl, `https://${host}`).href,
   };
+
+  // A mirrored GitHub account says it is a bot by its account type, not its login.
+  if (
+    (actor.kind === "local" && actor.bot === true) ||
+    (actor.kind === "github" && actor.accountType === "bot")
+  ) {
+    return { ...result, isBot: true };
+  }
+
+  return result;
 }
 
 export function toReviewers(
@@ -329,6 +342,7 @@ export function toReviewers(
 ): ReadonlyArray<PullRequestActor> {
   return (pull.reviewers ?? []).flatMap(({ actor }) => {
     const reviewer = toActor(actor, host);
+
     return reviewer === null ? [] : [reviewer];
   });
 }
@@ -343,6 +357,7 @@ export function toReviewerCandidates(
 ): ReadonlyArray<PullRequestReviewerCandidate> {
   return candidates.items.flatMap(({ id, actor }) => {
     const reviewer = id === input.authorActorId ? null : toActor(actor, input.host);
+
     return reviewer === null
       ? []
       : [{ ...reviewer, id, kind: "user" as const, isRequested: input.requested.has(id) }];
@@ -351,7 +366,9 @@ export function toReviewerCandidates(
 
 function reviewerLogins(actor: Actor, host: string): ReadonlyArray<string> {
   const reviewer = toActor(actor, host);
+
   if (reviewer === null) return [];
+
   return actor.kind === "github" && actor.linkedProfile
     ? [reviewer.login, actor.linkedProfile.handle]
     : [reviewer.login];
@@ -384,8 +401,10 @@ export function toChangeRequest(
 
 function isViewerAuthor(detail: GitCafePullDetail): boolean {
   const viewer = detail.viewerActorId;
+
   if (viewer == null) return false;
   const { author } = detail;
+
   return (
     author.actorId === viewer ||
     (author.kind === "github" && author.linkedProfile?.actorId === viewer)
@@ -395,6 +414,7 @@ function isViewerAuthor(detail: GitCafePullDetail): boolean {
 export function toViewerPermissions(detail: GitCafePullDetail): PullRequestViewerPermissions {
   const { comment, edit, review, merge, moderate } = detail.capabilities;
   const open = comment && (detail.lockedAt == null || moderate);
+
   return {
     actions: [
       ...(edit && detail.state === "open"
@@ -421,16 +441,16 @@ export function toViewerPermissions(detail: GitCafePullDetail): PullRequestViewe
   };
 }
 
-const REACTIONS: Readonly<Record<string, PullRequestReactionContent>> = {
-  "👍": "thumbs-up",
-  "👎": "thumbs-down",
-  "😄": "laugh",
-  "🎉": "hooray",
-  "😕": "confused",
-  "❤": "heart",
-  "🚀": "rocket",
-  "👀": "eyes",
-};
+const REACTIONS = new Map<string, PullRequestReactionContent>([
+  ["👍", "thumbs-up"],
+  ["👎", "thumbs-down"],
+  ["😄", "laugh"],
+  ["🎉", "hooray"],
+  ["😕", "confused"],
+  ["❤", "heart"],
+  ["🚀", "rocket"],
+  ["👀", "eyes"],
+]);
 
 export const REACTION_EMOJI: Readonly<Record<PullRequestReactionContent, string>> = {
   "thumbs-up": "👍",
@@ -444,28 +464,34 @@ export const REACTION_EMOJI: Readonly<Record<PullRequestReactionContent, string>
 };
 
 export function reactionContent(emoji: string): PullRequestReactionContent | undefined {
-  return REACTIONS[emoji.replaceAll("\uFE0F", "")];
+  return REACTIONS.get(emoji.replaceAll("\uFE0F", ""));
 }
 
 function toReactions(data: typeof GitCafeReactions.Type, host: string) {
   const reactions: Array<PullRequestReaction> = [];
   const byComment = new Map<string, Array<PullRequestReaction>>();
+
   for (const item of data.items) {
     const content = item.emoji.kind === "unicode" ? reactionContent(item.emoji.value) : undefined;
+
     if (content === undefined) continue;
+
     const reaction: PullRequestReaction = {
       content,
       count: item.count,
       actors: item.reactors.flatMap((actor) => {
         const reactor = toActor(actor, host);
+
         return reactor === null ? [] : [reactor.login];
       }),
       viewerHasReacted: item.viewerReactionId !== null,
     };
+
     if (item.subject.kind === "pull_request") reactions.push(reaction);
     else if (item.subject.kind === "pull_request_comment")
       byComment.set(item.subject.id, [...(byComment.get(item.subject.id) ?? []), reaction]);
   }
+
   return { reactions, byComment };
 }
 
@@ -485,45 +511,70 @@ export function toActivity(input: {
 }): ProviderChangeRequestActivity {
   const { host } = input;
   const reactions = input.reactions === undefined ? undefined : toReactions(input.reactions, host);
-  const remark = (comment: GitCafeComment) => ({
-    id: comment.id,
-    author: toActor(comment.author, host),
-    body: comment.body ?? "",
-    createdAt: comment.createdAt,
-    url: null,
-    ...(comment.capabilities === undefined ? {} : { canEdit: comment.capabilities.edit }),
-    ...(reactions === undefined ? {} : { reactions: reactions.byComment.get(comment.id) ?? [] }),
-  });
+
+  const remark = (comment: GitCafeComment): PullRequestReviewThread["comments"][number] => {
+    let entry: PullRequestReviewThread["comments"][number] = {
+      id: comment.id,
+      author: toActor(comment.author, host),
+      body: comment.body ?? "",
+      createdAt: comment.createdAt,
+      url: null,
+    };
+
+    if (comment.capabilities !== undefined) {
+      entry = { ...entry, canEdit: comment.capabilities.edit };
+    }
+
+    if (reactions !== undefined) {
+      entry = { ...entry, reactions: reactions.byComment.get(comment.id) ?? [] };
+    }
+
+    return entry;
+  };
+
   const ordered = input.comments.items.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
   const groups = new Map<string, Array<GitCafeComment>>();
+
   for (const comment of ordered) {
     if (!comment.path || comment.line === null || comment.line < 1 || comment.side === null)
       continue;
     groups.set(comment.threadId, [...(groups.get(comment.threadId) ?? []), comment]);
   }
+
   const reviewThreads = [...groups.values()].map((group): PullRequestReviewThread => {
     const first = group[0]!;
     const latest = group.at(-1)!;
     const root = group.find((comment) => comment.id === comment.threadId);
-    return {
-      id: first.threadId,
-      path: first.path!,
-      line: first.line,
-      side: first.side!,
-      isResolved: root?.resolvedAt != null,
-      isOutdated:
-        input.headOid !== undefined &&
-        latest.commitOid !== null &&
-        latest.commitOid !== input.headOid,
-      comments: group.map(remark),
-      ...(root?.capabilities === undefined
-        ? {}
-        : {
-            canResolve:
-              root.resolvedAt === null ? root.capabilities.resolve : root.capabilities.unresolve,
-          }),
-    };
+
+    return root?.capabilities === undefined
+      ? {
+          id: first.threadId,
+          path: first.path!,
+          line: first.line,
+          side: first.side!,
+          isResolved: root?.resolvedAt != null,
+          isOutdated:
+            input.headOid !== undefined &&
+            latest.commitOid !== null &&
+            latest.commitOid !== input.headOid,
+          comments: group.map(remark),
+        }
+      : {
+          id: first.threadId,
+          path: first.path!,
+          line: first.line,
+          side: first.side!,
+          isResolved: root?.resolvedAt != null,
+          isOutdated:
+            input.headOid !== undefined &&
+            latest.commitOid !== null &&
+            latest.commitOid !== input.headOid,
+          comments: group.map(remark),
+          canResolve:
+            root.resolvedAt === null ? root.capabilities.resolve : root.capabilities.unresolve,
+        };
   });
+
   const comments: Array<PullRequestComment> = [
     ...ordered.map((comment) => ({
       ...remark(comment),
@@ -542,18 +593,31 @@ export function toActivity(input: {
       reviewState: review.dismissedAt !== null ? "dismissed" : REVIEW_STATES[review.verdict],
     })),
   ];
-  return {
-    comments: comments.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)),
-    commentCount: input.comments.items.length + input.reviews.items.length,
-    commentsTruncated: input.comments.next !== null || input.reviews.next !== null,
-    reviewThreads,
-    commits: input.commits.items.map((commit) => ({
-      oid: commit.oid,
-      messageHeadline: commit.summary,
-      committedDate: DateTime.formatIso(DateTime.makeUnsafe(commit.time * 1_000)),
-    })),
-    ...(reactions === undefined ? {} : { reactions: reactions.reactions }),
-  };
+
+  return reactions === undefined
+    ? {
+        comments: comments.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)),
+        commentCount: input.comments.items.length + input.reviews.items.length,
+        commentsTruncated: input.comments.next !== null || input.reviews.next !== null,
+        reviewThreads,
+        commits: input.commits.items.map((commit) => ({
+          oid: commit.oid,
+          messageHeadline: commit.summary,
+          committedDate: DateTime.formatIso(DateTime.makeUnsafe(commit.time * 1_000)),
+        })),
+      }
+    : {
+        comments: comments.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)),
+        commentCount: input.comments.items.length + input.reviews.items.length,
+        commentsTruncated: input.comments.next !== null || input.reviews.next !== null,
+        reviewThreads,
+        commits: input.commits.items.map((commit) => ({
+          oid: commit.oid,
+          messageHeadline: commit.summary,
+          committedDate: DateTime.formatIso(DateTime.makeUnsafe(commit.time * 1_000)),
+        })),
+        reactions: reactions.reactions,
+      };
 }
 
 export function toStack(stack: GitCafeStack, target: RepositoryOnHost): ProviderChangeRequestStack {
@@ -564,14 +628,24 @@ export function toStack(stack: GitCafeStack, target: RepositoryOnHost): Provider
     base: stack.landingBase,
     layers: stack.members
       .toSorted((a, b) => a.position - b.position)
-      .map((member) => ({
-        number: member.pullRequestNumber,
-        title: member.title,
-        headBranch: member.sourceBranch,
-        state: member.state,
-        isDraft: member.draft,
-        ...(member.headOid === undefined ? {} : { headSha: member.headOid }),
-      })),
+      .map((member) =>
+        member.headOid === undefined
+          ? {
+              number: member.pullRequestNumber,
+              title: member.title,
+              headBranch: member.sourceBranch,
+              state: member.state,
+              isDraft: member.draft,
+            }
+          : {
+              number: member.pullRequestNumber,
+              title: member.title,
+              headBranch: member.sourceBranch,
+              state: member.state,
+              isDraft: member.draft,
+              headSha: member.headOid,
+            },
+      ),
   };
 }
 
@@ -582,6 +656,7 @@ function isEOFMarker(origin: string | undefined) {
 export function toDiff(diff: typeof GitCafeDiff.Type): ProviderDiffSlice {
   const chunks: Array<string> = [];
   const omittedFileStats: Array<{ path: string; additions: number; deletions: number }> = [];
+
   for (const file of diff.items) {
     const oldPath = file.oldPath ?? file.path;
     const a = quoteGitPatchPath(`a/${oldPath}`);
@@ -590,10 +665,14 @@ export function toDiff(diff: typeof GitCafeDiff.Type): ProviderDiffSlice {
     const after = file.status === "deleted" ? "/dev/null" : b;
     const mode = file.isSubmodule ? "160000" : "100644";
     const lines = [`diff --git ${a} ${b}`];
+
     if (file.status === "added") lines.push(`new file mode ${mode}`);
+
     if (file.status === "deleted") lines.push(`deleted file mode ${mode}`);
+
     if (file.status === "renamed" || file.status === "copied") {
       const action = file.status === "renamed" ? "rename" : "copy";
+
       const hasChanges =
         (file.hunks?.length ?? 0) > 0 ||
         (file.additions ?? 0) > 0 ||
@@ -601,6 +680,7 @@ export function toDiff(diff: typeof GitCafeDiff.Type): ProviderDiffSlice {
         file.binary ||
         file.tooLarge ||
         file.hunksOmitted;
+
       // GitCafe has no similarity score; Pierre needs this header to retain rename metadata.
       lines.push(
         `similarity index ${hasChanges ? 0 : 100}%`,
@@ -608,6 +688,7 @@ export function toDiff(diff: typeof GitCafeDiff.Type): ProviderDiffSlice {
         `${action} to ${quoteGitPatchPath(file.path)}`,
       );
     }
+
     if (file.binary) {
       lines.push(`Binary files ${before} and ${after} differ`);
     } else if (file.tooLarge || file.hunksOmitted) {
@@ -621,18 +702,24 @@ export function toDiff(diff: typeof GitCafeDiff.Type): ProviderDiffSlice {
       const hasNew = file.status !== "deleted" && file.newOid !== undefined;
       lines.push(`--- ${before}`, `+++ ${after}`);
       lines.push(`@@ -${hasOld ? "1" : "0,0"} +${hasNew ? "1" : "0,0"} @@`);
+
       if (hasOld) lines.push(`-Subproject commit ${file.oldOid}`);
+
       if (hasNew) lines.push(`+Subproject commit ${file.newOid}`);
     } else {
       const hunks = file.hunks ?? [];
+
       if (hunks.length > 0) lines.push(`--- ${before}`, `+++ ${after}`);
+
       for (const hunk of hunks) {
         lines.push(`@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`);
+
         for (const [index, line] of hunk.lines.entries()) {
           if (isEOFMarker(line.origin)) {
             lines.push("\\ No newline at end of file");
           } else {
             lines.push(`${line.origin}${line.content.replace(/\n$/u, "")}`);
+
             if (
               ["+", "-", " "].includes(line.origin) &&
               !line.content.endsWith("\n") &&
@@ -644,18 +731,27 @@ export function toDiff(diff: typeof GitCafeDiff.Type): ProviderDiffSlice {
         }
       }
     }
+
     chunks.push(lines.join("\n"));
   }
-  return {
-    patch: chunks.length === 0 ? "" : `${chunks.join("\n")}\n`,
-    truncated: diff.truncated === true || omittedFileStats.length > 0,
-    nextCursor: null,
-    ...(omittedFileStats.length === 0 ? {} : { omittedFileStats }),
-  };
+
+  return omittedFileStats.length === 0
+    ? {
+        patch: chunks.length === 0 ? "" : `${chunks.join("\n")}\n`,
+        truncated: diff.truncated === true || omittedFileStats.length > 0,
+        nextCursor: null,
+      }
+    : {
+        patch: chunks.length === 0 ? "" : `${chunks.join("\n")}\n`,
+        truncated: diff.truncated === true || omittedFileStats.length > 0,
+        nextCursor: null,
+        omittedFileStats,
+      };
 }
 
 function checkStatus(check: (typeof GitCafeChecks.Type.items)[number]): PullRequestCheck["status"] {
   if (check.status !== "completed") return "pending";
+
   switch (check.conclusion) {
     case "success":
       return "success";
@@ -688,14 +784,18 @@ function runOrder(check: GitCafeCheck): bigint | null {
 export function toChecks(checks: typeof GitCafeChecks.Type): ReadonlyArray<PullRequestCheck> {
   const kept: Array<GitCafeCheck> = [];
   const newestByKey = new Map<string, { index: number; order: bigint }>();
+
   for (const check of checks.items) {
     const order = runOrder(check);
+
     if (order === null) {
       kept.push(check);
       continue;
     }
+
     const key = JSON.stringify([check.provider ?? null, check.githubApp ?? null, check.name]);
     const newest = newestByKey.get(key);
+
     if (newest === undefined) {
       newestByKey.set(key, { index: kept.length, order });
       kept.push(check);
@@ -704,6 +804,7 @@ export function toChecks(checks: typeof GitCafeChecks.Type): ReadonlyArray<PullR
       newest.order = order;
     }
   }
+
   return sortChecks(
     kept.map((check) => ({
       name: check.name,
@@ -718,7 +819,10 @@ export function checksStateOf(
   checks: ReadonlyArray<PullRequestCheck>,
 ): PullRequestChecksState | null {
   const statuses = new Set(checks.map((check) => check.status));
+
   if (statuses.has("failure") || statuses.has("cancelled")) return "failing";
+
   if (statuses.has("pending") || statuses.has("action-required")) return "pending";
+
   return statuses.has("success") ? "passing" : null;
 }

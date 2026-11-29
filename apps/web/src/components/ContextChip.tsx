@@ -38,7 +38,7 @@ const contextChipVariants = cva(
         "doc-slides": "[--context-chip-accent:var(--context-chip-doc-slides)]",
         "doc-epub": "[--context-chip-accent:var(--context-chip-doc-epub)]",
       },
-      shape: {
+      layout: {
         inline: "",
         bubble: "w-64 gap-2 rounded-2xl bg-message px-3 py-2 text-sm text-message-foreground",
       },
@@ -56,15 +56,16 @@ type ContextChipKind = NonNullable<VariantProps<typeof contextChipVariants>["kin
 interface ContextChipProps extends useRender.ComponentProps<"span"> {
   kind?: ContextChipKind;
   state?: "unresolved" | "invalid";
-  shape?: "inline" | "bubble";
+  layout?: "inline" | "bubble";
 }
 
-function ContextChip({ className, kind, state, shape, render, ...props }: ContextChipProps) {
+function ContextChip({ className, kind, state, layout, render, ...props }: ContextChipProps) {
   const defaultProps = {
-    className: cn(contextChipVariants({ kind, state, shape }), className),
+    className: cn(contextChipVariants({ kind, state, layout }), className),
     "data-slot": "context-chip",
     "data-state": state,
   };
+
   return useRender({
     defaultTagName: "span",
     props: mergeProps<"span">(defaultProps, props),
@@ -94,6 +95,7 @@ function ContextChipAction({ className, render, ...props }: useRender.ComponentP
     "data-slot": "context-chip-action",
     type: render ? undefined : ("button" as const),
   };
+
   return useRender({
     defaultTagName: "button",
     props: mergeProps<"button">(defaultProps, props),

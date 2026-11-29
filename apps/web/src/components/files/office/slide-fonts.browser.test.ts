@@ -40,18 +40,21 @@ async function deck(runs: readonly { text: string; family: string }[]) {
 
 it("lays slide text out with heavy stand-ins and script fallbacks, and draws text no bundled face covers whole", async () => {
   await initWasm();
+
   const bytes = await deck([
     { text: "Plain", family: "Arial" },
     { text: "Heavy", family: "Arial Black" },
     { text: "日本語のテキスト", family: "Times New Roman" },
     { text: "ภาษาไทย", family: "Arial" },
   ]);
+
   const handle = openPresentation(bytes);
   const fonts = slideFonts(handle, document.fonts);
 
   await fonts.load(deckText(bytes, handle.snapshot()));
 
   const frame = await fonts.layout(0);
+
   const [plain, heavy, japanese, thai] = frame.primitives.flatMap((primitive) =>
     primitive.kind === "textBox" ? primitive.lines.flatMap((line) => line.runs) : [],
   );

@@ -25,6 +25,9 @@ import {
   type ProviderTurnSegment,
 } from "./ProviderUsageAnalytics.ts";
 
+// SAFETY: model labels read only the instance id, driver, and model slugs and aliases.
+const fakeProvider = <Fake extends object>(fake: Fake) => fake as ServerProvider;
+
 const providers = [
   { driver: "codex", models: [{ slug: "gpt-6-sol" }] },
   { driver: "pi", models: [{ slug: "/Users/jane/models/llama.gguf", aliases: ["pi-local"] }] },
@@ -37,19 +40,21 @@ const providers = [
       { slug: "gemini-4-hydrogen" },
     ],
   },
-].map(
-  ({ driver, models }) =>
-    ({
-      instanceId: ProviderInstanceId.make(driver),
-      driver,
-      auth: { status: "authenticated" },
-      models: models.map((model) => ({ ...model, isCustom: false })),
-    }) as unknown as ServerProvider,
+].map(({ driver, models }) =>
+  fakeProvider({
+    instanceId: ProviderInstanceId.make(driver),
+    driver,
+    auth: { status: "authenticated" },
+    models: models.map((model) => ({ ...model, isCustom: false })),
+  }),
 );
+
 const label = (driver: string, model: string) => modelLabel(providers, driver, model);
 
 const at = (ms: number) => DateTime.makeUnsafe(ms);
+
 const complete = (input: number, output: number, extra: Partial<TurnTokenUsage> = {}) =>
+  // SAFETY: a complete main-agent usage needs only these fields; the rest are optional extras.
   ({
     usageStatus: "complete",
     usageScope: "main_agent",
@@ -63,18 +68,31 @@ const turn = (
   id: string,
   usage: TurnTokenUsage | undefined,
   status: OrchestrationV2ProviderTurn["status"] = "completed",
-): OrchestrationV2ProviderTurn => ({
-  id: ProviderTurnId.make(id),
-  providerThreadId: ProviderThreadId.make("provider-thread"),
-  nodeId: NodeId.make(`node:${id}`),
-  runAttemptId: null,
-  nativeTurnRef: null,
-  ordinal: 1,
-  status,
-  startedAt: at(1_000),
-  completedAt: at(4_000),
-  ...(usage === undefined ? {} : { turnTokenUsage: usage }),
-});
+): OrchestrationV2ProviderTurn =>
+  usage === undefined
+    ? {
+        id: ProviderTurnId.make(id),
+        providerThreadId: ProviderThreadId.make("provider-thread"),
+        nodeId: NodeId.make(`node:${id}`),
+        runAttemptId: null,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status,
+        startedAt: at(1_000),
+        completedAt: at(4_000),
+      }
+    : {
+        id: ProviderTurnId.make(id),
+        providerThreadId: ProviderThreadId.make("provider-thread"),
+        nodeId: NodeId.make(`node:${id}`),
+        runAttemptId: null,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status,
+        startedAt: at(1_000),
+        completedAt: at(4_000),
+        turnTokenUsage: usage,
+      };
 
 const context = (
   runId: string,
@@ -108,6 +126,7 @@ describe("provider usage reporting", () => {
     "records one request across a continuation, a child, a replay, and a late child",
     () => {
       const recorded: Array<readonly [string, unknown]> = [];
+
       const layerTest = layer.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -115,6 +134,7 @@ describe("provider usage reporting", () => {
               record: (event, properties) =>
                 Effect.sync(() => {
                   recorded.push([event, properties]);
+
                   return true;
                 }),
             }),
@@ -124,6 +144,7 @@ describe("provider usage reporting", () => {
           ),
         ),
       );
+
       return Effect.gen(function* () {
         const analytics = yield* ProviderTurnAnalytics;
         const root = context("run-a", "initial");
@@ -249,11 +270,13 @@ describe("provider usage reporting", () => {
 
   it("confirms only the models a provider reported", () => {
     const opus = context("models", "initial", "claude-opus-5-5");
+
     const properties = (usage: TurnTokenUsage | undefined) =>
       providerTurnProperties(
         { driver: "claudeAgent", context: opus, providerTurn: turn("t", usage) },
         label,
       );
+
     expect(properties(complete(1, 1, { models: ["claude-haiku-4-5-20251001"] }))).toMatchObject({
       model: "claude-opus-5-5",
       observedModel: "claude-haiku-4-5",
@@ -285,6 +308,7 @@ describe("provider usage reporting", () => {
         { driver: "claudeAgent", context: context("z", "initial"), providerTurn: turn("t", usage) },
         label,
       );
+
     expect(properties(complete(0, 0))).toMatchObject({
       usageStatus: "complete",
       usageReported: true,
@@ -321,6 +345,7 @@ describe("provider usage reporting", () => {
         },
         label,
       );
+
     expect(routed("my-proxy/claude-opus-5-5", "high")).toMatchObject({
       model: "claude-opus-5-5",
       observedModel: "claude-opus-5-5",
@@ -358,6 +383,7 @@ describe("provider usage reporting", () => {
         },
         label,
       ).serviceTier;
+
     expect(tier({ id: "serviceTier", value: "ultrafast" })).toBe("ultrafast");
     expect(tier({ id: "serviceTier", value: "default" })).toBe("standard");
     expect(tier({ id: "serviceTier", value: "/home/me/secret" })).toBeUndefined();

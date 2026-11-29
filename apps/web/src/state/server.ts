@@ -36,11 +36,14 @@ export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRunt
   usageLimitSources: true,
   usageLimitsCommand: true,
 });
+
 export const environmentUpdateStatesAtom = environmentAtomList(
   "web-environment-update-states",
   serverEnvironment.updateStateAtom,
 );
+
 export const updateOutdatedServer = createOutdatedServerUpdateCommand(connectionAtomRuntime);
+
 export const environmentServerConfigsAtom = createEnvironmentServerConfigsAtom({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
@@ -53,6 +56,7 @@ interface PrimaryServerState {
 }
 
 export const EMPTY_SERVER_PROVIDERS: ReadonlyArray<ServerProvider> = [];
+
 const EMPTY_PRIMARY_SERVER_STATE: PrimaryServerState = {
   config: null,
   latestEvent: null,
@@ -61,15 +65,18 @@ const EMPTY_PRIMARY_SERVER_STATE: PrimaryServerState = {
 
 const primaryServerStateAtom = Atom.make((get): PrimaryServerState => {
   const environmentId = get(primaryEnvironmentIdAtom);
+
   if (environmentId === null) {
     return EMPTY_PRIMARY_SERVER_STATE;
   }
 
   const target = { environmentId, input: {} };
+
   const configProjection = AsyncResult.getOrElse(
     get(serverEnvironment.configProjection(target)),
     () => null,
   );
+
   const welcome = AsyncResult.getOrElse(get(serverEnvironment.welcome(target)), () => null);
 
   return {
@@ -86,8 +93,10 @@ export const primaryServerConfigAtom = Atom.make(
 // The config cache can outlive the session and predate an opt-out.
 export const primaryRelayTracingAllowedAtom = Atom.make((get): boolean | null => {
   const environmentId = get(primaryEnvironmentIdAtom);
+
   const config =
     environmentId === null ? null : get(environmentSession.initialConfigValueAtom(environmentId));
+
   return config === null ? null : config.observability.relayTracingAllowed !== false;
 }).pipe(Atom.withLabel("web-primary-relay-tracing-allowed"));
 
@@ -102,9 +111,11 @@ export const primaryServerWelcomeAtom = Atom.make(
 export const primaryServerLegacyThreadMigrationAtom = Atom.make(
   (get): ServerLifecycleLegacyThreadMigrationPayload | null => {
     const environmentId = get(primaryEnvironmentIdAtom);
+
     if (environmentId === null) {
       return null;
     }
+
     return AsyncResult.getOrElse(
       get(serverEnvironment.legacyThreadMigration({ environmentId, input: {} })),
       () => null,
@@ -135,9 +146,12 @@ export function createShortcutKeybindingsAtom(input: {
       // A primary stays authoritative while its config loads.
       return get(input.primaryConfigAtom)?.keybindings ?? null;
     }
+
     const environments = [...get(input.environmentsAtom).values()];
+
     return environments.find(isConnectedWithConfig)?.serverConfig?.keybindings ?? null;
   });
+
   return Atom.make((get): ServerConfig["keybindings"] =>
     mergeWithDefaultKeybindings(get(customAtom) ?? []),
   );
@@ -150,11 +164,13 @@ const environmentConnectionsAtom = Atom.make((get) => {
     EnvironmentId,
     Pick<EnvironmentPresentation, "connection" | "serverConfig">
   >();
+
   for (const [environmentId, entry] of get(environmentCatalog.catalogValueAtom).entries) {
     const state = AsyncResult.getOrElse(
       get(environmentCatalog.stateAtom(environmentId)),
       () => AVAILABLE_CONNECTION_STATE,
     );
+
     environments.set(environmentId, {
       connection:
         entry.unsupportedReason === undefined
@@ -163,6 +179,7 @@ const environmentConnectionsAtom = Atom.make((get) => {
       serverConfig: get(serverEnvironment.configValueAtom(environmentId)),
     });
   }
+
   return environments;
 });
 
@@ -176,6 +193,7 @@ const EMPTY_ENVIRONMENT_THEMES: ReadonlyArray<EnvironmentTheme> = [];
 
 const themeServerConfigAtom = Atom.make((get): ServerConfig | null => {
   const environmentId = get(localEnvironmentIdAtom);
+
   return environmentId === null ? null : get(serverEnvironment.configValueAtom(environmentId));
 }).pipe(Atom.withLabel("web-theme-server-config"));
 
@@ -187,8 +205,11 @@ const themeServerConfigAtom = Atom.make((get): ServerConfig | null => {
 export const themeServerEnvironmentThemesAtom = Atom.make(
   (get): ReadonlyArray<EnvironmentTheme> | null => {
     const config = get(themeServerConfigAtom);
+
     if (config === null) return null;
+
     if (config.environmentThemes !== undefined) return config.environmentThemes;
+
     return config.environment.capabilities.environmentThemes === true
       ? null
       : EMPTY_ENVIRONMENT_THEMES;

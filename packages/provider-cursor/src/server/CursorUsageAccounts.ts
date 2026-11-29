@@ -32,9 +32,7 @@ import { readStoredCursorApiKey } from "./credentialStore.ts";
 
 const CURSOR_ACCOUNT_READ_ERROR = "Cursor account usage could not be read.";
 
-const decodeCacheFile = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Unknown as unknown as Schema.Codec<unknown>),
-);
+const decodeCacheFile = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 
 export class CursorUsageAccounts extends Context.Service<
   CursorUsageAccounts,
@@ -80,6 +78,7 @@ const make = Effect.gen(function* () {
 
   // Serialize snapshots; clear dirty before encoding and restore it on failure so changes retry.
   const persistLock = yield* Semaphore.make(1);
+
   const persist = Effect.gen(function* () {
     if (!cacheDirty) return;
     cacheDirty = false;
@@ -96,18 +95,22 @@ const make = Effect.gen(function* () {
   }).pipe(persistLock.withPermit, Effect.withSpan("CursorUsageAccounts.persist"));
 
   const pendingPersists = new Set<Fiber.Fiber<void>>();
+
   const schedulePersist = Effect.forkDetach(persist).pipe(
     Effect.map((fiber) => {
       pendingPersists.add(fiber);
       fiber.addObserver(() => pendingPersists.delete(fiber));
     }),
   );
+
   const awaitPersisted = Effect.suspend(() => Fiber.awaitAll([...pendingPersists])).pipe(
     Effect.asVoid,
   );
+
   yield* Effect.addFinalizer(() => awaitPersisted);
 
   const refreshLock = yield* Semaphore.make(2);
+
   const refreshAccount = Effect.fn("CursorUsageAccounts.refreshAccount")(function* (
     credential: CursorCredentialSource,
     credentialKey: string,
@@ -119,10 +122,12 @@ const make = Effect.gen(function* () {
     // Widen after each success so a span narrowed by earlier failures recovers in a few reads.
     let widening = true;
     let widened = false;
+
     for (;;) {
       const base = caches.get(credentialKey);
       const range = cursorFetchRange(base, retentionStartMs, nowMs, span);
       const result = yield* accountReader.read(credential, range.sinceMs, range.untilMs);
+
       if (
         !checkedAccount &&
         base !== undefined &&
@@ -134,24 +139,30 @@ const make = Effect.gen(function* () {
         checkedAccount = true;
         continue;
       }
+
       checkedAccount = true;
+
       if (result.missing || result.error !== null || result.accountKey === null) {
         // A large account's full history can outlast the read deadlines; try a narrower range.
         span = Math.max(CURSOR_MIN_FETCH_SPAN_MS, (range.untilMs - range.sinceMs) / 2);
         fetchSpans.set(credentialKey, span);
+
         if (widened) {
           // The span before widening just worked: keep going with it instead of failing.
           widened = false;
           widening = false;
           continue;
         }
+
         failures.set(credentialKey, {
           atMs: nowMs,
           error: result.missing || result.error !== null ? result.error : CURSOR_ACCOUNT_READ_ERROR,
         });
         yield* schedulePersist;
+
         return;
       }
+
       const merged = mergeCursorFetch(
         base,
         result.accountKey,
@@ -160,17 +171,22 @@ const make = Effect.gen(function* () {
         nowMs,
         retentionStartMs,
       );
+
       caches.set(credentialKey, merged.cache);
       failures.delete(credentialKey);
+
       if (merged.changed) cacheDirty = true;
       yield* schedulePersist;
+
       if (merged.cache.sinceMs <= retentionStartMs && merged.cache.untilMs >= nowMs) break;
       widened = widening && Number.isFinite(span);
+
       if (widened) {
         span *= 2;
         fetchSpans.set(credentialKey, span);
       }
     }
+
     fetchSpans.delete(credentialKey);
   }, refreshLock.withPermit);
 
@@ -183,6 +199,7 @@ const make = Effect.gen(function* () {
     Effect.uninterruptible(
       Effect.gen(function* () {
         const current = refreshes.get(credentialKey);
+
         if (current !== undefined) return current;
         const done = Deferred.makeUnsafe<void>();
         refreshes.set(credentialKey, done);
@@ -198,11 +215,13 @@ const make = Effect.gen(function* () {
           Effect.ensuring(
             Effect.suspend(() => {
               refreshes.delete(credentialKey);
+
               return Deferred.succeed(done, undefined);
             }),
           ),
           Effect.forkDetach,
         );
+
         return done;
       }),
     );
@@ -218,13 +237,16 @@ const make = Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
     const recentFailure = failures.get(credentialKey);
     let refreshing = false;
+
     if (
       (recentFailure === undefined || nowMs - recentFailure.atMs >= CURSOR_ACCOUNT_TTL_MS) &&
       !isCursorCacheFresh(caches.get(credentialKey), nowMs, retentionStartMs)
     ) {
       const refresh = yield* startRefresh(credential, credentialKey, retentionStartMs);
+
       if (awaitRefresh) {
         yield* Deferred.await(refresh);
+
         if (
           !failures.has(credentialKey) &&
           !isCursorCacheFresh(caches.get(credentialKey), nowMs, retentionStartMs)
@@ -238,7 +260,9 @@ const make = Effect.gen(function* () {
     const cache = caches.get(credentialKey);
     const failure = refreshing ? undefined : failures.get(credentialKey);
     const failureMessage = failure === undefined ? undefined : failure.error;
+
     if (failureMessage === null) return null;
+
     if (cache === undefined) {
       return {
         dir: "cursor-account",
@@ -247,23 +271,42 @@ const make = Effect.gen(function* () {
           : { files: null, message: failureMessage ?? CURSOR_ACCOUNT_READ_ERROR }),
       } satisfies ProviderUsageScan;
     }
+
     // Account history spans machines; a stable fingerprint prevents duplicate environment counts.
     const source = `cursor-account:${cache.accountKey}`;
-    return {
-      dir: source,
-      hostId: "cursor.com",
-      volumeId: cache.accountKey,
-      files: [
-        {
-          path: source,
-          records: cache.records.filter((record) => record.timestampMs >= windowStartMs),
-        },
-      ],
-      ...(failureMessage === undefined
-        ? { status: "ok" }
-        : { status: "partial", message: failureMessage }),
-      ...(refreshing ? { refreshing: true } : {}),
-    } satisfies ProviderUsageScan;
+
+    return (
+      refreshing
+        ? {
+            dir: source,
+            hostId: "cursor.com",
+            volumeId: cache.accountKey,
+            files: [
+              {
+                path: source,
+                records: cache.records.filter((record) => record.timestampMs >= windowStartMs),
+              },
+            ],
+            ...(failureMessage === undefined
+              ? { status: "ok" }
+              : { status: "partial", message: failureMessage }),
+            refreshing: true,
+          }
+        : {
+            dir: source,
+            hostId: "cursor.com",
+            volumeId: cache.accountKey,
+            files: [
+              {
+                path: source,
+                records: cache.records.filter((record) => record.timestampMs >= windowStartMs),
+              },
+            ],
+            ...(failureMessage === undefined
+              ? { status: "ok" }
+              : { status: "partial", message: failureMessage }),
+          }
+    ) satisfies ProviderUsageScan;
   });
 
   const scan: CursorUsageAccounts["Service"]["scan"] = Effect.fn("CursorUsageAccounts.scan")(
@@ -276,7 +319,9 @@ const make = Effect.gen(function* () {
               Effect.orElseSucceed(() => undefined),
             ),
       );
+
       const uniqueApiKeys = [...new Set(apiKeys.filter((apiKey) => apiKey !== undefined))];
+
       if (uniqueApiKeys.length > 0) {
         const sources: ReadonlyArray<ProviderUsageScan | null> = yield* Effect.forEach(
           uniqueApiKeys,
@@ -289,21 +334,27 @@ const make = Effect.gen(function* () {
             ),
           { concurrency: 2 },
         );
+
         // Keys for one account share its source, and a repeated source would count sessions twice.
         // A failed key can hold older records, so a current read wins, then a refresh the client
         // must follow up on.
         const rank = (source: ProviderUsageScan) =>
           source.status === "ok" ? 2 : source.refreshing ? 1 : 0;
+
         const byAccount = new Map<string, ProviderUsageScan>();
+
         for (const source of sources) {
           if (source === null) continue;
           const kept = byAccount.get(source.dir);
+
           if (kept === undefined || rank(source) > rank(kept)) {
             byAccount.set(source.dir, source);
           }
         }
+
         return [...byAccount.values()];
       }
+
       return [];
     },
   );

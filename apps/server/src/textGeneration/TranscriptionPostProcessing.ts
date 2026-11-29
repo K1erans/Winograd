@@ -11,18 +11,23 @@ export function buildTranscriptionPostProcessingPrompt(
   correctionCue = "",
 ): string {
   const cue = correctionCue.trim();
+
   const cueInstructions = cue
     ? `\n\nCorrection cue: ${quoteCue(cue)}. Only when this cue clearly marks a spoken self-correction, apply the correction the speaker made and omit the cue from the result. The correction may revise, add to, or retract earlier speech. Preserve everything else. If the cue is an intended part of the sentence, keep it. Use the surrounding context to decide; do not assume every occurrence is a correction.`
     : "";
+
   const cursor = Math.max(0, Math.min(draft.selection.start, draft.text.length));
   const selectionEnd = Math.max(cursor, Math.min(draft.selection.end, draft.text.length));
   const replacesSelection = selectionEnd > cursor;
+
   const placement = replacesSelection
     ? "The transcript will replace composer_selection between composer_before and composer_after. Use the selected text only as context for terminology and references; it will not remain in the draft. Do not preserve or copy it into the result unless the new speech itself says it."
     : "The transcript will be inserted at the cursor between composer_before and composer_after.";
+
   const selectionBlock = replacesSelection
     ? `\n<composer_selection>\n${draft.text.slice(cursor, selectionEnd)}\n</composer_selection>`
     : "";
+
   return `${instructions}${cueInstructions}
 
 <transcript>

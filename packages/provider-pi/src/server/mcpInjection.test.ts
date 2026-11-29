@@ -37,8 +37,11 @@ describe("pi T3 MCP injection", () => {
     const resolvedArgs = resolvePiLaunchArgs(
       "--extension=/home/user/.pi/agent/extensions/demo.ts --session-dir=/tmp/pi-sessions --provider=anthropic --model=claude-sonnet --tools='' --name=-review --extension-flag=kept",
     );
+
     assert.isTrue(resolvedArgs.ok);
+
     if (!resolvedArgs.ok) return;
+
     const launch = buildPiRpcLaunch({
       launchArgs: resolvedArgs.args,
       environment: { PATH: "/usr/bin" },
@@ -46,6 +49,7 @@ describe("pi T3 MCP injection", () => {
       extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
       runtimeMode: "approval-required",
     });
+
     assert.deepEqual(launch.args, [
       "--mode",
       "rpc",
@@ -82,6 +86,7 @@ describe("pi T3 MCP injection", () => {
       extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
       runtimeMode: "auto-accept-edits",
     });
+
     assert.deepEqual(permissionOnly.args, [
       "--mode",
       "rpc",
@@ -117,6 +122,7 @@ describe("pi T3 MCP injection", () => {
       disableExtensions: true,
       disableTools: true,
     });
+
     assert.deepEqual(launch.args, [
       "--mode",
       "rpc",
@@ -127,6 +133,7 @@ describe("pi T3 MCP injection", () => {
       "--no-extensions",
       "--no-tools",
     ]);
+
     const alreadyOffline = buildPiRpcLaunch({
       launchArgs: ["--offline"],
       environment: {},
@@ -135,6 +142,7 @@ describe("pi T3 MCP injection", () => {
       ephemeral: true,
       shortLived: true,
     });
+
     assert.deepEqual(alreadyOffline.args, ["--mode", "rpc", "--no-session", "--offline"]);
     assert.deepInclude(resolvePiLaunchArgs("--mode text"), {
       ok: false,
@@ -150,6 +158,7 @@ describe("pi T3 MCP injection", () => {
       ok: false,
       message: "Pi launch argument '--provider' requires '--model'.",
     };
+
     assert.deepInclude(resolvePiLaunchArgs("--provider openrouter"), rejection);
     assert.deepInclude(resolvePiLaunchArgs("--provider=openrouter --models gpt-6"), rejection);
     assert.isTrue(resolvePiLaunchArgs("--provider openrouter --model=deepseek/v4").ok);
@@ -168,6 +177,7 @@ describe("materializePiT3McpExtension", () => {
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pi-atomic-" });
       const anomalies: Array<string> = [];
       const stopAfter = 120;
+
       const writer = yield* Effect.forkChild(
         Effect.gen(function* () {
           for (let index = 0; index < stopAfter; index += 1) {
@@ -181,13 +191,16 @@ describe("materializePiT3McpExtension", () => {
           }
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
       );
+
       const reader = yield* Effect.forkChild(
         Effect.forever(
           Effect.gen(function* () {
             const text = yield* fs
               .readFileString(path.join(directory, "pi-t3-mcp-extension.ts"))
               .pipe(Effect.option);
+
             if (Option.isNone(text)) return; // Missing between writes: legitimate.
+
             // A read that SUCCEEDS must return the full extension: an empty or
             // partial read means the writer truncated the file mid-write.
             if (text.value.length === 0) {
@@ -200,6 +213,7 @@ describe("materializePiT3McpExtension", () => {
           }),
         ),
       );
+
       yield* Fiber.join(writer);
       yield* Fiber.interrupt(reader);
       expect(anomalies).toEqual([]);

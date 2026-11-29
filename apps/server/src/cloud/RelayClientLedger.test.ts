@@ -7,6 +7,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Match from "effect/Match";
 import * as Path from "effect/Path";
 
 import * as RelayClientLedger from "./RelayClientLedger.ts";
@@ -14,6 +15,7 @@ import * as RelayClientLedger from "./RelayClientLedger.ts";
 const isAlive = (pid: number) => {
   try {
     process.kill(pid, 0);
+
     return true;
   } catch {
     return false;
@@ -24,9 +26,11 @@ const spawnSleep = Effect.acquireRelease(
   Effect.gen(function* () {
     const child = NodeChildProcess.spawn("sleep", ["600"], { stdio: "ignore" });
     const pid = child.pid;
+
     if (pid === undefined) return yield* Effect.die("spawn failed");
     const exited = yield* Deferred.make<void>();
     child.once("exit", () => Deferred.doneUnsafe(exited, Effect.void));
+
     return {
       pid,
       kill: Effect.sync(() => child.kill("SIGKILL")).pipe(Effect.andThen(Deferred.await(exited))),
@@ -39,15 +43,20 @@ const entryNames = (stateDir: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+
     return yield* fs
       .readDirectory(path.join(stateDir, "relay-clients"))
       .pipe(Effect.orElseSucceed(() => []));
   });
 
 const hostPlatform = HostProcess.Platform.defaultValue();
+
 // procps accepts the same `ps` flags as macOS, so Linux also covers the macOS path.
-const observedPlatforms: ReadonlyArray<NodeJS.Platform> =
-  hostPlatform === "linux" ? ["linux", "darwin"] : hostPlatform === "darwin" ? ["darwin"] : [];
+const observedPlatforms = Match.value(hostPlatform).pipe(
+  Match.when("linux", (): ReadonlyArray<NodeJS.Platform> => ["linux", "darwin"]),
+  Match.when("darwin", (): ReadonlyArray<NodeJS.Platform> => ["darwin"]),
+  Match.orElse((): ReadonlyArray<NodeJS.Platform> => []),
+);
 
 describe.each(observedPlatforms)("RelayClientLedger observing as %s", (platform) => {
   const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>

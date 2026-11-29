@@ -1,8 +1,13 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
+import * as Predicate from "effect/Predicate";
+
+import { getAstChildren } from "../utils.ts";
 
 const CLASS_COMPOSERS = new Set(["cn", "clsx", "classNames", "cva", "twMerge"]);
+
 const STATE_VARIANT =
   /(?:^|[^\w])(?:focus(?:-visible|-within)?|selected|checked|pressed)(?=$|[^\w])/u;
+
 const RING_WIDTH = /^ring(?:-(?:[1-9]\d*|\[[^\]]+\]|\(length:[^)]+\)))?$/u;
 const OUTLINE_WIDTH = /^outline-(?:(\d+)|\[(?:length:)?(\d+(?:\.\d+)?)px\])$/u;
 const INWARD_OFFSET = /^-outline-offset-(\d+)$/u;
@@ -11,8 +16,10 @@ function parseClass(token: string) {
   const variants: string[] = [];
   let depth = 0;
   let start = 0;
+
   for (let index = 0; index < token.length; index++) {
     const character = token[index];
+
     if (character === "[" || character === "(") depth++;
     else if (character === "]" || character === ")") depth--;
     else if (character === ":" && depth === 0) {
@@ -20,6 +27,7 @@ function parseClass(token: string) {
       start = index + 1;
     }
   }
+
   return { variants, utility: token.slice(start).replace(/^!|!$/gu, "") };
 }
 
@@ -33,28 +41,29 @@ const isClassComposer = (node: ESTree.Node) =>
   node.callee.type === "Identifier" &&
   CLASS_COMPOSERS.has(node.callee.name);
 
-function collectStrings(node: unknown, out: string[]) {
-  if (Array.isArray(node)) {
-    for (const child of node) collectStrings(child, out);
-    return;
-  }
-  if (typeof node !== "object" || node === null || !("type" in node)) return;
-  const current = node as ESTree.Node;
-  if (/^(?:Conditional|Logical|Object)Expression$/u.test(current.type)) return;
-  if (current.type === "CallExpression" && !isClassComposer(current)) return;
-  if (current.type === "Literal" && typeof current.value === "string") out.push(current.value);
-  if (current.type === "TemplateElement") out.push(current.value.cooked ?? current.value.raw);
-  for (const [key, value] of Object.entries(current)) {
-    if (key !== "parent") collectStrings(value, out);
+function collectStrings(node: ESTree.Node, out: string[]) {
+  if (/^(?:Conditional|Logical|Object)Expression$/u.test(node.type)) return;
+
+  if (node.type === "CallExpression" && !isClassComposer(node)) return;
+
+  if (node.type === "Literal" && Predicate.isString(node.value)) out.push(node.value);
+
+  if (node.type === "TemplateElement") out.push(node.value.cooked ?? node.value.raw);
+
+  for (const child of getAstChildren(node)) {
+    collectStrings(child, out);
   }
 }
 
 function scopeClasses(node: ESTree.Node, own: ParsedClass[]) {
   const strings: string[] = [];
+
   for (let current = node.parent; current; current = current.parent) {
     if (/Statement$|Declaration$|^JSX(?:Attribute|Element)$/u.test(current.type)) break;
+
     if (isClassComposer(current)) collectStrings(current, strings);
   }
+
   return [...own, ...strings.join(" ").split(/\s+/u).map(parseClass)];
 }
 
@@ -62,32 +71,44 @@ function offenders(text: string, node: ESTree.Node) {
   const own = text.split(/\s+/u).filter(Boolean).map(parseClass);
   const found: string[] = [];
   let scope: ParsedClass[] | undefined;
+
   for (const token of own) {
     const { utility, variants } = token;
     const label = [...variants, utility].join(":");
+
     if (/^outline-offset-|^\[outline-offset:/u.test(utility)) {
       found.push(label);
       continue;
     }
+
     if (!STATE_VARIANT.test(variants.join(":"))) continue;
+
     if (RING_WIDTH.test(utility)) {
       scope ??= scopeClasses(node, own);
       const inset = scope.some((other) => other.utility === "ring-inset" && covers(other, token));
+
       if (!inset) found.push(label);
       continue;
     }
+
     const outline = OUTLINE_WIDTH.exec(utility);
+
     if (outline) {
       const width = Number(outline[1] ?? outline[2]);
+
       if (width <= 2) continue;
       scope ??= scopeClasses(node, own);
+
       const inward = scope.some((other) => {
         const offset = INWARD_OFFSET.exec(other.utility);
+
         return offset !== null && Number(offset[1]) >= width && covers(other, token);
       });
+
       if (!inward) found.push(label);
     }
   }
+
   return found;
 }
 
@@ -108,9 +129,10 @@ export default defineRule({
         });
       }
     };
+
     return {
       Literal(node) {
-        if (typeof node.value === "string") check(node, node.value);
+        if (Predicate.isString(node.value)) check(node, node.value);
       },
       TemplateLiteral(node) {
         check(node, node.quasis.map((part) => part.value.cooked ?? part.value.raw).join(" "));

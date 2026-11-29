@@ -22,10 +22,13 @@ function findMatchIndices(value: string, queryChars: ReadonlyArray<string>): num
   // lowercasing lengthens İ (to i̇) and shortens nothing, so only a length change needs mapping back.
   const normalizedValue = value.toLowerCase();
   const sourceSpans: Array<readonly [number, number]> = [];
+
   if (normalizedValue.length !== value.length) {
     let sourceOffset = 0;
+
     for (const char of value) {
       const span = [sourceOffset, sourceOffset + char.length] as const;
+
       for (let n = char.toLowerCase().length; n > 0; n -= 1) sourceSpans.push(span);
       sourceOffset = span[1];
     }
@@ -38,10 +41,13 @@ function findMatchIndices(value: string, queryChars: ReadonlyArray<string>): num
   for (const char of normalizedValue) {
     if (char === queryChars[queryIndex]) {
       const [start, end] = sourceSpans[offset] ?? [offset, offset + char.length];
+
       for (let i = Math.max(start, (indices.at(-1) ?? -1) + 1); i < end; i += 1) indices.push(i);
       queryIndex += 1;
+
       if (queryIndex === queryChars.length) return indices;
     }
+
     offset += char.length;
   }
 
@@ -52,14 +58,17 @@ export function groupMatchRanges(
   indices: ReadonlyArray<number>,
 ): Array<readonly [start: number, end: number]> {
   const ranges: Array<[number, number]> = [];
+
   for (const index of indices) {
     const previous = ranges.at(-1);
+
     if (previous && previous[1] === index) {
       previous[1] = index + 1;
     } else {
       ranges.push([index, index + 1]);
     }
   }
+
   return ranges;
 }
 
@@ -76,6 +85,7 @@ export function getProjectFilePickerMatches(
       trimLeadingPattern: /^[@./]+/,
     }).replaceAll(/\s/g, ""),
   );
+
   const matches: ProjectFilePickerMatch[] = [];
 
   for (const entry of entries) {
@@ -90,6 +100,7 @@ export function getProjectFilePickerMatches(
       path: entry.path,
       pathMatchIndices: pathMatchIndices ?? [],
     });
+
     if (matches.length >= limit) break;
   }
 

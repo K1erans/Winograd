@@ -52,6 +52,7 @@ import { GuestMessageName } from "./guestMessageStyle";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
+import { Match } from "effect";
 
 export interface EditQueuedRunRequest {
   readonly runId: RunId;
@@ -62,6 +63,7 @@ export interface EditQueuedRunRequest {
 
 // A longer queue shows its first messages and a button that shows the rest.
 const QUEUE_VISIBLE_ROWS = 3;
+const NO_ATTACHMENTS: ReadonlyArray<ContractChatAttachment> = [];
 
 export interface QueuedRunsControlHandle {
   steerNext: (repeat: boolean) => boolean;
@@ -72,6 +74,7 @@ type ThreadQueueProjection = Parameters<typeof deriveThreadQueueWorkflowState>[0
 
 function queuedImageResources(projection: ThreadQueueProjection | undefined) {
   if (!projection) return [];
+
   return deriveThreadQueueWorkflowState(projection).queuedRuns.flatMap(({ attachments }) =>
     attachments.flatMap((attachment) =>
       isImageAttachment(attachment)
@@ -104,9 +107,11 @@ export function QueuedRunsControl({
 }) {
   const gt = useGT();
   const messages = useMessages();
+
   const projection = useQuietThreadProjection(
     scopeThreadRef(props.environmentId, props.threadId),
   )?.projection;
+
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun);
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue);
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun);
@@ -117,27 +122,34 @@ export function QueuedRunsControl({
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
   const acknowledgedMessageIds = new Set((projection?.messages ?? []).map((message) => message.id));
   const queuedImageAttachmentResources = queuedImageResources(projection);
+
   const queuedImageAttachmentUrls = useAssetUrls(
     props.environmentId,
     queuedImageAttachmentResources,
   );
+
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
+
   // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
   const canSendRun = (freshContext: boolean) =>
     workflow?.canSendNow === true ||
     (workflow?.canPromoteToSteer === true &&
       (!freshContext || workflow.promoteSkipsCompaction === true));
+
   const queuedImageUrlById = new Map(
     queuedImageAttachmentUrls.flatMap((url, index) => {
       const resource = queuedImageAttachmentResources[index];
+
       return url && resource ? [[resource.attachmentId, url] as const] : [];
     }),
   );
+
   const optimisticQueued = props.optimisticMessages.filter(
     (message) => message.inputIntent === "queued_turn" && !acknowledgedMessageIds.has(message.id),
   );
+
   const items = [
     ...queued.map(({ run, text, attachments, context, message }, serverIndex) => ({
       key: run.id,
@@ -152,11 +164,10 @@ export function QueuedRunsControl({
       attachments,
       thumbnails: attachments.filter(isImageAttachment).map<ChatImageAttachment>((attachment) => {
         const previewUrl = queuedImageUrlById.get(attachment.id);
-        return {
-          ...attachment,
-          type: "image",
-          ...(previewUrl ? { previewUrl } : {}),
-        };
+
+        return previewUrl
+          ? { ...attachment, type: "image", previewUrl }
+          : { ...attachment, type: "image" };
       }),
       pending: false,
     })),
@@ -169,7 +180,7 @@ export function QueuedRunsControl({
       serverIndex: null,
       text: message.text,
       editable: true,
-      attachments: [] as ReadonlyArray<ContractChatAttachment>,
+      attachments: NO_ATTACHMENTS,
       thumbnails: (message.attachments ?? []).filter(isImageAttachment),
       pending: true,
     })),
@@ -179,9 +190,11 @@ export function QueuedRunsControl({
     const freshContext = queued.some(
       ({ run }) => run.id === queuedRunId && run.freshContext === true,
     );
+
     if (!canSendRun(freshContext) || steerInFlightRef.current) return;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
+
     const result = workflow?.canSendNow
       ? await resume({
           environmentId: props.environmentId,
@@ -193,8 +206,10 @@ export function QueuedRunsControl({
             input: { threadId: props.threadId, queuedRunId, targetRunId: activeRun.id },
           })
         : null;
+
     steerInFlightRef.current = false;
     setBusyRunId(null);
+
     if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
@@ -211,13 +226,17 @@ export function QueuedRunsControl({
   useImperativeHandle(ref, () => ({
     steerNext(repeat) {
       const next = queued[0];
+
       if (!next || !canSendRun(next.run.freshContext === true)) return false;
+
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
+
       return true;
     },
     // Leave the key to caret navigation while editing.
     editLatest(repeat) {
       const latest = queued.at(-1);
+
       if (
         !latest ||
         latest.context?.guest !== undefined ||
@@ -227,6 +246,7 @@ export function QueuedRunsControl({
       ) {
         return false;
       }
+
       if (!repeat) {
         setShowAll(true);
         props.onEditQueuedRun({
@@ -236,6 +256,7 @@ export function QueuedRunsControl({
           attachments: latest.attachments,
         });
       }
+
       return true;
     },
   }));
@@ -278,10 +299,12 @@ export function QueuedRunsControl({
                   replaceComposerContextReferences(item.text, (reference) => reference.label),
                 ),
               ).trim();
+
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
           // The server decides on the agent's text, and a goal command can stop the turn.
           const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
           const movesCommandFirst = isSlashCommand(sentText) && parseGoalCommand(sentText) === null;
+
           return (
             <li
               key={item.key}
@@ -484,35 +507,39 @@ function QueuedMessage(props: {
   const attribution = presentation?.attribution ?? null;
   const scheduledTaskId = presentation?.scheduledTaskId;
   const senderThreadId = props.message?.senderThreadId;
+
   // A linked environment's agent sent it from a thread there.
   const senderRef =
     props.message?.linkedSender ??
     (senderThreadId === undefined ? null : scopeThreadRef(props.environmentId, senderThreadId));
+
   const [expanded, setExpanded] = useState(false);
   const taskTitle = useScheduledTaskTitle(props.environmentId, scheduledTaskId);
   const senderShell = useQuietThreadShell(attribution === "agent" ? senderRef : null);
+
   const linkedSenderEnvironment = useEnvironment(
     props.message?.linkedSender?.environmentId ?? null,
   );
+
   const senderTitle = senderShell?.title.trim() || props.message?.linkedSender?.title.trim();
-  const fold =
-    attribution === "automation"
-      ? {
-          icon: CalendarClockIcon,
-          label: gt("Automation"),
-          fitLabel: true,
-          summary: taskTitle ?? props.previewText.split(/\r?\n/, 1)[0] ?? "",
-        }
-      : attribution === "agent"
-        ? {
-            icon: MessagesSquareIcon,
-            label:
-              senderTitle ||
-              gt("Agent", { $context: "fallback name of the agent that sent a message" }),
-            fitLabel: !senderTitle,
-            summary: props.previewText.split(/\r?\n/).find((line) => line.trim()) ?? "",
-          }
-        : null;
+
+  const fold = Match.value(attribution).pipe(
+    Match.when("automation", () => ({
+      icon: CalendarClockIcon,
+      label: gt("Automation"),
+      fitLabel: true,
+      summary: taskTitle ?? props.previewText.split(/\r?\n/, 1)[0] ?? "",
+    })),
+    Match.when("agent", () => ({
+      icon: MessagesSquareIcon,
+      label:
+        senderTitle || gt("Agent", { $context: "fallback name of the agent that sent a message" }),
+      fitLabel: !senderTitle,
+      summary: props.previewText.split(/\r?\n/).find((line) => line.trim()) ?? "",
+    })),
+    Match.orElse(() => null),
+  );
+
   const bodyVisible = fold === null || expanded;
 
   return (
@@ -567,6 +594,7 @@ function QueuedMessage(props: {
                     onPointerDown={(event) => event.preventDefault()}
                     onClick={() => {
                       const preview = buildExpandedImagePreview(props.thumbnails, thumbnail.id);
+
                       if (preview) props.onImageExpand(preview);
                     }}
                   >

@@ -38,6 +38,7 @@ import {
 // The native constructor expects platform-flattened options, as built by useAudioRecorder.
 const { ios: IOS_RECORDING_OPTIONS, android: ANDROID_RECORDING_OPTIONS } =
   RecordingPresets.HIGH_QUALITY;
+
 const VOICE_RECORDING_OPTIONS = {
   extension: RecordingPresets.HIGH_QUALITY.extension,
   sampleRate: RecordingPresets.HIGH_QUALITY.sampleRate,
@@ -50,6 +51,7 @@ const VOICE_RECORDING_OPTIONS = {
 function keepScreenAwake(tag: string): () => void {
   const activation = activateKeepAwakeAsync(tag);
   void activation.catch(() => {});
+
   // Release after activation settles, even if the recording ends immediately.
   return () => void activation.then(() => deactivateKeepAwake(tag)).catch(() => {});
 }
@@ -68,8 +70,10 @@ export const localVoiceTranscriberAtom = makePermissionStatusAtom<
 
 const voiceInputAvailableAtom = Atom.make((get) => {
   const route = get(voiceRouteAtom);
+
   if (route) return route.transcriber !== null;
   const transcriber = get(localVoiceTranscriberAtom);
+
   return transcriber !== null && transcriber !== "checking";
 });
 
@@ -81,15 +85,19 @@ export const voiceInputAtom = Atom.make((get) => {
   const registry = get.registry;
   // Mounted so the recorder can read known microphones synchronously.
   get.mount(mobilePreferencesAtom);
+
   const audioLevels = makeMutable<ReadonlyArray<number>>(
     Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0),
   );
+
   let keepAwakeSequence = 0;
   let audioToken: ReturnType<typeof acquireAudioSession> | null = null;
   let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
+
   const permission = createVoiceRecordingPermission(() => {
     void session.controller.appMovedToBackground();
   });
+
   const recorder = createLazyVoiceRecorder({
     getDestination: () => (registry.get(voiceRouteAtom) === null ? "local" : "environment"),
     create: (destination) =>
@@ -106,8 +114,10 @@ export const voiceInputAtom = Atom.make((get) => {
     },
     selectInput: (inputs) => {
       const known = recordingMicrophoneOrder;
+
       if (!known) return null;
       const order = rememberMicrophones(known, inputs);
+
       if (order !== known) {
         void runAtomCommand(registry, saveMobilePreferences, {
           transform: (current) => ({
@@ -115,23 +125,29 @@ export const voiceInputAtom = Atom.make((get) => {
           }),
         });
       }
+
       return preferredMicrophoneInput(inputs, order);
     },
   });
+
   const session: VoiceInputSession = new VoiceInputSession({
     recorder,
     getTranscriber: () => {
       const route = registry.get(voiceRouteAtom);
+
       if (route) return route.transcriber;
       const transcriber = registry.get(localVoiceTranscriberAtom);
+
       return transcriber === "checking" ? null : transcriber;
     },
     requestPermission: permission.requestPermission,
     configureRecording: async () => {
       const token = acquireAudioSession("recording");
       audioToken = token;
+
       try {
         const current = registry.get(mobilePreferencesAtom);
+
         const preferences = AsyncResult.isSuccess(current)
           ? current.value
           : await Effect.runPromise(
@@ -139,11 +155,14 @@ export const voiceInputAtom = Atom.make((get) => {
                 Effect.orElseSucceed(() => null),
               ),
             );
+
         recordingMicrophoneOrder = preferences
           ? deviceMicrophoneOrder(preferences.microphones)
           : null;
+
         const builtInMicFirst =
           Platform.OS === "ios" && recordingMicrophoneOrder?.[0]?.kind === "builtIn";
+
         await activateAudioSession(token, { allowBluetoothRecording: !builtInMicFirst });
       } catch (error) {
         await releaseAudioSession(token).catch(() => {});
@@ -157,6 +176,7 @@ export const voiceInputAtom = Atom.make((get) => {
     deleteRecording: (uri) => new File(uri).delete(),
     sampleRecording: () => {
       const status = recorder.getStatus();
+
       return status?.isRecording
         ? { durationMillis: status.durationMillis, metering: status.metering }
         : null;
@@ -164,12 +184,14 @@ export const voiceInputAtom = Atom.make((get) => {
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
   });
+
   get.subscribe(voiceRouteAtom, () => session.controller.cancel());
   get.addFinalizer(() => {
     permission.dispose();
     session.dispose();
     recorder.release();
   });
+
   return { session, audioLevels };
 }).pipe(Atom.keepAlive, Atom.withLabel("mobile:voice-input"));
 
@@ -177,6 +199,7 @@ export function useGlobalVoiceInput() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
   const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
+
   return {
     ...snapshot,
     isAvailable: isTranscriberAvailable || getNativeShowcaseScene() !== null,

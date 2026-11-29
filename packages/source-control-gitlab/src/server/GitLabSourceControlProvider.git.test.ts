@@ -19,6 +19,7 @@ import * as GitLabSourceControlProvider from "./GitLabSourceControlProvider.ts";
 it.effect("lists a nested-group fork's merge requests by source branch and names its project", () =>
   Effect.gen(function* () {
     const branch = "feature/NestedGroups";
+
     const output = JSON.stringify([
       {
         iid: 2,
@@ -45,7 +46,9 @@ it.effect("lists a nested-group fork's merge requests by source branch and names
         source_project: { path_with_namespace: "Group/Subgroup/Fork" },
       },
     ]);
+
     const calls: SourceControlHost.SourceControlProcessInput[] = [];
+
     const provider = yield* GitLabSourceControlProvider.make.pipe(
       Effect.provide(
         GitLabCli.layer.pipe(
@@ -55,6 +58,7 @@ it.effect("lists a nested-group fork's merge requests by source branch and names
                 run: (input) =>
                   Effect.sync(() => {
                     calls.push(input);
+
                     return TestSourceControlHost.processOutput(output);
                   }),
               },
@@ -72,6 +76,7 @@ it.effect("lists a nested-group fork's merge requests by source branch and names
         state: "all",
         limit: 20,
       });
+
       expect(changeRequests).toMatchObject([
         {
           number: 2,
@@ -88,7 +93,9 @@ it.effect("lists a nested-group fork's merge requests by source branch and names
         },
       ]);
     }
+
     assert.lengthOf(calls, 2);
+
     for (const call of calls) {
       expect(call.command).toBe("glab");
       expect(call.args).toEqual([
@@ -111,6 +118,7 @@ it.effect("lists a nested-group fork's merge requests by source branch and names
 it.effect("names a fork merge request's source project from real glab list output", () =>
   Effect.gen(function* () {
     const branch = "feature/fork-work";
+
     const mergeRequest = (iid: number, sourceProjectId: number) => ({
       id: 9000 + iid,
       iid,
@@ -127,13 +135,16 @@ it.effect("names a fork merge request's source project from real glab list outpu
       references: { short: `!${iid}`, relative: `!${iid}`, full: `group/upstream!${iid}` },
       web_url: `https://gitlab.com/group/upstream/-/merge_requests/${iid}`,
     });
+
     const output = JSON.stringify([
       mergeRequest(1, 101),
       mergeRequest(2, 101),
       mergeRequest(3, 100),
       mergeRequest(4, 102),
     ]);
+
     const apiCalls: ReadonlyArray<string>[] = [];
+
     const provider = yield* GitLabSourceControlProvider.make.pipe(
       Effect.provide(
         GitLabCli.layer.pipe(
@@ -144,6 +155,7 @@ it.effect("names a fork merge request's source project from real glab list outpu
                   Effect.sync(() => {
                     if (input.args[0] !== "api") return TestSourceControlHost.processOutput(output);
                     apiCalls.push(input.args);
+
                     return TestSourceControlHost.processOutput(
                       input.args[1] === "projects/101"
                         ? JSON.stringify({ id: 101, path_with_namespace: "alice/upstream" })
@@ -164,6 +176,7 @@ it.effect("names a fork merge request's source project from real glab list outpu
       state: "open",
       limit: 20,
     });
+
     expect(upstreamHead[0]).not.toHaveProperty("headRepositoryNameWithOwner");
     expect(apiCalls).toEqual([]);
 
@@ -173,6 +186,7 @@ it.effect("names a fork merge request's source project from real glab list outpu
       state: "open",
       limit: 20,
     });
+
     // GitManager drops a cross-repository MR whose head project is unnamed.
     expect(changeRequests).toMatchObject([
       {
@@ -206,28 +220,34 @@ const withRepository = <A, E>(
 ) =>
   Effect.gen(function* () {
     const host = yield* SourceControlHost.SourceControlHost;
+
     const cwd = yield* Effect.acquireRelease(
       Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-gitlab-template-"))),
       (directory) => Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true })),
     );
+
     const git = (...args: string[]) =>
       host.git
         .execute({ operation: "GitLabTemplate.test", cwd, args })
         .pipe(Effect.map((result) => result.stdout.trim()));
+
     const write = (path: string, contents: string) =>
       Effect.sync(() => {
         NodeFS.mkdirSync(NodePath.dirname(NodePath.join(cwd, path)), { recursive: true });
         NodeFS.writeFileSync(NodePath.join(cwd, path), contents);
       });
+
     yield* git("init", "--initial-branch=main");
     yield* git("config", "user.email", "test@example.com");
     yield* git("config", "user.name", "Test User");
     yield* write("README.md", "hello\n");
     yield* git("add", "README.md");
     yield* git("commit", "-m", "Initial commit");
+
     const provider = yield* GitLabSourceControlProvider.make.pipe(
       Effect.provide(Layer.mock(GitLabCli.GitLabCli)({})),
     );
+
     return yield* test({
       git,
       write,

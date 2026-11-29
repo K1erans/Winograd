@@ -15,6 +15,8 @@ const shellKey = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}
 
 vi.mock(import("../../state/threads"), async (original) => {
   const actual = await original();
+
+  // SAFETY: the tracker reads shells through threadShellAtom and runs only visit.run.
   return {
     ...actual,
     environmentThreadShells: {
@@ -49,6 +51,7 @@ function setShell(ref: ScopedThreadRef, updatedAt: string) {
 }
 
 function visitedThreadIds() {
+  // SAFETY: the tracker runs visit with a thread visit input.
   return mocks.visitRun.mock.calls.map(
     ([, input]) => (input as { input: { threadId: string } }).input.threadId,
   );
@@ -70,6 +73,7 @@ it("records the visit of the next thread at once after switching threads", async
       <ThreadVisitWatermark threadRef={threadA} />
     </AppAtomRegistryProvider>,
   );
+
   expect(visitedThreadIds()).toEqual(["a"]);
 
   await screen.rerender(
@@ -91,9 +95,11 @@ it("does not mark a run that finishes in a background window as seen", async () 
   let focused = true;
   let visibility: DocumentVisibilityState = "visible";
   using _focus = vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
+
   using _visibility = vi
     .spyOn(document, "visibilityState", "get")
     .mockImplementation(() => visibility);
+
   using _timers = fakeTimers();
   vi.setSystemTime(NOW);
 
@@ -102,6 +108,7 @@ it("does not mark a run that finishes in a background window as seen", async () 
       <ThreadVisitWatermark threadRef={threadC} />
     </AppAtomRegistryProvider>,
   );
+
   expect(visitedThreadIds()).toEqual(["c"]);
 
   // The user switches to another app while the run is still working.

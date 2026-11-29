@@ -27,8 +27,10 @@ class DocumentTextError extends Schema.TaggedError<DocumentTextError>()("Documen
 export const resolveExtractedTextPath = Effect.fn("DocumentText.resolveExtractedTextPath")(
   function* (path: string) {
     const extension = path.split(".").at(-1)?.toLowerCase();
+
     if (!extension || !extensions.has(extension)) return;
     const fs = yield* FileSystem.FileSystem;
+
     return yield* fs.exists(path + ".txt").pipe(
       Effect.map((exists) => (exists ? path + ".txt" : undefined)),
       Effect.orElseSucceed(() => undefined),
@@ -54,17 +56,23 @@ const make = Effect.gen(function* () {
   const failed = new Map<string, number>();
   // A cancelled extraction can still be publishing while its retry runs in the other slot.
   let attempt = 0;
+
   // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
   const entry = NodeURL.fileURLToPath(
     new URL(import.meta.url.endsWith(".ts") ? "../bin.ts" : "./bin.mjs", import.meta.url),
   );
+
   const extract = Effect.fn("DocumentText.extract")(function* (path: string) {
     const extension = path.split(".").at(-1)!.toLowerCase();
     const sidecar = `${path}.txt`;
+
     if (yield* fs.exists(sidecar)) return sidecar;
+
     if ((failed.get(path) ?? 0) > clock.currentTimeMillisUnsafe()) return;
     const info = yield* fs.stat(path);
+
     if (Number(info.size) > 16 * 1024 * 1024) return;
+
     const content = yield* Effect.tryPromise({
       try: (signal) =>
         new Promise<string>((resolve, reject) => {
@@ -96,9 +104,11 @@ const make = Effect.gen(function* () {
             ? Infinity
             : clock.currentTimeMillisUnsafe() + 1_000,
         );
+
         return Effect.logWarning("Document text extraction failed.", { extension });
       }),
     );
+
     const pending = `${sidecar}.${attempt++}.part`;
     yield* fs
       .writeFileString(pending, content)
@@ -107,19 +117,26 @@ const make = Effect.gen(function* () {
         Effect.ensuring(fs.remove(pending, { force: true }).pipe(Effect.ignore)),
         Effect.uninterruptible,
       );
+
     return sidecar;
   }, lock.withPermits(1));
+
   const extracting = yield* Cache.make({ capacity: Infinity, timeToLive: 0, lookup: extract });
+
   const ensure = Effect.fn("DocumentText.ensure")(
     function* (path: string) {
       const extension = path.split(".").at(-1)?.toLowerCase();
+
       if (!extension || !extensions.has(extension)) return;
       const sidecar = `${path}.txt`;
+
       if (yield* fs.exists(sidecar)) return sidecar;
+
       return yield* Cache.get(extracting, path);
     },
     Effect.orElseSucceed(() => undefined),
   );
+
   return DocumentText.of({ ensure });
 });
 

@@ -15,6 +15,7 @@ import { projectWorkspaceState } from "./workspaceModel";
 import { projectEnvironmentConnectionSummary as projectWorkspaceEnvironment } from "@t3tools/client-runtime/state/presentation";
 
 const ID = EnvironmentId.make("environment-1");
+
 function presentation(): EnvironmentPresentation {
   return {
     entry: {
@@ -32,30 +33,38 @@ function presentation(): EnvironmentPresentation {
     refusedRouteIds: [],
   };
 }
+
 function harness() {
   const source = Atom.make<EnvironmentPresentation | null>(presentation());
+
   const catalog = Atom.make<EnvironmentCatalogState>({
     isReady: true,
     entries: new Map([[ID, presentation().entry]]),
   });
+
   const network = Atom.make<NetworkStatus>("online");
+
   const atoms = createWorkspaceConnectionAtoms({
     catalogValueAtom: catalog,
     networkStatusValueAtom: network,
     presentationAtom: () => source,
   });
+
   const registry = AtomRegistry.make();
+
   return { source, catalog, network, registry, ...atoms };
 }
 
 describe("workspace connection subscriptions", () => {
   it("keeps connection consumers stable across shell and provider updates", () => {
     const h = harness();
+
     const shell = Atom.make<EnvironmentShellSummary>({
       hasSnapshot: true,
       hasSynchronizingShell: false,
       firstError: null,
     });
+
     const broadState = Atom.make((get) =>
       projectWorkspaceState({
         isReady: get(h.catalog).isReady,
@@ -65,12 +74,14 @@ describe("workspace connection subscriptions", () => {
         hasSyncingConnectedEnvironment: false,
       }),
     );
+
     const initial = h.registry.get(h.stateAtom);
     const initialEnvironments = h.registry.get(h.environmentsAtom);
     let broadChanges = 0;
     let connectionChanges = 0;
     const stopBroad = h.registry.subscribe(broadState, () => broadChanges++);
     const stopNarrow = h.registry.subscribe(h.stateAtom, () => connectionChanges++);
+
     try {
       for (let index = 0; index < 20; index++) {
         h.registry.set(shell, {
@@ -80,15 +91,19 @@ describe("workspace connection subscriptions", () => {
         h.registry.get(broadState);
         h.registry.get(h.stateAtom);
       }
+
       expect(broadChanges).toBe(20);
       expect(connectionChanges).toBe(0);
+
       for (let index = 0; index < 4; index++) {
+        // SAFETY: the projection only compares config identity, so a cwd-only stand-in suffices.
         const config = { cwd: `/workspace-${index}` } as ServerConfig;
         h.registry.set(h.source, { ...presentation(), serverConfig: config });
         expect(h.registry.get(h.source)?.serverConfig).toBe(config);
         expect(h.registry.get(h.stateAtom)).toBe(initial);
         expect(h.registry.get(h.environmentsAtom)).toBe(initialEnvironments);
       }
+
       expect(connectionChanges).toBe(0);
     } finally {
       stopBroad();

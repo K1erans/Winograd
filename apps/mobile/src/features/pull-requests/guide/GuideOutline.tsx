@@ -22,6 +22,7 @@ export function GuideOutline({
   const gt = useGT();
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const files = new Set(guide.stops.flatMap(stopFilePaths));
+
   return (
     <View>
       <View className="mb-5 flex-row items-center justify-between">
@@ -74,6 +75,7 @@ export function GuideOutline({
         const paths = stopFilePaths(stop);
         const firstPath = paths[0];
         const filename = firstPath?.split("/").at(-1);
+
         return (
           <Pressable
             key={`${guide.headSha}:${JSON.stringify(stop)}`}

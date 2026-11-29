@@ -107,13 +107,16 @@ describe("McpProviderSessions tool results", () => {
   it.effect("drops the oldest screenshot and its same-input siblings once a thread is full", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
+
       const shot = (fill: string) => ({
         content: [{ type: "image", mimeType: "image/png", data: fill.repeat(12 * 1024 * 1024) }],
       });
+
       const phone = { deviceId: "phone" };
       const tablet = { deviceId: "tablet" };
       const watch = { deviceId: "watch" };
-      const take = (thread: ThreadId, input: unknown) =>
+
+      const take = (thread: ThreadId, input: { readonly deviceId: string }) =>
         sessions.takeToolResult(thread, "device_screenshot", input);
 
       yield* sessions.recordToolResult(threadId, "device_screenshot", phone, shot("A"));
@@ -192,6 +195,7 @@ describe("McpProviderSessions tool results", () => {
 describe("McpProviderSessions approval requests", () => {
   const threadId = ThreadId.make("thread-approval-requests");
   const pushHooks = { branch: "tools", files: [".husky/pre-push"], commands: [] };
+
   const makeSession = (providerSessionId: string) => ({
     environmentId: EnvironmentId.make("env-approval-requests"),
     threadId,
@@ -205,6 +209,7 @@ describe("McpProviderSessions approval requests", () => {
   it.effect("keeps what a thread was asked until it is answered, per thread and message", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
+
       const asked = yield* sessions.recordApprovalRequest(threadId, {
         message: "Push tools?",
         pushHooks,
@@ -229,15 +234,18 @@ describe("McpProviderSessions approval requests", () => {
   it.effect("an answer forgets only the request it answers", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
+
       // Two calls asking the same thing are answered one at a time, each once.
       const first = yield* sessions.recordApprovalRequest(threadId, {
         message: "Push tools?",
         pushHooks,
       });
+
       const second = yield* sessions.recordApprovalRequest(threadId, {
         message: "Push tools?",
         pushHooks,
       });
+
       yield* sessions.forgetApprovalRequest(threadId, first);
       yield* sessions.forgetApprovalRequest(threadId, first);
       assert.deepInclude(yield* sessions.findApprovalRequest(threadId, "Push tools?"), {
@@ -253,10 +261,12 @@ describe("McpProviderSessions approval requests", () => {
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       yield* sessions.set(makeSession("provider-session-1"));
+
       const earlier = yield* sessions.recordApprovalRequest(threadId, {
         message: "Push tools?",
         pushHooks,
       });
+
       yield* sessions.set(makeSession("provider-session-2"));
       yield* sessions.recordApprovalRequest(threadId, { message: "Push tools?", pushHooks });
 
@@ -271,12 +281,15 @@ describe("McpProviderSessions approval requests", () => {
   it.effect("keeps the person's answer with the requests that ask that message, once", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
+
       const tools = yield* sessions.recordApprovalRequest(threadId, {
         message: "Push tools?",
         pushHooks,
         state: "digest-1 1",
       });
+
       const docs = yield* sessions.recordApprovalRequest(threadId, { message: "Push docs?" });
+
       const elsewhere = yield* sessions.recordApprovalRequest(ThreadId.make("another-thread"), {
         message: "Push tools?",
       });

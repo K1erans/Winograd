@@ -26,6 +26,7 @@ const base = {
   prompt: "Audit the timestamps",
   status: "running" as const,
   result: null,
+  // SAFETY: fixture id; the presentation only compares ids, never validates their brand.
   childThreadId: "thread-child" as never,
 };
 
@@ -64,10 +65,12 @@ describe("resolveSubagentRowPresentation", () => {
 
   it("falls back to a trimmed prompt when the agent has no title", () => {
     const long = resolveSubagentRowPresentation({ ...base, prompt: "x".repeat(200) });
+
     const emoji = resolveSubagentRowPresentation({
       ...base,
       prompt: `${"x".repeat(76)}😀 and more`,
     });
+
     const titled = resolveSubagentRowPresentation({ ...base, title: "Subagent: /root/my_worker" });
 
     expect(long.title).toHaveLength(80);
@@ -96,6 +99,7 @@ describe("resolveSubagentRowPresentation", () => {
       status: "failed",
       result: "x".repeat(400),
     });
+
     expect(row.detail).toBe(`${"x".repeat(280)}…`);
     expect(row.statusLabel).toBe("Failed");
   });
@@ -138,13 +142,10 @@ const agent = (
   phaseIndex: number | undefined,
   state: WorkflowAgent["state"],
   overrides: Partial<WorkflowAgent> = {},
-): WorkflowAgent => ({
-  index,
-  label: `agent ${index}`,
-  state,
-  ...(phaseIndex === undefined ? {} : { phaseIndex }),
-  ...overrides,
-});
+): WorkflowAgent =>
+  phaseIndex === undefined
+    ? { index, label: `agent ${index}`, state, ...overrides }
+    : { index, label: `agent ${index}`, state, phaseIndex, ...overrides };
 
 describe("workflowRail", () => {
   it("keeps declared phases without agents and gives unphased agents a stop", () => {

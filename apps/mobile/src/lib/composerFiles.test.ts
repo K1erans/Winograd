@@ -23,7 +23,7 @@ vi.mock("expo-file-system", () => {
     readonly uri: string;
 
     constructor(root: string | { readonly uri: string }, name: string) {
-      this.uri = `${typeof root === "string" ? root : root.uri}/${name}`;
+      this.uri = `${Predicate.isString(root) ? root : root.uri}/${name}`;
     }
 
     create(): void {}
@@ -61,6 +61,7 @@ vi.mock("expo-file-system", () => {
     async copy(destination: File): Promise<void> {
       mocks.copy(this.uri, destination.uri);
       const bytes = imageFiles.get(this.uri);
+
       if (bytes !== undefined) imageFiles.set(destination.uri, bytes);
     }
 
@@ -86,11 +87,14 @@ vi.mock("expo-file-system", () => {
 });
 
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: mocks.pickMedia }));
+
 vi.mock("expo-document-picker", () => ({ getDocumentAsync: mocks.pickFile }));
+
 vi.mock("expo-image-manipulator", () => ({
   SaveFormat: { JPEG: "jpeg", PNG: "png", WEBP: "webp" },
   ImageManipulator: { manipulate: mocks.manipulate },
 }));
+
 vi.mock("./uuid", () => ({ uuidv4: () => "attachment-id" }));
 
 import {
@@ -103,6 +107,7 @@ import {
 } from "./composerImages";
 import { isForegroundHandoffActive } from "./foreground-handoff";
 import { retainComposerAttachmentFile } from "./composerAttachmentFiles";
+import { Predicate } from "effect";
 
 const STORED = "file:///documents/t3-composer-attachments/attachment-id";
 
@@ -110,6 +115,7 @@ function sizeOtherFilesAs(bytes: number): void {
   mocks.size.mockImplementation((uri: string) => {
     if (uri.startsWith("content:")) return null;
     const stored = imageFiles.get(uri);
+
     return stored === undefined ? bytes : Buffer.from(stored, "base64").byteLength;
   });
 }
@@ -131,6 +137,7 @@ describe("composer file attachments", () => {
 
   describe("photo library image conversion", () => {
     const rendered = { uri: "file:///cache/ImageManipulator/photo.jpg", base64: "/9j/2Q==" };
+
     const photo: ImagePickerAsset = {
       uri: "file:///picker/photo.heic",
       type: "image",
@@ -140,11 +147,21 @@ describe("composer file attachments", () => {
       width: 4032,
       height: 3024,
     };
+
     type Size = { width: number; height: number };
+
+    interface RenderedImage {
+      uri: string;
+      base64?: string;
+    }
+
+    // SAFETY: widens the initial values to the types the native mock later writes, which is sound.
     const native = {
       size: { width: 1, height: 1 } as Size,
+      // SAFETY: widens an initial value to the type later writes use, which is always sound.
       resizes: [] as Size[],
-      saved: rendered as { uri: string; base64?: string },
+      saved: rendered as RenderedImage,
+      // SAFETY: widens an initial value to the type later writes use, which is always sound.
       encode: null as ((size: Size, format: string) => { uri: string; base64?: string }) | null,
     };
 
@@ -156,11 +173,13 @@ describe("composer file attachments", () => {
       mocks.manipulate.mockReset();
       mocks.release.mockReset();
       mocks.manipulate.mockImplementation((source: string | Size) => {
-        let size = typeof source === "string" ? native.size : source;
+        let size = Predicate.isString(source) ? native.size : source;
+
         const context = {
           resize(next: Size) {
             native.resizes.push(next);
             size = next;
+
             return context;
           },
           renderAsync: async () => ({
@@ -169,11 +188,14 @@ describe("composer file attachments", () => {
             release: mocks.release,
             saveAsync: async (options: { format: string }) => {
               const saved = native.encode?.(size, options.format) ?? native.saved;
+
               if (saved.base64 !== undefined) imageFiles.set(saved.uri, saved.base64);
+
               return saved;
             },
           }),
         };
+
         return context;
       });
     });
@@ -368,6 +390,7 @@ describe("composer file attachments", () => {
     beforeEach(() => {
       mocks.readBase64.mockResolvedValue("YWJj");
     });
+
     const video: ImagePickerAsset = {
       uri: "file:///picker/clip.mov",
       type: "video",
@@ -480,6 +503,7 @@ describe("composer file attachments", () => {
           attachments: [expect.objectContaining({ type: "image" })],
           error,
         });
+
         if (stored === 0) {
           expect(mocks.delete).toHaveBeenCalledWith(
             "file:///documents/t3-composer-attachments/attachment-id-clip.mov",
@@ -613,6 +637,7 @@ describe("composer file attachments", () => {
       mocks.readBase64.mockResolvedValue(original);
       imageFiles.set("file:///picker/photo.png", original);
       const resize = vi.fn();
+
       const renderAsync = vi.fn(async () => ({
         width: 4000,
         height: 3000,
@@ -621,18 +646,23 @@ describe("composer file attachments", () => {
           const base64 = oversized
             ? Buffer.alloc(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1).toString("base64")
             : "YWJj";
+
           imageFiles.set("file:///cache/fitted.png", base64);
+
           return { uri: "file:///cache/fitted.png", base64 };
         }),
       }));
+
       mocks.manipulate.mockImplementation(() => {
         const context = {
-          resize: (size: unknown) => {
+          resize: (size: { readonly width?: number; readonly height?: number }) => {
             resize(size);
+
             return context;
           },
           renderAsync,
         };
+
         return context;
       });
       mocks.pickFile.mockResolvedValue({
@@ -794,6 +824,7 @@ describe("composer file attachments", () => {
   it("ends the foreground handoff when the picker is canceled without copying files", async () => {
     mocks.pickFile.mockImplementation(async () => {
       expect(isForegroundHandoffActive()).toBe(true);
+
       return { canceled: true, assets: null };
     });
 
@@ -861,14 +892,17 @@ describe("composer file attachments", () => {
   it("stops copying an unknown-size content URI when it exceeds the attachment limit", async () => {
     const maxBytes = 1024 * 1024;
     let remainingBytes = maxBytes + 1;
+
     const source = {
       readBytes: vi.fn((length: number) => {
         const size = Math.min(length, remainingBytes);
         remainingBytes -= size;
+
         return new Uint8Array(size);
       }),
       close: vi.fn(),
     };
+
     const destination = { writeBytes: vi.fn(), close: vi.fn() };
     mocks.open.mockImplementation((uri: string) =>
       uri.startsWith("content:") ? source : destination,
@@ -910,6 +944,7 @@ describe("composer file attachments", () => {
         .mockReturnValueOnce(new Uint8Array()),
       close: vi.fn(),
     };
+
     const writer = { writeBytes: vi.fn(), close: vi.fn() };
     mocks.size.mockImplementation((uri: string) => (uri.startsWith("content:") ? 0 : 42));
     mocks.open.mockImplementation((uri: string) => (uri.startsWith("content:") ? reader : writer));
@@ -1018,6 +1053,7 @@ describe("composer file attachments", () => {
 
     const deleting = removePersistedComposerAttachmentFile(oldUri);
     const release = retainComposerAttachmentFile(currentUri, () => {});
+
     try {
       await deleting;
       expect(mocks.delete).not.toHaveBeenCalled();
@@ -1032,6 +1068,7 @@ describe("composer file attachments", () => {
   it("copies an open-in-place source from its actual container without rebasing it", async () => {
     const sourceUri =
       "file:///var/mobile/Containers/Data/Application/11111111-1111-4111-8111-111111111111/Documents/t3-composer-attachments/33333333-3333-4333-8333-333333333333-report.pdf";
+
     mocks.documentUri =
       "file:///var/mobile/Containers/Data/Application/22222222-2222-4222-8222-222222222222/Documents";
 

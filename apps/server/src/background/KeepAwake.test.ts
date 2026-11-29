@@ -11,9 +11,11 @@ describe("KeepAwake.holdWhileWanted", () => {
     Effect.gen(function* () {
       const wanted = yield* Queue.unbounded<boolean>();
       const transitions = yield* Queue.unbounded<"held" | "released">();
+
       const hold = Effect.acquireRelease(Queue.offer(transitions, "held"), () =>
         Queue.offer(transitions, "released"),
       ).pipe(Effect.andThen(Effect.never), Effect.scoped);
+
       yield* KeepAwake.holdWhileWanted(Stream.fromQueue(wanted), hold, "60 seconds").pipe(
         Effect.forkScoped,
       );

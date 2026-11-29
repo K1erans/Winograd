@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Record from "effect/Record";
 import { useSyncExternalStore } from "react";
+import { Predicate } from "effect";
 
 export class LocalStorageOperationError extends Schema.TaggedError<LocalStorageOperationError>()(
   "LocalStorageOperationError",
@@ -17,6 +18,7 @@ export class LocalStorageOperationError extends Schema.TaggedError<LocalStorageO
 
 const fallbackStorage: Storage = (() => {
   const store = new Map<string, string>();
+
   return {
     clear: () => store.clear(),
     getItem: (_) => store.get(_) ?? null,
@@ -58,11 +60,13 @@ const encode = <T, E>(key: string, schema: Schema.Codec<T, E>, value: T) => {
 
 export const getLocalStorageItem = <T, E>(key: string, schema: Schema.Codec<T, E>): T | null => {
   const item = read(key);
+
   return item === null ? null : decode(key, schema, item);
 };
 
 export const setLocalStorageItem = <T, E>(key: string, value: T, schema: Schema.Codec<T, E>) => {
   const valueToSet = encode(key, schema, value);
+
   try {
     getStorage().setItem(key, valueToSet);
   } catch (cause) {
@@ -86,6 +90,7 @@ interface LocalStorageChangeDetail {
 
 function dispatchLocalStorageChange(key: string) {
   if (typeof window === "undefined") return;
+
   try {
     window.dispatchEvent(
       new CustomEvent<LocalStorageChangeDetail>(LOCAL_STORAGE_CHANGE_EVENT, {
@@ -102,6 +107,7 @@ function readSerializedValue(key: string): string | null {
     return read(key);
   } catch (error) {
     console.error("[LOCALSTORAGE] Could not read stored value.", error);
+
     return null;
   }
 }
@@ -115,10 +121,12 @@ function decodeOrInitial<T, E>(
   if (serializedValue === null) {
     return initialValue;
   }
+
   try {
     return decode(key, schema, serializedValue);
   } catch (error) {
     console.error("[LOCALSTORAGE] Could not decode stored value.", error);
+
     return initialValue;
   }
 }
@@ -138,6 +146,7 @@ export function subscribeLocalStorageKey(key: string, onChange: () => void): () 
       onChange();
     }
   };
+
   const handleLocalChange = (event: CustomEvent<LocalStorageChangeDetail>) => {
     if (event.detail.key === key) {
       onChange();
@@ -145,9 +154,12 @@ export function subscribeLocalStorageKey(key: string, onChange: () => void): () 
   };
 
   window.addEventListener("storage", handleStorageChange);
+  // SAFETY: LOCAL_STORAGE_CHANGE_EVENT is only dispatched as a CustomEvent<LocalStorageChangeDetail>.
   window.addEventListener(LOCAL_STORAGE_CHANGE_EVENT, handleLocalChange as EventListener);
+
   return () => {
     window.removeEventListener("storage", handleStorageChange);
+    // SAFETY: the same listener reference registered above.
     window.removeEventListener(LOCAL_STORAGE_CHANGE_EVENT, handleLocalChange as EventListener);
   };
 }
@@ -160,15 +172,19 @@ export function writeLocalStorageValue<T, E>(
 ): void {
   try {
     let valueToStore: T;
-    if (typeof value === "function") {
+
+    if (Predicate.isFunction(value)) {
       // Fall back to the initial value so corrupt storage cannot block later writes.
       let currentValue = initialValue;
+
       try {
         currentValue = getLocalStorageItem(key, schema) ?? initialValue;
       } catch (error) {
         console.error("[LOCALSTORAGE] Could not read stored value.", error);
       }
+
       try {
+        // SAFETY: stored values are never functions, so a function argument is the updater.
         valueToStore = (value as (val: T) => T)(currentValue);
       } catch (cause) {
         throw new LocalStorageOperationError({
@@ -180,11 +196,13 @@ export function writeLocalStorageValue<T, E>(
     } else {
       valueToStore = value;
     }
+
     if (valueToStore === null) {
       removeLocalStorageItem(key);
     } else {
       setLocalStorageItem(key, valueToStore, schema);
     }
+
     dispatchLocalStorageChange(key);
   } catch (error) {
     console.error("[LOCALSTORAGE] Could not update stored value.", error);

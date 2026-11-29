@@ -27,36 +27,56 @@ const CursorUsageResponse = Schema.Struct({
   ),
 });
 
+interface MutableUsageWindow {
+  id: (typeof CURSOR_USAGE_WINDOWS)[number]["id"];
+  kind: "monthly";
+  label: string;
+  usedPercent: number;
+  resetsAt?: string;
+  windowDurationMins?: number;
+}
+
 /** Cursor's dashboard percentages include bonus usage; spend / limit does not. */
 export function cursorUsageResponseToLimits(
   response: typeof CursorUsageResponse.Type,
   checkedAt: string,
 ) {
   const reset = DateTime.make(Number(response.billingCycleEnd));
+
   const resetsAt =
     Number(response.billingCycleEnd) > 0 && Option.isSome(reset)
       ? DateTime.formatIso(reset.value)
       : undefined;
+
   const cycleStart = Number(response.billingCycleStart);
+
   const windowDurationMins =
     resetsAt && cycleStart > 0
       ? Math.round((Number(response.billingCycleEnd) - cycleStart) / 60_000)
       : 0;
+
   const windows: ServerProviderUsageWindow[] = [];
+
   if (response.planUsage) {
     for (const { id, label } of CURSOR_USAGE_WINDOWS) {
       const usedPercent = response.planUsage[id];
+
       if (usedPercent === undefined || !Number.isFinite(usedPercent)) continue;
-      windows.push({
+
+      const window: MutableUsageWindow = {
         id,
         kind: "monthly",
         label,
         usedPercent: clampPercent(usedPercent),
-        ...(resetsAt ? { resetsAt } : {}),
-        ...(windowDurationMins > 0 ? { windowDurationMins } : {}),
-      });
+      };
+
+      if (resetsAt) window.resetsAt = resetsAt;
+
+      if (windowDurationMins > 0) window.windowDurationMins = windowDurationMins;
+      windows.push(window);
     }
   }
+
   return windows.length > 0
     ? makeUsageLimits({ checkedAt, windows })
     : makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
@@ -67,14 +87,17 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
   environment: NodeJS.ProcessEnv = process.env,
 ) {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
+
   return yield* Effect.gen(function* () {
     const endpoint = (
       settings.apiEndpoint?.trim() ||
       environment.CURSOR_API_ENDPOINT?.trim() ||
       DEFAULT_CURSOR_API_ENDPOINT
     ).replace(/\/$/, "");
+
     let token = environment.CURSOR_AUTH_TOKEN?.trim();
     const apiKey = environment.CURSOR_API_KEY?.trim();
+
     if (!token && apiKey) {
       if (endpoint !== DEFAULT_CURSOR_API_ENDPOINT) {
         return makeUnavailableUsageLimits({
@@ -83,10 +106,13 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
           message: "Cursor usage for an API key requires the default Cursor endpoint.",
         });
       }
+
       token = yield* exchangeCursorApiKey(apiKey);
     }
+
     if (!token) return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     const client = yield* HttpClient.HttpClient;
+
     const response = yield* client.execute(
       HttpClientRequest.post(`${endpoint}/aiserver.v1.DashboardService/GetCurrentPeriodUsage`).pipe(
         HttpClientRequest.bearerToken(token),
@@ -97,9 +123,11 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
         HttpClientRequest.bodyJsonUnsafe({}),
       ),
     );
+
     const body = yield* HttpClientResponse.schemaBodyJson(CursorUsageResponse)(
       yield* HttpClientResponse.filterStatusOk(response),
     );
+
     return cursorUsageResponseToLimits(body, checkedAt);
   }).pipe(
     Effect.timeout("10 seconds"),

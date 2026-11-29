@@ -2,17 +2,20 @@ import { EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET, ThreadId } from "@t3tools/co
 import { describe, expect, it } from "vite-plus/test";
 
 import { assetImageCacheKey, assetImageSource } from "./assetImageSource";
+import { assetResource } from "./assetResource";
 
 const environmentId = EnvironmentId.make("environment-1");
 
 describe("assetImageSource", () => {
   it("caches an attachment under one key across re-signed URLs", () => {
-    const resource = { _tag: "attachment", attachmentId: "thread-1-photo.jpg" } as const;
+    const resource = assetResource.attachment({ attachmentId: "thread-1-photo.jpg" });
+
     const first = assetImageSource(
       environmentId,
       resource,
       "https://host/api/assets/token-a/p.jpg",
     );
+
     const second = assetImageSource(
       environmentId,
       resource,
@@ -32,14 +35,16 @@ describe("assetImageSource", () => {
 
   it("keeps ids that contain colons from sharing a key", () => {
     const uri = "https://host/api/assets/token/p.jpg";
+
     const left = assetImageSource(
       EnvironmentId.make("a"),
-      { _tag: "attachment", attachmentId: "b:c" },
+      assetResource.attachment({ attachmentId: "b:c" }),
       uri,
     );
+
     const right = assetImageSource(
       EnvironmentId.make("a:b"),
-      { _tag: "attachment", attachmentId: "c" },
+      assetResource.attachment({ attachmentId: "c" }),
       uri,
     );
 
@@ -47,11 +52,11 @@ describe("assetImageSource", () => {
   });
 
   it("keys host files by the revision the server read, and by URL without one", () => {
-    const resource = {
-      _tag: "media-file",
+    const resource = assetResource["media-file"]({
       threadId: ThreadId.make("thread-1"),
       path: "docs/shot.png",
-    } as const;
+    });
+
     const first = assetImageSource(
       environmentId,
       resource,
@@ -78,7 +83,7 @@ describe("assetImageSource", () => {
     expect(
       assetImageSource(
         environmentId,
-        { _tag: "draft-workspace-file", cwd: "/repo", path: "logo.png" },
+        assetResource["draft-workspace-file"]({ cwd: "/repo", path: "logo.png" }),
         "https://host/api/assets/token-a/logo.png",
       ),
     ).toStrictEqual({ uri: "https://host/api/assets/token-a/logo.png" });
@@ -86,8 +91,10 @@ describe("assetImageSource", () => {
 
   it("keys source control media by URL only when its bytes cannot change", () => {
     const sha = "0123456789abcdef0123456789abcdef01234567";
+
     const key = (url: string, environment = environmentId) =>
       assetImageCacheKey(environment, { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd: "/repo", url });
+
     const pinned = key(`https://raw.githubusercontent.com/owner/repo/${sha}/docs/shot.png`);
 
     expect(pinned).toBeDefined();

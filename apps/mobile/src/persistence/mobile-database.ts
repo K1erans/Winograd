@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SQLiteDatabase } from "expo-sqlite";
+import { Predicate } from "effect";
 
 const DATABASE_NAME = "t3code-client.db";
 const DATABASE_SCHEMA_VERSION = 1;
@@ -18,6 +19,7 @@ export const ClientCacheKind = Schema.Literals([
   "project-favicon",
   "pull-request",
 ]);
+
 export type ClientCacheKind = typeof ClientCacheKind.Type;
 
 export interface ClientCacheSummaryRow {
@@ -124,6 +126,7 @@ const makeAvailable = Effect.gen(function* () {
     Effect.tryPromise({
       try: async () => {
         const SQLite = await import("expo-sqlite");
+
         return SQLite.openDatabaseAsync(DATABASE_NAME);
       },
       catch: databaseError("open"),
@@ -138,9 +141,11 @@ const makeAvailable = Effect.gen(function* () {
   yield* Effect.tryPromise({
     try: async () => {
       await database.execAsync("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+
       const schema = await database.getFirstAsync<{ readonly user_version: number }>(
         "PRAGMA user_version",
       );
+
       await database.withExclusiveTransactionAsync(async (transaction) => {
         await transaction.execAsync(`
               CREATE TABLE IF NOT EXISTS client_cache (
@@ -163,6 +168,7 @@ const makeAvailable = Effect.gen(function* () {
               );
             `);
       });
+
       if ((schema?.user_version ?? 0) < DATABASE_SCHEMA_VERSION) {
         await database.execAsync(`PRAGMA user_version = ${DATABASE_SCHEMA_VERSION};`);
       }
@@ -173,6 +179,7 @@ const makeAvailable = Effect.gen(function* () {
   return MobileDatabase.of({
     loadCache: Effect.fn("MobileDatabase.loadCache")(function* (environmentId, kind, cacheKey) {
       const now = yield* Clock.currentTimeMillis;
+
       const row = yield* Effect.tryPromise({
         try: () =>
           database.getFirstAsync<{ readonly payload: string }>(
@@ -187,6 +194,7 @@ const makeAvailable = Effect.gen(function* () {
           ),
         catch: databaseError("load-cache"),
       });
+
       return Option.fromNullishOr(row?.payload);
     }),
     listCache: Effect.fn("MobileDatabase.listCache")((kind) =>
@@ -209,6 +217,7 @@ const makeAvailable = Effect.gen(function* () {
               new TextEncoder().encode(payload).length > 4 * 1024 * 1024
             )
               return;
+
             const save = async (transaction: SQLiteDatabase) => {
               await transaction.runAsync(
                 `INSERT INTO client_cache
@@ -225,6 +234,7 @@ const makeAvailable = Effect.gen(function* () {
                 payload,
                 Date.now(),
               );
+
               if (kind === "pull-request") {
                 await transaction.runAsync(
                   `DELETE FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'
@@ -244,6 +254,7 @@ const makeAvailable = Effect.gen(function* () {
                 );
               }
             };
+
             await save(database);
           },
           catch: databaseError("save-cache"),
@@ -302,6 +313,7 @@ const makeAvailable = Effect.gen(function* () {
       Effect.mapError(databaseError("inspect-caches")),
       Effect.map((rows): ReadonlyArray<ClientCacheSummaryRow> =>
         rows.map((row) => ({
+          // SAFETY: cache rows are only ever written under an EnvironmentId.
           environmentId: row.environmentId as EnvironmentId,
           kind: row.kind,
           recordCount: row.recordCount,
@@ -338,6 +350,7 @@ const makeAvailable = Effect.gen(function* () {
 
 function makeUnavailable(error: MobileDatabaseError): MobileDatabase["Service"] {
   const fail = Effect.fail(error);
+
   return MobileDatabase.of({
     loadCache: Effect.fn("MobileDatabase.loadCache")(() => fail),
     listCache: Effect.fn("MobileDatabase.listCache")(() => fail),
@@ -354,7 +367,7 @@ function makeUnavailable(error: MobileDatabaseError): MobileDatabase["Service"] 
 
 export const make = Effect.result(makeAvailable).pipe(
   Effect.map((result) =>
-    result._tag === "Success" ? result.success : makeUnavailable(result.failure),
+    Predicate.isTagged(result, "Success") ? result.success : makeUnavailable(result.failure),
   ),
 );
 

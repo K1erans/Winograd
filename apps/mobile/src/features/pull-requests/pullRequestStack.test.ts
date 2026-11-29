@@ -23,12 +23,14 @@ const stack: PullRequestStack = {
     isDraft: false,
   })),
 };
+
 const reference = {
   projectId: ProjectId.make("project"),
   host: "github.com",
   repository: "acme/web",
   number: 2,
 };
+
 const link: ThreadPullRequestLink = {
   host: "github.com",
   repository: "acme/web",
@@ -66,6 +68,7 @@ describe("mobile stack merge scope", () => {
         layer.number === 1 ? { ...layer, state: "merged" as const, headSha: undefined } : layer,
       ),
     };
+
     expect(pullRequestStackMerge(updated, 2, GITHUB).heads).toEqual([
       { number: 2, headSha: "sha-2" },
     ]);
@@ -79,14 +82,17 @@ describe("mobile stack merge scope", () => {
         layer.number === 2 ? { ...layer, state: "closed" as const } : layer,
       ),
     };
+
     expect(pullRequestStackMerge(closed, 3, GITHUB).reason).toContain("Reopen");
     expect(pullRequestStackMerge(closed, 1, GITHUB).reason).toBeNull();
+
     const draft = {
       ...stack,
       layers: stack.layers.map((layer) =>
         layer.number === 2 ? { ...layer, isDraft: true } : layer,
       ),
     };
+
     expect(pullRequestStackMerge(draft, 3, GITHUB).reason).toContain("ready for review");
     expect(pullRequestStackMerge(draft, 1, GITHUB).reason).toBeNull();
   });
@@ -95,6 +101,7 @@ describe("mobile stack merge scope", () => {
       ...stack,
       layers: stack.layers.map((layer) => ({ ...layer, headSha: undefined })),
     };
+
     expect(pullRequestStackMerge(unknown, 2, GITHUB).reason).toContain("latest revisions");
     expect(pullRequestStackMerge(stack, 99, GITHUB).reason).toContain("no longer in the stack");
     expect(
@@ -135,6 +142,7 @@ describe("mobile stack layer navigation", () => {
       number: 2,
       initialSummary: { number: 2, url: "https://github.com/acme/web/pull/2" },
     };
+
     expect(pullRequestLayerParams(route, 3)).toEqual({
       environmentId: "environment",
       projectId: "project",
@@ -165,6 +173,7 @@ describe("mobile saved stack navigation", () => {
       stack: null,
       snapshot: { ...link.snapshot!, syncedAt: "2026-10-08T11:00:00Z" },
     };
+
     expect(savedPullRequestStack([link, removed], reference)).toBeNull();
   });
 });

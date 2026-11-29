@@ -26,6 +26,7 @@ describe("DesktopUpdateMarker", () => {
     Effect.gen(function* () {
       let removed = false;
       yield* TestClock.setTime(now);
+
       const remaining = yield* remainingWait({
         readFileString: () => Effect.succeed(contents),
         remove: () =>
@@ -33,6 +34,7 @@ describe("DesktopUpdateMarker", () => {
             removed = true;
           }),
       });
+
       assert.deepStrictEqual(remaining, expected);
       assert.isFalse(removed, `${name}: the launcher must never delete the shared marker`);
     }),
@@ -41,10 +43,12 @@ describe("DesktopUpdateMarker", () => {
   it.effect("honours a marker published while it is being read", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(0);
+
       const remaining = yield* remainingWait({
         readFileString: () =>
           TestClock.adjust(1000).pipe(Effect.as('{"startedAt":1000,"expiresAt":61000}')),
       });
+
       assert.deepStrictEqual(remaining, Option.some(60000));
     }),
   );

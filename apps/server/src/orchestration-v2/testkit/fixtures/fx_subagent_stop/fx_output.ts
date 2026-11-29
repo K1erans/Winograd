@@ -30,6 +30,7 @@ export function assertFxSubagentStopOutput(
   assert.equal(subagent.status, "interrupted");
   assert.include(subagent.prompt, "stopped.txt");
   assert.equal(subagent.result, "Cancelled", "fx's error, not its JSON envelope");
+
   if (subagent.childThreadId === null) throw new Error("The subagent has no child thread");
   assert.equal(
     result.projections.get(subagent.childThreadId)?.thread.lineage.parentThreadId,

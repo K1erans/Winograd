@@ -5,12 +5,14 @@ import { coverMerges } from "./sheet-cells";
 describe("coverMerges", () => {
   it.each([false, true])("expands a long merge chain (reversed: %s)", (reversed) => {
     const count = 15_000;
+
     const merges = Array.from({ length: count }, (_, i) => ({
       top: i,
       bottom: i + 1,
       left: i % 2,
       right: i % 2,
     }));
+
     if (reversed) merges.reverse();
     const range = { top: count, bottom: count, left: 0, right: 1 };
 
@@ -26,6 +28,7 @@ describe("coverMerges", () => {
       { top: 2, bottom: 5, left: 2, right: 2 },
       { top: 6, bottom: 7, left: 6, right: 7 },
     ];
+
     const range = { top: 3, bottom: 3, left: 2, right: 3 };
 
     expect(coverMerges(range, merges)).toEqual({ top: 1, bottom: 5, left: 0, right: 5 });

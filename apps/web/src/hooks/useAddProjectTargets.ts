@@ -19,11 +19,14 @@ export function useAddProjectTargets(
 ): readonly AddProjectTarget[] {
   const { environments } = useEnvironments();
   const canClone = useEnvironmentsWithScope(environments, AuthSourceControlWriteScope);
+
   if (!project?.repositoryIdentity?.locator.remoteUrl) return [];
+
   const hasProject = new Set([
     project.environmentId,
     ...(projectEnvironments ?? []).map((env) => env.environmentId),
   ]);
+
   return environments
     .filter(
       (environment) =>

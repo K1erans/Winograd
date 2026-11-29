@@ -81,6 +81,7 @@ export function readEnvironment(environmentId: EnvironmentId): EnvironmentPresen
   const presentation = appAtomRegistry
     .get(environmentPresentations.presentationsAtom)
     .get(environmentId);
+
   return presentation ? projectEnvironmentPresentation(environmentId, presentation) : null;
 }
 
@@ -88,6 +89,7 @@ export function useEnvironment(
   environmentId: EnvironmentId | null,
 ): EnvironmentPresentation | null {
   const { presentation } = useEnvironmentPresentation(environmentId);
+
   return environmentId === null || presentation === null
     ? null
     : projectEnvironmentPresentation(environmentId, presentation);
@@ -99,6 +101,7 @@ export function usePrimaryEnvironment(): EnvironmentPresentation | null {
 
 export function useEnvironmentHttpBaseUrl(environmentId: EnvironmentId | null): string | null {
   const prepared = usePreparedConnection(environmentId);
+
   return Option.isSome(prepared) ? prepared.value.httpBaseUrl : null;
 }
 
@@ -114,7 +117,9 @@ export function useRetainedRelayEnvironments() {
   const discovery = useRelayEnvironmentDiscovery();
   const [seen, setSeen] = useState(discovery.environments);
   const emptied = discovery.refreshing && discovery.environments.size === 0;
+
   if (!emptied && seen !== discovery.environments) setSeen(discovery.environments);
+
   return emptied ? seen : discovery.environments;
 }
 

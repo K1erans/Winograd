@@ -43,6 +43,7 @@ function WorkspaceRoot() {
   const enabled = useEnabledNavigationTabs();
   const insets = useSafeAreaInsets();
   const { fabClearance, fabSize } = useAndroidControlSizing();
+
   const context = {
     ...workspace,
     bottomClearance: layout.usesSplitView
@@ -53,6 +54,7 @@ function WorkspaceRoot() {
           ? fabClearance + 16
           : 16,
   };
+
   const tab = workspace.state.selectedTab;
   const selectTab = useSelectWorkspaceTab();
   // Tabs are panes of Home, not routes, so Back has nothing to pop and would leave the app.
@@ -63,6 +65,7 @@ function WorkspaceRoot() {
       workspace.state.tabs[tab].searchMode === "resting",
     () => {
       selectTab("threads");
+
       return true;
     },
   );
@@ -156,6 +159,7 @@ function WorkspacePageFrame(props: {
   readonly children: ReactNode;
 }) {
   if (props.width === null) return props.children;
+
   return (
     <WorkspaceSettledContentWidthContext value={props.width}>
       <View style={{ flex: 1, width: props.width }}>{props.children}</View>

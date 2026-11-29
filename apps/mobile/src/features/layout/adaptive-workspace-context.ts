@@ -64,16 +64,19 @@ interface WorkspacePaneStateValue {
 }
 
 const compactLayout = deriveLayout({ width: 0, height: 0 });
+
 const compactPanes = deriveWorkspacePaneLayout({
   layout: compactLayout,
   viewportWidth: 0,
   primarySidebarPreferredVisible: true,
   auxiliaryPanePreferredVisible: true,
 });
+
 const compactFileInspector = deriveFileInspectorPaneLayout({
   layout: compactLayout,
   viewportWidth: 0,
 });
+
 export const AdaptiveWorkspaceContext = createContext<AdaptiveWorkspaceLayoutValue>({
   layout: compactLayout,
   startNewTask: () => undefined,
@@ -89,6 +92,7 @@ export const AdaptiveWorkspaceContext = createContext<AdaptiveWorkspaceLayoutVal
   nativeInspectorWidth: 0,
   setNativeInspectorWidth: () => undefined,
 });
+
 export const WorkspacePaneStateContext = createContext<WorkspacePaneStateValue>({
   panes: compactPanes,
   fileInspector: compactFileInspector,

@@ -29,6 +29,7 @@ describe("filterComposerPullRequestMatches", () => {
       query: "123",
       limit: 10,
     });
+
     expect(result.map((match) => match.number)).toEqual([123, 1234, 1230]);
   });
 
@@ -41,6 +42,7 @@ describe("filterComposerPullRequestMatches", () => {
       query: "4",
       limit: 1,
     });
+
     expect(result.map((match) => match.number)).toEqual([499]);
   });
 
@@ -53,6 +55,7 @@ describe("filterComposerPullRequestMatches", () => {
       query: "0042",
       limit: 10,
     });
+
     expect(result.map((match) => match.number)).toEqual([42, 10042]);
   });
 });
@@ -92,6 +95,7 @@ describe("linked pull requests", () => {
       query: "4",
       limit: 10,
     });
+
     expect(result.map((match) => `${match.repository}#${match.number}`)).toEqual([
       "owner/repo-b#4",
       "owner/repo#4",
@@ -108,6 +112,7 @@ describe("linked pull requests", () => {
       query: "0042",
       limit: 10,
     });
+
     expect(result.map((match) => `${match.repository}#${match.number}`)).toEqual([
       "owner/repo-b#42",
       "owner/repo#42",
@@ -116,10 +121,12 @@ describe("linked pull requests", () => {
 
   it("keeps linked reviews with the same repository and number on different hosts", () => {
     const github = link("wireshark/wireshark", 1);
+
     const gitlab = link("wireshark/wireshark", 1, {
       host: "gitlab.com",
       url: "https://gitlab.com/wireshark/wireshark/-/merge_requests/1",
     });
+
     const result = filterComposerPullRequestMatches({
       keyOf,
       entries: [],
@@ -129,6 +136,7 @@ describe("linked pull requests", () => {
       query: "1",
       limit: 10,
     });
+
     expect(result.map((match) => match.url)).toEqual([github.url, gitlab.url]);
   });
 
@@ -142,6 +150,7 @@ describe("linked pull requests", () => {
       query: "",
       limit: 10,
     });
+
     expect(result).toEqual([entry(4, "2026-01-03")]);
   });
 
@@ -160,6 +169,7 @@ describe("linked pull requests", () => {
       ],
       "p1",
     );
+
     const searching = withLinkedComposerPullRequestsFirst({
       keyOf,
       matches: [],
@@ -167,7 +177,9 @@ describe("linked pull requests", () => {
       query: "fix",
       limit: 10,
     });
+
     expect(searching.map((match) => match.number)).toEqual([7, 8]);
+
     const searched = withLinkedComposerPullRequestsFirst({
       keyOf,
       matches: [entry(9, "2026-01-05"), entry(8, "2026-01-03")],
@@ -175,6 +187,7 @@ describe("linked pull requests", () => {
       query: "fix",
       limit: 10,
     });
+
     expect(searched).toEqual([
       linked[0],
       entry(8, "2026-01-03"),

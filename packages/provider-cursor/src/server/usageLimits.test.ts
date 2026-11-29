@@ -15,6 +15,7 @@ describe("Cursor usage limits", () => {
       },
       checkedAt,
     );
+
     expect(limits.windows).toEqual(
       expect.arrayContaining([
         {
@@ -44,11 +45,13 @@ describe("Cursor usage limits", () => {
 
   it("reports the billing-cycle length so pace can be computed", () => {
     const planUsage = { totalPercentUsed: 40, autoPercentUsed: 30, apiPercentUsed: 20 };
+
     const durations = (billingCycleStart: string | number | undefined, billingCycleEnd: string) =>
       cursorUsageResponseToLimits(
         { billingCycleStart, billingCycleEnd, planUsage },
         checkedAt,
       ).windows.map((window) => window.windowDurationMins);
+
     expect(durations("1794045847072", "1796637847072")).toEqual([43_200, 43_200, 43_200]);
     expect(durations(1_796_637_847_072, "1799316247072")).toEqual([44_640, 44_640, 44_640]);
   });
@@ -81,6 +84,7 @@ describe("Cursor usage limits", () => {
       { planUsage: { totalPercentUsed: 1.77, autoPercentUsed: 1.77 } },
       checkedAt,
     ).windows;
+
     expect(windows.map((window) => window.id)).toEqual(["autoPercentUsed", "totalPercentUsed"]);
     expect(
       cursorUsageResponseToLimits(
@@ -114,6 +118,7 @@ describe("Cursor usage limits", () => {
             HttpClient.make((request) => {
               expect(token).toBe("explicit-token");
               expect(request.headers.authorization).toBe("Bearer explicit-token");
+
               return Effect.succeed(
                 HttpClientResponse.fromWeb(
                   request,
@@ -123,6 +128,7 @@ describe("Cursor usage limits", () => {
             }),
           ),
         );
+
         if (token) expect(limits.windows[0]?.usedPercent).toBe(10);
         else expect(limits.unavailable?.reason).toBe("unsupported");
       }
@@ -147,6 +153,7 @@ describe("Cursor usage limits", () => {
           ),
         ),
       );
+
       expect(limits.unavailable).toEqual({
         reason: "probeFailed",
         message: "Cursor could not read usage limits.",
@@ -157,6 +164,7 @@ describe("Cursor usage limits", () => {
   it.effect("exchanges an API key to read its account limits", () =>
     Effect.gen(function* () {
       const requests: Array<readonly [string, string | undefined]> = [];
+
       const limits = yield* readCursorUsageLimits(
         { apiEndpoint: "" },
         { CURSOR_API_KEY: "api-key" },
@@ -165,6 +173,7 @@ describe("Cursor usage limits", () => {
           HttpClient.HttpClient,
           HttpClient.make((request) => {
             requests.push([request.url, request.headers.authorization]);
+
             return Effect.succeed(
               HttpClientResponse.fromWeb(
                 request,
@@ -178,6 +187,7 @@ describe("Cursor usage limits", () => {
           }),
         ),
       );
+
       expect(requests).toEqual([
         ["https://api2.cursor.sh/auth/exchange_user_api_key", "Bearer api-key"],
         [
@@ -203,6 +213,7 @@ describe("Cursor usage limits", () => {
             HttpClient.make(() => Effect.die("must not send an API key to a proxy")),
           ),
         );
+
         expect(limits.unavailable?.reason).toBe("unsupported");
         expect(limits.unavailable?.message).toContain("default Cursor endpoint");
       }

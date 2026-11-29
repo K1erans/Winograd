@@ -7,6 +7,7 @@ import {
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
@@ -14,19 +15,24 @@ import type { DeviceHostReady, DeviceOperations, HostDevice } from "./DeviceHost
 
 const BOOT_TIMEOUT = Duration.minutes(3);
 const SCREENSHOT_TIMEOUT = Duration.seconds(20);
+
 // The hub's Android shutdown waits up to 30 s for the emulator to leave adb after the kill.
 const ANDROID_SHUTDOWN_TIMEOUT = Duration.seconds(45);
 const ADB_DEVICES_TIMEOUT = Duration.seconds(10);
+
 // Let the hub's 30 s simctl timeout report its cause first.
 const LIST_TIMEOUT_SECONDS = 40;
+
 // expo-device-hub 0.19.1 reports a failed simulator listing only as text; its error ids are hashes.
 const SIMULATOR_LIST_FAILED =
   /^\[apple-utils\] (?:Failed to (?:run `xcrun simctl list devices|parse JSON output:|list devices:)|`xcrun simctl list devices --json` did not respond within )/;
+
 // The hub passes numeric display IDs that Xcode 26 rejects; iOS 27 needs them for multiple displays.
 // expo-device-hub 0.22.1 returns no Android devices when avdmanager fails, before it runs adb.
 const AVDMANAGER_LIST_FAILED = "[android-utils] Failed to run `avdmanager list avd`";
 const GETPROP_LINE = /^\[([^\]]+)\]: \[(.*)\]$/;
 const runsOnXcode26Runtime = (version: string) => Number(/^iOS (\d+)/.exec(version)?.[1]) <= 26;
+
 const DEFAULT_DISPLAY_SCREENSHOT = `f=$(mktemp -t t3-screenshot) || exit 1
 trap 'rm -f "$f"' 0
 xcrun simctl io "$1" screenshot --type=png "$f" >/dev/null && base64 -i "$f"`;
@@ -39,6 +45,7 @@ const HubDevice = Schema.Struct({
   booted: Schema.Boolean,
   physical: Schema.Boolean,
 });
+
 const HubDeviceList = Schema.Struct({
   simulators: Schema.Array(HubDevice),
   emulators: Schema.Array(HubDevice),
@@ -46,6 +53,7 @@ const HubDeviceList = Schema.Struct({
     Schema.Array(Schema.Struct({ message: Schema.String, error: Schema.optional(Schema.String) })),
   ),
 });
+
 const HubActionResult = Schema.Struct({
   ok: Schema.Boolean,
   id: Schema.optional(Schema.String),
@@ -65,6 +73,7 @@ const boundDiagnostics = (text: string) =>
 const errorHead = (error: string) => {
   const lines = error.split(/\r?\n/);
   const firstFrame = lines.findIndex((line) => /^\s+at /.test(line));
+
   return (firstFrame === -1 ? lines : lines.slice(0, firstFrame))
     .map((line) => line.trim())
     .filter(Boolean)
@@ -75,7 +84,7 @@ const vendorPrefix = (platform: DevicePlatform) =>
   platform === "ios" ? "/vendor/serve-sim" : "/vendor/serve-emu";
 
 /** Device operations for a host that runs expo-device-hub at `origin`. */
-export const makeDeviceHubOperations = (options: {
+export const createDeviceHubOperations = (options: {
   readonly hostId: DeviceHostId;
   readonly origin: string;
   readonly token?: string | undefined;
@@ -87,6 +96,7 @@ export const makeDeviceHubOperations = (options: {
 }): DeviceOperations => {
   const { hostId, origin, run } = options;
   const { token } = options;
+
   const httpClient = (
     token === undefined
       ? options.http
@@ -137,30 +147,39 @@ export const makeDeviceHubOperations = (options: {
   // Mirrors the hub's own adb discovery for when it skips it.
   const listAdbDevices = Effect.gen(function* () {
     const listed = yield* run("adb", ["devices", "-l"]);
+
     if (listed.code !== 0) return undefined;
+
     const serials = listed.stdout
       .split(/\r?\n/)
       .map((line) => line.trim().split(/\s+/))
       .flatMap(([serial, state]) => (serial && state === "device" ? [serial] : []));
+
     return yield* Effect.forEach(serials, (serial) =>
       Effect.gen(function* () {
         const getprop = yield* run("adb", ["-s", serial, "shell", "getprop"]);
+
         const props = new Map(
           getprop.stdout.split(/\r?\n/).flatMap((line) => {
             const match = GETPROP_LINE.exec(line.trim());
+
             return match ? [[match[1]!, match[2]!] as const] : [];
           }),
         );
+
         const emulator = props.get("ro.kernel.qemu") === "1" || props.get("ro.boot.qemu") === "1";
+
         const avdName = emulator
           ? (yield* run("adb", ["-s", serial, "emu", "avd", "name"])).stdout
               .split(/\r?\n/)
               .map((line) => line.trim())
               .find((line) => line && line !== "OK" && !line.startsWith("KO"))
           : undefined;
+
         const model = props.get("ro.product.model");
         const manufacturer = props.get("ro.product.manufacturer");
         const release = props.get("ro.build.version.release");
+
         return {
           id: serial,
           name: emulator
@@ -189,6 +208,7 @@ export const makeDeviceHubOperations = (options: {
       ),
       Effect.timeoutOption(Duration.seconds(LIST_TIMEOUT_SECONDS)),
     );
+
     if (Option.isNone(listed)) {
       return {
         devices: [],
@@ -198,11 +218,14 @@ export const makeDeviceHubOperations = (options: {
         ),
       };
     }
+
     const hubList = listed.value;
     const devices: Array<HostDevice> = [...hubList.simulators, ...hubList.emulators];
     const androidAvailable = yield* options.platformAvailable("android");
+
     const avdsAvailable =
       androidAvailable && (yield* options.avdsAvailable ?? Effect.succeed(true));
+
     const warnings = hubList.errors?.filter(
       (error) =>
         // The host summary already explains a missing Android SDK; the hub's failed probes are noise.
@@ -216,15 +239,20 @@ export const makeDeviceHubOperations = (options: {
           /(?:^Error:\s*ENOENT:|\bcode:\s*['"]ENOENT['"])/.test(error.error ?? "")
         ),
     );
+
     const details =
       warnings?.map((error) => {
         const head = errorHead(error.error ?? "");
+
         return boundDiagnostics(head ? `${error.message} ${head}` : error.message);
       }) ?? [];
+
     let androidDiscoveryIncomplete = false;
+
     if (androidAvailable) {
       if (hubList.errors?.some((error) => error.message.startsWith(AVDMANAGER_LIST_FAILED))) {
         const adbDevices = yield* listAdbDevices;
+
         if (adbDevices === undefined) {
           androidDiscoveryIncomplete = true;
           details.push("Could not list Android devices (adb devices -l).");
@@ -233,8 +261,10 @@ export const makeDeviceHubOperations = (options: {
         }
       }
     }
+
     if (avdsAvailable) {
       const avds = yield* run("emulator", ["-list-avds"]);
+
       // Discovered devices stay listed; the AVDs that could not be listed are a warning.
       if (avds.code !== 0) {
         androidDiscoveryIncomplete = true;
@@ -242,6 +272,7 @@ export const makeDeviceHubOperations = (options: {
           `Could not list Android virtual devices (emulator -list-avds, exit code ${avds.code}). Discovered devices remain available.`,
         );
       }
+
       for (const name of (avds.code === 0 ? avds.stdout : "")
         .split(/\r?\n/)
         .map((line) => line.trim())
@@ -258,15 +289,19 @@ export const makeDeviceHubOperations = (options: {
         }
       }
     }
+
     const simulatorsUnlisted =
       hubList.simulators.length === 0 &&
       (hubList.errors ?? []).some((error) => SIMULATOR_LIST_FAILED.test(error.message));
-    return {
-      devices,
-      detail: details.join("\n") || undefined,
-      androidDiscoveryIncomplete,
-      ...(simulatorsUnlisted ? { incompletePlatforms: ["ios"] as const } : {}),
-    };
+
+    return simulatorsUnlisted
+      ? {
+          devices,
+          detail: details.join("\n") || undefined,
+          androidDiscoveryIncomplete,
+          incompletePlatforms: ["ios"] as const,
+        }
+      : { devices, detail: details.join("\n") || undefined, androidDiscoveryIncomplete };
   }).pipe(Effect.withSpan("DeviceHubOperations.list"));
 
   const boot: DeviceOperations["boot"] = Effect.fn("DeviceHubOperations.boot")(function* (device) {
@@ -275,6 +310,7 @@ export const makeDeviceHubOperations = (options: {
       { platform: device.platform, id: device.id, name: device.name },
       "boot",
     ).pipe(Effect.flatMap((request) => hubJson(request, HubActionResult, "boot", BOOT_TIMEOUT)));
+
     if (!result.ok) {
       // Keep the hub's launch command and nested failure available to agents for recovery.
       const diagnostics = [
@@ -283,21 +319,39 @@ export const makeDeviceHubOperations = (options: {
       ]
         .filter((text) => text?.trim())
         .join("\n\n");
-      return yield* new DeviceBootError({
-        hostId,
-        deviceId: device.id,
-        reason: /insufficient.*(?:disk|space)|not enough.*(?:disk|space)|no space left/i.test(
-          diagnostics,
-        )
-          ? "disk_space"
-          : /timed? out|timeout/i.test(diagnostics)
-            ? "timeout"
-            : "launch_failed",
-        ...(diagnostics ? { diagnostics: boundDiagnostics(diagnostics) } : {}),
-        cause: result,
-      });
+
+      return yield* new DeviceBootError(
+        diagnostics
+          ? {
+              hostId,
+              deviceId: device.id,
+              reason: /insufficient.*(?:disk|space)|not enough.*(?:disk|space)|no space left/i.test(
+                diagnostics,
+              )
+                ? "disk_space"
+                : /timed? out|timeout/i.test(diagnostics)
+                  ? "timeout"
+                  : "launch_failed",
+              diagnostics: boundDiagnostics(diagnostics),
+              cause: result,
+            }
+          : {
+              hostId,
+              deviceId: device.id,
+              reason: /insufficient.*(?:disk|space)|not enough.*(?:disk|space)|no space left/i.test(
+                diagnostics,
+              )
+                ? "disk_space"
+                : /timed? out|timeout/i.test(diagnostics)
+                  ? "timeout"
+                  : "launch_failed",
+              cause: result,
+            },
+      );
     }
+
     if (device.platform === "ios") yield* attachIosStream(device.id, "boot");
+
     return result.serial ?? result.id ?? device.id;
   });
 
@@ -338,6 +392,7 @@ export const makeDeviceHubOperations = (options: {
                 ),
           ),
         );
+
       // serve-sim's shutdown closes its in-process capture session before it
       // runs `simctl shutdown`; the hub's generic shutdown can leave that
       // session cached across a reboot. serve-sim runs simctl bare, though, so
@@ -380,6 +435,7 @@ export const makeDeviceHubOperations = (options: {
         timeoutMs: Duration.toMillis(SCREENSHOT_TIMEOUT),
         maxOutputBytes: 64 * 1024 * 1024,
       });
+
       if (capture.code !== 0) {
         return yield* new DeviceOperationError({
           operation: "screenshot",
@@ -388,6 +444,7 @@ export const makeDeviceHubOperations = (options: {
           cause: capture.stderr.trim(),
         });
       }
+
       return new Uint8Array(Buffer.from(capture.stdout, "base64"));
     },
   );
@@ -410,7 +467,8 @@ export const makeDeviceHubOperations = (options: {
             new DeviceOperationError({
               operation: "screenshot",
               reason:
-                HttpClientError.isHttpClientError(cause) && cause.reason._tag === "StatusCodeError"
+                HttpClientError.isHttpClientError(cause) &&
+                Predicate.isTagged(cause.reason, "StatusCodeError")
                   ? "hub_rejected"
                   : "request_failed",
               cause,

@@ -8,9 +8,11 @@ describe("subscribeDocumentReturn", () => {
   it("fires on every window focus and every return to a visible tab", () => {
     using _focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
     let visibility: DocumentVisibilityState = "visible";
+
     using _visibility = vi
       .spyOn(document, "visibilityState", "get")
       .mockImplementation(() => visibility);
+
     const wake = vi.fn();
     using subscription = new DisposableStack();
     subscription.defer(subscribeDocumentReturn(wake));

@@ -9,10 +9,12 @@ export function useAttachmentUploadProgress(
   upload: AttachmentUploadState | undefined,
 ) {
   const uploading = upload?.status === "uploading";
+
   const shown = useDelayedStatus(
     `${key}:${upload?.environmentId ?? ""}:${uploading ? "uploading" : "idle"}`,
     uploading ? true : null,
     150,
   );
+
   return uploading && shown ? formatAttachmentUploadProgress(upload.progress) : null;
 }

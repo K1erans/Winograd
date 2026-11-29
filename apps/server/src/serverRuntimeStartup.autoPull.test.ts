@@ -46,6 +46,7 @@ it.effect("parks automatic pull until activation without delaying command readin
     const statusInterrupted = yield* Deferred.make<void>();
     const cwd = "/auto-pull-project";
     const updatedAt = "2026-01-01T00:00:00.000Z";
+
     const snapshot = {
       projects: [
         {
@@ -62,6 +63,7 @@ it.effect("parks automatic pull until activation without delaying command readin
       ],
       updatedAt,
     };
+
     const recovery = {
       terminalizedRuns: 0,
       stoppedSessions: 0,
@@ -69,7 +71,9 @@ it.effect("parks automatic pull until activation without delaying command readin
       retiredEffects: 0,
       requeuedEffects: 0,
     };
+
     const importSummary = { importedThreadCount: 0, importedMessageCount: 0 };
+
     const dependencies: Layer.Layer<
       Layer.Services<ReturnType<typeof ServerRuntimeStartup.layerWithOptions>>
     > = Layer.mergeAll(

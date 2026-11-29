@@ -32,15 +32,20 @@ export function AndroidWorkspaceSidebar() {
   const { revealPrimarySidebar, startNewTask } = useAdaptiveWorkspaceLayout();
   const selectedPullRequest = useNavigationState(selectedPullRequestKey);
   const selectedIssue = useNavigationState(selectedIssueKey);
+
   // Settings and the one-page tabs cover the sidebar.
   const coveredByPage =
     (useAndroidWorkspaceRoot()?.settingsOpen ?? false) ||
     !workspaceUsesColumns(workspace.state.selectedTab);
+
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
     : 16;
+
   const context = { ...workspace, bottomClearance };
+
   if (enabled.length === 0) return <WorkspaceNoTabs />;
+
   return (
     <WorkspaceAppBarScope>
       <WorkspaceTabPanes

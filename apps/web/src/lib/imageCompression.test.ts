@@ -31,14 +31,14 @@ beforeEach(() => {
     "FileReader",
     class extends EventTarget {
       result: string | null = null;
-      error: unknown = null;
+      error: Error | null = null;
       async readAsDataURL(blob: Blob) {
         try {
           const bytes = await blob.arrayBuffer();
           this.result = `data:${blob.type || "application/octet-stream"};base64,${Buffer.from(bytes).toString("base64")}`;
           this.dispatchEvent(new Event("load"));
-        } catch (error) {
-          this.error = error;
+        } catch (cause) {
+          this.error = cause instanceof Error ? cause : new Error(String(cause));
           this.dispatchEvent(new Event("error"));
         }
       }
@@ -58,15 +58,18 @@ function makeHeicFile(options?: {
   lastModified?: number;
 }): File {
   const encoder = new TextEncoder();
+
   const makeBox = (name: string, ...contents: Uint8Array[]) => {
     const bytes = new Uint8Array(8 + contents.reduce((size, content) => size + content.length, 0));
     new DataView(bytes.buffer).setUint32(0, bytes.length);
     bytes.set(encoder.encode(name), 4);
     let offset = 8;
+
     for (const content of contents) {
       bytes.set(content, offset);
       offset += content.length;
     }
+
     return bytes;
   };
 
@@ -82,10 +85,9 @@ function makeHeicFile(options?: {
       makeBox("meta", new Uint8Array(4), properties),
     ],
     options?.name ?? "photo.heic",
-    {
-      type: options?.type ?? "image/heic",
-      ...(options?.lastModified !== undefined ? { lastModified: options.lastModified } : {}),
-    },
+    options?.lastModified !== undefined
+      ? { type: options?.type ?? "image/heic", lastModified: options.lastModified }
+      : { type: options?.type ?? "image/heic" },
   );
 }
 
@@ -119,21 +121,26 @@ function stubCanvasPipeline(
       }
       async convertToBlob({ type, quality }: { type: string; quality: number }) {
         const resolvedType = type === "image/webp" && !supportsWebp ? "image/png" : type;
+
         return new Blob([new Uint8Array(sizeForQuality(quality))], { type: resolvedType });
       }
     },
   );
+
   if (options?.htmlCanvas) {
     const Canvas = globalThis.OffscreenCanvas;
+
     class HtmlCanvas extends Canvas {
       toBlob(callback: BlobCallback, type: string, quality: number) {
         void this.convertToBlob({ type, quality }).then(callback);
       }
     }
+
     vi.stubGlobal("OffscreenCanvas", undefined);
     vi.stubGlobal("HTMLCanvasElement", HtmlCanvas);
     vi.stubGlobal("document", { createElement: () => new HtmlCanvas(0, 0) });
   }
+
   return { close, fillRect, canvasSizes };
 }
 
@@ -187,6 +194,8 @@ describe("compressImageForStash", () => {
     );
     vi.mocked(createImageBitmap).mockImplementation(async (source) => {
       if (source instanceof OffscreenCanvas) workers[0]?.dispatchEvent(new Event("error"));
+
+      // SAFETY: the compressor reads only width, height, and close from a decoded bitmap.
       return { width: 4000, height: 3000, close() {} } as ImageBitmap;
     });
 
@@ -298,9 +307,11 @@ describe("HEIC attachment preparation", () => {
   it("shares the native decode and shows its thumbnail before JPEG encoding finishes", async () => {
     const { close } = stubCanvasPipeline(() => 3);
     let finishEncoding!: (blob: Blob) => void;
+
     const jpeg = new Promise<Blob>((resolve) => {
       finishEncoding = resolve;
     });
+
     const Canvas = globalThis.OffscreenCanvas;
     vi.stubGlobal(
       "OffscreenCanvas",
@@ -314,6 +325,7 @@ describe("HEIC attachment preparation", () => {
     const preparation = prepareImageForAttachment(original, 1024);
     const queued = prepareImageForAttachment(makeHeicFile({ name: "next.heic" }), 1024);
     const results = Promise.all([preparation, queued]);
+
     try {
       const thumbnail = await createComposerImageThumbnail(original);
       expect(thumbnail).toMatch(/^data:image\/png;base64,/);
@@ -324,6 +336,7 @@ describe("HEIC attachment preparation", () => {
       finishEncoding(new Blob([new Uint8Array(4)], { type: "image/jpeg" }));
       await results;
     }
+
     const [result, next] = await results;
     expect(result.ok && result.file.type).toBe("image/jpeg");
     expect(result.ok && result.file.size).toBe(4);
@@ -337,6 +350,7 @@ describe("HEIC attachment preparation", () => {
       type: "",
       lastModified: 123,
     });
+
     const { close } = stubCanvasPipeline(() => 4);
     vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
     mocks.heicTo.mockResolvedValueOnce({ width: 4000, height: 3000, close });
@@ -359,6 +373,7 @@ describe("HEIC attachment preparation", () => {
       name: "large.heic",
       type: "image/heic",
     });
+
     const { close, canvasSizes } = stubCanvasPipeline(() => 200_000);
     vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
     mocks.heicTo.mockResolvedValueOnce({ width: 4000, height: 3000, close });
@@ -401,6 +416,7 @@ describe("HEIC attachment preparation", () => {
 describe("attachment max edge", () => {
   const u32 = (n: number) => [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
   const u16 = (n: number) => [(n >>> 8) & 0xff, n & 0xff];
+
   const pngHeader = (width: number, height: number) => [
     0x89,
     0x50,
@@ -423,6 +439,7 @@ describe("attachment max edge", () => {
     0,
     0,
   ];
+
   const jpegHeader = (width: number, height: number) => [
     0xff,
     0xd8,
@@ -433,6 +450,7 @@ describe("attachment max edge", () => {
     ...u16(height),
     ...u16(width),
   ];
+
   const image = (header: number[], name: string, type: string) =>
     new File([new Uint8Array([...header, ...new Uint8Array(2048).fill(7)])], name, { type });
 
@@ -453,10 +471,12 @@ describe("attachment max edge", () => {
         }
         async convertToBlob(options: { type: string; quality: number }) {
           encodes.push(options);
+
           return new Blob([new Uint8Array(500_000)], { type: options.type });
         }
       },
     );
+
     return { decode, canvases, encodes, fillRect };
   }
 
@@ -543,12 +563,16 @@ describe("snapshot coordinates after compression", () => {
         vi.fn(async () => ({ width: 2560, height: 1600, close: vi.fn() })),
       );
       const original = makeFile(2000);
+
       const compressed =
         path === "stash"
           ? await compressImageForStash(original, 1000)
           : await compressImageToByteLimit(original, 1000);
+
       expect(compressed.ok).toBe(true);
+
       if (!compressed.ok) throw new Error("Compression failed");
+
       const image =
         "image" in compressed
           ? compressed.image
@@ -558,8 +582,10 @@ describe("snapshot coordinates after compression", () => {
               sizeBytes: compressed.file.size,
               dataUrl: `data:${compressed.file.type};base64,${Buffer.from(await compressed.file.arrayBuffer()).toString("base64")}`,
             };
+
       expect(image.imageSize).toEqual({ width: 2000, height: 1250 });
       const resized = resizeSnapShotSource(source, image.imageSize);
+
       const [restored] = hydrateImagesFromPersisted([
         {
           id: "capture",
@@ -570,6 +596,7 @@ describe("snapshot coordinates after compression", () => {
           source: resized,
         },
       ]);
+
       expect(restored?.source?.accessibility).toMatchObject({
         imageSize: { width: 2000, height: 1250 },
         root: {

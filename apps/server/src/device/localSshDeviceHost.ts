@@ -6,6 +6,7 @@ import * as Context from "effect/Context";
 import { runSshCommand } from "@t3tools/ssh/command";
 import * as Effect from "effect/Effect";
 import { HostnameLookupError } from "@t3tools/shared/HostProcess";
+import { Predicate } from "effect";
 
 export const LocalDeviceHostAddresses = Context.Reference<ReadonlySet<string>>(
   "LocalDeviceHostAddresses",
@@ -23,14 +24,18 @@ export const LocalDeviceHostAddresses = Context.Reference<ReadonlySet<string>>(
 const unmapIPv4 = (address: string) => {
   if (NodeNet.isIP(address) !== 6) return address;
   let canonical: string;
+
   try {
     canonical = new URL(`http://[${address}]`).hostname;
   } catch {
     return address;
   }
+
   const match = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(canonical);
+
   if (!match) return address;
   const [high, low] = [parseInt(match[1]!, 16), parseInt(match[2]!, 16)];
+
   return [high >> 8, high & 0xff, low >> 8, low & 0xff].join(".");
 };
 
@@ -44,13 +49,17 @@ export const isLocalSshDeviceHost = Effect.fn("isLocalSshDeviceHost")(function* 
       timeoutMs: 5000,
     },
   ).pipe(Effect.result);
-  if (result._tag === "Failure") return false;
+
+  if (Predicate.isTagged(result, "Failure")) return false;
+
   const config = new Map(
     result.success.stdout.split("\n").map((line) => {
       const separator = line.indexOf(" ");
+
       return [line.slice(0, separator), line.slice(separator + 1).trim()];
     }),
   );
+
   // A local forwarded port or a proxy can lead to a different machine.
   if (
     config.get("port") !== "22" ||
@@ -58,7 +67,9 @@ export const isLocalSshDeviceHost = Effect.fn("isLocalSshDeviceHost")(function* 
   )
     return false;
   const hostname = config.get("hostname")?.replace(/^\[|\]$/g, "");
+
   if (!hostname) return false;
+
   const addresses = NodeNet.isIP(hostname)
     ? [hostname]
     : yield* Effect.tryPromise({
@@ -67,9 +78,11 @@ export const isLocalSshDeviceHost = Effect.fn("isLocalSshDeviceHost")(function* 
       }).pipe(
         Effect.map((entries) => entries.map((entry) => entry.address)),
         Effect.timeout("2 seconds"),
-        Effect.orElseSucceed(() => [] as string[]),
+        Effect.orElseSucceed((): Array<string> => []),
       );
+
   const localAddresses = yield* LocalDeviceHostAddresses;
+
   return (
     addresses.length > 0 &&
     addresses

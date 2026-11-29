@@ -17,6 +17,7 @@ export function useVisibleSecondClock(enabled: boolean): number {
   const inSidebar = usePaneRole() === "sidebar";
   const appActive = useAppActive();
   const ticking = enabled && (focused || inSidebar) && appActive;
+
   // While paused the snapshot still reads the shared tick, so resuming shows
   // the current second rather than the one the clock stopped on.
   return useSyncExternalStore(

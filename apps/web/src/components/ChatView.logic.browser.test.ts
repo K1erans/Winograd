@@ -5,6 +5,7 @@ import { shouldRefocusComposerOnWindowFocus } from "./ChatView.logic";
 
 it("keeps keyboard focus on a sidebar row on window return, but not a clicked row", async () => {
   const list = document.createElement("ul");
+
   const row = (name: string) => {
     const element = document.createElement("div");
     element.setAttribute("role", "button");
@@ -12,8 +13,10 @@ it("keeps keyboard focus on a sidebar row on window return, but not a clicked ro
     element.dataset.sidebarRow = name;
     element.textContent = name;
     list.append(element);
+
     return element;
   };
+
   const clicked = row("Clicked thread");
   const tabbed = row("Tabbed thread");
   document.body.append(list);
@@ -72,12 +75,14 @@ it("refocuses the composer on window return from a clicked area after a bare key
     '<nav data-workspace-area="sidebar" data-workspace-order="0" tabindex="-1"><button>Thread</button></nav>' +
     '<section data-workspace-area="conversation" data-workspace-order="1" tabindex="-1" style="height: 200px"></section>';
   document.body.append(root);
+
   using _root = {
     [Symbol.dispose]: () => {
       controller.dispose();
       root.remove();
     },
   };
+
   const conversation = root.querySelector("section")!;
 
   await userEvent.click(conversation);

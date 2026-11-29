@@ -8,6 +8,7 @@ export function appBarMenuItemsFromActions(
 ): AppBarMenuItem[] {
   return actions.map((action, index) => {
     const id = action.id ?? String(index);
+
     return action.subactions?.length
       ? {
           id,
@@ -67,10 +68,12 @@ export function findAppBarMenuItem(
   for (const item of items) {
     if ("items" in item) {
       const action = findAppBarMenuItem(item.items, id);
+
       if (action) return action;
     } else if (item.id === id) {
       return item;
     }
   }
+
   return undefined;
 }

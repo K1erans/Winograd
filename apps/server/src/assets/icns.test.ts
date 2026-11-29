@@ -7,6 +7,7 @@ function pngHeader(size: number): Uint8Array {
   png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
   new DataView(png.buffer).setUint32(16, size);
   new DataView(png.buffer).setUint32(20, size);
+
   return png;
 }
 
@@ -17,12 +18,14 @@ function icns(...entries: ReadonlyArray<readonly [type: string, data: Uint8Array
   bytes.set(new TextEncoder().encode("icns"));
   view.setUint32(4, length);
   let offset = 8;
+
   for (const [type, data] of entries) {
     bytes.set(new TextEncoder().encode(type), offset);
     view.setUint32(offset + 4, 8 + data.length);
     bytes.set(data, offset + 8);
     offset += 8 + data.length;
   }
+
   return bytes;
 }
 

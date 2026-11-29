@@ -116,6 +116,7 @@ export const RENDER_PROBE = `(() => {
 })()`;
 
 const Count = Schema.Struct({ name: Schema.String, count: Schema.Number });
+
 export const ProbeReading = Schema.Struct({
   commits: Schema.Number,
   renders: Schema.Number,
@@ -123,6 +124,7 @@ export const ProbeReading = Schema.Struct({
   causes: Schema.Array(Count),
   slots: Schema.Array(Schema.String),
 });
+
 export type ProbeReading = typeof ProbeReading.Type;
 
 /** What the result file keeps of a probe reading; the full one goes to the artifacts. */

@@ -26,6 +26,7 @@ function thread(title: string, overrides: Partial<ThreadSearchSubject> = {}): Th
 
 function rankTitles(query: string, threads: ReadonlyArray<ThreadSearchSubject>): string[] {
   const normalized = foldSearchQuery(query);
+
   return rankSearchItems(threads, (subject, options) =>
     scoreThreadSearch(normalized, subject, NOW, options),
   ).map(({ item }) => item.title);
@@ -82,6 +83,7 @@ describe("scoreThreadSearch", () => {
   it("treats camelCase, kebab, path, and digit boundaries as word starts", () => {
     const starts = (title: string, query: string) =>
       scoreThreadSearch(query, thread(title), NOW)?.ranges;
+
     expect(starts("useThreadSearch hook", "search")).toEqual([{ start: 9, end: 15 }]);
     expect(starts("fix/sidebar-perf", "perf")).toEqual([{ start: 12, end: 16 }]);
     expect(starts("Upgrade to pnpm12", "12")).toEqual([{ start: 15, end: 17 }]);
@@ -125,6 +127,7 @@ describe("scoreThreadSearch", () => {
       }),
       thread("Relay pairing", { activityAt: NOW }),
     ];
+
     expect(rankTitles("rel", threads)).toEqual(["Release checklist", "Relay pairing"]);
     // A pick never lifts a match inside a word above a word match.
     expect(
@@ -139,6 +142,7 @@ describe("scoreThreadSearch", () => {
     expect(rankTitles("re", threads)).toEqual(["Relay pairing", "Release checklist"]);
     // Once the query leaves the pick behind, the better match wins again.
     expect(rankTitles("rela", threads)).toEqual(["Relay pairing"]);
+
     // An old pick fades with the thread's last open.
     const stale = [
       thread("Release checklist", {
@@ -150,7 +154,9 @@ describe("scoreThreadSearch", () => {
       }),
       thread("Relay pairing", { activityAt: NOW }),
     ];
+
     expect(rankTitles("rel", stale)).toEqual(["Relay pairing", "Release checklist"]);
+
     // Opening an old pick some other way does not revive it over a newer pick.
     const reopened = [
       thread("Release checklist", {
@@ -160,7 +166,9 @@ describe("scoreThreadSearch", () => {
         opens: { openedAt: NOW - DAY, score: 1, picks: [{ query: "rel", at: NOW - DAY }] },
       }),
     ];
+
     expect(rankTitles("rel", reopened)).toEqual(["Relay pairing", "Release checklist"]);
+
     // The latest pick for a query wins over an earlier one with a better title match.
     const repicked = [
       thread("Deploy", {
@@ -170,7 +178,9 @@ describe("scoreThreadSearch", () => {
         opens: { openedAt: NOW, score: 1, picks: [{ query: "deploy", at: NOW }] },
       }),
     ];
+
     expect(rankTitles("deploy", repicked)).toEqual(["Deploy timeout on Railway", "Deploy"]);
+
     // A thread's exact pick counts even after a newer pick for a longer query.
     const exact = [
       thread("Fix browser", {
@@ -187,7 +197,9 @@ describe("scoreThreadSearch", () => {
         opens: { openedAt: NOW - DAY, score: 1, picks: [{ query: "fix", at: NOW - DAY }] },
       }),
     ];
+
     expect(rankTitles("fix", exact)).toEqual(["Fix sidebar", "Fix browser"]);
+
     // A pick for a longer query does not pass the thread named by the query.
     const named = [
       thread("Lakebed perf audit", {
@@ -195,6 +207,7 @@ describe("scoreThreadSearch", () => {
       }),
       thread("Lakebed"),
     ];
+
     expect(rankTitles("lakebed", named)).toEqual(["Lakebed", "Lakebed perf audit"]);
   });
 
@@ -207,7 +220,7 @@ describe("scoreThreadSearch", () => {
   it("ranks a title holding the words above the app's own branch prefix and project name", () => {
     const busy = { activityAt: NOW, opens: { openedAt: NOW, score: 6, picks: [] } };
     expect(
-      rankTitles("wino connect", [
+      rankTitles("t3 connect", [
         thread("Diagnose Connect provisioning failures", {
           ...busy,
           branch: "t3/diagnose-connect",
@@ -219,9 +232,9 @@ describe("scoreThreadSearch", () => {
     expect(
       rankTitles("t3code", [
         thread("Fix sidebar lag", { ...busy, projectTitle: "t3code", branch: "t3code/sidebar" }),
-        thread("Winograd vs Gemini Token Volume", { projectTitle: "slophouse" }),
+        thread("T3 Code vs Gemini Token Volume", { projectTitle: "slophouse" }),
       ])[0],
-    ).toBe("Winograd vs Gemini Token Volume");
+    ).toBe("T3 Code vs Gemini Token Volume");
   });
 
   it("matches pull request numbers, branches, and projects with every token somewhere", () => {
@@ -230,9 +243,11 @@ describe("scoreThreadSearch", () => {
       projectTitle: "t3code",
       pullRequests: [{ number: 22889, title: "Smaller MCP payloads" }],
     });
+
     for (const query of ["#22889", "22889", "trim mcp", "payloads t3code", "models trim"]) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).not.toBeNull();
     }
+
     expect(scoreThreadSearch("trim lakebed", subject, NOW)).toBeNull();
   });
 
@@ -301,12 +316,15 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
         { number: 22649, title: "CI speedups" },
       ],
     });
+
     expect(scoreThreadSearch("fix ci", scattered, NOW)).toBeNull();
+
     // The project explains its own words; one field explains the rest.
     const lakebed = thread("Weekly notes", {
       projectTitle: "lakebed",
       pullRequests: [{ number: 243, title: "perf: faster cold starts" }],
     });
+
     expect(scoreThreadSearch("lakebed perf", lakebed, NOW)?.explain?.()).toEqual({
       field: "pull-request",
       label: "PR",
@@ -320,6 +338,7 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
       branch: "t3/cleanup-payloads",
       pullRequests: [{ number: 22889, title: "Smaller MCP payloads" }],
     });
+
     for (const query of ["#22889", "pr 22889", "pr22889", "pull request #22889"]) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW)?.explain?.(), query).toEqual({
         field: "pull-request",
@@ -328,6 +347,7 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
         ranges: [{ start: 1, end: 6 }],
       });
     }
+
     // The app's own worktree prefix is not part of what the branch says.
     expect(scoreThreadSearch("cleanup", subject, NOW)?.explain?.()).toEqual({
       field: "branch",
@@ -336,11 +356,12 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
       ranges: [{ start: 0, end: 7 }],
     });
     expect(scoreThreadSearch("trim", subject, NOW)?.explain?.()).toBeUndefined();
-    // Nor is it in the flat t3-<hex> form used when a `wino` branch blocks nested refs.
+    // Nor is it in the flat t3-<hex> form used when a `t3` branch blocks nested refs.
     const flat = thread("Add search", { branch: "t3-abcd1234" });
     expect(scoreThreadSearch("t3", flat, NOW)).toBeNull();
-    expect(scoreThreadSearch("wino connect", flat, NOW)).toBeNull();
+    expect(scoreThreadSearch("t3 connect", flat, NOW)).toBeNull();
     expect(scoreThreadSearch("abcd1234", flat, NOW)).not.toBeNull();
+
     for (const query of ["t3-abcd", "t3-abcd1234 connect", "connect t3-abcd1234"]) {
       expect(scoreThreadSearch(query, { ...flat, projectTitle: "connect" }, NOW)).not.toBeNull();
     }
@@ -353,6 +374,7 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
       thread("iOS 26 support"),
       thread("Other"),
     ];
+
     expect(rankTitles("pnpm12", threads)).toEqual(["Upgrade to pnpm 12"]);
     expect(rankTitles("gpt5", threads)).toEqual(["GPT-5 eval"]);
     expect(rankTitles("ios26", threads)).toEqual(["iOS 26 support"]);
@@ -365,13 +387,14 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
       thread("Fix UI bug in sidebar"),
       thread("I plan to open source all of lakebed in the next few weeks"),
     ];
+
     expect(rankTitles("vscode", threads)).toEqual(["VS Code extension settings"]);
     expect(rankTitles("fixuibug", threads)).toEqual(["Fix UI bug in sidebar"]);
     expect(rankTitles("lint", threads)).toEqual([]);
     // Short words before a mere prefix are a coincidence.
     expect(rankTitles("inth", [thread("Show skill names in thread overview")])).toEqual([]);
     expect(rankTitles("tos", [thread("Move Client State to Server")])).toEqual([]);
-    expect(rankTitles("t3co", [thread("Winograd vs Gemini")])).toEqual(["Winograd vs Gemini"]);
+    expect(rankTitles("t3co", [thread("T3 Code vs Gemini")])).toEqual(["T3 Code vs Gemini"]);
     expect(rankTitles('"sidebar lag"', [thread("Fix sidebar lag")])).toEqual(["Fix sidebar lag"]);
     // A pasted query with a separate accent mark matches the composed title.
     expect(rankTitles("cafe\u0301", [thread("Café menu")])).toEqual(["Café menu"]);
@@ -397,6 +420,7 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
       thread("Fix sidebar lagging"),
       thread("Lag in the sidebar"),
     ];
+
     expect(rankTitles("sidebar lag", threads)).toHaveLength(4);
     expect(rankTitles('"sidebar lag"', threads)).toEqual(["Fix sidebar lag"]);
     expect(rankTitles("“Sidebar  Lag”", threads)).toEqual(["Fix sidebar lag"]);
@@ -413,10 +437,12 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(scoreThreadSearch(foldSearchQuery('"#"'), thread('Fix "" handling'), NOW)).toBeNull();
     // A query folded elsewhere may hold stray spaces.
     expect(scoreThreadSearch('" lag"', thread("Fix sidebar lag"), NOW)).not.toBeNull();
+
     const subject = thread("Trim model lists", {
       branch: "t3/cleanup-payloads",
       pullRequests: [{ number: 22889, title: "Smaller MCP payloads" }],
     });
+
     expect(
       scoreThreadSearch(foldSearchQuery('"mcp payloads"'), subject, NOW)?.explain?.(),
     ).toMatchObject({
@@ -425,10 +451,12 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
       ranges: [{ start: 15, end: 27 }],
     });
     expect(scoreThreadSearch(foldSearchQuery('"payloads mcp"'), subject, NOW)).toBeNull();
+
     // A branch or pull request pasted in quotes still finds its thread.
     for (const query of ['"t3/cleanup-payloads"', '"#22889"', '"pr 22889"']) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).not.toBeNull();
     }
+
     expect(scoreSearchTerms(foldSearchQuery('"pull requests"'), ["Open pull requests"])).not.toBe(
       null,
     );
@@ -460,6 +488,7 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
 describe("scoreThreadSearch with heavy use and loose input", () => {
   it("keeps a whole word on a quiet thread above a mid-word hit on a thread opened daily", () => {
     let opens = recordThreadOpen(null, NOW - 60 * DAY, undefined);
+
     for (let day = 59; day >= 1; day--) opens = recordThreadOpen(opens, NOW - day * DAY, undefined);
     expect(
       rankTitles("auth", [
@@ -495,6 +524,7 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
       thread("Design notes"),
       thread("Link pull request to thread"),
     ];
+
     for (const query of ["posthog", "cron", "stripe", "gpu", "fxsb", "lint", "deno"]) {
       expect(rankTitles(query, threads), query).toEqual([]);
     }
@@ -511,6 +541,7 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
         },
       ],
     });
+
     for (const query of [
       "t3code#22889",
       "github.com/pingdotgg/t3code/pull/22889",
@@ -520,7 +551,9 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
     ]) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).not.toBeNull();
     }
+
     expect(scoreThreadSearch("github.com", subject, NOW)).toBeNull();
+
     // A number is never cut short.
     for (const query of ["github.com/pingdotgg/t3code/pull/2288", "t3code#2288"]) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).toBeNull();
@@ -542,6 +575,7 @@ describe("rankMessageMatches", () => {
         }),
       ],
     ]);
+
     // Environment A sent two whole words, environment B a prefix and two more.
     const matches = [
       { key: "a-word", quality: 1 },
@@ -550,6 +584,7 @@ describe("rankMessageMatches", () => {
       { key: "b-recent", quality: 1 },
       { key: "b-picked", quality: 0.8 },
     ];
+
     expect(
       rankMessageMatches(matches, (match) => subjects.get(match.key), "needle", NOW).map(
         (match) => match.key,
@@ -580,10 +615,12 @@ describe("rankMessageMatches", () => {
       ],
       ["about", thread("About it", { activityAt: NOW - 48 * DAY })],
     ]);
+
     const matches = [
       { key: "mention", quality: 1, hits: 1 },
       { key: "about", quality: 1, hits: 21 },
     ];
+
     expect(
       rankMessageMatches(matches, (match) => subjects.get(match.key), "tailscale", NOW).map(
         (match) => match.key,
@@ -596,14 +633,17 @@ describe("rankMessageMatches", () => {
       activityAt: NOW,
       opens: { openedAt: NOW, score: 20, picks: [] },
     });
+
     const matches = [
       { key: "busy", quality: 0.3 },
       { key: "quiet", quality: 1 },
     ];
+
     const subjects = new Map([
       ["busy", busy],
       ["quiet", thread("Quiet")],
     ]);
+
     expect(
       rankMessageMatches(matches, (match) => subjects.get(match.key), "rust", NOW).map(
         (match) => match.key,
@@ -622,6 +662,7 @@ describe("rankSearchGroups", () => {
       ],
       (item, options) => scoreSearchTerms("settings", [item], options),
     );
+
     expect(groups.map(({ group, ranked }) => [group, ranked.map(({ item }) => item)])).toEqual([
       ["actions", ["Open settings"]],
       ["threads", ["Settings sync rewrite", "Thread settings"]],
@@ -647,6 +688,7 @@ describe("rankSearchGroups with keywords and picks", () => {
       ],
       (terms, options) => scoreSearchTerms("keybindngs", terms, options),
     );
+
     expect(groups.map(({ group }) => group)).toEqual(["settings"]);
     expect(scoreSearchTerms("duckdb", ["Search engine", "duckduckgo"], { typos: true })).toBeNull();
     expect(scoreSearchTerms("rust", ["GitHub sharing", "trusted"])).toBeNull();
@@ -663,13 +705,17 @@ describe("rankSearchGroups with keywords and picks", () => {
         ],
         (item, options) => {
           if (Array.isArray(item)) return scoreSearchTerms("mcp", item, options);
+
           return scoreThreadSearch("mcp", item, NOW, options);
         },
       ).map(({ group }) => group);
+
     const named = thread("Trim MCP model lists");
+
     const picked = thread("Trim MCP model lists", {
       opens: { openedAt: NOW, score: 1, picks: [{ query: "mcp", at: NOW }] },
     });
+
     expect(rank(["Restart agent session", "reload", "mcp"], named)).toEqual(["threads", "actions"]);
     // A command named for the query stays first; a pick reorders threads but
     // never moves their group, so one pick for "mcp" does not pass the command.
@@ -708,6 +754,7 @@ describe("recordThreadOpen", () => {
       score: 1,
       picks: [{ query: "old", at: NOW - 30 * DAY }],
     };
+
     expect(recordThreadOpen(opens, NOW, "new").picks).toEqual([{ query: "new", at: NOW }]);
   });
 
@@ -727,6 +774,7 @@ describe("recordThreadOpen", () => {
         opens: { openedAt: NOW - DAY, score: 1, picks: [{ query: "deploy", at: NOW - DAY }] },
       }),
     ];
+
     expect(rankTitles("deploy", deploy)).toEqual(["Deploy timeout", "Deploy notes"]);
   });
 });
@@ -773,6 +821,7 @@ describe("findSearchTokenRanges", () => {
       { start: 0, end: 3 },
       { start: 5, end: 8 },
     ]);
+
     // Token order does not matter.
     for (const query of ["ist İst", "İst ist"]) {
       expect(findSearchTokenRanges("list and İst", query)).toEqual([
@@ -793,6 +842,7 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch("We trust the build", "rust")).toEqual({ quality: 0.3, offset: 4 });
     expect(scoreMessageMatch("Rust and trust", "rust")).toEqual({ quality: 1, offset: 0 });
     expect(scoreMessageMatch("Use the sidebar", '"sidebar"')).toEqual({ quality: 1, offset: 8 });
+
     for (const [text, query, expected] of [
       ["model mode mode", "mode", { quality: 1, offset: 6 }],
       ["xmode model models", "mode", { quality: 0.8, offset: 6 }],
@@ -826,6 +876,7 @@ describe("scoreMessageMatch", () => {
     ] as const) {
       expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
     }
+
     // Words written together as typed rank above the same words apart, and
     // the snippet starts where they are together.
     const together = "Run the tests, then vp run dev to check";
@@ -901,6 +952,7 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch("İ Enable fts and model", "fts")).toMatchObject({ offset: 9 });
     expect(scoreMessageMatch("İ Enable fts and model", "model")?.quality).toBe(1);
     expect(scoreMessageMatch("Trip to İstanbul", "İstanbul")).toEqual({ quality: 1, offset: 8 });
+
     for (const [text, query, expected] of [
       ["İ cafeteria Café CAFÉ", "cafe", { quality: 1, offset: 12 }],
       ["Café cafe", "cafe", { quality: 1, offset: 5 }],

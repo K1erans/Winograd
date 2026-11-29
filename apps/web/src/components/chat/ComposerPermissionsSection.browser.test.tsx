@@ -13,6 +13,7 @@ import {
   markOpenToPermissions,
   useComposerMenuProps,
 } from "./composerEventScope";
+import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerFooterModeControls, ComposerPermissionsSection } from "./ComposerFooterControls";
 import { ComposerPickerFooter } from "./ComposerModelEffort";
 import { resolveRuntimeModeOption, runtimeModeOptions } from "./runtimeModeConfig";
@@ -24,6 +25,7 @@ function OverflowMenu() {
   const [mode, setMode] = useState<RuntimeMode>("full-access");
   const composerMenuProps = useComposerMenuProps();
   const triggerRef = useRef<HTMLButtonElement>(null);
+
   return (
     <>
       <Menu onOpenChangeComplete={(open) => focusRequestedPermission(open, triggerRef.current)}>
@@ -82,7 +84,10 @@ it("marks the current mode as checked and closes on Escape", async () => {
 // The real composer menu focus rule (useComposerMenuProps), with a stub composer handle.
 function withComposer(children: ReactNode) {
   const handle = { focusAtEnd: vi.fn() };
-  const ref = { current: handle } as unknown as ComposerHandleRef;
+  const focusOnly: Pick<ChatComposerHandle, "focusAtEnd"> = handle;
+  // SAFETY: the menu focus rule calls only focusAtEnd on the composer handle.
+  const ref: ComposerHandleRef = { current: focusOnly as ChatComposerHandle };
+
   return { handle, ui: <ComposerHandleContext value={ref}>{children}</ComposerHandleContext> };
 }
 
@@ -101,6 +106,7 @@ it("returns focus to the editor after a pick", async () => {
 function PickerWithPermissions() {
   const [mode, setMode] = useState<RuntimeMode>("full-access");
   const composerMenuProps = useComposerMenuProps();
+
   return (
     <>
       <p>Timeline</p>
@@ -121,9 +127,11 @@ function PickerWithPermissions() {
 
 it("on a touch tablet, tapping outside the Permissions menu leaves the editor unfocused", async () => {
   const realMatchMedia = window.matchMedia.bind(window);
+
   using _touch = vi
     .spyOn(window, "matchMedia")
     .mockImplementation((query) => realMatchMedia(query === "(pointer: coarse)" ? "all" : query));
+
   const { handle, ui } = withComposer(<PickerWithPermissions />);
   await using screen = await render(ui, { router: false }); // no routes involved
   await userEvent.click(screen.getByRole("button", { name: "Model" }));
@@ -143,6 +151,7 @@ it("on a touch tablet, tapping outside the Permissions menu leaves the editor un
 it("opens on the checked permission when composer.mode marked the trigger", async () => {
   await using screen = await render(<OverflowMenu />, { router: false }); // no routes involved
   const trigger = screen.getByRole("button", { name: "More" });
+  // SAFETY: getByRole("button") resolves to an HTML button element.
   markOpenToPermissions(trigger.element() as HTMLElement);
   await userEvent.click(trigger);
   await expect.element(page.getByRole("menuitemradio", { name: "Full access" })).toHaveFocus();
@@ -156,6 +165,7 @@ it("opens on the checked permission when composer.mode marked the trigger", asyn
 // Mirrors ComposerControlsBar: the chip shows only while the mode differs from the default.
 function PermissionsChip() {
   const [mode, setMode] = useState<RuntimeMode>("approval-required");
+
   return (
     <div data-slot="composer-shell">
       <button type="button" data-composer-shortcut="composer.effort composer.mode">
@@ -184,6 +194,7 @@ it("returns focus to the editor when picking the default hides the chip", async 
 
 function ContextPermissions() {
   const [mode, setMode] = useState<RuntimeMode>("full-access");
+
   return (
     <ComposerContextPermissions
       environmentId={null}

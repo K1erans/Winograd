@@ -1,41 +1,48 @@
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+  type AuthEnvironmentScope,
   EnvironmentId,
   ProjectId,
   SourceControlProviderKind,
   type PullRequestDetailView,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import appCss from "~/index.css?inline";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { act, fakeTimers, render } from "../../../test/render";
 
+// SAFETY: widens the initial null detail so each test can show its own.
 const { command, permissions, reads, shown } = vi.hoisted(() => ({
   command: vi.fn(),
   permissions: { checkout: true, operate: true },
-  reads: { diff: [] as unknown[] },
+  reads: { diff: new Array<unknown>() },
   shown: { detail: null as PullRequestDetailView | null },
 }));
 
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
-  useEnvironmentScope: (_environmentId: unknown, scope: unknown) =>
+  useEnvironmentScope: (_environmentId: EnvironmentId | null, scope: AuthEnvironmentScope) =>
     scope === AuthOrchestrationOperateScope ? permissions.operate : permissions.checkout,
-  readEnvironmentScope: (_environmentId: unknown, scope: unknown) =>
+  readEnvironmentScope: (_environmentId: EnvironmentId | null, scope: AuthEnvironmentScope) =>
     scope === AuthOrchestrationOperateScope ? permissions.operate : permissions.checkout,
 }));
+
 vi.mock(import("~/state/sourceControlActions"), async (original) => ({
   ...(await original()),
+  // SAFETY: the panel only reads isAllowed, run and error from the prepare-thread action.
   usePreparePullRequestThreadAction: (() => ({
     isAllowed: permissions.checkout,
     run: vi.fn(),
     error: null,
   })) as never,
 }));
+
 vi.mock(import("./usePullRequestDetail"), async (original) => ({
   ...(await original()),
+  // SAFETY: the panel only reads these fields of the detail hook's result.
   usePullRequestDetail: (() => ({
     canWriteSourceControl: permissions.checkout,
     detailQuery: { isPending: false, refresh: vi.fn() },
@@ -46,8 +53,10 @@ vi.mock(import("./usePullRequestDetail"), async (original) => ({
     detail: shown.detail,
   })) as never,
 }));
+
 vi.mock(import("~/state/usePullRequestStack"), async (original) => ({
   ...(await original()),
+  // SAFETY: the panel only reads these fields of the stack hook's result.
   usePullRequestStack: (() => ({
     data: null,
     isFresh: true,
@@ -56,21 +65,26 @@ vi.mock(import("~/state/usePullRequestStack"), async (original) => ({
     refresh: vi.fn(),
   })) as never,
 }));
+
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
+
   return {
     ...actual,
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
-      diff: ((target: unknown) => {
+      diff: (target: Parameters<typeof actual.pullRequestEnvironment.diff>[0]) => {
         reads.diff.push(target);
-        return actual.pullRequestEnvironment.diff(target as never);
-      }) as never,
+
+        return actual.pullRequestEnvironment.diff(target);
+      },
     },
   };
 });
+
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
+  // SAFETY: every command the panel runs resolves through this one mock, which each test programs.
   useAtomCommand: (() => command) as never,
 }));
 
@@ -131,6 +145,7 @@ const detail: PullRequestDetailView = {
 
 const environmentId = EnvironmentId.make("environment");
 const draftId = DraftId.make("conflicts-draft");
+
 const panel = (attach = false, reference = detail) => (
   <PullRequestDetailPanel
     environmentId={environmentId}
@@ -165,6 +180,7 @@ it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(
     await using screen = await render(panel());
     const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
     await expect.element(resolve).toBeEnabled();
+
     if (scope === AuthSourceControlWriteScope) permissions.checkout = false;
     else permissions.operate = false;
     await screen.rerender(panel());
@@ -187,7 +203,8 @@ it("can still add conflict resolution to an existing composer without checkout s
 
 it("keeps a merge and a review on the head the reader was shown until they load new commits", async () => {
   setup();
-  command.mockResolvedValue({ _tag: "Success", value: undefined });
+  command.mockResolvedValue(AsyncResult.success(undefined));
+
   const at = (headSha: string): PullRequestDetailView => ({
     ...detail,
     headSha,
@@ -201,14 +218,17 @@ it("keeps a merge and a review on the head the reader was shown until they load 
     },
     viewerPermissions: { ...detail.viewerPermissions, actions: ["merge"], verdicts: ["approve"] },
   });
+
   const sent = (key: "action" | "verdict") =>
     command.mock.calls.flatMap(([call]) =>
       call?.input?.[key] === undefined ? [] : [call.input.expectedHeadSha],
     );
+
   const merge = async () => {
     await screen.getByRole("button", { name: "Squash and merge" }).click();
     await screen.getByRole("button", { name: "Confirm merge?" }).click();
   };
+
   shown.detail = at("shown-head");
   await using screen = await render(panel());
   await expect.element(screen.getByRole("button", { name: "Squash and merge" })).toBeVisible();
@@ -227,13 +247,13 @@ it("keeps a merge and a review on the head the reader was shown until they load 
   const reload = Promise.withResolvers<{ _tag: "Success"; value: undefined }>();
   command.mockImplementation((call) =>
     call?.input?.reference === undefined
-      ? Promise.resolve({ _tag: "Success", value: undefined })
+      ? Promise.resolve(AsyncResult.success(undefined))
       : reload.promise,
   );
   await screen.getByRole("button", { name: "Load new commits" }).click();
   await merge();
   await vi.waitFor(() => expect(sent("action")).toEqual(["shown-head", "shown-head"]));
-  reload.resolve({ _tag: "Success", value: undefined });
+  reload.resolve(AsyncResult.success(undefined));
   await expect.element(screen.getByText(/still applies to/)).not.toBeInTheDocument();
   await merge();
   await vi.waitFor(() =>
@@ -272,20 +292,25 @@ it("keeps a screen reader's place when scrolling the description condenses the h
   using _style = { [Symbol.dispose]: () => style.remove() };
   const controller = createWorkspaceFocusController(document);
   using _controller = { [Symbol.dispose]: () => controller.dispose() };
+
   await using screen = await render(
     <div {...workspaceAreaProps("pull-requests", 1)} className="flex h-[600px] flex-col">
       {panel()}
     </div>,
   );
+
   const openOnHost = screen.getByRole("button", { name: "Open pull request #1 on host" });
   await expect.element(openOnHost).toBeVisible();
+  // SAFETY: the locator matched a button by role, so its element is an HTMLButtonElement.
   const expanded = openOnHost.element() as HTMLButtonElement;
   expanded.focus();
   await expect.element(screen.getByText("Line 79")).toBeInTheDocument();
   let scroller = screen.getByText("Line 79").element().parentElement;
+
   while (scroller && getComputedStyle(scroller).overflowY !== "auto") {
     scroller = scroller.parentElement;
   }
+
   using _timers = fakeTimers();
   using moves = vi.spyOn(HTMLElement.prototype, "focus");
   // Browse mode scrolls a heading into view without moving DOM focus.

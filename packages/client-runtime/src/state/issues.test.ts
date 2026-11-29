@@ -29,7 +29,7 @@ import {
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
   return {
-    tracker: "github" as IssueTrackerKind,
+    tracker: IssueTrackerKind.make("github"),
     host: "github.com",
     scope: "acme/app",
     displayKey: `#${overrides.key}`,
@@ -43,7 +43,7 @@ function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListE
     assignees: [],
     labels: [],
     commentCount: 0,
-    projectId: "project-1" as ProjectId,
+    projectId: ProjectId.make("project-1"),
     projectTitle: "App",
     ...overrides,
   };
@@ -55,15 +55,18 @@ describe("mergeIssueListPage", () => {
       entry({ key: "1", updatedAt: "2026-10-03T00:00:00.000Z" }),
       entry({ key: "9", scope: "acme/other", updatedAt: "2026-10-02T00:00:00.000Z" }),
     ];
+
     const page = [entry({ key: "2", updatedAt: "2026-10-04T00:00:00.000Z" })];
     expect(mergeIssueListPage(held, page).map((row) => row.key)).toEqual(["2", "1", "9"]);
   });
 
   it("replaces a repeated row with the page's newer words", () => {
     const held = [entry({ key: "1", title: "Old title" })];
+
     const page = [
       entry({ key: "1", title: "New title", state: { category: "closed", name: "closed" } }),
     ];
+
     const merged = mergeIssueListPage(held, page);
     expect(merged).toHaveLength(1);
     expect(merged[0]?.title).toBe("New title");
@@ -89,13 +92,16 @@ const comment = (id: string): IssueComment => ({
 describe("createIssueCommentPager", () => {
   it("keeps older pages through a failed refresh", async () => {
     const loaded = AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first" });
+
     const detail =
       Atom.make<AsyncResult.AsyncResult<Pick<IssueDetail, "comments" | "commentsCursor">, string>>(
         loaded,
       );
+
     const pager = createIssueCommentPager(detail);
     const registry = AtomRegistry.make();
     const unmount = registry.mount(pager.view);
+
     try {
       await pager.loadOlder(registry, async () =>
         AsyncResult.success({ comments: [comment("older")], nextCursor: null }),
@@ -119,19 +125,24 @@ describe("createIssueCommentPager", () => {
     const detail = Atom.make(
       AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first-page" }),
     );
+
     const pager = createIssueCommentPager(detail);
     const registry = AtomRegistry.make();
     const unmount = registry.mount(pager.view);
     const ids = () => registry.get(pager.view).comments.map(({ id }) => id);
     const cursors: string[] = [];
+
     const page = AsyncResult.success<IssueCommentsPage>({
       comments: [comment("older"), comment("newest")],
       nextCursor: "second-page",
     });
+
     const read = async (cursor: string) => {
       cursors.push(cursor);
+
       return page;
     };
+
     try {
       await pager.loadOlder(registry, read);
       expect(ids()).toEqual(["older", "newest"]);
@@ -139,6 +150,7 @@ describe("createIssueCommentPager", () => {
       const pending = Promise.withResolvers<typeof page>();
       const inFlight = pager.loadOlder(registry, () => pending.promise);
       const refreshed = Promise.withResolvers<void>();
+
       const refresh = pager.refresh(registry, async () => {
         await refreshed.promise;
         registry.set(
@@ -146,6 +158,7 @@ describe("createIssueCommentPager", () => {
           AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first-page" }),
         );
       });
+
       pending.resolve(page);
       await inFlight;
 
@@ -170,6 +183,7 @@ describe("createIssueCommentPager", () => {
     const registry = AtomRegistry.make();
     const unmount = registry.mount(pager.view);
     const pending = Promise.withResolvers<AsyncResult.Success<IssueCommentsPage>>();
+
     try {
       await pager.loadOlder(registry, async () =>
         AsyncResult.success({ comments: [comment("older")], nextCursor: "second" }),
@@ -199,6 +213,7 @@ describe("createIssueCommentPager", () => {
 describe("createMergedIssueCandidatesAtoms", () => {
   it("retries only failed scopes that are not already reloading", () => {
     const registry = AtomRegistry.make();
+
     const target = (scope: string) => ({
       environmentId: EnvironmentId.make("issues"),
       input: {
@@ -208,25 +223,32 @@ describe("createMergedIssueCandidatesAtoms", () => {
         scope,
       },
     });
+
     const targets = [target("acme/healthy"), target("acme/flaky")];
     const requests: string[] = [];
+
     const candidates = Atom.family((scope: string) =>
       Atom.make(
         Effect.suspend(() => {
           requests.push(scope);
+
           if (scope === "acme/healthy") {
             return Effect.succeed({ labels: [], assignees: [], truncated: false });
           }
+
           return requests.length === 2 ? Effect.fail("Repository unavailable") : Effect.never;
         }),
       ),
     );
+
     const merged = createMergedIssueCandidatesAtoms(
       (t) => candidates(t.input.scope),
       () => "Repository unavailable",
     );
+
     const view = merged.atom(targets);
     const unmount = registry.mount(view);
+
     try {
       expect(registry.get(view)).toMatchObject({
         error: "Repository unavailable",
@@ -257,29 +279,39 @@ describe("createMergedIssueListAtoms", () => {
   it("refreshes the open listings of the environment written to", () => {
     const reads = new Map<string, number>();
     const lists = new Map<string, Atom.Atom<AsyncResult.AsyncResult<IssueListResult>>>();
+
     const list = (target: IssueListTarget) => {
       const key = `${target.environmentId}:${target.input.query}`;
       const existing = lists.get(key);
+
       if (existing !== undefined) return existing;
+
       const atom = Atom.make(() => {
         reads.set(key, (reads.get(key) ?? 0) + 1);
+
         return AsyncResult.success(answer);
       });
+
       lists.set(key, atom);
+
       return atom;
     };
+
     const listings = createMergedIssueListAtoms(
       { list, refreshList: (registry, target) => registry.refresh(list(target)) },
       String,
     );
+
     const registry = AtomRegistry.make();
     const written = EnvironmentId.make("written");
     const other = EnvironmentId.make("other");
+
     try {
       const listing = listings.atom([
         { environmentId: written, input: { state: "open", query: "bug" } },
         { environmentId: other, input: { state: "open", query: "bug" } },
       ]);
+
       registry.mount(listing);
 
       listings.refreshEnvironment(registry, written);
@@ -292,25 +324,32 @@ describe("createMergedIssueListAtoms", () => {
 
   it("retries only failed environments, leaving one still loading to finish", () => {
     const registry = AtomRegistry.make();
+
     const targets = ["slow", "flaky"].map((environmentId) => ({
       environmentId: EnvironmentId.make(environmentId),
       input: { state: "open" as const },
     }));
+
     const requests: string[] = [];
+
     const lists = Atom.family((environmentId: string) =>
       Atom.make(
         Effect.suspend(() => {
           requests.push(environmentId);
+
           return environmentId === "flaky" ? Effect.fail("Tracker unavailable") : Effect.never;
         }),
       ),
     );
+
     const listings = createMergedIssueListAtoms(
       { list: (target) => lists(target.environmentId), refreshList: () => {} },
       () => "Tracker unavailable",
     );
+
     const view = listings.atom(targets);
     const unmount = registry.mount(view);
+
     try {
       expect(registry.get(view)).toMatchObject({ error: "Tracker unavailable", isPending: true });
 
@@ -325,22 +364,29 @@ describe("createMergedIssueListAtoms", () => {
 
   it("releases historical search targets when the list closes", async () => {
     NodeV8.setFlagsFromString("--expose-gc");
+    // SAFETY: --expose-gc was just set, so a new context's `gc` global is V8's collector.
     const gc = NodeVM.runInNewContext("gc") as () => void;
+
     const listings = createMergedIssueListAtoms(
       { list: () => Atom.make(AsyncResult.success(answer)), refreshList: () => {} },
       String,
     );
+
     const registry = AtomRegistry.make();
     const environmentId = EnvironmentId.make("environment");
+
     try {
       const historical = ["search-one", "search-two", "search-three"].map((query) => {
         const targets = [
           { environmentId, input: { state: "open", query } },
         ] satisfies IssueListTarget[];
+
         const close = registry.mount(listings.atom(targets));
         close();
+
         return new WeakRef(targets);
       });
+
       // Let the registry remove all three unmounted queries and the WeakRefs leave their creation job.
       // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary, not a wait for time
       await NodeTimersPromises.setImmediate();

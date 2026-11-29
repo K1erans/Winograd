@@ -129,6 +129,7 @@ function NewTaskWorkspaceIcon(props: {
   }
 
   const boxSize = (14 * props.size) / 16;
+
   return (
     <View
       className="size-4"
@@ -187,8 +188,10 @@ export function NewTaskDraftScreen(props: {
       ? selectedProject
       : null,
   );
+
   const selectedProjectLabel = (() => {
     if (!selectedProject) return null;
+
     const scope = projectScopes.find((candidate) =>
       candidate.projectRefs.some(
         (ref) =>
@@ -196,70 +199,91 @@ export function NewTaskDraftScreen(props: {
           ref.projectId === selectedProject.id,
       ),
     );
+
     return scope?.title ?? selectedProject.title;
   })();
+
   const { onReconnectEnvironment } = useRemoteConnections();
   const environmentRuntime = useRemoteEnvironmentRuntime(selectedProject?.environmentId ?? null);
   const connectionState = environmentRuntime?.connectionState ?? "offline";
+
   const selectedEnvironmentServerConfig = useEnvironmentServerConfig(
     selectedProject?.environmentId ?? null,
   );
+
   const environmentConnected = connectionState === "connected";
+
   const canOperate = useEnvironmentScope(
     selectedProject?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
+
   const projectCloneState = useProjectClone(
     selectedProject
       ? { environmentId: selectedProject.environmentId, projectId: selectedProject.id }
       : null,
   );
+
   const projectClone = projectCloneState === "pending" ? null : projectCloneState;
+
   const awaitingKnownClone =
     projectCloneState === "pending" &&
     props.initialProjectRef?.cloning === true &&
     selectedProject !== null &&
     selectedProject.id === props.initialProjectRef.projectId &&
     selectedProject.environmentId === props.initialProjectRef.environmentId;
+
   const cloneBlocksStart =
     awaitingKnownClone || (projectClone !== null && projectClone.phase !== "done");
+
   const cancelProjectClone = useAtomCommand(sourceControlEnvironment.cancelProjectClone, {
     reportFailure: false,
   });
+
   const retryProjectClone = useAtomCommand(sourceControlEnvironment.retryProjectClone, {
     reportFailure: false,
   });
+
   const runCloneAction = async (
     title: string,
     action: () => Promise<AsyncResult.AsyncResult<unknown, unknown>>,
   ) => {
     const result = await action();
+
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
       Dialog.alert(title, errorDisplayMessage(error, m) ?? gt("An error occurred."));
     }
   };
+
   const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
+
   const removeClonedProject = async () => {
     if (!selectedProject) return;
     const removed = selectedProject;
+
     const result = await deleteProject({
       environmentId: removed.environmentId,
       input: { projectId: removed.id },
     });
+
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
       Dialog.alert(
         gt("Failed to remove project"),
         errorDisplayMessage(error, m) ?? gt("An error occurred."),
       );
+
       return;
     }
+
     if (flow.getSelectedProjectKey() === scopedProjectKey(removed.environmentId, removed.id)) {
       navigation.dispatch(StackActions.replace("Home"));
     }
   };
+
   const uploadStates = useAtomValue(composerAttachmentUploadsAtom);
+
   const attachmentBlockReason = selectedProject
     ? composerAttachmentUploadBlockReason(
         {
@@ -272,6 +296,7 @@ export function NewTaskDraftScreen(props: {
         m,
       )
     : null;
+
   const attachmentsUploading =
     environmentConnected &&
     selectedProject !== null &&
@@ -281,11 +306,13 @@ export function NewTaskDraftScreen(props: {
       serverConfig: selectedEnvironmentServerConfig,
       states: uploadStates,
     });
+
   const queuesInsteadOfStarting = !environmentConnected || attachmentsUploading;
   const promptInputRef = useRef<ComposerEditorHandle>(null);
   const loadedBranchesProjectKeyRef = useRef<string | null>(null);
   const [isReturningToProjectPicker, setIsReturningToProjectPicker] = useState(false);
   const incomingShare = props.incomingShareId ? getShare(props.incomingShareId) : null;
+
   const requestedInitialProjectAvailable = Boolean(
     props.initialProjectRef?.environmentId &&
     props.initialProjectRef.projectId &&
@@ -295,48 +322,59 @@ export function NewTaskDraftScreen(props: {
         project.id === props.initialProjectRef?.projectId,
     ),
   );
+
   // A route naming a draft that is gone, or whose project is gone, also
   // returns to the picker; a draft that survives goes along with it.
   const unopenableRouteDraftKind =
     props.draftId !== undefined && flow.unopenableRouteDraft?.draftId === props.draftId
       ? flow.unopenableRouteDraft.kind
       : null;
+
   const pickerDraftId = unopenableRouteDraftKind === "pickProject" ? props.draftId : undefined;
+
   const isProjectPickerReturnActive =
     (isReturningToProjectPicker && !requestedInitialProjectAvailable) ||
     unopenableRouteDraftKind !== null;
+
   const isIncomingShareAwaitingServerConfig = Boolean(
     incomingShare?.attachments.some((attachment) => attachment.type === "file") &&
     selectedEnvironmentServerConfig === null,
   );
+
   const routeImportedShare = useAtomValue(
     flowKey !== undefined && props.incomingShareId
       ? incomingShareImports.importedAtom(flowKey, props.incomingShareId)
       : idleShareFlagAtom,
   );
+
   const hasImportedIncomingShare = Boolean(
     props.incomingShareId &&
     (routeImportedShare ||
       (flow.draftKey &&
         getComposerDraftSnapshot(flow.draftKey).importedShareIds?.includes(props.incomingShareId))),
   );
+
   const isIncomingShareUnavailable = Boolean(
     props.incomingShareId &&
     !isIncomingShareInboxLoading &&
     !incomingShare &&
     !hasImportedIncomingShare,
   );
+
   // The route's share was prepared for the draft's initial project; a handed share joins whichever project is selected.
   const importTargetFor = (share: typeof incomingShare, requireInitialProject: boolean) => {
     if (flowKey === undefined || !flow.draftKey || !selectedProject || !share) return null;
+
     if (
       share.attachments.some((attachment) => attachment.type === "file") &&
       selectedEnvironmentServerConfig === null
     ) {
       return null;
     }
+
     const initialEnvironmentId = props.initialProjectRef?.environmentId;
     const initialProjectId = props.initialProjectRef?.projectId;
+
     if (
       requireInitialProject &&
       initialEnvironmentId &&
@@ -346,6 +384,7 @@ export function NewTaskDraftScreen(props: {
     ) {
       return null;
     }
+
     return {
       flowKey,
       routeKey: currentRoute.key,
@@ -357,34 +396,42 @@ export function NewTaskDraftScreen(props: {
       shareId: share.id,
     };
   };
+
   const shareImportTarget = props.incomingShareId ? importTargetFor(incomingShare, true) : null;
+
   const handedShareId = useAtomValue(
     flowKey === undefined ? noHandedShareIdAtom : handedShareIdAtom(flowKey),
   );
+
   // A share handed to this open draft merges in once the route's own share has finished. Not while
   // submitting: the post-submit clear would drop content the queued message doesn't contain.
   const handedShareImportTarget =
     handedShareId && handedShareId !== props.incomingShareId && !incomingShare && !flow.submitting
       ? importTargetFor(getShare(handedShareId), false)
       : null;
+
   useAtomValue(
     handedShareImportTarget === null
       ? idleShareImportPhaseAtom
       : incomingShareImports.phaseAtom(handedShareImportTarget),
   );
+
   const shareImportPhase = useAtomValue(
     shareImportTarget === null
       ? idleShareImportPhaseAtom
       : incomingShareImports.phaseAtom(shareImportTarget),
   );
+
   // Locks on the route, not the target: the target turns null when server config
   // drops or the project stops matching, while the import keeps writing the draft.
   const isImportingShare = useAtomValue(
     flowKey === undefined ? idleShareFlagAtom : incomingShareImports.inFlightAtom(flowKey),
   );
+
   const isIncomingShareTransferPending = Boolean(
     incomingShare && shareImportPhase !== "cancelled" && !isIncomingShareAwaitingServerConfig,
   );
+
   // A failed import waits in a modal alert, and a cancel finishes its undo even
   // after the route leaves, so neither holds the route: the cancel can leave as
   // soon as it is done.
@@ -392,26 +439,37 @@ export function NewTaskDraftScreen(props: {
     isIncomingShareTransferPending &&
     shareImportPhase !== "failed" &&
     shareImportPhase !== "cancelling";
+
   const contextImports = useAtomValue(composerContextImportsAtom);
   const isImportingContext = flow.draftKey ? contextImports[flow.draftKey] === true : false;
+
   const isComposerInteractionLocked =
     isIncomingShareTransferPending || flow.submitting || isImportingContext;
+
   const { environments, selectedEnvironmentId, switchEnvironment, switchingToEnvironmentId } = flow;
+
   const cycleEnvironment = () => {
     if (isComposerInteractionLocked) return true;
     const next = nextEnvironmentId(environments, switchingToEnvironmentId ?? selectedEnvironmentId);
+
     if (next !== null) void switchEnvironment(next);
+
     return true;
   };
+
   const cycleEnvironmentCommands = environments.length > 1 ? (["cycleHost"] as const) : [];
   useHardwareKeyboardCommand(cycleEnvironmentCommands, cycleEnvironment);
+
   const preventRemove =
     (isIncomingShareHoldingRoute && !isProjectPickerReturnActive) || flow.submitting;
+
   usePreventRemove(preventRemove, () => undefined);
+
   const isIncomingShareReady =
     !props.incomingShareId ||
     (hasImportedIncomingShare && !incomingShare) ||
     isIncomingShareUnavailable;
+
   const appliedInitialProjectKeyRef = useRef<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the picker return once the project arrives, else replaces the route with the picker next frame
   useEffect(() => {
@@ -419,9 +477,11 @@ export function NewTaskDraftScreen(props: {
       // oxlint-disable-next-line react/set-state-in-effect -- Ends the return-to-picker flow once the requested project arrives from the catalog.
       setIsReturningToProjectPicker(false);
     }
+
     if (!isProjectPickerReturnActive) {
       return;
     }
+
     // Wait for usePreventRemove to disable before replacing, or the transfer guard swallows the fallback.
     const frame = requestAnimationFrame(() => {
       navigation.dispatch(
@@ -431,6 +491,7 @@ export function NewTaskDraftScreen(props: {
         }),
       );
     });
+
     return () => cancelAnimationFrame(frame);
   }, [
     isProjectPickerReturnActive,
@@ -449,12 +510,15 @@ export function NewTaskDraftScreen(props: {
     if (props.draftId) {
       return;
     }
+
     if (lastInitialProjectRefRef.current !== props.initialProjectRef) {
       lastInitialProjectRefRef.current = props.initialProjectRef;
       appliedInitialProjectKeyRef.current = null;
     }
+
     const initialEnvironmentId = props.initialProjectRef?.environmentId;
     const initialProjectId = props.initialProjectRef?.projectId;
+
     if (initialEnvironmentId && initialProjectId) {
       const directProject =
         projects.find(
@@ -465,19 +529,24 @@ export function NewTaskDraftScreen(props: {
       if (directProject) {
         // Apply the route project once or picker changes would immediately revert.
         const directProjectKey = `${directProject.environmentId}:${directProject.id}`;
+
         if (appliedInitialProjectKeyRef.current === directProjectKey) {
           return;
         }
+
         // setProject creates the draft, so it also runs when the fallback already shows this project.
         const showsDirectProject =
           flow.draftKey !== null &&
           selectedProject?.environmentId === directProject.environmentId &&
           selectedProject.id === directProject.id;
+
         if (props.initialProjectRef?.branch) {
           if (!showsDirectProject || !flow.draftKey) {
             setProject(directProject);
+
             return;
           }
+
           // Checkout completed before mount; local mode reuses it while worktree mode would create another.
           updateComposerDraftSettings(flow.draftKey, {
             workspaceSelection: {
@@ -488,9 +557,12 @@ export function NewTaskDraftScreen(props: {
             },
           });
         }
+
         appliedInitialProjectKeyRef.current = directProjectKey;
+
         if (showsDirectProject) return;
         setProject(directProject);
+
         return;
       }
 
@@ -498,11 +570,13 @@ export function NewTaskDraftScreen(props: {
         // oxlint-disable-next-line react/set-state-in-effect -- Route-driven project resolution starts the return-to-picker flow when no project matches.
         setIsReturningToProjectPicker(true);
       }
+
       return;
     }
 
     const preferences = appAtomRegistry.get(mobilePreferencesAtom);
     const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
+
     const selection = resolveDraftProjectSelection(
       selectedProjectKey,
       projects,
@@ -514,23 +588,31 @@ export function NewTaskDraftScreen(props: {
         lastProject: saved?.lastThreadProject,
       },
     );
+
     if (selection.kind === "preserve") {
       initialPickerRef.current = null;
+
       return;
     }
+
     if (selection.kind === "select") {
       setProject(selection.project);
+
       return;
     }
+
     if (selection.kind === "dismiss") {
       initialPickerRef.current = "dismissed";
       goBack();
+
       return;
     }
+
     // Open the first picker once; catalog updates must not push it again over a cancelled draft.
     if (initialPickerRef.current !== null) {
       return;
     }
+
     initialPickerRef.current = "open";
     navigation.dispatch(CommonActions.navigate("NewTaskProject"));
   }, [
@@ -553,12 +635,16 @@ export function NewTaskDraftScreen(props: {
   useEffect(() => {
     if (!selectedProject) {
       loadedBranchesProjectKeyRef.current = null;
+
       return;
     }
+
     const projectKey = `${selectedProject.environmentId}:${selectedProject.id}`;
+
     if (loadedBranchesProjectKeyRef.current === projectKey) {
       return;
     }
+
     loadedBranchesProjectKeyRef.current = projectKey;
     loadBranches();
   }, [loadBranches, selectedProject]);
@@ -567,10 +653,12 @@ export function NewTaskDraftScreen(props: {
     flow.environments.find(
       (environment) => environment.environmentId === flow.selectedEnvironmentId,
     )?.environmentLabel ?? gt("Environment");
+
   const availableCurrentBranchName =
     flow.availableBranches.find((branch) => branch.current)?.name ??
     flow.availableBranches.find((branch) => branch.isDefault)?.name ??
     null;
+
   const selectedBranchName = resolveProjectThreadCreationBranch({
     workspaceMode: flow.workspaceMode,
     selectedBranch:
@@ -578,6 +666,7 @@ export function NewTaskDraftScreen(props: {
       (flow.workspaceMode === "worktree" ? availableCurrentBranchName : null),
     currentCheckoutBranch: flow.currentCheckoutBranchName,
   });
+
   const selectedBranchLabel = resolveNewTaskBranchLabel(
     {
       branchName: selectedBranchName,
@@ -587,6 +676,7 @@ export function NewTaskDraftScreen(props: {
     },
     m,
   );
+
   const workspaceLabel = resolveNewTaskWorkspaceLabel(
     {
       workspaceMode: flow.workspaceMode,
@@ -594,6 +684,7 @@ export function NewTaskDraftScreen(props: {
     },
     m,
   );
+
   const showBranchLoading =
     environmentConnected && flow.branchesLoading && flow.availableBranches.length === 0;
 
@@ -611,6 +702,7 @@ export function NewTaskDraftScreen(props: {
   async function handleStart(): Promise<import("@t3tools/contracts").MessageId | null> {
     const selectedProject = flow.selectedProject;
     const draftKey = flow.draftKey;
+
     if (
       !selectedProject ||
       !draftKey ||
@@ -621,20 +713,25 @@ export function NewTaskDraftScreen(props: {
     ) {
       return null;
     }
+
     if (
       environmentConnected &&
       !readEnvironmentScope(selectedProject.environmentId, AuthOrchestrationOperateScope)
     ) {
       return null;
     }
+
     const draft = getComposerDraftSnapshot(draftKey);
+
     if (appAtomRegistry.get(composerContextImportsAtom)[draftKey]) return null;
+
     const modelSelection =
       resolveSelectableModelSelection(
         selectedEnvironmentServerConfig,
         draft.modelSelection ?? null,
         selectedProject.id,
       ) ?? flow.selectedModel;
+
     const workspaceSelection = flow.resolveWorkspaceSelection(draft.workspaceSelection);
     const workspaceMode = workspaceSelection.mode;
     const selectedBranchName = workspaceSelection.branch;
@@ -649,6 +746,7 @@ export function NewTaskDraftScreen(props: {
     ) {
       return null;
     }
+
     if (
       environmentConnected &&
       isModelSelectionUnavailable(
@@ -662,9 +760,12 @@ export function NewTaskDraftScreen(props: {
         modelSelection,
         selectedProject.id,
       );
+
       Dialog.alert(title, detail);
+
       return null;
     }
+
     // Recovery may retain over-cap attachments; block send before uploading a turn the server would reject.
     if (draft.attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       Dialog.alert(
@@ -673,24 +774,30 @@ export function NewTaskDraftScreen(props: {
           max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
         }),
       );
+
       return null;
     }
 
     const contextBlockReason = composerContextSendBlockReason(draft.context);
+
     if (contextBlockReason) {
       Dialog.alert(gt("Too much context"), contextBlockReason);
+
       return null;
     }
+
     const strandedThread = threadContextsOutsideEnvironment({
       text: draft.text,
       records: draft.context?.records ?? [],
       environmentId: selectedProject.environmentId,
       linkedEnvironments: flow.linkedEnvironments,
     })[0];
+
     if (strandedThread) {
       const owner = flow.environments.find(
         (environment) => environment.environmentId === strandedThread.environmentId,
       )?.environmentLabel;
+
       Dialog.alert(
         gt("Attached thread unavailable"),
         owner === undefined
@@ -703,27 +810,33 @@ export function NewTaskDraftScreen(props: {
               { title: strandedThread.title, owner },
             ),
       );
+
       return null;
     }
 
     const message = flow.buildPendingTaskMessage(creationMetadata, {
       currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
     });
+
     if (!message) {
       return null;
     }
+
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
     flow.setSubmitting(true);
     const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
     flow.setSubmitting(false);
+
     if (AsyncResult.isFailure(queued)) {
       const error = squashAtomCommandFailure(queued);
       Dialog.alert(
         gt("Could not queue task"),
         errorDisplayMessage(error, m) ?? gt("The task could not be saved to the outbox."),
       );
+
       return null;
     }
+
     promptInputRef.current?.blur();
     navigation.dispatch(
       CommonActions.setParams(
@@ -742,6 +855,7 @@ export function NewTaskDraftScreen(props: {
       deferAttachmentCleanup: true,
     });
     scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
+
     return message.messageId;
   }
 
@@ -760,20 +874,24 @@ export function NewTaskDraftScreen(props: {
             ? gt("Choose a base branch before creating a worktree.")
             : null
       : gt("Wait for shared content to finish importing.");
+
   const chooseProject = () => {
     if (isComposerInteractionLocked) {
       return;
     }
+
     promptInputRef.current?.blur();
     void KeyboardController.dismiss({ animated: true });
     navigation.navigate("NewTaskProject", { incomingShareId: props.incomingShareId });
   };
+
   const openContextPicker = (
     routeName: "NewTaskBranch" | "NewTaskEnvironment" | "NewTaskRepositories",
   ) => {
     if (isComposerInteractionLocked) {
       return;
     }
+
     promptInputRef.current?.blur();
     void KeyboardController.dismiss({ animated: true });
     navigation.navigate(routeName);
@@ -788,19 +906,23 @@ export function NewTaskDraftScreen(props: {
       onChooseEnvironment={() => openContextPicker("NewTaskEnvironment")}
     />
   );
+
   const shareUnavailableNotice = isIncomingShareUnavailable ? (
     <Text textRole="footnote" className="text-center text-foreground-muted">
       <T>The shared content is no longer in the inbox. You can continue editing this task draft.</T>
     </Text>
   ) : null;
+
   const headingParts = gt("What should we build in {project}?", {
     project: HEADING_PROJECT_SLOT,
   }).split(HEADING_PROJECT_SLOT);
+
   const headingBefore = headingParts[0] ?? "";
   const headingAfter = headingParts[1] ?? "";
   const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
   const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
+
   const hero = flow.isScratchDraft ? (
     <View className="items-center gap-2 px-6" testID="new-task-hero">
       <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
@@ -855,6 +977,7 @@ export function NewTaskDraftScreen(props: {
       {shareUnavailableNotice}
     </View>
   );
+
   // The nested hero scroll view does not receive UIKit's automatic navigation inset in split columns.
   const heroViewport = (headerInset: number, bottomInset: number, viewportHeight: number) =>
     viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? null : (
@@ -895,6 +1018,7 @@ export function NewTaskDraftScreen(props: {
   const contextProjectLabel = flow.isScratchDraft
     ? gt("No project")
     : (selectedProjectLabel ?? selectedProject.title);
+
   const contextControls = (
     <View className="flex-row items-center gap-1 px-2">
       <View className="min-w-0 shrink">
@@ -939,8 +1063,10 @@ export function NewTaskDraftScreen(props: {
   );
 
   const startsNewWorktree = flow.workspaceMode === "worktree";
+
   const offersRepositoryChoice =
     startsNewWorktree && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
+
   const workspaceControls = (
     <View className="flex-row flex-wrap items-center gap-x-1 px-2">
       <ComposerInlineControl
@@ -1070,6 +1196,7 @@ export function NewTaskDraftScreen(props: {
       </ThreadScreenFallback>
     );
   }
+
   const thread = draftThreadShell(
     {
       environmentId: selectedProject.environmentId,
@@ -1084,6 +1211,7 @@ export function NewTaskDraftScreen(props: {
     },
     m,
   );
+
   return (
     <>
       <ThreadScreenBinding

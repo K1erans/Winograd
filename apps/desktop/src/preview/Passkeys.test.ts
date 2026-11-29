@@ -4,12 +4,14 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
+import type { CreateCredentialSuccessResult } from "electron-webauthn";
 
 const electron = vi.hoisted(() => ({
   configureWebAuthn: vi.fn(),
   showMessageBox: vi.fn(),
   fromWebContents: vi.fn(),
 }));
+
 const webauthn = vi.hoisted(() => ({ createCredential: vi.fn(), getCredential: vi.fn() }));
 
 vi.mock("electron", () => ({
@@ -18,17 +20,20 @@ vi.mock("electron", () => ({
   BrowserWindow: { fromWebContents: electron.fromWebContents },
   webContents: { fromFrame: () => undefined },
 }));
+
 vi.mock("electron-webauthn", () => webauthn);
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { PASSKEY_CREATE_CHANNEL, PASSKEY_GET_CHANNEL } from "./GuestProtocol.ts";
+import type { PasskeyCeremonyResult } from "./PasskeyBridge.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 
-const layerFor = (packageJson: object, isPackaged = true) =>
+const layerFor = <PackageJson>(packageJson: PackageJson, isPackaged = true) =>
   PreviewPasskeys.layer.pipe(
     Layer.provide(
       Layer.succeed(
         DesktopEnvironment.DesktopEnvironment,
+        // SAFETY: the passkey layer reads only these environment members.
         DesktopEnvironment.DesktopEnvironment.of({
           platform: "darwin",
           isPackaged,
@@ -44,12 +49,29 @@ const layerFor = (packageJson: object, isPackaged = true) =>
     ),
   );
 
-type Handler = (event: { readonly senderFrame: object | null }, publicKey: unknown) => unknown;
+type SenderFrame = { readonly origin: string } | null;
+
+/** A page hands the bridge any structured-clone value, well-formed or not. */
+type PageValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | Uint8Array
+  | ReadonlyArray<PageValue>
+  | { readonly [key: string]: PageValue };
+
+type Handler = (
+  event: { readonly senderFrame: SenderFrame },
+  publicKey: PageValue,
+) => Promise<PasskeyCeremonyResult>;
 
 const makeGuest = (origin = "https://accounts.example.com") => {
   const handlers = new Map<string, Handler>();
   const state = { focused: true };
   const mainFrame = { origin, isDestroyed: () => false };
+
   const guest = {
     mainFrame,
     hostWebContents: {},
@@ -59,9 +81,12 @@ const makeGuest = (origin = "https://accounts.example.com") => {
       removeHandler: (channel: string) => handlers.delete(channel),
     },
   };
-  const call = (channel: string, publicKey: unknown, senderFrame: object | null = mainFrame) =>
+
+  const call = (channel: string, publicKey: PageValue, senderFrame: SenderFrame = mainFrame) =>
     Effect.promise(async () => handlers.get(channel)?.({ senderFrame }, publicKey));
-  return { guest: guest as unknown as Electron.WebContents, mainFrame, handlers, state, call };
+
+  // SAFETY: the bridge touches only the frame, focus, host and ipc members this fake defines.
+  return { guest: guest as typeof guest & Electron.WebContents, mainFrame, handlers, state, call };
 };
 
 const bridgeLayer = layerFor({ t3codeWebAuthn: { browserPasskeys: true } });
@@ -69,6 +94,7 @@ const bridgeLayer = layerFor({ t3codeWebAuthn: { browserPasskeys: true } });
 const attestationObject = (authData: ReadonlyArray<number>) => {
   const text = (value: string) => [0x60 + value.length, ...Buffer.from(value)];
   const bytes = (value: ReadonlyArray<number>) => [0x58, value.length, ...value];
+
   return Buffer.from([
     0xa3,
     ...text("fmt"),
@@ -126,6 +152,7 @@ describe("PreviewPasskeys", () => {
       const forged = yield* call(PASSKEY_CREATE_CHANNEL, publicKey, {
         origin: "https://evil.example",
       });
+
       assert.deepStrictEqual(forged, { success: false, error: "NotAllowedError" });
       assert.strictEqual(webauthn.createCredential.mock.calls.length, 0);
 
@@ -152,6 +179,7 @@ describe("PreviewPasskeys", () => {
           extensions: {},
         },
       });
+
       const publicKey = {
         challenge: new Uint8Array([1]),
         pubKeyCredParams: [
@@ -167,7 +195,8 @@ describe("PreviewPasskeys", () => {
         { type: "public-key", alg: -7 },
       ]);
       assert.deepInclude(result, { success: true });
-      const data = (result as { readonly data: Record<string, unknown> }).data;
+      // SAFETY: deepInclude just checked that this create ceremony succeeded.
+      const data = (result as CreateCredentialSuccessResult).data;
       assert.strictEqual(data.authData, Buffer.from([1, 2, 3, 4]).toString("base64url"));
       assert.deepStrictEqual(data.transports, []);
 
@@ -175,6 +204,7 @@ describe("PreviewPasskeys", () => {
         ...publicKey,
         pubKeyCredParams: [{ type: "public-key", alg: -8 }],
       });
+
       assert.deepStrictEqual(unsupported, { success: false, error: "NotSupportedError" });
       assert.strictEqual(webauthn.createCredential.mock.calls.length, 1);
 
@@ -182,6 +212,7 @@ describe("PreviewPasskeys", () => {
         ...publicKey,
         pubKeyCredParams: { type: "public-key", alg: -7 },
       });
+
       assert.deepStrictEqual(malformed, { success: false, error: "TypeError" });
       assert.strictEqual(webauthn.createCredential.mock.calls.length, 1);
 
@@ -201,6 +232,7 @@ describe("PreviewPasskeys", () => {
       const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
       const { guest, call } = makeGuest();
       passkeys.attachGuest(guest);
+
       const assertion = (credentialId: string) => ({
         success: true,
         data: {
@@ -211,6 +243,7 @@ describe("PreviewPasskeys", () => {
           userHandle: "BQ",
         },
       });
+
       const publicKey = {
         challenge: new Uint8Array([1]),
         rpId: "example.com",
@@ -225,10 +258,12 @@ describe("PreviewPasskeys", () => {
       assert.deepInclude(yield* call(PASSKEY_GET_CHANNEL, publicKey), { success: true });
 
       webauthn.getCredential.mockResolvedValueOnce(assertion("Ag"));
+
       const discoverable = yield* call(PASSKEY_GET_CHANNEL, {
         challenge: new Uint8Array([1]),
         rpId: "example.com",
       });
+
       assert.deepInclude(discoverable, { success: true });
     }).pipe(Effect.provide(bridgeLayer)),
   );
@@ -236,7 +271,7 @@ describe("PreviewPasskeys", () => {
   it.effect("opens the sheet only for a focused, secure page with nothing else pending", () =>
     Effect.gen(function* () {
       const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
-      const notAllowed = { success: false, error: "NotAllowedError" };
+      const notAllowed = { success: false, error: "NotAllowedError" } as const;
       const publicKey = { challenge: new Uint8Array([1]), rpId: "example.com" };
 
       const lan = makeGuest("http://192.168.1.5:3000");
@@ -253,10 +288,16 @@ describe("PreviewPasskeys", () => {
       assert.strictEqual(webauthn.getCredential.mock.calls.length, 0);
 
       page.state.focused = true;
-      let finish: (value: unknown) => void = () => {};
+
+      let finish: (value: {
+        readonly success: true;
+        readonly data: { readonly credentialId: string };
+      }) => void = () => {};
+
       const ceremonyStarted = Promise.withResolvers<void>();
       webauthn.getCredential.mockImplementationOnce(() => {
         ceremonyStarted.resolve();
+
         return new Promise((resolve) => (finish = resolve));
       });
       const first = yield* Effect.forkChild(page.call(PASSKEY_GET_CHANNEL, publicKey));
@@ -281,6 +322,7 @@ describe("PreviewPasskeys", () => {
           }),
         ),
       );
+
       yield* entitled.configure;
       assert.deepStrictEqual(electron.configureWebAuthn.mock.calls, [
         [{ touchID: { keychainAccessGroup: "ABC1234567.com.t3tools.t3code.webauthn" } }],
@@ -298,6 +340,7 @@ describe("PreviewPasskeys", () => {
           ),
         ),
       );
+
       yield* unpackaged.configure;
       assert.strictEqual(electron.configureWebAuthn.mock.calls.length, 1);
       assert.isFalse(unpackaged.bridgeEnabled);
@@ -308,10 +351,15 @@ describe("PreviewPasskeys", () => {
     Effect.gen(function* () {
       const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
       const listeners: Array<(...args: ReadonlyArray<unknown>) => void> = [];
-      const session = {
+
+      const fakeSession = {
         on: (_event: string, listener: (...args: ReadonlyArray<unknown>) => void) =>
           listeners.push(listener),
-      } as unknown as Electron.Session;
+      };
+
+      // SAFETY: installSessionHandlers only subscribes to the session's events.
+      const session = fakeSession as typeof fakeSession & Electron.Session;
+
       passkeys.installSessionHandlers(session);
       passkeys.installSessionHandlers(session);
       assert.strictEqual(listeners.length, 1);
@@ -327,6 +375,7 @@ describe("PreviewPasskeys", () => {
               ),
             ),
         );
+
       const alice = { credentialId: "alice", name: "alice@example.com" };
       const bob = { credentialId: "bob", displayName: "Bob", name: "bob@example.com" };
 

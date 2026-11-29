@@ -3,10 +3,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import { Predicate } from "effect";
 
 const MAX_SYMLINK_HOPS = 40;
 
-const isNotFound = (error: PlatformError.PlatformError) => error.reason._tag === "NotFound";
+const isNotFound = (error: PlatformError.PlatformError) =>
+  Predicate.isTagged(error.reason, "NotFound");
 
 const isNotASymlink = (error: PlatformError.PlatformError) =>
   isNotFound(error) ||
@@ -23,24 +25,31 @@ export const resolveSymlinkTarget = Effect.fn("symlink.resolveSymlinkTarget")(fu
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   let current = path.resolve(filePath);
+
   // The terminal file needs a probe after the last permitted link is followed.
   for (let hop = 0; hop <= MAX_SYMLINK_HOPS; hop++) {
     const link = yield* fs.readLink(current).pipe(
       Effect.asSome,
       Effect.catchIf(isNotASymlink, () => Effect.succeedNone),
     );
+
     if (Option.isNone(link)) {
       return current;
     }
+
     // A relative target is relative to where the link really lives, which
     // differs from its lexical parent when that parent is itself a symlink.
     const linkDirectory = yield* fs
       .realPath(path.dirname(current))
       .pipe(Effect.catchIf(isNotFound, () => Effect.succeed(path.dirname(current))));
+
     current = path.resolve(linkDirectory, link.value);
   }
+
+  const tag: PlatformError.SystemErrorTag = "Unknown";
+
   return yield* PlatformError.systemError({
-    _tag: "Unknown",
+    _tag: tag,
     module: "FileSystem",
     method: "readLink",
     description: "Too many levels of symbolic links",

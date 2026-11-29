@@ -18,9 +18,11 @@ import { sourceControlEnvironment } from "../../../state/sourceControl";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import type { SettingsTarget } from "../settings-environment-filter";
 import { SettingsRow } from "./SettingsRow";
+import { Predicate } from "effect";
 
 const failureMessage = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause);
+
   return error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : String(error);
 };
 
@@ -38,10 +40,12 @@ export function AppSignInRow(props: {
   const { environment, definition, appSignIn } = props;
   const environmentId = environment.environmentId;
   const host = appSignIn.hosts[0] ?? "";
+
   const { signIns } = readHostCredentialSettings(
     environment.serverConfig.settings,
     definition.kind,
   );
+
   const signedIn = (signIns[host] ?? "").length > 0;
   const start = useAtomCommand(sourceControlEnvironment.startSignIn, { reportFailure: false });
   const wait = useAtomCommand(sourceControlEnvironment.waitForSignIn, { reportFailure: false });
@@ -49,9 +53,11 @@ export function AppSignInRow(props: {
   // The attempt a pending `wait` belongs to; a cancel or a newer attempt makes its outcome stale.
   const attempt = useRef<SourceControlSignInPrompt | null>(null);
   const input = { provider: definition.kind, host };
+
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: `sign out of ${appSignIn.appName}`,
   });
+
   const [pending, setPending] = useState<SourceControlSignInPrompt | "starting" | null>(null);
 
   const showCode = (prompt: SourceControlSignInPrompt) => {
@@ -83,20 +89,25 @@ export function AppSignInRow(props: {
   const signIn = async () => {
     setPending("starting");
     const started = await start({ environmentId, input });
-    if (started._tag !== "Success") {
+
+    if (!Predicate.isTagged(started, "Success")) {
       setPending(null);
       Dialog.alert(gt("Could not start the sign-in"), failureMessage(started.cause));
+
       return;
     }
+
     const prompt = started.value;
     attempt.current = prompt;
     setPending(prompt);
     showCode(prompt);
     const finished = await wait({ environmentId, input });
+
     if (attempt.current !== prompt) return;
     attempt.current = null;
     setPending(null);
-    if (finished._tag !== "Success") {
+
+    if (!Predicate.isTagged(finished, "Success")) {
       Dialog.alert(gt("Sign-in did not finish"), failureMessage(finished.cause));
     }
   };

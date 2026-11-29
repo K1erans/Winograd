@@ -16,6 +16,7 @@ export function connectionTone(
       textClassName: "text-update-foreground",
     };
   }
+
   switch (state) {
     case "connected":
       return {

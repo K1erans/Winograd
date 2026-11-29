@@ -31,6 +31,7 @@ export function SnapShotAccessibilityData({
   className?: string;
 }) {
   const resolvedTheme = useRenderedAppearance();
+
   const content =
     details.format === "json" ? (
       <RenderErrorBoundary fallback={details.content}>
@@ -69,6 +70,7 @@ export function snapShotAccessibilityDetails(
     source.accessibility?.format === "flat-text"
       ? source.accessibility.text.trim()
       : source.accessibleText?.trim();
+
   return text ? { content: text, format: "text" } : undefined;
 }
 
@@ -102,10 +104,10 @@ export function SnapShotCopyButton({
                   setCopied(true);
                   setTimeout(() => setCopied(false), ANCHORED_COPY_TOAST_TIMEOUT_MS);
                 },
-                (error: unknown) =>
+                (cause: unknown) =>
                   showAnchoredCopyErrorToast(
                     ref,
-                    error instanceof Error ? error : new Error(String(error)),
+                    cause instanceof Error ? cause : new Error(String(cause)),
                   ),
               );
             }}
@@ -215,6 +217,7 @@ export function SnapShotAttachmentDetails({
   className?: string;
 }) {
   const gt = useGT();
+
   return (
     <div
       className={cn(

@@ -19,6 +19,7 @@ import { useLinkedThreadReach } from "../../state/linkedThread";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { subagentThreadTarget, type SubagentThreadTarget } from "./threadAgentsPresentation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
+import { Match } from "effect";
 
 const KIND_LABELS = {
   subagent: msg("Subagent"),
@@ -42,25 +43,34 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const pendingTasks = thread?.pendingBackgroundTasks ?? [];
   const turnItems = detail?.projection.turnItems ?? [];
   const presentation = presentPendingBackgroundWork(pendingTasks, m);
+
   const rows = (presentation?.items ?? []).map((item) => {
     const pending = pendingTasks.find((candidate) => candidate.taskId === item.taskId);
     const itemKey = pending?.nativeItemId ?? item.taskId;
+
     const turnItem = turnItems.findLast((candidate) =>
       pending?.itemId === undefined
         ? (candidate.nativeItemRef?.nativeId || candidate.id) === itemKey
         : candidate.id === pending.itemId,
     );
+
     const remoteChild =
       item.kind === "subagent" && turnItem?.type === "subagent" ? turnItem.remoteChild : undefined;
+
     return { item, childThreadId: item.childThreadId ?? null, remoteChild };
   });
+
   const reach = useLinkedThreadReach(target.environmentId, rows);
+
   const openThread = (child: SubagentThreadTarget, title: string) => {
     void Haptics.selectionAsync();
+
     if (child.linked !== undefined) {
       openLinkedRead(child, child.linked, title, { source: target, replace: true });
+
       return;
     }
+
     // A thread replaces the leaf sheet so workspace back navigation still works.
     navigation.dispatch(
       StackActions.replace("Thread", {
@@ -69,6 +79,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
       }),
     );
   };
+
   const content = (
     <ScrollView
       nestedScrollEnabled
@@ -84,10 +95,12 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
       ) : (
         rows.map((row) => {
           const { item } = row;
+
           const openTarget =
             item.kind === "subagent"
               ? subagentThreadTarget(row, target.environmentId, reach.ownConnection, reach.isLinked)
               : null;
+
           return (
             <BackgroundWorkRow
               key={item.taskId}
@@ -100,6 +113,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
       )}
     </ScrollView>
   );
+
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader title={gt("Background work")} onClose={() => navigation.goBack()} />
@@ -116,12 +130,15 @@ function BackgroundWorkRow(props: {
   const { item, openTarget } = props;
   const gt = useGT();
   const m = useMessages();
+
   const row = (
     <View className="flex-row items-center gap-3 border-b border-border py-3.5">
       <SymbolView
-        name={
-          item.kind === "subagent" ? "person.2" : item.kind === "monitor" ? "clock" : "terminal"
-        }
+        name={Match.value(item.kind).pipe(
+          Match.when("subagent", () => "person.2" as const),
+          Match.when("monitor", () => "clock" as const),
+          Match.orElse(() => "terminal" as const),
+        )}
         size={15}
         tintColorClassName="accent-foreground-muted"
         type="monochrome"
@@ -135,6 +152,7 @@ function BackgroundWorkRow(props: {
       )}
     </View>
   );
+
   return openTarget === null ? (
     <View accessible>{row}</View>
   ) : (

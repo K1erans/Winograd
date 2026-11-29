@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 type ProviderArgs = ConstructorParameters<typeof GitHubProvider>;
 
 // electron-updater's own dependency, which apps/desktop does not declare.
+// SAFETY: the code under test only touches the { parse: (version: string) => ProviderArgs[1]["currentVersion"] members this fake provides.
 const semver = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("electron-updater"),
 )("semver") as { parse: (version: string) => ProviderArgs[1]["currentVersion"] };
@@ -31,34 +32,46 @@ const offeredRelease = async (
   listedTag?: string | Error,
 ) => {
   let apiScans = 0;
+
   const request = async ({ path = "" }: { readonly path?: string | null }) => {
     if (path === `${REPO}/releases.atom`) return atomFeed(feedTags);
+
     if (path === `${REPO}/releases/download/update-feed/nightly.json`) {
       if (pointerTag === undefined) throw new Error("404");
+
       return JSON.stringify({ tag_name: pointerTag, name: pointerTag, body: "pointer notes" });
     }
+
     const manifest = /\/releases\/download\/v([^/]+)\/nightly\.yml$/.exec(path ?? "");
+
     if (manifest) return `version: ${manifest[1]}\npath: T3-Code.exe\nsha512: abc\n`;
     apiScans += 1;
+
     if (listedTag instanceof Error) throw listedTag;
+
     return JSON.stringify(listedTag ? [{ tag_name: listedTag, body: "API notes" }] : []);
   };
+
   const provider = new GitHubProvider(
     { provider: "github", owner: "pingdotgg", repo: "t3code" },
     // Only the four fields the provider reads; a real AppUpdater needs Electron.
+    // SAFETY: the code under test only touches the ProviderArgs[1] members this fake provides.
     {
       allowPrerelease: true,
       channel: "nightly",
       currentVersion: semver.parse("0.1.10-nightly.20261112.4580"),
       fullChangelog: true,
     } as ProviderArgs[1],
+    // SAFETY: the code under test only touches the ProviderArgs[2] members this fake provides.
     {
       isUseMultipleRangeRequest: false,
       platform: "win32",
       executor: { request },
     } as ProviderArgs[2],
   );
+
   const { tag, releaseNotes } = await provider.getLatestVersion();
+
   return { tag, releaseNotes, apiScans };
 };
 

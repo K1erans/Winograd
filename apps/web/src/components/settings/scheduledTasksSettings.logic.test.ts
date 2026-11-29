@@ -30,6 +30,7 @@ import {
 
 const laptopId = EnvironmentId.make("laptop");
 const serverId = EnvironmentId.make("server");
+
 const environments = [
   { environmentId: laptopId, label: "Laptop" },
   { environmentId: serverId, label: "Server" },
@@ -82,6 +83,7 @@ function group(
 
 const sameIdElsewhere = member("first", serverId);
 const groups = [group("t3code", [first, second, third]), group("other", [other, sameIdElsewhere])];
+
 const tasks = [first, second, third, other, sameIdElsewhere].map((project, index) => ({
   id: `task-${index}`,
   environmentId: project.environmentId,
@@ -102,19 +104,21 @@ describe("scheduled task settings scope", () => {
   ])("lists only matching tasks for $search", ({ search, expected }) => {
     const scope = resolveSettingsScope(search, groups, environments);
     expect(
-      tasks
-        .filter((task) => matchesScheduledTaskScope(scope, task.environmentId, task.projectId))
-        .map((task) => task.id),
+      tasks.flatMap((task) =>
+        matchesScheduledTaskScope(scope, task.environmentId, task.projectId) ? [task.id] : [],
+      ),
     ).toEqual(expected);
   });
 
   it("defaults a new task to a pinned open project, and to an archived one only when scoped to it", () => {
     const at = "2026-01-01T00:00:00.000Z";
+
     const project = (id: string, pinnedAt: string | null, archivedAt: string | null) => ({
       id: ProjectId.make(id),
       pinnedAt,
       archivedAt,
     });
+
     const all = resolveSettingsScope({}, groups, environments);
     const scoped = resolveSettingsScope({ project: "t3code" }, groups, environments);
     expect(
@@ -186,10 +190,12 @@ describe("editing scheduled task branch settings", () => {
       workspaceMode: "worktree",
       baseRef: "",
     });
+
     const checkout = taskToDraft({
       ...legacyTask,
       workspaceStrategy: { type: "existing_worktree", worktreePath: "/work/project" },
     });
+
     expect(changeDraftProject(checkout, "other").existingWorktreePath).toBe("");
   });
 });
@@ -200,6 +206,7 @@ describe("fixed-time scheduled tasks", () => {
       ...legacyTask,
       schedule: { type: "fixed_time", timeOfDay: "9:05" },
     });
+
     expect(draft.timeOfDay).toBe("09:05");
   });
 
@@ -208,6 +215,7 @@ describe("fixed-time scheduled tasks", () => {
       ...legacyTask,
       schedule: { type: "fixed_time", timeOfDay: "14:30" },
     });
+
     expect(scheduleFromDraft(draft)).toEqual({ type: "fixed_time", timeOfDay: "14:30" });
     // A native time input reports "" when it is cleared or only partly filled.
     expect(scheduleFromDraft({ ...draft, timeOfDay: "" })).toBeNull();
@@ -221,6 +229,7 @@ describe("scheduled task destination", () => {
       threadId: ThreadId.make("thread:bound"),
       workspaceStrategy: { type: "root" },
     });
+
     expect(unbindDraftFromThread(rootBound)).toMatchObject({
       threadId: "",
       workspaceMode: "worktree",
@@ -244,20 +253,24 @@ describe("one-time scheduled tasks", () => {
 
   it("rejects a time skipped by daylight saving", () => {
     vi.stubEnv("TZ", "America/Los_Angeles");
+
     const draft = taskToDraft({
       ...legacyTask,
       schedule: { type: "once", runAt: "2027-03-14T18:00:00.000Z" },
     });
+
     expect(scheduleFromDraft({ ...draft, runAt: "2027-03-14T02:30" })).toBeNull();
   });
 
   it("keeps the saved offset when an edit stays in an hour that repeats", () => {
     vi.stubEnv("TZ", "America/Los_Angeles");
+
     // 01:30 PST, the second 01:30 on 2026-11-01.
     const draft = taskToDraft({
       ...legacyTask,
       schedule: { type: "once", runAt: "2026-11-01T09:30:00.000Z" },
     });
+
     expect(scheduleFromDraft({ ...draft, runAt: "2026-11-01T01:35" })).toEqual({
       type: "once",
       runAt: "2026-11-01T09:35:00.000Z",
@@ -267,6 +280,7 @@ describe("one-time scheduled tasks", () => {
 
 describe("webhook scheduled tasks", () => {
   const signature = { header: "x-signature", encoding: "base64", prefix: "" } as const;
+
   const webhookTask: ScheduledTask = {
     ...legacyTask,
     schedule: { type: "webhook", signature },
@@ -279,10 +293,12 @@ describe("webhook scheduled tasks", () => {
       coalesceKey: "{{body.id}}",
       coalesceWindowSeconds: 10,
     };
+
     const draft = taskToDraft({
       ...webhookTask,
       schedule: { type: "webhook", signature: null, dedupe },
     });
+
     expect(scheduleFromDraft(draft)).toMatchObject({ dedupe });
     expect(
       scheduleFromDraft({
@@ -305,6 +321,7 @@ describe("webhook scheduled tasks", () => {
     expect(scheduleFromDraft({ ...draft, coalesceWindowSeconds: "" })).toMatchObject({
       dedupe: { replayKey: dedupe.replayKey, coalesceKey: dedupe.coalesceKey },
     });
+
     for (const coalesceWindowSeconds of ["9", "3601", "1.5", "abc"]) {
       expect(scheduleFromDraft({ ...draft, coalesceWindowSeconds })).toBeNull();
     }
@@ -333,14 +350,17 @@ describe("webhook scheduled tasks", () => {
       ...webhookTask,
       schedule: { type: "webhook", signature: null, maxDeliveryAgeMinutes: 90 },
     });
+
     expect(draft.maxDeliveryAgeMinutes).toBe("90");
     expect(scheduleFromDraft(draft)).toMatchObject({ maxDeliveryAgeMinutes: 90 });
+
     for (const blank of ["", "  "]) {
       expect(scheduleFromDraft({ ...draft, maxDeliveryAgeMinutes: blank })).toMatchObject({
         maxDeliveryAgeMinutes: null,
         dedupe: {},
       });
     }
+
     for (const invalid of ["0", "-5", "1.5", "abc", "1441"]) {
       expect(scheduleFromDraft({ ...draft, maxDeliveryAgeMinutes: invalid })).toBeNull();
     }
@@ -351,10 +371,12 @@ describe("webhook scheduled tasks", () => {
       { path: "headers.x-github-event", op: "equals", value: "pull_request" },
       { path: "body.action", op: "in", value: ["opened", "reopened"] },
     ] as const;
+
     const draft = taskToDraft({
       ...webhookTask,
       schedule: { type: "webhook", signature, filters },
     });
+
     expect(draft.filters.map((filter) => filter.op)).toEqual(["equals", "in"]);
     // A title-only save leaves the key out, so the server keeps whatever is stored now.
     expect(scheduleFromDraft({ ...draft, title: "Renamed" })).not.toHaveProperty("filters");
@@ -375,13 +397,17 @@ describe("webhook scheduled tasks", () => {
 describe("scheduled task model defaults", () => {
   const instanceId = ProviderInstanceId.make("codex");
   const projectId = ProjectId.make("project");
+
   const environmentSelection = {
     instanceId,
     model: "environment-model",
     options: [{ id: "reasoning", value: "high" }],
   };
+
   const projectSelection = { instanceId, model: "project-model" };
-  const config = {
+
+  // SAFETY: scheduledTaskDefaultModel reads only settings and these provider fields.
+  const config: ServerConfig = {
     settings: { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: environmentSelection },
     providers: [
       {
@@ -406,7 +432,8 @@ describe("scheduled task model defaults", () => {
         ],
       },
     ],
-  } as unknown as ServerConfig;
+  } as never;
+
   const resolve = (
     value: ServerConfig,
     project: { id: typeof projectId; defaultModelSelection?: typeof projectSelection } | null,
@@ -416,6 +443,7 @@ describe("scheduled task model defaults", () => {
       project,
       deriveProviderInstanceEntries(value.providers),
     );
+
   it("uses the advertised default instead of catalog order when no default is configured", () => {
     expect(
       resolve({ ...config, settings: { ...config.settings, defaultModelSelection: null } }, null),
@@ -475,6 +503,7 @@ it("labels the weekdays a schedule runs on, whatever order or repeats it stores"
       undefined,
       "en-US",
     );
+
   const at = clock(false, 9, 0);
   expect(label([1, 1, 2, 3, 4])).toBe(`Mon, Tue, Wed, Thu at ${at}`);
   expect(label([0, 1, 2, 3, 4, 5, 6])).toBe(`Daily at ${at}`);
@@ -493,12 +522,14 @@ it("shows schedule times in the Time format setting", () => {
   // A local wall time, so the label reads 17:30 in any host zone.
   const runAt = new Date(2026, 10, 20, 17, 30);
   const once = { type: "once", runAt: runAt.toISOString() } as const;
+
   for (const hour12 of [false, true]) {
     const dateTime = new Intl.DateTimeFormat(undefined, {
       dateStyle: "medium",
       timeStyle: "short",
       hour12,
     }).format(runAt);
+
     expect(scheduleLabel(once, hour12 ? "12-hour" : "24-hour")).toBe(`Once, ${dateTime}`);
   }
 });

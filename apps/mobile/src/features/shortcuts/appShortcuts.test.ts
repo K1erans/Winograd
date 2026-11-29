@@ -10,7 +10,8 @@ import {
 } from "./appShortcuts";
 
 function navState(route: { name: string; params?: unknown }): NavigationState {
-  return { index: 0, routes: [route] } as unknown as NavigationState;
+  // SAFETY: the shortcut reader only looks at the focused route's name and params.
+  return { index: 0, routes: [route] } as NavigationState;
 }
 
 function thread(suffix: string, title = `Thread ${suffix}`): RecentThreadShortcut {
@@ -35,6 +36,7 @@ describe("buildShortcutActions", () => {
     const actions = buildShortcutActions([
       { environmentId: "env 1", threadId: "thread/2", title: "Spaced out" },
     ]);
+
     expect(actions[1]?.params?.href).toBe("/threads/env%201/thread%2F2");
     expect(actions[1]?.title).toBe("Spaced out");
   });
@@ -65,6 +67,7 @@ describe("shortcutHref", () => {
     ]) {
       expect(shortcutHref({ id: "x", title: "x", params: { href } })).toBe(null);
     }
+
     expect(shortcutHref({ id: "x", title: "x", params: { href: 3 } })).toBe(null);
     expect(shortcutHref({ id: "x", title: "x" })).toBe(null);
   });
@@ -83,6 +86,7 @@ describe("activeThreadRef", () => {
       { environmentId: { nested: true }, threadId: "thread-2" },
       { environmentId: [], threadId: [] },
     ];
+
     for (const params of malformed) {
       expect(activeThreadRef(navState({ name: "Thread", params }))).toBe(null);
     }

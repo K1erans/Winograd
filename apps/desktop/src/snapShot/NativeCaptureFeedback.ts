@@ -26,6 +26,7 @@ export async function startNativeCaptureFeedback(
       stdio: ["pipe", "pipe", "ignore"],
     },
   );
+
   const ready = Promise.withResolvers<boolean | undefined>();
   const landed = Promise.withResolvers<void>();
   const exited = Promise.withResolvers<void>();
@@ -34,6 +35,7 @@ export async function startNativeCaptureFeedback(
   let flying = false;
   let buffer = "";
   let killTimer: ReturnType<typeof setTimeout> | undefined;
+
   const close = () => {
     if (closing || closed) return;
     closing = true;
@@ -43,6 +45,7 @@ export async function startNativeCaptureFeedback(
     killTimer = setTimeout(() => child.kill(), 1000);
     killTimer.unref();
   };
+
   const deadline = setTimeout(close, 10_000);
   deadline.unref();
   const readyDeadline = setTimeout(close, 2000);
@@ -53,6 +56,7 @@ export async function startNativeCaptureFeedback(
     closed = true;
     clearTimeout(deadline);
     clearTimeout(readyDeadline);
+
     if (killTimer) clearTimeout(killTimer);
     ready.resolve(undefined);
     landed.resolve();
@@ -61,13 +65,17 @@ export async function startNativeCaptureFeedback(
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (chunk: string) => {
     buffer += chunk;
+
     if (buffer.length > 4096) return close();
     let end: number;
+
     while ((end = buffer.indexOf("\n")) !== -1) {
       const line = buffer.slice(0, end);
       buffer = buffer.slice(end + 1);
+
       try {
         const event = decodeEvent(line);
+
         switch (event.event) {
           case "ready":
             clearTimeout(readyDeadline);
@@ -86,20 +94,25 @@ export async function startNativeCaptureFeedback(
     }
   });
   const animationStarted = await ready.promise;
+
   if (animationStarted === undefined) {
     close();
     await exited.promise;
+
     return undefined;
   }
+
   return {
     animationStarted,
     closed: exited.promise,
     async animateTo(title: string, frame: Parameters<LinuxCaptureFeedback["animateTo"]>[0]) {
       if (closing || closed || !animationStarted) return;
+
       if (!flying) {
         flying = true;
         child.stdin.write(`${JSON.stringify({ command: "animate", title, frame })}\n`);
       }
+
       await landed.promise;
     },
     async complete() {

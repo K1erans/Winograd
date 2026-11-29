@@ -17,6 +17,9 @@ const layerServerConfig = () =>
 
 const layerServerSecretStore = () => Layer.provide(ServerSecretStore.layer, layerServerConfig());
 
+const PERMISSION_DENIED: PlatformError.SystemErrorTag = "PermissionDenied";
+const NOT_FOUND: PlatformError.SystemErrorTag = "NotFound";
+
 const layerPermissionDeniedFileSystem = Layer.effect(
   FileSystem.FileSystem,
   Effect.gen(function* () {
@@ -27,7 +30,7 @@ const layerPermissionDeniedFileSystem = Layer.effect(
       readFile: (path) =>
         Effect.fail(
           PlatformError.systemError({
-            _tag: "PermissionDenied",
+            _tag: PERMISSION_DENIED,
             module: "FileSystem",
             method: "readFile",
             pathOrDescriptor: path,
@@ -54,7 +57,7 @@ const layerRenameFailureFileSystem = Layer.effect(
       rename: (from, to) =>
         Effect.fail(
           PlatformError.systemError({
-            _tag: "PermissionDenied",
+            _tag: PERMISSION_DENIED,
             module: "FileSystem",
             method: "rename",
             pathOrDescriptor: `${String(from)} -> ${String(to)}`,
@@ -87,13 +90,16 @@ const layerConcurrentReadMissFileSystem = Layer.effect(
                 if (count > 2) {
                   return fileSystem.readFile(path);
                 }
+
                 return Effect.gen(function* () {
                   if (count === 2) {
                     yield* Deferred.succeed(readBarrier, void 0);
                   }
+
                   yield* Deferred.await(readBarrier);
+
                   return yield* PlatformError.systemError({
-                    _tag: "NotFound",
+                    _tag: NOT_FOUND,
                     module: "FileSystem",
                     method: "readFile",
                     pathOrDescriptor: String(path),
@@ -137,7 +143,9 @@ const layerConcurrentEmptyRepairFileSystem = (firstReturned: Deferred.Deferred<v
                         if (count === 2) {
                           yield* Deferred.succeed(readBarrier, void 0);
                         }
+
                         yield* Deferred.await(readBarrier);
+
                         return yield* fileSystem.readFile(path);
                       }),
                 ),
@@ -178,16 +186,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
     Effect.gen(function* () {
       const secretStore = yield* ServerSecretStore.ServerSecretStore;
       const value = new TextEncoder().encode("planted");
+
       for (const name of ["marker-x/../session-signing-key", "marker-x\\..\\session-signing-key"]) {
         for (const write of [secretStore.create, secretStore.set]) {
           assert.equal((yield* write(name, value).pipe(Effect.flip))._tag, "SecretStoreNameError");
         }
+
         assert.equal((yield* secretStore.get(name).pipe(Effect.flip))._tag, "SecretStoreNameError");
         assert.equal(
           (yield* secretStore.remove(name).pipe(Effect.flip))._tag,
           "SecretStoreNameError",
         );
       }
+
       assert.isTrue(Option.isNone(yield* secretStore.get("session-signing-key")));
     }).pipe(Effect.provide(layerServerSecretStore())),
   );
@@ -211,6 +222,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
       yield* Effect.gen(function* () {
         const secretStore = yield* ServerSecretStore.ServerSecretStore;
         yield* secretStore.set("session-signing-key", new Uint8Array());
+
         const getOrCreate = secretStore
           .getOrCreateRandom("session-signing-key", 32)
           .pipe(Effect.tap(() => Deferred.succeed(firstReturned, void 0)));
@@ -218,6 +230,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
         const [first, second] = yield* Effect.all([getOrCreate, getOrCreate], {
           concurrency: "unbounded",
         });
+
         const persisted = Option.getOrThrow(yield* secretStore.get("session-signing-key"));
 
         assert.deepEqual(Array.from(first), Array.from(persisted));
@@ -237,6 +250,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
         ],
         { concurrency: "unbounded" },
       );
+
       const persisted = yield* secretStore.get("session-signing-key");
       const persistedBytes = Option.getOrThrow(persisted);
 
@@ -254,6 +268,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
       assert.instanceOf(error, ServerSecretStore.SecretStoreReadError);
       assert.include(error.message, "Failed to read secret session-signing-key.");
       assert.instanceOf(error.cause, PlatformError.PlatformError);
+      // SAFETY: the assert.instanceOf just above proved the cause is a PlatformError.
       assert.equal((error.cause as PlatformError.PlatformError).reason._tag, "PermissionDenied");
     }).pipe(Effect.provide(layerPermissionDeniedSecretStore())),
   );
@@ -269,6 +284,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
       assert.instanceOf(error, ServerSecretStore.SecretStorePersistError);
       assert.include(error.message, "Failed to persist secret session-signing-key.");
       assert.instanceOf(error.cause, PlatformError.PlatformError);
+      // SAFETY: the assert.instanceOf just above proved the cause is a PlatformError.
       assert.equal((error.cause as PlatformError.PlatformError).reason._tag, "PermissionDenied");
     }).pipe(Effect.provide(layerRenameFailureSecretStore())),
   );

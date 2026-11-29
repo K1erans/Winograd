@@ -7,6 +7,7 @@ describe("gitCafeHosts", () => {
     assert.deepStrictEqual([...GitCafeHosts.GITCAFE_HOSTS], ["git.cafe", "staging.git.cafe"]);
     assert.isTrue(GitCafeHosts.isGitCafeHost("Git.Cafe"));
     assert.isTrue(GitCafeHosts.isGitCafeHost("staging.git.cafe"));
+
     for (const host of ["cafe", "evil.git.cafe", "git.cafe.example.com", "github.com"]) {
       assert.isFalse(GitCafeHosts.isGitCafeHost(host), host);
     }

@@ -89,11 +89,13 @@ describe("DesktopWslBackend", () => {
     let registeredSpec: DesktopBackendPool.BackendInstanceSpec | undefined;
     let registeredWsl: DesktopBackendPool.DesktopBackendInstance | undefined;
     let startCount = 0;
+
     const primary = makeStubInstance({
       id: DesktopBackendPool.PRIMARY_INSTANCE_ID,
       label: "Windows",
       snapshot: primarySnapshot,
     });
+
     const layerPool = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
       get: (id) =>
         Effect.succeed(
@@ -114,6 +116,7 @@ describe("DesktopWslBackend", () => {
               startCount += 1;
             }),
           });
+
           return registeredWsl;
         }),
       unregister: () =>
@@ -128,15 +131,18 @@ describe("DesktopWslBackend", () => {
       yield* backend.reconcile;
       const spec = registeredSpec;
       assert.isDefined(spec);
+
       if (spec === undefined) {
         throw new Error("Expected WSL backend registration");
       }
+
       const recordFailure = spec.onPreflightFailed;
       const recordOwnershipFailure = spec.onStateDirOwned;
       const clearFailure = spec.onReady;
       assert.isDefined(recordFailure);
       assert.isDefined(recordOwnershipFailure);
       assert.isDefined(clearFailure);
+
       if (
         recordFailure === undefined ||
         recordOwnershipFailure === undefined ||
@@ -164,6 +170,7 @@ describe("DesktopWslBackend", () => {
       assert.equal(startCount, 2);
       assert.deepEqual(yield* backend.lastPreflightError, Option.none());
       const nextSpec = registeredSpec;
+
       if (nextSpec?.onStateDirOwned === undefined) throw new Error("Expected ownership callback");
       yield* nextSpec.onStateDirOwned();
       yield* settings.setWslBackendEnabled(false);

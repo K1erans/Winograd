@@ -11,23 +11,26 @@ const state = vi.hoisted(() => ({
     throw new Error("refresh not set up");
   },
 }));
+
 vi.mock("../../state/server", async () => {
   const Effect = await import("effect/Effect");
+
   return {
     serverEnvironment: {
       refreshProviders: {
         label: "refresh providers",
         run: (
-          _registry: unknown,
+          _registry: AtomRegistry.AtomRegistry,
           input: {
             readonly environmentId: string;
             readonly input?: { readonly limitsOnly?: boolean };
           },
         ) => {
           expect(input.input).toEqual({ limitsOnly: true });
+
           return Effect.promise(() => state.refresh(input.environmentId)).pipe(
             Effect.flatMap((result) =>
-              result._tag === "Failure" ? Effect.failCause(result.cause) : Effect.void,
+              Predicate.isTagged(result, "Failure") ? Effect.failCause(result.cause) : Effect.void,
             ),
           );
         },
@@ -41,6 +44,7 @@ import {
   limitsRefreshFailuresAtom,
   refreshEnvironmentLimits,
 } from "./usageLimitsRefresh";
+import { Predicate } from "effect";
 
 const success: RefreshResult = AsyncResult.success(undefined);
 const failure: RefreshResult = AsyncResult.failure(Cause.fail("offline"));
@@ -48,11 +52,13 @@ const failure: RefreshResult = AsyncResult.failure(Cause.fail("offline"));
 function setup(refresh: (environmentId: string) => Promise<RefreshResult>) {
   state.refresh = refresh;
   const registry = AtomRegistry.make();
+
   return {
     registry,
     failures: (ids: readonly EnvironmentId[]) => {
       const atom = limitsRefreshFailuresAtom(environmentIdsKey(ids));
       registry.mount(atom);
+
       return registry.get(atom);
     },
   };
@@ -62,9 +68,11 @@ it("keeps a newer environment failure when an older refresh finishes", async () 
   const a = EnvironmentId.make("mobile-limits-a");
   const b = EnvironmentId.make("mobile-limits-b");
   const pending = Promise.withResolvers<RefreshResult>();
+
   const { registry, failures } = setup((environmentId) =>
     environmentId === a ? pending.promise : Promise.resolve(failure),
   );
+
   failures([a, b]);
   const first = refreshEnvironmentLimits(registry, a);
   await refreshEnvironmentLimits(registry, b, { automatic: true });
@@ -80,6 +88,7 @@ it("does not let an older refresh clear a newer failure for the same environment
   const aFirst = Promise.withResolvers<RefreshResult>();
   const bFirst = Promise.withResolvers<RefreshResult>();
   let aCalls = 0;
+
   const { registry, failures } = setup((environmentId) =>
     environmentId === b
       ? bFirst.promise
@@ -87,11 +96,14 @@ it("does not let an older refresh clear a newer failure for the same environment
         ? aFirst.promise
         : Promise.resolve(failure),
   );
+
   failures([a, b]);
+
   const older = Promise.all([
     refreshEnvironmentLimits(registry, a, { automatic: true }),
     refreshEnvironmentLimits(registry, b, { automatic: true }),
   ]);
+
   aFirst.resolve(success);
   await refreshUsageLimits(a, () => aFirst.promise);
   await refreshEnvironmentLimits(registry, a);

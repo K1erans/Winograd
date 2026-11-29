@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { type CommandId, ProjectId } from "./baseSchemas.ts";
+import { CommandId, ProjectId } from "./baseSchemas.ts";
 import {
   ProviderDriverKind,
   ProviderInstanceEnvironment,
@@ -31,12 +31,14 @@ const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
 const decodeProviderInstanceEnvironment = Schema.decodeSync(ProviderInstanceEnvironment);
+
 // The environment variable shape builds released before secret references decode.
 const decodeStringOnlyEnvironment = Schema.decodeUnknownSync(
   Schema.Array(
     Schema.Struct({ name: Schema.String, value: Schema.String, sensitive: Schema.Boolean }),
   ),
 );
+
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const decodeClientServerSettingsPatch = Schema.decodeUnknownSync(ClientServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
@@ -117,6 +119,7 @@ describe("storage cleanup settings", () => {
         },
       },
     });
+
     expect(settings.worktreeCleanup).toMatchObject({
       rules: { worktreeKeepWhen: "uncommitted-changes" },
     });
@@ -151,10 +154,12 @@ describe("ServerSettings usage price overrides", () => {
   it("ignores an invalid model filter without dropping the other settings", () => {
     const valid = { include: [{ provider: "newer-provider", model: "orbit-1" }] };
     expect(decodeServerSettings({ usageModelFilter: valid }).usageModelFilter).toEqual(valid);
+
     const settings = decodeServerSettings({
       usageModelFilter: { exclude: [{ model: "" }] },
       usageModelAliases: { "drift-9": "orbit-1" },
     });
+
     expect(settings.usageModelFilter).toBeUndefined();
     expect(settings.usageModelAliases).toEqual({ "drift-9": "orbit-1" });
   });
@@ -165,6 +170,7 @@ it("drops a hand-edited non-string hidden tag and keeps the rest of the settings
     hiddenThreadTags: ["private", 123],
     hideTaggedThreads: true,
   });
+
   expect(settings.hiddenThreadTags).toEqual(["private"]);
   expect(settings.hideTaggedThreads).toBe(true);
 });
@@ -178,10 +184,12 @@ describe("ServerSettings secret providers", () => {
 
   it("keeps an unknown kind or a longer label from invalidating the rest of the settings", () => {
     const openbao = { kind: "openbao", label: "V".repeat(65), config: { address: "https://x" } };
+
     const decoded = decodeServerSettings({
       worktreesDirectory: "/work",
       secretProviders: { vault: openbao, personal: onePassword("my.1password.com") },
     });
+
     expect(decoded.worktreesDirectory).toBe("/work");
     expect(encodeServerSettings(decoded).secretProviders).toEqual({
       vault: openbao,
@@ -195,11 +203,13 @@ describe("ServerSettings secret providers", () => {
         secretProviders: { "1password": onePassword("my.1password.com"), work: null },
       }).secretProviders,
     ).toEqual({ "1password": onePassword("my.1password.com"), work: null });
+
     for (const id of ["", "My Vault", "a/b", "-vault"]) {
       expect(() =>
         decodeServerSettingsPatch({ secretProviders: { [id]: onePassword("my.1password.com") } }),
       ).toThrow();
     }
+
     expect(() =>
       decodeServerSettingsPatch({
         secretProviders: { work: { ...onePassword("my.1password.com"), label: "V".repeat(65) } },
@@ -208,7 +218,10 @@ describe("ServerSettings secret providers", () => {
   });
 
   it("stores a provider environment secret reference in a layout older builds still decode", () => {
-    const providerInstances = (secret: unknown) => ({
+    const providerInstances = (secret: {
+      readonly provider: string;
+      readonly reference: string;
+    }) => ({
       codex: {
         driver: "codex",
         environment: [
@@ -217,9 +230,12 @@ describe("ServerSettings secret providers", () => {
         ],
       },
     });
+
     const secret = { provider: "personal", reference: "op://Private/OpenAI/credential" };
+
     const environment = decodeServerSettings({ providerInstances: providerInstances(secret) })
       .providerInstances[ProviderInstanceId.make("codex")]?.environment;
+
     expect(environment).toEqual([
       { name: "OPENAI_API_KEY", value: secret, sensitive: true },
       { name: "BASE_URL", value: "https://example.test", sensitive: false },
@@ -265,6 +281,7 @@ describe("custom model settings", () => {
     const decoded = decodeClaudeSettings({
       customModels: ["bare-slug", { slug: "named", name: "Named", capabilities }],
     });
+
     expect(decoded.customModels).toEqual([
       "bare-slug",
       { slug: "named", name: "Named", capabilities },
@@ -281,6 +298,7 @@ describe("resolveIdleCompaction", () => {
         claude_personal: { driver: "claudeAgent" },
       },
     });
+
     expect(resolveIdleCompaction(settings, ProviderInstanceId.make("claude_work"))).toBe(
       "onReturn",
     );
@@ -298,13 +316,12 @@ describe("resolveIdleCompaction", () => {
 
   it("keeps the legacy switch a boolean, as shipped clients decode it", () => {
     const encode = Schema.encodeSync(Schema.toCodecJson(ServerSettings));
+
     for (const mode of ["onReturn", "beforeCacheExpires", "off"] as const) {
-      const encoded = encode(withIdleCompaction(DEFAULT_SERVER_SETTINGS, mode)) as {
-        readonly compactIdleThreads: unknown;
-        readonly idleCompaction: unknown;
-      };
-      expect(encoded.compactIdleThreads).toBe(mode === "beforeCacheExpires");
-      expect(encoded.idleCompaction).toBe(mode);
+      expect(encode(withIdleCompaction(DEFAULT_SERVER_SETTINGS, mode))).toMatchObject({
+        compactIdleThreads: mode === "beforeCacheExpires",
+        idleCompaction: mode,
+      });
     }
   });
 
@@ -401,6 +418,7 @@ describe("ServerSettings.sourceControlWritingStyle", () => {
     },
   ])("normalizes legacy writing style $legacy in snapshots only", ({ legacy, ...expected }) => {
     const style = { ...expected, followChangeRequestTemplates: true };
+
     for (const [input, normalized] of [
       [{ sourceControlWritingStyle: legacy }, { sourceControlWritingStyle: style }],
       [
@@ -436,6 +454,7 @@ it("keeps Expo hosts out of the SSH host list servers and clients before Expo ho
     deviceHosts: [{ id: "mini", label: "Mac mini", target: "user@mini" }],
     easDeviceHosts: [{ kind: "eas", id: "eas", label: "Expo Simulators" }],
   });
+
   const wire = encodeServerSettings(settings);
   expect(decodeOlderDeviceHostSettings(wire).deviceHosts).toEqual([
     { id: "mini", target: "user@mini" },
@@ -460,6 +479,7 @@ it("validates remote device hosts and rejects ambiguous host ids", () => {
 describe("ServerSettings project overrides across versions", () => {
   it("sends back an override key from a newer server when an older client edits the entry", () => {
     const projectId = ProjectId.make("project-a");
+
     // As an older client reads a newer server's settings, with one key it does not know.
     const entry = decodeServerSettings({
       projectSettingsOverrides: {
@@ -479,7 +499,7 @@ describe("ServerSettings project overrides across versions", () => {
 });
 
 describe("resolveProjectProviderInstanceEnabled", () => {
-  const projectId = "project-a" as ProjectId;
+  const projectId = ProjectId.make("project-a");
   const instanceId = ProviderInstanceId.make("codex_work");
 
   it("lets a project disable an instance the machine enabled", () => {
@@ -492,14 +512,15 @@ describe("resolveProjectProviderInstanceEnabled", () => {
         [projectId]: { providerInstances: { [instanceId]: { enabled: false } } },
       },
     };
+
     expect(resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)).toBe(false);
   });
 });
 
 describe("requiredScopesForProjectMutation", () => {
   it("adds the settings scope only when a mutation carries scripts", () => {
-    const projectId = "project-1" as ProjectId;
-    const commandId = "command-1" as CommandId;
+    const projectId = ProjectId.make("project-1");
+    const commandId = CommandId.make("command-1");
     expect(
       requiredScopesForProjectMutation({ type: "project.update", commandId, projectId }),
     ).toEqual(["orchestration:operate"]);
@@ -521,6 +542,7 @@ describe("voice settings", () => {
       voiceTranscriptionDestination: { kind: "environment", environmentId: "env-1" },
       speechPostProcessingEnabled: true,
     };
+
     expect(decodeClientSettings({}).speechSilenceFiltering).toBe(true);
     expect(decodeClientSettings({}).speechStreaming).toBe(true);
     expect(decodeClientSettings({ speechStreaming: false }).speechStreaming).toBe(false);
@@ -530,6 +552,7 @@ describe("voice settings", () => {
     expect(decodeClientSettingsPatch({ speechSilenceFiltering: false })).toEqual({
       speechSilenceFiltering: false,
     });
+
     for (const key of Object.keys(imported)) {
       expect(decodeClientSettings(imported)).not.toHaveProperty(key);
       expect(decodeClientSettingsPatch(imported)).not.toHaveProperty(key);

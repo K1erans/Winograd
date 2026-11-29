@@ -67,10 +67,12 @@ export function DraftHeroHeadline({
   const projects = useProjects();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+
   // A boolean, so typing in a draft does not re-render the hero.
   const isTriageDraftPrompt = useComposerDraftStore((store) =>
     draftId ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "") : false,
   );
+
   const openAddProject = () => openCommandPalette({ open: "add-project", draftId });
   const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
   const openProjectDraft = useNewThreadHandler();
@@ -84,8 +86,10 @@ export function DraftHeroHeadline({
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
+
   const projectGroups = useSortedProjectGroups(environmentLabelById);
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
+
   const environmentMachineById = new Map(
     environments.map(
       (environment) =>
@@ -95,13 +99,16 @@ export function DraftHeroHeadline({
         ] as const,
     ),
   );
+
   const projectPickerEntries = buildSidebarProjectPickerEntries({
     groups: pickableProjectGroups(projectGroups),
     preferredProjectRef: activeProjectRef,
   });
+
   const projectEntryByKey = new Map(
     projectPickerEntries.map((entry) => [entry.group.projectKey, entry] as const),
   );
+
   const activeProjectGroup =
     activeProjectRef === null
       ? null
@@ -110,14 +117,17 @@ export function DraftHeroHeadline({
             (projectRef) => scopedProjectKey(projectRef) === scopedProjectKey(activeProjectRef),
           ),
         ) ?? null);
+
   const activeProjectKey = activeProjectGroup?.projectKey ?? "";
   const hasResolvedProject = activeProjectTitle !== null;
   const canChooseProject = projectPickerEntries.length > 0;
   const shouldShowProjectMenu = canChooseProject;
+
   const menuEntries = projectPickerEntries.filter(
     ({ targetProject }) =>
       !isScratchProject(targetProject, scratchWorkspaceRootFor(targetProject.environmentId)),
   );
+
   const activeProject =
     activeProjectRef === null
       ? null
@@ -126,8 +136,10 @@ export function DraftHeroHeadline({
             project.environmentId === activeProjectRef.environmentId &&
             project.id === activeProjectRef.projectId,
         ) ?? null);
+
   const scratchTargetEnvironmentId = scratchEnvironmentId(activeProjectRef?.environmentId ?? null);
   const scratchWorkspaceRoot = scratchWorkspaceRootFor(scratchTargetEnvironmentId);
+
   const isScratchDraft =
     activeProject !== null &&
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
@@ -141,7 +153,9 @@ export function DraftHeroHeadline({
     (item) => item.value,
     pickerOpen,
   );
+
   const pickerSearch = pickerQuery.trim();
+
   const filteredPickerItems =
     pickerSearch.length === 0
       ? pickerItems
@@ -150,6 +164,7 @@ export function DraftHeroHeadline({
             item.value !== ADD_PROJECT_VALUE &&
             pickerFilter.contains(item, pickerSearch, (candidate) => candidate.label),
         );
+
   const selectedPickerItem = pickerItems.find((item) => item.value === activeProjectKey) ?? null;
 
   // The picker can change the draft's target while the no-project home is
@@ -157,34 +172,44 @@ export function DraftHeroHeadline({
   // a project clears the pending request, and the draft session is compared
   // against the store when the scratch project arrives.
   const pendingScratchRef = useRef<symbol | null>(null);
+
   const draftTargetKey = () => {
     const session = draftId ? useComposerDraftStore.getState().getDraftSession(draftId) : null;
+
     return session
       ? `${session.environmentId}:${session.projectId}:${session.logicalProjectKey}`
       : null;
   };
+
   const selectProject = (project: (typeof projects)[number]) => {
     if (!draftId) {
       return;
     }
+
     pendingScratchRef.current = null;
+
     if (!moveDraftToProject(draftId, project)) {
       void openProjectDraft(scopeProjectRef(project.environmentId, project.id));
     }
   };
+
   const startScratch = async (): Promise<boolean> => {
     if (scratchTargetEnvironmentId === null || isScratchDraft) {
       return false;
     }
+
     const request = Symbol("scratch");
     pendingScratchRef.current = request;
     const requestedTarget = draftTargetKey();
     const project = await openScratchProject(scratchTargetEnvironmentId);
+
     if (!project || pendingScratchRef.current !== request || draftTargetKey() !== requestedTarget) {
       return false;
     }
+
     pendingScratchRef.current = null;
     selectProject(project);
+
     return true;
   };
 
@@ -207,14 +232,19 @@ export function DraftHeroHeadline({
       onValueChange={(item) => {
         if (!item) return;
         setPickerOpen(false);
+
         if (item.value === ADD_PROJECT_VALUE) {
           openAddProject();
+
           return;
         }
+
         const entry = projectEntryByKey.get(item.value);
+
         if (!entry || item.value === activeProjectKey) {
           return;
         }
+
         selectProject(entry.targetProject);
       }}
     >
@@ -252,9 +282,11 @@ export function DraftHeroHeadline({
           onKeyDown={(event) => {
             const highlighted = highlightedPickerValueRef.current;
             const group = highlighted ? projectEntryByKey.get(highlighted)?.group : undefined;
+
             if (!group || !canPinProjectGroup(group) || !isProjectPinShortcut(event, keybindings)) {
               return;
             }
+
             event.preventDefault();
             event.stopPropagation();
             toggleProjectGroupPin(group);
@@ -266,6 +298,7 @@ export function DraftHeroHeadline({
         <ComboboxList>
           {(item: PickerItem) => {
             const entry = projectEntryByKey.get(item.value);
+
             return (
               <ComboboxItem key={item.value} hideIndicator value={item}>
                 {item.value === ADD_PROJECT_VALUE ? (
@@ -311,6 +344,7 @@ export function DraftHeroHeadline({
   );
 
   const noProjectShortcut = shortcutLabelForCommand(keybindings, "chat.newWithoutProject");
+
   const orStartWithoutProject =
     scratchWorkspaceRoot !== null && !isScratchDraft && (hasResolvedProject || canChooseProject) ? (
       <Tooltip>
@@ -339,6 +373,7 @@ export function DraftHeroHeadline({
     const environment = environments.find(
       (entry) => entry.environmentId === activeProject.environmentId,
     );
+
     return (
       <TriageDraftHero
         machineLabel={environment?.label ?? null}

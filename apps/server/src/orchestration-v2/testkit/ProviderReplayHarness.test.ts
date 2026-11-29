@@ -8,9 +8,11 @@ import { makeReplayServerConfig } from "./ProviderReplayHarness.ts";
 it.effect("deletes its temp state directory when the scenario scope closes", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
+
     const baseDir = yield* Effect.gen(function* () {
       const config = yield* makeReplayServerConfig("temp-cleanup");
       assert.isTrue(yield* fs.exists(config.stateDir));
+
       return config.baseDir;
     }).pipe(Effect.scoped);
 

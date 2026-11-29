@@ -8,6 +8,7 @@ import { ComposerStashMenu } from "./ComposerStashMenu";
 
 function Composer({ dialog = false }: { dialog?: boolean }) {
   const composerFormRef = useRef<HTMLFormElement>(null);
+
   const [entries, setEntries] = useState(
     ["first", "second"].map((id) => ({
       id,
@@ -17,10 +18,12 @@ function Composer({ dialog = false }: { dialog?: boolean }) {
       droppedImageNames: [],
     })),
   );
+
   const [draft, setDraft] = useState("Unsent draft");
   const [open, setOpen] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(dialog);
   const [answer, setAnswer] = useState<string | null>(null);
+
   return (
     <>
       <form ref={composerFormRef}>
@@ -48,6 +51,7 @@ function Composer({ dialog = false }: { dialog?: boolean }) {
           }}
           onDelete={(entry) => {
             setEntries((current) => current.filter(({ id }) => id !== entry.id));
+
             if (entries.length === 1) setOpen(false);
           }}
           onClose={() => setOpen(false)}
@@ -65,6 +69,8 @@ function Composer({ dialog = false }: { dialog?: boolean }) {
 const editor = () => page.getByRole("textbox", { name: "Message" });
 const stash = () => page.getByRole("list", { name: "Stashed prompts" });
 const press = (keys: string) => userEvent.keyboard(keys);
+
+// SAFETY: every element these tests focus is an HTML control or row.
 const focus = (element: Element) => act(async () => (element as HTMLElement).focus());
 
 it("leaves dialog, unrelated input and question button shortcuts alone while the stash is open", async () => {
@@ -115,12 +121,14 @@ it("leaves IME composition keys in the composer alone while the stash is open", 
       await using _screen = await render(<Composer />);
       const textarea = editor().element();
       await focus(textarea);
+
       const event = new KeyboardEvent("keydown", {
         key,
         ...composing,
         bubbles: true,
         cancelable: true,
       });
+
       await act(async () => {
         textarea.dispatchEvent(event);
       });

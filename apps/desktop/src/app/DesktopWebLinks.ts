@@ -10,6 +10,7 @@ import { WEB_LINK_OPEN_CHANNEL } from "../ipc/channels.ts";
 export const isWebLink = (value: string) => {
   if (!URL.canParse(value)) return false;
   const { protocol } = new URL(value);
+
   return protocol === "http:" || protocol === "https:";
 };
 
@@ -40,28 +41,36 @@ const make = Effect.gen(function* () {
   const flush = Effect.gen(function* () {
     if (listening === null || pending.length === 0) return;
     const window = yield* electronWindow.currentMainOrFirst;
+
     if (Option.isNone(window) || window.value.webContents !== listening) return;
+
     if (listening.isDestroyed()) {
       stopListening();
+
       return;
     }
+
     for (const url of pending.splice(0)) listening.send(WEB_LINK_OPEN_CHANNEL, url);
     yield* desktopWindow.activate.pipe(Effect.ignore);
   });
 
   const startListening = Effect.gen(function* () {
     const window = yield* electronWindow.currentMainOrFirst;
+
     if (Option.isNone(window) || window.value.webContents.isDestroyed()) return;
     const webContents = window.value.webContents;
+
     if (listening === webContents) return;
     stopListening();
     listening = webContents;
     rendererHasListened = true;
+
     const onNavigation = (
       event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
     ) => {
       if (event.isMainFrame && !event.isSameDocument) stopListening();
     };
+
     webContents.on("did-start-navigation", onNavigation);
     webContents.on("render-process-gone", stopListening);
     webContents.once("destroyed", stopListening);
@@ -76,6 +85,7 @@ const make = Effect.gen(function* () {
     receive: Effect.fn("DesktopWebLinks.receive")(function* (url) {
       pending.push(url);
       yield* flush;
+
       if (!rendererHasListened || Option.isSome(yield* electronWindow.main)) return;
       // macOS fires `activate` only on reopen, not when a link opens the app.
       yield* desktopWindow.activate.pipe(Effect.ignore);

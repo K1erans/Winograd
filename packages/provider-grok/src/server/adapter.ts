@@ -33,14 +33,17 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import {
   applyGrokAcpModelSelection,
+  createGrokAcpRuntime,
   currentGrokModelIdFromSessionSetup,
   GROK_DEFAULT_MODEL_SLUG,
   grokApprovalOptions,
-  makeGrokAcpRuntime,
   resolveGrokAcpBaseModelId,
 } from "./acpSupport.ts";
 import { grokReasoningOptionsFromModel } from "./status.ts";
 import {
+  buildXAiAskUserQuestionCancelledResponse,
+  buildXAiAskUserQuestionResponse,
+  buildXAiExitPlanModeCapturedResponse,
   extractGrokPlanMarkdownFromToolCallData,
   extractXAiAcpBackgroundToolMutation,
   extractXAiAcpSubagentEndNotice,
@@ -54,9 +57,6 @@ import {
   isXAiPersistentMonitor,
   extractXAiExitPlanMarkdown,
   registerXAiSubagentFinished,
-  makeXAiAskUserQuestionCancelledResponse,
-  makeXAiAskUserQuestionResponse,
-  makeXAiExitPlanModeCapturedResponse,
   normalizeXAiAcpToolCallState,
   registerXAiBackgroundTaskTracking,
   XAiAskUserQuestionRequest,
@@ -85,6 +85,7 @@ import {
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
+import { Predicate } from "effect";
 
 const isXAiPromptFailureText = Schema.is(XAiPromptFailureText);
 
@@ -132,6 +133,7 @@ const GrokProviderCapabilitiesV2 = {
 } satisfies OrchestrationV2ProviderCapabilities;
 
 const XAI_INTERJECT_METHOD = "_x.ai/interject";
+
 const isXAiInterjectQueued = Schema.is(
   Schema.Struct({ result: Schema.Struct({ status: Schema.Literal("queued") }) }),
 );
@@ -140,11 +142,10 @@ const isXAiInterjectQueued = Schema.is(
 const grokSteering: NonNullable<AcpAdapterV2Flavor["steering"]> = {
   send: (runtime, sessionId, text, images) =>
     runtime
-      .request(XAI_INTERJECT_METHOD, {
-        sessionId,
-        text,
-        ...(images.length === 0 ? {} : { content: images }),
-      })
+      .request(
+        XAI_INTERJECT_METHOD,
+        images.length === 0 ? { sessionId, text } : { sessionId, text, content: images },
+      )
       .pipe(
         Effect.flatMap((result) =>
           isXAiInterjectQueued(result)
@@ -218,7 +219,8 @@ const registerGrokExitPlanModeExtensions = ({
           yield* captureProposedPlan({
             planMarkdown: extractXAiExitPlanMarkdown(params, fallback),
           });
-          return makeXAiExitPlanModeCapturedResponse();
+
+          return buildXAiExitPlanModeCapturedResponse();
         }),
       ),
     { discard: true },
@@ -233,10 +235,12 @@ const registerGrokAskUserQuestionExtensions = ({
     (method) =>
       runtime.handleExtRequest(method, XAiAskUserQuestionRequest, (params, requestContext) => {
         const identity = extractXAiAskUserQuestionIdentity(params);
+
         const questions = extractXAiAskUserQuestions(params).map((question) => ({
           ...question,
           options: [...question.options],
         }));
+
         return requestUserInput(
           {
             nativeItemId: `${identity.sessionId}:xai-question:${identity.toolCallId}`,
@@ -248,8 +252,8 @@ const registerGrokAskUserQuestionExtensions = ({
           Effect.flatMap(({ acknowledgeNativeResponse, answers }) =>
             Effect.succeed(
               answers === null
-                ? makeXAiAskUserQuestionCancelledResponse()
-                : makeXAiAskUserQuestionResponse(params, answers),
+                ? buildXAiAskUserQuestionCancelledResponse()
+                : buildXAiAskUserQuestionResponse(params, answers),
             ).pipe(Effect.tap(() => acknowledgeNativeResponse)),
           ),
         );
@@ -268,6 +272,7 @@ export function grokLaunchRuntimeMode(
 
 /** The capability id the composer stores Grok's reasoning effort under. */
 const GROK_REASONING_EFFORT_OPTION_ID = "reasoningEffort";
+
 const decodeGrokContextMetadata = Schema.decodeUnknownOption(
   Schema.Struct({ totalTokens: NonNegativeInt }),
 );
@@ -276,6 +281,7 @@ function extractGrokContextUsage(
   notification: EffectAcpSchema.SessionNotification,
 ): ThreadTokenUsageSnapshot | undefined {
   const metadata = Option.getOrUndefined(decodeGrokContextMetadata(notification._meta));
+
   return metadata === undefined ? undefined : { usedTokens: metadata.totalTokens };
 }
 
@@ -290,10 +296,12 @@ const applyGrokSessionModelSelection: NonNullable<AcpAdapterV2Flavor["applyModel
     modelSelection,
   }) {
     const requestedModelId = resolveGrokAcpBaseModelId(modelSelection.model);
+
     const requestedEffort = getModelSelectionStringOptionValue(
       modelSelection,
       GROK_REASONING_EFFORT_OPTION_ID,
     );
+
     const skipEffort = (detail: string) =>
       Effect.logWarning("Grok session skipped the requested reasoning effort", {
         sessionId: startResult.sessionId,
@@ -304,23 +312,29 @@ const applyGrokSessionModelSelection: NonNullable<AcpAdapterV2Flavor["applyModel
     if (startResult.initializeResult.protocolVersion === 1) {
       const setup = startResult.sessionSetupResult;
       const currentModelId = currentGrokModelIdFromSessionSetup(setup);
+
       const targetModelId =
         requestedModelId === GROK_DEFAULT_MODEL_SLUG ? currentModelId : requestedModelId;
+
       const targetModel = setup.models?.availableModels.find(
         (model) => model.modelId.trim() === targetModelId,
       );
+
       const offeredEfforts =
         targetModel === undefined
           ? []
           : grokReasoningOptionsFromModel(targetModel).options.map((option) => option.value);
+
       const effort =
         requestedEffort !== undefined &&
         (offeredEfforts.length === 0 || offeredEfforts.includes(requestedEffort))
           ? requestedEffort
           : undefined;
+
       if (requestedEffort !== undefined && effort === undefined) {
         yield* skipEffort(`${targetModelId} does not offer it`);
       }
+
       const apply = (requestedReasoningEffort: string | undefined) =>
         applyGrokAcpModelSelection({
           runtime,
@@ -329,6 +343,7 @@ const applyGrokSessionModelSelection: NonNullable<AcpAdapterV2Flavor["applyModel
           requestedReasoningEffort,
           mapError: (cause) => cause,
         });
+
       return yield* effort === undefined
         ? apply(undefined)
         : apply(effort).pipe(
@@ -345,21 +360,27 @@ const applyGrokSessionModelSelection: NonNullable<AcpAdapterV2Flavor["applyModel
       requestedModelId,
       mapError: (cause) => cause,
     });
+
     if (requestedEffort === undefined) {
       return appliedModelId;
     }
+
     // Read after the model switch: the effort choices belong to the new model.
     const effortOption = (yield* runtime.getConfigOptions).find(
       (option) => option.type === "select" && option.category === "thought_level",
     );
+
     if (effortOption === undefined) {
       yield* skipEffort("the session has no reasoning effort option");
+
       return appliedModelId;
     }
+
     // setConfigOption rejects a value the option does not offer and skips the current one.
     yield* runtime
       .setConfigOption(effortOption.id, requestedEffort)
       .pipe(Effect.catchTags({ AcpRequestError: (error) => skipEffort(error.message) }));
+
     return appliedModelId;
   });
 
@@ -367,7 +388,7 @@ export function makeGrokAcpAdapterFlavor(
   options: GrokAdapterV2Options,
   homeDirectory: string,
 ): AcpAdapterV2Flavor {
-  return {
+  const flavor: AcpAdapterV2Flavor = {
     driver: GROK_PROVIDER,
     runtimeHarness: "Grok",
     capabilities: GrokProviderCapabilitiesV2,
@@ -386,7 +407,9 @@ export function makeGrokAcpAdapterFlavor(
     // `grok inspect` catalog. Ask that catalog again so other `$` text is left alone.
     rewriteUserText: (text, turnInput) => {
       const mention = leadingGrokSkillMention(text);
+
       if (mention === undefined) return Effect.succeed(text);
+
       return discoverGrokSkills(
         options.settings,
         options.environment,
@@ -404,13 +427,16 @@ export function makeGrokAcpAdapterFlavor(
     getModelContextWindow: (selection, session) => {
       if (selection.instanceId !== options.instanceId) return undefined;
       const modelId = resolveGrokAcpBaseModelId(selection.model);
+
       const models =
         session.sessionSetupResult.models ??
         sessionModelStateFromInitialize(session.initializeResult);
+
       const window = models?.availableModels.find((model) => model.modelId === modelId)?._meta
         ?.totalContextTokens;
+
       // contextWindows includes selectable larger windows; totalContextTokens is the default.
-      return typeof window === "number" && Number.isSafeInteger(window) && window > 0
+      return Predicate.isNumber(window) && Number.isSafeInteger(window) && window > 0
         ? window
         : undefined;
     },
@@ -419,7 +445,7 @@ export function makeGrokAcpAdapterFlavor(
     makeRuntime:
       options.makeRuntime ??
       (({ runtimePolicy, ...input }) =>
-        makeGrokAcpRuntime({
+        createGrokAcpRuntime({
           ...input,
           interruptPromptOnCancel: input.interruptPromptOnCancel ?? false,
           grokSettings: options.settings,
@@ -464,23 +490,41 @@ export function makeGrokAcpAdapterFlavor(
     isProviderWakeNotification: isXAiTaskCompletedWakeNotification,
     deferFinalizeForBackgroundWork: true,
     enablePostSettleContinuation: true,
-    ...(options.assertComplete === undefined ? {} : { assertComplete: options.assertComplete }),
   };
+
+  return options.assertComplete === undefined
+    ? flavor
+    : { ...flavor, assertComplete: options.assertComplete };
 }
+
+type AcpAdapterV2Options = Parameters<typeof makeAcpAdapterV2>[0];
+
+type MutableAcpAdapterV2Options = {
+  -readonly [K in keyof AcpAdapterV2Options]: AcpAdapterV2Options[K];
+};
 
 export const makeGrokAdapterV2 = Effect.fn("makeGrokAdapterV2")(function* (
   options: GrokAdapterV2Options,
 ) {
-  return yield* makeAcpAdapterV2({
+  const adapterOptions: MutableAcpAdapterV2Options = {
     instanceId: options.instanceId,
     flavor: makeGrokAcpAdapterFlavor(options, yield* HostProcess.HomeDirectory),
     selfInvocation: options.selfInvocation,
-    ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
-    ...(options.continuationRequests === undefined
-      ? {}
-      : { continuationRequests: options.continuationRequests }),
-    ...(options.testHooks === undefined ? {} : { testHooks: options.testHooks }),
-  });
+  };
+
+  if (options.nativeLogging !== undefined) {
+    adapterOptions.nativeLogging = options.nativeLogging;
+  }
+
+  if (options.continuationRequests !== undefined) {
+    adapterOptions.continuationRequests = options.continuationRequests;
+  }
+
+  if (options.testHooks !== undefined) {
+    adapterOptions.testHooks = options.testHooks;
+  }
+
+  return yield* makeAcpAdapterV2(adapterOptions);
 });
 
 export type GrokAdapterV2DriverEnv =
@@ -505,6 +549,7 @@ export const GrokAdapterV2Driver: ProviderAdapterDriver<GrokSettings, GrokAdapte
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
+
       return yield* makeGrokAdapterV2({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },

@@ -15,9 +15,12 @@ import { BrowserProfileId } from "./browserProfile.ts";
 const BoundedUrl = Schema.String.check(Schema.isTrimmed())
   .check(Schema.isNonEmpty())
   .check(Schema.isMaxLength(2048));
+
 const URL_GUIDANCE = "Absolute http(s) URL, or a bare host (https; http for loopback).";
+
 const PROFILE_GUIDANCE =
   "Profile id or name from preview_status, for a new tab. Default: the user's. A tab keeps its profile.";
+
 const OptionalTimeoutMs = Schema.optional(
   Schema.Int.check(Schema.isGreaterThan(0)).check(Schema.isLessThanOrEqualTo(60_000)),
 ).annotate({ description: "Default 15000." });
@@ -52,7 +55,9 @@ export const PREVIEW_AUTOMATION_SERVER_OPERATIONS = [
   "select",
   "drag",
 ] as const;
+
 export const PreviewAutomationOperation = Schema.Literals(PREVIEW_AUTOMATION_SERVER_OPERATIONS);
+
 export type PreviewAutomationOperation = typeof PreviewAutomationOperation.Type;
 
 const PreviewAutomationTabTargetFields = {
@@ -60,6 +65,7 @@ const PreviewAutomationTabTargetFields = {
 };
 
 export const PreviewAutomationTabTargetInput = Schema.Struct(PreviewAutomationTabTargetFields);
+
 export type PreviewAutomationTabTargetInput = typeof PreviewAutomationTabTargetInput.Type;
 
 export const PreviewAutomationTabOwner = Schema.Literals(["agent", "human", "unclaimed"]);
@@ -69,6 +75,7 @@ export const PreviewAutomationProfile = Schema.Struct({
   name: Schema.String,
   incognito: Schema.optional(Schema.Boolean),
 });
+
 export type PreviewAutomationProfile = typeof PreviewAutomationProfile.Type;
 
 const VISIBLE_DESCRIPTION =
@@ -80,6 +87,7 @@ export const PreviewAutomationLoadError = Schema.Struct({
   code: Schema.Int,
   description: Schema.String,
 });
+
 export type PreviewAutomationLoadError = typeof PreviewAutomationLoadError.Type;
 
 export const PreviewAutomationStatus = Schema.Struct({
@@ -140,6 +148,7 @@ export const PreviewAutomationStatus = Schema.Struct({
   profiles: Schema.optional(Schema.Array(PreviewAutomationProfile)),
   defaultProfileId: Schema.optional(BrowserProfileId),
 });
+
 export type PreviewAutomationStatus = typeof PreviewAutomationStatus.Type;
 
 export const PreviewAutomationDialogInput = Schema.Struct({
@@ -148,6 +157,7 @@ export const PreviewAutomationDialogInput = Schema.Struct({
   promptText: Schema.optional(Schema.String),
   authChallengeId: Schema.optional(Schema.String),
 });
+
 export type PreviewAutomationDialogInput = typeof PreviewAutomationDialogInput.Type;
 
 export const PreviewAutomationOpenInput = Schema.Struct({
@@ -180,6 +190,7 @@ export const PreviewAutomationOpenInput = Schema.Struct({
       "tabId cannot be combined with reuseExistingTab=false.",
   ),
 );
+
 export type PreviewAutomationOpenInput = typeof PreviewAutomationOpenInput.Type;
 
 export const BrowserNavigationTarget = Schema.Union([
@@ -206,6 +217,7 @@ export const BrowserNavigationTarget = Schema.Union([
     ),
   }),
 ]);
+
 export type BrowserNavigationTarget = typeof BrowserNavigationTarget.Type;
 
 export const PreviewAutomationNavigateInput = Schema.Struct({
@@ -225,6 +237,7 @@ export const PreviewAutomationNavigateInput = Schema.Struct({
       "Provide exactly one of url or target.",
   ),
 );
+
 export type PreviewAutomationNavigateInput = typeof PreviewAutomationNavigateInput.Type;
 
 export const PreviewAutomationResizeInput = Schema.Struct({
@@ -240,12 +253,15 @@ export const PreviewAutomationResizeInput = Schema.Struct({
     const hasPreset = input.preset !== undefined;
     const hasWidth = input.width !== undefined;
     const hasHeight = input.height !== undefined;
+
     if (hasWidth !== hasHeight) return "Custom dimensions require both width and height.";
+
     if (input.mode === "fill") {
       return !hasPreset && !hasWidth && input.orientation === undefined
         ? true
         : "Fill mode does not accept a preset, dimensions, or orientation.";
     }
+
     if (input.mode === "freeform") {
       if (!hasWidth || !hasHeight || hasPreset || input.orientation !== undefined) {
         return "Freeform mode requires width and height and does not accept a preset or orientation.";
@@ -253,12 +269,15 @@ export const PreviewAutomationResizeInput = Schema.Struct({
     } else if (!hasPreset || hasWidth || hasHeight) {
       return "Preset mode requires a preset and does not accept custom dimensions.";
     }
+
     if (hasWidth && hasHeight && input.width! * input.height! > PREVIEW_VIEWPORT_MAX_AREA) {
       return `Custom viewport area must not exceed ${PREVIEW_VIEWPORT_MAX_AREA} pixels.`;
     }
+
     return true;
   }),
 );
+
 export type PreviewAutomationResizeInput = typeof PreviewAutomationResizeInput.Type;
 
 export const PreviewAutomationResizeResult = Schema.Struct({
@@ -268,22 +287,26 @@ export const PreviewAutomationResizeResult = Schema.Struct({
     description: "Viewport size after the resize. Omitted when it could not be measured.",
   }),
 });
+
 export type PreviewAutomationResizeResult = typeof PreviewAutomationResizeResult.Type;
 
 // Mirrors DesktopPreviewColorScheme without importing ipc.ts.
 export const PreviewAutomationColorScheme = Schema.Literals(["system", "light", "dark"]);
+
 export type PreviewAutomationColorScheme = typeof PreviewAutomationColorScheme.Type;
 
 export const PreviewAutomationSetColorSchemeInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
   colorScheme: PreviewAutomationColorScheme,
 });
+
 export type PreviewAutomationSetColorSchemeInput = typeof PreviewAutomationSetColorSchemeInput.Type;
 
 export const PreviewAutomationSetColorSchemeResult = Schema.Struct({
   tabId: PreviewTabId,
   colorScheme: PreviewAutomationColorScheme,
 });
+
 export type PreviewAutomationSetColorSchemeResult =
   typeof PreviewAutomationSetColorSchemeResult.Type;
 
@@ -308,10 +331,13 @@ const singlePointerTarget = Schema.makeFilter(
   }) => {
     const selectorModes =
       Number(input.selector !== undefined) + Number(input.locator !== undefined);
+
     const hasX = input.x !== undefined;
     const hasY = input.y !== undefined;
+
     if (hasX !== hasY) return "Coordinates require both x and y.";
     const coordinateModes = hasX && hasY ? 1 : 0;
+
     return selectorModes + coordinateModes === 1 || "Provide exactly one target.";
   },
 );
@@ -329,10 +355,12 @@ export const PreviewAutomationClickInput = Schema.Struct({
     }),
   ),
 }).check(singlePointerTarget);
+
 export type PreviewAutomationClickInput = typeof PreviewAutomationClickInput.Type;
 
 export const PreviewAutomationHoverInput =
   Schema.Struct(PointerTargetFields).check(singlePointerTarget);
+
 export type PreviewAutomationHoverInput = typeof PreviewAutomationHoverInput.Type;
 
 export const PreviewAutomationSelectInput = Schema.Struct({
@@ -350,6 +378,7 @@ export const PreviewAutomationSelectInput = Schema.Struct({
       "Provide exactly one of selector or locator.",
   ),
 );
+
 export type PreviewAutomationSelectInput = typeof PreviewAutomationSelectInput.Type;
 
 export const PreviewAutomationSelectResult = Schema.Struct({
@@ -357,6 +386,7 @@ export const PreviewAutomationSelectResult = Schema.Struct({
     description: "The values of the options now selected.",
   }),
 });
+
 export type PreviewAutomationSelectResult = typeof PreviewAutomationSelectResult.Type;
 
 export const PreviewAutomationDragInput = Schema.Struct({
@@ -365,6 +395,7 @@ export const PreviewAutomationDragInput = Schema.Struct({
   target: Locator,
   timeoutMs: OptionalTimeoutMs,
 });
+
 export type PreviewAutomationDragInput = typeof PreviewAutomationDragInput.Type;
 
 export const PreviewAutomationUploadInput = Schema.Struct({
@@ -382,6 +413,7 @@ export const PreviewAutomationUploadInput = Schema.Struct({
       "Provide at most one of selector or locator.",
   ),
 );
+
 export type PreviewAutomationUploadInput = typeof PreviewAutomationUploadInput.Type;
 
 export const PreviewAutomationTypeInput = Schema.Struct({
@@ -402,6 +434,7 @@ export const PreviewAutomationTypeInput = Schema.Struct({
       "Provide at most one of selector or locator.",
   ),
 );
+
 export type PreviewAutomationTypeInput = typeof PreviewAutomationTypeInput.Type;
 
 export const PreviewAutomationPressInput = Schema.Struct({
@@ -409,6 +442,7 @@ export const PreviewAutomationPressInput = Schema.Struct({
   key: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
   modifiers: Schema.optional(Schema.Array(Schema.Literals(["Alt", "Control", "Meta", "Shift"]))),
 });
+
 export type PreviewAutomationPressInput = typeof PreviewAutomationPressInput.Type;
 
 export const PreviewAutomationScrollInput = Schema.Struct({
@@ -422,9 +456,11 @@ export const PreviewAutomationScrollInput = Schema.Struct({
     if (input.selector !== undefined && input.locator !== undefined) {
       return "Provide at most one of selector or locator.";
     }
+
     return input.deltaX !== undefined || input.deltaY !== undefined || "Provide deltaX or deltaY.";
   }),
 );
+
 export type PreviewAutomationScrollInput = typeof PreviewAutomationScrollInput.Type;
 
 /** Strict input for each `preview_act` action. */
@@ -438,6 +474,7 @@ export const PreviewAutomationActInputs = {
   press: PreviewAutomationPressInput,
   scroll: PreviewAutomationScrollInput,
 } as const;
+
 export type PreviewAutomationAction = keyof typeof PreviewAutomationActInputs;
 
 /** One flat shape for every page action. The server decodes it with the action's strict input. */
@@ -471,6 +508,7 @@ export const PreviewAutomationActInput = Schema.Struct({
   deltaY: Schema.optional(Schema.Finite),
   timeoutMs: Schema.optional(Schema.Int),
 });
+
 export type PreviewAutomationActInput = typeof PreviewAutomationActInput.Type;
 
 export const PreviewAutomationEvaluateInput = Schema.Struct({
@@ -480,6 +518,7 @@ export const PreviewAutomationEvaluateInput = Schema.Struct({
     .check(Schema.isMaxLength(64_000)),
   awaitPromise: Schema.optional(Schema.Boolean.annotate({ description: "Default true." })),
 });
+
 export type PreviewAutomationEvaluateInput = typeof PreviewAutomationEvaluateInput.Type;
 
 export const PreviewAutomationWaitForInput = Schema.Struct({
@@ -496,6 +535,7 @@ export const PreviewAutomationWaitForInput = Schema.Struct({
     if (input.selector !== undefined && input.locator !== undefined) {
       return "Provide at most one of selector or locator.";
     }
+
     return (
       input.selector !== undefined ||
       input.locator !== undefined ||
@@ -505,6 +545,7 @@ export const PreviewAutomationWaitForInput = Schema.Struct({
     );
   }),
 );
+
 export type PreviewAutomationWaitForInput = typeof PreviewAutomationWaitForInput.Type;
 
 export const PreviewAutomationConsoleEntry = Schema.Struct({
@@ -513,6 +554,7 @@ export const PreviewAutomationConsoleEntry = Schema.Struct({
   timestamp: Schema.String,
   source: Schema.optional(Schema.String),
 });
+
 export type PreviewAutomationConsoleEntry = typeof PreviewAutomationConsoleEntry.Type;
 
 export const PreviewAutomationNetworkEntry = Schema.Struct({
@@ -523,6 +565,7 @@ export const PreviewAutomationNetworkEntry = Schema.Struct({
   errorText: Schema.optional(Schema.String),
   timestamp: Schema.String,
 });
+
 export type PreviewAutomationNetworkEntry = typeof PreviewAutomationNetworkEntry.Type;
 
 export const PreviewAutomationActionEvent = Schema.Struct({
@@ -533,6 +576,7 @@ export const PreviewAutomationActionEvent = Schema.Struct({
   completedAt: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
 });
+
 export type PreviewAutomationActionEvent = typeof PreviewAutomationActionEvent.Type;
 
 export const PreviewAutomationSnapshot = Schema.Struct({
@@ -556,6 +600,7 @@ export const PreviewAutomationSnapshot = Schema.Struct({
     Schema.Struct({ data: Schema.String, width: Schema.Int, height: Schema.Int }),
   ),
 });
+
 export type PreviewAutomationSnapshot = typeof PreviewAutomationSnapshot.Type;
 
 // pixelsRequired is false when the caller discards the screenshot; hosts that ignore it still return a PNG.
@@ -563,12 +608,14 @@ export const PreviewAutomationSnapshotInput = Schema.Struct({
   fullScreenshot: Schema.optional(Schema.Boolean),
   pixelsRequired: Schema.optional(Schema.Boolean),
 });
+
 export type PreviewAutomationSnapshotInput = typeof PreviewAutomationSnapshotInput.Type;
 
 export const PreviewAutomationSnapshotMetadata = Schema.Struct({
   ...PreviewAutomationSnapshot.fields,
   screenshot: Schema.Struct({ width: Schema.Int, height: Schema.Int }),
 });
+
 export type PreviewAutomationSnapshotMetadata = typeof PreviewAutomationSnapshotMetadata.Type;
 
 export const PreviewAutomationRecordingStatus = Schema.Struct({
@@ -576,6 +623,7 @@ export const PreviewAutomationRecordingStatus = Schema.Struct({
   recording: Schema.Boolean,
   startedAt: Schema.NullOr(Schema.String),
 });
+
 export type PreviewAutomationRecordingStatus = typeof PreviewAutomationRecordingStatus.Type;
 
 export const PREVIEW_RECORDING_STOP_TIMEOUT_MS = 120_000;
@@ -588,17 +636,22 @@ export const PreviewAutomationRecordingArtifact = Schema.Struct({
   sizeBytes: Schema.Int,
   createdAt: Schema.String,
 });
+
 export type PreviewAutomationRecordingArtifact = typeof PreviewAutomationRecordingArtifact.Type;
 
 export const PreviewAutomationClientId = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
+
 export type PreviewAutomationClientId = typeof PreviewAutomationClientId.Type;
+
 export const PreviewAutomationConnectionId = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
+
 export type PreviewAutomationConnectionId = typeof PreviewAutomationConnectionId.Type;
 
 export const PreviewAutomationHostIdentity = Schema.Struct({
   clientId: PreviewAutomationClientId,
   environmentId: EnvironmentId,
 });
+
 export type PreviewAutomationHostIdentity = typeof PreviewAutomationHostIdentity.Type;
 
 export const PreviewAutomationHost = Schema.Struct({
@@ -606,6 +659,7 @@ export const PreviewAutomationHost = Schema.Struct({
   /** Missing means the V1 operation set from before capability negotiation. */
   supportedOperations: Schema.optional(Schema.Array(PreviewAutomationOperation)),
 });
+
 export type PreviewAutomationHost = typeof PreviewAutomationHost.Type;
 
 export const PreviewAutomationHostFocus = Schema.Struct({
@@ -622,6 +676,7 @@ export const PreviewAutomationHostFocus = Schema.Struct({
     ),
   ),
 });
+
 export type PreviewAutomationHostFocus = typeof PreviewAutomationHostFocus.Type;
 
 export const PreviewAutomationRequest = Schema.Struct({
@@ -635,6 +690,7 @@ export const PreviewAutomationRequest = Schema.Struct({
   input: Schema.Unknown,
   timeoutMs: Schema.Int.check(Schema.isGreaterThan(0)),
 });
+
 export type PreviewAutomationRequest = typeof PreviewAutomationRequest.Type;
 
 export const PreviewAutomationStreamEvent = Schema.Union([
@@ -648,6 +704,7 @@ export const PreviewAutomationStreamEvent = Schema.Union([
     request: PreviewAutomationRequest,
   }),
 ]);
+
 export type PreviewAutomationStreamEvent = typeof PreviewAutomationStreamEvent.Type;
 
 export const PreviewAutomationResponse = Schema.Struct({
@@ -664,6 +721,7 @@ export const PreviewAutomationResponse = Schema.Struct({
     }),
   ),
 });
+
 export type PreviewAutomationResponse = typeof PreviewAutomationResponse.Type;
 
 const McpCapabilityErrorFields = {
@@ -801,10 +859,13 @@ export class PreviewAutomationTimeoutError extends Schema.TaggedError<PreviewAut
 ) {
   override get message(): string {
     const summary = `Preview automation ${this.operation} timed out after ${this.timeoutMs}ms.`;
+
     const stages = this.pendingStages?.length
       ? ` Waiting for: ${this.pendingStages.join(", ")}.`
       : "";
+
     const reason = this.reason === undefined ? "" : ` ${this.reason}`;
+
     return `${summary}${stages}${reason}`;
   }
 }
@@ -819,6 +880,7 @@ export const PreviewAutomationControlReason = Schema.Literals([
   "dialogPending",
   "tabLimit",
 ]);
+
 export type PreviewAutomationControlReason = typeof PreviewAutomationControlReason.Type;
 
 export class PreviewAutomationControlInterruptedError extends Schema.TaggedError<PreviewAutomationControlInterruptedError>()(
@@ -832,19 +894,27 @@ export class PreviewAutomationControlInterruptedError extends Schema.TaggedError
   override get message(): string {
     if (this.reason === "agentMismatch")
       return "This browser tab belongs to another agent session or a human. Open your own tab.";
+
     if (this.reason === "unclaimedTab")
       return "This tab has no agent owner. Ask the user to close it in the browser panel.";
+
     if (this.reason === "humanControl")
       return "A human controls this browser tab. Wait until they release control.";
+
     if (this.reason === "tabRequired")
       return "Multiple browser tabs belong to this session. Pass a tabId from preview_open or from the tabs listed by preview_status.";
+
     if (this.reason === "dialogPending")
       return "A browser dialog is pending. Read preview_status and resolve it with preview_dialog.";
+
     if (this.reason === "tabLimit")
       return "Too many server browser tabs are open. Close one with t3_preview_close, or reuse a tabId from preview_status tabs.";
+
     if (this.reason === "closed") return "This browser tab is closed. Call preview_open.";
+
     if (this.reason === "interrupted")
       return "Browser control changed. Take a fresh snapshot before trying again.";
+
     return `Preview automation ${this.operation} was interrupted on client ${this.clientId}.`;
   }
 }
@@ -877,13 +947,16 @@ export class PreviewAutomationInvalidSelectorError extends Schema.TaggedError<Pr
   override get message(): string {
     if (this.staleRef)
       return "This element ref is stale. Navigation, dialogs, and new snapshots replace refs; take a fresh snapshot and use its refs.";
+
     if (this.selectorKind !== undefined && this.selectorLength !== undefined) {
       const guidance =
         this.selectorKind === "locator"
           ? "Use aria-ref=<ref> from the latest snapshot or a Playwright role/text selector; put CSS in selector."
           : "selector takes CSS; use locator for aria-ref=<ref>, role, or text targets.";
+
       return `Preview automation ${this.operation} received an invalid ${this.selectorKind} (${this.selectorLength} characters). ${guidance}`;
     }
+
     return `Preview automation ${this.operation} received an invalid selector.`;
   }
 }
@@ -901,9 +974,11 @@ export class PreviewAutomationTargetNotEditableError extends Schema.TaggedError<
     if (this.selectorKind === "focused-element") {
       return `Preview automation ${this.operation} requires an editable focused element.`;
     }
+
     if (this.selectorKind !== undefined && this.selectorLength !== undefined) {
       return `Preview automation ${this.operation} requires an editable ${this.selectorKind} (${this.selectorLength} characters).`;
     }
+
     return `Preview automation ${this.operation} requires an editable target.`;
   }
 }
@@ -921,6 +996,7 @@ export class PreviewAutomationResultTooLargeError extends Schema.TaggedError<Pre
       this.maximumBytes === undefined
         ? `Preview automation ${this.operation} produced a result that is too large.`
         : `Preview automation ${this.operation} produced a result larger than ${this.maximumBytes} bytes.`;
+
     return summary;
   }
 }
@@ -1023,6 +1099,7 @@ export const PreviewAutomationError = Schema.Union([
   PreviewAutomationRemoteUnavailableError,
   PreviewAutomationMalformedResponseError,
 ]);
+
 export type PreviewAutomationError = typeof PreviewAutomationError.Type;
 
 export const PreviewUrlResolution = Schema.Struct({
@@ -1031,4 +1108,5 @@ export const PreviewUrlResolution = Schema.Struct({
   resolutionKind: Schema.Literals(["direct", "direct-private-network"]),
   environmentId: EnvironmentId,
 });
+
 export type PreviewUrlResolution = typeof PreviewUrlResolution.Type;

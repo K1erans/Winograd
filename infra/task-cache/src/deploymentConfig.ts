@@ -18,6 +18,7 @@ export const WriterSecrets = ConfigProvider.layerAdd(
     const configured = yield* Config.Redacted("DEVELOPER_KEYS").pipe(Config.option);
     const readers = yield* Config.Redacted("READER_KEYS").pipe(Config.option);
     const fs = yield* FileSystem.FileSystem;
+
     const readerKeys = Option.isSome(readers)
       ? {}
       : {
@@ -25,7 +26,9 @@ export const WriterSecrets = ConfigProvider.layerAdd(
             `${yield* Config.String("HOME")}/.config/t3-task-cache/readers.json`,
           ),
         };
+
     if (Option.isSome(configured)) return ConfigProvider.fromUnknown(readerKeys);
+
     return ConfigProvider.fromUnknown({
       ...readerKeys,
       DEVELOPER_KEYS: yield* encodeWriters(

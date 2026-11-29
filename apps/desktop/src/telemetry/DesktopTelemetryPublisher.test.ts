@@ -49,6 +49,7 @@ function layerElectronApp(
     setAppUserModelId: () => Effect.void,
     getAppMetrics: Effect.sync(() => {
       onMetricsRead();
+
       return metrics;
     }),
     setAsDefaultProtocolClient: () => Effect.succeed(true),
@@ -68,6 +69,7 @@ describe("DesktopTelemetryPublisher", () => {
       Effect.gen(function* () {
         const pollStarted = yield* Deferred.make<void>();
         const blockPoll = yield* Deferred.make<void>();
+
         const layerPower = Layer.succeed(
           ElectronPowerMonitor.ElectronPowerMonitor,
           ElectronPowerMonitor.ElectronPowerMonitor.of({
@@ -83,6 +85,7 @@ describe("DesktopTelemetryPublisher", () => {
             onSpeedLimitChange: () => Effect.void,
           }),
         );
+
         const layer = DesktopTelemetryPublisher.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
@@ -105,15 +108,19 @@ describe("DesktopTelemetryPublisher", () => {
             ),
           ),
         );
+
         const scope = yield* Scope.make();
 
         const context = yield* Layer.buildWithScope(layer, scope);
         const publisher = Context.get(context, DesktopTelemetryPublisher.DesktopTelemetryPublisher);
+
         const update = yield* publisher.encoded.pipe(
           Stream.filter((bytes) => new TextDecoder().decode(bytes).includes("shellEnvironment")),
           Stream.runHead,
         );
+
         assert.isTrue(Option.isSome(update));
+
         if (Option.isSome(update))
           assert.include(new TextDecoder().decode(update.value), "/discovered/bin");
         yield* Deferred.await(pollStarted);
@@ -133,30 +140,37 @@ describe("DesktopRendererHistory", () => {
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
+
         const directory = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-renderer-history-",
         });
+
         let previewPid = 7_002;
         let previewDestroyed = false;
         let urlReads = 0;
+
         const main = Object.assign(new NodeEvents.EventEmitter(), {
           id: 1,
           getOSProcessId: () => 7_001,
           isDestroyed: () => false,
           getURL: () => {
             urlReads += 1;
+
             return "https://private.invalid/main?secret=private";
           },
         });
+
         const preview = Object.assign(new NodeEvents.EventEmitter(), {
           id: 2,
           getOSProcessId: () => previewPid,
           isDestroyed: () => previewDestroyed,
           getURL: () => {
             urlReads += 1;
+
             return "https://private.invalid/preview?secret=private";
           },
         });
+
         const metrics = [7_001, 7_002].map(
           (pid) =>
             ({
@@ -167,6 +181,7 @@ describe("DesktopRendererHistory", () => {
               cpu: { percentCPUUsage: 0, cumulativeCPUUsage: 0, idleWakeupsPerSecond: 0 },
             }) satisfies Electron.ProcessMetric,
         );
+
         const recordSchema = Schema.fromJsonString(
           Schema.Struct({
             event: Schema.String,
@@ -191,15 +206,20 @@ describe("DesktopRendererHistory", () => {
             exitCode: Schema.optional(Schema.Number),
           }),
         );
+
         const decodeRecord = Schema.decodeUnknownEffect(recordSchema);
+
         type Record = typeof recordSchema.Type;
+
         const persisted: Record[] = [];
+
         let milestone:
           | {
               readonly matches: (record: Record) => boolean;
               readonly written: Deferred.Deferred<Record>;
             }
           | undefined;
+
         const layerFile = Layer.succeed(FileSystem.FileSystem, {
           ...fileSystem,
           writeFile: (filePath, bytes, options) =>
@@ -210,6 +230,7 @@ describe("DesktopRendererHistory", () => {
                   Effect.flatMap((record) =>
                     Effect.sync(() => {
                       persisted.push(record);
+
                       if (milestone?.matches(record)) {
                         Deferred.doneUnsafe(milestone.written, Effect.succeed(record));
                       }
@@ -219,11 +240,13 @@ describe("DesktopRendererHistory", () => {
               ),
             ),
         });
+
         const layer = DesktopRendererHistory.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
               Layer.succeed(
                 DesktopEnvironment.DesktopEnvironment,
+                // SAFETY: the code under test only uses the DesktopEnvironment members this fake implements.
                 DesktopEnvironment.DesktopEnvironment.of({
                   logDir: directory,
                 } as DesktopEnvironment.DesktopEnvironment["Service"]),
@@ -235,11 +258,14 @@ describe("DesktopRendererHistory", () => {
 
         yield* Effect.gen(function* () {
           const history = yield* DesktopRendererHistory.DesktopRendererHistory;
-          yield* history.register(main as unknown as Electron.WebContents, { surface: "main" });
-          yield* history.register(preview as unknown as Electron.WebContents, {
+          // SAFETY: the EventEmitter fake carries every WebContents member DesktopRendererHistory reads.
+          yield* history.register(main as Electron.WebContents, { surface: "main" });
+          // SAFETY: the EventEmitter fake carries every WebContents member DesktopRendererHistory reads.
+          yield* history.register(preview as Electron.WebContents, {
             surface: "preview",
           });
-          yield* history.register(preview as unknown as Electron.WebContents, {
+          // SAFETY: the EventEmitter fake carries every WebContents member DesktopRendererHistory reads.
+          yield* history.register(preview as Electron.WebContents, {
             surface: "preview",
             tabId: "preview-tab",
           });
@@ -321,6 +347,7 @@ describe("DesktopRendererHistory", () => {
           yield* history.recordMetrics(metrics);
           assert.equal((yield* Deferred.await(afterDestroy)).webContentsId, 1);
           assert.isFalse(persisted.slice(previousCount).some((row) => row.webContentsId === 2));
+
           for (let index = 0; index < 12; index++) main.emit("dom-ready");
           yield* history.shutdown;
           assert.equal(
@@ -328,7 +355,8 @@ describe("DesktopRendererHistory", () => {
             12,
           );
           const afterShutdown = persisted.length;
-          yield* history.register(main as unknown as Electron.WebContents, { surface: "main" });
+          // SAFETY: the EventEmitter fake carries every WebContents member DesktopRendererHistory reads.
+          yield* history.register(main as Electron.WebContents, { surface: "main" });
           yield* history.recordMetrics(metrics);
           assert.equal(persisted.length, afterShutdown);
           assert.equal(main.eventNames().length, 0);
@@ -350,14 +378,18 @@ describe("DesktopRendererHistory", () => {
   it.effect("rotates retained incident history within three 256 kib files", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-renderer-rotation-",
       });
+
       const filePath = `${directory}/renderer-history.ndjson`;
       const maxBytes = 256 * 1_024;
+
       const encodeSeed = Schema.encodeEffect(
         Schema.fromJsonString(Schema.Struct({ seed: Schema.String })),
       );
+
       for (const [suffix, seed] of [
         ["", "current"],
         [".1", "previous"],
@@ -370,7 +402,9 @@ describe("DesktopRendererHistory", () => {
           `${encodedSeed.padEnd(maxBytes - 1, " ")}\n`,
         );
       }
+
       const written = yield* Deferred.make<void>();
+
       const layerFile = Layer.succeed(FileSystem.FileSystem, {
         ...fileSystem,
         writeFile: (target, bytes, options) =>
@@ -378,11 +412,13 @@ describe("DesktopRendererHistory", () => {
             .writeFile(target, bytes, options)
             .pipe(Effect.tap(() => Deferred.succeed(written, undefined))),
       });
+
       const layer = DesktopRendererHistory.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(
               DesktopEnvironment.DesktopEnvironment,
+              // SAFETY: the code under test only uses the DesktopEnvironment members this fake implements.
               DesktopEnvironment.DesktopEnvironment.of({
                 logDir: directory,
               } as DesktopEnvironment.DesktopEnvironment["Service"]),
@@ -391,14 +427,17 @@ describe("DesktopRendererHistory", () => {
           ),
         ),
       );
+
       const renderer = Object.assign(new NodeEvents.EventEmitter(), {
         id: 7,
         getOSProcessId: () => 9_001,
         isDestroyed: () => false,
       });
+
       yield* Effect.gen(function* () {
         const history = yield* DesktopRendererHistory.DesktopRendererHistory;
-        yield* history.register(renderer as unknown as Electron.WebContents, {
+        // SAFETY: the EventEmitter fake carries every WebContents member DesktopRendererHistory reads.
+        yield* history.register(renderer as Electron.WebContents, {
           surface: "preview",
           tabId: "t".repeat(1_000),
         });
@@ -410,11 +449,13 @@ describe("DesktopRendererHistory", () => {
         "renderer-history.ndjson.2",
       ]);
       let totalBytes = 0;
+
       for (const suffix of ["", ".1", ".2"]) {
         const size = Number((yield* fileSystem.stat(`${filePath}${suffix}`)).size);
         assert.isAtMost(size, maxBytes);
         totalBytes += size;
       }
+
       assert.isAtMost(totalBytes, 3 * maxBytes);
       assert.include(yield* fileSystem.readFileString(`${filePath}.1`), '"seed":"current"');
       assert.include(yield* fileSystem.readFileString(`${filePath}.2`), '"seed":"previous"');

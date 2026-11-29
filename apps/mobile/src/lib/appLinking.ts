@@ -1,4 +1,5 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
+import { Predicate } from "effect";
 
 /**
  * The Expo dev client launches the app via
@@ -9,6 +10,7 @@ import type { NavigationState, PartialState } from "@react-navigation/native";
 export function shouldHandleAppLink(url: string, cloudConfigured: boolean): boolean {
   // Only the route: a thread link's ?prompt= may mention either lifecycle URL.
   const route = url.split(/[?#]/)[0] ?? "";
+
   return (
     !route.includes("expo-development-client") &&
     !route.includes("://expo-sharing") &&
@@ -32,28 +34,34 @@ export function restoreDraftLinkState(
   path: string,
 ) {
   const pathname = path.split("?")[0]?.replace(/^\/+|\/+$/g, "");
+
   if (!state || !pathname || !/^new\/draft(?:\/|$)/.test(pathname)) return state;
   const target = state.routes.at(-1);
+
   if (!target) return state;
+
   // The draft screen checks out its branch on mount; the checkout comes from the draft, not the link.
+  // SAFETY: draft link routes declare no `parse` config, so every path and query param is a string.
   const {
     branch: _branch,
     worktreePath: _worktreePath,
     ...draft
-  } = (target.params ?? {}) as {
-    readonly [param: string]: unknown;
-  };
+  } = (target.params ?? {}) as Readonly<Record<string, string | undefined>>;
+
   const routes = state.routes.slice(0, -1);
   routes.push({ name: "Thread", params: { draft } });
+
   if (pathname !== "new/draft") routes.push(target);
+
   return { ...state, index: routes.length - 1, routes };
 }
 
 type LinkState = PartialState<NavigationState>;
+
 type LinkRoute = LinkState["routes"][number];
 
-function isLinkState(value: unknown): value is LinkState {
-  return typeof value === "object" && value !== null && Array.isArray((value as LinkState).routes);
+function isLinkState(value: LinkRoute["state"]): value is LinkState {
+  return Predicate.isObjectOrArray(value) && Array.isArray(value.routes);
 }
 
 /** The first route named one of `names`, at any nesting depth of a parsed link. */
@@ -64,8 +72,10 @@ export function findLinkedRoute(
   for (const route of state?.routes ?? []) {
     if (names.includes(route.name)) return route;
     const nested = isLinkState(route.state) ? findLinkedRoute(route.state, names) : undefined;
+
     if (nested) return nested;
   }
+
   return undefined;
 }
 
@@ -74,30 +84,38 @@ export function findLinkedRoute(
  * navigation state, with the key of the navigator holding it, so an action can be dispatched as
  * that screen would. `focused` says whether it is that navigator's current route.
  */
-export function findStackRoute(
+export function findStackRoute<Name extends keyof ReactNavigation.RootParamList>(
   state: NavigationState | undefined,
-  name: string,
-  accept?: (params: Readonly<Record<string, unknown>> | undefined) => boolean,
+  name: Name,
+  accept?: (params: ReactNavigation.RootParamList[Name] | undefined) => boolean,
 ):
   | { readonly navigatorKey: string; readonly routeKey: string; readonly focused: boolean }
   | undefined {
   if (!state) return undefined;
+
   for (let index = state.routes.length - 1; index >= 0; index -= 1) {
     const route = state.routes[index]!;
+
+    // SAFETY: params are cast only once the route's name matched, and root routes follow RootParamList.
     if (
       route.name === name &&
       (accept === undefined ||
-        accept(route.params as Readonly<Record<string, unknown>> | undefined))
+        accept(route.params as ReactNavigation.RootParamList[Name] | undefined))
     ) {
       return { navigatorKey: state.key, routeKey: route.key, focused: index === state.index };
     }
+
     const nested = route.state;
+
     // Mounted navigators always have keys; a partial state from a link has not been mounted yet.
-    if (typeof nested?.key === "string") {
+    if (Predicate.isString(nested?.key)) {
+      // SAFETY: a nested state with a key belongs to a mounted navigator, which is a full NavigationState.
       const found = findStackRoute(nested as NavigationState, name, accept);
+
       if (found) return found;
     }
   }
+
   return undefined;
 }
 
@@ -108,18 +126,24 @@ export function updateLinkedRoute(
   update: (route: LinkRoute) => LinkRoute,
 ): LinkState | undefined {
   if (!state) return state;
+
   for (const [index, route] of state.routes.entries()) {
     let next: LinkRoute | undefined;
+
     if (names.includes(route.name)) next = update(route);
     else if (isLinkState(route.state)) {
       const nested = updateLinkedRoute(route.state, names, update);
+
       if (nested !== route.state) next = { ...route, state: nested };
     }
+
     if (next) {
       const routes = state.routes.slice();
       routes[index] = next;
+
       return { ...state, routes };
     }
   }
+
   return state;
 }

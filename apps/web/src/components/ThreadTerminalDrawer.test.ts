@@ -29,6 +29,7 @@ it("retains visible output and selection until a replacement subscription receiv
     getSelectionCellCount: vi.fn(() => 8),
     clearSelection: vi.fn(),
   };
+
   const snapshot = {
     threadId: "thread",
     terminalId: "term-1",
@@ -42,10 +43,12 @@ it("retains visible output and selection until a replacement subscription receiv
     label: "Terminal 1",
     updatedAt: "2026-09-05T00:00:00.000Z",
   };
+
   const attached = applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
     type: "snapshot",
     snapshot,
   });
+
   const cursor = synchronizeTerminalOutput(terminal, attached, INITIAL_TERMINAL_OUTPUT_CURSOR);
   expect(terminal.resetAndWrite).toHaveBeenLastCalledWith("host output");
   terminal.resetAndWrite.mockClear();
@@ -55,6 +58,7 @@ it("retains visible output and selection until a replacement subscription receiv
     { ...snapshot, hasRunningSubprocess: false },
     EMPTY_TERMINAL_BUFFER_STATE,
   );
+
   expect(pending.status).toBe("running");
   expect(synchronizeTerminalOutput(terminal, pending, cursor)).toBe(cursor);
   expect(terminal.resetAndWrite).not.toHaveBeenCalled();
@@ -65,6 +69,7 @@ it("retains visible output and selection until a replacement subscription receiv
     type: "snapshot",
     snapshot: { ...snapshot, history: "host output\nobserved output" },
   });
+
   const observedCursor = synchronizeTerminalOutput(terminal, observed, cursor);
   expect(terminal.resetAndWrite).toHaveBeenLastCalledWith("host output\nobserved output");
 
@@ -73,6 +78,7 @@ it("retains visible output and selection until a replacement subscription receiv
     threadId: "thread",
     terminalId: "term-1",
   });
+
   terminal.resetAndWrite.mockClear();
   synchronizeTerminalOutput(terminal, cleared, observedCursor);
   expect(terminal.resetAndWrite).not.toHaveBeenCalled();
@@ -87,6 +93,7 @@ it("reports an attach failure that leaves the output unchanged", () => {
     getSelectionCellCount: vi.fn(() => 8),
     clearSelection: vi.fn(),
   };
+
   const previous = { ...EMPTY_TERMINAL_BUFFER_STATE, error: null };
   const failed = { ...previous, error: "Terminal attach failed" };
 
@@ -113,16 +120,19 @@ it("reports an attach failure that leaves the output unchanged", () => {
     updatedAt: "2026-11-15T00:00:00.000Z",
     error: "Terminal attach failed",
   };
+
   const attached = applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
     type: "snapshot",
     snapshot,
   });
+
   const cursor = synchronizeTerminalSession(
     terminal,
     failed,
     attached,
     INITIAL_TERMINAL_OUTPUT_CURSOR,
   );
+
   terminal.write.mockClear();
   const reconnected = applyTerminalAttachStreamEvent(attached, { type: "snapshot", snapshot });
   synchronizeTerminalSession(terminal, attached, reconnected, cursor);

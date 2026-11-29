@@ -10,6 +10,7 @@ let reducedMotion: MediaQueryList | null = null;
 function updateAnimation(animation: ObservedAnimation) {
   const running =
     animation.intersecting && document.visibilityState === "visible" && !reducedMotion?.matches;
+
   animation.element.style.setProperty("--visible-animation-state", running ? "running" : "paused");
   animation.element.style.setProperty(
     "--visible-animation-will-change",
@@ -25,6 +26,7 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
   if (element === null) return;
   element.style.setProperty("--visible-animation-state", "paused");
   element.style.setProperty("--visible-animation-will-change", "auto");
+
   if (typeof IntersectionObserver === "undefined") return;
 
   if (observer === null) {
@@ -33,8 +35,10 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
     document.addEventListener("visibilitychange", updateAnimations);
     observer = new IntersectionObserver((entries, source) => {
       if (source !== observer) return;
+
       for (const entry of entries) {
         const animation = animations.get(entry.target);
+
         if (!animation) continue;
         animation.intersecting = entry.isIntersecting;
         updateAnimation(animation);
@@ -52,6 +56,7 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
     observer?.unobserve(element);
     element.style.setProperty("--visible-animation-state", "paused");
     element.style.setProperty("--visible-animation-will-change", "auto");
+
     if (animations.size === 0) {
       observer?.disconnect();
       observer = null;

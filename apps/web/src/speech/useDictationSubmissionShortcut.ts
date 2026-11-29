@@ -25,10 +25,13 @@ export function useDictationSubmissionShortcut(input: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown while dictation owns submission
   useEffect(() => {
     if (!input.enabled) return;
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isCommandPaletteOpen()) return;
       const target = event.target;
+
       if (!(target instanceof Element)) return;
+
       if (
         target !== document.body &&
         target !== document.documentElement &&
@@ -39,7 +42,9 @@ export function useDictationSubmissionShortcut(input: {
         return;
       latest.current.onKeyDown(event);
     };
+
     window.addEventListener("keydown", onKeyDown, true);
+
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [input.enabled]);
 }

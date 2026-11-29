@@ -44,20 +44,25 @@ const defaultComponents = {
 function localizedFormatters(locale: string | undefined, timeZone: string | undefined) {
   // DayPicker's grid is always Gregorian, so the month names must be too (fa-IR defaults to Persian).
   const calendar = "gregory";
+
   const caption = new Intl.DateTimeFormat(locale, {
     month: "long",
     year: "numeric",
     calendar,
     timeZone,
   });
+
   const monthDropdown = new Intl.DateTimeFormat(locale, { month: "short", calendar, timeZone });
   const weekday = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone });
+
   const formatters = {
     formatCaption: (month: Date) => caption.format(month),
     formatMonthDropdown: (month: Date) => monthDropdown.format(month),
   };
+
   // Intl has no two-letter weekday, so English keeps DayPicker's own "Mo".
   if (weekday.resolvedOptions().locale.startsWith("en")) return formatters;
+
   return { ...formatters, formatWeekdayName: (day: Date) => weekday.format(day) };
 }
 
@@ -73,6 +78,7 @@ export function Calendar({
   ...props
 }: React.ComponentProps<typeof DayPicker>): React.ReactElement {
   const localized = localizedFormatters(useFormattingLocale(), timeZone);
+
   const defaultClassNames = {
     button_next: buttonClassNames,
     button_previous: buttonClassNames,
@@ -102,16 +108,20 @@ export function Calendar({
     week_number: "size-(--cell-size) p-0 text-xs font-medium text-muted-foreground/72",
     weekday: "size-(--cell-size) p-0 text-xs font-medium text-muted-foreground/72",
   };
+
   const mergedClassNames: typeof defaultClassNames = Object.keys(defaultClassNames).reduce(
     (acc, key) => {
+      // SAFETY: every default key is a DayPicker class name slot, so it indexes the user's classNames.
       const userClass = classNames?.[key as keyof typeof classNames];
+      // SAFETY: `key` comes from Object.keys(defaultClassNames).
       const baseClass = defaultClassNames[key as keyof typeof defaultClassNames];
 
+      // SAFETY: `key` comes from Object.keys(defaultClassNames), and `acc` starts as its copy.
       acc[key as keyof typeof defaultClassNames] = userClass ? cn(baseClass, userClass) : baseClass;
 
       return acc;
     },
-    { ...defaultClassNames } as typeof defaultClassNames,
+    { ...defaultClassNames },
   );
 
   const mergedComponents = {
@@ -132,5 +142,6 @@ export function Calendar({
     ...props,
   };
 
+  // SAFETY: the fields come from Calendar's own DayPicker props; spreading only loses the mode discriminant.
   return <DayPicker {...(dayPickerProps as React.ComponentProps<typeof DayPicker>)} />;
 }

@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { parseUrl } from "@t3tools/shared/url";
+import { Predicate } from "effect";
 
 export interface WorkflowQuestionChoice {
   readonly value: string;
@@ -39,17 +40,25 @@ export interface WorkflowQuestionView {
   readonly links: ReadonlyArray<WorkflowQuestionLink>;
 }
 
-function field(value: unknown, key: string): unknown {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Readonly<Record<string, unknown>>)[key]
-    : undefined;
+function isJsonObject(value: Schema.Json | undefined): value is Schema.JsonObject {
+  return Predicate.isObject(value) && !Array.isArray(value);
 }
 
-const text = (value: unknown): string | null =>
-  typeof value === "string" && value.trim() !== "" ? value : null;
+function isJsonContainer(value: Schema.Json | null): value is Schema.JsonArray | Schema.JsonObject {
+  return Predicate.isObject(value);
+}
+
+// Arrays carry none of the named fields read here, so they read as absent.
+function field(value: Schema.Json | undefined, key: string): Schema.Json | undefined {
+  return isJsonObject(value) ? value[key] : undefined;
+}
+
+const text = (value: Schema.Json | undefined): string | null =>
+  Predicate.isString(value) && value.trim() !== "" ? value : null;
 
 const isWebUrl = (url: string) => {
   const protocol = parseUrl(url)?.protocol;
+
   return protocol === "https:" || protocol === "http:";
 };
 
@@ -61,15 +70,18 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
   const choices = field(question.request, "choices");
   const details = field(question.request, "choiceDetails");
   const links = field(question.request, "links");
+
   const detailOf = (value: string) =>
     Array.isArray(details) ? details.find((detail) => field(detail, "value") === value) : undefined;
+
   return {
     title: text(field(question.request, "title")) ?? question.name,
     choices: Array.isArray(choices)
       ? choices
-          .filter((choice): choice is string => typeof choice === "string")
+          .filter((choice): choice is string => Predicate.isString(choice))
           .map((value) => {
             const detail = detailOf(value);
+
             return {
               value,
               description: text(field(detail, "description")),
@@ -82,7 +94,8 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
       ? links.flatMap((link) => {
           const label = text(field(link, "label"));
           const url = field(link, "url");
-          return label !== null && typeof url === "string" && isWebUrl(url) ? [{ label, url }] : [];
+
+          return label !== null && Predicate.isString(url) && isWebUrl(url) ? [{ label, url }] : [];
         })
       : [],
   };
@@ -92,11 +105,9 @@ export function readWorkflowQuestion(question: WorkflowQuestion): WorkflowQuesti
  * What a run's detail is read again on, out of the live list: the run's last change once it has
  * ended. Steps do not move a run's `updatedAt`, so one under way is read again on any change.
  */
-export function workflowRunRefreshKey(
-  snapshot: WorkflowRunsSnapshot | undefined,
-  runId: string,
-): unknown {
+export function workflowRunRefreshKey(snapshot: WorkflowRunsSnapshot | undefined, runId: string) {
   const run = snapshot?.runs.find((candidate) => candidate.runId === runId);
+
   return run === undefined || run.endedAt === null ? snapshot : run.updatedAt;
 }
 
@@ -141,12 +152,18 @@ const needsPerson = (node: WorkflowRunNode): boolean =>
  * The runs a list shows: without those a workflow skipped as not its to do, unless asked for
  * them. A skipped run that another run invoked stays, as a step of that one.
  */
+interface ListedWorkflowRuns {
+  readonly runs: ReadonlyArray<WorkflowRun>;
+  readonly skipped: number;
+}
+
 export function listedWorkflowRuns(
   runs: ReadonlyArray<WorkflowRun>,
   showSkipped: boolean,
-): { readonly runs: ReadonlyArray<WorkflowRun>; readonly skipped: number } {
+): ListedWorkflowRuns {
   const hidden = (run: WorkflowRun) => run.status === "skipped" && run.parentRunId === null;
   const skipped = runs.filter(hidden).length;
+
   return { runs: showSkipped ? runs : runs.filter((run) => !hidden(run)), skipped };
 }
 
@@ -158,15 +175,19 @@ export function groupWorkflowRuns(
   const listed = new Set(runs.map((run) => run.runId));
   const childrenOf = new Map<string, WorkflowRun[]>();
   const roots: WorkflowRun[] = [];
+
   for (const run of runs) {
     if (run.parentRunId === null || !listed.has(run.parentRunId)) {
       roots.push(run);
       continue;
     }
+
     const siblings = childrenOf.get(run.parentRunId);
+
     if (siblings) siblings.push(run);
     else childrenOf.set(run.parentRunId, [run]);
   }
+
   const node = (run: WorkflowRun): WorkflowRunNode => ({
     run,
     questions: questions.filter((question) => question.runId === run.runId),
@@ -175,29 +196,39 @@ export function groupWorkflowRuns(
       .sort((left, right) => left.startedAt.localeCompare(right.startedAt))
       .map(node),
   });
+
   const needsYou: WorkflowRunNode[] = [];
   const sections = new Map<string, { active: WorkflowRunNode[]; finished: WorkflowRunNode[] }>();
+
   const sectionOf = (name: string) => {
     const known = sections.get(name);
+
     if (known) return known;
     const made = { active: [], finished: [] };
     sections.set(name, made);
+
     return made;
   };
+
   for (const root of roots.map(node)) {
     if (needsPerson(root)) needsYou.push(root);
     else if (root.run.endedAt === null) sectionOf(root.run.workflow).active.push(root);
     else sectionOf(root.run.workflow).finished.push(root);
   }
+
   const registered = new Map(workflows.map((workflow) => [workflow.name, workflow] as const));
   const hasRuns = new Set(runs.map((run) => run.workflow));
   const hasRootRuns = new Set(roots.map((run) => run.workflow));
   const names = [...new Set([...sections.keys(), ...registered.keys(), ...hasRuns])];
+
   const rank = (name: string) => {
     const section = sections.get(name);
+
     if (section !== undefined && section.active.length > 0) return 0;
+
     return section !== undefined && section.finished.length > 0 ? 1 : 2;
   };
+
   return {
     needsYou,
     workflows: names
@@ -236,7 +267,9 @@ export function defaultWorkflowRunId(groups: WorkflowRunGroups): string | null {
   const waiting = flattenWorkflowRunNodes(groups.needsYou).find(
     (node) => node.questions.length > 0 || node.run.status === "paused",
   );
+
   const rest = groups.workflows;
+
   return (
     waiting?.run.runId ??
     rest.find((section) => section.active.length > 0)?.active[0]?.run.runId ??
@@ -254,7 +287,9 @@ export function workflowTriggerLine(
   resolve: MFunctionType = mFallback,
 ): string {
   if (section.triggers === null) return resolve(msg("No longer registered on this server"));
+
   if (section.invokedOnly) return resolve(msg("Runs as part of other workflows"));
+
   return section.triggers.length === 0
     ? resolve(msg("Started by hand"))
     : resolve(msg("Starts on {triggers}", { triggers: section.triggers.join(", ") }));
@@ -271,8 +306,10 @@ export function workflowRunLists(
 ): Readonly<Record<WorkflowListTab, ReadonlyArray<WorkflowRunNode>>> {
   const byChange = (nodes: ReadonlyArray<WorkflowRunNode>) =>
     [...nodes].sort((left, right) => right.run.updatedAt.localeCompare(left.run.updatedAt));
+
   const running = groups.workflows.flatMap((section) => section.active);
   const finished = groups.workflows.flatMap((section) => section.finished);
+
   return {
     "needs-you": byChange(groups.needsYou),
     running: byChange(running),
@@ -313,6 +350,7 @@ function workflowListedKind(
   question: WorkflowQuestion,
 ): string {
   const declared = workflows.find((workflow) => workflow.name === node.run.workflow)?.asks ?? [];
+
   return question.kind !== undefined && declared.some(({ kind }) => kind === question.kind)
     ? question.kind
     : WORKFLOW_OTHER_KIND;
@@ -345,6 +383,7 @@ export function workflowQuestionKinds(
 ): ReadonlyArray<WorkflowQuestionKind> {
   const counts = new Map<string, number>();
   const labels = new Map<string, string>();
+
   for (const { workflows, nodes } of sources) {
     for (const node of flattenWorkflowRunNodes(nodes)) {
       for (const question of node.questions) {
@@ -352,20 +391,25 @@ export function workflowQuestionKinds(
         counts.set(kind, (counts.get(kind) ?? 0) + 1);
       }
     }
+
     for (const workflow of workflows) {
       for (const { kind, label } of workflow.asks ?? []) {
         if (!labels.has(kind)) labels.set(kind, label);
       }
     }
   }
+
   if (picked !== null && !counts.has(picked)) counts.set(picked, 0);
   const other = counts.get(WORKFLOW_OTHER_KIND);
   counts.delete(WORKFLOW_OTHER_KIND);
+
   if (counts.size === 0 && picked === null) return [];
   const order = [...new Set([...labels.keys(), ...counts.keys()])];
+
   return [
     ...order.flatMap((kind) => {
       const count = counts.get(kind);
+
       return count === undefined ? [] : [{ kind, label: labels.get(kind) ?? kind, count }];
     }),
     ...(other === undefined ? [] : [{ kind: WORKFLOW_OTHER_KIND, label: null, count: other }]),
@@ -384,43 +428,59 @@ export function workflowRunAsksKind(
 /** The list to open on: what waits on a person, else what is under way, else everything. */
 export function defaultWorkflowListTab(groups: WorkflowRunGroups): WorkflowListTab {
   if (groups.needsYou.length > 0) return "needs-you";
+
   return groups.workflows.some((section) => section.active.length > 0) ? "running" : "all";
 }
 
 const CHIP_TONES = 5;
 
 /** A workflow's mark in the list: two letters and one of a few colours, the same every time. */
-export function workflowChip(name: string): { readonly letters: string; readonly tone: number } {
+interface WorkflowChip {
+  readonly letters: string;
+  readonly tone: number;
+}
+
+export function workflowChip(name: string): WorkflowChip {
   const parts = name.split(/[^\p{L}\p{N}]+/u).filter((part) => part !== "");
+
   const letters =
     parts.length > 1
       ? `${[...parts[0]!][0]}${[...parts[1]!][0]}`
       : [...(parts[0] ?? name)].slice(0, 2).join("");
+
   let hash = 0;
+
   for (const char of name) hash = (hash * 31 + char.codePointAt(0)!) % 9973;
+
   return { letters: letters.toUpperCase(), tone: hash % CHIP_TONES };
 }
 
 export type WorkflowRunTone = "input" | "failed" | "working" | "quiet" | "done";
 
 /** A run's state as the one word the thread list would use for it. */
+interface WorkflowRunState {
+  readonly word: string;
+  readonly tone: WorkflowRunTone;
+}
+
 export function workflowRunState(
   node: WorkflowRunNode,
   resolve: MFunctionType = mFallback,
-): {
-  readonly word: string;
-  readonly tone: WorkflowRunTone;
-} {
+): WorkflowRunState {
   const { run } = node;
+
   const input = {
     word: resolve(msg("Needs you", { $context: "workflow run status: it waits on a person" })),
     tone: "input",
   } as const;
+
   const working = {
     word: resolve(msg("Working", { $context: "workflow run status" })),
     tone: "working",
   } as const;
+
   if (node.questions.length > 0) return input;
+
   switch (run.status) {
     case "paused":
       return {
@@ -431,13 +491,16 @@ export function workflowRunState(
       return working;
     case "waiting": {
       const detail = run.detail ?? "";
+
       if (detail.startsWith("agent ")) return working;
+
       if (detail.startsWith("sleep ")) {
         return {
           word: resolve(msg("Sleeping", { $context: "workflow run status" })),
           tone: "quiet",
         };
       }
+
       if (detail.startsWith("queue ")) {
         return {
           word: resolve(
@@ -446,10 +509,13 @@ export function workflowRunState(
           tone: "quiet",
         };
       }
+
       // Something below it holds it up; say that, not that it idles.
       if (node.children.some(needsPerson)) return input;
+
       return { word: resolve(msg("Waiting", { $context: "workflow run status" })), tone: "quiet" };
     }
+
     case "completed":
       return { word: resolve(msg("Done", { $context: "workflow run status" })), tone: "done" };
     case "stopped":
@@ -471,17 +537,22 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: MFunctionType = m
   const { run } = node;
   const detail = run.detail?.trim() ?? "";
   const asked = node.questions[0];
+
   if (asked !== undefined) {
     const more = node.questions.length - 1;
     const question = readWorkflowQuestion(asked).title;
+
     return more > 0
       ? resolve(msg("Asks: {question} and {more} more", { question, more }))
       : resolve(msg("Asks: {question}", { question }));
   }
+
   const below = flattenWorkflowRunNodes(node.children);
+
   const holding = below.find(
     (child) => child.questions.length > 0 || child.run.status === "paused",
   );
+
   switch (run.status) {
     case "paused":
       return detail === "" ? resolve(msg("A step failed")) : firstLine(detail);
@@ -491,31 +562,40 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: MFunctionType = m
       if (holding !== undefined) {
         return `${holding.run.title}: ${workflowRunNow(holding, resolve)}`;
       }
+
       if (detail.startsWith("agent ")) {
         return resolve(msg("{step} is working", { step: detail.slice(6) }));
       }
+
       if (detail.startsWith("sleep ")) {
         return resolve(msg("Sleeping at {step}", { step: detail.slice(6) }));
       }
+
       if (detail.startsWith("queue ")) {
         return resolve(msg("Queued for {pool}", { pool: detail.slice(6) }));
       }
+
       if (below.some((child) => child.run.endedAt === null)) {
         const open = below.filter((child) => child.run.endedAt === null);
+
         return open.length === 1
           ? resolve(msg("Runs {run}", { run: open[0]!.run.title }))
           : resolve(msg("{count} runs under way", { count: open.length }));
       }
+
       return detail === ""
         ? resolve(msg("Waiting", { $context: "what a workflow run is doing now" }))
         : resolve(msg("Waiting for {step}", { step: detail }));
     case "completed": {
       const line = workflowResultLines(run.result)[0];
+
       if (line === undefined) {
         return resolve(msg("Finished", { $context: "what a workflow run is doing now" }));
       }
+
       return firstLine(line.label === null ? line.value : `${line.label}: ${line.value}`);
     }
+
     case "stopped":
     case "skipped":
     case "cancelled":
@@ -528,11 +608,14 @@ export function workflowResultLines(
   result: WorkflowRun["result"],
 ): ReadonlyArray<{ readonly label: string | null; readonly value: string }> {
   if (result === null) return [];
-  if (typeof result !== "object") return [{ label: null, value: String(result) }];
+
+  if (!Predicate.isObject(result)) return [{ label: null, value: String(result) }];
+
   if (Array.isArray(result)) return [{ label: null, value: JSON.stringify(result) }];
+
   return Object.entries(result).map(([label, value]) => ({
     label,
-    value: typeof value === "string" ? value : JSON.stringify(value),
+    value: Predicate.isString(value) ? value : JSON.stringify(value),
   }));
 }
 
@@ -593,17 +676,21 @@ export function buildWorkflowTimeline(input: {
       .filter((child) => child.parentRunId === input.run.runId && child.parentStep !== null)
       .map((child) => [child.parentStep, child] as const),
   );
+
   const startMs = Date.parse(input.run.startedAt);
+
   // A caller's clock can be a minute old. Now is never before anything the run has done.
   const nowMs = Math.max(
     input.nowMs,
     startMs,
     ...input.steps.map((step) => Date.parse(step.endedAt ?? step.startedAt)),
   );
+
   const endMs = input.run.endedAt === null ? nowMs : Date.parse(input.run.endedAt);
   const rows: WorkflowTimelineRow[] = [];
   const beats: WorkflowBeat[] = [];
   let quick: WorkflowStep[] = [];
+
   const flush = () => {
     if (quick.length === 0) return;
     rows.push({
@@ -614,25 +701,31 @@ export function buildWorkflowTimeline(input: {
     });
     quick = [];
   };
+
   for (const step of input.steps) {
     // The step that started an invoked run is told by the wait that follows it.
     if (step.kind === "step" && step.name.endsWith("/start")) {
       if (childByStep.has(step.name.slice(0, -"/start".length))) continue;
     }
+
     const stepStart = Date.parse(step.startedAt);
     const stepEnd = step.endedAt === null ? nowMs : Date.parse(step.endedAt);
     const childRun = step.kind === "wait" ? (childByStep.get(step.name) ?? null) : null;
+
     // A place given at once is bookkeeping too; a wait for one is a beat.
     const isBeat =
       (step.kind !== "step" && step.kind !== "queue") ||
       step.status !== "completed" ||
       step.attempts > 1 ||
       stepEnd - stepStart >= QUICK_STEP_MS;
+
     if (!isBeat) {
       quick.push(step);
       continue;
     }
+
     flush();
+
     const beat: WorkflowBeat = {
       kind: childRun === null ? step.kind : "run",
       name: step.name,
@@ -651,12 +744,16 @@ export function buildWorkflowTimeline(input: {
       childRun,
       parallel: false,
     };
+
     beats.push(beat);
     rows.push(beat);
   }
+
   flush();
+
   const overlaps = (left: WorkflowBeat, right: WorkflowBeat) =>
     left !== right && left.startMs < openEnd(right) && right.startMs < openEnd(left);
+
   return {
     rows: rows.map((row) =>
       row.kind === "quick"
@@ -683,7 +780,8 @@ export function workflowAnswer(result: WorkflowStep["result"]): {
   readonly answeredAt: string | null;
 } | null {
   const choice = field(result, "choice");
-  return typeof choice === "string"
+
+  return Predicate.isString(choice)
     ? {
         choice,
         reason: text(field(result, "reason")),
@@ -701,8 +799,9 @@ export function workflowWithdrawal(
   const withdrawn = field(result, "withdrawn");
   const by = field(withdrawn, "by");
   const reason = field(withdrawn, "reason");
-  return typeof by === "string"
-    ? { by, reason: typeof reason === "string" && reason.trim() !== "" ? reason : null }
+
+  return Predicate.isString(by)
+    ? { by, reason: Predicate.isString(reason) && reason.trim() !== "" ? reason : null }
     : null;
 }
 
@@ -731,33 +830,48 @@ export function buildWorkflowFeed(timeline: WorkflowTimeline): ReadonlyArray<Wor
   const rows: WorkflowFeedRow[] = [];
   let together: WorkflowBeat[] = [];
   let until = 0;
+
   const flush = () => {
     if (together.length === 1) rows.push(together[0]!);
     else if (together.length > 1) rows.push({ kind: "together", beats: together });
     together = [];
   };
+
   for (const row of timeline.rows) {
     if (row.kind === "quick") {
       flush();
       rows.push(row);
       continue;
     }
+
     if (together.length > 0 && row.parallel && row.startMs < until) {
       together.push(row);
       until = Math.max(until, openEnd(row));
       continue;
     }
+
     flush();
     together = [row];
     until = openEnd(row);
   }
+
   flush();
+
   return rows;
 }
 
 /** The steps of a feed that take a place in the run's flow: every beat, in order. */
 const beatsOf = (rows: ReadonlyArray<WorkflowFeedRow>) =>
-  rows.flatMap((row) => (row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row]));
+  rows.flatMap((row) => {
+    switch (row.kind) {
+      case "quick":
+        return [];
+      case "together":
+        return row.beats;
+      default:
+        return [row];
+    }
+  });
 
 /**
  * The step a paused run stopped at: the last that failed, unless the run went on after it, since
@@ -769,12 +883,15 @@ export function workflowPausedBeat(
 ): WorkflowBeat | null {
   if (status !== "paused") return null;
   const failed = beatsOf(rows).findLast((beat) => beat.status === "failed");
+
   if (failed === undefined) return null;
+
   const wentOn = rows.some((row) =>
     row.kind === "together"
       ? row.beats.some((beat) => beat !== failed && beat.startMs >= failed.endMs)
       : row !== failed && row.startMs >= failed.endMs,
   );
+
   return wentOn ? null : failed;
 }
 
@@ -791,24 +908,31 @@ export function workflowFlowFocus(input: {
 }): string | null {
   const beats = beatsOf(input.rows);
   const asked = input.questions[0];
+
   if (asked !== undefined) {
     const at = beats.find(
       (beat) =>
         beat.kind === "ask" && beat.status === "running" && input.questions.includes(beat.name),
     );
+
     return at === undefined ? `question:${asked}` : `step:${at.name}`;
   }
+
   if (input.status === "paused") {
     const failed = workflowPausedBeat(input.rows, input.status);
+
     return failed === null ? "pause" : `step:${failed.name}`;
   }
+
   if (input.ended) return "end";
   const last = beats.findLast((beat) => beat.status === "running") ?? beats.at(-1);
+
   return last === undefined ? null : `step:${last.name}`;
 }
 
 const FACT_LENGTH = 48;
 const FACTS_SHOWN = 6;
+
 // A string this long is the agent talking, not a fact about its work.
 const PROSE_LENGTH = 80;
 
@@ -818,18 +942,24 @@ const words = (key: string) =>
     .replace(/[_-]+/g, " ")
     .toLowerCase();
 
-function factValue(value: unknown): string | null {
-  if (typeof value === "boolean") return value ? "yes" : "no";
-  if (typeof value === "number") return String(value);
-  if (typeof value === "string") {
+function factValue(value: Schema.Json): string | null {
+  if (Predicate.isBoolean(value)) return value ? "yes" : "no";
+
+  if (Predicate.isNumber(value)) return String(value);
+
+  if (Predicate.isString(value)) {
     const text = value.trim();
+
     return text !== "" && text.length <= FACT_LENGTH && !text.includes("\n") ? text : null;
   }
+
   if (Array.isArray(value) && value.length > 0 && value.length <= 4) {
     const parts = value.map(factValue);
     const joined = parts.join(", ");
+
     return parts.every((part) => part !== null) && joined.length <= FACT_LENGTH ? joined : null;
   }
+
   return null;
 }
 
@@ -837,34 +967,44 @@ function factValue(value: unknown): string | null {
  * What an agent step has to say for itself: its words, and the short facts of its result. With no
  * closing words kept, the longest piece of prose in the result stands in for them.
  */
-export function workflowAgentSummary(beat: Pick<WorkflowBeat, "result" | "said">): {
+interface WorkflowAgentSummary {
   readonly said: string | null;
   readonly facts: ReadonlyArray<{ readonly label: string; readonly value: string }>;
-} {
+}
+
+export function workflowAgentSummary(
+  beat: Pick<WorkflowBeat, "result" | "said">,
+): WorkflowAgentSummary {
   const { result } = beat;
   const kept = beat.said?.trim() ?? "";
-  if (typeof result === "string") {
+
+  if (Predicate.isString(result)) {
     return { said: kept !== "" ? kept : result.trim() === "" ? null : result.trim(), facts: [] };
   }
-  if (result === null || typeof result !== "object" || Array.isArray(result)) {
+
+  if (!isJsonContainer(result)) {
     return { said: kept === "" ? null : kept, facts: [] };
   }
+
   const entries = Object.entries(result);
+
   const prose =
     kept !== ""
       ? null
       : (entries
           .filter(
             (entry): entry is [string, string] =>
-              typeof entry[1] === "string" && entry[1].trim().length >= PROSE_LENGTH,
+              Predicate.isString(entry[1]) && entry[1].trim().length >= PROSE_LENGTH,
           )
           .slice()
           .sort((left, right) => right[1].length - left[1].length)[0] ?? null);
+
   return {
     said: kept !== "" ? kept : (prose?.[1].trim() ?? null),
     facts: entries
       .flatMap(([key, value]) => {
         const text = factValue(value);
+
         return text === null ? [] : [{ label: words(key), value: text }];
       })
       .slice(0, FACTS_SHOWN),
@@ -879,10 +1019,12 @@ export function workflowSaidStart(said: string, limit: number): string | null {
   if (said.length <= limit) return null;
   const paragraphs = said.split(/\n{2,}/);
   let kept = paragraphs[0]!;
+
   for (const paragraph of paragraphs.slice(1)) {
     if (kept.length + paragraph.length + 2 > limit) break;
     kept = `${kept}\n\n${paragraph}`;
   }
+
   // One paragraph that runs on is cut at a word, which can still split markup but not a word.
   // Text with no space before the limit, such as Chinese, is cut at the limit, never inside a
   // surrogate pair.
@@ -893,6 +1035,7 @@ export function workflowSaidStart(said: string, limit: number): string | null {
     const end = space > 0 ? space : highSurrogateLast ? limit - 1 : limit;
     kept = `${kept.slice(0, end)}…`;
   }
+
   return kept === said ? null : kept;
 }
 
@@ -916,7 +1059,8 @@ export function workflowReferencePullRequest(reference: WorkflowRunSubject): Pul
 /** A reference's thread, when it is one, in the run's own environment. */
 export function workflowReferenceThreadId(reference: WorkflowRunSubject): string | null {
   const threadId = field(reference.address, "threadId");
-  return reference.kind === WorkflowReferenceKind.thread && typeof threadId === "string"
+
+  return reference.kind === WorkflowReferenceKind.thread && Predicate.isString(threadId)
     ? threadId
     : null;
 }
@@ -927,11 +1071,15 @@ export function workflowReferenceThreadId(reference: WorkflowRunSubject): string
  */
 export function workflowReferenceLabel(reference: WorkflowRunSubject): string {
   const pullRequest = workflowReferencePullRequest(reference);
+
   if (pullRequest !== null) return `#${pullRequest.number}`;
   const issue = workflowReferenceIssue(reference);
+
   if (issue !== null) return /^\d+$/.test(issue.key) ? `#${issue.key}` : issue.key;
+
   if (reference.title !== "") return reference.title;
   const url = reference.url === null ? null : parseUrl(reference.url);
+
   return url?.host ?? reference.kind;
 }
 
@@ -948,8 +1096,11 @@ export function workflowStepTime(ms: number, resolve: MFunctionType = mFallback)
   if (ms < 9_950 && ms % 1000 !== 0) {
     return resolve(msg("{seconds}s", { seconds: (Math.max(ms, 100) / 1000).toFixed(1) }));
   }
+
   const seconds = Math.round(ms / 1000);
+
   if (seconds < 60) return resolve(msg("{seconds}s", { seconds }));
+
   return formatDuration(ms, resolve);
 }
 
@@ -962,6 +1113,7 @@ export function workflowOneLine(text: string): string {
   let fence: string | null = null;
   let fenceQuoteDepth = 0;
   let indented: string | undefined;
+
   const line =
     text
       .split("\n")
@@ -970,7 +1122,9 @@ export function workflowOneLine(text: string): string {
         const quoteDepth = quote.replace(/[^>]/g, "").length;
         const content = candidate.slice(quote.length);
         const [, marker, rest] = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/.exec(content) ?? [];
+
         if (quoteDepth < fenceQuoteDepth) fence = null;
+
         if (fence !== null) {
           if (
             quoteDepth === fenceQuoteDepth &&
@@ -979,27 +1133,35 @@ export function workflowOneLine(text: string): string {
           ) {
             fence = null;
           }
+
           return false;
         }
+
         if (marker !== undefined && !(marker[0] === "`" && rest?.includes("`"))) {
           fence = marker;
           fenceQuoteDepth = quoteDepth;
+
           return false;
         }
+
         if (
           /^\s*$/.test(content) ||
           /^ {0,3}#{1,6}(?:[ \t]|\r?$)/.test(content) ||
           /^[ \t]*\|/.test(candidate)
         )
           return false;
+
         if (!/^(?: {4}| {0,3}\t)/.test(content)) return true;
         indented ??= candidate;
+
         return false;
       })
       ?.trim() ??
     indented?.trim() ??
     "";
+
   const code: string[] = [];
+
   const plain = line
     .replace(/^(?:>\s*)+/, "")
     .replace(/^([-*]|\d+\.)\s+/, "")
@@ -1008,6 +1170,8 @@ export function workflowOneLine(text: string): string {
     .replace(/(?<![\p{L}\p{M}\p{N}_/])(__|_)(\S(?:.*?\S)?)\1(?![\p{L}\p{M}\p{N}_/])/gu, "$2")
     .replace(/(\*\*|\*)(\S(?:.*?\S)?)\1/g, "$2")
     .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
+
   const end = plain.search(/[.!?](\s|$)/);
+
   return end === -1 ? plain : plain.slice(0, end + 1);
 }

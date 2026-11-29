@@ -37,16 +37,19 @@ import {
 } from "./sheet-paint";
 import { externalUrl } from "./links";
 import { bufferedViewport, cachedViewport, retainCachedViewport } from "./sheet-viewport";
+import { Match } from "effect";
 
 const isSupersededError = Schema.is(SupersededError);
 
 type Client = ReturnType<typeof createWorkerClient<SheetMethods>>;
+
 type Opened = {
   engine: Client;
   tabs: readonly SheetTab[];
   layout: SheetLayout;
   target?: CellAddr | undefined;
 };
+
 export default function Spreadsheet(props: {
   bytes: ArrayBuffer;
   view: WorkbookView;
@@ -60,13 +63,17 @@ export default function Spreadsheet(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Open the workbook worker and cancel workbook and sheet requests when the source changes or unmounts.
   useEffect(() => {
     const controller = new AbortController();
+
     const worker = new Worker(new URL("./spreadsheet.worker.ts", import.meta.url), {
       type: "module",
     });
+
     const engine = createWorkerClient<SheetMethods>(worker);
+
     const fail = (cause: unknown) => {
       if (!controller.signal.aborted) onError(cause);
     };
+
     worker.addEventListener("error", fail);
     worker.addEventListener("messageerror", fail);
     const bytes = source.slice(0);
@@ -84,18 +91,21 @@ export default function Spreadsheet(props: {
         );
       })
       .catch(fail);
+
     return () => {
       controller.abort();
       picking.current?.abort();
       engine.close();
     };
   }, [source, view, onDetails, onError]);
+
   const show = (sheet: number, target?: CellAddr) => {
     if (!preview) return;
     const { opened } = preview;
     picking.current?.abort();
     // The previous reply may have queued a state update that React has yet to commit.
     setPreview(preview);
+
     if (sheet === opened.layout.info.activeSheet) return;
     const controller = new AbortController();
     picking.current = controller;
@@ -109,8 +119,10 @@ export default function Spreadsheet(props: {
           setPreview({ opened, error: m(msg("This sheet could not be opened.")) });
       });
   };
+
   if (!preview) return <FileSurfaceLoading />;
   const { opened, error } = preview;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {error ? <FileSurfaceNotice>{error}</FileSurfaceNotice> : null}
@@ -121,6 +133,7 @@ export default function Spreadsheet(props: {
         initialCell={opened.target}
         onNavigate={(name, cell) => {
           const tab = opened.tabs.find((tab) => tab.name.toLowerCase() === name.toLowerCase());
+
           if (tab) show(tab.index, cell);
         }}
       />
@@ -132,19 +145,19 @@ export default function Spreadsheet(props: {
           // Focus moves before the worker confirms the selected sheet.
           const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
           const current = Array.from(buttons).findIndex((button) => button === event.target);
-          const next =
-            event.key === "ArrowRight"
-              ? (current + 1) % opened.tabs.length
-              : event.key === "ArrowLeft"
-                ? (current + opened.tabs.length - 1) % opened.tabs.length
-                : event.key === "Home"
-                  ? 0
-                  : event.key === "End"
-                    ? opened.tabs.length - 1
-                    : -1;
+
+          const next = Match.value(event.key).pipe(
+            Match.when("ArrowRight", () => (current + 1) % opened.tabs.length),
+            Match.when("ArrowLeft", () => (current + opened.tabs.length - 1) % opened.tabs.length),
+            Match.when("Home", () => 0),
+            Match.when("End", () => opened.tabs.length - 1),
+            Match.orElse(() => -1),
+          );
+
           if (next < 0) return;
           event.preventDefault();
           const tab = opened.tabs[next];
+
           if (tab) show(tab.index);
           buttons[next]?.focus();
         }}
@@ -194,8 +207,10 @@ function SpreadsheetGrid(props: {
     const space = spacer.current;
     const columns = columnHeaderBand.current;
     const rows = rowHeaderBand.current;
+
     if (!root || !target || !space || !columns || !rows) return;
     const context = target.getContext("2d");
+
     if (!context) return;
     const controller = new AbortController();
     let info = layout.info;
@@ -212,6 +227,7 @@ function SpreadsheetGrid(props: {
     let sent = 0;
     let received = 0;
     let drag = false;
+
     let resizing:
       | {
           axis: "row" | "column";
@@ -222,6 +238,7 @@ function SpreadsheetGrid(props: {
           delta: number;
         }
       | undefined;
+
     let resizingPending = false;
     let header: "row" | "column" | "all" | undefined;
     let pressed: { row: number; col: number } | undefined;
@@ -233,10 +250,13 @@ function SpreadsheetGrid(props: {
     let reachY = 0;
     let readController: AbortController | undefined;
     const range = () => coverMerges(normalizeRange(selection), layout.merges);
+
     const at = (cell: { row: number; col: number }) => {
       const merge = layout.merges.find((item) => contains(item, cell));
+
       return selectionAt(merge ? { row: merge.top, col: merge.left } : cell);
     };
+
     const schedule = () => {
       if (raf || controller.signal.aborted) return;
       raf = requestAnimationFrame(() => {
@@ -244,24 +264,29 @@ function SpreadsheetGrid(props: {
         paint();
       });
     };
+
     const resizeArea = () => {
       const width = Math.min(
         (end?.x ?? Infinity) + (painted?.frame.frozen.width ?? 0),
         Math.max(info.contentWidth, chartWidth, reachX, left + root.clientWidth) + root.clientWidth,
       );
+
       const height = Math.min(
         (end?.y ?? Infinity) + (painted?.frame.frozen.height ?? 0),
         Math.max(info.contentHeight, chartHeight, reachY, top + root.clientHeight) +
           root.clientHeight,
       );
+
       space.style.width = `${headers.width + width}px`;
       space.style.height = `${headers.height + height}px`;
     };
+
     const paint = () => {
       const ratio = window.devicePixelRatio || 1;
       const width = root.clientWidth;
       const height = root.clientHeight;
       const size = { width: width - headers.width, height: height - headers.height };
+
       if (size.width <= 0 || size.height <= 0) return;
       columns.style.width = `${size.width}px`;
       rows.style.height = `${size.height}px`;
@@ -270,6 +295,7 @@ function SpreadsheetGrid(props: {
       resizeArea();
       const viewport = { x: left, y: top, ...size };
       drawn = painted ? cachedViewport(painted.frame.viewport, viewport) : viewport;
+
       const input: SheetFrameRequest = {
         sheet,
         x: left,
@@ -279,7 +305,9 @@ function SpreadsheetGrid(props: {
         offset: { x: 0, y: 0 },
         wider: bufferedViewport(viewport),
       };
+
       const key = JSON.stringify(input);
+
       const needsFrame =
         !painted ||
         requested === "" ||
@@ -288,6 +316,7 @@ function SpreadsheetGrid(props: {
         painted.request.width !== size.width ||
         painted.request.height !== size.height ||
         painted.request.ratio !== ratio;
+
       if (needsFrame && key !== requested) {
         requested = key;
         sent += 1;
@@ -297,14 +326,19 @@ function SpreadsheetGrid(props: {
           .then((reply) => {
             if (order < received || controller.signal.aborted) {
               reply?.bitmap.close();
+
               return;
             }
+
             received = order;
+
             if (!reply) {
               if (requested === key) requested = "";
               setNotice(m(msg("These cells could not be drawn. Try scrolling to another area.")));
+
               return;
             }
+
             if (
               painted &&
               retainCachedViewport(painted.frame.viewport, reply.viewport, {
@@ -315,9 +349,12 @@ function SpreadsheetGrid(props: {
               })
             ) {
               reply.bitmap.close();
+
               if (requested === key) requested = JSON.stringify(painted.request);
+
               return;
             }
+
             setNotice("");
             painted?.frame.bitmap.close();
             painted = { request: input, frame: reply };
@@ -331,6 +368,7 @@ function SpreadsheetGrid(props: {
             }
           });
       }
+
       if (
         target.width !== Math.round(width * ratio) ||
         target.height !== Math.round(height * ratio)
@@ -340,11 +378,14 @@ function SpreadsheetGrid(props: {
         target.style.width = `${width}px`;
         target.style.height = `${height}px`;
       }
+
       if (!painted) {
         context.fillStyle = "#fff";
         context.fillRect(0, 0, target.width, target.height);
+
         return;
       }
+
       paintCells(context, painted, { ratio, headers, ...drawn, ...size });
       grid =
         painted.frame.grid &&
@@ -352,6 +393,7 @@ function SpreadsheetGrid(props: {
           x: painted.frame.viewport.x - drawn.x,
           y: painted.frame.viewport.y - drawn.y,
         });
+
       if (!grid) return;
       const anchor = selection.anchor;
       paintSelection(context, {
@@ -366,6 +408,7 @@ function SpreadsheetGrid(props: {
         ),
       });
       paintHeaders(context, { grid, ratio, headers, width, height, selected: range() });
+
       if (resizing) {
         const edge = resizing.edge + resizing.delta;
         context.save();
@@ -374,6 +417,7 @@ function SpreadsheetGrid(props: {
         context.lineWidth = 1;
         context.setLineDash([4, 3]);
         context.beginPath();
+
         if (resizing.axis === "column") {
           context.moveTo(edge + headers.width, 0);
           context.lineTo(edge + headers.width, height);
@@ -381,10 +425,12 @@ function SpreadsheetGrid(props: {
           context.moveTo(0, edge + headers.height);
           context.lineTo(width, edge + headers.height);
         }
+
         context.stroke();
         context.restore();
       }
     };
+
     const read = () => {
       const focus = selection.focus;
       setActive(focus);
@@ -392,12 +438,14 @@ function SpreadsheetGrid(props: {
       readController = new AbortController();
       const top = Math.max(0, focus.row - 5);
       const left = Math.max(0, focus.col - 3);
+
       const range = {
         top,
         left,
         bottom: Math.min(lastCell.row, top + 10),
         right: Math.min(lastCell.col, left + 6),
       };
+
       void engine
         .call("cells", { sheet, range }, { key: "reader", signal: readController.signal })
         .then((rows) => {
@@ -410,11 +458,13 @@ function SpreadsheetGrid(props: {
         })
         .catch(() => undefined);
     };
+
     const select = (next: Selection) => {
       selection = next;
       read();
       schedule();
     };
+
     const reveal = () => {
       const cell = selection.focus;
       void engine
@@ -422,8 +472,10 @@ function SpreadsheetGrid(props: {
         .then((position) => {
           if (!position || controller.signal.aborted) return;
           const panes = painted?.frame.frozen ?? { width: 0, height: 0 };
+
           const place = (start: number, next: number, current: number, visible: number) =>
             start < current ? start : next > current + visible ? next - visible : current;
+
           const x =
             cell.col < info.frozenCols
               ? left
@@ -433,6 +485,7 @@ function SpreadsheetGrid(props: {
                   left,
                   root.clientWidth - headers.width - panes.width,
                 );
+
           const y =
             cell.row < info.frozenRows
               ? top
@@ -442,6 +495,7 @@ function SpreadsheetGrid(props: {
                   top,
                   root.clientHeight - headers.height - panes.height,
                 );
+
           reachX = Math.max(reachX, x + root.clientWidth);
           reachY = Math.max(reachY, y + root.clientHeight);
           resizeArea();
@@ -450,40 +504,49 @@ function SpreadsheetGrid(props: {
         })
         .catch(() => undefined);
     };
+
     const hit = (event: PointerEvent) => {
       if (!grid) return;
       const rect = target.getBoundingClientRect();
       const x = event.clientX - rect.left - headers.width;
       const y = event.clientY - rect.top - headers.height;
       const frame = painted?.frame;
+
       if (
         frame &&
         ((x >= frame.frozen.width && x < frame.frozen.width + frame.viewport.x - drawn.x) ||
           (y >= frame.frozen.height && y < frame.frozen.height + frame.viewport.y - drawn.y))
       )
         return;
+
       const cell = cellAtPoint(
         grid,
         Math.max(0, Math.min(x, root.clientWidth - headers.width - 1)),
         Math.max(0, Math.min(y, root.clientHeight - headers.height - 1)),
       );
+
       return cell ? { cell, x, y } : undefined;
     };
+
     const resizeHit = (event: PointerEvent) => {
       if (!grid || resizingPending) return;
       const rect = target.getBoundingClientRect();
       const x = event.clientX - rect.left - headers.width;
       const y = event.clientY - rect.top - headers.height;
+
       const axis: "row" | "column" | undefined =
         x >= 0 && y < 0 ? "column" : y >= 0 && x < 0 ? "row" : undefined;
+
       if (!axis) return;
       const offsets = axis === "column" ? grid.colOffsets : grid.rowOffsets;
       const indices = axis === "column" ? grid.colIndices : grid.rowIndices;
       const start = axis === "column" ? grid.startCol : grid.startRow;
       const point = axis === "column" ? x : y;
+
       for (let i = 1; i < offsets.length; i++) {
         const edge = offsets[i]!;
         const size = edge - offsets[i - 1]!;
+
         if (edge > 0 && size > 0 && Math.abs(point - edge) <= 4)
           return {
             axis,
@@ -495,9 +558,11 @@ function SpreadsheetGrid(props: {
           } satisfies NonNullable<typeof resizing>;
       }
     };
+
     const pointerDown = (event: PointerEvent) => {
       if (event.button !== 0 || resizingPending || resizing) return;
       const track = resizeHit(event);
+
       if (track) {
         event.preventDefault();
         root.focus({ preventScroll: true });
@@ -505,15 +570,19 @@ function SpreadsheetGrid(props: {
         resizing = track;
         pressed = undefined;
         schedule();
+
         return;
       }
+
       const found = hit(event);
+
       if (!found) return;
       root.focus({ preventScroll: true });
       root.setPointerCapture(event.pointerId);
       drag = true;
       header = found.x < 0 ? (found.y < 0 ? "all" : "row") : found.y < 0 ? "column" : undefined;
       pressed = header ? undefined : found.cell;
+
       if (found.x < 0 && found.y < 0)
         select({ anchor: { row: lastCell.row, col: lastCell.col }, focus: { row: 0, col: 0 } });
       else if (found.x < 0)
@@ -528,18 +597,23 @@ function SpreadsheetGrid(props: {
         });
       else select(event.shiftKey ? extendTo(selection, found.cell) : at(found.cell));
     };
+
     const pointerMove = (event: PointerEvent) => {
       if (resizing) {
         if (event.pointerId !== resizing.pointerId) return;
         const point = resizing.axis === "column" ? event.clientX : event.clientY;
         resizing.delta = Math.round(point - resizing.start);
         schedule();
+
         return;
       }
+
       const hovered = resizeHit(event);
       root.style.cursor = hovered ? (hovered.axis === "column" ? "col-resize" : "row-resize") : "";
+
       if (!drag) return;
       const found = hit(event);
+
       if (found && header !== "all")
         select(
           extendTo(selection, {
@@ -548,6 +622,7 @@ function SpreadsheetGrid(props: {
           }),
         );
     };
+
     const pointerUp = (event: PointerEvent) => {
       if (resizing) {
         if (event.pointerId !== resizing.pointerId) return;
@@ -556,6 +631,7 @@ function SpreadsheetGrid(props: {
         root.style.cursor = "";
         root.releasePointerCapture(event.pointerId);
         schedule();
+
         if (track.delta === 0) return;
         resizingPending = true;
         setNotice(m(msg("Resizing preview...")));
@@ -586,30 +662,41 @@ function SpreadsheetGrid(props: {
           .finally(() => {
             resizingPending = false;
           });
+
         return;
       }
+
       drag = false;
       const found = hit(event);
+
       if (!found || !pressed || found.cell.row !== pressed.row || found.cell.col !== pressed.col)
         return;
       const cell = at(found.cell).anchor;
       const list = painted?.frame;
+
       if (!list) return;
+
       const link = hyperlinkAtCell(
         { width: 0, height: 0, commands: [], hyperlinks: [...list.hyperlinks] },
         cell.row,
         cell.col,
       );
+
       if (!link) return;
       const url = safeExternalHyperlink(link);
       const safe = url && externalUrl(url);
+
       if (safe) {
         window.open(safe, "_blank", "noopener,noreferrer");
+
         return;
       }
+
       const internal =
         link.location && parseHyperlinkLocation(link.location, info.sheetNames[sheet] ?? "");
+
       if (!internal) return;
+
       if (internal.sheetName.toLowerCase() !== (info.sheetNames[sheet] ?? "").toLowerCase())
         navigate.current(internal.sheetName, { row: internal.row, col: internal.col });
       else {
@@ -617,22 +704,28 @@ function SpreadsheetGrid(props: {
         reveal();
       }
     };
+
     const copy = () => {
       const used = layout.used;
       const selected = range();
+
       const clipped = {
         ...selected,
         bottom: Math.min(selected.bottom, Math.max(selected.top, used?.bottom ?? 0)),
         right: Math.min(selected.right, Math.max(selected.left, used?.right ?? 0)),
       };
+
       if ((clipped.bottom - clipped.top + 1) * (clipped.right - clipped.left + 1) > 200_000) {
         setNotice(m(msg("Select fewer than 200,000 cells to copy.")));
+
         return;
       }
+
       void engine
         .call("copy", { sheet, range: clipped }, { signal: controller.signal })
         .then((text) => {
           if (text === undefined) throw new Error("No cells");
+
           return navigator.clipboard.writeText(text);
         })
         .catch(() => {
@@ -640,29 +733,38 @@ function SpreadsheetGrid(props: {
             setNotice(m(msg("The selected cells could not be copied.")));
         });
     };
+
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape" && (resizing || event.repeat)) {
         event.preventDefault();
         event.stopPropagation();
+
         if (!resizing) return;
         root.releasePointerCapture(resizing.pointerId);
         resizing = undefined;
         root.style.cursor = "";
         schedule();
+
         return;
       }
+
       const command = event.ctrlKey || event.metaKey;
+
       if (command && event.key.toLowerCase() === "c") {
         event.preventDefault();
         copy();
+
         return;
       }
+
       if (event.key === "Tab" || event.altKey || event.isComposing) return;
+
       const action = selectionKeyReducer(selection, event, {
         rows: Math.max((layout.used?.bottom ?? 0) + 1, selection.focus.row + 1),
         cols: Math.max((layout.used?.right ?? 0) + 1, selection.focus.col + 1),
         rowsPerPage: Math.max(1, Math.floor((root.clientHeight - headerHeight) / 20)),
       });
+
       if (action.type !== "move") return;
       event.preventDefault();
       select(
@@ -674,6 +776,7 @@ function SpreadsheetGrid(props: {
       );
       reveal();
     };
+
     const cancel = (event: PointerEvent) => {
       if (resizing && event.pointerId !== resizing.pointerId) return;
       drag = false;
@@ -682,9 +785,11 @@ function SpreadsheetGrid(props: {
       root.style.cursor = "";
       schedule();
     };
+
     const leave = () => {
       if (!drag && !resizing) root.style.cursor = "";
     };
+
     root.addEventListener("scroll", schedule);
     root.addEventListener("keydown", key);
     root.addEventListener("pointerdown", pointerDown);
@@ -697,12 +802,15 @@ function SpreadsheetGrid(props: {
     window.addEventListener("resize", schedule);
     resizeArea();
     root.scrollTo({ left, top });
+
     if (initialCell) {
       selection = at(initialCell);
       reveal();
     }
+
     read();
     schedule();
+
     return () => {
       controller.abort();
       readController?.abort();
@@ -720,6 +828,7 @@ function SpreadsheetGrid(props: {
       root.removeEventListener("pointerleave", leave);
     };
   }, [engine, layout, initialCell]);
+
   return (
     <div className="relative flex min-h-0 flex-1">
       <div

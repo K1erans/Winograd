@@ -34,6 +34,7 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { downloadMedia, readMediaPng } from "./mediaContent";
+import { Predicate, Match } from "effect";
 
 export interface MediaActionSource {
   readonly kind: "image" | "video";
@@ -57,63 +58,85 @@ function allowsHostMedia(session: SessionGrantInput | null) {
 function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
   if (environmentId === null) return true;
   const result = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
-  return result._tag !== "Failure" && allowsHostMedia(AsyncResult.getOrElse(result, () => null));
+
+  return (
+    !Predicate.isTagged(result, "Failure") &&
+    allowsHostMedia(AsyncResult.getOrElse(result, () => null))
+  );
 }
 
 export function useMediaActions(source: MediaActionSource) {
   const hostEnvironmentId =
     source.asset &&
-    (source.asset.resource._tag === "workspace-file" || source.asset.resource._tag === "media-file")
+    (Predicate.isTagged(source.asset.resource, "workspace-file") ||
+      Predicate.isTagged(source.asset.resource, "media-file"))
       ? source.asset.environmentId
       : null;
+
   const fileSession = useEnvironmentQuery(
     hostEnvironmentId === null ? null : environmentSession.sessionStateAtom(hostEnvironmentId),
   );
+
   const canReadMedia =
     hostEnvironmentId === null ||
     (fileSession.error === null && fileSession.data !== null && allowsHostMedia(fileSession.data));
+
   const assertCanReadMedia = () => {
     if (!canReadHostMedia(hostEnvironmentId)) {
       throw new Error(m(msg("This connection cannot read host files.")));
     }
   };
+
   const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     reportFailure: false,
     refresh: true,
   });
+
   const actionUrl = async () => {
     assertCanReadMedia();
+
     if (!source.asset) {
       if (!source.src) {
         throw new Error(m(msg("This media is unavailable. Try reopening the preview.")));
       }
+
       return source.src;
     }
+
     const { environmentId, resource } = source.asset;
     const connection = readPreparedConnection(environmentId);
+
     if (!connection) throw new Error(m(msg("Reconnect to this environment and try again.")));
     const result = await createAssetUrl({ environmentId, input: { resource } });
-    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+
+    if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
     assertCanReadMedia();
     const url = resolveAssetUrl(connection.httpBaseUrl, result.value.relativeUrl);
+
     if (!url) throw new Error(m(msg("The environment returned an invalid media URL.")));
+
     return url;
   };
+
   const save = async () => {
     await downloadMedia(await actionUrl(), mediaFileName(source));
   };
+
   const copyImage = async () => {
     assertCanReadMedia();
+
     if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
       throw new Error(
         m(msg("Image copying is unavailable. Use a secure browser connection or save the image.")),
       );
     }
+
     // Start the clipboard write in the user gesture; fetching/decoding may finish later.
     await navigator.clipboard.write([
       new ClipboardItem({ "image/png": actionUrl().then(readMediaPng) }),
     ]);
   };
+
   return { save, copyImage, canReadMedia, assertCanReadMedia };
 }
 
@@ -134,26 +157,33 @@ export function MediaActions({
 
   const showMenu = async (position: { x: number; y: number }, menuSource: ContextMenuSource) => {
     const api = readLocalApi();
+
     if (!api || menuOpen.current) return;
     menuOpen.current = true;
     setTooltipOpen(false);
     let failureTitle = m(msg("Could not open media menu"));
     let progressToast: ReturnType<typeof toastManager.add> | undefined;
+
     const result = await settlePromise(async () => {
       const isImage = source.kind === "image";
       const unavailable = !canReadMedia || (source.src === null && source.asset === undefined);
+
       const canCopyImage =
         typeof navigator !== "undefined" &&
         Boolean(navigator.clipboard?.write) &&
         typeof ClipboardItem !== "undefined";
+
       const items: ContextMenuItem<MediaActionId>[] = [];
+
       if (reference?.kind === "file") {
         items.push({ id: "copy-full-path", label: m(msg("Copy full path")) });
+
         if (reference.relativePath)
           items.push({ id: "copy-relative-path", label: m(msg("Copy relative path")) });
       } else if (reference?.kind === "url") {
         items.push({ id: "copy-url", label: m(msg("Copy URL")) });
       }
+
       if (source.onOpenFile)
         items.push({
           id: "open-file",
@@ -165,6 +195,7 @@ export function MediaActions({
         label: isImage ? m(msg("Save image")) : m(msg("Save video")),
         disabled: unavailable,
       });
+
       if (source.kind === "image") {
         items.push({
           id: "copy-image",
@@ -174,23 +205,20 @@ export function MediaActions({
       }
 
       const action = await api.contextMenu.show(items, position, menuSource);
+
       if (!action) return;
-      failureTitle =
-        action === "copy-full-path"
-          ? m(msg("Could not copy full path"))
-          : action === "copy-relative-path"
-            ? m(msg("Could not copy relative path"))
-            : action === "copy-url"
-              ? m(msg("Could not copy url"))
-              : action === "open-file"
-                ? m(msg("Could not open in file viewer"))
-                : action === "save"
-                  ? isImage
-                    ? m(msg("Could not save image"))
-                    : m(msg("Could not save video"))
-                  : action === "copy-image"
-                    ? m(msg("Could not copy image"))
-                    : m(msg("Could not complete media action"));
+      failureTitle = Match.value(action).pipe(
+        Match.when("copy-full-path", () => m(msg("Could not copy full path"))),
+        Match.when("copy-relative-path", () => m(msg("Could not copy relative path"))),
+        Match.when("copy-url", () => m(msg("Could not copy url"))),
+        Match.when("open-file", () => m(msg("Could not open in file viewer"))),
+        Match.when("save", () =>
+          isImage ? m(msg("Could not save image")) : m(msg("Could not save video")),
+        ),
+        Match.when("copy-image", () => m(msg("Could not copy image"))),
+        Match.orElse(() => m(msg("Could not complete media action"))),
+      );
+
       const text =
         action === "copy-full-path" && reference?.kind === "file"
           ? reference.path
@@ -199,9 +227,11 @@ export function MediaActions({
             : action === "copy-url" && reference?.kind === "url"
               ? reference.url
               : undefined;
+
       if (text !== undefined) {
         const clipboardText =
           reference?.kind === "file" ? formatFilePathForClipboard(text, reference.path) : text;
+
         await writeTextToClipboard(
           clipboardText,
           reference?.kind === "file"
@@ -233,16 +263,20 @@ export function MediaActions({
         toastManager.close(progressToast);
       }
     });
+
     if (AsyncResult.isFailure(result)) {
       const error = squashAtomCommandFailure(result);
+
       const toast = stackedThreadToast({
         type: "error",
         title: failureTitle,
         description: thrownErrorMessage(error, m) ?? m(msg("The media action failed.")),
       });
+
       if (progressToast) toastManager.update(progressToast, toast);
       else toastManager.add(toast);
     }
+
     menuOpen.current = false;
   };
 

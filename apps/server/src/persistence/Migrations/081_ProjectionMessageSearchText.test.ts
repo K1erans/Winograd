@@ -3,11 +3,13 @@ import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../Migrations.ts";
 
 const createdAt = "2026-10-01T00:00:00.000Z";
+
 const quote = serializeAssistantCitation({
   version: 1,
   environmentId: EnvironmentId.make("environment:local"),
@@ -20,8 +22,10 @@ const quote = serializeAssistantCitation({
   prefix: "beacon01",
   suffix: "harbor",
 });
+
 const readable =
   "A lighthouse guides ships safely through the darkness.\nComment: what are you talking about";
+
 const indexed = (sql: SqlClient.SqlClient, phrase: string) =>
   sql<{ readonly message_id: string }>`
     SELECT messages.message_id
@@ -38,7 +42,8 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* runMigrations({ toMigrationInclusive: 80 });
-        const insertMessage = (messageId: string, text: unknown) => sql`
+
+        const insertMessage = (messageId: string, text: Schema.Json) => sql`
           INSERT INTO orchestration_v2_projection_messages (
             message_id, thread_id, role, streaming, created_at, updated_at, payload_json
           ) VALUES (
@@ -46,6 +51,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
             ${JSON.stringify({ text })}
           )
         `;
+
         yield* insertMessage("quoted", `${quote} quiet silver lantern`);
         yield* insertMessage("plain", "quiet silver lantern");
         yield* insertMessage("invalid", "[Assistant quote](t3-citation://v1/not-a-citation)");
@@ -73,10 +79,12 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
         assert.deepEqual(yield* runMigrations({ toMigrationInclusive: 81 }), [
           [81, "ProjectionMessageSearchText"],
         ]);
+
         const rows = yield* sql<{
           readonly message_id: string;
           readonly search_text: string | null;
         }>`SELECT message_id, search_text FROM orchestration_v2_projection_messages`;
+
         const searchText = new Map(rows.map((row) => [row.message_id, row.search_text]));
         assert.equal(searchText.get("quoted"), `${readable} quiet silver lantern`);
         assert.isNull(searchText.get("plain"));

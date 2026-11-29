@@ -13,7 +13,9 @@ const domTests = ["src/preview/PickPreload.test.ts"];
 // Install only bundle externals; the server bundle already carries its dependency tree.
 const isMainProcessExternal = (id: string) =>
   id === "electron" || id.startsWith("electron/") || isDesktopRuntimeExternalDependency(id);
+
 const shouldLaunchElectronAfterPack = process.env.T3CODE_DESKTOP_DEV === "1";
+
 // tsdown runs onSuccess through a shell. dash forks instead of exec'ing the last command, which
 // would leave an `sh` between `vp pack` and the supervisor and hide `vp pack` dying from it.
 const devElectronCommand =
@@ -21,6 +23,7 @@ const devElectronCommand =
   NodeOS.platform() === "win32"
     ? "node scripts/dev-electron.mjs"
     : "exec node scripts/dev-electron.mjs";
+
 const publicConfigDefine = {
   __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
     repoEnv.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
@@ -39,9 +42,12 @@ const pageWorldFunction = (): Rolldown.Plugin => ({
   async load(id) {
     if (!PAGE_WORLD_MODULE.test(id)) return null;
     const bundle = await Rolldown.rolldown({ input: id, platform: "browser" });
+
     try {
       const { output } = await bundle.generate({ format: "iife", name: "pageWorld" });
+
       for (const file of await bundle.watchFiles) this.addWatchFile(file);
+
       return `export function installPageWorld(host) {\n${output[0].code}\nreturn pageWorld.installPageWorld(host);\n}\n`;
     } finally {
       await bundle.close();
@@ -88,23 +94,40 @@ export default defineConfig({
     },
   },
   pack: [
-    {
-      format: "cjs",
-      outDir: "dist-electron",
-      dts: false,
-      sourcemap: true,
-      outExtensions: () => ({ js: ".cjs" }),
-      define: publicConfigDefine,
-      outputOptions: { codeSplitting: false },
-      entry: ["src/main.ts"],
-      clean: true,
-      deps: {
-        alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
-        neverBundle: isMainProcessExternal,
-        onlyBundle: false,
-      },
-      ...(shouldLaunchElectronAfterPack ? { onSuccess: devElectronCommand } : {}),
-    },
+    shouldLaunchElectronAfterPack
+      ? {
+          format: "cjs",
+          outDir: "dist-electron",
+          dts: false,
+          sourcemap: true,
+          outExtensions: () => ({ js: ".cjs" }),
+          define: publicConfigDefine,
+          outputOptions: { codeSplitting: false },
+          entry: ["src/main.ts"],
+          clean: true,
+          deps: {
+            alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
+            neverBundle: isMainProcessExternal,
+            onlyBundle: false,
+          },
+          onSuccess: devElectronCommand,
+        }
+      : {
+          format: "cjs",
+          outDir: "dist-electron",
+          dts: false,
+          sourcemap: true,
+          outExtensions: () => ({ js: ".cjs" }),
+          define: publicConfigDefine,
+          outputOptions: { codeSplitting: false },
+          entry: ["src/main.ts"],
+          clean: true,
+          deps: {
+            alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
+            neverBundle: isMainProcessExternal,
+            onlyBundle: false,
+          },
+        },
     {
       format: "cjs",
       outDir: "dist-electron",

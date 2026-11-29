@@ -8,7 +8,9 @@ type WasmFunction = (...args: number[]) => number;
 
 function decodeWasmDataUrl(dataUrl: string): Uint8Array {
   const encoded = dataUrl.split(",", 2)[1];
+
   if (!encoded) throw new Error("The vendored Ghostty WASM data URL is invalid");
+
   return Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
 }
 
@@ -17,32 +19,45 @@ describe("vendored libghostty-vt WebAssembly", () => {
     const wasm = decodeWasmDataUrl(wasmDataUrl);
     expect(wasm.byteLength).toBeLessThan(750_000);
 
+    // SAFETY: Uint8Array.from allocates a fresh ArrayBuffer, never a SharedArrayBuffer.
     const result = await WebAssembly.instantiate(wasm.buffer as ArrayBuffer, {
       env: { log: () => {} },
     });
+
     const instance = result instanceof WebAssembly.Instance ? result : result.instance;
+    // SAFETY: the vendored libghostty-vt module always exports its linear memory as `memory`.
     const memory = instance.exports.memory as WebAssembly.Memory;
+
     const call = (name: string, ...args: number[]) =>
+      // SAFETY: the named exports called here are libghostty-vt functions taking and returning i32 values.
       (instance.exports[name] as WasmFunction)(...args);
+
     const out = call("ghostty_wasm_alloc_u8_array", 8);
     expect(call("ghostty_build_info", 10, out)).toBe(0);
     const view = new DataView(memory.buffer, out, 8);
+
     const embeddedRevision = new TextDecoder().decode(
       new Uint8Array(memory.buffer, view.getUint32(0, true), view.getUint32(4, true)),
     );
+
     call("ghostty_wasm_free_u8_array", out, 8);
     expect(embeddedRevision).toBe(pinnedVersion.trim());
   });
 
   it("routes terminal-generated replies through the shared callback table", async () => {
     const mainResult = await WebAssembly.instantiate(
+      // SAFETY: Uint8Array.from allocates a fresh ArrayBuffer, never a SharedArrayBuffer.
       decodeWasmDataUrl(wasmDataUrl).buffer as ArrayBuffer,
       { env: { log: () => {} } },
     );
+
     const main = mainResult instanceof WebAssembly.Instance ? mainResult : mainResult.instance;
+    // SAFETY: the vendored libghostty-vt module always exports its linear memory as `memory`.
     const memory = main.exports.memory as WebAssembly.Memory;
     let reply = "";
+
     const trampolineResult = await WebAssembly.instantiate(
+      // SAFETY: Uint8Array.from allocates a fresh ArrayBuffer, never a SharedArrayBuffer.
       decodeWasmDataUrl(writePtyWasmDataUrl).buffer as ArrayBuffer,
       {
         env: {
@@ -52,13 +67,18 @@ describe("vendored libghostty-vt WebAssembly", () => {
         },
       },
     );
+
     const trampoline =
       trampolineResult instanceof WebAssembly.Instance
         ? trampolineResult
         : trampolineResult.instance;
+
+    // SAFETY: libghostty-vt exports its indirect function table for host callbacks.
     const table = main.exports.__indirect_function_table as WebAssembly.Table;
     const callbackIndex = table.length;
+    // SAFETY: the trampoline module exports `ghostty_write_pty` as a wasm function.
     table.grow(1, trampoline.exports.ghostty_write_pty as CallableFunction);
+    // SAFETY: the named exports called here are libghostty-vt functions taking and returning i32 values.
     const call = (name: string, ...args: number[]) => (main.exports[name] as WasmFunction)(...args);
     const options = call("ghostty_wasm_alloc_u8_array", 8);
     const optionsView = new DataView(memory.buffer, options, 8);

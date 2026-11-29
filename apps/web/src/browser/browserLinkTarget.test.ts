@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { resolveLinkTarget } from "./browserLinkTarget";
 
-const settings = vi.hoisted(() => ({ browserLinkTarget: "system" as BrowserLinkTarget }));
+interface LinkSettingsFixture {
+  browserLinkTarget: BrowserLinkTarget;
+}
+
+const settings = vi.hoisted((): LinkSettingsFixture => ({ browserLinkTarget: "system" }));
 
 vi.mock("~/hooks/useSettings", () => ({
   ensureClientSettingsHydrated: vi.fn(async () => undefined),

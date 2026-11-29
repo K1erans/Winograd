@@ -1,6 +1,7 @@
 import { observeResize } from "~/lib/observeResize";
 import { shouldAnimateComposerRestingTransition } from "../composerFooterLayout";
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { Predicate } from "effect";
 
 const COMPOSER_RESTING_TRANSITION_CLEANUP_BUFFER_MS = 50;
 const COMPOSER_RESTING_TRANSITION_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
@@ -17,6 +18,7 @@ export function useComposerRestingTransition(
   const isCollapsedRef = useRef(isCollapsed);
   const previousCollapsedRef = useRef(isCollapsed);
   const previousHeightRef = useRef<number | null>(null);
+
   const previousContentOffsetsRef = useRef<{
     promptFromTop: number | null;
     promptHeight: number | null;
@@ -32,6 +34,7 @@ export function useComposerRestingTransition(
     controlsFromLeft: null,
     surfaceBottomInset: null,
   });
+
   const animationRef = useRef<Animation | null>(null);
   const animationTargetHeightRef = useRef<number | null>(null);
   const contentAnimationsRef = useRef<Animation[]>([]);
@@ -77,6 +80,7 @@ export function useComposerRestingTransition(
   const transitionToCurrentGeometry = (stateChanged: boolean) => {
     const element = elementRef.current;
     const surface = element?.querySelector<HTMLElement>('[data-chat-composer-surface="true"]');
+
     if (!element || !surface) return;
 
     const nextIsCollapsed = isCollapsedRef.current;
@@ -85,48 +89,62 @@ export function useComposerRestingTransition(
       Array.from(element.querySelectorAll<HTMLElement>(selector)).find(
         (candidate) => candidate.getClientRects().length > 0,
       ) ?? null;
+
     const prompt = visibleTransitionElement(
       '[data-composer-prompt-surface="true"], [data-chat-composer-transition-prompt="true"]',
     );
+
     const action = visibleTransitionElement('[data-chat-composer-transition-actions="true"]');
     const footer = element.querySelector<HTMLElement>('[data-chat-composer-footer="true"]');
     const continuousControls = element.dataset.inlineRestingControls === "true";
+
     const controls = nextIsCollapsed
       ? restingControlsRef.current
       : element.querySelector<HTMLElement>('[data-chat-composer-controls="footer"]');
 
     const interruptedAnimation = animationRef.current;
+
     const interruptedPromptTop = interruptedAnimation
       ? (prompt?.getBoundingClientRect().top ?? null)
       : null;
+
     const interruptedActionTop = interruptedAnimation
       ? (action?.getBoundingClientRect().top ?? null)
       : null;
+
     const interruptedControlsLeft = interruptedAnimation
       ? (controls?.getBoundingClientRect().left ?? null)
       : null;
+
     const interruptedControlsTop = interruptedAnimation
       ? (controls?.getBoundingClientRect().top ?? null)
       : null;
+
     const interruptedHeight = interruptedAnimation ? element.getBoundingClientRect().height : null;
     const interruptedTargetHeight = animationTargetHeightRef.current;
-    const interruptedCurrentTime =
-      typeof interruptedAnimation?.currentTime === "number"
-        ? interruptedAnimation.currentTime
-        : null;
+
+    const interruptedCurrentTime = Predicate.isNumber(interruptedAnimation?.currentTime)
+      ? interruptedAnimation.currentTime
+      : null;
+
     const interruptedDuration = interruptedAnimation?.effect?.getComputedTiming().duration;
+
     if (transitionCleanupTimeoutRef.current !== null) {
       window.clearTimeout(transitionCleanupTimeoutRef.current);
       transitionCleanupTimeoutRef.current = null;
     }
+
     interruptedAnimation?.cancel();
     animationRef.current = null;
+
     for (const animation of contentAnimationsRef.current) animation.cancel();
     contentAnimationsRef.current = [];
+
     if (stateChanged) {
       for (const animation of stateChangeAnimationsRef.current) animation.cancel();
       stateChangeAnimationsRef.current = [];
     }
+
     clearTransitionStyles();
 
     const nextRect = element.getBoundingClientRect();
@@ -138,9 +156,11 @@ export function useComposerRestingTransition(
     const overlay = element.closest<HTMLElement>('[data-chat-composer-overlay="true"]');
     const overlayRect = overlay?.getBoundingClientRect();
     const overlayHeight = overlayRect?.height ?? null;
+
     if (overlayHeight !== null) {
       onOverlayHeightChange(overlayHeight);
     }
+
     const nextPromptRect = prompt?.getBoundingClientRect() ?? null;
     const nextPromptTop = nextPromptRect?.top ?? null;
     const nextActionTop = action?.getBoundingClientRect().top ?? null;
@@ -148,8 +168,10 @@ export function useComposerRestingTransition(
     const nextControlsTop = nextControlsRect?.top ?? null;
     const footerBottom = footer ? nextRect.bottom - footer.getBoundingClientRect().bottom : 1;
     const previousHeight = interruptedHeight ?? previousHeightRef.current;
+
     const targetChanged =
       interruptedTargetHeight === null || Math.abs(interruptedTargetHeight - nextHeight) >= 0.5;
+
     const shouldAnimate = shouldAnimateComposerRestingTransition({
       hasCompletedInitialLayout: hasCompletedInitialLayoutRef.current,
       stateChanged,
@@ -163,11 +185,13 @@ export function useComposerRestingTransition(
       Math.abs(previousHeight - nextHeight) >= 0.5
     ) {
       const remainingDuration =
-        typeof interruptedDuration === "number" && interruptedCurrentTime !== null
+        Predicate.isNumber(interruptedDuration) && interruptedCurrentTime !== null
           ? Math.max(1, interruptedDuration - interruptedCurrentTime)
           : animationDurationMs;
+
       const duration =
         interruptedHeight !== null && !targetChanged ? remainingDuration : animationDurationMs;
+
       element.style.overflow = "clip";
       surface.style.height = "100%";
 
@@ -184,6 +208,7 @@ export function useComposerRestingTransition(
         footer.style.top = "auto";
         footer.style.bottom = `${String(footerBottom)}px`;
         footer.style.height = "3rem";
+
         if (nextIsCollapsed) {
           footer.style.left = "auto";
           footer.style.right = "1px";
@@ -201,26 +226,33 @@ export function useComposerRestingTransition(
           fill: "both",
         },
       );
+
       animationRef.current = animation;
       animationTargetHeightRef.current = nextHeight;
 
       const animatedRect = element.getBoundingClientRect();
+
       const previousBottom =
         overlayRect && previousContentOffsetsRef.current.surfaceBottomInset !== null
           ? overlayRect.bottom - previousContentOffsetsRef.current.surfaceBottomInset
           : animatedRect.bottom;
+
       const bottomShift = previousBottom - animatedRect.bottom;
+
       const previousPromptTop =
         interruptedPromptTop ??
         (previousContentOffsetsRef.current.promptFromTop === null
           ? null
           : animatedRect.top + bottomShift + previousContentOffsetsRef.current.promptFromTop);
+
       const previousActionTop =
         interruptedActionTop ??
         (previousContentOffsetsRef.current.actionFromBottom === null
           ? null
           : previousBottom - previousContentOffsetsRef.current.actionFromBottom);
+
       const contentAnimations: Animation[] = [];
+
       const animateContentPosition = (
         content: HTMLElement | null,
         previousTop: number | null,
@@ -230,6 +262,7 @@ export function useComposerRestingTransition(
         const rect = content.getBoundingClientRect();
         const offset = previousTop - rect.top;
         const offsetX = previousLeft === null ? 0 : previousLeft - rect.left;
+
         if (Math.abs(offset) < 0.5 && Math.abs(offsetX) < 0.5) return;
         contentAnimations.push(
           content.animate(
@@ -241,27 +274,33 @@ export function useComposerRestingTransition(
           ),
         );
       };
+
       animateContentPosition(prompt, previousPromptTop);
       animateContentPosition(action, previousActionTop);
+
       if (continuousControls) {
         const previousControlsTop =
           interruptedControlsTop ??
           (previousContentOffsetsRef.current.controlsFromBottom === null
             ? null
             : previousBottom - previousContentOffsetsRef.current.controlsFromBottom);
+
         const previousControlsLeft =
           interruptedControlsLeft ??
           (previousContentOffsetsRef.current.controlsFromLeft === null
             ? null
             : animatedRect.left + previousContentOffsetsRef.current.controlsFromLeft);
+
         animateContentPosition(controls, previousControlsTop, previousControlsLeft);
       }
+
       contentAnimationsRef.current = contentAnimations;
 
       if (stateChanged) {
         const stateChangeAnimations: Animation[] = [];
 
         const previousPromptHeight = previousContentOffsetsRef.current.promptHeight;
+
         if (
           !nextIsCollapsed &&
           prompt &&
@@ -287,10 +326,12 @@ export function useComposerRestingTransition(
         const arrivingControls = nextIsCollapsed
           ? restingControlsRef.current
           : element.querySelector<HTMLElement>('[data-chat-composer-controls="footer"]');
+
         if (arrivingControls && !continuousControls) {
           const drift = nextIsCollapsed
             ? -COMPOSER_RESTING_CONTROLS_ARRIVAL_DRIFT_PX
             : COMPOSER_RESTING_CONTROLS_ARRIVAL_DRIFT_PX;
+
           stateChangeAnimations.push(
             arrivingControls.animate(
               [
@@ -314,6 +355,7 @@ export function useComposerRestingTransition(
           : Array.from(
               element.querySelectorAll<HTMLElement>('[data-chat-composer-expanded-image="true"]'),
             );
+
         for (const imagePreview of arrivingImagePreviews) {
           stateChangeAnimations.push(
             imagePreview.animate([{ opacity: 0 }, { opacity: 1 }], {
@@ -324,24 +366,30 @@ export function useComposerRestingTransition(
             }),
           );
         }
+
         stateChangeAnimationsRef.current = stateChangeAnimations;
       }
 
       const finishTransition = (cancelAnimations: boolean) => {
         if (animationRef.current !== animation) return;
+
         if (transitionCleanupTimeoutRef.current !== null) {
           window.clearTimeout(transitionCleanupTimeoutRef.current);
           transitionCleanupTimeoutRef.current = null;
         }
+
         if (cancelAnimations) {
           animation.cancel();
+
           for (const contentAnimation of contentAnimationsRef.current) {
             contentAnimation.cancel();
           }
+
           for (const stateChangeAnimation of stateChangeAnimationsRef.current) {
             stateChangeAnimation.cancel();
           }
         }
+
         animationRef.current = null;
         animationTargetHeightRef.current = null;
         contentAnimationsRef.current = [];
@@ -349,6 +397,7 @@ export function useComposerRestingTransition(
         animation.cancel();
         clearTransitionStyles();
       };
+
       void animation.finished.catch(() => undefined).then(() => finishTransition(false));
       // A suspended document timeline can leave `finished` pending while
       // these measurement styles remain active. Wall-clock cleanup makes
@@ -385,6 +434,7 @@ export function useComposerRestingTransition(
       if (transitionLayoutRequestRef.current !== requestId) return;
       transitionToCurrentGeometry(stateChanged);
     });
+
     return () => {
       if (transitionLayoutRequestRef.current === requestId) {
         transitionLayoutRequestRef.current += 1;
@@ -395,32 +445,41 @@ export function useComposerRestingTransition(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes composer and body resize to record geometry and retarget a running animation
   useLayoutEffect(() => {
     const element = elementRef.current;
+
     if (!element) return;
 
     const body = element.querySelector<HTMLElement>('[data-chat-composer-body="true"]');
+
     return observeResize(body ? [element, body] : element, (entries) => {
       if (animationRef.current) {
         if (body && entries.some((entry) => entry.target === body)) {
           transitionToCurrentGeometry(false);
         }
+
         return;
       }
+
       const elementRect = element.getBoundingClientRect();
+
       const visibleTransitionElement = (selector: string) =>
         Array.from(element.querySelectorAll<HTMLElement>(selector)).find(
           (candidate) => candidate.getClientRects().length > 0,
         ) ?? null;
+
       const promptRect = visibleTransitionElement(
         '[data-composer-prompt-surface="true"], [data-chat-composer-transition-prompt="true"]',
       )?.getBoundingClientRect();
+
       const actionTop = visibleTransitionElement(
         '[data-chat-composer-transition-actions="true"]',
       )?.getBoundingClientRect().top;
+
       const controlsRect = (
         isCollapsedRef.current
           ? restingControlsRef.current
           : visibleTransitionElement('[data-chat-composer-controls="footer"]')
       )?.getBoundingClientRect();
+
       previousHeightRef.current = elementRect.height;
       previousContentOffsetsRef.current = {
         promptFromTop: promptRect === undefined ? null : promptRect.top - elementRect.top,
@@ -440,16 +499,20 @@ export function useComposerRestingTransition(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the cleanup timer, cancels Web Animations and strips inline transition styles on unmount
   useEffect(() => {
     hasCompletedInitialLayoutRef.current = true;
+
     return () => {
       if (transitionCleanupTimeoutRef.current !== null) {
         window.clearTimeout(transitionCleanupTimeoutRef.current);
         transitionCleanupTimeoutRef.current = null;
       }
+
       animationRef.current?.cancel();
       animationRef.current = null;
       animationTargetHeightRef.current = null;
+
       for (const animation of contentAnimationsRef.current) animation.cancel();
       contentAnimationsRef.current = [];
+
       for (const animation of stateChangeAnimationsRef.current) animation.cancel();
       stateChangeAnimationsRef.current = [];
       clearTransitionStyles();

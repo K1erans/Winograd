@@ -24,7 +24,9 @@ export function GuideNotes({
   className?: string;
 }) {
   const gt = useGT();
+
   if (notes.length === 0) return null;
+
   return (
     <section className={cn("flex min-w-0 flex-col gap-2", className)}>
       <h4 className="flex items-baseline justify-between gap-2 text-xs font-medium text-foreground">

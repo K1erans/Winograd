@@ -10,6 +10,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+
 vi.mock(import("./CommandOutputPanel"), () => ({
   useCommandOutputStreaming: () => true,
   CommandOutputPanel: () => <div>Command output stream</div>,
@@ -21,6 +22,7 @@ import { ThreadNow } from "./ThreadNow";
 
 it("opens full command details for short labels and keeps pending tasks current", async () => {
   const command = "python3 audit.py -j 6\n> scratch/audit.log 2>&1";
+
   const commandItem = (status: "running" | "completed") => ({
     id: TurnItemId.make("bash-1"),
     threadId: ThreadId.make("thread"),
@@ -40,6 +42,7 @@ it("opens full command details for short labels and keeps pending tasks current"
     input: command,
     output: "Command running in background with ID: native-task",
   });
+
   const view = (
     description?: string,
     status: "running" | "completed" = "completed",
@@ -82,6 +85,7 @@ it("opens full command details for short labels and keeps pending tasks current"
       })}
     />
   );
+
   await using screen = await render(view("Audit"));
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   await vi.waitFor(() => expect(page.getByRole("dialog").element().textContent).toContain(command));
@@ -128,6 +132,7 @@ it("gives a subagent the same status as the background work line", async () => {
       })}
     />,
   );
+
   await expect.element(page.getByText("Waiting · Review refactor diffs")).toBeVisible();
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   await expect
@@ -137,6 +142,7 @@ it("gives a subagent the same status as the background work line", async () => {
 
 it("offers to open a subagent running in a linked environment", async () => {
   const remoteItemId = TurnItemId.make("subagent-item-1");
+
   await using screen = await render(
     <ThreadNow
       attention={null}
@@ -191,6 +197,7 @@ it("offers to open a subagent running in a linked environment", async () => {
       })}
     />,
   );
+
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   await expect
     .element(page.getByRole("dialog").getByRole("button", { name: "Open subagent" }))

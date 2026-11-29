@@ -110,6 +110,7 @@ const layerRelayApi = Layer.mergeAll(
 );
 
 const CloudMintKeyPair = Alchemy.KeyPair("CloudMintKeyPair");
+
 const ApnsDeliveryJobSigningSecret = Alchemy.makeRandom("ApnsDeliveryJobSigningSecret", {
   bytes: 32,
 });
@@ -146,6 +147,7 @@ export const layer = Api.make(
     const observability = yield* RelayObservability;
 
     const apnsEnabled = yield* Config.Boolean("APNS_ENABLED").pipe(Config.withDefault(true));
+
     const apnsCredentials = apnsEnabled
       ? {
           environment: yield* Config.schema(RelayConfiguration.ApnsEnvironment, "APNS_ENVIRONMENT"),
@@ -155,12 +157,14 @@ export const layer = Api.make(
           privateKey: yield* Config.Redacted("APNS_PRIVATE_KEY"),
         }
       : null;
+
     const fcmServiceAccount = Option.getOrUndefined(
       Option.filter(
         yield* Config.option(Config.Redacted("FCM_SERVICE_ACCOUNT")),
         (value) => Redacted.value(value).trim().length > 0,
       ),
     );
+
     const apnsDeliveryJobSigningSecret = yield* randomApnsDeliveryJobSigningSecret;
     const apnsDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(apnsDeliveryQueue);
     const fcmDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(fcmDeliveryQueue);
@@ -168,18 +172,21 @@ export const layer = Api.make(
     const clerkSecretKey = yield* Config.Redacted("CLERK_SECRET_KEY");
     const clerkPublishableKey = yield* Config.String("CLERK_PUBLISHABLE_KEY");
     const clerkJwtAudience = yield* Config.String("CLERK_JWT_AUDIENCE");
+
     const clerkWebhookSigningSecret = Option.getOrUndefined(
       Option.filter(
         yield* Config.option(Config.Redacted("CLERK_WEBHOOK_SIGNING_SECRET")),
         (value) => Redacted.value(value).trim().length > 0,
       ),
     );
+
     const t3ChatLinkSecret = Option.getOrUndefined(
       Option.filter(
         yield* Config.option(Config.Redacted("T3CHAT_LINK_SECRET")),
         (value) => Redacted.value(value).trim().length > 0,
       ),
     );
+
     const t3ChatBaseUrl = yield* Config.String("T3CHAT_URL").pipe(
       Config.withDefault("https://t3.chat"),
     );
@@ -187,6 +194,7 @@ export const layer = Api.make(
     const cloudMintPrivateKey = yield* cloudMintKeyPair.privateKey;
     const cloudMintPublicKey = yield* cloudMintKeyPair.publicKey;
     const hyperdrive = yield* Cloudflare.Hyperdrive.Connect(yield* RelayDb.RelayHyperdrive);
+
     // Named statements collide behind Hyperdrive transaction pooling (Effect-TS/effect#8320); use unnamed statements.
     const db = yield* Drizzle.Postgres(hyperdrive.connectionString, {
       client: { prepare: false },
@@ -198,11 +206,14 @@ export const layer = Api.make(
     const managedEndpointDnsBinding = yield* Cloudflare.DNS.ReadWriteDns(managedEndpointZone);
     const managedEndpointZoneName = yield* managedEndpointZone.name;
     const managedEndpointCleanupMode = yield* RelayConfiguration.managedEndpointCleanupModeConfig;
+
     const legacyManagedEndpointCleanupMode =
       yield* RelayConfiguration.legacyManagedEndpointCleanupModeConfig;
+
     const legacyTunnelGraceMinutes = Option.getOrUndefined(
       yield* RelayConfiguration.legacyTunnelGraceMinutesConfig,
     );
+
     // Endpoint keys and their hashes differ by stage, including in shared accounts.
     const hookRateLimit = yield* Cloudflare.RateLimit("HOOK_RATE_LIMIT", {
       namespaceId: 1001,
@@ -211,6 +222,7 @@ export const layer = Api.make(
         period: HookForwarder.RELAY_HOOK_RATE_LIMIT.periodSeconds,
       },
     });
+
     const hookEndpointRateLimit = yield* Cloudflare.RateLimit("HOOK_ENDPOINT_RATE_LIMIT", {
       namespaceId: 1002,
       simple: {
@@ -218,7 +230,9 @@ export const layer = Api.make(
         period: HookForwarder.RELAY_HOOK_ENDPOINT_RATE_LIMIT.periodSeconds,
       },
     });
+
     const hookInboxes = yield* HookInboxObject.HookInboxObject;
+
     const mobileTelemetryRateLimit = yield* Cloudflare.RateLimit("MOBILE_TELEMETRY_RATE_LIMIT", {
       namespaceId: 1003,
       simple: {
@@ -226,6 +240,7 @@ export const layer = Api.make(
         period: MobileTelemetry.MOBILE_TELEMETRY_RATE_LIMIT.periodSeconds,
       },
     });
+
     const mobileSourceMaps = yield* Cloudflare.R2.ReadBucket(observability.mobileSourceMaps);
     const mobileTelemetryToken = yield* observability.mobileTelemetryIngestToken.token;
     const mobileTracesUrl = yield* observability.traces.otelTracesEndpoint;
@@ -237,27 +252,45 @@ export const layer = Api.make(
 
     const alchemyRuntimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
 
+    type MutableRelayConfiguration = {
+      -readonly [
+        K in keyof RelayConfiguration.RelayConfiguration["Service"]
+      ]: RelayConfiguration.RelayConfiguration["Service"][K];
+    };
+
     const loadSettings = Effect.gen(function* () {
-      return RelayConfiguration.RelayConfiguration.of({
+      const settings: MutableRelayConfiguration = {
         relayIssuer: relayPublicOrigin,
-        ...(fcmServiceAccount ? { fcmServiceAccount } : {}),
         apns: apnsCredentials,
         apnsDeliveryJobSigningSecret: yield* apnsDeliveryJobSigningSecret,
         clerkSecretKey,
         clerkPublishableKey,
         clerkJwtAudience,
-        ...(clerkWebhookSigningSecret ? { clerkWebhookSigningSecret } : {}),
         cloudMintPrivateKey: yield* cloudMintPrivateKey,
         cloudMintPublicKey: yield* cloudMintPublicKey,
         managedEndpointBaseDomain: yield* managedEndpointZoneName,
         managedEndpointNamespace: stage,
         managedEndpointCleanupMode,
         legacyManagedEndpointCleanupMode,
-        ...(legacyTunnelGraceMinutes === undefined ? {} : { legacyTunnelGraceMinutes }),
-        ...(t3ChatLinkSecret
-          ? { t3Chat: { baseUrl: t3ChatBaseUrl, linkSecret: t3ChatLinkSecret } }
-          : {}),
-      });
+      };
+
+      if (fcmServiceAccount) {
+        settings.fcmServiceAccount = fcmServiceAccount;
+      }
+
+      if (clerkWebhookSigningSecret) {
+        settings.clerkWebhookSigningSecret = clerkWebhookSigningSecret;
+      }
+
+      if (legacyTunnelGraceMinutes !== undefined) {
+        settings.legacyTunnelGraceMinutes = legacyTunnelGraceMinutes;
+      }
+
+      if (t3ChatLinkSecret) {
+        settings.t3Chat = { baseUrl: t3ChatBaseUrl, linkSecret: t3ChatLinkSecret };
+      }
+
+      return RelayConfiguration.RelayConfiguration.of(settings);
     });
 
     const inboxCall =
@@ -275,6 +308,7 @@ export const layer = Api.make(
             ),
           ),
         );
+
     const layerHookInbox = Layer.succeed(HookInbox.HookInbox, {
       hold: Effect.fn("HookInbox.hold")(function ({ endpointKey, baseUrl, hook }) {
         return hookInboxes
@@ -380,6 +414,7 @@ export const layer = Api.make(
             ),
           ),
         );
+
     const layerHookRateLimiter = Layer.succeed(HookForwarder.HookRateLimiter, {
       allowHook: allowWith(hookRateLimit),
       allowEndpoint: allowWith(hookEndpointRateLimit),
@@ -409,6 +444,7 @@ export const layer = Api.make(
           ),
       }),
     );
+
     const layerMobileTelemetry = MobileTelemetry.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -458,7 +494,7 @@ export const layer = Api.make(
         maxRetries: 5,
         maxWaitTime: "5 seconds",
         retryDelay: "30 seconds",
-        deadLetterQueue: apnsDeliveryDeadLetterQueue.queueName as unknown as string,
+        deadLetterQueue: apnsDeliveryDeadLetterQueue,
       },
       (stream) =>
         Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (deliveries) =>
@@ -473,7 +509,7 @@ export const layer = Api.make(
         maxRetries: 5,
         maxWaitTime: "1 second",
         retryDelay: "30 seconds",
-        deadLetterQueue: fcmDeliveryDeadLetterQueue.queueName as unknown as string,
+        deadLetterQueue: fcmDeliveryDeadLetterQueue,
       },
       (stream) =>
         stream.pipe(

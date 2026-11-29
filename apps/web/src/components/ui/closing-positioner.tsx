@@ -6,10 +6,12 @@ type Placement = Pick<CSSProperties, (typeof PLACEMENT_KEYS)[number]>;
 
 function ClosingPositioner({ open, style, ...props }: ComponentProps<"div"> & { open: boolean }) {
   const [openPlacement, setOpenPlacement] = useState<Placement>({});
+
   if (open && style && PLACEMENT_KEYS.some((key) => style[key] !== openPlacement[key])) {
     const { position, top, right, bottom, left, transform } = style;
     setOpenPlacement({ position, top, right, bottom, left, transform });
   }
+
   return <div {...props} style={open ? style : { ...style, ...openPlacement }} />;
 }
 

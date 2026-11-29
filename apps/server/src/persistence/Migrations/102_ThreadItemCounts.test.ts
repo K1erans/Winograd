@@ -12,6 +12,7 @@ layer("102_ThreadItemCounts", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 101 });
+
       const upsertItem = (id: string, threadId: string, runId: string | null) => sql`
         INSERT INTO orchestration_v2_projection_turn_items (
           turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
@@ -22,6 +23,7 @@ layer("102_ThreadItemCounts", (it) => {
         )
         ON CONFLICT(turn_item_id) DO UPDATE SET thread_id = excluded.thread_id, run_id = excluded.run_id
       `;
+
       const insertRun = (runId: string, threadId: string) => sql`
         INSERT INTO orchestration_v2_projection_runs (
           run_id, thread_id, ordinal, provider, status, requested_at, payload_json
@@ -32,10 +34,12 @@ layer("102_ThreadItemCounts", (it) => {
           'codex', 'completed', '2026-11-19T00:00:00.000Z', '{}'
         )
       `;
+
       const totals = () => sql<{ readonly thread_id: string; readonly item_count: number }>`
         SELECT thread_id, item_count FROM orchestration_v2_projection_thread_item_counts
         ORDER BY thread_id
       `;
+
       const recount = () => sql<{ readonly thread_id: string; readonly item_count: number }>`
         SELECT item.thread_id, COUNT(*) AS item_count
         FROM orchestration_v2_projection_turn_items item
@@ -44,6 +48,7 @@ layer("102_ThreadItemCounts", (it) => {
         GROUP BY item.thread_id
         ORDER BY item.thread_id
       `;
+
       const assertTotals = (expected: ReadonlyArray<readonly [string, number]>) =>
         Effect.gen(function* () {
           const actual = yield* totals();

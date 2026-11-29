@@ -37,6 +37,7 @@ import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
+import { Match, Predicate } from "effect";
 
 export type ComposerCommandItem =
   | {
@@ -123,6 +124,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   const highlightScrollTopRef = useRef<number | null>(null);
   const [descriptionDismissed, setDescriptionDismissed] = useState(false);
   const [highlightedItemId, setHighlightedItemId] = useState(props.activeItemId);
+
   if (highlightedItemId !== props.activeItemId) {
     setHighlightedItemId(props.activeItemId);
     setDescriptionDismissed(false);
@@ -131,9 +133,11 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the highlighted menu item's DOM node into view
   useLayoutEffect(() => {
     if (!props.activeItemId || !listRef.current) return;
+
     const el = listRef.current.querySelector<HTMLElement>(
       `[data-composer-item-id="${CSS.escape(props.activeItemId)}"]`,
     );
+
     el?.scrollIntoView({ block: "nearest" });
     highlightScrollTopRef.current =
       el?.closest('[data-slot="scroll-area-viewport"]')?.scrollTop ?? null;
@@ -145,7 +149,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
       mode="none"
       onItemHighlighted={(highlightedValue) => {
         props.onHighlightedItemChange(
-          typeof highlightedValue === "string" ? highlightedValue : null,
+          Predicate.isString(highlightedValue) ? highlightedValue : null,
         );
       }}
     >
@@ -161,6 +165,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
           ) {
             return;
           }
+
           setDescriptionDismissed(true);
         }}
       >
@@ -199,11 +204,13 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                     ? gt("Finding pull request...")
                     : gt("Searching workspace files...")
                 : (props.emptyStateText ??
-                  (props.triggerKind === "skill"
-                    ? gt("No skills found. Try / to browse provider commands.")
-                    : props.triggerKind === "path"
-                      ? gt("No matching files or folders.")
-                      : gt("No matching command.")))}
+                  Match.value(props.triggerKind).pipe(
+                    Match.when("skill", () =>
+                      gt("No skills found. Try / to browse provider commands."),
+                    ),
+                    Match.when("path", () => gt("No matching files or folders.")),
+                    Match.orElse(() => gt("No matching command.")),
+                  ))}
             </p>
           </div>
         )}
@@ -223,12 +230,16 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   onSelect: (item: ComposerCommandItem) => void;
 }) {
   const m = useMessages();
+
   const skillSourceKind =
     props.item.type === "skill" ? resolveProviderSkillSourceKind(props.item.skill) : null;
+
   const isSlashSkill =
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
+
   const pullRequestPresentation =
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest, m) : null;
+
   const descriptionRef = useRef<HTMLSpanElement>(null);
   const [descriptionTruncated, setDescriptionTruncated] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
@@ -381,6 +392,7 @@ function SkillSourceBadge(props: { kind: ProviderSkillSourceKind; showSkillSuffi
   const m = useMessages();
   const Icon = SKILL_SOURCE_ICON_BY_KIND[props.kind];
   const labels = SKILL_SOURCE_LABEL_BY_KIND[props.kind];
+
   return (
     <Badge className="ms-auto" variant="secondary">
       <Icon aria-hidden="true" className="text-current" />

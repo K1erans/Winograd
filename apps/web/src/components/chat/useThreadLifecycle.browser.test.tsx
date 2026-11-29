@@ -1,37 +1,49 @@
 import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
+import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+type CommandInput = { readonly environmentId: EnvironmentId };
+
+type CommandResult = AtomCommandResult<{ readonly refName: string } | undefined, Error>;
+
+// SAFETY: the initial no-op stands in for a command whose result no test reads.
 const state = vi.hoisted(() => ({
   childThreadInputs: [] as EnvironmentThreadShell[],
-  switchRef: (async () => undefined) as (input: unknown) => Promise<unknown>,
+  switchRef: (async () => undefined) as (input: CommandInput) => Promise<CommandResult | undefined>,
 }));
 
+// SAFETY: these mocks stand in for hooks with the matching call signatures.
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: (() => true) as never,
   readEnvironmentScope: (() => true) as never,
 }));
 
+// SAFETY: every command the hook runs resolves through `state.switchRef`.
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomCommand: (() => (input: unknown) => state.switchRef(input)) as never,
+  useAtomCommand: (() => (input: CommandInput) => state.switchRef(input)) as never,
 }));
 
+// SAFETY: every command the hook runs resolves through `state.switchRef`.
 vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useOrchestrationCommand: (() => (input: unknown) => state.switchRef(input)) as never,
+  useOrchestrationCommand: (() => (input: CommandInput) => state.switchRef(input)) as never,
 }));
 
+// SAFETY: the hook calls none of these actions in these tests.
 vi.mock(import("../../hooks/useThreadActions"), async (importOriginal) => ({
   ...(await importOriginal()),
   useThreadActions: (() => ({})) as never,
   useAcknowledgeThreadWoke: (() => () => undefined) as never,
 }));
 
+// SAFETY: each test seeds the child threads the hook lists.
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   useChildThreadInputs: (() => state.childThreadInputs) as never,
@@ -50,6 +62,8 @@ function setup() {
 function threadInput(threadId: string, branch: string) {
   const ref = scopeThreadRef(environmentId, ThreadId.make(threadId));
   const thread = { id: ref.threadId, environmentId, branch, worktreePath: null };
+
+  // SAFETY: the hook reads only the thread's id, environment, branch, and worktree path.
   return {
     routeThreadKey: scopedThreadKey(ref),
     activeThread: thread as never,
@@ -72,6 +86,7 @@ it.each([
   setup();
   const parent = threadInput("parent", "main");
   const childEnvironmentId = remote ? EnvironmentId.make("remote") : environmentId;
+  // SAFETY: the hook reads only these child thread fields.
   state.childThreadInputs = [
     {
       id: ThreadId.make("child"),
@@ -81,6 +96,7 @@ it.each([
       lineage: { sideChat: false },
     } as EnvironmentThreadShell,
   ];
+
   await using screen = await render(
     <RestoreBranchHarness
       thread={parent}
@@ -90,6 +106,7 @@ it.each([
     />,
     { router: "/environment:test/parent" },
   );
+
   await screen.getByRole("button", { name: link, exact: true }).click();
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe(
@@ -104,6 +121,7 @@ function RestoreBranchHarness(props: {
   readonly refreshGitStatus: () => void;
   readonly focusComposer: () => void;
 }) {
+  // SAFETY: the hook never reads the fields stubbed with `as never` in these scenarios.
   const lifecycle = useThreadLifecycle({
     ...props.thread,
     environmentId,
@@ -133,8 +151,9 @@ function RestoreBranchHarness(props: {
     beginLocalDispatch: () => undefined,
     resetLocalDispatch: () => undefined,
     scrollToEnd: () => undefined,
-    persistThreadSettingsForNextTurn: async () => ({ _tag: "Success", value: undefined }) as never,
+    persistThreadSettingsForNextTurn: async () => AsyncResult.success(undefined),
   });
+
   return (
     <>
       {lifecycle.childInputNow?.description}
@@ -156,14 +175,19 @@ it.each(["a", "b", "navigation"] as const)(
   async (scenario) => {
     const first = scenario === "b" ? "b" : "a";
     setup();
-    const completions: Array<(result: unknown) => void> = [];
-    const switchRef = vi.fn(() => new Promise<unknown>((resolve) => completions.push(resolve)));
+    const completions: Array<(result: CommandResult) => void> = [];
+
+    const switchRef = vi.fn(
+      () => new Promise<CommandResult>((resolve) => completions.push(resolve)),
+    );
+
     state.switchRef = switchRef;
     const threadA = threadInput("thread:a", "feature-a");
     const threadB = threadInput("thread:b", "feature-b");
     const currentRouteThreadKeyRef = { current: threadA.routeThreadKey };
     const refreshGitStatus = vi.fn();
     const focusComposer = vi.fn();
+
     const harness = (thread: ThreadInput) => (
       <RestoreBranchHarness
         thread={thread}
@@ -172,10 +196,13 @@ it.each(["a", "b", "navigation"] as const)(
         focusComposer={focusComposer}
       />
     );
+
     await using screen = await render(harness(threadA));
     const focusFrames: FrameRequestCallback[] = [];
+
     using _frame = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
       focusFrames.push(callback);
+
       return 0;
     });
 
@@ -202,27 +229,27 @@ it.each(["a", "b", "navigation"] as const)(
     const pending = first === "a" ? threadB : threadA;
     currentRouteThreadKeyRef.current = pending.routeThreadKey;
     await screen.rerender(harness(pending));
-    completions[first === "a" ? 0 : 1]!({
-      _tag: "Success",
-      value: { refName: completed.localCheckoutBranchMismatch.threadBranch },
-    });
+    completions[first === "a" ? 0 : 1]!(
+      AsyncResult.success({ refName: completed.localCheckoutBranchMismatch.threadBranch }),
+    );
     await vi.waitFor(() => expect(refreshGitStatus).toHaveBeenCalledOnce());
     expect(focusComposer).not.toHaveBeenCalled();
     await expect.element(page.getByRole("button", { name: "Restoring..." })).toBeDisabled();
     expect(switchRef).toHaveBeenCalledTimes(2);
 
-    completions[first === "a" ? 1 : 0]!({
-      _tag: "Success",
-      value: { refName: pending.localCheckoutBranchMismatch.threadBranch },
-    });
+    completions[first === "a" ? 1 : 0]!(
+      AsyncResult.success({ refName: pending.localCheckoutBranchMismatch.threadBranch }),
+    );
     await expect.element(page.getByRole("button", { name: "Restore branch" })).toBeEnabled();
     expect(refreshGitStatus).toHaveBeenCalledTimes(2);
     expect(focusComposer).not.toHaveBeenCalled();
     expect(focusFrames).toHaveLength(1);
+
     if (scenario === "navigation") {
       currentRouteThreadKeyRef.current = completed.routeThreadKey;
       await screen.rerender(harness(completed));
     }
+
     focusFrames[0]!(0);
     expect(focusComposer).toHaveBeenCalledTimes(scenario === "navigation" ? 0 : 1);
   },
@@ -232,11 +259,14 @@ it.each(["Success", "Failure"] as const)(
   "keeps background stop requests per thread after %s",
   async (outcome) => {
     setup();
-    const completions: Array<(result: unknown) => void> = [];
-    state.switchRef = vi.fn(() => new Promise((resolve) => completions.push(resolve)));
+    const completions: Array<(result: CommandResult) => void> = [];
+    state.switchRef = vi.fn(
+      () => new Promise<CommandResult>((resolve) => completions.push(resolve)),
+    );
     const threadA = threadInput("thread:a", "feature-a");
     const threadB = threadInput("thread:b", "feature-b");
     const currentRouteThreadKeyRef = { current: threadA.routeThreadKey };
+
     const harness = (thread: ThreadInput) => (
       <RestoreBranchHarness
         thread={thread}
@@ -245,6 +275,7 @@ it.each(["Success", "Failure"] as const)(
         focusComposer={() => undefined}
       />
     );
+
     await using screen = await render(harness(threadA));
     await page.getByRole("button", { name: "Stop", exact: true }).click();
     await expect.element(page.getByRole("button", { name: "Stopping..." })).toBeDisabled();
@@ -254,17 +285,19 @@ it.each(["Success", "Failure"] as const)(
     await expect.element(page.getByRole("button", { name: "Stopping..." })).toBeDisabled();
     completions[0]!(
       outcome === "Success"
-        ? { _tag: "Success", value: undefined }
-        : { _tag: "Failure", cause: Cause.fail(new Error("stop failed")) },
+        ? AsyncResult.success(undefined)
+        : AsyncResult.failure(Cause.fail(new Error("stop failed"))),
     );
+
     if (outcome === "Success") {
       await expect.element(page.getByRole("button", { name: "Stopping..." })).toBeDisabled();
     } else {
       await expect.element(page.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
     }
+
     await screen.rerender(harness(threadB));
     await expect.element(page.getByRole("button", { name: "Stopping..." })).toBeDisabled();
     expect(state.switchRef).toHaveBeenCalledTimes(2);
-    completions[1]!({ _tag: "Success", value: undefined });
+    completions[1]!(AsyncResult.success(undefined));
   },
 );

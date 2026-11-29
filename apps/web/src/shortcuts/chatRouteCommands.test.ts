@@ -16,6 +16,16 @@ import type { Project } from "../types";
 import { installChatRouteCommands } from "./chatRouteCommands";
 import * as dispatcher from "./dispatcher";
 
+interface FakeRouterState {
+  matches: ReadonlyArray<{ readonly routeId: string; readonly params: Record<string, string> }>;
+}
+
+// SAFETY: installChatRouteCommands reads only router.state.matches with each match's routeId and params.
+const fakeRouter = (state: FakeRouterState) => ({ state }) as AnyRouter;
+
+// SAFETY: the commands call only preventDefault and stopPropagation on the event.
+const keyEvent = (init: Partial<KeyboardEvent>) => init as KeyboardEvent;
+
 function project(id: string): Project {
   return {
     id: ProjectId.make(id),
@@ -41,24 +51,25 @@ describe("new thread commands", () => {
       ...DEFAULT_CLIENT_SETTINGS,
       boringSidebarEnabled: scenario.mode === "boring",
     });
+
     using _projects = vi
       .spyOn(entities, "readProjects")
       .mockReturnValue([project("active"), project("idle")].slice(0, scenario.count));
+
     using _ready = vi
       .spyOn(projectsState, "defaultProjectFallbackReadyAtom")
       .mockReturnValue(Atom.make(true));
+
     using storedProject = vi.spyOn(storage, "getLocalStorageItem").mockReturnValue("local:active");
     using openPicker = vi.spyOn(commandPalette, "openCommandPalette").mockImplementation(() => {});
     using startLocal = vi.spyOn(threadActions, "startNewThreadFromContext").mockResolvedValue(true);
     using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
-    const router = { state: { matches: [] } } as unknown as AnyRouter;
+    const router = fakeRouter({ matches: [] });
     using stack = new DisposableStack();
     stack.defer(installChatRouteCommands(router));
     const commands = register.mock.calls[0]![0];
-    const event = {
-      preventDefault: vi.fn(),
-      stopPropagation: vi.fn(),
-    } as unknown as KeyboardEvent;
+
+    const event = keyEvent({ preventDefault: vi.fn(), stopPropagation: vi.fn() });
 
     storedProject.mockReturnValue("local:idle");
     commands[scenario.command]!(event);
@@ -95,11 +106,11 @@ describe("preview commands", () => {
     using _scope = vi.spyOn(session, "readEnvironmentScope").mockReturnValue(true);
     using dispatch = vi.spyOn(previewActions, "dispatchPreviewAction").mockImplementation(() => {});
     using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
-    const router = {
-      state: { matches: [{ routeId: "/_chat/draft/$draftId", params: { draftId } }] },
-    } as unknown as AnyRouter;
+
+    const router = fakeRouter({ matches: [{ routeId: "/_chat/draft/$draftId", params: { draftId } }] });
+
     stack.defer(installChatRouteCommands(router));
-    const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as KeyboardEvent;
+    const event = keyEvent({ preventDefault: vi.fn(), stopPropagation: vi.fn() });
 
     register.mock.calls[0]![0][command]!(event);
 
@@ -109,12 +120,12 @@ describe("preview commands", () => {
   it("preview.find leaves the key unclaimed on non-thread chat routes", () => {
     using dispatch = vi.spyOn(previewActions, "dispatchPreviewAction").mockImplementation(() => {});
     using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
-    const router = {
-      state: { matches: [{ routeId: "/_chat/pull-requests", params: {} }] },
-    } as unknown as AnyRouter;
+
+    const router = fakeRouter({ matches: [{ routeId: "/_chat/pull-requests", params: {} }] });
+
     using stack = new DisposableStack();
     stack.defer(installChatRouteCommands(router));
-    const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as KeyboardEvent;
+    const event = keyEvent({ preventDefault: vi.fn(), stopPropagation: vi.fn() });
 
     const result = register.mock.calls[0]![0]["preview.find"]!(event);
 

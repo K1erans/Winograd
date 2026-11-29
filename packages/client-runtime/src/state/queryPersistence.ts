@@ -25,12 +25,16 @@ export interface QueryPersistence<A> {
 
 export function persistQuery<A, I>(schema: Schema.Codec<A, I>): QueryPersistence<A> {
   const codec = Schema.fromJsonString(Schema.toCodecJson(schema));
+
   return {
     load: Effect.fn("queryPersistence.load")(function* (environmentId, key) {
       const store = yield* EnvironmentQueryStore;
+
       if (store === null) return Option.none<A>();
       const stored = yield* store.load(environmentId, key);
+
       if (Option.isNone(stored)) return Option.none<A>();
+
       return yield* Schema.decodeEffect(codec)(stored.value).pipe(
         Effect.asSome,
         Effect.catch(() => Effect.succeedNone),
@@ -39,6 +43,7 @@ export function persistQuery<A, I>(schema: Schema.Codec<A, I>): QueryPersistence
     save: Effect.fn("queryPersistence.save")(
       function* (environmentId, key, value) {
         const store = yield* EnvironmentQueryStore;
+
         if (store === null) return;
         const payload = yield* Schema.encodeEffect(codec)(value);
         yield* store.save(environmentId, key, payload);

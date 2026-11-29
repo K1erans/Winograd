@@ -21,11 +21,15 @@ class FakeBus extends NodeEvents.EventEmitter {
 
   async call(message: Message) {
     this.calls.push(message);
+
     if (message.member === "AddMatch")
       return new Message({ type: MessageType.METHOD_RETURN, replySerial: "1" });
+
     if (message.member === "ReadOne") this.readOneCalled.resolve();
     const value = await (message.member === "ReadOne" ? this.settings.readOne : this.settings.read);
+
     if (value === undefined) throw new DBusError("org.freedesktop.DBus.Error.UnknownMethod", "");
+
     return new Message({
       type: MessageType.METHOD_RETURN,
       replySerial: "1",
@@ -50,10 +54,13 @@ class FakeBus extends NodeEvents.EventEmitter {
 
 function watch(bus: FakeBus) {
   const schemes: LinuxColorScheme[] = [];
+
   const { ready, stop } = watchLinuxColorScheme(
     (scheme) => schemes.push(scheme),
-    bus as unknown as MessageBus,
+    // SAFETY: watchLinuxColorScheme calls only the bus members FakeBus implements.
+    bus as FakeBus & MessageBus,
   );
+
   return { schemes, ready, stop };
 }
 

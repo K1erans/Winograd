@@ -18,15 +18,18 @@ describe("PR agent tasks", () => {
       title: "Existing work",
       archivedAt: null,
     };
+
     expect(pullRequestAgentThread([thread])).toBe(thread);
     expect(pullRequestAgentThread([thread], "new")).toBeUndefined();
     expect(pullRequestAgentThread([thread], "missing")).toBeUndefined();
     expect(pullRequestAgentThread([])).toBeUndefined();
+
     const archived = {
       ...thread,
       id: ThreadId.make("thread-two"),
       archivedAt: IsoDateTime.make("2026-10-09T10:00:00.000Z"),
     };
+
     expect(pullRequestAgentThread([thread, archived])).toBeUndefined();
     expect(pullRequestAgentThread([archived])).toBeUndefined();
     const settled = { ...thread, settled: true };
@@ -55,12 +58,14 @@ describe("PR agent tasks", () => {
   });
   it("replaces the helper's own text when switching tasks, keeping user edits", () => {
     const first = appendPullRequestAgentPrompt("My question", "explain", GITHUB);
+
     const next = appendPullRequestAgentPrompt(
       first,
       "feedback",
       GITHUB,
       pullRequestAgentPrompt("explain", GITHUB),
     );
+
     expect(next).toBe(`My question\n\n${pullRequestAgentPrompt("feedback", GITHUB)}`);
     expect(
       appendPullRequestAgentPrompt(next, "ask", GITHUB, pullRequestAgentPrompt("feedback", GITHUB)),

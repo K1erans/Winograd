@@ -46,8 +46,10 @@ const layerTest = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
 function recordingSpawner(launches: Array<string>) {
   return ChildProcessSpawner.make((command) => {
     const standard = ChildProcess.isStandardCommand(command);
+
     if (standard) launches.push(command.command);
     const version = standard && command.args.join(" ") === "--version";
+
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
@@ -71,6 +73,7 @@ it.layer(layerTest)("FxDriver binary path", (it) => {
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const launches: Array<string> = [];
+
       const instance = yield* FxDriver.create({
         instanceId: ProviderInstanceId.make("fx-home"),
         displayName: undefined,
@@ -81,6 +84,7 @@ it.layer(layerTest)("FxDriver binary path", (it) => {
         Effect.provideService(HostProcess.HomeDirectory, "/test-home"),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, recordingSpawner(launches)),
       );
+
       const snapshot = yield* instance.snapshot.refresh;
       assert.isNotEmpty(launches);
       assert.deepEqual([...new Set(launches)], [path.join("/test-home", ".local", "bin", "fx")]);

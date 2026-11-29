@@ -49,6 +49,7 @@ export function showThreadUndoNotice(options: UndoNotice) {
 export function useThreadUndoNotice() {
   return useSyncExternalStore((listener) => {
     listeners.add(listener);
+
     return () => {
       listeners.delete(listener);
     };

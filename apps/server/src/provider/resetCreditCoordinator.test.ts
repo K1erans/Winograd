@@ -6,6 +6,7 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
+import { Predicate } from "effect";
 
 describe("ResetCreditCoordinator", () => {
   it.effect("re-sends the same idempotency key after a failed attempt, then clears it", () =>
@@ -13,16 +14,19 @@ describe("ResetCreditCoordinator", () => {
       const { redeem } = yield* ResetCreditCoordinator.ResetCreditCoordinator;
       const keys = yield* Ref.make<ReadonlyArray<string>>([]);
       const attempts = yield* Ref.make(0);
+
       const consume = (key: string) =>
         Effect.gen(function* () {
           yield* Ref.update(keys, (seen) => [...seen, key]);
           const attempt = yield* Ref.updateAndGet(attempts, (n) => n + 1);
+
           if (attempt === 1) return yield* Effect.fail("timed out" as const);
+
           return "reset" as const;
         });
 
       const first = yield* redeem("acct", consume).pipe(Effect.result);
-      assert.isTrue(first._tag === "Failure");
+      assert.isTrue(Predicate.isTagged(first, "Failure"));
       const second = yield* redeem("acct", consume);
       assert.strictEqual(second, "reset");
       yield* redeem("acct", consume);
@@ -38,10 +42,12 @@ describe("ResetCreditCoordinator", () => {
     Effect.gen(function* () {
       const { redeem } = yield* ResetCreditCoordinator.ResetCreditCoordinator;
       const keys = yield* Ref.make<ReadonlyArray<string>>([]);
+
       const consume = (key: string) =>
         Ref.update(keys, (seen) => [...seen, key]).pipe(
           Effect.andThen(Effect.fail("cooldown" as const)),
         );
+
       const isSettled = (error: "cooldown") => error === "cooldown";
 
       yield* redeem("acct", consume, isSettled).pipe(Effect.result);
@@ -59,12 +65,14 @@ describe("ResetCreditCoordinator", () => {
       const release = yield* Deferred.make<void>();
       const inFlight = yield* Ref.make(0);
       const peak = yield* Ref.make(0);
+
       const consume = () =>
         Effect.gen(function* () {
           const now = yield* Ref.updateAndGet(inFlight, (n) => n + 1);
           yield* Ref.update(peak, (p) => Math.max(p, now));
           yield* Deferred.await(release);
           yield* Ref.update(inFlight, (n) => n - 1);
+
           return "reset" as const;
         });
 
@@ -85,13 +93,16 @@ describe("ResetCreditCoordinator", () => {
       const release = yield* Deferred.make<void>();
       const peak = yield* Ref.make(0);
       const inFlight = yield* Ref.make(0);
+
       const consume = () =>
         Effect.gen(function* () {
           const now = yield* Ref.updateAndGet(inFlight, (n) => n + 1);
           yield* Ref.update(peak, (p) => Math.max(p, now));
           yield* Deferred.await(release);
+
           return "reset" as const;
         });
+
       const a = yield* redeem("acct-a", consume).pipe(Effect.forkChild);
       const b = yield* redeem("acct-b", consume).pipe(Effect.forkChild);
       yield* Effect.yieldNow;
@@ -105,20 +116,25 @@ describe("ResetCreditCoordinator", () => {
   it.effect("re-probes after a reset until the limits are fresh, then gives up", () =>
     Effect.gen(function* () {
       const stale = { usageLimits: { checkedAt: "t0", windows: [] } };
+
       const run = (freshFrom: number) =>
         Effect.gen(function* () {
           const probes = yield* Ref.make(0);
+
           const refresh = Ref.updateAndGet(probes, (n) => n + 1).pipe(
             Effect.map((n) =>
               n >= freshFrom ? { usageLimits: { checkedAt: `t${n}`, windows: [] } } : stale,
             ),
           );
+
           const fiber = yield* ResetCreditCoordinator.refreshAfterRedemption({
             outcome: "reset",
             getSnapshot: Effect.succeed(stale),
             refresh,
           }).pipe(Effect.forkChild);
+
           yield* TestClock.adjust("1 minute");
+
           return { confirmed: yield* Fiber.join(fiber), probes: yield* Ref.get(probes) };
         });
 

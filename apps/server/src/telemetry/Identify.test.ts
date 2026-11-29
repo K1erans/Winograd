@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -19,11 +20,18 @@ import * as Identify from "./Identify.ts";
 
 interface CapturedLog {
   readonly message: unknown;
-  readonly annotations: Readonly<Record<string, unknown>>;
+  readonly annotations: typeof References.CurrentLogAnnotations extends Context.Reference<
+    infer Annotations
+  >
+    ? Annotations
+    : never;
 }
+
+const WRITE_ZERO: PlatformError.SystemErrorTag = "WriteZero";
 
 const sha256 = Effect.fn("test.sha256")(function* (value: string) {
   const digest = yield* Digest.Digest;
+
   return Hex.encode(
     yield* digest.digest(Digest.sha256, new TextEncoder().encode(value)).pipe(Effect.orDie),
   );
@@ -62,6 +70,7 @@ const writeHomeFile = Effect.fn("test.writeHomeFile")(function* (
   const filePath = path.join(homeDirectory, relativePath);
   yield* fileSystem.makeDirectory(path.dirname(filePath), { recursive: true });
   yield* fileSystem.writeFileString(filePath, contents);
+
   return filePath;
 });
 
@@ -90,6 +99,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("telemetry identi
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const fileSystem = yield* FileSystem.FileSystem;
+
       const tornWrites = FileSystem.FileSystem.of({
         ...fileSystem,
         open: (filePath, options) =>
@@ -101,7 +111,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("telemetry identi
                     Effect.andThen(
                       Effect.fail(
                         PlatformError.systemError({
-                          _tag: "WriteZero",
+                          _tag: WRITE_ZERO,
                           module: "FileSystem",
                           method: "writeAll",
                           pathOrDescriptor: filePath,

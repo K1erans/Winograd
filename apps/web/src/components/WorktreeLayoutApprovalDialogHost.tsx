@@ -26,6 +26,7 @@ export const WORKTREE_LAYOUT_COMMAND_LABELS: Record<WorktreeLayoutCommandKind, s
 /** Asks before a project's own worktree commands run for the first time, or after they change. */
 export function WorktreeLayoutApprovalDialogHost() {
   const m = useMessages();
+
   const { request, open } = useSyncExternalStore(
     subscribeWorktreeLayoutApprovalHost,
     readWorktreeLayoutApprovalState,

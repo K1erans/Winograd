@@ -39,6 +39,7 @@ it.effect("reports other missing capabilities with the neutral error", () => {
     const scope = yield* McpInvocationContext.requireMcpCapability("preview").pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
     );
+
     expect(scope).toBe(invocation);
   });
 });
@@ -58,6 +59,7 @@ it.effect("refuses thread-owned capabilities to a caller signed in from outside 
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
       Effect.flip,
     );
+
     expect(error).toBeInstanceOf(PreviewAutomationUnavailableError);
     expect(error).toMatchObject({ capability: "preview", environmentId: "environment-1" });
     expect(error.threadId).toBeUndefined();
@@ -76,6 +78,7 @@ it("acts at an administrator's ceiling for a client approved above it", () => {
     capabilities: new Set(["orchestration"]),
     issuedAt: 1,
   });
+
   const modes = (invocation: McpInvocationContext.McpInvocationScope, ceiling?: "auto") =>
     McpInvocationContext.clientModeCeiling(
       McpInvocationContext.withRuntimeModeCeiling(invocation, ceiling).client,

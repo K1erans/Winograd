@@ -14,10 +14,12 @@ export function createDeviceFraming() {
   let initialized = false;
   let moving = false;
   let held = false;
+
   const advance = (now: number, immediate = false) => {
     if (held) return false;
     const dt = Math.max(0, (now - at) / 1000);
     at = now;
+
     if (!moving) return false;
     const omega = 14;
     const decay = Math.exp(-omega * dt);
@@ -34,6 +36,7 @@ export function createDeviceFraming() {
       velocity.length() > 0.005 ||
       Math.abs(distance - targetDistance) > 0.0005 ||
       Math.abs(distanceVelocity) > 0.005;
+
     if (immediate || !moving) {
       center.copy(target);
       distance = targetDistance;
@@ -41,8 +44,10 @@ export function createDeviceFraming() {
       distanceVelocity = 0;
       moving = false;
     }
+
     return true;
   };
+
   return {
     center,
     setBounds(next: Box3, vertical: number, aspect: number, now: number, immediate = false) {
@@ -67,6 +72,7 @@ export function createDeviceFraming() {
         Math.abs(bounds.min.y - center.y) / tanY,
         Math.abs(bounds.max.y - center.y) / tanY,
       );
+
       return Math.max(distance, clearance * 1.02 + bounds.max.z, 1);
     },
     hold(active: boolean, now: number) {

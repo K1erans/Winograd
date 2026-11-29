@@ -88,14 +88,17 @@ function reservedPiArgument(arg: string): string | undefined {
       return reserved;
     }
   }
+
   return undefined;
 }
 
 function normalizePiBuiltInEqualsArguments(args: ReadonlyArray<string>): ReadonlyArray<string> {
   return args.flatMap((arg) => {
     const equalsIndex = arg.indexOf("=");
+
     if (equalsIndex <= 0) return [arg];
     const option = arg.slice(0, equalsIndex);
+
     return PI_ARGUMENTS_WITH_VALUES.has(option) ? [option, arg.slice(equalsIndex + 1)] : [arg];
   });
 }
@@ -105,35 +108,45 @@ export function resolvePiLaunchArgs(launchArgs: string): PiLaunchArgsResolution 
   const args = normalizePiBuiltInEqualsArguments(tokenizeCliArgs(launchArgs));
   let hasProvider = false;
   let hasModel = false;
+
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+
     if (arg === undefined) continue;
     const reserved = reservedPiArgument(arg);
+
     if (reserved !== undefined) {
       return {
         ok: false,
         message: `Pi launch argument '${reserved}' is controlled by Winograd and cannot be overridden.`,
       };
     }
+
     if (arg === "--") {
       return {
         ok: false,
         message: "Pi launch arguments cannot include positional prompts.",
       };
     }
+
     if (PI_ARGUMENTS_WITH_VALUES.has(arg)) {
       const value = args[index + 1];
+
       if (value === undefined) {
         return { ok: false, message: `Pi launch argument '${arg}' requires a value.` };
       }
+
       if (arg === "--provider") hasProvider = true;
+
       if (arg === "--model") hasModel = true;
       index += 1;
       continue;
     }
+
     if (PI_ARGUMENTS_WITHOUT_VALUES.has(arg) || (arg.startsWith("--") && arg.includes("="))) {
       continue;
     }
+
     if (arg.startsWith("--")) {
       // Arbitrary extension flags may consume one following non-flag token.
       if (
@@ -143,19 +156,24 @@ export function resolvePiLaunchArgs(launchArgs: string): PiLaunchArgsResolution 
       ) {
         index += 1;
       }
+
       continue;
     }
+
     if (arg.startsWith("-")) {
       return { ok: false, message: `Pi launch argument '${arg}' is not supported by Winograd.` };
     }
+
     return {
       ok: false,
       message: `Pi launch arguments cannot include positional prompt '${arg}'.`,
     };
   }
+
   if (hasProvider && !hasModel) {
     return { ok: false, message: "Pi launch argument '--provider' requires '--model'." };
   }
+
   return { ok: true, args };
 }
 
@@ -169,40 +187,53 @@ function normalizedPiPath(value: string): string {
 
 function hasExplicitExtension(args: ReadonlyArray<string>, extensionPath: string): boolean {
   const wanted = normalizedPiPath(extensionPath);
+
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+
     if (arg !== "--extension" && arg !== "-e") continue;
     const configured = args[index + 1];
+
     if (configured !== undefined && normalizedPiPath(configured) === wanted) return true;
     index += 1;
   }
+
   return false;
 }
 
 function withoutExplicitExtensions(args: ReadonlyArray<string>): ReadonlyArray<string> {
   const filtered: string[] = [];
+
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+
     if (arg === undefined) continue;
+
     if (arg === "--extension" || arg === "-e") {
       index += 1;
       continue;
     }
+
     if (arg.startsWith("--extension=") || arg.startsWith("-e=")) continue;
     filtered.push(arg);
   }
+
   return filtered;
 }
 
 function withoutToolSelectionArgs(args: ReadonlyArray<string>): ReadonlyArray<string> {
   const filtered: string[] = [];
+
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+
     if (arg === undefined) continue;
+
     if (arg === "--tools" || arg === "-t" || arg === "--exclude-tools" || arg === "-xt") {
       index += 1;
       continue;
     }
+
     if (
       arg === "--no-tools" ||
       arg === "-nt" ||
@@ -215,8 +246,10 @@ function withoutToolSelectionArgs(args: ReadonlyArray<string>): ReadonlyArray<st
     ) {
       continue;
     }
+
     filtered.push(arg);
   }
+
   return filtered;
 }
 
@@ -231,6 +264,7 @@ export const materializePiT3McpExtension = Effect.fn("materializePiT3McpExtensio
   yield* fs.makeDirectory(cacheDir, { recursive: true });
   const dest = piT3McpExtensionDestPath(cacheDir);
   const existing = yield* fs.readFileString(dest).pipe(Effect.orElseSucceed(() => ""));
+
   if (existing !== PI_T3_MCP_EXTENSION_SOURCE) {
     // Concurrent pi launches read this file: stage it in a per-call directory
     // and rename so readers and other writers never see a partial file.
@@ -243,8 +277,14 @@ export const materializePiT3McpExtension = Effect.fn("materializePiT3McpExtensio
       }),
     );
   }
+
   return dest;
 });
+
+export interface PiRpcLaunch {
+  readonly args: ReadonlyArray<string>;
+  readonly env: NodeJS.ProcessEnv;
+}
 
 export function buildPiRpcLaunch(input: {
   readonly launchArgs: ReadonlyArray<string>;
@@ -259,18 +299,18 @@ export function buildPiRpcLaunch(input: {
   readonly disableExtensions?: boolean;
   readonly disableTools?: boolean;
   readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
-}): {
-  readonly args: ReadonlyArray<string>;
-  readonly env: NodeJS.ProcessEnv;
-} {
+}): PiRpcLaunch {
   const hasT3Extension = input.disableExtensions !== true && input.extensionPath !== undefined;
   const hasT3Mcp = hasT3Extension && input.mcpSession !== undefined;
+
   const extensionSafeArgs =
     input.disableExtensions === true
       ? withoutExplicitExtensions(input.launchArgs)
       : input.launchArgs;
+
   const launchArgs =
     input.disableTools === true ? withoutToolSelectionArgs(extensionSafeArgs) : extensionSafeArgs;
+
   const args = [
     "--mode",
     "rpc",
@@ -285,6 +325,7 @@ export function buildPiRpcLaunch(input: {
     ...(input.disableExtensions === true ? ["--no-extensions"] : []),
     ...(input.disableTools === true ? ["--no-tools"] : []),
   ];
+
   if (
     hasT3Extension &&
     input.extensionPath !== undefined &&
@@ -292,33 +333,28 @@ export function buildPiRpcLaunch(input: {
   ) {
     args.push("--extension", input.extensionPath);
   }
-  const environment = { ...input.environment };
+
+  const environment: NodeJS.ProcessEnv = { ...input.environment };
   // MCP credentials belong to this T3 session; discard inherited server/parent credentials.
   delete environment[T3_MCP_URL_ENV];
   delete environment[T3_MCP_BEARER_ENV];
   delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];
 
-  return {
-    args,
-    env: {
-      ...environment,
-      ...(hasT3Extension && input.extensionPath !== undefined
-        ? { [T3_PI_MCP_EXTENSION_PATH_ENV]: input.extensionPath }
-        : {}),
-      ...(hasT3Extension && input.runtimeMode !== undefined
-        ? {
-            [T3_PI_RUNTIME_MODE_ENV]:
-              input.runtimeMode === "auto" ? "approval-required" : input.runtimeMode,
-          }
-        : {}),
-      ...(hasT3Mcp && input.mcpSession !== undefined
-        ? {
-            [T3_MCP_URL_ENV]: input.mcpSession.endpoint,
-            [T3_MCP_BEARER_ENV]: bearerTokenFromAuthorizationHeader(
-              input.mcpSession.authorizationHeader,
-            ),
-          }
-        : {}),
-    },
-  };
+  if (hasT3Extension && input.extensionPath !== undefined) {
+    environment[T3_PI_MCP_EXTENSION_PATH_ENV] = input.extensionPath;
+  }
+
+  if (hasT3Extension && input.runtimeMode !== undefined) {
+    environment[T3_PI_RUNTIME_MODE_ENV] =
+      input.runtimeMode === "auto" ? "approval-required" : input.runtimeMode;
+  }
+
+  if (hasT3Mcp && input.mcpSession !== undefined) {
+    environment[T3_MCP_URL_ENV] = input.mcpSession.endpoint;
+    environment[T3_MCP_BEARER_ENV] = bearerTokenFromAuthorizationHeader(
+      input.mcpSession.authorizationHeader,
+    );
+  }
+
+  return { args, env: environment };
 }

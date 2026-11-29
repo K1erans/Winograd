@@ -26,19 +26,25 @@ export function useIncrementalTimelineEntries(
   const locale = useLocale();
   const resolve = useMessages();
   const input = { ...timelineInput, resolve: timelineInput.resolve ?? resolve };
+
   const [state, setState] = useState(() => ({
     threadKey,
     locale,
     projection: deriveTimelineEntriesFromVisibleTurnItemsWithState(input),
   }));
+
   const reusable = state.threadKey === threadKey && state.locale === locale;
+
   if (reusable && sameInput(state.projection.input, input)) {
     return state.projection.entries;
   }
+
   const projection = deriveTimelineEntriesFromVisibleTurnItemsWithState(
     input,
     reusable ? state.projection : null,
   );
+
   setState({ threadKey, locale, projection });
+
   return projection.entries;
 }

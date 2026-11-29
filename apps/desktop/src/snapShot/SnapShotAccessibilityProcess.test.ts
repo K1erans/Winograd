@@ -8,7 +8,7 @@ const forkMock = vi.hoisted(() =>
       _path: string,
       _args: ReadonlyArray<string>,
       _options: { env?: NodeJS.ProcessEnv; execPath?: string },
-    ) => unknown
+    ) => NodeEvents.EventEmitter
   >(),
 );
 
@@ -24,7 +24,9 @@ const makeWorker = () =>
     kill: vi.fn(() => true),
     send: vi.fn(),
   });
+
 let worker = makeWorker();
+
 const request = {
   active: {
     title: "Zoom Meeting",

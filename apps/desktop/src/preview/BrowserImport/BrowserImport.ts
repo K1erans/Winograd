@@ -14,6 +14,7 @@ import type { Session } from "electron";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -84,6 +85,7 @@ export const checkBrowserImportPolicy = Effect.fn("BrowserImport.checkPolicy")(f
   const policy = yield* readPolicy.pipe(
     Effect.mapError((cause) => new BrowserImportPolicyError({ policyPath: cause.path, cause })),
   );
+
   if (policy?.document.limits?.browserCookieImport === false) {
     return yield* new BrowserImportPolicyError({
       policyPath: policy.source,
@@ -136,13 +138,18 @@ const unavailableReason = Effect.fn("BrowserImport.unavailableReason")(function*
   FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner
 > {
   if (!definition.platforms.includes(context.platform)) return "unsupportedPlatform";
+
   if (!(yield* isSourceInstalled(definition, context))) return "notInstalled";
+
   if (yield* isSourceRunning(definition, context)) return "browserRunning";
+
   // TCC permits stat without Full Disk Access, so a listed Safari jar may still be unreadable.
   if (definition.engine === "safari") {
     const jar = yield* resolveCookieDatabase(definition, context, ".");
+
     if (jar !== undefined && (yield* safariAccessDenied(jar))) return "needsFullDiskAccess";
   }
+
   return undefined;
 });
 
@@ -161,21 +168,25 @@ export const writeCookies = Effect.fn("BrowserImport.writeCookies")(function* (
   let imported = 0;
   let skipped = read.undecryptable;
   const skippedDomains = new Set(read.undecryptableHosts);
+
   for (const cookie of read.cookies) {
+    const details: Electron.CookiesSetDetails = {
+      url: cookie.url,
+      name: cookie.name,
+      value: cookie.value,
+      path: cookie.path,
+      secure: cookie.secure,
+      httpOnly: cookie.httpOnly,
+      sameSite: cookie.sameSite,
+    };
+
+    // Electron widens any supplied domain; omit it for host-only cookies.
+    if (cookie.domain !== undefined) details.domain = cookie.domain;
+
+    if (cookie.expirationDate !== undefined) details.expirationDate = cookie.expirationDate;
+
     const written = yield* Effect.tryPromise({
-      try: () =>
-        session.cookies.set({
-          url: cookie.url,
-          name: cookie.name,
-          value: cookie.value,
-          // Electron widens any supplied domain; omit it for host-only cookies.
-          ...(cookie.domain === undefined ? {} : { domain: cookie.domain }),
-          path: cookie.path,
-          secure: cookie.secure,
-          httpOnly: cookie.httpOnly,
-          sameSite: cookie.sameSite,
-          ...(cookie.expirationDate === undefined ? {} : { expirationDate: cookie.expirationDate }),
-        }),
+      try: () => session.cookies.set(details),
       catch: (cause) =>
         new BrowserCookieWriteError({ url: cookie.url, cookieName: cookie.name, cause }),
     }).pipe(
@@ -183,6 +194,7 @@ export const writeCookies = Effect.fn("BrowserImport.writeCookies")(function* (
       Effect.tapError((error) => Effect.logDebug(error.message, { cause: error.cause })),
       Effect.catchTags({ BrowserCookieWriteError: () => Effect.succeed(false) }),
     );
+
     if (written) {
       imported += 1;
     } else {
@@ -190,6 +202,7 @@ export const writeCookies = Effect.fn("BrowserImport.writeCookies")(function* (
       skippedDomains.add(cookieHost(cookie.url));
     }
   }
+
   // Cookie writes settle in memory; flush to disk before reporting a durable import.
   if (imported > 0) {
     yield* Effect.tryPromise({
@@ -202,6 +215,7 @@ export const writeCookies = Effect.fn("BrowserImport.writeCookies")(function* (
       Effect.ignore,
     );
   }
+
   return { imported, skipped, skippedDomains: [...skippedDomains].slice(0, 20) };
 });
 
@@ -211,22 +225,34 @@ export const make = Effect.gen(function* BrowserImportMake() {
   const managedPolicy = yield* DesktopManagedPolicy.DesktopManagedPolicy;
   const platform = yield* HostProcess.Platform;
   const executablePath = yield* HostProcess.ExecutablePath;
+
   const platformServices = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
   >();
+
   const pathContext = yield* sourcePathContext;
 
   const listSources: Effect.Effect<ReadonlyArray<BrowserImportSource>> = Effect.forEach(
     BROWSER_IMPORT_SOURCES,
     Effect.fnUntraced(function* (definition) {
       const unavailable = yield* unavailableReason(definition, pathContext);
-      return {
-        id: definition.id,
-        name: definition.name,
-        profiles:
-          unavailable === undefined ? yield* listSourceProfiles(definition, pathContext) : [],
-        ...(unavailable === undefined ? {} : { unavailable }),
-      } satisfies BrowserImportSource;
+
+      return (
+        unavailable === undefined
+          ? {
+              id: definition.id,
+              name: definition.name,
+              profiles:
+                unavailable === undefined ? yield* listSourceProfiles(definition, pathContext) : [],
+            }
+          : {
+              id: definition.id,
+              name: definition.name,
+              profiles:
+                unavailable === undefined ? yield* listSourceProfiles(definition, pathContext) : [],
+              unavailable,
+            }
+      ) satisfies BrowserImportSource;
     }),
   ).pipe(Effect.provide(platformServices));
 
@@ -237,9 +263,11 @@ export const make = Effect.gen(function* BrowserImportMake() {
     readonly namespace?: BrowserSession.BrowserSessionPartitionNamespace;
   }) {
     yield* checkBrowserImportPolicy(managedPolicy.read);
+
     const definition = BROWSER_IMPORT_SOURCES.find(
       (candidate) => candidate.id === input.input.sourceId,
     );
+
     if (!definition) {
       return yield* new BrowserImportFailedError({
         sourceId: input.input.sourceId,
@@ -250,6 +278,7 @@ export const make = Effect.gen(function* BrowserImportMake() {
     const blocked = yield* unavailableReason(definition, pathContext).pipe(
       Effect.provide(platformServices),
     );
+
     if (blocked !== undefined) {
       return yield* new BrowserImportFailedError({ sourceId: definition.id, reason: blocked });
     }
@@ -266,9 +295,11 @@ export const make = Effect.gen(function* BrowserImportMake() {
     const sourceProfiles = yield* listSourceProfiles(definition, pathContext).pipe(
       Effect.provide(platformServices),
     );
+
     const requestedProfile = sourceProfiles.find(
       (profile) => profile.directory === input.input.sourceProfileDirectory,
     );
+
     if (requestedProfile === undefined) {
       return yield* new BrowserImportFailedError({
         sourceId: definition.id,
@@ -282,36 +313,50 @@ export const make = Effect.gen(function* BrowserImportMake() {
       pathContext,
       requestedProfile.directory,
     ).pipe(Effect.provide(platformServices));
+
     if (databasePath === undefined) {
       return yield* new BrowserImportFailedError({ sourceId: definition.id, reason: "readFailed" });
     }
 
     const userDataDirectory = definition.userDataDirectory(pathContext);
+
     const read: Effect.Effect<
       CookieReadResult,
       ChromiumCookieReadError | FirefoxCookieReadError | SafariCookieReadError,
       FileSystem.FileSystem | Path.Path | Scope.Scope | ChildProcessSpawner.ChildProcessSpawner
-    > =
-      definition.engine === "safari"
-        ? readSafariCookies(databasePath).pipe(
-            Effect.map((cookies) => ({ cookies, undecryptable: 0, undecryptableHosts: [] })),
-          )
-        : definition.engine === "firefox"
-          ? readFirefoxCookies(databasePath).pipe(
-              Effect.map((cookies) => ({ cookies, undecryptable: 0, undecryptableHosts: [] })),
-            )
-          : readChromiumCookies({
-              cookieDatabasePath: databasePath,
-              keychainService: definition.keychainService,
-              keychainAccount: definition.keychainAccount,
-              linuxSecretApplication: definition.linuxSecretApplication,
-              ...(platform === "win32" && userDataDirectory !== undefined
-                ? {
-                    windowsLocalStatePath: pathContext.path.join(userDataDirectory, "Local State"),
-                  }
-                : {}),
-              platform,
-            });
+    > = Match.value(definition.engine).pipe(
+      Match.when("safari", () =>
+        readSafariCookies(databasePath).pipe(
+          Effect.map((cookies) => ({ cookies, undecryptable: 0, undecryptableHosts: [] })),
+        ),
+      ),
+      Match.when("firefox", () =>
+        readFirefoxCookies(databasePath).pipe(
+          Effect.map((cookies) => ({ cookies, undecryptable: 0, undecryptableHosts: [] })),
+        ),
+      ),
+      Match.when("chromium", () =>
+        readChromiumCookies(
+          platform === "win32" && userDataDirectory !== undefined
+            ? {
+                cookieDatabasePath: databasePath,
+                keychainService: definition.keychainService,
+                keychainAccount: definition.keychainAccount,
+                linuxSecretApplication: definition.linuxSecretApplication,
+                windowsLocalStatePath: pathContext.path.join(userDataDirectory, "Local State"),
+                platform,
+              }
+            : {
+                cookieDatabasePath: databasePath,
+                keychainService: definition.keychainService,
+                keychainAccount: definition.keychainAccount,
+                linuxSecretApplication: definition.linuxSecretApplication,
+                platform,
+              },
+        ),
+      ),
+      Match.exhaustive,
+    );
 
     const result = yield* read.pipe(
       Effect.scoped,

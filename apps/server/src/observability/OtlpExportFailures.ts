@@ -20,8 +20,10 @@ export const layer = (signal: OtlpSignal) =>
       const context = yield* Effect.context<never>();
       const client = yield* HttpClient.HttpClient;
       const serialization = yield* OtlpSerialization.OtlpSerialization;
+
       const failures = (reason: string) =>
         Metric.withAttributes(otlpExportAttemptFailuresTotal, { signal, reason });
+
       // Encoding runs synchronously inside the exporter, before any request exists.
       const counted =
         <A>(encode: (data: A) => HttpBody.HttpBody) =>
@@ -33,6 +35,7 @@ export const layer = (signal: OtlpSignal) =>
             throw error;
           }
         };
+
       return Context.make(
         HttpClient.HttpClient,
         client.pipe(

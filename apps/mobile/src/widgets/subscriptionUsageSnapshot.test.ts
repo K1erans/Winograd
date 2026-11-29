@@ -14,6 +14,7 @@ import {
 
 const checkedAt = "2026-09-05T12:00:00.000Z";
 const now = Date.parse(checkedAt);
+
 const window = {
   id: "session",
   kind: "session",
@@ -21,8 +22,10 @@ const window = {
   usedPercent: 40,
   resetsAt: "2026-09-05T12:10:00.000Z",
 } as const;
+
 const limits = { checkedAt, windows: [window] };
 const deepLink = "t3code-dev://settings/usage?tab=limits";
+
 function provider(overrides: Partial<ServerProvider> = {}): ServerProvider {
   return {
     instanceId: ProviderInstanceId.make("codex"),
@@ -40,6 +43,7 @@ function provider(overrides: Partial<ServerProvider> = {}): ServerProvider {
     ...overrides,
   };
 }
+
 function presentations(providers: readonly ServerProvider[] = [provider()]) {
   return new Map([
     [
@@ -55,6 +59,7 @@ describe("subscription widget snapshots", () => {
       presentations([provider({ displayName: "private@example.com" })]),
       deepLink,
     );
+
     expect(snapshot.checkedAt).toBe(now);
     expect(snapshot.providers[0]).toMatchObject({
       name: "Codex",
@@ -72,6 +77,7 @@ describe("subscription widget snapshots", () => {
         auth: { status: "authenticated", email: `${id}@example.com` },
         ...overrides,
       });
+
     const snapshot = buildSubscriptionUsageSnapshot(
       presentations([
         claude("smol", {
@@ -98,6 +104,7 @@ describe("subscription widget snapshots", () => {
       ]),
       deepLink,
     );
+
     const session = snapshot.providers[0]?.windows.find((w) => w.kind === "session");
     expect(session?.accounts).toStrictEqual([
       { name: "RE", remaining: 60, refill: 0 },
@@ -140,6 +147,7 @@ describe("subscription widget snapshots", () => {
       ),
       deepLink,
     );
+
     expect(snapshot.providers[0]?.windows[0]?.accounts?.map((a) => a.name)).toStrictEqual(expected);
   });
   it("uses upstream deduplication for a native account also present in a proxy hub", () => {
@@ -170,6 +178,7 @@ describe("subscription widget snapshots", () => {
         },
       ],
     ]);
+
     expect(buildSubscriptionUsageSnapshot(input, deepLink).providers[0]?.detail).toBe(
       "Subscription remaining",
     );
@@ -184,10 +193,12 @@ describe("subscription widget snapshots", () => {
       id: `${index}`,
       usedPercent: index * 5,
     }));
+
     const snapshot = buildSubscriptionUsageSnapshot(
       presentations([provider({ usageLimits: { checkedAt, windows } })]),
       deepLink,
     );
+
     expect(snapshot.providers[0]?.windows).toHaveLength(6);
     expect(snapshot.providers[0]?.totalWindows).toBe(20);
     expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(5);
@@ -215,6 +226,7 @@ describe("subscription widget snapshots", () => {
 
 describe("subscription widget expiry", () => {
   const maxAgeDeadline = now + 15 * 60_000;
+
   function single(resetsAt: string) {
     return buildSubscriptionUsageSnapshot(
       presentations([provider({ usageLimits: { checkedAt, windows: [{ ...window, resetsAt }] } })]),
@@ -263,6 +275,7 @@ describe("subscription widget expiry", () => {
         ),
         deepLink,
       );
+
       expect(snapshot.providers[0]).toMatchObject({
         detail: "2 accounts · pooled",
         expiresAt,
@@ -275,12 +288,14 @@ describe("subscription widget expiry", () => {
 describe("widget refresh probes", () => {
   it("does not overlap a slow probe even after the refresh interval", async () => {
     let finish!: () => void;
+
     const probe = vi.fn(
       () =>
         new Promise<void>((resolve) => {
           finish = resolve;
         }),
     );
+
     const refresh = createWidgetRefresher(probe);
     const first = refresh(["one", "one"], now);
     await refresh(["one"], now + WIDGET_REFRESH_INTERVAL);

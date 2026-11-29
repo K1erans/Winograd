@@ -9,6 +9,7 @@ import { m } from "~/i18n/messages";
 import { updatePreviewServerSnapshot } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { previewEnvironment } from "~/state/preview";
+import { Predicate } from "effect";
 
 /** One browser tab as both the server (thread + tab id) and this window's runtime know it. */
 export interface BrowserViewportTarget {
@@ -30,38 +31,47 @@ class BrowserViewportCommitTimeoutError extends Schema.TaggedError<BrowserViewpo
 
 const commitTails = new Map<string, Promise<void>>();
 
+interface QueuedViewportMutation<A> {
+  readonly started: Promise<{ readonly operation: Promise<A> }>;
+  readonly execution: Promise<A>;
+}
+
 /** Serializes UI and automation mutations per tab so rollback cannot overtake a newer resize. */
 const queueBrowserViewportMutation = <A>(
   tabId: string,
   start: () => Promise<A>,
-): {
-  readonly started: Promise<{ readonly operation: Promise<A> }>;
-  readonly execution: Promise<A>;
-} => {
+): QueuedViewportMutation<A> => {
   const previous = commitTails.get(tabId) ?? Promise.resolve();
+
   const started = previous
     .catch(() => undefined)
     .then(() => ({
       operation: Promise.resolve().then(start),
     }));
+
   const execution = started.then(({ operation }) => operation);
   const tail = execution.then(() => undefined);
   commitTails.set(tabId, tail);
+
   const clear = () => {
     if (commitTails.get(tabId) === tail) commitTails.delete(tabId);
   };
+
   void tail.then(clear, clear);
+
   return { started, execution };
 };
 
 const runHandlerWithTimeout = (tabId: string, operation: Promise<void>): Promise<void> => {
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
   const timeout = new Promise<never>((_resolve, reject) => {
     timeoutId = setTimeout(
       () => reject(new BrowserViewportCommitTimeoutError({ tabId })),
       BROWSER_VIEWPORT_COMMIT_TIMEOUT_MS,
     );
   });
+
   return Promise.race([operation, timeout]).finally(() => {
     if (timeoutId !== undefined) clearTimeout(timeoutId);
   });
@@ -80,7 +90,8 @@ async function resizeBrowserViewport(
     },
     { label: "preview viewport resize" },
   );
-  if (result._tag === "Failure") {
+
+  if (Predicate.isTagged(result, "Failure")) {
     const error = squashAtomCommandFailure(result);
     toastManager.add({
       type: "error",
@@ -89,6 +100,7 @@ async function resizeBrowserViewport(
     });
     throw error;
   }
+
   updatePreviewServerSnapshot(target.threadRef, result.value);
 }
 
@@ -102,6 +114,7 @@ export function queueBrowserViewportCommit(
   operation: () => Promise<void>,
 ): Promise<void> {
   const { started } = queueBrowserViewportMutation(runtimeTabId, operation);
+
   return started.then(({ operation: running }) => runHandlerWithTimeout(runtimeTabId, running));
 }
 

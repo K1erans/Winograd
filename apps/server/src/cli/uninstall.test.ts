@@ -54,20 +54,25 @@ it.live(
           }),
         ),
       );
+
       const actual = yield* Effect.promise(() =>
         vi.importActual<typeof import("node:child_process")>("node:child_process"),
       );
+
       const spawn = actual.spawn;
       const spawned: Array<Parameters<typeof spawn>> = [];
+
       const failedSpawn = new Promise<Error>((resolve) => {
         vi.spyOn(NodeChildProcess, "spawn").mockImplementation((...args) => {
           spawned.push(args);
           const child = spawn(...args);
           // Observe the real spawn error without letting it terminate the test runner.
           child.once("error", resolve);
+
           return child;
         });
       });
+
       const result = yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
         "--base-dir",
         baseDir,
@@ -87,6 +92,7 @@ it.live(
           ),
         ),
       );
+
       yield* Effect.promise(() => failedSpawn);
       expect(result._tag, "an unavailable cleanup shell must fail uninstall").toBe("Failure");
       const [, args, options] = spawned[0]!;
@@ -127,20 +133,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("wino uninstall c
         Layer.succeed(
           BootService.BootService,
           BootService.BootService.of({
-            status: Effect.sync(() => ({
-              supported: true,
-              installed: true,
-              current: true,
-              installedBaseDir: "/home/me/.t3",
-              ...(++reads >= input.otherFromRead ? { otherBaseDir: "/home/me/.t3" } : {}),
-              unitPath: "/home/me/.config/systemd/user/t3code.service",
-              logPath: "/home/me/.t3/userdata/logs/boot-service.log",
-            })),
+            status: Effect.sync(() =>
+              ++reads >= input.otherFromRead
+                ? {
+                    supported: true,
+                    installed: true,
+                    current: true,
+                    installedBaseDir: "/home/me/.t3",
+                    otherBaseDir: "/home/me/.t3",
+                    unitPath: "/home/me/.config/systemd/user/t3code.service",
+                    logPath: "/home/me/.t3/userdata/logs/boot-service.log",
+                  }
+                : {
+                    supported: true,
+                    installed: true,
+                    current: true,
+                    installedBaseDir: "/home/me/.t3",
+                    unitPath: "/home/me/.config/systemd/user/t3code.service",
+                    logPath: "/home/me/.t3/userdata/logs/boot-service.log",
+                  },
+            ),
             withStopped: (operation) => operation,
             restart: Effect.die("unexpected restart"),
             install: () => Effect.die("unexpected install"),
             uninstall: Effect.sync(() => {
               uninstalls.push(true);
+
               return true;
             }),
           }),
@@ -163,6 +181,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("wino uninstall c
           ),
         ),
       );
+
       assert.deepStrictEqual(uninstalls, input.removed);
       assert.include(output, input.output);
     }),
@@ -174,18 +193,22 @@ it.layer(NodeServices.layer)("wino uninstall launcher", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       // macOS spells the temp folder /var but resolves it to /private/var.
       const root = yield* fs
         .makeTempDirectoryScoped({ prefix: "t3-uninstall-" })
         .pipe(Effect.flatMap(fs.realPath));
+
       const versionsDir = path.join(root, "runtime/versions");
       const exe = path.join(versionsDir, "1.0.0/wino");
       const otherExe = path.join(root, "other/runtime/versions/1.0.0/wino");
       const copy = path.join(root, "copy/wino");
+
       for (const file of [exe, otherExe, copy]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         yield* fs.writeFileString(file, "");
       }
+
       const ours = path.join(root, "bin/wino");
       const theirs = path.join(root, "other/bin/wino");
       yield* fs.makeDirectory(path.dirname(ours), { recursive: true });
@@ -215,6 +238,7 @@ it.layer(NodeServices.layer)("wino uninstall launcher", (it) => {
       const shimDir = path.join(root, "win-bin");
       const shim = path.join(shimDir, "wino.cmd");
       yield* fs.makeDirectory(shimDir);
+
       const windowsOwner = (contents: string) =>
         fs
           .writeFileString(shim, contents)
@@ -223,6 +247,7 @@ it.layer(NodeServices.layer)("wino uninstall launcher", (it) => {
             Effect.provideService(HostProcess.Platform, "win32"),
             Effect.provideService(HostProcess.Environment, { PATH: shimDir }),
           );
+
       assert.equal(yield* windowsOwner(`@echo off\r\n"${exe}" %*`), shim);
       assert.isUndefined(yield* windowsOwner(`@echo off\r\nset FOO=1\r\n"${exe}" %*`));
 
@@ -264,6 +289,7 @@ it.layer(NodeServices.layer)("wino uninstall launcher", (it) => {
           path.join(root, "missing"),
         ].join("\n") + "\n",
       );
+
       for (const dir of [versionsDir, path.join(root, "alias/runtime/versions")]) {
         assert.deepStrictEqual(yield* findRecordedLaunchers(dir), [
           ours,
@@ -309,6 +335,7 @@ it.live.runIf(HostProcess.Platform.defaultValue() === "win32")(
         Effect.sync(() => {
           const previous = process.cwd();
           process.chdir(root);
+
           return previous;
         }),
         (previous) => Effect.sync(() => process.chdir(previous)),

@@ -21,6 +21,8 @@ const layerServerSecretStore = () =>
 
 const unusedSecretStoreOperation = () => Effect.die("unused secret-store operation");
 
+const ALREADY_EXISTS_TAG: PlatformError.SystemErrorTag = "AlreadyExists";
+
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "getOrCreateEnvironmentKeyPairFromSecretStore",
   (it) => {
@@ -66,7 +68,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const winner = new TextEncoder().encode(
           '{"privateKey":"winner-private","publicKey":"winner-public"}',
         );
+
         let createAttempted = false;
+
         const secretStore = {
           get: (name) =>
             Effect.sync(() =>
@@ -84,7 +88,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
                   new ServerSecretStore.SecretStorePersistError({
                     resource: "environment signing key pair",
                     cause: PlatformError.systemError({
-                      _tag: "AlreadyExists",
+                      _tag: ALREADY_EXISTS_TAG,
                       module: "FileSystem",
                       method: "open",
                       pathOrDescriptor: "cloud-link-ed25519-key-pair.bin",

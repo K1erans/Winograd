@@ -26,8 +26,10 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import type * as Types from "effect/Types";
 
 import * as ServerConfig from "../../config.ts";
 import {
@@ -48,6 +50,7 @@ import {
 import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 
 export const CLAUDE_AGENT_SDK_REPLAY_PROTOCOL = "claude-agent-sdk.query" as const;
+
 export const claudeBackgroundWakeResultLabel = (wakeNumber: number) =>
   `result:background-wake:${wakeNumber}`;
 
@@ -61,7 +64,18 @@ const ClaudeAgentSdkReplayTranscript = Schema.Struct({
   metadata: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   entries: Schema.Array(ProviderReplayEntry),
 });
+
 type ClaudeAgentSdkReplayTranscript = typeof ClaudeAgentSdkReplayTranscript.Type;
+
+type ClaudeReplayMetadata = NonNullable<ClaudeAgentSdkReplayTranscript["metadata"]>;
+
+/** Raw recorded frames: JSON the SDK or the recorder wrote, checked where they are read. */
+type ClaudeReplayFrame = Extract<ProviderReplayEntry, { readonly type: "emit_inbound" }>["frame"];
+
+type ClaudeReplayExitError = Extract<
+  ProviderReplayEntry,
+  { readonly type: "runtime_exit" }
+>["error"];
 
 export class ClaudeReplayTranscriptDecodeError extends Schema.TaggedError<ClaudeReplayTranscriptDecodeError>()(
   "ClaudeReplayTranscriptDecodeError",
@@ -167,11 +181,14 @@ export const ClaudeAgentSdkReplayError = Schema.Union([
   ClaudeReplayIncompleteError,
   ClaudeReplayDriverError,
 ]);
+
 export type ClaudeAgentSdkReplayError = typeof ClaudeAgentSdkReplayError.Type;
+
 export const ClaudeOrchestratorReplayHarnessError = Schema.Union([
   ClaudeAgentSdkReplayError,
   ProviderAdapterDriverCreateError,
 ]);
+
 export type ClaudeOrchestratorReplayHarnessError = typeof ClaudeOrchestratorReplayHarnessError.Type;
 
 interface ClaudeQueryOpenFrame {
@@ -201,7 +218,7 @@ interface ClaudeQueryInterruptFrame {
 interface ClaudePermissionRequestFrame {
   readonly type: "permission.request";
   readonly toolName: string;
-  readonly input: Record<string, unknown>;
+  readonly input: Parameters<CanUseTool>[1];
   readonly options: {
     readonly suggestions?: Parameters<CanUseTool>[2]["suggestions"];
     readonly blockedPath?: string;
@@ -276,17 +293,25 @@ interface ClaudeQueryRunner {
   readonly assertComplete: () => void;
 }
 
-function stableStringify(value: unknown): string {
+/** Reads one field of a raw frame; anything but an object or array has none. */
+function replayFrameField(frame: ClaudeReplayFrame, key: string): ClaudeReplayFrame {
+  return Predicate.isObjectOrArray(frame) && Predicate.hasProperty(frame, key)
+    ? frame[key]
+    : undefined;
+}
+
+function stableStringify(value: ClaudeReplayFrame): string {
   if (Array.isArray(value)) {
     return `[${value.map(stableStringify).join(",")}]`;
   }
-  if (typeof value === "object" && value !== null) {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record)
+
+  if (Predicate.isObject(value)) {
+    return `{${Object.keys(value)
       .toSorted()
-      .map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`)
+      .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
       .join(",")}}`;
   }
+
   return JSON.stringify(value);
 }
 
@@ -294,41 +319,49 @@ function normalizeContextHandoffText(value: string): string {
   if (!value.startsWith("Context handoff (")) {
     return value;
   }
+
   const userMessageMarker = "\n\nUser message:\n";
   const userMessageIndex = value.indexOf(userMessageMarker);
   const headerEndIndex = value.indexOf(":\n");
+
   if (headerEndIndex === -1 || userMessageIndex === -1 || headerEndIndex >= userMessageIndex) {
     return value;
   }
+
   return `${value.slice(0, headerEndIndex + 2)}<dynamic-summary>${value.slice(userMessageIndex)}`;
 }
 
-function normalizeReplayFrame(value: unknown): unknown {
-  if (typeof value === "string") {
+function normalizeReplayFrame(value: ClaudeReplayFrame): ClaudeReplayFrame {
+  if (Predicate.isString(value)) {
     return normalizeContextHandoffText(value);
   }
+
   if (Array.isArray(value)) {
     return value.map(normalizeReplayFrame);
   }
-  if (typeof value !== "object" || value === null) {
+
+  if (!Predicate.isObject(value)) {
     return value;
   }
+
   return Object.fromEntries(
     Object.entries(value).map(([key, entry]) => [key, normalizeReplayFrame(entry)]),
   );
 }
 
-function sameFrame(left: unknown, right: unknown): boolean {
+function sameFrame(left: ClaudeReplayFrame, right: ClaudeReplayFrame): boolean {
   return (
     stableStringify(normalizeReplayFrame(left)) === stableStringify(normalizeReplayFrame(right))
   );
 }
 
-function isClaudeSdkReplayMessage(frame: unknown): frame is SDKMessage {
-  if (typeof frame !== "object" || frame === null) {
+function isClaudeSdkReplayMessage(frame: ClaudeReplayFrame): frame is SDKMessage {
+  if (!Predicate.isObjectOrArray(frame)) {
     return false;
   }
-  const type = Reflect.get(frame, "type");
+
+  const type = replayFrameField(frame, "type");
+
   return (
     type === "assistant" ||
     type === "user" ||
@@ -341,26 +374,26 @@ function isClaudeSdkReplayMessage(frame: unknown): frame is SDKMessage {
   );
 }
 
-function sdkMessageFromReplayFrame(frame: unknown): SDKMessage {
+function sdkMessageFromReplayFrame(frame: ClaudeReplayFrame): SDKMessage {
   if (!isClaudeSdkReplayMessage(frame)) {
     throw new Error("Replay frame is not a Claude Agent SDK message.");
   }
+
   return frame;
 }
 
-function isClaudePermissionRequestFrame(frame: unknown): frame is ClaudePermissionRequestFrame {
-  const options =
-    typeof frame === "object" && frame !== null ? Reflect.get(frame, "options") : undefined;
+function isClaudePermissionRequestFrame(
+  frame: ClaudeReplayFrame,
+): frame is ClaudePermissionRequestFrame {
+  const options = replayFrameField(frame, "options");
+
   return (
-    typeof frame === "object" &&
-    frame !== null &&
-    Reflect.get(frame, "type") === "permission.request" &&
-    typeof Reflect.get(frame, "toolName") === "string" &&
-    typeof Reflect.get(frame, "input") === "object" &&
-    Reflect.get(frame, "input") !== null &&
-    typeof options === "object" &&
-    options !== null &&
-    typeof Reflect.get(options, "toolUseID") === "string"
+    Predicate.isObjectOrArray(frame) &&
+    replayFrameField(frame, "type") === "permission.request" &&
+    Predicate.isString(replayFrameField(frame, "toolName")) &&
+    Predicate.isObjectOrArray(replayFrameField(frame, "input")) &&
+    Predicate.isObjectOrArray(options) &&
+    Predicate.isString(replayFrameField(options, "toolUseID"))
   );
 }
 
@@ -378,30 +411,44 @@ function permissionRequestOptionsFromFrame(
   signal: AbortSignal,
 ): Parameters<CanUseTool>[2] {
   const options = frame.options;
-  return {
+
+  const callbackOptions: Types.Mutable<Parameters<CanUseTool>[2]> = {
     signal,
-    ...(options.suggestions === undefined ? {} : { suggestions: options.suggestions }),
-    ...(options.blockedPath === undefined ? {} : { blockedPath: options.blockedPath }),
-    ...(options.decisionReason === undefined ? {} : { decisionReason: options.decisionReason }),
-    ...(options.title === undefined ? {} : { title: options.title }),
-    ...(options.displayName === undefined ? {} : { displayName: options.displayName }),
-    ...(options.description === undefined ? {} : { description: options.description }),
     toolUseID: options.toolUseID,
-    ...(options.agentID === undefined ? {} : { agentID: options.agentID }),
     requestId: options.toolUseID,
   };
+
+  if (options.suggestions !== undefined) callbackOptions.suggestions = options.suggestions;
+
+  if (options.blockedPath !== undefined) callbackOptions.blockedPath = options.blockedPath;
+
+  if (options.decisionReason !== undefined) callbackOptions.decisionReason = options.decisionReason;
+
+  if (options.title !== undefined) callbackOptions.title = options.title;
+
+  if (options.displayName !== undefined) callbackOptions.displayName = options.displayName;
+
+  if (options.description !== undefined) callbackOptions.description = options.description;
+
+  if (options.agentID !== undefined) callbackOptions.agentID = options.agentID;
+
+  return callbackOptions;
 }
 
 function unresolvedCursorSignal(): void {}
 
-function makeCursorSignal(): {
+interface CursorSignal {
   readonly promise: Promise<void>;
   readonly resolve: () => void;
-} {
+}
+
+function makeCursorSignal(): CursorSignal {
   let resolve: () => void = unresolvedCursorSignal;
+
   const promise = new Promise<void>((onResolve) => {
     resolve = onResolve;
   });
+
   return { promise, resolve };
 }
 
@@ -409,18 +456,23 @@ function waitForCursorAdvance(promise: Promise<void>, signal: AbortSignal): Prom
   if (signal.aborted) {
     return Promise.resolve();
   }
+
   return new Promise<void>((resolve) => {
     let waiting = true;
+
     const finish = () => {
       if (!waiting) {
         return;
       }
+
       waiting = false;
       signal.removeEventListener("abort", finish);
       resolve();
     };
+
     signal.addEventListener("abort", finish, { once: true });
     void promise.then(finish);
+
     if (signal.aborted) {
       finish();
     }
@@ -429,27 +481,72 @@ function waitForCursorAdvance(promise: Promise<void>, signal: AbortSignal): Prom
 
 async function waitForReplayDelay(afterMs: number, signal: AbortSignal): Promise<void> {
   const exit = await Effect.runPromiseExit(Effect.sleep(Duration.millis(afterMs)), { signal });
+
   if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
     throw Cause.squash(exit.cause);
   }
 }
 
+type ClaudeQueryOptionsInput = Parameters<typeof ClaudeAdapterV2.makeClaudeQueryOptions>[0];
+
+interface ClaudeRecordingToolInput {
+  readonly enableTools?: boolean | undefined;
+  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools | undefined;
+  readonly permissionMode?:
+    | ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"]
+    | undefined;
+  readonly allowedTools?: ReadonlyArray<string> | undefined;
+  readonly disallowedTools?: ReadonlyArray<string> | undefined;
+  readonly allowDangerouslySkipPermissions?: boolean | undefined;
+}
+
+/** Query options a recording opens with: none unless tools are enabled. */
+function claudeRecordingToolOptions(
+  input: ClaudeRecordingToolInput,
+  canUseTool?: CanUseTool,
+): Partial<ClaudeQueryOptionsInput> {
+  const options: Types.Mutable<Partial<ClaudeQueryOptionsInput>> = {};
+
+  if (input.enableTools !== true) return options;
+  options.tools = input.tools ?? { type: "preset", preset: "claude_code" };
+  options.permissionMode = input.permissionMode ?? "default";
+
+  if (input.allowedTools !== undefined) options.allowedTools = input.allowedTools;
+
+  if (input.disallowedTools !== undefined) options.disallowedTools = input.disallowedTools;
+
+  if (input.allowDangerouslySkipPermissions === true)
+    options.allowDangerouslySkipPermissions = true;
+
+  if (canUseTool !== undefined) options.canUseTool = canUseTool;
+
+  return options;
+}
+
 function stableClaudeQueryOptions(
   options: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions,
 ): ClaudeAdapterV2.ClaudeAgentSdkQueryOptions {
-  const stable = {
+  const stable: Types.Mutable<
+    Omit<ClaudeAdapterV2.ClaudeAgentSdkQueryOptions, "sessionId" | "resume">
+  > = {
     model: options.model,
     tools: options.tools,
     permissionMode: options.permissionMode,
-    ...(options.allowedTools === undefined ? {} : { allowedTools: options.allowedTools }),
-    ...(options.disallowedTools === undefined ? {} : { disallowedTools: options.disallowedTools }),
-    ...(options.settings === undefined ? {} : { settings: options.settings }),
-    ...(options.allowDangerouslySkipPermissions === true
-      ? { allowDangerouslySkipPermissions: true }
-      : {}),
-    ...(options.resumeSessionAt === undefined ? {} : { resumeSessionAt: options.resumeSessionAt }),
-    ...(options.forkSession === true ? { forkSession: true } : {}),
   };
+
+  if (options.allowedTools !== undefined) stable.allowedTools = options.allowedTools;
+
+  if (options.disallowedTools !== undefined) stable.disallowedTools = options.disallowedTools;
+
+  if (options.settings !== undefined) stable.settings = options.settings;
+
+  if (options.allowDangerouslySkipPermissions === true)
+    stable.allowDangerouslySkipPermissions = true;
+
+  if (options.resumeSessionAt !== undefined) stable.resumeSessionAt = options.resumeSessionAt;
+
+  if (options.forkSession === true) stable.forkSession = true;
+
   return options.resume === undefined
     ? { ...stable, sessionId: options.sessionId }
     : { ...stable, resume: options.resume };
@@ -475,16 +572,19 @@ function makeClaudeSessionForkFrame(
   input: ClaudeAdapterV2.ClaudeAgentSdkSessionForkInput,
   scenario: string,
 ): ClaudeSessionForkFrame {
+  const options: Types.Mutable<ClaudeSessionForkFrame["options"]> = {};
+
+  if (input.options.dir !== undefined) options.dir = sanitizedReplayCwd(scenario);
+
+  if (input.options.upToMessageId !== undefined)
+    options.upToMessageId = input.options.upToMessageId;
+
+  if (input.options.title !== undefined) options.title = input.options.title;
+
   return {
     type: "session.fork",
     sessionId: input.sessionId,
-    options: {
-      ...(input.options.dir === undefined ? {} : { dir: sanitizedReplayCwd(scenario) }),
-      ...(input.options.upToMessageId === undefined
-        ? {}
-        : { upToMessageId: input.options.upToMessageId }),
-      ...(input.options.title === undefined ? {} : { title: input.options.title }),
-    },
+    options,
   };
 }
 
@@ -532,6 +632,7 @@ function makeReplayQueryRunner(
       throwIfFailed();
 
       const entry = transcript.entries[cursor];
+
       if (entry === undefined) {
         return;
       }
@@ -540,20 +641,25 @@ function makeReplayQueryRunner(
         if (replayOptions.replayGate !== undefined) {
           await replayOptions.replayGate.beforeEmit(entry.label, signal);
           throwIfFailed();
+
           if (signal.aborted) {
             return;
           }
         }
+
         if (entry.afterMs !== undefined && entry.afterMs > 0) {
           await waitForReplayDelay(entry.afterMs, signal);
           throwIfFailed();
+
           if (signal.aborted) {
             return;
           }
         }
+
         if (isClaudePermissionRequestFrame(entry.frame)) {
           const request = entry.frame;
           const invokeCanUseTool = options.canUseTool;
+
           if (invokeCanUseTool === undefined) {
             const error = new ClaudeReplayUnexpectedOutboundError({
               scenario: transcript.scenario,
@@ -561,10 +667,13 @@ function makeReplayQueryRunner(
               expectedType: "permission.request",
               actual: request,
             });
+
             return fail(error);
           }
+
           advance();
           let result: PermissionResult | null;
+
           try {
             result = await invokeCanUseTool(
               request.toolName,
@@ -573,15 +682,20 @@ function makeReplayQueryRunner(
             );
           } catch (cause) {
             throwIfFailed();
+
             if (signal.aborted) {
               return;
             }
+
             throw cause;
           }
+
           throwIfFailed();
+
           if (signal.aborted) {
             return;
           }
+
           if (result === null) {
             const error = new ClaudeReplayUnexpectedOutboundError({
               scenario: transcript.scenario,
@@ -589,11 +703,14 @@ function makeReplayQueryRunner(
               expectedType: "permission.response",
               actual: null,
             });
+
             return fail(error);
           }
+
           assertNextOutboundFrame(makeClaudePermissionResponseFrame(result));
           continue;
         }
+
         advance();
         yield sdkMessageFromReplayFrame(withReplayedPromptUuids(entry.frame));
         continue;
@@ -601,25 +718,33 @@ function makeReplayQueryRunner(
 
       if (entry.type === "runtime_exit") {
         advance();
+
         if (entry.status === "success") {
           return;
         }
+
         fail(
-          new ClaudeReplayRuntimeExitError({
-            scenario: transcript.scenario,
-            cursor: cursor - 1,
-            status: entry.status,
-            ...(entry.error === undefined ? {} : { error: entry.error }),
-          }),
+          new ClaudeReplayRuntimeExitError(
+            entry.error === undefined
+              ? { scenario: transcript.scenario, cursor: cursor - 1, status: entry.status }
+              : {
+                  scenario: transcript.scenario,
+                  cursor: cursor - 1,
+                  status: entry.status,
+                  error: entry.error,
+                },
+          ),
         );
       }
 
       if (entry.type === "expect_outbound") {
         await waitForCursorAdvance(cursorAdvanced.promise, signal);
         throwIfFailed();
+
         if (signal.aborted) {
           return;
         }
+
         continue;
       }
     }
@@ -632,13 +757,16 @@ function makeReplayQueryRunner(
       const abortController = new AbortController();
       iteratorAbortControllers.add(abortController);
       const iterator = replayMessages(options, abortController.signal);
+
       return {
         next: async () => {
           try {
             const result = await iterator.next();
+
             if (result.done) {
               iteratorAbortControllers.delete(abortController);
             }
+
             return result;
           } catch (cause) {
             iteratorAbortControllers.delete(abortController);
@@ -648,6 +776,7 @@ function makeReplayQueryRunner(
         return: async () => {
           abortController.abort();
           replayOptions.replayGate?.releaseAll();
+
           try {
             return await iterator.return();
           } finally {
@@ -661,48 +790,61 @@ function makeReplayQueryRunner(
   // Prompt uuids differ on replay; rewrite inbound echoes and acknowledgements to match.
   const promptUuidReplacements = new Map<string, string>();
   const replayedPromptUuid = (value: string): string => promptUuidReplacements.get(value) ?? value;
-  const withReplayedPromptUuids = (frame: unknown): unknown => {
-    if (promptUuidReplacements.size === 0 || typeof frame !== "object" || frame === null) {
+
+  const withReplayedPromptUuids = (frame: ClaudeReplayFrame): ClaudeReplayFrame => {
+    if (promptUuidReplacements.size === 0 || !Predicate.isObjectOrArray(frame)) {
       return frame;
     }
-    const uuid: unknown = Reflect.get(frame, "user_message_uuid");
-    const uuids: unknown = Reflect.get(frame, "user_message_uuids");
-    const commandUuid: unknown = Reflect.get(frame, "command_uuid");
-    if (typeof uuid !== "string" && !Array.isArray(uuids) && typeof commandUuid !== "string") {
+
+    const uuid = replayFrameField(frame, "user_message_uuid");
+    const uuids = replayFrameField(frame, "user_message_uuids");
+    const commandUuid = replayFrameField(frame, "command_uuid");
+
+    if (!Predicate.isString(uuid) && !Array.isArray(uuids) && !Predicate.isString(commandUuid)) {
       return frame;
     }
-    return {
-      ...frame,
-      ...(typeof commandUuid === "string" ? { command_uuid: replayedPromptUuid(commandUuid) } : {}),
-      ...(typeof uuid === "string" ? { user_message_uuid: replayedPromptUuid(uuid) } : {}),
-      ...(Array.isArray(uuids)
-        ? {
-            user_message_uuids: uuids.map((entry) =>
-              typeof entry === "string" ? replayedPromptUuid(entry) : entry,
-            ),
-          }
-        : {}),
-    };
+
+    const withCommandUuid = Predicate.isString(commandUuid)
+      ? { ...frame, command_uuid: replayedPromptUuid(commandUuid) }
+      : { ...frame };
+
+    const withUuid = Predicate.isString(uuid)
+      ? { ...withCommandUuid, user_message_uuid: replayedPromptUuid(uuid) }
+      : withCommandUuid;
+
+    return Array.isArray(uuids)
+      ? {
+          ...withUuid,
+          user_message_uuids: uuids.map((entry) =>
+            Predicate.isString(entry) ? replayedPromptUuid(entry) : entry,
+          ),
+        }
+      : withUuid;
   };
-  const promptOfferUuid = (frame: unknown): string | undefined => {
-    if (
-      typeof frame !== "object" ||
-      frame === null ||
-      Reflect.get(frame, "type") !== "prompt.offer"
-    ) {
+
+  const promptOfferUuid = (frame: ClaudeReplayFrame): string | undefined => {
+    if (replayFrameField(frame, "type") !== "prompt.offer") {
       return undefined;
     }
-    const message: unknown = Reflect.get(frame, "message");
-    const uuid: unknown =
-      typeof message === "object" && message !== null ? Reflect.get(message, "uuid") : undefined;
-    return typeof uuid === "string" ? uuid : undefined;
+
+    const uuid = replayFrameField(replayFrameField(frame, "message"), "uuid");
+
+    return Predicate.isString(uuid) ? uuid : undefined;
   };
-  const withoutPromptOfferUuid = (frame: unknown): unknown => {
-    if (promptOfferUuid(frame) === undefined || typeof frame !== "object" || frame === null) {
+
+  const withoutPromptOfferUuid = (frame: ClaudeReplayFrame): ClaudeReplayFrame => {
+    const message = replayFrameField(frame, "message");
+
+    if (
+      promptOfferUuid(frame) === undefined ||
+      !Predicate.isObjectOrArray(frame) ||
+      !Predicate.isObject(message)
+    ) {
       return frame;
     }
-    const message = Reflect.get(frame, "message") as Record<string, unknown>;
+
     const { uuid: _uuid, ...rest } = message;
+
     return { ...frame, message: rest };
   };
 
@@ -710,7 +852,9 @@ function makeReplayQueryRunner(
     if (failure !== null) {
       throw failure;
     }
+
     const entry = transcript.entries[cursor];
+
     if (entry === undefined) {
       return fail(
         new ClaudeReplayExhaustedError({
@@ -720,6 +864,7 @@ function makeReplayQueryRunner(
         }),
       );
     }
+
     if (entry.type !== "expect_outbound") {
       return fail(
         new ClaudeReplayUnexpectedOutboundError({
@@ -734,20 +879,20 @@ function makeReplayQueryRunner(
     const expected = entry.frame;
     const expectedUuid = promptOfferUuid(expected);
     const actualUuid = promptOfferUuid(actual);
+
     if (
       !sameFrame(withoutPromptOfferUuid(expected), withoutPromptOfferUuid(actual)) ||
       (expectedUuid !== undefined && actualUuid === undefined)
     ) {
       fail(
-        new ClaudeReplayFrameMismatchError({
-          scenario: transcript.scenario,
-          cursor,
-          ...(entry.label === undefined ? {} : { label: entry.label }),
-          expected,
-          actual,
-        }),
+        new ClaudeReplayFrameMismatchError(
+          entry.label === undefined
+            ? { scenario: transcript.scenario, cursor, expected, actual }
+            : { scenario: transcript.scenario, cursor, label: entry.label, expected, actual },
+        ),
       );
     }
+
     if (expectedUuid !== undefined && actualUuid !== undefined) {
       promptUuidReplacements.set(expectedUuid, actualUuid);
     }
@@ -757,9 +902,10 @@ function makeReplayQueryRunner(
 
   const assertNextReplyFrame = <Frame extends ClaudeSessionForkedFrame | ClaudeSubagentFoundFrame>(
     type: Frame["type"],
-    isValid: (frame: object) => boolean,
+    isValid: (frame: ClaudeReplayFrame) => boolean,
   ): Frame => {
     const entry = transcript.entries[cursor];
+
     if (entry === undefined) {
       return fail(
         new ClaudeReplayExhaustedError({
@@ -769,6 +915,7 @@ function makeReplayQueryRunner(
         }),
       );
     }
+
     if (entry.type !== "emit_inbound") {
       return fail(
         new ClaudeReplayUnexpectedOutboundError({
@@ -779,10 +926,10 @@ function makeReplayQueryRunner(
         }),
       );
     }
+
     if (
-      typeof entry.frame !== "object" ||
-      entry.frame === null ||
-      Reflect.get(entry.frame, "type") !== type ||
+      !Predicate.isObjectKeyword(entry.frame) ||
+      replayFrameField(entry.frame, "type") !== type ||
       !isValid(entry.frame)
     ) {
       return fail(
@@ -795,8 +942,10 @@ function makeReplayQueryRunner(
       );
     }
 
+    // SAFETY: the frame carries Frame's `type`, and isValid checked Frame's remaining field.
     const frame = entry.frame as Frame;
     advance();
+
     return frame;
   };
 
@@ -809,6 +958,7 @@ function makeReplayQueryRunner(
   return {
     open: (input) => {
       assertNextOutboundFrame(makeClaudeQueryOpenFrame(input));
+
       return {
         messages: Stream.fromAsyncIterable(replayMessagesWithGateCleanup(input.options), (cause) =>
           replayQueryRunnerError(transcript, cause),
@@ -865,9 +1015,9 @@ function makeReplayQueryRunner(
     },
     forkSession: (input) => {
       assertNextOutboundFrame(makeClaudeSessionForkFrame(input, transcript.scenario));
-      return assertNextReplyFrame<ClaudeSessionForkedFrame>(
-        "session.forked",
-        (frame) => typeof Reflect.get(frame, "sessionId") === "string",
+
+      return assertNextReplyFrame<ClaudeSessionForkedFrame>("session.forked", (frame) =>
+        Predicate.isString(replayFrameField(frame, "sessionId")),
       );
     },
     subagentLaunchToolUseId: (input) => {
@@ -876,15 +1026,18 @@ function makeReplayQueryRunner(
         sessionId: input.sessionId,
         agentId: input.agentId,
       });
+
       return assertNextReplyFrame<ClaudeSubagentFoundFrame>("subagent.found", (frame) => {
-        const toolUseId = Reflect.get(frame, "toolUseId");
-        return toolUseId === null || typeof toolUseId === "string";
+        const toolUseId = replayFrameField(frame, "toolUseId");
+
+        return toolUseId === null || Predicate.isString(toolUseId);
       }).toolUseId;
     },
     assertComplete: () => {
       if (failure !== null) {
         throw failure;
       }
+
       if (cursor !== transcript.entries.length) {
         replayOptions.replayGate?.releaseAll();
         throw new ClaudeReplayIncompleteError({
@@ -897,11 +1050,13 @@ function makeReplayQueryRunner(
   };
 }
 
-function metadataFromTranscript(transcript: ProviderReplayTranscript): {
+interface ReplayTranscriptMetadata {
   readonly provider?: string;
   readonly protocol?: string;
   readonly scenario?: string;
-} {
+}
+
+function metadataFromTranscript(transcript: ProviderReplayTranscript): ReplayTranscriptMetadata {
   return {
     provider: transcript.provider,
     protocol: transcript.protocol,
@@ -911,7 +1066,8 @@ function metadataFromTranscript(transcript: ProviderReplayTranscript): {
 
 function nativeSessionIdFor(transcript: ClaudeAgentSdkReplayTranscript): string {
   const metadataSessionId = transcript.metadata?.nativeSessionId;
-  return typeof metadataSessionId === "string"
+
+  return Predicate.isString(metadataSessionId)
     ? metadataSessionId
     : "00000000-0000-4000-8000-000000000000";
 }
@@ -926,9 +1082,11 @@ function replayQueryRunnerError(
   if (isClaudeAgentSdkQueryRunnerError(cause)) {
     return cause;
   }
+
   const replayCause = isClaudeAgentSdkReplayError(cause)
     ? cause
     : new ClaudeReplayDriverError({ scenario: transcript.scenario, cause });
+
   return new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
     cause: replayCause,
     method: `replay-scenario:${transcript.scenario}`,
@@ -944,6 +1102,7 @@ function replayQueryRunnerService(
       try: run,
       catch: (cause) => replayQueryRunnerError(transcript, cause),
     });
+
   return ClaudeAdapterV2.ClaudeAgentSdkQueryRunner.of({
     allocateSessionId: Effect.succeed(nativeSessionIdFor(transcript)),
     open: (input) => replay(() => queryRunner.open(input)),
@@ -967,7 +1126,9 @@ function layerClaudeAgentSdkReplay(
       replayQueryRunnerService(transcript, options.queryRunner),
     );
   }
+
   const queryRunner = makeReplayQueryRunner(transcript, options);
+
   return Layer.effect(
     ClaudeAdapterV2.ClaudeAgentSdkQueryRunner,
     Effect.gen(function* () {
@@ -976,6 +1137,7 @@ function layerClaudeAgentSdkReplay(
           queryRunner.assertComplete();
         }),
       );
+
       return replayQueryRunnerService(transcript, queryRunner);
     }),
   );
@@ -988,42 +1150,66 @@ const writeReplayTaskOutputFiles = Effect.fn("ClaudeReplay.writeTaskOutputFiles"
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const tmpRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-replay-tasks-" });
+
   const frames = transcript.entries.flatMap((entry) =>
-    entry.type === "emit_inbound" && typeof entry.frame === "object" && entry.frame !== null
-      ? [entry.frame as Record<string, unknown>]
-      : [],
+    entry.type === "emit_inbound" && Predicate.isObject(entry.frame) ? [entry.frame] : [],
   );
+
   const outputByToolUseId = new Map<string, string>();
+
   for (const frame of frames) {
-    const result = frame.tool_use_result as Record<string, unknown> | undefined;
-    const content = (frame.message as { readonly content?: unknown } | undefined)?.content;
-    if (typeof result?.stdout !== "string" || !Array.isArray(content)) continue;
+    const result = frame.tool_use_result;
+    const message = frame.message;
+    const content = Predicate.hasProperty(message, "content") ? message.content : undefined;
+
+    if (
+      !Predicate.hasProperty(result, "stdout") ||
+      !Predicate.isString(result.stdout) ||
+      !Array.isArray(content)
+    ) {
+      continue;
+    }
+
     const toolResult = content.find(
       (block): block is { readonly tool_use_id: string } =>
-        block?.type === "tool_result" && typeof block.tool_use_id === "string",
+        block?.type === "tool_result" && Predicate.isString(block.tool_use_id),
     );
+
     if (toolResult === undefined) continue;
-    const stderr = typeof result.stderr === "string" ? result.stderr : "";
+
+    const stderr =
+      Predicate.hasProperty(result, "stderr") && Predicate.isString(result.stderr)
+        ? result.stderr
+        : "";
+
     outputByToolUseId.set(toolResult.tool_use_id, `${result.stdout}${stderr}`);
   }
+
   const root = claudeTaskOutputRoot(
     { CLAUDE_CODE_TMPDIR: tmpRoot },
     path,
     null,
     yield* HostProcess.Platform,
   );
+
   for (const frame of frames) {
     if (frame.type !== "system" || frame.subtype !== "task_started") continue;
+
     if (frame.task_type !== "local_bash" || frame.is_backgrounded !== false) continue;
-    const output =
-      typeof frame.tool_use_id === "string" ? outputByToolUseId.get(frame.tool_use_id) : undefined;
-    if (root === undefined || output === undefined || typeof frame.session_id !== "string") {
+
+    const output = Predicate.isString(frame.tool_use_id)
+      ? outputByToolUseId.get(frame.tool_use_id)
+      : undefined;
+
+    if (root === undefined || output === undefined || !Predicate.isString(frame.session_id)) {
       continue;
     }
+
     const tasks = path.join(root, "replay-project", frame.session_id, "tasks");
     yield* fileSystem.makeDirectory(tasks, { recursive: true });
     yield* fileSystem.writeFileString(path.join(tasks, `${String(frame.task_id)}.output`), output);
   }
+
   return tmpRoot;
 });
 
@@ -1038,6 +1224,7 @@ function layerClaudeProviderAdapterRegistryReplay(
     ServerConfig.ServerConfig,
     makeReplayServerConfig(transcript.scenario).pipe(Effect.orDie),
   ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
   return Layer.unwrap(
     writeReplayTaskOutputFiles(transcript).pipe(
       Effect.orDie,
@@ -1071,37 +1258,41 @@ function layerClaudeProviderAdapterRegistryReplay(
   );
 }
 
-function serializeReplayError(error: unknown, scenario?: string): unknown {
-  return error instanceof Error
+function serializeReplayError(cause: unknown, scenario?: string): ClaudeReplayExitError {
+  return cause instanceof Error
     ? {
-        name: error.name,
+        name: cause.name,
         message:
           scenario === undefined
-            ? error.message
-            : sanitizeReplayText({ text: error.message, scenario }),
+            ? cause.message
+            : sanitizeReplayText({ text: cause.message, scenario }),
       }
-    : error;
+    : cause;
 }
 
 function permissionResultForRecording(input: {
   readonly decision: ProviderApprovalDecision;
-  readonly toolInput: Record<string, unknown>;
+  readonly toolInput: Parameters<CanUseTool>[1];
   readonly toolUseID: string;
-  readonly suggestions?: Parameters<CanUseTool>[2]["suggestions"];
+  readonly suggestions?: Parameters<CanUseTool>[2]["suggestions"] | undefined;
 }): PermissionResult {
   if (input.decision === "accept" || input.decision === "acceptForSession") {
-    return {
+    const allowed: Types.Mutable<Extract<PermissionResult, { behavior: "allow" }>> = {
       behavior: "allow",
       updatedInput: input.toolInput,
       toolUseID: input.toolUseID,
       decisionClassification:
         input.decision === "acceptForSession" ? "user_permanent" : "user_temporary",
-      ...(input.decision === "acceptForSession" && input.suggestions !== undefined
-        ? { updatedPermissions: input.suggestions }
-        : {}),
     };
+
+    if (input.decision === "acceptForSession" && input.suggestions !== undefined) {
+      allowed.updatedPermissions = input.suggestions;
+    }
+
+    return allowed;
   }
-  return {
+
+  const denied: Types.Mutable<Extract<PermissionResult, { behavior: "deny" }>> = {
     behavior: "deny",
     message:
       input.decision === "cancel"
@@ -1109,40 +1300,45 @@ function permissionResultForRecording(input: {
         : "User declined tool execution.",
     toolUseID: input.toolUseID,
     decisionClassification: "user_reject",
-    ...(input.decision === "cancel" ? { interrupt: true } : {}),
   };
+
+  if (input.decision === "cancel") denied.interrupt = true;
+
+  return denied;
 }
 
 function permissionRequestFrame(input: {
   readonly toolName: string;
-  readonly toolInput: Record<string, unknown>;
+  readonly toolInput: Parameters<CanUseTool>[1];
   readonly callbackOptions: Parameters<CanUseTool>[2];
 }): ClaudePermissionRequestFrame {
   const { callbackOptions } = input;
+
+  const options: Types.Mutable<ClaudePermissionRequestFrame["options"]> = {
+    toolUseID: callbackOptions.toolUseID,
+  };
+
+  if (callbackOptions.suggestions !== undefined) options.suggestions = callbackOptions.suggestions;
+
+  if (callbackOptions.blockedPath !== undefined) options.blockedPath = callbackOptions.blockedPath;
+
+  if (callbackOptions.decisionReason !== undefined) {
+    options.decisionReason = callbackOptions.decisionReason;
+  }
+
+  if (callbackOptions.title !== undefined) options.title = callbackOptions.title;
+
+  if (callbackOptions.displayName !== undefined) options.displayName = callbackOptions.displayName;
+
+  if (callbackOptions.description !== undefined) options.description = callbackOptions.description;
+
+  if (callbackOptions.agentID !== undefined) options.agentID = callbackOptions.agentID;
+
   return {
     type: "permission.request",
     toolName: input.toolName,
     input: input.toolInput,
-    options: {
-      ...(callbackOptions.suggestions === undefined
-        ? {}
-        : { suggestions: callbackOptions.suggestions }),
-      ...(callbackOptions.blockedPath === undefined
-        ? {}
-        : { blockedPath: callbackOptions.blockedPath }),
-      ...(callbackOptions.decisionReason === undefined
-        ? {}
-        : { decisionReason: callbackOptions.decisionReason }),
-      ...(callbackOptions.title === undefined ? {} : { title: callbackOptions.title }),
-      ...(callbackOptions.displayName === undefined
-        ? {}
-        : { displayName: callbackOptions.displayName }),
-      ...(callbackOptions.description === undefined
-        ? {}
-        : { description: callbackOptions.description }),
-      toolUseID: callbackOptions.toolUseID,
-      ...(callbackOptions.agentID === undefined ? {} : { agentID: callbackOptions.agentID }),
-    },
+    options,
   };
 }
 
@@ -1153,15 +1349,18 @@ function sanitizedReplayCwd(scenario: string): string {
 function parentDirectory(input: string): string {
   const trimmed = input.replace(/\/+$/u, "");
   const lastSlash = trimmed.lastIndexOf("/");
+
   if (lastSlash <= 0) {
     return "/";
   }
+
   return trimmed.slice(0, lastSlash);
 }
 
 function sanitizeReplayText(input: { readonly text: string; readonly scenario: string }): string {
   const sanitizedCwd = sanitizedReplayCwd(input.scenario);
   const repoRoot = parentDirectory(parentDirectory(process.cwd()));
+
   return [repoRoot, process.cwd()]
     .toSorted((left, right) => right.length - left.length)
     .reduce((text, localPath) => text.replaceAll(localPath, sanitizedCwd), input.text);
@@ -1172,13 +1371,12 @@ function sanitizeSdkMessageForReplay(input: {
   readonly scenario: string;
 }): SDKMessage {
   const { message } = input;
+
   if (message.type === "system" && message.subtype === "init") {
-    return {
+    const init: Types.Mutable<Extract<SDKMessage, { type: "system"; subtype: "init" }>> = {
       type: "system",
       subtype: "init",
-      ...(message.agents === undefined ? {} : { agents: [] }),
       apiKeySource: message.apiKeySource,
-      ...(message.betas === undefined ? {} : { betas: message.betas }),
       claude_code_version: message.claude_code_version,
       cwd: sanitizedReplayCwd(input.scenario),
       tools: [],
@@ -1189,17 +1387,24 @@ function sanitizeSdkMessageForReplay(input: {
       output_style: message.output_style,
       skills: [],
       plugins: [],
-      ...(message.fast_mode_state === undefined
-        ? {}
-        : { fast_mode_state: message.fast_mode_state }),
       uuid: message.uuid,
       session_id: message.session_id,
     };
+
+    if (message.agents !== undefined) init.agents = [];
+
+    if (message.betas !== undefined) init.betas = message.betas;
+
+    if (message.fast_mode_state !== undefined) init.fast_mode_state = message.fast_mode_state;
+
+    return init;
   }
+
   // Recorded commands and skills are account configuration.
   if (message.type === "system" && message.subtype === "commands_changed") {
     return { ...message, commands: [] };
   }
+
   if (message.type === "rate_limit_event") {
     return {
       ...message,
@@ -1208,6 +1413,7 @@ function sanitizeSdkMessageForReplay(input: {
       },
     };
   }
+
   if (message.type === "result" && message.subtype !== "success" && message.errors.length > 0) {
     return {
       ...message,
@@ -1216,6 +1422,7 @@ function sanitizeSdkMessageForReplay(input: {
       ),
     };
   }
+
   return message;
 }
 
@@ -1230,12 +1437,14 @@ class RecordingMessageReader implements AsyncIterator<SDKMessage> {
   next(): Promise<IteratorResult<SDKMessage>> {
     const pending = this.pending ?? this.iterator.next();
     this.pending = undefined;
+
     return pending;
   }
 
   async peekWithin(ms: number): Promise<SDKMessage | undefined> {
     const pending = this.pending ?? this.iterator.next();
     this.pending = pending;
+
     return Promise.race([
       pending.then(
         (result) => (result.done === true ? undefined : result.value),
@@ -1255,6 +1464,7 @@ class RecordingPromptQueue implements AsyncIterable<SDKUserMessage> {
     if (this.closed) {
       throw new Error("Cannot offer a prompt to a closed Claude recording queue.");
     }
+
     this.push({ done: false, value: message });
   }
 
@@ -1262,6 +1472,7 @@ class RecordingPromptQueue implements AsyncIterable<SDKUserMessage> {
     if (this.closed) {
       return;
     }
+
     this.closed = true;
     this.push({ done: true, value: undefined });
   }
@@ -1269,27 +1480,34 @@ class RecordingPromptQueue implements AsyncIterable<SDKUserMessage> {
   async *[Symbol.asyncIterator](): AsyncIterator<SDKUserMessage> {
     while (true) {
       const next = await this.take();
+
       if (next.done === true) {
         return;
       }
+
       yield next.value;
     }
   }
 
   private push(result: IteratorResult<SDKUserMessage>): void {
     const waiter = this.waiters.shift();
+
     if (waiter === undefined) {
       this.pending.push(result);
+
       return;
     }
+
     waiter(result);
   }
 
   private take(): Promise<IteratorResult<SDKUserMessage>> {
     const next = this.pending.shift();
+
     if (next !== undefined) {
       return Promise.resolve(next);
     }
+
     return new Promise((resolve) => {
       this.waiters.push(resolve);
     });
@@ -1303,18 +1521,22 @@ async function recordMessagesUntilTurnResult(input: {
 }): Promise<boolean> {
   while (true) {
     const next = await input.iterator.next();
+
     if (next.done === true) {
       return false;
     }
+
     const replayMessage = sanitizeSdkMessageForReplay({
       message: next.value,
       scenario: input.scenario,
     });
+
     input.entries.push({
       type: "emit_inbound",
       label: replayMessage.type,
       frame: replayMessage,
     });
+
     if (replayMessage.type === "result") {
       return true;
     }
@@ -1343,23 +1565,29 @@ async function recordMessagesUntilTurnResultWithCursor(input: {
   readonly assistantMessageUuid: SDKAssistantMessage["uuid"] | null;
 }> {
   let assistantMessageUuid: SDKAssistantMessage["uuid"] | null = null;
+
   while (true) {
     const next = await input.iterator.next();
+
     if (next.done === true) {
       return { completed: false, assistantMessageUuid };
     }
+
     const replayMessage = sanitizeSdkMessageForReplay({
       message: next.value,
       scenario: input.scenario,
     });
+
     input.entries.push({
       type: "emit_inbound",
       label: replayMessage.type,
       frame: replayMessage,
     });
+
     if (replayMessage.type === "assistant") {
       assistantMessageUuid = replayMessage.uuid;
     }
+
     if (replayMessage.type === "result") {
       return { completed: true, assistantMessageUuid };
     }
@@ -1374,6 +1602,7 @@ function requireAssistantCursor(input: {
   if (input.cursor !== null) {
     return input.cursor;
   }
+
   throw new Error(
     `Claude replay scenario ${input.scenario} prompt ${input.promptIndex} completed without an SDKAssistantMessage.uuid cursor.`,
   );
@@ -1386,22 +1615,28 @@ async function recordMessagesUntilTurnResults(input: {
   readonly resultCount: number;
 }): Promise<boolean> {
   let seenResults = 0;
+
   while (true) {
     const next = await input.iterator.next();
+
     if (next.done === true) {
       return false;
     }
+
     const replayMessage = sanitizeSdkMessageForReplay({
       message: next.value,
       scenario: input.scenario,
     });
+
     input.entries.push({
       type: "emit_inbound",
       label: replayMessage.type,
       frame: replayMessage,
     });
+
     if (replayMessage.type === "result") {
       seenResults += 1;
+
       if (seenResults >= input.resultCount) {
         return true;
       }
@@ -1416,13 +1651,16 @@ async function recordMessagesUntilIteratorDone(input: {
 }): Promise<void> {
   while (true) {
     const next = await input.iterator.next();
+
     if (next.done === true) {
       return;
     }
+
     const replayMessage = sanitizeSdkMessageForReplay({
       message: next.value,
       scenario: input.scenario,
     });
+
     input.entries.push({
       type: "emit_inbound",
       label: replayMessage.type,
@@ -1437,16 +1675,12 @@ function isSystemInitFrame(message: SDKMessage | undefined): boolean {
   return message?.type === "system" && message.subtype === "init";
 }
 
-function isTaskNotificationOriginResultFrame(frame: unknown): boolean {
-  if (typeof frame !== "object" || frame === null || Reflect.get(frame, "type") !== "result") {
+function isTaskNotificationOriginResultFrame(frame: ClaudeReplayFrame): boolean {
+  if (replayFrameField(frame, "type") !== "result") {
     return false;
   }
-  const origin: unknown = Reflect.get(frame, "origin");
-  return (
-    typeof origin === "object" &&
-    origin !== null &&
-    Reflect.get(origin, "kind") === "task-notification"
-  );
+
+  return replayFrameField(replayFrameField(frame, "origin"), "kind") === "task-notification";
 }
 
 function sdkMessageHasRootToolUse(message: SDKMessage): boolean {
@@ -1464,25 +1698,32 @@ async function recordMessagesUntilToolUse(input: {
   readonly toolUseCount: number;
 }): Promise<void> {
   let toolUses = 0;
+
   while (true) {
     const next = await input.iterator.next();
+
     if (next.done === true) {
       throw new Error(`Claude query ended before ${input.scenario} started a tool use.`);
     }
+
     const replayMessage = sanitizeSdkMessageForReplay({
       message: next.value,
       scenario: input.scenario,
     });
+
     input.entries.push({
       type: "emit_inbound",
       label: replayMessage.type,
       frame: replayMessage,
     });
+
     if (replayMessage.type === "result") {
       throw new Error(`Claude query completed before ${input.scenario} started a tool use.`);
     }
+
     if (sdkMessageHasRootToolUse(replayMessage)) {
       toolUses += 1;
+
       if (toolUses >= input.toolUseCount) {
         return;
       }
@@ -1496,28 +1737,34 @@ const resolveClaudeRecordingExecutablePath = Effect.fn("resolveClaudeRecordingEx
   function* (environment: NodeJS.ProcessEnv) {
     const resolveExecutable = yield* SpawnExecutableResolution;
     const platform = yield* HostProcess.Platform;
+
     const resolved = yield* Effect.promise(async () =>
       resolveExecutable("claude", platform, environment),
     );
+
     if (resolved === undefined) {
       return undefined;
     }
+
     const executablePath = yield* resolveClaudeSdkExecutablePath(resolved, environment);
+
     if (platform === "win32" && isWindowsClaudeLauncherShimPath(executablePath)) {
       return undefined;
     }
+
     return executablePath;
   },
 );
 
 async function openRecordingQuery(input: Parameters<typeof query>[0]) {
   const executablePath = await Effect.runPromise(resolveClaudeRecordingExecutablePath(process.env));
+
   return query({
     ...input,
-    options: {
-      ...input.options,
-      ...(executablePath === undefined ? {} : { pathToClaudeCodeExecutable: executablePath }),
-    },
+    options:
+      executablePath === undefined
+        ? { ...input.options }
+        : { ...input.options, pathToClaudeCodeExecutable: executablePath },
   });
 }
 
@@ -1528,18 +1775,21 @@ async function recordClaudeStreamingQuery(input: {
   readonly cwd: string;
   readonly sessionId: string;
   readonly entries: Array<ProviderReplayEntry>;
-  readonly enableTools?: boolean;
-  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools;
-  readonly permissionMode?: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"];
-  readonly allowedTools?: ReadonlyArray<string>;
-  readonly disallowedTools?: ReadonlyArray<string>;
-  readonly allowDangerouslySkipPermissions?: boolean;
-  readonly enablePermissionCallback?: boolean;
-  readonly permissionDecision?: ProviderApprovalDecision;
-  readonly backgroundWakeCounts?: ReadonlyArray<number>;
-  readonly offerNextPromptImmediately?: boolean;
+  readonly enableTools?: boolean | undefined;
+  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools | undefined;
+  readonly permissionMode?:
+    | ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"]
+    | undefined;
+  readonly allowedTools?: ReadonlyArray<string> | undefined;
+  readonly disallowedTools?: ReadonlyArray<string> | undefined;
+  readonly allowDangerouslySkipPermissions?: boolean | undefined;
+  readonly enablePermissionCallback?: boolean | undefined;
+  readonly permissionDecision?: ProviderApprovalDecision | undefined;
+  readonly backgroundWakeCounts?: ReadonlyArray<number> | undefined;
+  readonly offerNextPromptImmediately?: boolean | undefined;
 }): Promise<void> {
   const promptQueue = new RecordingPromptQueue();
+
   const canUseTool: CanUseTool | undefined =
     input.enablePermissionCallback === true
       ? async (toolName, toolInput, callbackOptions) => {
@@ -1548,82 +1798,82 @@ async function recordClaudeStreamingQuery(input: {
             toolInput,
             callbackOptions,
           });
+
           input.entries.push({
             type: "emit_inbound",
             label: `permission.request:${toolName}`,
             frame: requestFrame,
           });
+
           const result = permissionResultForRecording({
             decision: input.permissionDecision ?? "accept",
             toolInput,
             toolUseID: callbackOptions.toolUseID,
-            ...(callbackOptions.suggestions === undefined
-              ? {}
-              : { suggestions: callbackOptions.suggestions }),
+            suggestions: callbackOptions.suggestions,
           });
+
           input.entries.push({
             type: "expect_outbound",
             label: `permission.response:${toolName}`,
             frame: makeClaudePermissionResponseFrame(result),
           });
+
           return result;
         }
       : undefined;
+
   const options = ClaudeAdapterV2.makeClaudeQueryOptions({
     modelSelection: input.modelSelection,
     nativeThreadId: input.sessionId,
     resume: false,
     cwd: input.cwd,
-    ...(input.enableTools === true
-      ? {
-          tools: input.tools ?? { type: "preset", preset: "claude_code" },
-          permissionMode: input.permissionMode ?? "default",
-          ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-          ...(input.disallowedTools === undefined
-            ? {}
-            : { disallowedTools: input.disallowedTools }),
-          ...(input.allowDangerouslySkipPermissions === true
-            ? { allowDangerouslySkipPermissions: true }
-            : {}),
-          ...(canUseTool === undefined ? {} : { canUseTool }),
-        }
-      : {}),
+    ...claudeRecordingToolOptions(input, canUseTool),
   });
+
   input.entries.push({
     type: "expect_outbound",
     label: "query.open",
     frame: makeClaudeQueryOpenFrame({ options }),
   });
+
   const queryRuntime = await openRecordingQuery({
     prompt: promptQueue,
     options,
   });
+
   const iterator = new RecordingMessageReader(queryRuntime[Symbol.asyncIterator]());
   let wakeNumber = 0;
+
   const recordTurn = async (promptNumber: number): Promise<"prompt" | "wake"> => {
     const completed = await recordMessagesUntilTurnResult({
       iterator,
       entries: input.entries,
       scenario: input.scenario,
     });
+
     if (!completed) {
       throw new Error(
         `Claude streaming query ended before prompt ${promptNumber} and its background wakes completed.`,
       );
     }
+
     const resultEntry = input.entries.at(-1);
     const resultFrame = resultEntry?.type === "emit_inbound" ? resultEntry.frame : undefined;
+
     if (!isTaskNotificationOriginResultFrame(resultFrame)) {
       return "prompt";
     }
+
     wakeNumber += 1;
     input.entries[input.entries.length - 1] = {
       type: "emit_inbound",
       label: claudeBackgroundWakeResultLabel(wakeNumber),
       frame: resultFrame,
     };
+
     return "wake";
   };
+
   try {
     for (const [index, prompt] of input.prompts.entries()) {
       const message = ClaudeAdapterV2.makeClaudeUserMessage({
@@ -1636,6 +1886,7 @@ async function recordClaudeStreamingQuery(input: {
           ),
         ),
       });
+
       input.entries.push({
         type: "expect_outbound",
         label: `prompt.offer:${index + 1}`,
@@ -1646,6 +1897,7 @@ async function recordClaudeStreamingQuery(input: {
       let promptSettled = false;
       let wakes = 0;
       const expectedWakes = input.backgroundWakeCounts?.[index] ?? 0;
+
       while (!promptSettled || wakes < expectedWakes) {
         if ((await recordTurn(index + 1)) === "prompt") {
           promptSettled = true;
@@ -1653,6 +1905,7 @@ async function recordClaudeStreamingQuery(input: {
           wakes += 1;
         }
       }
+
       if (input.backgroundWakeCounts !== undefined && input.offerNextPromptImmediately !== true) {
         // system:init opens each turn; leave ongoing subagent frames for the next recording.
         while (isSystemInitFrame(await iterator.peekWithin(CLAUDE_RECORDING_WAKE_QUIET_MS))) {
@@ -1660,6 +1913,7 @@ async function recordClaudeStreamingQuery(input: {
         }
       }
     }
+
     promptQueue.close();
     queryRuntime.close();
     input.entries.push({
@@ -1685,25 +1939,30 @@ async function recordClaudeActiveSteeringQuery(input: {
   readonly cwd: string;
   readonly sessionId: string;
   readonly entries: Array<ProviderReplayEntry>;
-  readonly enableTools?: boolean;
-  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools;
-  readonly permissionMode?: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"];
-  readonly allowedTools?: ReadonlyArray<string>;
-  readonly disallowedTools?: ReadonlyArray<string>;
-  readonly allowDangerouslySkipPermissions?: boolean;
-  readonly enablePermissionCallback?: boolean;
-  readonly permissionDecision?: ProviderApprovalDecision;
+  readonly enableTools?: boolean | undefined;
+  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools | undefined;
+  readonly permissionMode?:
+    | ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"]
+    | undefined;
+  readonly allowedTools?: ReadonlyArray<string> | undefined;
+  readonly disallowedTools?: ReadonlyArray<string> | undefined;
+  readonly allowDangerouslySkipPermissions?: boolean | undefined;
+  readonly enablePermissionCallback?: boolean | undefined;
+  readonly permissionDecision?: ProviderApprovalDecision | undefined;
 }): Promise<void> {
   if (input.prompts.length < 2) {
     throw new Error("Claude active steering replay recording requires at least two prompts.");
   }
 
   const promptQueue = new RecordingPromptQueue();
+
   const offerPrompt = (index: number, priority?: SDKUserMessage["priority"]) => {
-    const message = ClaudeAdapterV2.makeClaudeUserMessage({
-      text: input.prompts[index]!,
-      ...(priority === undefined ? {} : { priority }),
-    });
+    const text = input.prompts[index]!;
+
+    const message = ClaudeAdapterV2.makeClaudeUserMessage(
+      priority === undefined ? { text } : { text, priority },
+    );
+
     input.entries.push({
       type: "expect_outbound",
       label: `prompt.offer:${index + 1}`,
@@ -1711,6 +1970,7 @@ async function recordClaudeActiveSteeringQuery(input: {
     });
     promptQueue.offer(message);
   };
+
   const offerSteeringPrompts = () => {
     for (let index = 1; index < input.prompts.length; index += 1) {
       offerPrompt(index, "now");
@@ -1725,69 +1985,66 @@ async function recordClaudeActiveSteeringQuery(input: {
             toolInput,
             callbackOptions,
           });
+
           input.entries.push({
             type: "emit_inbound",
             label: `permission.request:${toolName}`,
             frame: requestFrame,
           });
+
           const result = permissionResultForRecording({
             decision: input.permissionDecision ?? "accept",
             toolInput,
             toolUseID: callbackOptions.toolUseID,
-            ...(callbackOptions.suggestions === undefined
-              ? {}
-              : { suggestions: callbackOptions.suggestions }),
+            suggestions: callbackOptions.suggestions,
           });
+
           input.entries.push({
             type: "expect_outbound",
             label: `permission.response:${toolName}`,
             frame: makeClaudePermissionResponseFrame(result),
           });
+
           return result;
         }
       : undefined;
+
   const options = ClaudeAdapterV2.makeClaudeQueryOptions({
     modelSelection: input.modelSelection,
     nativeThreadId: input.sessionId,
     resume: false,
     cwd: input.cwd,
-    ...(input.enableTools === true
-      ? {
-          tools: input.tools ?? { type: "preset", preset: "claude_code" },
-          permissionMode: input.permissionMode ?? "default",
-          ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-          ...(input.disallowedTools === undefined
-            ? {}
-            : { disallowedTools: input.disallowedTools }),
-          ...(input.allowDangerouslySkipPermissions === true
-            ? { allowDangerouslySkipPermissions: true }
-            : {}),
-          ...(canUseTool === undefined ? {} : { canUseTool }),
-        }
-      : {}),
+    ...claudeRecordingToolOptions(input, canUseTool),
   });
+
   input.entries.push({
     type: "expect_outbound",
     label: "query.open",
     frame: makeClaudeQueryOpenFrame({ options }),
   });
+
   const queryRuntime = await openRecordingQuery({
     prompt: promptQueue,
     options,
   });
+
   const iterator = queryRuntime[Symbol.asyncIterator]();
+
   try {
     offerPrompt(0);
     offerSteeringPrompts();
+
     const completed = await recordMessagesUntilTurnResults({
       iterator,
       entries: input.entries,
       scenario: input.scenario,
       resultCount: input.prompts.length,
     });
+
     if (!completed) {
       throw new Error("Claude active steering query ended before the turn completed.");
     }
+
     promptQueue.close();
     queryRuntime.close();
     input.entries.push({
@@ -1813,33 +2070,24 @@ async function recordClaudeRestartingQueries(input: {
   readonly cwd: string;
   readonly sessionId: string;
   readonly entries: Array<ProviderReplayEntry>;
-  readonly enableTools?: boolean;
-  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools;
-  readonly permissionMode?: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"];
-  readonly allowedTools?: ReadonlyArray<string>;
-  readonly disallowedTools?: ReadonlyArray<string>;
-  readonly allowDangerouslySkipPermissions?: boolean;
+  readonly enableTools?: boolean | undefined;
+  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools | undefined;
+  readonly permissionMode?:
+    | ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"]
+    | undefined;
+  readonly allowedTools?: ReadonlyArray<string> | undefined;
+  readonly disallowedTools?: ReadonlyArray<string> | undefined;
+  readonly allowDangerouslySkipPermissions?: boolean | undefined;
 }): Promise<void> {
   for (const [index, prompt] of input.prompts.entries()) {
     const promptQueue = new RecordingPromptQueue();
+
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: input.modelSelection,
       nativeThreadId: input.sessionId,
       resume: index > 0,
       cwd: input.cwd,
-      ...(input.enableTools === true
-        ? {
-            tools: input.tools ?? { type: "preset", preset: "claude_code" },
-            permissionMode: input.permissionMode ?? "default",
-            ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-            ...(input.disallowedTools === undefined
-              ? {}
-              : { disallowedTools: input.disallowedTools }),
-            ...(input.allowDangerouslySkipPermissions === true
-              ? { allowDangerouslySkipPermissions: true }
-              : {}),
-          }
-        : {}),
+      ...claudeRecordingToolOptions(input),
     });
 
     input.entries.push({
@@ -1859,24 +2107,30 @@ async function recordClaudeRestartingQueries(input: {
         prompt: promptQueue,
         options,
       });
+
       promptQueue.offer(message);
       promptQueue.close();
       const iterator = queryRuntime[Symbol.asyncIterator]();
+
       for (;;) {
         const next = await iterator.next();
+
         if (next.done === true) {
           break;
         }
+
         const replayMessage = sanitizeSdkMessageForReplay({
           message: next.value,
           scenario: input.scenario,
         });
+
         input.entries.push({
           type: "emit_inbound",
           label: replayMessage.type,
           frame: replayMessage,
         });
       }
+
       input.entries.push({
         type: "runtime_exit",
         status: "success",
@@ -1900,13 +2154,15 @@ async function recordClaudeResumeAtCursorQuery(input: {
   readonly cwd: string;
   readonly sessionId: string;
   readonly entries: Array<ProviderReplayEntry>;
-  readonly metadata: Record<string, unknown>;
-  readonly enableTools?: boolean;
-  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools;
-  readonly permissionMode?: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"];
-  readonly allowedTools?: ReadonlyArray<string>;
-  readonly disallowedTools?: ReadonlyArray<string>;
-  readonly allowDangerouslySkipPermissions?: boolean;
+  readonly metadata: Types.Mutable<ClaudeReplayMetadata>;
+  readonly enableTools?: boolean | undefined;
+  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools | undefined;
+  readonly permissionMode?:
+    | ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"]
+    | undefined;
+  readonly allowedTools?: ReadonlyArray<string> | undefined;
+  readonly disallowedTools?: ReadonlyArray<string> | undefined;
+  readonly allowDangerouslySkipPermissions?: boolean | undefined;
 }): Promise<void> {
   if (input.prompts.length !== 3) {
     throw new Error(
@@ -1915,24 +2171,13 @@ async function recordClaudeResumeAtCursorQuery(input: {
   }
 
   const sourcePromptQueue = new RecordingPromptQueue();
+
   const sourceOptions = ClaudeAdapterV2.makeClaudeQueryOptions({
     modelSelection: input.modelSelection,
     nativeThreadId: input.sessionId,
     resume: false,
     cwd: input.cwd,
-    ...(input.enableTools === true
-      ? {
-          tools: input.tools ?? { type: "preset", preset: "claude_code" },
-          permissionMode: input.permissionMode ?? "default",
-          ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-          ...(input.disallowedTools === undefined
-            ? {}
-            : { disallowedTools: input.disallowedTools }),
-          ...(input.allowDangerouslySkipPermissions === true
-            ? { allowDangerouslySkipPermissions: true }
-            : {}),
-        }
-      : {}),
+    ...claudeRecordingToolOptions(input),
   });
 
   input.entries.push({
@@ -1940,14 +2185,17 @@ async function recordClaudeResumeAtCursorQuery(input: {
     label: "query.open:source",
     frame: makeClaudeQueryOpenFrame({ options: sourceOptions }),
   });
+
   const sourceRuntime = await openRecordingQuery({
     prompt: sourcePromptQueue,
     options: sourceOptions,
   });
+
   const sourceIterator = sourceRuntime[Symbol.asyncIterator]();
 
   try {
     const sourceCursors: Array<SDKAssistantMessage["uuid"]> = [];
+
     for (const [index, prompt] of input.prompts.slice(0, 2).entries()) {
       const message = ClaudeAdapterV2.makeClaudeUserMessage({ text: prompt });
       input.entries.push({
@@ -1956,14 +2204,17 @@ async function recordClaudeResumeAtCursorQuery(input: {
         frame: makeClaudePromptOfferFrame(message),
       });
       sourcePromptQueue.offer(message);
+
       const result = await recordMessagesUntilTurnResultWithCursor({
         iterator: sourceIterator,
         entries: input.entries,
         scenario: input.scenario,
       });
+
       if (!result.completed) {
         throw new Error(`Claude source query ended before prompt ${index + 1} completed.`);
       }
+
       sourceCursors.push(
         requireAssistantCursor({
           scenario: input.scenario,
@@ -1972,6 +2223,7 @@ async function recordClaudeResumeAtCursorQuery(input: {
         }),
       );
     }
+
     sourcePromptQueue.close();
     sourceRuntime.close();
     input.entries.push({
@@ -1984,28 +2236,18 @@ async function recordClaudeResumeAtCursorQuery(input: {
     input.metadata.sourceAssistantMessageUuids = sourceCursors;
 
     const resumedPromptQueue = new RecordingPromptQueue();
+
     const resumedOptions = {
       ...ClaudeAdapterV2.makeClaudeQueryOptions({
         modelSelection: input.modelSelection,
         nativeThreadId: input.sessionId,
         resume: true,
         cwd: input.cwd,
-        ...(input.enableTools === true
-          ? {
-              tools: input.tools ?? { type: "preset", preset: "claude_code" },
-              permissionMode: input.permissionMode ?? "default",
-              ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-              ...(input.disallowedTools === undefined
-                ? {}
-                : { disallowedTools: input.disallowedTools }),
-              ...(input.allowDangerouslySkipPermissions === true
-                ? { allowDangerouslySkipPermissions: true }
-                : {}),
-            }
-          : {}),
+        ...claudeRecordingToolOptions(input),
       }),
       resumeSessionAt,
     } satisfies ClaudeAdapterV2.ClaudeAgentSdkQueryOptions;
+
     input.entries.push({
       type: "expect_outbound",
       label: "query.open:resume_at_cursor",
@@ -2022,9 +2264,11 @@ async function recordClaudeResumeAtCursorQuery(input: {
       prompt: resumedPromptQueue,
       options: resumedOptions,
     });
+
     resumedPromptQueue.offer(resumedMessage);
     resumedPromptQueue.close();
     const resumedIterator = resumedRuntime[Symbol.asyncIterator]();
+
     const resumed = await recordMessagesUntilTurnResultAndFinalize({
       iterator: resumedIterator,
       entries: input.entries,
@@ -2034,9 +2278,11 @@ async function recordClaudeResumeAtCursorQuery(input: {
         resumedRuntime.close();
       },
     });
+
     if (!resumed) {
       throw new Error("Claude resumed query ended before prompt 3 completed.");
     }
+
     input.entries.push({
       type: "runtime_exit",
       status: "success",
@@ -2060,26 +2306,30 @@ async function recordClaudeForkSessionQuery(input: {
   readonly cwd: string;
   readonly sessionId: string;
   readonly entries: Array<ProviderReplayEntry>;
-  readonly metadata: Record<string, unknown>;
-  readonly forkFromPromptIndex?: 1 | 2;
-  readonly sourcePromptCount?: number;
-  readonly forkPromptGroups?: ReadonlyArray<ReadonlyArray<string>>;
-  readonly sourceContinuationPromptCount?: number;
-  readonly enableTools?: boolean;
-  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools;
-  readonly permissionMode?: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"];
-  readonly allowedTools?: ReadonlyArray<string>;
-  readonly disallowedTools?: ReadonlyArray<string>;
-  readonly allowDangerouslySkipPermissions?: boolean;
+  readonly metadata: Types.Mutable<ClaudeReplayMetadata>;
+  readonly forkFromPromptIndex?: 1 | 2 | undefined;
+  readonly sourcePromptCount?: number | undefined;
+  readonly forkPromptGroups?: ReadonlyArray<ReadonlyArray<string>> | undefined;
+  readonly sourceContinuationPromptCount?: number | undefined;
+  readonly enableTools?: boolean | undefined;
+  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools | undefined;
+  readonly permissionMode?:
+    | ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"]
+    | undefined;
+  readonly allowedTools?: ReadonlyArray<string> | undefined;
+  readonly disallowedTools?: ReadonlyArray<string> | undefined;
+  readonly allowDangerouslySkipPermissions?: boolean | undefined;
 }): Promise<void> {
   if (input.prompts.length < 2) {
     throw new Error(
       `Claude fork-session replay scenario ${input.scenario} requires at least two prompts.`,
     );
   }
+
   const sourceContinuationPromptCount = input.sourceContinuationPromptCount ?? 0;
   const forkPromptEnd = input.prompts.length - sourceContinuationPromptCount;
   const sourcePromptCount = input.sourcePromptCount ?? forkPromptEnd - 1;
+
   if (
     sourceContinuationPromptCount < 0 ||
     sourceContinuationPromptCount >= input.prompts.length ||
@@ -2090,7 +2340,9 @@ async function recordClaudeForkSessionQuery(input: {
       `Claude fork-session replay scenario ${input.scenario} requires at least one source prompt and one fork prompt.`,
     );
   }
+
   const forkFromPromptIndex = input.forkFromPromptIndex ?? sourcePromptCount;
+
   if (forkFromPromptIndex > sourcePromptCount) {
     throw new Error(
       `Claude fork-session replay scenario ${input.scenario} cannot fork from prompt ${forkFromPromptIndex} after recording ${sourcePromptCount} source prompts.`,
@@ -2098,38 +2350,31 @@ async function recordClaudeForkSessionQuery(input: {
   }
 
   const sourcePromptQueue = new RecordingPromptQueue();
+
   const sourceOptions = ClaudeAdapterV2.makeClaudeQueryOptions({
     modelSelection: input.modelSelection,
     nativeThreadId: input.sessionId,
     resume: false,
     cwd: input.cwd,
-    ...(input.enableTools === true
-      ? {
-          tools: input.tools ?? { type: "preset", preset: "claude_code" },
-          permissionMode: input.permissionMode ?? "default",
-          ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-          ...(input.disallowedTools === undefined
-            ? {}
-            : { disallowedTools: input.disallowedTools }),
-          ...(input.allowDangerouslySkipPermissions === true
-            ? { allowDangerouslySkipPermissions: true }
-            : {}),
-        }
-      : {}),
+    ...claudeRecordingToolOptions(input),
   });
+
   input.entries.push({
     type: "expect_outbound",
     label: "query.open:source",
     frame: makeClaudeQueryOpenFrame({ options: sourceOptions }),
   });
+
   const sourceRuntime = await openRecordingQuery({
     prompt: sourcePromptQueue,
     options: sourceOptions,
   });
+
   const sourceIterator = sourceRuntime[Symbol.asyncIterator]();
 
   try {
     const sourceCursors: Array<SDKAssistantMessage["uuid"]> = [];
+
     for (const [index, prompt] of input.prompts.slice(0, sourcePromptCount).entries()) {
       const message = ClaudeAdapterV2.makeClaudeUserMessage({ text: prompt });
       input.entries.push({
@@ -2138,14 +2383,17 @@ async function recordClaudeForkSessionQuery(input: {
         frame: makeClaudePromptOfferFrame(message),
       });
       sourcePromptQueue.offer(message);
+
       const result = await recordMessagesUntilTurnResultWithCursor({
         iterator: sourceIterator,
         entries: input.entries,
         scenario: input.scenario,
       });
+
       if (!result.completed) {
         throw new Error(`Claude source query ended before prompt ${index + 1} completed.`);
       }
+
       sourceCursors.push(
         requireAssistantCursor({
           scenario: input.scenario,
@@ -2154,6 +2402,7 @@ async function recordClaudeForkSessionQuery(input: {
         }),
       );
     }
+
     sourcePromptQueue.close();
     sourceRuntime.close();
     input.entries.push({
@@ -2164,6 +2413,7 @@ async function recordClaudeForkSessionQuery(input: {
     const upToMessageId = sourceCursors[forkFromPromptIndex - 1]!;
     const forkPrompts = input.prompts.slice(sourcePromptCount, forkPromptEnd);
     const forkPromptGroups = input.forkPromptGroups ?? [forkPrompts];
+
     if (
       forkPromptGroups.length === 0 ||
       forkPromptGroups.some((group) => group.length === 0) ||
@@ -2173,10 +2423,12 @@ async function recordClaudeForkSessionQuery(input: {
         `Claude fork-session replay scenario ${input.scenario} has invalid fork prompt groups.`,
       );
     }
+
     input.metadata.sourceAssistantMessageUuids = sourceCursors;
     input.metadata.forkUpToMessageId = upToMessageId;
     const forkedNativeSessionIds: Array<string> = [];
     let promptOrdinal = sourcePromptCount;
+
     for (const [groupIndex, forkPrompts] of forkPromptGroups.entries()) {
       const labelSuffix = forkPromptGroups.length === 1 ? "" : `:${groupIndex + 1}`;
       input.entries.push({
@@ -2202,35 +2454,28 @@ async function recordClaudeForkSessionQuery(input: {
       });
 
       const targetPromptQueue = new RecordingPromptQueue();
+
       const targetOptions = ClaudeAdapterV2.makeClaudeQueryOptions({
         modelSelection: input.modelSelection,
         nativeThreadId: forked.sessionId,
         resume: true,
         cwd: input.cwd,
-        ...(input.enableTools === true
-          ? {
-              tools: input.tools ?? { type: "preset", preset: "claude_code" },
-              permissionMode: input.permissionMode ?? "default",
-              ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-              ...(input.disallowedTools === undefined
-                ? {}
-                : { disallowedTools: input.disallowedTools }),
-              ...(input.allowDangerouslySkipPermissions === true
-                ? { allowDangerouslySkipPermissions: true }
-                : {}),
-            }
-          : {}),
+        ...claudeRecordingToolOptions(input),
       });
+
       input.entries.push({
         type: "expect_outbound",
         label: `query.open:fork${labelSuffix}`,
         frame: makeClaudeQueryOpenFrame({ options: targetOptions }),
       });
+
       const targetRuntime = await openRecordingQuery({
         prompt: targetPromptQueue,
         options: targetOptions,
       });
+
       const targetIterator = targetRuntime[Symbol.asyncIterator]();
+
       for (const prompt of forkPrompts) {
         promptOrdinal += 1;
         const targetMessage = ClaudeAdapterV2.makeClaudeUserMessage({ text: prompt });
@@ -2240,15 +2485,18 @@ async function recordClaudeForkSessionQuery(input: {
           frame: makeClaudePromptOfferFrame(targetMessage),
         });
         targetPromptQueue.offer(targetMessage);
+
         const completed = await recordMessagesUntilTurnResult({
           iterator: targetIterator,
           entries: input.entries,
           scenario: input.scenario,
         });
+
         if (!completed) {
           throw new Error(`Claude fork query ended before prompt ${promptOrdinal} completed.`);
         }
       }
+
       targetPromptQueue.close();
       targetRuntime.close();
       input.entries.push({
@@ -2256,39 +2504,34 @@ async function recordClaudeForkSessionQuery(input: {
         status: "success",
       });
     }
+
     input.metadata.forkedNativeSessionId = forkedNativeSessionIds[0];
     input.metadata.forkedNativeSessionIds = forkedNativeSessionIds;
+
     if (sourceContinuationPromptCount > 0) {
       const continuationPromptQueue = new RecordingPromptQueue();
+
       const continuationOptions = ClaudeAdapterV2.makeClaudeQueryOptions({
         modelSelection: input.modelSelection,
         nativeThreadId: input.sessionId,
         resume: true,
         cwd: input.cwd,
-        ...(input.enableTools === true
-          ? {
-              tools: input.tools ?? { type: "preset", preset: "claude_code" },
-              permissionMode: input.permissionMode ?? "default",
-              ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-              ...(input.disallowedTools === undefined
-                ? {}
-                : { disallowedTools: input.disallowedTools }),
-              ...(input.allowDangerouslySkipPermissions === true
-                ? { allowDangerouslySkipPermissions: true }
-                : {}),
-            }
-          : {}),
+        ...claudeRecordingToolOptions(input),
       });
+
       input.entries.push({
         type: "expect_outbound",
         label: "query.open:source-continuation",
         frame: makeClaudeQueryOpenFrame({ options: continuationOptions }),
       });
+
       const continuationRuntime = await openRecordingQuery({
         prompt: continuationPromptQueue,
         options: continuationOptions,
       });
+
       const continuationIterator = continuationRuntime[Symbol.asyncIterator]();
+
       for (const prompt of input.prompts.slice(forkPromptEnd)) {
         promptOrdinal += 1;
         const continuationMessage = ClaudeAdapterV2.makeClaudeUserMessage({ text: prompt });
@@ -2298,17 +2541,20 @@ async function recordClaudeForkSessionQuery(input: {
           frame: makeClaudePromptOfferFrame(continuationMessage),
         });
         continuationPromptQueue.offer(continuationMessage);
+
         const completed = await recordMessagesUntilTurnResult({
           iterator: continuationIterator,
           entries: input.entries,
           scenario: input.scenario,
         });
+
         if (!completed) {
           throw new Error(
             `Claude source continuation ended before prompt ${promptOrdinal} completed.`,
           );
         }
       }
+
       continuationPromptQueue.close();
       continuationRuntime.close();
       input.entries.push({
@@ -2340,44 +2586,38 @@ async function recordInterruptedClaudeQuery(input: {
   readonly queryOpenLabel: string;
   readonly promptOfferLabel: string;
   readonly interruptLabel: string;
-  readonly interruptAfter?: "prompt_offer" | "tool_use";
-  readonly interruptAfterToolUses?: number;
-  readonly enableTools?: boolean;
-  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools;
-  readonly permissionMode?: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"];
-  readonly allowedTools?: ReadonlyArray<string>;
-  readonly disallowedTools?: ReadonlyArray<string>;
-  readonly allowDangerouslySkipPermissions?: boolean;
+  readonly interruptAfter?: "prompt_offer" | "tool_use" | undefined;
+  readonly interruptAfterToolUses?: number | undefined;
+  readonly enableTools?: boolean | undefined;
+  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools | undefined;
+  readonly permissionMode?:
+    | ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"]
+    | undefined;
+  readonly allowedTools?: ReadonlyArray<string> | undefined;
+  readonly disallowedTools?: ReadonlyArray<string> | undefined;
+  readonly allowDangerouslySkipPermissions?: boolean | undefined;
 }): Promise<void> {
   const promptQueue = new RecordingPromptQueue();
+
   const options = ClaudeAdapterV2.makeClaudeQueryOptions({
     modelSelection: input.modelSelection,
     nativeThreadId: input.sessionId,
     resume: input.resume,
     cwd: input.cwd,
-    ...(input.enableTools === true
-      ? {
-          tools: input.tools ?? { type: "preset", preset: "claude_code" },
-          permissionMode: input.permissionMode ?? "default",
-          ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-          ...(input.disallowedTools === undefined
-            ? {}
-            : { disallowedTools: input.disallowedTools }),
-          ...(input.allowDangerouslySkipPermissions === true
-            ? { allowDangerouslySkipPermissions: true }
-            : {}),
-        }
-      : {}),
+    ...claudeRecordingToolOptions(input),
   });
+
   input.entries.push({
     type: "expect_outbound",
     label: input.queryOpenLabel,
     frame: makeClaudeQueryOpenFrame({ options }),
   });
+
   const runtime = await openRecordingQuery({
     prompt: promptQueue,
     options,
   });
+
   const iterator = runtime[Symbol.asyncIterator]();
   const message = ClaudeAdapterV2.makeClaudeUserMessage({ text: input.prompt });
   input.entries.push({
@@ -2397,6 +2637,7 @@ async function recordInterruptedClaudeQuery(input: {
       });
       await Effect.runPromise(Effect.sleep(Duration.millis(250)));
     }
+
     input.entries.push({
       type: "expect_outbound",
       label: input.interruptLabel,
@@ -2404,13 +2645,16 @@ async function recordInterruptedClaudeQuery(input: {
     });
 
     let cancelledError: unknown;
+
     try {
       await runtime.interrupt();
     } catch (error) {
       cancelledError = error;
     }
+
     promptQueue.close();
     runtime.close();
+
     try {
       await recordMessagesUntilIteratorDone({
         iterator,
@@ -2420,13 +2664,16 @@ async function recordInterruptedClaudeQuery(input: {
     } catch (error) {
       cancelledError = error;
     }
-    input.entries.push({
-      type: "runtime_exit",
-      status: cancelledError === undefined ? "success" : "cancelled",
-      ...(cancelledError === undefined
-        ? {}
-        : { error: serializeReplayError(cancelledError, input.scenario) }),
-    });
+
+    input.entries.push(
+      cancelledError === undefined
+        ? { type: "runtime_exit", status: "success" }
+        : {
+            type: "runtime_exit",
+            status: "cancelled",
+            error: serializeReplayError(cancelledError, input.scenario),
+          },
+    );
   } catch (error) {
     promptQueue.close();
     runtime.close();
@@ -2446,14 +2693,16 @@ async function recordClaudeInterruptQuery(input: {
   readonly cwd: string;
   readonly sessionId: string;
   readonly entries: Array<ProviderReplayEntry>;
-  readonly enableTools?: boolean;
-  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools;
-  readonly permissionMode?: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"];
-  readonly allowedTools?: ReadonlyArray<string>;
-  readonly disallowedTools?: ReadonlyArray<string>;
-  readonly allowDangerouslySkipPermissions?: boolean;
-  readonly interruptAfter?: "prompt_offer" | "tool_use";
-  readonly interruptAfterToolUses?: number;
+  readonly enableTools?: boolean | undefined;
+  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools | undefined;
+  readonly permissionMode?:
+    | ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"]
+    | undefined;
+  readonly allowedTools?: ReadonlyArray<string> | undefined;
+  readonly disallowedTools?: ReadonlyArray<string> | undefined;
+  readonly allowDangerouslySkipPermissions?: boolean | undefined;
+  readonly interruptAfter?: "prompt_offer" | "tool_use" | undefined;
+  readonly interruptAfterToolUses?: number | undefined;
 }): Promise<void> {
   if (input.prompts.length !== 1) {
     throw new Error(
@@ -2472,18 +2721,14 @@ async function recordClaudeInterruptQuery(input: {
     queryOpenLabel: "query.open",
     promptOfferLabel: "prompt.offer:1",
     interruptLabel: "query.interrupt:1",
-    ...(input.interruptAfter === undefined ? {} : { interruptAfter: input.interruptAfter }),
-    ...(input.interruptAfterToolUses === undefined
-      ? {}
-      : { interruptAfterToolUses: input.interruptAfterToolUses }),
-    ...(input.enableTools === undefined ? {} : { enableTools: input.enableTools }),
-    ...(input.tools === undefined ? {} : { tools: input.tools }),
-    ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
-    ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-    ...(input.disallowedTools === undefined ? {} : { disallowedTools: input.disallowedTools }),
-    ...(input.allowDangerouslySkipPermissions === undefined
-      ? {}
-      : { allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions }),
+    interruptAfter: input.interruptAfter,
+    interruptAfterToolUses: input.interruptAfterToolUses,
+    enableTools: input.enableTools,
+    tools: input.tools,
+    permissionMode: input.permissionMode,
+    allowedTools: input.allowedTools,
+    disallowedTools: input.disallowedTools,
+    allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions,
   });
 }
 
@@ -2494,13 +2739,15 @@ async function recordClaudeInterruptRestartQuery(input: {
   readonly cwd: string;
   readonly sessionId: string;
   readonly entries: Array<ProviderReplayEntry>;
-  readonly enableTools?: boolean;
-  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools;
-  readonly permissionMode?: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"];
-  readonly allowedTools?: ReadonlyArray<string>;
-  readonly disallowedTools?: ReadonlyArray<string>;
-  readonly allowDangerouslySkipPermissions?: boolean;
-  readonly interruptAfter?: "prompt_offer" | "tool_use";
+  readonly enableTools?: boolean | undefined;
+  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools | undefined;
+  readonly permissionMode?:
+    | ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"]
+    | undefined;
+  readonly allowedTools?: ReadonlyArray<string> | undefined;
+  readonly disallowedTools?: ReadonlyArray<string> | undefined;
+  readonly allowDangerouslySkipPermissions?: boolean | undefined;
+  readonly interruptAfter?: "prompt_offer" | "tool_use" | undefined;
 }): Promise<void> {
   if (input.prompts.length !== 2) {
     throw new Error(
@@ -2519,37 +2766,25 @@ async function recordClaudeInterruptRestartQuery(input: {
     queryOpenLabel: "query.open:1",
     promptOfferLabel: "prompt.offer:1",
     interruptLabel: "query.interrupt:1",
-    ...(input.interruptAfter === undefined ? {} : { interruptAfter: input.interruptAfter }),
-    ...(input.enableTools === undefined ? {} : { enableTools: input.enableTools }),
-    ...(input.tools === undefined ? {} : { tools: input.tools }),
-    ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
-    ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-    ...(input.disallowedTools === undefined ? {} : { disallowedTools: input.disallowedTools }),
-    ...(input.allowDangerouslySkipPermissions === undefined
-      ? {}
-      : { allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions }),
+    interruptAfter: input.interruptAfter,
+    enableTools: input.enableTools,
+    tools: input.tools,
+    permissionMode: input.permissionMode,
+    allowedTools: input.allowedTools,
+    disallowedTools: input.disallowedTools,
+    allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions,
   });
 
   const secondPromptQueue = new RecordingPromptQueue();
+
   const secondOptions = ClaudeAdapterV2.makeClaudeQueryOptions({
     modelSelection: input.modelSelection,
     nativeThreadId: input.sessionId,
     resume: true,
     cwd: input.cwd,
-    ...(input.enableTools === true
-      ? {
-          tools: input.tools ?? { type: "preset", preset: "claude_code" },
-          permissionMode: input.permissionMode ?? "default",
-          ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-          ...(input.disallowedTools === undefined
-            ? {}
-            : { disallowedTools: input.disallowedTools }),
-          ...(input.allowDangerouslySkipPermissions === true
-            ? { allowDangerouslySkipPermissions: true }
-            : {}),
-        }
-      : {}),
+    ...claudeRecordingToolOptions(input),
   });
+
   input.entries.push({
     type: "expect_outbound",
     label: "query.open:2",
@@ -2567,6 +2802,7 @@ async function recordClaudeInterruptRestartQuery(input: {
       prompt: secondPromptQueue,
       options: secondOptions,
     });
+
     secondPromptQueue.offer(secondMessage);
     secondPromptQueue.close();
     const secondIterator = secondRuntime[Symbol.asyncIterator]();
@@ -2607,18 +2843,20 @@ export async function recordClaudeAgentSdkReplayTranscript(input: {
     | "active_steering"
     | "interrupt"
     | "interrupt_restart";
-  readonly enableTools?: boolean;
-  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools;
-  readonly permissionMode?: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"];
-  readonly allowedTools?: ReadonlyArray<string>;
-  readonly disallowedTools?: ReadonlyArray<string>;
-  readonly allowDangerouslySkipPermissions?: boolean;
-  readonly enablePermissionCallback?: boolean;
-  readonly permissionDecision?: ProviderApprovalDecision;
-  readonly backgroundWakeCounts?: ReadonlyArray<number>;
-  readonly offerNextPromptImmediately?: boolean;
-  readonly interruptAfter?: "prompt_offer" | "tool_use";
-  readonly interruptAfterToolUses?: number;
+  readonly enableTools?: boolean | undefined;
+  readonly tools?: ClaudeAdapterV2.ClaudeAgentSdkQueryTools | undefined;
+  readonly permissionMode?:
+    | ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["permissionMode"]
+    | undefined;
+  readonly allowedTools?: ReadonlyArray<string> | undefined;
+  readonly disallowedTools?: ReadonlyArray<string> | undefined;
+  readonly allowDangerouslySkipPermissions?: boolean | undefined;
+  readonly enablePermissionCallback?: boolean | undefined;
+  readonly permissionDecision?: ProviderApprovalDecision | undefined;
+  readonly backgroundWakeCounts?: ReadonlyArray<number> | undefined;
+  readonly offerNextPromptImmediately?: boolean | undefined;
+  readonly interruptAfter?: "prompt_offer" | "tool_use" | undefined;
+  readonly interruptAfterToolUses?: number | undefined;
 }): Promise<ClaudeAgentSdkReplayTranscript> {
   if (input.prompts.length === 0) {
     throw new Error(
@@ -2629,7 +2867,8 @@ export async function recordClaudeAgentSdkReplayTranscript(input: {
   const entries: Array<ProviderReplayEntry> = [];
   const sessionId = input.sessionId ?? (await Effect.runPromise(randomUuidV4));
   const queryMode = input.queryMode ?? "streaming";
-  const recordingMetadata: Record<string, unknown> = {};
+  const recordingMetadata: Types.Mutable<ClaudeReplayMetadata> = {};
+
   if (queryMode === "streaming") {
     await recordClaudeStreamingQuery({
       scenario: input.scenario,
@@ -2638,26 +2877,16 @@ export async function recordClaudeAgentSdkReplayTranscript(input: {
       cwd: input.cwd,
       sessionId,
       entries,
-      ...(input.enableTools === undefined ? {} : { enableTools: input.enableTools }),
-      ...(input.tools === undefined ? {} : { tools: input.tools }),
-      ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
-      ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-      ...(input.disallowedTools === undefined ? {} : { disallowedTools: input.disallowedTools }),
-      ...(input.allowDangerouslySkipPermissions === undefined
-        ? {}
-        : { allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions }),
-      ...(input.enablePermissionCallback === undefined
-        ? {}
-        : { enablePermissionCallback: input.enablePermissionCallback }),
-      ...(input.backgroundWakeCounts === undefined
-        ? {}
-        : { backgroundWakeCounts: input.backgroundWakeCounts }),
-      ...(input.offerNextPromptImmediately === undefined
-        ? {}
-        : { offerNextPromptImmediately: input.offerNextPromptImmediately }),
-      ...(input.permissionDecision === undefined
-        ? {}
-        : { permissionDecision: input.permissionDecision }),
+      enableTools: input.enableTools,
+      tools: input.tools,
+      permissionMode: input.permissionMode,
+      allowedTools: input.allowedTools,
+      disallowedTools: input.disallowedTools,
+      allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions,
+      enablePermissionCallback: input.enablePermissionCallback,
+      backgroundWakeCounts: input.backgroundWakeCounts,
+      offerNextPromptImmediately: input.offerNextPromptImmediately,
+      permissionDecision: input.permissionDecision,
     });
   } else if (queryMode === "active_steering") {
     await recordClaudeActiveSteeringQuery({
@@ -2667,20 +2896,14 @@ export async function recordClaudeAgentSdkReplayTranscript(input: {
       cwd: input.cwd,
       sessionId,
       entries,
-      ...(input.enableTools === undefined ? {} : { enableTools: input.enableTools }),
-      ...(input.tools === undefined ? {} : { tools: input.tools }),
-      ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
-      ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-      ...(input.disallowedTools === undefined ? {} : { disallowedTools: input.disallowedTools }),
-      ...(input.allowDangerouslySkipPermissions === undefined
-        ? {}
-        : { allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions }),
-      ...(input.enablePermissionCallback === undefined
-        ? {}
-        : { enablePermissionCallback: input.enablePermissionCallback }),
-      ...(input.permissionDecision === undefined
-        ? {}
-        : { permissionDecision: input.permissionDecision }),
+      enableTools: input.enableTools,
+      tools: input.tools,
+      permissionMode: input.permissionMode,
+      allowedTools: input.allowedTools,
+      disallowedTools: input.disallowedTools,
+      allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions,
+      enablePermissionCallback: input.enablePermissionCallback,
+      permissionDecision: input.permissionDecision,
     });
   } else if (queryMode === "restart") {
     await recordClaudeRestartingQueries({
@@ -2690,14 +2913,12 @@ export async function recordClaudeAgentSdkReplayTranscript(input: {
       cwd: input.cwd,
       sessionId,
       entries,
-      ...(input.enableTools === undefined ? {} : { enableTools: input.enableTools }),
-      ...(input.tools === undefined ? {} : { tools: input.tools }),
-      ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
-      ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-      ...(input.disallowedTools === undefined ? {} : { disallowedTools: input.disallowedTools }),
-      ...(input.allowDangerouslySkipPermissions === undefined
-        ? {}
-        : { allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions }),
+      enableTools: input.enableTools,
+      tools: input.tools,
+      permissionMode: input.permissionMode,
+      allowedTools: input.allowedTools,
+      disallowedTools: input.disallowedTools,
+      allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions,
     });
   } else if (queryMode === "resume_at_cursor") {
     await recordClaudeResumeAtCursorQuery({
@@ -2708,20 +2929,20 @@ export async function recordClaudeAgentSdkReplayTranscript(input: {
       sessionId,
       entries,
       metadata: recordingMetadata,
-      ...(input.enableTools === undefined ? {} : { enableTools: input.enableTools }),
-      ...(input.tools === undefined ? {} : { tools: input.tools }),
-      ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
-      ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-      ...(input.disallowedTools === undefined ? {} : { disallowedTools: input.disallowedTools }),
-      ...(input.allowDangerouslySkipPermissions === undefined
-        ? {}
-        : { allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions }),
+      enableTools: input.enableTools,
+      tools: input.tools,
+      permissionMode: input.permissionMode,
+      allowedTools: input.allowedTools,
+      disallowedTools: input.disallowedTools,
+      allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions,
     });
   } else if (
     queryMode === "fork_session" ||
     queryMode === "fork_session_prior_turn" ||
     queryMode === "fork_session_merge_back_siblings"
   ) {
+    const mergesBackSiblings = queryMode === "fork_session_merge_back_siblings";
+
     await recordClaudeForkSessionQuery({
       scenario: input.scenario,
       prompts: input.prompts,
@@ -2730,22 +2951,16 @@ export async function recordClaudeAgentSdkReplayTranscript(input: {
       sessionId,
       entries,
       metadata: recordingMetadata,
-      ...(queryMode === "fork_session_prior_turn" ? { forkFromPromptIndex: 1 as const } : {}),
-      ...(queryMode === "fork_session_merge_back_siblings"
-        ? {
-            sourcePromptCount: 1,
-            forkPromptGroups: [[input.prompts[1]!], [input.prompts[2]!]],
-            sourceContinuationPromptCount: 3,
-          }
-        : {}),
-      ...(input.enableTools === undefined ? {} : { enableTools: input.enableTools }),
-      ...(input.tools === undefined ? {} : { tools: input.tools }),
-      ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
-      ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-      ...(input.disallowedTools === undefined ? {} : { disallowedTools: input.disallowedTools }),
-      ...(input.allowDangerouslySkipPermissions === undefined
-        ? {}
-        : { allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions }),
+      forkFromPromptIndex: queryMode === "fork_session_prior_turn" ? 1 : undefined,
+      sourcePromptCount: mergesBackSiblings ? 1 : undefined,
+      forkPromptGroups: mergesBackSiblings ? [[input.prompts[1]!], [input.prompts[2]!]] : undefined,
+      sourceContinuationPromptCount: mergesBackSiblings ? 3 : undefined,
+      enableTools: input.enableTools,
+      tools: input.tools,
+      permissionMode: input.permissionMode,
+      allowedTools: input.allowedTools,
+      disallowedTools: input.disallowedTools,
+      allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions,
     });
   } else if (queryMode === "interrupt") {
     await recordClaudeInterruptQuery({
@@ -2755,18 +2970,14 @@ export async function recordClaudeAgentSdkReplayTranscript(input: {
       cwd: input.cwd,
       sessionId,
       entries,
-      ...(input.enableTools === undefined ? {} : { enableTools: input.enableTools }),
-      ...(input.tools === undefined ? {} : { tools: input.tools }),
-      ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
-      ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-      ...(input.disallowedTools === undefined ? {} : { disallowedTools: input.disallowedTools }),
-      ...(input.allowDangerouslySkipPermissions === undefined
-        ? {}
-        : { allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions }),
-      ...(input.interruptAfter === undefined ? {} : { interruptAfter: input.interruptAfter }),
-      ...(input.interruptAfterToolUses === undefined
-        ? {}
-        : { interruptAfterToolUses: input.interruptAfterToolUses }),
+      enableTools: input.enableTools,
+      tools: input.tools,
+      permissionMode: input.permissionMode,
+      allowedTools: input.allowedTools,
+      disallowedTools: input.disallowedTools,
+      allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions,
+      interruptAfter: input.interruptAfter,
+      interruptAfterToolUses: input.interruptAfterToolUses,
     });
   } else {
     await recordClaudeInterruptRestartQuery({
@@ -2776,49 +2987,57 @@ export async function recordClaudeAgentSdkReplayTranscript(input: {
       cwd: input.cwd,
       sessionId,
       entries,
-      ...(input.enableTools === undefined ? {} : { enableTools: input.enableTools }),
-      ...(input.tools === undefined ? {} : { tools: input.tools }),
-      ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
-      ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-      ...(input.disallowedTools === undefined ? {} : { disallowedTools: input.disallowedTools }),
-      ...(input.allowDangerouslySkipPermissions === undefined
-        ? {}
-        : { allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions }),
-      ...(input.interruptAfter === undefined ? {} : { interruptAfter: input.interruptAfter }),
+      enableTools: input.enableTools,
+      tools: input.tools,
+      permissionMode: input.permissionMode,
+      allowedTools: input.allowedTools,
+      disallowedTools: input.disallowedTools,
+      allowDangerouslySkipPermissions: input.allowDangerouslySkipPermissions,
+      interruptAfter: input.interruptAfter,
     });
   }
+
+  const metadata: Types.Mutable<ClaudeReplayMetadata> = {
+    prompts: [...input.prompts],
+    model: input.modelSelection.model,
+    nativeSessionId: sessionId,
+    queryMode,
+    tools: input.enableTools === true ? (input.tools ?? "claude_code") : "none",
+  };
+
+  if (input.permissionMode !== undefined) metadata.permissionMode = input.permissionMode;
+
+  if (input.allowedTools !== undefined) metadata.allowedTools = input.allowedTools;
+
+  if (input.disallowedTools !== undefined) metadata.disallowedTools = input.disallowedTools;
+
+  if (input.enablePermissionCallback !== undefined) {
+    metadata.enablePermissionCallback = input.enablePermissionCallback;
+  }
+
+  if (input.permissionDecision !== undefined)
+    metadata.permissionDecision = input.permissionDecision;
+
+  if (input.backgroundWakeCounts !== undefined) {
+    metadata.backgroundWakeCounts = [...input.backgroundWakeCounts];
+  }
+
+  if (input.offerNextPromptImmediately === true) metadata.offerNextPromptImmediately = true;
+
+  if (input.interruptAfter !== undefined) metadata.interruptAfter = input.interruptAfter;
+
+  if (input.interruptAfterToolUses !== undefined) {
+    metadata.interruptAfterToolUses = input.interruptAfterToolUses;
+  }
+
+  metadata.generatedBy = "recordClaudeAgentSdkReplayTranscript";
 
   return {
     provider: ClaudeAdapterV2.CLAUDE_PROVIDER,
     protocol: CLAUDE_AGENT_SDK_REPLAY_PROTOCOL,
     version: "0.2.111",
     scenario: input.scenario,
-    metadata: {
-      prompts: [...input.prompts],
-      model: input.modelSelection.model,
-      nativeSessionId: sessionId,
-      queryMode,
-      tools: input.enableTools === true ? (input.tools ?? "claude_code") : "none",
-      ...(input.permissionMode === undefined ? {} : { permissionMode: input.permissionMode }),
-      ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
-      ...(input.disallowedTools === undefined ? {} : { disallowedTools: input.disallowedTools }),
-      ...(input.enablePermissionCallback === undefined
-        ? {}
-        : { enablePermissionCallback: input.enablePermissionCallback }),
-      ...(input.permissionDecision === undefined
-        ? {}
-        : { permissionDecision: input.permissionDecision }),
-      ...(input.backgroundWakeCounts === undefined
-        ? {}
-        : { backgroundWakeCounts: [...input.backgroundWakeCounts] }),
-      ...(input.offerNextPromptImmediately === true ? { offerNextPromptImmediately: true } : {}),
-      ...(input.interruptAfter === undefined ? {} : { interruptAfter: input.interruptAfter }),
-      ...(input.interruptAfterToolUses === undefined
-        ? {}
-        : { interruptAfterToolUses: input.interruptAfterToolUses }),
-      generatedBy: "recordClaudeAgentSdkReplayTranscript",
-      ...recordingMetadata,
-    },
+    metadata: { ...metadata, ...recordingMetadata },
     entries,
   };
 }
@@ -2848,6 +3067,7 @@ export const ClaudeOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarnes
 
 export function makeClaudeRestartReplayHarness(transcript: ClaudeAgentSdkReplayTranscript) {
   const queryRunner = makeReplayQueryRunner(transcript);
+
   return {
     harness: {
       ...ClaudeOrchestratorReplayHarness,

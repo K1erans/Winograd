@@ -12,7 +12,7 @@ import type * as Cloudflare from "@alchemy.run/cloudflare";
 import * as FcmDeliveryQueueConsumer from "./FcmDeliveryQueueConsumer.ts";
 
 import * as RelayConfiguration from "../Config.ts";
-import * as RelayDb from "../db.ts";
+import { layerFakeRelayDb } from "../testing/fakeRelayDb.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as AgentActivityRows from "./AgentActivityRows.ts";
 import * as LiveActivities from "./LiveActivities.ts";
@@ -20,12 +20,13 @@ import * as FcmDeliveryQueueSender from "./FcmDeliveryQueueSender.ts";
 import * as FcmClient from "./FcmClient.ts";
 import * as FcmDeliveries from "./FcmDeliveries.ts";
 import { androidActivityData, fitFcmData } from "./fcmPayloads.ts";
-import { makeAggregateState } from "./agentActivityAggregate.ts";
+import { createAggregateState } from "./agentActivityAggregate.ts";
 
 const aggregateFor = (states: ReadonlyArray<RelayAgentActivityState>) =>
-  makeAggregateState({ activeStates: states, terminalState: null, nowMs: 0 })!;
+  createAggregateState({ activeStates: states, terminalState: null, nowMs: 0 })!;
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
 const state: RelayAgentActivityState = {
   environmentId: EnvironmentId.make("env"),
   threadId: ThreadId.make("thread"),
@@ -37,6 +38,7 @@ const state: RelayAgentActivityState = {
   updatedAt: "1970-01-01T00:00:00.000Z",
   deepLink: "/threads/env/thread",
 };
+
 const preferences = {
   notificationsEnabled: true,
   liveActivitiesEnabled: true,
@@ -45,6 +47,7 @@ const preferences = {
   notifyOnCompletion: true,
   notifyOnFailure: true,
 };
+
 const target: LiveActivities.TargetRow = {
   user_id: "user",
   device_id: "phone",
@@ -63,6 +66,7 @@ const target: LiveActivities.TargetRow = {
   last_aggregate_json: null,
   last_live_activity_delivery_at: null,
 };
+
 const config = {
   relayIssuer: "https://relay.test",
   fcmServiceAccount: Redacted.make("configured"),
@@ -83,20 +87,37 @@ const config = {
   managedEndpointNamespace: undefined,
 } satisfies RelayConfiguration.RelayConfiguration["Service"];
 
+type MutableTargetRow = {
+  -readonly [K in keyof LiveActivities.TargetRow]: LiveActivities.TargetRow[K];
+};
+
+interface HarnessCurrentState {
+  target: MutableTargetRow;
+  state: RelayAgentActivityState | null;
+  otherStates: Array<RelayAgentActivityState>;
+  mutedEnvironments: Array<string>;
+  notificationOnlyEnvironments: Array<string>;
+  revokedEnvironments: Array<string>;
+  linked: boolean;
+  deliveryFailure: FcmClient.FcmClientError | null;
+}
+
 function harness() {
   const sent: Array<Parameters<FcmClient.FcmClient["Service"]["send"]>[0]> = [];
   const queued: FcmDeliveries.FcmDeliveryJob[] = [];
   const marked: Array<Parameters<LiveActivities.LiveActivities["Service"]["markDelivery"]>[0]> = [];
-  const current = {
+
+  const current: HarnessCurrentState = {
     target: { ...target },
-    state: { ...state } as RelayAgentActivityState | null,
-    otherStates: [] as RelayAgentActivityState[],
-    mutedEnvironments: [] as string[],
-    notificationOnlyEnvironments: [] as string[],
-    revokedEnvironments: [] as string[],
+    state: { ...state },
+    otherStates: [],
+    mutedEnvironments: [],
+    notificationOnlyEnvironments: [],
+    revokedEnvironments: [],
     linked: true,
-    deliveryFailure: null as FcmClient.FcmClientError | null,
+    deliveryFailure: null,
   };
+
   const layerServices = Layer.mergeAll(
     NodeCryptoLayer.layer,
     Layer.succeed(RelayConfiguration.RelayConfiguration, config),
@@ -113,6 +134,7 @@ function harness() {
             ? Effect.fail(current.deliveryFailure)
             : Effect.sync(() => {
                 sent.push(input);
+
                 return { unregistered: false };
               }),
         ),
@@ -191,8 +213,9 @@ function harness() {
             : null,
         ),
     }),
-    Layer.succeed(RelayDb.RelayDb, {} as RelayDb.RelayDb["Service"]),
+    layerFakeRelayDb({}),
   );
+
   return {
     sent,
     queued,
@@ -230,13 +253,15 @@ describe("Android delivery routing", () => {
     ({ firstPhase, secondPhase, title, active }) => {
       const h = harness();
       h.current.otherStates = [secondState];
+
       return Effect.gen(function* () {
         const delivery = yield* FcmDeliveries.FcmDeliveries;
         yield* delivery.process(h.job);
         h.current.state = { ...state, phase: firstPhase };
-        h.current.otherStates = [{ ...secondState, phase: secondPhase }];
+        const nextOther = { ...secondState, phase: secondPhase };
+        h.current.otherStates = [nextOther];
         yield* delivery.process({ ...h.job, state: h.current.state });
-        yield* delivery.process({ ...h.job, state: h.current.otherStates[0] });
+        yield* delivery.process({ ...h.job, state: nextOther });
         yield* delivery.process({ ...h.job, state: h.current.state });
         const alerts = h.sent.filter((message) => message.alert);
         expect(alerts).toHaveLength(1);
@@ -257,6 +282,7 @@ describe("Android delivery routing", () => {
     h.current.target.preferences_json = encodeJson({ ...preferences, notifyOnApproval: false });
     h.current.state = { ...state, phase: "waiting_for_approval" };
     h.current.otherStates = [{ ...secondState, phase: "waiting_for_input" }];
+
     return Effect.gen(function* () {
       const delivery = yield* FcmDeliveries.FcmDeliveries;
       yield* delivery.process({ ...h.job, state: h.current.state });
@@ -275,6 +301,7 @@ describe("Android delivery routing", () => {
     h.current.otherStates = [
       { ...secondState, phase: "completed", updatedAt: "1969-12-31T23:57:00.000Z" },
     ];
+
     return Effect.gen(function* () {
       const delivery = yield* FcmDeliveries.FcmDeliveries;
       yield* delivery.process({ ...h.job, state: h.current.state });
@@ -286,7 +313,9 @@ describe("Android delivery routing", () => {
     const h = harness();
     h.current.target.last_aggregate_json = encodeJson(aggregateFor([state, secondState]));
     h.current.state = { ...state, phase: "completed" };
-    h.current.otherStates = [{ ...secondState, phase: "waiting_for_input" }];
+    const nextOther = { ...secondState, phase: "waiting_for_input" } as const;
+    h.current.otherStates = [nextOther];
+
     return Effect.gen(function* () {
       const delivery = yield* FcmDeliveries.FcmDeliveries;
       yield* delivery.process({ ...h.job, state: h.current.state });
@@ -294,7 +323,7 @@ describe("Android delivery routing", () => {
         alert_title: "Second thread",
         alert_body: "Input: Project",
       });
-      yield* delivery.process({ ...h.job, state: h.current.otherStates[0] });
+      yield* delivery.process({ ...h.job, state: nextOther });
       expect(h.sent.filter((message) => message.alert)).toHaveLength(1);
     }).pipe(Effect.provide(h.layer));
   });
@@ -304,13 +333,14 @@ describe("Android delivery routing", () => {
     (phase) => {
       const h = harness();
       h.current.otherStates = [secondState];
+
       return Effect.gen(function* () {
         const delivery = yield* FcmDeliveries.FcmDeliveries;
         yield* delivery.process(h.job);
         h.current.otherStates = [];
         h.current.state = { ...state, phase };
         yield* delivery.enqueue({ target, state: null });
-        yield* delivery.process(h.queued[0]);
+        yield* delivery.process(h.queued[0]!);
         expect(h.sent.at(-1)?.alert).toBe(false);
         yield* delivery.process({ ...h.job, state: h.current.state });
         expect(h.sent.filter((message) => message.alert)).toHaveLength(1);
@@ -324,10 +354,11 @@ describe("Android delivery routing", () => {
     const h = harness();
     h.current.state = { ...state, phase: "waiting_for_approval" };
     h.current.otherStates = [{ ...secondState, phase: "waiting_for_input" }];
+
     return Effect.gen(function* () {
       const delivery = yield* FcmDeliveries.FcmDeliveries;
       yield* delivery.enqueue({ target, state: null, replay: true });
-      yield* delivery.process(h.queued[0]);
+      yield* delivery.process(h.queued[0]!);
       yield* delivery.process({ ...h.job, state: h.current.state });
       expect(h.sent.every((message) => !message.alert)).toBe(true);
       expect(h.marked[0]?.aggregate?.activities).toHaveLength(2);
@@ -343,6 +374,7 @@ describe("Android delivery routing", () => {
       h.current.state = { ...state, phase: "waiting_for_approval" };
       h.current.otherStates = [{ ...other, phase: "waiting_for_input" }];
       h.current[restriction] = [other.environmentId];
+
       return Effect.gen(function* () {
         const delivery = yield* FcmDeliveries.FcmDeliveries;
         yield* delivery.process({ ...h.job, state: h.current.state });
@@ -360,6 +392,7 @@ describe("Android delivery routing", () => {
       environmentId: EnvironmentId.make("other-env"),
       threadId: state.threadId,
     };
+
     const input = {
       previousAggregate: aggregateFor([state, other]),
       nextAggregate: aggregateFor([
@@ -369,6 +402,7 @@ describe("Android delivery routing", () => {
       preferences,
       nowMs: 0,
     };
+
     const alert = FcmDeliveries.androidAlertForAggregate(input);
     expect(alert?.alert_title).toBe("2 agents finished");
     expect(
@@ -400,6 +434,7 @@ describe("Android delivery routing", () => {
       environmentId: EnvironmentId.make("other-env"),
       threadId: state.threadId,
     };
+
     const alreadyWaiting = { ...state, phase: "waiting_for_approval" as const };
     expect(
       FcmDeliveries.androidAlertForAggregate({
@@ -422,6 +457,7 @@ describe("Android delivery routing", () => {
       preferences,
       0,
     );
+
     const right = FcmDeliveries.androidAlertForState(
       {
         ...state,
@@ -432,6 +468,7 @@ describe("Android delivery routing", () => {
       preferences,
       0,
     );
+
     expect(left?.alert_group).not.toBe(right?.alert_group);
   });
 
@@ -439,11 +476,12 @@ describe("Android delivery routing", () => {
     "queues Android devices and sends the latest aggregate instead of a stale running state",
     () => {
       const h = harness();
+
       return Effect.gen(function* () {
         const delivery = yield* FcmDeliveries.FcmDeliveries;
         yield* delivery.enqueue({ target, state });
         h.current.state = { ...state, phase: "completed" };
-        yield* delivery.process(h.queued[0]);
+        yield* delivery.process(h.queued[0]!);
         expect(h.sent).toHaveLength(0);
         yield* delivery.process({ ...h.job, state: h.current.state });
         expect(h.sent[0]?.data).toMatchObject({
@@ -463,6 +501,7 @@ describe("Android delivery routing", () => {
       ...preferences,
       liveActivitiesEnabled: false,
     });
+
     return Effect.gen(function* () {
       const delivery = yield* FcmDeliveries.FcmDeliveries;
       yield* delivery.process({ ...h.job, state: h.current.state });
@@ -478,6 +517,7 @@ describe("Android delivery routing", () => {
   it.effect("sends a per-device account hash instead of the account id to 2.4.0+ clients", () => {
     const h = harness();
     h.current.target.app_version = "2.4.0";
+
     return Effect.gen(function* () {
       const delivery = yield* FcmDeliveries.FcmDeliveries;
       yield* delivery.process(h.job);
@@ -491,6 +531,7 @@ describe("Android delivery routing", () => {
 
   it.effect("drops jobs for rotated tokens, expired jobs, and revoked links", () => {
     const h = harness();
+
     return Effect.gen(function* () {
       const delivery = yield* FcmDeliveries.FcmDeliveries;
       yield* delivery.process({ ...h.job, token: "old-token" });
@@ -505,6 +546,7 @@ describe("Android delivery routing", () => {
     const h = harness();
     h.current.target.last_aggregate_json = encodeJson(aggregateFor([state]));
     h.current.state = null;
+
     return Effect.gen(function* () {
       const delivery = yield* FcmDeliveries.FcmDeliveries;
       yield* delivery.process({ ...h.job, state: null });
@@ -516,6 +558,7 @@ describe("Android delivery routing", () => {
 
   it.effect("leaves iOS devices on their existing delivery path", () => {
     const h = harness();
+
     return Effect.gen(function* () {
       const delivery = yield* FcmDeliveries.FcmDeliveries;
       expect(yield* delivery.enqueue({ target: { ...target, platform: "ios" }, state })).toBeNull();
@@ -532,6 +575,7 @@ describe("Android delivery routing", () => {
         ...preferences,
         notificationsEnabled: false,
       });
+
       return Effect.gen(function* () {
         const delivery = yield* FcmDeliveries.FcmDeliveries;
         yield* delivery.process({ ...h.job, state: h.current.state });
@@ -552,6 +596,7 @@ describe("Android delivery routing", () => {
   it.effect("replays an empty card to repair an orphan without a delivery baseline", () => {
     const h = harness();
     h.current.state = null;
+
     return Effect.gen(function* () {
       const delivery = yield* FcmDeliveries.FcmDeliveries;
       yield* delivery.process({ ...h.job, state: null });
@@ -562,6 +607,7 @@ describe("Android delivery routing", () => {
 
   it("fits five Unicode rows and a grouped alert in the FCM budget without corrupting text or routes", () => {
     const longTitle = '🤖漢字"\\'.repeat(30);
+
     const aggregate = aggregateFor(
       Array.from({ length: 5 }, (_, i) => ({
         ...state,
@@ -570,6 +616,7 @@ describe("Android delivery routing", () => {
         projectTitle: longTitle,
       })),
     );
+
     const data = fitFcmData({
       ...androidActivityData(aggregate),
       t3_kind: "agent_activity",
@@ -581,11 +628,13 @@ describe("Android delivery routing", () => {
       alert_body: Array(5).fill(longTitle).join(", "),
       alert_path: "/threads/env/thread",
     });
+
     expect(new TextEncoder().encode(JSON.stringify(data)).length).toBeLessThanOrEqual(3800);
     expect(data.alert_path).toBe("/threads/env/thread");
     expect(data.activity_path).toBe("/threads/env/thread");
     expect(data.alert_id).toBe("a".repeat(64));
     expect(data.activity_line_4).toContain("Working\t");
+
     for (const value of Object.values(data))
       expect(new TextDecoder().decode(new TextEncoder().encode(value))).toBe(value);
   });
@@ -598,6 +647,7 @@ describe("delivery policy regressions", () => {
     h.current.target.last_aggregate_json = encodeJson(aggregateFor([old]));
     h.current.otherStates = [old];
     h.current.state = { ...state, phase: "completed" };
+
     return Effect.gen(function* () {
       const d = yield* FcmDeliveries.FcmDeliveries;
       yield* d.process(h.job);
@@ -610,15 +660,18 @@ describe("delivery policy regressions", () => {
 describe("notification-only environments", () => {
   it.effect("alerts independently while another environment has a live card", () => {
     const h = harness();
+
     const other = {
       ...state,
       environmentId: EnvironmentId.make("other"),
       threadId: ThreadId.make("other"),
     };
+
     h.current.target.last_aggregate_json = encodeJson(aggregateFor([other]));
     h.current.otherStates = [other];
     h.current.state = { ...state, phase: "waiting_for_input" };
     h.current.notificationOnlyEnvironments = [state.environmentId];
+
     return Effect.gen(function* () {
       const deliveries = yield* FcmDeliveries.FcmDeliveries;
       yield* deliveries.process({ ...h.job, state: h.current.state });
@@ -635,6 +688,7 @@ it("stops reducing five-character row fields and fits the remaining alert", () =
     activity_line_0: "Approval\taaaaa\tbbbbb",
     alert_body: "y".repeat(200),
   });
+
   expect(data.activity_line_0).toBe("Approval\taaaaa\tbbbbb");
   expect(new TextEncoder().encode(encodeJson(data)).length).toBeLessThanOrEqual(3800);
 });
@@ -645,7 +699,13 @@ describe("FCM queue message isolation", () => {
     (failure) => {
       const h = harness();
       const outcomes = new Map<string, "ack" | "retry">();
-      const message = (id: string, body: unknown): Cloudflare.Queues.Message<unknown> => ({
+
+      type QueuedMessageBody = FcmDeliveries.FcmDeliveryJob | Readonly<Record<string, never>>;
+
+      const message = (
+        id: string,
+        body: QueuedMessageBody,
+      ): Cloudflare.Queues.Message<unknown> => ({
         id,
         body,
         timestamp: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
@@ -657,10 +717,12 @@ describe("FCM queue message isolation", () => {
           if (!outcomes.has(id)) outcomes.set(id, "retry");
         },
       });
+
       const batch = [
         message("failed", failure === "invalid-job" ? {} : h.job),
         message("healthy", h.job),
       ];
+
       return Effect.gen(function* () {
         yield* Stream.fromIterable(batch).pipe(
           Stream.tap((item) =>
@@ -673,6 +735,7 @@ describe("FCM queue message isolation", () => {
           ),
           Stream.runForEach(FcmDeliveryQueueConsumer.processMessage),
         );
+
         // Cloudflare ignores Alchemy's final batch acknowledgements for already-retried messages.
         for (const item of batch) item.ack();
         expect([...outcomes]).toEqual([

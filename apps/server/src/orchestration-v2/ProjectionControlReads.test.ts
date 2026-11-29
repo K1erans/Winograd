@@ -48,6 +48,7 @@ const modelSelection = { instanceId: providerInstanceId, model: "gpt-6" };
 
 function fixtureEvents(now: DateTime.Utc): ReadonlyArray<OrchestrationV2DomainEvent> {
   const common = { threadId, occurredAt: now };
+
   return [
     {
       ...common,
@@ -209,11 +210,13 @@ it.effect.each(storageCases)(
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;
       const now = yield* DateTime.now;
+
       const events = fixtureEvents(now).map((event) =>
         event.type === "run-attempt.created"
           ? { ...event, payload: { ...event.payload, providerTurnId: null } }
           : event,
       );
+
       yield* Effect.forEach(events, (event) => store.apply(event), { discard: true });
       const running = yield* store.getRunningTurnContext(threadId);
       assert.equal(running.providerTurn?.id, providerTurnId);
@@ -225,6 +228,7 @@ it.effect.each(storageCases)(
       assert.isUndefined((yield* store.getRunningTurnContext(threadId)).providerTurn);
     }).pipe(Effect.provide(storeLayer)),
 );
+
 it.effect.each(storageCases)(
   "$storage: controls and replies read only their exact durable targets",
   ({ storage, storeLayer }) =>
@@ -233,6 +237,7 @@ it.effect.each(storageCases)(
       const now = yield* DateTime.now;
       const events = fixtureEvents(now);
       yield* Effect.forEach(events, (event) => store.apply(event), { discard: true });
+
       if (storage === "sqlite") {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`INSERT INTO orchestration_v2_projection_messages
@@ -240,14 +245,17 @@ it.effect.each(storageCases)(
         VALUES ('message:unrelated-obsolete', ${threadId}, ${runId}, ${nodeId}, 'assistant', 0,
           ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{"obsolete":"transcript"}')`;
         assert.equal((yield* Effect.exit(store.getThreadProjection(threadId)))._tag, "Failure");
+
         const queryPlan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN
           SELECT payload_json FROM orchestration_v2_projection_turn_items
           WHERE thread_id = ${threadId} AND node_id = ${nodeId}
             AND type IN ('approval_request', 'user_input_request')
             AND json_extract(payload_json, '$.requestId') = ${requestId}
           ORDER BY ordinal ASC LIMIT 1`;
+
         assert.isTrue(queryPlan.some((row) => row.detail.includes("turn_items_node_ordinal_idx")));
       }
+
       const running = yield* store.getRunningTurnContext(threadId);
       assert.equal(running.run?.id, runId);
       assert.equal(running.providerThread?.id, providerThreadId);
@@ -271,20 +279,26 @@ it.effect.each(storageCases)(
       assert.isUndefined(
         yield* store.getRuntimeRequest(threadId, RuntimeRequestId.make("request:missing")),
       );
+
       const absent = yield* store.getProviderControlContext(threadId, {
         providerThreadId: ProviderThreadId.make("provider-thread:missing"),
         providerTurnId: ProviderTurnId.make("provider-turn:missing"),
       });
+
       assert.isUndefined(absent.providerThread);
       assert.isUndefined(absent.providerTurn);
+
       const missingThread = yield* store
         .getRuntimeRequest(ThreadId.make("thread:missing"), requestId)
         .pipe(Effect.flip);
+
       assert.instanceOf(missingThread, ProjectionStore.ProjectionStoreThreadNotFoundError);
 
       const calls: string[] = [];
+
       const layerSessions = Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
         get: () =>
+          // SAFETY: control reads call only interruptTurn on this session fake.
           Effect.succeedSome({
             interruptTurn: () =>
               Effect.sync(() => {
@@ -306,9 +320,11 @@ it.effect.each(storageCases)(
               }),
           } as never),
       });
+
       // Each pull is announced, so a second pull proves Stop judged the first event.
       const pulls = yield* Queue.unbounded<void>();
       const committed = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+
       const layerEvents = Layer.mock(EventSink.EventSinkV2)({
         latestSequence: () => Effect.succeed(0),
         stream: () =>
@@ -316,15 +332,18 @@ it.effect.each(storageCases)(
             Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(committed))),
           ),
       });
+
       yield* Effect.gen(function* () {
         const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
         const reply = yield* RuntimeRequestService.RuntimeRequestServiceV2;
+
         const interrupt = control.interrupt({
           threadId,
           providerThreadId,
           providerTurnId,
           providerSessionId,
         });
+
         // The provider never reports the turn settled, so Stop returns at the bound.
         const unconfirmed = yield* Effect.forkChild(interrupt);
         yield* Queue.take(pulls);
@@ -365,10 +384,12 @@ it.effect.each(storageCases)(
         assert.lengthOf(calls, 3);
         const confirmed = yield* Effect.forkChild(interrupt);
         yield* Queue.take(pulls);
+
         const ingest = (sequence: number, event: OrchestrationV2DomainEvent) =>
           store
             .apply(event)
             .pipe(Effect.andThen(Queue.offer(committed, { sequence, commandId: null, event })));
+
         yield* ingest(1, {
           id: EventId.make("control:turn-completed"),
           type: "provider-turn.updated",

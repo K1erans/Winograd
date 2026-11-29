@@ -28,10 +28,12 @@ describe("updateMachine", () => {
       omittedReleaseCount: 2,
       downloadPercent: 100,
     };
+
     const checking = reduceDesktopUpdateStateOnCheckStart(
       downloadedState,
       "2026-03-04T00:00:00.000Z",
     );
+
     const failed = reduceDesktopUpdateStateOnCheckFailure(
       checking,
       "network unavailable",
@@ -77,6 +79,7 @@ describe("updateMachine", () => {
       },
       "1.1.0",
     );
+
     const failedInstall = reduceDesktopUpdateStateOnInstallFailure(
       downloaded,
       "backend shutdown timed out",

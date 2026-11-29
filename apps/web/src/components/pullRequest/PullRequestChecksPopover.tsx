@@ -40,13 +40,16 @@ function LazyChecksBody({
   threadRef: ScopedThreadRef | null;
 }) {
   const gt = useGT();
+
   const detailQuery = useEnvironmentQuery(
     pullRequestEnvironment.detail({ environmentId, input: reference }),
     useMessages(),
   );
+
   if (detailQuery.error !== null) {
     return <p className="text-muted-foreground text-xs">{detailQuery.error}</p>;
   }
+
   if (detailQuery.data === null) {
     return (
       <p className="text-muted-foreground text-xs">
@@ -54,6 +57,7 @@ function LazyChecksBody({
       </p>
     );
   }
+
   return <ChecksBody checks={detailQuery.data.checks} threadRef={threadRef} />;
 }
 
@@ -72,6 +76,7 @@ function ChecksBody({
   const canCollapse = attention.length + running.length > 0 && completed.length > 0;
   const visibleChecks = [...attention, ...running, ...(showAll || !canCollapse ? completed : [])];
   const hasDetails = visibleChecks.some((check) => check.url !== null);
+
   if (checks.length === 0) {
     return (
       <p className="text-muted-foreground text-xs">
@@ -79,6 +84,7 @@ function ChecksBody({
       </p>
     );
   }
+
   return (
     <>
       <ScrollArea className="-me-3 w-auto max-h-64">
@@ -110,8 +116,8 @@ function ChecksBody({
                     className="text-primary hover:underline"
                     onClick={() => {
                       if (!check.url) return;
-                      void openLink(check.url).catch((error: unknown) => {
-                        console.error(error);
+                      void openLink(check.url).catch((cause: unknown) => {
+                        console.error(cause);
                         toastManager.add({
                           type: "error",
                           title: m(msg("Unable to open check details")),
@@ -166,8 +172,10 @@ export function PullRequestChecksPopover({
   const resolve = useMessages();
   const presentation = pullRequestChecksStatePresentation(checksState, resolve);
   const countLabel = checks === undefined ? null : pullRequestChecksCountLabel(checks, resolve);
+
   const summary =
     checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve);
+
   return (
     <Popover>
       <PopoverTrigger

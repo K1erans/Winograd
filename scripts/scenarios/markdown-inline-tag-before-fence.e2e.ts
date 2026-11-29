@@ -9,12 +9,15 @@ test(
     const markdown =
       "Background for this release. ".repeat(180) +
       "\n<span>\n```md\nSample Markdown\n\n# Sample heading\n```\n";
+
     const project = await t3.project("documentation", { "release.md": markdown });
+
     const thread = await t3.thread({
       project,
       title: "Release",
       messages: ['See :codex-file-citation{path="release.md"}'],
     });
+
     await t3.open(thread);
 
     await screen.getByRole("button", /^Agent See/).tap();

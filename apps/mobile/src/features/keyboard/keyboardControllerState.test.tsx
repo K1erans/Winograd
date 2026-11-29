@@ -12,6 +12,7 @@ vi.mock("react-native-keyboard-controller/src/bindings", () => ({
       const named = listeners.get(name) ?? new Set();
       named.add(listener);
       listeners.set(name, named);
+
       return { remove: () => named.delete(listener) };
     },
   },
@@ -30,6 +31,7 @@ function emit(name: string, height: number) {
     type: "default",
     appearance: "light",
   };
+
   act(() => {
     for (const listener of listeners.get(name) ?? []) listener(event);
   });
@@ -37,12 +39,14 @@ function emit(name: string, height: number) {
 
 function KeyboardState() {
   const { isVisible, height } = useKeyboardState();
+
   return <output>{JSON.stringify({ isVisible, height })}</output>;
 }
 
 // The library keeps keyboard state at module scope; every test starts and ends hidden.
 function setup() {
   emit("keyboardDidHide", 0);
+
   return { [Symbol.dispose]: () => emit("keyboardDidHide", 0) };
 }
 
@@ -50,6 +54,7 @@ function renderKeyboardState() {
   const container = document.createElement("div");
   const root = createRoot(container);
   act(() => root.render(<KeyboardState />));
+
   return { container, [Symbol.dispose]: () => act(() => root.unmount()) };
 }
 
@@ -73,9 +78,11 @@ it("waits for the native hide before dismiss resolves after a didShow-only repai
   emit("keyboardDidShow", 376);
 
   let dismissed = false;
+
   const dismissal = KeyboardController.dismiss().then(() => {
     dismissed = true;
   });
+
   await act(async () => {});
 
   expect(dismissed).toBe(false);

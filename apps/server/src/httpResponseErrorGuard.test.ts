@@ -18,9 +18,11 @@ const sockets: NodeNet.Socket[] = [];
 function listen(server: NodeHttp.Server): Promise<number> {
   servers.push(server);
   server.on("connection", (socket) => sockets.push(socket));
+
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
+      // SAFETY: a server listening on a TCP host and port reports an AddressInfo, not a pipe path.
       resolve((server.address() as NodeNet.AddressInfo).port);
     });
   });
@@ -36,6 +38,17 @@ function fetchResponse(
   headers: NodeHttp.IncomingHttpHeaders;
   body: string;
 }> {
+  const headers: NodeHttp.OutgoingHttpHeaders = {};
+
+  if (accept) headers.accept = accept;
+
+  if (upgrade) {
+    headers.connection = "Upgrade";
+    headers.upgrade = "websocket";
+    headers["sec-websocket-key"] = "dGhlIHNhbXBsZSBub25jZQ==";
+    headers["sec-websocket-version"] = "13";
+  }
+
   return new Promise((resolve, reject) => {
     const request = NodeHttp.get(
       {
@@ -43,17 +56,7 @@ function fetchResponse(
         port,
         path,
         agent: false,
-        headers: {
-          ...(accept ? { accept } : {}),
-          ...(upgrade
-            ? {
-                connection: "Upgrade",
-                upgrade: "websocket",
-                "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
-                "sec-websocket-version": "13",
-              }
-            : {}),
-        },
+        headers,
       },
       (response) => {
         response.on("error", reject);
@@ -67,6 +70,7 @@ function fetchResponse(
         );
       },
     );
+
     requests.push(request);
     request.on("error", reject);
     request.on("upgrade", (response, socket) => {
@@ -84,9 +88,11 @@ afterEach(async () => {
   for (const request of requests.splice(0)) {
     request.destroy();
   }
+
   for (const socket of sockets.splice(0)) {
     socket.destroy();
   }
+
   await Promise.all(
     servers
       .splice(0)
@@ -96,8 +102,9 @@ afterEach(async () => {
 
 describe("guardHttpResponseWriteErrors", () => {
   it("contains an upgrade socket write failure instead of crashing the process", async () => {
-    const writeErrors: unknown[] = [];
+    const writeErrors: Error[] = [];
     const failureObserved = Promise.withResolvers<void>();
+
     const server = guardHttpResponseWriteErrors(NodeHttp.createServer(), (error) => {
       writeErrors.push(error);
       failureObserved.resolve();
@@ -124,6 +131,7 @@ describe("guardHttpResponseWriteErrors", () => {
         ].join("\r\n"),
       );
     });
+
     sockets.push(client);
     client.on("error", () => {});
 
@@ -132,7 +140,7 @@ describe("guardHttpResponseWriteErrors", () => {
 
     expect(writeErrors).toHaveLength(1);
     expect(writeErrors[0]).toBeInstanceOf(Error);
-    expect((writeErrors[0] as NodeJS.ErrnoException).code).toBe("EPIPE");
+    expect(writeErrors[0]).toHaveProperty("code", "EPIPE");
 
     server.on("request", (_request, response) => {
       response.writeHead(200, { "content-type": "text/plain" });
@@ -164,6 +172,7 @@ describe("keepIdleConnections", () => {
         response.on("end", () => resolve(bytes));
         response.on("error", reject);
       });
+
       requests.push(request);
       request.on("error", reject);
     });
@@ -183,8 +192,10 @@ describe("keepIdleConnections", () => {
     server.on("request", (request, response) => {
       if (request.url !== "/third") {
         held.push(response);
+
         return;
       }
+
       const [first, second] = held;
       // All three pipelined requests are in flight when the server shuts down. The third
       // response is ended before the first two, and the second ends after the first.
@@ -197,6 +208,7 @@ describe("keepIdleConnections", () => {
 
     const received = await new Promise<string>((resolve, reject) => {
       let data = "";
+
       const client = NodeNet.connect(port, "127.0.0.1", () => {
         client.write(
           ["/first", "/second", "/third"]
@@ -204,6 +216,7 @@ describe("keepIdleConnections", () => {
             .join(""),
         );
       });
+
       sockets.push(client);
       client.on("data", (chunk: Buffer) => {
         data += chunk.toString();
@@ -221,12 +234,14 @@ describe("keepIdleConnections", () => {
 
 describe("rejectRequestsUntilServing", () => {
   it("rejects early HTTP and upgrades, then hands each off to its serving handler", async () => {
-    const writeErrors: unknown[] = [];
+    const writeErrors: Error[] = [];
     let progress: { current: number; total: number } | null = { current: 2, total: 7 };
+
     const server = HttpResponseErrorGuard.rejectRequestsUntilServing(
       guardHttpResponseWriteErrors(NodeHttp.createServer(), (error) => writeErrors.push(error)),
       () => progress,
     );
+
     const port = await listen(server);
 
     const earlyHttp = await fetchResponse(port, "/");
@@ -239,6 +254,7 @@ describe("rejectRequestsUntilServing", () => {
       false,
       "text/html",
     );
+
     const startupHtml = startup.body;
     expect(startupHtml).toContain("Upgrading database (2 of 7)");
     expect(startupHtml).not.toContain("<script>");
@@ -293,6 +309,8 @@ describe("rejectRequestsUntilServing", () => {
               ),
             { host: "127.0.0.1", port: 0 },
           );
+
+          // SAFETY: the server was started on a TCP host and port, so its address is a TcpAddress.
           const port = (server.address as { readonly port: number }).port;
 
           const early = yield* Effect.promise(() => fetchResponse(port, "/"));

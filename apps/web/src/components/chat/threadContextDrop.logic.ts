@@ -8,5 +8,6 @@ export function droppedThreadContextRecord(
   shell: { readonly title: string } | null,
 ) {
   const title = ref.title ?? shell?.title;
+
   return title === undefined ? null : threadContextRecord(ref, title);
 }

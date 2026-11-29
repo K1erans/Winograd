@@ -76,20 +76,24 @@ export const runtimeModeCeilingRefusal = (
   runtimeModes: ReadonlyMap<ThreadId, RuntimeMode>,
 ): RuntimeModeCeilingRefusal | undefined => {
   const planned = new Map(runtimeModes);
+
   for (const event of events) {
     if (event.type === "thread.created" || event.type === "thread.runtime-mode-updated") {
       const { runtimeMode } = event.payload;
       planned.set(event.threadId, runtimeMode);
+
       if (isRuntimeModeAbove(runtimeMode, maxRuntimeMode)) {
         return { threadId: event.threadId, runtimeMode, refused: "mode" };
       }
     } else if (event.type === "run.created" || event.type === "run-attempt.created") {
       const runtimeMode = planned.get(event.threadId);
+
       if (runtimeMode !== undefined && isRuntimeModeAbove(runtimeMode, maxRuntimeMode)) {
         return { threadId: event.threadId, runtimeMode, refused: "turn" };
       }
     }
   }
+
   return undefined;
 };
 
@@ -99,6 +103,7 @@ export const threadsStartingWork = (
 ): ReadonlySet<ThreadId> => {
   const created = new Set<ThreadId>();
   const starting = new Set<ThreadId>();
+
   for (const event of events) {
     if (event.type === "thread.created") created.add(event.threadId);
     else if (
@@ -108,5 +113,6 @@ export const threadsStartingWork = (
       starting.add(event.threadId);
     }
   }
+
   return starting;
 };

@@ -10,6 +10,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { m } from "../../i18n/messages";
+import { Predicate } from "effect";
 
 /**
  * After a clone, suggests installing the forge app on the repository's owner when the server is
@@ -24,9 +25,11 @@ export async function suggestAppAccessForRemote(
   remoteUrl: string,
 ): Promise<void> {
   const target = appSignInTargetForRemote(remoteUrl);
+
   if (target === null) return;
   const result = await check({ environmentId, input: target.input });
-  if (result._tag !== "Success" || result.value.status !== "not-covered") return;
+
+  if (!Predicate.isTagged(result, "Success") || result.value.status !== "not-covered") return;
   const owner = target.input.repository.split("/")[0] ?? target.input.repository;
   Dialog.alert(
     m(msg("Give {app} access to {owner}", { app: target.appSignIn.appName, owner })),

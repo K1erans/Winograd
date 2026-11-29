@@ -42,6 +42,7 @@ export function pickSnoozePreset(
     ...snoozeOptions(timestampFormat, environmentId),
     resolve,
   });
+
   if (!picked) {
     toastManager.add({
       type: "warning",
@@ -49,17 +50,27 @@ export function pickSnoozePreset(
       description: resolve(msg("That snooze time has passed. Choose another time.")),
     });
   }
+
   return picked;
 }
 
 function snoozeOptions(timestampFormat: TimestampFormat, environmentId: EnvironmentId) {
   const locale = getFormattingLocale();
+
   const presets = appAtomRegistry.get(
     serverEnvironment.settingsValueAtom(environmentId),
   )?.snoozePresets;
-  return {
-    ...(presets ? { presets } : {}),
-    formatTime: (date: Date) => formatShortTimestamp(date.toISOString(), timestampFormat, locale),
-    locale,
-  };
+
+  return presets
+    ? {
+        presets,
+        formatTime: (date: Date) =>
+          formatShortTimestamp(date.toISOString(), timestampFormat, locale),
+        locale,
+      }
+    : {
+        formatTime: (date: Date) =>
+          formatShortTimestamp(date.toISOString(), timestampFormat, locale),
+        locale,
+      };
 }

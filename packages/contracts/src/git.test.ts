@@ -18,30 +18,31 @@ const encodeCreateWorktreeInput = Schema.encodeUnknownSync(VcsCreateWorktreeInpu
 const decodeCreateWorktreeInput = Schema.decodeUnknownSync(VcsCreateWorktreeInput);
 const decodeWorktreeHandoffInput = Schema.decodeUnknownSync(WorktreeMcpHandoffInput);
 const decodeGitCommandError = Schema.decodeUnknownSync(Schema.toCodecJson(GitCommandError));
+
 const decodePreparePullRequestThreadResult = Schema.decodeUnknownSync(
   GitPreparePullRequestThreadResult,
 );
+
 const decodeRunStackedActionInput = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const encodeRunStackedActionInput = Schema.encodeUnknownSync(GitRunStackedActionInput);
 const decodeReviewDiffFileContentsInput = Schema.decodeUnknownSync(ReviewDiffFileContentsInput);
 const encodeReviewDiffFileContentsInput = Schema.encodeUnknownSync(ReviewDiffFileContentsInput);
+
 const decodePullRequestDiffFileContentsInput = Schema.decodeUnknownSync(
   PullRequestDiffFileContentsInput,
 );
+
 const encodePullRequestDiffFileContentsInput = Schema.encodeUnknownSync(
   PullRequestDiffFileContentsInput,
 );
 
 describe("GitCommandError", () => {
   it("decodes an unknown failure reason as absent", () => {
-    const error = decodeGitCommandError({
-      _tag: "GitCommandError",
-      operation: "GitVcsDriver.createWorktree",
-      command: "git",
-      cwd: "/repo",
-      detail: "git worktree add failed",
-      reason: "added_by_a_newer_server",
-    });
+    const error = decodeGitCommandError(
+      JSON.parse(
+        '{"_tag":"GitCommandError","operation":"GitVcsDriver.createWorktree","command":"git","cwd":"/repo","detail":"git worktree add failed","reason":"added_by_a_newer_server"}',
+      ),
+    );
 
     expect(error.reason).toBeUndefined();
     expect(error.message).toBe(

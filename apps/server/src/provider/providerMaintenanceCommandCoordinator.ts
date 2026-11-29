@@ -6,11 +6,12 @@ import * as NodePath from "node:path";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { lock } from "proper-lockfile";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
-export interface ProviderMaintenanceCommandCoordinatorShape<E> {
+export interface ProviderMaintenanceCommandCoordinatorApi<E> {
   readonly withCommandLock: <A, R>(input: {
     readonly targetKey: string;
     readonly lockKey: string;
@@ -41,10 +42,12 @@ const withMachineLock = <A, E, R>(
 ): Effect.Effect<A, E, R> => {
   const directory = lockDirectory();
   const file = machineLockFile(lockKey);
+
   const acquire = Effect.acquireRelease(
     Effect.tryPromise({
       try: async () => {
         await NodeFSP.mkdir(directory, { recursive: true });
+
         return await lock(file, {
           realpath: false,
           stale: 60_000,
@@ -54,7 +57,7 @@ const withMachineLock = <A, E, R>(
       },
       catch: (cause) =>
         new MachineLockError({
-          held: (cause as { code?: unknown } | null)?.code === "ELOCKED",
+          held: Predicate.hasProperty(cause, "code") && cause.code === "ELOCKED",
           cause,
         }),
     }),
@@ -69,10 +72,11 @@ const withMachineLock = <A, E, R>(
       }),
     ),
   );
+
   return Effect.scoped(acquire.pipe(Effect.andThen(run)));
 };
 
-export const makeProviderMaintenanceCommandCoordinator = Effect.fn(
+export const createProviderMaintenanceCommandCoordinator = Effect.fn(
   "makeProviderMaintenanceCommandCoordinator",
 )(function* <E>(input: { readonly makeAlreadyRunningError: (targetKey: string) => E }) {
   const runningTargetsRef = yield* Ref.make<ReadonlySet<string>>(new Set());
@@ -83,8 +87,10 @@ export const makeProviderMaintenanceCommandCoordinator = Effect.fn(
       if (runningTargets.has(targetKey)) {
         return [false, runningTargets] as const;
       }
+
       const next = new Set(runningTargets);
       next.add(targetKey);
+
       return [true, next] as const;
     });
   });
@@ -93,28 +99,26 @@ export const makeProviderMaintenanceCommandCoordinator = Effect.fn(
     Ref.update(runningTargetsRef, (runningTargets) => {
       const next = new Set(runningTargets);
       next.delete(targetKey);
+
       return next;
     });
 
-  const withCommandLock: ProviderMaintenanceCommandCoordinatorShape<E>["withCommandLock"] =
-    Effect.fn("providerMaintenanceCommandCoordinator.withCommandLock")(function* ({
-      targetKey,
-      lockKey,
-      onQueued,
-      run,
-    }) {
-      const acquired = yield* acquireTarget(targetKey);
-      if (!acquired) {
-        return yield* Effect.fail(input.makeAlreadyRunningError(targetKey));
-      }
+  const withCommandLock: ProviderMaintenanceCommandCoordinatorApi<E>["withCommandLock"] = Effect.fn(
+    "providerMaintenanceCommandCoordinator.withCommandLock",
+  )(function* ({ targetKey, lockKey, onQueued, run }) {
+    const acquired = yield* acquireTarget(targetKey);
 
-      return yield* (onQueued ?? Effect.void).pipe(
-        Effect.andThen(locks.withLock(lockKey, withMachineLock(lockKey, run))),
-        Effect.ensuring(releaseTarget(targetKey)),
-      );
-    });
+    if (!acquired) {
+      return yield* Effect.fail(input.makeAlreadyRunningError(targetKey));
+    }
+
+    return yield* (onQueued ?? Effect.void).pipe(
+      Effect.andThen(locks.withLock(lockKey, withMachineLock(lockKey, run))),
+      Effect.ensuring(releaseTarget(targetKey)),
+    );
+  });
 
   return {
     withCommandLock,
-  } satisfies ProviderMaintenanceCommandCoordinatorShape<E>;
+  } satisfies ProviderMaintenanceCommandCoordinatorApi<E>;
 });

@@ -15,6 +15,7 @@ import {
 describe("composerContextRecordsFromDraft", () => {
   it("resolves each wire reference to its own backing draft even when producer ids collide", () => {
     const id = "same.id:1";
+
     const terminal = {
       id,
       threadId: ThreadId.make("t1"),
@@ -25,6 +26,7 @@ describe("composerContextRecordsFromDraft", () => {
       text: "output",
       createdAt: "2026-01-01T00:00:00.000Z",
     };
+
     const image = {
       type: "image" as const,
       id,
@@ -34,6 +36,7 @@ describe("composerContextRecordsFromDraft", () => {
       file: new File(["x"], "shot.png"),
       previewUrl: "blob:shot",
     };
+
     const file = {
       type: "file" as const,
       id,
@@ -42,11 +45,13 @@ describe("composerContextRecordsFromDraft", () => {
       sizeBytes: 1,
       file: null,
     };
+
     const draftRecords = composerContextRecordsFromDraft({
       terminalContexts: [terminal],
       images: [image],
       files: [file],
     });
+
     const message = buildMessageContext({
       terminalContexts: [terminal],
       reviewComments: [],
@@ -56,7 +61,9 @@ describe("composerContextRecordsFromDraft", () => {
         { attachment: file, attachmentId: "uploaded-file" },
       ],
     })!;
+
     expect(draftRecords.size).toBe(3);
+
     for (const record of message.records) {
       expect(draftRecords.get(record.contextId)?.kind).toBe(record.kind);
     }
@@ -68,12 +75,14 @@ describe("composerContextRecordsFromDraft", () => {
     const fileContextId = ComposerContextId.make("file_local-notes");
     const imageId = ChatAttachmentId.make("server-shot");
     const fileId = ChatAttachmentId.make("server-notes");
+
     const source = {
       kind: "snap-shot" as const,
       capturedAt: "2026-11-22T14:00:00.000Z",
       appName: "Safari",
       windowTitle: "Example",
     };
+
     const imageAttachment = {
       type: "image" as const,
       id: imageId,
@@ -82,6 +91,7 @@ describe("composerContextRecordsFromDraft", () => {
       sizeBytes: 67,
       source,
     };
+
     const draftRecords = composerContextRecordsFromDraft({
       terminalContexts: [],
       environmentId,
@@ -135,10 +145,12 @@ describe("composerContextRecordsFromDraft", () => {
 
     const fileEntry = draftRecords.get(fileContextId);
     expect(fileEntry?.kind).toBe("file");
+
     if (fileEntry?.kind === "file") {
       expect(composerFileNeedsReattach(fileEntry.record)).toBe(false);
       expect(fileEntry.record.uploadEnvironmentId).toBe(environmentId);
     }
+
     expect(uploadedContextRecordFromDraft(fileEntry!)).toMatchObject({
       kind: "file",
       contextId: fileContextId,

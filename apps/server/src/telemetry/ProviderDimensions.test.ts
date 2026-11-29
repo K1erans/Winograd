@@ -13,12 +13,13 @@ const provider = (
   driver: string,
   models: ReadonlyArray<{ slug: string; isCustom: boolean }>,
 ) =>
+  // SAFETY: provider dimensions read only the instance id, driver, auth, and model slugs.
   ({
     instanceId: ProviderInstanceId.make(instanceId),
     driver,
     auth: { status: "authenticated" },
     models,
-  }) as unknown as ServerProvider;
+  }) as ServerProvider;
 
 const providers = [
   provider("work-codex", "codex", [{ slug: "gpt-5.5", isCustom: false }]),
@@ -91,7 +92,7 @@ it("records the binding the saved scheduled task resolved to, and none for failu
     handoffSettings(
       "schedule_task",
       { bindToCurrentThread: true },
-      { _tag: "OrchestratorMcpFailure", code: "invalid_request", message: "Different project." },
+      { code: "invalid_request", message: "Different project." },
     ),
   ).toEqual({});
 });

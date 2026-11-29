@@ -112,6 +112,7 @@ function TerminalHeader(props: {
 }) {
   const gt = useGT();
   const resolveMessage = useMessages();
+
   return (
     <AppBar
       title={gt("Terminal", { $context: "screen title" })}
@@ -218,10 +219,12 @@ const DEFAULT_TERMINAL_COLS = 80;
 const DEFAULT_TERMINAL_ROWS = 24;
 const TERMINAL_ACCESSORY_VERTICAL_PADDING = 4;
 const TERMINAL_ACCESSORY_BORDER_WIDTH = 1;
+
 const TERMINAL_ACCESSORY_HEIGHT =
   (Platform.OS === "android" ? 48 : 44) +
   TERMINAL_ACCESSORY_VERTICAL_PADDING * 2 +
   TERMINAL_ACCESSORY_BORDER_WIDTH;
+
 const SHOWCASE_ENABLED = process.env.EXPO_PUBLIC_SHOWCASE === "1";
 
 class TerminalClipboardReadError extends Schema.TaggedError<TerminalClipboardReadError>()(
@@ -245,11 +248,13 @@ type TerminalToolbarAction =
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
+
   return first === undefined || first.trim().length === 0 ? null : first;
 }
 
 function inferHostPlatform(environmentLabel: string | null): HostPlatform {
   const value = environmentLabel?.toLowerCase() ?? "";
+
   if (
     value.includes("mac") ||
     value.includes("macbook") ||
@@ -259,9 +264,11 @@ function inferHostPlatform(environmentLabel: string | null): HostPlatform {
   ) {
     return "mac";
   }
+
   if (value.includes("windows") || value.includes("win")) {
     return "windows";
   }
+
   if (value.includes("linux") || value.includes("ubuntu") || value.includes("debian")) {
     return "linux";
   }
@@ -275,9 +282,11 @@ function pickRunningTerminalSessionForBootstrap(
   const running = sessions.filter(
     (session) => session.state.status === "running" || session.state.status === "starting",
   );
+
   if (running.length === 0) {
     return null;
   }
+
   return (
     running.find((session) => session.target.terminalId === DEFAULT_TERMINAL_ID) ??
     running[0] ??
@@ -297,7 +306,9 @@ function useTerminalAccess(environmentId: EnvironmentId | null) {
   const session = useEnvironmentQuery(
     environmentId === null ? null : environmentSession.sessionStateAtom(environmentId),
   );
+
   const isAuthenticated = session.error === null && session.data?.authenticated === true;
+
   return {
     session,
     isAuthenticated,
@@ -318,23 +329,29 @@ export function ThreadTerminalRouteScreen(props: ThreadTerminalRouteScreenProps)
   const selection = useThreadSelection();
   const { selectedThread } = selection;
   const routeEnvironmentIdRaw = firstRouteParam(params.environmentId);
+
   const routeEnvironmentId = routeEnvironmentIdRaw
     ? EnvironmentId.make(routeEnvironmentIdRaw)
     : null;
+
   const access = useTerminalAccess(routeEnvironmentId);
+
   const knownSessions = useKnownTerminalSessions({
     environmentId: selectedThread?.environmentId ?? null,
     threadId: selectedThread?.id ?? null,
   });
+
   const requestedTerminalId = firstRouteParam(params.terminalId);
   // A route without a terminal shows the thread's running one. The choice is
   // made once, from the first session list that has one, so the terminal shown
   // does not change under the user as sessions come and go.
   const [bootstrapTerminalId, setBootstrapTerminalId] = useState<string | null>(null);
+
   const runningSession = knownSessions.sessions
     ? (pickRunningTerminalSessionForBootstrap(knownSessions.sessions) ??
       (access.canOperate ? null : (knownSessions.sessions[0] ?? null)))
     : null;
+
   if (
     requestedTerminalId === null &&
     bootstrapTerminalId === null &&
@@ -343,6 +360,7 @@ export function ThreadTerminalRouteScreen(props: ThreadTerminalRouteScreenProps)
   ) {
     setBootstrapTerminalId(runningSession.target.terminalId);
   }
+
   const explicitTerminalId = requestedTerminalId ?? bootstrapTerminalId;
   const terminalId = explicitTerminalId ?? DEFAULT_TERMINAL_ID;
   const gt = useGT();
@@ -384,6 +402,7 @@ function readLiveTerminalSessions(
   if (!readEnvironmentScope(environmentId, AuthTerminalReadScope)) return [];
   const result = appAtomRegistry.get(terminalEnvironment.metadata({ environmentId, input: null }));
   const summaries = AsyncResult.getOrElse(result, () => []);
+
   return summaries
     .filter((summary) => summary.threadId === threadId)
     .map((summary) => ({
@@ -410,17 +429,20 @@ function ThreadTerminal(props: {
   const gt = useGT();
   const messages = useMessages();
   const { selectedThreadProject, selectedEnvironmentConnection } = props.selection;
+
   const {
     session: terminalSession,
     isAuthenticated,
     canOperate: canOperateTerminal,
     canRead: canReadTerminal,
   } = props.access;
+
   const {
     sessions: knownSessions,
     isPending: sessionsPending,
     error: sessionsError,
   } = props.knownSessions;
+
   const insets = useSafeAreaInsets();
   const nativeColumnMetrics = useNativeColumnLayoutMetrics();
   const contentTopInset = useContentTopInset();
@@ -430,8 +452,10 @@ function ThreadTerminal(props: {
   const closeTerminal = useAtomCommand(terminalEnvironment.close, "terminal close");
   const retryEnvironment = useRetryEnvironment();
   const selectedThreadDetail = useSelectedThreadProjection();
+
   const selectedThreadDetailWorktreePath =
     selectedThreadDetail?.projection.thread.worktreePath ?? null;
+
   const routeThreadIdRaw = firstRouteParam(params.threadId);
   const routeThreadId = routeThreadIdRaw ? ThreadId.make(routeThreadIdRaw) : null;
   const environment = useEnvironmentPresentation(routeEnvironmentId);
@@ -440,10 +464,12 @@ function ThreadTerminal(props: {
   const captureSequenceRef = useRef(0);
   const [captureRequest, setCaptureRequest] = useState(0);
   const [capturedOutput, setCapturedOutput] = useState<string | null>(null);
+
   const requestCapture = () => {
     captureSequenceRef.current += 1;
     setCaptureRequest(captureSequenceRef.current);
   };
+
   const {
     isReady: hasResolvedFontPreference,
     appearance,
@@ -452,11 +478,15 @@ function ThreadTerminal(props: {
     setTerminalFontSize,
     themeVariables,
   } = useAppearancePreferences();
+
   const fontSize = appearance.terminalFontSize;
   const terminalKey = `${selectedThread.environmentId}:${selectedThread.id}:${terminalId}`;
+
   const activeKnownSession =
     knownSessions?.find((session) => session.target.terminalId === terminalId) ?? null;
+
   const hasTerminalTarget = props.hasExplicitTerminalId || activeKnownSession !== null;
+
   const [pendingLaunch] = useState<PendingTerminalLaunch | null>(() =>
     takePendingTerminalLaunch({
       environmentId: selectedThread.environmentId,
@@ -464,6 +494,7 @@ function ThreadTerminal(props: {
       terminalId,
     }),
   );
+
   const [initialAttachGridSize] = useState(
     () =>
       (routeEnvironmentId && routeThreadId
@@ -474,7 +505,9 @@ function ThreadTerminal(props: {
           })
         : null) ?? { cols: DEFAULT_TERMINAL_COLS, rows: DEFAULT_TERMINAL_ROWS },
   );
+
   const [pasteSession] = useState(createTerminalPasteSession);
+
   const exitNavigation = useTerminalExitNavigation({
     environmentId: String(selectedThread.environmentId),
     threadId: String(selectedThread.id),
@@ -484,6 +517,7 @@ function ThreadTerminal(props: {
         exitedTerminalId: terminalId,
       }),
   });
+
   const [terminalSessionDriver] = useState(() =>
     terminalEnvironment.createSession({
       target: {
@@ -502,9 +536,11 @@ function ThreadTerminal(props: {
       },
     }),
   );
+
   const surfaceRef = useRef<TerminalSurfaceHandle>(null);
   const [keyboardFocusRequest, setKeyboardFocusRequest] = useState(0);
   const [pendingModifier, setPendingModifier] = useState<PendingModifier | null>(null);
+
   const launchLocation = useInitialTerminalLaunchLocation({
     targetKey: terminalKey,
     pendingLaunch,
@@ -522,33 +558,41 @@ function ThreadTerminal(props: {
         }
       : null,
   });
-  const terminalAttachInput = useMemo(
-    () =>
-      launchLocation !== null && hasResolvedFontPreference && isEnvironmentReady
-        ? {
-            threadId: selectedThread.id,
-            terminalId,
-            cwd: launchLocation.cwd,
-            worktreePath: launchLocation.worktreePath,
-            cols: initialAttachGridSize.cols,
-            rows: initialAttachGridSize.rows,
-            ...(pendingLaunch?.env ? { env: pendingLaunch.env } : {}),
-            ...(pendingLaunch ? { stopOnSettle: pendingLaunch.stopOnSettle ?? false } : {}),
-            ...(pendingLaunch ? { restartIfNotRunning: true } : {}),
-          }
-        : null,
-    [
-      hasResolvedFontPreference,
-      initialAttachGridSize,
-      isEnvironmentReady,
-      launchLocation,
-      pendingLaunch,
-      selectedThread.id,
+
+  const terminalAttachInput = useMemo(() => {
+    if (launchLocation === null || !hasResolvedFontPreference || !isEnvironmentReady) return null;
+
+    const input = {
+      threadId: selectedThread.id,
       terminalId,
-    ],
-  );
+      cwd: launchLocation.cwd,
+      worktreePath: launchLocation.worktreePath,
+      cols: initialAttachGridSize.cols,
+      rows: initialAttachGridSize.rows,
+    };
+
+    const withEnv = pendingLaunch?.env ? { ...input, env: pendingLaunch.env } : input;
+
+    return pendingLaunch
+      ? {
+          ...withEnv,
+          stopOnSettle: pendingLaunch.stopOnSettle ?? false,
+          restartIfNotRunning: true,
+        }
+      : withEnv;
+  }, [
+    hasResolvedFontPreference,
+    initialAttachGridSize,
+    isEnvironmentReady,
+    launchLocation,
+    pendingLaunch,
+    selectedThread.id,
+    terminalId,
+  ]);
+
   const observingTerminal = !canOperateTerminal && canReadTerminal && hasTerminalTarget;
   const streamingOutput = supportsNativeTerminalOutput();
+
   const terminal = useAttachedTerminalSession({
     materializeBuffer: !streamingOutput,
     environmentId: selectedThread.environmentId,
@@ -558,6 +602,7 @@ function ThreadTerminal(props: {
         ? { threadId: selectedThread.id, terminalId }
         : null,
   });
+
   useAtomMount(
     terminalSessionDriver.driver(
       canOperateTerminal
@@ -573,10 +618,12 @@ function ThreadTerminal(props: {
 
   const cwd = terminal.summary?.cwd ?? selectedThreadProject?.workspaceRoot ?? null;
   const serverConfigs = useServerConfigs();
+
   const hostOs =
     routeEnvironmentId === null
       ? null
       : (serverConfigs.get(routeEnvironmentId)?.environment.platform.os ?? null);
+
   const hostPlatform = useMemo(
     () =>
       hostPlatformFromOs(hostOs) ??
@@ -586,6 +633,7 @@ function ThreadTerminal(props: {
 
   const terminalTheme = getMobileTerminalTheme(themeId, appearanceScheme);
   const headerSubtitle = selectedThreadProject?.title ?? "";
+
   const terminalToolbarActions = useMemo<ReadonlyArray<TerminalToolbarAction>>(() => {
     const modifierActions: ReadonlyArray<TerminalToolbarAction> =
       hostPlatform === "mac"
@@ -613,23 +661,28 @@ function ThreadTerminal(props: {
       { kind: "send", key: "dash", label: "-", data: "-" },
     ];
   }, [hostPlatform]);
+
   const isKeyboardVisible = useKeyboardState((state) => state.isVisible);
   const keyboardHeight = useKeyboardState((state) => state.height);
   const keyboardShowEpoch = useSyncExternalStore(subscribeKeyboardShowing, getKeyboardShowEpoch);
   // The accessory follows the keyboard, except that the dismiss and show
   // buttons flip it ahead of the keyboard animation.
   const [accessory, setAccessory] = useState({ keyboardShowEpoch, dismissed: false });
+
   if (accessory.keyboardShowEpoch !== keyboardShowEpoch) {
     setAccessory({ keyboardShowEpoch, dismissed: keyboardShowEpoch === 0 });
   }
+
   const isAccessoryDismissed = accessory.dismissed;
   const isAccessoryVisible = canOperateTerminal && isKeyboardVisible && !isAccessoryDismissed;
+
   // Android's terminal owns an EditText; turning off autoFocus also clears its native focus.
   const terminalAutoFocus =
     Platform.OS === "android"
       ? !isAccessoryDismissed &&
         (!SHOWCASE_ENABLED || keyboardFocusRequest > 0 || isKeyboardVisible)
       : !SHOWCASE_ENABLED;
+
   const terminalBottomInset =
     (isKeyboardVisible ? keyboardHeight : 0) + (isAccessoryVisible ? TERMINAL_ACCESSORY_HEIGHT : 0);
 
@@ -662,14 +715,12 @@ function ThreadTerminal(props: {
 
     const result = await writeTerminal({
       environmentId: selectedThread.environmentId,
-      input: {
-        threadId: selectedThread.id,
-        terminalId,
-        data,
-        ...(plainWrite ? { plainWrite } : {}),
-      },
+      input: plainWrite
+        ? { threadId: selectedThread.id, terminalId, data, plainWrite }
+        : { threadId: selectedThread.id, terminalId, data },
     });
-    return result._tag === "Success";
+
+    return AsyncResult.isSuccess(result);
   };
 
   const pasteText = async (readText: () => Promise<string>) => {
@@ -685,19 +736,24 @@ function ThreadTerminal(props: {
   const writeModifiedInput = (data: string) => {
     if (pendingModifier === null) {
       void pasteSession.write(data, writeInput);
+
       return;
     }
 
     setPendingModifier(null);
+
     const resolved = resolveModifiedTerminalInput({
       data,
       modifier: pendingModifier,
       hostPlatform,
     });
+
     if (resolved.kind === "paste") {
       void pasteText(Clipboard.getStringAsync);
+
       return;
     }
+
     void pasteSession.write(resolved.data, writeInput);
   };
 
@@ -720,6 +776,7 @@ function ThreadTerminal(props: {
         size,
       );
     }
+
     terminalSessionDriver.reportGridSize(size);
   };
 
@@ -740,8 +797,10 @@ function ThreadTerminal(props: {
   const handleBack = () => {
     if (navigation.canGoBack()) {
       navigation.goBack();
+
       return;
     }
+
     navigation.dispatch(
       StackActions.replace("Thread", {
         environmentId: params.environmentId,
@@ -760,10 +819,12 @@ function ThreadTerminal(props: {
       destructive: true,
       onConfirm: async () => {
         if (!readEnvironmentScope(selectedThread.environmentId, AuthTerminalOperateScope)) return;
+
         const result = await closeTerminal({
           environmentId: selectedThread.environmentId,
           input: { threadId: selectedThread.id, terminalId, deleteHistory: true },
         });
+
         if (AsyncResult.isSuccess(result)) exitNavigation.exited();
         else Dialog.alert(gt("Couldn't close terminal"), gt("Check the connection and try again."));
       },
@@ -779,14 +840,19 @@ function ThreadTerminal(props: {
       StackActions.replace("ThreadTerminal", {
         environmentId: String(selectedThread.environmentId),
         threadId: String(selectedThread.id),
-        terminalId: nextOpenTerminalId({
-          listedTerminalIds: terminalMenuSessions.map((session) => session.terminalId),
-          activeRouteTerminalId: terminalId,
-          ...(knownSessions === null ||
-          !readEnvironmentScope(selectedThread.environmentId, AuthTerminalReadScope)
-            ? { uniqueSuffix: uuidv4() }
-            : {}),
-        }),
+        terminalId: nextOpenTerminalId(
+          knownSessions === null ||
+            !readEnvironmentScope(selectedThread.environmentId, AuthTerminalReadScope)
+            ? {
+                listedTerminalIds: terminalMenuSessions.map((session) => session.terminalId),
+                activeRouteTerminalId: terminalId,
+                uniqueSuffix: uuidv4(),
+              }
+            : {
+                listedTerminalIds: terminalMenuSessions.map((session) => session.terminalId),
+                activeRouteTerminalId: terminalId,
+              },
+        ),
       }),
     );
   };
@@ -817,6 +883,7 @@ function ThreadTerminal(props: {
   const handleToolbarActionPress = (action: TerminalToolbarAction) => {
     if (action.kind === "modifier") {
       setPendingModifier((current) => (current === action.modifier ? null : action.modifier));
+
       return;
     }
 
@@ -825,6 +892,7 @@ function ThreadTerminal(props: {
 
     if (action.kind === "clear") {
       handleClearTerminal();
+
       return;
     }
 
@@ -849,6 +917,7 @@ function ThreadTerminal(props: {
     setKeyboardFocusRequest((current) => current + 1);
     surfaceRef.current?.focusKeyboard();
   };
+
   const handleRetryEnvironment = () => {
     if (routeEnvironmentId !== null) {
       void retryEnvironment(routeEnvironmentId);
@@ -884,6 +953,7 @@ function ThreadTerminal(props: {
           onClose={() => setCapturedOutput(null)}
           onAttach={() => {
             setCapturedOutput(null);
+
             if (navigation.canGoBack()) navigation.goBack();
           }}
         />
@@ -1007,6 +1077,7 @@ function ThreadTerminal(props: {
                   captureRequest={captureRequest}
                   onCapture={(text) => {
                     setCaptureRequest(0);
+
                     if (text.trim()) setCapturedOutput(text);
                     else
                       Dialog.alert(

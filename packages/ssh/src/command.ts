@@ -45,17 +45,23 @@ export interface RunSshCommandOptions extends SshAuthOptions {
 
 function parseSshConfigOutput(stdout: string): Map<string, string> {
   const values = new Map<string, string>();
+
   for (const line of stdout.split(/\r?\n/u)) {
     const trimmed = line.trim();
+
     if (trimmed.length === 0) {
       continue;
     }
+
     const [key, ...rest] = trimmed.split(/\s+/u);
+
     if (!key || rest.length === 0 || values.has(key)) {
       continue;
     }
+
     values.set(key, rest.join(" ").trim());
   }
+
   return values;
 }
 
@@ -83,18 +89,22 @@ export const remoteStateKey = Effect.fn("ssh/command.remoteStateKey")(function* 
   target: DesktopSshEnvironmentTarget,
 ): Effect.fn.Return<string, never, Digest.Digest> {
   const digestService = yield* Digest.Digest;
+
   const digest = yield* digestService.digest(
     Digest.sha256,
     encoder.encode(targetConnectionKey(target)),
   );
+
   return Hex.encode(digest).slice(0, 16);
 });
 
 function buildSshHostSpec(target: DesktopSshEnvironmentTarget): string {
   const destination = target.alias.trim() || target.hostname.trim();
+
   if (destination.length === 0) {
     throw new Error("SSH target is missing its alias/hostname.");
   }
+
   return target.username ? `${target.username}@${destination}` : destination;
 }
 
@@ -169,7 +179,9 @@ function redactSshErrorOutput(output: string, keepTail = false): string {
     /("(?:access_token|bearerToken|credential|pairingToken|token)"\s*:\s*")[^"]+(")/giu,
     "$1[redacted]$2",
   );
+
   if (redacted.length <= MAX_SSH_ERROR_OUTPUT_LENGTH) return redacted;
+
   return keepTail
     ? `[truncated]\n${redacted.slice(-MAX_SSH_ERROR_OUTPUT_LENGTH)}`
     : `${redacted.slice(0, MAX_SSH_ERROR_OUTPUT_LENGTH)}\n[truncated]`;
@@ -184,6 +196,7 @@ const SAFE_SHELL_ARG = /^[\w@%+=:,./-]+$/u;
 // cmd.exe and PowerShell both read double quotes, but not POSIX single quotes.
 function terminalArg(value: string, platform: NodeJS.Platform): string {
   if (SAFE_SHELL_ARG.test(value)) return value;
+
   return platform === "win32" ? `"${value}"` : shellSingleQuote(value);
 }
 
@@ -196,7 +209,9 @@ function hostKeyVerificationMessage(input: {
   readonly platform: NodeJS.Platform;
 }): string | null {
   const { target, hostSpec, stderr, platform } = input;
+
   if (!stderr.includes("Host key verification failed")) return null;
+
   const command = [
     "ssh",
     ...(target.port !== null ? ["-p", String(target.port)] : []),
@@ -205,9 +220,11 @@ function hostKeyVerificationMessage(input: {
   ]
     .map((arg) => terminalArg(arg, platform))
     .join(" ");
+
   const guidance = stderr.includes("REMOTE HOST IDENTIFICATION HAS CHANGED")
     ? `The host key for ${hostSpec} has changed since it was trusted. Only if you expect this change, remove the old key with the \`ssh-keygen -R\` command in the output below, run \`${command}\` in a terminal, check that the new host key fingerprint is the one you expect, then try again.`
     : `SSH could not verify the host key for ${hostSpec}. Run \`${command}\` in a terminal, check that the host key fingerprint is the one you expect, then try again.`;
+
   return `${guidance}\n\n${stderr.trim()}`;
 }
 
@@ -217,11 +234,13 @@ function normalizeSshErrorMessage(input: {
   readonly fallbackMessage: string;
 }): string {
   const cleanedStderr = input.stderr.trim();
+
   if (cleanedStderr.length > 0) {
     return cleanedStderr;
   }
 
   const cleanedStdout = input.stdout?.trim() ?? "";
+
   return cleanedStdout.length > 0 ? cleanedStdout : input.fallbackMessage;
 }
 
@@ -238,6 +257,11 @@ function stdinStream(input: string | undefined) {
   return input === undefined ? Stream.empty : Stream.make(encoder.encode(input));
 }
 
+interface MutableSshChildEnvironmentOptions {
+  interactiveAuth?: boolean;
+  authSecret?: string | null;
+}
+
 const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(function* (
   target: DesktopSshEnvironmentTarget,
   input: RunSshCommandOptions,
@@ -249,10 +273,18 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const hostSpec = yield* buildSshHostSpecEffect(target);
-  const environment = yield* buildSshChildEnvironment({
-    ...(input.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
-    ...(input.authSecret === undefined ? {} : { authSecret: input.authSecret }),
-  }).pipe(
+
+  const childEnvOptions: MutableSshChildEnvironmentOptions = {};
+
+  if (input.interactiveAuth !== undefined) {
+    childEnvOptions.interactiveAuth = input.interactiveAuth;
+  }
+
+  if (input.authSecret !== undefined) {
+    childEnvOptions.authSecret = input.authSecret;
+  }
+
+  const environment = yield* buildSshChildEnvironment(childEnvOptions).pipe(
     Effect.mapError(
       (cause) =>
         new SshCommandError({
@@ -264,6 +296,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
         }),
     ),
   );
+
   const args = [
     ...baseSshArgs(target, {
       batchMode: input.batchMode ?? (input.interactiveAuth ? "no" : "yes"),
@@ -278,6 +311,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
     hostSpec,
     ...(input.remoteCommandArgs ?? []),
   ];
+
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const sshCommand = yield* resolveSshCommand;
   yield* Effect.logDebug("ssh.command.start", {
@@ -286,6 +320,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
     hasStdin: input.stdin !== undefined,
     timeoutMs: input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS,
   });
+
   const child = yield* spawner
     .spawn(
       ChildProcess.make(sshCommand, args, {
@@ -337,6 +372,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
   );
 
   const { stdout, stderr } = output;
+
   if (exitCode !== 0) {
     const diagnosticStdout = redactSshErrorOutput(stdout, input.keepErrorOutputTail);
     yield* Effect.logWarning("ssh.command.failed", {
@@ -346,6 +382,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
       stdout: diagnosticStdout,
       stderr,
     });
+
     return yield* new SshCommandError({
       command: ["ssh", ...args],
       exitCode,
@@ -370,6 +407,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
     ...sshTargetLogFields(target),
     command: ["ssh", ...args],
   });
+
   return { stdout, stderr };
 });
 
@@ -382,6 +420,7 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const output: SshCommandOutput = { stdout: "", stderr: "" };
+
   return yield* Effect.scopedWith((commandScope) =>
     runSshCommandInScope(target, input, commandScope, output),
   ).pipe(
@@ -402,6 +441,7 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
             stdout: diagnosticStdout,
             stderr,
           });
+
           return yield* new SshCommandError({
             command: ["ssh"],
             exitCode: null,
@@ -423,11 +463,13 @@ export const resolveSshTarget = Effect.fn("ssh/command.resolveSshTarget")(functi
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const trimmedAlias = alias.trim();
+
   if (trimmedAlias.length === 0) {
     return yield* new SshInvalidTargetError({ message: "SSH host alias is required." });
   }
 
   yield* Effect.logDebug("ssh.target.resolve.start", { alias: trimmedAlias });
+
   return yield* runSshCommand(
     {
       alias: trimmedAlias,
@@ -463,12 +505,15 @@ export const findLiveControlPath = Effect.fn("ssh/command.findLiveControlPath")(
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const resolved = yield* runSshCommand(target, { preHostArgs: ["-G"] }).pipe(Effect.option);
+
   const controlPath = Option.isSome(resolved)
     ? parseSshConfigOutput(resolved.value.stdout).get("controlpath")
     : undefined;
+
   if (controlPath === undefined || controlPath === "none") {
     return null;
   }
+
   return yield* runSshCommand(target, {
     preHostArgs: [...controlMasterArgs(controlPath), "-O", "check"],
   }).pipe(

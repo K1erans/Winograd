@@ -30,6 +30,7 @@ export function useOpenThreadInspector() {
   const navigation = useNavigation();
   const { fileInspector } = useWorkspacePaneState();
   const openInInspector = use(ThreadInspectorNavigationContext);
+
   return (
     source: { readonly environmentId: string; readonly threadId: string },
     target: ThreadInspectorTarget,
@@ -37,7 +38,9 @@ export function useOpenThreadInspector() {
     const presentation = resolveMobileSideThreadPresentation({
       inspectorAvailable: fileInspector.supported,
     });
+
     if (presentation === "full-screen") return false;
+
     if (openInInspector) openInInspector(target);
     else {
       if (!isNearestThreadRoute(navigation.getState(), source)) return false;
@@ -45,6 +48,7 @@ export function useOpenThreadInspector() {
         StackActions.popTo("Thread", { ...source, inspector: target }, { merge: true }),
       );
     }
+
     return true;
   };
 }
@@ -52,6 +56,7 @@ export function useOpenThreadInspector() {
 /** Closes the screens above `thread`, or opens it when the nearest thread route is another one. */
 export function useReturnToThread() {
   const navigation = useNavigation();
+
   return (thread: { readonly environmentId: string; readonly threadId: string }) =>
     navigation.dispatch(
       isNearestThreadRoute(navigation.getState(), thread)
@@ -68,6 +73,7 @@ function isNearestThreadRoute(
   thread: { readonly environmentId: string; readonly threadId: string },
 ) {
   const params = state?.routes.findLast((route) => route.name === "Thread")?.params;
+
   return (
     params !== undefined &&
     "environmentId" in params &&

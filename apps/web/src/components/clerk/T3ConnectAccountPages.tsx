@@ -34,10 +34,12 @@ export type T3ConnectAccountPageUrl = (typeof T3_CONNECT_ACCOUNT_PAGES)[number][
 type PortalTargets = Readonly<Record<string, HTMLDivElement | undefined>>;
 
 /** Keep portals rendered while the modal can open; Clerk owns the custom-page DOM nodes. */
-export function useT3ConnectAccountPage(): {
+export interface T3ConnectAccountPage {
   readonly open: ((page?: T3ConnectAccountPageUrl) => void) | null;
   readonly portals: ReactNode;
-} {
+}
+
+export function useT3ConnectAccountPage(): T3ConnectAccountPage {
   const clerk = useClerk();
   const { isSignedIn } = useAuth();
   const m = useMessages();
@@ -46,6 +48,7 @@ export function useT3ConnectAccountPage(): {
   const open = (page: T3ConnectAccountPageUrl = "t3-connect") => {
     const setTarget = (key: string, element: HTMLDivElement | undefined) =>
       setTargets((current) => ({ ...current, [key]: element }));
+
     clerk.openUserProfile({
       __experimental_startPath: `/${page}`,
       customPages: T3_CONNECT_ACCOUNT_PAGES.map((page) => ({
@@ -62,6 +65,7 @@ export function useT3ConnectAccountPage(): {
   const portals = T3_CONNECT_ACCOUNT_PAGES.flatMap((page) => {
     const content = targets[`content:${page.url}`];
     const icon = targets[`icon:${page.url}`];
+
     return [
       content ? createPortal(page.content, content, `content:${page.url}`) : null,
       icon ? createPortal(page.icon, icon, `icon:${page.url}`) : null,

@@ -8,11 +8,14 @@ export interface SqlStatementCounter {
 /** Install on every test runtime to include background reactor statements. */
 export function makeSqlStatementCounter(): SqlStatementCounter {
   let statements = 0;
+
   const tracer = Tracer.make({
     span: (options) => {
       if (options.kind === "client" && options.name === "sqlite") statements += 1;
+
       return new Tracer.NativeSpan(options);
     },
   });
+
   return { tracer, count: () => statements };
 }

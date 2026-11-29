@@ -12,16 +12,19 @@ export type CodexFileCitationAttributes = Readonly<Record<string, string | null 
 function positiveInteger(value: string | null | undefined): number | undefined {
   if (value === null || value === undefined || value.trim().length === 0) return undefined;
   const parsed = Number(value);
+
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
 function citationLabel(path: string): string {
   const normalized = path.replaceAll("\\", "/").replace(/\/+$/, "");
+
   return normalized.slice(normalized.lastIndexOf("/") + 1) || normalized || "File";
 }
 
 const ABSOLUTE_OR_URI_PATH_PATTERN =
   /^(?:[a-z]:[\\/]|[\\/]|[a-z][a-z\d+.-]*:\/\/|(?:file|sandbox):\/)/i;
+
 const COLON_BEFORE_SLASH_PATTERN = /^[^/]*:/;
 
 function markdownDestinationPath(path: string): string {
@@ -30,10 +33,13 @@ function markdownDestinationPath(path: string): string {
     .replaceAll("#", "%23")
     .replaceAll("?", "%3F")
     .replace(/^\s+|\s+$/g, (whitespace) => encodeURIComponent(whitespace));
+
   if (/^\/\/[^/\\]+[\\/][^/\\]/.test(path)) {
     return `\\\\${destination.slice(2).replaceAll("/", "\\")}`;
   }
+
   if (ABSOLUTE_OR_URI_PATH_PATTERN.test(path)) return destination;
+
   // Relative paths with a colon before the first slash look like URI schemes to HTML sanitizers.
   return COLON_BEFORE_SLASH_PATTERN.test(path) || !parseMarkdownFileLink(destination)
     ? `./${destination}`
@@ -44,16 +50,26 @@ export function resolveCodexFileCitationLink(
   attributes: CodexFileCitationAttributes | null | undefined,
 ): CodexFileCitationLink | null {
   const path = attributes?.path;
+
   if (!path?.trim()) return null;
 
   const lineRangeStart = positiveInteger(attributes?.line_range_start);
   const destinationPath = markdownDestinationPath(path);
-  return {
-    path,
-    href: lineRangeStart === undefined ? destinationPath : `${destinationPath}#L${lineRangeStart}`,
-    label: citationLabel(path),
-    ...(lineRangeStart === undefined ? {} : { lineRangeStart }),
-  };
+
+  return lineRangeStart === undefined
+    ? {
+        path,
+        href:
+          lineRangeStart === undefined ? destinationPath : `${destinationPath}#L${lineRangeStart}`,
+        label: citationLabel(path),
+      }
+    : {
+        path,
+        href:
+          lineRangeStart === undefined ? destinationPath : `${destinationPath}#L${lineRangeStart}`,
+        label: citationLabel(path),
+        lineRangeStart,
+      };
 }
 
 function markdownLabel(value: string): string {

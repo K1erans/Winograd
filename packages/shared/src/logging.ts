@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
+import { Predicate } from "effect";
 
 export interface RotatingFileSinkOptions {
   readonly filePath: string;
@@ -57,6 +58,7 @@ interface RotationFileSystem<E> {
 const RotationPlan = Schema.fromJsonString(
   Schema.Struct({ oldest: Schema.Finite, backups: Schema.Array(Schema.Finite) }),
 );
+
 const decodeRotationPlan = Schema.decodeUnknownEffect(RotationPlan);
 const encodeRotationPlan = Schema.encodeEffect(RotationPlan);
 
@@ -64,8 +66,10 @@ const ROTATION_SUFFIX = ".rotating";
 
 export function rotationSidecarBase(fileName: string): string | undefined {
   const index = fileName.lastIndexOf(ROTATION_SUFFIX);
+
   if (index < 0) return undefined;
   const suffix = fileName.slice(index + ROTATION_SUFFIX.length);
+
   if (suffix === "" || suffix === ".oldest" || suffix === ".json" || suffix === ".json.tmp") {
     return fileName.slice(0, index);
   }
@@ -81,34 +85,46 @@ function makeRotation<E>(fs: RotationFileSystem<E>, filePath: string, maxFiles: 
 
   const settle = Effect.gen(function* () {
     if (!(yield* fs.exists(journal))) return true;
+
     if (!(yield* fs.exists(staged))) {
       // Publication committed. Cleanup may wait, but the parked slot cannot be reused yet.
       return yield* Effect.andThen(fs.remove(parked), fs.remove(journal)).pipe(Effect.isSuccess);
     }
+
     const { oldest, backups } = yield* decodeRotationPlan(yield* fs.read(journal));
+
     // Undo in reverse order. An occupied source means that move has not run or was already undone.
     for (const index of [...backups].reverse()) {
       const moved = target(index, oldest);
+
       if (!(yield* fs.exists(backup(index))) && (yield* fs.exists(moved))) {
         yield* fs.rename(moved, backup(index));
       }
     }
+
     yield* fs.remove(journal);
+
     return true;
   });
 
   const publish = Effect.gen(function* () {
     const backups: number[] = [];
+
     for (let index = maxFiles; index >= 1; index--) {
       const source = backup(index);
+
       if (!(yield* fs.exists(source))) continue;
+
       if (index === maxFiles && (yield* fs.isDirectory(source))) yield* fs.remove(source);
       backups.push(index);
     }
+
     yield* fs.write(draft, yield* encodeRotationPlan({ oldest: maxFiles, backups }));
     yield* fs.rename(draft, journal);
+
     for (const index of backups) yield* fs.rename(backup(index), target(index, maxFiles));
     yield* fs.rename(staged, backup(1));
+
     return yield* settle;
   });
 
@@ -120,10 +136,13 @@ function makeRotation<E>(fs: RotationFileSystem<E>, filePath: string, maxFiles: 
 
   const recover = Effect.gen(function* () {
     if (!(yield* settle)) return false;
+
     if (!(yield* fs.exists(staged))) return true;
     yield* fs.remove(draft);
+
     if (yield* fs.exists(filePath)) return yield* publish;
     yield* restoreActive;
+
     return true;
   });
 
@@ -131,6 +150,7 @@ function makeRotation<E>(fs: RotationFileSystem<E>, filePath: string, maxFiles: 
     if (!(yield* fs.exists(filePath))) return true;
     // A denied active-file rename must leave the backups untouched.
     yield* fs.rename(filePath, staged);
+
     return yield* publish.pipe(
       Effect.tapError(() =>
         Effect.andThen(settle, Effect.andThen(fs.remove(draft), restoreActive)).pipe(Effect.ignore),
@@ -158,6 +178,7 @@ export class RotatingFileSink {
         minimum: 1,
       });
     }
+
     if (options.maxFiles < 1) {
       throw new RotatingFileSinkConfigurationError({
         option: "maxFiles",
@@ -180,12 +201,14 @@ export class RotatingFileSink {
         cause,
       });
     }
+
     const run = <A>(operation: () => A) =>
       Effect.try({
         try: operation,
         catch: (cause) =>
           new RotatingFileSinkError({ operation: "rotate", filePath: this.filePath, cause }),
       });
+
     this.rotation = makeRotation(
       {
         exists: (path) => Effect.sync(() => NodeFS.existsSync(path)),
@@ -204,12 +227,14 @@ export class RotatingFileSink {
         Effect.map((ready) => !ready),
       ),
     );
+
     if (!this.needsRecovery) this.pruneOverflowBackups();
     this.currentSize = this.readCurrentSize();
   }
 
   write(chunk: string | Buffer): void {
-    const buffer = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    const buffer = Predicate.isString(chunk) ? Buffer.from(chunk) : chunk;
+
     if (buffer.length === 0) return;
 
     try {
@@ -217,6 +242,7 @@ export class RotatingFileSink {
         if (this.runRotation(this.rotation.recover)) this.pruneOverflowBackups();
         this.currentSize = this.readCurrentSize();
       }
+
       if (
         !this.needsRecovery &&
         this.currentSize > 0 &&
@@ -232,6 +258,7 @@ export class RotatingFileSink {
       if (isRotatingFileSinkError(cause)) {
         throw cause;
       }
+
       if (this.throwOnError) {
         throw new RotatingFileSinkError({
           operation: "write",
@@ -239,6 +266,7 @@ export class RotatingFileSink {
           cause,
         });
       }
+
       this.currentSize = this.readCurrentSize();
     }
   }
@@ -247,9 +275,11 @@ export class RotatingFileSink {
     try {
       const ready = Effect.runSync(operation);
       this.needsRecovery = !ready;
+
       return ready;
     } catch (cause) {
       this.needsRecovery = true;
+
       if (this.throwOnError) {
         if (isRotatingFileSinkError(cause)) throw cause;
         throw new RotatingFileSinkError({
@@ -258,6 +288,7 @@ export class RotatingFileSink {
           cause,
         });
       }
+
       return false;
     }
   }
@@ -266,10 +297,12 @@ export class RotatingFileSink {
     try {
       const dir = NodePath.dirname(this.filePath);
       const baseName = NodePath.basename(this.filePath);
+
       for (const entry of NodeFS.readdirSync(dir)) {
         if (!entry.startsWith(`${baseName}.`)) continue;
         const suffixText = entry.slice(baseName.length + 1);
         const suffix = Number(suffixText);
+
         if (!Number.isInteger(suffix) || String(suffix) !== suffixText || suffix <= this.maxFiles)
           continue;
         NodeFS.rmSync(NodePath.join(dir, entry), { force: true });
@@ -292,6 +325,7 @@ export class RotatingFileSink {
       if (isFileNotFoundError(cause)) {
         return 0;
       }
+
       throw new RotatingFileSinkError({
         operation: "read",
         filePath: this.filePath,
@@ -306,25 +340,30 @@ export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   if (options.maxBytes < 1)
     return yield* new RotatingFileSinkConfigurationError({
       option: "maxBytes",
       received: options.maxBytes,
       minimum: 1,
     });
+
   if (options.maxFiles < 1)
     return yield* new RotatingFileSinkConfigurationError({
       option: "maxFiles",
       received: options.maxFiles,
       minimum: 1,
     });
+
   const failure = (operation: RotatingFileSinkError["operation"]) => (cause: unknown) =>
     new RotatingFileSinkError({ operation, filePath: options.filePath, cause });
+
   const directory = path.dirname(options.filePath);
   const basename = path.basename(options.filePath);
   yield* fs
     .makeDirectory(directory, { recursive: true })
     .pipe(Effect.mapError(failure("initialize")));
+
   const rotation = makeRotation(
     {
       exists: fs.exists,
@@ -337,29 +376,35 @@ export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
     options.filePath,
     options.maxFiles,
   );
+
   let needsRecovery = yield* rotation.recover.pipe(
     Effect.orElseSucceed(() => false),
     Effect.map((ready) => !ready),
   );
+
   const pruneOverflowBackups = Effect.gen(function* () {
     for (const entry of yield* fs.readDirectory(directory)) {
       if (!entry.startsWith(`${basename}.`)) continue;
       const suffixText = entry.slice(basename.length + 1);
       const suffix = Number(suffixText);
+
       if (!Number.isInteger(suffix) || String(suffix) !== suffixText || suffix <= options.maxFiles)
         continue;
       yield* fs.remove(path.join(directory, entry), { force: true });
     }
   }).pipe(Effect.mapError(failure("prune")));
+
   if (!needsRecovery) yield* pruneOverflowBackups;
+
   const readSize = fs.stat(options.filePath).pipe(
     Effect.map((stat) => Number(stat.size)),
-    Effect.catch((cause) =>
-      cause.reason._tag === "NotFound" ? Effect.succeed(0) : Effect.fail(failure("read")(cause)),
-    ),
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(0)),
+    Effect.mapError(failure("read")),
   );
+
   let currentSize = yield* readSize;
   const semaphore = yield* Semaphore.make(1);
+
   const runRotation = (operation: typeof rotation.rotate) =>
     operation.pipe(
       Effect.mapError(failure("rotate")),
@@ -369,22 +414,28 @@ export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
         }),
       ),
     );
+
   const write = (chunk: string | Buffer) =>
     semaphore
       .withPermits(1)(
         Effect.gen(function* () {
-          const buffer = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+          const buffer = Predicate.isString(chunk) ? Buffer.from(chunk) : chunk;
+
           if (buffer.length === 0) return;
+
           if (needsRecovery) {
             const recovered = yield* runRotation(rotation.recover);
+
             if (recovered) yield* pruneOverflowBackups;
             currentSize = yield* readSize;
             needsRecovery = !recovered;
           }
+
           if (!needsRecovery && currentSize > 0 && currentSize + buffer.length > options.maxBytes) {
             needsRecovery = !(yield* runRotation(rotation.rotate));
             currentSize = 0;
           }
+
           yield* fs
             .writeFile(options.filePath, buffer, { flag: "a" })
             .pipe(Effect.mapError(failure("write")));
@@ -403,5 +454,6 @@ export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
         ),
       )
       .pipe(Effect.uninterruptible);
+
   return { write };
 });

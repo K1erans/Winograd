@@ -18,11 +18,14 @@ export function getComposerPromptLengthValidationMessage(
   locale: string = getActiveLocale(),
 ): string | null {
   const normalizedPrompt = prompt.trim();
+
   const inputLength = Math.max(
     normalizedPrompt.length,
     expandAssistantCitationsForProvider(normalizedPrompt).length,
   );
+
   const excessCharacters = inputLength - PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
+
   if (excessCharacters <= 0) return null;
 
   return resolve(
@@ -60,21 +63,30 @@ export function isComposerSubmissionBlocked(input: {
     : input.noProviderAvailable || input.sendDisabledReason !== null;
 }
 
+interface ComposerSubmissionResult {
+  validationMessage: string | null;
+  didDispatch: boolean;
+}
+
 export function submitComposerDraft(
   options: ComposerSubmissionInput & {
     event: ComposerSubmitEvent | undefined;
     onSend: (event?: ComposerSubmitEvent) => boolean | void;
   },
-): { validationMessage: string | null; didDispatch: boolean } {
+): ComposerSubmissionResult {
   const validationMessage = getComposerSubmissionValidationMessage(options);
+
   if (validationMessage) {
     options.event?.preventDefault();
+
     return { validationMessage, didDispatch: false };
   }
 
   if (options.onSend(options.event) === false) {
     options.event?.preventDefault();
+
     return { validationMessage: null, didDispatch: false };
   }
+
   return { validationMessage: null, didDispatch: true };
 }

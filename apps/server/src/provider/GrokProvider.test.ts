@@ -28,6 +28,7 @@ import {
 import { execScriptSource, writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import { grokUsageResponseToLimits, readGrokAccount } from "@t3tools/provider-grok/testing";
 
+const PERMISSION_DENIED_TAG: PlatformError.SystemErrorTag = "PermissionDenied";
 const decodeGrokSettings = Schema.decodeSync(GrokSettings);
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 
@@ -82,6 +83,7 @@ describe("grokSlashCommandsFromInitialize", () => {
         ],
       },
     });
+
     expect(commands.map((command) => command.name)).toEqual([
       "compact",
       "session-info",
@@ -110,6 +112,7 @@ describe("grokSlashCommandsFromInitialize", () => {
         ],
       },
     });
+
     expect(commands.map((command) => command.name)).toEqual(["compact", "session-info"]);
     expect(commands[1]?.description).toBe("Updated session details");
   });
@@ -202,10 +205,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
   it.effect("reports an installed CLI as unhealthy when --version exits non-zero", () =>
     Effect.gen(function* () {
       const secretStderr = "broken grok install: secret-token-value";
+
       const snapshot = yield* Effect.scoped(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-grok-version-" });
+
           const grokPath = writeFakeCli({
             directory: dir,
             name: "grok",
@@ -249,19 +254,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
     Effect.gen(function* () {
       // A fake CLI runs on wall time, so a stub answers `--version` on the test clock.
       const spawned: Array<string> = [];
+
       const spawner = ChildProcessSpawner.make((command) => {
         const args = ChildProcess.isStandardCommand(command) ? command.args : [];
         spawned.push(args.join(" "));
+
         if (!args.includes("--version")) {
           return Effect.fail(
             PlatformError.systemError({
-              _tag: "PermissionDenied",
+              _tag: PERMISSION_DENIED_TAG,
               module: "ChildProcess",
               method: "spawn",
               description: "Only `grok --version` is stubbed.",
             }),
           );
         }
+
         const handle = ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(900_000_201),
           exitCode: Effect.delay(Effect.succeed(ChildProcessSpawner.ExitCode(0)), row.versionDelay),
@@ -277,12 +285,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
           getInputFd: () => Sink.drain,
           getOutputFd: () => Stream.empty,
         });
+
         return Effect.succeed(handle);
       });
+
       const fiber = yield* checkGrokProviderStatus(decodeGrokSettings({ enabled: true }), {}).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.forkChild,
       );
+
       yield* TestClock.adjust("10 seconds");
       const snapshot = yield* Fiber.join(fiber);
       expect(snapshot.installed).toBe(true);
@@ -304,6 +315,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
       const fs = yield* FileSystem.FileSystem;
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-grok-probe-" });
       const mockAgentPath = NodePath.resolve(__dirname, "../../scripts/acp-mock-agent.ts");
+
       return writeFakeCli({
         directory: dir,
         name: "grok",
@@ -339,20 +351,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
   it.effect("reports ready with ACP-discovered models without running startup updates", () =>
     Effect.gen(function* () {
       const environment = { ...process.env, XAI_API_KEY: "", GROK_DISABLE_AUTOUPDATER: "0" };
+
       const { snapshot, updateRan } = yield* Effect.scoped(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-grok-updater-" });
           const updateLogPath = NodePath.join(dir, "updates.log");
+
           const grokPath = yield* writeFakeGrokCli({
             modelsOutput: LOGGED_IN_MODELS_OUTPUT,
             acp: true,
             updateLogPath,
           });
+
           const snapshot = yield* checkGrokProviderStatus(
             decodeGrokSettings({ enabled: true, binaryPath: grokPath }),
             environment,
           );
+
           return { snapshot, updateRan: yield* fs.exists(updateLogPath) };
         }),
       );
@@ -384,6 +400,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
             modelsOutput: [LOGGED_OUT_MODELS_OUTPUT, LOGGED_IN_MODELS_OUTPUT],
             acp: true,
           });
+
           return yield* checkGrokProviderStatus(
             decodeGrokSettings({ enabled: true, binaryPath: grokPath }),
             { ...process.env, XAI_API_KEY: "" },
@@ -404,6 +421,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
             modelsOutput: LOGGED_IN_MODELS_OUTPUT,
             acp: false,
           });
+
           return yield* checkGrokProviderStatus(
             decodeGrokSettings({ enabled: true, binaryPath: grokPath }),
             { ...process.env, XAI_API_KEY: "" },
@@ -431,6 +449,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
             modelsOutput: "You are logged in with grok.com.\n",
             acp: true,
           });
+
           return yield* checkGrokProviderStatus(
             decodeGrokSettings({ enabled: true, binaryPath: grokPath }),
             { ...process.env, XAI_API_KEY: "", T3_ACP_OMIT_INITIALIZE_MODEL_STATE: "1" },
@@ -452,6 +471,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
             modelsOutput: LOGGED_OUT_MODELS_OUTPUT,
             acp: false,
           });
+
           return yield* checkGrokProviderStatus(
             decodeGrokSettings({ enabled: true, binaryPath: grokPath }),
             { ...process.env, XAI_API_KEY: "xai-test-key" },
@@ -471,6 +491,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
 
 describe("Grok usage limits", () => {
   const checkedAt = "2026-09-16T00:00:00.000Z";
+
   const weeklyPeriod = {
     type: "USAGE_PERIOD_TYPE_WEEKLY",
     start: "2026-09-11T03:10:30.159171+00:00",
@@ -539,6 +560,7 @@ describe("Grok usage limits", () => {
       expect(limits.windows).toEqual([]);
       expect(limits.unavailable).toBeUndefined();
     }
+
     expect(
       grokUsageResponseToLimits({ config: { creditUsagePercent: 0 } }, checkedAt).windows,
     ).toEqual([{ id: "subscription", kind: "other", label: "Subscription", usedPercent: 0 }]);
@@ -561,6 +583,7 @@ describe("Grok usage limits", () => {
         { config: { creditUsagePercent: 4, currentPeriod: { type, start, end } } },
         checkedAt,
       ).windows[0];
+
     expect(
       window(
         "USAGE_PERIOD_TYPE_WEEKLY",
@@ -586,6 +609,7 @@ describe("Grok usage limits", () => {
 
   it("leaves the window length unknown when the period start is unusable", () => {
     const end = "2026-10-21T20:51:37.352+00:00";
+
     for (const start of [
       undefined,
       null,
@@ -604,6 +628,7 @@ describe("Grok usage limits", () => {
         },
         checkedAt,
       ).windows;
+
       expect(window?.resetsAt).toBe("2026-10-21T20:51:37.352Z");
       expect(window).not.toHaveProperty("windowDurationMins");
     }
@@ -619,6 +644,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("readGrokAccount"
         NodePath.join(directory, "auth.json"),
         '{"https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828":{"key":"session-token","auth_mode":"oauth"},"https://accounts.x.ai/sign-in":{"key":"legacy-token"}}',
       );
+
       const { usageLimits: limits } = yield* readGrokAccount({
         GROK_HOME: directory,
         HOME: "/unrelated-home",
@@ -629,6 +655,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("readGrokAccount"
             expect(request.method).toBe("GET");
             expect(request.url).toBe("https://cli-chat-proxy.grok.com/v1/billing?format=credits");
             expect(request.headers.authorization).toBe("Bearer session-token");
+
             return Effect.succeed(
               HttpClientResponse.fromWeb(
                 request,
@@ -638,6 +665,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("readGrokAccount"
           }),
         ),
       );
+
       expect(limits.windows[0]?.usedPercent).toBe(37);
     }),
   );
@@ -661,6 +689,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("readGrokAccount"
           HttpClient.HttpClient,
           HttpClient.make((request) => {
             expect(request.headers.authorization).toBe("Bearer legacy-token");
+
             return Effect.succeed(
               HttpClientResponse.fromWeb(
                 request,
@@ -719,6 +748,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("readGrokAccount"
             HttpClient.make(() => Effect.die("must not request another account's quota")),
           ),
         );
+
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable?.reason).toBe("unsupported");
       }
@@ -732,10 +762,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("readGrokAccount"
         const fs = yield* FileSystem.FileSystem;
         const directory = yield* fs.makeTempDirectoryScoped();
         const client = HttpClient.make(() => Effect.die("must not request without credentials"));
+
         const { usageLimits: missing } = yield* readGrokAccount({ HOME: directory }).pipe(
           Effect.provideService(HttpClient.HttpClient, client),
         );
+
         expect(missing.unavailable?.reason).toBe("unsupported");
+
         for (const contents of [
           "private-token-invalid-json",
           '{"https://accounts.x.ai/sign-in":{"key":42}}',
@@ -744,6 +777,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("readGrokAccount"
             GROK_HOME: directory,
             GROK_AUTH: contents,
           }).pipe(Effect.provideService(HttpClient.HttpClient, client));
+
           expect(malformed.unavailable).toEqual({
             reason: "probeFailed",
             message: "Grok could not read usage limits.",
@@ -770,6 +804,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("readGrokAccount"
             ),
           ),
         );
+
         expect(email).toBe("someone@example.com");
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toEqual({
@@ -804,6 +839,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("readGrokAccount"
           ),
         ),
       );
+
       expect(limits.unavailable?.reason).toBe("probeFailed");
       expect(limits.unavailable?.message).toMatch(/Privacy Mode/);
       expect(limits.unavailable?.message).not.toMatch(/WKE=|Grok Build is not supported/);
@@ -815,6 +851,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("readGrokAccount 
   it.effect("names the account whose limits were read, and nothing for other auth", () =>
     Effect.gen(function* () {
       const current = '"https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828"';
+
       const cases = [
         [
           { GROK_AUTH: `{${current}:{"key":"t","email":" Someone@Example.com "}}` },
@@ -842,6 +879,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("readGrokAccount 
         ],
         [{ GROK_AUTH: "not-json" }, undefined],
       ] as const;
+
       for (const [environment, expected] of cases) {
         const { email, usageLimits } = yield* readGrokAccount({
           HOME: "/definitely/not/a/grok-home",
@@ -859,7 +897,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("readGrokAccount 
             ),
           ),
         );
+
         expect(email).toBe(expected);
+
         if (expected) expect(usageLimits.windows[0]?.usedPercent).toBe(25);
       }
     }),

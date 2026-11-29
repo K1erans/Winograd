@@ -7,6 +7,7 @@ import { getTerminalLabel as getServerTerminalLabel, terminalNumber } from "./te
 /** @public */
 export function getTerminalLabel(terminalId: string, resolve: MFunctionType = mFallback): string {
   const numericSuffix = terminalNumber(terminalId);
+
   return numericSuffix ? resolve(msg("Terminal {number}", { number: numericSuffix })) : terminalId;
 }
 
@@ -20,7 +21,9 @@ export function resolveTerminalSessionLabel(
   resolve: MFunctionType = mFallback,
 ): string {
   const trimmed = summary?.label.trim();
+
   const isIdleDefault =
     !summary?.hasRunningSubprocess && trimmed === getServerTerminalLabel(terminalId);
+
   return trimmed && !isIdleDefault ? trimmed : getTerminalLabel(terminalId, resolve);
 }

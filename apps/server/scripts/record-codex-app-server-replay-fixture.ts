@@ -57,18 +57,26 @@ import {
   TURN_INTERRUPT_PROMPT,
   WEB_SEARCH_PROMPT,
 } from "../src/orchestration-v2/testkit/fixtures/shared.ts";
-import { codexReplayRecordingOutputRecords } from "./codexReplayRecordingRecords.ts";
+import {
+  codexReplayRecordingOutputRecords,
+  isCodexRecordedObject,
+  type CodexRecordedValue,
+  type CodexReplayRecord,
+} from "./codexReplayRecordingRecords.ts";
 import { makeReplayRecorderDeferredRegistry } from "./replayRecorderDeferredRegistry.ts";
+import { Predicate } from "effect";
 
 const CODEX_REPLAY_PLAN_MODE_DEVELOPER_INSTRUCTIONS =
   process.env.T3_CODEX_REPLAY_PLAN_DEVELOPER_INSTRUCTIONS ??
   "You are in Plan mode. Prefer request_user_input for clarifying questions. When presenting a complete plan, wrap it in <proposed_plan> and </proposed_plan>.";
+
 // Match V2 adapter frames so recordings replay unchanged.
 const CODEX_CLIENT_CAPABILITIES = {
   experimentalApi: true,
   optOutNotificationMethods: ["turn/diff/updated"],
   extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } },
 } as const;
+
 const CODEX_REPLAY_DEFAULT_MODEL = "gpt-6-luna";
 const CODEX_REPLAY_MODEL_OVERRIDE = readArgValue("--model") ?? process.env.T3_CODEX_REPLAY_MODEL;
 
@@ -101,12 +109,17 @@ const SCENARIO_NAMES = [
 ] as const;
 
 type ScenarioName = (typeof SCENARIO_NAMES)[number];
+
 type TurnStartParams = CodexSchema.ClientRequestParamsByMethod["turn/start"] & {
   readonly collaborationMode?: CodexSchema.V2TurnStartParams__CollaborationMode;
 };
+
 type TurnStartInput = TurnStartParams["input"];
+
 type TurnStartResponse = CodexSchema.ClientRequestResponsesByMethod["turn/start"];
+
 type SandboxPolicy = NonNullable<TurnStartParams["sandboxPolicy"]>;
+
 type ApprovalPolicy = NonNullable<TurnStartParams["approvalPolicy"]>;
 
 interface ReplayRun {
@@ -154,6 +167,7 @@ type ReplayStep =
       readonly from?: string;
       readonly as?: string;
     };
+
 type TurnReplayStep = Exclude<
   ReplayStep,
   { readonly type: "rollback" } | { readonly type: "fork" }
@@ -171,7 +185,7 @@ interface Recorder {
   readonly path: string;
   readonly setVersion: (version: string) => Effect.Effect<void>;
   readonly writeRecord: (
-    record: Record<string, unknown>,
+    record: CodexReplayRecord,
   ) => Effect.Effect<void, PlatformError.PlatformError>;
   readonly flush: () => Effect.Effect<void, PlatformError.PlatformError>;
 }
@@ -179,11 +193,13 @@ interface Recorder {
 function readArgValue(name: string): string | undefined {
   const args = process.argv.slice(2);
   const index = args.indexOf(name);
+
   return index >= 0 ? args[index + 1] : undefined;
 }
 
 function readArgValues(name: string): ReadonlyArray<string> {
   const args = process.argv.slice(2);
+
   return args.flatMap((arg, index) => (arg === name && args[index + 1] ? [args[index + 1]!] : []));
 }
 
@@ -194,16 +210,15 @@ function defaultTranscriptUrl(scenario: ReplayScenario): URL {
   );
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 function parseScenarios(): ReadonlyArray<ScenarioName> {
   const rawValues = [
     ...readArgValues("--scenario"),
     ...(process.env.T3_CODEX_REPLAY_SCENARIOS ? [process.env.T3_CODEX_REPLAY_SCENARIOS] : []),
   ];
+
   const requested = rawValues.length > 0 ? rawValues : ["simple"];
+
   const names = requested.flatMap((value) =>
     value
       .split(",")
@@ -226,64 +241,76 @@ function parseScenarios(): ReadonlyArray<ScenarioName> {
   );
 
   const invalid = expandedNames.filter(
+    // SAFETY: includes only compares by value; a non-member name just returns false.
     (name): name is string => !SCENARIO_NAMES.includes(name as ScenarioName),
   );
+
   if (invalid.length > 0) {
     throw new Error(`Unknown scenario(s): ${invalid.join(", ")}`);
   }
 
+  // SAFETY: every name was checked against SCENARIO_NAMES above.
   return [...new Set(expandedNames)] as ReadonlyArray<ScenarioName>;
 }
 
-function classifyJsonRpcPayload(payload: unknown): string {
-  if (!isRecord(payload)) {
+function classifyJsonRpcPayload(payload: CodexRecordedValue): string {
+  if (!isCodexRecordedObject(payload)) {
     return "unknown";
   }
-  if (typeof payload.method === "string" && "id" in payload) {
+
+  if (Predicate.isString(payload.method) && "id" in payload) {
     return "request";
   }
-  if (typeof payload.method === "string") {
+
+  if (Predicate.isString(payload.method)) {
     return "notification";
   }
+
   if ("id" in payload && "error" in payload) {
     return "error_response";
   }
+
   if ("id" in payload && "result" in payload) {
     return "response";
   }
+
   return "unknown";
 }
 
-function protocolMethod(payload: unknown): string | undefined {
-  return isRecord(payload) && typeof payload.method === "string" ? payload.method : undefined;
+function protocolMethod(payload: CodexRecordedValue): string | undefined {
+  return isCodexRecordedObject(payload) && Predicate.isString(payload.method) ? payload.method : undefined;
 }
 
-function protocolId(payload: unknown): string | number | undefined {
-  if (!isRecord(payload)) {
+function protocolId(payload: CodexRecordedValue): string | number | undefined {
+  if (!isCodexRecordedObject(payload)) {
     return undefined;
   }
-  return typeof payload.id === "string" || typeof payload.id === "number" ? payload.id : undefined;
+
+  return Predicate.isString(payload.id) || Predicate.isNumber(payload.id) ? payload.id : undefined;
 }
 
-function protocolResult(payload: unknown): unknown {
-  return isRecord(payload) && "result" in payload ? payload.result : undefined;
+function protocolResult(payload: CodexRecordedValue): CodexRecordedValue {
+  return isCodexRecordedObject(payload) && "result" in payload ? payload.result : undefined;
 }
 
-function inferCodexVersion(payload: unknown): string | undefined {
+function inferCodexVersion(payload: CodexRecordedValue): string | undefined {
   const result = protocolResult(payload);
-  if (!isRecord(result)) {
+
+  if (!isCodexRecordedObject(result)) {
     return undefined;
   }
 
-  if (typeof result.userAgent === "string") {
+  if (Predicate.isString(result.userAgent)) {
     const match = result.userAgent.match(/\/([0-9][^\s)]*)/u);
+
     if (match?.[1]) {
       return match[1];
     }
   }
 
   const thread = result.thread;
-  return isRecord(thread) && typeof thread.cliVersion === "string" ? thread.cliVersion : undefined;
+
+  return isCodexRecordedObject(thread) && Predicate.isString(thread.cliVersion) ? thread.cliVersion : undefined;
 }
 
 function turnInput(prompt: string): TurnStartInput {
@@ -963,6 +990,7 @@ function scenarios(): ReadonlyArray<ReplayScenario> {
 
 function recorderThreadConfigMetadata(scenario: ReplayScenario) {
   const keys = [...new Set(scenario.runs.flatMap((run) => Object.keys(run.threadConfig ?? {})))];
+
   return keys.length === 0 ? {} : { recorderThreadConfigKeys: keys };
 }
 
@@ -977,15 +1005,18 @@ const makeRecorder = Effect.fn("record-codex-app-server-replay-fixture.makeRecor
 }): Effect.fn.Return<Recorder, PlatformError.PlatformError, FileSystem.FileSystem> {
   const fs = yield* FileSystem.FileSystem;
   let version = "unknown";
-  const records: Array<Record<string, unknown>> = [];
+  const records: Array<CodexReplayRecord> = [];
+
   const setVersion = (nextVersion: string) =>
     Effect.sync(() => {
       version = nextVersion;
     });
-  const writeRecord = (record: Record<string, unknown>) =>
+
+  const writeRecord = (record: CodexReplayRecord) =>
     Effect.sync(() => {
       records.push(record);
     });
+
   const flush = () => {
     const outputRecords = codexReplayRecordingOutputRecords(records, {
       workspace: process.cwd(),
@@ -995,6 +1026,7 @@ const makeRecorder = Effect.fn("record-codex-app-server-replay-fixture.makeRecor
         checkout,
       },
     });
+
     return fs.writeFileString(
       outPath,
       `${[
@@ -1025,6 +1057,7 @@ const makeRecorder = Effect.fn("record-codex-app-server-replay-fixture.makeRecor
 function layerCodex({ recorder }: { readonly recorder: Recorder }) {
   const clientRequestMethodById = new Map<string, string>();
   const serverRequestMethodById = new Map<string, string>();
+
   const clientOptions: CodexClient.CodexAppServerClientOptions = {
     logIncoming: true,
     logOutgoing: true,
@@ -1033,10 +1066,12 @@ function layerCodex({ recorder }: { readonly recorder: Recorder }) {
         return Effect.void;
       }
 
-      const id = protocolId(event.payload);
+      // SAFETY: logged non-raw payloads are decoded or about-to-be-encoded JSON-RPC messages.
+      const payload = event.payload as CodexRecordedValue;
+      const id = protocolId(payload);
       const idKey = id === undefined ? undefined : String(id);
-      const method = protocolMethod(event.payload);
-      const messageKind = classifyJsonRpcPayload(event.payload);
+      const method = protocolMethod(payload);
+      const messageKind = classifyJsonRpcPayload(payload);
       let correlatedRequestMethod: string | undefined;
 
       if (messageKind === "request" && idKey && method) {
@@ -1052,28 +1087,20 @@ function layerCodex({ recorder }: { readonly recorder: Recorder }) {
           correlatedRequestMethod = clientRequestMethodById.get(idKey);
           clientRequestMethodById.delete(idKey);
         }
+
         if (event.direction === "outgoing" && idKey) {
           correlatedRequestMethod = serverRequestMethodById.get(idKey);
           serverRequestMethodById.delete(idKey);
         }
       }
 
-      const version = inferCodexVersion(event.payload);
+      const version = inferCodexVersion(payload);
       const updateVersion = version ? recorder.setVersion(version) : Effect.void;
 
       const label = method ?? correlatedRequestMethod;
-      const record =
-        event.direction === "outgoing"
-          ? {
-              type: "expect_outbound",
-              ...(label ? { label } : {}),
-              frame: event.payload,
-            }
-          : {
-              type: "emit_inbound",
-              ...(label ? { label } : {}),
-              frame: event.payload,
-            };
+
+      const type = event.direction === "outgoing" ? "expect_outbound" : "emit_inbound";
+      const record: CodexReplayRecord = label ? { type, label, frame: payload } : { type, frame: payload };
 
       return Effect.gen(function* () {
         yield* updateVersion;
@@ -1088,11 +1115,14 @@ function layerCodex({ recorder }: { readonly recorder: Recorder }) {
       // Inheriting the vp shim's VP_TOOL_RECURSION makes Codex's shell `node` calls fail.
       const { VP_TOOL_RECURSION: _vpToolRecursion, ...environment } =
         yield* HostProcess.Environment;
+
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const commandName = environment.T3_CODEX_BIN ?? environment.CODEX_BIN ?? "codex";
+
       const spawnCommand = yield* resolveSpawnCommand(commandName, ["app-server"], {
         env: environment,
       });
+
       const handle = yield* spawner.spawn(
         ChildProcess.make(spawnCommand.command, spawnCommand.args, {
           cwd: process.cwd(),
@@ -1100,7 +1130,9 @@ function layerCodex({ recorder }: { readonly recorder: Recorder }) {
           shell: spawnCommand.shell,
         }),
       );
+
       const context = yield* Layer.build(CodexClient.layerChildProcess(handle, clientOptions));
+
       return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(Effect.provide(context));
     }),
   );
@@ -1184,16 +1216,19 @@ function installReplayHandlers({
       client.handleServerNotification("item/completed", (payload) => {
         if (payload.item.type !== "commandExecution") return Effect.void;
         runningCommandProcessIds.get(payload.turnId)?.delete(payload.item.id);
+
         return startCommandExecution(payload.turnId).pipe(Effect.ignore);
       }),
       client.handleServerNotification("item/started", (payload) => {
         if (payload.item.type !== "commandExecution") return Effect.void;
         const processId = payload.item.processId;
-        if (payload.item.status === "inProgress" && typeof processId === "string") {
+
+        if (payload.item.status === "inProgress" && Predicate.isString(processId)) {
           const running = runningCommandProcessIds.get(payload.turnId) ?? new Map();
           running.set(payload.item.id, processId);
           runningCommandProcessIds.set(payload.turnId, running);
         }
+
         return startCommandExecution(payload.turnId).pipe(Effect.ignore);
       }),
     ],
@@ -1221,8 +1256,10 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
     const startTurn = startedTurns.succeed;
     const completeTurn = completedTurns.succeed;
     const startCommandExecution = startedCommandExecutions.succeed;
+
     const beforeApprovalResponse = () =>
       approvalGate ? Deferred.await(approvalGate) : Effect.void;
+
     const model = scenarioModel(scenario);
     const threadRuntimeParams = { cwd: process.cwd(), model, config: CODEX_THREAD_CONFIG };
     const turnIdsByThread = new Map<string, Array<string>>();
@@ -1255,21 +1292,33 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
       threadId: string,
       step: TurnReplayStep,
     ) {
-      const turnParams: TurnStartParams = {
-        approvalPolicy: "never",
-        sandboxPolicy: { type: "dangerFullAccess" },
-        cwd: process.cwd(),
-        model,
-        summary: "detailed",
-        approvalsReviewer: "user",
-        ...(run.interactionMode === "plan"
-          ? { collaborationMode: planCollaborationMode(model) }
-          : {}),
-        ...run.turnDefaults,
-        ...step.turnOverrides,
-        input: turnInput(step.prompt),
-        threadId,
-      };
+      const turnParams: TurnStartParams =
+        run.interactionMode === "plan"
+          ? {
+              approvalPolicy: "never",
+              sandboxPolicy: { type: "dangerFullAccess" },
+              cwd: process.cwd(),
+              model,
+              summary: "detailed",
+              approvalsReviewer: "user",
+              collaborationMode: planCollaborationMode(model),
+              ...run.turnDefaults,
+              ...step.turnOverrides,
+              input: turnInput(step.prompt),
+              threadId,
+            }
+          : {
+              approvalPolicy: "never",
+              sandboxPolicy: { type: "dangerFullAccess" },
+              cwd: process.cwd(),
+              model,
+              summary: "detailed",
+              approvalsReviewer: "user",
+              ...run.turnDefaults,
+              ...step.turnOverrides,
+              input: turnInput(step.prompt),
+              threadId,
+            };
 
       if (step.type === "steeredTurn") {
         approvalGate = yield* Deferred.make<void>();
@@ -1287,6 +1336,7 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
           input: turnInput(step.steer),
           threadId,
         });
+
         if (approvalGate) {
           yield* Deferred.succeed(approvalGate, void 0);
           approvalGate = undefined;
@@ -1300,10 +1350,12 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
         } else {
           yield* Effect.sleep(`${step.interruptAfterMs ?? 1_500} millis`);
         }
+
         yield* client.request("turn/interrupt", {
           threadId,
           turnId,
         });
+
         for (const processId of runningCommandProcessIds.get(turnId)?.values() ?? []) {
           yield* client.raw.request("thread/backgroundTerminals/terminate", {
             threadId,
@@ -1333,6 +1385,7 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
     if (scenario.name === "provider_thread_resume") {
       const firstStep = run.steps[0];
       const secondStep = run.steps[1];
+
       if (
         !firstStep ||
         !secondStep ||
@@ -1348,6 +1401,7 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
         const client = yield* initializeClient;
         const thread = yield* client.request("thread/start", threadRuntimeParams);
         yield* runTurnStep(client, thread.thread.id, firstStep);
+
         return thread;
       }).pipe(
         Effect.provide(
@@ -1364,11 +1418,13 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
 
       yield* Effect.gen(function* () {
         const client = yield* initializeClient;
+
         const thread = yield* client.request("thread/resume", {
           threadId: firstThread.thread.id,
           excludeTurns: true,
           ...threadRuntimeParams,
         });
+
         yield* runTurnStep(client, thread.thread.id, secondStep);
       }).pipe(
         Effect.provide(
@@ -1377,11 +1433,13 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
           }),
         ),
       );
+
       return;
     }
 
     if (scenario.name === "thread_rollback_after_restart") {
       const [first, second, rollback, after] = run.steps;
+
       if (
         first === undefined ||
         second === undefined ||
@@ -1404,6 +1462,7 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
         const thread = yield* client.request("thread/start", threadRuntimeParams);
         yield* runTurnStep(client, thread.thread.id, first);
         yield* runTurnStep(client, thread.thread.id, second);
+
         return thread.thread.id;
       }).pipe(Effect.provide(layerCodex({ recorder })));
 
@@ -1422,15 +1481,18 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
         yield* client.request("thread/resume", resumeParams);
         yield* runTurnStep(client, threadId, after);
       }).pipe(Effect.provide(layerCodex({ recorder })));
+
       return;
     }
 
     yield* Effect.gen(function* () {
       const client = yield* initializeClient;
+
       const thread = yield* client.request("thread/start", {
         ...threadRuntimeParams,
         config: { ...threadRuntimeParams.config, ...run.threadConfig },
       });
+
       let activeThreadId = thread.thread.id;
       const threadIds = new Map<string, string>([["source", thread.thread.id]]);
 
@@ -1440,31 +1502,42 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
           yield* revertTurns(client, activeThreadId, step.numTurns);
           continue;
         }
+
         if (step.type === "fork") {
           const sourceThreadId =
             step.from === undefined ? activeThreadId : threadIds.get(step.from);
+
           if (sourceThreadId === undefined) {
             throw new Error(`Unknown replay thread alias '${step.from}'.`);
           }
+
           const lastTurnId = turnIdsByThread.get(sourceThreadId)?.at(-1);
-          const forked = yield* client.request("thread/fork", {
-            threadId: sourceThreadId,
-            ...(lastTurnId === undefined ? {} : { lastTurnId }),
-            ...threadRuntimeParams,
-          });
+
+          const forked = yield* client.request(
+            "thread/fork",
+            lastTurnId === undefined
+              ? { threadId: sourceThreadId, ...threadRuntimeParams }
+              : { threadId: sourceThreadId, lastTurnId, ...threadRuntimeParams },
+          );
+
           activeThreadId = forked.thread.id;
+
           if (step.as !== undefined) {
             threadIds.set(step.as, forked.thread.id);
           }
+
           continue;
         }
 
         const threadAlias = "thread" in step ? step.thread : undefined;
+
         const turnThreadId =
           threadAlias === undefined ? activeThreadId : threadIds.get(threadAlias);
+
         if (turnThreadId === undefined) {
           throw new Error(`Unknown replay thread alias '${threadAlias}'.`);
         }
+
         yield* runTurnStep(client, turnThreadId, step);
         void stepIndex;
       }
@@ -1527,6 +1600,7 @@ const program = Effect.gen(function* () {
   if (selected.length === 0) {
     throw new Error("No replay scenarios selected.");
   }
+
   if (singleOutPath && selected.length !== 1) {
     throw new Error("--out / T3_CODEX_REPLAY_OUT can only be used with exactly one --scenario.");
   }

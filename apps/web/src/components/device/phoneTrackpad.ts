@@ -3,6 +3,7 @@ import {
   phoneWheelNavigation,
   type createPhoneInteraction,
 } from "@t3tools/client-runtime/device/phone-interaction";
+import { Predicate, Match } from "effect";
 
 /** Safari reports cumulative pinch scale instead of Ctrl-wheel. */
 export function bindPhoneTrackpad(
@@ -22,13 +23,16 @@ export function bindPhoneTrackpad(
   let timer: ReturnType<typeof setTimeout> | null = null;
   let orbitActive = false;
   let orbitTimer: ReturnType<typeof setTimeout> | null = null;
+
   const endOrbit = () => {
     if (orbitTimer) clearTimeout(orbitTimer);
     orbitTimer = null;
+
     if (!orbitActive) return;
     orbitActive = false;
     interaction.endWheel();
   };
+
   const finish = () => {
     if (timer) clearTimeout(timer);
     timer = null;
@@ -36,42 +40,56 @@ export function bindPhoneTrackpad(
     scale = null;
     pinch?.end();
   };
+
   const begin = (event: Event) => {
     const rect = canvas.getBoundingClientRect();
-    const x = "clientX" in event && typeof event.clientX === "number" ? event.clientX : NaN;
-    const y = "clientY" in event && typeof event.clientY === "number" ? event.clientY : NaN;
+    const x = "clientX" in event && Predicate.isNumber(event.clientX) ? event.clientX : NaN;
+    const y = "clientY" in event && Predicate.isNumber(event.clientY) ? event.clientY : NaN;
     pinch?.begin((x - rect.left) / rect.width, (y - rect.top) / rect.height);
   };
+
   const consume = (event: Event) => {
     event.preventDefault();
     event.stopPropagation();
   };
+
   const wheel = (event: WheelEvent) => {
     consume(event);
+
     if (scale !== null) return;
+
     if (event.ctrlKey) {
       endOrbit();
+
       if (!wheelActive) {
         begin(event);
         wheelActive = true;
       }
-      const unit =
-        event.deltaMode === 1
-          ? 16
-          : event.deltaMode === 2
-            ? canvas.getBoundingClientRect().height
-            : 1;
+
+      const unit = Match.value(event.deltaMode).pipe(
+        Match.when(1, () => 16),
+        Match.when(2, () => canvas.getBoundingClientRect().height),
+        Match.orElse(() => 1),
+      );
+
       pinch?.move((-event.deltaY * unit) / 100);
+
       if (timer) clearTimeout(timer);
       timer = setTimeout(finish, 180);
+
       return;
     }
+
     if (wheelActive) finish();
+
     if ("momentum" in event && event.momentum === true) {
       endOrbit();
+
       return;
     }
+
     const rect = canvas.getBoundingClientRect();
+
     const navigation = phoneWheelNavigation({
       width: rect.width,
       height: rect.height,
@@ -80,22 +98,27 @@ export function bindPhoneTrackpad(
       deltaMode: event.deltaMode,
       ctrlKey: event.ctrlKey,
     });
+
     if (navigation && interaction.navigate(navigation)) {
       orbitActive = true;
+
       if (orbitTimer) clearTimeout(orbitTimer);
       orbitTimer = setTimeout(endOrbit, 1200);
     }
   };
+
   const gestureScale = (event: Event) => {
     if (
       !("scale" in event) ||
-      typeof event.scale !== "number" ||
+      !Predicate.isNumber(event.scale) ||
       !Number.isFinite(event.scale) ||
       event.scale <= 0
     )
       return null;
+
     return event.scale;
   };
+
   const start = (event: Event) => {
     consume(event);
     endOrbit();
@@ -103,21 +126,26 @@ export function bindPhoneTrackpad(
     begin(event);
     scale = gestureScale(event) ?? 1;
   };
+
   const change = (event: Event) => {
     consume(event);
     const next = gestureScale(event);
+
     if (scale === null || next === null) return;
     pinch?.move(Math.log(next / scale));
     scale = next;
   };
+
   const end = (event: Event) => {
     consume(event);
     finish();
   };
+
   canvas.addEventListener("wheel", wheel, { passive: false });
   canvas.addEventListener("gesturestart", start, { passive: false });
   canvas.addEventListener("gesturechange", change, { passive: false });
   canvas.addEventListener("gestureend", end, { passive: false });
+
   return {
     endOrbit,
     cancel() {

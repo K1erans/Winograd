@@ -25,6 +25,7 @@ const PackageManifest = Schema.Struct({
     Schema.Record(Schema.String, Schema.Struct({ optional: Schema.optional(Schema.Boolean) })),
   ),
 });
+
 type PackageManifest = typeof PackageManifest.Type;
 
 const decodeManifest = Schema.decodeUnknownSync(Schema.fromJsonString(PackageManifest));
@@ -57,6 +58,7 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
   const readInstalledPackages = Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+
     const storeDir = path.resolve(
       path.dirname(NodeURL.fileURLToPath(import.meta.url)),
       "../../node_modules/.pnpm",
@@ -67,10 +69,12 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
       fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false));
 
     const installed = new Map<string, PackageManifest>();
+
     if (!(yield* isPresent(storeDir))) return installed;
 
     for (const entry of yield* fileSystem.readDirectory(storeDir)) {
       const modulesDir = path.join(storeDir, entry, "node_modules");
+
       if (!(yield* isPresent(modulesDir))) continue;
 
       for (const owner of yield* fileSystem.readDirectory(modulesDir)) {
@@ -83,11 +87,13 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
         for (const name of names) {
           if (installed.has(name)) continue;
           const manifestPath = path.join(modulesDir, name, "package.json");
+
           if (!(yield* isPresent(manifestPath))) continue;
           installed.set(name, decodeManifest(yield* fileSystem.readFileString(manifestPath)));
         }
       }
     }
+
     return installed;
   }).pipe(Effect.cached, Effect.runSync);
 
@@ -105,6 +111,7 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
         seen.add(name);
 
         const manifest = installed.get(name);
+
         if (!manifest) continue;
 
         const declared = {
@@ -112,10 +119,12 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
           ...manifest.optionalDependencies,
           ...manifest.peerDependencies,
         };
+
         for (const dependency of Object.keys(declared)) {
           if (!isRuntimeExternal(dependency)) {
             violations.push(`${name} -> ${dependency}`);
           }
+
           if (!seen.has(dependency)) queue.push(dependency);
         }
       }
@@ -134,6 +143,7 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const installed = yield* readInstalledPackages;
+
       const server = decodeManifest(
         yield* fileSystem.readFileString(
           path.resolve(
@@ -145,6 +155,7 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
 
       const staged = new Set<string>();
       const queue = Object.keys(selectCliRuntimeExternalDependencies(server.dependencies ?? {}));
+
       for (const name of queue) {
         if (staged.has(name)) continue;
         staged.add(name);
@@ -156,6 +167,7 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
 
       const missing = [...staged].flatMap((name) => {
         const manifest = installed.get(name);
+
         return Object.keys(manifest?.peerDependencies ?? {})
           .filter((peer) => !manifest?.peerDependenciesMeta?.[peer]?.optional && !staged.has(peer))
           .map((peer) => `${name} -> ${peer}`);
@@ -182,6 +194,7 @@ var x = 1;
       region(
         "../../node_modules/.pnpm/node-gyp-build-optional-packages@5.2.2/node_modules/node-gyp-build-optional-packages/index.js",
       );
+
     const result = findInlinedExternalPackages(source);
 
     assert.deepStrictEqual(result.inlined, ["node-addon-api", "node-gyp-build-optional-packages"]);
@@ -193,6 +206,7 @@ var x = 1;
       region("../../node_modules/.pnpm/effect@4.0.0/node_modules/effect/dist/index.js") +
       region("../../node_modules/.pnpm/yaml@2.4.0/node_modules/yaml/dist/index.js") +
       region("../../src/server/main.ts");
+
     const result = findInlinedExternalPackages(source);
 
     assert.deepStrictEqual(result.inlinedPackages, ["effect", "yaml"]);
@@ -208,6 +222,7 @@ var x = 1;
       "// ../../src/server/main.ts",
       "",
     ].join("\n");
+
     const result = findInlinedExternalPackages(source);
 
     assert.strictEqual(result.regionCount, 3);
@@ -250,6 +265,7 @@ describe("findEsmImportsOfExternalPackages", () => {
       "const example = 'import(\"string-only\")';",
       'const interpolated = `source ${import("real-package")}`;',
     ].join("\n");
+
     assert.deepStrictEqual(findEsmImportsOfExternalPackages(source), ["real-package"]);
   });
 

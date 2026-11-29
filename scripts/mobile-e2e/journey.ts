@@ -28,10 +28,12 @@ export interface StepResult {
 // Threads of the fixture's first environment (scripts/mobile-showcase-environment.ts).
 const THREAD_TITLE =
   /Make remote coding feel local|Put the command center in your pocket|Tune the handoff haptics/;
+
 const BACK = /^(Back|Navigate up|Go back)$/i;
 
 const backButton = (snapshot: Snapshot) =>
   snapshot.nodes.find((node) => node.identifier === "BackButton") ?? findLabel(snapshot, BACK);
+
 const composer = (snapshot: Snapshot) =>
   snapshot.nodes
     .filter(
@@ -42,6 +44,7 @@ const composer = (snapshot: Snapshot) =>
         node.bundleId !== "com.android.systemui",
     )
     .toSorted((a, b) => b.rect!.y - a.rect!.y)[0];
+
 const threadRow = (snapshot: Snapshot) => findLabel(snapshot, THREAD_TITLE);
 
 const inside = (rect: Rect | undefined, snapshot: Snapshot) =>
@@ -71,6 +74,7 @@ export async function runJourney(
   steps: StepResult[],
 ): Promise<void> {
   const phone = device.pose.form === "phone";
+
   const tap = async (node: SnapshotNode | undefined, label: string) => {
     if (!node?.ref || !node.rect) throw new Error(`no ${label} to tap`);
     // agent-device refuses refs it considers covered, such as on the unfolded Duo's inner
@@ -95,13 +99,16 @@ export async function runJourney(
   ) => {
     const screenshot = NodePath.join(directory, `${steps.length + 1}-${name}.png`);
     await device.screenshot(screenshot);
+
     const step = {
       name,
       checks: [...layoutChecks(snapshot, BUNDLE_ID), ...expectations],
       screenshot,
       ...extra,
     };
+
     steps.push(step);
+
     return step;
   };
 
@@ -109,11 +116,14 @@ export async function runJourney(
   // error dialog on the way is a finding: record it, dismiss it, and keep going.
   const loaded = (snapshot: Snapshot) =>
     findLabel(snapshot, /Add environment|New (chat|thread)/i) !== undefined;
+
   const errorDialog = (snapshot: Snapshot) =>
     findLabel(snapshot, /^(Dismiss|OK|Close)$/) !== undefined
       ? findLabel(snapshot, /^Could not|failed|went wrong/i)
       : undefined;
+
   let dialogs = 0;
+
   /** Waits for `ready`, recording and dismissing up to three error dialogs on the way. */
   const settle = async (
     ready: (snapshot: Snapshot) => boolean,
@@ -126,7 +136,9 @@ export async function runJourney(
         label,
         timeoutMs,
       );
+
       const dialog = errorDialog(snapshot);
+
       if (!dialog || dialogs >= 3) return snapshot;
       dialogs++;
       await capture("launch error", snapshot, [
@@ -139,8 +151,10 @@ export async function runJourney(
       await delay(1_000);
     }
   };
+
   await settle(loaded, "the app to load", 180_000);
   let threads: Snapshot | null = null;
+
   for (let attempt = 1; attempt <= 2 && !threads; attempt++) {
     const pairing = new URLSearchParams({ pairingUrl: await pair(), autoConnect: "1" });
     await device.openUrl(`t3code-dev://connections/new?${pairing}`);
@@ -152,6 +166,7 @@ export async function runJourney(
       .then((snapshot) => (threadRow(snapshot) ? snapshot : null))
       .catch(() => null);
   }
+
   if (!threads) throw new Error("the app did not show the fixture threads after pairing");
   // Rotated only once the app is up: a rotation during launch is lost.
   await delay(1_000);
@@ -173,12 +188,15 @@ export async function runJourney(
   const opening = await device.recorded(directory, "open-thread", () =>
     tap(threadRow(threads!), "thread row"),
   );
+
   const thread = await device.waitFor(
     (snapshot) => composer(snapshot) !== undefined && threadRow(snapshot) !== undefined,
     "the thread screen",
   );
+
   const threadShot = NodePath.join(directory, `${steps.length + 1}-thread.png`);
   await device.screenshot(threadShot);
+
   const openLag = bottomTabs
     ? await lagCheck(
         "no tabs over the entering thread (video)",
@@ -191,31 +209,63 @@ export async function runJourney(
         NodePath.join(directory, "open-thread-lag.png"),
       )
     : null;
-  steps.push({
-    name: "thread",
-    screenshot: threadShot,
-    video: opening,
-    ...(openLag?.frame ? { lagFrame: openLag.frame } : {}),
-    checks: [
-      ...layoutChecks(thread, BUNDLE_ID),
-      check(
-        "composer inside the screen",
-        inside(composer(thread)?.rect, thread),
-        describeRect(composer(thread)?.rect),
-      ),
-      ...(phone ? [check("back button visible", backButton(thread) !== undefined, "back")] : []),
-      ...(bottomTabs
-        ? [
+
+  steps.push(
+    openLag?.frame
+      ? {
+          name: "thread",
+          screenshot: threadShot,
+          video: opening,
+          lagFrame: openLag.frame,
+          checks: [
+            ...layoutChecks(thread, BUNDLE_ID),
             check(
-              "tab bar hidden",
-              tabBarRect(thread) === undefined,
-              describeRect(tabBarRect(thread)),
+              "composer inside the screen",
+              inside(composer(thread)?.rect, thread),
+              describeRect(composer(thread)?.rect),
             ),
-          ]
-        : []),
-      ...(openLag ? [openLag.check] : []),
-    ],
-  });
+            ...(phone
+              ? [check("back button visible", backButton(thread) !== undefined, "back")]
+              : []),
+            ...(bottomTabs
+              ? [
+                  check(
+                    "tab bar hidden",
+                    tabBarRect(thread) === undefined,
+                    describeRect(tabBarRect(thread)),
+                  ),
+                ]
+              : []),
+            ...(openLag ? [openLag.check] : []),
+          ],
+        }
+      : {
+          name: "thread",
+          screenshot: threadShot,
+          video: opening,
+          checks: [
+            ...layoutChecks(thread, BUNDLE_ID),
+            check(
+              "composer inside the screen",
+              inside(composer(thread)?.rect, thread),
+              describeRect(composer(thread)?.rect),
+            ),
+            ...(phone
+              ? [check("back button visible", backButton(thread) !== undefined, "back")]
+              : []),
+            ...(bottomTabs
+              ? [
+                  check(
+                    "tab bar hidden",
+                    tabBarRect(thread) === undefined,
+                    describeRect(tabBarRect(thread)),
+                  ),
+                ]
+              : []),
+            ...(openLag ? [openLag.check] : []),
+          ],
+        },
+  );
 
   await device.agent(["scroll", "up"]).catch(() => undefined);
   await delay(800);
@@ -247,15 +297,19 @@ export async function runJourney(
     const back = await device.recorded(directory, "back", async () => {
       const current = await device.snapshot();
       const button = backButton(current);
+
       if (button) await tap(button, "back button");
       else await device.agent(["back"]);
     });
+
     const list = await device.waitFor(
       (snapshot) => backButton(snapshot) === undefined && threadRow(snapshot) !== undefined,
       "the thread list",
     );
+
     const listShot = NodePath.join(directory, `${steps.length + 1}-back.png`);
     await device.screenshot(listShot);
+
     const backLag = bottomTabs
       ? await lagCheck(
           "tabs return with the list (video)",
@@ -268,17 +322,31 @@ export async function runJourney(
           NodePath.join(directory, "back-lag.png"),
         )
       : null;
-    steps.push({
-      name: "back",
-      screenshot: listShot,
-      video: back,
-      ...(backLag?.frame ? { lagFrame: backLag.frame } : {}),
-      checks: [
-        ...layoutChecks(list, BUNDLE_ID),
-        check("tab bar back", inside(tabBarRect(list), list), describeRect(tabBarRect(list))),
-        ...(backLag ? [backLag.check] : []),
-      ],
-    });
+
+    steps.push(
+      backLag?.frame
+        ? {
+            name: "back",
+            screenshot: listShot,
+            video: back,
+            lagFrame: backLag.frame,
+            checks: [
+              ...layoutChecks(list, BUNDLE_ID),
+              check("tab bar back", inside(tabBarRect(list), list), describeRect(tabBarRect(list))),
+              ...(backLag ? [backLag.check] : []),
+            ],
+          }
+        : {
+            name: "back",
+            screenshot: listShot,
+            video: back,
+            checks: [
+              ...layoutChecks(list, BUNDLE_ID),
+              check("tab bar back", inside(tabBarRect(list), list), describeRect(tabBarRect(list))),
+              ...(backLag ? [backLag.check] : []),
+            ],
+          },
+    );
   }
 
   // The labelled tab is not always the hittable node; agent-device resolves the press.
@@ -289,6 +357,7 @@ export async function runJourney(
   if (device.pose.form === "tablet" && !device.pose.fold) {
     await capture("rotated", await device.orient(device.pose.landscape ? "portrait" : "landscape"));
   }
+
   if (device.pose.fold) {
     await device.agent(["fold", device.pose.fold === "open" ? "closed" : "open"]);
     await delay(2_500);

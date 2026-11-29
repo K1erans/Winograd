@@ -26,6 +26,7 @@ const FOLD_RETRY_MS = 3_000;
 export const deviceForegroundAtom = Atom.family((target: DeviceHubTarget) =>
   Atom.make<DeviceForegroundInfo | null | undefined>((get) => {
     get.addFinalizer(subscribeDeviceForeground(target, (app) => get.setSelf(app)));
+
     return undefined;
   }).pipe(Atom.withLabel(`device-foreground:${target.deviceId}`)),
 );
@@ -39,6 +40,7 @@ export const deviceEventLogAtom = Atom.family((target: DeviceHubTarget) =>
         get.setSelf(entries);
       }),
     );
+
     return entries;
   }).pipe(Atom.withLabel(`device-event-log:${target.deviceId}`)),
 );

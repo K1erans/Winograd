@@ -34,6 +34,7 @@ const CLOUD_SSH_HOST_KEY = /^(?:alt)?ssh\.bitbucket\.org\/([^/]+\/[^/]+)$/u;
 
 function canonicalRepositoryKey(key: string): string | null {
   const repository = CLOUD_SSH_HOST_KEY.exec(key)?.[1];
+
   return repository === undefined ? null : `bitbucket.org/${repository}`;
 }
 
@@ -46,11 +47,13 @@ function withCanonicalKey<Identity extends { readonly canonicalKey: string }>(
   identity: Identity,
 ): Identity {
   const canonicalKey = canonicalRepositoryKey(identity.canonicalKey);
+
   return canonicalKey === null ? identity : { ...identity, canonicalKey };
 }
 
 function isBitbucketHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
+
   return (
     host === "bitbucket.org" ||
     host.endsWith(".bitbucket.org") ||
@@ -90,6 +93,7 @@ export const settings = makeProviderSettingsSchema(
   },
   { order: ["accessToken", "email", "apiToken"] },
 );
+
 export type BitbucketSettings = typeof settings.Type;
 
 export const definition = defineSourceControl({
@@ -137,6 +141,7 @@ export const definition = defineSourceControl({
   checkoutCommandArgument: () => null,
   isChangeRequestReference: (reference) => {
     const url = parseUrl(reference);
+
     return (
       url !== null &&
       isBitbucketHost(url.hostname) &&
@@ -155,6 +160,7 @@ export const definition = defineSourceControl({
   canonicalRepositoryKey,
   isChangeRequestInRepository: (saved, link) => {
     const identity = withCanonicalKey(saved);
+
     return isChangeRequestInProjectRepository(
       projectChangeRequestHost(identity, KIND),
       identity,
@@ -163,6 +169,7 @@ export const definition = defineSourceControl({
   },
   canReadChangeRequestOnHost: (saved, link) => {
     const identity = withCanonicalKey(saved);
+
     return isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link);
   },
   settings,

@@ -1,5 +1,6 @@
 import { T, msg, useMessages } from "gt-react";
 import { pipe } from "effect/Function";
+import * as Predicate from "effect/Predicate";
 import {
   feedbackCardPreview,
   feedbackConversationHint,
@@ -40,6 +41,7 @@ export function FeedbackRequestCard(props: {
   const m = useMessages();
   const { item } = props;
   const display = feedbackRequestDisplay(item, props.visibility, m);
+
   if (display.kind !== "pending") {
     const Icon =
       display.kind === "pending-elsewhere"
@@ -47,6 +49,7 @@ export function FeedbackRequestCard(props: {
         : display.outcome === "sent"
           ? CheckIcon
           : MinusIcon;
+
     return (
       <Collapsible data-v2-item-type={item.type}>
         <CollapsibleTrigger
@@ -70,6 +73,7 @@ export function FeedbackRequestCard(props: {
       </Collapsible>
     );
   }
+
   return <PendingFeedbackRequest environmentId={props.environmentId} item={item} />;
 }
 
@@ -78,13 +82,16 @@ function PendingFeedbackRequest(props: {
   readonly item: FeedbackRequestItem;
 }) {
   const m = useMessages();
+
   const answer = useAtomCommand(serverEnvironment.answerFeedbackRequest, {
     label: "answer feedback request",
     reportFailure: false,
   });
+
   const canAnswer = useAtomValue(
     serverEnvironment.answerFeedbackRequest.permissionAtom(props.environmentId),
   );
+
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [includeConversation, setIncludeConversation] = useState(false);
@@ -96,6 +103,7 @@ function PendingFeedbackRequest(props: {
     inFlight.current = true;
     setSubmitting(true);
     setError(null);
+
     const result = await answer({
       environmentId: props.environmentId,
       input: {
@@ -108,13 +116,15 @@ function PendingFeedbackRequest(props: {
       inFlight.current = false;
       setSubmitting(false);
     });
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+
+    if (Predicate.isTagged(result, "Success") || isAtomCommandInterrupted(result)) return;
     pipe(
       squashAtomCommandFailure(result),
       (failure) => feedbackRequestFailureMessage(failure, m),
       setError,
     );
   };
+
   const disabled = submitting || !canAnswer;
 
   return (

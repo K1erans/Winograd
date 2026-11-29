@@ -52,6 +52,13 @@ import {
   startThreadTurn,
 } from "./commands.ts";
 
+type FakeRpcMethods = {
+  readonly [Method in keyof WsRpcProtocolClient]?: (...args: never) => object;
+};
+
+// SAFETY: each test stubs only the RPC methods the command under test calls.
+const fakeRpcClient = (methods: FakeRpcMethods) => methods as WsRpcProtocolClient;
+
 const layerTestRandom = Layer.succeed(
   SecureRandom.SecureRandom,
   SecureRandom.make((size) => new Uint8Array(size)),
@@ -80,10 +87,11 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   readonly projectionRequests?: ThreadId[];
   readonly advertiseThreadStop?: boolean;
 }) {
-  const client = {
+  const client = fakeRpcClient({
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
       Effect.sync(() => {
         input.commands.push(command);
+
         return { sequence: input.commands.length };
       }),
     [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (requestInput: {
@@ -91,11 +99,13 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
     }) =>
       Effect.sync(() => {
         input.projectionRequests?.push(requestInput.threadId);
+
         return input.projection ?? v2Projection;
       }),
     [ORCHESTRATION_V2_WS_METHODS.launchThread]: (launchInput: OrchestrationV2ThreadLaunchInput) =>
       Effect.sync(() => {
         input.launches?.push(launchInput);
+
         return {
           threadId: launchInput.threadId ?? v2ThreadId,
           projection: input.projection ?? v2Projection,
@@ -105,6 +115,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
     [WS_METHODS.projectsMutate]: (mutation: ProjectMutation) =>
       Effect.sync(() => {
         input.projects.push(mutation);
+
         return {
           id: mutation.projectId,
           title: mutation.type === "project.create" ? mutation.title : "Project",
@@ -119,15 +130,17 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
           deletedAt: null,
         };
       }),
-  } as unknown as WsRpcProtocolClient;
+  });
+
+  // SAFETY: commands only read `environment.capabilities` from the initial config.
   const session: RpcSession.RpcSession = {
     client,
     initialConfig: Effect.succeed({
       environment: {
-        capabilities: {
-          repositoryIdentity: true,
-          ...(input.advertiseThreadStop === true ? { threadStop: true } : {}),
-        },
+        capabilities:
+          input.advertiseThreadStop === true
+            ? { repositoryIdentity: true, threadStop: true }
+            : { repositoryIdentity: true },
       },
     } as never),
     subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
@@ -136,6 +149,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
     inboundFrames: Effect.succeed(0),
     closed: Effect.never,
   };
+
   return EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
     state: yield* SubscriptionRef.make(CONNECTED_STATE),
@@ -191,6 +205,7 @@ describe("V2 environment commands", () => {
       const scopeId = CheckpointScopeId.make("checkpoint-scope-root");
       const repositoryScopeId = CheckpointScopeId.make("checkpoint-scope-repository");
       const checkpointId = CheckpointId.make("checkpoint-thread-start");
+
       const projection: OrchestrationV2ThreadProjection = {
         ...v2Projection,
         checkpoints: [
@@ -242,6 +257,7 @@ describe("V2 environment commands", () => {
           },
         ],
       };
+
       const commands: OrchestrationV2Command[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [], projection });
 
@@ -335,13 +351,18 @@ describe("V2 environment commands", () => {
           dispatchMode: mode,
         }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
-        expect(commands.at(-1)).toMatchObject({
-          type: "message.dispatch",
-          titleSeed: mode,
-          dispatchMode: { type: expectedType },
-          ...(mode === "queue" || mode === "start" ? {} : { deliveryIntent: mode }),
-        });
+        expect(commands.at(-1)).toMatchObject(
+          mode === "queue" || mode === "start"
+            ? { type: "message.dispatch", titleSeed: mode, dispatchMode: { type: expectedType } }
+            : {
+                type: "message.dispatch",
+                titleSeed: mode,
+                dispatchMode: { type: expectedType },
+                deliveryIntent: mode,
+              },
+        );
       }
+
       expect(projectionRequests).toEqual([]);
     }).pipe(Effect.provide(layerTestRandom)),
   );
@@ -445,16 +466,19 @@ describe("V2 environment commands", () => {
       const supervisor = yield* makeSupervisor({ commands, projects: [] });
       const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
       const firstAttemptLost = yield* Deferred.make<void>();
-      const lostClient = {
+
+      const lostClient = fakeRpcClient({
         ...healthySession.client,
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
           Effect.gen(function* () {
             commands.push(command);
             yield* SubscriptionRef.set(supervisor.session, Option.none());
             yield* Deferred.succeed(firstAttemptLost, undefined);
+
             return yield* loss;
           }),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       yield* SubscriptionRef.set(
         supervisor.session,
         Option.some({ ...healthySession, client: lostClient }),
@@ -475,6 +499,7 @@ describe("V2 environment commands", () => {
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         Effect.forkChild,
       );
+
       yield* Deferred.await(firstAttemptLost);
       yield* SubscriptionRef.set(supervisor.session, Option.some(healthySession));
       const exit = yield* Fiber.await(sendFiber);
@@ -492,7 +517,8 @@ describe("V2 environment commands", () => {
       const commands: OrchestrationV2Command[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [] });
       const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
-      const dyingClient: WsRpcProtocolClient = {
+
+      const dyingClient: WsRpcProtocolClient = fakeRpcClient({
         ...healthySession.client,
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
           Effect.gen(function* () {
@@ -501,6 +527,7 @@ describe("V2 environment commands", () => {
               supervisor.session,
               Option.some({ ...healthySession, client: dyingClient }),
             );
+
             return yield* new RpcClientError.RpcClientError({
               reason: new RpcClientError.RpcClientDefect({
                 message: "socket closed",
@@ -508,7 +535,8 @@ describe("V2 environment commands", () => {
               }),
             });
           }),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       yield* SubscriptionRef.set(
         supervisor.session,
         Option.some({ ...healthySession, client: dyingClient }),
@@ -544,11 +572,13 @@ describe("V2 environment commands", () => {
       const commands: OrchestrationV2Command[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [] });
       const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
-      const silentClient = {
+
+      const silentClient = fakeRpcClient({
         ...healthySession.client,
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
           Effect.sync(() => commands.push(command)).pipe(Effect.andThen(Effect.never)),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       yield* SubscriptionRef.set(
         supervisor.session,
         Option.some({ ...healthySession, client: silentClient }),
@@ -570,6 +600,7 @@ describe("V2 environment commands", () => {
         Effect.flip,
         Effect.forkChild,
       );
+
       yield* TestClock.adjust("1 minute");
 
       expect(sendFiber.pollUnsafe()).toBeDefined();
@@ -583,12 +614,14 @@ describe("V2 environment commands", () => {
       const commands: OrchestrationV2Command[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [] });
       const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
-      const lostClient = {
+
+      const lostClient = fakeRpcClient({
         ...healthySession.client,
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
           Effect.gen(function* () {
             commands.push(command);
             yield* SubscriptionRef.set(supervisor.session, Option.none());
+
             return yield* new RpcClientError.RpcClientError({
               reason: new RpcClientError.RpcClientDefect({
                 message: "socket closed",
@@ -596,13 +629,15 @@ describe("V2 environment commands", () => {
               }),
             });
           }),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const send = (resendAfterSocketLoss: boolean) =>
         Effect.gen(function* () {
           yield* SubscriptionRef.set(
             supervisor.session,
             Option.some({ ...healthySession, client: lostClient }),
           );
+
           return yield* startThreadTurn({
             commandId: CommandId.make(`command-host-gone-${resendAfterSocketLoss}`),
             threadId: v2ThreadId,
@@ -696,38 +731,44 @@ describe("V2 environment commands", () => {
       const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
       const attempts: string[] = [];
       const firstAttemptFailed = yield* Deferred.make<void>();
-      const healthyMethod = (
-        healthySession.client as unknown as Record<
-          string,
-          (input: unknown) => Effect.Effect<unknown>
-        >
-      )[turnSend.method]!;
-      const failingClient = {
+
+      // SAFETY: the healthy fake method accepts whatever input the send under test produced.
+      const healthyMethod = healthySession.client[turnSend.method] as (input: {
+        readonly commandId: CommandId;
+      }) => Effect.Effect<object>;
+
+      const failingClient = fakeRpcClient({
         ...healthySession.client,
         [turnSend.method]: (input: { readonly commandId: CommandId }) =>
           Effect.gen(function* () {
             attempts.push(input.commandId);
+
             if (attempts.length > 1) return yield* healthyMethod(input);
             yield* SubscriptionRef.set(supervisor.session, Option.none());
             yield* Deferred.succeed(firstAttemptFailed, undefined);
+
             return yield* failure;
           }),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       yield* SubscriptionRef.set(
         supervisor.session,
         Option.some({ ...healthySession, client: failingClient }),
       );
+
       const sendFiber = yield* turnSend
         .send(CommandId.make("command-turn-send"))
         .pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
           Effect.forkChild,
         );
+
       yield* Deferred.await(firstAttemptFailed);
       yield* SubscriptionRef.set(
         supervisor.session,
         Option.some({ ...healthySession, client: failingClient }),
       );
+
       return { exit: yield* Fiber.await(sendFiber), attempts };
     },
   );
@@ -767,6 +808,7 @@ describe("V2 environment commands", () => {
         snapshot: null,
         stack: null,
       };
+
       const watch = {
         startedAt: "2026-10-05T00:00:00.000Z",
         headSha: null,
@@ -778,6 +820,7 @@ describe("V2 environment commands", () => {
         conflicting: false,
         wakes: 0,
       };
+
       const projection: OrchestrationV2ThreadProjection = {
         ...v2Projection,
         thread: {
@@ -789,6 +832,7 @@ describe("V2 environment commands", () => {
           ],
         },
       };
+
       const commands: OrchestrationV2Command[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [], projection });
 
@@ -815,6 +859,7 @@ describe("V2 environment commands", () => {
     (status) =>
       Effect.gen(function* () {
         const waitingRunId = RunId.make("run-waiting");
+
         const projection: OrchestrationV2ThreadProjection = {
           ...v2Projection,
           runs: [
@@ -857,6 +902,7 @@ describe("V2 environment commands", () => {
             },
           ],
         };
+
         const commands: OrchestrationV2Command[] = [];
         const supervisor = yield* makeSupervisor({ commands, projects: [], projection });
 
@@ -888,6 +934,7 @@ describe("V2 environment commands", () => {
         const subagentId = NodeId.make("native-subagent");
         const runId = RunId.make("settled-owner-run");
         const commands: OrchestrationV2Command[] = [];
+
         const supervisor = yield* makeSupervisor({
           commands,
           projects: [],
@@ -918,6 +965,7 @@ describe("V2 environment commands", () => {
             ],
           },
         });
+
         yield* interruptThreadTurn({
           commandId: CommandId.make("native-stop"),
           threadId: v2ThreadId,
@@ -943,6 +991,7 @@ describe("V2 environment commands", () => {
         const runId = RunId.make("parent-run");
         const childThreadId = ThreadId.make("app-owned-child-thread");
         const commands: OrchestrationV2Command[] = [];
+
         const supervisor = yield* makeSupervisor({
           commands,
           projects: [],
@@ -974,6 +1023,7 @@ describe("V2 environment commands", () => {
             ],
           },
         });
+
         yield* interruptThreadTurn({
           commandId: CommandId.make("lineage-stop"),
           threadId: v2ThreadId,
@@ -998,6 +1048,7 @@ describe("V2 environment commands", () => {
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];
       const projectionRequests: ThreadId[] = [];
+
       const supervisor = yield* makeSupervisor({
         commands,
         projects: [],

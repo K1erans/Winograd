@@ -28,17 +28,21 @@ export class ClerkPublishableKeyFrontendApiError extends Schema.TaggedError<Cler
   }
 }
 
-function parseClerkFrontendApi(publishableKey: string): {
+interface ClerkFrontendApi {
   readonly hostname: string;
   readonly url: string;
-} {
+}
+
+function parseClerkFrontendApi(publishableKey: string): ClerkFrontendApi {
   const keyPrefix = publishableKey.startsWith("pk_test_")
     ? "pk_test"
     : publishableKey.startsWith("pk_live_")
       ? "pk_live"
       : "unknown";
+
   const encodedFrontendApi = publishableKey.split("_").slice(2).join("_");
   let frontendApi: string;
+
   try {
     frontendApi = globalThis.atob(encodedFrontendApi).replace(/\$$/u, "");
   } catch (cause) {
@@ -52,6 +56,7 @@ function parseClerkFrontendApi(publishableKey: string): {
       reason: "empty",
     });
   }
+
   if (frontendApi.includes("/")) {
     throw new ClerkPublishableKeyFrontendApiError({
       keyPrefix,
@@ -61,6 +66,7 @@ function parseClerkFrontendApi(publishableKey: string): {
   }
 
   const url = `https://${frontendApi}`;
+
   try {
     return { hostname: new URL(url).hostname, url };
   } catch (cause) {

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { selectedThreadDevicePreview, threadDevicePreviews } from "./threadDevicePreviews";
 
 const threadId = ThreadId.make("thread");
+
 const state: DeviceServiceState = {
   hosts: [
     {

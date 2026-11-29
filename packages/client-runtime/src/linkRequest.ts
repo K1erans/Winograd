@@ -18,6 +18,7 @@ import { connectionRoutes, routeHttpBaseUrl } from "./connection/routes.ts";
 import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
+import { Predicate } from "effect";
 
 export type LinkRequestItem = Extract<OrchestrationV2TurnItem, { readonly type: "link_request" }>;
 
@@ -41,6 +42,7 @@ export function linkedEnvironmentNames(input: {
   const names = new Map(
     input.environments.map((environment) => [environment.environmentId, environment.label]),
   );
+
   return new Map(
     input.links.map(
       (link) => [link.environmentId, names.get(link.environmentId) ?? link.label] as const,
@@ -64,6 +66,7 @@ const parsedUrl = (url: string) => {
 /** The http or https origin of an address: what the server links, and nothing else in it. */
 const originOf = (url: string) => {
   const parsed = parsedUrl(url);
+
   return parsed?.protocol === "http:" || parsed?.protocol === "https:" ? parsed.origin : undefined;
 };
 
@@ -98,6 +101,7 @@ export interface LinkableMachine {
 /** A loopback address names whichever machine opens it: the linking server, not this one. */
 const isLoopbackUrl = (url: string) => {
   const hostname = parsedUrl(url)?.hostname;
+
   return hostname !== undefined && isLocalLoopbackHost(hostname);
 };
 
@@ -119,17 +123,24 @@ export function linkableMachines(input: {
   const linkedIds = new Set(
     input.links.flatMap((link) => (link.status === "expired" ? [] : [link.environmentId])),
   );
+
   const saved = input.environments
     .filter((environment) => environment.environmentId !== input.threadEnvironmentId)
     .map((environment) => {
       const reported = (environment.serverConfig?.directEndpoints ?? []).map(
         (endpoint) => endpoint.httpBaseUrl,
       );
+
       const routes = connectionRoutes(environment.entry).flatMap((route) => {
-        const url = route.target._tag === "RelayConnectionTarget" ? null : routeHttpBaseUrl(route);
+        const url = Predicate.isTagged(route.target, "RelayConnectionTarget")
+          ? null
+          : routeHttpBaseUrl(route);
+
         return url === null ? [] : [url];
       });
+
       const connect = input.connect.get(environment.environmentId)?.environment.endpoint;
+
       return {
         environmentId: environment.environmentId,
         label: environment.entry.target.label,
@@ -146,16 +157,21 @@ export function linkableMachines(input: {
         ].filter((url) => !isLoopbackUrl(url)),
       };
     });
+
   const savedIds = new Set<string>(saved.map((machine) => machine.environmentId));
-  const connectOnly = [...input.connect.values()]
-    .filter(
-      ({ environment }) =>
-        environment.environmentId !== input.threadEnvironmentId &&
-        !savedIds.has(environment.environmentId),
-    )
-    .map(({ environment, status }) => {
-      const descriptor = Option.getOrUndefined(status)?.descriptor;
-      return {
+
+  const connectOnly = [...input.connect.values()].flatMap(({ environment, status }) => {
+    if (
+      environment.environmentId === input.threadEnvironmentId ||
+      savedIds.has(environment.environmentId)
+    ) {
+      return [];
+    }
+
+    const descriptor = Option.getOrUndefined(status)?.descriptor;
+
+    return [
+      {
         environmentId: environment.environmentId,
         label: environment.label,
         machine: resolveEnvironmentMachineKind(
@@ -165,8 +181,10 @@ export function linkableMachines(input: {
         connectOnly: true,
         linked: linkedIds.has(environment.environmentId),
         urls: [environment.endpoint.httpBaseUrl].filter((url) => !isLoopbackUrl(url)),
-      };
-    });
+      },
+    ];
+  });
+
   return [...saved, ...connectOnly];
 }
 
@@ -176,6 +194,7 @@ const words = (text: string) =>
     .split(/[^\p{L}\p{N}]+/u)
     .join(" ")
     .trim()} `;
+
 const NO_MATCH = 4;
 
 /**
@@ -185,14 +204,20 @@ const NO_MATCH = 4;
  */
 const hintRank = (label: string, hint: string) => {
   const name = label.trim().toLowerCase();
+
   const wanted = hint
     .trim()
     .toLowerCase()
     .replace(/^(?:my|our|the)\s+/, "");
+
   if (name === wanted) return 0;
+
   if (name.startsWith(wanted)) return 1;
+
   if (name.includes(wanted)) return 2;
+
   if (words(wanted).includes(words(name))) return 3;
+
   return NO_MATCH;
 };
 
@@ -202,6 +227,7 @@ export function rankMachinesByHint<T extends { readonly label: string }>(
   hint: string | undefined,
 ): ReadonlyArray<T> {
   if (hint === undefined || hint.trim().length === 0) return machines;
+
   return machines
     .map((machine, index) => ({ machine, index, rank: hintRank(machine.label, hint) }))
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
@@ -214,8 +240,10 @@ export function linkRequestInitialMachine(
   machines: ReadonlyArray<LinkableMachine>,
 ): EnvironmentId | null {
   if (item.environmentId !== undefined) return item.environmentId;
+
   if (item.hint === undefined) return null;
   const [best] = rankMachinesByHint(machines, item.hint);
+
   return best !== undefined && hintRank(best.label, item.hint) < NO_MATCH
     ? best.environmentId
     : null;
@@ -252,20 +280,26 @@ export function linkRequestTarget(
   resolve: MFunctionType = mFallback,
 ): LinkRequestTarget {
   const asked = item.url === undefined ? undefined : originOf(item.url);
+
   // Two machines on separate networks can share a private address.
   const [reached, ...others] =
     asked === undefined
       ? []
       : machines.filter((machine) => machine.urls.some((url) => originOf(url) === asked));
+
   const chosen =
     item.url === undefined
       ? (item.environmentId ?? choice)
       : reached !== undefined && others.length === 0
         ? reached.environmentId
         : ANOTHER_ADDRESS;
+
   if (chosen === null) return { kind: "none" };
+
   if (chosen === ANOTHER_ADDRESS) return { kind: "address" };
   const machine = machines.find((candidate) => candidate.environmentId === chosen);
+
+  // SAFETY: `chosen` is an environment id here: the link request named it or the user picked one.
   return {
     kind: "machine",
     environmentId: machine?.environmentId ?? (chosen as EnvironmentId),
@@ -307,7 +341,9 @@ export function linkRequestDisplay(
     case "linked": {
       const target =
         item.linkedLabel ?? (item.url === undefined ? undefined : linkDestination(item.url));
+
       const access = item.linkedAccess === undefined ? undefined : accessLabel(item.linkedAccess);
+
       return {
         kind: "answered",
         outcome: "linked",
@@ -321,6 +357,7 @@ export function linkRequestDisplay(
               : resolve(msg("Linked {target} · {access}", { target, access })),
       };
     }
+
     case "declined":
       return { kind: "answered", outcome: "declined", label: resolve(msg("Declined")) };
     case "failed":
@@ -357,17 +394,25 @@ export function linkRequestAnswerInput(
     | { readonly type: "decline" },
 ): PeerLinkRequestAnswerInput | null {
   const base = { threadId: item.threadId, turnItemId: item.id };
+
   if (answer.type !== "link") return { ...base, answer };
   const pairingCode = answer.pairingCode.trim();
+
   if (pairingCode.length === 0) return null;
   const { target } = answer;
+
   if ("url" in target) {
     const url = target.url.trim();
+
     if (url.length === 0) return null;
+
     return { ...base, answer: { type: "link", urls: [url], access: answer.access, pairingCode } };
   }
+
   const [first, ...rest] = target.urls;
+
   if (first === undefined) return null;
+
   return {
     ...base,
     answer: {
@@ -394,20 +439,20 @@ const USER_FACING_FAILURE_TAGS = new Set([
  * copy, so the pairing code can never surface in the UI.
  */
 export function linkRequestFailureMessage(
-  failure: unknown,
+  cause: unknown,
   resolve: MFunctionType = mFallback,
 ): string {
   if (
-    typeof failure === "object" &&
-    failure !== null &&
-    "_tag" in failure &&
-    typeof failure._tag === "string" &&
-    USER_FACING_FAILURE_TAGS.has(failure._tag) &&
-    "message" in failure &&
-    typeof failure.message === "string" &&
-    failure.message.trim().length > 0
+    Predicate.isObjectOrArray(cause) &&
+    "_tag" in cause &&
+    Predicate.isString(cause._tag) &&
+    USER_FACING_FAILURE_TAGS.has(cause._tag) &&
+    "message" in cause &&
+    Predicate.isString(cause.message) &&
+    cause.message.trim().length > 0
   ) {
-    return errorDisplayMessage(failure, resolve) ?? failure.message;
+    return errorDisplayMessage(cause, resolve) ?? cause.message;
   }
+
   return resolve(msg("Could not answer the request. Try again."));
 }

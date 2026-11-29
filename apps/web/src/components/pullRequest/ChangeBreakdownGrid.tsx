@@ -10,6 +10,9 @@ const KIND_LABELS = {
   docs: msg("Docs", { $context: "kind of changed file" }),
 } satisfies Record<keyof NonNullable<PullRequestChangeBreakdown>, string>;
 
+// SAFETY: KIND_LABELS is a literal with no other own keys than the ones its type declares.
+const KINDS = Object.keys(KIND_LABELS) as Array<keyof typeof KIND_LABELS>;
+
 type DiffTotals = { additions: number; deletions: number };
 
 export function ChangeBreakdownGrid({
@@ -21,10 +24,12 @@ export function ChangeBreakdownGrid({
 }) {
   const gt = useGT();
   const m = useMessages();
+
   return (
     <div className="grid grid-cols-[auto_auto_auto] justify-start gap-x-4 gap-y-1 py-0.5 font-mono tabular-nums">
-      {(Object.keys(KIND_LABELS) as Array<keyof typeof KIND_LABELS>).map((kind) => {
+      {KINDS.map((kind) => {
         const { additions, deletions } = breakdown[kind];
+
         return additions === 0 && deletions === 0 ? null : (
           <BreakdownRow
             key={kind}

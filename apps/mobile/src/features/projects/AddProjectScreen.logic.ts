@@ -63,12 +63,18 @@ export function chooserDraftKey(
 ): string | null {
   const chooserIndex = routes.findLastIndex((route) => !route.name.startsWith("AddProject"));
   const chooser = routes[chooserIndex];
+
   if (chooser?.name !== "NewTaskProject") return null;
+  // SAFETY: NewTaskProject routes are pushed with NewTaskProject params, whose draftId is a route string.
   const savedDraftId = firstParam((chooser.params as { draftId?: string | string[] })?.draftId);
+
   if (savedDraftId !== undefined) return savedDraftId;
   const draftRoute = routes[chooserIndex - 1];
+
   if (draftRoute === undefined || !isDraftThreadRoute(draftRoute)) return null;
   const flowKey = newTaskFlowKey(draftRoute);
+  // SAFETY: isDraftThreadRoute checked that this Thread route carries draft params.
   const draft = (draftRoute.params as { draft: NewTaskDraftRouteParams }).draft;
+
   return (flowKey && readFlowDraftKey(flowKey)) ?? firstParam(draft.draftId) ?? null;
 }

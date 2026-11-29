@@ -12,7 +12,9 @@ const threadRef = {
   environmentId: EnvironmentId.make("environment-1"),
   threadId: ThreadId.make("thread-1"),
 };
+
 const otherThreadRef = { ...threadRef, threadId: ThreadId.make("thread-2") };
+
 const measurements = (width: number, height = 900): ChatCanvasMeasurements => ({
   width,
   height,
@@ -24,6 +26,7 @@ const measurements = (width: number, height = 900): ChatCanvasMeasurements => ({
   timelineGutter: 0,
   findBar: null,
 });
+
 const preview: ChatCanvasPreview = {
   key: "browser:one",
   width: 320,
@@ -41,6 +44,7 @@ describe("chat canvas model", () => {
         preview: null,
         detailsCardInlineOpen: true,
       }).detailsCardMode;
+
     expect(resolve(1400)).toBe("inline");
     expect(resolve(900)).toBe("popover");
     expect(resolve(1400, 900)).toBe("popover");
@@ -55,6 +59,7 @@ describe("chat canvas model", () => {
         preview: { ...preview, position: { x: 760, y: 150 }, lastInteraction: "drag" },
         detailsCardInlineOpen: true,
       });
+
     const model = resolve(400);
     expect(model.layout.overlapsDetailsCard).toBe(true);
     expect(model.detailsCardMode).toBe("popover");
@@ -68,6 +73,7 @@ describe("chat canvas model", () => {
       preview: { ...preview, position: { x: 760, y: 150 }, lastInteraction: "drag" },
       detailsCardInlineOpen: true,
     });
+
     expect(model.layout.overlapsDetailsCard).toBe(false);
     expect(model.detailsCardMode).toBe("inline");
   });

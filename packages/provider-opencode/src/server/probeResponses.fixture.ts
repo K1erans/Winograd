@@ -69,17 +69,21 @@ export function replayOpenCodeServer(
   requestedPaths: Array<string> = [],
 ) {
   const answers: Record<string, RecordedResponse | undefined> = responses;
+
   // Both versions decode Basic credentials as UTF-8.
   const expected = password
     ? `Basic ${Buffer.from(`opencode:${password}`, "utf8").toString("base64")}`
     : undefined;
+
   return HttpClient.make((request) => {
     const path = new URL(request.url).pathname;
     requestedPaths.push(path);
+
     const recorded: RecordedResponse =
       request.headers.authorization === expected
         ? (answers[path] ?? responses.unauthorized)
         : responses.unauthorized;
+
     return Effect.succeed(
       HttpClientResponse.fromWeb(
         request,

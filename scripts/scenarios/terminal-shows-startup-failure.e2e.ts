@@ -18,16 +18,20 @@ const decodeRuntime = Schema.decodeUnknownEffect(
 const scenarioServerPid = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const runtime = yield* Effect.firstSuccessOf(
     ["userdata", "dev"].map((dir) =>
       fs.readFileString(path.join(T3_HOME, dir, "server-runtime.json")),
     ),
   );
+
   const { pid } = yield* decodeRuntime(runtime);
   const cwd = yield* fs.readLink(`/proc/${pid}/cwd`);
+
   if (!cwd.startsWith(path.resolve(APP_DIR))) {
     return yield* Effect.die(new Error(`pid ${pid} runs in ${cwd}, not ${APP_DIR}`));
   }
+
   return pid;
 });
 
@@ -45,8 +49,10 @@ const exhaustFileDescriptors = Effect.fn("scenario.exhaustFileDescriptors")(func
     "--noheadings",
     "--output=SOFT,HARD",
   ]);
+
   const [soft = "", hard = ""] = limits.stdout.trim().split(/\s+/);
   yield* run("prlimit", [`--pid=${pid}`, `--nofile=0:${hard}`]);
+
   return run("prlimit", [`--pid=${pid}`, `--nofile=${soft}:${hard}`]);
 });
 
@@ -61,6 +67,7 @@ test(
 
     const toggle = screen.getByRole("button", "Toggle terminal drawer");
     const terminal = screen.getByLabel("Terminal input");
+
     // The canvas has no DOM text: select all and read what the terminal's copy hands over.
     const terminalText = async () => {
       await browser.evaluate(() => {
@@ -72,22 +79,26 @@ test(
           },
           { once: true },
         );
+
         return null;
       });
       await terminal.focus();
       await browser.keyboard.press("Control+Shift+A");
       await browser.keyboard.press("Control+Shift+C");
+
       return browser.evaluate(() => document.body.dataset.terminalCopy ?? "");
     };
 
     await expect(toggle).toBeVisible();
     const restore = await runPromise(exhaustFileDescriptors(pid));
+
     try {
       await toggle.tap();
       await expect.poll(terminalText, { timeout: 15_000 }).toContain("Failed to spawn PTY process");
     } finally {
       await runPromise(restore);
     }
+
     await app.screenshot("startup-failure");
 
     await toggle.tap();

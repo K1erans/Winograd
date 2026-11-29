@@ -32,6 +32,7 @@ import {
   type TerminalBufferState,
 } from "./terminalSession.ts";
 import { terminalOutputText } from "./terminalOutput.ts";
+import { Predicate } from "effect";
 
 interface TerminalMetadataFeed {
   readonly terminals: ReadonlyArray<TerminalSummary>;
@@ -43,6 +44,7 @@ export function createTerminalEnvironmentAtoms<R, E>(
 ) {
   const lifecycleScheduler = createAtomCommandScheduler();
   const resizeScheduler = createAtomCommandScheduler();
+
   const terminalThreadKey = ({
     environmentId,
     input,
@@ -50,6 +52,7 @@ export function createTerminalEnvironmentAtoms<R, E>(
     readonly environmentId: string;
     readonly input: { readonly threadId: string; readonly terminalId?: string | undefined };
   }) => JSON.stringify([environmentId, input.threadId]);
+
   const terminalSessionKey = ({
     environmentId,
     input,
@@ -57,7 +60,9 @@ export function createTerminalEnvironmentAtoms<R, E>(
     readonly environmentId: string;
     readonly input: { readonly threadId: string; readonly terminalId?: string | undefined };
   }) => JSON.stringify([environmentId, input.threadId, input.terminalId ?? null]);
+
   const lifecycleConcurrency = { mode: "serial" as const, key: terminalThreadKey };
+
   const metadataFeed = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:terminal:metadata",
     subscribe: (_input: null) =>
@@ -73,9 +78,11 @@ export function createTerminalEnvironmentAtoms<R, E>(
         Stream.drop(1),
       ),
   });
+
   const terminalMetadataSummaries = Atom.family((feed: ReturnType<typeof metadataFeed>) =>
     Atom.mapResult(feed, ({ terminals }) => terminals),
   );
+
   const atoms = {
     observe: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:terminal:observe",
@@ -94,13 +101,22 @@ export function createTerminalEnvironmentAtoms<R, E>(
       subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.terminalAttach>) => {
         // Retry an unanswered first attach unchanged so it can still open the shell.
         let replied = false;
+
         return subscribeDynamic(WS_METHODS.terminalAttach, () =>
-          Effect.sync(() => ({
-            ...input,
-            ...(replied ? { resume: true } : {}),
-            maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-            supportsSnapshotSequenceState: true,
-          })),
+          Effect.sync(() =>
+            replied
+              ? {
+                  ...input,
+                  resume: true,
+                  maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+                  supportsSnapshotSequenceState: true,
+                }
+              : {
+                  ...input,
+                  maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+                  supportsSnapshotSequenceState: true,
+                },
+          ),
         ).pipe(
           Stream.onFirst(() =>
             Effect.sync(() => {
@@ -143,6 +159,7 @@ export function createTerminalEnvironmentAtoms<R, E>(
       concurrency: lifecycleConcurrency,
     }),
   };
+
   return {
     ...atoms,
     createSession: (options: TerminalSessionOptions) => createTerminalSession(atoms, options),
@@ -175,10 +192,15 @@ export type TerminalLifecycleEvent =
 
 export type TerminalLifecycleCommand = "exit" | "reopen" | null;
 
+export type TerminalLifecycleTransition = {
+  readonly state: TerminalLifecycleState;
+  readonly command: TerminalLifecycleCommand;
+};
+
 export function transitionTerminalLifecycle(
   state: TerminalLifecycleState,
   event: TerminalLifecycleEvent,
-): { readonly state: TerminalLifecycleState; readonly command: TerminalLifecycleCommand } {
+): TerminalLifecycleTransition {
   switch (event.type) {
     case "observed":
       return { state: { ...state, observed: true }, command: null };
@@ -196,16 +218,21 @@ export function transitionTerminalLifecycle(
       return { state: { ...state, reopened: false }, command: null };
     case "status": {
       if (event.version === 0) return { state, command: null };
+
       if (event.status === "running" || event.status === "starting") {
         return { state: { ...state, wasRunning: true, reopened: false }, command: null };
       }
+
       if (event.status !== "closed" && event.status !== "exited") return { state, command: null };
+
       if (state.wasRunning) {
         return { state: { ...state, wasRunning: false, reopened: true }, command: "exit" };
       }
+
       // An explicit visit can reopen a cached ended session. Granting a viewer
       // operate permission must leave the history they were reading intact.
       if (state.observed || state.reopened) return { state, command: null };
+
       return { state: { ...state, reopened: true }, command: "reopen" };
     }
   }
@@ -256,7 +283,10 @@ export interface TerminalSessionOptions {
   readonly onExit: () => void;
   /** Fires when the shell starts or stops accepting input, and on every restart. */
   readonly onLiveChange?: (live: boolean) => void;
-  readonly debugLog?: (message: string, data: Record<string, unknown>) => void;
+  readonly debugLog?: (
+    message: string,
+    data: Readonly<Record<string, string | number | null>>,
+  ) => void;
 }
 
 export interface TerminalSession {
@@ -296,11 +326,14 @@ export function createTerminalSession(
 
   const sendResize = (retry = false) => {
     const registry = commandRegistry;
+
     if (generation === null || registry === null || !options.canOperate()) return;
+
     const resized = runAtomCommand(registry, atoms.resize, {
       environmentId,
       input: { threadId, terminalId, cols: gridSize.cols, rows: gridSize.rows },
     });
+
     shellResized = resized;
     void resized.then((result) => {
       // Only a new grid or generation sends again, so retry a failure once, unless a newer
@@ -308,15 +341,18 @@ export function createTerminalSession(
       if (
         !retry &&
         resized === shellResized &&
-        result._tag === "Failure" &&
+        Predicate.isTagged(result, "Failure") &&
         !isAtomCommandInterrupted(result)
       ) {
         sendResize(true);
+
         return;
       }
+
       const data = options.initialInput;
+
       if (
-        result._tag !== "Success" ||
+        !Predicate.isTagged(result, "Success") ||
         resized !== shellResized ||
         !gridMeasured ||
         generation === null ||
@@ -346,6 +382,7 @@ export function createTerminalSession(
   ) => {
     const step = transitionTerminalLifecycle(lifecycle, event);
     lifecycle = step.state;
+
     if (step.command === "exit") {
       if (!options.canOperate()) return;
       void runAtomCommand(registry, atoms.close, {
@@ -353,25 +390,40 @@ export function createTerminalSession(
         input: { threadId, terminalId },
       });
       options.onExit();
+
       return;
     }
+
     if (step.command !== "reopen") return;
+
     const reopen = async () => {
       if (input.cwd === undefined || !options.canOperate()) return false;
+
       const result = await runAtomCommand(registry, atoms.open, {
         environmentId,
-        input: {
-          threadId,
-          terminalId,
-          cwd: input.cwd,
-          worktreePath: input.worktreePath,
-          cols: input.cols,
-          rows: input.rows,
-          ...(input.env ? { env: input.env } : {}),
-        },
+        input: input.env
+          ? {
+              threadId,
+              terminalId,
+              cwd: input.cwd,
+              worktreePath: input.worktreePath,
+              cols: input.cols,
+              rows: input.rows,
+              env: input.env,
+            }
+          : {
+              threadId,
+              terminalId,
+              cwd: input.cwd,
+              worktreePath: input.worktreePath,
+              cols: input.cols,
+              rows: input.rows,
+            },
       });
-      return result._tag === "Success";
+
+      return Predicate.isTagged(result, "Success");
     };
+
     void reopen().then((succeeded) => {
       if (!succeeded)
         lifecycle = transitionTerminalLifecycle(lifecycle, { type: "reopen-failed" }).state;
@@ -385,7 +437,8 @@ export function createTerminalSession(
   ) => {
     commandRegistry = registry;
     const buffer = AsyncResult.getOrElse(result, () => EMPTY_TERMINAL_BUFFER_STATE);
-    const status = result._tag === "Failure" ? "error" : buffer.status;
+    const status = Predicate.isTagged(result, "Failure") ? "error" : buffer.status;
+
     if (status !== lastStatus) {
       lastStatus = status;
       options.debugLog?.("session:status", {
@@ -395,8 +448,10 @@ export function createTerminalSession(
         version: buffer.version,
       });
     }
+
     if (!loggedFirstOutput && options.debugLog) {
       const text = terminalOutputText(buffer.output);
+
       if (text.length > 0) {
         loggedFirstOutput = true;
         options.debugLog("session:first-nonempty-buffer", {
@@ -412,6 +467,7 @@ export function createTerminalSession(
     // Resize before the initial input so a launched command starts at the measured grid.
     const nextGeneration =
       buffer.version > 0 && status === "running" ? buffer.output.generation : null;
+
     if (nextGeneration !== generation) {
       generation = nextGeneration;
       shellResized = null;
@@ -423,6 +479,7 @@ export function createTerminalSession(
 
   const label = `terminal-session:${environmentId}:${threadId}:${terminalId}`;
   const idle = Atom.make<void>(undefined);
+
   // Viewing read-only counts as observed before the first snapshot lands, so a
   // grant that arrives early still leaves the ended shell's history alone.
   const observing = Atom.make((get) => {
@@ -436,6 +493,7 @@ export function createTerminalSession(
       { immediate: true },
     );
   }).pipe(Atom.withLabel(`${label}:observing`));
+
   const makeAttached = (input: TerminalAttachInput) =>
     Atom.make((get) => {
       const registry = get.registry;
@@ -455,13 +513,16 @@ export function createTerminalSession(
         { immediate: true },
       );
     }).pipe(Atom.withLabel(`${label}:attached`));
+
   let attached: Atom.Atom<void> | null = null;
 
   return {
     driver: (mode) => {
       if (mode === null) return idle;
+
       if (mode.kind === "observing") return observing;
       attached ??= makeAttached(mode.input);
+
       return attached;
     },
     reportGridSize: (size) => {

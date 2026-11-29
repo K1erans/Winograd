@@ -53,6 +53,7 @@ export function SettingsOpenSourceLicensesRouteScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState("");
+
   const search = {
     value: query,
     onChangeText: setQuery,
@@ -60,10 +61,12 @@ export function SettingsOpenSourceLicensesRouteScreen() {
     accessibilityLabel: gt("Search open-source licenses"),
     clearAccessibilityLabel: gt("Clear package search"),
   };
+
   const searchInset = useSearchToolbarInset(search);
   const manifest = useMobileThirdPartyLicenses();
   const entries = manifest?.entries ?? [];
   const filteredEntries = filterThirdPartyLicenseEntries(entries, query);
+
   const renderItem = ({ item }: { readonly item: ThirdPartyLicenseEntry }) => (
     <LicenseRow
       entry={item}
@@ -123,9 +126,11 @@ export function SettingsOpenSourceLicenseRouteScreen({ route }: LicenseDetailPro
   const messages = useMessages();
   const insets = useSafeAreaInsets();
   const manifest = useMobileThirdPartyLicenses();
+
   const entry = manifest
     ? findThirdPartyLicenseEntry(manifest.entries, route.params.entryKey)
     : undefined;
+
   const sourceUrl = entry?.sourceUrl?.match(/^https?:\/\//) ? entry.sourceUrl : null;
 
   if (!entry) {

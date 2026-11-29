@@ -12,13 +12,16 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 import { assertTargetWithinLimits, readThread } from "./threadAccess.ts";
+import { Predicate } from "effect";
 
 const bareId = ThreadId.make("5d0b4a3e-8c1f-4a52-9d37-2f6c7e1b9a04");
+
 const claudeCode: McpInvocationContext.McpClientCaller = {
   sessionId: "thread-access",
   label: "Claude Code",
   access: "full-access",
 };
+
 const client: McpInvocationContext.McpInvocationScope = {
   environmentId: EnvironmentId.make("environment:thread-access"),
   requestNamespace: "client:thread-access",
@@ -37,8 +40,9 @@ const readBare = (
   threadId: ThreadId = bareId,
 ) => {
   const shells = existing.map((shell) =>
-    typeof shell === "string" ? liveThreadShell(shell) : shell,
+    Predicate.isString(shell) ? liveThreadShell(shell) : shell,
   );
+
   return readThread(threadId).pipe(
     Effect.flip,
     Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
@@ -72,15 +76,18 @@ it.effect("tells a caller with linked environments that the thread may be on one
 
     const linksOff = yield* readBare([], { ...client, linkedEnvironments: false });
     expect(linksOff.message).toBe("The thread was not found.");
+
     const peerLink = yield* readBare([], {
       ...client,
       linkedEnvironments: true,
       client: { ...claudeCode, linked: true },
     });
+
     expect(peerLink.message).toBe("The thread was not found.");
 
     // A thread a fenced link started may not use this environment's links.
     const fencedThread = ThreadId.make("thread:started-by-fenced-link");
+
     const fenced = yield* readBare(
       [
         {
@@ -99,6 +106,7 @@ it.effect("tells a caller with linked environments that the thread may be on one
         },
       },
     );
+
     expect(fenced.message).toBe("The thread was not found.");
   }),
 );
@@ -107,6 +115,7 @@ it.effect("points an unencoded delegated-task id at the encoded thread it belong
   Effect.gen(function* () {
     const commandId = `command:mcp:${bareId}:delegate-task:0e7d2c41-6b9a-4f3e-8d15-a2c4b6e8f019`;
     const encoded = ThreadId.make(`thread:delegated-task:${encodeURIComponent(commandId)}`);
+
     const error = yield* readBare(
       [encoded],
       client,
@@ -126,6 +135,7 @@ it.effect("identifies the target and effective caller ceiling when a thread writ
       ["approval-required", "plan", "runtime_mode_escalation_denied"],
     ] as const) {
       const target = liveThreadShell(bareId, { runtimeMode: "full-access" });
+
       const error = yield* assertTargetWithinLimits({ runtimeMode, interactionMode }, target).pipe(
         Effect.flip,
       );

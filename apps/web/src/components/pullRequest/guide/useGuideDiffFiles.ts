@@ -33,6 +33,7 @@ export function useGuideDiffFiles({
   wantedPaths: ReadonlyArray<string>;
 }) {
   const key = `${environmentId}:${pullRequestReviewKey(reference)}:${headSha}`;
+
   const [loaded, setLoaded] = useState<LoadedDiff>({
     key,
     cursor: null,
@@ -40,34 +41,46 @@ export function useGuideDiffFiles({
     files: NO_FILES,
     folded: null,
   });
+
   const current: LoadedDiff =
     loaded.key === key ? loaded : { key, cursor: null, done: false, files: NO_FILES, folded: null };
+
   const registry = useContext(RegistryContext);
   const isMissing = (diff: LoadedDiff) => wantedPaths.some((path) => !diff.files.has(path));
+
   const pageAtom = (cursor: string | null) =>
     pullRequestEnvironment.diff({
       environmentId,
-      input: { ...reference, cacheHeadSha: headSha, ...(cursor === null ? {} : { cursor }) },
+      input:
+        cursor === null
+          ? { ...reference, cacheHeadSha: headSha }
+          : { ...reference, cacheHeadSha: headSha, cursor },
     });
+
   const loading = isMissing(current) && !current.done;
   const query = useEnvironmentQuery(loading ? pageAtom(current.cursor) : null, useMessages());
 
   // One update for every settled page: an update per page trips React's re-render limit.
   let next = current;
   let data = query.isPending ? null : query.data;
+
   while (data !== null && !next.done && next.folded !== data && isMissing(next)) {
     const parsed = getRenderablePatch(
       data.patch,
       `pull-request-guide:${key}:${next.cursor ?? "first"}`,
     );
+
     const files = new Map(next.files);
+
     if (parsed?.kind === "files") {
       for (const file of parsed.files) files.set(resolveFileDiffPath(file), file);
     }
+
     next = { key, cursor: data.nextCursor, done: data.nextCursor === null, files, folded: data };
     const result = next.done || !isMissing(next) ? null : registry.get(pageAtom(next.cursor));
     data = result === null || result.waiting ? null : AsyncResult.getOrElse(result, () => null);
   }
+
   if (next !== current) setLoaded(next);
 
   return {

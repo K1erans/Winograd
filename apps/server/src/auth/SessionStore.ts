@@ -21,6 +21,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
+import type * as Types from "effect/Types";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -264,7 +265,9 @@ export const SessionCredentialInvalidError = Schema.Union([
   WebSocketSessionExpiredError,
   WebSocketSessionRevokedError,
 ]);
+
 export type SessionCredentialInvalidError = typeof SessionCredentialInvalidError.Type;
+
 export const isSessionCredentialInvalidError = Schema.is(SessionCredentialInvalidError);
 
 const sessionCredentialInternalErrorContext = {
@@ -390,12 +393,14 @@ export const SessionCredentialInternalError = Schema.Union([
   OtherSessionsRevocationError,
   ProofKeySessionsError,
 ]);
+
 export type SessionCredentialInternalError = typeof SessionCredentialInternalError.Type;
 
 export const SessionCredentialError = Schema.Union([
   SessionCredentialInvalidError,
   SessionCredentialInternalError,
 ]);
+
 export type SessionCredentialError = typeof SessionCredentialError.Type;
 
 export class SessionStore extends Context.Service<
@@ -508,6 +513,7 @@ const SessionClaims = Schema.Struct({
   iat: Schema.Number,
   exp: Schema.Number,
 });
+
 type SessionClaims = typeof SessionClaims.Type;
 
 const WebSocketClaims = Schema.Struct({
@@ -519,6 +525,7 @@ const WebSocketClaims = Schema.Struct({
   iat: Schema.Number,
   exp: Schema.Number,
 });
+
 type WebSocketClaims = typeof WebSocketClaims.Type;
 
 const decodeSessionClaims = Schema.decodeUnknownEffect(Schema.fromJsonString(SessionClaims));
@@ -538,14 +545,19 @@ function toClientMetadata(record: {
   readonly os: string | null;
   readonly browser: string | null;
 }): AuthClientMetadata {
-  return {
-    ...(record.label ? { label: record.label } : {}),
-    ...(record.ipAddress ? { ipAddress: record.ipAddress } : {}),
-    ...(record.userAgent ? { userAgent: record.userAgent } : {}),
-    deviceType: record.deviceType,
-    ...(record.os ? { os: record.os } : {}),
-    ...(record.browser ? { browser: record.browser } : {}),
-  };
+  const metadata: Types.Mutable<AuthClientMetadata> = { deviceType: record.deviceType };
+
+  if (record.label) metadata.label = record.label;
+
+  if (record.ipAddress) metadata.ipAddress = record.ipAddress;
+
+  if (record.userAgent) metadata.userAgent = record.userAgent;
+
+  if (record.os) metadata.os = record.os;
+
+  if (record.browser) metadata.browser = record.browser;
+
+  return metadata;
 }
 
 function toAuthClientSession(input: Omit<AuthClientSession, "current">): AuthClientSession {
@@ -561,14 +573,17 @@ const make = Effect.gen(function* () {
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const authSessions = yield* AuthSessions.AuthSessionRepository;
+
   const signer = yield* PayloadSigner.fromSecret(
     yield* secretStore.getOrCreateRandom(SIGNING_SECRET_NAME, 32),
   );
+
   const connectedSessionsRef = yield* Ref.make(new Map<AuthSessionId, number>());
   const changesPubSub = yield* PubSub.unbounded<SessionCredentialChange>();
   // Newest session per DPoP key. A live socket moves to it at expiry, so a
   // client that renews its short-lived token keeps its socket.
   const latestSessionByProofKey = new Map<string, AuthSessionId>();
+
   const cookieInput = {
     mode: serverConfig.mode,
     port: serverConfig.port,
@@ -577,9 +592,11 @@ const make = Effect.gen(function* () {
     environmentId: yield* serverEnvironment.getEnvironmentId,
     development: serverConfig.devUrl !== undefined,
   } as const;
+
   const cookieName = resolveSessionCookieName(cookieInput);
   const legacyCookieName = resolveLegacySessionCookieName(cookieInput);
   const devAuth = resolveReusableDevAuth(serverConfig);
+
   if (devAuth) {
     yield* authSessions
       .createIfAbsent({
@@ -621,6 +638,7 @@ const make = Effect.gen(function* () {
     sessionId: AuthSessionId,
   ) {
     const row = yield* authSessions.getById({ sessionId });
+
     if (Option.isNone(row) || row.value.revokedAt !== null) {
       return Option.none<AuthClientSession>();
     }
@@ -628,9 +646,11 @@ const make = Effect.gen(function* () {
     const connectedSessions = yield* Ref.get(connectedSessionsRef);
     const connected = connectedSessions.has(row.value.sessionId);
     const now = yield* DateTime.now;
+
     if (!connected && row.value.expiresAt.epochMilliseconds <= now.epochMilliseconds) {
       return Option.none<AuthClientSession>();
     }
+
     return Option.some(
       toAuthClientSession({
         sessionId: row.value.sessionId,
@@ -651,6 +671,7 @@ const make = Effect.gen(function* () {
       const next = new Map(current);
       const wasDisconnected = !next.has(sessionId);
       next.set(sessionId, (next.get(sessionId) ?? 0) + 1);
+
       return [wasDisconnected, next] as const;
     }).pipe(
       Effect.flatMap((wasDisconnected) =>
@@ -684,11 +705,13 @@ const make = Effect.gen(function* () {
     Ref.update(connectedSessionsRef, (current) => {
       const next = new Map(current);
       const remaining = (next.get(sessionId) ?? 0) - 1;
+
       if (remaining > 0) {
         next.set(sessionId, remaining);
       } else {
         next.delete(sessionId);
       }
+
       return next;
     }).pipe(
       Effect.flatMap(() => loadActiveSession(sessionId)),
@@ -707,6 +730,7 @@ const make = Effect.gen(function* () {
     );
 
   const encodeClaims = Schema.encodeEffect(Schema.fromJsonString(SessionClaims));
+
   const signClaims = Effect.fnUntraced(function* (claims: SessionClaims) {
     const encodedPayload = yield* encodeClaims(claims).pipe(
       Effect.map(base64UrlEncode),
@@ -722,8 +746,10 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+
     return `${encodedPayload}.${yield* signer.sign(encodedPayload)}`;
   });
+
   const issue: SessionStore["Service"]["issue"] = Effect.fn("SessionStore.issue")(
     function* (input) {
       const sessionId = AuthSessionId.make(
@@ -731,65 +757,100 @@ const make = Effect.gen(function* () {
           .uuidV4()
           .pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ cause }))),
       );
+
       const issuedAt = yield* DateTime.now;
+
       const expiresAt = DateTime.add(issuedAt, {
         milliseconds: Duration.toMillis(input?.ttl ?? DEFAULT_SESSION_TTL),
       });
+
       const sessionExpiresAt = input?.renewalWindow
         ? DateTime.add(issuedAt, { milliseconds: Duration.toMillis(input.renewalWindow) })
         : expiresAt;
-      const claims: SessionClaims = {
+
+      const claims: Types.Mutable<SessionClaims> = {
         v: 1,
         kind: "session",
         sid: sessionId,
         sub: input?.subject ?? "browser",
         scopes: input?.scopes ?? AuthStandardClientScopes,
         method: input?.method ?? "browser-session-cookie",
-        ...(input?.proofKeyThumbprint ? { jkt: input.proofKeyThumbprint } : {}),
-        ...(input?.runtimeModeCeiling ? { rtc: input.runtimeModeCeiling } : {}),
-        ...(input?.peerLink === true ? { plk: 1 as const } : {}),
-        ...(input?.renewalWindow ? { rnw: 1 as const } : {}),
         iat: issuedAt.epochMilliseconds,
         exp: expiresAt.epochMilliseconds,
       };
 
+      if (input?.proofKeyThumbprint) claims.jkt = input.proofKeyThumbprint;
+
+      if (input?.runtimeModeCeiling) claims.rtc = input.runtimeModeCeiling;
+
+      if (input?.peerLink === true) claims.plk = 1;
+
+      if (input?.renewalWindow) claims.rnw = 1;
+
       const token = yield* signClaims(claims);
       const client = input?.client ?? createDefaultClientMetadata();
-      const sessionRecord = {
-        sessionId,
-        subject: claims.sub,
-        scopes: claims.scopes,
-        method: claims.method,
-        client: {
-          label: client.label ?? null,
-          ipAddress: client.ipAddress ?? null,
-          userAgent: client.userAgent ?? null,
-          deviceType: client.deviceType,
-          os: client.os ?? null,
-          browser: client.browser ?? null,
-        },
-        issuedAt,
-        expiresAt: sessionExpiresAt,
-        ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
-      } satisfies AuthSessions.CreateAuthSessionInput;
+
+      const sessionRecord = (
+        claims.jkt
+          ? {
+              sessionId,
+              subject: claims.sub,
+              scopes: claims.scopes,
+              method: claims.method,
+              client: {
+                label: client.label ?? null,
+                ipAddress: client.ipAddress ?? null,
+                userAgent: client.userAgent ?? null,
+                deviceType: client.deviceType,
+                os: client.os ?? null,
+                browser: client.browser ?? null,
+              },
+              issuedAt,
+              expiresAt: sessionExpiresAt,
+              proofKeyThumbprint: claims.jkt,
+            }
+          : {
+              sessionId,
+              subject: claims.sub,
+              scopes: claims.scopes,
+              method: claims.method,
+              client: {
+                label: client.label ?? null,
+                ipAddress: client.ipAddress ?? null,
+                userAgent: client.userAgent ?? null,
+                deviceType: client.deviceType,
+                os: client.os ?? null,
+                browser: client.browser ?? null,
+              },
+              issuedAt,
+              expiresAt: sessionExpiresAt,
+            }
+      ) satisfies AuthSessions.CreateAuthSessionInput;
+
       const replacedSessionIds = yield* (
         input?.replaceSessionId !== undefined || input?.replaceActiveForSubjectAndMethod
-          ? authSessions.createReplacingActive({
-              session: sessionRecord,
-              revokedAt: issuedAt,
-              ...(input.replaceSessionId !== undefined
-                ? { replaceSessionId: input.replaceSessionId }
-                : {}),
-            })
-          : authSessions.create(sessionRecord).pipe(Effect.as([] as ReadonlyArray<AuthSessionId>))
+          ? authSessions.createReplacingActive(
+              input.replaceSessionId !== undefined
+                ? {
+                    session: sessionRecord,
+                    revokedAt: issuedAt,
+                    replaceSessionId: input.replaceSessionId,
+                  }
+                : { session: sessionRecord, revokedAt: issuedAt },
+            )
+          : authSessions.create(sessionRecord).pipe(Effect.as<ReadonlyArray<AuthSessionId>>([]))
       ).pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ sessionId, cause })));
+
       if (claims.jkt) latestSessionByProofKey.set(claims.jkt, sessionId);
+
       if (replacedSessionIds.length > 0) {
         yield* Ref.update(connectedSessionsRef, (current) => {
           const next = new Map(current);
+
           for (const replacedSessionId of replacedSessionIds) {
             next.delete(replacedSessionId);
           }
+
           return next;
         });
         yield* Effect.forEach(replacedSessionIds, emitRemoved, {
@@ -797,6 +858,7 @@ const make = Effect.gen(function* () {
           discard: true,
         });
       }
+
       yield* emitUpsert(
         toAuthClientSession({
           sessionId,
@@ -811,15 +873,26 @@ const make = Effect.gen(function* () {
         }),
       );
 
-      return {
-        sessionId,
-        token,
-        method: claims.method,
-        client,
-        expiresAt: expiresAt,
-        scopes: claims.scopes,
-        ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
-      } satisfies IssuedSession;
+      return (
+        claims.jkt
+          ? {
+              sessionId,
+              token,
+              method: claims.method,
+              client,
+              expiresAt: expiresAt,
+              scopes: claims.scopes,
+              proofKeyThumbprint: claims.jkt,
+            }
+          : {
+              sessionId,
+              token,
+              method: claims.method,
+              client,
+              expiresAt: expiresAt,
+              scopes: claims.scopes,
+            }
+      ) satisfies IssuedSession;
     },
   );
 
@@ -834,16 +907,20 @@ const make = Effect.gen(function* () {
                 new SessionCredentialVerificationError({ sessionId: devAuth.sessionId, cause }),
             ),
           );
+
         if (Option.isNone(row)) {
           return yield* new UnknownSessionTokenError({ sessionId: devAuth.sessionId });
         }
+
         if (row.value.revokedAt !== null) {
           return yield* new SessionTokenRevokedError({
             sessionId: devAuth.sessionId,
             revokedAt: row.value.revokedAt,
           });
         }
+
         const observedAt = yield* DateTime.now;
+
         if (row.value.expiresAt.epochMilliseconds <= observedAt.epochMilliseconds) {
           return yield* new SessionTokenExpiredError({
             sessionId: devAuth.sessionId,
@@ -851,6 +928,7 @@ const make = Effect.gen(function* () {
             observedAt,
           });
         }
+
         return {
           sessionId: row.value.sessionId,
           token,
@@ -861,7 +939,9 @@ const make = Effect.gen(function* () {
           scopes: row.value.scopes,
         } satisfies VerifiedSession;
       }
+
       const [encodedPayload, signature] = token.split(".");
+
       if (!encodedPayload || !signature) {
         return yield* new MalformedSessionTokenError({});
       }
@@ -876,15 +956,18 @@ const make = Effect.gen(function* () {
 
       const observedAt = yield* DateTime.now;
       const expiresAt = DateTime.make(claims.exp);
+
       if (Option.isNone(expiresAt)) {
         return yield* new InvalidSessionExpirationClaimError({
           sessionId: claims.sid,
           expirationClaim: claims.exp,
         });
       }
+
       // A peer link's session renews while it is used and its token is never
       // reissued, so the session row holds its deadline, not the token.
       const rowHoldsDeadline = claims.plk === 1;
+
       if (!rowHoldsDeadline && claims.exp <= observedAt.epochMilliseconds) {
         return yield* new SessionTokenExpiredError({
           sessionId: claims.sid,
@@ -900,15 +983,18 @@ const make = Effect.gen(function* () {
             (cause) => new SessionCredentialVerificationError({ sessionId: claims.sid, cause }),
           ),
         );
+
       if (Option.isNone(row)) {
         return yield* new UnknownSessionTokenError({ sessionId: claims.sid });
       }
+
       if (row.value.revokedAt !== null) {
         return yield* new SessionTokenRevokedError({
           sessionId: claims.sid,
           revokedAt: row.value.revokedAt,
         });
       }
+
       if (
         rowHoldsDeadline &&
         row.value.expiresAt.epochMilliseconds <= observedAt.epochMilliseconds
@@ -920,7 +1006,7 @@ const make = Effect.gen(function* () {
         });
       }
 
-      return {
+      const verified: Types.Mutable<VerifiedSession> = {
         sessionId: claims.sid,
         token,
         method: claims.method,
@@ -928,16 +1014,22 @@ const make = Effect.gen(function* () {
         expiresAt: rowHoldsDeadline ? row.value.expiresAt : expiresAt.value,
         subject: claims.sub,
         scopes: row.value.scopes,
-        ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
-        ...(claims.rtc ? { runtimeModeCeiling: claims.rtc } : {}),
-        ...(claims.plk === 1 ? { peerLink: true as const } : {}),
-      } satisfies VerifiedSession;
+      };
+
+      if (claims.jkt) verified.proofKeyThumbprint = claims.jkt;
+
+      if (claims.rtc) verified.runtimeModeCeiling = claims.rtc;
+
+      if (claims.plk === 1) verified.peerLink = true;
+
+      return verified;
     },
   );
 
   const extend: SessionStore["Service"]["extend"] = Effect.fn("SessionStore.extend")(
     function* (sessionId, expiresAt, step) {
       const now = yield* DateTime.now;
+
       // The step is checked in the update, so of two uses that read the same expiry one writes.
       const extended = yield* authSessions.extend({
         sessionId,
@@ -945,8 +1037,10 @@ const make = Effect.gen(function* () {
         now,
         onlyIfExpiresBy: DateTime.subtract(expiresAt, { milliseconds: Duration.toMillis(step) }),
       });
+
       if (!extended) {
         const row = yield* authSessions.getById({ sessionId });
+
         return Option.filter(
           Option.map(row, (current) => current.expiresAt),
           (current) =>
@@ -954,8 +1048,11 @@ const make = Effect.gen(function* () {
             DateTime.isGreaterThan(current, now),
         );
       }
+
       const session = yield* loadActiveSession(sessionId);
+
       if (Option.isSome(session)) yield* emitUpsert(session.value);
+
       return Option.some(expiresAt);
     },
     (effect, sessionId) =>
@@ -968,19 +1065,24 @@ const make = Effect.gen(function* () {
   const renew: SessionStore["Service"]["renew"] = Effect.fn("SessionStore.renew")(
     function* (token, input) {
       const [encodedPayload, signature] = token.split(".");
+
       if (!encodedPayload || !signature) {
         return yield* new MalformedSessionTokenError({});
       }
+
       if (!(yield* signer.verify(encodedPayload, signature))) {
         return yield* new InvalidSessionTokenSignatureError({});
       }
+
       const claims = yield* decodeSessionClaims(base64UrlDecodeUtf8(encodedPayload)).pipe(
         Effect.mapError((cause) => new InvalidSessionTokenPayloadError({ cause })),
       );
+
       // The token's own expiry is ignored here: the session row's expiry is the renewal window.
       if (claims.rnw !== 1 || claims.jkt !== input.proofKeyThumbprint) {
         return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
       }
+
       const row = yield* authSessions
         .getById({ sessionId: claims.sid })
         .pipe(
@@ -988,16 +1090,20 @@ const make = Effect.gen(function* () {
             (cause) => new SessionCredentialVerificationError({ sessionId: claims.sid, cause }),
           ),
         );
+
       if (Option.isNone(row)) {
         return yield* new UnknownSessionTokenError({ sessionId: claims.sid });
       }
+
       if (row.value.revokedAt !== null) {
         return yield* new SessionTokenRevokedError({
           sessionId: claims.sid,
           revokedAt: row.value.revokedAt,
         });
       }
+
       const now = yield* DateTime.now;
+
       if (row.value.expiresAt.epochMilliseconds <= now.epochMilliseconds) {
         return yield* new SessionTokenExpiredError({
           sessionId: claims.sid,
@@ -1005,8 +1111,10 @@ const make = Effect.gen(function* () {
           observedAt: now,
         });
       }
+
       yield* input.consumeProof;
       const expiresAt = DateTime.add(now, { milliseconds: Duration.toMillis(input.ttl) });
+
       const extended = yield* authSessions
         .extend({
           sessionId: claims.sid,
@@ -1018,21 +1126,26 @@ const make = Effect.gen(function* () {
             (cause) => new SessionCredentialIssueError({ sessionId: claims.sid, cause }),
           ),
         );
+
       // A revoke can land between the read above and the update.
       if (!extended) {
         return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
       }
+
       const renewedToken = yield* signClaims({
         ...claims,
         iat: now.epochMilliseconds,
         exp: expiresAt.epochMilliseconds,
       });
+
       const session = yield* loadActiveSession(claims.sid).pipe(
         Effect.mapError(
           (cause) => new SessionCredentialVerificationError({ sessionId: claims.sid, cause }),
         ),
       );
+
       if (Option.isSome(session)) yield* emitUpsert(session.value);
+
       return {
         sessionId: claims.sid,
         token: renewedToken,
@@ -1046,22 +1159,28 @@ const make = Effect.gen(function* () {
   );
 
   const encodeWsClaims = Schema.encodeEffect(Schema.fromJsonString(WebSocketClaims));
+
   const issueWebSocketToken: SessionStore["Service"]["issueWebSocketToken"] = Effect.fn(
     "SessionStore.issueWebSocketToken",
   )(function* (sessionId, input) {
     const issuedAt = yield* DateTime.now;
+
     const expiresAt = DateTime.add(issuedAt, {
       milliseconds: Duration.toMillis(input?.ttl ?? DEFAULT_WEBSOCKET_TOKEN_TTL),
     });
-    const claims: WebSocketClaims = {
+
+    const claims: Types.Mutable<WebSocketClaims> = {
       v: 1,
       kind: "websocket",
       sid: sessionId,
-      ...(input?.audience ? { aud: input.audience } : {}),
-      ...(input?.proofKeyThumbprint ? { jkt: input.proofKeyThumbprint } : {}),
       iat: issuedAt.epochMilliseconds,
       exp: expiresAt.epochMilliseconds,
     };
+
+    if (input?.audience) claims.aud = input.audience;
+
+    if (input?.proofKeyThumbprint) claims.jkt = input.proofKeyThumbprint;
+
     const encodedPayload = yield* encodeWsClaims(claims).pipe(
       Effect.map(base64UrlEncode),
       Effect.mapError(
@@ -1076,7 +1195,9 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+
     const signature = yield* signer.sign(encodedPayload);
+
     return {
       token: `${encodedPayload}.${signature}`,
       expiresAt,
@@ -1087,6 +1208,7 @@ const make = Effect.gen(function* () {
     "SessionStore.verifyWebSocketToken",
   )(function* (token) {
     const [encodedPayload, signature] = token.split(".");
+
     if (!encodedPayload || !signature) {
       return yield* new MalformedWebSocketTokenError({});
     }
@@ -1098,18 +1220,21 @@ const make = Effect.gen(function* () {
     const claims = yield* decodeWebSocketClaims(base64UrlDecodeUtf8(encodedPayload)).pipe(
       Effect.mapError((cause) => new InvalidWebSocketTokenPayloadError({ cause })),
     );
+
     if (claims.sid.startsWith(REUSABLE_DEV_SESSION_PREFIX) && claims.sid !== devAuth?.sessionId) {
       return yield* new UnknownWebSocketSessionError({ sessionId: claims.sid });
     }
 
     const observedAt = yield* DateTime.now;
     const expiresAt = DateTime.make(claims.exp);
+
     if (Option.isNone(expiresAt)) {
       return yield* new InvalidSessionExpirationClaimError({
         sessionId: claims.sid,
         expirationClaim: claims.exp,
       });
     }
+
     if (claims.exp <= observedAt.epochMilliseconds) {
       return yield* new WebSocketTokenExpiredError({
         sessionId: claims.sid,
@@ -1125,9 +1250,11 @@ const make = Effect.gen(function* () {
           (cause) => new WebSocketTokenVerificationError({ sessionId: claims.sid, cause }),
         ),
       );
+
     if (Option.isNone(row)) {
       return yield* new UnknownWebSocketSessionError({ sessionId: claims.sid });
     }
+
     if (row.value.expiresAt.epochMilliseconds <= observedAt.epochMilliseconds) {
       return yield* new WebSocketSessionExpiredError({
         sessionId: claims.sid,
@@ -1135,6 +1262,7 @@ const make = Effect.gen(function* () {
         observedAt,
       });
     }
+
     if (row.value.revokedAt !== null) {
       return yield* new WebSocketSessionRevokedError({
         sessionId: claims.sid,
@@ -1142,7 +1270,7 @@ const make = Effect.gen(function* () {
       });
     }
 
-    return {
+    const ticket: Types.Mutable<VerifiedWebSocketTicket> = {
       sessionId: row.value.sessionId,
       token,
       method: row.value.method,
@@ -1150,15 +1278,20 @@ const make = Effect.gen(function* () {
       expiresAt: row.value.expiresAt,
       subject: row.value.subject,
       scopes: row.value.scopes,
-      ...(claims.aud ? { audience: claims.aud } : {}),
-      ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
-    } satisfies VerifiedWebSocketTicket;
+    };
+
+    if (claims.aud) ticket.audience = claims.aud;
+
+    if (claims.jkt) ticket.proofKeyThumbprint = claims.jkt;
+
+    return ticket;
   });
 
   const listActive: SessionStore["Service"]["listActive"] = Effect.fn("SessionStore.listActive")(
     function* () {
       const now = yield* DateTime.now;
       const connectedSessions = yield* Ref.get(connectedSessionsRef);
+
       const rows = yield* authSessions.listActive({
         now,
         connectedSessionIds: Array.from(connectedSessions.keys()),
@@ -1184,20 +1317,24 @@ const make = Effect.gen(function* () {
   const revoke: SessionStore["Service"]["revoke"] = Effect.fn("SessionStore.revoke")(
     function* (sessionId) {
       const revokedAt = yield* DateTime.now;
+
       const revoked = yield* authSessions
         .revoke({
           sessionId,
           revokedAt,
         })
         .pipe(Effect.mapError((cause) => new SessionRevocationError({ sessionId, cause })));
+
       if (revoked) {
         yield* Ref.update(connectedSessionsRef, (current) => {
           const next = new Map(current);
           next.delete(sessionId);
+
           return next;
         });
         yield* emitRemoved(sessionId);
       }
+
       return revoked;
     },
   );
@@ -1211,15 +1348,20 @@ const make = Effect.gen(function* () {
     "SessionStore.revokeByProofKey",
   )(function* (proofKeyThumbprint) {
     const revokedAt = yield* DateTime.now;
+
     const revokedSessionIds = yield* authSessions
       .revokeByProofKey({ proofKeyThumbprint, revokedAt })
       .pipe(Effect.mapError((cause) => new ProofKeySessionsError({ operation: "revoke", cause })));
+
     yield* Ref.update(connectedSessionsRef, (current) => {
       const next = new Map(current);
+
       for (const revokedSessionId of revokedSessionIds) next.delete(revokedSessionId);
+
       return next;
     });
     yield* Effect.forEach(revokedSessionIds, emitRemoved, { discard: true });
+
     return revokedSessionIds.length;
   });
 
@@ -1227,6 +1369,7 @@ const make = Effect.gen(function* () {
     "SessionStore.revokeAllExcept",
   )(function* (sessionId) {
     const revokedAt = yield* DateTime.now;
+
     const revokedSessionIds = yield* authSessions
       .revokeAllExcept({
         currentSessionId: sessionId,
@@ -1237,12 +1380,15 @@ const make = Effect.gen(function* () {
           (cause) => new OtherSessionsRevocationError({ currentSessionId: sessionId, cause }),
         ),
       );
+
     if (revokedSessionIds.length > 0) {
       yield* Ref.update(connectedSessionsRef, (current) => {
         const next = new Map(current);
+
         for (const revokedSessionId of revokedSessionIds) {
           next.delete(revokedSessionId);
         }
+
         return next;
       });
       yield* Effect.forEach(
@@ -1254,6 +1400,7 @@ const make = Effect.gen(function* () {
         },
       );
     }
+
     return revokedSessionIds.length;
   });
 
@@ -1265,6 +1412,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         // Subscribe before reading: revocation can race with the WebSocket upgrade.
         const subscription = yield* PubSub.subscribe(changesPubSub);
+
         const readRow = (id: AuthSessionId) =>
           authSessions
             .getById({ sessionId: id })
@@ -1273,8 +1421,11 @@ const make = Effect.gen(function* () {
                 (cause) => new SessionCredentialVerificationError({ sessionId: id, cause }),
               ),
             );
+
         const original = yield* readRow(sessionId);
+
         if (Option.isNone(original)) return;
+
         // Media tickets carry no proof key, so their streams follow the session's own.
         const renewalKey =
           proofKeyThumbprint ??
@@ -1287,31 +1438,41 @@ const make = Effect.gen(function* () {
                 ),
               ),
           );
+
         // Revoking any session the socket has used closes it. Events only wake this loop
         // and the rows decide: revocations are written before they are published, and
         // clientRemoved also reports an expired session losing its last socket.
         const chain = [sessionId];
+
         const nextRemoval = Effect.gen(function* () {
           while (true) {
             const change = yield* PubSub.take(subscription);
+
             if (change.type === "clientRemoved" && chain.includes(change.sessionId)) return;
           }
         });
+
         let current = original.value;
+
         while (true) {
           const rows = yield* Effect.forEach(chain, readRow);
+
           if (rows.some((row) => Option.isNone(row) || row.value.revokedAt !== null)) return;
           // Renewal moves a session's expiry in place, so the snapshot can be stale.
           const currentRow = rows.at(-1);
+
           if (currentRow !== undefined && Option.isSome(currentRow)) current = currentRow.value;
           const now = yield* DateTime.now;
           const remaining = current.expiresAt.epochMilliseconds - now.epochMilliseconds;
+
           if (remaining > 0) {
             yield* Effect.raceFirst(nextRemoval, Effect.sleep(Duration.millis(remaining)));
             continue;
           }
+
           // A renewal can land between the read above and the clock sample.
           const latest = yield* readRow(current.sessionId);
+
           if (
             Option.isSome(latest) &&
             latest.value.expiresAt.epochMilliseconds > current.expiresAt.epochMilliseconds
@@ -1319,10 +1480,13 @@ const make = Effect.gen(function* () {
             current = latest.value;
             continue;
           }
+
           const successorId =
             renewalKey === undefined ? undefined : latestSessionByProofKey.get(renewalKey);
+
           if (successorId === undefined || successorId === current.sessionId) return;
           const successor = yield* readRow(successorId);
+
           // The socket keeps its original scopes, so the renewal must still grant all of them.
           if (
             Option.isNone(successor) ||
@@ -1331,6 +1495,7 @@ const make = Effect.gen(function* () {
           ) {
             return;
           }
+
           chain.push(successorId);
           current = successor.value;
         }

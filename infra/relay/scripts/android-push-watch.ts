@@ -34,7 +34,7 @@ import * as WebCrypto from "../src/WebCrypto.ts";
 import * as FcmAssertionSigner from "../src/agentActivity/FcmAssertionSigner.ts";
 import * as FcmClient from "../src/agentActivity/FcmClient.ts";
 import * as FcmDeliveries from "../src/agentActivity/FcmDeliveries.ts";
-import { makeAggregateState } from "../src/agentActivity/agentActivityAggregate.ts";
+import { createAggregateState } from "../src/agentActivity/agentActivityAggregate.ts";
 
 const Device = Schema.Struct({
   token: Schema.NonEmptyString,
@@ -42,10 +42,12 @@ const Device = Schema.Struct({
   userId: Schema.NonEmptyString,
   packageName: Schema.NonEmptyString,
 });
+
 const Connection = Schema.Struct({
   wsUrl: Schema.NonEmptyString,
   bearerToken: Schema.NonEmptyString,
 });
+
 class WatchReadFileError extends Schema.TaggedError<WatchReadFileError>()("WatchReadFileError", {
   path: Schema.String,
   cause: Schema.Defect(),
@@ -54,12 +56,15 @@ class WatchReadFileError extends Schema.TaggedError<WatchReadFileError>()("Watch
     return `Could not read ${this.path}`;
   }
 }
+
 const readFile = (path: string) =>
   Effect.tryPromise({
     try: () => NodeFSP.readFile(path, "utf8"),
     catch: (cause) => new WatchReadFileError({ path, cause }),
   });
+
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
 class WatchUnregisteredDeviceError extends Schema.TaggedError<WatchUnregisteredDeviceError>()(
   "WatchUnregisteredDeviceError",
   {},
@@ -90,31 +95,32 @@ const preferences = {
 
 const main = Effect.gen(function* () {
   const [credentialsPath, devicePath, connectionPath] = process.argv.slice(2);
+
   if (!credentialsPath || !devicePath || !connectionPath) {
     return yield* Effect.logError(
       "Usage: node scripts/android-push-watch.ts <service-account.json> <device.json> <connection.json>",
     );
   }
+
   const credentials = yield* readFile(credentialsPath);
+
   const device = yield* readFile(devicePath).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Device))),
   );
+
   const connection = yield* readFile(connectionPath).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Connection))),
   );
-  const layerSocketConstructor = Layer.succeed(
-    Socket.WebSocketConstructor,
-    (url, protocols) =>
-      new NodeWS.WebSocket(url, protocols as string | string[] | undefined, {
-        headers: { authorization: `Bearer ${connection.bearerToken}` },
-      }) as unknown as globalThis.WebSocket,
-  );
+
   const layerProtocol = RpcClient.layerProtocolSocket().pipe(
     Layer.provide(
-      Socket.layerWebSocket(connection.wsUrl).pipe(Layer.provide(layerSocketConstructor)),
+      Socket.layerWebSocket(connection.wsUrl, {
+        headers: { authorization: `Bearer ${connection.bearerToken}` },
+      }).pipe(Layer.provide(NodeWS.layerWebSocketConstructor)),
     ),
     Layer.provide(RpcSerialization.layerJson),
   );
+
   const layerFcm = FcmClient.layer.pipe(
     Layer.provide(
       FcmAssertionSigner.layer.pipe(
@@ -140,6 +146,7 @@ const main = Effect.gen(function* () {
       ),
     ),
   );
+
   yield* Effect.gen(function* () {
     const rpc = yield* RpcClient.make(WsRpcGroup);
     const sender = yield* FcmClient.FcmClient;
@@ -158,7 +165,9 @@ const main = Effect.gen(function* () {
             case "snapshot":
               projects.clear();
               threads.clear();
+
               for (const project of item.snapshot.projects) projects.set(project.id, project);
+
               for (const thread of item.snapshot.threads) threads.set(thread.id, thread);
               break;
             case "project.updated":
@@ -174,33 +183,44 @@ const main = Effect.gen(function* () {
               threads.delete(item.threadId);
               break;
           }
+
           const next = new Map<string, RelayAgentActivityState>();
+
           for (const thread of threads.values()) {
             const project = projects.get(thread.projectId);
+
             if (!project || thread.archivedAt) continue;
+
             const state = projectThreadAwarenessV2({
               environmentId: config.environment.environmentId,
               project,
               thread,
             });
+
             if (state) next.set(thread.id, state);
           }
+
           const state = item.kind === "thread.updated" ? next.get(item.thread.id) : undefined;
           const previous = state ? states.get(state.threadId) : undefined;
           const now = yield* Clock.currentTimeMillis;
+
           const alert =
             state && state.phase !== previous?.phase && item.kind !== "snapshot"
               ? FcmDeliveries.androidAlertForState(state, preferences, now)
               : null;
-          const aggregate = makeAggregateState({
+
+          const aggregate = createAggregateState({
             activeStates: [...next.values()],
             terminalState: null,
             nowMs: now,
           });
+
           const active = (aggregate?.activeCount ?? 0) > 0;
           const same = encodeJson([...next.values()]) === encodeJson([...states.values()]);
           states = next;
+
           if ((!active && !previouslyActive && !alert) || (same && !alert)) return;
+
           const result = yield* sender.send({
             token: device.token,
             packageName: device.packageName,
@@ -213,6 +233,7 @@ const main = Effect.gen(function* () {
               ...alert,
             }),
           });
+
           if (result.unregistered) return yield* new WatchUnregisteredDeviceError({});
           previouslyActive = active;
           yield* Effect.logInfo(
@@ -229,6 +250,7 @@ NodeRuntime.runMain(
     Effect.scoped,
     Effect.catchCause((cause) => {
       const failure = Cause.findErrorOption(cause);
+
       return Effect.fail(
         Option.isSome(failure) && isWatchUnregisteredDeviceError(failure.value)
           ? failure.value

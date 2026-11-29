@@ -34,6 +34,7 @@ export function useThreadSettingsSheetPresentation(input: {
   const restorePendingRef = useRef(false);
   const lastStackTransitionFinishedAtRef = useRef(0);
   const dismissRestoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const clearDismissRestoreTimer = () => {
     if (dismissRestoreTimerRef.current !== null) {
       clearTimeout(dismissRestoreTimerRef.current);
@@ -73,6 +74,7 @@ export function useThreadSettingsSheetPresentation(input: {
 
         return;
       }
+
       setPhase("visible");
       onPresent();
     });
@@ -88,8 +90,10 @@ export function useThreadSettingsSheetPresentation(input: {
       if (focusRestoreIdRef.current !== focusRestoreId) {
         return;
       }
+
       if (isEditorFocusedRef.current || attemptsRemaining <= 0) {
         setPhase("closed");
+
         return;
       }
 
@@ -97,6 +101,7 @@ export function useThreadSettingsSheetPresentation(input: {
       editorRef.current?.focus();
       setTimeout(restoreFocus, 50);
     };
+
     requestAnimationFrame(restoreFocus);
   };
 
@@ -104,11 +109,14 @@ export function useThreadSettingsSheetPresentation(input: {
     if (!restorePendingRef.current) {
       return;
     }
+
     restorePendingRef.current = false;
     clearDismissRestoreTimer();
+
     if (isActiveRef.current) {
       return;
     }
+
     restoreEditorFocus();
   };
 
@@ -117,17 +125,22 @@ export function useThreadSettingsSheetPresentation(input: {
 
     if (!restoreFocusAfterDismissRef.current) {
       setPhase("closed");
+
       return;
     }
+
     // Keep the card expanded during focus handoff; hardware keyboards cannot hide a collapse with keyboard travel.
     setPhase("restoring");
     restoreFocusAfterDismissRef.current = false;
     restorePendingRef.current = true;
     clearDismissRestoreTimer();
+
     if (Date.now() - lastStackTransitionFinishedAtRef.current <= NATIVE_DISMISSAL_ECHO_WINDOW_MS) {
       runPendingDismissalRestore();
+
       return;
     }
+
     dismissRestoreTimerRef.current = setTimeout(() => {
       dismissRestoreTimerRef.current = null;
       runPendingDismissalRestore();

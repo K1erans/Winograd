@@ -18,6 +18,7 @@ import type {
   IssueListSort,
   IssueListState,
 } from "@t3tools/contracts";
+import { Match, type Types } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { use, useRef, useState, type ReactNode } from "react";
@@ -56,21 +57,25 @@ import { SavedViewsMenu } from "../layout/workspace/SavedViewsMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
 const DEFAULT_ISSUE_LIST_INPUT = { state: "open", involvement: "all", limit: 50 } as const;
+
 const STATES = {
   open: msg("Open", { $context: "issue state" }),
   closed: msg("Closed", { $context: "issue state" }),
   all: msg("All states"),
 } as const satisfies Record<IssueListState, string>;
+
 const INVOLVEMENT = {
   all: msg("Everyone", { $context: "issue filter" }),
   assigned: msg("Assigned to you"),
   authored: msg("Opened by you"),
   mentioned: msg("Mentioning you"),
 } as const satisfies Record<IssueInvolvement, string>;
+
 const SORTS = {
   updated: msg("Recently updated"),
   created: msg("Newest", { $context: "sort order" }),
 } as const satisfies Record<IssueListSort, string>;
+
 // A 12dp inset keeps 16dp chips concentric with Android's 28dp ScreenContent corner.
 const FILTER_ROW_STYLE =
   Platform.OS === "android"
@@ -84,6 +89,7 @@ function choices<Value extends string>(
   /** Prefixes the ids, for a menu that holds more than one set of choices. */
   field?: string,
 ) {
+  // SAFETY: the keys of a Record<Value, string> are exactly its Value ids.
   return (Object.entries(options) as Array<[Value, string]>).map(([id, title]) => ({
     id: field ? `${field}:${id}` : id,
     title: resolve(title),
@@ -119,8 +125,10 @@ export function IssuesScreen(
   const contentTopInset = useContentTopInset();
   // UIKit insets the list by its column's safe area, which this context can report as 0.
   const columnSafeBottom = useNativeColumnLayoutMetrics()?.safeArea.bottom;
+
   const bottomSafeArea =
     Platform.OS === "ios" ? (columnSafeBottom ?? insets.bottom) : insets.bottom;
+
   const listRef = useRef<LegendListRef>(null);
   const tab = workspace.state.tabs.issues;
   const [initialScrollOffset] = useState(() => workspace.getScrollOffset("issues"));
@@ -138,23 +146,32 @@ export function IssuesScreen(
   const [{ labels, assignee }, setFilters] = useAtom(issueListFiltersAtom);
   const { themeAppearance } = useAppearancePreferences();
   const [sort, setSort] = useState<IssueListSort>("updated");
-  const listInput: IssueListInput = {
+
+  const listInput: Types.Mutable<IssueListInput> = {
     ...DEFAULT_ISSUE_LIST_INPUT,
     state,
     involvement,
-    ...(query ? { query } : {}),
-    ...(labels.length > 0 ? { labels } : {}),
-    ...(assignee === null ? {} : { assignee: assignee.login }),
-    ...(sort === "updated" ? {} : { sort }),
   };
+
+  if (query) listInput.query = query;
+
+  if (labels.length > 0) listInput.labels = labels;
+
+  if (assignee !== null) listInput.assignee = assignee.login;
+
+  if (sort !== "updated") listInput.sort = sort;
+
   const capable = environments.filter(
     (environment) =>
       configs.get(environment.environmentId)?.environment.capabilities.issues === true,
   );
+
   const connected = capable.filter((environment) => environment.connectionState === "connected");
+
   const targets = connected
     .map((environment) => ({ environmentId: environment.environmentId, input: listInput }))
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
+
   const list = useIssueList(targets);
 
   const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
@@ -164,18 +181,22 @@ export function IssuesScreen(
   const loading = useRef(false);
   const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
   const moreFailure = [...held.values()].find((page) => page.moreFailure)?.moreFailure ?? null;
+
   const loadMore = async (retry = false) => {
     // With nothing to continue, the spinner and new pages would only re-fire onEndReached forever.
     if (loading.current || continuable.length === 0 || (moreFailure !== null && !retry)) return;
     loading.current = true;
     setLoadingMore(true);
+
     const loaded = await Promise.all(
       continuable.map(async ([environmentId, page]) => {
         const result = await loadPage({
           environmentId,
           input: { ...listInput, cursors: page.nextCursors },
         });
+
         const failure = AsyncResult.isFailure(result) ? squashAtomCommandFailure(result) : null;
+
         return [
           environmentId,
           continueIssuePage(
@@ -190,6 +211,7 @@ export function IssuesScreen(
         ] as const;
       }),
     );
+
     loading.current = false;
     setLoadingMore(false);
     setPages(new Map([...held, ...loaded]));
@@ -198,6 +220,7 @@ export function IssuesScreen(
   const groups = groupIssues(held, query, projects, sort);
   const entries = groups.flatMap((group) => group.rows).sort(issueOrder(sort));
   const filterScopes = issueFilterScopes(held, projects);
+
   const notices = [
     // An environment that failed while another answered: its issues are missing from the rows.
     ...(entries.length > 0 && list.error ? [list.error] : []),
@@ -215,6 +238,7 @@ export function IssuesScreen(
   const sidebar = props.sidebar === true || (primaryColumn !== null && paneRole === "sidebar");
   const selectedKey = props.selectedIssueKey ?? primaryColumn?.selectedIssueKey;
   const selectDetail = useSelectWorkspaceDetail();
+
   const selectIssue = (item: EnvironmentIssueEntry) => {
     Keyboard.dismiss();
     selectDetail({
@@ -230,6 +254,7 @@ export function IssuesScreen(
       },
     });
   };
+
   const scrollToTop = () =>
     void listRef.current?.scrollToOffset({ offset: -contentTopInset, animated: false });
 
@@ -239,6 +264,7 @@ export function IssuesScreen(
     sort !== "updated" ||
     labels.length > 0 ||
     assignee !== null;
+
   // The Android header's filter button opens every filter, as the pull request list's does.
   const headerMenu: PullRequestFilterMenu | null =
     Platform.OS === "android"
@@ -281,11 +307,25 @@ export function IssuesScreen(
           ],
           onSelect: (id) => {
             const [field, value] = id.split(":");
-            if (field === "state") setState(value as IssueListState);
-            if (field === "involvement") setInvolvement(value as IssueInvolvement);
-            if (field === "sort") setSort(value as IssueListSort);
+
+            if (field === "state") {
+              // SAFETY: choices() builds "state:" ids from the STATES keys.
+              setState(value as IssueListState);
+            }
+
+            if (field === "involvement") {
+              // SAFETY: choices() builds "involvement:" ids from the INVOLVEMENT keys.
+              setInvolvement(value as IssueInvolvement);
+            }
+
+            if (field === "sort") {
+              // SAFETY: choices() builds "sort:" ids from the SORTS keys.
+              setSort(value as IssueListSort);
+            }
+
             if (field === "labels" || field === "assignee")
               navigation.navigate("IssueFilterSearch", { kind: field, scopes: filterScopes });
+
             if (field === "reset") {
               setState("open");
               setInvolvement("all");
@@ -393,6 +433,7 @@ export function IssuesScreen(
                 accessibilityLabel={gt("Filter by state")}
                 actions={choices(STATES, state, messages)}
                 onSelect={(id) => {
+                  // SAFETY: choices() builds these ids from the STATES keys.
                   setState(id as IssueListState);
                   scrollToTop();
                 }}
@@ -403,18 +444,17 @@ export function IssuesScreen(
                 accessibilityLabel={gt("Filter by involvement")}
                 actions={choices(INVOLVEMENT, involvement, messages)}
                 onSelect={(id) => {
+                  // SAFETY: choices() builds these ids from the INVOLVEMENT keys.
                   setInvolvement(id as IssueInvolvement);
                   scrollToTop();
                 }}
               />
               <Chip
-                label={
-                  labels.length === 0
-                    ? gt("Labels")
-                    : labels.length === 1
-                      ? labels[0]!
-                      : gt("Labels {count}", { count: labels.length })
-                }
+                label={Match.value(labels.length).pipe(
+                  Match.when(0, () => gt("Labels")),
+                  Match.when(1, () => labels[0]!),
+                  Match.orElse((count) => gt("Labels {count}", { count })),
+                )}
                 selected={labels.length > 0}
                 trailingIcon="chevron.down"
                 glass
@@ -444,6 +484,7 @@ export function IssuesScreen(
                 accessibilityLabel={gt("Sort issues")}
                 actions={choices(SORTS, sort, messages)}
                 onSelect={(id) => {
+                  // SAFETY: choices() builds these ids from the SORTS keys.
                   setSort(id as IssueListSort);
                   scrollToTop();
                 }}
@@ -523,5 +564,6 @@ export function IssuesScreen(
       />
     </View>
   );
+
   return props.renderFrame ? props.renderFrame(headerMenu, content) : content;
 }

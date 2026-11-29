@@ -34,13 +34,14 @@ import {
   resolveBrowserProfiles,
   type BrowserImportSource,
   type PreviewAppearancePreference,
-  type PreviewViewportSetting,
+  PreviewViewportSetting,
 } from "@t3tools/contracts";
 import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { isValidSearchUrlTemplate } from "@t3tools/shared/preview";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
 import { MoreVertical, Plus as PlusIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
+import * as Predicate from "effect/Predicate";
 import { useRef, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
@@ -143,9 +144,11 @@ export async function clearBrowserProfileData(
 ): Promise<void> {
   const desktopEnvironmentIds = bridge === null ? [] : environmentIds;
   const serverEnvironmentIds = server?.environmentIds ?? [];
+
   if (desktopEnvironmentIds.length === 0 && serverEnvironmentIds.length === 0) {
     throw new Error(resolveNow(msg("Browser profile data is not available to clear.")));
   }
+
   await Promise.all([
     ...desktopEnvironmentIds.flatMap((environmentId) => [
       bridge!.clearCookies(environmentId, profileId),
@@ -190,7 +193,10 @@ class ProfileLimitReachedError extends Schema.TaggedError<ProfileLimitReachedErr
 const isProfileLimitReachedError = Schema.is(ProfileLimitReachedError);
 
 export const importFailureReason = (cause: unknown): BrowserImportFailureReason => {
-  const message = String((cause as { message?: unknown } | undefined)?.message ?? "");
+  const message = String(
+    (Predicate.hasProperty(cause, "message") ? cause.message : undefined) ?? "",
+  );
+
   return (
     BrowserImportFailureReason.literals.find((reason) => message.includes(`failed: ${reason}.`)) ??
     "readFailed"
@@ -202,7 +208,10 @@ export const importFailureReason = (cause: unknown): BrowserImportFailureReason 
  * message in its own prefixes, so the sentence is matched on the contract's wording.
  */
 export const importPolicyRefusal = (cause: unknown): string | undefined => {
-  const message = String((cause as { message?: unknown } | undefined)?.message ?? "");
+  const message = String(
+    (Predicate.hasProperty(cause, "message") ? cause.message : undefined) ?? "",
+  );
+
   return (
     /The managed policy at .* importing browser cookies is not allowed\./u.exec(message)?.[0] ??
     /(?:^|: )([^:]*'s policy does not allow importing browser cookies\.)/u.exec(message)?.[1]
@@ -222,6 +231,7 @@ async function importBrowserCookiesIntoTarget(
       sourceProfileDirectory: input.sourceProfileDirectory,
       targetProfileId: input.target.profileId,
     });
+
     if (
       input.target.kind === "existing" &&
       !resolveBrowserProfiles(getClientSettings().browserProfiles).some(
@@ -230,7 +240,9 @@ async function importBrowserCookiesIntoTarget(
     ) {
       return { kind: "blocked", reason: "readFailed" };
     }
+
     let targetName: string;
+
     if (input.target.kind === "new") {
       if (result.imported > 0) {
         try {
@@ -238,16 +250,22 @@ async function importBrowserCookiesIntoTarget(
             const existing = current.browserProfiles.find(
               (profile) => profile.id === input.target.profileId,
             );
+
             if (existing) return current;
+
             // The profile cap may be reached during import; enforce it against the updater's latest settings.
             if (current.browserProfiles.length >= BROWSER_PROFILE_MAX_COUNT) {
               throw new ProfileLimitReachedError();
             }
+
             const taken = new Set(
               resolveBrowserProfiles(current.browserProfiles).map((profile) => profile.name),
             );
+
             let name = source.name;
+
             for (let index = 2; taken.has(name); index += 1) name = `${source.name} ${index}`;
+
             return {
               ...current,
               browserProfiles: [
@@ -256,6 +274,7 @@ async function importBrowserCookiesIntoTarget(
               ],
             };
           });
+
           targetName =
             persisted.browserProfiles.find((profile) => profile.id === input.target.profileId)
               ?.name ?? source.name;
@@ -265,9 +284,11 @@ async function importBrowserCookiesIntoTarget(
           await clearBrowserProfileData(bridge, [environmentId], input.target.profileId).catch(
             () => undefined,
           );
+
           const reason = isProfileLimitReachedError(cause)
             ? "profileLimitReached"
             : "profileNotSaved";
+
           throw new Error(`Importing cookies from ${source.id} failed: ${reason}.`, { cause });
         }
       } else {
@@ -276,6 +297,7 @@ async function importBrowserCookiesIntoTarget(
     } else {
       targetName = input.target.name;
     }
+
     return {
       kind: "imported",
       imported: result.imported,
@@ -285,20 +307,26 @@ async function importBrowserCookiesIntoTarget(
     };
   } catch (cause) {
     const policyRefusal = importPolicyRefusal(cause);
+
     return policyRefusal !== undefined
       ? { kind: "blocked", reason: "readFailed", message: policyRefusal }
       : { kind: "blocked", reason: importFailureReason(cause) };
   }
 }
 
+const [FillViewport, FreeformViewport, PresetViewport] = PreviewViewportSetting.members;
+const isFillViewport = Schema.is(FillViewport);
+
 const viewportSelectValue = (viewport: PreviewViewportSetting): string => {
-  if (viewport._tag === "fill") return FILL_VALUE;
+  if (isFillViewport(viewport)) return FILL_VALUE;
+
   if (
-    viewport._tag === "preset" &&
+    Predicate.isTagged(viewport, "preset") &&
     PREVIEW_VIEWPORT_PRESETS.some((preset) => preset.id === viewport.presetId)
   ) {
     return viewport.presetId;
   }
+
   return RESPONSIVE_VALUE;
 };
 
@@ -308,8 +336,11 @@ const viewportSelectLabel = (
   resolve: MessageResolver,
 ): string => {
   const value = viewportSelectValue(viewport);
+
   if (value === FILL_VALUE) return resolve(msg("Fill panel"));
+
   if (value === RESPONSIVE_VALUE) return resolve(msg("Responsive"));
+
   return (
     PREVIEW_VIEWPORT_PRESETS.find((preset) => preset.id === value)?.label ??
     resolve(msg("Responsive"))
@@ -336,7 +367,8 @@ function BrowserViewportSetting({ disabled }: { readonly disabled: boolean }) {
   const viewport = useClientSettings((settings) => settings.browserDefaultViewport);
   const updateSettings = useUpdateScopedSettings();
 
-  const sized = viewport._tag === "fill" ? null : viewport;
+  const sized = isFillViewport(viewport) ? null : viewport;
+
   const presentedSize = {
     width: sized?.width ?? RESPONSIVE_SEED_SIZE.width,
     height: sized?.height ?? RESPONSIVE_SEED_SIZE.height,
@@ -345,27 +377,30 @@ function BrowserViewportSetting({ disabled }: { readonly disabled: boolean }) {
   const selectViewport = (value: string | null) => {
     if (value === FILL_VALUE) {
       updateSettings({ browserDefaultViewport: FILL_PREVIEW_VIEWPORT });
+
       return;
     }
+
     if (value === RESPONSIVE_VALUE) {
       updateSettings({
-        browserDefaultViewport: {
-          _tag: "freeform",
+        browserDefaultViewport: FreeformViewport.make({
           width: sized?.width ?? RESPONSIVE_SEED_SIZE.width,
           height: sized?.height ?? RESPONSIVE_SEED_SIZE.height,
-        },
+        }),
       });
+
       return;
     }
+
     const preset = PREVIEW_VIEWPORT_PRESETS.find((candidate) => candidate.id === value);
+
     if (!preset) return;
     updateSettings({
-      browserDefaultViewport: {
-        _tag: "preset",
+      browserDefaultViewport: PresetViewport.make({
         width: preset.width,
         height: preset.height,
         presetId: preset.id,
-      },
+      }),
     });
   };
 
@@ -373,9 +408,11 @@ function BrowserViewportSetting({ disabled }: { readonly disabled: boolean }) {
   const commitDimension = (axis: "width" | "height", value: number | null) => {
     if (value === null || !isValidDimension(value)) return;
     const next = { ...presentedSize, [axis]: value };
+
     if (next.width * next.height > PREVIEW_VIEWPORT_MAX_AREA) return;
+
     if (sized && next.width === sized.width && next.height === sized.height) return;
-    updateSettings({ browserDefaultViewport: { _tag: "freeform", ...next } });
+    updateSettings({ browserDefaultViewport: FreeformViewport.make(next) });
   };
 
   return (
@@ -528,6 +565,7 @@ function BrowserZoomSetting({ disabled }: { readonly disabled: boolean }) {
           value={String(zoomFactor)}
           onValueChange={(value) => {
             const next = PREVIEW_ZOOM_LEVELS.find((level) => String(level) === value);
+
             if (next !== undefined) updateSettings({ browserDefaultZoomFactor: next });
           }}
         >
@@ -607,6 +645,7 @@ function BrowserRecordingInputSettings({ disabled }: { readonly disabled: boolea
   const showKeys = useClientSettings((settings) => settings.browserRecordingShowKeyPresses);
   const showMouse = useClientSettings((settings) => settings.browserRecordingShowMousePresses);
   const updateSettings = useUpdateScopedSettings();
+
   return (
     <>
       <SettingsRow
@@ -672,6 +711,7 @@ function BrowserRecordingFrameRateSetting({ disabled }: { readonly disabled: boo
           value={String(frameRate)}
           onValueChange={(value) => {
             const next = BROWSER_RECORDING_FRAME_RATES.find((rate) => String(rate) === value);
+
             if (next !== undefined) {
               updateSettings({ browserRecordingFrameRate: next });
             }
@@ -701,6 +741,9 @@ const LINK_TARGET_LABELS: Readonly<Record<BrowserLinkTarget, string>> = {
   system: msg("Your default browser"),
   app: "Winograd",
 };
+
+// SAFETY: LINK_TARGET_LABELS is keyed by every BrowserLinkTarget and nothing else.
+const LINK_TARGETS = Object.keys(LINK_TARGET_LABELS) as ReadonlyArray<BrowserLinkTarget>;
 
 function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) {
   const searchableSetting = useSearchableSetting();
@@ -738,7 +781,7 @@ function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) 
             <SelectValue>{m(LINK_TARGET_LABELS[linkTarget])}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
-            {(Object.keys(LINK_TARGET_LABELS) as ReadonlyArray<BrowserLinkTarget>).map((target) => (
+            {LINK_TARGETS.map((target) => (
               <SelectItem hideIndicator key={target} value={target}>
                 {m(LINK_TARGET_LABELS[target])}
               </SelectItem>
@@ -792,6 +835,7 @@ function BrowserSearchEngineSetting() {
             value={engine}
             onValueChange={(value) => {
               const next = BrowserSearchEngine.literals.find((literal) => literal === value);
+
               if (next !== undefined) {
                 updateSettings({ browserSearchEngine: next });
               }
@@ -916,14 +960,18 @@ function DeviceIntegrationControls({
   const { scope, environments, connectedEnvironments } = useSettingsScope();
   const updateSettings = useUpdateScopedSettings();
   const projectScope = scope.kind === "project" || scope.kind === "checkout";
+
   const anyHubEnabled = connectedEnvironments.some(
     (environment) => environment.serverConfig?.settings.enableDeviceSupport,
   );
+
   const configure = useAtomCommand(deviceEnvironment.configure, { reportFailure: false });
   const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
+
   const [pending, setPending] = useState<
     "hub" | "check" | "agent" | "update-hub" | "update-agent" | null
   >(null);
+
   const { busy } = deviceHubReadiness(state);
 
   const update = async (
@@ -932,25 +980,32 @@ function DeviceIntegrationControls({
   ) => {
     if (!environmentId || !readEnvironmentScope(environmentId, AuthSettingsWriteScope)) return;
     setPending(kind);
+
     const results = await Promise.allSettled(
       environments.map(async (environment) => {
         if (environment.connection.phase !== "connected" || !environment.serverConfig) {
           throw new Error("Environment disconnected");
         }
+
         if (!readEnvironmentScope(environment.environmentId, AuthSettingsWriteScope)) {
           throw new Error("This connection cannot change device settings.");
         }
+
         return configure({
           environmentId: environment.environmentId,
-          input: { ...input, ...(input.enabled ? { onboardingCompleted: true } : {}) },
+          input: input.enabled ? { ...input, onboardingCompleted: true } : { ...input },
         });
       }),
     );
+
     setPending(null);
+
     const failed = environments.filter((_, index) => {
       const result = results[index];
-      return result?.status !== "fulfilled" || result.value._tag === "Failure";
+
+      return result?.status !== "fulfilled" || Predicate.isTagged(result.value, "Failure");
     });
+
     if (failed.length > 0) {
       toastManager.add({
         type: "error",
@@ -965,10 +1020,13 @@ function DeviceIntegrationControls({
   const [updateError, setUpdateError] = useState<{ tool: "hub" | "agent"; message: string } | null>(
     null,
   );
+
   const localTools = state.hosts.find((host) => host.kind === "local")?.tools;
+
   const versionActions = (tool: "hub" | "agent") => {
     const version = localTools?.[tool];
     const needsUpdate = version && !version.installedVersions.includes(version.requiredVersion);
+
     return (
       <div className="space-y-2">
         <div className="flex flex-wrap gap-2">
@@ -982,7 +1040,7 @@ function DeviceIntegrationControls({
                 setPending(`update-${tool}`);
                 void list({ environmentId, input: { updateTool: tool } })
                   .then((result) => {
-                    if (result._tag === "Failure")
+                    if (Predicate.isTagged(result, "Failure"))
                       setUpdateError({ tool, message: formatEnvironmentQueryError(result.cause) });
                   })
                   .finally(() => setPending(null));
@@ -1049,10 +1107,12 @@ function DeviceIntegrationControls({
               }
               aria-label={gt("Device hub")}
               onCheckedChange={(checked) =>
-                void update("hub", {
-                  enabled: Boolean(checked),
-                  ...(checked ? {} : { agentAccessEnabled: false }),
-                })
+                void update(
+                  "hub",
+                  checked
+                    ? { enabled: Boolean(checked) }
+                    : { enabled: Boolean(checked), agentAccessEnabled: false },
+                )
               }
             />
           </>
@@ -1203,25 +1263,31 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
   const primaryEnvironment = usePrimaryEnvironment();
   // Cookie import runs on this desktop, whose policy the primary environment reports.
   const messages = useMessages();
+
   const cookieImportDenial = managedCapabilityDenial(
     usePrimaryManagedPolicy(),
     "browserCookieImport",
     messages,
   );
+
   const [sources, setSources] = useState<ReadonlyArray<BrowserImportSource> | null>(null);
+
   const [importSession, setImportSession] = useState<{
     readonly source: BrowserImportSource;
     readonly environmentId: EnvironmentId;
     readonly environmentName: string;
   } | null>(null);
+
   const [profilePendingRemoval, setProfilePendingRemoval] = useState<BrowserProfile | null>(null);
   const [profilePendingClear, setProfilePendingClear] = useState<BrowserProfile | null>(null);
   const [profileRemovalError, setProfileRemovalError] = useState<string | null>(null);
   const [profileRemovalInFlight, setProfileRemovalInFlight] = useState(false);
   const serverConfigs = useServerConfigs();
+
   const runClearServerProfile = useAtomCommand(previewEnvironment.clearProfile, {
     reportFailure: false,
   });
+
   const serverProfileData: ServerProfileData = {
     environmentIds: environments
       .map((environment) => environment.environmentId)
@@ -1231,41 +1297,49 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
       ),
     clear: async (environmentId, profileId) => {
       const result = await runClearServerProfile({ environmentId, input: { profileId } });
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+
+      if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
     },
   };
+
   const removalAvailable = browserProfileRemovalAvailable(
     previewBridge !== null,
     environmentsReady,
     environments.length,
     serverProfileData.environmentIds.length,
   );
+
   const importInFlightRef = useRef(false);
   const [importInFlight, setImportInFlight] = useState(false);
   const profileWritesDisabled = disabled || !settingsHydrated;
 
   const profiles = resolveBrowserProfiles(userProfiles);
   const listedProfiles = profiles.filter((profile) => profile.kind !== "incognito");
+
   const resolvedDefaultId =
     findBrowserProfile(listedProfiles, defaultProfileId)?.id ?? DEFAULT_BROWSER_PROFILE_ID;
 
   const createProfile = (baseName: string) => {
     if (!settingsHydrated || importInFlightRef.current) return undefined;
     const currentProfiles = getClientSettings().browserProfiles;
+
     // Check live settings; repeated clicks before render can bypass the disabled control.
     if (currentProfiles.length >= BROWSER_PROFILE_MAX_COUNT) return undefined;
     const resolvedProfiles = resolveBrowserProfiles(currentProfiles);
     const taken = new Set(resolvedProfiles.map((profile) => profile.name));
     let name = baseName;
+
     for (let index = 2; taken.has(name); index += 1) name = `${baseName} ${index}`;
     const profile = { id: `profile-${randomUUID()}`, name, kind: "persistent" as const };
     updateSettings({ browserProfiles: [...currentProfiles, profile] });
+
     return profile;
   };
 
   const renameProfile = (id: string, next: string) => {
     if (!settingsHydrated || importInFlightRef.current) return;
     const name = next.trim().slice(0, BROWSER_PROFILE_NAME_MAX_LENGTH);
+
     if (name === "") return;
     const currentProfiles = getClientSettings().browserProfiles;
     updateSettings({
@@ -1277,14 +1351,17 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
 
   const clearProfileData = (id: string, name: string) => {
     if (!settingsHydrated || importInFlightRef.current) return;
+
     if (!removalAvailable) {
       toastManager.add({
         type: "error",
         title: gt("Could not clear {name}''s data", { name }),
         description: gt("You're not connected to a server yet."),
       });
+
       return;
     }
+
     void clearBrowserProfileData(
       previewBridge,
       environments.map((environment) => environment.environmentId),
@@ -1304,12 +1381,16 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
 
   const removeProfile = async (id: string) => {
     if (!settingsHydrated || importInFlightRef.current) return;
+
     if (!removalAvailable) {
       setProfileRemovalError(gt("Connect to an environment before removing this profile."));
+
       return;
     }
+
     setProfileRemovalError(null);
     setProfileRemovalInFlight(true);
+
     try {
       await clearBrowserProfileData(
         previewBridge,
@@ -1320,15 +1401,17 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
     } catch {
       setProfileRemovalError(gt("Profile data could not be deleted. Try again."));
       setProfileRemovalInFlight(false);
+
       return;
     }
+
     const currentSettings = getClientSettings();
-    updateSettings({
-      browserProfiles: currentSettings.browserProfiles.filter((profile) => profile.id !== id),
-      ...(currentSettings.browserDefaultProfileId === id
-        ? { browserDefaultProfileId: DEFAULT_BROWSER_PROFILE_ID }
-        : {}),
-    });
+    const browserProfiles = currentSettings.browserProfiles.filter((profile) => profile.id !== id);
+    updateSettings(
+      currentSettings.browserDefaultProfileId === id
+        ? { browserProfiles, browserDefaultProfileId: DEFAULT_BROWSER_PROFILE_ID }
+        : { browserProfiles },
+    );
     setProfileRemovalInFlight(false);
     setProfilePendingRemoval(null);
   };
@@ -1352,7 +1435,9 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
     input: { readonly sourceProfileDirectory: string; readonly target: WizardTarget },
   ): Promise<ImportOutcome> => {
     if (!previewBridge) return { kind: "blocked", reason: "sessionUnavailable" };
+
     if (!settingsHydrated) return { kind: "blocked", reason: "sessionUnavailable" };
+
     if (
       input.target.kind === "existing" &&
       !resolveBrowserProfiles(getClientSettings().browserProfiles).some(
@@ -1361,9 +1446,11 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
     ) {
       return { kind: "blocked", reason: "readFailed" };
     }
+
     if (importInFlightRef.current) return { kind: "blocked", reason: "readFailed" };
     importInFlightRef.current = true;
     setImportInFlight(true);
+
     return importBrowserCookiesIntoTarget(previewBridge, source, environmentId, input).finally(
       () => {
         importInFlightRef.current = false;
@@ -1376,9 +1463,11 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
     sourceId: BrowserImportSource["id"],
   ): Promise<BrowserImportSource | undefined> => {
     if (!previewBridge) return undefined;
+
     try {
       const latest = await previewBridge.listBrowserImportSources();
       setSources(latest);
+
       return latest.find((source) => source.id === sourceId);
     } catch {
       return undefined;
@@ -1472,6 +1561,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
         {listedProfiles.map((profile, index) => {
           const builtIn = isBuiltInBrowserProfileId(profile.id);
           const isDefault = profile.id === resolvedDefaultId;
+
           return (
             <div
               key={profile.id}

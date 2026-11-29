@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import type * as Types from "effect/Types";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
@@ -40,6 +41,7 @@ import { discoverFolders, mergeProjectFolders } from "../workspace/WorkspaceFold
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { type CliAuthLocationFlags, projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as RunningServer from "./runningServer.ts";
+import { Predicate } from "effect";
 
 type ProjectMutationTarget = {
   readonly id: ProjectId;
@@ -165,6 +167,7 @@ export const ProjectCommandError = Schema.Union([
   ProjectAlreadyExistsError,
   ProjectTooManyTrackedFoldersError,
 ]);
+
 export type ProjectCommandError = typeof ProjectCommandError.Type;
 
 /** Names a server's error answer; unanswered requests pass through for `changeState`. */
@@ -177,6 +180,7 @@ function projectCommandErrorFromServerAnswer<E>(cause: E) {
       cause,
     });
   }
+
   if (HttpClientError.isHttpClientError(cause) && cause.response !== undefined) {
     return new ProjectLiveServerUndeclaredStatusError({
       operation: "callLiveServer",
@@ -184,6 +188,7 @@ function projectCommandErrorFromServerAnswer<E>(cause: E) {
       cause,
     });
   }
+
   return cause;
 }
 
@@ -222,14 +227,17 @@ const normalizeWorkspaceRootForProjectCommand = Effect.fn(
   "normalizeWorkspaceRootForProjectCommand",
 )(function* (workspaceRoot: string) {
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
+
   if (workspaceRoot !== workspaceRoot.trimStart()) {
     const path = yield* Path.Path;
     const home = yield* HostProcess.HomeDirectory;
+
     if (path.parse(expandHomePath(workspaceRoot.trim(), home)).root === "") {
       // Resolving the relative argument first keeps its leading space inside the absolute path.
       return yield* workspacePaths.normalizeWorkspaceRoot(path.resolve(workspaceRoot.trimEnd()));
     }
   }
+
   return yield* workspacePaths.normalizeWorkspaceRoot(workspaceRoot);
 });
 
@@ -239,9 +247,11 @@ const resolveProjectTitle = Effect.fn("resolveProjectTitle")(function* (
 ) {
   if (explicitTitle !== undefined) {
     const trimmed = explicitTitle.trim();
+
     if (trimmed.length > 0) {
       return trimmed;
     }
+
     return yield* new ProjectTitleEmptyError({
       operation: "validateProjectTitle",
       title: explicitTitle,
@@ -250,6 +260,7 @@ const resolveProjectTitle = Effect.fn("resolveProjectTitle")(function* (
 
   const path = yield* Path.Path;
   const basename = path.basename(workspaceRoot).trim();
+
   return basename.length > 0 ? basename : "project";
 });
 
@@ -258,6 +269,7 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
   readonly identifier: string;
 }) {
   const trimmedIdentifier = input.identifier.trim();
+
   if (trimmedIdentifier.length === 0) {
     return yield* new ProjectIdentifierEmptyError({
       operation: "resolveProjectTarget",
@@ -267,6 +279,7 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
 
   const activeProjects = input.snapshot.projects.filter((project) => project.deletedAt === null);
   const exactIdMatch = activeProjects.find((project) => project.id === trimmedIdentifier);
+
   if (exactIdMatch) {
     return {
       id: exactIdMatch.id,
@@ -278,28 +291,36 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
   const normalizedWorkspaceRootResult = yield* Effect.result(
     normalizeWorkspaceRootForProjectCommand(input.identifier),
   );
+
   // A stored workspace path still identifies its project after the directory is gone, so a
   // relative or trailing-slash path resolves the same way it would while the directory exists.
-  const normalizedWorkspaceRoot =
-    normalizedWorkspaceRootResult._tag === "Success"
-      ? normalizedWorkspaceRootResult.success
-      : normalizedWorkspaceRootResult.failure.normalizedWorkspaceRoot;
+  const normalizedWorkspaceRoot = Predicate.isTagged(normalizedWorkspaceRootResult, "Success")
+    ? normalizedWorkspaceRootResult.success
+    : normalizedWorkspaceRootResult.failure.normalizedWorkspaceRoot;
 
   const exactWorkspaceMatch = activeProjects.find(
     (project) => project.workspaceRoot === normalizedWorkspaceRoot,
   );
 
   const resolved = exactWorkspaceMatch;
+
   if (!resolved) {
-    return yield* new ProjectNotFoundError({
-      operation: "resolveProjectTarget",
-      identifier: trimmedIdentifier,
-      activeProjectCount: activeProjects.length,
-      normalizedWorkspaceRoot,
-      ...(normalizedWorkspaceRootResult._tag === "Failure"
-        ? { cause: normalizedWorkspaceRootResult.failure }
-        : {}),
-    });
+    return yield* new ProjectNotFoundError(
+      Predicate.isTagged(normalizedWorkspaceRootResult, "Failure")
+        ? {
+            operation: "resolveProjectTarget",
+            identifier: trimmedIdentifier,
+            activeProjectCount: activeProjects.length,
+            normalizedWorkspaceRoot,
+            cause: normalizedWorkspaceRootResult.failure,
+          }
+        : {
+            operation: "resolveProjectTarget",
+            identifier: trimmedIdentifier,
+            activeProjectCount: activeProjects.length,
+            normalizedWorkspaceRoot,
+          },
+    );
   }
 
   return {
@@ -337,6 +358,7 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
         return yield* run({
           snapshot: yield* client.projects.snapshot({ headers: {} }),
           dispatch: (command) =>
+            // SAFETY: a ProjectMutation is the mutate endpoint's payload; only its client type differs.
             client.projects.mutate({ headers: {}, payload: command } as Parameters<
               typeof client.projects.mutate
             >[0]),
@@ -346,6 +368,7 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
         Effect.flatMap(({ layerProjectService }) =>
           Effect.gen(function* () {
             const projects = yield* ProjectService.ProjectService;
+
             return yield* run({
               snapshot: yield* projects.snapshot,
               dispatch: (command) =>
@@ -362,6 +385,7 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
         ),
       ),
     });
+
     yield* Console.log(output);
   }).pipe(
     Effect.scoped,
@@ -402,15 +426,19 @@ const projectAddCommand = Command.make("add", {
         ) => Effect.Effect<void, Error, FileSystem.FileSystem | HttpClient.HttpClient | Path.Path>;
       }) {
         const workspaceRoot = yield* normalizeWorkspaceRootForProjectCommand(flags.workspaceRoot);
+
         const existingProject = snapshot.projects.find(
           (project) => project.deletedAt === null && project.workspaceRoot === workspaceRoot,
         );
+
         const path = yield* Path.Path;
         const home = yield* HostProcess.HomeDirectory;
+
         const named = flags.track
           .map((folder) => {
             const resolved = path.resolve(expandHomePath(folder, home));
             const name = (path.basename(resolved) || resolved).trimStart();
+
             return {
               path: resolved,
               name: name.slice(0, splitsSurrogatePair(name, 128) ? 127 : 128).trim(),
@@ -419,18 +447,22 @@ const projectAddCommand = Command.make("add", {
           .filter(
             (folder, index, all) => all.findIndex((other) => other.path === folder.path) === index,
           );
+
         // Re-adding an archived project's folder restores it, matching the clients.
         if (existingProject?.archivedAt != null) {
           const title = Option.isSome(flags.title)
             ? yield* resolveProjectTitle(workspaceRoot, flags.title.value)
             : undefined;
+
           // An update replaces the whole list of added folders.
           const kept = (existingProject.trackedFolders ?? [])
             .filter((folder) => folder.discovered !== true)
             .map((folder) => ({ path: folder.path, name: folder.name }));
+
           const added = named.filter(
             (folder) => !kept.some((existing) => existing.path === folder.path),
           );
+
           if (kept.length + added.length > PROJECT_TRACKED_FOLDERS_MAX) {
             return yield* new ProjectTooManyTrackedFoldersError({
               operation: "addProject",
@@ -438,19 +470,27 @@ const projectAddCommand = Command.make("add", {
               max: PROJECT_TRACKED_FOLDERS_MAX,
             });
           }
-          yield* dispatch({
+
+          const unarchive: Types.Mutable<
+            Extract<ProjectCliDispatchCommand, { type: "project.update" }>
+          > = {
             type: "project.update",
             commandId: CommandId.make(yield* projectCommandUuid),
             projectId: existingProject.id,
             archived: false,
-            ...(title === undefined ? {} : { title }),
-            ...(added.length === 0 ? {} : { trackedFolders: [...kept, ...added] }),
-          });
+          };
+
+          if (title !== undefined) unarchive.title = title;
+
+          if (added.length > 0) unarchive.trackedFolders = [...kept, ...added];
+          yield* dispatch(unarchive);
           const unarchived = `Unarchived project ${existingProject.id} (${title ?? existingProject.title}) at ${workspaceRoot}.`;
+
           return added.length === 0
             ? unarchived
             : `${unarchived} It now also covers ${added.length} more ${added.length === 1 ? "folder" : "folders"}.`;
         }
+
         if (existingProject) {
           return yield* new ProjectAlreadyExistsError({
             operation: "addProject",
@@ -462,6 +502,7 @@ const projectAddCommand = Command.make("add", {
         const title = yield* resolveProjectTitle(workspaceRoot, Option.getOrUndefined(flags.title));
         // Found here, not by a running server: this command runs on the server's machine.
         const found = yield* discoverFolders(workspaceRoot);
+
         if (named.length > PROJECT_TRACKED_FOLDERS_MAX) {
           return yield* new ProjectTooManyTrackedFoldersError({
             operation: "addProject",
@@ -469,20 +510,33 @@ const projectAddCommand = Command.make("add", {
             max: PROJECT_TRACKED_FOLDERS_MAX,
           });
         }
+
         const trackedFolders = mergeProjectFolders(found, named);
         const projectId = ProjectId.make(yield* projectCommandUuid);
-        yield* dispatch({
-          type: "project.create",
-          commandId: CommandId.make(yield* projectCommandUuid),
-          projectId,
-          title,
-          workspaceRoot,
-          ...(trackedFolders.length === 0 ? {} : { trackedFolders }),
-        });
+        yield* dispatch(
+          trackedFolders.length === 0
+            ? {
+                type: "project.create",
+                commandId: CommandId.make(yield* projectCommandUuid),
+                projectId,
+                title,
+                workspaceRoot,
+              }
+            : {
+                type: "project.create",
+                commandId: CommandId.make(yield* projectCommandUuid),
+                projectId,
+                title,
+                workspaceRoot,
+                trackedFolders,
+              },
+        );
         const added = `Added project ${projectId} (${title}) at ${workspaceRoot}.`;
+
         if (trackedFolders.length > 0) {
           return `${added} It also covers ${trackedFolders.length} other ${trackedFolders.length === 1 ? "folder" : "folders"}.`;
         }
+
         return added;
       }),
     ),
@@ -516,12 +570,14 @@ const projectRemoveCommand = Command.make("remove", {
           snapshot,
           identifier: flags.project,
         });
+
         yield* dispatch({
           type: "project.delete",
           commandId: CommandId.make(yield* projectCommandUuid),
           projectId: project.id,
           force: flags.force,
         });
+
         return `Removed project ${project.id} (${project.title}).`;
       }),
     ),
@@ -552,7 +608,9 @@ const projectRenameCommand = Command.make("rename", {
           snapshot,
           identifier: flags.project,
         });
+
         const nextTitle = yield* resolveProjectTitle(project.workspaceRoot, flags.title);
+
         if (nextTitle === project.title) {
           return `Project ${project.id} is already named ${nextTitle}.`;
         }
@@ -563,6 +621,7 @@ const projectRenameCommand = Command.make("rename", {
           projectId: project.id,
           title: nextTitle,
         });
+
         return `Renamed project ${project.id} to ${nextTitle}.`;
       }),
     ),

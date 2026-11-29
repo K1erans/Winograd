@@ -15,15 +15,18 @@ let pendingRestart: Promise<boolean> | undefined;
 
 export const restart = Effect.fn("ElectronAudio.restart")(function* () {
   if ((yield* HostProcess.Platform) !== "linux") return false;
+
   return yield* Effect.tryPromise({
     try: () => {
       if (pendingRestart) return pendingRestart;
+
       const audio = app
         .getAppMetrics()
         .find(
           (metric) =>
             metric.type === "Utility" && metric.serviceName === "audio.mojom.AudioService",
         );
+
       if (!audio) return Promise.resolve(false);
       // A failed PulseAudio context survives new getUserMedia calls; Chromium reconnects when its utility exits.
       pendingRestart = new Promise<boolean>((resolve, reject) => {
@@ -31,17 +34,21 @@ export const restart = Effect.fn("ElectronAudio.restart")(function* () {
           clearTimeout(timer);
           app.removeListener("child-process-gone", onGone);
         };
+
         const onGone = (_event: Event, details: Details) => {
           if (details.type === "Utility" && details.serviceName === audio.serviceName) {
             cleanup();
             resolve(true);
           }
         };
+
         const timer = setTimeout(() => {
           cleanup();
           resolve(false);
         }, 5_000);
+
         app.on("child-process-gone", onGone);
+
         try {
           NodeProcess.kill(audio.pid, "SIGTERM");
         } catch (cause) {
@@ -51,6 +58,7 @@ export const restart = Effect.fn("ElectronAudio.restart")(function* () {
       }).finally(() => {
         pendingRestart = undefined;
       });
+
       return pendingRestart;
     },
     catch: (cause) => new AudioServiceRestartError({ cause }),

@@ -19,6 +19,7 @@ export function subagentGroupSummary(
   const active = members.some(
     ({ status }) => status === "pending" || status === "running" || status === "waiting",
   );
+
   return {
     label: active
       ? resolve(
@@ -52,6 +53,7 @@ export function summarizeSubagentStatuses(
   resolve: MFunctionType = mFallback,
 ): string {
   const counts = { working: 0, done: 0, failed: 0, stopped: 0, idle: 0 };
+
   for (const status of statuses) {
     if (status === "pending" || status === "running" || status === "waiting") counts.working += 1;
     else if (status === "completed") counts.done += 1;
@@ -59,6 +61,8 @@ export function summarizeSubagentStatuses(
     else if (status === "idle") counts.idle += 1;
     else counts.stopped += 1;
   }
+
+  // SAFETY: `counts` is the local literal above; its own keys are exactly its declared keys.
   return (Object.keys(counts) as Array<keyof typeof counts>)
     .filter((key) => counts[key] > 0)
     .map((key) => resolve(SUBAGENT_STATUS_COUNTS[key], { count: counts[key] }))
@@ -68,9 +72,11 @@ export function summarizeSubagentStatuses(
 export function formatSubagentDisplayTitle(title: string): string {
   const displayTitle = title.replace(/^Subagent:\s*/i, "");
   const path = /^\/root\/(?:[^/]+\/)*([^/]+)\/?$/u.exec(displayTitle);
+
   if (path === null) return displayTitle;
 
   const name = path[1]!.replace(/[_\s]+/gu, " ").trim();
+
   return name.replace(/(^|\s)\S/gu, (letter) => letter.toUpperCase()) || displayTitle;
 }
 
@@ -96,16 +102,21 @@ export function resolveSubagentMetadata(
   resolve: MFunctionType = mFallback,
 ) {
   const model = input.model?.trim() || input.modelSelection?.model.trim();
+
   const slug = input.provider
     ? resolveSelectableModel(input.provider.driver, model, input.provider.models)
     : model;
+
   const catalogModel = input.provider?.models.find((candidate) => candidate.slug === slug);
+
   const reportedLabel = catalogModel
     ? (resolveModelShortName(catalogModel, input.provider?.driver) ?? catalogModel.name)
     : model
       ? formatModelSlugName(model)
       : resolve(msg("Not reported"));
+
   const qualifier = catalogModel?.subProvider?.trim();
+
   const modelLabel = qualifier
     ? reportedLabel
         .replace(
@@ -117,8 +128,10 @@ export function resolveSubagentMetadata(
         )
         .trim() || reportedLabel
     : reportedLabel;
+
   const parentWorkspace = input.parentThread?.worktreePath ?? input.parentProject?.workspaceRoot;
   const childWorkspace = input.childThread?.worktreePath ?? input.childProject?.workspaceRoot;
+
   const workspace = [
     ...(input.parentThread &&
     input.childProject &&
@@ -143,6 +156,7 @@ export function resolveSubagentMetadata(
         ]
       : []),
   ];
+
   return { modelLabel, modelSlug: slug ?? model ?? null, workspace };
 }
 
@@ -155,33 +169,44 @@ export function subagentDetailPreview(input: {
   const preferred = terminal ? input.result : input.progress;
   const fallback = terminal ? input.progress : input.result;
   const detail = preferred?.trimStart() || fallback?.trimStart() || "";
+
   if (detail.length <= 280) return detail.trimEnd().replace(/\s+/gu, " ") || null;
   const whitespace = /\s+/uy;
   let compact = "";
+
   for (let index = 0; index < detail.length; index += 1) {
     whitespace.lastIndex = index;
     const gap = whitespace.exec(detail);
+
     if (gap) {
       index += gap[0].length;
+
       if (index === detail.length) break;
+
       if (compact.length > 0) compact += " ";
     }
+
     compact += detail[index];
+
     if (compact.length > 280) {
       let end = 280;
       const previous = compact.charCodeAt(end - 1);
       const next = compact.charCodeAt(end);
+
       if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
         end -= 1;
       }
+
       return `${compact.slice(0, end).trimEnd()}…`;
     }
   }
+
   return compact || null;
 }
 
 export function subagentCardDetail(detail: string | null | undefined): string | null {
   if (!detail || /^Child task ended with status\b/i.test(detail)) return null;
+
   return (
     detail
       .replace(/!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")

@@ -4,11 +4,13 @@ import { beforeEach, vi } from "vite-plus/test";
 
 const { values, getItemAsync, setItemAsync, uuidv4 } = vi.hoisted(() => {
   const values = new Map<string, string>();
+
   return {
     values,
     getItemAsync: vi.fn(async (key: string) => {
       const value = values.get(key) ?? null;
       await Promise.resolve();
+
       return value;
     }),
     setItemAsync: vi.fn(async (key: string, value: string) => {
@@ -19,6 +21,7 @@ const { values, getItemAsync, setItemAsync, uuidv4 } = vi.hoisted(() => {
 });
 
 vi.mock("expo-secure-store", () => ({ getItemAsync, setItemAsync }));
+
 vi.mock("expo-crypto", () => ({ randomUUID: uuidv4 }));
 
 import "../lib/uuid";
@@ -42,6 +45,7 @@ describe("mobile device identity", () => {
   it.effect("concurrent first-use callers share one persisted device identity", () =>
     Effect.gen(function* () {
       const storage = yield* makeStorage;
+
       const deviceIds = yield* Effect.all(
         [storage.loadOrCreateAgentAwarenessDeviceId, storage.loadOrCreateAgentAwarenessDeviceId],
         { concurrency: "unbounded" },

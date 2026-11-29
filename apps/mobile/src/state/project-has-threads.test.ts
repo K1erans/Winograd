@@ -17,16 +17,19 @@ const other = ProjectId.make("project-other");
 function setup() {
   const refs = Atom.make<ReadonlyMap<ProjectId, ReadonlyArray<string>>>(new Map());
   const older = Atom.make<{ readonly counts: ReadonlyMap<ProjectId, number> } | null>(null);
+
   const family = makeProjectHasThreadsAtom({
     threadRefsByProject: () => refs,
     olderSettled: () => older,
   });
+
   const registry = AtomRegistry.make();
   const onChange = vi.fn();
   const atom = family(environmentId)(mine);
   // Immediate, as useAtomValue reads the value when it subscribes.
   const unsubscribe = registry.subscribe(atom, onChange, { immediate: true });
   onChange.mockClear();
+
   return { registry, refs, older, atom, onChange, unsubscribe };
 }
 

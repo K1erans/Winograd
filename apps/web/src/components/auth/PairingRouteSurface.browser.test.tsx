@@ -6,12 +6,15 @@ import { render } from "../../../test/render";
 const state = vi.hoisted(() => ({ connect: vi.fn() }));
 
 vi.mock("../../connection/onboarding", () => ({ connectPairing: {} }));
+
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.connect }));
+
 vi.mock("../../environments/primary", () => ({
   peekPairingTokenFromUrl: () => null,
   stripPairingTokenFromUrl: () => undefined,
   submitServerAuthCredential: () => Promise.resolve(),
 }));
+
 vi.mock("../../hostedPairing", () => ({
   readHostedPairingRequest: () => ({ host: "backend.example.com", token: "one-time", label: "" }),
 }));

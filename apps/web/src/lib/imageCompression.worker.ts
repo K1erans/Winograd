@@ -4,6 +4,7 @@ import {
   type ImageSize,
   renderThumbnail,
 } from "./imageCanvas";
+import { Predicate } from "effect";
 
 export type ImageWorkerTask =
   | {
@@ -29,6 +30,7 @@ export type ImageWorkerResponse =
 function readAsDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
+    // SAFETY: readAsDataURL always loads a string result.
     reader.addEventListener("load", () => resolve(reader.result as string));
     reader.addEventListener("error", () => reject(reader.error));
     reader.readAsDataURL(blob);
@@ -37,11 +39,14 @@ function readAsDataUrl(blob: Blob): Promise<string> {
 
 async function encodeBitmap(task: Extract<ImageWorkerTask, { kind: "encode" }>) {
   const { bitmap, colorSpace, mimeType, quality } = task;
+
   try {
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
     const context = canvas.getContext("2d", { colorSpace });
+
     if (!context) throw new Error("2D canvas unavailable");
     context.drawImage(bitmap, 0, 0);
+
     return await encodeCanvasOnThisThread(canvas, colorSpace, quality, mimeType);
   } finally {
     bitmap.close();
@@ -50,7 +55,9 @@ async function encodeBitmap(task: Extract<ImageWorkerTask, { kind: "encode" }>) 
 
 async function run(task: ImageWorkerTask): Promise<ImageWorkerResults[ImageWorkerTask["kind"]]> {
   // Without a canvas here the shared helpers report "nothing to do"; the page must draw instead.
-  if (typeof OffscreenCanvas !== "function") throw new Error("OffscreenCanvas unavailable");
+  if (!Predicate.isFunction(globalThis.OffscreenCanvas))
+    throw new Error("OffscreenCanvas unavailable");
+
   switch (task.kind) {
     case "encode":
       return encodeBitmap(task);
@@ -58,6 +65,7 @@ async function run(task: ImageWorkerTask): Promise<ImageWorkerResults[ImageWorke
       return fitImageToMaxEdge(task.file, task.mimeType, task.quality, encodeCanvasOnThisThread);
     case "thumbnail": {
       const blob = await renderThumbnail(task.file, encodeCanvasOnThisThread);
+
       return blob ? readAsDataUrl(blob) : null;
     }
   }

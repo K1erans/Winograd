@@ -18,6 +18,7 @@ it.effect("keeps other sources running after a source defects", () =>
       Queue.offer(receipts, "broken").pipe(Effect.andThen(Effect.die("fixture failure"))),
     );
     yield* scheduler.register("healthy", Queue.offer(receipts, "healthy").pipe(Effect.asVoid));
+
     for (let tick = 0; tick < 3; tick += 1) {
       if (tick > 0) yield* TestClock.adjust("5 seconds");
       assert.deepEqual([yield* Queue.take(receipts), yield* Queue.take(receipts)].sort(), [
@@ -62,6 +63,7 @@ it.effect("unregisters closed sources and interrupts their in-flight work", () =
     const started = yield* Deferred.make<void>();
     const stopped = yield* Deferred.make<void>();
     const runs = yield* Ref.make(0);
+
     const registration = yield* Effect.scoped(
       scheduler
         .register(
@@ -74,6 +76,7 @@ it.effect("unregisters closed sources and interrupts their in-flight work", () =
         )
         .pipe(Effect.andThen(Effect.never)),
     ).pipe(Effect.forkChild);
+
     yield* Deferred.await(started);
     yield* Fiber.interrupt(registration);
     yield* Deferred.await(stopped);

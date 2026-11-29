@@ -4,15 +4,19 @@ import type { ServerProviderSkill } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import { parse as parseYamlDocument } from "yaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { Predicate, Match } from "effect";
 
 const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+
 const SKILL_MENTION_PATTERN =
   /(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?=\s|$)/gu;
+
 const HAS_SKILL_MENTION_PATTERN = new RegExp(SKILL_MENTION_PATTERN.source, "u");
 const SLASH_SKILL_PATTERN = /(?:^|\s)\/([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?=\s|$)/gu;
 const MAX_SKILL_DEPTH = 10;
@@ -46,6 +50,7 @@ class CursorSkillsProbeError extends Schema.TaggedError<CursorSkillsProbeError>(
 ) {
   override get message(): string {
     const location = this.cwd === undefined ? "" : ` for '${this.cwd}'`;
+
     return `Cursor skill discovery${location} was incomplete (${this.reason}).`;
   }
 }
@@ -58,16 +63,66 @@ const orUndefined = <A, R>(
     Effect.map((value): A | undefined => value),
     Effect.catchTags({
       PlatformError: (error) => {
-        if (error.reason._tag !== "NotFound" && budget) budget.incomplete = true;
+        if (!Predicate.isTagged(error.reason, "NotFound") && budget) budget.incomplete = true;
+
         return Effect.void.pipe(Effect.as(undefined));
       },
     }),
   );
 
-function parseFrontmatterBoolean(value: unknown): boolean | undefined {
-  if (typeof value === "boolean") return value;
-  if (typeof value === "number") return value === 1 ? true : value === 0 ? false : undefined;
-  if (typeof value !== "string") return undefined;
+interface MutableCursorSkillFrontmatter {
+  description?: string;
+  displayName?: string;
+  userInvocationOnly?: boolean;
+  userInvocable?: boolean;
+  cliVisible: boolean;
+}
+
+interface MutableServerProviderSkill {
+  name: string;
+  path: string;
+  scope: "user" | "project" | "system";
+  enabled: boolean;
+  displayName?: string;
+  description?: string;
+  userInvocationOnly?: boolean;
+  userInvocable?: boolean;
+}
+
+const FrontmatterBooleanScalar = Schema.Union([Schema.Boolean, Schema.Number, Schema.String]);
+
+const decodeFrontmatterDescription = Schema.decodeUnknownOption(
+  Schema.Struct({ description: Schema.String }),
+);
+
+const decodeFrontmatterName = Schema.decodeUnknownOption(Schema.Struct({ name: Schema.String }));
+
+const decodeFrontmatterDisableModelInvocation = Schema.decodeUnknownOption(
+  Schema.Struct({ "disable-model-invocation": FrontmatterBooleanScalar }),
+);
+
+const decodeFrontmatterUserInvocable = Schema.decodeUnknownOption(
+  Schema.Struct({ "user-invocable": FrontmatterBooleanScalar }),
+);
+
+const decodeFrontmatterMetadataSurfaces = Schema.decodeUnknownOption(
+  Schema.Struct({
+    metadata: Schema.Struct({
+      surfaces: Schema.Union([Schema.String, Schema.Array(Schema.Json)]),
+    }),
+  }),
+);
+
+function parseFrontmatterBoolean(value: boolean | number | string): boolean | undefined {
+  if (Predicate.isBoolean(value)) return value;
+
+  if (Predicate.isNumber(value))
+    return Match.value(value).pipe(
+      Match.when(1, () => true),
+      Match.when(0, () => false),
+      Match.orElse(() => undefined),
+    );
+
   switch (value.trim().toLowerCase()) {
     case "true":
     case "yes":
@@ -84,41 +139,68 @@ function parseFrontmatterBoolean(value: unknown): boolean | undefined {
 
 function parseSkillFrontmatter(contents: string): CursorSkillFrontmatter | undefined {
   const match = FRONTMATTER_PATTERN.exec(contents);
+
   if (!match) return { cliVisible: true };
 
   let parsed: unknown;
+
   try {
     parsed = parseYamlDocument(match[1] ?? "");
   } catch {
     return undefined;
   }
-  if (typeof parsed !== "object" || parsed === null) return undefined;
 
-  const record = parsed as Record<string, unknown>;
-  const metadata =
-    typeof record.metadata === "object" && record.metadata !== null
-      ? (record.metadata as Record<string, unknown>)
-      : undefined;
-  const rawSurfaces = metadata?.surfaces;
+  if (!Predicate.isObjectOrArray(parsed)) return undefined;
+
+  const decodedSurfaces = decodeFrontmatterMetadataSurfaces(parsed);
+
+  const rawSurfaces = Option.isSome(decodedSurfaces)
+    ? decodedSurfaces.value.metadata.surfaces
+    : undefined;
+
   const surfaces = Array.isArray(rawSurfaces)
-    ? rawSurfaces.filter((surface): surface is string => typeof surface === "string")
-    : typeof rawSurfaces === "string"
+    ? rawSurfaces.filter((surface): surface is string => Predicate.isString(surface))
+    : Predicate.isString(rawSurfaces)
       ? rawSurfaces.split(",")
       : [];
-  const description = typeof record.description === "string" ? record.description.trim() : "";
-  const displayName = typeof record.name === "string" ? record.name.trim() : "";
-  return {
+
+  const decodedDescription = decodeFrontmatterDescription(parsed);
+
+  const description = Option.isSome(decodedDescription)
+    ? decodedDescription.value.description.trim()
+    : "";
+
+  const decodedName = decodeFrontmatterName(parsed);
+  const displayName = Option.isSome(decodedName) ? decodedName.value.name.trim() : "";
+
+  const decodedDisableModelInvocation = decodeFrontmatterDisableModelInvocation(parsed);
+  const decodedUserInvocable = decodeFrontmatterUserInvocable(parsed);
+
+  const frontmatter: MutableCursorSkillFrontmatter = {
     cliVisible:
       surfaces.length === 0 || surfaces.some((surface) => surface.trim().toLowerCase() === "cli"),
-    ...(description ? { description } : {}),
-    ...(displayName ? { displayName } : {}),
-    ...(parseFrontmatterBoolean(record["disable-model-invocation"]) === true
-      ? { userInvocationOnly: true }
-      : {}),
-    ...(parseFrontmatterBoolean(record["user-invocable"]) === false
-      ? { userInvocable: false }
-      : {}),
   };
+
+  if (description) frontmatter.description = description;
+
+  if (displayName) frontmatter.displayName = displayName;
+
+  if (
+    Option.isSome(decodedDisableModelInvocation) &&
+    parseFrontmatterBoolean(decodedDisableModelInvocation.value["disable-model-invocation"]) ===
+      true
+  ) {
+    frontmatter.userInvocationOnly = true;
+  }
+
+  if (
+    Option.isSome(decodedUserInvocable) &&
+    parseFrontmatterBoolean(decodedUserInvocable.value["user-invocable"]) === false
+  ) {
+    frontmatter.userInvocable = false;
+  }
+
+  return frontmatter;
 }
 
 const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (input: {
@@ -130,9 +212,12 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const skills: ServerProviderSkill[] = [];
+
   if (input.budget.exhausted) return skills;
   const rootDirectory = yield* orUndefined(fileSystem.realPath(input.directory), input.budget);
+
   if (!rootDirectory) return skills;
+
   // Symlinked roots may share a tree; do not charge its scan budget twice.
   if (input.scannedRoots.has(rootDirectory)) return skills;
   input.scannedRoots.add(rootDirectory);
@@ -144,13 +229,17 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
   ): Effect.fn.Return<void, never> {
     if (input.budget.exhausted) return;
     const resolvedDirectory = yield* orUndefined(fileSystem.realPath(directory), input.budget);
+
     if (!resolvedDirectory) {
       return;
     }
+
     if (visitedDirectories.has(resolvedDirectory)) {
       return;
     }
+
     visitedDirectories.add(resolvedDirectory);
+
     // Outside-root symlinks expose only their own SKILL.md; never traverse the target tree.
     const insideRoot =
       resolvedDirectory === rootDirectory ||
@@ -158,69 +247,93 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
 
     if (input.budget.remainingStats === 0) {
       input.budget.exhausted = true;
+
       return;
     }
+
     input.budget.remainingStats -= 1;
     const skillPath = path.join(directory, "SKILL.md");
     const skillInfo = yield* orUndefined(fileSystem.stat(skillPath), input.budget);
+
     if (skillInfo?.type === "File") {
       let frontmatter: CursorSkillFrontmatter | undefined = { cliVisible: true };
+
       if (skillInfo.size <= MAX_SKILL_BYTES && skillInfo.size <= input.budget.remainingBytes) {
         const contents = yield* orUndefined(fileSystem.readFileString(skillPath));
+
         if (contents !== undefined) {
           input.budget.remainingBytes -= skillInfo.size;
           frontmatter = parseSkillFrontmatter(contents);
         }
       }
+
       const name = path.basename(directory).trim();
+
       if (frontmatter?.cliVisible && name) {
-        skills.push({
+        const skill: MutableServerProviderSkill = {
           name,
           path: skillPath,
           scope: input.scope,
           enabled: true,
-          ...(frontmatter.displayName && frontmatter.displayName !== name
-            ? { displayName: frontmatter.displayName }
-            : {}),
-          ...(frontmatter.description ? { description: frontmatter.description } : {}),
-          ...(frontmatter.userInvocationOnly ? { userInvocationOnly: true } : {}),
-          ...(frontmatter.userInvocable === false ? { userInvocable: false } : {}),
-        });
+        };
+
+        if (frontmatter.displayName && frontmatter.displayName !== name) {
+          skill.displayName = frontmatter.displayName;
+        }
+
+        if (frontmatter.description) skill.description = frontmatter.description;
+
+        if (frontmatter.userInvocationOnly) skill.userInvocationOnly = true;
+
+        if (frontmatter.userInvocable === false) skill.userInvocable = false;
+        skills.push(skill);
       }
     }
 
     if (!insideRoot) {
       return;
     }
+
     const entries = yield* orUndefined(fileSystem.readDirectory(directory), input.budget);
+
     if (!entries) {
       return;
     }
+
     for (const entry of [...entries].sort()) {
       // Installed dependencies can exhaust the shared budget and hide unrelated skills.
       if (entry === "node_modules") continue;
+
       // Files spend no directory budget, so a separate cap keeps a huge file tree bounded.
       if (input.budget.remainingStats === 0) {
         input.budget.exhausted = true;
+
         return;
       }
+
       input.budget.remainingStats -= 1;
       const child = path.join(directory, entry);
       const info = yield* orUndefined(fileSystem.stat(child), input.budget);
+
       // Only directories can hold skills, so only they spend the budget: a skill
       // shipping many ordinary files must not hide its siblings.
       if (info?.type !== "Directory") continue;
+
       if (depth >= MAX_SKILL_DEPTH) continue;
+
       if (input.budget.remainingEntries === 0) {
         input.budget.exhausted = true;
+
         return;
       }
+
       input.budget.remainingEntries -= 1;
       yield* visit(child, depth + 1);
     }
   });
 
   yield* visit(rootDirectory, 0);
+
   return skills;
 });
 
@@ -229,16 +342,19 @@ const inspectCursorSkills = Effect.fn("inspectCursorSkills")(function* (
   environment: NodeJS.ProcessEnv = process.env,
 ) {
   const path = yield* Path.Path;
+
   const userHome =
     environment.HOME?.trim() ||
     environment.USERPROFILE?.trim() ||
     (yield* HostProcess.HomeDirectory);
+
   const rootsBelow = (base: string, scope: "user" | "project") => [
     { directory: path.join(base, ".cursor", "skills"), scope },
     { directory: path.join(base, ".agents", "skills"), scope },
     { directory: path.join(base, ".codex", "skills"), scope },
     { directory: path.join(base, ".claude", "skills"), scope },
   ];
+
   const roots = [
     ...(cwd ? rootsBelow(cwd, "project") : []),
     ...rootsBelow(userHome, "user"),
@@ -247,6 +363,7 @@ const inspectCursorSkills = Effect.fn("inspectCursorSkills")(function* (
   ];
 
   const skillsByName = new Map<string, ServerProviderSkill>();
+
   const budget: CursorSkillScanBudget = {
     remainingEntries: MAX_SKILL_SCAN_ENTRIES,
     remainingStats: MAX_SKILL_SCAN_STATS,
@@ -254,14 +371,18 @@ const inspectCursorSkills = Effect.fn("inspectCursorSkills")(function* (
     exhausted: false,
     incomplete: false,
   };
+
   const scannedRoots = new Set<string>();
+
   for (const root of roots) {
     if (budget.exhausted) break;
     const skills = yield* discoverSkillsInRoot({ ...root, budget, scannedRoots });
+
     for (const skill of skills) {
       if (!skillsByName.has(skill.name)) skillsByName.set(skill.name, skill);
     }
   }
+
   return {
     skills: [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name)),
     failureReason: budget.exhausted
@@ -284,12 +405,13 @@ export const probeCursorSkills = Effect.fn("probeCursorSkills")(function* (
   environment: NodeJS.ProcessEnv = process.env,
 ) {
   const inspection = yield* inspectCursorSkills(cwd, environment);
+
   if (inspection.failureReason) {
-    return yield* new CursorSkillsProbeError({
-      reason: inspection.failureReason,
-      ...(cwd ? { cwd } : {}),
-    });
+    return yield* new CursorSkillsProbeError(
+      cwd ? { reason: inspection.failureReason, cwd } : { reason: inspection.failureReason },
+    );
   }
+
   return inspection.skills;
 });
 
@@ -318,9 +440,11 @@ export function appendCursorInvokedSkills(
   skills: ReadonlyArray<{ readonly name: string; readonly contents: string }>,
 ): string {
   if (skills.length === 0) return prompt;
+
   const blocks = skills.map(
     (skill) =>
       `<skill name="${skill.name}">\n${skill.contents.replace(FRONTMATTER_PATTERN, "").trim()}\n</skill>`,
   );
+
   return `${prompt}\n\nThe user invoked these skills. Follow their instructions:\n\n${blocks.join("\n\n")}`;
 }

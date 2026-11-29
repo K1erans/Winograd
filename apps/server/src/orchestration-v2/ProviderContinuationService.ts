@@ -21,6 +21,7 @@ const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
 
 function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
   const taskList = taskIds.join(", ");
+
   return taskIds.length === 1
     ? `Delegated task ${taskList} reached a terminal state. Use task_status with taskId ${taskList} to read the result.`
     : `Delegated tasks ${taskList} reached terminal states. Use task_status with each taskId to read the results.`;
@@ -34,9 +35,11 @@ function currentDelegatedCompletionDelivery(
 ) {
   const sourceRun = projection.runs.find((candidate) => candidate.id === completion.parentRunId);
   const delivery = sourceRun?.delegatedCompletion?.delivery;
+
   const alreadyDispatched = projection.messages.some(
     (message) => message.id === completion.messageId,
   );
+
   if (
     sourceRun?.delegatedCompletion?.disposition !== "open" ||
     delivery === null ||
@@ -47,6 +50,7 @@ function currentDelegatedCompletionDelivery(
   ) {
     return undefined;
   }
+
   return delivery;
 }
 
@@ -72,6 +76,7 @@ export const layer = Layer.effectDiscard(
         if (!current.has(key)) return current;
         const updated = new Map(current);
         updated.delete(key);
+
         return updated;
       });
 
@@ -80,6 +85,7 @@ export const layer = Layer.effectDiscard(
         const attempt = current.get(key) ?? 0;
         const updated = new Map(current);
         updated.set(key, attempt + 1);
+
         return [Math.min(100 * 2 ** Math.min(attempt, 6), 5_000), updated] as const;
       });
 
@@ -91,12 +97,15 @@ export const layer = Layer.effectDiscard(
         dispatched: Orchestrator.OrchestratorV2DispatchResult,
       ) {
         const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting;
+
         if (onRunEndedWithoutStarting === undefined) return;
+
         const runId = dispatched.storedEvents.flatMap(({ event }) =>
           event.type === "run.created" && event.payload.userMessageId === messageId
             ? [event.payload.id]
             : [],
         )[0];
+
         if (runId === undefined) return;
         yield* threads
           .streamStoredEventsFrom({
@@ -143,37 +152,47 @@ export const layer = Layer.effectDiscard(
                 : [request.delegatedCompletion.messageId],
           },
         );
+
         if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
           yield* Effect.logInfo("orchestration-v2.provider-continuation.thread-archived", {
             threadId: request.threadId,
             providerThreadId: request.providerThreadId,
           });
+
           if (request.delegatedCompletion !== undefined) {
             yield* clearRetryAttempt(
               delegatedCompletionRetryKey(request, request.delegatedCompletion),
             );
           }
+
           if (request.clearIfCurrent !== undefined) {
             yield* request.clearIfCurrent();
           } else if (request.dispatchIfCurrent !== undefined) {
             yield* request.dispatchIfCurrent(Effect.void);
           }
+
           return;
         }
+
         if (request.delegatedCompletion !== undefined) {
           const retryKey = delegatedCompletionRetryKey(request, request.delegatedCompletion);
+
           const delivery = currentDelegatedCompletionDelivery(
             projection,
             request.delegatedCompletion,
           );
+
           if (delivery === undefined) {
             yield* clearRetryAttempt(retryKey);
+
             return;
           }
+
           const commandId = yield* ids.allocate.command({
             fixtureName: "delegated-completion",
             commandName: "dispatch",
           });
+
           yield* threads
             .dispatch({
               type: "message.dispatch",
@@ -235,15 +254,19 @@ export const layer = Layer.effectDiscard(
               }),
             );
           yield* clearRetryAttempt(retryKey);
+
           return;
         }
+
         const messageId =
           request.messageId ??
           (yield* ids.allocate.message({
             threadId: request.threadId,
             ordinal: projection.messages.length + 1,
           }));
+
         const commandId = CommandId.make(`provider-continuation:${messageId}`);
+
         const dispatch = threads
           .dispatch({
             type: "message.dispatch",
@@ -263,6 +286,7 @@ export const layer = Layer.effectDiscard(
             creationSource: request.delivery === "message_text" ? "server" : "provider",
           })
           .pipe(Effect.tap((dispatched) => releaseIfNeverStarted(request, messageId, dispatched)));
+
         // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
         const logInstanceDisabled = (
           error: ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
@@ -277,14 +301,17 @@ export const layer = Layer.effectDiscard(
               request.clearIfCurrent !== undefined ? request.clearIfCurrent() : Effect.void,
             ),
           );
+
         if (request.dispatchIfCurrent === undefined) {
           yield* dispatch.pipe(
             Effect.catchTags({
               ThreadManagementProviderInstanceDisabledError: logInstanceDisabled,
             }),
           );
+
           return;
         }
+
         yield* request.dispatchIfCurrent(dispatch).pipe(
           Effect.catchTags({
             ThreadManagementProviderInstanceDisabledError: logInstanceDisabled,
@@ -303,12 +330,14 @@ export const layer = Layer.effectDiscard(
                 providerThreadId: request.providerThreadId,
                 cause,
               });
+
               if (request.delegatedCompletion !== undefined) {
                 const completion = request.delegatedCompletion;
                 const retryKey = delegatedCompletionRetryKey(request, completion);
                 const retryDelay = yield* nextRetryDelay(retryKey);
                 yield* Effect.gen(function* () {
                   yield* Effect.sleep(`${retryDelay} millis`);
+
                   const projection = yield* threads.getThreadRecords(
                     request.threadId,
                     ["messages", "runs", "providerTurns"],
@@ -319,6 +348,7 @@ export const layer = Layer.effectDiscard(
                           : [request.delegatedCompletion.messageId],
                     },
                   );
+
                   if (currentDelegatedCompletionDelivery(projection, completion) !== undefined) {
                     yield* requests.offer(request);
                   } else {

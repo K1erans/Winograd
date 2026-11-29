@@ -4,6 +4,7 @@ import {
   reviewDraftReplacement,
   type ReviewDraft,
 } from "./pullRequestReviewDrafts";
+
 const comment = {
   id: "one",
   path: "renamed.ts",
@@ -13,11 +14,13 @@ const comment = {
   headSha: "abc",
   code: "old line",
 };
+
 const draft: ReviewDraft = {
   summary: "Review",
   comment: "Separate PR comment",
   comments: [comment],
 };
+
 describe("mobile review draft recovery", () => {
   it("clears a submitted snapshot while retaining edits made during the request", () => {
     const current = {
@@ -28,6 +31,7 @@ describe("mobile review draft recovery", () => {
         { ...comment, id: "two" },
       ],
     };
+
     expect(clearSubmittedReview(current, draft)).toEqual(current);
     expect(clearSubmittedReview(draft, draft)).toEqual({
       summary: "",

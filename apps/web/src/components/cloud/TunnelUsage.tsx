@@ -21,6 +21,7 @@ export function tunnelUpgradeCopy(
   resolve: MessageResolver = m,
 ): string {
   const { pro, premier } = T3CHAT_PLAN_TUNNEL_LIMITS;
+
   switch (upgrade) {
     case "link":
       return resolve(
@@ -46,9 +47,9 @@ export function TunnelUsageMeterSkeleton() {
   return (
     <div aria-hidden className="flex max-w-sm flex-col gap-1.5">
       <div className="flex h-4 items-center">
-        <Skeleton shape="pill" className="h-3 w-32" />
+        <Skeleton variant="pill" className="h-3 w-32" />
       </div>
-      <Skeleton shape="pill" className="h-1.5 w-full" />
+      <Skeleton variant="pill" className="h-1.5 w-full" />
     </div>
   );
 }
@@ -68,6 +69,7 @@ export function TunnelUsageMeter({
   const gt = useGT();
   const full = used >= limit;
   const fill = full ? "bg-warning" : "bg-foreground/72";
+
   return (
     <div className={cn("flex max-w-sm flex-col gap-1.5", className)}>
       <div className="flex items-baseline justify-between gap-3 text-xs">
@@ -115,6 +117,7 @@ export function TunnelLimitAlert({
   readonly onManageTunnels: (() => void) | null;
 }) {
   const gt = useGT();
+
   const action =
     upgrade === "link" && onLinkT3Chat ? (
       <Button size="sm" onClick={onLinkT3Chat}>
@@ -132,6 +135,7 @@ export function TunnelLimitAlert({
         <T>Manage tunnels</T>
       </Button>
     ) : null;
+
   return (
     <Alert variant="warning">
       <TriangleAlertIcon />

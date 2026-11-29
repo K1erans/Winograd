@@ -27,6 +27,7 @@ const withTempHome = <A, E>(
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-home-owner-" });
     yield* fs.makeDirectory(`${home}/userdata`, { recursive: true });
+
     return yield* run(`${home}/userdata`).pipe(
       Effect.provide(
         DesktopEnvironment.layer({
@@ -57,6 +58,7 @@ const readOwnerWithRuntimeFile = (contents: string | undefined) =>
           contents,
         );
       }
+
       return yield* DesktopHomeOwner.readLiveHomeOwner();
     }),
   );
@@ -74,6 +76,7 @@ describe("DesktopHomeOwner.readLiveHomeOwner", () => {
           serverVersion: "1.2.3",
         }),
       );
+
       assert.deepStrictEqual(
         owner,
         Option.some({ pid: process.pid, port: 3790, serverVersion: "1.2.3" }),

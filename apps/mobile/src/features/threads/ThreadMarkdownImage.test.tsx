@@ -3,71 +3,110 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-type HandlerProps = Record<string, ((event: unknown) => void) | undefined>;
-type GestureHandlers = Record<string, (event: unknown, manager?: unknown) => void>;
+type FakeEventValue = number | string | boolean | FakeEvent | ReadonlyArray<FakeEventValue>;
+
+interface FakeEvent {
+  readonly [key: string]: FakeEventValue;
+}
+
+interface FakeGestureManager {
+  readonly fail: () => void;
+}
+
+type HandlerProps = Record<string, ((event: FakeEvent) => void) | undefined>;
+
+type GestureHandlers = Record<string, (event: FakeEvent, manager?: FakeGestureManager) => void>;
+
+interface FakeGesture {
+  readonly [method: string]: (callback: GestureHandlers[string]) => FakeGesture;
+}
+
+interface ContentStyle {
+  readonly transform?: Transform;
+}
+
+interface FrameStyle {
+  readonly width?: number;
+  readonly height?: number;
+}
+
 type Transform = [{ translateX: number }, { translateY: number }, { scale: number }];
 
 const harness = vi.hoisted(() => ({
   failImage: () => {},
   loadImage: (_event: { source: { width: number; height: number } }) => {},
   Passthrough: ({ children }: { children?: unknown }) => children,
+  // SAFETY: an empty seed widened to the values tests assign later.
   pressable: {} as HandlerProps,
+  // SAFETY: an empty seed widened to the values tests assign later.
   gestures: {} as Record<string, GestureHandlers>,
-  contentStyle: () => ({}) as { transform?: Transform },
+  contentStyle: (): ContentStyle => ({}),
 }));
 
 vi.mock("react-native", () => {
   const View = ({ children, style }: { children?: ReactNode; style?: unknown }) => (
     <div data-style={JSON.stringify(style)}>{children}</div>
   );
+
   return {
     Platform: { OS: "ios" },
     Pressable: (props: HandlerProps & { children?: ReactNode; style?: unknown }) => {
       harness.pressable = props;
+
       return <View style={props.style}>{props.children}</View>;
     },
     StyleSheet: { absoluteFill: {} },
     View,
   };
 });
+
 vi.mock("react-native-gesture-handler", () => {
   // Records each gesture's callbacks so a test can drive the worklets with native-shaped events.
   const builder = (kind: string) => () => {
     const handlers: GestureHandlers = {};
     harness.gestures[kind] = handlers;
-    const gesture: object = new Proxy(
+
+    const gesture: FakeGesture = new Proxy<FakeGesture>(
       {},
       {
         get: (_target, name) => (callback: GestureHandlers[string]) => {
-          if (typeof name === "string" && name.startsWith("on")) handlers[name] = callback;
+          if (Predicate.isString(name) && name.startsWith("on")) handlers[name] = callback;
+
           return gesture;
         },
       },
     );
+
     return gesture;
   };
+
   return {
     Gesture: { Pinch: builder("pinch"), Pan: builder("pan"), Simultaneous: () => ({}) },
     GestureDetector: ({ children }: { children?: ReactNode }) => children,
   };
 });
+
 vi.mock("react-native-reanimated", async () => {
   const { useState } = await import("react");
+
   return {
     default: { View: ({ children }: { children?: ReactNode }) => <div>{children}</div> },
     runOnJS: (callback: () => void) => callback,
     // Reads the UI-thread style on demand, as Reanimated would after a gesture frame.
-    useAnimatedStyle: (updater: () => { transform?: Transform }) => {
+    useAnimatedStyle: (updater: () => ContentStyle) => {
       harness.contentStyle = updater;
+
       return {};
     },
     useSharedValue: <T,>(initial: T) =>
       useState(() => {
         let value = initial;
+
         return { get: () => value, set: (next: T) => void (value = next) };
       })[0],
   };
 });
+
 vi.mock("expo-image", () => ({
   Image: (props: {
     onError: () => void;
@@ -75,25 +114,35 @@ vi.mock("expo-image", () => ({
   }) => {
     harness.failImage = props.onError;
     harness.loadImage = props.onLoad;
+
     return <img alt="" />;
   },
 }));
+
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
+
 vi.mock("react-native-svg", () => ({ parse: vi.fn(), SvgAst: () => null }));
+
 vi.mock("@t3tools/client-runtime/state/assets", () => ({ MISSING_FILE_ACCESS_MESSAGE: "" }));
+
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
+
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
+
 vi.mock("../../components/MediaActionsMenu", () => ({ MediaActionsMenu: harness.Passthrough }));
+
 vi.mock("../../components/ui/NativePresentation", () => ({
   PresentationSource: harness.Passthrough,
 }));
+
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
+
 vi.mock("../../state/assets", () => ({ useAssetUrlState: vi.fn() }));
 
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AtomRegistry } from "effect/reactivity";
 import { fetch } from "expo/fetch";
 import { parse } from "react-native-svg";
@@ -106,25 +155,31 @@ import {
   ThreadMarkdownImage,
   ThreadMarkdownImageView,
 } from "./ThreadMarkdownImage";
+import { Data, Predicate } from "effect";
+import type { AssetUrlState } from "../../state/asset-url-state";
+
+const [, MediaFileResource] = AssetResource.members;
 
 it("keeps the tapped workspace image fragment on its gallery page", async () => {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(document.createElement("div"));
   const environmentId = EnvironmentId.make("environment-1");
   const threadId = ThreadId.make("thread-1");
-  const resource = { _tag: "media-file", threadId, path: "/repo/./red.png" } as const;
+  const resource = MediaFileResource.make({ threadId, path: "/repo/./red.png" });
   const red = { kind: "image", environmentId, resource, srcFragment: "#detail" } as const;
+
   const blue = {
     kind: "image",
     environmentId,
     resource: { ...resource, path: "/repo/./blue.png" },
   } as const;
+
   const openPreview = vi.fn<(source: FilePreviewSource) => void>();
-  vi.mocked(useAssetUrlState).mockReturnValueOnce({
-    _tag: "Success",
-    url: "https://example.test/red.png",
-    expiresAt: 0,
-  });
+  vi.mocked(useAssetUrlState).mockReturnValueOnce(
+    Data.taggedEnum<AssetUrlState>().Success({ url: "https://example.test/red.png", expiresAt: 0 }),
+  );
+
   try {
     await act(async () =>
       root.render(
@@ -153,13 +208,16 @@ it("keeps the tapped workspace image fragment on its gallery page", async () => 
 });
 
 it("keeps the frame size when the same image reports a different decoded width", async () => {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
+
   const frameSize = () =>
     [...container.querySelectorAll<HTMLElement>("div[data-style]")]
-      .map((element) => JSON.parse(element.dataset.style ?? "null") as Record<string, unknown>)
-      .find((style) => typeof style?.width === "number");
+      .map((element): FrameStyle | null => JSON.parse(element.dataset.style ?? "null"))
+      .find((style) => Predicate.isNumber(style?.width));
+
   try {
     await act(async () =>
       root.render(
@@ -189,9 +247,11 @@ it("keeps the frame size when the same image reports a different decoded width",
 });
 
 it("retries a failed image once its URI comes back through null", async () => {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
+
   const view = (uri: string | null) => (
     <ThreadMarkdownImageView
       uri={uri}
@@ -201,6 +261,7 @@ it("retries a failed image once its URI comes back through null", async () => {
       onPressPreview={() => {}}
     />
   );
+
   try {
     await act(async () => root.render(view("https://example.test/a.png")));
     await act(async () => harness.failImage());
@@ -216,19 +277,25 @@ it("retries a failed image once its URI comes back through null", async () => {
 });
 
 it("fetches a failed SVG again on the next mount but keeps a parsed one", async () => {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
   // Microtask scheduling lets act() flush an unmounted atom's removal before the next render.
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
       queueMicrotask(task);
+
       return () => {};
     },
   });
+
   const fetchSvg = vi.mocked(fetch);
+  // SAFETY: the view only reads `props` from the parsed SVG element.
   vi.mocked(parse).mockReturnValue({ props: {} } as ReturnType<typeof parse>);
   const container = document.createElement("div");
   const root = createRoot(container);
   const uri = "https://example.test/a.svg";
+
   const view = (mounted: boolean) => (
     <RegistryContext.Provider value={registry}>
       {mounted ? (
@@ -243,12 +310,14 @@ it("fetches a failed SVG again on the next mount but keeps a parsed one", async 
       ) : null}
     </RegistryContext.Provider>
   );
+
   try {
     fetchSvg.mockRejectedValueOnce(new Error("offline"));
     await act(async () => root.render(view(true)));
     await vi.waitFor(() => expect(container.textContent).toContain("Image unavailable"));
 
     await act(async () => root.render(view(false)));
+    // SAFETY: the SVG loader only reads `ok`, `status` and `text()` from the response.
     fetchSvg.mockResolvedValue({ ok: true, status: 200, text: async () => "<svg />" } as never);
     await act(async () => root.render(view(true)));
     await vi.waitFor(() => expect(container.textContent).not.toContain("Image unavailable"));
@@ -265,20 +334,26 @@ it("fetches a failed SVG again on the next mount but keeps a parsed one", async 
 });
 
 it("does not parse an obsolete SVG response after its last reader unmounts", async () => {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
       queueMicrotask(task);
+
       return () => {};
     },
   });
+
   const root = createRoot(document.createElement("div"));
   const fetchSvg = vi.mocked(fetch);
   const parseSvg = vi.mocked(parse);
   fetchSvg.mockReset();
   parseSvg.mockClear();
   const body = Promise.withResolvers<string>();
+  // SAFETY: the SVG loader only reads `ok`, `status` and `text()` from the response.
   fetchSvg.mockResolvedValue({ ok: true, status: 200, text: () => body.promise } as never);
+
   try {
     await act(async () =>
       root.render(
@@ -308,14 +383,19 @@ it("does not parse an obsolete SVG response after its last reader unmounts", asy
 
 const zoom = () => {
   const [{ translateX }, { translateY }, { scale }] = harness.contentStyle().transform!;
+
   // Clamping at fit can yield -0, which is the same position.
   return { scale, x: translateX + 0, y: translateY + 0 };
 };
+
 const pinch = (phase: "onStart" | "onUpdate", focalX: number, focalY: number, scale: number) =>
   act(async () => harness.gestures.pinch![phase]!({ focalX, focalY, scale, numberOfPointers: 2 }));
+
 const endPinch = () => act(async () => harness.gestures.pinch!.onFinalize!({}));
+
 const layout = (width: number, height: number) =>
   act(async () => harness.pressable.onLayout?.({ nativeEvent: { layout: { width, height } } }));
+
 const markdownImage = (sourceKey: string, onPressPreview: () => void = () => {}) => (
   <MarkdownImageAvailableWidthContext value={345}>
     <ThreadMarkdownImageView
@@ -330,17 +410,21 @@ const markdownImage = (sourceKey: string, onPressPreview: () => void = () => {})
 );
 
 it("does not open the preview when a touch on the inline image pinches or pans it", async () => {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(document.createElement("div"));
   const onPressPreview = vi.fn();
+
   const touch = (fingers: number) =>
     act(async () =>
       harness.pressable.onTouchStart?.({
         nativeEvent: { touches: Array.from({ length: fingers }, () => ({})) },
       }),
     );
+
   const release = () =>
     act(async () => harness.pressable.onPress?.({ nativeEvent: { identifier: 1 } }));
+
   try {
     await act(async () => root.render(markdownImage("hero", onPressPreview)));
     await touch(1);
@@ -367,13 +451,17 @@ it("does not open the preview when a touch on the inline image pinches or pans i
 });
 
 it("zooms the inline image around the pinch and keeps it until the source or frame changes", async () => {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(document.createElement("div"));
+
   const touchPan = () => {
     const manager = { fail: vi.fn() };
     harness.gestures.pan!.onTouchesDown!({}, manager);
+
     return manager;
   };
+
   try {
     await act(async () => root.render(markdownImage("a")));
     // The frame center is (172.5, 101); the pinch is off center.
@@ -435,10 +523,13 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
       await endPinch();
       await act(async () => harness.gestures.pan!.onStart!({ translationX: 0, translationY: 0 }));
       await pinch("onStart", 150, 100, 1);
+
       const panUpdate = () =>
         act(async () => harness.gestures.pan!.onUpdate!({ translationX: 10, translationY: 0 }));
+
       if (panFirst) await panUpdate();
       await pinch("onUpdate", 150, 100, 1.5);
+
       if (!panFirst) await panUpdate();
       await endPinch();
       await act(async () => harness.gestures.pan!.onUpdate!({ translationX: 20, translationY: 0 }));

@@ -35,6 +35,7 @@ const FOLDED_SCRIPT_MASK = "linear-gradient(to bottom, black calc(100% - 1.75rem
 function scriptMarkdown(script: string) {
   const longestRun = Math.max(2, ...(script.match(/`+/g) ?? []).map((run) => run.length));
   const fence = "`".repeat(longestRun + 1);
+
   return `${fence}javascript\n${script.trimEnd()}\n${fence}`;
 }
 
@@ -49,6 +50,7 @@ export function WorkflowOpeningBlock(props: {
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(props.environmentId));
   const headline = workflowOpeningHeadline(opening, m);
   const phases = opening.group?.phases.filter((phase) => phase.members.length > 0) ?? [];
+
   const memberRow = (member: RuntimeSubagent) =>
     opening.providerInstanceId === null ? null : (
       <WorkflowMemberRow
@@ -61,6 +63,7 @@ export function WorkflowOpeningBlock(props: {
         onOpenThread={props.onOpenThread}
       />
     );
+
   return (
     <section
       aria-label={gt("Workflow started: {title}", { title: headline.title })}
@@ -122,6 +125,7 @@ function WorkflowMemberRow(props: {
   const { member } = props;
   const threadId = member.childThreadId;
   const failed = member.status === "failed";
+
   const detail = (
     isTerminalSubagentStatus(member.status)
       ? (member.error ?? member.result ?? member.progress)
@@ -130,8 +134,10 @@ function WorkflowMemberRow(props: {
     ?.replace(/`/g, "")
     .replace(/\s+/g, " ")
     .trim();
+
   const className =
     "group/subagent flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left";
+
   return (
     <li>
       <Tooltip>
@@ -216,6 +222,7 @@ function WorkflowScript(props: { readonly script: string }) {
   const revealRef = findRevealRef(() => setExpanded(true));
   const { ref: contentRef, tallEnough: canFold } = useTallEnoughToFold();
   const folded = canFold && !expanded;
+
   return (
     <div>
       <div

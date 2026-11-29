@@ -10,6 +10,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { threadKey } from "./entities.ts";
 import { hiddenThreadKeys, type TagFilteredEnvironment } from "./threadTagFilter.ts";
+import { Predicate } from "effect";
 
 export interface ArchivedSnapshotEntry {
   readonly environmentId: EnvironmentId;
@@ -23,7 +24,7 @@ export interface ArchivedThreadSnapshotsState {
 }
 
 const ARCHIVED_THREADS_ENVIRONMENT_KEY_SEPARATOR = "\u001f";
-const environmentIdOrder = Order.String as Order.Order<EnvironmentId>;
+const environmentIdOrder: Order.Order<EnvironmentId> = Order.String;
 
 export function makeArchivedThreadsEnvironmentKey(
   environmentIds: ReadonlyArray<EnvironmentId>,
@@ -37,6 +38,7 @@ function parseArchivedThreadsEnvironmentKey(key: string): ReadonlyArray<Environm
   if (key.length === 0) {
     return [];
   }
+
   return pipe(
     key.split(ARCHIVED_THREADS_ENVIRONMENT_KEY_SEPARATOR),
     Arr.map((environmentId) => EnvironmentId.make(environmentId)),
@@ -70,9 +72,11 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
         isLoading ||= result.waiting;
 
         const snapshot = AsyncResult.getOrElse(result, () => null);
+
         if (snapshot !== null) {
           snapshots.push({ environmentId, snapshot });
         }
+
         // A page that has not arrived still counts, so its tags apply to children elsewhere.
         environments.push({
           environmentId,
@@ -80,7 +84,7 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
           hiddenTags: get(options.hiddenThreadTagsAtom(environmentId)),
         });
 
-        if (error === null && result._tag === "Failure") {
+        if (error === null && Predicate.isTagged(result, "Failure")) {
           error = "Failed to load archived threads.";
         }
       }
@@ -88,13 +92,16 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
       // One pass over every environment's page, so archived tasks follow parents archived elsewhere.
       // Any connected machine may hide an unloaded parent, so the global flag decides, not the scope.
       const hidingAnywhere = get(options.anyEnvironmentHidingAtom);
+
       const hidden = hiddenThreadKeys(
         environments,
         get(options.hiddenThreadKeysAtom),
         hidingAnywhere ? new Set(get(options.liveThreadRefsAtom).map(threadKey)) : undefined,
         hidingAnywhere,
       );
+
       if (hidden.size === 0) return { snapshots, error, isLoading };
+
       return {
         snapshots: snapshots.map(({ environmentId, snapshot }) => ({
           environmentId,

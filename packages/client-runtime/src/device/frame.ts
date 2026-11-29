@@ -10,13 +10,17 @@ export function createCanvasFrameSink(
   return {
     present(source, width, height) {
       const context = canvas.getContext("2d");
+
       if (!context) return false;
+
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
       }
+
       context.drawImage(source, 0, 0, width, height);
       onFrame?.(width, height);
+
       return true;
     },
   };

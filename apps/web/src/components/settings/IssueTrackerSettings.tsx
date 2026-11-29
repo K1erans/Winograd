@@ -12,7 +12,7 @@ import {
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
-import { useState, type ElementType } from "react";
+import { createElement, useState, type ElementType } from "react";
 import type {
   EnvironmentId,
   IssueTrackerConnection,
@@ -37,14 +37,15 @@ import { Skeleton } from "../ui/skeleton";
 import { SecretInput } from "./SecretInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { Predicate } from "effect";
 
 type TrackerIcon = ElementType<{ className?: string }>;
 
 /** Web art per tracker kind; the server supplies everything else about a tracker. */
-const TRACKER_ICONS: Partial<Record<string, TrackerIcon>> = {
-  jira: JiraIcon,
-  linear: LinearIcon,
-};
+const TRACKER_ICONS = new Map<string, TrackerIcon>([
+  ["jira", JiraIcon],
+  ["linear", LinearIcon],
+]);
 
 /**
  * Standalone issue trackers for one environment: connect each with a credential, and bind the
@@ -55,13 +56,17 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   const title = gt("Issue trackers");
+
   const query = useEnvironmentQuery(
     issueTrackerEnvironment.connections({ environmentId, input: {} }),
   );
+
   const canAddAccounts =
     useServerConfigs().get(environmentId)?.environment.capabilities.issueTrackerAccounts === true;
+
   const trackers = query.data?.trackers ?? [];
   const accounts = query.data?.accounts ?? [];
+
   if (query.data === null && query.isPending) {
     return (
       <SettingsSection id={searchableSetting("issue-trackers").id} title={title}>
@@ -72,6 +77,7 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
       </SettingsSection>
     );
   }
+
   if (query.data === null && query.error !== null) {
     return (
       <SettingsSection id={searchableSetting("issue-trackers").id} title={title}>
@@ -87,13 +93,16 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
       </SettingsSection>
     );
   }
+
   if (trackers.length === 0) return null;
+
   return (
     <SettingsSection id={searchableSetting("issue-trackers").id} title={title}>
       {trackers.flatMap((tracker) => {
         const added = accounts.filter((account) => account.tracker === tracker.tracker);
         // Another account is added from the first one's row, which stays while any is connected.
         const canAddAccount = canAddAccounts && (tracker.connected || added.length > 0);
+
         return [tracker, ...added].map((account) => (
           <TrackerRow
             // Drafts belong to one environment; switching must not carry them over.
@@ -128,54 +137,68 @@ function TrackerRow({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const Icon = TRACKER_ICONS[tracker.tracker];
+  const Icon = TRACKER_ICONS.get(tracker.tracker);
   const canEdit = useAtomValue(issueTrackerEnvironment.connect.permissionAtom(environmentId));
+
   const connect = useAtomCommand(issueTrackerEnvironment.connect, {
     label: `connect ${tracker.displayName}`,
   });
+
   const [busy, setBusy] = useState(false);
+
   // Which form failed, so the new account's error is not shown under the saved one too.
   const [failure, setFailure] = useState<{
     readonly adding: boolean;
     readonly text: string;
   } | null>(null);
+
   const [isExpanded, setIsExpanded] = useState(false);
   const fields = tracker.credential.fields ?? [];
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(tracker.fields ?? {});
 
   const submit = async (token: string | null, values = drafts, addAccount = false) => {
     const missing = fields.find((field) => !values[field.key]?.trim());
+
     if (token !== null && missing !== undefined) {
       setFailure({
         adding: addAccount,
         text: gt("Enter the {field} first.", { field: missing.label.toLowerCase() }),
       });
+
       return false;
     }
+
     setBusy(true);
     setFailure(null);
+
     const result = await connect({
       environmentId,
-      input: {
-        tracker: tracker.tracker,
-        token,
-        ...(addAccount ? { addAccount } : { accountId: tracker.accountId }),
-        ...(token === null || fields.length === 0
-          ? {}
+      input:
+        token === null || fields.length === 0
+          ? {
+              tracker: tracker.tracker,
+              token,
+              ...(addAccount ? { addAccount } : { accountId: tracker.accountId }),
+            }
           : {
+              tracker: tracker.tracker,
+              token,
+              ...(addAccount ? { addAccount } : { accountId: tracker.accountId }),
               fields: Object.fromEntries(
                 fields.map((field) => [field.key, values[field.key]!.trim()]),
               ),
-            }),
-      },
+            },
     });
+
     setBusy(false);
-    if (result._tag === "Success") return true;
+
+    if (Predicate.isTagged(result, "Success")) return true;
     const error = squashAtomCommandFailure(result);
     setFailure({
       adding: addAccount,
       text: issueTrackerConnectFailure(error) ?? gt("The request failed."),
     });
+
     return false;
   };
 
@@ -189,7 +212,7 @@ function TrackerRow({
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="relative inline-flex size-5 shrink-0 items-center justify-center">
-              {Icon ? <Icon className="size-4.5 text-foreground/80" /> : null}
+              {Icon ? createElement(Icon, { className: "size-4.5 text-foreground/80" }) : null}
               <span
                 aria-hidden
                 className={cn(
@@ -329,16 +352,21 @@ function ProjectBindings({
 }) {
   const gt = useGT();
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
+
   const bind = useAtomCommand(issueTrackerEnvironment.bindProject, {
     label: `bind project to ${tracker.displayName}`,
   });
+
   const [picks, setPicks] = useState<Partial<Record<ProjectId, ReadonlyArray<string>>>>({});
   const [saving, setSaving] = useState(false);
   const held = Object.values(picks).some((scopes) => scopes !== undefined);
+
   if (held && !saving && !refreshing && !refreshFailed) setPicks({});
   const busy = saving || (held && refreshing);
+
   const bound = (projectId: ProjectId) =>
     picks[projectId] ?? boundIssueTrackerScopes(tracker, bindings[projectId]);
+
   if (projects.length === 0 || !hasIssueTrackerTeams(tracker, bindings)) return null;
 
   const change = async (projectId: ProjectId, scopes: ReadonlyArray<string>) => {
@@ -350,11 +378,14 @@ function ProjectBindings({
       ...current,
       [projectId]: boundIssueTrackerScopes(tracker, binding ?? undefined),
     }));
+
     const result = await bind({
       environmentId,
       input: issueTrackerBindInput(projectId, tracker, binding),
     });
-    if (result._tag !== "Success") setPicks((current) => ({ ...current, [projectId]: before }));
+
+    if (!Predicate.isTagged(result, "Success"))
+      setPicks((current) => ({ ...current, [projectId]: before }));
     setSaving(false);
   };
 
@@ -371,6 +402,7 @@ function ProjectBindings({
         // A project bound to another tracker or account keeps that binding; this picker shows it unbound.
         const value = bound(project.id);
         const options = issueTrackerScopeOptions(tracker, value);
+
         return (
           <SettingsRow
             key={project.id}
@@ -473,6 +505,7 @@ function AddAccountRow({
   const [adding, setAdding] = useState(false);
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
   const inputId = `issue-tracker-${tracker.tracker}-add-account`;
+
   if (!adding) {
     return (
       <SettingsRow
@@ -489,6 +522,7 @@ function AddAccountRow({
       />
     );
   }
+
   return (
     <>
       <CredentialFieldRows

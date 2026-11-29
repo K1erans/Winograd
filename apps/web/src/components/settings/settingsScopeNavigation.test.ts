@@ -12,6 +12,17 @@ import { resolveSettingsScope } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
 
 import { validateScheduledTasksSearch } from "./scheduledTasksSettings.logic";
+import { Predicate } from "effect";
+
+interface ProvidersUrlSearch {
+  readonly environmentId?: unknown;
+  readonly instanceId?: unknown;
+}
+
+interface ProvidersSearch {
+  environmentId?: EnvironmentId;
+  instanceId?: ProviderInstanceId;
+}
 
 const checkoutSearch = {
   project: "repository:t3code",
@@ -21,6 +32,7 @@ const checkoutSearch = {
 
 function createSettingsRouter(initialEntry = "/settings/general") {
   const root = createRootRoute();
+
   const settings = createRoute({
     getParentRoute: () => root,
     path: "settings",
@@ -32,27 +44,36 @@ function createSettingsRouter(initialEntry = "/settings/general") {
       }
     },
   });
+
   const general = createRoute({ getParentRoute: () => settings, path: "general" });
   const projects = createRoute({ getParentRoute: () => settings, path: "projects" });
   const integrations = createRoute({ getParentRoute: () => settings, path: "integrations" });
   const sourceControl = createRoute({ getParentRoute: () => settings, path: "source-control" });
+
   const providers = createRoute({
     getParentRoute: () => settings,
     path: "providers",
-    validateSearch: (raw: Record<string, unknown>) => ({
-      ...(typeof raw.environmentId === "string" && raw.environmentId.trim()
-        ? { environmentId: EnvironmentId.make(raw.environmentId) }
-        : {}),
-      ...(typeof raw.instanceId === "string" && raw.instanceId.trim()
-        ? { instanceId: ProviderInstanceId.make(raw.instanceId) }
-        : {}),
-    }),
+    validateSearch: (raw: ProvidersUrlSearch) => {
+      const search: ProvidersSearch = {};
+
+      if (Predicate.isString(raw.environmentId) && raw.environmentId.trim()) {
+        search.environmentId = EnvironmentId.make(raw.environmentId);
+      }
+
+      if (Predicate.isString(raw.instanceId) && raw.instanceId.trim()) {
+        search.instanceId = ProviderInstanceId.make(raw.instanceId);
+      }
+
+      return search;
+    },
   });
+
   const scheduledTasks = createRoute({
     getParentRoute: () => settings,
     path: "scheduled-tasks",
     validateSearch: validateScheduledTasksSearch,
   });
+
   const legacyProject = createRoute({
     getParentRoute: () => root,
     path: "projects/$projectKey",
@@ -64,6 +85,7 @@ function createSettingsRouter(initialEntry = "/settings/general") {
       });
     },
   });
+
   return createRouter({
     routeTree: root.addChildren([
       settings.addChildren([
@@ -140,6 +162,7 @@ describe("settings scope navigation", () => {
         machine: "another-server",
         checkout: "another-server:/home/user/Another checkout",
       };
+
       await router.navigate({
         from: "/settings",
         to: router.state.location.pathname,
@@ -175,6 +198,7 @@ describe("settings scope navigation", () => {
     const router = createSettingsRouter(
       "/settings/providers?environmentId=provider-server&instanceId=codex-work",
     );
+
     await router.load();
     await router.navigate({ to: "/settings/general" });
     expect(router.state.location.search).toEqual({ machine: "provider-server" });

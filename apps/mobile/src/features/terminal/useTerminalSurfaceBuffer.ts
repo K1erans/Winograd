@@ -10,8 +10,10 @@ export function useTerminalSurfaceBuffer({
 }): string {
   const [snapshot, setSnapshot] = useState({ terminalKey, buffer: buffer ?? "" });
   const currentBuffer = buffer ?? (snapshot.terminalKey === terminalKey ? snapshot.buffer : "");
+
   if (snapshot.terminalKey !== terminalKey || snapshot.buffer !== currentBuffer) {
     setSnapshot({ terminalKey, buffer: currentBuffer });
   }
+
   return currentBuffer;
 }

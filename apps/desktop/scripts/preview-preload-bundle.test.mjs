@@ -10,12 +10,15 @@ import desktopConfig from "../vite.config.ts";
 
 it("gives the page's world a function that runs without the preload's scope", async () => {
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-preview-preload-"));
+
   try {
     assert.ok(Array.isArray(desktopConfig.pack));
+
     const packConfig = desktopConfig.pack.find(
       (config) =>
         Array.isArray(config.entry) && config.entry.includes("src/preview-pick-preload.ts"),
     );
+
     assert.ok(packConfig);
     await build({
       ...packConfig,
@@ -25,21 +28,25 @@ it("gives the page's world a function that runs without the preload's scope", as
       sourcemap: false,
       logLevel: "silent",
     });
+
     const source = await NodeFSP.readFile(
       NodePath.join(directory, "preview-pick-preload.cjs"),
       "utf8",
     );
 
     const executions = [];
+
     const electron = {
       contextBridge: {
         executeInMainWorld: (execution) => {
           executions.push(execution);
+
           return { elementContext: async () => null };
         },
       },
       ipcRenderer: { on: () => {}, off: () => {}, send: () => {}, sendToHost: () => {} },
     };
+
     const preload = new JSDOM("<!doctype html>", { runScripts: "outside-only" });
     NodeVM.runInContext(
       source,
@@ -47,6 +54,7 @@ it("gives the page's world a function that runs without the preload's scope", as
         process: { argv: [] },
         require: (specifier) => {
           assert.equal(specifier, "electron");
+
           return electron;
         },
       }),
@@ -59,10 +67,13 @@ it("gives the page's world a function that runs without the preload's scope", as
       // React Grab binds requestAnimationFrame while it loads.
       pretendToBeVisual: true,
     });
+
     const install = NodeVM.runInContext(`(${executions[0].func})`, page.getInternalVMContext());
+
     const context = await install(...executions[0].args).elementContext(
       page.window.document.getElementById("target"),
     );
+
     assert.equal(context.selector, "#target");
   } finally {
     await NodeFSP.rm(directory, { recursive: true, force: true });

@@ -40,24 +40,30 @@ import {
   type ProviderMaintenanceCapabilities,
 } from "./maintenanceResolver.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import { Predicate, Match } from "effect";
 
 const driver = (value: string) => ProviderDriverKind.make(value);
+
 // Shell stubs use POSIX paths; Windows temp paths cannot split on colon.
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
+
 const makeTempDir = (name: string) =>
   SecureRandom.SecureRandom.pipe(
     Effect.flatMap((random) => random.uuidV4()),
     Effect.map((id) => NodePath.join(NodeFS.realpathSync(NodeOS.tmpdir()), `${name}-${id}`)),
   );
+
 const isNativeTestCommandPath =
   (expectedPathSegment: string) =>
   (commandPath: string): boolean =>
     normalizeCommandPath(commandPath).includes(expectedPathSegment);
+
 const packageToolUpdate = makePackageManagedProviderMaintenanceResolver({
   provider: driver("packageTool"),
   npmPackageName: "@example/package-tool",
   nativeUpdate: null,
 });
+
 const nativePackageToolUpdate = makePackageManagedProviderMaintenanceResolver({
   provider: driver("nativePackageTool"),
   npmPackageName: "@example/native-package-tool",
@@ -66,6 +72,7 @@ const nativePackageToolUpdate = makePackageManagedProviderMaintenanceResolver({
     isCommandPath: isNativeTestCommandPath("/.local/bin/native-package-tool"),
   },
 });
+
 const bunOutdatedTable = (row: string) => [
   "|-------------------------------------------------------|",
   "| Package               | Current | Update | Latest   |",
@@ -74,12 +81,14 @@ const bunOutdatedTable = (row: string) => [
   "|-------------------------------------------------------|",
   "Note: The * indicates that version isn't true latest due to minimum release age",
 ];
+
 const miseToolUpdate = makePackageManagedProviderMaintenanceResolver({
   provider: driver("packageTool"),
   npmPackageName: "@example/package-tool",
   mise: { tool: "package-tool" },
   nativeUpdate: null,
 });
+
 const installedPackageToolProvider: ServerProvider = {
   instanceId: ProviderInstanceId.make("packageTool"),
   driver: driver("packageTool"),
@@ -93,6 +102,7 @@ const installedPackageToolProvider: ServerProvider = {
   slashCommands: [],
   skills: [],
 };
+
 const manualPackageTool: ProviderMaintenanceCapabilities = {
   provider: driver("packageTool"),
   packageName: "@example/package-tool",
@@ -111,6 +121,7 @@ function linkIntoPackage(tempDir: string, name: string, packageSegments: Readonl
   const link = NodePath.join(tempDir, "bin", name);
   NodeFS.mkdirSync(NodePath.dirname(link), { recursive: true });
   NodeFS.symlinkSync(target, link);
+
   return link;
 }
 
@@ -123,10 +134,12 @@ function stdoutSpawner(
   exitCodeOf: (args: ReadonlyArray<string>) => number = () => 0,
 ) {
   return ChildProcessSpawner.make((command) => {
-    const { command: executable, args } = command as unknown as {
+    // SAFETY: the resolver spawns only standard commands whose arguments are plain strings.
+    const { command: executable, args } = command as {
       readonly command: string;
       readonly args: ReadonlyArray<string>;
     };
+
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
@@ -157,29 +170,34 @@ function miseSpawner(
   spawned: Array<ReadonlyArray<string>>,
 ) {
   return ChildProcessSpawner.make((command) => {
-    const { command: executable, args } = command as unknown as {
+    // SAFETY: the resolver spawns only standard commands whose arguments are plain strings.
+    const { command: executable, args } = command as {
       readonly command: string;
       readonly args: ReadonlyArray<string>;
     };
+
     spawned.push([executable, ...args]);
     const latest = answers.latest ?? "";
     const hang = args[0] === "latest" && latest === "hang";
     let stdout = "";
     let exitCode = 0;
+
     if (args[0] === "which") {
       stdout = `${answers.which}\n`;
-    } else if (args[0] === "latest" && typeof latest === "string") {
+    } else if (args[0] === "latest" && Predicate.isString(latest)) {
       stdout = latest === "hang" ? "" : `${latest}\n`;
-    } else if (args[0] === "latest" && typeof latest !== "string") {
+    } else if (args[0] === "latest" && !Predicate.isString(latest)) {
       stdout = latest.stdout ?? "";
       exitCode = latest.exitCode ?? 0;
     } else if (args[0] === "ls") {
       // `mise ls --json <tool>` lists one tool's installs; without a tool, every tool's.
       // A registry short name also lists installs configured under a backend, like `npm:<pkg>`.
       const tool = args.slice(1).find((arg) => !arg.startsWith("-"));
+
       const configured = tool
         ? Object.keys(answers.installed).find((name) => name.replace(/^[^:]+:/, "") === tool)
         : undefined;
+
       stdout = JSON.stringify(
         tool
           ? (answers.installed[tool] ?? answers.installed[configured ?? ""] ?? [])
@@ -188,6 +206,7 @@ function miseSpawner(
     } else {
       exitCode = 1;
     }
+
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
@@ -222,12 +241,15 @@ function miseFixture(
 ) {
   const miseBinDir = NodePath.join(tempDir, "mise-bin");
   const misePath = NodePath.join(miseBinDir, "mise");
+
   if (options.misePresent !== false) writeExecutable(misePath);
+
   const toolDir = NodePath.join(
     options.dataDir ?? NodePath.join(tempDir, "mise"),
     "installs",
     options.backend ? options.backend.replace(/[:@/]+/g, "-") : "package-tool",
   );
+
   if (options.backend) {
     NodeFS.mkdirSync(toolDir, { recursive: true });
     NodeFS.writeFileSync(
@@ -235,21 +257,27 @@ function miseFixture(
       `short = "${options.backend}"\nfull = "${options.backend}"\nexplicit_backend = true\n`,
     );
   }
+
   const latestDir = NodePath.join(toolDir, "latest");
   let installPath = "";
   let binaryPath = "";
+
   /** Installs `version` and points `latest` at it, as `mise upgrade` does. */
   const install = (version: string) => {
     installPath = NodePath.join(toolDir, version);
     binaryPath = NodePath.join(installPath, "bin", "package-tool");
     writeExecutable(binaryPath);
+
     if (symlinksSupported) {
       NodeFS.rmSync(latestDir, { force: true });
       NodeFS.symlinkSync(installPath, latestDir);
     }
+
     return binaryPath;
   };
+
   install("1.0.0");
+
   const installed = (
     install: { readonly requested_version?: string; readonly active?: boolean } = {},
   ) => ({
@@ -257,6 +285,7 @@ function miseFixture(
       { install_path: installPath, requested_version: "latest", active: true, ...install },
     ],
   });
+
   return {
     miseBinDir,
     misePath,
@@ -274,6 +303,7 @@ function linkShim(tempDir: string, misePath: string, name: string) {
   const shimPath = NodePath.join(tempDir, "mise", "shims", name);
   NodeFS.mkdirSync(NodePath.dirname(shimPath), { recursive: true });
   NodeFS.symlinkSync(misePath, shimPath);
+
   return shimPath;
 }
 
@@ -326,6 +356,7 @@ it.layer(
         ),
         Effect.forkChild({ startImmediately: true }),
       );
+
       yield* TestClock.adjust("4 seconds");
       expect(lookup.pollUnsafe()).toBeDefined();
       expect(yield* Fiber.join(lookup)).toBeNull();
@@ -374,6 +405,7 @@ it.layer(
         const binaryPath = NodePath.join(tempDir, ".local/bin/native-package-tool");
         writeExecutable(binaryPath);
         let probes = 0;
+
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
           fixture.install === "native" ? nativePackageToolUpdate : packageToolUpdate,
           { binaryPath, env: { PATH: "" } },
@@ -392,12 +424,14 @@ it.layer(
                   `${capabilities.packageName}@latest`,
                   "version",
                 ]);
+
                 return fixture.stdout;
               },
               () => fixture.exitCode,
             ),
           ),
         );
+
         const program = Effect.gen(function* () {
           yield* enrichProviderSnapshotWithVersionAdvisory(
             installedPackageToolProvider,
@@ -405,10 +439,12 @@ it.layer(
             { enableProviderUpdateChecks: false },
           );
           expect(probes).toBe(0);
+
           const snapshot = yield* enrichProviderSnapshotWithVersionAdvisory(
             installedPackageToolProvider,
             capabilities,
           );
+
           expect(snapshot.versionAdvisory?.latestVersion).toBe(fixture.latest);
           expect(probes).toBe(1);
           expect(yield* resolveLatestProviderVersion(capabilities)).toBe(fixture.latest);
@@ -417,6 +453,7 @@ it.layer(
           expect(yield* resolveLatestProviderVersion(capabilities)).toBe(fixture.latest);
           expect(probes).toBe(2);
         });
+
         yield* program.pipe(
           Effect.provideServiceEffect(
             ProviderLatestVersions.ProviderLatestVersions,
@@ -451,10 +488,12 @@ it.layer(
         let spawns = 0;
         let downloaded = false;
         let killedMidDownload = 0;
+
         const slowNpmView = ChildProcessSpawner.make(() =>
           Effect.sync(() => {
             spawns++;
             Deferred.doneUnsafe(spawned, Effect.void);
+
             return ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(spawns),
               exitCode: Deferred.await(download).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
@@ -476,6 +515,7 @@ it.layer(
             });
           }),
         );
+
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
           nativePackageToolUpdate,
           { binaryPath, env: { PATH: "" } },
@@ -483,6 +523,7 @@ it.layer(
           Effect.provideService(HostProcess.Environment, { PATH: npmBinDir }),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, slowNpmView),
         );
+
         const check = enrichProviderSnapshotWithVersionAdvisory(
           installedPackageToolProvider,
           capabilities,
@@ -524,6 +565,7 @@ it.layer(
         const vitePlusNodePath = NodePath.join(tempDir, "vite-plus-node/bin/node");
         const binaryPath = NodePath.join(tempDir, ".vite-plus/bin/package-tool");
         writeExecutable(binaryPath);
+
         const advise = (env: NodeJS.ProcessEnv, vitePlusPacks: string, nodeSource = "lts") =>
           resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
             binaryPath,
@@ -538,9 +580,11 @@ it.layer(
                     node: { source: nodeSource, bin_path: vitePlusNodePath, installed: true },
                   });
                 }
+
                 if (command === npmPath) {
                   return args[0] === "view" ? '"1.2.0"' : "example-package-tool-1.2.0.tgz\n";
                 }
+
                 return command === NodePath.join(NodePath.dirname(vitePlusNodePath), "npm") &&
                   args[0] === "pack"
                   ? `example-package-tool-${vitePlusPacks}.tgz\n`
@@ -594,15 +638,19 @@ it.layer(
         const binaryPath = NodePath.join(tempDir, ".local/bin/native-package-tool");
         writeExecutable(binaryPath);
         const npmCacheDir = NodePath.join(tempDir, "t3-caches", "npm");
-        const cacheDirs: Array<unknown> = [];
+        const cacheDirs: Array<string | undefined> = [];
         const viewStarted = yield* Deferred.make<void>();
+
         const spawner = ChildProcessSpawner.make((command) => {
-          const { options } = command as unknown as {
-            readonly options: { readonly env: Record<string, unknown> };
+          // SAFETY: npm registry probes are standard commands spawned with an explicit plain-string env.
+          const { options } = command as {
+            readonly options: { readonly env: Readonly<Record<string, string | undefined>> };
           };
+
           const cacheDir = options.env.npm_config_cache;
           cacheDirs.push(cacheDir);
-          if (typeof cacheDir === "string") {
+
+          if (Predicate.isString(cacheDir)) {
             NodeFS.mkdirSync(NodePath.join(cacheDir, "_cacache", "tmp"), { recursive: true });
             NodeFS.writeFileSync(NodePath.join(cacheDir, "_cacache", "index"), "");
             NodeFS.writeFileSync(
@@ -610,6 +658,7 @@ it.layer(
               '{"name":"@example/native-package-tool"',
             );
           }
+
           return Effect.succeed(
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
@@ -628,6 +677,7 @@ it.layer(
             }),
           );
         });
+
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
           nativePackageToolUpdate,
           { binaryPath, env: { PATH: "" }, npmCacheDir },
@@ -635,10 +685,12 @@ it.layer(
           Effect.provideService(HostProcess.Environment, { PATH: npmBinDir }),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
+
         const fiber = yield* Effect.forkChild(capabilities.lookupLatestVersion!);
         yield* Deferred.await(viewStarted);
         yield* Fiber.interrupt(fiber);
         expect(cacheDirs).toHaveLength(1);
+        // SAFETY: the length check above proves the probe recorded one string cache dir.
         const cacheDir = cacheDirs[0] as string;
         expect(cacheDir.startsWith(npmCacheDir)).toBe(true);
         expect(NodeFS.existsSync(NodePath.join(cacheDir, "_cacache", "tmp"))).toBe(false);
@@ -656,13 +708,16 @@ it.layer(
         );
         const npmBinDir = NodePath.join(tempDir, "npm-bin");
         writeExecutable(NodePath.join(npmBinDir, "npm"));
+
         const binaryPath = linkIntoPackage(tempDir, "package-tool", [
           "lib",
           "node_modules",
           "@example",
           "package-tool",
         ]);
+
         let probes = 0;
+
         const latest = (registry: string, version: string) =>
           resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
             binaryPath,
@@ -672,6 +727,7 @@ it.layer(
               ChildProcessSpawner.ChildProcessSpawner,
               stdoutSpawner(() => {
                 probes++;
+
                 return JSON.stringify({ "@example/package-tool": { latest: version } });
               }),
             ),
@@ -682,6 +738,7 @@ it.layer(
             ),
             Effect.flatMap(resolveLatestProviderVersion),
           );
+
         const first = "https://user:private-token@first.example.test";
         const second = "https://second.example.test";
         expect(yield* latest(first, "1.1.0")).toBe("1.1.0");
@@ -708,6 +765,7 @@ it.layer(
         latestVersion,
         maintenanceCapabilities,
       }).updateCommand;
+
     const pnpmTool = makeProviderMaintenanceCapabilities({
       provider: driver("packageTool"),
       packageName: "@example/package-tool",
@@ -822,12 +880,14 @@ it.layer(
     () =>
       Effect.gen(function* () {
         const tempDir = yield* makeTempDir("t3-npm-capabilities");
+
         const link = linkIntoPackage(tempDir, "package-tool", [
           "lib",
           "node_modules",
           "@example",
           "package-tool",
         ]);
+
         // A version manager's Node, which only the provider's settings put on PATH.
         const providerEnv = { PATH: NodePath.join(tempDir, "bin") };
 
@@ -895,8 +955,10 @@ it.layer(
     Effect.gen(function* () {
       const visiblePath =
         "C:\\Users\\Theo\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe";
+
       const realPath =
         "C:\\Users\\Theo\\.codex\\packages\\standalone\\releases\\0.120.0-x86_64\\bin\\codex.exe";
+
       const capabilities = yield* resolvePackageManagedProviderMaintenance(
         {
           provider: driver("codex"),
@@ -929,6 +991,7 @@ it.layer(
       Effect.gen(function* () {
         const systemPath =
           "/usr/local/lib/codex/releases/rust-v0.162.1-x86_64-unknown-linux-musl/bin/codex";
+
         const capabilities = yield* resolvePackageManagedProviderMaintenance(
           {
             provider: driver("codex"),
@@ -964,6 +1027,7 @@ it.layer(
       isCommandPath: isNativeTestCommandPath("/.local/bin/claude"),
     },
   };
+
   const otherProviderUpdate = {
     provider: driver("nativePackageTool"),
     npmPackageName: "@example/native-package-tool",
@@ -972,6 +1036,7 @@ it.layer(
       isCommandPath: isNativeTestCommandPath("/.local/bin/native-package-tool"),
     },
   };
+
   for (const fixture of [
     { name: "a launcher outside the prefix's bin", npm: false, alias: true, owner: "claude-code" },
     { name: "an unreadable registry", npm: true, alias: false, owner: null },
@@ -982,14 +1047,18 @@ it.layer(
         const prefix = yield* makeTempDir("t3-macports-owner");
         const port = NodePath.join(prefix, "bin", "port");
         writeExecutable(port);
+
         const real = fixture.npm
           ? NodePath.join(prefix, "lib", "node_modules", "@anthropic-ai", "claude-code", "cli.js")
           : NodePath.join(prefix, "share", "claude-code", "claude");
+
         const resolved = fixture.alias
           ? NodePath.join(prefix, ".local", "bin", "claude")
           : NodePath.join(prefix, "bin", "claude");
+
         writeExecutable(real);
         writeExecutable(resolved);
+
         const capabilities = yield* resolvePackageManagedProviderMaintenance(claudeUpdate, {
           binaryPath: resolved,
           resolvedCommandPath: resolved,
@@ -1004,6 +1073,7 @@ it.layer(
               (command, args) => {
                 expect(command).toBe(port);
                 expect(args).toEqual(["provides", resolved, real]);
+
                 return [resolved, real]
                   .map((file) =>
                     fixture.owner
@@ -1016,6 +1086,7 @@ it.layer(
             ),
           ),
         );
+
         if (fixture.owner === "") {
           expect(capabilities.update?.lockKey).toBe(`npm-global:${normalizeCommandPath(prefix)}`);
         } else {
@@ -1027,6 +1098,7 @@ it.layer(
       }),
     );
   }
+
   const resolveInstall = (input: {
     readonly definition: PackageManagedProviderMaintenanceDefinition;
     readonly resolved: string;
@@ -1044,12 +1116,17 @@ it.layer(
       Effect.provideService(HostProcess.Platform, input.platform ?? "win32"),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
     );
+
   const userWinGetLink = "C:\\Users\\me\\AppData\\Local\\Microsoft\\WinGet\\Links\\claude.exe";
+
   const userWinGetPackage =
     "C:\\Users\\me\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe\\claude.exe";
+
   const machineWinGetLink = "C:\\Program Files\\WinGet\\Links\\claude.exe";
+
   const machineWinGetPackage =
     "C:\\Program Files\\WinGet\\Packages\\Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe\\claude.exe";
+
   const nativeClaude = "C:\\Users\\me\\.local\\bin\\claude.exe";
 
   it.effect.each([
@@ -1111,6 +1188,7 @@ it.layer(
   it.effect("keeps a Chocolatey-shaped path off Windows on the native updater", () =>
     Effect.gen(function* () {
       const commandPath = "/home/me/chocolatey/bin/claude.exe";
+
       const capabilities = yield* resolveInstall({
         definition: claudeUpdate,
         resolved: commandPath,
@@ -1127,6 +1205,7 @@ it.layer(
   it.effect("compares a Chocolatey Claude install against choco search", () =>
     Effect.gen(function* () {
       const probes: Array<{ command: string; args: ReadonlyArray<string> }> = [];
+
       const capabilities = yield* resolvePackageManagedProviderMaintenance(claudeUpdate, {
         binaryPath: "claude",
         resolvedCommandPath: chocolateyShim,
@@ -1139,10 +1218,12 @@ it.layer(
           ChildProcessSpawner.ChildProcessSpawner,
           stdoutSpawner((command, args) => {
             probes.push({ command, args });
+
             return "claude-code|2.1.304\r\n";
           }),
         ),
       );
+
       expect(probes).toEqual([]);
 
       const latest = yield* resolveLatestProviderVersion(capabilities).pipe(
@@ -1313,6 +1394,7 @@ it.layer(
     Effect.gen(function* () {
       const tempDir = yield* makeTempDir("vite-plus-system-first");
       const vpHome = NodePath.join(tempDir, fixture.vpHome);
+
       for (const [dir, shimMode] of Object.entries(fixture.configs)) {
         NodeFS.mkdirSync(NodePath.join(tempDir, dir), { recursive: true });
         NodeFS.writeFileSync(
@@ -1320,8 +1402,10 @@ it.layer(
           JSON.stringify({ shimMode }),
         );
       }
+
       const shim = NodePath.join(vpHome, "bin", "package-tool");
       writeExecutable(shim);
+
       const otherInstall = linkIntoPackage(NodePath.join(tempDir, "npm"), "package-tool", [
         "lib",
         "node_modules",
@@ -1334,10 +1418,12 @@ it.layer(
           binaryPath: "package-tool",
           resolvedCommandPath: shim,
           realCommandPath: NodePath.join(vpHome, "current", "bin", "vp"),
-          env: {
-            ...(fixture.setVpHome ? { VP_HOME: vpHome } : {}),
-            PATH: [NodePath.dirname(shim), NodePath.dirname(otherInstall)].join(":"),
-          },
+          env: fixture.setVpHome
+            ? {
+                VP_HOME: vpHome,
+                PATH: [NodePath.dirname(shim), NodePath.dirname(otherInstall)].join(":"),
+              }
+            : { PATH: [NodePath.dirname(shim), NodePath.dirname(otherInstall)].join(":") },
           platform: "linux",
         })
         .pipe(
@@ -1449,6 +1535,7 @@ it.layer(
 
       const script = NodePath.join(tempDir, "package-tool");
       writeExecutable(script);
+
       const posix = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
         binaryPath: script,
         env: { PATH: "" },
@@ -1456,6 +1543,7 @@ it.layer(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
       );
+
       expect(posix.update).toBeNull();
     }),
   );
@@ -1465,6 +1553,7 @@ it.layer(
     () =>
       Effect.gen(function* () {
         const tempDir = yield* makeTempDir("t3-pnpm-capabilities");
+
         const link = linkIntoPackage(tempDir, "package-tool", [
           ".local",
           "share",
@@ -1484,9 +1573,11 @@ it.layer(
             Effect.map((capabilities) => capabilities.update),
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           );
+
         const pnpmVersion = (version: string) =>
           stdoutSpawner((command, args) => {
             expect([command, ...args].join(" ")).toMatch(/pnpm(\.cmd)?"? --version$/);
+
             return `${version}
 `;
           });
@@ -1547,7 +1638,9 @@ it.layer(
         const tempDir = yield* makeTempDir("t3-pnpm-latest");
         const pnpmBinDir = NodePath.join(tempDir, "pnpm-bin");
         writeExecutable(NodePath.join(pnpmBinDir, "pnpm"));
+
         if (fixture.npmOutput !== undefined) writeExecutable(NodePath.join(pnpmBinDir, "npm"));
+
         const link = linkIntoPackage(tempDir, "package-tool", [
           ".local",
           "share",
@@ -1560,6 +1653,7 @@ it.layer(
         ]);
 
         let npmProbes = 0;
+
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
           packageToolUpdate,
           { binaryPath: link, env: fixture.inheritPath ? {} : { PATH: pnpmBinDir } },
@@ -1573,8 +1667,10 @@ it.layer(
               (_command, args) => {
                 if (args[0] === "view") {
                   npmProbes++;
+
                   return fixture.npmOutput ?? "";
                 }
+
                 return args[0] === "outdated"
                   ? JSON.stringify(fixture.outdated)
                   : JSON.stringify([
@@ -1599,13 +1695,13 @@ it.layer(
             HttpClient.make(() => Effect.die("the npm version is already cached")),
           ),
         );
+
         expect(provider.versionAdvisory).toMatchObject({
-          status:
-            fixture.expected === null
-              ? "unknown"
-              : fixture.expected === "1.0.0"
-                ? "current"
-                : "behind_latest",
+          status: Match.value(fixture.expected).pipe(
+            Match.when(null, () => "unknown"),
+            Match.when("1.0.0", () => "current"),
+            Match.orElse(() => "behind_latest"),
+          ),
           currentVersion: "1.0.0",
           latestVersion: fixture.expected,
         });
@@ -1652,6 +1748,7 @@ it.layer(
         const npmBinDir = NodePath.join(tempDir, "npm-bin");
         const npmPath = NodePath.join(npmBinDir, "npm");
         writeExecutable(npmPath);
+
         const link = linkIntoPackage(tempDir, "package-tool", [
           "lib",
           "node_modules",
@@ -1671,6 +1768,7 @@ it.layer(
               (command, args) => {
                 expect(command).toBe(npmPath);
                 expect(args.slice(1, 4)).toEqual(["-g", "--prefix", tempDir]);
+
                 return JSON.stringify(
                   args[0] === "outdated"
                     ? fixture.outdated
@@ -1697,6 +1795,7 @@ it.layer(
             HttpClient.make(() => Effect.die("the npm version is already cached")),
           ),
         );
+
         expect(provider.versionAdvisory).toMatchObject({
           status: fixture.status,
           currentVersion: "1.0.0",
@@ -1714,12 +1813,14 @@ it.layer(
         const tempDir = yield* makeTempDir("t3-npm-latest-shared");
         const npmBinDir = NodePath.join(tempDir, "npm-bin");
         writeExecutable(NodePath.join(npmBinDir, "npm"));
+
         const binaryPath = linkIntoPackage(tempDir, "package-tool", [
           "lib",
           "node_modules",
           "@example",
           "package-tool",
         ]);
+
         const otherToolDir = NodePath.join(
           tempDir,
           "lib",
@@ -1727,6 +1828,7 @@ it.layer(
           "@example",
           "other-tool",
         );
+
         NodeFS.mkdirSync(otherToolDir, { recursive: true });
         NodeFS.writeFileSync(NodePath.join(otherToolDir, "package.json"), "{}");
         // Registers a second provider package; the others this file registers are not installed.
@@ -1736,6 +1838,7 @@ it.layer(
           nativeUpdate: null,
         });
         const spawned: Array<ReadonlyArray<string>> = [];
+
         const latestVersion = yield* resolveProviderMaintenanceCapabilitiesEffect(
           packageToolUpdate,
           { binaryPath, env: { PATH: npmBinDir } },
@@ -1747,6 +1850,7 @@ it.layer(
             stdoutSpawner(
               (_command, args) => {
                 spawned.push(args);
+
                 return JSON.stringify(
                   args[0] === "outdated"
                     ? { "@example/other-tool": { current: "1.0.0", latest: "1.1.0" } }
@@ -1808,6 +1912,7 @@ it.layer(
         const bunBinDir = NodePath.join(tempDir, ".bun", "bin");
         writeExecutable(NodePath.join(bunBinDir, "bun"));
         writeExecutable(NodePath.join(bunBinDir, "package-tool"));
+
         const outdated = [
           "bun outdated v1.3.3 (274e01c7)",
           ...(fixture.row === null ? [] : bunOutdatedTable(fixture.row)),
@@ -1843,6 +1948,7 @@ it.layer(
             HttpClient.make(() => Effect.die("the npm version is already cached")),
           ),
         );
+
         expect(provider.versionAdvisory).toMatchObject({
           status: fixture.expected === "1.0.0" ? "current" : "behind_latest",
           currentVersion: "1.0.0",
@@ -1917,9 +2023,11 @@ it.layer(
     "keeps a mise-owned %s in a native install location manual-only",
     (launcher, { skip }) => {
       if (windowsHost || (launcher !== "wrapper" && !symlinksSupported)) skip();
+
       return Effect.gen(function* () {
         const tempDir = yield* makeTempDir("t3-native-mise");
         const nativePath = NodePath.join(tempDir, ".local", "bin", "native-package-tool");
+
         if (launcher === "wrapper") {
           writeExecutable(nativePath);
           NodeFS.writeFileSync(
@@ -1935,6 +2043,7 @@ it.layer(
             "1.0.0",
             "native-package-tool",
           );
+
           writeExecutable(target);
           NodeFS.mkdirSync(NodePath.dirname(nativePath), { recursive: true });
           NodeFS.symlinkSync(target, nativePath);
@@ -1944,12 +2053,10 @@ it.layer(
           nativePackageToolUpdate,
           {
             binaryPath: nativePath,
-            env: {
-              PATH: "",
-              ...(launcher === "custom-data"
-                ? { MISE_DATA_DIR: NodePath.join(tempDir, "managed-tools") }
-                : {}),
-            },
+            env:
+              launcher === "custom-data"
+                ? { PATH: "", MISE_DATA_DIR: NodePath.join(tempDir, "managed-tools") }
+                : { PATH: "" },
           },
         ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
 
@@ -1992,6 +2099,7 @@ it.layer(
       Effect.gen(function* () {
         const tempDir = yield* makeTempDir("t3-homebrew-node-capabilities");
         const keg = NodePath.join(tempDir, "Cellar", "node", "22.1.0");
+
         const target = NodePath.join(
           keg,
           "lib",
@@ -2001,6 +2109,7 @@ it.layer(
           "bin",
           "package-tool.js",
         );
+
         writeExecutable(target);
         const link = NodePath.join(tempDir, "bin", "package-tool");
         NodeFS.mkdirSync(NodePath.dirname(link), { recursive: true });
@@ -2086,9 +2195,11 @@ it.layer(
       updateLockKey: "npm-global",
       platform: "darwin",
     });
+
     expect(posix.update?.command).toBe(
       "npm install -g --prefix '/Users/Jane Doe/.npm-global' @example/package-tool@latest",
     );
+
     const windows = makeProviderMaintenanceCapabilities({
       provider: driver("packageTool"),
       packageName: null,
@@ -2097,6 +2208,7 @@ it.layer(
       updateLockKey: "tool",
       platform: "win32",
     });
+
     expect(windows.update?.command).toBe("& 'C:\\Program Files\\Tool\\tool.exe' update");
   });
 
@@ -2105,6 +2217,7 @@ it.layer(
       const tempDir = yield* makeTempDir("t3-native-env");
       const nativePath = NodePath.join(tempDir, ".local", "bin", "native-package-tool");
       writeExecutable(nativePath);
+
       const resolver = makePackageManagedProviderMaintenanceResolver({
         provider: driver("nativePackageTool"),
         npmPackageName: "@example/native-package-tool",
@@ -2149,6 +2262,7 @@ it.layer(
   it.effect("shares installer lookups only for the same executable and update target", () =>
     Effect.gen(function* () {
       let lookups = 0;
+
       const capabilities = (executable: string, args: ReadonlyArray<string>, version: string) =>
         makeProviderMaintenanceCapabilities({
           provider: driver("packageTool"),
@@ -2159,26 +2273,31 @@ it.layer(
           latestVersion: null,
           lookupLatestVersion: Effect.sync(() => {
             lookups += 1;
+
             return version;
           }),
         });
 
       const formula = capabilities("/opt/homebrew/bin/brew", ["upgrade", "package-tool"], "2.0.0");
+
       const cask = capabilities(
         "/opt/homebrew/bin/brew",
         ["upgrade", "--cask", "package-tool"],
         "3.0.0",
       );
+
       const otherBrew = capabilities("/usr/local/bin/brew", ["upgrade", "package-tool"], "4.0.0");
 
       expect(yield* resolveLatestProviderVersion(formula)).toBe("2.0.0");
       expect(yield* resolveLatestProviderVersion(cask)).toBe("3.0.0");
       expect(yield* resolveLatestProviderVersion(otherBrew)).toBe("4.0.0");
+
       const refreshed = capabilities(
         "/opt/homebrew/bin/brew",
         ["upgrade", "package-tool"],
         "5.0.0",
       );
+
       expect(yield* resolveLatestProviderVersion(refreshed)).toBe("2.0.0");
       expect(lookups).toBe(3);
 
@@ -2203,6 +2322,7 @@ it.layer(
         const started = yield* Deferred.make<void>();
         const release = yield* Deferred.make<string>();
         let lookups = 0;
+
         const capabilities = makeProviderMaintenanceCapabilities({
           provider: driver("packageTool"),
           packageName: "@example/package-tool",
@@ -2216,6 +2336,7 @@ it.layer(
               : Effect.succeed("2.0.0"),
           ),
         });
+
         const pending = yield* resolveLatestProviderVersion(capabilities).pipe(Effect.forkChild);
         yield* Deferred.await(started);
         yield* invalidateLatestProviderVersion(capabilities);
@@ -2241,6 +2362,7 @@ it.layer(
         const tempDir = yield* makeTempDir("t3-homebrew-foreign-prefix");
         const brewBinDir = NodePath.join(tempDir, "brew-bin");
         writeExecutable(NodePath.join(brewBinDir, "brew"));
+
         const kegBinary = NodePath.join(
           tempDir,
           "elsewhere",
@@ -2250,6 +2372,7 @@ it.layer(
           "bin",
           "package-tool",
         );
+
         writeExecutable(kegBinary);
 
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
@@ -2316,6 +2439,7 @@ it.layer(
         const tempDir = yield* makeTempDir("t3-self-update-fallback");
         const customPath = NodePath.join(tempDir, "tools", "package-tool");
         writeExecutable(customPath);
+
         const selfUpdating = makePackageManagedProviderMaintenanceResolver({
           provider: driver("packageTool"),
           npmPackageName: "@example/package-tool",
@@ -2326,6 +2450,7 @@ it.layer(
           binaryPath: customPath,
           env: { PATH: "" },
         }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+
         expect(capabilities.update).toMatchObject({
           executable: customPath,
           args: ["update", "--self"],
@@ -2334,15 +2459,18 @@ it.layer(
 
         const misePath = NodePath.join(tempDir, "mise", "installs", "package-tool", "1.0.0", "bin");
         writeExecutable(NodePath.join(misePath, "package-tool"));
+
         const mise = yield* resolveProviderMaintenanceCapabilitiesEffect(selfUpdating, {
           binaryPath: NodePath.join(misePath, "package-tool"),
           env: { PATH: "" },
         }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+
         expect(mise.update).toBeNull();
 
         // A mise command wrapper is a symlink to the mise binary, not to the tool.
         const miseBinary = NodePath.join(tempDir, "usr", "bin", "mise");
         writeExecutable(miseBinary);
+
         const wrapper = NodePath.join(
           tempDir,
           ".local",
@@ -2352,12 +2480,15 @@ it.layer(
           "bin",
           "package-tool",
         );
+
         NodeFS.mkdirSync(NodePath.dirname(wrapper), { recursive: true });
         NodeFS.symlinkSync(miseBinary, wrapper);
+
         const viaWrapper = yield* resolveProviderMaintenanceCapabilitiesEffect(selfUpdating, {
           binaryPath: wrapper,
           env: { PATH: "" },
         }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+
         expect(viaWrapper.update).toBeNull();
       }),
   );
@@ -2373,15 +2504,27 @@ it.layer(
     (fixture) =>
       Effect.gen(function* () {
         const tempDir = yield* makeTempDir("t3-mise-upgrade");
-        const mise = miseFixture(tempDir, {
-          ...(fixture.dataDir ? { dataDir: NodePath.join(tempDir, fixture.dataDir) } : {}),
-          ...(fixture.backend ? { backend: fixture.backend } : {}),
-        });
+
+        const dataDir = fixture.dataDir ? NodePath.join(tempDir, fixture.dataDir) : undefined;
+
+        const mise = miseFixture(
+          tempDir,
+          dataDir
+            ? fixture.backend
+              ? { dataDir, backend: fixture.backend }
+              : { dataDir }
+            : fixture.backend
+              ? { backend: fixture.backend }
+              : {},
+        );
+
         const upgradeTool = fixture.backend ?? "package-tool";
+
         const binaryPath =
           fixture.via === "latest"
             ? mise.latestBinaryPath
             : linkShim(tempDir, mise.misePath, "package-tool");
+
         const spawned: Array<ReadonlyArray<string>> = [];
 
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(miseToolUpdate, {
@@ -2421,12 +2564,15 @@ it.layer(
     (fixture) =>
       Effect.gen(function* () {
         const tempDir = yield* makeTempDir("t3-mise-manual");
+
         const mise = miseFixture(tempDir, {
           misePresent: !("misePresent" in fixture),
           tool: "tool" in fixture ? fixture.tool : "package-tool",
         });
+
         let binaryPath = symlinksSupported ? mise.latestBinaryPath : mise.binaryPath;
         let path = mise.miseBinDir;
+
         if ("via" in fixture && fixture.via === "versioned") {
           binaryPath = mise.binaryPath;
         } else if ("via" in fixture && fixture.via === "activated") {
@@ -2441,6 +2587,7 @@ it.layer(
           );
           NodeFS.chmodSync(binaryPath, 0o755);
         }
+
         const which =
           "which" in fixture
             ? NodePath.join(tempDir, "elsewhere", "package-tool")
@@ -2475,6 +2622,7 @@ it.layer(
         const tempDir = yield* makeTempDir("t3-mise-native");
         const nativePath = NodePath.join(tempDir, ".local", "bin", "native-package-tool");
         writeExecutable(nativePath);
+
         const miseMappedNative = makePackageManagedProviderMaintenanceResolver({
           provider: driver("nativePackageTool"),
           npmPackageName: "@example/native-package-tool",
@@ -2523,6 +2671,7 @@ it.layer(
         const mise = miseFixture(tempDir, { dataDir: NodePath.join(tempDir, "data") });
         let binaryPath = mise.latestBinaryPath;
         let installed = mise.installed("pinned" in fixture ? { requested_version: "1.0.0" } : {});
+
         if ("inactive" in fixture) {
           // Configured to 1.0.0 while mise resolves its active 2.0.0 instead.
           binaryPath = mise.binaryPath;
@@ -2530,6 +2679,7 @@ it.layer(
           mise.install("2.0.0");
           installed = { "package-tool": [inactive, ...mise.installed()["package-tool"]!] };
         }
+
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
           makePackageManagedProviderMaintenanceResolver({
             provider: driver("packageTool"),
@@ -2558,6 +2708,7 @@ it.layer(
         const mise = miseFixture(tempDir);
         const nodePrefix = NodePath.join(tempDir, "mise", "installs", "node", "22.0.0");
         const binaryPath = NodePath.join(nodePrefix, "bin", "package-tool");
+
         const target = NodePath.join(
           nodePrefix,
           "lib",
@@ -2567,6 +2718,7 @@ it.layer(
           "bin",
           "package-tool.js",
         );
+
         writeExecutable(target);
         NodeFS.mkdirSync(NodePath.dirname(binaryPath), { recursive: true });
         NodeFS.symlinkSync(target, binaryPath);
@@ -2600,6 +2752,7 @@ it.layer(
         const tempDir = yield* makeTempDir("t3-mise-latest");
         const mise = miseFixture(tempDir);
         const spawned: Array<ReadonlyArray<string>> = [];
+
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(miseToolUpdate, {
           binaryPath: mise.latestBinaryPath,
           env: { PATH: mise.miseBinDir },
@@ -2613,6 +2766,7 @@ it.layer(
             ),
           ),
         );
+
         const advise = (enableProviderUpdateChecks: boolean) =>
           enrichProviderSnapshotWithVersionAdvisory(installedPackageToolProvider, capabilities, {
             enableProviderUpdateChecks,
@@ -2647,6 +2801,7 @@ it.layer(
       Effect.gen(function* () {
         const tempDir = yield* makeTempDir("t3-mise-latest-env");
         const mise = miseFixture(tempDir);
+
         const advise = (env: NodeJS.ProcessEnv, latest: string) =>
           resolveProviderMaintenanceCapabilitiesEffect(miseToolUpdate, {
             binaryPath: mise.latestBinaryPath,
@@ -2690,6 +2845,7 @@ it.layer(
       Effect.gen(function* () {
         const tempDir = yield* makeTempDir("t3-mise-latest-unknown");
         const mise = miseFixture(tempDir);
+
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(miseToolUpdate, {
           binaryPath: mise.latestBinaryPath,
           env: { PATH: mise.miseBinDir },
@@ -2702,6 +2858,7 @@ it.layer(
             ),
           ),
         );
+
         expect(capabilities.update).toMatchObject({ args: ["upgrade", "package-tool"] });
 
         const advisory = yield* enrichProviderSnapshotWithVersionAdvisory(
@@ -2709,6 +2866,7 @@ it.layer(
           capabilities,
           { enableProviderUpdateChecks: true },
         ).pipe(Effect.forkChild);
+
         yield* TestClock.adjust("1 minute");
 
         expect((yield* Fiber.join(advisory)).versionAdvisory).toMatchObject({
@@ -2728,6 +2886,7 @@ it.layer(
   it.effect.skipIf(!symlinksSupported)("updates Yarn global installs with yarn", () =>
     Effect.gen(function* () {
       const tempDir = yield* makeTempDir("t3-yarn-capabilities");
+
       const link = linkIntoPackage(tempDir, "package-tool", [
         ".config",
         "yarn",
@@ -2763,6 +2922,7 @@ it.layer(
         writeExecutable(shim);
         const link = NodePath.join(voltaHome, "bin", "package-tool");
         NodeFS.symlinkSync(shim, link);
+
         const resolve = resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
           binaryPath: link,
           env: { PATH: "" },
@@ -2805,6 +2965,7 @@ it.layer(
         const shim = NodePath.join(voltaHome, "bin", "package-tool.CMD");
         NodeFS.mkdirSync(NodePath.dirname(shim), { recursive: true });
         NodeFS.writeFileSync(shim, script);
+
         const resolve = resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
           binaryPath: shim,
           env: { PATH: "" },
@@ -2860,9 +3021,11 @@ it.layer(
     Effect.gen(function* () {
       const releaseStale = yield* Deferred.make<void>();
       let resolutions = 0;
+
       const resolve = yield* makeCachedProviderMaintenanceResolution(
         Effect.suspend(() => {
           resolutions += 1;
+
           return resolutions === 1
             ? Deferred.await(releaseStale).pipe(Effect.as(manualPackageTool))
             : Effect.succeed(manualPackageTool);
@@ -2883,9 +3046,11 @@ it.layer(
     Effect.gen(function* () {
       const release = yield* Deferred.make<void>();
       let resolutions = 0;
+
       const resolve = yield* makeCachedProviderMaintenanceResolution(
         Effect.suspend(() => {
           resolutions += 1;
+
           return resolutions === 1
             ? Effect.never
             : Deferred.await(release).pipe(Effect.as(manualPackageTool));
@@ -2922,6 +3087,7 @@ it("pins only owned package-manager installs and preserves their execution conte
     ],
     env: { PATH: "/opt/node/bin" },
   });
+
   const pinned = makeTargetedProviderUpdateAction(capabilities, "2.0.0");
   expect(pinned).toMatchObject({
     executable: "npm",
@@ -2937,6 +3103,7 @@ it("pins only owned package-manager installs and preserves their execution conte
     ],
   });
   expect(pinned?.command).toContain("@openai/codex@2.0.0");
+
   for (const lockKey of ["codex-native", "homebrew", "manual"]) {
     expect(
       makeTargetedProviderUpdateAction(
@@ -2945,5 +3112,6 @@ it("pins only owned package-manager installs and preserves their execution conte
       ),
     ).toBeNull();
   }
+
   expect(makeTargetedProviderUpdateAction(capabilities, "2.0.0; rm -rf /")).toBeNull();
 });

@@ -21,6 +21,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { markdownImageCopy } from "../chat/ChatMarkdownMedia";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import { splitPullRequestBody, type PullRequestBodySegment } from "./pullRequestMarkdown.logic";
+import { Predicate } from "effect";
 
 export const PullRequestMarkdownContext = createContext<{
   /** Stable per repository, so comments share one renderer and its parse cache. */
@@ -57,28 +58,38 @@ function PullRequestHostMedia({
   fallback?: ReactNode;
 }) {
   const gt = useGT();
-  const resource: AssetResource = {
-    _tag: SOURCE_CONTROL_MEDIA_ASSET,
-    cwd,
-    url: fetchUrl,
-    ...(repository ? { repository } : {}),
-  };
+
+  const resource: AssetResource = repository
+    ? { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd, url: fetchUrl, repository }
+    : { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd, url: fetchUrl };
+
   const assetUrl = useAssetUrlState(environmentId, resource);
   const refreshAssetUrl = useAssetUrlRefresh(environmentId, resource);
-  const src =
-    assetUrl._tag === "Success" ? assetUrl.url : assetUrl._tag === "Failure" ? fetchUrl : null;
+
+  const src = Predicate.isTagged(assetUrl, "Success")
+    ? assetUrl.url
+    : Predicate.isTagged(assetUrl, "Failure")
+      ? fetchUrl
+      : null;
+
   const [kind, setKind] = useState<"image" | "video" | null>(null);
+
   const detected = useAtomValue(
     pullRequestMediaKind(
-      image === undefined || kind !== null || assetUrl._tag !== "Success" ? null : src,
+      image === undefined || kind !== null || !Predicate.isTagged(assetUrl, "Success") ? null : src,
     ),
   );
-  const detectedKind = detected._tag === "Success" ? detected.value : null;
+
+  const detectedKind = Predicate.isTagged(detected, "Success") ? detected.value : null;
+
   if (kind === null && detectedKind !== null) setKind(detectedKind);
+
   if (image !== undefined) {
     if (kind === null) return fallback;
+
     if (kind === "image") return image;
   }
+
   return (
     <MediaVideoPlayer
       src={src === null ? null : src + markdownImageSourceFragment(url)}
@@ -110,6 +121,7 @@ function PullRequestBodySegmentView({
   const context = useContext(PullRequestMarkdownContext);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const repository = context?.repository ?? undefined;
+
   if (segment.kind === "table") {
     return (
       <div className="space-y-3">
@@ -144,8 +156,10 @@ function PullRequestBodySegmentView({
       </div>
     );
   }
+
   const hostMedia =
     segment.kind === "attachment" ? sourceControlClients.mediaUrl(segment.url) : null;
+
   if (segment.kind === "markdown" || segment.media !== "video") {
     const markdown = (
       <ChatMarkdown
@@ -173,7 +187,9 @@ function PullRequestBodySegmentView({
         }
       />
     );
+
     if (segment.kind === "markdown" || segment.media === "image") return markdown;
+
     const fallback = (
       <PullRequestAttachmentLink
         attachmentUrl={segment.url}
@@ -181,6 +197,7 @@ function PullRequestBodySegmentView({
         label={segment.label}
       />
     );
+
     return hostMedia === null ? (
       fallback
     ) : (
@@ -197,6 +214,7 @@ function PullRequestBodySegmentView({
       />
     );
   }
+
   if (hostMedia !== null) {
     return (
       <PullRequestHostMedia
@@ -210,6 +228,7 @@ function PullRequestBodySegmentView({
       />
     );
   }
+
   return (
     <MediaVideoPlayer
       key={`${segment.id}:${segment.url}`}
@@ -274,6 +293,7 @@ export function PullRequestMarkdown({
   const segments = splitPullRequestBody(text);
   const context = useContext(PullRequestMarkdownContext);
   const resolvedThreadRef = threadRef ?? context?.threadRef ?? undefined;
+
   return (
     <div
       className={cn(

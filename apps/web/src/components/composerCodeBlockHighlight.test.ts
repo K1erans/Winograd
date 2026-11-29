@@ -2,6 +2,7 @@ import { Editor } from "@tiptap/core";
 import { EditorState, type Plugin, type Transaction } from "@tiptap/pm/state";
 import type { DecorationSet, EditorView } from "@tiptap/pm/view";
 import StarterKit from "@tiptap/starter-kit";
+import { Predicate } from "effect";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import { ComposerCodeBlockExtension } from "~/composer-rich-text-doc";
@@ -12,9 +13,13 @@ import { composerCodeBlockHighlight, tokenizeBlock } from "./composerCodeBlockHi
 
 vi.mock("~/lib/syntaxHighlighting", () => ({ getSyntaxHighlighterPromise: vi.fn() }));
 
+// SAFETY: pierre-dark is one of the bundled diff themes.
 const THEME = "pierre-dark" as DiffThemeName;
 
-function fakeHighlighter(colorFor: (content: string) => string | undefined) {
+function fakeHighlighter(
+  colorFor: (content: string) => string | undefined,
+): Parameters<typeof tokenizeBlock>[0] {
+  // SAFETY: tokenizeBlock only calls codeToTokens and reads each token's content and color.
   return {
     codeToTokens(code: string) {
       return {
@@ -26,7 +31,7 @@ function fakeHighlighter(colorFor: (content: string) => string | undefined) {
         ),
       };
     },
-  } as unknown as Parameters<typeof tokenizeBlock>[0];
+  } as never;
 }
 
 describe("composer code block highlighting", () => {
@@ -47,11 +52,14 @@ describe("highlighting edited fences", () => {
 
   async function mountFence(text: string, resolveTheme = () => THEME, language = "ts") {
     vi.useFakeTimers();
+
     const highlighter = fakeHighlighter((content) =>
       content.startsWith("x") ? "#ff0000" : undefined,
     );
+
     const tokenize = vi.spyOn(highlighter, "codeToTokens");
     vi.mocked(getSyntaxHighlighterPromise).mockResolvedValue(highlighter);
+
     const editor = new Editor({
       extensions: [
         StarterKit.configure({ codeBlock: false, trailingNode: false }),
@@ -63,6 +71,7 @@ describe("highlighting edited fences", () => {
         content: [{ type: "codeBlock", attrs: { language }, content: [{ type: "text", text }] }],
       },
     });
+
     vi.stubGlobal("document", { documentElement: {} });
     vi.stubGlobal(
       "MutationObserver",
@@ -71,13 +80,21 @@ describe("highlighting edited fences", () => {
         disconnect() {}
       },
     );
-    const plugin = editor.extensionManager.plugins.find((candidate) =>
-      (candidate as unknown as { key: string }).key.startsWith("composerCodeBlockHighlight"),
+
+    // SAFETY: the composerCodeBlockHighlight plugin keeps a DecorationSet as its state.
+    const plugin = editor.extensionManager.plugins.find(
+      (candidate) =>
+        Predicate.hasProperty(candidate, "key") &&
+        Predicate.isString(candidate.key) &&
+        candidate.key.startsWith("composerCodeBlockHighlight"),
     ) as Plugin<DecorationSet>;
+
     // A headless editor holds no plugins in its state, so give this one its own.
     let state = EditorState.create({ doc: editor.state.doc, plugins: [plugin] });
     // Like a real view, every dispatch updates the plugin's view.
     let pluginView: ReturnType<NonNullable<typeof plugin.spec.view>> | undefined;
+
+    // SAFETY: the plugin view reads only state and dispatches transactions.
     const view = {
       get state() {
         return state;
@@ -87,13 +104,15 @@ describe("highlighting edited fences", () => {
         state = state.apply(transaction);
         pluginView?.update?.(view, previous);
       },
-    } as unknown as EditorView;
+    } as EditorView;
+
     pluginView = plugin.spec.view!(view);
     onTestFinished(() => {
       pluginView?.destroy?.();
       editor.destroy();
     });
     await vi.advanceTimersByTimeAsync(0);
+
     return {
       tokenize,
       ranges: () =>

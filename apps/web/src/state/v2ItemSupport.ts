@@ -24,6 +24,7 @@ function parseSupportKey(key: string): {
   readonly threadId: ThreadId;
   readonly itemId: TurnItemId;
 } {
+  // SAFETY: support keys are JSON.stringify of this same shape.
   return JSON.parse(key) as {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
@@ -35,12 +36,16 @@ const itemSupportAtomFamily = Atom.family((key: string) => {
   const target = parseSupportKey(key);
   const ref = scopeThreadRef(target.environmentId, target.threadId);
   let previous = EMPTY_V2_ITEM_SUPPORT;
+
   return Atom.make((get): V2ItemSupport => {
     const scoped = get(environmentThreadDetails.threadAtom(ref));
+
     if (scoped === null) return EMPTY_V2_ITEM_SUPPORT;
     const next = resolveV2ItemSupport(scoped.projection, target.itemId);
+
     if (v2ItemSupportEqual(previous, next)) return previous;
     previous = next;
+
     return next;
   }).pipe(Atom.withLabel(`web-v2-item-support:${key}`));
 });

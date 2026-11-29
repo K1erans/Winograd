@@ -11,6 +11,7 @@ import * as HookInboxStore from "./HookInboxStore.ts";
 import { sendUpstream, TUNNEL_OFFLINE_STATUS } from "./upstream.ts";
 
 const UNREACHABLE_STATUSES = new Set([502, 503, 504, TUNNEL_OFFLINE_STATUS]);
+
 /** Retry queue-full (429) and handling failures (500); the environment deduplicates delivery ids. */
 const BUSY_STATUSES = new Set([429, 500]);
 const RUN_FAILURE_RETRY_MS = 60_000;
@@ -42,15 +43,18 @@ const deliver = (baseUrl: string, hook: HookInboxStore.HeldHook) =>
       if (Result.isFailure(result)) {
         return { outcome: "unreachable" as const, reason: result.failure._tag };
       }
+
       if (Option.isNone(result.success))
         return { outcome: "unreachable" as const, reason: "timeout" };
       const status = result.success.value.status;
       const upstreamOutcome = result.success.value.outcome;
+
       const outcome: HookInboxStore.DeliveryOutcome = UNREACHABLE_STATUSES.has(status)
         ? "unreachable"
         : BUSY_STATUSES.has(status)
           ? "busy"
           : "delivered";
+
       return { outcome, reason: `status ${status}`, upstreamOutcome };
     }),
     Effect.tap(({ upstreamOutcome }) =>
@@ -74,16 +78,20 @@ const deliver = (baseUrl: string, hook: HookInboxStore.HeldHook) =>
 export const layer = HookInboxObject.make(
   Effect.gen(function* () {
     const state = yield* Cloudflare.DurableObjectState;
+
     // Only the per-object inner Effect may access storage.
     return Effect.gen(function* () {
       const layerSql = SqliteClient.layer({ storage: state.raw.storage });
       const inboxId = state.raw.id.name ?? state.raw.id.toString();
+
       const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         effect.pipe(Effect.provide(layerSql), Effect.orDie);
+
       yield* run(HookInboxStore.migrate);
 
       const scheduleBy = Effect.fn("HookInboxObject.scheduleBy")(function* (at: number) {
         const current = yield* state.storage.getAlarm();
+
         if (current === null || current > at) yield* state.storage.setAlarm(at);
       });
 
@@ -93,8 +101,10 @@ export const layer = HookInboxObject.make(
           function* (hook: HookInboxStore.HeldHook, baseUrl: string) {
             const dueAt = yield* run(HookInboxStore.hold(hook, baseUrl));
             yield* Effect.annotateCurrentSpan({ "relay.inbox.stored": dueAt !== null });
+
             if (dueAt === null) return false;
             yield* scheduleBy(dueAt);
+
             return true;
           },
           withInboxSpan("relay.inbox.hold", inboxId),
@@ -103,7 +113,9 @@ export const layer = HookInboxObject.make(
           function* (baseUrl: string) {
             const pending = yield* run(HookInboxStore.wake(baseUrl));
             yield* Effect.annotateCurrentSpan({ "relay.inbox.pending": pending });
+
             if (pending) yield* state.storage.setAlarm(yield* Clock.currentTimeMillis);
+
             return pending;
           },
           withInboxSpan("relay.inbox.wake", inboxId),

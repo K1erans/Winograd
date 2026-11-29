@@ -17,6 +17,7 @@ import {
   ignoreMacosTypeOfServiceEinval,
   installHttp1FetchDispatcher,
 } from "./outboundHttp.ts";
+import { Predicate } from "effect";
 
 // Non-secret, self-signed 127.0.0.1 certificate, valid until 2126; ALPN h2 requires TLS.
 const TEST_KEY = `-----BEGIN PRIVATE KEY-----
@@ -25,6 +26,7 @@ g0LWq+axzUd4tHi9PyMdqh7PlGShRANCAARfQpoLgv/tOsHWCLriDza7Ruaey2b7
 mR/nS6mLu6W7+agkEqDm0mE3F/ngpPjL4Jj0IGadeMcKNKFRSBgiLdfn
 -----END PRIVATE KEY-----
 `;
+
 const TEST_CERT = `-----BEGIN CERTIFICATE-----
 MIIBsDCCAVagAwIBAgIUWbn2Wt5kTxii1UU57NJMt/wTaUgwCgYIKoZIzj0EAwIw
 JDEiMCAGA1UEAwwZdDNjb2RlIG91dGJvdW5kIGh0dHAgdGVzdDAgFw0yNjEwMTEy
@@ -43,6 +45,7 @@ const server = NodeHttp2.createSecureServer(
   { allowHTTP1: true, key: TEST_KEY, cert: TEST_CERT },
   (request, response) => response.end(request.httpVersion),
 );
+
 let origin = "";
 const defaultCaCertificates = NodeTls.getCACertificates("default");
 const defaultDispatcher = Undici.getGlobalDispatcher();
@@ -51,6 +54,7 @@ const defaultAttemptTimeout = NodeNet.getDefaultAutoSelectFamilyAttemptTimeout()
 beforeAll(async () => {
   NodeTls.setDefaultCACertificates([...defaultCaCertificates, TEST_CERT]);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  // SAFETY: the server listens on a TCP host and port, so address() reports an AddressInfo.
   origin = `https://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}/`;
 });
 
@@ -100,6 +104,7 @@ describe("installHttp1FetchDispatcher", () => {
 const runNode = Effect.fnUntraced(function* (args: Array<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner.spawn(ChildProcess.make(process.execPath, args));
+
   return yield* Effect.all(
     {
       stdout: child.stdout.pipe(Stream.decodeText(), Stream.mkString),
@@ -115,12 +120,14 @@ describe("ignoreMacosTypeOfServiceEinval", () => {
     Object.assign(new Error(`setTypeOfService ${code}`), { code, syscall: "setTypeOfService" });
 
   it("swallows only an Error with code EINVAL on macOS", () => {
-    let error: unknown = errnoError("EINVAL");
+    let error: Error | { readonly code: string } = errnoError("EINVAL");
+
     const prototype = {
       setTypeOfService(this: NodeNet.Socket, _typeOfService: number): NodeNet.Socket {
         throw error;
       },
     };
+
     ignoreMacosTypeOfServiceEinval("darwin", prototype);
 
     const socket = new NodeNet.Socket();
@@ -136,8 +143,10 @@ describe("ignoreMacosTypeOfServiceEinval", () => {
   // Bundled undici 7 calls this API from a socket callback. Keep the real fetch
   // in a child so an escaped EINVAL exits that process instead of breaking Vitest.
   it.effect.runIf(
-    typeof (NodeNet.Socket.prototype as { setTypeOfService?: unknown }).setTypeOfService ===
-      "function" && process.versions.undici?.startsWith("7.") === true,
+    Predicate.isFunction(
+      // SAFETY: only probes for an optional method @types/node does not declare yet.
+      (NodeNet.Socket.prototype as { setTypeOfService?: unknown }).setTypeOfService,
+    ) && process.versions.undici?.startsWith("7.") === true,
   )("keeps built-in fetch working when setTypeOfService throws EINVAL", () =>
     Effect.gen(function* () {
       const child = yield* runNode([
@@ -159,6 +168,7 @@ console.log(await (await fetch(${JSON.stringify(origin)})).text());
 if (calls === 0) throw new Error("fetch did not call setTypeOfService");
 `,
       ]);
+
       expect(child.exitCode, child.stderr).toBe(0);
       expect(child.stdout.trim()).toBe("1.1");
     }).pipe(Effect.provide(NodeServices.layer)),

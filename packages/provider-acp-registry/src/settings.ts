@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 export const AcpRegistryDistributionPreference = Schema.Literals(["auto", "binary", "npx", "uvx"]);
+
 export type AcpRegistryDistributionPreference = typeof AcpRegistryDistributionPreference.Type;
 
 export const AcpRegistrySettings = makeProviderSettingsSchema(
@@ -67,4 +68,5 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
     order: ["source", "agentId", "commandPath", "authMethodId"],
   },
 );
+
 export type AcpRegistrySettings = typeof AcpRegistrySettings.Type;

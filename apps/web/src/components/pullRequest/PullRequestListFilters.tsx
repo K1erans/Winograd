@@ -95,6 +95,7 @@ export function pullRequestHostLabel(
   entry: { readonly host: string; readonly kind: SourceControlProviderKind },
 ): string {
   const sharing = entries.filter((candidate) => candidate.kind === entry.kind);
+
   return sharing.length > 1
     ? entry.host
     : getSourceControlPresentationForKind(entry.kind).providerName;
@@ -116,6 +117,7 @@ export function PullRequestSearchInput({
   onSubmit: (value: string) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+
   return (
     <InputGroup className="min-w-0 flex-1 **:[input]:h-9 sm:**:[input]:h-8">
       <InputGroupAddon>
@@ -131,18 +133,25 @@ export function PullRequestSearchInput({
         onChange={(event) => {
           setDraft(event.currentTarget.value);
           onChange(event.currentTarget.value);
+
+          // SAFETY: a text input's change event is dispatched for an `input` event, which is an InputEvent.
           if ((event.nativeEvent as InputEvent).inputType === "insertFromPaste") {
             onSubmit(event.currentTarget.value);
           }
         }}
         onKeyDown={(event) => {
           const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+
           if (event.key === "Enter" && !composing) onSubmit(event.currentTarget.value);
+
           if (event.key !== "Escape" || event.defaultPrevented) return;
+
           if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+
           if (!composing && !event.currentTarget.value) return;
           // The pull requests page leaves on an Escape that reaches it.
           event.stopPropagation();
+
           if (composing) return;
           setDraft("");
           onChange("");
@@ -158,6 +167,7 @@ const ALL_PROJECTS_VALUE = "all";
 const ALL_HOSTS_VALUE = "";
 const ALL_SERVERS_VALUE = "";
 const UNFILTERED_VALUE = "all";
+
 /** Project ids are unique only within an environment. */
 export const pullRequestProjectKey = (project: {
   readonly id: ProjectId;
@@ -212,11 +222,14 @@ function PullRequestFilterRadioGroup<Value extends string>({
   onChange: (value: Value) => void;
 }) {
   const gt = useGT();
+
   return (
     <MenuRadioGroup
       value={value}
       onValueChange={(next) => {
-        if (next !== value) onChange(next as Value);
+        if (next === value) return;
+        // SAFETY: the radio items are built from `options`, so every selected value is one of them.
+        onChange(next as Value);
       }}
     >
       <MenuGroupLabel>{label}</MenuGroupLabel>
@@ -240,7 +253,9 @@ function PullRequestFilterRadioGroup<Value extends string>({
             </span>
           </MenuRadioItem>
         );
+
         if (!option.unavailable) return item;
+
         return <SharedTooltipTrigger key={option.value} render={item} label={option.unavailable} />;
       })}
     </MenuRadioGroup>
@@ -259,7 +274,9 @@ export function PullRequestFilterRadioSubmenu<Value extends string>({
   onChange: (value: Value) => void;
 }) {
   const current = options.find((option) => option.value === value) ?? options[0];
+
   if (!current) return null;
+
   return (
     <MenuSub>
       <MenuSubTrigger>
@@ -295,12 +312,14 @@ function useHostedFilterOptions(
 ) {
   const typed = query.trim().slice(0, 100);
   const sent = useDebouncedValue(typed, OPTION_SEARCH_DEBOUNCE_MS);
+
   const hosted = usePullRequestFilterOptions(
     scope.map(({ environmentId, input }) => ({
       environmentId,
-      input: { ...input, kind, ...(sent ? { query: sent } : {}) },
+      input: sent ? { ...input, kind, query: sent } : { ...input, kind },
     })),
   );
+
   // Until the search catches up with the typing, the host's answers are for older text.
   return sent === typed ? hosted : { labels: [], authors: [], error: null, isPending: true };
 }
@@ -321,16 +340,20 @@ function PullRequestAuthorChoices({
   const hosted = useHostedFilterOptions(scope, "authors", query);
   const [seen, setSeen] = useState<ReadonlyArray<PullRequestActor>>([]);
   const remembered = rememberPullRequestAuthors(seen, hosted.authors);
+
   if (remembered !== seen) setSeen(remembered);
   const login = value?.toLowerCase() ?? "";
   const selected = selectedPullRequestAuthor(options, remembered, value);
+
   const visible = [
     ...(selected ? [selected] : []),
     ...pullRequestAuthorChoices(options, hosted.authors, query).filter(
       (option) => option.actor.login.toLowerCase() !== login,
     ),
   ].slice(0, 30);
+
   const select = (next: string) => next.toLowerCase() !== login && onChange(next || undefined);
+
   return (
     <>
       <MenuSearchInput
@@ -387,6 +410,7 @@ function PullRequestAuthorFilter({
   onChange: (author: string | undefined) => void;
 }) {
   const gt = useGT();
+
   return (
     <MenuSub>
       <MenuSubTrigger>
@@ -426,15 +450,18 @@ function PullRequestLabelChoices({
   const hosted = useHostedFilterOptions(scope, "labels", query);
   const [seen, setSeen] = useState<ReadonlyArray<PullRequestLabel>>([]);
   const remembered = rememberPullRequestLabels(seen, hosted.labels);
+
   if (remembered !== seen) setSeen(remembered);
   const selected = new Set(value.map((name) => name.toLowerCase()));
   const choices = pullRequestLabelChoices(options, hosted.labels, query);
+
   const visible = [
     ...selectedPullRequestLabels(options, remembered, value).filter(
       (label) => !choices.some((option) => option.name.toLowerCase() === label.name.toLowerCase()),
     ),
     ...choices,
   ];
+
   return (
     <>
       <MenuSearchInput
@@ -453,6 +480,7 @@ function PullRequestLabelChoices({
       {visible.map((option) => {
         const key = option.name.toLowerCase();
         const dot = pullRequestLabelColor(option.color);
+
         return (
           <MenuCheckboxItem
             key={key}
@@ -497,6 +525,7 @@ function PullRequestLabelFilter({
   onChange: (labels: ReadonlyArray<string>) => void;
 }) {
   const gt = useGT();
+
   return (
     <MenuSub>
       <MenuSubTrigger>
@@ -576,6 +605,7 @@ export function PullRequestFiltersMenu({
   const gt = useGT();
   const resolve = useMessages();
   const selectedLabels = (filters.labels ?? []).flatMap((group) => group);
+
   const filterCount = [
     state !== "open",
     involvement !== "all",
@@ -588,20 +618,26 @@ export function PullRequestFiltersMenu({
     filters.author,
     ...selectedLabels,
   ].filter(Boolean).length;
+
   const updateFilters = (next: Partial<PullRequestListFilters>) =>
+    // SAFETY: the entries are a PullRequestListFilters with only the cleared (undefined) keys dropped.
     onFilters(
       Object.fromEntries(
         Object.entries({ ...filters, ...next }).filter(([, value]) => value !== undefined),
       ) as PullRequestListFilters,
     );
+
   const updateFilter = (key: keyof PullRequestListFilters, value: string) =>
+    // SAFETY: callers pass only the single-choice keys, whose values are the menu's string options.
     updateFilters({
       [key]: value === UNFILTERED_VALUE ? undefined : value,
     } as Partial<PullRequestListFilters>);
+
   const projectValue =
     projectId === undefined || projectEnvironmentId === undefined
       ? ALL_PROJECTS_VALUE
       : pullRequestProjectKey({ id: projectId, environmentId: projectEnvironmentId });
+
   const projectOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
     { value: ALL_PROJECTS_VALUE, label: gt("All projects"), Icon: LayersIcon },
     ...projects
@@ -610,16 +646,24 @@ export function PullRequestFiltersMenu({
           Number(unavailable.has(pullRequestProjectKey(left))) -
           Number(unavailable.has(pullRequestProjectKey(right))),
       )
-      .map((project) => ({
-        value: pullRequestProjectKey(project),
-        label: project.title,
-        Icon: FolderGit2Icon,
-        project,
-        ...(unavailable.has(pullRequestProjectKey(project))
-          ? { unavailable: unavailable.get(pullRequestProjectKey(project)) }
-          : {}),
-      })),
+      .map((project) =>
+        unavailable.has(pullRequestProjectKey(project))
+          ? {
+              value: pullRequestProjectKey(project),
+              label: project.title,
+              Icon: FolderGit2Icon,
+              project,
+              unavailable: unavailable.get(pullRequestProjectKey(project)),
+            }
+          : {
+              value: pullRequestProjectKey(project),
+              label: project.title,
+              Icon: FolderGit2Icon,
+              project,
+            },
+      ),
   ];
+
   return (
     <Menu onOpenChange={onOpenChange}>
       <MenuTrigger render={<Button variant="outline" />}>
@@ -700,6 +744,7 @@ export function PullRequestFiltersMenu({
               value={server ?? ALL_SERVERS_VALUE}
               options={serverOptions}
               onChange={(next) =>
+                // SAFETY: every option other than "all servers" is an environment's id.
                 onServer(next === ALL_SERVERS_VALUE ? undefined : (next as EnvironmentId))
               }
             />
@@ -712,6 +757,7 @@ export function PullRequestFiltersMenu({
           options={projectOptions}
           onChange={(next) => {
             const project = projects.find((candidate) => pullRequestProjectKey(candidate) === next);
+
             if (project) onProject(project.id, project.environmentId);
             else if (projectId !== undefined) onProject(undefined, undefined);
           }}

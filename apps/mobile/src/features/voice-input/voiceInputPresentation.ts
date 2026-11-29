@@ -47,6 +47,7 @@ export function resolveVoiceComposerPresentation(
       };
     case "recording": {
       const seconds = Math.max(0, Math.floor(elapsedSeconds));
+
       return {
         leadingAction: "cancel",
         trailingAction: "confirm",
@@ -60,6 +61,7 @@ export function resolveVoiceComposerPresentation(
         confirmationEnabled: true,
       };
     }
+
     case "transcribing":
     case "post-processing":
       return {

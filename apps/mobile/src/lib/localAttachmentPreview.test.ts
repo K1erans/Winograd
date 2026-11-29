@@ -9,7 +9,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./composerAttachmentPreviewRetention", () => ({
   retainComposerAttachmentFileForPreview: mocks.retain,
 }));
+
 vi.mock("./attachmentDownload", () => ({ shareLocalAttachment: mocks.share }));
+
 vi.mock("expo-file-system", () => ({
   File: class {
     constructor(readonly uri: string) {}
@@ -32,6 +34,7 @@ import {
   type LocalAttachmentPreviewState,
   localAttachmentPreviewState,
 } from "./localAttachmentPreview";
+import { Predicate } from "effect";
 
 const attachment = {
   type: "file" as const,
@@ -61,6 +64,7 @@ describe("loadLocalAttachmentPreview", () => {
       mimeType: "image/png",
       previewUri: attachment.fileUri,
     };
+
     const preview = await loadLocalAttachmentPreview(image, new AbortController().signal);
     await preview!.share(new AbortController().signal);
     expect(mocks.share).toHaveBeenCalledWith(
@@ -101,17 +105,26 @@ describe("loadLocalAttachmentPreview", () => {
   );
 });
 
+interface PreviewSubscription {
+  readonly state: Promise<LocalAttachmentPreviewState>;
+  readonly unsubscribe: () => void;
+}
+
 describe("localAttachmentPreviewAtom", () => {
   const settled = (
     registry: AtomRegistry.AtomRegistry,
     target: typeof attachment,
-  ): { state: Promise<LocalAttachmentPreviewState>; unsubscribe: () => void } => {
+  ): PreviewSubscription => {
     const atom = localAttachmentPreviewAtom(target);
     const { promise, resolve } = Promise.withResolvers<LocalAttachmentPreviewState>();
+
     const onChange = (result: AsyncResult.AsyncResult<unknown, unknown>) => {
-      if (result._tag !== "Initial") resolve(localAttachmentPreviewState(registry.get(atom)));
+      if (!Predicate.isTagged(result, "Initial"))
+        resolve(localAttachmentPreviewState(registry.get(atom)));
     };
+
     const unsubscribe = registry.subscribe(atom, onChange, { immediate: true });
+
     return { state: promise, unsubscribe };
   };
 

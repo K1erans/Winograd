@@ -14,12 +14,15 @@ export const deviceEnvironment = createDeviceEnvironmentAtoms(connectionAtomRunt
 
 // A number, so a device state read that leaves the thread's previews as they were re-renders nothing.
 const threadDevicePreviewCountAtom = Atom.family((key: string) => {
+  // SAFETY: keys are only built by JSON.stringify([environmentId, threadId]) in this module.
   const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
+
   return Atom.make((get) => {
     const state = AsyncResult.getOrElse(
       get(deviceEnvironment.state({ environmentId, input: {} })),
       () => null,
     );
+
     return (state?.sessions ?? []).filter((session) => session.threadId === threadId).length;
   });
 });
@@ -39,6 +42,7 @@ const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
         const prepared = Option.getOrNull(
           get(environmentSession.preparedConnectionValueAtom(environmentId)),
         );
+
         return prepared === null
           ? Effect.never
           : resolveDeviceHubAccess({ prepared, hubBasePath: "/api/device-hub" });
@@ -50,9 +54,11 @@ const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
 export function useDeviceHubAccess(environmentId: EnvironmentId, hostId: string, viewer: string) {
   const prepared = usePreparedConnection(environmentId);
   const query = useEnvironmentQuery(deviceHubAccessAtom(environmentId)(viewer));
+
   const access =
     query.data && query.error === null && Option.isSome(prepared)
       ? { ...query.data, query: { ...query.data.query, hostId } }
       : null;
+
   return { access, error: query.error, refresh: query.refresh };
 }

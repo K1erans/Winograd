@@ -16,9 +16,11 @@ it.layer(NodeServices.layer)("acquireDevRunnerLock", (it) => {
         const stateDir = path.join(root, "userdata");
 
         yield* acquireDevRunnerLock(stateDir, "pid 1, dev:server");
+
         const error = yield* Effect.scoped(acquireDevRunnerLock(stateDir, "pid 2, dev")).pipe(
           Effect.flip,
         );
+
         assert.equal(error._tag, "DevRunnerStateDirInUseError");
         assert.include(error.message, "pid 1, dev:server");
 

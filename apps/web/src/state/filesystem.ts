@@ -20,7 +20,9 @@ export function useFilesystemReadAccess(
     environmentId === null ? null : environmentSession.sessionStateAtom(environmentId),
     resolve,
   );
+
   const environment = useEnvironmentPresentation(environmentId);
+
   return resolveFilesystemReadAccess(
     {
       isCatalogReady: environment.isReady,

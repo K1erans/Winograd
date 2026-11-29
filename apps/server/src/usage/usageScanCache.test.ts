@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   decodeScanCache,
-  makeScanCacheWriter,
+  createScanCacheWriter,
   type CachedFile,
   type ScanCache,
 } from "./usageScanCache.ts";
@@ -45,6 +45,7 @@ function position(overrides: Partial<CachedFile["position"]> = {}): CachedFile["
 
 function cacheWith(entries: readonly [string, number, readonly UsageRecord[]][]): ScanCache {
   const cache: ScanCache = new Map();
+
   for (const [path, mtimeMs, records] of entries) {
     cache.set(path, {
       size: records.length * 10,
@@ -56,6 +57,7 @@ function cacheWith(entries: readonly [string, number, readonly UsageRecord[]][])
       position: position(),
     });
   }
+
   return cache;
 }
 
@@ -93,6 +95,7 @@ describe("scan cache round trip", () => {
         ],
       ],
     ]);
+
     original.set("/grok.jsonl", {
       size: 40,
       malformedRecords: [1, 2],
@@ -111,6 +114,7 @@ describe("scan cache round trip", () => {
       position: position({ resumeOffset: 30, guardLength: 30, guardHash: 123 }),
     });
     const state = initialCodexScanState();
+
     for (const line of [
       { type: "session_meta", payload: { id: "session-c", model_provider: "openai" } },
       { type: "turn_context", payload: { model: "gpt-6-astra", turn_id: "native-turn" } },
@@ -124,6 +128,7 @@ describe("scan cache round trip", () => {
       },
     ])
       parseCodexLine(JSON.stringify(line), state);
+
     const pending = {
       ...record({
         provider: "codex",
@@ -133,6 +138,7 @@ describe("scan cache round trip", () => {
       }),
       unresolvedServiceTierTurnId: "native-turn",
     };
+
     const pendingTail = { ...pending, unresolvedServiceTierTurnId: "native-tail" };
     original.set("/codex.jsonl", {
       size: 80,
@@ -167,16 +173,18 @@ describe("scan cache round trip", () => {
         record({ model: "<synthetic>", dedupeKey: "msg_tail:" }),
       ],
     });
-    const restored = decodeScanCache(parse(makeScanCacheWriter()(cached, {})), TEST_FORMAT_MAP);
+    const restored = decodeScanCache(parse(createScanCacheWriter()(cached, {})), TEST_FORMAT_MAP);
 
     expect(restored.size).toBe(4);
     expect(restored).toEqual(original);
-    const encoded = parse(makeScanCacheWriter()(original, {}));
+    const encoded = parse(createScanCacheWriter()(original, {}));
     const { mt: _dates, ...undated } = encoded.files["/codex.jsonl"]!;
+
     const reparsed = decodeScanCache(
       { ...encoded, files: { ...encoded.files, "/codex.jsonl": undated } },
       TEST_FORMAT_MAP,
     ).get("/codex.jsonl")!;
+
     expect(reparsed.size).toBe(-1);
     expect(reparsed.position.resumeOffset).toBe(0);
     expect(reparsed.records).toEqual(original.get("/codex.jsonl")!.records);
@@ -193,16 +201,27 @@ describe("scan cache round trip", () => {
         malformedRecords: [1],
         records: [record({ provider: "codex", speed: "fast", dedupeKey: null })],
         position: position({
-          state: {
-            ...(version >= 6 ? initialCodexScanState() : {}),
-            model: "gpt-6-astra",
-            speed: "fast",
-            sessionId: "session-a",
-            lastUsageSignature: null,
-            sawSessionMeta: true,
-            suppressingForkCopies: false,
-            forkCopyAnchorMs: 0,
-          },
+          state:
+            version >= 6
+              ? {
+                  ...initialCodexScanState(),
+                  model: "gpt-6-astra",
+                  speed: "fast",
+                  sessionId: "session-a",
+                  lastUsageSignature: null,
+                  sawSessionMeta: true,
+                  suppressingForkCopies: false,
+                  forkCopyAnchorMs: 0,
+                }
+              : {
+                  model: "gpt-6-astra",
+                  speed: "fast",
+                  sessionId: "session-a",
+                  lastUsageSignature: null,
+                  sawSessionMeta: true,
+                  suppressingForkCopies: false,
+                  forkCopyAnchorMs: 0,
+                },
         }),
       });
       original.set("/gone-pi.jsonl", {
@@ -213,13 +232,16 @@ describe("scan cache round trip", () => {
         malformedRecords: [1, 2, 3],
         position: position({ state: { sessionId: "session-a" } }),
       });
+
       const cleanCodex = {
         ...original.get("/gone-codex.jsonl")!,
         malformedRecords: [],
       };
+
       original.set("/clean-codex.jsonl", cleanCodex);
-      const encoded = parse(makeScanCacheWriter()(original, {}));
+      const encoded = parse(createScanCacheWriter()(original, {}));
       const entry = encoded.files["/gone.jsonl"]!;
+
       const legacy = {
         ...encoded,
         version,
@@ -283,11 +305,13 @@ describe("scan cache round trip", () => {
         state: { ...initialCodexScanState(), model: "gpt-6-astra", sessionId: "session-a" },
       }),
     });
+
     const original: ScanCache = new Map([
       ["/skipped-codex.jsonl", codex([1])],
       ["/clean-codex.jsonl", codex([])],
     ]);
-    const v14 = { ...parse(makeScanCacheWriter()(original, {})), version: 14 };
+
+    const v14 = { ...parse(createScanCacheWriter()(original, {})), version: 14 };
 
     const restored = decodeScanCache(JSON.parse(JSON.stringify(v14)), TEST_FORMAT_MAP);
     expect(restored.get("/skipped-codex.jsonl")).toEqual({
@@ -301,7 +325,7 @@ describe("scan cache round trip", () => {
       position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
     });
     // The migrated entries persist without a state and load again under the current version.
-    expect(decodeScanCache(parse(makeScanCacheWriter()(restored, {})), TEST_FORMAT_MAP)).toEqual(
+    expect(decodeScanCache(parse(createScanCacheWriter()(restored, {})), TEST_FORMAT_MAP)).toEqual(
       restored,
     );
   });
@@ -315,6 +339,7 @@ describe("scan cache round trip", () => {
       reasoning_output_tokens: 0,
       total_tokens: 120,
     };
+
     const entry: CachedFile = {
       size: 10,
       mtimeMs: 100,
@@ -331,7 +356,8 @@ describe("scan cache round trip", () => {
         },
       }),
     };
-    const current = parse(makeScanCacheWriter()(new Map([["/codex.jsonl", entry]]), {}));
+
+    const current = parse(createScanCacheWriter()(new Map([["/codex.jsonl", entry]]), {}));
 
     expect(
       decodeScanCache({ ...current, version: 15 }, TEST_FORMAT_MAP).get("/codex.jsonl"),
@@ -344,7 +370,7 @@ describe("scan cache round trip", () => {
 
   it("re-parses a Claude transcript cached before 1-hour cache writes were counted", () => {
     const original = cacheWith([["/claude.jsonl", 100, [record()]]]);
-    const v12 = { ...parse(makeScanCacheWriter()(original, {})), version: 12 };
+    const v12 = { ...parse(createScanCacheWriter()(original, {})), version: 12 };
 
     const restored = decodeScanCache(JSON.parse(JSON.stringify(v12)), TEST_FORMAT_MAP);
     expect(restored.get("/claude.jsonl")).toEqual({
@@ -360,11 +386,12 @@ describe("scan cache round trip", () => {
       const original = cacheWith([
         ["/grok/updates.jsonl", 100, [record({ provider: "grok", model: "grok-4.5", dedupeKey })]],
       ]);
+
       original.set("/grok/updates.jsonl", {
         ...original.get("/grok/updates.jsonl")!,
         provider: "grok",
       });
-      const encoded = parse(makeScanCacheWriter()(original, {}));
+      const encoded = parse(createScanCacheWriter()(original, {}));
       const restored = decodeScanCache({ ...encoded, version: 16 }, TEST_FORMAT_MAP);
       expect(restored.get("/grok/updates.jsonl")).toEqual({
         ...original.get("/grok/updates.jsonl"),
@@ -378,11 +405,13 @@ describe("scan cache round trip", () => {
   );
 
   it("rewrites only changed entries and still restores the whole cache", () => {
-    const write = makeScanCacheWriter();
+    const write = createScanCacheWriter();
+
     const cache = cacheWith([
       ["/a.jsonl", 100, [record()]],
       ["/b.jsonl", 200, [record({ sessionId: "session-b" })]],
     ]);
+
     cache.set("/b.jsonl", { ...cache.get("/b.jsonl")!, malformedRecords: [1, 2] });
     const sources = { "claude\u0000/projects": { dir: "/projects", volumeId: "1:2" } };
     expect(decodeScanCache(parse(write(cache, { sources })), TEST_FORMAT_MAP)).toEqual(cache);
@@ -407,7 +436,10 @@ describe("scan cache round trip", () => {
   });
 
   it("skips malformed file entries but keeps good ones", () => {
-    const encoded = parse(makeScanCacheWriter()(cacheWith([["/good.jsonl", 100, [record()]]]), {}));
+    const encoded = parse(
+      createScanCacheWriter()(cacheWith([["/good.jsonl", 100, [record()]]]), {}),
+    );
+
     const withJunk = {
       ...encoded,
       files: { ...encoded.files, "/bad.jsonl": { s: "nope", m: 1, p: "claude", r: [] } },
@@ -419,12 +451,14 @@ describe("scan cache round trip", () => {
 
   it("drops the whole entry when any row is corrupt, forcing a cold re-parse", () => {
     const encoded = parse(
-      makeScanCacheWriter()(
+      createScanCacheWriter()(
         cacheWith([["/a.jsonl", 100, [record(), record({ dedupeKey: "msg_2:" })]]]),
         {},
       ),
     );
+
     const rows = encoded.files["/a.jsonl"]!.r;
+
     const poisoned = {
       ...encoded,
       files: {

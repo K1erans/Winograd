@@ -4,6 +4,7 @@ import { createOxlintRuleHarness } from "../test/utils.ts";
 
 const reports = (output: string) =>
   output.match(/t3code\(no-unreasoned-state-sync\)/g)?.length ?? 0;
+
 const lint = (filename: string) =>
   createOxlintRuleHarness("t3code/no-unreasoned-state-sync", { filename });
 

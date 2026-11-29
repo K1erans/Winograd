@@ -18,6 +18,7 @@ describe("connectCliAuth", () => {
       challenge: "challenge-1",
       loopbackPort: 34338,
     });
+
     expect(authorizeUrl).not.toBeNull();
 
     const url = new URL(authorizeUrl!);
@@ -35,6 +36,7 @@ describe("connectCliAuth", () => {
 
     const connectUrl =
       "https://app.t3.codes/connect#state=state-1&challenge=challenge-1&port=34338";
+
     const redirectUrl = connectCliSignInRedirectUrl(
       { state: "state-1", challenge: "challenge-1", loopbackPort: 34338 },
       connectUrl,

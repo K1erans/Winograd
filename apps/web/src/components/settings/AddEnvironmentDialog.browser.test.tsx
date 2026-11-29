@@ -17,14 +17,19 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: ((command: unknown) => command) as never,
+  // SAFETY: test double; the code under test only calls what this stub implements.
+  useAtomCommand: (<Command,>(command: Command) => command) as never,
 }));
+
 vi.mock(import("~/connection/onboarding"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   connectSshEnvironment: mocks.connectSshEnvironment as never,
 }));
+
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   useEnvironmentQuery: (() => ({
     data: [],
     isPending: false,
@@ -32,12 +37,16 @@ vi.mock(import("~/state/query"), async (original) => ({
     refresh: mocks.refresh,
   })) as never,
 }));
+
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   useRelayEnvironmentDiscovery: (() => ({ environments: new Map() })) as never,
 }));
+
 vi.mock(import("~/state/server"), async (original) => ({
   ...(await original()),
+  // SAFETY: test double; the code under test only calls what this stub implements.
   primaryServerKeybindingsAtom: Atom.make([]) as never,
 }));
 
@@ -46,6 +55,7 @@ import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 function Owner() {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
   return (
     <AppAtomRegistryProvider>
       <AddEnvironmentDialog
@@ -62,6 +72,7 @@ function Owner() {
 
 function setup() {
   mocks.connectSshEnvironment.mockClear();
+
   return stubGlobal("desktopBridge", {});
 }
 
@@ -138,9 +149,11 @@ describe("AddEnvironmentDialog", () => {
     await expect.element(page.getByPlaceholder("22")).toHaveValue("");
 
     let finishConnection!: (result: AtomCommandResult<void, Error>) => void;
+
     const pending = new Promise<AtomCommandResult<void, Error>>((resolve) => {
       finishConnection = resolve;
     });
+
     mocks.connectSshEnvironment.mockImplementationOnce(() => pending);
     await userEvent.fill(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
     await userEvent.click(

@@ -47,6 +47,7 @@ export const ConnectionTarget = Schema.Union([
   RelayConnectionTarget,
   SshConnectionTarget,
 ]);
+
 export type ConnectionTarget = typeof ConnectionTarget.Type;
 
 export const PersistedConnectionTarget = Schema.Union([
@@ -54,6 +55,7 @@ export const PersistedConnectionTarget = Schema.Union([
   RelayConnectionTarget,
   SshConnectionTarget,
 ]);
+
 export type PersistedConnectionTarget = typeof PersistedConnectionTarget.Type;
 
 export type NetworkStatus = "unknown" | "offline" | "online";
@@ -68,6 +70,7 @@ export const ConnectionTransientReason = Schema.Literals([
   "session-pending",
   "approval-pending",
 ]);
+
 export type ConnectionTransientReason = typeof ConnectionTransientReason.Type;
 
 export const ConnectionBlockedReason = Schema.Literals([
@@ -76,10 +79,12 @@ export const ConnectionBlockedReason = Schema.Literals([
   "permission",
   "unsupported",
 ]);
+
 export type ConnectionBlockedReason = typeof ConnectionBlockedReason.Type;
 
 /** A part of the path to an environment: this device, T3 Connect, the host's tunnel, or Winograd on the host. */
 export const ConnectionHop = Schema.Literals(["device", "relay", "tunnel", "server"]);
+
 export type ConnectionHop = typeof ConnectionHop.Type;
 
 /** The relay's endpoint failures plus the causes the client can name from other errors. */
@@ -92,6 +97,7 @@ export const ConnectionFailureCause = Schema.Literals([
   "tunnel_not_enabled",
   "approval_pending",
 ]);
+
 export type ConnectionFailureCause = typeof ConnectionFailureCause.Type;
 
 /**

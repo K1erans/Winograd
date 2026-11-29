@@ -13,7 +13,9 @@ const decodeArguments = Schema.decodeUnknownEffect(
     Protocol.Request.fields.profileKey,
   ]),
 );
+
 const encodeRequest = Schema.encodeSync(Schema.fromJsonString(Protocol.Request));
+
 const decodeResponse = Schema.decodeUnknownEffect(Schema.fromJsonString(Protocol.Response), {
   onExcessProperty: "error",
 });
@@ -22,27 +24,34 @@ const decodeResponse = Schema.decodeUnknownEffect(Schema.fromJsonString(Protocol
 export async function runManagedChatGptTokenCli(args: ReadonlyArray<string>): Promise<void> {
   const program = Effect.gen(function* () {
     const [endpoint, instanceId, environmentId, profileKey] = yield* decodeArguments(args);
+
     const socket = yield* Effect.acquireRelease(
       Effect.sync(() => NodeNet.createConnection(endpoint)),
       (socket) => Effect.sync(() => socket.destroy()),
     );
+
     socket.on("error", () => {});
     socket.once("connect", () =>
       socket.write(encodeRequest({ version: 1, instanceId, environmentId, profileKey }) + "\n"),
     );
+
     return yield* Protocol.readFrame(
       socket,
       Protocol.RESPONSE_BYTES,
       Protocol.COMMAND_TIMEOUT_MS,
     ).pipe(Effect.flatMap(decodeResponse));
   }).pipe(Effect.scoped);
+
   const result = await Effect.runPromiseExit(program);
+
   if (Exit.isFailure(result)) {
     process.stderr.write(
       "Could not access the managed ChatGPT connection. Reconnect in Winograd.\n",
     );
     process.exitCode = 1;
+
     return;
   }
+
   process.stdout.write(result.value.token);
 }

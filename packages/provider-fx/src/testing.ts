@@ -4,8 +4,9 @@
  * @module provider-fx/testing
  */
 export { FX_DRIVER_KIND, makeFxAdapterV2 } from "./server/adapter.ts";
+
 export {
   FX_ACP_CANCEL_BEHAVIOR,
   FX_SUPPORTED_RUNTIME_MODES,
-  makeFxAcpRuntime,
+  createFxAcpRuntime as makeFxAcpRuntime,
 } from "./server/acpSupport.ts";

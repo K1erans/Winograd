@@ -11,8 +11,10 @@ const load = (env: Record<string, string>) =>
 
 const SPEC_OFF =
   "OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it; set T3CODE_OTEL_SDK_DISABLED=false to export anyway";
+
 const T3_OFF =
   "T3CODE_OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it";
+
 const specIgnored = (value: string) =>
   `OTEL_SDK_DISABLED=${value} was read as false; the OpenTelemetry specification recognizes only the string true, so use OTEL_SDK_DISABLED=true or T3CODE_OTEL_SDK_DISABLED to say it any other way`;
 
@@ -77,6 +79,7 @@ describe("OtelEnvironment", () => {
         Off: () => "Off",
         Unset: () => "Unset",
       });
+
     it.effect.each([
       {
         name: "generic endpoint appends each signal's path, keeping the query",
@@ -172,12 +175,14 @@ describe("OtelEnvironment", () => {
     );
 
     const ENDPOINT = { OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector:4318" };
-    const exportOf = (signal: OtelEnvironment.OtelSignal): unknown =>
+
+    const exportOf = (signal: OtelEnvironment.OtelSignal) =>
       OtelEnvironment.OtelSignal.$match(signal, {
         Export: ({ protocol, headers }) => ({ protocol, headers }),
         Off: () => "Off",
         Unset: () => "Unset",
       });
+
     it.effect.each([
       {
         name: "a per-signal protocol and headers beat the generic ones",
@@ -188,14 +193,14 @@ describe("OtelEnvironment", () => {
           OTEL_EXPORTER_OTLP_TRACES_PROTOCOL: "http/protobuf",
           OTEL_EXPORTER_OTLP_TRACES_HEADERS: "api-key=traces%20only",
         },
-        traces: { protocol: "http/protobuf", headers: { "api-key": "traces only" } },
-        logs: { protocol: "http/json", headers: { "api-key": "shared" } },
+        traces: { protocol: "http/protobuf" as const, headers: { "api-key": "traces only" } },
+        logs: { protocol: "http/json" as const, headers: { "api-key": "shared" } },
         warnings: [],
       },
       {
         name: "an unsupported protocol turns off the signals it configures",
         env: { ...ENDPOINT, OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: "grpc" },
-        traces: { protocol: "http/protobuf", headers: undefined },
+        traces: { protocol: "http/protobuf" as const, headers: undefined },
         logs: "Off",
         warnings: [
           "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL is not http/protobuf or http/json, so the signals it configures are not exported",
@@ -226,12 +231,14 @@ describe("OtelEnvironment", () => {
         OTEL_EXPORTER_OTLP_ENDPOINT: "https://collector:4318",
         OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "https://tempo:4318/v1/traces",
       });
+
       const variableOf = (signal: OtelEnvironment.OtelSignal) =>
         OtelEnvironment.OtelSignal.$match(signal, {
           Export: ({ variable }) => variable,
           Off: () => undefined,
           Unset: () => undefined,
         });
+
       assert.strictEqual(variableOf(otel.traces), "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT");
       assert.strictEqual(variableOf(otel.metrics), "OTEL_EXPORTER_OTLP_ENDPOINT");
       assert.strictEqual(variableOf(otel.logs), "OTEL_EXPORTER_OTLP_ENDPOINT");
@@ -244,17 +251,20 @@ describe("OtelEnvironment", () => {
       headers: { "x-key": "t3" },
       exportIntervalMs: 5_000,
     } as const;
+
     const withLogs = (logs: OtelEnvironment.OtelSignal, disabled = false) => ({
       ...OtelEnvironment.none,
       disabled,
       logs,
     });
+
     const otelExport = OtelEnvironment.OtelSignal.Export({
       url: "http://otel:4318/v1/logs",
       variable: "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
       protocol: "http/protobuf",
       headers: { "x-key": "otel" },
     });
+
     it.each([
       {
         name: "T3CODE_OTLP_*_URL wins over a signal the OTEL variables turned off",
@@ -336,10 +346,12 @@ describe("OtelEnvironment", () => {
   it.effect("an exporter of none keeps the Settings endpoint from re-enabling its signal", () =>
     Effect.gen(function* () {
       const otel = yield* load({ OTEL_LOGS_EXPORTER: "none" });
+
       const t3 = {
         url: undefined,
         export: { protocol: "http/json", headers: undefined, exportIntervalMs: 10_000 },
       } as const;
+
       assert.strictEqual(
         OtelEnvironment.resolveSignalEndpoint(otel, "logs", t3, {
           bootstrapUrl: undefined,
@@ -366,7 +378,9 @@ describe("OtelEnvironment", () => {
         const layerEnv = ConfigProvider.layer(
           ConfigProvider.fromEnv({ env: { OTEL_RESOURCE_ATTRIBUTES: raw } }),
         );
+
         const otel = yield* OtelEnvironment.load.pipe(Effect.provide(layerEnv));
+
         const resource = yield* OtlpResource.fromConfig({ serviceName: "t3" }).pipe(
           Effect.provide(
             Layer.provide(
@@ -375,6 +389,7 @@ describe("OtelEnvironment", () => {
             ),
           ),
         );
+
         assert.deepStrictEqual(
           resource.attributes
             .map((attribute) => attribute.key)
@@ -392,9 +407,11 @@ describe("isCiEnvironment", () => {
     assert.isTrue(OtelEnvironment.isCiEnvironment({ CI: "1" }));
     assert.isTrue(OtelEnvironment.isCiEnvironment({ TF_BUILD: "True" }));
     assert.isTrue(OtelEnvironment.isCiEnvironment({ BITBUCKET_BUILD_NUMBER: "42" }));
+
     for (const value of ["", " ", "false", "FALSE", "0"]) {
       assert.isFalse(OtelEnvironment.isCiEnvironment({ CI: value }), `CI=${value}`);
     }
+
     assert.isTrue(OtelEnvironment.isCiEnvironment({ CI: "false", GITLAB_CI: "true" }));
   });
 });
@@ -448,6 +465,7 @@ describe("isRelayTracingEnabled", () => {
         OTEL_SDK_DISABLED: "true",
         OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "https://user.example.test/v1/traces",
       };
+
       assert.isFalse(OtelEnvironment.isRelayTracingEnabled(env));
 
       const otel = yield* load(env);

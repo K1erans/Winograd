@@ -28,6 +28,7 @@ describe("resolveTerminalOpenLocation", () => {
 
   it("preserves checkout cwd and identity from the selected terminal or active session", () => {
     const checkout = { cwd: "/repo/root/packages/app", worktreePath: null };
+
     const threadLocation = {
       workspaceRoot: "/repo/root",
       threadShellWorktreePath: "/repo/worktrees/feature",

@@ -31,14 +31,17 @@ describe("attachmentStore", () => {
   it("gives a queued edit's new image its own id instead of an earlier image's", () => {
     const imageA = new Uint8Array([1, 2, 3]);
     const imageB = new Uint8Array([4, 5, 6]);
+
     const sent = createDeterministicAttachmentId(
       "thread-1",
       chatAttachmentStableKey("message-1", 0, imageA),
     );
+
     const retried = createDeterministicAttachmentId(
       "thread-1",
       chatAttachmentStableKey("message-1", 0, imageA),
     );
+
     const edited = createDeterministicAttachmentId(
       "thread-1",
       chatAttachmentStableKey("message-1", 0, imageB),
@@ -81,6 +84,7 @@ describe("attachmentStore", () => {
     const attachmentsDir = NodeFS.mkdtempSync(
       NodePath.join(NodeOS.tmpdir(), "t3code-attachment-claim-"),
     );
+
     try {
       const uuid = "00000000-0000-4000-8000-000000000001";
       const pendingPath = NodePath.join(attachmentsDir, `pending-${uuid}.png`);
@@ -91,13 +95,16 @@ describe("attachmentStore", () => {
         threadId: "thread-1",
         attachmentId: `pending-${uuid}`,
       });
+
       expect(claim).toMatchObject({
         ok: true,
         currentPath: pendingPath,
       });
+
       if (!claim.ok) {
         return;
       }
+
       expect(parseThreadSegmentFromAttachmentId(claim.finalId)).toBe("thread-1");
       expect(parseAttachmentUuid(claim.finalId)).not.toBe(uuid);
       expect(claim.finalPath).toBe(NodePath.join(attachmentsDir, `${claim.finalId}.png`));
@@ -110,6 +117,7 @@ describe("attachmentStore", () => {
     const attachmentsDir = NodeFS.mkdtempSync(
       NodePath.join(NodeOS.tmpdir(), "t3code-attachment-ownership-"),
     );
+
     try {
       const attachmentId = "a-b-00000000-0000-4000-8000-000000000003";
       NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${attachmentId}.png`), "pixels");
@@ -127,6 +135,7 @@ describe("attachmentStore", () => {
     const attachmentsDir = NodeFS.mkdtempSync(
       NodePath.join(NodeOS.tmpdir(), "t3code-attachment-sweep-"),
     );
+
     try {
       const now = 1_800_000_000_000;
       const oldTimeSeconds = (now - 2 * 24 * 60 * 60 * 1000) / 1000;
@@ -136,6 +145,7 @@ describe("attachmentStore", () => {
       const sidecarPath = `${pendingFilePath}.txt`;
       const threadPath = NodePath.join(attachmentsDir, `thread-1-${uuid}.png`);
       const partialPath = NodePath.join(attachmentsDir, `${uuid}.part`);
+
       for (const filePath of [pendingPath, pendingFilePath, sidecarPath, threadPath, partialPath]) {
         NodeFS.writeFileSync(filePath, Buffer.from("pixels"));
         NodeFS.utimesSync(filePath, oldTimeSeconds, oldTimeSeconds);
@@ -157,6 +167,7 @@ describe("threadHtmlRenderAttachmentIds", () => {
   it("returns pages this thread published and skips other threads' and failed calls", () => {
     const own = createAttachmentId("thread-a", "html")!;
     const other = createAttachmentId("thread-b", "html")!;
+
     const render = (attachmentId: string, extra = {}) => ({
       toolName: "mcp__t3-code__html_render",
       output: [
@@ -166,6 +177,7 @@ describe("threadHtmlRenderAttachmentIds", () => {
         },
       ],
     });
+
     expect(
       threadHtmlRenderAttachmentIds("thread-a", [
         render(own),

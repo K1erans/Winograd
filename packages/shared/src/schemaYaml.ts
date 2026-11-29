@@ -16,33 +16,35 @@ import {
 } from "yaml";
 
 export type YamlParseOptions = ParseOptions & DocumentOptions & SchemaOptions & ToJSOptions;
+
 export type YamlStringifyOptions = DocumentOptions &
   SchemaOptions &
   ParseOptions &
   CreateNodeOptions &
   ToStringOptions;
 
-function formatYamlParseError(error: unknown): string {
+function formatYamlParseError<E>(error: E): string {
   if (!(error instanceof YAMLParseError)) {
     return "Invalid YAML.";
   }
 
   const position = error.linePos?.[0];
   const location = position === undefined ? "" : `, line=${position.line}, column=${position.col}`;
+
   return `Invalid YAML (code=${error.code}${location}).`;
 }
 
 function parseYaml<E extends string>(options?: YamlParseOptions): SchemaGetter.Getter<unknown, E> {
   return SchemaGetter.transformEffect((input: E) =>
     Effect.try({
-      try: () => parseYamlString(input, options) as unknown,
+      try: () => parseYamlString(input, options),
       catch: (error) => new SchemaIssue.InvalidValue({ message: formatYamlParseError(error) }),
     }),
   );
 }
 
 function stringifyYaml(options?: YamlStringifyOptions): SchemaGetter.Getter<string, unknown> {
-  return SchemaGetter.transformEffect((input: unknown) =>
+  return SchemaGetter.transformEffect((input) =>
     Effect.try({
       try: () => stringifyYamlValue(input, options),
       catch: () => new SchemaIssue.InvalidValue({ message: "Failed to stringify YAML." }),

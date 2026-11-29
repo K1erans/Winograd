@@ -1,5 +1,6 @@
 import React, { type SVGProps, useId } from "react";
 import { cn } from "~/lib/utils";
+
 export type Icon = React.FC<SVGProps<SVGSVGElement>>;
 
 export const UltrafastIcon: Icon = (props) => (
@@ -487,6 +488,7 @@ export const ACPRegistryIcon: Icon = ({ className, ...props }) => (
 
 export const MacScreenRecordingIcon: Icon = (props) => {
   const gradientId = useId();
+
   return (
     <svg viewBox="0 0 32 32" aria-hidden="true" {...props}>
       <defs>
@@ -512,6 +514,7 @@ export const MacScreenRecordingIcon: Icon = (props) => {
 
 export const MacAccessibilityIcon: Icon = (props) => {
   const gradientId = useId();
+
   return (
     <svg viewBox="0 0 32 32" aria-hidden="true" {...props}>
       <defs>

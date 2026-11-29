@@ -15,6 +15,7 @@ effectIt.live("rejects an empty case before requiring Codex or creating output",
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-case-" });
     const outputDirectory = path.join(directory, "results");
+
     const child = yield* spawner.spawn(
       ChildProcess.make(
         process.execPath,
@@ -30,6 +31,7 @@ effectIt.live("rejects an empty case before requiring Codex or creating output",
         { env: { ...process.env, CODEX_HOME: directory, PATH: "", Path: "" } },
       ),
     );
+
     const [exitCode, stderr] = yield* Effect.all(
       [
         child.exitCode,
@@ -38,6 +40,7 @@ effectIt.live("rejects an empty case before requiring Codex or creating output",
       ],
       { concurrency: "unbounded" },
     );
+
     expect(exitCode).toBe(1);
     expect(stderr).toContain("Unknown --case");
     expect(yield* fs.exists(outputDirectory)).toBe(false);

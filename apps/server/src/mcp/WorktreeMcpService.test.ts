@@ -4,11 +4,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   EnvironmentId,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadProjection,
   type Project,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  type WorktreeMcpFailure,
   WorktreeMcpHandoffInput,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -65,6 +67,7 @@ interface ThreadFixture {
   readonly deletedAt?: string | null;
 }
 
+// SAFETY: the worktree service reads only the projection's thread identity, workspace and lifecycle fields.
 const makeProjection = (overrides: ThreadFixture = {}): OrchestrationV2ThreadProjection =>
   ({
     thread: {
@@ -81,6 +84,7 @@ const makeProjection = (overrides: ThreadFixture = {}): OrchestrationV2ThreadPro
     },
   }) as OrchestrationV2ThreadProjection;
 
+// SAFETY: these fields are every Project field the worktree service reads.
 const project: Project = {
   id: projectId,
   title: "Worktree test project",
@@ -91,6 +95,8 @@ const project: Project = {
   updatedAt: "2026-01-01T00:00:00.000Z",
   deletedAt: null,
 } as Project;
+
+type GitWorkflow = GitWorkflowService.GitWorkflowService["Service"];
 
 interface HarnessOptions {
   readonly git?: Partial<GitWorkflowService.GitWorkflowService["Service"]>;
@@ -124,7 +130,9 @@ interface HarnessOptions {
 const makeHarness = (options: HarnessOptions = {}) => {
   const thread = options.thread === undefined ? {} : options.thread;
   const scope = makeScope(options.capabilities ?? new Set(["preview", "worktree"]));
-  const dispatch = vi.fn((_: unknown) =>
+
+  // SAFETY: stand-in failures and their causes only need to fail the call; tests assert on how the service reports them.
+  const dispatch = vi.fn((_: OrchestrationV2ServerCommand) =>
     (options.dispatchGate ?? Effect.void).pipe(
       Effect.andThen(
         options.dispatchInterrupts
@@ -137,6 +145,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
       ),
     ),
   );
+
   const listLocalBranchNames = vi.fn((_: string) =>
     Effect.succeed(
       options.existingBranchWorktreePath === undefined
@@ -144,8 +153,10 @@ const makeHarness = (options: HarnessOptions = {}) => {
         : ["dev", "feature/taken", "feature/taken-idle"],
     ),
   );
+
   const getThreadRecords = vi.fn((id: ThreadId) => {
     if (options.threadReadError === "dispatch") {
+      // SAFETY: a dispatch error stands in for an unexpected read failure the service must surface.
       return Effect.fail(
         new OrchestratorDispatchError({
           commandId: CommandId.make("command:test:read"),
@@ -153,7 +164,9 @@ const makeHarness = (options: HarnessOptions = {}) => {
         }),
       ) as never;
     }
+
     if (options.threadReadFailsOnRecheck === true && getThreadRecords.mock.calls.length > 1) {
+      // SAFETY: a dispatch error stands in for an unexpected read failure the service must surface.
       return Effect.fail(
         new OrchestratorDispatchError({
           commandId: CommandId.make("command:test:recheck"),
@@ -161,6 +174,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
         }),
       ) as never;
     }
+
     if (
       options.threadAttachedOnRecheck === true &&
       getThreadRecords.mock.calls.length > 1 &&
@@ -170,6 +184,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
         makeProjection({ ...thread, worktreePath: "/worktrees/project/raced" }),
       );
     }
+
     if (
       options.threadArchivedOnRecheck === true &&
       getThreadRecords.mock.calls.length > 1 &&
@@ -177,10 +192,13 @@ const makeHarness = (options: HarnessOptions = {}) => {
     ) {
       return Effect.succeed(makeProjection({ ...thread, archivedAt: "2026-01-02T00:00:00.000Z" }));
     }
+
     return id === threadId && thread !== null
       ? Effect.succeed(makeProjection(thread))
       : Effect.fail(new OrchestratorProjectionError({ threadId: id }));
   });
+
+  // SAFETY: stand-in failures and their causes only need to fail the call; tests assert on how the service reports them.
   const getById = vi.fn((id: ProjectId) =>
     options.projectReadFails
       ? (Effect.fail("simulated project read failure") as never)
@@ -190,23 +208,32 @@ const makeHarness = (options: HarnessOptions = {}) => {
             : Option.none(),
         ),
   );
-  const removeWorktree = vi.fn((_: unknown) =>
+
+  // SAFETY: stand-in failures and their causes only need to fail the call; tests assert on how the service reports them.
+  const removeWorktree = vi.fn((_: Parameters<GitWorkflow["removeWorktree"]>[0]) =>
     options.removeWorktreeFails
       ? (Effect.fail("simulated worktree removal failure") as never)
       : Effect.void,
   );
-  const deleteLocalBranch = vi.fn((_: unknown) =>
+
+  // SAFETY: stand-in failures and their causes only need to fail the call; tests assert on how the service reports them.
+  const deleteLocalBranch = vi.fn((_: Parameters<GitWorkflow["deleteLocalBranch"]>[0]) =>
     options.deleteLocalBranchFails
       ? (Effect.fail("simulated local branch deletion failure") as never)
       : Effect.void,
   );
-  const fetchWorktreeBaseCommit = vi.fn((_: unknown) =>
-    options.fetchWorktreeBaseFails
-      ? (Effect.fail("simulated fetch failure") as never)
-      : options.worktreeBaseMissing
-        ? Effect.succeed(null)
-        : Effect.succeed({ commitSha: "abc123", remoteRefName: "origin/dev" }),
+
+  // SAFETY: stand-in failures and their causes only need to fail the call; tests assert on how the service reports them.
+  const fetchWorktreeBaseCommit = vi.fn(
+    (_: Parameters<GitWorkflow["fetchWorktreeBaseCommit"]>[0]) =>
+      options.fetchWorktreeBaseFails
+        ? (Effect.fail("simulated fetch failure") as never)
+        : options.worktreeBaseMissing
+          ? Effect.succeed(null)
+          : Effect.succeed({ commitSha: "abc123", remoteRefName: "origin/dev" }),
   );
+
+  // SAFETY: stand-in failures and their causes only need to fail the call; tests assert on how the service reports them.
   const createWorktree = vi.fn(
     (input: { readonly newRefName?: string | undefined; readonly path: string | null }) =>
       options.createWorktreeFails
@@ -222,6 +249,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
             ),
           ),
   );
+
   const listRefs = vi.fn((input: { readonly cwd: string; readonly query?: string | undefined }) =>
     Effect.succeed({
       refs:
@@ -241,7 +269,8 @@ const makeHarness = (options: HarnessOptions = {}) => {
       totalCount: options.existingBranchWorktreePath === undefined ? 0 : 1,
     }),
   );
-  const localStatus = vi.fn((_: unknown) =>
+
+  const localStatus = vi.fn((_: Parameters<GitWorkflow["localStatus"]>[0]) =>
     Effect.succeed({
       isRepo: options.notARepo !== true,
       hasPrimaryRemote: true,
@@ -251,7 +280,9 @@ const makeHarness = (options: HarnessOptions = {}) => {
       workingTree: { files: [], insertions: 0, deletions: 0 },
     }),
   );
+
   const refreshStatus = vi.fn((_: string) => Effect.die("refreshStatus stub"));
+
   const runForThread = vi.fn((input: { readonly worktreePath: string }) => {
     switch (options.setupScript ?? "started") {
       case "no-script":
@@ -288,18 +319,18 @@ const makeHarness = (options: HarnessOptions = {}) => {
         Layer.mock(ProjectService.ProjectService)({
           getById,
         } satisfies Partial<ProjectService.ProjectService["Service"]>),
-        ServerSettings.layerTest({
-          newWorktreesStartFromOrigin: options.newWorktreesStartFromOrigin ?? false,
-          ...(options.projectNewWorktreesStartFromOrigin === undefined
-            ? {}
+        ServerSettings.layerTest(
+          options.projectNewWorktreesStartFromOrigin === undefined
+            ? { newWorktreesStartFromOrigin: options.newWorktreesStartFromOrigin ?? false }
             : {
+                newWorktreesStartFromOrigin: options.newWorktreesStartFromOrigin ?? false,
                 projectSettingsOverrides: {
                   [projectId]: {
                     newWorktreesStartFromOrigin: options.projectNewWorktreesStartFromOrigin,
                   },
                 },
-              }),
-        }),
+              },
+        ),
         Layer.mock(GitWorkflowService.GitWorkflowService)({
           listRefs,
           listLocalBranchNames,
@@ -353,15 +384,26 @@ const makeHarness = (options: HarnessOptions = {}) => {
   };
 };
 
-const expectTypedFailure = (exit: Exit.Exit<unknown, unknown>, expected: object): void => {
+const expectTypedFailure = (
+  exit: Exit.Exit<unknown, unknown>,
+  tag: "WorktreeMcpFailure" | "PlatformError",
+  code?: WorktreeMcpFailure["code"],
+): void => {
   if (!Exit.isFailure(exit)) {
     expect.fail(`Expected a failure exit, got: ${JSON.stringify(exit)}`);
   }
+
   const reason = exit.cause.reasons[0];
+
   if (reason?._tag !== "Fail") {
     expect.fail(`Expected a typed Fail cause, got: ${reason?._tag ?? "no reason"}`);
   }
-  expect(reason.error).toMatchObject(expected);
+
+  expect(reason.error).toHaveProperty("_tag", tag);
+
+  if (code !== undefined) {
+    expect(reason.error).toHaveProperty("code", code);
+  }
 };
 
 // Resolve once so calls share the in-flight guard.
@@ -374,12 +416,14 @@ const runHandoff = (
 ) =>
   Effect.gen(function* () {
     const service = yield* WorktreeMcpService.WorktreeMcpService;
+
     return yield* service.handoff(harness.scope, input);
   }).pipe(Effect.provide(harness.layer));
 
 const runStatus = (harness: ReturnType<typeof makeHarness>) =>
   Effect.gen(function* () {
     const service = yield* WorktreeMcpService.WorktreeMcpService;
+
     return yield* service.status(harness.scope);
   }).pipe(Effect.provide(harness.layer));
 
@@ -389,11 +433,13 @@ describe("t3_worktree_handoff", () => {
   // regression: #22971 a separate send let the detach settle the run before its follow-up existed
   it.effect("commits the continuation with the thread binding", () => {
     const harness = makeHarness();
+
     return Effect.gen(function* () {
       const result = yield* runHandoff(harness, {
         branch: "feature/continue",
         continuationPrompt: "Keep going.",
       });
+
       expect(result.continuation).toEqual({ status: "scheduled", delivery: "queued" });
       expect(harness.dispatch).toHaveBeenCalledTimes(1);
       expect(harness.dispatch).toHaveBeenCalledWith(
@@ -415,8 +461,10 @@ describe("t3_worktree_handoff", () => {
       const remote = `${directory}/remote.git`;
       const worktreePath = `${directory}/worktree`;
       yield* fs.makeDirectory(cwd);
+
       const command = (at: string, args: string[]) =>
         git.execute({ operation: "handoff-test", cwd: at, args });
+
       yield* command(cwd, ["init", "-b", "stable"]);
       yield* command(cwd, ["config", "user.name", "Test"]);
       yield* command(cwd, ["config", "user.email", "test@example.test"]);
@@ -426,12 +474,14 @@ describe("t3_worktree_handoff", () => {
       yield* command(cwd, ["remote", "add", "upstream", remote]);
       yield* command(cwd, ["push", "-u", "upstream", "stable:release"]);
       yield* command(cwd, ["commit", "--allow-empty", "-m", "local only"]);
+
       const harness = makeHarness({
         git: {
           fetchWorktreeBaseCommit: (input) => git.fetchWorktreeBaseCommit({ ...input, cwd }),
           createWorktree: (input) => git.createWorktree({ ...input, cwd, path: worktreePath }),
         },
       });
+
       const result = yield* runHandoff(harness, {
         branch: "feature/from-remote",
         baseRef: "stable",
@@ -444,9 +494,11 @@ describe("t3_worktree_handoff", () => {
       expect(result.setupScript).toEqual({ status: "skipped" });
       expect((yield* command(worktreePath, ["rev-parse", "HEAD"])).stdout.trim()).toBe(remoteHead);
       const preview = yield* git.getReviewDiffPreview({ cwd: worktreePath });
+
       const comparisonBase = preview.sources.find(
         (source) => source.kind === "branch-range",
       )!.baseRef;
+
       expect(
         (yield* command(worktreePath, ["rev-parse", `${comparisonBase}^{commit}`])).stdout.trim(),
       ).toBe(remoteHead);
@@ -464,25 +516,27 @@ describe("t3_worktree_handoff", () => {
     const harness = makeHarness({
       thread: { branch: "feature/existing", worktreePath: "/worktrees/project/existing" },
     });
+
     return Effect.gen(function* () {
       const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/second" }));
-      expectTypedFailure(exit, {
-        _tag: "WorktreeMcpFailure",
-        code: "already_in_worktree",
-      });
+      expectTypedFailure(exit, "WorktreeMcpFailure", "already_in_worktree");
       expect(harness.createWorktree).not.toHaveBeenCalled();
     });
   });
 
   it.effect("rejects an existing branch with an actionable error naming its checkout", () => {
     const harness = makeHarness({ existingBranchWorktreePath: "/elsewhere/checkout" });
+
     return Effect.gen(function* () {
       const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/taken" }));
+
       if (!Exit.isFailure(exit)) {
         return expect.fail("expected a failure exit");
       }
+
       const reason = exit.cause.reasons[0];
       expect(reason?._tag).toBe("Fail");
+      // SAFETY: the Fail check above guarantees an error, and handoff fails only with WorktreeMcpFailure.
       const error = (reason as { readonly error: { code: string; message: string } }).error;
       expect(error.code).toBe("invalid_request");
       expect(error.message).toContain("feature/taken");
@@ -495,6 +549,7 @@ describe("t3_worktree_handoff", () => {
 
   it.effect("does not trip the pre-flight on similarly named branches", () => {
     const harness = makeHarness({ existingBranchWorktreePath: null });
+
     return Effect.gen(function* () {
       const result = yield* runHandoff(harness, { branch: "feature/take" });
       expect(result.branch).toBe("feature/take");
@@ -504,11 +559,14 @@ describe("t3_worktree_handoff", () => {
 
   it.effect("propagates an interrupted dispatch without rolling back the worktree", () => {
     const harness = makeHarness({ dispatchInterrupts: true });
+
     return Effect.gen(function* () {
       const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/dispatch-int" }));
+
       if (!Exit.isFailure(exit)) {
         return expect.fail("expected a failure exit");
       }
+
       expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true);
       expect(harness.removeWorktree).not.toHaveBeenCalled();
     });
@@ -516,12 +574,14 @@ describe("t3_worktree_handoff", () => {
 
   it.effect("falls back to the local base when no remote holds it", () => {
     const harness = makeHarness({ worktreeBaseMissing: true });
+
     return Effect.gen(function* () {
       const result = yield* runHandoff(harness, {
         branch: "feature/local-fallback",
         baseRef: "dev",
         startFromOrigin: true,
       });
+
       expect(harness.createWorktree).toHaveBeenCalledWith(
         expect.objectContaining({ refName: "dev", baseRefName: "dev" }),
       );
@@ -531,6 +591,7 @@ describe("t3_worktree_handoff", () => {
 
   it.effect("defaults startFromOrigin to the project's override", () => {
     const harness = makeHarness({ projectNewWorktreesStartFromOrigin: true });
+
     return Effect.gen(function* () {
       const result = yield* runHandoff(harness, { branch: "feature/project-origin" });
       expect(harness.fetchWorktreeBaseCommit).toHaveBeenCalled();
@@ -540,9 +601,10 @@ describe("t3_worktree_handoff", () => {
 
   it.effect("removes the created worktree when the thread update dies with a defect", () => {
     const harness = makeHarness({ dispatchDies: true });
+
     return Effect.gen(function* () {
       const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/dispatch-defect" }));
-      expectTypedFailure(exit, { _tag: "WorktreeMcpFailure", code: "operation_failed" });
+      expectTypedFailure(exit, "WorktreeMcpFailure", "operation_failed");
       expect(harness.removeWorktree).toHaveBeenCalledWith({
         cwd: workspaceRoot,
         path: "/worktrees/project/feature/dispatch-defect",
@@ -553,9 +615,10 @@ describe("t3_worktree_handoff", () => {
 
   it.effect("re-checks attachment after creating the worktree and backs out on a race", () => {
     const harness = makeHarness({ threadAttachedOnRecheck: true });
+
     return Effect.gen(function* () {
       const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/raced" }));
-      expectTypedFailure(exit, { _tag: "WorktreeMcpFailure", code: "already_in_worktree" });
+      expectTypedFailure(exit, "WorktreeMcpFailure", "already_in_worktree");
       expect(harness.createWorktree).toHaveBeenCalledTimes(1);
       expect(harness.removeWorktree).toHaveBeenCalledWith({
         cwd: workspaceRoot,
@@ -573,9 +636,10 @@ describe("t3_worktree_handoff", () => {
 
   it.effect("removes the created worktree when the recheck read fails", () => {
     const harness = makeHarness({ threadReadFailsOnRecheck: true });
+
     return Effect.gen(function* () {
       const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/recheck-fails" }));
-      expectTypedFailure(exit, { _tag: "WorktreeMcpFailure", code: "operation_failed" });
+      expectTypedFailure(exit, "WorktreeMcpFailure", "operation_failed");
       expect(harness.removeWorktree).toHaveBeenCalledWith({
         cwd: workspaceRoot,
         path: "/worktrees/project/feature/recheck-fails",
@@ -587,9 +651,10 @@ describe("t3_worktree_handoff", () => {
 
   it.effect("backs out when the thread is archived during worktree creation", () => {
     const harness = makeHarness({ threadArchivedOnRecheck: true });
+
     return Effect.gen(function* () {
       const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/archived-race" }));
-      expectTypedFailure(exit, { _tag: "WorktreeMcpFailure", code: "invalid_request" });
+      expectTypedFailure(exit, "WorktreeMcpFailure", "invalid_request");
       expect(harness.dispatch).not.toHaveBeenCalled();
       expect(harness.removeWorktree).toHaveBeenCalledWith({
         cwd: workspaceRoot,
@@ -610,6 +675,7 @@ describe("t3_worktree_handoff", () => {
           continuationPrompt: "Keep going in the worktree.",
         }),
       );
+
       yield* Effect.yieldNow;
       const interruption = yield* Effect.forkChild(Fiber.interrupt(fiber));
       yield* Effect.yieldNow;
@@ -624,11 +690,13 @@ describe("t3_worktree_handoff", () => {
 
   it.effect("creates the worktree in the managed directory even when a call names a path", () => {
     const harness = makeHarness();
+
     return Effect.gen(function* () {
       const input = yield* decodeHandoffInput({
         branch: "feature/elsewhere",
         path: "/home/user/.ssh/checkout",
       });
+
       const result = yield* runHandoff(harness, input);
       expect(harness.createWorktree).toHaveBeenCalledWith(expect.objectContaining({ path: null }));
       expect(result.worktreePath).toBe("/worktrees/project/feature/elsewhere");
@@ -639,17 +707,21 @@ describe("t3_worktree_handoff", () => {
     const harness = makeHarness({
       thread: { worktreePath: "/worktrees/project/existing" },
     });
+
     return Effect.gen(function* () {
       const service = yield* resolveService(harness);
 
       const first = yield* Effect.exit(
         service.handoff(harness.scope, { branch: "feature/guard-1" }),
       );
-      expectTypedFailure(first, { _tag: "WorktreeMcpFailure", code: "already_in_worktree" });
+
+      expectTypedFailure(first, "WorktreeMcpFailure", "already_in_worktree");
+
       const second = yield* Effect.exit(
         service.handoff(harness.scope, { branch: "feature/guard-2" }),
       );
-      expectTypedFailure(second, { _tag: "WorktreeMcpFailure", code: "already_in_worktree" });
+
+      expectTypedFailure(second, "WorktreeMcpFailure", "already_in_worktree");
     });
   });
 
@@ -663,12 +735,14 @@ describe("t3_worktree_handoff", () => {
       const first = yield* Effect.forkChild(
         Effect.exit(service.handoff(harness.scope, { branch: "feature/race-1" })),
       );
+
       yield* Effect.yieldNow;
 
       const second = yield* Effect.exit(
         service.handoff(harness.scope, { branch: "feature/race-2" }),
       );
-      expectTypedFailure(second, { _tag: "WorktreeMcpFailure", code: "handoff_in_progress" });
+
+      expectTypedFailure(second, "WorktreeMcpFailure", "handoff_in_progress");
 
       yield* Deferred.succeed(gate, undefined);
       const firstExit = yield* Fiber.join(first);
@@ -679,6 +753,7 @@ describe("t3_worktree_handoff", () => {
 
   it.effect("reports a setup script defect without failing the handoff", () => {
     const harness = makeHarness({ setupScript: "dies" });
+
     return Effect.gen(function* () {
       const result = yield* runHandoff(harness, { branch: "feature/setup-dies" });
       expect(result.setupScript).toEqual({ status: "failed", detail: "setup runner defect" });
@@ -696,6 +771,7 @@ describe("t3_worktree_status", () => {
       },
       projectNewWorktreesStartFromOrigin: true,
     });
+
     return Effect.gen(function* () {
       const result = yield* runStatus(harness);
       expect(result).toMatchObject({
@@ -712,6 +788,7 @@ describe("t3_worktree_list", () => {
   const listRefs = (harness: ReturnType<typeof makeHarness>, worktreePath: string | null) =>
     Effect.gen(function* () {
       const service = yield* WorktreeMcpService.WorktreeMcpService;
+
       return yield* service.listRefs({ worktreePath, workspaceRoot });
     }).pipe(Effect.provide(harness.layer));
 
@@ -731,9 +808,10 @@ describe("t3_worktree_list", () => {
 
   it.effect("fails instead of falling back when the worktree cannot be checked", () => {
     const harness = makeHarness({ existsFails: true });
+
     return Effect.gen(function* () {
       const exit = yield* Effect.exit(listRefs(harness, "/worktrees/project/unreadable"));
-      expectTypedFailure(exit, { _tag: "PlatformError" });
+      expectTypedFailure(exit, "PlatformError");
       expect(harness.listRefs).not.toHaveBeenCalled();
     });
   });

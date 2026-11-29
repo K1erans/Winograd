@@ -15,7 +15,7 @@ const isFailure = Schema.is(OrchestratorMcpFailure);
 interface Call {
   readonly environmentId: string;
   readonly tool: string;
-  readonly arguments: Record<string, unknown>;
+  readonly arguments: Parameters<PeerMcpClient.PeerMcpClient["Service"]["call"]>[0]["arguments"];
   readonly runtimeMode: string;
 }
 
@@ -23,6 +23,7 @@ interface Call {
 const peer = (answers: Record<string, ReadonlyArray<unknown>>, enabled = true) => {
   const calls: Array<Call> = [];
   const left = new Map(Object.entries(answers).map(([tool, list]) => [tool, [...list]]));
+
   const layer = Layer.merge(
     Layer.succeed(
       PeerMcpClient.PeerMcpClient,
@@ -36,12 +37,15 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, enabled = true) =
               runtimeMode: input.limits.runtimeMode,
             });
             const answer = left.get(input.tool)?.shift();
+
+            // SAFETY: each answer is written in the test as the success the called tool decodes to.
             return isFailure(answer) ? Effect.fail(answer) : Effect.succeed(answer as never);
           }),
       }),
     ),
     Layer.mock(PeerLinks.PeerLinks)({ enabled: Effect.succeed(enabled) }),
   );
+
   return { calls, layer };
 };
 
@@ -56,6 +60,7 @@ const input = {
   environment: "env-b",
   thread: undefined,
 };
+
 const run = (status: string) => ({ recentRuns: [{ runId: "turn-1", status }], items: [] });
 const waited = { threadId: "thread-1", runId: "turn-1", status: "idle" };
 
@@ -67,6 +72,7 @@ const assistant = (position: number, runId: string, text: string) => ({
   text,
   textTruncated: false,
 });
+
 const page = (
   items: ReadonlyArray<ReturnType<typeof assistant>>,
   earlierPosition?: number | null,
@@ -78,11 +84,13 @@ const page = (
   hasMore,
   nextPosition: items.at(-1)?.position ?? null,
 });
+
 const readReply = (...pages: ReadonlyArray<unknown>) => {
   const there = peer({
     t3_thread_wait: [{ ...waited, timedOut: false }],
     t3_thread_read: [run("completed"), ...pages],
   });
+
   return Effect.gen(function* () {
     const result = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
@@ -90,9 +98,11 @@ const readReply = (...pages: ReadonlyArray<unknown>) => {
       ),
       there.layer,
     );
+
     return { result, reads: there.calls.slice(2).map((call) => call.arguments) };
   });
 };
+
 const messageRead = { threadId: "thread-1", view: "messages", limit: 100 };
 
 it.effect("starts a thread there by the project's folder, with the step's key as the request", () =>
@@ -104,10 +114,12 @@ it.effect("starts a thread there by the project's folder, with the step's key as
       ],
       t3_thread_launch: [{ threadId: "thread-1", runId: "turn-1" }],
     });
+
     const options = {
       workspace: { type: "worktree", baseRef: "origin/main", startFromOrigin: true },
       runtimeMode: "auto-accept-edits",
     } as const;
+
     const [turn, continued] = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         Effect.all([
@@ -130,6 +142,7 @@ it.effect("starts a thread there by the project's folder, with the step's key as
       ),
       there.layer,
     );
+
     assert.deepStrictEqual(turn, { threadId: "thread-1", turnId: "turn-1", environment: "env-b" });
     assert.include(continued.reason, "A continued `thread` keeps how it started");
     const launch = there.calls.at(-1);
@@ -160,6 +173,7 @@ it.effect("registers a folder that is not a project there yet", () =>
         t3_project_create: [{ id: "p-new", workspaceRoot: project }],
         t3_thread_launch: [{ threadId: "thread-1", runId: "turn-1" }],
       });
+
       yield* Effect.provide(
         Effect.flatMap(WorkflowAgentLinks.make, (links) =>
           links.start({ ...input, project }, "env-b", "workflow:k", EnvironmentId.make("env-a")),
@@ -186,6 +200,7 @@ it.effect("finds a Windows folder there however its separators are written", () 
       ],
       t3_thread_launch: [{ threadId: "thread-1", runId: "turn-1" }],
     });
+
     yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.start(
@@ -204,12 +219,14 @@ it.effect("finds a Windows folder there however its separators are written", () 
 it.effect("does not start anything while linked environments is off", () =>
   Effect.gen(function* () {
     const there = peer({}, false);
+
     const error = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.start(input, "env-b", "workflow:k", EnvironmentId.make("env-a")),
       ),
       there.layer,
     ).pipe(Effect.flip);
+
     assert.match(error.reason, /Linked environments is off/);
     assert.deepStrictEqual(there.calls, []);
   }),
@@ -244,12 +261,14 @@ it.effect("waits in pieces, rides out a dropped route, and returns the output an
         { recentRuns: [], items: [{ text: "pushed.", textTruncated: false }] },
       ],
     });
+
     const result = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
       ),
       there.layer,
     ).pipe(Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
+
     assert.deepStrictEqual(result, {
       ending: "completed",
       detail: "",
@@ -267,12 +286,14 @@ it.effect("returns the whole last reply from an older page of a linked thread", 
       textTruncated: true,
       nextTextOffset: 7,
     };
+
     const { result, reads } = yield* readReply(
       page([assistant(9, "turn-3", "newest turn")], 9),
       page([assistant(6, "turn-2", "another turn")], 6, true),
       page([assistant(3, "turn-1", "earlier draft"), later], 3, true),
       page([{ ...later, text: "complete reply", textTruncated: false }]),
     );
+
     assert.deepStrictEqual(result, {
       ending: "completed",
       detail: "",
@@ -295,6 +316,7 @@ it.effect("keeps the latest matching reply when paging a legacy peer forward", (
         page([assistant(4, "turn-1", "final")], earlierPosition, true),
         page([assistant(6, "turn-2", "other turn")], earlierPosition),
       );
+
       assert.strictEqual(result.reply, "final");
       assert.deepStrictEqual(reads, [
         messageRead,
@@ -312,6 +334,7 @@ it.effect("keeps the reply when a legacy peer's forward cursor stops advancing",
         page([assistant(2, "turn-1", "Done.")], undefined, true),
         page([assistant(position, "turn-2", "other turn")], undefined, true),
       );
+
       assert.strictEqual(result.reply, "Done.");
       assert.deepStrictEqual(reads, [messageRead, { ...messageRead, afterPosition: 2 }]);
     }
@@ -327,6 +350,7 @@ it.effect(
           page([assistant(3, "turn-2", "other turn")], 3),
           page([assistant(1, "turn-0", "another turn")], earlierPosition, true),
         );
+
         assert.deepStrictEqual(result, { ending: "completed", detail: "", reply: "" });
         assert.deepStrictEqual(reads, [messageRead, { ...messageRead, beforePosition: 3 }]);
       }
@@ -340,12 +364,14 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
       t3_thread_read: [run("interrupted")],
       t3_thread_interrupt: [{ threadId: "thread-1", runId: "turn-1", status: "interrupted" }],
     });
+
     const result = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
       ),
       stopped.layer,
     );
+
     assert.deepStrictEqual(result, { ending: "stopped", detail: "interrupted", reply: "" });
     // Stopping names the step's turn, so a person's turn on that thread keeps going.
     yield* Effect.provide(
@@ -361,12 +387,14 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
         new OrchestratorMcpFailure({ code: "capability_denied", message: "link revoked" }),
       ],
     });
+
     const error = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
       ),
       revoked.layer,
     ).pipe(Effect.flip);
+
     assert.match(error.reason, /link revoked/);
     assert.equal(revoked.calls.length, 1);
   }),
@@ -389,6 +417,7 @@ it.effect("a turn that ended without its result is waited past until a later tur
         { recentRuns: [], hasMore: false, nextPosition: null, items: [] },
       ],
     });
+
     const result = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b", {
@@ -397,6 +426,7 @@ it.effect("a turn that ended without its result is waited past until a later tur
       ),
       there.layer,
     ).pipe(Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
+
     assert.deepStrictEqual(result.output, { head: "abc" });
     const waits = there.calls.filter((call) => call.tool === "t3_thread_wait");
     assert.isTrue(waits.slice(1).every((call) => call.arguments.untilOutput === true));
@@ -417,6 +447,7 @@ it.effect("a thread that stays quiet gives the turn back without a result", () =
         { recentRuns: [], hasMore: false, nextPosition: null, items: [] },
       ],
     });
+
     const result = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b", {
@@ -425,6 +456,7 @@ it.effect("a thread that stays quiet gives the turn back without a result", () =
       ),
       there.layer,
     ).pipe(Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
+
     assert.deepStrictEqual(result, { ending: "completed", detail: "", reply: "" });
   }),
 );

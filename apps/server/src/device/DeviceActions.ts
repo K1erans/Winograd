@@ -6,6 +6,7 @@ import {
   DeviceOperationError,
   DeviceActionUnavailableError,
   type DeviceOrientation,
+  type DevicePermission,
   type DevicePlatform,
   type DeviceSettings,
   type DeviceTextSize,
@@ -15,12 +16,14 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type { DeviceHostReady } from "./DeviceHost.ts";
+import { Predicate, Match } from "effect";
 
 type Runner = DeviceHostReady["run"];
 
 const decodeAxStatus = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)),
 );
+
 const encodePushPayload = Schema.encodeUnknownEffect(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
@@ -60,14 +63,18 @@ const IOS_TOGGLES = new Set([
   "showBorders",
   "voiceOver",
 ]);
+
 const ANDROID_TOGGLES = new Set(["reduceMotion", "networkEnabled"]);
 
 const supportsAction = (platform: DevicePlatform, input: DeviceActionInput): boolean => {
   const actions = platform === "ios" ? IOS_ACTIONS : ANDROID_ACTIONS;
+
   if (!actions.has(input.type)) return false;
+
   if (input.type === "setToggle") {
     return (platform === "ios" ? IOS_TOGGLES : ANDROID_TOGGLES).has(input.setting);
   }
+
   return true;
 };
 
@@ -89,6 +96,7 @@ const IOS_TEXT_SIZES: Record<DeviceTextSize, string> = {
   large: "extra-extra-large",
   "extra-large": "accessibility-large",
 };
+
 const ANDROID_TEXT_SIZES: Record<DeviceTextSize, string> = {
   small: "0.85",
   default: "1.0",
@@ -97,23 +105,33 @@ const ANDROID_TEXT_SIZES: Record<DeviceTextSize, string> = {
 };
 
 const textSizeFromIos = (category: string): DeviceTextSize | undefined => {
+  // SAFETY: IOS_TEXT_SIZES is a Record<DeviceTextSize, string> literal, so its own keys are DeviceTextSize.
   const entry = (Object.entries(IOS_TEXT_SIZES) as Array<[DeviceTextSize, string]>).find(
     ([, value]) => value === category,
   );
+
   if (entry) return entry[0];
+
   if (category.startsWith("accessibility")) return "extra-large";
+
   if (category === "extra-small" || category === "small" || category === "medium") return "small";
+
   return category.includes("extra") ? "large" : "default";
 };
 
 const textSizeFromAndroid = (scale: number): DeviceTextSize => {
   if (scale <= 0.9) return "small";
+
   if (scale >= 1.25) return "extra-large";
+
   if (scale >= 1.1) return "large";
+
   return "default";
 };
 
-const IOS_TOGGLE_OPTIONS: Record<string, string> = {
+type DeviceToggleSetting = Extract<DeviceActionInput, { type: "setToggle" }>["setting"];
+
+const IOS_TOGGLE_OPTIONS: Partial<Record<DeviceToggleSetting, string>> = {
   reduceMotion: "reduce-motion",
   increaseContrast: "increase-contrast",
   reduceTransparency: "reduce-transparency",
@@ -121,7 +139,7 @@ const IOS_TOGGLE_OPTIONS: Record<string, string> = {
   voiceOver: "voiceover",
 };
 
-const IOS_TCC_SERVICES: Record<string, string> = {
+const IOS_TCC_SERVICES: Partial<Record<DevicePermission, string>> = {
   camera: "camera",
   microphone: "microphone",
   photos: "photos",
@@ -133,7 +151,7 @@ const IOS_TCC_SERVICES: Record<string, string> = {
   faceid: "faceid",
 };
 
-const ANDROID_PERMISSIONS: Record<string, ReadonlyArray<string>> = {
+const ANDROID_PERMISSIONS: Partial<Record<DevicePermission, ReadonlyArray<string>>> = {
   camera: ["android.permission.CAMERA"],
   microphone: ["android.permission.RECORD_AUDIO"],
   photos: ["android.permission.READ_MEDIA_IMAGES", "android.permission.READ_EXTERNAL_STORAGE"],
@@ -156,12 +174,14 @@ const ANDROID_GRAVITY: Record<DeviceOrientation, string> = {
   portrait_upside_down: "0:-9.81:0",
   landscape_right: "-9.81:0:0",
 };
+
 const ANDROID_ROTATION: Record<DeviceOrientation, string> = {
   portrait: "0",
   landscape_left: "1",
   portrait_upside_down: "2",
   landscape_right: "3",
 };
+
 // A landscape-native tablet sits a quarter turn further along that sequence: its portrait is
 // rotation 3 and its landscape is rotation 0.
 const ANDROID_LANDSCAPE_NATIVE_ROTATION: Record<DeviceOrientation, DeviceOrientation> = {
@@ -175,6 +195,7 @@ const ANDROID_LANDSCAPE_NATIVE_ROTATION: Record<DeviceOrientation, DeviceOrienta
 // manager uses and is printed after `Physical size:`.
 const isLandscapeNative = (wmSize: string | undefined) => {
   const size = wmSize ? [...wmSize.matchAll(/size: (\d+)x(\d+)/g)].at(-1) : undefined;
+
   return size !== undefined && Number(size[1]) > Number(size[2]);
 };
 
@@ -190,7 +211,9 @@ export const runDeviceAction = Effect.fn("DeviceActions.run")(function* (
       reason: "unsupported",
     });
   }
+
   if (platform === "ios") return yield* runIos(ready, input);
+
   return yield* runAndroid(ready.run, input);
 });
 
@@ -205,6 +228,7 @@ const axSettings = Effect.fn("DeviceActions.axSettings")(function* (
   args: ReadonlyArray<string>,
 ) {
   const helper = ready.helpers.serveSimAxSettings;
+
   if (!helper) {
     return yield* new DeviceActionUnavailableError({
       operation: "accessibility",
@@ -212,6 +236,7 @@ const axSettings = Effect.fn("DeviceActions.axSettings")(function* (
       reason: "helper_missing",
     });
   }
+
   return yield* ready
     .run("xcrun", ["simctl", "spawn", udid, helper, ...args])
     .pipe(Effect.flatMap(ok("accessibility")));
@@ -223,12 +248,15 @@ const runIos = Effect.fn("DeviceActions.runIos")(function* (
 ) {
   const udid = input.deviceId;
   const { run } = ready;
+
   switch (input.type) {
     case "setAppearance":
       yield* simctl(run, udid, ["ui", "appearance", input.value], "appearance");
+
       return;
     case "setTextSize":
       yield* simctl(run, udid, ["ui", "content_size", IOS_TEXT_SIZES[input.value]], "text size");
+
       return;
     case "setToggle":
       if (input.setting === "increaseContrast") {
@@ -238,19 +266,24 @@ const runIos = Effect.fn("DeviceActions.runIos")(function* (
           ["ui", "increase_contrast", input.value ? "enabled" : "disabled"],
           "increase contrast",
         );
+
         return;
       }
+
       yield* axSettings(ready, udid, [
         "set",
         IOS_TOGGLE_OPTIONS[input.setting]!,
         input.value ? "on" : "off",
       ]);
+
       return;
     case "setLiquidGlass":
       yield* axSettings(ready, udid, ["set", "liquid-glass", input.value]);
+
       return;
     case "setColorFilter":
       yield* axSettings(ready, udid, ["set", "color-filter", input.value]);
+
       return;
     case "setLocation":
       yield* simctl(
@@ -259,18 +292,23 @@ const runIos = Effect.fn("DeviceActions.runIos")(function* (
         ["location", "set", `${input.latitude},${input.longitude}`],
         "location",
       );
+
       return;
     case "clearLocation":
       yield* simctl(run, udid, ["location", "clear"], "location");
+
       return;
     case "setPermission": {
       if (input.permission === "notifications") {
         // simctl lacks notification permissions; serve-sim edits the BulletinBoard plist.
         yield* serveSimPermissions(ready, udid, input);
+
         return;
       }
+
       const service =
         input.permission === "location" ? "location" : IOS_TCC_SERVICES[input.permission];
+
       if (!service)
         return yield* new DeviceActionUnavailableError({
           operation: "permission",
@@ -278,31 +316,41 @@ const runIos = Effect.fn("DeviceActions.runIos")(function* (
           reason: "unsupported",
         });
       yield* simctl(run, udid, ["privacy", input.decision, service, input.appId], "permission");
+
       return;
     }
+
     case "openUrl":
       yield* simctl(run, udid, ["openurl", input.url], "open url");
+
       return;
     case "launchApp":
       yield* simctl(run, udid, ["launch", input.appId], "launch");
+
       return;
     case "terminateApp":
       yield* simctl(run, udid, ["terminate", input.appId], "terminate");
+
       return;
     case "sendPush": {
-      const payload =
-        typeof input.payload === "string" ? { aps: { alert: input.payload } } : input.payload;
+      const payload = Predicate.isString(input.payload)
+        ? { aps: { alert: input.payload } }
+        : input.payload;
+
       const encoded = yield* encodePushPayload(payload).pipe(
         Effect.mapError(
           (cause) =>
             new DeviceOperationError({ operation: "push", reason: "invalid_payload", cause }),
         ),
       );
+
       yield* run("xcrun", ["simctl", "push", udid, input.appId, "-"], { stdin: encoded }).pipe(
         Effect.flatMap(ok("push")),
       );
+
       return;
     }
+
     case "shake":
     case "setOrientation":
       return yield* new DeviceActionUnavailableError({
@@ -319,6 +367,7 @@ const serveSimPermissions = Effect.fn("DeviceActions.serveSimPermissions")(funct
   input: Extract<DeviceActionInput, { type: "setPermission" }>,
 ) {
   const cli = ready.helpers.serveSimCli;
+
   if (!cli)
     return yield* new DeviceActionUnavailableError({
       operation: "permission",
@@ -350,27 +399,34 @@ const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
   input: DeviceActionInput,
 ) {
   const serial = input.deviceId;
+
   const shell = (args: ReadonlyArray<string>, operation: string) =>
     adb(run, serial, ["shell", ...args.map(androidShellWord)], operation);
+
   switch (input.type) {
     case "setAppearance":
       yield* shell(["cmd", "uimode", "night", input.value === "dark" ? "yes" : "no"], "appearance");
+
       return;
     case "setTextSize":
       yield* shell(
         ["settings", "put", "system", "font_scale", ANDROID_TEXT_SIZES[input.value]],
         "text size",
       );
+
       return;
     case "setToggle":
       if (input.setting === "networkEnabled") {
         const state = input.value ? "enable" : "disable";
         yield* shell(["svc", "wifi", state], "network");
         yield* shell(["svc", "data", state], "network");
+
         return;
       }
+
       if (input.setting === "reduceMotion") {
         const scale = input.value ? "0" : "1";
+
         for (const key of [
           "animator_duration_scale",
           "transition_animation_scale",
@@ -378,8 +434,10 @@ const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
         ]) {
           yield* shell(["settings", "put", "global", key, scale], "reduce motion");
         }
+
         return;
       }
+
       return yield* new DeviceActionUnavailableError({
         operation: input.type,
         platform: "android",
@@ -387,9 +445,11 @@ const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
       });
     case "setOrientation": {
       const wmSize = yield* quiet(shell(["wm", "size"], "orientation"));
+
       const rotation = isLandscapeNative(wmSize)
         ? ANDROID_LANDSCAPE_NATIVE_ROTATION[input.value]
         : input.value;
+
       // `user-rotation lock` only rotates window content on recent images; the display the
       // encoder captures stays put. Tilting the emulator's accelerometer rotates it for real, so
       // that is used whenever the target is an emulator.
@@ -402,14 +462,18 @@ const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
           ["emu", "sensor", "set", "acceleration", ANDROID_GRAVITY[rotation]],
           "orientation",
         );
+
         return;
       }
+
       yield* shell(
         ["cmd", "window", "user-rotation", "lock", ANDROID_ROTATION[rotation]],
         "orientation",
       );
+
       return;
     }
+
     case "setLocation":
       yield* adb(
         run,
@@ -417,12 +481,14 @@ const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
         ["emu", "geo", "fix", String(input.longitude), String(input.latitude)],
         "location",
       );
+
       return;
     case "clearLocation":
       // The emulator cannot clear location; keep the fix and refresh the reading.
       return;
     case "setPermission": {
       const permissions = ANDROID_PERMISSIONS[input.permission];
+
       if (!permissions) {
         return yield* new DeviceActionUnavailableError({
           operation: "permission",
@@ -430,30 +496,39 @@ const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
           reason: "unsupported",
         });
       }
+
       const verb = input.decision === "grant" ? "grant" : "revoke";
+
       // `pm` rejects a permission the app or system image does not declare, and Photos lists both
       // the Android 13 and the older storage permission, so fail only when none of them applied.
       const results = yield* Effect.forEach(permissions, (permission) =>
         shell(["pm", verb, input.appId, permission], "permission").pipe(Effect.result),
       );
+
       const failure = results.find(Result.isFailure);
+
       if (failure && !results.some(Result.isSuccess)) return yield* failure.failure;
+
       return;
     }
+
     case "openUrl":
       yield* shell(
         ["am", "start", "-a", "android.intent.action.VIEW", "-d", input.url],
         "open url",
       );
+
       return;
     case "launchApp":
       yield* shell(
         ["monkey", "-p", input.appId, "-c", "android.intent.category.LAUNCHER", "1"],
         "launch",
       );
+
       return;
     case "terminateApp":
       yield* shell(["am", "force-stop", input.appId], "terminate");
+
       return;
     case "setLiquidGlass":
     case "setColorFilter":
@@ -485,10 +560,12 @@ const readIos = Effect.fn("DeviceActions.readIos")(function* (
   udid: string,
 ) {
   const { run } = ready;
+
   const uiValue = (option: string) =>
     quiet(
       simctl(run, udid, ["ui", option], option).pipe(Effect.map((out) => out.trim().toLowerCase())),
     );
+
   const [appearance, contentSize, contrast, axStatus] = yield* Effect.all(
     [
       uiValue("appearance"),
@@ -498,35 +575,46 @@ const readIos = Effect.fn("DeviceActions.readIos")(function* (
     ],
     { concurrency: 4 },
   );
+
   const onOff = (value: string | undefined) =>
-    value === "on" ? true : value === "off" ? false : undefined;
-  const settings: DeviceSettings = {
-    ...(appearance === "light" || appearance === "dark" ? { appearance } : {}),
-    ...(contentSize ? { textSize: textSizeFromIos(contentSize) } : {}),
-    ...(contrast ? { increaseContrast: contrast === "enabled" } : {}),
-    ...(axStatus
-      ? {
-          ...(onOff(axStatus["reduce-motion"]) === undefined
-            ? {}
-            : { reduceMotion: onOff(axStatus["reduce-motion"]) }),
-          ...(onOff(axStatus["reduce-transparency"]) === undefined
-            ? {}
-            : { reduceTransparency: onOff(axStatus["reduce-transparency"]) }),
-          ...(onOff(axStatus["show-borders"]) === undefined
-            ? {}
-            : { showBorders: onOff(axStatus["show-borders"]) }),
-          ...(onOff(axStatus.voiceover) === undefined
-            ? {}
-            : { voiceOver: onOff(axStatus.voiceover) }),
-          ...(axStatus["liquid-glass"] === "clear" || axStatus["liquid-glass"] === "tinted"
-            ? { liquidGlass: axStatus["liquid-glass"] }
-            : {}),
-          ...(isColorFilter(axStatus["color-filter"])
-            ? { colorFilter: axStatus["color-filter"] }
-            : {}),
-        }
-      : {}),
-  };
+    Match.value(value).pipe(
+      Match.when("on", () => true),
+      Match.when("off", () => false),
+      Match.orElse(() => undefined),
+    );
+
+  let settings: DeviceSettings = {};
+
+  if (appearance === "light" || appearance === "dark") settings = { ...settings, appearance };
+
+  if (contentSize) settings = { ...settings, textSize: textSizeFromIos(contentSize) };
+
+  if (contrast) settings = { ...settings, increaseContrast: contrast === "enabled" };
+
+  if (axStatus) {
+    const reduceMotion = onOff(axStatus["reduce-motion"]);
+
+    if (reduceMotion !== undefined) settings = { ...settings, reduceMotion };
+    const reduceTransparency = onOff(axStatus["reduce-transparency"]);
+
+    if (reduceTransparency !== undefined) settings = { ...settings, reduceTransparency };
+    const showBorders = onOff(axStatus["show-borders"]);
+
+    if (showBorders !== undefined) settings = { ...settings, showBorders };
+    const voiceOver = onOff(axStatus.voiceover);
+
+    if (voiceOver !== undefined) settings = { ...settings, voiceOver };
+    const liquidGlass = axStatus["liquid-glass"];
+
+    if (liquidGlass === "clear" || liquidGlass === "tinted") {
+      settings = { ...settings, liquidGlass };
+    }
+
+    const colorFilter = axStatus["color-filter"];
+
+    if (isColorFilter(colorFilter)) settings = { ...settings, colorFilter };
+  }
+
   return { settings, foregroundApp: null };
 });
 
@@ -542,6 +630,7 @@ const readAndroid = Effect.fn("DeviceActions.readAndroid")(function* (run: Runne
     quiet(
       adb(run, serial, ["shell", ...args], args[0] ?? "shell").pipe(Effect.map((s) => s.trim())),
     );
+
   const [night, fontScale, animator, wifi, focus] = yield* Effect.all(
     [
       shell(["cmd", "uimode", "night"]),
@@ -553,20 +642,23 @@ const readAndroid = Effect.fn("DeviceActions.readAndroid")(function* (run: Runne
     ],
     { concurrency: 5 },
   );
+
   const scale = fontScale && fontScale !== "null" ? Number(fontScale) : Number.NaN;
   const focused = focus?.match(/m(?:CurrentFocus|FocusedApp)=\w+\{[^ ]+ u\d+ ([^/ ]+)\//);
-  const settings: DeviceSettings = {
-    ...(night?.includes("yes")
-      ? { appearance: "dark" }
-      : night?.includes("no")
-        ? { appearance: "light" }
-        : {}),
-    ...(Number.isFinite(scale) ? { textSize: textSizeFromAndroid(scale) } : {}),
-    ...(animator !== undefined && animator !== "null"
-      ? { reduceMotion: Number(animator) === 0 }
-      : {}),
-    ...(wifi === "1" || wifi === "0" ? { networkEnabled: wifi === "1" } : {}),
-  };
+
+  let settings: DeviceSettings = {};
+
+  if (night?.includes("yes")) settings = { ...settings, appearance: "dark" };
+  else if (night?.includes("no")) settings = { ...settings, appearance: "light" };
+
+  if (Number.isFinite(scale)) settings = { ...settings, textSize: textSizeFromAndroid(scale) };
+
+  if (animator !== undefined && animator !== "null") {
+    settings = { ...settings, reduceMotion: Number(animator) === 0 };
+  }
+
+  if (wifi === "1" || wifi === "0") settings = { ...settings, networkEnabled: wifi === "1" };
+
   return {
     settings,
     foregroundApp: focused ? { id: focused[1]! } : null,

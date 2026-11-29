@@ -67,6 +67,7 @@ const VCS_ICONS: Partial<Record<VcsDriverKind, Icon>> = {
 };
 
 const SOURCE_CONTROL_SKELETON_ROWS = ["primary", "secondary"] as const;
+
 function optionLabel(value: Option.Option<string>): string | null {
   return Option.getOrNull(value);
 }
@@ -81,24 +82,29 @@ function isVcsNotReady(item: VcsDiscoveryItem | SourceControlProviderDiscoveryIt
   return !isProviderDiscoveryItem(item) && !item.implemented;
 }
 
+interface AuthPresentation {
+  readonly label: string;
+  readonly badge: "secondary" | null;
+}
+
 function authPresentation(
   auth: SourceControlProviderAuth,
   resolve: MessageResolver = m,
-): {
-  readonly label: string;
-  readonly badge: "secondary" | null;
-} {
+): AuthPresentation {
   if (auth.status === "authenticated") {
     return { label: resolve(msg("Authenticated")), badge: null };
   }
+
   if (auth.status === "unauthenticated") {
     return { label: resolve(msg("Not authenticated")), badge: "secondary" };
   }
+
   return { label: resolve(msg("Status unknown")), badge: null };
 }
 
 function RedactedAccount(props: { readonly account: string | null }) {
   const gt = useGT();
+
   return (
     <RedactedSensitiveText
       value={props.account}
@@ -111,12 +117,15 @@ function RedactedAccount(props: { readonly account: string | null }) {
 
 function itemStatusDot(item: VcsDiscoveryItem | SourceControlProviderDiscoveryItem): string {
   if (isVcsNotReady(item)) return "bg-muted-foreground/35";
+
   if (isProviderDiscoveryItem(item)) {
     return item.status === "available" && item.auth.status === "authenticated"
       ? "bg-success"
       : "bg-muted-foreground/35";
   }
+
   if (item.status !== "available") return "bg-warning";
+
   return "bg-success";
 }
 
@@ -124,9 +133,11 @@ function sourceControlItemIcon(
   item: VcsDiscoveryItem | SourceControlProviderDiscoveryItem,
 ): ReactNode {
   const host = isProviderDiscoveryItem(item) ? sourceControlClients.find(item.kind) : undefined;
+
   const Icon = isProviderDiscoveryItem(item)
     ? host && sourceControlIcon(host)
     : VCS_ICONS[item.kind];
+
   return Icon ? <Icon className="size-4.5 text-foreground/80" aria-hidden /> : null;
 }
 
@@ -168,6 +179,7 @@ function itemSummary({
   readonly resolve: MessageResolver;
 }) {
   const installHint = sourceControlInstallHintText(item.installHint, resolve);
+
   if (isVcsNotReady(item)) {
     return (
       <span>
@@ -191,6 +203,7 @@ function itemSummary({
   if (auth) {
     if (auth.status === "authenticated") {
       const authDetail = optionLabel(auth.detail);
+
       return (
         <>
           {authAccount ? (
@@ -248,7 +261,9 @@ function itemSummary({
         </span>
       );
     }
+
     const authDetail = optionLabel(auth.detail);
+
     return (
       <span>
         <T>
@@ -290,9 +305,11 @@ function DiscoveryItemRow({
   const searchTargetId = useSettingsSearchTargetId();
   const [seenSearchTargetId, setSeenSearchTargetId] = useState<string | null>(null);
   const targetsThisRow = searchTargetId === sourceControlHostSettingsSearchId(item.kind);
+
   if (targetsThisRow && !isExpanded && seenSearchTargetId !== searchTargetId) {
     setIsExpanded(true);
   }
+
   if (seenSearchTargetId !== searchTargetId) setSeenSearchTargetId(searchTargetId);
 
   return (
@@ -395,19 +412,19 @@ function SourceControlSectionSkeleton({
                 <span className="relative inline-flex size-5 shrink-0 items-center justify-center">
                   <Skeleton className="size-4.5" />
                   <Skeleton
-                    shape="pill"
+                    variant="pill"
                     className="pointer-events-none absolute -left-0.5 -top-0.5 size-2"
                     aria-hidden
                   />
                 </span>
-                <Skeleton shape="pill" className="h-4 w-28" />
-                <Skeleton shape="pill" className="h-5 w-14" />
+                <Skeleton variant="pill" className="h-4 w-28" />
+                <Skeleton variant="pill" className="h-5 w-14" />
               </div>
-              <Skeleton shape="pill" className="h-3 w-full max-w-xs" />
+              <Skeleton variant="pill" className="h-3 w-full max-w-xs" />
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <Skeleton className="size-7" />
-              <Skeleton shape="pill" className="h-5 w-9" />
+              <Skeleton variant="pill" className="h-5 w-9" />
             </div>
           </div>
         </div>
@@ -465,8 +482,10 @@ export function SourceControlSettingsPanel() {
 
   const environmentId =
     environment?.connection.phase === "connected" ? environment.environmentId : null;
+
   const aggregate = scope.environmentIds.length !== 1 && connectedEnvironments.length > 1;
   const environmentSuffix = aggregate && environment ? ` · ${environment.label}` : "";
+
   const discovery = useEnvironmentQuery(
     environmentId === null
       ? null
@@ -476,13 +495,16 @@ export function SourceControlSettingsPanel() {
         }),
     useMessages(),
   );
+
   const result = discovery.data ?? EMPTY_DISCOVERY_RESULT;
   const hasVersionControlSystems = result.versionControlSystems.length > 0;
   const hasDiscoveryItems = hasVersionControlSystems || result.sourceControlProviders.length > 0;
   const isInitialScanPending = discovery.isPending && discovery.data === null;
+
   const handleScan = () => {
     discovery.refresh();
   };
+
   // A CLI login on the server host changes nothing the client reads, so returning to the window
   // asks again. Discovery runs every hosting CLI, too costly for a timer nobody asked for.
   useLiveRefresh(
@@ -496,16 +518,21 @@ export function SourceControlSettingsPanel() {
     },
   );
   const offeredProviders = environment?.serverConfig?.settings.offeredSourceControlProviders;
+
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "save source control providers",
   });
+
   const canUpdateSettings = useAtomValue(
     serverEnvironment.updateSettings.permissionAtom(environmentId),
   );
+
   const hostSettingsPanel = (item: SourceControlProviderDiscoveryItem) => {
     const definition = sourceControlClients.find(item.kind);
+
     if (!definition?.settings || environmentId === null) return undefined;
     const { credentials } = definition;
+
     if (credentials) {
       return (
         <SettingsSearchTarget id={sourceControlHostSettingsSearchId(item.kind)}>
@@ -548,6 +575,7 @@ export function SourceControlSettingsPanel() {
         </SettingsSearchTarget>
       );
     }
+
     return (
       <SettingsSearchTarget id={sourceControlHostSettingsSearchId(item.kind)}>
         <SourceControlHostSettings
@@ -559,6 +587,7 @@ export function SourceControlSettingsPanel() {
       </SettingsSearchTarget>
     );
   };
+
   const scanButton = (
     <SharedTooltipTrigger
       render={

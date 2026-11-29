@@ -1,14 +1,21 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("expo-quick-actions", () => ({}));
+
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
+
 vi.mock("../../connection/catalog", () => ({}));
+
 vi.mock("../../persistence/imperative", () => ({}));
+
 vi.mock("../../state/atom-registry", () => ({}));
+
 vi.mock("../../state/threads", () => ({ environmentThreadShells: {} }));
+
 vi.mock("./appShortcuts", async () => {
   const { withRecentThreadShortcut } =
     await vi.importActual<typeof import("./appShortcuts")>("./appShortcuts");
+
   return { withRecentThreadShortcut };
 });
 
@@ -25,9 +32,11 @@ function setup(load: () => Promise<ReadonlyArray<RecentThreadShortcut>>) {
   const save = vi.fn<(list: ReadonlyArray<RecentThreadShortcut>) => Promise<void>>(() =>
     Promise.resolve(),
   );
+
   const publish = vi.fn<(list: ReadonlyArray<RecentThreadShortcut>) => Promise<void>>(() =>
     Promise.resolve(),
   );
+
   return { save, publish, recents: createRecentThreadShortcuts({ load, save, publish }) };
 }
 

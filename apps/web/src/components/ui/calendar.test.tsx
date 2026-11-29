@@ -2,15 +2,18 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vite-plus/test";
 
 const locale = vi.hoisted(() => ({ current: "fr" }));
+
 vi.mock(import("~/i18n/I18nProvider"), () => ({ useFormattingLocale: () => locale.current }));
 
 import { Calendar } from "./calendar";
 
 function renderNovember(formattingLocale: string) {
   locale.current = formattingLocale;
+
   const html = renderToStaticMarkup(
     <Calendar mode="single" defaultMonth={new Date(2026, 10, 1)} weekStartsOn={1} />,
   );
+
   return {
     grid: html.match(/<table[^>]*aria-label="([^"]*)"/)?.[1],
     caption: html.match(/role="status"[^>]*>([^<]*)</)?.[1],

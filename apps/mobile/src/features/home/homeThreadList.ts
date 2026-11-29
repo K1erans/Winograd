@@ -58,6 +58,7 @@ export function buildHomeProjectScopes(
   const projects = input.projects.filter(
     (project) => input.environmentId === null || project.environmentId === input.environmentId,
   );
+
   return buildProjectGroups(
     {
       projects,
@@ -96,6 +97,7 @@ export function resolveHomeProjectFilterScope(
     sidebarProjectGroupingMode: options.projectGroupingMode,
     sidebarProjectGroupingOverrides: {},
   });
+
   return pickableProjectGroups(scopes).find((scope) => scope.key === key) ?? null;
 }
 
@@ -106,6 +108,7 @@ export function findHomeProjectScope(
   if (key === null) {
     return null;
   }
+
   return (
     scopes.find((scope) => scope.key === key) ??
     scopes.find((scope) =>
@@ -131,7 +134,9 @@ export function sortHomeProjectScopes(input: {
       ),
     ),
   );
+
   const latestActivityByScope = new Map<string, number>();
+
   const recordActivity = (scopeKey: string | undefined, timestamp: number) => {
     if (!scopeKey || !Number.isFinite(timestamp)) return;
     latestActivityByScope.set(
@@ -147,6 +152,7 @@ export function sortHomeProjectScopes(input: {
       getThreadSortTimestamp(thread, input.projectSortOrder),
     );
   }
+
   for (const pendingTask of input.pendingTasks) {
     recordActivity(
       scopeKeyByProjectRef.get(scopedProjectKey(pendingTask.environmentId, pendingTask.projectId)),

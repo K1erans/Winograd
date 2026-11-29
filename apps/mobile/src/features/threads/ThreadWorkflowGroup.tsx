@@ -53,9 +53,11 @@ export function ThreadWorkflowGroup(props: {
   const { group } = props;
   const gt = useGT();
   const m = useMessages();
+
   const provider = useEnvironmentServerConfig(props.environmentId)?.providers.find(
     (candidate) => candidate.instanceId === props.subagent.providerInstanceId,
   );
+
   const [selected, setSelected] = useState<string | null>(null);
   const rail = workflowRail(group, m);
   const open = rail.find((item) => item.key === selected);
@@ -107,6 +109,7 @@ export function ThreadWorkflowGroup(props: {
                 item.tone === "working" || item.tone === "failed"
                   ? `${item.completedCount}/${item.members.length}`
                   : null;
+
               return (
                 <Chip
                   key={item.key}
@@ -170,10 +173,13 @@ function WorkflowMemberRow(props: {
   const gt = useGT();
   const m = useMessages();
   const threadId = member.childThreadId === null ? null : ThreadId.make(member.childThreadId);
+
   const shell = useThreadShell(
     threadId === null ? null : scopeThreadRef(props.environmentId, threadId),
   );
+
   const canOpen = threadId !== null && shell !== null;
+
   const presentation = resolveSubagentRowPresentation(
     {
       title: member.title,
@@ -185,9 +191,11 @@ function WorkflowMemberRow(props: {
     false,
     m,
   );
+
   const { detail, error } = workflowMemberDetail(member);
   const metadata = workflowMemberMetadata(member, props.provider, m);
   const labels = [metadata.model, metadata.effort].filter((value) => value !== null);
+
   return (
     <RowPressable
       accessibilityRole={canOpen ? "link" : undefined}
@@ -288,6 +296,7 @@ function WorkflowHeaderLayout(props: {
   readonly accessory: ReactNode;
 }) {
   const elapsed = useElapsedLabel(props.timing);
+
   return (
     <ListRowLayout
       icon="point.3.connected.trianglepath.dotted"
@@ -301,6 +310,7 @@ function WorkflowHeaderLayout(props: {
 
 function WorkflowElapsed(props: { readonly timing: ElapsedTiming }) {
   const elapsed = useElapsedLabel(props.timing);
+
   return elapsed === null ? null : (
     <Text textRole="label" className="shrink-0 tabular-nums text-foreground-muted">
       {elapsed}
@@ -314,5 +324,6 @@ function useElapsedLabel(timing: ElapsedTiming): string | null {
   const nowMs = useVisibleSecondClock(isActiveSubagentStatus(timing.status));
   const messages = useMessages();
   const elapsedMs = deriveSubagentElapsedMs(timing, nowMs);
+
   return elapsedMs === null || elapsedMs === 0 ? null : formatDuration(elapsedMs, messages);
 }

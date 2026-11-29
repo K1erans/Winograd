@@ -1,47 +1,57 @@
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
+import type { SQL, Table } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 
-import * as RelayDb from "../db.ts";
+import { layerFakeRelayDb } from "../testing/fakeRelayDb.ts";
 import { relayEnvironmentCredentials } from "../persistence/schema.ts";
 import * as EnvironmentCredentials from "./EnvironmentCredentials.ts";
+
+interface CredentialUpdateValues {
+  readonly revokedAt?: string | null;
+  readonly updatedAt?: string;
+}
 
 describe("EnvironmentCredentials", () => {
   it.effect("does not retain credential tokens when lookup persistence fails", () => {
     const cause = new Error("database unavailable");
     const token = "t3env_sensitive-credential-token";
-    const whereConditions: Array<unknown> = [];
-    const fakeDb = {
+    const whereConditions: Array<SQL> = [];
+
+    const layerDb = layerFakeRelayDb({
       select: () => ({
-        from: (table: unknown) => {
+        from: (table: Table) => {
           expect(table).toBe(relayEnvironmentCredentials);
+
           return {
-            where: (condition: unknown) => ({
+            where: (condition: SQL) => ({
               limit: () => {
                 whereConditions.push(condition);
+
                 return Effect.fail(cause);
               },
             }),
           };
         },
       }),
-    } as unknown as RelayDb.RelayDb["Service"];
+    });
 
     return Effect.gen(function* () {
       const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
       const error = yield* Effect.flip(credentials.authenticate(token));
 
-      expect(error).toMatchObject({
-        _tag: "EnvironmentCredentialAuthenticatePersistenceError",
-        stage: "lookup-credential",
-      });
+      expect(Predicate.isTagged(error, "EnvironmentCredentialAuthenticatePersistenceError")).toBe(
+        true,
+      );
+      expect(error.stage).toBe("lookup-credential");
       expect(error.cause).toBe(cause);
       expect(error).not.toHaveProperty("token");
       expect(whereConditions).toHaveLength(1);
 
-      const query = new PgDialect().sqlToQuery(whereConditions[0] as never);
+      const query = new PgDialect().sqlToQuery(whereConditions[0]!);
       expect(query.sql).toContain("exists");
       expect(query.sql).toContain('"relay_environment_links"."environment_id"');
       expect(query.sql).toContain('"relay_environment_links"."environment_public_key"');
@@ -50,7 +60,7 @@ describe("EnvironmentCredentials", () => {
       Effect.provide(
         EnvironmentCredentials.layer.pipe(
           Layer.provide(NodeCryptoLayer.layer),
-          Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)),
+          Layer.provide(layerDb),
         ),
       ),
     );
@@ -68,40 +78,47 @@ describe("EnvironmentCredentials", () => {
         readonly createdAt: string;
         readonly updatedAt: string;
       }> = [];
+
       const staleCredentialRevocations: Array<{
-        readonly values: Record<string, unknown>;
-        readonly condition: unknown;
+        readonly values: CredentialUpdateValues;
+        readonly condition: SQL;
       }> = [];
 
-      const fakeDb = {
-        insert: (table: unknown) => {
+      const layerDb = layerFakeRelayDb({
+        insert: (table: Table) => {
           expect(table).toBe(relayEnvironmentCredentials);
+
           return {
             values: (values: (typeof insertedValues)[number]) => {
               insertedValues.push(values);
+
               return Effect.void;
             },
           };
         },
-        update: (table: unknown) => {
+        update: (table: Table) => {
           expect(table).toBe(relayEnvironmentCredentials);
+
           return {
-            set: (values: Record<string, unknown>) => ({
-              where: (condition: unknown) => {
+            set: (values: CredentialUpdateValues) => ({
+              where: (condition: SQL) => {
                 staleCredentialRevocations.push({ values, condition });
+
                 return Effect.void;
               },
             }),
           };
         },
-      } as unknown as RelayDb.RelayDb["Service"];
+      });
 
       return Effect.gen(function* () {
         const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
+
         const token = yield* credentials.create({
           environmentId: "env_test",
           environmentPublicKey: "environment-public-key",
         });
+
         const [, credentialId, secret] = token.split("_");
 
         expect(token).toMatch(/^t3env_[0-9a-f]{64}_[0-9a-f]{96}$/);
@@ -122,7 +139,7 @@ describe("EnvironmentCredentials", () => {
           staleCredentialRevocations[0]?.values.updatedAt,
         );
 
-        const query = new PgDialect().sqlToQuery(staleCredentialRevocations[0]?.condition as never);
+        const query = new PgDialect().sqlToQuery(staleCredentialRevocations[0]!.condition);
         expect(query.sql).toContain('"relay_environment_credentials"."environment_id" = $1');
         expect(query.sql).toContain(
           '"relay_environment_credentials"."environment_public_key" = $2',
@@ -134,7 +151,7 @@ describe("EnvironmentCredentials", () => {
         Effect.provide(
           EnvironmentCredentials.layer.pipe(
             Layer.provide(NodeCryptoLayer.layer),
-            Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)),
+            Layer.provide(layerDb),
           ),
         ),
       );
@@ -142,17 +159,21 @@ describe("EnvironmentCredentials", () => {
   );
 
   it.effect("revokes active credentials for an environment public key", () => {
-    const updateValues: Array<Record<string, unknown>> = [];
-    const whereConditions: Array<unknown> = [];
-    const fakeDb = {
-      update: (table: unknown) => {
+    const updateValues: Array<CredentialUpdateValues> = [];
+    const whereConditions: Array<SQL> = [];
+
+    const layerDb = layerFakeRelayDb({
+      update: (table: Table) => {
         expect(table).toBe(relayEnvironmentCredentials);
+
         return {
-          set: (values: Record<string, unknown>) => {
+          set: (values: CredentialUpdateValues) => {
             updateValues.push(values);
+
             return {
-              where: (condition: unknown) => {
+              where: (condition: SQL) => {
                 whereConditions.push(condition);
+
                 return {
                   returning: () => {
                     return Effect.succeed([{ credentialId: "credential-1" }]);
@@ -163,10 +184,11 @@ describe("EnvironmentCredentials", () => {
           },
         };
       },
-    } as unknown as RelayDb.RelayDb["Service"];
+    });
 
     return Effect.gen(function* () {
       const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
+
       const revoked = yield* credentials.revokeForEnvironmentPublicKey({
         environmentId: "env_test",
         environmentPublicKey: "environment-public-key",
@@ -177,7 +199,7 @@ describe("EnvironmentCredentials", () => {
       expect(updateValues[0]?.revokedAt).toEqual(updateValues[0]?.updatedAt);
       expect(whereConditions).toHaveLength(1);
 
-      const query = new PgDialect().sqlToQuery(whereConditions[0] as never);
+      const query = new PgDialect().sqlToQuery(whereConditions[0]!);
       expect(query.sql).toContain('"relay_environment_credentials"."environment_id" = $1');
       expect(query.sql).toContain('"relay_environment_credentials"."environment_public_key" = $2');
       expect(query.sql).toContain('"relay_environment_credentials"."revoked_at" is null');
@@ -195,7 +217,7 @@ describe("EnvironmentCredentials", () => {
       Effect.provide(
         EnvironmentCredentials.layer.pipe(
           Layer.provide(NodeCryptoLayer.layer),
-          Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)),
+          Layer.provide(layerDb),
         ),
       ),
     );

@@ -160,7 +160,9 @@ describe("scrubFeedback", () => {
       actual: `${"😀".repeat(100)}${" bob".repeat(15)}`,
       workaround: "",
     });
+
     const actual = scrubFeedback(input.actual, ["bob"]);
+
     const report = {
       ...input,
       actual,
@@ -170,6 +172,7 @@ describe("scrubFeedback", () => {
       source: "mcp",
       trace: null,
     };
+
     expect(decodeReport({ ...report, sent: true }).actual).toBe(actual);
     expect(Array.from(actual)).toHaveLength(265);
   });
@@ -206,9 +209,11 @@ describe("scrubFeedback", () => {
     );
     // A standalone value under three characters still redacts nothing.
     expect(scrubFeedback("Q1 and X", ["Q1", "X"])).toBe("Q1 and X");
+
     const reply = Array.from({ length: 100 }, (_, index) => `Line ${index} of the reply.`).join(
       "\n",
     );
+
     expect(scrubFeedbackText(reply, [], 1_000)).toEqual({
       text: Array.from(reply).slice(0, 1_000).join(""),
       cut: true,

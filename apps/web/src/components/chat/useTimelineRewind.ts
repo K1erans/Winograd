@@ -35,7 +35,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { rewindToMessage } from "./chatViewSend";
-import { makeThreadErrorSetter } from "../ChatView.logic";
+import { Predicate } from "effect";
+
 interface TimelineRewindInput {
   readonly environmentId: EnvironmentId;
   readonly routeThreadRef: ScopedThreadRef;
@@ -53,7 +54,7 @@ interface TimelineRewindInput {
   readonly promptRef: { current: string };
   readonly composerRef: ComposerHandleRef;
   readonly composerDraftTarget: ComposerThreadTarget;
-  readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
+  readonly setThreadError: (threadId: ThreadId | null, error: string | null) => void;
 }
 
 /**
@@ -80,7 +81,9 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     composerDraftTarget,
     setThreadError,
   } = input;
+
   const navigate = useNavigate();
+
   const createAttachmentAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     reportFailure: false,
     refresh: true,
@@ -89,6 +92,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   const revertThreadCheckpoint = useOrchestrationCommand(threadEnvironment.revertCheckpoint, {
     reportFailure: false,
   });
+
   const forkThreadFromRun = useAtomCommand(threadEnvironment.forkFromRun, {
     reportFailure: false,
   });
@@ -99,6 +103,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     restoreFiles?: boolean,
   ) => {
     const localApi = readLocalApi();
+
     if (
       !localApi ||
       !activeThread ||
@@ -107,6 +112,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     )
       return;
     const message = timelineMessages.find((message) => message.id === messageId);
+
     if (!message || message.role !== "user") return;
 
     if (!supportsConversationRollback) {
@@ -118,8 +124,10 @@ export function useTimelineRewind(input: TimelineRewindInput) {
           ),
         ),
       );
+
       return;
     }
+
     if (activeEnvironmentUnavailable && activeEnvironmentUnavailableLabel) {
       setThreadError(
         activeThread.id,
@@ -129,17 +137,22 @@ export function useTimelineRewind(input: TimelineRewindInput) {
           }),
         ),
       );
+
       return;
     }
+
     if (phase === "running" || isSendBusy) {
       setThreadError(
         activeThread.id,
         m(msg("Interrupt the current turn before reverting checkpoints.")),
       );
+
       return;
     }
+
     if (restoreFiles === undefined) {
       openRevertConfirm(routeThreadKey, { turnCount, messageId });
+
       return;
     }
 
@@ -147,6 +160,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       rewindingThreadKeys: new Set(store.rewindingThreadKeys).add(routeThreadKey),
     }));
     setThreadError(activeThread.id, null);
+
     const rewind = await rewindToMessage({
       message,
       environmentId,
@@ -161,15 +175,20 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       createAssetUrl: createAttachmentAssetUrl,
       revertThreadCheckpoint,
     });
+
     useComposerDraftStore.setState((store) => {
       const remaining = new Set(store.rewindingThreadKeys);
       remaining.delete(routeThreadKey);
+
       return { rewindingThreadKeys: remaining };
     });
+
     if (rewind.error !== null) {
       setThreadError(activeThread.id, rewind.error);
+
       return;
     }
+
     if (currentRouteThreadKeyRef.current === routeThreadKey) {
       const nextPrompt = rewind.prompt;
       promptRef.current = nextPrompt;
@@ -179,10 +198,13 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       });
     }
   };
+
   const onRevertToTurnCountStable = useStableCallback(onRevertToTurnCount);
+
   const onConfirmRevert = (turnCount: number, messageId: MessageId, restoreFiles: boolean) => {
     void onRevertToTurnCount(turnCount, messageId, restoreFiles);
   };
+
   const onConfirmRevertStable = useStableCallback(onConfirmRevert);
 
   const onForkFromRun = async (input: {
@@ -192,6 +214,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     if (!activeThread || activeEnvironmentUnavailable) return;
     const targetThreadId = newThreadId();
     const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
+
     const result = await forkThreadFromRun({
       environmentId,
       input: {
@@ -201,7 +224,8 @@ export function useTimelineRewind(input: TimelineRewindInput) {
         title: `${activeThread.title} fork`,
       },
     });
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         setThreadError(
@@ -209,9 +233,12 @@ export function useTimelineRewind(input: TimelineRewindInput) {
           thrownErrorMessage(error, m) ?? m(msg("Failed to fork this response.")),
         );
       }
+
       return;
     }
+
     const targetThreadReady = await waitForThreadShell(targetThreadRef);
+
     if (!targetThreadReady) {
       setThreadError(
         activeThread.id,
@@ -221,18 +248,24 @@ export function useTimelineRewind(input: TimelineRewindInput) {
           ),
         ),
       );
+
       return;
     }
+
     await navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(targetThreadRef),
     });
   };
+
   const onForkFromRunStable = useStableCallback(onForkFromRun);
+
   const onRevertTimelineTurn = (targetTurnCount: number, messageId: MessageId) => {
     void onRevertToTurnCountStable(targetTurnCount, messageId);
   };
+
   const onRevertTimelineTurnStable = useStableCallback(onRevertTimelineTurn);
+
   return {
     onConfirmRevertStable,
     onForkFromRunStable,

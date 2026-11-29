@@ -43,6 +43,7 @@ function sameProviders(
     left.length === right.length &&
     left.every((provider, index) => {
       const other = right[index]!;
+
       return (
         provider.instanceId === other.instanceId &&
         provider.driver === other.driver &&
@@ -63,6 +64,7 @@ function collectEnvironments(environments: ReadonlyMap<EnvironmentId, ListEnviro
   const autoSettleOptOutEnvironmentIds = new Set<EnvironmentId>();
   const reorderableEnvironmentIds = new Set<EnvironmentId>();
   const snoozePresetsByEnvironmentId = new Map<EnvironmentId, ListEnvironment["snoozePresets"]>();
+
   for (const [
     id,
     { providers, machineKind, capabilities, isConnected, snoozePresets },
@@ -71,9 +73,12 @@ function collectEnvironments(environments: ReadonlyMap<EnvironmentId, ListEnviro
     snoozePresetsByEnvironmentId.set(id, snoozePresets);
     machineByEnvironmentId.set(id, machineKind);
     loadedEnvironmentIds.add(id);
+
     if (capabilities.threadAutoSettleOptOut === true) autoSettleOptOutEnvironmentIds.add(id);
+
     if (isConnected) reorderableEnvironmentIds.add(id);
   }
+
   return {
     providersByEnvironmentId,
     machineByEnvironmentId,
@@ -94,20 +99,25 @@ export function createThreadListEnvironmentsAtom(
 ) {
   let previous = new Map<EnvironmentId, ListEnvironment>();
   let result = collectEnvironments(previous);
+
   return Atom.make((get) => {
     const configs = get(configsAtom);
     const connectedEnvironmentIds = new Set(get(connectedEnvironmentIdsAtom));
     const next = new Map<EnvironmentId, ListEnvironment>();
     let changed = configs.size !== previous.size;
+
     for (const [id, config] of configs) {
       const selected = selectEnvironment(config, connectedEnvironmentIds.has(id));
       const prior = previous.get(id);
+
       if (prior && sameProviders(prior.providers, selected.providers)) {
         selected.providers = prior.providers;
       }
+
       if (prior && JSON.stringify(prior.snoozePresets) === JSON.stringify(selected.snoozePresets)) {
         selected.snoozePresets = prior.snoozePresets;
       }
+
       const unchanged =
         prior &&
         prior.providers === selected.providers &&
@@ -117,13 +127,17 @@ export function createThreadListEnvironmentsAtom(
         capabilityKeys.every(
           (key) => (prior.capabilities[key] === true) === (selected.capabilities[key] === true),
         );
+
       next.set(id, unchanged ? prior : selected);
+
       if (!unchanged) changed = true;
     }
+
     if (changed) {
       previous = next;
       result = collectEnvironments(next);
     }
+
     return result;
   }).pipe(Atom.withLabel("thread-list-environments"));
 }

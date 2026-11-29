@@ -37,6 +37,7 @@ export function planThreadPullRequestMutation({
   linked: boolean;
 }) {
   const key = normalizeThreadPullRequestKey(reference);
+
   switch (threadPullRequestLinkMode(capabilities)) {
     case "multiple":
       return linked

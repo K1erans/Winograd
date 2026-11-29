@@ -13,6 +13,7 @@ const emptyState = (): ShortcutModifierState => ({
 });
 
 function keyboardEventLike(type: "keydown" | "keyup", init: Partial<KeyboardEvent>): KeyboardEvent {
+  // SAFETY: shortcutModifierStateAfterKeyboardEvent reads only `type`, `key`, and the modifier flags.
   return {
     type,
     key: "",
@@ -92,6 +93,7 @@ describe("shortcutModifierState", () => {
       emptyState(),
       keyboardEventLike("keydown", { key: "Enter", metaKey: true }),
     );
+
     expect(state).toEqual(emptyState());
   });
 
@@ -102,10 +104,12 @@ describe("shortcutModifierState", () => {
       altKey: false,
       shiftKey: false,
     };
+
     const state = shortcutModifierStateAfterKeyboardEvent(
       heldMeta,
       keyboardEventLike("keydown", { key: "a", metaKey: false }),
     );
+
     expect(state).toEqual(emptyState());
   });
 });

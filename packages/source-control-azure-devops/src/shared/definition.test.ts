@@ -61,6 +61,7 @@ describe("Azure DevOps change request URLs", () => {
     ]) {
       expect(definition.isChangeRequestReference(url), url).toBe(true);
     }
+
     expect(
       definition.isChangeRequestReference("https://dev.azure.com/_git/web/pullrequest/17"),
     ).toBe(false);
@@ -112,8 +113,10 @@ describe("Azure DevOps change request URLs", () => {
       displayName: canonicalKey.split("/").slice(1).join("/"),
       locator: { source: "git-remote", remoteName: "origin", remoteUrl },
     };
+
     const link = parse("https://dev.azure.com/org-a/project/_git/web/pullrequest/42")!;
     expect(definition.isChangeRequestInRepository(identity, link)).toBe(true);
+
     for (const repository of ["org-b/project/_git/web", "org-a/other-project/_git/web"]) {
       expect(definition.isChangeRequestInRepository(identity, { ...link, repository })).toBe(false);
     }
@@ -131,6 +134,7 @@ describe("Azure DevOps remotes", () => {
     ]) {
       expect(recognizeRemoteWith(definition, remote)?.kind, remote).toBe("azure-devops");
     }
+
     expect(recognizeRemoteWith(definition, "https://azure.example/o/p/_git/r")).toBeNull();
   });
 });
@@ -156,10 +160,12 @@ describe("Azure DevOps repository keys", () => {
   ])("preserves a literal .git in an Azure repository name: %s", (remoteUrl) => {
     const canonicalKey = registry.repositoryKeyFromRemote(remoteUrl);
     expect(canonicalKey).toBe("dev.azure.com/acme/platform/_git/tool.git");
+
     const identity: ChangeRequestProjectIdentity = {
       canonicalKey,
       locator: { source: "git-remote", remoteName: "origin", remoteUrl },
     };
+
     const link = parse("https://dev.azure.com/acme/platform/_git/tool.git/pullrequest/7")!;
     expect(definition.isChangeRequestInRepository(identity, link)).toBe(true);
     expect(
@@ -173,10 +179,12 @@ describe("Azure DevOps repository keys", () => {
   it("matches a repository however its name is percent-encoded", () => {
     const remoteUrl = "https://example@dev.azure.com/example/Sample%20(Beta)/_git/Sample%20(Beta)";
     const canonicalKey = registry.repositoryKeyFromRemote(remoteUrl);
+
     const identity: ChangeRequestProjectIdentity = {
       canonicalKey,
       locator: { source: "git-remote", remoteName: "origin", remoteUrl },
     };
+
     for (const url of [
       "https://dev.azure.com/example/Sample%20%28Beta%29/_git/Sample%20%28Beta%29/pullrequest/7",
       "https://dev.azure.com/example/Sample (Beta)/_git/Sample (Beta)/pullrequest/7",
@@ -195,6 +203,7 @@ describe("Azure DevOps repository keys", () => {
         url,
       ).toBe(true);
     }
+
     // Links stored before keys had one spelling still resolve to their project.
     expect(
       registry.canonicalRepositoryKey(
@@ -231,6 +240,7 @@ describe("Azure DevOps repository keys", () => {
       expect(registry.canonicalRepositoryKey(key), key).toBe("dev.azure.com/org/project/_git/repo");
       expect(registry.findByRepositoryKey(key), key).toBe(definition);
     }
+
     // A repository named like its project may leave the project out of its URL.
     for (const key of [
       "dev.azure.com/org/_git/repo",
@@ -240,6 +250,7 @@ describe("Azure DevOps repository keys", () => {
     ]) {
       expect(registry.canonicalRepositoryKey(key), key).toBe("dev.azure.com/org/repo/_git/repo");
     }
+
     expect(registry.findByRepositoryKey("tfs/foo.visualstudio.com/_git/repo")).toBeUndefined();
     expect(registry.canonicalRepositoryKey("tfs.example/c/p/_git/r")).toBe(
       "tfs.example/c/p/_git/r",
@@ -249,10 +260,12 @@ describe("Azure DevOps repository keys", () => {
 
   it("matches a shorthand pull request URL against an SSH checkout and builds its canonical URL", () => {
     const remoteUrl = "git@ssh.dev.azure.com:v3/org/repo/repo";
+
     const identity: ChangeRequestProjectIdentity = {
       canonicalKey: registry.repositoryKeyFromRemote(remoteUrl),
       locator: { source: "git-remote", remoteName: "origin", remoteUrl },
     };
+
     const link = parse("https://org.visualstudio.com/DefaultCollection/_git/repo/pullrequest/7")!;
     expect(definition.isChangeRequestInRepository(identity, link)).toBe(true);
     expect(
@@ -302,8 +315,10 @@ describe("Azure DevOps issue scope", () => {
     expect(definition.issueScope?.({ provider: kind, displayName: "web" })).toBeNull();
     // One segment before `_git` is a different thing on each kind of host, so it needs the host.
     expect(definition.issueScope?.({ provider: kind, displayName: "acme/_git/web" })).toBeNull();
+
     const scopeOn = (canonicalKey: string, displayName: string) =>
       definition.issueScope?.({ provider: kind, canonicalKey, displayName });
+
     expect(scopeOn("dev.azure.com/acme/_git/web", "acme/_git/Web")).toBe("acme/Web");
     expect(scopeOn("acme.visualstudio.com/web/_git/web", "Web%20App/_git/web")).toBe("Web App");
     expect(scopeOn("acme.visualstudio.com/_git/web", "_git/Web")).toBe("Web");

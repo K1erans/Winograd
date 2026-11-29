@@ -1,6 +1,7 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
+import type { ComposerContextRecord } from "@t3tools/contracts";
 
 import type { CONTEXT_CHIP_ICON_SOURCES } from "./contextChipIcons.generated";
 import { resolveMarkdownFileIcon, type MarkdownFileIcon } from "./markdownLinks";
@@ -10,6 +11,7 @@ import {
   themeAccentWithContrast,
   type MobileThemeVariables,
 } from "./mobileTheme";
+import { Predicate } from "effect";
 
 export type ContextChipIcon = keyof typeof CONTEXT_CHIP_ICON_SOURCES;
 
@@ -68,21 +70,25 @@ export function contextChipAccent(
   if (!accent) return undefined;
   const screen = theme["--color-screen"];
   const darkText = isDarkThemeColor(textColor);
+
   const surfaces = (
     [
       ["--color-user-bubble", "--color-user-bubble-foreground"],
       ["--color-thread-canvas", "--color-md-body"],
       ["--color-composer-surface", "--color-foreground"],
     ] as const
-  )
-    .filter(([, text]) => isDarkThemeColor(theme[text]) === darkText)
-    .map(([surface]) => flattenThemeColor(theme[surface], screen));
+  ).flatMap(([surface, text]) =>
+    isDarkThemeColor(theme[text]) === darkText ? [flattenThemeColor(theme[surface], screen)] : [],
+  );
+
   const key = [accent, ...surfaces].join();
   let readable = readableChipAccents.get(key);
+
   if (readable === undefined) {
     readable = themeAccentWithContrast(accent, surfaces, CHIP_CONTRAST);
     readableChipAccents.set(key, readable);
   }
+
   return readable;
 }
 
@@ -95,7 +101,8 @@ export function composerChipSizeSuffix(record?: {
   readonly sizeBytes?: number;
 }): string {
   if (record?.kind !== "file" && record?.kind !== "image") return "";
-  return typeof record.sizeBytes === "number" ? formatAttachmentSize(record.sizeBytes) : "";
+
+  return Predicate.isNumber(record.sizeBytes) ? formatAttachmentSize(record.sizeBytes) : "";
 }
 
 const PULL_REQUEST_CHIP_PRESENTATIONS = {
@@ -131,16 +138,22 @@ export function contextChipPresentation(
         : kind === "review-comment" && record?.sectionId?.startsWith("pull-request:")
           ? "pull-request"
           : kind;
+
   if (presentationKind === "pull-request") {
     const pullRequest = record?.pullRequest;
+
     const state =
       pullRequest?.state === "open" && pullRequest.isDraft === true
         ? "draft"
         : (pullRequest?.state ?? "");
+
     if (Object.hasOwn(PULL_REQUEST_CHIP_PRESENTATIONS, state)) {
+      // SAFETY: Object.hasOwn just confirmed `state` is an own key of the table.
       return PULL_REQUEST_CHIP_PRESENTATIONS[state as keyof typeof PULL_REQUEST_CHIP_PRESENTATIONS];
     }
   }
+
+  // SAFETY: the cast only applies once Object.hasOwn confirmed `presentationKind` is an own key.
   return Object.hasOwn(CONTEXT_CHIP_PRESENTATIONS, presentationKind)
     ? CONTEXT_CHIP_PRESENTATIONS[presentationKind as keyof typeof CONTEXT_CHIP_PRESENTATIONS]
     : UNAVAILABLE_CONTEXT_CHIP_PRESENTATION;
@@ -159,8 +172,10 @@ export function contextChipIcon(
     : { kind: "file", name: resolveMarkdownFileIcon(fileName) };
 }
 
-export function contextRecordFileName(record?: object): string {
-  if (record && "path" in record && typeof record.path === "string") return record.path;
-  if (record && "name" in record && typeof record.name === "string") return record.name;
+export function contextRecordFileName(record?: ComposerContextRecord): string {
+  if (record && "path" in record && Predicate.isString(record.path)) return record.path;
+
+  if (record && "name" in record && Predicate.isString(record.name)) return record.name;
+
   return "";
 }

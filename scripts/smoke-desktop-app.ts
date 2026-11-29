@@ -25,16 +25,21 @@ const { values } = NodeUtil.parseArgs({
     "artifacts-dir": { type: "string" },
   },
 });
+
 const executable = values.executable;
+
 if (!executable)
   throw new Error(
     "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--artifacts-dir <dir>]",
   );
+
 const artifactsDir = NodePath.resolve(values["artifacts-dir"] ?? "desktop-launch-check");
 
 const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-launch-"));
 const t3Home = NodePath.join(home, "t3");
+
 NodeFS.mkdirSync(NodePath.join(t3Home, "userdata"), { recursive: true });
+
 NodeFS.copyFileSync(FIXTURE_DB, NodePath.join(t3Home, "userdata/statev2.sqlite"));
 
 // Packaged builds turn off Electron's Node inspector fuse, so Playwright's `_electron.launch`
@@ -42,24 +47,29 @@ NodeFS.copyFileSync(FIXTURE_DB, NodePath.join(t3Home, "userdata/statev2.sqlite")
 const waitForDevToolsEndpoint = (child: NodeChildProcess.ChildProcess) =>
   new Promise<string>((resolve, reject) => {
     let output = "";
+
     const onData = (chunk: Buffer) => {
       process.stderr.write(chunk);
       output += chunk.toString();
       const match = /DevTools listening on (ws:\/\/\S+)/.exec(output);
+
       if (match?.[1]) {
         clearTimeout(timer);
         child.off("exit", onExit);
         resolve(match[1]);
       }
     };
+
     const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
       clearTimeout(timer);
       reject(new Error(`The app exited (code ${code}, signal ${signal}) before DevTools opened.`));
     };
+
     const timer = setTimeout(() => {
       child.off("exit", onExit);
       reject(new Error(`DevTools did not open within ${STEP_TIMEOUT_MS}ms.`));
     }, STEP_TIMEOUT_MS);
+
     child.stderr?.on("data", onData);
     child.once("exit", onExit);
   });
@@ -67,6 +77,7 @@ const waitForDevToolsEndpoint = (child: NodeChildProcess.ChildProcess) =>
 let step = "launching the app";
 let child: NodeChildProcess.ChildProcess | undefined;
 let browser: Browser | undefined;
+
 try {
   child = NodeChildProcess.spawn(
     executable,
@@ -96,9 +107,12 @@ try {
   // thread wait below fails either way and its screenshot shows the startup error.
   step = "waiting for the first window";
   const context = browser.contexts()[0];
+
   if (!context) throw new Error("The app exposed no browser context over DevTools.");
+
   const page =
     context.pages()[0] ?? (await context.waitForEvent("page", { timeout: STEP_TIMEOUT_MS }));
+
   try {
     step = `finding "${THREAD_TITLE}" in the sidebar`;
     const thread = page.locator("li[data-thread-item]", { hasText: THREAD_TITLE });
@@ -113,23 +127,28 @@ try {
       .catch(() => {});
     throw error;
   }
+
   console.log("Desktop launch check passed: the app opened and showed the seeded thread.");
 } catch (error) {
   console.error(`Desktop launch check failed while ${step}.`);
   NodeFS.mkdirSync(artifactsDir, { recursive: true });
   console.error(error instanceof Error ? error.message : error);
   const logs = NodePath.join(t3Home, "userdata/logs");
+
   if (NodeFS.existsSync(logs)) {
     NodeFS.cpSync(logs, NodePath.join(artifactsDir, "logs"), { recursive: true });
     const serverLog = NodePath.join(logs, "server-child.log");
+
     if (NodeFS.existsSync(serverLog)) {
       console.error("\nLast backend output (server-child.log):");
       console.error(NodeFS.readFileSync(serverLog, "utf8").split("\n").slice(-20).join("\n"));
     }
   }
+
   process.exitCode = 1;
 } finally {
   await browser?.close().catch(() => {});
+
   if (child && child.exitCode === null && child.signalCode === null) {
     // Let the app quit cleanly, but a hung app never does; kill it so the job does not wait.
     const exited = new Promise((resolve) => child?.once("exit", resolve));
@@ -137,5 +156,6 @@ try {
     await Promise.race([exited, NodeTimersPromises.setTimeout(10_000, undefined, { ref: false })]);
     child.kill("SIGKILL");
   }
+
   NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 }

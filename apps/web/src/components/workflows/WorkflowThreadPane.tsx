@@ -19,6 +19,7 @@ export function useOpenThreadPage(): (
   viaEnvironmentId?: EnvironmentId,
 ) => void {
   const navigate = useNavigate();
+
   return (threadRef, viaEnvironmentId) =>
     void (viaEnvironmentId === undefined
       ? navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) })
@@ -33,6 +34,7 @@ export function WorkflowThreadTabLabel({ threadRef }: { readonly threadRef: Scop
   const gt = useGT();
   const shell = useQuietThreadShell(threadRef);
   const step = shell?.workflowRun?.step;
+
   return step === undefined
     ? (shell?.title ?? gt("Agent", { $context: "fallback title of a coding agent's thread" }))
     : gt("{step} · transcript", { step, $context: "tab: the agent thread of a workflow step" });
@@ -51,6 +53,7 @@ export default function WorkflowThreadPane({
   readonly threadRef: ScopedThreadRef;
 }) {
   const threadOpen = useWorkflowThreadOpen(viaEnvironmentId, threadRef.environmentId);
+
   if (threadOpen.open === "linked" && threadOpen.label !== null) {
     const surface = linkedThreadSurface({
       viaEnvironmentId,
@@ -58,8 +61,10 @@ export default function WorkflowThreadPane({
       label: threadOpen.label,
       title: null,
     });
+
     return <LinkedThread key={surface.id} panelRef={null} surface={surface} visible />;
   }
+
   return <ConnectedWorkflowThreadPane threadRef={threadRef} />;
 }
 
@@ -69,12 +74,14 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
   const shell = useQuietThreadShell(threadRef);
   const snapshotLoaded = useEnvironmentShellHasSnapshot(threadRef.environmentId);
   const openFull = () => openThreadPage(threadRef);
+
   // The diff panel and the terminal drawer belong to the full thread view, so both lead there.
   const panel: SideChatParentPanel = {
     hostRef: threadRef,
     openToolDiff: openFull,
     runShellCommand: openFull,
   };
+
   return shell === null ? (
     <p className="p-3 text-xs text-muted-foreground" role="status">
       {snapshotLoaded ? gt("This thread is no longer there.") : gt("Loading the thread…")}

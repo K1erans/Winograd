@@ -33,17 +33,22 @@ export function AudioPreview(props: AudioPreviewProps) {
 
 function StandardAudioPreview(props: AudioPreviewProps) {
   const onUnmount = useContext(AudioPreviewUnmountContext);
+
   const audioRef = useStableCallback((audio: HTMLAudioElement | null) => {
     if (audio) return () => onUnmount?.(audio);
   });
+
   const [loadedSource, setLoadedSource] = useState<{ src: string; revision: string } | null>(null);
   const [playing, setPlaying] = useState(false);
   const revision = props.revision ?? null;
+
   // Changed files load once playback pauses.
   if (loadedSource !== null && loadedSource.revision !== revision && !playing) {
     setLoadedSource(revision === null ? null : { src: props.src, revision });
   }
+
   const src = loadedSource?.src ?? props.src;
+
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center p-6">
       <audio
@@ -62,6 +67,7 @@ function StandardAudioPreview(props: AudioPreviewProps) {
         onError={() => {
           setPlaying(false);
           setLoadedSource(null);
+
           if (src === props.src) props.onError?.();
         }}
       />
@@ -83,8 +89,10 @@ function AudioChip(props: AudioPreviewProps) {
   const [ready, setReady] = useState(false);
   const [duration, setDuration] = useState(0);
   const [elapsed, setElapsed] = useState(0);
+
   const audioRef = useStableCallback((element: HTMLAudioElement | null) => {
     audio.current = element;
+
     if (element)
       return () => {
         element.pause();
@@ -92,8 +100,10 @@ function AudioChip(props: AudioPreviewProps) {
         audio.current = null;
       };
   });
+
   const loading = !props.failed && !ready;
   const open = props.onOpen ?? (props.failed ? props.onRetry : undefined);
+
   const actionLabel = props.failed
     ? props.onOpen
       ? gt("Audio unavailable. Open {name}", { name: props.name })
@@ -103,6 +113,7 @@ function AudioChip(props: AudioPreviewProps) {
       : playing
         ? gt("Pause {name}", { name: props.name })
         : gt("Play {name}", { name: props.name });
+
   const Icon = props.failed
     ? TriangleAlertIcon
     : loading
@@ -115,7 +126,7 @@ function AudioChip(props: AudioPreviewProps) {
     <ContextChip
       kind="file"
       {...(props.failed ? { state: "invalid" as const } : {})}
-      {...(props.variant === "bubble" ? { shape: "bubble" as const } : {})}
+      {...(props.variant === "bubble" ? { layout: "bubble" as const } : {})}
       className="relative isolate overflow-hidden"
       title={props.failed ? gt("Audio unavailable. Open the file or retry playback.") : props.name}
     >
@@ -131,14 +142,18 @@ function AudioChip(props: AudioPreviewProps) {
         onClick={() => {
           if (props.failed) {
             open?.();
+
             return;
           }
+
           const element = audio.current;
+
           if (!element) return;
+
           if (!element.paused) element.pause();
           else
-            void element.play().catch((error: unknown) => {
-              if (!(error instanceof DOMException && error.name === "AbortError"))
+            void element.play().catch((cause: unknown) => {
+              if (!(cause instanceof DOMException && cause.name === "AbortError"))
                 props.onError?.();
             });
         }}

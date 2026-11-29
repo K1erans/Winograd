@@ -31,6 +31,7 @@ const wordmarkTransform = (size: number) => {
   const scale = (size * WORDMARK_FRACTION) / TEXT.width;
   const tx = (size - TEXT.width * scale) / 2 - TEXT.x * scale;
   const ty = (size - TEXT.height * scale) / 2 - TEXT.y * scale;
+
   return `translate(${tx.toFixed(3)} ${ty.toFixed(3)}) scale(${scale.toFixed(4)})`;
 };
 
@@ -78,6 +79,7 @@ const readLayerSource = Effect.fn("androidIcons.readLayerSource")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   return yield* fs.readFileString(
     path.join(repositoryRoot, "assets", variant, "app-icon.icon", "Assets", file),
   );
@@ -89,6 +91,7 @@ const renderForeground = Effect.fn("androidIcons.renderForeground")(function* (
 ) {
   const text = yield* readLayerSource(repositoryRoot, "prod", "text.svg");
   const paths = text.match(/<path[^>]*\/>/g) ?? [];
+
   return yield* rasterize(
     "foreground",
     canvasSvg(size, `<g transform="${wordmarkTransform(size)}">${paths.join("")}</g>`),
@@ -103,11 +106,13 @@ const renderDevelopmentBackground = Effect.fn("androidIcons.renderDevelopmentBac
     const body = annotations.replace(/^[\s\S]*?<\/defs>/, "").replace(/<\/svg>\s*$/, "");
     const paper = yield* readLayerSource(repositoryRoot, "dev", "background.svg");
     const background = yield* rasterize("dev-background", fullBleed(paper), size);
+
     const overlay = yield* rasterize(
       "dev-annotations",
       canvasSvg(size, `${defs}<g transform="${wordmarkTransform(size)}">${body}</g>`),
       size,
     );
+
     return yield* composite("dev-background", background, [{ input: overlay }]);
   },
 );
@@ -125,7 +130,9 @@ const renderNightlyBackground = Effect.fn("androidIcons.renderNightlyBackground"
       translation: [387.9605131881942, -134.30064713259117],
     },
   ] as const;
+
   const k = size / COMPOSER_CANVAS_PT;
+
   const overlays = yield* Effect.forEach(clouds, (cloud) =>
     Effect.gen(function* () {
       const width = Math.round(64 * cloud.scale * k);
@@ -133,16 +140,19 @@ const renderNightlyBackground = Effect.fn("androidIcons.renderNightlyBackground"
       const left = Math.round((COMPOSER_CANVAS_PT / 2 + cloud.translation[0]) * k - width / 2);
       const top = Math.round((COMPOSER_CANVAS_PT / 2 + cloud.translation[1]) * k - height / 2);
       const source = yield* readLayerSource(repositoryRoot, "nightly", cloud.file);
+
       const png = yield* rasterize(
         cloud.file,
         source.replace(/ filter="url\(#soft\)"/, ""),
         width,
         height,
       );
+
       const x0 = Math.max(0, left);
       const y0 = Math.max(0, top);
       const x1 = Math.min(size, left + width);
       const y1 = Math.min(size, top + height);
+
       const clipped = yield* Effect.tryPromise({
         try: () =>
           sharp(png)
@@ -151,11 +161,14 @@ const renderNightlyBackground = Effect.fn("androidIcons.renderNightlyBackground"
             .toBuffer(),
         catch: (cause) => new AndroidIconRenderError({ layer: cloud.file, cause }),
       });
+
       return { input: clipped, left: x0, top: y0 };
     }),
   );
+
   const sky = yield* readLayerSource(repositoryRoot, "nightly", "background.svg");
   const background = yield* rasterize("nightly-background", fullBleed(sky), size);
+
   return yield* composite("nightly-background", background, overlays);
 });
 
@@ -180,6 +193,7 @@ const renderSplashIcon = Effect.fn("androidIcons.renderSplashIcon")(function* (
 ) {
   const background = yield* renderBackground(repositoryRoot, variant, SPLASH_CANVAS);
   const foreground = yield* renderForeground(repositoryRoot, SPLASH_CANVAS);
+
   return yield* composite(`${variant}-splash`, background, [{ input: foreground }]);
 });
 
@@ -187,6 +201,7 @@ const exportAndroidIcons = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const repositoryRoot = path.resolve(import.meta.dirname, "..");
+
   const outputs = [
     ["android-icon-foreground.png", yield* renderForeground(repositoryRoot, ADAPTIVE_CANVAS)],
     [
@@ -201,6 +216,7 @@ const exportAndroidIcons = Effect.gen(function* () {
     ["android-splash-icon-nightly.png", yield* renderSplashIcon(repositoryRoot, "nightly")],
     ["android-splash-icon-prod.png", yield* renderSplashIcon(repositoryRoot, "prod")],
   ] as const;
+
   for (const [name, contents] of outputs) {
     yield* fs.writeFile(path.join(repositoryRoot, OUTPUT_DIRECTORY, name), contents);
     yield* Console.log(`wrote ${OUTPUT_DIRECTORY}/${name}`);

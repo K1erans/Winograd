@@ -100,7 +100,7 @@ describe("parseCases", () => {
     expect(parseCases("interactions")).toEqual({ cases: INTERACTION_CASES });
     expect(parseCases("switches,palette")).toEqual({
       cases: CASES.filter(
-        (name) => !INTERACTION_CASES.includes(name as never) || name === "palette",
+        (name) => !INTERACTION_CASES.some((entry) => entry === name) || name === "palette",
       ),
     });
   });
@@ -129,6 +129,7 @@ describe("report math", () => {
         },
       ],
     });
+
     const flat = flatten(metrics);
     // One value per run: the median of 100, 120 and 16, where dropping the null would give 110.
     expect(flat.get("switch.short.revisit.paintMs")).toEqual([100]);
@@ -164,6 +165,7 @@ describe("report math", () => {
         ],
       }),
     );
+
     expect(flat.get("switch.long.revisit.renders")).toEqual([400]);
     expect(flat.get("step.type-long.key.paintMs")).toEqual([16]);
     expect(flat.get("step.type-long.key.droppedPct")).toEqual([12]);
@@ -178,6 +180,7 @@ describe("report math", () => {
       [100, 102, 98],
       [101, 99, 100],
     ]);
+
     const worse = compareClientMetrics(
       before,
       file("b", [
@@ -185,11 +188,13 @@ describe("report math", () => {
         [151, 148, 150],
       ]),
     );
+
     expect(worse.regressed).toEqual([
       "switch.diff.revisit.contentMs",
       "switch.diff.revisit.loafMs",
       "switch.diff.revisit.paintMs",
     ]);
+
     const same = compareClientMetrics(
       before,
       file("b", [
@@ -197,6 +202,7 @@ describe("report math", () => {
         [100, 102, 105],
       ]),
     );
+
     expect(same.regressed).toEqual([]);
     expect(same.improved).toEqual([]);
   });
@@ -211,6 +217,7 @@ describe("report math", () => {
           idle: [],
         })),
       });
+
     const result = compareClientMetrics(paints("a", null), paints("b", 64));
     expect(result.regressed).toContain("switch.diff.revisit.paintMs");
   });
@@ -220,6 +227,7 @@ describe("report math", () => {
       file("a", [[24, 24, 24, 24]]),
       file("b", [[48, 48, 48, 48]]),
     );
+
     expect(result.regressed).toEqual([]);
     expect(result.noisy).toContain("switch.diff.revisit.paintMs");
     expect(result.table).toContain("one run, not gated");
@@ -235,6 +243,7 @@ describe("report math", () => {
   it("names workload settings two files disagree on", () => {
     const withMeta = (meta: Record<string, string | number>) =>
       decode({ meta: { commit: "a", ...meta }, runs: [] });
+
     const full = { cases: "long", switchRounds: 4, longTurns: 12 };
     expect(workloadDifferences(withMeta(full), withMeta(full))).toEqual({
       differ: [],
@@ -255,6 +264,7 @@ describe("report math", () => {
       [40, 40, 41],
       [40, 40, 40],
     ]);
+
     const result = compareClientMetrics(
       before,
       withRenders("b", [
@@ -262,6 +272,7 @@ describe("report math", () => {
         [52, 53, 52],
       ]),
     );
+
     expect(result.regressed).toEqual(["step.type-long.key.renders"]);
   });
 
@@ -270,10 +281,12 @@ describe("report math", () => {
       [100, 102, 98],
       [101, 99, 100],
     ]);
+
     const after = file("b", [
       [150, 152, 149],
       [151, 148, 150],
     ]);
+
     const result = compareClientMetrics(before, after, 10, {
       platform: "linux-x64",
       floors: {
@@ -281,6 +294,7 @@ describe("report math", () => {
         "switch.diff.revisit.loafMs": { floor: 1, gate: false },
       },
     });
+
     expect(result.regressed).toEqual(["switch.diff.revisit.contentMs"]);
     expect(result.noisy).toEqual(["switch.diff.revisit.loafMs"]);
   });
@@ -290,10 +304,12 @@ describe("report math", () => {
     expect(table).toContain("| diff | revisit | 2 | 150 | 200 |");
     expect(table).toContain("| loaded | 60 | 2000 | 1000 |");
     expect(table).toContain("| on the working thread | 10 | 5 | 1 | 0 |");
+
     const rendered = summaryTable({
       ...withRenders("abc", [[10, 30]]),
       meta: { commit: "abc", minified: true },
     });
+
     expect(rendered).toContain("| type-long: key | 2 | 3 | 20 | 30 | TimelineRow 20 |");
     expect(rendered).toContain("Component names are minified");
   });
@@ -309,12 +325,14 @@ describe("soak", () => {
       ]),
     ).toBe(2);
     expect(slope([[1, 4]])).toBe(0);
+
     const slopes = soakSlopes([
       { iteration: 0, heapMB: 50, domNodes: 1_000, listeners: 100 },
       { iteration: 2, heapMB: 80, domNodes: 3_000, listeners: 140 },
       { iteration: 4, heapMB: 80, domNodes: 3_040, listeners: 140 },
       { iteration: 6, heapMB: 80, domNodes: 3_080, listeners: 140 },
     ]);
+
     expect(slopes).toEqual({ heapMB: 0, domNodes: 20, listeners: 0 });
   });
 
@@ -342,9 +360,11 @@ describe("noiseReport", () => {
       [40, 40, 40],
       [41, 41, 41],
     ]);
+
     const { floors, rows } = noiseReport([[steady, steady]], "linux-x64");
     expect(floors.platform).toBe("linux-x64");
     expect(floors.floors["step.type-long.key.renders"]).toEqual({ floor: 0.5, gate: true });
+
     const noisy = (paints: ReadonlyArray<number>) =>
       decode({
         meta: { commit: "a", platform: "linux-x64" },
@@ -354,6 +374,7 @@ describe("noiseReport", () => {
           idle: [],
         })),
       });
+
     const loose = noiseReport([[noisy([20, 200, 30, 180]), noisy([190, 25, 210, 22])]], "x");
     const row = loose.rows.find((entry) => entry.metric === "switch.long.revisit.paintMs");
     expect(row?.gate).toBe(false);
@@ -367,6 +388,7 @@ describe("probe readings", () => {
       name: `C${index}`,
       count: 30 - index,
     }));
+
     const kept = rendersOf({ commits: 2, renders: 465, top, causes: top, slots: ["C0 #1=x"] }, 3);
     expect(kept).toEqual({
       commits: 2,
@@ -382,6 +404,7 @@ describe("source names", () => {
     const source = normalizeSource(
       "node_modules/.pnpm/@base-ui+react@1.0.0/node_modules/@base-ui/react/esm/tooltip.js",
     );
+
     expect(source).toBe("nm:@base-ui/react/esm/tooltip.js");
     expect(packageOf(source)).toBe("nm:@base-ui/react");
     expect(packageOf("nm:react-dom/cjs/react-dom.js")).toBe("nm:react-dom");
@@ -393,12 +416,14 @@ describe("source names", () => {
 describe("analyzeTrace", () => {
   const main = { pid: 1, tid: 2 };
   const stack = [{ url: "http://x/assets/app.js", lineNumber: 1, columnNumber: 10 }];
+
   const frame = (url: string, line: number) => ({
     functionName: "f",
     url,
     lineNumber: line,
     columnNumber: 0,
   });
+
   const events: ReadonlyArray<TraceEvent> = [
     { ...main, ph: "M", name: "thread_name", args: { name: "CrRendererMain" } },
     { ...main, ph: "R", name: `${MARK_PREFIX}switch:diff`, ts: 500 },
@@ -470,12 +495,16 @@ describe("analyzeTrace", () => {
       },
     },
   ];
+
   const mapper = (url: string, line: number) => {
     if (url.endsWith("react.js")) return { source: "node_modules/react-dom/index.js", line: 0 };
+
     if (url.endsWith("lib.js")) {
       return { source: "node_modules/.pnpm/x@1/node_modules/@base-ui/react/a.js", line: 0 };
     }
+
     if (url.endsWith("app.js")) return { source: "apps/web/src/Panel.tsx", line: line + 11 };
+
     return undefined;
   };
 
@@ -548,10 +577,12 @@ describe("analyzeTrace", () => {
           ]
         : []),
     ];
+
     const result = analyzeTrace(
       [events[0]!, ...window(0, 8, 0), ...window(2_000_000, 0, 8), ...window(4_000_000, 0, 0)],
       mapper,
     )!;
+
     expect(result.steps[0]).toMatchObject({ forcedStyleMs: 0, forcedLayoutMs: 0, forcedMs: 8 });
   });
 
@@ -573,14 +604,17 @@ describe("analyzeTrace", () => {
       ],
       mapper,
     )!;
+
     expect(result.steps[0]!.longTasks).toEqual([]);
   });
 
   it("never reads a worker's profile as the main thread's", () => {
     const worker = { pid: main.pid, tid: 9 };
+
     const moved = events.map((event) =>
       event.name === "Profile" || event.name === "ProfileChunk" ? { ...event, ...worker } : event,
     );
+
     const result = analyzeTrace(moved, mapper)!;
     expect(result.profiled).toBe(false);
     expect(result.steps[0]!.sampledMs).toBe(0);

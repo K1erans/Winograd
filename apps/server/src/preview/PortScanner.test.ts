@@ -29,6 +29,9 @@ import * as PortScanner from "./PortScanner.ts";
 
 vi.mock("@t3tools/provider-core/server/processGroup", { spy: true });
 
+const NOT_FOUND_TAG: PlatformError.SystemErrorTag = "NotFound";
+const PERMISSION_DENIED_TAG: PlatformError.SystemErrorTag = "PermissionDenied";
+
 const processProbeFailure: ProcessRunner.ProcessRunner["Service"]["run"] = (input) =>
   Effect.fail(
     new ProcessRunner.ProcessSpawnError({
@@ -36,7 +39,7 @@ const processProbeFailure: ProcessRunner.ProcessRunner["Service"]["run"] = (inpu
       argumentCount: input.args.length,
       cwd: input.cwd,
       cause: PlatformError.systemError({
-        _tag: "NotFound",
+        _tag: NOT_FOUND_TAG,
         module: "ChildProcess",
         method: "spawn",
         description: "PowerShell is not installed in the test environment",
@@ -125,9 +128,11 @@ const layerLsofScanner = (input: {
 effectIt.effect("keeps a full configured URL when the discovered server root fails", () => {
   const requests: string[] = [];
   const configuredUrl = `http://localhost:${LSOF_TEST_PORT}/docs`;
-  const fetchFn = ((input: Parameters<typeof globalThis.fetch>[0]) => {
+
+  const fetchFn: typeof globalThis.fetch = (input: Parameters<typeof globalThis.fetch>[0]) => {
     const url = String(input);
     requests.push(url);
+
     return Promise.resolve(
       url === configuredUrl
         ? new Response("docs", { headers: { "content-type": "text/html" } })
@@ -136,7 +141,8 @@ effectIt.effect("keeps a full configured URL when the discovered server root fai
             headers: { "content-type": "text/html" },
           }),
     );
-  }) as typeof globalThis.fetch;
+  };
+
   const layer = layerLsofScanner({ pid: () => 1234, fetch: fetchFn });
 
   return Effect.gen(function* () {
@@ -153,10 +159,13 @@ effectIt.effect("probes configured custom ports through a canonical loopback hos
   const configuredUrl = `http://0.0.0.0:${customPort}/docs`;
   const expectedUrl = `http://localhost:${customPort}/docs`;
   const requests: string[] = [];
-  const fetchFn = ((input: Parameters<typeof globalThis.fetch>[0]) => {
+
+  const fetchFn: typeof globalThis.fetch = (input: Parameters<typeof globalThis.fetch>[0]) => {
     requests.push(String(input));
+
     return Promise.resolve(new Response("docs", { headers: { "content-type": "text/html" } }));
-  }) as typeof globalThis.fetch;
+  };
+
   const layer = layerProbeFailure(processProbeFailure, fetchFn);
 
   return Effect.gen(function* () {
@@ -174,14 +183,19 @@ effectIt.effect("preserves explicit loopback hosts and bounds wildcard rewrites"
   const ipv4Url = "https://127.0.0.1:43125/docs";
   const ipv6Url = "http://[::1]:43126/docs";
   const wildcardPrefix = "http://0.0.0.0/";
+
   const maximumWildcardUrl = `${wildcardPrefix}${"a".repeat(
     PREVIEW_URL_MAX_LENGTH - wildcardPrefix.length,
   )}`;
+
   const requests: string[] = [];
-  const fetchFn = ((input: Parameters<typeof globalThis.fetch>[0]) => {
+
+  const fetchFn: typeof globalThis.fetch = (input: Parameters<typeof globalThis.fetch>[0]) => {
     requests.push(String(input));
+
     return Promise.resolve(new Response("docs", { headers: { "content-type": "text/html" } }));
-  }) as typeof globalThis.fetch;
+  };
+
   const layer = layerProbeFailure(processProbeFailure, fetchFn);
 
   return Effect.gen(function* () {
@@ -196,14 +210,17 @@ effectIt.effect("projects configured paths independently for simultaneous subscr
   const docsUrl = `http://localhost:${LSOF_TEST_PORT}/docs`;
   const adminUrl = `http://localhost:${LSOF_TEST_PORT}/admin`;
   let ready = true;
-  const fetchFn = ((input: Parameters<typeof globalThis.fetch>[0]) => {
+
+  const fetchFn: typeof globalThis.fetch = (input: Parameters<typeof globalThis.fetch>[0]) => {
     const url = String(input);
+
     return Promise.resolve(
       ready && (url === docsUrl || url === adminUrl)
         ? new Response("app", { headers: { "content-type": "text/html" } })
         : new Response("not found", { status: 404 }),
     );
-  }) as typeof globalThis.fetch;
+  };
+
   const layer = layerLsofScanner({ pid: () => 1234, fetch: fetchFn });
 
   return Effect.gen(function* () {
@@ -235,13 +252,16 @@ effectIt.effect(
       { length: CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS },
       (_, index) => `http://localhost:${LSOF_TEST_PORT}/app-${index}`,
     );
+
     const secondSubscriberUrl = `http://localhost:${LSOF_TEST_PORT}/app-${CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS}`;
-    const fetchFn = ((input: Parameters<typeof globalThis.fetch>[0]) =>
+
+    const fetchFn: typeof globalThis.fetch = (input: Parameters<typeof globalThis.fetch>[0]) =>
       Promise.resolve(
         String(input) === secondSubscriberUrl
           ? new Response("app", { headers: { "content-type": "text/html" } })
           : new Response("not found", { status: 404 }),
-      )) as typeof globalThis.fetch;
+      );
+
     const layer = layerLsofScanner({ pid: () => 1234, fetch: fetchFn });
 
     return Effect.gen(function* () {
@@ -266,15 +286,18 @@ effectIt.effect("stops probing a subscriber's configured paths after its scope c
   const docsUrl = `http://localhost:${LSOF_TEST_PORT}/docs`;
   const adminUrl = `http://localhost:${LSOF_TEST_PORT}/admin`;
   const requests: string[] = [];
-  const fetchFn = ((input: Parameters<typeof globalThis.fetch>[0]) => {
+
+  const fetchFn: typeof globalThis.fetch = (input: Parameters<typeof globalThis.fetch>[0]) => {
     const url = String(input);
     requests.push(url);
+
     return Promise.resolve(
       url === docsUrl || url === adminUrl
         ? new Response("app", { headers: { "content-type": "text/html" } })
         : new Response("not found", { status: 404 }),
     );
-  }) as typeof globalThis.fetch;
+  };
+
   const layer = layerLsofScanner({ pid: () => 1234, fetch: fetchFn });
 
   return Effect.gen(function* () {
@@ -300,11 +323,13 @@ effectIt.effect("stops probing a subscriber's configured paths after its scope c
 effectIt.effect("skips scheduled scans while no client is in the foreground", () => {
   let lsofRuns = 0;
   let foreground = true;
+
   const layer = layerLsofScanner({
     pid: () => 1234,
-    fetch: (() => Promise.resolve(new Response("not found", { status: 404 }))) as typeof fetch,
+    fetch: () => Promise.resolve(new Response("not found", { status: 404 })),
     stdout: () => {
       lsofRuns += 1;
+
       return `p1234\ncnode\nn*:${LSOF_TEST_PORT}\n`;
     },
     backgroundPolicy: Layer.mock(BackgroundPolicy.BackgroundPolicy)({
@@ -334,10 +359,13 @@ effectIt.effect("skips scheduled scans while no client is in the foreground", ()
 
 effectIt.effect("uses the current configured fragment when readiness comes from cache", () => {
   const requests: string[] = [];
-  const fetchFn = ((input: Parameters<typeof globalThis.fetch>[0]) => {
+
+  const fetchFn: typeof globalThis.fetch = (input: Parameters<typeof globalThis.fetch>[0]) => {
     requests.push(String(input));
+
     return Promise.resolve(new Response("docs", { headers: { "content-type": "text/html" } }));
-  }) as typeof globalThis.fetch;
+  };
+
   const layer = layerLsofScanner({ pid: () => 1234, fetch: fetchFn });
   const oldUrl = `http://localhost:${LSOF_TEST_PORT}/docs#old`;
   const newUrl = `http://localhost:${LSOF_TEST_PORT}/docs#new`;
@@ -356,15 +384,19 @@ effectIt.effect(
   () => {
     const configuredUrl = `https://localhost:${LSOF_TEST_PORT}/app`;
     const requests: Array<readonly [string, string | undefined]> = [];
+
     let respond = async () =>
       new Response(null, { status: 302, headers: { location: "https://example.com" } });
-    const fetchFn = (async (
+
+    const fetchFn: typeof globalThis.fetch = async (
       input: Parameters<typeof globalThis.fetch>[0],
       init?: Parameters<typeof globalThis.fetch>[1],
     ) => {
       requests.push([String(input), init?.redirect]);
+
       return respond();
-    }) as typeof globalThis.fetch;
+    };
+
     const layer = layerLsofScanner({ pid: () => 1234, fetch: fetchFn });
 
     return Effect.gen(function* () {
@@ -394,10 +426,13 @@ effectIt.effect("discovers owned listeners without sending HTTP or TLS probes", 
   const unowned = `p5678\ncrpc\nn127.0.0.1:${LSOF_TEST_PORT}\n`;
   let stdout = unowned;
   const requests: string[] = [];
-  const fetchFn = ((input: Parameters<typeof globalThis.fetch>[0]) => {
+
+  const fetchFn: typeof globalThis.fetch = (input: Parameters<typeof globalThis.fetch>[0]) => {
     requests.push(String(input));
+
     return Promise.resolve(new Response("app", { headers: { "content-type": "text/html" } }));
-  }) as typeof globalThis.fetch;
+  };
+
   const layer = layerLsofScanner({ pid: () => 1234, fetch: fetchFn, stdout: () => stdout });
 
   return Effect.gen(function* () {
@@ -424,10 +459,13 @@ effectIt.effect(
   "excludes configured URLs answering with HTTP errors, non-navigation responses, or non-documents",
   () => {
     let pid = 1;
+
     let makeResponse = () =>
       new Response("not found", { status: 404, headers: { "content-type": "text/html" } });
-    const fetchFn = ((_input: Parameters<typeof globalThis.fetch>[0]) =>
-      Promise.resolve(makeResponse())) as typeof globalThis.fetch;
+
+    const fetchFn: typeof globalThis.fetch = (_input: Parameters<typeof globalThis.fetch>[0]) =>
+      Promise.resolve(makeResponse());
+
     const layer = layerLsofScanner({ pid: () => pid, fetch: fetchFn });
     const configuredUrl = `http://localhost:${LSOF_TEST_PORT}/`;
 
@@ -476,6 +514,7 @@ const PROC_NET_TCP = `  sl  local_address rem_address   st tx_queue rx_queue tr 
    2: 0100007F:223D 0100007F:C350 01 00000000:00000000 00:00000000 00000000  1000        0 5003 1 0000000000000000 20 4 30 10 -1
    3: 0A00000F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5005 1 0000000000000000 100 0 0 10 0
 `;
+
 const PROC_NET_TCP6 = `  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
    0: 00000000000000000000000000000000:0BB9 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5004 1 0000000000000000 100 0 0 10 0
 `;
@@ -485,52 +524,70 @@ effectIt.effect(
   () => {
     let lsofSpawns = 0;
     const fdWalks: string[] = [];
-    const procFiles: Record<string, string> = {
-      "/proc/net/tcp":
-        PROC_NET_TCP +
-        PROC_NET_TCP.split("\n")[1]!
-          .replace("0100007F:223D", "0101007F:1388")
-          .replace("5001", "5007"),
-      "/proc/net/tcp6": PROC_NET_TCP6,
-      "/proc/4242/comm": "python3\n",
-    };
-    const procFds: Record<string, Record<string, string>> = {
-      "4242": {
-        "0": "/dev/null",
-        "3": "socket:[5001]",
-        "4": "socket:[5004]",
-        "5": "socket:[5007]",
-      },
-      "77": { "5": "socket:[9999]" },
-    };
+
+    const procFiles = new Map<string, string>(
+      Object.entries({
+        "/proc/net/tcp":
+          PROC_NET_TCP +
+          PROC_NET_TCP.split("\n")[1]!
+            .replace("0100007F:223D", "0101007F:1388")
+            .replace("5001", "5007"),
+        "/proc/net/tcp6": PROC_NET_TCP6,
+        "/proc/4242/comm": "python3\n",
+      }),
+    );
+
+    const procFds = new Map([
+      [
+        "4242",
+        new Map([
+          ["0", "/dev/null"],
+          ["3", "socket:[5001]"],
+          ["4", "socket:[5004]"],
+          ["5", "socket:[5007]"],
+        ]),
+      ],
+      ["77", new Map([["5", "socket:[9999]"]])],
+    ]);
+
     const missing = FileSystem.makeNoop({});
+
     const fileSystem = FileSystem.layerNoop({
       readFileString: (path) => {
-        const content = procFiles[path];
+        const content = procFiles.get(path);
+
         return content === undefined ? missing.readFileString(path) : Effect.succeed(content);
       },
       readDirectory: (path) => {
         if (path === "/proc") return Effect.succeed(["self", "77", "4242"]);
         const pid = /^\/proc\/(\d+)\/fd$/.exec(path)?.[1];
-        const fds = pid === undefined ? undefined : procFds[pid];
+        const fds = pid === undefined ? undefined : procFds.get(pid);
+
         if (pid === undefined || fds === undefined) return missing.readDirectory(path);
         fdWalks.push(pid);
-        return Effect.succeed(Object.keys(fds));
+
+        return Effect.succeed([...fds.keys()]);
       },
       readLink: (path) => {
         const [, pid, fd] = /^\/proc\/(\d+)\/fd\/(\d+)$/.exec(path) ?? [];
-        const target = pid && fd ? procFds[pid]?.[fd] : undefined;
+        const target = pid && fd ? procFds.get(pid)?.get(fd) : undefined;
+
         return target === undefined ? missing.readLink(path) : Effect.succeed(target);
       },
     });
+
     const requests: string[] = [];
-    const fetchFn = ((input: Parameters<typeof globalThis.fetch>[0]) => {
+
+    const fetchFn: typeof globalThis.fetch = (input: Parameters<typeof globalThis.fetch>[0]) => {
       requests.push(String(input));
+
       return Promise.resolve(new Response("hello", { headers: { "content-type": "text/html" } }));
-    }) as typeof globalThis.fetch;
+    };
+
     const layer = layerProbeFailure(
       () => {
         lsofSpawns += 1;
+
         return Effect.succeed(processOutput("p4242\ncpython3\nn*:3001\nn*:8765\n"));
       },
       fetchFn,
@@ -552,25 +609,27 @@ effectIt.effect(
       yield* scanner.scan();
       yield* scanner.scan();
       expect(fdWalks).toEqual(["77", "4242", "77", "4242", "77", "4242"]);
-      procFds["77"]!["6"] = "socket:[5006]";
-      procFiles["/proc/net/tcp6"] =
-        PROC_NET_TCP6 + PROC_NET_TCP.split("\n")[1]!.replace("5001", "5006");
+      procFds.get("77")!.set("6", "socket:[5006]");
+      procFiles.set(
+        "/proc/net/tcp6",
+        PROC_NET_TCP6 + PROC_NET_TCP.split("\n")[1]!.replace("5001", "5006"),
+      );
       expect((yield* scanner.scan()).map(({ port }) => port)).toEqual([3001]);
       const walksAfterCollision = fdWalks.length;
-      procFiles["/proc/net/tcp"] = PROC_NET_TCP.split("\n")[0]!;
-      procFiles["/proc/net/tcp6"] = PROC_NET_TCP6.split("\n")[0]!;
+      procFiles.set("/proc/net/tcp", PROC_NET_TCP.split("\n")[0]!);
+      procFiles.set("/proc/net/tcp6", PROC_NET_TCP6.split("\n")[0]!);
       expect(yield* scanner.scan()).toEqual([]);
       expect(lsofSpawns).toBe(0);
       expect(fdWalks).toHaveLength(walksAfterCollision);
       expect(requests).toEqual([]);
 
-      procFiles["/proc/net/tcp"] = PROC_NET_TCP;
-      procFiles["/proc/net/tcp6"] = PROC_NET_TCP6;
+      procFiles.set("/proc/net/tcp", PROC_NET_TCP);
+      procFiles.set("/proc/net/tcp6", PROC_NET_TCP6);
       expect((yield* scanner.scan()).map(({ pid }) => pid)).toEqual([4242, 4242]);
       yield* scanner.retain.pipe(Effect.scoped);
-      procFds["77"] = procFds["4242"]!;
-      delete procFds["4242"];
-      procFiles["/proc/77/comm"] = "python3\n";
+      procFds.set("77", procFds.get("4242")!);
+      procFds.delete("4242");
+      procFiles.set("/proc/77/comm", "python3\n");
       yield* scanner.registerTerminalProcesses({
         threadId: "scanner-thread",
         terminalId: "scanner-terminal",
@@ -599,6 +658,7 @@ effectIt.effect.each([
   let lsofSpawns = 0;
   let procWalks = 0;
   const missing = FileSystem.makeNoop({});
+
   const layer = layerScanner.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -607,19 +667,23 @@ effectIt.effect.each([
             if (!path.startsWith("/proc/net/tcp") || mode === "missing") {
               return missing.readFileString(path);
             }
+
             if (mode === "denied" || (mode === "ipv6-denied" && path.endsWith("tcp6"))) {
               return Effect.fail(
                 PlatformError.systemError({
-                  _tag: "PermissionDenied",
+                  _tag: PERMISSION_DENIED_TAG,
                   module: "FileSystem",
                   method: "readFileString",
                 }),
               );
             }
+
             if (mode === "ipv6-absent" && path.endsWith("tcp6")) {
               return missing.readFileString(path);
             }
+
             if (mode === "invalid") return Effect.succeed("unusable table");
+
             return Effect.succeed(
               mode === "fd-unavailable" || mode.startsWith("fd-budget")
                 ? PROC_NET_TCP
@@ -628,11 +692,15 @@ effectIt.effect.each([
           },
           readDirectory: (path) => {
             if (!mode.startsWith("fd-budget")) return missing.readDirectory(path);
+
             if (path === "/proc") procWalks += 1;
+
             if (mode === "fd-budget-no-lsof") {
               if (path === "/proc") return Effect.succeed(["1234", "9999"]);
+
               if (path === "/proc/1234/fd") return Effect.succeed(["3"]);
             }
+
             return Effect.succeed(
               path === "/proc"
                 ? ["1", "1234"]
@@ -649,7 +717,9 @@ effectIt.effect.each([
         Layer.succeed(ProcessRunner.ProcessRunner, {
           run: (input) => {
             lsofSpawns += 1;
+
             if (mode === "fd-budget-no-lsof") return processProbeFailure(input);
+
             return Effect.succeed(processOutput(`p1234\ncnode\nn*:${LSOF_TEST_PORT}\n`));
           },
         }),
@@ -658,17 +728,21 @@ effectIt.effect.each([
       ),
     ),
   );
+
   return Effect.gen(function* () {
     const scanner = yield* ownedScanner();
     expect((yield* scanner.scan()).map(({ port }) => port)).toEqual(
       mode === "fd-budget-no-lsof" ? [8765] : fallback ? [LSOF_TEST_PORT] : [],
     );
+
     if (mode === "fd-budget-no-lsof") {
       for (let i = 0; i < 3; i += 1) {
         expect((yield* scanner.scan()).map(({ port }) => port)).toEqual([8765]);
       }
+
       expect(procWalks).toBe(4);
     }
+
     expect(lsofSpawns).toBe(fallback ? 1 : 0);
   }).pipe(Effect.provide(layer));
 });
@@ -676,10 +750,13 @@ effectIt.effect.each([
 effectIt.effect("ignores a partial Windows netstat snapshot when one query exits nonzero", () => {
   let ipv6Fails = true;
   const requests: string[] = [];
-  const fetchFn = ((input: Parameters<typeof globalThis.fetch>[0]) => {
+
+  const fetchFn: typeof globalThis.fetch = (input: Parameters<typeof globalThis.fetch>[0]) => {
     requests.push(String(input));
+
     return Promise.resolve(new Response("hello", { headers: { "content-type": "text/html" } }));
-  }) as typeof globalThis.fetch;
+  };
+
   const layer = layerScanner.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -691,7 +768,9 @@ effectIt.effect("ignores a partial Windows netstat snapshot when one query exits
                 processOutput('"node.exe","1234","Console","1","50,000 K"\r\n'),
               );
             }
+
             const isIpv6 = input.args.includes("tcpv6");
+
             return Effect.succeed({
               stdout: isIpv6
                 ? ""
@@ -732,6 +811,7 @@ effectIt.effect("ignores a partial Windows netstat snapshot when one query exits
 effectIt.effect("rechecks the socket owner before stopping a Linux server without lsof", () => {
   let holder = "4242";
   const missing = FileSystem.makeNoop({});
+
   const layer = layerProbeFailure(
     (input) =>
       input.command === "lsof"
@@ -743,17 +823,22 @@ effectIt.effect("rechecks the socket owner before stopping a Linux server withou
         if (path === "/proc/net/tcp") {
           return Effect.succeed(PROC_NET_TCP.split("\n").slice(0, 2).join("\n"));
         }
+
         if (/^\/proc\/(4242|5000)\/comm$/.test(path)) return Effect.succeed("node\n");
+
         if (/^\/proc\/(4242|5000)\/environ$/.test(path)) {
           return Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`);
         }
+
         return missing.readFileString(path);
       },
       readDirectory: (path) => {
         if (path === "/proc") return Effect.succeed(["4242", "5000"]);
+
         if (/^\/proc\/(4242|5000)\/fd$/.test(path)) {
           return Effect.succeed(path === `/proc/${holder}/fd` ? ["3"] : []);
         }
+
         return missing.readDirectory(path);
       },
       readLink: (path) =>
@@ -765,15 +850,18 @@ effectIt.effect("rechecks the socket owner before stopping a Linux server withou
     const signal = vi.spyOn(ProcessGroup, "signalProcessGroup").mockImplementation(() => {
       throw Object.assign(new Error("No such process"), { code: "ESRCH" });
     });
+
     yield* Effect.addFinalizer(() => Effect.sync(() => signal.mockRestore()));
     const scanner = yield* PortScanner.PortDiscovery;
     expect(yield* scanner.scan()).toMatchObject([{ pid: 4242, port: 8765 }]);
 
     // The socket outlives its original holder. Its old pid now belongs to another agent job.
     holder = "5000";
+
     const result = yield* scanner
       .stopServer({ pid: 4242, port: 8765 })
       .pipe(Effect.match({ onFailure: (error) => error.reason, onSuccess: () => null }));
+
     expect(signal).not.toHaveBeenCalled();
     expect(result).toBe("not-found");
     expect(yield* scanner.scan()).toMatchObject([{ pid: 5000, port: 8765 }]);
@@ -790,22 +878,26 @@ effectIt.effect.each(["linux", "darwin", "win32"] as const)(
     const fileReads: string[] = [];
     const requests: string[] = [];
     const missing = FileSystem.makeNoop({});
+
     const layer = layerScanner.pipe(
       Layer.provide(
         Layer.mergeAll(
           FileSystem.layerNoop({
             readFileString: (path) => {
               fileReads.push(path);
+
               return missing.readFileString(path);
             },
             readDirectory: (path) => {
               fileReads.push(path);
+
               return missing.readDirectory(path);
             },
           }),
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
               commands.push(input.command);
+
               return Effect.succeed(processOutput(`p1234\ncnode\nn*:${LSOF_TEST_PORT}\n`));
             },
           }),
@@ -815,6 +907,7 @@ effectIt.effect.each(["linux", "darwin", "win32"] as const)(
             Layer.provide(
               Layer.succeed(FetchHttpClient.Fetch, (input) => {
                 requests.push(String(input));
+
                 return Promise.resolve(
                   new Response("docs", { headers: { "content-type": "text/html" } }),
                 );
@@ -845,19 +938,25 @@ effectIt.effect.each(["linux", "darwin"] as const)(
     const appPort = 43_126;
     const devToolsPort = 43_127;
     const agentEnvironment = `PATH=/usr/bin\0${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`;
-    const procFiles: Record<string, string> = {
-      "/proc/4242/environ": agentEnvironment,
-      "/proc/4242/cmdline": "node\0server.js\0",
-      "/proc/6000/environ": agentEnvironment,
-      "/proc/6000/cmdline": "/opt/google/chrome/chrome\0--remote-debugging-port=0\0about:blank\0",
-    };
+
+    const procFiles = new Map<string, string>(
+      Object.entries({
+        "/proc/4242/environ": agentEnvironment,
+        "/proc/4242/cmdline": "node\0server.js\0",
+        "/proc/6000/environ": agentEnvironment,
+        "/proc/6000/cmdline": "/opt/google/chrome/chrome\0--remote-debugging-port=0\0about:blank\0",
+      }),
+    );
+
     const missing = FileSystem.makeNoop({});
+
     const layer = layerScanner.pipe(
       Layer.provide(
         Layer.mergeAll(
           FileSystem.layerNoop({
             readFileString: (path) => {
-              const content = procFiles[path];
+              const content = procFiles.get(path);
+
               return content === undefined ? missing.readFileString(path) : Effect.succeed(content);
             },
           }),
@@ -894,9 +993,11 @@ effectIt.effect.each(["linux", "darwin"] as const)(
   (platform) => {
     const agentPort = 43_124;
     const otherPort = 43_125;
+
     // The agent CLI has the thread in its environment too; its own port is not a server.
     const agentListener =
       `p4242\ncnode\nn127.0.0.1:${agentPort}\n` + `p4300\ncagy\nn127.0.0.1:43126\n`;
+
     const otherListener = `p5000\ncpostgres\nn127.0.0.1:${otherPort}\n`;
     let lsofStdout = otherListener;
     let lsofFails = false;
@@ -905,25 +1006,35 @@ effectIt.effect.each(["linux", "darwin"] as const)(
     let environmentReads = 0;
     const requests: string[] = [];
     const missing = FileSystem.makeNoop({});
-    const procEnviron: Record<string, string> = {
-      "/proc/4242/environ": `PATH=/usr/bin\0${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
-      "/proc/5000/environ": "PATH=/usr/bin\0",
-    };
-    const procAgent: Record<string, string> = {
-      "/proc/4242/stat": "4242 (node) S 4300 4300 4300 0",
-      "/proc/4300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
-      "/proc/4300/stat": `4300 (agy acp) S ${process.pid} 4300 4300 0`,
-    };
+
+    const procEnviron = new Map<string, string>(
+      Object.entries({
+        "/proc/4242/environ": `PATH=/usr/bin\0${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+        "/proc/5000/environ": "PATH=/usr/bin\0",
+      }),
+    );
+
+    const procAgent = new Map<string, string>(
+      Object.entries({
+        "/proc/4242/stat": "4242 (node) S 4300 4300 4300 0",
+        "/proc/4300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+        "/proc/4300/stat": `4300 (agy acp) S ${process.pid} 4300 4300 0`,
+      }),
+    );
+
     const layer = layerScanner.pipe(
       Layer.provide(
         Layer.mergeAll(
           FileSystem.layerNoop({
             readFileString: (path) => {
-              const agent = procAgent[path];
+              const agent = procAgent.get(path);
+
               if (agent !== undefined) return Effect.succeed(agent);
-              const content = procEnviron[path];
+              const content = procEnviron.get(path);
+
               if (content === undefined) return missing.readFileString(path);
               environmentReads += 1;
+
               return Effect.succeed(content);
             },
           }),
@@ -931,6 +1042,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
             run: (input) => {
               if (input.command === "lsof") {
                 lsofCalls += 1;
+
                 return lsofFails
                   ? Effect.fail(
                       new ProcessRunner.ProcessTimeoutError({
@@ -942,10 +1054,12 @@ effectIt.effect.each(["linux", "darwin"] as const)(
                     )
                   : Effect.succeed(processOutput(lsofStdout));
               }
+
               // In its agent CLI's process group, so stop refuses it without signaling anything.
               if (input.args[0] === "-A") {
                 return Effect.succeed(processOutput(`4242 4300 4300\n4300 ${process.pid} 4300\n`));
               }
+
               if (environmentFails) {
                 return Effect.fail(
                   new ProcessRunner.ProcessTimeoutError({
@@ -955,7 +1069,9 @@ effectIt.effect.each(["linux", "darwin"] as const)(
                   }),
                 );
               }
+
               environmentReads += 1;
+
               return Effect.succeed(
                 processOutput(
                   `  4242 4300 node server.js PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-agent HOME=/Users/dev\n` +
@@ -970,6 +1086,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
             Layer.provide(
               Layer.succeed(FetchHttpClient.Fetch, (input) => {
                 requests.push(String(input));
+
                 return Promise.resolve(
                   new Response("app", { headers: { "content-type": "text/html" } }),
                 );
@@ -994,11 +1111,13 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       lsofFails = true;
       expect(yield* scanner.scan()).toEqual([]);
       lsofFails = false;
+
       if (platform === "darwin") {
         environmentFails = true;
         expect(yield* scanner.scan()).toEqual([]);
         environmentFails = false;
       }
+
       expect(yield* scanner.scan()).toMatchObject([
         { port: agentPort, pid: 4242, terminal: null, agent: { threadId: "thread-agent" } },
       ]);
@@ -1025,6 +1144,7 @@ effectIt.effect("stops only a job's own process group", () =>
   Effect.sync(() => {
     const serverPid = 100;
     const launcherPid = 150;
+
     const rows = [
       { pid: 10, ppid: 1, pgid: 10 }, // `vp run dev`, whose job holds this server
       { pid: 20, ppid: 10, pgid: 10 }, // the web dev server in the same job
@@ -1041,19 +1161,23 @@ effectIt.effect("stops only a job's own process group", () =>
       { pid: 500, ppid: serverPid, pgid: 500 }, // terminal shell
       { pid: 600, ppid: 500, pgid: 600 }, // terminal job
     ];
+
     const table = new Map(rows.map((row) => [row.pid, row]));
     expect(PortScanner.stoppableProcessGroup(table, 401, serverPid, launcherPid)).toBe(400);
     expect(PortScanner.stoppableProcessGroup(table, 600, serverPid, launcherPid)).toBe(600);
     expect(PortScanner.stoppableProcessGroup(table, 270, serverPid, launcherPid)).toBe(270);
+
     for (const pid of [20, 150, 210, 250, 260, 500, 999]) {
       expect(PortScanner.stoppableProcessGroup(table, pid, serverPid, launcherPid)).toBeNull();
     }
+
     // The tool shell is the command; its `npm run dev &` job only inherited the name.
     const variables = new Map([
       [200, new Map<string, string>()],
       [300, new Map([["COMMAND", "a"]])],
       [400, new Map([["COMMAND", "a"]])],
     ]);
+
     expect([...PortScanner.agentCommandsInGroup(variables, table.get(300)!)]).toEqual([
       ["COMMAND", "a"],
     ]);
@@ -1068,25 +1192,32 @@ effectIt.effect(
     let launcherPid = 9_000;
     const firstDevPort = 43_201;
     const secondDevPort = 43_202;
+
     let lsofStdout =
       `p4300\ncagy\nn127.0.0.1:43200\n` +
       `p4301\ncclaude\nn127.0.0.1:43199\n` +
       `p4242\ncnode\nn127.0.0.1:${firstDevPort}\n`;
-    const procFiles: Record<string, string> = {
-      "/proc/4300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agy\0`,
-      "/proc/4300/stat": `4300 (agy) S ${launcherPid} 4300 4300 0`,
-      "/proc/4301/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-claude\0`,
-      "/proc/4301/stat": `4301 (claude) S ${process.pid} 4301 4301 0`,
-      "/proc/4242/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agy\0`,
-      "/proc/4242/stat": "4242 (node) S 4300 4300 4300 0",
-    };
+
+    const procFiles = new Map<string, string>(
+      Object.entries({
+        "/proc/4300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agy\0`,
+        "/proc/4300/stat": `4300 (agy) S ${launcherPid} 4300 4300 0`,
+        "/proc/4301/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-claude\0`,
+        "/proc/4301/stat": `4301 (claude) S ${process.pid} 4301 4301 0`,
+        "/proc/4242/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agy\0`,
+        "/proc/4242/stat": "4242 (node) S 4300 4300 4300 0",
+      }),
+    );
+
     const missing = FileSystem.makeNoop({});
+
     const layer = layerScanner.pipe(
       Layer.provide(
         Layer.mergeAll(
           FileSystem.layerNoop({
             readFileString: (path) => {
-              const content = procFiles[path];
+              const content = procFiles.get(path);
+
               return content === undefined ? missing.readFileString(path) : Effect.succeed(content);
             },
           }),
@@ -1125,10 +1256,10 @@ effectIt.effect(
 
       // After ProcessLauncher restarts with a new helper PID, new agent CLIs are still excluded.
       launcherPid = 9_001;
-      procFiles["/proc/4400/environ"] = `${PortScanner.AGENT_THREAD_ENV}=thread-agy-2\0`;
-      procFiles["/proc/4400/stat"] = `4400 (agy) S ${launcherPid} 4400 4400 0`;
-      procFiles["/proc/4401/environ"] = `${PortScanner.AGENT_THREAD_ENV}=thread-agy-2\0`;
-      procFiles["/proc/4401/stat"] = "4401 (node) S 4400 4401 4401 0";
+      procFiles.set("/proc/4400/environ", `${PortScanner.AGENT_THREAD_ENV}=thread-agy-2\0`);
+      procFiles.set("/proc/4400/stat", `4400 (agy) S ${launcherPid} 4400 4400 0`);
+      procFiles.set("/proc/4401/environ", `${PortScanner.AGENT_THREAD_ENV}=thread-agy-2\0`);
+      procFiles.set("/proc/4401/stat", "4401 (node) S 4400 4401 4401 0");
       lsofStdout = `p4400\ncagy\nn127.0.0.1:43210\np4401\ncnode\nn127.0.0.1:${secondDevPort}\n`;
 
       expect(yield* scanner.scan()).toMatchObject([
@@ -1153,11 +1284,13 @@ effectIt.effect.each([
   },
 ])("on macOS, a stop names the command in the leader's environment, not $case", (scenario) => {
   const port = 43_127;
+
   // macOS `ps -E` prints the environment after the arguments; plain `ps` prints only the arguments.
   const command = (row: { command: string; env: string }, withEnvironment: boolean) =>
     withEnvironment
       ? `${row.command} PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-a ${row.env}`.trim()
       : row.command;
+
   const layer = layerScanner.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -1167,13 +1300,16 @@ effectIt.effect.each([
             if (input.command === "lsof") {
               return Effect.succeed(processOutput(`p4242\ncnode\nn127.0.0.1:${port}\n`));
             }
+
             if (input.args[0] === "-A") {
               return Effect.succeed(
                 processOutput(`4242 4300 4242\n4300 4200 4300\n4200 ${process.pid} 4200\n`),
               );
             }
+
             const withEnvironment = input.args.includes("-E");
             const withParent = input.args.includes("pid=,ppid=,command=");
+
             return Effect.succeed(
               processOutput(
                 `  4242${withParent ? " 4300" : ""} ${command(scenario.leader, withEnvironment)}\n` +
@@ -1192,6 +1328,7 @@ effectIt.effect.each([
     const signal = vi.spyOn(ProcessGroup, "signalProcessGroup").mockImplementation(() => {
       throw Object.assign(new Error("No such process"), { code: "ESRCH" });
     });
+
     yield* Effect.addFinalizer(() => Effect.sync(() => signal.mockRestore()));
     const scanner = yield* PortScanner.PortDiscovery;
     scanner.trackAgent();
@@ -1234,6 +1371,7 @@ const agentServer = () =>
       readonly exited: Promise<void>;
     }>((resume) => {
       const env = { ...process.env, [PortScanner.AGENT_THREAD_ENV]: "thread-live" };
+
       // dash ignores `set -m` without a terminal; bash, like agent tool shells, honors it.
       const child = NodeChildProcess.spawn(
         "bash",
@@ -1245,6 +1383,7 @@ const agentServer = () =>
         ],
         { detached: true, env, stdio: ["ignore", "pipe", "ignore"] },
       );
+
       const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
       child.once("error", (error) => resume(Effect.die(error)));
       child.stdout?.once("data", (chunk) => {
@@ -1265,6 +1404,7 @@ const agentServer = () =>
 const isRunning = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
+
     return true;
   } catch {
     return false;

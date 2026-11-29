@@ -34,6 +34,7 @@ export function threadChipCopyTarget(
   resolve: MFunctionType = mFallback,
 ): ThreadReferenceCopyTarget {
   const record = threadContextRecord(threadRef, title);
+
   return {
     kind: "thread",
     value: hostedThreadLink(threadRef, hostedAppUrl),
@@ -58,10 +59,12 @@ export function resolveThreadReferenceCopyTarget(
   resolve: MFunctionType = mFallback,
 ): ThreadReferenceCopyTarget | null {
   if (input.openPanelPullRequestUrl === null) return null;
+
   const pullRequestUrl =
     input.openPanelPullRequestUrl ??
     resolveThreadCurrentPullRequestLink(input.pullRequests ?? [])?.url ??
     input.linkedPullRequestUrl;
+
   return pullRequestUrl
     ? {
         kind: "pull-request",

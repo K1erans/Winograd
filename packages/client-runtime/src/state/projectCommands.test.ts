@@ -14,6 +14,7 @@ import {
 import { vi } from "vite-plus/test";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -30,16 +31,28 @@ import type { RpcSession } from "../rpc/session.ts";
 import type { EnvironmentProject } from "./models.ts";
 import { createProjectEnvironmentAtoms } from "./projectCommands.ts";
 
+type Fixture<T> = T extends object ? { readonly [K in keyof T]?: Fixture<T[K]> } : T;
+
+function fixture<T>(value: Fixture<T>): T {
+  // SAFETY: fixtures set only the fields the code under test reads; the rest stay unread.
+  return value as T;
+}
+
 const decodeReadFileInput = Schema.decodeUnknownSync(ProjectReadFileInput);
 const decodeReadFileResult = Schema.decodeUnknownSync(ProjectReadFileResult);
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
+
 vi.mock("./session.ts", () => ({
   createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
 }));
+
 const sessions = Atom.family((_id: EnvironmentId) =>
   Atom.make<AsyncResult.AsyncResult<AuthSessionState>>(AsyncResult.initial()),
 );
+
 const PROJECT_ID = ProjectId.make("scratch");
+
+// SAFETY: the project commands under test only read its id, environment and workspace root.
 const PROJECT = {
   id: PROJECT_ID,
   environmentId: ENVIRONMENT_ID,
@@ -49,11 +62,16 @@ const PROJECT = {
 const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
   const metadataRequests: string[][] = [];
   const file = { byteLength: 5 };
+
+  const wait: Effect.Effect<void, ProjectReadFileError> = Effect.void;
+
   const readResponse = {
-    wait: Effect.void as Effect.Effect<void, ProjectReadFileError>,
+    wait,
     missing: false,
     contents: "old",
   };
+
+  // SAFETY: the project commands only read the supervisor's target, session and state.
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: new BearerConnectionTarget({
       environmentId: ENVIRONMENT_ID,
@@ -61,56 +79,63 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
       connectionId: "test",
     }),
     session: yield* SubscriptionRef.make(
-      Option.some({
-        client: {
-          [WS_METHODS.projectsEnsureScratch]: () => Effect.succeed({ projectId: PROJECT_ID }),
-          [WS_METHODS.projectsReadFile]: () =>
-            Effect.gen(function* () {
-              const byteLength = file.byteLength;
-              yield* readResponse.wait;
-              return decodeReadFileResult(
-                readResponse.missing
-                  ? {
-                      relativePath: "foo",
-                      byteLength: 0,
-                      contents: "",
-                      truncated: false,
-                      exists: false,
-                    }
-                  : {
-                      relativePath: "foo",
-                      byteLength,
-                      contents: readResponse.contents,
-                      truncated: false,
-                    },
-              );
-            }),
-          [WS_METHODS.projectsWriteFile]: () =>
-            Effect.sync(() => {
-              file.byteLength = 10;
-              return { relativePath: "foo" };
-            }),
-          [WS_METHODS.filesystemGetMetadata]: (input: { paths: string[] }) =>
-            Effect.sync(() => {
-              metadataRequests.push(input.paths);
-              return {
-                entries: input.paths.map(() =>
+      Option.some(
+        fixture<RpcSession>({
+          client: {
+            [WS_METHODS.projectsEnsureScratch]: () => Effect.succeed({ projectId: PROJECT_ID }),
+            [WS_METHODS.projectsReadFile]: () =>
+              Effect.gen(function* () {
+                const byteLength = file.byteLength;
+                yield* readResponse.wait;
+
+                return decodeReadFileResult(
                   readResponse.missing
-                    ? null
-                    : { kind: "file" as const, byteLength: file.byteLength },
-                ),
-              };
-            }),
-        },
-      } as unknown as RpcSession),
+                    ? {
+                        relativePath: "foo",
+                        byteLength: 0,
+                        contents: "",
+                        truncated: false,
+                        exists: false,
+                      }
+                    : {
+                        relativePath: "foo",
+                        byteLength,
+                        contents: readResponse.contents,
+                        truncated: false,
+                      },
+                );
+              }),
+            [WS_METHODS.projectsWriteFile]: () =>
+              Effect.sync(() => {
+                file.byteLength = 10;
+
+                return { relativePath: "foo" };
+              }),
+            [WS_METHODS.filesystemGetMetadata]: (input: { paths: string[] }) =>
+              Effect.sync(() => {
+                metadataRequests.push(input.paths);
+
+                return {
+                  entries: input.paths.map(() =>
+                    readResponse.missing
+                      ? null
+                      : { kind: "file" as const, byteLength: file.byteLength },
+                  ),
+                };
+              }),
+          },
+        }),
+      ),
     ),
     state: yield* SubscriptionRef.make({
       ...AVAILABLE_CONNECTION_STATE,
       phase: "connected" as const,
     }),
   } as EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
   const runtime = Atom.runtime(
     Layer.mergeAll(
+      // SAFETY: the project commands only run effects and follow streams through the registry.
       Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
         run: (_environmentId, effect) =>
           Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
@@ -123,13 +148,16 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
       ),
     ),
   );
+
   const storedProject = Atom.make<EnvironmentProject | null>(null);
+
   const commands = createProjectEnvironmentAtoms(runtime, {
     projectAtom: (ref: ScopedProjectRef) =>
       ref.environmentId === ENVIRONMENT_ID && ref.projectId === PROJECT_ID
         ? storedProject
         : Atom.make(null),
   });
+
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
   registry.set(
@@ -146,9 +174,11 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
       permissions: [AuthFilesystemWriteScope],
     }),
   );
+
   const openScratch = Effect.exit(
     commands.openScratch.run(registry, { environmentId: ENVIRONMENT_ID, input: {} }),
   );
+
   return { registry, storedProject, openScratch, commands, metadataRequests, readResponse };
 });
 
@@ -156,15 +186,18 @@ describe("readFile", () => {
   it.effect("reads the file afresh when it is reopened after another client changed it", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness();
+
       const query = h.commands.readFile({
         environmentId: ENVIRONMENT_ID,
         input: { cwd: "/repo", relativePath: "foo" },
       });
+
       // Stale-while-revalidate refreshes from a task on the registry scheduler;
       // queue behind it so the read sees the revalidation instead of racing it.
       const afterScheduledTasks = Effect.callback<void>((resume) => {
         h.registry.schedulerAsync.makeDispatcher().scheduleTask(() => resume(Effect.void), 0);
       });
+
       const readContents = afterScheduledTasks.pipe(
         Effect.andThen(AtomRegistry.getResult(h.registry, query, { suspendOnWaiting: true })),
         Effect.map((result) => result.contents),
@@ -188,10 +221,12 @@ describe("writeFile metadata", () => {
     Effect.gen(function* () {
       const h = yield* makeHarness();
       const target = { environmentId: ENVIRONMENT_ID, cwd: "/repo", relativePath: "foo" };
+
       const query = h.commands.readFile({
         environmentId: ENVIRONMENT_ID,
         input: { cwd: target.cwd, relativePath: target.relativePath },
       });
+
       h.registry.mount(query);
       const read = () => AtomRegistry.getResult(h.registry, query, { suspendOnWaiting: true });
       const original = yield* read();
@@ -230,24 +265,24 @@ describe("writeFile metadata", () => {
       Effect.gen(function* () {
         const h = yield* makeHarness();
         const target = { environmentId: ENVIRONMENT_ID, cwd: "/repo", relativePath: "foo" };
+
         const query = h.commands.readFile({
           environmentId: ENVIRONMENT_ID,
-          input: {
-            cwd: target.cwd,
-            relativePath: target.relativePath,
-            ...(allowMissing ? { allowMissing: true } : {}),
-          },
+          input: allowMissing
+            ? { cwd: target.cwd, relativePath: target.relativePath, allowMissing: true }
+            : { cwd: target.cwd, relativePath: target.relativePath },
         });
+
         const otherQuery = h.commands.readFile({
           environmentId: ENVIRONMENT_ID,
-          input: {
-            cwd: target.cwd,
-            relativePath: target.relativePath,
-            ...(!allowMissing ? { allowMissing: true } : {}),
-          },
+          input: !allowMissing
+            ? { cwd: target.cwd, relativePath: target.relativePath, allowMissing: true }
+            : { cwd: target.cwd, relativePath: target.relativePath },
         });
+
         const read = (atom: typeof query) =>
           AtomRegistry.getResult(h.registry, atom, { suspendOnWaiting: true });
+
         h.registry.mount(query);
         const original = yield* read(query);
         const overlay = h.commands.optimisticFile(target);
@@ -294,11 +329,13 @@ describe("writeFile metadata", () => {
       h.readResponse.missing = true;
       const input = { cwd: "/repo", relativePath: "foo", allowMissing: true };
       expect.soft(decodeReadFileInput(input)).toEqual(input);
+
       const result = yield* AtomRegistry.getResult(
         h.registry,
         h.commands.readFile({ environmentId: ENVIRONMENT_ID, input }),
         { suspendOnWaiting: true },
       );
+
       expect.soft(result).toEqual({
         relativePath: "foo",
         byteLength: 0,
@@ -306,10 +343,12 @@ describe("writeFile metadata", () => {
         truncated: false,
         exists: false,
       });
+
       const metadata = h.commands.fileMetadata({
         environmentId: ENVIRONMENT_ID,
         input: { path: "/repo/foo" },
       });
+
       expect(
         yield* AtomRegistry.getResult(h.registry, metadata, { suspendOnWaiting: true }),
       ).toBeNull();
@@ -322,19 +361,24 @@ describe("writeFile metadata", () => {
       const h = yield* makeHarness();
       const threadId = ThreadId.make("stale-read-thread");
       h.registry.mount(h.commands.fileMetadataThread({ environmentId: ENVIRONMENT_ID, threadId }));
+
       const metadata = h.commands.fileMetadata({
         environmentId: ENVIRONMENT_ID,
         input: { path: "/repo/foo", threadId },
       });
+
       h.registry.mount(metadata);
+
       const readMetadata = () =>
         AtomRegistry.getResult(h.registry, metadata, { suspendOnWaiting: true });
+
       yield* readMetadata();
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       h.readResponse.wait = Deferred.succeed(started, undefined).pipe(
         Effect.andThen(Deferred.await(release)),
       );
+
       const fileRead = yield* AtomRegistry.getResult(
         h.registry,
         h.commands.readFile({
@@ -343,13 +387,16 @@ describe("writeFile metadata", () => {
         }),
         { suspendOnWaiting: true },
       ).pipe(Effect.forkChild);
+
       yield* Deferred.await(started);
+
       const write = yield* Effect.exit(
         h.commands.writeFile.run(h.registry, {
           environmentId: ENVIRONMENT_ID,
           input: { cwd: "/repo", relativePath: "foo", contents: "new" },
         }),
       );
+
       expect(write._tag).toBe("Success");
       expect(yield* readMetadata()).toEqual({ kind: "file", byteLength: 10 });
       yield* Deferred.succeed(release, undefined);
@@ -365,27 +412,34 @@ describe("writeFile metadata", () => {
       const h = yield* makeHarness();
       const threadId = ThreadId.make("write-metadata-thread");
       h.registry.mount(h.commands.fileMetadataThread({ environmentId: ENVIRONMENT_ID, threadId }));
+
       const atoms = ["/repo/foo", "/repo/./foo"].map((path) =>
         h.commands.fileMetadata({ environmentId: ENVIRONMENT_ID, input: { path, threadId } }),
       );
+
       for (const atom of atoms) h.registry.mount(atom);
+
       const read = () =>
         Effect.forEach(
           atoms,
           (atom) => AtomRegistry.getResult(h.registry, atom, { suspendOnWaiting: true }),
           { concurrency: "unbounded" },
         );
+
       expect(yield* read()).toEqual([
         { kind: "file", byteLength: 5 },
         { kind: "file", byteLength: 5 },
       ]);
+
       const result = yield* Effect.exit(
         h.commands.writeFile.run(h.registry, {
           environmentId: ENVIRONMENT_ID,
           input: { cwd: "/repo", relativePath: "./foo", contents: "new" },
         }),
       );
-      expect(result).toMatchObject({ _tag: "Success", value: { relativePath: "foo" } });
+
+      expect(Predicate.isTagged(result, "Success")).toBe(true);
+      expect(result).toMatchObject({ value: { relativePath: "foo" } });
       expect(yield* read()).toEqual([
         { kind: "file", byteLength: 10 },
         { kind: "file", byteLength: 10 },
@@ -408,7 +462,8 @@ describe("openScratch", () => {
       yield* Effect.yieldNow;
       registry.set(storedProject, PROJECT);
       const result = yield* Fiber.join(opening);
-      expect(result).toMatchObject({ _tag: "Success", value: PROJECT });
+      expect(Predicate.isTagged(result, "Success")).toBe(true);
+      expect(result).toMatchObject({ value: PROJECT });
     }),
   );
 });

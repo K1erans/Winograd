@@ -14,6 +14,7 @@ import {
 function rgbaPng(width: number, height: number): Buffer {
   const png = new PNG({ width, height });
   png.data.fill(255);
+
   return PNG.sync.write(png);
 }
 

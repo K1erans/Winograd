@@ -13,11 +13,13 @@ const reference = {
   number: 7,
   url: "https://github.example/team/repo/pull/7",
 };
+
 const input = {
   threadId: ThreadId.make("thread"),
   reference,
   linked: true,
 };
+
 const capabilities = { repositoryIdentity: true } satisfies ExecutionEnvironmentCapabilities;
 
 describe("thread pull request capability negotiation", () => {
@@ -35,6 +37,7 @@ describe("thread pull request capability negotiation", () => {
           url: "http://forge.example:3000/team/repo/pulls/7",
         },
       });
+
       expect(mutation).toMatchObject({ input: { host: "forge.example:3000", number: 7 } });
     },
   );
@@ -66,6 +69,7 @@ describe("thread pull request capability negotiation", () => {
       settledOverride: null,
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: input.threadId },
     } as const;
+
     expect(canStartThreadPullRequestWatch(active)).toBe(true);
     expect(canStartThreadPullRequestWatch({ ...active, settledOverride: "active" })).toBe(true);
     expect(canStartThreadPullRequestWatch({ ...active, settledOverride: "settled" })).toBe(false);

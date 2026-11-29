@@ -11,6 +11,7 @@ const runId = RunId.make("run:timeline-visibility");
 const nodeId = NodeId.make("node:timeline-visibility");
 const otherRunId = RunId.make("run:timeline-visibility:other");
 const otherNodeId = NodeId.make("node:timeline-visibility:other");
+
 type VisibilityInput = Parameters<typeof createOrchestrationV2TurnItemVisibility>[0];
 
 const ordinaryStatuses = [
@@ -132,18 +133,18 @@ describe.each([
           nodeId,
         },
       ] satisfies ReadonlyArray<VisibilityInput["items"][number] & { id: string }>;
+
       const input = {
         runs: [
-          {
-            id: runId,
-            status,
-            ...(startedAt === undefined ? {} : { startedAt: DateTime.makeUnsafe(startedAt) }),
-          },
+          startedAt === undefined
+            ? { id: runId, status }
+            : { id: runId, status, startedAt: DateTime.makeUnsafe(startedAt) },
         ],
         attempts: [],
         items: rows,
       } satisfies VisibilityInput;
-      expect(rows.filter((item) => isVisible({ ...input, item })).map((item) => item.id)).toEqual(
+
+      expect(rows.flatMap((item) => (isVisible({ ...input, item }) ? [item.id] : []))).toEqual(
         [
           "queued",
           "start",
@@ -175,6 +176,7 @@ describe.each([
         { type: "run_interrupt_result", runId, nodeId },
         { type: "assistant_message", runId: null, nodeId: null },
       ] satisfies VisibilityInput["items"];
+
       expect(items.filter((item) => isVisible({ item, runs, attempts, items }))).toEqual(items);
     },
   );
@@ -203,11 +205,13 @@ describe.each([
     visible: boolean;
   }>)("matches superseded roots and requests for $name results", (row) => {
     const item = { type: "run_interrupt_result", runId: row.runId, nodeId: row.nodeId } as const;
+
     const requests = row.requests.map((requestRunId) => ({
       type: "run_interrupt_request" as const,
       runId: requestRunId,
       nodeId: otherNodeId,
     }));
+
     for (const items of [
       [...requests, item],
       [item, ...requests],
@@ -258,11 +262,13 @@ describe("indexed timeline visibility", () => {
     ({ statuses, visible, ordinaryVisible }) => {
       const queued = { type: "user_message", inputIntent: "queued_turn", runId, nodeId } as const;
       const ordinary = { type: "assistant_message", runId, nodeId } as const;
+
       const isVisible = createOrchestrationV2TurnItemVisibility({
         runs: statuses.map((status) => ({ id: runId, status })),
         attempts: [],
         items: [queued, ordinary],
       });
+
       expect(isVisible(queued)).toBe(visible);
       expect(isVisible(ordinary)).toBe(ordinaryVisible);
     },
@@ -270,16 +276,20 @@ describe("indexed timeline visibility", () => {
 
   it("preserves frozen rows and reads fresh status and attempt snapshots", () => {
     const item = Object.freeze({ type: "run_interrupt_result", runId, nodeId } as const);
+
     const queued = Object.freeze({
       type: "user_message",
       inputIntent: "queued_turn",
       runId,
       nodeId,
     } as const);
+
     const items = Object.freeze([item, queued]);
+
     const attempts = Object.freeze([
       Object.freeze({ runId, rootNodeId: nodeId, status: "superseded" } as const),
     ]);
+
     const runs = Object.freeze([Object.freeze({ id: runId, status: "running" } as const)]);
     const input = Object.freeze({ runs, attempts, items });
     const before = structuredClone(input);

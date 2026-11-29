@@ -10,8 +10,10 @@ import { useEffect, useState } from "react";
 
 function needsWorkerHighlight(workerPool: WorkerPoolManager | undefined, file: FileContents) {
   if (workerPool?.isWorkingPool() !== true) return false;
+
   if ((file.lang ?? getFiletypeFromFileName(file.name)) === "text") return false;
   let lines = 1;
+
   for (
     let index = file.contents.indexOf("\n");
     index !== -1;
@@ -19,6 +21,7 @@ function needsWorkerHighlight(workerPool: WorkerPoolManager | undefined, file: F
   ) {
     lines += 1;
   }
+
   return lines <= DEFAULT_TOKENIZE_MAX_LENGTH;
 }
 
@@ -38,9 +41,11 @@ export function useEditableAfterHighlight(file: FileContents) {
 
   const onPostRender = (renderedFile: FileContents | undefined, phase: PostRenderPhase) => {
     if (ready || phase === "unmount" || renderedFile?.cacheKey !== file.cacheKey) return;
+
     // Cache results arrive just before instance rendering; seeing the cache during render means rows are
     // highlighted.
     if (workerPool?.getFileResultCache(file) !== undefined) setHighlightedFile(file);
   };
+
   return { ready, onPostRender };
 }

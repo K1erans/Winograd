@@ -11,7 +11,18 @@ import {
   decodeViewerJson,
 } from "./bitbucketPullRequestJson.ts";
 
-function pullRequest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | ReadonlyArray<JsonValue>
+  | { readonly [key: string]: JsonValue };
+
+type JsonRecord = { readonly [key: string]: JsonValue };
+
+function pullRequest(overrides: JsonRecord = {}) {
   return {
     id: 897,
     title: "Add trustabl-pipe",
@@ -32,13 +43,15 @@ function pullRequest(overrides: Record<string, unknown> = {}): Record<string, un
   };
 }
 
-function page(values: ReadonlyArray<unknown>, extra: Record<string, unknown> = {}): string {
+function page(values: ReadonlyArray<JsonValue>, extra: JsonRecord = {}): string {
   return JSON.stringify({ pagelen: 50, page: 1, size: values.length, values, ...extra });
 }
 
 function expectSuccess<A>(result: Result.Result<A, unknown>): A {
   expect(Result.isSuccess(result)).toBe(true);
+
   if (!Result.isSuccess(result)) throw new Error("expected a successful decode");
+
   return result.success;
 }
 

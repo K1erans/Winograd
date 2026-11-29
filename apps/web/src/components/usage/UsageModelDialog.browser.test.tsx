@@ -42,6 +42,7 @@ describe("UsageModelDialog", () => {
     );
 
     const dialog = page.getByRole("dialog");
+
     for (const [label, value] of [
       ["Cost", "$2.00"],
       ["Tokens", "1M"],

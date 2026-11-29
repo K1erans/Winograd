@@ -8,6 +8,7 @@ import Svg, { Rect, Text } from "react-native-svg";
 import { useResolveClassNames } from "uniwind";
 
 import { countGlyphs, projectIconColorClassNames, type ProjectIconGlyph } from "../lib/projectIcon";
+import { Predicate } from "effect";
 
 const TILE_SIZE = 48;
 
@@ -30,23 +31,29 @@ export function projectGlyphKey(glyph: ProjectIconGlyph): string {
 }
 
 function decodeGlyphKey(key: string): ProjectIconGlyph {
+  // SAFETY: glyph keys are only produced by the JSON.stringify of this tuple above.
   const [kind, text, color] = JSON.parse(key) as [string, string, ProjectIconColor];
+
   return kind === "emoji" ? { kind: "emoji", emoji: text } : { kind: "monogram", text, color };
 }
 
 function rasterize(key: string): Promise<string> {
   const existing = tiles.get(key);
+
   if (existing) return existing.promise;
   let resolve!: (uri: string) => void;
   let reject!: () => void;
+
   const promise = new Promise<string>((done, fail) => {
     resolve = done;
     reject = fail;
   });
+
   const tile = { key, glyph: decodeGlyphKey(key), promise, resolve, reject };
   tiles.set(key, tile);
   pendingTiles = [...pendingTiles, tile];
   queueMicrotask(notify);
+
   return promise;
 }
 
@@ -56,6 +63,7 @@ function finish(tile: PendingTile, base64: string | undefined) {
   } else {
     tile.reject();
   }
+
   pendingTiles = pendingTiles.filter((pending) => pending !== tile);
   notify();
 }
@@ -66,6 +74,7 @@ function notify() {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
+
   return () => listeners.delete(listener);
 }
 
@@ -89,6 +98,7 @@ export const projectGlyphImageAtom = Atom.family((key: string) =>
 
 export function ProjectChipIconRasterizer() {
   const pending = useSyncExternalStore(subscribe, () => pendingTiles);
+
   return pending.map((tile) => <GlyphCapture key={tile.key} tile={tile} />);
 }
 
@@ -105,11 +115,13 @@ function captureTile(svg: Svg, tile: PendingTile) {
 
 function GlyphCapture(props: { readonly tile: PendingTile }) {
   const started = useRef(false);
+
   const capture = (svg: Svg | null) => {
     if (!svg || started.current) return;
     started.current = true;
     requestAnimationFrame(() => captureTile(svg, props.tile));
   };
+
   return (
     <View
       pointerEvents="none"
@@ -138,6 +150,7 @@ function MonogramTile(props: { readonly text: string; readonly color: ProjectIco
   const background = useResolveClassNames(classNames.background);
   const foreground = useResolveClassNames(`font-mono ${classNames.text}`);
   const fontSize = TILE_SIZE * (countGlyphs(props.text) === 1 ? 0.6 : 0.515625);
+
   return (
     <>
       <Rect
@@ -151,7 +164,7 @@ function MonogramTile(props: { readonly text: string; readonly color: ProjectIco
         y={TILE_SIZE / 2 + fontSize * 0.36}
         textAnchor="middle"
         fill={String(foreground.color)}
-        fontFamily={typeof foreground.fontFamily === "string" ? foreground.fontFamily : undefined}
+        fontFamily={Predicate.isString(foreground.fontFamily) ? foreground.fontFamily : undefined}
         fontWeight="700"
         fontSize={fontSize}
       >

@@ -12,6 +12,7 @@ import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as GitHubIssueTracker from "./GitHubIssueTracker.ts";
+import { Predicate } from "effect";
 
 const DETAIL_RESPONSE = JSON.stringify({
   data: {
@@ -140,11 +141,38 @@ const NO_STATUSES = {
   },
 };
 
+type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | ReadonlyArray<JsonValue>
+  | { readonly [key: string]: JsonValue };
+
+type JsonObject = { readonly [key: string]: JsonValue };
+
+interface IssueState {
+  state: string;
+  stateReason: string | null;
+}
+
+const JsonValueSchema: Schema.Codec<JsonValue> = Schema.Union([
+  Schema.String,
+  Schema.Number,
+  Schema.Boolean,
+  Schema.Null,
+  Schema.Array(Schema.suspend(() => JsonValueSchema)),
+  Schema.Record(
+    Schema.String,
+    Schema.suspend(() => JsonValueSchema),
+  ),
+]);
+
 const decodeVariables = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
       query: Schema.String,
-      variables: Schema.Record(Schema.String, Schema.Unknown),
+      variables: Schema.Record(Schema.String, JsonValueSchema),
     }),
   ),
 );
@@ -176,16 +204,18 @@ function transport(httpClient: HttpClient.HttpClient) {
   );
 }
 
-function tracker(onRequest: (variables: unknown) => void, templateRepository?: unknown) {
+function tracker(onRequest: (variables: JsonObject) => void, templateRepository?: JsonValue) {
   return GitHubIssueTracker.make.pipe(
     Effect.provide(
       transport(
         HttpClient.make((request) => {
-          if (request.body._tag !== "Uint8Array")
+          if (!Predicate.isTagged(request.body, "Uint8Array"))
             return Effect.die("Expected a GraphQL JSON request.");
           const { query, variables } = decodeVariables(new TextDecoder().decode(request.body.body));
           const statusRead = query.includes("query IssueStatuses");
+
           if (!statusRead) onRequest(variables);
+
           const body = statusRead
             ? JSON.stringify(NO_STATUSES)
             : templateRepository !== undefined
@@ -217,6 +247,7 @@ function tracker(onRequest: (variables: unknown) => void, templateRepository?: u
                     },
                   })
                 : DETAIL_RESPONSE;
+
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -243,9 +274,11 @@ describe("GitHubIssueTracker", () => {
       const requests: unknown[] = [];
       const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
       const url = "https://github.com/acme/web/issues/42";
+
       const found = yield* tracker((input) => requests.push(input), {
         issue: { number: 42, title: "Fixture issue", url },
       });
+
       expect(yield* found.getIssueLink(target)).toEqual({
         displayKey: "#42",
         title: "Fixture issue",
@@ -266,31 +299,41 @@ describe("GitHubIssueTracker", () => {
   it.effect("writes an issue lifecycle without mutating pull requests or foreign comments", () =>
     Effect.gen(function* () {
       const writes: unknown[] = [];
-      let issueState: { state: string; stateReason: string | null } = {
+
+      let issueState: IssueState = {
         state: "OPEN",
         stateReason: null,
       };
+
       const http = HttpClient.make((request) => {
-        if (request.body._tag !== "Uint8Array") return Effect.die("Expected a JSON request.");
+        if (!Predicate.isTagged(request.body, "Uint8Array"))
+          return Effect.die("Expected a JSON request.");
         const text = new TextDecoder().decode(request.body.body);
-        let response: unknown = {};
+        let response: JsonValue = {};
+
         if (request.url === "https://api.github.com/graphql") {
           const { query, variables } = decodeVariables(text);
           expect(request.method).toBe("POST");
           const operation = query.match(/(?:query|mutation)\s+(\w+)/)?.[1];
+
           if (operation === "IssueStatuses") {
             response = NO_STATUSES;
           } else if (operation === "IssueNodeId" || operation === "IssueCommentScope") {
             expect(variables).toMatchObject({ owner: "acme", name: "web" });
             response = {
-              data: {
-                repository: {
-                  issue: variables["number"] === 42 ? { id: "I_42", ...issueState } : null,
-                },
-                ...(operation === "IssueCommentScope"
-                  ? { node: { __typename: "IssueComment", issue: { id: "I_other" } } }
-                  : {}),
-              },
+              data:
+                operation === "IssueCommentScope"
+                  ? {
+                      repository: {
+                        issue: variables["number"] === 42 ? { id: "I_42", ...issueState } : null,
+                      },
+                      node: { __typename: "IssueComment", issue: { id: "I_other" } },
+                    }
+                  : {
+                      repository: {
+                        issue: variables["number"] === 42 ? { id: "I_42", ...issueState } : null,
+                      },
+                    },
             };
           } else {
             expect(["AddReaction", "RemoveReaction"]).toContain(operation);
@@ -307,15 +350,16 @@ describe("GitHubIssueTracker", () => {
         } else {
           const body = decodeBody(text);
           writes.push([request.method, request.url, body]);
-          if (typeof body["state"] === "string") {
+
+          if (Predicate.isString(body["state"])) {
             issueState = {
               state: body["state"].toUpperCase(),
-              stateReason:
-                typeof body["state_reason"] === "string"
-                  ? body["state_reason"].toUpperCase()
-                  : null,
+              stateReason: Predicate.isString(body["state_reason"])
+                ? body["state_reason"].toUpperCase()
+                : null,
             };
           }
+
           if (request.url.endsWith("/issues")) {
             response = { number: 42, html_url: "https://github.com/acme/web/issues/42" };
           } else if (request.method === "PATCH" && body["title"] === "Dropped") {
@@ -325,6 +369,7 @@ describe("GitHubIssueTracker", () => {
             response = { labels: [], assignees: [] };
           }
         }
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -334,6 +379,7 @@ describe("GitHubIssueTracker", () => {
           ),
         );
       });
+
       const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http)));
       const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
       expect(
@@ -361,9 +407,10 @@ describe("GitHubIssueTracker", () => {
       });
       yield* api.setState({ ...target, state: "Not planned" });
       // GitHub ignores a new reason on a closed issue, so it is refused instead of sent.
-      expect(
-        yield* api.setState({ ...target, state: "Completed" }).pipe(Effect.result),
-      ).toMatchObject({ _tag: "Failure", failure: { operation: "setState", reason: "failed" } });
+      expect(yield* Effect.flip(api.setState({ ...target, state: "Completed" }))).toMatchObject({
+        operation: "setState",
+        reason: "failed",
+      });
       yield* api.setState({ ...target, state: "Open" });
       yield* api.setState({ ...target, state: "Duplicate" });
       yield* api.setState({ ...target, state: "Open" });
@@ -372,17 +419,14 @@ describe("GitHubIssueTracker", () => {
 
       const pullRequest = { ...target, key: "50" };
       expect(
-        yield* api.update({ ...pullRequest, title: "Do not edit" }).pipe(Effect.result),
-      ).toMatchObject({ _tag: "Failure", failure: { operation: "update", reason: "not-found" } });
+        yield* Effect.flip(api.update({ ...pullRequest, title: "Do not edit" })),
+      ).toMatchObject({ operation: "update", reason: "not-found" });
       expect(
-        yield* api.setState({ ...pullRequest, state: "Completed" }).pipe(Effect.result),
-      ).toMatchObject({
-        _tag: "Failure",
-        failure: { operation: "setState", reason: "not-found" },
-      });
+        yield* Effect.flip(api.setState({ ...pullRequest, state: "Completed" })),
+      ).toMatchObject({ operation: "setState", reason: "not-found" });
       expect(
-        yield* api.comment({ ...pullRequest, body: "Do not comment" }).pipe(Effect.result),
-      ).toMatchObject({ _tag: "Failure", failure: { operation: "comment", reason: "not-found" } });
+        yield* Effect.flip(api.comment({ ...pullRequest, body: "Do not comment" })),
+      ).toMatchObject({ operation: "comment", reason: "not-found" });
       expect(
         yield* Effect.flip(
           api.setReaction({
@@ -441,6 +485,7 @@ describe("GitHubIssueTracker", () => {
         name,
         category: { key, state: stateReason === null ? "OPEN" : "CLOSED", stateReason },
       });
+
       const planningStatuses = {
         nodes: [
           status("IS_1", "Backlog", "backlog", null),
@@ -449,6 +494,7 @@ describe("GitHubIssueTracker", () => {
           status("IS_4", "Duplicate", "duplicate", "DUPLICATE"),
         ],
       };
+
       const fixture = JSON.parse(DETAIL_RESPONSE);
       const page = { hasNextPage: false, endCursor: null };
       Object.assign(fixture.data.repository.issue, {
@@ -458,13 +504,17 @@ describe("GitHubIssueTracker", () => {
         closedByPullRequestsReferences: { pageInfo: page, nodes: [] },
       });
       const writes: unknown[] = [];
+
       const http = HttpClient.make((request) => {
-        if (request.body._tag !== "Uint8Array") return Effect.die("Expected a JSON request.");
+        if (!Predicate.isTagged(request.body, "Uint8Array"))
+          return Effect.die("Expected a JSON request.");
         const text = new TextDecoder().decode(request.body.body);
-        let response: unknown = {};
+        let response: JsonValue = {};
+
         if (request.url === "https://api.github.com/graphql") {
           const { query, variables } = decodeVariables(text);
           const operation = query.match(/(?:query|mutation)\s+(\w+)/)?.[1];
+
           if (operation === "IssueDetailWithStatus") {
             fixture.data.repository.planningStatuses = planningStatuses;
             Object.assign(fixture.data.repository.issue, {
@@ -477,7 +527,7 @@ describe("GitHubIssueTracker", () => {
               data: {
                 repository: {
                   planningStatuses,
-                  issue: { viewerCanSetStatus: false, status: planningStatuses.nodes[1] },
+                  issue: { viewerCanSetStatus: false, status: planningStatuses.nodes[1] ?? null },
                 },
               },
             };
@@ -494,6 +544,7 @@ describe("GitHubIssueTracker", () => {
         } else {
           writes.push([request.method, request.url, decodeBody(text)]);
         }
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -503,6 +554,7 @@ describe("GitHubIssueTracker", () => {
           ),
         );
       });
+
       const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http)));
       const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
 
@@ -537,8 +589,10 @@ describe("GitHubIssueTracker", () => {
   it.effect("never names issue statuses to an Enterprise server", () =>
     Effect.gen(function* () {
       const queries: string[] = [];
+
       const http = HttpClient.make((request) => {
-        if (request.body._tag !== "Uint8Array") return Effect.die("Expected a JSON request.");
+        if (!Predicate.isTagged(request.body, "Uint8Array"))
+          return Effect.die("Expected a JSON request.");
         const { query } = decodeVariables(new TextDecoder().decode(request.body.body));
         queries.push(query);
         const page = { hasNextPage: false, endCursor: null };
@@ -547,9 +601,11 @@ describe("GitHubIssueTracker", () => {
           labels: { pageInfo: page, nodes: [] },
           closedByPullRequestsReferences: { pageInfo: page, nodes: [] },
         });
+
         const body = query.includes("query IssueSearch")
           ? { data: { search: { pageInfo: page, nodes: [] } } }
           : detail;
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -559,6 +615,7 @@ describe("GitHubIssueTracker", () => {
           ),
         );
       });
+
       const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http)));
       const target = { cwd: "/w", host: "ghe.example.com", scope: "acme/web" };
       yield* api.listIssues({
@@ -570,6 +627,7 @@ describe("GitHubIssueTracker", () => {
       });
       yield* api.getIssue({ ...target, key: "42" });
       expect(queries).toHaveLength(2);
+
       for (const query of queries) expect(query).not.toMatch(/status|planningStatuses/i);
     }),
   );
@@ -577,8 +635,10 @@ describe("GitHubIssueTracker", () => {
   it.effect("reads an issue on github.com in one GraphQL query", () =>
     Effect.gen(function* () {
       const operations: string[] = [];
+
       const http = HttpClient.make((request) => {
-        if (request.body._tag !== "Uint8Array") return Effect.die("Expected a JSON request.");
+        if (!Predicate.isTagged(request.body, "Uint8Array"))
+          return Effect.die("Expected a JSON request.");
         const { query } = decodeVariables(new TextDecoder().decode(request.body.body));
         const operation = query.match(/(?:query|mutation)\s+(\w+)/)?.[1] ?? "";
         operations.push(operation);
@@ -589,6 +649,7 @@ describe("GitHubIssueTracker", () => {
           closedByPullRequestsReferences: { pageInfo: page, nodes: [] },
         });
         const body = operation === "IssueStatuses" ? NO_STATUSES : detail;
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -598,6 +659,7 @@ describe("GitHubIssueTracker", () => {
           ),
         );
       });
+
       const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http)));
       yield* api.getIssue({ cwd: "/w", host: "github.com", scope: "acme/web", key: "42" });
       // Each query spends the viewer's shared GraphQL allowance; the sidebar reads every linked issue.
@@ -608,8 +670,10 @@ describe("GitHubIssueTracker", () => {
   it.effect("reads and lists issues without statuses when GitHub refuses the status fields", () =>
     Effect.gen(function* () {
       const operations: string[] = [];
+
       const http = HttpClient.make((request) => {
-        if (request.body._tag !== "Uint8Array") return Effect.die("Expected a JSON request.");
+        if (!Predicate.isTagged(request.body, "Uint8Array"))
+          return Effect.die("Expected a JSON request.");
         const { query } = decodeVariables(new TextDecoder().decode(request.body.body));
         const operation = query.match(/query\s+(\w+)/)?.[1] ?? "";
         operations.push(operation);
@@ -619,6 +683,7 @@ describe("GitHubIssueTracker", () => {
           labels: { pageInfo: page, nodes: [] },
           closedByPullRequestsReferences: { pageInfo: page, nodes: [] },
         });
+
         const body =
           operation === "IssueSearchWithStatus" || operation === "IssueDetailWithStatus"
             ? {
@@ -628,6 +693,7 @@ describe("GitHubIssueTracker", () => {
             : operation === "IssueDetail"
               ? detail
               : { data: { search: { pageInfo: page, nodes: [] } } };
+
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -637,7 +703,9 @@ describe("GitHubIssueTracker", () => {
           ),
         );
       });
+
       const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http)));
+
       const listing = yield* api.listIssues({
         cwd: "/w",
         host: "github.com",
@@ -647,13 +715,16 @@ describe("GitHubIssueTracker", () => {
         sort: "updated",
         limit: 10,
       });
+
       expect(listing.items).toEqual([]);
+
       const issue = yield* api.getIssue({
         cwd: "/w",
         host: "github.com",
         scope: "acme/web",
         key: "42",
       });
+
       expect(issue.key).toBe("42");
       expect(operations).toEqual([
         "IssueSearchWithStatus",
@@ -730,11 +801,13 @@ body:
       description: Redact secrets before uploading.
 `,
       };
+
       const config = {
         __typename: "Blob",
         isTruncated: false,
         text: '"blank_issues_enabled": false # use a template',
       };
+
       const repository = {
         issueTemplates: [],
         templateDirectory: {
@@ -757,6 +830,7 @@ body:
           ],
         },
       };
+
       const api = yield* tracker(() => {}, repository);
       const input = { cwd: "/w", host: "github.com", scope: "acme/web" };
       const result = yield* api.listTemplates!(input);
@@ -811,15 +885,18 @@ Redact secrets before uploading.`);
   it.effect("maps a detail read to the neutral issue shape", () =>
     Effect.gen(function* () {
       const seen: unknown[] = [];
+
       const api = yield* tracker((variables) => {
         seen.push(variables);
       });
+
       const issue = yield* api.getIssue({
         cwd: "/w",
         host: "github.com",
         scope: "acme/web",
         key: "42",
       });
+
       expect(seen).toEqual([
         { owner: "acme", name: "web", number: 42 },
         {

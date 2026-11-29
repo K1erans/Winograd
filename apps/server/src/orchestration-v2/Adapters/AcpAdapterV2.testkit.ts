@@ -20,6 +20,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import type * as Types from "effect/Types";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -36,6 +37,7 @@ export const AcpReplayTranscript = Schema.Struct({
   metadata: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   entries: Schema.Array(ProviderReplayEntry),
 });
+
 export type AcpReplayTranscript = typeof AcpReplayTranscript.Type;
 
 const decodeAcpReplayTranscriptSchema = Schema.decodeUnknownEffect(AcpReplayTranscript);
@@ -58,11 +60,7 @@ export class AcpReplayTranscriptDecodeError extends Schema.TaggedError<AcpReplay
 
 const isAcpReplayTranscriptDecodeError = Schema.is(AcpReplayTranscriptDecodeError);
 
-function metadataFromTranscript(transcript: ProviderReplayTranscript): {
-  readonly provider?: string;
-  readonly protocol?: string;
-  readonly scenario?: string;
-} {
+function metadataFromTranscript(transcript: ProviderReplayTranscript) {
   return {
     provider: transcript.provider,
     protocol: transcript.protocol,
@@ -78,6 +76,7 @@ export function decodeAcpReplayTranscript(
   const candidate = options.retargetProvider
     ? { ...transcript, provider: expectedProvider }
     : transcript;
+
   return decodeAcpReplayTranscriptSchema(candidate).pipe(
     Effect.filterOrFail(
       (decoded) => decoded.provider === expectedProvider,
@@ -100,26 +99,15 @@ export function decodeAcpReplayTranscript(
   );
 }
 
-interface ReplayStatus {
-  readonly cursor: number;
-  readonly total: number;
-  readonly failure?: unknown;
-}
+const ReplayStatus = Schema.Struct({
+  cursor: Schema.Number,
+  total: Schema.Number,
+  failure: Schema.optional(Schema.Unknown),
+});
 
-function decodeReplayStatus(raw: string): ReplayStatus {
-  const value: unknown = JSON.parse(raw);
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    typeof Reflect.get(value, "cursor") !== "number" ||
-    typeof Reflect.get(value, "total") !== "number"
-  ) {
-    throw new Error("ACP replay status is malformed.");
-  }
-  return value as ReplayStatus;
-}
+const decodeReplayStatus = Schema.decodeUnknownSync(Schema.fromJsonString(ReplayStatus));
 
-export function makeAcpReplayCompletenessAssertion(
+export function createAcpReplayCompletenessAssertion(
   fileSystem: FileSystem.FileSystem,
   statusPath: string,
   transcript: AcpReplayTranscript,
@@ -150,6 +138,7 @@ export function makeAcpReplayCompletenessAssertion(
       ) {
         return Effect.void;
       }
+
       return Effect.fail(
         new EffectAcpErrors.AcpTransportError({
           detail: `ACP replay did not consume all frames for ${transcript.scenario}`,
@@ -171,14 +160,17 @@ function holdGatedReplayLines(
   const inboundLabels = transcript.entries.flatMap((entry) =>
     entry.type === "emit_inbound" ? [entry.label] : [],
   );
+
   let inboundIndex = 0;
   const encoder = new TextEncoder();
+
   return (stdout) =>
     stdout.pipe(
       Stream.decodeText,
       Stream.splitLines,
       Stream.mapEffect((line) => {
         const label = line.trim().length === 0 ? undefined : inboundLabels[inboundIndex++];
+
         return Effect.promise((signal) => replayGate.beforeEmit(label, signal)).pipe(
           Effect.as(encoder.encode(`${line}\n`)),
         );
@@ -186,7 +178,7 @@ function holdGatedReplayLines(
     );
 }
 
-export function makeAcpReplayRuntime(input: {
+export function createAcpReplayRuntime(input: {
   readonly transcript: AcpReplayTranscript;
   readonly statusPath: string;
   readonly scriptPath: string;
@@ -206,6 +198,7 @@ export function makeAcpReplayRuntime(input: {
 > {
   // Transcripts exceed the kernel's 128 KiB per-environment-variable limit.
   const transcriptPath = `${input.statusPath}.transcript.json`;
+
   return (runtimeInput) =>
     Effect.gen(function* () {
       yield* input.fileSystem
@@ -219,34 +212,43 @@ export function makeAcpReplayRuntime(input: {
               }),
           ),
         );
-      const context = yield* Layer.build(
-        AcpSessionRuntime.layer({
-          ...runtimeInput,
-          spawn: {
-            command: process.execPath,
-            args: acpReplayAgentArgs(input.scriptPath),
-            cwd: runtimeInput.cwd,
-            env: {
-              ...process.env,
-              T3_ACP_REPLAY_TRANSCRIPT_PATH: transcriptPath,
-              T3_ACP_REPLAY_STATUS_PATH: input.statusPath,
-              T3_ACP_REPLAY_WORKSPACE: runtimeInput.cwd,
-            },
+
+      const runtimeOptions: Types.Mutable<AcpSessionRuntime.AcpSessionRuntimeOptions> = {
+        ...runtimeInput,
+        spawn: {
+          command: process.execPath,
+          args: acpReplayAgentArgs(input.scriptPath),
+          cwd: runtimeInput.cwd,
+          env: {
+            ...process.env,
+            T3_ACP_REPLAY_TRANSCRIPT_PATH: transcriptPath,
+            T3_ACP_REPLAY_STATUS_PATH: input.statusPath,
+            T3_ACP_REPLAY_WORKSPACE: runtimeInput.cwd,
           },
-          authMethodId: "replay",
-          ...(input.customModels === undefined ? {} : { customModels: input.customModels }),
-          ...(input.cancelMeta === undefined ? {} : { cancelMeta: input.cancelMeta }),
-          ...(input.cancelBehavior === undefined ? {} : { cancelBehavior: input.cancelBehavior }),
-          ...(input.initializeMeta === undefined ? {} : { initializeMeta: input.initializeMeta }),
-          ...(input.replayGate === undefined
-            ? {}
-            : { transformStdout: holdGatedReplayLines(input.transcript, input.replayGate) }),
-        }).pipe(
+        },
+        authMethodId: "replay",
+      };
+
+      if (input.customModels !== undefined) runtimeOptions.customModels = input.customModels;
+
+      if (input.cancelMeta !== undefined) runtimeOptions.cancelMeta = input.cancelMeta;
+
+      if (input.cancelBehavior !== undefined) runtimeOptions.cancelBehavior = input.cancelBehavior;
+
+      if (input.initializeMeta !== undefined) runtimeOptions.initializeMeta = input.initializeMeta;
+
+      if (input.replayGate !== undefined) {
+        runtimeOptions.transformStdout = holdGatedReplayLines(input.transcript, input.replayGate);
+      }
+
+      const context = yield* Layer.build(
+        AcpSessionRuntime.layer(runtimeOptions).pipe(
           Layer.provide(
             Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, input.childProcessSpawner),
           ),
         ),
       );
+
       return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(context),
       );
@@ -267,8 +269,10 @@ export function makeTurnInput(input: {
 }): ProviderAdapter.ProviderAdapterV2TurnInput {
   const ordinal = input.ordinal ?? 1;
   const suffix = `${input.threadId}:${ordinal}`;
+
   const modelSelection =
     input.modelSelection ?? ({ instanceId: input.instanceId, model: "default" } as const);
+
   return {
     appThread: {
       createdBy: "user",

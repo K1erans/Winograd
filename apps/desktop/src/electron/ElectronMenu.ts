@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
+import { Predicate } from "effect";
 
 export interface ElectronMenuPosition {
   readonly x: number;
@@ -44,6 +45,7 @@ export class ElectronMenuOperationError extends Schema.TaggedError<ElectronMenuO
 ) {
   override get message(): string {
     const window = this.windowId === null ? "" : ` for window ${this.windowId}`;
+
     return `Electron menu operation ${JSON.stringify(this.operation)} failed${window} with ${this.itemCount} items on ${this.platform}.`;
   }
 }
@@ -66,7 +68,7 @@ function normalizeContextMenuItems(source: readonly ContextMenuItem[]): ContextM
   const normalizedItems: ContextMenuItem[] = [];
 
   for (const sourceItem of source) {
-    if (typeof sourceItem.id !== "string" || typeof sourceItem.label !== "string") {
+    if (!Predicate.isString(sourceItem.id) || !Predicate.isString(sourceItem.label)) {
       continue;
     }
 
@@ -78,21 +80,32 @@ function normalizeContextMenuItems(source: readonly ContextMenuItem[]): ContextM
     const normalizedItem: ContextMenuItem = {
       id: sourceItem.id,
       label:
-        typeof sourceItem.detail === "string" && sourceItem.detail.length > 0
+        Predicate.isString(sourceItem.detail) && sourceItem.detail.length > 0
           ? `${sourceItem.label} (${sourceItem.detail})`
           : sourceItem.label,
       destructive: sourceItem.destructive === true,
       disabled: sourceItem.disabled === true,
-      ...(sourceItem.separatorBefore === true ? { separatorBefore: true } : {}),
-      ...(typeof sourceItem.checked === "boolean" ? { checked: sourceItem.checked } : {}),
-      ...(typeof sourceItem.iconImage === "string" ? { iconImage: sourceItem.iconImage } : {}),
     };
+
+    if (sourceItem.separatorBefore === true) {
+      normalizedItem.separatorBefore = true;
+    }
+
+    if (Predicate.isBoolean(sourceItem.checked)) {
+      normalizedItem.checked = sourceItem.checked;
+    }
+
+    if (Predicate.isString(sourceItem.iconImage)) {
+      normalizedItem.iconImage = sourceItem.iconImage;
+    }
 
     if (sourceItem.children) {
       const normalizedChildren = normalizeContextMenuItems(sourceItem.children);
+
       if (normalizedChildren.length === 0) {
         continue;
       }
+
       normalizedItem.children = normalizedChildren;
     }
 
@@ -120,6 +133,7 @@ function menuIconImage(dataUrl: string): Option.Option<Electron.NativeImage> {
   try {
     const image = Electron.nativeImage.createEmpty();
     image.addRepresentation({ scaleFactor: 2, dataURL: dataUrl });
+
     return image.isEmpty() ? Option.none() : Option.some(image);
   } catch {
     return Option.none();
@@ -135,6 +149,7 @@ export const make = Effect.gen(function* () {
     if (platform !== "darwin") {
       return Option.none();
     }
+
     if (destructiveMenuIconCache !== undefined) {
       return destructiveMenuIconCache;
     }
@@ -144,6 +159,7 @@ export const make = Effect.gen(function* () {
         width: 12,
         height: 12,
       });
+
       icon.setTemplateImage(true);
       destructiveMenuIconCache = icon.isEmpty() ? Option.none() : Option.some(icon);
     } catch {
@@ -160,6 +176,7 @@ export const make = Effect.gen(function* () {
     const template: Electron.MenuItemConstructorOptions[] = [];
     let hasInsertedDestructiveSeparator = false;
     let sectionStartedByExplicitSeparator = false;
+
     const appendSeparator = () => {
       if (template.length === 0 || template.at(-1)?.type === "separator") return;
       template.push({ type: "separator" });
@@ -170,6 +187,7 @@ export const make = Effect.gen(function* () {
         appendSeparator();
         sectionStartedByExplicitSeparator = true;
       }
+
       if (
         item.destructive &&
         !hasInsertedDestructiveSeparator &&
@@ -184,21 +202,30 @@ export const make = Effect.gen(function* () {
         // Electron reads a single & as a mnemonic marker and drops it.
         label: item.label.replaceAll("&", "&&"),
         enabled: !item.disabled,
-        ...(typeof item.checked === "boolean" ? { type: "checkbox", checked: item.checked } : {}),
       };
+
+      if (Predicate.isBoolean(item.checked)) {
+        itemOption.type = "checkbox";
+        itemOption.checked = item.checked;
+      }
+
       if (item.children && item.children.length > 0) {
         itemOption.submenu = buildTemplate(item.children, complete);
       } else {
         itemOption.click = () => complete(Option.some(item.id));
       }
+
       if (item.iconImage !== undefined) {
         const image = menuIconImage(item.iconImage);
+
         if (Option.isSome(image)) {
           itemOption.icon = image.value;
         }
       }
+
       if (item.destructive && (!item.children || item.children.length === 0)) {
         const destructiveIcon = getDestructiveMenuIcon();
+
         if (Option.isSome(destructiveIcon)) {
           itemOption.icon = destructiveIcon.value;
         }
@@ -215,6 +242,7 @@ export const make = Effect.gen(function* () {
       const focused = Electron.webContents.getFocusedWebContents();
       // A mounted guest can report focus while the host owns the focused frame.
       const target = focused?.hostWebContents ?? focused;
+
       if (target && !target.isDestroyed()) {
         target.pasteAndMatchStyle();
       }
@@ -239,10 +267,11 @@ export const make = Effect.gen(function* () {
         ? Effect.void
         : Effect.try({
             try: () =>
-              Electron.Menu.buildFromTemplate([...input.template]).popup({
-                window: input.window,
-                ...(input.frame ? { frame: input.frame } : {}),
-              }),
+              Electron.Menu.buildFromTemplate([...input.template]).popup(
+                input.frame
+                  ? { window: input.window, frame: input.frame }
+                  : { window: input.window },
+              ),
             catch: (cause) =>
               new ElectronMenuOperationError({
                 operation: "popup-template",
@@ -256,26 +285,32 @@ export const make = Effect.gen(function* () {
     showContextMenu: Effect.fn("ElectronMenu.showContextMenu")(function (input) {
       return Effect.callback<Option.Option<string>>((resume) => {
         const normalizedItems = normalizeContextMenuItems(input.items);
+
         if (normalizedItems.length === 0) {
           resume(Effect.succeedNone);
+
           return;
         }
 
         let completed = false;
+
         const complete = (selectedItemId: Option.Option<string>) => {
           if (completed) {
             return;
           }
+
           completed = true;
           resume(Effect.succeed(selectedItemId));
         };
 
         try {
           const menu = Electron.Menu.buildFromTemplate(buildTemplate(normalizedItems, complete));
+
           const popupPosition = normalizePosition(
             input.position,
             input.window.webContents.getZoomFactor(),
           );
+
           const popupOptions = Option.match(popupPosition, {
             onNone: (): Electron.PopupOptions => ({
               window: input.window,
@@ -288,6 +323,7 @@ export const make = Effect.gen(function* () {
               callback: () => complete(Option.none()),
             }),
           });
+
           menu.popup(
             Option.isSome(input.source)
               ? { ...popupOptions, sourceType: input.source.value }
@@ -297,6 +333,7 @@ export const make = Effect.gen(function* () {
           if (completed) {
             return;
           }
+
           completed = true;
           resume(
             Effect.die(

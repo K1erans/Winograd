@@ -10,6 +10,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentSession } from "../state/session";
 import { toastManager } from "./ui/toast";
+import { Predicate } from "effect";
 
 interface LegacyPermissionEnvironment {
   readonly environmentId: EnvironmentId;
@@ -20,8 +21,11 @@ interface LegacyPermissionEnvironment {
 const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
   get(environmentSummaries.identitiesAtom).filter(({ environmentId }) => {
     const session = get(environmentSession.sessionStateAtom(environmentId));
+
     return (
-      session._tag === "Success" && !session.waiting && sessionHasLegacyPermissions(session.value)
+      Predicate.isTagged(session, "Success") &&
+      !session.waiting &&
+      sessionHasLegacyPermissions(session.value)
     );
   }),
 ).pipe(Atom.withLabel("web-legacy-permission-environments"));
@@ -36,16 +40,20 @@ function showPermissionNotice(
 ) {
   const key = dismissalKey(environmentId);
   let withdrawn = false;
+
   const persistDismissal = () => {
     if (withdrawn) return;
+
     try {
       setLocalStorageItem(key, true, Schema.Boolean);
     } catch {}
   };
+
   const dismiss = () => {
     persistDismissal();
     toastManager.close(id);
   };
+
   const id = toastManager.add({
     title: m(msg("Permissions have changed for {label}", { label })),
     description: m(
@@ -68,6 +76,7 @@ function showPermissionNotice(
       secondaryActionVariant: "ghost",
     },
   });
+
   return () => {
     withdrawn = true;
     toastManager.close(id);
@@ -80,24 +89,29 @@ function showPermissionNotice(
  */
 export function startPermissionUpdateNotices(router: AnyRouter): () => void {
   const shown = new Map<EnvironmentId, () => void>();
+
   const stopShowing = appAtomRegistry.subscribe(
     legacyPermissionEnvironmentsAtom,
     (environments) => {
       for (const environment of environments) {
         if (shown.has(environment.environmentId)) continue;
+
         try {
           if (getLocalStorageItem(dismissalKey(environment.environmentId), Schema.Boolean))
             continue;
         } catch {}
+
         shown.set(environment.environmentId, showPermissionNotice(router, environment));
       }
     },
     { immediate: true },
   );
+
   const stopWithdrawing = appAtomRegistry.subscribe(
     environmentSummaries.environmentIdsAtom,
     (environmentIds) => {
       const present = new Set(environmentIds);
+
       for (const [environmentId, withdraw] of shown) {
         if (present.has(environmentId)) continue;
         shown.delete(environmentId);
@@ -105,6 +119,7 @@ export function startPermissionUpdateNotices(router: AnyRouter): () => void {
       }
     },
   );
+
   return () => {
     stopShowing();
     stopWithdrawing();

@@ -91,12 +91,15 @@ export function makeReplayServerConfig(
   FileSystem.FileSystem | Path.Path | Scope.Scope
 > {
   const safeScenario = scenario.replace(/[^a-z0-9_-]+/gi, "-");
+
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+
     const baseDir = yield* fs.makeTempDirectoryScoped({
       prefix: `t3-orchestration-v2-replay-${safeScenario}-`,
     });
+
     const stateDir = path.join(baseDir, "userdata");
     const logsDir = path.join(stateDir, "logs");
     const providerLogsDir = path.join(logsDir, "provider");
@@ -235,6 +238,7 @@ export function runOrchestratorV2ProviderReplayScenario<
         : [],
     ) ?? [],
   );
+
   const layer = layerProviderReplay(scenario, harness, {
     ...options,
     replayGate,
@@ -243,6 +247,7 @@ export function runOrchestratorV2ProviderReplayScenario<
   return Effect.gen(function* () {
     const result = yield* runOrchestratorV2Scenario(scenario, { replayGate });
     const recorder = yield* CommandOutputRecorder.CommandOutputRecorder;
+
     return { ...result, commandOutput: yield* recorder.snapshot };
   }).pipe(Effect.provide(layer));
 }
@@ -277,6 +282,7 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
     scenario.transcript,
     options.replayGate === undefined ? {} : { replayGate: options.replayGate },
   );
+
   return layerWithRegistry(scenario, layerRegistry, options);
 }
 
@@ -298,8 +304,8 @@ export function layerWithRegistry<Error>(
     readonly continueThreadsAfterServerUpdate?: boolean;
     /** Lets a test hold a projection read open to order concurrent dispatches. */
     readonly wrapProjectionStore?: (
-      store: ProjectionStore.ProjectionStoreV2Shape,
-    ) => ProjectionStore.ProjectionStoreV2Shape;
+      store: ProjectionStore.ProjectionStoreV2["Service"],
+    ) => ProjectionStore.ProjectionStoreV2["Service"];
     readonly managedPolicy?: ManagedPolicyDocument;
     /** The instances the ingestor reads snapshots from, such as an endpoint behind a hub. */
     readonly providerInstances?: Partial<
@@ -320,6 +326,7 @@ export function layerWithRegistry<Error>(
     ServerConfig.ServerConfig,
     makeReplayServerConfig(scenario.name).pipe(Effect.orDie),
   ).pipe(Layer.provide(NodeServices.layer));
+
   // A thread without a worktree would otherwise fall back to process.cwd(), so checkpoints
   // would run git against the checkout running the tests and race its other users.
   const layerScenarioWorkspacePolicy = Layer.effect(
@@ -328,6 +335,7 @@ export function layerWithRegistry<Error>(
       const workspace = yield* checkpointWorkspace(
         scenario.name.replace(/[^a-z0-9_-]+/gi, "-"),
       ).pipe(Effect.orDie);
+
       return {
         resolve: (input) =>
           Effect.succeed({
@@ -338,34 +346,41 @@ export function layerWithRegistry<Error>(
       };
     }),
   );
+
   const layerRuntimeBase =
     scenario.runtimePolicyOverride === undefined
       ? layerScenarioWorkspacePolicy
       : RuntimePolicy.layerWithOverride(scenario.runtimePolicyOverride).pipe(
           Layer.provide(layerScenarioWorkspacePolicy),
         );
+
   const layerDatabase = options.databaseLayer ?? SqlitePersistence.layerMemory;
+
   // Share one continuation queue across adapters, orchestrator, and worker through layer memoization.
   const layerContinuationRequests =
     options.runContinuationWorker === true ? ProviderContinuationRequests.layer : Layer.empty;
+
   const layerProvidedRegistry = registryLayer.pipe(
     Layer.provide(Layer.merge(layerContinuationRequests, McpProviderSessions.layer)),
   );
+
   const layerServerSettings = Layer.unwrap(
     Effect.map(ManagedPolicy.fromDocument("/test/policy.json", options.managedPolicy), (policy) =>
       ServerSettings.layerTest(
-        {
-          responseStreamingMode: "turn",
-          ...(options.continueThreadsAfterServerUpdate === undefined
-            ? {}
-            : { continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate }),
-        },
+        options.continueThreadsAfterServerUpdate === undefined
+          ? { responseStreamingMode: "turn" }
+          : {
+              responseStreamingMode: "turn",
+              continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate,
+            },
         policy.summary,
       ),
     ),
   ).pipe(Layer.orDie);
+
   const layerEffectOutboxProvided = EffectOutbox.layer.pipe(Layer.provide(layerDatabase));
   const wrapProjectionStore = options.wrapProjectionStore;
+
   const layerProjectionStore =
     wrapProjectionStore === undefined
       ? ProjectionStore.layer
@@ -375,6 +390,7 @@ export function layerWithRegistry<Error>(
             return wrapProjectionStore(yield* ProjectionStore.ProjectionStoreV2);
           }),
         ).pipe(Layer.provide(ProjectionStore.layer));
+
   const layerStores = Layer.mergeAll(
     EventStore.layer,
     layerProjectionStore,
@@ -383,15 +399,19 @@ export function layerWithRegistry<Error>(
     layerEffectOutboxProvided,
     TurnItemPositionStore.layer,
   ).pipe(Layer.provide(Layer.merge(layerDatabase, NodeCrypto.layer)));
+
   const layerEventSinkProvided = EventSink.layerFromStores.pipe(
     Layer.provide(Layer.mergeAll(layerStores, layerDatabase, ThreadViewers.layer)),
   );
+
   const layerRuntime = RuntimePolicy.layerEnforcingCeiling.pipe(
     Layer.provide(Layer.merge(layerRuntimeBase, layerServerSettings)),
   );
+
   const layerCommandReceiptStoreProvided = CommandReceiptStore.layer.pipe(
     Layer.provide(layerDatabase),
   );
+
   const layerProviderEventIngestorProvided = ProviderEventIngestor.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -409,15 +429,18 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
+
   const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(
     Layer.provide(VcsProcess.layer),
     Layer.provide(layerServerConfig),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+
   const layerCheckpointStore = CheckpointStore.layer.pipe(
     Layer.provide(layerVcsDriverRegistry),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+
   const layerCheckpointServiceProvided = CheckpointService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -430,9 +453,11 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
+
   const layerContextHandoffServiceProvided = ContextHandoffService.layer.pipe(
     Layer.provide(IdAllocator.layer),
   );
+
   const layerPersistence = Layer.mergeAll(
     layerStores,
     layerEventSinkProvided,
@@ -440,9 +465,11 @@ export function layerWithRegistry<Error>(
     IdAllocator.layer,
     layerProviderEventIngestorProvided,
   );
+
   const layerCommandOutputHubProvided = CommandOutputRecorder.layer.pipe(
     Layer.provide(Layer.merge(layerEventSinkProvided, layerStores)),
   );
+
   const layerProviderSessionManagerProvided = ProviderSessionManager.layerWithOptions({
     configureMcp: false,
   }).pipe(
@@ -460,9 +487,11 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
+
   const layerProviderSwitchServiceProvided = ProviderSwitchService.layer.pipe(
     Layer.provide(layerProvidedRegistry),
   );
+
   const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -478,6 +507,7 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
+
   const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -497,6 +527,7 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
+
   const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -507,9 +538,11 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
+
   const layerRuntimeRequestServiceProvided = RuntimeRequestService.layer.pipe(
     Layer.provide(Layer.merge(layerStores, layerProviderSessionManagerProvided)),
   );
+
   const layerCheckpointRollbackServiceProvided = CheckpointRollbackService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -525,6 +558,7 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
+
   const layerCheckpointCaptureServiceProvided = CheckpointCaptureService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -536,9 +570,11 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
+
   const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
     Layer.provide(Layer.merge(layerCheckpointCaptureServiceProvided, layerStores)),
   );
+
   const layerThreadTitleRegenerationTest = Layer.succeed(
     ThreadTitleRegenerationService.ThreadTitleRegenerationService,
     ThreadTitleRegenerationService.ThreadTitleRegenerationService.of({
@@ -547,6 +583,7 @@ export function layerWithRegistry<Error>(
       }),
     }),
   );
+
   const layerOrchestratorProvided = Orchestrator.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -566,9 +603,11 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
+
   const layerThreadManagementProvided = Layer.unwrap(
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+
       return Layer.mock(ThreadManagementService.ThreadManagementService)({
         dispatch: orchestrator.dispatch,
         getThreadRecords: orchestrator.getThreadRecords,
@@ -580,6 +619,7 @@ export function layerWithRegistry<Error>(
       });
     }),
   ).pipe(Layer.provide(layerOrchestratorProvided));
+
   const layerContinuationWorkerProvided =
     options.runContinuationWorker === true
       ? ProviderContinuationService.layer.pipe(
@@ -592,6 +632,7 @@ export function layerWithRegistry<Error>(
           ),
         )
       : Layer.empty;
+
   const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -609,9 +650,11 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
+
   const layerEffectWorkerProvided = EffectWorker.layer.pipe(
     Layer.provide(Layer.merge(layerStores, layerEffectExecutorProvided)),
   );
+
   const layerReplayRuntime = Layer.mergeAll(
     layerEffectOutboxProvided,
     layerOrchestratorProvided,
@@ -629,6 +672,7 @@ export function layerWithRegistry<Error>(
   if (options.runEffectWorker === false) {
     return layerReplayRuntime;
   }
+
   // Build recovery before runtime so it commits before the effect worker claims work.
   const layerStartupRecovery: Layer.Layer<
     never,
@@ -651,12 +695,14 @@ export function layerWithRegistry<Error>(
           ),
         )
       : Layer.empty;
+
   return Layer.effect(
     Orchestrator.OrchestratorV2,
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       yield* orchestrator.recoverDelegatedTasks;
       yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
+
       return orchestrator;
     }),
   ).pipe(Layer.provideMerge(layerReplayRuntime), Layer.provide(layerStartupRecovery));

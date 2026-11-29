@@ -78,6 +78,7 @@ export const make = Effect.gen(function* () {
   const process = yield* VcsProcess.VcsProcess;
   const sourceControlProviders = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   // Discovery re-reads the login shell so a tool installed since launch
   // resolves here and in every later spawn. Thread views, the palette and
   // mobile also run discovery, so one interactive shell serves a short window.
@@ -121,6 +122,7 @@ export const make = Effect.gen(function* () {
         Effect.catch((cause) =>
           Effect.gen(function* () {
             const installHint = yield* failedProbeHint(input, cause);
+
             return {
               kind: input.kind,
               label: input.label,
@@ -141,8 +143,9 @@ export const make = Effect.gen(function* () {
       refreshPath,
       Effect.all(
         {
-          versionControlSystems: Effect.all(
-            VCS_PROBES.map((entry) =>
+          versionControlSystems: Effect.forEach(
+            VCS_PROBES,
+            (entry): Effect.Effect<VcsDiscoveryItem> =>
               Effect.flatMap(isExecutableOnPath(entry.executable), (found) =>
                 found
                   ? probe(entry)
@@ -157,7 +160,6 @@ export const make = Effect.gen(function* () {
                       detail: Option.none<string>(),
                     }),
               ),
-            ) as ReadonlyArray<Effect.Effect<VcsDiscoveryItem>>,
             { concurrency: "unbounded" },
           ),
           sourceControlProviders: sourceControlProviders.discover,

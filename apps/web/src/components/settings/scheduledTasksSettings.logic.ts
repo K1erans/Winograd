@@ -36,6 +36,7 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
 import { formatDateTimeTimestamp, formatTimeOfDay } from "../../timestampFormat";
 
 import type { ResolvedSettingsScope } from "./settingsScope";
+import { Predicate } from "effect";
 
 /** Abbreviated weekday name, 0 = Sunday. */
 export function weekdayShortLabel(day: number, locale: string = getActiveLocale()): string {
@@ -54,33 +55,42 @@ export function scheduleLabel(
   locale: string = getActiveLocale(),
 ): string {
   if (schedule.type === "webhook") return resolve(msg("On webhook"));
+
   if (schedule.type === "once") {
     return resolve(
       msg("Once, {time}", { time: formatDateTimeTimestamp(schedule.runAt, timestampFormat) }),
     );
   }
+
   if (schedule.type === "interval") {
     const minutes = schedule.everyMs / 60_000;
+
     return Number.isInteger(minutes)
       ? resolve(msg("Every {minutes} min", { minutes }))
       : resolve(msg("Every {seconds} sec", { seconds: Math.round(schedule.everyMs / 1000) }));
   }
+
   const weekdays = [...new Set(schedule.weekdays ?? [])]
     .filter((day) => day >= 0 && day <= 6)
     .toSorted((a, b) => a - b);
+
   const time = formatTimeOfDay(schedule.timeOfDay, timestampFormat);
   const zone = scheduleTimeZoneLabel(timeZone, runAt);
+
   if (weekdays.length === 0 || weekdays.length === 7) {
     return zone === undefined
       ? resolve(msg("Daily at {time}", { time }))
       : resolve(msg("Daily at {time} {zone}", { time, zone }));
   }
+
   if (weekdays.length === 5 && weekdays.every((day) => day >= 1 && day <= 5)) {
     return zone === undefined
       ? resolve(msg("Weekdays at {time}", { time }))
       : resolve(msg("Weekdays at {time} {zone}", { time, zone }));
   }
+
   const days = weekdays.map((day) => weekdayShortLabel(day, locale)).join(", ");
+
   return zone === undefined
     ? resolve(msg("{days} at {time}", { days, time }))
     : resolve(msg("{days} at {time} {zone}", { days, time, zone }));
@@ -92,26 +102,42 @@ export function matchesScheduledTaskScope(
   projectId: ProjectId,
 ): boolean {
   if (scope.kind === "unavailable" || !scope.environmentIds.includes(environmentId)) return false;
+
   if (scope.kind === "project" || scope.kind === "checkout") {
     return scope.members.some(
       (member) => member.environmentId === environmentId && member.id === projectId,
     );
   }
+
   return true;
 }
 
-export function validateScheduledTasksSearch(raw: Record<string, unknown>) {
-  return {
-    ...(typeof raw.environmentId === "string" && raw.environmentId.trim()
-      ? { environmentId: EnvironmentId.make(raw.environmentId) }
-      : {}),
-    ...(typeof raw.taskId === "string" && raw.taskId.trim()
-      ? { taskId: ScheduledTaskId.make(raw.taskId) }
-      : {}),
-  };
+interface ScheduledTasksUrlSearch {
+  readonly environmentId?: unknown;
+  readonly taskId?: unknown;
+}
+
+interface ScheduledTasksSearch {
+  environmentId?: EnvironmentId;
+  taskId?: ScheduledTaskId;
+}
+
+export function validateScheduledTasksSearch(raw: ScheduledTasksUrlSearch) {
+  const search: ScheduledTasksSearch = {};
+
+  if (Predicate.isString(raw.environmentId) && raw.environmentId.trim()) {
+    search.environmentId = EnvironmentId.make(raw.environmentId);
+  }
+
+  if (Predicate.isString(raw.taskId) && raw.taskId.trim()) {
+    search.taskId = ScheduledTaskId.make(raw.taskId);
+  }
+
+  return search;
 }
 
 export type ScheduleMode = "fixed" | "once" | "interval" | "webhook";
+
 export type WorkspaceMode = "root" | "worktree" | "existing_worktree";
 
 export interface DraftState {
@@ -163,6 +189,7 @@ export const WEBHOOK_SIGNATURE_DEFAULTS = {
 /** Formats a date as a `datetime-local` input value in the browser's time zone. */
 export function toDateTimeLocalValue(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, "0");
+
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
@@ -170,17 +197,24 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
   const invalidRunTime = (description: string) => [
     { title: resolve(msg("Invalid run time")), description },
   ];
+
   if (draft.scheduleMode === "once") {
     const runAt = new Date(draft.runAt);
+
     if (Number.isNaN(runAt.getTime())) return invalidRunTime(resolve(msg("Pick a date and time.")));
+
     // A time skipped by a daylight saving change parses to a different clock time.
     if (toDateTimeLocalValue(runAt) !== draft.runAt)
       return invalidRunTime(resolve(msg("That time does not exist in your time zone.")));
+
     return [];
   }
+
   if (draft.scheduleMode === "fixed" && !draft.timeOfDay)
     return invalidRunTime(resolve(msg("Pick a time.")));
+
   if (draft.scheduleMode !== "webhook") return [];
+
   if (parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes) === undefined)
     return [
       {
@@ -193,6 +227,7 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
       },
     ];
   const errors: Array<{ title: string; description: string }> = [];
+
   for (const [description, value] of [
     [msg("Duplicate request key must contain a valid request placeholder."), draft.replayKey],
     [msg("Coalesce key must contain a valid request placeholder."), draft.coalesceKey],
@@ -203,25 +238,28 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
         description: resolve(description),
       });
   }
+
   const window = draft.coalesceWindowSeconds.trim();
+
   if (window && (!Number.isInteger(Number(window)) || Number(window) < 10 || Number(window) > 3600))
     errors.push({
       title: resolve(msg("Invalid webhook settings")),
       description: resolve(msg("Coalesce window must be whole seconds from 10 to 3600.")),
     });
+
   return errors;
 }
 
-const WEBHOOK_DELIVERY_LABELS: Record<string, string> = {
-  dispatch_failed: msg("Run failed"),
-  duplicate: msg("Duplicate", { $context: "webhook delivery outcome" }),
-  coalesced: msg("Coalesced"),
-  filtered: msg("Filtered", { $context: "webhook delivery outcome" }),
-  rejected_signature: msg("Bad signature"),
-  disabled: msg("Task paused"),
-  rate_limited: msg("Rate limited"),
-  expired: msg("Too old"),
-};
+const WEBHOOK_DELIVERY_LABELS = new Map<string, string>([
+  ["dispatch_failed", msg("Run failed")],
+  ["duplicate", msg("Duplicate", { $context: "webhook delivery outcome" })],
+  ["coalesced", msg("Coalesced")],
+  ["filtered", msg("Filtered", { $context: "webhook delivery outcome" })],
+  ["rejected_signature", msg("Bad signature")],
+  ["disabled", msg("Task paused")],
+  ["rate_limited", msg("Rate limited")],
+  ["expired", msg("Too old")],
+]);
 
 export function webhookDeliveryLabel(
   delivery: {
@@ -235,22 +273,32 @@ export function webhookDeliveryLabel(
       ? resolve(msg("Opened window"))
       : resolve(msg("Ran", { $context: "webhook delivery outcome" }));
   }
-  const label = WEBHOOK_DELIVERY_LABELS[delivery.outcome];
+
+  const label = WEBHOOK_DELIVERY_LABELS.get(delivery.outcome);
+
   return label ? resolve(label) : delivery.outcome.replaceAll("_", " ");
 }
 
+type WebhookUpsertSchedule = Extract<ScheduledTaskUpsertSchedule, { readonly type: "webhook" }>;
+
+type WebhookScheduleDedupe = NonNullable<WebhookUpsertSchedule["dedupe"]>;
+
 export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedule | null {
   if (scheduleDraftErrors(draft).length > 0) return null;
+
   if (draft.scheduleMode === "once") {
     const saved = draft.savedRunAt ? new Date(draft.savedRunAt) : null;
+
     if (saved !== null && toDateTimeLocalValue(saved) === draft.runAt)
       return { type: "once", runAt: draft.savedRunAt };
+
     // A `datetime-local` value has no offset. In an hour that repeats when clocks go
     // back, keep the saved time's offset; otherwise Date reads it as local time.
     const withSavedOffset =
       saved === null
         ? null
         : new Date(Date.parse(`${draft.runAt}Z`) + saved.getTimezoneOffset() * 60_000);
+
     return {
       type: "once",
       runAt:
@@ -259,62 +307,78 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
           : new Date(draft.runAt).toISOString(),
     };
   }
+
   if (draft.scheduleMode === "webhook") {
     const maxDeliveryAgeMinutes = parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes);
     const replayKey = draft.replayKey.trim();
     const coalesceKey = draft.coalesceKey.trim();
+
     const coalesceWindowSeconds = draft.coalesceWindowSeconds.trim()
       ? Number(draft.coalesceWindowSeconds)
       : undefined;
+
     if (maxDeliveryAgeMinutes === undefined) return null;
     const parsedFilters = parseWebhookFilterDrafts(draft.filters);
+
     if (!("filters" in parsedFilters)) return null;
     const secret = draft.signatureSecret.trim();
-    return {
+
+    let dedupe: WebhookScheduleDedupe = {};
+
+    if (replayKey) dedupe = { ...dedupe, replayKey };
+
+    if (coalesceKey) dedupe = { ...dedupe, coalesceKey };
+
+    if (coalesceWindowSeconds !== undefined) dedupe = { ...dedupe, coalesceWindowSeconds };
+
+    const webhook: WebhookUpsertSchedule = {
       type: "webhook",
       signature: draft.signatureEnabled
-        ? {
-            header: draft.signatureHeader.trim(),
-            encoding: draft.signatureEncoding,
-            prefix: draft.signaturePrefix,
-            ...(secret ? { secret } : {}),
-          }
+        ? secret
+          ? {
+              header: draft.signatureHeader.trim(),
+              encoding: draft.signatureEncoding,
+              prefix: draft.signaturePrefix,
+              secret,
+            }
+          : {
+              header: draft.signatureHeader.trim(),
+              encoding: draft.signatureEncoding,
+              prefix: draft.signaturePrefix,
+            }
         : null,
       maxDeliveryAgeMinutes,
-      ...(replayKey || coalesceKey || coalesceWindowSeconds !== undefined
-        ? {
-            dedupe: {
-              ...(replayKey ? { replayKey } : {}),
-              ...(coalesceKey ? { coalesceKey } : {}),
-              ...(coalesceWindowSeconds === undefined ? {} : { coalesceWindowSeconds }),
-            },
-          }
-        : { dedupe: {} }),
-      // Only edited filters are sent; the server keeps the stored ones otherwise.
-      ...(webhookFilterDraftsChanged(draft.savedFilters, draft.filters)
-        ? { filters: parsedFilters.filters }
-        : {}),
+      dedupe,
     };
+
+    // Only edited filters are sent; the server keeps the stored ones otherwise.
+    return webhookFilterDraftsChanged(draft.savedFilters, draft.filters)
+      ? { ...webhook, filters: parsedFilters.filters }
+      : webhook;
   }
+
   if (draft.scheduleMode === "interval") {
     const everyMs = Math.round(Number(draft.intervalMinutes) * 60_000);
+
     return { type: "interval", everyMs };
   }
+
   const selectedEveryDay = draft.weekdays.size === 0 || draft.weekdays.size === 7;
-  return {
-    type: "fixed_time",
-    timeOfDay: draft.timeOfDay,
-    ...(selectedEveryDay ? {} : { weekdays: [...draft.weekdays].toSorted() }),
-  };
+
+  return selectedEveryDay
+    ? { type: "fixed_time", timeOfDay: draft.timeOfDay }
+    : { type: "fixed_time", timeOfDay: draft.timeOfDay, weekdays: [...draft.weekdays].toSorted() };
 }
 
 export function taskToDraft(task: ScheduledTask): DraftState {
   const schedule = task.schedule;
   const filters = webhookFilterDrafts(schedule.type === "webhook" ? schedule.filters : undefined);
+
   const weekdays =
     schedule.type === "fixed_time" && schedule.weekdays && schedule.weekdays.length > 0
       ? new Set(schedule.weekdays)
       : new Set([0, 1, 2, 3, 4, 5, 6]);
+
   return {
     editingId: task.id,
     title: task.title,
@@ -384,17 +448,15 @@ export function moveDraftToThread(
 /** Leaves the thread but keeps the mode. Matches MCP: new threads stay out of the shared checkout. */
 export function unbindDraftFromThread(draft: DraftState): DraftState {
   if (!draft.threadId) return draft;
-  return {
-    ...draft,
-    threadId: "",
-    ...(draft.workspaceMode === "root"
-      ? { workspaceMode: "worktree" as const, startFromOrigin: true }
-      : {}),
-  };
+
+  return draft.workspaceMode === "root"
+    ? { ...draft, threadId: "", workspaceMode: "worktree" as const, startFromOrigin: true }
+    : { ...draft, threadId: "" };
 }
 
 export function changeDraftProject(draft: DraftState, projectId: string): DraftState {
   if (projectId === draft.projectId) return draft;
+
   return { ...unbindDraftFromThread(draft), projectId, baseRef: "", existingWorktreePath: "" };
 }
 
@@ -409,6 +471,7 @@ export function scheduledTaskDestinationThreads(
   },
 ): ReadonlyArray<EnvironmentThreadShell> {
   const search = target.query.trim().toLocaleLowerCase();
+
   return threads
     .filter(
       (thread) =>
@@ -434,8 +497,10 @@ export function scheduledTaskDefaultModel(
       entry.isAvailable &&
       entry.snapshot.auth.status !== "unauthenticated",
   );
+
   const configured = resolveProjectSettings(settings, project?.id ?? null, project).settings
     .defaultModelSelection;
+
   for (const selection of [configured, settings.defaultModelSelection]) {
     if (
       selection &&
@@ -447,12 +512,15 @@ export function scheduledTaskDefaultModel(
     )
       return selection;
   }
+
   const models = available.flatMap((entry) =>
     entry.models
       .filter((model) => !model.isLegacy)
       .map((model) => ({ instanceId: entry.instanceId, model })),
   );
+
   const fallback = models.find(({ model }) => model.isDefault) ?? models[0];
+
   return fallback ? { instanceId: fallback.instanceId, model: fallback.model.slug } : null;
 }
 
@@ -469,6 +537,7 @@ export function defaultScheduledTaskProjectId<
 >(scopedProjects: ReadonlyArray<TProject>, scope: ResolvedSettingsScope): ProjectId | "" {
   const open = scopedProjects.filter((project) => project.archivedAt == null);
   const scopedToProject = scope.kind === "project" || scope.kind === "checkout";
+
   return (
     (
       open.find((project) => project.pinnedAt != null) ??

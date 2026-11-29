@@ -1,9 +1,10 @@
-import { ThreadId } from "@t3tools/contracts";
+import { AssetResource, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveMediaSource } from "./mediaSource.ts";
 
 const threadId = ThreadId.make("thread-1");
+const MediaFileResource = AssetResource.members[1];
 
 describe("resolveMediaSource", () => {
   describe("direct URLs", () => {
@@ -41,6 +42,7 @@ describe("resolveMediaSource", () => {
     it("names a data URI by its kind, not its payload", () => {
       const href =
         "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=";
+
       expect(resolveMediaSource(href, { threadId, imageEmbed: true })).toMatchObject({
         kind: "image",
         name: "image",
@@ -74,7 +76,7 @@ describe("resolveMediaSource", () => {
         reference: { kind: "file", path },
         srcFragment: "",
         access: "environment",
-        resource: { _tag: "media-file", threadId, path },
+        resource: MediaFileResource.make({ threadId, path }),
       });
     });
 
@@ -92,7 +94,11 @@ describe("resolveMediaSource", () => {
         },
         srcFragment: "#mark",
         access: "environment",
-        resource: { _tag: "media-file", threadId, path: "/repo/screens/logo.svg", hostOnly: true },
+        resource: MediaFileResource.make({
+          threadId,
+          path: "/repo/screens/logo.svg",
+          hostOnly: true,
+        }),
       });
     });
 
@@ -105,7 +111,7 @@ describe("resolveMediaSource", () => {
         }),
       ).toMatchObject({
         access: "environment",
-        resource: { _tag: "media-file", path: "/repo/docs/logo.svg" },
+        resource: MediaFileResource.make({ threadId, path: "/repo/docs/logo.svg" }),
         reference: { relativePath: "docs/logo.svg" },
       });
     });

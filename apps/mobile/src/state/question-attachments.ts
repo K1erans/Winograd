@@ -8,6 +8,7 @@ export function questionAttachmentDraftPrefix(
 ): string {
   return `${environmentId}:question-${encodeURIComponent(JSON.stringify(threadId))}-`;
 }
+
 export function questionAttachmentDraftKey(
   environmentId: EnvironmentId,
   threadId: ThreadId,
@@ -16,11 +17,14 @@ export function questionAttachmentDraftKey(
 ): string {
   return `${questionAttachmentDraftPrefix(environmentId, threadId)}${encodeURIComponent(JSON.stringify([requestId, questionId]))}`;
 }
+
 export const questionAttachmentPreparationAtom = Atom.make<Record<string, number>>({}).pipe(
   Atom.keepAlive,
 );
+
 export function changeQuestionAttachmentPreparation(key: string, delta: number): void {
   const counts = appAtomRegistry.get(questionAttachmentPreparationAtom);
+
   if (delta < 0 && !(key in counts)) return;
   appAtomRegistry.set(questionAttachmentPreparationAtom, {
     ...counts,

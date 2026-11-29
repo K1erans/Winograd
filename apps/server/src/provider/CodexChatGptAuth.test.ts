@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off - Local mock OAuth server validates the browser callback boundary.
+import { Predicate } from "effect";
 import * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Scope from "effect/Scope";
@@ -32,8 +33,10 @@ const assertSameCallback = (actual: string | null, expected: string | null) => {
   assert.strictEqual(left.hostname, right.hostname);
   assert.strictEqual(left.pathname, right.pathname);
 };
+
 const environmentIds = new WeakMap<Map<string, Uint8Array>, EnvironmentId>();
 const instanceId = ProviderInstanceId.make("managed-codex-test");
+
 const makeHarnessFor = Effect.fnUntraced(function* (
   instanceId: ProviderInstanceId,
   bytes: Map<string, Uint8Array> = new Map(),
@@ -41,26 +44,35 @@ const makeHarnessFor = Effect.fnUntraced(function* (
 ) {
   const environmentId = environmentIds.get(bytes) ?? EnvironmentId.make(NodeCrypto.randomUUID());
   environmentIds.set(bytes, environmentId);
+
   const environment = ServerEnvironment.ServerEnvironmentIdentity.of({
     getEnvironmentId: Effect.succeed(environmentId),
   });
+
   const signingKeyFor = (kid: string) => {
     const pair = NodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+
     return {
       kid,
       privateKey: pair.privateKey,
       publicJwk: { ...pair.publicKey.export({ format: "jwk" }), kid, alg: "RS256", use: "sig" },
     };
   };
+
   let signingKey = signingKeyFor("test");
   let jwksRequests = 0;
   const untrustedKeys = NodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const signIdToken = (claims: Record<string, unknown>, privateKey: NodeCrypto.KeyObject) => {
-    const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+
+  const signIdToken = <Claims>(claims: Claims, privateKey: NodeCrypto.KeyObject) => {
+    const encode = <Value>(value: Value) =>
+      Buffer.from(JSON.stringify(value)).toString("base64url");
+
     const signingInput = `${encode({ alg: "RS256", kid: signingKey.kid })}.${encode(claims)}`;
     const signature = NodeCrypto.sign("sha256", Buffer.from(signingInput), privateKey);
+
     return `${signingInput}.${signature.toString("base64url")}`;
   };
+
   const secrets = ServerSecretStore.ServerSecretStore.of({
     get: (name) => Effect.sync(() => Option.fromUndefinedOr(bytes.get(name))),
     set: (name, value) =>
@@ -74,6 +86,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
     create: () => Effect.die("unused"),
     getOrCreateRandom: () => Effect.die("Host identity must come from the environment."),
   });
+
   let authorize: URL | undefined;
   let refreshes = 0;
   let revoked = false;
@@ -94,12 +107,14 @@ const makeHarnessFor = Effect.fnUntraced(function* (
   const authorizationRequests: URL[] = [];
   const callbackResponses: { body: string; headers: Headers }[] = [];
   let returnUrl = "http://localhost:7001/welcome";
+
   const server = yield* Effect.acquireRelease(
     Effect.promise(
       () =>
         new Promise<NodeHttp.Server>((resolve) => {
           const server = NodeHttp.createServer(async (request, response) => {
             response.setHeader("content-type", "application/json");
+
             if (request.url === "/discovery") {
               response.end(
                 JSON.stringify({
@@ -110,23 +125,31 @@ const makeHarnessFor = Effect.fnUntraced(function* (
                   revocation_endpoint: `${origin}/revoke`,
                 }),
               );
+
               return;
             }
+
             if (request.url === "/jwks") {
               jwksRequests += 1;
               response.end(JSON.stringify({ keys: [signingKey.publicJwk] }));
+
               return;
             }
+
             if (request.url === "/revoke") {
               let text = "";
+
               for await (const chunk of request) text += chunk.toString();
               revocations.push(new URLSearchParams(text));
               response.statusCode = revocationStatus;
               response.end();
+
               return;
             }
+
             if (request.url === "/token") {
               let text = "";
+
               for await (const chunk of request) text += chunk.toString();
               assert.strictEqual(
                 request.headers["content-type"],
@@ -137,18 +160,24 @@ const makeHarnessFor = Effect.fnUntraced(function* (
               assert.isFalse(body.has("client_secret"));
               assert.strictEqual(body.get("resource"), `${origin}/v1`);
               exchanges.push(body);
+
               if (body.get("grant_type") === "refresh_token") {
                 refreshes++;
+
                 if (transient) {
                   response.statusCode = 503;
                   response.end(JSON.stringify({ error: "temporarily_unavailable" }));
+
                   return;
                 }
+
                 if (revoked || refreshError) {
                   response.statusCode = 400;
                   response.end(JSON.stringify({ error: refreshError ?? "invalid_grant" }));
+
                   return;
                 }
+
                 response.end(
                   JSON.stringify({
                     access_token: `access-${refreshes}`,
@@ -158,18 +187,24 @@ const makeHarnessFor = Effect.fnUntraced(function* (
                     scope: grantScope,
                   }),
                 );
+
                 return;
               }
+
               if (codeError) {
                 response.statusCode = 400;
                 response.end(JSON.stringify({ error: codeError }));
+
                 return;
               }
+
               if (!authorize) {
                 response.statusCode = 400;
                 response.end("{}");
+
                 return;
               }
+
               assertSameCallback(
                 body.get("redirect_uri"),
                 authorize.searchParams.get("redirect_uri"),
@@ -180,6 +215,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
                   .digest("base64url"),
                 authorize.searchParams.get("code_challenge"),
               );
+
               const token = signIdToken(
                 {
                   nonce: invalidNonce ? "incorrect" : authorize.searchParams.get("nonce"),
@@ -194,6 +230,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
                 },
                 identityFailure === "signature" ? untrustedKeys.privateKey : signingKey.privateKey,
               );
+
               response.end(
                 JSON.stringify({
                   access_token: "initial-access",
@@ -204,11 +241,14 @@ const makeHarnessFor = Effect.fnUntraced(function* (
                   scope: grantScope,
                 }),
               );
+
               return;
             }
+
             response.statusCode = 404;
             response.end("{}");
           });
+
           server.listen(0, "127.0.0.1", () => resolve(server));
         }),
     ),
@@ -221,24 +261,30 @@ const makeHarnessFor = Effect.fnUntraced(function* (
           }),
       ),
   );
+
   const address = server.address();
-  if (!address || typeof address === "string") throw new Error("mock address");
+
+  if (!address || Predicate.isString(address)) throw new Error("mock address");
   origin = `http://127.0.0.1:${address.port}`;
+
   const analyticsEvents: {
     event: string;
-    properties: Readonly<Record<string, unknown>> | undefined;
+    properties: Parameters<AnalyticsService.AnalyticsService["Service"]["record"]>[1];
   }[] = [];
+
   const analytics = AnalyticsService.AnalyticsService.of({
     record: (event, properties) =>
       failAnalytics
         ? Effect.die("analytics unavailable")
         : Effect.sync(() => {
             analyticsEvents.push({ event, properties });
+
             return true;
           }),
     flush: Effect.void,
     recordOwners: () => Effect.void,
   });
+
   const auth = yield* makeCodexChatGptAuth({
     instanceId,
     discoveryUrl: `${origin}/discovery`,
@@ -248,12 +294,14 @@ const makeHarnessFor = Effect.fnUntraced(function* (
     Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
     Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
   );
+
   const phase = (phase: string) =>
     auth.controller.subscribe("owner").pipe(
       Stream.filter((state) => state.phase === phase),
       Stream.runHead,
       Effect.map(Option.getOrThrow),
     );
+
   const prepareCallback = (waiting: { authorizationUrl: string | null }) => {
     authorize = new URL(waiting.authorizationUrl!);
     authorizationRequests.push(authorize);
@@ -267,14 +315,18 @@ const makeHarnessFor = Effect.fnUntraced(function* (
           ? { client_id: "oaiapp_test" }
           : {}),
     }).toString();
+
     return callback;
   };
+
   const startRemote = (methodId?: string) =>
     Effect.gen(function* () {
       yield* auth.controller.start("owner", Effect.void, methodId, returnUrl, "client");
       const waiting = yield* phase("waiting");
+
       return { waiting, callbackUrl: prepareCallback(waiting).toString() };
     });
+
   const signInWithMethod = (methodId?: string) =>
     Effect.gen(function* () {
       yield* auth.controller.start("owner", Effect.void, methodId, returnUrl);
@@ -286,14 +338,18 @@ const makeHarnessFor = Effect.fnUntraced(function* (
         callbackResponses.push({ body: await response.text(), headers: response.headers });
       });
     });
+
   const seedExpired = Effect.gen(function* () {
     const stored = yield* auth.read;
     const record = Option.getOrThrow(stored);
+
     const store = yield* ProviderCredentialStore.make("codex-chatgpt", instanceId).pipe(
       Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
     );
+
     yield* store.set(new TextEncoder().encode(JSON.stringify({ ...record, expiresAt: 0 })));
   });
+
   return {
     auth,
     jwksRequests: () => jwksRequests,
@@ -320,6 +376,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
       Effect.promise(() => fetch(prepareCallback(state))),
     destination: Effect.gen(function* () {
       const destinationBytes = new Map<string, Uint8Array>();
+
       const destinationStore = ServerSecretStore.ServerSecretStore.of({
         ...secrets,
         get: (name) => Effect.sync(() => Option.fromUndefinedOr(destinationBytes.get(name))),
@@ -332,6 +389,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
             destinationBytes.delete(name);
           }),
       });
+
       const destination = yield* makeCodexChatGptAuth({
         instanceId,
         discoveryUrl: `${origin}/discovery`,
@@ -341,6 +399,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
         Effect.provideService(ServerSecretStore.ServerSecretStore, destinationStore),
         Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
       );
+
       return { auth: destination, bytes: destinationBytes };
     }),
     bindProfile: (expectedProfileKey: string) =>
@@ -377,6 +436,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
     storedRecords: () =>
       Array.from(bytes.entries()).flatMap(([, value]) => {
         const record = JSON.parse(new TextDecoder().decode(value));
+
         return record.sessions ?? [record];
       }),
     revocations,
@@ -417,7 +477,9 @@ const makeHarnessFor = Effect.fnUntraced(function* (
     },
   };
 });
+
 const makeHarness = makeHarnessFor(instanceId);
+
 const provision = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.scoped,
@@ -425,6 +487,7 @@ const provision = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       Layer.mergeAll(FetchHttpClient.layer, NodeServices.layer, NodePlatformCrypto.layer),
     ),
   );
+
 it.effect(
   "changing account registers a new user-owned client and then reuses that registration",
   () =>
@@ -460,6 +523,7 @@ it.effect(
       }),
     ),
 );
+
 it.effect.each(["identity", "sharing"] as const)(
   "failed account change preserves the original credentials and registration: %s",
   (failure) =>
@@ -470,6 +534,7 @@ it.effect.each(["identity", "sharing"] as const)(
         yield* h.phase("succeeded");
         const before = h.storedRecords();
         h.setCallbackClientId("oaiapp_other_account");
+
         if (failure === "identity") h.setInvalidNonce();
         else h.declineSharing();
         yield* h.changeAccount;
@@ -478,6 +543,7 @@ it.effect.each(["identity", "sharing"] as const)(
           h.authorizationRequests[1]!.searchParams.get("client_id"),
           "dynamic_agent_client",
         );
+
         if (failure === "sharing") {
           assert.deepEqual(
             Option.getOrThrow(yield* h.auth.read),
@@ -488,15 +554,18 @@ it.effect.each(["identity", "sharing"] as const)(
       }),
     ),
 );
+
 it.effect("reauthorizes on an available port when the original callback port is occupied", () =>
   provision(
     Effect.gen(function* () {
       const h = yield* makeHarness;
       yield* h.signIn;
       yield* h.phase("succeeded");
+
       const port = Number(
         new URL(h.authorizationRequests[0]!.searchParams.get("redirect_uri")!).port,
       );
+
       yield* Effect.acquireRelease(
         Effect.promise(
           () =>
@@ -520,6 +589,7 @@ it.effect("reauthorizes on an available port when the original callback port is 
     }),
   ),
 );
+
 it.effect("reauthorizes a registration without persisting its original port", () =>
   provision(
     Effect.gen(function* () {
@@ -528,11 +598,14 @@ it.effect("reauthorizes a registration without persisting its original port", ()
       yield* h.signIn;
       yield* h.phase("succeeded");
       yield* h.auth.revoke;
+
       for (const [key, value] of bytes) {
         const record = JSON.parse(new TextDecoder().decode(value));
+
         if (record.profiles)
           bytes.set(key, new TextEncoder().encode(JSON.stringify({ clientId: "oaiapp_test" })));
       }
+
       yield* h.signIn;
       yield* h.phase("succeeded");
       assert.strictEqual(h.authorizationRequests[1]!.searchParams.get("client_id"), "oaiapp_test");
@@ -569,6 +642,7 @@ it.effect(
       }),
     ),
 );
+
 it.effect(
   "emits the guide's first-time authorization request and fresh reauthorization values",
   () =>
@@ -615,9 +689,11 @@ it.effect(
         assert.strictEqual(callback.hostname, "127.0.0.1");
         assert.strictEqual(callback.pathname, "/auth/callback");
         assert.isAbove(Number(callback.port), 0);
+
         for (const key of ["state", "nonce", "code_challenge"]) {
           assert.match(first.searchParams.get(key)!, /^[A-Za-z0-9_-]{43}$/u);
         }
+
         assert.notStrictEqual(first.searchParams.get("state"), first.searchParams.get("nonce"));
         const originalIdToken = Option.getOrThrow(yield* h.auth.read).idToken;
         yield* h.signIn;
@@ -643,9 +719,11 @@ it.effect(
             "id_token_hint",
           ].sort(),
         );
+
         for (const key of ["state", "nonce", "code_challenge"]) {
           assert.notStrictEqual(first.searchParams.get(key), second.searchParams.get(key));
         }
+
         yield* h.auth.controller.logout(Effect.void);
         yield* h.signIn;
         yield* h.phase("succeeded");
@@ -680,6 +758,7 @@ it.effect(
       }),
     ),
 );
+
 it.effect(
   "returns to the initiating client only after sign-in has verified and saved credentials",
   () =>
@@ -709,6 +788,7 @@ it.effect(
       }),
     ),
 );
+
 it.effect(
   "does not redirect to an arbitrary return URL or claim success after verification fails",
   () =>
@@ -727,6 +807,7 @@ it.effect(
       }),
     ),
 );
+
 it.effect(
   "verifies registration, PKCE, identity and persists rotating refresh before concurrent access",
   () =>
@@ -738,9 +819,11 @@ it.effect(
         assert.strictEqual(Option.getOrThrow(yield* h.auth.read).subject, "user-test");
         assert.strictEqual(h.exchanges[0]?.get("client_id"), "oaiapp_test");
         yield* h.seedExpired;
+
         const records = yield* Effect.all([h.auth.access, h.auth.access], {
           concurrency: "unbounded",
         });
+
         assert.strictEqual(h.refreshes(), 1);
         assert.strictEqual(records[0].accessToken, "access-1");
         assert.strictEqual(records[1].refreshToken, "refresh-1");
@@ -750,6 +833,7 @@ it.effect(
       }),
     ),
 );
+
 it.effect("rejects invalid ID token nonce without saving credentials", () =>
   provision(
     Effect.gen(function* () {
@@ -761,6 +845,7 @@ it.effect("rejects invalid ID token nonce without saving credentials", () =>
     }),
   ),
 );
+
 it.effect("retains identity after declined sharing but never admits inference", () =>
   provision(
     Effect.gen(function* () {
@@ -775,6 +860,7 @@ it.effect("retains identity after declined sharing but never admits inference", 
     }),
   ),
 );
+
 it.effect("clears revoked refresh credentials and does not replay them", () =>
   provision(
     Effect.gen(function* () {
@@ -840,9 +926,11 @@ it.effect(
             lastClientId: "oaiapp_test",
           },
         ]);
+
         const disconnected = yield* h.auth.controller
           .subscribe("owner")
           .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+
         assert.include(
           disconnected.methods!.find((method) => method.id === "chatgpt")!.description!,
           "hidden@example.test",
@@ -893,6 +981,7 @@ it.effect("rejects mismatched callback state and keeps waiting for the real redi
     }),
   ),
 );
+
 it.effect.each(["issuer", "audience", "signature"] as const)(
   "rejects ID token %s verification before saving tokens or registration",
   (invalidClaim) =>
@@ -908,6 +997,7 @@ it.effect.each(["issuer", "audience", "signature"] as const)(
       }),
     ),
 );
+
 it.effect.each([
   { revoked: false, label: "without changing the current account" },
   { revoked: true, label: "after token removal" },
@@ -917,6 +1007,7 @@ it.effect.each([
       const h = yield* makeHarness;
       yield* h.signIn;
       yield* h.phase("succeeded");
+
       if (revoked) yield* h.auth.revoke;
       const before = h.storedRecords();
       h.setCallbackClientId("oaiapp_untrusted_callback");
@@ -977,6 +1068,7 @@ it.effect(
       );
       const wrongPort = new URL(callbackUrl);
       wrongPort.port = wrongPort.port === "65535" ? "65534" : "65535";
+
       for (const invalid of [
         wrongPort.toString(),
         callbackUrl.replace("/auth/callback", "/other"),
@@ -992,6 +1084,7 @@ it.effect(
           }),
         );
       }
+
       assert.strictEqual(harness.exchanges.length, 0);
       assert.isTrue(Option.isNone(yield* harness.auth.read));
       yield* harness.auth.controller.complete("owner", { flowId: waiting.flowId!, callbackUrl });
@@ -1082,6 +1175,7 @@ it.effect.each([
       const h = yield* makeHarness;
       yield* h.signIn;
       yield* h.phase("succeeded");
+
       if (disconnected) yield* h.auth.controller.logout(Effect.void);
       const before = h.storedRecords();
       h.setIdentity("another-user", "another@example.test");
@@ -1138,8 +1232,10 @@ it.effect("preserves legacy profiles with the same email and subject", () =>
       yield* h.signIn;
       yield* h.phase("succeeded");
       const redirectUri = h.authorizationRequests[0]!.searchParams.get("redirect_uri");
+
       for (const [key, value] of bytes) {
         const record = JSON.parse(new TextDecoder().decode(value));
+
         if (record.profiles)
           bytes.set(
             key,
@@ -1154,12 +1250,15 @@ it.effect("preserves legacy profiles with the same email and subject", () =>
             ),
           );
       }
+
       const restarted = yield* makeHarnessFor(instanceId, bytes);
+
       const state = yield* restarted.auth.controller.subscribe("owner").pipe(
         Stream.filter((state) => state.methods != null),
         Stream.runHead,
         Effect.map(Option.getOrThrow),
       );
+
       assert.deepEqual(
         state
           .methods!.filter((method) => method.id.startsWith("chatgpt-profile:"))
@@ -1209,14 +1308,17 @@ it.effect(
         yield* first.signIn;
         yield* first.phase("succeeded");
         const redirectUri = first.authorizationRequests[0]!.searchParams.get("redirect_uri");
+
         for (const [key, value] of bytes) {
           const saved = JSON.parse(new TextDecoder().decode(value));
+
           if (saved.profiles)
             bytes.set(
               key,
               new TextEncoder().encode(JSON.stringify({ clientId: "oaiapp_test", redirectUri })),
             );
         }
+
         yield* first.auth.revoke;
         assert.deepEqual(first.storedRecords(), [
           {
@@ -1394,10 +1496,12 @@ it.effect.each([false, true])(
     provision(
       Effect.gen(function* () {
         const h = yield* makeHarness;
+
         if (authenticated) {
           yield* h.signIn;
           yield* h.phase("succeeded");
         }
+
         const credentials = yield* h.auth.read;
         h.setCallbackClientId("oaiapp_failed");
         h.setCodeError("invalid_grant");
@@ -1433,6 +1537,7 @@ it.effect.each([false, true])(
         yield* restarted.controller.refreshMethods!;
         const state = yield* restarted.controller.subscribe("owner").pipe(Stream.runHead);
         assert.deepEqual(Option.getOrThrow(state).methods, last.methods);
+
         if (authenticated) {
           assert.isFalse(
             last.methods!.find((method) => method.id === "chatgpt-profile:oaiapp_test")?.canRemove,
@@ -1440,6 +1545,7 @@ it.effect.each([false, true])(
           yield* Effect.flip(h.auth.controller.removeMethod!("chatgpt-profile:oaiapp_test"));
           yield* h.auth.controller.logout(Effect.void);
         }
+
         h.setCodeError(undefined);
         h.setCallbackClientId("oaiapp_test");
         yield* h.signIn;
@@ -1482,9 +1588,11 @@ it.effect(
         yield* h.phase("succeeded");
         const replacement = yield* h.recreateAuth;
         yield* h.seedExpired;
+
         const records = yield* Effect.all([h.auth.access, replacement.access], {
           concurrency: "unbounded",
         });
+
         assert.strictEqual(h.refreshes(), 1);
         assert.strictEqual(records[0].refreshToken, "refresh-1");
         assert.deepEqual(records[0], records[1]);
@@ -1501,8 +1609,10 @@ it.effect(
         const h = yield* makeHarnessFor(instanceId, bytes);
         yield* h.signIn;
         yield* h.phase("succeeded");
+
         for (const [key, value] of bytes) {
           const record = JSON.parse(new TextDecoder().decode(value));
+
           if (record.profiles)
             bytes.set(
               key,
@@ -1517,6 +1627,7 @@ it.effect(
               ),
             );
         }
+
         h.setCallbackClientId("oaiapp_migrated");
         h.setIdentity("new-client-subject", "hidden@example.test");
         yield* h.signIn;
@@ -1555,6 +1666,7 @@ it.effect("primary completes OAuth and destination imports and owns the refresh 
       const destination = yield* h.destination;
       const before = h.bytes.size;
       const waiting = yield* Deferred.make<{ authorizationUrl: string | null }>();
+
       const transferred = yield* h.handoff(null).pipe(
         Stream.tap((state) =>
           state.phase === "auth" && state.state.phase === "waiting"
@@ -1566,19 +1678,23 @@ it.effect("primary completes OAuth and destination imports and owns the refresh 
         Effect.map(Option.getOrThrow),
         Effect.forkChild,
       );
+
       yield* h.finishCallback(yield* Deferred.await(waiting));
       const result = yield* Fiber.join(transferred);
       assert.strictEqual(result.phase, "finished");
+
       if (result.phase !== "finished") return;
       assert.strictEqual(h.bytes.size, before);
       assert.isTrue(Option.isNone(yield* h.auth.read));
       let stopped = false;
+
       const imported = yield* destination.auth.controller.importProfile!(
         result.profile,
         Effect.sync(() => {
           stopped = true;
         }),
       );
+
       assert.isTrue(stopped);
       assert.strictEqual(imported.phase, "succeeded");
       assert.deepStrictEqual(
@@ -1605,6 +1721,7 @@ it.effect("primary completes OAuth and destination imports and owns the refresh 
       const reconnect = yield* destination.auth.controller.reconnectProfile!("chatgpt");
       assert.strictEqual(reconnect?.idTokenHint, result.profile.credentials.idToken);
       assert.isFalse("refreshToken" in reconnect!);
+
       const store = yield* ProviderCredentialStore.make("codex-chatgpt", instanceId).pipe(
         Effect.provideService(
           ServerSecretStore.ServerSecretStore,
@@ -1620,6 +1737,7 @@ it.effect("primary completes OAuth and destination imports and owns the refresh 
           }),
         ),
       );
+
       yield* store.set(new TextEncoder().encode(JSON.stringify({ ...saved, expiresAt: 0 })));
       yield* destination.auth.access;
       assert.strictEqual(
@@ -1644,6 +1762,7 @@ it.effect("transferred profiles reject mismatched identities without overwriting
       const destination = yield* h.destination;
       yield* destination.auth.controller.importProfile!(profile, Effect.void);
       const original = Option.getOrThrow(yield* destination.auth.read);
+
       for (const credentials of [
         { ...profile.credentials, subject: "wrong-user" },
         { ...profile.credentials, clientId: "oaiapp_wrong" },
@@ -1655,6 +1774,7 @@ it.effect("transferred profiles reject mismatched identities without overwriting
           { ...profile, credentials },
           Effect.void,
         ).pipe(Effect.result);
+
         assert.strictEqual(result._tag, "Failure");
         assert.deepEqual(Option.getOrThrow(yield* destination.auth.read), original);
       }
@@ -1670,6 +1790,7 @@ it.effect("primary handoff reuses the selected registration and ID token hint", 
       yield* h.phase("succeeded");
       const profile = yield* h.auth.controller.reconnectProfile!("chatgpt");
       const waiting = yield* Deferred.make<{ authorizationUrl: string | null }>();
+
       const resultFiber = yield* h.handoff(profile).pipe(
         Stream.tap((state) =>
           state.phase === "auth" && state.state.phase === "waiting"
@@ -1679,6 +1800,7 @@ it.effect("primary handoff reuses the selected registration and ID token hint", 
         Stream.runCollect,
         Effect.forkChild,
       );
+
       const state = yield* Deferred.await(waiting);
       const url = new URL(state.authorizationUrl!);
       assert.strictEqual(url.searchParams.get("client_id"), profile!.clientId);
@@ -1699,6 +1821,7 @@ it.effect(
       Effect.gen(function* () {
         const h = yield* makeHarness;
         const waiting = yield* Deferred.make<{ authorizationUrl: string | null }>();
+
         const flow = yield* h.handoff(null).pipe(
           Stream.tap((state) =>
             state.phase === "auth" && state.state.phase === "waiting"
@@ -1708,17 +1831,21 @@ it.effect(
           Stream.runDrain,
           Effect.forkChild,
         );
+
         const state = yield* Deferred.await(waiting);
         yield* Fiber.interrupt(flow);
+
         const callback = new URL(
           new URL(state.authorizationUrl!).searchParams.get("redirect_uri")!,
         );
+
         const rejected = yield* Effect.promise(() =>
           fetch(callback).then(
             () => false,
             () => true,
           ),
         );
+
         assert.isTrue(rejected);
         assert.isTrue(Option.isNone(yield* h.auth.read));
       }),
@@ -1736,6 +1863,7 @@ it.effect("telemetry failures do not fail a verified ChatGPT sign-in", () =>
     }),
   ),
 );
+
 it.effect("a running session renews its bound profile but refuses a replacement sign-in", () =>
   provision(
     Effect.gen(function* () {
@@ -1746,9 +1874,11 @@ it.effect("a running session renews its bound profile but refuses a replacement 
       const first = yield* h.bindProfile(profileKey);
       const second = yield* h.bindProfile(profileKey);
       yield* h.seedExpired;
+
       const renewed = yield* Effect.all([first.access, second.access], {
         concurrency: "unbounded",
       });
+
       assert.equal(h.refreshes(), 1);
       assert.equal(renewed[0].accessToken, "access-1");
       assert.deepEqual(renewed[0], renewed[1]);
@@ -1775,6 +1905,7 @@ const makeRenewalBroker = Effect.gen(function* () {
   const oauthRelease = yield* Deferred.make<void>();
   let pauseOAuth = false;
   const refreshTokens: string[] = [];
+
   const credentials = {
     clientId: "oaiapp_broker",
     subject: "broker-user",
@@ -1786,7 +1917,9 @@ const makeRenewalBroker = Effect.gen(function* () {
     earliestRefreshAt: null,
     scopes: ["chatgpt.tokens.use.direct"],
   };
+
   const environmentId = EnvironmentId.make("00000000-0000-4000-8000-000000000001");
+
   const http = HttpClient.make((request) =>
     Effect.gen(function* () {
       if (request.url.endsWith("openid-configuration")) {
@@ -1800,13 +1933,20 @@ const makeRenewalBroker = Effect.gen(function* () {
           }),
         );
       }
+
       assert.equal(request.url, "https://auth.openai.com/token");
       assert.equal(request.body._tag, "Uint8Array");
-      if (request.body._tag !== "Uint8Array") return yield* Effect.die("Missing refresh body");
+
+      if (!Predicate.isTagged(request.body, "Uint8Array")) {
+        return yield* Effect.die("Missing refresh body");
+      }
+
       const body = new URLSearchParams(new TextDecoder().decode(request.body.body));
       refreshTokens.push(body.get("refresh_token")!);
       yield* Deferred.succeed(oauthEntered, undefined);
+
       if (pauseOAuth) yield* Deferred.await(oauthRelease);
+
       return HttpClientResponse.fromWeb(
         request,
         Response.json({
@@ -1819,6 +1959,7 @@ const makeRenewalBroker = Effect.gen(function* () {
       );
     }),
   );
+
   return yield* Effect.gen(function* () {
     const store = yield* ProviderCredentialStore.make("codex-chatgpt", instanceId);
     yield* store.set(new TextEncoder().encode(JSON.stringify(credentials)));
@@ -1830,6 +1971,7 @@ const makeRenewalBroker = Effect.gen(function* () {
     const broker = Context.get(context, CodexManagedTokenBroker.CodexManagedTokenBroker);
     const endpoint = yield* broker.endpoint;
     yield* Effect.addFinalizer(() => Deferred.succeed(oauthRelease, undefined));
+
     return {
       auth,
       store,
@@ -1852,7 +1994,7 @@ const makeRenewalBroker = Effect.gen(function* () {
   );
 });
 
-const brokerClient = (endpoint: string, request: unknown) =>
+const brokerClient = <Request>(endpoint: string, request: Request) =>
   Effect.acquireRelease(
     Effect.callback<{ socket: NodeNet.Socket; response: Promise<string> }, Error>((resume) => {
       const socket = NodeNet.createConnection(endpoint);
@@ -1868,12 +2010,14 @@ const brokerClient = (endpoint: string, request: unknown) =>
         socket.write(JSON.stringify(request) + "\n");
         resume(Effect.succeed({ socket, response }));
       });
+
       return Effect.sync(() => {
         if (socket.connecting) socket.destroy();
       });
     }),
     ({ socket }) => Effect.sync(() => socket.destroy()),
   );
+
 const provideBroker = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.scoped,

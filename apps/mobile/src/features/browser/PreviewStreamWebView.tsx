@@ -43,6 +43,16 @@ import {
   type PreviewStreamConfiguration,
 } from "./preview-stream-document";
 
+declare global {
+  interface FormData {
+    /** React Native uploads a local file from this descriptor in place of a Blob. */
+    append(
+      name: string,
+      value: { readonly uri: string; readonly name: string; readonly type: string },
+    ): void;
+  }
+}
+
 export interface PreviewStreamRef {
   readonly command: (input: PreviewStreamInput) => void;
   readonly paste: () => void;
@@ -73,28 +83,33 @@ type NativeStreamBridge = {
 
 async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean) {
   const body = new FormData();
+
   if (pick) {
     const { getDocumentAsync } = await import("expo-document-picker");
     const endHandoff = beginForegroundHandoff();
     let result: Awaited<ReturnType<typeof getDocumentAsync>>;
+
     try {
       result = await getDocumentAsync({ multiple: chooser.multiple, copyToCacheDirectory: true });
     } finally {
       endHandoff();
     }
+
     for (const asset of result.canceled ? [] : result.assets) {
       body.append("file", {
         uri: asset.uri,
         name: asset.name,
         type: asset.mimeType ?? "application/octet-stream",
-      } as unknown as Blob);
+      });
     }
   }
+
   const response = await fetch(chooser.uploadUrl, {
     method: "POST",
     body,
     credentials: chooser.credentials ? "include" : "omit",
   });
+
   if (!response.ok) throw new Error((await response.text()) || m(msg("The upload was refused.")));
 }
 
@@ -129,6 +144,7 @@ export function PreviewStreamWebView(
 ) {
   const { access, error, refresh, retryAfter } = usePreviewStreamAccess(props.environmentId);
   const gt = useGT();
+
   if (access && !props.paused) {
     return (
       <AuthorizedPreviewStream
@@ -139,6 +155,7 @@ export function PreviewStreamWebView(
       />
     );
   }
+
   return (
     <View
       className={
@@ -176,13 +193,16 @@ function AuthorizedPreviewStream({
   const gt = useGT();
   const [attempt, setAttempt] = useState(0);
   const [previousAccess, setPreviousAccess] = useState(props.access);
+
   // Wait for refreshed access, including cookie credentials with unchanged JSON.
   if (props.access !== previousAccess) {
     setPreviousAccess(props.access);
     setAttempt((current) => current + 1);
   }
+
   const processRetried = useRef(false);
   const unauthorized = useRef(0);
+
   const configuration = JSON.stringify({
     access: props.access,
     threadId: props.threadId,
@@ -196,6 +216,7 @@ function AuthorizedPreviewStream({
       pictureInPictureUnavailable: gt("Picture in picture is unavailable."),
     },
   } satisfies PreviewStreamConfiguration);
+
   return (
     <PreviewStreamDocumentView
       key={`${attempt}:${configuration}`}
@@ -204,8 +225,10 @@ function AuthorizedPreviewStream({
       configuration={configuration}
       onUnauthorized={() => {
         const refusals = ++unauthorized.current;
+
         if (refusals >= MAX_REFUSALS) return false;
         props.onRefused(refusals === 1 ? 0 : 1_000 * 2 ** (refusals - 1));
+
         return true;
       }}
       onRetry={() => {
@@ -221,6 +244,7 @@ function AuthorizedPreviewStream({
         if (processRetried.current) return false;
         processRetried.current = true;
         setAttempt((current) => current + 1);
+
         return true;
       }}
     />
@@ -266,8 +290,10 @@ function PreviewStreamDocumentView({
   const [promptText, setPromptText] = useState("");
   const [password, setPassword] = useState("");
   const [fileChooser, setFileChooser] = useState<PreviewStreamFileChooser | null>(null);
+
   const answerFileChooser = (pick: boolean) => {
     const chooser = fileChooser;
+
     if (!chooser) return;
     setFileChooser(null);
     void sendFilesToPage(chooser, pick).catch((cause: unknown) =>
@@ -277,11 +303,14 @@ function PreviewStreamDocumentView({
       ),
     );
   };
+
   const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
+
   const command = (input: PreviewStreamInput) =>
     webView.current?.injectJavaScript(
       `window.T3PreviewStream?.command(${JSON.stringify(input)}); true;`,
     );
+
   // Reads here rather than in the screen: a tab switch during the iOS paste prompt unmounts
   // this view and nulls its WebView ref, so the text can never type into another tab.
   const paste = () =>
@@ -291,11 +320,13 @@ function PreviewStreamDocumentView({
       },
       () => Dialog.alert(m(msg("Could not read the clipboard"))),
     );
+
   const clearBootstrapTimer = () => {
     if (bootstrapTimer.current === null) return;
     clearTimeout(bootstrapTimer.current);
     bootstrapTimer.current = null;
   };
+
   const fail = (message: string) => {
     if (!active.current || failed.current) return;
     failed.current = true;
@@ -309,19 +340,23 @@ function PreviewStreamDocumentView({
     setError(message);
     setStatus("error");
   };
+
   const bootstrapTimedOut = useEffectEvent(() =>
     fail(m(msg("Browser viewer could not start. Reconnect to try again."))),
   );
+
   const streamEnded = useEffectEvent(() => {
     onStreamingChange?.(false);
     onControl?.(null);
   });
+
   // The stream lives exactly as long as this view.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the bootstrap timeout and stops the WebView stream when this view unmounts
   useLayoutEffect(() => {
     active.current = true;
     const view = webView.current;
     bootstrapTimer.current = setTimeout(bootstrapTimedOut, 15_000);
+
     return () => {
       if (bootstrapTimer.current !== null) clearTimeout(bootstrapTimer.current);
       bootstrapTimer.current = null;
@@ -330,6 +365,7 @@ function PreviewStreamDocumentView({
       streamEnded();
     };
   }, []);
+
   const source = {
     html: previewStreamDocument(
       configuration,
@@ -338,16 +374,20 @@ function PreviewStreamDocumentView({
     ),
     baseUrl: Platform.OS === "android" ? "https://localhost/" : "file:///",
   };
+
   useImperativeHandle(ref, () => ({
     command,
     paste,
     togglePictureInPicture: () =>
       webView.current?.injectJavaScript("window.T3PreviewStream?.pictureInPicture(); true;"),
   }));
+
   const processTerminated = () => {
     if (!active.current || failed.current) return;
+
     if (!onRecoverProcess()) fail(m(msg("Browser viewer stopped. Reconnect to try again.")));
   };
+
   return (
     <View className="flex-1" style={{ backgroundColor: background }}>
       {/* With control, the bar's menu offers releasing it, so the row would only take space. */}
@@ -391,69 +431,90 @@ function PreviewStreamDocumentView({
           onMessage={(event) => {
             if (!active.current || failed.current) return;
             const message = previewStreamMessage(event.nativeEvent.data);
+
             if (message === null) return;
+
             switch (message.type) {
               case "control": {
                 setControl(message);
+
                 if (message.controller !== "you") setSelectMenu(null);
                 const previousDialog = dialogRef.current;
                 dialogRef.current = message.dialog;
                 setPromptText((draft) => previewPromptText(previousDialog, message.dialog, draft));
                 setPassword((draft) => previewPromptText(previousDialog, message.dialog, draft));
                 onControl?.(message);
+
                 return;
               }
+
               case "unauthorized":
                 if (!onUnauthorized()) {
                   fail(
                     m(msg("This session can't open the browser stream. Reconnect to try again.")),
                   );
                 }
+
                 return;
               case "gone":
                 setGone(true);
                 fail(m(msg("This tab was closed.")));
                 onGone?.();
+
                 return;
               case "hostSetup":
                 setHostSetup({ need: message.need, command: message.command });
                 fail(previewStreamHostSetupMessage(message, m));
+
                 return;
               case "viewport":
                 onViewport?.(message);
+
                 return;
               case "scroll":
                 onScrollDirection?.(message.direction);
+
                 return;
               case "clipboard":
                 void Clipboard.setStringAsync(message.text).catch(() => undefined);
+
                 return;
               case "download":
                 offerDownload(message);
+
                 return;
               case "fileChooser":
                 setFileChooser(message.chooser);
+
                 return;
               case "selectMenu":
                 setSelectMenu(message.menu);
+
                 return;
               case "pictureInPicture":
                 onPictureInPicture?.(message, message.detail);
+
                 return;
               case "status":
                 if (message.status !== "connecting") clearBootstrapTimer();
+
                 if (message.status === "error") {
                   fail(message.detail ?? m(msg("Browser stream failed.")));
+
                   return;
                 }
+
                 setStatus(message.status);
+
                 if (message.status === "connecting") {
                   // Dialogs may have closed and reopened while this viewer was disconnected.
                   dialogRef.current = null;
                   setControl(null);
                   onControl?.(null);
                 }
+
                 onStreamingChange?.(message.status === "streaming");
+
                 if (message.status === "streaming") onStreaming();
             }
           }}
@@ -572,20 +633,22 @@ function PreviewStreamDocumentView({
                 <Button
                   label={gt("Accept", { $context: "accepts a page dialog" })}
                   tone="secondary"
-                  onPress={() =>
-                    command({
-                      type: "dialog",
-                      accept: true,
-                      ...(control.dialog?.type === "prompt" ? { promptText } : {}),
-                      ...(control.dialog?.type === "auth"
+                  onPress={() => {
+                    const dialog = control.dialog;
+                    const accept = { type: "dialog" as const, accept: true };
+                    const prompted = dialog?.type === "prompt" ? { ...accept, promptText } : accept;
+
+                    command(
+                      dialog?.type === "auth"
                         ? {
-                            authChallengeId: control.dialog.authChallengeId,
+                            ...prompted,
+                            authChallengeId: dialog.authChallengeId,
                             username: promptText,
                             password,
                           }
-                        : {}),
-                    })
-                  }
+                        : prompted,
+                    );
+                  }}
                 />
               </View>
             </>

@@ -11,12 +11,14 @@ import {
 describe("mobile provider catalog refresh", () => {
   it("requests model discovery for the selected environment and deduplicates pending taps", async () => {
     let resolveRefresh: ((value: "refreshed") => void) | undefined;
+
     const refreshProviders = vi.fn(
       () =>
         new Promise<"refreshed">((resolve) => {
           resolveRefresh = resolve;
         }),
     );
+
     const refresh = createProviderCatalogRefreshRunner(refreshProviders);
     const environmentId = EnvironmentId.make("environment-mobile");
 

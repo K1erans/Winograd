@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 
 import { resetBrowserHistoryForTests, useBrowserHistoryStore } from "./browserHistoryStore";
@@ -9,7 +10,7 @@ const oldEntry = { url: "http://example.test/removed", lastVisitedAt: 1 };
 const otherEntry = { url: "http://example.test/other", lastVisitedAt: 2 };
 const page = { url: "http://localhost:3000/page", lastVisitedAt: 3, title: "Page" };
 
-function storedHistory(): unknown {
+function storedHistory(): Schema.Json | undefined {
   return JSON.parse(localStorage.getItem(storageKey) ?? "null")?.state;
 }
 
@@ -22,11 +23,12 @@ function openHistoryFixture(disposables: DisposableStack) {
       disposables.defer(() => db.close());
       resolve(db);
     };
+
     request.onerror = () => reject(request.error);
   });
 }
 
-function readHistoryFixture(db: IDBDatabase): Promise<unknown> {
+function readHistoryFixture(db: IDBDatabase): Promise<Schema.Json | undefined> {
   return new Promise((resolve, reject) => {
     const request = db.transaction("history").objectStore("history").get(storageKey);
     request.onsuccess = () => resolve(request.result);
@@ -34,7 +36,7 @@ function readHistoryFixture(db: IDBDatabase): Promise<unknown> {
   });
 }
 
-function writeHistoryFixture(db: IDBDatabase, state: unknown): Promise<void> {
+function writeHistoryFixture(db: IDBDatabase, state: Schema.Json): Promise<void> {
   return new Promise((resolve, reject) => {
     const transaction = db.transaction("history", "readwrite");
     transaction.objectStore("history").put(state, storageKey);
@@ -79,6 +81,7 @@ it.each([
   },
 ])("$name", async ({ change, expected }) => {
   await resetHistoryFixture();
+
   try {
     using fixture = new DisposableStack();
     const db = await openHistoryFixture(fixture);
@@ -112,6 +115,7 @@ it.each([
 
 it("refreshes the open history when another document adds a visit", async () => {
   await resetHistoryFixture();
+
   try {
     localStorage.setItem(
       storageKey,
@@ -132,6 +136,7 @@ it("refreshes the open history when another document adds a visit", async () => 
 
 it("bounds saved thread mappings while keeping live registrations", async () => {
   await resetHistoryFixture();
+
   const mappings = Object.fromEntries(
     Array.from({ length: 100 }, (_, index) => [`env:thread-${index}`, "a"]),
   );
@@ -169,9 +174,11 @@ it("bounds saved thread mappings while keeping live registrations", async () => 
 async function openHistoryDocument() {
   const source = new URL("./browserHistoryStore.ts", import.meta.url);
   source.searchParams.set("document", randomUUID());
+
   const module: typeof import("./browserHistoryStore") = await import(
     /* @vite-ignore */ source.href
   );
+
   return module.useBrowserHistoryStore;
 }
 
@@ -195,6 +202,7 @@ it("moves the legacy snapshot into the shared database", async () => {
     storageKey,
     JSON.stringify({ state: { byProjectKey: { a: [page] } }, version: 1 }),
   );
+
   try {
     const first = await openHistoryDocument();
     await vi.waitFor(() => expect(first.getState().byProjectKey).toEqual({ a: [page] }));
@@ -217,6 +225,7 @@ it("persists new visits from an open document after its history database is dele
     storageKey,
     JSON.stringify({ state: { byProjectKey: { a: [page] } }, version: 1 }),
   );
+
   try {
     const first = await openHistoryDocument();
     await vi.waitFor(() => expect(first.getState().byProjectKey).toEqual({ a: [page] }));
@@ -240,6 +249,7 @@ it("keeps overlapping visits from independent documents", async () => {
     storageKey,
     JSON.stringify({ state: { byProjectKey: { a: [page] } }, version: 1 }),
   );
+
   try {
     const [first, second] = await Promise.all([openHistoryDocument(), openHistoryDocument()]);
     first.getState().recordVisit("a", oldEntry.url, oldEntry.lastVisitedAt);
@@ -261,6 +271,7 @@ it("keeps overlapping visits from independent documents", async () => {
 
 it("keeps visits saved while IndexedDB could not open", async () => {
   await resetHistoryFixture();
+
   try {
     using fixture = new DisposableStack();
     const db = await openHistoryFixture(fixture);
@@ -270,6 +281,7 @@ it("keeps visits saved while IndexedDB could not open", async () => {
         throw new Error("blocked");
       },
     });
+
     try {
       const offline = await openHistoryDocument();
       offline.getState().recordVisit("b", otherEntry.url, otherEntry.lastVisitedAt);

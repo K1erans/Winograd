@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { resolveMarkdownMediaPreview } from "./markdownMedia";
 import { resolveMarkdownLinkPresentation } from "./markdownLinks";
+import { assetResource } from "./assetResource";
 
 const input = {
   environmentId: EnvironmentId.make("environment-1"),
@@ -56,7 +57,7 @@ describe("resolveMarkdownMediaPreview", () => {
     expect(resolveMarkdownMediaPreview(path, input)).toMatchObject({
       kind: "video",
       source: {
-        resource: { _tag: "media-file", threadId: input.threadId, path },
+        resource: assetResource["media-file"]({ threadId: input.threadId, path }),
         actionsSource: { resource: { _tag: "media-file", path } },
       },
     });
@@ -76,16 +77,18 @@ describe("resolveMarkdownMediaPreview", () => {
       expect(
         resolveMarkdownMediaPreview(href, { ...input, threadId: undefined })?.source,
       ).toMatchObject({
-        resource: { _tag: "draft-workspace-file", cwd: "/repo", path: `/repo/${href}` },
+        resource: assetResource["draft-workspace-file"]({ cwd: "/repo", path: `/repo/${href}` }),
       });
     },
   );
 
   it("keeps captured host media unavailable while allowing direct media", () => {
     const captured = { ...input, captured: true };
+
     for (const href of ["./image.png", "./clip.mp4", "./report.pdf", "./sound.mp3"]) {
       expect(resolveMarkdownMediaPreview(href, captured)).toBeNull();
     }
+
     expect(resolveMarkdownMediaPreview("https://cdn.example.com/report.pdf", captured)?.kind).toBe(
       "pdf",
     );
@@ -101,7 +104,7 @@ describe("resolveMarkdownMediaPreview", () => {
           name: path.split("/").at(-1),
           mimeType,
           environmentId: input.environmentId,
-          resource: { _tag: "media-file", threadId: input.threadId, path },
+          resource: assetResource["media-file"]({ threadId: input.threadId, path }),
         },
       });
     },
@@ -177,6 +180,7 @@ describe("resolveMarkdownMediaPreview", () => {
           source: { name: name.split("/").at(-1) },
         });
       }
+
       expect(resolveMarkdownLinkPresentation(href)).toMatchObject({ kind: "file" });
     }
   });
@@ -185,6 +189,7 @@ describe("resolveMarkdownMediaPreview", () => {
     "keeps main's source reader for host %s links and embeds",
     (extension) => {
       const name = `report.${extension}`;
+
       for (const href of [name, `./${name}`, `/tmp/${name}`, `file:///tmp/${name}`]) {
         for (const imageEmbed of [false, true]) {
           expect(resolveMarkdownMediaPreview(href, { ...input, imageEmbed })).toMatchObject({
@@ -241,6 +246,7 @@ describe("resolveMarkdownMediaPreview", () => {
     expect(resolveMarkdownMediaPreview(href, input)).toBeNull();
     const presentation = resolveMarkdownLinkPresentation(href);
     expect(presentation).toMatchObject({ kind: "file", line });
+
     if (presentation.kind === "file") {
       expect(
         presentation.path.startsWith("/") ? presentation.path : "/repo/" + presentation.path,

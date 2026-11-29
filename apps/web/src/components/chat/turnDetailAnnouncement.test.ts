@@ -46,6 +46,7 @@ function work(id: string, fields: Partial<WorkLogEntry> = {}): TimelineEntry {
 }
 
 const prompt = message("prompt", "user");
+
 const command = (id: string, fields: Partial<WorkLogEntry> = {}) =>
   work(id, {
     itemType: "command_execution",
@@ -53,9 +54,12 @@ const command = (id: string, fields: Partial<WorkLogEntry> = {}) =>
     toolLifecycleStatus: "inProgress",
     ...fields,
   });
+
 const notice = work("notice", { itemType: "system_notice", tone: "info", label: "Heads up" });
 const steer = message("steer", "user", { inputIntent: "steer" });
 const time = (clock: string) => DateTime.makeUnsafe(`2026-01-01T${clock}.000Z`);
+
+// SAFETY: node ids are branded strings; the fixture id only needs to be unique.
 const inAttempt = (
   entry: TimelineEntry,
   id: string,
@@ -72,6 +76,8 @@ const inAttempt = (
     completedAt: completed === undefined ? null : time(completed),
   },
 });
+
+// SAFETY: the announcer reads only the projected item's type, status, and completion time.
 const completedAt = (entry: TimelineEntry, clock: string) =>
   ({
     ...entry,
@@ -237,6 +243,7 @@ describe("turnDetail", () => {
       message("new", "assistant"),
       command("git"),
     ];
+
     expect(
       turnDetail(entries, undefined, knownTailId).messages.map((spoken) => spoken.fresh),
     ).toEqual(fresh);
@@ -244,12 +251,14 @@ describe("turnDetail", () => {
 });
 
 type Frame = Pick<TurnDetailSnapshot, "status" | "activity" | "messages">;
+
 const said = (id: string, finished = true, fresh = false): TurnMessage => ({
   id,
   text: id,
   finished,
   fresh,
 });
+
 const frame = (
   activity: string | null,
   messages: ReadonlyArray<TurnMessage> = [],
@@ -259,12 +268,15 @@ const frame = (
 function speak(level: ScreenReaderAnnouncements, frames: ReadonlyArray<Frame>) {
   let memory: TurnDetailMemory | null = null;
   const spoken: string[] = [];
+
   for (const next of frames) {
     const result = nextTurnDetailAnnouncement(memory, { ...next, level, tailId: null });
     memory = result.memory;
     spoken.push(...result.messages);
+
     if (result.activity !== null) spoken.push(result.activity);
   }
+
   return spoken;
 }
 
@@ -313,6 +325,7 @@ describe("nextTurnDetailAnnouncement", () => {
       ...said("first", true, true),
       text: "**Tests** pass in `web`.\n\n- See [the docs](https://x.test/a(b)c?token=secret)<br>",
     };
+
     expect(
       speak("messages", [
         frame(null),

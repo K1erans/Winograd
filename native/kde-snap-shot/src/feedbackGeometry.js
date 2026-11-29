@@ -4,11 +4,14 @@ function destination(windows, pid, title, relative) {
   const matching = Array.from(windows).filter(
     (window) => window.pid === pid && window.caption === title,
   );
+
   if (matching.length !== 1) throw new Error("Capture destination is ambiguous or missing");
   const window = matching[0];
+
   if (window.minimized) throw new Error("Capture destination is hidden");
   const bounds = window.clientGeometry;
   const { x, y, width, height } = relative;
+
   if (
     ![x, y, width, height].every(Number.isFinite) ||
     x < 0 ||
@@ -20,6 +23,7 @@ function destination(windows, pid, title, relative) {
   ) {
     throw new Error("Invalid capture destination");
   }
+
   return {
     window,
     frame: {

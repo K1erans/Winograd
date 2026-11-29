@@ -14,6 +14,7 @@ import type { FileBackedComposerAttachment } from "./composerImages";
 import { resolveOwnedComposerAttachmentFileUri } from "./composerAttachmentFiles";
 import { shareLocalAttachment, type AttachmentPreviewFile } from "./attachmentDownload";
 import { retainComposerAttachmentFileForPreview } from "./composerAttachmentPreviewRetention";
+import { Predicate } from "effect";
 
 export async function loadLocalAttachmentPreview(
   attachment: FileBackedComposerAttachment,
@@ -21,20 +22,28 @@ export async function loadLocalAttachmentPreview(
 ): Promise<AttachmentPreviewFile | null> {
   if (signal.aborted) return null;
   const release = retainComposerAttachmentFileForPreview(attachment);
+
   try {
     const { File, Paths } = await import("expo-file-system");
+
     if (signal.aborted) {
       release();
+
       return null;
     }
+
     const uri =
       resolveOwnedComposerAttachmentFileUri(attachment.fileUri, Paths.document.uri) ??
       attachment.fileUri;
+
     const file = new File(uri);
+
     if (!file.exists) {
       throw new Error("The local attachment file is missing.");
     }
+
     let disposed = false;
+
     return {
       uri: file.uri,
       dispose: () => {
@@ -45,6 +54,7 @@ export async function loadLocalAttachmentPreview(
       share: async (shareSignal, sourceIdentifier) => {
         if (disposed || shareSignal.aborted) return;
         const releaseShare = retainComposerAttachmentFileForPreview(attachment);
+
         try {
           await shareLocalAttachment({
             uri: file.uri,
@@ -65,6 +75,7 @@ export async function loadLocalAttachmentPreview(
     };
   } catch (cause) {
     release();
+
     if (signal.aborted) return null;
     throw new Error(m(msg("This attachment is no longer available. Attach the file again.")), {
       cause,
@@ -78,7 +89,7 @@ export async function loadLocalAttachmentPreview(
  */
 class LocalAttachmentPreviewKey implements Equal.Equal {
   constructor(readonly attachment: FileBackedComposerAttachment) {}
-  [Equal.symbol](that: unknown): boolean {
+  [Equal.symbol](that: Equal.Equal): boolean {
     return (
       that instanceof LocalAttachmentPreviewKey &&
       that.attachment.id === this.attachment.id &&
@@ -143,8 +154,10 @@ export function localAttachmentPreviewState(
 ): LocalAttachmentPreviewState {
   return {
     // A refresh has already released the previous lease while it reacquires.
-    uri: result._tag === "Success" && !result.waiting ? result.value.uri : null,
-    error: result._tag === "Failure" ? Option.getOrNull(AsyncResult.error(result)) : null,
+    uri: Predicate.isTagged(result, "Success") && !result.waiting ? result.value.uri : null,
+    error: Predicate.isTagged(result, "Failure")
+      ? Option.getOrNull(AsyncResult.error(result))
+      : null,
   };
 }
 

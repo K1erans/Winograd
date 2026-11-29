@@ -4,10 +4,12 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { loadCursorSdk, loadCursorSqlite } from "./sdk.ts";
+import { Predicate } from "effect";
 
 // The SDK leaves a shell-error promise unhandled, which would exit the server.
 const CURSOR_SHELL_SPAWN_MARKERS = [
@@ -16,22 +18,30 @@ const CURSOR_SHELL_SPAWN_MARKERS = [
   "__CURSOR_SANDBOX_ENV_RESTORE",
 ] as const;
 
-function isCursorShellSpawnFailure(reason: unknown): boolean {
-  if (typeof reason !== "object" || reason === null) {
+const decodeShellSpawnFailure = Schema.decodeUnknownOption(
+  Schema.Struct({
+    syscall: Schema.String,
+    code: Schema.String,
+    spawnargs: Schema.Array(Schema.Json),
+  }),
+);
+
+const decodeErrorCode = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.String }));
+
+function isCursorShellSpawnFailure(cause: unknown): boolean {
+  const failure = decodeShellSpawnFailure(cause);
+
+  if (Option.isNone(failure)) {
     return false;
   }
-  const syscall = Reflect.get(reason, "syscall");
-  const code = Reflect.get(reason, "code");
-  const spawnargs = Reflect.get(reason, "spawnargs");
-  if (typeof syscall !== "string" || !syscall.startsWith("spawn") || typeof code !== "string") {
+
+  if (!failure.value.syscall.startsWith("spawn")) {
     return false;
   }
-  if (!Array.isArray(spawnargs)) {
-    return false;
-  }
-  return spawnargs.some(
+
+  return failure.value.spawnargs.some(
     (arg) =>
-      typeof arg === "string" && CURSOR_SHELL_SPAWN_MARKERS.some((marker) => arg.includes(marker)),
+      Predicate.isString(arg) && CURSOR_SHELL_SPAWN_MARKERS.some((marker) => arg.includes(marker)),
   );
 }
 
@@ -41,18 +51,22 @@ function isCursorShellSpawnFailure(reason: unknown): boolean {
  * ConnectError its connect-node pump wraps around ERR_STREAM_WRITE_AFTER_END. The classes
  * are minified, so only `name` identifies them.
  */
-function isCursorClosedStreamWrite(reason: unknown): boolean {
-  if (!(reason instanceof Error)) {
+function isCursorClosedStreamWrite(cause: unknown): boolean {
+  if (!(cause instanceof Error)) {
     return false;
   }
-  if (reason.name === "WriteIterableClosedError") {
+
+  if (cause.name === "WriteIterableClosedError") {
     return true;
   }
-  return (
-    reason.name === "ConnectError" &&
-    reason.cause instanceof Error &&
-    Reflect.get(reason.cause, "code") === "ERR_STREAM_WRITE_AFTER_END"
-  );
+
+  if (cause.name !== "ConnectError" || !(cause.cause instanceof Error)) {
+    return false;
+  }
+
+  const decodedCode = decodeErrorCode(cause.cause);
+
+  return Option.isSome(decodedCode) && decodedCode.value.code === "ERR_STREAM_WRITE_AFTER_END";
 }
 
 /**
@@ -60,34 +74,41 @@ function isCursorClosedStreamWrite(reason: unknown): boolean {
  * nothing awaits. The abort is the SDK's own recovery, so it must not stop the server.
  * Only an abort raised from `onStall` counts; any other AbortError is still unexpected.
  */
-function isCursorStallAbort(reason: unknown): boolean {
+function isCursorStallAbort(cause: unknown): boolean {
   return (
-    reason instanceof Error &&
-    reason.name === "AbortError" &&
-    typeof reason.stack === "string" &&
-    /^\s+at (?:\S+\.)?onStall\b/m.test(reason.stack)
+    cause instanceof Error &&
+    cause.name === "AbortError" &&
+    Predicate.isString(cause.stack) &&
+    /^\s+at (?:\S+\.)?onStall\b/m.test(cause.stack)
   );
 }
 
-function onUnhandledRejection(reason: unknown): void {
+const onUnhandledRejection: NodeJS.UnhandledRejectionListener = (reason) => {
   if (isCursorShellSpawnFailure(reason)) {
     console.error("Cursor shell spawn failed. The server will keep running.", reason);
+
     return;
   }
+
   if (isCursorClosedStreamWrite(reason)) {
     console.error("Cursor SDK wrote to a closed stream. The server will keep running.");
+
     return;
   }
+
   if (isCursorStallAbort(reason)) {
     console.error("Cursor SDK aborted a stalled request. The server will keep running.");
+
     return;
   }
+
   if (process.listenerCount("unhandledRejection") > 1) {
     return;
   }
+
   console.error(reason);
   process.exit(1);
-}
+};
 
 const decodeCursorCliConfig = Schema.decodeEffect(
   Schema.fromJsonString(
@@ -104,12 +125,15 @@ const readCursorCliUseHttp1ForAgent = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { CURSOR_CONFIG_DIR, XDG_CONFIG_HOME } = yield* HostProcess.Environment;
+
   const configDirectory = CURSOR_CONFIG_DIR?.trim()
     ? CURSOR_CONFIG_DIR
     : XDG_CONFIG_HOME?.trim()
       ? path.join(XDG_CONFIG_HOME, "cursor")
       : path.join(yield* HostProcess.HomeDirectory, ".cursor");
+
   const configPath = path.join(configDirectory, "cli-config.json");
+
   const config = yield* fileSystem.readFileString(configPath).pipe(
     Effect.flatMap(decodeCursorCliConfig),
     Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
@@ -119,6 +143,7 @@ const readCursorCliUseHttp1ForAgent = Effect.gen(function* () {
       }).pipe(Effect.as(undefined)),
     ),
   );
+
   return config?.network?.useHttp1ForAgent === true;
 }).pipe(Effect.withSpan("CursorSdk.readCliUseHttp1ForAgent"));
 
@@ -152,13 +177,16 @@ export const layer = Layer.effect(
         if (configured) loadCursorSdk().Cursor.configure({ local: { useHttp1ForAgent: null } });
       }),
     );
+
     return CursorSdk.of({
       load: () => {
         const sdk = loadCursorSdk();
+
         if (useHttp1ForAgent && !configured) {
           sdk.Cursor.configure({ local: { useHttp1ForAgent: true } });
           configured = true;
         }
+
         return sdk;
       },
       loadSqlite: loadCursorSqlite,

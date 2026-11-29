@@ -8,9 +8,11 @@ export function toggleUsageEnvironment(
 ): ReadonlySet<EnvironmentId> | null {
   const ids = environments.map(({ environmentId }) => environmentId);
   const next = new Set(ids.filter((id) => selected === null || selected.has(id)));
+
   if (ids.includes(toggledId)) {
     if (next.has(toggledId)) next.delete(toggledId);
     else next.add(toggledId);
   }
+
   return ids.every((id) => next.has(id)) ? null : next;
 }

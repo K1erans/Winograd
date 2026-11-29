@@ -13,8 +13,10 @@ import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { Predicate } from "effect";
 
 const LOOPBACK_SECONDS = 10;
+
 const formatTime = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
@@ -54,26 +56,31 @@ export function MicrophoneTest({
 
   const releaseCapture = useStableCallback(() => {
     const current = capture.current;
+
     if (!current) return;
     capture.current = null;
     clearTimeout(current.timer);
     clearInterval(current.elapsedTimer);
     current.worklet?.disconnect();
     current.worklet?.port.close();
+
     if (current.recorder && current.recorder.state !== "inactive") current.recorder.stop();
     current.stream?.getTracks().forEach((track) => track.stop());
     void current.context?.close().catch(() => undefined);
   });
+
   const discard = () => {
     if (recordingUrl.current) URL.revokeObjectURL(recordingUrl.current);
     recordingUrl.current = null;
     setRecording(null);
     setPhase("idle");
   };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the microphone and the recording's object URL on unmount
   useEffect(
     () => () => {
       releaseCapture();
+
       if (recordingUrl.current) URL.revokeObjectURL(recordingUrl.current);
     },
     [releaseCapture],
@@ -86,6 +93,7 @@ export function MicrophoneTest({
     setLevel(0);
     setElapsed(0);
     setPhase("starting");
+
     if (
       !navigator.mediaDevices?.getUserMedia ||
       typeof MediaRecorder === "undefined" ||
@@ -95,16 +103,22 @@ export function MicrophoneTest({
         gt("Microphone testing is unavailable in this browser. Use HTTPS or the desktop app."),
       );
       setPhase("idle");
+
       return;
     }
+
     const current: Capture = {};
     capture.current = current;
+
     try {
       const stream = await requestMicrophone(microphoneId);
+
       if (capture.current !== current) {
         stream.getTracks().forEach((track) => track.stop());
+
         return;
       }
+
       current.stream = stream;
       onMicrophoneAccess();
       const recorder = new MediaRecorder(stream);
@@ -116,19 +130,25 @@ export function MicrophoneTest({
       recorder.addEventListener("stop", () => {
         if (capture.current !== current) return;
         const blob = new Blob(chunks, { type: recorder.mimeType });
+
         const duration =
           current.startedAt === undefined ? 0 : (performance.now() - current.startedAt) / 1_000;
+
         releaseCapture();
         setLevel(0);
+
         if (!blob.size) {
           setError(gt("No audio was recorded. Try again."));
           setPhase("idle");
+
           return;
         }
+
         recordingUrl.current = URL.createObjectURL(blob);
         setRecording({ url: recordingUrl.current, duration });
         setPhase("ready");
       });
+
       const onRecordingError = () => {
         if (capture.current !== current) return;
         releaseCapture();
@@ -136,7 +156,9 @@ export function MicrophoneTest({
         setError(gt("Could not record microphone audio. Try again."));
         setPhase("idle");
       };
+
       recorder.addEventListener("error", onRecordingError);
+
       for (const track of stream.getAudioTracks()) {
         track.addEventListener(
           "ended",
@@ -150,22 +172,28 @@ export function MicrophoneTest({
           { once: true },
         );
       }
+
       const context = new AudioContext();
       current.context = context;
       await context.audioWorklet.addModule(workletUrl);
+
       if (capture.current !== current) return;
+
       const worklet = new AudioWorkletNode(context, "t3-pcm-capture", {
         channelCount: 1,
         processorOptions: { meterOnly: true },
       });
+
       current.worklet = worklet;
       worklet.port.onmessage = ({ data }: MessageEvent<number | "stopped">) => {
-        if (capture.current === current && typeof data === "number") setLevel(data);
+        if (capture.current === current && Predicate.isNumber(data)) setLevel(data);
       };
+
       worklet.onprocessorerror = onRecordingError;
       context.createMediaStreamSource(stream).connect(worklet);
       worklet.connect(context.destination);
       await context.resume();
+
       if (capture.current !== current) return;
       const startedAt = performance.now();
       current.startedAt = startedAt;
@@ -182,7 +210,7 @@ export function MicrophoneTest({
       if (capture.current !== current) return;
       releaseCapture();
       setPhase("idle");
-      const name = typeof cause === "object" && cause !== null && "name" in cause && cause.name;
+      const name = Predicate.isObjectOrArray(cause) && "name" in cause && cause.name;
       setError(
         name === "NotAllowedError"
           ? messages(MICROPHONE_PERMISSION_ERROR)
@@ -194,6 +222,7 @@ export function MicrophoneTest({
       );
     }
   };
+
   const cancel = () => {
     releaseCapture();
     discard();
@@ -209,6 +238,7 @@ export function MicrophoneTest({
         disabled={phase !== "recording"}
         onClick={() => {
           const recorder = capture.current?.recorder;
+
           if (recorder && recorder.state !== "inactive") recorder.stop();
         }}
       >
@@ -221,6 +251,7 @@ export function MicrophoneTest({
         {phase === "ready" ? gt("Record again") : gt("Record")}
       </Button>
     );
+
   const panel = error ? (
     <p role="alert" className="min-w-0 flex-1 text-xs text-destructive">
       {error}
@@ -292,13 +323,19 @@ function MicrophonePlayback({ src, duration }: { src: string; duration: number }
 
   const togglePlayback = async () => {
     const player = audio.current;
+
     if (!player) return;
+
     if (!player.paused) {
       player.pause();
+
       return;
     }
+
     setFailed(false);
+
     if (player.ended) player.currentTime = 0;
+
     try {
       await player.play();
     } catch {
@@ -344,6 +381,7 @@ function MicrophonePlayback({ src, duration }: { src: string; duration: number }
           disabled={duration <= 0}
           onChange={(event) => {
             const next = Number(event.target.value);
+
             if (audio.current) audio.current.currentTime = next;
             setPosition(next);
           }}

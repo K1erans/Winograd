@@ -36,6 +36,7 @@ describe("isFileViewed", () => {
       ["b.ts", true],
       ["unloaded.ts", true],
     ]);
+
     expect(isFileViewed("b.ts", states, overlay)).toBe(true);
     expect(isFileViewed("a.ts", states, overlay)).toBe(false);
     expect(countViewedFiles(states, overlay)).toBe(2);
@@ -50,6 +51,7 @@ describe("settleFileViewedOverlay", () => {
       NOTHING_PENDING,
       NOTHING_ANSWERED,
     );
+
     expect(settled.size).toBe(0);
   });
 
@@ -66,6 +68,7 @@ describe("settleFileViewedOverlay", () => {
       NOTHING_PENDING,
       NOTHING_ANSWERED,
     );
+
     expect(settled.size).toBe(0);
   });
 
@@ -76,6 +79,7 @@ describe("settleFileViewedOverlay", () => {
       NOTHING_PENDING,
       new Set(["c.ts"]),
     );
+
     expect(settled.size).toBe(0);
     expect(isFileViewed("c.ts", states, settled)).toBe(false);
     expect(isStaleViewedState(states?.get("c.ts"))).toBe(true);
@@ -93,6 +97,7 @@ describe("revertFileViewedOverlay", () => {
     { path: "a.ts", viewed: true },
     { path: "b.ts", viewed: false },
   ];
+
   const both = new Set(["a.ts", "b.ts"]);
 
   it("puts the checkbox back to the host's answer for everything the request answers for", () => {
@@ -100,6 +105,7 @@ describe("revertFileViewedOverlay", () => {
       ["a.ts", true],
       ["b.ts", false],
     ]);
+
     expect(revertFileViewedOverlay(overlay, batch, both).size).toBe(0);
   });
 
@@ -108,6 +114,7 @@ describe("revertFileViewedOverlay", () => {
       ["a.ts", false],
       ["b.ts", false],
     ]);
+
     const reverted = revertFileViewedOverlay(overlay, batch, new Set(["b.ts"]));
     expect([...reverted]).toEqual([["a.ts", false]]);
   });

@@ -22,19 +22,26 @@ export function ProviderWizardAuthenticationStep({
   readonly onFinish: () => void;
 }) {
   const gt = useGT();
+
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
+
   const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+
   const query = useEnvironmentQuery(
     serverEnvironment.providerAuthState({ environmentId, input: { instanceId } }),
     useMessages(),
   );
+
   const auth = query.data;
+
   const active =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
+
   const signedIn =
     provider?.auth.status === "authenticated" ||
     (provider?.auth.status === "unknown" && auth?.phase === "succeeded");
+
   const isDiscovering = !signedIn && !query.error && auth?.methods === undefined;
   const canAuthenticate = (auth?.methods?.length ?? 0) > 0;
 

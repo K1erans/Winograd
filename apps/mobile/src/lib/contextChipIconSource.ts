@@ -22,6 +22,7 @@ export function modelChipIcon(model: {
   readonly iconUrl?: string | undefined;
 }): (typeof PROVIDER_CHIP_ICONS)[string] {
   if (isRasterIconUrl(model.iconUrl)) return { source: { uri: model.iconUrl }, tintsIcon: false };
+
   return (
     PROVIDER_CHIP_ICONS[model.driver] ?? { source: CONTEXT_CHIP_ICON_SOURCES.bot, tintsIcon: true }
   );

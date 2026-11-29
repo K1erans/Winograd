@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   updateSettings: vi.fn<(patch: ScopedSettingsPatch) => void>(),
 }));
 
+// SAFETY: the fake returns full default settings with one field overridden.
 vi.mock(import("./useScopedSettings"), async (original) => ({
   ...(await original()),
   useScopedSettings: (() => ({
@@ -21,6 +22,7 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
   useScopedSettingsMixed: () => state.mixed,
   useUpdateScopedSettings: () => state.updateSettings,
 }));
+
 vi.mock(import("./settingsLayout"), async (original) => ({
   ...(await original()),
   SettingsRow: ({ control }) => <div>{control}</div>,

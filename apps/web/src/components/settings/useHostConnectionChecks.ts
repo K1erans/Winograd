@@ -13,17 +13,21 @@ import {
 } from "./deviceHostConnectionChecks";
 import { msg } from "gt-react";
 import { m } from "../../i18n/messages";
+import { Predicate } from "effect";
 
 export function useHostConnectionChecks(targets: ReadonlyArray<DeviceHostCheckTarget>) {
   const test = useAtomCommand(deviceEnvironment.testHost, { reportFailure: false });
   const [checks, setChecks] = useState<Record<string, Record<string, DeviceHostCheck>>>({});
   const running = useRef(new Set<string>());
+
   const testConnection = (host: SshDeviceHostConfig) => {
     const key = deviceHostConnectionKey(host);
+
     if (running.current.has(key)) return;
     running.current.add(key);
     setChecks((current) => ({ ...current, [key]: {} }));
     const results: Record<string, DeviceHostCheck> = {};
+
     return checkDeviceHostConnections(
       targets,
       host,
@@ -31,8 +35,11 @@ export function useHostConnectionChecks(targets: ReadonlyArray<DeviceHostCheckTa
         if (!readEnvironmentScope(environmentId, AuthSettingsWriteScope)) {
           throw new Error(m(msg("This connection cannot test device hosts.")));
         }
+
         const result = await test({ environmentId, input });
-        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+
+        if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
+
         return result.value;
       },
       (environmentId, result) => {
@@ -46,5 +53,6 @@ export function useHostConnectionChecks(targets: ReadonlyArray<DeviceHostCheckTa
       .then(() => results)
       .finally(() => running.current.delete(key));
   };
+
   return { checks, testConnection };
 }

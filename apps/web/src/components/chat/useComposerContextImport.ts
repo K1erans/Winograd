@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import type { RefObject } from "react";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
+  type AssetResource,
   type ChatAttachment,
   type ComposerContextClipboardFragment,
   type ComposerContextRecord,
@@ -71,6 +72,9 @@ import type { QueuedAttachmentContextBinding } from "./composerContextUndo";
 import { matchRestorableQueuedAttachment } from "./queuedMessageEdit";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
+import { Data, Predicate } from "effect";
+
+const AssetResources = Data.taggedEnum<AssetResource>();
 
 const isUnreachable = Schema.is(
   Schema.Union([ConnectionTransientError, ConnectionBlockedError, EnvironmentRpcUnavailableError]),
@@ -79,6 +83,7 @@ const isUnreachable = Schema.is(
 async function downloadAttachmentBlob(url: string): Promise<Blob | null> {
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+
     return response.ok ? await response.blob() : null;
   } catch {
     return null;
@@ -123,25 +128,35 @@ export function useComposerContextImport(input: {
     removedQueuedAttachments,
     onRestoreQueuedAttachment,
   } = input;
+
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
   const addComposerDraftImages = useComposerDraftStore((store) => store.addImages);
+
   const addComposerDraftTerminalContexts = useComposerDraftStore(
     (store) => store.addTerminalContexts,
   );
+
   const addComposerDraftReviewComment = useComposerDraftStore((store) => store.addReviewComment);
+
   const addComposerDraftPreviewAnnotation = useComposerDraftStore(
     (store) => store.addPreviewAnnotation,
   );
+
   const addComposerDraftThreadContexts = useComposerDraftStore((store) => store.addThreadContexts);
+
   const addComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.addEnvironmentContexts,
   );
+
   const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, { reportFailure: false });
+
   const loadThreadTranscript = useAtomCommand(orchestrationEnvironment.threadTranscript, {
     reportFailure: false,
   });
+
   const countReservedAttachments = () => {
     const questionRequest = pendingUserInputs[0];
+
     const otherQuestionKeys =
       questionAttachmentTarget && questionRequest && activeThreadId
         ? questionRequest.questions
@@ -155,7 +170,9 @@ export function useComposerContextImport(input: {
             )
             .filter((key) => key !== questionAttachmentTarget)
         : [];
+
     const draft = getComposerDraft(attachmentDraftTarget);
+
     return (
       (draft?.images.length ?? 0) +
       (draft?.files.length ?? 0) +
@@ -164,14 +181,18 @@ export function useComposerContextImport(input: {
       countQuestionAttachments(otherQuestionKeys)
     );
   };
+
   const countReservedAttachmentsStable = useStableCallback(countReservedAttachments);
+
   const questionThread =
     questionAttachmentTarget && activeThreadId
       ? scopeThreadRef(environmentId, activeThreadId)
       : null;
+
   const questionRequests = questionThread
     ? environmentThreadDetails.pendingRequestsAtom(questionThread)
     : null;
+
   const runAttachmentImport = async (
     record: Extract<ComposerContextRecord, { kind: "image" | "file" }>,
     localId: string,
@@ -186,60 +207,86 @@ export function useComposerContextImport(input: {
         description: m(msg("{reason} Remove the chip or attach the file again.", { reason })),
       });
     };
+
     const copiedFile = copiedComposerAttachmentFile(sourceEnvironmentId, record.attachmentId);
     let file = copiedFile;
+
     if (!file) {
       const sourceConnection = readPreparedConnection(sourceEnvironmentId);
+
       if (!sourceConnection) {
         fail(m(msg("The environment it came from is not connected.")));
+
         return;
       }
+
       const result = await createAssetUrl({
         environmentId: sourceEnvironmentId,
-        input: { resource: { _tag: "attachment", attachmentId: record.attachmentId } },
+        input: { resource: AssetResources.attachment({ attachmentId: record.attachmentId }) },
       });
-      const url =
-        result._tag === "Success"
-          ? resolveAssetUrl(sourceConnection.httpBaseUrl, result.value.relativeUrl)
-          : null;
+
+      const url = Predicate.isTagged(result, "Success")
+        ? resolveAssetUrl(sourceConnection.httpBaseUrl, result.value.relativeUrl)
+        : null;
+
       if (!url) {
-        const cause = result._tag === "Failure" ? Cause.squash(result.cause) : null;
+        const cause = Predicate.isTagged(result, "Failure") ? Cause.squash(result.cause) : null;
         fail(
           isUnreachable(cause)
             ? m(msg("The environment it came from is not reachable right now."))
             : m(msg("The original attachment is no longer available.")),
         );
+
         return;
       }
+
       const blob = await downloadAttachmentBlob(url);
+
       if (!blob) {
         fail(m(msg("Downloading it from the source failed.")));
+
         return;
       }
+
       file = new File([blob], record.name, { type: record.mimeType || blob.type });
+
       if (record.kind === "image") await readComposerImageBytes(file);
     }
+
     const stagedImage: ComposerImageAttachment | null =
       record.kind === "image"
-        ? {
-            type: "image",
-            id: localId,
-            name: record.name,
-            mimeType: file.type,
-            sizeBytes: file.size,
-            previewUrl: "",
-            file,
-            ...(record.source ? { source: record.source } : {}),
-          }
+        ? record.source
+          ? {
+              type: "image",
+              id: localId,
+              name: record.name,
+              mimeType: file.type,
+              sizeBytes: file.size,
+              previewUrl: "",
+              file,
+              source: record.source,
+            }
+          : {
+              type: "image",
+              id: localId,
+              name: record.name,
+              mimeType: file.type,
+              sizeBytes: file.size,
+              previewUrl: "",
+              file,
+            }
         : null;
+
     const ownsAttachment = () => {
       // Resolving the question clears its preparation slot along with its draft.
       if (questionAttachmentTarget) {
         return questionAttachmentTarget in useQuestionAttachmentPreparation.getState().counts;
       }
+
       // An annotation can own a screenshot without a separate image chip.
       const draft = getComposerDraft(composerDraftTarget);
       const references = new Set(collectInlineContextIds(draft?.prompt ?? ""));
+
       return (
         references.has(toKindScopedComposerContextId(record.kind, localId)) ||
         (record.kind === "image" &&
@@ -247,11 +294,14 @@ export function useComposerContextImport(input: {
           draft?.previewAnnotations.some((annotation) => annotation.id === localId))
       );
     };
+
     // A cached copy resolves before the paste inserts its chip; only a download can outlive it.
     if (!copiedFile && !ownsAttachment()) return;
     // Question cleanup can move an accepted image. Prepare its saved record before publishing it.
     const serialized = stagedImage ? await serializeComposerImages([stagedImage], []) : [];
+
     if (stagedImage && !ownsAttachment()) return;
+
     const replacesFileMarker =
       record.kind === "file" &&
       getComposerDraft(attachmentDraftTarget)?.files.some(
@@ -263,27 +313,35 @@ export function useComposerContextImport(input: {
             sizeBytes: file.size,
           }),
       );
+
     if (
       !replacesFileMarker &&
       (pendingThreadImportsRef.current.get(importTargetKey) ?? 0) > 0 &&
       countReservedAttachments() >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
     ) {
       fail(m(msg("The attachment limit has been reached.")));
+
       return;
     }
+
     releaseQuestionPreparation();
+
     if (stagedImage) {
       const image = { ...stagedImage, previewUrl: URL.createObjectURL(file) };
+
       const accepted = addComposerDraftImages(attachmentDraftTarget, [image], {
         allowDuplicates:
           getComposerDraft(composerDraftTarget)?.previewAnnotations.some(
             (annotation) => annotation.id === localId,
           ) ?? false,
       });
+
       if (!accepted.includes(localId)) {
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
+
         return;
       }
+
       await useComposerDraftStore
         .getState()
         .appendPersistedAttachments(attachmentDraftTarget, [image], serialized);
@@ -298,10 +356,12 @@ export function useComposerContextImport(input: {
           file,
         },
       ]);
+
       if (!accepted.includes(localId))
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
     }
   };
+
   const importAttachmentRecord = async (
     record: Extract<ComposerContextRecord, { kind: "image" | "file" }>,
     localId: string,
@@ -314,13 +374,16 @@ export function useComposerContextImport(input: {
     pendingDraftWork.begin(importTargetKey);
     const releaseRequests = questionRequests ? appAtomRegistry.mount(questionRequests) : undefined;
     let preparingQuestion = questionAttachmentTarget !== null;
+
     if (questionAttachmentTarget) changeQuestionAttachmentPreparation(questionAttachmentTarget, 1);
+
     const releaseQuestionPreparation = () => {
       if (questionAttachmentTarget && preparingQuestion) {
         preparingQuestion = false;
         changeQuestionAttachmentPreparation(questionAttachmentTarget, -1);
       }
     };
+
     await runAttachmentImport(
       record,
       localId,
@@ -333,6 +396,7 @@ export function useComposerContextImport(input: {
       pendingDraftWork.end(importTargetKey);
     });
   };
+
   const importContextRecords = (
     records: ReadonlyArray<ComposerContextRecord>,
     sourceEnvironmentId: EnvironmentId | null,
@@ -341,6 +405,7 @@ export function useComposerContextImport(input: {
     const rewritten = new Map<string, string>();
     const dependentAttachmentLocalIds = new Map<string, string>();
     const skippedDependentAttachmentIds = new Set<string>();
+
     // Resolve annotations before their dependent screenshot records even if a foreign
     // clipboard producer emitted the records in a different order.
     const orderedRecords = records.toSorted((left, right) =>
@@ -350,19 +415,24 @@ export function useComposerContextImport(input: {
           ? 1
           : 0,
     );
+
     for (const candidate of orderedRecords) {
       // Producer ids fold into context ids, so two different excerpts can collide. Only skip
       // when the draft already holds the same payload; a colliding but different record is
       // re-minted under a fresh id so both survive the paste. Threads resolve below.
       const record = asKnownContextRecord(candidate);
+
       if (!record) continue;
+
       // A reminted annotation needs its screenshot under the new annotation id.
       const existing = dependentAttachmentLocalIds.has(record.contextId)
         ? undefined
         : composerContextImportLookupIds(record).flatMap((contextId) => {
             const found = composerContextRecords.get(contextId);
+
             return found ? [found] : [];
           })[0];
+
       // Upload completion can change the server id since copy; the local bytes still match.
       if (
         sourceEnvironmentId !== null &&
@@ -373,6 +443,7 @@ export function useComposerContextImport(input: {
           copiedComposerAttachmentFile(sourceEnvironmentId, record.attachmentId)
       )
         continue;
+
       const existingRecord =
         existing?.kind === "terminal"
           ? terminalContextRecord(existing.record)
@@ -391,6 +462,7 @@ export function useComposerContextImport(input: {
                 : existing
                   ? (uploadedContextRecordFromDraft(existing) ?? undefined)
                   : undefined;
+
       if (
         existingRecord &&
         isSameComposerContextPayload(existingRecord, record) &&
@@ -399,12 +471,16 @@ export function useComposerContextImport(input: {
         if (record.kind === "preview-annotation" && record.screenshotContextId) {
           skippedDependentAttachmentIds.add(record.screenshotContextId);
         }
+
         continue;
       }
+
       const conflicts = existing !== undefined;
+
       switch (record.kind) {
         case "terminal": {
           const threadId = activeThread?.id ?? activeThreadId;
+
           if (!threadId) break;
           const imported = terminalContextDraftFromRecord(record, threadId);
           const draft = conflicts ? { ...imported, id: randomUUID() } : imported;
@@ -414,6 +490,7 @@ export function useComposerContextImport(input: {
           rewritten.set(record.contextId, terminalContextReference(draft).contextId);
           break;
         }
+
         case "review-comment": {
           const imported = reviewCommentFromRecord(record);
           const comment = conflicts ? { ...imported, id: randomUUID() } : imported;
@@ -423,22 +500,27 @@ export function useComposerContextImport(input: {
           rewritten.set(record.contextId, reviewCommentContextId(comment.id));
           break;
         }
+
         case "element":
         case "preview-annotation": {
           const imported =
             record.kind === "element"
               ? elementContextToPreviewAnnotation(record, randomUUID(), new Date().toISOString())
               : previewAnnotationFromRecord(record);
+
           const annotation = conflicts ? { ...imported, id: randomUUID() } : imported;
+
           if (record.kind === "preview-annotation" && record.screenshotContextId) {
             dependentAttachmentLocalIds.set(record.screenshotContextId, annotation.id);
           }
+
           addComposerDraftPreviewAnnotation(composerDraftTarget, annotation, {
             appendReference: false,
           });
           rewritten.set(record.contextId, previewAnnotationContextId(annotation.id));
           break;
         }
+
         case "thread": {
           // The agent reads threads on its own server and the machines it links to; a pasted
           // thread from any other machine is dropped.
@@ -449,21 +531,25 @@ export function useComposerContextImport(input: {
             break;
           // Threads reuse their destination record by identity, reminting only on an ID collision.
           const threads = getComposerDraft(threadDraftTarget)?.threadContexts ?? [];
+
           const attached = threads.find(
             (thread) =>
               thread.environmentId === record.environmentId && thread.threadId === record.threadId,
           );
+
           const imported =
             attached ??
             (threads.some((thread) => thread.contextId === record.contextId)
               ? { ...record, contextId: toKindScopedComposerContextId("thread", randomUUID()) }
               : record);
+
           addComposerDraftThreadContexts(threadDraftTarget, [imported], {
             appendReference: false,
           });
           rewritten.set(record.contextId, imported.contextId);
           break;
         }
+
         case "environment": {
           // A machine means the same machine from any thread, so a pasted one is kept,
           // but not in an answer to an agent's question, which carries no machines.
@@ -474,9 +560,11 @@ export function useComposerContextImport(input: {
           rewritten.set(record.contextId, record.contextId);
           break;
         }
+
         case "image":
         case "file": {
           if (skippedDependentAttachmentIds.has(record.contextId)) break;
+
           if (questionAttachmentTarget === null && !conflicts) {
             const restored = matchRestorableQueuedAttachment({
               environmentId,
@@ -484,32 +572,39 @@ export function useComposerContextImport(input: {
               record,
               removedQueuedAttachments: removedQueuedAttachments ?? [],
             });
+
             if (restored) {
               onRestoreQueuedAttachment?.(restored.attachment);
               rewritten.set(record.contextId, restored.contextId);
               break;
             }
           }
+
           if (sourceEnvironmentId === null && !conflicts) {
             rewritten.set(record.contextId, record.contextId);
             break;
           }
+
           if (sourceEnvironmentId === null) break;
           const localId = dependentAttachmentLocalIds.get(record.contextId) ?? randomUUID();
           rewritten.set(record.contextId, toKindScopedComposerContextId(record.kind, localId));
           void importAttachmentRecord(record, localId, sourceEnvironmentId);
           break;
         }
+
         default:
           break;
       }
     }
+
     return rewritten;
   };
+
   const importContextFragment = (
     fragment: ComposerContextClipboardFragment,
   ): ReadonlyMap<string, string> =>
     importContextRecords(fragment.records, fragment.source.environmentId);
+
   const importContextFragmentStable = useStableCallback(importContextFragment);
 
   return {

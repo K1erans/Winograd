@@ -20,6 +20,7 @@ import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentSession, readEnvironmentScope } from "./session";
 import { m } from "../i18n/messages";
+import { Predicate } from "effect";
 
 export interface EnvironmentUsageStatus {
   readonly environmentId: EnvironmentId;
@@ -33,21 +34,25 @@ export interface EnvironmentUsageStatus {
 
 const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
+    // SAFETY: window keys are JSON.stringify of a UsageSummaryInput.
     const input = JSON.parse(windowKey) as UsageSummaryInput;
     const presentations = get(environmentPresentations.presentationsAtom);
 
     const statuses: EnvironmentUsageStatus[] = [];
+
     for (const [environmentId, presentation] of presentations) {
       const isConnected = presentation.connection.phase === "connected";
       const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
+
       const access = resolveUsageAccess(
         {
           connectionPhase: presentation.connection.phase,
           session: AsyncResult.getOrElse(sessionResult, () => null),
-          hasSessionError: sessionResult._tag === "Failure",
+          hasSessionError: Predicate.isTagged(sessionResult, "Failure"),
         },
         m,
       );
+
       if (!access.canReadDiagnostics) {
         statuses.push({
           environmentId,
@@ -58,6 +63,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         });
         continue;
       }
+
       const result = get(
         serverEnvironment.usageSummary({
           environmentId,
@@ -67,6 +73,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           ),
         }),
       );
+
       const summary = AsyncResult.getOrElse(result, () => null);
       statuses.push({
         environmentId,
@@ -74,11 +81,13 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         isPending: result.waiting,
         canReadDiagnostics: true,
         isConnected,
-        error:
-          result._tag === "Failure" ? m(msg("This environment could not report usage.")) : null,
+        error: Predicate.isTagged(result, "Failure")
+          ? m(msg("This environment could not report usage."))
+          : null,
         summary,
       });
     }
+
     return statuses;
   }).pipe(Atom.withLabel(`web-usage:window:${windowKey}`)),
 );
@@ -111,6 +120,7 @@ export function mergeAnsweredUsage(
           },
         ],
   );
+
   return mergeUsage(answered, USAGE_CONTRACT_VERSION);
 }
 
@@ -121,6 +131,7 @@ function withoutProviders(
   hiddenProviders: ReadonlySet<UsageProviderKind>,
 ): readonly EnvironmentUsageStatus[] {
   if (hiddenProviders.size === 0) return environments;
+
   return environments.map((environment) =>
     environment.summary === null
       ? environment
@@ -148,6 +159,7 @@ function deriveSelection(
     selectedEnvironmentIds === null
       ? environments
       : environments.filter((environment) => selectedEnvironmentIds.has(environment.environmentId));
+
   return {
     environments,
     selectedEnvironmentIds,
@@ -170,13 +182,17 @@ export function useUsage(
     sinceTime: input.sinceTime,
     untilTime: input.untilTime,
   });
+
   const atom = usageByWindowAtom(windowKey);
   const environments = useAtomValue(atom);
+
   // Identity-based render sync needs a derivation retained by inputs across renders.
   const [derived, setDerived] = useState(() =>
     deriveSelection(environments, selectedEnvironmentIds, hiddenProviders),
   );
+
   let current = derived;
+
   if (
     derived.environments !== environments ||
     derived.selectedEnvironmentIds !== selectedEnvironmentIds ||
@@ -185,8 +201,10 @@ export function useUsage(
     current = deriveSelection(environments, selectedEnvironmentIds, hiddenProviders);
     setDerived(current);
   }
+
   const { selectedEnvironments, merged } = current;
 
+  // SAFETY: window keys are JSON.stringify of a UsageSummaryInput.
   const refresh = (nextInput?: UsageSummaryInput) =>
     refreshUsage({
       registry: appAtomRegistry,
@@ -205,9 +223,11 @@ export function useUsage(
   const answeredCount = selectedEnvironments.filter(
     (environment) => environment.summary !== null,
   ).length;
+
   const stillReporting = selectedEnvironments.filter(
     (environment) => environment.summary === null && environment.error === null,
   ).length;
+
   const isPending = answeredCount === 0 && stillReporting > 0;
 
   const [lastAnswered, setLastAnswered] = useState<
@@ -217,6 +237,7 @@ export function useUsage(
       })
     | null
   >(null);
+
   if (
     answeredCount > 0 &&
     (lastAnswered?.merged !== merged ||
@@ -231,10 +252,12 @@ export function useUsage(
       hidden: hiddenProviders,
     });
   }
+
   const kept =
     lastAnswered?.selection === selectedEnvironmentIds && lastAnswered.hidden === hiddenProviders
       ? lastAnswered
       : null;
+
   const shown =
     answeredCount > 0
       ? { window: input, merged }

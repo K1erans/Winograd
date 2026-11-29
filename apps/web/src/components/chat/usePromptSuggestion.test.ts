@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { offeredPromptSuggestion } from "./usePromptSuggestion";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+
 const run = (
   id: RunId,
   ordinal: number,
@@ -33,6 +34,7 @@ const run = (
   checkpointId: null,
   contextHandoffId: null,
 });
+
 const summary = (value: OrchestrationV2Run) => ({
   runId: value.id,
   status: value.status,

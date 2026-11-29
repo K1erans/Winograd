@@ -16,9 +16,11 @@ let size = 0;
 let delimiter: "," | ";" | "\t" | null = null;
 let complete = false;
 let columns = 1;
+
 function reply(value: TextPreviewResult) {
   self.postMessage(value, { transfer: [] });
 }
+
 function meta() {
   reply({
     type: "meta",
@@ -29,36 +31,48 @@ function meta() {
     sizeBytes: size,
   });
 }
+
 function at(index: number) {
   return offsets[index >>> 16]![index & 65535]!;
 }
+
 function set(index: number, value: number) {
   offsets[index >>> 16] ??= new Uint32Array(65536);
   offsets[index >>> 16]![index & 65535] = value;
 }
+
 async function read(start: number, end: number) {
   let low = 0;
   let high = chunks.length;
+
   while (low + 1 < high) {
     const mid = (low + high) >>> 1;
+
     if (chunks[mid]!.start <= start) low = mid;
     else high = mid;
   }
+
   const parts: Blob[] = [];
+
   for (let i = low; i < chunks.length; i++) {
     const part = chunks[i]!;
+
     if (part.start >= end) break;
     parts.push(part.blob.slice(Math.max(0, start - part.start), end - part.start));
   }
+
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: start > 0 }).decode(
     await new Blob(parts).arrayBuffer(),
   );
 }
+
 async function page(index: number) {
   const start = index * PREVIEW_PAGE_ROWS;
   const end = Math.min(entries - 1, start + PREVIEW_PAGE_ROWS);
+
   if (start >= end) return;
   const text = await read(at(start), at(end));
+
   const rows = delimiter
     ? parseDelimitedPreview(text, delimiter, {
         maxRows: PREVIEW_PAGE_ROWS,
@@ -71,10 +85,13 @@ async function page(index: number) {
         .replace(/\r?\n$|\r$/, "")
         .split(/\r\n|\n|\r/)
         .map((line) => [line]);
+
   reply({ type: "page", index, rows });
 }
+
 async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   delimiter = input.delimiter;
+
   let response =
     input.sizeBytes === 0
       ? new Response(new Blob([]))
@@ -84,95 +101,121 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
             headers: { Range: `bytes=0-${LARGE_TEXT_MAX_BYTES}` },
             cache: "no-store",
           });
+
   if (response.status === 416 && response.headers.get("content-range") === "bytes */0") {
     await response.body?.cancel();
     response = new Response(new Blob([]));
   }
+
   if (!response.ok || !response.body) throw new PreviewError({ code: "file-load-failed" });
+
   const total = Number(
     response.headers.get("content-range")?.split("/")[1] ?? response.headers.get("content-length"),
   );
+
   if (total > LARGE_TEXT_MAX_BYTES) {
     await response.body.cancel();
     throw new PreviewError({ code: "text-too-large" });
   }
+
   const reader = response.body.getReader();
   let state = 0;
   let fieldStart = true;
   let cr = false;
   let rowColumns = 1;
   let first = false;
+
   try {
     let prefix: Uint8Array<ArrayBuffer> | undefined;
+
     if (delimiter === ",") {
       const parts: Uint8Array<ArrayBuffer>[] = [];
       let length = 0;
       let quoted = false;
       let breaks = 0;
       let previous = 0;
+
       while (length <= 1024 * 1024 && breaks < 2) {
         const next = await reader.read();
+
         if (next.done) break;
         parts.push(next.value);
         length += next.value.length;
+
         for (const byte of next.value) {
           if (byte === 34) quoted = !quoted;
           else if (!quoted && (byte === 13 || (byte === 10 && previous !== 13))) breaks++;
           previous = byte;
         }
       }
+
       prefix = new Uint8Array(await new Blob(parts).arrayBuffer());
       delimiter = csvPreviewDelimiter(new TextDecoder().decode(prefix), false);
     }
+
     while (true) {
       const { value, done } = prefix ? { value: prefix, done: false } : await reader.read();
       prefix = undefined;
+
       if (done) break;
+
       if (size + value.length > LARGE_TEXT_MAX_BYTES)
         throw new PreviewError({ code: "text-too-large" });
       chunks.push({ start: size, blob: new Blob([value]) });
+
       for (let i = 0; i < value.length; i++) {
         const byte = value[i]!;
         const pos = size + i;
+
         if (
           (pos === 0 && byte === 239) ||
           (pos === 1 && byte === 187) ||
           (pos === 2 && byte === 191)
         )
           continue;
+
         if (byte === 0) throw new PreviewError({ code: "text-binary" });
+
         if (pos - at(entries - 1) > 1024 * 1024)
           throw new PreviewError({ code: "text-line-too-long" });
+
         if (cr) {
           cr = false;
+
           if (byte === 10) {
             set(entries - 1, pos + 1);
             continue;
           }
         }
+
         if (delimiter) {
           if (state === 1) {
             if (byte === 34) state = 2;
             continue;
           }
+
           if (state === 2) {
             if (byte === 34) {
               state = 1;
               continue;
             }
+
             state = 0;
           }
+
           if (byte === 34 && fieldStart) {
             state = 1;
             fieldStart = false;
             continue;
           }
+
           if (byte === delimiter.charCodeAt(0)) {
             rowColumns++;
             fieldStart = true;
             continue;
           }
         }
+
         if (byte === 10 || byte === 13) {
           if (entries > LARGE_TEXT_MAX_ROWS) throw new PreviewError({ code: "text-too-many-rows" });
           set(entries++, pos + 1);
@@ -182,19 +225,24 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
           cr = byte === 13;
         } else fieldStart = false;
       }
+
       size += value.length;
+
       if (!first && entries > 1) {
         meta();
         await page(0);
         first = true;
       }
     }
+
     if (total > 0 && size !== total) throw new PreviewError({ code: "text-download-incomplete" });
+
     if (size > at(entries - 1)) {
       if (entries > LARGE_TEXT_MAX_ROWS) throw new PreviewError({ code: "text-too-many-rows" });
       set(entries++, size);
       columns = Math.max(columns, rowColumns);
     }
+
     complete = true;
     meta();
     await page(0);
@@ -202,6 +250,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
     await reader.cancel();
   }
 }
+
 self.addEventListener("message", (event: MessageEvent<TextPreviewRequest>) => {
   const input = event.data;
   void (

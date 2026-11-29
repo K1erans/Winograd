@@ -1,6 +1,7 @@
 import type { OrchestratorFixtureInput } from "../shared.ts";
 
 export const CLAUDE_COMPACT_FIRST_PROMPT = "Reply with exactly: compact probe first turn";
+
 // Held until the continuation run settles, as the CLI process outlives it.
 const CLAUDE_COMPACT_LAST_FRAME_LABEL = "command_lifecycle:compact-completed";
 

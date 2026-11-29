@@ -36,6 +36,7 @@ describe("commitCollectionControlUpdate", () => {
         liveSubscriberCount: 0,
         sampleIntervalMs: 5_000,
       };
+
       const desired = yield* Ref.make(initial);
       const applied = yield* Ref.make(initial);
       const failure = new Error("sidecar write failed");
@@ -51,6 +52,7 @@ describe("commitCollectionControlUpdate", () => {
         }),
         (previous, next) => {
           receivedStates.push([previous.sampleIntervalMs, next.sampleIntervalMs]);
+
           return Effect.fail(failure);
         },
       ).pipe(Effect.flip);
@@ -69,6 +71,7 @@ describe("commitCollectionControlUpdate", () => {
         (current) => current,
         (previous, next) => {
           receivedStates.push([previous.sampleIntervalMs, next.sampleIntervalMs]);
+
           return Effect.void;
         },
       );
@@ -87,6 +90,7 @@ describe("commitCollectionControlUpdate", () => {
         liveSubscriberCount: 0,
         sampleIntervalMs: 5_000,
       };
+
       const desired = yield* Ref.make(initial);
       const applied = yield* Ref.make(initial);
       const ready = yield* Ref.make(false);
@@ -109,6 +113,7 @@ describe("commitCollectionControlUpdate", () => {
           ),
         Ref.set(ready, true),
       ).pipe(Effect.forkChild);
+
       yield* Deferred.await(startupApplying);
 
       const updateFiber = yield* mutex
@@ -129,6 +134,7 @@ describe("commitCollectionControlUpdate", () => {
           ),
         )
         .pipe(Effect.forkChild);
+
       yield* Effect.yieldNow;
       expect(yield* Ref.get(desired)).toEqual(initial);
 
@@ -146,11 +152,13 @@ it.effect("bounds a process-table write that outlasts the deadline", () =>
   Effect.gen(function* () {
     const response = yield* Deferred.make<void>();
     const writing = yield* Deferred.make<void>();
+
     const fiber = yield* requestProcessTable(
       Deferred.succeed(writing, undefined).pipe(Effect.andThen(Effect.sleep(300))),
       response,
       Duration.millis(250),
     ).pipe(Effect.flip, Effect.forkChild);
+
     yield* Deferred.await(writing);
     yield* TestClock.adjust(250);
     expect(fiber.pollUnsafe()?._tag).toBe("Success");

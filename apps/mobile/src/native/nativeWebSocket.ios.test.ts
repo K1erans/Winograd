@@ -7,9 +7,21 @@ vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
 
 import * as NativeWebSocket from "./nativeWebSocket.ios";
 
+/** Every field the native module's open, message, error and close events carry. */
+interface NativeEventPayload {
+  readonly id: number;
+  readonly text?: string;
+  readonly data?: Uint8Array;
+  readonly message?: string;
+  readonly code?: number;
+  readonly reason?: string;
+  readonly wasClean?: boolean;
+}
+
 function setup() {
   const listeners = new Map<string, (event: never) => void>();
   let nextId = 7;
+
   const native = {
     connect: vi.fn(() => nextId++),
     sendText: vi.fn(),
@@ -17,17 +29,23 @@ function setup() {
     close: vi.fn(),
     addListener: vi.fn((event: string, listener: (event: never) => void) => {
       listeners.set(event, listener);
+
       return { remove: () => listeners.delete(event) };
     }),
   } satisfies NativeWebSocket.NativeModule;
-  const emit = (event: "open" | "message" | "error" | "close", payload: Record<string, unknown>) =>
+
+  const emit = (event: "open" | "message" | "error" | "close", payload: NativeEventPayload) =>
+    // SAFETY: each test passes the payload shape of the event it names, which that listener reads.
     listeners.get(event)?.(payload as never);
+
   const sockets = new NativeWebSocket.Sockets(native);
-  const events: Array<Record<string, unknown>> = [];
+  const events = new Array<Socket.WebSocketEvent>();
   const socket = new NativeWebSocket.Connection(sockets, "ws://host/ws", ["t3"]);
+
   for (const type of ["open", "message", "error", "close"] as const) {
     socket.addEventListener(type, (event) => events.push({ ...event }));
   }
+
   return { native, emit, socket, events, sockets, id: 7 };
 }
 

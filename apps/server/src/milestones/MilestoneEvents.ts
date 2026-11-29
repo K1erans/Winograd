@@ -18,6 +18,7 @@ import { McpSchema, type McpServer } from "effect/ai";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
+import { Predicate } from "effect";
 
 // Matches the hub's buffer, so a poll can drain everything it keeps at once.
 const MAX_EVENTS = 1_000;
@@ -28,6 +29,7 @@ const includeSubagentChildren = Schema.optional(
     description: "Also subagent threads and runs another run invoked.",
   }),
 );
+
 const workflowRunIds = Schema.optional(Schema.Array(TrimmedNonEmptyString));
 
 const Parameters = Schema.Struct({
@@ -74,11 +76,14 @@ const DESCRIPTIONS: Record<MilestoneEventValue["type"], string> = {
 export const make = Effect.gen(function* () {
   const hub = yield* MilestoneHub.MilestoneHub;
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
+
   // A webhook subscription outlives its request, so it ends itself when the client's session does.
   const untilRevoked = Effect.fnUntraced(function* <A>(items: Stream.Stream<A>) {
     const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
     const sessionId = Option.getOrUndefined(scope)?.client?.sessionId;
+
     if (sessionId === undefined || Option.isNone(sessions)) return items;
+
     const revoked = sessions.value.awaitInvalidation(AuthSessionId.make(sessionId)).pipe(
       Effect.ignore,
       Effect.andThen(
@@ -90,9 +95,12 @@ export const make = Effect.gen(function* () {
         ),
       ),
     );
+
     return items.pipe(Stream.interruptWhen(revoked));
   });
+
   const digest = yield* Effect.service(Digest.Digest).pipe(Effect.provide(Digest.layerWebCrypto));
+
   // TODO(#41158): drop this bridge for clients predating SEP-3415 (ChatGPT, @ai-sdk/mcp).
   // They take an event's eventId as its webhook-id, which allows only [A-Za-z0-9_-], so the
   // eventId is a hash of the milestone id, the same in every delivery mode.
@@ -102,9 +110,12 @@ export const make = Effect.gen(function* () {
       timestamp: event.occurredAt,
       data: event,
     }));
+
   const context = { hub, untilRevoked, occurrence };
+
   const isWorkflow = (payload: (typeof MilestoneEvent.members)[number]) =>
     payload.fields.type.literal.startsWith("workflow.");
+
   return {
     threads: MilestoneEvent.members
       .filter((payload) => !isWorkflow(payload))
@@ -136,6 +147,7 @@ const eventOf = <P extends typeof Parameters | typeof WorkflowParameters>(
 ) => {
   const type = payload.fields.type.literal;
   const filterOf = (args: P["Type"]): MilestoneFilter => ({ ...args, types: [type] });
+
   return {
     name: type,
     description: DESCRIPTIONS[type],
@@ -166,6 +178,7 @@ const eventOf = <P extends typeof Parameters | typeof WorkflowParameters>(
         maxAgeMs: request.maxAgeMs,
         filter: filterOf(args),
       });
+
       return {
         cursor,
         truncated,
@@ -173,7 +186,7 @@ const eventOf = <P extends typeof Parameters | typeof WorkflowParameters>(
           items.pipe(
             Stream.mapEffect(
               (item): Effect.Effect<McpServer.EventStreamItem<MilestoneEventValue>> =>
-                item._tag === "Milestone"
+                Predicate.isTagged(item, "Milestone")
                   ? Effect.map(occurrence(item), (event) => ({
                       _tag: "Event" as const,
                       cursor: item.cursor,

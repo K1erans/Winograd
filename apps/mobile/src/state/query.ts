@@ -4,6 +4,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useMessages } from "gt-react-native";
 
 import { m, type MessageResolver } from "../i18n/messages";
+import { Predicate } from "effect";
 
 const EMPTY_ASYNC_RESULT_ATOM = Atom.make(AsyncResult.initial<never, never>(false)).pipe(
   Atom.withLabel("mobile-environment-query:empty"),
@@ -28,6 +29,7 @@ export function formatEnvironmentQueryError(
 ): string {
   if (Cause.hasInterruptsOnly(cause)) return resolve(ENVIRONMENT_REQUEST_INTERRUPTED);
   const error = Cause.squash(cause);
+
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
     : resolve(msg("The environment request failed."));
@@ -40,14 +42,17 @@ export function useEnvironmentQuery<A, E>(
   const result = useAtomValue(selectedAtom);
   const refresh = useAtomRefresh(selectedAtom);
   const resolve = useMessages();
+
   return {
     data: AsyncResult.getOrElse(result, () => null),
     // Data may be structurally shared; only a settled success proves a new response.
-    successResult: result._tag === "Success" && !result.waiting ? result : null,
-    failure: result._tag === "Failure" ? Cause.squash(result.cause) : null,
-    error: result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, resolve) : null,
+    successResult: Predicate.isTagged(result, "Success") && !result.waiting ? result : null,
+    failure: Predicate.isTagged(result, "Failure") ? Cause.squash(result.cause) : null,
+    error: Predicate.isTagged(result, "Failure")
+      ? formatEnvironmentQueryError(result.cause, resolve)
+      : null,
     isPending: atom !== null && result.waiting,
-    isSuccess: result._tag === "Success",
+    isSuccess: Predicate.isTagged(result, "Success"),
     refresh,
   };
 }

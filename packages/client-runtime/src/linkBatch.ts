@@ -11,6 +11,7 @@ import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
 import type { LinkableMachine } from "./linkRequest.ts";
+import { Predicate } from "effect";
 
 /** Pairings a batch opens at once, so a fleet is not signed in to all at the same moment. */
 const LINK_BATCH_CONCURRENCY = 4;
@@ -124,11 +125,17 @@ export const linkBackOffer = (input: {
   };
 }): LinkBackOffer => {
   const { target, source } = input;
+
   if (target === null || !target.connected || !source.connected) return { kind: "hidden" };
+
   if (!target.offersLinks) return { kind: "blocked", reason: "target_links_off" };
+
   if (!target.writable) return { kind: "blocked", reason: "target_no_access" };
+
   if (!source.writable) return { kind: "blocked", reason: "source_no_access" };
+
   if (source.urls.length === 0) return { kind: "blocked", reason: "source_no_address" };
+
   // Unknown or already there: offering it could replace a working token.
   if (
     target.links === null ||
@@ -138,6 +145,7 @@ export const linkBackOffer = (input: {
   ) {
     return { kind: "hidden" };
   }
+
   return { kind: "offered" };
 };
 
@@ -209,19 +217,21 @@ export const linkBatchFailureLabel = (
  * Only the linking environment's own error passes its message through:
  * anything else may carry the request, and with it the pairing code.
  */
-const linkFailure = (failure: unknown): LinkAttemptOutcome & { readonly kind: "failed" } => {
+const linkFailure = (cause: unknown): LinkAttemptOutcome & { readonly kind: "failed" } => {
   if (
-    typeof failure === "object" &&
-    failure !== null &&
-    "_tag" in failure &&
-    failure._tag === "PeerLinkError" &&
-    "reason" in failure &&
-    "message" in failure &&
-    typeof failure.message === "string"
+    Predicate.isObjectOrArray(cause) &&
+    "_tag" in cause &&
+    Predicate.isTagged(cause, "PeerLinkError") &&
+    "reason" in cause &&
+    "message" in cause &&
+    Predicate.isString(cause.message)
   ) {
-    const error = failure as unknown as Parameters<typeof peerLinkFailureKind>[0];
-    return { kind: "failed", failure: peerLinkFailureKind(error), detail: failure.message };
+    // SAFETY: a PeerLinkError-tagged object with these fields is the linking environment's PeerLinkError.
+    const error = cause as Parameters<typeof peerLinkFailureKind>[0];
+
+    return { kind: "failed", failure: peerLinkFailureKind(error), detail: cause.message };
   }
+
   return { kind: "failed", failure: "other", detail: null };
 };
 
@@ -244,18 +254,33 @@ export async function linkWithMintedCode(input: {
 }): Promise<LinkAttemptOutcome> {
   const { machine } = input;
   const [url, ...alternateUrls] = machine.urls;
+
   if (url === undefined) return { kind: "failed", failure: "unreachable", detail: null };
+
   try {
     const minted = await input.mint(machine.environmentId, input.access);
+
     if (Result.isFailure(minted)) return { kind: "failed", failure: "no_code", detail: null };
-    const linked = await input.link({
-      url,
-      ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
-      expectedEnvironmentId: machine.environmentId,
-      expectedLabel: machine.label,
-      pairingCode: minted.success,
-      access: input.access,
-    });
+
+    const linked = await input.link(
+      alternateUrls.length > 0
+        ? {
+            url,
+            alternateUrls,
+            expectedEnvironmentId: machine.environmentId,
+            expectedLabel: machine.label,
+            pairingCode: minted.success,
+            access: input.access,
+          }
+        : {
+            url,
+            expectedEnvironmentId: machine.environmentId,
+            expectedLabel: machine.label,
+            pairingCode: minted.success,
+            access: input.access,
+          },
+    );
+
     return Result.isSuccess(linked) ? { kind: "linked" } : linkFailure(linked.failure);
   } catch {
     return { kind: "failed", failure: "other", detail: null };
@@ -291,9 +316,12 @@ export async function runLinkBatch(input: {
 }): Promise<ReadonlyMap<EnvironmentId, LinkBatchOutcome>> {
   const outcomes = new Map<EnvironmentId, LinkBatchOutcome>();
   const { access, mint, back } = input;
+
   const linkOne = async (machine: BatchMachine): Promise<LinkBatchOutcome> => {
     const outcome = await linkWithMintedCode({ machine, access, mint, link: input.link });
+
     if (outcome.kind !== "linked" || !back?.targets.has(machine.environmentId)) return outcome;
+
     return {
       kind: "linked",
       back: await linkWithMintedCode({
@@ -304,7 +332,9 @@ export async function runLinkBatch(input: {
       }),
     };
   };
+
   const queue = [...input.machines];
+
   const worker = async () => {
     for (let machine = queue.shift(); machine !== undefined; machine = queue.shift()) {
       const outcome = await linkOne(machine);
@@ -312,8 +342,11 @@ export async function runLinkBatch(input: {
       input.onOutcome?.(machine.environmentId, outcome);
     }
   };
+
   await Promise.all(Array.from({ length: LINK_BATCH_CONCURRENCY }, worker));
+
   if ([...outcomes.values()].some((outcome) => outcome.kind === "linked")) input.refreshLinks();
+
   return outcomes;
 }
 
@@ -322,5 +355,6 @@ export const linkBatchSummary = (outcomes: ReadonlyMap<EnvironmentId, LinkBatchO
   const failed = [...outcomes].flatMap(([environmentId, outcome]) =>
     outcome.kind === "failed" ? [environmentId] : [],
   );
+
   return { linked: outcomes.size - failed.length, failed };
 };

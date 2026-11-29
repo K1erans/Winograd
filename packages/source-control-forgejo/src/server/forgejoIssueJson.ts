@@ -126,6 +126,7 @@ export function forgejoIssueEvent(entry: typeof ForgejoTimelineEntry.Type): Issu
     createdAt: toIsoUtc(entry.created_at),
     detail,
   });
+
   switch (entry.type) {
     case "close":
       return event("closed");
@@ -156,7 +157,9 @@ export function forgejoIssueTemplate(
   template: typeof ForgejoIssueTemplate.Type,
 ): IssueTemplate | null {
   const key = template.file_name.trim();
+
   if (key.length === 0 || !/\.md$/i.test(key)) return null;
+
   return {
     key,
     name: template.name?.trim() || key,

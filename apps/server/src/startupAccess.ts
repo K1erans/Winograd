@@ -19,6 +19,7 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import { Predicate } from "effect";
 
 export interface HeadlessServeAccessInfo {
   readonly connectionString: string;
@@ -70,6 +71,7 @@ export const isVirtualInterface = (name: string, platform: NodeJS.Platform): boo
  */
 export const isPrivateNetworkAddress = (address: string): boolean => {
   const ipv4 = address.replace(/^::ffff:/i, "");
+
   return NodeNet.isIPv4(ipv4) && !ipv4.startsWith("169.254.") && isPrivateNetworkHost(ipv4);
 };
 
@@ -110,15 +112,18 @@ export const closeNonPrivateNetworkConnections = Effect.fnUntraced(function* (
       Effect.gen(function* () {
         // Monotonic: a wall clock set backwards must not silence the warnings.
         const now = yield* Clock.monotonicTimeNanos;
+
         if (nextLogAt !== undefined && now < nextLogAt) {
           closedSinceLastLog += 1;
+
           return;
         }
+
         nextLogAt = now + CLOSED_CONNECTION_LOG_INTERVAL_NANOS;
-        yield* Effect.logWarning("closed a connection outside the private network", {
-          ...addresses,
-          ...(closedSinceLastLog > 0 ? { closedSinceLastLog } : {}),
-        });
+        yield* Effect.logWarning(
+          "closed a connection outside the private network",
+          closedSinceLastLog > 0 ? { ...addresses, closedSinceLastLog } : { ...addresses },
+        );
         closedSinceLastLog = 0;
       }),
     );
@@ -163,6 +168,7 @@ const resolveHeadlessConnectionHost = (
   const interfaceEntries = Object.entries(interfaces).flatMap(([name, entries]) =>
     privateNetworkOnly && isVirtualInterface(name, platform) ? [] : (entries ?? []),
   );
+
   const externalIpv4Entries = interfaceEntries.filter(
     (entry) =>
       !entry.internal &&
@@ -171,14 +177,17 @@ const resolveHeadlessConnectionHost = (
         (isPrivateNetworkAddress(entry.address) &&
           !(platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)))),
   );
+
   // A tailnet or other CGNAT address reaches fewer devices than the LAN one.
   const externalIpv4 = privateNetworkOnly
     ? (externalIpv4Entries.find((entry) => !isSharedAddressSpaceHost(entry.address)) ??
       externalIpv4Entries[0])
     : externalIpv4Entries[0];
+
   if (externalIpv4) {
     return externalIpv4.address;
   }
+
   if (privateNetworkOnly) {
     return loopbackAddressFor(host);
   }
@@ -186,6 +195,7 @@ const resolveHeadlessConnectionHost = (
   const externalIpv6 = interfaceEntries.find(
     (entry) => !entry.internal && isIpv6Family(entry.family),
   );
+
   return externalIpv6 ? normalizeHost(externalIpv6.address) : loopbackAddressFor(host);
 };
 
@@ -204,18 +214,18 @@ export const resolveHeadlessConnectionString = (
     options.privateNetworkOnly === true,
     options.platform,
   );
+
   return `http://${formatHostForUrl(connectionHost)}:${port}`;
 };
 
-const resolveListeningPort = (address: unknown, fallbackPort: number): number => {
-  if (
-    typeof address === "object" &&
-    address !== null &&
-    "port" in address &&
-    typeof address.port === "number"
-  ) {
+const resolveListeningPort = (
+  address: HttpServer.HttpServer["Service"]["address"],
+  fallbackPort: number,
+): number => {
+  if (Predicate.isObjectOrArray(address) && "port" in address && Predicate.isNumber(address.port)) {
     return address.port;
   }
+
   return fallbackPort;
 };
 
@@ -224,12 +234,14 @@ export const buildPairingUrl = (connectionString: string, token: string): string
   url.pathname = "/pair";
   url.searchParams.delete("token");
   url.hash = new URLSearchParams([["token", token]]).toString();
+
   return url.toString();
 };
 
 export const renderTerminalQrCode = (value: string, margin = 2): string => {
   const qrCode = QrCode.encodeText(value, QrCode.Ecc.MEDIUM);
   const rows: Array<string> = [];
+
   const isDark = (x: number, y: number): boolean =>
     x >= 0 && x < qrCode.size && y >= 0 && y < qrCode.size && qrCode.getModule(x, y);
 
@@ -272,6 +284,7 @@ const resolveServeConnectionString = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const httpServer = yield* HttpServer.HttpServer;
   const platform = yield* HostProcess.Platform;
+
   return resolveHeadlessConnectionString(
     serverConfig.host,
     resolveListeningPort(httpServer.address, serverConfig.port),
@@ -301,6 +314,7 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
   if (!options.serviceManaged) {
     return formatHeadlessServeOutput(yield* issueHeadlessServeAccessInfo());
   }
+
   return [
     "Winograd server is ready.",
     `Connection string: ${yield* resolveServeConnectionString}`,

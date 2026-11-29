@@ -13,6 +13,7 @@ function Panel({ defaultWidth }: { defaultWidth: number }) {
     maxWidth: 560,
     edge: "left",
   });
+
   return (
     <>
       <button onClick={() => setWidth(350)}>{width}</button>
@@ -25,6 +26,7 @@ describe("useResizableWidth", () => {
   it("follows a responsive default until the user saves a width", async () => {
     const previous = localStorage.getItem(STORAGE_KEY);
     localStorage.removeItem(STORAGE_KEY);
+
     try {
       // This hook only needs browser storage and React; no navigation is involved.
       await using screen = await render(<Panel defaultWidth={320} />, { router: false });
@@ -48,6 +50,7 @@ describe("useResizableWidth", () => {
   it("keeps the default responsive after a stationary click and persists an actual drag", async () => {
     const previous = localStorage.getItem(STORAGE_KEY);
     localStorage.removeItem(STORAGE_KEY);
+
     try {
       // This hook only needs browser storage and React; no navigation is involved.
       await using screen = await render(<Panel defaultWidth={240} />, { router: false });

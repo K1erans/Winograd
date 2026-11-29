@@ -22,9 +22,11 @@ import { retryAtFromHeader } from "@t3tools/source-control-core/server/SourceCon
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
+import { Predicate, Match } from "effect";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MISSING_TOKEN_TTL_MS = 10_000;
+
 /** How long a session is trusted before the CLI is asked again, as the GitHub and GitCafe credentials are. */
 const SESSION_TTL_MS = 5 * 60_000;
 const MAX_OUTPUT_BYTES = 8_000_000;
@@ -62,16 +64,19 @@ const OriginAuthStatusSchema = Schema.Struct({
     Schema.NullOr(Schema.Struct({ email: Schema.optional(Schema.NullOr(Schema.String)) })),
   ),
 });
+
 type OriginAuthStatus = typeof OriginAuthStatusSchema.Type;
 
 export function parseOriginAuthStatus(raw: string): OriginAuthStatus | null {
   const decoded = decodeJsonResult(OriginAuthStatusSchema)(raw);
+
   return Result.isSuccess(decoded) ? decoded.success : null;
 }
 
 /** The signed-in account's email, which is what `origin auth status` names it by. */
 export function originAccount(status: OriginAuthStatus | null): string | null {
   if (!status?.authenticated || status.tokenValid === false) return null;
+
   return status.account?.email?.trim() || null;
 }
 
@@ -100,9 +105,11 @@ function errorBodyMessage(body: string): string | null {
       ),
     }),
   )(body);
+
   if (Result.isFailure(decoded)) return null;
   const { message, error } = decoded.success;
-  return message ?? (typeof error === "string" ? error : error?.message) ?? null;
+
+  return message ?? (Predicate.isString(error) ? error : error?.message) ?? null;
 }
 
 const UNAUTHENTICATED_DETAIL =
@@ -116,6 +123,7 @@ function classifyOriginFailure(input: {
   readonly stderr: string;
 }): OriginCliError {
   const text = `${input.stderr}\n${input.stdout}`;
+
   const reason: OriginCliError["reason"] =
     /not authenticated|not (?:logged|signed) in|origin auth login|unauthenticated|unauthorized/iu.test(
       text,
@@ -126,10 +134,12 @@ function classifyOriginFailure(input: {
         : /\bnot[_ ]found\b/iu.test(text)
           ? "not-found"
           : "failed";
+
   const firstLine = input.stderr
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .find((line) => line.length > 0);
+
   return new OriginCliError({
     operation: input.operation,
     cwd: input.cwd,
@@ -154,34 +164,47 @@ function classifyOriginResponse(input: {
   readonly headers: Readonly<Record<string, string | undefined>>;
   readonly now: number;
 }): OriginCliError {
-  const reason: OriginCliError["reason"] =
-    input.status === 401
-      ? "unauthenticated"
-      : input.status === 429
-        ? "rate-limited"
-        : input.status === 404
-          ? "not-found"
-          : "failed";
+  const reason: OriginCliError["reason"] = Match.value(input.status).pipe(
+    Match.when(401, () => "unauthenticated" as const),
+    Match.when(429, () => "rate-limited" as const),
+    Match.when(404, () => "not-found" as const),
+    Match.orElse(() => "failed" as const),
+  );
+
   const reset = Number(input.headers["x-ratelimit-reset"]) * 1_000;
+
   const retryAt =
     reason !== "rate-limited"
       ? undefined
       : (retryAtFromHeader(input.headers["retry-after"], input.now) ??
         (Number.isFinite(reset) && reset > input.now ? reset : undefined));
-  return new OriginCliError({
-    operation: input.operation,
-    cwd: input.cwd,
-    reason,
-    httpStatus: input.status,
-    ...(retryAt === undefined ? {} : { retryAt }),
-    detail:
-      reason === "unauthenticated"
-        ? UNAUTHENTICATED_DETAIL
-        : reason === "rate-limited"
-          ? "Cursor Origin API rate limit exceeded."
-          : (errorBodyMessage(input.body) ??
-            `Cursor Origin request failed (HTTP ${input.status}).`),
-  });
+
+  const detail = Match.value(reason).pipe(
+    Match.when("unauthenticated", () => UNAUTHENTICATED_DETAIL),
+    Match.when("rate-limited", () => "Cursor Origin API rate limit exceeded."),
+    Match.orElse(
+      () => errorBodyMessage(input.body) ?? `Cursor Origin request failed (HTTP ${input.status}).`,
+    ),
+  );
+
+  return new OriginCliError(
+    retryAt === undefined
+      ? {
+          operation: input.operation,
+          cwd: input.cwd,
+          reason,
+          httpStatus: input.status,
+          detail,
+        }
+      : {
+          operation: input.operation,
+          cwd: input.cwd,
+          reason,
+          httpStatus: input.status,
+          retryAt,
+          detail,
+        },
+  );
 }
 
 interface OriginApiInput {
@@ -240,9 +263,10 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError((cause) => {
           const missing =
-            cause._tag === "VcsProcessSpawnError" &&
+            Predicate.isTagged(cause, "VcsProcessSpawnError") &&
             cause.cause instanceof PlatformError.PlatformError &&
-            cause.cause.reason._tag === "NotFound";
+            Predicate.isTagged(cause.cause.reason, "NotFound");
+
           return new OriginCliError({
             operation: input.operation,
             cwd: input.cwd,
@@ -258,7 +282,9 @@ const make = Effect.gen(function* () {
   const execute: OriginCli["Service"]["execute"] = Effect.fn("OriginCli.execute")(
     function* (input) {
       const result = yield* run(input);
+
       if (result.exitCode !== 0) return yield* classifyOriginFailure({ ...input, ...result });
+
       return result.stdout;
     },
   );
@@ -271,14 +297,17 @@ const make = Effect.gen(function* () {
   let tokenExpiresAt = 0;
   let viewerAccount: string | null = null;
   let viewerExpiresAt = 0;
+
   const currentToken = (cwd: string) =>
     tokenLock.withPermits(1)(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
+
         if (token !== null && tokenExpiresAt > now) return yield* Effect.fromResult(token);
         token = yield* execute({ cwd, operation: "authToken", args: ["auth", "token"] }).pipe(
           Effect.flatMap((stdout) => {
             const read = stdout.trim();
+
             if (read.length === 0)
               return Effect.fail(
                 new OriginCliError({
@@ -288,6 +317,7 @@ const make = Effect.gen(function* () {
                   detail: UNAUTHENTICATED_DETAIL,
                 }),
               );
+
             return Effect.succeed(Redacted.make(read));
           }),
           Effect.result,
@@ -295,9 +325,11 @@ const make = Effect.gen(function* () {
         tokenExpiresAt =
           (yield* Clock.currentTimeMillis) +
           (Result.isSuccess(token) ? SESSION_TTL_MS : MISSING_TOKEN_TTL_MS);
+
         return yield* Effect.fromResult(token);
       }),
     );
+
   const forgetSession = (refused: Redacted.Redacted<string>) =>
     tokenLock.withPermits(1)(
       Effect.sync(() => {
@@ -313,6 +345,7 @@ const make = Effect.gen(function* () {
     const request = HttpClientRequest.make(input.method ?? "GET")(
       `${API_BASE_URL}${input.path}`,
     ).pipe(HttpClientRequest.bearerToken(bearer), HttpClientRequest.acceptJson);
+
     return httpClient
       .execute(
         input.body === undefined ? request : HttpClientRequest.bodyJsonUnsafe(request, input.body),
@@ -352,11 +385,13 @@ const make = Effect.gen(function* () {
   const api: OriginCli["Service"]["api"] = Effect.fn("OriginCli.api")(function* (input, schema) {
     const bearer = yield* currentToken(input.cwd);
     let exchange = yield* send(input, Redacted.value(bearer));
+
     // A refused token may have been rotated by `origin auth login`; read it again once.
     if (exchange.response.status === 401) {
       yield* forgetSession(bearer);
       exchange = yield* send(input, Redacted.value(yield* currentToken(input.cwd)));
     }
+
     if (exchange.response.status < 200 || exchange.response.status >= 300)
       return yield* classifyOriginResponse({
         operation: input.operation,
@@ -367,6 +402,7 @@ const make = Effect.gen(function* () {
         now: yield* Clock.currentTimeMillis,
       });
     const body = exchange.body.trim().length === 0 ? "{}" : exchange.body;
+
     return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(body).pipe(
       Effect.mapError(
         (cause) =>
@@ -385,7 +421,9 @@ const make = Effect.gen(function* () {
     run({ cwd, operation: "authStatus", args: ["auth", "status", "--json"] }).pipe(
       Effect.flatMap((result) => {
         const status = parseOriginAuthStatus(result.stdout);
+
         if (status !== null) return Effect.succeed(status);
+
         return Effect.fail(
           result.exitCode !== 0
             ? classifyOriginFailure({ cwd, operation: "authStatus", ...result })
@@ -415,9 +453,11 @@ const make = Effect.gen(function* () {
     if (viewerAccount !== null && viewerExpiresAt > (yield* Clock.currentTimeMillis))
       return viewerAccount;
     yield* Effect.forkIn(warmUp(cwd), scope);
+
     return yield* authStatus(cwd).pipe(
       Effect.flatMap((status) => {
         const account = originAccount(status);
+
         if (account === null)
           return Effect.fail(
             new OriginCliError({
@@ -428,9 +468,11 @@ const make = Effect.gen(function* () {
             }),
           );
         viewerAccount = account;
+
         return Clock.currentTimeMillis.pipe(
           Effect.map((now) => {
             viewerExpiresAt = now + SESSION_TTL_MS;
+
             return account;
           }),
         );
@@ -447,10 +489,12 @@ const make = Effect.gen(function* () {
         Effect.flatMap((remote) => host.git.readConfigValue(input.cwd, `remote.${remote}.url`)),
         Effect.orElseSucceed(() => null),
       ));
+
     const repository =
       remoteUrl && parseGitRemoteHost(remoteUrl)?.hostname === CURSOR_ORIGIN_GIT_HOST
         ? repositoryPathFromRemoteUrl(remoteUrl)
         : null;
+
     if (!repository)
       return yield* new OriginCliError({
         operation: "resolveRepository",
@@ -458,6 +502,7 @@ const make = Effect.gen(function* () {
         reason: "not-found",
         detail: "This checkout has no Cursor Origin remote.",
       });
+
     return repository;
   });
 
@@ -469,6 +514,7 @@ const make = Effect.gen(function* () {
       Effect.flatMap((list) => {
         const slug = list.namespaces?.find((entry) => entry.namespace.type === "user")?.namespace
           .slug;
+
         return slug
           ? Effect.succeed(slug)
           : Effect.fail(

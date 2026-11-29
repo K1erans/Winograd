@@ -35,6 +35,7 @@ import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPoli
 /** Features still settling in. */
 export function LabsSettingsPanel() {
   const gt = useGT();
+
   return (
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt("Beta")}>
@@ -58,6 +59,7 @@ function BoringSidebarRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+
   return (
     <SettingsRow
       {...searchableSetting("boring-sidebar")}
@@ -87,6 +89,7 @@ function BoringSidebarMultilineRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+
   return (
     <SettingsRow
       {...searchableSetting("boring-sidebar-multiline")}
@@ -114,8 +117,10 @@ function GuestLinksRowWithSignIn() {
   const gt = useGT();
   const { isSignedIn } = useAuth();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
+
   // `isSignedIn` is undefined until Clerk loads.
   if (isSignedIn !== false) return <GuestLinksRow />;
+
   return (
     <SettingsRow
       {...searchableSetting("guest-links")}
@@ -139,6 +144,7 @@ function GuestLinksRow() {
   const messages = useMessages();
   const scope = useOptionalSettingsScope();
   const primaryPolicy = usePrimaryManagedPolicy();
+
   // Guests arrive through T3 Connect, so a policy that turns Connect off turns this off too.
   const connectDenial = firstManagedDenial(
     scope
@@ -146,6 +152,7 @@ function GuestLinksRow() {
       : [primaryPolicy],
     (policy) => managedCapabilityDenial(policy, "connect", messages),
   );
+
   return (
     <SettingsRow
       serverScoped
@@ -180,6 +187,7 @@ function LinkedEnvironmentsRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+
   return (
     <SettingsRow
       serverScoped
@@ -214,6 +222,7 @@ function WorkflowsRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+
   return (
     <SettingsRow
       serverScoped
@@ -242,8 +251,10 @@ export function WorkflowSkippedRunsRow() {
   const updateSettings = useUpdateScopedSettings();
   const mixed = useScopedSettingsMixed(["workflowSkippedRunsKept"]);
   const gt = useGT();
+
   if (!settings.workflowsEnabled) return null;
   const kept = settings.workflowSkippedRunsKept;
+
   return (
     <SettingsRow
       serverScoped
@@ -294,6 +305,7 @@ function PromptSuggestionsRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+
   return (
     <SettingsRow
       serverScoped
@@ -321,6 +333,7 @@ function SimlockHostsRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+
   return (
     <SettingsRow
       serverScoped
@@ -365,6 +378,7 @@ function FastWorktreeCheckoutRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+
   if (
     scope.kind === "project" ||
     scope.kind === "checkout" ||
@@ -375,6 +389,7 @@ function FastWorktreeCheckoutRow() {
     )
   )
     return null;
+
   return (
     <SettingsRow
       serverScoped
@@ -397,11 +412,13 @@ function FastWorktreeCheckoutRow() {
 
 /** Shows only when every machine in scope honors it; older servers drop the setting. */
 const AGENT_FEEDBACK_MODES = AgentFeedbackMode.literals;
+
 const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
   off: msg("Off"),
   "on-request": msg("When I ask"),
   auto: msg("Automatic"),
 };
+
 const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
   off: msg("Agents send no feedback to the T3 team."),
   "on-request": msg(
@@ -420,6 +437,7 @@ function AgentFeedbackRow() {
   const gt = useGT();
   const m = useMessages();
   const mixed = useScopedSettingsMixed(["agentFeedback"]);
+
   if (
     scope.kind === "project" ||
     scope.kind === "checkout" ||
@@ -429,6 +447,7 @@ function AgentFeedbackRow() {
     )
   )
     return null;
+
   return (
     <SettingsRow
       serverScoped

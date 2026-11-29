@@ -8,6 +8,7 @@ import {
 } from "../../lib/windowControlsOverlay";
 
 import { AttachmentImage } from "../media/AttachmentImage";
+import { Match } from "effect";
 
 const MAX_ZOOM = 8;
 
@@ -21,7 +22,9 @@ let viewerSize: ReturnType<typeof readViewerSize> | null = null;
 // Cached so an unchanged size keeps its identity: a new one resets the zoom.
 function getViewerSize() {
   const next = readViewerSize();
+
   if (next.width !== viewerSize?.width || next.height !== viewerSize.height) viewerSize = next;
+
   return viewerSize;
 }
 
@@ -29,6 +32,7 @@ function subscribeViewerSize(onChange: () => void) {
   window.addEventListener("resize", onChange);
   // Fullscreen caption-strip changes may not emit resize.
   const stopOverlayListener = onWindowControlsOverlayGeometryChange(onChange);
+
   return () => {
     window.removeEventListener("resize", onChange);
     stopOverlayListener();
@@ -59,10 +63,12 @@ export function ZoomableImage({
   const [zoom, setZoom] = useState(1);
   // A resized viewer refits the image.
   const [zoomViewerSize, setZoomViewerSize] = useState(viewerSize);
+
   if (zoomViewerSize !== viewerSize) {
     setZoomViewerSize(viewerSize);
     setZoom(1);
   }
+
   const dragRef = useRef<{
     pointerId: number;
     x: number;
@@ -70,15 +76,18 @@ export function ZoomableImage({
     left: number;
     top: number;
   } | null>(null);
+
   const suppressClickRef = useRef(false);
   const [dragging, setDragging] = useState(false);
   const maxHeight = Math.max(1, Math.min(viewerSize.height * 0.86, viewerSize.height - 160));
+
   // A vector scales without loss, and an SVG without width and height reports a tiny default size.
   const fit = Math.min(
     mimeType === "image/svg+xml" ? Infinity : 1,
     (viewerSize.width * 0.92 - (viewerSize.width >= 640 ? 96 : 0)) / (naturalSize.width || 1),
     maxHeight / (naturalSize.height || 1),
   );
+
   const width = naturalSize.width * fit * zoom;
   const height = naturalSize.height * fit * zoom;
 
@@ -87,13 +96,16 @@ export function ZoomableImage({
     () => ({
       pan(key) {
         const viewport = viewportRef.current;
+
         if (!viewport || zoom <= 1) return false;
+
         // A vertical scrollbar alone must not swallow gallery navigation.
         if (
           (key === "ArrowLeft" || key === "ArrowRight") &&
           viewport.scrollWidth <= viewport.offsetWidth
         )
           return false;
+
         switch (key) {
           case "ArrowLeft":
             viewport.scrollLeft -= 40;
@@ -110,6 +122,7 @@ export function ZoomableImage({
           default:
             return false;
         }
+
         return true;
       },
     }),
@@ -119,6 +132,7 @@ export function ZoomableImage({
   const changeZoom = (next: number, point?: { x: number; y: number }) => {
     const viewport = viewportRef.current;
     const clamped = Math.min(MAX_ZOOM, Math.max(1, next));
+
     if (!viewport || zoom === clamped) return;
     const bounds = viewport.getBoundingClientRect();
     const x = point ? point.x - bounds.left : viewport.clientWidth / 2;
@@ -136,20 +150,29 @@ export function ZoomableImage({
 
   const attachViewport = (viewport: HTMLDivElement) => {
     viewportRef.current = viewport;
+
     // Trackpad pinch arrives as a ctrlKey wheel; plain wheels pan through native overflow scrolling.
     // React's onWheel is passive and cannot stop the browser's own page zoom.
     const wheel = (event: WheelEvent) => {
       if (!event.ctrlKey || event.deltaY === 0) return;
       event.preventDefault();
+
       const delta =
         event.deltaY *
-        (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1);
+        Match.value(event.deltaMode).pipe(
+          Match.when(1, () => 16),
+          Match.when(2, () => viewport.clientHeight),
+          Match.orElse(() => 1),
+        );
+
       changeZoom(zoom * Math.exp(-delta * 0.01), {
         x: event.clientX,
         y: event.clientY,
       });
     };
+
     viewport.addEventListener("wheel", wheel, { passive: false });
+
     return () => {
       viewport.removeEventListener("wheel", wheel);
       viewportRef.current = null;
@@ -180,8 +203,10 @@ export function ZoomableImage({
         }}
         onKeyDown={(event) => {
           if (event.ctrlKey || event.metaKey || event.altKey) return;
+
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
+
             if (!event.repeat) changeZoom(zoom > 1 ? 1 : 2);
           } else if (event.key === "+" || event.key === "=") {
             event.preventDefault();
@@ -197,9 +222,11 @@ export function ZoomableImage({
         onPointerDown={(event) => {
           if (dragRef.current) return;
           suppressClickRef.current = false;
+
           if (event.pointerType !== "mouse" || event.button !== 0 || zoom <= 1) return;
           const viewport = event.currentTarget;
           const bounds = viewport.getBoundingClientRect();
+
           if (
             event.clientX - bounds.left >= viewport.clientWidth ||
             event.clientY - bounds.top >= viewport.clientHeight
@@ -217,18 +244,23 @@ export function ZoomableImage({
         }}
         onPointerMove={(event) => {
           const drag = dragRef.current;
+
           if (!drag || drag.pointerId !== event.pointerId) return;
+
           if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 4) {
             suppressClickRef.current = true;
           }
+
           event.currentTarget.scrollLeft = drag.left - (event.clientX - drag.x);
           event.currentTarget.scrollTop = drag.top - (event.clientY - drag.y);
         }}
         onPointerUp={(event) => {
           if (dragRef.current?.pointerId !== event.pointerId) return;
+
           if (event.currentTarget.hasPointerCapture(event.pointerId)) {
             event.currentTarget.releasePointerCapture(event.pointerId);
           }
+
           dragRef.current = null;
           setDragging(false);
         }}

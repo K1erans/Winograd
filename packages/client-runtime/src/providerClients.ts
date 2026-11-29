@@ -69,5 +69,6 @@ export function resolveModelShortName(
 ): string | undefined {
   if (model.shortName) return model.shortName;
   const families = driverKind ? providerClients.get(driverKind)?.modelFamilies : undefined;
+
   return modelShortName(model.name, families ?? []);
 }

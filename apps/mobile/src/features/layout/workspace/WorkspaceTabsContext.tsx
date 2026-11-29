@@ -46,13 +46,16 @@ function resolveWorkspaceTabsSelection(
 ): WorkspaceTabsState {
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
   const order = resolveWorkspaceTabOrder(saved?.navigationTabOrder);
+
   const hidden = [
     ...(navigationCustomizationAvailable()
       ? resolveHiddenNavigationTabs(saved?.hiddenNavigationTabs)
       : []),
     sharedSlotAbsentee(state.selectedTab, saved?.sharedSlotTab),
   ];
+
   const selected = resolveSelectedNavigationTab(order, hidden, state.selectedTab);
+
   return selected && selected !== state.selectedTab
     ? workspaceTabsReducer(state, { type: "select", tab: selected })
     : state;
@@ -62,6 +65,7 @@ function resolveWorkspaceTabsSelection(
 // they read the current selection from the registry at call time.
 function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
   const stored = Atom.make(initialWorkspaceTabsState(selectedTab));
+
   const scrollOffsets: Record<WorkspaceSearchTab, number> = {
     threads: 0,
     pullRequests: 0,
@@ -70,6 +74,7 @@ function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
     usage: 0,
     settings: 0,
   };
+
   return {
     stored,
     resolved: Atom.make((get) =>
@@ -91,11 +96,14 @@ export function WorkspaceTabsProvider(props: {
   const [model] = useState(() => createWorkspaceTabsModel(props.initialTab));
   const state = useAtomValue(model.resolved);
   const savePreferences = useAtomCommand(saveMobilePreferences);
+
   const dispatch = (action: WorkspaceTabsAction) => {
     registry.set(model.stored, workspaceTabsReducer(registry.get(model.resolved), action));
+
     if (action.type === "select" && isSharedSlotTab(action.tab))
       void savePreferences({ sharedSlotTab: action.tab });
   };
+
   const context = {
     state,
     dispatch,
@@ -109,5 +117,6 @@ export function WorkspaceTabsProvider(props: {
       dispatch({ type: "cancel", tab });
     },
   };
+
   return <WorkspaceTabsContext value={context}>{props.children}</WorkspaceTabsContext>;
 }

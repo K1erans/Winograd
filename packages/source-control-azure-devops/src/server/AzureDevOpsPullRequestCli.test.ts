@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, assert, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
@@ -39,12 +40,13 @@ const VCS_DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
 
 function outputWithin(maxOutputBytes: number | undefined, response: string) {
   const ceiling = maxOutputBytes ?? VCS_DEFAULT_MAX_OUTPUT_BYTES;
+
   return ceiling >= Buffer.byteLength(response)
     ? output(response)
     : { ...output(response.slice(0, ceiling)), stdoutTruncated: true };
 }
 
-const json = (value: Record<string, unknown>) => JSON.stringify(value);
+const json = (value: Schema.Json) => JSON.stringify(value);
 
 const pullRequestRow = {
   pullRequestId: 42,
@@ -67,10 +69,7 @@ const oneIteration = {
   ],
 };
 
-function pullRequestRows(
-  count: number,
-  firstNumber: number,
-): ReadonlyArray<Record<string, unknown>> {
+function pullRequestRows(count: number, firstNumber: number) {
   return Array.from({ length: count }, (_, index) => ({
     pullRequestId: firstNumber + index,
     title: `Pull request ${firstNumber + index}`,
@@ -98,6 +97,7 @@ function streamedZip(
   const parts: Buffer[] = [];
   const directory: Buffer[] = [];
   let offset = 0;
+
   for (const entry of entries) {
     const name = Buffer.from(entry.name);
     const method = entry.stored ? 0 : 8;
@@ -123,6 +123,7 @@ function streamedZip(
     directory.push(central, name);
     offset += local.length + name.length + body.length + descriptor.length;
   }
+
   const centralDirectory = Buffer.concat(directory);
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
@@ -130,19 +131,23 @@ function streamedZip(
   end.writeUInt16LE(entries.length, 10);
   end.writeUInt32LE(centralDirectory.length, 12);
   end.writeUInt32LE(offset, 16);
+
   return Buffer.concat([...parts, centralDirectory, end]);
 }
 
 function argsOfCall(index: number): ReadonlyArray<string> {
   const call = mockedExecute.mock.calls[index];
   assert.isDefined(call);
+
   return call[0].args;
 }
 
-function changeEntries(count: number): ReadonlyArray<Record<string, unknown>> {
+function changeEntries(count: number) {
   const commit = "c".repeat(40);
+
   return Array.from({ length: count }, (_, index) => {
     const path = `/apps/server/src/generated/module-${index}/persisted-projection-${index}.ts`;
+
     return {
       changeType: "edit",
       item: {
@@ -194,6 +199,7 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
           Effect.succeed(output(json({ count: 1, value: [{ id: "4f1c", name: "release-1.0" }] }))),
         );
       const provider = yield* AzureDevOpsPullRequestProvider.make;
+
       const detail = yield* provider.getChangeRequest({
         cwd: "/w",
         repository: "platform/web",
@@ -215,6 +221,7 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
         ...row,
         description: "x".repeat(10_000),
       }));
+
       const response = JSON.stringify(rows);
       expect(Buffer.byteLength(response)).toBeGreaterThan(1_000_000);
 
@@ -287,9 +294,11 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
         Effect.sync(() => {
           for (const arg of input.args) {
             const match = /^(--\w+)=@(.+)$/u.exec(arg);
+
             if (match?.[1] === undefined || match[2] === undefined || match[2] === "-") continue;
             filed.set(match[1], NodeFS.readFileSync(match[2], "utf8"));
           }
+
           return output(pullRequests(1, 1));
         }),
       );
@@ -384,6 +393,7 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
         argumentCount: 7,
         cause: new Error("Please run 'az login' to setup account."),
       });
+
       mockedExecute
         .mockReturnValueOnce(Effect.fail(notLoggedIn))
         .mockReturnValueOnce(
@@ -413,6 +423,7 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
         argumentCount: 7,
         cause: new Error("signed out"),
       });
+
       mockedExecute.mockReturnValue(Effect.fail(signedOut));
       const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
 
@@ -468,9 +479,11 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(Effect.succeed(result));
       const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+
       const error = yield* Effect.flip(
         cli.listPolicyChecks({ cwd: "/w", number: 42, isDraft: false }),
       );
+
       assert.strictEqual(error._tag, "AzureDevOpsPullRequestReadError");
     }),
   );
@@ -507,10 +520,12 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
         // az replaces an argument that starts with `@`, or whose text after the first `=` does, with that file's contents.
         const fileReads = argsOfCall(0).flatMap((arg) => {
           const value = arg.startsWith("@") ? arg : arg.slice(arg.indexOf("=") + 1);
+
           return (arg.startsWith("@") || arg.includes("=")) && value.startsWith("@")
             ? [value.slice(1)]
             : [];
         });
+
         expect(fileReads).not.toContain("notes.txt");
         // Each `@` value goes over stdin, which reaches az wherever it runs; one per call.
         expect(mockedExecute.mock.calls.map(([call]) => call.stdin)).toEqual([
@@ -575,6 +590,7 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
 
       assert.strictEqual(provider.capabilities.viewedFiles, "environment");
       assert.isDefined(provider.getFileRevisions);
+
       const answer = yield* provider.getFileRevisions({
         cwd: "/w",
         repository: "web",
@@ -647,6 +663,7 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
           changeType: "edit",
           item: { path: `/src/f${from + index}.ts`, objectId: `blob-${from + index}` },
         }));
+
       mockedExecute
         .mockReturnValueOnce(
           Effect.succeed(
@@ -741,6 +758,7 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
         .mockImplementation((command) => {
           const skip = command.args.find((arg) => arg.startsWith("$skip="));
           const from = Number(skip?.slice("$skip=".length) ?? 0);
+
           return Effect.succeed(
             output(
               json({
@@ -1053,6 +1071,7 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
                 { name: id("9"), data: utf8("never asked for\n") },
               ]),
             );
+
             return output("");
           }),
         );
@@ -1088,6 +1107,7 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
             input.args[input.args.indexOf("--out-file") + 1] ?? "",
             streamedZip(ids.map((name) => ({ name, data: blob }))),
           );
+
           return output("");
         }),
       );

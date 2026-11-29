@@ -12,6 +12,7 @@ export async function copySnapshot(src: string, text: string, fragment: string):
   if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
     throw new Error(m(msg("Snapshot copying requires a secure browser connection.")));
   }
+
   const formats = {
     "image/png": readMediaPng(src),
     "text/plain": new Blob([text], { type: "text/plain" }),
@@ -19,6 +20,7 @@ export async function copySnapshot(src: string, text: string, fragment: string):
       type: "text/html",
     }),
   };
+
   // Start writing within the click gesture, before the image fetch or decode completes.
   try {
     await navigator.clipboard.write([

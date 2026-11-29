@@ -38,6 +38,7 @@ export function assertSubagentContinueOutput(
   assert.equal(subagent.result, "continued subagent response");
   assert.equal(subagent.runId, projection.runs[1]!.id);
   assert.isNotNull(subagent.childThreadId);
+
   if (subagent.childThreadId === null) {
     throw new Error("Continued subagent is missing its child thread");
   }

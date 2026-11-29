@@ -117,6 +117,7 @@ export const PROJECT_ICON_COLORS: ReadonlyArray<{
   },
 ];
 
+// SAFETY: PROJECT_ICON_COLORS has exactly one entry for each ProjectIconColor literal.
 const PROJECT_ICON_COLOR_CLASSES = Object.fromEntries(
   PROJECT_ICON_COLORS.map(({ value, className }) => [value, className]),
 ) as Record<ProjectIconColor, string>;

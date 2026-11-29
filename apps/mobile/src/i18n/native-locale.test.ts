@@ -51,5 +51,6 @@ it("uses the new Android locale before native storage finishes writing it", () =
     ],
     { cwd: NodeURL.fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8" },
   );
+
   expect(output.trim()).toBe("zh");
 });

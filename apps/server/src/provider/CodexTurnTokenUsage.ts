@@ -28,15 +28,20 @@ export interface CodexTurnTokenUsageState {
 function codexTokenUsageBreakdown(
   usage: EffectCodexSchema.V2ThreadTokenUsageUpdatedNotification__TokenUsageBreakdown,
 ): CodexCumulativeTokenUsage {
-  return {
-    inputTokens: usage.inputTokens,
-    cachedInputTokens: usage.cachedInputTokens,
-    ...(usage.cacheWriteInputTokens !== undefined
-      ? { cacheCreationTokens: usage.cacheWriteInputTokens }
-      : {}),
-    outputTokens: usage.outputTokens,
-    reasoningTokens: usage.reasoningOutputTokens,
-  };
+  return usage.cacheWriteInputTokens !== undefined
+    ? {
+        inputTokens: usage.inputTokens,
+        cachedInputTokens: usage.cachedInputTokens,
+        cacheCreationTokens: usage.cacheWriteInputTokens,
+        outputTokens: usage.outputTokens,
+        reasoningTokens: usage.reasoningOutputTokens,
+      }
+    : {
+        inputTokens: usage.inputTokens,
+        cachedInputTokens: usage.cachedInputTokens,
+        outputTokens: usage.outputTokens,
+        reasoningTokens: usage.reasoningOutputTokens,
+      };
 }
 
 export function makeCodexTurnTokenUsageState(): CodexTurnTokenUsageState {
@@ -52,7 +57,9 @@ export function getCodexTurnAccumulator(
   turnId: string,
 ): CodexTurnTokenUsageAccumulator {
   const existing = state.byTurnId.get(turnId);
+
   if (existing) return existing;
+
   const created: CodexTurnTokenUsageAccumulator = {
     inputTokens: 0,
     cachedInputTokens: 0,
@@ -62,7 +69,9 @@ export function getCodexTurnAccumulator(
     observed: false,
     hasSubagents: false,
   };
+
   state.byTurnId.set(turnId, created);
+
   return created;
 }
 
@@ -81,17 +90,23 @@ function codexTurnTokenUsageDelta(
   ) {
     return last;
   }
-  return {
-    inputTokens: current.inputTokens - previous.inputTokens,
-    cachedInputTokens: current.cachedInputTokens - previous.cachedInputTokens,
-    ...(current.cacheCreationTokens !== undefined &&
+
+  return current.cacheCreationTokens !== undefined &&
     previous.cacheCreationTokens !== undefined &&
     current.cacheCreationTokens >= previous.cacheCreationTokens
-      ? { cacheCreationTokens: current.cacheCreationTokens - previous.cacheCreationTokens }
-      : {}),
-    outputTokens: current.outputTokens - previous.outputTokens,
-    reasoningTokens: current.reasoningTokens - previous.reasoningTokens,
-  };
+    ? {
+        inputTokens: current.inputTokens - previous.inputTokens,
+        cachedInputTokens: current.cachedInputTokens - previous.cachedInputTokens,
+        cacheCreationTokens: current.cacheCreationTokens - previous.cacheCreationTokens,
+        outputTokens: current.outputTokens - previous.outputTokens,
+        reasoningTokens: current.reasoningTokens - previous.reasoningTokens,
+      }
+    : {
+        inputTokens: current.inputTokens - previous.inputTokens,
+        cachedInputTokens: current.cachedInputTokens - previous.cachedInputTokens,
+        outputTokens: current.outputTokens - previous.outputTokens,
+        reasoningTokens: current.reasoningTokens - previous.reasoningTokens,
+      };
 }
 
 export function accumulateCodexTurnTokenUsage(
@@ -100,18 +115,22 @@ export function accumulateCodexTurnTokenUsage(
   usage: EffectCodexSchema.V2ThreadTokenUsageUpdatedNotification["tokenUsage"],
 ): void {
   const current = codexTokenUsageBreakdown(usage.total);
+
   if (state.activeTurnId !== turnId) {
     // Every thread-wide total updates the baseline; late finished-turn updates do not count toward the live turn.
     state.baseline = current;
+
     return;
   }
 
   const accumulator = getCodexTurnAccumulator(state, turnId);
+
   const delta = codexTurnTokenUsageDelta(
     state.baseline,
     current,
     codexTokenUsageBreakdown(usage.last),
   );
+
   state.baseline = current;
 
   if (
@@ -122,10 +141,12 @@ export function accumulateCodexTurnTokenUsage(
   ) {
     accumulator.observed = true;
   }
+
   accumulator.inputTokens += delta.inputTokens;
   accumulator.cachedInputTokens += delta.cachedInputTokens;
   accumulator.outputTokens += delta.outputTokens;
   accumulator.reasoningTokens += delta.reasoningTokens;
+
   if (delta.cacheCreationTokens === undefined) {
     accumulator.cacheCreationTokens = undefined;
   } else if (accumulator.cacheCreationTokens !== undefined) {
@@ -142,8 +163,10 @@ export function completeCodexTurnTokenUsage(
 ): TurnTokenUsage {
   const usage = state.byTurnId.get(turnId);
   state.byTurnId.delete(turnId);
+
   if (state.activeTurnId === turnId) state.activeTurnId = undefined;
   const models = model === undefined ? {} : { models: [model] };
+
   if (!usage?.observed) {
     return {
       usageStatus: "unavailable",
@@ -154,17 +177,26 @@ export function completeCodexTurnTokenUsage(
   }
 
   // Codex counts cache reads and writes inside inputTokens.
-  return {
-    usageStatus: completed ? "complete" : "partial",
-    usageScope: "main_agent",
-    inputTokens: usage.inputTokens,
-    cachedInputTokens: Math.min(usage.inputTokens, usage.cachedInputTokens),
-    ...(usage.cacheCreationTokens !== undefined
-      ? { cacheCreationTokens: Math.min(usage.inputTokens, usage.cacheCreationTokens) }
-      : {}),
-    outputTokens: usage.outputTokens,
-    reasoningTokens: Math.min(usage.outputTokens, usage.reasoningTokens),
-    hasSubagents: usage.hasSubagents,
-    ...models,
-  };
+  return usage.cacheCreationTokens !== undefined
+    ? {
+        usageStatus: completed ? "complete" : "partial",
+        usageScope: "main_agent",
+        inputTokens: usage.inputTokens,
+        cachedInputTokens: Math.min(usage.inputTokens, usage.cachedInputTokens),
+        cacheCreationTokens: Math.min(usage.inputTokens, usage.cacheCreationTokens),
+        outputTokens: usage.outputTokens,
+        reasoningTokens: Math.min(usage.outputTokens, usage.reasoningTokens),
+        hasSubagents: usage.hasSubagents,
+        ...models,
+      }
+    : {
+        usageStatus: completed ? "complete" : "partial",
+        usageScope: "main_agent",
+        inputTokens: usage.inputTokens,
+        cachedInputTokens: Math.min(usage.inputTokens, usage.cachedInputTokens),
+        outputTokens: usage.outputTokens,
+        reasoningTokens: Math.min(usage.outputTokens, usage.reasoningTokens),
+        hasSubagents: usage.hasSubagents,
+        ...models,
+      };
 }

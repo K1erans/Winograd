@@ -22,6 +22,7 @@ import {
 
 const environmentId = EnvironmentId.make("environment-thread-cache");
 const otherThreadId = ThreadId.make("thread-parent");
+
 const encodeOriginal = Schema.encodeEffect(
   Schema.fromJsonString(StoredOrchestrationThreadSnapshot),
 );
@@ -49,6 +50,7 @@ const notice = (index: number, threadId = v2ThreadId) => ({
 function projectionWith(count: number): OrchestrationV2ThreadProjection {
   const inherited = Array.from({ length: 5 }, (_, index) => notice(index, otherThreadId));
   const turnItems = Array.from({ length: count }, (_, index) => notice(index));
+
   return {
     ...v2Projection,
     turnItems,
@@ -81,17 +83,20 @@ describe("cooperative thread cache encoding", () => {
   it.effect("matches the plain encoding across chunks, cold and after rows change", () =>
     Effect.gen(function* () {
       const encode = makeStoredThreadSnapshotEncoder({ format: "full" });
+
       const original = (projection: OrchestrationV2ThreadProjection) =>
         encodeOriginal({
           ...stored(projection),
           schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
         });
+
       const cold = projectionWith(70);
       expect(yield* encode(stored(cold))).toEqual(Option.some(yield* original(cold)));
 
       const [first, ...rest] = cold.turnItems;
       const replaced = { ...first!, message: "Edited" };
       const added = notice(70);
+
       const warm: OrchestrationV2ThreadProjection = {
         ...cold,
         turnItems: [replaced, ...rest, added],
@@ -108,6 +113,7 @@ describe("cooperative thread cache encoding", () => {
           },
         ],
       };
+
       expect(yield* encode(stored(warm))).toEqual(Option.some(yield* original(warm)));
     }),
   );
@@ -115,9 +121,11 @@ describe("cooperative thread cache encoding", () => {
   it.effect("round-trips the compact format", () =>
     Effect.gen(function* () {
       const projection = projectionWith(40);
+
       const encoded = yield* makeStoredThreadSnapshotEncoder({ format: "compact" })(
         stored(projection),
       );
+
       const decoded = yield* decodeStoredThreadSnapshot(Option.getOrThrow(encoded));
       expect(decoded.snapshot.projection).toEqual(projection);
     }),
@@ -127,9 +135,11 @@ describe("cooperative thread cache encoding", () => {
     Effect.gen(function* () {
       const small = stored(projectionWith(4));
       const large = stored(projectionWith(200));
+
       const limit = Option.getOrThrow(
         yield* makeStoredThreadSnapshotEncoder({ format: "full" })(small),
       ).length;
+
       for (const format of ["full", "compact"] as const) {
         const encode = makeStoredThreadSnapshotEncoder({ format, maxJsonLength: limit });
         expect(Option.isSome(yield* encode(small))).toBe(true);

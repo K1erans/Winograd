@@ -18,7 +18,9 @@ export interface RootStackNavigation {
  */
 export function rootStackState(navigation: RootStackNavigation) {
   let root = navigation;
+
   for (let parent = root.getParent(); parent; parent = root.getParent()) root = parent;
+
   return root.getRootState?.() ?? root.getState();
 }
 
@@ -40,5 +42,6 @@ export function resetRootStack(
   nextState: (state: NavigationState) => RootStackResetAction["payload"],
 ) {
   const state = rootStackState(navigation);
+
   if (state) dispatchRootStackReset(navigation, state, nextState(state));
 }

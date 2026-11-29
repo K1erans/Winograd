@@ -25,9 +25,11 @@ function makeHarness(withConfig = true) {
       ],
     }),
   );
+
   const configAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<(Pick<ServerConfig, "scratchWorkspaceRoot"> & { revision?: number }) | null>(null),
   );
+
   const catalogValueAtom = Atom.make({
     isReady: true,
     entries: new Map(
@@ -46,17 +48,20 @@ function makeHarness(withConfig = true) {
       ]),
     ),
   });
-  const projects = createEnvironmentProjectAtoms({
-    catalogValueAtom,
-    snapshotAtom,
-    ...(withConfig ? { serverConfigValueAtom: configAtom } : {}),
-  });
+
+  const projects = createEnvironmentProjectAtoms(
+    withConfig
+      ? { catalogValueAtom, snapshotAtom, serverConfigValueAtom: configAtom }
+      : { catalogValueAtom, snapshotAtom },
+  );
+
   return { registry: AtomRegistry.make(), projects, configAtom, snapshotAtom, catalogValueAtom };
 }
 
 describe("project scratch identity", () => {
   it("waits for enabled project configs and ignores a disabled environment with no config", () => {
     const { registry, projects, configAtom, catalogValueAtom } = makeHarness();
+
     try {
       expect(registry.get(projects.projectConfigsReadyAtom)).toBe(false);
       registry.set(configAtom(environmentId), { scratchWorkspaceRoot: v2Project.workspaceRoot });
@@ -85,6 +90,7 @@ describe("project scratch identity", () => {
 
   it("updates a loaded project when config arrives, preserving unrelated projects and snapshots", () => {
     const { registry, projects, configAtom, snapshotAtom } = makeHarness();
+
     try {
       const initial = registry.get(projects.projectsAtom);
       const source = registry.get(snapshotAtom(environmentId));
@@ -96,9 +102,11 @@ describe("project scratch identity", () => {
       expect(next[0]?.isScratch).toBe(true);
       expect(next[0]).not.toBe(initial[0]);
       expect(next.slice(1)).toEqual(initial.slice(1));
+
       for (let index = 1; index < initial.length; index++) {
         expect(next[index]).toBe(initial[index]);
       }
+
       expect(registry.get(snapshotAtom(environmentId))).toBe(source);
       expect(v2Project).not.toHaveProperty("isScratch");
 

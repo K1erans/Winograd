@@ -43,7 +43,9 @@ function dispatchFindShortcut() {
     bubbles: true,
     cancelable: true,
   });
+
   window.dispatchEvent(event);
+
   return event;
 }
 
@@ -71,6 +73,7 @@ function CondensedSearchColumn({
   onSubmit: (value: string) => void;
 }) {
   const [query, setQuery] = useState("label:bug");
+
   return (
     <div style={{ display: "flex", height: 400 }}>
       <PullRequestsColumn
@@ -112,9 +115,11 @@ describe("PullRequestsColumn condensed search", () => {
   it("Escape clears the topbar search before the page's Escape leaves", async () => {
     const onSubmit = vi.fn();
     const scrollRef = createRef<HTMLDivElement>();
+
     await using _screen = await render(
       <CondensedSearchColumn scrollRef={scrollRef} onSubmit={onSubmit} />,
     );
+
     // Mirrors the /pull-requests observer, which leaves on an unclaimed Escape.
     const leave = vi.fn();
     using stack = new DisposableStack();
@@ -133,6 +138,7 @@ describe("PullRequestsColumn condensed search", () => {
     // The topbar copy comes first and mounts once the header condenses.
     await expect.element(searches.nth(1)).toBeInTheDocument();
     const search = searches.nth(0);
+
     // Safari ends the composition just before the confirming keydown, reporting only keyCode 229.
     const pressDuringComposition = (key: string) =>
       act(() => {

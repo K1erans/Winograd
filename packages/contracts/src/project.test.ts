@@ -49,6 +49,7 @@ describe("project RPC errors", () => {
         }).relativePath,
       ).toBe(relativePath);
       expect(roundTrip(ProjectWriteFileResult, { relativePath }).relativePath).toBe(relativePath);
+
       for (const FileError of [ProjectReadFileError, ProjectWriteFileError]) {
         const error = new FileError({
           cwd,
@@ -57,6 +58,7 @@ describe("project RPC errors", () => {
           resolvedPath,
           operationPath: resolvedPath,
         });
+
         expect(roundTrip(FileError, error)).toMatchObject({
           relativePath,
           resolvedPath,
@@ -68,6 +70,7 @@ describe("project RPC errors", () => {
 
   it("derives stable messages from structured request context while retaining causes", () => {
     const cause = new Error("sensitive platform detail");
+
     const searchError = new ProjectSearchEntriesError({
       cwd: "/workspace",
       queryLength: "authorization: Bearer secret-token".length,
@@ -77,6 +80,7 @@ describe("project RPC errors", () => {
       detail: "index unavailable",
       cause,
     });
+
     const readError = new ProjectReadFileError({
       cwd: "/workspace",
       relativePath: "src/index.ts",
@@ -105,6 +109,7 @@ describe("project RPC errors", () => {
       failure: "search_index_search_failed",
       cause,
     });
+
     expect(contentSearchError.message).toBe("Failed to search workspace contents in '/workspace'.");
     expect(contentSearchError.message).not.toContain(cause.message);
     expect(contentSearchError).not.toHaveProperty("query");
@@ -115,15 +120,15 @@ describe("project RPC errors", () => {
     const decodeSearchError = Schema.decodeUnknownSync(ProjectSearchEntriesError);
     const decodeWriteError = Schema.decodeUnknownSync(ProjectWriteFileError);
 
-    const searchError = decodeSearchError({
-      _tag: "ProjectSearchEntriesError",
-      message: "Legacy project search failure.",
-      query: "legacy sensitive query",
-    });
-    const writeError = decodeWriteError({
-      _tag: "ProjectWriteFileError",
-      message: "Legacy project write failure.",
-    });
+    const searchError = decodeSearchError(
+      JSON.parse(
+        '{"_tag":"ProjectSearchEntriesError","message":"Legacy project search failure.","query":"legacy sensitive query"}',
+      ),
+    );
+
+    const writeError = decodeWriteError(
+      JSON.parse('{"_tag":"ProjectWriteFileError","message":"Legacy project write failure."}'),
+    );
 
     expect(searchError.message).toBe("Legacy project search failure.");
     expect(searchError.cwd).toBeUndefined();
@@ -143,11 +148,13 @@ describe("shared project payloads", () => {
       workspaceRoot: "/workspace",
       createWorkspaceRootIfMissing: false,
     });
+
     const update = decodeProjectUpdatePayload({
       autoPull: false,
       defaultModelSelection: null,
       faviconPath: null,
     });
+
     const envelope = { commandId: "command", projectId: "project" };
     expect(decodeProjectMutation({ type: "project.create", ...envelope, ...create })).toEqual({
       type: "project.create",
@@ -192,6 +199,7 @@ effectIt.effect("reads monograms stored in the pre-v2 fallback shape", () =>
   Effect.gen(function* () {
     const monogram = { kind: "monogram", text: "T3", color: "violet" } as const;
     const fallback = { kind: "lucide", name: "folder-code", color: "violet" } as const;
+
     for (const legacy of [
       { ...fallback, monogramText: "T3" },
       { ...fallback, monogram: "T3" },
@@ -205,6 +213,7 @@ effectIt.effect("reads monograms stored in the pre-v2 fallback shape", () =>
 effectIt.effect("an icon kind from a newer server shows the default icon", () =>
   Effect.gen(function* () {
     assert.isNull(yield* decodeReceivedIcon({ kind: "image", url: "https://example.com/a.png" }));
+
     const shell = yield* decodeProjectShell({
       id: "project-1",
       title: "Project",
@@ -215,6 +224,7 @@ effectIt.effect("an icon kind from a newer server shows the default icon", () =>
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
     });
+
     assert.isNull(shell.projectIcon);
     const broken = yield* Effect.exit(decodeReceivedIcon({ kind: "emoji" }));
     assert.strictEqual(broken._tag, "Failure");

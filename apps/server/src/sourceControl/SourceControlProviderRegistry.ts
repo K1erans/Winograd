@@ -137,8 +137,10 @@ function selectProviderContext(
   }>,
 ): SourceControlProvider.SourceControlProviderContext | null {
   const candidates: Array<SourceControlProvider.SourceControlProviderContext> = [];
+
   for (const remote of remotes) {
     const provider = sourceControlDefinitions.recognizeRemote(remote.url);
+
     if (provider) {
       candidates.push({
         provider,
@@ -174,7 +176,7 @@ class UnknownRemoteLookup {
     ].join("\n");
   }
 
-  [Equal.symbol](that: unknown): boolean {
+  [Equal.symbol](that: Equal.Equal): boolean {
     return that instanceof UnknownRemoteLookup && that.key === this.key;
   }
   [Hash.symbol](): number {
@@ -202,57 +204,98 @@ function bindProviderContext(
     return provider;
   }
 
-  return SourceControlProvider.SourceControlProvider.of({
-    ...provider,
-    listChangeRequests: Effect.fnUntraced(function* (input) {
-      return yield* provider.listChangeRequests({
-        ...input,
-        context: input.context ?? context,
-      });
-    }),
-    getChangeRequest: Effect.fnUntraced(function* (input) {
-      return yield* provider.getChangeRequest({
-        ...input,
-        context: input.context ?? context,
-      });
-    }),
-    createChangeRequest: Effect.fnUntraced(function* (input) {
-      return yield* provider.createChangeRequest({
-        ...input,
-        context: input.context ?? context,
-      });
-    }),
-    ...(provider.privateChangeRequestRemote === undefined
-      ? {}
+  return SourceControlProvider.SourceControlProvider.of(
+    provider.privateChangeRequestRemote === undefined
+      ? {
+          ...provider,
+          listChangeRequests: Effect.fnUntraced(function* (input) {
+            return yield* provider.listChangeRequests({
+              ...input,
+              context: input.context ?? context,
+            });
+          }),
+          getChangeRequest: Effect.fnUntraced(function* (input) {
+            return yield* provider.getChangeRequest({
+              ...input,
+              context: input.context ?? context,
+            });
+          }),
+          createChangeRequest: Effect.fnUntraced(function* (input) {
+            return yield* provider.createChangeRequest({
+              ...input,
+              context: input.context ?? context,
+            });
+          }),
+          getRepositoryCloneUrls: Effect.fnUntraced(function* (input) {
+            return yield* provider.getRepositoryCloneUrls({
+              ...input,
+              context: input.context ?? context,
+            });
+          }),
+          createRepository: Effect.fnUntraced(function* (input) {
+            return yield* provider.createRepository(input);
+          }),
+          getDefaultBranch: Effect.fnUntraced(function* (input) {
+            return yield* provider.getDefaultBranch({
+              ...input,
+              context: input.context ?? context,
+            });
+          }),
+          checkoutChangeRequest: Effect.fnUntraced(function* (input) {
+            return yield* provider.checkoutChangeRequest({
+              ...input,
+              context: input.context ?? context,
+            });
+          }),
+        }
       : {
+          ...provider,
+          listChangeRequests: Effect.fnUntraced(function* (input) {
+            return yield* provider.listChangeRequests({
+              ...input,
+              context: input.context ?? context,
+            });
+          }),
+          getChangeRequest: Effect.fnUntraced(function* (input) {
+            return yield* provider.getChangeRequest({
+              ...input,
+              context: input.context ?? context,
+            });
+          }),
+          createChangeRequest: Effect.fnUntraced(function* (input) {
+            return yield* provider.createChangeRequest({
+              ...input,
+              context: input.context ?? context,
+            });
+          }),
           privateChangeRequestRemote: (input) =>
             provider.privateChangeRequestRemote!({
               ...input,
               context: input.context ?? context,
             }),
-        }),
-    getRepositoryCloneUrls: Effect.fnUntraced(function* (input) {
-      return yield* provider.getRepositoryCloneUrls({
-        ...input,
-        context: input.context ?? context,
-      });
-    }),
-    createRepository: Effect.fnUntraced(function* (input) {
-      return yield* provider.createRepository(input);
-    }),
-    getDefaultBranch: Effect.fnUntraced(function* (input) {
-      return yield* provider.getDefaultBranch({
-        ...input,
-        context: input.context ?? context,
-      });
-    }),
-    checkoutChangeRequest: Effect.fnUntraced(function* (input) {
-      return yield* provider.checkoutChangeRequest({
-        ...input,
-        context: input.context ?? context,
-      });
-    }),
-  });
+          getRepositoryCloneUrls: Effect.fnUntraced(function* (input) {
+            return yield* provider.getRepositoryCloneUrls({
+              ...input,
+              context: input.context ?? context,
+            });
+          }),
+          createRepository: Effect.fnUntraced(function* (input) {
+            return yield* provider.createRepository(input);
+          }),
+          getDefaultBranch: Effect.fnUntraced(function* (input) {
+            return yield* provider.getDefaultBranch({
+              ...input,
+              context: input.context ?? context,
+            });
+          }),
+          checkoutChangeRequest: Effect.fnUntraced(function* (input) {
+            return yield* provider.checkoutChangeRequest({
+              ...input,
+              context: input.context ?? context,
+            });
+          }),
+        },
+  );
 }
 
 /** @public */
@@ -262,10 +305,12 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const { process } = yield* SourceControlHost.SourceControlHost;
     const vcsRegistry = yield* VcsDriverRegistry.VcsDriverRegistry;
+
     const providers = new Map<
       SourceControlProviderKind,
       SourceControlProvider.SourceControlProvider["Service"]
     >(registrations.map((registration) => [registration.kind, registration.provider]));
+
     const discoverySpecs = registrations.map((registration) => registration.discovery);
 
     const get: SourceControlProviderRegistry["Service"]["get"] = (kind) =>
@@ -279,6 +324,7 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
           Exit.isSuccess(exit) && exit.value.settled ? UNKNOWN_REMOTE_CACHE_TTL : Duration.zero,
       },
     );
+
     const settingsChanges = yield* serverSettings.subscribeChanges;
     yield* Stream.runForEach(settingsChanges, () => Cache.invalidateAll(unknownRemoteCache)).pipe(
       Effect.forkScoped,
@@ -314,6 +360,7 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
               }),
           ),
         );
+
         const remotes = yield* handle.driver.listRemotes(cwd).pipe(
           Effect.mapError(
             (error) =>
@@ -326,6 +373,7 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
               }),
           ),
         );
+
         return yield* refineContext(cwd, selectProviderContext(remotes.remotes));
       },
     );
@@ -347,6 +395,7 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
         Effect.map((context) => {
           const kind = context?.provider.kind ?? SourceControlProviderKind.make("unknown");
           const provider = providers.get(kind) ?? unsupportedProvider(kind);
+
           return {
             provider: bindProviderContext(provider, context),
             context,
@@ -359,7 +408,9 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
         if (input.url.protocol !== "https:" || input.url.username || input.url.password) {
           return undefined;
         }
+
         const kind = sourceControlDefinitions.recognizeRemote(input.url.href)?.kind;
+
         return kind ? providers.get(kind)?.resolveLink?.(input) : undefined;
       },
       get,
@@ -380,9 +431,11 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
         // A CLI installed or signed in since the last check may claim a remote no forge claimed.
         Effect.tap((items) => {
           const fingerprint = discoveryFingerprint(items);
+
           if (fingerprint === lastDiscovery) return Effect.void;
           const changed = lastDiscovery !== undefined;
           lastDiscovery = fingerprint;
+
           return changed ? Cache.invalidateAll(unknownRemoteCache) : Effect.void;
         }),
       ),
@@ -392,6 +445,7 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
 
 const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
+
   return yield* makeWithProviders(
     drivers.map(({ driver, instance }): SourceControlProviderRegistration => ({
       kind: driver.kind,

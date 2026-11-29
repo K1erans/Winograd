@@ -11,11 +11,21 @@ export const withInstanceIdentity =
     readonly accentColor: string | undefined;
     readonly continuationGroupKey: string;
   }) =>
-  (snapshot: ServerProviderDraft): ServerProvider => ({
-    ...snapshot,
-    instanceId: input.instanceId,
-    driver: input.driverKind,
-    ...(input.displayName ? { displayName: input.displayName } : {}),
-    ...(input.accentColor ? { accentColor: input.accentColor } : {}),
-    continuation: { groupKey: input.continuationGroupKey },
-  });
+  (snapshot: ServerProviderDraft): ServerProvider => {
+    let provider: ServerProvider = {
+      ...snapshot,
+      instanceId: input.instanceId,
+      driver: input.driverKind,
+      continuation: { groupKey: input.continuationGroupKey },
+    };
+
+    if (input.displayName) {
+      provider = { ...provider, displayName: input.displayName };
+    }
+
+    if (input.accentColor) {
+      provider = { ...provider, accentColor: input.accentColor };
+    }
+
+    return provider;
+  };

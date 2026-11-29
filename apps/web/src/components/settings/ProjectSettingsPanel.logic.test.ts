@@ -57,10 +57,12 @@ describe("scopeProjectSettingsGroup", () => {
       faviconPath: "local.svg",
       projectIcon: customIcon,
     });
+
     const remote = makeProject(remoteEnvironmentId, {
       title: "Remote repo",
       faviconPath: "remote.svg",
     });
+
     const group = projectGroup([remote, local]);
     const scoped = scopeProjectSettingsGroup(group, group.memberProjects);
 
@@ -75,6 +77,7 @@ describe("scopeProjectSettingsGroup", () => {
     [localEnvironmentId, "other-checkout"],
   ])("uses the complete selected checkout identity for %s/%s", (environmentId, id) => {
     const local = makeProject(localEnvironmentId, { projectIcon: customIcon });
+
     const selected = makeProject(environmentId, {
       id: ProjectId.make(id),
       title: "Selected checkout",
@@ -82,10 +85,13 @@ describe("scopeProjectSettingsGroup", () => {
       faviconPath: "selected.svg",
       projectIcon: null,
     });
+
     const group = projectGroup([local, selected]);
+
     const members = group.memberProjects.filter(
       (member) => member.environmentId === selected.environmentId && member.id === selected.id,
     );
+
     const scoped = scopeProjectSettingsGroup(group, members);
 
     expect(scoped).toMatchObject(selected);
@@ -103,6 +109,7 @@ describe("project removal confirmation", () => {
     workspaceRoot: "/work/repo",
     environmentLabel: "Local",
   };
+
   const remote = {
     ...local,
     environmentId: EnvironmentId.make("remote"),
@@ -134,6 +141,7 @@ describe("project removal confirmation", () => {
         { environmentId: remote.environmentId, projectId: remote.id, lineage: listed },
       ],
     });
+
     expect(plan.projectThreads).toHaveLength(3);
     expect(plan.confirmationMessage).toBe(
       'Remove checkout "Repo" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from Winograd. Provider sessions are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
@@ -148,6 +156,7 @@ describe("project removal confirmation", () => {
       displayName: "Repo",
       threads: [],
     });
+
     expect(plan.targetKind).toBe("checkout");
     expect(plan.confirmationMessage).toContain("Environment: Remote");
     expect(plan.confirmationMessage).toContain(
@@ -167,6 +176,7 @@ describe("project removal confirmation", () => {
       displayName: "Repo",
       threads: [],
     });
+
     expect(plan.targetKind).toBe("project");
     expect(plan.confirmationMessage).toContain("This removes 2 grouped project entries.");
     expect(plan.confirmationMessage).toContain(

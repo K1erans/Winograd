@@ -38,11 +38,13 @@ export function TerminalAppearancePreview(props: { readonly fontSize: number }) 
   const { themeAppearance: scheme, themeId, monoFontFamily } = useAppearancePreferences();
   const theme = getMobileTerminalTheme(themeId, scheme);
   const lineHeight = Math.round(props.fontSize * 1.6);
+
   const lineStyle = {
     fontFamily: monoFontFamily,
     fontSize: props.fontSize,
     lineHeight,
   } as const;
+
   const span = (color: string, extra?: TextStyle): StyleProp<TextStyle> => [
     lineStyle,
     { color, ...extra },

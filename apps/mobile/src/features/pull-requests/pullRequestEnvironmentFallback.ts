@@ -18,6 +18,7 @@ export function pullRequestFallbackEnvironment(
   const requested = environments.find(
     (environment) => environment.environmentId === target.environmentId,
   );
+
   // Pending connections retain the requested target until an explicit failure, even before
   // its project hydrates. Available includes the period before connection startup.
   if (
@@ -28,22 +29,30 @@ export function pullRequestFallbackEnvironment(
       requested.connectionState === "reconnecting")
   )
     return null;
+
   const connectedEnvironmentIds = new Set<string>(
-    environments
-      .filter((environment) => environment.isEnabled && environment.connectionState === "connected")
-      .map((environment) => environment.environmentId),
+    environments.flatMap((environment) =>
+      environment.isEnabled && environment.connectionState === "connected"
+        ? [environment.environmentId]
+        : [],
+    ),
   );
+
   const own = projects.find(
     (project) => project.environmentId === target.environmentId && project.id === target.projectId,
   );
+
   const host = target.host ?? own?.repositoryIdentity?.canonicalKey.split("/")[0];
+
   if (!host) return null;
   const key = `${host}/${target.repository}`.toLowerCase();
+
   const copy = projects.find(
     (project) =>
       project.environmentId !== target.environmentId &&
       connectedEnvironmentIds.has(project.environmentId) &&
       project.repositoryIdentity?.canonicalKey.toLowerCase() === key,
   );
+
   return copy ? { environmentId: String(copy.environmentId), projectId: String(copy.id) } : null;
 }

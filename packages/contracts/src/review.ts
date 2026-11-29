@@ -15,6 +15,7 @@ export const ReviewDiffChangeType = Schema.Literals([
   "new",
   "deleted",
 ]);
+
 export type ReviewDiffChangeType = typeof ReviewDiffChangeType.Type;
 
 export const ReviewDiffPreviewInput = Schema.Struct({
@@ -39,12 +40,14 @@ export const ReviewDiffPreviewInput = Schema.Struct({
     }),
   ),
 });
+
 export type ReviewDiffPreviewInput = typeof ReviewDiffPreviewInput.Type;
 
 export const ReviewBranchCommitsInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   baseRef: Schema.optional(GitRefName),
 });
+
 export type ReviewBranchCommitsInput = typeof ReviewBranchCommitsInput.Type;
 
 export const ReviewBranchCommitsResult = Schema.Struct({
@@ -57,6 +60,7 @@ export const ReviewBranchCommitsResult = Schema.Struct({
   ),
   truncated: Schema.Boolean,
 });
+
 export type ReviewBranchCommitsResult = typeof ReviewBranchCommitsResult.Type;
 
 export const ReviewDiffPreviewSourceKind = Schema.Literals([
@@ -64,6 +68,7 @@ export const ReviewDiffPreviewSourceKind = Schema.Literals([
   "branch-range",
   "commit",
 ]);
+
 export type ReviewDiffPreviewSourceKind = typeof ReviewDiffPreviewSourceKind.Type;
 
 export const ReviewDiffFileStat = Schema.Struct({
@@ -74,6 +79,7 @@ export const ReviewDiffFileStat = Schema.Struct({
   additions: Schema.Number,
   deletions: Schema.Number,
 });
+
 export type ReviewDiffFileStat = typeof ReviewDiffFileStat.Type;
 
 export const ReviewDiffPreviewSource = Schema.Struct({
@@ -91,6 +97,7 @@ export const ReviewDiffPreviewSource = Schema.Struct({
   patchesDeferred: Schema.optionalKey(Schema.Boolean),
   files: Schema.optionalKey(Schema.Array(ReviewDiffFileStat)),
 });
+
 export type ReviewDiffPreviewSource = typeof ReviewDiffPreviewSource.Type;
 
 export const ReviewDiffFileContentsInput = Schema.Struct({
@@ -102,12 +109,14 @@ export const ReviewDiffFileContentsInput = Schema.Struct({
   oldPath: Schema.NonEmptyString,
   newPath: Schema.NonEmptyString,
 });
+
 export type ReviewDiffFileContentsInput = typeof ReviewDiffFileContentsInput.Type;
 
 export const ReviewDiffFileContentsResult = Schema.Struct({
   oldContents: Schema.String,
   newContents: Schema.String,
 });
+
 export type ReviewDiffFileContentsResult = typeof ReviewDiffFileContentsResult.Type;
 
 export const ReviewDiffPreviewResult = Schema.Struct({
@@ -117,7 +126,9 @@ export const ReviewDiffPreviewResult = Schema.Struct({
   incomplete: Schema.optionalKey(Schema.Boolean),
   completionToken: Schema.optionalKey(Schema.String),
 });
+
 export type ReviewDiffPreviewResult = typeof ReviewDiffPreviewResult.Type;
 
 export const ReviewDiffPreviewError = Schema.Union([VcsError, GitCommandError]);
+
 export type ReviewDiffPreviewError = typeof ReviewDiffPreviewError.Type;

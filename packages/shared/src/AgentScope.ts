@@ -1,7 +1,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
-export interface AgentScopeShape {
+export interface AgentScopeService {
   readonly wrap: (input: {
     readonly command: string;
     readonly args: ReadonlyArray<string>;
@@ -43,7 +43,7 @@ export interface AgentScopeCommand {
   readonly unit?: string | undefined;
 }
 
-export const AgentScope = Context.Reference<AgentScopeShape>("@t3tools/shared/AgentScope", {
+export const AgentScope = Context.Reference<AgentScopeService>("@t3tools/shared/AgentScope", {
   defaultValue: () => ({
     wrap: ({ command, args }) => Effect.succeed({ command, args }),
     oomKilled: () => Effect.succeed(false),
@@ -86,6 +86,7 @@ const quoteShell = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 /** An executable file for launchers that take a path, not a command line, such as Playwright. */
 export function agentScopeLauncherScript(launch: AgentScopeCommand): string {
   const command = [launch.command, ...launch.args].map(quoteShell).join(" ");
+
   return `#!/bin/sh\nexec ${command} "$@"\n`;
 }
 
@@ -97,9 +98,11 @@ export function agentScopeCommand(input: {
   readonly shell?: string | undefined;
 }): AgentScopeCommand {
   const { command, args, scope, shell = "/bin/sh" } = input;
+
   if (scope === undefined) {
     return { command: shell, args: ["-c", LAUNCH_SCRIPT, "t3-agent", command, ...args] };
   }
+
   return {
     command: shell,
     args: [

@@ -220,6 +220,7 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
+
     return handle;
   });
 
@@ -239,6 +240,7 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
+
     return handle;
   });
 
@@ -255,9 +257,11 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
+
       if (!handle) {
         return false;
       }
+
       return true;
     },
   );
@@ -277,9 +281,11 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
+
     if (!handle) {
       return false;
     }
+
     return true;
   });
 
@@ -359,6 +365,7 @@ export const make = Effect.gen(function* () {
       if (!(yield* detectGitRepositoryForStatus("GitWorkflowService.currentBranch", cwd))) {
         return null;
       }
+
       const result = yield* git.execute({
         operation: "GitWorkflowService.currentBranch",
         cwd,
@@ -366,23 +373,39 @@ export const make = Effect.gen(function* () {
         allowNonZeroExit: true,
         timeoutMs: 5_000,
       });
+
       if (result.exitCode === 0) {
         return trimAsciiWhitespace(result.stdout).replace(/^refs\/heads\//, "") || null;
       }
+
       if (result.exitCode === 1) return null;
-      return yield* new GitCommandError({
-        operation: "GitWorkflowService.currentBranch",
-        command: "git symbolic-ref",
-        cwd,
-        argumentCount: 3,
-        ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
-        stdoutLength: result.stdout.length,
-        stderrLength: result.stderr.length,
-        detail: "Failed to read the checked-out branch.",
-      });
+
+      return yield* new GitCommandError(
+        result.exitCode === null
+          ? {
+              operation: "GitWorkflowService.currentBranch",
+              command: "git symbolic-ref",
+              cwd,
+              argumentCount: 3,
+              stdoutLength: result.stdout.length,
+              stderrLength: result.stderr.length,
+              detail: "Failed to read the checked-out branch.",
+            }
+          : {
+              operation: "GitWorkflowService.currentBranch",
+              command: "git symbolic-ref",
+              cwd,
+              argumentCount: 3,
+              exitCode: result.exitCode,
+              stdoutLength: result.stdout.length,
+              stderrLength: result.stderr.length,
+              detail: "Failed to read the checked-out branch.",
+            },
+      );
     }),
     upstreamDivergence: Effect.fn("GitWorkflowService.upstreamDivergence")(function* (cwd) {
       const details = yield* git.statusDetailsRemote(cwd, { refreshUpstream: false });
+
       return details.hasUpstream && details.branch !== null
         ? {
             refName: details.branch,
@@ -408,6 +431,7 @@ export const make = Effect.gen(function* () {
     headPath: Effect.fn("GitWorkflowService.headPath")(function* (cwd) {
       // Clients keep watching threads whose worktree was removed; spawning there fails noisily.
       if (!(yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => true)))) return null;
+
       return yield* git
         .execute({
           operation: "GitWorkflowService.headPath",

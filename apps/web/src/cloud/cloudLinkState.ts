@@ -15,6 +15,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { readCloudLinkState, type CloudLinkTarget } from "./linkEnvironment";
 import { hasCloudPublicConfig } from "./publicConfig";
+import { Predicate } from "effect";
 
 const cloudLinkStateAtom = Atom.family((environmentId: EnvironmentId) =>
   connectionAtomRuntime
@@ -39,7 +40,8 @@ function refreshCloudLinkState(target: CloudLinkTarget | null): void {
 export function readCachedCloudLinkState(target: CloudLinkTarget) {
   if (!readEnvironmentScope(target.environmentId, AuthRelayReadScope)) return null;
   const result = appAtomRegistry.get(cloudLinkStateAtom(target.environmentId));
-  return result._tag === "Success" ? result.value : null;
+
+  return Predicate.isTagged(result, "Success") ? result.value : null;
 }
 
 export function useCloudLinkState(environmentId: EnvironmentId | null) {
@@ -47,16 +49,21 @@ export function useCloudLinkState(environmentId: EnvironmentId | null) {
   const resolve = useMessages();
   const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
   const target: CloudLinkTarget | null = environmentId === null ? null : { environmentId };
+
   const atom =
     environmentId !== null && hasCloudPublicConfig() && canReadRelay
       ? cloudLinkStateAtom(environmentId)
       : EMPTY_CLOUD_LINK_STATE_ATOM;
+
   const result = useAtomValue(atom);
+
   const refresh = () => {
     refreshCloudLinkState(target);
   };
+
   let error: string | null = null;
-  if (result._tag === "Failure") {
+
+  if (Predicate.isTagged(result, "Failure")) {
     const cause = Cause.squash(result.cause);
     error =
       (cause instanceof Error ? thrownErrorMessage(cause, resolve) : null) ??
@@ -64,7 +71,7 @@ export function useCloudLinkState(environmentId: EnvironmentId | null) {
   }
 
   return {
-    data: result._tag === "Failure" ? null : AsyncResult.getOrElse(result, () => null),
+    data: Predicate.isTagged(result, "Failure") ? null : AsyncResult.getOrElse(result, () => null),
     error,
     isPending: result.waiting,
     refresh,

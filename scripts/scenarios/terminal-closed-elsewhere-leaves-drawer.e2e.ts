@@ -16,6 +16,7 @@ test("The drawer removes a terminal closed by another client", WEB, async ({ t3,
   await runPromise(
     Effect.gen(function* () {
       const client = yield* rpcClient(T3_HOME, origin);
+
       for (const terminalId of [kept, closed]) {
         yield* client["terminal.open"]({ threadId, terminalId, cwd });
       }

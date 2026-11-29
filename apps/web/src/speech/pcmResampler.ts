@@ -17,6 +17,7 @@ export class PcmResampler {
     const middle = (this.coefficients.length - 1) / 2;
     const cutoff = 7_200 / sampleRate;
     let sum = 0;
+
     for (let i = 0; i < this.coefficients.length; i++) {
       const x = i - middle;
       const sinc = x === 0 ? 2 * cutoff : Math.sin(2 * Math.PI * cutoff * x) / (Math.PI * x);
@@ -24,25 +25,32 @@ export class PcmResampler {
       this.coefficients[i] = sinc * window;
       sum += this.coefficients[i]!;
     }
+
     for (let i = 0; i < this.coefficients.length; i++) this.coefficients[i]! /= sum;
   }
 
   push(samples: Float32Array): Float32Array {
     const output: number[] = [];
+
     for (const sample of samples) {
       this.history[this.position] = sample;
       this.phase += 1;
+
       if (this.phase >= this.ratio) {
         this.phase -= this.ratio;
         let value = 0;
+
         for (let tap = 0; tap < this.coefficients.length; tap++) {
           const index = (this.position - tap + this.history.length) % this.history.length;
           value += this.history[index]! * this.coefficients[tap]!;
         }
+
         output.push(Math.max(-1, Math.min(1, value)));
       }
+
       this.position = (this.position + 1) % this.history.length;
     }
+
     return Float32Array.from(output);
   }
 

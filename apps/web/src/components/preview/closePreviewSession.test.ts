@@ -1,9 +1,11 @@
-import type {
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
   EnvironmentId,
-  PreviewCloseInput,
-  PreviewSessionSnapshot,
-  ScopedThreadRef,
+  type PreviewCloseInput,
+  type PreviewSessionSnapshot,
+  ThreadId,
 } from "@t3tools/contracts";
+import * as Data from "effect/Data";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -23,24 +25,19 @@ vi.mock("~/env", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/env")>()),
   isElectron: true,
 }));
+
 vi.mock("~/state/primaryEnvironment", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/primaryEnvironment")>()),
   primaryEnvironmentIdAtom: Atom.make<EnvironmentId | null>(null),
 }));
 
-const threadRef = {
-  environmentId: "local" as ScopedThreadRef["environmentId"],
-  threadId: "thread-1" as ScopedThreadRef["threadId"],
-};
+const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread-1"));
+const NavStatus = Data.taggedEnum<PreviewSessionSnapshot["navStatus"]>();
 
 const snapshot: PreviewSessionSnapshot = {
   threadId: threadRef.threadId,
   tabId: "tab-1",
-  navStatus: {
-    _tag: "Success",
-    url: "http://localhost:3000/",
-    title: "Local app",
-  },
+  navStatus: NavStatus.Success({ url: "http://localhost:3000/", title: "Local app" }),
   canGoBack: false,
   canGoForward: false,
   updatedAt: "2026-06-18T19:00:00.000Z",
@@ -50,6 +47,7 @@ const setPrimaryEnvironment = (environmentId: EnvironmentId | null) => {
   if (!Atom.isWritable<EnvironmentId | null, EnvironmentId | null>(primaryEnvironmentIdAtom)) {
     throw new Error("primaryEnvironmentIdAtom is not writable");
   }
+
   appAtomRegistry.set(primaryEnvironmentIdAtom, environmentId);
 };
 
@@ -63,6 +61,7 @@ describe("closePreviewSession", () => {
   it("suppresses stale server snapshots while the close is in flight", async () => {
     applyPreviewServerSnapshot(threadRef, snapshot);
     let finishClose: (() => void) | undefined;
+
     const closePreview = vi.fn(
       (_input: PreviewCloseInput) =>
         new Promise<ReturnType<typeof AsyncResult.success<void>>>((resolve) => {
@@ -95,6 +94,7 @@ describe("closePreviewSession", () => {
     const desktopSnapshot = { ...snapshot, runtime: "server" as const };
     applyPreviewServerSnapshot(threadRef, desktopSnapshot);
     let finishClose: (() => void) | undefined;
+
     const closing = closePreviewSession({
       closePreview: () =>
         new Promise<ReturnType<typeof AsyncResult.success<void>>>((resolve) => {

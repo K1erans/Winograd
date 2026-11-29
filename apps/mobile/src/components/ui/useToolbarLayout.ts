@@ -11,6 +11,7 @@ export function useToolbarLayout(embedded = false) {
   const subtitle = useScaledTextRole("label");
   const { scale } = useAndroidControlSizing();
   const { fontScale } = useWindowDimensions();
+
   return {
     height: Math.ceil(
       Math.max(48, 56 * scale, (title.lineHeight + subtitle.lineHeight) * fontScale + 1),

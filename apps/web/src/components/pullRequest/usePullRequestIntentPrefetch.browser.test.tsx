@@ -1,22 +1,33 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({ reads: [] as Array<unknown> }));
+const state = vi.hoisted(() => ({ reads: new Array<unknown>() }));
+
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
+
   return {
     ...actual,
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
-      detail: ((target: unknown) => target) as never,
-      activity: ((target: unknown) => ({ activity: target })) as never,
+      // SAFETY: stand-in atoms; the mocked query only records the target each one was made from.
+      detail: ((target: Parameters<typeof actual.pullRequestEnvironment.detail>[0]) =>
+        target) as never,
+      // SAFETY: as above, keyed by `activity` so the recorded reads tell the two apart.
+      activity: ((target: Parameters<typeof actual.pullRequestEnvironment.activity>[0]) => ({
+        activity: target,
+      })) as never,
     },
   };
 });
+
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: ((target: unknown) => {
+  // SAFETY: the prefetch hook ignores the query view; only the requested atoms matter.
+  useEnvironmentQuery: (<A, E>(target: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null) => {
     if (target !== null || state.reads.length > 0) state.reads.push(target);
+
     return {};
   }) as never,
 }));
@@ -25,6 +36,7 @@ import { act, fakeTimers, render } from "../../../test/render";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
 
 const environmentId = EnvironmentId.make("environment");
+
 const row = {
   environmentId,
   projectId: ProjectId.make("project"),
@@ -35,6 +47,7 @@ const row = {
 
 function Rows() {
   const prefetch = usePullRequestIntentPrefetch(() => true);
+
   return (
     <>
       <button type="button" onClick={() => prefetch(row)}>
@@ -49,12 +62,16 @@ function Rows() {
 
 it("reads the panel's detail and activity once intent rests on a row for 150 ms", async () => {
   state.reads = [];
+
   await using screen = await render(<Rows />, {
     // A bare hook probe; nothing here navigates.
     router: false,
   });
+
   using _timers = fakeTimers({ now: 0 });
+  // SAFETY: both locators matched buttons by role, which are HTML elements.
   const rest = screen.getByRole("button", { name: "rest" }).element() as HTMLElement;
+  // SAFETY: as above.
   const leave = screen.getByRole("button", { name: "leave" }).element() as HTMLElement;
 
   await act(() => {
@@ -68,6 +85,7 @@ it("reads the panel's detail and activity once intent rests on a row for 150 ms"
   await act(() => vi.advanceTimersByTime(149));
   expect(state.reads).toEqual([]);
   await act(() => vi.advanceTimersByTime(1));
+
   // Query atoms key on JSON order: this is the order the PRs page panel reads.
   const reference = {
     projectId: row.projectId,
@@ -75,6 +93,7 @@ it("reads the panel's detail and activity once intent rests on a row for 150 ms"
     number: 7,
     host: "github.com",
   };
+
   expect(state.reads.slice(-2).map((read) => JSON.stringify(read))).toEqual([
     JSON.stringify({ environmentId, input: { ...reference, allowStale: false } }),
     JSON.stringify({ activity: { environmentId, input: reference } }),

@@ -18,6 +18,7 @@ import {
   type SteadyShellInput,
   type SteadyShellsState,
 } from "./steadyShells.ts";
+import { Match } from "effect";
 
 const A = EnvironmentId.make("a");
 const B = EnvironmentId.make("b");
@@ -27,6 +28,7 @@ const snapshot = (snapshotSequence: number): OrchestrationV2ShellSnapshot => ({
   ...v2ShellSnapshot,
   snapshotSequence,
 });
+
 const shell = (
   environmentId: EnvironmentId,
   value: OrchestrationV2ShellSnapshot | null,
@@ -37,11 +39,16 @@ const shell = (
   environmentId,
   snapshot: value,
   serverSequence: value?.snapshotSequence ?? null,
-  status: phase === "live" ? "live" : phase === "connecting" ? "synchronizing" : "cached",
+  status: Match.value(phase).pipe(
+    Match.when("live", () => "live" as const),
+    Match.when("connecting", () => "synchronizing" as const),
+    Match.orElse(() => "cached" as const),
+  ),
   generation,
   connecting: phase !== "disconnected",
   rowActions,
 });
+
 const shown = (state: SteadyShellsState, environmentId: EnvironmentId) =>
   state.shells.get(environmentId)?.shown;
 
@@ -83,11 +90,13 @@ describe("stepSteadyShells", () => {
       snapshot(3),
       snapshot(4),
     ];
+
     let state = stepSteadyShells(
       EMPTY_STEADY_SHELLS_STATE,
       [shell(A, cachedA, "connecting"), shell(B, cachedB, "connecting")],
       0,
     );
+
     state = stepSteadyShells(
       state,
       [shell(A, cachedA, "connecting"), shell(B, serverB, "connecting", 1)],
@@ -113,11 +122,13 @@ describe("stepSteadyShells", () => {
 
   it("shows rows that wait when their environment disconnects", () => {
     const [cachedA, cachedB, serverA] = [snapshot(7), snapshot(2), snapshot(9)];
+
     let state = stepSteadyShells(
       EMPTY_STEADY_SHELLS_STATE,
       [shell(A, cachedA, "connecting"), shell(B, cachedB, "connecting")],
       0,
     );
+
     state = stepSteadyShells(
       state,
       [shell(A, serverA, "connecting", 1), shell(B, cachedB, "connecting")],
@@ -152,11 +163,13 @@ describe("stepSteadyShells", () => {
 
   it("shows the rows of environments that synchronize within the window together", () => {
     const [cachedA, cachedB, liveA, liveB] = [snapshot(1), snapshot(2), snapshot(3), snapshot(4)];
+
     let state = stepSteadyShells(
       EMPTY_STEADY_SHELLS_STATE,
       [shell(A, cachedA, "connecting"), shell(B, cachedB, "connecting")],
       0,
     );
+
     state = stepSteadyShells(
       state,
       [shell(A, liveA, "live"), shell(B, cachedB, "connecting")],
@@ -173,11 +186,13 @@ describe("stepSteadyShells", () => {
 
   it("stops waiting for a slow environment when the window ends, then shows it on its own", () => {
     const [cachedA, cachedB, liveA, liveB] = [snapshot(1), snapshot(2), snapshot(3), snapshot(4)];
+
     let state = stepSteadyShells(
       EMPTY_STEADY_SHELLS_STATE,
       [shell(A, cachedA, "connecting"), shell(B, cachedB, "connecting")],
       0,
     );
+
     const waiting = [shell(A, liveA, "live"), shell(B, cachedB, "connecting")];
     state = stepSteadyShells(state, waiting, 500);
     expect(stepSteadyShells(state, waiting, 500 + WINDOW - 1)).toBe(state);
@@ -192,11 +207,13 @@ describe("stepSteadyShells", () => {
 
   it("does not wait for an environment that already failed", () => {
     const [cachedA, cachedB, liveA] = [snapshot(1), snapshot(2), snapshot(3)];
+
     let state = stepSteadyShells(
       EMPTY_STEADY_SHELLS_STATE,
       [shell(A, cachedA, "connecting"), shell(B, cachedB, "disconnected")],
       0,
     );
+
     state = stepSteadyShells(
       state,
       [shell(A, liveA, "live"), shell(B, cachedB, "disconnected")],
@@ -226,13 +243,16 @@ describe("stepSteadyShells", () => {
       snapshot(3),
       snapshot(4),
     ];
+
     const [replayedB, archivedB, laterB] = [snapshot(5), snapshot(6), snapshot(7)];
     const settledA = { ...liveA };
+
     let state = stepSteadyShells(
       EMPTY_STEADY_SHELLS_STATE,
       [shell(A, cachedA, "connecting"), shell(B, cachedB, "connecting")],
       0,
     );
+
     state = stepSteadyShells(state, [shell(A, liveA, "live"), shell(B, cachedB, "connecting")], 10);
     expect(shown(state, A)).toBe(cachedA);
 
@@ -263,6 +283,7 @@ describe("stepSteadyShells", () => {
       [],
       10,
     );
+
     expect(state.shells.size).toBe(0);
   });
 });
@@ -288,6 +309,7 @@ describe("createSteadyShellAtoms", () => {
       enabled: true,
       profile: Option.none(),
     });
+
     const catalog = Atom.make<EnvironmentCatalogState>({
       isReady: true,
       entries: new Map([
@@ -295,14 +317,19 @@ describe("createSteadyShellAtoms", () => {
         [B, entry(B)],
       ]),
     });
+
     const [cachedA, liveA] = [snapshot(1), snapshot(3)];
+
     const snapshots = Atom.family((environmentId: EnvironmentId) =>
       Atom.make<OrchestrationV2ShellSnapshot | null>(environmentId === A ? cachedA : snapshot(2)),
     );
+
     const rowActions = Atom.family((_: EnvironmentId) => Atom.make(0));
+
     const shellStates = Atom.family((_: EnvironmentId) =>
       Atom.make<EnvironmentShellState>({ ...EMPTY_SHELL_STATE, status: "synchronizing" }),
     );
+
     const connections = Atom.family((_: EnvironmentId) =>
       Atom.make(
         AsyncResult.success<SupervisorConnectionState>({
@@ -313,6 +340,7 @@ describe("createSteadyShellAtoms", () => {
         }),
       ),
     );
+
     const steady = createSteadyShellAtoms({
       catalogValueAtom: catalog,
       snapshotAtom: snapshots,
@@ -320,6 +348,7 @@ describe("createSteadyShellAtoms", () => {
       rowActionsAtom: rowActions,
       connectionStateAtom: connections,
     });
+
     const registry = AtomRegistry.make();
     const release = registry.mount(steady.snapshotAtom(A));
 

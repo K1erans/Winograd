@@ -8,37 +8,57 @@ import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
-const harness = vi.hoisted(() => ({ lastAtom: null as Atom.Atom<unknown> | null }));
+const harness = vi.hoisted(() => {
+  // SAFETY: sessionStateAtom is assigned by the session mock before any test reads it.
+  const assignedInSetup = <Value>(): Value => null as never;
+
+  return {
+    // SAFETY: widens an initial value to the type later writes use, which is always sound.
+    lastAtom: null as Atom.Atom<unknown> | null,
+    sessionStateAtom:
+      assignedInSetup<
+        (id: EnvironmentId) => Atom.Writable<AsyncResult.AsyncResult<AuthSessionState, Error>>
+      >(),
+  };
+});
+
 vi.mock("react", () => ({ useMemo: <A>(factory: () => A) => factory() }));
+
 vi.mock("@effect/atom-react", async () => {
   const { appAtomRegistry } = await import("./atom-registry");
+
   return {
     useAtomValue: <A, B>(atom: Atom.Atom<A>, select?: (value: A) => B) => {
       harness.lastAtom = atom;
       const value = appAtomRegistry.get(atom);
+
       return select === undefined ? value : select(value);
     },
   };
 });
+
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
+
 vi.mock("@t3tools/client-runtime/state/session", () => ({
-  createEnvironmentSessionAtoms: () => ({
-    sessionStateAtom: Atom.family((_id: EnvironmentId) =>
-      Atom.make(AsyncResult.initial<AuthSessionState, Error>()).pipe(Atom.keepAlive),
-    ),
-  }),
+  createEnvironmentSessionAtoms: () => {
+    const sessionStateAtom = Atom.family((_id: EnvironmentId) =>
+      Atom.make<AsyncResult.AsyncResult<AuthSessionState, Error>>(AsyncResult.initial()).pipe(
+        Atom.keepAlive,
+      ),
+    );
+
+    harness.sessionStateAtom = sessionStateAtom;
+
+    return { sessionStateAtom };
+  },
 }));
 
 import { appAtomRegistry } from "./atom-registry";
-import {
-  environmentSession,
-  readEnvironmentScope,
-  useEnvironmentScope,
-  useEnvironmentsWithScope,
-} from "./session";
+import { readEnvironmentScope, useEnvironmentScope, useEnvironmentsWithScope } from "./session";
 
 const primary = EnvironmentId.make("primary");
 const secondary = EnvironmentId.make("secondary");
+
 const session = (canOperate: boolean): AuthSessionState => ({
   authenticated: true,
   scopes: canOperate ? [AuthOrchestrationOperateScope] : [],
@@ -49,16 +69,17 @@ const session = (canOperate: boolean): AuthSessionState => ({
     sessionCookieName: "session",
   },
 });
-const source = (id: EnvironmentId) =>
-  environmentSession.sessionStateAtom(id) as unknown as Atom.Writable<
-    AsyncResult.AsyncResult<AuthSessionState, Error>
-  >;
+
+const source = (id: EnvironmentId) => harness.sessionStateAtom(id);
+
 const releases: Array<() => void> = [];
+
 beforeEach(() => {
   harness.lastAtom = null;
   appAtomRegistry.set(source(primary), AsyncResult.success(session(true)));
   appAtomRegistry.set(source(secondary), AsyncResult.initial());
 });
+
 afterEach(() => {
   releases.splice(0).forEach((release) => release());
 });
@@ -83,6 +104,7 @@ it("reacts to grant revocation, failure, and regrant without a connection list c
   const environments = [{ environmentId: primary }, { environmentId: secondary }];
   useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
   const observed = harness.lastAtom;
+
   if (!observed) throw new Error("Missing worker grant atom");
   const changes: unknown[] = [];
   releases.push(appAtomRegistry.subscribe(observed, (value) => changes.push(value)));

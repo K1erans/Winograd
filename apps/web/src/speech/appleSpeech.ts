@@ -11,6 +11,7 @@ export function readAppleSpeechLocales() {
 
 export function supportsAppleSpeechLocale(available: readonly string[], locale: string) {
   const language = locale.toLowerCase().split("-")[0];
+
   return available.some((candidate) => candidate.toLowerCase().split("-")[0] === language);
 }
 
@@ -20,6 +21,7 @@ export function resolveAppleSpeechLocale(
   system: readonly string[],
 ) {
   if (supportsAppleSpeechLocale(available, preference)) return preference;
+
   return system.find((locale) => supportsAppleSpeechLocale(available, locale)) ?? system[0];
 }
 
@@ -43,8 +45,10 @@ function subscribe(listener: () => void) {
   if (listeners.size === 0) window.addEventListener("focus", probeLocales);
   listeners.add(listener);
   probeLocales();
+
   return () => {
     listeners.delete(listener);
+
     if (listeners.size === 0) window.removeEventListener("focus", probeLocales);
   };
 }

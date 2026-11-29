@@ -23,11 +23,14 @@ export function MiddleTruncate({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fits the head span's DOM text and refits it through a ResizeObserver
   useLayoutEffect(() => {
     const element = headRef.current;
+
     // A new head can keep the same box size, so refit here, not only on resize.
     if (!element || head === undefined) return;
     scheduleFit(element);
+
     return observeResize(element, () => scheduleFit(element));
   }, [head]);
+
   return (
     <span
       {...(showTitle ? { title: value } : {})}
@@ -76,37 +79,48 @@ function scheduleFit(head: HTMLElement) {
 function fitPendingHeads() {
   const heads = [...pendingFits].filter((head) => head.isConnected);
   pendingFits.clear();
+
   const overflowing = heads.map(
     (head) => head.scrollWidth > head.clientWidth && head.firstChild instanceof Text,
   );
+
   heads.forEach((head, index) => head.toggleAttribute("data-overflow", overflowing[index]));
   const slacks = heads.map((head, index) => (overflowing[index] ? measureSlack(head) : 0));
   heads.forEach((head, index) => {
     const slack = slacks[index]!;
     head.style.clipPath = slack > 0 ? `inset(-0.25em ${slack}px -0.25em 0)` : "";
     const tail = head.nextElementSibling;
+
     if (tail instanceof HTMLElement) tail.style.translate = slack > 0 ? `-${slack}px 0` : "";
   });
 }
 
 function measureSlack(head: HTMLElement) {
+  // SAFETY: each head span renders only its text, so its first child is that Text node.
   const text = head.firstChild as Text;
   const range = document.createRange();
   const left = head.getBoundingClientRect().left;
   const width = head.clientWidth;
+
   const widthTo = (end: number) => {
     range.setStart(text, 0);
     range.setEnd(text, end);
+
     return range.getBoundingClientRect().right - left;
   };
+
   let fits = 0;
   let over = text.length;
+
   while (over - fits > 1) {
     const mid = (fits + over) >> 1;
+
     if (widthTo(mid) <= width) fits = mid;
     else over = mid;
   }
+
   if (/[\uD800-\uDBFF]/.test(text.data[fits - 1] ?? "")) fits -= 1;
+
   return Math.max(0, width - widthTo(fits));
 }
 
@@ -117,6 +131,7 @@ function collapseSegments(split: { head: string; tail: string }) {
   const collapse = (text: string) => text.replace(/[ \t\n\r\f]+/g, " ");
   const head = collapse(split.head).replace(/^ /, "");
   const tail = collapse(split.tail).replace(/ $/, "");
+
   return { head, tail: head.endsWith(" ") ? tail.replace(/^ /, "") : tail };
 }
 
@@ -132,26 +147,32 @@ export function splitForMiddleTruncate(
   // Split by code point to avoid cutting surrogate pairs into broken glyphs.
   const chars = Array.from(value);
   let keep = tail ?? DEFAULT_TAIL;
+
   if (tail === undefined) {
     const slash = chars.lastIndexOf("/");
+
     if (slash > 0 && slash < chars.length - 1) {
       const segment = chars.length - slash - 1;
       keep = segment <= MAX_SEGMENT_TAIL ? segment : DEFAULT_TAIL;
     }
   }
+
   if (keep <= 0 || chars.length <= keep + 4) return null;
   let cut = chars.length - keep;
+
   // Start an automatic tail on a word ("machine", not "er-machine"). A shorter tail is
   // preferred so the head stays readable; a longer one is the fallback.
   if (tail === undefined && !WORD_BREAK.test(chars[cut - 1]!)) {
     const startsWord = (index: number) => WORD_BREAK.test(chars[index - 1]!);
     let snapped = -1;
+
     for (let index = cut + 1; index <= chars.length - MIN_WORD_TAIL; index++) {
       if (startsWord(index)) {
         snapped = index;
         break;
       }
     }
+
     for (
       let index = cut - 1;
       snapped < 0 && index >= chars.length - MAX_SEGMENT_TAIL && index > 4;
@@ -159,7 +180,9 @@ export function splitForMiddleTruncate(
     ) {
       if (startsWord(index)) snapped = index;
     }
+
     if (snapped > 0) cut = snapped;
   }
+
   return { head: chars.slice(0, cut).join(""), tail: chars.slice(cut).join("") };
 }

@@ -15,10 +15,12 @@ const residentBytes = Metric.gauge("t3_process_group_resident_bytes", {
   description: "Resident memory of the server's processes, summed by group.",
   attributes: { unit: "By" },
 });
+
 const cpuPercent = Metric.gauge("t3_process_group_cpu_percent", {
   description: "CPU use of the server's processes, summed by group; 100 is one full core.",
   attributes: { unit: "%" },
 });
+
 const processCount = Metric.gauge("t3_process_group_count", {
   description: "Processes in each group.",
   attributes: { unit: "{process}" },
@@ -34,10 +36,12 @@ const PROVIDER_GROUPS: ReadonlyArray<readonly [RegExp, string]> = [
   [/grok/, "grok"],
   [/antigravity|gemini/, "antigravity"],
 ];
+
 const OTHER_GROUPS: ReadonlyArray<readonly [RegExp, string]> = [
   [/chrom/, "browser"],
   [/^(?:ba|z|fi|da|c)?sh(?:\.exe)?$|^pwsh|^powershell|^cmd\.exe$/, "terminal"],
 ];
+
 // A CLI shipped as a script runs under a JavaScript runtime, so its process name is the
 // runtime's (older Claude packages run `node .../@anthropic-ai/claude-code/cli.js`). Only those
 // are matched by command line; any other name is matched by name alone, so a shell or `git`
@@ -49,8 +53,10 @@ const match = (groups: ReadonlyArray<readonly [RegExp, string]>, text: string) =
 
 const childGroup = (name: string, command: string) => {
   const lowerName = name.toLowerCase();
+
   if (SCRIPT_RUNTIME.test(lowerName))
     return match(PROVIDER_GROUPS, command.toLowerCase()) ?? "other";
+
   return match(PROVIDER_GROUPS, lowerName) ?? match(OTHER_GROUPS, lowerName) ?? "other";
 };
 
@@ -65,21 +71,29 @@ export function groupProcesses(
 ): ReadonlyMap<string, ProcessGroupTotals> {
   const byPid = new Map(processes.map((process) => [process.identity.pid, process]));
   const serverPid = processes.find((process) => process.category === "server")?.identity.pid;
+
   const groupOf = (process: ResourceTelemetryProcess): string => {
     if (process.category === "server") return "server";
+
     if (process.category === "resource-monitor") return "resource-monitor";
+
     if (process.category.startsWith("electron-")) return "electron";
     let current = process;
+
     // Bounded by the table size, in case a reused PID makes the parent chain loop.
     for (let step = 0; step < processes.length; step++) {
       if (current.ppid === serverPid) return childGroup(current.name, current.command);
       const parent = byPid.get(current.ppid);
+
       if (parent === undefined) break;
       current = parent;
     }
+
     return "other";
   };
+
   const totals = new Map<string, ProcessGroupTotals>();
+
   for (const process of processes) {
     const group = groupOf(process);
     const total = totals.get(group) ?? { residentBytes: 0, cpuPercent: 0, count: 0 };
@@ -89,6 +103,7 @@ export function groupProcesses(
       count: total.count + 1,
     });
   }
+
   return totals;
 }
 
@@ -100,13 +115,17 @@ export function groupProcesses(
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
+
     if (config.otlpMetricsUrl === undefined) return;
     const telemetry = yield* ResourceTelemetry.ResourceTelemetry;
     // A group that empties reads zero rather than holding its last value.
     const seen = new Set<string>();
+
     const sample = Effect.fn("ProcessGroupMetrics.sample")(function* () {
       const totals = groupProcesses((yield* telemetry.refresh).processes);
+
       for (const group of totals.keys()) seen.add(group);
+
       for (const group of seen) {
         const total = totals.get(group) ?? { residentBytes: 0, cpuPercent: 0, count: 0 };
         const attributes = metricAttributes({ group });
@@ -115,16 +134,20 @@ export const layer = Layer.effectDiscard(
         yield* Metric.update(Metric.withAttributes(processCount, attributes), total.count);
       }
     });
+
     // A failing collector would otherwise leave these series silently absent, so the first
     // failure and the recovery are logged; the repeats stay at debug.
     const failing = yield* Ref.make(false);
+
     const recordSuccess = Ref.getAndSet(failing, false).pipe(
       Effect.flatMap((wasFailing) =>
         wasFailing ? Effect.logInfo("process group metrics sample recovered") : Effect.void,
       ),
     );
+
     const recordFailure = (error: ResourceTelemetry.ResourceTelemetryRefreshFailed) => {
       const cause = Cause.fail(error);
+
       return Ref.getAndSet(failing, true).pipe(
         Effect.flatMap((wasFailing) =>
           wasFailing
@@ -134,6 +157,7 @@ export const layer = Layer.effectDiscard(
         Effect.annotateLogs({ operation: error.operation }),
       );
     };
+
     // The first sample waits one interval: the resource monitor sidecar starts with the server
     // and cannot answer until its handshake completes.
     yield* Effect.sleep(SAMPLE_INTERVAL).pipe(

@@ -24,6 +24,7 @@ function localEnvironmentId(input: {
     hostEnvironmentIdAtom: Atom.make(input.host),
     catalogValueAtom: Atom.make({ entries: new Map(input.catalog.map((id) => [id, null])) }),
   });
+
   return AtomRegistry.make().get(atom);
 }
 
@@ -54,6 +55,7 @@ it("recognizes the desktop host service and direct browser loopback, excluding r
       httpBaseUrl,
       wsBaseUrl: "ws://localhost/ws",
     });
+
   expect(isClientHostEnvironment(SERVICE, "service", null, true)).toBe(true);
   expect(isClientHostEnvironment(REMOTE, "service", target("https://remote.example"), false)).toBe(
     false,
@@ -62,6 +64,7 @@ it("recognizes the desktop host service and direct browser loopback, excluding r
   expect(isClientHostEnvironment(PRIMARY, null, target("http://127.0.0.1:3000"), false)).toBe(true);
   expect(isClientHostEnvironment(PRIMARY, null, target("https://remote.example"), true)).toBe(true);
   expect(isClientHostEnvironment(REMOTE, null, null, true)).toBe(false);
+
   for (const target of [
     new SshConnectionTarget({ environmentId: REMOTE, label: "SSH", connectionId: "ssh-1" }),
     new RelayConnectionTarget({ environmentId: REMOTE, label: "Relay" }),

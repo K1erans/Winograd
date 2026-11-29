@@ -5,23 +5,41 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import { Schema } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { generateThirdPartyLicenseManifest } from "./third-party-licenses.js";
 
+type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | ReadonlyArray<JsonValue>
+  | { readonly [key: string]: JsonValue | undefined };
+
 const tempDirectories: string[] = [];
+
 const REPOSITORY_ROOT = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
   "../..",
 );
-const DEVICE_TOOL_VERSIONS = JSON.parse(
-  await NodeFSP.readFile(
-    NodePath.join(REPOSITORY_ROOT, "apps/server/src/device/deviceToolVersions.json"),
-    "utf8",
-  ),
-) as { readonly "agent-device": string; readonly "expo-device-hub": string };
 
-async function writeJson(path: string, value: unknown): Promise<void> {
+const DeviceToolVersionsSchema = Schema.Struct({
+  "agent-device": Schema.String,
+  "expo-device-hub": Schema.String,
+});
+
+const DEVICE_TOOL_VERSIONS = Schema.decodeUnknownSync(DeviceToolVersionsSchema)(
+  JSON.parse(
+    await NodeFSP.readFile(
+      NodePath.join(REPOSITORY_ROOT, "apps/server/src/device/deviceToolVersions.json"),
+      "utf8",
+    ),
+  ),
+);
+
+async function writeJson(path: string, value: JsonValue): Promise<void> {
   await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
   await NodeFSP.writeFile(path, `${JSON.stringify(value)}\n`, "utf8");
 }
@@ -67,6 +85,7 @@ async function createFixture(): Promise<{
     ],
     packageOverrides: [],
   });
+
   return { appManifest, configFile, dependencyRoot, root };
 }
 
@@ -131,6 +150,7 @@ describe("third-party license generation", () => {
 
   it("collects production packages and custom asset notices", async () => {
     const fixture = await createFixture();
+
     const manifest = await generateThirdPartyLicenseManifest({
       configFile: fixture.configFile,
       packageManifests: [{ bundle: "web", path: fixture.appManifest }],
@@ -216,7 +236,8 @@ describe("third-party license generation", () => {
   it("leaves type-only packages out of the notices but still walks their dependencies", async () => {
     const fixture = await createFixture();
     const modules = NodePath.join(fixture.root, "node_modules");
-    const write = async (name: string, packageJson: Record<string, unknown>) => {
+
+    const write = async (name: string, packageJson: Readonly<Record<string, JsonValue>>) => {
       await writeJson(NodePath.join(modules, name, "package.json"), {
         name,
         version: "1.0.0",
@@ -225,6 +246,7 @@ describe("third-party license generation", () => {
       });
       await NodeFSP.writeFile(NodePath.join(modules, name, "LICENSE"), `${name} license\n`, "utf8");
     };
+
     await writeJson(fixture.appManifest, {
       name: "fixture-app",
       dependencies: { "demo-dependency": "1.2.3", "@types/demo": "1.0.0" },
@@ -255,22 +277,22 @@ describe("third-party license generation", () => {
 
   it.each([
     {
-      shape: "a JS entry next to its declarations",
+      label: "a JS entry next to its declarations",
       entry: {
         main: "./dist/index.mjs",
         exports: { ".": { types: "./dist/index.d.mts", import: "./dist/index.mjs" } },
       },
       indexFile: null,
     },
-    { shape: "only a stylesheet", entry: { main: "", style: "dist/theme.css" }, indexFile: null },
+    { label: "only a stylesheet", entry: { main: "", style: "dist/theme.css" }, indexFile: null },
     {
-      shape: "only a react-native entry",
+      label: "only a react-native entry",
       entry: { main: "", "react-native": "lib/index.native.js" },
       indexFile: null,
     },
-    { shape: "an index.js behind an empty main", entry: { main: "" }, indexFile: "index.js" },
-    { shape: "an index.node addon and no main", entry: {}, indexFile: "index.node" },
-  ])("keeps a package that declares types but ships $shape", async ({ entry, indexFile }) => {
+    { label: "an index.js behind an empty main", entry: { main: "" }, indexFile: "index.js" },
+    { label: "an index.node addon and no main", entry: {}, indexFile: "index.node" },
+  ])("keeps a package that declares types but ships $label", async ({ entry, indexFile }) => {
     const fixture = await createFixture();
     await writeJson(NodePath.join(fixture.dependencyRoot, "package.json"), {
       name: "demo-dependency",
@@ -280,9 +302,11 @@ describe("third-party license generation", () => {
       ...entry,
       repository: "example/demo-dependency",
     });
+
     if (indexFile !== "index.js") {
       await NodeFSP.rm(NodePath.join(fixture.dependencyRoot, "index.js"));
     }
+
     if (indexFile !== null) {
       await NodeFSP.writeFile(NodePath.join(fixture.dependencyRoot, indexFile), "", "utf8");
     }
@@ -369,12 +393,14 @@ describe("third-party license generation", () => {
   it("keeps all licenses and attributions in a package with multiple generated notices", async () => {
     const fixture = await createFixture();
     await NodeFSP.rm(NodePath.join(fixture.dependencyRoot, "LICENSE"));
+
     for (const licenseId of ["Apache-2.0", "BSD-3-Clause"]) {
       await writeJson(
         NodePath.join(fixture.root, `third-party-licenses/spdx/v3.28.0/${licenseId}.json`),
         { licenseId, licenseText: `${licenseId} terms` },
       );
     }
+
     await writeJson(fixture.configFile, {
       packageOverrides: [
         {
@@ -387,10 +413,12 @@ describe("third-party license generation", () => {
         },
       ],
     });
+
     const manifest = await generateThirdPartyLicenseManifest({
       configFile: fixture.configFile,
       packageManifests: [{ bundle: "web", path: fixture.appManifest }],
     });
+
     expect(manifest.entries[0]?.license).toBe("(Apache-2.0 AND BSD-3-Clause)");
     expect(manifest.entries[0]?.noticeText).toBe(
       "Copyright primary author\n\nApache-2.0 terms\n\n---\n\nCopyright vendored author\n\nBSD-3-Clause terms",

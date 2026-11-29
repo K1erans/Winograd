@@ -22,6 +22,7 @@ const emptyCatalog = {
   remoteDpopTokens: [],
   disabledEnvironmentIds: [],
 } as const;
+
 const decodeCatalog = Schema.decodeUnknownSync(Schema.fromJsonString(ConnectionCatalogDocument));
 const encodeCatalog = Schema.encodeSync(Schema.fromJsonString(ConnectionCatalogDocument));
 
@@ -35,6 +36,7 @@ describe("ConnectionStorage.makeCatalogStore", () => {
     Effect.gen(function* () {
       const writes: string[] = [];
       const quarantined: string[] = [];
+
       const store = yield* ConnectionStorage.makeCatalogStore({
         read: Effect.succeed("{not-json"),
         write: (raw) => Effect.sync(() => writes.push(raw)),
@@ -54,6 +56,7 @@ describe("ConnectionStorage.makeCatalogStore", () => {
         reason: "remote-unavailable",
         detail: "permission denied",
       });
+
       const store = yield* ConnectionStorage.makeCatalogStore({
         read: Effect.fail(failure),
         write: () => Effect.void,
@@ -64,6 +67,9 @@ describe("ConnectionStorage.makeCatalogStore", () => {
   );
 });
 
+// SAFETY: each fake implements the IDBDatabase members ConnectionStorage calls: transaction, close, and events.
+const asDatabase = (fake: EventTarget) => fake as IDBDatabase;
+
 const fixedHandle = (database: IDBDatabase) => ({
   get: Effect.succeed(database),
   invalidate: () => Effect.void,
@@ -73,7 +79,9 @@ describe("ConnectionStorage.makeCatalogBackend", () => {
   it.effect("fails IndexedDB writes whose commit aborts", () =>
     Effect.gen(function* () {
       vi.stubGlobal("window", {});
+
       const transaction = Object.assign(new EventTarget(), {
+        // SAFETY: a null literal only widens to the DOMException the fake commit later records.
         error: null as DOMException | null,
         objectStore: () => ({
           put: () => {
@@ -85,8 +93,9 @@ describe("ConnectionStorage.makeCatalogBackend", () => {
           },
         }),
       });
+
       const backend = ConnectionStorage.makeCatalogBackend(
-        fixedHandle({ transaction: () => transaction } as unknown as IDBDatabase),
+        fixedHandle(asDatabase(Object.assign(new EventTarget(), { transaction: () => transaction }))),
       );
 
       const error = yield* backend.write("{}").pipe(Effect.flip);
@@ -100,8 +109,9 @@ describe("IndexedDB connection recovery", () => {
   it.effect("reopens after a forced close and finalizes the current connection", () =>
     Effect.gen(function* () {
       vi.stubGlobal("window", {});
+
       const makeDatabase = () =>
-        Object.assign(new EventTarget(), {
+        asDatabase(Object.assign(new EventTarget(), {
           close: vi.fn(),
           transaction: () => ({
             objectStore: () => ({
@@ -110,24 +120,31 @@ describe("IndexedDB connection recovery", () => {
                   result: undefined,
                   error: null,
                 });
+
                 queueMicrotask(() => request.dispatchEvent(new Event("success")));
+
                 return request;
               },
             }),
           }),
-        }) as unknown as IDBDatabase;
+        }));
+
       const first = makeDatabase();
       const second = makeDatabase();
       const databases = [first, second];
       let openCount = 0;
+
       const open = vi.fn(() => {
         const request = Object.assign(new EventTarget(), {
           result: databases[openCount++],
           error: null,
         });
+
         queueMicrotask(() => request.dispatchEvent(new Event("success")));
+
         return request;
       });
+
       vi.stubGlobal("indexedDB", { open });
 
       yield* Effect.gen(function* () {
@@ -138,10 +155,12 @@ describe("IndexedDB connection recovery", () => {
         expect(open).toHaveBeenCalledTimes(1);
 
         first.dispatchEvent(new Event("close"));
+
         const recovered = yield* Effect.all(
           [cache.loadThread(environmentId, threadId), cache.loadThread(environmentId, threadId)],
           { concurrency: 2 },
         );
+
         expect(recovered.every(Option.isNone)).toBe(true);
         expect(open).toHaveBeenCalledTimes(2);
       }).pipe(Effect.provide(ConnectionStorage.layer));
@@ -156,35 +175,43 @@ describe("IndexedDB connection closed without a close event", () => {
   it.effect("reopens and retries the failing operation once", () =>
     Effect.gen(function* () {
       vi.stubGlobal("window", {});
-      const closing = Object.assign(new EventTarget(), {
+
+      const closing = asDatabase(Object.assign(new EventTarget(), {
         close: vi.fn(),
         transaction: () => {
           // Chromium force-closed this connection; this tab never saw "close".
           throw new DOMException("The database connection is closing.", "InvalidStateError");
         },
-      }) as unknown as IDBDatabase;
-      const fresh = Object.assign(new EventTarget(), {
+      }));
+
+      const fresh = asDatabase(Object.assign(new EventTarget(), {
         close: vi.fn(),
         transaction: () => ({
           objectStore: () => ({
             get: () => {
               const request = Object.assign(new EventTarget(), { result: undefined, error: null });
               queueMicrotask(() => request.dispatchEvent(new Event("success")));
+
               return request;
             },
           }),
         }),
-      }) as unknown as IDBDatabase;
+      }));
+
       const databases = [closing, fresh];
       let openCount = 0;
+
       const open = vi.fn(() => {
         const request = Object.assign(new EventTarget(), {
           result: databases[openCount++],
           error: null,
         });
+
         queueMicrotask(() => request.dispatchEvent(new Event("success")));
+
         return request;
       });
+
       vi.stubGlobal("indexedDB", { open });
 
       yield* Effect.gen(function* () {
@@ -201,6 +228,7 @@ describe("browser GitHub routing permissions", () => {
   it.effect("revokes across runtimes before storage events and resists stale catalog writes", () =>
     Effect.gen(function* () {
       const values = new Map<string, string>();
+
       const localStorage: Storage = {
         get length() {
           return values.size;
@@ -217,10 +245,12 @@ describe("browser GitHub routing permissions", () => {
           values.clear();
         },
       };
+
       const firstBrowser = Object.assign(new EventTarget(), { localStorage });
       const secondBrowser = Object.assign(new EventTarget(), { localStorage });
       const first = ConnectionStorage.makeBrowserPullRequestRoutingPermissions(firstBrowser);
       const second = ConnectionStorage.makeBrowserPullRequestRoutingPermissions(secondBrowser);
+
       const entry = {
         target: new PrimaryConnectionTarget({
           environmentId: EnvironmentId.make("first"),
@@ -231,6 +261,7 @@ describe("browser GitHub routing permissions", () => {
         profile: Option.none(),
         enabled: true,
       };
+
       const other = {
         ...entry,
         target: new PrimaryConnectionTarget({
@@ -238,16 +269,19 @@ describe("browser GitHub routing permissions", () => {
           environmentId: EnvironmentId.make("second"),
         }),
       };
+
       expect(yield* first.get(entry)).toBe("off");
       yield* first.set(entry, "read-write");
       expect(yield* second.get(entry)).toBe("read-write");
       const oldPermissions = Option.getOrThrow(yield* Stream.runHead(first.changes));
+
       const staleCatalog = yield* ConnectionStorage.makeCatalogStore({
         read: Effect.succeed(
           encodeCatalog({ ...emptyCatalog, githubRoutingPermissions: oldPermissions }),
         ),
         write: () => Effect.void,
       });
+
       yield* staleCatalog.read;
       const listening = yield* Deferred.make<void>();
       const revoked = yield* Deferred.make<void>();

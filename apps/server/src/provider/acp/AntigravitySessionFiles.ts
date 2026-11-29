@@ -9,8 +9,10 @@ import * as Schema from "effect/Schema";
 
 import { protoFields } from "./AntigravityChildWork.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
+import { Predicate } from "effect";
 
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
+
 const decodeSessionMetadata = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Struct({ cwd: Schema.String })),
 );
@@ -33,21 +35,26 @@ function decodeTrajectoryOwnership(blob: Uint8Array):
   try {
     let sessionId: string | undefined;
     const workspaceUris: Array<string> = [];
+
     for (const [field, value] of protoFields(blob)) {
       if (field === TRAJECTORY_SESSION_ID && sessionId === undefined) {
         const decoded = utf8Decoder.decode(value).trim();
+
         if (decoded.length > 0) sessionId = decoded;
       } else if (field === TRAJECTORY_WORKSPACES) {
         for (const [nestedField, nestedValue] of protoFields(value)) {
           if (nestedField !== WORKSPACE_URI) continue;
           const uri = utf8Decoder.decode(nestedValue).trim();
+
           if (uri.length > 0) workspaceUris.push(uri);
         }
       } else if (field === TRAJECTORY_WORKSPACE_URIS) {
         const uri = utf8Decoder.decode(value).trim();
+
         if (uri.length > 0) workspaceUris.push(uri);
       }
     }
+
     return { sessionId, workspaceUris };
   } catch {
     return undefined;
@@ -59,7 +66,9 @@ async function readDatabaseWorkspacePaths(
   sessionId: string,
 ): Promise<ReadonlyArray<string> | undefined> {
   const profileRoot = await antigravityProfileRoot(profileDirectory);
+
   if (profileRoot === undefined) return undefined;
+
   const databasePath = (
     await antigravityManagedPath(
       profileRoot,
@@ -67,26 +76,28 @@ async function readDatabaseWorkspacePaths(
       "file",
     )
   )?.path;
+
   if (databasePath === undefined) return undefined;
 
   let database: NodeSqlite.DatabaseSync | undefined;
+
   try {
     database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
     database.exec("PRAGMA busy_timeout = 100");
+
     const rows = database
       .prepare("SELECT data FROM trajectory_metadata_blob WHERE length(data) <= ? LIMIT 2")
       .all(MAX_METADATA_BLOB_BYTES);
+
     if (rows.length !== 1) return undefined;
     const row = rows[0];
-    if (
-      row === null ||
-      typeof row !== "object" ||
-      !("data" in row) ||
-      !(row.data instanceof Uint8Array)
-    ) {
+
+    if (!Predicate.isObjectOrArray(row) || !("data" in row) || !(row.data instanceof Uint8Array)) {
       return undefined;
     }
+
     const metadata = decodeTrajectoryOwnership(row.data);
+
     if (
       metadata === undefined ||
       metadata.workspaceUris.length === 0 ||
@@ -94,6 +105,7 @@ async function readDatabaseWorkspacePaths(
     ) {
       return undefined;
     }
+
     return metadata.workspaceUris.map((uri) => NodeURL.fileURLToPath(uri));
   } catch {
     return undefined;
@@ -111,6 +123,7 @@ const pathKey = Effect.fnUntraced(function* (
   const resolved = yield* fs
     .realPath(target)
     .pipe(Effect.orElseSucceed(() => path.resolve(target)));
+
   return path.sep === "\\" ? resolved.toLowerCase() : resolved;
 });
 
@@ -122,9 +135,11 @@ export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySession
     readonly cwd: string;
   }) {
     const { sessionId } = input;
+
     if (sessionId === undefined || !isNativeSessionId(sessionId)) {
       return;
     }
+
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const acpDirectory = path.join(input.profileDirectory, "antigravity-acp");
@@ -134,6 +149,7 @@ export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySession
       const metadata = yield* fs
         .readFileString(`${base}.meta`)
         .pipe(Effect.flatMap(decodeSessionMetadata));
+
       if (metadata.cwd !== input.cwd) {
         return;
       }
@@ -142,10 +158,13 @@ export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySession
       const workspacePaths = yield* Effect.promise(() =>
         readDatabaseWorkspacePaths(input.profileDirectory, sessionId),
       );
+
       if (workspacePaths === undefined || workspacePaths.length === 0) {
         return;
       }
+
       const cwdKey = yield* pathKey(fs, path, input.cwd);
+
       for (const workspacePath of workspacePaths) {
         if ((yield* pathKey(fs, path, workspacePath)) !== cwdKey) {
           return;
@@ -156,6 +175,7 @@ export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySession
     for (const suffix of [".db", ".db-wal", ".db-shm", ".db-journal", ".meta"]) {
       yield* fs.remove(`${base}${suffix}`, { force: true });
     }
+
     yield* fs.remove(path.join(acpDirectory, "brain", sessionId), {
       recursive: true,
       force: true,
@@ -181,13 +201,16 @@ export const retireAntigravityRuntimeTempDirs = Effect.fn("retireAntigravityRunt
     const path = yield* Path.Path;
     const parent = path.dirname(tempDirectory);
     const prefix = `${path.basename(tempDirectory)}.old-`;
+
     if (yield* fs.exists(tempDirectory)) {
       yield* fs.makeTempDirectory({ directory: parent, prefix }).pipe(
         Effect.flatMap((retired) => fs.rename(tempDirectory, path.join(retired, "runtime"))),
         Effect.catch(() => fs.remove(tempDirectory, { recursive: true, force: true })),
       );
     }
+
     const entries = yield* fs.readDirectory(parent).pipe(Effect.orElseSucceed(() => []));
+
     return Effect.forEach(
       entries.filter((entry) => entry.startsWith(prefix)),
       (entry) =>

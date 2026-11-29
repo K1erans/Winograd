@@ -16,6 +16,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
+import { Match, Predicate, Struct } from "effect";
 import type {
   EnvironmentId,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
@@ -41,7 +42,7 @@ import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
   MIN_SCHEDULED_TASK_INTERVAL_MS,
-  ProviderInstanceId,
+  type ProviderInstanceId,
   resolveEnvironmentMachineKind,
   scheduledTaskThreadMode,
   trimAsciiWhitespace,
@@ -111,7 +112,6 @@ import {
   taskToDraft,
   unbindDraftFromThread,
   type DraftState,
-  type ScheduleMode,
   type WorkspaceMode,
 } from "./scheduledTasksSettings.logic";
 import { Label } from "../ui/label";
@@ -158,6 +158,7 @@ import {
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
+
 const WEEKDAY_SHORT = [
   msg("Su", { $context: "two-letter Sunday" }),
   msg("Mo", { $context: "two-letter Monday" }),
@@ -177,7 +178,7 @@ const WORKSPACE_MODE_LABELS: Record<WorkspaceMode, string> = {
   existing_worktree: msg("Use a specific checkout"),
 };
 
-const SCOPE_SUMMARY_TEMPLATES: Record<string, string> = {
+const SCOPE_SUMMARY_TEMPLATES = {
   "Not connected:": msg("Not connected: {environments}"),
   "Loading scheduled tasks on": msg("Loading scheduled tasks on {environments}"),
   "Could not load scheduled tasks:": msg("Could not load scheduled tasks: {environments}"),
@@ -226,8 +227,10 @@ function WebhookFiltersField({
 }) {
   const gt = useGT();
   const messages = useMessages();
+
   const update = (index: number, patch: Partial<WebhookFilterDraft>) =>
     onChange(filters.map((filter, at) => (at === index ? { ...filter, ...patch } : filter)));
+
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
@@ -281,6 +284,7 @@ function WebhookFiltersField({
               value={filter.op}
               onValueChange={(op) => {
                 const known = WEBHOOK_FILTER_OPS.find((option) => option.op === op);
+
                 if (known) update(index, { op: known.op });
               }}
             >
@@ -348,16 +352,24 @@ function Field({
 function relativeLabel(value: string | null, nowMs: number, resolve: MessageResolver = m): string {
   if (!value) return resolve(msg("Not scheduled"));
   const diffMs = new Date(value).getTime() - nowMs;
+
   if (diffMs <= 0) {
     const relative = formatRelativeTime(value, nowMs, resolve);
+
     if (!relative) return resolve(msg("Not scheduled"));
+
     return relative.label;
   }
+
   const minutes = Math.ceil(diffMs / 60_000);
+
   if (minutes < 2) return resolve(msg("in under a minute"));
+
   if (minutes < 60) return resolve(msg("in {minutes}m", { minutes }));
   const hours = Math.round(minutes / 60);
+
   if (hours < 24) return resolve(msg("in {hours}h", { hours }));
+
   return resolve(msg("in {days}d", { days: Math.round(hours / 24) }));
 }
 
@@ -365,11 +377,13 @@ function relativeLabel(value: string | null, nowMs: number, resolve: MessageReso
 export function ScheduledRelativeLabel(props: { value: string | null }) {
   const messages = useMessages();
   const nowMinute = useNowMinute();
+
   return relativeLabel(props.value, Date.parse(`${nowMinute}:00.000Z`), messages);
 }
 
 function deliveryOutcomeVariant(outcome: string) {
   if (outcome === "accepted") return "success";
+
   if (
     outcome === "duplicate" ||
     outcome === "coalesced" ||
@@ -379,7 +393,9 @@ function deliveryOutcomeVariant(outcome: string) {
   ) {
     return "warning";
   }
+
   if (outcome === "dispatch_failed" || outcome === "rejected_signature") return "error";
+
   return "outline";
 }
 
@@ -392,8 +408,11 @@ const RUN_STATUS_LABELS: Record<ScheduledTask["lastRunStatus"], string> = {
 
 function statusVariant(status: ScheduledTask["lastRunStatus"]) {
   if (status === "failed") return "error";
+
   if (status === "succeeded") return "success";
+
   if (status === "running") return "info";
+
   return "outline";
 }
 
@@ -404,46 +423,59 @@ export function ScheduledTasksSettings(target: {
   const setting = useSearchableSetting();
   const gt = useGT();
   const { scope, environments, connectedEnvironments, environment } = useSettingsScope();
+
   const [editor, setEditor] = useState<{
     environmentId: EnvironmentId;
     task: ScheduledTask | null;
   } | null>(null);
+
   const openForEdit = (environmentId: EnvironmentId, task: ScheduledTask) => {
     setEditor({ environmentId, task });
   };
+
   const defaultEnvironment = environment ?? connectedEnvironments[0];
   const linkedEnvironmentId = target.environmentId ?? defaultEnvironment?.environmentId;
+
   const linkedEnvironmentConnected = environments.some(
     (entry) =>
       entry.environmentId === linkedEnvironmentId &&
       entry.connection.phase === "connected" &&
       entry.serverConfig !== null,
   );
+
   const linkedTasksQuery = useEnvironmentQuery(
     target.taskId !== undefined && linkedEnvironmentId !== undefined && linkedEnvironmentConnected
       ? serverEnvironment.scheduledTasksLive({ environmentId: linkedEnvironmentId, input: {} })
       : null,
   );
+
   const linkedTask = linkedTasksQuery.data?.tasks.find(
     (task) =>
       task.id === target.taskId &&
       linkedEnvironmentId !== undefined &&
       matchesScheduledTaskScope(scope, linkedEnvironmentId, task.projectId),
   );
+
   // A `taskId` link opens its editor once, the first time the task loads. The editor then owns
   // the session until close, so a disconnect that disables the query cannot drop unsaved edits.
   // An editor the user already opened wins: a late-loading link must not replace its draft.
   const [openedLinkTaskId, setOpenedLinkTaskId] = useState<ScheduledTaskId | undefined>();
+
   if (target.taskId === undefined && openedLinkTaskId !== undefined) {
     setOpenedLinkTaskId(undefined);
   }
+
   if (linkedTask && linkedEnvironmentId !== undefined && openedLinkTaskId !== target.taskId) {
     setOpenedLinkTaskId(target.taskId);
+
     if (editor === null) setEditor({ environmentId: linkedEnvironmentId, task: linkedTask });
   }
+
   const navigate = useNavigate({ from: "/settings/scheduled-tasks" });
+
   const closeEditor = () => {
     setEditor(null);
+
     if (target.taskId === undefined) return;
     void navigate({
       to: "/settings/scheduled-tasks",
@@ -451,18 +483,22 @@ export function ScheduledTasksSettings(target: {
       replace: true,
     });
   };
+
   const createPermissions = useAtomValue(
     scheduledTaskCreatePermissionsAtom(
       environmentIdsKey(connectedEnvironments.map((entry) => entry.environmentId)),
     ),
   );
+
   const permittedEnvironments = connectedEnvironments.filter(
     (_entry, index) => createPermissions[index],
   );
+
   const creationEnvironment =
     permittedEnvironments.find(
       (entry) => entry.environmentId === defaultEnvironment?.environmentId,
     ) ?? permittedEnvironments[0];
+
   return (
     <SettingsPageContainer>
       <SettingsSection
@@ -553,16 +589,20 @@ function ScheduledTaskEnvironmentList({
   const messages = useMessages();
   const gt = useGT();
   const { scope, environments } = useSettingsScope();
+
   const connectedIds = environments.flatMap((environment) =>
     environment.connection.phase === "connected" && environment.serverConfig !== null
       ? [environment.environmentId]
       : [],
   );
+
   const queries = useAtomValue(scheduledTasksListAtom(environmentIdsKey(connectedIds)));
+
   const states = environments.map((environment) => {
     const index = connectedIds.indexOf(environment.environmentId);
     const query = index < 0 ? null : queries[index]!;
     const data = query === null ? null : AsyncResult.getOrElse(query, () => null);
+
     return {
       environment,
       connected: index >= 0,
@@ -573,6 +613,7 @@ function ScheduledTaskEnvironmentList({
       error: query?._tag === "Failure" ? formatEnvironmentQueryError(query.cause, messages) : null,
     };
   });
+
   const linkedState = states.find((state) => state.environment.environmentId === environmentId);
   const linkedTask = linkedState?.tasks?.find((task) => task.id === taskId);
 
@@ -581,24 +622,27 @@ function ScheduledTaskEnvironmentList({
   const loading = states.some((state) => state.connected && state.error === null && !state.tasks);
   // Until one machine has tasks to show, rows stand in for the list instead of a status line.
   const placeholder = loading && populated.length === 0;
-  const summaries: Record<string, string[]> = {
+
+  const summaries: Record<keyof typeof SCOPE_SUMMARY_TEMPLATES, string[]> = {
     "Not connected:": [],
     "Loading scheduled tasks on": [],
     "Could not load scheduled tasks:": [],
     "No tasks on": [],
   };
+
   for (const { environment, connected, tasks, error } of states) {
     const label = settingsScopeEnvironmentLabel(environment, environments);
+
     if (!connected) {
-      summaries["Not connected:"]!.push(
+      summaries["Not connected:"].push(
         `${label} (${connectionStatusTitle(environment.connection, messages)})`,
       );
     } else if (error !== null) {
-      summaries["Could not load scheduled tasks:"]!.push(`${label}: ${error}`);
+      summaries["Could not load scheduled tasks:"].push(`${label}: ${error}`);
     } else if (!tasks) {
-      if (!placeholder) summaries["Loading scheduled tasks on"]!.push(label);
+      if (!placeholder) summaries["Loading scheduled tasks on"].push(label);
     } else if (tasks.length === 0 && populated.length > 0) {
-      summaries["No tasks on"]!.push(label);
+      summaries["No tasks on"].push(label);
     }
   }
 
@@ -606,6 +650,7 @@ function ScheduledTaskEnvironmentList({
     <SettingsGroup>
       {populated.map(({ environment, tasks, timeZone }) => {
         const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
+
         return (
           <div key={environment.environmentId} className="divide-y divide-border/50">
             <EnvironmentRow
@@ -651,11 +696,15 @@ function ScheduledTaskEnvironmentList({
           description={gt("No tasks match this environment and project selection.")}
         />
       ) : null}
-      {Object.entries(summaries).map(([label, entries]) => {
+      {Struct.keys(summaries).map((label) => {
+        const entries = summaries[label];
+
         if (entries.length === 0) return null;
-        const summary = messages(SCOPE_SUMMARY_TEMPLATES[label] ?? label, {
+
+        const summary = messages(SCOPE_SUMMARY_TEMPLATES[label], {
           environments: entries.join(", "),
         });
+
         return (
           <SharedTooltipTrigger
             key={label}
@@ -683,6 +732,7 @@ function ScheduledTaskEnvironmentSubtitle({
   readonly secondary: string;
 }) {
   const transport = useEnvironmentTransportLabel(environment);
+
   return (
     <>
       {secondary && secondary !== transport ? (
@@ -704,8 +754,10 @@ function ScheduledTaskEnvironmentSection({
 }) {
   const gt = useGT();
   const { scope } = useSettingsScope();
+
   const connected =
     environment.connection.phase === "connected" && environment.serverConfig !== null;
+
   const tasksQuery = useEnvironmentQuery(
     connected
       ? serverEnvironment.scheduledTasksLive({
@@ -715,10 +767,13 @@ function ScheduledTaskEnvironmentSection({
       : null,
     useMessages(),
   );
+
   const tasks = tasksQuery.data?.tasks.filter((task) =>
     matchesScheduledTaskScope(scope, environment.environmentId, task.projectId),
   );
+
   const linkedTask = tasks?.find((task) => task.id === taskId);
+
   return (
     <SettingsSection
       title={environment.label}
@@ -778,6 +833,7 @@ const SKELETON_ROWS = [0, 1] as const;
 
 function ScheduledTaskRowsSkeleton() {
   const gt = useGT();
+
   return (
     <div
       role="status"
@@ -791,12 +847,12 @@ function ScheduledTaskRowsSkeleton() {
           className="flex items-center justify-between gap-3 px-3 py-3 sm:px-4"
         >
           <div className="min-w-0 flex-1 space-y-2">
-            <Skeleton shape="pill" className="h-4 w-40" />
-            <Skeleton shape="pill" className="h-3 w-full max-w-sm" />
-            <Skeleton shape="pill" className="h-3 w-48" />
+            <Skeleton variant="pill" className="h-4 w-40" />
+            <Skeleton variant="pill" className="h-3 w-full max-w-sm" />
+            <Skeleton variant="pill" className="h-3 w-48" />
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Skeleton shape="pill" className="h-5 w-9" />
+            <Skeleton variant="pill" className="h-5 w-9" />
             <Skeleton className="size-7" />
           </div>
         </div>
@@ -819,40 +875,55 @@ function ScheduledTaskRow({
   const messages = useMessages();
   const locale = useLocale();
   const gt = useGT();
+
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
+
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [busy, setBusy] = useState(false);
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
   const isWebhook = task.schedule.type === "webhook";
+
   const toggle = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "scheduled task enabled",
   });
+
   const run = useAtomCommand(serverEnvironment.runScheduledTaskNow, {
     label: "scheduled task run now",
   });
+
   const remove = useAtomCommand(serverEnvironment.deleteScheduledTask, {
     label: "scheduled task delete",
   });
+
   const act = async (action: "toggle" | "run" | "delete") => {
     if (busy || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+
     if (action === "delete") {
       const message = `${gt('Delete "{title}"?', { title: task.title })}\n${gt("This cannot be undone.")}`;
+
       const confirmed =
         (await requestConfirmDialog(message, { variant: "destructive" })) ??
         window.confirm(message);
+
       if (!confirmed) return;
     }
+
     setBusy(true);
-    const result =
-      action === "toggle"
-        ? await toggle({ environmentId, input: { id: task.id, enabled: !task.enabled } })
-        : action === "run"
-          ? await run({ environmentId, input: { id: task.id } })
-          : await remove({ environmentId, input: { id: task.id } });
+
+    const result = await Match.value(action).pipe(
+      Match.when("toggle", () =>
+        toggle({ environmentId, input: { id: task.id, enabled: !task.enabled } }),
+      ),
+      Match.when("run", () => run({ environmentId, input: { id: task.id } })),
+      Match.when("delete", () => remove({ environmentId, input: { id: task.id } })),
+      Match.exhaustive,
+    );
+
     setBusy(false);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
@@ -862,6 +933,7 @@ function ScheduledTaskRow({
       );
     }
   };
+
   return (
     <SettingsRow
       title={task.title}
@@ -970,6 +1042,7 @@ function ScheduledTaskThreadLink({
   const gt = useGT();
   const ref = scopeThreadRef(environmentId, threadId);
   const title = useQuietThreadShell(ref)?.title.trim();
+
   return (
     <Link
       to="/$environmentId/$threadId"
@@ -992,6 +1065,7 @@ function WebhookDeliveriesDialog({
 }) {
   const messages = useMessages();
   const gt = useGT();
+
   const deliveriesQuery = useEnvironmentQuery(
     serverEnvironment.scheduledTaskWebhookDeliveries({
       environmentId,
@@ -999,9 +1073,11 @@ function WebhookDeliveriesDialog({
     }),
     messages,
   );
+
   const [selectedId, setSelectedId] = useState<ScheduledTaskWebhookDeliverySummary["id"] | null>(
     null,
   );
+
   const selectedQuery = useEnvironmentQuery(
     selectedId === null
       ? null
@@ -1011,6 +1087,7 @@ function WebhookDeliveriesDialog({
         }),
     messages,
   );
+
   const deliveries = deliveriesQuery.data?.deliveries ?? null;
   const selected = selectedQuery.data?.delivery ?? null;
   const error = selectedId === null ? deliveriesQuery.error : selectedQuery.error;
@@ -1187,10 +1264,13 @@ function WebhookEndpointField({
 }) {
   const gt = useGT();
   const messages = useMessages();
+
   const canRotate = useAtomValue(
     serverEnvironment.rotateScheduledTaskWebhookToken.permissionAtom(environmentId),
   );
+
   const httpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
+
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: {
       target: "webhook URL",
@@ -1198,11 +1278,14 @@ function WebhookEndpointField({
       failureMessage: msg("Failed to copy webhook URL to the clipboard."),
     },
   });
+
   const rotate = useAtomCommand(serverEnvironment.rotateScheduledTaskWebhookToken, {
     label: "scheduled task rotate webhook token",
   });
+
   const [rotating, setRotating] = useState(false);
   const endpoint = task?.webhook;
+
   if (!task || !endpoint) {
     return (
       <p className="text-sm text-muted-foreground">
@@ -1210,7 +1293,9 @@ function WebhookEndpointField({
       </p>
     );
   }
+
   const { address: url, copyable, note } = webhookAddress(endpoint, httpBaseUrl, messages);
+
   const rotateUrl = async () => {
     const confirmed =
       (await requestConfirmDialog(
@@ -1219,11 +1304,13 @@ function WebhookEndpointField({
           variant: "destructive",
         },
       )) ?? window.confirm(gt("Rotate this webhook URL? The current URL stops working."));
+
     if (!confirmed) return;
     setRotating(true);
     const result = await rotate({ environmentId, input: { id: task.id } });
     setRotating(false);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
@@ -1233,6 +1320,7 @@ function WebhookEndpointField({
       );
     }
   };
+
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-2">
@@ -1271,7 +1359,9 @@ function WebhookEndpointField({
 function WebhookDeliveryMode({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const cloudLink = usePrimaryCloudLinkState();
+
   if (cloudLink.target?.environmentId !== environmentId || cloudLink.data === null) return null;
+
   return (
     <p className="text-xs text-muted-foreground">
       {cloudLink.data.holdWebhooksWhileOffline
@@ -1294,6 +1384,7 @@ function ScheduledTaskEditorDialog({
   readonly onClose: () => void;
 }) {
   const [saving, setSaving] = useState(false);
+
   return (
     <Dialog
       open
@@ -1326,10 +1417,12 @@ const THREAD_MODE_LABELS: Record<ScheduledTaskThreadMode, string> = {
 function useScheduledTaskThread(environmentId: EnvironmentId, threadId: ThreadId | null) {
   const ref = threadId === null ? null : scopeThreadRef(environmentId, threadId);
   const shell = useThreadShell(ref);
+
   // The shell can omit older settled threads; their family read still carries the row.
   const family = useEnvironmentQuery(
     ref !== null && shell === null ? threadFamilies.familyAtom(environmentId, ref.threadId) : null,
   );
+
   return shell ?? family.data?.threads.find((row) => row.id === threadId) ?? null;
 }
 
@@ -1357,34 +1450,43 @@ function ScheduledTaskDestination({
   const [query, setQuery] = useState("");
   const ref = threadId === null ? null : scopeThreadRef(environmentId, threadId);
   const thread = useScheduledTaskThread(environmentId, threadId);
+
   const currentLabel =
     ref !== null
       ? thread?.title.trim() || gt("Thread {id}", { id: ref.threadId })
       : threadMode === "new_thread"
         ? gt("New thread each run")
         : gt("Started by the first run");
+
   const shells = useVisibleThreadShells(open);
   // Mounts older settled threads matching the query, which shells may leave out.
+  // SAFETY: projectId comes from the server's project list; searches only run when it is non-empty.
   useThreadSearch(open && projectId ? [environmentId] : [], query, {
     titlesOnly: true,
     projectIds: [projectId as ProjectId],
   });
+
   const threads = scheduledTaskDestinationThreads(shells, {
     environmentId,
     projectId,
     currentThreadId: threadId,
     query,
   });
+
   const search = query.trim().toLocaleLowerCase();
+
   const items: ReadonlyArray<string> = [
     ...(search ? [] : [NEW_THREAD_DESTINATION]),
     ...(threadId !== null && currentLabel.toLocaleLowerCase().includes(search) ? [threadId] : []),
     ...threads.map((row) => row.id),
   ];
+
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
+
     if (!next) setQuery("");
   };
+
   const detail =
     threadMode === "new_thread"
       ? gt("Each run starts a new thread with the workspace and model below.")
@@ -1399,18 +1501,20 @@ function ScheduledTaskDestination({
         : threadMode === "continue"
           ? gt("Each run continues this conversation, in its workspace and with its current model.")
           : gt("Each run starts a fresh session in this thread, without earlier runs' context.");
+
   return (
     <Field label={gt("Destination")} htmlFor="scheduled-task-destination">
       {onThreadModeChange ? (
         <Select
           value={threadMode}
+          // SAFETY: the select only offers THREAD_MODE_LABELS keys as item values.
           onValueChange={(value) => onThreadModeChange(value as ScheduledTaskThreadMode)}
         >
           <SelectTrigger size="sm" id="scheduled-task-destination">
             <SelectValue>{messages(THREAD_MODE_LABELS[threadMode])}</SelectValue>
           </SelectTrigger>
           <SelectPopup>
-            {(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map((mode) => (
+            {Struct.keys(THREAD_MODE_LABELS).map((mode) => (
               <SelectItem key={mode} value={mode}>
                 {messages(THREAD_MODE_LABELS[mode])}
               </SelectItem>
@@ -1431,9 +1535,12 @@ function ScheduledTaskDestination({
             if (value === NEW_THREAD_DESTINATION) {
               onSelect(null);
               handleOpenChange(false);
+
               return;
             }
+
             const picked = threads.find((row) => row.id === value);
+
             if (picked) onSelect(picked);
             handleOpenChange(false);
           }}
@@ -1510,38 +1617,50 @@ function ScheduledTaskEditorForm({
   const { scope, connectedEnvironments } = useSettingsScope();
   const [environmentId, setEnvironmentId] = useState(initialEnvironmentId);
   const environment = useEnvironment(environmentId);
+
   // Older servers reject one-time schedules, so offer Once only where it can save.
   const offersOnce =
     environment?.serverConfig?.environment.capabilities.oneTimeSchedules === true ||
     task?.schedule.type === "once";
+
   const offersThreadModes =
     environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
+
   const connected =
     environment?.connection.phase === "connected" && environment.serverConfig !== null;
+
   const tasksQuery = useEnvironmentQuery(
     connected ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} }) : null,
     messages,
   );
+
   const allProjects = useProjects();
+
   const projectsOn = (id: EnvironmentId) =>
     allProjects.filter(
       (project) => project.environmentId === id && matchesScheduledTaskScope(scope, id, project.id),
     );
+
   const scopedProjects = projectsOn(environmentId);
   const settings = useEnvironmentSettings(environmentId);
+
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
+
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
+
   const upsertTask = useAtomCommand(serverEnvironment.upsertScheduledTask, {
     label: "scheduled task upsert",
   });
+
   const webhookDenial = managedCapabilityDenial(
     useManagedPolicy(environmentId),
     "webhookTasks",
     messages,
   );
+
   const [draft, setDraft] = useState<DraftState>(() =>
     task
       ? taskToDraft(task)
@@ -1550,6 +1669,7 @@ function ScheduledTaskEditorForm({
           projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
         },
   );
+
   // Pinned first. The chosen project stays listed after it is archived.
   const projects = scopedProjects
     .filter(
@@ -1559,31 +1679,41 @@ function ScheduledTaskEditorForm({
         project.id === task?.projectId,
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
+
   const submissionPending = useRef(false);
+
   const editingTaskMissing =
     draft.editingId !== null &&
     tasksQuery.data !== null &&
     !tasksQuery.data.tasks.some((entry) => entry.id === draft.editingId);
+
   const runAtZone = scheduleTimeZoneLabel(tasksQuery.data?.timeZone);
+
   const liveTask = tasksQuery.data
     ? (tasksQuery.data.tasks.find((entry) => entry.id === draft.editingId) ?? null)
     : task;
+
   const selectedProjectId = draft.projectId || projects[0]?.id || "";
   const selectedProject = projects.find((project) => project.id === selectedProjectId);
+
   const automaticBaseRef =
     draft.workspaceMode === "worktree" && !trimAsciiWhitespace(draft.baseRef);
+
   const automaticBaseRefs = usePaginatedBranches({
     environmentId,
     cwd: automaticBaseRef ? (selectedProject?.workspaceRoot ?? null) : null,
     query: "",
   });
+
   const worktreeBaseRef = scheduledTaskWorktreeBaseRef(draft.baseRef, automaticBaseRefs.refs);
+
   // Until the project's refs load, the automatic base would save as `main`. A failed lookup falls back to it.
   const automaticBaseRefLoading =
     automaticBaseRef &&
     selectedProject !== undefined &&
     automaticBaseRefs.data === null &&
     automaticBaseRefs.error === null;
+
   const instanceEntries = providerInstanceEntriesFor(
     providers,
     settings,
@@ -1592,25 +1722,32 @@ function ScheduledTaskEditorForm({
 
   const firstInstance = instanceEntries[0];
   const draftSelection = draft.modelSelection;
+
   const activeSelection =
     draftSelection &&
     instanceEntries.some((entry) => entry.instanceId === draftSelection.instanceId && entry.enabled)
       ? draftSelection
       : scheduledTaskDefaultModel(settings, selectedProject ?? null, instanceEntries);
+
+  // SAFETY: the empty id means no instance is available yet; it never matches a configured one.
   const activeInstanceId =
     activeSelection?.instanceId ?? firstInstance?.instanceId ?? ("" as ProviderInstanceId);
+
   const activeModel = activeSelection?.model ?? "";
-  const boundThread = useScheduledTaskThread(
-    environmentId,
-    draft.threadId ? (draft.threadId as ThreadId) : null,
-  );
+
+  // SAFETY: draft.threadId is either empty or copied from a server-issued ThreadId.
+  const draftThreadId = draft.threadId ? (draft.threadId as ThreadId) : null;
+  const boundThread = useScheduledTaskThread(environmentId, draftThreadId);
+
   // Bound runs use the thread's current model, so the locked picker shows that one.
   const shownSelection = draft.threadId
     ? (boundThread?.modelSelection ?? null)
     : { instanceId: activeInstanceId, model: activeModel };
+
   const shownInstanceId = shownSelection?.instanceId ?? activeInstanceId;
   const shownModel = shownSelection?.model ?? "";
   const activeEntry = instanceEntries.find((entry) => entry.instanceId === activeInstanceId);
+
   const modelOptionsByInstance = getCustomModelOptionsByInstance(
     settings,
     providers,
@@ -1618,13 +1755,13 @@ function ScheduledTaskEditorForm({
     shownModel,
   );
 
-  const reportFailure = (title: string, error: unknown) => {
+  const reportFailure = (title: string, error: Error | string) => {
     toastManager.add(
       stackedThreadToast({
         type: "error",
         title,
         description:
-          error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error),
+          error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : error,
       }),
     );
   };
@@ -1641,6 +1778,7 @@ function ScheduledTaskEditorForm({
     )
       return;
     const selection = activeSelection;
+
     if (
       !draft.title.trim() ||
       !draft.prompt.trim() ||
@@ -1651,18 +1789,26 @@ function ScheduledTaskEditorForm({
         gt("Scheduled task is incomplete"),
         gt("Add a title, prompt, project, and model."),
       );
+
       return;
     }
+
     const parsedFilters = parseWebhookFilterDrafts(draft.filters, m);
+
     if (draft.scheduleMode === "webhook" && "error" in parsedFilters) {
       reportFailure(gt("Invalid filter"), parsedFilters.error);
+
       return;
     }
+
     const schedule = scheduleFromDraft(draft);
+
     if (schedule === null) {
       for (const error of scheduleDraftErrors(draft)) reportFailure(error.title, error.description);
+
       return;
     }
+
     if (
       schedule.type === "webhook" &&
       schedule.signature &&
@@ -1671,15 +1817,19 @@ function ScheduledTaskEditorForm({
           !(liveTask?.schedule.type === "webhook" && liveTask.webhook?.hasSecret)))
     ) {
       reportFailure(gt("Signing secret is required"), gt("Enter the signature header and secret."));
+
       return;
     }
+
     if (
       schedule.type === "interval" &&
       (!Number.isSafeInteger(schedule.everyMs) || schedule.everyMs < MIN_SCHEDULED_TASK_INTERVAL_MS)
     ) {
       reportFailure(gt("Invalid interval"), gt("Enter an interval of at least one minute."));
+
       return;
     }
+
     if (schedule.type === "once" && !offersOnce) {
       reportFailure(
         gt("Once is not available here"),
@@ -1687,35 +1837,42 @@ function ScheduledTaskEditorForm({
           "This environment runs an older Winograd. Update it to schedule a one-time task, or pick another schedule.",
         ),
       );
+
       return;
     }
+
     if (draft.workspaceMode === "existing_worktree" && !draft.existingWorktreePath.trim()) {
       reportFailure(
         gt("Checkout path is required"),
         gt("Enter the path of the checkout to run in."),
       );
+
       return;
     }
-    const workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy =
-      draft.workspaceMode === "root"
-        ? { type: "root" }
-        : draft.workspaceMode === "existing_worktree"
-          ? { type: "existing_worktree", worktreePath: draft.existingWorktreePath.trim() }
-          : {
-              type: "worktree",
-              baseRef: worktreeBaseRef,
-              startFromOrigin: draft.startFromOrigin,
-            };
-    const input: ScheduledTaskUpsertInput = {
-      ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),
+
+    const workspaceStrategy = Match.value(draft.workspaceMode).pipe(
+      Match.when("root", (): OrchestrationV2ThreadLaunchWorkspaceStrategy => ({ type: "root" })),
+      Match.when("existing_worktree", (): OrchestrationV2ThreadLaunchWorkspaceStrategy => ({
+        type: "existing_worktree",
+        worktreePath: draft.existingWorktreePath.trim(),
+      })),
+      Match.orElse((): OrchestrationV2ThreadLaunchWorkspaceStrategy => ({
+        type: "worktree",
+        baseRef: worktreeBaseRef,
+        startFromOrigin: draft.startFromOrigin,
+      })),
+    );
+
+    // SAFETY: selectedProjectId was checked against the server's project list above.
+    const projectId = selectedProjectId as ProjectId;
+
+    let input: ScheduledTaskUpsertInput = {
       title: draft.title.trim(),
       prompt: draft.prompt.trim(),
       enabled: draft.enabled,
       schedule,
-      projectId: selectedProjectId as ProjectId,
-      threadId: draft.threadId ? (draft.threadId as ThreadId) : null,
-      ...(draft.threadId === "" && draft.savedThreadId !== "" ? { unbindThread: true } : {}),
-      ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
+      projectId,
+      threadId: draftThreadId,
       workspaceStrategy,
       modelSelection: selection,
       // Tasks have no mode picker; a mode above the administrator's ceiling would fail every run.
@@ -1725,18 +1882,37 @@ function ScheduledTaskEditorForm({
       interactionMode: draft.interactionMode,
       creationSource: "web",
     };
+
+    if (draft.editingId) {
+      // SAFETY: editingId is copied from a server-issued ScheduledTaskId.
+      input = { ...input, id: draft.editingId as ScheduledTaskId, requireExisting: true };
+    }
+
+    if (draft.threadId === "" && draft.savedThreadId !== "")
+      input = { ...input, unbindThread: true };
+
+    if (offersThreadModes) input = { ...input, threadMode: draft.threadMode };
+
     // Lock before React renders, and keep successful creates locked until the form closes.
     submissionPending.current = true;
     setSaving(true);
     const result = await upsertTask({ environmentId, input });
     setSaving(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       submissionPending.current = false;
+
       if (!isAtomCommandInterrupted(result)) {
-        reportFailure(gt("Could not save scheduled task"), squashAtomCommandFailure(result));
+        const failure = squashAtomCommandFailure(result);
+        reportFailure(
+          gt("Could not save scheduled task"),
+          failure instanceof Error ? failure : String(failure),
+        );
       }
+
       return;
     }
+
     onClose();
   };
 
@@ -1766,6 +1942,7 @@ function ScheduledTaskEditorForm({
               disabled={task !== null || saving}
               onValueChange={(id) => {
                 const next = connectedEnvironments.find((entry) => entry.environmentId === id);
+
                 if (!next) return;
                 setEnvironmentId(next.environmentId);
                 setDraft((current) => ({
@@ -1795,6 +1972,7 @@ function ScheduledTaskEditorForm({
                     entry,
                     connectedEnvironments,
                   );
+
                   return (
                     <SelectItem
                       key={entry.environmentId}
@@ -1845,7 +2023,7 @@ function ScheduledTaskEditorForm({
           <ScheduledTaskDestination
             environmentId={environmentId}
             projectId={selectedProjectId}
-            threadId={draft.threadId ? (draft.threadId as ThreadId) : null}
+            threadId={draftThreadId}
             threadMode={draft.threadMode}
             disabled={saving || !connected}
             onSelect={(thread) =>
@@ -1903,6 +2081,7 @@ function ScheduledTaskEditorForm({
               <Select
                 value={draft.workspaceMode}
                 onValueChange={(value) =>
+                  // SAFETY: the select only offers WorkspaceMode item values.
                   setDraft((current) => ({ ...current, workspaceMode: value as WorkspaceMode }))
                 }
               >
@@ -2034,7 +2213,8 @@ function ScheduledTaskEditorForm({
                 aria-label={gt("Schedule type")}
                 value={[draft.scheduleMode]}
                 onValueChange={(values) => {
-                  const mode = values[0] as ScheduleMode | undefined;
+                  const mode = values[0];
+
                   if (
                     mode === "fixed" ||
                     mode === "once" ||
@@ -2046,21 +2226,24 @@ function ScheduledTaskEditorForm({
                         mode === "once" && !current.runAt
                           ? new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000)
                           : null;
-                      return {
+
+                      const next: DraftState = {
                         ...current,
                         scheduleMode: mode,
-                        // Keep the instant too, so an hour that repeats when clocks go back stays exact.
-                        ...(suggested === null
-                          ? {}
-                          : {
-                              runAt: toDateTimeLocalValue(suggested),
-                              savedRunAt: suggested.toISOString(),
-                            }),
                         prompt:
                           mode === "webhook" && !current.prompt.trim()
                             ? DEFAULT_WEBHOOK_PROMPT
                             : current.prompt,
                       };
+
+                      // Keep the instant too, so an hour that repeats when clocks go back stays exact.
+                      return suggested === null
+                        ? next
+                        : {
+                            ...next,
+                            runAt: toDateTimeLocalValue(suggested),
+                            savedRunAt: suggested.toISOString(),
+                          };
                     });
                 }}
               >

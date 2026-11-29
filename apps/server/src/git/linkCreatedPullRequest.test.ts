@@ -74,7 +74,7 @@ function prResult(pr: GitRunStackedActionResult["pr"]): Pick<GitRunStackedAction
 }
 
 const layerDependenciesFor = (
-  dispatch: Orchestrator.OrchestratorV2Shape["dispatch"],
+  dispatch: Orchestrator.OrchestratorV2["Service"]["dispatch"],
   threadShell: PullRequestTestThread | null = thread,
 ) =>
   Layer.mergeAll(
@@ -108,10 +108,12 @@ const layerDependenciesFor = (
 
 const recordingDispatch = Effect.fn("recordingDispatch")(function* () {
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
-  const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
+
+  const dispatch: Orchestrator.OrchestratorV2["Service"]["dispatch"] = (command) =>
     Ref.update(commands, (recorded) => [...recorded, command]).pipe(
       Effect.as({ sequence: 1, storedEvents: [] }),
     );
+
   return { commands, dispatch };
 });
 
@@ -201,6 +203,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const refreshed: Array<[string, boolean | undefined]> = [];
+
       const layerDependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadShell: () => Effect.succeed(v2PullRequestThread(thread)),
@@ -215,6 +218,7 @@ it.effect(
             }),
         }),
       );
+
       yield* refreshPushedPullRequests(
         { cwd: "/worktree", threadId: THREAD_ID },
         { push: { status: "pushed" } },

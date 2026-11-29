@@ -18,6 +18,7 @@ import {
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
+
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
 export const SEND_TO_USER_MAX_LENGTH = 4_000;
 
@@ -30,6 +31,7 @@ const MAX_CONTENT_BLOCKS = 32;
 const MAX_ENVELOPE_DEPTH = 4;
 const MAX_ENVELOPE_NODES = 128;
 const encoder = new TextEncoder();
+
 // Antigravity's terminal tool prefixes an `acp-mcp-call` result's stdout with timestamps and exit status.
 const TERMINAL_OUTPUT_MARKER = "\nCommand output:\n";
 
@@ -67,68 +69,92 @@ interface CompactToolOutput {
 function readResult(value: unknown, budget: ResultReadBudget, depth = 0): ResultEnvelope {
   if (depth > MAX_ENVELOPE_DEPTH || budget.remainingNodes-- <= 0) {
     budget.exceeded = true;
+
     return { failed: false };
   }
-  if (typeof value === "string") {
+
+  if (Predicate.isString(value)) {
     if (value.length > budget.remainingBytes) {
       budget.exceeded = true;
+
       return { failed: false };
     }
+
     const bytes = encoder.encode(value).byteLength;
+
     if (bytes > budget.remainingBytes) {
       budget.exceeded = true;
+
       return { failed: false };
     }
+
     budget.remainingBytes -= bytes;
+
     try {
       return readResult(JSON.parse(value), budget, depth + 1);
     } catch {
       return { failed: false };
     }
   }
+
   if (Array.isArray(value)) {
     if (value.length > MAX_CONTENT_BLOCKS) {
       budget.exceeded = true;
+
       return { failed: false };
     }
+
     let data: ResultEnvelope["data"];
     let failed = false;
+
     for (const block of value) {
       const text = Predicate.isObject(block) ? block.text : undefined;
+
       const result = readResult(
         Predicate.isObject(text) ? (text.text ?? text) : text,
         budget,
         depth + 1,
       );
+
       data ??= result.data;
       failed ||= result.failed;
+
       if (budget.exceeded) break;
     }
-    return { ...(data === undefined ? {} : { data }), failed };
+
+    return data === undefined ? { failed } : { data, failed };
   }
+
   if (!Predicate.isObject(value)) return { failed: false };
+
   const failed =
     value.isError === true ||
     value.is_error === true ||
-    value._tag === "OrchestratorMcpFailure" ||
+    Predicate.isTagged(value, "OrchestratorMcpFailure") ||
     value.error != null;
-  const terminal = typeof value.output === "string" ? value.output : "";
+
+  const terminal = Predicate.isString(value.output) ? value.output : "";
   const marker = terminal.indexOf(TERMINAL_OUTPUT_MARKER);
+
   const content =
     value.structuredContent ??
     value.content ??
     (marker === -1 ? undefined : terminal.slice(marker + TERMINAL_OUTPUT_MARKER.length));
+
   if (content !== undefined) {
     const nested = readResult(content, budget, depth + 1);
+
     return { ...nested, failed: failed || nested.failed };
   }
+
   return { data: value, failed };
 }
 
 function boundedId(value: unknown): string | undefined {
-  if (typeof value !== "string" || value.length > MAX_ID_LENGTH || value.trim() === "") {
+  if (!Predicate.isString(value) || value.length > MAX_ID_LENGTH || value.trim() === "") {
     return undefined;
   }
+
   return Array.from(value).join("");
 }
 
@@ -139,11 +165,14 @@ function readEntries<T>(
 ): T[] | undefined {
   if (!Array.isArray(value) || value.length > MAX_PULL_REQUEST_ITEMS) return undefined;
   const entries: T[] = [];
+
   for (const entry of value) {
     const compact = Predicate.isObject(entry) ? read(entry) : undefined;
+
     if (compact === undefined) return undefined;
     entries.push(compact);
   }
+
   return entries;
 }
 
@@ -153,70 +182,95 @@ export function compactDynamicToolOutput(value: unknown): CompactToolOutput | un
     remainingNodes: MAX_ENVELOPE_NODES,
     exceeded: false,
   };
+
   const result = readResult(value, budget);
   const output: CompactToolOutput = result.failed ? { isError: true } : {};
   const data = budget.exceeded ? undefined : result.data;
+
   if (data !== undefined) {
     for (const key of ["threadId", "messageId", "taskId", "scheduledTaskId"] as const) {
       const id = boundedId(data[key]);
+
       if (id !== undefined) output[key] = id;
     }
+
     if (data.status === "rolled_back") output.status = "rolled_back";
+
     for (const key of ["linkedCount", "unlinkedCount"] as const) {
       const count = data[key];
-      if (typeof count === "number" && Number.isSafeInteger(count)) output[key] = count;
+
+      if (Predicate.isNumber(count) && Number.isSafeInteger(count)) output[key] = count;
     }
-    if (typeof data.created === "boolean") output.created = data.created;
+
+    if (Predicate.isBoolean(data.created)) output.created = data.created;
+
     if (data.state === "open" || data.state === "closed" || data.state === "merged") {
       output.state = data.state;
     }
+
     const guides = readEntries(data.guides, (entry) =>
       entry.outcome === "started" || entry.outcome === "running" || entry.outcome === "failed"
         ? ({ outcome: entry.outcome } as const)
         : undefined,
     );
+
     if (guides !== undefined) output.guides = guides;
+
     const checks = readEntries(data.checks, (entry) =>
-      typeof entry.rerun === "boolean" ? { rerun: entry.rerun } : undefined,
+      Predicate.isBoolean(entry.rerun) ? { rerun: entry.rerun } : undefined,
     );
+
     if (checks !== undefined) output.checks = checks;
+
     if (
-      typeof data.sentMessage === "string" &&
+      Predicate.isString(data.sentMessage) &&
       data.sentMessage.trim() !== "" &&
       data.sentMessage.length <= SEND_TO_USER_MAX_LENGTH
     ) {
       output.sentMessage = data.sentMessage;
     }
+
     const htmlRender = readHtmlRenderReference(data.htmlRender);
+
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
     const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY]);
+
     if (mcpApp !== undefined) output[MCP_APP_OUTPUT_KEY] = mcpApp;
+
     const nestedThreadId = Predicate.isObject(data.thread)
       ? boundedId(data.thread.threadId)
       : undefined;
+
     if (nestedThreadId !== undefined) output.thread = { threadId: nestedThreadId };
 
     if (Array.isArray(data.threads)) {
       let complete = data.threads.length <= MAX_THREADS;
       const threads: NonNullable<CompactToolOutput["threads"]> = [];
+
       if (complete) {
         for (const entry of data.threads) {
           if (!Predicate.isObject(entry)) {
             complete = false;
             break;
           }
+
           const threadId = boundedId(entry.threadId);
           const rolledBack = entry.status === "rolled_back";
+
           if (threadId === undefined && !rolledBack) {
             complete = false;
             break;
           }
-          threads.push({
-            ...(threadId === undefined ? {} : { threadId }),
-            ...(rolledBack ? { status: "rolled_back" as const } : {}),
-          });
+
+          const thread: NonNullable<CompactToolOutput["threads"]>[number] = {};
+
+          if (threadId !== undefined) thread.threadId = threadId;
+
+          if (rolledBack) thread.status = "rolled_back";
+          threads.push(thread);
         }
       }
+
       if (complete) output.threads = threads;
       else {
         // Partial batches or top-level ids make the summary parser report a false creation count.
@@ -225,7 +279,9 @@ export function compactDynamicToolOutput(value: unknown): CompactToolOutput | un
       }
     }
   }
+
   const oversized = () => encoder.encode(JSON.stringify(output)).byteLength > MAX_METADATA_BYTES;
+
   if (oversized()) {
     delete output.threads;
     delete output.threadId;
@@ -233,12 +289,16 @@ export function compactDynamicToolOutput(value: unknown): CompactToolOutput | un
     delete output.guides;
     delete output.checks;
   }
+
   const app = output[MCP_APP_OUTPUT_KEY];
+
   if (app?.csp !== undefined && oversized()) {
     const { csp: _csp, ...rest } = app;
     output[MCP_APP_OUTPUT_KEY] = rest;
   }
+
   if (oversized()) delete output[MCP_APP_OUTPUT_KEY];
+
   return Object.keys(output).length === 0 ? undefined : output;
 }
 
@@ -255,7 +315,9 @@ export function htmlRenderFromToolItem(item: {
   ) {
     return undefined;
   }
+
   const output = compactDynamicToolOutput(item.output);
+
   return output?.isError ? undefined : output?.htmlRender;
 }
 
@@ -270,7 +332,9 @@ export function sentMessageFromToolItem(item: {
   ) {
     return undefined;
   }
+
   const output = compactDynamicToolOutput(item.output);
+
   return output?.isError ? undefined : output?.sentMessage;
 }
 
@@ -280,12 +344,15 @@ export function previewRecordingIdFromToolItem(item: {
   readonly output?: unknown;
 }): string | undefined {
   if (resolveT3McpToolId(item.toolName) !== "preview_recording_stop") return undefined;
+
   const budget: ResultReadBudget = {
     remainingBytes: MAX_PARSED_BYTES,
     remainingNodes: MAX_ENVELOPE_NODES,
     exceeded: false,
   };
+
   const result = readResult(item.output, budget);
+
   return result.failed || budget.exceeded ? undefined : boundedId(result.data?.id);
 }
 
@@ -298,14 +365,18 @@ export function compactT3McpToolOutput(
   value: unknown,
 ): Record<string, unknown> | undefined {
   const resolved = resolveT3McpToolId(toolName);
+
   if (resolved === null) return undefined;
   const compact = compactDynamicToolOutput(value);
+
   if (resolved === "preview_recording_stop" && !compact?.isError) {
     const recordingId = previewRecordingIdFromToolItem({ toolName: resolved, output: value });
+
     if (recordingId !== undefined) {
       return { ...compact, id: recordingId };
     }
   }
+
   return compact === undefined ? undefined : { ...compact };
 }
 
@@ -315,6 +386,7 @@ export function mcpAppFromToolItem(item: {
   readonly output?: unknown;
 }): McpAppReference | undefined {
   const app = compactDynamicToolOutput(item.output)?.[MCP_APP_OUTPUT_KEY];
+
   return app !== undefined &&
     (item.toolName === `${app.server}.${app.tool}` ||
       item.toolName === claudeMcpToolName(app.server, app.tool))
@@ -347,6 +419,7 @@ export function commandIndicatesFailure(command: {
   readonly output?: string | undefined;
 }): boolean {
   if (command.exitCode !== undefined) return command.exitCode !== 0;
+
   return (
     command.outputIndicatesFailure === true ||
     (command.output !== undefined && toolOutputIndicatesFailure(command.output.slice(0, 32_768)))
@@ -362,19 +435,25 @@ export interface ToolOutputImage {
 export function readToolOutputImage(block: unknown): ToolOutputImage | null {
   if (!Predicate.isObject(block) || block.type !== "image") return null;
   const source = Predicate.isObject(block.source) ? block.source : undefined;
+
   if (source !== undefined && source.type !== "base64") return null;
   const mimeType = source === undefined ? block.mimeType : source.media_type;
   const data = source === undefined ? block.data : source.data;
-  if (typeof mimeType !== "string" || !isProviderSendTurnSupportedImageMimeType(mimeType)) {
+
+  if (!Predicate.isString(mimeType) || !isProviderSendTurnSupportedImageMimeType(mimeType)) {
     return null;
   }
+
   const image = { mimeType: mimeType.toLowerCase() };
-  return typeof data === "string" ? { ...image, data } : image;
+
+  return Predicate.isString(data) ? { ...image, data } : image;
 }
 
 function outputBlocks(value: unknown): ReadonlyArray<unknown> {
   if (Array.isArray(value)) return value;
+
   if (Predicate.isObject(value) && Array.isArray(value.content)) return value.content;
+
   return [value];
 }
 
@@ -385,11 +464,14 @@ export const MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH =
 
 export function toolOutputImageBlocks(value: unknown): ReadonlyArray<unknown> {
   const blocks: unknown[] = [];
+
   for (const block of outputBlocks(value)) {
     if (readToolOutputImage(block) === null) continue;
     blocks.push(block);
+
     if (blocks.length === MAX_TOOL_OUTPUT_IMAGES) break;
   }
+
   return blocks;
 }
 
@@ -407,20 +489,26 @@ export function mcpToolResultOutput(result: {
     Object.keys(result.structuredContent).length === 0
       ? undefined
       : result.structuredContent;
+
   if (structuredContent != null && toolOutputImages(result.content).length > 0) {
     return { content: result.content, structuredContent };
   }
+
   return structuredContent ?? result.content;
 }
 
 export function omitToolOutputImageData(value: unknown): unknown {
   const omit = (block: unknown) => {
     const image = readToolOutputImage(block);
+
     return image?.data === undefined ? block : { type: "image", mimeType: image.mimeType };
   };
+
   if (Array.isArray(value)) return value.map(omit);
+
   if (Predicate.isObject(value) && Array.isArray(value.content)) {
     return { ...value, content: value.content.map(omit) };
   }
+
   return omit(value);
 }

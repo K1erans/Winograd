@@ -24,7 +24,7 @@ import {
   fleetNeighborhood,
   fleetNodesInBox,
   fleetSearch,
-  fleetShapeKey,
+  fleetTopologyKey,
   fleetStacks,
   fleetSummary,
   fleetTwoWayLinks,
@@ -38,6 +38,7 @@ import {
   type FleetLayout,
   type FleetRect,
 } from "./environmentsMap.logic";
+import { Predicate } from "effect";
 
 const now = DateTime.makeUnsafe("2026-11-19T12:00:00.000Z");
 const id = (value: string) => EnvironmentId.make(value);
@@ -72,14 +73,13 @@ const environment = (
   offersLinks: true,
   canWriteAccess: true,
   hasLinkAddress: true,
-  outgoing:
-    typeof links !== "string"
-      ? { state: "loaded", links }
-      : links === "error"
-        ? { state: "error", message: "boom" }
-        : links === "loaded"
-          ? { state: "loaded", links: [] }
-          : { state: links },
+  outgoing: !Predicate.isString(links)
+    ? { state: "loaded", links }
+    : links === "error"
+      ? { state: "error", message: "boom" }
+      : links === "loaded"
+        ? { state: "loaded", links: [] }
+        : { state: links },
   ...overrides,
 });
 
@@ -102,8 +102,7 @@ const routeStates = (graph: ReturnType<typeof build>, name: string) =>
   Object.fromEntries(
     graph.edges
       .filter(isRouteEdge)
-      .filter((edge) => edge.to === node(name))
-      .map((edge) => [edge.routeId, edge.state]),
+      .flatMap((edge) => (edge.to === node(name) ? [[edge.routeId, edge.state]] : [])),
   );
 
 /** Six environments in every state, 45 link targets, 40 of them under one host. */
@@ -180,9 +179,11 @@ function samplePath(d: string): Array<{ x: number; y: number }> {
   const points: Array<{ x: number; y: number }> = [];
   let x = 0;
   let y = 0;
+
   const curve = (controls: ReadonlyArray<number>) => {
     const xs = [x, ...controls.filter((_, index) => index % 2 === 0)];
     const ys = [y, ...controls.filter((_, index) => index % 2 === 1)];
+
     const at = (values: ReadonlyArray<number>, t: number): number =>
       values.length === 1
         ? values[0]!
@@ -190,19 +191,24 @@ function samplePath(d: string): Array<{ x: number; y: number }> {
             values.slice(1).map((value, index) => values[index]! * (1 - t) + value * t),
             t,
           );
+
     for (let step = 1; step <= 24; step += 1) {
       points.push({ x: at(xs, step / 24), y: at(ys, step / 24) });
     }
+
     x = xs.at(-1)!;
     y = ys.at(-1)!;
   };
+
   for (const [, command, rest] of d.matchAll(/([MHVQC])([^MHVQC]*)/g)) {
     const values = rest!.trim().split(/[ ,]+/).map(Number);
+
     if (command === "M") points.push({ x: (x = values[0]!), y: (y = values[1]!) });
     else if (command === "H") curve([values[0]!, y]);
     else if (command === "V") curve([x, values[0]!]);
     else curve(values);
   }
+
   return points;
 }
 
@@ -211,6 +217,7 @@ const overlaps = (a: FleetRect, b: FleetRect) =>
 
 /** Every box the layout draws that must not sit on another. */
 const solidRects = (layout: FleetLayout) => [
+  // SAFETY: widens the empty initial value to the type the test assigns later.
   ...[...layout.nodes].map(([key, rect]) => ({ key, rect, within: null as string | null })),
   ...[...layout.routes].map(([key, geometry]) => ({ key, rect: geometry.pill, within: null })),
   ...[...layout.stacks].map(([key, geometry]) => ({ key, rect: geometry.rect, within: key })),
@@ -218,14 +225,17 @@ const solidRects = (layout: FleetLayout) => [
 
 function expectNoOverlap(layout: FleetLayout, members: ReadonlyMap<string, string>) {
   const rects = solidRects(layout);
+
   for (const [index, left] of rects.entries()) {
     for (const right of rects.slice(index + 1)) {
       // An open stack's frame holds its own machines.
       if (members.get(left.key) === right.within || members.get(right.key) === left.within) {
         if (left.within !== null || right.within !== null) continue;
       }
+
       expect(overlaps(left.rect, right.rect), `${left.key} overlaps ${right.key}`).toBe(false);
     }
+
     expect(left.rect.x).toBeGreaterThanOrEqual(0);
     expect(left.rect.y).toBeGreaterThanOrEqual(0);
     expect(left.rect.x + left.rect.width).toBeLessThanOrEqual(layout.width);
@@ -240,6 +250,7 @@ describe("buildFleetGraph", () => {
       { id: "lan", kind: "lan" as const },
       { id: "relay", kind: "relay" as const },
     ];
+
     const graph = build([
       environment("up", [], { routes, activeRouteId: "lan", refusedRouteIds: ["relay"] }),
       environment("dialling", "unknown", { routes, phase: "connecting", activeRouteId: null }),
@@ -247,6 +258,7 @@ describe("buildFleetGraph", () => {
       environment("off", "unknown", { routes, enabled: false, phase: "available" }),
       environment("old", "unknown", { routes, phase: "unsupported" }),
     ]);
+
     expect(routeStates(graph, "up")).toEqual({
       tailnet: "standby",
       lan: "in-use",
@@ -281,6 +293,7 @@ describe("buildFleetGraph", () => {
       ],
       [connectMachine("gpu")],
     );
+
     expect(graph.nodes.map((entry) => `${entry.kind}:${entry.label}`)).toEqual([
       "client:This browser",
       "environment:cups",
@@ -288,7 +301,7 @@ describe("buildFleetGraph", () => {
       "connect:gpu",
       "target:vps",
     ]);
-    expect(graph.edges.filter((edge) => edge.kind === "link").map((edge) => edge.id)).toEqual([
+    expect(graph.edges.flatMap((edge) => (edge.kind === "link" ? [edge.id] : []))).toEqual([
       `link:${node("cups")}>${node("vps")}`,
       `link:${node("cups")}>${node("gpu")}`,
       `link:${node("cups")}>${node("nucbox")}`,
@@ -304,11 +317,13 @@ describe("buildFleetGraph", () => {
       environment("e", "unknown", { phase: "offline" }),
       environment("f", [], { canWriteAccess: false }),
     ]);
+
     const states = graph.nodes.flatMap((entry) =>
       entry.kind === "environment"
         ? [[entry.label, entry.outgoing, entry.linking, entry.outgoingError]]
         : [],
     );
+
     expect(states).toEqual([
       ["a", "loaded", "ready", null],
       ["b", "loading", "ready", null],
@@ -326,6 +341,7 @@ describe("buildFleetGraph", () => {
         link("gone", { status: "expired" }),
       ]),
     ]);
+
     expect(graph.edges.flatMap((edge) => (edge.kind === "link" ? [edge.health] : []))).toEqual([
       { kind: "reachable", expiresInDays: 2 },
       { kind: "expired" },
@@ -365,6 +381,7 @@ describe("fleetStacks", () => {
         link("fs-41", { access: "full-access", status: "unreachable" }),
       ]),
     ]);
+
     const stacks = fleetStacks(graph, new Set());
     expect(
       stacks.map((stack) => [
@@ -396,6 +413,7 @@ describe("fleetStacks", () => {
         ...vms(6, "ro", { access: "full-access" }),
       ]),
     ]);
+
     const stacks = fleetStacks(graph, new Set());
     expect(
       stacks.map((stack) => [
@@ -417,7 +435,9 @@ describe("fleetStacks", () => {
         environment(`lab-${index}`, "unknown", { phase: "offline" }),
       ),
     );
+
     expect(fleetStacks(few, new Set())).toEqual([]);
+
     const graph = build(
       [
         environment("nucbox", [link("linked-offline")]),
@@ -436,6 +456,7 @@ describe("fleetStacks", () => {
       ],
       ["gpu-1", "gpu-2", "gpu-3"].map(connectMachine),
     );
+
     expect(
       fleetStacks(graph, new Set()).map((stack) => [stack.kind, stack.group, stack.memberIds]),
     ).toEqual([
@@ -450,6 +471,7 @@ describe("fleetStacks", () => {
       environment("nucbox", [...vms(6, "fs"), link("cups")]),
       environment("cups", [link("fs-1")]),
     ]);
+
     const [stack] = fleetStacks(graph, new Set());
     expect(stack!.memberIds).toEqual(["fs-2", "fs-3", "fs-4", "fs-5", "fs-6"].map(node));
   });
@@ -467,6 +489,7 @@ describe("fleetLinkOffer", () => {
     ],
     [connectMachine("gpu")],
   );
+
   const offer = (source: string, target: string) =>
     fleetLinkOffer(graph, node(source), target === "client" ? FLEET_CLIENT_NODE_ID : node(target));
 
@@ -479,6 +502,7 @@ describe("fleetLinkOffer", () => {
       target: { kind: "machine", environmentId: id("cups") },
     });
     expect(offer("cups", "nucbox")).toMatchObject({ path: "code-less", renews: true });
+
     for (const target of ["guest", "ssh-only", "asleep", "gpu"]) {
       expect(offer("cups", target), target).toMatchObject({
         path: "pairing-code",
@@ -500,8 +524,10 @@ describe("fleetLinkOffer", () => {
   it("links through a machine that holds a full-access link there and whose access the client manages", () => {
     const through = (hosts: ReadonlyArray<FleetEnvironmentInput>) => {
       const result = fleetLinkOffer(build(hosts), node("mbp"), node("vm"));
+
       return result.kind === "link" ? [result.path, result.target] : result.kind;
     };
+
     const full = link("vm", { access: "full-access" });
     expect(through([environment("mbp"), environment("nucbox", [full])])).toEqual([
       "through-link",
@@ -511,6 +537,7 @@ describe("fleetLinkOffer", () => {
         through: { viaEnvironmentId: id("nucbox"), environmentId: id("vm"), label: "vm" },
       },
     ]);
+
     for (const [why, nucbox] of [
       ["a lower link", environment("nucbox", [link("vm")])],
       ["an expired link", environment("nucbox", [{ ...full, status: "expired" }])],
@@ -519,6 +546,7 @@ describe("fleetLinkOffer", () => {
     ] as const) {
       expect(through([environment("mbp"), nucbox]), why).toMatchObject(["pairing-code", {}]);
     }
+
     // Its own link is not a way to a new one.
     expect(through([environment("mbp", [full])])).toMatchObject(["pairing-code", {}]);
   });
@@ -526,8 +554,10 @@ describe("fleetLinkOffer", () => {
   it("offers nothing from a machine that cannot link, or to itself or the client", () => {
     const reason = (source: string, target: string) => {
       const result = offer(source, target);
+
       return result.kind === "unavailable" ? result.reason : result.kind;
     };
+
     expect(reason("cups", "cups")).toBe("same-machine");
     expect(reason("cups", "client")).toBe("not-an-environment");
     expect(reason("gpu", "cups")).toBe("not-an-environment");
@@ -545,7 +575,9 @@ describe("fleetLinkAction", () => {
     environment("mbp", "unknown", { phase: "offline" }),
     environment("vps", [], { canWriteAccess: false }),
   ]);
+
   const stacks = fleetStacks(graph, new Set());
+
   const batch = (environmentIds: ReadonlyArray<string>) => ({
     kind: "batch",
     sourceEnvironmentId: id("nucbox"),
@@ -603,10 +635,12 @@ describe("fleetLinkAction", () => {
       ...batch(["fs-1", "fs-2", "mbp"]),
       sourceEnvironmentId: id("cups"),
     });
+
     for (const source of ["mbp", "vps"]) {
       expect(fleetLinkAction(graph, stacks, new Set(), node(source), stacks[0]!.id)).toBeNull();
       expect(fleetLinkAction(graph, stacks, new Set(), node(source), null)).toBeNull();
     }
+
     expect(fleetLinkAction(graph, stacks, new Set(), node("nucbox"), node("nucbox"))).toBeNull();
   });
 });
@@ -618,6 +652,7 @@ describe("fleetTwoWayLinks", () => {
     environment("c", [link("a", { access: "auto" })]),
     environment("d"),
   ]);
+
   const pairs = fleetTwoWayLinks(graph);
   const edge = (from: string, to: string) => `link:${node(from)}>${node(to)}`;
 
@@ -649,9 +684,11 @@ describe("fleetTwoWayLinks", () => {
   it("offers the link back on a one-way link only where the client can make it", () => {
     const linkEdge = (from: ReturnType<typeof build>, source: string, target: string) =>
       from.edges.filter(isLinkEdge).find((entry) => entry.id === edge(source, target))!;
+
     expect(fleetLinkBackOffered(graph, linkEdge(graph, "a", "d"))).toBe(true);
     // Already linked back, at whatever access.
     expect(fleetLinkBackOffered(graph, linkEdge(graph, "a", "c"))).toBe(false);
+
     for (const target of [
       environment("d", "unknown", { phase: "offline" }),
       environment("d", "off", { offersLinks: false }),
@@ -661,10 +698,12 @@ describe("fleetTwoWayLinks", () => {
       const other = build([environment("a", [link("d")]), target]);
       expect(fleetLinkBackOffered(other, linkEdge(other, "a", "d"))).toBe(false);
     }
+
     for (const source of [{ canWriteAccess: false }, { hasLinkAddress: false }]) {
       const other = build([environment("a", [link("d")], source), environment("d")]);
       expect(fleetLinkBackOffered(other, linkEdge(other, "a", "d"))).toBe(false);
     }
+
     // A machine known only through the link is not one the client can link from.
     const unknown = build([environment("a", [link("x")])]);
     expect(fleetLinkBackOffered(unknown, linkEdge(unknown, "a", "x"))).toBe(false);
@@ -699,6 +738,7 @@ describe("fleetNeighborhood", () => {
     environment("b", [link("c")]),
     environment("c"),
   ]);
+
   const stacks = fleetStacks(graph, new Set());
 
   it("lights one hop from a machine and its routes, and does not follow a link through", () => {
@@ -747,6 +787,7 @@ describe("layoutFleetGraph", () => {
     const closed = fleetStacks(large, new Set());
     const stackId = closed[0]!.id;
     const open = fleetStacks(large, new Set([stackId]));
+
     for (const width of [undefined, 560, 900, 1400]) {
       const before = layoutFleetGraph(large, closed, width);
       const layout = layoutFleetGraph(large, open, width);
@@ -756,12 +797,14 @@ describe("layoutFleetGraph", () => {
       const { face, tray } = layout.stacks.get(stackId)!;
       const more = fleetFocusRects(layout).get(fleetMoreNodeId(stackId))!;
       expect(layout.nodes.has(open[0]!.memberIds[FLEET_STACK_SHOWN_MAX]!)).toBe(false);
+
       for (const rect of [more, ...open[0]!.shownIds.map((member) => layout.nodes.get(member)!)]) {
         expect(rect.x).toBeGreaterThanOrEqual(tray!.x);
         expect(rect.y).toBeGreaterThanOrEqual(tray!.y);
         expect(rect.x + rect.width).toBeLessThanOrEqual(tray!.x + tray!.width);
         expect(rect.y + rect.height).toBeLessThanOrEqual(tray!.y + tray!.height);
       }
+
       // The card, its lines, every route and every column stay put: the width's measures are
       // those of the closed map, so opening never closes the columns up.
       expect(face).toEqual(before.stacks.get(stackId)!.face);
@@ -771,9 +814,11 @@ describe("layoutFleetGraph", () => {
       expect(layout.routes).toEqual(before.routes);
       expect(layout.columns).toEqual(before.columns);
       expect(tray!.y).toBeGreaterThanOrEqual(face.y + face.height);
+
       // Only machines the tray would cover move, and only down.
       for (const [nodeId, rect] of before.nodes) {
         const now = layout.nodes.get(nodeId)!;
+
         if (rect.x === face.x && rect.y > face.y) {
           expect(now.y, nodeId).toBeGreaterThanOrEqual(tray!.y + tray!.height);
           expect({ ...now, y: rect.y }, nodeId).toEqual(rect);
@@ -789,14 +834,17 @@ describe("layoutFleetGraph", () => {
     const closed = fleetStacks(graph, new Set());
     const fold = closed.find((stack) => stack.kind === "environments")!;
     const open = fleetStacks(graph, new Set([fold.id]));
+
     for (const width of [560, 1400]) {
       const before = layoutFleetGraph(graph, closed, width);
       const layout = layoutFleetGraph(graph, open, width);
       expectNoOverlap(layout, membersOf(open));
       const { face } = layout.stacks.get(fold.id)!;
       expect(face).toEqual(before.stacks.get(fold.id)!.face);
+
       for (const [nodeId, rect] of before.nodes) {
         const now = layout.nodes.get(nodeId)!;
+
         if (rect.y < face.y) expect(now, nodeId).toEqual(rect);
         else expect({ ...now, y: rect.y }, nodeId).toEqual(rect);
       }
@@ -806,10 +854,13 @@ describe("layoutFleetGraph", () => {
   it("draws the same map whatever order links arrive in", () => {
     const forward = build([environment("a", [...vms(7), link("x"), link("y")])]);
     const backward = build([environment("a", [link("y"), link("x"), ...vms(7).toReversed()])]);
+
     const lay = (graph: ReturnType<typeof build>) => {
       const layout = layoutFleetGraph(graph, fleetStacks(graph, new Set()));
+
       return [...layout.nodes].toSorted(([left], [right]) => (left < right ? -1 : 1));
     };
+
     expect(lay(backward)).toEqual(lay(forward));
   });
 
@@ -820,11 +871,15 @@ describe("layoutFleetGraph", () => {
       environment("b", [link("a", { access: "auto" }), link("x")]),
       environment("c", [link("a", { access: "auto" })]),
     ]);
+
     const layout = layoutFleetGraph(graph);
+
     const geometry = (from: string, to: string) =>
       layout.links.get(`link:${node(from)}>${node(to)}`)!;
+
     expect(geometry("a", "x").badge).toBeNull();
     expect(geometry("b", "x").badge).toBeNull();
+
     const badges = [
       ["a", "b"],
       ["a", "c"],
@@ -832,23 +887,30 @@ describe("layoutFleetGraph", () => {
       ["c", "a"],
     ].map(([from, to]) => {
       const { badge, d } = geometry(from!, to!);
+
       // On the link's own vertical run, between the two machines it joins.
       const run = samplePath(d).filter(
         (point) => point.y > badge!.y && point.y < badge!.y + badge!.height,
       );
+
       expect(run.length).toBeGreaterThan(0);
+
       for (const point of run) {
         expect(point.x).toBeGreaterThan(badge!.x);
         expect(point.x).toBeLessThan(badge!.x + badge!.width);
       }
+
       const ends = [layout.nodes.get(node(from!))!, layout.nodes.get(node(to!))!];
       expect(badge!.y).toBeGreaterThan(Math.min(...ends.map((rect) => rect.y)));
       expect(badge!.y).toBeLessThan(Math.max(...ends.map((rect) => rect.y + rect.height)));
       expect(badge!.x).toBeGreaterThanOrEqual(0);
       expect(badge!.x + badge!.width).toBeLessThanOrEqual(layout.width);
+
       return badge!;
     });
+
     const boxes = [...badges, ...solidRects(layout).map((box) => box.rect)];
+
     for (const [index, badge] of badges.entries()) {
       for (const other of boxes) {
         if (other !== badge && boxes.indexOf(other) > index) {
@@ -862,10 +924,13 @@ describe("layoutFleetGraph", () => {
     const graph = largeSetup();
     const layout = layoutFleetGraph(graph, fleetStacks(graph, new Set()));
     const card = layout.nodes.get(node("nucbox"))!;
+
     for (const edge of graph.edges) {
       const geometry = edge.kind === "link" ? layout.links.get(edge.id) : undefined;
+
       if (geometry === undefined) continue;
       const between = layout.nodes.get(edge.to)!.x === card.x;
+
       for (const point of samplePath(geometry.d)) {
         if (between) expect(point.x, edge.id).toBeLessThanOrEqual(card.x);
         else expect(point.x, edge.id).toBeGreaterThanOrEqual(card.x + card.width);
@@ -877,18 +942,22 @@ describe("layoutFleetGraph", () => {
     for (const graph of [sharedSetup(), largeSetup(), hugeSetup()]) {
       for (const expanded of [false, true]) {
         const closed = fleetStacks(graph, new Set());
+
         const stacks = expanded
           ? fleetStacks(graph, new Set(closed.map((stack) => stack.id)))
           : closed;
+
         const layout = layoutFleetGraph(graph, stacks);
         expectNoOverlap(layout, membersOf(stacks));
         const boxes = solidRects(layout);
+
         const drawn = [
           ...[...layout.links].map(([key, geometry]) => ({ key, d: geometry.d })),
           ...[...layout.stacks].flatMap(([key, geometry]) =>
             geometry.lines.map((line) => ({ key, d: line.d })),
           ),
         ];
+
         for (const { key, d } of drawn) {
           for (const point of samplePath(d)) {
             const hit = boxes.find(
@@ -898,13 +967,17 @@ describe("layoutFleetGraph", () => {
                 point.y > rect.y + 0.5 &&
                 point.y < rect.y + rect.height - 0.5,
             );
+
             expect(hit?.key, `${key} passes through ${hit?.key}`).toBeUndefined();
           }
         }
+
         // The last stretch into a machine is level, so two that differ in height never share it.
         const arrivals = new Map<string, number[]>();
+
         for (const edge of graph.edges) {
           const geometry = edge.kind === "link" ? layout.links.get(edge.id) : undefined;
+
           if (geometry === undefined) continue;
           const [before, last] = samplePath(geometry.d).slice(-2);
           // A machine an open stack pushed far down is reached by a steeper curve.
@@ -912,18 +985,23 @@ describe("layoutFleetGraph", () => {
           expect(last!.y).toBe(geometry.arrow.y);
           arrivals.set(edge.to, [...(arrivals.get(edge.to) ?? []), geometry.arrow.y]);
         }
+
         // A stack several hosts link to takes one line from each, each with its own entry.
         for (const [stackId, geometry] of layout.stacks) {
           for (const line of geometry.lines) {
             if (line.arrow === null) continue;
+
             if (geometry.lines.length > 1) {
               expect(samplePath(line.d).at(-2)!.y).toBeCloseTo(line.arrow.y, 0);
             }
+
             arrivals.set(stackId, [...(arrivals.get(stackId) ?? []), line.arrow.y]);
           }
         }
+
         for (const [target, heights] of arrivals) {
           const sorted = heights.toSorted((left, right) => left - right);
+
           for (const [index, height] of sorted.entries()) {
             if (index > 0) {
               expect(height - sorted[index - 1]!, `into ${target}`).toBeGreaterThanOrEqual(6);
@@ -962,16 +1040,19 @@ describe("layoutFleetGraph", () => {
   it("sizes a card by its name alone, whatever routes and links attach to it", () => {
     const routes = (count: number) =>
       Array.from({ length: count }, (_, index) => ({ id: `r${index}`, kind: "tailnet" as const }));
+
     const names = ["a", "b", "c", "d", "e"];
+
     const mesh = build(
       names.map((name, index) =>
         environment(
           name,
-          names.filter((other) => other !== name).map((other) => link(other)),
+          names.flatMap((other) => (other !== name ? [link(other)] : [])),
           { routes: routes(index * 2 + 1) },
         ),
       ),
     );
+
     const layout = layoutFleetGraph(mesh);
     expectNoOverlap(layout, new Map());
     const plain = layoutFleetGraph(build([environment("a")])).nodes.get(node("a"))!;
@@ -983,27 +1064,33 @@ describe("layoutFleetGraph", () => {
     const wrapped = long.nodes.get(node("Julius's MacBook Pro"))!.height;
     expect(wrapped).toBeGreaterThan(plain.height);
     expect(wrapped).toBeLessThanOrEqual(72);
+
     for (const [index, name] of names.entries()) {
       const card = cards[index]!;
+
       const pills = mesh.edges
         .filter(isRouteEdge)
-        .filter((edge) => edge.to === node(name))
-        .map((edge) => layout.routes.get(edge.id)!);
+        .flatMap((edge) => (edge.to === node(name) ? [layout.routes.get(edge.id)!] : []));
+
       const centers = pills.map(({ pill }) => pill.y + pill.height / 2);
       // The route names keep their own pitch, centred on the card, and may reach past it.
       expect((centers[0]! + centers.at(-1)!) / 2).toBeCloseTo(card.y + card.height / 2, 5);
+
       for (const [at, center] of centers.entries()) {
         if (at > 0) expect(center - centers[at - 1]!).toBe(FLEET_ROUTE_PITCH);
       }
+
       // Their wires close up and enter the card as one bundle, each at its own height.
       const entries = pills.map(({ d }) => samplePath(d).at(-1)!.y);
       expect(new Set(entries).size).toBe(entries.length);
       expect(Math.max(...entries) - Math.min(...entries)).toBeLessThanOrEqual(10);
+
       for (const entry of entries) {
         expect(entry).toBeGreaterThan(card.y);
         expect(entry).toBeLessThan(card.y + card.height);
       }
     }
+
     // The gap between two cards grows only by what the taller column of route names needs.
     const gap = (upper: number) => cards[upper + 1]!.y - cards[upper]!.y - cards[upper]!.height;
     const two = layoutFleetGraph(build([environment("a"), environment("b")]));
@@ -1016,20 +1103,24 @@ describe("layoutFleetGraph", () => {
       ...["a", "b", "c", "d"].map((name) => environment(name, [link("e")])),
       environment("e"),
     ]);
+
     const pair = build([
       environment("a", [link("b"), link("c")]),
       environment("b"),
       environment("c", [link("b")]),
     ]);
+
     const names = ["a", "b", "c", "d", "e"];
+
     const mesh = build(
       names.map((name) =>
         environment(
           name,
-          names.filter((other) => other !== name).map((other) => link(other)),
+          names.flatMap((other) => (other !== name ? [link(other)] : [])),
         ),
       ),
     );
+
     for (const [graph, roomy] of [
       [pair, true],
       [fan, false],
@@ -1038,24 +1129,29 @@ describe("layoutFleetGraph", () => {
       const layout = layoutFleetGraph(graph);
       expectNoOverlap(layout, new Map());
       const arrivals = new Map<string, number[]>();
+
       for (const edge of graph.edges) {
         const geometry = edge.kind === "link" ? layout.links.get(edge.id) : undefined;
+
         if (edge.kind !== "link" || geometry === undefined) continue;
         const from = layout.nodes.get(edge.from)!;
         const leaves = samplePath(geometry.d)[0]!.y;
         expect(leaves).toBeGreaterThan(from.y);
         expect(leaves).toBeLessThan(from.y + from.height);
         arrivals.set(edge.to, [...(arrivals.get(edge.to) ?? []), geometry.arrow.y]);
+
         if (geometry.twoWay !== null) {
           const into = arrivals.get(edge.from) ?? [];
           arrivals.set(edge.from, [...into, geometry.twoWay.backArrow.y]);
         }
       }
+
       for (const [id, heights] of arrivals) {
         const card = layout.nodes.get(id)!;
         const sorted = heights.toSorted((left, right) => left - right);
         expect(sorted[0]!).toBeGreaterThan(card.y);
         expect(sorted.at(-1)!).toBeLessThan(card.y + card.height);
+
         for (const [index, height] of sorted.entries()) {
           if (index === 0) continue;
           // With room they are a full lane apart; a crowded edge closes them up, never onto
@@ -1071,6 +1167,7 @@ describe("layoutFleetGraph", () => {
   it("draws a two-way link once, on one lane, with an arrowhead into each card", () => {
     const setup = (back: Partial<PeerLinkSummary>) =>
       build([environment("a", [link("b")]), environment("b", [link("a", back)])]);
+
     const merged = setup({});
     const apart = setup({ access: "auto" });
     const forward = `link:${node("a")}>${node("b")}`;
@@ -1085,6 +1182,7 @@ describe("layoutFleetGraph", () => {
     const geometry = layout.links.get(forward)!;
     const { twoWay } = geometry;
     expect(twoWay).not.toBeNull();
+
     for (const [arrow, cardId] of [
       [geometry.arrow, "b"],
       [twoWay!.backArrow, "a"],
@@ -1094,6 +1192,7 @@ describe("layoutFleetGraph", () => {
       expect(arrow.y).toBeGreaterThan(card.y);
       expect(arrow.y).toBeLessThan(card.y + card.height);
     }
+
     // Each half ends at its own arrowhead and the two meet, so one direction's state shows at
     // its end without a gap in the line.
     const forwardHalf = samplePath(twoWay!.forward);
@@ -1103,19 +1202,23 @@ describe("layoutFleetGraph", () => {
     expect(backHalf.at(-1)).toEqual(forwardHalf[0]);
     expect(geometry.badge?.onDemand).toBe(false);
     // Health is no part of the shape: one direction failing redraws nothing.
-    expect(fleetShapeKey(setup({ status: "unreachable" }), [])).toBe(fleetShapeKey(merged, []));
+    expect(fleetTopologyKey(setup({ status: "unreachable" }), [])).toBe(
+      fleetTopologyKey(merged, []),
+    );
   });
 
   it("shows a link's name only on demand where it has no clear place", () => {
     const names = ["a", "b", "c", "d", "e"];
+
     const graph = build(
       names.map((name) =>
         environment(
           name,
-          names.filter((other) => other !== name).map((other) => link(other)),
+          names.flatMap((other) => (other !== name ? [link(other)] : [])),
         ),
       ),
     );
+
     const layout = layoutFleetGraph(graph);
     const between = [...layout.links.values()];
     const always = between.flatMap(({ badge }) => (badge && !badge.onDemand ? [badge] : []));
@@ -1123,10 +1226,13 @@ describe("layoutFleetGraph", () => {
     expect(between.every(({ badge }) => badge !== null)).toBe(true);
     expect(always.length).toBeGreaterThan(0);
     expect(always.length).toBeLessThan(between.length);
+
     for (const [index, badge] of always.entries()) {
       for (const other of always.slice(index + 1)) expect(overlaps(badge, other)).toBe(false);
+
       const crossing = between.filter(({ badge: own, d }) => {
         if (own === badge) return false;
+
         return samplePath(d).some(
           (point) =>
             point.x > badge.x + 0.5 &&
@@ -1135,20 +1241,25 @@ describe("layoutFleetGraph", () => {
             point.y < badge.y + badge.height - 0.5,
         );
       });
+
       expect(crossing).toEqual([]);
     }
   });
 
   it("puts a machine several hosts link to between them, and one host's machines beside it", () => {
     const layout = layoutFleetGraph(sharedSetup());
+
     const center = (name: string) => {
       const rect = layout.nodes.get(node(name))!;
+
       return rect.y + rect.height / 2;
     };
+
     for (const name of ["fs-1", "fs-2", "fs-3"]) {
       expect(center(name)).toBeGreaterThan(center("nucbox"));
       expect(center(name)).toBeLessThan(center("cups"));
     }
+
     expect(center("fs-5")).toBe(center("cups"));
     // The upper host's link arrives above the lower host's.
     const arrival = (from: string) => layout.links.get(`link:${node(from)}>${node("fs-2")}`)!.arrow;
@@ -1158,6 +1269,7 @@ describe("layoutFleetGraph", () => {
   it("gives up gutters before scale: a real setup stays legible from 560 to 1400 wide", () => {
     const routes = (...kinds: ReadonlyArray<"lan" | "tailnet" | "relay">) =>
       kinds.map((kind, index) => ({ id: `${kind}-${index}`, kind }));
+
     const graph = build([
       environment("cups", "unknown", {
         phase: "offline",
@@ -1174,9 +1286,11 @@ describe("layoutFleetGraph", () => {
       ),
       environment("Julius's MacBook Pro"),
     ]);
+
     const stacks = fleetStacks(graph, new Set());
     expect(stacks.map((stack) => [stack.memberIds.length, stack.reachable])).toEqual([[44, 7]]);
     const regular = layoutFleetGraph(graph, stacks);
+
     const widths = [560, 900, 1400].map((width) => {
       const layout = layoutFleetGraph(graph, stacks, width);
       expectNoOverlap(layout, membersOf(stacks));
@@ -1189,8 +1303,10 @@ describe("layoutFleetGraph", () => {
       // Each route enters its machine at its own height, and a link's arrowhead stands clear
       // of all of them.
       const arrivals = new Map<string, { routes: number[]; links: number[] }>();
+
       const into = (id: string) =>
         arrivals.get(id) ?? arrivals.set(id, { routes: [], links: [] }).get(id)!;
+
       for (const edge of graph.edges) {
         if (edge.kind === "route") {
           into(edge.to).routes.push(samplePath(layout.routes.get(edge.id)!.d).at(-1)!.y);
@@ -1198,21 +1314,26 @@ describe("layoutFleetGraph", () => {
           into(edge.to).links.push(layout.links.get(edge.id)!.arrow.y);
         }
       }
+
       for (const [id, { routes: entries, links: arrows }] of arrivals) {
         expect(new Set(entries).size, `into ${id}`).toBe(entries.length);
+
         for (const arrow of arrows) {
           for (const entry of entries) {
             expect(Math.abs(arrow - entry), `into ${id}`).toBeGreaterThanOrEqual(8);
           }
         }
       }
+
       // Every wire and link still ends level, however short its run became.
       for (const { d } of [...layout.routes.values(), ...layout.links.values()]) {
         const [before, last] = samplePath(d).slice(-2);
         expect(before!.y).toBe(last!.y);
       }
+
       return layout.width;
     });
+
     expect(widths[0]).toBeLessThan(regular.width);
     expect(widths[2]).toBeGreaterThan(regular.width);
   });
@@ -1224,11 +1345,13 @@ describe("layoutFleetGraph", () => {
       expect(fleetStackPartial(stacks[0]!)).toBe(
         links.some((entry) => entry.status !== "reachable"),
       );
+
       return {
-        key: fleetShapeKey(graph, stacks),
+        key: fleetTopologyKey(graph, stacks),
         height: layoutFleetGraph(graph, stacks).stacks.get(stacks[0]!.id)!.face.height,
       };
     };
+
     const whole = face(vms(6));
     const partial = face([...vms(5), link("vm-6", { status: "unreachable" })]);
     expect(partial.height).toBeGreaterThan(whole.height);
@@ -1238,22 +1361,26 @@ describe("layoutFleetGraph", () => {
 
   it("keeps the shape key when only health, route state or status changes", () => {
     const key = (graph: ReturnType<typeof build>) =>
-      fleetShapeKey(graph, fleetStacks(graph, new Set()));
+      fleetTopologyKey(graph, fleetStacks(graph, new Set()));
+
     // One machine already not answering: how many more go quiet does not resize the card.
     const before = build([environment("a", [...vms(5), link("vm-6", { status: "unreachable" })])]);
+
     const after = build([
       environment("a", [...vms(6, "vm", { status: "unreachable" })], {
         activeRouteId: null,
         phase: "connected",
       }),
     ]);
+
     expect(key(after)).toBe(key(before));
     const moved = build([environment("a", [...vms(6, "vm", { access: "read-only" })])]);
     expect(key(moved)).not.toBe(key(before));
     const stacks = fleetStacks(before, new Set());
-    expect(fleetShapeKey(before, fleetStacks(before, new Set([stacks[0]!.id])))).not.toBe(
+    expect(fleetTopologyKey(before, fleetStacks(before, new Set([stacks[0]!.id])))).not.toBe(
       key(before),
     );
+
     // An environment that comes back leaves its folded group, with the group's id unchanged.
     const labs = (firstPhase: FleetEnvironmentInput["phase"]) =>
       build(
@@ -1261,6 +1388,7 @@ describe("layoutFleetGraph", () => {
           environment(`lab-${index}`, "unknown", { phase: index === 0 ? firstPhase : "offline" }),
         ),
       );
+
     expect(key(labs("connecting"))).not.toBe(key(labs("offline")));
   });
 });
@@ -1271,6 +1399,7 @@ describe("nextFleetNode", () => {
       environment("a", [...vms(5), link("x", { access: "read-only" })]),
       environment("b"),
     ]);
+
     const stacks = fleetStacks(graph, new Set());
     const rects = fleetFocusRects(layoutFleetGraph(graph, stacks));
     expect(nextFleetNode(rects, FLEET_CLIENT_NODE_ID, "right")).toBe(node("a"));
@@ -1313,16 +1442,19 @@ describe("fitting the view", () => {
     const stackId = closed[0]!.id;
     const open = fleetStacks(graph, new Set([stackId]));
     const bounds = { min: 180, max: 840 };
+
     const onScreen = (view: { x: number; y: number; scale: number }, rect: FleetRect) => ({
       x: rect.x * view.scale + view.x,
       y: rect.y * view.scale + view.y,
     });
+
     for (const width of [560, 640, 1400]) {
       const before = layoutFleetGraph(graph, closed, width);
       const after = layoutFleetGraph(graph, open, width);
       const size = { width, height: fleetCanvasHeight(before, width, bounds) };
       const fit = fitFleetLayout(before, size);
       const face = before.stacks.get(stackId)!.face;
+
       const opened = anchorFleetView({
         key: "open",
         from: { key: "closed", held: null, view: fit, size, face },
@@ -1330,6 +1462,7 @@ describe("fitting the view", () => {
         layout: after,
         bounds,
       });
+
       expect(opened.key).toBe("open");
       expect(opened.glide).toBe(true);
       // The canvas only grows, to show what opened, and never past its bound.
@@ -1347,6 +1480,7 @@ describe("fitting the view", () => {
 
       // Zoomed in until the stack is wider than the canvas, the view shrinks to its width, once.
       const close = { x: fit.x - 600, y: fit.y, scale: 6 };
+
       const shrunk = anchorFleetView({
         key: "open",
         from: { key: "closed", held: null, view: close, size, face },
@@ -1354,6 +1488,7 @@ describe("fitting the view", () => {
         layout: after,
         bounds,
       });
+
       expect(shrunk.view.scale).toBeLessThan(6);
       expect(onScreen(shrunk.view, tray).x).toBeGreaterThanOrEqual(0);
       expect(onScreen(shrunk.view, tray).x + tray.width * shrunk.view.scale).toBeLessThanOrEqual(
@@ -1369,11 +1504,13 @@ describe("fitting the view", () => {
         layout: before,
         bounds,
       });
+
       expect(back.key).toBe("");
       expect(back.glide).toBe(true);
 
       // After a pan the view is the user's: closing keeps the card under the pointer instead.
       const panned = { ...opened, view: { ...opened.view, x: opened.view.x - 40 }, undo: null };
+
       const closedAgain = anchorFleetView({
         key: "closed",
         from: { key: "open", held: panned, view: panned.view, size, face },
@@ -1381,12 +1518,14 @@ describe("fitting the view", () => {
         layout: before,
         bounds,
       });
+
       expect(closedAgain.key).toBe("closed");
       expect(closedAgain.view.scale).toBe(panned.view.scale);
       expect(onScreen(closedAgain.view, face)).toEqual(onScreen(panned.view, face));
       expect(closedAgain.height).toBeLessThanOrEqual(size.height);
       // The canvas that grew for the tray gives that room back, not just the pre-open size.
       const grown = { width, height: opened.height };
+
       const givenBack = anchorFleetView({
         key: "closed",
         from: { key: "open", held: panned, view: panned.view, size: grown, face },
@@ -1394,6 +1533,7 @@ describe("fitting the view", () => {
         layout: before,
         bounds,
       });
+
       expect(givenBack.height).toBeLessThan(opened.height);
     }
   });
@@ -1406,6 +1546,7 @@ describe("fitting the view", () => {
     const after = layoutFleetGraph(graph, fleetStacks(graph, new Set([stackId])), 1400);
     const bounds = { min: 180, max: 840 };
     const size = { width: 1400, height: 500 };
+
     const held = {
       key: "closed",
       view: { x: -120, y: 30, scale: 1.4 },
@@ -1413,7 +1554,9 @@ describe("fitting the view", () => {
       glide: false,
       undo: null,
     };
+
     const face = before.stacks.get(stackId)!.face;
+
     const opened = anchorFleetView({
       key: "open",
       from: { key: "closed", held, view: held.view, size, face },
@@ -1421,7 +1564,9 @@ describe("fitting the view", () => {
       layout: after,
       bounds,
     });
+
     expect(opened.view.scale).toBe(1.4);
+
     const back = anchorFleetView({
       key: "closed",
       from: { key: "open", held: opened, view: opened.view, size, face },
@@ -1429,6 +1574,7 @@ describe("fitting the view", () => {
       layout: before,
       bounds,
     });
+
     expect(back).toEqual({ ...held, glide: true });
   });
 

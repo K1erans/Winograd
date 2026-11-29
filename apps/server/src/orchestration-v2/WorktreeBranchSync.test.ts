@@ -22,8 +22,11 @@ it.effect.each([false, true])(
   (conflict) => {
     const reconciled = Deferred.makeUnsafe<void>();
     const commands: OrchestrationV2ServerCommand[] = [];
+
     const thread = (id: string, branch: string, worktreePath: string | null) =>
+      // SAFETY: worktree branch sync reads only a shell's id, branch and worktree path.
       ({ id: ThreadId.make(id), branch, worktreePath }) as OrchestrationV2ThreadShell;
+
     const snapshot = {
       schemaVersion: 2,
       snapshotSequence: 0,
@@ -36,13 +39,16 @@ it.effect.each([false, true])(
       ],
       archivedThreads: [thread("archived", "t3/bfc349ae", "/worktree")],
     };
+
     return Effect.gen(function* () {
       yield* Layer.build(WorktreeBranchSync.layer);
       yield* Deferred.await(reconciled);
       assert.deepEqual(
         commands.map((command) => {
           assert.equal(command.type, "thread.metadata.update");
+
           if (command.type !== "thread.metadata.update") throw new Error("Unexpected command");
+
           return [
             command.threadId,
             command.branch,
@@ -89,6 +95,7 @@ it.effect.each([false, true])(
             dispatch: (command) =>
               Effect.gen(function* () {
                 commands.push(command);
+
                 if (
                   command.type === "thread.metadata.update" &&
                   command.threadId === ThreadId.make("generated") &&
@@ -100,6 +107,7 @@ it.effect.each([false, true])(
                     cause: "Thread moved before branch metadata could be applied.",
                   });
                 }
+
                 return { sequence: commands.length, storedEvents: [] };
               }),
           }),

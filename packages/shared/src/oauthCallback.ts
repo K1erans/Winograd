@@ -9,6 +9,7 @@ export function oauthCallbackUrl(value: string, redirectUri: string, state: stri
   const states = callback.searchParams.getAll("state");
   const codes = callback.searchParams.getAll("code");
   const errors = callback.searchParams.getAll("error");
+
   if (
     value.length > 16_384 ||
     callback.origin !== expected.origin ||
@@ -24,11 +25,13 @@ export function oauthCallbackUrl(value: string, redirectUri: string, state: stri
     )
   )
     throw new Error("This redirect URL does not belong to the current sign-in.");
+
   return callback;
 }
 
 /** A URL copied from an address bar, which can hide its `http://`. Throws if it isn't one. */
 export function pastedUrl(value: string, protocol = "http:") {
   const pasted = value.trim();
+
   return new URL(/^[a-z][a-z\d+.-]*:\/\//iu.test(pasted) ? pasted : `${protocol}//${pasted}`);
 }

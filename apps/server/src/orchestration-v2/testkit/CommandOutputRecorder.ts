@@ -30,6 +30,7 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const hub = yield* CommandOutputHub.make;
     const recorded = new Map<TurnItemId, RecordedCommandOutput>();
+
     return Context.make(
       CommandOutputHub.CommandOutputHub,
       CommandOutputHub.CommandOutputHub.of({

@@ -112,6 +112,7 @@ export function PullRequestCardRow(props: {
 /** The Duo's vertical bar, where this toolbar and the screen's bar share one column of buttons. */
 export function usePullRequestVerticalControls() {
   const nativeMetrics = useNativeLayoutMetrics();
+
   return nativeMetrics !== null && nativeMetrics.verticalBarEdge !== "none";
 }
 
@@ -138,37 +139,47 @@ export function PullRequestActionToolbar(props: {
   const pendingReview = canReview && draft.comments.length > 0;
   const showAgentControls = agent.canAsk || !permissions.connected;
   const canOpenThread = agent.threads.length > 0 || showAgentControls;
+
   const term = changeRequestTermKind(
     sourceControlClients.get((props.pr ?? props.params.initialSummary)?.provider).changeRequest,
   );
+
   const threadLabel = agent.threads.length
     ? gt("Continue thread")
     : gt("Work on {term, select, mr {MR} cr {change request} other {PR}}", { term });
+
   const primaryLabel = pendingReview
     ? gt("Submit review · {count}", { count: draft.comments.length })
     : threadLabel;
+
   const agentActionsLabel = gt(
     "{term, select, mr {MR} cr {change request} other {PR}} agent actions",
     { term },
   );
+
   const chooseThread = agent.chooseThread;
   const agentActions = agent.actions.filter((action) => action.task !== "ask");
+
   const open = (mode: "review" | "comment") =>
     navigation.navigate("PullRequestReview", {
       ...props.params,
       mode,
       reviewedHeadSha: props.reviewedHeadSha ?? props.pr?.headSha,
     });
+
   const primaryPress = () => (pendingReview ? open("review") : agent.start("ask"));
   const threadMenuItems = agent.threadActions("ask");
+
   const openFiles =
     props.onOpenFiles ?? (() => navigation.navigate("PullRequestFiles", props.params));
+
   if (!props.pr)
     return verticalControls ? (
       <Toolbar placement="bottom">{createNativeHeaderMenu(props.menu)}</Toolbar>
     ) : null;
   const primaryDisabled = pendingReview ? false : agent.disabled;
   const showPrimary = pendingReview || canOpenThread;
+
   if (Platform.OS === "android") {
     const primary = (
       <Button
@@ -178,6 +189,7 @@ export function PullRequestActionToolbar(props: {
         onPress={primaryPress}
       />
     );
+
     return (
       <View
         pointerEvents="box-none"
@@ -227,6 +239,7 @@ export function PullRequestActionToolbar(props: {
       </View>
     );
   }
+
   const primaryControl = showPrimary ? (
     !pendingReview && chooseThread ? (
       <Toolbar.Menu
@@ -267,6 +280,7 @@ export function PullRequestActionToolbar(props: {
       />
     )
   ) : null;
+
   const agentControl = showAgentControls ? (
     <Toolbar.Menu
       identifier="pull-request-agent"
@@ -294,6 +308,7 @@ export function PullRequestActionToolbar(props: {
       )}
     </Toolbar.Menu>
   ) : null;
+
   const filesControl = (
     <Toolbar.Button
       identifier="workspace-trailing-action"
@@ -303,6 +318,7 @@ export function PullRequestActionToolbar(props: {
       separateBackground
     />
   );
+
   // The vertical bar never overflows into a menu, and with a Live Activity it fits about three
   // buttons above the workspace tabs: back, the primary action and one menu.
   if (verticalControls)
@@ -351,6 +367,7 @@ export function PullRequestActionToolbar(props: {
         })}
       </Toolbar>
     );
+
   return (
     <Toolbar placement="bottom">
       {agentControl}

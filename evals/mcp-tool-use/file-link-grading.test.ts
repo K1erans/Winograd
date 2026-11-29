@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import { fileLinkPills, gradeFileLinks } from "./file-link-grading.ts";
 
 const cwd = "/home/user/app";
+
 const files = [
   "packages/server/src/cloud/http.ts",
   "packages/web/src/api/http.ts",
@@ -26,9 +27,11 @@ it("grades pills the way chat resolves them against the thread cwd", () => {
     "Write links as `[example](docs/missing.md)`.",
     "[report](docs/report.pdf)",
   ].join("\n");
+
   const pills = Object.fromEntries(
     fileLinkPills(text, cwd, files).map((pill) => [pill.source, pill.works]),
   );
+
   assert.deepStrictEqual(pills, {
     "/home/user/app/packages/server/src/cloud/http.ts#L4": true,
     "/home/user/work/worker/src/worker.ts": true,
@@ -58,6 +61,7 @@ it("grades a workspace outside home directories", () => {
 it("needs a finished answer with enough working pills", () => {
   const passes = (text: string | undefined, minWorking: number) =>
     gradeFileLinks({ minWorking }, text, cwd, files).every((check) => check.pass);
+
   assert.isTrue(passes("See `packages/server/src/ws.ts`.", 1));
   assert.isFalse(passes("It rebases the last three commits.", 1));
   assert.isTrue(passes("It rebases the last three commits.", 0));

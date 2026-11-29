@@ -35,36 +35,44 @@ import {
   SHOWCASE_THREADS,
   seedShowcaseEnvironment,
 } from "./mobile-showcase-environment.ts";
+import { Predicate } from "effect";
 
 const REPO_ROOT = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
 const MOBILE_ROOT = NodePath.join(REPO_ROOT, "apps/mobile");
 const ANDROID_PACKAGE = "com.t3tools.t3code";
 const APP_SCHEME = "t3code";
+
 // Manifest flags update expo-dev-launcher preferences before loading, hiding dev chrome in captures.
 const DEV_CLIENT_LAUNCH_FLAGS = "disableOnboarding=1&disableFab=1&disableAutoLaunch=1";
 const IOS_READY_FILENAME = "T3ShowcaseReadyScene";
 const SERVER_HOST = "0.0.0.0";
 const IOS_SIMULATOR_ARCH = NodeProcess.arch === "arm64" ? "arm64" : "x86_64";
+
 const IOS_APP_PATH = NodePath.join(
   MOBILE_ROOT,
   ".showcase/ios-derived-data/Build/Products/Debug-iphonesimulator/T3Code.app",
 );
+
 const ANDROID_APK_PATH = NodePath.join(
   MOBILE_ROOT,
   "android/app/build/outputs/apk/debug/app-debug.apk",
 );
+
 export function resolveAndroidSdkRoot(
   environment: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform = NodeProcess.platform,
 ): string {
   const configured = environment.ANDROID_HOME ?? environment.ANDROID_SDK_ROOT;
+
   if (configured) return configured;
   const home = environment.HOME ?? environment.USERPROFILE ?? "";
   const path = platform === "win32" ? NodePath.win32 : NodePath.posix;
+
   return path.join(home, platform === "darwin" ? "Library/Android/sdk" : "Android/Sdk");
 }
 
 const ANDROID_SDK_ROOT = resolveAndroidSdkRoot(NodeProcess.env);
+
 const MOBILE_BUILD_ENV = {
   ...NodeProcess.env,
   ANDROID_HOME: ANDROID_SDK_ROOT,
@@ -131,9 +139,11 @@ function lanIpv4Address(): string {
   const address = selectLanIpv4Address(
     Object.values(NodeOS.networkInterfaces()).flatMap((addresses) => addresses ?? []),
   );
+
   if (!address) {
     throw new Error("No LAN IPv4 address is available for the iOS Simulator to reach Metro.");
   }
+
   return address;
 }
 
@@ -147,11 +157,14 @@ export interface PngMetadata {
 
 export function readPngMetadata(bytes: Uint8Array): PngMetadata {
   const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
+
   if (bytes.byteLength < 26 || !pngSignature.every((value, index) => bytes[index] === value)) {
     throw new Error("Captured file is not a valid PNG.");
   }
+
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const colorType = view.getUint8(25);
+
   return {
     width: view.getUint32(16),
     height: view.getUint32(20),
@@ -161,16 +174,15 @@ export function readPngMetadata(bytes: Uint8Array): PngMetadata {
   };
 }
 
-export function readPngDimensions(bytes: Uint8Array): {
-  readonly width: number;
-  readonly height: number;
-} {
+export function readPngDimensions(bytes: Uint8Array) {
   const { width, height } = readPngMetadata(bytes);
+
   return { width, height };
 }
 
 export function normalizeStorePng(bytes: Uint8Array): Buffer {
   const png = PNG.sync.read(Buffer.from(bytes));
+
   return PNG.sync.write(png, {
     bitDepth: 8,
     colorType: 2,
@@ -185,38 +197,46 @@ export function validateStoreAsset(
   label = "Screenshot",
 ): PngMetadata {
   const metadata = readPngMetadata(bytes);
+
   if (metadata.width !== spec.width || metadata.height !== spec.height) {
     throw new Error(
       `${label} is ${metadata.width}×${metadata.height}; ${spec.store} requires ${spec.width}×${spec.height}.`,
     );
   }
+
   if (metadata.bitDepth !== 8 || metadata.colorType !== 2 || metadata.hasAlpha) {
     throw new Error(
       `${label} must be an 8-bit, 24-bit RGB PNG without alpha (found bit depth ${metadata.bitDepth}, color type ${metadata.colorType}).`,
     );
   }
+
   if (spec.maximumFileSizeBytes && bytes.byteLength > spec.maximumFileSizeBytes) {
     throw new Error(
       `${label} is ${bytes.byteLength} bytes; ${spec.store} allows at most ${spec.maximumFileSizeBytes} bytes.`,
     );
   }
+
   if (spec.store === "google-play") {
     const shortestSide = Math.min(metadata.width, metadata.height);
     const longestSide = Math.max(metadata.width, metadata.height);
+
     if (shortestSide < 320 || longestSide > 3_840 || longestSide > shortestSide * 2) {
       throw new Error(
         `${label} does not meet Google Play's 320–3,840 px bounds and 2:1 maximum aspect ratio.`,
       );
     }
+
     if (metadata.width * 16 !== metadata.height * 9) {
       throw new Error(`${label} must use Google Play's recommended portrait 9:16 aspect ratio.`);
     }
   }
+
   try {
     PNG.sync.read(Buffer.from(bytes));
   } catch (cause) {
     throw new Error(`${label} is not a valid PNG.`, { cause });
   }
+
   return metadata;
 }
 
@@ -230,6 +250,7 @@ export function validateStoreAssetCount(
       `${spec.directory} contains ${count} screenshots; ${spec.store} allows at most ${spec.maximumUploadCount}.`,
     );
   }
+
   if (requireMinimum && count < spec.minimumUploadCount) {
     throw new Error(
       `${spec.directory} contains ${count} screenshots; ${spec.store} requires at least ${spec.minimumUploadCount}.`,
@@ -252,11 +273,13 @@ export function showcaseCaptureDirectory(
 async function finalizeCapture(destination: string, device: ShowcaseDevice): Promise<void> {
   const normalized = normalizeStorePng(await NodeFSP.readFile(destination));
   await NodeFSP.writeFile(destination, normalized);
+
   const metadata = validateStoreAsset(
     device.storeAsset,
     normalized,
     NodePath.basename(destination),
   );
+
   NodeProcess.stdout.write(
     `Captured ${NodePath.relative(REPO_ROOT, destination)} (${metadata.width}×${metadata.height}, 24-bit RGB, validated for ${device.storeAsset.store})\n`,
   );
@@ -271,14 +294,18 @@ async function validateCaptureSet(
   const files = (await NodeFSP.readdir(directory)).filter((file) => file.endsWith(".png")).sort();
   const expectedFiles = capture.scenes.map((scene) => `${scene}.png`).sort();
   const missingFiles = expectedFiles.filter((file) => !files.includes(file));
+
   if (missingFiles.length > 0) {
     throw new Error(`${capture.device.id} is missing ${missingFiles.join(", ")} in ${directory}.`);
   }
+
   validateStoreAssetCount(capture.device.storeAsset, files.length, requireMinimum);
+
   for (const file of files) {
     const bytes = await NodeFSP.readFile(NodePath.join(directory, file));
     validateStoreAsset(capture.device.storeAsset, bytes, `${capture.device.id}/${file}`);
   }
+
   NodeProcess.stdout.write(
     `Validated ${files.length} upload-ready ${capture.device.storeAsset.store} screenshots in ${NodePath.relative(REPO_ROOT, directory)}/\n`,
   );
@@ -286,9 +313,11 @@ async function validateCaptureSet(
 
 function argumentValue(args: ReadonlyArray<string>, index: number, flag: string): string {
   const value = args[index + 1];
+
   if (!value || value.startsWith("--")) {
     throw new Error(`${flag} requires a value.`);
   }
+
   return value;
 }
 
@@ -306,50 +335,64 @@ export function parseShowcaseCliArgs(args: ReadonlyArray<string>): CliOptions {
 
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
+
     if (argument === "--platform") {
       const value = argumentValue(args, index, argument);
+
       if (value !== "ios" && value !== "android" && value !== "all") {
         throw new Error(`Unsupported platform '${value}'. Use ios, android, or all.`);
       }
+
       if (value === "all") {
         platforms.add("ios");
         platforms.add("android");
       } else {
         platforms.add(value);
       }
+
       index += 1;
     } else if (argument === "--device") {
       deviceIds.add(argumentValue(args, index, argument));
       index += 1;
     } else if (argument === "--scene") {
       const value = argumentValue(args, index, argument);
-      if (!SHOWCASE_SCENES.includes(value as ShowcaseScene)) {
+
+      const scene = SHOWCASE_SCENES.find((entry) => entry === value);
+
+      if (scene === undefined) {
         throw new Error(`Unsupported scene '${value}'. Use ${SHOWCASE_SCENES.join(", ")}.`);
       }
-      scenes.add(value as ShowcaseScene);
+
+      scenes.add(scene);
       index += 1;
     } else if (argument === "--appearance") {
       const value = argumentValue(args, index, argument);
+
       if (value !== "light" && value !== "dark" && value !== "both") {
         throw new Error(`Unsupported appearance '${value}'. Use light, dark, or both.`);
       }
+
       if (value === "both") {
         appearances.add("light");
         appearances.add("dark");
       } else {
         appearances.add(value);
       }
+
       index += 1;
     } else if (argument === "--theme") {
       const value = argumentValue(args, index, argument);
+      const named = SHOWCASE_THEMES.find((theme) => theme === value);
+
       if (value === "all") {
         for (const theme of SHOWCASE_THEMES) themes.add(theme);
-      } else if (SHOWCASE_THEMES.some((theme) => theme === value)) {
-        themes.add(value as ShowcaseTheme);
+      } else if (named !== undefined) {
+        themes.add(named);
       } else {
         // Unknown themes silently use the default palette; reject mislabeled captures.
         throw new Error(`Unsupported theme '${value}'. Use ${SHOWCASE_THEMES.join(", ")}, or all.`);
       }
+
       index += 1;
     } else if (argument === "--skip-build") {
       skipBuild = true;
@@ -392,7 +435,9 @@ export function planShowcaseCaptures(
     .flatMap((device) => {
       const appearances =
         options.appearances.size === 0 ? [device.appearance] : options.appearances;
+
       const themes = options.themes.size === 0 ? [device.theme] : options.themes;
+
       return [...appearances].flatMap((appearance) =>
         [...themes].map((theme) => ({
           device,
@@ -408,14 +453,17 @@ export function planShowcaseCaptures(
     .filter((capture) => capture.scenes.length > 0);
 
   const knownDeviceIds = new Set(config.devices.map((device) => device.id));
+
   for (const id of options.deviceIds) {
     if (!knownDeviceIds.has(id)) {
       throw new Error(`Unknown device '${id}'. Run with --list to see configured devices.`);
     }
   }
+
   if (captures.length === 0) {
     throw new Error("No captures match the selected platform, device, and scene filters.");
   }
+
   return captures;
 }
 
@@ -445,6 +493,7 @@ Configured devices:
 ${config.devices
   .map((device) => {
     const target = device.platform === "ios" ? device.simulator : device.avd;
+
     return `  ${device.id.padEnd(18)} ${device.platform.padEnd(8)} ${target} -> ${device.storeAsset.directory}/{light|dark}/<theme> (${device.storeAsset.width}×${device.storeAsset.height}, default ${device.appearance} ${device.theme}) [${device.scenes.join(", ")}]`;
   })
   .join("\n")}
@@ -514,8 +563,10 @@ export async function stopProcess(child: NodeChildProcess.ChildProcess): Promise
   const exited = new Promise<void>((resolve) => {
     child.once("exit", () => resolve());
   });
+
   child.kill("SIGTERM");
   await Promise.race([exited, delay(5_000)]);
+
   if (child.exitCode !== null || child.signalCode !== null) return;
 
   child.kill("SIGKILL");
@@ -528,6 +579,7 @@ export async function waitForPort(
   timeoutMs = 60_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
+
   while (Date.now() < deadline) {
     const open = await new Promise<boolean>((resolve) => {
       const socket = NodeNet.createConnection({ host: "127.0.0.1", port });
@@ -541,9 +593,11 @@ export async function waitForPort(
         resolve(false);
       });
     });
+
     if (open) return;
     await delay(500);
   }
+
   throw new Error(`${label} did not begin listening on port ${port} within ${timeoutMs}ms.`);
 }
 
@@ -553,14 +607,17 @@ async function waitForFileContent(
   timeoutMs = 60_000,
 ): Promise<string> {
   const deadline = Date.now() + timeoutMs;
+
   while (Date.now() < deadline) {
     const content = await NodeFSP.readFile(filePath, "utf8").then(
       (value) => value.trim(),
       () => "",
     );
+
     if (content) return content;
     await delay(250);
   }
+
   throw new Error(`${label} was not written to ${filePath} within ${timeoutMs}ms.`);
 }
 
@@ -570,11 +627,14 @@ export async function reserveAvailablePort(): Promise<number> {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
-      if (!address || typeof address === "string") {
+
+      if (!address || Predicate.isString(address)) {
         server.close();
         reject(new Error("Could not reserve a local port for the showcase environment."));
+
         return;
       }
+
       server.close((error) => (error ? reject(error) : resolve(address.port)));
     });
   });
@@ -592,12 +652,14 @@ exec /bin/cat
 `,
     { mode: 0o755 },
   );
+
   return shellPath;
 }
 
 async function createShowcaseLabelProbe(baseDir: string, label: string): Promise<string> {
   const binDirectory = NodePath.join(baseDir, "showcase-bin");
   await NodeFSP.mkdir(binDirectory, { recursive: true });
+
   const probeScript = `#!/bin/sh
 if [ "$1" = "--get" ] && [ "$2" = "ComputerName" ]; then
   printf '%s\\n' ${JSON.stringify(label)}
@@ -609,11 +671,13 @@ if [ "$1" = "--pretty" ]; then
 fi
 exit 1
 `;
+
   await Promise.all(
     ["scutil", "hostnamectl"].map((executable) =>
       NodeFSP.writeFile(NodePath.join(binDirectory, executable), probeScript, { mode: 0o755 }),
     ),
   );
+
   return binDirectory;
 }
 
@@ -664,9 +728,11 @@ export async function startShowcaseEnvironments(
   environments: ReadonlyArray<(typeof SHOWCASE_ENVIRONMENTS)[number]> = SHOWCASE_ENVIRONMENTS,
 ): Promise<ShowcaseEnvironment[]> {
   const started: ShowcaseEnvironment[] = [];
+
   for (const environment of environments) {
     const projectId = environment.projectIds[0];
     const project = SHOWCASE_PROJECTS.find((candidate) => candidate.id === projectId);
+
     if (!project) throw new Error(`Showcase environment '${environment.id}' has no project.`);
 
     const baseDir = NodePath.join(rootDir, "environments", environment.id);
@@ -675,6 +741,7 @@ export async function startShowcaseEnvironments(
     await NodeFSP.mkdir(workspaceRoot, { recursive: true });
     const shellPath = await createShowcaseShell(baseDir);
     const labelProbeDirectory = await createShowcaseLabelProbe(baseDir, environment.label);
+
     const server = startShowcaseServer(
       baseDir,
       workspaceRoot,
@@ -682,11 +749,13 @@ export async function startShowcaseEnvironments(
       shellPath,
       labelProbeDirectory,
     );
+
     track(server);
     await waitForPort(port, `${environment.label} server`);
     await seedShowcaseEnvironment({ baseDir, projectIds: environment.projectIds });
     // Legacy fixture threads are imported into V2 during server startup.
     await stopProcess(server);
+
     const seededServer = startShowcaseServer(
       baseDir,
       workspaceRoot,
@@ -694,31 +763,40 @@ export async function startShowcaseEnvironments(
       shellPath,
       labelProbeDirectory,
     );
+
     track(seededServer);
     await waitForPort(port, `${environment.label} seeded server`);
+
     // The server begins listening before the ServerEnvironment layer
     // persists the environment id, so poll rather than read once.
     const environmentId = await waitForFileContent(
       NodePath.join(baseDir, "userdata", "environment-id"),
       `${environment.label} environment id`,
     );
+
     started.push({ baseDir, environmentId, label: environment.label, port });
   }
+
   return started;
 }
 
 export function parsePairingCredentialOutput(output: string): string {
   const jsonStart = output.indexOf("{");
   const jsonEnd = output.lastIndexOf("}");
+
   if (jsonStart === -1 || jsonEnd < jsonStart) {
     throw new Error("Pairing credential command did not return JSON.");
   }
+
+  // SAFETY: the pairing command prints one JSON object; credential is checked below.
   const parsed = JSON.parse(output.slice(jsonStart, jsonEnd + 1)) as {
     readonly credential?: unknown;
   };
-  if (typeof parsed.credential !== "string" || parsed.credential.length === 0) {
+
+  if (!Predicate.isString(parsed.credential) || parsed.credential.length === 0) {
     throw new Error("Pairing credential command returned no credential.");
   }
+
   return parsed.credential;
 }
 
@@ -728,12 +806,14 @@ export async function issuePairingCredential(baseDir: string): Promise<string> {
     ["apps/server/src/bin.ts", "auth", "pairing", "create", "--base-dir", baseDir, "--json"],
     { env: { ...NodeProcess.env, NO_COLOR: "1" } },
   );
+
   return parsePairingCredentialOutput(output);
 }
 
 export function buildShowcasePairingUrl(host: string, port: number, credential: string): string {
   const url = new URL(`http://${host}:${port}/`);
   url.hash = new URLSearchParams([["token", credential]]).toString();
+
   return url.toString();
 }
 
@@ -790,6 +870,7 @@ async function buildIos(): Promise<string> {
     ],
     { cwd: MOBILE_ROOT, env: MOBILE_BUILD_ENV },
   );
+
   return IOS_APP_PATH;
 }
 
@@ -809,6 +890,7 @@ async function buildAndroid(abis: ReadonlyArray<string>): Promise<string> {
       env: MOBILE_BUILD_ENV,
     },
   );
+
   return ANDROID_APK_PATH;
 }
 
@@ -827,15 +909,18 @@ interface SimctlDevice {
 }
 
 async function findIosSimulator(name: string): Promise<SimctlDevice | null> {
+  // SAFETY: simctl list -j groups its devices by runtime under devices.
   const parsed = JSON.parse(
     await commandOutput("xcrun", ["simctl", "list", "devices", "available", "-j"]),
   ) as {
     readonly devices: Readonly<Record<string, ReadonlyArray<SimctlDevice>>>;
   };
+
   const candidates = Object.entries(parsed.devices)
     .filter(([runtime]) => runtime.includes("iOS"))
     .flatMap(([, devices]) => devices)
     .filter((device) => device.isAvailable && device.name === name);
+
   return candidates.at(-1) ?? null;
 }
 
@@ -844,16 +929,21 @@ async function ensureIosSimulator(device: ShowcaseIosDevice): Promise<{
   readonly createdByRunner: boolean;
 }> {
   const existing = await findIosSimulator(device.simulator);
+
   if (existing) return { simulator: existing, createdByRunner: false };
+
   if (!device.simulatorDeviceType) {
     throw new Error(
       `iOS simulator '${device.simulator}' is not installed and has no simulatorDeviceType configured.`,
     );
   }
+
   const udid = (
     await commandOutput("xcrun", ["simctl", "create", device.simulator, device.simulatorDeviceType])
   ).trim();
+
   if (!udid) throw new Error(`Could not create iOS simulator '${device.simulator}'.`);
+
   return {
     simulator: {
       name: device.simulator,
@@ -866,15 +956,19 @@ async function ensureIosSimulator(device: ShowcaseIosDevice): Promise<{
 }
 
 async function iosSimulatorDataPath(udid: string): Promise<string> {
+  // SAFETY: simctl list -j groups its devices by runtime, each with its dataPath.
   const parsed = JSON.parse(await commandOutput("xcrun", ["simctl", "list", "devices", "-j"])) as {
     readonly devices: Readonly<
       Record<string, ReadonlyArray<SimctlDevice & { readonly dataPath: string }>>
     >;
   };
+
   const dataPath = Object.values(parsed.devices)
     .flat()
     .find((device) => device.udid === udid)?.dataPath;
+
   if (!dataPath) throw new Error(`Could not resolve the data path of iOS simulator ${udid}.`);
+
   return dataPath;
 }
 
@@ -944,7 +1038,9 @@ async function ensureIosFullScreenAppsMode(udid: string): Promise<void> {
     "com.apple.springboard",
     "SBChamoisWindowingEnabled",
   ]).catch(() => "");
+
   if (current.trim() === "0") return;
+
   // Fresh devices honor the Settings toggle only when all three keys are written.
   for (const key of [
     "SBChamoisWindowingEnabled",
@@ -963,10 +1059,12 @@ async function ensureIosFullScreenAppsMode(udid: string): Promise<void> {
       "false",
     ]);
   }
+
   // New simulators require a reboot, not just SpringBoard restart, before windowing settings take effect.
   await runCommand("xcrun", ["simctl", "shutdown", udid]);
   await runCommand("xcrun", ["simctl", "boot", udid]);
   await runCommand("xcrun", ["simctl", "bootstatus", udid, "-b"]);
+
   const applied = await commandOutput("xcrun", [
     "simctl",
     "spawn",
@@ -976,6 +1074,7 @@ async function ensureIosFullScreenAppsMode(udid: string): Promise<void> {
     "com.apple.springboard",
     "SBChamoisWindowingEnabled",
   ]).catch(() => "");
+
   if (applied.trim() !== "0") {
     throw new Error(`Simulator ${udid} did not switch to Full Screen Apps mode.`);
   }
@@ -997,12 +1096,16 @@ async function waitForIosShowcaseScene(
     "Library/Caches",
     IOS_READY_FILENAME,
   );
+
   const deadline = Date.now() + timeoutMs;
+
   while (Date.now() < deadline) {
     const readyScene = await NodeFSP.readFile(readyPath, "utf8").catch(() => "");
+
     if (readyScene.trim() === scene) return;
     await delay(500);
   }
+
   throw new Error(`iOS showcase scene '${scene}' did not render within ${timeoutMs}ms.`);
 }
 
@@ -1014,12 +1117,13 @@ async function runAxe(udid: string, args: ReadonlyArray<string>): Promise<void> 
   // HID events sent right after the simulator settles are dropped without it.
   await runCommand(iosAxe(), [...args, "--udid", udid], {
     env: { ...NodeProcess.env, AXE_HID_STABILIZATION_MS: "3000" },
-  }).catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+  }).catch((error) => {
+    if (Predicate.hasProperty(error, "code") && error.code === "ENOENT") {
       throw new Error(
         "The agent-activity scene drives the simulator with AXe. Install it with `brew tap cameroncooke/axe && brew install axe`, or set AXE_PATH.",
       );
     }
+
     throw error;
   });
 }
@@ -1033,18 +1137,22 @@ async function iosSimulatorLocked(udid: string): Promise<boolean> {
     "-g",
     "com.apple.springboard.lockstate",
   ]).catch(() => "");
+
   return state.trim().endsWith(" 1");
 }
 
 // simctl has no notification privacy service; answer the staging app's prompt until ready.
 async function allowIosNotificationsUntilReady(udid: string, ready: Promise<void>): Promise<void> {
   const state = { settled: false };
+
   const tapping = (async () => {
     while (!state.settled) {
       await runAxe(udid, ["tap", "--label", "Allow"]).catch(() => undefined);
+
       if (!state.settled) await delay(1_000);
     }
   })();
+
   try {
     await ready;
   } finally {
@@ -1056,10 +1164,12 @@ async function allowIosNotificationsUntilReady(udid: string, ready: Promise<void
 async function presentIosLockScreen(udid: string): Promise<void> {
   await runAxe(udid, ["button", "lock"]);
   const deadline = Date.now() + 15_000;
+
   while (!(await iosSimulatorLocked(udid))) {
     if (Date.now() > deadline) throw new Error(`Simulator ${udid} did not lock.`);
     await delay(500);
   }
+
   const alert = showcaseAgentAlert();
   await new Promise<void>((resolve, reject) => {
     const child = NodeChildProcess.execFile(
@@ -1068,6 +1178,7 @@ async function presentIosLockScreen(udid: string): Promise<void> {
       { cwd: REPO_ROOT },
       (error) => (error ? reject(error) : resolve()),
     );
+
     child.stdin?.end(
       JSON.stringify({
         aps: { alert: { title: alert.title, body: alert.body }, sound: "default" },
@@ -1083,13 +1194,16 @@ async function presentIosLockScreen(udid: string): Promise<void> {
 /** Press home only if a screenshot proves the lock screen is dark; a lit display would unlock instead. */
 async function wakeIosLockScreen(udid: string): Promise<void> {
   const probe = NodePath.join(NodeOS.tmpdir(), `t3-showcase-wake-${udid}.png`);
+
   try {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       await delay(2_000);
       await runCommand("xcrun", ["simctl", "io", udid, "screenshot", probe]);
+
       if (!pngIsBlack(await NodeFSP.readFile(probe))) return;
       await runAxe(udid, ["button", "home"]);
     }
+
     throw new Error(`Simulator ${udid} lock screen stayed dark.`);
   } finally {
     await NodeFSP.rm(probe, { force: true });
@@ -1098,11 +1212,13 @@ async function wakeIosLockScreen(udid: string): Promise<void> {
 
 function pngIsBlack(bytes: Uint8Array): boolean {
   const { data } = PNG.sync.read(Buffer.from(bytes));
+
   for (let offset = 0; offset < data.length; offset += 4 * 997) {
     if ((data[offset] ?? 0) > 8 || (data[offset + 1] ?? 0) > 8 || (data[offset + 2] ?? 0) > 8) {
       return false;
     }
   }
+
   return true;
 }
 
@@ -1112,10 +1228,12 @@ async function unlockIosSimulator(udid: string): Promise<void> {
   await runAxe(udid, ["button", "home"]);
 }
 
-function showcaseAgentAlert(): { readonly title: string; readonly body: string } {
+function showcaseAgentAlert() {
   const thread = SHOWCASE_THREADS.find((candidate) => candidate.id === "pocket-command-center");
   const project = SHOWCASE_PROJECTS.find((candidate) => candidate.id === thread?.projectId);
+
   if (!thread || !project) throw new Error("The showcase fixture lost its agent-activity thread.");
+
   return { title: thread.title, body: `Approval: ${project.title}` };
 }
 
@@ -1131,17 +1249,22 @@ async function captureIos(
   const { simulator, createdByRunner } = await ensureIosSimulator(capture.device);
   const startedByRunner = simulator.state !== "Booted";
   registerCleanup({ udid: simulator.udid, startedByRunner, createdByRunner });
+
   if (!startedByRunner) {
     await runCommand("xcrun", ["simctl", "shutdown", simulator.udid]);
   }
+
   await suppressIosSystemFollowUps(simulator.udid);
   await runCommand("xcrun", ["simctl", "boot", simulator.udid]);
   await runCommand("xcrun", ["simctl", "bootstatus", simulator.udid, "-b"]);
+
   if (capture.device.orientation === "landscape") {
     await ensureIosFullScreenAppsMode(simulator.udid);
   }
+
   if (capture.device.fold) {
     const command = NodeProcess.env.AGENT_DEVICE_PATH ?? "agent-device";
+
     const target = [
       "--platform",
       "ios",
@@ -1150,14 +1273,18 @@ async function captureIos(
       "--session",
       `showcase-${simulator.udid}`,
     ];
+
     await runCommand(command, ["open", ...target]);
+
     try {
       await runCommand(command, ["fold", capture.device.fold, ...target]);
     } finally {
       await runCommand(command, ["close", ...target]);
     }
   }
+
   await normalizeIosSimulator(capture.appearance, simulator.udid);
+
   if (appPath) {
     await runCommand("xcrun", ["simctl", "uninstall", simulator.udid, ANDROID_PACKAGE]).catch(
       () => undefined,
@@ -1166,16 +1293,20 @@ async function captureIos(
   }
 
   const metroUrl = `http://${metroHost}:${config.metroPort}?${DEV_CLIENT_LAUNCH_FLAGS}`;
+
   const scenePath = NodePath.join(
     await iosAppContainer(simulator.udid),
     "Library/Caches/T3ShowcaseScene",
   );
+
   const readyPath = NodePath.join(
     await iosAppContainer(simulator.udid),
     "Library/Caches",
     IOS_READY_FILENAME,
   );
+
   const firstScene = capture.scenes[0] ?? "threads";
+
   const launchShowcaseApp = async (terminateRunningProcess: boolean) => {
     await runCommand("xcrun", [
       "simctl",
@@ -1196,21 +1327,27 @@ async function captureIos(
       capture.device.orientation ?? "portrait",
     ]);
   };
+
   await NodeFSP.rm(readyPath, { force: true });
   await NodeFSP.writeFile(scenePath, firstScene);
   await launchShowcaseApp(false);
+
   for (const [sceneIndex, scene] of capture.scenes.entries()) {
     if (sceneIndex > 0) await NodeFSP.rm(readyPath, { force: true });
     await NodeFSP.writeFile(scenePath, scene);
+
     const waitForScene = (timeoutMs?: number) => {
       const ready = waitForIosShowcaseScene(simulator.udid, scene, timeoutMs);
+
       return scene === "agent-activity"
         ? allowIosNotificationsUntilReady(simulator.udid, ready)
         : ready;
     };
+
     if (sceneIndex === 0) {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const isLastAttempt = attempt === 1;
+
         try {
           // A fresh Expo build can spend over 30 s applying a bundled update; killing it returns to the launcher.
           await waitForScene(120_000);
@@ -1223,12 +1360,15 @@ async function captureIos(
     } else {
       await waitForScene();
     }
+
     if (scene === "agent-activity") await presentIosLockScreen(simulator.udid);
     await delay(scene === "review" ? Math.max(config.settleDelayMs, 8_000) : config.settleDelayMs);
+
     const destination = NodePath.join(
       showcaseCaptureDirectory(outputDirectory, capture),
       `${scene}.png`,
     );
+
     await runCommand("xcrun", [
       "simctl",
       "io",
@@ -1237,13 +1377,16 @@ async function captureIos(
       ...(capture.device.fold ? ["--display", capture.device.fold === "closed" ? "1" : "3"] : []),
       destination,
     ]);
+
     if (capture.device.orientation === "landscape") {
       // Headless displays stay portrait despite app rotation; post-rotate only captures still in portrait.
       const { width, height } = readPngDimensions(await NodeFSP.readFile(destination));
+
       if (height > width) {
         await runCommand("sips", ["--rotate", capture.device.fold ? "90" : "270", destination]);
       }
     }
+
     if (scene === "agent-activity") await unlockIosSimulator(simulator.udid);
     await finalizeCapture(destination, capture.device);
   }
@@ -1267,6 +1410,7 @@ async function snoozeAndroidSystemNotifications(serial: string): Promise<void> {
     .split("\n")
     .map((line) => line.trim())
     .filter((key) => key.includes("|") && !key.includes(`|${ANDROID_PACKAGE}|`));
+
   for (const key of keys) {
     // adb joins shell args with spaces, so the key needs quoting for the pipes.
     await runAdb(serial, ["shell", `cmd notification snooze --for 3600000 '${key}'`]);
@@ -1275,32 +1419,44 @@ async function snoozeAndroidSystemNotifications(serial: string): Promise<void> {
 
 async function runningAndroidAvds(): Promise<ReadonlyMap<string, string>> {
   const adb = androidSdkTool("platform-tools/adb");
+
   const devices = (await commandOutput(adb, ["devices"]))
     .split("\n")
     .map((line) => line.trim().split(/\s+/u))
-    .filter((parts) => parts[0]?.startsWith("emulator-") && parts[1] === "device")
-    .map((parts) => parts[0] as string);
+    .flatMap(([serial, state]) =>
+      serial?.startsWith("emulator-") && state === "device" ? [serial] : [],
+    );
+
   const result = new Map<string, string>();
+
   for (const serial of devices) {
     const avdName = (await adbOutput(serial, ["emu", "avd", "name"])).split("\n")[0]?.trim();
+
     if (avdName) result.set(avdName, serial);
   }
+
   return result;
 }
 
 async function waitForAndroidSerial(avd: string, timeoutMs = 120_000): Promise<string> {
   const deadline = Date.now() + timeoutMs;
+
   while (Date.now() < deadline) {
     const serial = (await runningAndroidAvds()).get(avd);
+
     if (serial) {
       await runAdb(serial, ["wait-for-device"]);
+
       const bootCompleted = (
         await adbOutput(serial, ["shell", "getprop", "sys.boot_completed"])
       ).trim();
+
       if (bootCompleted === "1") return serial;
     }
+
     await delay(1_000);
   }
+
   throw new Error(`Android AVD '${avd}' did not finish booting within ${timeoutMs}ms.`);
 }
 
@@ -1355,6 +1511,7 @@ async function normalizeAndroidEmulator(
     "plugged",
     "false",
   ]);
+
   if (device.viewport) {
     await runAdb(serial, [
       "shell",
@@ -1362,6 +1519,7 @@ async function normalizeAndroidEmulator(
       "size",
       `${device.viewport.width}x${device.viewport.height}`,
     ]);
+
     if (device.viewport.density) {
       await runAdb(serial, ["shell", "wm", "density", String(device.viewport.density)]);
     }
@@ -1374,6 +1532,7 @@ async function waitForAndroidShowcaseScene(
   timeoutMs = 90_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
+
   while (Date.now() < deadline) {
     const readyScene = await adbOutput(serial, [
       "shell",
@@ -1382,9 +1541,11 @@ async function waitForAndroidShowcaseScene(
       "cat",
       "files/t3-showcase-ready",
     ]).catch(() => "");
+
     if (readyScene.trim() === scene) return;
     await delay(500);
   }
+
   throw new Error(`Android showcase scene '${scene}' did not render within ${timeoutMs}ms.`);
 }
 
@@ -1403,6 +1564,7 @@ async function prepareAndroidShowcaseApp(serial: string): Promise<void> {
   <boolean name="touchGestureEnabled" value="false" />
   <boolean name="keyCommandsEnabled" value="false" />
 </map>`;
+
   const encodedPreferences = Buffer.from(preferences).toString("base64");
   await runAdb(serial, [
     "shell",
@@ -1422,15 +1584,18 @@ async function captureAndroid(
   const existingSerial = running.get(capture.device.avd);
   const startedByRunner = !existingSerial;
   let launchedEmulator: NodeChildProcess.ChildProcess | null = null;
+
   if (startedByRunner) {
     const installedAvds = (await commandOutput(androidSdkTool("emulator/emulator"), ["-list-avds"]))
       .split("\n")
       .map((value) => value.trim());
+
     if (!installedAvds.includes(capture.device.avd)) {
       throw new Error(
         `Android AVD '${capture.device.avd}' is not installed. Run emulator -list-avds.`,
       );
     }
+
     launchedEmulator = spawnProcess(
       androidSdkTool("emulator/emulator"),
       ["-avd", capture.device.avd, "-no-snapshot-load", "-no-boot-anim"],
@@ -1438,17 +1603,21 @@ async function captureAndroid(
     );
     launchedEmulator.unref();
   }
+
   const serial =
     existingSerial ??
-    (await waitForAndroidSerial(capture.device.avd).catch(async (error: unknown) => {
+    (await waitForAndroidSerial(capture.device.avd).catch(async (error) => {
       if (launchedEmulator) await stopProcess(launchedEmulator);
       throw error;
     }));
+
   registerCleanup({ device: capture.device, serial, startedByRunner });
   await normalizeAndroidEmulator(capture.device, capture.appearance, serial);
+
   if (apkPath) {
     await runAdb(serial, ["install", "-r", apkPath]);
   }
+
   await runAdb(serial, ["shell", "pm", "clear", ANDROID_PACKAGE]);
   await runAdb(serial, [
     "shell",
@@ -1481,18 +1650,23 @@ async function captureAndroid(
     capture.theme,
     ANDROID_PACKAGE,
   ]);
+
   for (const [sceneIndex, scene] of capture.scenes.entries()) {
     if (sceneIndex > 0) await writeAndroidShowcaseScene(serial, scene);
     await waitForAndroidShowcaseScene(serial, scene);
+
     if (scene === "agent-activity") {
       await snoozeAndroidSystemNotifications(serial);
       await runAdb(serial, ["shell", "cmd", "statusbar", "expand-notifications"]);
     }
+
     await delay(Math.max(config.settleDelayMs, scene === "review" ? 8_000 : 5_000));
+
     const destination = NodePath.join(
       showcaseCaptureDirectory(outputDirectory, capture),
       `${scene}.png`,
     );
+
     const png = await new Promise<Buffer>((resolve, reject) => {
       NodeChildProcess.execFile(
         androidSdkTool("platform-tools/adb"),
@@ -1504,10 +1678,13 @@ async function captureAndroid(
         },
       );
     });
+
     await NodeFSP.writeFile(destination, png);
+
     if (scene === "agent-activity") {
       await runAdb(serial, ["shell", "cmd", "statusbar", "collapse"]);
     }
+
     await finalizeCapture(destination, capture.device);
   }
 }
@@ -1526,8 +1703,10 @@ async function cleanupAndroidViewport(
     "command",
     "exit",
   ]);
+
   if (!device.viewport) return;
   await runAdb(serial, ["shell", "wm", "size", "reset"]);
+
   if (device.viewport.density) {
     await runAdb(serial, ["shell", "wm", "density", "reset"]);
   }
@@ -1535,12 +1714,16 @@ async function cleanupAndroidViewport(
 
 async function main(): Promise<void> {
   const options = parseShowcaseCliArgs(NodeProcess.argv.slice(2));
+
   if (options.list) {
     printUsage(showcaseConfig);
+
     return;
   }
+
   const captures = planShowcaseCaptures(showcaseConfig, options);
   const outputDirectory = NodePath.resolve(REPO_ROOT, showcaseConfig.outputDirectory);
+
   if (options.validateOnly) {
     for (const capture of captures) {
       await validateCaptureSet(
@@ -1549,12 +1732,15 @@ async function main(): Promise<void> {
         capture.scenes.length === capture.device.scenes.length,
       );
     }
+
     return;
   }
+
   const hasIos = captures.some((capture) => capture.device.platform === "ios");
   const hasAndroid = captures.some((capture) => capture.device.platform === "android");
   const metroHost = hasIos ? lanIpv4Address() : "127.0.0.1";
   await NodeFSP.mkdir(outputDirectory, { recursive: true });
+
   for (const capture of captures) {
     const directory = showcaseCaptureDirectory(outputDirectory, capture);
     await NodeFSP.rm(directory, { recursive: true, force: true });
@@ -1564,6 +1750,7 @@ async function main(): Promise<void> {
   const showcaseRootDir = await NodeFSP.mkdtemp(
     NodePath.join(NodeOS.tmpdir(), "t3-mobile-showcase-"),
   );
+
   const showcaseServers: NodeChildProcess.ChildProcess[] = [];
   const showcaseEnvironments: ShowcaseEnvironment[] = [];
   let metro: NodeChildProcess.ChildProcess | null = null;
@@ -1591,9 +1778,11 @@ async function main(): Promise<void> {
         ? await existingArtifact(IOS_APP_PATH)
         : await buildIos()
       : null;
+
     const androidAbis = captures.flatMap((capture) =>
       capture.device.platform === "android" && capture.device.abi ? [capture.device.abi] : [],
     );
+
     const androidApkPath = hasAndroid
       ? options.skipBuild
         ? await existingArtifact(ANDROID_APK_PATH)
@@ -1602,15 +1791,20 @@ async function main(): Promise<void> {
 
     for (const capture of captures) {
       const pairingHost = capture.device.platform === "ios" ? "127.0.0.1" : "10.0.2.2";
+
       const pairingUrls = await Promise.all(
         showcaseEnvironments.map(async (environment) => {
           const credential = await issuePairingCredential(environment.baseDir);
+
           return buildShowcasePairingUrl(pairingHost, environment.port, credential);
         }),
       );
-      if (capture.device.platform === "ios") {
+
+      const { device } = capture;
+
+      if (device.platform === "ios") {
         await captureIos(
-          capture as ShowcaseCapture & { readonly device: ShowcaseIosDevice },
+          { ...capture, device },
           iosAppPath,
           outputDirectory,
           showcaseConfig,
@@ -1620,7 +1814,7 @@ async function main(): Promise<void> {
         );
       } else {
         await captureAndroid(
-          capture as ShowcaseCapture & { readonly device: ShowcaseAndroidDevice },
+          { ...capture, device },
           androidApkPath,
           outputDirectory,
           showcaseConfig,
@@ -1628,6 +1822,7 @@ async function main(): Promise<void> {
           (cleanup) => androidCleanups.push(cleanup),
         );
       }
+
       await validateCaptureSet(
         capture,
         outputDirectory,
@@ -1638,10 +1833,12 @@ async function main(): Promise<void> {
     NodeProcess.stdout.write(
       `\nDone. Upload-ready screenshots are in ${NodePath.relative(REPO_ROOT, outputDirectory)}/apple/ and ${NodePath.relative(REPO_ROOT, outputDirectory)}/google-play/.\n`,
     );
+
     if (options.keepRunning) {
       const serverSummary = showcaseEnvironments
         .map((environment) => `${environment.label}:${environment.port}`)
         .join(", ");
+
       NodeProcess.stdout.write(
         `Showcase environments kept at ${showcaseRootDir} (${serverSummary}).\n`,
       );
@@ -1649,22 +1846,27 @@ async function main(): Promise<void> {
   } finally {
     if (options.keepRunning) {
       metro?.unref();
+
       for (const server of showcaseServers) server.unref();
     } else {
       for (const cleanup of androidCleanups) {
         await cleanupAndroidViewport(cleanup.device, cleanup.serial).catch(() => undefined);
+
         if (cleanup.startedByRunner) {
           await runAdb(cleanup.serial, ["emu", "kill"]).catch(() => undefined);
         }
       }
+
       for (const cleanup of iosCleanups) {
         if (cleanup.startedByRunner || cleanup.createdByRunner) {
           await runCommand("xcrun", ["simctl", "shutdown", cleanup.udid]).catch(() => undefined);
         }
+
         if (cleanup.createdByRunner) {
           await runCommand("xcrun", ["simctl", "delete", cleanup.udid]).catch(() => undefined);
         }
       }
+
       await Promise.all([
         ...(metro ? [stopProcess(metro)] : []),
         ...showcaseServers.map((server) => stopProcess(server)),
@@ -1680,7 +1882,7 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.main) {
-  void main().catch((error: unknown) => {
+  void main().catch((error) => {
     NodeProcess.stderr.write(
       `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
     );

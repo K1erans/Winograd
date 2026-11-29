@@ -16,6 +16,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import { useGT, useMessages } from "gt-react";
 import {
@@ -90,7 +91,7 @@ import {
   fleetNodesInBox,
   fleetSearch,
   fleetLayoutWidth,
-  fleetShapeKey,
+  fleetTopologyKey,
   fleetStackPartial,
   fleetStacks,
   fleetTwoWayLinks,
@@ -136,23 +137,29 @@ import { LinkSeveralEnvironmentsDialog } from "./LinkSeveralEnvironments";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
 import { SettingsSearchTarget } from "./settingsLayout";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate } from "effect";
 
 type GT = ReturnType<typeof useGT>;
+
 type Messages = ReturnType<typeof useMessages>;
 
 /** One ordinal scale for access, read only to full access: a link's line gets heavier and darker. */
 const ACCESS_STROKE_WIDTHS = [1.25, 1.75, 2.25, 2.75, 3.5];
 const ACCESS_STROKE_OPACITIES = [0.4, 0.5, 0.62, 0.76, 0.9];
+
 /** Short maps get a short canvas; a tall one grows to this, then the fit shrinks it or it pans. */
 const CANVAS_HEIGHT = { min: 180, max: 840 };
-const ARROW_ROVE: Record<string, FleetDirection> = {
-  ArrowUp: "up",
-  ArrowDown: "down",
-  ArrowLeft: "left",
-  ArrowRight: "right",
-};
+
+const ARROW_ROVE = new Map<string, FleetDirection>([
+  ["ArrowUp", "up"],
+  ["ArrowDown", "down"],
+  ["ArrowLeft", "left"],
+  ["ArrowRight", "right"],
+]);
+
 const NO_STACKS: ReadonlySet<string> = new Set();
 const NO_SELECTION: ReadonlySet<string> = new Set();
+
 /** Search centres a machine at a scale it can be read at, however far out the map was. */
 const FOUND_MIN_SCALE = 0.85;
 
@@ -163,7 +170,9 @@ const APPEAR =
 /** Dashes repeat a link's health without colour, one pattern per kind of trouble. */
 function healthDash(health: PeerLinkHealth): string | undefined {
   if (health.kind === "expired") return "1 5";
+
   if (health.kind === "failing") return "8 3 1 3";
+
   return health.kind === "unreachable" ? "5 4" : undefined;
 }
 
@@ -174,8 +183,11 @@ const byTrouble = (left: FleetLinkEdge, right: FleetLinkEdge) =>
 /** A machine's outline carries its link's health too. */
 function healthBorder(health: PeerLinkHealth): string {
   if (health.kind === "expired") return "border-dotted border-destructive/70";
+
   if (health.kind === "failing") return "border-destructive/70";
+
   if (health.kind === "unreachable") return "border-dashed border-foreground/35";
+
   return health.expiresInDays === null ? "border-border" : "border-warning/70";
 }
 
@@ -246,20 +258,24 @@ function useConnectMachines() {
   const m = useMessages();
   const discovery = useRelayEnvironmentDiscovery();
   const refresh = useAtomCommand(relayEnvironmentDiscovery.refresh, { reportFailure: false });
+
   const discoverIfUnasked = useEffectEvent(() => {
     if (hasCloudPublicConfig() && !discovery.listed && !discovery.refreshing) void refresh();
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one T3 Connect listing when the map mounts, the request the list makes on mount
   useEffect(() => {
     discoverIfUnasked();
   }, []);
   const machines = useRetainedRelayEnvironments();
+
   // A failed listing is not an account with no machines: say so, with a way to ask again.
   const message = discovery.refreshing
     ? null
     : discovery.offline && !discovery.listed
       ? gt("You appear to be offline.")
       : thrownErrorMessage(Option.getOrNull(discovery.error), m);
+
   return {
     machines,
     problem: message === null ? null : { message, retry: () => void refresh() },
@@ -282,45 +298,54 @@ function useFleetGraph() {
     () => {
       for (const host of hosts) {
         const list = peerLinkEnvironment.list({ environmentId: host.environmentId, input: {} });
+
         if (!registry.get(list).waiting) registry.refresh(list);
       }
     },
     { key: `environments-map:${hostsKey}`, intervalMs: null, refreshOnShow: true },
   );
+
   const prepared = useAtomValue(
     preparedConnectionsAtom(
       environmentIdsKey(environments.map((environment) => environment.environmentId)),
     ),
   );
+
   const writable = useEnvironmentsWithScope(environments, AuthAccessWriteScope);
   const { machines: connect, problem: connectProblem } = useConnectMachines();
+
   const machines = linkableMachines({
     environments,
     threadEnvironmentId: null,
     links: [],
     connect,
   });
+
   const machineById = new Map(machines.map((machine) => [machine.environmentId, machine]));
   const listByHost = new Map(hosts.map((host, index) => [host.environmentId, lists[index]]));
+
   const inputs = environments.map((environment, index): FleetEnvironmentInput => {
     const list = listByHost.get(environment.environmentId);
     const connected = environment.connection.phase === "connected";
     const active = connected ? Option.getOrNull(prepared[index] ?? Option.none()) : null;
     const offersLinks = offersLinkedEnvironments(environment.serverConfig);
+
     return {
       environmentId: environment.environmentId,
       label: environment.label,
       machine: machineById.get(environment.environmentId)?.machine ?? null,
       phase: environment.connection.phase,
       enabled: environment.entry.enabled,
-      routes: connectionRoutes(environment.entry).map((route) => ({
-        id: connectionRouteId(route.target),
-        kind: connectionRouteKind(route),
-        ...(connectionRouteKind(route) === "tailnet" &&
+      routes: connectionRoutes(environment.entry).map((route) =>
+        connectionRouteKind(route) === "tailnet" &&
         routeHttpBaseUrl(route)?.startsWith("https:") === true
-          ? { label: connectionRouteLabelText(route, m) }
-          : {}),
-      })),
+          ? {
+              id: connectionRouteId(route.target),
+              kind: connectionRouteKind(route),
+              label: connectionRouteLabelText(route, m),
+            }
+          : { id: connectionRouteId(route.target), kind: connectionRouteKind(route) },
+      ),
       activeRouteId: active === null ? null : connectionRouteId(active.target),
       refusedRouteIds: environment.refusedRouteIds,
       offersLinks,
@@ -329,13 +354,14 @@ function useFleetGraph() {
       outgoing:
         list === undefined
           ? { state: connected && !offersLinks ? "off" : "unknown" }
-          : list._tag === "Success"
+          : Predicate.isTagged(list, "Success")
             ? { state: "loaded", links: list.value.links }
-            : list._tag === "Failure"
+            : Predicate.isTagged(list, "Failure")
               ? { state: "error", message: formatEnvironmentQueryError(list.cause, m) }
               : { state: "loading" },
     };
   });
+
   const graph = buildFleetGraph({
     clientLabel: isElectron ? gt("This device") : gt("This browser"),
     environments: inputs,
@@ -349,6 +375,7 @@ function useFleetGraph() {
       })),
     now: DateTime.makeUnsafe(nowMinute),
   });
+
   return { graph, environments, connectProblem };
 }
 
@@ -359,15 +386,17 @@ function useFleetGraph() {
 function useFleetLayout(
   graph: FleetGraph,
   stacks: ReadonlyArray<FleetStack>,
-  shapeKey: string,
+  topologyKey: string,
   canvasWidth: number | null,
 ) {
   const width = canvasWidth === null ? undefined : fleetLayoutWidth(canvasWidth);
-  const key = `${shapeKey}\n${width}`;
+  const key = `${topologyKey}\n${width}`;
   const [laid, setLaid] = useState(() => ({ key, layout: layoutFleetGraph(graph, stacks, width) }));
+
   if (laid.key === key) return laid;
   const next = { key, layout: layoutFleetGraph(graph, stacks, width) };
   setLaid(next);
+
   return next;
 }
 
@@ -403,7 +432,7 @@ export function EnvironmentsMap(
   const { graph, environments, connectProblem } = useFleetGraph();
   const [expanded, setExpanded] = useState(NO_STACKS);
   const stacks = fleetStacks(graph, expanded);
-  const key = fleetShapeKey(graph, stacks);
+  const key = fleetTopologyKey(graph, stacks);
   const [picked, setPicked] = useState<FleetFocus | null>(null);
   // Machines ticked for a batch link: apart from `picked`, which is what the details show.
   const [ticked, setTicked] = useState(NO_SELECTION);
@@ -413,40 +442,51 @@ export function EnvironmentsMap(
   const [batchRequest, setBatchRequest] = useState<BatchRequest | null>(null);
   const [dropped, setDropped] = useState<CodeOnlyDrop | null>(null);
   const pairs = fleetTwoWayLinks(graph);
+
   const present =
     picked === null
       ? null
-      : (picked.kind === "stack"
-            ? stacks
-            : picked.kind === "node"
-              ? graph.nodes
-              : graph.edges
-          ).some((item) => item.id === picked.id)
+      : Match.value(picked.kind)
+            .pipe(
+              Match.when("stack", () => stacks),
+              Match.when("node", () => graph.nodes),
+              Match.orElse(() => graph.edges),
+            )
+            .some((item) => item.id === picked.id)
         ? picked
         : null;
+
   // Either link of a two-way link selects the one line drawn for both.
   const selection =
     present?.kind === "edge" ? { ...present, id: fleetDrawnLinkId(pairs, present.id) } : present;
+
   // A machine that left the map leaves the selection with it.
   const selected =
     ticked.size === 0
       ? NO_SELECTION
       : new Set(graph.nodes.filter((node) => ticked.has(node.id)).map((node) => node.id));
+
   const toggleStack = (stackId: string) =>
     setExpanded((current) => {
       const next = new Set(current);
+
       if (!next.delete(stackId)) next.add(stackId);
+
       return next;
     });
+
   const tick = (ids: ReadonlyArray<string>, mode: "toggle" | "add") =>
     setTicked((current) => {
       const next = new Set(current);
+
       for (const id of ids) {
         if (mode === "toggle" && next.delete(id)) continue;
         next.add(id);
       }
+
       return next;
     });
+
   const openLinkDialog = (
     environmentId: EnvironmentId,
     offer: Extract<FleetLinkOffer, { kind: "link" }> | null,
@@ -461,26 +501,35 @@ export function EnvironmentsMap(
           ? { choice: null }
           : offer.target.kind === "machine"
             ? { choice: offer.target.environmentId }
-            : {
-                choice: ANOTHER_ADDRESS,
-                address: offer.target.address ?? "",
-                ...(offer.target.through ? { through: offer.target.through } : {}),
-              },
+            : offer.target.through
+              ? {
+                  choice: ANOTHER_ADDRESS,
+                  address: offer.target.address ?? "",
+                  through: offer.target.through,
+                }
+              : { choice: ANOTHER_ADDRESS, address: offer.target.address ?? "" },
     }));
   };
+
   /** One link from `sourceId` to `targetId`, whatever is selected. */
   const requestOneLink = (sourceId: string, targetId: string) => {
     const offer = fleetLinkOffer(graph, sourceId, targetId);
+
     if (offer.kind === "link") openLinkDialog(offer.sourceEnvironmentId, offer);
   };
+
   // One way in for every gesture: the handle, a drop, the details and the toolbar.
   const requestLink = (sourceId: string, targetId: string | null) => {
     const action = fleetLinkAction(graph, stacks, selected, sourceId, targetId);
+
     if (action === null) return;
+
     if (action.kind === "code-only") {
       setDropped(action);
+
       return;
     }
+
     if (action.kind === "batch") {
       setDropped(null);
       setBatchRequest((current) => ({
@@ -490,12 +539,16 @@ export function EnvironmentsMap(
         presetOnly: true,
         open: true,
       }));
+
       return;
     }
+
     openLinkDialog(action.sourceEnvironmentId, action.offer);
   };
+
   const requestBatch = (sourceId: string) => {
     const source = graph.nodes.find((node) => node.id === sourceId);
+
     if (source?.kind !== "environment" || source.linking !== "ready") return;
     const action = fleetLinkAction(graph, stacks, selected, sourceId, null);
     setDropped(null);
@@ -507,16 +560,18 @@ export function EnvironmentsMap(
       open: true,
     }));
   };
+
   const select = (focus: FleetFocus | null) => {
     setPicked(focus);
     setFound(null);
   };
+
   return (
     <>
       <FleetCanvas
         graph={graph}
         stacks={stacks}
-        shapeKey={key}
+        topologyKey={key}
         environments={environments}
         selection={selection}
         selected={selected}
@@ -592,7 +647,7 @@ interface FleetSceneProps {
 
 interface FleetCanvasProps extends Omit<FleetSceneProps, "layout"> {
   /** The graph's shape. The canvas lays it out at its own width. */
-  readonly shapeKey: string;
+  readonly topologyKey: string;
   readonly onClearTicked: () => void;
   readonly onLinkSeveral: (sourceId: string) => void;
   readonly dropped: CodeOnlyDrop | null;
@@ -603,7 +658,7 @@ interface FleetCanvasProps extends Omit<FleetSceneProps, "layout"> {
 }
 
 function FleetCanvas({
-  shapeKey: graphKey,
+  topologyKey: graphKey,
   onClearTicked,
   onLinkSeveral,
   dropped,
@@ -625,6 +680,7 @@ function FleetCanvas({
   const [dragging, setDragging] = useState(false);
   // The selection box, in canvas pixels, while Shift is held through a drag on empty canvas.
   const [box, setBox] = useState<FleetRect | null>(null);
+
   const drag = useRef<{
     readonly pointerId: number;
     readonly key: string;
@@ -636,21 +692,27 @@ function FleetCanvas({
     readonly origin: FleetViewTransform;
     moved: boolean;
   } | null>(null);
+
   if (drawn.layoutKey !== layoutKey) {
     setDrawn({ graphKey, layoutKey, layout, stacks });
+
     if (drawn.graphKey !== graphKey) {
       const toggled = stacks.find((stack) =>
         drawn.stacks.some((was) => was.id === stack.id && was.expanded !== stack.expanded),
       );
+
       const before = toggled === undefined ? undefined : drawn.layout.stacks.get(toggled.id);
       const after = toggled === undefined ? undefined : layout.stacks.get(toggled.id);
+
       if (width !== null && before !== undefined && after !== undefined) {
         // The stack stays where it is and the rest makes room, in the one render that opens it.
         const was = manual?.key === drawn.graphKey ? manual : null;
+
         const from = {
           width,
           height: was?.height ?? fleetCanvasHeight(drawn.layout, width, CANVAS_HEIGHT),
         };
+
         setManual(
           anchorFleetView({
             key: graphKey,
@@ -673,18 +735,23 @@ function FleetCanvas({
       }
     }
   }
+
   const held = manual?.key === graphKey ? manual : null;
+
   // Not measured: the height follows from the layout and the view, so it never feeds back.
   const size =
     width === null
       ? null
       : { width, height: held?.height ?? fleetCanvasHeight(layout, width, CANVAS_HEIGHT) };
+
   const view = held?.view ?? (size === null ? null : fitFleetLayout(layout, size));
   const glide = manual !== null && (held === null || held.glide);
+
   const setView = (next: FleetViewTransform, eased: boolean) => {
     if (size === null) return;
     setManual({ key: graphKey, view: next, height: size.height, glide: eased, undo: null });
   };
+
   const zoom = (
     factor: number,
     anchor?: { readonly x: number; readonly y: number },
@@ -701,12 +768,15 @@ function FleetCanvas({
       eased,
     );
   };
+
   // Keeps the entry so the scene eases back to the fit; its stale key marks it as not held.
   const fit = () => setManual((current) => (current === null ? null : { ...current, key: "" }));
+
   const onWheel = useEffectEvent((event: WheelEvent) => {
     // Plain scrolling stays the page's; a pinch or Ctrl/Cmd + wheel zooms the map.
     if (!event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
+    // SAFETY: the wheel listener is attached to the map's HTML viewport element.
     const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
     zoom(
       Math.exp(-event.deltaY * 0.01),
@@ -714,13 +784,17 @@ function FleetCanvas({
       false,
     );
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the canvas with ResizeObserver, and React's wheel listener is passive so it cannot stop the page zooming
   useEffect(() => {
     if (canvas === null) return;
+
     const stopObserving = observeResize(canvas, ([entry]) => {
       if (entry) setWidth(entry.contentRect.width);
     });
+
     canvas.addEventListener("wheel", onWheel, { passive: false });
+
     return () => {
       stopObserving();
       canvas.removeEventListener("wheel", onWheel);
@@ -734,12 +808,15 @@ function FleetCanvas({
       const shown = current?.key === graphKey ? current.view : fitFleetLayout(layout, size);
       const left = rect.x * shown.scale + shown.x;
       const top = rect.y * shown.scale + shown.y;
+
       const inside =
         left >= 0 &&
         top >= 0 &&
         left + rect.width * shown.scale <= size.width &&
         top + rect.height * shown.scale <= size.height;
+
       if (inside) return current;
+
       return {
         key: graphKey,
         height: size.height,
@@ -753,6 +830,7 @@ function FleetCanvas({
       };
     });
   });
+
   const centre = (rect: FleetRect) => {
     if (size === null || view === null) return;
     const scale = Math.max(view.scale, FOUND_MIN_SCALE);
@@ -768,21 +846,27 @@ function FleetCanvas({
 
   const matchIds = fleetSearch(graph, query);
   const matches = query.trim() === "" ? null : new Set(matchIds);
+
   const goToFirstMatch = () => {
     const first = matchIds[0];
+
     if (first === undefined) return;
     const rect = layout.nodes.get(first);
+
     if (rect !== undefined) {
       onSelect({ kind: "node", id: first });
       centre(rect);
       canvas
         ?.querySelector<HTMLElement>(`[data-fleet-node="${CSS.escape(first)}"]`)
         ?.focus({ preventScroll: true });
+
       return;
     }
+
     // Folded away: its stack's list in the details scrolls to it.
     const stack = stacks.find((entry) => entry.memberIds.includes(first));
     const face = stack === undefined ? undefined : layout.stacks.get(stack.id)?.face;
+
     if (stack === undefined || face === undefined) return;
     onFind(stack.id, first);
     centre(face);
@@ -791,6 +875,8 @@ function FleetCanvas({
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     // One pointer owns a drag: a second finger neither restarts it nor ends it.
     if (event.button !== 0 || view === null || drag.current !== null) return;
+
+    // SAFETY: pointer events dispatch on elements, so the target is an Element.
     if ((event.target as Element).closest("[data-fleet-item]")) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     drag.current = {
@@ -806,44 +892,60 @@ function FleetCanvas({
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
+
   const boxAt = (current: NonNullable<typeof drag.current>, event: PointerEvent): FleetRect => ({
     x: Math.min(current.x, event.clientX) - current.left,
     y: Math.min(current.y, event.clientY) - current.top,
     width: Math.abs(event.clientX - current.x),
     height: Math.abs(event.clientY - current.y),
   });
+
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const current = drag.current;
+
     if (current === null || current.pointerId !== event.pointerId) return;
+
     // The map was laid out again mid-drag, so the origin belongs to a view that is gone.
     if (current.key !== layoutKey) {
       drag.current = null;
       setDragging(false);
       setBox(null);
+
       return;
     }
+
     const dx = event.clientX - current.x;
     const dy = event.clientY - current.y;
+
     if (!current.moved && Math.hypot(dx, dy) < 4) return;
     current.moved = true;
+
     if (current.mode === "box") {
       setBox(boxAt(current, event));
+
       return;
     }
+
     setDragging(true);
     setView({ ...current.origin, x: current.origin.x + dx, y: current.origin.y + dy }, false);
   };
+
   const endDrag = (event: PointerEvent<HTMLDivElement>, cancelled: boolean) => {
     const current = drag.current;
+
     if (current === null || current.pointerId !== event.pointerId) return;
     drag.current = null;
     setDragging(false);
     setBox(null);
+
     if (cancelled) return;
+
     if (!current.moved) {
       if (current.mode === "pan") onSelect(null);
+
       return;
     }
+
     if (current.mode !== "box" || current.key !== layoutKey) return;
     const drawn = boxAt(current, event);
     // The box is in screen space: a zoom made mid-drag moved the map under it.
@@ -858,8 +960,10 @@ function FleetCanvas({
       "add",
     );
   };
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+
     if (event.key === "+" || event.key === "=") zoom(1.25);
     else if (event.key === "-") zoom(0.8);
     else if (event.key === "0") fit();
@@ -874,10 +978,12 @@ function FleetCanvas({
   const sources = graph.nodes.filter(
     (node): node is FleetEnvironmentNode => node.kind === "environment" && node.linking === "ready",
   );
+
   // The environment in the details is the one the user means; a lone one needs no asking.
   const source =
     sources.find((node) => selection?.kind === "node" && node.id === selection.id) ??
     (sources.length === 1 ? sources[0] : undefined);
+
   const selectSeveral = gt("Shift-click or Shift-drag to select several");
 
   return (
@@ -904,8 +1010,10 @@ function FleetCanvas({
                 // Enter and Escape that belong to an IME must not drive the map or close Settings.
                 if (event.nativeEvent.isComposing || event.keyCode === 229) {
                   event.stopPropagation();
+
                   return;
                 }
+
                 if (event.key === "Enter") {
                   event.preventDefault();
                   goToFirstMatch();
@@ -1030,6 +1138,7 @@ function FleetCanvas({
         onLostPointerCapture={(event) => endDrag(event, true)}
         // Safari does not focus a clicked button, so its keys would skip the map.
         onClick={(event) =>
+          // SAFETY: click events dispatch on elements, so the target is an Element.
           (event.target as Element)
             .closest<HTMLElement>("button[data-fleet-item]")
             ?.focus({ preventScroll: true })
@@ -1095,6 +1204,7 @@ function FleetCanvas({
 /** How the two families of line are read: routes by state, links by weight. */
 function FleetLegend({ twoWay }: { readonly twoWay: boolean }) {
   const gt = useGT();
+
   const sample = (state: FleetRouteState) => (
     <svg aria-hidden viewBox="0 0 18 4" className={cn("h-1 w-4.5", ROUTE_STYLES[state].wire)}>
       <path
@@ -1105,6 +1215,7 @@ function FleetLegend({ twoWay }: { readonly twoWay: boolean }) {
       />
     </svg>
   );
+
   return (
     <ul
       aria-label={gt("How to read the lines")}
@@ -1151,7 +1262,9 @@ function connectionStateText(
   if (!node.enabled && node.phase !== "unsupported") {
     return gt("Off", { $context: "environment switched off" });
   }
+
   if (refused) return gt("Sign-in refused");
+
   switch (node.phase) {
     case "connected":
       return gt("Connected");
@@ -1180,6 +1293,7 @@ function environmentStatusText(
   gt: GT,
 ): string {
   if (node.phase !== "connected") return connectionStateText(node, environment, refused, gt);
+
   switch (node.outgoing) {
     case "loading":
       return gt("Loading links…");
@@ -1226,6 +1340,7 @@ function linkName(
 ): string {
   const source = labelOf(edge.from);
   const target = labelOf(edge.to);
+
   return back === undefined
     ? gt("Link from {source} to {target}: {summary}", {
         source,
@@ -1263,7 +1378,9 @@ function CodeOnlyNotice({
   const byId = new Map(graph.nodes.map((node) => [node.id, node]));
   const source = byId.get(dropped.sourceId);
   const machines = dropped.machineIds.flatMap((id) => byId.get(id) ?? []);
+
   if (source === undefined || machines.length === 0) return null;
+
   return (
     <div
       role="status"
@@ -1304,24 +1421,31 @@ const needsCodeText = (count: number, gt: GT) =>
 
 function actionText(action: FleetLinkAction | null, target: string, gt: GT): string {
   if (action === null) return gt("Cannot link to this");
+
   if (action.kind === "code-only") return needsCodeText(action.machineIds.length, gt);
+
   if (action.kind === "batch") {
     return gt("{count, plural, one {Link to # machine} other {Link to # machines}}", {
       count: action.environmentIds.length,
     });
   }
+
   const { offer } = action;
+
   if (offer === null) return gt("Cannot link to this");
+
   if (offer.path === "code-less") {
     return offer.renews
       ? gt("Renew link to {target}", { target })
       : gt("Link to {target}", { target });
   }
+
   if (offer.path === "through-link") {
     return offer.renews
       ? gt("Renew link to {target}", { target })
       : gt("Link to {target}", { target });
   }
+
   return offer.renews
     ? gt("Renew link to {target} with a pairing code", { target })
     : gt("Link to {target} with a pairing code", { target });
@@ -1378,23 +1502,27 @@ const FleetScene = memo(function FleetScene({
   const [hover, setHover] = useState<FleetFocus | null>(null);
   const [roving, setRoving] = useState(FLEET_CLIENT_NODE_ID);
   const [linkDrag, setLinkDrag] = useState<LinkDrag | null>(null);
+
   const handleDrag = useRef<{
     readonly pointerId: number;
     readonly x: number;
     readonly y: number;
     moved: boolean;
   } | null>(null);
+
   // A drag ends with a click on the handle it started from; that click must not open the dialog.
   const swallowClick = useRef(false);
   const focus = linkDrag === null ? (hover ?? selection) : null;
   const lit = focus === null ? null : fleetNeighborhood(graph, stacks, focus);
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
+
   const environmentById = new Map(
     environments.map((environment) => [
       fleetEnvironmentNodeId(environment.environmentId),
       environment,
     ]),
   );
+
   const links = graph.edges.filter(isLinkEdge);
   const pairs = fleetTwoWayLinks(graph);
   const labelOf = (id: string) => nodeById.get(id)?.label ?? "";
@@ -1404,13 +1532,16 @@ const FleetScene = memo(function FleetScene({
   const focusRects = fleetFocusRects(layout);
   const tabStop = focusRects.has(roving) ? roving : FLEET_CLIENT_NODE_ID;
   const titles = COLUMN_TITLES(gt);
+
   const isSelected = (kind: FleetFocus["kind"], id: string) =>
     selection?.kind === kind && selection.id === id;
+
   const fade = (dimmed: boolean) =>
     cn(
       "transition-opacity duration-150 motion-reduce:transition-none",
       dimmed && "opacity-40 forced-colors:opacity-60",
     );
+
   // Lines run the length of the map and cross each other, so one out of focus fades further
   // than a machine does.
   const fadeLine = (dimmed: boolean) =>
@@ -1418,6 +1549,7 @@ const FleetScene = memo(function FleetScene({
       "transition-opacity duration-150 motion-reduce:transition-none",
       dimmed && "opacity-25 forced-colors:opacity-40",
     );
+
   // A name on a line stays solid when out of focus, so the lines under it never show through:
   // its text and outline step back instead.
   const fadeName = (dimmed: boolean) =>
@@ -1425,18 +1557,24 @@ const FleetScene = memo(function FleetScene({
       "transition-colors duration-150 motion-reduce:transition-none",
       dimmed && "border-border/50 font-normal text-muted-foreground/45",
     );
+
   const routeLit = (edge: FleetRouteEdge) => lit === null || lit.edges.has(edge.id);
+
   // Painted last, so the routes in focus lie over the ones that are not.
   const routePaintOrder =
     lit === null ? routeEdges : routeEdges.toSorted((a, b) => +routeLit(a) - +routeLit(b));
+
   const linkLit = (edge: FleetLinkEdge) =>
     isSelected("edge", edge.id) || (lit?.edges.has(edge.id) ?? false);
+
   // Painted last, so the links in focus lie over the ones that are not.
   const paintOrder = lit === null ? links : links.toSorted((a, b) => +linkLit(a) - +linkLit(b));
+
   const dragAction = (targetId: string) =>
     linkDrag === null
       ? null
       : fleetLinkAction(graph, stacks, selected, linkDrag.sourceId, targetId);
+
   // A stack fades as a whole, by the links and machines it stands for.
   const nodeDimmed = (id: string) =>
     layout.stacks.has(id)
@@ -1444,38 +1582,49 @@ const FleetScene = memo(function FleetScene({
       : linkDrag !== null
         ? id !== linkDrag.sourceId && dragAction(id) === null
         : (lit !== null && !lit.nodes.has(id)) || (matches !== null && !matches.has(id));
+
   // By the links it stands for: a host and a member can both be lit through other links.
   const stackLit = (stack: FleetStack) =>
     lit === null || stack.edgeIds.some((id) => lit.edges.has(id));
+
   const stackDimmed = (stack: FleetStack) =>
     linkDrag !== null
       ? false
       : !stackLit(stack) || (matches !== null && !stack.memberIds.some((id) => matches.has(id)));
+
   // A machine drawn on its own can be ticked for a batch link; the client and stacks cannot.
   const tickable = (id: string) => id !== FLEET_CLIENT_NODE_ID && layout.nodes.has(id);
+
   // A machine shown in the details but folded into a stack marks the stack it is in.
   const holdsSelection = (stack: FleetStack) =>
     selection?.kind === "node" &&
     !layout.nodes.has(selection.id) &&
     stack.memberIds.includes(selection.id);
+
   const hoverProps = (target: FleetFocus) => ({
     onPointerEnter: () => setHover(target),
     onPointerLeave: () => setHover(null),
   });
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const direction = ARROW_ROVE[event.key];
+    const direction = ARROW_ROVE.get(event.key);
+    // SAFETY: key events reach this handler from focused HTML elements inside the map.
     const from = (event.target as HTMLElement).closest<HTMLElement>("[data-fleet-node]");
+
     if (event.key === " " && from !== null && tickable(from.dataset.fleetNode ?? "")) {
       // Space ticks the machine for a batch link; Enter still opens its details.
       event.preventDefault();
+
       if (!event.repeat) onTick([from.dataset.fleetNode ?? ""], "toggle");
+
       return;
     }
+
     if (direction === undefined || from === null) return;
     event.preventDefault();
     const next = nextFleetNode(focusRects, from.dataset.fleetNode ?? "", direction);
     const rect = next === null ? undefined : focusRects.get(next);
+
     if (next === null || rect === undefined) return;
     event.currentTarget
       .querySelector<HTMLElement>(`[data-fleet-node="${CSS.escape(next)}"]`)
@@ -1496,8 +1645,10 @@ const FleetScene = memo(function FleetScene({
     onClick: (event: MouseEvent<HTMLElement>) => {
       if ((event.shiftKey || event.metaKey || event.ctrlKey) && tickable(target.id)) {
         onTick([target.id], "toggle");
+
         return;
       }
+
       onSelect(isSelected(target.kind, target.id) ? null : target);
     },
     // The keydown ticked the machine; without this the button would also click.
@@ -1507,12 +1658,14 @@ const FleetScene = memo(function FleetScene({
     onFocus: (event: FocusEvent<HTMLElement>) => {
       setRoving(target.id);
       setHover(target);
+
       // Tabbing back in can land on a machine panned out of view; a click cannot.
       if (event.currentTarget.matches(":focus-visible")) onReveal(rect);
     },
     onBlur: () => setHover(null),
     ...hoverProps(target),
   });
+
   const nodeClass = (id: string) =>
     cn(
       "absolute flex cursor-pointer items-center text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset forced-colors:focus-visible:outline-2 forced-colors:aria-pressed:outline-2",
@@ -1522,18 +1675,23 @@ const FleetScene = memo(function FleetScene({
 
   const toScene = (event: PointerEvent<HTMLElement>) => {
     const bounds = event.currentTarget.closest("[data-fleet-scene]")?.getBoundingClientRect();
+
     if (!bounds || bounds.width === 0) return null;
     const scale = bounds.width / layout.width;
+
     return { x: (event.clientX - bounds.left) / scale, y: (event.clientY - bounds.top) / scale };
   };
+
   const dropTargetAt = (sourceId: string, event: PointerEvent<HTMLElement>) => {
     const over = document
       .elementFromPoint(event.clientX, event.clientY)
       ?.closest<HTMLElement>("[data-fleet-node]")?.dataset.fleetNode;
+
     return over !== undefined && fleetLinkAction(graph, stacks, selected, sourceId, over) !== null
       ? over
       : null;
   };
+
   const handleProps = (sourceId: string) => ({
     onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
       if (event.button !== 0 || handleDrag.current !== null) return;
@@ -1548,24 +1706,31 @@ const FleetScene = memo(function FleetScene({
     },
     onPointerMove: (event: PointerEvent<HTMLButtonElement>) => {
       const current = handleDrag.current;
+
       if (current === null || current.pointerId !== event.pointerId) return;
+
       if (!current.moved && Math.hypot(event.clientX - current.x, event.clientY - current.y) < 4) {
         return;
       }
+
       current.moved = true;
       const point = toScene(event);
+
       if (point === null) return;
       setLinkDrag({ sourceId, ...point, overId: dropTargetAt(sourceId, event) });
     },
     onPointerUp: (event: PointerEvent<HTMLButtonElement>) => {
       const current = handleDrag.current;
+
       if (current === null || current.pointerId !== event.pointerId) return;
       handleDrag.current = null;
+
       if (!current.moved) return;
       swallowClick.current = true;
       // Asked again at release: the map can move under a pointer that has stopped.
       const overId = dropTargetAt(sourceId, event);
       setLinkDrag(null);
+
       if (overId !== null) onLink(sourceId, overId);
     },
     onLostPointerCapture: () => {
@@ -1576,8 +1741,10 @@ const FleetScene = memo(function FleetScene({
     onClick: () => {
       if (swallowClick.current) {
         swallowClick.current = false;
+
         return;
       }
+
       onLink(sourceId, null);
     },
   });
@@ -1613,8 +1780,10 @@ const FleetScene = memo(function FleetScene({
       >
         {routePaintOrder.map((edge) => {
           const geometry = layout.routes.get(edge.id);
+
           if (geometry === undefined) return null;
           const style = ROUTE_STYLES[edge.state];
+
           return (
             <path
               key={edge.id}
@@ -1628,8 +1797,10 @@ const FleetScene = memo(function FleetScene({
         })}
         {stacks.map((stack) => {
           const geometry = layout.stacks.get(stack.id);
+
           if (geometry === undefined) return null;
           const onPath = stackLit(stack);
+
           return geometry.lines.map((line) => {
             // A folded group of environments has one wire for all its routes, none in use.
             if (line.access === null) {
@@ -1644,8 +1815,10 @@ const FleetScene = memo(function FleetScene({
                 />
               );
             }
+
             const level = accessLevel(line.access);
             const mine = lit === null || lit.nodes.has(line.sourceId ?? "");
+
             return (
               <g
                 key={`${stack.id}:${line.sourceId}`}
@@ -1665,10 +1838,12 @@ const FleetScene = memo(function FleetScene({
         })}
         {paintOrder.map((edge) => {
           const geometry = layout.links.get(edge.id);
+
           if (geometry === undefined) return null;
           const selected = isSelected("edge", edge.id);
           const level = accessLevel(edge.link.access);
           const back = backOf(edge);
+
           // A two-way link is drawn in halves, each leading into the machine its link reaches,
           // so a direction in trouble shows at its own end.
           const parts: ReadonlyArray<readonly [string, FleetArrow, PeerLinkHealth]> =
@@ -1678,6 +1853,7 @@ const FleetScene = memo(function FleetScene({
                   [geometry.twoWay.back, geometry.twoWay.backArrow, back.health],
                 ]
               : [[geometry.d, geometry.arrow, edge.health]];
+
           return (
             <g
               key={edge.id}
@@ -1715,8 +1891,10 @@ const FleetScene = memo(function FleetScene({
             fixed order apart from the painted lines, so focus never moves one under the pointer. */}
         {links.map((edge) => {
           const geometry = layout.links.get(edge.id);
+
           if (geometry === undefined) return null;
           const selected = isSelected("edge", edge.id);
+
           return (
             <path
               key={edge.id}
@@ -1745,8 +1923,10 @@ const FleetScene = memo(function FleetScene({
       </svg>
       {routeEdges.map((edge) => {
         const geometry = layout.routes.get(edge.id);
+
         if (geometry === undefined) return null;
         const { pill } = geometry;
+
         return (
           <span
             key={edge.id}
@@ -1768,10 +1948,12 @@ const FleetScene = memo(function FleetScene({
       })}
       {links.map((edge) => {
         const badge = layout.links.get(edge.id)?.badge;
+
         if (!badge) return null;
         const target = { kind: "edge", id: edge.id } as const;
         const back = backOf(edge);
         const health = back === undefined ? edge.health : worseLinkHealth(edge.health, back.health);
+
         // With no clear place of its own, the name shows only while its link is the one in focus.
         if (
           badge.onDemand &&
@@ -1780,6 +1962,7 @@ const FleetScene = memo(function FleetScene({
         ) {
           return null;
         }
+
         return (
           <button
             key={edge.id}
@@ -1821,15 +2004,19 @@ const FleetScene = memo(function FleetScene({
       })}
       {stacks.map((stack) => {
         const geometry = layout.stacks.get(stack.id);
+
         if (geometry === undefined) return null;
         const { face, tray, more } = geometry;
         const count = stack.memberIds.length;
+
         const range =
           stack.firstLabel === stack.lastLabel
             ? stack.firstLabel
             : `${stack.firstLabel} … ${stack.lastLabel}`;
+
         const group = stack.group === null ? null : foldGroupLabel(stack.group, gt);
         const [only] = stack.sources;
+
         const summary =
           group !== null
             ? range
@@ -1844,6 +2031,7 @@ const FleetScene = memo(function FleetScene({
                   count,
                   sources: stack.sources.length,
                 });
+
         const spoken =
           group !== null
             ? gt("{group}: {count} environments with no links, {range}", { group, count, range })
@@ -1855,11 +2043,13 @@ const FleetScene = memo(function FleetScene({
                   .join(", "),
                 summary,
               });
+
         const partial = fleetStackPartial(stack);
         // The room the card adds below its name when some machines do not answer.
         const partialBand = partial ? 20 : 0;
         const ToggleIcon = stack.expanded ? FoldVerticalIcon : UnfoldVerticalIcon;
         const hidden = count - stack.shownIds.length;
+
         return (
           <div key={stack.id} className={fade(stackDimmed(stack))}>
             {/* The card is the same open or closed, so it does not change under the pointer. */}
@@ -2002,10 +2192,13 @@ const FleetScene = memo(function FleetScene({
       })}
       {graph.nodes.map((node) => {
         const rect = layout.nodes.get(node.id);
+
         if (rect === undefined) return null;
         const target = { kind: "node", id: node.id } as const;
+
         if (node.kind === "client") {
           const ClientIcon = isElectron ? AppWindowIcon : GlobeIcon;
+
           return (
             <button
               key={node.id}
@@ -2020,15 +2213,20 @@ const FleetScene = memo(function FleetScene({
             </button>
           );
         }
+
         const incoming = links.filter((edge) => edge.to === node.id);
+
         if (node.kind === "target") {
           // One link in names its access here. Several are told apart by the one in focus:
           // hovering or selecting a host shows what that host may do on this machine.
           const focused = incoming.filter((edge) => lit?.edges.has(edge.id));
+
           const shown =
             incoming.length === 1 ? incoming[0] : focused.length === 1 ? focused[0] : undefined;
+
           const first = shown ?? incoming.toSorted(byTrouble)[0];
           const compact = rect.height < 32;
+
           return (
             <button
               key={node.id}
@@ -2092,12 +2290,14 @@ const FleetScene = memo(function FleetScene({
             </button>
           );
         }
+
         if (rect.height < 32) {
           // Inside an open group of environments: its name and state; the details have the rest.
           const state =
             node.kind === "connect"
               ? connectAvailabilityText(node.availability, gt)
               : connectionStateText(node, environmentById.get(node.id), false, gt);
+
           return (
             <button
               key={node.id}
@@ -2121,8 +2321,10 @@ const FleetScene = memo(function FleetScene({
             </button>
           );
         }
+
         if (node.kind === "connect") {
           const status = `${gt("Not added")} · ${connectAvailabilityText(node.availability, gt)}`;
+
           return (
             <button
               key={node.id}
@@ -2151,8 +2353,10 @@ const FleetScene = memo(function FleetScene({
             </button>
           );
         }
+
         const environment = environmentById.get(node.id);
         const routes = routeEdges.filter((edge) => edge.to === node.id);
+
         const status = environmentStatusText(
           node,
           environment,
@@ -2160,6 +2364,7 @@ const FleetScene = memo(function FleetScene({
           links.filter((edge) => edge.from === node.id).length,
           gt,
         );
+
         // The card's state is short; the name carries the reason and what it leaves unknown.
         const spoken =
           node.phase === "connected"
@@ -2167,9 +2372,11 @@ const FleetScene = memo(function FleetScene({
             : gt("{status}. Links unknown", {
                 status: environment ? savedBackendStatus(environment, m).text : status,
               });
+
         const dimmed = !node.enabled || node.phase === "unsupported";
         const handle = layout.handles.get(node.id);
         const over = linkDrag?.overId === node.id;
+
         return (
           <div key={node.id}>
             <button
@@ -2253,7 +2460,9 @@ const FleetScene = memo(function FleetScene({
       })}
       {[...selected].map((id) => {
         const rect = layout.nodes.get(id);
+
         if (rect === undefined) return null;
+
         return (
           <span
             key={id}

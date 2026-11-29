@@ -10,7 +10,9 @@ import {
 
 const retainedMessage =
   "2026-03-14T16:11:12.550224Z ERROR codex_core::codex: failed to load skill /home/sebherrerabe/repos/devsuite/.agent/skills/monorepo-scaffolding/SKILL.md: invalid YAML: mapping va...";
+
 const now = DateTime.makeUnsafe("2026-09-05T00:00:00.000Z");
+
 const baseItem = {
   id: TurnItemId.make("diagnostic"),
   threadId: ThreadId.make("thread-1"),
@@ -41,7 +43,9 @@ function workEntry(item: OrchestrationV2TurnItem) {
     ],
     optimisticMessages: [],
   });
+
   if (entry?.kind !== "work") throw new Error("Expected a work-log entry");
+
   return entry.entry;
 }
 
@@ -111,6 +115,7 @@ describe("runtime diagnostics in the v2 work log", () => {
       })),
       optimisticMessages: [],
     });
+
     const rows = deriveMessagesTimelineRows({
       timelineEntries: entries,
       isWorking: true,
@@ -124,9 +129,11 @@ describe("runtime diagnostics in the v2 work log", () => {
       turnDiffSummaries: [],
       supportsConversationRollback: false,
     });
+
     const diagnostic = rows.find((row) => row.id === baseItem.id);
 
     expect(diagnostic?.kind).toBe("work");
+
     if (diagnostic?.kind !== "work") throw new Error("Expected a diagnostic row");
     expect(diagnostic.isExpandedToolGroup).toBe(false);
     expect(diagnostic.groupedEntries).toHaveLength(1);

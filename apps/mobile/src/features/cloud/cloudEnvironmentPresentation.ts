@@ -29,8 +29,10 @@ export function availableCloudEnvironmentPresentation(
     input.status?.descriptor === undefined
       ? null
       : orchestrationProtocolCompatibilityError(input.status.descriptor);
+
   if (compatibilityError !== null) {
     const message = errorDisplayMessage(compatibilityError, resolve) ?? compatibilityError.message;
+
     return {
       connectionError: message,
       connectionErrorTraceId: null,
@@ -38,6 +40,7 @@ export function availableCloudEnvironmentPresentation(
       statusText: message,
     };
   }
+
   if (input.status?.status === "online") {
     return {
       connectionError: null,
@@ -52,6 +55,7 @@ export function availableCloudEnvironmentPresentation(
       relayOfflineReasonMessage(input.status, resolve) ??
       input.status.error ??
       resolve(msg("Relay is offline."));
+
     return {
       connectionError,
       connectionErrorTraceId: input.status.traceId ?? null,

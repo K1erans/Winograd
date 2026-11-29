@@ -31,9 +31,14 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
+import type { DeepPartial } from "@t3tools/shared/Struct";
+
+// SAFETY: fixtures fill only the fields the code under test reads.
+const fixture = <T>(value: DeepPartial<T>) => value as T;
 
 const driver = ProviderDriverKind.make("codex");
 const providerInstanceId = ProviderInstanceId.make("codex");
+
 const modelSelection = {
   instanceId: providerInstanceId,
   model: "gpt-5.4",
@@ -48,6 +53,7 @@ function makeProjection(input: {
 }): OrchestrationV2ThreadProjection {
   const runId = RunId.make("run:restart-session");
   const nodeId = NodeId.make("node:restart-session");
+
   return {
     thread: {
       createdBy: "user",
@@ -233,15 +239,19 @@ it.effect(
       const now = yield* DateTime.now;
       const threadId = ThreadId.make("thread:restart-session");
       const oldSessionId = ProviderSessionId.make("provider-session:restart-session:old");
+
       const replacementSessionId = ProviderSessionId.make(
         "provider-session:restart-session:replacement",
       );
+
       const unrelatedSessionId = ProviderSessionId.make(
         "provider-session:restart-session:unrelated",
       );
+
       const providerThreadId = ProviderThreadId.make("provider-thread:restart-session");
       const providerTurnId = ProviderTurnId.make("provider-turn:restart-session");
       const attemptId = RunAttemptId.make("run-attempt:restart-session");
+
       const providerThread: OrchestrationV2ProviderThread = {
         id: providerThreadId,
         driver,
@@ -263,10 +273,13 @@ it.effect(
         createdAt: now,
         updatedAt: now,
       };
+
       const projection = yield* Ref.make(
         makeProjection({ now, threadId, providerThread, providerTurnId, attemptId }),
       );
+
       const interruptedThread = yield* Ref.make<OrchestrationV2ProviderThread | null>(null);
+
       const providerSession = {
         id: oldSessionId,
         driver,
@@ -279,6 +292,7 @@ it.effect(
         updatedAt: now,
         lastError: null,
       };
+
       const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
         instanceId: providerInstanceId,
         driver,
@@ -309,6 +323,7 @@ it.effect(
         rollbackThread: () => Effect.die("unused rollbackThread"),
         forkThread: () => Effect.die("unused forkThread"),
       };
+
       const layerProjection = layerProjectionStore((_threadId, target) =>
         Ref.get(projection).pipe(
           Effect.map((current) => ({
@@ -322,7 +337,9 @@ it.effect(
           })),
         ),
       );
+
       const layerSessionManager = layerSessions(oldSessionId, runtime);
+
       const layerControl = ProviderTurnControlService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -336,6 +353,7 @@ it.effect(
 
       const [ordinaryInterrupt, unrelatedRestart] = yield* Effect.gen(function* () {
         const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+
         const ordinary = yield* Effect.exit(
           control.interrupt({
             threadId,
@@ -344,6 +362,7 @@ it.effect(
             providerTurnId,
           }),
         );
+
         const unrelated = yield* Effect.exit(
           control.interruptAndAwaitTerminal({
             threadId,
@@ -354,6 +373,7 @@ it.effect(
             interruptedAttemptId: attemptId,
           }),
         );
+
         return [ordinary, unrelated] as const;
       }).pipe(Effect.provide(layerControl));
 
@@ -388,21 +408,27 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
     const sessionId = ProviderSessionId.make("provider-session:steer-app-context");
     const providerTurnId = ProviderTurnId.make("provider-turn:steer-app-context");
     const attemptId = RunAttemptId.make("run-attempt:steer-app-context");
+
+    // SAFETY: turn control reads only the fields these fixtures supply.
     const providerThread = {
       id: ProviderThreadId.make("provider-thread:steer-app-context"),
       driver,
       providerInstanceId,
       providerSessionId: sessionId,
     } as OrchestrationV2ProviderThread;
+
     const projection = makeProjection({ now, threadId, providerThread, providerTurnId, attemptId });
     const steered: Array<ProviderAdapter.ProviderAdapterV2SteerInput> = [];
-    const runtime = {
+
+    const runtime = fixture<ProviderAdapter.ProviderAdapterV2SessionRuntime>({
       instanceId: providerInstanceId,
       driver,
       providerSessionId: sessionId,
       steerTurn: (input: ProviderAdapter.ProviderAdapterV2SteerInput) =>
         Effect.sync(() => void steered.push(input)),
-    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    });
+
+    // SAFETY: turn control reads only the fields these fixtures supply.
     const layerControl = ProviderTurnControlService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -411,16 +437,16 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
               providerThread,
               providerTurn: projection.providerTurns[0],
               attempt: projection.attempts[0],
-              message: {
+              message: fixture<
+                NonNullable<ProjectionStore.ProjectionProviderControlContext["message"]>
+              >({
                 id: MessageId.make("message:steer-app-context"),
                 text: "What did the app report?",
                 attachments: [],
                 createdBy: "agent",
                 creationSource: "mcp",
                 senderThreadId: ThreadId.make("thread:steer-sender"),
-              } as unknown as NonNullable<
-                ProjectionStore.ProjectionProviderControlContext["message"]
-              >,
+              }),
               run: {
                 id: RunId.make("run:steer-app-context"),
                 status: "running",

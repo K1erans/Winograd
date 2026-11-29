@@ -24,6 +24,7 @@ const environmentId = EnvironmentId.make("environment-v2");
 describe("V2 client presentation", () => {
   it("an async question allows snooze and wakes an older snooze", () => {
     const runId = RunId.make("run-async-question");
+
     const running = {
       ...v2ThreadShell,
       snoozedAt: DateTime.makeUnsafe("2026-06-19T23:59:00.000Z"),
@@ -38,6 +39,7 @@ describe("V2 client presentation", () => {
         blocking: false,
       },
     };
+
     const active = presentThreadShell(environmentId, running);
     expect(active.hasPendingUserInput).toBe(true);
     expect(isThreadWorking(active)).toBe(false);
@@ -48,6 +50,7 @@ describe("V2 client presentation", () => {
       activeRunId: null,
       status: "completed",
     });
+
     expect(completed.hasPendingUserInput).toBe(true);
     expect(isThreadWorking(completed)).toBe(false);
     expect(effectiveSnoozed(active, { now: "2026-06-20T00:05:00.000Z" })).toBe(false);
@@ -67,6 +70,7 @@ describe("V2 client presentation", () => {
           ...capability,
         },
       });
+
       expect(shell.hasPendingUserInput).toBe(true);
       expect(isThreadWorking(shell)).toBe(false);
     }
@@ -78,6 +82,7 @@ describe("V2 client presentation", () => {
       kind: "monitor" as const,
       awaited: true as const,
     };
+
     const watched = presentThreadShell(environmentId, {
       ...v2ThreadShell,
       latestRunId: null,
@@ -86,6 +91,7 @@ describe("V2 client presentation", () => {
       status: "idle",
       pendingBackgroundTasks: [watch],
     });
+
     expect(watched.runtime).toMatchObject({ status: "idle", activeRunId: null });
     expect(
       presentThreadShell(environmentId, {
@@ -108,6 +114,7 @@ describe("V2 client presentation", () => {
       status: "idle",
       pendingBackgroundTasks: [],
     });
+
     expect(isThreadWorking(imported)).toBe(false);
   });
 
@@ -120,6 +127,7 @@ describe("V2 client presentation", () => {
       taskId: `bg-${index}`,
       kind,
     }));
+
     const shell = presentThreadShell(environmentId, {
       ...v2ThreadShell,
       latestRunId: RunId.make("run-completed"),
@@ -137,6 +145,7 @@ describe("V2 client presentation", () => {
     "preserves shell %s while only commands remain in the roster",
     (status) => {
       const runId = RunId.make("run-command");
+
       const shell = presentThreadShell(environmentId, {
         ...v2ThreadShell,
         latestRunId: runId,
@@ -170,6 +179,7 @@ describe("V2 client presentation", () => {
   it("keeps an older active run visible over a newer cancelled run", () => {
     const activeRunId = RunId.make("run-active");
     const cancelledRunId = RunId.make("run-cancelled");
+
     const shell = presentThreadShell(environmentId, {
       ...v2ThreadShell,
       latestRunId: cancelledRunId,
@@ -190,6 +200,7 @@ describe("V2 client presentation", () => {
 
   it("keeps a post-settlement background roster ahead of activity status", () => {
     const activeRunId = RunId.make("run-active");
+
     const shell = presentThreadShell(environmentId, {
       ...v2ThreadShell,
       latestRunId: RunId.make("run-cancelled"),
@@ -206,6 +217,7 @@ describe("V2 client presentation", () => {
 
   it("parks runtime idle over stale shell running when the roster is nonempty", () => {
     const runId = RunId.make("run-stale-running");
+
     const shell = presentThreadShell(environmentId, {
       ...v2ThreadShell,
       latestRunId: runId,
@@ -229,6 +241,7 @@ describe("V2 client presentation", () => {
   it("derives execution summaries without wrapping or copying the projection", () => {
     const runId = RunId.make("run-1");
     const now = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
+
     const projection = {
       ...v2Projection,
       runs: [
@@ -280,8 +293,10 @@ describe("V2 client presentation", () => {
       activeRunId: runId,
       providerInstanceId: projection.thread.providerInstanceId,
     });
+
     for (const status of ["queued", "cancelled"] as const) {
       const later = DateTime.add(now, { hours: 1 });
+
       const latest = {
         ...projection.runs[0]!,
         id: RunId.make("newer-run"),
@@ -291,7 +306,9 @@ describe("V2 client presentation", () => {
         startedAt: null,
         completedAt: status === "cancelled" ? later : null,
       };
+
       const detail = { ...projection, runs: [...projection.runs, latest], updatedAt: later };
+
       const shell = presentThreadShell(environmentId, {
         ...v2ThreadShell,
         latestRunId: latest.id,
@@ -304,6 +321,7 @@ describe("V2 client presentation", () => {
         activityRunStartedAt: now,
         updatedAt: later,
       });
+
       expect(resolveThreadWorkingStartedAt(shell)).toBe(DateTime.formatIso(now));
       expect(
         resolveThreadWorkingStartedAt({
@@ -311,6 +329,7 @@ describe("V2 client presentation", () => {
           runtime: deriveThreadRuntime(detail),
         }),
       ).toBe(resolveThreadWorkingStartedAt(shell));
+
       const stopped = {
         ...detail,
         runs: detail.runs.map((run) => ({
@@ -319,6 +338,7 @@ describe("V2 client presentation", () => {
           completedAt: later,
         })),
       };
+
       expect(
         resolveThreadWorkingStartedAt({
           latestRun: deriveLatestThreadRun(stopped),
@@ -331,6 +351,7 @@ describe("V2 client presentation", () => {
   it("parks waiting runtime for a post-settlement roster without hiding active running work", () => {
     const runId = RunId.make("run-background-presentation");
     const now = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
+
     const run = {
       id: runId,
       threadId: v2Projection.thread.id,
@@ -348,6 +369,7 @@ describe("V2 client presentation", () => {
       checkpointId: null,
       contextHandoffId: null,
     };
+
     const backgroundItem = {
       id: TurnItemId.make("item-background-subagent"),
       threadId: v2Projection.thread.id,
@@ -400,12 +422,14 @@ describe("V2 client presentation", () => {
         turnItems: [backgroundItem],
       }),
     ).toMatchObject({ status: "failed", activeRunId: null });
+
     const commandItem = {
       ...backgroundItem,
       id: TurnItemId.make("item-background-command"),
       type: "command_execution" as const,
       input: "npm run dev",
     };
+
     expect(
       deriveThreadRuntime({ ...v2Projection, runs: [run], turnItems: [commandItem] }),
     ).toMatchObject({ status: "waiting", activeRunId: null });
@@ -443,6 +467,7 @@ describe("V2 client presentation", () => {
         createdAt: now,
         updatedAt: now,
       };
+
       for (const status of ["completed", "failed"] as const) {
         expect(
           deriveThreadRuntime({
@@ -458,6 +483,7 @@ describe("V2 client presentation", () => {
   it("joins pending request entities to their native turn-item display data", () => {
     const now = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
     const requestId = RuntimeRequestId.make("request-approval");
+
     const item = {
       id: TurnItemId.make("item-approval"),
       threadId: v2Projection.thread.id,
@@ -478,6 +504,7 @@ describe("V2 client presentation", () => {
       requestKind: "command" as const,
       prompt: "Allow command?",
     };
+
     const projection = {
       ...v2Projection,
       runtimeRequests: [
@@ -516,6 +543,7 @@ describe("V2 client presentation", () => {
     const now = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
     const multiRequestId = RuntimeRequestId.make("request-multi-select");
     const legacyRequestId = RuntimeRequestId.make("request-legacy-single-select");
+
     const runtimeRequests = [multiRequestId, legacyRequestId].map((id) => ({
       id,
       nodeId: NodeId.make(`node-${id}`),
@@ -530,6 +558,7 @@ describe("V2 client presentation", () => {
       createdAt: now,
       resolvedAt: null,
     }));
+
     const common = {
       threadId: v2Projection.thread.id,
       runId: null,
@@ -545,6 +574,7 @@ describe("V2 client presentation", () => {
       updatedAt: now,
       type: "user_input_request" as const,
     };
+
     const projection = {
       ...v2Projection,
       runtimeRequests,

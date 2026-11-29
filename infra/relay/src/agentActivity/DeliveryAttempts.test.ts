@@ -6,11 +6,16 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 
 import * as RelayDb from "../db.ts";
+import { fakeRelayDb } from "../testing/fakeRelayDb.ts";
 import * as DeliveryAttempts from "./DeliveryAttempts.ts";
+
+interface DeliveryAttemptUpdateValues {
+  readonly createdAt?: string;
+}
 
 describe("DeliveryAttempts", () => {
   it.effect("reports completed source jobs when the durable claim already exists", () => {
-    const fakeDb = {
+    const fakeDb = fakeRelayDb({
       insert: () => ({
         values: () => ({
           onConflictDoNothing: () => ({
@@ -34,10 +39,11 @@ describe("DeliveryAttempts", () => {
           }),
         }),
       }),
-    } as unknown as RelayDb.RelayDb["Service"];
+    });
 
     return Effect.gen(function* () {
       const attempts = yield* DeliveryAttempts.DeliveryAttempts;
+
       const claimed = yield* attempts.claimSourceJob({
         userId: "user-1",
         environmentId: null,
@@ -60,7 +66,7 @@ describe("DeliveryAttempts", () => {
   });
 
   it.effect("reports in-flight source jobs while an active claim lease exists", () => {
-    const fakeDb = {
+    const fakeDb = fakeRelayDb({
       insert: () => ({
         values: () => ({
           onConflictDoNothing: () => ({
@@ -84,10 +90,11 @@ describe("DeliveryAttempts", () => {
           }),
         }),
       }),
-    } as unknown as RelayDb.RelayDb["Service"];
+    });
 
     return Effect.gen(function* () {
       const attempts = yield* DeliveryAttempts.DeliveryAttempts;
+
       const claimed = yield* attempts.claimSourceJob({
         userId: "user-1",
         environmentId: null,
@@ -110,8 +117,9 @@ describe("DeliveryAttempts", () => {
   });
 
   it.effect("reclaims source jobs after the claim lease expires", () => {
-    const updatedValues: Array<Record<string, unknown>> = [];
-    const fakeDb = {
+    const updatedValues: Array<DeliveryAttemptUpdateValues> = [];
+
+    const fakeDb = fakeRelayDb({
       insert: () => ({
         values: () => ({
           onConflictDoNothing: () => ({
@@ -136,8 +144,9 @@ describe("DeliveryAttempts", () => {
         }),
       }),
       update: () => ({
-        set: (values: Record<string, unknown>) => {
+        set: (values: DeliveryAttemptUpdateValues) => {
           updatedValues.push(values);
+
           return {
             where: () => ({
               returning: () => Effect.succeed([{ id: "attempt-1" }]),
@@ -145,10 +154,11 @@ describe("DeliveryAttempts", () => {
           };
         },
       }),
-    } as unknown as RelayDb.RelayDb["Service"];
+    });
 
     return Effect.gen(function* () {
       const attempts = yield* DeliveryAttempts.DeliveryAttempts;
+
       const claimed = yield* attempts.claimSourceJob({
         userId: "user-1",
         environmentId: null,
@@ -173,17 +183,20 @@ describe("DeliveryAttempts", () => {
 
   const pruneWith = (batches: ReadonlyArray<number>) => {
     const deleteCalls: number[] = [];
-    const fakeDb = {
+
+    const fakeDb = fakeRelayDb({
       delete: () => ({
         where: () => ({
           returning: () => {
             const size = batches[deleteCalls.length] ?? 0;
             deleteCalls.push(size);
+
             return Effect.succeed(Array.from({ length: size }, (_, index) => ({ id: `${index}` })));
           },
         }),
       }),
-    } as unknown as RelayDb.RelayDb["Service"];
+    });
+
     const run = DeliveryAttempts.DeliveryAttempts.pipe(
       Effect.flatMap((attempts) => attempts.pruneExpired),
       Effect.provide(
@@ -193,12 +206,14 @@ describe("DeliveryAttempts", () => {
         ),
       ),
     );
+
     return { run, deleteCalls };
   };
 
   it.effect("stops pruning once a batch comes back short", () => {
     const full = DeliveryAttempts.DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE;
     const { run, deleteCalls } = pruneWith([full, 12]);
+
     return Effect.gen(function* () {
       expect(yield* run).toBe(full + 12);
       expect(deleteCalls).toEqual([full, 12]);
@@ -208,6 +223,7 @@ describe("DeliveryAttempts", () => {
   it.effect("caps each run at the batch limit while a backlog remains", () => {
     const full = DeliveryAttempts.DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE;
     const { run, deleteCalls } = pruneWith(Array.from({ length: 10 }, () => full));
+
     return Effect.gen(function* () {
       expect(yield* run).toBe(full * DeliveryAttempts.DELIVERY_ATTEMPT_PRUNE_MAX_BATCHES);
       expect(deleteCalls).toHaveLength(DeliveryAttempts.DELIVERY_ATTEMPT_PRUNE_MAX_BATCHES);
@@ -222,6 +238,7 @@ describe("DeliveryAttempts", () => {
         Effect.succeed(Redacted.make("postgres://relay:relay@127.0.0.1:1/relay")),
         { client: { prepare: false } },
       );
+
       const error = yield* DeliveryAttempts.DeliveryAttempts.pipe(
         Effect.flatMap((attempts) => attempts.pruneExpired),
         Effect.provide(
@@ -232,6 +249,8 @@ describe("DeliveryAttempts", () => {
         ),
         Effect.flip,
       );
+
+      // SAFETY: Drizzle wraps failed queries in DrizzleQueryError, which carries the rendered SQL.
       expect((error.cause as { readonly query: string }).query).toMatch(
         /"relay_delivery_attempts"\."id" in \(select "id" from "relay_delivery_attempts" where "relay_delivery_attempts"\."created_at" < \$1 limit \$2\)/,
       );

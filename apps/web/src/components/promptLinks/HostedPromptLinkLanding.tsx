@@ -39,10 +39,14 @@ function summarize(
     title: resolve(msg("Open this prompt")),
     description: resolve(msg("It opens as a draft. Nothing runs until you press Send.")),
   };
+
   const url = new URL(appPath, window.location.origin);
+
   if (url.pathname !== "/new") {
     const prompt = parseThreadLinkPrompt(url.search, resolve);
+
     if (!prompt.ok) return prompt;
+
     return {
       ok: true,
       value:
@@ -62,10 +66,14 @@ function summarize(
             },
     };
   }
+
   const link = parseNewThreadLink(url.search, resolve);
+
   if (!link.ok) return link;
+
   if (link.value.kind === "pull-request") {
     const { owner, name, number } = link.value.pullRequest;
+
     return {
       ok: true,
       value: {
@@ -77,7 +85,9 @@ function summarize(
       },
     };
   }
+
   const { repository, provider, model } = link.value;
+
   return {
     ok: true,
     value: {
@@ -104,16 +114,21 @@ export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
   const { environments, isReady } = useEnvironments();
   const [opener, setOpener] = useLocalStorage(OPENER_STORAGE_KEY, null, Opener);
   const [continuedHref, setContinuedHref] = useState<string | null>(null);
+
   const appPath =
     enabled && isHostedStaticApp()
       ? promptLinkAppPath(new URL(href, window.location.origin).href, window.location.origin)
       : null;
+
   if (appPath === null || continuedHref === href) return null;
   const canContinue = isReady && environments.length > 0;
+
   if (opener === "browser") {
     if (canContinue) return null;
+
     if (!isReady) return <></>;
   }
+
   return (
     <HostedPromptLinkLanding
       appPath={appPath}
@@ -121,6 +136,7 @@ export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
       openInAppRemembered={opener === "app"}
       onChoose={(choice, remember) => {
         if (remember) setOpener(choice);
+
         if (choice === "browser") setContinuedHref(href);
       }}
     />
@@ -162,6 +178,7 @@ function HostedPromptLinkLanding({
   }
 
   const { title, description, prompt, details } = summary.value;
+
   return (
     <StandalonePage>
       <StandalonePageHeader title={title} description={description} />

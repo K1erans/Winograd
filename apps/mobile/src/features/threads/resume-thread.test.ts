@@ -10,12 +10,15 @@ const failure = AsyncResult.failure(Cause.fail(new Error("not connected")));
 
 function setup(options: { readonly startTurnFails?: boolean } = {}) {
   const calls: Array<{ readonly command: string; readonly input: unknown }> = [];
+
   const record =
     (command: string, fails = false) =>
     async (request: { readonly input: unknown }) => {
       calls.push({ command, input: request.input });
+
       return fails ? failure : AsyncResult.success(undefined);
     };
+
   const base = {
     thread: {
       environmentId: EnvironmentId.make("env"),
@@ -33,6 +36,7 @@ function setup(options: { readonly startTurnFails?: boolean } = {}) {
     startTurn: record("startTurn", options.startTurnFails),
     resumeQueue: record("resumeQueue"),
   } as const;
+
   return { calls, base };
 }
 

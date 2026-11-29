@@ -181,6 +181,7 @@ describe("closeNonPrivateNetworkConnections", () => {
         ),
       );
       const sockets = Array.from({ length: 1000 }, () => new NodeNet.Socket());
+
       for (const socket of sockets) server.emit("connection", socket);
       yield* TestClock.adjust("1 minute");
       server.emit("connection", new NodeNet.Socket());
@@ -196,6 +197,7 @@ describe("headlessServeOutput", () => {
   const output = (serviceManaged: boolean) =>
     Effect.gen(function* () {
       let issued = 0;
+
       const text = yield* headlessServeOutput({ serviceManaged }).pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -203,6 +205,7 @@ describe("headlessServeOutput", () => {
               issueStartupPairingCredential: () =>
                 Effect.sync(() => {
                   issued += 1;
+
                   return {
                     id: "startup",
                     credential: "FIXTURECODE1",
@@ -219,6 +222,7 @@ describe("headlessServeOutput", () => {
           ),
         ),
       );
+
       return { text, issued };
     });
 

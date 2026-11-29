@@ -22,6 +22,7 @@ function supportKey(target: ItemSupportTarget): string {
 }
 
 function parseSupportKey(key: string): ItemSupportTarget {
+  // SAFETY: keys are only produced by supportKey, which stringifies an ItemSupportTarget.
   return JSON.parse(key) as ItemSupportTarget;
 }
 
@@ -29,12 +30,16 @@ const itemSupportAtomFamily = Atom.family((key: string) => {
   const target = parseSupportKey(key);
   const ref = scopeThreadRef(target.environmentId, target.threadId);
   let previous = EMPTY_V2_ITEM_SUPPORT;
+
   return Atom.make((get): V2ItemSupport => {
     const scoped = get(environmentThreadDetails.threadAtom(ref));
+
     if (scoped === null) return EMPTY_V2_ITEM_SUPPORT;
     const next = resolveV2ItemSupport(scoped.projection, target.itemId);
+
     if (v2ItemSupportEqual(previous, next)) return previous;
     previous = next;
+
     return next;
   }).pipe(Atom.withLabel(`mobile-v2-item-support:${key}`));
 });

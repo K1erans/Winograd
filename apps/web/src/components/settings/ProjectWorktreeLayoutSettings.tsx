@@ -20,6 +20,7 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { WORKTREE_LAYOUT_COMMAND_LABELS } from "../WorktreeLayoutApprovalDialogHost";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { Predicate } from "effect";
 
 const COMMAND_TITLES: Record<WorktreeLayoutCommandKind, string> = {
   create: msg("Create command"),
@@ -33,6 +34,7 @@ export function ProjectWorktreeLayoutSettings({
   members: ReadonlyArray<SidebarProjectGroupMember>;
 }) {
   const checkouts = members.filter((member) => !member.isScratch);
+
   return checkouts.map((member) => (
     <CheckoutWorktreeLayout
       key={member.physicalProjectKey}
@@ -53,26 +55,33 @@ function CheckoutWorktreeLayout({
   const m = useMessages();
   const environmentId = member.environmentId;
   const { environments } = useEnvironments();
+
   const isConnected =
     environments.find((entry) => entry.environmentId === environmentId)?.connection.phase ===
     "connected";
+
   const access = useFilesystemReadAccess(environmentId);
   const canApprove = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
+
   const policyDenial = managedCapabilityDenial(
     useManagedPolicy(environmentId),
     "worktreeLayoutCommands",
     m,
   );
+
   const query = useEnvironmentQuery(
     access.canReadFiles
       ? filesystemEnvironment.layoutCommands({ environmentId, input: { projectId: member.id } })
       : null,
   );
+
   const approve = useAtomCommand(filesystemEnvironment.approveLayoutCommands, {
     reportFailure: false,
   });
+
   const [savingKind, setSavingKind] = useState<WorktreeLayoutCommandKind | null>(null);
   const commands = query.data?.commands ?? [];
+
   // A failed first read is not a project without commands.
   if (query.data === null && query.error !== null) {
     return (
@@ -89,12 +98,14 @@ function CheckoutWorktreeLayout({
       </SettingsSection>
     );
   }
+
   // Most projects declare none, and then there is nothing to show.
   if (commands.length === 0) return null;
 
   // Approving sends the text on screen, so a file that changed since is not approved unseen.
   const save = async (command: WorktreeLayoutCommand, approved: boolean) => {
     setSavingKind(command.kind);
+
     const result = await approve({
       environmentId,
       input: {
@@ -102,15 +113,29 @@ function CheckoutWorktreeLayout({
         approvals: [{ kind: command.kind, command: approved ? command.command : null }],
       },
     });
+
     setSavingKind(null);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       const error = squashAtomCommandFailure(result);
-      toastManager.add({
-        type: "error",
-        title: approved ? gt("Could not approve the command") : gt("Could not revoke the approval"),
-        ...(error instanceof Error ? { description: error.message } : {}),
-      });
+      toastManager.add(
+        error instanceof Error
+          ? {
+              type: "error",
+              title: approved
+                ? gt("Could not approve the command")
+                : gt("Could not revoke the approval"),
+              description: error.message,
+            }
+          : {
+              type: "error",
+              title: approved
+                ? gt("Could not approve the command")
+                : gt("Could not revoke the approval"),
+            },
+      );
     }
+
     query.refresh();
   };
 

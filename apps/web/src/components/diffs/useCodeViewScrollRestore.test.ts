@@ -8,6 +8,7 @@ function viewer(scrollHeight: number, height = 500) {
   instance.getHeight = () => instance.height;
   instance.getScrollHeight = () => instance.scrollHeight;
   const scrolls: CodeViewScrollTarget[] = [];
+
   return {
     instance,
     scrolls,
@@ -25,6 +26,7 @@ function mount(
   const restore = createCodeViewScrollRestore();
   restore.update(scopeKey, settled, loadMore);
   restore.attach(view);
+
   return restore;
 }
 
@@ -47,9 +49,11 @@ describe("createCodeViewScrollRestore", () => {
 
     const loading = viewer(700);
     let batches = 0;
+
     const restore = mount("thread-c", loading, false, () => {
       batches += 1;
     });
+
     restore.onScroll(0, loading.instance);
     restore.flush();
     expect(loading.scrolls).toEqual([]);

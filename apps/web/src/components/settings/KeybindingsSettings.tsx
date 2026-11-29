@@ -103,9 +103,11 @@ import { keybindingSearchAnchorId, useSearchableSetting } from "./settingsSearch
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { Predicate } from "effect";
 
 function KeybindingPill({ shortcut }: { shortcut: KeybindingShortcut }) {
   const parts = formatShortcutKeyParts(shortcut);
+
   return (
     <KbdGroup>
       {parts.map((part, index) => (
@@ -125,6 +127,7 @@ function KeybindingsSearchInput({
   inputRef: RefObject<HTMLInputElement | null>;
 }) {
   const gt = useGT();
+
   return (
     <InputGroup className="min-w-0 basis-full **:[input]:h-9 sm:basis-0 sm:flex-1 sm:**:[input]:h-8">
       <InputGroupAddon>
@@ -142,6 +145,7 @@ function KeybindingsSearchInput({
           if (!isBareEscape(event) || event.nativeEvent.isComposing || event.keyCode === 229)
             return;
           event.preventDefault();
+
           if (query.length > 0 || event.repeat) {
             event.stopPropagation();
             onChange("");
@@ -162,6 +166,7 @@ function flattenWhenChildren(
   operator: BooleanOperator,
 ): KeybindingWhenNode[] {
   if (node.type !== operator) return [node];
+
   return [
     ...flattenWhenChildren(node.left, operator),
     ...flattenWhenChildren(node.right, operator),
@@ -173,7 +178,9 @@ function buildWhenExpressionGroup(
   operator: BooleanOperator,
 ): KeybindingWhenNode | undefined {
   const first = children[0];
+
   if (!first) return undefined;
+
   return children.slice(1).reduce<KeybindingWhenNode>(
     (left, right) => ({
       type: operator,
@@ -186,23 +193,29 @@ function buildWhenExpressionGroup(
 
 function conditionParts(node: KeybindingWhenNode): { identifier: string; negated: boolean } | null {
   if (node.type === "identifier") return { identifier: node.name, negated: false };
+
   if (node.type === "not" && node.node.type === "identifier") {
     return { identifier: node.node.name, negated: true };
   }
+
   return null;
 }
 
 function setConditionIdentifier(node: KeybindingWhenNode, identifier: string): KeybindingWhenNode {
   const parts = conditionParts(node);
+
   if (!parts) return node;
   const next: KeybindingWhenNode = { type: "identifier", name: identifier };
+
   return parts.negated ? { type: "not", node: next } : next;
 }
 
 function setConditionNegated(node: KeybindingWhenNode, negated: boolean): KeybindingWhenNode {
   const parts = conditionParts(node);
+
   if (!parts) return negated ? { type: "not", node } : node;
   const identifier: KeybindingWhenNode = { type: "identifier", name: parts.identifier };
+
   return negated ? { type: "not", node: identifier } : identifier;
 }
 
@@ -256,7 +269,9 @@ function UnknownWhenVariableWarning({
   focusable?: boolean;
 }) {
   const gt = useGT();
+
   if (identifiers.length === 0) return null;
+
   const label =
     identifiers.length === 1
       ? gt("Unknown condition: {condition}", { condition: identifiers[0] })
@@ -274,7 +289,9 @@ function UnknownWhenVariableWarning({
 
 function KeybindingConflictWarning({ labels }: { labels: ReadonlyArray<string> }) {
   const gt = useGT();
+
   if (labels.length === 0) return null;
+
   const description =
     labels.length === 1
       ? gt("Conflicts with {command}.", { command: labels[0] })
@@ -302,6 +319,7 @@ function WhenVariableSelect({
 }) {
   const gt = useGT();
   const selected = variables.find((option) => option === value);
+
   const options =
     selected || variables.some((option) => option === value) ? variables : [value, ...variables];
 
@@ -449,36 +467,48 @@ function WhenExpressionNodeEditor({
   const operator: BooleanOperator = node.type === "or" ? "or" : "and";
   const children = flattenWhenChildren(node, operator);
   const childKeyCounts = new Map<string, number>();
+
   const childEntries = children.map((child) => {
     const baseKey = `${child.type}-${whenAstToExpression(child)}`;
     const count = childKeyCounts.get(baseKey) ?? 0;
     childKeyCounts.set(baseKey, count + 1);
+
     return { child, key: count === 0 ? baseKey : `${baseKey}-${count}` };
   });
 
   const updateChild = (target: KeybindingWhenNode, next: KeybindingWhenNode) => {
     let didUpdate = false;
+
     const nextChildren = children.map((child) => {
       if (!didUpdate && child === target) {
         didUpdate = true;
+
         return next;
       }
+
       return child;
     });
+
     const nextNode = buildWhenExpressionGroup(nextChildren, operator);
+
     if (nextNode) onChange(nextNode);
   };
 
   const removeChild = (target: KeybindingWhenNode) => {
     let didRemove = false;
+
     const nextChildren = children.filter((child) => {
       if (!didRemove && child === target) {
         didRemove = true;
+
         return false;
       }
+
       return true;
     });
+
     const nextNode = buildWhenExpressionGroup(nextChildren, operator);
+
     if (nextNode) {
       onChange(nextNode);
     } else {
@@ -489,22 +519,27 @@ function WhenExpressionNodeEditor({
   const setOperator = (nextOperator: BooleanOperator) => {
     if (nextOperator === operator) return;
     const nextNode = buildWhenExpressionGroup(children, nextOperator);
+
     if (nextNode) onChange(nextNode);
   };
 
   const addCondition = () => {
     const nextNode = buildWhenExpressionGroup([...children, defaultWhenCondition()], operator);
+
     if (nextNode) onChange(nextNode);
   };
 
   const addGroup = () => {
     const nestedOperator: BooleanOperator = operator === "and" ? "or" : "and";
+
     const group: KeybindingWhenNode = {
       type: nestedOperator,
       left: defaultWhenCondition(),
       right: { type: "not", node: defaultWhenCondition() },
     };
+
     const nextNode = buildWhenExpressionGroup([...children, group], operator);
+
     if (nextNode) onChange(nextNode);
   };
 
@@ -516,7 +551,11 @@ function WhenExpressionNodeEditor({
       )}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <Select value={operator} onValueChange={(value) => setOperator(value as BooleanOperator)}>
+        <Select
+          value={operator}
+          // SAFETY: the select only offers BooleanOperator item values.
+          onValueChange={(value) => setOperator(value as BooleanOperator)}
+        >
           <SelectTrigger size="compact" className="w-24">
             <SelectValue />
           </SelectTrigger>
@@ -599,6 +638,7 @@ function WhenExpressionBuilder({
     setExpressionDraft(nextExpression);
     const nextResult = parseWhenExpressionDraft(nextExpression, m);
     onValidityChange?.(nextResult.ok);
+
     if (nextResult.ok) {
       onChange(nextResult.value);
     }
@@ -613,17 +653,22 @@ function WhenExpressionBuilder({
   const addRootCondition = () => {
     if (!value) {
       updateExpressionValue(defaultWhenCondition());
+
       return;
     }
+
     updateExpressionValue({ type: "and", left: value, right: defaultWhenCondition() });
   };
 
   const addRootGroup = () => {
     const group = defaultWhenGroup("or");
+
     if (!value) {
       updateExpressionValue(group);
+
       return;
     }
+
     updateExpressionValue({ type: "and", left: value, right: group });
   };
 
@@ -728,11 +773,9 @@ function keybindingRowDraftReducer(
 }
 
 function rowKeybindingTarget(row: KeybindingRow): ServerRemoveKeybindingInput {
-  return {
-    command: row.command,
-    key: row.key,
-    ...(row.when.trim().length > 0 ? { when: row.when } : {}),
-  };
+  return row.when.trim().length > 0
+    ? { command: row.command, key: row.key, when: row.when }
+    : { command: row.command, key: row.key };
 }
 
 // Esc with a modifier is not a cancel.
@@ -757,6 +800,7 @@ function useKeybindingRowEditor({
   const { keyDraft, whenDraft, isRecording, isWhenDraftValid } = draft;
   const whenDraftExpression = whenAstToExpression(whenDraft);
   const isDirty = keyDraft !== row.key || whenDraftExpression !== row.when;
+
   const conflictLabels = keybindingConflictLabels(
     allRows,
     {
@@ -770,13 +814,15 @@ function useKeybindingRowEditor({
 
   // Giving an unassigned row a shortcut brings back its default condition.
   const setKeyDraft = (next: string, patch: Partial<KeybindingRowDraftState> = {}) =>
-    setDraft({
-      ...patch,
-      keyDraft: next,
-      ...(row.isUnassigned && whenDraftExpression === "false"
-        ? { whenDraft: parseKeybindingWhenExpression(row.defaultWhen) ?? undefined }
-        : {}),
-    });
+    setDraft(
+      row.isUnassigned && whenDraftExpression === "false"
+        ? {
+            ...patch,
+            keyDraft: next,
+            whenDraft: parseKeybindingWhenExpression(row.defaultWhen) ?? undefined,
+          }
+        : { ...patch, keyDraft: next },
+    );
 
   const save = () => {
     onSave({
@@ -790,27 +836,35 @@ function useKeybindingRowEditor({
   const captureKeybinding = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Tab" && !isRecording) return;
     event.preventDefault();
+
     // An unhandled Escape closes the settings page.
     if (event.key === "Escape") event.stopPropagation();
+
     if (isBareEscape(event)) {
       const field = event.currentTarget;
       flushSync(() =>
-        setDraft({
-          keyDraft: row.key,
-          isRecording: false,
-          ...(row.isUnassigned && whenDraftExpression === row.defaultWhen
-            ? { whenDraft: parseKeybindingWhenExpression(row.when) ?? undefined }
-            : {}),
-        }),
+        setDraft(
+          row.isUnassigned && whenDraftExpression === row.defaultWhen
+            ? {
+                keyDraft: row.key,
+                isRecording: false,
+                whenDraft: parseKeybindingWhenExpression(row.when) ?? undefined,
+              }
+            : { keyDraft: row.key, isRecording: false },
+        ),
       );
+
       // The field may unmount for the pill; focus would otherwise drop to the page.
       if (pillRef.current) pillRef.current.focus();
       else field.blur();
+
       return;
     }
+
     const next = keybindingFromKeyboardEvent(event.nativeEvent, navigator.platform, {
       layoutCharacter: true,
     });
+
     if (!next) return;
     setKeyDraft(next, { isRecording: false });
   };
@@ -870,6 +924,7 @@ function KeybindingKeyControl({
     captureKeybinding,
     pillRef,
   } = editor;
+
   const gt = useGT();
   const m = useMessages();
   const showPill = !isRecording && keyDraft === row.key && row.key.length > 0 && !isDirty;
@@ -946,6 +1001,7 @@ function WhenClauseControl({
 }) {
   // Closing unmounts the builder, which drops an unparsed draft and keeps the last valid value.
   const gt = useGT();
+
   const handleOpenChange = (open: boolean) => {
     if (!open) onValidityChange(true);
   };
@@ -1035,7 +1091,9 @@ function KeybindingRowMenu({
 
 function KeybindingSourceBadge({ source }: { source: KeybindingRow["source"] }) {
   const gt = useGT();
+
   if (source === "Default") return null;
+
   return (
     <Badge variant="outline" size="sm">
       {source === "Custom"
@@ -1047,6 +1105,7 @@ function KeybindingSourceBadge({ source }: { source: KeybindingRow["source"] }) 
 
 function KeybindingRowTitle({ row }: { row: KeybindingRow }) {
   const m = useMessages();
+
   return (
     <SharedTooltipTrigger render={<span className="flex items-center gap-2" />} label={row.command}>
       {commandLabel(row.command, m)}
@@ -1066,6 +1125,7 @@ function KeybindingRowWhen({
 }) {
   const gt = useGT();
   const m = useMessages();
+
   return (
     <span className="flex h-6 items-center gap-1.5">
       <span className="text-xs leading-none text-muted-foreground/70">
@@ -1100,6 +1160,7 @@ function KeybindingHoverRowMenu(props: {
 function KeybindingSettingsRow(props: KeybindingRowProps) {
   const { row, isSaving, anchorId, allRows, variables, onSave, onReset, onUnassign, onRemove } =
     props;
+
   const editor = useKeybindingRowEditor({ row, allRows, onSave });
 
   return (
@@ -1145,14 +1206,17 @@ function useNewKeybindingDraft({
 }) {
   const m = useMessages();
   const [commandDraft, setCommandDraft] = useState<KeybindingCommand | "">("");
+
   const [draft, setDraft] = useReducer(keybindingRowDraftReducer, {
     keyDraft: "",
     whenDraft: undefined,
     isRecording: false,
     isWhenDraftValid: true,
   });
+
   const { keyDraft, whenDraft, isRecording, isWhenDraftValid } = draft;
   const whenDraftExpression = whenAstToExpression(whenDraft);
+
   const conflictLabels = keybindingConflictLabels(
     allRows,
     {
@@ -1163,31 +1227,37 @@ function useNewKeybindingDraft({
     navigator.platform,
     m,
   );
+
   const commandLabelText = commandDraft ? commandLabel(commandDraft, m) : null;
   const canSave = Boolean(commandDraft) && keyDraft.trim().length > 0 && isWhenDraftValid;
 
   const save = () => {
     if (!commandDraft) return;
-    onSave({
-      command: commandDraft,
-      key: keyDraft,
-      ...(whenDraftExpression.trim().length > 0 ? { when: whenDraftExpression } : {}),
-    });
+    onSave(
+      whenDraftExpression.trim().length > 0
+        ? { command: commandDraft, key: keyDraft, when: whenDraftExpression }
+        : { command: commandDraft, key: keyDraft },
+    );
   };
 
   const captureKeybinding = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Tab" && !isRecording) return;
     event.preventDefault();
+
     // An unhandled Escape closes the settings page.
     if (event.key === "Escape") event.stopPropagation();
+
     if (isBareEscape(event)) {
       setDraft({ keyDraft: "", isRecording: false });
       event.currentTarget.blur();
+
       return;
     }
+
     const next = keybindingFromKeyboardEvent(event.nativeEvent, navigator.platform, {
       layoutCharacter: true,
     });
+
     if (!next) return;
     setDraft({ keyDraft: next, isRecording: false });
   };
@@ -1232,10 +1302,12 @@ function NewKeybindingCommandSelect({
 }) {
   const gt = useGT();
   const m = useMessages();
+
   const shortcutsByCommand = new Map<
     KeybindingCommand,
     Array<{ id: string; label: string; when: string }>
   >();
+
   for (const row of allRows) {
     for (const label of row.previewLabels) {
       const shortcuts = shortcutsByCommand.get(row.command) ?? [];
@@ -1243,6 +1315,7 @@ function NewKeybindingCommandSelect({
       shortcutsByCommand.set(row.command, shortcuts);
     }
   }
+
   return (
     <Combobox
       items={commandOptions}
@@ -1272,6 +1345,7 @@ function NewKeybindingCommandSelect({
         <ComboboxList>
           {(command: KeybindingCommandOption) => {
             const shortcuts = shortcutsByCommand.get(command);
+
             return (
               <ComboboxItem key={command} value={command}>
                 <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
@@ -1305,6 +1379,7 @@ function NewKeybindingKeyInput({
   className?: string | undefined;
 }) {
   const gt = useGT();
+
   return (
     <Input
       data-keybinding-capture=""
@@ -1335,6 +1410,7 @@ function NewKeybindingWhen({
   variables: ReadonlyArray<WhenVariableOption>;
 }) {
   const gt = useGT();
+
   return (
     <WhenClauseControl
       editLabel={
@@ -1359,6 +1435,7 @@ function NewKeybindingCancelIcon({
   onCancel: () => void;
 }) {
   const gt = useGT();
+
   return (
     <SharedTooltipTrigger
       render={
@@ -1428,6 +1505,7 @@ interface KeybindingsGroupsProps extends KeybindingRowActions {
 function KeybindingsGroups(props: KeybindingsGroupsProps) {
   const { groups, anchorIds, savingCommand, ...rowActions } = props;
   const m = useMessages();
+
   return groups.map((group) => (
     <SettingsSection key={group.id} id={`keybindings-${group.id}`} title={m(group.title)}>
       {group.rows.map((row) => (
@@ -1447,12 +1525,12 @@ function KeybindingsGroupsSkeleton() {
   return (
     <>
       <div aria-hidden className="space-y-2.5">
-        <Skeleton shape="pill" className="h-3 w-24" />
-        <Skeleton shape="card" className="h-96" />
+        <Skeleton variant="pill" className="h-3 w-24" />
+        <Skeleton variant="card" className="h-96" />
       </div>
       <div aria-hidden className="space-y-2.5">
-        <Skeleton shape="pill" className="h-3 w-24" />
-        <Skeleton shape="card" className="h-72" />
+        <Skeleton variant="pill" className="h-3 w-24" />
+        <Skeleton variant="card" className="h-72" />
       </div>
     </>
   );
@@ -1460,9 +1538,11 @@ function KeybindingsGroupsSkeleton() {
 
 function BrowserKeybindingNotice() {
   const gt = useGT();
+
   const message = gt(
     "The browser may claim some shortcuts first. The desktop app receives them all.",
   );
+
   return (
     <Tooltip>
       <TooltipTrigger
@@ -1483,11 +1563,13 @@ function BrowserKeybindingNotice() {
 function keybindingAnchorIds(rows: ReturnType<typeof buildKeybindingRows>) {
   const ids = new Map<string, string>();
   const seen = new Set<KeybindingCommand>();
+
   for (const row of rows) {
     if (seen.has(row.command)) continue;
     seen.add(row.command);
     ids.set(row.id, keybindingSearchAnchorId(row.command));
   }
+
   return ids;
 }
 
@@ -1497,6 +1579,7 @@ function useKeybindingCatalog() {
   const serverKeybindings = useSettingsScope().environment?.serverConfig?.keybindings;
   const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
   const m = useMessages();
+
   return {
     commandOptions: buildKeybindingCommandOptions(merged, m),
     allRows: buildKeybindingRows(merged, navigator.platform, sendShortcut, m),
@@ -1508,26 +1591,34 @@ export function KeybindingsSettingsPanel() {
   const gt = useGT();
   const m = useMessages();
   const { environment: primaryEnvironment, connectedEnvironments } = useSettingsScope();
+
   const canOpenKeybindingsFile = useEnvironmentScope(
     primaryEnvironment?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
+
   const writableIds = useEnvironmentsWithScope(connectedEnvironments, AuthSettingsWriteScope);
+
   const canWriteSettings =
     connectedEnvironments.length > 0 &&
     connectedEnvironments.every((target) => writableIds.has(target.environmentId));
+
   const keybindingsConfigPath = primaryEnvironment?.serverConfig?.keybindingsConfigPath ?? null;
   const availableEditors = primaryEnvironment?.serverConfig?.availableEditors ?? [];
+
   const upsertKeybinding = useAtomCommand(serverEnvironment.upsertKeybinding, {
     reportFailure: false,
   });
+
   const removeKeybindingMutation = useAtomCommand(serverEnvironment.removeKeybinding, {
     reportFailure: false,
   });
+
   const openInPreferredEditor = useOpenInPreferredEditor(
     primaryEnvironment?.environmentId ?? null,
     availableEditors,
   );
+
   const [query, setQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [savingCommand, setSavingCommand] = useState<KeybindingCommand | null>(null);
@@ -1537,8 +1628,10 @@ export function KeybindingsSettingsPanel() {
 
   if (searchTargetId !== handledSearchTargetId) {
     setHandledSearchTargetId(searchTargetId);
+
     if (searchTargetId.startsWith("keybinding-")) setQuery("");
   }
+
   const whenVariables = buildWhenVariableOptions();
   const { commandOptions, allRows } = useKeybindingCatalog();
   const rows = filterKeybindingRows(allRows, query, m);
@@ -1557,9 +1650,11 @@ export function KeybindingsSettingsPanel() {
       return;
     void (async () => {
       const result = await openInPreferredEditor(keybindingsConfigPath);
-      if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+
+      if (Predicate.isTagged(result, "Success") || isAtomCommandInterrupted(result)) {
         return;
       }
+
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         title: gt("Unable to open keybindings file"),
@@ -1581,24 +1676,32 @@ export function KeybindingsSettingsPanel() {
     )
       return;
     setSavingCommand(input.command);
-    const payload: ServerUpsertKeybindingInput = {
+
+    let payload: ServerUpsertKeybindingInput = {
       command: input.command,
       key: input.key.trim(),
-      ...(input.when?.trim() ? { when: input.when.trim() } : {}),
-      ...(input.replace ? { replace: input.replace } : {}),
     };
+
+    if (input.when?.trim()) payload = { ...payload, when: input.when.trim() };
+
+    if (input.replace) payload = { ...payload, replace: input.replace };
+
     void (async () => {
       const results = await Promise.all(
         connectedEnvironments.map((target) =>
           upsertKeybinding({ environmentId: target.environmentId, input: payload }),
         ),
       );
+
       setSavingCommand(null);
-      const failed = results.find((result) => result._tag === "Failure");
+      const failed = results.find((result) => Predicate.isTagged(result, "Failure"));
+
       if (!failed) {
         setIsAddingBinding(false);
+
         return;
       }
+
       if (!isAtomCommandInterrupted(failed)) {
         const error = squashAtomCommandFailure(failed);
         toastManager.add({
@@ -1631,8 +1734,10 @@ export function KeybindingsSettingsPanel() {
           }),
         ),
       );
+
       setSavingCommand(null);
-      const result = results.find((entry) => entry._tag === "Failure") ?? results[0];
+      const result = results.find((entry) => Predicate.isTagged(entry, "Failure")) ?? results[0];
+
       if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add({
@@ -1663,11 +1768,10 @@ export function KeybindingsSettingsPanel() {
       command: row.command,
       key: row.defaultKey,
       when: row.defaultWhen.trim().length > 0 ? row.defaultWhen : undefined,
-      replace: {
-        command: row.command,
-        key: row.key,
-        ...(row.when.trim().length > 0 ? { when: row.when } : {}),
-      },
+      replace:
+        row.when.trim().length > 0
+          ? { command: row.command, key: row.key, when: row.when }
+          : { command: row.command, key: row.key },
     });
   };
 

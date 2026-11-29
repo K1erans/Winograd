@@ -20,6 +20,7 @@ import {
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import type { MediaActionSource } from "../media/MediaActions";
 import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
+import { Predicate } from "effect";
 
 export interface ExpandedImageItem {
   src: string | null;
@@ -58,54 +59,63 @@ export async function resolveMarkdownMediaPreview(input: {
     workspaceRoot: input.cwd,
     resolvedFilePath: input.resolvedFilePath,
   });
+
   if (media === null) return null;
   const { kind, name, reference } = media;
   const relativePath = reference?.kind === "file" ? reference.relativePath : undefined;
 
   let src: string;
   let asset: MediaActionSource["asset"];
+
   if (media.access === "direct") {
     src = resolveProtocolRelativeMediaUrl(media.uri);
   } else {
     if (media.access === "unavailable" || !input.threadRef || !input.httpBaseUrl) {
       throw new Error(m(msg("Reconnect to this environment and open the media again.")));
     }
+
     asset = { environmentId: input.threadRef.environmentId, resource: media.resource };
+
     const result = await input.createAssetUrl({
       environmentId: asset.environmentId,
       input: { resource: asset.resource },
     });
-    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+
+    if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
     const assetUrl = resolveAssetUrl(input.httpBaseUrl, result.value.relativeUrl);
+
     if (assetUrl === null) {
       throw new Error(m(msg("The environment returned an invalid media URL.")));
     }
+
     src = assetUrl + media.srcFragment;
   }
-  return {
-    images: [
-      {
-        src,
-        name,
-        ...(kind === "video" ? { type: "video", autoPlay: false } : {}),
-        ...(media.access === "direct" && resolveExternalWebLinkHost(media.uri) !== null
-          ? { originalUrl: media.uri }
-          : {}),
-        ...(media.srcFragment ? { srcFragment: media.srcFragment } : {}),
-        actionsSource: {
-          kind,
-          name,
-          src,
-          ...(reference ? { reference } : {}),
-          ...(asset ? { asset } : {}),
-          ...(relativePath && input.onOpenFile
-            ? { onOpenFile: () => input.onOpenFile?.(relativePath) }
-            : {}),
-        },
-      },
-    ],
-    index: 0,
-  };
+
+  const image: ExpandedImageItem = { src, name };
+
+  if (kind === "video") {
+    image.type = "video";
+    image.autoPlay = false;
+  }
+
+  if (media.access === "direct" && resolveExternalWebLinkHost(media.uri) !== null) {
+    image.originalUrl = media.uri;
+  }
+
+  if (media.srcFragment) image.srcFragment = media.srcFragment;
+  let actionsSource: MediaActionSource = { kind, name, src };
+
+  if (reference) actionsSource = { ...actionsSource, reference };
+
+  if (asset) actionsSource = { ...actionsSource, asset };
+
+  if (relativePath && input.onOpenFile) {
+    actionsSource = { ...actionsSource, onOpenFile: () => input.onOpenFile?.(relativePath) };
+  }
+
+  image.actionsSource = actionsSource;
+
+  return { images: [image], index: 0 };
 }
 
 export function buildAttachmentVideoAsset(
@@ -129,23 +139,23 @@ export function buildAttachmentVideoPreview(
 ): ExpandedImagePreview | null {
   if (!isVideoAttachment(attachment)) return null;
   const src = attachment.previewUrl ?? null;
+
   const asset =
     attachment.downloadable === false
       ? undefined
       : buildAttachmentVideoAsset(environmentId, attachment);
+
   if (src === null && asset === undefined) return null;
+
   return {
     images: [
       {
         src,
         name: attachment.name,
         type: "video",
-        actionsSource: {
-          kind: "video",
-          name: attachment.name,
-          src,
-          ...(asset ? { asset } : {}),
-        },
+        actionsSource: asset
+          ? { kind: "video", name: attachment.name, src, asset }
+          : { kind: "video", name: attachment.name, src },
       },
     ],
     index: 0,
@@ -155,12 +165,14 @@ export function buildAttachmentVideoPreview(
 export function expandedImageKey(preview: ExpandedImagePreview): string {
   const item = preview.images[preview.index];
   const asset = item?.actionsSource?.asset;
+
   return `${item?.src ?? (asset ? JSON.stringify([asset.environmentId, asset.resource]) : "image")}:${preview.index}`;
 }
 
 export function attachVideoThumbnail(video: HTMLVideoElement, file: File): () => void {
   const url = URL.createObjectURL(file);
   video.src = url;
+
   return () => URL.revokeObjectURL(url);
 }
 
@@ -170,6 +182,7 @@ export function buildExpandedImagePreview(
   onCopySnapshot?: (id: string) => Promise<void>,
 ): ExpandedImagePreview | null {
   const selected = images.find((image) => image.id === selectedImageId);
+
   if (selected?.type === "file" && selected.file && isVideoAttachment(selected)) {
     return {
       images: [
@@ -183,6 +196,7 @@ export function buildExpandedImagePreview(
       index: 0,
     };
   }
+
   const previewableImages = images.flatMap((image) =>
     image.type === "image" && image.previewUrl
       ? [
@@ -196,25 +210,29 @@ export function buildExpandedImagePreview(
         ]
       : [],
   );
+
   if (previewableImages.length === 0) {
     return null;
   }
+
   const selectedIndex = previewableImages.findIndex((image) => image.id === selectedImageId);
+
   if (selectedIndex < 0) {
     return null;
   }
+
   return {
-    images: previewableImages.map((image) => ({
-      src: image.src,
-      name: image.name,
-      mimeType: image.mimeType,
-      ...(image.source?.kind === "snap-shot"
+    images: previewableImages.map((image) =>
+      image.source?.kind === "snap-shot"
         ? {
+            src: image.src,
+            name: image.name,
+            mimeType: image.mimeType,
             source: image.source,
             onCopySnapshot: onCopySnapshot ? () => onCopySnapshot(image.id) : undefined,
           }
-        : {}),
-    })),
+        : { src: image.src, name: image.name, mimeType: image.mimeType },
+    ),
     index: selectedIndex,
   };
 }

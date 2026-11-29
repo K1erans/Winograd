@@ -86,6 +86,7 @@ export function V2LifecycleRow(props: {
 }) {
   const { item } = props;
   const gt = useGT();
+
   if (item.type === "run_interrupt_result") {
     return (
       <TimelineSystemDivider
@@ -96,6 +97,7 @@ export function V2LifecycleRow(props: {
       />
     );
   }
+
   if (item.type === "handoff") {
     return (
       <EnvironmentHandoffRow
@@ -105,8 +107,10 @@ export function V2LifecycleRow(props: {
       />
     );
   }
+
   if (item.type === "fork") {
     const relatedThreadId = item.source.type === "run" ? item.source.threadId : item.targetThreadId;
+
     return (
       <TimelineSystemDivider
         label={
@@ -118,6 +122,7 @@ export function V2LifecycleRow(props: {
       />
     );
   }
+
   if (item.type === "thread_created") {
     if (props.resourceSummary) {
       return (
@@ -146,6 +151,7 @@ export function V2LifecycleRow(props: {
         </div>
       );
     }
+
     return (
       <WorkLogRow
         data-v2-item-type={item.type}
@@ -174,6 +180,7 @@ export function V2LifecycleRow(props: {
       />
     );
   }
+
   if (item.type === "subagent") {
     return (
       <SubagentTimelineLink
@@ -194,6 +201,7 @@ export function V2LifecycleRow(props: {
       />
     );
   }
+
   return null;
 }
 
@@ -311,38 +319,48 @@ export function EnvironmentSubagentAvatar({
   const providerEnvironmentId = remote?.environmentId ?? environmentId;
   const providersAtom = serverEnvironment.providersValueAtom(providerEnvironmentId);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(providerEnvironmentId));
+
   const entries = (providers: ReadonlyArray<ServerProvider> | null | undefined) => {
     const derived = deriveProviderInstanceEntries(providers ?? []);
+
     return settings ? brandProviderInstanceEntries(derived, settings) : derived;
   };
+
   const providerDriver = useAtomValue(
     providersAtom,
     (providers) =>
       providers?.find((provider) => provider.instanceId === providerInstanceId)?.driver,
   );
+
   const displayName = useAtomValue(
     providersAtom,
     (providers) =>
       entries(providers).find((entry) => entry.instanceId === providerInstanceId)?.displayName,
   );
+
   const accentColor = useAtomValue(
     providersAtom,
     (providers) =>
       entries(providers).find((entry) => entry.instanceId === providerInstanceId)?.accentColor,
   );
+
   const showBadge = useAtomValue(providersAtom, (providers) => {
     const all = entries(providers);
     const entry = all.find((candidate) => candidate.instanceId === providerInstanceId);
+
     return entry !== undefined && shouldShowInstanceBadge(entry, all);
   });
+
   const anyInstanceBadge = useAtomValue(providersAtom, (providers) =>
     hasInstanceBadge(entries(providers)),
   );
+
   const iconUrl = useAtomValue(
     providersAtom,
     (providers) =>
       providers?.find((provider) => provider.instanceId === providerInstanceId)?.iconUrl,
   );
+
   return (
     <SubagentAvatar
       {...props}
@@ -391,6 +409,7 @@ export function SubagentNotificationLink(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+
   // Follow-up tasks share a child conversation; this notice reports a particular task result.
   const agent = useAtomValue(
     environmentThreadDetails.threadAtom(props.parentRef),
@@ -401,10 +420,13 @@ export function SubagentNotificationLink(props: {
           : props.taskIds.includes(agent.id),
       ) ?? null,
   );
+
   if (agent === null) return props.fallback;
+
   const resumed =
     NOTIFICATION_OUTCOME_STATUS[props.outcome] !== null &&
     subagentResumedSince(agent, props.createdAt);
+
   return (
     <SubagentTimelineLink
       parentRef={props.parentRef}
@@ -463,6 +485,7 @@ function SubagentTimelineLink(props: {
     environmentThreadDetails.threadAtom(props.parentRef),
     (thread) => thread?.projection.subagents.find((agent) => agent.id === props.subagentId) ?? null,
   );
+
   const remote = props.remote ?? agent?.remoteChild;
   const gt = useGT();
   const m = useMessages();
@@ -471,11 +494,13 @@ function SubagentTimelineLink(props: {
   const remoteOpener = useLinkedThreadOpener(props.parentRef, remote, props.title);
   const trigger = useSideThreadTrigger();
   const canOpen = use(SideThreadsOpenContext);
+
   const open = !canOpen
     ? null
     : threadId !== null
       ? (intent: SideThreadOpenIntent) => props.onOpenThread(threadId, undefined, intent)
       : (remoteOpener?.open ?? null);
+
   // A task on a connected linked environment opens there, on the main screen only.
   const panel = threadId !== null || remoteOpener?.mode === "linked";
   const liveStatus = agent?.status ?? props.status;
@@ -487,11 +512,13 @@ function SubagentTimelineLink(props: {
   const rawDetail = settled ? result || progress : progress || result;
   const detail = subagentCardDetail(rawDetail);
   const failed = status === "failed";
+
   const timing = {
     status: liveStatus,
     startedAt: isoOrNull(agent?.startedAt ?? props.startedAt),
     completedAt: isoOrNull(agent?.completedAt ?? props.completedAt),
   };
+
   const content = (
     <>
       <EnvironmentSubagentAvatar
@@ -545,8 +572,10 @@ function SubagentTimelineLink(props: {
       ) : null}
     </>
   );
+
   const className =
     "group/subagent flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left";
+
   return (
     <Tooltip>
       <TooltipTrigger
@@ -596,17 +625,23 @@ function SubagentTimelineTooltip(
   },
 ) {
   const environmentId = props.parentRef.environmentId;
+
   // Read providers only in the open popup to avoid per-row subscriptions.
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
+
   const parent = useThreadShell(props.parentRef)?.source;
+
   const child = useThreadShell(
     props.threadId ? scopeThreadRef(environmentId, props.threadId) : null,
   )?.source;
+
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
   );
+
   const childProject = useProject(child ? scopeProjectRef(environmentId, child.projectId) : null);
+
   return (
     <SubagentTooltipContent
       title={formatSubagentDisplayTitle(child?.title ?? props.title)}
@@ -639,12 +674,14 @@ function EnvironmentHandoffRow({
 }) {
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
+
   return <HandoffRow {...props} environmentId={environmentId} providers={providers} />;
 }
 
 /** Marks where `/clear` or an automation started a new provider session in this thread. */
 export function FreshSessionRow() {
   const gt = useGT();
+
   return <TimelineSystemDivider label={gt("New session")} icon={EraserIcon} />;
 }
 
@@ -656,15 +693,21 @@ export function ModelSwitchRow(props: {
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ??
     EMPTY_SERVER_PROVIDERS;
+
   const change = resolveModelSwitchChange(props.modelSwitch, providers);
+
   if (change === null) return null;
+
   const describe = (selection: ModelSelection, effort: string | undefined) => {
     const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
     const model = provider?.models.find((candidate) => candidate.slug === selection.model);
     const modelName = model ? getTriggerDisplayModelName(model, provider?.driver) : selection.model;
+
     return [change.modelChanged ? modelName : null, effort].filter(Boolean).join(" ");
   };
+
   const { from, to } = props.modelSwitch;
+
   return (
     <TimelineSystemDivider
       label={`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
@@ -684,6 +727,7 @@ export function HandoffRow(props: {
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const derived = deriveProviderInstanceEntries(props.providers);
   const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
+
   return (
     <TimelineSystemDivider
       label={props.pending ? gt("Context handoff pending") : gt("Context handoff")}
@@ -727,19 +771,23 @@ function HandoffEndpoint(props: {
   const entry = props.entries.find((candidate) => candidate.instanceId === props.instanceId);
   const showBadge = entry !== undefined && shouldShowInstanceBadge(entry, props.entries);
   const model = props.model?.trim();
+
   const providerModel =
     model === undefined || model.length === 0
       ? undefined
       : entry?.models.find((candidate) => candidate.slug === model);
+
   const label =
     providerModel !== undefined
       ? getTriggerDisplayModelName(providerModel, entry?.driverKind)
       : model !== undefined && model.length > 0
         ? model
         : (entry?.displayName ?? props.instanceId);
+
   const labelColor = providerTextColor(
     entry?.driverKind ?? ProviderDriverKind.make(props.instanceId),
   );
+
   return (
     <SharedTooltipTrigger
       render={

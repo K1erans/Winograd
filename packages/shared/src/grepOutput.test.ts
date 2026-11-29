@@ -17,6 +17,7 @@ describe("parseGrepOutput", () => {
       "",
       "(Results are truncated. Consider using a more specific path or pattern.)",
     ].join("\n");
+
     expect(parseGrepOutput(output, "/repo/src")).toEqual([
       { fileName: "/repo/src/one.ts", line: 1, preview: 'export const heading = "intro";' },
       { fileName: "/repo/src/one.ts", line: 3, preview: 'export const footer = "outro";' },
@@ -69,6 +70,7 @@ describe("parseGrepOutput", () => {
       "L7: needle();",
       "---",
     ].join("\n");
+
     expect(parseGrepOutput(output, "src")).toEqual([
       { fileName: "one.ts", line: 2, preview: "const needle = 1;" },
       { fileName: "two.ts", line: 7, preview: "needle();" },

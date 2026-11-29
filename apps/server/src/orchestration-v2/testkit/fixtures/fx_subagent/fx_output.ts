@@ -37,14 +37,17 @@ export function assertFxSubagentOutput(
 
   assert.lengthOf(projection.subagents, 2);
   assert.lengthOf(result.shellSnapshot.threads, 3);
+
   for (const subagent of projection.subagents) {
     assert.equal(subagent.status, "completed");
     assert.equal(subagent.origin, "provider_native");
     assert.equal(subagent.driver, "fx");
     assert.isNotNull(subagent.nativeTaskRef);
     assert.isNotEmpty(subagent.prompt);
+
     if (subagent.result === null) throw new Error(`Subagent ${subagent.id} has no result`);
     assert.notInclude(subagent.result, '"ok":', "the result is fx's reply, not its JSON");
+
     if (subagent.childThreadId === null) {
       throw new Error(`Subagent ${subagent.id} is missing its child thread`);
     }

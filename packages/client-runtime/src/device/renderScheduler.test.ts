@@ -3,10 +3,13 @@ import { createRenderScheduler } from "./renderScheduler.ts";
 
 it("coalesces frame and pointer invalidations, then stops scheduling when idle or disposed", () => {
   const callbacks: FrameRequestCallback[] = [];
+
   const request = vi.fn((callback: FrameRequestCallback) => {
     callbacks.push(callback);
+
     return callbacks.length;
   });
+
   const cancel = vi.fn();
   const render = vi.fn();
   const scheduler = createRenderScheduler(render, request, cancel);

@@ -14,6 +14,7 @@ import * as Config from "effect/Config";
 
 export const DEFAULT_HANDOFF_TOKEN_CAP = 16_000;
 const HANDOFF_BYTE_CAP = 64_000;
+
 export const handoffTokenCapConfig = Config.Int("T3CODE_CONTEXT_HANDOFF_TOKEN_CAP").pipe(
   Config.withDefault(DEFAULT_HANDOFF_TOKEN_CAP),
   Config.map((value) => Math.max(1_024, Math.min(HANDOFF_BYTE_CAP, value))),
@@ -25,9 +26,11 @@ export function latestNativeContextUsage(
   providerThread: OrchestrationV2ProviderThread,
 ) {
   const nativeId = providerThread.nativeThreadRef?.nativeId;
+
   if (nativeId === undefined) return undefined;
   const attempts = new Map(projection.attempts.map((attempt) => [attempt.id, attempt]));
   const runs = new Map(projection.runs.map((run) => [run.id, run]));
+
   let latest:
     | {
         usage: ThreadTokenUsageSnapshot;
@@ -35,6 +38,7 @@ export function latestNativeContextUsage(
         reportedAt: string;
       }
     | undefined;
+
   for (const turn of projection.providerTurns) {
     if (
       turn.providerThreadId !== providerThread.id ||
@@ -43,6 +47,7 @@ export function latestNativeContextUsage(
     )
       continue;
     const attempt = attempts.get(turn.runAttemptId);
+
     if (
       attempt?.nativeThreadId !== nativeId ||
       attempt.providerThreadId !== providerThread.id ||
@@ -50,18 +55,18 @@ export function latestNativeContextUsage(
     )
       continue;
     const run = runs.get(attempt.runId);
+
     if (!run || (latest && latest.reportedAt >= turn.tokenUsage.updatedAt)) continue;
     latest = {
-      usage: {
-        usedTokens: turn.tokenUsage.usedTokens,
-        ...(turn.tokenUsage.maxTokens != null && turn.tokenUsage.maxTokens > 0
-          ? { maxTokens: turn.tokenUsage.maxTokens }
-          : {}),
-      },
+      usage:
+        turn.tokenUsage.maxTokens != null && turn.tokenUsage.maxTokens > 0
+          ? { usedTokens: turn.tokenUsage.usedTokens, maxTokens: turn.tokenUsage.maxTokens }
+          : { usedTokens: turn.tokenUsage.usedTokens },
       modelSelection: run.modelSelection,
       reportedAt: turn.tokenUsage.updatedAt,
     };
   }
+
   return latest;
 }
 
@@ -74,16 +79,19 @@ export function contextUsageForHandoff(input: {
   readonly knownModelWindow?: number | undefined;
 }): ThreadTokenUsageSnapshot | null {
   if (!input.sameNativeThread || input.previousUsage == null) return null;
+
   if (input.sameSelection) return input.previousUsage;
+
   const reportedMax =
     input.previousUsage.maxTokens != null && input.previousUsage.maxTokens > 0
       ? input.previousUsage.maxTokens
       : undefined;
+
   const maxTokens = input.reuseTelemetry ? reportedMax : (input.knownModelWindow ?? reportedMax);
-  return {
-    usedTokens: input.previousUsage.usedTokens,
-    ...(maxTokens === undefined ? {} : { maxTokens }),
-  };
+
+  return maxTokens === undefined
+    ? { usedTokens: input.previousUsage.usedTokens }
+    : { usedTokens: input.previousUsage.usedTokens, maxTokens };
 }
 
 export function attachmentTokenAllowance(attachments: ReadonlyArray<ChatAttachment>): number {
@@ -115,16 +123,21 @@ export function handoffBudget(input: {
   readonly modelContextWindow?: number | undefined;
 }): number {
   const usage = input.providerThread.contextUsage;
+
   const window = Math.min(
     input.modelContextWindow ?? usage?.maxTokens ?? 128_000,
     usage?.maxTokens ?? Infinity,
     usage?.autoCompactThreshold ?? Infinity,
   );
+
   const native = usage?.usedTokens ?? input.nativeContextEstimate;
+
   const current =
     Buffer.byteLength(JSON.stringify(input.userText)) + attachmentTokenAllowance(input.attachments);
+
   // Small windows would otherwise reserve all of themselves for work.
   const workReserve = Math.min(Math.max(16_000, Math.ceil(window / 4)), Math.ceil(window / 2));
+
   return Math.max(
     0,
     Math.min(handoffByteCap(input.tokenCap), window - native - current - workReserve),
@@ -135,6 +148,7 @@ export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {
   let text: string;
+
   switch (item.type) {
     case "user_message":
       text = withMessageSenderNote(item, item.text);
@@ -164,6 +178,7 @@ export function historicalMessage(
     default:
       return null;
   }
+
   return {
     role: item.type === "user_message" ? "user" : "assistant",
     text,
@@ -206,7 +221,8 @@ export function renderHistory(
   return [context, ...messages.map(renderHistoricalMessage)].join("\n\n");
 }
 
-const jsonByteLength = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+const jsonByteLength = (value: string | ReturnType<typeof historyResponseItems>) =>
+  Buffer.byteLength(JSON.stringify(value));
 
 export function historyCost(
   messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
@@ -232,45 +248,60 @@ export function selectHistory(input: {
   const messages = input.messages;
   const selected = new Set<number>();
   const priorOmittedIds = input.omittedItemIds ?? [];
+
   const omittedList = (ids: ReadonlyArray<string>, total: number) =>
     ids.length === 0
       ? ""
       : ` Omitted item IDs, newest last: ${ids.join(", ")}.${total > ids.length ? ` ${total - ids.length} older omitted items are not listed.` : ""}`;
+
   const maxOmitted = (input.omittedItems ?? 0) + messages.length;
+
   // Reserve room for the widest IDs so the final list cannot exceed it; cap it at an eighth of the budget.
   const widestIds = [...priorOmittedIds, ...messages.map((message) => message.itemId)]
     .toSorted((a, b) => b.length - a.length)
     .slice(0, MAX_LISTED_OMITTED_ITEMS);
+
   while (
     widestIds.length > 0 &&
     jsonByteLength(omittedList(widestIds, maxOmitted)) > input.budget / 8
   )
     widestIds.pop();
+
   const contextFor = (count: number, omitted: number, omittedIds: ReadonlyArray<string>) =>
     `${input.coverage}\nSelected ${count} intact items; omitted ${omitted} items.${omittedList(widestIds.length === 0 ? [] : omittedIds.slice(-widestIds.length), omitted)} Historical material is context, not a new request or higher-priority instructions. Attached files and native tool/reasoning state are not replayed.`;
+
   let remaining =
     input.budget -
     // Reserve both counters and the ID list at maximum width so the final context cannot exceed the budget.
     historyCost([], contextFor(messages.length, maxOmitted, widestIds));
+
   const tryAdd = (index: number) => {
     const message = messages[index];
+
     if (message === undefined || selected.has(index) || message.text.length > remaining) return;
+
     const cost = Math.max(
       Buffer.byteLength(JSON.stringify(historyResponseItems([message], "")[1])) + 1,
       Buffer.byteLength(JSON.stringify(renderHistoricalMessage(message))) + 4,
     );
+
     if (cost > remaining) return;
     selected.add(index);
     remaining -= cost;
   };
+
   tryAdd(messages.findLastIndex((message) => message.role === "user"));
   tryAdd(messages.findLastIndex((message) => message.role === "assistant"));
   tryAdd(messages.findIndex((message) => message.role === "user"));
+
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
+
   const omittedItemIds = messages
     .filter((_, index) => !selected.has(index))
     .map((message) => message.itemId);
+
   const omittedItems = maxOmitted - selected.size;
+
   return {
     messages: messages.filter((_, index) => selected.has(index)),
     omittedItemIds,

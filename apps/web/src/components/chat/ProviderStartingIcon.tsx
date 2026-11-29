@@ -21,21 +21,29 @@ interface ProviderStartingPresentation {
 // Keyed per instance so provider status pushes don't rerender the live row.
 const providerStartingPresentationAtom = Atom.family((key: string) =>
   Atom.make((get): ProviderStartingPresentation | null => {
+    // SAFETY: the key is always built below as two NUL-joined segments.
     const [environmentId, instanceId] = key.split("\u0000") as [string, string];
+    // SAFETY: the first segment is the caller's EnvironmentId, or empty, which simply resolves to no config.
     const config = get(serverEnvironment.configValueAtom(environmentId as EnvironmentId));
     const provider = config?.providers.find((candidate) => candidate.instanceId === instanceId);
+
     if (!config || !provider) return null;
+
     const [entry] = brandProviderInstanceEntries(
       deriveProviderInstanceEntries([provider]),
       config.settings,
     );
+
     if (!entry) return null;
+
     const next = {
       displayName: entry.displayName,
       acpRegistryAgentId: entry.acpRegistryAgentId,
       acpRegistryIconUrl: entry.acpRegistryIconUrl,
     };
+
     const previous = Option.getOrNull(get.self<ProviderStartingPresentation | null>());
+
     return previous &&
       previous.displayName === next.displayName &&
       previous.acpRegistryAgentId === next.acpRegistryAgentId &&
@@ -54,6 +62,7 @@ export function ProviderStartingIcon(props: {
   const presentation = useAtomValue(
     providerStartingPresentationAtom(`${props.environmentId ?? ""}\u0000${props.instanceId}`),
   );
+
   return (
     <ProviderInstanceIcon
       driverKind={props.driver}

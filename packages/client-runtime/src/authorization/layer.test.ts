@@ -1,5 +1,6 @@
 import {
   AuthStandardClientScopes,
+  EnvironmentAuthInvalidError,
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   type ExecutionEnvironmentDescriptor,
@@ -13,6 +14,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ManagedRelay from "../relay/managedRelay.ts";
@@ -27,16 +30,23 @@ import {
   DpopConnectionCredential,
 } from "../connection/catalog.ts";
 import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
-import { BearerConnectionTarget } from "../connection/model.ts";
+import {
+  BearerConnectionTarget,
+  ConnectionBlockedError,
+  ConnectionTransientError,
+} from "../connection/model.ts";
 import * as ConnectionProfileStore from "../connection/profileStore.ts";
 import * as ConnectionResolver from "../connection/resolver.ts";
+import { Predicate } from "effect";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
+
 const ENDPOINT = {
   httpBaseUrl: "https://environment.example.test",
   wsBaseUrl: "wss://environment.example.test",
   providerKind: "cloudflare_tunnel" as const,
 };
+
 const DESCRIPTOR = {
   environmentId: ENVIRONMENT_ID,
   label: "Remote environment",
@@ -49,6 +59,7 @@ const DESCRIPTOR = {
     repositoryIdentity: true,
   },
 };
+
 const BOOTSTRAP: RelayEnvironmentConnectResponse = {
   environmentId: ENVIRONMENT_ID,
   endpoint: ENDPOINT,
@@ -58,19 +69,24 @@ const BOOTSTRAP: RelayEnvironmentConnectResponse = {
 
 type RecordedResponse = Response | ((init: RequestInit) => Response | Promise<Response>);
 
-function recordedFetch(responses: ReadonlyArray<RecordedResponse>, descriptor?: object) {
+function recordedFetch(responses: ReadonlyArray<RecordedResponse>, descriptor?: typeof DESCRIPTOR) {
   const calls: Array<readonly [RequestInfo | URL, RequestInit]> = [];
   let responseIndex = 0;
+
   const fetchFn = ((input, init) => {
     calls.push([input, init ?? {}]);
+
     if (descriptor !== undefined && String(input).endsWith("/.well-known/t3/environment")) {
       return Promise.resolve(Response.json(descriptor));
     }
+
     const response = responses[responseIndex++];
+
     return response === undefined
       ? Promise.reject(new Error(`Unexpected fetch call to ${String(input)}`))
-      : Promise.resolve(typeof response === "function" ? response(init ?? {}) : response);
+      : Promise.resolve(Predicate.isFunction(response) ? response(init ?? {}) : response);
   }) satisfies typeof fetch;
+
   return { calls, fetchFn };
 }
 
@@ -89,14 +105,17 @@ const accessToken = (token: string, scope = AuthStandardClientScopes.join(" ")) 
     scope,
   });
 
+const encodeAuthInvalid = Schema.encodeSync(EnvironmentAuthInvalidError);
+
 const authInvalid = () =>
   Response.json(
-    {
-      _tag: "EnvironmentAuthInvalidError",
-      code: "auth_invalid",
-      reason: "invalid_credential",
-      traceId: "trace-auth-invalid",
-    },
+    encodeAuthInvalid(
+      new EnvironmentAuthInvalidError({
+        code: "auth_invalid",
+        reason: "invalid_credential",
+        traceId: "trace-auth-invalid",
+      }),
+    ),
     { status: 401 },
   );
 
@@ -122,7 +141,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
   readonly initialToken?: TokenStore.RemoteDpopAccessToken;
   readonly responses: ReadonlyArray<RecordedResponse>;
   /** Answers every descriptor read, so one that runs beside a ticket does not shift `responses`. */
-  readonly descriptor?: object;
+  readonly descriptor?: typeof DESCRIPTOR;
   readonly bootstrap?: RelayEnvironmentConnectResponse;
   readonly beforeBootstrap?: Effect.Effect<void, ManagedRelay.ManagedRelayClientError>;
   readonly beforePut?: Effect.Effect<void>;
@@ -136,15 +155,20 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
         : [[input.initialToken.environmentId, input.initialToken]],
     ),
   );
+
   const bootstrapCalls = yield* Ref.make(0);
+
   const relayInputs = yield* Ref.make<
     ReadonlyArray<Parameters<ManagedRelay.ManagedRelayClient["Service"]["connectEnvironment"]>[0]>
   >([]);
+
   const session = yield* Ref.make<Option.Option<ClientCapabilities.CloudSessionIdentity>>(
     Option.some({ accountId: "account-1" }),
   );
+
   const thumbprint = yield* Ref.make("thumbprint-1");
   const tokenReads = yield* Queue.unbounded<EnvironmentId>();
+
   const proofInputs = yield* Ref.make<
     ReadonlyArray<{
       readonly method: string;
@@ -152,6 +176,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
       readonly accessToken?: string;
     }>
   >([]);
+
   const fetch = recordedFetch(input.responses, input.descriptor);
 
   const tokenStore = TokenStore.RemoteDpopAccessTokenStore.of({
@@ -166,6 +191,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
           Ref.update(tokens, (current) => {
             const next = new Map(current);
             next.set(token.environmentId, token);
+
             return next;
           }),
         ),
@@ -174,9 +200,11 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
       Ref.update(tokens, (current) => {
         const next = new Map(current);
         next.delete(environmentId);
+
         return next;
       }),
   });
+
   const signer = ManagedRelay.ManagedRelayDpopSigner.of({
     thumbprint: Ref.get(thumbprint),
     createProof: (proofInput) =>
@@ -184,7 +212,9 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
         Effect.as(`proof:${proofInput.url}`),
       ),
   });
+
   const unexpected = () => Effect.die("Unexpected relay request");
+
   const relay = ManagedRelay.ManagedRelayClient.of({
     relayUrl: "https://relay.example.test",
     listEnvironments: unexpected,
@@ -201,6 +231,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
         yield* Ref.update(bootstrapCalls, (count) => count + 1);
         yield* Ref.update(relayInputs, (current) => [...current, request]);
         yield* input.beforeBootstrap ?? Effect.void;
+
         return input.bootstrap ?? BOOTSTRAP;
       }),
     registerDevice: unexpected,
@@ -209,6 +240,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
     getAgentActivitySnapshot: unexpected,
     resetTokenCache: Effect.void,
   });
+
   const layer = RemoteEnvironmentAuthorization.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -237,6 +269,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
       ),
     ),
   );
+
   return {
     layer,
     tokens,
@@ -262,6 +295,7 @@ const prepareDirectBearer = Effect.fn("TestRemoteAuthorization.prepareDirectBear
     label: DESCRIPTOR.label,
     connectionId: "direct-1",
   });
+
   const entry = {
     target,
     profile: Option.some(
@@ -275,7 +309,9 @@ const prepareDirectBearer = Effect.fn("TestRemoteAuthorization.prepareDirectBear
     ),
     enabled: true,
   };
+
   const unused = () => Effect.die("unused");
+
   const layer = ConnectionResolver.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -301,7 +337,9 @@ const prepareDirectBearer = Effect.fn("TestRemoteAuthorization.prepareDirectBear
       ),
     ),
   );
+
   const resolver = yield* ConnectionResolver.ConnectionResolver.pipe(Effect.provide(layer));
+
   return yield* Effect.forEach(Array.from({ length: times }), () =>
     resolver.prepare(entry).pipe(Effect.result),
   );
@@ -322,8 +360,8 @@ describe("RemoteEnvironmentAuthorization", () => {
 
       const [prepared] = yield* prepareDirectBearer(harness, 1);
 
+      expect(prepared !== undefined && Result.isSuccess(prepared)).toBe(true);
       expect(prepared).toMatchObject({
-        _tag: "Success",
         success: { socketUrl: expect.stringContaining("wsTicket=cold-ticket") },
       });
       expect(harness.fetch.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
@@ -339,12 +377,15 @@ describe("RemoteEnvironmentAuthorization", () => {
         const fields = new URLSearchParams(
           init.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : String(init.body),
         );
+
         expect(fields.get("subject_token")).toBe("expired-direct-token");
         expect(fields.get("subject_token_type")).toBe(
           "urn:ietf:params:oauth:token-type:access_token",
         );
+
         return accessToken("renewed-direct-token");
       };
+
       const harness = yield* makeHarness({
         responses: [renewal, websocketTicket("direct-ticket")],
         descriptor: DESCRIPTOR,
@@ -362,25 +403,25 @@ describe("RemoteEnvironmentAuthorization", () => {
       const [authorized, stored] = yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
         const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+
         const authorized = yield* remote.authorizeDirectDpop({
           expectedEnvironmentId: ENVIRONMENT_ID,
           connectionId: "direct-1",
           httpBaseUrl: ENDPOINT.httpBaseUrl,
           wsBaseUrl: ENDPOINT.wsBaseUrl,
         });
+
         return [authorized, yield* credentials.get("direct-1")] as const;
       }).pipe(Effect.provide(harness.layer));
 
       expect(authorized.socketUrl).toContain("wsTicket=direct-ticket");
+      expect(authorized.httpAuthorization._tag).toBe("Dpop");
       expect(authorized.httpAuthorization).toMatchObject({
-        _tag: "Dpop",
         accessToken: "renewed-direct-token",
         directConnection: { connectionId: "direct-1", httpBaseUrl: ENDPOINT.httpBaseUrl },
       });
-      expect(Option.getOrThrow(stored)).toMatchObject({
-        _tag: "DpopConnectionCredential",
-        accessToken: "renewed-direct-token",
-      });
+      expect(Option.getOrThrow(stored)).toBeInstanceOf(DpopConnectionCredential);
+      expect(Option.getOrThrow(stored)).toMatchObject({ accessToken: "renewed-direct-token" });
       expect((yield* Ref.get(harness.proofInputs)).map((proof) => proof.url)).toEqual([
         `${ENDPOINT.httpBaseUrl}/oauth/token`,
         `${ENDPOINT.httpBaseUrl}/api/auth/websocket-ticket/rpc`,
@@ -395,10 +436,12 @@ describe("RemoteEnvironmentAuthorization", () => {
       const release = Promise.withResolvers<Response>();
       const first = { connectionId: "direct-1", httpBaseUrl: ENDPOINT.httpBaseUrl };
       const second = { connectionId: "direct-2", httpBaseUrl: "https://other.example.test" };
+
       const harness = yield* makeHarness({
         responses: [
           () => {
             started.resolve();
+
             return release.promise;
           },
           () => accessToken("renewed-second-token"),
@@ -413,14 +456,15 @@ describe("RemoteEnvironmentAuthorization", () => {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
         const pending = yield* remote.authorizeDirectDpopHttp(first).pipe(Effect.forkScoped);
         yield* Effect.promise(() => started.promise);
+
         const healthy = yield* remote
           .authorizeDirectDpopHttp(second)
           .pipe(Effect.timeoutOption("1 second"), Effect.forkScoped);
+
         yield* TestClock.adjust("1 second");
-        expect(yield* Fiber.join(healthy)).toMatchObject({
-          _tag: "Some",
-          value: { accessToken: "renewed-second-token" },
-        });
+        const healthyToken = yield* Fiber.join(healthy);
+        expect(Option.isSome(healthyToken)).toBe(true);
+        expect(healthyToken).toMatchObject({ value: { accessToken: "renewed-second-token" } });
         release.resolve(accessToken("renewed-first-token"));
         expect((yield* Fiber.join(pending)).accessToken).toBe("renewed-first-token");
       }).pipe(Effect.scoped, Effect.provide(Layer.merge(harness.layer, TestClock.layer())));
@@ -429,10 +473,12 @@ describe("RemoteEnvironmentAuthorization", () => {
 
   it.effect("reuses a matching descriptor a check just read, once, while fresh", () =>
     Effect.gen(function* () {
+      // SAFETY: the authorizer reads only the identity and protocol fields this fixture sets.
       const descriptor = {
         ...DESCRIPTOR,
         orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
       } as ExecutionEnvironmentDescriptor;
+
       const harness = yield* makeHarness({
         responses: [
           websocketTicket("reused"),
@@ -448,6 +494,7 @@ describe("RemoteEnvironmentAuthorization", () => {
 
       yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         const authorizeAt = (httpBaseUrl: string) =>
           remote.authorizeBearer({
             expectedEnvironmentId: ENVIRONMENT_ID,
@@ -456,7 +503,9 @@ describe("RemoteEnvironmentAuthorization", () => {
             bearerToken: "bearer-token",
             connectionMethod: "direct",
           });
+
         const authorize = authorizeAt(ENDPOINT.httpBaseUrl);
+
         const remember = (value: Option.Option<ExecutionEnvironmentDescriptor>) =>
           remote.rememberCheckedDescriptor(ENDPOINT.httpBaseUrl, value, true);
 
@@ -469,7 +518,7 @@ describe("RemoteEnvironmentAuthorization", () => {
         yield* TestClock.adjust("6 seconds");
         yield* authorize;
         // A mismatch reads again, so a host back on the right environment is not blocked.
-        yield* remember(Option.some({ ...descriptor, environmentId: "other" as never }));
+        yield* remember(Option.some({ ...descriptor, environmentId: EnvironmentId.make("other") }));
         yield* authorize;
         // A failed check drops an older match.
         yield* remember(Option.some(descriptor));
@@ -524,10 +573,10 @@ describe("RemoteEnvironmentAuthorization", () => {
       const [first, second] = yield* prepareDirectBearer(harness, 2);
 
       expect(first?._tag).toBe("Success");
-      expect(second).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "ConnectionBlockedError", reason: "configuration" },
-      });
+      expect(
+        second !== undefined && Result.isFailure(second) ? second.failure : null,
+      ).toBeInstanceOf(ConnectionBlockedError);
+      expect(second).toMatchObject({ failure: { reason: "configuration" } });
       expect(
         harness.fetch.calls.filter(([url]) =>
           String(url).endsWith("/api/auth/websocket-ticket/rpc"),
@@ -548,6 +597,7 @@ describe("RemoteEnvironmentAuthorization", () => {
 
       const [first, second] = yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         const authorize = () =>
           remote.authorizeBearer({
             expectedEnvironmentId: ENVIRONMENT_ID,
@@ -556,6 +606,7 @@ describe("RemoteEnvironmentAuthorization", () => {
             bearerToken: "bearer-token",
             connectionMethod: "direct",
           });
+
         return [yield* authorize(), yield* authorize()] as const;
       }).pipe(Effect.provide(harness.layer));
 
@@ -579,6 +630,7 @@ describe("RemoteEnvironmentAuthorization", () => {
 
       yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         const authorizeAt = (httpBaseUrl: string, connectionMethod: "direct" | "ssh" = "direct") =>
           remote
             .authorizeBearer({
@@ -589,6 +641,7 @@ describe("RemoteEnvironmentAuthorization", () => {
               connectionMethod,
             })
             .pipe(Effect.flip, Effect.forkChild);
+
         const lan = yield* authorizeAt("http://192.168.1.2:3773");
         const tailnet = yield* authorizeAt("http://100.101.102.103:3773");
         // An SSH forward listens on loopback but reaches a remote host.
@@ -598,10 +651,9 @@ describe("RemoteEnvironmentAuthorization", () => {
         expect(lan.pollUnsafe()).toBeDefined();
         expect(tailnet.pollUnsafe()).toBeUndefined();
         expect(forwarded.pollUnsafe()).toBeUndefined();
-        expect(yield* Fiber.join(lan)).toMatchObject({
-          _tag: "ConnectionTransientError",
-          reason: "timeout",
-        });
+        const lanFailure = yield* Fiber.join(lan);
+        expect(lanFailure).toBeInstanceOf(ConnectionTransientError);
+        expect(lanFailure).toMatchObject({ reason: "timeout" });
 
         yield* TestClock.adjust("7 seconds");
         expect(tailnet.pollUnsafe()).toBeDefined();
@@ -621,6 +673,7 @@ describe("RemoteEnvironmentAuthorization", () => {
         expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
         dpopThumbprint: "thumbprint-1",
       });
+
       const harness = yield* makeHarness({
         initialToken: cached,
         descriptor: DESCRIPTOR,
@@ -629,6 +682,7 @@ describe("RemoteEnvironmentAuthorization", () => {
 
       const authorized = yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         return yield* remote.authorizeDpop({
           expectedEnvironmentId: ENVIRONMENT_ID,
         });
@@ -657,6 +711,7 @@ describe("RemoteEnvironmentAuthorization", () => {
         expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
         dpopThumbprint: "thumbprint-1",
       });
+
       const harness = yield* makeHarness({
         initialToken: cached,
         responses: [Response.json(DESCRIPTOR), websocketTicket("lan-ticket")],
@@ -664,6 +719,7 @@ describe("RemoteEnvironmentAuthorization", () => {
 
       const authorized = yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         return yield* remote.authorizeDpop({
           expectedEnvironmentId: ENVIRONMENT_ID,
           directEndpoint: {
@@ -694,6 +750,7 @@ describe("RemoteEnvironmentAuthorization", () => {
 
       const error = yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         return yield* remote
           .authorizeDpop({
             expectedEnvironmentId: ENVIRONMENT_ID,
@@ -705,7 +762,8 @@ describe("RemoteEnvironmentAuthorization", () => {
           .pipe(Effect.flip);
       }).pipe(Effect.provide(harness.layer));
 
-      expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason: "configuration" });
+      expect(error).toBeInstanceOf(ConnectionBlockedError);
+      expect(error).toMatchObject({ reason: "configuration" });
       expect(harness.fetch.calls.map(([url]) => String(url))).toEqual([
         "http://192.168.1.10:3773/.well-known/t3/environment",
       ]);
@@ -726,6 +784,7 @@ describe("RemoteEnvironmentAuthorization", () => {
         expiresAtEpochMs: 0,
         dpopThumbprint: "thumbprint-1",
       });
+
       const harness = yield* makeHarness({
         initialToken: expired,
         responses: [
@@ -737,6 +796,7 @@ describe("RemoteEnvironmentAuthorization", () => {
 
       const authorized = yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         return yield* remote.authorizeDpop({
           expectedEnvironmentId: ENVIRONMENT_ID,
         });
@@ -765,22 +825,27 @@ describe("RemoteEnvironmentAuthorization", () => {
       Effect.gen(function* () {
         const grantedScope = grantScopes.join(" ");
         let exchangeCount = 0;
+
         const tokenFields = (init: RequestInit) =>
           new URLSearchParams(
             init.body instanceof Uint8Array
               ? new TextDecoder().decode(init.body)
               : String(init.body),
           );
+
         const exchangeGrant = (init: RequestInit) => {
           const fields = tokenFields(init);
           expect(fields.get("scope")).toBeNull();
           const scope = fields.get("scope") ?? grantedScope;
           const scopes = scope.split(" ");
+
           if (scopes.some((requested) => !grantScopes.some((grant) => grant === requested))) {
             return authInvalid();
           }
+
           return accessToken(`access-token:${++exchangeCount}:${scopes.join(",")}`, scope);
         };
+
         const harness = yield* makeHarness({
           responses: [
             Response.json(DESCRIPTOR),
@@ -793,23 +858,27 @@ describe("RemoteEnvironmentAuthorization", () => {
 
         const [authorized, refreshed] = yield* Effect.gen(function* () {
           const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
           const first = yield* remote.authorizeDpop({
             expectedEnvironmentId: ENVIRONMENT_ID,
           });
+
           yield* TestClock.adjust("1 hour");
+
           const refreshed = yield* remote.authorizeDpopHttp({
             expectedEnvironmentId: ENVIRONMENT_ID,
           });
+
           return [first, refreshed] as const;
         }).pipe(Effect.provide(Layer.merge(harness.layer, TestClock.layer())));
 
         expect(authorized.socketUrl).toContain("wsTicket=granted-ticket");
+        expect(authorized.httpAuthorization._tag).toBe("Dpop");
         expect(authorized.httpAuthorization).toMatchObject({
-          _tag: "Dpop",
           accessToken: `access-token:1:${grantScopes.join(",")}`,
         });
+        expect(refreshed.httpAuthorization._tag).toBe("Dpop");
         expect(refreshed.httpAuthorization).toMatchObject({
-          _tag: "Dpop",
           accessToken: `access-token:2:${grantScopes.join(",")}`,
         });
         expect((yield* Ref.get(harness.tokens)).get(ENVIRONMENT_ID)).toMatchObject({
@@ -817,10 +886,13 @@ describe("RemoteEnvironmentAuthorization", () => {
           dpopThumbprint: "thumbprint-1",
         });
         expect(yield* Ref.get(harness.bootstrapCalls)).toBe(2);
+
         const exchanges = harness.fetch.calls.filter(([url]) =>
           String(url).endsWith("/oauth/token"),
         );
+
         expect(exchanges).toHaveLength(2);
+
         for (const [, init] of exchanges) {
           expect(Object.fromEntries(tokenFields(init))).toMatchObject({
             subject_token: BOOTSTRAP.credential,
@@ -836,6 +908,7 @@ describe("RemoteEnvironmentAuthorization", () => {
     Effect.gen(function* () {
       const puts = yield* Queue.unbounded<void>();
       const relayBlips = yield* Ref.make(1);
+
       const harness = yield* makeHarness({
         beforeBootstrap: Ref.getAndUpdate(relayBlips, (count) => count - 1).pipe(
           Effect.flatMap((count) =>
@@ -890,11 +963,13 @@ describe("RemoteEnvironmentAuthorization", () => {
       let markLoopRenewal = () => {};
       const loopRenewed = new Promise<void>((resolve) => (markLoopRenewal = resolve));
       const connection = { connectionId: "direct-1", httpBaseUrl: ENDPOINT.httpBaseUrl };
+
       const harness = yield* makeHarness({
         responses: [
           () => Promise.reject(new TypeError("network down")),
           () => {
             markLoopRenewal();
+
             return accessToken("renewed-direct-token");
           },
         ],
@@ -920,6 +995,7 @@ describe("RemoteEnvironmentAuthorization", () => {
         // The host keeps a direct socket for its session's window, so the loop tries again.
         yield* TestClock.adjust(60_000);
         yield* Effect.promise(() => loopRenewed);
+
         // Waits behind the loop's renewal and reads what it stored, with no request of its own.
         return yield* remote.authorizeDirectDpopHttp(connection);
       }).pipe(Effect.scoped, Effect.provide(Layer.merge(harness.layer, TestClock.layer())));
@@ -939,6 +1015,7 @@ describe("RemoteEnvironmentAuthorization", () => {
         expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
         dpopThumbprint: "thumbprint-1",
       });
+
       const harness = yield* makeHarness({
         initialToken: cached,
         descriptor: DESCRIPTOR,
@@ -951,6 +1028,7 @@ describe("RemoteEnvironmentAuthorization", () => {
 
       const authorized = yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         return yield* remote.authorizeDpop({
           expectedEnvironmentId: ENVIRONMENT_ID,
         });
@@ -979,6 +1057,7 @@ describe("RemoteEnvironmentAuthorization", () => {
         expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
         dpopThumbprint: "thumbprint-1",
       });
+
       const harness = yield* makeHarness({
         initialToken: cached,
         descriptor: DESCRIPTOR,
@@ -991,6 +1070,7 @@ describe("RemoteEnvironmentAuthorization", () => {
 
       const authorized = yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         return yield* remote.authorizeDpop({
           expectedEnvironmentId: ENVIRONMENT_ID,
         });
@@ -1020,6 +1100,7 @@ describe("RemoteEnvironmentAuthorization", () => {
 
       yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         return yield* remote.authorizeDpop({
           expectedEnvironmentId: ENVIRONMENT_ID,
         });
@@ -1037,13 +1118,16 @@ describe("RemoteEnvironmentAuthorization", () => {
         initialToken: persistedToken(),
         responses: [Response.json(DESCRIPTOR), accessToken("replacement-token")],
       });
+
       yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
         const initial = yield* remote.authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID });
+
         const retry = {
           expectedEnvironmentId: ENVIRONMENT_ID,
           rejectedAccessToken: initial.httpAuthorization.accessToken,
         };
+
         const first = yield* remote.authorizeDpopHttp(retry);
         const late = yield* remote.authorizeDpopHttp(retry);
         expect(first.httpAuthorization.accessToken).toBe("replacement-token");
@@ -1062,6 +1146,7 @@ describe("RemoteEnvironmentAuthorization", () => {
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         initialToken: persistedToken({ expiresAtEpochMs: 0 }),
         beforeBootstrap: Deferred.succeed(started, undefined).pipe(
@@ -1069,14 +1154,17 @@ describe("RemoteEnvironmentAuthorization", () => {
         ),
         responses: [Response.json(DESCRIPTOR), accessToken("shared-token")],
       });
+
       yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         const requests = yield* Effect.all(
           Array.from({ length: 6 }, () =>
             remote.authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID }),
           ),
           { concurrency: "unbounded" },
         ).pipe(Effect.forkChild);
+
         yield* Queue.takeN(harness.tokenReads, 6);
         yield* Deferred.await(started);
         expect(yield* Ref.get(harness.bootstrapCalls)).toBe(1);
@@ -1097,34 +1185,38 @@ describe("RemoteEnvironmentAuthorization", () => {
     () =>
       Effect.gen(function* () {
         const release = yield* Deferred.make<void, ManagedRelay.ManagedRelayClientError>();
+
         const failure = new ManagedRelay.ManagedRelayRequestTimeoutError({
           activity: "Relay environment connection",
           timeoutMs: ManagedRelay.MANAGED_RELAY_REQUEST_TIMEOUT_MS,
           traceId: null,
         });
+
         const harness = yield* makeHarness({
           responses: [],
           beforeBootstrap: Deferred.await(release),
         });
+
         yield* Effect.gen(function* () {
           const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
           const requests = yield* Effect.all(
             Array.from({ length: 6 }, () =>
               remote.authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID }).pipe(Effect.flip),
             ),
             { concurrency: "unbounded" },
           ).pipe(Effect.forkChild);
+
           yield* Queue.takeN(harness.tokenReads, 6);
           yield* Deferred.fail(release, failure);
           const failures = yield* Fiber.join(requests);
-          expect(failures).toEqual(
-            Array(6).fill(
-              expect.objectContaining({
-                _tag: "ConnectionTransientError",
-                reason: "timeout",
-              }),
-            ),
-          );
+          expect(failures).toHaveLength(6);
+
+          for (const timedOut of failures) {
+            expect(timedOut).toBeInstanceOf(ConnectionTransientError);
+            expect(timedOut).toMatchObject({ reason: "timeout" });
+          }
+
           expect(yield* Ref.get(harness.bootstrapCalls)).toBe(1);
           yield* remote
             .authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID })
@@ -1140,6 +1232,7 @@ describe("RemoteEnvironmentAuthorization", () => {
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       const otherEnvironmentId = EnvironmentId.make("environment-2");
+
       const harness = yield* makeHarness({
         initialToken: persistedToken({
           environmentId: otherEnvironmentId,
@@ -1150,15 +1243,20 @@ describe("RemoteEnvironmentAuthorization", () => {
         ),
         responses: [Response.json(DESCRIPTOR), accessToken("fresh-token")],
       });
+
       yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         const pending = yield* remote
           .authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID })
           .pipe(Effect.forkChild);
+
         yield* Deferred.await(started);
+
         const other = yield* remote.authorizeDpopHttp({
           expectedEnvironmentId: otherEnvironmentId,
         });
+
         expect(other.httpAuthorization.accessToken).toBe("other-token");
         yield* Deferred.succeed(release, undefined);
         yield* Fiber.join(pending);
@@ -1171,16 +1269,17 @@ describe("RemoteEnvironmentAuthorization", () => {
       const harness = yield* makeHarness({
         responses: [Response.json(DESCRIPTOR), accessToken("loaded-token")],
       });
+
       yield* Ref.set(harness.session, Option.none());
       yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         const pending = yield* remote
           .authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID })
           .pipe(Effect.flip);
-        expect(pending).toMatchObject({
-          _tag: "ConnectionTransientError",
-          reason: "session-pending",
-        });
+
+        expect(pending).toBeInstanceOf(ConnectionTransientError);
+        expect(pending).toMatchObject({ reason: "session-pending" });
         yield* Ref.set(harness.session, Option.some({ accountId: "account-1" }));
         const loaded = yield* remote.authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID });
         expect(loaded.httpAuthorization.accessToken).toBe("loaded-token");
@@ -1193,24 +1292,27 @@ describe("RemoteEnvironmentAuthorization", () => {
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         beforeBootstrap: Deferred.succeed(started, undefined).pipe(
           Effect.andThen(Deferred.await(release)),
         ),
         responses: [],
       });
+
       yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         const pending = yield* remote
           .authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID })
           .pipe(Effect.flip, Effect.forkChild);
+
         yield* Deferred.await(started);
         yield* Ref.set(harness.session, Option.none());
         yield* Deferred.succeed(release, undefined);
-        expect(yield* Fiber.join(pending)).toMatchObject({
-          _tag: "ConnectionBlockedError",
-          reason: "authentication",
-        });
+        const blocked = yield* Fiber.join(pending);
+        expect(blocked).toBeInstanceOf(ConnectionBlockedError);
+        expect(blocked).toMatchObject({ reason: "authentication" });
       }).pipe(Effect.provide(harness.layer));
       expect((yield* Ref.get(harness.tokens)).size).toBe(0);
       expect(harness.fetch.calls).toHaveLength(0);
@@ -1221,24 +1323,27 @@ describe("RemoteEnvironmentAuthorization", () => {
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         beforePut: Deferred.succeed(started, undefined).pipe(
           Effect.andThen(Deferred.await(release)),
         ),
         responses: [Response.json(DESCRIPTOR), accessToken("obsolete-token")],
       });
+
       yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         const pending = yield* remote
           .authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID })
           .pipe(Effect.flip, Effect.forkChild);
+
         yield* Deferred.await(started);
         yield* Ref.set(harness.session, Option.none());
         yield* Deferred.succeed(release, undefined);
-        expect(yield* Fiber.join(pending)).toMatchObject({
-          _tag: "ConnectionBlockedError",
-          reason: "authentication",
-        });
+        const blocked = yield* Fiber.join(pending);
+        expect(blocked).toBeInstanceOf(ConnectionBlockedError);
+        expect(blocked).toMatchObject({ reason: "authentication" });
       }).pipe(Effect.provide(harness.layer));
       expect((yield* Ref.get(harness.tokens)).size).toBe(0);
     }),
@@ -1252,8 +1357,10 @@ describe("RemoteEnvironmentAuthorization", () => {
           initialToken: persistedToken(),
           responses: [Response.json(DESCRIPTOR), accessToken("account-2-token")],
         });
+
         const authorize = Effect.gen(function* () {
           const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
           return yield* remote.authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID });
         }).pipe(Effect.provide(harness.layer));
 
@@ -1279,12 +1386,15 @@ describe("RemoteEnvironmentAuthorization", () => {
         expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
         dpopThumbprint: "thumbprint-1",
       });
+
       const harness = yield* makeHarness({
         initialToken: legacy,
         responses: [Response.json(DESCRIPTOR), accessToken("account-bound-token")],
       });
+
       const authorize = Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         return yield* remote.authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID });
       }).pipe(Effect.provide(harness.layer));
 
@@ -1302,6 +1412,7 @@ describe("RemoteEnvironmentAuthorization", () => {
         initialToken: persistedToken(),
         responses: [Response.json(DESCRIPTOR), accessToken("new-session-token")],
       });
+
       yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
         yield* remote.authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID });
@@ -1320,12 +1431,15 @@ describe("RemoteEnvironmentAuthorization", () => {
         initialToken: persistedToken(),
         responses: [Response.json(DESCRIPTOR), accessToken("new-key-token")],
       });
+
       yield* Ref.set(harness.thumbprint, "thumbprint-2");
       yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         const authorized = yield* remote.authorizeDpopHttp({
           expectedEnvironmentId: ENVIRONMENT_ID,
         });
+
         expect(authorized.httpAuthorization.accessToken).toBe("new-key-token");
       }).pipe(Effect.provide(harness.layer));
       expect((yield* Ref.get(harness.tokens)).get(ENVIRONMENT_ID)?.dpopThumbprint).toBe(
@@ -1340,11 +1454,15 @@ describe("RemoteEnvironmentAuthorization", () => {
         responses: [],
         bootstrap: { ...BOOTSTRAP, environmentId: EnvironmentId.make("wrong-environment") },
       });
+
       const failure = yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         return yield* remote.authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID });
       }).pipe(Effect.provide(harness.layer), Effect.flip);
-      expect(failure).toMatchObject({ _tag: "ConnectionBlockedError", reason: "configuration" });
+
+      expect(failure).toBeInstanceOf(ConnectionBlockedError);
+      expect(failure).toMatchObject({ reason: "configuration" });
       expect(harness.fetch.calls).toHaveLength(0);
     }),
   );
@@ -1353,21 +1471,27 @@ describe("RemoteEnvironmentAuthorization", () => {
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         beforeBootstrap: Deferred.succeed(started, undefined).pipe(
           Effect.andThen(Deferred.await(release)),
         ),
         responses: [Response.json(DESCRIPTOR), accessToken("fresh-token")],
       });
+
       yield* Effect.gen(function* () {
         const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
         const pending = yield* remote
           .authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID })
           .pipe(Effect.forkChild);
+
         yield* Deferred.await(started);
+
         const other = yield* remote
           .authorizeDpopHttp({ expectedEnvironmentId: ENVIRONMENT_ID })
           .pipe(Effect.forkChild);
+
         yield* Queue.takeN(harness.tokenReads, 2);
         yield* Fiber.interrupt(pending);
         yield* Deferred.succeed(release, undefined);

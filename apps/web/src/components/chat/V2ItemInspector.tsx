@@ -38,6 +38,7 @@ import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
 import { useInitialOutputReady, type TurnItemSource } from "./timelineRowContext";
 import { formatFileChangeLine } from "./V2ItemInspector.logic";
+import { Match, Predicate } from "effect";
 
 interface V2ItemInspectorProps {
   readonly onInitialOutputReady?: (() => void) | undefined;
@@ -59,10 +60,12 @@ function SyntaxTokens({
 }) {
   const resolvedTheme = useRenderedAppearance();
   const highlighter = use(getSyntaxHighlighterPromise(language));
+
   const { tokens } = highlighter.codeToTokens(text, {
     lang: language,
     theme: resolveDiffThemeName(resolvedTheme),
   });
+
   return tokens.flatMap((line, lineIndex) => [
     lineIndex > 0 ? "\n" : "",
     ...line.map((token) => (
@@ -85,9 +88,11 @@ function StructuredValue({
   readonly highlightJson?: boolean;
   readonly language?: "typescript" | "html" | "json";
 }) {
-  const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+  const text = Predicate.isString(value) ? value : JSON.stringify(value, null, 2);
   const isJson = highlightJson && isJsonToolText(text);
+
   if (!text) return null;
+
   return (
     <pre className={cn("max-h-80 overflow-auto text-muted-foreground", monoClassName)}>
       {language || isJson ? (
@@ -112,6 +117,7 @@ function useFetchedTurnItem(
   const gt = useGT();
   const wireItem = projectedItem.item;
   const fetches = !skip && turnItemNeedsDetailFetch(wireItem);
+
   const detail = useTurnItemDetail(
     fetches
       ? {
@@ -123,8 +129,10 @@ function useFetchedTurnItem(
       : null,
     source?.detail,
   );
+
   const fetchedItem = detail.data?.item;
   const item = fetchedItem?.type === wireItem.type ? fetchedItem : wireItem;
+
   return {
     item,
     output: {
@@ -155,6 +163,7 @@ interface ToolOutputState {
 
 function ToolOutputImages(props: ToolOutputState) {
   const gt = useGT();
+
   return props.images.map((resource) => (
     <ChatMarkdownAssetImage
       key={resource.index}
@@ -196,6 +205,7 @@ export function FetchedToolOutput(props: {
 }) {
   const { output } = useFetchedTurnItem(props.projectedItem, props.environmentId, props.source);
   useInitialOutputReady(output.pending, props.onInitialOutputReady);
+
   return (
     <div className={cn("mt-1.5 space-y-1.5", monoClassName)}>
       <ToolOutputImages {...output} onImageExpand={props.onImageExpand} />
@@ -212,6 +222,7 @@ function WebSearchResultLink(props: {
   const openLink = useOpenLink(props.threadRef);
   // Subscribe so the synchronous _blank decision sees hydrated settings, as ChatMarkdown does.
   const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
+
   return (
     <a
       href={props.href}
@@ -229,6 +240,7 @@ function WebSearchResultLink(props: {
         ) {
           return;
         }
+
         event.preventDefault();
         void openLink(props.href, { event }).catch(console.error);
       }}
@@ -250,6 +262,7 @@ function ToolCallBody(
   },
 ) {
   const call = toolCallLines({ command: props.command, args: props.args });
+
   return (
     <div className={cn("space-y-1.5", monoClassName)}>
       <ToolOutputImages {...props} />
@@ -289,20 +302,24 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
   const gt = useGT();
   // Command rows stream their output, including the final output, from the server.
   const environmentStreamsOutput = useCommandOutputStreaming(props.environmentId);
+
   const streamsOutput =
     (props.source === undefined
       ? environmentStreamsOutput
       : props.source.commandOutput !== undefined) &&
     props.projectedItem.item.type === "command_execution";
+
   const fetched = useFetchedTurnItem(
     props.projectedItem,
     props.environmentId,
     props.source,
     streamsOutput,
   );
+
   const item = fetched.item;
   const outputState = fetched.output;
   useInitialOutputReady(streamsOutput || outputState.pending, props.onInitialOutputReady);
+
   return (
     <div className="space-y-2 text-xs" data-v2-item-inspector={item.type}>
       {item.type === "reasoning" && item.text ? (
@@ -406,6 +423,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
         <ul className="space-y-1.5">
           {item.results.map((result) => {
             const safeHref = resolveExternalWebLinkHref(result.url);
+
             return (
               <li key={JSON.stringify(result)}>
                 {safeHref ? (
@@ -459,7 +477,11 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
           value={item.steps
             .map(
               (step) =>
-                `${step.status === "completed" ? "✓" : step.status === "running" ? "◉" : "○"} ${step.text}`,
+                `${Match.value(step.status).pipe(
+                  Match.when("completed", () => "✓"),
+                  Match.when("running", () => "◉"),
+                  Match.orElse(() => "○"),
+                )} ${step.text}`,
             )
             .join("\n")}
         />

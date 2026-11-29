@@ -29,6 +29,7 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+
   return SpeechPostProcessing.of({
     process: Effect.fn("SpeechPostProcessing.process")(
       function* (input) {
@@ -36,11 +37,14 @@ const make = Effect.gen(function* () {
         const settings = yield* settingsService.getSettings;
         const providers = yield* providerRegistry.getProviders;
         const { mode, customInstructions } = input.options.speechPostProcessingPrompt;
+
         const instructions =
           (mode === "custom" ? customInstructions.trim() : "") ||
           DEFAULT_SPEECH_POST_PROCESSING_PROMPT;
+
         // Providers run in a working directory; cleanup must not read a checkout.
         const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-voice-cleanup-" });
+
         const generated = yield* textGeneration.generateTranscriptionPostProcessing({
           cwd,
           prompt: buildTranscriptionPostProcessingPrompt(
@@ -51,7 +55,9 @@ const make = Effect.gen(function* () {
           ),
           modelSelection: resolveSpeechPostProcessingModelSelection(settings, providers),
         });
+
         const text = generated.transcription.trim();
+
         return {
           text:
             text.length > 0

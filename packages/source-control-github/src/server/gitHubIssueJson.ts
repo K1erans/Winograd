@@ -17,29 +17,37 @@ import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/Is
 
 import type * as Issues from "./issues.graphql.ts";
 import { toReactions } from "./gitHubPullRequestJson.ts";
+import { Predicate } from "effect";
 
 type DetailIssue = NonNullable<NonNullable<Issues.IssueDetail.Result["repository"]>["issue"]>;
+
 type Actor = {
   readonly login: string;
   readonly name?: string | null;
   readonly avatarUrl: string | null;
 };
+
 type Label = NonNullable<
   NonNullable<NonNullable<Issues.IssueSearchSearchNodesIssue["labels"]>["nodes"]>[number]
 >;
+
 type TimelineItem = NonNullable<NonNullable<DetailIssue["timelineItems"]["nodes"]>[number]>;
+
 type Comments = Omit<DetailIssue["comments"], "totalCount">;
+
 type Reference = NonNullable<
   NonNullable<NonNullable<DetailIssue["closedByPullRequestsReferences"]>["nodes"]>[number]
 >;
 
 function trimmed(value: string | null | undefined): string | null {
   const text = value?.trim() ?? "";
+
   return text.length > 0 ? text : null;
 }
 
 function toActor(raw: Actor | null | undefined): IssueActor | null {
   const login = trimmed(raw?.login);
+
   return login === null
     ? null
     : {
@@ -56,16 +64,19 @@ function toActors(raw: ReadonlyArray<Actor | null> | null | undefined): Readonly
 function toLabels(raw: ReadonlyArray<Label | null> | null | undefined): ReadonlyArray<IssueLabel> {
   return (raw ?? []).flatMap((label) => {
     const name = trimmed(label?.name);
+
     return name === null ? [] : [{ name, color: trimmed(label?.color) }];
   });
 }
 
 const OPEN: IssueState = { category: "open", name: "Open" };
+
 const COMPLETED: IssueState = {
   category: "closed",
   name: "Completed",
   closeReason: "completed",
 };
+
 const NOT_PLANNED: IssueState = {
   category: "closed",
   name: "Not planned",
@@ -84,13 +95,14 @@ export const ISSUE_STATES: ReadonlyArray<IssueState> = [OPEN, COMPLETED, NOT_PLA
 export function toPlanningState(status: Issues.PlanningStatusFields): IssueState {
   if (status.category.state !== "CLOSED") return { category: "open", name: status.name };
   const reason = status.category.stateReason;
-  return {
-    category: "closed",
-    name: status.name,
-    ...(reason == null || reason === "REOPENED"
-      ? {}
-      : { closeReason: reason.toLowerCase().replace("_", "-") }),
-  };
+
+  return reason == null || reason === "REOPENED"
+    ? { category: "closed", name: status.name }
+    : {
+        category: "closed",
+        name: status.name,
+        closeReason: reason.toLowerCase().replace("_", "-"),
+      };
 }
 
 /** The repository's issue statuses in display order, or none where it has none. */
@@ -110,10 +122,14 @@ function toIssueState(
   status: Issues.PlanningStatusFields | null | undefined,
 ): IssueState {
   if (status != null) return toPlanningState(status);
+
   if (state?.trim().toUpperCase() !== "CLOSED") return OPEN;
   const reason = stateReason?.trim().toUpperCase();
+
   if (reason === "COMPLETED") return COMPLETED;
+
   if (reason === "NOT_PLANNED") return NOT_PLANNED;
+
   return reason === "DUPLICATE" ? DUPLICATE : { category: "closed", name: "Closed" };
 }
 
@@ -158,6 +174,7 @@ function toLinkedPullRequest(
   if (raw == null) return null;
   const { title, url, number } = raw;
   const repository = raw.repository.nameWithOwner;
+
   return {
     repository,
     number,
@@ -203,26 +220,28 @@ function toEventFields(
         raw.source.__typename === "PullRequest" || raw.source.__typename === "Issue"
           ? raw.source
           : null;
+
       const repository = trimmed(source?.repository.nameWithOwner);
       const url = trimmed(source?.url);
+
       if (source === null || repository === null || source.number <= 0) {
         return { kind: "referenced", detail: null };
       }
-      return {
-        kind: "referenced",
-        detail: `${repository}#${source.number}`,
-        ...(url === null
-          ? {}
-          : {
-              reference: {
-                repository,
-                number: source.number,
-                kind: source.__typename === "PullRequest" ? "pull-request" : "issue",
-                url,
-              },
-            }),
-      };
+
+      return url === null
+        ? { kind: "referenced", detail: `${repository}#${source.number}` }
+        : {
+            kind: "referenced",
+            detail: `${repository}#${source.number}`,
+            reference: {
+              repository,
+              number: source.number,
+              kind: source.__typename === "PullRequest" ? "pull-request" : "issue",
+              url,
+            },
+          };
     }
+
     default:
       return null;
   }
@@ -234,7 +253,9 @@ function toComments(
 ): ReadonlyArray<IssueComment> {
   return (raw?.nodes ?? []).flatMap((comment) => {
     const id = trimmed(comment?.id);
+
     if (comment == null || id === null) return [];
+
     return [
       {
         id,
@@ -266,9 +287,11 @@ function toViewerPermissions(raw: {
   readonly hasStatuses: boolean;
 }): IssueViewerPermissions {
   const canUpdate = raw.issue?.viewerCanUpdate !== false;
+
   const canTriage = ["ADMIN", "MAINTAIN", "WRITE", "TRIAGE"].includes(
     raw.viewerPermission?.trim().toUpperCase() ?? "",
   );
+
   return {
     // Triage may close and reopen an issue it may not edit, so this is not `viewerCanUpdate`.
     setState:
@@ -303,37 +326,50 @@ export function toIssueDetail(
   statusRead: IssueStatusRead | null = null,
 ): GitHubIssueDetail | null {
   const raw = repository?.issue;
+
   if (raw == null) return null;
+
   const issue = {
     ...raw,
     status: statusRead?.issue?.status ?? null,
     viewerCanSetStatus: statusRead?.issue?.viewerCanSetStatus,
   };
+
   const viewer = trimmed(rawViewer?.login);
   const statuses = planningStatusesOf(statusRead?.planningStatuses);
 
   // Closing references lead; a cross-reference seen twice is filed under the stronger relation.
   const links = new Map<string, IssueLinkedPullRequest>();
+
   for (const node of issue.closedByPullRequestsReferences?.nodes ?? []) {
     const link = toLinkedPullRequest(node, true);
+
     if (link !== null) links.set(`${link.repository.toLowerCase()}#${link.number}`, link);
   }
+
   const events: IssueEvent[] = [];
+
   for (const entry of issue.timelineItems?.nodes ?? []) {
     if (entry === null) continue;
     const item = entry;
+
     if (item.__typename === "CrossReferencedEvent") {
       const link =
         item.source.__typename === "PullRequest" ? toLinkedPullRequest(item.source, false) : null;
+
       const linkKey = link === null ? null : `${link.repository.toLowerCase()}#${link.number}`;
+
       if (link !== null && linkKey !== null && !links.has(linkKey)) links.set(linkKey, link);
     }
+
     const fields = toEventFields(item);
     const id = trimmed("id" in item ? item.id : null);
     const createdAt = trimmed("createdAt" in item ? item.createdAt : null);
+
     if (fields === null || id === null || createdAt === null) continue;
     events.push({ id, ...fields, actor: toActor("actor" in item ? item.actor : null), createdAt });
   }
+
   return {
     ...toSummary(issue),
     body: issue.body ?? "",
@@ -365,6 +401,7 @@ export function toIssueSearch({
 
 export function toIssueComments({ viewer, repository }: Issues.IssueComments.Result) {
   const comments = repository?.issue?.comments;
+
   return {
     comments: toComments(comments, viewer.login),
     nextCursor: previousCursorOf(comments?.pageInfo),
@@ -375,6 +412,7 @@ export function toIssueCandidates(
   repository: NonNullable<Issues.IssueCandidates.Result["repository"]>,
 ) {
   const { labels, assignableUsers } = repository;
+
   return {
     labels: (labels?.nodes ?? []).flatMap((label) =>
       label === null
@@ -398,6 +436,7 @@ export function toIssueTemplates(
 ): ReadonlyArray<IssueTemplate> {
   return (repository.issueTemplates ?? []).flatMap((template) => {
     if (template === null || template.filename.trim() === "") return [];
+
     return [
       {
         key: template.filename,
@@ -427,7 +466,7 @@ const decodeIssueMetadata = decodeJsonResult(
 export function decodeIssueMetadataJson(raw: string) {
   return Result.map(decodeIssueMetadata(raw), (issue) => ({
     labels: issue.labels.map((label) =>
-      (typeof label === "string" ? label : label.name).trim().toLowerCase(),
+      (Predicate.isString(label) ? label : label.name).trim().toLowerCase(),
     ),
     assignees: issue.assignees.map((assignee) => assignee.login.trim().toLowerCase()),
   }));

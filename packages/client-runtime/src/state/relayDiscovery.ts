@@ -17,12 +17,14 @@ export function createRelayEnvironmentDiscoveryAtoms<R, E>(
     ),
     { initialValue: RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE },
   );
+
   const stateValueAtom = Atom.make((get) =>
     AsyncResult.getOrElse(
       get(stateAtom),
       () => RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
     ),
   ).pipe(Atom.withLabel("relay-environment-discovery-value"));
+
   const refresh = createRuntimeCommand(runtime, {
     label: "relay-environment-discovery:refresh",
     concurrency: { mode: "singleFlight", key: () => "refresh" },

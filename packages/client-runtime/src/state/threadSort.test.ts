@@ -114,6 +114,7 @@ describe("sortThreads", () => {
         makeThread({ id: "invalid-a", createdAt: "invalid", updatedAt: "invalid" }),
         makeThread({ id: "invalid-z", createdAt: "invalid", updatedAt: "invalid" }),
       ]);
+
       const sorted = sortThreads(threads, sortOrder);
       expect(sorted).toEqual([threads[1], threads[0], threads[3], threads[2]]);
       expect(sorted[0]).toBe(threads[1]);
@@ -198,17 +199,20 @@ describe("sortThreads", () => {
 describe("planPinnedReorder with hidden rows", () => {
   it("keeps hidden slots available when inserting between visible neighbors", () => {
     const midpoint = pinOrderKeyBetween("f", "t")!;
+
     const keysById = new Map([
       ["a", "f"],
       ["b", "t"],
       ["moved", "z"],
       ["snoozed", midpoint],
     ]);
+
     const assignments = planPinnedReorder({
       orderedIds: ["a", "moved", "b"],
       keysById,
       movedId: "moved",
     });
+
     expect(assignments).toHaveLength(1);
     const key = assignments[0]!.orderKey;
     expect(key > "f" && key < "t").toBe(true);
@@ -218,12 +222,14 @@ describe("planPinnedReorder with hidden rows", () => {
 
   it("materializes keyless rows without overwriting hidden slots", () => {
     const reserved = generateSpreadPinOrderKeys(6);
+
     const keysById = new Map<string, string | null>([
       ["a", null],
       ["b", null],
       ["c", null],
       ...reserved.map((key, i) => [`hidden-${i}`, key] as const),
     ]);
+
     const assignments = planPinnedReorder({ orderedIds: ["c", "a", "b"], keysById, movedId: "c" });
     expect(assignments.map(({ id }) => id)).toEqual(["c", "a", "b"]);
     const keys = assignments.map(({ orderKey }) => orderKey);
@@ -241,6 +247,7 @@ describe("generateSpreadPinOrderKeys", () => {
       expect(keys).toHaveLength(count);
       expect(new Set(keys).size).toBe(count);
       expect([...keys].sort()).toEqual(keys);
+
       for (let index = 0; index < keys.length; index += 1) {
         const before = keys[index - 1] ?? null;
         const after = keys[index]!;
@@ -248,6 +255,7 @@ describe("generateSpreadPinOrderKeys", () => {
         const between = pinOrderKeyBetween(before, after);
         expect(between).not.toBeNull();
         expect(between! < after).toBe(true);
+
         if (before !== null) expect(between! > before).toBe(true);
       }
     },
@@ -279,6 +287,7 @@ describe("sortActiveThreadsByOrderKey", () => {
         unsettledAt: "2026-03-09T12:00:00.000Z",
       },
     ]);
+
     expect(sorted.map((thread) => thread.id)).toEqual([
       "reopened",
       "new",
@@ -290,11 +299,13 @@ describe("sortActiveThreadsByOrderKey", () => {
   it("places an arranged thread between unarranged ones without arranging them", () => {
     const newer = { id: "newer", createdAt: "2026-03-09T12:00:00.000Z" };
     const older = { id: "older", createdAt: "2026-03-09T10:00:00.000Z", unsettledAt: null };
+
     const arranged = {
       id: "arranged",
       createdAt: "2026-03-01T09:00:00.000Z",
       activeOrderKey: pinOrderKeyBetween(activeThreadSortKey(newer), activeThreadSortKey(older)),
     };
+
     const brandNew = { id: "brand-new", createdAt: "2026-03-10T09:00:00.000Z" };
     const saved = { id: "saved", createdAt: "2026-03-11T09:00:00.000Z", activeOrderKey: "b" };
     expect(
@@ -315,6 +326,7 @@ describe("sortActiveThreadsByOrderKey", () => {
         createdAt: "2026-03-09T10:00:00.000Z",
         activeOrderKey,
       }));
+
       expect(
         sortActiveThreadsByOrderKey(threads).map(
           (thread) => `${thread.id}:${thread.environmentId}`,
@@ -327,14 +339,18 @@ describe("sortActiveThreadsByOrderKey", () => {
     const threads = Array.from({ length: 1_200 }, (_, index) => ({
       id: String(index),
       createdAt: "2026-03-09T10:00:00.000Z",
+      // SAFETY: widens the initial null so later writes can store a string.
       activeOrderKey: null as string | null,
     }));
+
     const orderedIds = threads.map((thread) => thread.id).toReversed();
+
     const assignments = planPinnedReorder({
       orderedIds,
       movedId: orderedIds[0]!,
       keysById: new Map(threads.map((thread) => [thread.id, thread.activeOrderKey])),
     });
+
     const keys = new Map(assignments.map((assignment) => [assignment.id, assignment.orderKey]));
     const updated = threads.map((thread) => ({ ...thread, activeOrderKey: keys.get(thread.id) }));
     expect(sortActiveThreadsByOrderKey(updated).map((thread) => thread.id)).toEqual(orderedIds);

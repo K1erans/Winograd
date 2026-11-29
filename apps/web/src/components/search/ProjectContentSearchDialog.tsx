@@ -32,6 +32,7 @@ interface MatchGroup {
 
 function splitPath(path: string): { readonly name: string; readonly directory: string } {
   const separator = path.lastIndexOf("/");
+
   return separator === -1
     ? { name: path, directory: "" }
     : { name: path.slice(separator + 1), directory: path.slice(0, separator) };
@@ -42,12 +43,14 @@ function groupMatches(matches: ReadonlyArray<ProjectContentMatch>): MatchGroup[]
   matches.forEach((match, resultIndex) => {
     const group = groups.get(match.path);
     const indexedMatch = { ...match, resultIndex };
+
     if (group) {
       group.push(indexedMatch);
     } else {
       groups.set(match.path, [indexedMatch]);
     }
   });
+
   return [...groups].map(([path, groupedMatches]) => ({ path, matches: groupedMatches }));
 }
 
@@ -79,6 +82,7 @@ function SearchOptionButton(props: {
 
 function EmptyContentSearchDialog() {
   const gt = useGT();
+
   return (
     <CommandPaletteContent
       aria-label={gt("Search project contents")}
@@ -129,28 +133,35 @@ function OpenContentSearchDialog(props: {
     },
     messages,
   );
+
   const canOpenMatches = search.canReadFiles && !search.isPending && search.error === null;
   const matches = search.matches;
   const [resultsFor, setResultsFor] = useState(matches);
+
   if (resultsFor !== matches) {
     setResultsFor(matches);
     setSelectedIndex(0);
     setVisibleCount(VISIBLE_MATCH_WINDOW);
   }
+
   if (selectedIndex >= visibleCount) {
     setVisibleCount(selectedIndex + VISIBLE_MATCH_WINDOW);
   }
+
   const visibleMatches = matches.slice(0, visibleCount);
   const groups = groupMatches(visibleMatches);
 
   const observeLoadMoreSentinel = (sentinel: HTMLElement | null) => {
     if (!sentinel) return;
+
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) {
         setVisibleCount((current) => current + VISIBLE_MATCH_WINDOW);
       }
     });
+
     observer.observe(sentinel);
+
     return () => observer.disconnect();
   };
 
@@ -158,10 +169,13 @@ function OpenContentSearchDialog(props: {
     if (!canOpenMatches || !readEnvironmentScope(target.environmentId, AuthFilesystemReadScope)) {
       return;
     }
+
     props.onOpenChange(false);
     useRightPanelStore.getState().openFile(target.threadRef, match.path, match.lineNumber);
   };
+
   const fileCount = new Set(matches.map((match) => match.path)).size;
+
   const showSearchStatus =
     search.canReadFiles &&
     (search.hasQuery || search.isPending || search.error !== null || search.invalidRegex);
@@ -206,6 +220,7 @@ function OpenContentSearchDialog(props: {
         placeholder: gt("Search in {project}", { project: target.projectName }),
         onKeyDown: (event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
           if (event.key === "ArrowDown" && matches.length > 0) {
             event.preventDefault();
             setSelectedIndex((current) => (current + 1) % matches.length);
@@ -215,9 +230,12 @@ function OpenContentSearchDialog(props: {
           } else if (event.key === "Enter") {
             if (!canOpenMatches) {
               event.preventDefault();
+
               return;
             }
+
             const match = matches[selectedIndex];
+
             if (match) {
               event.preventDefault();
               openMatch(match);
@@ -272,6 +290,7 @@ function OpenContentSearchDialog(props: {
           <div className="py-2">
             {groups.map((group) => {
               const path = splitPath(group.path);
+
               return (
                 <section className="pb-2" key={group.path}>
                   <div className="sticky top-0 z-10 flex h-8 items-center gap-2 bg-popover/95 px-3 text-xs backdrop-blur-sm">

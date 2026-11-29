@@ -14,6 +14,7 @@ function setup() {
     serverObservationsByThreadKey: {},
   });
   useRightPanelStore.setState({ byThreadKey: {} });
+
   return scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("cycle"));
 }
 
@@ -27,18 +28,22 @@ it("cycles drawer tabs and split panes in display order, wraps both ways, and fo
   drawer.newTerminal(ref, "z");
   drawer.reconcileTerminalIds(ref, ["z", "c", "b", "a"]);
   let focused: string | null = null;
+
   const unregister = ["a", "c", "b", "z"].map((terminalId) =>
     registerTerminalFocusTarget({
       threadRef: ref,
       terminalId,
       focus: () => {
         focused = terminalId;
+
         return true;
       },
     }),
   );
+
   try {
     drawer.setActiveTerminal(ref, "a");
+
     for (const expected of ["c", "b", "z", "a"]) {
       expect(cycleThreadTerminal(ref, "drawer", "next")).toBe(true);
       expect(
@@ -49,6 +54,7 @@ it("cycles drawer tabs and split panes in display order, wraps both ways, and fo
       ).toBe(expected);
       expect(focused).toBe(expected);
     }
+
     cycleThreadTerminal(ref, "drawer", "previous");
     expect(focused).toBe("z");
     const remoteRef = scopeThreadRef(EnvironmentId.make("remote"), ref.threadId);
@@ -66,14 +72,17 @@ it("cycles panel terminal surfaces and splits without changing the drawer", () =
   drawer.newTerminal(ref, "drawer");
   const panels = useRightPanelStore.getState();
   panels.openTerminal(ref, "a");
+
   const firstSurfaceId = selectThreadRightPanelState(
     useRightPanelStore.getState().byThreadKey,
     ref,
   ).activeSurfaceId!;
+
   panels.splitTerminal(ref, firstSurfaceId, "b");
   panels.openFile(ref, "notes.md");
   expect(cycleThreadTerminal(ref, "right-panel", "next")).toBe(false);
   panels.openTerminal(ref, "c");
+
   for (const [direction, expected] of [
     ["next", "a"],
     ["previous", "c"],
@@ -84,6 +93,7 @@ it("cycles panel terminal surfaces and splits without changing the drawer", () =
     const active = state.surfaces.find((surface) => surface.id === state.activeSurfaceId);
     expect(active).toMatchObject({ kind: "terminal", activeTerminalId: expected });
   }
+
   expect(
     selectThreadTerminalUiState(useTerminalUiStateStore.getState().terminalUiStateByThreadKey, ref)
       .activeTerminalId,

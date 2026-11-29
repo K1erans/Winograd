@@ -11,18 +11,23 @@ function setup(readQuery: (cache: Atom.Atom<number>) => Atom.Atom<number> = (cac
   // Node removal runs on the registry's scheduler; releasing flushes it so the
   // next mount of the same revision builds a fresh node, as a React remount does.
   const scheduled: Array<() => void> = [];
+
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
       scheduled.push(task);
+
       return () => {};
     },
   });
+
   const query = readQuery(
     Atom.make(() => {
       fetches += 1;
+
       return fetches;
     }).pipe(Atom.keepAlive),
   );
+
   const mount = async (
     revision: string | null | undefined,
     options?: Parameters<typeof revisionedQuery>[2],
@@ -30,11 +35,14 @@ function setup(readQuery: (cache: Atom.Atom<number>) => Atom.Atom<number> = (cac
     const release = registry.mount(revisionedQuery(query, revision, options));
     // A stale read refetches in a microtask, after the render that read it.
     await Promise.resolve();
+
     return () => {
       release();
+
       for (const task of scheduled.splice(0)) task();
     };
   };
+
   return { registry, query, mount, fetches: () => fetches };
 }
 
@@ -160,6 +168,7 @@ describe("revisionedQuery", () => {
       { threadKey: "thread-b", unloaded: true, mutationId: null },
       "view",
     );
+
     // The Changes totals, which add status totals of their own, then the Diff panel.
     const render = async (unloaded: boolean, mutationId: string | null) => {
       visit = advanceWorkspaceVisit(visit, { threadKey: "thread-b", unloaded, mutationId }, "view");
@@ -193,6 +202,7 @@ describe("revisionedQuery", () => {
   it("leaves a fetch that began after the revision changed to finish", async () => {
     let fetches = 0;
     const registry = AtomRegistry.make();
+
     const query = Atom.make(
       Effect.suspend(() => ((fetches += 1) === 1 ? Effect.succeed(fetches) : Effect.never)),
     ).pipe(Atom.keepAlive);
@@ -216,17 +226,22 @@ describe("revisionedQuery", () => {
   it("does not restart the fetch of a query whose cache is gone", async () => {
     let fetches = 0;
     const scheduled: Array<() => void> = [];
+
     const registry = AtomRegistry.make({
       scheduleTask: (task) => {
         scheduled.push(task);
+
         return () => {};
       },
     });
+
     const query = Atom.make(() => (fetches += 1));
+
     const read = async (revision: string) => {
       const release = registry.mount(revisionedQuery(query, revision));
       await Promise.resolve();
       release();
+
       for (const task of scheduled.splice(0)) task();
     };
 

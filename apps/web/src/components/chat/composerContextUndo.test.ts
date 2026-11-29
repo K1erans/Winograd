@@ -13,6 +13,7 @@ import {
 } from "./composerContextUndo";
 
 const binary = new File(["binary"], "context.png", { type: "image/png" });
+
 const image = {
   type: "image",
   id: "annotation-1",
@@ -22,6 +23,7 @@ const image = {
   previewUrl: "blob:annotation",
   file: binary,
 } satisfies ComposerImageAttachment;
+
 const annotation = {
   id: "annotation-1",
   pageUrl: "https://example.com",
@@ -47,6 +49,7 @@ function retention(): RetainedAttachmentContextPayloads {
 describe("reconcileAttachmentContextReferences", () => {
   it("restores an annotation and its screenshot attachment after undo", () => {
     const retained = retention();
+
     const removed = reconcileAttachmentContextReferences({
       referencedContextIds: new Set(),
       files: [],
@@ -54,6 +57,7 @@ describe("reconcileAttachmentContextReferences", () => {
       previewAnnotations: [annotation],
       retained,
     });
+
     expect(removed.annotationIdsToRemove).toEqual(["annotation-1"]);
 
     const restored = reconcileAttachmentContextReferences({
@@ -63,6 +67,7 @@ describe("reconcileAttachmentContextReferences", () => {
       previewAnnotations: [],
       retained,
     });
+
     expect(restored.annotationsToRestore).toEqual([{ annotation, image }]);
     expect(restored.annotationsToRestore[0]?.annotation.screenshot?.dataUrl).toBe(
       "data:image/png;base64,YmluYXJ5",
@@ -104,6 +109,7 @@ describe("reconcileAttachmentContextReferences", () => {
       },
       contextIds: [ComposerContextId.make("file_local")],
     };
+
     const queuedImage = {
       attachment: {
         type: "image" as const,
@@ -114,6 +120,7 @@ describe("reconcileAttachmentContextReferences", () => {
       },
       contextIds: [ComposerContextId.make("image_local")],
     };
+
     const base = { files: [], images: [], previewAnnotations: [], retained: retention() };
 
     const deleted = reconcileAttachmentContextReferences({
@@ -121,6 +128,7 @@ describe("reconcileAttachmentContextReferences", () => {
       referencedContextIds: new Set(),
       queuedAttachments: [file, queuedImage],
     });
+
     expect(deleted.queuedAttachmentIdsToRemove).toEqual([file.attachment.id]);
 
     const undone = reconcileAttachmentContextReferences({
@@ -128,6 +136,7 @@ describe("reconcileAttachmentContextReferences", () => {
       referencedContextIds: new Set(["file_local", "image_local"]),
       removedQueuedAttachments: [file, queuedImage],
     });
+
     expect(undone.queuedAttachmentsToRestore).toEqual([file.attachment, queuedImage.attachment]);
 
     const redone = reconcileAttachmentContextReferences({
@@ -136,6 +145,7 @@ describe("reconcileAttachmentContextReferences", () => {
       queuedAttachments: [file, queuedImage],
       fromHistory: true,
     });
+
     expect(redone.queuedAttachmentIdsToRemove).toEqual([
       file.attachment.id,
       queuedImage.attachment.id,
@@ -146,11 +156,13 @@ describe("reconcileAttachmentContextReferences", () => {
       referencedContextIds: new Set(["image_local"]),
       removedQueuedAttachments: [queuedImage],
     });
+
     const backspaced = reconcileAttachmentContextReferences({
       ...base,
       referencedContextIds: new Set(),
       queuedAttachments: [queuedImage],
     });
+
     expect(backspaced.queuedAttachmentIdsToRemove).toEqual([]);
   });
 });

@@ -43,10 +43,12 @@ import {
 } from "./PeerLinks.testkit.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
+
 const box = descriptorOf("environment-box", "Box", {
   linkClientPairing: true,
   linkPairingForLink: true,
 });
+
 const NoTools = Toolkit.make();
 
 const serveBox = (descriptor: ExecutionEnvironmentDescriptor = box) =>
@@ -60,12 +62,14 @@ const makeLaptop = Effect.gen(function* () {
   const linking = yield* Layer.build(layerLinkingEnvironment(laptop));
   const authContext = yield* Layer.build(layerEnvironmentAuth("t3-peer-link-here-auth-"));
   const auth = Context.get(authContext, EnvironmentAuth.EnvironmentAuth);
+
   const pairing = yield* PeerClientPairing.layer.pipe(
     Layer.provide(Layer.succeedContext(linking)),
     Layer.provide(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
     Layer.provide(FetchHttpClient.layer),
     Layer.build,
   );
+
   return {
     links: Context.get(linking, PeerLinks.PeerLinks),
     settings: Context.get(linking, ServerSettings.ServerSettingsService),
@@ -82,10 +86,9 @@ const metadata = { deviceType: "mobile" as const };
 const askBox = (b: ServedPeer, bearer: string | undefined, headers: Record<string, string> = {}) =>
   HttpClient.execute(
     HttpClientRequest.post(`${b.url}/api/peer-link/client-pairing`).pipe(
-      HttpClientRequest.setHeaders({
-        ...(bearer === undefined ? {} : { authorization: `Bearer ${bearer}` }),
-        ...headers,
-      }),
+      HttpClientRequest.setHeaders(
+        bearer === undefined ? { ...headers } : { authorization: `Bearer ${bearer}`, ...headers },
+      ),
       HttpClientRequest.setBody(
         HttpBody.text(
           JSON.stringify({ scopes: AuthStandardClientScopes, clientLabel: "Phone" }),
@@ -109,6 +112,7 @@ it.effect(
         const b = yield* serveBox();
         const a = yield* makeLaptop;
         yield* linkTo(a.links, b, "full-access");
+
         // Holds less than a pairing code grants, and one scope no pairing code grants.
         const held = [
           AuthOrchestrationReadScope,
@@ -116,9 +120,11 @@ it.effect(
           AuthAccessWriteScope,
           AuthRelayConfigureScope,
         ];
+
         const phone = yield* a.client(held);
 
         const result = yield* a.pairing.request({ environmentId: box.environmentId }, phone);
+
         if (result.type !== "credential") return yield* Effect.die(result);
         expect(result).toMatchObject({
           environmentId: box.environmentId,
@@ -133,6 +139,7 @@ it.effect(
           undefined,
           metadata,
         );
+
         expect(new Set(session.scope.split(" "))).toEqual(
           new Set([
             AuthOrchestrationReadScope,
@@ -141,18 +148,23 @@ it.effect(
           ]),
         );
         expect(session.scope).not.toContain(AuthTerminalOperateScope);
+
         const again = yield* b.auth
           .exchangeBootstrapCredentialForAccessToken(result.credential, undefined, metadata)
           .pipe(Effect.flip);
+
         expect(again._tag).toBe("ServerAuthInvalidCredentialError");
 
         // One the client never redeems is gone within minutes.
         const unused = yield* a.pairing.request({ environmentId: box.environmentId }, phone);
+
         if (unused.type !== "credential") return yield* Effect.die(unused);
         yield* TestClock.adjust("3 minutes");
+
         const late = yield* b.auth
           .exchangeBootstrapCredentialForAccessToken(unused.credential, undefined, metadata)
           .pipe(Effect.flip);
+
         expect(late._tag).toBe("ServerAuthInvalidCredentialError");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -198,6 +210,7 @@ it.effect("only a full-access link's own session reaches the box's pairing route
         peerLink: false,
         client: { deviceType: "bot" },
       });
+
       expect(yield* askBox(b, agent.token)).toBe(403);
 
       // An agent's thread credential, which a link-started agent holds too, is not a session.
@@ -211,10 +224,12 @@ it.effect("only a full-access link's own session reaches the box's pairing route
         Layer.provide(NodeCrypto.layer),
         Layer.build,
       );
+
       const thread = yield* Context.get(registry, McpSessionRegistry.McpSessionRegistry).issue({
         threadId: ThreadId.make("thread:box-link-started"),
         providerInstanceId: ProviderInstanceId.make("codex"),
       });
+
       expect(yield* askBox(b, thread.config.authorizationHeader.slice("Bearer ".length))).toBe(401);
 
       // The box's own administrator client pairs devices from Connections, not from here.
@@ -248,9 +263,11 @@ it.effect("pairs no client while Linked environments is off on either side", () 
       yield* b.settings.updateSettings({ linkedEnvironmentsEnabled: true });
 
       yield* a.settings.updateSettings({ linkedEnvironmentsEnabled: false });
+
       const off = yield* a.pairing
         .request({ environmentId: box.environmentId }, phone)
         .pipe(Effect.flip);
+
       expect(off.reason).toBe("disabled");
       expect(yield* b.auth.listPairingLinks()).toEqual([]);
     }),
@@ -263,6 +280,7 @@ it.effect("a linked environment from before link pairing is never asked for one"
       const b = yield* serveBox(
         descriptorOf("environment-box", "Box", { linkClientPairing: true }),
       );
+
       const a = yield* makeLaptop;
       yield* linkTo(a.links, b, "full-access");
       const phone = yield* a.client([AuthAccessWriteScope]);

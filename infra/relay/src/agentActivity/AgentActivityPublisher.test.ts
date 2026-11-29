@@ -1,4 +1,5 @@
-import { makeAggregateState } from "./agentActivityAggregate.ts";
+import { createAggregateState } from "./agentActivityAggregate.ts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { RelayAgentActivityState, RelayDeliveryResult } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -31,8 +32,8 @@ const layerPublisher = AgentActivityPublisher.layer.pipe(
 );
 
 const state: RelayAgentActivityState = {
-  environmentId: "env" as RelayAgentActivityState["environmentId"],
-  threadId: "thread" as RelayAgentActivityState["threadId"],
+  environmentId: EnvironmentId.make("env"),
+  threadId: ThreadId.make("thread"),
   projectTitle: "Project",
   threadTitle: "Thread",
   modelTitle: "gpt-5.4",
@@ -156,6 +157,7 @@ describe("AgentActivityPublisher", () => {
     const ios = target("ios");
     const fcmCalls: Array<Parameters<FcmDeliveries.FcmDeliveries["Service"]["enqueue"]>[0]> = [];
     const appleDevices: string[] = [];
+
     return Effect.gen(function* () {
       const publisher = yield* AgentActivityPublisher.AgentActivityPublisher;
       yield* publisher.publish({
@@ -190,6 +192,7 @@ describe("AgentActivityPublisher", () => {
                   sendForTarget: (input) =>
                     Effect.sync(() => {
                       appleDevices.push(input.target.device_id);
+
                       return null;
                     }),
                 }),
@@ -198,6 +201,7 @@ describe("AgentActivityPublisher", () => {
                 enqueue: (input) =>
                   Effect.sync(() => {
                     fcmCalls.push(input);
+
                     return null;
                   }),
                 process: () => Effect.void,
@@ -225,6 +229,7 @@ describe("AgentActivityPublisher", () => {
     const ios = { ...target("ios"), activity_push_token: activityToken };
     let listed = 0;
     const hasAggregate: boolean[] = [];
+
     return Effect.gen(function* () {
       const publisher = yield* AgentActivityPublisher.AgentActivityPublisher;
       yield* publisher.publish({
@@ -246,6 +251,7 @@ describe("AgentActivityPublisher", () => {
                   listForUser: () =>
                     Effect.sync(() => {
                       listed += 1;
+
                       return [state];
                     }),
                 }),
@@ -261,6 +267,7 @@ describe("AgentActivityPublisher", () => {
                   sendForTarget: (input) =>
                     Effect.sync(() => {
                       hasAggregate.push(input.aggregate !== null);
+
                       return null;
                     }),
                 }),
@@ -284,8 +291,10 @@ describe("AgentActivityPublisher", () => {
       remote_start_queued_at: null,
       remote_started_at: "1970-01-01T00:00:01.000Z",
     };
+
     const sent: Array<Parameters<ApnsDeliveries.ApnsDeliveries["Service"]["sendForTarget"]>[0]> =
       [];
+
     const deliveryResult: RelayDeliveryResult = {
       deviceId: "device-1",
       kind: "live_activity_update",
@@ -298,6 +307,7 @@ describe("AgentActivityPublisher", () => {
     return Effect.gen(function* () {
       const result = yield* Effect.gen(function* () {
         const publisher = yield* AgentActivityPublisher.AgentActivityPublisher;
+
         return yield* publisher.replayForLiveActivityRegistration({
           userId: "dev:julius",
           deviceId: "device-1",
@@ -321,6 +331,7 @@ describe("AgentActivityPublisher", () => {
                     sendForTarget: (input) =>
                       Effect.sync(() => {
                         sent.push(input);
+
                         return deliveryResult;
                       }),
                   }),
@@ -357,6 +368,7 @@ describe("AgentActivityPublisher", () => {
       const queuedJobs: Array<SignedApnsDeliveryJob> = [];
       let notificationsEnabled = true;
       let liveActivitiesEnabled = false;
+
       const dependencies = Layer.mergeAll(
         Layer.succeed(
           AgentActivityRows.AgentActivityRows,
@@ -427,6 +439,7 @@ describe("AgentActivityPublisher", () => {
           managedEndpointNamespace: undefined,
         }),
       );
+
       const deliveriesLayer = ApnsDeliveries.layer.pipe(
         Layer.provide(NodeCryptoLayer.layerMac),
         Layer.provide(
@@ -440,6 +453,7 @@ describe("AgentActivityPublisher", () => {
 
       return Effect.gen(function* () {
         const publisher = yield* AgentActivityPublisher.AgentActivityPublisher;
+
         const publish = () =>
           publisher.publish({
             environmentId: state.environmentId,
@@ -447,6 +461,7 @@ describe("AgentActivityPublisher", () => {
             threadId: state.threadId,
             state: publishedState,
           });
+
         expect((yield* publish()).deliveries).toMatchObject([
           { deviceId: "device-1", kind: "push_notification", queued: true },
         ]);
@@ -475,16 +490,17 @@ describe("isExpiredAgentActivityState", () => {
   });
 });
 
-describe("makeAggregateState", () => {
+describe("createAggregateState", () => {
   const hourMs = 60 * 60 * 1_000;
 
   it("drops expired rows from the aggregate", () => {
     const fresh: RelayAgentActivityState = {
       ...state,
-      threadId: "thread-fresh" as RelayAgentActivityState["threadId"],
+      threadId: ThreadId.make("thread-fresh"),
       updatedAt: "1970-01-01T03:00:00.000Z",
     };
-    const aggregate = makeAggregateState({
+
+    const aggregate = createAggregateState({
       activeStates: [state, fresh],
       terminalState: null,
       nowMs: 3 * hourMs,
@@ -496,7 +512,7 @@ describe("makeAggregateState", () => {
 
   it("returns null when every row has expired and nothing terminal remains", () => {
     expect(
-      makeAggregateState({
+      createAggregateState({
         activeStates: [state],
         terminalState: null,
         nowMs: 3 * hourMs,
@@ -510,7 +526,8 @@ describe("makeAggregateState", () => {
       phase: "completed",
       updatedAt: "1970-01-01T03:00:00.000Z",
     };
-    const aggregate = makeAggregateState({
+
+    const aggregate = createAggregateState({
       activeStates: [state],
       terminalState,
       nowMs: 3 * hourMs,
@@ -523,16 +540,18 @@ describe("makeAggregateState", () => {
   it("keeps a recently finished thread visible as Done beside active agents", () => {
     const active: RelayAgentActivityState = {
       ...state,
-      threadId: "thread-active" as RelayAgentActivityState["threadId"],
+      threadId: ThreadId.make("thread-active"),
       updatedAt: "1970-01-01T00:58:00.000Z",
     };
+
     const justCompleted: RelayAgentActivityState = {
       ...state,
-      threadId: "thread-done" as RelayAgentActivityState["threadId"],
+      threadId: ThreadId.make("thread-done"),
       phase: "completed",
       updatedAt: "1970-01-01T00:59:00.000Z",
     };
-    const aggregate = makeAggregateState({
+
+    const aggregate = createAggregateState({
       activeStates: [active, justCompleted],
       terminalState: null,
       nowMs: hourMs,
@@ -553,7 +572,8 @@ describe("makeAggregateState", () => {
       phase: "completed",
       updatedAt: "1970-01-01T00:59:00.000Z",
     };
-    const aggregate = makeAggregateState({
+
+    const aggregate = createAggregateState({
       activeStates: [lingeringCompleted],
       terminalState: null,
       nowMs: hourMs,
@@ -565,7 +585,7 @@ describe("makeAggregateState", () => {
       activities: [{ phase: "completed", status: "Done" }],
     });
     expect(
-      makeAggregateState({
+      createAggregateState({
         activeStates: [{ ...lingeringCompleted, updatedAt: "1970-01-01T00:44:00.000Z" }],
         terminalState: null,
         nowMs: hourMs,
@@ -576,16 +596,18 @@ describe("makeAggregateState", () => {
   it("gives active agents the display slots before finished ones", () => {
     const mkActive = (id: string): RelayAgentActivityState => ({
       ...state,
-      threadId: id as RelayAgentActivityState["threadId"],
+      threadId: ThreadId.make(id),
       updatedAt: "1970-01-01T00:58:00.000Z",
     });
+
     const justCompleted: RelayAgentActivityState = {
       ...state,
-      threadId: "thread-done" as RelayAgentActivityState["threadId"],
+      threadId: ThreadId.make("thread-done"),
       phase: "completed",
       updatedAt: "1970-01-01T00:59:00.000Z",
     };
-    const aggregate = makeAggregateState({
+
+    const aggregate = createAggregateState({
       activeStates: [
         mkActive("a-1"),
         mkActive("a-2"),

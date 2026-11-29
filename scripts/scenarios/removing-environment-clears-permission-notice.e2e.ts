@@ -2,7 +2,7 @@ import { expect } from "e2e";
 import * as Schema from "effect/Schema";
 
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { createState, runPromise, test, WEB } from "./t3.ts";
 
 const decodePairing = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Struct({ credential: Schema.String })),
@@ -14,12 +14,15 @@ test(
   async ({ t3, app, screen }) => {
     await t3.project("demo");
     const server = startSecondServer(app.baseUrl ?? "");
+
     try {
       const { host } = await server.ready;
-      const { cli } = makeState(SECOND_HOME);
+      const { cli } = createState(SECOND_HOME);
+
       const issued = await runPromise(
         cli(["auth", "pairing", "create", "--scope", "orchestration:read", "--json"]),
       );
+
       const { credential } = await runPromise(decodePairing(issued.stdout));
 
       await t3.open("/settings/connections");

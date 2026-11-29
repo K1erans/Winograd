@@ -5,13 +5,17 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 
+import * as Match from "effect/Match";
+
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
   assertBaseProjection,
   assertSemanticProjectionIntegrity,
   assertUserMessagesInclude,
   backgroundNotifications,
+  field,
   projectionFor,
+  replayFrame,
 } from "../shared.ts";
 import {
   CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_FINAL_PROMPT,
@@ -39,28 +43,27 @@ function conversation(projection: OrchestrationV2ThreadProjection): ReadonlyArra
   return projection.turnItems
     .toSorted((left, right) => left.ordinal - right.ordinal)
     .flatMap((item) =>
-      item.type === "user_message"
-        ? [`user:${item.text.trim()}`]
-        : item.type === "assistant_message"
-          ? [`assistant:${item.text.trim()}`]
-          : [],
+      Match.value(item).pipe(
+        Match.when({ type: "user_message" }, (message) => [`user:${message.text.trim()}`]),
+        Match.when({ type: "assistant_message" }, (message) => [
+          `assistant:${message.text.trim()}`,
+        ]),
+        Match.orElse(() => []),
+      ),
     );
-}
-
-function frameField(frame: unknown, key: string): unknown {
-  return typeof frame === "object" && frame !== null ? Reflect.get(frame, key) : undefined;
 }
 
 function sendMessageToolUseIds(transcript: ProviderReplayTranscript): ReadonlyArray<string> {
   return transcript.entries.flatMap((entry) => {
-    const content = frameField(
-      frameField(entry.type === "emit_inbound" ? entry.frame : undefined, "message"),
+    const content = field(
+      field(entry.type === "emit_inbound" ? replayFrame(entry) : undefined, "message"),
       "content",
     );
+
     return Array.isArray(content)
       ? content.flatMap((part) =>
-          frameField(part, "type") === "tool_use" && frameField(part, "name") === "SendMessage"
-            ? [String(frameField(part, "id"))]
+          field(part, "type") === "tool_use" && field(part, "name") === "SendMessage"
+            ? [String(field(part, "id"))]
             : [],
         )
       : [];
@@ -68,14 +71,15 @@ function sendMessageToolUseIds(transcript: ProviderReplayTranscript): ReadonlyAr
 }
 
 // SendMessage resumes reusing task ids, with task_started under its own tool_use_id.
-function assertRecordedResumeShape(transcript: ProviderReplayTranscript) {
+function assertRecordedSendMessageResume(transcript: ProviderReplayTranscript) {
   const agentAStarts = transcript.entries.flatMap((entry) =>
     entry.type === "emit_inbound" &&
-    frameField(entry.frame, "subtype") === "task_started" &&
-    frameField(entry.frame, "task_id") === AGENT_A_TASK_ID
-      ? [String(frameField(entry.frame, "tool_use_id"))]
+    field(replayFrame(entry), "subtype") === "task_started" &&
+    field(replayFrame(entry), "task_id") === AGENT_A_TASK_ID
+      ? [String(field(replayFrame(entry), "tool_use_id"))]
       : [],
   );
+
   assert.lengthOf(agentAStarts, 2, "SendMessage must re-emit task_started for Agent A");
   assert.deepEqual(agentAStarts.slice(1), sendMessageToolUseIds(transcript));
 }
@@ -84,7 +88,7 @@ export function assertClaudeBackgroundSubagentLifecycleOutput(
   result: OrchestratorV2ScenarioResult,
   transcript: ProviderReplayTranscript,
 ) {
-  assertRecordedResumeShape(transcript);
+  assertRecordedSendMessageResume(transcript);
   assertBaseProjection({
     result,
     transcript,
@@ -102,8 +106,10 @@ export function assertClaudeBackgroundSubagentLifecycleOutput(
 
   const creators = projection.runs.map((run) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+
     return `${message?.createdBy}:${message?.creationSource}`;
   });
+
   assert.deepEqual(creators, [
     "user:web",
     "agent:provider",
@@ -121,19 +127,24 @@ export function assertClaudeBackgroundSubagentLifecycleOutput(
   assert.deepEqual(runTexts[4], ["RESUMED"]);
   assert.deepEqual(runTexts[5], ["A_RESUME_REPORTED"]);
   assert.deepEqual(runTexts[6], ["ALL_DONE"]);
+
   for (const text of ["A_FIRST", "A_SECOND"]) {
     assert.notInclude(assistantTexts(projection), text, `${text} leaked into the parent thread`);
   }
 
   assert.lengthOf(projection.subagents, 2);
+
   const agentA = projection.subagents.find(
     (subagent) => subagent.nativeTaskRef?.nativeId === AGENT_A_TASK_ID,
   );
+
   const agentB = projection.subagents.find(
     (subagent) => subagent.nativeTaskRef?.nativeId === AGENT_B_TASK_ID,
   );
+
   assert.equal(agentB?.status, "cancelled");
   assert.equal(agentA?.status, "completed");
+
   const agentWake = (
     name: string,
     outcome: "completed" | "cancelled",
@@ -146,6 +157,7 @@ export function assertClaudeBackgroundSubagentLifecycleOutput(
         ? { kind: "subagent" as const }
         : { kind: "subagent" as const, childThreadId },
   });
+
   assert.deepEqual(backgroundNotifications(projection), [
     agentWake("Agent A", "completed", agentA?.childThreadId),
     agentWake("Agent B", "cancelled", agentB?.childThreadId),
@@ -160,6 +172,7 @@ export function assertClaudeBackgroundSubagentLifecycleOutput(
       ? [event.payload.status]
       : [],
   );
+
   const firstCompleted = agentAStatuses.indexOf("completed");
   assert.isAtLeast(firstCompleted, 0);
   assert.isAbove(agentAStatuses.lastIndexOf("running"), firstCompleted);
@@ -167,6 +180,7 @@ export function assertClaudeBackgroundSubagentLifecycleOutput(
 
   const agentAChild =
     agentA?.childThreadId == null ? undefined : result.projections.get(agentA.childThreadId);
+
   assert.isDefined(agentAChild);
   assert.equal(agentAChild.thread.modelSelection.model, AGENT_A_OBSERVED_MODEL);
   assert.deepEqual(assistantTexts(agentAChild), ["A_FIRST", "A_SECOND"]);
@@ -181,15 +195,18 @@ export function assertClaudeBackgroundSubagentLifecycleOutput(
     (child?.turnItems ?? []).flatMap((item) =>
       item.type === "reasoning" && item.title === "Thinking" ? [item] : [],
     );
+
   const agentAThinking = thinkingOf(agentAChild);
   assert.lengthOf(agentAThinking, 2, "both of Agent A's runs thought before replying");
   assert.include(agentAThinking[0]?.text, '"A_FIRST"');
   assert.include(agentAThinking[1]?.text, '"A_SECOND"');
+
   for (const item of agentAThinking) {
     assert.equal(item.status, "completed");
     assert.isFalse(item.streaming);
     assert.isNull(item.runId);
   }
+
   const agentAOrder = agentAChild.turnItems.flatMap((item) =>
     item.type === "assistant_message"
       ? [item.text.trim()]
@@ -197,20 +214,26 @@ export function assertClaudeBackgroundSubagentLifecycleOutput(
         ? ["thinking"]
         : [],
   );
+
   assert.deepEqual(agentAOrder, ["thinking", "A_FIRST", "thinking", "A_SECOND"]);
+
   const agentBChild =
     agentB?.childThreadId == null ? undefined : result.projections.get(agentB.childThreadId);
+
   assert.lengthOf(thinkingOf(agentBChild), 1);
   assert.include(thinkingOf(agentBChild)[0]?.text, "B_DONE");
+
   const subagentThinking = new Set(
     [...agentAThinking, ...thinkingOf(agentBChild)].map((item) => item.text),
   );
+
   assert.isFalse(
     thinkingOf(projection).some((item) => subagentThinking.has(item.text)),
     "subagent thinking leaked into the parent thread",
   );
 
   assert.equal(agentB?.progress, "Running Wait 90 seconds then print B_DONE");
+
   for (const child of [agentAChild, agentBChild]) {
     for (const item of child?.turnItems ?? []) {
       assert.notInclude(["pending", "running", "waiting"], item.status, item.id);

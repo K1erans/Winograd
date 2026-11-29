@@ -17,9 +17,11 @@ export function ComposerPopoverAnchor(props: { readonly children: ReactNode }) {
 
   const measure = () => {
     const hostView = host?.hostRef.current;
+
     if (!hostView) {
       return;
     }
+
     anchorRef.current?.measureLayout(hostView, (x, y, width) => {
       setFrame((current) =>
         current?.x === x && current.y === y && current.width === width ? current : { x, y, width },

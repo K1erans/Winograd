@@ -11,7 +11,11 @@ import {
   StackActions,
   useNavigation,
 } from "@react-navigation/native";
-import { createNativeStackScreen } from "@react-navigation/native-stack";
+import {
+  createNativeStackScreen,
+  type NativeStackNavigationOptions,
+} from "@react-navigation/native-stack";
+import { Predicate } from "effect";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
@@ -165,59 +169,61 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 
 // Resolved in the rendered Navigator's screenOptions so each header title follows the UI language;
 // route options stay plain objects because registerPresentedRoutes reads them at load.
-const ROUTE_TITLES: Readonly<Record<string, string>> = {
-  Settings: msg("Settings"),
-  SettingsEnvironments: msg("Environments"),
-  SettingsEnvironmentDetail: msg("Environment"),
-  SettingsEnvironmentNewThreads: msg("Threads"),
-  SettingsEnvironmentSourceControl: msg("Source control & issues"),
-  SettingsSourceControlProvider: msg("Provider", {
-    $context: "settings page of one source control provider",
+const ROUTE_TITLES = new Map(
+  Object.entries({
+    Settings: msg("Settings"),
+    SettingsEnvironments: msg("Environments"),
+    SettingsEnvironmentDetail: msg("Environment"),
+    SettingsEnvironmentNewThreads: msg("Threads"),
+    SettingsEnvironmentSourceControl: msg("Source control & issues"),
+    SettingsSourceControlProvider: msg("Provider", {
+      $context: "settings page of one source control provider",
+    }),
+    SettingsIssueTracker: msg("Issue tracker"),
+    SettingsEnvironmentAgentBehavior: msg("Threads"),
+    SettingsWorktrees: msg("Worktrees"),
+    SettingsLabs: msg("Labs"),
+    SettingsProviderAccounts: msg("Providers"),
+    SettingsEnvironmentMaintenance: msg("Maintenance"),
+    SettingsNotifications: msg("Notifications"),
+    SettingsThreads: msg("Threads"),
+    SettingsAbout: msg("About"),
+    SettingsEnvironmentNew: msg("Add Environment"),
+    SettingsArchive: msg("Archive", { $context: "noun, settings page of archived threads" }),
+    SettingsNavigation: msg("Navigation tabs"),
+    SettingsAppearance: msg("Appearance"),
+    SettingsProjectGrouping: msg("General"),
+    SettingsOrganization: msg("General"),
+    SettingsLanguage: msg("Language"),
+    SettingsProjectOverview: msg("Projects"),
+    SettingsKeyboard: msg("Keyboard"),
+    SettingsVoice: msg("Voice"),
+    SettingsFollowUp: msg("Chat", { $context: "noun, settings page title" }),
+    SettingsScheduledTasks: msg("Scheduled tasks"),
+    SettingsScheduledTaskNew: msg("New scheduled task"),
+    SettingsScheduledTaskEdit: msg("Edit scheduled task"),
+    SettingsScheduledTaskBranch: msg("Base branch"),
+    SettingsScheduledTaskThread: msg("Destination"),
+    SettingsClientStorage: msg("Client Storage"),
+    SettingsDiagnostics: msg("Diagnostics"),
+    SettingsUsageAccount: msg("Account"),
+    SettingsOpenSourceLicenses: msg("Open source licenses"),
+    SettingsOpenSourceLicense: msg("License notice"),
+    SettingsUsage: msg("Usage"),
+    ComponentCatalog: msg("UI components"),
+    NewTaskProject: msg("Choose project"),
+    NewTaskEnvironment: msg("Environment"),
+    NewTaskBranch: msg("Branch"),
+    NewTaskRepositories: msg("Repositories"),
+    AddProject: msg("Add project"),
+    ThreadFiles: msg("Files"),
+    WorkflowRun: msg("Run", { $context: "noun, page title for one workflow run" }),
+    SettingsLegal: msg("Legal"),
+    ConnectOnboarding: msg("Set up {product}", { product: "T3 Connect" }),
+    Connections: msg("Environments"),
+    ConnectionsNew: msg("Add Environment"),
   }),
-  SettingsIssueTracker: msg("Issue tracker"),
-  SettingsEnvironmentAgentBehavior: msg("Threads"),
-  SettingsWorktrees: msg("Worktrees"),
-  SettingsLabs: msg("Labs"),
-  SettingsProviderAccounts: msg("Providers"),
-  SettingsEnvironmentMaintenance: msg("Maintenance"),
-  SettingsNotifications: msg("Notifications"),
-  SettingsThreads: msg("Threads"),
-  SettingsAbout: msg("About"),
-  SettingsEnvironmentNew: msg("Add Environment"),
-  SettingsArchive: msg("Archive", { $context: "noun, settings page of archived threads" }),
-  SettingsNavigation: msg("Navigation tabs"),
-  SettingsAppearance: msg("Appearance"),
-  SettingsProjectGrouping: msg("General"),
-  SettingsOrganization: msg("General"),
-  SettingsLanguage: msg("Language"),
-  SettingsProjectOverview: msg("Projects"),
-  SettingsKeyboard: msg("Keyboard"),
-  SettingsVoice: msg("Voice"),
-  SettingsFollowUp: msg("Chat", { $context: "noun, settings page title" }),
-  SettingsScheduledTasks: msg("Scheduled tasks"),
-  SettingsScheduledTaskNew: msg("New scheduled task"),
-  SettingsScheduledTaskEdit: msg("Edit scheduled task"),
-  SettingsScheduledTaskBranch: msg("Base branch"),
-  SettingsScheduledTaskThread: msg("Destination"),
-  SettingsClientStorage: msg("Client Storage"),
-  SettingsDiagnostics: msg("Diagnostics"),
-  SettingsUsageAccount: msg("Account"),
-  SettingsOpenSourceLicenses: msg("Open source licenses"),
-  SettingsOpenSourceLicense: msg("License notice"),
-  SettingsUsage: msg("Usage"),
-  ComponentCatalog: msg("UI components"),
-  NewTaskProject: msg("Choose project"),
-  NewTaskEnvironment: msg("Environment"),
-  NewTaskBranch: msg("Branch"),
-  NewTaskRepositories: msg("Repositories"),
-  AddProject: msg("Add project"),
-  ThreadFiles: msg("Files"),
-  WorkflowRun: msg("Run", { $context: "noun, page title for one workflow run" }),
-  SettingsLegal: msg("Legal"),
-  ConnectOnboarding: msg("Set up {product}", { product: "T3 Connect" }),
-  Connections: msg("Environments"),
-  ConnectionsNew: msg("Add Environment"),
-};
+);
 
 // Thread settings keep the Duo's vertical bar so cancel, search, filter and confirm sit in the
 // rail. The picker stack spans the sheet so its header reaches the rail, and insets its content.
@@ -236,10 +242,10 @@ const SETTINGS_SCREENS = {
   Settings: createNativeStackScreen({
     screen: SettingsRouteScreen,
     linking: "settings",
-    options: {
-      ...pageRoute({ itemStyle: "standard", root: true }),
-      ...(Platform.OS === "android" ? { animation: "none" as const } : {}),
-    },
+    options:
+      Platform.OS === "android"
+        ? { ...pageRoute({ itemStyle: "standard", root: true }), animation: "none" as const }
+        : { ...pageRoute({ itemStyle: "standard", root: true }) },
   }),
   SettingsEnvironments: createNativeStackScreen({
     screen: SettingsEnvironmentsRouteScreen,
@@ -446,12 +452,15 @@ const THREAD_LINKING_PREFIX = "threads/:environmentId/:threadId";
 
 export function workspaceLocationFromState(state: NavigationState) {
   const routes = state.routes.filter((route) => !isWorkspaceOverlayRoute(route.name));
+
   const effectiveState =
     routes.length > 0 && routes.length !== state.routes.length
-      ? ({ ...state, routes, index: routes.length - 1 } as NavigationState)
+      ? { ...state, routes, index: routes.length - 1 }
       : state;
+
   const path = getPathFromState(effectiveState, navigationPathConfig);
   const route = effectiveState.routes[effectiveState.index];
+
   return {
     pathname: path.startsWith("/") ? path : `/${path}`,
     routeKey: route?.key,
@@ -461,6 +470,7 @@ export function workspaceLocationFromState(state: NavigationState) {
 
 export function rootPathnameFromState(state: NavigationState): string {
   const path = getPathFromState(state, navigationPathConfig);
+
   return path.startsWith("/") ? path : `/${path}`;
 }
 
@@ -470,20 +480,26 @@ function RootStackLayout(props: {
 }) {
   const pathname = rootPathnameFromState(props.state);
   const workspaceLocation = workspaceLocationFromState(props.state);
+
   const settingsOpen = settingsOpenIn(
     props.state.routes
       .slice(0, props.state.index + 1)
       .filter((route) => !isWorkspaceOverlayRoute(route.name)),
   );
+
   // The flow follows the draft route even while a pushed Thread covers it, so
   // its state lives exactly as long as the route.
   const draftRoute = props.state.routes.findLast(isDraftThreadRoute);
+
   const draftRouteOnTop =
     draftRoute !== undefined &&
     props.state.routes.findLast((route) => route.name === "Thread") === draftRoute;
+
+  // SAFETY: isDraftThreadRoute matched this route, whose params are the draft thread's link params.
   const draftParams = (
     draftRoute?.params as { draft?: { draftId?: string | string[] } } | undefined
   )?.draft;
+
   const routeDraftId = Array.isArray(draftParams?.draftId)
     ? draftParams.draftId[0]
     : draftParams?.draftId;
@@ -519,6 +535,7 @@ function NotFoundScreen() {
   const navigation = useNavigation();
   const screenBgStyle = StyleSheet.flatten(useResolveClassNames("bg-screen"));
   const primaryBgStyle = StyleSheet.flatten(useResolveClassNames("bg-primary"));
+
   const returnHomeButtonStyle = StyleSheet.flatten([
     {
       borderRadius: 999,
@@ -556,6 +573,15 @@ function NotFoundScreen() {
   );
 }
 
+const devOnlyScreens = __DEV__
+  ? {
+      ComponentCatalog: createNativeStackScreen({
+        screen: ComponentCatalogScreen,
+        linking: "dev/components",
+      }),
+    }
+  : undefined;
+
 const RootStackConfig = createWorkspaceStackNavigator({
   initialRouteName: "Home",
   UNSTABLE_router: workspaceDetailRouter,
@@ -563,14 +589,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
   layout: (props) => <RootStackLayout {...props} />,
   screenOptions: { headerShown: false },
   screens: {
-    ...(__DEV__
-      ? {
-          ComponentCatalog: createNativeStackScreen({
-            screen: ComponentCatalogScreen,
-            linking: "dev/components",
-          }),
-        }
-      : {}),
+    ...devOnlyScreens,
     Home: createNativeStackScreen({
       screen: WorkspaceRootScreen,
       linking: "",
@@ -893,6 +912,7 @@ function GuardedScreenLayout(props: {
 function ScreenRenderFallback(props: RenderFailureProps & { readonly routeName: string }) {
   const navigation = useNavigation();
   const gt = useGT();
+
   const exit = navigation.canGoBack()
     ? { label: gt("Go back"), onPress: () => navigation.goBack() }
     : props.routeName === "Home"
@@ -911,8 +931,9 @@ function ScreenRenderFallback(props: RenderFailureProps & { readonly routeName: 
 
 registerPresentedRoutes(
   Object.entries(RootStackConfig.config.screens ?? {}).flatMap(([name, screen]) => {
-    const options = (screen as { readonly options?: unknown }).options;
-    return options && typeof options === "object" && isPresentedRoute(options) ? [name] : [];
+    const options = screen.options;
+
+    return options && Predicate.isObjectOrArray(options) && isPresentedRoute(options) ? [name] : [];
   }),
 );
 
@@ -927,27 +948,32 @@ export const RootStack = RootStackConfig.with(function AdaptiveRootStack({ Navig
     <Navigator
       screenLayout={(props) => <GuardedScreenLayout {...props} />}
       screenOptions={({ route, navigation, theme }) => {
+        const routeTitle = ROUTE_TITLES.get(route.name);
+
         const title =
           route.name === "Home"
             ? getCompactBrandHeaderOptions(undefined, resolve).title
-            : ROUTE_TITLES[route.name] === undefined
+            : routeTitle === undefined
               ? undefined
-              : resolve(ROUTE_TITLES[route.name]);
-        return {
-          ...(title === undefined ? {} : { title }),
-          // In release builds react-native-screens decides the iOS status bar style, and its
-          // "auto" style can follow the phone's appearance instead of the app's theme.
-          ...(Platform.OS === "ios" ? { statusBarStyle: theme.dark ? "light" : "dark" } : {}),
-          ...(Platform.OS === "android"
-            ? {
-                animation: androidWorkspaceDestinationAnimation(
-                  route,
-                  navigation.getState().routes,
-                  usesSplitView,
-                ),
-              }
-            : {}),
-        };
+              : resolve(routeTitle);
+
+        const options: NativeStackNavigationOptions = {};
+
+        if (title !== undefined) options.title = title;
+
+        // In release builds react-native-screens decides the iOS status bar style, and its
+        // "auto" style can follow the phone's appearance instead of the app's theme.
+        if (Platform.OS === "ios") options.statusBarStyle = theme.dark ? "light" : "dark";
+
+        if (Platform.OS === "android") {
+          options.animation = androidWorkspaceDestinationAnimation(
+            route,
+            navigation.getState().routes,
+            usesSplitView,
+          );
+        }
+
+        return options;
       }}
     />
   );

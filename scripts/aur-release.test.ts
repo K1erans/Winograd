@@ -14,9 +14,11 @@ const run = Effect.fn("test.aur.run")(function* (
   env: Record<string, string | undefined>,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   const child = yield* spawner.spawn(
     ChildProcess.make(command, args, { cwd, env, extendEnv: false }),
   );
+
   const collect = <E>(stream: Stream.Stream<Uint8Array, E>) =>
     stream.pipe(
       Stream.decodeText(),
@@ -25,10 +27,12 @@ const run = Effect.fn("test.aur.run")(function* (
         (left, right) => left + right,
       ),
     );
+
   const [stdout, stderr, code] = yield* Effect.all(
     [collect(child.stdout), collect(child.stderr), child.exitCode],
     { concurrency: "unbounded" },
   );
+
   return { stdout, stderr, code };
 }, Effect.scoped);
 
@@ -51,6 +55,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("AUR release", 
       yield* fs.copy(path.join(import.meta.dirname, "../packaging/aur"), aur);
       const tools = path.join(root, "tools");
       yield* fs.makeDirectory(tools);
+
       for (const [name, source] of Object.entries({
         gh: '#!/bin/bash\nif [[ "$*" == *releases/tags/* ]]; then cat "$AUR_FIXTURE_RELEASE"; else echo "fixture license"; fi\n',
         id: "#!/bin/sh\necho 1000\n",
@@ -61,10 +66,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("AUR release", 
         yield* fs.writeFileString(file, source);
         yield* fs.chmod(file, 0o755);
       }
+
       const version = nightly ? "1.2.4-nightly.20261104.1" : "1.2.3";
       const pkgname = nightly ? "t3code-nightly-bin" : "t3code-bin";
+
       const prefix =
         naming === "versioned" ? `T3-Code-${version}` : nightly ? "T3-Code-Nightly" : "T3-Code";
+
       const assets = [
         { name: `${prefix}-x86_64.AppImage`, digest: `sha256:${"a".repeat(64)}` },
         ...(failure === "missing"
@@ -79,24 +87,31 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("AUR release", 
               },
             ]),
       ];
+
       const fixture = path.join(root, "release.json");
       yield* fs.writeFileString(fixture, JSON.stringify({ assets }));
       const packageDir = path.join(aur, pkgname);
       const recipe = path.join(packageDir, "PKGBUILD");
       const before = yield* fs.readFileString(recipe);
+
       const env = {
         PATH: `${tools}:${inherited.PATH}`,
         RELEASE_TAG: `v${version}`,
         AUR_FIXTURE_RELEASE: fixture,
         AUR_SSH_PRIVATE_KEY: "",
       };
+
       const result = yield* run("bash", [path.join(aur, "scripts/release.sh")], root, env);
+
       if (failure) {
         assert.notEqual(Number(result.code), 0, result.stdout + result.stderr);
         assert.equal(yield* fs.readFileString(recipe), before);
+
         return;
       }
+
       assert.equal(Number(result.code), 0, result.stdout + result.stderr);
+
       for (const [arch, upstreamArch, checksum] of [
         ["x86_64", "x86_64", "a"],
         ["aarch64", "arm64", "b"],
@@ -112,6 +127,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("AUR release", 
           packageDir,
           { ...env, CARCH: arch },
         );
+
         assert.equal(Number(selected.code), 0, selected.stderr);
         const localName = `T3-Code-${version}-${upstreamArch}.AppImage`;
         assert.deepEqual(selected.stdout.trim().split("\n"), [

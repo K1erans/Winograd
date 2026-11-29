@@ -7,34 +7,67 @@ import {
   type ManagedPolicySummary,
   type WorktreeLayoutCommand,
 } from "@t3tools/contracts";
+import type { AtomRegistry } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const environmentId = EnvironmentId.make("environment:layout");
 const projectId = ProjectId.make("project:layout");
 
-const state = vi.hoisted(() => ({
-  scopes: new Set<string>(),
-  commands: [] as WorktreeLayoutCommand[] | null,
-  policy: undefined as ManagedPolicySummary | undefined,
-  approveFails: false,
-  approved: [] as unknown[],
-}));
+type LayoutApprovalInput = {
+  readonly projectId: ProjectId;
+  readonly approvals?: ReadonlyArray<Pick<WorktreeLayoutCommand, "kind" | "command">>;
+};
 
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
-  ...(await original()),
-  runAtomCommand: (async (_registry: unknown, command: string, value: { input: unknown }) => {
+type LayoutApprovalTestState = {
+  scopes: Set<string>;
+  commands: WorktreeLayoutCommand[] | null;
+  policy: ManagedPolicySummary | undefined;
+  approveFails: boolean;
+  approved: LayoutApprovalInput[];
+};
+
+const state = vi.hoisted(() => {
+  const initial: LayoutApprovalTestState = {
+    scopes: new Set<string>(),
+    commands: [],
+    policy: undefined,
+    approveFails: false,
+    approved: [],
+  };
+
+  return initial;
+});
+
+vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => {
+  const { AsyncResult } = await import("effect/reactivity");
+  const Cause = await import("effect/Cause");
+
+  const runAtomCommand = async (
+    _registry: AtomRegistry.AtomRegistry,
+    command: string,
+    value: { readonly input: LayoutApprovalInput },
+  ) => {
     if (command === "read") {
       return state.commands === null
-        ? { _tag: "Failure", cause: new Error("unavailable") }
-        : { _tag: "Success", value: { commands: state.commands } };
+        ? AsyncResult.failure(Cause.die(new Error("unavailable")))
+        : AsyncResult.success({ commands: state.commands });
     }
+
     state.approved.push(value.input);
+
     return state.approveFails
-      ? { _tag: "Failure", cause: new Error("refused") }
-      : { _tag: "Success", value: { commands: [] } };
-  }) as never,
-  squashAtomCommandFailure: ((result: { cause: unknown }) => result.cause) as never,
-}));
+      ? AsyncResult.failure(Cause.die(new Error("refused")))
+      : AsyncResult.success({ commands: [] });
+  };
+
+  return {
+    ...(await original()),
+    // SAFETY: the mocked filesystem module below passes command names ("read"/"approve") in place of AtomCommands.
+    runAtomCommand: runAtomCommand as never,
+  };
+});
+
+// SAFETY: the subject reads only the fields this partial module fake provides.
 vi.mock(
   import("./state/filesystem"),
   () =>
@@ -42,6 +75,8 @@ vi.mock(
       filesystemEnvironment: { readLayoutCommands: "read", approveLayoutCommands: "approve" },
     }) as never,
 );
+
+// SAFETY: the subject reads only the fields this partial module fake provides.
 vi.mock(
   import("./state/session"),
   () =>
@@ -50,6 +85,8 @@ vi.mock(
         state.scopes.has(scope),
     }) as never,
 );
+
+// SAFETY: the subject reads only the fields this partial module fake provides.
 vi.mock(
   import("./state/presentation"),
   () =>
@@ -57,6 +94,8 @@ vi.mock(
       environmentPresentations: { serverConfigsAtom: "server-configs" },
     }) as never,
 );
+
+// SAFETY: the subject reads only the fields this partial module fake provides.
 vi.mock(
   import("./rpc/atomRegistry"),
   () =>
@@ -77,15 +116,19 @@ const create: WorktreeLayoutCommand = {
   command: "./scripts/new-workspace.sh",
   approved: false,
 };
+
 const remove: WorktreeLayoutCommand = {
   kind: "remove",
   command: "./scripts/remove-workspace.sh",
   approved: false,
 };
+
 const ensure = () =>
   ensureWorktreeLayoutApproved({ environmentId, projectId, projectTitle: "Shop" });
+
 const untilAsked = () =>
   vi.waitFor(() => expect(readWorktreeLayoutApprovalState().open).toBe(true));
+
 /** Answers the request on screen, as the dialog's buttons do. */
 const respond = (approved: boolean) =>
   respondToWorktreeLayoutApproval(readWorktreeLayoutApprovalState().request!.id, approved);

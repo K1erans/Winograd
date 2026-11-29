@@ -18,6 +18,7 @@ const decodeDeployment = Schema.decodeEffect(
 );
 
 const name = Argument.String("name").pipe(Argument.withDescription("Lowercase writer name"));
+
 const updateWriter = Effect.fn("TaskCache.manageWriter")(function* (
   name: string,
   revoke: boolean,
@@ -25,8 +26,10 @@ const updateWriter = Effect.fn("TaskCache.manageWriter")(function* (
 ) {
   const registry = yield* WriterRegistry.WriterRegistry;
   let endpoint: string | undefined;
+
   if (!revoke && WriterRegistry.isWriterName(name)) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
     const output = yield* spawner.string(
       ChildProcess.make(
         "node",
@@ -42,9 +45,11 @@ const updateWriter = Effect.fn("TaskCache.manageWriter")(function* (
         { cwd: `${import.meta.dirname}/..`, stderr: "inherit" },
       ),
     );
+
     const deployed = yield* decodeDeployment(output);
     endpoint = new URL("/projects/t3code", deployed.url).href;
   }
+
   const file = yield* registry.update(name, revoke, endpoint, initialize);
   yield* Console.log(
     file === undefined

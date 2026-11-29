@@ -135,6 +135,7 @@ import {
   resolveSelectedProviderEnvironmentId,
 } from "./ProviderSettingsPanel.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate } from "effect";
 
 function providerInstanceName(instance: ProviderInstanceConfig): string {
   return (
@@ -149,24 +150,37 @@ async function confirmProviderInstanceRemoval(
   consequence = "",
 ): Promise<boolean> {
   const message = `${question}\n${resolveNow(msg("Its saved settings, including any custom binary path, will be removed."))}${consequence}`;
+
   const confirmed = await settlePromise(() =>
     ensureLocalApi().dialogs.confirm(message, { variant: "destructive" }),
   );
-  return confirmed._tag === "Success" && confirmed.value;
+
+  return Predicate.isTagged(confirmed, "Success") && confirmed.value;
 }
 
 function modelListChanges(current: ReadonlyArray<string>, next: ReadonlyArray<string>) {
   const currentSet = new Set(current);
-  const nextSet = new Set(next.map((model) => model.trim()).filter(Boolean));
-  return [...new Set([...currentSet, ...nextSet])]
-    .filter((model) => currentSet.has(model) !== nextSet.has(model))
-    .map((model) => ({ model, selected: nextSet.has(model) }));
+
+  const nextSet = new Set(
+    next.flatMap((model) => {
+      const trimmed = model.trim();
+
+      return trimmed ? [trimmed] : [];
+    }),
+  );
+
+  return [...new Set([...currentSet, ...nextSet])].flatMap((model) =>
+    currentSet.has(model) !== nextSet.has(model) ? [{ model, selected: nextSet.has(model) }] : [],
+  );
 }
 
-function providerConfigString(config: unknown, key: string): string | null {
-  if (config === null || typeof config !== "object") return null;
-  const value = (config as Record<string, unknown>)[key];
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+function providerConfigString(
+  config: ProviderInstanceConfig["config"],
+  key: string,
+): string | null {
+  const value = Predicate.isObject(config) ? config[key] : undefined;
+
+  return Predicate.isString(value) && value.trim().length > 0 ? value.trim() : null;
 }
 
 const PROVIDER_SETTINGS = providerClients.definitions.map((definition) => ({
@@ -174,15 +188,17 @@ const PROVIDER_SETTINGS = providerClients.definitions.map((definition) => ({
   hasDefaultInstance: definition.hasDefaultInstance !== false,
 }));
 
-function configuredBinaryPath(config: unknown): string {
-  if (config === null || typeof config !== "object" || !("binaryPath" in config)) return "";
-  return typeof config.binaryPath === "string" ? config.binaryPath.trim() : "";
+function configuredBinaryPath(config: ProviderInstanceConfig["config"]): string {
+  if (!Predicate.isObjectOrArray(config) || !("binaryPath" in config)) return "";
+
+  return Predicate.isString(config.binaryPath) ? config.binaryPath.trim() : "";
 }
 
 // Subscribe only in the label because every status push restamps all providers' checkedAt.
 function ProviderLastChecked({ environmentId }: { environmentId: EnvironmentId }) {
   const serverProviders =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
+
   const lastCheckedAt =
     serverProviders.length > 0
       ? serverProviders.reduce(
@@ -190,6 +206,7 @@ function ProviderLastChecked({ environmentId }: { environmentId: EnvironmentId }
           serverProviders[0]!.checkedAt,
         )
       : null;
+
   const lastCheckedRelative = useRelativeTimeState(lastCheckedAt);
   const gt = useGT();
 
@@ -228,11 +245,15 @@ function providerEnvironmentDetail(
   environment: EnvironmentPresentation,
   resolve: MessageResolver,
 ): string {
-  if (environment.entry.target._tag === "PrimaryConnectionTarget")
+  if (Predicate.isTagged(environment.entry.target, "PrimaryConnectionTarget"))
     return resolve(msg("Primary device"));
+
   if (environment.relayManaged) return T3_CONNECT_NAME;
-  if (environment.entry.target._tag === "SshConnectionTarget") return "SSH";
+
+  if (Predicate.isTagged(environment.entry.target, "SshConnectionTarget")) return "SSH";
+
   if (isDesktopLocalConnectionTarget(environment.entry.target)) return resolve(msg("Local device"));
+
   return environment.displayUrl ?? resolve(msg("Remote device"));
 }
 
@@ -253,6 +274,7 @@ function ProviderSettingsPlaceholder({
   readonly children?: ReactNode;
 }) {
   const searchableSetting = useSearchableSetting();
+
   return (
     <SettingsSection {...searchableSetting("providers")} variant="plain">
       {deviceTabs ? (
@@ -290,17 +312,21 @@ function EnvironmentUnavailablePlaceholder({
   const gt = useGT();
   const m = useMessages();
   const isLoading = access.kind === "loading";
+
   const title = isLoading
     ? gt("Loading provider settings")
     : access.kind === "error"
       ? gt("Could not connect to this device")
       : gt("Provider settings are unavailable");
+
   const description = isLoading
     ? access.reason === "permissions"
       ? gt("Checking what this session is allowed to change.")
       : gt("Waiting for {environment}''s configuration.", { environment: environment.label })
     : connectionStatusTitle(environment.connection, m);
+
   const error = isLoading ? null : connectionErrorText(environment.connection, m);
+
   // Wedged devices can remain here indefinitely; a spinner would continuously repaint.
   return (
     <ProviderSettingsPlaceholder
@@ -348,36 +374,44 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
   const { environments, isReady } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const searchTargetId = useSettingsSearchTargetId();
+
   const options = buildProviderEnvironmentOptions(
     environments,
     primaryEnvironmentId,
     target.environmentIds,
   );
+
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(
     target.environmentId ?? primaryEnvironmentId,
   );
+
   const targetEnvironmentMissing =
     target.environmentId !== undefined &&
     selectedEnvironmentId === target.environmentId &&
     !options.some((environment) => environment.environmentId === target.environmentId);
+
   const effectiveEnvironmentId =
     target.scoped || targetEnvironmentMissing
       ? target.environmentId
       : resolveSelectedProviderEnvironmentId(options, selectedEnvironmentId, primaryEnvironmentId);
+
   const selectedEnvironment =
     options.find((environment) => environment.environmentId === effectiveEnvironmentId) ?? null;
+
   const selectedEnvironmentCanRenderSettings =
     selectedEnvironment !== null &&
     isProviderSettingsEnvironmentAvailable({
       connectionPhase: selectedEnvironment.connection.phase,
       hasServerConfig: selectedEnvironment.serverConfig !== null,
     });
+
   const searchableEnvironmentId = options.find((environment) =>
     isProviderSettingsEnvironmentAvailable({
       connectionPhase: environment.connection.phase,
       hasServerConfig: environment.serverConfig !== null,
     }),
   )?.environmentId;
+
   let searchRedirectEnvironmentId: EnvironmentId | undefined;
   {
     if (
@@ -390,14 +424,17 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
       searchRedirectEnvironmentId = searchableEnvironmentId;
     }
   }
+
   if (
     searchRedirectEnvironmentId !== undefined &&
     searchRedirectEnvironmentId !== selectedEnvironmentId
   ) {
     setSelectedEnvironmentId(searchRedirectEnvironmentId);
   }
+
   const onlyPrimaryDevice =
     options.length === 1 && options[0]?.entry.target._tag === "PrimaryConnectionTarget";
+
   const deviceTabs =
     !target.scoped && !onlyPrimaryDevice && options.length > 0 ? (
       <ScrollArea radius="none" hideScrollbars scrollFade className="h-11 min-w-0 flex-1">
@@ -408,6 +445,7 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
           value={effectiveEnvironmentId ? [effectiveEnvironmentId] : []}
           onValueChange={(next) => {
             const environment = options.find((option) => option.environmentId === next[0]);
+
             if (environment) setSelectedEnvironmentId(environment.environmentId);
           }}
         >
@@ -415,6 +453,7 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
             const machine = resolveEnvironmentMachineKind(environment.serverConfig);
             const detail = providerEnvironmentDetail(environment, m);
             const statusText = connectionStatusTitle(environment.connection, m);
+
             return (
               <SharedTooltipTrigger
                 key={environment.environmentId}
@@ -503,11 +542,13 @@ function RemoteSessionGatedProviderSettings({
   readonly projectIds: readonly ProjectId[];
 }) {
   const sessionState = useEnvironmentSessionState(environment.environmentId);
+
   const operateAccess = resolveRemoteOperateAccess({
     session: sessionState.data,
     isPending: sessionState.isPending,
     hasError: sessionState.hasError,
   });
+
   return (
     <AccessGatedProviderSettings
       environment={environment}
@@ -537,6 +578,7 @@ function AccessGatedProviderSettings({
     hasServerConfig: environment.serverConfig !== null,
     operateAccess,
   });
+
   if (access.kind !== "editable" && access.kind !== "read-only") {
     return (
       <EnvironmentUnavailablePlaceholder
@@ -546,6 +588,7 @@ function AccessGatedProviderSettings({
       />
     );
   }
+
   return (
     <EnvironmentProviderSettings
       environmentId={environment.environmentId}
@@ -580,9 +623,11 @@ export function EnvironmentProviderSettings({
   const gt = useGT();
   const settings = useEnvironmentSettings(environmentId);
   const managedPolicy = useManagedPolicy(environmentId);
+
   // A policy that allows no provider leaves nothing to add.
   const canAddProvider =
     !readOnly && managedPolicy?.limits?.providers?.allowedDrivers?.length !== 0;
+
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canRefreshProviders = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
@@ -590,32 +635,41 @@ export function EnvironmentProviderSettings({
   const toggleModelFavorite = useToggleEnvironmentModelFavorite(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const serverProviders = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
+
   // Hide overrides on older servers that silently ignore providerInstances patches.
   const supportsProjectProviderOverrides = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.projectProviderInstanceOverrides === true,
   );
+
   const refreshServerProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
+
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider, {
     reportFailure: false,
   });
+
   const uninstallAcpRegistryManagedBinary = useAtomCommand(
     serverEnvironment.uninstallAcpRegistryManagedBinary,
     { reportFailure: false },
   );
+
   const acceptAcpRegistryUrlAuth = useAtomCommand(serverEnvironment.acceptAcpRegistryUrlAuth, {
     reportFailure: false,
   });
+
   const [isRefreshingProviders, setIsRefreshingProviders] = useState(false);
   const [isAddInstanceDialogOpen, setIsAddInstanceDialogOpen] = useState(false);
+
   const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | null>(
     targetInstanceId ?? null,
   );
+
   const [updatingProviderInstanceIds, setUpdatingProviderInstanceIds] = useState<
     ReadonlySet<ProviderInstanceId>
   >(() => new Set());
+
   const refreshingRef = useRef(false);
   const updatingInstanceIdsRef = useRef<Set<ProviderInstanceId>>(new Set());
 
@@ -625,15 +679,17 @@ export function EnvironmentProviderSettings({
         environmentId,
         input: { instanceId, elicitationId: action.elicitationId },
       }).then((result) => {
-        if (result._tag === "Success" && !result.value.accepted) {
+        if (Predicate.isTagged(result, "Success") && !result.value.accepted) {
           toastManager.add({
             type: "warning",
             title: gt("Authentication request expired"),
             description: gt("Refresh the provider and start the authentication flow again."),
           });
+
           return;
         }
-        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+        if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
           const error = squashAtomCommandFailure(result);
           toastManager.add({
             type: "error",
@@ -656,13 +712,17 @@ export function EnvironmentProviderSettings({
           provider.instanceId === defaultInstanceIdForDriver(ProviderDriverKind.make("cursor")),
       ),
   );
+
   const resolvedBackgroundActivity = resolveServerBackgroundActivitySettings(settings);
+
   const providerHealthPreset = getBackgroundActivityPresetSettings(
     resolvedBackgroundActivity.profile,
   ).providerHealthRefreshInterval;
+
   const providerHealthRefreshIntervalSeconds = durationToSeconds(
     resolvedBackgroundActivity.providerHealthRefreshInterval,
   );
+
   const defaultProviderHealthRefreshIntervalSeconds = durationToSeconds(providerHealthPreset);
 
   const refreshProviders = () => {
@@ -675,9 +735,11 @@ export function EnvironmentProviderSettings({
         environmentId,
         input: { refreshModels: true, reloadSecrets: true },
       });
+
       refreshingRef.current = false;
       setIsRefreshingProviders(false);
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+      if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
         console.warn("Failed to refresh providers", {
           operation: "refresh-providers",
           environmentId,
@@ -693,22 +755,23 @@ export function EnvironmentProviderSettings({
       targetVersion?: string,
     ) => {
       if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+
       // Guard re-entry with a ref; deferred state updates cannot gate dispatch.
       if (updatingInstanceIdsRef.current.has(candidate.instanceId)) {
         return;
       }
+
       updatingInstanceIdsRef.current.add(candidate.instanceId);
       setUpdatingProviderInstanceIds((previous) => new Set(previous).add(candidate.instanceId));
 
       const result = await updateProvider({
         environmentId,
-        input: {
-          provider: candidate.driver,
-          instanceId: candidate.instanceId,
-          ...(targetVersion ? { targetVersion } : {}),
-        },
+        input: targetVersion
+          ? { provider: candidate.driver, instanceId: candidate.instanceId, targetVersion }
+          : { provider: candidate.driver, instanceId: candidate.instanceId },
       });
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+      if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add(
           stackedThreadToast({
@@ -723,13 +786,16 @@ export function EnvironmentProviderSettings({
           }),
         );
       }
+
       updatingInstanceIdsRef.current.delete(candidate.instanceId);
       setUpdatingProviderInstanceIds((previous) => {
         if (!previous.has(candidate.instanceId)) {
           return previous;
         }
+
         const next = new Set(previous);
         next.delete(candidate.instanceId);
+
         return next;
       });
     },
@@ -748,9 +814,11 @@ export function EnvironmentProviderSettings({
     ProviderDriverKind,
     Array<[ProviderInstanceId, ProviderInstanceConfig]>
   >();
+
   for (const [rawId, instance] of Object.entries(settings.providerInstances ?? {})) {
     const driver = instance.driver;
     const list = instancesByDriver.get(driver) ?? [];
+    // SAFETY: providerInstances is keyed by decoded ProviderInstanceIds; Object.entries widens keys to string.
     list.push([rawId as ProviderInstanceId, instance]);
     instancesByDriver.set(driver, list);
   }
@@ -762,6 +830,7 @@ export function EnvironmentProviderSettings({
   );
 
   const rows: InstanceRow[] = [];
+
   const visibleDriverKinds = new Set<ProviderDriverKind>(
     visibleProviderSettings.map((providerSettings) => providerSettings.provider),
   );
@@ -772,6 +841,7 @@ export function EnvironmentProviderSettings({
     const explicitInstance = settings.providerInstances?.[defaultInstanceId];
     const isDirty = explicitInstance !== undefined;
     const hasDefaultSlot = providerSettings.hasDefaultInstance || explicitInstance !== undefined;
+
     if (
       hasDefaultSlot &&
       (driver === "codex" ||
@@ -788,6 +858,7 @@ export function EnvironmentProviderSettings({
         isDirty,
       });
     }
+
     for (const [id, instance] of instancesByDriver.get(providerSettings.provider) ?? []) {
       if (id === defaultInstanceId) continue;
       rows.push({
@@ -798,8 +869,10 @@ export function EnvironmentProviderSettings({
       });
     }
   }
+
   for (const [driver, list] of instancesByDriver) {
     if (visibleDriverKinds.has(driver)) continue;
+
     for (const [id, instance] of list) {
       rows.push({
         instanceId: id,
@@ -814,6 +887,7 @@ export function EnvironmentProviderSettings({
     targetInstanceId !== undefined &&
     selectedInstanceId === targetInstanceId &&
     !rows.some((row) => row.instanceId === targetInstanceId);
+
   const selectedRow =
     rows.find((row) => row.instanceId === selectedInstanceId) ??
     (targetInstanceMissing ? null : (rows[0] ?? null));
@@ -831,11 +905,13 @@ export function EnvironmentProviderSettings({
       instance: next,
       textGenerationModelSelection,
     });
+
     const result = await persistProviderInstance(
       { operation: "upsert", instanceId, instance: next },
       patch,
     );
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
@@ -846,7 +922,8 @@ export function EnvironmentProviderSettings({
             : gt("The settings update failed."),
       });
     }
-    return result._tag !== "Failure";
+
+    return !Predicate.isTagged(result, "Failure");
   };
 
   const updateInstance = useStableCallback(
@@ -856,10 +933,12 @@ export function EnvironmentProviderSettings({
       next: ProviderInstanceConfig,
     ) => {
       const isDisabling = next.enabled === false && resolveProviderInstanceEnabled(previous);
+
       const shouldClearTextGen =
         isDisabling &&
         resolveAppModelSelectionState(settings, serverProviders).instanceId === instanceId &&
         readEnvironmentScope(environmentId, AuthSettingsWriteScope);
+
       return persistInstance(
         instanceId,
         next,
@@ -880,12 +959,15 @@ export function EnvironmentProviderSettings({
           provider: providerInstanceName(instance),
         }),
       );
+
       if (!confirmed) return;
+
       const updateResult = await persistProviderInstance({
         operation: "remove",
         instanceId,
       });
-      if (updateResult._tag === "Failure") {
+
+      if (Predicate.isTagged(updateResult, "Failure")) {
         const error = squashAtomCommandFailure(updateResult);
         toastManager.add({
           type: "error",
@@ -895,12 +977,15 @@ export function EnvironmentProviderSettings({
               ? (thrownErrorMessage(error, resolveNow) ?? error.message)
               : gt("The settings update failed."),
         });
+
         return;
       }
 
       if (instance.driver !== ProviderDriverKind.make("acpRegistry")) return;
+
       if (providerConfigString(instance.config, "source") === "local") return;
       const agentId = providerConfigString(instance.config, "agentId");
+
       if (agentId === null) return;
 
       // Concurrent removals race client snapshots; let the server decide whether the agent remains in use.
@@ -908,7 +993,11 @@ export function EnvironmentProviderSettings({
         environmentId,
         input: { agentId },
       });
-      if (uninstallResult._tag === "Failure" && !isAtomCommandInterrupted(uninstallResult)) {
+
+      if (
+        Predicate.isTagged(uninstallResult, "Failure") &&
+        !isAtomCommandInterrupted(uninstallResult)
+      ) {
         const error = squashAtomCommandFailure(uninstallResult);
         toastManager.add({
           type: "warning",
@@ -925,18 +1014,22 @@ export function EnvironmentProviderSettings({
   const resetDefaultInstance = useStableCallback(async (driverKind: ProviderDriverKind) => {
     const instanceId = defaultInstanceIdForDriver(driverKind);
     const instance = settings.providerInstances?.[instanceId] ?? { driver: driverKind };
+
     const turnsOff =
       resolveProviderInstanceEnabled(instance) &&
       !resolveProviderInstanceEnabled({ driver: driverKind });
+
     const confirmed = await confirmProviderInstanceRemoval(
       gt("Reset the {provider} provider to its defaults?", {
         provider: providerInstanceName(instance),
       }),
       turnsOff ? ` ${gt("It will also be turned off.")}` : "",
     );
+
     if (!confirmed) return;
     const result = await persistProviderInstance({ operation: "remove", instanceId });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
@@ -964,6 +1057,7 @@ export function EnvironmentProviderSettings({
 
   const stableUpdateModelPreferences = useStableCallback(updateModelPreferences);
   const stableToggleModelFavorite = useStableCallback(toggleModelFavorite);
+
   const actions: ProviderInstanceRowActions = {
     acceptUrlAuthentication,
     runProviderUpdate,
@@ -976,13 +1070,16 @@ export function EnvironmentProviderSettings({
     toggleModelFavorite: stableToggleModelFavorite,
     selectInstance: setSelectedInstanceId,
   };
+
   // resolveModelPreferences falls back to a fresh `[]`; keep it stable for the rows.
   const favorites = settings.favorites.length > 0 ? settings.favorites : NO_FAVORITES;
 
   const representativeProjectId = projectIds[0];
+
   const renderProviderInstance = (row: InstanceRow, mode: "list" | "editor") => {
     const showProjectOverride =
       representativeProjectId !== undefined && supportsProjectProviderOverrides;
+
     return (
       <ProviderInstanceRow
         key={row.instanceId}
@@ -1334,24 +1431,32 @@ function ProviderInstanceRow({
   const gt = useGT();
   const allProjects = useProjects();
   const secretSources = useSecretSources(environmentId);
+
   const acpProjects =
     mode === "editor" && liveProvider?.driver === "acpRegistry"
       ? allProjects.filter((project) => project.environmentId === environmentId)
       : undefined;
+
   const instance = explicitInstance ?? { driver };
   const driverOption = providerClients.get(driver);
+
   const updateCandidate =
     liveProvider !== undefined && isProviderSettingsUpdateCandidate(liveProvider)
       ? liveProvider
       : undefined;
+
   const isInstanceUpdateRunning =
     isUpdateDispatching || (liveProvider !== undefined && isProviderUpdateActive(liveProvider));
+
   const hiddenModels = modelPreferences?.hiddenModels ?? NO_MODELS;
   const modelOrder = modelPreferences?.modelOrder ?? NO_MODELS;
+
   const favoriteModels = Arr.filterMap(favorites, (favorite) =>
     favorite.provider === instanceId ? Result.succeed(favorite.model) : Result.failVoid,
   );
+
   const resetLabel = driverOption?.label ?? String(driver);
+
   const projectOverride = showProjectOverride
     ? {
         value: projectOverrideValue,
@@ -1360,8 +1465,10 @@ function ProviderInstanceRow({
         onReset: () => actions.writeProjectOverride(instanceId, undefined),
       }
     : undefined;
+
   const codexSetupMode = driver === "codex" ? readCodexSetupMode(instance.config) : null;
   const recommendedVersion = liveProvider?.compatibilityAdvisory?.recommendedVersion;
+
   const canInstallRecommended =
     !readOnly &&
     liveProvider !== undefined &&
@@ -1421,13 +1528,9 @@ function ProviderInstanceRow({
               actions.enableInstance(instanceId, {
                 ...instance,
                 enabled: true,
-                config: {
-                  ...(instance.config !== null && typeof instance.config === "object"
-                    ? instance.config
-                    : {}),
-                  enabled: true,
-                  setupMode,
-                },
+                config: Predicate.isObjectOrArray(instance.config)
+                  ? { ...instance.config, enabled: true, setupMode }
+                  : { enabled: true, setupMode },
               })
             }
           />

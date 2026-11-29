@@ -26,6 +26,7 @@ const keybindings = () =>
 function press(key: string): KeyboardEvent {
   const event = new KeyboardEvent("keydown", { key, cancelable: true, bubbles: true });
   window.dispatchEvent(event);
+
   return event;
 }
 
@@ -65,10 +66,13 @@ describe("command dispatcher", () => {
 
   it("stops once a handler prevents default, and unregisters on cleanup", () => {
     const lower = vi.fn();
+
     const upper = vi.fn((event: KeyboardEvent) => {
       event.preventDefault();
+
       return false;
     });
+
     using stack = new DisposableStack();
     stack.defer(registerCommands({ "chat.new": lower }, { keybindings }));
     const unregisterUpper = registerCommands({ "chat.new": upper }, { keybindings });
@@ -134,6 +138,7 @@ describe("command dispatcher", () => {
     const command = vi.fn((event: KeyboardEvent) => {
       event.preventDefault();
     });
+
     const recorder = document.createElement("div");
     recorder.setAttribute("data-keybinding-capture", "");
     const target = document.createElement("button");

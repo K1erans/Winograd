@@ -1,3 +1,5 @@
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import type * as SchemaIssue from "effect/SchemaIssue";
@@ -12,9 +14,11 @@ const AcpRequestOperation = Schema.Literals([
   "receive-response",
   "receive-streaming-response",
 ]);
+
 type AcpRequestOperation = typeof AcpRequestOperation.Type;
 
 export const AcpRequestId = Schema.Union([Schema.String, Schema.Number]);
+
 export type AcpRequestId = typeof AcpRequestId.Type;
 
 const AcpSchemaIssueKind = Schema.Literals([
@@ -30,6 +34,7 @@ const AcpSchemaIssueKind = Schema.Literals([
   "Forbidden",
   "OneOf",
 ]);
+
 type AcpSchemaIssueKind = typeof AcpSchemaIssueKind.Type;
 
 interface AcpSchemaIssueDiagnostics {
@@ -42,28 +47,24 @@ const MAX_SUMMARY_ISSUES = 3;
 const MAX_SUMMARY_PATH_SEGMENTS = 8;
 
 const summaryPathSegment = (segment: PropertyKey): string =>
-  typeof segment === "number" || /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(String(segment))
+  Predicate.isNumber(segment) || /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(String(segment))
     ? String(segment)
     : "*";
 
 const summaryPath = (path: ReadonlyArray<PropertyKey>): string => {
   if (path.length === 0) return "payload";
   const shown = path.slice(0, MAX_SUMMARY_PATH_SEGMENTS).map(summaryPathSegment).join(".");
+
   return path.length > MAX_SUMMARY_PATH_SEGMENTS ? `${shown}…` : shown;
 };
 
-const summaryReason = (issue: SchemaIssue.Issue): string => {
-  switch (issue._tag) {
-    case "MissingKey":
-      return "missing";
-    case "UnexpectedKey":
-      return "unexpected";
-    case "InvalidType":
-      return "wrong type";
-    default:
-      return "invalid";
-  }
-};
+const summaryReason = (issue: SchemaIssue.Issue): string =>
+  Match.value(issue).pipe(
+    Match.tag("MissingKey", () => "missing"),
+    Match.tag("UnexpectedKey", () => "unexpected"),
+    Match.tag("InvalidType", () => "wrong type"),
+    Match.orElse(() => "invalid"),
+  );
 
 const isCatchAllMember = (issue: SchemaIssue.Issue) =>
   "ast" in issue && SchemaAST.resolveTitle(issue.ast) === "other";
@@ -75,30 +76,38 @@ const isCatchAllMember = (issue: SchemaIssue.Issue) =>
  */
 const schemaIssueSummary = (root: SchemaIssue.Issue): string => {
   const entries = new Set<string>();
-  const visit = (issue: SchemaIssue.Issue, path: ReadonlyArray<PropertyKey>): void => {
-    switch (issue._tag) {
-      case "Filter":
-      case "Encoding":
-        visit(issue.issue, path);
-        return;
-      case "Pointer":
-        visit(issue.issue, [...path, ...issue.path]);
-        return;
-      case "Composite":
-      case "AnyOf": {
-        const known = issue.issues.filter((child) => !isCatchAllMember(child));
-        const children = known.length > 0 ? known : issue.issues;
-        if (children.length === 0) entries.add(`${summaryPath(path)} ${summaryReason(issue)}`);
-        for (const child of children) visit(child, path);
-        return;
-      }
-      default:
-        entries.add(`${summaryPath(path)} ${summaryReason(issue)}`);
-    }
+
+  const visitChildren = (
+    issue: SchemaIssue.Composite | SchemaIssue.AnyOf,
+    path: ReadonlyArray<PropertyKey>,
+  ): void => {
+    const known = issue.issues.filter((child) => !isCatchAllMember(child));
+    const children = known.length > 0 ? known : issue.issues;
+
+    if (children.length === 0) entries.add(`${summaryPath(path)} ${summaryReason(issue)}`);
+
+    for (const child of children) visit(child, path);
   };
+
+  const visit = (issue: SchemaIssue.Issue, path: ReadonlyArray<PropertyKey>): void => {
+    Match.value(issue).pipe(
+      Match.tags({
+        Filter: (current) => visit(current.issue, path),
+        Encoding: (current) => visit(current.issue, path),
+        Pointer: (current) => visit(current.issue, [...path, ...current.path]),
+        Composite: (current) => visitChildren(current, path),
+        AnyOf: (current) => visitChildren(current, path),
+      }),
+      Match.orElse(() => {
+        entries.add(`${summaryPath(path)} ${summaryReason(issue)}`);
+      }),
+    );
+  };
+
   visit(root, []);
   const shown = [...entries].slice(0, MAX_SUMMARY_ISSUES);
   const hidden = entries.size - shown.length;
+
   return hidden > 0 ? `${shown.join(", ")} (+${hidden} more)` : shown.join(", ");
 };
 
@@ -111,22 +120,25 @@ const schemaIssueDiagnostics = (root: SchemaIssue.Issue): AcpSchemaIssueDiagnost
     issueCount += 1;
     issueKinds.add(issue._tag);
     maximumPathDepth = Math.max(maximumPathDepth, pathDepth);
-    switch (issue._tag) {
-      case "Filter":
-      case "Encoding":
-        visit(issue.issue, pathDepth);
-        break;
-      case "Pointer":
-        visit(issue.issue, pathDepth + issue.path.length);
-        break;
-      case "Composite":
-      case "AnyOf":
-        for (const child of issue.issues) visit(child, pathDepth);
-        break;
-    }
+
+    Match.value(issue).pipe(
+      Match.tags({
+        Filter: (current) => visit(current.issue, pathDepth),
+        Encoding: (current) => visit(current.issue, pathDepth),
+        Pointer: (current) => visit(current.issue, pathDepth + current.path.length),
+        Composite: (current) => {
+          for (const child of current.issues) visit(child, pathDepth);
+        },
+        AnyOf: (current) => {
+          for (const child of current.issues) visit(child, pathDepth);
+        },
+      }),
+      Match.orElse(() => undefined),
+    );
   };
 
   visit(root, 0);
+
   return {
     issueCount,
     issueKinds: [...issueKinds],
@@ -172,7 +184,9 @@ export class AcpProcessExitedError extends Schema.TaggedError<AcpProcessExitedEr
         : this.code === undefined
           ? "ACP process exited"
           : `ACP process exited with code ${this.code}`;
+
     const excerpt = this.stderr?.trim();
+
     return excerpt && excerpt.length > 0 ? `${base}\n${excerpt}` : base;
   }
 }
@@ -182,6 +196,7 @@ export const AcpProtocolParseOperation = Schema.Literals([
   "decode-wire-message",
   "decode-notification-payload",
 ]);
+
 export type AcpProtocolParseOperation = typeof AcpProtocolParseOperation.Type;
 
 export class AcpProtocolParseError extends Schema.TaggedError<AcpProtocolParseError>()(
@@ -200,6 +215,7 @@ export class AcpProtocolParseError extends Schema.TaggedError<AcpProtocolParseEr
   override get message() {
     const method = this.method === undefined ? "" : ` for method '${this.method}'`;
     const summary = this.issueSummary === undefined ? "" : `: ${this.issueSummary}`;
+
     return `ACP protocol operation '${this.operation}' failed${method}${summary}.`;
   }
 
@@ -222,13 +238,34 @@ export class AcpProtocolParseError extends Schema.TaggedError<AcpProtocolParseEr
     requestId: AcpRequestId | undefined,
     cause: unknown,
   ) {
-    return new AcpProtocolParseError({
+    const props: MutableProtocolParseErrorProps = {
       operation: "encode-message",
-      ...(method === undefined ? {} : { method }),
-      ...(requestId === undefined ? {} : { requestId }),
       cause,
-    });
+    };
+
+    if (method !== undefined) props.method = method;
+
+    if (requestId !== undefined) props.requestId = requestId;
+
+    return new AcpProtocolParseError(props);
   }
+}
+
+interface MutableProtocolParseErrorProps {
+  operation: AcpProtocolParseOperation;
+  method?: string;
+  requestId?: AcpRequestId;
+  cause: unknown;
+}
+
+interface MutableRequestErrorProps {
+  code: AcpSchema.ErrorCode;
+  errorMessage: string;
+  data?: unknown;
+  method?: string;
+  requestId?: AcpRequestId;
+  operation?: AcpRequestOperation;
+  cause?: unknown;
 }
 
 export class AcpTransportError extends Schema.TaggedError<AcpTransportError>()(
@@ -248,6 +285,7 @@ export class AcpTransportError extends Schema.TaggedError<AcpTransportError>()(
     const method = this.method ? ` for method ${this.method}` : "";
     // Callers often pass a sentence; strip its period so the message ends with exactly one.
     const detail = this.detail ? `: ${this.detail.replace(/\.$/, "")}` : "";
+
     return `ACP transport operation${operation} failed${method}${detail}.`;
   }
 }
@@ -285,15 +323,19 @@ export class AcpRequestError extends Schema.TaggedError<AcpRequestError>()("AcpR
       readonly cause?: unknown;
     },
   ) {
-    return new AcpRequestError({
+    const props: MutableRequestErrorProps = {
       code: error.code,
       errorMessage: error.message,
-      ...(error.data !== undefined ? { data: error.data } : {}),
       method: context.method,
-      ...(context.requestId === undefined ? {} : { requestId: context.requestId }),
       operation: "receive-response",
       cause: context.cause ?? error,
-    });
+    };
+
+    if (error.data !== undefined) props.data = error.data;
+
+    if (context.requestId !== undefined) props.requestId = context.requestId;
+
+    return new AcpRequestError(props);
   }
 
   static fromExtensionResponseFailure(method: string, requestId: AcpRequestId, cause: unknown) {
@@ -331,9 +373,10 @@ export class AcpRequestError extends Schema.TaggedError<AcpRequestError>()("AcpR
   }
 
   static fromCoreHandlerError(error: AcpError, method: string) {
-    if (error._tag === "AcpRequestError") {
+    if (Predicate.isTagged(error, "AcpRequestError")) {
       return error;
     }
+
     return AcpRequestError.internalError(
       `ACP request handler failed for method '${method}'`,
       undefined,
@@ -346,9 +389,10 @@ export class AcpRequestError extends Schema.TaggedError<AcpRequestError>()("AcpR
   }
 
   static fromExtensionHandlerError(error: AcpError, method: string) {
-    if (error._tag === "AcpRequestError") {
+    if (Predicate.isTagged(error, "AcpRequestError")) {
       return error;
     }
+
     return AcpRequestError.internalError(
       `ACP extension request handler failed for method '${method}'`,
       undefined,
@@ -360,20 +404,20 @@ export class AcpRequestError extends Schema.TaggedError<AcpRequestError>()("AcpR
     );
   }
 
-  static parseError(message = "Parse error", data?: unknown) {
-    return new AcpRequestError({
-      code: -32700,
-      errorMessage: message,
-      ...(data !== undefined ? { data } : {}),
-    });
+  static parseError<Data = Schema.Json>(message = "Parse error", data?: Data) {
+    return new AcpRequestError(
+      data !== undefined
+        ? { code: -32700, errorMessage: message, data }
+        : { code: -32700, errorMessage: message },
+    );
   }
 
-  static invalidRequest(message = "Invalid request", data?: unknown) {
-    return new AcpRequestError({
-      code: -32600,
-      errorMessage: message,
-      ...(data !== undefined ? { data } : {}),
-    });
+  static invalidRequest<Data = Schema.Json>(message = "Invalid request", data?: Data) {
+    return new AcpRequestError(
+      data !== undefined
+        ? { code: -32600, errorMessage: message, data }
+        : { code: -32600, errorMessage: message },
+    );
   }
 
   static methodNotFound(method: string) {
@@ -383,16 +427,17 @@ export class AcpRequestError extends Schema.TaggedError<AcpRequestError>()("AcpR
     });
   }
 
-  static invalidParams(message = "Invalid params", data?: unknown) {
-    return new AcpRequestError({
-      code: -32602,
-      errorMessage: message,
-      ...(data !== undefined ? { data } : {}),
-    });
+  static invalidParams<Data = Schema.Json>(message = "Invalid params", data?: Data) {
+    return new AcpRequestError(
+      data !== undefined
+        ? { code: -32602, errorMessage: message, data }
+        : { code: -32602, errorMessage: message },
+    );
   }
 
   static invalidExtensionPayload(method: string, cause: Schema.SchemaError) {
     const diagnostics = schemaIssueDiagnostics(cause.issue);
+
     return new AcpRequestError({
       code: -32602,
       errorMessage: `Invalid payload for ACP extension method '${method}'.`,
@@ -404,41 +449,40 @@ export class AcpRequestError extends Schema.TaggedError<AcpRequestError>()("AcpR
     });
   }
 
-  static internalError(
+  static internalError<Data = Schema.Json>(
     message = "Internal error",
-    data?: unknown,
+    data?: Data,
     diagnostics: AcpRequestDiagnostics = {},
   ) {
-    return new AcpRequestError({
-      code: -32603,
-      errorMessage: message,
-      ...(data !== undefined ? { data } : {}),
-      ...diagnostics,
-    });
+    return new AcpRequestError(
+      data !== undefined
+        ? { code: -32603, errorMessage: message, data, ...diagnostics }
+        : { code: -32603, errorMessage: message, ...diagnostics },
+    );
   }
 
-  static authRequired(message = "Authentication required", data?: unknown) {
-    return new AcpRequestError({
-      code: -32000,
-      errorMessage: message,
-      ...(data !== undefined ? { data } : {}),
-    });
+  static authRequired<Data = Schema.Json>(message = "Authentication required", data?: Data) {
+    return new AcpRequestError(
+      data !== undefined
+        ? { code: -32000, errorMessage: message, data }
+        : { code: -32000, errorMessage: message },
+    );
   }
 
-  static resourceNotFound(message = "Resource not found", data?: unknown) {
-    return new AcpRequestError({
-      code: -32002,
-      errorMessage: message,
-      ...(data !== undefined ? { data } : {}),
-    });
+  static resourceNotFound<Data = Schema.Json>(message = "Resource not found", data?: Data) {
+    return new AcpRequestError(
+      data !== undefined
+        ? { code: -32002, errorMessage: message, data }
+        : { code: -32002, errorMessage: message },
+    );
   }
 
   toProtocolError() {
-    return AcpSchema.Error.make({
-      code: this.code,
-      message: this.errorMessage,
-      ...(this.data !== undefined ? { data: this.data } : {}),
-    });
+    return AcpSchema.Error.make(
+      this.data !== undefined
+        ? { code: this.code, message: this.errorMessage, data: this.data }
+        : { code: this.code, message: this.errorMessage },
+    );
   }
 }
 

@@ -17,6 +17,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
 const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
+
 import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
@@ -94,8 +95,10 @@ export function resolveComposerMenuSelection(input: {
   };
 }): ComposerEditorSelection {
   if (input.inserted) return input.inserted;
+
   if (input.local.ownerKey !== input.ownerKey) return composerSelectionAtEnd(input.draftMessage);
   const length = input.draftMessage.length;
+
   return { start: Math.min(input.local.start, length), end: Math.min(input.local.end, length) };
 }
 
@@ -120,6 +123,7 @@ export function buildComposerSlashCommandItems(
   resolve: MessageResolver = m,
 ): ComposerCommandItem[] {
   const query = input.query.toLowerCase();
+
   const items: ComposerCommandItem[] = "model".includes(query)
     ? [
         {
@@ -135,6 +139,7 @@ export function buildComposerSlashCommandItems(
   // Providers expand commands only at the start of a message. T3 commands
   // change local state and do not have this restriction, except `/clear`.
   if (!input.atMessageStart) return items;
+
   if (input.offersSideChat) {
     for (const [command, description] of [
       ["side", resolve(msg("Ask a side question in a new side chat"))],
@@ -150,6 +155,7 @@ export function buildComposerSlashCommandItems(
       });
     }
   }
+
   if (input.offersFreshSession && "clear".includes(query)) {
     items.push({
       id: "cmd:clear",
@@ -159,13 +165,18 @@ export function buildComposerSlashCommandItems(
       description: resolve(msg("Start a fresh session")),
     });
   }
+
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
     if (!command.name.toLowerCase().includes(query)) continue;
+
     if (command.name === "clear" && input.offersFreshSession) continue;
+
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
+
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
       continue;
     }
+
     if (
       !input.hasThread &&
       input.selectedProviderStatus?.driver === "codex" &&
@@ -173,6 +184,7 @@ export function buildComposerSlashCommandItems(
     ) {
       continue;
     }
+
     items.push({
       id: `pcmd:${command.name}`,
       type: "provider-slash-command",
@@ -181,6 +193,7 @@ export function buildComposerSlashCommandItems(
       description: command.description ?? "",
     });
   }
+
   return items;
 }
 
@@ -191,16 +204,16 @@ export function buildComposerModelItems(
 ): ComposerCommandItem[] {
   // The picker retains saved selections even when their provider is no longer usable.
   const readyProviderIds = new Set(
-    providers
-      .filter(
-        (provider) =>
-          provider.installed &&
-          provider.status === "ready" &&
-          provider.auth.status !== "unauthenticated" &&
-          provider.availability !== "unavailable",
-      )
-      .map((provider) => provider.instanceId),
+    providers.flatMap((provider) =>
+      provider.installed &&
+      provider.status === "ready" &&
+      provider.auth.status !== "unauthenticated" &&
+      provider.availability !== "unavailable"
+        ? [provider.instanceId]
+        : [],
+    ),
   );
+
   return rankComposerModelMentions(
     modelOptions.filter(
       (option) =>
@@ -210,12 +223,19 @@ export function buildComposerModelItems(
         !option.isLegacy,
     ),
     query,
-    (option) => ({
-      name: option.label,
-      ...(option.subtitle ? { subProvider: option.subtitle } : {}),
-      driverKind: option.providerDriver,
-      providerDisplayName: option.providerLabel,
-    }),
+    (option) =>
+      option.subtitle
+        ? {
+            name: option.label,
+            subProvider: option.subtitle,
+            driverKind: option.providerDriver,
+            providerDisplayName: option.providerLabel,
+          }
+        : {
+            name: option.label,
+            driverKind: option.providerDriver,
+            providerDisplayName: option.providerLabel,
+          },
   ).map((option) => ({
     id: `model:${option.key}`,
     type: "model",
@@ -234,6 +254,7 @@ export function resolveComposerCommandSelection(input: {
 }): { readonly text: string; readonly cursor: number } {
   const { draftMessage, trigger, item } = input;
   let replacement = "";
+
   if (item.type === "path") {
     replacement = `${serializeComposerFileLink(item.path)} `;
   } else if (item.type === "skill") {
@@ -245,6 +266,7 @@ export function resolveComposerCommandSelection(input: {
   } else if (item.type === "model") {
     replacement = `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)} `;
   }
+
   return replaceTextRange(draftMessage, trigger.rangeStart, trigger.rangeEnd, replacement);
 }
 
@@ -302,26 +324,32 @@ export function useComposerCommandMenu({
 }) {
   const gt = useGT();
   const messages = useMessages();
+
   const [localSelection, setLocalSelection] = useState(() => ({
     ownerKey,
     ...composerSelectionAtEnd(draftMessage),
   }));
+
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
   const insertedSelection = useComposerDraftSelection(ownerKey, draftMessage);
+
   const selection = resolveComposerMenuSelection({
     draftMessage,
     ownerKey,
     inserted: insertedSelection,
     local: localSelection,
   });
+
   const setSelection = (next: ComposerEditorSelection) =>
     setLocalSelection({ ownerKey, start: next.start, end: next.end });
 
   const skills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, projectCwd)
     : [];
+
   const selectedProviderInstanceId = selectedProviderStatus?.instanceId;
+
   const refreshWorkspaceSnapshot = useAtomRefresh(
     environmentId && projectCwd && selectedProviderInstanceId
       ? providerWorkspaceSnapshotRefresh({
@@ -331,6 +359,7 @@ export function useComposerCommandMenu({
         })
       : idleWorkspaceSnapshotRefreshAtom,
   );
+
   // Every draft change rechecks a stale snapshot, including drafts written by
   // another surface (a prompt link) that never move the editor selection.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the provider workspace snapshot atom whenever the draft text changes from any surface
@@ -341,6 +370,7 @@ export function useComposerCommandMenu({
     draftMessage,
     refreshWorkspaceSnapshot,
   ]);
+
   const onSelectionChange = (nextSelection: ComposerEditorSelection) => {
     setSelection(nextSelection);
   };
@@ -349,13 +379,16 @@ export function useComposerCommandMenu({
     if (!enabled || selection.start !== selection.end) {
       return null;
     }
+
     return detectComposerTrigger(draftMessage, selection.end);
   })();
+
   const pathSearch = useComposerPathSearch({
     environmentId,
     cwd: trigger?.kind === "path" ? projectCwd : null,
     query: trigger?.kind === "path" ? trigger.query : null,
   });
+
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
   useThreadSearch(
@@ -363,6 +396,7 @@ export function useComposerCommandMenu({
     trigger?.kind === "path" ? trigger.query : "",
     { titlesOnly: true },
   );
+
   const pullRequestSearch = useComposerPullRequestSearch({
     environmentId,
     projectId: pullRequestProjectId,
@@ -399,6 +433,7 @@ export function useComposerCommandMenu({
     if (trigger.kind === "slash-command") {
       const q = trigger.query.toLowerCase();
       const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
+
       const commandItems = buildComposerSlashCommandItems(
         {
           query: q,
@@ -424,6 +459,7 @@ export function useComposerCommandMenu({
       const skillItems = visibleSkills
         .flatMap((skill) => {
           const score = scoreSlashSkillQuery(skill, q);
+
           return score === null ? [] : [{ skill, score }];
         })
         .sort((left, right) => left.score - right.score)
@@ -440,6 +476,7 @@ export function useComposerCommandMenu({
 
     if (trigger.kind === "skill") {
       const enabledSkills = dedupeProviderSkillsByName(skills.filter(isProviderSkillUserInvocable));
+
       const normalizedQuery = normalizeSearchQuery(trigger.query, {
         trimLeadingPattern: /^\p{Sc}+/u,
       });
@@ -459,8 +496,10 @@ export function useComposerCommandMenu({
         score: number;
         tieBreaker: string;
       }> = [];
+
       for (const skill of enabledSkills) {
         const displayLabel = (skill.displayName ?? skill.name).toLowerCase();
+
         const scores = [
           scoreQueryMatch({
             value: skill.name.toLowerCase(),
@@ -535,22 +574,26 @@ export function useComposerCommandMenu({
             messages,
           )
         : [];
+
       const environmentItems = environmentId
         ? matchComposerEnvironmentItems(
             { environments, linkedEnvironments, environmentId, query: trigger.query },
             messages,
           )
         : [];
+
       const modelItems =
         modelOptions && modelProviders
           ? buildComposerModelItems(modelOptions, trigger.query, modelProviders)
           : [];
+
       return [
         ...threadItems,
         ...environmentItems,
         ...modelItems,
         ...pathSearch.entries.map((entry) => {
           const parts = entry.path.normalize("NFC").split("/");
+
           return {
             id: `path:${entry.path}`,
             type: "path" as const,
@@ -568,25 +611,31 @@ export function useComposerCommandMenu({
 
   const onSelect = (item: ComposerCommandItem) => {
     if (!trigger) return;
+
     if (item.type === "environment") {
       if (!ownerKey || trigger.kind !== "path") return;
       const record = environmentComposerContext(item.environmentId, item.label);
       const existing = getComposerDraftSnapshot(ownerKey).context?.records ?? [];
       const alreadyAttached = existing.some((entry) => entry.contextId === record.contextId);
+
       if (!alreadyAttached && existing.length >= COMPOSER_CONTEXT_MAX_RECORDS) {
         Dialog.alert(
           gt("Too many context items"),
           gt("Remove some context from the draft and try again."),
         );
+
         return;
       }
+
       const result = replaceTextRange(
         draftMessage,
         trigger.rangeStart,
         trigger.rangeEnd,
         `${formatComposerContextReference(record)} `,
       );
+
       onChangeDraftMessage(result.text);
+
       if (!alreadyAttached) {
         const draft = getComposerDraftSnapshot(ownerKey);
         setComposerDraftContext(ownerKey, {
@@ -594,34 +643,44 @@ export function useComposerCommandMenu({
           records: [...(draft.context?.records ?? []), record],
         });
       }
+
       setSelection({ start: result.cursor, end: result.cursor });
+
       return;
     }
+
     if (item.type === "thread") {
       if (!ownerKey || trigger.kind !== "path") return;
+
       const shell = threadShells.find(
         (candidate) =>
           candidate.environmentId === item.thread.environmentId &&
           candidate.id === item.thread.threadId,
       );
+
       if (!shell) return;
       const record = threadContextRecord(item.thread, shell.title);
       const existing = getComposerDraftSnapshot(ownerKey).context?.records ?? [];
       const alreadyAttached = existing.some((entry) => entry.contextId === record.contextId);
+
       if (!alreadyAttached && existing.length >= COMPOSER_CONTEXT_MAX_RECORDS) {
         Dialog.alert(
           gt("Too many context items"),
           gt("Remove some context from the draft and try again."),
         );
+
         return;
       }
+
       const result = replaceTextRange(
         draftMessage,
         trigger.rangeStart,
         trigger.rangeEnd,
         `${formatComposerContextReference(record)} `,
       );
+
       onChangeDraftMessage(result.text);
+
       if (!alreadyAttached) {
         const draft = getComposerDraftSnapshot(ownerKey);
         setComposerDraftContext(ownerKey, {
@@ -629,9 +688,12 @@ export function useComposerCommandMenu({
           records: [...(draft.context?.records ?? []), record],
         });
       }
+
       setSelection({ start: result.cursor, end: result.cursor });
+
       return;
     }
+
     if (item.type === "pull-request") {
       if (
         !ownerKey ||
@@ -640,6 +702,7 @@ export function useComposerCommandMenu({
       )
         return;
       const record = pullRequestComposerContext(item.pullRequest, uuidv4());
+
       if (
         (getComposerDraftSnapshot(ownerKey).context?.records.length ?? 0) >=
         COMPOSER_CONTEXT_MAX_RECORDS
@@ -648,14 +711,17 @@ export function useComposerCommandMenu({
           gt("Too many context items"),
           gt("Remove some context from the draft and try again."),
         );
+
         return;
       }
+
       const result = replaceTextRange(
         draftMessage,
         trigger.rangeStart,
         trigger.rangeEnd,
         `${formatComposerContextReference(record)} `,
       );
+
       onChangeDraftMessage(result.text);
       const draft = getComposerDraftSnapshot(ownerKey);
       setComposerDraftContext(ownerKey, {
@@ -663,6 +729,7 @@ export function useComposerCommandMenu({
         records: [...(draft.context?.records ?? []), record],
       });
       setSelection({ start: result.cursor, end: result.cursor });
+
       return;
     }
 
@@ -672,20 +739,26 @@ export function useComposerCommandMenu({
       onChangeDraftMessage(cleared.text);
       action();
     };
+
     if (item.type === "slash-command" && item.command === "model") {
       clearTriggerThen(onOpenModelPicker);
+
       return;
     }
+
     if (item.type === "slash-command" && item.command === "clear" && onFreshSession) {
       clearTriggerThen(onFreshSession);
+
       return;
     }
+
     if (
       item.type === "provider-slash-command" &&
       item.command.name === USAGE_LIMITS_COMMAND.name &&
       onUsageLimits
     ) {
       clearTriggerThen(onUsageLimits);
+
       return;
     }
 

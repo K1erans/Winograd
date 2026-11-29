@@ -57,6 +57,7 @@ export function ConnectionsNewRouteScreen({
   const routePairingUrl = pairingLinksAllowed() ? (params.pairingUrl?.trim() ?? "") : "";
   const known = useAtomValue(linkedEnvironmentPrefillAtom);
   const linked = known !== null && known.environmentId === params.linked ? known : null;
+
   // A new prefill link replaces whatever the form held.
   return (
     <PairingForm
@@ -78,8 +79,10 @@ function PairingForm({
   readonly linked: { readonly label: string; readonly host: string | null } | null;
 }) {
   const gt = useGT();
+
   const { connectionPairingUrl, onChangeConnectionPairingUrl, onConnectPress } =
     useRemoteConnections();
+
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
@@ -89,11 +92,13 @@ function PairingForm({
   const [submitError, setSubmitError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
   const [ownAttempt, setOwnAttempt] = useState(false);
+
   const autoConnect = autoConnectReport(
     useAtomValue(devAutoConnectAttemptAtom),
     routePairingUrl,
     ownAttempt,
   );
+
   const connecting = isSubmitting || autoConnect.connecting;
   const pairingConnectionError = submitError ?? autoConnect.error;
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -115,12 +120,14 @@ function PairingForm({
 
   const handleHostChange = (value: string) => {
     const pairing = parsePairingUrl(value);
+
     if (pairing.code) {
       setHostInput(pairing.host);
       setCodeInput(pairing.code);
     } else {
       setHostInput(value);
     }
+
     clearError();
   };
 
@@ -131,10 +138,13 @@ function PairingForm({
 
   const handleScanPress = async () => {
     const permission = await requestCameraPermission();
+
     if (permission.granted) {
       setScanComplete(false);
+
       return;
     }
+
     if (permission.canAskAgain) return;
     Dialog.alert(
       gt("Camera access needed"),
@@ -192,6 +202,7 @@ function PairingForm({
         ? Haptics.NotificationFeedbackType.Success
         : Haptics.NotificationFeedbackType.Error,
     );
+
     if (outcome.ok) {
       // Replacing with Home would nest it inside any sheet below; return to the opener.
       if (!navigation.canGoBack()) {
@@ -314,6 +325,7 @@ function PairingScanCard(props: {
 }) {
   const gt = useGT();
   const light = useAppearancePreferences().themeAppearance === "light";
+
   return (
     <Pressable
       accessibilityRole={props.cameraActive ? undefined : "button"}
@@ -401,8 +413,10 @@ function T3ConnectSection() {
   const gt = useGT();
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const navigation = useNavigation();
+
   const { connectedEnvironments, onSetEnvironmentEnabled, onRemoveEnvironmentPress } =
     useRemoteConnections();
+
   const { connectedCloudEnvironments } = splitEnvironmentSections({
     connectedEnvironments,
     cloudEnvironments: null,

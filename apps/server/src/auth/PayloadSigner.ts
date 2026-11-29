@@ -21,6 +21,7 @@ const fromKey = <E>(mac: Mac.Mac["Service"], key: Effect.Effect<Mac.Key, E>): Pa
     ),
   verify: (payload, signature) => {
     const tag = Base64Url.decode(signature);
+
     return Result.isFailure(tag)
       ? Effect.succeed(false)
       : key.pipe(
@@ -35,6 +36,7 @@ const fromKey = <E>(mac: Mac.Mac["Service"], key: Effect.Effect<Mac.Key, E>): Pa
 export const fromSecret = Effect.fn("PayloadSigner.fromSecret")(function* (secret: Uint8Array) {
   const mac = yield* Mac.Mac;
   const key = yield* Mac.key(Mac.hmacSha256, secret).pipe(Effect.orDie);
+
   return fromKey(mac, Effect.succeed(key));
 });
 
@@ -43,6 +45,7 @@ export const make = Effect.fn("PayloadSigner.make")(function* (secretName: strin
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const mac = yield* Mac.Mac;
   let key: Mac.Key | undefined;
+
   const loadKey = Effect.suspend(() =>
     key !== undefined
       ? Effect.succeed(key)
@@ -55,5 +58,6 @@ export const make = Effect.fn("PayloadSigner.make")(function* (secretName: strin
           ),
         ),
   );
+
   return fromKey(mac, loadKey);
 });

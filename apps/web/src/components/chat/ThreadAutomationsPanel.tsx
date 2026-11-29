@@ -1,3 +1,4 @@
+import * as Predicate from "effect/Predicate";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -80,16 +81,20 @@ export function ThreadAutomationsPanel(props: {
   const canOperate = useAtomValue(
     serverEnvironment.runScheduledTaskNow.permissionAtom(props.environmentId),
   );
+
   const tasksQuery = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} }),
     useMessages(),
   );
+
   const setTaskEnabled = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "thread automation toggle",
   });
+
   const runTaskNow = useAtomCommand(serverEnvironment.runScheduledTaskNow, {
     label: "thread automation run now",
   });
+
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const navigate = useNavigate();
   const gt = useGT();
@@ -102,12 +107,12 @@ export function ThreadAutomationsPanel(props: {
 
   if (tasksQuery.error === null && boundTasks.length === 0) return null;
 
-  const reportFailure = (title: string, error: unknown) => {
+  const reportFailure = (title: string, cause: unknown) => {
     toastManager.add(
       stackedThreadToast({
         type: "error",
         title,
-        description: thrownErrorMessage(error, m) ?? String(error),
+        description: thrownErrorMessage(cause, m) ?? String(cause),
       }),
     );
   };
@@ -119,12 +124,15 @@ export function ThreadAutomationsPanel(props: {
     )
       return;
     setBusyTaskId(task.id);
+
     const result = await setTaskEnabled({
       environmentId: props.environmentId,
       input: { id: task.id, enabled },
     });
+
     setBusyTaskId(null);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       reportFailure(gt("Could not update automation"), squashAtomCommandFailure(result));
     }
   };
@@ -136,12 +144,15 @@ export function ThreadAutomationsPanel(props: {
     )
       return;
     setBusyTaskId(task.id);
+
     const result = await runTaskNow({
       environmentId: props.environmentId,
       input: { id: task.id },
     });
+
     setBusyTaskId(null);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       reportFailure(gt("Could not run automation"), squashAtomCommandFailure(result));
     }
   };

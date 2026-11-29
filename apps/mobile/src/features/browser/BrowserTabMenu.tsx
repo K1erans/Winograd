@@ -8,7 +8,7 @@ import {
   PREVIEW_ZOOM_LEVELS,
   type PreviewAdjustInput,
   type PreviewSessionSnapshot,
-  type PreviewViewportSetting,
+  PreviewViewportSetting,
 } from "@t3tools/contracts";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -21,6 +21,7 @@ import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { browserTabUrl, loopbackUrlForDevice } from "./browserTabs";
 import { useOpenLocalPreview } from "./useOpenLocalPreview";
+import { Predicate, Match } from "effect";
 
 const APPEARANCES = [
   {
@@ -31,23 +32,27 @@ const APPEARANCES = [
   { id: "dark", title: msg("Dark", { $context: "appearance option" }) },
 ] as const;
 
+const PresetPreviewViewportSetting = PreviewViewportSetting.members[2];
+
 const VIEWPORTS = [
   { id: "fill", title: msg("Fit to screen"), setting: FILL_PREVIEW_VIEWPORT },
   ...(["Phone", "Tablet", "Desktop"] as const).flatMap((category) => {
     const preset = PREVIEW_VIEWPORT_PRESETS.find((candidate) => candidate.category === category);
+
     if (!preset) return [];
-    const setting: PreviewViewportSetting = {
-      _tag: "preset",
-      presetId: preset.id,
-      width: preset.width,
-      height: preset.height,
-    };
-    const title =
-      category === "Phone"
-        ? msg("Phone ({device})", { device: preset.label })
-        : category === "Tablet"
-          ? msg("Tablet ({device})", { device: preset.label })
-          : msg("Desktop ({device})", { device: preset.label });
+
+    // Presets are valid by construction; skipping checks keeps a bad one from throwing at load.
+    const setting: PreviewViewportSetting = PresetPreviewViewportSetting.make(
+      { presetId: preset.id, width: preset.width, height: preset.height },
+      { disableChecks: true },
+    );
+
+    const title = Match.value(category).pipe(
+      Match.when("Phone", () => msg("Phone ({device})", { device: preset.label })),
+      Match.when("Tablet", () => msg("Tablet ({device})", { device: preset.label })),
+      Match.orElse(() => msg("Desktop ({device})", { device: preset.label })),
+    );
+
     return [{ id: `preset:${preset.id}`, title, setting }];
   }),
 ];
@@ -73,18 +78,21 @@ export function BrowserTabMenu({
   const canClose = useAtomValue(previewEnvironment.close.permissionAtom(environmentId));
   const gt = useGT();
   const resolveMessage = useMessages();
+  // SAFETY: preview sessions are opened for a thread, so a snapshot's threadId is a ThreadId.
   const target = { threadId: tab.threadId as PreviewAdjustInput["threadId"], tabId: tab.tabId };
   const colorScheme = tab.colorScheme ?? "system";
   const zoomFactor = tab.zoomFactor ?? DEFAULT_PREVIEW_ZOOM_FACTOR;
   const zoomIndex = PREVIEW_ZOOM_LEVELS.indexOf(zoomFactor);
+
   const zoomTo = (step: -1 | 1) =>
     PREVIEW_ZOOM_LEVELS[
       Math.min(Math.max((zoomIndex < 0 ? 7 : zoomIndex) + step, 0), PREVIEW_ZOOM_LEVELS.length - 1)
     ]!;
+
   const viewportId =
-    tab.viewport === undefined || tab.viewport._tag === "fill"
+    tab.viewport === undefined || Predicate.isTagged(tab.viewport, "fill")
       ? "fill"
-      : tab.viewport._tag === "preset"
+      : Predicate.isTagged(tab.viewport, "preset")
         ? `preset:${tab.viewport.presetId}`
         : "custom";
 
@@ -94,11 +102,14 @@ export function BrowserTabMenu({
     image: "xmark",
     attributes: { destructive: true, disabled: !canClose },
   };
+
   const deviceUrl = tunnelOff ? null : loopbackUrlForDevice(browserTabUrl(tab));
+
   // The device preview has its own webview and tunnel, so it doesn't wait for the stream.
   const openOnDevice: MenuAction[] = deviceUrl
     ? [{ id: "open-on-device", title: gt("Open on this device"), image: "iphone" }]
     : [];
+
   const actions: MenuAction[] = [
     ...openOnDevice,
     ...(onPaste
@@ -152,38 +163,57 @@ export function BrowserTabMenu({
 
   const run = async (change: Omit<PreviewAdjustInput, "threadId" | "tabId">) => {
     const result = await adjust({ environmentId, input: { ...target, ...change } });
-    if (result._tag === "Failure") Dialog.alert(m(msg("Could not change this browser tab")));
+
+    if (Predicate.isTagged(result, "Failure"))
+      Dialog.alert(m(msg("Could not change this browser tab")));
   };
 
   const onAction = (id: string) => {
     if (id === "close") {
       void close({ environmentId, input: target }).then((result) => {
-        if (result._tag === "Failure") Dialog.alert(m(msg("Could not close this browser tab")));
+        if (Predicate.isTagged(result, "Failure"))
+          Dialog.alert(m(msg("Could not close this browser tab")));
       });
+
       return;
     }
+
     if (id === "open-on-device" && deviceUrl) {
       return openLocalPreview({ environmentId, threadId: tab.threadId }, deviceUrl);
     }
+
     if (id === "paste") return onPaste?.();
+
     if (id === "release-control") return onReleaseControl?.();
+
     if (id === "hard-reload") return void run({ hardReload: true });
+
     if (id === "zoom:in") return void run({ zoomFactor: zoomTo(1) });
+
     if (id === "zoom:out") return void run({ zoomFactor: zoomTo(-1) });
+
     if (id === "zoom:reset") return void run({ zoomFactor: DEFAULT_PREVIEW_ZOOM_FACTOR });
+
     if (id === "clear:cookies") return void run({ clear: "cookies" });
+
     if (id === "clear:cache") return void run({ clear: "cache" });
+
     if (id.startsWith("appearance:")) {
       const option = APPEARANCES.find((candidate) => `appearance:${candidate.id}` === id);
+
       if (option) void run({ colorScheme: option.id });
+
       return;
     }
+
     if (id.startsWith("viewport:")) {
       const option = VIEWPORTS.find((candidate) => `viewport:${candidate.id}` === id);
+
       if (!option) return;
       void resize({ environmentId, input: { ...target, viewport: option.setting } }).then(
         (result) => {
-          if (result._tag === "Failure") Dialog.alert(m(msg("Could not change the viewport")));
+          if (Predicate.isTagged(result, "Failure"))
+            Dialog.alert(m(msg("Could not change the viewport")));
         },
       );
     }

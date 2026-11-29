@@ -27,12 +27,14 @@ export type NotebookCell = {
 };
 
 export type EpubLocation = { readonly index: number; readonly anchor?: string };
+
 export type EpubNarrationCue = {
   readonly src: string;
   readonly begin: number;
   readonly end?: number;
   readonly anchor?: string;
 };
+
 export type EpubPage = {
   readonly html: string;
   readonly title?: string | undefined;

@@ -14,8 +14,10 @@ import type { UsageTokenTotals } from "@t3tools/contracts";
 
 import * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
 import { resolveCodexHomeLayout } from "./CodexHomeLayout.ts";
+import { Predicate } from "effect";
 
 const TokenCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
 const CodexTokenUsage = Schema.Struct({
   input_tokens: TokenCount,
   cached_input_tokens: TokenCount,
@@ -31,16 +33,22 @@ const CodexTokenUsage = Schema.Struct({
       usage.total_tokens >= usage.input_tokens + usage.output_tokens,
   ),
 );
+
 type CodexTokenUsage = typeof CodexTokenUsage.Type;
+
 const isCodexTokenUsage = Schema.is(CodexTokenUsage);
+
+// SAFETY: the keys come straight from the struct's own field map.
 const CODEX_USAGE_FIELDS = Object.keys(CodexTokenUsage.fields) as (keyof CodexTokenUsage)[];
 
-function readCodexTokenUsage(value: unknown): CodexTokenUsage | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const raw = value as Record<string, unknown>;
+function readCodexTokenUsage<Value>(value: Value): CodexTokenUsage | null {
+  if (!Predicate.isObject(value)) return null;
+  const raw = value;
   const input = raw["input_tokens"];
   const output = raw["output_tokens"];
-  if (typeof input !== "number" || typeof output !== "number") return null;
+
+  if (!Predicate.isNumber(input) || !Predicate.isNumber(output)) return null;
+
   const usage = {
     input_tokens: input,
     cached_input_tokens: raw["cached_input_tokens"] === undefined ? 0 : raw["cached_input_tokens"],
@@ -51,6 +59,7 @@ function readCodexTokenUsage(value: unknown): CodexTokenUsage | null {
       raw["reasoning_output_tokens"] === undefined ? 0 : raw["reasoning_output_tokens"],
     total_tokens: raw["total_tokens"] === undefined ? input + output : raw["total_tokens"],
   };
+
   return isCodexTokenUsage(usage) ? usage : null;
 }
 
@@ -64,6 +73,7 @@ function rebaseCodexUsage(state: CodexScanState, cumulative: CodexTokenUsage, ti
   state.lastCumulativeUsage = cumulative;
   dateCodexBaseline(state, timestampMs);
   delete state.unreportedRequests;
+
   if (cumulative.input_tokens + cumulative.output_tokens === 0) delete state.sequenceStartSignature;
 }
 
@@ -84,7 +94,9 @@ const CodexUnreportedRequest = Schema.Struct({
   sawThreadSettings: Schema.Boolean,
   usage: CodexTokenUsage,
 });
+
 type CodexUnreportedRequest = typeof CodexUnreportedRequest.Type;
+
 type CodexRequestAttribution = Omit<CodexUnreportedRequest, "usage">;
 
 // An interrupted turn can end before a snapshot reports its last request. Bill those requests only
@@ -107,11 +119,15 @@ function unreportedRequests(
   ) {
     return null;
   }
+
   const final = pending.at(-1)!;
+
   const remainder = readCodexTokenUsage(
     Object.fromEntries(CODEX_USAGE_FIELDS.map((key) => [key, final.usage[key] - last[key]])),
   );
+
   if (remainder === null) return null;
+
   return [...pending.slice(0, -1), { ...final, usage: remainder }].filter(
     (request) => request.usage.input_tokens + request.usage.output_tokens > 0,
   );
@@ -124,8 +140,10 @@ function discardedRequests(
   last: CodexTokenUsage,
 ) {
   const final = pending?.at(-1);
+
   if (pending === undefined || final === undefined) return 0;
   const reported = CODEX_USAGE_FIELDS.every((key) => final.usage[key] === last[key]);
+
   return pending.length - (reported ? 1 : 0);
 }
 
@@ -158,6 +176,7 @@ export const CodexScanState = Schema.Struct({
   suppressingForkCopies: Schema.mutableKey(Schema.Boolean),
   forkCopyAnchorMs: Schema.mutableKey(Schema.Finite),
 });
+
 export type CodexScanState = typeof CodexScanState.Type;
 
 export function initialCodexScanState(): CodexScanState {
@@ -180,26 +199,32 @@ export function initialCodexScanState(): CodexScanState {
 /** Forks copy and restamp parent history in a burst (0-40ms gaps); genuine child usage follows a model turn (5s+ observed). */
 const FORK_COPY_MAX_GAP_MS = 1000;
 
-function isForkedSessionMeta(payload: Record<string, unknown>): boolean {
-  if (typeof payload["forked_from_id"] === "string") return true;
-  const source = payload["source"];
-  if (typeof source !== "object" || source === null) return false;
-  const subagent = (source as Record<string, unknown>)["subagent"];
-  if (typeof subagent !== "object" || subagent === null) return false;
-  const spawn = (subagent as Record<string, unknown>)["thread_spawn"];
-  if (typeof spawn !== "object" || spawn === null) return false;
-  return typeof (spawn as Record<string, unknown>)["parent_thread_id"] === "string";
-}
+const isForkedSessionMeta = Schema.is(
+  Schema.Union([
+    Schema.Struct({ forked_from_id: Schema.String }),
+    Schema.Struct({
+      source: Schema.Struct({
+        subagent: Schema.Struct({
+          thread_spawn: Schema.Struct({ parent_thread_id: Schema.String }),
+        }),
+      }),
+    }),
+  ]),
+);
 
 // The first usage line past the copied burst ends suppression for the rest of the rollout.
 function isForkCopy(state: CodexScanState, timestampMs: number): boolean {
   if (!state.suppressingForkCopies) return false;
+
   if (timestampMs - state.forkCopyAnchorMs < FORK_COPY_MAX_GAP_MS) {
     state.forkCopyAnchorMs = timestampMs;
+
     return true;
   }
+
   state.suppressingForkCopies = false;
   state.lastUsageSignature = null;
+
   return false;
 }
 
@@ -209,70 +234,90 @@ function isForkCopy(state: CodexScanState, timestampMs: number): boolean {
  */
 export function parseCodexLine(line: string, state: CodexScanState): readonly UsageRecord[] {
   let parsed: unknown;
+
   try {
     parsed = JSON.parse(line);
   } catch {
     return [];
   }
+
   return parseCodexRecord(parsed, state);
 }
 
-function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly UsageRecord[] {
-  if (typeof parsed !== "object" || parsed === null) return [];
+function parseCodexRecord<Projected>(
+  parsed: Projected,
+  state: CodexScanState,
+): readonly UsageRecord[] {
+  if (!Predicate.isObject(parsed)) return [];
 
-  const record = parsed as Record<string, unknown>;
+  const record = parsed;
   const payload = record["payload"];
-  if (typeof payload !== "object" || payload === null) return [];
-  const payloadRecord = payload as Record<string, unknown>;
-  const payloadType = payloadRecord["type"];
+
+  if (!Predicate.isObjectOrArray(payload)) return [];
+  // Array payloads carry no named fields; reads yield undefined as before.
+  const payloadRecord = Predicate.isObject(payload) ? payload : undefined;
+  const payloadType = payloadRecord?.["type"];
 
   if (record["type"] === "session_meta") {
     // Only the first meta identifies this session; copied ancestor metas would misattribute later records.
     if (state.sawSessionMeta) return [];
     state.sawSessionMeta = true;
-    const id = payloadRecord["id"] ?? payloadRecord["session_id"];
-    if (typeof id === "string") state.sessionId = id;
-    if (typeof payloadRecord["model_provider"] === "string") {
-      state.modelProvider = payloadRecord["model_provider"];
+    const id = payloadRecord?.["id"] ?? payloadRecord?.["session_id"];
+
+    if (Predicate.isString(id)) state.sessionId = id;
+
+    if (Predicate.isString(payloadRecord?.["model_provider"])) {
+      state.modelProvider = payloadRecord?.["model_provider"];
     }
+
     const metaTimestampMs = parseTimestampMs(record["timestamp"]);
-    if (metaTimestampMs !== null && isForkedSessionMeta(payloadRecord)) {
+
+    if (metaTimestampMs !== null && isForkedSessionMeta(payload)) {
       state.suppressingForkCopies = true;
       state.forkCopyAnchorMs = metaTimestampMs;
     }
+
     return [];
   }
 
   if (record["type"] === "turn_context") {
     state.requestLedgerActive = false;
-    if (typeof payloadRecord["model"] === "string") state.model = payloadRecord["model"];
+
+    if (Predicate.isString(payloadRecord?.["model"])) state.model = payloadRecord?.["model"];
     // Model carry is useful for usage, but history recovery needs this context's own identity.
     state.turnId =
-      typeof payloadRecord["turn_id"] === "string" &&
-      typeof payloadRecord["model"] === "string" &&
-      payloadRecord["model"].length > 0
-        ? payloadRecord["turn_id"]
+      Predicate.isString(payloadRecord?.["turn_id"]) &&
+      Predicate.isString(payloadRecord?.["model"]) &&
+      payloadRecord?.["model"].length > 0
+        ? payloadRecord?.["turn_id"]
         : "";
+
     return [];
   }
 
   // Request ledgers include spending that context snapshots can omit.
   if (record["type"] === "token_usage_record") {
     const timestampMs = parseTimestampMs(record["timestamp"]);
-    const usage = readCodexTokenUsage(payloadRecord["usage"]);
+    const usage = readCodexTokenUsage(payloadRecord?.["usage"]);
+
     if (timestampMs === null || usage === null || state.model.length === 0) return [];
+
     // Copied history is already billed in the parent.
     if (isForkCopy(state, timestampMs)) return [];
-    const responseId = payloadRecord["response_id"];
-    if (typeof responseId === "string" && responseId.length > 0) {
+    const responseId = payloadRecord?.["response_id"];
+
+    if (Predicate.isString(responseId) && responseId.length > 0) {
       const pending = state.unreportedRequests ?? [];
       state.requestLedgerActive = true;
+
       for (const request of pending) {
         state.lastCumulativeUsage = advanceCodexUsage(state.lastCumulativeUsage, request.usage);
       }
+
       state.lastCumulativeUsage = advanceCodexUsage(state.lastCumulativeUsage, usage);
       dateCodexBaseline(state, timestampMs);
       delete state.unreportedRequests;
+
       return [
         ...pending.map((request) => codexRequestRecord(state, request.usage, request)),
         {
@@ -281,60 +326,73 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
         },
       ];
     }
+
     state.requestLedgerActive = false;
     (state.unreportedRequests ??= []).push({ ...codexAttribution(state, timestampMs), usage });
+
     return [];
   }
 
   if (payloadType === "thread_settings_applied") {
     state.sawThreadSettings = true;
-    const settings = payloadRecord["thread_settings"];
-    if (typeof settings === "object" && settings !== null) {
-      state.speed = codexSpeed((settings as Record<string, unknown>)["service_tier"]);
+    const settings = payloadRecord?.["thread_settings"];
+
+    if (Predicate.isObjectOrArray(settings)) {
+      state.speed = codexSpeed(Predicate.isObject(settings) ? settings["service_tier"] : undefined);
     }
+
     return [];
   }
 
   if (payloadType !== "token_count") return [];
 
-  const info = payloadRecord["info"];
-  if (typeof info !== "object" || info === null) return [];
-  const infoRecord = info as Record<string, unknown>;
+  const info = payloadRecord?.["info"];
+
+  if (!Predicate.isObjectOrArray(info)) return [];
+  const infoRecord = Predicate.isObject(info) ? info : undefined;
 
   // Codex may re-emit these counters after the model or timestamp becomes available.
   const timestampMs = parseTimestampMs(record["timestamp"]);
+
   if (timestampMs === null || state.model.length === 0) return [];
 
-  const last = readCodexTokenUsage(infoRecord["last_token_usage"]);
-  const rawCumulative = infoRecord["total_token_usage"];
+  const last = readCodexTokenUsage(infoRecord?.["last_token_usage"]);
+  const rawCumulative = infoRecord?.["total_token_usage"];
   const hasCumulative = rawCumulative !== undefined && rawCumulative !== null;
   const cumulative = hasCumulative ? readCodexTokenUsage(rawCumulative) : null;
 
   if (isForkCopy(state, timestampMs)) {
     // Copied history is already billed in the parent, but establishes the child's baseline.
     const signature = last === null ? null : JSON.stringify(last);
+
     if (cumulative !== null) rebaseCodexUsage(state, cumulative, timestampMs);
     else if (!hasCumulative && last !== null && signature !== state.lastUsageSignature) {
       state.lastCumulativeUsage = advanceCodexUsage(state.lastCumulativeUsage, last);
       dateCodexBaseline(state, timestampMs);
     }
+
     state.lastUsageSignature = signature;
+
     return [];
   }
 
   // Context snapshots can rewind on resume and omit compaction spending; identified requests are authoritative.
   if (state.requestLedgerActive) {
     if (cumulative !== null) rebaseCodexUsage(state, cumulative, timestampMs);
+
     return [];
   }
 
   const previous = state.lastCumulativeUsage;
   const latestCumulativeAtMs = state.latestCumulativeAtMs;
   const pending = state.unreportedRequests;
+
   // A valid snapshot remains the next baseline even when its paired request is malformed.
   if (cumulative !== null) rebaseCodexUsage(state, cumulative, timestampMs);
+
   if (last === null || (hasCumulative && cumulative === null)) {
     noteMalformedRecord(state, timestampMs);
+
     return [];
   }
 
@@ -342,6 +400,7 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
   // post-compaction marker whose total is the new context size (its cumulative may reset to zero).
   if (last.input_tokens + last.output_tokens === 0) {
     state.lastUsageSignature = null;
+
     return [];
   }
 
@@ -355,38 +414,48 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
 
   if (last.total_tokens !== last.input_tokens + last.output_tokens) {
     noteMalformedRecord(state, timestampMs);
+
     return [];
   }
 
   const signature = JSON.stringify(last);
   let unreported: readonly CodexUnreportedRequest[] = [];
+
   if (cumulative !== null) {
     // A session resumed in a new Codex process restarts its cumulative counters at this request.
     const restarted = CODEX_USAGE_FIELDS.every((key) => cumulative[key] === last[key]);
     const sequenceStart = JSON.stringify([timestampMs, last]);
+
     // Only the same event is a replay; a later request can restart with identical counters.
     if (restarted && sequenceStart === state.sequenceStartSignature) {
       state.lastCumulativeUsage = previous;
+
       // The retained baseline keeps its own age; one of unknown age must not take the replay's.
       if (latestCumulativeAtMs === undefined) delete state.latestCumulativeAtMs;
+
       return [];
     }
+
     // Forks and paginated continuations can inherit totals without copying a counter snapshot, and
     // a later request can continue from an earlier snapshot; a re-emitted old snapshot is not later.
     // Only bill the latest request, and require the unseen prefix to be valid usage too. A baseline
     // of unknown age (a scan state cached before every move dated it) cannot order the snapshot.
     const lowered =
       previous !== null && CODEX_USAGE_FIELDS.some((key) => cumulative[key] < previous[key]);
+
     const rewound =
       lowered && latestCumulativeAtMs !== undefined && timestampMs > latestCumulativeAtMs;
+
     const reconciled =
       previous === null || rewound
         ? readCodexTokenUsage(
             Object.fromEntries(CODEX_USAGE_FIELDS.map((key) => [key, cumulative[key] - last[key]])),
           ) !== null
         : CODEX_USAGE_FIELDS.every((key) => cumulative[key] - previous[key] === last[key]);
+
     if (!restarted && !reconciled) {
       const bridged = unreportedRequests(previous, cumulative, last, pending);
+
       if (bridged === null) {
         // A rejected snapshot from before the baseline's time is a replay, not the next baseline.
         // At the baseline's own time only lower counters are one; zeroed counters still rebase.
@@ -396,29 +465,39 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
             (timestampMs === latestCumulativeAtMs &&
               lowered &&
               cumulative.input_tokens + cumulative.output_tokens > 0));
+
         if (replayed) {
           state.lastCumulativeUsage = previous;
+
           if (pending !== undefined) state.unreportedRequests = pending;
         }
+
         noteMalformedRecord(state, timestampMs);
+
         return [];
       }
+
       unreported = bridged;
     } else if (!restarted && rewound) {
       noteMalformedRecord(state, timestampMs, discardedRequests(pending, last));
     }
+
     if (restarted) state.sequenceStartSignature = sequenceStart;
   } else {
     if (signature === state.lastUsageSignature) return [];
     // Advance expected totals for billed legacy requests so a cumulative re-emission is stale.
     const advanced = advanceCodexUsage(previous, last);
+
     if (advanced === null) {
       noteMalformedRecord(state, timestampMs);
+
       return [];
     }
+
     state.lastCumulativeUsage = advanced;
     dateCodexBaseline(state, timestampMs);
   }
+
   state.lastUsageSignature = signature;
 
   return [
@@ -430,6 +509,7 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
 function noteMalformedRecord(state: CodexScanState, timestampMs: number, count = 1) {
   state.malformedRecords += count;
   const timestamps = (state.malformedRecordTimestamps ??= []);
+
   for (let index = 0; index < count; index++) timestamps.push(timestampMs);
 }
 
@@ -463,28 +543,39 @@ function codexRequestRecord(
     reasoningTokens: usage.reasoning_output_tokens,
   };
 
-  return {
-    provider: "codex",
-    timestampMs,
-    model,
-    sessionId: state.sessionId,
-    totals,
-    reportedCostUsd: null,
-    speed,
-    ...(!sawThreadSettings &&
+  return !sawThreadSettings &&
     state.modelProvider === "openai" &&
     state.sessionId.length > 0 &&
     turnId.length > 0
-      ? { unresolvedServiceTierTurnId: turnId }
-      : {}),
-    dedupeKey: null,
-  };
+    ? {
+        provider: "codex",
+        timestampMs,
+        model,
+        sessionId: state.sessionId,
+        totals,
+        reportedCostUsd: null,
+        speed,
+        unresolvedServiceTierTurnId: turnId,
+        dedupeKey: null,
+      }
+    : {
+        provider: "codex",
+        timestampMs,
+        model,
+        sessionId: state.sessionId,
+        totals,
+        reportedCostUsd: null,
+        speed,
+        dedupeKey: null,
+      };
 }
 
 /** Missing, default and standard tiers bill as standard; fast aliases priority. */
-function codexSpeed(serviceTier: unknown): UsageSpeed {
+function codexSpeed<ServiceTier>(serviceTier: ServiceTier): UsageSpeed {
   if (serviceTier === "priority" || serviceTier === "fast") return "fast";
+
   if (serviceTier === "ultrafast") return "ultrafast";
+
   return "standard";
 }
 
@@ -533,6 +624,7 @@ export const codexUsageReader: ProviderUsageReader<
   resolveServiceTiers: Effect.fn("codexUsageReader.resolveServiceTiers")(function* (records) {
     const history = yield* CodexUsageHistory.CodexUsageHistory;
     const requests = new Map<CodexUsageHistory.CodexUsageHistoryRequest, UsageRecord>();
+
     for (const record of records) {
       if (record.unresolvedServiceTierTurnId === undefined) continue;
       requests.set(
@@ -544,28 +636,35 @@ export const codexUsageReader: ProviderUsageReader<
         record,
       );
     }
+
     const resolved = yield* history.resolve([...requests.keys()]).pipe(
       Effect.catchTags({
         CodexUsageHistoryReadError: () =>
           Effect.succeed(new Map<CodexUsageHistory.CodexUsageHistoryRequest, UsageSpeed>()),
       }),
     );
+
     const speeds = new Map<UsageRecord, UsageSpeed>();
+
     for (const [request, speed] of resolved) {
       const record = requests.get(request);
+
       if (record !== undefined) speeds.set(record, speed);
     }
+
     return speeds;
   }),
   directories: Effect.fn("codexUsageReader.directories")(function* ({ config, environment }) {
     if (config === undefined) return [];
     const path = yield* Path.Path;
     const environmentHome = environment.CODEX_HOME?.trim();
+
     const layout = yield* resolveCodexHomeLayout(
       config.setupMode !== "managed" && !config.homePath.trim() && environmentHome
         ? { ...config, homePath: environmentHome }
         : config,
     );
+
     return [{ dir: path.resolve(layout.sharedHomePath, "sessions") }];
   }),
 };

@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -26,37 +27,48 @@ import {
   TailscaleCommandSpawnError,
   TailscaleStatusParseError,
 } from "./tailscale.ts";
+import { Predicate } from "effect";
 
 const encoder = new TextEncoder();
 
-function assertCarriesNoSecret(error: object, secret: string): void {
+function assertCarriesNoSecret(error: Error, secret: string): void {
   const seen = new WeakSet<object>();
+  const stack: Array<readonly [unknown, string]> = [[error, "error"]];
 
-  const walk = (value: unknown, path: string): void => {
-    if (typeof value === "string") {
+  while (stack.length > 0) {
+    const [value, path] = stack.pop()!;
+
+    if (Predicate.isString(value)) {
       assert.notInclude(value, secret, `${path} leaked stderr`);
-      return;
+      continue;
     }
-    if (typeof value !== "object" || value === null || seen.has(value)) {
-      return;
+
+    if (!Predicate.isObjectOrArray(value) || seen.has(value)) {
+      continue;
     }
+
     seen.add(value);
 
     if (Array.isArray(value)) {
-      value.forEach((entry, index) => walk(entry, `${path}[${String(index)}]`));
-      return;
+      value.forEach((entry, index) => stack.push([entry, `${path}[${String(index)}]`]));
+      continue;
     }
-    // `message` and `cause` are getters on Error subclasses, so they are not
-    // own enumerable properties and Object.entries alone would skip them.
-    walk((value as { message?: unknown }).message, `${path}.message`);
-    walk((value as { cause?: unknown }).cause, `${path}.cause`);
-    for (const [key, nested] of Object.entries(value)) {
-      walk(nested, `${path}.${key}`);
-    }
-  };
 
-  walk(error, "error");
+    // `message` and `cause` are getters on Error subclasses, so Object.entries alone skips them.
+    if (Predicate.hasProperty(value, "message")) {
+      stack.push([value.message, `${path}.message`]);
+    }
+
+    if (Predicate.hasProperty(value, "cause")) {
+      stack.push([value.cause, `${path}.cause`]);
+    }
+
+    for (const [key, nested] of Object.entries(value)) {
+      stack.push([nested, `${path}.${key}`]);
+    }
+  }
 }
+
 const tailscaleStatusJson = `{"Self":{"DNSName":"desktop.tail.ts.net.","TailscaleIPs":["100.100.100.100","fd7a:115c:a1e0::1","192.168.1.20"]}}`;
 
 function mockHandle(result: { stdout?: string; stderr?: string; code?: number }) {
@@ -92,11 +104,15 @@ function layerMockSpawner(
 ) {
   return layerSpawner(
     ChildProcessSpawner.make((command) => {
-      const childProcess = command as unknown as {
-        readonly command: string;
-        readonly args: ReadonlyArray<string>;
-      };
-      return Effect.succeed(mockHandle(handler(childProcess.command, childProcess.args)));
+      if (!Predicate.isTagged(command, "StandardCommand")) {
+        return Effect.die(new Error(`Expected StandardCommand, got ${command._tag}`));
+      }
+
+      const args = command.args.map((arg) =>
+        Redacted.isRedacted(arg) ? Redacted.value(arg) : arg,
+      );
+
+      return Effect.succeed(mockHandle(handler(command.command, args)));
     }),
   );
 }
@@ -119,6 +135,7 @@ describe("tailscale", () => {
             ),
           ),
         );
+
         assert.isFalse(reachable, `HTTP ${status} without a T3 descriptor`);
       }
     }),
@@ -141,6 +158,7 @@ describe("tailscale", () => {
             ),
           ),
         );
+
       const probe = (served: string) =>
         probeTailscaleHttpsEndpoint({
           baseUrl: "https://desktop.example.ts.net",
@@ -205,6 +223,7 @@ describe("tailscale", () => {
         session1: { TCP: { "9000": { TCPForward: "localhost:3773" } } },
       },
     });
+
     assert.deepEqual(parseTailscaleServeRoutesTo(status, { host: "127.0.0.1", port: 3773 }), [
       { servePort: 7000 },
       { servePort: 443, mount: "/t3", host: "box.tailnet.ts.net" },
@@ -224,12 +243,11 @@ describe("tailscale", () => {
           ["/o", undefined],
           ["/p", undefined],
         ] as const
-      ).map(([mount, ambiguous]) => ({
-        servePort: 10000,
-        mount,
-        host: "box.tailnet.ts.net",
-        ...(ambiguous === undefined ? {} : { ambiguous }),
-      })),
+      ).map(([mount, ambiguous]) =>
+        ambiguous === undefined
+          ? { servePort: 10000, mount, host: "box.tailnet.ts.net" }
+          : { servePort: 10000, mount, host: "box.tailnet.ts.net", ambiguous },
+      ),
       { servePort: 443, mount: "/", host: "t3.tailnet.ts.net", owner: "svc:t3" },
       { servePort: 9000, ambiguous: "localhost", owner: "foreground" },
     ]);
@@ -249,6 +267,7 @@ describe("tailscale", () => {
 
   it("finds what holds a Serve port's root", () => {
     const target = { host: "127.0.0.1", port: 3773 };
+
     const status = JSON.stringify({
       TCP: { "8443": { TCPForward: "127.0.0.1:22" } },
       Web: {
@@ -266,6 +285,7 @@ describe("tailscale", () => {
         },
       },
     });
+
     assert.deepEqual(parseTailscaleServeRootHolders(status, 443, target), [
       { ours: true },
       { ours: false, loopback: { host: "::1", port: 4000 } },
@@ -307,6 +327,7 @@ describe("tailscale", () => {
           },
         }),
       );
+
       assert.deepEqual(inUse, { name: "home-pi", online: true });
 
       const unnamed = yield* parseTailscaleExitNode(`{"ExitNodeStatus":{"Online":false}}`);
@@ -321,6 +342,7 @@ describe("tailscale", () => {
       const enabled = yield* parseTailscaleStatus(
         `{"Self":{"CapMap":{"https":null,"funnel":null}}}`,
       );
+
       assert.equal(enabled.httpsServeEnabled, true);
 
       const disabled = yield* parseTailscaleStatus(`{"Self":{"CapMap":{"funnel":null}}}`);
@@ -331,9 +353,11 @@ describe("tailscale", () => {
   it.effect("reads Tailscale SSH enablement from local prefs", () => {
     const prefsJson =
       '{\n\t"ControlURL": "https://controlplane.tailscale.com",\n\t"RunSSH": true,\n\t"WantRunning": true\n}\n';
+
     const layer = layerMockSpawner((command, args) => {
       assert.equal(command, "tailscale");
       assert.deepEqual(args, ["debug", "prefs"]);
+
       return { stdout: prefsJson };
     });
 
@@ -353,6 +377,7 @@ describe("tailscale", () => {
     // inside an `Effect.callback` registration, so that throw arrives as a
     // defect rather than a typed error - the shape reproduced here.
     const defect = Object.assign(new Error("spawn tailscale ENOTDIR"), { code: "ENOTDIR" });
+
     const layer = layerSpawner(
       ChildProcessSpawner.make(() =>
         Effect.callback<never, never>(() => {
@@ -371,6 +396,7 @@ describe("tailscale", () => {
         Effect.flip,
         Effect.provide(layer),
       );
+
       assert.instanceOf(serveError, TailscaleCommandSpawnError);
       assert.equal(serveError.subcommand, "serve");
       assert.strictEqual(serveError.cause, defect);
@@ -379,6 +405,7 @@ describe("tailscale", () => {
         Effect.orElseSucceed(() => null),
         Effect.provide(layer),
       );
+
       assert.equal(degraded, null);
     });
   });
@@ -412,6 +439,7 @@ describe("tailscale", () => {
   it.effect("drains serve stdout so a long success summary does not time out", () =>
     Effect.gen(function* () {
       const stdoutDrained = yield* Deferred.make<void>();
+
       const layer = layerSpawner(
         ChildProcessSpawner.make(() =>
           Effect.succeed(
@@ -441,6 +469,7 @@ describe("tailscale", () => {
         Effect.exit,
         Effect.forkChild,
       );
+
       yield* TestClock.adjust("11 seconds");
       const exit = yield* Fiber.join(fiber);
       assert.isTrue(Exit.isSuccess(exit), String(exit));
@@ -457,7 +486,9 @@ describe("tailscale", () => {
             '{"BackendState":"Running","Self":{"DNSName":"desktop.tail.ts.net.","CapMap":{}}}',
         };
       }
+
       if (args[1] === "status") return { stdout: "{}\n" };
+
       return { stdout: "\nYou don't have permission to enable this feature.\n" };
     });
 
@@ -466,6 +497,7 @@ describe("tailscale", () => {
         Effect.provide(layer),
         Effect.exit,
       );
+
       assert.isTrue(Exit.isFailure(exit), "no Serve route was configured");
     });
   });
@@ -474,9 +506,10 @@ describe("tailscale", () => {
   // SIGTERM, so a group member that ignores it outlives the call.
   it.effect("escalates timed-out probes to SIGKILL", () => {
     const killGraces: Array<number | undefined> = [];
+
     const layer = layerSpawner(
       ChildProcessSpawner.make((command) => {
-        if (command._tag === "StandardCommand") {
+        if (Predicate.isTagged(command, "StandardCommand")) {
           const { forceKillAfter } = command.options;
           killGraces.push(
             forceKillAfter === undefined
@@ -484,6 +517,7 @@ describe("tailscale", () => {
               : Duration.toMillis(Duration.fromInputUnsafe(forceKillAfter)),
           );
         }
+
         return Effect.succeed(mockHandle({ stdout: "{}" }));
       }),
     );

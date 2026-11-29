@@ -29,4 +29,5 @@ export const KiroSettings = makeProviderSettingsSchema(
     order: ["binaryPath"],
   },
 );
+
 export type KiroSettings = typeof KiroSettings.Type;

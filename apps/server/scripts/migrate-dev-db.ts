@@ -10,6 +10,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -99,6 +100,7 @@ export class MigrateDevDbDestinationBusyError extends Schema.TaggedError<Migrate
       this.reason === "write-locked"
         ? "the database is write-locked"
         : "another connection is holding its WAL";
+
     return `Dev database at '${this.databasePath}' looks in use (${detail}). Stop the dev server first; if none is running, delete the -wal/-shm files next to it.`;
   }
 }
@@ -135,6 +137,7 @@ interface KeptProject {
 
 const removeDatabaseFiles = Effect.fn("removeDatabaseFiles")(function* (databasePath: string) {
   const fs = yield* FileSystem.FileSystem;
+
   for (const suffix of ["", "-wal", "-shm"]) {
     yield* fs.remove(`${databasePath}${suffix}`).pipe(Effect.orElseSucceed(() => undefined));
   }
@@ -146,10 +149,11 @@ const decodeServerRuntimeState = Schema.decodeEffect(ServerRuntimeState);
 const isProcessAlive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
+
     return true;
   } catch (error) {
     // EPERM means the process exists but belongs to someone else.
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    return Predicate.hasProperty(error, "code") && error.code === "EPERM";
   }
 };
 
@@ -159,9 +163,11 @@ const ensureNotInUse = Effect.fn("ensureDevDbNotInUse")(function* (databasePath:
   const path = yield* Path.Path;
 
   const runtimeStatePath = path.join(path.dirname(databasePath), "server-runtime.json");
+
   const runtimeState = yield* fs
     .readFileString(runtimeStatePath)
     .pipe(Effect.flatMap(decodeServerRuntimeState), Effect.option);
+
   if (Option.isSome(runtimeState) && isProcessAlive(runtimeState.value.pid)) {
     return yield* new MigrateDevDbServerRunningError({
       databasePath,
@@ -172,11 +178,13 @@ const ensureNotInUse = Effect.fn("ensureDevDbNotInUse")(function* (databasePath:
   if (!(yield* fs.exists(databasePath))) {
     return;
   }
+
   const checkpoint = yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql.unsafe("PRAGMA busy_timeout = 0").unprepared;
     yield* sql.unsafe("BEGIN IMMEDIATE").unprepared;
     yield* sql.unsafe("ROLLBACK").unprepared;
+
     return yield* sql.unsafe<{ busy: number }>("PRAGMA wal_checkpoint(TRUNCATE)").unprepared;
   }).pipe(
     Effect.provide(NodeSqliteClient.layer({ filename: databasePath })),
@@ -189,6 +197,7 @@ const ensureNotInUse = Effect.fn("ensureDevDbNotInUse")(function* (databasePath:
         }),
     ),
   );
+
   if (checkpoint[0] !== undefined && Number(checkpoint[0].busy) !== 0) {
     return yield* new MigrateDevDbDestinationBusyError({
       databasePath,
@@ -207,6 +216,8 @@ const RECOVERY_KIND_SET = {
   "delegated-completions": true,
   "unread-steers": true,
 } satisfies Record<ProjectionStore.ProjectionRecoveryKind, true>;
+
+// SAFETY: RECOVERY_KIND_SET satisfies a record keyed by exactly the recovery kinds.
 const RECOVERY_KINDS = Object.keys(
   RECOVERY_KIND_SET,
 ) as ReadonlyArray<ProjectionStore.ProjectionRecoveryKind>;
@@ -243,30 +254,39 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
       const schema = yield* sql<{ type: string; name: string; sql: string }>`
         SELECT type, name, sql FROM src.sqlite_master
         WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'`;
+
       const threadColumns = yield* sql<{ name: string; notnull: number }>`
         SELECT m.name, c."notnull" FROM src.sqlite_master m, pragma_table_info(m.name, 'src') c
         WHERE m.type = 'table' AND c.name = 'thread_id'`;
+
       const threadIdNullable = new Map(threadColumns.map((row) => [row.name, row.notnull === 0]));
+
       // FTS5 makes its own shadow tables and contentless rows cannot be copied:
       // create the virtual table, skip its shadow tables and rows, and rebuild the
       // index once the messages and triggers are in.
       const virtualTables = schema
         .filter((entry) => entry.type === "table" && /^CREATE VIRTUAL TABLE/i.test(entry.sql))
         .map((entry) => entry.name);
+
       const isShadowTable = (name: string) =>
         virtualTables.some((virtual) =>
           FTS5_SHADOW_SUFFIXES.some((suffix) => name === `${virtual}${suffix}`),
         );
+
       const tables = schema.filter((entry) => entry.type === "table" && !isShadowTable(entry.name));
       const filtered = tables.some((table) => table.name === "orchestration_v2_projection_threads");
+
       // A row that points into a cleared table cannot be copied, so whatever references one is
       // cleared with it, however far down the chain a newer migration added it.
       const references = yield* sql<{ name: string; parent: string }>`
         SELECT m.name, f."table" AS parent FROM src.sqlite_master m, pragma_foreign_key_list(m.name, 'src') f
         WHERE m.type = 'table'`;
+
       const cleared = new Set(CLEARED_TABLES);
+
       for (let grew = true; grew;) {
         grew = false;
+
         for (const { name, parent } of references) {
           if (cleared.has(parent) && !cleared.has(name)) {
             cleared.add(name);
@@ -290,13 +310,16 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
                   AND event.event_type = 'thread.created'
               )`
           : yield* sql<{ count: number }>`SELECT COUNT(*) AS count FROM src.projection_threads`;
+
         const legacyThreads = Number(pending?.count ?? 0);
+
         if (legacyThreads > 0) {
           return yield* new MigrateDevDbLegacySourceError({ sourcePath, legacyThreads });
         }
       }
 
       for (const table of tables) yield* sql.unsafe(table.sql).unprepared;
+
       if (filtered) {
         yield* sql`CREATE TEMP TABLE copied_threads (thread_id TEXT PRIMARY KEY)`;
         yield* sql`INSERT OR IGNORE INTO copied_threads
@@ -305,9 +328,11 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
             COALESCE(json_extract(family.payload_json, '$.lineage.rootThreadId'), family.thread_id)
           WHERE ${rootIsVisible(sql)}`;
       }
+
       for (const { name } of tables) {
         if (cleared.has(name) || virtualTables.includes(name)) continue;
         const nullable = threadIdNullable.get(name);
+
         const filter = !filtered
           ? ""
           : name === "orchestration_events"
@@ -317,14 +342,18 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
             : nullable === undefined || name === PROVIDER_SESSIONS_TABLE
               ? ""
               : `WHERE thread_id IN (SELECT thread_id FROM copied_threads)${nullable ? " OR thread_id IS NULL" : ""}`;
+
         yield* sql.unsafe(`INSERT INTO main."${name}" SELECT * FROM src."${name}" ${filter}`)
           .unprepared;
       }
+
       yield* sql`DELETE FROM main.sqlite_sequence`;
       yield* sql`INSERT INTO main.sqlite_sequence SELECT name, seq FROM src.sqlite_sequence`;
+
       for (const entry of schema) {
         if (entry.type !== "table") yield* sql.unsafe(entry.sql).unprepared;
       }
+
       yield* rebuildMessageSearch(sql);
     }),
   );
@@ -338,9 +367,11 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
 export const resumableThreadIds = Effect.fn("resumableDevDbThreadIds")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+
   const recovery = yield* Effect.forEach(RECOVERY_KINDS, (kind) =>
     projections.getRecoveryThreadIds(kind),
   );
+
   const failedOrRecovering = yield* sql<{ thread_id: string }>`
     SELECT r.thread_id FROM orchestration_v2_projection_runs r
     WHERE r.status = 'failed' AND r.ordinal = (
@@ -349,6 +380,7 @@ export const resumableThreadIds = Effect.fn("resumableDevDbThreadIds")(function*
     UNION
     SELECT thread_id FROM orchestration_v2_projection_threads
     WHERE json_extract(payload_json, '$.limitRecovery') IS NOT NULL`;
+
   return [
     ...new Set<string>([...recovery.flat(), ...failedOrRecovering.map((row) => row.thread_id)]),
   ];
@@ -374,6 +406,7 @@ export const dropResumableFamilies = Effect.fn("dropResumableDevDbFamilies")(fun
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
+
   // A symlink, `..` or another letter case can name the live database; compare where they lead.
   const resolve = (file: string) =>
     fs.realPath(file).pipe(
@@ -384,22 +417,27 @@ export const dropResumableFamilies = Effect.fn("dropResumableDevDbFamilies")(fun
       ),
       Effect.orElseSucceed(() => path.resolve(file)),
     );
+
   const comparable = (resolved: string) =>
     platform === "linux" ? resolved : resolved.toLowerCase();
+
   // A hard link has its own path, so the file itself is compared too.
   const identity = (file: string) =>
     fs.stat(file).pipe(
       Effect.map((info) => Option.map(info.ino, (ino) => `${info.dev}:${ino}`)),
       Effect.orElseSucceed(() => Option.none<string>()),
     );
+
   const sharedHome = path.resolve(options.sharedHome ?? path.join(NodeOS.homedir(), ".t3"));
   const liveDatabase = path.join(sharedHome, "userdata", "statev2.sqlite");
   const [target, live] = yield* Effect.all([resolve(databasePath), resolve(liveDatabase)]);
   const targetIdentity = yield* identity(target);
+
   const liveIdentities = yield* Effect.forEach(
     [liveDatabase, `${liveDatabase}-wal`, `${liveDatabase}-shm`],
     identity,
   );
+
   if (
     comparable(target) === comparable(live) ||
     (Option.isSome(targetIdentity) &&
@@ -409,11 +447,14 @@ export const dropResumableFamilies = Effect.fn("dropResumableDevDbFamilies")(fun
   ) {
     return yield* new MigrateDevDbSharedHomeError();
   }
+
   // Beside the real file, where a running server keeps its runtime state.
   yield* ensureNotInUse(target);
+
   return yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const resumable = yield* resumableThreadIds();
+
     if (resumable.length > 0) {
       yield* sql`CREATE TEMP TABLE resumable_families (thread_id TEXT PRIMARY KEY)`;
       yield* sql`INSERT OR IGNORE INTO resumable_families
@@ -430,6 +471,7 @@ export const dropResumableFamilies = Effect.fn("dropResumableDevDbFamilies")(fun
             yield* sql`DELETE FROM ${sql(name)}
               WHERE thread_id IN (SELECT thread_id FROM resumable_families)`;
           }
+
           // A session a kept thread still binds stays, as pruning keeps it.
           yield* sql`DELETE FROM ${sql(PROVIDER_SESSIONS_TABLE)}
             WHERE thread_id IN (SELECT thread_id FROM resumable_families)
@@ -445,10 +487,13 @@ export const dropResumableFamilies = Effect.fn("dropResumableDevDbFamilies")(fun
         }),
       );
     }
+
     const left = yield* resumableThreadIds();
+
     if (left.length > 0) {
       return yield* new MigrateDevDbResumableWorkError({ databasePath, threads: left.length });
     }
+
     return resumable.length;
   }).pipe(
     Effect.provide(
@@ -461,6 +506,7 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
   const sql = yield* SqlClient.SqlClient;
 
   yield* sql`CREATE TEMP TABLE live_threads (thread_id TEXT PRIMARY KEY)`;
+
   for (const threadId of yield* resumableThreadIds()) {
     yield* sql`INSERT INTO live_threads (thread_id) VALUES (${threadId})`;
   }
@@ -526,11 +572,13 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
             SELECT provider_session_id FROM orchestration_v2_projection_provider_session_bindings
             WHERE thread_id IN (SELECT thread_id FROM kept_threads)
           )`;
+
       for (const { name } of threadTables) {
         yield* sql.unsafe(
           `DELETE FROM "${name}" WHERE thread_id NOT IN (SELECT thread_id FROM kept_threads)`,
         ).unprepared;
       }
+
       yield* sql`DELETE FROM orchestration_v2_projection_context_transfers
         WHERE source_thread_id NOT IN (SELECT thread_id FROM kept_threads)
            OR target_thread_id NOT IN (SELECT thread_id FROM kept_threads)`;
@@ -554,24 +602,26 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
         WHERE EXISTS (
           SELECT 1 FROM json_each(scripts_json) AS script
           WHERE json_extract(script.value, '$.runOnSettle') IS NOT NULL)`;
+
       for (const table of CLEARED_TABLES) {
         yield* sql`DELETE FROM ${sql(table)}`;
       }
     }),
   );
 
-  const keptProjects = yield* sql<{ title: string; threads: number }>`
+  const keptProjects = yield* sql<KeptProject>`
     SELECT
       p.title,
       (SELECT COUNT(*) FROM orchestration_v2_projection_threads t
         WHERE t.project_id = p.project_id) AS threads
     FROM projection_projects p
     ORDER BY p.updated_at DESC`;
+
   const [events] = yield* sql<{ count: number }>`
     SELECT COUNT(*) AS count FROM orchestration_events`;
 
   return {
-    projects: keptProjects as ReadonlyArray<KeptProject>,
+    projects: keptProjects,
     eventCount: events?.count ?? 0,
   };
 });
@@ -586,13 +636,18 @@ const PEER_LINKS_PREVIEW_HISTORY = [
 
 const forgetPeerLinksPreviewHistory = Effect.fn("forgetPeerLinksPreviewHistory")(function* () {
   const sql = yield* SqlClient.SqlClient;
+
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'`;
+
   if (tables.length === 0) return;
+
   const tail = yield* sql<{ migration_id: number; name: string }>`
     SELECT migration_id, name FROM effect_sql_migrations WHERE migration_id >= 68
     ORDER BY migration_id`;
+
   const history = tail.map((row) => `${row.migration_id}:${row.name}`);
+
   if (history.join() !== PEER_LINKS_PREVIEW_HISTORY.join()) return;
   yield* sql.withTransaction(
     Effect.gen(function* () {
@@ -611,10 +666,12 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   if (input.projects < 1 || input.threadsPerProject < 0) {
     return yield* Effect.die("projects must be >= 1 and threadsPerProject >= 0");
   }
+
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
   const sharedHome = path.resolve(options.sharedHome ?? path.join(NodeOS.homedir(), ".t3"));
+
   const sourcePath = path.resolve(
     input.source ?? path.join(sharedHome, "userdata", "statev2.sqlite"),
   );
@@ -623,9 +680,11 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
     input.baseDir !== undefined
       ? path.resolve(input.baseDir)
       : yield* resolveWorktreeT3Home(process.cwd());
+
   if (baseDir === undefined) {
     return yield* new MigrateDevDbNotInWorktreeError();
   }
+
   const stateDir = path.join(baseDir, "userdata");
   const databasePath = path.join(stateDir, "statev2.sqlite");
   const snapshotPath = `${databasePath}.migrate-dev-db-tmp`;
@@ -633,21 +692,26 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   if (!(yield* fs.exists(sourcePath))) {
     return yield* new MigrateDevDbSourceMissingError({ sourcePath });
   }
+
   const [canonicalBaseDir, canonicalSharedHome] = yield* Effect.all([
     fs.realPath(baseDir).pipe(Effect.orElseSucceed(() => baseDir)),
     fs.realPath(sharedHome).pipe(Effect.orElseSucceed(() => sharedHome)),
   ]);
+
   if (canonicalBaseDir === canonicalSharedHome) {
     return yield* new MigrateDevDbSharedHomeError();
   }
+
   // Both destination and snapshot are deleted below; reject sources resolving to either.
   const canonicalSourcePath = yield* fs
     .realPath(sourcePath)
     .pipe(Effect.orElseSucceed(() => sourcePath));
+
   for (const destination of [databasePath, snapshotPath]) {
     const canonicalDestination = yield* fs
       .realPath(destination)
       .pipe(Effect.orElseSucceed(() => destination));
+
     if (canonicalSourcePath === canonicalDestination) {
       return yield* new MigrateDevDbSourceIsDestinationError({ sourcePath });
     }
@@ -665,6 +729,7 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
       );
 
   yield* removeDatabaseFiles(snapshotPath);
+
   const { executedMigrations, pruned } = yield* Effect.gen(function* () {
     yield* Console.log(`Copying visible threads from ${sourcePath} (read-only)...`);
     yield* copySourceSlice(sourcePath).pipe(
@@ -681,10 +746,12 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
 
     // Migrate first so prune queries can use columns missing from older sources.
     yield* Console.log("Running migrations on the snapshot...");
+
     const executed = yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql.unsafe("PRAGMA foreign_keys = ON").unprepared;
       yield* forgetPeerLinksPreviewHistory();
+
       return yield* runMigrations();
     }).pipe(
       Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath })),
@@ -694,6 +761,7 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
     yield* Console.log(
       `Pruning to ${input.projects} projects, ${input.threadsPerProject} stopped threads each...`,
     );
+
     const result = yield* pruneSnapshot(input).pipe(
       Effect.provide(
         ProjectionStore.layer.pipe(
@@ -714,8 +782,10 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
       Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath })),
       wrapPhase("compact", databasePath),
     );
+
     return { executedMigrations: executed, pruned: result };
   }).pipe(Effect.ensuring(removeDatabaseFiles(snapshotPath)));
+
   yield* fs.chmod(databasePath, 0o600);
 
   yield* Effect.gen(function* () {
@@ -728,6 +798,7 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   );
 
   const size = (yield* fs.stat(databasePath)).size;
+
   return {
     databasePath,
     sizeBytes: Number(size),
@@ -775,21 +846,26 @@ export const migrateDevDbCommand = Command.make(
       if (Option.isSome(dropResumable)) {
         const dropped = yield* dropResumableFamilies(dropResumable.value);
         yield* Console.log(`Dropped ${dropped} resumable threads.`);
+
         return;
       }
+
       const result = yield* runMigrateDevDb({
         projects,
         threadsPerProject,
         baseDir: Option.getOrUndefined(baseDir),
         source: Option.getOrUndefined(source),
       });
+
       yield* Console.log("");
       yield* Console.log(
         `Dev database ready: ${result.databasePath} (${formatSize(result.sizeBytes)})`,
       );
+
       for (const project of result.projects) {
         yield* Console.log(`  ${project.title}: ${project.threads} threads`);
       }
+
       yield* Console.log(`  ${result.eventCount} orchestration events kept`);
       yield* Console.log(
         result.executedMigrations.length === 0

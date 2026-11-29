@@ -13,6 +13,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 
 import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
 import type { ProjectRow } from "./ProjectStore.ts";
@@ -93,10 +94,12 @@ export const ProjectCommandRejection = Schema.Union([
   ProjectCommandMissingProjectError,
   ProjectWorkspaceConflictError,
 ]);
+
 export type ProjectCommandRejection = typeof ProjectCommandRejection.Type;
 
 const ProjectCommandRejectionJson = Schema.fromJsonString(ProjectCommandRejection);
 export const encodeProjectCommandRejection = Schema.encodeSync(ProjectCommandRejectionJson);
+
 export const decodeProjectCommandRejection = Schema.decodeUnknownOption(
   ProjectCommandRejectionJson,
 );
@@ -117,8 +120,10 @@ export function planProjectCommand(input: {
   readonly now: DateTime.Utc;
 }): Result.Result<UnsequencedProjectEvent, ProjectCommandRejection> {
   const { command, state } = input;
+
   const invariant = (detail: string) =>
     Result.fail(new ProjectCommandInvariantError({ commandType: command.type, detail }));
+
   const missingProject = () =>
     Result.fail(
       new ProjectCommandMissingProjectError({
@@ -126,7 +131,9 @@ export function planProjectCommand(input: {
         projectId: command.projectId,
       }),
     );
+
   const activeProject = state.project?.deletedAt === null ? state.project : undefined;
+
   const requireWorkspaceAvailable = (workspaceRoot: string) =>
     state.workspaceOwner === undefined || state.workspaceOwner.projectId === command.projectId
       ? undefined
@@ -134,7 +141,9 @@ export function planProjectCommand(input: {
           workspaceRoot,
           conflictingProjectId: state.workspaceOwner.projectId,
         });
+
   const occurredAt = DateTime.formatIso(input.now);
+
   const base = {
     eventId: input.eventId,
     aggregateKind: "project" as const,
@@ -153,40 +162,58 @@ export function planProjectCommand(input: {
           `Project '${command.projectId}' already exists and cannot be created twice.`,
         );
       }
+
       const conflict = requireWorkspaceAvailable(command.workspaceRoot);
+
       if (conflict !== undefined) return Result.fail(conflict);
+
       return Result.succeed({
         ...base,
         type: "project.created",
-        payload: {
-          projectId: command.projectId,
-          title: command.title,
-          workspaceRoot: command.workspaceRoot,
-          defaultModelSelection: null,
-          faviconPath: null,
-          projectIcon: null,
-          scripts: command.scripts ?? [],
-          ...(command.trackedFolders === undefined || command.trackedFolders.length === 0
-            ? {}
-            : { trackedFolders: command.trackedFolders }),
-          createdAt: occurredAt,
-          updatedAt: occurredAt,
-        },
+        payload:
+          command.trackedFolders === undefined || command.trackedFolders.length === 0
+            ? {
+                projectId: command.projectId,
+                title: command.title,
+                workspaceRoot: command.workspaceRoot,
+                defaultModelSelection: null,
+                faviconPath: null,
+                projectIcon: null,
+                scripts: command.scripts ?? [],
+                createdAt: occurredAt,
+                updatedAt: occurredAt,
+              }
+            : {
+                projectId: command.projectId,
+                title: command.title,
+                workspaceRoot: command.workspaceRoot,
+                defaultModelSelection: null,
+                faviconPath: null,
+                projectIcon: null,
+                scripts: command.scripts ?? [],
+                trackedFolders: command.trackedFolders,
+                createdAt: occurredAt,
+                updatedAt: occurredAt,
+              },
       });
     }
 
     case "project.meta.update": {
       const project = activeProject;
+
       if (project === undefined) return missingProject();
+
       if (
         command.projectIcon?.kind === "monogram" &&
         Array.from(monogramSegmenter.segment(command.projectIcon.text)).length > 2
       ) {
         return invariant("Project monograms must contain at most two characters.");
       }
+
       if (command.scripts !== undefined) {
         // Allow editing or removing persisted invalid script ids, while rejecting new invalid ids.
         const existingIds = new Set(project.scripts.map((script) => script.id));
+
         for (const script of command.scripts) {
           if (!existingIds.has(script.id) && !isScriptRunCommand(`script.${script.id}.run`)) {
             return invariant(
@@ -195,44 +222,54 @@ export function planProjectCommand(input: {
           }
         }
       }
+
       if (command.workspaceRoot !== undefined) {
         const conflict = requireWorkspaceAvailable(command.workspaceRoot);
+
         if (conflict !== undefined) return Result.fail(conflict);
       }
-      return Result.succeed({
-        ...base,
-        type: "project.meta-updated",
-        payload: {
-          projectId: command.projectId,
-          ...(command.title === undefined ? {} : { title: command.title }),
-          ...(command.workspaceRoot === undefined ? {} : { workspaceRoot: command.workspaceRoot }),
-          ...(command.defaultModelSelection === undefined
-            ? {}
-            : { defaultModelSelection: command.defaultModelSelection }),
-          ...(command.defaultThreadEnvMode === undefined
-            ? {}
-            : { defaultThreadEnvMode: command.defaultThreadEnvMode }),
-          ...(command.autoPull === undefined ? {} : { autoPull: command.autoPull }),
-          ...(command.faviconPath === undefined ? {} : { faviconPath: command.faviconPath }),
-          ...(command.projectIcon === undefined ? {} : { projectIcon: command.projectIcon }),
-          ...(command.scripts === undefined ? {} : { scripts: command.scripts }),
-          ...(command.trackedFolders === undefined
-            ? {}
-            : { trackedFolders: command.trackedFolders }),
-          // Repeating a pin or archive keeps the original time.
-          ...(command.pinned === undefined
-            ? {}
-            : { pinnedAt: command.pinned ? (project.pinnedAt ?? occurredAt) : null }),
-          ...(command.archived === undefined
-            ? {}
-            : { archivedAt: command.archived ? (project.archivedAt ?? occurredAt) : null }),
-          updatedAt: occurredAt,
-        },
-      });
+
+      const payload: Types.Mutable<
+        Extract<UnsequencedProjectEvent, { readonly type: "project.meta-updated" }>["payload"]
+      > = { projectId: command.projectId, updatedAt: occurredAt };
+
+      if (command.title !== undefined) payload.title = command.title;
+
+      if (command.workspaceRoot !== undefined) payload.workspaceRoot = command.workspaceRoot;
+
+      if (command.defaultModelSelection !== undefined) {
+        payload.defaultModelSelection = command.defaultModelSelection;
+      }
+
+      if (command.defaultThreadEnvMode !== undefined) {
+        payload.defaultThreadEnvMode = command.defaultThreadEnvMode;
+      }
+
+      if (command.autoPull !== undefined) payload.autoPull = command.autoPull;
+
+      if (command.faviconPath !== undefined) payload.faviconPath = command.faviconPath;
+
+      if (command.projectIcon !== undefined) payload.projectIcon = command.projectIcon;
+
+      if (command.scripts !== undefined) payload.scripts = command.scripts;
+
+      if (command.trackedFolders !== undefined) payload.trackedFolders = command.trackedFolders;
+
+      // Repeating a pin or archive keeps the original time.
+      if (command.pinned !== undefined) {
+        payload.pinnedAt = command.pinned ? (project.pinnedAt ?? occurredAt) : null;
+      }
+
+      if (command.archived !== undefined) {
+        payload.archivedAt = command.archived ? (project.archivedAt ?? occurredAt) : null;
+      }
+
+      return Result.succeed({ ...base, type: "project.meta-updated", payload });
     }
 
     case "project.delete": {
       if (activeProject === undefined) return missingProject();
+
       // Thread children are deleted by ProjectService before this event commits.
       return Result.succeed({
         ...base,

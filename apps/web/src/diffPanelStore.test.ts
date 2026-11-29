@@ -20,11 +20,13 @@ describe("diffPanelStore", () => {
 
   it("keeps a tool call selection independent of checkpoints and allows returning to Git changes", () => {
     const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+
     const target = {
       threadId: ThreadId.make("child"),
       itemId: TurnItemId.make("edit"),
       revision: "1",
     };
+
     const store = useDiffPanelStore.getState();
     store.selectToolCall(ref, target);
     store.reconcileTurnSelection(ref, []);
@@ -45,7 +47,9 @@ describe("diffPanelStore", () => {
       itemId: TurnItemId.make("edit"),
       revision: "live",
     };
+
     const now = DateTime.makeUnsafe("2026-10-28T00:00:00Z");
+
     const row = {
       position: 0,
       visibility: "local" as const,
@@ -70,11 +74,14 @@ describe("diffPanelStore", () => {
         fileName: "a.ts",
       },
     };
+
     expect(resolveToolCallDiffTarget(target, [row])).toBe(target);
+
     const completed = {
       ...row,
       item: { ...row.item, status: "completed" as const, completedAt: now },
     };
+
     expect(resolveToolCallDiffTarget(target, [completed])).toEqual({
       ...target,
       revision: DateTime.formatIso(now),
@@ -91,6 +98,7 @@ describe("diffPanelStore", () => {
     useDiffPanelSessionStore.getState().updateCollapsedFileKeys(scopeKey, defaults, (current) => {
       const next = new Set(current);
       next.delete("src/app.ts");
+
       return next;
     });
 
@@ -101,6 +109,7 @@ describe("diffPanelStore", () => {
     useDiffPanelSessionStore.getState().updateCollapsedFileKeys(scopeKey, new Set(), (current) => {
       const next = new Set(current);
       next.delete("src/index.ts");
+
       return next;
     });
     expect(useDiffPanelSessionStore.getState().collapsedFileKeysByScopeKey[scopeKey]).toEqual(

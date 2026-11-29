@@ -21,14 +21,18 @@ import { MediaActions, type MediaActionSource } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { markdownImageGallery, markdownImageItems } from "./markdownImageGallery";
+import { Predicate, Match } from "effect";
 
 const CHAT_MARKDOWN_MEDIA_MAX_WIDTH_CLASS_NAME = "max-w-[min(100%,30rem)]";
+
 const CHAT_MARKDOWN_MEDIA_BOUNDS_CLASS_NAME = cn(
   "max-h-[30rem]",
   CHAT_MARKDOWN_MEDIA_MAX_WIDTH_CLASS_NAME,
 );
+
 const CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME = "inline-block!";
 const CHAT_MARKDOWN_MEDIA_FRAME_CLASS_NAME = "rounded-lg border border-border/40";
+
 const CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME = cn(
   "h-auto w-auto object-contain",
   CHAT_MARKDOWN_MEDIA_BOUNDS_CLASS_NAME,
@@ -36,25 +40,29 @@ const CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME = cn(
 
 export function markdownImageCopy(alt: string, src: string, title: string | undefined): string {
   const escapedAlt = alt.replaceAll("\\", "\\\\").replaceAll("[", "\\[").replaceAll("]", "\\]");
+
   const titleSuffix =
     title === undefined ? "" : ` "${title.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+
   return `![${escapedAlt}](${markdownDestination(src)}${titleSuffix})`;
 }
 
 // Raw HTML sources keep spaces and parentheses that a bare Markdown destination cannot hold.
 function markdownDestination(src: string): string {
   if (!/[\s<>()]/.test(src)) return src;
+
   const escaped = src
     .replaceAll("\\", "\\\\")
     .replaceAll("<", "\\<")
     .replaceAll(">", "\\>")
     .replaceAll("\n", "%0A")
     .replaceAll("\r", "%0D");
+
   return `<${escaped}>`;
 }
 
 function parseImageDimension(value: string | number | undefined): number {
-  return Number(typeof value === "string" ? value.trim().replace(/px$/i, "") : value);
+  return Number(Predicate.isString(value) ? value.trim().replace(/px$/i, "") : value);
 }
 
 /**
@@ -71,6 +79,7 @@ export function authoredImageSizeStyle(
   const parsedHeight = parseImageDimension(height);
   const hasWidth = Number.isFinite(parsedWidth) && parsedWidth > 0;
   const hasHeight = Number.isFinite(parsedHeight) && parsedHeight > 0;
+
   if (hasWidth && hasHeight) {
     return {
       width: parsedWidth,
@@ -79,8 +88,11 @@ export function authoredImageSizeStyle(
       maxWidth: `min(100%, 30rem, ${(maxHeightRem * parsedWidth) / parsedHeight}rem)`,
     };
   }
+
   if (hasWidth) return { maxWidth: `min(100%, 30rem, ${parsedWidth}px)` };
+
   if (hasHeight) return { maxHeight: `min(30rem, ${parsedHeight}px)` };
+
   return undefined;
 }
 
@@ -91,6 +103,7 @@ export function authoredImageSizeStyle(
  */
 function unsizedImageFrameStyle(maxHeightRem: number): CSSProperties | undefined {
   if (maxHeightRem === 30) return undefined;
+
   return { maxWidth: `min(100%, 30rem, ${(maxHeightRem * 16) / 9}rem)` };
 }
 
@@ -98,7 +111,9 @@ const CHAT_MARKDOWN_WORKSPACE_IMAGE_CLASS_NAME = cn(
   CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME,
   CHAT_MARKDOWN_MEDIA_FRAME_CLASS_NAME,
 );
+
 export const MarkdownLinkContext = createContext(false);
+
 /** The thread's workspace mutation id, so a host image the agent rewrites gets a fresh URL. */
 export const WorkspaceMutationIdContext = createContext<string | null | undefined>(undefined);
 
@@ -109,13 +124,16 @@ function expandableMarkdownImageProps(
 ) {
   if (!onImageExpand) return {};
   const previewName = alt.trim();
+
   const expand = (event: ReactMouseEvent | ReactKeyboardEvent) => {
     if (event.currentTarget.closest("a")) return;
     event.preventDefault();
     event.stopPropagation();
     const item = markdownImageItems.get(event.currentTarget);
+
     if (item) onImageExpand(markdownImageGallery(event.currentTarget, item));
   };
+
   return {
     role: "button" as const,
     tabIndex: 0,
@@ -135,12 +153,13 @@ function ChatMarkdownMediaUnavailableLabel(props: {
   readonly detail?: string | undefined;
 }) {
   const gt = useGT();
-  const label =
-    props.kind === "audio"
-      ? gt("Audio unavailable")
-      : props.kind === "video"
-        ? gt("Video unavailable")
-        : gt("Image unavailable");
+
+  const label = Match.value(props.kind).pipe(
+    Match.when("audio", () => gt("Audio unavailable")),
+    Match.when("video", () => gt("Video unavailable")),
+    Match.orElse(() => gt("Image unavailable")),
+  );
+
   return (
     <span data-thread-find-ignore className="inline-flex items-center gap-1.5">
       <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
@@ -167,6 +186,7 @@ export function ChatMarkdownImageFallback(props: {
       <ChatMarkdownMediaUnavailableLabel alt={props.alt} kind={props.kind} detail={props.detail} />
     </span>
   );
+
   return props.actionsSource ? (
     <MediaActions source={props.actionsSource}>{content}</MediaActions>
   ) : (
@@ -210,17 +230,25 @@ export function ChatMarkdownImage(props: {
   const src = props.src ?? loadedSrc;
   const failed = props.sourceFailed === true || (src !== null && failedSrc === src);
   const settled = src !== null && !failed && (!props.standalone || loadedSrc !== null);
+
   // Cached images are complete before `onLoad` can fire.
   const markLoadedIfComplete = (image: HTMLImageElement | null) => {
     if (!image) return;
+
     if (image.complete && image.naturalWidth > 0) setLoadedSrc(image.currentSrc || image.src);
-    markdownImageItems.set(image, {
-      src,
-      name: props.alt.trim() || "image",
-      actionsSource: props.actionsSource,
-      ...(props.originalUrl ? { originalUrl: props.originalUrl } : {}),
-    });
+    markdownImageItems.set(
+      image,
+      props.originalUrl
+        ? {
+            src,
+            name: props.alt.trim() || "image",
+            actionsSource: props.actionsSource,
+            originalUrl: props.originalUrl,
+          }
+        : { src, name: props.alt.trim() || "image", actionsSource: props.actionsSource },
+    );
   };
+
   const imageEvents = (loadingSrc: string) => ({
     onLoad: () => {
       setLoadedSrc(loadingSrc);
@@ -256,6 +284,7 @@ export function ChatMarkdownImage(props: {
       </MediaActions>
     );
   }
+
   if (!props.standalone) {
     return failed ? (
       <ChatMarkdownImageFallback
@@ -274,6 +303,7 @@ export function ChatMarkdownImage(props: {
       />
     );
   }
+
   return (
     <MediaActions source={props.actionsSource}>
       <span
@@ -320,7 +350,8 @@ export function ChatMarkdownVideo(props: {
   readonly style?: CSSProperties | undefined;
   readonly mediaIdentity?: string | undefined;
   readonly actionsSource?: MediaActionSource | undefined;
-  readonly onRetry?: (() => Promise<unknown>) | undefined;
+  /** Refreshes the asset URL; resolves to the new URL, or null when none is available. */
+  readonly onRetry?: (() => Promise<string | null>) | undefined;
 }) {
   return (
     <MediaVideoPlayer
@@ -372,37 +403,44 @@ export function assetMediaActionsSource(input: {
   readonly pending?: boolean | undefined;
 }): MediaActionSource {
   const { environmentId, resource } = input;
-  const path =
-    resource._tag === "media-file"
-      ? resource.path
-      : resource._tag === "workspace-file" && input.workspaceRoot
-        ? `${input.workspaceRoot.replace(/[\\/]+$/, "")}/${resource.path}`
-        : undefined;
+
+  const path = Predicate.isTagged(resource, "media-file")
+    ? resource.path
+    : Predicate.isTagged(resource, "workspace-file") && input.workspaceRoot
+      ? `${input.workspaceRoot.replace(/[\\/]+$/, "")}/${resource.path}`
+      : undefined;
+
   const reference = path
     ? mediaFileReference(path, input.workspaceRoot)
     : input.originalUrl
       ? mediaUrlReference(input.originalUrl)
       : undefined;
+
   const relativePath = reference?.kind === "file" ? reference.relativePath : undefined;
-  return {
-    kind: input.kind,
-    name: input.name,
-    src: input.src,
-    ...(input.downloadable === false || input.pending
-      ? {}
-      : { asset: { environmentId, resource } }),
-    ...(reference ? { reference } : {}),
-    ...(relativePath &&
+
+  let source: MediaActionSource = { kind: input.kind, name: input.name, src: input.src };
+
+  if (!(input.downloadable === false || input.pending)) {
+    source = { ...source, asset: { environmentId, resource } };
+  }
+
+  if (reference) source = { ...source, reference };
+
+  if (
+    relativePath &&
     !input.pending &&
-    (resource._tag === "media-file" || resource._tag === "workspace-file")
-      ? {
-          onOpenFile: () =>
-            useRightPanelStore
-              .getState()
-              .openFile({ environmentId, threadId: resource.threadId }, relativePath),
-        }
-      : {}),
-  };
+    (Predicate.isTagged(resource, "media-file") || Predicate.isTagged(resource, "workspace-file"))
+  ) {
+    source = {
+      ...source,
+      onOpenFile: () =>
+        useRightPanelStore
+          .getState()
+          .openFile({ environmentId, threadId: resource.threadId }, relativePath),
+    };
+  }
+
+  return source;
 }
 
 export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props: {
@@ -432,33 +470,40 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
   const resource = props.resource;
   const threadWorkspaceMutationId = use(WorkspaceMutationIdContext);
   const workspaceMutationId = props.workspaceMutationId ?? threadWorkspaceMutationId;
+
   const assetUrl = useAssetUrlState(
     props.environmentId,
     props.pending ? null : resource,
     workspaceMutationId !== undefined &&
       props.kind !== "video" &&
-      (resource._tag === "media-file" || resource._tag === "workspace-file")
+      (Predicate.isTagged(resource, "media-file") || Predicate.isTagged(resource, "workspace-file"))
       ? workspaceMutationId
       : undefined,
   );
+
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
-  const fallbackSrc = assetUrl._tag === "Failure" ? props.fallbackSrc : undefined;
+  const fallbackSrc = Predicate.isTagged(assetUrl, "Failure") ? props.fallbackSrc : undefined;
+
   const missingFileAccess =
-    assetUrl._tag === "Failure" &&
+    Predicate.isTagged(assetUrl, "Failure") &&
     assetUrl.reason === "missing-file-access" &&
     fallbackSrc === undefined;
+
   const unavailableDetail = missingFileAccess
     ? gt("This connection cannot read host files. Pair again with a new link to view it.")
     : undefined;
+
   const src =
-    assetUrl._tag === "Success"
+    Predicate.isTagged(assetUrl, "Success")
       ? assetUrl.url + (props.srcFragment ?? "")
       : fallbackSrc === undefined
         ? null
         : fallbackSrc + (props.srcFragment ?? "");
-  const knownSize = assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined;
+
+  const knownSize = Predicate.isTagged(assetUrl, "Success") ? assetUrl.imageDimensions : undefined;
   const maxHeightRem = props.maxHeightRem ?? 30;
-  const unavailable = assetUrl._tag === "Failure" && fallbackSrc === undefined;
+  const unavailable = Predicate.isTagged(assetUrl, "Failure") && fallbackSrc === undefined;
+
   const style =
     props.style ??
     (knownSize
@@ -466,8 +511,10 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       : maxHeightRem !== 30
         ? { maxHeight: `${maxHeightRem}rem` }
         : undefined);
+
   // Kept until the image decodes: an SVG's URL arrives without dimensions.
   const frameStyle = props.style ?? (knownSize ? style : unsizedImageFrameStyle(maxHeightRem));
+
   const actionsSource = assetMediaActionsSource({
     environmentId: props.environmentId,
     resource,

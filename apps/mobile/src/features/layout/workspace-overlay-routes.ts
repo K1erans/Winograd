@@ -57,6 +57,7 @@ export function workspaceRoutesOf<Route extends { readonly name: string }>(
   routes: readonly Route[],
 ) {
   const firstOverlay = routes.findIndex((route) => isWorkspaceOverlayRoute(route.name));
+
   return {
     workspace: firstOverlay < 0 ? routes : routes.slice(0, firstOverlay),
     overlays: firstOverlay < 0 ? [] : routes.slice(firstOverlay),

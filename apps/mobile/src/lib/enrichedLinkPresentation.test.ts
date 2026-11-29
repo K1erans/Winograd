@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { ComposerContextId } from "@t3tools/contracts";
 import {
   enrichedLinkVariantPattern,
   buildEnrichedModelReferences,
@@ -29,6 +30,7 @@ describe("Enriched link presentation", () => {
     ]) {
       expect(ENRICHED_INLINE_FILE_LINK_REGEX.test(path), path).toBe(true);
     }
+
     for (const text of [
       "npm run dev",
       "port:3000",
@@ -66,7 +68,9 @@ describe("Enriched link presentation", () => {
         ],
       },
     ]);
+
     const regex = enrichedModelLinkRegex(models);
+
     for (const text of [
       "Try model:codex/gpt-6.1 next",
       "Try (model:codex/gpt-6.1).",
@@ -78,9 +82,11 @@ describe("Enriched link presentation", () => {
       expect(source, text).toBe("model:codex/gpt-6.1");
       expect(enrichedModelReference(source!, models)?.label).toBe("GPT-6.1");
     }
+
     expect(regex?.exec("Try model:codex/gpt-6.1-sol[1m].")?.[0]).toBe(
       "model:codex/gpt-6.1-sol[1m]",
     );
+
     for (const text of [
       "model:openai/gpt-4o",
       "model:codex/gpt-6.1-extra",
@@ -90,6 +96,7 @@ describe("Enriched link presentation", () => {
     ]) {
       expect(regex?.exec(text), text).toBeNull();
     }
+
     expect(enrichedModelReference("model:openai/gpt-4o", models)).toBeUndefined();
     expect(enrichedModelLinkRegex([])).toBeNull();
     expect(enrichedTextLinkRegex([], [])).toBeNull();
@@ -114,6 +121,7 @@ describe("Enriched link presentation", () => {
         icon: { kind: "chip", name: "messages-square" },
       });
     }
+
     for (const href of [
       "https://github.com/example/repo/pull/7",
       "https://example.com",
@@ -124,8 +132,8 @@ describe("Enriched link presentation", () => {
   });
 
   it("finds each linked thread once and resolves thread records to their own environment", () => {
-    const here = "env-here" as EnvironmentId;
-    const there = "env-there" as EnvironmentId;
+    const here = EnvironmentId.make("env-here");
+    const there = EnvironmentId.make("env-there");
     expect(
       threadChipTargets(
         here,
@@ -133,11 +141,12 @@ describe("Enriched link presentation", () => {
         [
           {
             version: 1,
+            // SAFETY: ComposerContextId is a branded string and "thr1" is a well-formed id.
             contextId: "thr1" as ComposerContextId,
             kind: "thread",
             label: "C",
             environmentId: there,
-            threadId: "thread_c" as ThreadId,
+            threadId: ThreadId.make("thread_c"),
             title: "C",
           },
         ],
@@ -162,7 +171,7 @@ describe("Enriched link presentation", () => {
   });
 
   it("finds thread links with angle-bracketed destinations", () => {
-    const here = "env-here" as EnvironmentId;
+    const here = EnvironmentId.make("env-here");
     expect(threadChipTargets(here, "See [A](<t3-thread://v2/env-here/thread_a>).")).toEqual([
       {
         href: "t3-thread://v2/env-here/thread_a",

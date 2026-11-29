@@ -18,6 +18,7 @@ it("counts the frames a long gap swallowed, against the device's own refresh rat
   const jittered = steady(300, 1000 / 60).map((time, index) =>
     index % 15 === 7 ? time + 6 : time,
   );
+
   expect(frameStats(jittered, "js")).toMatchObject({ jsRefreshHz: 120 });
   expect(frameStats(jittered, "js", 1000 / 60)).toMatchObject({ jsRefreshHz: 60, jsDroppedPct: 0 });
 
@@ -43,6 +44,7 @@ it("reads row motion on screen, so an offset change that keeps content still is 
     scroll,
     content: 9000,
   });
+
   expect(feedMotion([offset(6000, { a: 100 }), offset(1000, { z: 100 })], 1)).toMatchObject({
     teleports: 1,
     largestStepPx: 5000,
@@ -58,6 +60,7 @@ it("fails a case when half or more of its graded samples fail", () => {
     failures: [],
     metrics: { backwardPx: value },
   });
+
   expect(
     caseResult("c", "phone", "backwardPx", [row(true, 1), row(true, 3), row(false, 90)]),
   ).toMatchObject({

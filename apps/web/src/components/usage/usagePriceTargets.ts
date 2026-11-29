@@ -6,6 +6,7 @@ import type {
 import { msg } from "gt-react";
 
 import { m } from "~/i18n/messages";
+import { Predicate, type Types } from "effect";
 
 export interface UsagePriceTarget {
   readonly environmentId: EnvironmentId;
@@ -38,42 +39,43 @@ export async function writeUsagePrices(input: {
     input.targets.map(async (target) => {
       let result: UsagePriceWriteResult;
       const changes = input.changes.get(target.environmentId) ?? [];
+
       const prices = changes.flatMap((change) =>
         "price" in change ? [[change.model, change.price] as const] : [],
       );
+
       const aliases = changes.flatMap((change) =>
         "alias" in change ? [[change.model, change.alias] as const] : [],
       );
+
       if (target.unavailable !== null) {
         result = { status: "failed", error: target.unavailable };
       } else if (aliases.length > 0 && target.aliases === null) {
         result = { status: "failed", error: m(msg("Update server to map models")) };
       } else {
         try {
+          const patch: Types.Mutable<ServerSettingsPatch> = {};
+
+          if (prices.length > 0) patch.usagePriceOverrides = Object.fromEntries(prices);
+
+          if (aliases.length > 0) patch.usageModelAliases = Object.fromEntries(aliases);
+
           const saved =
             changes.length === 0
               ? { _tag: "Success" as const }
               : await input.write({
                   environmentId: target.environmentId,
-                  input: {
-                    patch: {
-                      ...(prices.length > 0
-                        ? { usagePriceOverrides: Object.fromEntries(prices) }
-                        : {}),
-                      ...(aliases.length > 0
-                        ? { usageModelAliases: Object.fromEntries(aliases) }
-                        : {}),
-                    },
-                  },
+                  input: { patch },
                 });
-          result =
-            saved._tag === "Success"
-              ? { status: "saved" }
-              : { status: "failed", error: m(msg("Could not save. Try again.")) };
+
+          result = Predicate.isTagged(saved, "Success")
+            ? { status: "saved" }
+            : { status: "failed", error: m(msg("Could not save. Try again.")) };
         } catch {
           result = { status: "failed", error: m(msg("Could not save. Try again.")) };
         }
       }
+
       input.onResult(target.environmentId, result);
     }),
   );

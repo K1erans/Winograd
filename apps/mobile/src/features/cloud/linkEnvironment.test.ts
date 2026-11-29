@@ -14,11 +14,16 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { layerRemoteHttpClient, type RpcSession } from "@t3tools/client-runtime/rpc";
+import * as Data from "effect/Data";
 import { HttpClient } from "effect/http";
+
+const { Bearer: bearerAuthorization } =
+  Data.taggedEnum<NonNullable<PreparedConnection["httpAuthorization"]>>();
 
 import * as MobileStorage from "../../persistence/mobile-storage";
 
 import {
+  CloudEnvironmentLinkError,
   linkEnvironmentToCloudWithPreference,
   updateLinkedEnvironmentLiveActivityPreference,
 } from "./linkEnvironment";
@@ -74,6 +79,7 @@ const createProofMock = vi.fn(
   (input: { readonly method: string; readonly url: string; readonly accessToken?: string }) =>
     Effect.succeed(`dpop:${input.method}:${input.url}`),
 );
+
 const layerTestDpopSigner = Layer.succeed(
   ManagedRelay.ManagedRelayDpopSigner,
   ManagedRelay.ManagedRelayDpopSigner.of({
@@ -84,6 +90,7 @@ const layerTestDpopSigner = Layer.succeed(
 
 function layerCloudClient() {
   const layerHttpClient = layerRemoteHttpClient((input, init) => globalThis.fetch(input, init));
+
   return Layer.mergeAll(
     layerHttpClient,
     Layer.succeed(
@@ -124,6 +131,7 @@ const linkedSupervisor = Effect.gen(function* () {
     httpBaseUrl: savedConnection.httpBaseUrl,
     wsBaseUrl: savedConnection.wsBaseUrl,
   });
+
   return EnvironmentSupervisor.EnvironmentSupervisor.of({
     target,
     state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
@@ -134,7 +142,7 @@ const linkedSupervisor = Effect.gen(function* () {
         label: savedConnection.environmentLabel,
         httpBaseUrl: savedConnection.httpBaseUrl,
         socketUrl: savedConnection.wsBaseUrl,
-        httpAuthorization: { _tag: "Bearer", token: "local-bearer" },
+        httpAuthorization: bearerAuthorization({ token: "local-bearer" }),
         target,
       }),
     ),
@@ -218,6 +226,7 @@ describe("mobile cloud link environment client", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       });
+
       const result = yield* updateLinkedEnvironmentLiveActivityPreference(true).pipe(
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         Effect.provideService(
@@ -225,6 +234,7 @@ describe("mobile cloud link environment client", () => {
           HttpClient.make(() => Effect.die("unexpected HTTP request")),
         ),
       );
+
       expect(result).toBe("disconnected");
     }),
   );
@@ -237,19 +247,23 @@ describe("mobile cloud link environment client", () => {
           if (String(url).endsWith("/api/connect/preferences")) {
             return Promise.resolve(Response.json(linkStateResponse()));
           }
+
           if (String(url).endsWith("/v1/client/environment-link-challenges")) {
             return Promise.resolve(Response.json(validLinkChallengeResponse()));
           }
+
           if (String(url).endsWith("/api/connect/link-proof")) {
             return Promise.resolve(Response.json(validLinkProof()));
           }
+
           return Promise.resolve(Response.json(validLinkResponse("env-other")));
         });
+
         vi.stubGlobal("fetch", fetchMock);
 
         const error = yield* linkPreparedEnvironment(true).pipe(Effect.flip);
+        expect(error).toBeInstanceOf(CloudEnvironmentLinkError);
         expect(error).toMatchObject({
-          _tag: "CloudEnvironmentLinkError",
           message: "Relay returned credentials for a different environment.",
         });
         expect(fetchMock).toHaveBeenCalledTimes(4);
@@ -262,12 +276,15 @@ describe("mobile cloud link environment client", () => {
         if (String(url).endsWith("/api/connect/preferences")) {
           return Promise.resolve(Response.json(linkStateResponse()));
         }
+
         if (String(url).endsWith("/v1/client/environment-link-challenges")) {
           return Promise.resolve(Response.json(validLinkChallengeResponse()));
         }
+
         if (String(url).endsWith("/api/connect/link-proof")) {
           return Promise.resolve(Response.json(validLinkProof()));
         }
+
         return Promise.resolve(
           Response.json({
             ...validLinkResponse(),
@@ -278,11 +295,12 @@ describe("mobile cloud link environment client", () => {
           }),
         );
       });
+
       vi.stubGlobal("fetch", fetchMock);
 
       const error = yield* linkPreparedEnvironment(true).pipe(Effect.flip);
+      expect(error).toBeInstanceOf(CloudEnvironmentLinkError);
       expect(error).toMatchObject({
-        _tag: "CloudEnvironmentLinkError",
         message: "Relay returned credentials for a different endpoint provider.",
       });
       expect(fetchMock).toHaveBeenCalledTimes(4);
@@ -292,26 +310,33 @@ describe("mobile cloud link environment client", () => {
   it.effect("preserves disabled Live Activity preferences when linking an environment", () =>
     Effect.gen(function* () {
       const bodies: Array<unknown> = [];
+
       const fetchMock = vi.fn((url: string | URL, init?: RequestInit) => {
         if (init?.body) {
           bodies.push(JSON.parse(requestBodyText(init.body)));
         }
+
         if (String(url).endsWith("/v1/client/environment-link-challenges")) {
           return Promise.resolve(Response.json(validLinkChallengeResponse()));
         }
+
         if (String(url).endsWith("/api/connect/link-proof")) {
           return Promise.resolve(Response.json(validLinkProof()));
         }
+
         if (String(url).endsWith("/v1/client/environment-links")) {
           return Promise.resolve(Response.json(validLinkResponse()));
         }
+
         if (String(url).endsWith("/api/connect/preferences")) {
           return Promise.resolve(Response.json(linkStateResponse()));
         }
+
         return Promise.resolve(
           Response.json({ ok: true, endpointRuntimeStatus: { status: "configured" } }),
         );
       });
+
       vi.stubGlobal("fetch", fetchMock);
 
       yield* linkPreparedEnvironment(false);

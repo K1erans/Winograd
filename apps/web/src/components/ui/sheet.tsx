@@ -73,10 +73,12 @@ function SheetPopup({
   variant?: "default" | "inset";
 }) {
   const gt = useGT();
+
   const transitionStyle =
     transitionDurationMs === undefined
       ? undefined
       : ({ transitionDuration: `${transitionDurationMs}ms` } satisfies CSSProperties);
+
   const instant = transitionDurationMs === 0;
 
   return (

@@ -13,6 +13,7 @@ import type { EnvironmentPresentation } from "../../state/environments";
 import type { Project } from "../../types";
 
 const environmentId = EnvironmentId.make("labs-settings");
+
 const config = Schema.decodeSync(ServerConfig)({
   environment: {
     environmentId,
@@ -42,6 +43,7 @@ const config = Schema.decodeSync(ServerConfig)({
   },
   settings: {},
 });
+
 const environments: EnvironmentPresentation[] = [
   {
     environmentId,
@@ -63,6 +65,7 @@ const environments: EnvironmentPresentation[] = [
     serverConfig: config,
   },
 ];
+
 const projects: Project[] = [
   {
     id: ProjectId.make("labs-project"),
@@ -89,11 +92,13 @@ vi.mock(import("../../state/environments"), async (original) => ({
   usePrimaryEnvironment: () => environments[0]!,
   readEnvironment: () => environments[0]!,
 }));
+
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
   useEnvironmentsWithScope: () => new Set([environmentId]),
 }));
+
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => projects,
@@ -116,6 +121,7 @@ it("shows Boring sidebar device preferences read-only while a project is selecte
     { boringSidebarEnabled: true, boringSidebarMultilineRows: false },
     async () => {},
   );
+
   await using screen = await render(
     <SettingsScopeProvider search={{ project: group!.projectKey }} onChange={() => {}}>
       <LabsSettingsPanel />

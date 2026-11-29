@@ -43,7 +43,7 @@ function scope(
   cwd: string,
   repository?: { readonly label?: string; readonly path?: string },
 ): OrchestrationV2CheckpointScope {
-  return {
+  const base: OrchestrationV2CheckpointScope = {
     id: CheckpointScopeId.make(id),
     threadId: ThreadId.make("thread"),
     runId: null,
@@ -54,10 +54,14 @@ function scope(
     ordinalWithinParent: 0,
     advancesAppRunCount: repository === undefined,
     cwd,
-    ...(repository?.label === undefined ? {} : { label: repository.label }),
-    ...(repository === undefined ? {} : { repositoryPath: repository.path ?? cwd }),
     createdAt: now,
   };
+
+  const labelled = repository?.label === undefined ? base : { ...base, label: repository.label };
+
+  return repository === undefined
+    ? labelled
+    : { ...labelled, repositoryPath: repository.path ?? cwd };
 }
 
 function checkpoint(
@@ -139,6 +143,7 @@ describe("threadRepositoryScopes", () => {
         scope("scope-api", "c:\\work\\wrapper\\api", {}),
       ],
     });
+
     expect(repository).toMatchObject({ name: "api", relativePath: "api" });
     expect(
       threadRepositoryScopes({
@@ -187,12 +192,14 @@ describe("threadRepositorySections", () => {
       { repositoryPath: "/work/wrapper/web", name: "web" },
       { repositoryPath: "/work/wrapper", name: "wrapper" },
     ];
+
     const sections = threadRepositorySections({
       changed,
       pinned,
       threadCwd: "/work/wrapper",
       showAll: false,
     });
+
     expect(sections.visible.map((section) => [section.key, section.origin])).toEqual([
       ["/work/wrapper/docs", "pinned"],
       ["/work/wrapper/web", "pinned"],
@@ -215,12 +222,14 @@ describe("threadRepositorySections", () => {
       repositoryPath: `/work/extra-${index}`,
       name: `extra-${index}`,
     }));
+
     const folded = threadRepositorySections({
       changed: [],
       pinned: many,
       threadCwd: null,
       showAll: false,
     });
+
     expect(folded.visible).toHaveLength(THREAD_REPOSITORY_SECTIONS_VISIBLE);
     expect(folded.hidden.map((section) => section.name)).toEqual(["extra-4", "extra-5"]);
     expect(
@@ -242,6 +251,7 @@ describe("threadRepositorySections", () => {
       threadCwd: "/work/wrapper",
       showAll: false,
     });
+
     expect(
       pinnableThreadRepositories({
         sections,
@@ -260,12 +270,14 @@ describe("threadRepositorySections", () => {
 
   it("offers Git changes of every repository a thread reaches, changed ones first", () => {
     const changed = [{ repositoryPath: "/work/web", name: "web", cwd: "/work/web" }];
+
     const folders = [
       { path: "/work", name: "work", state: "git" as const },
       { path: "/work/api", name: "api", state: "git" as const },
       { path: "/work/web", name: "web", state: "git" as const },
       { path: "/work/notes", name: "notes", state: "plain" as const },
     ];
+
     expect(
       threadGitRepositories({ changed, taskFolder: null, folders, threadCwd: "/work" }),
     ).toEqual([...changed, { repositoryPath: "/work/api", name: "api", cwd: "/work/api" }]);
@@ -296,12 +308,14 @@ describe("threadRepositorySections", () => {
         },
       ],
     };
+
     const submodule = {
       scopeId: CheckpointScopeId.make("scope:lib"),
       name: "lib",
       repositoryPath: "/work/wrapper/web/vendor/lib",
       cwd: "/wt/task/web/vendor/lib",
     };
+
     const sections = threadRepositorySections({
       // `/work/shared` is changed but has no worktree in the task folder.
       changed: [...changed, submodule],
@@ -310,6 +324,7 @@ describe("threadRepositorySections", () => {
       showAll: false,
       taskFolder,
     });
+
     expect(sections.visible.map((section) => [section.key, section.cwd, section.origin])).toEqual([
       ["/work/wrapper/services/api", "/wt/task/services/api", "worktree"],
       ["/work/wrapper/web", "/wt/task/web", "worktree"],
@@ -343,8 +358,10 @@ describe("threadRepositorySections", () => {
 
 describe("rewindFileRestore", () => {
   const projection = { checkpointScopes: scopes, checkpoints };
+
   const missingRoot = (appRunOrdinal: number | null) =>
     ({ status: "missing", appRunOrdinal }) as const;
+
   const linkedProjectFolder = { projectIsWorktree: false };
 
   it.each([
@@ -428,6 +445,7 @@ describe("worktree repository selection", () => {
     { path: "/work/wrapper/notes", name: "notes", state: "plain" },
     { path: "/work/shared", name: "shared", state: "git" },
   ] as const;
+
   const choices = worktreeRepositoryChoices({ folders, projectRoot: "/work/wrapper" });
 
   it("offers tracked Git folders with their place inside the project folder", () => {
@@ -469,6 +487,7 @@ describe("worktree repository selection", () => {
       repositoryPath: `/work/wrapper/repo-${index}`,
       name: `repo-${index}`,
     }));
+
     expect(resolveWorktreeRepositorySelection({ choices: many, chosen: undefined })).toEqual({
       selected: [],
       label: "Choose repositories",
@@ -524,6 +543,7 @@ describe("deriveTurnRepositoryChanges", () => {
       ],
       checkpointScopes: scopes,
     });
+
     expect(byRun.size).toBe(0);
   });
 
@@ -532,6 +552,7 @@ describe("deriveTurnRepositoryChanges", () => {
       checkpoints: checkpoints.slice(0, 5),
       checkpointScopes: scopes,
     });
+
     const after = deriveTurnRepositoryChanges({ checkpoints, checkpointScopes: scopes });
     expect(after.get(RunId.make("run-1"))).toBe(before.get(RunId.make("run-1")));
   });

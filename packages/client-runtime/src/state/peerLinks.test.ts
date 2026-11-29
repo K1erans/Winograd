@@ -32,6 +32,18 @@ import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
 
+function partialFake<T>(fake: Partial<T>): T {
+  // SAFETY: each test stubs only the members the code under test reads from this fake.
+  return fake as T;
+}
+
+type Fixture<T> = T extends object ? { readonly [K in keyof T]?: Fixture<T[K]> } : T;
+
+function fixture<T>(value: Fixture<T>): T {
+  // SAFETY: fixtures set only the fields the code under test reads; the rest stay unread.
+  return value as T;
+}
+
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
   "keeps loaded messages when a linked thread retries and reopens on the same snapshot",
@@ -39,6 +51,7 @@ it.effect(
     Effect.gen(function* () {
       const recent = v2MessageRow("Recent message", 2);
       const older = v2MessageRow("Earlier message", 1);
+
       const snapshot = (historyCursor: string): OrchestrationV2ThreadStreamItem => ({
         kind: "snapshot",
         snapshotSequence: 7,
@@ -46,12 +59,15 @@ it.effect(
         historyCursor,
         hasMoreHistory: true,
       });
+
       const subscriptions = yield* Queue.unbounded<{
         items: Queue.Queue<OrchestrationV2ThreadStreamItem, PeerLinkThreadReadError>;
         stopped: Deferred.Deferred<void>;
       }>();
+
       const requested: string[] = [];
-      const client = {
+
+      const client = fixture<RpcSession["client"]>({
         [WS_METHODS.peerLinksSubscribeThread]: () =>
           Stream.unwrap(
             Effect.gen(function* () {
@@ -59,15 +75,18 @@ it.effect(
                 OrchestrationV2ThreadStreamItem,
                 PeerLinkThreadReadError
               >();
+
               const stopped = yield* Deferred.make<void>();
               yield* Effect.addFinalizer(() => Deferred.succeed(stopped, undefined));
               yield* Queue.offer(subscriptions, { items, stopped });
+
               return Stream.fromQueue(items);
             }),
           ),
         [WS_METHODS.peerLinksThreadHistoryPage]: ({ cursor }: { cursor: string }) =>
           Effect.sync((): OrchestrationV2ThreadHistoryPage => {
             requested.push(cursor);
+
             return cursor === "before-recent"
               ? {
                   snapshotSequence: 7,
@@ -77,31 +96,43 @@ it.effect(
                 }
               : { snapshotSequence: 7, items: [], nextCursor: null, hasMoreHistory: false };
           }),
-      } as unknown as RpcSession["client"];
+      });
+
       const target = {
         environmentId: EnvironmentId.make("via"),
         input: { environmentId: EnvironmentId.make("linked"), threadId: v2ThreadId },
       };
-      const supervisor = EnvironmentSupervisor.of({
-        target: { environmentId: target.environmentId, label: "Via" },
-        session: yield* SubscriptionRef.make(Option.some({ client })),
-      } as unknown as EnvironmentSupervisor["Service"]);
-      const environment = EnvironmentRegistry.of({
-        followStream: (_id, stream) =>
-          Stream.provideService(stream, EnvironmentSupervisor, supervisor),
-      } as Pick<EnvironmentRegistry["Service"], "followStream"> as EnvironmentRegistry["Service"]);
+
+      const supervisor = EnvironmentSupervisor.of(
+        fixture<EnvironmentSupervisor["Service"]>({
+          target: { environmentId: target.environmentId, label: "Via" },
+          session: yield* SubscriptionRef.make(Option.some(fixture<RpcSession>({ client }))),
+        }),
+      );
+
+      const environment = EnvironmentRegistry.of(
+        partialFake<EnvironmentRegistry["Service"]>({
+          followStream: (_id, stream) =>
+            Stream.provideService(stream, EnvironmentSupervisor, supervisor),
+        }),
+      );
+
       const links = createPeerLinkEnvironmentAtoms(
         Atom.runtime(Layer.succeed(EnvironmentRegistry, environment)),
       );
+
       const registry = yield* Effect.acquireRelease(
         Effect.sync(() => AtomRegistry.make()),
         (registry) => Effect.sync(() => registry.dispose()),
       );
+
       const views = yield* Queue.unbounded<LinkedThreadView>();
+
       const open = () =>
         registry.subscribe(links.threadView(target), (result) => {
           if (AsyncResult.isSuccess(result)) Queue.offerUnsafe(views, result.value);
         });
+
       const visibleMessages = (view: LinkedThreadView) =>
         view.thread.projection?.visibleTurnItems.map((row) => row.sourceItemId);
 
@@ -114,22 +145,27 @@ it.effect(
         older.sourceItemId,
         recent.sourceItemId,
       ]);
+
       const unreachable = new PeerLinkThreadReadError({
         reason: "unreachable",
         label: "Linked",
         message: "The linked machine is temporarily unreachable.",
       });
+
       yield* Queue.fail(first.items, unreachable);
       expect((yield* Queue.take(views)).error).toBe(unreachable);
 
       registry.refresh(links.threadView(target));
       yield* TestClock.adjust(0);
       const retry = yield* Queue.poll(subscriptions);
+
       if (Option.isNone(retry)) throw new Error("Refresh did not start a new linked thread read");
       yield* Queue.offer(retry.value.items, snapshot("before-recent"));
+
       const recovered = yield* Queue.take(views).pipe(
         Effect.repeat({ until: (view) => view.error === null }),
       );
+
       expect(visibleMessages(recovered)).toEqual([older.sourceItemId, recent.sourceItemId]);
 
       unmount();
@@ -188,6 +224,7 @@ describe("linkThroughRoutes", () => {
       ],
       now,
     });
+
     expect([...routes.values()]).toEqual([
       {
         viaEnvironmentId: id("via"),
@@ -209,44 +246,58 @@ describe("refreshNamesLacking", () => {
         httpBaseUrl: "https://via.example.test",
         wsBaseUrl: "wss://via.example.test",
       });
+
       let stored = [{ environmentId: id("known"), label: "Known" }];
       let reads = 0;
-      const client = {
+
+      const client = fixture<WsRpcProtocolClient>({
         [WS_METHODS.peerLinksNames]: () =>
           Effect.sync(() => {
             reads += 1;
+
             return { links: stored };
           }),
-      } as unknown as WsRpcProtocolClient;
-      const session = { client } as unknown as RpcSession;
-      const supervisor = EnvironmentSupervisor.of({
-        target,
-        state: yield* SubscriptionRef.make<SupervisorConnectionState>({
-          ...AVAILABLE_CONNECTION_STATE,
-          phase: "connected",
+      });
+
+      const session = fixture<RpcSession>({ client });
+
+      const supervisor = EnvironmentSupervisor.of(
+        fixture<EnvironmentSupervisor["Service"]>({
+          target,
+          state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+            ...AVAILABLE_CONNECTION_STATE,
+            phase: "connected",
+          }),
+          session: yield* SubscriptionRef.make(Option.some(session)),
+          prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
         }),
-        session: yield* SubscriptionRef.make(Option.some(session)),
-        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-      } as unknown as EnvironmentSupervisor["Service"]);
+      );
+
+      // SAFETY: the peer link atoms only run effects and follow streams through the registry.
       const environment = EnvironmentRegistry.of({
         run: (_id, effect) => Effect.provideService(effect, EnvironmentSupervisor, supervisor),
         followStream: (_id, stream) =>
           Stream.provideService(stream, EnvironmentSupervisor, supervisor),
       } as EnvironmentRegistry["Service"]);
+
       const links = createPeerLinkEnvironmentAtoms(
         Atom.runtime(Layer.succeed(EnvironmentRegistry, environment)),
       );
+
       const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
         Effect.sync(() => registry.dispose()),
       );
+
       const names = links.names({ environmentId: target.environmentId, input: {} });
       registry.mount(names);
+
       const settled = () =>
         AtomRegistry.toStream(registry, names).pipe(
           Stream.filter((result) => AsyncResult.isSuccess(result) && !result.waiting),
           Stream.runHead,
           Effect.map(Option.getOrThrow),
         );
+
       yield* settled();
       expect(reads).toBe(1);
 

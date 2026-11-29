@@ -31,6 +31,8 @@ import * as McpToolAccess from "./McpToolAccess.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const instanceId = ProviderInstanceId.make("codex");
+
+// SAFETY: metadata commands only read these adapter members; openSession dies if anything starts a session.
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
@@ -38,7 +40,9 @@ const adapter = {
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for metadata commands"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
+
 const layerDatabase = SqlitePersistence.layerMemory;
+
 const layerOrchestrator = Layer.mergeAll(
   layerDatabase,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
@@ -59,6 +63,7 @@ const RenameTool = Tool.make("rename", {
     ThreadManagement.ThreadManagementService,
   ],
 });
+
 const RenameToolkit = Toolkit.make(RenameTool);
 
 const supervisedClient: McpInvocationContext.McpInvocationScope = {
@@ -97,6 +102,7 @@ const renameRacingTheUser = (threadId: ThreadId, userRaises: boolean) =>
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const threads = yield* ThreadManagement.ThreadManagementService;
     const raised = yield* Ref.make(false);
+
     const handlers = McpToolAccess.toLayer(RenameToolkit, {
       rename: McpToolAccess.writesThreads(
         (input) => [input.threadId],
@@ -113,6 +119,7 @@ const renameRacingTheUser = (threadId: ThreadId, userRaises: boolean) =>
                 .pipe(Effect.provideService(DispatchModeLimit, undefined), Effect.orDie);
               yield* Ref.set(raised, true);
             }
+
             yield* threads
               .dispatch({
                 type: "thread.metadata.update",
@@ -129,10 +136,12 @@ const renameRacingTheUser = (threadId: ThreadId, userRaises: boolean) =>
                     }),
                 ),
               );
+
             return { renamed: true };
           }),
       ),
     });
+
     const outcome = yield* McpServer.McpServer.pipe(
       Effect.flatMap((server) => server.callTool({ name: "rename", arguments: { threadId } })),
       Effect.flatMap(({ content }) =>
@@ -146,7 +155,9 @@ const renameRacingTheUser = (threadId: ThreadId, userRaises: boolean) =>
         ),
       ),
     );
+
     assert.equal(yield* Ref.get(raised), userRaises);
+
     return outcome;
   });
 

@@ -8,10 +8,12 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const requests: string[] = [];
+
       const http = HttpClient.make((request) =>
         Effect.sync(() => {
           assert.strictEqual(request.url, "https://api.openai.com/v1/models");
           requests.push(request.headers.authorization!);
+
           return HttpClientResponse.fromWeb(
             request,
             new Response(
@@ -58,6 +60,7 @@ it.effect(
           );
         }),
       );
+
       const native = [
         {
           slug: "first",
@@ -67,9 +70,11 @@ it.effect(
         },
         { slug: "not-entitled", name: "Cached other", isCustom: false, capabilities: null },
       ];
+
       const a = yield* chatGptModels("account-a", native).pipe(
         Effect.provideService(HttpClient.HttpClient, http),
       );
+
       assert.deepEqual(
         a.map((model) => [model.slug, model.name]),
         [
@@ -90,9 +95,11 @@ it.effect(
           currentValue: "low",
         },
       ]);
+
       const b = yield* chatGptModels("account-b", native).pipe(
         Effect.provideService(HttpClient.HttpClient, http),
       );
+
       assert.deepEqual(
         b.map((model) => model.slug),
         ["account-b-only"],
@@ -107,9 +114,11 @@ it.effect("does not present a cached catalog as account entitlements when discov
     const http = HttpClient.make((request) =>
       Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 503 }))),
     );
+
     const error = yield* Effect.flip(
       chatGptModels("account-a", []).pipe(Effect.provideService(HttpClient.HttpClient, http)),
     );
+
     assert.strictEqual(error._tag, "ChatGptCatalogError");
   }),
 );

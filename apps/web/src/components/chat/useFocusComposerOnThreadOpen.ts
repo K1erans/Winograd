@@ -15,6 +15,7 @@ export function useFocusComposerOnThreadOpen(
   useEffect(() => {
     if (!threadRef || !enabled || !root) return;
     let frame: number | undefined;
+
     const leave = restoreFocusOnThreadEnter(threadRef, {
       root,
       focusComposer: () => {
@@ -25,8 +26,10 @@ export function useFocusComposerOnThreadOpen(
         });
       },
     });
+
     return () => {
       leave();
+
       if (frame !== undefined) window.cancelAnimationFrame(frame);
     };
   }, [

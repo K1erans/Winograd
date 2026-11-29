@@ -25,6 +25,7 @@ import * as PubSub from "effect/PubSub";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import type * as Types from "effect/Types";
 
 import { replayAndBufferProjectedLiveEvents } from "../orchestration-v2/LiveStreamBudget.ts";
 
@@ -33,6 +34,7 @@ import {
   toPersistenceSqlError,
   type OrchestrationEventStoreError,
 } from "./Errors.ts";
+import { Predicate } from "effect";
 
 /** Projection metadata rows: events at or below the pruned-through sequence may be gone. */
 export const EVENT_LOG_PRUNED_THROUGH = "event-log-pruned-through";
@@ -128,11 +130,13 @@ const encodeProjectIcon = Schema.encodeSync(StoredProjectIcon);
 const decodeProjectEvent = Schema.decodeUnknownEffect(ApplicationProjectEvent);
 const UnknownFromJsonString = Schema.fromJsonString(Schema.Unknown);
 const EventMetadataFromJsonString = Schema.fromJsonString(ApplicationEventMetadata);
+
 const ProjectEventType = Schema.Literals([
   "project.created",
   "project.meta-updated",
   "project.deleted",
 ]);
+
 const ActorKind = Schema.Literals(["client", "server", "provider"]);
 
 const AppendProjectEventRequestSchema = Schema.Struct({
@@ -182,15 +186,19 @@ interface ApplicationEventRow {
 const decodeV2EventJson = Schema.decodeUnknownEffect(OrchestrationV2DomainEventJson);
 const encodeV2EventJson = Schema.encodeEffect(OrchestrationV2DomainEventJson);
 const decodeV2StoredEvent = Schema.decodeUnknownEffect(OrchestrationV2StoredEvent);
+
 // decodeV2EventJson already validated the event; decoding it again here is the hot cost in replay.
 const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(
   OrchestrationV2StoredEvent.mapFields(({ event: _event, ...fields }) => fields),
 );
+
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
 // Same result as decodeJson; only malformed input pays for the schema's error.
 const parseJson = (json: string) => {
-  if (typeof json !== "string") return decodeJson(json);
+  if (!Predicate.isString(json)) return decodeJson(json);
+
   try {
     return Effect.succeed<unknown>(JSON.parse(json));
   } catch {
@@ -198,42 +206,90 @@ const parseJson = (json: string) => {
   }
 };
 
-function metadataForV2Event(event: OrchestrationV2DomainEvent): Record<string, unknown> {
-  return {
-    ...(event.runId === undefined ? {} : { runId: event.runId }),
-    ...(event.nodeId === undefined ? {} : { nodeId: event.nodeId }),
-    ...(event.driver === undefined ? {} : { driver: event.driver }),
-    ...(event.providerInstanceId === undefined
-      ? {}
-      : { providerInstanceId: event.providerInstanceId }),
-    ...(event.rawEventId === undefined ? {} : { rawEventId: event.rawEventId }),
-  };
+interface ApplicationRowsQuery {
+  readonly afterSequence: number;
+  readonly throughSequence?: number;
+  readonly threadId?: ThreadId;
+  readonly commandId?: CommandId;
+  readonly eventType?: OrchestrationV2DomainEvent["type"];
+  readonly onlyAgentEvents?: boolean;
+  readonly limit: number;
+}
+
+type V2EventMetadata = Types.Mutable<
+  Pick<
+    OrchestrationV2DomainEvent,
+    "runId" | "nodeId" | "driver" | "providerInstanceId" | "rawEventId"
+  >
+>;
+
+/** Metadata columns as the stored JSON reads them back, before the event schema decodes them. */
+interface StoredV2EventFields {
+  id: string;
+  threadId: string;
+  type: string;
+  occurredAt: string;
+  payload: unknown;
+  runId?: unknown;
+  nodeId?: unknown;
+  driver?: unknown;
+  providerInstanceId?: unknown;
+  rawEventId?: unknown;
+}
+
+function metadataForV2Event(event: OrchestrationV2DomainEvent): V2EventMetadata {
+  const metadata: V2EventMetadata = {};
+
+  if (event.runId !== undefined) metadata.runId = event.runId;
+
+  if (event.nodeId !== undefined) metadata.nodeId = event.nodeId;
+
+  if (event.driver !== undefined) metadata.driver = event.driver;
+
+  if (event.providerInstanceId !== undefined) {
+    metadata.providerInstanceId = event.providerInstanceId;
+  }
+
+  if (event.rawEventId !== undefined) metadata.rawEventId = event.rawEventId;
+
+  return metadata;
 }
 
 // Replay decodes rows one by one; a span per row would trace every replayed event.
 const rowToV2StoredEvent = Effect.fnUntraced(function* (row: ApplicationEventRow) {
   const payload = yield* parseJson(row.payload_json);
   const metadata = yield* parseJson(row.metadata_json);
-  const values =
-    typeof metadata === "object" && metadata !== null ? (metadata as Record<string, unknown>) : {};
-  const event = yield* decodeV2EventJson({
+
+  // An array carries no metadata fields, the same as a missing object.
+  const values = Predicate.isObject(metadata) ? metadata : undefined;
+
+  const fields: StoredV2EventFields = {
     id: row.event_id,
     threadId: row.stream_id,
     type: row.event_type,
     occurredAt: row.occurred_at,
     payload,
-    ...(values.runId === undefined ? {} : { runId: values.runId }),
-    ...(values.nodeId === undefined ? {} : { nodeId: values.nodeId }),
-    ...(values.driver === undefined ? {} : { driver: values.driver }),
-    ...(values.providerInstanceId === undefined
-      ? {}
-      : { providerInstanceId: values.providerInstanceId }),
-    ...(values.rawEventId === undefined ? {} : { rawEventId: values.rawEventId }),
-  });
+  };
+
+  if (values?.runId !== undefined) fields.runId = values.runId;
+
+  if (values?.nodeId !== undefined) fields.nodeId = values.nodeId;
+
+  if (values?.driver !== undefined) fields.driver = values.driver;
+
+  if (values?.providerInstanceId !== undefined) {
+    fields.providerInstanceId = values.providerInstanceId;
+  }
+
+  if (values?.rawEventId !== undefined) fields.rawEventId = values.rawEventId;
+
+  const event = yield* decodeV2EventJson(fields);
+
   const { sequence, commandId } = yield* decodeV2StoredEventHeader({
     sequence: row.sequence,
     commandId: row.command_id,
   });
+
   return { sequence, commandId, event };
 });
 
@@ -278,9 +334,11 @@ function inferActorKind(event: UnsequencedProjectEvent): typeof ActorKind.Type {
   if (event.commandId !== null && event.commandId.startsWith("provider:")) {
     return "provider";
   }
+
   if (event.commandId !== null && event.commandId.startsWith("server:")) {
     return "server";
   }
+
   if (
     event.metadata.providerTurnId !== undefined ||
     event.metadata.providerItemId !== undefined ||
@@ -288,9 +346,11 @@ function inferActorKind(event: UnsequencedProjectEvent): typeof ActorKind.Type {
   ) {
     return "provider";
   }
+
   if (event.commandId === null) {
     return "server";
   }
+
   return "client";
 }
 
@@ -305,6 +365,7 @@ const makeEventStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const committedEvents = yield* PubSub.unbounded<ApplicationStoredEvent>();
   const promptHints = new Map<string, number>();
+
   const restoredPayloadJson = sql`CASE
     WHEN orchestration_events.event_type IN ('subagent.updated', 'turn-item.updated')
       AND json_type(orchestration_events.payload_json, '$.promptSequence') = 'integer'
@@ -403,15 +464,7 @@ const makeEventStore = Effect.gen(function* () {
       ),
     );
 
-  const readApplicationRows = (input: {
-    readonly afterSequence: number;
-    readonly throughSequence?: number;
-    readonly threadId?: ThreadId;
-    readonly commandId?: CommandId;
-    readonly eventType?: OrchestrationV2DomainEvent["type"];
-    readonly onlyAgentEvents?: boolean;
-    readonly limit: number;
-  }) =>
+  const readApplicationRows = (input: ApplicationRowsQuery) =>
     sql<ApplicationEventRow>`
       SELECT
         sequence,
@@ -460,15 +513,18 @@ const makeEventStore = Effect.gen(function* () {
       (event) =>
         Effect.gen(function* () {
           const encoded = yield* encodeV2EventJson(event);
+
           const subagent =
             encoded.type === "subagent.updated"
               ? encoded.payload
               : encoded.type === "turn-item.updated" && encoded.payload.type === "subagent"
                 ? encoded.payload
                 : undefined;
+
           const promptKey = subagent === undefined ? undefined : `${event.type}:${subagent.id}`;
           const hint = promptKey === undefined ? undefined : promptHints.get(promptKey);
           const payloadJson = yield* encodeJson(encoded.payload);
+
           // Deduplicate repeated progress prompts via anchor rows; pruning keeps anchors that retained rows reference.
           const storedPayload =
             hint !== undefined && subagent !== undefined
@@ -480,6 +536,7 @@ const makeEventStore = Effect.gen(function* () {
                 ) THEN json_set(${payloadJson}, '$.prompt', '', '$.promptSequence', CAST(${hint} AS INTEGER))
                 ELSE ${payloadJson} END`
               : sql`${payloadJson}`;
+
           const rows = yield* sql<{
             readonly sequence: number;
             readonly stores_full_prompt?: number;
@@ -527,18 +584,23 @@ const makeEventStore = Effect.gen(function* () {
                 : sql`, json_type(payload_json, '$.promptSequence') IS NULL AS stores_full_prompt`
             }
           `;
+
           const row = rows[0];
+
           if (promptKey !== undefined && row !== undefined) {
             promptHints.delete(promptKey);
             promptHints.set(
               promptKey,
               hint === undefined || row.stores_full_prompt === 1 ? row.sequence : hint,
             );
+
             if (promptHints.size > 4096) {
               const oldest = promptHints.keys().next().value;
+
               if (oldest !== undefined) promptHints.delete(oldest);
             }
           }
+
           return yield* decodeV2StoredEvent({
             sequence: rows[0]?.sequence,
             commandId: input.commandId ?? null,
@@ -558,28 +620,36 @@ const makeEventStore = Effect.gen(function* () {
   const readAgentEvents: OrchestrationEventStore["Service"]["readAgentEvents"] = (input) => {
     const totalLimit =
       input?.limit === undefined ? Number.MAX_SAFE_INTEGER : Math.max(0, Math.floor(input.limit));
+
     if (totalLimit === 0) {
       return Stream.empty;
     }
+
     return Stream.paginate(
       { cursor: input?.afterSequence ?? 0, remaining: totalLimit },
       ({ cursor, remaining }) => {
         const pageLimit = Math.min(remaining, READ_PAGE_SIZE);
-        return readApplicationRows({
+
+        const query: Types.Mutable<ApplicationRowsQuery> = {
           afterSequence: cursor,
-          ...(input?.throughSequence === undefined
-            ? {}
-            : { throughSequence: input.throughSequence }),
-          ...(input?.threadId === undefined ? {} : { threadId: input.threadId }),
-          ...(input?.commandId === undefined ? {} : { commandId: input.commandId }),
-          ...(input?.eventType === undefined ? {} : { eventType: input.eventType }),
           onlyAgentEvents: true,
           limit: pageLimit,
-        }).pipe(
+        };
+
+        if (input?.throughSequence !== undefined) query.throughSequence = input.throughSequence;
+
+        if (input?.threadId !== undefined) query.threadId = input.threadId;
+
+        if (input?.commandId !== undefined) query.commandId = input.commandId;
+
+        if (input?.eventType !== undefined) query.eventType = input.eventType;
+
+        return readApplicationRows(query).pipe(
           Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.readAgentEvents:query")),
           Effect.map((rows) => {
             const last = rows.at(-1);
             const nextRemaining = remaining - rows.length;
+
             return [
               rows,
               last === undefined ||
@@ -720,6 +790,7 @@ const makeEventStore = Effect.gen(function* () {
         ),
         Effect.map((rows) => {
           const last = rows.at(-1);
+
           return [
             rows,
             last === undefined ||
@@ -751,18 +822,32 @@ const makeEventStore = Effect.gen(function* () {
         ReturnType<typeof input.project>,
         OrchestrationEventStoreError,
         never
-      >({
-        subscribe: PubSub.subscribe(committedEvents),
-        latestSequence: latestApplicationSequence,
-        afterSequence: input.afterSequence ?? 0,
-        project: input.project,
-        ...(input.filter === undefined ? {} : { filter: input.filter }),
-        replay: (throughSequence) =>
-          catchUpApplicationEvents({
-            afterSequence: input?.afterSequence ?? 0,
-            throughSequence,
-          }),
-      }).pipe(
+      >(
+        input.filter === undefined
+          ? {
+              subscribe: PubSub.subscribe(committedEvents),
+              latestSequence: latestApplicationSequence,
+              afterSequence: input.afterSequence ?? 0,
+              project: input.project,
+              replay: (throughSequence) =>
+                catchUpApplicationEvents({
+                  afterSequence: input?.afterSequence ?? 0,
+                  throughSequence,
+                }),
+            }
+          : {
+              subscribe: PubSub.subscribe(committedEvents),
+              latestSequence: latestApplicationSequence,
+              afterSequence: input.afterSequence ?? 0,
+              project: input.project,
+              filter: input.filter,
+              replay: (throughSequence) =>
+                catchUpApplicationEvents({
+                  afterSequence: input?.afterSequence ?? 0,
+                  throughSequence,
+                }),
+            },
+      ).pipe(
         Stream.catchTag("LiveStreamBufferError", (cause) =>
           Stream.fail(
             toPersistenceSqlError("OrchestrationEventStore.streamApplicationEvents:buffer")(cause),

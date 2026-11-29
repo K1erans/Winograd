@@ -2,6 +2,7 @@ import { Input as InputPrimitive } from "@base-ui/react/input";
 import type * as React from "react";
 
 import { cn } from "~/lib/utils";
+import { Predicate } from "effect";
 
 type InputProps = Omit<InputPrimitive.Props & React.RefAttributes<HTMLInputElement>, "size"> & {
   size?: "sm" | "compact" | "default" | "lg" | number;
@@ -30,18 +31,20 @@ function Input({
     props.type === "file" &&
       "text-muted-foreground file:me-3 file:bg-transparent file:font-medium file:text-foreground file:text-sm",
   );
+
   let inputElement: React.ReactElement;
 
   if (nativeInput) {
     const { style, onValueChange: _onValueChange, ...nativeInputProps } = props;
-    const nativeStyle = typeof style === "function" ? undefined : style;
+    const nativeStyle = Predicate.isFunction(style) ? undefined : style;
 
     inputElement = (
       <input
         className={inputClassName}
         data-slot="input"
-        size={typeof size === "number" ? size : undefined}
+        size={Predicate.isNumber(size) ? size : undefined}
         style={nativeStyle}
+        // SAFETY: with style and onValueChange removed, the remaining Base UI input props are native input props.
         {...(nativeInputProps as React.ComponentProps<"input">)}
       />
     );
@@ -50,7 +53,7 @@ function Input({
       <InputPrimitive
         className={inputClassName}
         data-slot="input"
-        size={typeof size === "number" ? size : undefined}
+        size={Predicate.isNumber(size) ? size : undefined}
         {...props}
       />
     );

@@ -23,6 +23,7 @@ export function resolveUsageAccess(
       error: resolve(msg("Could not check this connection's access to diagnostics and usage.")),
     };
   }
+
   if (input.session === null) {
     // An unprepared offline connection cannot finish its session check. Keep
     // it out of pending totals until the connection starts another attempt.
@@ -30,13 +31,16 @@ export function resolveUsageAccess(
       input.connectionPhase === "connected" ||
       input.connectionPhase === "connecting" ||
       input.connectionPhase === "reconnecting";
+
     return {
       canReadDiagnostics: false,
       isPending,
       error: isPending ? null : resolve(msg("This environment is not connected.")),
     };
   }
+
   const canReadDiagnostics = sessionGrantsScope(input.session, AuthDiagnosticsReadScope);
+
   return {
     canReadDiagnostics,
     isPending: false,

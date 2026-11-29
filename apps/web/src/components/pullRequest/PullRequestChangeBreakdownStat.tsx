@@ -30,11 +30,15 @@ export function PullRequestChangeBreakdownStat({
   eager?: boolean;
 }) {
   const [requested, setRequested] = useState(eager);
+
   const query = useEnvironmentQuery(
     requested ? pullRequestEnvironment.changeBreakdown({ environmentId, input: reference }) : null,
   );
+
   const breakdown = query.data;
+
   if (additions === 0 && deletions === 0) return null;
+
   return (
     <Tooltip>
       <TooltipTrigger
@@ -79,7 +83,9 @@ export function PullRequestChangeBreakdownRows({
   const query = useEnvironmentQuery(
     pullRequestEnvironment.changeBreakdown({ environmentId, input: reference }),
   );
+
   if (!query.data) return null;
+
   return (
     <div className={className}>
       <ChangeBreakdownGrid breakdown={query.data} />

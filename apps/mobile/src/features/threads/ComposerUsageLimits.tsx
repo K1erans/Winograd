@@ -20,6 +20,7 @@ export function ComposerUsageLimits({
 }) {
   const gt = useGT();
   const now = Date.parse(report.createdAt);
+
   const close = (
     <Pressable
       accessibilityLabel={gt("Dismiss usage limits")}
@@ -31,6 +32,7 @@ export function ComposerUsageLimits({
       <SymbolView name="xmark" size={14} tintColorClassName="accent-icon-muted" type="monochrome" />
     </Pressable>
   );
+
   return (
     <View className="overflow-hidden rounded-[20px] border-continuous bg-card">
       <ScrollView bounces={false} showsVerticalScrollIndicator={false} style={{ maxHeight }}>
@@ -38,7 +40,9 @@ export function ComposerUsageLimits({
           const resetCreditInput =
             account.resetCreditInput ??
             (account.instanceId ? { instanceId: account.instanceId } : undefined);
+
           const driverLabel = providerClients.get(account.driver)?.label ?? account.driver;
+
           return (
             <AccountLimits
               key={account.id}

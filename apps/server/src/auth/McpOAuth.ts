@@ -27,6 +27,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -56,6 +57,7 @@ const AUTHORIZATION_CODE_TTL_MS = 60_000;
 const MAX_CLIENT_NAME_LENGTH = 100;
 const MAX_REDIRECT_URIS = 10;
 const MAX_REDIRECT_URI_LENGTH = 512;
+
 // The client_id rides in the authorize URL. Past the original five-URI limit, cap it to leave room
 // under Node's 16 KB header cap for an encoded redirect_uri and state.
 const MAX_UNBOUNDED_CLIENT_ID_REDIRECT_URIS = 5;
@@ -77,6 +79,7 @@ export const requestUrls = (request: HttpServerRequest.HttpServerRequest): McpOA
     onNone: () => "http://localhost",
     onSome: (url) => url.origin,
   });
+
   return { issuer: origin, resource: `${origin}/mcp` };
 };
 
@@ -109,11 +112,14 @@ export const authorizationServerMetadata = (
 const parseRedirect = (value: string): URL | undefined => {
   // URL.hash misses empty fragments, which RFC 6749 §3.1.2 also forbids.
   if (value.length > MAX_REDIRECT_URI_LENGTH || value.includes("#")) return undefined;
+
   try {
     const url = new URL(value);
+
     const allowed =
       url.protocol === "https:" ||
       (url.protocol === "http:" && LOOPBACK_HOSTNAMES.has(url.hostname));
+
     return allowed && url.username === "" && url.password === "" ? url : undefined;
   } catch {
     return undefined;
@@ -124,8 +130,11 @@ const parseRedirect = (value: string): URL | undefined => {
 export const redirectMatches = (registered: string, presented: string): boolean => {
   const left = parseRedirect(registered);
   const right = parseRedirect(presented);
+
   if (left === undefined || right === undefined) return false;
+
   if (left.protocol === "https:" || right.protocol === "https:") return left.href === right.href;
+
   return (
     left.hostname === right.hostname &&
     left.pathname === right.pathname &&
@@ -135,10 +144,13 @@ export const redirectMatches = (registered: string, presented: string): boolean 
 
 const sameResource = (urls: McpOAuthUrls, presented: string | undefined): boolean => {
   if (presented === undefined) return true;
+
   // URL.hash misses empty fragments, which RFC 8707 §2 also forbids.
   if (presented.includes("#")) return false;
+
   try {
     const url = new URL(presented);
+
     return `${url.origin}${url.pathname.replace(/\/+$/u, "")}` === urls.resource;
   } catch {
     return false;
@@ -152,6 +164,7 @@ const ClientIdPayload = Schema.Struct({
   /** Registered as another Winograd environment's peer link. */
   p: Schema.optionalKey(Schema.Literal(1)),
 });
+
 const decodeClientIdPayload = Schema.decodeUnknownOption(Schema.fromJsonString(ClientIdPayload));
 
 export interface McpOAuthClient {
@@ -245,11 +258,13 @@ const redirectWith = (
   params: Record<string, string | Redacted.Redacted<string> | undefined>,
 ) => {
   const url = new URL(redirectUri);
+
   for (const [name, value] of Object.entries(params)) {
     if (value !== undefined) {
       url.searchParams.set(name, Redacted.isRedacted(value) ? Redacted.value(value) : value);
     }
   }
+
   return url.toString();
 };
 
@@ -267,21 +282,27 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const digester = yield* Digest.Digest;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+
   const linksEnabled = serverSettings.getSettings.pipe(
     Effect.map((settings) => settings.linkedEnvironmentsEnabled),
     Effect.orElseSucceed(() => false),
   );
+
   const signer = yield* PayloadSigner.fromSecret(
     yield* secretStore.getOrCreateRandom(SIGNING_SECRET_NAME, 32).pipe(Effect.orDie),
   );
+
   const codes = yield* Ref.make<ReadonlyMap<string, PendingCode>>(new Map());
 
   const sign = (domain: string, payload: string) => signer.sign(`${domain}.${payload}`);
 
   const signClientId = (name: string, redirectUris: ReadonlyArray<string>, peerLink: boolean) => {
     const body = base64UrlEncode(
-      JSON.stringify({ v: 1, n: name, r: redirectUris, ...(peerLink ? { p: 1 } : {}) }),
+      JSON.stringify(
+        peerLink ? { v: 1, n: name, r: redirectUris, p: 1 } : { v: 1, n: name, r: redirectUris },
+      ),
     );
+
     return sign("mcp-client-id", body).pipe(Effect.map((signature) => `${body}.${signature}`));
   };
 
@@ -290,11 +311,15 @@ const make = Effect.gen(function* () {
     clientId: string,
   ): Effect.fn.Return<McpOAuthClient | undefined> {
     const [body, signature, extra] = clientId.split(".");
+
     if (!body || !signature || extra !== undefined) return undefined;
     const verified = yield* signer.verify(`mcp-client-id.${body}`, signature);
+
     if (!verified) return undefined;
     const json = Option.liftThrowable(base64UrlDecodeUtf8)(body);
+
     if (Option.isNone(json)) return undefined;
+
     return Option.getOrUndefined(
       decodeClientIdPayload(json.value).pipe(
         Option.map((payload) => ({
@@ -329,17 +354,21 @@ const make = Effect.gen(function* () {
   const register: McpOAuth["Service"]["register"] = Effect.fn("McpOAuth.register")(
     function* (metadata) {
       const rawName = metadata.client_name?.trim() ?? "";
+
       const name = (rawName.length > 0 ? rawName : DEFAULT_CLIENT_NAME).slice(
         0,
         MAX_CLIENT_NAME_LENGTH,
       );
+
       const redirectUris = metadata.redirect_uris ?? [];
+
       if (redirectUris.length === 0 || redirectUris.length > MAX_REDIRECT_URIS) {
         return yield* new AuthMcpRegistrationError({
           error: "invalid_redirect_uri",
           error_description: `Register between 1 and ${MAX_REDIRECT_URIS} redirect URIs.`,
         });
       }
+
       if (!redirectUris.every((uri) => parseRedirect(uri) !== undefined)) {
         return yield* new AuthMcpRegistrationError({
           error: "invalid_redirect_uri",
@@ -347,8 +376,10 @@ const make = Effect.gen(function* () {
             "Redirect URIs must be https, or http on localhost, 127.0.0.1 or [::1].",
         });
       }
+
       // RFC 7591 allows ignoring unsupported registration options; all clients use public PKCE.
       const peerLink = metadata.software_id === MCP_PEER_LINK_SOFTWARE_ID;
+
       if (peerLink && !(yield* linksEnabled)) {
         return yield* new AuthMcpRegistrationError({
           error: "invalid_client_metadata",
@@ -356,7 +387,9 @@ const make = Effect.gen(function* () {
             'Linked environments is off on that machine. Turn it on in its Settings → Labs, or without a desktop, set "linkedEnvironmentsEnabled": true in userdata/settings.json in its T3 home (~/.t3 by default).',
         });
       }
+
       const clientId = yield* signClientId(name, redirectUris, peerLink);
+
       if (
         redirectUris.length > MAX_UNBOUNDED_CLIENT_ID_REDIRECT_URIS &&
         clientId.length > MAX_CLIENT_ID_LENGTH
@@ -366,6 +399,7 @@ const make = Effect.gen(function* () {
           error_description: "Redirect URIs are too long to fit in an authorization request.",
         });
       }
+
       return {
         clientId,
         name,
@@ -379,12 +413,15 @@ const make = Effect.gen(function* () {
     "McpOAuth.validateAuthorization",
   )(function* ({ urls, request }) {
     const client = yield* parseClientId(request.client_id ?? "");
+
     if (client === undefined) {
       return yield* new McpOAuthPageError({
         description: "This sign-in link names an unknown app. Start the sign-in again from it.",
       });
     }
+
     const redirectUri = request.redirect_uri;
+
     if (
       redirectUri === undefined ||
       !client.redirectUris.some((registered) => redirectMatches(registered, redirectUri))
@@ -393,18 +430,22 @@ const make = Effect.gen(function* () {
         description: "This sign-in link sends you to an address the app did not register.",
       });
     }
+
     const state = request.state;
+
     const fail = (error: McpOAuthRedirectError["error"], description: string) =>
-      new McpOAuthRedirectError({
-        error,
-        description,
-        redirectUri,
-        ...(state === undefined ? {} : { state }),
-      });
+      new McpOAuthRedirectError(
+        state === undefined
+          ? { error, description, redirectUri }
+          : { error, description, redirectUri, state },
+      );
+
     if (request.response_type !== "code") {
       return yield* fail("unsupported_response_type", "Only response_type=code is supported.");
     }
+
     const codeChallenge = request.code_challenge;
+
     if (
       request.code_challenge_method !== "S256" ||
       codeChallenge === undefined ||
@@ -412,9 +453,11 @@ const make = Effect.gen(function* () {
     ) {
       return yield* fail("invalid_request", "PKCE with code_challenge_method=S256 is required.");
     }
+
     if (!sameResource(urls, request.resource)) {
       return yield* fail("invalid_target", `This server only issues tokens for ${urls.resource}.`);
     }
+
     return {
       client,
       redirectUri,
@@ -463,8 +506,10 @@ const make = Effect.gen(function* () {
         approvedAtRevocationCount,
         expiresAtMs: now + AUTHORIZATION_CODE_TTL_MS,
       });
+
       return next;
     });
+
     return code;
   });
 
@@ -474,13 +519,15 @@ const make = Effect.gen(function* () {
     // it lands before the check or after the code is handed out.
     const approvedAtRevocationCount = yield* environmentAuth.otherSessionRevocationCount;
     let access = decision.access;
-    if (decision._tag === "pairing-code") {
+
+    if (Predicate.isTagged(decision, "pairing-code")) {
       // An approval code is for one app's sign-in, never for linking another environment.
       if (input.authorization.client.peerLink && parseMcpApprovalCode(decision.code)) {
         return yield* new McpOAuthPageError({
           description: "Linking needs a plain pairing code, not an app approval code.",
         });
       }
+
       access = yield* environmentAuth
         .consumeMcpApprovalCode(decision.code, decision.access, input.authorization.client.peerLink)
         .pipe(
@@ -498,6 +545,7 @@ const make = Effect.gen(function* () {
         );
     } else {
       const session = yield* approvingSession(input.request, input.authorization);
+
       if (
         session === undefined ||
         !timingSafeEqualBase64Url(decision.csrfToken, session.csrfToken) ||
@@ -508,12 +556,14 @@ const make = Effect.gen(function* () {
         });
       }
     }
+
     const code = yield* mintCode(input.authorization, access, approvedAtRevocationCount);
     yield* Effect.logInfo("Approved an MCP client sign-in.", {
       client: input.authorization.client.name,
       access,
       method: decision._tag,
     });
+
     return redirectWith(input.authorization.redirectUri, {
       code,
       state: input.authorization.state,
@@ -532,30 +582,39 @@ const make = Effect.gen(function* () {
     function* ({ request, urls, token }) {
       const fail = (error: AuthMcpTokenError["error"], description: string) =>
         new AuthMcpTokenError({ error, error_description: description });
+
       if (token.grant_type !== "authorization_code") {
         return yield* fail("unsupported_grant_type", "Only authorization_code is supported.");
       }
+
       const { redirect_uri: redirectUri, client_id: clientId } = token;
       const code = token.code && Redacted.value(token.code);
       const verifier = token.code_verifier && Redacted.value(token.code_verifier);
+
       if (!code || !redirectUri || !clientId || !verifier) {
         return yield* fail(
           "invalid_request",
           "code, redirect_uri, client_id and code_verifier are required.",
         );
       }
+
       if ((yield* parseClientId(clientId)) === undefined) {
         return yield* fail("invalid_client", "The client is unknown.");
       }
+
       // A presented code is spent even when a later check fails (RFC 6749 §4.1.2).
       const pending = yield* Ref.modify(codes, (current) => {
         const found = current.get(code);
+
         if (found === undefined) return [undefined, current] as const;
         const next = new Map(current);
         next.delete(code);
+
         return [found, next] as const;
       });
+
       const now = yield* Clock.currentTimeMillis;
+
       if (
         pending === undefined ||
         pending.expiresAtMs <= now ||
@@ -567,6 +626,7 @@ const make = Effect.gen(function* () {
       ) {
         return yield* fail("invalid_grant", "The authorization code is invalid or expired.");
       }
+
       const issued = yield* environmentAuth
         .issueMcpClientSession({
           label: pending.clientName,
@@ -577,7 +637,7 @@ const make = Effect.gen(function* () {
         })
         .pipe(
           Effect.catch((cause) =>
-            cause._tag === "ServerAuthInvalidCredentialError"
+            Predicate.isTagged(cause, "ServerAuthInvalidCredentialError")
               ? Effect.fail(fail("invalid_grant", "The authorization code is invalid or expired."))
               : Effect.logError("Could not issue an MCP client session.", { cause }).pipe(
                   Effect.andThen(
@@ -586,6 +646,7 @@ const make = Effect.gen(function* () {
                 ),
           ),
         );
+
       return {
         access_token: issued.token,
         token_type: "Bearer",
@@ -597,6 +658,7 @@ const make = Effect.gen(function* () {
 
   const managedPolicy = serverSettings.managedPolicy;
   const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
+
   return McpOAuth.of({
     runtimeModeCeiling:
       managedPolicy === undefined || maxRuntimeMode === undefined
@@ -619,6 +681,7 @@ export const layerMcpClientAuthenticator = Layer.effect(
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const environment = yield* ServerEnvironment.ServerEnvironment;
     const environmentId = yield* environment.getEnvironmentId;
+
     const hostedAppUrl = yield* hostedAppUrlConfig.pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Outside MCP clients get app.t3.codes thread links", { cause }).pipe(
@@ -626,6 +689,7 @@ export const layerMcpClientAuthenticator = Layer.effect(
         ),
       ),
     );
+
     return McpHttpServer.McpClientAuthenticator.of({
       authenticate: Effect.fn("McpHttpServer.McpClientAuthenticator.authenticate")(
         function (request) {
@@ -636,14 +700,22 @@ export const layerMcpClientAuthenticator = Layer.effect(
                   environmentId,
                   requestNamespace: `client:${client.sessionId}`,
                   thread: undefined,
-                  client: {
-                    sessionId: client.sessionId,
-                    label: client.label,
-                    access: client.access,
-                    linked: client.peerLink,
-                    linkExpiresAt: client.linkExpiresAt,
-                    ...(client.peerLink ? {} : { hostedAppUrl }),
-                  },
+                  client: client.peerLink
+                    ? {
+                        sessionId: client.sessionId,
+                        label: client.label,
+                        access: client.access,
+                        linked: client.peerLink,
+                        linkExpiresAt: client.linkExpiresAt,
+                      }
+                    : {
+                        sessionId: client.sessionId,
+                        label: client.label,
+                        access: client.access,
+                        linked: client.peerLink,
+                        linkExpiresAt: client.linkExpiresAt,
+                        hostedAppUrl,
+                      },
                   capabilities: new Set<McpInvocationContext.McpCapability>([
                     "orchestration",
                     "worktree",

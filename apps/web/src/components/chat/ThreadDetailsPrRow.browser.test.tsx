@@ -13,7 +13,11 @@ import {
 import { DraftId } from "~/composerDraftStore";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
+import type { useEnvironmentQuerySelector } from "~/state/query";
 
+type QuerySelectorAtom = Parameters<typeof useEnvironmentQuerySelector>[0];
+
+// SAFETY: tests seed these with only the fields the rows read.
 const state = vi.hoisted(() => ({
   issuesSupported: false,
   isDraft: false,
@@ -32,10 +36,12 @@ const state = vi.hoisted(() => ({
   projectMergeMethods: {} as Record<string, "merge" | "squash" | "rebase">,
 }));
 
+// SAFETY: every command the rows run resolves through `state.perform`.
 vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: (() => state.perform) as never,
 }));
 
+// SAFETY: these mocks return the fields of each hook result the rows read.
 vi.mock(import("~/state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   // Rows render a pull request only with a project, so this does not reach tests that pass none.
@@ -47,9 +53,10 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
       ],
     ])) as never,
   useProjects: (() => state.projects) as never,
-  useQuietThreadShell: ((ref: unknown) =>
+  useQuietThreadShell: ((ref: ScopedThreadRef | null) =>
     ref === null ? null : { branch: null, pullRequests: state.pullRequests }) as never,
 }));
+
 vi.mock(import("~/state/issues"), () => ({ useLinkedIssueDetail: () => null }));
 
 const queryData = () => ({
@@ -81,10 +88,14 @@ const queryData = () => ({
     rebase: state.mergeMethods.includes("rebase"),
   },
 });
+
+// SAFETY: each query answers with fixture data shaped like the real result.
 vi.mock(import("~/state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useEnvironmentQuerySelector: ((_atom: unknown, select: (result: unknown) => unknown) =>
-    select(AsyncResult.success(queryData()))) as never,
+  useEnvironmentQuerySelector: (<B,>(
+    _atom: QuerySelectorAtom,
+    select: (result: AsyncResult.AsyncResult<ReturnType<typeof queryData>, never>) => B,
+  ) => select(AsyncResult.success(queryData()))) as never,
   useEnvironmentQueryIsNewer: () => true,
   useEnvironmentQueryRefresh: () => ({ refresh: vi.fn(), isPending: () => false }),
   useEnvironmentQuery: (() => ({
@@ -98,16 +109,25 @@ vi.mock(import("~/state/query"), async (importOriginal) => ({
     isPending: false,
   })) as never,
 }));
+
+// SAFETY: the resolver reads the merge method each test seeds for a project.
 vi.mock(import("../pullRequest/usePullRequestActions"), async (importOriginal) => ({
   ...(await importOriginal()),
-  usePullRequestDefaultMergeMethodResolver: ((_environmentId: unknown, projectId: unknown) => () =>
-    state.projectMergeMethods[String(projectId)]) as never,
+  usePullRequestDefaultMergeMethodResolver: ((
+    _environmentId: EnvironmentId,
+    projectId: ProjectId,
+  ) =>
+    () =>
+      state.projectMergeMethods[String(projectId)]) as never,
 }));
 
+// SAFETY: the rows only call the returned handler.
 vi.mock(import("~/hooks/useHandleNewThread"), async (original) => ({
   ...(await original()),
   useNewThreadHandler: (() => state.newThread) as never,
 }));
+
+// SAFETY: the rows read only run, isAllowed and error from the action.
 vi.mock(import("~/state/sourceControlActions"), async (original) => ({
   ...(await original()),
   usePreparePullRequestThreadAction: (() => ({
@@ -116,8 +136,11 @@ vi.mock(import("~/state/sourceControlActions"), async (original) => ({
     error: state.checkoutError,
   })) as never,
 }));
+
 vi.mock(import("../ui/toast"), async (original) => {
   const actual = await original();
+
+  // SAFETY: the rows call only add and update on the toast manager.
   return {
     ...actual,
     toastManager: {
@@ -138,6 +161,7 @@ const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
   threadId: ThreadId.make("thread"),
 };
+
 const scratchProject = {
   id: ProjectId.make("scratch"),
   environmentId: EnvironmentId.make("environment"),
@@ -145,6 +169,7 @@ const scratchProject = {
   workspaceRoot: "/home/user/.t3/scratch",
   scripts: [],
 };
+
 const repositoryProject = {
   id: ProjectId.make("repository"),
   environmentId: EnvironmentId.make("environment"),
@@ -180,6 +205,7 @@ it("merges with the last selected merge method", async () => {
   const { container } = screen;
   state.mergeMethods = ["merge", "squash"];
   useUiStateStore.getState().setPullRequestMergeMethod("squash");
+
   const rerender = () =>
     act(async () => {
       await screen.rerender(
@@ -194,13 +220,16 @@ it("merges with the last selected merge method", async () => {
         />,
       );
     });
+
   await rerender();
+
   const clickMerge = async (scope: ParentNode) =>
     await act(async () => {
       [...scope.querySelectorAll("button")]
         .find((button) => button.textContent?.trim() === "Merge")!
         .click();
     });
+
   await clickMerge(container);
   const dialog = document.querySelector('[role="alertdialog"]')!;
   expect(dialog.textContent).toContain("using squash");
@@ -222,6 +251,7 @@ it("merges with the last selected merge method", async () => {
 it("requires a new merge click after passing checks become pending and pass again", async () => {
   await using screen = await setup();
   const { container } = screen;
+
   const render = () => (
     <ThreadDetailsPrRow
       environmentId={EnvironmentId.make("environment")}
@@ -233,12 +263,14 @@ it("requires a new merge click after passing checks become pending and pass agai
       onOpen={vi.fn()}
     />
   );
+
   const clickMerge = async () =>
     await act(async () => {
       [...container.querySelectorAll("button")]
         .find((button) => button.textContent?.trim() === "Merge")!
         .click();
     });
+
   const dialogs = () => [...document.querySelectorAll('[role="alertdialog"]')];
 
   await act(async () => await screen.rerender(render()));
@@ -260,7 +292,7 @@ it("requires a new merge click after passing checks become pending and pass agai
 });
 
 async function setup() {
-  state.perform.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
+  state.perform.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.checkoutError = null;
   state.newThread.mockReset().mockResolvedValue({
     draftId: DraftId.make("new-draft"),
@@ -281,6 +313,7 @@ async function setup() {
   state.projectMergeMethods = {};
   useComposerDraftStore.getState().clearComposerContent(threadRef);
   useUiStateStore.getState().setPullRequestMergeMethod("merge");
+
   return renderUi(null);
 }
 
@@ -353,6 +386,7 @@ it.each([
     },
   ];
   await act(async () => {
+    // SAFETY: the rows read only the project fields this fixture sets.
     await screen.rerender(
       <ThreadDetailsThreadPrRows threadRef={threadRef} project={thread as never} />,
     );
@@ -379,29 +413,35 @@ it("names a linked pull request row by its kind, number and title, not its URL",
     },
   ];
   await act(async () => {
+    // SAFETY: the rows read only the project fields this fixture sets.
     await screen.rerender(
       <ThreadDetailsThreadPrRows threadRef={threadRef} project={repositoryProject as never} />,
     );
   });
+
   const row = [...screen.container.querySelectorAll("button")].find((button) =>
     button.textContent?.includes("Test PR"),
   )!;
+
   const name = row.getAttribute("aria-label") ?? row.textContent ?? "";
   expect(name).not.toContain("https://");
   expect(name).toMatch(/pull request/i);
   expect(name).toContain("#1");
   expect(name).toContain("Test PR");
+
   const exposedNumbers = [...screen.container.querySelectorAll("span")].filter(
     (span) =>
       span.textContent?.trim() === "#1" &&
       span.closest("button") === null &&
       span.closest('[aria-hidden="true"]') === null,
   );
+
   expect(exposedNumbers).toHaveLength(0);
 });
 
 it("names the first linked issue and reveals more issues on demand", async () => {
   await using screen = await setup();
+
   const issue: ThreadIssueLink = {
     tracker: IssueTrackerKind.make("github"),
     host: "github.com",
@@ -414,6 +454,7 @@ it("names the first linked issue and reveals more issues on demand", async () =>
     displayKey: "#123",
     title: "Sidebar flickers on resize",
   };
+
   await act(async () => {
     await screen.rerender(
       <ThreadDetailsIssueRows
@@ -431,20 +472,24 @@ it("names the first linked issue and reveals more issues on demand", async () =>
       />,
     );
   });
+
   const row = [...screen.container.querySelectorAll("a")].find((anchor) =>
     anchor.textContent?.includes("Sidebar flickers on resize"),
   )!;
+
   const name = row.getAttribute("aria-label") ?? row.textContent ?? "";
   expect(name).not.toContain("https://");
   expect(name).toMatch(/issue/i);
   expect(name).toContain("#123");
   expect(name).toContain("Sidebar flickers on resize");
+
   const exposedKeys = [...screen.container.querySelectorAll("span")].filter(
     (span) =>
       span.textContent?.trim() === "#123" &&
       span.closest("a") === null &&
       span.closest('[aria-hidden="true"]') === null,
   );
+
   expect(exposedKeys).toHaveLength(0);
   const externalClick = new MouseEvent("click", { bubbles: true, cancelable: true });
   await act(async () => {
@@ -463,6 +508,7 @@ it("names the first linked issue and reveals more issues on demand", async () =>
 
 it("keeps Ready pending when refreshed detail becomes mergeable before the action settles", async () => {
   await using screen = await setup();
+
   const row = () => (
     <ThreadDetailsPrRow
       environmentId={EnvironmentId.make("environment")}
@@ -474,10 +520,13 @@ it("keeps Ready pending when refreshed detail becomes mergeable before the actio
       onOpen={vi.fn()}
     />
   );
+
   let finish!: (result: { _tag: "Success"; value: undefined }) => void;
+
   const result = new Promise<{ _tag: "Success"; value: undefined }>((resolve) => {
     finish = resolve;
   });
+
   state.perform.mockReturnValueOnce(result);
   state.isDraft = true;
   await screen.rerender(row());
@@ -498,7 +547,7 @@ it("keeps Ready pending when refreshed detail becomes mergeable before the actio
   await screen.rerender(row());
   await expect.element(screen.getByRole("button", { name: "Marking..." })).toBeDisabled();
   await act(async () => {
-    finish({ _tag: "Success", value: undefined });
+    finish(AsyncResult.success(undefined));
     await result;
   });
   await expect.element(screen.getByRole("button", { name: "Merge", exact: true })).toBeEnabled();

@@ -10,6 +10,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { dropResumableFamilies, runMigrateDevDb } from "./migrate-dev-db.ts";
+import { Predicate } from "effect";
 
 const withDatabase = <A, E, R>(
   databasePath: string,
@@ -47,6 +48,7 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
           runOnSettle: true,
         },
       ]);
+
       yield* sql`INSERT INTO projection_projects
         (project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at)
         VALUES
@@ -55,8 +57,10 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
 
       const forkPayload =
         '{"lineage":{"parentThreadId":"stopped-thread","relationshipToParent":"fork","rootThreadId":"stopped-thread"}}';
+
       const subagentPayload =
         '{"lineage":{"parentThreadId":"subagent-parent","relationshipToParent":"subagent","rootThreadId":"subagent-parent"},"forkedFrom":{"type":"node","nodeId":"node-1"}}';
+
       const watchedPayload = JSON.stringify({
         pullRequests: [
           {
@@ -82,6 +86,7 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
           },
         ],
       });
+
       const threads = [
         ["stopped-thread", "project-kept", "completed", watchedPayload, "2026-08-01"],
         ["fork-thread", "project-kept", "completed", forkPayload, "2026-08-02"],
@@ -107,6 +112,7 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
         // Finished, but startup recovery would deliver its unread steer and start a turn.
         ["steer-thread", "project-kept", "completed", "{}", "2026-08-09"],
       ] as const;
+
       for (const [threadId, projectId, runStatus, payload, updatedAt] of threads) {
         yield* sql`INSERT INTO orchestration_v2_projection_threads
           (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
@@ -118,6 +124,7 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
           (event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at, actor_kind, payload_json, metadata_json, application_event_version)
           VALUES (${`event-${threadId}`}, 'thread', ${threadId}, 0, 'thread.created', '2026-08-01', 'user', '{}', '{}', 2)`;
       }
+
       yield* sql`INSERT INTO orchestration_v2_projection_turn_items
         (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
         VALUES ('steer-item', 'steer-thread', 'run-steer-thread', 2, 'user_message', 'pending',
@@ -150,9 +157,11 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
         VALUES ('delivery-1', 'task-1', 'key-1', 1900000000000, '{}', '{}', '[]')`;
       yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, issued_at, expires_at)
         VALUES ('session-1', 'user', '[]', 'pairing', '2026-08-01', '2027-08-01')`;
+
       if (toMigrationInclusive === undefined) yield* insertPeerLink(sql);
     }),
   );
+
   return databasePath;
 });
 
@@ -171,23 +180,30 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
       );
 
       assert.equal(result.databasePath, path.join(destDir, "userdata", "statev2.sqlite"));
+
       const kept = yield* withDatabase(
         result.databasePath,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+
           const threads = yield* sql<{ thread_id: string }>`
             SELECT thread_id FROM orchestration_v2_projection_threads ORDER BY thread_id`;
+
           const events = yield* sql<{ stream_id: string }>`
             SELECT stream_id FROM orchestration_events ORDER BY stream_id`;
+
           const sessions = yield* sql<{ provider_session_id: string }>`
             SELECT provider_session_id FROM orchestration_v2_projection_provider_sessions`;
+
           const [pullRequest] = yield* sql<{ url: string | null; watch: string | null }>`
             SELECT
               json_extract(payload_json, '$.pullRequests[0].url') AS url,
               json_extract(payload_json, '$.pullRequests[0].watch') AS watch
             FROM orchestration_v2_projection_threads WHERE thread_id = 'stopped-thread'`;
+
           const [project] = yield* sql<{ scripts_json: string }>`
             SELECT scripts_json FROM projection_projects WHERE project_id = 'project-kept'`;
+
           const [leftovers] = yield* sql<{
             auth: number;
             tasks: number;
@@ -202,9 +218,11 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
                 (SELECT COUNT(*) FROM scheduled_task_webhook_pending) AS webhooks,
               (SELECT COUNT(*) FROM orchestration_v2_projection_context_transfers) AS transfers,
               (SELECT COUNT(*) FROM peer_environment_links) AS links`;
+
           return { threads, events, sessions, pullRequest, project, leftovers };
         }),
       );
+
       assert.deepStrictEqual(
         kept.threads.map((row) => row.thread_id),
         ["fork-thread", "settled-thread", "stopped-thread"],
@@ -260,10 +278,12 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
       const database = yield* createFixtureSource(dir);
 
       assert.equal(yield* dropResumableFamilies(database, { sharedHome }), 4);
+
       const { threads, sessions } = yield* withDatabase(
         database,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+
           return {
             threads: yield* sql<{ thread_id: string }>`
               SELECT thread_id FROM orchestration_v2_projection_threads ORDER BY thread_id`,
@@ -272,6 +292,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
           };
         }),
       );
+
       assert.deepStrictEqual(
         threads.map((row) => row.thread_id),
         [
@@ -311,15 +332,19 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         const refused = yield* Effect.flip(dropResumableFamilies(link, { sharedHome }));
         assert.equal(refused._tag, "MigrateDevDbSharedHomeError", link);
       }
+
       const threads = yield* withDatabase(
         live,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+
           const [row] = yield* sql<{ n: number }>`
             SELECT COUNT(*) AS n FROM orchestration_v2_projection_threads`;
+
           return Number(row?.n ?? 0);
         }),
       );
+
       assert.equal(threads, 10, "the shared database is untouched");
     }),
   );
@@ -330,10 +355,12 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
       const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-slice-" });
       const destDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-slice-dest-" });
       const source = yield* createFixtureSource(sourceDir);
+
       const [sourceSequence] = yield* withDatabase(
         source,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+
           return yield* sql<{ seq: number }>`
             SELECT seq FROM sqlite_sequence WHERE name = 'orchestration_events'`;
         }),
@@ -348,16 +375,20 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         result.databasePath,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+
           const [archivedRows] = yield* sql<{ count: number }>`
             SELECT
               (SELECT COUNT(*) FROM orchestration_v2_projection_runs WHERE thread_id = 'archived-thread')
               + (SELECT COUNT(*) FROM orchestration_events WHERE stream_id = 'archived-thread')
               AS count`;
+
           const [sequence] = yield* sql<{ seq: number }>`
             SELECT seq FROM sqlite_sequence WHERE name = 'orchestration_events'`;
+
           return { archivedRows: archivedRows?.count, sequence: sequence?.seq };
         }),
       );
+
       assert.equal(copied.archivedRows, 0);
       assert.equal(copied.sequence, sourceSequence?.seq);
     }),
@@ -375,14 +406,17 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         { baseDir: destDir, source, projects: 5, threadsPerProject: 1 },
         { sharedHome: sourceDir },
       );
+
       const threads = yield* withDatabase(
         result.databasePath,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+
           return yield* sql<{ thread_id: string }>`
             SELECT thread_id FROM orchestration_v2_projection_threads`;
         }),
       );
+
       assert.deepStrictEqual(
         threads.map((row) => row.thread_id),
         ["settled-thread"],
@@ -405,6 +439,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         { baseDir: destDir, source, projects: 5, threadsPerProject: 10 },
         { sharedHome: sourceDir },
       );
+
       assert.include(result.executedMigrations, "55_OrchestrationV2");
     }),
   );
@@ -419,9 +454,11 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-v1-data-" });
+
       const destDir = yield* fs.makeTempDirectoryScoped({
         prefix: "migrate-dev-db-v1-data-dest-",
       });
+
       const stateDir = path.join(sourceDir, "userdata");
       const source = path.join(stateDir, "statev2.sqlite");
       yield* fs.makeDirectory(stateDir, { recursive: true });
@@ -437,6 +474,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
             (thread_id, project_id, title, model_selection_json, runtime_mode, created_at, updated_at)
             VALUES ('thread-legacy', 'project-legacy', 'Legacy thread',
               '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', '2026-08-01', '2026-08-01')`;
+
           if (migrateToLatest) yield* runMigrations();
         }),
       );
@@ -457,6 +495,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
             { baseDir: destDir, source, projects: 5, threadsPerProject: 10 },
             { sharedHome: sourceDir },
           ).pipe(Effect.flip);
+
           assert.equal(error._tag, "MigrateDevDbLegacySourceError");
           assert.deepStrictEqual(yield* fs.readFile(`${destination}-wal`), walBefore);
         }),
@@ -483,14 +522,17 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         { baseDir: destDir, source, projects: 5, threadsPerProject: 2 },
         { sharedHome: sourceDir },
       );
+
       const threads = yield* withDatabase(
         result.databasePath,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+
           return yield* sql<{ thread_id: string }>`
             SELECT thread_id FROM orchestration_v2_projection_threads ORDER BY thread_id`;
         }),
       );
+
       assert.deepStrictEqual(
         threads.map((row) => row.thread_id),
         ["fork-thread", "settled-thread", "stopped-thread"],
@@ -521,11 +563,14 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         { baseDir: destDir, source, projects: 5, threadsPerProject: 2 },
         { sharedHome: sourceDir },
       ).pipe(Effect.flip);
+
       assert.equal(error._tag, "MigrateDevDbPhaseError");
-      if (error._tag === "MigrateDevDbPhaseError") {
+
+      if (Predicate.isTagged(error, "MigrateDevDbPhaseError")) {
         assert.equal(error.phase, "migrate");
         assert.include(String(error.cause), "60_ThreadSnapshotWindowIndexes");
       }
+
       assert.deepStrictEqual(yield* fs.readFile(source), sourceBefore);
       assert.deepStrictEqual(yield* fs.readFile(destination), destinationBefore);
     }),
@@ -571,16 +616,20 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         result.databasePath,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+
           const threads = yield* sql<{ thread_id: string }>`
             SELECT thread_id FROM orchestration_v2_projection_threads ORDER BY thread_id`;
+
           const schema = yield* sql<{ name: string }>`
             SELECT name FROM sqlite_master WHERE name IN (
               'orchestration_v2_projection_turn_items_stop_request_idx',
               'orchestration_v2_message_search')
             ORDER BY name`;
+
           return { threads, schema };
         }),
       );
+
       assert.deepStrictEqual(
         imported.threads.map((row) => row.thread_id),
         ["fork-thread", "settled-thread", "stopped-thread"],
@@ -613,8 +662,10 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         { baseDir: destDir, source, projects: 5, threadsPerProject: 10 },
         { sharedHome: sourceDir },
       ).pipe(Effect.flip);
+
       assert.equal(error._tag, "MigrateDevDbServerRunningError");
-      if (error._tag === "MigrateDevDbServerRunningError") {
+
+      if (Predicate.isTagged(error, "MigrateDevDbServerRunningError")) {
         assert.equal(error.pid, process.pid);
       }
     }),
@@ -634,6 +685,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         { baseDir: destDir, source: leftoverSnapshot, projects: 5, threadsPerProject: 10 },
         { sharedHome: sharedDir },
       ).pipe(Effect.flip);
+
       assert.equal(error._tag, "MigrateDevDbSourceIsDestinationError");
       assert.equal(yield* fs.exists(leftoverSnapshot), true);
     }),
@@ -649,6 +701,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         { baseDir: sourceDir, source, projects: 5, threadsPerProject: 10 },
         { sharedHome: sourceDir },
       ).pipe(Effect.flip);
+
       assert.equal(error._tag, "MigrateDevDbSharedHomeError");
     }),
   );

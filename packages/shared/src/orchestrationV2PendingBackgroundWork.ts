@@ -9,6 +9,7 @@ import type {
 } from "@t3tools/contracts";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
+import type * as Types from "effect/Types";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
 
@@ -60,6 +61,7 @@ export function deriveBlockedOnThreadWait(input: {
 }): boolean {
   if (input.activeRun?.status !== "running") return false;
   let hasWait = false;
+
   for (const item of input.turnItems) {
     if (
       item.runId !== input.activeRun.id ||
@@ -70,20 +72,20 @@ export function deriveBlockedOnThreadWait(input: {
     ) {
       continue;
     }
+
     if (item.type !== "dynamic_tool") return false;
     const tool = resolveT3McpToolId(item.toolName);
+
     if (
       tool !== "t3_thread_wait" &&
-      !(
-        tool === "delegate_task" &&
-        Predicate.isObject(item.input) &&
-        Reflect.get(item.input, "mode") === "wait"
-      )
+      !(tool === "delegate_task" && Predicate.isObject(item.input) && item.input.mode === "wait")
     ) {
       return false;
     }
+
     hasWait = true;
   }
+
   return hasWait;
 }
 
@@ -177,34 +179,43 @@ function isLatestRunSettledForBackgroundWait(
   if (latestRun === undefined || latestRun === null) {
     return false;
   }
+
   return SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(latestRun.status);
 }
 
-function isPersistentDynamicToolInput(input: unknown): boolean {
-  if (input === null || typeof input !== "object" || Array.isArray(input)) {
+function hasPersistentDynamicToolInput(item: PendingBackgroundWorkTurnItem): boolean {
+  if (!Predicate.isObject(item.input)) {
     return false;
   }
-  return Reflect.get(input, "persistent") === true;
+
+  return item.input.persistent === true;
 }
 
 function descriptionFromTurnItem(item: PendingBackgroundWorkTurnItem): string | undefined {
-  if (typeof item.title === "string" && item.title.trim().length > 0) {
+  if (Predicate.isString(item.title) && item.title.trim().length > 0) {
     return item.title.trim();
   }
-  if (item.type === "command_execution" && typeof item.input === "string") {
+
+  if (item.type === "command_execution" && Predicate.isString(item.input)) {
     const command = item.input.trim();
+
     return command.length > 0 ? command : undefined;
   }
+
   if (item.type === "dynamic_tool") {
-    const toolName = Reflect.get(item, "toolName");
-    if (typeof toolName === "string" && toolName.trim().length > 0) {
+    const toolName = Predicate.hasProperty(item, "toolName") ? item.toolName : undefined;
+
+    if (Predicate.isString(toolName) && toolName.trim().length > 0) {
       return toolName.trim();
     }
   }
-  if (item.type === "subagent" && typeof item.prompt === "string") {
+
+  if (item.type === "subagent" && Predicate.isString(item.prompt)) {
     const prompt = item.prompt.trim();
+
     return prompt.length > 0 ? prompt : undefined;
   }
+
   return undefined;
 }
 
@@ -213,17 +224,21 @@ function pendingTaskFromTurnItem(
   item: PendingBackgroundWorkTurnItem,
 ): PendingBackgroundWorkTask {
   const description = descriptionFromTurnItem(item);
-  const named = { taskId, ...(description === undefined ? {} : { description }) };
+  const named = description === undefined ? { taskId } : { taskId, description };
+
   switch (item.type) {
-    case "subagent":
-      return {
-        ...named,
-        kind: "subagent",
-        ...(item.owningProviderInstanceId === undefined
-          ? {}
-          : { providerInstanceId: item.owningProviderInstanceId }),
-        ...(item.childThreadId == null ? {} : { childThreadId: item.childThreadId }),
-      };
+    case "subagent": {
+      const task: Types.Mutable<PendingBackgroundWorkTask> = { ...named, kind: "subagent" };
+
+      if (item.owningProviderInstanceId !== undefined) {
+        task.providerInstanceId = item.owningProviderInstanceId;
+      }
+
+      if (item.childThreadId != null) task.childThreadId = item.childThreadId;
+
+      return task;
+    }
+
     case "command_execution":
       return { ...named, kind: item.monitor === true ? "monitor" : "command" };
     default:
@@ -233,9 +248,11 @@ function pendingTaskFromTurnItem(
 
 function nativeTaskIdFromTurnItem(item: PendingBackgroundWorkTurnItem): string {
   const nativeId = item.nativeItemRef?.nativeId;
-  if (typeof nativeId === "string" && nativeId.length > 0) {
+
+  if (Predicate.isString(nativeId) && nativeId.length > 0) {
     return nativeId;
   }
+
   return String(item.id);
 }
 
@@ -247,11 +264,12 @@ export function pendingBackgroundTurnItems<Item extends PendingBackgroundWorkTur
   const rolledBackRunIds = new Set(
     (input.runs ?? []).filter((run) => run.status === "rolled_back").map((run) => String(run.id)),
   );
+
   return input.turnItems.filter(
     (item) =>
       BACKGROUND_TURN_ITEM_TYPES.has(item.type) &&
       isOrchestrationV2WorkActive(item.status) &&
-      !(item.type === "dynamic_tool" && isPersistentDynamicToolInput(item.input)) &&
+      !(item.type === "dynamic_tool" && hasPersistentDynamicToolInput(item)) &&
       (item.runId === undefined ||
         item.runId === null ||
         !rolledBackRunIds.has(String(item.runId))),
@@ -274,12 +292,15 @@ export function derivePendingBackgroundWork(input: {
       (run) => run.status === "preparing" || run.status === "starting" || run.status === "running",
     ) ??
     false;
+
   if (hasActiveRun) {
     return [];
   }
+
   if (input.latestRun == null) {
     return pullRequestWatchTasks(input.pullRequests);
   }
+
   if (!isLatestRunSettledForBackgroundWait(input.latestRun)) {
     return [];
   }
@@ -296,20 +317,25 @@ export function derivePendingBackgroundWork(input: {
       if (task.taskId.length === 0 || byTaskId.has(task.taskId)) {
         continue;
       }
+
       const { description: rawDescription, ...named } = task;
       const description = rawDescription?.trim();
-      byTaskId.set(task.taskId, {
-        ...named,
-        ...(task.kind === "subagent"
-          ? { providerInstanceId: providerThread.providerInstanceId }
-          : {}),
-        ...(description === undefined || description.length === 0 ? {} : { description }),
-      });
+
+      const described =
+        description === undefined || description.length === 0 ? named : { ...named, description };
+
+      byTaskId.set(
+        task.taskId,
+        task.kind === "subagent"
+          ? { ...described, kind: task.kind, providerInstanceId: providerThread.providerInstanceId }
+          : described,
+      );
     }
   }
 
   for (const item of pendingBackgroundTurnItems(input)) {
     const taskId = nativeTaskIdFromTurnItem(item);
+
     if (byTaskId.has(taskId)) {
       continue;
     }
@@ -321,10 +347,13 @@ export function derivePendingBackgroundWork(input: {
 
   // Follow-up tasks can share a child thread; the pending list counts agents, not messages.
   const childThreadIds = new Set<ThreadId>();
+
   return Array.from(byTaskId.values()).filter((task) => {
     if (task.kind !== "subagent" || task.childThreadId == null) return true;
+
     if (childThreadIds.has(task.childThreadId)) return false;
     childThreadIds.add(task.childThreadId);
+
     return true;
   });
 }
@@ -332,25 +361,30 @@ export function derivePendingBackgroundWork(input: {
 function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
 ): Array<PendingBackgroundWorkTask> {
-  return (pullRequests ?? []).flatMap((link) =>
-    link.watch === undefined || link.source === "stack-dismissed"
-      ? []
-      : [
-          {
-            // Links store their normalized identity, and this id only has to be unique within the
-            // thread, so it reads those fields instead of parsing the URL.
-            taskId: `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`,
-            description: `Watching pull request #${link.number}`,
-            kind: "monitor" as const,
-            // Once every check finished, a person moves the PR next: the watch stays on but holds
-            // nothing, unless the agent said it acts on the PR itself. A merged PR's watch holds
-            // until its read wakes the agent, so settling on merge waits.
-            ...(link.watch.checksPending === false &&
-            link.watch.until !== "merged" &&
-            link.snapshot?.state !== "merged"
-              ? {}
-              : { awaited: true as const }),
-          },
-        ],
-  );
+  return (pullRequests ?? []).flatMap((link) => {
+    if (link.watch === undefined || link.source === "stack-dismissed") return [];
+
+    const task: Types.Mutable<PendingBackgroundWorkTask> = {
+      // Links store their normalized identity, and this id only has to be unique within the
+      // thread, so it reads those fields instead of parsing the URL.
+      taskId: `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`,
+      description: `Watching pull request #${link.number}`,
+      kind: "monitor",
+    };
+
+    // Once every check finished, a person moves the PR next: the watch stays on but holds
+    // nothing, unless the agent said it acts on the PR itself. A merged PR's watch holds
+    // until its read wakes the agent, so settling on merge waits.
+    if (
+      !(
+        link.watch.checksPending === false &&
+        link.watch.until !== "merged" &&
+        link.snapshot?.state !== "merged"
+      )
+    ) {
+      task.awaited = true;
+    }
+
+    return [task];
+  });
 }

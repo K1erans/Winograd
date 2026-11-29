@@ -24,6 +24,7 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import type { Mutable } from "effect/Types";
 import { Argument, Command, Flag } from "effect/cli";
 import { HttpClient, HttpClientResponse, HttpServer, HttpServerResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -68,19 +69,24 @@ import {
   runAbRounds,
   watchMachine,
 } from "../core/run.ts";
+import { Predicate } from "effect";
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
 const decodeJson = <S extends Schema.Top>(schema: S) =>
   Schema.decodeUnknownEffect(Schema.fromJsonString(schema));
+
 const encodeMetrics = Schema.encodeEffect(fromJsonStringPretty(ClientMetrics));
 const JsonObject = Schema.Record(Schema.String, Schema.Unknown);
 const decodeObject = Schema.decodeUnknownEffect(JsonObject);
 const decodeSettings = decodeJson(JsonObject);
 const decodeLaunched = decodeJson(Schema.Struct({ threadId: Schema.String }));
+
 const decodeThreadShown = decodeJson(
   Schema.Struct({ thread: Schema.Struct({ status: Schema.String }) }),
 );
+
 const decodeTrace = decodeJson(Trace);
 const decodeMetrics = decodeJson(ClientMetrics);
 const decodeFloors = decodeJson(Floors);
@@ -89,6 +95,7 @@ const encodeFloors = Schema.encodeEffect(fromJsonStringPretty(Floors));
 /** The harness's own replay agent, so an older checkout still plays the bench recordings. */
 const REPLAY_AGENT = new URL("../../../apps/server/scripts/dev-replay-agent.ts", import.meta.url);
 const VIEWPORT = { width: 1512, height: 900 };
+
 /** How long a switch is watched: probes read the frames and long frames in this window. */
 const SETTLE_MS = 1_600;
 const IDLE_SECONDS = 10;
@@ -111,12 +118,14 @@ const serveFixturePage = Effect.gen(function* () {
   const context = yield* Layer.build(
     NodeHttpServer.layer(() => NodeHttp.createServer(), { port: 0, host: "127.0.0.1" }),
   );
+
   return yield* Effect.gen(function* () {
     yield* HttpServer.serveEffect(
       Effect.succeed(HttpServerResponse.text(FIXTURE_PAGE, { contentType: "text/html" })),
     );
     const { address } = yield* HttpServer.HttpServer;
-    return `http://127.0.0.1:${address._tag === "UnixPathAddress" ? 0 : address.port}/`;
+
+    return `http://127.0.0.1:${Predicate.isTagged(address, "UnixPathAddress") ? 0 : address.port}/`;
   }).pipe(Effect.provide(context));
 });
 
@@ -127,6 +136,7 @@ const buildWeb = Effect.fn("clientMetrics.buildWeb")(function* (checkout: string
   const environment = yield* HostProcess.Environment;
   const web = path.join(checkout, "apps/web");
   yield* Console.error(`building ${web} for production...`);
+
   const env = Object.fromEntries(
     Object.entries(environment).filter(
       (entry): entry is [string, string] =>
@@ -134,7 +144,9 @@ const buildWeb = Effect.fn("clientMetrics.buildWeb")(function* (checkout: string
         !["T3CODE_WEB_SOURCEMAP", "VITE_HTTP_URL", "VITE_WS_URL"].includes(entry[0]),
     ),
   );
+
   yield* run("vp", minify ? ["build"] : ["build", "--minify", "false"], { cwd: web, env });
+
   if (!(yield* fs.exists(path.join(web, "dist/index.html")))) {
     return yield* new MetricsError({ message: `${web}/dist has no index.html after the build` });
   }
@@ -147,8 +159,10 @@ const isMinified = Effect.fn("clientMetrics.isMinified")(function* (checkout: st
   const dist = path.join(checkout, "apps/web/dist");
   const html = yield* fs.readFileString(path.join(dist, "index.html"));
   const entry = /<script[^>]+src="\/?([^"]+\.js)"/.exec(html)?.[1];
+
   if (entry === undefined) return null;
   const source = yield* fs.readFileString(path.join(dist, entry));
+
   return source.length / Math.max(1, source.split("\n").length) > 400;
 });
 
@@ -216,15 +230,18 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
   const author = ["-c", "user.email=bench@t3.codes", "-c", "user.name=bench"];
   yield* fs.makeDirectory(path.join(project, "src"), { recursive: true });
   yield* fs.writeFileString(path.join(project, "README.md"), "# bench\n");
+
   for (let index = 0; index < DIFF_FILES; index++) {
     yield* fs.writeFileString(
       path.join(project, `src/module${index}.ts`),
       sourceFile(index, "before"),
     );
   }
+
   yield* git(["-c", "init.defaultRefFormat=files", "init", "-q", "-b", "main"]);
   yield* git(["add", "."]);
   yield* git([...author, "commit", "-qm", "init"]);
+
   // The feature branch commits these, so its diff against main is the Diff case's weight.
   for (let index = 0; index < DIFF_FILES; index++) {
     yield* fs.writeFileString(
@@ -232,10 +249,12 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
       sourceFile(index, "after"),
     );
   }
+
   yield* forge.setupProject(project);
 
   const dropped = new Set(["T3CODE_HOME", "XDG_CONFIG_HOME", "VITE_HTTP_URL", "VITE_WS_URL"]);
-  const env: Record<string, string> = {
+
+  const env = {
     ...Object.fromEntries(
       Object.entries(hostEnvironment).filter(
         (entry): entry is [string, string] => entry[1] !== undefined && !dropped.has(entry[0]),
@@ -252,8 +271,10 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
     // The fake GitHub's proxy only tunnels its host; the Browser case's headless shell downloads direct.
     NO_PROXY: `${forge.env.NO_PROXY},storage.googleapis.com`,
     no_proxy: `${forge.env.no_proxy},storage.googleapis.com`,
-  };
+  } satisfies Record<string, string>;
+
   const port = yield* freePort;
+
   const child = yield* spawner.spawn(
     ChildProcess.make(
       node,
@@ -269,6 +290,7 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
       },
     ),
   );
+
   const pid = Number(child.pid);
   const stderr = yield* Ref.make("");
   yield* child.stderr.pipe(
@@ -285,6 +307,7 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
         .kill({ killSignal: "SIGTERM", forceKillAfter: Duration.seconds(10) })
         .pipe(Effect.timeout(Duration.seconds(15)), Effect.ignore);
       yield* child.exitCode.pipe(Effect.timeout(Duration.seconds(10)), Effect.ignore);
+
       if (spawned.length > 0) yield* output("kill", ["-9", ...spawned.map(String)]);
     }).pipe(Effect.ignore),
   );
@@ -299,6 +322,7 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
         const log = path.join(root, "server-stderr.log");
         const text = yield* Ref.get(stderr);
         yield* fs.writeFileString(log, text).pipe(Effect.ignore);
+
         return yield* new MetricsError({
           message: `server never served the web app; its last ${text.length} characters of stderr are in ${log}`,
           cause,
@@ -318,6 +342,7 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
       env,
       allowExit,
     }).pipe(Effect.mapError((error) => new MetricsError({ message: error.message, cause: error })));
+
   const threadIdOf = (stdout: string) =>
     decodeLaunched(stdout).pipe(
       Effect.map(({ threadId }) => threadId),
@@ -329,7 +354,9 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
           }),
       ),
     );
+
   yield* cli(["project", "add", project]);
+
   const thread = Effect.fn("clientMetrics.seedThread")(function* (
     title: string,
     model: string,
@@ -353,13 +380,18 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
       ],
       [0, 2],
     );
+
     const threadId = yield* threadIdOf(started.stdout);
+
     for (let turn = 1; turn < turns; turn++) {
       yield* cli(["thread", "send", threadId, `Turn ${turn + 1}`, "--wait", "--json"], [0, 2]);
     }
+
     return threadId;
   });
+
   yield* Console.error("seeding threads through the CLI...");
+
   const plan: ReadonlyArray<readonly [ThreadName, string, number]> = [
     ["hub", "multi-turn", 1],
     ["surfaces", "multi-turn", 1],
@@ -372,12 +404,14 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
     ["browser", "bench-heavy", 3],
     ["device", "bench-heavy", 3],
   ];
+
   const ids = yield* Effect.forEach(
     plan,
     ([name, model, turns]) =>
       Effect.map(thread(`Bench ${name}`, model, turns), (id) => [name, id] as const),
     { concurrency: 4 },
   );
+
   // Its one turn streams for many minutes, so it is still working while every case is measured.
   const working = yield* cli([
     "thread",
@@ -392,19 +426,25 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
     "bench-stream",
     "--json",
   ]).pipe(Effect.flatMap(({ stdout }) => threadIdOf(stdout)));
+
+  // SAFETY: plan names every ThreadName except "working", which is added here.
   const threads = Object.fromEntries([...ids, ["working", working]]) as Record<ThreadName, string>;
+
   // Its output carries a pairing token, so errors name only its exit and length.
   const pair = yield* cli(["pair", "--label", "client-metrics"]).pipe(
     Effect.mapError(
       (error) => new MetricsError({ message: "pair failed", cause: error.cause ?? error }),
     ),
   );
+
   const pairingUrl = /https?:\/\/\S+\/pair#token=\S+/.exec(pair.stdout)?.[0];
+
   if (!pairingUrl) {
     return yield* new MetricsError({
       message: `pair exited ${pair.exitCode} without a pairing URL (${pair.stdout.length} characters of output)`,
     });
   }
+
   const environmentId = yield* http.get(`${origin}/.well-known/t3/environment`).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
     Effect.flatMap(
@@ -413,6 +453,7 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
     Effect.map(({ environmentId }) => environmentId),
     Effect.mapError((error) => new MetricsError({ message: `environment id: ${error}` })),
   );
+
   const seeded: Seeded = {
     origin,
     environmentId,
@@ -428,6 +469,7 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     ),
   };
+
   return seeded;
 });
 
@@ -548,16 +590,19 @@ const READ_SWITCH = `(() => {
     },
   };
 })()`;
+
 const SwitchReading = Schema.Struct({
   paintMs: Schema.NullOr(Schema.Number),
   contentMs: Schema.NullOr(Schema.Number),
   firstFrameContent: Schema.Boolean,
   loafMs: Schema.Number,
 });
+
 const SwitchRead = Schema.Union([
   Schema.Struct({ clicked: Schema.Literal(false), at: Schema.String }),
   Schema.Struct({ clicked: Schema.Literal(true), at: Schema.String, reading: SwitchReading }),
 ]);
+
 const StepReading = Schema.Struct({
   paintMs: Schema.NullOr(Schema.Number),
   loafMs: Schema.Number,
@@ -568,7 +613,7 @@ const evaluate = <S extends Schema.Top>(page: Page, script: string, schema: S) =
   browserPromise("page script", () => page.evaluate(script)).pipe(
     Effect.flatMap((value) => Schema.decodeUnknownEffect(schema)(value)),
     Effect.mapError((error) =>
-      error._tag === "MetricsError" ? error : new MetricsError({ message: `${error}` }),
+      Predicate.isTagged(error, "MetricsError") ? error : new MetricsError({ message: `${error}` }),
     ),
   );
 
@@ -579,6 +624,7 @@ const memoryAfterGc = Effect.fn("clientMetrics.memory")(function* (page: Page, c
   });
   const heap = yield* evaluate(page, "performance.memory.usedJSHeapSize", Schema.Number);
   const counters = yield* browserPromise("DOM counters", () => cdp.send("Memory.getDOMCounters"));
+
   return {
     heapMB: Math.round(heap / 1e5) / 10,
     domNodes: counters.nodes,
@@ -590,13 +636,16 @@ const idleCpu = Effect.fn("clientMetrics.idleCpu")(function* (cdp: CDPSession, l
   const read = browserPromise("performance metrics", () => cdp.send("Performance.getMetrics")).pipe(
     Effect.map(({ metrics }) => new Map(metrics.map(({ name, value }) => [name, value]))),
   );
+
   const startedAt = yield* nowMs;
   const before = yield* read;
   yield* Effect.sleep(Duration.seconds(IDLE_SECONDS));
   const after = yield* read;
   const seconds = ((yield* nowMs) - startedAt) / 1_000;
+
   const pct = (name: string) =>
     Math.round((((after.get(name) ?? 0) - (before.get(name) ?? 0)) / seconds) * 1_000) / 10;
+
   const idle: Idle = {
     label,
     seconds: Math.round(seconds * 10) / 10,
@@ -605,6 +654,7 @@ const idleCpu = Effect.fn("clientMetrics.idleCpu")(function* (cdp: CDPSession, l
     stylePct: pct("RecalcStyleDuration"),
     layoutPct: pct("LayoutDuration"),
   };
+
   return idle;
 });
 
@@ -649,6 +699,7 @@ const stopRenders = Effect.fn("clientMetrics.stopRenders")(function* (
   if (h.renders === undefined) return undefined;
   const reading = yield* evaluate(h.page, "window.__clientMetricsRenders.stop()", ProbeReading);
   h.probeLog.push({ label, round, ...reading });
+
   return rendersOf(reading);
 });
 
@@ -672,6 +723,7 @@ const clickRow = Effect.fn("clientMetrics.clickRow")(function* (
     row.scrollIntoViewIfNeeded({ timeout: 10_000 }),
   );
   const box = yield* browserPromise("row box", () => row.boundingBox());
+
   if (box === null) return yield* new MetricsError({ message: `sidebar row ${name} is hidden` });
   const x = box.x + box.width / 2;
   const y = box.y + Math.min(box.height / 2, 14);
@@ -680,41 +732,58 @@ const clickRow = Effect.fn("clientMetrics.clickRow")(function* (
     await page.mouse.move(x, y, { steps: 4 });
   });
   yield* Effect.sleep(Duration.millis(350));
+
   if (mode.kind === "trace") yield* mark(page, `switch:${name}`);
+
   if (mode.kind === "measure") {
     yield* browserPromise("watch", () =>
       page.evaluate(`window.__clientMetrics.watch(location.pathname)`),
     );
     yield* startRenders(h);
   }
+
   yield* browserPromise("press", async () => {
     await page.mouse.down();
     await page.waitForTimeout(80);
     await page.mouse.up();
   });
   yield* Effect.sleep(Duration.millis(SETTLE_MS));
+
   if (mode.kind === "trace") yield* mark(page, END_LABEL);
+
   if (mode.kind !== "measure") return undefined;
   const read = yield* evaluate(page, READ_SWITCH, SwitchRead);
+
   // A switch that never happened fails the run rather than recording a sample under its name.
   if (!read.clicked) {
     return yield* new MetricsError({ message: `switch to ${name}: the page saw no click` });
   }
+
   if (!isThreadPath(read.at, h.seeded.threads[name])) {
     return yield* new MetricsError({
       message: `switch to ${name}: the click left the page at ${read.at}`,
     });
   }
+
   const renders = yield* stopRenders(h, `switch:${name}`, mode.round);
-  return { ...read.reading, ...(renders === undefined ? {} : { renders }) };
+
+  const reading: Mutable<typeof read.reading & { renders?: NonNullable<typeof renders> }> = {
+    ...read.reading,
+  };
+
+  if (renders !== undefined) reading.renders = renders;
+
+  return reading;
 });
 
 const onThread = Effect.fn("clientMetrics.onThread")(function* (h: Harness, name: ThreadName) {
   const at = evaluate(h.page, "location.pathname", Schema.String);
   const opened = (path: string) => isThreadPath(path, h.seeded.threads[name]);
+
   if (opened(yield* at)) return;
   yield* clickRow(h, name, { kind: "plain" });
   const now = yield* at;
+
   if (!opened(now)) {
     return yield* new MetricsError({ message: `opening ${name} left the page at ${now}` });
   }
@@ -724,20 +793,22 @@ const onThread = Effect.fn("clientMetrics.onThread")(function* (h: Harness, name
  * One step of an interaction: `act` sends the input, then the page settles for `settleMs`. A
  * measured step records its slowest input-to-paint, LoAF, missed frames and renders.
  */
-const runStep = Effect.fn("clientMetrics.step")(function* (
+const runStep = Effect.fn("clientMetrics.step")(function* <A>(
   h: Harness,
   mode: Mode,
   steps: Step[],
   name: InteractionCase,
   step: string,
-  act: () => Promise<unknown>,
+  act: () => Promise<A>,
   settleMs: number,
 ) {
   if (mode.kind === "trace") yield* mark(h.page, `${name}:${step}`);
+
   if (mode.kind === "measure") {
     yield* browserPromise("begin step", () => h.page.evaluate("window.__clientMetrics.begin()"));
     yield* startRenders(h);
   }
+
   yield* browserPromise(`${name} ${step}`, act).pipe(
     Effect.tapError(() =>
       mode.kind !== "measure"
@@ -750,17 +821,14 @@ const runStep = Effect.fn("clientMetrics.step")(function* (
     ),
   );
   yield* Effect.sleep(Duration.millis(settleMs));
+
   if (mode.kind === "trace") yield* mark(h.page, END_LABEL);
+
   if (mode.kind !== "measure") return;
   const reading = yield* evaluate(h.page, "window.__clientMetrics.end()", StepReading);
   const renders = yield* stopRenders(h, `${name}:${step}`, mode.round);
-  steps.push({
-    case: name,
-    step,
-    round: mode.round,
-    ...reading,
-    ...(renders === undefined ? {} : { renders }),
-  });
+  const measuredStep = { case: name, step, round: mode.round, ...reading };
+  steps.push(renders === undefined ? measuredStep : { ...measuredStep, renders });
 });
 
 /** Fails with a readable message unless `selector` shows up. */
@@ -777,9 +845,11 @@ const typeInComposer = (name: InteractionCase): Driver =>
   Effect.fn("clientMetrics.type")(function* (h: Harness, mode: Mode, steps: Step[]) {
     const composer = h.page.locator('.ProseMirror[contenteditable="true"]').first();
     yield* browserPromise("focus the composer", () => composer.click({ timeout: 10_000 }));
+
     for (const key of TYPED) {
       yield* runStep(h, mode, steps, name, "key", () => h.page.keyboard.press(key), KEY_SETTLE_MS);
     }
+
     yield* browserPromise("clear the composer", async () => {
       await h.page.keyboard.press("ControlOrMeta+a");
       await h.page.keyboard.press("Backspace");
@@ -800,15 +870,18 @@ const INTERACTIONS: Record<InteractionCase, { readonly thread: ThreadName; reado
         steps: Step[],
       ) {
         const scroller = h.page.locator(".messages-timeline-scroll").first();
+
         const toBottom = () =>
           scroller.evaluate((element) => {
             element.scrollTop = element.scrollHeight;
           });
+
         yield* browserPromise("scroll to the bottom", async () => {
           await toBottom();
           await h.page.waitForTimeout(600);
         });
         const box = yield* browserPromise("timeline box", () => scroller.boundingBox());
+
         if (box === null) return yield* new MetricsError({ message: "the timeline is hidden" });
         yield* browserPromise("pointer over the timeline", () =>
           h.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2),
@@ -850,6 +923,7 @@ const INTERACTIONS: Record<InteractionCase, { readonly thread: ThreadName; reado
           800,
         );
         yield* expectVisible(h, "the command palette input", '[role="dialog"] input');
+
         for (const key of "bench") {
           yield* runStep(
             h,
@@ -861,6 +935,7 @@ const INTERACTIONS: Record<InteractionCase, { readonly thread: ThreadName; reado
             KEY_SETTLE_MS,
           );
         }
+
         // Chat shortcuts ignore keys until the palette unmounts, closing animation included.
         yield* browserPromise("close the palette", async () => {
           await h.page.keyboard.press("Escape");
@@ -885,6 +960,7 @@ const INTERACTIONS: Record<InteractionCase, { readonly thread: ThreadName; reado
               hasText: new RegExp(`^${tab}$`),
             })
             .first();
+
           yield* runStep(
             h,
             mode,
@@ -913,6 +989,7 @@ const INTERACTIONS: Record<InteractionCase, { readonly thread: ThreadName; reado
               hasText: new RegExp(`^${label.replace("#", "\\#")}$`),
             })
             .first();
+
           yield* runStep(
             h,
             mode,
@@ -956,9 +1033,11 @@ const INTERACTIONS: Record<InteractionCase, { readonly thread: ThreadName; reado
           1_200,
         );
         const at = yield* evaluate(h.page, "location.pathname", Schema.String);
+
         if (!at.startsWith("/settings")) {
           return yield* new MetricsError({ message: `Settings opened ${at}` });
         }
+
         yield* runStep(
           h,
           mode,
@@ -1015,10 +1094,13 @@ const openPanel = Effect.fn("clientMetrics.openPanel")(function* (
       .getByRole("button", { name: /^Toggle right panel/ })
       .first()
       .click();
+
     const launcher = page.locator('[aria-label="Open a surface"] button', {
       hasText: new RegExp(`^${label}`),
     });
+
     await launcher.first().click({ timeout: 30_000 });
+
     if (name === "browser") {
       const address = page.getByRole("textbox", { name: "Search or enter URL" });
       // Disabled until the server's headless shell is installed; the first run downloads it.
@@ -1026,12 +1108,15 @@ const openPanel = Effect.fn("clientMetrics.openPanel")(function* (
       await address.press("Enter");
       await page.getByText("Bench fixture").first().waitFor({ timeout: 240_000 });
     }
+
     if (name === "surfaces") {
       await page.waitForTimeout(1_000);
       await page.getByRole("button", { name: "Add panel surface" }).click();
       await page.getByRole("menuitem", { name: /^Diff/ }).first().click({ timeout: 10_000 });
     }
+
     await page.waitForTimeout(3_000);
+
     if (artifacts !== undefined) {
       await page.screenshot({ path: path.join(artifacts, `${name}.png`) });
     }
@@ -1047,12 +1132,14 @@ const panelCensus = Effect.fn("clientMetrics.panelCensus")(function* (
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
   const census = yield* evaluate(h.page, DOM_CENSUS, Census);
+
   if (artifacts !== undefined) {
     yield* fs.writeFileString(
       path.join(artifacts, `${name}.census.json`),
       `${encodeJson(census)}\n`,
     );
   }
+
   return {
     case: name,
     panelNodes: census.panelNodes,
@@ -1092,13 +1179,18 @@ const loadSourceMaps = Effect.fn("clientMetrics.loadSourceMaps")(function* (
   const path = yield* Path.Path;
   const maps = new Map<string, NodeModule.SourceMap>();
   const fileOf = (url: string) => url.split("/").pop()?.split("?")[0] ?? "";
+
   for (const url of urls) {
     const file = fileOf(url);
+
     if (!file.endsWith(".js") || maps.has(file)) continue;
+
     const parsed = yield* fs
       .readFileString(path.join(assets, `${file}.map`))
       .pipe(Effect.flatMap(decodeSourceMap), Effect.option);
+
     if (Option.isNone(parsed)) continue;
+
     const payload: NodeModule.SourceMapPayload = {
       file: parsed.value.file ?? file,
       version: parsed.value.version,
@@ -1108,11 +1200,15 @@ const loadSourceMaps = Effect.fn("clientMetrics.loadSourceMaps")(function* (
       names: [...parsed.value.names],
       mappings: parsed.value.mappings,
     };
+
     maps.set(file, new NodeModule.SourceMap(payload));
   }
+
   return (url: string, line: number, column: number) => {
     const entry = maps.get(fileOf(url))?.findEntry(line, column);
+
     if (entry === undefined || !("originalSource" in entry)) return undefined;
+
     // Sources sit relative to the map in apps/web/dist/assets.
     return {
       source: path.relative(checkout, path.resolve(assets, entry.originalSource)),
@@ -1148,8 +1244,10 @@ const NO_JIT_TIERS = "--js-flags=--no-opt --no-maglev --no-sparkplug";
  */
 const measureOnce = Effect.fn("clientMetrics.measureOnce")(function* (options: MeasureOptions) {
   const measured = yield* measurePass({ ...options, soak: 0 });
+
   if (options.soak === 0) return measured;
   yield* Console.error("soaking in a second browser with V8's compiling tiers off...");
+
   const soaked = yield* measurePass({
     ...options,
     switchRounds: 1,
@@ -1157,7 +1255,9 @@ const measureOnce = Effect.fn("clientMetrics.measureOnce")(function* (options: M
     renders: false,
     artifacts: undefined,
   });
+
   const measuredSkips = measured.run.skipped ?? [];
+
   const skipped = [
     ...measuredSkips,
     ...(soaked.run.skipped ?? []).flatMap((entry) =>
@@ -1166,14 +1266,14 @@ const measureOnce = Effect.fn("clientMetrics.measureOnce")(function* (options: M
         : [{ case: entry.case, reason: `in the soak: ${entry.reason}` }],
     ),
   ];
-  return {
-    ...measured,
-    run: {
-      ...measured.run,
-      ...(soaked.run.soak === undefined ? {} : { soak: soaked.run.soak }),
-      ...(skipped.length === 0 ? {} : { skipped }),
-    },
-  };
+
+  const run: Mutable<Run> = { ...measured.run };
+
+  if (soaked.run.soak !== undefined) run.soak = soaked.run.soak;
+
+  if (skipped.length > 0) run.skipped = skipped;
+
+  return { ...measured, run };
 });
 
 const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: MeasureOptions) {
@@ -1182,9 +1282,11 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
   const path = yield* Path.Path;
   const machine = yield* watchMachine;
   const seeded = yield* startSeededApp(options.checkout, options.root, options.longTurns);
+
   if (options.artifacts !== undefined) {
     yield* fs.makeDirectory(options.artifacts, { recursive: true });
   }
+
   const browser = yield* Effect.acquireRelease(
     browserPromise("launch Chromium", () =>
       chromium.launch({
@@ -1198,25 +1300,31 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
     ),
     (launched: Browser) => Effect.promise(() => launched.close()).pipe(Effect.ignore),
   );
+
   const context = yield* browserPromise("browser context", () =>
     browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 2 }),
   );
+
   const page = yield* browserPromise("page", () => context.newPage());
+
   if (options.renders) {
     yield* browserPromise("render probe", () => page.addInitScript(RENDER_PROBE));
   }
+
   const h: Harness = {
     page,
     seeded,
     renders: options.renders ? { slotNames: options.slotNames } : undefined,
     probeLog: [],
   };
+
   yield* browserPromise("pair", async () => {
     await page.goto(seeded.pairingUrl);
     await page.waitForSelector("[data-sidebar-row]", { timeout: 90_000 });
   });
   const skipped: Array<{ case: string; reason: string }> = [];
   let cases = options.cases;
+
   const skip = Effect.fn("clientMetrics.skip")(function* (name: Case, reason: string) {
     skipped.push({ case: name, reason });
     cases = cases.filter((entry) => entry !== name);
@@ -1225,6 +1333,7 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
 
   // A panel this checkout cannot open skips only the cases that need it.
   const panels: Panel[] = [];
+
   for (const thread of panelThreads(cases)) {
     const opened = yield* openPanel(h, thread, options.artifacts).pipe(
       Effect.as(true),
@@ -1239,6 +1348,7 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
         ),
       ),
     );
+
     // Outside the catch: a census that cannot be read or saved fails the run.
     if (opened && thread !== "surfaces")
       panels.push(yield* panelCensus(h, thread, options.artifacts));
@@ -1251,34 +1361,43 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
     await page.waitForTimeout(3_000);
     await page.evaluate(INSTALL_PROBES);
   });
+
   const listRows = evaluate(
     page,
     `[...document.querySelectorAll("[data-sidebar-row]")].map((row) => row.getAttribute("data-sidebar-row"))`,
     Schema.Array(Schema.String),
   );
+
   const needed = [...new Set<ThreadName>(["hub", ...cases.map(threadOf)])];
+
   const missingFrom = (rows: ReadonlyArray<string>) =>
     needed.filter((name) => !rows.includes(rowKeyOf(seeded, name)));
+
   // Working and older settled threads sit in shelves; each is opened only if a case hides there.
   for (const shelf of ["shelf:working", "shelf:settled"]) {
     const rows = yield* listRows;
+
     if (missingFrom(rows).length === 0 || !rows.includes(shelf)) continue;
     yield* browserPromise(`open ${shelf}`, async () => {
       await page.locator(`[data-sidebar-row="${shelf}"]`).first().click();
       await page.waitForTimeout(1_000);
     });
   }
+
   const listed = yield* listRows;
   const missing = missingFrom(listed);
+
   if (missing.length > 0) {
     return yield* new MetricsError({
       message: `the sidebar lists no row for ${missing.join(", ")}; it lists ${listed.join(", ")}`,
     });
   }
+
   if (options.artifacts !== undefined) {
     const shot = path.join(options.artifacts, "loaded.png");
     yield* browserPromise("screenshot", () => page.screenshot({ path: shot }));
   }
+
   const cdp = yield* browserPromise("CDP session", () => context.newCDPSession(page));
   yield* browserPromise("CDP domains", () => cdp.send("Performance.enable"));
   const memory: Memory[] = [{ label: "loaded", ...(yield* memoryAfterGc(page, cdp)) }];
@@ -1292,6 +1411,7 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
     if (isSwitchCase(name)) {
       yield* onThread(h, "hub");
       const reading = yield* clickRow(h, name, mode);
+
       if (reading === undefined || mode.kind !== "measure") return;
       switches.push({
         case: name,
@@ -1299,17 +1419,21 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
         round: mode.round,
         ...reading,
       });
+
       const content =
         reading.contentMs === null
           ? ", no timeline rows in the window"
           : reading.firstFrameContent
             ? ""
             : ", content after the first frame";
+
       yield* Console.error(
         `round ${mode.round + 1}/${options.switchRounds} ${name}: paint ${reading.paintMs ?? "<16"} ms, LoAF ${reading.loafMs} ms${content}${reading.renders ? `, ${reading.renders.renders} renders` : ""}`,
       );
+
       return;
     }
+
     const before = steps.length;
     const loggedBefore = h.probeLog.length;
     yield* onThread(h, INTERACTIONS[name].thread);
@@ -1318,6 +1442,7 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
         Effect.gen(function* () {
           steps.splice(before);
           h.probeLog.splice(loggedBefore);
+
           if (mode.kind === "trace") failedInTrace.add(name);
           yield* browserPromise("recover", async () => {
             await page.keyboard.press("Escape");
@@ -1328,6 +1453,7 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
         }),
       ),
     );
+
     if (mode.kind !== "measure" || steps.length === before) return;
     const taken = steps.slice(before);
     const paints = taken.flatMap((entry) => (entry.paintMs === null ? [] : [entry.paintMs]));
@@ -1338,10 +1464,12 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
 
   for (let round = 0; round < options.switchRounds; round++) {
     for (const name of cases) yield* runCase(name, { kind: "measure", round });
+
     if (round === 0) {
       memory.push({ label: "after first visits", ...(yield* memoryAfterGc(page, cdp)) });
     }
   }
+
   memory.push({
     label: "after every round",
     ...(yield* memoryAfterGc(page, cdp)),
@@ -1349,22 +1477,28 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
 
   let trace: Run["trace"];
   let callSites: ReadonlyArray<CallSite> | undefined;
+
   if (options.trace) {
     yield* Console.error("tracing one more round...");
     yield* onThread(h, "hub");
     yield* browserPromise("start tracing", () =>
       browser.startTracing(page, { screenshots: false, categories: TRACE_CATEGORIES }),
     );
+
     for (const name of cases) yield* runCase(name, { kind: "trace" });
     const buffer = yield* browserPromise("stop tracing", () => browser.stopTracing());
     const text = new TextDecoder().decode(buffer);
+
     if (options.artifacts !== undefined) {
       yield* fs.writeFileString(path.join(options.artifacts, "trace.json"), text);
     }
+
     const decoded = yield* decodeTrace(text).pipe(
       Effect.mapError((error) => new MetricsError({ message: `trace: ${error}` })),
     );
+
     const events = "traceEvents" in decoded ? decoded.traceEvents : decoded;
+
     const urls = new Set(
       events.flatMap((event) => [
         ...(event.args?.beginData?.stackTrace ?? []).map((frame) => frame.url),
@@ -1373,12 +1507,15 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
         ),
       ]),
     );
+
     const mapper = yield* loadSourceMaps(
       options.checkout,
       path.join(options.checkout, "apps/web/dist/assets"),
       urls,
     );
+
     const analyzed = analyzeTrace(events, mapper, { skipCases: failedInTrace });
+
     if (analyzed === undefined) {
       yield* Console.error("the trace has no renderer main thread; no CPU breakdown");
     } else {
@@ -1389,6 +1526,7 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
   }
 
   const idle: Idle[] = [];
+
   if (cases.includes("working") && !soaking) {
     // Its replayed turn is finite; a window it did not stream through all along is dropped.
     for (const [thread, label] of [
@@ -1399,22 +1537,27 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
       const before = yield* seeded.workingStatus;
       const sample = yield* idleCpu(cdp, label);
       const after = yield* seeded.workingStatus;
+
       if (before !== "running" || after !== "running") {
         const reason = `renderer CPU ${label}: the working thread was ${before === "running" ? after : before}, not streaming`;
         skipped.push({ case: "working", reason });
         yield* Console.error(`skipping ${reason}`);
         break;
       }
+
       idle.push(sample);
     }
   }
 
   let soak: SoakSample[] | undefined;
+
   if (options.soak > 0) {
     const every = Math.max(1, Math.floor(options.soak / 6));
     soak = [{ iteration: 0, ...(yield* memoryAfterGc(page, cdp)) }];
+
     for (let iteration = 1; iteration <= options.soak; iteration++) {
       for (const name of cases) yield* runCase(name, { kind: "plain" });
+
       if (iteration % every === 0 || iteration === options.soak) {
         const sample: SoakSample = { iteration, ...(yield* memoryAfterGc(page, cdp)) };
         soak.push(sample);
@@ -1431,17 +1574,16 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
       h.probeLog.map((entry) => encodeJson(entry)).join("\n") + "\n",
     );
   }
-  const result: Run = {
-    switches,
-    steps,
-    panels,
-    memory,
-    idle,
-    ...(trace === undefined ? {} : { trace }),
-    ...(soak === undefined ? {} : { soak }),
-    ...(skipped.length === 0 ? {} : { skipped }),
-    machine: yield* machine,
-  };
+
+  const result: Mutable<Run> = { switches, steps, panels, memory, idle };
+
+  if (trace !== undefined) result.trace = trace;
+
+  if (soak !== undefined) result.soak = soak;
+
+  if (skipped.length > 0) result.skipped = skipped;
+  result.machine = yield* machine;
+
   return { run: result, callSites, chromium: browser.version() };
 }, Effect.scoped);
 
@@ -1450,6 +1592,7 @@ const metaFor = Effect.fn("clientMetrics.metaFor")(function* (checkout: string) 
   const architecture = yield* HostProcess.Architecture;
   const node = yield* HostProcess.ExecutablePath;
   const cpus = yield* output("getconf", ["_NPROCESSORS_ONLN"]);
+
   return {
     platform: `${platform}-${architecture}`,
     cpus: Option.getOrNull(Option.map(cpus, Number)),
@@ -1466,6 +1609,7 @@ const writeMetrics = Effect.fn("clientMetrics.writeMetrics")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const json = yield* encodeMetrics(metrics);
+
   if (Option.isSome(out)) {
     const temp = `${out.value}.tmp`;
     yield* fs.writeFileString(temp, `${json}\n`);
@@ -1475,7 +1619,9 @@ const writeMetrics = Effect.fn("clientMetrics.writeMetrics")(function* (
 
 const readFloors = Effect.fn("clientMetrics.readFloors")(function* (file: Option.Option<string>) {
   const fs = yield* FileSystem.FileSystem;
+
   if (Option.isNone(file)) return undefined;
+
   return yield* fs.readFileString(file.value).pipe(Effect.flatMap(decodeFloors));
 });
 
@@ -1487,44 +1633,55 @@ const report = Effect.fn("clientMetrics.report")(function* (
   floors: Floors | undefined,
 ) {
   const workload = workloadDifferences(before, after);
+
   if (workload.differ.length > 0) {
     return yield* new MetricsError({
       message: `the files ran different workloads (${workload.differ.join("; ")}); rerun one side with the other's settings`,
     });
   }
+
   const { table, regressed, improved, noisy, compared } = compareClientMetrics(
     before,
     after,
     threshold,
     floors,
   );
+
   yield* Console.log(table);
+
   for (const warning of [...loadWarnings("before", before), ...loadWarnings("after", after)]) {
     yield* Console.error(`Warning: ${warning}`);
   }
+
   if (workload.unrecorded.length > 0) {
     yield* Console.error(
       `Warning: one file does not record ${workload.unrecorded.join(", ")}; check both ran the same workload`,
     );
   }
+
   if (before.meta.renders !== after.meta.renders) {
     yield* Console.error(
       "Warning: one side ran with --renders, whose probe slows commits; compare like with like",
     );
   }
+
   if (floors !== undefined && floors.platform !== before.meta.platform) {
     yield* Console.error(
       `Warning: the floors were calibrated on ${floors.platform}, these files ran on ${before.meta.platform}`,
     );
   }
+
   if (compared === 0) {
     return yield* new MetricsError({ message: "the two files share no metric" });
   }
+
   if (noisy.length)
     yield* Console.error(
       `Moved, but not gated (too noisy, or one run a side): ${noisy.join(", ")}`,
     );
+
   if (improved.length) yield* Console.error(`Better: ${improved.join(", ")}`);
+
   if (regressed.length === 0) return;
   yield* Console.error(`Worse: ${regressed.join(", ")}`);
   yield* Effect.sync(() => {
@@ -1538,9 +1695,11 @@ const workRoot = Effect.gen(function* () {
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
   const home = environment.HOME ?? environment.USERPROFILE;
+
   if (home === undefined) return yield* new MetricsError({ message: "HOME is not set" });
   const root = path.join(home, ".cache", "t3-client-metrics");
   yield* fs.makeDirectory(root, { recursive: true });
+
   return root;
 });
 
@@ -1599,10 +1758,12 @@ const measureFlags = {
     Flag.withDescription("Serve the checkout's existing apps/web/dist instead of building it."),
   ),
 };
+
 const thresholdFlag = Flag.Int("threshold").pipe(
   Flag.withDescription("Percent a metric must move, past its floor, to count."),
   Flag.withDefault(10),
 );
+
 const floorsFlag = Flag.String("floors").pipe(
   Flag.withDescription("Floors file from `noise --out`; its metrics gate on calibrated floors."),
   Flag.optional,
@@ -1610,6 +1771,7 @@ const floorsFlag = Flag.String("floors").pipe(
 
 const casesOf = (list: string) => {
   const parsed = parseCases(list);
+
   return "error" in parsed
     ? Effect.fail(new MetricsError({ message: parsed.error }))
     : Effect.succeed(parsed.cases);
@@ -1632,6 +1794,7 @@ const measureMeta = Effect.fn("clientMetrics.measureMeta")(function* (
   },
 ) {
   const minified = yield* isMinified(checkout).pipe(Effect.orElseSucceed(() => null));
+
   return {
     minified,
     renders: workload.renders,
@@ -1654,15 +1817,20 @@ const runCommand = Command.make(
   },
   Effect.fn("clientMetrics.run")(function* (input) {
     const path = yield* Path.Path;
+
     const checkout = path.resolve(
       Option.getOrElse(input.checkout, () => path.resolve(import.meta.dirname, "../../..")),
     );
+
     const cases = yield* casesOf(input.cases);
     const meta = yield* metaFor(checkout);
+
     if (!input.skipBuild) yield* buildWeb(checkout, !input.unminified);
+
     const artifacts = Option.getOrUndefined(
       Option.map(input.out, (out) => `${path.resolve(out).replace(/\.json$/, "")}-artifacts`),
     );
+
     const measured = yield* measureOnce({
       checkout,
       root: yield* workRoot,
@@ -1675,7 +1843,8 @@ const runCommand = Command.make(
       soak: input.soak,
       artifacts,
     });
-    const metrics: ClientMetrics = {
+
+    const metrics: Mutable<ClientMetrics> = {
       meta: {
         ...meta,
         ...(yield* measureMeta(checkout, { ...input, cases })),
@@ -1683,8 +1852,10 @@ const runCommand = Command.make(
         loadAfter: yield* machineLoad,
       },
       runs: [measured.run],
-      ...(measured.callSites ? { callSites: measured.callSites } : {}),
     };
+
+    if (measured.callSites) metrics.callSites = measured.callSites;
+
     yield* writeMetrics(input.out, metrics);
     yield* Console.log(summaryTable(metrics));
   }),
@@ -1721,22 +1892,29 @@ const abCommand = Command.make(
     const floors = yield* readFloors(input.floors);
     const checkouts = [path.resolve(input.checkoutA), path.resolve(input.checkoutB)] as const;
     const metas = [yield* metaFor(checkouts[0]), yield* metaFor(checkouts[1])] as const;
+
     if (!input.skipBuild) {
       yield* buildWeb(checkouts[0], !input.unminified);
+
       // The same checkout twice (an A/A run) builds once.
       if (checkouts[1] !== checkouts[0]) yield* buildWeb(checkouts[1], !input.unminified);
     }
+
     const builds = [
       yield* measureMeta(checkouts[0], { ...input, cases }),
       yield* measureMeta(checkouts[1], { ...input, cases }),
     ] as const;
+
     const root = yield* workRoot;
     let chromiumVersion: string | null = null;
+
     const callSites: [ReadonlyArray<CallSite> | undefined, ReadonlyArray<CallSite> | undefined] = [
       undefined,
       undefined,
     ];
+
     const keepArtifacts = input.trace || input.renders;
+
     const saved = yield* runAbRounds({
       rounds: input.rounds,
       outDir,
@@ -1758,12 +1936,14 @@ const abCommand = Command.make(
           Effect.map((measured) => {
             chromiumVersion = measured.chromium;
             callSites[side] = measured.callSites;
+
             return measured.run;
           }),
         ),
       save: Effect.fn("clientMetrics.abSave")(function* (side, runs) {
         const sideCallSites = callSites[side];
-        const file: ClientMetrics = {
+
+        const file: Mutable<ClientMetrics> = {
           meta: {
             ...metas[side],
             ...builds[side],
@@ -1771,12 +1951,16 @@ const abCommand = Command.make(
             loadAfter: yield* machineLoad,
           },
           runs: [...runs],
-          ...(sideCallSites ? { callSites: sideCallSites } : {}),
         };
+
+        if (sideCallSites) file.callSites = sideCallSites;
+
         yield* writeMetrics(Option.some(path.join(outDir, side === 0 ? "a.json" : "b.json")), file);
+
         return file;
       }),
     });
+
     yield* report(saved[0], saved[1], input.threshold, floors);
   }),
 ).pipe(
@@ -1787,6 +1971,7 @@ const abCommand = Command.make(
 
 const readMetrics = Effect.fn("clientMetrics.readMetrics")(function* (file: string) {
   const fs = yield* FileSystem.FileSystem;
+
   return yield* fs.readFileString(file).pipe(Effect.flatMap(decodeMetrics));
 });
 
@@ -1830,22 +2015,27 @@ const noiseCommand = Command.make(
   Effect.fn("clientMetrics.noise")(function* (input) {
     const path = yield* Path.Path;
     const fs = yield* FileSystem.FileSystem;
+
     const pairs = yield* Effect.forEach(input.dirs, (dir) =>
       Effect.gen(function* () {
         const a = yield* readMetrics(path.join(dir, "a.json"));
         const b = yield* readMetrics(path.join(dir, "b.json"));
+
         if (a.meta.commit === null || a.meta.commit !== b.meta.commit) {
           return yield* new MetricsError({
             message: `${dir}: a.json is ${a.meta.commit} and b.json ${b.meta.commit}; floors need one commit against itself`,
           });
         }
+
         // A probe or build difference would pass for noise and widen every floor.
         const settings = workloadDifferences(a, b, [...WORKLOAD_KEYS, ...PROBE_KEYS]).differ;
+
         if (settings.length > 0) {
           return yield* new MetricsError({
             message: `${dir}: a.json and b.json ran with different settings (${settings.join("; ")})`,
           });
         }
+
         for (const [file, metrics] of [
           ["a.json", a],
           ["b.json", b],
@@ -1854,20 +2044,27 @@ const noiseCommand = Command.make(
             yield* Console.error(`Warning: ${warning}`);
           }
         }
+
         return [a, b] as const;
       }),
     );
+
     const platforms = [...new Set(pairs.flat().map((file) => String(file.meta.platform)))];
+
     if (platforms.length !== 1) {
       return yield* new MetricsError({
         message: `the pairs ran on ${platforms.join(" and ")}; calibrate one platform at a time`,
       });
     }
+
     const { rows, floors, table } = noiseReport(pairs, platforms[0]!);
+
     if (rows.length === 0) {
       return yield* new MetricsError({ message: "no metric was measured on both sides" });
     }
+
     yield* Console.log(table);
+
     if (Option.isSome(input.out)) {
       yield* fs.writeFileString(input.out.value, `${yield* encodeFloors(floors)}\n`);
       yield* Console.error(`wrote ${input.out.value}`);

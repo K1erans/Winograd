@@ -12,6 +12,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+import type { Types } from "effect";
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
@@ -34,11 +35,14 @@ export function scheduledTaskDefaultModel(
   project: (LegacyProjectSettingsFields & { readonly id: ProjectId }) | null,
 ): ModelSelection | null {
   const settings = config?.settings ?? DEFAULT_SERVER_SETTINGS;
+
   const configured = resolveProjectSettings(settings, project?.id ?? null, project).settings
     .defaultModelSelection;
+
   const projectDefaultSelection =
     resolveDefaultableModelSelection(config, configured, project?.id ?? null) ??
     resolveDefaultableModelSelection(config, settings.defaultModelSelection, project?.id ?? null);
+
   return resolveNewTaskModelSelection({
     draftSelection: null,
     projectDefaultSelection,
@@ -127,16 +131,22 @@ export function parseIntervalMinutes(value: string): number {
   return Number(value.trim().replace(",", "."));
 }
 
+type WebhookUpsertSchedule = Extract<ScheduledTaskUpsertSchedule, { readonly type: "webhook" }>;
+
 export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSchedule | null {
   if (draft.mode === "webhook") {
     const maxDeliveryAgeMinutes = parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes);
+
     if (maxDeliveryAgeMinutes === undefined) return null;
     const replayKey = draft.replayKey.trim();
     const coalesceKey = draft.coalesceKey.trim();
+
     if ([replayKey, coalesceKey].some((key) => key && !isWebhookDedupeTemplate(key))) return null;
+
     const coalesceWindowSeconds = draft.coalesceWindowSeconds?.trim()
       ? Number(draft.coalesceWindowSeconds)
       : undefined;
+
     if (
       coalesceWindowSeconds !== undefined &&
       (!Number.isInteger(coalesceWindowSeconds) ||
@@ -145,9 +155,19 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
     )
       return null;
     const parsedFilters = parseWebhookFilterDrafts(draft.filters);
+
     if (!("filters" in parsedFilters)) return null;
+
+    const dedupe: Types.Mutable<NonNullable<WebhookUpsertSchedule["dedupe"]>> = {};
+
+    if (replayKey) dedupe.replayKey = replayKey;
+
+    if (coalesceKey) dedupe.coalesceKey = coalesceKey;
+
+    if (coalesceWindowSeconds !== undefined) dedupe.coalesceWindowSeconds = coalesceWindowSeconds;
+
     // No secret is sent, so the server keeps the stored one.
-    return {
+    const schedule: Types.Mutable<WebhookUpsertSchedule> = {
       type: "webhook",
       signature:
         draft.signature === null
@@ -158,31 +178,32 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
               prefix: draft.signature.prefix,
             },
       maxDeliveryAgeMinutes,
-      ...(replayKey || coalesceKey || coalesceWindowSeconds !== undefined
-        ? {
-            dedupe: {
-              ...(replayKey ? { replayKey } : {}),
-              ...(coalesceKey ? { coalesceKey } : {}),
-              ...(coalesceWindowSeconds === undefined ? {} : { coalesceWindowSeconds }),
-            },
-          }
-        : { dedupe: {} }),
-      // Only edited filters are sent; the server keeps the stored ones otherwise.
-      ...(webhookFilterDraftsChanged(draft.savedFilters, draft.filters)
-        ? { filters: parsedFilters.filters }
-        : {}),
+      dedupe,
     };
+
+    // Only edited filters are sent; the server keeps the stored ones otherwise.
+    if (webhookFilterDraftsChanged(draft.savedFilters, draft.filters)) {
+      schedule.filters = parsedFilters.filters;
+    }
+
+    return schedule;
   }
+
   if (draft.mode === "once") {
     const runAt = new Date(draft.runAt);
+
     return Number.isNaN(runAt.getTime()) ? null : { type: "once", runAt: runAt.toISOString() };
   }
+
   if (draft.mode === "interval") {
     const minutes = parseIntervalMinutes(draft.intervalMinutes);
     const everyMs = Math.round(minutes * 60_000);
+
     return minutes >= 1 && Number.isSafeInteger(everyMs) ? { type: "interval", everyMs } : null;
   }
+
   const weekdays = [...new Set(draft.weekdays)].sort((a, b) => a - b);
+
   if (
     !/^([01]?\d|2[0-3]):[0-5]\d$/.test(draft.timeOfDay) ||
     weekdays.length === 0 ||
@@ -190,14 +211,14 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
   ) {
     return null;
   }
-  return {
-    type: "fixed_time",
-    timeOfDay: draft.timeOfDay,
-    ...(weekdays.length === 7 ? {} : { weekdays }),
-  };
+
+  return weekdays.length === 7
+    ? { type: "fixed_time", timeOfDay: draft.timeOfDay }
+    : { type: "fixed_time", timeOfDay: draft.timeOfDay, weekdays };
 }
 
 type Workspace = "worktree" | "root" | "existing_worktree";
+
 export type ScheduledTaskDraft = {
   readonly task: ScheduledTask | null;
   readonly title: string;
@@ -269,13 +290,10 @@ export function moveDraftToThread(
 /** Leaves the thread but keeps the mode. Matches MCP: new threads stay out of the shared checkout. */
 export function unbindDraftFromThread(draft: ScheduledTaskDraft): ScheduledTaskDraft {
   if (draft.threadId === null) return draft;
-  return {
-    ...draft,
-    threadId: null,
-    ...(draft.workspace === "root"
-      ? { workspace: "worktree" as const, startFromOrigin: true }
-      : {}),
-  };
+
+  return draft.workspace === "root"
+    ? { ...draft, threadId: null, workspace: "worktree" as const, startFromOrigin: true }
+    : { ...draft, threadId: null };
 }
 
 export function changeDraftProject(
@@ -283,6 +301,7 @@ export function changeDraftProject(
   projectId: ProjectId,
 ): ScheduledTaskDraft {
   if (projectId === draft.projectId) return draft;
+
   return { ...unbindDraftFromThread(draft), projectId, baseRef: "", checkoutPath: "" };
 }
 

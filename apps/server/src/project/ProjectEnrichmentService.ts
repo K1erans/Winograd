@@ -19,6 +19,7 @@ const DEFAULT_CACHE_CAPACITY = 512;
 const DEFAULT_MAX_PENDING = 512;
 const DEFAULT_CONCURRENCY = 4;
 const DEFAULT_SUCCESS_TTL = Duration.minutes(1);
+
 // Frequent shell reads scan ~20 files per project; icons change rarely, so cache longer than identities.
 const DEFAULT_FAVICON_TTL = Duration.minutes(15);
 const DEFAULT_FAILURE_TTL = Duration.seconds(5);
@@ -97,16 +98,21 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   const lastRepositoryIdentities = new Map<string, RepositoryIdentity>();
   // `invalidate` drops a root's in-flight lookup so its late result cannot overwrite a newer one.
   const lookupsInFlight = new Map<string, object>();
+
   const rememberRepositoryIdentity = (
     workspaceRoot: string,
     repositoryIdentity: RepositoryIdentity | null,
   ) => {
     lastRepositoryIdentities.delete(workspaceRoot);
+
     if (repositoryIdentity === null) return;
+
     if (lastRepositoryIdentities.size >= cacheCapacity) {
       const oldestRoot = lastRepositoryIdentities.keys().next().value;
+
       if (oldestRoot !== undefined) lastRepositoryIdentities.delete(oldestRoot);
     }
+
     lastRepositoryIdentities.set(workspaceRoot, repositoryIdentity);
   };
 
@@ -116,6 +122,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
         const lookup = {};
         lookupsInFlight.set(workspaceRoot, lookup);
         const isCurrent = () => lookupsInFlight.get(workspaceRoot) === lookup;
+
         return Effect.exit(repositoryIdentityResolver.resolve(workspaceRoot)).pipe(
           Effect.tap((result) =>
             Effect.sync(() => {
@@ -139,6 +146,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
       }),
     },
   );
+
   const faviconCache = yield* Cache.makeWith(
     (workspaceRoot: string) => Effect.exit(faviconResolver.resolvePath(workspaceRoot)),
     {
@@ -149,15 +157,20 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
       }),
     },
   );
+
   const makeWorkLane = Effect.gen(function* () {
     const pendingRoots = yield* Ref.make<ReadonlySet<string>>(new Set());
+
     const queue = yield* Effect.acquireRelease(Queue.dropping<string>(maxPending), (queue) =>
       Queue.shutdown(queue),
     );
+
     return { pendingRoots, queue } satisfies EnrichmentWorkLane;
   });
+
   const repositoryIdentityLane = yield* makeWorkLane;
   const faviconLane = yield* makeWorkLane;
+
   const changes = yield* Effect.acquireRelease(
     PubSub.sliding<ProjectEnrichmentChange>(256),
     (pubsub) => PubSub.shutdown(pubsub),
@@ -168,6 +181,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
       if (!current.has(workspaceRoot)) return current;
       const next = new Set(current);
       next.delete(workspaceRoot);
+
       return next;
     });
 
@@ -176,8 +190,10 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
       if (current.has(workspaceRoot) || current.size >= maxPending) {
         return [false, current] as const;
       }
+
       const next = new Set(current);
       next.add(workspaceRoot);
+
       return [true, next] as const;
     });
 
@@ -216,13 +232,16 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     workspaceRoot: string,
   ) {
     const faviconPath = yield* Cache.get(faviconCache, workspaceRoot);
+
     const isMissingWorkspaceRoot = Option.exists(
       Exit.findErrorOption(faviconPath),
       ProjectFaviconResolver.isMissingWorkspaceRoot,
     );
+
     if (isMissingWorkspaceRoot) {
       return;
     }
+
     yield* logFailure(workspaceRoot, "faviconPath", faviconPath);
   });
 
@@ -236,10 +255,12 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
       ),
       Effect.forever,
     );
+
     return Effect.forEach(Array.from({ length: concurrency }), () => Effect.forkScoped(worker), {
       discard: true,
     });
   };
+
   yield* Effect.all(
     [
       startWorkers(repositoryIdentityLane, resolveRepositoryIdentity),
@@ -276,7 +297,9 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
         ] as const,
         { concurrency: "unbounded" },
       );
+
       const repositoryIdentityResolved = isSuccessfullyResolved(repositoryIdentity);
+
       return {
         repositoryIdentity: repositoryIdentityResolved
           ? availableValue(repositoryIdentity)
@@ -293,6 +316,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
         [Cache.has(repositoryIdentityCache, workspaceRoot), Cache.has(faviconCache, workspaceRoot)],
         { concurrency: "unbounded" },
       );
+
       yield* Effect.all(
         [
           hasRepositoryIdentity
@@ -309,6 +333,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     function* (workspaceRoot) {
       const available = yield* peek(workspaceRoot);
       yield* request(workspaceRoot);
+
       return available;
     },
   );
@@ -316,6 +341,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   const readRepositoryIdentity: ProjectEnrichmentService["Service"]["readRepositoryIdentity"] =
     Effect.fn("ProjectEnrichmentService.readRepositoryIdentity")(function* (workspaceRoot) {
       const resolved = yield* Cache.get(repositoryIdentityCache, workspaceRoot);
+
       return Exit.isSuccess(resolved) ? resolved.value : null;
     });
 
@@ -349,6 +375,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
       if ((yield* repositoryIdentityResolver.resolve(workspaceRoot, { refresh: true })) === null) {
         return;
       }
+
       yield* Cache.invalidate(repositoryIdentityCache, workspaceRoot);
       yield* resolveRepositoryIdentity(workspaceRoot);
     });

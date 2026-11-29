@@ -38,31 +38,38 @@ import {
   checkpointWorkspace,
   makeCheckpointWorkspace,
 } from "@t3tools/provider-testing/replayWorkspace";
+import { Predicate } from "effect";
 
 const CLOCK_TICK = Duration.millis(20);
 
 function readArgValue(name: string): string | undefined {
   const index = process.argv.indexOf(name);
+
   return index === -1 ? undefined : process.argv[index + 1];
 }
 
 const scenario = readArgValue("--scenario");
 const fixture = ORCHESTRATOR_REPLAY_FIXTURES.find((entry) => entry.name === scenario);
 const variant = fixture?.providers.find((provider) => provider.driver === MUSE_PROVIDER_KIND);
+
 if (fixture === undefined || variant === undefined) {
   const names = ORCHESTRATOR_REPLAY_FIXTURES.filter((entry) =>
     entry.providers.some((provider) => provider.driver === MUSE_PROVIDER_KIND),
   ).map((entry) => entry.name);
+
   throw new Error(`Pass --scenario with a fixture that registers Muse: ${names.join(", ")}`);
 }
 
 const museBinary = process.env.T3_MUSE_BIN ?? "muse";
+
 // Match T3's launch so Windows needs no T3_MUSE_BIN for `muse.cmd`.
 const museStart = Effect.runSync(museLaunch(museBinary));
 const home = process.env.HOME ?? "";
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+type Json = Schema.Json;
+
+function isRecord(value: Json): value is Schema.JsonObject {
+  return Predicate.isObject(value);
 }
 
 function normalizeEntries(
@@ -71,11 +78,14 @@ function normalizeEntries(
 ): ReadonlyArray<ProviderReplayEntry> {
   const normalizeString = (value: string): string => {
     let next = value;
+
     for (const workspace of workspaces) next = next.replaceAll(workspace, "<workspace>");
+
     return home.length > 1 ? next.replaceAll(home, "~") : next;
   };
-  const normalizeValue = (value: unknown): unknown =>
-    typeof value === "string"
+
+  const normalizeValue = (value: Json): Json =>
+    Predicate.isString(value)
       ? normalizeString(value)
       : Array.isArray(value)
         ? value.map(normalizeValue)
@@ -84,8 +94,12 @@ function normalizeEntries(
               Object.entries(value).map(([key, entry]) => [key, normalizeValue(entry)]),
             )
           : value;
+
   return entries.map((entry) =>
-    entry.type === "runtime_exit" ? entry : { ...entry, frame: normalizeValue(entry.frame) },
+    entry.type === "runtime_exit"
+      ? entry
+      : // SAFETY: every recorded frame is a parsed JSON line or a JSON host_start literal.
+        { ...entry, frame: normalizeValue(entry.frame as Json) },
   );
 }
 
@@ -93,6 +107,7 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 function encodeTranscriptNdjson(transcript: ProviderReplayTranscript): string {
   const { entries, ...metadata } = transcript;
+
   return [
     encodeJson({ type: "transcript_start", ...metadata }),
     ...entries.map((entry) => encodeJson(entry)),
@@ -120,57 +135,70 @@ function makeRecordingCreateHost(
     const args = museServeArgs(options);
     const clientRequests = new Map<unknown, string>();
     const serverRequests = new Map<unknown, string>();
-    const record = (type: "expect_outbound" | "emit_inbound", frame: unknown) => {
+
+    const record = (type: "expect_outbound" | "emit_inbound", frame: Json) => {
       const label = museRecordLabel(
         frame,
         type,
         type === "emit_inbound" ? clientRequests : serverRequests,
         hostOrdinal,
       );
-      entries.push({ type, ...(label === undefined ? {} : { label }), frame });
+
+      entries.push(label === undefined ? { type, frame } : { type, label, frame });
     };
+
     record("expect_outbound", { type: "host_start", args });
+
     const child = NodeChildProcess.spawn(museStart.command, [...museStart.args, ...args], {
       cwd: options.cwd,
       env: options.environment ?? makeMuseEnvironment(),
       stdio: ["pipe", "pipe", "inherit"],
     });
+
     const exited = new Promise<{ code: number | null; signal: null }>((resolve) =>
       child.once("exit", (code) => resolve({ code, signal: null })),
     );
+
     async function* incoming() {
       let buffer = "";
+
       for await (const chunk of child.stdout.setEncoding("utf8")) {
         buffer += String(chunk);
         const lines = buffer.split("\n");
         buffer = lines.pop() ?? "";
+
         for (const line of lines) {
           if (!line.trim()) continue;
-          const frame: unknown = JSON.parse(line);
-          if (isRecord(frame) && typeof frame.method === "string" && "id" in frame)
+          const frame: Json = JSON.parse(line);
+
+          if (isRecord(frame) && Predicate.isString(frame.method) && "id" in frame)
             serverRequests.set(frame.id, frame.method);
           record("emit_inbound", frame);
           yield `${line}\n`;
         }
       }
     }
+
     const close = async () => {
       child.stdin.end();
       const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
       await exited;
       clearTimeout(timer);
     };
+
     return connectMuseTransport({
       transport: {
         incoming: incoming(),
         write: async (line) => {
           for (const part of line.split("\n")) {
             if (!part.trim()) continue;
-            const frame: unknown = JSON.parse(part);
-            if (isRecord(frame) && typeof frame.method === "string" && "id" in frame)
+            const frame: Json = JSON.parse(part);
+
+            if (isRecord(frame) && Predicate.isString(frame.method) && "id" in frame)
               clientRequests.set(frame.id, frame.method);
             record("expect_outbound", frame);
           }
+
           await new Promise<void>((resolve, reject) =>
             child.stdin.write(line, (error) => (error ? reject(error) : resolve())),
           );
@@ -181,6 +209,7 @@ function makeRecordingCreateHost(
       mintCommandId: () => {
         const id = mint();
         minted.push(id);
+
         return id;
       },
       exited,
@@ -195,6 +224,7 @@ const readMuseVersion = Effect.sync(() => {
     [...museStart.args, "--version"],
     { encoding: "utf8" },
   );
+
   return parseMuseVersion(output) ?? output.trim();
 });
 
@@ -204,9 +234,11 @@ const record = Effect.gen(function* () {
   const museVersion = yield* readMuseVersion;
   const outputPath = readArgValue("--out") ?? (yield* path.fromFileUrl(variant.transcriptFile));
   const fixtureInput = fixture.buildInput();
+
   const workspace = yield* Effect.promise(() =>
     makeCheckpointWorkspace(`muse-msp-record-${fixture.name}`, fixtureInput.workspaceFiles),
   );
+
   yield* Effect.addFinalizer(() =>
     fs.remove(workspace, { recursive: true, force: true }).pipe(Effect.ignore),
   );
@@ -214,6 +246,7 @@ const record = Effect.gen(function* () {
 
   const entries: Array<ProviderReplayEntry> = [];
   const commandIds: Array<Array<string>> = [];
+
   const placeholder: ProviderReplayTranscript = {
     provider: MUSE_PROVIDER_KIND,
     protocol: MUSE_MSP_REPLAY_PROTOCOL,
@@ -221,12 +254,14 @@ const record = Effect.gen(function* () {
     scenario: fixture.name,
     entries: [],
   };
+
   const materializeInput = materializeFixtureInput({
     scenario: fixture.name,
     fixtureInput,
     driver: variant.driver,
     modelSelection: variant.modelSelection,
   }).pipe(Effect.provide(IdAllocator.layer));
+
   const continuationOptions =
     variant.runContinuationWorker === true ? { runContinuationWorker: true } : {};
 
@@ -273,6 +308,7 @@ const record = Effect.gen(function* () {
   yield* Effect.gen(function* () {
     const replayWorkspace = yield* checkpointWorkspace(fixture.name, fixtureInput.workspaceFiles);
     const materialized = yield* materializeInput;
+
     const replayResult = yield* runOrchestratorV2ProviderReplayScenario(
       {
         name: `${fixture.name}/muse:verify`,
@@ -287,6 +323,7 @@ const record = Effect.gen(function* () {
       MuseOrchestratorReplayHarness,
       continuationOptions,
     );
+
     variant.assertOutput(replayResult, transcript);
   }).pipe(Effect.scoped, provideDeterministicTestRuntime);
 

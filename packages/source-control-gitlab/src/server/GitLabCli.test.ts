@@ -15,6 +15,7 @@ import * as GitLabCli from "./GitLabCli.ts";
 import { userFacingSourceControlDetail } from "@t3tools/source-control-core/server/SourceControlProvider";
 
 const mockedRun = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();
+
 const layer = it.layer(
   GitLabCli.layer.pipe(
     Layer.provide(TestSourceControlHost.layer({ process: { run: mockedRun } })),
@@ -63,6 +64,7 @@ layer("GitLabCli.layer", (it) => {
 
       const result = yield* Effect.gen(function* () {
         const glab = yield* GitLabCli.GitLabCli;
+
         return yield* glab.getMergeRequest({
           cwd: "/repo",
           reference: "42",
@@ -138,6 +140,7 @@ layer("GitLabCli.layer", (it) => {
       const path = yield* Path.Path;
       const bodyDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-gitlab-mr-body-" });
       const glab = yield* GitLabCli.GitLabCli;
+
       const error = yield* glab
         .createMergeRequest({
           cwd: "/repo",
@@ -183,6 +186,7 @@ layer("GitLabCli.layer", (it) => {
 
       const result = yield* Effect.gen(function* () {
         const glab = yield* GitLabCli.GitLabCli;
+
         return yield* glab.listMergeRequests({
           cwd: "/repo",
           headSelector: "feature/mr-list",
@@ -237,24 +241,28 @@ layer("GitLabCli.layer", (it) => {
           source_project_id: index === 3 ? 100 : 101,
           target_project_id: 100,
         }));
+
         mockedRun.mockImplementation((input) => {
           const size = Number(input.args[input.args.indexOf("--per-page") + 1]);
           const pageIndex = input.args.indexOf("--page");
           const page = pageIndex < 0 ? 1 : Number(input.args[pageIndex + 1]);
           const raw = JSON.stringify(entries.slice((page - 1) * size, page * size));
           const cap = input.maxOutputBytes ?? 1_000_000;
+
           return Effect.succeed({
             ...processOutput(raw.slice(0, cap)),
             stdoutTruncated: raw.length > cap,
           });
         });
         const glab = yield* GitLabCli.GitLabCli;
+
         const result = yield* glab.listMergeRequests({
           cwd: "/repo",
           headSelector: "feature",
           state: "open",
           limit: 4,
         });
+
         assert.deepStrictEqual(
           result.map((mr) => mr.number),
           [1, 2, 3, 4],
@@ -307,8 +315,10 @@ layer("GitLabCli.layer", (it) => {
             bodyFile,
             draft: true,
           });
+
           return mockedRun.mock.calls[0]?.[0].args.find((arg) => arg.startsWith("title="));
         });
+
       expect(yield* draftTitle("Fix remote flow")).toBe("title=Draft: Fix remote flow");
       expect(yield* draftTitle("draft: Fix remote flow")).toBe("title=draft: Fix remote flow");
       expect(yield* draftTitle("[Draft] Fix remote flow")).toBe("title=[Draft] Fix remote flow");
@@ -325,10 +335,12 @@ layer("GitLabCli.layer", (it) => {
         detail: "GET 404 merge request not found",
         failureKind: "not-found",
       });
+
       mockedRun.mockReturnValueOnce(Effect.fail(cause));
 
       const error = yield* Effect.gen(function* () {
         const glab = yield* GitLabCli.GitLabCli;
+
         return yield* glab.getMergeRequest({
           cwd: "/repo",
           reference: "4888",
@@ -424,6 +436,7 @@ layer("GitLabCli.layer", (it) => {
     ({ remote, reference, withheld }) =>
       Effect.gen(function* () {
         const environments: Array<unknown> = [];
+
         const glab = yield* GitLabCli.make.pipe(
           Effect.provide(
             TestSourceControlHost.layer({
@@ -432,6 +445,7 @@ layer("GitLabCli.layer", (it) => {
                   if (input.command === "git")
                     return Effect.succeed(processOutput(`origin\t${remote} (fetch)\n`));
                   environments.push(input.env);
+
                   return Effect.succeed(processOutput("{}"));
                 },
               },
@@ -439,6 +453,7 @@ layer("GitLabCli.layer", (it) => {
           ),
           Effect.provideService(HostProcess.Environment, { GITLAB_TOKEN: "default-host-token" }),
         );
+
         yield* glab.checkoutMergeRequest({ cwd: "/repo", reference });
 
         assert.deepStrictEqual(environments, [withheld]);
@@ -457,10 +472,12 @@ layer("GitLabCli.layer", (it) => {
           detail: "GET 404 project not found",
           failureKind,
         });
+
         mockedRun.mockReturnValueOnce(Effect.fail(cause));
 
         const error = yield* Effect.gen(function* () {
           const glab = yield* GitLabCli.GitLabCli;
+
           return yield* glab.getRepositoryCloneUrls({
             cwd: "/repo",
             repository: "missing/\tproject",
@@ -488,9 +505,11 @@ layer("GitLabCli.layer", (it) => {
         detail: "API rate limit exceeded.",
         failureKind: "rate-limited",
       });
+
       mockedRun.mockReturnValueOnce(Effect.fail(cause));
 
       const glab = yield* GitLabCli.GitLabCli;
+
       const error = yield* glab
         .execute({ cwd: "/repo", args: ["api", "projects"] })
         .pipe(Effect.flip);

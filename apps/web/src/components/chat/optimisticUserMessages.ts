@@ -6,6 +6,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import type { SetStateAction } from "react";
 import type { ChatMessage } from "../../types";
 import { collectUserMessageBlobPreviewUrls } from "../ChatView.logic";
+import { Predicate } from "effect";
 
 /**
  * Messages shown before the server echoes them. An acknowledged message leaves `messages` in the
@@ -32,17 +33,22 @@ export function reconcileOptimisticUserMessages(
   acknowledgedIds: ReadonlySet<MessageId>,
 ): OptimisticUserMessages {
   if (state.threadId !== threadId) return emptyOptimisticUserMessages(threadId);
+
   if (!state.messages.some((message) => acknowledgedIds.has(message.id))) return state;
   const messages: ChatMessage[] = [];
-  const handoff: Record<string, ReadonlyArray<string>> = { ...state.handoff };
+  const handoff = { ...state.handoff };
+
   for (const message of state.messages) {
     if (!acknowledgedIds.has(message.id)) {
       messages.push(message);
       continue;
     }
+
     const previewUrls = collectUserMessageBlobPreviewUrls(message);
+
     if (previewUrls.length > 0) handoff[message.id] = previewUrls;
   }
+
   return { ...state, messages, handoff };
 }
 
@@ -53,10 +59,12 @@ export function applyOptimisticUserMessagesAction(
   action: SetStateAction<ChatMessage[]>,
 ): OptimisticUserMessages {
   if (state.threadId !== threadId) return state;
-  const next = typeof action === "function" ? action(state.messages) : action;
+  const next = Predicate.isFunction(action) ? action(state.messages) : action;
+
   const unchanged =
     next.length === state.messages.length &&
     next.every((message, index) => message === state.messages[index]);
+
   return unchanged ? state : { ...state, messages: next };
 }
 
@@ -67,6 +75,7 @@ export function dropOptimisticHandoff(
 ): OptimisticUserMessages {
   if (state.threadId !== threadId || !(messageId in state.handoff)) return state;
   const { [messageId]: _released, ...handoff } = state.handoff;
+
   return { ...state, handoff };
 }
 
@@ -86,19 +95,25 @@ export interface OptimisticBlobPreviews {
 export function createOptimisticBlobPreviews(): OptimisticBlobPreviews {
   const ownedByThread = new Map<ThreadId, Set<string>>();
   const handedOff = new Set<string>();
+
   const revoke = (threadId: ThreadId, previewUrls: ReadonlyArray<string>) => {
     const owned = ownedByThread.get(threadId);
+
     for (const previewUrl of previewUrls) {
       owned?.delete(previewUrl);
       handedOff.delete(previewUrl);
+
       if (typeof URL !== "undefined") URL.revokeObjectURL(previewUrl);
     }
   };
+
   return {
     track: (threadId, message) => {
       const previewUrls = collectUserMessageBlobPreviewUrls(message);
+
       if (previewUrls.length === 0) return;
       const owned = ownedByThread.get(threadId) ?? new Set<string>();
+
       for (const previewUrl of previewUrls) owned.add(previewUrl);
       ownedByThread.set(threadId, owned);
     },
@@ -127,6 +142,7 @@ class ImagePreloadError extends Schema.TaggedError<ImagePreloadError>()("ImagePr
 }) {
   static fromUrl(url: string) {
     const parsed = parseUrl(url, globalThis.location?.href);
+
     return new ImagePreloadError({ protocol: parsed?.protocol ?? "", host: parsed?.host ?? "" });
   }
 }
@@ -139,6 +155,7 @@ const preloadImage = Effect.fn("optimisticUserMessages.preloadImage")(function* 
       once: true,
     });
     image.src = url;
+
     return Effect.sync(() => {
       image.src = "";
     });
@@ -151,7 +168,9 @@ const preloadImage = Effect.fn("optimisticUserMessages.preloadImage")(function* 
  * keeps the handoff, and its blobs, until the thread is left.
  */
 const handoffPreloadAtom = Atom.family((key: string) => {
+  // SAFETY: loadedHandoffMessageIdsAtom builds this key with JSON.stringify([serverUrls, blobUrls]).
   const [serverUrls, blobUrls] = JSON.parse(key) as [string[], string[]];
+
   return Atom.make(
     typeof Image === "undefined"
       ? Effect.never
@@ -170,7 +189,9 @@ const handoffPreloadAtom = Atom.family((key: string) => {
  * loaded. Each handoff preloads in its own atom, so a change to the set does not restart the rest.
  */
 export const loadedHandoffMessageIdsAtom = Atom.family((key: string) => {
+  // SAFETY: callers build this key with JSON.stringify of [messageId, serverUrls, blobUrls] entries.
   const preloads = JSON.parse(key) as Array<[MessageId, string[], string[]]>;
+
   return Atom.make((get) =>
     preloads.flatMap(([messageId, serverUrls, blobUrls]) =>
       AsyncResult.isSuccess(get(handoffPreloadAtom(JSON.stringify([serverUrls, blobUrls]))))

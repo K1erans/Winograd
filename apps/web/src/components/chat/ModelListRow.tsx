@@ -36,6 +36,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
 }) {
   const gt = useGT();
+
   const model = {
     slug: props.slug,
     name: props.name,

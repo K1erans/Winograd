@@ -17,6 +17,7 @@ describe("resolveMarkdownMediaPreview", () => {
     async (pageProtocol, mediaProtocol) => {
       vi.stubGlobal("window", { location: { protocol: pageProtocol } });
       const source = "//cdn.example.com/recording.mp4?token=a%2FB&v=1#t=2";
+
       const preview = await resolveMarkdownMediaPreview({
         source,
         createAssetUrl: async () => {
@@ -51,6 +52,7 @@ describe("buildExpandedImagePreview", () => {
       ],
       "heic-1",
     );
+
     expect(preview?.images[0]).toMatchObject({
       name: "photo",
       mimeType: "image/heic",

@@ -31,14 +31,17 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
   // The widget runtime evaluates this function without the app's module scope.
   const now = Date.now();
   const mode = props.theme?.mode;
+
   const appearance =
     mode === "light" || mode === "dark"
       ? mode
       : environment.colorScheme === "dark"
         ? "dark"
         : "light";
+
   const palette = props.theme?.[appearance];
   const material = getMaterialColors({ scheme: appearance });
+
   const colors = palette
     ? {
         surface: palette.background,
@@ -54,14 +57,17 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
         track: material.surfaceVariant,
         error: material.error,
       };
+
   // English until the app publishes its first snapshot in the UI language.
   const text = props.text ?? {
     refresh: "Open T3 to refresh",
     left: "left",
     asOf: "As of {time}",
     tapToConnect: "Tap to connect in T3",
+    // SAFETY: the fallback has no per-count copy, so every lookup misses and uses its default.
     moreInApp: {} as Record<string, string>,
   };
+
   const providers = props.providers ?? [
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
     { name: "Codex", detail: "Open T3 to connect", windows: [], expiresAt: 0, totalWindows: 0 },
@@ -75,7 +81,11 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
   const widgetWidth = environment.width ?? 320;
   const contentWidth = widgetWidth - pad * 2;
   const contentHeight = (environment.height ?? 200) - pad * 2 - footer;
-  const kindOrder: Record<string, number> = { session: 0, weekly: 1 };
+
+  const kindOrder = new Map([
+    ["session", 0],
+    ["weekly", 1],
+  ]);
 
   type Line =
     | {
@@ -85,9 +95,11 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
         window: SubscriptionUsageProps["providers"][number]["windows"][number];
       }
     | { type: "note"; provider: string; text: string };
+
   const lines: Line[] = providers.flatMap((provider): Line[] => {
     const stale =
       provider.windows.length > 0 && provider.expiresAt > 0 && now >= provider.expiresAt;
+
     if (stale || provider.windows.length === 0)
       return [
         {
@@ -96,8 +108,9 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           text: stale ? text.refresh : provider.detail,
         },
       ];
+
     return [...provider.windows]
-      .sort((a, b) => (kindOrder[a.kind ?? ""] ?? 2) - (kindOrder[b.kind ?? ""] ?? 2))
+      .sort((a, b) => (kindOrder.get(a.kind ?? "") ?? 2) - (kindOrder.get(b.kind ?? "") ?? 2))
       .map((window) => ({
         type: "window",
         provider: provider.name,
@@ -114,18 +127,22 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
         : sum,
     0,
   );
+
   const slots = lines.length + (dropped > 0 ? 1 : 0);
   // Roomy rows when every limit fits, thin bars when they would not.
   const fullRow = 34;
   const compactRow = 20;
   const full = slots * fullRow <= contentHeight;
+
   // Glance columns hold at most ten children, the overflow note included.
   const capacity = Math.max(
     1,
     Math.min(9, Math.floor(contentHeight / (full ? fullRow : compactRow))),
   );
+
   const shown = slots > capacity ? lines.slice(0, capacity - 1) : lines;
   const hidden = lines.length - shown.length + dropped;
+
   // Rows share any spare height so short lists do not bunch at the top.
   const rowHeight = Math.min(
     full ? 52 : 28,
@@ -133,19 +150,24 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
   );
 
   const low = (remaining: number) => remaining <= 10;
+
   const timeLeft = (account: WidgetLimitAccount) =>
     account.resetsAt && account.durationMs
       ? Math.max(0, Math.min(1, (account.resetsAt - now) / account.durationMs))
       : null;
+
   const paceArrow = (accounts: WidgetLimitAccount[]) => {
     const timed = accounts.flatMap((account) => {
       const left = timeLeft(account);
+
       return left === null || account.remaining === undefined
         ? []
         : [{ used: 100 - account.remaining, elapsed: 1 - left }];
     });
+
     if (timed.length === 0) return "";
     const gap = timed.reduce((sum, t) => sum + t.used - t.elapsed * 100, 0) / timed.length;
+
     return gap > 5 ? " ↗" : gap < -5 ? " ↘" : " →";
   };
 
@@ -161,8 +183,10 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     const fill = (segmentWidth * account.remaining) / 100;
     const refill = (segmentWidth * Math.min(100 - account.remaining, account.refill ?? 0)) / 100;
     const left = timeLeft(account);
+
     const tick =
       left === null ? null : Math.max(0, Math.min(segmentWidth - 5, segmentWidth * left - 2.5));
+
     return (
       <Box
         key={account.name}
@@ -243,6 +267,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     const gap = 3;
     const segmentWidth = (barWidth - gap * (accounts.length - 1)) / accounts.length;
     const multi = accounts.length > 1;
+
     return (
       <Row modifiers={[size(barWidth, barHeight)]}>
         {accounts.flatMap((account, index) => [
@@ -269,6 +294,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
 
   const row = (line: Line) => {
     const label = `${line.provider} ${line.type === "window" ? line.window.label : ""}`.trim();
+
     if (line.type === "note")
       return (
         <Row
@@ -284,6 +310,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           </Text>
         </Row>
       );
+
     if (!full)
       return (
         <Row key={label} verticalAlignment="center" modifiers={[fillMaxWidth(), height(rowHeight)]}>
@@ -301,6 +328,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           </Box>
         </Row>
       );
+
     return (
       <Row key={label} verticalAlignment="center" modifiers={[fillMaxWidth(), height(rowHeight)]}>
         <Column modifiers={[width(labelWidth)]}>

@@ -1,15 +1,14 @@
-import { defineRule } from "@oxlint/plugins";
+import { defineRule, type ESTree } from "@oxlint/plugins";
+import * as Predicate from "effect/Predicate";
 
 const WRITES_MODULE = /(?:^|\/)LayoutCommandApprovalWrites(?:\.ts)?$/u;
 
 const message =
   "Only the client RPC a person's session calls records an approval of a project's worktree layout command (ws.ts). Nothing an agent can reach may import LayoutCommandApprovalWrites: read approvals through LayoutCommandApprovals instead.";
 
-const importsWrites = (source: unknown) =>
-  typeof source === "object" &&
-  source !== null &&
-  "value" in source &&
-  typeof source.value === "string" &&
+const importsWrites = (source: ESTree.Node | null) =>
+  source?.type === "Literal" &&
+  Predicate.isString(source.value) &&
   WRITES_MODULE.test(source.value);
 
 export default defineRule({

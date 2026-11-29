@@ -48,10 +48,12 @@ import {
   kiroApprovalOptions,
   kiroAutopilotValue,
   kiroPermissionDisposition,
-  makeKiroAcpRuntime,
+  createKiroAcpRuntime,
 } from "./acpSupport.ts";
+import { Predicate, Match } from "effect";
 
 export const KIRO_PROVIDER = ProviderDriverKind.make("kiro");
+
 /** T3's slug for "Kiro default", and Kiro's documented default model id. */
 const KIRO_DEFAULT_MODEL = "default";
 const KIRO_COMPACT_METHOD = "_kiro/session/compact";
@@ -127,9 +129,11 @@ const kiroCompactSession = {
 
 const KiroSteerResult = Schema.Struct({ queued: Schema.Literal(true), messageId: Schema.String });
 const decodeKiroSteerResult = Schema.decodeUnknownOption(KiroSteerResult);
+
 const KiroSteeringInjected = Schema.Struct({
   kiro: Schema.Struct({ kind: Schema.Literal("steering_injected"), messageId: Schema.String }),
 });
+
 const decodeKiroSteeringInjected = Schema.decodeUnknownOption(KiroSteeringInjected);
 
 /** Kiro queues a steer, then reports `steering_injected` with its id once the model reads it. */
@@ -164,6 +168,7 @@ const kiroSteering = {
 const decodeKiroForkCapability = Schema.decodeUnknownOption(
   Schema.Struct({ kiro: Schema.Struct({ messageId: Schema.Literal(true) }) }),
 );
+
 const decodeKiroUserMessageId = Schema.decodeUnknownOption(
   Schema.Struct({
     kiro: Schema.Struct({
@@ -236,18 +241,23 @@ const applyKiroModel = Effect.fn("KiroAdapterV2.applyKiroModel")(function* (
   const current = modelOption?.type === "select" ? modelOption.currentValue : undefined;
   const selected = modelSelection.model.trim();
   const isDefault = selected.length === 0 || selected === KIRO_DEFAULT_MODEL;
+
   // Before Kiro advertises `model` the session is new, so it already runs
   // Kiro's default, unless an agent switch just moved it to the agent's model.
   if (isDefault && modelOption?.type !== "select" && !agentSwitched) {
     return current;
   }
+
   const requested = isDefault ? yield* defaultModel : selected;
+
   if (requested === current) {
     return current;
   }
+
   yield* runtime.setConfigOption(modelOption?.id ?? KIRO_MODEL_CONFIG_ID, requested, {
     allowUnlistedValue: true,
   });
+
   return requested;
 });
 
@@ -269,10 +279,13 @@ const applyKiroEffort = Effect.fn("KiroAdapterV2.applyKiroEffort")(function* (
   appliedModel: string | undefined,
 ) {
   const requested = getModelSelectionStringOptionValue(modelSelection, "reasoningEffort");
+
   if (requested === undefined) return;
+
   const advertised = yield* runtime.configOptionChanges.pipe(
     Stream.filter((configOptions) => {
       const modelOption = findKiroModelOption(configOptions);
+
       return (
         appliedModel === undefined ||
         (modelOption?.type === "select" && modelOption.currentValue === appliedModel)
@@ -282,15 +295,19 @@ const applyKiroEffort = Effect.fn("KiroAdapterV2.applyKiroEffort")(function* (
     Effect.timeoutOption(KIRO_MODEL_ADVERT_BOUND),
     Effect.map(Option.flatten),
   );
+
   if (Option.isNone(advertised)) {
     return yield* Effect.logWarning("Kiro did not advertise the model's reasoning effort", {
       waitedForWrittenModel: appliedModel !== undefined,
     });
   }
+
   const effortOption = advertised.value.find((option) => option.id === KIRO_EFFORT_CONFIG_ID);
+
   if (effortOption?.type !== "select" || !selectValues(effortOption).includes(requested)) {
     return;
   }
+
   yield* runtime.setConfigOption(KIRO_EFFORT_CONFIG_ID, requested).pipe(
     Effect.catchTags({
       // `requested` is one of the levels Kiro just advertised, so it is safe to log.
@@ -313,18 +330,25 @@ const applyKiroAgent = Effect.fn("KiroAdapterV2.applyKiroAgent")(function* (
   modelSelection: ModelSelection,
 ) {
   const requested = getModelSelectionStringOptionValue(modelSelection, KIRO_AGENT_CONFIG_ID);
+
   if (requested === undefined) return false;
+
   const agentOption = (yield* runtime.getConfigOptions).find(
     (option) => option.id === KIRO_AGENT_CONFIG_ID,
   );
+
   if (agentOption?.type !== "select" || agentOption.currentValue === requested) return false;
+
   if (!selectValues(agentOption).includes(requested)) {
     yield* Effect.logWarning("Kiro does not list the thread's agent", {
       listedAgents: selectValues(agentOption).length,
     });
+
     return false;
   }
+
   yield* runtime.setConfigOption(KIRO_AGENT_CONFIG_ID, requested);
+
   return true;
 });
 
@@ -366,10 +390,10 @@ function isKiroPromptActivity(update: EffectAcpSchema.SessionUpdate): boolean {
       return true;
     case "session_info_update": {
       const kiro = update._meta?.kiro;
-      return (
-        typeof kiro === "object" && kiro !== null && "kind" in kiro && kiro.kind === "turn_start"
-      );
+
+      return Predicate.isObjectOrArray(kiro) && "kind" in kiro && kiro.kind === "turn_start";
     }
+
     default:
       return false;
   }
@@ -388,8 +412,10 @@ const KIRO_CLOUD_CONFIG_TOOL_ID = "fetch_cloud_config";
 /** Drops Kiro's cloud-config tool call and every update that follows it. */
 function makeKiroCloudConfigFilter() {
   const running = new Set<string>();
+
   return (notification: EffectAcpSchema.SessionNotification): boolean => {
     const { update } = notification;
+
     if (
       update.sessionUpdate !== "tool_call" &&
       update.sessionUpdate !== "tool_call_update" &&
@@ -397,20 +423,25 @@ function makeKiroCloudConfigFilter() {
     ) {
       return false;
     }
+
     const key = `${notification.sessionId}\n${update.toolCallId}`;
     const kiro = update._meta?.kiro;
-    const toolId =
-      typeof kiro === "object" && kiro !== null && "toolId" in kiro ? kiro.toolId : null;
+
+    const toolId = Predicate.isObjectOrArray(kiro) && "toolId" in kiro ? kiro.toolId : null;
+
     if (toolId === KIRO_CLOUD_CONFIG_TOOL_ID) running.add(key);
     else if (!running.has(key)) return false;
+
     if ("status" in update && (update.status === "completed" || update.status === "failed")) {
       running.delete(key);
     }
+
     return true;
   };
 }
 
 const KIRO_STEERING_NOTE = "[STEERING steer-";
+
 const decodeKiroSteeringInfo = Schema.decodeUnknownOption(
   Schema.Struct({ kiro: Schema.Struct({ kind: Schema.String }) }),
 );
@@ -420,6 +451,7 @@ function steeringNotePrefixLength(text: string): number {
   for (let length = Math.min(text.length, KIRO_STEERING_NOTE.length - 1); length > 0; length -= 1) {
     if (KIRO_STEERING_NOTE.startsWith(text.slice(-length))) return length;
   }
+
   return 0;
 }
 
@@ -430,18 +462,24 @@ function steeringNotePrefixLength(text: string): number {
  */
 function makeKiroSteeringNoteFilter() {
   const sessions = new Map<string, { held: string; inNote: boolean }>();
+
   return (
     notification: EffectAcpSchema.SessionNotification,
   ): EffectAcpSchema.SessionNotification => {
     const { update } = notification;
+
     if (update.sessionUpdate === "session_info_update") {
       const kind = Option.getOrUndefined(decodeKiroSteeringInfo(update._meta))?.kiro.kind;
+
       if (kind === "steering_injected") {
         sessions.set(notification.sessionId, { held: "", inNote: false });
       } else if (kind === "steering_cleared") sessions.delete(notification.sessionId);
+
       return notification;
     }
+
     const state = sessions.get(notification.sessionId);
+
     if (
       state === undefined ||
       update.sessionUpdate !== "agent_message_chunk" ||
@@ -449,29 +487,36 @@ function makeKiroSteeringNoteFilter() {
     ) {
       return notification;
     }
+
     let pending = state.held + update.content.text;
     let visible = "";
     state.held = "";
+
     while (pending.length > 0) {
       if (state.inNote) {
         const end = pending.indexOf("]");
+
         if (end < 0) break;
         pending = pending.slice(end + 1);
         state.inNote = false;
         continue;
       }
+
       const start = pending.indexOf(KIRO_STEERING_NOTE);
+
       if (start >= 0) {
         visible += pending.slice(0, start).trimEnd();
         pending = pending.slice(start + KIRO_STEERING_NOTE.length);
         state.inNote = true;
         continue;
       }
+
       const held = steeringNotePrefixLength(pending);
       visible += pending.slice(0, pending.length - held);
       state.held = pending.slice(pending.length - held);
       break;
     }
+
     return {
       ...notification,
       update: { ...update, content: { ...update.content, text: visible } },
@@ -484,6 +529,7 @@ const decodeKiroAgentSubtask = Schema.decodeUnknownOption(
     kiro: Schema.Struct({ agentSubtaskId: Schema.String, kind: Schema.optionalKey(Schema.String) }),
   }),
 );
+
 const decodeKiroSubagentInput = Schema.decodeUnknownOption(
   Schema.Struct({ name: Schema.String, prompt: Schema.String }),
 );
@@ -498,6 +544,7 @@ function normalizeKiroSessionUpdate(
 ): EffectAcpSchema.SessionNotification {
   const { update } = notification;
   const subtask = decodeKiroAgentSubtask("_meta" in update ? update._meta : undefined);
+
   return Option.isSome(subtask) && subtask.value.kiro.kind !== "agent-subtask"
     ? { ...notification, sessionId: subtask.value.kiro.agentSubtaskId }
     : notification;
@@ -506,10 +553,16 @@ function normalizeKiroSessionUpdate(
 /** The `invoke_sub_agent` call; it completes with the sub-agent's final response. */
 function extractKiroSubagentUpdate(tool: AcpToolCallState): AcpAdapterV2SubagentUpdate | undefined {
   const subtask = decodeKiroAgentSubtask(tool.data.meta);
+
   if (Option.isNone(subtask) || subtask.value.kiro.kind !== "agent-subtask") return undefined;
   const input = decodeKiroSubagentInput(tool.data.rawInput);
-  const status =
-    tool.status === "failed" ? "failed" : tool.status === "completed" ? "completed" : "running";
+
+  const status = Match.value(tool.status).pipe(
+    Match.when("failed", () => "failed" as const),
+    Match.when("completed", () => "completed" as const),
+    Match.orElse(() => "running" as const),
+  );
+
   return {
     nativeTaskId: tool.toolCallId,
     childSessionId: subtask.value.kiro.agentSubtaskId,
@@ -517,7 +570,7 @@ function extractKiroSubagentUpdate(tool: AcpToolCallState): AcpAdapterV2Subagent
     title: Option.isSome(input) ? input.value.name : null,
     model: null,
     status,
-    result: typeof tool.data.rawOutput === "string" ? tool.data.rawOutput : null,
+    result: Predicate.isString(tool.data.rawOutput) ? tool.data.rawOutput : null,
   };
 }
 
@@ -528,11 +581,11 @@ function extractKiroSubagentUpdate(tool: AcpToolCallState): AcpAdapterV2Subagent
  * makeProviderFailure bounds and redacts it.
  */
 function kiroPromptFailure(cause: unknown) {
-  return makeProviderFailure({
-    cause,
-    ...(isAcpRequestError(cause) ? { message: cause.errorMessage, code: String(cause.code) } : {}),
-    class: "provider_error",
-  });
+  return makeProviderFailure(
+    isAcpRequestError(cause)
+      ? { cause, message: cause.errorMessage, code: String(cause.code), class: "provider_error" }
+      : { cause, class: "provider_error" },
+  );
 }
 
 function makeKiroAcpAdapterFlavor(options: KiroAdapterV2Options): AcpAdapterV2Flavor {
@@ -540,14 +593,17 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterV2Options): AcpAdapterV2Fl
     options.makeRuntime ??
     ((input: AcpAdapterV2RuntimeInput) => {
       const { runtimePolicy: _runtimePolicy, processEnvironment, ...runtimeInput } = input;
-      return makeKiroAcpRuntime({
+
+      return createKiroAcpRuntime({
         ...runtimeInput,
         settings: options.settings,
         environment: { ...options.environment, ...processEnvironment },
       });
     });
+
   const stripSteeringNote = makeKiroSteeringNoteFilter();
-  return {
+
+  const flavor: AcpAdapterV2Flavor = {
     driver: KIRO_PROVIDER,
     runtimeHarness: "Kiro",
     capabilities: KiroProviderCapabilitiesV2,
@@ -583,21 +639,32 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterV2Options): AcpAdapterV2Fl
     compactSession: kiroCompactSession,
     steering: kiroSteering,
     forkFromTurn: kiroForkFromTurn,
-    // Kiro V3 advertises `promptCapabilities.image`; the shared adapter reads it.
-    ...(options.assertComplete === undefined ? {} : { assertComplete: options.assertComplete }),
   };
+
+  // Kiro V3 advertises `promptCapabilities.image`; the shared adapter reads it.
+  return options.assertComplete === undefined
+    ? flavor
+    : { ...flavor, assertComplete: options.assertComplete };
 }
 
 export const makeKiroAdapterV2 = Effect.fn("makeKiroAdapterV2")(function* (
   options: KiroAdapterV2Options,
 ) {
-  return yield* makeAcpAdapterV2({
+  let adapterOptions: Parameters<typeof makeAcpAdapterV2>[0] = {
     instanceId: options.instanceId,
     flavor: makeKiroAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
-    ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
-    ...(options.testHooks === undefined ? {} : { testHooks: options.testHooks }),
-  });
+  };
+
+  if (options.nativeLogging !== undefined) {
+    adapterOptions = { ...adapterOptions, nativeLogging: options.nativeLogging };
+  }
+
+  if (options.testHooks !== undefined) {
+    adapterOptions = { ...adapterOptions, testHooks: options.testHooks };
+  }
+
+  return yield* makeAcpAdapterV2(adapterOptions);
 });
 
 export type KiroAdapterV2DriverEnv =
@@ -611,7 +678,7 @@ export type KiroAdapterV2DriverEnv =
   | ProviderHost.ProviderHost;
 
 /** `defaultModel` reads Kiro's id for "Kiro default" from the provider snapshot. */
-export const makeKiroAdapterV2Driver = (
+export const createKiroAdapterV2Driver = (
   defaultModel: Effect.Effect<string>,
 ): ProviderAdapterDriver<KiroSettings, KiroAdapterV2DriverEnv> => ({
   driverKind: KIRO_PROVIDER,
@@ -623,6 +690,7 @@ export const makeKiroAdapterV2Driver = (
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
+
       return yield* makeKiroAdapterV2({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },

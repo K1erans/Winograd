@@ -16,12 +16,14 @@ import {
 } from "../../state/use-thread-outbox";
 import { withThreadDismissal } from "./thread-dismissal";
 
-export function usePendingTaskListActions(
-  selectThreadRoute: (params: ReactNavigation.RootParamList["Thread"]) => void,
-): {
+export interface PendingTaskListActions {
   readonly openPendingTask: (pendingTask: PendingNewTask) => void;
   readonly confirmDeletePendingTask: (pendingTask: PendingNewTask) => void;
-} {
+}
+
+export function usePendingTaskListActions(
+  selectThreadRoute: (params: ReactNavigation.RootParamList["Thread"]) => void,
+): PendingTaskListActions {
   const openPendingTask = useCallback(
     (pendingTask: PendingNewTask) => {
       selectThreadRoute(
@@ -66,8 +68,10 @@ export function usePendingTaskListActions(
           },
         ],
       );
+
       return;
     }
+
     Dialog.alert(
       m(msg("Delete pending task?")),
       m(
@@ -87,9 +91,11 @@ export function usePendingTaskListActions(
             const messageId = pendingTask.message.messageId;
             const heldByEditor = appAtomRegistry.get(editingQueuedMessageIdsAtom)[messageId];
             holdEditingQueuedMessage(messageId);
+
             const releaseUnlessEditing = () => {
               if (!heldByEditor) releaseEditingQueuedMessage(messageId);
             };
+
             const remove = () => removeThreadOutboxMessage(pendingTask.message);
             void (
               heldByEditor

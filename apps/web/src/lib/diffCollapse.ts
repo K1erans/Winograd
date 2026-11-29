@@ -12,9 +12,11 @@ export function toggleAllDiffFiles(
 ): ReadonlySet<string> {
   const collapse = !areAllDiffFilesCollapsed(fileKeys, collapsedFileKeys);
   const next = new Set(collapsedFileKeys);
+
   for (const fileKey of fileKeys) {
     if (collapse) next.add(fileKey);
     else next.delete(fileKey);
   }
+
   return next;
 }

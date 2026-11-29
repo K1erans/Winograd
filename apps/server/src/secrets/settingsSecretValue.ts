@@ -18,12 +18,15 @@ export const resolveSettingsSecrets = Effect.fn("SettingsSecrets.resolve")(funct
   Settings extends Readonly<Record<string, unknown>>,
 >(resolver: SecretResolver.SecretResolver["Service"], schema: Schema.Top, settings: Settings) {
   const pending = secretReferencesInSettings(schema, settings);
+
   if (pending.length === 0) return settings;
   const values = yield* resolver.read(pending.map(({ reference }) => reference));
+
   return withSettingsSecrets(
     settings,
     pending.flatMap((slot, index) => {
       const value = values[index];
+
       return value === undefined || value.trim() === "" ? [] : [{ ...slot, value }];
     }),
   );
@@ -40,10 +43,12 @@ export const requireSettingsSecret = Effect.fn("SettingsSecrets.require")(functi
 ) {
   if (!isSecretReference(value)) return value;
   const [secret] = yield* resolver.read([value]);
+
   if (secret === undefined || secret.trim() === "") {
     return yield* new SettingsSecretUnresolvedError({
       provider: yield* resolver.label(value.provider),
     });
   }
+
   return secret;
 });

@@ -7,6 +7,7 @@ import { OtlpMetrics, OtlpSerialization } from "effect/observability";
 import { describe } from "vite-plus/test";
 
 import * as Metrics from "./Metrics.ts";
+import { Predicate } from "effect";
 
 const TOTAL_COUNTERS = Object.values(Metrics).filter(
   (value): value is Metric.Counter<number> => Metric.isMetric(value) && value.type === "Counter",
@@ -26,16 +27,20 @@ interface OtlpMetricsPayload {
 describe("Metrics", () => {
   it.effect("exports every *_total counter as a monotonic OTLP sum", () => {
     const exported: Array<OtlpMetricsPayload> = [];
+
     const client = HttpClient.make((request) => {
-      if (request.body._tag === "Uint8Array") {
+      if (Predicate.isTagged(request.body, "Uint8Array")) {
         exported.push(
+          // SAFETY: the OTLP exporter posts JSON-encoded metrics payloads.
           JSON.parse(new TextDecoder().decode(request.body.body)) as OtlpMetricsPayload,
         );
       }
+
       return Effect.succeed(
         HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })),
       );
     });
+
     const layer = OtlpMetrics.layer({
       url: "http://localhost:4318/v1/metrics",
       resource: { serviceName: "t3-test" },
@@ -51,6 +56,7 @@ describe("Metrics", () => {
       yield* Effect.scoped(
         Effect.gen(function* () {
           yield* Layer.build(layer);
+
           for (const counter of TOTAL_COUNTERS) {
             yield* Metric.update(counter, 1);
           }
@@ -63,7 +69,7 @@ describe("Metrics", () => {
           .flatMap((resourceMetric) => resourceMetric.scopeMetrics ?? [])
           .flatMap((scopeMetric) => scopeMetric.metrics ?? [])
           .flatMap((metric) =>
-            typeof metric.name === "string" && metric.sum !== undefined
+            Predicate.isString(metric.name) && metric.sum !== undefined
               ? [[metric.name, metric.sum.isMonotonic] as const]
               : [],
           ),
@@ -71,6 +77,7 @@ describe("Metrics", () => {
 
       assert.isAbove(TOTAL_COUNTERS.length, 0);
       assert.strictEqual(sumsByName.size, TOTAL_COUNTERS.length);
+
       for (const [name, isMonotonic] of sumsByName) {
         assert.isTrue(isMonotonic, `${name} should export with sum.isMonotonic = true`);
       }

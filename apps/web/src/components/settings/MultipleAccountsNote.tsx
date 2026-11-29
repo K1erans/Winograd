@@ -24,12 +24,15 @@ export function MultipleAccountsNote({
 }) {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const providerName = PROVIDER_NAMES.get(driver);
+
   const hasSignedInAccount =
     providerName !== undefined &&
     providers?.some(
       (provider) => provider.driver === driver && provider.auth.status === "authenticated",
     );
+
   if (!hasSignedInAccount) return null;
+
   return (
     <Alert variant="info" role="note">
       <InfoIcon aria-hidden />

@@ -10,6 +10,7 @@ export function nativeSpeechLanguage(
   if (language === "auto") return undefined;
   const tag = (value: string) => value.toLowerCase().replaceAll("_", "-");
   const wanted = tag(language);
+
   return (
     advertised.find((entry) => entry === language) ??
     advertised.find((entry) => tag(entry) === wanted) ??

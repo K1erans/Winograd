@@ -11,7 +11,9 @@ export interface WorkspaceConnectionStatusPresentation {
 
 function shouldShowWorkspaceConnectionStatus(state: WorkspaceState): boolean {
   if (state.networkStatus === "offline") return true;
+
   if (state.hasReadyEnvironment) return state.hasSyncingConnectedEnvironment;
+
   return (
     state.connectionError !== null ||
     state.hasConnectingEnvironment ||
@@ -22,11 +24,13 @@ function shouldShowWorkspaceConnectionStatus(state: WorkspaceState): boolean {
 
 function workspaceConnectionStatusLabel(state: WorkspaceState, resolve: MessageResolver): string {
   if (state.networkStatus === "offline") return resolve(msg("You are offline"));
+
   if (state.hasReadyEnvironment && state.hasSyncingConnectedEnvironment) {
     return state.hasLoadedShellSnapshot
       ? resolve(msg("Syncing threads..."))
       : resolve(msg("Loading threads..."));
   }
+
   if (state.connectingEnvironments.length === 1) {
     return resolve(
       msg("Reconnecting to {environment}", {
@@ -34,6 +38,7 @@ function workspaceConnectionStatusLabel(state: WorkspaceState, resolve: MessageR
       }),
     );
   }
+
   if (state.connectingEnvironments.length > 1) {
     return resolve(
       msg(
@@ -42,13 +47,17 @@ function workspaceConnectionStatusLabel(state: WorkspaceState, resolve: MessageR
       ),
     );
   }
+
   const connectionError = runtimeConnectionErrorText(state, resolve);
+
   if (connectionError !== null) return connectionError;
+
   if (state.hasPendingShellSnapshot) {
     return state.hasLoadedShellSnapshot
       ? resolve(msg("Syncing threads..."))
       : resolve(msg("Loading threads..."));
   }
+
   return resolve(msg("Not connected"));
 }
 
@@ -57,6 +66,7 @@ export function workspaceConnectionStatusPresentation(
   resolve: MessageResolver = m,
 ): WorkspaceConnectionStatusPresentation | null {
   if (!shouldShowWorkspaceConnectionStatus(state)) return null;
+
   return {
     label: workspaceConnectionStatusLabel(state, resolve),
     showsProgress:

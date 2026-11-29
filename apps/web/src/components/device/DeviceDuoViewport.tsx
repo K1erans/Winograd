@@ -23,14 +23,17 @@ export function DeviceDuoViewport(props: {
   readonly onUnavailable: () => void;
 }) {
   const gt = useGT();
+
   const viewerRef = useRef<
     (DuoViewer & { readonly sources: Record<1 | 3, HTMLCanvasElement> }) | null
   >(null);
+
   const interactionRef = useRef<ReturnType<typeof createPhoneInteraction> | null>(null);
   const pinchRef = useRef<ReturnType<typeof createDuoPinch> | null>(null);
   const screenRef = useRef(props.screen);
   const modelRef = useRef(props.model);
   const previewRef = useRef(props.hingePreview);
+
   const {
     source,
     client,
@@ -52,13 +55,16 @@ export function DeviceDuoViewport(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes the hinge preview into the imperative 3D Duo viewer unless a pinch is active
   useEffect(() => {
     previewRef.current = props.hingePreview;
+
     if (!pinchRef.current?.active) viewerRef.current?.setHingePreview(props.hingePreview);
   }, [props.hingePreview]);
 
   // The 3D viewer lives as long as its canvas; later prop changes are pushed into it above.
   const mountViewer = (canvas: HTMLCanvasElement | null) => {
     const host = canvas?.parentElement;
+
     if (!canvas || !host) return;
+
     return mountDeviceViewer(canvas, host, {
       load: () =>
         loadDuoViewer().then(({ createDuoViewer }) => () => {
@@ -66,6 +72,7 @@ export function DeviceDuoViewport(props: {
             1: document.createElement("canvas"),
             3: document.createElement("canvas"),
           };
+
           const viewer = createDuoViewer({
             canvas,
             sources,
@@ -79,6 +86,7 @@ export function DeviceDuoViewport(props: {
             onModelError: (cause) => console.warn("Device 3D asset could not load", cause),
             model: modelRef.current,
           });
+
           return { ...viewer, sources };
         }),
       touch: (phase, point) => client.sendRawTouch(phase, point.x, point.y),
@@ -105,6 +113,7 @@ export function DeviceDuoViewport(props: {
           cover: createCanvasFrameSink(viewer.sources[1], () => viewer.frameUpdated(1)),
           inner: createCanvasFrameSink(viewer.sources[3], () => viewer.frameUpdated(3)),
         });
+
         const pinch = createDuoPinch({
           angle: () =>
             previewRef.current ??
@@ -113,18 +122,23 @@ export function DeviceDuoViewport(props: {
           contains: (x, y) => !!screenRef.current && viewer.beginHinge(x, y),
           change: (angle) => {
             viewer.setHingePreview(angle ?? previewRef.current, true);
+
             if (angle !== null) client.controlDuo({ control: "angle", value: angle });
           },
         });
+
         pinchRef.current = pinch;
+
         return {
           frame: () => {
             const panel = screenRef.current?.screenId;
+
             if (panel === 1 || panel === 3) viewer.frameUpdated(panel, source);
           },
           pinch: {
             begin(x, y) {
               interactionRef.current?.end();
+
               return pinch.begin(x, y);
             },
             move: pinch.move,
@@ -142,11 +156,13 @@ export function DeviceDuoViewport(props: {
 
   const point = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
+
     return {
       x: (event.clientX - rect.left) / rect.width,
       y: (event.clientY - rect.top) / rect.height,
     };
   };
+
   return (
     <div className="absolute inset-0">
       <div className="absolute inset-0">
@@ -162,10 +178,13 @@ export function DeviceDuoViewport(props: {
           className="size-full touch-none"
           onPointerDown={(event) => {
             if (event.button !== 0) return;
+
             if (!interactionRef.current?.begin(event.pointerId, point(event), event.altKey)) return;
             event.preventDefault();
             event.currentTarget.setPointerCapture(event.pointerId);
-            (event.currentTarget.closest('[role="application"]') as HTMLElement | null)?.focus();
+            const application = event.currentTarget.closest('[role="application"]');
+
+            if (application instanceof HTMLElement) application.focus();
           }}
           onPointerMove={(event) => interactionRef.current?.move(event.pointerId, point(event))}
           onPointerUp={(event) => {

@@ -1,31 +1,39 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Isolated installation/config fixtures; no user's desktop state.
+import type * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+
 const execute = vi.hoisted(() => vi.fn());
 const startEffects = vi.hoisted(() => vi.fn());
+
 vi.mock("node:child_process", () => ({ execFile: execute }));
+
 vi.mock("./NativeCaptureFeedback.ts", () => ({ startNativeCaptureFeedback: startEffects }));
+
 vi.mock("electron", () => ({
   nativeImage: {
     createFromBuffer: () => ({ isEmpty: () => false, getSize: () => ({ width: 2, height: 1 }) }),
   },
 }));
+
 import {
   HyprlandCaptureSetup,
   captureHyprlandWindow,
   hyprlandCaptureExecutable,
   hyprlandCaptureShortcut,
+  type HyprlandCapturePaths,
 } from "./HyprlandSnapShot.ts";
 import { CaptureSetupRequiredError } from "./linuxCaptureSession.ts";
 
 let directory: string;
-let paths: { bundle: string; dataHome: string };
+let paths: HyprlandCapturePaths;
 let setup: HyprlandCaptureSetup;
 let denial: boolean;
 let metadata: typeof window | null;
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
+
 const window = {
   title: "Notes",
   appName: "editor",
@@ -34,6 +42,7 @@ const window = {
   bounds: { x: -1920, y: 20, width: 800, height: 600 },
   clientBounds: { x: -1920, y: 20, width: 800, height: 600 },
 };
+
 beforeEach(async () => {
   directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-hypr-test-"));
   paths = {
@@ -51,7 +60,7 @@ beforeEach(async () => {
       (
         _file: string,
         args: string[],
-        _options: unknown,
+        _options: NodeChildProcess.ExecFileOptions,
         callback: (error: Error | null, stdout: string, stderr: string) => void,
       ) => {
         if (args[0] === "capture") {
@@ -64,9 +73,11 @@ beforeEach(async () => {
       },
     );
 });
+
 afterEach(async () => {
   await NodeFSP.rm(directory, { recursive: true, force: true });
 });
+
 it("installs offline at a stable executable path and probes only capabilities", async () => {
   await setup.perform("install-hyprland-helper");
   expect((await NodeFSP.stat(hyprlandCaptureExecutable(paths))).mode & 0o777).toBe(0o755);
@@ -75,6 +86,7 @@ it("installs offline at a stable executable path and probes only capabilities", 
     [hyprlandCaptureExecutable(paths), ["check"]],
   ]);
 });
+
 it("updates explicitly and removes only its helper", async () => {
   await setup.perform("install-hyprland-helper");
   const unrelated = NodePath.join(paths.dataHome, "keep.txt");
@@ -87,6 +99,7 @@ it("updates explicitly and removes only its helper", async () => {
   expect((await setup.state()).status).toBe("not-installed");
   expect(await NodeFSP.readFile(unrelated, "utf8")).toBe("keep");
 });
+
 it("updates a helper left stale by an app update before capturing", async () => {
   await setup.perform("install-hyprland-helper");
   await NodeFSP.writeFile(paths.bundle, "update");
@@ -95,12 +108,14 @@ it("updates a helper left stale by an app update before capturing", async () => 
   expect(await NodeFSP.readFile(hyprlandCaptureExecutable(paths), "utf8")).toBe("update");
   result.feedback?.close();
 });
+
 it("leaves first-time installation to explicit setup", async () => {
   await expect(captureHyprlandWindow(paths)).rejects.toBeInstanceOf(CaptureSetupRequiredError);
   await expect(NodeFSP.stat(hyprlandCaptureExecutable(paths))).rejects.toMatchObject({
     code: "ENOENT",
   });
 });
+
 it("does not overwrite a linked executable", async () => {
   const executable = hyprlandCaptureExecutable(paths);
   await NodeFSP.mkdir(NodePath.dirname(executable), { recursive: true });
@@ -108,6 +123,7 @@ it("does not overwrite a linked executable", async () => {
   await expect(setup.perform("install-hyprland-helper")).rejects.toThrow("not a link");
   expect(await NodeFSP.readFile(paths.bundle, "utf8")).toBe("bundled executable");
 });
+
 it.each([true, false])("uses the active config syntax and user bindings (Lua: %s)", async (lua) => {
   const config = NodePath.join(directory, "hypr");
   await NodeFSP.mkdir(config);
@@ -130,6 +146,7 @@ it.each([true, false])("uses the active config syntax and user bindings (Lua: %s
   );
   expect(await NodeFSP.readFile(result.shortcutConfigPath, "utf8")).toBe("custom bindings");
 });
+
 it("captures exact-window metadata for accessibility and focuses only through the installed helper", async () => {
   await setup.perform("install-hyprland-helper");
   const result = await captureHyprlandWindow(paths);
@@ -144,6 +161,7 @@ it("captures exact-window metadata for accessibility and focuses only through th
   await expect(NodeFSP.stat(captureDirectory)).rejects.toMatchObject({ code: "ENOENT" });
   result.feedback?.close();
 });
+
 it("does not guess accessibility metadata when the captured window changed", async () => {
   await setup.perform("install-hyprland-helper");
   metadata = null;
@@ -152,6 +170,7 @@ it("does not guess accessibility metadata when the captured window changed", asy
   expect(startEffects).not.toHaveBeenCalled();
   result.feedback?.close();
 });
+
 it("surfaces a capture denial without a picker fallback and removes temporary output", async () => {
   await setup.perform("install-hyprland-helper");
   denial = true;
@@ -159,6 +178,7 @@ it("surfaces a capture denial without a picker fallback and removes temporary ou
   const path = execute.mock.calls.find(([, args]) => args[0] === "capture")![1][1];
   await expect(NodeFSP.stat(path)).rejects.toMatchObject({ code: "ENOENT" });
 });
+
 it("keeps capture working when an overlay cannot start", async () => {
   await setup.perform("install-hyprland-helper");
   startEffects.mockRejectedValue(new Error("No layer shell"));

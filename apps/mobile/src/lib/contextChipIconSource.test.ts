@@ -6,6 +6,7 @@ vi.mock("./contextChipIcons.generated", () => ({
   CONTEXT_CHIP_ICON_SOURCES: { bot: "bot.png" },
   PROVIDER_CHIP_ICONS: { codex: { source: "codex.png", tintsIcon: true } },
 }));
+
 vi.mock("./markdownFileIcons", () => ({
   markdownFileIconSource: vi.fn(),
   markdownIconAssetUri: vi.fn(),
@@ -31,6 +32,7 @@ describe("modelChipIcon", () => {
         tintsIcon: true,
       });
     }
+
     expect(modelChipIcon({ driver: "codex", iconUrl: "https://x.test/icon.svg" })).toEqual({
       source: "codex.png",
       tintsIcon: true,

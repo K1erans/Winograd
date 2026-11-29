@@ -5,10 +5,13 @@ import { use, useEffect, useRef, useState } from "react";
 
 export function usePullToRefresh<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null) {
   const registry = use(RegistryContext);
+
   const request = useRef<{ atom: NonNullable<typeof atom>; controller: AbortController } | null>(
     null,
   );
+
   const [refreshingAtom, setRefreshingAtom] = useState<typeof atom>(null);
+
   if (refreshingAtom !== null && refreshingAtom !== atom) setRefreshingAtom(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight refresh for an atom when the atom changes or the component unmounts
   useEffect(
@@ -18,7 +21,7 @@ export function usePullToRefresh<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A
     [atom],
   );
 
-  const onRefresh = async (beforeRefresh?: (signal: AbortSignal) => Promise<unknown>) => {
+  const onRefresh = async (beforeRefresh?: (signal: AbortSignal) => Promise<void>) => {
     if (!atom || (request.current?.atom === atom && !request.current.controller.signal.aborted))
       return;
     request.current?.controller.abort();
@@ -32,6 +35,7 @@ export function usePullToRefresh<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A
       .catch(() => undefined)
       .then(() => {
         if (controller.signal.aborted) return;
+
         return executeAtomQuery(registry, atom, {
           refresh: true,
           signal: controller.signal,

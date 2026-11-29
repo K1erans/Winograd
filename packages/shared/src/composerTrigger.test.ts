@@ -19,9 +19,13 @@ interface MarkdownNode {
 function parsedLinkLabel(markdown: string): string | undefined {
   const textOf = (node: MarkdownNode): string =>
     node.value ?? (node.children ?? []).map(textOf).join("");
+
   const find = (node: MarkdownNode): MarkdownNode | undefined =>
     node.type === "link" ? node : node.children?.map(find).find(Boolean);
+
+  // SAFETY: remark-parse returns a mdast Root whose nodes conform to MarkdownNode.
   const link = find(unified().use(remarkParse).use(remarkGfm).parse(markdown) as MarkdownNode);
+
   return link && textOf(link);
 }
 

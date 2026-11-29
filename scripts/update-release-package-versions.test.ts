@@ -62,6 +62,7 @@ it.layer(ScriptTestLayer)("update-release-package-versions", (it) => {
   it.effect("updates all release package versions under the provided root", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+
       const baseDir = yield* fs.makeTempDirectoryScoped({
         prefix: "update-release-package-versions-",
       });
@@ -82,6 +83,7 @@ it.layer(ScriptTestLayer)("update-release-package-versions", (it) => {
   it.effect("returns changed=false when all versions already match", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+
       const baseDir = yield* fs.makeTempDirectoryScoped({
         prefix: "update-release-package-versions-unchanged-",
       });
@@ -98,9 +100,11 @@ it.layer(ScriptTestLayer)("update-release-package-versions", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const baseDir = yield* fs.makeTempDirectoryScoped({
         prefix: "update-release-package-versions-cli-",
       });
+
       const githubOutputPath = path.join(baseDir, "github-output.txt");
 
       yield* writePackageJsonFixtures(baseDir, "0.0.1");

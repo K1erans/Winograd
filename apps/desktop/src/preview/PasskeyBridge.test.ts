@@ -27,9 +27,14 @@ const illegalInvocation = (): never => {
   throw new TypeError("Illegal invocation");
 };
 
-const install = (respond: (channel: string) => unknown) => {
+type InvokeCeremony = Parameters<typeof installPasskeyBridge>[0];
+
+type CeremonyReply = Awaited<ReturnType<InvokeCeremony>>;
+
+const install = (respond: (channel: string) => CeremonyReply | Promise<CeremonyReply>) => {
   const nativeCreate = vi.fn(async () => "native-create");
   const nativeGet = vi.fn(async () => "native-get");
+
   class FakeCredentialsContainer {
     create() {
       return nativeCreate();
@@ -38,6 +43,7 @@ const install = (respond: (channel: string) => unknown) => {
       return nativeGet();
     }
   }
+
   class FakePublicKeyCredential {
     get id() {
       return illegalInvocation();
@@ -46,28 +52,34 @@ const install = (respond: (channel: string) => unknown) => {
       return illegalInvocation();
     }
   }
+
   class FakeAttestationResponse {
     get clientDataJSON() {
       return illegalInvocation();
     }
   }
+
   class FakeAssertionResponse {
     get signature() {
       return illegalInvocation();
     }
   }
+
   vi.stubGlobal("CredentialsContainer", FakeCredentialsContainer);
   vi.stubGlobal("PublicKeyCredential", FakePublicKeyCredential);
   vi.stubGlobal("AuthenticatorAttestationResponse", FakeAttestationResponse);
   vi.stubGlobal("AuthenticatorAssertionResponse", FakeAssertionResponse);
 
-  const invoke = vi.fn(async (channel: string, _publicKey: unknown) => respond(channel));
+  const invoke = vi.fn<InvokeCeremony>(async (channel) => respond(channel));
   installPasskeyBridge(invoke);
+  const container = new FakeCredentialsContainer();
+
   return {
     invoke,
     nativeCreate,
     nativeGet,
-    credentials: new FakeCredentialsContainer() as unknown as CredentialsContainer,
+    // SAFETY: installPasskeyBridge patched create and get onto the stubbed container's prototype.
+    credentials: container as FakeCredentialsContainer & CredentialsContainer,
     FakePublicKeyCredential,
     FakeAttestationResponse,
     FakeAssertionResponse,
@@ -84,13 +96,16 @@ describe("installPasskeyBridge", () => {
       success: true,
       data: assertionData,
     }));
+
     const challenge = new Uint8Array([0, 1, 2, 3]).subarray(1);
 
+    // SAFETY: a successful passkey sign-in resolves with a PublicKeyCredential.
     const credential = (await credentials.get({
       publicKey: {
         challenge,
         rpId: "example.com",
         allowCredentials: [{ type: "public-key", id: new Uint8Array([1, 2, 3]) }],
+        // SAFETY: a page may pass extensions the bridge does not know; it must drop them.
         extensions: { onHint: () => {} } as AuthenticationExtensionsClientInputs,
       },
     })) as PublicKeyCredential;
@@ -104,6 +119,7 @@ describe("installPasskeyBridge", () => {
         extensions: {},
       },
     ]);
+    // SAFETY: a sign-in credential carries an assertion response.
     const response = credential.response as AuthenticatorAssertionResponse;
     assert.instanceOf(credential, FakePublicKeyCredential);
     assert.instanceOf(response, FakeAssertionResponse);
@@ -111,6 +127,7 @@ describe("installPasskeyBridge", () => {
     assert.deepStrictEqual(bytesOf(credential.rawId), [1, 2, 3]);
     assert.deepStrictEqual(bytesOf(response.signature), [6, 7]);
     assert.deepStrictEqual(bytesOf(response.userHandle), [8]);
+    // SAFETY: the bridge decodes PRF results into ArrayBuffers.
     assert.deepStrictEqual(
       bytesOf(credential.getClientExtensionResults().prf?.results?.first as ArrayBuffer),
       [9],
@@ -134,14 +151,18 @@ describe("installPasskeyBridge", () => {
       success: false,
       error: channel === PASSKEY_CREATE_CHANNEL ? "InvalidStateError" : "TypeError",
     }));
+
     const created = await credentials
       .create({ publicKey: creationOptions })
-      .catch((error: unknown) => error);
+      .catch((error) => error);
+
     assert.instanceOf(created, DOMException);
-    assert.strictEqual((created as DOMException).name, "InvalidStateError");
+    assert.strictEqual(created.name, "InvalidStateError");
+
     const fetched = await credentials
       .get({ publicKey: { challenge: new Uint8Array([1]) } })
-      .catch((error: unknown) => error);
+      .catch((error) => error);
+
     assert.instanceOf(fetched, TypeError);
   });
 
@@ -151,11 +172,12 @@ describe("installPasskeyBridge", () => {
 
     const pending = credentials
       .get({ publicKey: { challenge: new Uint8Array([1]) }, signal: controller.signal })
-      .catch((error: unknown) => error);
+      .catch((error) => error);
+
     controller.abort();
 
     const error = await pending;
     assert.instanceOf(error, DOMException);
-    assert.strictEqual((error as DOMException).name, "AbortError");
+    assert.strictEqual(error.name, "AbortError");
   });
 });

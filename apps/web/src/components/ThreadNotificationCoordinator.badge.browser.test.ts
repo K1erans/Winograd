@@ -1,4 +1,3 @@
-import type { AnyRouter } from "@tanstack/react-router";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -13,15 +12,17 @@ const state = vi.hoisted(() => ({
   inApp: false,
   toast: vi.fn(),
   closeToast: vi.fn(),
-  shells: null as unknown as { set: (id: string, value: unknown) => void },
   navigate: vi.fn(),
   sound: vi.fn(),
   unlock: vi.fn(),
   badge: vi.fn(),
   settingsListeners: new Set<() => void>(),
 }));
+
 vi.mock(import("./ui/toast"), async (original) => {
   const actual = await original();
+
+  // SAFETY: the coordinator only calls add and close; vi.fn accepts any arguments.
   return {
     ...actual,
     toastManager: {
@@ -31,46 +32,59 @@ vi.mock(import("./ui/toast"), async (original) => {
     },
   };
 });
+
 vi.mock(import("../state/shell"), async (original) => {
   const actual = await original();
+
   return {
     ...actual,
     environmentShell: {
       ...actual.environmentShell,
+      // SAFETY: tests write shell states the coordinator reads through this atom.
       stateValueAtom: ((id: string) => shellAtom(id)) as never,
     },
   };
 });
+
 vi.mock(import("../state/presentation"), async (original) => {
   const actual = await original();
+
   return {
     ...actual,
     environmentSummaries: {
       ...actual.environmentSummaries,
       // Read lazily: the factory runs before this module's own bindings exist.
       get environmentIdsAtom() {
+        // SAFETY: environment ids are plain strings at runtime.
         return environmentIdsAtom as never;
       },
     },
   };
 });
+
 vi.mock(import("../state/threads"), async (original) => {
   const actual = await original();
+
   return {
     ...actual,
     environmentThreadShells: {
       ...actual.environmentThreadShells,
+      // SAFETY: an empty request map is a valid pending-requests value.
       pendingSubagentRequestsAtom: (() => noRequestsAtom) as never,
       get delegatedUnderParentAtom() {
+        // SAFETY: thread ids are plain strings at runtime.
         return noDelegatedAtom as never;
       },
     },
   };
 });
+
+// SAFETY: the coordinator reads only these two client settings.
 vi.mock(import("../hooks/useSettings"), async (original) => ({
   ...(await original()),
   subscribeClientSettings: ((listener: () => void) => {
     state.settingsListeners.add(listener);
+
     return () => state.settingsListeners.delete(listener);
   }) as never,
   getClientSettings: (() => ({
@@ -78,6 +92,7 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
     inAppNotificationsEnabled: state.inApp,
   })) as never,
 }));
+
 vi.mock(import("../threadNotifications"), async (original) => ({
   ...(await original()),
   playNotificationSound: state.sound,
@@ -92,7 +107,10 @@ const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
-state.shells = { set: (id, value) => registry.set(shellAtom(id), value) };
+
+const shells = {
+  set: <V>(id: string, value: V) => registry.set(shellAtom(id), value),
+};
 
 class TestNotification extends EventTarget {
   static permission = "granted";
@@ -110,6 +128,7 @@ class TestNotification extends EventTarget {
   }
 }
 
+// SAFETY: the casts widen initial nulls to the values tests override them with.
 const thread = {
   id: "thread",
   title: "Test thread",
@@ -120,6 +139,7 @@ const thread = {
   session: null as { status: string } | null,
   latestTurn: { turnId: "turn", state: "running", completedAt: null as string | null },
 };
+
 let focused = false;
 let visibility = "visible";
 
@@ -127,6 +147,7 @@ const SHELL_NOW = DateTime.makeUnsafe("2026-09-13T07:00:00.000Z");
 
 function toV2ThreadShell(input: typeof thread) {
   const latestTurn = input.latestTurn;
+
   return {
     id: input.id,
     projectId: "project",
@@ -189,6 +210,7 @@ function shell(overrides: Partial<typeof thread> = {}, ...others: Partial<typeof
     }),
   };
 }
+
 // The mocked modules read `state` and the focus flags, so every test resets them before
 // starting the service.
 function setup() {
@@ -201,8 +223,8 @@ function setup() {
   state.inApp = false;
   state.settingsListeners.clear();
   registry.set(environmentIdsAtom, ["one", "two"]);
-  state.shells.set("one", shell());
-  state.shells.set("two", shell());
+  shells.set("one", shell());
+  shells.set("two", shell());
   focused = false;
   visibility = "visible";
   TestNotification.permission = "granted";
@@ -210,21 +232,27 @@ function setup() {
   stack.use(stubGlobal("Notification", TestNotification));
   stack.use(vi.spyOn(window, "focus").mockImplementation(() => undefined));
   stack.use(vi.spyOn(document, "hasFocus").mockImplementation(() => focused));
+  // SAFETY: tests assign only "visible" or "hidden".
   stack.use(
     vi
       .spyOn(document, "visibilityState", "get")
       .mockImplementation(() => visibility as DocumentVisibilityState),
   );
   const routeListeners = new Set<() => void>();
+  // SAFETY: an empty object is a valid params record.
   const route = { params: {} as Record<string, string> };
+
+  // SAFETY: the coordinator uses only state.matches, navigate, and subscribe.
   const router = {
     state: { matches: [route] },
     navigate: state.navigate,
     subscribe: (_event: string, listener: () => void) => {
       routeListeners.add(listener);
+
       return () => routeListeners.delete(listener);
     },
-  } as unknown as AnyRouter;
+  } as never;
+
   return {
     start: () => {
       stack.defer(startThreadNotifications(testRegistry, router));
@@ -232,6 +260,7 @@ function setup() {
     setEnvironmentIds: (ids: ReadonlyArray<string>) => testRegistry.set(environmentIdsAtom, ids),
     openThread: (environmentId: string, threadId: string) => {
       route.params = { environmentId, threadId };
+
       for (const listener of routeListeners) listener();
     },
     changeSettings: () => {
@@ -246,7 +275,7 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   async (flag) => {
     await using app = setup();
     app.start();
-    state.shells.set("one", shell({ [flag]: true }));
+    shells.set("one", shell({ [flag]: true }));
     expect(state.badge).toHaveBeenLastCalledWith(1);
     const notification = TestNotification.sent[0]!;
     notification.dispatchEvent(new Event("click"));
@@ -266,15 +295,17 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   async (flag) => {
     await using app = setup();
     app.start();
+
     const waiting = (turnId: string, pendingRequestId: string) =>
       shell({
         [flag]: true,
         pendingRequestId,
         latestTurn: { turnId, state: "running", completedAt: null },
       });
-    state.shells.set("one", waiting("turn-1", "request-1"));
-    state.shells.set("one", waiting("turn-2", "request-1"));
-    state.shells.set("one", waiting("turn-2", "request-2"));
+
+    shells.set("one", waiting("turn-1", "request-1"));
+    shells.set("one", waiting("turn-2", "request-1"));
+    shells.set("one", waiting("turn-2", "request-2"));
     const title = flag === "hasPendingApprovals" ? "Approval needed" : "Input needed";
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([title, title]);
   },
@@ -284,7 +315,7 @@ it("presents completion notifications and sound as soon as the shell completes",
   await using app = setup();
   state.mode = "notifications-and-sound";
   app.start();
-  state.shells.set(
+  shells.set(
     "one",
     shell({
       latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
@@ -314,6 +345,7 @@ it.each([false, true])(
     using _timers = fakeTimers();
     state.mode = "notifications-and-sound";
     app.start();
+
     const watching = (
       turnId: string,
       turnState: string,
@@ -335,26 +367,22 @@ it.each([false, true])(
         ],
       }),
     });
+
     const monitor = [{ taskId: "watch", kind: "monitor" as const }];
     const titles = () => TestNotification.sent.map(({ title }) => title);
-    state.shells.set(
-      "one",
-      watching("turn", "completed", "2026-09-13T07:00:01.000Z", false, monitor),
-    );
+    shells.set("one", watching("turn", "completed", "2026-09-13T07:00:01.000Z", false, monitor));
     expect(titles()).toEqual(["Thread completed"]);
 
-    state.shells.set("one", watching("wake", "running", null, true, monitor));
-    state.shells.set(
-      "one",
-      watching("wake", "completed", "2026-09-13T07:00:09.000Z", true, monitor),
-    );
+    shells.set("one", watching("wake", "running", null, true, monitor));
+    shells.set("one", watching("wake", "completed", "2026-09-13T07:00:09.000Z", true, monitor));
     expect(titles()).toEqual(["Thread completed"]);
 
     // The adapter drains the roster before the final wake starts.
-    state.shells.set("one", watching("wake", "completed", "2026-09-13T07:00:09.000Z", true, []));
+    shells.set("one", watching("wake", "completed", "2026-09-13T07:00:09.000Z", true, []));
     expect(titles()).toEqual(["Thread completed"]);
+
     if (disconnect) {
-      state.shells.set("one", {
+      shells.set("one", {
         ...watching("wake", "completed", "2026-09-13T07:00:09.000Z", true, []),
         status: "cached",
       });
@@ -362,9 +390,9 @@ it.each([false, true])(
       expect(titles()).toEqual(["Thread completed"]);
     }
 
-    state.shells.set("one", watching("final", "running", null, false, []));
+    shells.set("one", watching("final", "running", null, false, []));
     vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
-    state.shells.set("one", watching("final", "completed", "2026-09-13T07:00:11.000Z", false, []));
+    shells.set("one", watching("final", "completed", "2026-09-13T07:00:11.000Z", false, []));
     expect(titles()).toEqual(["Thread completed", "Thread completed"]);
     expect(state.sound).toHaveBeenCalledTimes(2);
   },
@@ -376,6 +404,7 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
     await using app = setup();
     const asking = { id: "asking", hasPendingApprovals: true };
     const offline = { id: "offline", [flag]: true };
+
     const done = {
       id: "done",
       latestTurn: {
@@ -384,10 +413,11 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
         completedAt: "2026-09-13T07:00:00.000Z",
       },
     };
-    state.shells.set("one", shell({ id: "working" }, { id: "asking" }, { id: "offline" }, done));
+
+    shells.set("one", shell({ id: "working" }, { id: "asking" }, { id: "offline" }, done));
     app.start();
-    state.shells.set("one", shell({ id: "working" }, asking, { id: "offline" }, done));
-    state.shells.set("one", {
+    shells.set("one", shell({ id: "working" }, asking, { id: "offline" }, done));
+    shells.set("one", {
       ...shell({ id: "working" }, asking, { id: "offline" }, done),
       status: "cached",
     });
@@ -396,19 +426,20 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
       id: "working",
       latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:05:00.000Z" },
     };
-    state.shells.set("one", {
+
+    shells.set("one", {
       ...shell(completed, asking, offline, done),
       status: "synchronizing",
     });
-    state.shells.set("one", shell(completed, asking, offline, done));
+    shells.set("one", shell(completed, asking, offline, done));
 
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([
       "Approval needed",
       "Thread completed",
       flag === "hasPendingApprovals" ? "Approval needed" : "Input needed",
     ]);
-    state.shells.set("one", { ...shell(completed, asking, offline, done), status: "cached" });
-    state.shells.set("one", shell(completed, asking, offline, done));
+    shells.set("one", { ...shell(completed, asking, offline, done), status: "cached" });
+    shells.set("one", shell(completed, asking, offline, done));
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([
       "Approval needed",
       "Thread completed",
@@ -422,13 +453,15 @@ it.each([false, true])(
   async (continued) => {
     await using app = setup();
     app.start();
+
     const completed = shell({
       latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:05:00.000Z" },
     });
-    state.shells.set("one", completed);
-    state.shells.set("one", { ...completed, status: "cached" });
+
+    shells.set("one", completed);
+    shells.set("one", { ...completed, status: "cached" });
     expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
-    state.shells.set("one", continued ? shell() : completed);
+    shells.set("one", continued ? shell() : completed);
     expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
   },
 );
@@ -442,18 +475,20 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
     .mockReturnValueOnce("one-approval")
     .mockReturnValueOnce("one-other")
     .mockReturnValueOnce("two-completed");
-  state.shells.set("one", shell({}, { id: "other" }));
+  shells.set("one", shell({}, { id: "other" }));
   app.start();
+
   const completed = {
     latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:01:00Z" },
   };
-  state.shells.set("one", shell(completed, { id: "other" }));
-  state.shells.set("one", shell({ ...completed, hasPendingApprovals: true }, { id: "other" }));
-  state.shells.set(
+
+  shells.set("one", shell(completed, { id: "other" }));
+  shells.set("one", shell({ ...completed, hasPendingApprovals: true }, { id: "other" }));
+  shells.set(
     "one",
     shell({ ...completed, hasPendingApprovals: true }, { ...completed, id: "other" }),
   );
-  state.shells.set("two", shell(completed));
+  shells.set("two", shell(completed));
   expect(state.toast).toHaveBeenCalledTimes(4);
 
   app.openThread("one", "thread");

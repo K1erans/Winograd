@@ -11,5 +11,6 @@ export interface PerfProbe {
 }
 
 // behavior-probe-entry runs before the app's modules in index.ts, so this is read after it installs.
+// SAFETY: behavior-probe.ts installs this global with the PerfProbe shape, or it is unset.
 export const perfProbe: PerfProbe | null =
   (globalThis as { __t3PerfProbe?: PerfProbe }).__t3PerfProbe ?? null;

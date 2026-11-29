@@ -20,15 +20,18 @@ const LOCAL = EnvironmentId.make("local");
 const REMOTE = EnvironmentId.make("remote");
 
 type Status = "running" | "starting" | "preparing" | "queued" | "waiting" | "idle";
+
 function shell(id: string, status: Status | null) {
   return { id: ThreadId.make(id), status: status ?? "idle" } satisfies Pick<
     OrchestrationV2ThreadShell,
     "id" | "status"
   >;
 }
+
 function detail(id: string, status: Status, overrides: Partial<EnvironmentThreadState> = {}) {
   const projection = makeThreadProjectionFixture();
   const threadId = ThreadId.make(id);
+
   const thread = {
     ...projection,
     thread: { ...projection.thread, id: threadId },
@@ -55,6 +58,7 @@ function detail(id: string, status: Status, overrides: Partial<EnvironmentThread
             },
           ],
   };
+
   return AsyncResult.success<EnvironmentThreadState>({
     ...EMPTY_ENVIRONMENT_THREAD_STATE,
     status: "live",
@@ -65,38 +69,50 @@ function detail(id: string, status: Status, overrides: Partial<EnvironmentThread
 
 function makeHarness() {
   const tasks: Array<() => void> = [];
+
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
       tasks.push(task);
+
       return () => {};
     },
   });
+
   const flush = () => {
     for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) task();
   };
+
   const environmentIds = Atom.make<ReadonlyArray<EnvironmentId>>([LOCAL, REMOTE]).pipe(
     Atom.keepAlive,
   );
+
   const threads = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<ReadonlyArray<ReturnType<typeof shell>>>([]).pipe(Atom.keepAlive),
   );
+
   const keys = new Set<string>();
+
   const states = Atom.family((_key: string) =>
     Atom.make<AsyncResult.AsyncResult<EnvironmentThreadState>>(
       AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE),
     ),
   );
+
   const stateAtom = (environmentId: EnvironmentId, threadId: string) => {
     const key = `${environmentId}:${threadId}`;
     keys.add(key);
+
     return states(key);
   };
+
   const keepAlive = createRunningThreadKeepAliveAtom({
     environmentIdsAtom: environmentIds,
     threadsAtom: threads,
     stateAtom,
   });
+
   registry.mount(keepAlive);
+
   return {
     registry,
     environmentIds,
@@ -105,6 +121,7 @@ function makeHarness() {
     keepAlive,
     openStreams: () => {
       flush();
+
       return [...keys].filter((key) => registry.getNodes().has(states(key))).toSorted();
     },
   };

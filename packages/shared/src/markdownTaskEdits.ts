@@ -6,6 +6,7 @@ const taskMarker =
 /** Offset of the `[ ]` marker of the task list item starting at `listItemStart`. */
 export function taskListMarkerOffset(markdown: string, listItemStart: number): number | null {
   taskMarker.lastIndex = listItemStart;
+
   return taskMarker.exec(markdown) ? taskMarker.lastIndex - 3 : null;
 }
 

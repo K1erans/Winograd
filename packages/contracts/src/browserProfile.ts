@@ -9,6 +9,7 @@ export const BrowserProfileId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(64),
   Schema.isPattern(/^[^\p{Cc}]+$/u),
 );
+
 export type BrowserProfileId = typeof BrowserProfileId.Type;
 
 export const BrowserProfileName = TrimmedNonEmptyString.check(
@@ -16,6 +17,7 @@ export const BrowserProfileName = TrimmedNonEmptyString.check(
 );
 
 export const BrowserProfileKind = Schema.Literals(["persistent", "incognito"]);
+
 export type BrowserProfileKind = typeof BrowserProfileKind.Type;
 
 export const BrowserProfile = Schema.Struct({
@@ -23,6 +25,7 @@ export const BrowserProfile = Schema.Struct({
   name: BrowserProfileName,
   kind: BrowserProfileKind,
 });
+
 export type BrowserProfile = typeof BrowserProfile.Type;
 
 export const DEFAULT_BROWSER_PROFILE_ID: BrowserProfileId = "default";
@@ -43,11 +46,13 @@ export function resolveBrowserProfiles(
 ): ReadonlyArray<BrowserProfile> {
   const seen = new Set(BUILT_IN_BROWSER_PROFILES.map((profile) => profile.id));
   const resolved = [...BUILT_IN_BROWSER_PROFILES];
+
   for (const profile of userProfiles) {
     if (seen.has(profile.id)) continue;
     seen.add(profile.id);
     resolved.push(profile.kind === "persistent" ? profile : { ...profile, kind: "persistent" });
   }
+
   return resolved;
 }
 

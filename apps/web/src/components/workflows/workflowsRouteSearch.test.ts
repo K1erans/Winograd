@@ -7,22 +7,25 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { Route as WorkflowsRoute } from "../../routes/_chat.workflows";
+import type { WorkflowsSearch } from "./WorkflowsPage";
 
 function matchedSearch(url: string) {
   const root = createRootRoute();
   const chat = createRoute({ getParentRoute: () => root, id: "_chat" });
+
   const workflows = createRoute({
     getParentRoute: () => chat,
     path: "workflows",
     validateSearch: WorkflowsRoute.options.validateSearch,
   });
+
   const router = createRouter({
     routeTree: root.addChildren([chat.addChildren([workflows])]),
     history: createMemoryHistory({ initialEntries: [url] }),
   });
-  return router.matchRoutes(router.latestLocation).at(-1)?.search as
-    | Record<string, unknown>
-    | undefined;
+
+  // SAFETY: the deepest match is the workflows route, whose validateSearch returns WorkflowsSearch.
+  return router.matchRoutes(router.latestLocation).at(-1)?.search as WorkflowsSearch | undefined;
 }
 
 describe("workflows route search", () => {
@@ -46,11 +49,13 @@ describe("workflows route search", () => {
       { kind: "issue", key: "i412" },
       { kind: "pullRequest", key: "p418" },
     ]);
+
     for (const tab of ["", "null", "true"]) {
       const search = matchedSearch(`/workflows?${new URLSearchParams({ pane, tab })}`);
       expect(search?.pane).toHaveLength(2);
       expect(search?.tab).toBeUndefined();
     }
+
     for (const params of [
       new URLSearchParams({ pane: "nope", tab: "0" }),
       new URLSearchParams({ pane: "[]", tab: "" }),

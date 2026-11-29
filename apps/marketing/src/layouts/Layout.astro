@@ -36,6 +36,7 @@ interface Props {
 
 const { locale = DEFAULT_LOCALE, localizedPath } = Astro.props;
 const t = messagesFor(locale).layout;
+
 const {
   title = t.defaultTitle,
   description = t.defaultDescription,
@@ -43,9 +44,11 @@ const {
   jsonLd = [],
   noindex = false,
 } = Astro.props;
+
 const currentLocale = localeInfo(locale);
 const homeHref = localizedHref(locale, "/");
 const downloadHref = localizedHref(locale, "/download");
+
 // English-only pages still declare themselves, so every indexable page carries hreflang and x-default.
 const alternates = localizedPath
   ? LOCALES.map((entry) => ({
@@ -53,6 +56,7 @@ const alternates = localizedPath
       href: new URL(localizedHref(entry.code, localizedPath), Astro.site).href,
     }))
   : [{ hreflang: DEFAULT_LOCALE, href: new URL(Astro.url.pathname, Astro.site).href }];
+
 const defaultAlternate = alternates.find((entry) => entry.hreflang === DEFAULT_LOCALE)!;
 const structuredData = jsonLdGraph([organizationJsonLd(), websiteJsonLd(), ...jsonLd]);
 
@@ -64,6 +68,7 @@ const socialImage = await getImage({
   format: "jpg",
   quality: 90,
 });
+
 const socialImageUrl = new URL(socialImage.src, Astro.site);
 const socialImageAlt = t.socialImageAlt;
 const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
@@ -203,19 +208,26 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
 
     <script>
       const nav = document.querySelector(".nav");
+
       const onScroll = () => {
         if (!nav) return;
+
         if (window.scrollY > 12) nav.classList.add("is-scrolled");
         else nav.classList.remove("is-scrolled");
       };
+
       window.addEventListener("scroll", onScroll, { passive: true });
+
       onScroll();
 
       // <details> does not close itself on outside clicks or Escape.
       const picker = document.querySelector<HTMLDetailsElement>(".nav-lang");
+
       if (picker) {
         document.addEventListener("click", (event) => {
-          if (picker.open && !picker.contains(event.target as Node)) picker.open = false;
+          if (picker.open && (!(event.target instanceof Node) || !picker.contains(event.target))) {
+            picker.open = false;
+          }
         });
         picker.addEventListener("keydown", (event) => {
           if (event.key !== "Escape" || !picker.open) return;
@@ -223,8 +235,9 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
           picker.querySelector("summary")?.focus();
         });
         picker.addEventListener("focusout", (event) => {
-          const next = event.relatedTarget as Node | null;
-          if (next && !picker.contains(next)) picker.open = false;
+          if (event.relatedTarget instanceof Node && !picker.contains(event.relatedTarget)) {
+            picker.open = false;
+          }
         });
       }
     </script>

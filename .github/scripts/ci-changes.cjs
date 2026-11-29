@@ -30,6 +30,7 @@ const EXTRA_OWNERS = [
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
   [/^docs\/user\/t3-connect-troubleshooting\.md$/, ["t3"]],
 ];
+
 const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 
 // These tests read other packages without declaring dependencies.
@@ -45,6 +46,7 @@ const TEST_ONLY_DEPS = {
     "@t3tools/provider-cursor",
   ],
 };
+
 // The server bundles the web build without importing it.
 const BUILD_ONLY_DEPS = { t3: ["@t3tools/web"] };
 
@@ -71,28 +73,35 @@ const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/monorepo"]);
 function readWorkspace() {
   const patterns = [];
   let inPackages = false;
+
   for (const line of fs.readFileSync(path.join(root, "pnpm-workspace.yaml"), "utf8").split("\n")) {
     if (/^\S/.test(line)) inPackages = line.startsWith("packages:");
     const entry = inPackages && line.match(/^\s+-\s+["']?([^"'\s]+)/);
+
     if (entry) patterns.push(entry[1]);
   }
 
   const dirs = patterns.flatMap((pattern) => {
     if (!pattern.endsWith("/*")) return [pattern];
     const parent = pattern.slice(0, -2);
+
     return fs.readdirSync(path.join(root, parent)).map((name) => `${parent}/${name}`);
   });
 
   const packages = [];
+
   for (const dir of dirs) {
     const manifestPath = path.join(root, dir, "package.json");
+
     if (!fs.existsSync(manifestPath)) continue;
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+
     const deps = {
       ...manifest.dependencies,
       ...manifest.devDependencies,
       ...manifest.peerDependencies,
     };
+
     packages.push({
       name: manifest.name,
       dir,
@@ -104,23 +113,30 @@ function readWorkspace() {
       ),
     });
   }
+
   return packages;
 }
 
 // [] means inert; null means unknown and requires every job.
 function ownersOf(file, packages) {
   const extra = EXTRA_OWNERS.flatMap(([pattern, names]) => (pattern.test(file) ? names : []));
+
   if (INERT.some((pattern) => pattern.test(file))) return extra;
+
   // A manifest can change dependencies or versions other packages read.
   if (path.posix.basename(file) === "package.json") return null;
+
   if (RUNS_EVERYTHING.some((pattern) => pattern.test(file))) return null;
+
   // scripts/build-desktop-artifact.test.ts reads the crates' sources.
   if (RUST.test(file)) return ["@t3tools/scripts", ...extra];
 
   const owner = packages
     .filter((pkg) => file.startsWith(`${pkg.dir}/`))
     .sort((a, b) => b.dir.length - a.dir.length)[0];
+
   if (owner) return [owner.name, ...extra];
+
   return extra.length > 0 ? extra : null;
 }
 
@@ -133,6 +149,7 @@ function decide(files, packages, full) {
   for (const file of files ?? []) {
     if (RUST.test(file)) rust = true;
     const owners = ownersOf(file, packages);
+
     if (owners === null) {
       everything = true;
       console.error(`Runs everything: ${file}`);
@@ -143,12 +160,15 @@ function decide(files, packages, full) {
 
   // Release smoke reads scripts/ itself, not what the scripts tests read.
   let scriptsChanged = everything;
+
   if (everything) {
     affected = all;
   } else {
     let grew = true;
+
     while (grew) {
       grew = false;
+
       for (const pkg of packages) {
         if (!affected.has(pkg.name) && pkg.deps.some((dep) => affected.has(dep))) {
           affected.add(pkg.name);
@@ -156,7 +176,9 @@ function decide(files, packages, full) {
         }
       }
     }
+
     scriptsChanged = affected.has("@t3tools/scripts");
+
     for (const [name, deps] of Object.entries(TEST_ONLY_DEPS)) {
       if (deps.some((dep) => affected.has(dep))) affected.add(name);
     }
@@ -165,7 +187,9 @@ function decide(files, packages, full) {
   const tested = packages.filter(
     (pkg) => pkg.hasTest && !OWN_TEST_JOB.has(pkg.name) && affected.has(pkg.name),
   );
+
   const has = (name) => affected.has(name);
+
   const desktopLaunch =
     everything ||
     files.some(
@@ -193,6 +217,7 @@ function decide(files, packages, full) {
 function main() {
   const args = process.argv.slice(2);
   const pathsIndex = args.indexOf("--paths");
+
   const files =
     pathsIndex === -1
       ? null
@@ -200,9 +225,11 @@ function main() {
           .readFileSync(args[pathsIndex + 1], "utf8")
           .split("\n")
           .filter(Boolean);
+
   const { affected, outputs } = decide(files, readWorkspace(), args.includes("--full"));
 
   console.error(`Affected packages: ${affected.join(", ") || "none"}`);
+
   for (const [key, value] of Object.entries(outputs)) console.log(`${key}=${value}`);
 }
 

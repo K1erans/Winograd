@@ -5,13 +5,18 @@ import { expect, it, vi } from "vite-plus/test";
 const requireFromNative = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
 );
+
 const requireFromCore = NodeModule.createRequire(
   requireFromNative.resolve("@react-navigation/core/package.json"),
 );
+
+// SAFETY: @react-navigation/native re-exports these from its @react-navigation/core dependency.
 const { getActionFromState, getStateFromPath } = requireFromNative("@react-navigation/core") as {
   readonly getActionFromState: typeof import("@react-navigation/native").getActionFromState;
   readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
 };
+
+// SAFETY: @react-navigation/native re-exports StackRouter from @react-navigation/routers.
 const { StackRouter } = requireFromCore("@react-navigation/routers") as {
   readonly StackRouter: typeof import("@react-navigation/native").StackRouter;
 };
@@ -32,21 +37,25 @@ const harness = vi.hoisted(() => ({
     ],
   },
   // Navigation that is not ready yet holds callbacks here until the test flushes them.
+  // SAFETY: only widens null to the nullable callback list the tests assign.
   deferred: null as Array<() => void> | null,
 }));
 
 vi.mock("@react-navigation/native", () => ({
   StackActions: { replace: vi.fn() },
   CommonActions: {
-    replaceParams: (params: object) => ({ type: "REPLACE_PARAMS", payload: { params } }),
+    replaceParams: <Params>(params: Params) => ({ type: "REPLACE_PARAMS", payload: { params } }),
   },
 }));
+
 vi.mock("../../state/use-remote-environment-registry", () => ({
   pairEnvironment: harness.pair,
 }));
+
 vi.mock("../layout/workspace/workspace-selection-store", () => ({
   workspaceHasColumns: () => harness.columns,
 }));
+
 vi.mock("../../lib/rootNavigation", () => ({
   rootNavigationRef: {
     getCurrentRoute: () => harness.rootState.routes[harness.rootState.index],
@@ -73,7 +82,7 @@ import {
 
 const PAIRING_URL = "http://192.168.1.10:3773/pair#token=abc";
 
-function settingsLink(params: object): PartialState<NavigationState> {
+function settingsLink(params: Readonly<Record<string, string>>): PartialState<NavigationState> {
   return {
     routes: [
       { name: "Home" },
@@ -218,6 +227,7 @@ it("a success that waited for navigation leaves a newer link's form open", async
 
   const deferred = harness.deferred;
   harness.deferred = null;
+
   for (const navigate of deferred) navigate();
   expect(harness.goBack).not.toHaveBeenCalled();
   expect(harness.dispatch).not.toHaveBeenCalled();
@@ -233,12 +243,15 @@ it("a pairing link fills the pairing form already on screen instead of stacking 
       ConnectionsNew: "connections/new",
     },
   };
+
   const router = StackRouter({});
+
   const options = {
     routeNames: Object.keys(linking.screens),
     routeParamList: {},
     routeGetIdList: {},
   };
+
   // Settings > Environments > Add environment, as the user opened it.
   const open = router.getRehydratedState(
     {
@@ -247,10 +260,12 @@ it("a pairing link fills the pairing form already on screen instead of stacking 
     },
     options,
   );
+
   const link = getStateFromPath(
     `connections/new?pairingUrl=${encodeURIComponent(PAIRING_URL)}`,
     linking,
   )!;
+
   const action = pairingFormLinkAction(link, open) ?? getActionFromState(link, linking)!;
   const next = router.getStateForAction(open, { target: open.key, ...action }, options);
 

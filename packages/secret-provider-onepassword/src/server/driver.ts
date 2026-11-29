@@ -11,6 +11,7 @@ import { ChildProcess } from "effect/process";
 import { definition, type OnePasswordAccount } from "../shared/definition.ts";
 
 const ONE_PASSWORD_BINARY = "op";
+
 // Bounds a read long enough to reach for a fingerprint reader, short enough not to wedge a rebuild.
 const READ_TIMEOUT = Duration.seconds(45);
 
@@ -19,6 +20,7 @@ const runOnePassword = Effect.fn("OnePasswordDriver.runOnePassword")(function* (
   args: ReadonlyArray<string>,
 ) {
   const spawnCommand = yield* resolveSpawnCommand(ONE_PASSWORD_BINARY, ["--cache=false", ...args]);
+
   return yield* spawnAndCollect(
     ONE_PASSWORD_BINARY,
     ChildProcess.make(spawnCommand.command, spawnCommand.args, { shell: spawnCommand.shell }),
@@ -33,13 +35,16 @@ const readOne = Effect.fn("OnePasswordDriver.readOne")(function* (
   reference: string,
 ) {
   const result = yield* runOnePassword(["read", `--account=${account}`, "--no-newline", reference]);
+
   if (result.code !== 0) {
     yield* Effect.logWarning("Could not read secret from 1Password", {
       stage: "read",
       exitCode: result.code,
     });
+
     return undefined;
   }
+
   return nonEmpty(result.stdout);
 });
 
@@ -60,6 +65,7 @@ const readTogether = Effect.fn("OnePasswordDriver.readTogether")(function* (
   const result = yield* runOnePassword(["inject", `--account=${account}`, "-i", templatePath]);
   const values = result.stdout.split(separator);
   const trailing = values.pop();
+
   if (
     result.code !== 0 ||
     values.length !== references.length ||
@@ -71,8 +77,10 @@ const readTogether = Effect.fn("OnePasswordDriver.readTogether")(function* (
       exitCode: result.code,
       references: references.length,
     });
+
     return undefined;
   }
+
   return values.map(nonEmpty);
 }, Effect.scoped);
 
@@ -94,11 +102,14 @@ export const driver = defineSecretProviderDriver({
   read: Effect.fn("OnePasswordDriver.read")(function* ({ account }, references) {
     // One deadline covers the batch and the fallback; a reference not read by then is unreadable.
     const values: Array<string | undefined> = references.map(() => undefined);
+
     const outcome = yield* Effect.gen(function* () {
       if (references.length > 1) {
         const together = yield* recover("inject", readTogether(account, references));
+
         if (together !== undefined) return together;
       }
+
       yield* Effect.forEach(
         references,
         (reference, index) =>
@@ -109,12 +120,15 @@ export const driver = defineSecretProviderDriver({
           ),
         { discard: true },
       );
+
       return values;
     }).pipe(Effect.timeoutOption(READ_TIMEOUT));
+
     if (Option.isSome(outcome)) return outcome.value;
     yield* Effect.logWarning("1Password did not answer in time", {
       references: references.length,
     });
+
     return values;
   }),
 });

@@ -12,6 +12,7 @@ layer("087_ProjectionProjectsCustomTitle", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 86 });
+
       for (const projectId of ["renamed", "untouched"]) {
         yield* sql`
           INSERT INTO projection_projects
@@ -26,6 +27,7 @@ layer("087_ProjectionProjectsCustomTitle", (it) => {
             'client', ${JSON.stringify(projectId === "renamed" ? { title: "repo" } : { autoPull: true })}, '{}', 2)
         `;
       }
+
       // Builds of this change before renumbering already added the column.
       yield* sql`ALTER TABLE projection_projects ADD COLUMN has_custom_title INTEGER NOT NULL DEFAULT 0`;
       yield* runMigrations();

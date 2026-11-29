@@ -61,10 +61,12 @@ const { title, description, heading, lede, effectiveDate, lastUpdated, sections 
   const navLinks = Array.from(
     document.querySelectorAll<HTMLAnchorElement>("[data-legal-nav-link]"),
   );
+
   const sections = navLinks
     .map((link) => {
       const id = link.dataset.legalNavLink;
       const section = id ? document.getElementById(id) : null;
+
       return section ? { link, section } : null;
     })
     .filter((entry): entry is { link: HTMLAnchorElement; section: HTMLElement } => entry !== null);
@@ -104,7 +106,9 @@ const { title, description, heading, lede, effectiveDate, lastUpdated, sections 
   };
 
   updateActiveSection();
+
   window.addEventListener("scroll", scheduleUpdate, { passive: true });
+
   window.addEventListener("resize", scheduleUpdate);
 </script>
 

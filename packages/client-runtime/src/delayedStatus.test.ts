@@ -13,6 +13,7 @@ function step(
   key = "thread-1",
 ) {
   const deadline = state === null ? null : delayedStatusDeadline(state);
+
   return stepDelayedStatus(
     state,
     { key, value, deadlinePassed: deadline !== null && now >= deadline },
@@ -27,11 +28,13 @@ describe("stepDelayedStatus", () => {
     expect(step(pending, "syncing", 399)).toBe(pending);
     const shown = step(pending, "syncing", 400);
     expect(shownDelayedStatus(shown, "thread-1")).toBe("syncing");
+
     const slow = stepDelayedStatus(
       null,
       { key: "thread-1", value: "failed", deadlinePassed: false, showDelayMs: 5_000 },
       () => 0,
     );
+
     expect(delayedStatusDeadline(slow)).toBe(5_000);
     expect(shownDelayedStatus(step(slow, "failed", 4_999), "thread-1")).toBeNull();
     expect(shownDelayedStatus(step(slow, "failed", 5_000), "thread-1")).toBe("failed");
@@ -80,11 +83,13 @@ describe("stepDelayedStatus", () => {
     expect(delayedStatusDeadline(other)).toBe(900);
     const cleared = step(shown, null, 500, "cleared");
     expect(shownDelayedStatus(cleared, "cleared")).toBeNull();
+
     const retry = stepDelayedStatus(
       cleared,
       { key: "thread-1", value: "failed", deadlinePassed: false, showDelayMs: 5_000 },
       () => 501,
     );
+
     expect(shownDelayedStatus(retry, "thread-1")).toBeNull();
     expect(delayedStatusDeadline(retry)).toBe(5_501);
   });

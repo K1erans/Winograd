@@ -26,6 +26,7 @@ function frame(card: string | null, shell: string | null): ThreadActivityInput {
 }
 
 const idle: ThreadActivityInput = { ...frame(null, null), working: false, run: null };
+
 const done: ThreadActivityInput = {
   ...frame(null, null),
   working: false,
@@ -35,10 +36,12 @@ const done: ThreadActivityInput = {
 function announcements(frames: ReadonlyArray<ThreadActivityInput>): ReadonlyArray<string | null> {
   let activity: ThreadActivityMemory | null = null;
   let memory: ThreadAnnouncementMemory | null = null;
+
   return frames.map((input) => {
     activity = nextThreadActivitySnapshot(activity, input);
     const next = nextThreadAnnouncement(memory, activity.snapshot);
     memory = next.memory;
+
     return next.announcement;
   });
 }

@@ -1,3 +1,7 @@
+import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+} from "@t3tools/client-runtime/connection";
 import { EnvironmentId } from "@t3tools/contracts";
 import { isPrivateNetworkHost, isPublicFaviconHost } from "@t3tools/shared/hostClassification";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -6,6 +10,7 @@ const readPreparedConnection = vi.fn();
 const env = vi.hoisted(() => ({ isElectron: false }));
 
 vi.mock("~/state/session", () => ({ readPreparedConnection }));
+
 vi.mock("~/env", () => env);
 
 describe("browser target resolver", () => {
@@ -59,20 +64,34 @@ describe("browser target resolver", () => {
     // WSL NAT advertises a distro IP, but loopback-bound servers only answer on localhost.
     const { resolveDiscoveredServerUrl, resolveExternalServerUrl } =
       await import("./browserTargetResolver");
+
     env.isElectron = true;
+
     try {
+      const environmentId = EnvironmentId.make("environment-1");
+
       for (const target of [
-        { _tag: "BearerConnectionTarget", connectionId: "local:wsl:Ubuntu" },
-        { _tag: "PrimaryConnectionTarget" },
+        new BearerConnectionTarget({ environmentId, label: "WSL", connectionId: "local:wsl:Ubuntu" }),
+        new PrimaryConnectionTarget({
+          environmentId,
+          label: "This device",
+          httpBaseUrl: "http://172.24.66.27:3773",
+          wsBaseUrl: "ws://172.24.66.27:3773",
+        }),
       ]) {
         readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://172.24.66.27:3773", target });
         expect(
           resolveDiscoveredServerUrl(EnvironmentId.make("environment-1"), "localhost:3001/"),
         ).toBe("http://localhost:3001/");
       }
+
       readPreparedConnection.mockReturnValue({
         httpBaseUrl: "http://192.168.1.25:3773",
-        target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" },
+        target: new BearerConnectionTarget({
+          environmentId: EnvironmentId.make("environment-1"),
+          label: "Remote",
+          connectionId: "saved:remote",
+        }),
       });
       // The webview's partition tunnels to the environment; the system browser has no tunnel.
       expect(
@@ -119,6 +138,7 @@ describe("browser target resolver", () => {
       "devbox.example.ts.net.",
       "devbox.example.ts.net..",
     ];
+
     const publicHosts = [
       "1.0.0.0",
       "100.63.255.255",
@@ -137,6 +157,7 @@ describe("browser target resolver", () => {
       "::ffff:8.8.8.8",
       "example.com.",
     ];
+
     expect(privateHosts.filter((host) => !isPrivateNetworkHost(host))).toEqual([]);
     expect(publicHosts.filter(isPrivateNetworkHost)).toEqual([]);
   });
@@ -189,6 +210,7 @@ describe("browser target resolver", () => {
       "service.internal",
       "hidden.onion",
     ];
+
     const publicHosts = [
       "191.255.255.255",
       "192.0.1.255",
@@ -211,6 +233,7 @@ describe("browser target resolver", () => {
       "example.com",
       "example.com.",
     ];
+
     expect(nonPublic.filter(isPublicFaviconHost)).toEqual([]);
     expect(publicHosts.filter((host) => !isPublicFaviconHost(host))).toEqual([]);
   });

@@ -5,6 +5,7 @@ import { decideProviderSessionTransition } from "./ProviderSessionTransitionPoli
 
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
+
 const base = {
   driver,
   continuationIdentity: { driverKind: driver, continuationKey: "codex:account:one" },
@@ -70,6 +71,7 @@ it("preserves handoff and missing-classification outcomes across workspace chang
     workspace: "/other",
     available: true,
   };
+
   assert.deepEqual(
     decideProviderSessionTransition({
       current: base,

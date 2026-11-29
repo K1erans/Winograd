@@ -32,26 +32,33 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
   const allowed = access?.edit === true;
   const unchanged = draft === null || draft === original;
   const invalid = isTitle && value.trim().length === 0;
+
   const save = async () => {
     if (!allowed || unchanged || invalid || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
+
     const failure = issueCommandError(
       await update({
         ...target,
         input: { ...target.input, ...(isTitle ? { title: value.trim() } : { body: value }) },
       }),
     );
+
     inFlight.current = false;
     setBusy(false);
+
     if (failure !== null) {
       setError(failure);
+
       return;
     }
+
     refreshIssueLists(target.environmentId);
     navigation.goBack();
   };
+
   return (
     <PullRequestSheetContent
       busy={busy}

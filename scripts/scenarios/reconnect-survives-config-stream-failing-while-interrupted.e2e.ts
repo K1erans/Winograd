@@ -1,66 +1,78 @@
+import { KeybindingsConfigError } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
+import { rpcExitFrame, rpcFailReason, rpcFailureExit, rpcInterruptReason } from "./rpc-wire.ts";
 import { runPromise, test, WEB } from "./t3.ts";
 
 interface Fault {
   readonly failConfigStreamWhileInterrupted: () => boolean;
 }
 
+declare global {
+  interface Window {
+    __fault: Fault;
+  }
+}
+
+const failedAndInterrupted = rpcFailureExit([
+  rpcFailReason(
+    Schema.encodeSync(Schema.toCodecJson(KeybindingsConfigError))(
+      new KeybindingsConfigError({
+        configPath: "/demo/keybindings.json",
+        detail: "Injected failure.",
+      }),
+    ),
+  ),
+  rpcInterruptReason(1),
+]);
+
 test(
   "The app reconnects after its config stream fails while interrupted",
   WEB,
   async ({ t3, app, screen, browser }) => {
     const project = await t3.project("demo");
+
     const thread = await t3.thread({
       project,
       title: "Earlier work",
       messages: ["Print the JSON"],
       model: "command-output",
     });
+
     // Injected fault: the page hands the app one server frame that ends the config
     // subscription with a typed failure and an interruption in the same cause.
-    await browser.addInitScript(() => {
-      let deliver: (() => void) | null = null;
-      const NativeWebSocket = window.WebSocket;
-      window.WebSocket = class extends NativeWebSocket {
-        override send(data: Parameters<WebSocket["send"]>[0]) {
-          if (typeof data === "string" && data.includes('"tag":"subscribeServerConfig"')) {
-            const requestId = (JSON.parse(data) as { id: number | string }).id;
-            deliver = () =>
-              this.dispatchEvent(
-                new MessageEvent("message", {
-                  data: JSON.stringify({
-                    _tag: "Exit",
-                    requestId,
-                    exit: {
-                      _tag: "Failure",
-                      cause: [
-                        {
-                          _tag: "Fail",
-                          error: {
-                            _tag: "KeybindingsConfigParseError",
-                            configPath: "/demo/keybindings.json",
-                            detail: "Injected failure.",
-                          },
-                        },
-                        { _tag: "Interrupt", fiberId: 1 },
-                      ],
-                    },
+    await browser.addInitScript(
+      ({ exitFrame, failure }) => {
+        let deliver: (() => void) | null = null;
+        const NativeWebSocket = window.WebSocket;
+        window.WebSocket = class extends NativeWebSocket {
+          override send(data: Parameters<WebSocket["send"]>[0]) {
+            if (typeof data === "string" && data.includes('"tag":"subscribeServerConfig"')) {
+              // SAFETY: Every Effect RPC request frame carries the `id` its Exit must answer.
+              const requestId = (JSON.parse(data) as { id: number | string }).id;
+              deliver = () =>
+                this.dispatchEvent(
+                  new MessageEvent("message", {
+                    data: JSON.stringify({ ...exitFrame, requestId, exit: failure }),
                   }),
-                }),
-              );
+                );
+            }
+
+            super.send(data);
           }
-          super.send(data);
-        }
-      };
-      (window as unknown as { __fault: Fault }).__fault = {
-        failConfigStreamWhileInterrupted: () => {
-          deliver?.();
-          return deliver !== null;
-        },
-      };
-    });
+        };
+        window.__fault = {
+          failConfigStreamWhileInterrupted: () => {
+            deliver?.();
+
+            return deliver !== null;
+          },
+        };
+      },
+      { exitFrame: rpcExitFrame(), failure: failedAndInterrupted },
+    );
     await browser.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
     await t3.open(thread);
 
@@ -69,8 +81,9 @@ test(
     await app.screenshot("1-connected");
 
     const delivered = await browser.evaluate(() =>
-      (window as unknown as { __fault: Fault }).__fault.failConfigStreamWhileInterrupted(),
+      window.__fault.failConfigStreamWhileInterrupted(),
     );
+
     expect(delivered).toBe(true);
     // A live loop reconnects well within each wait; a dead one never does.
     await runPromise(Effect.sleep("5 seconds"));

@@ -18,4 +18,5 @@ export const ComposerContextClipboardFragment = Schema.Struct({
     .check(Schema.isMaxLength(COMPOSER_CONTEXT_MAX_RECORDS))
     .pipe(Schema.decodeTo(ForwardCompatibleArray(ComposerContextRecord))),
 });
+
 export type ComposerContextClipboardFragment = typeof ComposerContextClipboardFragment.Type;

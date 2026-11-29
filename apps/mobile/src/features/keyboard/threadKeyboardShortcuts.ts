@@ -19,11 +19,15 @@ export function threadJumpTarget(
   command: HardwareKeyboardCommand,
 ) {
   let index = threadJumpIndex(command);
+
   if (index < 0) return null;
+
   for (const item of items) {
     if (item.type !== "v2-thread" && item.type !== "v2-pending") continue;
+
     if (index-- === 0) return item;
   }
+
   return null;
 }
 
@@ -34,9 +38,13 @@ export function useThreadJumpShortcuts(
 ) {
   const jumpToThread = (command: HardwareKeyboardCommand) => {
     const target = threadJumpTarget(items, command);
+
     if (target?.type === "v2-thread") onSelectThread(target.item.thread);
+
     if (target?.type === "v2-pending") onSelectPendingTask(target.pendingTask);
+
     return true;
   };
+
   useHardwareKeyboardCommand(THREAD_JUMP_KEYBINDING_COMMANDS, jumpToThread);
 }

@@ -1,8 +1,36 @@
 import type { SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { RuntimeTurnState, TurnTokenUsage } from "@t3tools/contracts";
+import { Predicate, type Types } from "effect";
 
-function finiteNonNegativeInteger(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0
+/** One segment's `usage` as the SDK reports it; counters are re-validated before use. */
+export interface ClaudeSegmentUsage {
+  readonly input_tokens?: number | null | undefined;
+  readonly cache_read_input_tokens?: number | null | undefined;
+  readonly cache_creation_input_tokens?: number | null | undefined;
+  readonly output_tokens?: number | null | undefined;
+  readonly output_tokens_details?:
+    | { readonly thinking_tokens?: number | null | undefined }
+    | null
+    | undefined;
+}
+
+/** The SDK's per-model `modelUsage` ledger. */
+export interface ClaudeModelUsage {
+  readonly [model: string]: ClaudeModelUsageEntry | null | undefined;
+}
+
+interface ClaudeModelUsageEntry {
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly cacheReadInputTokens?: number;
+  readonly cacheCreationInputTokens?: number;
+  readonly contextWindow?: number;
+}
+
+type ClaudeUsageCount = number | null | undefined;
+
+function finiteNonNegativeInteger(value: ClaudeUsageCount): number | undefined {
+  return Predicate.isNumber(value) && Number.isFinite(value) && value >= 0
     ? Math.round(value)
     : undefined;
 }
@@ -14,39 +42,49 @@ const BILLED_USAGE_FIELDS = [
   "output_tokens",
 ] as const;
 
-function addKnownCount(finalCount: unknown, earlierCounts: ReadonlyArray<unknown>): unknown {
-  const counts = [finalCount, ...earlierCounts]
-    .map(finiteNonNegativeInteger)
-    .filter((count) => count !== undefined);
+function addKnownCount(
+  finalCount: ClaudeUsageCount,
+  earlierCounts: ReadonlyArray<ClaudeUsageCount>,
+): ClaudeUsageCount {
+  const counts = [finalCount, ...earlierCounts].flatMap((count) => {
+    const known = finiteNonNegativeInteger(count);
+
+    return known === undefined ? [] : [known];
+  });
+
   return counts.length === 0 ? finalCount : counts.reduce((sum, count) => sum + count, 0);
 }
 
 // Steering aborts the current segment; each SDK result reports only that segment's usage.
 function withEarlierSegmentUsage(
-  usage: Record<string, unknown>,
-  earlierSegmentUsage: ReadonlyArray<unknown>,
-): Record<string, unknown> {
+  usage: ClaudeSegmentUsage,
+  earlierSegmentUsage: ReadonlyArray<ClaudeSegmentUsage | null | undefined>,
+): ClaudeSegmentUsage {
   if (earlierSegmentUsage.length === 0) return usage;
-  const segments = earlierSegmentUsage.map((segment) => (segment ?? {}) as Record<string, unknown>);
-  const total = { ...usage };
-  for (const field of BILLED_USAGE_FIELDS) {
-    total[field] = addKnownCount(
+  const segments = earlierSegmentUsage.map((segment) => segment ?? {});
+
+  const total = (field: (typeof BILLED_USAGE_FIELDS)[number]) =>
+    addKnownCount(
       usage[field],
       segments.map((segment) => segment[field]),
     );
-  }
-  const outputDetails = usage.output_tokens_details as Record<string, unknown> | undefined;
-  total.output_tokens_details = {
-    ...outputDetails,
-    thinking_tokens: addKnownCount(
-      outputDetails?.thinking_tokens,
-      segments.map(
-        (segment) =>
-          (segment.output_tokens_details as Record<string, unknown> | undefined)?.thinking_tokens,
+
+  const outputDetails = usage.output_tokens_details;
+
+  return {
+    ...usage,
+    input_tokens: total("input_tokens"),
+    cache_read_input_tokens: total("cache_read_input_tokens"),
+    cache_creation_input_tokens: total("cache_creation_input_tokens"),
+    output_tokens: total("output_tokens"),
+    output_tokens_details: {
+      ...outputDetails,
+      thinking_tokens: addKnownCount(
+        outputDetails?.thinking_tokens,
+        segments.map((segment) => segment.output_tokens_details?.thinking_tokens),
       ),
-    ),
+    },
   };
-  return total;
 }
 
 /** Per-model totals from the SDK's `modelUsage`, which grows for the life of one CLI process. */
@@ -61,32 +99,42 @@ export interface ClaudeLedgerUsage {
 }
 
 /** Unknown when absent or empty: a process that did model work never reports an empty ledger. */
-export function claudeModelLedger(modelUsage: unknown): ClaudeModelLedger | undefined {
-  if (typeof modelUsage !== "object" || modelUsage === null) return undefined;
+export function claudeModelLedger(
+  modelUsage: ClaudeModelUsage | undefined,
+): ClaudeModelLedger | undefined {
+  if (Predicate.isNullish(modelUsage)) return undefined;
+
   if (Object.keys(modelUsage).length === 0) return undefined;
   const ledger = new Map<string, { readonly input: number; readonly output: number }>();
-  for (const [model, entry] of Object.entries(modelUsage as Record<string, unknown>)) {
-    const fields = (entry ?? {}) as Record<string, unknown>;
+
+  for (const [model, entry] of Object.entries(modelUsage)) {
+    const fields = entry ?? {};
     const input = finiteNonNegativeInteger(fields.inputTokens);
     const output = finiteNonNegativeInteger(fields.outputTokens);
+
     if (input === undefined || output === undefined) return undefined;
     const cacheRead = finiteNonNegativeInteger(fields.cacheReadInputTokens) ?? 0;
     const cacheWrite = finiteNonNegativeInteger(fields.cacheCreationInputTokens) ?? 0;
     ledger.set(model, { input: input + cacheRead + cacheWrite, output });
   }
+
   return ledger;
 }
 
 /** The window each model in the SDK's `modelUsage` is measured against, as Claude Code resolved it. */
-export function claudeReportedContextWindows(modelUsage: unknown): ReadonlyMap<string, number> {
+export function claudeReportedContextWindows(
+  modelUsage: ClaudeModelUsage | undefined,
+): ReadonlyMap<string, number> {
   const windows = new Map<string, number>();
-  if (typeof modelUsage !== "object" || modelUsage === null) return windows;
-  for (const [model, entry] of Object.entries(modelUsage as Record<string, unknown>)) {
-    const window = finiteNonNegativeInteger(
-      (entry as Record<string, unknown> | null)?.contextWindow,
-    );
+
+  if (Predicate.isNullish(modelUsage)) return windows;
+
+  for (const [model, entry] of Object.entries(modelUsage)) {
+    const window = finiteNonNegativeInteger(entry?.contextWindow);
+
     if (window !== undefined && window > 0) windows.set(model, window);
   }
+
   return windows;
 }
 
@@ -98,17 +146,21 @@ export function claudeLedgerDelta(
   if (previous === undefined || current === undefined) return undefined;
   let inputTokens = 0;
   let outputTokens = 0;
+
   for (const [model, before] of previous) {
     const after = current.get(model);
+
     if (after === undefined || after.input < before.input || after.output < before.output) {
       return undefined;
     }
   }
+
   for (const [model, after] of current) {
     const before = previous.get(model);
     inputTokens += after.input - (before?.input ?? 0);
     outputTokens += after.output - (before?.output ?? 0);
   }
+
   return { inputTokens, outputTokens };
 }
 
@@ -135,45 +187,51 @@ export function normalizeClaudeTurnTokenUsage(
   result:
     | {
         readonly subtype: SDKResultMessage["subtype"];
-        readonly usage?: unknown;
-        readonly local_command?: unknown;
+        readonly usage?: ClaudeSegmentUsage | null | undefined;
+        readonly local_command?: string | null | undefined;
       }
     | undefined,
   hasSubagents: boolean,
   terminalStatus: RuntimeTurnState,
-  earlierSegmentUsage: ReadonlyArray<unknown> = [],
+  earlierSegmentUsage: ReadonlyArray<ClaudeSegmentUsage | null | undefined> = [],
   observed: ClaudeTurnObservations = {},
 ): TurnTokenUsage {
-  const observedFields = {
-    ...(observed.rootModels !== undefined && observed.rootModels.size > 0
-      ? { models: [...observed.rootModels] }
-      : {}),
-    ...(typeof result?.local_command === "string" && result.local_command.length > 0
-      ? { localCommand: true }
-      : {}),
-  };
-  const finalUsage = result?.usage as Record<string, unknown> | undefined;
+  const observedFields: Types.Mutable<Pick<TurnTokenUsage, "models" | "localCommand">> = {};
+
+  if (observed.rootModels !== undefined && observed.rootModels.size > 0) {
+    observedFields.models = [...observed.rootModels];
+  }
+
+  if (Predicate.isString(result?.local_command) && result.local_command.length > 0) {
+    observedFields.localCommand = true;
+  }
+
+  const finalUsage = result?.usage ?? undefined;
   const usage = withEarlierSegmentUsage(finalUsage ?? {}, earlierSegmentUsage);
   const uncachedInputTokens = finiteNonNegativeInteger(usage.input_tokens);
   const cachedInputTokens = finiteNonNegativeInteger(usage.cache_read_input_tokens);
   const cacheCreationTokens = finiteNonNegativeInteger(usage.cache_creation_input_tokens);
   const rawOutputTokens = finiteNonNegativeInteger(usage.output_tokens);
-  const outputDetails = usage.output_tokens_details as Record<string, unknown> | undefined;
+  const outputDetails = usage.output_tokens_details;
   const thinkingTokens = finiteNonNegativeInteger(outputDetails?.thinking_tokens);
   const cachedInputContribution = usage.cache_read_input_tokens == null ? 0 : cachedInputTokens;
+
   const cacheCreationContribution =
     usage.cache_creation_input_tokens == null ? 0 : cacheCreationTokens;
+
   const inputTokens =
     uncachedInputTokens !== undefined &&
     cachedInputContribution !== undefined &&
     cacheCreationContribution !== undefined
       ? uncachedInputTokens + cachedInputContribution + cacheCreationContribution
       : undefined;
+
   const hasKnownUsage =
     uncachedInputTokens !== undefined ||
     cachedInputTokens !== undefined ||
     cacheCreationTokens !== undefined ||
     rawOutputTokens !== undefined;
+
   const hasPositiveUsage =
     (uncachedInputTokens ?? 0) +
       (cachedInputTokens ?? 0) +
@@ -202,17 +260,21 @@ export function normalizeClaudeTurnTokenUsage(
           outputTokens: observed.ledger.outputTokens - rawOutputTokens,
         }
       : undefined;
-  const commonUsage = {
-    ...observedFields,
-    ...(otherUsage === undefined ? {} : { otherUsage }),
-    usageScope: "main_agent",
-    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
-    ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),
-    ...(thinkingTokens !== undefined && rawOutputTokens !== undefined
-      ? { reasoningTokens: Math.min(rawOutputTokens, thinkingTokens) }
-      : {}),
-    hasSubagents,
-  } as const;
+
+  const commonUsage: Types.Mutable<
+    Omit<TurnTokenUsage, "usageStatus" | "inputTokens" | "outputTokens">
+  > = { ...observedFields, usageScope: "main_agent", hasSubagents };
+
+  if (otherUsage !== undefined) commonUsage.otherUsage = otherUsage;
+
+  if (cachedInputTokens !== undefined) commonUsage.cachedInputTokens = cachedInputTokens;
+
+  if (cacheCreationTokens !== undefined) commonUsage.cacheCreationTokens = cacheCreationTokens;
+
+  if (thinkingTokens !== undefined && rawOutputTokens !== undefined) {
+    commonUsage.reasoningTokens = Math.min(rawOutputTokens, thinkingTokens);
+  }
+
   if (
     terminalStatus === "completed" &&
     result?.subtype === "success" &&
@@ -232,10 +294,14 @@ export function normalizeClaudeTurnTokenUsage(
       outputTokens: rawOutputTokens,
     };
   }
-  return {
-    ...commonUsage,
-    usageStatus: "partial",
-    ...(inputTokens !== undefined ? { inputTokens } : {}),
-    ...(rawOutputTokens !== undefined ? { outputTokens: rawOutputTokens } : {}),
-  };
+
+  const partialUsage: Types.Mutable<
+    Extract<TurnTokenUsage, { readonly usageStatus: "partial" | "unavailable" }>
+  > = { ...commonUsage, usageStatus: "partial" };
+
+  if (inputTokens !== undefined) partialUsage.inputTokens = inputTokens;
+
+  if (rawOutputTokens !== undefined) partialUsage.outputTokens = rawOutputTokens;
+
+  return partialUsage;
 }

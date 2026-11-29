@@ -36,6 +36,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
+import { Predicate, Match } from "effect";
 
 const makeProjectShell = (workspaceRoot: string): OrchestrationProjectShell => ({
   id: ProjectId.make("project-1"),
@@ -138,12 +139,14 @@ const layerScannerTest = (input: ScannerTestInput) =>
 const runScan = (input: ScannerTestInput) =>
   Effect.gen(function* () {
     const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+
     return yield* scanner.scan;
   }).pipe(Effect.provide(layerScannerTest(input)));
 
 const runRecentThreadOutcomes = (input: ScannerTestInput & { readonly workspaceRoot: string }) =>
   Effect.gen(function* () {
     const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+
     return yield* scanner.recentThreads(input.workspaceRoot).pipe(
       Stream.runCollect,
       Effect.map((outcomes) => Array.from(outcomes)),
@@ -153,12 +156,15 @@ const runRecentThreadOutcomes = (input: ScannerTestInput & { readonly workspaceR
 const runRecentThreads = (input: ScannerTestInput & { readonly workspaceRoot: string }) =>
   runRecentThreadOutcomes(input).pipe(
     Effect.map((outcomes) =>
-      outcomes.flatMap((outcome) => (outcome._tag === "Importable" ? [outcome.thread] : [])),
+      outcomes.flatMap((outcome) =>
+        Predicate.isTagged(outcome, "Importable") ? [outcome.thread] : [],
+      ),
     ),
   );
 
 const makeTempDir = Effect.fn("AgentSessionScanner.test.makeTempDir")(function* (prefix: string) {
   const fileSystem = yield* FileSystem.FileSystem;
+
   return yield* fileSystem.makeTempDirectoryScoped({ prefix });
 });
 
@@ -214,6 +220,7 @@ function makeRecordLimitTranscript(cwd: string, overflow: boolean): string {
     ].join("\n") +
     "\n" +
     "{}\n".repeat(99_998);
+
   return overflow
     ? records +
         "\n" +
@@ -234,6 +241,7 @@ function makePiToolResultTranscript(sessionId: string, cwd: string, recordCount:
       parentId: id === 0 ? null : `e${id - 1}`,
       message,
     });
+
   return [
     encodeTranscriptRecord({ type: "session", version: 3, id: sessionId, cwd }),
     entry(0, { role: "user", content: "Imported prompt" }),
@@ -252,6 +260,7 @@ const makeFileIdentityFixture = Effect.fn("AgentSessionScanner.test.makeFileIden
     const claudeHomePath = yield* makeTempDir("t3code-large-id-claude-");
     const codexHomePath = yield* makeTempDir("t3code-large-id-codex-");
     const workspace = yield* makeTempDir("t3code-large-id-workspace-");
+
     const filePath = path.join(
       codexHomePath,
       "sessions",
@@ -260,8 +269,10 @@ const makeFileIdentityFixture = Effect.fn("AgentSessionScanner.test.makeFileIden
       "24",
       "rollout-identity.jsonl",
     );
+
     const replacementPath = `${filePath}.replacement`;
     const savedPath = `${filePath}.saved`;
+
     for (const [target, sessionId] of [
       [filePath, "original-session"],
       [replacementPath, "replaced-session"],
@@ -285,20 +296,25 @@ const makeFileIdentityFixture = Effect.fn("AgentSessionScanner.test.makeFileIden
     // Adjacent NTFS IDs round to the same number; birthtimes can also collide.
     const birthtime = Option.some(DateTime.toDateUtc(DateTime.makeUnsafe(nowMs)));
     const ids = new Map<bigint, bigint>();
+
     const effectIdentity = (target: string, info: FileSystem.File.Info) => {
       if (target !== filePath) return info;
       const realInode = Option.getOrThrow(info.ino);
       const inode = ids.get(realInode) ?? (ids.size === 0 ? originalInode : replacementInode);
       ids.set(realInode, inode);
+
       return { ...info, ino: Option.some(inode), birthtime };
     };
+
     let opens = 0;
+
     const simulatedFileSystem = FileSystem.FileSystem.of({
       ...fileSystem,
       stat: (target) =>
         fileSystem.stat(target).pipe(Effect.map((info) => effectIdentity(target, info))),
       open: (target, options) => {
         if (target === filePath) opens += 1;
+
         return fileSystem.open(target, options).pipe(
           Effect.map((file) => ({
             ...file,
@@ -308,10 +324,12 @@ const makeFileIdentityFixture = Effect.fn("AgentSessionScanner.test.makeFileIden
         );
       },
     });
+
     const scanner = yield* AgentSessionScanner.AgentSessionScanner.pipe(
       Effect.provide(layerScannerTest({ claudeHomePath, codexHomePath })),
       Effect.provideService(FileSystem.FileSystem, simulatedFileSystem),
     );
+
     return {
       scanner,
       workspace,
@@ -373,9 +391,11 @@ const layerReportingProcessRunner = (
     ProcessRunner.ProcessRunner,
     Effect.gen(function* () {
       const runner = yield* ProcessRunner.ProcessRunner;
+
       return ProcessRunner.ProcessRunner.of({
         run: (input) => {
           const filePath = input.args.at(-1) ?? "";
+
           return filePaths.has(filePath)
             ? runner.run(input).pipe(Effect.ensuring(Queue.offer(finished, filePath)))
             : runner.run(input);
@@ -520,6 +540,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const workspace = yield* makeTempDir("t3code-workspace-");
+
         const workspaceAlias = path.join(
           path.dirname(workspace),
           path.basename(workspace).toUpperCase(),
@@ -540,6 +561,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           ...fileSystem,
           stat: (filePath) => fileSystem.stat(filePath === workspaceAlias ? workspace : filePath),
         });
+
         const result = yield* runScan({
           claudeHomePath,
           codexHomePath,
@@ -595,6 +617,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                   : filePath,
             ),
         });
+
         const result = yield* runScan({ claudeHomePath, codexHomePath }).pipe(
           Effect.provideService(FileSystem.FileSystem, simulatedFileSystem),
         );
@@ -732,6 +755,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           }
         });
         const emptyHomes = [];
+
         for (let index = 0; index < 40; index++) {
           emptyHomes.push([
             ProviderInstanceId.make(`claude-empty-${index}`),
@@ -771,12 +795,14 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           const writeSessions = (directory: string, count: number, cwd: string, ageMs: number) => {
             NodeFS.mkdirSync(directory, { recursive: true });
             const seconds = (newestMs - ageMs) / 1000;
+
             for (let index = 0; index < count; index++) {
               const filePath = path.join(directory, `session-${index}.jsonl`);
               NodeFS.writeFileSync(filePath, claudeSessionLine(cwd));
               NodeFS.utimesSync(filePath, seconds, seconds);
             }
           };
+
           writeSessions(
             path.join(mediumHomePath, "projects", "-medium"),
             8_000,
@@ -857,6 +883,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             mtimeMs: Date.parse(mtime),
           });
         }
+
         yield* writeTranscript({
           filePath: path.join(claudeEnvironmentHome, "projects", "-actual", "session.jsonl"),
           contents: claudeSessionLine(claudeWorkspace),
@@ -1095,20 +1122,24 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const configBaseDir = yield* fileSystem.realPath(
           yield* makeTempDir("t3code-scanner-base-"),
         );
+
         const links = yield* makeTempDir("t3code-workspace-links-");
         const unknown = yield* makeTempDir("t3code-workspace-unknown-");
         yield* fileSystem.makeDirectory(path.join(configBaseDir, "state-repo"));
         yield* fileSystem.symlink(path.join(configBaseDir, "state-repo"), path.join(links, "repo"));
         const hiddenCheckouts: Array<string> = [];
+
         for (const [main, config] of [
           [unknown, null],
           [path.join(links, "repo"), "[core]\n"],
         ] as const) {
           const gitDir = path.join(main, ".git", "worktrees", "wt");
           yield* fileSystem.makeDirectory(gitDir, { recursive: true });
+
           if (config !== null) {
             yield* fileSystem.writeFileString(path.join(main, ".git", "config"), config);
           }
+
           yield* fileSystem.writeFileString(path.join(gitDir, "commondir"), "../..\n");
           const checkout = yield* makeTempDir("t3code-workspace-hidden-wt-");
           yield* fileSystem.writeFileString(path.join(checkout, ".git"), `gitdir: ${gitDir}\n`);
@@ -1124,6 +1155,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           worktreeOnlyCheckout,
           ...hiddenCheckouts,
         ];
+
         for (const [index, cwd] of sessionDirectories.entries()) {
           yield* writeTranscript({
             filePath: path.join(claudeHomePath, "projects", `-slug-${index}`, "a.jsonl"),
@@ -1186,6 +1218,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           const dev = path.join(bare, "dev");
           const prod = path.join(bare, "prod");
           const managed = path.join(configBaseDir, "worktrees", "t3code", "sandbox");
+
           for (const [index, cwd] of [bare, dev, prod, managed].entries()) {
             if (cwd !== bare) {
               const gitDir = path.join(bareGitDir, "worktrees", path.basename(cwd));
@@ -1194,6 +1227,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               yield* fileSystem.makeDirectory(cwd, { recursive: true });
               yield* fileSystem.writeFileString(path.join(cwd, ".git"), `gitdir: ${gitDir}\n`);
             }
+
             yield* writeTranscript({
               filePath: path.join(
                 codexHomePath,
@@ -1247,6 +1281,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         yield* Effect.sync(() => {
           const git = (...args: string[]) =>
             NodeChildProcess.execFileSync("git", ["-C", repo, ...args], { stdio: "ignore" });
+
           git("init");
           git(
             "-c",
@@ -1291,7 +1326,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const outcomes = yield* runRecentThreadOutcomes({ ...input, workspaceRoot: repo });
         expect(
           outcomes.flatMap((outcome) =>
-            outcome._tag === "Importable"
+            Predicate.isTagged(outcome, "Importable")
               ? [{ sessionId: outcome.thread.providerSessionId, worktree: outcome.worktree }]
               : [],
           ),
@@ -1380,9 +1415,11 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const fileSystem = yield* FileSystem.FileSystem;
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+
         const projectDir = yield* fileSystem.realPath(
           yield* makeTempDir("t3code-scanner-project-"),
         );
+
         const realBaseDir = yield* fileSystem.realPath(yield* makeTempDir("t3code-scanner-base-"));
         const linkParent = yield* makeTempDir("t3code-scanner-links-");
         const configBaseDir = path.join(linkParent, "t3-home");
@@ -1458,6 +1495,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         });
 
         const result = yield* runScan({ claudeHomePath, codexHomePath, piAgentDir });
+
         const threads = yield* runRecentThreads({
           claudeHomePath,
           codexHomePath,
@@ -1726,6 +1764,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           ].join("\n"),
           mtimeMs: nowMs - 60 * 60 * 1000,
         });
+
         const piMessage = (
           id: string,
           parentId: string | null,
@@ -1738,6 +1777,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             timestamp: "2026-08-24T11:00:00.000Z",
             message,
           });
+
         // The user rewound to the first prompt; the abandoned branch stays in the file.
         yield* writeTranscript({
           filePath: path.join(piAgentDir, "sessions", "--selected--", "2026-08-24_pi.jsonl"),
@@ -1830,6 +1870,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const sessions = path.join(claudeHomePath, "pi-agent", "sessions", "--workspace--");
         // Nesting past the JSON reader's depth limit makes a transcript unreadable.
         const tooDeep = "[".repeat(130) + "]".repeat(130);
+
         for (let index = 0; index < 100; index++) {
           const header = encodeTranscriptRecord({
             type: "session",
@@ -1837,12 +1878,14 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             id: `unreadable-${index}`,
             cwd: workspace,
           });
+
           yield* writeTranscript({
             filePath: path.join(sessions, `unreadable-${index}.jsonl`),
             contents: `${header}\n${tooDeep}\n`,
             mtimeMs: nowMs - (index + 1) * 1_000,
           });
         }
+
         yield* writeTranscript({
           filePath: path.join(sessions, "older.jsonl"),
           contents:
@@ -1970,6 +2013,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           thread_name: "Tail rename",
           updated_at: "unknown",
         })}\n`;
+
         const tailPadding = `${"x".repeat(1024 * 1024 - Buffer.byteLength(tailRename) - 1)}\n`;
         yield* fileSystem.writeFileString(
           path.join(codexHomePath, "session_index.jsonl"),
@@ -2007,6 +2051,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         yield* fileSystem.makeDirectory(otherDir, { recursive: true });
 
         const projectId = "019a5f00-0000-7000-8000-000000000001";
+
         const chats = [
           {
             id: "019a5f00-0000-7000-8000-00000000000a",
@@ -2030,7 +2075,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             message: "Rewound with no project",
           },
         ];
+
         const rolloutPaths: Array<string> = [];
+
         for (const [index, chat] of chats.entries()) {
           const filePath = path.join(
             codexHomePath,
@@ -2040,6 +2087,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             "08",
             `rollout-2026-11-08T08-0${index}-00-${"rolloutId" in chat ? `${chat.id}_${chat.rolloutId}` : chat.id}.jsonl`,
           );
+
           rolloutPaths.push(filePath);
           yield* writeTranscript({
             filePath,
@@ -2057,9 +2105,11 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             mtimeMs: nowMs - 60_000 + index,
           });
         }
+
         // Codex records a chat's project only in its state DB; the rollout keeps the original cwd.
         yield* Effect.sync(() => {
           const db = new NodeSqlite.DatabaseSync(path.join(codexHomePath, "state_5.sqlite"));
+
           try {
             db.exec(`
               CREATE TABLE projects (
@@ -2091,6 +2141,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             );
             db.prepare("INSERT INTO project_roots VALUES (?, 0, ?)").run(projectId, projectDir);
             const insertThread = db.prepare("INSERT INTO threads VALUES (?, ?, ?, ?)");
+
             for (const [index, chat] of chats.entries()) {
               insertThread.run(chat.id, rolloutPaths[index]!, chat.cwd, projectId);
             }
@@ -2104,6 +2155,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           codexHomePath,
           workspaceRoot: projectDir,
         }).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
+
         expect(threads.map((thread) => thread.title).toSorted()).toEqual([
           "Rewound with no project",
           "Started in the project",
@@ -2113,6 +2165,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const result = yield* runScan({ claudeHomePath, codexHomePath }).pipe(
           Effect.provideService(HostProcess.HomeDirectory, homeDir),
         );
+
         expect(
           result.candidates
             .map(({ path, threadCount }) => ({ path, threadCount }))
@@ -2137,6 +2190,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           const homeDir = yield* makeTempDir("t3code-home-");
           let configBaseDir = yield* makeTempDir("t3code-scanner-base-");
           let realBaseDir = configBaseDir;
+
           if (layout === "symlinked into Downloads") {
             // A Downloads folder is scratch, so only the base's real spelling tells the sandbox apart.
             realBaseDir = path.join(homeDir, "Downloads", "t3-data");
@@ -2144,12 +2198,14 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             configBaseDir = path.join(homeDir, "t3-link");
             yield* fileSystem.symlink(realBaseDir, configBaseDir);
           }
+
           const projectDir = path.join(homeDir, "code", "my-project");
           const sandboxDir = path.join(realBaseDir, "worktrees", "my-project", "wt-1");
           yield* fileSystem.makeDirectory(projectDir, { recursive: true });
           yield* fileSystem.makeDirectory(sandboxDir, { recursive: true });
 
           const projectId = "019a5f00-0000-7000-8000-000000000101";
+
           const chats = [
             {
               id: "019a5f00-0000-7000-8000-00000000010a",
@@ -2162,7 +2218,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               message: "Started in a T3 worktree",
             },
           ];
+
           const rolloutPaths: Array<string> = [];
+
           for (const [index, chat] of chats.entries()) {
             const filePath = path.join(
               codexHomePath,
@@ -2172,6 +2230,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               "08",
               `rollout-2026-11-08T08-0${index}-00-${chat.id}.jsonl`,
             );
+
             rolloutPaths.push(filePath);
             yield* writeTranscript({
               filePath,
@@ -2189,8 +2248,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               mtimeMs: nowMs - 60_000 + index,
             });
           }
+
           yield* Effect.sync(() => {
             const db = new NodeSqlite.DatabaseSync(path.join(codexHomePath, "state_5.sqlite"));
+
             try {
               db.exec(`
               CREATE TABLE projects (
@@ -2222,6 +2283,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               );
               db.prepare("INSERT INTO project_roots VALUES (?, 0, ?)").run(projectId, projectDir);
               const insertThread = db.prepare("INSERT INTO threads VALUES (?, ?, ?, ?)");
+
               for (const [index, chat] of chats.entries()) {
                 insertThread.run(chat.id, rolloutPaths[index]!, chat.cwd, projectId);
               }
@@ -2236,11 +2298,13 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             configBaseDir,
             workspaceRoot: projectDir,
           }).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
+
           expect(threads.map((thread) => thread.title)).toEqual(["Started in the project"]);
 
           const result = yield* runScan({ claudeHomePath, codexHomePath, configBaseDir }).pipe(
             Effect.provideService(HostProcess.HomeDirectory, homeDir),
           );
+
           expect(result.candidates.map(({ path, threadCount }) => ({ path, threadCount }))).toEqual(
             [{ path: projectDir, threadCount: 1 }],
           );
@@ -2258,8 +2322,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const threadId = "019a0000-0000-7000-8000-000000000001";
         const rolloutId = "019a0000-0000-7000-8000-000000000002";
         const sessionsDir = path.join(codexHomePath, "sessions", "2026", "08", "24");
+
         const prompt = (message: string) =>
           encodeTranscriptRecord({ type: "event_msg", payload: { type: "user_message", message } });
+
         const reply = (text: string) =>
           encodeTranscriptRecord({
             type: "response_item",
@@ -2269,6 +2335,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               content: [{ type: "output_text", text }],
             },
           });
+
         const keptHistory = [
           encodeTranscriptRecord({
             type: "session_meta",
@@ -2340,12 +2407,14 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const workspace = yield* makeTempDir("t3code-workspace-");
+
         const subagentSources = [
           { subagent: { thread_spawn: { parent_thread_id: "session-100", depth: 1 } } },
           { subagent: "review" },
           { subagent: { other: "guardian" } },
           { subAgent: "compact" },
         ];
+
         // Newer subagents would exhaust the 100-transcript import budget before any parent.
         const sources = [
           ...Array.from({ length: 100 }, (_, index) => subagentSources[index % 4]),
@@ -2354,9 +2423,11 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           null,
           { custom: "launcher" },
         ];
+
         const fileSystem = yield* FileSystem.FileSystem;
         // Rollouts imported before subagents were excluded still have import records.
         const legacyImports: Array<AgentSessionImportSource> = [];
+
         for (const [index, source] of sources.entries()) {
           const filePath = path.join(
             codexHomePath,
@@ -2366,6 +2437,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             "24",
             `rollout-${index}.jsonl`,
           );
+
           yield* writeTranscript({
             filePath,
             contents: [
@@ -2381,6 +2453,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               .join("\n"),
             mtimeMs: nowMs - index * 60_000,
           });
+
           if (index >= 100) continue;
           const stats = yield* fileSystem.stat(filePath);
           legacyImports.push(
@@ -2405,7 +2478,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           const outcomes = yield* Stream.runCollect(scanner.recentThreads(workspace));
           expect(
             outcomes.map((outcome) =>
-              outcome._tag === "Importable" ? outcome.thread.providerSessionId : outcome._tag,
+              Predicate.isTagged(outcome, "Importable")
+                ? outcome.thread.providerSessionId
+                : outcome._tag,
             ),
           ).toEqual(["session-100", "session-101", "session-102", "session-103"]);
         }).pipe(
@@ -2428,6 +2503,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const workspace = yield* makeTempDir("t3code-workspace-");
+
         const contents = [
           encodeTranscriptRecord({
             type: "session_meta",
@@ -2457,8 +2533,8 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         });
 
         expect(outcomes.map((outcome) => outcome._tag)).toEqual(["Importable", "Duplicate"]);
+        expect(outcomes[0]?._tag).toBe("Importable");
         expect(outcomes[0]).toMatchObject({
-          _tag: "Importable",
           thread: { providerSessionId: "copied-session" },
         });
       }),
@@ -2472,8 +2548,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const workspace = yield* makeTempDir("t3code-workspace-");
+
         const codexRollout = (name: string) =>
           path.join(codexHomePath, "sessions", "2026", "08", "24", `rollout-${name}.jsonl`);
+
         // Newer empty sessions would exhaust the 100-transcript import budget before any real one.
         const emptySessions = Array.from({ length: 100 }, (_, index) =>
           index % 2 === 0
@@ -2514,6 +2592,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                 ],
               },
         );
+
         const transcripts = [
           ...emptySessions,
           {
@@ -2538,6 +2617,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             ],
           },
         ];
+
         for (const [index, { filePath, records }] of transcripts.entries()) {
           yield* writeTranscript({
             filePath,
@@ -2554,7 +2634,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
         expect(
           outcomes.map((outcome) =>
-            outcome._tag === "Importable" ? outcome.thread.providerSessionId : outcome._tag,
+            Predicate.isTagged(outcome, "Importable")
+              ? outcome.thread.providerSessionId
+              : outcome._tag,
           ),
         ).toEqual(["Skipped", "real-session"]);
       }),
@@ -2598,7 +2680,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           workspaceRoot: workspace,
         });
 
-        expect(outcomes).toEqual([{ _tag: "Skipped" }]);
+        expect(outcomes).toEqual([AgentSessionScanner.AgentSessionRecentThread.Skipped()]);
       }),
     );
 
@@ -2610,6 +2692,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("t3code-record-budget-claude-");
         const codexHomePath = yield* makeTempDir("t3code-record-budget-codex-");
         const workspace = yield* makeTempDir("t3code-record-budget-workspace-");
+
         // The newer transcript retains 100,001 records; the older one exactly 100,000.
         for (const [sessionId, recordCount, mtimeMs] of [
           ["excessive", 100_001, nowMs],
@@ -2627,11 +2710,13 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             mtimeMs,
           });
         }
+
         const outcomes = yield* runRecentThreadOutcomes({
           claudeHomePath,
           codexHomePath,
           workspaceRoot: workspace,
         });
+
         expect(outcomes.map((outcome) => outcome._tag)).toEqual(["Skipped", "Importable"]);
         expect(outcomes[1]).toMatchObject({ thread: { providerSessionId: "older" } });
       }),
@@ -2646,6 +2731,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const codexHomePath = yield* makeTempDir("t3code-large-image-codex-");
         const workspace = yield* makeTempDir("t3code-large-image-workspace-");
         const sessionId = "large-image-session";
+
         const contents = [
           { type: "queue-operation", operation: "enqueue", sessionId },
           { type: "queue-operation", operation: "dequeue", sessionId },
@@ -2678,6 +2764,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         ]
           .map((record) => encodeTranscriptRecord(record))
           .join("\n");
+
         yield* writeTranscript({
           filePath: path.join(claudeHomePath, "projects", "-large-image", `${sessionId}.jsonl`),
           contents,
@@ -2704,6 +2791,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const workspace = yield* makeTempDir("t3code-shared-records-workspace-");
         // Together these exceed 100,000 records, but each one is individually valid.
         const recordCounts = [20_000, 20_000, 20_000, 58_000];
+
         for (const [index, recordCount] of recordCounts.entries()) {
           yield* writeTranscript({
             filePath: path.join(
@@ -2717,14 +2805,18 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             mtimeMs: nowMs - index * 1_000,
           });
         }
+
         const outcomes = yield* runRecentThreadOutcomes({
           claudeHomePath,
           codexHomePath,
           workspaceRoot: workspace,
         });
+
         expect(
           outcomes.map((outcome) =>
-            outcome._tag === "Importable" ? outcome.thread.providerSessionId : outcome._tag,
+            Predicate.isTagged(outcome, "Importable")
+              ? outcome.thread.providerSessionId
+              : outcome._tag,
           ),
         ).toEqual(["session-0", "session-1", "session-2", "session-3"]);
       }),
@@ -2738,10 +2830,12 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("t3code-repeat-import-claude-");
         const codexHomePath = yield* makeTempDir("t3code-repeat-import-codex-");
         const workspace = yield* makeTempDir("t3code-repeat-import-workspace-");
+
         const sessionIds = Array.from(
           { length: 102 },
           (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
         );
+
         for (const [index, sessionId] of sessionIds.entries()) {
           yield* writeTranscript({
             filePath: path.join(claudeHomePath, "projects", "p", `${sessionId}.jsonl`),
@@ -2761,15 +2855,19 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         }
 
         const completed: Array<AgentSessionImportSource> = [];
+
         const imported = yield* Effect.gen(function* () {
           const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+
           while (true) {
             const outcomes = yield* scanner
               .recentThreads(workspace, completed)
               .pipe(Stream.runCollect);
+
             const added = Array.from(outcomes).flatMap((outcome) =>
-              outcome._tag === "Importable" ? [outcome.source] : [],
+              Predicate.isTagged(outcome, "Importable") ? [outcome.source] : [],
             );
+
             if (added.length === 0) return completed;
             completed.push(...added);
           }
@@ -2797,6 +2895,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const imported = yield* makeTempDir("t3code-hidden-project-imported-");
         const hidden = yield* makeTempDir("t3code-hidden-project-hidden-");
         const hiddenSessionId = "00000000-0000-4000-8000-000000000100";
+
         for (const index of Array.from({ length: 101 }, (_, value) => value)) {
           const sessionId = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
           yield* writeTranscript({
@@ -2814,13 +2913,16 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         }
 
         const completed: Array<AgentSessionImportSource> = [];
+
         const scans = yield* Effect.gen(function* () {
           const scanner = yield* AgentSessionScanner.AgentSessionScanner;
           const before = yield* scanner.scan;
           const outcomes = yield* scanner.recentThreads(imported).pipe(Stream.runCollect);
+
           const sources = Array.from(outcomes).flatMap((outcome) =>
-            outcome._tag === "Importable" ? [outcome.source] : [],
+            Predicate.isTagged(outcome, "Importable") ? [outcome.source] : [],
           );
+
           // A record whose file identity no longer matches must not lend its cwd.
           const newest = sources[0]!;
           completed.push(...sources, {
@@ -2828,6 +2930,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             providerSessionId: hiddenSessionId,
             filePath: path.join(claudeHomePath, "projects", "p", `${hiddenSessionId}.jsonl`),
           });
+
           return { before, after: yield* scanner.scan };
         }).pipe(
           Effect.provide(
@@ -2870,7 +2973,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               const codexHomePath = path.join(fixture, "codex");
               yield* fileSystem.makeDirectory(workspace);
               yield* fileSystem.makeDirectory(otherWorkspace);
+
               if (replacement === "symlink alias") yield* fileSystem.symlink(workspace, alias);
+
               const filePath =
                 source === "codex"
                   ? path.join(
@@ -2882,6 +2987,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                       "rollout-replaced.jsonl",
                     )
                   : path.join(claudeHomePath, "projects", "p", "replaced.jsonl");
+
               const makeContents = (cwd: string, text: string, laterCwd?: string) =>
                 [
                   ...(source === "codex"
@@ -2901,6 +3007,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                 ]
                   .map((record) => encodeTranscriptRecord(record))
                   .join("\n");
+
               yield* writeTranscript({
                 filePath,
                 contents: makeContents(workspace, "Original prompt"),
@@ -2911,12 +3018,13 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                 const scanner = yield* AgentSessionScanner.AgentSessionScanner;
                 const scan = yield* scanner.scan;
                 expect(scan.candidates.map((candidate) => candidate.path)).toEqual([workspace]);
-                const replacementCwd =
-                  replacement === "symlink alias"
-                    ? alias
-                    : replacement === "same root"
-                      ? workspace
-                      : otherWorkspace;
+
+                const replacementCwd = Match.value(replacement).pipe(
+                  Match.when("symlink alias", () => alias),
+                  Match.when("same root", () => workspace),
+                  Match.orElse(() => otherWorkspace),
+                );
+
                 yield* fileSystem.remove(filePath);
                 yield* writeTranscript({
                   filePath,
@@ -2928,14 +3036,17 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                   mtimeMs: nowMs,
                 });
                 const outcomes = yield* scanner.recentThreads(workspace).pipe(Stream.runCollect);
+
                 if (replacement === "same root" || replacement === "symlink alias") {
                   expect(outcomes).toHaveLength(1);
+                  expect(outcomes[0]?._tag).toBe("Importable");
                   expect(outcomes[0]).toMatchObject({
-                    _tag: "Importable",
                     thread: { messages: [{ text: "Replacement prompt" }] },
                   });
                 } else {
-                  expect(outcomes).toEqual([{ _tag: "Skipped" }]);
+                  expect(outcomes).toEqual([
+                    AgentSessionScanner.AgentSessionRecentThread.Skipped(),
+                  ]);
                 }
               }).pipe(Effect.provide(layerScannerTest({ claudeHomePath, codexHomePath })));
             }),
@@ -2950,23 +3061,28 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const initial = yield* scanner.recentThreads(workspace).pipe(Stream.runCollect);
         const imported = initial[0];
         expect(imported?._tag).toBe("Importable");
+
         if (imported?._tag !== "Importable") return;
         const legacy = decodeImportSource({ ...imported.source, inode: 42 });
         const opensBeforeCompleted = fixture.opens();
         const completed = yield* scanner.recentThreads(workspace, [legacy]).pipe(Stream.runCollect);
         expect(completed[0]?._tag).toBe("AlreadyImported");
         expect(fixture.opens()).toBe(opensBeforeCompleted);
+
         const wrongProvider = yield* scanner
           .recentThreads(workspace, [{ ...imported.source, provider: "claudeAgent" }])
           .pipe(Stream.runCollect);
+
         expect(wrongProvider[0]?._tag).toBe("Importable");
 
         yield* fixture.replace;
+
         const replaced = yield* scanner
           .recentThreads(workspace, [imported.source])
           .pipe(Stream.runCollect);
+
+        expect(replaced[0]?._tag).toBe("Importable");
         expect(replaced[0]).toMatchObject({
-          _tag: "Importable",
           thread: { providerSessionId: "replaced-session" },
           source: { size: imported.source.size, mtimeMs: imported.source.mtimeMs },
         });
@@ -2982,14 +3098,17 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           const initial = yield* scanner.recentThreads(workspace).pipe(Stream.runCollect);
           const imported = initial[0];
           expect(imported?._tag).toBe("Importable");
+
           if (imported?._tag !== "Importable") return;
 
           yield* fixture.replace;
+
           const replaced = yield* scanner
             .recentThreads(workspace, [imported.source])
             .pipe(Stream.runCollect);
+
+          expect(replaced[0]?._tag).toBe("Importable");
           expect(replaced[0]).toMatchObject({
-            _tag: "Importable",
             thread: { providerSessionId: "replaced-session" },
             source: {
               ...imported.source,
@@ -2998,27 +3117,34 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             },
           });
           expect(imported.source.inode).toBe("10000000000000001");
+
           if (replaced[0]?._tag !== "Importable") return;
 
           const roundedInode = Number(imported.source.inode);
           expect(Number.isSafeInteger(roundedInode)).toBe(false);
           expect(String(roundedInode)).toBe(replaced[0].source.inode);
+
           for (const inode of [null, roundedInode]) {
             const legacy = decodeImportSource({ ...imported.source, inode });
             const opensBeforeBackfill = fixture.opens();
+
             const backfilled = yield* scanner
               .recentThreads(workspace, [legacy])
               .pipe(Stream.runCollect);
+
+            expect(backfilled[0]?._tag).toBe("Importable");
             expect(backfilled[0]).toMatchObject({
-              _tag: "Importable",
               thread: { providerSessionId: "replaced-session" },
               source: replaced[0].source,
             });
             expect(fixture.opens()).toBe(opensBeforeBackfill + 1);
+
             if (backfilled[0]?._tag !== "Importable") return;
+
             const completed = yield* scanner
               .recentThreads(workspace, [backfilled[0].source])
               .pipe(Stream.runCollect);
+
             expect(completed[0]?._tag).toBe("AlreadyImported");
             expect(fixture.opens()).toBe(opensBeforeBackfill + 1);
           }
@@ -3033,8 +3159,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("t3code-long-claude-");
         const codexHomePath = yield* makeTempDir("t3code-long-codex-");
         const workspace = yield* makeTempDir("t3code-long-workspace-");
-        const record = (fields: Record<string, unknown>) =>
+
+        const record = (fields: Record<string, Schema.Json>) =>
           encodeTranscriptRecord({ sessionId: "first-session", ...fields });
+
         const toolResult = record({
           type: "user",
           cwd: path.join(workspace, "later-cwd"),
@@ -3043,6 +3171,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }],
           },
         });
+
         // Claude Code's own command output is not a message and must not take a history slot.
         const commandOutput = record({
           type: "user",
@@ -3051,6 +3180,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             content: "<local-command-stdout>Compacted</local-command-stdout>",
           },
         });
+
         yield* writeTranscript({
           filePath: path.join(claudeHomePath, "projects", "-slug", "long-session.jsonl"),
           contents: [
@@ -3109,8 +3239,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("t3code-long-conversation-claude-");
         const codexHomePath = yield* makeTempDir("t3code-long-conversation-codex-");
         const workspace = yield* makeTempDir("t3code-long-conversation-workspace-");
-        const record = (fields: Record<string, unknown>) =>
+
+        const record = (fields: Record<string, Schema.Json>) =>
           encodeTranscriptRecord({ sessionId: "claude-long", ...fields });
+
         const longText = "x".repeat(64 * 1024);
         const middleCount = 600;
         yield* writeTranscript({
@@ -3124,6 +3256,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             // 600 x 64 KiB exceeds the 32 MiB selected-history budget; the shown window fits.
             ...Array.from({ length: middleCount }, (_, index) => {
               const role = index % 2 === 0 ? "assistant" : "user";
+
               return record({ type: role, message: { role, content: longText } });
             }),
             // Tool and progress records push the file past the 100,000-record limit.
@@ -3156,11 +3289,13 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("t3code-late-prompt-claude-");
         const codexHomePath = yield* makeTempDir("t3code-late-prompt-codex-");
         const workspace = yield* makeTempDir("t3code-late-prompt-workspace-");
+
         const contents = [
           encodeTranscriptRecord({ type: "attachment", sessionId: "late-prompt", cwd: workspace }),
           // The first prompt is still among the latest 200 messages after older replies drop out.
           ...Array.from({ length: 250 }, (_, index) => {
             const role = index < 60 || index % 2 === 1 ? "assistant" : "user";
+
             return encodeTranscriptRecord({
               type: role,
               sessionId: "late-prompt",
@@ -3168,6 +3303,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             });
           }),
         ].join("\n");
+
         const filePath = path.join(claudeHomePath, "projects", "-slug", "late-prompt.jsonl");
         yield* writeTranscript({ filePath, contents, mtimeMs: nowMs - 60_000 });
 
@@ -3199,6 +3335,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const workspace = yield* makeTempDir("t3code-workspace-");
+
         const transcriptPath = path.join(
           codexHomePath,
           "sessions",
@@ -3207,6 +3344,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           "24",
           "rollout-growing.jsonl",
         );
+
         const contents = [
           encodeTranscriptRecord({
             type: "session_meta",
@@ -3217,16 +3355,20 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             payload: { type: "user_message", message: "Do not import a changing file" },
           }),
         ].join("\n");
+
         yield* writeTranscript({ filePath: transcriptPath, contents, mtimeMs: nowMs });
         let transcriptOpenCount = 0;
         let fullReadBytes = 0;
         let grew = false;
+
         const simulatedFileSystem = FileSystem.FileSystem.of({
           ...fileSystem,
           open: (filePath, options) => {
             if (filePath !== transcriptPath) return fileSystem.open(filePath, options);
             transcriptOpenCount += 1;
+
             if (transcriptOpenCount === 1) return fileSystem.open(filePath, options);
+
             return fileSystem.open(filePath, options).pipe(
               Effect.map((file) => ({
                 ...file,
@@ -3235,8 +3377,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                   file.readAlloc(size).pipe(
                     Effect.tap((chunk) =>
                       Effect.gen(function* () {
-                        if (chunk._tag === "None") return;
+                        if (Predicate.isTagged(chunk, "None")) return;
                         fullReadBytes += chunk.value.byteLength;
+
                         if (!grew) {
                           grew = true;
                           yield* fileSystem.writeFileString(filePath, `${contents}\nchanged`);
@@ -3257,7 +3400,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
         expect(transcriptOpenCount).toBe(2);
         expect(fullReadBytes).toBe(new TextEncoder().encode(contents).byteLength);
-        expect(outcomes).toEqual([{ _tag: "Skipped" }]);
+        expect(outcomes).toEqual([AgentSessionScanner.AgentSessionRecentThread.Skipped()]);
       }),
     );
 
@@ -3335,6 +3478,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
                 Effect.map(({ candidates }) => candidates.map(({ path }) => path)),
               ),
             );
+
             yield* Effect.scoped(
               Effect.gen(function* () {
                 yield* awaitGateReader(path.join(repo, ".git", "config"));
@@ -3343,6 +3487,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
               }),
             );
           }
+
           // Hangs if the scans left libuv pool threads stuck in open().
           yield* fileSystem.readFileString(transcriptPath);
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -3354,14 +3499,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         const fileSystem = yield* FileSystem.FileSystem;
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+
         const repos = [
           yield* makeTempDir("t3code-workspace-before-"),
           yield* makeTempDir("t3code-workspace-blocked-"),
           yield* makeTempDir("t3code-workspace-after-"),
         ] as const;
+
         for (const [index, repo] of repos.entries()) {
           yield* fileSystem.makeDirectory(path.join(repo, ".git"));
           const configPath = path.join(repo, ".git", "config");
+
           if (index === 1) yield* makeOpenGate(configPath);
           else
             yield* fileSystem.writeFileString(
@@ -3376,6 +3524,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         }
 
         const finishedNeighbourReads = yield* Queue.unbounded<string>();
+
         const processRunner = layerReportingProcessRunner(
           new Set([repos[0], repos[2]].map((repo) => path.join(repo, ".git", "config"))),
           finishedNeighbourReads,
@@ -3385,15 +3534,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
           const scan = yield* Effect.forkChild(
             runScan({ claudeHomePath, codexHomePath, processRunner }),
           );
+
           const result = yield* Effect.scoped(
             Effect.gen(function* () {
               yield* awaitGateReader(path.join(repos[1], ".git", "config"));
               yield* Queue.take(finishedNeighbourReads);
               yield* Queue.take(finishedNeighbourReads);
               yield* TestClock.adjust("2 seconds");
+
               return yield* Fiber.join(scan);
             }),
           );
+
           expect(
             result.candidates.map((candidate) => ({ path: candidate.path, git: candidate.git })),
             `scan ${attempt}`,
@@ -3420,15 +3572,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const root = yield* makeTempDir("t3code-workspace-blocked-configs-");
         const repos = [path.join(root, "repo-a"), path.join(root, "repo-b")];
+
         for (const repo of repos) {
           yield* fileSystem.makeDirectory(path.join(repo, ".git"), { recursive: true });
           yield* makeOpenGate(path.join(repo, ".git", "config"));
         }
+
         // Two linked worktrees of one bare repository share its blocked config.
         const bareGitDir = path.join(root, "bare.git");
         yield* fileSystem.makeDirectory(bareGitDir);
         yield* makeOpenGate(path.join(bareGitDir, "config"));
         const worktrees = [path.join(root, "wt-1"), path.join(root, "wt-2")];
+
         for (const worktree of worktrees) {
           const gitDir = path.join(bareGitDir, "worktrees", path.basename(worktree));
           yield* fileSystem.makeDirectory(gitDir, { recursive: true });
@@ -3436,6 +3591,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
           yield* fileSystem.makeDirectory(worktree);
           yield* fileSystem.writeFileString(path.join(worktree, ".git"), `gitdir: ${gitDir}\n`);
         }
+
         for (const [index, cwd] of [...repos, ...worktrees].entries()) {
           yield* writeTranscript({
             filePath: path.join(claudeHomePath, "projects", `-slug-${index}`, "a.jsonl"),
@@ -3449,6 +3605,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
             Effect.map(({ candidates }) => candidates.map(({ path }) => path).toSorted()),
           ),
         );
+
         // Every blocked config is open before any deadline passes; reading them
         // one after another would leave the later ones unopened.
         yield* Effect.forEach(
@@ -3480,6 +3637,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
           path.join(worktree, ".git"),
           `gitdir: ${worktreeGitDir}\n`,
         );
+
         for (const [index, cwd] of [pointerCheckout, worktree].entries()) {
           yield* writeTranscript({
             filePath: path.join(claudeHomePath, "projects", `-slug-${index}`, "a.jsonl"),
@@ -3489,6 +3647,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         }
 
         const finishedPointerReads = yield* Queue.unbounded<string>();
+
         const processRunner = layerReportingProcessRunner(
           new Set([path.join(worktree, ".git")]),
           finishedPointerReads,
@@ -3497,9 +3656,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         // One scanner across scans: later scans skip the files that blocked.
         yield* Effect.gen(function* () {
           const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+
           const scanPaths = scanner.scan.pipe(
             Effect.map(({ candidates }) => candidates.map(({ path }) => path)),
           );
+
           const first = yield* Effect.forkChild(scanPaths);
           // Pointer files are read first, then the commondir files they lead to.
           yield* Effect.scoped(
@@ -3516,6 +3677,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
             }),
           );
           expect(yield* Fiber.join(first)).toEqual([pointerCheckout]);
+
           for (let attempt = 2; attempt <= LIBUV_POOL_SIZE + 1; attempt++) {
             expect(yield* scanPaths, `scan ${attempt}`).toEqual([pointerCheckout]);
           }
@@ -3540,6 +3702,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
           contents: claudeSessionLine(repo),
           mtimeMs: Date.parse("2026-05-03T00:00:00.000Z"),
         });
+
         const gitOfScan = (scan: AgentSessionScanner.AgentSessionScanner["Service"]["scan"]) =>
           scan.pipe(Effect.map(({ candidates }) => candidates.map(({ git }) => git)));
 
@@ -3586,6 +3749,7 @@ describe("parseAgentSessionTranscript", () => {
         fallbackSessionId: "unused",
         lastActiveAtMs: Date.parse("2026-08-24T12:00:00.000Z"),
       });
+
       if (overflow) expect(thread).toBeNull();
       else expect(thread?.messages.map((message) => message.text)).toEqual(["First prompt"]);
     },
@@ -3781,6 +3945,7 @@ describe("parseAgentSessionTranscript", () => {
       aiTitle: "Generated title",
       sessionId: "claude-session",
     });
+
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
         JSON.stringify({
@@ -3835,6 +4000,7 @@ describe("parseAgentSessionTranscript", () => {
   it.each([199, 200])("keeps the canonical first prompt with %s later Codex messages", (count) => {
     const canonicalPrompt = "\n  Keep the canonical prompt  \n";
     const canonicalTimestamp = "2026-08-24T10:01:00.000Z";
+
     const laterAssistantMessages = Array.from({ length: count }, (_, index) =>
       encodeTranscriptRecord({
         type: "response_item",
@@ -3846,6 +4012,7 @@ describe("parseAgentSessionTranscript", () => {
         },
       }),
     );
+
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
         encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
@@ -3883,6 +4050,7 @@ describe("parseAgentSessionTranscript", () => {
   it("restores the canonical first prompt when a later user message remains", () => {
     const canonicalPrompt = "\n  Keep the canonical prompt  \n";
     const canonicalTimestamp = "2026-08-24T10:01:00.000Z";
+
     const assistantMessages = Array.from({ length: 198 }, (_, index) =>
       encodeTranscriptRecord({
         type: "response_item",
@@ -3894,6 +4062,7 @@ describe("parseAgentSessionTranscript", () => {
         },
       }),
     );
+
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
         encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
@@ -4160,6 +4329,7 @@ describe("parseAgentSessionTranscript", () => {
 
   it("preserves context markup in response-only Codex messages", () => {
     const context = "<environment_context>\n<cwd>/tmp/project</cwd>\n</environment_context>";
+
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
         encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
@@ -4206,6 +4376,7 @@ describe("parseAgentSessionTranscript", () => {
       '<external_codex_apps_open_page>{"page_id":null}</external_codex_apps_open_page>',
       "Fix the import titles",
     ].join("\n");
+
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
         encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
@@ -4247,6 +4418,7 @@ describe("parseAgentSessionTranscript", () => {
 
   it("does not split an emoji when shortening a long first message into a title", () => {
     const prompt = `${"a".repeat(99)}🚀 then deploy`;
+
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
         encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
@@ -4450,6 +4622,7 @@ describe("parseAgentSessionTranscript", () => {
     ({ source, records }) => {
       const first = "\n  - fix the importer\n    - nested\n";
       const code = "\n    const x = 1;\n    return x;\n";
+
       const thread = AgentSessionScanner.parseAgentSessionTranscript({
         contents: records(first, "  \n\t ", code)
           .map((record) => encodeTranscriptRecord(record))
@@ -4471,6 +4644,7 @@ describe("parseAgentSessionTranscript", () => {
 
   it("hides generated response context in a turn whose Codex prompt is indented", () => {
     const prompt = "    indented prompt";
+
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
         encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),

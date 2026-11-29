@@ -23,6 +23,7 @@ import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const threadId = ThreadId.make("thread-reducer");
 const runId = RunId.make("run-reducer");
+
 const run = {
   id: runId,
   threadId,
@@ -63,6 +64,8 @@ function commandItem(id: string, output = "done", ordinal = 1): OrchestrationV2T
     exitCode: 0,
   };
 }
+
+// SAFETY: every field is set; string literals stand in for branded and literal types.
 const emptyProjection = {
   thread: {
     id: threadId,
@@ -118,25 +121,32 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       snapshot: null,
       stack: null,
     });
+
     const links = [link(1), link(2)];
+
     const projection = {
       ...emptyProjection,
       thread: { ...emptyProjection.thread, pullRequests: links },
     };
+
     const updated = { ...links[1]!, source: "agent" as const };
+
     const next = applyOrchestrationV2ProjectionEvent(projection, {
+      // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
       id: "compact-sync" as OrchestrationV2DomainEvent["id"],
       type: "thread.pull-request-link-updated",
       threadId,
       occurredAt: now,
       payload: updated,
     });
+
     expect(next?.thread).toEqual({ ...projection.thread, pullRequests: [links[0], updated] });
     expect(next?.thread.pullRequests?.[0]).toBe(links[0]);
   });
 
   it("keeps live token usage when the terminal provider turn omits it", () => {
     const providerTurnId = ProviderTurnId.make("provider-turn-reducer");
+
     const running = {
       id: providerTurnId,
       providerThreadId: ProviderThreadId.make("provider-thread-reducer"),
@@ -153,7 +163,10 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         updatedAt: "2026-08-29T00:00:00.000Z",
       },
     };
+
     const projection = { ...emptyProjection, providerTurns: [running] };
+
+    // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
     const event = {
       id: "event-provider-turn-terminal",
       type: "provider-turn.updated",
@@ -176,6 +189,8 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
 
   it("applies thread lifecycle payloads instead of leaving stale metadata", () => {
     const archivedAt = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
+
+    // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
     const event = {
       id: "event-archive",
       type: "thread.archived",
@@ -191,6 +206,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
 
   it("preserves visible row identity when run updates do not change membership", () => {
     const item = commandItem("item-stable");
+
     const visibleTurnItems = [
       {
         position: 0,
@@ -200,12 +216,15 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         item,
       },
     ];
+
     const projection = {
       ...emptyProjection,
       runs: [run],
       turnItems: [item],
       visibleTurnItems,
     };
+
+    // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
     const event = {
       id: "event-run-update",
       type: "run.updated",
@@ -224,6 +243,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     const deferredWork = { cursor: "remaining-work", itemCount: 100, lastOrdinal: 101 };
     const first = { ...commandItem("item-first", "first"), deferredWork };
     const second = commandItem("item-second", "second");
+
     const firstRow = {
       position: 0,
       visibility: "local" as const,
@@ -231,6 +251,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       sourceItemId: first.id,
       item: first,
     };
+
     const secondRow = {
       position: 1,
       visibility: "local" as const,
@@ -238,13 +259,17 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       sourceItemId: second.id,
       item: second,
     };
+
     const updated = commandItem("item-first", "streamed output");
+
     const projection = {
       ...emptyProjection,
       runs: [run],
       turnItems: [first, second],
       visibleTurnItems: [firstRow, secondRow],
     };
+
+    // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
     const event = {
       id: "event-item-update",
       type: "turn-item.updated",
@@ -265,6 +290,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
   it("inserts live turn items by authoritative ordinal", () => {
     const queuedFuture = commandItem("item-queued-future", "queued", 300);
     const activeAssistant = commandItem("item-active-assistant", "done", 201);
+
     const queuedRow = {
       position: 0,
       visibility: "local" as const,
@@ -272,12 +298,15 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       sourceItemId: queuedFuture.id,
       item: queuedFuture,
     };
+
     const projection = {
       ...emptyProjection,
       runs: [run],
       turnItems: [queuedFuture],
       visibleTurnItems: [queuedRow],
     };
+
+    // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
     const event = {
       id: "event-active-assistant",
       type: "turn-item.updated",
@@ -300,11 +329,13 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       ...commandItem("item-inherited", "parent", 0),
       threadId: ThreadId.make("parent"),
     };
+
     const items = [
       commandItem("item-a", "a", 1),
       commandItem("item-b", "b", 2),
       commandItem("item-c", "c", 2),
     ];
+
     const rows = [
       {
         position: 0,
@@ -321,9 +352,12 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         item,
       })),
     ];
+
     const moved = commandItem("item-a", "moved", 2);
+
     const next = applyOrchestrationV2ProjectionEvent(
       { ...emptyProjection, runs: [run], turnItems: items, visibleTurnItems: rows },
+      // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
       {
         id: "event-move",
         type: "turn-item.updated",
@@ -346,6 +380,8 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     expect(next?.turnItems.map((item) => item.id)).toEqual(["item-a", "item-b", "item-c"]);
 
     const later = commandItem("item-a", "later", 3);
+
+    // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
     const last = applyOrchestrationV2ProjectionEvent(next, {
       id: "event-move-later",
       type: "turn-item.updated",
@@ -354,6 +390,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       occurredAt: now,
       payload: later,
     } as OrchestrationV2DomainEvent);
+
     expect(last?.visibleTurnItems.map((row) => [row.item.id, row.position])).toEqual([
       ["item-inherited", 0],
       ["item-b", 1],
@@ -368,10 +405,12 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     const steerRunId = RunId.make("run-steer");
     const queuedRun = { ...run, id: queuedRunId, ordinal: 2, status: "queued" } as const;
     const steerRun = { ...run, id: steerRunId, ordinal: 3, status: "completed" } as const;
+
     const runItem = (id: string, itemRunId: RunId, ordinal: number) => ({
       ...commandItem(id, id, ordinal),
       runId: itemRunId,
     });
+
     const windowOf = (
       runs: ReadonlyArray<OrchestrationV2Run>,
       items: ReadonlyArray<OrchestrationV2TurnItem>,
@@ -387,7 +426,9 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         item,
       })),
     });
+
     const itemEvent = (payload: OrchestrationV2TurnItem) =>
+      // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
       ({
         id: `event-${payload.id}`,
         type: "turn-item.updated",
@@ -395,7 +436,9 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         occurredAt: now,
         payload,
       }) as OrchestrationV2DomainEvent;
+
     const runEvent = (payload: OrchestrationV2Run) =>
+      // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
       ({
         id: `event-${payload.id}-${payload.status}`,
         type: "run.updated",
@@ -409,13 +452,16 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         runItem("item-steer-user", steerRunId, 3_000_001),
         runItem("item-steer-reply", steerRunId, 3_000_002),
       ];
+
       let projection: OrchestrationV2ThreadProjection | null = windowOf(
         [run, queuedRun, steerRun],
         steerItems,
       );
+
       let latestLocalTurnOrdinal = 3_000_002;
       const queuedUser = runItem("item-queued-user", queuedRunId, 2_000_001);
       const queuedReply = runItem("item-queued-reply", queuedRunId, 2_000_002);
+
       for (const event of [
         itemEvent(queuedUser),
         runEvent({ ...queuedRun, status: "running" }),
@@ -426,6 +472,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
           partialTimeline: true,
           latestLocalTurnOrdinal,
         });
+
         if (event.type === "turn-item.updated") {
           latestLocalTurnOrdinal = Math.max(latestLocalTurnOrdinal, event.payload.ordinal);
         }
@@ -441,10 +488,12 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
 
     it("keeps a running run's item when the window starts after its earlier items", () => {
       const runningRun = { ...queuedRun, status: "running" } as const;
+
       const steerItems = [
         runItem("item-steer-user", steerRunId, 3_000_001),
         runItem("item-steer-reply", steerRunId, 3_000_002),
       ];
+
       const projection = windowOf([run, runningRun, steerRun], steerItems);
       const reply = runItem("item-running-reply", queuedRunId, 2_000_003);
 
@@ -472,6 +521,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         partialTimeline: true,
         latestLocalTurnOrdinal: later.ordinal,
       });
+
       if (kept) {
         expect(next?.visibleTurnItems.map((row) => row.item.id)).toEqual([
           first.id,
@@ -486,6 +536,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
 
   it("hides a steer that fell back to the queue until its run starts", () => {
     const queuedRunId = RunId.make("run-requeued-steer");
+
     const queuedRun = {
       ...run,
       id: queuedRunId,
@@ -493,7 +544,9 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       status: "queued",
       startedAt: null,
     } as const;
+
     const reply = commandItem("item-reply", "reply", 102);
+
     const steer: OrchestrationV2TurnItem = {
       id: TurnItemId.make("item-steer"),
       threadId,
@@ -517,7 +570,9 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       createdBy: "user",
       creationSource: "web",
     };
-    const event = (type: "run.updated" | "turn-item.updated", payload: unknown) =>
+
+    const event = <Payload>(type: "run.updated" | "turn-item.updated", payload: Payload) =>
+      // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
       ({
         id: `event-${type}`,
         type,
@@ -525,6 +580,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         occurredAt: now,
         payload,
       }) as OrchestrationV2DomainEvent;
+
     const apply = (
       projection: OrchestrationV2ThreadProjection | null,
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
@@ -534,6 +590,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         (next, item) => applyOrchestrationV2ProjectionEvent(next, item, options),
         projection,
       );
+
     const visibleIds = (projection: OrchestrationV2ThreadProjection | null) =>
       projection?.visibleTurnItems.map((row) => row.item.id);
 
@@ -542,6 +599,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       event("turn-item.updated", steer),
       event("turn-item.updated", reply),
     ]);
+
     expect(visibleIds(accepted)).toEqual([steer.id, reply.id]);
 
     const queuedSteer = event("turn-item.updated", {
@@ -552,16 +610,19 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       startedAt: null,
       completedAt: null,
     });
+
     const requeued = apply(accepted, [event("run.updated", queuedRun), queuedSteer]);
     expect(visibleIds(requeued)).toEqual([reply.id]);
 
     // Servers publish the start's user item and run update in either order.
     const starting = event("run.updated", { ...queuedRun, status: "starting" });
+
     const dispatchedSteer = event("turn-item.updated", {
       ...steer,
       runId: queuedRunId,
       inputIntent: "queued_turn",
     });
+
     expect(visibleIds(apply(requeued, [dispatchedSteer, starting]))).toEqual([steer.id, reply.id]);
     expect(visibleIds(apply(requeued, [starting, dispatchedSteer]))).toEqual([steer.id, reply.id]);
     const cancelled = event("run.updated", { ...queuedRun, status: "cancelled" });
@@ -573,8 +634,10 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       ...requeued!,
       turnItems: requeued!.turnItems.filter((item) => item.id !== steer.id),
     };
+
     const partial = { partialTimeline: true, latestLocalTurnOrdinal: reply.ordinal };
     const failed = event("run.updated", { ...queuedRun, status: "failed" });
+
     const failedSteer = event("turn-item.updated", {
       ...steer,
       runId: queuedRunId,
@@ -582,6 +645,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       status: "failed",
       startedAt: null,
     });
+
     const retained = apply(bounded, [failedSteer], partial);
     expect(visibleIds(retained)).toEqual([reply.id]);
     expect(visibleIds(apply(retained, [failed], partial))).toEqual([steer.id, reply.id]);
@@ -592,6 +656,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
   it("removes only hidden local items while preserving inherited rows", () => {
     const inherited = commandItem("item-inherited");
     const local = commandItem("item-local");
+
     const inheritedRow = {
       position: 0,
       visibility: "inherited" as const,
@@ -599,6 +664,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       sourceItemId: inherited.id,
       item: inherited,
     };
+
     const localRow = {
       position: 1,
       visibility: "local" as const,
@@ -606,12 +672,15 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       sourceItemId: local.id,
       item: local,
     };
+
     const projection = {
       ...emptyProjection,
       runs: [run],
       turnItems: [local],
       visibleTurnItems: [inheritedRow, localRow],
     };
+
+    // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
     const event = {
       id: "event-run-rollback",
       type: "run.updated",
@@ -629,16 +698,20 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
 
 it("does not scan every row against every run for a streaming item update", () => {
   let runReads = 0;
+
   const runs = Array.from({ length: 100 }, (_, index) => ({
     ...run,
     get id() {
       runReads++;
+
       return RunId.make(`run-${index}`);
     },
   }));
+
   const items = Array.from({ length: 1000 }, (_, index) =>
     commandItem(`item-${index}`, "before", index),
   );
+
   const projection = {
     ...emptyProjection,
     runs,
@@ -651,7 +724,10 @@ it("does not scan every row against every run for a streaming item update", () =
       sourceItemId: item.id,
     })),
   };
+
   const payload = commandItem("item-999", "after", 999);
+
+  // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
   const next = applyOrchestrationV2ProjectionEvent(projection, {
     id: "stream-update",
     type: "turn-item.updated",
@@ -659,6 +735,7 @@ it("does not scan every row against every run for a streaming item update", () =
     occurredAt: now,
     payload,
   } as OrchestrationV2DomainEvent);
+
   expect(next?.visibleTurnItems.at(-1)?.item).toBe(payload);
   expect(next?.visibleTurnItems[0]).toBe(projection.visibleTurnItems[0]);
   expect(runReads).toBeLessThanOrEqual(100);
@@ -668,26 +745,33 @@ it("does not scan ordering or positions for a streamed replacement", () => {
   const size = 100;
   let ordinalReads = 0;
   let positionReads = 0;
+
   const items = Array.from({ length: size }, (_, index) => ({
     ...commandItem(`item-${index}`, "before", index),
     get ordinal() {
       ordinalReads++;
+
       return index;
     },
   }));
+
   const rows = items.map((item, index) => ({
     item,
     get position() {
       positionReads++;
+
       return index;
     },
     visibility: "local" as const,
     sourceThreadId: threadId,
     sourceItemId: item.id,
   }));
+
   const payload = commandItem(`item-${size - 1}`, "after", size - 1);
+
   const next = applyOrchestrationV2ProjectionEvent(
     { ...emptyProjection, runs: [run], turnItems: items, visibleTurnItems: rows },
+    // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
     {
       id: "stable-replacement",
       type: "turn-item.updated",
@@ -709,6 +793,7 @@ it("rechecks visibility when an existing item changes runs without changing ordi
   const first = commandItem("item-first", "first", 1);
   const second = commandItem("item-second", "second", 2);
   const rolledBackRun = { ...run, id: RunId.make("rolled-back"), status: "rolled_back" as const };
+
   const projection = {
     ...emptyProjection,
     runs: [run, rolledBackRun],
@@ -721,7 +806,9 @@ it("rechecks visibility when an existing item changes runs without changing ordi
       sourceItemId: item.id,
     })),
   };
+
   const update = (payload: OrchestrationV2TurnItem) =>
+    // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
     ({
       id: "visibility-update",
       type: "turn-item.updated",
@@ -729,6 +816,7 @@ it("rechecks visibility when an existing item changes runs without changing ordi
       occurredAt: now,
       payload,
     }) as OrchestrationV2DomainEvent;
+
   const hidden = applyOrchestrationV2ProjectionEvent(
     projection,
     update({
@@ -736,6 +824,7 @@ it("rechecks visibility when an existing item changes runs without changing ordi
       runId: rolledBackRun.id,
     }),
   );
+
   expect(hidden?.visibleTurnItems.map((row) => [row.item.id, row.position])).toEqual([
     [second.id, 0],
   ]);
@@ -750,13 +839,29 @@ it("rechecks visibility when an existing item changes runs without changing ordi
 it("restores deduped bodies from the records it already holds, also in a partial timeline", () => {
   const messageId = MessageId.make("message-deduped");
   const subagentId = NodeId.make("node-deduped");
-  const reply = {
-    ...commandItem("item-reply", "", 400),
+
+  const reply: OrchestrationV2TurnItem = {
+    id: TurnItemId.make("item-reply"),
+    threadId,
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 400,
+    status: "completed",
+    title: null,
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
     type: "assistant_message",
     messageId,
     text: "the full reply",
     streaming: false,
-  } as unknown as OrchestrationV2TurnItem;
+  };
+
+  // SAFETY: every subagent field is set; string literals stand in for their literal union types.
   const subagent = {
     id: subagentId,
     threadId,
@@ -778,6 +883,8 @@ it("restores deduped bodies from the records it already holds, also in a partial
     completedAt: null,
     updatedAt: now,
   } as OrchestrationV2ThreadProjection["subagents"][number];
+
+  // SAFETY: every field comes from emptyProjection or is set here with its literal union values.
   const projection = {
     ...emptyProjection,
     runs: [run],
@@ -799,7 +906,9 @@ it("restores deduped bodies from the records it already holds, also in a partial
     ],
     subagents: [subagent],
   } as OrchestrationV2ThreadProjection;
-  const event = (type: string, payload: unknown) =>
+
+  const event = <Payload>(type: string, payload: Payload) =>
+    // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
     ({
       id: `event-${type}`,
       type,
@@ -815,13 +924,16 @@ it("restores deduped bodies from the records it already holds, also in a partial
       event("turn-item.updated", { ...reply, text: "", textOmitted: true }),
       options,
     );
+
     expect(withReply?.turnItems).toEqual([reply]);
     expect(withReply?.visibleTurnItems.map((row) => row.item)).toEqual([reply]);
   }
+
   const progressed = applyOrchestrationV2ProjectionEvent(
     projection,
     event("subagent.updated", { ...subagent, prompt: "", promptOmitted: true, progress: "step 2" }),
   );
+
   expect(progressed?.subagents).toEqual([{ ...subagent, progress: "step 2" }]);
 });
 
@@ -830,6 +942,7 @@ describe("provider-thread.updated", () => {
     id: string,
     overrides: Partial<OrchestrationV2ProviderThread> = {},
   ): OrchestrationV2ProviderThread =>
+    // SAFETY: every provider thread field is set; overrides only replace fields of the same type.
     ({
       id: ProviderThreadId.make(id),
       driver: "codex",
@@ -848,7 +961,9 @@ describe("provider-thread.updated", () => {
       updatedAt: now,
       ...overrides,
     }) as OrchestrationV2ProviderThread;
-  const apply = (payload: unknown) =>
+
+  const apply = <Payload>(payload: Payload) =>
+    // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
     applyOrchestrationV2ProjectionEvent(emptyProjection, {
       id: "event-provider-thread",
       type: "provider-thread.updated",
@@ -859,6 +974,7 @@ describe("provider-thread.updated", () => {
 
   it("moves the thread's active provider thread to the new one", () => {
     // The shell already knows the old thread, as it would after a provider switch.
+    // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
     const projection = applyOrchestrationV2ProjectionEvent(emptyProjection, {
       id: "event-previous-thread",
       type: "provider-thread.updated",
@@ -866,10 +982,12 @@ describe("provider-thread.updated", () => {
       occurredAt: now,
       payload: providerThread("provider-thread-previous"),
     } as OrchestrationV2DomainEvent);
+
     expect(projection?.thread.activeProviderThreadId).toBe(
       ProviderThreadId.make("provider-thread-previous"),
     );
 
+    // SAFETY: hand-built event; plain strings stand in for its branded and literal fields.
     const next = applyOrchestrationV2ProjectionEvent(projection, {
       id: "event-next-thread",
       type: "provider-thread.updated",
@@ -877,6 +995,7 @@ describe("provider-thread.updated", () => {
       occurredAt: now,
       payload: providerThread("provider-thread-next"),
     } as OrchestrationV2DomainEvent);
+
     expect(next?.thread.activeProviderThreadId).toBe(ProviderThreadId.make("provider-thread-next"));
   });
 
@@ -888,11 +1007,13 @@ describe("provider-thread.updated", () => {
         providerSessionId: null,
       }),
     );
+
     expect(queued?.thread.activeProviderThreadId).toBeNull();
 
     const foreign = apply(
       providerThread("provider-thread-foreign", { appThreadId: ThreadId.make("other-thread") }),
     );
+
     expect(foreign?.thread.activeProviderThreadId).toBeNull();
     expect(foreign?.providerThreads.map((thread) => thread.id)).toEqual([
       ProviderThreadId.make("provider-thread-foreign"),

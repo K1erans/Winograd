@@ -19,8 +19,10 @@ export function AdvancedSettings({
   const [open, setOpen] = useState(false);
   const searchTargetId = useSettingsSearchTargetId();
   const [seenSearchTargetId, setSeenSearchTargetId] = useState<string | null>(null);
+
   if (seenSearchTargetId !== searchTargetId) {
     setSeenSearchTargetId(searchTargetId);
+
     if (searchTargetId !== null && targetIds.includes(searchTargetId)) setOpen(true);
   }
 

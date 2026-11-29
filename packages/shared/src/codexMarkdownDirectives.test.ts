@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
+import type { Properties } from "hast";
 import { unified } from "unified";
 
 import {
@@ -21,23 +22,28 @@ interface TestNode {
   };
   readonly data?: {
     readonly hName?: string;
-    readonly hProperties?: Readonly<Record<string, unknown>>;
+    readonly hProperties?: Readonly<Properties>;
   };
   readonly children?: readonly TestNode[];
 }
 
 const FILE_CITATION = ':codex-file-citation{path="outputs/report.xlsx" purpose="output"}';
+
 const FOLLOW_UP =
   ':codex-followup[Prepare print version]{prompt="Prepare the document for printing."}';
+
 const ARTIFACT_TEMPLATE =
   '::artifact-template{skill_name="artifact-template-hello-world" skill_directory="/Users/test/.codex/skills/artifact-template-hello-world" display_name="Hello World" artifact_kind="document"}';
 
 function parse(markdown: string): TestNode {
   const processor = unified().use(remarkParse).use(remarkCodexDirectives);
+
+  // SAFETY: a remark processor yields an mdast tree, which TestNode views structurally.
   return processor.runSync(processor.parse(markdown), { value: markdown }) as TestNode;
 }
 
 function parseOrdinaryMarkdown(markdown: string): TestNode {
+  // SAFETY: remark-parse yields an mdast Root, which TestNode views structurally.
   return unified().use(remarkParse).parse(markdown) as TestNode;
 }
 
@@ -115,6 +121,7 @@ describe.each([
     const markdown = render(
       ':codex-file-citation{path="/tmp/a&amp;copy;.txt" line_range_start="7"}',
     );
+
     const link = parseOrdinaryMarkdown(markdown).children?.[0]?.children?.[0];
 
     expect(link?.type).toBe("link");
@@ -123,6 +130,7 @@ describe.each([
 
   it("keeps literal tildes in the visible filename", () => {
     const markdown = render(':codex-file-citation{path="reports/~~final~~.txt"}');
+    // SAFETY: remark-parse yields an mdast Root, which TestNode views structurally.
     const parsed = unified().use(remarkParse).use(remarkGfm).parse(markdown) as TestNode;
     const link = parsed.children?.[0]?.children?.[0];
 
@@ -137,6 +145,8 @@ describe.each([
     const markdown = render(
       '| File | Note |\n| --- | --- |\n| :codex-file-citation{path="reports/a&#124;b.txt"} | ok |',
     );
+
+    // SAFETY: the first mdast child of this document is the table, which TestNode views structurally.
     const table = unified().use(remarkParse).use(remarkGfm).parse(markdown).children[0] as TestNode;
     const cells = table.children?.[1]?.children;
     const link = cells?.[0]?.children?.[0];

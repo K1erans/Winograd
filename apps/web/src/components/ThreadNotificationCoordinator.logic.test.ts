@@ -14,6 +14,7 @@ const working: ThreadNotificationObservation = {
   completedAt: null,
   backgroundWake: false,
 };
+
 const completed = (at: number): ThreadNotificationObservation => ({
   attention: null,
   requestId: null,
@@ -21,16 +22,20 @@ const completed = (at: number): ThreadNotificationObservation => ({
   completedAt: at,
   backgroundWake: false,
 });
+
 const waking: ThreadNotificationObservation = { ...working, backgroundWake: true };
+
 const woke = (at: number): ThreadNotificationObservation => ({
   ...completed(at),
   backgroundWake: true,
 });
+
 const visible = { archived: false, quiet: false, snoozed: false };
 const snoozed = { ...visible, snoozed: true };
 
 function fakeTimers(): Disposable {
   vi.useFakeTimers();
+
   return { [Symbol.dispose]: () => void vi.useRealTimers() };
 }
 
@@ -38,10 +43,12 @@ function harness() {
   const notify = vi.fn();
   const gate = createThreadNotificationGate<string>(notify);
   let prior: ThreadNotificationObservation | undefined;
+
   const observe = (next: ThreadNotificationObservation, options = visible) => {
     gate.observe("thread", prior, next, options);
     prior = next;
   };
+
   return { gate, notify, observe };
 }
 
@@ -204,6 +211,7 @@ describe("createThreadNotificationGate", () => {
 
   it("drops a pending wake completion when the thread is removed or the gate is cleared", () => {
     using _timers = fakeTimers();
+
     for (const reset of [
       (gate: ReturnType<typeof createThreadNotificationGate<string>>) => gate.retain(new Set()),
       (gate: ReturnType<typeof createThreadNotificationGate<string>>) => gate.clear(),
@@ -221,12 +229,14 @@ describe("createThreadNotificationGate", () => {
 describe("isSnoozedForNotification", () => {
   const snoozedAt = Date.parse("2026-01-01T11:00:00.000Z");
   const wakeAt = Date.parse("2026-01-01T12:00:00.000Z");
+
   const thread = {
     snoozedAt: new Date(snoozedAt).toISOString(),
     snoozedUntil: new Date(wakeAt).toISOString(),
     hasPendingApprovals: false,
     hasPendingUserInput: false,
   };
+
   const later = wakeAt + 60_000;
 
   it.each([

@@ -18,6 +18,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -64,14 +65,26 @@ import {
 } from "./threads.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 
+type FakeRpcMethods = {
+  readonly [Method in keyof WsRpcProtocolClient]?: (...args: never) => object;
+};
+
+// SAFETY: each test stubs only the RPC methods the code under test calls on this client.
+const fakeRpcClient = (methods: FakeRpcMethods) => methods as WsRpcProtocolClient;
+
+const SnapshotResult = Data.taggedEnum<ThreadSnapshotLoadResult>();
+const LoadResult = ThreadHistoryController.ThreadHistoryLoadEarlierResult;
+
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
   label: "Test environment",
   httpBaseUrl: "https://environment.example.test",
   wsBaseUrl: "wss://environment.example.test",
 });
+
 const THREAD_ID = v2ThreadId;
 const CACHED_SNAPSHOT_SEQUENCE = 7;
+
 const PREPARED: PreparedConnection = {
   environmentId: TARGET.environmentId,
   label: TARGET.label,
@@ -80,6 +93,7 @@ const PREPARED: PreparedConnection = {
   httpAuthorization: null,
   target: TARGET,
 };
+
 const BASE_PROJECTION: OrchestrationV2ThreadProjection = {
   ...v2Projection,
   thread: { ...v2Projection.thread, title: "Cached thread" },
@@ -95,6 +109,7 @@ function testSession(
 ): RpcSession.RpcSession {
   return {
     client,
+    // SAFETY: the code under test reads only the config fields set here.
     initialConfig: initialConfig as never,
     subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
     ready: Effect.void,
@@ -154,9 +169,11 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
   const savedThreads = yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>([]);
   const removedThreads = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+
   const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>(
     AVAILABLE_CONNECTION_STATE,
   );
+
   const streamFrom = (queue: Queue.Queue<TestThreadInput>) =>
     Stream.fromQueue(queue).pipe(
       Stream.mapEffect((input) =>
@@ -167,7 +184,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
             : Effect.succeed(input),
       ),
     );
-  const client = {
+
+  const client = fakeRpcClient({
     [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: {
       readonly afterSequence?: number;
       readonly requestCompletionMarker?: true;
@@ -193,16 +211,20 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       ),
     [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: (input: { readonly itemId: TurnItemId }) =>
       options?.getTurnItem?.(input) ?? Effect.die("Unexpected getTurnItem request"),
-  } as unknown as WsRpcProtocolClient;
+  });
+
   const sessionConfig =
     options?.initialConfig ??
     Effect.succeed(options?.socketSnapshots ? { threadSnapshotPagination: true } : {});
+
   const supervisorSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
     Option.some(testSession(client, sessionConfig)),
   );
+
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
     Option.some(PREPARED),
   );
+
   const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
     load: (_prepared, threadId) =>
       Ref.updateAndGet(loaderCalls, (count) => count + 1).pipe(
@@ -210,11 +232,12 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
           threadId === THREAD_ID
             ? (options?.httpSnapshots?.[Math.min(count, options.httpSnapshots.length) - 1] ??
               options?.httpSnapshot ??
-              ({ _tag: "unavailable" } satisfies ThreadSnapshotLoadResult))
-            : ({ _tag: "unavailable" } satisfies ThreadSnapshotLoadResult),
+              SnapshotResult.unavailable())
+            : SnapshotResult.unavailable(),
         ),
       ),
   });
+
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
     state: supervisorState,
@@ -224,6 +247,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     disconnect: Effect.void,
     retryNow: Ref.update(retryCount, (count) => count + 1),
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
   const cache = Persistence.EnvironmentCacheStore.of({
     loadShell: () => Effect.succeedNone,
     saveShell: () => Effect.void,
@@ -231,21 +255,24 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       options?.loadCached ??
       Effect.succeed(
         threadId === THREAD_ID && options?.cached !== undefined
-          ? Option.some({
-              snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
-              projection: options.cached,
-              ...(options.cachedHistory === undefined
-                ? {}
+          ? Option.some(
+              options.cachedHistory === undefined
+                ? { snapshotSequence: CACHED_SNAPSHOT_SEQUENCE, projection: options.cached }
                 : {
-                    historyCursor: options.cachedHistory.historyCursor,
-                    hasMoreHistory: options.cachedHistory.hasMoreHistory,
+                    snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                    projection: options.cached,
                     ...(options.cachedHistory.latestLocalTurnOrdinal === undefined
-                      ? {}
+                      ? {
+                          historyCursor: options.cachedHistory.historyCursor,
+                          hasMoreHistory: options.cachedHistory.hasMoreHistory,
+                        }
                       : {
+                          historyCursor: options.cachedHistory.historyCursor,
+                          hasMoreHistory: options.cachedHistory.hasMoreHistory,
                           latestLocalTurnOrdinal: options.cachedHistory.latestLocalTurnOrdinal,
                         }),
-                  }),
-            })
+                  },
+            )
           : Option.none(),
       ),
     saveThread: (environmentId, thread) =>
@@ -262,6 +289,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     clearVcsRefs: () => Effect.void,
     clear: () => Effect.void,
   });
+
   let makeThreadState = makeEnvironmentThreadState(THREAD_ID, options?.resumeCache).pipe(
     Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
     Effect.provideService(Persistence.EnvironmentCacheStore, cache),
@@ -271,6 +299,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.fromQueue(wakeups) }),
     ),
   );
+
   if (options?.historyPaging !== "no-http") {
     makeThreadState = makeThreadState.pipe(
       Effect.provideService(
@@ -280,14 +309,17 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       ),
     );
   }
+
   const historyController = yield* ThreadHistoryController.ThreadHistoryController.pipe(
     Effect.provide(ThreadHistoryController.layer),
   );
+
   if (options?.historyPaging !== "no-controller") {
     makeThreadState = makeThreadState.pipe(
       Effect.provideService(ThreadHistoryController.ThreadHistoryController, historyController),
     );
   }
+
   const threadState = yield* makeThreadState;
   yield* SubscriptionRef.changes(threadState).pipe(
     Stream.runForEach((state) =>
@@ -397,6 +429,7 @@ const questionResolved = (sequence: number): OrchestrationV2ThreadStreamItem => 
 
 const titleUpdated = (title: string, sequence = 2): OrchestrationV2ThreadStreamItem => {
   const occurredAt = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
+
   return {
     kind: "event",
     sequence,
@@ -412,6 +445,7 @@ const titleUpdated = (title: string, sequence = 2): OrchestrationV2ThreadStreamI
 
 const deleted = (sequence = 3): OrchestrationV2ThreadStreamItem => {
   const occurredAt = DateTime.makeUnsafe("2026-06-20T02:00:00.000Z");
+
   return {
     kind: "event",
     sequence,
@@ -439,18 +473,22 @@ describe("EnvironmentThreads", () => {
           ...PROJECTION_WITH_QUESTION,
           turnItems: hasCard ? [QUESTION_CARD] : [],
         };
+
         const schema = Schema.fromJsonString(StoredOrchestrationThreadSnapshot);
+
         const encoded = yield* Schema.encodeEffect(schema)({
           schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
           environmentId: TARGET.environmentId,
           threadId: THREAD_ID,
           snapshot: { snapshotSequence: CACHED_SNAPSHOT_SEQUENCE, projection },
         });
+
         const stored = yield* Schema.decodeEffect(schema)(encoded);
-        const h = yield* makeHarness({
-          loadCached: Effect.succeedSome(stored.snapshot),
-          ...(cacheKind === "retained"
+
+        const h = yield* makeHarness(
+          cacheKind === "retained"
             ? {
+                loadCached: Effect.succeedSome(stored.snapshot),
                 resumeCache: {
                   owner: undefined,
                   snapshot: {
@@ -463,17 +501,26 @@ describe("EnvironmentThreads", () => {
                     persisted: true,
                   },
                 },
+                httpSnapshot: SnapshotResult.present({
+                  snapshot: {
+                    snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                    projection: PROJECTION_WITH_QUESTION,
+                  },
+                }),
+                completionMarker: true,
               }
-            : {}),
-          httpSnapshot: {
-            _tag: "present",
-            snapshot: {
-              snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
-              projection: PROJECTION_WITH_QUESTION,
-            },
-          },
-          completionMarker: true,
-        });
+            : {
+                loadCached: Effect.succeedSome(stored.snapshot),
+                httpSnapshot: SnapshotResult.present({
+                  snapshot: {
+                    snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
+                    projection: PROJECTION_WITH_QUESTION,
+                  },
+                }),
+                completionMarker: true,
+              },
+        );
+
         yield* Queue.offer(h.inputs, synchronized());
         const state = yield* awaitThreadState(h.observed, (value) => value.status === "live");
         expect(yield* Ref.get(h.loaderCalls)).toBe(hasCard ? 0 : 1);
@@ -502,7 +549,9 @@ describe("EnvironmentThreads", () => {
         type: "system_notice",
         message: "x".repeat(1_100_000),
       };
+
       const schema = Schema.fromJsonString(StoredOrchestrationThreadSnapshot);
+
       const encoded = yield* Schema.encodeEffect(schema)({
         schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
         environmentId: TARGET.environmentId,
@@ -512,11 +561,14 @@ describe("EnvironmentThreads", () => {
           projection: { ...BASE_PROJECTION, turnItems: [item] },
         },
       });
+
       const stale = encoded.replace(
         `"schemaVersion":${ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION}`,
         '"schemaVersion":4',
       );
+
       let discarded = false;
+
       const h = yield* makeHarness({
         loadCached: decodeOrDiscardOrchestrationCache(
           Schema.decodeEffect(schema)(stale).pipe(
@@ -526,12 +578,12 @@ describe("EnvironmentThreads", () => {
             discarded = true;
           }),
         ),
-        httpSnapshot: {
-          _tag: "present",
+        httpSnapshot: SnapshotResult.present({
           snapshot: { snapshotSequence: CACHED_SNAPSHOT_SEQUENCE, projection: BASE_PROJECTION },
           history: { historyCursor: "fresh-bounded-cursor", hasMoreHistory: true },
-        },
+        }),
       });
+
       const state = yield* awaitThreadState(h.observed, (value) => value.status === "live");
       expect(discarded).toBe(true);
       expect(yield* Ref.get(h.loaderCalls)).toBe(1);
@@ -555,10 +607,9 @@ describe("EnvironmentThreads", () => {
                     message: "The database connection is closing.",
                   }),
                 ),
-          httpSnapshot: {
-            _tag: "present",
+          httpSnapshot: SnapshotResult.present({
             snapshot: { snapshotSequence: 7, projection: BASE_PROJECTION },
-          },
+          }),
         });
 
         const state = yield* awaitThreadState(h.observed, (value) => value.status === "live");
@@ -573,6 +624,7 @@ describe("EnvironmentThreads", () => {
       const writing = yield* Deferred.make<void>();
       const written = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
+
       const saved = yield* Effect.scoped(
         Effect.gen(function* () {
           const h = yield* makeHarness({
@@ -585,6 +637,7 @@ describe("EnvironmentThreads", () => {
                   )
                 : Effect.void,
           });
+
           yield* Queue.offer(h.inputs, titleUpdated("First update", 8));
           yield* awaitThreadState(
             h.observed,
@@ -599,9 +652,11 @@ describe("EnvironmentThreads", () => {
           );
           yield* Deferred.succeed(release, undefined);
           yield* Deferred.await(written);
+
           return h.savedThreads;
         }),
       );
+
       expect(
         (yield* Ref.get(saved)).map((snapshot) => [
           snapshot.snapshotSequence,
@@ -620,27 +675,31 @@ describe("EnvironmentThreads", () => {
         snapshot: undefined,
         owner: undefined,
       };
+
       const scope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
         Scope.close(scope, Exit.void),
       );
+
       const first = yield* makeHarness({
-        httpSnapshot: {
-          _tag: "present",
+        httpSnapshot: SnapshotResult.present({
           snapshot: {
             projection: BASE_PROJECTION,
             snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
           },
-        },
+        }),
         resumeCache,
       }).pipe(Effect.provideService(Scope.Scope, scope));
+
       yield* awaitThreadState(first.observed, (value) => value.status === "live");
       const applying = yield* Deferred.make<void>();
       const update = titleUpdated("Not applied", 8);
+
       if (update.kind !== "event") return yield* Effect.die("Expected an event");
       let sequenceReads = 0;
       Object.defineProperty(update, "sequence", {
         get: () => {
           if (++sequenceReads === 2) Deferred.doneUnsafe(applying, Exit.void);
+
           return 8;
         },
       });
@@ -673,17 +732,21 @@ describe("EnvironmentThreads", () => {
         Effect.sync(() => onThreadRequestsResolved((event) => announced.push(event))),
         (unsubscribe) => Effect.sync(unsubscribe),
       );
+
       const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
         snapshot: undefined,
         owner: undefined,
       };
+
       const oldScope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
         Scope.close(scope, Exit.void),
       );
+
       const old = yield* makeHarness({
         cached: PROJECTION_WITH_QUESTION,
         resumeCache,
       }).pipe(Effect.provideService(Scope.Scope, oldScope));
+
       yield* awaitThreadState(old.observed, (value) => value.status === "live");
       const successor = yield* makeHarness({ resumeCache });
       yield* Queue.offer(successor.inputs, titleUpdated("Successor title", 10));
@@ -715,14 +778,17 @@ describe("EnvironmentThreads", () => {
         snapshot: undefined,
         owner: undefined,
       };
+
       const loading = yield* Deferred.make<void>();
       const response = yield* Deferred.make<Option.Option<OrchestrationV2ThreadDetailSnapshot>>();
+
       const oldFiber = yield* makeHarness({
         resumeCache,
         loadCached: Deferred.succeed(loading, undefined).pipe(
           Effect.andThen(Deferred.await(response)),
         ),
       }).pipe(Effect.forkScoped);
+
       yield* Deferred.await(loading);
       const successor = yield* makeHarness({ cached: BASE_PROJECTION, resumeCache });
       yield* awaitThreadState(successor.observed, (value) => value.status === "live");
@@ -752,6 +818,7 @@ describe("EnvironmentThreads", () => {
         snapshot: undefined,
         owner: undefined,
       };
+
       const old = yield* makeHarness({ cached: BASE_PROJECTION, resumeCache });
       yield* awaitThreadState(old.observed, (value) => value.status === "live");
       const successor = yield* makeHarness({ resumeCache });
@@ -761,6 +828,7 @@ describe("EnvironmentThreads", () => {
         (value) => Option.getOrNull(value.data)?.thread.title === "Successor title",
       );
       const update = deleted();
+
       if (update.kind !== "event") return yield* Effect.die("Expected an event");
       yield* Queue.offer(old.inputs, { ...update, sequence: 8 });
       yield* awaitThreadState(old.observed, (value) => value.status === "deleted");
@@ -776,20 +844,24 @@ describe("EnvironmentThreads", () => {
         snapshot: undefined,
         owner: undefined,
       };
+
       yield* Effect.scoped(
         Effect.gen(function* () {
           const first = yield* makeHarness({ cached: BASE_PROJECTION, resumeCache });
           const update = deleted();
+
           if (update.kind !== "event") return yield* Effect.die("Expected an event");
           yield* Queue.offer(first.inputs, { ...update, sequence: 8 });
           yield* awaitThreadState(first.observed, (value) => value.status === "deleted");
         }),
       );
       const resumed = yield* makeHarness({ cached: BASE_PROJECTION, resumeCache });
+
       const state = yield* awaitThreadState(
         resumed.observed,
         (value) => value.status === "deleted",
       );
+
       expect(Option.isNone(state.data)).toBe(true);
       expect(yield* Ref.get(resumed.loaderCalls)).toBe(0);
     }),
@@ -801,19 +873,21 @@ describe("EnvironmentThreads", () => {
         snapshot: undefined,
         owner: undefined,
       };
+
       yield* Effect.scoped(
         Effect.gen(function* () {
-          const first = yield* makeHarness({ httpSnapshot: { _tag: "missing" }, resumeCache });
+          const first = yield* makeHarness({ httpSnapshot: SnapshotResult.missing(), resumeCache });
           yield* awaitThreadState(first.observed, (value) => value.status === "deleted");
         }),
       );
+
       const resumed = yield* makeHarness({
         resumeCache,
-        httpSnapshot: {
-          _tag: "present",
+        httpSnapshot: SnapshotResult.present({
           snapshot: { snapshotSequence: CACHED_SNAPSHOT_SEQUENCE, projection: BASE_PROJECTION },
-        },
+        }),
       });
+
       const state = yield* awaitThreadState(resumed.observed, (value) => value.status === "live");
       expect(Option.getOrThrow(state.data)).toEqual(BASE_PROJECTION);
       expect(yield* Ref.get(resumed.loaderCalls)).toBe(1);
@@ -824,14 +898,14 @@ describe("EnvironmentThreads", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness({
         httpSnapshots: [
-          { _tag: "missing" },
-          { _tag: "missing" },
-          {
-            _tag: "present",
+          SnapshotResult.missing(),
+          SnapshotResult.missing(),
+          SnapshotResult.present({
             snapshot: { snapshotSequence: CACHED_SNAPSHOT_SEQUENCE, projection: BASE_PROJECTION },
-          },
+          }),
         ],
       });
+
       yield* awaitThreadState(harness.observed, (value) => value.status === "deleted");
       yield* TestClock.adjust("250 millis");
       yield* TestClock.adjust("500 millis");
@@ -846,7 +920,7 @@ describe("EnvironmentThreads", () => {
     {
       label: "a socket-only open asks HTTP",
       socketSnapshots: true,
-      httpSnapshot: { _tag: "missing" },
+      httpSnapshot: SnapshotResult.missing(),
       failure: new Error("Thread not found"),
       status: "deleted",
       loads: [0, 1],
@@ -855,7 +929,7 @@ describe("EnvironmentThreads", () => {
     {
       label: "a socket-only open that hits a defect asks HTTP",
       socketSnapshots: true,
-      httpSnapshot: { _tag: "missing" },
+      httpSnapshot: SnapshotResult.missing(),
       failure: TEST_DEFECT,
       status: "deleted",
       loads: [0, 1],
@@ -864,7 +938,7 @@ describe("EnvironmentThreads", () => {
     {
       label: "a socket-only open shows an authorization error",
       socketSnapshots: true,
-      httpSnapshot: { _tag: "missing" },
+      httpSnapshot: SnapshotResult.missing(),
       failure: new EnvironmentAuthorizationError({
         message: "Not allowed",
         requiredScope: "orchestration:read",
@@ -876,7 +950,7 @@ describe("EnvironmentThreads", () => {
     {
       label: "an HTTP open shows the error",
       socketSnapshots: undefined,
-      httpSnapshot: { _tag: "unavailable" },
+      httpSnapshot: SnapshotResult.unavailable(),
       failure: new Error("Socket closed"),
       status: "empty",
       loads: [1, 2],
@@ -885,10 +959,10 @@ describe("EnvironmentThreads", () => {
     "after a cold open fails, $label",
     ({ socketSnapshots, httpSnapshot, failure, status, loads: [before, after] }) =>
       Effect.gen(function* () {
-        const harness = yield* makeHarness({
-          httpSnapshot,
-          ...(socketSnapshots ? { socketSnapshots } : {}),
-        });
+        const harness = yield* makeHarness(
+          socketSnapshots ? { httpSnapshot, socketSnapshots } : { httpSnapshot },
+        );
+
         yield* SubscriptionRef.changes(harness.subscriptionCount).pipe(
           Stream.filter((count) => count === 1),
           Stream.runHead,
@@ -898,10 +972,12 @@ describe("EnvironmentThreads", () => {
 
         yield* Queue.offer(harness.inputs, failure);
         yield* TestClock.adjust("250 millis");
+
         const settled = yield* awaitThreadState(
           harness.observed,
           (value) => value.status === "deleted" || Option.isSome(value.error),
         );
+
         expect(settled.status).toBe(status);
         expect(yield* Ref.get(harness.loaderCalls)).toBe(after);
       }),
@@ -910,8 +986,9 @@ describe("EnvironmentThreads", () => {
   it.effect("retries a defective socket-only open over HTTP only once", () =>
     Effect.gen(function* () {
       let configReads = 0;
+
       const harness = yield* makeHarness({
-        httpSnapshot: { _tag: "missing" },
+        httpSnapshot: SnapshotResult.missing(),
         // The retry's config read dies too, so a stale flag would resubscribe without backing off.
         initialConfig: Effect.suspend(() =>
           ++configReads === 1
@@ -919,15 +996,18 @@ describe("EnvironmentThreads", () => {
             : Effect.die("Config lost"),
         ),
       });
+
       yield* SubscriptionRef.changes(harness.subscriptionCount).pipe(
         Stream.filter((count) => count === 1),
         Stream.runHead,
       );
 
       yield* Queue.offer(harness.inputs, TEST_DEFECT);
+
       const settled = yield* awaitThreadState(harness.observed, (value) =>
         Option.isSome(value.error),
       );
+
       expect(settled.status).toBe("empty");
       expect(configReads).toBe(2);
     }),
@@ -936,9 +1016,10 @@ describe("EnvironmentThreads", () => {
   it.effect("asks HTTP when a socket-only open loses its session before any data", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
-        httpSnapshot: { _tag: "missing" },
+        httpSnapshot: SnapshotResult.missing(),
         socketSnapshots: true,
       });
+
       yield* SubscriptionRef.changes(harness.subscriptionCount).pipe(
         Stream.filter((count) => count === 1),
         Stream.runHead,
@@ -947,10 +1028,12 @@ describe("EnvironmentThreads", () => {
 
       // A timed-out session never reaches onExpectedFailure.
       yield* harness.replaceSession;
+
       const settled = yield* awaitThreadState(
         harness.observed,
         (value) => value.status === "deleted",
       );
+
       expect(settled.status).toBe("deleted");
       expect(yield* Ref.get(harness.loaderCalls)).toBe(1);
     }),
@@ -961,6 +1044,7 @@ describe("EnvironmentThreads", () => {
       const harness = yield* makeHarness({ cached: BASE_PROJECTION });
 
       yield* Queue.offer(harness.inputs, titleUpdated("Live title", CACHED_SNAPSHOT_SEQUENCE + 1));
+
       const live = yield* awaitThreadState(
         harness.observed,
         (value) =>
@@ -979,6 +1063,7 @@ describe("EnvironmentThreads", () => {
   it.effect("opens a cached live subagent with a snapshot instead of resuming (#44183)", () =>
     Effect.gen(function* () {
       const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+
       const waiting: OrchestrationV2Subagent = {
         id: NodeId.make("subagent"),
         threadId: THREAD_ID,
@@ -1000,7 +1085,9 @@ describe("EnvironmentThreads", () => {
         completedAt: null,
         updatedAt: at,
       };
+
       const completed = { ...waiting, status: "completed" as const, completedAt: at };
+
       const harness = yield* makeHarness({
         cached: { ...BASE_PROJECTION, subagents: [waiting] },
         completionMarker: true,
@@ -1011,6 +1098,7 @@ describe("EnvironmentThreads", () => {
         snapshot({ ...BASE_PROJECTION, subagents: [completed] }, CACHED_SNAPSHOT_SEQUENCE),
       );
       yield* Queue.offer(harness.inputs, synchronized());
+
       const live = yield* awaitThreadState(
         harness.observed,
         (value) => value.status === "live" && Option.isSome(value.data),
@@ -1026,31 +1114,54 @@ describe("EnvironmentThreads", () => {
   describe("cached work (#18188)", () => {
     const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
     const parentThreadId = ThreadId.make("thread:parent");
+
     const command = (
       id: string,
       status: "running" | "completed",
       exitCode?: number,
       ordinal = id === "older-command" ? 1 : 2,
-    ): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> => ({
-      id: TurnItemId.make(id),
-      threadId: THREAD_ID,
-      runId: null,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal,
-      status,
-      title: null,
-      startedAt: at,
-      completedAt: status === "completed" ? at : null,
-      updatedAt: at,
-      type: "command_execution",
-      input: `run ${id}`,
-      output: "",
-      ...(exitCode === undefined ? {} : { exitCode }),
-    });
+    ): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> =>
+      exitCode === undefined
+        ? {
+            id: TurnItemId.make(id),
+            threadId: THREAD_ID,
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status,
+            title: null,
+            startedAt: at,
+            completedAt: status === "completed" ? at : null,
+            updatedAt: at,
+            type: "command_execution",
+            input: `run ${id}`,
+            output: "",
+          }
+        : {
+            id: TurnItemId.make(id),
+            threadId: THREAD_ID,
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status,
+            title: null,
+            startedAt: at,
+            completedAt: status === "completed" ? at : null,
+            updatedAt: at,
+            type: "command_execution",
+            input: `run ${id}`,
+            output: "",
+            exitCode,
+          };
+
     const localRow = (item: OrchestrationV2TurnItem, position: number) => ({
       position,
       visibility: "local" as const,
@@ -1058,11 +1169,13 @@ describe("EnvironmentThreads", () => {
       sourceItemId: item.id,
       item,
     });
+
     const cachedItem = (item: OrchestrationV2TurnItem) => ({
       ...BASE_PROJECTION,
       turnItems: [item],
       visibleTurnItems: [localRow(item, 0)],
     });
+
     const historyPage = (
       request: Parameters<typeof HttpClientResponse.fromWeb>[0],
       items: ReadonlyArray<ReturnType<typeof localRow>>,
@@ -1077,6 +1190,7 @@ describe("EnvironmentThreads", () => {
           hasMoreHistory: nextCursor !== null,
         }),
       );
+
     it.effect("loads a long unwrapped turn through its user message and resumes failed pages", () =>
       Effect.gen(function* () {
         const prompt = {
@@ -1089,29 +1203,37 @@ describe("EnvironmentThreads", () => {
           text: "Do the work",
           attachments: [],
         };
+
         const work = Array.from({ length: 1_000 }, (_, index) =>
           command(`work-${index + 1}`, "completed", 0, index + 1),
         );
+
         const older = [prompt, ...work.slice(0, -1)];
         const tail = work.at(-1)!;
         const requests: string[] = [];
         let failed = false;
+
         const harness = yield* makeHarness({
           cached: cachedItem(tail),
           cachedHistory: { historyCursor: "1000", hasMoreHistory: true },
           historyHttpClient: HttpClient.make((request, url) => {
             const cursor = url.searchParams.get("cursor")!;
             requests.push(cursor);
+
             if (cursor === "before-user") return Effect.succeed(historyPage(request, [], cursor));
+
             if (cursor === "925" && !failed) {
               failed = true;
+
               return Effect.succeed(
                 HttpClientResponse.fromWeb(request, new Response(null, { status: 503 })),
               );
             }
+
             const end = Number(cursor);
             expect(Number.isFinite(end)).toBe(true);
             const start = Math.max(0, end - 75);
+
             return Effect.succeed(
               historyPage(
                 request,
@@ -1121,9 +1243,10 @@ describe("EnvironmentThreads", () => {
             );
           }),
         });
+
         expect((yield* harness.loadEarlier())._tag).toBe("error");
         expect(requests).toEqual(["1000", "925"]);
-        expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
+        expect(yield* harness.loadEarlier()).toEqual(LoadResult.loaded());
         const state = yield* SubscriptionRef.get(harness.threadState);
         expect(
           Option.getOrThrow(state.data).visibleTurnItems.map((row) => row.sourceItemId),
@@ -1134,17 +1257,18 @@ describe("EnvironmentThreads", () => {
           loading: false,
         });
         expect(requests.slice(1, 3)).toEqual(["925", "925"]);
-        expect(yield* harness.loadEarlier()).toEqual({
-          _tag: "error",
-          message: "History did not advance.",
-        });
+        expect(yield* harness.loadEarlier()).toEqual(
+          LoadResult.error({ message: "History did not advance." }),
+        );
         expect((yield* SubscriptionRef.get(harness.threadState)).history.loading).toBe(false);
       }),
     );
-    const boundary = (fields: object, id = "boundary", ordinal = 2) => ({
+
+    const boundary = <Fields extends object>(fields: Fields, id = "boundary", ordinal = 2) => ({
       ...command(id, "completed", 0, ordinal),
       ...fields,
     });
+
     const message = (
       inputIntent: "turn_start" | "steer",
       createdBy: "agent" | "user",
@@ -1164,6 +1288,7 @@ describe("EnvironmentThreads", () => {
         id,
         ordinal,
       );
+
     it.effect.each([
       ["an agent-started turn", message("turn_start", "agent"), ["3"]],
       [
@@ -1179,25 +1304,30 @@ describe("EnvironmentThreads", () => {
       ["a steer, paging on to its turn", message("steer", "user"), ["3", "2", "1"]],
     ] as const)("stops paging earlier history at %s", ([, item, expected]) =>
       Effect.gen(function* () {
-        const pages: Record<string, ReadonlyArray<unknown>> = {
-          "3": [item],
-          "2": [command("work-1", "completed", 0, 1)],
-          "1": [message("turn_start", "user", "opener", 0)],
-        };
+        const pages = new Map<string, ReadonlyArray<unknown>>([
+          ["3", [item]],
+          ["2", [command("work-1", "completed", 0, 1)]],
+          ["1", [message("turn_start", "user", "opener", 0)]],
+        ]);
+
         const requests: string[] = [];
+
         const harness = yield* makeHarness({
           cached: cachedItem(command("tail", "completed", 0, 3)),
           cachedHistory: { historyCursor: "3", hasMoreHistory: true },
           historyHttpClient: HttpClient.make((request, url) => {
             const cursor = url.searchParams.get("cursor")!;
             requests.push(cursor);
-            const items = (pages[cursor] ?? []) as ReadonlyArray<OrchestrationV2TurnItem>;
+            // SAFETY: every page holds turn-item fixtures built by command() and message().
+            const items = (pages.get(cursor) ?? []) as ReadonlyArray<OrchestrationV2TurnItem>;
+
             return Effect.succeed(
               historyPage(request, items.map(localRow), String(Number(cursor) - 1)),
             );
           }),
         });
-        expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
+
+        expect(yield* harness.loadEarlier()).toEqual(LoadResult.loaded());
         expect(requests).toEqual(expected);
       }),
     );
@@ -1207,8 +1337,10 @@ describe("EnvironmentThreads", () => {
           ...command("anchor", "completed", 0, 1),
           deferredWork: { cursor: "first", itemCount: 3, lastOrdinal: 3 },
         };
+
         const requests: string[] = [];
         let failed = false;
+
         const harness = yield* makeHarness({
           cached: cachedItem(anchor),
           cachedHistory: { historyCursor: "older", hasMoreHistory: true },
@@ -1216,12 +1348,15 @@ describe("EnvironmentThreads", () => {
             expect(url.searchParams.get("view")).toBe("work");
             const cursor = url.searchParams.get("cursor")!;
             requests.push(cursor);
+
             if (cursor === "second" && !failed) {
               failed = true;
+
               return Effect.succeed(
                 HttpClientResponse.fromWeb(request, new Response("Unavailable", { status: 503 })),
               );
             }
+
             return Effect.succeed(
               historyPage(
                 request,
@@ -1236,11 +1371,12 @@ describe("EnvironmentThreads", () => {
             );
           }),
         });
+
         expect(requests).toEqual([]);
         expect((yield* harness.loadWork(anchor.id))._tag).toBe("error");
         const partial = Option.getOrThrow((yield* SubscriptionRef.get(harness.threadState)).data);
         expect(partial.visibleTurnItems[0]?.item.deferredWork?.cursor).toBe("second");
-        expect(yield* harness.loadWork(anchor.id)).toEqual({ _tag: "loaded" });
+        expect(yield* harness.loadWork(anchor.id)).toEqual(LoadResult.loaded());
         const state = yield* SubscriptionRef.get(harness.threadState);
         expect(
           Option.getOrThrow(state.data).visibleTurnItems.map((row) => row.item.ordinal),
@@ -1258,24 +1394,30 @@ describe("EnvironmentThreads", () => {
             ...command("anchor", "completed"),
             deferredWork: { cursor: "before", itemCount: 80, lastOrdinal: 80 },
           };
+
           const asked = yield* Deferred.make<void>();
           const release = yield* Deferred.make<void>();
+
           const harness = yield* makeHarness({
             cached: cachedItem(anchor),
             historyHttpClient: HttpClient.make((request) =>
               Effect.gen(function* () {
                 yield* Deferred.succeed(asked, undefined);
                 yield* Deferred.await(release);
+
                 return historyPage(request, [], null);
               }),
             ),
           });
+
           const loading = yield* harness.loadWork(anchor.id).pipe(Effect.forkChild);
           yield* Deferred.await(asked);
+
           const replacement =
             mode === "deferred"
               ? { ...anchor, deferredWork: { ...anchor.deferredWork, cursor: "after" } }
               : command("anchor", "completed");
+
           yield* Queue.offer(
             harness.inputs,
             snapshot(
@@ -1306,16 +1448,20 @@ describe("EnvironmentThreads", () => {
             Effect.succeed(historyPage(request, [], null)),
           ),
         });
+
         const held = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
+
         const replacement = yield* SubscriptionRef.updateEffect(harness.threadState, (latest) =>
           Deferred.succeed(held, undefined).pipe(
             Effect.andThen(Deferred.await(release)),
             Effect.as({ ...latest, history: { ...latest.history, historyCursor: "replacement" } }),
           ),
         ).pipe(Effect.forkChild({ startImmediately: true }));
+
         yield* Deferred.await(held);
         const dispatcher = new Scheduler.MixedScheduler("sync").makeDispatcher();
+
         const loading = yield* harness.loadEarlier().pipe(
           Effect.forkChild({ startImmediately: true }),
           Effect.provideService(Scheduler.Scheduler, {
@@ -1324,11 +1470,12 @@ describe("EnvironmentThreads", () => {
             makeDispatcher: () => dispatcher,
           }),
         );
+
         dispatcher.flush();
         yield* Deferred.succeed(release, undefined);
         yield* Fiber.join(replacement);
         dispatcher.flush();
-        expect(yield* Fiber.join(loading)).toEqual({ _tag: "noop" });
+        expect(yield* Fiber.join(loading)).toEqual(LoadResult.noop());
         expect((yield* SubscriptionRef.get(harness.threadState)).history).toMatchObject({
           historyCursor: "replacement",
           loading: false,
@@ -1342,6 +1489,7 @@ describe("EnvironmentThreads", () => {
           ...command("anchor", "completed"),
           deferredWork: { cursor: "work", itemCount: 80, lastOrdinal: 80 },
         };
+
         const message = {
           ...command("older-message", "completed"),
           type: "assistant_message" as const,
@@ -1349,12 +1497,15 @@ describe("EnvironmentThreads", () => {
           text: "Older response",
           streaming: false,
         };
+
         const views: Array<string | null> = [];
+
         const harness = yield* makeHarness({
           cached: cachedItem(anchor),
           cachedHistory: { historyCursor: "older", hasMoreHistory: true },
           historyHttpClient: HttpClient.make((request, url) => {
             views.push(url.searchParams.get("view"));
+
             return Effect.succeed(
               url.searchParams.get("view") === "work"
                 ? HttpClientResponse.fromWeb(request, new Response("Unavailable", { status: 503 }))
@@ -1362,7 +1513,8 @@ describe("EnvironmentThreads", () => {
             );
           }),
         });
-        expect(yield* harness.loadEarlier(message.messageId)).toEqual({ _tag: "loaded" });
+
+        expect(yield* harness.loadEarlier(message.messageId)).toEqual(LoadResult.loaded());
         const state = yield* SubscriptionRef.get(harness.threadState);
         expect(
           Option.getOrThrow(state.data).visibleTurnItems.some(
@@ -1381,17 +1533,21 @@ describe("EnvironmentThreads", () => {
       sourceItemId: TurnItemId.make("cached-command"),
       item: { ...command("cached-command", "running"), threadId: parentThreadId },
     };
+
     const cachedProjection = (items: ReadonlyArray<OrchestrationV2TurnItem>) => ({
       ...BASE_PROJECTION,
       turnItems: items,
       visibleTurnItems: [inheritedRow, ...items.map((item, index) => localRow(item, index + 1))],
     });
+
     // Loaded older history the bounded window would drop, next to the stale item.
     const cached: OrchestrationV2ThreadProjection = cachedProjection([
       command("older-command", "completed", 0),
       command("cached-command", "running"),
     ]);
+
     const cachedHistory = { historyCursor: "older", hasMoreHistory: true };
+
     const projectionStatuses = (projection: OrchestrationV2ThreadProjection) => ({
       items: projection.turnItems.map((item) => [String(item.id), item.status]),
       rows: projection.visibleTurnItems.map((row) => [
@@ -1401,8 +1557,10 @@ describe("EnvironmentThreads", () => {
       ]),
       pending: pendingBackgroundTurnItems(projection).map((item) => String(item.id)),
     });
+
     const statuses = (state: EnvironmentThreadState) =>
       projectionStatuses(Option.getOrThrow(state.data));
+
     const settledStatuses = {
       items: [
         ["older-command", "completed"],
@@ -1415,6 +1573,7 @@ describe("EnvironmentThreads", () => {
       ],
       pending: [],
     };
+
     const serverItems = (items: Record<string, OrchestrationV2TurnItem | null>) => ({
       getTurnItem: ({ itemId }: { readonly itemId: TurnItemId }) =>
         Effect.succeed({ item: items[itemId] ?? null }),
@@ -1423,12 +1582,14 @@ describe("EnvironmentThreads", () => {
     it.effect("settles an item the server finished without any new event, keeping history", () =>
       Effect.gen(function* () {
         const written = yield* Deferred.make<OrchestrationV2ThreadDetailSnapshot>();
+
         const harness = yield* makeHarness({
           cached,
           cachedHistory,
           saveThread: (_environmentId, thread) => Deferred.succeed(written, thread),
           ...serverItems({ "cached-command": command("cached-command", "completed", 0) }),
         });
+
         const before = yield* SubscriptionRef.get(harness.threadState);
 
         yield* harness.reconcilePendingWork;
@@ -1450,6 +1611,7 @@ describe("EnvironmentThreads", () => {
       Effect.gen(function* () {
         const evenOlder = command("even-older-command", "completed", 0, 0);
         const scope = yield* Scope.make();
+
         const harness = yield* makeHarness({
           cached,
           cachedHistory,
@@ -1468,7 +1630,8 @@ describe("EnvironmentThreads", () => {
           ),
           ...serverItems({ "cached-command": command("cached-command", "completed", 0) }),
         }).pipe(Scope.provide(scope));
-        expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
+
+        expect(yield* harness.loadEarlier()).toEqual(LoadResult.loaded());
         expect((yield* SubscriptionRef.get(harness.threadState)).history.expanded).toBe(true);
 
         yield* harness.reconcilePendingWork;
@@ -1490,6 +1653,7 @@ describe("EnvironmentThreads", () => {
           cached: saved!.projection,
           cachedHistory: { historyCursor: saved!.historyCursor!, hasMoreHistory: true },
         });
+
         expect(statuses(yield* SubscriptionRef.get(reloaded.threadState))).toEqual(settledStatuses);
       }),
     );
@@ -1517,13 +1681,16 @@ describe("EnvironmentThreads", () => {
         ...serverItems({ "cached-command": command("cached-command", "completed", 0) }),
         ...options,
       }).pipe(Scope.provide(scope));
+
       return harness;
     });
+
     const expand = (harness: Effect.Success<ReturnType<typeof expandedHarness>>) =>
       Effect.gen(function* () {
-        expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
+        expect(yield* harness.loadEarlier()).toEqual(LoadResult.loaded());
         expect((yield* SubscriptionRef.get(harness.threadState)).history.expanded).toBe(true);
       });
+
     const lastSaved = (harness: Effect.Success<ReturnType<typeof expandedHarness>>) =>
       Ref.get(harness.savedThreads).pipe(Effect.map((saved) => saved.at(-1)));
 
@@ -1576,6 +1743,7 @@ describe("EnvironmentThreads", () => {
         const asked = yield* Deferred.make<void>();
         const answer = yield* Deferred.make<OrchestrationV2TurnItem>();
         const scope = yield* Scope.make();
+
         const harness = yield* expandedHarness(scope, {
           getTurnItem: () =>
             Deferred.succeed(asked, undefined).pipe(
@@ -1583,6 +1751,7 @@ describe("EnvironmentThreads", () => {
               Effect.map((item) => ({ item })),
             ),
         });
+
         yield* expand(harness);
         const reconciling = yield* harness.reconcilePendingWork.pipe(Effect.forkChild);
         yield* Deferred.await(asked);
@@ -1627,6 +1796,7 @@ describe("EnvironmentThreads", () => {
           const asked = yield* Deferred.make<void>();
           const answer = yield* Deferred.make<void>();
           const scope = yield* Scope.make();
+
           const harness = yield* expandedHarness(scope, {
             getTurnItem: () =>
               Deferred.succeed(asked, undefined).pipe(
@@ -1636,6 +1806,7 @@ describe("EnvironmentThreads", () => {
                 }),
               ),
           });
+
           yield* expand(harness);
           const reconciling = yield* harness.reconcilePendingWork.pipe(Effect.forkChild);
           yield* Deferred.await(asked);
@@ -1687,7 +1858,9 @@ describe("EnvironmentThreads", () => {
           },
           owner: undefined,
         };
+
         const scope = yield* Scope.make();
+
         const harness = yield* makeHarness({
           cached,
           cachedHistory,
@@ -1709,6 +1882,7 @@ describe("EnvironmentThreads", () => {
       Effect.gen(function* () {
         const askedCached = yield* Deferred.make<void>();
         const askedSilent = yield* Deferred.make<void>();
+
         const harness = yield* makeHarness({
           cached: cachedProjection([...cached.turnItems, command("silent-command", "running")]),
           cachedHistory,
@@ -1719,6 +1893,7 @@ describe("EnvironmentThreads", () => {
                   Effect.as({ item: command("cached-command", "completed", 0) }),
                 ),
         });
+
         const reconciling = yield* harness.reconcilePendingWork.pipe(Effect.forkChild);
         yield* Deferred.await(askedCached);
         yield* Deferred.await(askedSilent);
@@ -1756,6 +1931,7 @@ describe("EnvironmentThreads", () => {
       Effect.gen(function* () {
         const asked = yield* Deferred.make<void>();
         const answer = yield* Deferred.make<OrchestrationV2TurnItem>();
+
         const harness = yield* makeHarness({
           cached,
           cachedHistory,
@@ -1765,6 +1941,7 @@ describe("EnvironmentThreads", () => {
               Effect.map((item) => ({ item })),
             ),
         });
+
         const reconciling = yield* harness.reconcilePendingWork.pipe(Effect.forkChild);
         yield* Deferred.await(asked);
         yield* Queue.offer(harness.inputs, titleUpdated("Renamed", CACHED_SNAPSHOT_SEQUENCE + 1));
@@ -1805,10 +1982,12 @@ describe("EnvironmentThreads", () => {
         output: "older history",
         exitCode: 0,
       };
+
       const harness = yield* makeHarness({
         historyHttpClient: HttpClient.make((request, url) => {
           expect(url.searchParams.get("cursor")).toBe("socket-history-cursor");
           expect(url.searchParams.get("throughEntryId")).toBe(olderItem.id);
+
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -1830,6 +2009,7 @@ describe("EnvironmentThreads", () => {
           );
         }),
       });
+
       yield* Queue.offer(harness.inputs, {
         kind: "snapshot",
         snapshotSequence: 14,
@@ -1844,6 +2024,7 @@ describe("EnvironmentThreads", () => {
         (value) =>
           value.status === "live" && value.history.historyCursor === "socket-history-cursor",
       );
+
       expect(state.history).toMatchObject({
         historyCursor: "socket-history-cursor",
         hasMoreHistory: true,
@@ -1863,7 +2044,7 @@ describe("EnvironmentThreads", () => {
         hasMoreHistory: true,
         latestLocalTurnOrdinal: 47,
       });
-      expect(yield* harness.loadEarlier(olderItem.id)).toEqual({ _tag: "loaded" });
+      expect(yield* harness.loadEarlier(olderItem.id)).toEqual(LoadResult.loaded());
       const expanded = yield* SubscriptionRef.get(harness.threadState);
       expect(
         Option.getOrThrow(expanded.data).turnItems.some((item) => item.id === olderItem.id),
@@ -1890,6 +2071,7 @@ describe("EnvironmentThreads", () => {
           completedAt: "2026-06-20T00:00:00.000Z",
           updatedAt: "2026-06-20T00:00:00.000Z",
         };
+
         const message = {
           ...common,
           id: "item:older-message",
@@ -1899,6 +2081,7 @@ describe("EnvironmentThreads", () => {
           text: "COD4 result",
           streaming: false,
         };
+
         const prompt = {
           ...message,
           id: "item:older-prompt",
@@ -1910,6 +2093,7 @@ describe("EnvironmentThreads", () => {
           creationSource: "web",
           attachments: [],
         };
+
         const activity = {
           ...common,
           id: "item:older-command",
@@ -1919,6 +2103,7 @@ describe("EnvironmentThreads", () => {
           output: "",
           exitCode: 0,
         };
+
         const projected = (item: typeof message | typeof activity, position: number) => ({
           position,
           visibility: "local",
@@ -1926,9 +2111,11 @@ describe("EnvironmentThreads", () => {
           sourceItemId: item.id,
           item,
         });
+
         const activityStarted = yield* Deferred.make<void>();
         const releaseActivity = yield* Deferred.make<void>();
         let activityRequests = 0;
+
         const harness = yield* makeHarness({
           historyHttpClient: HttpClient.make((request, url) =>
             Effect.gen(function* () {
@@ -1944,15 +2131,18 @@ describe("EnvironmentThreads", () => {
                 );
               expect(url.searchParams.get("cursor")).toBe("progressive-cursor");
               const conversationOnly = url.searchParams.get("view") === "conversation";
+
               if (!conversationOnly && activityRequests++ === 0) {
                 yield* Deferred.succeed(activityStarted, undefined);
                 yield* Deferred.await(releaseActivity);
+
                 if (mode === "retry")
                   return HttpClientResponse.fromWeb(
                     request,
                     new Response("Activity unavailable", { status: 503 }),
                   );
               }
+
               return HttpClientResponse.fromWeb(
                 request,
                 Response.json({
@@ -1967,6 +2157,7 @@ describe("EnvironmentThreads", () => {
             }),
           ),
         });
+
         yield* Queue.offer(harness.inputs, {
           ...snapshot(BASE_PROJECTION, 14),
           historyCursor: "progressive-cursor",
@@ -1988,6 +2179,7 @@ describe("EnvironmentThreads", () => {
         expect(
           Option.getOrThrow(preview.data).visibleTurnItems.map((row) => row.sourceItemId),
         ).toEqual([message.id]);
+
         if (mode === "replacement snapshot") {
           yield* Queue.offer(harness.inputs, snapshot(BASE_PROJECTION, 15));
           yield* awaitThreadState(
@@ -1995,21 +2187,25 @@ describe("EnvironmentThreads", () => {
             (state) => state.history.historyCursor === null,
           );
         }
+
         yield* Deferred.succeed(releaseActivity, undefined);
         const result = yield* Fiber.join(loading);
+
         if (mode === "replacement snapshot") {
-          expect(result).toEqual({ _tag: "noop" });
+          expect(result).toEqual(LoadResult.noop());
           const state = yield* SubscriptionRef.get(harness.threadState);
           expect(Option.getOrThrow(state.data).visibleTurnItems).toEqual(
             BASE_PROJECTION.visibleTurnItems,
           );
           expect(state.history.historyCursor).toBeNull();
+
           return;
         }
+
         if (mode === "retry") {
           expect(result._tag).toBe("error");
-          expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
-        } else expect(result).toEqual({ _tag: "loaded" });
+          expect(yield* harness.loadEarlier()).toEqual(LoadResult.loaded());
+        } else expect(result).toEqual(LoadResult.loaded());
         const complete = yield* SubscriptionRef.get(harness.threadState);
         expect(complete.history).toMatchObject({
           loading: false,
@@ -2029,6 +2225,7 @@ describe("EnvironmentThreads", () => {
   it.effect("restores compact socket snapshot turnItems before reducing and caching", () =>
     Effect.gen(function* () {
       const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+
       const command = (id: string, ordinal: number, threadId = THREAD_ID) =>
         ({
           id: TurnItemId.make(id),
@@ -2050,14 +2247,18 @@ describe("EnvironmentThreads", () => {
           output: id,
           exitCode: 0,
         }) satisfies OrchestrationV2TurnItem;
+
       const parentThread = ThreadId.make("thread:compact-parent");
       const inherited = command("parent-item", 1, parentThread);
       const local = [command("local-1", 1), command("local-2", 2)];
+
+      // SAFETY: a command fixture retyped as a run interrupt request; the merge reads only type and id.
       const retainedRequest = {
         ...command("retained-request", 0),
         type: "run_interrupt_request" as const,
         message: "Stop",
-      } as unknown as OrchestrationV2TurnItem;
+      } as OrchestrationV2TurnItem;
+
       const visibleTurnItems = [
         {
           position: 0,
@@ -2074,6 +2275,7 @@ describe("EnvironmentThreads", () => {
           item,
         })),
       ];
+
       const harness = yield* makeHarness();
       yield* Queue.offer(harness.inputs, {
         kind: "snapshot",
@@ -2089,6 +2291,7 @@ describe("EnvironmentThreads", () => {
         harness.observed,
         (value) => value.history.historyCursor === "compact-cursor",
       );
+
       expect(Option.getOrThrow(seeded.data).turnItems).toEqual([...local, retainedRequest]);
       expect(yield* Ref.get(harness.lastAcceptBoundedSnapshot)).toBe(true);
       expect(yield* Ref.get(harness.lastAcceptCompactTurnItems)).toBe(true);
@@ -2105,6 +2308,7 @@ describe("EnvironmentThreads", () => {
           payload: updated,
         },
       });
+
       const live = yield* awaitThreadState(harness.observed, (value) =>
         Option.exists(value.data, (data) =>
           data.turnItems.some(
@@ -2112,6 +2316,7 @@ describe("EnvironmentThreads", () => {
           ),
         ),
       );
+
       expect(Option.getOrThrow(live.data).turnItems.map((item) => String(item.id))).toEqual([
         "local-1",
         "local-2",
@@ -2136,16 +2341,17 @@ describe("EnvironmentThreads", () => {
         ...BASE_PROJECTION,
         thread: { ...BASE_PROJECTION.thread, title: "Bounded title" },
       };
+
       const harness = yield* makeHarness({
-        httpSnapshot: {
-          _tag: "present",
+        httpSnapshot: SnapshotResult.present({
           snapshot: { snapshotSequence: 11, projection: httpProjection },
           history: {
             historyCursor: "opaque-cursor",
             hasMoreHistory: true,
           },
-        },
+        }),
       });
+
       yield* Queue.offer(harness.inputs, titleUpdated("Live after bounded", 12));
 
       const state = yield* awaitThreadState(
@@ -2192,20 +2398,21 @@ describe("EnvironmentThreads", () => {
           snapshot: undefined,
           owner: undefined,
         };
+
         const cold = yield* Effect.scoped(
           Effect.gen(function* () {
             const harness = yield* makeHarness({
               resumeCache,
-              httpSnapshot: {
-                _tag: "present",
+              httpSnapshot: SnapshotResult.present({
                 snapshot: { snapshotSequence: 4, projection: BASE_PROJECTION },
                 history: {
                   historyCursor: null,
                   hasMoreHistory: false,
                   latestLocalTurnOrdinal: null,
                 },
-              },
+              }),
             });
+
             yield* Queue.offer(harness.inputs, titleUpdated("Complete bounded", 5));
             yield* awaitThreadState(
               harness.observed,
@@ -2214,9 +2421,11 @@ describe("EnvironmentThreads", () => {
                 Option.isSome(value.data) &&
                 value.data.value.thread.title === "Complete bounded",
             );
+
             return harness;
           }),
         );
+
         const saved = (yield* Ref.get(cold.savedThreads)).at(-1);
         expect(saved).toMatchObject({
           snapshotSequence: 5,
@@ -2228,6 +2437,7 @@ describe("EnvironmentThreads", () => {
         const warm = yield* makeHarness(
           cacheKind === "retained" ? { resumeCache } : { loadCached: Effect.succeedSome(saved!) },
         );
+
         yield* Queue.offer(warm.inputs, titleUpdated("Grown while closed", 200));
         yield* awaitThreadState(
           warm.observed,
@@ -2296,8 +2506,7 @@ describe("EnvironmentThreads", () => {
   it.effect("installs and advances latestLocalTurnOrdinal for partial progressive windows", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
-        httpSnapshot: {
-          _tag: "present",
+        httpSnapshot: SnapshotResult.present({
           snapshot: {
             snapshotSequence: 3,
             projection: {
@@ -2311,7 +2520,7 @@ describe("EnvironmentThreads", () => {
             hasMoreHistory: true,
             latestLocalTurnOrdinal: 15,
           },
-        },
+        }),
       });
 
       const seeded = yield* awaitThreadState(
@@ -2321,6 +2530,7 @@ describe("EnvironmentThreads", () => {
           value.data.value.thread.title === "Watermark seed" &&
           value.history.latestLocalTurnOrdinal === 15,
       );
+
       expect(seeded.history.latestLocalTurnOrdinal).toBe(15);
 
       yield* TestClock.adjust("500 millis");
@@ -2369,6 +2579,7 @@ describe("EnvironmentThreads", () => {
           value.history.latestLocalTurnOrdinal === 22 &&
           value.data.value.turnItems.some((item) => String(item.id) === String(newer.id)),
       );
+
       expect(advanced.history.latestLocalTurnOrdinal).toBe(22);
       expect(advanced.history.historyCursor).toBe("wm-cursor");
     }),
@@ -2377,7 +2588,7 @@ describe("EnvironmentThreads", () => {
   it.effect("falls back to the socket when the HTTP snapshot is only unavailable", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
-        httpSnapshot: { _tag: "unavailable" },
+        httpSnapshot: SnapshotResult.unavailable(),
       });
 
       yield* Queue.offer(
@@ -2419,10 +2630,12 @@ describe("EnvironmentThreads", () => {
           Option.isSome(value.data) && value.data.value.thread.title === "Queued before deletion",
       );
       yield* Queue.offer(harness.inputs, deleted());
+
       const state = yield* awaitThreadState(
         harness.observed,
         (value) => value.status === "deleted",
       );
+
       expect(Option.isNone(state.data)).toBe(true);
       expect(yield* Ref.get(harness.removedThreads)).toEqual([THREAD_ID]);
 
@@ -2437,6 +2650,7 @@ describe("EnvironmentThreads", () => {
     Effect.gen(function* () {
       const scope = yield* Scope.make();
       const harness = yield* makeHarness().pipe(Effect.provideService(Scope.Scope, scope));
+
       const running: OrchestrationV2ThreadProjection = {
         ...BASE_PROJECTION,
         runs: [
@@ -2459,6 +2673,7 @@ describe("EnvironmentThreads", () => {
           },
         ],
       };
+
       yield* Queue.offer(harness.inputs, snapshot(running, 4));
       yield* Queue.offer(harness.inputs, titleUpdated("Streaming update", 5));
       yield* awaitThreadState(
@@ -2504,6 +2719,7 @@ describe("EnvironmentThreads", () => {
           thread: { ...BASE_PROJECTION.thread, title: "Recovered thread" },
         }),
       );
+
       const recovered = yield* awaitThreadState(
         harness.observed,
         (value) =>
@@ -2521,15 +2737,17 @@ describe("EnvironmentThreads", () => {
     "resubscribes after a snapshot decode defect ends the thread subscription (#23041)",
     () =>
       Effect.gen(function* () {
-        const harness = yield* makeHarness({ httpSnapshot: { _tag: "unavailable" } });
+        const harness = yield* makeHarness({ httpSnapshot: SnapshotResult.unavailable() });
         yield* SubscriptionRef.changes(harness.subscriptionCount).pipe(
           Stream.filter((count) => count >= 1),
           Stream.runHead,
         );
         yield* Queue.offer(harness.inputs, TEST_DEFECT);
+
         const failed = yield* awaitThreadState(harness.observed, (value) =>
           Option.isSome(value.error),
         );
+
         expect(failed.status).toBe("empty");
         expect(Option.getOrThrow(failed.error)).toBe("Could not synchronize the thread.");
 
@@ -2543,6 +2761,7 @@ describe("EnvironmentThreads", () => {
             thread: { ...BASE_PROJECTION.thread, title: "Recovered thread" },
           }),
         );
+
         const recovered = yield* awaitThreadState(
           harness.observed,
           (value) =>
@@ -2550,6 +2769,7 @@ describe("EnvironmentThreads", () => {
             Option.isSome(value.data) &&
             value.data.value.thread.title === "Recovered thread",
         );
+
         expect(Option.isNone(recovered.error)).toBe(true);
       }),
   );
@@ -2557,11 +2777,13 @@ describe("EnvironmentThreads", () => {
   it.effect("reloads the full snapshot after a resumed replay hits a defect", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+
       const awaitSubscriptions = (count: number) =>
         SubscriptionRef.changes(harness.subscriptionCount).pipe(
           Stream.filter((value) => value >= count),
           Stream.runHead,
         );
+
       yield* awaitSubscriptions(1);
       expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
 
@@ -2610,6 +2832,7 @@ describe("EnvironmentThreads", () => {
       // The observer replays the current state when it starts; take it so clearing drops it.
       yield* Queue.take(harness.observed);
       yield* Queue.clear(harness.observed);
+
       // Separate frames, as the server sends a replay.
       for (let index = 1; index <= 20; index += 1) {
         yield* Queue.offer(
@@ -2618,6 +2841,7 @@ describe("EnvironmentThreads", () => {
         );
         yield* Effect.yieldNow;
       }
+
       yield* Queue.offer(harness.inputs, synchronized());
       const live = yield* Queue.take(harness.observed);
       expect(live.status).toBe("live");
@@ -2640,10 +2864,12 @@ describe("EnvironmentThreads", () => {
         Effect.sync(() => onThreadRequestsResolved((event) => Queue.offerUnsafe(announced, event))),
         (unsubscribe) => Effect.sync(unsubscribe),
       );
+
       const harness = yield* makeHarness({
         cached: PROJECTION_WITH_QUESTION,
         completionMarker: true,
       });
+
       yield* awaitThreadState(
         harness.observed,
         (value) => value.status === "synchronizing" && Option.isSome(value.data),
@@ -2674,6 +2900,7 @@ describe("EnvironmentThreads", () => {
     () =>
       Effect.gen(function* () {
         const sent = yield* Deferred.make<void>();
+
         const harness = yield* makeHarness({
           cached: BASE_PROJECTION,
           streamFor: (subscription) =>
@@ -2697,6 +2924,7 @@ describe("EnvironmentThreads", () => {
                 )
               : undefined,
         });
+
         yield* Deferred.await(sent);
         yield* Queue.offer(harness.wakeups, "application-active");
         yield* awaitSubscriptionCount(harness, 2);
@@ -2704,6 +2932,7 @@ describe("EnvironmentThreads", () => {
         const titles: Array<string | undefined> = [];
         yield* awaitThreadState(harness.observed, (value) => {
           titles.push(Option.getOrNull(value.data)?.thread.title);
+
           return Option.getOrNull(value.data)?.thread.title === "Live";
         });
         // The next attempt started with the snapshot still buffered: its cursor
@@ -2722,6 +2951,7 @@ describe("EnvironmentThreads", () => {
   it.effect("does not apply a replaced attempt's late marker without its dropped prefix", () =>
     Effect.gen(function* () {
       const sent = yield* Deferred.make<void>();
+
       const replay = [
         questionResolved(CACHED_SNAPSHOT_SEQUENCE + 1),
         ...Array.from({ length: 40 }, (_, index) =>
@@ -2729,6 +2959,7 @@ describe("EnvironmentThreads", () => {
         ),
         synchronized(),
       ];
+
       const harness = yield* makeHarness({
         cached: PROJECTION_WITH_QUESTION,
         completionMarker: true,
@@ -2743,6 +2974,7 @@ describe("EnvironmentThreads", () => {
               )
             : undefined,
       });
+
       yield* Deferred.await(sent);
       yield* Queue.offer(harness.wakeups, "application-active");
       yield* awaitSubscriptionCount(harness, 2);
@@ -2752,10 +2984,12 @@ describe("EnvironmentThreads", () => {
         ...replay,
         titleUpdated("Live", CACHED_SNAPSHOT_SEQUENCE + 42),
       ]);
+
       const live = yield* awaitThreadState(
         harness.observed,
         (value) => Option.getOrNull(value.data)?.thread.title === "Live",
       );
+
       expect(Option.getOrThrow(live.data).runtimeRequests.map((request) => request.status)).toEqual(
         ["resolved"],
       );
@@ -2812,11 +3046,13 @@ describe("EnvironmentThreads", () => {
   it.effect("skips an unknown event type and resumes after it", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+
       const unknown = (sequence: number): OrchestrationV2ThreadStreamItem => ({
         kind: "unknown-event",
         sequence,
         eventType: "run.from-a-future-server",
       });
+
       const occurredAt = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
       yield* Queue.offerAll(harness.inputs, [
         {
@@ -2848,6 +3084,7 @@ describe("EnvironmentThreads", () => {
         unknown(CACHED_SNAPSHOT_SEQUENCE + 4),
         synchronized(),
       ]);
+
       const live = yield* awaitThreadState(
         harness.observed,
         (value) =>
@@ -2855,6 +3092,7 @@ describe("EnvironmentThreads", () => {
           Option.isSome(value.data) &&
           value.data.value.thread.title === "After",
       );
+
       expect(Option.isNone(live.error)).toBe(true);
       expect(Option.getOrThrow(live.data).messages.map((message) => message.text)).toEqual([
         "Before",

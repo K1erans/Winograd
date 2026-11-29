@@ -29,15 +29,20 @@ import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
 const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
 
 type ReleaseFeed = Parameters<typeof computeReleaseNotes>[2];
+
 type RunningVersion = Parameters<typeof computeReleaseNotes>[0];
 
 // electron-updater's own dependencies, which apps/desktop does not declare.
 const requireFromUpdater = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("electron-updater"),
 );
+
+// SAFETY: builder-util-runtime exports parseXml, which returns the parsed XML element tree.
 const { parseXml } = requireFromUpdater("builder-util-runtime") as {
   parseXml: (xml: string) => ReleaseFeed;
 };
+
+// SAFETY: the code under test only touches the { parse: (version: string) => RunningVersion members this fake provides.
 const semver = requireFromUpdater("semver") as { parse: (version: string) => RunningVersion };
 
 const releaseTitle = (version: string) =>
@@ -67,6 +72,7 @@ const stableUpdateInfo = (
       .getElements("entry")
       .find((entry) => entry.element("link").attribute("href").endsWith(`/tag/v${version}`)) ??
     feed.element("entry");
+
   return {
     version,
     releaseName: latestRelease.elementValueOrEmpty("title"),
@@ -87,6 +93,7 @@ const nextPublishedState = (emit: () => void) =>
     const published = yield* Stream.runHead(changes).pipe(Effect.forkChild);
     emit();
     yield* Fiber.join(published);
+
     return yield* updates.getState;
   });
 
@@ -99,6 +106,7 @@ describe("DesktopUpdates", () => {
             const updates = yield* DesktopUpdates.DesktopUpdates;
             const desktopState = yield* DesktopState.DesktopState;
             yield* updates.configure;
+
             return {
               state: yield* updates.getState,
               canInstallUpdates: yield* Ref.get(desktopState.canInstallUpdates),
@@ -301,6 +309,7 @@ describe("DesktopUpdates", () => {
       Effect.gen(function* () {
         const checkStarted = yield* Deferred.make<void>();
         const releaseCheck = yield* Deferred.make<void>();
+
         const harness = makeHarness({
           checkForUpdates: Deferred.succeed(checkStarted, undefined).pipe(
             Effect.andThen(Deferred.await(releaseCheck)),
@@ -330,6 +339,7 @@ describe("DesktopUpdates", () => {
             assert.equal((yield* Fiber.join(actionFiber)).accepted, accepted);
             const state = yield* updates.getState;
             assert.equal(state.availableVersion, found ?? "1.2.4");
+
             if (action === "download") assert.equal(state.status, "downloading");
           }),
         ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
@@ -340,6 +350,7 @@ describe("DesktopUpdates", () => {
     Effect.gen(function* () {
       const installStarted = yield* Deferred.make<void>();
       const releaseInstall = yield* Deferred.make<void>();
+
       const harness = makeHarness({
         stopBackend: Deferred.succeed(installStarted, undefined).pipe(
           Effect.andThen(Deferred.await(releaseInstall)),
@@ -400,14 +411,18 @@ describe("DesktopUpdates", () => {
       new Error("request failed for https://user:secret@example.com/update?token=secret"),
       { code: "ERR_UPDATER_LATEST_VERSION_NOT_FOUND" },
     );
+
     const updaterError = new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
       channel: null,
       cause,
     });
+
     const harness = makeHarness({ checkForUpdates: Effect.fail(updaterError) });
     const loggedAnnotations: Array<Record<string, unknown>> = [];
+
     const logger = Logger.make(({ fiber }) => {
       const annotations = fiber.getRef(References.CurrentLogAnnotations);
+
       if (annotations.errorTag === "ElectronUpdaterCheckForUpdatesError") {
         loggedAnnotations.push(annotations);
       }
@@ -450,9 +465,11 @@ describe("DesktopUpdates", () => {
 
   it.effect("recovers download state after an unexpected setup failure", () => {
     let disableDifferentialCalls = 0;
+
     const harness = makeHarness({
       setDisableDifferentialDownload: Effect.suspend(() => {
         disableDifferentialCalls += 1;
+
         return disableDifferentialCalls === 1
           ? Effect.void
           : Effect.die(new Error("download setup failed"));
@@ -512,6 +529,7 @@ describe("DesktopUpdates", () => {
     // electron-updater downloads the release its last checkForUpdates found.
     let published = "1.2.4";
     let lastChecked: string | undefined;
+
     const harness = makeHarness({
       checkForUpdates: Effect.sync(() => {
         lastChecked = published;
@@ -543,6 +561,7 @@ describe("DesktopUpdates", () => {
     let published = "1.2.4";
     let lastChecked: string | undefined;
     let installedVersion: string | null | undefined;
+
     const harness = makeHarness({
       checkForUpdates: Effect.sync(() => {
         lastChecked = published;
@@ -580,9 +599,11 @@ describe("DesktopUpdates", () => {
 
   it.effect("downloads the known offer when the check before downloading fails", () => {
     let checks = 0;
+
     const harness = makeHarness({
       checkForUpdates: Effect.suspend(() => {
         checks += 1;
+
         if (checks > 1) {
           return Effect.fail(
             new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
@@ -591,7 +612,9 @@ describe("DesktopUpdates", () => {
             }),
           );
         }
+
         harness.emit("update-available", { version: "1.2.4" });
+
         return Effect.void;
       }),
       downloadUpdate: Effect.sync(() => {
@@ -622,6 +645,7 @@ describe("DesktopUpdates", () => {
   it.effect("installs the retained download when a stale feed offers an older release", () => {
     let published = "1.2.5";
     let installedVersion: string | null | undefined;
+
     const harness = makeHarness({
       checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: published })),
       downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.5" })),
@@ -650,6 +674,7 @@ describe("DesktopUpdates", () => {
   it.effect("downloads again when the downloaded update file was deleted before install", () => {
     const downloadedFile = "/cache/pending/T3-Code-1.2.4-arm64.zip";
     let installedFileExists: boolean | undefined;
+
     const harness = makeHarness({
       checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
       downloadUpdate: Effect.sync(() => {
@@ -684,15 +709,19 @@ describe("DesktopUpdates", () => {
     Effect.gen(function* () {
       const actionStarted = yield* Deferred.make<void>();
       let disableDifferentialCalls = 0;
+
       const harness = makeHarness({
         setDisableDifferentialDownload: Effect.suspend(() => {
           disableDifferentialCalls += 1;
+
           if (disableDifferentialCalls === 1) {
             return Effect.void;
           }
+
           if (disableDifferentialCalls === 2) {
             return Deferred.succeed(actionStarted, undefined).pipe(Effect.andThen(Effect.never));
           }
+
           return Effect.void;
         }),
       });
@@ -752,6 +781,7 @@ describe("DesktopUpdates", () => {
   it.effect("marks the backend stop for an install as an update restart", () => {
     let markersAtStop: ReadonlyArray<string> = [];
     let inProgressAtStop: string | undefined;
+
     const harness = makeHarness({
       stopBackend: Effect.sync(() => {
         markersAtStop = [...harness.updateRestartMarkers];
@@ -784,6 +814,7 @@ describe("DesktopUpdates", () => {
 
   it.effect("records the version an install hands to the installer", () => {
     let recordsAtStop: ReadonlyArray<string> = [];
+
     const harness = makeHarness({
       stopBackend: Effect.sync(() => {
         recordsAtStop = [...harness.installRecords.values()];
@@ -846,6 +877,7 @@ describe("DesktopUpdates", () => {
   it.effect("drops the update restart marker when an install is interrupted", () =>
     Effect.gen(function* () {
       const stopping = yield* Deferred.make<void>();
+
       const harness = makeHarness({
         stopBackend: Deferred.succeed(stopping, undefined).pipe(Effect.andThen(Effect.never)),
       });
@@ -977,8 +1009,10 @@ describe("DesktopUpdates", () => {
   it.effect("restores only desired-running instances after an installer error event", () => {
     const starts: string[] = [];
     const stops: string[] = [];
+
     const makeInstance = (id: DesktopBackendPool.BackendInstanceId, initiallyRunning: boolean) => {
       let desiredRunning = initiallyRunning;
+
       return {
         id,
         label: Effect.succeed(id),
@@ -1002,6 +1036,7 @@ describe("DesktopUpdates", () => {
         waitForReady: () => Effect.succeed(true),
       } satisfies DesktopBackendPool.DesktopBackendInstance;
     };
+
     const primary = makeInstance(DesktopBackendPool.PRIMARY_INSTANCE_ID, false);
     const wsl = makeInstance(DesktopBackendPool.BackendInstanceId("wsl:default"), true);
     const harness = makeHarness({ backendInstances: [primary, wsl] });
@@ -1032,6 +1067,7 @@ describe("DesktopUpdates", () => {
   it.effect("holds the install reservation until failed-install recovery finishes", () => {
     const recoveryStarted = Deferred.makeUnsafe<void>();
     const releaseRecovery = Deferred.makeUnsafe<void>();
+
     const harness = makeHarness({
       quitAndInstall: Effect.fail(
         new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
@@ -1233,9 +1269,11 @@ describe("DesktopUpdates", () => {
       Effect.gen(function* () {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
+
         const error = yield* updates
           .setChannel("nightly", { minimumVersion: "1.2.5-nightly.20261028.1" })
           .pipe(Effect.flip);
+
         assert.equal(error._tag, "DesktopUpdateChannelPersistenceError");
         assert.equal((yield* updates.getState).channel, "latest");
 
@@ -1276,9 +1314,11 @@ describe("DesktopUpdates", () => {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
         yield* updates.check("startup");
+
         const state = yield* nextPublishedState(() =>
           harness.emit("update-available", { version: "1.2.4-nightly.20261027.1" }),
         );
+
         assert.equal(state.channel, "nightly");
         assert.isNull(state.availableVersion);
         assert.equal(state.status, "error");
@@ -1308,6 +1348,7 @@ describe("DesktopUpdates", () => {
         const failed = yield* nextPublishedState(() =>
           harness.emit("error", new Error("background updater failure")),
         );
+
         assert.isUndefined(failed.trackMismatch);
 
         const mismatched = yield* nextPublishedState(() => harness.emit("update-not-available"));
@@ -1338,6 +1379,7 @@ describe("DesktopUpdates", () => {
     Effect.gen(function* () {
       const checkStarted = yield* Deferred.make<void>();
       const releaseCheck = yield* Deferred.make<void>();
+
       const harness = makeHarness({
         beforeSetUpdateChannel: Effect.void,
         checkForUpdates: Deferred.succeed(checkStarted, undefined).pipe(
@@ -1367,6 +1409,7 @@ describe("DesktopUpdates", () => {
     Effect.gen(function* () {
       const channelChangeStarted = yield* Deferred.make<void>();
       const releaseChannelChange = yield* Deferred.make<void>();
+
       const harness = makeHarness({
         beforeSetUpdateChannel: Deferred.succeed(channelChangeStarted, undefined).pipe(
           Effect.andThen(Deferred.await(releaseChannelChange)),
@@ -1416,6 +1459,7 @@ describe("describeUpdateErrorCause", () => {
       assert.notInclude(summary, "https://");
       assert.notInclude(summary, "Headers:");
     }
+
     assert.equal(
       DesktopUpdates.describeUpdateErrorCause("404 Not Found\nbody-secret"),
       "404 Not Found",
@@ -1436,6 +1480,7 @@ describe("describeUpdateErrorCause", () => {
       DesktopUpdates.describeUpdateErrorCause(
         Object.assign(new Error(outer), { cause: new Error(inner) }),
       );
+
     const a = "a".repeat(512);
     const b = "b".repeat(485);
     assert.equal(describeCause(`${a.slice(1)}🚀`, "b"), `Error: ${a.slice(1)}; caused by Error: b`);
@@ -1444,17 +1489,20 @@ describe("describeUpdateErrorCause", () => {
 
   it("does not serialize arbitrary payloads or let unreadable errors break logging", () => {
     assert.equal(DesktopUpdates.describeUpdateErrorCause({ payload: "secret" }), "object");
+
     const unreadable = Object.defineProperty({}, "message", {
       get() {
         throw new Error("unreadable error");
       },
     });
+
     assert.equal(DesktopUpdates.describeUpdateErrorCause(unreadable), "UnknownError");
   });
 });
 
 describe("DesktopUpdates under a managed policy", () => {
   const message = "Example Corp manages Winograd updates.";
+
   const managed = (
     policy: Partial<DesktopUpdatePolicy.UpdatePolicy>,
   ): DesktopUpdatePolicy.UpdatePolicy => ({

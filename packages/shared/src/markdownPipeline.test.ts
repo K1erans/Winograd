@@ -4,6 +4,7 @@ import rehypeRaw from "rehype-raw";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
+import type { Properties } from "hast";
 import type { Link, Root, RootContent } from "mdast";
 import {
   CHAT_MARKDOWN_REHYPE_PLUGINS,
@@ -20,19 +21,30 @@ it.each([
   ["with breaks", CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS],
 ] as const)("preserves bare URL boundaries (%s)", (_, plugins) => {
   const processor = unified().use(remarkParse).use(plugins);
-  const shape = (node: Root | RootContent): string => {
+
+  const outline = (node: Root | RootContent): string => {
     if (node.type === "text") return node.value;
+
     if (node.type === "inlineCode") return `\`${node.value}\``;
+
     if (node.type === "code") return `\`\`\`${node.value}\`\`\``;
-    const children = "children" in node ? node.children.map(shape).join("") : "";
+    const children = "children" in node ? node.children.map(outline).join("") : "";
+
     if (node.type === "link") return `[${children}](${node.url})`;
+
     if (node.type === "linkReference") return `[${children}][${node.identifier}]`;
+
     if (node.type === "emphasis") return `*${children}*`;
+
     if (node.type === "strong") return `**${children}**`;
+
     if (node.type === "delete") return `~~${children}~~`;
+
     return children;
   };
+
   const link = (url: string) => `[${url}](${/^www\./i.test(url) ? `http://${url}` : url})`;
+
   for (const url of [
     "https://x.com/dimasike_",
     "http://example.com/name__",
@@ -58,11 +70,14 @@ it.each([
   ]) {
     for (const punctuation of ["", ".", ",", "!", "?", ":", ";", ")", "]", '"']) {
       const markdown = `See ${url}${punctuation} next`;
-      expect(shape(processor.runSync(processor.parse(markdown), markdown) as Root), markdown).toBe(
-        `See ${link(url)}${punctuation} next`,
-      );
+      // SAFETY: remark-only processors produce an mdast Root.
+      expect(
+        outline(processor.runSync(processor.parse(markdown), markdown) as Root),
+        markdown,
+      ).toBe(`See ${link(url)}${punctuation} next`);
     }
   }
+
   for (const [markdown, expected] of [
     ["*https://x.com/dimasike_*", `*${link("https://x.com/dimasike_")}*`],
     ["**https://x.com/dimasike_**", `**${link("https://x.com/dimasike_")}**`],
@@ -155,10 +170,12 @@ it.each([
       `${link("https://x.com/a_")} ${link("https://x.com/b_")}`,
     ],
   ] as const) {
-    expect(shape(processor.runSync(processor.parse(markdown), markdown) as Root), markdown).toBe(
+    // SAFETY: remark-only processors produce an mdast Root.
+    expect(outline(processor.runSync(processor.parse(markdown), markdown) as Root), markdown).toBe(
       expected,
     );
   }
+
   for (const url of ["https://x.com/dimasike_", "www.example.com/name~_"]) {
     const markdown = `${url}, next`;
     const boundary = { line: 1, column: url.length + 1, offset: url.length };
@@ -226,11 +243,14 @@ it("ends bare URLs at CJK and Arabic punctuation with source positions", () => {
   });
   // Every URL in one paragraph ends at its mark, with positions on its own line.
   const lines = Array.from({ length: 300 }, (_, index) => `接口：http://localhost:${index}，`);
+  // SAFETY: remark-only processors produce an mdast Root.
   const [paragraph] = (parse(lines.join("\n")) as Root).children;
+
   const links =
     paragraph?.type === "paragraph"
       ? paragraph.children.filter((node): node is Link => node.type === "link")
       : [];
+
   expect(links.map((node) => node.url)).toEqual(
     lines.map((_, index) => `http://localhost:${index}`),
   );
@@ -238,23 +258,29 @@ it("ends bare URLs at CJK and Arabic punctuation with source positions", () => {
   expect(links.at(-1)).toMatchObject({
     position: { start: at(300, 4, lastLine + 3), end: at(300, 24, lastLine + 23) },
   });
+
   // Only a table unescapes `\|` in code, so that cell keeps its parse and the URL is cut.
   const descendants = (node: Root | RootContent): RootContent[] =>
+    // SAFETY: Root and Parent children are mdast RootContent nodes.
     "children" in node
       ? (node.children as RootContent[]).flatMap((child) => [child, ...descendants(child)])
       : [];
+
+  // SAFETY: remark-only processors produce an mdast Root.
   const cell = descendants(parse("| a |\n| - |\n| http://example.com， `a\\|b` |") as Root);
   expect(cell.flatMap((node) => (node.type === "link" ? [node.url] : []))).toEqual([
     "http://example.com",
   ]);
   expect(cell.flatMap((node) => (node.type === "inlineCode" ? [node.value] : []))).toEqual(["a|b"]);
   // A task item's checkbox is not part of its paragraph's text.
+  // SAFETY: remark-only processors produce an mdast Root.
   const task = descendants(parse("- [x] http://example.com，刷新") as Root);
   expect(task.flatMap((node) => (node.type === "text" ? [node.value] : []))).toEqual([
     "http://example.com",
     "，刷新",
   ]);
   // A list item's indentation stays out of a code span that crosses lines.
+  // SAFETY: remark-only processors produce an mdast Root.
   const code = descendants(parse("- `echo\n  hello` http://example.com，结束") as Root);
   expect(code.flatMap((node) => (node.type === "link" ? [node.url] : []))).toEqual([
     "http://example.com",
@@ -301,6 +327,7 @@ it("ends bare URLs at CJK and Arabic punctuation with source positions", () => {
 });
 
 const insightRule = "─".repeat(20);
+
 const insightFence = (body: string, wrap = "") =>
   [`${wrap}★ Insight ${insightRule}${wrap}`, body, `${wrap}${insightRule}${wrap}`].join("\n");
 
@@ -314,12 +341,14 @@ it.each(["", "`"])("groups %j insight fences while preserving surrounding markdo
     "",
     '[src]:\n  https://example.com\n  "Source"',
   ].join("\n");
+
   const processor = unified()
     .use(remarkParse)
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
     .use(remarkAssistantInsights)
     .use(remarkRehype)
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+
   const tree = processor.runSync(processor.parse(markdown), markdown);
   expect(
     tree.children.filter((node) => node.type === "element").map((node) => node.tagName),
@@ -359,6 +388,7 @@ it("groups streaming bodies and several insights without losing code or headings
     "★ Insight " + insightRule,
     "Still **streaming**",
   ].join("\n");
+
   const processor = unified().use(remarkParse).use(remarkAssistantInsights);
   const tree = processor.parse(markdown);
   processor.runSync(tree, markdown);
@@ -389,10 +419,12 @@ it("keeps reference definitions out of unfinished streaming code", () => {
 it("preserves footnotes and original code positions across a callout", () => {
   const code = "```sh\necho hello\n```";
   const markdown = ["Before[^n].", "", insightFence(code), "", "[^n]: Footnote."].join("\n");
+
   const processor = unified()
     .use(remarkParse)
     .use(remarkAssistantInsights)
     .use(CHAT_MARKDOWN_REMARK_PLUGINS);
+
   const tree = processor.parse(markdown);
   processor.runSync(tree, markdown);
   expect(tree.children[0]).toMatchObject({
@@ -414,11 +446,13 @@ it("preserves in-app thread links through the shared Markdown sanitizer", () => 
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+
   const tree = processor.runSync(
     processor.parse(
       '[Open thread](t3-thread://v1/thread)\n\n<t3-thread://v2/environment/thread:a%3A1>\n\n<a href="javascript:alert(1)">Unsafe</a>',
     ),
   );
+
   expect(tree.children[0]).toMatchObject({
     tagName: "p",
     children: [
@@ -451,18 +485,24 @@ it("builds the tree rehype-raw builds for markdown without HTML", () => {
     data?: unknown;
     children?: Node[];
   };
+
   // What the round trip changes that renders the same; see `needsHtmlParser`.
   const comparable = (node: Node): Node => {
     const { position, children, data, ...rest } = node;
+
     const result: Node =
       node.type === "text" || node.type === "root" ? rest : { ...rest, position, data };
+
     if (!children) return result;
     const merged: Node[] = [];
+
     for (const child of children.map(comparable)) {
       const last = merged.at(-1);
+
       if (child.type === "text" && last?.type === "text") last.value += child.value ?? "";
       else merged.push(child);
     }
+
     // Blank text inside a table moves in front of it; the JSX runtime drops it in tables.
     const inTable = /^(?:table|thead|tbody|tfoot|tr)$/.test(node.tagName ?? "");
     result.children = merged.filter(
@@ -471,18 +511,24 @@ it("builds the tree rehype-raw builds for markdown without HTML", () => {
         child.value?.trim() ||
         !(inTable || merged[index + 1]?.tagName === "table"),
     );
+
     return result;
   };
+
   const tree = (rehypePlugins: typeof CHAT_MARKDOWN_REHYPE_PLUGINS, markdown: string) => {
     const processor = unified()
       .use(remarkParse)
       .use(CHAT_MARKDOWN_REMARK_PLUGINS)
       .use(remarkRehype, { allowDangerousHtml: true })
       .use(rehypePlugins);
+
+    // SAFETY: the processor ends in remark-rehype, so runSync yields a hast tree matching this local view.
     return comparable(processor.runSync(processor.parse(markdown)) as Node);
   };
+
   const [first, , ...rest] = CHAT_MARKDOWN_REHYPE_PLUGINS;
   const withRaw = [first!, rehypeRaw, ...rest];
+
   for (const markdown of [
     "- [ ] open\n- [x] done\n\nNote[^1]\n\n[^1]: The note.",
     "| a | b |\n| :- | -: |\n| `c` | ![d](./d.png) |\n\n```ts title=x\nconst a = 1;\n```",
@@ -500,6 +546,7 @@ it("keeps local editor file links but not other schemes through the shared Markd
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+
   const tree = processor.runSync(
     processor.parse(
       [
@@ -511,10 +558,14 @@ it("keeps local editor file links but not other schemes through the shared Markd
       ].join(" "),
     ),
   );
+
   type Node = { tagName?: string; properties?: { href?: string }; children?: Node[] };
+
+  // SAFETY: the first hast child is the rendered paragraph element.
   const hrefs = ((tree.children[0] as Node).children ?? [])
     .filter((node) => node.tagName === "a")
     .map((node) => node.properties?.href);
+
   expect(hrefs).toEqual([
     "cursor://file/Users/me/repo/file.md:3",
     "vscode://file/Users/me/repo/file.md:3:7",
@@ -530,6 +581,7 @@ it("keeps mixed-case local editor file links by lowercasing the scheme before sa
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+
   const tree = processor.runSync(
     processor.parse(
       [
@@ -539,10 +591,14 @@ it("keeps mixed-case local editor file links by lowercasing the scheme before sa
       ].join(" "),
     ),
   );
+
   type Node = { tagName?: string; properties?: { href?: string }; children?: Node[] };
+
+  // SAFETY: the first hast child is the rendered paragraph element.
   const hrefs = ((tree.children[0] as Node).children ?? [])
     .filter((node) => node.tagName === "a")
     .map((node) => node.properties?.href);
+
   expect(hrefs).toEqual([
     "vscode://file/Users/me/repo/file.md:3:7",
     "cursor://file/Users/me/repo/file.md:3",
@@ -556,11 +612,15 @@ it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+
   type Node = { tagName?: string; properties?: object; children?: Node[] };
+
   const elements = (node: Node): Node[] => [
     ...(node.tagName === "a" || node.tagName === "img" ? [node] : []),
     ...(node.children ?? []).flatMap(elements),
   ];
+
+  // SAFETY: the processor ends in remark-rehype, so runSync yields a hast tree matching this local view.
   const tree = processor.runSync(
     processor.parse(
       [
@@ -572,6 +632,7 @@ it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before
       ].join("\n"),
     ),
   ) as Node;
+
   expect(elements(tree).map((node) => node.properties)).toEqual([
     { href: "https://Example.com/A?Key=Value#Part" },
     { href: "http://Example.com/B" },
@@ -587,11 +648,14 @@ it("keeps uppercase FILE link and image URLs by lowercasing the scheme before sa
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+
   type Node = { tagName?: string; properties?: object; children?: Node[] };
+
   const elements = (node: Node): Node[] => [
     ...(node.tagName === "a" || node.tagName === "img" ? [node] : []),
     ...(node.children ?? []).flatMap(elements),
   ];
+
   const markdown = [
     '[upper](FILE:///tmp/A.md) <a href="FiLe:///C:/Demo%20A.md">raw</a>',
     "",
@@ -599,6 +663,8 @@ it("keeps uppercase FILE link and image URLs by lowercasing the scheme before sa
     "",
     '<picture><source media="(prefers-color-scheme: dark)" srcset="FILE:///tmp/Dark.png"><source media="(prefers-color-scheme: light)" srcset="FILE:///tmp/Light.png"><img src="FILE://host/tmp/Fallback.png"></picture>',
   ].join("\n");
+
+  // SAFETY: the processor ends in remark-rehype, so runSync yields a hast tree matching this local view.
   const tree = processor.runSync(processor.parse(markdown)) as Node;
   expect(elements(tree).map((node) => node.properties)).toEqual([
     { href: "file:///tmp/A.md" },
@@ -619,11 +685,15 @@ it("keeps raw and percent-encoded Windows drive file links through the shared Ma
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+
   type Node = { tagName?: string; properties?: { href?: string }; children?: Node[] };
+
   const hrefs = (node: Node): Array<string | undefined> => [
     ...(node.tagName === "a" ? [node.properties?.href] : []),
     ...(node.children ?? []).flatMap(hrefs),
   ];
+
+  // SAFETY: the processor ends in remark-rehype, so runSync yields a hast tree matching this local view.
   const tree = processor.runSync(
     processor.parse(
       [
@@ -636,6 +706,7 @@ it("keeps raw and percent-encoded Windows drive file links through the shared Ma
       ].join("\n"),
     ),
   ) as Node;
+
   expect(hrefs(tree)).toEqual([
     "file:///C:/Users/test/report.md#L7",
     "file:///c:/Users/test/report.md",
@@ -650,13 +721,17 @@ it("keeps backslashes that CommonMark would read as escapes in prose Windows pat
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+
   type Node = { type: string; value?: string; tagName?: string; children?: Node[] };
+
   const text = (node: Node): string =>
     node.type === "text"
       ? (node.value ?? "")
       : node.tagName === "code"
         ? `<code>${(node.children ?? []).map(text).join("")}</code>`
         : (node.children ?? []).map(text).join("");
+
+  // SAFETY: the processor ends in remark-rehype, so runSync yields a hast tree matching this local view.
   const render = (markdown: string) => text(processor.runSync(processor.parse(markdown)) as Node);
 
   expect(
@@ -677,14 +752,19 @@ it("keeps an image on its own line under a label but leaves inline images inline
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+
   type Node = { type: string; value?: string; tagName?: string; children?: Node[] };
-  const shape = (node: Node): string =>
+
+  const outline = (node: Node): string =>
     node.type === "text"
       ? (node.value ?? "")
       : node.tagName === "br" || node.tagName === "img"
         ? `<${node.tagName}>`
-        : (node.children ?? []).map(shape).join("");
-  const render = (markdown: string) => shape(processor.runSync(processor.parse(markdown)) as Node);
+        : (node.children ?? []).map(outline).join("");
+
+  // SAFETY: the processor ends in remark-rehype, so runSync yields a hast tree matching this local view.
+  const render = (markdown: string) =>
+    outline(processor.runSync(processor.parse(markdown)) as Node);
 
   expect(
     render("**Palette**\n![Palette](/tmp/palette.png)\n**Hero** (dark)\n![Hero](/tmp/hero.png)"),
@@ -698,18 +778,23 @@ it("keeps an image on its own line under a label but leaves inline images inline
 
 it("keeps the number written on each ordered list item only when enabled", () => {
   type Node = { tagName?: string; properties?: { value?: unknown }; children?: Node[] };
+
   const values = (node: Node): unknown[] => [
     ...(node.tagName === "li" ? [node.properties?.value] : []),
     ...(node.children ?? []).flatMap(values),
   ];
+
   const renderer = (plugins: PluggableList) => {
     const processor = unified()
       .use(remarkParse)
       .use(plugins)
       .use(remarkRehype, { allowDangerousHtml: true });
+
     return (markdown: string) =>
+      // SAFETY: the processor ends in remark-rehype, so runSync yields a hast tree matching this local view.
       values(processor.runSync(processor.parse(markdown), markdown) as Node);
   };
+
   const render = renderer([
     ...CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
     remarkEnableOrderedListNumbers,
@@ -741,9 +826,10 @@ type ShownNode = {
   type: string;
   tagName?: string;
   value?: string;
-  properties?: Record<string, unknown>;
+  properties?: Properties;
   children?: ShownNode[];
 };
+
 const SHOWN_BLOCKS = new Set([
   "p",
   "li",
@@ -760,6 +846,7 @@ const SHOWN_BLOCKS = new Set([
 /** The text a browser shows, by line: whitespace collapses except in `pre` and kept whitespace. */
 function shownText(tree: ShownNode): string {
   let out = "";
+
   const visit = (node: ShownNode, keep: boolean) => {
     if (node.type === "text") {
       const value = node.value ?? "";
@@ -768,15 +855,22 @@ function shownText(tree: ShownNode): string {
         ? value.replace(/ /g, "\u0001").replace(/\t/g, "\u0002")
         : value.replace(/[ \t\r\n]/g, " ");
     }
+
     // An image shows as something, which its alt text stands in for.
     if (node.properties?.alt !== undefined) out += String(node.properties.alt);
+
     if (node.tagName === "br" || SHOWN_BLOCKS.has(node.tagName ?? "")) out += "\n";
+
     const inner =
       keep || node.tagName === "pre" || node.properties?.dataLeadingWhitespace !== undefined;
+
     node.children?.forEach((child) => visit(child, inner));
+
     if (SHOWN_BLOCKS.has(node.tagName ?? "")) out += "\n";
   };
+
   visit(tree, false);
+
   return out
     .split("\n")
     .map((line) => line.replace(/ +/g, " ").replace(/^ | $/g, ""))
@@ -791,17 +885,22 @@ const hastRenderer = (plugins: PluggableList) => {
     .use(remarkParse)
     .use(plugins)
     .use(remarkRehype, { allowDangerousHtml: true });
+
+  // SAFETY: the processor ends in remark-rehype, so runSync yields a hast tree matching this local view.
   return (markdown: string) => processor.runSync(processor.parse(markdown), markdown) as ShownNode;
 };
+
 const userMessage = hastRenderer([
   ...CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
   ...CHAT_USER_MARKDOWN_REMARK_PLUGINS,
 ]);
+
 // The user pipeline as it was before leading whitespace was kept.
 const commonMarkUserMessage = hastRenderer([
   ...CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
   [remarkGfm, { singleTilde: false }],
 ]);
+
 /** The tree with the restored indentation taken out, with the empty texts and positions it leaves. */
 const withoutRestoredWhitespace = ({
   position: _position,
@@ -818,6 +917,7 @@ const withoutRestoredWhitespace = ({
       .map(withoutRestoredWhitespace),
   }),
 });
+
 /** Each link's text and where it goes. */
 const linkTargets = (node: ShownNode): [string, unknown][] =>
   node.properties?.href === undefined
@@ -847,9 +947,11 @@ it("shows the spaces and tabs typed at the start of each line of a user message"
   // An item's content starts after its marker and the marker's spacing. A task's checkbox is
   // content, so it does not move where continuation lines start, however the task begins.
   expect(shown("- [ ] task\n      under the task")).toBe("task\n    under the task");
+
   for (const task of ["task", "**task**", "[task](https://example.com)", "`task`"]) {
     expect(shown(`- [ ] ${task}\n    detail`), task).toBe("task\n  detail");
   }
+
   expect(shown("-   x\n     y")).toBe("x\n y");
   expect(shown("-    x\n         y")).toBe("x\n    y");
   expect(shown("-\tx\n\t  y")).toBe("x\n  y");
@@ -872,6 +974,7 @@ it("shows the spaces and tabs typed at the start of each line of a user message"
     expect(shown(`a  \n\t${reference}b`), reference).toBe("a\n\tb");
     expect(shown(`a\\\r\n  ${reference}${reference}b`), reference).toBe("a\n  b");
   }
+
   // Converting to HTML also drops the spaces that start code or a link's text after a line break.
   expect(shown("a\n   ` npm i`")).toBe("a\n   npm i");
   expect(shown("a\n  [ docs](https://example.com)")).toBe("a\n  docs");
@@ -884,11 +987,13 @@ it("shows the spaces and tabs typed at the start of each line of a user message"
   const alert = ">  [!NOTE]\n>    indented body";
   expect(shown(inline)).toBe("Plan\n   bold link code ~/a and gone /tmp/a.ts");
   expect(shown(alert)).toBe("   indented body");
+
   for (const markdown of [inline, alert]) {
     expect(withoutRestoredWhitespace(userMessage(markdown)), markdown).toEqual(
       withoutRestoredWhitespace(commonMarkUserMessage(markdown)),
     );
   }
+
   expect(linkTargets(userMessage(inline))).toEqual(linkTargets(commonMarkUserMessage(inline)));
   expect(linkTargets(userMessage(inline)).map(([label]) => label)).toEqual(["link", "/tmp/a.ts"]);
 
@@ -906,6 +1011,7 @@ it("shows the spaces and tabs typed at the start of each line of a user message"
   ]) {
     expect(userMessage(markdown), markdown).toEqual(commonMarkUserMessage(markdown));
   }
+
   for (const plugins of [CHAT_MARKDOWN_REMARK_PLUGINS, CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS]) {
     expect(shownText(hastRenderer(plugins)(outline)).replaceAll("\n", " ")).toBe(
       "Plan Step one Step two Detail a Detail b",
@@ -944,19 +1050,23 @@ it("adds only the typed indentation, and renders what follows it as without it",
     "***&#32;b***",
     "[ b]",
   ];
+
   const lines = [
     (indent: string, start: string, join: string) => `a${join}${indent}${start}`,
     (indent: string, start: string, join: string) => `> a${join}> ${indent}${start}`,
     (indent: string, start: string, join: string) => `- a${join}  ${indent}${start}`,
   ];
+
   for (const indent of ["", " ", "   ", "\t", " \t"]) {
     for (const start of starts) {
       const joins = ["\n", "\r\n", "  \n", "\\\n"];
+
       const markdowns = [
         ...joins.flatMap((join) => lines.map((line) => line(indent, start, join))),
         // A paragraph's first line takes at most three spaces before it reads as code.
         ...(indent.includes("\t") ? [] : [`${indent}${start}`, `> ${indent}${start}`]),
       ];
+
       for (const markdown of markdowns) {
         const label = JSON.stringify(markdown);
         expect(withoutRestoredWhitespace(userMessage(markdown)), label).toEqual(
@@ -979,13 +1089,18 @@ it("moves a <picture>'s color-scheme sources onto its <img>, which the renderer 
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+
   type Node = { type: string; tagName?: string; properties?: object; children?: Node[] };
+
   const tags = (node: Node): string[] => [
     ...(node.tagName ? [node.tagName] : []),
     ...(node.children ?? []).flatMap(tags),
   ];
+
   const images = (node: Node): Node[] =>
     node.tagName === "img" ? [node] : (node.children ?? []).flatMap(images);
+
+  // SAFETY: the processor ends in remark-rehype, so runSync yields a hast tree matching this local view.
   const tree = processor.runSync(
     processor.parse(
       [
@@ -1043,16 +1158,24 @@ it.each([
   (_, plugins) => {
     const path =
       "/tmp/claude-1000/-home-user--t3-worktrees-app-t3-abc123/session/scratchpad/notes.md";
+
     const processor = unified().use(remarkParse).use(plugins);
+
     const links = (markdown: string) => {
       const urls: string[] = [];
+
       const visit = (node: Root | RootContent) => {
         if (node.type === "link") urls.push(node.url);
+
         if ("children" in node) node.children.forEach(visit);
       };
+
+      // SAFETY: remark-only processors produce an mdast Root.
       visit(processor.runSync(processor.parse(markdown), markdown) as Root);
+
       return urls;
     };
+
     expect(links(`Saved to ${path} and /tmp/other.txt.`)).toEqual([path, "/tmp/other.txt"]);
     expect(links("-       /Users/me/app.ts:42")).toEqual(["/Users/me/app.ts:42"]);
     expect(links("-       `/Users/me/app.ts:42`")).toEqual([]);

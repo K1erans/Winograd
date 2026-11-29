@@ -8,13 +8,15 @@ describe("toolCallDiff", () => {
       undefined,
       [{ operation: "update", oldPath: "old.ts", path: "new.ts" }],
     ]) {
-      const { patch } = toolCallDiff({
-        fileName: "old.ts",
-        diffStr: "@@ -1 +1 @@\n-before\n+after\n",
-        ...(changes ? { changes } : {}),
-      });
+      const { patch } = toolCallDiff(
+        changes
+          ? { fileName: "old.ts", diffStr: "@@ -1 +1 @@\n-before\n+after\n", changes }
+          : { fileName: "old.ts", diffStr: "@@ -1 +1 @@\n-before\n+after\n" },
+      );
+
       const rendered = getRenderablePatch(patch);
       expect(rendered?.kind).toBe("files");
+
       if (rendered?.kind !== "files") throw new Error("Expected a file diff");
       expect(rendered.files).toHaveLength(1);
       expect(resolveFileDiffPath(rendered.files[0]!)).toBe(changes ? "new.ts" : "old.ts");
@@ -39,6 +41,7 @@ describe("toolCallDiff", () => {
         ],
       ] as const) {
         const recordedContent = `${content}${ending}`;
+
         const rendered = getRenderablePatch(
           toolCallDiff({
             fileName: "file with spaces.ts",
@@ -46,7 +49,9 @@ describe("toolCallDiff", () => {
             changes: [{ operation, path: "file with spaces.ts" }],
           }).patch,
         );
+
         expect(rendered?.kind).toBe("files");
+
         if (rendered?.kind !== "files") throw new Error("Expected a file diff");
         expect(resolveFileDiffPath(rendered.files[0]!)).toBe("file with spaces.ts");
         const file = rendered.files[0]!;
@@ -75,6 +80,7 @@ describe("toolCallDiff", () => {
         },
       ]);
     }
+
     expect(toolCallDiff({ fileName: "a.ts", oldStr: "before", newStr: "" })).toEqual({
       patch: undefined,
       content: [
@@ -90,11 +96,13 @@ describe("toolCallDiff", () => {
 
   it("removes transport truncation markers before converting file contents", () => {
     const suffix = "\n… output truncated for transport";
+
     const diff = toolCallDiff({
       fileName: "a.ts",
       diffStr: `first\nsecond${suffix}`,
       changes: [{ operation: "add", path: "a.ts" }],
     });
+
     expect(diff.truncated).toBe(true);
     expect(diff.patch).not.toContain("output truncated");
     expect(getRenderablePatch(diff.patch)?.kind).toBe("files");
@@ -106,11 +114,15 @@ describe("toolCallDiff", () => {
 
   it("names files under the workspace relative to it in headers only", () => {
     const root = "/Users/me/project";
+
     const paths = (patch: string | undefined) => {
       const rendered = getRenderablePatch(patch);
+
       if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+
       return rendered.files.map((file) => resolveFileDiffPath(file));
     };
+
     // Claude's Edit: absolute headers; hunk lines that look like headers keep the root.
     const claude = `--- ${root}/docs/plan.md\n+++ ${root}/docs/plan.md\n@@ -2 +2 @@\n-- ${root}/x\n++ ${root}/y\n`;
     const { patch } = toolCallDiff({ fileName: `${root}/docs/plan.md`, diffStr: claude }, root);
@@ -124,6 +136,7 @@ describe("toolCallDiff", () => {
     expect(paths(toolCallDiff({ fileName: "/elsewhere/b.ts", diffStr: hunk }, root).patch)).toEqual(
       ["/elsewhere/b.ts"],
     );
+
     // A relative path, and on POSIX a backslash that is part of a name, keep theirs.
     for (const [fileName, workspace] of [
       ["repo/src/a.ts", "/repo"],
@@ -132,11 +145,14 @@ describe("toolCallDiff", () => {
       const diffStr = `--- ${fileName}\n+++ ${fileName}\n${hunk}`;
       expect(toolCallDiff({ fileName, diffStr }, workspace).patch).toBe(diffStr);
     }
+
     const backslash = toolCallDiff(
       { fileName: "/repo/back\\slash/a.ts", diffStr: hunk },
       "/repo/back\\slash",
     ).patch;
+
     expect(paths(backslash)).toEqual(["a.ts"]);
+
     // Each file of a multi-file patch; a path that merely contains the root keeps it.
     const twoFiles = [
       `diff --git a/${root}/a.ts b/${root}/a.ts`,
@@ -148,6 +164,7 @@ describe("toolCallDiff", () => {
       `+++ b/backup${root}/b.ts`,
       hunk,
     ].join("\n");
+
     expect(
       paths(toolCallDiff({ fileName: `${root}/a.ts`, diffStr: twoFiles }, root).patch),
     ).toEqual(["a.ts", `backup${root}/b.ts`]);
@@ -158,11 +175,13 @@ describe("toolCallDiff", () => {
     expect(
       paths(toolCallDiff({ fileName: `/backup ${root}/a.md`, diffStr: hunk }, root).patch),
     ).toEqual([`/backup ${root}/a.md`]);
+
     // Windows paths, which a quoted header escapes, compared without case.
     const windows = toolCallDiff(
       { fileName: "C:\\repo\\src\\a.ts", diffStr: hunk },
       "c:\\repo",
     ).patch;
+
     expect(paths(windows)).toEqual(["src\\a.ts"]);
   });
 
@@ -176,10 +195,12 @@ describe("toolCallDiff", () => {
         operation === "add" ? "+content" : "-content",
         "",
       ].join("\n");
+
       expect(
         toolCallDiff({ fileName: "a.ts", diffStr, changes: [{ operation, path: "a.ts" }] }).patch,
       ).toBe(diffStr);
     }
+
     for (const diffStr of [
       undefined,
       "",
@@ -187,7 +208,8 @@ describe("toolCallDiff", () => {
       "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b\n",
     ]) {
       expect(
-        toolCallDiff({ fileName: "a.ts", ...(diffStr === undefined ? {} : { diffStr }) }).patch,
+        toolCallDiff(diffStr === undefined ? { fileName: "a.ts" } : { fileName: "a.ts", diffStr })
+          .patch,
       ).toBe(diffStr);
     }
   });

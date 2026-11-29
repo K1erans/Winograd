@@ -21,6 +21,7 @@ export const ServerProviderUsageWindow = Schema.Struct({
   resetsAt: Schema.optional(IsoDateTime),
   windowDurationMins: Schema.optional(NonNegativeInt),
 });
+
 export type ServerProviderUsageWindow = typeof ServerProviderUsageWindow.Type;
 
 /** One kind of banked reset, such as Claude's weekly reset or its Fable-only reset. */
@@ -31,6 +32,7 @@ export const ServerProviderResetCreditOption = Schema.Struct({
   availableCount: NonNegativeInt,
   expiresAt: Schema.optional(IsoDateTime),
 });
+
 export type ServerProviderResetCreditOption = typeof ServerProviderResetCreditOption.Type;
 
 export const ServerProviderResetCredits = Schema.Struct({
@@ -41,6 +43,7 @@ export const ServerProviderResetCredits = Schema.Struct({
   /** Present when resets differ in what they refill; redeem one by its `creditId`. */
   options: Schema.optional(ForwardCompatibleArray(ServerProviderResetCreditOption)),
 });
+
 export type ServerProviderResetCredits = typeof ServerProviderResetCredits.Type;
 
 /** Clear bars for unavailable accounts; retain last good bars after a failed probe. */
@@ -64,12 +67,14 @@ export const ServerProviderUsageLimits = Schema.Struct({
     }),
   ),
 });
+
 export type ServerProviderUsageLimits = typeof ServerProviderUsageLimits.Type;
 
 /** Partial updates merge windows by id; omitted windows remain unchanged. */
 export const ProviderUsageLimitsUpdate = Schema.Struct({
   windows: Schema.Array(ServerProviderUsageWindow),
 });
+
 export type ProviderUsageLimitsUpdate = typeof ProviderUsageLimitsUpdate.Type;
 
 export const UsageLimitSourceAccount = Schema.Struct({
@@ -82,6 +87,7 @@ export const UsageLimitSourceAccount = Schema.Struct({
   models: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   usageLimits: ServerProviderUsageLimits,
 });
+
 export type UsageLimitSourceAccount = typeof UsageLimitSourceAccount.Type;
 
 export const HttpQuotaAccount = Schema.Struct({
@@ -119,9 +125,11 @@ export const UsageLimitSourceSnapshot = Schema.Struct({
   unreadProviders: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   error: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type UsageLimitSourceSnapshot = typeof UsageLimitSourceSnapshot.Type;
 
 export const UsageLimitSourceSnapshots = ForwardCompatibleArray(UsageLimitSourceSnapshot);
+
 export type UsageLimitSourceSnapshots = typeof UsageLimitSourceSnapshots.Type;
 
 export const UsageLimitSourceConsumeResetCreditInput = Schema.Struct({
@@ -129,6 +137,7 @@ export const UsageLimitSourceConsumeResetCreditInput = Schema.Struct({
   accountId: TrimmedNonEmptyString,
   creditId: TrimmedNonEmptyString,
 });
+
 export type UsageLimitSourceConsumeResetCreditInput =
   typeof UsageLimitSourceConsumeResetCreditInput.Type;
 
@@ -139,6 +148,7 @@ export const ProviderConsumeResetCreditInput = Schema.Union([
   }),
   UsageLimitSourceConsumeResetCreditInput,
 ]);
+
 export type ProviderConsumeResetCreditInput = typeof ProviderConsumeResetCreditInput.Type;
 
 export class UsageLimitSourceError extends Schema.TaggedError<UsageLimitSourceError>()(
@@ -156,12 +166,14 @@ export const ProviderConsumeResetCreditOutcome = Schema.Literals([
   "noCredit",
   "alreadyRedeemed",
 ]);
+
 export type ProviderConsumeResetCreditOutcome = typeof ProviderConsumeResetCreditOutcome.Type;
 
 export const ProviderConsumeResetCreditResult = Schema.Struct({
   outcome: ProviderConsumeResetCreditOutcome,
   warning: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type ProviderConsumeResetCreditResult = typeof ProviderConsumeResetCreditResult.Type;
 
 export const UsageLimitsReport = Schema.Struct({
@@ -183,4 +195,5 @@ export const UsageLimitsReport = Schema.Struct({
   ),
   notices: Schema.Array(Schema.String),
 });
+
 export type UsageLimitsReport = typeof UsageLimitsReport.Type;

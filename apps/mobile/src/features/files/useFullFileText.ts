@@ -7,6 +7,8 @@ import { useMemo } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { useAssetUrlState } from "../../state/assets";
+import { mediaFileResource } from "./workspaceFileAssetUrl";
+import { Predicate } from "effect";
 
 // Whole-file reads past this stay on the 1 MB RPC preview; a phone lays out every source row.
 export const MOBILE_FULL_FILE_MAX_BYTES = 8 * 1024 * 1024;
@@ -16,7 +18,9 @@ export const MOBILE_FULL_FILE_MAX_BYTES = 8 * 1024 * 1024;
  * the revision cannot see a same-size edit, so a reopened file downloads its text again.
  */
 const fullFileTextAtom = Atom.family((key: string) => {
+  // SAFETY: the family key is always JSON.stringify([uri, revision]) built in this module.
   const [uri] = JSON.parse(key) as [string, string];
+
   return connectionAtomRuntime
     .atom(
       HttpClient.get(uri).pipe(
@@ -25,6 +29,7 @@ const fullFileTextAtom = Atom.family((key: string) => {
           // The file can grow after the preview read; never buffer past the cap. React Native's
           // fetch buffers the whole body, so a response without a length is refused, not trusted.
           const length = Number(response.headers["content-length"] ?? Number.NaN);
+
           return Number.isFinite(length) && length <= MOBILE_FULL_FILE_MAX_BYTES
             ? response.text
             : Effect.succeed(null);
@@ -48,19 +53,23 @@ export function useFullFileText(input: {
   readonly revision: string;
 }): string | null {
   const { threadId, absolutePath } = input;
+
   // Workspace-file URLs serve only previewable types; an attachment download serves any file.
   const resource = useMemo<AssetResource | null>(
     () =>
       threadId === null || absolutePath === null
         ? null
-        : { _tag: "media-file", threadId, path: absolutePath, disposition: "attachment" },
+        : mediaFileResource({ threadId, path: absolutePath, disposition: "attachment" }),
     [threadId, absolutePath],
   );
+
   const assetUrl = useAssetUrlState(input.environmentId, resource, input.revision);
-  const uri = resource !== null && assetUrl._tag === "Success" ? assetUrl.url : null;
+  const uri = resource !== null && Predicate.isTagged(assetUrl, "Success") ? assetUrl.url : null;
+
   const result = useAtomValue(
     uri === null ? noFullFileTextAtom : fullFileTextAtom(JSON.stringify([uri, input.revision])),
   );
+
   // The caller keeps showing the 1 MB preview and its partial-file notice.
   return AsyncResult.isSuccess(result) ? result.value : null;
 }

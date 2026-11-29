@@ -101,7 +101,9 @@ const make = Effect.fn("FeedbackService.make")(function* (
     // Early, so a refused report shows no card; storing applies the rule again under the lock.
     yield* Store.allowedBy(agentFeedback.mode, input.userRequested, caller.source);
     const subject = resolveFeedbackSubject(input.subject, mcpToolNames());
+
     if (subject === undefined) return yield* new FeedbackSubjectError({});
+
     if (input.userRequested && caller.threadId === undefined) {
       return yield* new FeedbackApprovalError({});
     }
@@ -111,13 +113,16 @@ const make = Effect.fn("FeedbackService.make")(function* (
         ? undefined
         : ((yield* threads.getThreadShell(caller.threadId).pipe(Effect.mapError(storageError))) ??
           undefined);
+
     const project =
       thread === undefined
         ? undefined
         : Option.getOrUndefined(
             yield* projects.getById(thread.projectId).pipe(Effect.mapError(storageError)),
           );
+
     const repository = project?.repositoryIdentity ?? undefined;
+
     const sensitive = [
       caller.threadId ?? "",
       thread?.projectId ?? "",
@@ -136,6 +141,7 @@ const make = Effect.fn("FeedbackService.make")(function* (
         ? `${repository.owner}/${repository.name}`
         : "",
     ];
+
     const fields = {
       kind: input.kind,
       subject,
@@ -143,9 +149,11 @@ const make = Effect.fn("FeedbackService.make")(function* (
       actual: scrubFeedback(input.actual, sensitive),
       workaround: scrubFeedback(input.workaround, sensitive),
     };
+
     const id = yield* random.uuidV7();
     const runId = thread?.activeRunId ?? null;
     const providerList = yield* providers.getProviders;
+
     if (!input.userRequested) {
       return yield* store.store({
         id,
@@ -161,13 +169,16 @@ const make = Effect.fn("FeedbackService.make")(function* (
     }
 
     const threadId = caller.threadId!;
+
     const run =
       runId === null
         ? undefined
         : (yield* threads
             .getThreadRecords(threadId, ["runs"], { runIds: [runId] })
             .pipe(Effect.mapError(storageError))).runs.find((candidate) => candidate.id === runId);
+
     if (run === undefined || run.rootNodeId === null) return yield* new FeedbackApprovalError({});
+
     // Both traces are built now, so the card shows exactly what each choice sends.
     const traces = yield* Effect.gen(function* () {
       // Records cannot filter on started, so widen past the unstarted (queued) runs the last
@@ -175,19 +186,24 @@ const make = Effect.fn("FeedbackService.make")(function* (
       // started runs or the whole thread.
       const window = feedbackTraceWindow(input.turns);
       let limit = window;
+
       let runs = (yield* threads.getThreadRecords(threadId, ["runs"], { latestRunLimit: limit }))
         .runs;
+
       while (runs.length === limit) {
         const unstarted = runs.filter((candidate) => candidate.startedAt === null).length;
+
         if (runs.length - unstarted >= window) break;
         limit = window + unstarted;
         runs = (yield* threads.getThreadRecords(threadId, ["runs"], { latestRunLimit: limit }))
           .runs;
       }
+
       const { turnItems } = yield* threads.getThreadRecords(threadId, ["turnItems"], {
         turnItemRunIds: runs.map((candidate) => candidate.id),
         turnItemTypes: FEEDBACK_TRACE_ITEM_TYPES,
       });
+
       const build = (withText: boolean) =>
         buildFeedbackTrace({
           runs,
@@ -201,8 +217,10 @@ const make = Effect.fn("FeedbackService.make")(function* (
               ?.driver,
           submittingRunId: run.id,
         });
+
       return { outline: build(false), conversation: build(true) };
     }).pipe(Effect.mapError(storageError));
+
     yield* store.showCard({
       reportId: id,
       threadId,
@@ -211,6 +229,7 @@ const make = Effect.fn("FeedbackService.make")(function* (
       preview: { ...fields, trace: traces.outline },
       conversationTrace: traces.conversation.textTurns > 0 ? traces.conversation : null,
     });
+
     return { status: "awaiting_approval", note: FEEDBACK_AWAITING_APPROVAL_NOTE } as const;
   });
 

@@ -11,17 +11,21 @@ describe("observeSelectionActions", () => {
     "double-click with immediateMultiClick=$immediateMultiClick",
     ({ immediateMultiClick, nextFrame, afterInterval }) => {
       using stack = new DisposableStack();
+
       const element = stack.adopt(document.body.appendChild(document.createElement("div")), (e) =>
         e.remove(),
       );
+
       stack.use(fakeTimers());
       const onSelection = vi.fn();
+
       const actions = observeSelectionActions({
         element,
         immediateMultiClick,
         onSelection,
         onDismiss: () => {},
       });
+
       stack.defer(() => actions.dispose());
 
       element.dispatchEvent(

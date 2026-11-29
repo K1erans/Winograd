@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 
 type Subscription = { remove(): void };
+
 type RecordingDestination = "local" | "environment";
 
 export interface VoiceRecordingInput {
@@ -55,11 +56,13 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
 
   const track = <T>(promise: Promise<T>): Promise<T> => {
     pending = Promise.allSettled([pending, promise]).then(() => undefined);
+
     return promise;
   };
 
   const release = () => {
     const released = recorder;
+
     if (!released) return;
     abandonInputSelection?.();
     recorder = null;
@@ -71,6 +74,7 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
         retiredUri = released.uri;
         retired = null;
       }
+
       released.release();
     });
   };
@@ -78,45 +82,58 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
   return {
     get uri() {
       if (recorder) return recorder.uri;
+
       return retired ? retired.uri : retiredUri;
     },
     prepareToRecordAsync(signal) {
       const next = input.getDestination();
+
       if (next !== destination) release();
+
       if (!recorder) {
         recorder = input.create(next);
         destination = next;
         subscription = recorder.addListener("recordingStatusUpdate", input.onStatus);
       }
+
       const prepared = recorder;
+
       return track(
         prepared.prepareToRecordAsync().then(async () => {
           if (signal) throwIfVoiceTranscriptionAborted(signal);
+
           if (!input.selectInput) return;
           let selected: VoiceRecordingInput | null;
+
           try {
             selected = input.selectInput(prepared.getAvailableInputs());
           } catch {
             return;
           }
+
           if (!selected) return;
           const uid = selected.uid;
           // Expo never settles a canceled coroutine function's promise, so stop waiting on abort.
           const abandoned = Promise.withResolvers<void>();
+
           const abandon = () => {
             prepared.cancelInputSelection?.();
             abandoned.resolve();
           };
+
           signal?.addEventListener("abort", abandon, { once: true });
           abandonInputSelection = abandon;
+
           try {
             await Promise.race([
               new Promise<void>((resolve) => resolve(prepared.setInput(uid))).catch(() => {}),
               abandoned.promise,
             ]);
+
             if (signal) throwIfVoiceTranscriptionAborted(signal);
           } finally {
             signal?.removeEventListener("abort", abandon);
+
             if (abandonInputSelection === abandon) abandonInputSelection = null;
           }
         }),

@@ -14,24 +14,30 @@ import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import { m } from "../i18n/messages";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
+import { Predicate } from "effect";
 
 export function discardComposerDraft(target: ComposerThreadTarget): void {
   const store = useComposerDraftStore.getState();
   const key = resolveComposerDraftKey(store, target);
   const draft = key === null ? undefined : store.draftsByThreadKey[key];
+
   if (key === null) return;
   const session = store.draftThreadsByThreadKey[key];
+
   if (!draft && !session) return;
+
   const logicalProjectKeys = Object.entries(store.logicalProjectDraftThreadKeyByLogicalProjectKey)
     .filter(([, draftKey]) => draftKey === key)
     .map(([logicalProjectKey]) => logicalProjectKey);
-  const discardsSession = typeof target === "string";
+
+  const discardsSession = Predicate.isString(target);
 
   const claim = ThreadUndo.begin("discard", key);
   // The composer may key attachments by the target or by its resolved draft id; a late
   // compression under either would recreate the draft.
   cancelPreparingComposerImages(composerTargetKey(target));
   cancelPreparingComposerImages(key);
+
   if (discardsSession) {
     store.clearDraftThread(target);
   } else {
@@ -41,6 +47,7 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
   const releaseDiscardedDraft = () => {
     if (!draft) return;
     releaseDraftAttachments([...draft.images, ...draft.files]);
+
     // Draft-session removal already revoked these previews.
     if (!discardsSession) {
       for (const image of draft.images) {
@@ -55,17 +62,22 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
     failureTitle: m(msg("Failed to restore draft")),
     undo: async () => {
       const current = useComposerDraftStore.getState().draftsByThreadKey[key];
+
       if (current && composerDraftHasUserContent(current)) {
         releaseDiscardedDraft();
+
         return AsyncResult.failure(Cause.fail(new Error(m(msg("The draft has new content.")))));
       }
+
       useComposerDraftStore.setState((state) => {
         const logicalProjectDraftThreadKeyByLogicalProjectKey = {
           ...state.logicalProjectDraftThreadKeyByLogicalProjectKey,
         };
+
         for (const logicalProjectKey of logicalProjectKeys) {
           logicalProjectDraftThreadKeyByLogicalProjectKey[logicalProjectKey] ??= key;
         }
+
         return {
           draftsByThreadKey: draft
             ? {
@@ -88,6 +100,7 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
           logicalProjectDraftThreadKeyByLogicalProjectKey,
         };
       });
+
       return AsyncResult.success(undefined);
     },
     commit: releaseDiscardedDraft,

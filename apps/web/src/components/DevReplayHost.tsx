@@ -18,6 +18,7 @@ import { buildThreadRouteParams, resolveThreadRouteTarget } from "../threadRoute
 import { Button } from "./ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "./ui/dialog";
 import { toastManager } from "./ui/toast";
+import { Predicate } from "effect";
 
 // Dev servers register this free ACP agent; see ProviderInstanceRegistryHydration.ts.
 const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
@@ -40,26 +41,32 @@ export function DevReplayHost() {
   const replayProvider = providers.find(
     (provider) => provider.instanceId === DEV_REPLAY_INSTANCE_ID && provider.enabled,
   );
+
   const scenarios = replayProvider?.models ?? [];
   const environmentProjects = projects.filter((project) => project.environmentId === environmentId);
+
   const project =
     environmentProjects.find((candidate) => candidate.id === routeThread?.projectId) ??
     environmentProjects[0];
 
   const replay = async (scenario?: string): Promise<ThreadId> => {
     const model = scenario ?? scenarios[0]?.slug;
+
     if (environmentId === null || project === undefined || model === undefined) {
       throw new Error(
         gt("Replay needs a dev server with a project and the Replay (dev) provider."),
       );
     }
+
     if (!scenarios.some((candidate) => candidate.slug === model)) {
       throw new Error(gt('Unknown replay scenario "{model}".', { model }));
     }
+
     const threadId = newThreadId();
     const modelSelection = { instanceId: DEV_REPLAY_INSTANCE_ID, model };
     const title = `Replay: ${model}`;
     const createdAt = new Date().toISOString();
+
     const result = await startTurn({
       environmentId,
       input: {
@@ -83,11 +90,13 @@ export function DevReplayHost() {
         createdAt,
       },
     });
-    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+
+    if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
     await navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
     });
+
     return threadId;
   };
 
@@ -100,14 +109,18 @@ export function DevReplayHost() {
       replayScenarios: () => listScenarios(),
       replay: (scenario) => replayFromConsole(scenario),
     };
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.repeat) return;
+
       if (event.ctrlKey && event.altKey && event.shiftKey && event.code === "KeyR") {
         event.preventDefault();
         setOpen((current) => !current);
       }
     };
+
     window.addEventListener("keydown", onKeyDown);
+
     return () => {
       delete window.t3dev;
       window.removeEventListener("keydown", onKeyDown);
@@ -116,11 +129,11 @@ export function DevReplayHost() {
 
   const start = (scenario: string) => {
     setOpen(false);
-    replay(scenario).catch((error: unknown) =>
+    replay(scenario).catch((cause: unknown) =>
       toastManager.add({
         type: "error",
         title: gt("Replay failed"),
-        description: thrownErrorMessage(error, m) ?? String(error),
+        description: thrownErrorMessage(cause, m) ?? String(cause),
       }),
     );
   };

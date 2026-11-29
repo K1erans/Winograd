@@ -16,27 +16,44 @@ const repositoryDetail = (error: BitbucketApi.BitbucketApiError, fallback: strin
   isRepositoryLocatorError(error) ? error.detail : fallback;
 
 function toChangeRequest(summary: NormalizedBitbucketPullRequestRecord): ChangeRequest {
-  return {
+  let changeRequest: ChangeRequest = {
     provider: SourceControlProviderKind.make("bitbucket"),
     number: summary.number,
     title: summary.title,
     url: summary.url,
     baseRefName: summary.baseRefName,
     headRefName: summary.headRefName,
-    ...(summary.headSha !== undefined ? { headSha: summary.headSha } : {}),
     state: summary.state,
-    ...(summary.isDraft === true ? { isDraft: true } : {}),
     updatedAt: summary.updatedAt ?? Option.none(),
-    ...(summary.isCrossRepository !== undefined
-      ? { isCrossRepository: summary.isCrossRepository }
-      : {}),
-    ...(summary.headRepositoryNameWithOwner !== undefined
-      ? { headRepositoryNameWithOwner: summary.headRepositoryNameWithOwner }
-      : {}),
-    ...(summary.headRepositoryOwnerLogin !== undefined
-      ? { headRepositoryOwnerLogin: summary.headRepositoryOwnerLogin }
-      : {}),
   };
+
+  if (summary.headSha !== undefined) {
+    changeRequest = { ...changeRequest, headSha: summary.headSha };
+  }
+
+  if (summary.isDraft === true) {
+    changeRequest = { ...changeRequest, isDraft: true };
+  }
+
+  if (summary.isCrossRepository !== undefined) {
+    changeRequest = { ...changeRequest, isCrossRepository: summary.isCrossRepository };
+  }
+
+  if (summary.headRepositoryNameWithOwner !== undefined) {
+    changeRequest = {
+      ...changeRequest,
+      headRepositoryNameWithOwner: summary.headRepositoryNameWithOwner,
+    };
+  }
+
+  if (summary.headRepositoryOwnerLogin !== undefined) {
+    changeRequest = {
+      ...changeRequest,
+      headRepositoryOwnerLogin: summary.headRepositoryOwnerLogin,
+    };
+  }
+
+  return changeRequest;
 }
 
 export const make = Effect.gen(function* () {
@@ -47,31 +64,41 @@ export const make = Effect.gen(function* () {
     listChangeRequests: Effect.fn("BitbucketSourceControlProvider.listChangeRequests")(
       function (input) {
         const source = SourceControlProvider.sourceControlRefFromInput(input);
-        return bitbucket
-          .listPullRequests({
-            cwd: input.cwd,
-            ...(input.context ? { context: input.context } : {}),
-            headSelector: input.headSelector,
-            ...(source ? { source } : {}),
-            state: input.state,
-            ...(input.limit !== undefined ? { limit: input.limit } : {}),
-          })
-          .pipe(
-            Effect.map((items) => items.map(toChangeRequest)),
-            Effect.mapError(
-              (error) =>
-                new SourceControlProviderError({
-                  provider: SourceControlProviderKind.make("bitbucket"),
-                  operation: "listChangeRequests",
-                  cwd: input.cwd,
-                  reference: SourceControlProvider.transportSafeSourceControlErrorValue(
-                    input.headSelector,
-                  ),
-                  detail: "Failed to list change requests.",
-                  cause: error,
-                }),
-            ),
-          );
+
+        let request: Parameters<typeof bitbucket.listPullRequests>[0] = {
+          cwd: input.cwd,
+          headSelector: input.headSelector,
+          state: input.state,
+        };
+
+        if (input.context) {
+          request = { ...request, context: input.context };
+        }
+
+        if (source) {
+          request = { ...request, source };
+        }
+
+        if (input.limit !== undefined) {
+          request = { ...request, limit: input.limit };
+        }
+
+        return bitbucket.listPullRequests(request).pipe(
+          Effect.map((items) => items.map(toChangeRequest)),
+          Effect.mapError(
+            (error) =>
+              new SourceControlProviderError({
+                provider: SourceControlProviderKind.make("bitbucket"),
+                operation: "listChangeRequests",
+                cwd: input.cwd,
+                reference: SourceControlProvider.transportSafeSourceControlErrorValue(
+                  input.headSelector,
+                ),
+                detail: "Failed to list change requests.",
+                cause: error,
+              }),
+          ),
+        );
       },
     ),
     getChangeRequest: Effect.fn("BitbucketSourceControlProvider.getChangeRequest")(
@@ -97,32 +124,42 @@ export const make = Effect.gen(function* () {
     createChangeRequest: Effect.fn("BitbucketSourceControlProvider.createChangeRequest")(
       function (input) {
         const source = SourceControlProvider.sourceControlRefFromInput(input);
-        return bitbucket
-          .createPullRequest({
-            cwd: input.cwd,
-            ...(input.context ? { context: input.context } : {}),
-            baseBranch: input.baseRefName,
-            headSelector: input.headSelector,
-            ...(source ? { source } : {}),
-            ...(input.target ? { target: input.target } : {}),
-            title: input.title,
-            bodyFile: input.bodyFile,
-          })
-          .pipe(
-            Effect.mapError(
-              (error) =>
-                new SourceControlProviderError({
-                  provider: SourceControlProviderKind.make("bitbucket"),
-                  operation: "createChangeRequest",
-                  cwd: input.cwd,
-                  reference: SourceControlProvider.transportSafeSourceControlErrorValue(
-                    input.headSelector,
-                  ),
-                  detail: "Failed to create change request.",
-                  cause: error,
-                }),
-            ),
-          );
+
+        let request: Parameters<typeof bitbucket.createPullRequest>[0] = {
+          cwd: input.cwd,
+          baseBranch: input.baseRefName,
+          headSelector: input.headSelector,
+          title: input.title,
+          bodyFile: input.bodyFile,
+        };
+
+        if (input.context) {
+          request = { ...request, context: input.context };
+        }
+
+        if (source) {
+          request = { ...request, source };
+        }
+
+        if (input.target) {
+          request = { ...request, target: input.target };
+        }
+
+        return bitbucket.createPullRequest(request).pipe(
+          Effect.mapError(
+            (error) =>
+              new SourceControlProviderError({
+                provider: SourceControlProviderKind.make("bitbucket"),
+                operation: "createChangeRequest",
+                cwd: input.cwd,
+                reference: SourceControlProvider.transportSafeSourceControlErrorValue(
+                  input.headSelector,
+                ),
+                detail: "Failed to create change request.",
+                cause: error,
+              }),
+          ),
+        );
       },
     ),
     getRepositoryCloneUrls: Effect.fn("BitbucketSourceControlProvider.getRepositoryCloneUrls")(
@@ -166,10 +203,9 @@ export const make = Effect.gen(function* () {
     getDefaultBranch: Effect.fn("BitbucketSourceControlProvider.getDefaultBranch")(
       function (input) {
         return bitbucket
-          .getDefaultBranch({
-            cwd: input.cwd,
-            ...(input.context ? { context: input.context } : {}),
-          })
+          .getDefaultBranch(
+            input.context ? { cwd: input.cwd, context: input.context } : { cwd: input.cwd },
+          )
           .pipe(
             Effect.mapError(
               (error) =>
@@ -186,28 +222,34 @@ export const make = Effect.gen(function* () {
     ),
     checkoutChangeRequest: Effect.fn("BitbucketSourceControlProvider.checkoutChangeRequest")(
       function (input) {
-        return bitbucket
-          .checkoutPullRequest({
-            cwd: input.cwd,
-            ...(input.context ? { context: input.context } : {}),
-            reference: input.reference,
-            ...(input.force !== undefined ? { force: input.force } : {}),
-          })
-          .pipe(
-            Effect.mapError(
-              (error) =>
-                new SourceControlProviderError({
-                  provider: SourceControlProviderKind.make("bitbucket"),
-                  operation: "checkoutChangeRequest",
-                  cwd: input.cwd,
-                  reference: SourceControlProvider.transportSafeSourceControlErrorValue(
-                    input.reference,
-                  ),
-                  detail: "Failed to check out change request.",
-                  cause: error,
-                }),
-            ),
-          );
+        let request: Parameters<typeof bitbucket.checkoutPullRequest>[0] = {
+          cwd: input.cwd,
+          reference: input.reference,
+        };
+
+        if (input.context) {
+          request = { ...request, context: input.context };
+        }
+
+        if (input.force !== undefined) {
+          request = { ...request, force: input.force };
+        }
+
+        return bitbucket.checkoutPullRequest(request).pipe(
+          Effect.mapError(
+            (error) =>
+              new SourceControlProviderError({
+                provider: SourceControlProviderKind.make("bitbucket"),
+                operation: "checkoutChangeRequest",
+                cwd: input.cwd,
+                reference: SourceControlProvider.transportSafeSourceControlErrorValue(
+                  input.reference,
+                ),
+                detail: "Failed to check out change request.",
+                cause: error,
+              }),
+          ),
+        );
       },
     ),
   });

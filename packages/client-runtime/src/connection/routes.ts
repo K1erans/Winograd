@@ -15,6 +15,9 @@ import {
 import { BearerConnectionTarget, type ConnectionTarget } from "./model.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
+import { Match, Predicate } from "effect";
+
+type BearerProfileFields = ConstructorParameters<typeof BearerConnectionProfile>[0];
 
 export type ConnectionRouteKind =
   | "relay"
@@ -28,15 +31,12 @@ export type ConnectionRouteKind =
 export const RELAY_ROUTE_ID = "relay";
 
 export function connectionRouteId(target: ConnectionTarget): string {
-  switch (target._tag) {
-    case "PrimaryConnectionTarget":
-      return "primary";
-    case "RelayConnectionTarget":
-      return RELAY_ROUTE_ID;
-    case "BearerConnectionTarget":
-    case "SshConnectionTarget":
-      return target.connectionId;
-  }
+  return Match.value(target).pipe(
+    Match.tag("PrimaryConnectionTarget", () => "primary"),
+    Match.tag("RelayConnectionTarget", () => RELAY_ROUTE_ID),
+    Match.tag("BearerConnectionTarget", "SshConnectionTarget", (target) => target.connectionId),
+    Match.exhaustive,
+  );
 }
 
 export function connectionRoutes(entry: ConnectionCatalogEntry): ReadonlyArray<ConnectionRoute> {
@@ -48,16 +48,16 @@ export function entryWithRoutes(
   routes: ReadonlyArray<ConnectionRoute>,
 ): ConnectionCatalogEntry {
   const [first, ...rest] = routes;
+
   if (first === undefined) {
     throw new Error("A saved environment needs at least one route.");
   }
+
   const { alternateRoutes: _previous, ...base } = entry;
-  return {
-    ...base,
-    target: first.target,
-    profile: first.profile,
-    ...(rest.length === 0 ? {} : { alternateRoutes: rest }),
-  };
+
+  return rest.length === 0
+    ? { ...base, target: first.target, profile: first.profile }
+    : { ...base, target: first.target, profile: first.profile, alternateRoutes: rest };
 }
 
 export function routeEntry(
@@ -68,14 +68,17 @@ export function routeEntry(
 }
 
 export function routeHttpBaseUrl(route: ConnectionRoute): string | null {
-  if (route.target._tag === "PrimaryConnectionTarget") return route.target.httpBaseUrl;
+  if (Predicate.isTagged(route.target, "PrimaryConnectionTarget")) return route.target.httpBaseUrl;
   const profile = Option.getOrNull(route.profile);
+
   return profile?._tag === "BearerConnectionProfile" ? profile.httpBaseUrl : null;
 }
 
 function routeHostname(route: ConnectionRoute): string | null {
   const httpBaseUrl = routeHttpBaseUrl(route);
+
   if (httpBaseUrl === null) return null;
+
   try {
     return new URL(httpBaseUrl).hostname;
   } catch {
@@ -85,28 +88,32 @@ function routeHostname(route: ConnectionRoute): string | null {
 
 function directAddressKind(hostname: string, tailscale = false) {
   if (isLocalLoopbackHost(hostname)) return "loopback";
+
   if (tailscale || isTailnetHost(hostname)) return "tailnet";
+
   if (isSharedAddressSpaceHost(hostname)) return "vpn";
+
   return isPrivateNetworkHost(hostname) ? "lan" : "public";
 }
 
 export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind {
-  switch (route.target._tag) {
-    case "RelayConnectionTarget":
-      return "relay";
-    case "SshConnectionTarget":
-      return "ssh";
-    case "PrimaryConnectionTarget":
-    case "BearerConnectionTarget": {
+  return Match.value(route.target).pipe(
+    Match.withReturnType<ConnectionRouteKind>(),
+    Match.tag("RelayConnectionTarget", () => "relay"),
+    Match.tag("SshConnectionTarget", () => "ssh"),
+    Match.tag("PrimaryConnectionTarget", "BearerConnectionTarget", () => {
       const hostname = routeHostname(route);
+
       if (hostname === null) return "public";
       const profile = Option.getOrNull(route.profile);
+
       return directAddressKind(
         hostname,
         profile?._tag === "BearerConnectionProfile" && profile.network === "tailscale",
       );
-    }
-  }
+    }),
+    Match.exhaustive,
+  );
 }
 
 /**
@@ -117,6 +124,7 @@ export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind
  */
 export function routeKeepsItsHost(route: ConnectionRoute): boolean {
   if (routeHttpBaseUrl(route)?.startsWith("https:") === true) return true;
+
   return connectionRouteKind(route) === "loopback";
 }
 
@@ -124,6 +132,7 @@ export function routeKeepsItsHost(route: ConnectionRoute): boolean {
 export function isNearbyAddress(httpBaseUrl: string): boolean {
   try {
     const kind = directAddressKind(new URL(httpBaseUrl).hostname);
+
     return kind === "loopback" || kind === "lan";
   } catch {
     return false;
@@ -147,10 +156,13 @@ export function insertRoute(
 ): ReadonlyArray<ConnectionRoute> {
   const kind = connectionRouteKind(route);
   const rank = ROUTE_KIND_RANK[kind];
+
   const index = routes.findIndex((existing) => {
     const existingKind = connectionRouteKind(existing);
+
     return ROUTE_KIND_RANK[existingKind] > rank || (aheadOfSameKind && existingKind === kind);
   });
+
   return index === -1
     ? [...routes, route]
     : [...routes.slice(0, index), route, ...routes.slice(index)];
@@ -161,6 +173,7 @@ export function upsertRoute(
   route: ConnectionRoute,
 ): ReadonlyArray<ConnectionRoute> {
   const id = connectionRouteId(route.target);
+
   return routes.some((existing) => connectionRouteId(existing.target) === id)
     ? routes.map((existing) => (connectionRouteId(existing.target) === id ? route : existing))
     : // A route paired at a new address, such as localhost beside a saved
@@ -173,11 +186,13 @@ export function findRouteToSameAddress(
   route: ConnectionRoute,
 ): ConnectionRoute | undefined {
   const key = routeAddressKey(route);
+
   return key === null ? undefined : routes.find((existing) => routeAddressKey(existing) === key);
 }
 
 function routeAddressKey(route: ConnectionRoute): string | null {
   const profile = Option.getOrNull(route.profile);
+
   switch (profile?._tag) {
     case "BearerConnectionProfile":
       return `bearer:${profile.httpBaseUrl.replace(/\/+$/, "")}`;
@@ -209,10 +224,12 @@ export function connectionRouteLabel(route: ConnectionRoute): string {
       return "VPN";
     case "ssh": {
       const profile = Option.getOrNull(route.profile);
+
       return profile?._tag === "SshConnectionProfile"
         ? `SSH ${profile.target.username ? `${profile.target.username}@` : ""}${profile.target.hostname}`
         : "SSH";
     }
+
     case "public":
       return routeHostname(route) ?? msg("Remote link");
   }
@@ -234,22 +251,26 @@ export function connectionRouteLabelText(
 }
 
 export function connectionRouteAddress(route: ConnectionRoute): string | null {
-  if (route.target._tag === "SshConnectionTarget") {
+  if (Predicate.isTagged(route.target, "SshConnectionTarget")) {
     const profile = Option.getOrNull(route.profile);
+
     return profile?._tag === "SshConnectionProfile" ? profile.target.alias : null;
   }
+
   return routeHttpBaseUrl(route);
 }
 
 /** Learned routes alone must not make relay environments manually retryable. */
 export const hasSavedBearerRoute = (entry: ConnectionCatalogEntry) =>
-  connectionRoutes(entry).some((r) => !isLearned(r) && r.target._tag === "BearerConnectionTarget");
+  connectionRoutes(entry).some(
+    (r) => !isLearned(r) && Predicate.isTagged(r.target, "BearerConnectionTarget"),
+  );
 
 export function hasRelayRoute(
   entry: Pick<ConnectionCatalogEntry, "target" | "alternateRoutes">,
 ): boolean {
   return [entry.target, ...(entry.alternateRoutes ?? []).map((route) => route.target)].some(
-    (target) => target._tag === "RelayConnectionTarget",
+    (target) => Predicate.isTagged(target, "RelayConnectionTarget"),
   );
 }
 
@@ -263,45 +284,64 @@ export function mergeLearnedRoutes(input: {
   const { entry } = input;
   const active = input.activeRoute.target;
   const saved = connectionRoutes(entry);
-  if (active._tag !== "RelayConnectionTarget" && active._tag !== "BearerConnectionTarget") {
+
+  if (
+    !Predicate.isTagged(active, "RelayConnectionTarget") &&
+    !Predicate.isTagged(active, "BearerConnectionTarget")
+  ) {
     return null;
   }
+
   const activeProfile = Option.getOrNull(input.activeRoute.profile);
+
   const authorization =
-    active._tag === "RelayConnectionTarget" ||
+    Predicate.isTagged(active, "RelayConnectionTarget") ||
     (activeProfile?._tag === "BearerConnectionProfile" &&
       activeProfile.authorization === "t3-connect")
       ? ("t3-connect" as const)
       : undefined;
+
   const sharedCredential =
-    authorization === undefined && active._tag === "BearerConnectionTarget"
+    authorization === undefined && Predicate.isTagged(active, "BearerConnectionTarget")
       ? credentialConnectionId(active.connectionId)
       : undefined;
+
   const reported = new Map<string, URL>();
   const tailscaleOrigins = new Set<string>();
+
   for (const endpoint of input.reported) {
     let url: URL;
+
     try {
       url = new URL(endpoint.httpBaseUrl);
     } catch {
       continue;
     }
+
     if (url.protocol !== "http:" && url.protocol !== "https:") continue;
+
     if (url.protocol === "http:" && !input.allowInsecure) continue;
+
     // A loopback address names whichever device opens it, never the server.
     if (isLocalLoopbackHost(url.hostname)) continue;
     reported.set(url.origin, url);
+
     if (endpoint.kind === "tailnet") tailscaleOrigins.add(url.origin);
   }
+
   const normalized = (url: string) => url.replace(/\/+$/, "");
+
   const known = new Set(
     saved.flatMap((route) => {
       const url = routeHttpBaseUrl(route);
+
       return url === null || isLearned(route) ? [] : [normalized(url)];
     }),
   );
+
   const kept = saved.flatMap((route): ReadonlyArray<ConnectionRoute> => {
     const url = routeHttpBaseUrl(route);
+
     if (!isLearned(route)) {
       return [
         url === null || !reported.has(normalized(url))
@@ -309,14 +349,20 @@ export function mergeLearnedRoutes(input: {
           : withNetwork(route, tailscaleOrigins.has(normalized(url))),
       ];
     }
+
     if (url === null || !reported.has(normalized(url)) || known.has(normalized(url))) return [];
+
     if (sendsTokenInClear(saved, route, tailscaleOrigins.has(normalized(url)))) return [];
     known.add(normalized(url));
+
     return [withNetwork(route, tailscaleOrigins.has(normalized(url)))];
   });
+
   let next: ReadonlyArray<ConnectionRoute> = kept;
+
   for (const url of reported.values()) {
     if (known.has(url.origin)) continue;
+
     if (
       url.protocol === "http:" &&
       sharedCredential !== undefined &&
@@ -325,12 +371,26 @@ export function mergeLearnedRoutes(input: {
     ) {
       continue;
     }
+
     const httpBaseUrl = `${url.origin}/`;
+
     const connectionId = learnedConnectionId(
       entry.target.environmentId,
       url.origin,
       sharedCredential,
     );
+
+    const fields: BearerProfileFields = {
+      connectionId,
+      environmentId: entry.target.environmentId,
+      label: entry.target.label,
+      httpBaseUrl,
+      wsBaseUrl: `${url.protocol === "https:" ? "wss:" : "ws:"}//${url.host}/`,
+      learned: true,
+    };
+
+    const authorized = authorization === undefined ? fields : { ...fields, authorization };
+
     next = insertRoute(next, {
       target: new BearerConnectionTarget({
         environmentId: entry.target.environmentId,
@@ -338,19 +398,15 @@ export function mergeLearnedRoutes(input: {
         connectionId,
       }),
       profile: Option.some(
-        new BearerConnectionProfile({
-          connectionId,
-          environmentId: entry.target.environmentId,
-          label: entry.target.label,
-          httpBaseUrl,
-          wsBaseUrl: `${url.protocol === "https:" ? "wss:" : "ws:"}//${url.host}/`,
-          learned: true,
-          ...(authorization === undefined ? {} : { authorization }),
-          ...(tailscaleOrigins.has(url.origin) ? { network: "tailscale" as const } : {}),
-        }),
+        new BearerConnectionProfile(
+          tailscaleOrigins.has(url.origin)
+            ? { ...authorized, network: "tailscale" as const }
+            : authorized,
+        ),
       ),
     });
   }
+
   const signature = (routes: ReadonlyArray<ConnectionRoute>) =>
     routes
       .map(
@@ -358,6 +414,7 @@ export function mergeLearnedRoutes(input: {
           `${connectionRouteId(route.target)} ${routeHttpBaseUrl(route) ?? ""} ${connectionRouteKind(route)}`,
       )
       .join("\n");
+
   return signature(saved) === signature(next) ? null : next;
 }
 
@@ -369,6 +426,7 @@ function tokenAllowsPlainHttp(
   credentialId: string,
 ): boolean {
   const credentialRoute = routes.find((route) => connectionRouteId(route.target) === credentialId);
+
   return (
     credentialRoute !== undefined &&
     routeHttpBaseUrl(credentialRoute)?.startsWith("http:") === true &&
@@ -388,13 +446,17 @@ export function sendsTokenInClear(
   tailscale?: boolean,
 ): boolean {
   const profile = Option.getOrNull(route.profile);
+
   if (profile?._tag !== "BearerConnectionProfile" || profile.authorization === "t3-connect") {
     return false;
   }
+
   if ((tailscale ?? profile.network === "tailscale") || !profile.httpBaseUrl.startsWith("http:")) {
     return false;
   }
+
   const credentialId = credentialConnectionId(connectionRouteId(route.target));
+
   return (
     credentialId !== connectionRouteId(route.target) && !tokenAllowsPlainHttp(routes, credentialId)
   );
@@ -403,6 +465,7 @@ export function sendsTokenInClear(
 /** Routes a connect may use: none sends a paired token over plain HTTP it wasn't paired over. */
 export function usableRoutes(entry: ConnectionCatalogEntry): ReadonlyArray<ConnectionRoute> {
   const routes = connectionRoutes(entry);
+
   return routes.filter((route) => !sendsTokenInClear(routes, route));
 }
 
@@ -413,21 +476,33 @@ export interface ReportedEndpoint {
 
 function withNetwork(route: ConnectionRoute, tailscale: boolean): ConnectionRoute {
   const profile = Option.getOrNull(route.profile);
+
   if (profile?._tag !== "BearerConnectionProfile") return route;
+
   if ((profile.network === "tailscale") === tailscale) return route;
+
+  const fields: BearerProfileFields = {
+    connectionId: profile.connectionId,
+    environmentId: profile.environmentId,
+    label: profile.label,
+    httpBaseUrl: profile.httpBaseUrl,
+    wsBaseUrl: profile.wsBaseUrl,
+  };
+
+  const withLearned =
+    profile.learned === undefined ? fields : { ...fields, learned: profile.learned };
+
+  const withAuthorization =
+    profile.authorization === undefined
+      ? withLearned
+      : { ...withLearned, authorization: profile.authorization };
+
   return {
     target: route.target,
     profile: Option.some(
-      new BearerConnectionProfile({
-        connectionId: profile.connectionId,
-        environmentId: profile.environmentId,
-        label: profile.label,
-        httpBaseUrl: profile.httpBaseUrl,
-        wsBaseUrl: profile.wsBaseUrl,
-        ...(profile.learned === undefined ? {} : { learned: profile.learned }),
-        ...(profile.authorization === undefined ? {} : { authorization: profile.authorization }),
-        ...(tailscale ? { network: "tailscale" as const } : {}),
-      }),
+      new BearerConnectionProfile(
+        tailscale ? { ...withAuthorization, network: "tailscale" as const } : withAuthorization,
+      ),
     ),
   };
 }
@@ -444,6 +519,7 @@ function learnedConnectionId(
 
 export function credentialConnectionId(connectionId: string): string {
   const at = connectionId.indexOf("@");
+
   return connectionId.startsWith("learned:") && at !== -1
     ? connectionId.slice(at + 1)
     : connectionId;
@@ -451,6 +527,7 @@ export function credentialConnectionId(connectionId: string): string {
 
 export function isLearned(route: ConnectionRoute): boolean {
   const profile = Option.getOrNull(route.profile);
+
   return profile?._tag === "BearerConnectionProfile" && profile.learned === true;
 }
 
@@ -465,14 +542,19 @@ export function routesAfterRemoving(
   removedId: string,
 ): ReadonlyArray<ConnectionRoute> {
   const removed = routes.find((route) => connectionRouteId(route.target) === removedId);
+
   if (removed === undefined) return routes;
+
   return routes.filter((route) => {
     if (route === removed) return false;
+
     if (!isLearned(route)) return true;
     const profile = Option.getOrNull(route.profile);
+
     if (profile?._tag === "BearerConnectionProfile" && profile.authorization === "t3-connect") {
-      return removed.target._tag !== "RelayConnectionTarget";
+      return !Predicate.isTagged(removed.target, "RelayConnectionTarget");
     }
+
     return credentialConnectionId(connectionRouteId(route.target)) !== removedId;
   });
 }
@@ -503,7 +585,9 @@ export function pendingRouteOrder(
 ): ReadonlyArray<string> | null {
   if (pending === null || pending.length !== savedIds.length) return null;
   const saved = new Set(savedIds);
+
   if (!pending.every((id) => saved.has(id))) return null;
+
   return pending.some((id, index) => id !== savedIds[index]) ? pending : null;
 }
 

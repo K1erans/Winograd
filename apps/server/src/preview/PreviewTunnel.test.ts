@@ -30,10 +30,12 @@ const listen = (onConnection: (socket: NodeNet.Socket) => void) =>
       () =>
         new Promise<{ server: NodeNet.Server; sockets: Set<NodeNet.Socket> }>((resolve) => {
           const sockets = new Set<NodeNet.Socket>();
+
           const server = NodeNet.createServer((socket) => {
             sockets.add(socket);
             onConnection(socket);
           });
+
           server.listen(0, "127.0.0.1", () => resolve({ server, sockets }));
         }),
     ),
@@ -45,7 +47,14 @@ const listen = (onConnection: (socket: NodeNet.Socket) => void) =>
             server.close(() => resolve());
           }),
       ),
-  ).pipe(Effect.map(({ server }) => ({ port: (server.address() as NodeNet.AddressInfo).port })));
+  ).pipe(
+    Effect.map(({ server }) => {
+      // SAFETY: a server listening on a TCP host and port reports an AddressInfo, not a pipe name.
+      const { port } = server.address() as NodeNet.AddressInfo;
+
+      return { port };
+    }),
+  );
 
 /** Settings the route reads; `set` publishes a change as the real service does. */
 const makeSettings = Effect.fn(function* (
@@ -58,12 +67,16 @@ const makeSettings = Effect.fn(function* (
     ...DEFAULT_SERVER_SETTINGS,
     enablePreviewTunnel,
   });
+
   const changes = yield* PubSub.unbounded<ServerSettings>();
+
   const set = (patch: Partial<ServerSettings>) =>
     Ref.updateAndGet(current, (settings) => ({ ...settings, ...patch })).pipe(
       Effect.flatMap((settings) => PubSub.publish(changes, settings)),
     );
+
   let pendingChange = afterFirstRead;
+
   return {
     set,
     layer: Layer.mock(ServerSettingsService, {
@@ -72,6 +85,7 @@ const makeSettings = Effect.fn(function* (
         Effect.tap(() => {
           const change = pendingChange;
           pendingChange = undefined;
+
           return change ? set(change) : Effect.void;
         }),
       ),
@@ -88,6 +102,7 @@ const serveTunnel = (
 ) =>
   Effect.gen(function* () {
     const settingsLayer = settings ?? (yield* makeSettings()).layer;
+
     const services = yield* Layer.build(
       HttpRouter.serve(PreviewTunnel.routeLayer, { disableListenLog: true }).pipe(
         Layer.provideMerge(NodeHttpServer.layerTest),
@@ -114,9 +129,11 @@ const serveTunnel = (
         ),
       ),
     );
+
     const origin = new URL(
       HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address),
     );
+
     return { origin: `ws://${origin.host}`, port: Number(origin.port) };
   });
 
@@ -146,6 +163,7 @@ const refusal = (client: NodeWS.WebSocket) =>
 it.effect("pipes bytes both ways between the WebSocket and the loopback port", () =>
   Effect.gen(function* () {
     const upstreamReceived: number[] = [];
+
     const upstream = yield* listen((socket) => {
       socket.write(Uint8Array.of(0x10, 0x11));
       socket.on("data", (chunk) => {
@@ -153,6 +171,7 @@ it.effect("pipes bytes both ways between the WebSocket and the loopback port", (
         socket.write(Buffer.concat([Uint8Array.of(0xee), chunk]));
       });
     });
+
     const tunnel = yield* serveTunnel();
     const client = yield* openTunnel(`${tunnel.origin}/api/preview/tunnel?port=${upstream.port}`);
     const clientReceived: number[] = [];
@@ -160,7 +179,9 @@ it.effect("pipes bytes both ways between the WebSocket and the loopback port", (
     client.on("error", done.reject);
     client.on("message", (data: Buffer) => {
       clientReceived.push(...data);
+
       if (clientReceived.length === 2) client.send(Uint8Array.of(0x01, 0x02, 0x03));
+
       if (clientReceived.length === 6) done.resolve();
     });
     yield* Effect.promise(() => done.promise);
@@ -180,16 +201,20 @@ it.effect.each([
 ] as const)("refuses $case with 403 before dialling", ({ target, ticket, portRefused }) =>
   Effect.gen(function* () {
     let dialled = 0;
+
     const countDial = (socket: NodeNet.Socket) => {
       dialled++;
       socket.destroy();
     };
+
     const listed = yield* listen(countDial);
     const tunnel = yield* serveTunnel();
     const port = { listed: listed.port, self: tunnel.port }[target];
+
     const client = yield* openTunnel(
       `${tunnel.origin}/api/preview/tunnel?port=${port}&wsTicket=${ticket}`,
     );
+
     const response = yield* refusal(client);
     expect(response).toEqual({ status: 403, portRefused });
     expect(dialled).toBe(0);
@@ -203,11 +228,13 @@ it.effect("answers a port nothing listens on with 403, marked as about the port"
         new Promise<number>((resolve) => {
           const server = NodeNet.createServer();
           server.listen(0, "127.0.0.1", () => {
+            // SAFETY: a server listening on a TCP host and port reports an AddressInfo, not a pipe name.
             const { port } = server.address() as NodeNet.AddressInfo;
             server.close(() => resolve(port));
           });
         }),
     );
+
     const tunnel = yield* serveTunnel();
     const client = yield* openTunnel(`${tunnel.origin}/api/preview/tunnel?port=${closed}`);
     const response = yield* refusal(client);
@@ -243,13 +270,16 @@ it.effect.each([
 ])("refuses every tunnel with 403 when $case turns it off", ({ enabled, policy }) =>
   Effect.gen(function* () {
     let dialled = 0;
+
     const listed = yield* listen((socket) => {
       dialled++;
       socket.destroy();
     });
+
     const settings = yield* makeSettings(enabled, policy);
     const tunnel = yield* serveTunnel(Effect.never, settings.layer);
     const client = yield* openTunnel(`${tunnel.origin}/api/preview/tunnel?port=${listed.port}`);
+
     const status = yield* Effect.promise(
       () =>
         new Promise<{ status: number | undefined; disabled: boolean }>((resolve, reject) => {
@@ -264,6 +294,7 @@ it.effect.each([
           client.on("error", reject);
         }),
     );
+
     expect(status).toEqual({ status: 403, disabled: true });
     expect(dialled).toBe(0);
   }),

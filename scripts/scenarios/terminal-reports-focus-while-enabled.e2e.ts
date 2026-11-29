@@ -40,16 +40,20 @@ test(
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo", { "focus-probe.mjs": PROBE });
     const thread = await t3.thread({ project, title: "Focus", messages: ["hello"] });
+
     const read = (file: string) =>
       runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
+
           return yield* fs.readFileString(`${project}/${file}`);
         }).pipe(Effect.orElseSucceed(() => "")),
       );
+
     await t3.open(thread);
     await browser.evaluate(() => {
       localStorage.setItem("t3code:theme", "dark");
+
       return null;
     });
     await t3.open(thread);
@@ -65,6 +69,7 @@ test(
           await terminal.focus();
           await browser.keyboard.type(`echo ready > '${project}/shell-ready'`);
           await browser.keyboard.press("Enter");
+
           return read("shell-ready");
         },
         { timeout: 30_000 },

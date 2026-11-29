@@ -10,7 +10,9 @@ import { excerptLoader } from "./GuideExcerpt.logic";
 
 function parse(patch: string): FileDiffMetadata {
   const renderable = getRenderablePatch(patch, "guide-excerpt-test");
+
   if (renderable?.kind !== "files") throw new Error("Expected a parsed patch.");
+
   return renderable.files[0]!;
 }
 
@@ -18,6 +20,7 @@ it("expands an excerpt whose file has another hunk that changes its length", asy
   const original = Array.from({ length: 100 }, (_, index) => `line ${index + 1}`);
   const changed = original.map((line, index) => (index === 29 ? "line 30 changed" : line));
   changed.splice(80, 0, "later insertion");
+
   const file = parse(
     [
       "diff --git a/file.ts b/file.ts",
@@ -43,9 +46,11 @@ it("expands an excerpt whose file has another hunk that changes its length", asy
       "",
     ].join("\n"),
   );
+
   const excerpt = { path: "file.ts", side: "new", start: 30, end: 30, caption: "" } as const;
   const rows = excerptRows(fileDiffRows(file), excerpt);
   const excerptDiff = parse(rowsToPatch("file.ts", "file.ts", rows));
+
   const loadDiffFiles = createGitDiffFileContentsLoader(
     async () =>
       AsyncResult.success({
@@ -84,6 +89,7 @@ it("leaves a deleted file's excerpt without context expansion", () => {
       "",
     ].join("\n"),
   );
+
   const excerpt = { path: "file.ts", side: "old", start: 2, end: 2, caption: "" } as const;
   const rows = excerptRows(fileDiffRows(file), excerpt);
 

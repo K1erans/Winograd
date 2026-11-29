@@ -38,21 +38,27 @@ import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
+import { Predicate } from "effect";
 
 const EMPTY_PROJECT_ATOM = Atom.make<EnvironmentProject | null>(null).pipe(
   Atom.withLabel("mobile-project:empty"),
 );
+
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
   Atom.withLabel("mobile-thread-shell:empty"),
 );
+
 const EMPTY_SERVER_CONFIG_ATOM = Atom.make<ServerConfig | null>(null).pipe(
   Atom.withLabel("mobile-server-config:empty"),
 );
+
 const EMPTY_THREAD_ATOM = Atom.make<EnvironmentThread | null>(null).pipe(
   Atom.withLabel("mobile-thread:empty"),
 );
+
 /** Stands for the localized fallback title, resolved where the link renders. */
 const FALLBACK_THREAD_TITLE = Symbol("fallback-thread-title");
+
 type ThreadLinkTitle = string | typeof FALLBACK_THREAD_TITLE;
 
 const EMPTY_THREAD_LINK_TITLES_ATOM = Atom.make<ReadonlyMap<string, ThreadLinkTitle>>(
@@ -65,15 +71,19 @@ const threadKey = (ref: ScopedThreadRef) => JSON.stringify([ref.environmentId, r
 // Omitted and archived targets need only a metadata lookup, not their conversation history.
 const threadTitleAtom = Atom.family((key: string) => {
   const ref = scopeThreadRef(...decodeThreadKey(JSON.parse(key)));
+
   return Atom.make((get): ThreadLinkTitle | null => {
     const shell = get(environmentThreadShells.threadShellAtom(ref));
+
     if (shell !== null) return shell.title;
+
     const titles = get(
       orchestrationEnvironment.threadLinkMetadata({
         environmentId: ref.environmentId,
         input: { threadIds: [ref.threadId] },
       }),
     );
+
     return AsyncResult.isSuccess(titles)
       ? (titles.value[ref.threadId]?.title ?? (titles.waiting ? FALLBACK_THREAD_TITLE : null))
       : FALLBACK_THREAD_TITLE;
@@ -84,12 +94,16 @@ const decodeThreadKeys = Schema.decodeUnknownSync(Schema.Array(Schema.String));
 
 const threadLinkTitlesAtom = Atom.family((key: string) => {
   const refKeys = decodeThreadKeys(JSON.parse(key));
+
   return Atom.make((get) => {
     const titles = new Map<string, ThreadLinkTitle>();
+
     for (const refKey of refKeys) {
       const title = get(threadTitleAtom(refKey));
+
       if (title !== null) titles.set(refKey, title);
     }
+
     return titles;
   }).pipe(Atom.withLabel(`mobile-thread-link-titles:${key}`));
 });
@@ -107,8 +121,10 @@ const decodeThreadChipTargets = Schema.decodeUnknownSync(
 
 const threadProjectChipIconAtom = Atom.family((key: string) => {
   const ref = scopeThreadRef(...decodeThreadKey(JSON.parse(key)));
+
   return Atom.make((get): string | null => {
     const shell = get(environmentThreadShells.threadShellAtom(ref));
+
     const metadata =
       shell ??
       AsyncResult.getOrElse(
@@ -120,6 +136,7 @@ const threadProjectChipIconAtom = Atom.family((key: string) => {
         ),
         () => null,
       )?.[ref.threadId];
+
     const project = metadata?.projectId
       ? get(
           environmentProjects.projectAtom({
@@ -128,6 +145,7 @@ const threadProjectChipIconAtom = Atom.family((key: string) => {
           }),
         )
       : null;
+
     const icon = resolveProjectChipIcon(
       project,
       get(serverEnvironment.configValueAtom(ref.environmentId))?.scratchWorkspaceRoot,
@@ -142,29 +160,39 @@ const threadProjectChipIconAtom = Atom.family((key: string) => {
             )
           : null,
     );
+
     if (!icon) return null;
+
     if (icon.kind === "favicon") return icon.uri;
+
     return AsyncResult.getOrElse(get(projectGlyphImageAtom(projectGlyphKey(icon))), () => null);
   }).pipe(Atom.withLabel(`mobile-thread-project-chip-icon:${key}`));
 });
 
 const EMPTY_THREAD_CHIP_ICONS: ReadonlyMap<string, string> = new Map();
+
 const EMPTY_THREAD_CHIP_ICONS_ATOM = Atom.make(EMPTY_THREAD_CHIP_ICONS).pipe(
   Atom.withLabel("mobile-thread-chip-icons:empty"),
 );
 
 const threadChipIconsAtom = Atom.family((key: string) => {
   const targets = decodeThreadChipTargets(JSON.parse(key));
+
   return Atom.make((get) => {
     const icons = new Map<string, string>();
+
     for (const target of targets) {
       const link = target.link ? parseThreadLinkHref(target.href) : null;
+
       const ref =
         (link ? resolveThreadLink(get, link, target.environmentId) : null) ??
         scopeThreadRef(target.environmentId, target.threadId);
+
       const icon = get(threadProjectChipIconAtom(threadKey(ref)));
+
       if (icon) icons.set(target.href, icon);
     }
+
     return icons;
   }).pipe(Atom.withLabel(`mobile-thread-chip-icons:${key}`));
 });
@@ -175,19 +203,24 @@ export function waitForProject(
 ): Promise<EnvironmentProject | null> {
   const atom = environmentProjects.projectAtom(ref);
   const current = appAtomRegistry.get(atom);
+
   if (current !== null) return Promise.resolve(current);
+
   return new Promise((resolve) => {
     let unsubscribe: (() => void) | null = null;
+
     const timeout = setTimeout(() => {
       unsubscribe?.();
       resolve(null);
     }, timeoutMs);
+
     const finish = (project: EnvironmentProject | null) => {
       if (project === null) return;
       clearTimeout(timeout);
       unsubscribe?.();
       resolve(project);
     };
+
     unsubscribe = appAtomRegistry.subscribe(atom, finish);
     finish(appAtomRegistry.get(atom));
   });
@@ -250,22 +283,27 @@ export function useLiveThreadLinkLabels(
 ): string {
   const resolve = useMessages();
   const gt = useGT();
+
   const titles = useAtomValue(
     hasThreadLinks(markdown)
       ? threadLinkTitlesAtom(JSON.stringify(threadLinkRefs(markdown, environmentId).map(threadKey)))
       : EMPTY_THREAD_LINK_TITLES_ATOM,
   );
+
   return relabelThreadLinks(
     markdown,
     environmentId,
     (ref, label) => {
       const title = titles.get(threadKey(ref));
-      if (typeof title === "string") return title;
+
+      if (Predicate.isString(title)) return title;
       // A thread only the message's environment can reach keeps its written name.
       const machine = linked.get(ref.environmentId);
+
       if (machine !== undefined) {
         return label?.trim() || gt("Thread on {label}", { label: machine });
       }
+
       return title && resolve(msg("Thread", { $context: "fallback title of a linked thread" }));
     },
     resolve,
@@ -280,15 +318,19 @@ export function resolveThreadLink(
 ): ScopedThreadRef | null {
   const known = threadLinkCandidates(link, messageEnvironmentId).find((ref) => {
     if (read(environmentThreadShells.threadShellAtom(ref)) !== null) return true;
+
     const metadata = read(
       orchestrationEnvironment.threadLinkMetadata({
         environmentId: ref.environmentId,
         input: { threadIds: [ref.threadId] },
       }),
     );
+
     return AsyncResult.getOrElse(metadata, () => null)?.[ref.threadId] !== undefined;
   });
+
   if (known) return known;
+
   return link.environmentId === null
     ? guessThreadLinkRef(link, read(environmentThreadShells.threadRefsAtom))
     : scopeThreadRef(link.environmentId, link.threadId);
@@ -300,6 +342,7 @@ export function useThreadChipIcons(
   records?: ReadonlyArray<ComposerContextRecord>,
 ): ReadonlyMap<string, string> {
   const targets = threadChipTargets(environmentId, markdown, records);
+
   return useAtomValue(
     targets.length === 0
       ? EMPTY_THREAD_CHIP_ICONS_ATOM
@@ -320,6 +363,7 @@ export function useEnvironmentServerConfig(
 /** Whether the environment turned its preview tunnel off; false until its config loads. */
 export function useEnvironmentPreviewTunnelOff(environmentId: EnvironmentId | null): boolean {
   const config = useEnvironmentServerConfig(environmentId);
+
   return config !== null && !allowsPreviewTunnel(config);
 }
 

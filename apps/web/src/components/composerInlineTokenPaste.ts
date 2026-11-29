@@ -35,21 +35,29 @@ export function readPastedComposerClipboard(
   plainTextOnly = false,
 ) {
   const plain = readPastedPlainText(clipboardData);
+
   if (plainTextOnly || !plain) return { text: plain, context: null };
   const html = clipboardData.getData("text/html");
   const text = restorePastedMarkdownLinks(plain, html);
+
   const copied =
     decodeComposerContextFragment(clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME)) ??
     decodeComposerContextClipboardHtml(html);
+
   const threads = threadLinkContextReferences(text, copied?.records ?? [], threadTitle);
+
   const source =
     copied?.source ??
     (threads.records[0] ? { environmentId: threads.records[0].environmentId } : null);
+
   if (source === null) return { text, context: null };
+
   const pastedIds = new Set<string>(
     collectComposerContextReferences(threads.text).map((occurrence) => occurrence.contextId),
   );
+
   const records = new Map<string, ComposerContextRecord>();
+
   for (const record of [...(copied?.records ?? []), ...threads.records]) {
     if (
       record.kind === "preview-annotation" &&
@@ -59,13 +67,16 @@ export function readPastedComposerClipboard(
     ) {
       pastedIds.add(record.screenshotContextId);
     }
+
     records.set(record.contextId, record);
   }
+
   const context: ComposerContextClipboardFragment = {
     version: 1,
     source,
     records: [...records.values()].filter((record) => pastedIds.has(record.contextId)),
   };
+
   return { text, context };
 }
 
@@ -79,13 +90,18 @@ export function importPastedComposerText(
 ): string {
   const rewrittenIds =
     fragment && fragment.records.length > 0 ? importContextFragment?.(fragment) : null;
+
   if (!rewrittenIds || rewrittenIds.size === 0) return pastedText;
+
   const nextId = (contextId: string) => {
     const id = rewrittenIds.get(contextId);
+
     return id ? ComposerContextId.make(id) : undefined;
   };
+
   const text = replaceComposerContextReferences(pastedText, (occurrence) => {
     const contextId = nextId(occurrence.contextId);
+
     return contextId
       ? formatComposerContextReference({
           ...occurrence,
@@ -94,6 +110,7 @@ export function importPastedComposerText(
         })
       : occurrence.source;
   });
+
   // A thread the import refused, on a machine this agent cannot read, stays the link it was.
   return threadLinkContextReferences(text, fragment?.records ?? [], threadTitle, (record) =>
     nextId(record.contextId),

@@ -16,6 +16,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { FxSettings } from "../settings.ts";
 import { checkFxProviderStatus, readFxDefaultChoice } from "./status.ts";
+import { Predicate } from "effect";
 
 const encoder = new TextEncoder();
 const settings = Schema.decodeSync(FxSettings)({ enabled: true });
@@ -42,13 +43,23 @@ function processHandle(stdout: string, code: number, answered: Effect.Effect<voi
   });
 }
 
+interface FxStatusFields {
+  readonly model?: string;
+  readonly model_source?: string;
+  readonly auth_help?: string;
+  readonly modes?: ReadonlyArray<{ readonly id: string }>;
+}
+
 // `fx status --json` and `fx models --json` from fx 0.0.15, trimmed to the
 // fields T3 reads plus a few it ignores.
-const status = (auth: string, fields: Record<string, unknown> = {}) =>
+const status = (auth: string, fields: FxStatusFields = {}) =>
   JSON.stringify({ kind: "status", model: "default", auth, auth_refreshable: false, ...fields });
+
 const models = (ids: ReadonlyArray<string>) =>
   JSON.stringify({ kind: "models", count: ids.length, private_models_hidden: false, ids });
+
 const GATEWAY_MODELS = models(["anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5"]);
+
 const SIGNED_OUT_LISTING = JSON.stringify({
   kind: "models",
   error: "could not list models: AuthenticationRejected",
@@ -87,19 +98,24 @@ const check = (
       }),
     );
     const invoked: Array<Invocation> = [];
+
     const spawner = ChildProcessSpawner.make((command) => {
       const standard = ChildProcess.isStandardCommand(command) ? command : undefined;
       const args = standard?.args.join(" ") ?? "";
       const backendValue = standard?.options.env?.FX_PROVIDER;
+
       const backend =
-        typeof backendValue === "string" || backendValue === undefined
+        Predicate.isString(backendValue) || backendValue === undefined
           ? backendValue
           : Redacted.value(backendValue);
+
       invoked.push({ args, backend, cwd: standard?.options.cwd });
       const stdout = args === "--version" ? "fx 0.0.15\n" : outputs[`${backend ?? ""} ${args}`];
+
       return Effect.gen(function* () {
         if (args === "--version" && versionSpawned)
           yield* Deferred.succeed(versionSpawned, undefined);
+
         return processHandle(
           stdout ?? "",
           stdout === undefined ? 2 : 0,
@@ -107,10 +123,12 @@ const check = (
         );
       });
     });
+
     const draft = yield* checkFxProviderStatus(
       settings,
       profileInFxHome ? { HOME: home, FX_HOME: profile } : { HOME: home },
     ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
     return { draft, invoked };
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
@@ -142,6 +160,7 @@ describe("checkFxProviderStatus", () => {
   ] as const)("gives `fx --version` 10 s when it $label", (row) =>
     Effect.gen(function* () {
       const versionSpawned = yield* Deferred.make<void>();
+
       const fiber = yield* check(
         {
           " status --json": status("fx login"),
@@ -154,6 +173,7 @@ describe("checkFxProviderStatus", () => {
         row.versionDelay,
         versionSpawned,
       ).pipe(Effect.forkChild);
+
       yield* Deferred.await(versionSpawned);
       yield* TestClock.adjust("10 seconds");
       const { draft, invoked } = yield* Fiber.join(fiber);
@@ -183,6 +203,7 @@ describe("checkFxProviderStatus", () => {
         },
         ["local"],
       );
+
       // Never `fx acp`, which saves a session; signed-out backends list nothing.
       assert.deepEqual(invoked.map(({ backend, args }) => `${backend ?? ""} ${args}`).toSorted(), [
         " --version",
@@ -240,6 +261,7 @@ describe("checkFxProviderStatus", () => {
         undefined,
         true,
       );
+
       assert.deepEqual(
         draft.subProviders?.map((subProvider) => subProvider.name),
         ["Vercel AI Gateway", "Codex subscription", "Grok subscription", "local"],
@@ -257,6 +279,7 @@ describe("checkFxProviderStatus", () => {
         "codex models --json": models(["gpt-5.5"]),
         "grok status --json": status("missing"),
       });
+
       assert.equal(draft.status, "warning");
       assert.deepEqual(draft.auth, { status: "authenticated", label: "Codex subscription" });
       assert.equal(
@@ -277,6 +300,7 @@ describe("checkFxProviderStatus", () => {
         "codex models --json": models(["gpt-5.5"]),
         "grok status --json": status("missing"),
       });
+
       assert.deepEqual(unreadable.draft.auth, {
         status: "authenticated",
         label: "Codex subscription",
@@ -292,9 +316,11 @@ describe("checkFxProviderStatus", () => {
         "codex status --json": status("missing"),
         "grok status --json": status("missing"),
       };
+
       // fx 0.0.13 lists no modes and has no full-access mode.
       const withoutModes = yield* check({ ...backends, " status --json": status("fx login") });
       assert.deepEqual(withoutModes.draft.supportedRuntimeModes, ["approval-required", "auto"]);
+
       // fx 0.0.14+ lists the ACP session modes (src/core/output/output_contracts.zig).
       const withModes = yield* check({
         ...backends,
@@ -302,6 +328,7 @@ describe("checkFxProviderStatus", () => {
           modes: [{ id: "auto" }, { id: "ask" }, { id: "full-access" }],
         }),
       });
+
       assert.deepEqual(withModes.draft.supportedRuntimeModes, [
         "approval-required",
         "auto",
@@ -319,6 +346,7 @@ describe("checkFxProviderStatus", () => {
         "codex models --json": SIGNED_OUT_LISTING,
         "grok status --json": status("missing"),
       });
+
       assert.equal(signedOut.draft.status, "error");
       assert.equal(signedOut.draft.auth.status, "unauthenticated");
       assert.equal(signedOut.draft.message, "Run `fx login` to sign in.");
@@ -341,14 +369,15 @@ describe("checkFxProviderStatus", () => {
         "codex models --json": models(["gpt-5.5"]),
         "grok status --json": status("missing"),
       });
-      const reshaped = yield* check(outputs(JSON.stringify({ kind: "models", models: [] })));
-      assert.equal(reshaped.draft.status, "warning");
+
+      const missingIds = yield* check(outputs(JSON.stringify({ kind: "models", models: [] })));
+      assert.equal(missingIds.draft.status, "warning");
       assert.deepEqual(
-        reshaped.draft.models.map((model) => model.slug),
+        missingIds.draft.models.map((model) => model.slug),
         ["default", "codex:gpt-5.5"],
       );
       // The server keeps the gateway's earlier models, which can still run.
-      assert.deepEqual(reshaped.draft.subProviders?.[0], { name: "Vercel AI Gateway" });
+      assert.deepEqual(missingIds.draft.subProviders?.[0], { name: "Vercel AI Gateway" });
 
       const empty = yield* check(outputs(models([])));
       assert.equal(empty.draft.status, "ready");
@@ -374,13 +403,17 @@ describe("readFxDefaultChoice", () => {
       ([fields, expected]) =>
         Effect.gen(function* () {
           const cwds: Array<string | undefined> = [];
+
           const spawner = ChildProcessSpawner.make((command) => {
             if (ChildProcess.isStandardCommand(command)) cwds.push(command.options.cwd);
+
             return Effect.succeed(processHandle(status("fx login", fields), 0));
           });
+
           const choice = yield* readFxDefaultChoice(settings, {}, "/work/project").pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           );
+
           assert.deepEqual(choice, expected);
           assert.deepEqual(cwds, ["/work/project"]);
         }),

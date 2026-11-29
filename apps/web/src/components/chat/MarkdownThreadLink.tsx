@@ -40,15 +40,19 @@ export function MarkdownThreadLink(props: {
   const candidates = threadLinkCandidates(props.link, props.environmentId);
   const writtenRef = candidates[0]!;
   const written = useThreadShell(writtenRef);
+
   const saved = useEnvironmentIdentities().some(
     (environment) => environment.environmentId === writtenRef.environmentId,
   );
+
   const connected = useConnectedEnvironmentIds().includes(writtenRef.environmentId);
+
   // A thread on a machine this client is not connected to still reads through the one that links to it.
   const linkedLabel = useLinkedEnvironments(
     connected || writtenRef.environmentId === props.environmentId ? null : props.environmentId,
     writtenRef.environmentId,
   ).get(writtenRef.environmentId);
+
   // A shell cached from an earlier connection does not make the thread open there now.
   const linked =
     resolveLinkedThreadOpen({
@@ -57,7 +61,9 @@ export function MarkdownThreadLink(props: {
       own: saved ? { connected } : undefined,
       linked: linkedLabel !== undefined,
     }) === "linked";
+
   const reachable = saved && !linked;
+
   const lookup = useEnvironmentQuery(
     written === null && reachable
       ? orchestrationEnvironment.threadLinkMetadata({
@@ -66,28 +72,36 @@ export function MarkdownThreadLink(props: {
         })
       : null,
   );
+
   const settled = lookup.isSuccess && !lookup.isPending;
+
   const target =
     written !== null
       ? { ref: writtenRef, metadata: written }
       : (candidates.flatMap((ref) => {
           const metadata = lookup.data?.[ref.threadId];
+
           return metadata ? [{ ref, metadata }] : [];
         })[0] ?? null);
+
   const missing = target === null && (settled || !reachable);
   const guess = missing && props.link.environmentId === null;
   const refs = useThreadRefs(guess);
+
   const remoteRef = guess
     ? guessThreadLinkRef(
         props.link,
         refs.filter((ref) => ref.environmentId !== writtenRef.environmentId),
       )
     : null;
+
   const remote = useThreadShell(remoteRef);
   const resolved = target ?? (remoteRef && remote ? { ref: remoteRef, metadata: remote } : null);
+
   if (linked && linkedLabel !== undefined) {
     const knownTitle = props.label ?? written?.title ?? null;
     const title = knownTitle ?? gt("Thread on {label}", { label: linkedLabel });
+
     return (
       <SharedTooltipTrigger
         render={
@@ -125,12 +139,16 @@ export function MarkdownThreadLink(props: {
       />
     );
   }
+
   if (missing && resolved === null) {
     const unknown = unknownThreadLinkLabel(props.link, props.environmentId, messages);
+
     return <UnresolvedChip label={props.label ?? unknown} tooltip={unknown} />;
   }
+
   const ref = resolved?.ref ?? writtenRef;
   const title = resolved?.metadata.title.trim() || props.label || gt("Thread");
+
   return (
     <ThreadContextChip
       record={{ ...ref, title }}

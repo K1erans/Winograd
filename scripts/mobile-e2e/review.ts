@@ -31,8 +31,10 @@ const SCHEMA = {
  */
 export async function reviewPose(result: PoseResult, outputDirectory: string): Promise<Finding[]> {
   const shots = result.steps.filter((step) => step.screenshot);
+
   if (shots.length === 0) return [];
   const { pose } = result;
+
   const prompt = [
     `You are reviewing screenshots of the Winograd mobile app (a client for coding agents) for visual bugs.`,
     `Device: ${pose.device} (${pose.platform}, ${pose.form}), ${pose.appearance} appearance${pose.landscape ? ", landscape" : ""}${pose.fold ? `, fold ${pose.fold}` : ""}${pose.textSize ? ", largest accessibility text size" : ""}.`,
@@ -45,6 +47,7 @@ export async function reviewPose(result: PoseResult, outputDirectory: string): P
     `These are intended, never report them: content fading or showing through the header as it scrolls under it (the iOS scroll-edge blur); list rows scrolling under the floating glass tab bar; the search and filter buttons on the Settings header (search searches settings, the filter picks which environments settings apply to); Settings groups without a section header; chips or rows cut off at the edge of a list that scrolls; labels and rows wrapping onto more lines at the largest accessibility text size.`,
     `Use the exact step names above. Severity: high = broken or unusable, medium = clearly wrong, low = polish.`,
   ].join("\n");
+
   const { stdout } = await run(
     "claude",
     [
@@ -65,6 +68,9 @@ export async function reviewPose(result: PoseResult, outputDirectory: string): P
     ],
     { cwd: outputDirectory, timeoutMs: 600_000 },
   );
+
+  // SAFETY: claude -p --json-schema returns its findings under structured_output.
   const output = JSON.parse(stdout) as { structured_output?: { findings?: Finding[] } };
+
   return output.structured_output?.findings ?? [];
 }

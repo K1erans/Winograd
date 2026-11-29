@@ -3,8 +3,10 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderDriverKind } from "./providerInstance.ts";
+import { Predicate } from "effect";
 
 export const ProviderOptionDescriptorType = Schema.Literals(["select", "boolean"]);
+
 export type ProviderOptionDescriptorType = typeof ProviderOptionDescriptorType.Type;
 
 export const ProviderOptionChoice = Schema.Struct({
@@ -13,6 +15,7 @@ export const ProviderOptionChoice = Schema.Struct({
   description: Schema.optional(TrimmedNonEmptyString),
   isDefault: Schema.optional(Schema.Boolean),
 });
+
 export type ProviderOptionChoice = typeof ProviderOptionChoice.Type;
 
 const ProviderOptionDescriptorBase = {
@@ -33,6 +36,7 @@ export const SelectProviderOptionDescriptor = Schema.Struct({
    */
   role: Schema.optional(Schema.Literals(["reasoning", "mode"])),
 });
+
 export type SelectProviderOptionDescriptor = typeof SelectProviderOptionDescriptor.Type;
 
 export const BooleanProviderOptionDescriptor = Schema.Struct({
@@ -41,21 +45,25 @@ export const BooleanProviderOptionDescriptor = Schema.Struct({
   currentValue: Schema.optional(Schema.Boolean),
   role: Schema.optional(Schema.Literal("mode")),
 });
+
 export type BooleanProviderOptionDescriptor = typeof BooleanProviderOptionDescriptor.Type;
 
 export const ProviderOptionDescriptor = Schema.Union([
   SelectProviderOptionDescriptor,
   BooleanProviderOptionDescriptor,
 ]);
+
 export type ProviderOptionDescriptor = typeof ProviderOptionDescriptor.Type;
 
 export const ProviderOptionSelectionValue = Schema.Union([TrimmedNonEmptyString, Schema.Boolean]);
+
 export type ProviderOptionSelectionValue = typeof ProviderOptionSelectionValue.Type;
 
 export const ProviderOptionSelection = Schema.Struct({
   id: TrimmedNonEmptyString,
   value: ProviderOptionSelectionValue,
 });
+
 export type ProviderOptionSelection = typeof ProviderOptionSelection.Type;
 
 const LegacyProviderOptionSelectionsObject = Schema.Record(Schema.String, Schema.Unknown);
@@ -74,38 +82,45 @@ export const ProviderOptionSelections = Schema.Union([
   Schema.Array(ProviderOptionSelection),
   ProviderOptionSelectionsFromLegacyObject,
 ]);
+
 export type ProviderOptionSelections = typeof ProviderOptionSelections.Type;
 
 function coerceLegacyOptionsObjectToArray(
-  record: Record<string, unknown>,
+  record: typeof LegacyProviderOptionSelectionsObject.Type,
 ): ReadonlyArray<ProviderOptionSelection> {
   const entries: Array<ProviderOptionSelection> = [];
+
   for (const [rawKey, rawValue] of Object.entries(record)) {
-    const id = typeof rawKey === "string" ? rawKey.trim() : "";
+    const id = Predicate.isString(rawKey) ? rawKey.trim() : "";
+
     if (id.length === 0) continue;
-    if (typeof rawValue === "string") {
+
+    if (Predicate.isString(rawValue)) {
       const trimmed = rawValue.trim();
+
       if (trimmed.length > 0) entries.push({ id, value: trimmed });
-    } else if (typeof rawValue === "boolean") {
+    } else if (Predicate.isBoolean(rawValue)) {
       entries.push({ id, value: rawValue });
     }
   }
+
   return entries;
 }
 
-function canonicalSelectionsToLegacyObject(
-  selections: ReadonlyArray<ProviderOptionSelection>,
-): Record<string, string | boolean> {
+function canonicalSelectionsToLegacyObject(selections: ReadonlyArray<ProviderOptionSelection>) {
   const out: Record<string, string | boolean> = {};
+
   for (const { id, value } of selections) {
     out[id] = value;
   }
+
   return out;
 }
 
 export const ModelCapabilities = Schema.Struct({
   optionDescriptors: Schema.optional(Schema.Array(ProviderOptionDescriptor)),
 });
+
 export type ModelCapabilities = typeof ModelCapabilities.Type;
 
 export const CustomModelEntry = Schema.Struct({
@@ -113,9 +128,11 @@ export const CustomModelEntry = Schema.Struct({
   name: Schema.optional(TrimmedNonEmptyString),
   capabilities: Schema.optional(ModelCapabilities),
 });
+
 export type CustomModelEntry = typeof CustomModelEntry.Type;
 
 export const CustomModelSetting = Schema.Union([Schema.String, CustomModelEntry]);
+
 export type CustomModelSetting = typeof CustomModelSetting.Type;
 
 const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -137,7 +154,9 @@ export const PREFERRED_DEFAULT_CODEX_MODELS: ReadonlyArray<string> = [
   "gpt-5.6-sol",
   "gpt-5.6-terra",
 ];
+
 export const DEFAULT_TEXT_GENERATION_MODEL = "gpt-6-luna";
+
 /** Keep the official Antigravity session's current model. Never send this ID to ACP. */
 export const ANTIGRAVITY_DEFAULT_MODEL = "antigravity-default";
 export const DEFAULT_TEXT_GENERATION_REASONING_EFFORT = "low";

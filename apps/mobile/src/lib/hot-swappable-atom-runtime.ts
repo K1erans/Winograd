@@ -19,7 +19,9 @@ type HotAtomRuntimeGlobal = typeof globalThis & {
 };
 
 function hotAtomRuntimes(): Map<string, HotAtomRuntimeEntry> {
+  // SAFETY: the symbol key is private to this module, which only ever stores a runtime map there.
   const runtimeGlobal = globalThis as HotAtomRuntimeGlobal;
+
   return (runtimeGlobal[hotAtomRuntimesKey] ??= new Map());
 }
 
@@ -39,6 +41,7 @@ export function hotSwappableAtomRuntime<R, E>(options: {
 
   if (existing === undefined) {
     const layerAtom = Atom.make(options.layer);
+    // SAFETY: the HMR registry erases each runtime's R and E; the same id always gets the same layer types.
     entry = {
       layerAtom: layerAtom as HotAtomRuntimeEntry["layerAtom"],
       runtime: Atom.runtime((get) => get(layerAtom)) as HotAtomRuntimeEntry["runtime"],
@@ -46,6 +49,7 @@ export function hotSwappableAtomRuntime<R, E>(options: {
     runtimes.set(options.id, entry);
   } else {
     entry = existing;
+    // SAFETY: the stored atom was created for this id, so the replacement layer has the erased R and E.
     options.registry.set(
       entry.layerAtom,
       // @effect-diagnostics-next-line anyUnknownInErrorContext:off - the HMR registry erases each runtime's R and E
@@ -59,5 +63,7 @@ export function hotSwappableAtomRuntime<R, E>(options: {
 
   // Keep the AtomRuntime stable across HMR while replacing its Layer.
   options.hotModule.accept();
+
+  // SAFETY: entries are keyed by id, and every caller of an id passes a layer with the same R and E.
   return entry.runtime as Atom.AtomRuntime<R, E>;
 }

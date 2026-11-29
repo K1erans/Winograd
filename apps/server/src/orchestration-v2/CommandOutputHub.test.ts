@@ -34,13 +34,16 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const layerTestDatabase = SqlitePersistence.layerMemory;
+
 const layerTestStores = Layer.merge(
   EventStore.layer,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
 ).pipe(Layer.provide(layerTestDatabase));
+
 const layerTestEventSink = EventSink.layer.pipe(
   Layer.provide(Layer.mergeAll(layerTestStores, layerTestDatabase)),
 );
+
 const layerTest = Layer.mergeAll(
   layerTestEventSink,
   layerTestStores,
@@ -52,6 +55,7 @@ const modelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
   model: "gpt-5.4",
 } satisfies ModelSelection;
+
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const ITEM_ID = TurnItemId.make("turn-item:command");
@@ -71,6 +75,7 @@ const seedThread = Effect.gen(function* () {
   const now = yield* DateTime.now;
   const projectId = yield* idAllocator.allocate.project({ fixtureName: "command-output" });
   const threadId = yield* idAllocator.allocate.thread({ fixtureName: "command-output", projectId });
+
   const thread: OrchestrationV2AppThread = {
     createdBy: "user",
     creationSource: "web",
@@ -96,6 +101,7 @@ const seedThread = Effect.gen(function* () {
     lastVisitedAt: null,
     deletedAt: null,
   };
+
   yield* eventSink.write({
     events: [
       {
@@ -107,6 +113,7 @@ const seedThread = Effect.gen(function* () {
       },
     ],
   });
+
   return threadId;
 });
 
@@ -125,6 +132,7 @@ const writeCommandItem = (
     const eventSink = yield* EventSink.EventSinkV2;
     const { driver = CODEX_DRIVER, startedAt = yield* DateTime.now, ...itemFields } = fields;
     const settled = fields.status !== "running";
+
     const item: OrchestrationV2TurnItem = {
       id: ITEM_ID,
       threadId,
@@ -143,6 +151,7 @@ const writeCommandItem = (
       input: "yes | head -n 1000000",
       ...itemFields,
     };
+
     yield* eventSink.write({
       events: [
         {
@@ -167,6 +176,7 @@ const subscribeFrames = (threadId: ThreadId) =>
       Effect.andThen(Queue.offer(frames, "ended")),
       Effect.forkScoped,
     );
+
     return frames;
   });
 
@@ -236,9 +246,11 @@ layer("CommandOutputHub", (it) => {
     Effect.gen(function* () {
       const hub = yield* CommandOutputHub.CommandOutputHub;
       const threadId = yield* seedThread;
+
       const error = yield* hub
         .subscribe({ threadId, itemId: ITEM_ID })
         .pipe(Stream.runDrain, Effect.flip);
+
       assert.equal(error._tag, "OrchestrationV2CommandOutputError");
       assert.equal(error.message, "No such command.");
     }),
@@ -253,6 +265,7 @@ layer("CommandOutputHub", (it) => {
       const frames = yield* subscribeFrames(threadId);
       let client = applyFrame(EMPTY_TERMINAL_OUTPUT, yield* takeFrame(frames));
       assert.equal(client.text, "abc");
+
       for (let index = 0; index < 64; index += 1) {
         yield* hub.append({
           threadId,
@@ -260,6 +273,7 @@ layer("CommandOutputHub", (it) => {
           chunk: "x",
         });
       }
+
       yield* TestClock.adjust("1 second");
       yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "\rX" });
       const next = yield* takeFrame(frames);
@@ -356,6 +370,93 @@ layer("CommandOutputHub", (it) => {
         truncated: false,
         running: false,
       });
+      assert.equal(yield* Queue.take(frames), "ended");
+    }),
+  );
+
+  it.effect("delivers an already-observed settled frame even if the event stream then fails", () =>
+    Effect.gen(function* () {
+      const threadId = yield* seedThread;
+      const now = yield* DateTime.now;
+
+      const settledItem: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> = {
+        id: ITEM_ID,
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: { driver: CODEX_DRIVER, nativeId: "tool-1", strength: "strong" },
+        parentItemId: null,
+        ordinal: 1,
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "command_execution",
+        input: "echo ok",
+        status: "completed",
+        exitCode: 0,
+        output: "done\n",
+      };
+
+      const realSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      yield* writeCommandItem(threadId, { status: "running" });
+
+      const stubSink = EventSink.EventSinkV2.of({
+        ...realSink,
+        stream: () =>
+          Stream.concat(
+            Stream.succeed({
+              sequence: 2,
+              commandId: null,
+              event: {
+                // SAFETY: the hub forwards the event id without reading it.
+                id: "event-settled" as never,
+                type: "turn-item.updated" as const,
+                threadId,
+                occurredAt: now,
+                payload: settledItem,
+              },
+            }),
+            // SAFETY: the test drops the stream with an untyped error to model a transport failure.
+            Stream.fail(new Error("stream dropped right after settlement") as never),
+          ),
+      });
+
+      const hub = yield* CommandOutputHub.make.pipe(
+        Effect.provideService(EventSink.EventSinkV2, stubSink),
+        Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
+      );
+
+      const frames = yield* Queue.unbounded<OrchestrationV2CommandOutputFrame | "ended">();
+      yield* hub.subscribe({ threadId, itemId: ITEM_ID }).pipe(
+        Stream.runForEach((frame) => Queue.offer(frames, frame)),
+        Effect.andThen(Queue.offer(frames, "ended")),
+        Effect.forkScoped,
+      );
+
+      const first = yield* takeFrame(frames);
+
+      if (first.running) {
+        yield* TestClock.adjust("1 second");
+        const final = yield* takeFrame(frames);
+        assert.deepEqual(final, {
+          kind: "replace",
+          text: "done\n",
+          truncated: false,
+          running: false,
+        });
+      } else {
+        assert.deepEqual(first, {
+          kind: "replace",
+          text: "done\n",
+          truncated: false,
+          running: false,
+        });
+      }
+
       assert.equal(yield* Queue.take(frames), "ended");
     }),
   );

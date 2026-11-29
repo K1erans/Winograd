@@ -7,23 +7,26 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { Route as PullRequestsRoute } from "../../routes/_chat.pull-requests";
+import type { PullRequestsSearch } from "./usePullRequestListView";
 
 function matchedSearch(url: string) {
   const root = createRootRoute();
   const chat = createRoute({ getParentRoute: () => root, id: "_chat" });
+
   const pullRequests = createRoute({
     getParentRoute: () => chat,
     path: "pull-requests",
     validateSearch: PullRequestsRoute.options.validateSearch,
   });
+
   const router = createRouter({
     routeTree: root.addChildren([chat.addChildren([pullRequests])]),
     history: createMemoryHistory({ initialEntries: [url] }),
   });
+
   // useSearch reads matched-route search, which can differ from URL search.
-  return router.matchRoutes(router.latestLocation).at(-1)?.search as
-    | Record<string, unknown>
-    | undefined;
+  // SAFETY: the deepest match is the pull requests route, whose validateSearch produced this search.
+  return router.matchRoutes(router.latestLocation).at(-1)?.search as PullRequestsSearch | undefined;
 }
 
 describe("pull requests route search", () => {

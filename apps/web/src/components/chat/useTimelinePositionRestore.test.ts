@@ -10,8 +10,10 @@ describe("settleListScroll", () => {
     );
     // Every correction lands, then the reply grows before the next frame.
     const element = { scrollTop: 0, scrollHeight: 5_000, clientHeight: 800 };
+
+    // SAFETY: the restorer reads and writes only these scroll fields on the node.
     const list = {
-      getScrollableNode: () => element as unknown as HTMLElement,
+      getScrollableNode: () => element as HTMLElement,
       scrollToOffset: async ({ offset }: { offset: number }) => {
         element.scrollTop = offset;
         element.scrollHeight += 40;

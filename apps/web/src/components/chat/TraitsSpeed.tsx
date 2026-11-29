@@ -20,12 +20,15 @@ export function getTraitsSpeedDisplay(
       speedIcon: descriptor.currentValue === true ? "fast" : null,
     };
   }
+
   if (descriptor.id !== "serviceTier" || descriptor.type !== "select") {
     return null;
   }
+
   const currentValue = getProviderOptionCurrentValue(descriptor);
   const fastTier = descriptor.options.find(({ label }) => label === "Fast");
   const ultrafastTier = descriptor.options.find(({ label }) => label === "Ultrafast");
+
   if (
     ((fastTier || ultrafastTier) && currentValue === "default") ||
     (fastTier && currentValue === fastTier.id) ||
@@ -43,6 +46,7 @@ export function getTraitsSpeedDisplay(
             : null,
     };
   }
+
   return null;
 }
 

@@ -22,6 +22,7 @@ import { useAssetUrlState, useRefreshAssetUrl } from "../state/assets";
 import { AppText as Text } from "./ui/AppText";
 import { FilePreviewModal } from "./ui/FilePreviewModal";
 import { PresentationSource } from "./ui/NativePresentation";
+import { Predicate } from "effect";
 
 export function ComposerContextAttachment(props: {
   record: Extract<ComposerContextRecord, { attachmentId: string }>;
@@ -31,14 +32,18 @@ export function ComposerContextAttachment(props: {
   const gt = useGT();
   const { record, attachment } = props;
   const shareSourceIdentifier = useId();
+
   const resource = {
     _tag: "attachment" as const,
     attachmentId: record.attachmentId,
     fileName: record.name,
   };
+
+  // SAFETY: the truthiness check guarantees `fileUri` is a non-empty string.
   const local = attachment?.fileUri
     ? (attachment as DraftComposerAttachment & { fileUri: string })
     : undefined;
+
   const inlineUri = composerAttachmentInlineUri(attachment);
   const remoteEnvironmentId = local || inlineUri ? null : (props.environmentId ?? null);
   const asset = useAssetUrlState(remoteEnvironmentId, resource);
@@ -47,25 +52,35 @@ export function ComposerContextAttachment(props: {
   const error = localPreview.error ? gt("The local file is unavailable. Attach it again.") : null;
   const [sharing, setSharing] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+
   const uri = local
     ? localPreview.uri
-    : (inlineUri ?? (asset._tag === "Success" ? asset.url : null));
+    : (inlineUri ?? (Predicate.isTagged(asset, "Success") ? asset.url : null));
+
   const share = async () => {
     if (sharing) return;
     setSharing(true);
     const controller = new AbortController();
+
     const result = await settlePromise(async () => {
       if (local) {
         const preview = await loadLocalAttachmentPreview(local, controller.signal);
+
         if (!preview) return;
+
         const shared = await settlePromise(() =>
           preview.share(controller.signal, shareSourceIdentifier),
         );
+
         preview.dispose();
+
         if (AsyncResult.isFailure(shared)) throw squashAtomCommandFailure(shared);
+
         return;
       }
+
       const url = await refresh();
+
       if (!url) throw new Error(gt("Reconnect to the environment and try again."));
       await downloadAndShareAttachment({
         url,
@@ -74,7 +89,9 @@ export function ComposerContextAttachment(props: {
         sourceIdentifier: shareSourceIdentifier,
       });
     });
+
     setSharing(false);
+
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
@@ -85,6 +102,7 @@ export function ComposerContextAttachment(props: {
       );
     }
   };
+
   return (
     <View className="gap-3">
       {record.kind === "image" && uri ? (
@@ -105,7 +123,7 @@ export function ComposerContextAttachment(props: {
           />
         </Pressable>
       ) : null}
-      {error || (!local && asset._tag === "Failure") ? (
+      {error || (!local && Predicate.isTagged(asset, "Failure")) ? (
         <Text className="text-foreground-muted">
           {error ?? <T>Attachment unavailable. Reconnect and try again.</T>}
         </Text>

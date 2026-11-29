@@ -8,6 +8,7 @@ const isRedeem = Schema.is(GuestRedeemRequest);
 describe("GuestRedeemRequest", () => {
   it("accepts a one-line name and rejects names that break the attribution line", () => {
     expect(isRedeem({ credential: "invite", name: "Maya Chen" })).toBe(true);
+
     for (const name of [
       "Maya\nowner",
       "Maya owner",

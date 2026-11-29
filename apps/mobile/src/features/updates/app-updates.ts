@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import { m } from "../../i18n/messages";
+import { Predicate } from "effect";
 
 export type AppUpdateCheckState =
   | "idle"
@@ -92,10 +93,12 @@ interface Deferred {
 }
 
 const HIDDEN_UPDATE_TAP_COUNT = 5;
+
 const UPDATE_CHECK_UNAVAILABLE_ERROR_CODES = new Set([
   "ERR_NOT_AVAILABLE_IN_DEV_CLIENT",
   "ERR_UPDATES_DISABLED",
 ]);
+
 let appUpdateCheckInFlight: AppUpdateCheckInFlight | undefined;
 
 /** Expo's development launcher reports updates as enabled even though its OTA APIs reject. */
@@ -103,17 +106,21 @@ export function isAppUpdateCheckAvailable(client: Pick<AppUpdateClient, "isEnabl
   return client.isEnabled && !(typeof __DEV__ !== "undefined" && __DEV__);
 }
 
-export function registerHiddenUpdateTap(count: number): {
+export interface HiddenUpdateTap {
   readonly nextCount: number;
   readonly shouldCheck: boolean;
-} {
+}
+
+export function registerHiddenUpdateTap(count: number): HiddenUpdateTap {
   const nextCount = count + 1;
+
   if (nextCount >= HIDDEN_UPDATE_TAP_COUNT) {
     return {
       nextCount: 0,
       shouldCheck: true,
     };
   }
+
   return {
     nextCount,
     shouldCheck: false,
@@ -122,17 +129,21 @@ export function registerHiddenUpdateTap(count: number): {
 
 export async function runAppUpdateCheck(options: AppUpdateCheckOptions = {}): Promise<void> {
   const client = options.client ?? Updates;
+
   if (!isAppUpdateCheckAvailable(client)) return;
 
   if (appUpdateCheckInFlight) {
     await observeAppUpdateCheck(appUpdateCheckInFlight, options);
+
     if (options.applyMode === "immediate") {
       const deferral = options.deferral ?? appUpdateDeferral;
+
       if (deferral.pendingInstall) {
         const environment = options.environment ?? defaultAppUpdateEnvironment;
         await installPendingAppUpdate(client, environment, deferral, options);
       }
     }
+
     return;
   }
 
@@ -140,18 +151,23 @@ export async function runAppUpdateCheck(options: AppUpdateCheckOptions = {}): Pr
     failure: undefined,
     state: undefined,
   };
+
   const failureListeners = new Set<NonNullable<AppUpdateCheckOptions["onFailure"]>>();
   const stateListeners = new Set<NonNullable<AppUpdateCheckOptions["onStateChange"]>>();
+
   if (options.onFailure) failureListeners.add(options.onFailure);
+
   if (options.onStateChange) stateListeners.add(options.onStateChange);
 
   const deferred = createDeferred();
+
   const inFlight: AppUpdateCheckInFlight = {
     failureListeners,
     progress,
     promise: deferred.promise,
     stateListeners,
   };
+
   // Publish the operation before any state listener can synchronously re-enter.
   appUpdateCheckInFlight = inFlight;
 
@@ -168,6 +184,7 @@ export async function runAppUpdateCheck(options: AppUpdateCheckOptions = {}): Pr
       notifyListeners(stateListeners, state);
     },
   });
+
   void execution.then(deferred.resolve, deferred.reject);
 
   try {
@@ -182,16 +199,19 @@ export async function runAppUpdateCheck(options: AppUpdateCheckOptions = {}): Pr
 function createDeferred(): Deferred {
   let reject!: Deferred["reject"];
   let resolve!: Deferred["resolve"];
+
   const promise = new Promise<void>((resolvePromise, rejectPromise) => {
     resolve = () => resolvePromise();
     reject = rejectPromise;
   });
+
   return { promise, reject, resolve };
 }
 
 function notifyListeners<A>(listeners: ReadonlySet<(value: A) => void>, value: A): void {
   // Snapshot listeners so reentrant subscribers receive only observeAppUpdateCheck's explicit replay.
   const snapshot = Array.from(listeners);
+
   for (const listener of snapshot) listener(value);
 }
 
@@ -204,10 +224,13 @@ async function observeAppUpdateCheck(
 
   if (onFailure) {
     inFlight.failureListeners.add(onFailure);
+
     if (inFlight.progress.failure) onFailure(inFlight.progress.failure);
   }
+
   if (onStateChange) {
     inFlight.stateListeners.add(onStateChange);
+
     if (inFlight.progress.state) onStateChange(inFlight.progress.state);
   }
 
@@ -215,6 +238,7 @@ async function observeAppUpdateCheck(
     await inFlight.promise;
   } finally {
     if (onFailure) inFlight.failureListeners.delete(onFailure);
+
     if (onStateChange) inFlight.stateListeners.delete(onStateChange);
   }
 }
@@ -229,32 +253,41 @@ async function performAppUpdateCheck(
 
   if (options.applyMode === "immediate" && deferral.pendingInstall) {
     await installPendingAppUpdate(client, environment, deferral, options);
+
     return;
   }
 
   setState("checking");
   const check = await settlePromise(() => client.checkForUpdateAsync());
-  if (check._tag === "Failure") {
+
+  if (Predicate.isTagged(check, "Failure")) {
     reportUpdateFailure(check, m(msg("Could not check for updates.")), options.onFailure);
     setState("idle");
+
     return;
   }
+
   // Rollback directives report isAvailable: false and isRollBackToEmbedded: true; still drop the running OTA.
   if (!check.value.isAvailable && !check.value.isRollBackToEmbedded) {
     setState("current");
+
     return;
   }
 
   setState("downloading");
   const fetched = await settlePromise(() => client.fetchUpdateAsync());
-  if (fetched._tag === "Failure") {
+
+  if (Predicate.isTagged(fetched, "Failure")) {
     reportUpdateFailure(fetched, m(msg("Could not download the update.")), options.onFailure);
     setState("idle");
+
     return;
   }
+
   // isNew is always false for a rollback, so it cannot be the sole gate.
   if (!fetched.value.isNew && !fetched.value.isRollBackToEmbedded) {
     setState("current");
+
     return;
   }
 
@@ -266,10 +299,12 @@ async function performAppUpdateCheck(
       options,
       options.applyMode === "immediate",
     );
+
     if (outcome === "flush-failed") {
       setState("ready");
       armDeferredAppUpdateInstall(client, environment, deferral);
     }
+
     return;
   }
 
@@ -292,15 +327,20 @@ async function installAppUpdate(
   const setState = options.onStateChange ?? (() => {});
   setState("restarting");
   const flushed = await settlePromise(() => environment.flushPendingWrites());
-  if (flushed._tag === "Failure") {
+
+  if (Predicate.isTagged(flushed, "Failure")) {
     reportUpdateFailure(flushed, m(msg("Could not save pending state.")), undefined);
+
     if (!userRequested) {
       deferral.installInProgress = false;
+
       return "flush-failed";
     }
   }
+
   const reloaded = await settlePromise(() => client.reloadAsync());
-  if (reloaded._tag === "Failure") {
+
+  if (Predicate.isTagged(reloaded, "Failure")) {
     reportUpdateFailure(
       reloaded,
       m(msg("Downloaded, but could not restart the app.")),
@@ -308,8 +348,10 @@ async function installAppUpdate(
     );
     setState("idle");
     deferral.installInProgress = false;
+
     return "restart-failed";
   }
+
   return "installed";
 }
 
@@ -320,6 +362,7 @@ async function installPendingAppUpdate(
   options: AppUpdateCheckOptions,
 ): Promise<void> {
   const outcome = await installAppUpdate(client, environment, deferral, options, true);
+
   if (outcome === "restart-failed") {
     dropPendingAppUpdateInstall(deferral);
   }
@@ -359,7 +402,9 @@ async function promptDeferredAppUpdateInstall(
 ): Promise<void> {
   if (!deferral.pendingInstall || deferral.installInProgress) return;
   const installNow = await settlePromise(() => environment.confirmInstallNow());
-  if (installNow._tag !== "Success" || !installNow.value) return;
+
+  if (!Predicate.isTagged(installNow, "Success") || !installNow.value) return;
+
   // Backgrounding may already have started deferred restart while the alert was open; ignore stale acceptance.
   if (!deferral.pendingInstall || deferral.installInProgress) return;
   await installPendingAppUpdate(client, environment, deferral, {});
@@ -375,18 +420,26 @@ async function applyDeferredAppUpdateInstall(
   deferral.installInProgress = true;
   const flushed = await settlePromise(() => environment.flushPendingWrites());
   const safe = await settlePromise(() => environment.isSafeToRestartInBackground());
-  if (flushed._tag === "Failure" || safe._tag !== "Success" || !safe.value) {
-    if (flushed._tag === "Failure") {
+
+  if (
+    Predicate.isTagged(flushed, "Failure") ||
+    !Predicate.isTagged(safe, "Success") ||
+    !safe.value
+  ) {
+    if (Predicate.isTagged(flushed, "Failure")) {
       reportUpdateFailure(flushed, m(msg("Could not save pending state.")), undefined);
     }
+
     deferral.installInProgress = false;
     // Wait for a fresh background transition after failure to avoid same-session retry loops.
     waitForBackground(false);
 
     return;
   }
+
   const reloaded = await settlePromise(() => client.reloadAsync());
-  if (reloaded._tag === "Failure") {
+
+  if (Predicate.isTagged(reloaded, "Failure")) {
     reportUpdateFailure(reloaded, m(msg("Downloaded, but could not restart the app.")), undefined);
     deferral.installInProgress = false;
     dropPendingAppUpdateInstall(deferral);
@@ -395,6 +448,7 @@ async function applyDeferredAppUpdateInstall(
 
 async function defaultConfirmInstallNow(): Promise<boolean> {
   const Dialog = await import("../../components/ui/Dialog");
+
   return new Promise<boolean>((resolve) => {
     Dialog.alert(
       m(msg("Update ready")),
@@ -417,15 +471,19 @@ async function defaultFlushPendingWrites(): Promise<void> {
     import("../../state/use-composer-drafts").then((drafts) => drafts.flushComposerDrafts()),
     import("../../state/thread-outbox").then((outbox) => outbox.flushThreadOutbox()),
   ]);
+
   const failed = results.find(
     (result): result is PromiseRejectedResult => result.status === "rejected",
   );
+
   if (failed) throw failed.reason;
 }
 
 async function defaultIsSafeToRestartInBackground(): Promise<boolean> {
   const { isForegroundHandoffActive } = await import("../../lib/foreground-handoff");
+
   if (isForegroundHandoffActive()) return false;
+
   return AppState.currentState === "background";
 }
 
@@ -435,6 +493,7 @@ function defaultOnNextBackground(apply: () => void, includeCurrent: boolean): ()
     subscription.remove();
     apply();
   });
+
   if (includeCurrent && AppState.currentState === "background") {
     subscription.remove();
     apply();
@@ -448,21 +507,25 @@ const DEFERRED_INSTALL_PROMPT_AFTER_MS = 30 * 60 * 1000;
 /** iOS inactive blips, including the app switcher, leave this timer running. */
 function defaultOnForegroundStay(apply: () => void): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
+
   const arm = () => {
     timer ??= setTimeout(() => {
       subscription.remove();
       apply();
     }, DEFERRED_INSTALL_PROMPT_AFTER_MS);
   };
+
   const disarm = () => {
     if (timer === undefined) return;
     clearTimeout(timer);
     timer = undefined;
   };
+
   const subscription = AppState.addEventListener("change", (state) => {
     if (state === "active") arm();
     else if (state === "background") disarm();
   });
+
   if (AppState.currentState === "active") arm();
 
   return () => {
@@ -484,18 +547,20 @@ function reportUpdateFailure(
   fallback: string,
   onFailure: AppUpdateCheckOptions["onFailure"],
 ): void {
-  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+  if (!Predicate.isTagged(result, "Failure") || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);
+
   if (isAppUpdateUnavailableError(error)) return;
 
   reportAtomCommandResult(result, { label: "app update check" });
   onFailure?.(error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : fallback);
 }
 
-function isAppUpdateUnavailableError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null || !("code" in error)) return false;
-  const code = error.code;
-  return typeof code === "string" && UPDATE_CHECK_UNAVAILABLE_ERROR_CODES.has(code);
+function isAppUpdateUnavailableError(cause: unknown): boolean {
+  if (!Predicate.isObjectOrArray(cause) || !("code" in cause)) return false;
+  const code = cause.code;
+
+  return Predicate.isString(code) && UPDATE_CHECK_UNAVAILABLE_ERROR_CODES.has(code);
 }
 
 const FOREGROUND_APP_UPDATE_RECHECK_AFTER_MS = 15 * 60 * 1000;
@@ -506,6 +571,7 @@ function shouldRecheckAppUpdateOnForeground(
   pendingInstall: boolean,
 ): boolean {
   if (pendingInstall) return false;
+
   return (
     backgroundedAtMs !== null &&
     activeAtMs - backgroundedAtMs >= FOREGROUND_APP_UPDATE_RECHECK_AFTER_MS
@@ -523,19 +589,26 @@ export function installAppUpdateChecks(
   if (!isAppUpdateCheckAvailable(client)) return () => undefined;
   void runAppUpdateCheck({ client, deferral });
   let backgroundedAtMs: number | null = null;
+
   const subscription = AppState.addEventListener("change", (state) => {
     if (state === "background") {
       backgroundedAtMs = Date.now();
+
       return;
     }
+
     if (state !== "active") return;
+
     const shouldCheck = shouldRecheckAppUpdateOnForeground(
       backgroundedAtMs,
       Date.now(),
       deferral.pendingInstall,
     );
+
     backgroundedAtMs = null;
+
     if (shouldCheck) void runAppUpdateCheck({ client, deferral });
   });
+
   return () => subscription.remove();
 }

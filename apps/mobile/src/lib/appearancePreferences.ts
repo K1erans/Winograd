@@ -6,6 +6,7 @@ import {
   TERMINAL_FONT_SIZE_STEP,
   normalizeTerminalFontSize,
 } from "../features/terminal/terminalPreferences";
+import { Predicate } from "effect";
 
 export const DEFAULT_BASE_FONT_SIZE = MOBILE_TYPOGRAPHY.body.fontSize;
 export const MIN_BASE_FONT_SIZE = 11;
@@ -63,7 +64,7 @@ export interface NativeMarkdownTypography {
 }
 
 export function normalizeBaseFontSize(value: number | null | undefined): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
+  if (!Predicate.isNumber(value) || !Number.isFinite(value)) {
     return DEFAULT_BASE_FONT_SIZE;
   }
 
@@ -71,7 +72,7 @@ export function normalizeBaseFontSize(value: number | null | undefined): number 
 }
 
 function normalizeCodeFontSize(value: number | null | undefined): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
+  if (!Predicate.isNumber(value) || !Number.isFinite(value)) {
     return DEFAULT_CODE_FONT_SIZE;
   }
 
@@ -84,11 +85,13 @@ function normalizeCodeWordBreak(value: boolean | null | undefined): boolean {
 
 function deriveTerminalFontSize(baseFontSize: number): number {
   const scale = normalizeBaseFontSize(baseFontSize) / DEFAULT_BASE_FONT_SIZE;
+
   return normalizeTerminalFontSize(Math.round(DEFAULT_TERMINAL_FONT_SIZE * scale * 2) / 2);
 }
 
 function deriveCodeFontSize(baseFontSize: number): number {
   const scale = normalizeBaseFontSize(baseFontSize) / DEFAULT_BASE_FONT_SIZE;
+
   return normalizeCodeFontSize(Math.round(DEFAULT_CODE_FONT_SIZE * scale));
 }
 
@@ -106,11 +109,11 @@ export function resolveAppearancePreferences(
   return {
     baseFontSize: normalizeBaseFontSize(stored?.baseFontSize ?? stored?.markdownFontSize),
     terminalFontSize:
-      typeof stored?.terminalFontSize === "number" && Number.isFinite(stored.terminalFontSize)
+      Predicate.isNumber(stored?.terminalFontSize) && Number.isFinite(stored.terminalFontSize)
         ? normalizeTerminalFontSize(stored.terminalFontSize)
         : null,
     codeFontSize:
-      typeof stored?.codeFontSize === "number" && Number.isFinite(stored.codeFontSize)
+      Predicate.isNumber(stored?.codeFontSize) && Number.isFinite(stored.codeFontSize)
         ? normalizeCodeFontSize(stored.codeFontSize)
         : null,
     codeWordBreak: normalizeCodeWordBreak(stored?.codeWordBreak),
@@ -176,7 +179,7 @@ const TEXT_SCALE_VARIABLE_ROLES = {
   "--text-3xl": MOBILE_TYPOGRAPHY.display,
 } as const;
 
-export function resolveTextScaleVariables(baseFontSize: number): Record<string, number> {
+export function resolveTextScaleVariables(baseFontSize: number) {
   const scale = normalizeBaseFontSize(baseFontSize) / DEFAULT_BASE_FONT_SIZE;
   const variables: Record<string, number> = {};
 
@@ -193,12 +196,14 @@ export function scaledTypographyLineHeight(
   baseFontSize: number,
 ): number {
   const scale = normalizeBaseFontSize(baseFontSize) / DEFAULT_BASE_FONT_SIZE;
+
   return Math.max(10, Math.round(role.lineHeight * scale));
 }
 
 export function resolveScaledTextRole(role: keyof typeof MOBILE_TYPOGRAPHY, baseFontSize: number) {
   const typography = MOBILE_TYPOGRAPHY[role];
   const scale = normalizeBaseFontSize(baseFontSize) / DEFAULT_BASE_FONT_SIZE;
+
   return {
     fontSize: Math.max(8, Math.round(typography.fontSize * scale)),
     lineHeight: scaledTypographyLineHeight(typography, baseFontSize),
@@ -213,11 +218,13 @@ export function resolveComposerTextRole(
   os: string,
 ) {
   if (os !== "ios") return role;
+
   return { fontSize: role.fontSize * fontScale, lineHeight: role.lineHeight * fontScale };
 }
 
 export function resolveNativeMarkdownTypography(baseFontSize: number): NativeMarkdownTypography {
   const fontSizes = resolveMarkdownFontSizes(baseFontSize);
+
   return {
     fontSize: fontSizes.m,
     lineHeight: fontSizes.bodyLineHeight,
@@ -235,6 +242,7 @@ export function resolveNativeMarkdownTypography(baseFontSize: number): NativeMar
 export function stepTerminalFontSize(current: number, direction: -1 | 1): number {
   const next =
     direction === -1 ? current - TERMINAL_FONT_SIZE_STEP : current + TERMINAL_FONT_SIZE_STEP;
+
   return normalizeTerminalFontSize(next);
 }
 

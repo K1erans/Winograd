@@ -1,9 +1,12 @@
+import { Predicate } from "effect";
+
 // Shared across hook instances so sidebar, header and menu actions invalidate each other.
 const currentActions = new Map<string, symbol>();
 const listeners = new Set<() => void>();
 
 export function subscribe(listener: () => void) {
   listeners.add(listener);
+
   return () => {
     listeners.delete(listener);
   };
@@ -19,6 +22,7 @@ export function begin(kind: string, threadKey: string) {
   currentActions.set(key, token);
   notify();
   const isCurrent = () => currentActions.get(key) === token;
+
   return {
     isCurrent,
     finish: () => {
@@ -55,16 +59,20 @@ export function planThreadUndo(
   } | null,
 ): ThreadUndoPlan {
   if (action === "snooze") return [{ action: "unsnooze" }];
-  const pin: ThreadUndoStep = {
-    action: "pin",
-    ...(thread?.pinOrderKey != null ? { orderKey: thread.pinOrderKey } : {}),
-  };
+
+  const pin: ThreadUndoStep =
+    thread?.pinOrderKey != null
+      ? { action: "pin", orderKey: thread.pinOrderKey }
+      : { action: "pin" };
+
   // Pinning clears snooze on the server; restore it after restoring pin placement.
   const snooze =
     thread?.snoozedUntil != null
       ? [{ action: "snooze" as const, snoozedUntil: thread.snoozedUntil }]
       : [];
+
   if (action === "unpin") return [pin, ...snooze];
+
   // Settling clears a manual active position; pinned threads are placed by their pin instead.
   const placement: ThreadUndoStep[] =
     thread?.pinnedAt != null
@@ -72,10 +80,12 @@ export function planThreadUndo(
       : thread?.activeOrderKey != null
         ? [{ action: "reorderActive", orderKey: thread.activeOrderKey }]
         : [];
+
   const unsettle: ThreadUndoStep =
     thread == null
       ? { action: "unsettle" }
       : { action: "unsettle", restoreUnsettledAt: thread.unsettledAt ?? null };
+
   return [unsettle, ...placement, ...snooze];
 }
 
@@ -83,8 +93,10 @@ export function planThreadUndo(
  * True when a step cancelled a change that was still waiting to sync. The server never applied
  * it, so the rest of the plan has nothing to restore; see `restoresAfterDeviceCancel`.
  */
-export function cancelledOnDevice(value: unknown): boolean {
-  return typeof value === "object" && value !== null && "cancelledOnDevice" in value;
+export function cancelledOnDevice(
+  value: unknown,
+): value is { readonly cancelledOnDevice: unknown } {
+  return Predicate.isObjectOrArray(value) && "cancelledOnDevice" in value;
 }
 
 /**
@@ -105,12 +117,15 @@ export async function executeThreadUndo<Result>(
   succeeded: (result: Result) => boolean,
 ): Promise<Result> {
   let result = await execute(plan[0]);
+
   for (const step of plan.slice(1)) {
     if (!succeeded(result)) return result;
+
     // A snooze can expire before Undo runs, and the server rejects an expired restore.
     // @effect-diagnostics-next-line globalDate:off
     if (step.action === "snooze" && Date.parse(step.snoozedUntil) <= Date.now()) continue;
     result = await execute(step);
   }
+
   return result;
 }

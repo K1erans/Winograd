@@ -8,6 +8,7 @@ vi.mock("~/hooks/useSettings", () => ({
   useEnvironmentIdentificationMode: () => "none",
   useClientSettings: () => false,
 }));
+
 vi.mock("../SidebarStageBackdrop", () => ({
   StageBackdropButtonArt: () => null,
   useSidebarStageBackdropVariant: () => null,
@@ -40,6 +41,7 @@ it.each(["resume", "draft", "question"] as const)(
   async (mode) => {
     const props = setup();
     const submit = vi.fn();
+
     const pendingAction =
       mode === "question"
         ? {
@@ -50,6 +52,7 @@ it.each(["resume", "draft", "question"] as const)(
             isComplete: true,
           }
         : null;
+
     const view = (overrides: Partial<ComponentProps<typeof ComposerPrimaryActions>> = {}) => (
       <form
         style={{ display: "flex", justifyContent: "flex-end", width: "400px" }}
@@ -61,15 +64,22 @@ it.each(["resume", "draft", "question"] as const)(
         <ComposerPrimaryActions {...props} pendingAction={pendingAction} {...overrides} />
       </form>
     );
+
     await using screen = await render(view());
     using _timers = fakeTimers();
+
+    // SAFETY: getByRole("button") resolves only to a button element.
     const stop = screen
       .getByRole("button", { name: "Stop generation" })
       .element() as HTMLButtonElement;
+
     const { x, y, width, height } = stop.getBoundingClientRect();
+
     const target = () =>
       document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button");
+
     await act(() => stop.click());
+    // SAFETY: getByRole("button") resolves only to a button element.
     await act(() =>
       (
         screen.getByRole("button", { name: "Stopping", exact: true }).element() as HTMLButtonElement
@@ -110,6 +120,7 @@ it("allows retry after ten seconds and protects a late stop", async () => {
   const props = setup();
   await using screen = await render(<ComposerPrimaryActions {...props} />);
   using _timers = fakeTimers();
+  // SAFETY: getByRole("button") resolves only to a button element.
   await act(() =>
     (
       screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement
@@ -118,6 +129,7 @@ it("allows retry after ten seconds and protects a late stop", async () => {
   await act(() => vi.advanceTimersByTime(9_999));
   expect(screen.getByRole("button", { name: "Stopping", exact: true }).element()).toBeDisabled();
   await act(() => vi.advanceTimersByTime(1));
+  // SAFETY: getByRole("button") resolves only to a button element.
   await act(() =>
     (
       screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement
@@ -126,6 +138,7 @@ it("allows retry after ten seconds and protects a late stop", async () => {
   await screen.rerender(
     <ComposerPrimaryActions {...props} isRunning={false} canInterrupt={false} canResume />,
   );
+  // SAFETY: getByRole("button") resolves only to a button element.
   await act(() =>
     (screen.getByRole("button", { name: "Resume thread" }).element() as HTMLButtonElement).click(),
   );
@@ -136,6 +149,7 @@ it("allows retry after ten seconds and protects a late stop", async () => {
 it("keeps Stop pending across a permission failure", async () => {
   const props = setup();
   await using screen = await render(<ComposerPrimaryActions {...props} />);
+  // SAFETY: getByRole("button") resolves only to a button element.
   await act(() =>
     (
       screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement
@@ -154,6 +168,7 @@ it("keeps Stop pending across a permission failure", async () => {
 it("keeps a pending stop when the run id clears and resets it for a different run", async () => {
   const props = setup();
   await using screen = await render(<ComposerPrimaryActions {...props} runId="first" />);
+  // SAFETY: getByRole("button") resolves only to a button element.
   await act(() =>
     (
       screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement
@@ -167,6 +182,7 @@ it("keeps a pending stop when the run id clears and resets it for a different ru
 
 it("swaps the collapsed composer's send button for Stop while a turn can be stopped", async () => {
   const onInterrupt = vi.fn();
+
   const collapsed = (overrides: { canInterrupt?: boolean; hasSendableContent?: boolean } = {}) => (
     <CollapsedComposerStopAction
       canOperateThread
@@ -179,9 +195,11 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
       <button type="button">Send message</button>
     </CollapsedComposerStopAction>
   );
+
   await using screen = await render(collapsed({ hasSendableContent: true }));
   await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
   await screen.rerender(collapsed());
+  // SAFETY: getByRole("button") resolves only to a button element.
   await act(() =>
     (
       screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement

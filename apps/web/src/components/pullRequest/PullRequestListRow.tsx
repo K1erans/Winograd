@@ -113,6 +113,7 @@ export function PullRequestRowAuthor({
   labelClassName?: string;
 }) {
   const login = actor?.login ?? "ghost";
+
   return (
     <SharedTooltipTrigger
       render={<span className={cn("inline-flex min-w-0 items-center gap-1", className)} />}

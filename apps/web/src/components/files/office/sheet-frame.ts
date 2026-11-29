@@ -1,5 +1,10 @@
 // Adapted from opencode (MIT). Copyright (c) 2025 opencode. See LICENSE.opencode.
-import { paintDisplayList, type DisplayList, type WorkbookHandle } from "@betteroffice/xlsx";
+import {
+  paintDisplayList,
+  type DisplayList,
+  type GridMeta,
+  type WorkbookHandle,
+} from "@betteroffice/xlsx";
 import { attempt } from "./sheet-cells";
 import { frozenSize } from "./sheet-paint";
 import type { SheetViewport } from "./sheet-protocol";
@@ -72,23 +77,29 @@ function reaching(
 
   if (!columns || !rows) return undefined;
 
-  const grid = {
+  const grid: GridMeta = {
     startRow: rows.startRow,
-    ...(rows.rowIndices ? { rowIndices: rows.rowIndices } : {}),
     rowOffsets: rows.rowOffsets,
     startCol: columns.startCol,
-    ...(columns.colIndices ? { colIndices: columns.colIndices } : {}),
     colOffsets: columns.colOffsets,
   };
+
+  if (rows.rowIndices) grid.rowIndices = rows.rowIndices;
+
+  if (columns.colIndices) grid.colIndices = columns.colIndices;
+
   const panes = frozenSize(grid, frozen);
   const behind = { x: Math.min(reach.x, viewport.x), y: Math.min(reach.y, viewport.y) };
+
   const area = {
     x: viewport.x - behind.x,
     y: viewport.y - behind.y,
     width: viewport.width + behind.x,
     height: viewport.height + behind.y,
   };
+
   const whole = untruncated(workbook, area);
+
   // The engine refuses a viewport with too many cells, as a wide pane of narrow columns has.
   const tiles = whole
     ? [{ list: whole, x: 0, y: 0, clipX: 0, clipY: 0 }]
@@ -123,6 +134,7 @@ export function chartFonts(
       : name.startsWith("+mn-")
         ? theme.minor
         : name;
+
     return `"${resolved.replaceAll('"', "")}", sans-serif`;
   };
 
@@ -161,6 +173,7 @@ export function paintFrame(
   const textContext = text?.getContext("2d");
   const columns = bands(frame.panes.width, frame.behind.x);
   const rows = bands(frame.panes.height, frame.behind.y);
+
   const parts = frame.tiles.flatMap((tile) =>
     rows.flatMap((row) =>
       columns.flatMap((column) => {
@@ -192,6 +205,7 @@ export function paintFrame(
       }),
     ),
   );
+
   const clipped = (clip: (typeof parts)[number]["clip"], paint: () => void) => {
     if (!clip) return paint();
 
@@ -216,11 +230,13 @@ export function paintFrame(
 
     clipped(clip, () => paintDisplayList(painter, list, ratio, at));
   });
+
   // Text clips can span a merged range beyond its tile. Composite it after all tile clears and backgrounds.
   if (text && textContext)
     parts.forEach(({ tile, at, clip }) => {
       textContext.reset();
       paintDisplayList(
+        // SAFETY: as for `painter` above, the text layer's worker context has every member the painter draws through.
         textContext as unknown as CanvasRenderingContext2D,
         {
           ...tile.list,

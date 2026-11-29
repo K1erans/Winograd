@@ -20,13 +20,16 @@ function setup() {
 
 it("cancels pending playback without reporting a failed popout", async () => {
   using _cleanup = setup();
+
   const opening = openServerPictureInPicture({
     environmentId: EnvironmentId.make("environment"),
     threadId: ThreadId.make("thread"),
     tabId: "tab",
     seed: null,
   });
+
   const video = document.querySelector("video")!;
+  // SAFETY: the picture-in-picture video plays the canvas capture stream.
   const tracks = (video.srcObject as MediaStream).getTracks();
   closeServerPictureInPicture();
   await expect(opening).resolves.toBeUndefined();
@@ -40,13 +43,16 @@ it("still reports playback failures for an active popout", async () => {
   using _cleanup = setup();
   const error = new Error("Playback failed");
   using _play = vi.spyOn(HTMLMediaElement.prototype, "play").mockRejectedValue(error);
+
   const opening = openServerPictureInPicture({
     environmentId: EnvironmentId.make("environment"),
     threadId: ThreadId.make("thread"),
     tabId: "tab",
     seed: null,
   });
+
   const video = document.querySelector("video")!;
+  // SAFETY: the picture-in-picture video plays the canvas capture stream.
   const tracks = (video.srcObject as MediaStream).getTracks();
   await expect(opening).rejects.toBe(error);
   expect(video.isConnected).toBe(false);

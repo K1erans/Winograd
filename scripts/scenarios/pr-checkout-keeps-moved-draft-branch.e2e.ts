@@ -2,6 +2,7 @@
 import type { GitPreparePullRequestThreadResult } from "@t3tools/contracts";
 import { expect } from "e2e";
 
+import { rpcExitFrame, rpcSuccessExit } from "./rpc-wire.ts";
 import { run } from "./shell.ts";
 import { runPromise, test, WEB } from "./t3.ts";
 
@@ -21,6 +22,7 @@ test(
     const project = await t3.project("demo", {
       "t3.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
+
     await runPromise(
       run("git", ["remote", "add", "origin", "https://github.com/example/demo.git"], {
         cwd: project,
@@ -48,36 +50,37 @@ test(
         state: "open",
       },
     };
-    await browser.addInitScript((value) => {
-      const started = Promise.withResolvers<void>();
-      const complete = Promise.withResolvers<void>();
-      window.movedPrCheckout = { started: started.promise, finish: complete.resolve };
 
-      const send = WebSocket.prototype.send;
-      WebSocket.prototype.send = function (data) {
-        const request: {
-          _tag: string;
-          tag: string;
-          id: string;
-        } | null = typeof data === "string" ? JSON.parse(data) : null;
-        if (request?._tag !== "Request" || request.tag !== "git.preparePullRequestThread") {
-          return send.call(this, data);
-        }
+    await browser.addInitScript(
+      ({ exitFrame, successExit }) => {
+        const started = Promise.withResolvers<void>();
+        const complete = Promise.withResolvers<void>();
+        window.movedPrCheckout = { started: started.promise, finish: complete.resolve };
 
-        started.resolve();
-        void complete.promise.then(() => {
-          this.dispatchEvent(
-            new MessageEvent("message", {
-              data: JSON.stringify({
-                _tag: "Exit",
-                requestId: request.id,
-                exit: { _tag: "Success", value },
+        const send = WebSocket.prototype.send;
+        WebSocket.prototype.send = function (data) {
+          const request: {
+            _tag: string;
+            tag: string;
+            id: string;
+          } | null = typeof data === "string" ? JSON.parse(data) : null;
+
+          if (request?._tag !== "Request" || request.tag !== "git.preparePullRequestThread") {
+            return send.call(this, data);
+          }
+
+          started.resolve();
+          void complete.promise.then(() => {
+            this.dispatchEvent(
+              new MessageEvent("message", {
+                data: JSON.stringify({ ...exitFrame, requestId: request.id, exit: successExit }),
               }),
-            }),
-          );
-        });
-      };
-    }, prepared);
+            );
+          });
+        };
+      },
+      { exitFrame: rpcExitFrame(), successExit: rpcSuccessExit(prepared) },
+    );
 
     await t3.open("/new?pr=example/demo/42");
     await screen.getByRole("button", "Check out", { exact: true }).tap();
@@ -86,18 +89,22 @@ test(
     await composer.fill(prompt);
     await browser.evaluate(async () => {
       await window.movedPrCheckout?.started;
+
       return null;
     });
     const picker = browser.locator("[data-draft-project-trigger]");
     await picker.tap();
     await screen.getByRole("option", "other-project", { exact: true }).tap();
     await picker.filter({ hasText: "other-project" }).waitFor();
+
     const branch = browser
       .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:visible')
       .first();
+
     await branch.filter({ hasText: "main" }).waitFor();
     await browser.evaluate(() => {
       window.movedPrCheckout?.finish();
+
       return null;
     });
     await screen

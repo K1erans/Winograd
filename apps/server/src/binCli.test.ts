@@ -16,6 +16,7 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "./serverRuntimeState.ts";
+import { Predicate } from "effect";
 
 it.live("keeps migration warnings out of JSON thread output", () =>
   Effect.gen(function* () {
@@ -37,20 +38,28 @@ it.live("keeps migration warnings out of JSON thread output", () =>
       Effect.promise(async () => {
         const server = NodeHttp.createServer(async (request, response) => {
           let body = "";
+
           for await (const chunk of request) body += String(chunk);
+
           if (request.method === "DELETE") {
             response.writeHead(204).end();
+
             return;
           }
+
+          // SAFETY: the only client of this fake MCP server is the CLI under test, which sends JSON-RPC messages.
           const message = JSON.parse(body) as {
             id?: string;
             method: string;
             params?: { name: string };
           };
+
           if (message.id === undefined) {
             response.writeHead(202).end();
+
             return;
           }
+
           const result =
             message.method === "initialize"
               ? { protocolVersion: "2025-06-18" }
@@ -69,20 +78,24 @@ it.live("keeps migration warnings out of JSON thread output", () =>
                           total: 0,
                         },
                 };
+
           response.writeHead(200, {
             "content-type": "application/json",
             "mcp-session-id": "cli-json-test",
           });
           response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
         });
+
         await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+
         return server;
       }),
       (server) =>
         Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
     );
+
     const address = server.address();
-    assert(address !== null && typeof address !== "string");
+    assert(address !== null && !Predicate.isString(address));
     yield* persistServerRuntimeState({
       path: `${stateDir}/server-runtime.json`,
       state: yield* makePersistedServerRuntimeState({
@@ -92,6 +105,7 @@ it.live("keeps migration warnings out of JSON thread output", () =>
     });
 
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
     const child = yield* spawner.spawn(
       ChildProcess.make(
         process.execPath,
@@ -108,6 +122,7 @@ it.live("keeps migration warnings out of JSON thread output", () =>
         { env: { T3CODE_HOME: root } },
       ),
     );
+
     const { stdout, stderr, exitCode } = yield* Effect.all(
       {
         stdout: child.stdout.pipe(Stream.decodeText(), Stream.mkString),
@@ -116,6 +131,7 @@ it.live("keeps migration warnings out of JSON thread output", () =>
       },
       { concurrency: "unbounded" },
     );
+
     assert.strictEqual(Number(exitCode), 0, stderr);
     assert.deepStrictEqual(JSON.parse(stdout), []);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

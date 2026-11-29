@@ -32,19 +32,25 @@ export interface CollectComposerInlineTokensOptions {
 const SKILL_MENTION_SOURCE =
   /(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)/u
     .source;
+
 const SKILL_TOKEN_REGEX = new RegExp(`${SKILL_MENTION_SOURCE}(?=\\s)`, "gu");
 export const SKILL_MENTION_PATTERN = new RegExp(`${SKILL_MENTION_SOURCE}(?=\\s|$)`, "gu");
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
+
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
 const MAX_FILE_LINK_LABEL_LENGTH = 512;
+
 const FILE_LINK_TOKEN_REGEX = new RegExp(
   `(^|\\s)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(([^)\\s]+)\\)(?=\\s)`,
   "g",
 );
+
 const URI_SCHEME_REGEX = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
+
 const SCOPED_PACKAGE_REFERENCE_REGEX =
   /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*(?:\/[^\s@"]+)*$/;
+
 const DECORATOR_CALL_REFERENCE_REGEX = /^[\p{ID_Start}_$][\p{ID_Continue}.$\u200c\u200d]*\(/u;
 
 function collectMentionTokens(text: string): ComposerInlineToken[] {
@@ -53,25 +59,33 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
   for (const match of text.matchAll(FILE_LINK_TOKEN_REGEX)) {
     const fullMatch = match[0];
     const prefix = match[1] ?? "";
+
     const label = (match[2] ?? "").replace(
       /\\(.)|&#9(1|3);/g,
       (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
     );
+
     const encodedPath = match[3] ?? "";
+
     if (encodedPath.startsWith("//")) {
       continue;
     }
+
     let path = encodedPath;
+
     try {
       path = decodeURIComponent(encodedPath);
     } catch {}
+
     const hasExternalScheme = URI_SCHEME_REGEX.test(path) && !WINDOWS_DRIVE_PATH_REGEX.test(path);
     path = composerFileLinkPath(encodedPath, path);
     const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
     const basename = separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
+
     if (!path || hasExternalScheme || label !== basename) {
       continue;
     }
+
     const start = (match.index ?? 0) + prefix.length;
     const end = start + fullMatch.length - prefix.length;
     matches.push({
@@ -87,8 +101,10 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
     const fullMatch = match[0];
     const prefix = match[1] ?? "";
     const quotedPath = match[2];
+
     const path =
       quotedPath !== undefined ? quotedPath.replace(/\\(["\\])/g, "$1") : (match[3] ?? "");
+
     if (
       !path ||
       (quotedPath === undefined &&
@@ -96,6 +112,7 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
     ) {
       continue;
     }
+
     const start = (match.index ?? 0) + prefix.length;
     const end = start + fullMatch.length - prefix.length;
     matches.push({
@@ -125,10 +142,13 @@ export function composerMathRanges(
     ...mentions.filter((mention) => mention.type === "mention" && mention.source.startsWith("[")),
     ...collectComposerContextReferences(text),
   ];
+
   let masked = text;
+
   for (const { start, end } of links) {
     masked = masked.slice(0, start) + "x".repeat(end - start) + masked.slice(end);
   }
+
   return findMath(masked).map(({ start, end }) => ({
     start,
     end,
@@ -146,9 +166,11 @@ export function collectComposerInlineTokens(
     const fullMatch = match[0];
     const prefix = match[1] ?? "";
     const value = match[2] ?? "";
+
     if (!value) {
       continue;
     }
+
     const start = (match.index ?? 0) + prefix.length;
     const end = start + fullMatch.length - prefix.length;
     matches.push({
@@ -180,20 +202,25 @@ export function collectComposerInlineTokens(
     matches.length > 0 && options.findMath
       ? composerMathRanges(text, options.findMath, matches)
       : [];
+
   const sorted = matches
     .filter(
       (match) => !math.some((formula) => match.start < formula.end && match.end > formula.start),
     )
     .sort((left, right) => left.start - right.start || right.end - left.end);
+
   const resolved: ComposerInlineToken[] = [];
   let cursor = 0;
+
   for (const token of sorted) {
     if (token.start < cursor) {
       continue;
     }
+
     resolved.push(token);
     cursor = token.end;
   }
+
   return resolved;
 }
 
@@ -201,11 +228,13 @@ export function collectComposerInlineTokens(
 export function composerFileLinksToPlainText(text: string): string {
   let result = "";
   let cursor = 0;
+
   // The composer reads a link as a mention only before whitespace, so one may end the text.
   for (const token of collectMentionTokens(`${text} `)) {
     if (!token.source.startsWith("[")) continue;
     result += text.slice(cursor, token.start) + fileBasename(token.value);
     cursor = token.end;
   }
+
   return result + text.slice(cursor);
 }

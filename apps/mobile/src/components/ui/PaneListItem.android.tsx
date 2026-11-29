@@ -2,6 +2,7 @@ import { Pressable } from "react-native";
 
 import { cn } from "../../lib/cn";
 import type { PaneListItemProps } from "./PaneListItem.types";
+
 export type { PaneListItemProps } from "./PaneListItem.types";
 
 export function PaneListItem(props: PaneListItemProps) {

@@ -4,24 +4,40 @@ import * as React from "react";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { NavigationAction, NavigationState } from "@react-navigation/native";
 import { expect, it, vi } from "vite-plus/test";
 
+type HarnessRoute = NavigationState["routes"][number];
+
+interface CompiledInspectorModule {
+  Inspector?: (props: {
+    readonly content: {
+      readonly active: string;
+      readonly panes: ReadonlyArray<{ readonly key: string; readonly render: () => string }>;
+    };
+  }) => null;
+}
+
 const harness = vi.hoisted(() => ({
-  dispatch: (_action: unknown) => {},
-  getState: (): unknown => undefined,
-  getRoute: (): unknown => undefined,
+  dispatch: (_action: NavigationAction) => {},
+  getState: (): NavigationState | undefined => undefined,
+  getRoute: (): HarnessRoute | undefined => undefined,
   inspectorSupported: true,
 }));
 
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+
 vi.mock("../layout/AdaptiveWorkspaceLayout", () => ({
   useWorkspacePaneState: () => ({ fileInspector: { supported: harness.inspectorSupported } }),
 }));
+
 vi.mock("@react-navigation/native", async () => {
   const { createRequire } = await import("node:module");
+
   const requireNavigation = createRequire(
     createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
   );
+
   return {
     StackActions: requireNavigation("@react-navigation/routers").StackActions,
     useNavigation: () => ({ dispatch: harness.dispatch, getState: harness.getState }),
@@ -35,6 +51,8 @@ import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThr
 const requireNavigation = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
 );
+
+// SAFETY: @react-navigation/native re-exports these from the same routers package resolved here.
 const { StackRouter, StackActions } = requireNavigation("@react-navigation/routers") as {
   StackRouter: typeof import("@react-navigation/native").StackRouter;
   StackActions: typeof import("@react-navigation/native").StackActions;
@@ -42,8 +60,10 @@ const { StackRouter, StackActions } = requireNavigation("@react-navigation/route
 
 function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = true) {
   harness.inspectorSupported = inspectorSupported;
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const router = StackRouter({});
+
   const options = {
     routeNames: [
       "Home",
@@ -57,20 +77,28 @@ function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = tru
     routeParamList: {},
     routeGetIdList: {},
   };
+
   let state = router.getInitialState(options);
+
   const dispatch = (action: Parameters<typeof router.getStateForAction>[1]) => {
     const next = router.getStateForAction(state, action, options);
+
     if (!next) throw new Error(`Rejected ${action.type}`);
     state = router.getRehydratedState(next, options);
   };
-  harness.dispatch = (action) => dispatch(action as Parameters<typeof dispatch>[0]);
+
+  harness.dispatch = (action) =>
+    // SAFETY: the screens under test only dispatch common and stack actions.
+    dispatch(action as Parameters<typeof dispatch>[0]);
   harness.getState = () => state;
   harness.getRoute = () => state.routes.at(-1);
   const source = { environmentId: "remote-environment", threadId: "parent" };
   dispatch(StackActions.push("Thread", { ...source, prompt: "retained prompt" }));
   const parentKey = state.routes.at(-1)!.key;
+
   if (fullscreen)
     dispatch(StackActions.push("ThreadInspectorFullscreen", { ...source, threadId: "child" }));
+
   if (fromAgents)
     dispatch(
       StackActions.push("ThreadAgents", fullscreen ? { ...source, threadId: "child" } : source),
@@ -79,6 +107,7 @@ function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = tru
   let openLinkedThread: ReturnType<typeof useOpenLinkedThread>;
   let openLinkedThreadRead: ReturnType<typeof useOpenLinkedThreadRead>;
   let returnToThread: ReturnType<typeof useReturnToThread>;
+
   function Probe() {
     const open = useOpenThreadInspector();
     const openLinked = useOpenLinkedThread();
@@ -90,10 +119,13 @@ function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = tru
       openLinkedThreadRead = openLinkedRead;
       returnToThread = returnTo;
     });
+
     return null;
   }
+
   const root = createRoot(document.createElement("div"));
   act(() => root.render(<Probe />));
+
   return {
     source,
     parentKey,
@@ -106,6 +138,7 @@ function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = tru
       act(() => {
         opened = openInspector(from, target);
       });
+
       return opened;
     },
     openLinked(threadId: string) {
@@ -125,11 +158,13 @@ function setup(fromAgents: boolean, fullscreen = false, inspectorSupported = tru
 
 it("opens a subagent from the Agents sheet without replacing the parent thread", () => {
   using screen = setup(true);
+
   const inspector = {
     type: "thread",
     environmentId: screen.source.environmentId,
     threadId: "child",
   } as const;
+
   screen.open(inspector);
   expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread"]);
   expect(screen.state.routes.at(-1)).toMatchObject({
@@ -166,15 +201,18 @@ it.each([
   "opens a linked environment's thread in the inspector where there is one ($inspectorSupported, from Agents $fromAgents)",
   ({ inspectorSupported, fromAgents }) => {
     using screen = setup(fromAgents, false, inspectorSupported);
+
     const thread = {
       environmentId: EnvironmentId.make("linked-vm"),
       threadId: ThreadId.make("there"),
     };
+
     const linked = { viaEnvironmentId: EnvironmentId.make("remote-environment"), label: "fs-17" };
     screen.openLinkedRead(thread, linked, "Fix the build", {
       source: screen.source,
       replace: fromAgents,
     });
+
     if (inspectorSupported) {
       // Beside the parent, like a subagent or a side chat; the Agents sheet gives way.
       expect(screen.state.routes.map((route) => route.name)).toEqual(["Home", "Thread"]);
@@ -188,8 +226,10 @@ it.each([
           },
         },
       });
+
       return;
     }
+
     // A phone has no inspector: the read-only thread takes the screen, replacing the sheet.
     expect(screen.state.routes.map((route) => route.name)).toEqual([
       "Home",
@@ -215,6 +255,7 @@ it.each([
     const inspector = { type: "device", ...screen.source } as const;
     screen.open(inspector);
     const thread = { ...screen.source, threadId: confirmFrom };
+
     if (confirmFrom !== "parent") screen.dispatch(StackActions.push("ThreadReview", thread));
     screen.dispatch(StackActions.push("GitConfirm", thread));
     screen.returnTo(thread);
@@ -264,96 +305,114 @@ it("keeps the parent when the maximized child's Agents sheet opens another child
 });
 
 it("keeps a focused inspector registered across renders and updates its content", () => {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const requireMobile = NodeModule.createRequire(import.meta.url);
   const listeners = { focus: new Set<() => void>(), blur: new Set<() => void>() };
   let focused = true;
   let activeRender: (() => React.ReactNode) | undefined;
+
   const deactivate = vi.fn(() => {
     activeRender = undefined;
   });
+
   const registerWorkspaceInspector = vi.fn(
     (content: { readonly panes: ReadonlyArray<{ readonly render: () => React.ReactNode }> }) => {
       activeRender = content.panes[0]?.render;
+
       return deactivate;
     },
   );
+
   const navigation = {
     isFocused: () => focused,
     addListener(event: "focus" | "blur", listener: () => void) {
       listeners[event].add(listener);
+
       return () => {
         listeners[event].delete(listener);
       };
     },
   };
+
   const navigationContext = React.createContext(navigation);
   const routeContext = React.createContext({ key: "file" });
-  const babel = requireMobile("@babel/core") as {
-    transformFileSync(file: string, options: Record<string, unknown>): { code: string };
+
+  const babelOptions = {
+    babelrc: false,
+    configFile: false,
+    presets: [
+      [
+        requireMobile.resolve("babel-preset-expo"),
+        { unstable_transformImportMeta: true, enableBabelRuntime: false },
+      ],
+    ],
+    caller: {
+      name: "metro",
+      bundler: "metro",
+      platform: "ios",
+      isDev: false,
+      isServer: false,
+      isNodeModule: false,
+      supportsStaticESM: false,
+      supportsReactCompiler: true,
+    },
   };
+
+  // SAFETY: this is @babel/core's transformFileSync, which returns the transformed code.
+  const babel = requireMobile("@babel/core") as {
+    transformFileSync(file: string, options: typeof babelOptions): { code: string };
+  };
+
   const compiled = babel.transformFileSync(
     NodePath.resolve(__dirname, "../layout/AdaptiveWorkspaceLayout.tsx"),
-    {
-      babelrc: false,
-      configFile: false,
-      presets: [
-        [
-          requireMobile.resolve("babel-preset-expo"),
-          { unstable_transformImportMeta: true, enableBabelRuntime: false },
-        ],
-      ],
-      caller: {
-        name: "metro",
-        bundler: "metro",
-        platform: "ios",
-        isDev: false,
-        isServer: false,
-        isNodeModule: false,
-        supportsStaticESM: false,
-        supportsReactCompiler: true,
-      },
-    },
+    babelOptions,
   );
-  const exports: {
-    Inspector?: (props: {
-      readonly content: {
-        readonly active: string;
-        readonly panes: ReadonlyArray<{ readonly key: string; readonly render: () => string }>;
-      };
-    }) => null;
-  } = {};
+
+  const exports: CompiledInspectorModule = {};
+
   const load = (name: string) => {
     if (name === "react" || name.startsWith("react/")) return requireMobile(name);
+
     if (name === "./adaptive-workspace-context")
       return {
         useAdaptiveWorkspaceLayout: () => ({ registerWorkspaceInspector }),
       };
+
     if (name === "@react-navigation/native")
       return {
         NavigationContext: navigationContext,
         NavigationRouteContext: routeContext,
       };
+
     if (name === "./workspace-presentation-context")
       return { WorkspaceVisibleRouteContext: React.createContext(null) };
+
     return {};
   };
+
   new Function("require", "exports", compiled.code)(load, exports);
   const Inspector = exports.Inspector!;
   const contents = new Map<string, Parameters<typeof Inspector>[0]["content"]>();
+
   function Screen({ content }: { content: string | undefined }) {
     if (content === undefined) return null;
     let panes = contents.get(content);
+
     if (!panes) {
       panes = { active: "main", panes: [{ key: "main", render: () => content }] };
       contents.set(content, panes);
     }
+
     return <Inspector content={panes} />;
   }
+
   const root = createRoot(document.createElement("div"));
   using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
   const render = (content: string | undefined) =>
     act(() => root.render(<Screen content={content} />));
+
   const first = "first";
   render(first);
   registerWorkspaceInspector.mockClear();
@@ -370,11 +429,14 @@ it("keeps a focused inspector registered across renders and updates its content"
   using _pane = { [Symbol.dispose]: () => act(() => paneRoot.unmount()) };
   act(() => paneRoot.render(activeRender?.()));
   expect(paneContainer.textContent).toBe("second");
+
   const emit = (event: "focus" | "blur") =>
     act(() => {
       focused = event === "focus";
+
       for (const listener of listeners[event]) listener();
     });
+
   emit("blur");
   expect(deactivate).toHaveBeenCalledTimes(1);
   registerWorkspaceInspector.mockClear();

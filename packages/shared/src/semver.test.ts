@@ -61,6 +61,7 @@ describe("semver helpers", () => {
   it("supports comparison comparators", () => {
     expect(satisfiesSemverRange("24.9.0", ">=24.0 <24.10")).toBe(true);
     expect(satisfiesSemverRange("24.10.0", ">=24.0 <24.10")).toBe(false);
+
     for (const gap of [" ", "\t", "\n"]) {
       const range = `>=${gap}24.0 <${gap}24.10`;
       expect(satisfiesSemverRange("24.9.0", range)).toBe(true);
@@ -86,6 +87,7 @@ describe("semver helpers", () => {
 
   it("keeps the range checker stringifiable and executable as plain JavaScript", () => {
     const source = satisfiesSemverRange.toString();
+    // SAFETY: Re-evaluates the exact plain-JS source of satisfiesSemverRange.
     const recreated = Function(`return (${source});`)() as typeof satisfiesSemverRange;
 
     expect(source).toContain("function satisfiesSemverRange");

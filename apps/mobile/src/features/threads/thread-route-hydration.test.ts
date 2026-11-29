@@ -32,6 +32,7 @@ describe("threadRouteIsHydrating", () => {
       connectionState: "offline" as const,
       detailStatus: "empty" as const,
     };
+
     expect(threadRouteIsHydrating({ ...offline, localCacheRead: false })).toBe(true);
     expect(threadRouteIsHydrating(offline)).toBe(false);
     expect(threadRouteIsHydrating({ ...offline, connectionState: "reconnecting" })).toBe(false);
@@ -109,6 +110,7 @@ describe("threadRouteOpensDraft", () => {
       detailStatus: "empty" as const,
       detailHasError: true,
     };
+
     expect(threadRouteIsHydrating(failedDetail)).toBe(false);
     expect(threadRouteOpensDraft(failedDetail)).toBe(false);
   });
@@ -130,6 +132,7 @@ describe("threadDetailErrorIsCurrent", () => {
       error: oldError,
       errorBeforeConnected: oldError,
     });
+
     expect(detailHasError).toBe(false);
     expect(threadRouteIsHydrating({ ...settled, detailStatus: "empty", detailHasError })).toBe(
       true,

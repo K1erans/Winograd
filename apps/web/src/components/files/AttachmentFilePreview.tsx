@@ -48,6 +48,7 @@ import {
   FileSurfaceLoading,
   FileSurfaceNotice,
 } from "./fileSurfaceChrome";
+import { Predicate } from "effect";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 
@@ -73,6 +74,7 @@ let nextBlobKey = 0;
 function blobKey(blob: Blob) {
   const key = blobKeys.get(blob) ?? `blob:${nextBlobKey++}`;
   blobKeys.set(blob, key);
+
   return key;
 }
 
@@ -91,9 +93,12 @@ function renderedToggleLabel(
 ): string {
   if (mode === "mermaid")
     return rendered ? resolve(msg("Show Mermaid source")) : resolve(msg("Show rendered diagram"));
+
   if (mode === "markdown")
     return rendered ? resolve(msg("Show markdown source")) : resolve(msg("Show rendered markdown"));
+
   if (mode === "table") return rendered ? resolve(msg("Show source")) : resolve(msg("Show table"));
+
   return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
 }
 
@@ -117,6 +122,7 @@ export function AttachmentFilePreview(props: {
   const kind = filePreviewKind(props);
   const officeKind = officePreviewKind(props);
   const delimiter = filePreviewDelimiter(props);
+
   const renderedMode =
     kind === "mermaid"
       ? "mermaid"
@@ -127,16 +133,21 @@ export function AttachmentFilePreview(props: {
           : delimiter
             ? "table"
             : null;
+
   const attachmentId =
     props.asset && "attachmentId" in props.asset ? props.asset.attachmentId : undefined;
+
   const gt = useGT();
   const messages = useMessages();
+
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget(props.name),
   });
+
   // useAssetUrlRefresh keys its callback on these objects, so they must stay cached. Parents
   // rebuild `asset` on every render, so the attachment resource derives only from its fields.
   const assetResource = props.asset && "resource" in props.asset ? props.asset.resource : null;
+
   const attachmentResource = attachmentId
     ? {
         _tag: "attachment" as const,
@@ -146,16 +157,20 @@ export function AttachmentFilePreview(props: {
         disposition: "inline" as const,
       }
     : null;
+
   const resource = assetResource ?? attachmentResource;
+
   const downloadResource = resource
-    ? resource._tag === "draft-workspace-file"
+    ? Predicate.isTagged(resource, "draft-workspace-file")
       ? resource
       : { ...resource, disposition: "attachment" as const }
     : null;
+
   const refresh = useAssetUrlRefresh(
     props.file ? null : (props.asset?.environmentId ?? null),
     props.file ? null : resource,
   );
+
   const prepareDownload = useAssetUrlRefresh(props.asset?.environmentId ?? null, downloadResource);
   const [saving, setSaving] = useState(false);
   const [localUrl, setLocalUrl] = useState<string | null>(null);
@@ -173,6 +188,7 @@ export function AttachmentFilePreview(props: {
     const url = URL.createObjectURL(props.file);
     // oxlint-disable-next-line react/set-state-in-effect -- Publish an object URL only after its cleanup is registered for this Blob.
     setLocalUrl(url);
+
     return () => URL.revokeObjectURL(url);
   }, [props.file]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
@@ -185,6 +201,7 @@ export function AttachmentFilePreview(props: {
     void refresh()
       .then((url) => {
         if (cancelled) return;
+
         if (!url) throw new Error(m(msg("Reconnect to the environment and try again.")));
         authorizedAt.current = Date.now();
         setRemoteUrl(url);
@@ -193,18 +210,22 @@ export function AttachmentFilePreview(props: {
         if (!cancelled)
           setError(thrownErrorMessage(cause, m) ?? m(msg("The attachment is unavailable.")));
       });
+
     return () => {
       cancelled = true;
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must reauthorize the remote file.
   }, [props.file, refresh, revision]);
   const url = props.file ? localUrl : remoteUrl;
+
   const streamsText =
     kind === "text" &&
     (props.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES ||
-      (props.sizeBytes === 0 && (!resource || resource._tag === "attachment")));
+      (props.sizeBytes === 0 && (!resource || Predicate.isTagged(resource, "attachment"))));
+
   const needsText =
     kind === "text" || kind === "markdown" || kind === "mermaid" || (kind === "html" && !rendered);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches the file's text from its URL or Blob stream and aborts the request on cleanup
   useEffect(() => {
     if (!needsText || streamsText || !url) return;
@@ -216,35 +237,47 @@ export function AttachmentFilePreview(props: {
     void (async () => {
       if (!file && Date.now() - authorizedAt.current > STALE_URL_MS) {
         const target = await refresh();
+
         if (controller.signal.aborted) return;
+
         if (!target) throw new Error(m(msg("Reconnect to the environment and try again.")));
         authorizedAt.current = Date.now();
+
         if (target !== url) {
           setRemoteUrl(target);
+
           return;
         }
       }
+
       const response = file
         ? { ok: true, body: file.stream() }
-        : await fetch(url, {
-            signal: controller.signal,
-            ...(props.sizeBytes > 0
-              ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } }
-              : {}),
-            cache: revision === 0 ? "default" : "reload",
-          });
+        : await fetch(
+            url,
+            props.sizeBytes > 0
+              ? {
+                  signal: controller.signal,
+                  headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` },
+                  cache: revision === 0 ? "default" : "reload",
+                }
+              : { signal: controller.signal, cache: revision === 0 ? "default" : "reload" },
+          );
+
       const result = await readFilePreviewResponse(response, controller.signal);
+
       if (!controller.signal.aborted) setContent(result);
     })().catch((cause: unknown) => {
       if (!controller.signal.aborted)
         setContentError(thrownErrorMessage(cause, m) ?? m(msg("Could not load this file.")));
     });
+
     return () => controller.abort();
   }, [url, needsText, streamsText, revision, props.sizeBytes, props.file, refresh]);
   const failure = error ?? (needsText ? contentError : null);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
+
   const showsRawText =
     failure === null &&
     needsText &&
@@ -256,13 +289,17 @@ export function AttachmentFilePreview(props: {
     setSaving(true);
     void settlePromise(async () => {
       let file = props.file;
+
       if (!file) {
         const target = await prepareDownload();
+
         if (!target) throw new Error(gt("Reconnect to the environment and try again."));
         const response = await fetch(target);
+
         if (!response.ok) throw new Error(gt("The file could not be loaded. Try again."));
         file = await response.blob();
       }
+
       // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
       const downloadUrl = URL.createObjectURL(file);
       // Scheduled before the click so the URL is revoked even if the click throws.
@@ -280,12 +317,14 @@ export function AttachmentFilePreview(props: {
           description: thrownErrorMessage(cause, m) ?? gt("Please try again."),
         });
       }
+
       setSaving(false);
     });
   };
 
   const basename = props.name.split(/[\\/]/).at(-1) ?? "";
   const dotIndex = basename.lastIndexOf(".");
+
   const extension =
     dotIndex > 0 && dotIndex < basename.length - 1 ? basename.slice(dotIndex + 1) : null;
 
@@ -465,17 +504,22 @@ export function AttachmentFilePreview(props: {
             onPress={() => {
               if (content) {
                 void copyToClipboard(content.text, undefined);
+
                 return;
               }
+
               const copy = copyContents.current;
+
               if (!copy) {
                 toastManager.add({
                   type: "error",
                   title: gt("Could not copy file"),
                   description: gt("Wait for the file to finish loading before copying."),
                 });
+
                 return;
               }
+
               void copy()
                 .then((text) => copyToClipboard(text, undefined))
                 .catch((cause: unknown) =>

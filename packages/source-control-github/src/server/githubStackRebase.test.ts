@@ -24,6 +24,7 @@ const setup = Effect.gen(function* () {
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cascade-test-" });
   const remote = `${root}/remote.git`;
   const work = `${root}/work`;
+
   const git = (cwd: string, ...args: string[]) =>
     process
       .run({
@@ -39,6 +40,7 @@ const setup = Effect.gen(function* () {
         },
       })
       .pipe(Effect.map((out) => out.stdout.trim()));
+
   const write = (path: string, text: string) => fs.writeFileString(`${work}/${path}`, text);
   yield* git(root, "init", "--quiet", "--bare", "-b", "main", remote);
   yield* git(root, "clone", "--quiet", remote, work);
@@ -57,6 +59,7 @@ const setup = Effect.gen(function* () {
   yield* git(work, "commit", "--quiet", "-m", "Docs");
   yield* git(work, "push", "--quiet", "origin", "main", "feat/answer-42", "feat/answer-doc");
   const head = (branch: string) => git(remote, "--git-dir=.", "rev-parse", `refs/heads/${branch}`);
+
   return {
     remote,
     head,
@@ -72,6 +75,7 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
   it.effect("moves each layer's own commits onto the rebased layer below it", () =>
     Effect.gen(function* () {
       const repo = yield* setup;
+
       const completed = yield* cascadeRebaseStack({
         host: "github.com",
         repository: "acme/web",
@@ -79,6 +83,7 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
         layers: repo.layers,
         remote: repo.remote,
       });
+
       assert.strictEqual(completed, 2);
 
       const main = yield* repo.head("main");
@@ -98,6 +103,7 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const { process } = yield* SourceControlHost.SourceControlHost;
       const scratch = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cascade-squash-" });
+
       const run = (...args: string[]) =>
         process
           .run({
@@ -113,6 +119,7 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
             },
           })
           .pipe(Effect.map((out) => out.stdout.trim()));
+
       const write = (text: string) => fs.writeFileString(`${scratch}/index.ts`, text);
       yield* run("clone", "--quiet", repo.remote, ".");
       yield* run("switch", "--quiet", "-c", "feat/two-steps");
@@ -138,6 +145,7 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
         mergedHeadSha,
         remote: repo.remote,
       });
+
       assert.strictEqual(completed, 1);
       const top = yield* repo.head("feat/on-top");
       expect(yield* repo.git("rev-parse", `${top}~1`)).toBe(yield* repo.head("main"));
@@ -149,6 +157,7 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
     Effect.gen(function* () {
       const repo = yield* setup;
       const stale = [repo.layers[0]!, { ...repo.layers[1]!, headSha: repo.layers[0]!.headSha }];
+
       const error = yield* Effect.flip(
         cascadeRebaseStack({
           host: "github.com",
@@ -158,7 +167,9 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
           remote: repo.remote,
         }),
       );
-      expect(error).toMatchObject({ _tag: "GitHubStackRebaseGitError", number: 2, completed: 1 });
+
+      expect(error._tag).toBe("GitHubStackRebaseGitError");
+      expect(error).toMatchObject({ number: 2, completed: 1 });
       expect(yield* repo.head("feat/answer-doc")).toBe(repo.layers[1]!.headSha);
     }),
   );
@@ -169,6 +180,7 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const { process } = yield* SourceControlHost.SourceControlHost;
       const scratch = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cascade-conflict-" });
+
       const run = (...args: string[]) =>
         process.run({
           operation: "test",
@@ -182,6 +194,7 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
             GIT_COMMITTER_EMAIL: "t@t",
           },
         });
+
       yield* run("clone", "--quiet", repo.remote, ".");
       yield* fs.writeFileString(`${scratch}/index.ts`, "export const answer = 43;\n");
       yield* run("commit", "--quiet", "-am", "Conflict");
@@ -196,11 +209,9 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
           remote: repo.remote,
         }),
       );
-      expect(error).toMatchObject({
-        _tag: "GitHubStackRebaseConflictError",
-        number: 1,
-        completed: 0,
-      });
+
+      expect(error._tag).toBe("GitHubStackRebaseConflictError");
+      expect(error).toMatchObject({ number: 1, completed: 0 });
       expect(yield* repo.head("feat/answer-42")).toBe(repo.layers[0]!.headSha);
     }),
   );

@@ -20,6 +20,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { AsyncResult } from "effect/reactivity";
 import {
   deregisterManagedRelayEnvironmentCommand,
   useManagedRelayEnvironments,
@@ -29,6 +30,7 @@ const linkedAtFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "mediu
 
 function linkedAtLabel(value: string, resolve: MessageResolver): string {
   const linkedAt = new Date(value);
+
   return Number.isNaN(linkedAt.getTime())
     ? resolve(msg("Link date unavailable"))
     : resolve(msg("Linked {date}", { date: linkedAtFormatter.format(linkedAt) }));
@@ -45,12 +47,14 @@ function endpointLabel(
 
 function confirmDeregister(environment: RelayClientEnvironmentRecord, onConfirm: () => void) {
   const title = m(msg("Deregister server?"));
+
   const message = m(
     msg(
       "“{environment}” will be removed from this account. {product} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.",
       { environment: environment.label, product: "T3 Connect" },
     ),
   );
+
   Dialog.confirm({
     title,
     message,
@@ -64,15 +68,20 @@ export function T3ConnectProfilePage() {
   const gt = useGT();
   const m = useMessages();
   const environmentsState = useManagedRelayEnvironments();
+
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
     reportFailure: false,
   });
+
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refreshAfterMutation, {
     reportFailure: false,
   });
+
   const [deregisteringEnvironmentId, setDeregisteringEnvironmentId] =
     useState<EnvironmentId | null>(null);
+
   const mutationPendingRef = useRef(false);
+
   // Hide cached rows by linkedAt until refresh; re-linking changes linkedAt and restores visibility.
   const [removedEnvironments, setRemovedEnvironments] = useState<{
     readonly accountId: string | null;
@@ -81,34 +90,42 @@ export function T3ConnectProfilePage() {
 
   const handleDeregister = async (environment: RelayClientEnvironmentRecord) => {
     const accountId = environmentsState.accountId;
+
     if (!accountId || mutationPendingRef.current) return;
 
     mutationPendingRef.current = true;
     setDeregisteringEnvironmentId(environment.environmentId);
+
     const result = await deregisterEnvironment({
       accountId,
       environmentId: environment.environmentId,
     });
+
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
 
-    if (result._tag === "Success") {
+    if (AsyncResult.isSuccess(result)) {
       setRemovedEnvironments((current) => {
         const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);
         linkedAtById.set(environment.environmentId, environment.linkedAt);
+
         return { accountId, linkedAtById };
       });
       environmentsState.refresh();
       void refreshRelayEnvironments();
+
       return;
     }
+
     if (isAtomCommandInterrupted(result)) return;
 
     const cause = squashAtomCommandFailure(result);
+
     const message =
       cause instanceof Error
         ? (errorDisplayMessage(cause, m) ?? cause.message)
         : gt("Could not deregister the server.");
+
     const traceId = findErrorTraceId(cause);
     console.error("[t3-connect] Could not deregister environment", {
       environmentId: environment.environmentId,
@@ -135,13 +152,17 @@ export function T3ConnectProfilePage() {
     removedEnvironments.accountId === environmentsState.accountId
       ? removedEnvironments.linkedAtById
       : new Map<EnvironmentId, string>();
+
   const environments = (environmentsState.data ?? []).filter(
     (environment) =>
       removedEnvironmentLinkedAt.get(environment.environmentId) !== environment.linkedAt,
   );
+
   const isInitialLoad =
     !environmentsState.accountId || (environmentsState.data === null && !environmentsState.error);
+
   const errorTraceId = environmentsState.errorTraceId;
+
   const environmentMenuActions = [
     {
       id: "deregister",

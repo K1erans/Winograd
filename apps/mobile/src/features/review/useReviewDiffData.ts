@@ -33,10 +33,12 @@ import { useHideTestFilesPreference } from "../pull-requests/usePullRequestFileF
 
 const EMPTY_INLINE_REVIEW_COMMENTS = Object.freeze([]);
 const NO_REVIEW_FILES: ReadonlyArray<ReviewRenderableFile> = Object.freeze([]);
+
 type ParsedFilePatch = AsyncResult.AsyncResult<
   { source: ReviewDiffPreviewSource; parsed: ReviewParsedDiff },
   unknown
 >;
+
 const normalizedFiles = new WeakMap<
   ParsedFilePatch,
   {
@@ -55,10 +57,12 @@ function getCachedReviewFile(
   locale: string,
 ): ReviewRenderableFile {
   const cached = patch && normalizedFiles.get(patch);
+
   if (cached && cached.stat === stat && cached.diffHash === diffHash && cached.locale === locale)
     return cached.file;
   const parsed = patch?._tag === "Success" ? patch.value.parsed : null;
   const sourceFiles = patch?._tag === "Success" ? patch.value.source.files : undefined;
+
   const loaded =
     parsed?.kind === "files"
       ? (parsed.files.find((file) => file.path === stat.path) ??
@@ -68,6 +72,7 @@ function getCachedReviewFile(
           ? parsed.files[0]
           : undefined))
       : undefined;
+
   const file: ReviewRenderableFile = {
     ...(loaded ?? {
       path: stat.path,
@@ -101,7 +106,9 @@ function getCachedReviewFile(
               : resolve(msg("Loading diff…")),
         }),
   };
+
   if (patch) normalizedFiles.set(patch, { stat, diffHash, locale, file });
+
   return file;
 }
 
@@ -109,33 +116,48 @@ function isReviewDiffDebugLoggingEnabled(): boolean {
   return typeof __DEV__ !== "undefined" ? __DEV__ : false;
 }
 
-function logReviewDiffDiagnostic(message: string, details?: Record<string, unknown>): void {
+function logReviewDiffDiagnostic(
+  message: string,
+  details?: Readonly<Record<string, string | number | null>>,
+): void {
   if (!isReviewDiffDebugLoggingEnabled()) {
     return;
   }
 
   if (details) {
     console.log(`[review-sheet] ${message}`, details);
+
     return;
   }
 
   console.log(`[review-sheet] ${message}`);
 }
 
+interface HeaderDiffSummary {
+  readonly additions: string | null;
+  readonly deletions: string | null;
+}
+
+/** The base of a diff patch request; optional refs are present only when the source names them. */
+interface DiffPatchRange {
+  cwd: string;
+  baseRef?: string;
+  mergeBase?: string;
+}
+
 function formatHeaderDiffSummary(
   parsedDiff: ReviewParsedDiff,
   files?: ReviewSectionItem["files"],
-): {
-  readonly additions: string | null;
-  readonly deletions: string | null;
-} {
+): HeaderDiffSummary {
   if (files) {
     return {
       additions: `+${formatDiffCount(files.reduce((total, file) => total + file.additions, 0))}`,
       deletions: `-${formatDiffCount(files.reduce((total, file) => total + file.deletions, 0))}`,
     };
   }
+
   if (parsedDiff.kind !== "files") return { additions: null, deletions: null };
+
   return {
     additions: `+${formatDiffCount(parsedDiff.additions)}`,
     deletions: `-${formatDiffCount(parsedDiff.deletions)}`,
@@ -160,6 +182,7 @@ export function useReviewDiffData(input: {
   const selectedSectionId = selectedSection?.id ?? null;
   const source = selectedSection?.source;
   const lazySource = source?.truncated && source.files ? source : null;
+
   const sectionDiff: ReviewParsedDiff = lazySource
     ? { kind: "empty" }
     : getCachedReviewParsedDiff({
@@ -169,8 +192,10 @@ export function useReviewDiffData(input: {
         resolve: messages,
         locale,
       });
+
   const repositoryFolder = input.repositoryFilter?.folder ?? null;
   const repositoryFolders = input.repositoryFilter?.folders ?? "";
+
   const previewDiff = useMemo(
     () =>
       repositoryFolder === null
@@ -182,53 +207,68 @@ export function useReviewDiffData(input: {
           ),
     [sectionDiff, repositoryFolder, repositoryFolders],
   );
+
   const registry = useContext(RegistryContext);
   const { environmentId, cwd } = input;
   const scope = JSON.stringify([environmentId, cwd, lazySource?.kind, source?.baseRef]);
   const hideTestFilesPreference = useHideTestFilesPreference();
   const { hideTestFiles } = hideTestFilesPreference;
   const lazyFiles = lazySource?.files;
+
   const seedIndices = useMemo(
     () => shownPatchIndices(lazyFiles ?? [], hideTestFiles, null),
     [lazyFiles, hideTestFiles],
   );
+
   const [requested, setRequested] = useState<{ scope: string; indices: number[] }>({
     scope,
     indices: [],
   });
+
   const indices = useMemo(
     () => new Set([...seedIndices, ...(requested.scope === scope ? requested.indices : [])]),
     [requested, scope, seedIndices],
   );
+
   const queries = useMemo(
     () =>
       !environmentId || !cwd || !lazySource
         ? []
-        : (lazySource.files ?? []).map((file, index) =>
-            indices.has(index)
-              ? reviewEnvironment.diffFilePatch({
-                  environmentId,
-                  input: {
-                    cacheKey: scope,
-                    // Newer preview revisions refresh patches read under an older one.
-                    preview: { cwd, sourceKind: lazySource.kind },
-                    request: {
-                      cwd,
-                      ...(lazySource.baseRef ? { baseRef: lazySource.baseRef } : {}),
-                      ...(lazySource.mergeBase ? { mergeBase: lazySource.mergeBase } : {}),
-                      file: {
+        : (lazySource.files ?? []).map((file, index) => {
+            if (!indices.has(index)) return null;
+            const range: DiffPatchRange = { cwd };
+
+            if (lazySource.baseRef) range.baseRef = lazySource.baseRef;
+
+            if (lazySource.mergeBase) range.mergeBase = lazySource.mergeBase;
+
+            return reviewEnvironment.diffFilePatch({
+              environmentId,
+              input: {
+                cacheKey: scope,
+                // Newer preview revisions refresh patches read under an older one.
+                preview: { cwd, sourceKind: lazySource.kind },
+                request: {
+                  ...range,
+                  file: file.changeType
+                    ? {
                         path: file.path,
                         previousPath: file.previousPath,
-                        ...(file.changeType ? { changeType: file.changeType } : {}),
+                        changeType: file.changeType,
+                        sourceKind: lazySource.kind,
+                      }
+                    : {
+                        path: file.path,
+                        previousPath: file.previousPath,
                         sourceKind: lazySource.kind,
                       },
-                    },
-                  },
-                })
-              : null,
-          ),
+                },
+              },
+            });
+          }),
     [environmentId, cwd, lazySource, indices, scope],
   );
+
   const parsedQuery = useMemo(
     () =>
       Atom.family((query: ReturnType<typeof reviewEnvironment.diffFilePatch>) =>
@@ -241,35 +281,43 @@ export function useReviewDiffData(input: {
       ),
     [messages],
   );
+
   const patches = useAtomValue(
     useMemo(
       () => Atom.make((get) => queries.map((query) => (query ? get(parsedQuery(query)) : null))),
       [queries, parsedQuery],
     ),
   );
+
   const loadVisibleFile = useCallback(
     (fileId: string | null, retry = false) => {
       const index =
         fileId === null
           ? (seedIndices[0] ?? -1)
           : (lazySource?.files?.findIndex((file) => file.path === fileId) ?? -1);
+
       if (index < 0) return;
       setRequested((current) => {
         const previous = current.scope === scope ? current.indices : [];
         const nearby = shownPatchIndices(lazyFiles ?? [], hideTestFiles, index);
         const added = nearby.filter((next) => !previous.includes(next));
+
         return added.length === 0 ? current : { scope, indices: [...previous, ...added] };
       });
+
       if (retry && patches[index]?._tag === "Failure" && queries[index])
         registry.refresh(queries[index]);
     },
     [lazySource, lazyFiles, scope, patches, queries, registry, seedIndices, hideTestFiles],
   );
+
   const parsedDiff = useMemo<ReviewParsedDiff>(() => {
     if (!lazySource?.files) return applyReviewDiffMetadata(previewDiff, selectedSection, messages);
+
     const files = lazySource.files.map((stat, index) =>
       getCachedReviewFile(stat, lazySource.diffHash, patches[index], messages, locale),
     );
+
     return {
       kind: "files",
       files,
@@ -279,21 +327,27 @@ export function useReviewDiffData(input: {
       notice: null,
     };
   }, [lazySource, previewDiff, selectedSection, patches, messages, locale]);
+
   const headerDiffSummary = useMemo(
     () => formatHeaderDiffSummary(parsedDiff, selectedSection?.files),
     [parsedDiff, selectedSection?.files],
   );
+
   const inlineReviewComments = parseReviewInlineComments(draftMessage, draftContext, messages);
+
   const selectedSectionInlineComments = useMemo(() => {
     if (!selectedSectionId || inlineReviewComments.length === 0) {
       return EMPTY_INLINE_REVIEW_COMMENTS;
     }
+
     return inlineReviewComments.filter((comment) => comment.sectionId === selectedSectionId);
   }, [inlineReviewComments, selectedSectionId]);
+
   const shownDiff = useMemo(
     () => filterPullRequestTestFiles(parsedDiff, hideTestFiles),
     [parsedDiff, hideTestFiles],
   );
+
   const fileFilter = {
     ...hideTestFilesPreference,
     parsed: shownDiff,
@@ -302,10 +356,12 @@ export function useReviewDiffData(input: {
         ? parsedDiff.fileCount - shownDiff.fileCount
         : 0,
   };
+
   const nativeReviewDiffData = getCachedNativeReviewDiffData({
     parsedDiff: fileFilter.parsed,
     comments: selectedSectionInlineComments,
   });
+
   const pendingReviewCommentCount = inlineReviewComments.length;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records review perf marks and diagnostic logs once a parsed diff has committed

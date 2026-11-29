@@ -11,6 +11,7 @@ describe("mergeWorkflowAgentMetadata", () => {
         message: { id: "a", content: [], usage: { speed: "standard" } },
       },
     ]);
+
     expect(metadata).toEqual({ messageId: "a", effort: "xhigh", speed: "standard" });
     expect(
       mergeWorkflowAgentMetadata(

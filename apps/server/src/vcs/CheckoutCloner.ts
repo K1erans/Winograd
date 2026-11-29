@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { Predicate } from "effect";
 
 export class CheckoutCloneError extends Schema.TaggedError<CheckoutCloneError>()(
   "CheckoutCloneError",
@@ -36,11 +37,14 @@ export const layer = Layer.effect(
   CheckoutCloner,
   Effect.gen(function* () {
     if ((yield* HostProcess.Platform) !== "darwin") return undefined;
+
     const loadClonefile = yield* Effect.cached(
       Effect.try({
         try: () => {
+          // SAFETY: require of "ffi-rs" returns that package's module, which these types describe.
           const { DataType, load, open } = requireForFfi("ffi-rs") as typeof import("ffi-rs");
           open({ library: "t3-libsystem", path: "/usr/lib/libSystem.B.dylib" });
+
           return (source: string, destination: string) =>
             load({
               library: "t3-libsystem",
@@ -58,23 +62,26 @@ export const layer = Layer.effect(
           new CheckoutCloneError({ source: "ffi-rs", destination: "clonefile", cause }),
       }),
     );
+
     return Effect.fn("CheckoutCloner.clonefile")(function* (source: string, destination: string) {
       const clonefile = yield* loadClonefile.pipe(
         Effect.mapError(
           (error) => new CheckoutCloneError({ source, destination, cause: error.cause }),
         ),
       );
+
       const result = yield* Effect.tryPromise({
         try: () => clonefile(source, destination),
         catch: (cause) => new CheckoutCloneError({ source, destination, cause }),
       });
+
       // ffi-rs types the errno form as a union with the plain return value.
-      if (typeof result === "number" || result.value !== 0) {
-        return yield* new CheckoutCloneError({
-          source,
-          destination,
-          ...(typeof result === "number" ? {} : { errno: result.errnoCode }),
-        });
+      if (Predicate.isNumber(result) || result.value !== 0) {
+        return yield* new CheckoutCloneError(
+          Predicate.isNumber(result)
+            ? { source, destination }
+            : { source, destination, errno: result.errnoCode },
+        );
       }
     });
   }),

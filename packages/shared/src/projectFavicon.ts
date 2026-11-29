@@ -6,6 +6,7 @@ export const PROJECT_FAVICON_EXTENSIONS = [...WORKSPACE_IMAGE_PREVIEW_EXTENSIONS
 
 export function isProjectFaviconPath(path: string): boolean {
   const literalPath = path.toLowerCase();
+
   return PROJECT_FAVICON_EXTENSIONS.some((extension) => literalPath.endsWith(extension));
 }
 
@@ -37,6 +38,7 @@ export function isProjectFaviconFallbackUrl(url: string | null | undefined): boo
 
   try {
     const pathname = new URL(url, "https://t3.invalid").pathname;
+
     return pathname.slice(pathname.lastIndexOf("/") + 1) === PROJECT_FAVICON_FALLBACK_MARKER;
   } catch {
     return false;

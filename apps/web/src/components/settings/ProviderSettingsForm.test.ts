@@ -41,6 +41,7 @@ describe("ProviderSettingsForm helpers", () => {
     const serverUrl = deriveProviderSettingsFields(opencode!).find(
       (field) => field.key === "serverUrl",
     );
+
     expect(serverUrl).toBeDefined();
 
     const next = nextProviderConfigWithFieldValue(
@@ -55,7 +56,8 @@ describe("ProviderSettingsForm helpers", () => {
   it("shows Antigravity credential fields only for the sign-in methods that read them, or while set", () => {
     const antigravity = providerClients.get(ProviderDriverKind.make("antigravity"));
     expect(antigravity).toBeDefined();
-    const keysFor = (value?: unknown) =>
+
+    const keysFor = (value?: Parameters<typeof deriveProviderSettingsFields>[1]) =>
       deriveProviderSettingsFields(antigravity!, value).map((field) => field.key);
 
     expect(keysFor({})).toEqual(["authMethod", "binaryPath"]);
@@ -90,9 +92,11 @@ describe("ProviderSettingsForm helpers", () => {
   it("does not store a text value its field's schema rejects", () => {
     const claude = providerClients.get(ProviderDriverKind.make("claudeAgent"));
     expect(claude).toBeDefined();
+
     const autoCompactWindow = deriveProviderSettingsFields(claude!).find(
       (field) => field.key === "autoCompactWindow",
     );
+
     expect(autoCompactWindow).toBeDefined();
 
     for (const invalid of ["300k", "50000"]) {
@@ -100,6 +104,7 @@ describe("ProviderSettingsForm helpers", () => {
         nextProviderConfigWithFieldValue({ launchArgs: "--x" }, autoCompactWindow!, invalid),
       ).toEqual({ launchArgs: "--x" });
     }
+
     expect(
       nextProviderConfigWithFieldValue({ launchArgs: "--x" }, autoCompactWindow!, "300000"),
     ).toEqual({ launchArgs: "--x", autoCompactWindow: "300000" });
@@ -124,8 +129,10 @@ describe("ProviderSettingsForm helpers", () => {
 
 describe("reconcileRowsDraft", () => {
   let nextId = 0;
+
   const toRows = (values: ReadonlyArray<string>) =>
     values.map((value) => ({ id: nextId++, value }));
+
   const equal = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
     left.length === right.length && left.every((value, index) => value === right[index]);
 

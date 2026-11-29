@@ -10,6 +10,7 @@ import "~/index.css";
 // same code without the dev-server cost.
 vi.mock(import("pdfjs-dist/build/pdf.worker.min.mjs?url"), async () => {
   const { default: source } = await import("pdfjs-dist/build/pdf.worker.min.mjs?raw");
+
   return {
     default: URL.createObjectURL(new Blob([source], { type: "text/javascript" })),
   };
@@ -17,16 +18,20 @@ vi.mock(import("pdfjs-dist/build/pdf.worker.min.mjs?url"), async () => {
 
 // Holds one page's Find text until the test opens it, so a scan can be observed mid-flight.
 const findGate = vi.hoisted(() => ({ page: 0, open: () => {}, opened: Promise.resolve() }));
+
 function setup(page: number) {
   findGate.page = page;
   findGate.opened = new Promise((resolve) => (findGate.open = resolve));
 }
+
 vi.mock(import("./pdfDocument"), async (importOriginal) => {
   const actual = await importOriginal();
+
   return {
     ...actual,
     openPdf: (bytes) => {
       const task = actual.openPdf(bytes);
+
       const promise = task.promise.then((document) => {
         const getPage = document.getPage.bind(document);
         document.getPage = async (number) => {
@@ -34,12 +39,16 @@ vi.mock(import("./pdfDocument"), async (importOriginal) => {
           const getTextContent = page.getTextContent.bind(page);
           page.getTextContent = async (params) => {
             if (number === findGate.page) await findGate.opened;
+
             return getTextContent(params);
           };
+
           return page;
         };
+
         return document;
       });
+
       return Object.defineProperty(task, "promise", { value: promise });
     },
   };
@@ -60,6 +69,7 @@ function testPdf(
   ],
 ) {
   const fonts = 3 + pages.length * 2;
+
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, index) => `${3 + index * 2} 0 R`).join(" ")}] >>`,
@@ -70,27 +80,34 @@ function testPdf(
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
   ];
+
   let source = "%PDF-1.4\n";
   const offsets: number[] = [];
+
   for (const [index, object] of objects.entries()) {
     offsets.push(source.length);
     source += `${index + 1} 0 obj\n${object}\nendobj\n`;
   }
+
   const xref = source.length;
   source += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets
     .map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`)
     .join("")}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+
   return new Blob([source], { type: "application/pdf" });
 }
 
 it("fits the width, then finds split and rotated text and jumps to its page", async () => {
   const url = URL.createObjectURL(testPdf());
+
   try {
     const container = document.createElement("div");
     container.style.cssText = "display:flex;width:500px;height:600px";
+
     await using screen = await render(<PdfViewer src={url} title="Planning PDF" />, {
       container,
     });
+
     // The milestone is pdf.js booting its worker and parsing the document, not a frame count.
     await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
     const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
@@ -113,13 +130,17 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
     await find.fill("budget");
     await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
     await expect.element(screen.getByRole("status")).toHaveTextContent("1/1");
+
     const rotated = await vi.waitFor(() => {
       const span = Array.from(region.querySelectorAll("[data-pdf-text-layer] span")).find(
         (node) => node.textContent === "Budget and risks",
       );
+
       expect(span).toBeDefined();
+
       return span!;
     });
+
     // The rotated page's text runs top to bottom inside the page, so a selection lands on it.
     const textBounds = rotated.getBoundingClientRect();
     const pageBounds = rotated.closest("[data-pdf-text-layer]")!.getBoundingClientRect();
@@ -147,6 +168,7 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
 
 it("keeps the painted page while its width changes, then repaints it without a blank frame", async () => {
   const url = URL.createObjectURL(testPdf());
+
   try {
     const container = document.createElement("div");
     container.style.cssText = "display:flex;width:500px;height:600px";
@@ -154,8 +176,10 @@ it("keeps the painted page while its width changes, then repaints it without a b
     await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
     const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
     const canvas = region.querySelector<HTMLCanvasElement>('canvas[aria-label="Page 1"]')!;
+
     const bitmapWidth = () =>
       Math.ceil((region.clientWidth - 32) * Math.min(2, window.devicePixelRatio));
+
     await vi.waitFor(() => expect(canvas.width).toBe(bitmapWidth()));
     const painted = canvas.width;
 
@@ -165,6 +189,7 @@ it("keeps the painted page while its width changes, then repaints it without a b
         resolve(Array.from(canvas.getContext("2d")!.getImageData(0, 0, 1, 1).data)),
       ).observe(canvas, { attributeFilter: ["width"] }),
     );
+
     const resized = new Promise((resolve) => new ResizeObserver(resolve).observe(container));
     container.style.width = "400px";
     await resized;
@@ -181,9 +206,11 @@ it("keeps the painted page while its width changes, then repaints it without a b
 it("keeps the page in view, with its painted canvas, when the pane narrows", async () => {
   const page = { box: "0 0 612 792", rotate: 0, text: "BT /F1 24 Tf 30 700 Td (Text) Tj ET" };
   const url = URL.createObjectURL(testPdf(Array.from({ length: 6 }, () => page)));
+
   try {
     const container = document.createElement("div");
     container.style.cssText = "display:flex;width:500px;height:300px";
+
     await using screen = await render(
       <PdfViewer
         src={url}
@@ -192,6 +219,7 @@ it("keeps the page in view, with its painted canvas, when the pane narrows", asy
       />,
       { container },
     );
+
     await expect.element(screen.getByText("4 / 6 pages"), { timeout: 10_000 }).toBeVisible();
     const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
     const canvas = region.querySelector<HTMLCanvasElement>('canvas[aria-label="Page 4"]')!;
@@ -213,20 +241,24 @@ it("keeps the page in view, with its painted canvas, when the pane narrows", asy
 
 it("jumps to the first hit while still counting and keeps later manual navigation", async () => {
   setup(4);
+
   const page = (text: string) => ({
     box: "0 0 612 792",
     rotate: 0,
     text: `BT /F1 24 Tf 30 700 Td (${text}) Tj ET`,
   });
+
   const url = URL.createObjectURL(
     testPdf([page("Intro"), page("Needle one"), page("Needle two"), page("Closing")]),
   );
+
   try {
     await using screen = await render(
       <div className="flex h-[300px] w-[320px]">
         <PdfViewer src={url} title="Searched PDF" />
       </div>,
     );
+
     await expect.element(screen.getByText("1 / 4 pages")).toBeVisible();
     await screen.getByRole("searchbox", { name: "Find in PDF" }).fill("needle");
     await expect.element(screen.getByText("2 / 4 pages")).toBeVisible();
@@ -245,11 +277,13 @@ it("jumps to the first hit while still counting and keeps later manual navigatio
 
 it("restores page, within-page offset and zoom after a remount", async () => {
   const url = URL.createObjectURL(testPdf());
+
   const viewer = (mount: number, positionKey: string) => (
     <div className="flex h-[300px] w-[320px]">
       <PdfViewer key={mount} src={url} title="Restored PDF" positionKey={positionKey} />
     </div>
   );
+
   try {
     await using screen = await render(viewer(1, "restore:a"));
     await expect.element(screen.getByText("1 / 2 pages")).toBeVisible();
@@ -258,9 +292,11 @@ it("restores page, within-page offset and zoom after a remount", async () => {
     await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
     const region = () => screen.getByRole("region", { name: "Restored PDF" }).element();
     const top = region().scrollTop + 40;
+
     const scrolled = new Promise((resolve) =>
       region().addEventListener("scroll", resolve, { once: true }),
     );
+
     region().scrollTop = top;
     await scrolled;
     await vi.waitFor(() => expect(region().scrollTop).toBeCloseTo(top, 0));
@@ -309,27 +345,36 @@ it("follows a link to another page and exposes a web link", async () => {
       { box: "0 0 612 792", rotate: 0, text: "BT /F1 24 Tf 30 700 Td (Target) Tj ET" },
     ]),
   );
+
   try {
     await using screen = await render(
       <div className="flex h-[300px] w-[320px]">
         <PdfViewer src={url} title="Linked PDF" />
       </div>,
     );
+
     await expect.element(screen.getByText("1 / 2 pages")).toBeVisible();
     const region = screen.getByRole("region", { name: "Linked PDF" }).element();
+
     const web = await vi.waitFor(() => {
       const link = region.querySelector<HTMLAnchorElement>('a[href="https://example.com/"]');
       expect(link).not.toBeNull();
+
       return link!;
     });
+
     expect(getComputedStyle(web).cursor).toBe("pointer");
+
     const internal = await vi.waitFor(() => {
       const link = Array.from(region.querySelectorAll<HTMLAnchorElement>("a")).find(
         (anchor) => anchor !== web,
       );
+
       expect(link).toBeDefined();
+
       return link!;
     });
+
     internal.click();
     await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
   } finally {
@@ -340,14 +385,17 @@ it("follows a link to another page and exposes a web link", async () => {
 it("Escape in Find in PDF clears it without closing the panel sheet", async () => {
   const url = URL.createObjectURL(testPdf());
   const onCloseSheet = vi.fn();
+
   try {
     await using screen = await render(
       <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
         <PdfViewer src={url} title="Planning PDF" />
       </RightPanelSheet>,
     );
+
     const find = screen.getByRole("searchbox", { name: "Find in PDF" });
     await find.fill("quarterly");
+
     for (const composition of [
       { key: "Escape", isComposing: true, keyCode: 27 },
       { key: "Escape", isComposing: false, keyCode: 229 },
@@ -361,6 +409,7 @@ it("Escape in Find in PDF clears it without closing the panel sheet", async () =
       });
       await expect.element(find).toHaveValue("quarterly");
     }
+
     expect(find.element().getAttribute("type")).toBe("text");
 
     await userEvent.keyboard("{Escape}");

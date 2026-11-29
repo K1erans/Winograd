@@ -7,12 +7,14 @@ test(
   WEB,
   async ({ t3, app, screen }) => {
     const project = await t3.project("demo");
+
     const thread = await t3.thread({
       project,
       title: "JSON output",
       messages: ["Print the JSON"],
       model: "command-output",
     });
+
     await t3.open(thread);
 
     await expect(screen.getByText("The command printed one JSON line.")).toBeVisible();

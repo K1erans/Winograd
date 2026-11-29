@@ -8,6 +8,7 @@ export type CaptureSetupStep = "access" | "shortcut";
 export function captureSetupDesktopName(state: DesktopSnapShotState): string | undefined {
   if (state.mode !== "portal") return undefined;
   const desktop = state.linuxDesktop ?? captureSetupBackend(state);
+
   switch (desktop) {
     case "gnome":
       return "GNOME";
@@ -24,22 +25,33 @@ export function captureSetupDesktopName(state: DesktopSnapShotState): string | u
 
 export function captureSetupBackend(state: DesktopSnapShotState) {
   if (state.mode !== "portal") return "direct";
+
   if (state.linuxBackend === "niri") return "niri";
+
   if (state.linuxBackend === "kde") return "kde";
+
   if (state.linuxBackend === "hyprland") return "hyprland";
+
   if (state.linuxBackend === "screenshot-portal") return "portal";
+
   if (state.linuxBackend === "picker" && state.gnomeExtension?.status === "unsupported")
     return "picker";
+
   if (state.linuxBackend === "gnome-extension" || state.gnomeExtension) return "gnome";
+
   return "picker";
 }
 
 export function captureSetupAccessReady(state: DesktopSnapShotState): boolean {
   if (state.mode === "unavailable" || state.message) return false;
+
   if (captureSetupBackend(state) === "gnome")
     return state.gnomeExtension?.status === "enabled" && state.linuxBackend === "gnome-extension";
+
   if (captureSetupBackend(state) === "kde") return state.kdeHelper?.status === "ready";
+
   if (captureSetupBackend(state) === "hyprland") return state.hyprlandHelper?.status === "ready";
+
   return true;
 }
 
@@ -48,7 +60,9 @@ export function captureSetupMacPermissionsReady(
   includeAccessibility: boolean,
 ): boolean {
   const permissions = state.macPermissions;
+
   if (!permissions) return true;
+
   return permissions.screenRecording && (!includeAccessibility || permissions.accessibility);
 }
 
@@ -58,6 +72,7 @@ export function captureSetupCheckMessage(
 ): string {
   const backend = captureSetupBackend(state);
   const gnome = backend === "gnome";
+
   if (
     state.message ||
     (gnome && state.gnomeExtension?.status === "error") ||
@@ -65,11 +80,14 @@ export function captureSetupCheckMessage(
     (backend === "hyprland" && state.hyprlandHelper?.status === "error")
   )
     return resolve(msg("Still unable to check access. See Advanced for help."));
+
   if (captureSetupBackend(state) === "picker") {
     return resolve(msg("Ready. You'll choose a window each time."));
   }
+
   if (gnome && state.gnomeExtension?.status === "restart-required")
     return resolve(msg("Still waiting for you to sign out and back in."));
+
   return captureSetupAccessReady(state)
     ? resolve(msg("Ready. Continue to choose your shortcut."))
     : resolve(msg("Not ready yet. Finish the step above."));
@@ -77,7 +95,9 @@ export function captureSetupCheckMessage(
 
 export function captureSetupShortcutReady(state: DesktopSnapShotState, unsaved: boolean): boolean {
   if (unsaved || !captureSetupAccessReady(state)) return false;
+
   if (state.linuxBackend === "hyprland") return Boolean(state.shortcutActionRegistered);
+
   return state.linuxBackend === "niri"
     ? Boolean(state.shortcutBinding)
     : state.shortcutRegistered || Boolean(state.shortcutPending);
@@ -88,6 +108,7 @@ export function captureSetupInitialStep(
   requested: CaptureSetupStep | "resume" = "resume",
 ): CaptureSetupStep {
   if (!captureSetupAccessReady(state)) return "access";
+
   if (requested === "resume") {
     // Disabled backends have not checked permissions; pickers need an explanation, not an active-window
     // access claim.
@@ -96,8 +117,10 @@ export function captureSetupInitialStep(
       captureSetupBackend(state) === "picker"
     )
       return "access";
+
     return "shortcut";
   }
+
   return requested;
 }
 

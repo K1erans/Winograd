@@ -37,6 +37,7 @@ import { allReachableShellsLiveAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { Predicate } from "effect";
 
 /** A link handed over by the OS is a plain click: nothing about it asks for the browser. */
 const externalClick = {
@@ -65,19 +66,26 @@ function threadShowingBrowser(
   fileEnvironmentId: EnvironmentId | null,
 ): ScopedThreadRef | null {
   const target = resolveThreadRouteTarget(routeParams);
+
   if (target === null) return null;
   let threadRef = target.kind === "server" ? target.threadRef : null;
+
   if (target.kind === "draft") {
     const session = useComposerDraftStore.getState().getDraftSession(target.draftId);
+
     if (!session || session.promotedTo) return null;
     threadRef = scopeThreadRef(session.environmentId, session.threadId);
   }
+
   if (threadRef === null || !isPreviewAvailableFor(threadRef.environmentId)) return null;
+
   if (fileEnvironmentId !== null && threadRef.environmentId !== fileEnvironmentId) return null;
+
   const surface = selectActiveRightPanelSurface(
     useRightPanelStore.getState().byThreadKey,
     threadRef,
   );
+
   return surface?.kind === "preview" ? threadRef : null;
 }
 
@@ -90,10 +98,12 @@ export function DesktopWebLinkCoordinator() {
   const { scratchEnvironmentId, openScratchProject } = useScratchProject();
   const openThread = useNewThreadHandler();
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+
   const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     reportFailure: false,
     refresh: true,
   });
+
   const connectPairingEnvironment = useAtomCommand(connectPairing, { reportFailure: false });
   const httpBaseUrl = useEnvironmentHttpBaseUrl(primaryEnvironment?.environmentId ?? null);
   const queueRef = useRef(Promise.resolve());
@@ -101,6 +111,7 @@ export function DesktopWebLinkCoordinator() {
   const webLinks = window.desktopBridge?.webLinks;
   // A sync IPC read; the setting only changes across a relaunch.
   const [localEnvironmentDisabled] = useState(isLocalEnvironmentDisabled);
+
   // With Local environment disabled there is no primary to wait for, so links run against the
   // saved remote environments instead of waiting forever.
   const ready =
@@ -114,12 +125,12 @@ export function DesktopWebLinkCoordinator() {
       stackedThreadToast({ type: "error", title: gt("Could not open the link"), description }),
     );
 
-  const reportPairingFailure = (error: unknown) =>
+  const reportPairingFailure = (cause: unknown) =>
     toastManager.add(
       stackedThreadToast({
         type: "error",
         title: gt("Could not add backend"),
-        description: thrownErrorMessage(error, m) ?? gt("Failed to add backend."),
+        description: thrownErrorMessage(cause, m) ?? gt("Failed to add backend."),
       }),
     );
 
@@ -129,20 +140,27 @@ export function DesktopWebLinkCoordinator() {
     if (pairedUrlsRef.current.has(pairingUrl)) return;
     // The origin keeps the scheme visible, so a plain HTTP backend is not mistaken for HTTPS.
     let origin: string;
+
     try {
       origin = new URL(resolveRemotePairingTarget({ pairingUrl }).httpBaseUrl).origin;
     } catch (error) {
       reportPairingFailure(error);
+
       return;
     }
+
     const confirmed =
       (await requestConfirmDialog(gt("Add the backend at {origin}?", { origin }))) ?? false;
+
     if (!confirmed) return;
     const result = await connectPairingEnvironment({ pairingUrl });
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       if (!isAtomCommandInterrupted(result)) reportPairingFailure(squashAtomCommandFailure(result));
+
       return;
     }
+
     pairedUrlsRef.current.add(pairingUrl);
     toastManager.add({
       type: "success",
@@ -153,36 +171,49 @@ export function DesktopWebLinkCoordinator() {
 
   const startThread = async (url: string): Promise<ScopedThreadRef | null> => {
     const environmentId = scratchEnvironmentId(primaryEnvironment?.environmentId ?? null);
+
     if (environmentId === null) {
       reportFailure(url);
+
       return null;
     }
+
     const project = await openScratchProject(environmentId, gt("Could not open the link"));
+
     if (!project) return null;
     const opened = await openThread(scopeProjectRef(project.environmentId, project.id));
+
     if (!opened) {
       reportFailure(url);
+
       return null;
     }
+
     const threadRef = scopeThreadRef(project.environmentId, opened.threadId);
     useRightPanelStore.getState().requestMaximize(threadRef);
+
     return threadRef;
   };
 
   const openInBrowser = useEffectEvent(async (url: string) => {
     const routeParams = router.state.matches.at(-1)?.params ?? {};
     const isFile = url.startsWith("file:");
+
     // Only this machine's environment serves files, so fail before starting a thread.
     if (isFile && httpBaseUrl === null) {
       reportFailure(url);
+
       return;
     }
+
     const threadRef =
       threadShowingBrowser(
         routeParams,
         isFile ? (primaryEnvironment?.environmentId ?? null) : null,
       ) ?? (await startThread(url));
+
     if (threadRef === null) return;
+
     const result = isFile
       ? httpBaseUrl === null
         ? null
@@ -195,11 +226,14 @@ export function DesktopWebLinkCoordinator() {
             openPreview,
           })
       : await openUrlInPreview({ threadRef, url, openPreview });
+
     if (result === null) {
       reportFailure(url);
+
       return;
     }
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       const error = squashAtomCommandFailure(result);
       reportFailure(url, thrownErrorMessage(error, m) ?? url);
     }
@@ -207,32 +241,42 @@ export function DesktopWebLinkCoordinator() {
 
   const openLink = useEffectEvent(async (url: string) => {
     const pairingUrl = readPairingAppLink(url);
+
     if (pairingUrl !== null) {
       await pairFromLink(pairingUrl);
+
       return;
     }
+
     const appPath = promptLinkAppPath(url);
+
     if (appPath !== null) {
       await router.navigate({ href: appPath });
+
       return;
     }
+
     const routeParams = router.state.matches.at(-1)?.params ?? {};
     const routeTarget = resolveThreadRouteTarget(routeParams);
     const activeThreadRef = routeTarget?.kind === "server" ? routeTarget.threadRef : undefined;
     const activeThread = activeThreadRef ? readThreadShell(activeThreadRef) : null;
+
     const activeProject =
       activeThread && activeThreadRef
         ? readProject(scopeProjectRef(activeThreadRef.environmentId, activeThread.projectId))
         : null;
+
     const commitThreadRef =
       activeThread &&
       sourceControlClients.parseCommitUrl(url, activeProject?.repositoryIdentity?.provider) !== null
         ? activeThreadRef
         : undefined;
+
     // A commit the thread's workspace lacks continues here, after its lookup.
     const openUnavailableCommit = () => {
       queueRef.current = queueRef.current.then(() => openInBrowser(url)).catch(() => undefined);
     };
+
     if (openChangeRequest(externalClick, url, commitThreadRef, undefined, openUnavailableCommit))
       return;
     await openInBrowser(url);
@@ -248,6 +292,7 @@ export function DesktopWebLinkCoordinator() {
         sourceControlClients.parseCommitUrl(url) !== null)
         ? projectsSettled()
         : Promise.resolve();
+
     void hold.then(() => {
       queueRef.current = queueRef.current.then(() => openLink(url)).catch(() => undefined);
     });
@@ -261,6 +306,7 @@ export function DesktopWebLinkCoordinator() {
     queueMicrotask(() => {
       if (subscribed) void webLinks.setReady(true).catch(() => undefined);
     });
+
     return () => {
       subscribed = false;
       void webLinks.setReady(false).catch(() => undefined);

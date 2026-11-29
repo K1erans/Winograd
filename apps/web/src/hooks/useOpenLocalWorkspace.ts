@@ -19,6 +19,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { reportProjectFailure } from "./useProjectGroupUpdate";
 import { useNewThreadHandler } from "./useHandleNewThread";
+import { Predicate } from "effect";
 
 /**
  * Opens a folder on this computer as a project in this computer's environment: an
@@ -29,11 +30,14 @@ import { useNewThreadHandler } from "./useHandleNewThread";
 export function useOpenLocalWorkspace() {
   const localEnvironment = useEnvironment(useAtomValue(localEnvironmentIdAtom));
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
+
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     label: "project unarchive",
   });
+
   const openThread = useNewThreadHandler();
   const shellHasSnapshot = useEnvironmentShellHasSnapshot(localEnvironment?.environmentId ?? null);
+
   const ready =
     localEnvironment?.connection.phase === "connected" &&
     localEnvironment.serverConfig !== null &&
@@ -48,6 +52,7 @@ export function useOpenLocalWorkspace() {
         ) {
           return null;
         }
+
         return {
           environmentId: localEnvironment.environmentId,
           platform: localEnvironment.serverConfig.environment.platform.os,
@@ -60,6 +65,7 @@ export function useOpenLocalWorkspace() {
         ) ?? null,
       createProject: async (environmentId, workspaceRoot) => {
         const projectId = newProjectId();
+
         const result = await createProject({
           environmentId,
           input: {
@@ -70,12 +76,14 @@ export function useOpenLocalWorkspace() {
             defaultModelSelection: null,
           },
         });
-        if (result._tag === "Failure") {
+
+        if (Predicate.isTagged(result, "Failure")) {
           const error = squashAtomCommandFailure(result);
           throw error instanceof Error
             ? error
             : new Error(m(msg("Winograd could not add the project.")));
         }
+
         return projectId;
       },
       waitForProject: async (projectRef) => {
@@ -87,6 +95,7 @@ export function useOpenLocalWorkspace() {
             candidate.environmentId === projectRef.environmentId &&
             candidate.id === projectRef.projectId,
         );
+
         // Opening an archived project's folder again brings the project back.
         if (project?.archivedAt != null) {
           void updateProject({
@@ -94,6 +103,7 @@ export function useOpenLocalWorkspace() {
             input: { projectId: projectRef.projectId, archived: false },
           }).then((result) => reportProjectFailure(m(msg("Failed to unarchive project")), result));
         }
+
         return openThread(projectRef);
       },
     });

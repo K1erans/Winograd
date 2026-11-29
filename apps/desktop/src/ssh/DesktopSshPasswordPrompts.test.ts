@@ -38,12 +38,14 @@ function makeTestWindow(
       if (options.isDestroyedError !== undefined) {
         throw options.isDestroyedError;
       }
+
       return destroyed;
     },
     isMinimized: () => {
       if (options.isMinimizedError !== undefined) {
         throw options.isMinimizedError;
       }
+
       return minimized;
     },
     restore: () => {
@@ -65,6 +67,7 @@ function makeTestWindow(
       send: (channel: string, ...args: readonly unknown[]) => {
         const message = { channel, args };
         sentMessages.push(message);
+
         if (options.sendError !== undefined) {
           throw options.sendError;
         }
@@ -82,6 +85,7 @@ function makeTestWindow(
       destroyed = true;
       const closedListeners = [...(listeners.get("closed") ?? [])];
       listeners.delete("closed");
+
       for (const listener of closedListeners) {
         listener();
       }
@@ -94,8 +98,11 @@ function layerElectronWindow(window: ReturnType<typeof makeTestWindow>["window"]
     ElectronWindow.ElectronWindow,
     ElectronWindow.ElectronWindow.of({
       create: () => Effect.die("unexpected BrowserWindow creation"),
+      // SAFETY: the code under test only touches the BrowserWindow members this fake provides.
       main: Effect.succeedSome(window as Electron.BrowserWindow),
+      // SAFETY: the code under test only touches the BrowserWindow members this fake provides.
       currentMainOrFirst: Effect.succeedSome(window as Electron.BrowserWindow),
+      // SAFETY: the code under test only touches the BrowserWindow members this fake provides.
       focusedMainOrFirst: Effect.succeedSome(window as Electron.BrowserWindow),
       setMain: () => Effect.void,
       clearMain: () => Effect.void,
@@ -122,6 +129,7 @@ describe("DesktopSshPasswordPrompts", () => {
 
     return Effect.gen(function* () {
       const prompts = yield* DesktopSshPasswordPrompts.DesktopSshPasswordPrompts;
+
       const fiber = yield* prompts
         .request({
           destination: "devbox",
@@ -137,6 +145,7 @@ describe("DesktopSshPasswordPrompts", () => {
       const sent = testWindow.sentMessages[0];
       assert.ok(sent);
       assert.equal(sent.channel, SSH_PASSWORD_PROMPT_CHANNEL);
+      // SAFETY: the code under test only touches the { readonly requestId: string; readonly destination: string } members this fake provides.
       const request = sent.args[0] as { readonly requestId: string; readonly destination: string };
       assert.equal(request.destination, "devbox");
       assert.equal(testWindow.isRestored(), true);
@@ -154,6 +163,7 @@ describe("DesktopSshPasswordPrompts", () => {
 
       return Effect.gen(function* () {
         const prompts = yield* DesktopSshPasswordPrompts.DesktopSshPasswordPrompts;
+
         const fiber = yield* prompts
           .request({
             destination: "devbox",
@@ -165,8 +175,10 @@ describe("DesktopSshPasswordPrompts", () => {
 
         yield* Effect.yieldNow;
         yield* Effect.yieldNow;
+        // SAFETY: the code under test only touches the { readonly requestId: string } members this fake provides.
         const request = testWindow.sentMessages[0]?.args[0] as { readonly requestId: string };
         assert.ok(request);
+
         switch (outcome) {
           case "answered":
             yield* prompts.resolve({ requestId: request.requestId, password: "secret" });
@@ -181,6 +193,7 @@ describe("DesktopSshPasswordPrompts", () => {
             yield* Fiber.interrupt(fiber);
             break;
         }
+
         yield* Fiber.await(fiber);
 
         assert.deepEqual(
@@ -200,6 +213,7 @@ describe("DesktopSshPasswordPrompts", () => {
 
     return Effect.gen(function* () {
       const prompts = yield* DesktopSshPasswordPrompts.DesktopSshPasswordPrompts;
+
       const requestFiber = yield* prompts
         .request({
           destination: "devbox",
@@ -212,6 +226,7 @@ describe("DesktopSshPasswordPrompts", () => {
       yield* Effect.yieldNow;
       const sent = testWindow.sentMessages[0];
       assert.ok(sent);
+      // SAFETY: the code under test only touches the { readonly requestId: string } members this fake provides.
       const request = sent.args[0] as { readonly requestId: string };
       yield* prompts.resolve({ requestId: request.requestId, password: "secret" });
       const password = yield* Fiber.join(requestFiber);

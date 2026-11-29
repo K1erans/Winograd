@@ -10,6 +10,7 @@ import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type { createEnvironmentPresentationAtoms } from "./presentation.ts";
 import { executeAtomQuery, runAtomCommand, squashAtomCommandFailure } from "./runtime.ts";
 import type { createServerEnvironmentAtoms } from "./server.ts";
+import { Predicate } from "effect";
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 
@@ -28,6 +29,7 @@ export function resetCreditFailureText(
 ): string {
   // Squashing an interrupt-only cause invents Effect's own "All fibers interrupted" text.
   const failed = Cause.hasFails(result.cause) || Cause.hasDies(result.cause);
+
   return (
     (failed ? errorDisplayMessage(squashAtomCommandFailure(result), resolve) : null) ??
     resolve(msg("Could not use the reset credit."))
@@ -43,12 +45,18 @@ export async function refreshUsageLimits<A>(
   automatic = false,
 ): Promise<A | undefined> {
   const pending = limitsRefreshes.get(environmentId);
+
   if (pending !== undefined) {
+    // SAFETY: every caller for an environment passes the same refresh, so the pending promise
+    // resolves to this call's A.
     return automatic ? undefined : ((await pending) as A);
   }
+
   const refreshAfter = limitsRefreshAfter.get(environmentId) ?? 0;
+
   // @effect-diagnostics-next-line globalDate:off
   if (automatic && Date.now() < refreshAfter) return;
+
   const current = Promise.resolve()
     .then(refresh)
     .finally(() => {
@@ -56,7 +64,9 @@ export async function refreshUsageLimits<A>(
       // @effect-diagnostics-next-line globalDate:off
       limitsRefreshAfter.set(environmentId, Date.now() + 5 * 60_000);
     });
+
   limitsRefreshes.set(environmentId, current);
+
   return await current;
 }
 
@@ -82,13 +92,17 @@ export async function refreshUsage({
         environmentId,
         input: usageSummaryInput(input, registry.get(server.usageModelFilterAtom(environmentId))),
       });
+
       const presentation = presentations.presentationAtom(environmentId);
       const controller = new AbortController();
+
       const abortWhenDisconnected = () => {
         if (registry.get(presentation)?.connection.phase !== "connected") controller.abort();
       };
+
       const unsubscribe = registry.subscribe(presentation, abortWhenDisconnected);
       abortWhenDisconnected();
+
       try {
         const ratesResult = await runAtomCommand(
           registry,
@@ -96,10 +110,13 @@ export async function refreshUsage({
           { environmentId, input: {} },
           { reportFailure: false },
         );
+
         const sessionUnavailable =
-          ratesResult._tag === "Failure" &&
+          Predicate.isTagged(ratesResult, "Failure") &&
           isEnvironmentRpcUnavailable(squashAtomCommandFailure(ratesResult));
+
         registry.refresh(query);
+
         if (sessionUnavailable || controller.signal.aborted) return;
         await executeAtomQuery(registry, query, {
           reportFailure: false,

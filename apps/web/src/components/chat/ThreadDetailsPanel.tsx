@@ -95,14 +95,17 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const gt = useGT();
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
+
   const t3File = useT3ProjectFileState(
     props.environmentId,
     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
   );
+
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const serverConfig = useServerConfigs().get(props.environmentId);
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
+
   // A worktree thread reaches tracked repositories only through its own task folder.
   const taskFolderQuery = useEnvironmentQuery(
     // Asked whatever the project tracks now: a thread keeps its task folder when that changes.
@@ -113,9 +116,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         })
       : null,
   );
+
   const taskFolder = taskFolderQuery.data?.taskFolder ?? null;
   // A task folder's plain project directory can sit inside someone else's repository.
   const folderIsRepo = props.isGitRepo && taskFolder?.projectIsWorktree !== false;
+
   // A No project thread's folder sits inside the shared scratch root, so it must never get git.
   // Until the config and project load, a No project thread looks like any other folder.
   const offersGit =
@@ -123,31 +128,40 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     serverConfig !== undefined &&
     project !== null &&
     !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
-  const branchToolbarProps = {
+
+  const branchToolbarProps: Omit<
+    ComponentProps<typeof BranchToolbar>,
+    "layout" | "panelSection"
+  > = {
     showGitControls: folderIsRepo,
     environmentId: props.environmentId,
     threadId: props.threadId,
     projectId: props.projectId,
     worktreePath: props.worktreePath,
     isServerThread: props.isServerThread,
-    ...(props.draftId ? { draftId: props.draftId } : {}),
     onEnvModeChange: props.onEnvModeChange,
     startFromOrigin: props.startFromOrigin,
     onStartFromOriginChange: props.onStartFromOriginChange,
     envMode: props.envMode,
-    ...(props.activeThreadBranchOverride !== undefined
-      ? { activeThreadBranchOverride: props.activeThreadBranchOverride }
-      : {}),
-    ...(props.onActiveThreadBranchOverrideChange
-      ? { onActiveThreadBranchOverrideChange: props.onActiveThreadBranchOverrideChange }
-      : {}),
     envLocked: props.envLocked,
     forceNewWorktree: props.forceNewWorktree ?? false,
     onComposerFocusRequest: props.onComposerFocusRequest,
-    ...(props.onCheckoutPullRequestRequest
-      ? { onCheckoutPullRequestRequest: props.onCheckoutPullRequestRequest }
-      : {}),
   };
+
+  if (props.draftId) branchToolbarProps.draftId = props.draftId;
+
+  if (props.activeThreadBranchOverride !== undefined) {
+    branchToolbarProps.activeThreadBranchOverride = props.activeThreadBranchOverride;
+  }
+
+  if (props.onActiveThreadBranchOverrideChange) {
+    branchToolbarProps.onActiveThreadBranchOverrideChange =
+      props.onActiveThreadBranchOverrideChange;
+  }
+
+  if (props.onCheckoutPullRequestRequest) {
+    branchToolbarProps.onCheckoutPullRequestRequest = props.onCheckoutPullRequestRequest;
+  }
 
   return (
     <ThreadDetailsCard
@@ -162,6 +176,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         // keep their own menus.
         const target = event.target;
         const selection = window.getSelection();
+
         if (
           !(target instanceof Element) ||
           !event.currentTarget.contains(target) ||
@@ -194,6 +209,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           // Also for a project that tracks nothing: a thread can change a submodule.
           repositories: offersGit && density !== "essential" && visible.gitActions,
         };
+
         return (
           <>
             <div className="group/details-items">

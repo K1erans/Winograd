@@ -35,50 +35,67 @@ import { ProjectActionsList } from "./ProjectActionsList";
 import { useProjectScriptSettings } from "./useProjectScriptSettings";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { Predicate } from "effect";
 
 export function ProjectActionsSettings() {
   const gt = useGT();
   const { scope, targets, target } = useSettingsScope();
   const { environments } = useEnvironments();
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
+
   const representativeConfig = target
     ? environments.find((environment) => environment.environmentId === target.environmentId)
         ?.serverConfig
     : undefined;
+
   const scripts = target?.settings.defaultProjectScripts ?? [];
   const keybindings = representativeConfig?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS;
+
   const mixed = targets.some(
     (candidate) =>
       JSON.stringify(candidate.settings.defaultProjectScripts) !== JSON.stringify(scripts),
   );
+
   const canWriteSettings = useScopedSettingsWriteAllowed();
   const [request, setRequest] = useState<ProjectScriptEditorRequest | null>(null);
+
   const memberById = new Map(
     isProjectScope ? scope.members.map((member) => [member.id, member]) : [],
   );
+
   const { saving, persist, submit } = useProjectScriptSettings(
     targets.flatMap((candidate) => {
       const environment = environments.find(
         (entry) => entry.environmentId === candidate.environmentId,
       );
+
       if (!environment?.serverConfig) return [];
       const member = candidate.projectId ? memberById.get(candidate.projectId) : undefined;
+
       return [
-        {
-          environmentId: candidate.environmentId,
-          settings: environment.serverConfig.settings,
-          keybindings: environment.serverConfig.keybindings,
-          ...(member ? { project: member } : {}),
-        },
+        member
+          ? {
+              environmentId: candidate.environmentId,
+              settings: environment.serverConfig.settings,
+              keybindings: environment.serverConfig.keybindings,
+              project: member,
+            }
+          : {
+              environmentId: candidate.environmentId,
+              settings: environment.serverConfig.settings,
+              keybindings: environment.serverConfig.keybindings,
+            },
       ];
     }),
   );
 
   const representativeMember = target?.projectId ? memberById.get(target.projectId) : undefined;
+
   const t3File = useT3ProjectFileState(
     representativeMember?.environmentId ?? EnvironmentId.make("none"),
     representativeMember?.workspaceRoot ?? null,
   );
+
   const importableScripts = t3File.scripts.filter(
     (fileScript) =>
       !scripts.some(
@@ -87,6 +104,7 @@ export function ProjectActionsSettings() {
           script.name.toLowerCase() === fileScript.name.toLowerCase(),
       ),
   );
+
   const importFileScript = async (fileScript: T3ProjectFileScript) => {
     const payload: NewProjectScriptInput = {
       name: fileScript.name,
@@ -100,21 +118,35 @@ export function ProjectActionsSettings() {
       previewUrl: fileScript.previewUrl ?? null,
       autoOpenPreview: fileScript.previewUrl ? (fileScript.autoOpenPreview ?? false) : false,
     };
+
     let createdScriptId: string | undefined;
+
     const result = await submit(null, payload, (id) => {
       createdScriptId = id;
     });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      setRequest({
-        scriptId: null,
-        initial: payload,
-        ...(createdScriptId ? { createdScriptId } : {}),
-        error:
-          error instanceof Error
-            ? (thrownErrorMessage(error, m) ?? error.message)
-            : gt("Failed to import action."),
-      });
+      setRequest(
+        createdScriptId
+          ? {
+              scriptId: null,
+              initial: payload,
+              createdScriptId,
+              error:
+                error instanceof Error
+                  ? (thrownErrorMessage(error, m) ?? error.message)
+                  : gt("Failed to import action."),
+            }
+          : {
+              scriptId: null,
+              initial: payload,
+              error:
+                error instanceof Error
+                  ? (thrownErrorMessage(error, m) ?? error.message)
+                  : gt("Failed to import action."),
+            },
+      );
     }
   };
 

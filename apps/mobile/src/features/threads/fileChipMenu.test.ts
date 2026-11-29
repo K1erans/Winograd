@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { AssetResource, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -10,6 +10,7 @@ import {
 
 it("copies native paths from a relative file chip in a Windows workspace", () => {
   const target = resolveFileChipTarget("reports/Device Users.csv", "C:/repo");
+
   if (!target) throw new Error("File-chip target unavailable");
   expect(fileChipClipboardPath(target, "copy-full-path")).toBe(
     String.raw`C:\repo\reports\Device Users.csv`,
@@ -18,6 +19,8 @@ it("copies native paths from a relative file chip in a Windows workspace", () =>
     String.raw`reports\Device Users.csv`,
   );
 });
+
+const [, MediaFileResource] = AssetResource.members;
 
 describe("resolveFileChipTarget", () => {
   it("resolves a workspace-relative link to both paths", () => {
@@ -76,7 +79,7 @@ describe("file chip downloads", () => {
     expect(fileChipShareSource(target, threadId)).toEqual({
       name: path.split("/").at(-1),
       mimeType,
-      resource: { _tag: "media-file", threadId, path },
+      resource: MediaFileResource.make({ threadId, path }),
     });
   });
 

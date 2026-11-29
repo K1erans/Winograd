@@ -8,6 +8,7 @@ class PendingDraftWork {
 
   end(draftKey: string): void {
     const remaining = (this.counts.get(draftKey) ?? 0) - 1;
+
     if (remaining > 0) this.counts.set(draftKey, remaining);
     else this.counts.delete(draftKey);
   }

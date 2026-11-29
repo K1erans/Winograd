@@ -38,6 +38,7 @@ function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
 function pushDisabledReason(gitStatus: VcsStatusResult): string | null {
   const item = buildMenuItems(gitStatus, false).find((menuItem) => menuItem.id === "push");
   assert.isDefined(item);
+
   return getMenuActionDisabledReason({ item, gitStatus, isBusy: false, hasPrimaryRemote: true });
 }
 
@@ -57,6 +58,7 @@ describe("when: ref is clean, ahead, and has an open PR", () => {
       }),
       false,
     );
+
     assert.deepInclude(quick, { kind: "run_action", action: "push", label: "Push" });
   });
 });
@@ -101,6 +103,7 @@ describe("when: ref is clean, up to date, and has no open PR", () => {
         hasNotice: false,
         ...overrides,
       });
+
     const clean = status();
     const dirty = status({ hasWorkingTreeChanges: true });
 
@@ -120,6 +123,7 @@ describe("when: on default ref without open PR", () => {
       false,
       true,
     );
+
     assert.deepInclude(quick, {
       kind: "run_action",
       action: "commit_push",
@@ -134,6 +138,7 @@ describe("when: on default ref without open PR", () => {
       false,
       true,
     );
+
     assert.deepInclude(withUpstream, { kind: "run_action", action: "push", label: "Push" });
 
     const withoutUpstream = resolveQuickAction(
@@ -141,12 +146,14 @@ describe("when: on default ref without open PR", () => {
       false,
       true,
     );
+
     assert.deepInclude(withoutUpstream, { kind: "run_action", action: "push", label: "Push" });
   });
 
   it("offers a feature branch only to actions that commit the changes", () => {
     const reason = (action: DefaultBranchConfirmableAction, hasWorkingTreeChanges: boolean) =>
       resolveFeatureBranchUnavailableReason({ action, branchName: "main", hasWorkingTreeChanges });
+
     assert.isNull(reason("commit_push", true));
     assert.isNull(reason("commit_push_pr", true));
     assert.isNotNull(reason("commit_push", false));
@@ -158,12 +165,14 @@ describe("when: on default ref without open PR", () => {
 describe("when: local changes are behind upstream", () => {
   it("keeps the commit action available without pushing, with or without an open PR", () => {
     const behind = status({ hasWorkingTreeChanges: true, behindCount: 2 });
+
     const commit = {
       label: "Commit",
       disabled: false,
       kind: "run_action",
       action: "commit",
     } as const;
+
     assert.deepEqual(resolveQuickAction(behind, false), commit);
     assert.equal(
       pushDisabledReason({ ...behind, aheadCount: 1 }),
@@ -199,6 +208,7 @@ describe("when: ref has no upstream configured", () => {
       }),
       false,
     );
+
     assert.deepInclude(quick, {
       kind: "run_action",
       action: "create_pr",
@@ -218,6 +228,7 @@ describe("when: ref has no upstream configured", () => {
       false,
       false,
     );
+
     assert.deepEqual(quick, {
       kind: "open_publish",
       label: "Publish repository",
@@ -250,6 +261,7 @@ describe("when: the ref is on GitLab", () => {
       includesCommit: false,
       terminology: sourceControlClients.get("gitlab").changeRequest,
     });
+
     assert.equal(copy.title, "Push & create MR from default ref?");
     assert.include(copy.description, "create a merge request on");
   });
@@ -304,6 +316,7 @@ describe("resolveAutoFeatureBranchName", () => {
       ["main", "feature/fix-toast-copy", "feature/fix-toast-copy-2"],
       "fix toast copy",
     );
+
     assert.equal(ref, "feature/fix-toast-copy-3");
   });
 
@@ -364,6 +377,7 @@ describe("resolveChangesTotals", () => {
     const dirty = status({
       branchChanges: { baseRef: "main", insertions: 20, deletions: 3 },
     });
+
     const source = {
       id: "branch-range",
       kind: "branch-range",
@@ -374,6 +388,7 @@ describe("resolveChangesTotals", () => {
       diffHash: "hash",
       truncated: false,
     } as const;
+
     assert.deepEqual(
       resolveChangesTotals(dirty, {
         ...source,

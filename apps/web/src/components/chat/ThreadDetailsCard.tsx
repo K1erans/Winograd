@@ -1,3 +1,4 @@
+import * as Match from "effect/Match";
 import { useGT } from "gt-react";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import {
@@ -43,19 +44,25 @@ export function ThreadDetailsCard({
   const placement = canvas?.detailsCardPlacement ?? null;
   const mode = placement ? "inline" : "popover";
   const topInset = canvas?.detailsCardTopInset ?? 0;
+
   const inlineOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
   );
+
   const popoverOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "popover"),
   );
+
   const measurementKey = `${threadRef.environmentId}:${threadRef.threadId}:${preferredPlacement?.width ?? "popup"}:${contentKey}`;
+
   const [measurements, setMeasurements] = useState({
     key: measurementKey,
     heights: { full: 0, compact: 0 },
   });
+
   const contentHeights =
     measurements.key === measurementKey ? measurements.heights : { full: 0, compact: 0 };
+
   const height = placement?.height ?? Math.max(0, (canvas?.container.height ?? 0) - 52);
   const density = resolveThreadDetailsCardDensity(height, contentHeights);
   const measureDetailsCard = canvas?.measureDetailsCard;
@@ -76,23 +83,30 @@ export function ThreadDetailsCard({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the card's DOM height via ResizeObserver and reports it to the canvas
   useLayoutEffect(() => {
     const element = contentElement;
+
     if (!element || density === "essential") return;
+
     const measure = () => {
       const frame = element.closest<HTMLElement>("[data-thread-details-card]");
       const next = element.offsetHeight + (frame ? frame.offsetHeight - frame.clientHeight : 0);
+
       // PR and issue lists, servers, repositories, lineage, side chats and automations scroll as they grow.
       // Counting them toward density would hide the section and workspace controls when the user asks to see more.
       const lists = element.querySelectorAll<HTMLElement>(
         "[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-issue-list], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-details-repository-overflow]",
       );
+
       const fittingHeight =
         next - Array.from(lists).reduce((sum, list) => sum + list.offsetHeight, 0);
+
       setMeasurements((current) => {
         const heights = current.key === measurementKey ? current.heights : { full: 0, compact: 0 };
+
         return current.key === measurementKey && heights[density] === fittingHeight
           ? current
           : { key: measurementKey, heights: { ...heights, [density]: fittingHeight } };
       });
+
       // Only the laid-out DOM knows the full card height, and the canvas keeps preview
       // frames clear of it, so it is reported from this measure effect.
       if (density === "full" && cardWidth !== undefined) {
@@ -103,7 +117,9 @@ export function ThreadDetailsCard({
         });
       }
     };
+
     measure();
+
     return observeResize(element, measure);
   }, [
     contentElement,
@@ -114,6 +130,7 @@ export function ThreadDetailsCard({
     environmentId,
     threadId,
   ]);
+
   const card = (
     <div
       className={cn(
@@ -130,21 +147,25 @@ export function ThreadDetailsCard({
       </ScrollArea>
     </div>
   );
+
   return (
     <Popover
       handle={handle}
       open={mode === "popover" && popoverOpen}
       onOpenChange={(open, details) => {
-        const target =
-          details.reason === "focus-out"
-            ? (details.event as FocusEvent).relatedTarget
-            : details.reason === "outside-press"
-              ? details.event.target
-              : null;
+        const target = Match.value(details.reason).pipe(
+          // SAFETY: the popover reports focus-out with the FocusEvent that moved focus.
+          Match.when("focus-out", () => (details.event as FocusEvent).relatedTarget),
+          Match.when("outside-press", () => details.event.target),
+          Match.orElse(() => null),
+        );
+
         if (!open && target instanceof Element && target.closest("[data-thread-find-bar]")) {
           details.cancel();
+
           return;
         }
+
         useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", open);
       }}
     >
@@ -178,6 +199,7 @@ export function ThreadDetailsCard({
         data-workspace-focus-key={`details:${threadRef.environmentId}:${threadRef.threadId}`}
         initialFocus={() => {
           requestWorkspaceFocus({ area: "details" });
+
           return false;
         }}
         anchor={anchor}

@@ -41,8 +41,10 @@ describe("usageLimitRecoveryBannerItem", () => {
       using _before = vi
         .spyOn(Date, "now")
         .mockReturnValue(new Date(2026, 9, 20, 14, 57).getTime());
+
       expect(bannerItem(resetAt).description).toBe("Resets 15:00");
     }
+
     {
       using _after = vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 9, 20, 15, 14).getTime());
       expect(bannerItem(resetAt).description).toBe("Reset 15:00");
@@ -53,6 +55,7 @@ describe("usageLimitRecoveryBannerItem", () => {
     const resetAt = new Date(2026, 9, 20, 15, 0);
     const snoozedUntil = new Date(2026, 9, 20, 16, 0);
     const runId = RunId.make("run-1");
+
     const makeScheduled = () =>
       usageLimitRecoveryBannerItem({
         runId,
@@ -70,16 +73,20 @@ describe("usageLimitRecoveryBannerItem", () => {
         timestampFormat: "24-hour",
         onChange: async () => {},
       });
+
     {
       using _between = vi
         .spyOn(Date, "now")
         .mockReturnValue(new Date(2026, 9, 20, 15, 14).getTime());
+
       expect(makeScheduled().description).toBe("Resumes 16:00");
     }
+
     {
       using _afterSnooze = vi
         .spyOn(Date, "now")
         .mockReturnValue(new Date(2026, 9, 20, 16, 5).getTime());
+
       expect(makeScheduled().description).toBe("Reset 15:00");
     }
   });

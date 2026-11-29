@@ -1,10 +1,12 @@
 import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { Dialog, DialogPopup } from "../ui/dialog";
 
+// SAFETY: hoisted placeholders widen their initial null; setup() and each test assign them.
 const state = vi.hoisted(() => ({
   result: null as { readonly agents: ReadonlyArray<AcpRegistrySearchAgent> } | null,
   error: null as string | null,
@@ -17,22 +19,30 @@ const state = vi.hoisted(() => ({
 
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
+
+  // SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
-      searchAcpRegistry: ((input: unknown) => {
+      searchAcpRegistry: ((
+        input: Parameters<typeof actual.serverEnvironment.searchAcpRegistry>[0],
+      ) => {
         state.search(input);
+
         return "search";
       }) as never,
     },
   };
 });
+
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => state.canManage,
   readEnvironmentScope: () => state.canManage,
 }));
+
+// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: (() => ({
@@ -42,6 +52,8 @@ vi.mock(import("../../state/query"), async (original) => ({
     refresh: state.refresh,
   })) as never,
 }));
+
+// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => state.prepare) as never,
@@ -50,6 +62,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearchStep";
 
 const environmentId = EnvironmentId.make("remote-device");
+
 const gemini: AcpRegistrySearchAgent = {
   id: "gemini",
   name: "Gemini CLI",
@@ -72,6 +85,7 @@ function Step({
   readonly onPrepared?: (agent: AcpRegistrySearchAgent) => void;
 }) {
   const registry = useAcpRegistrySearch(environmentId, true);
+
   return (
     <AcpRegistrySearchStep
       environmentId={environmentId}
@@ -99,10 +113,14 @@ function setup() {
   state.isPending = false;
   state.refresh.mockReset();
   state.search.mockReset();
-  state.prepare.mockReset().mockResolvedValue({
-    _tag: "Success",
-    value: { agentId: "gemini", version: "1.2.3", distribution: "npx", prepared: true },
-  });
+  state.prepare.mockReset().mockResolvedValue(
+    AsyncResult.success({
+      agentId: "gemini",
+      version: "1.2.3",
+      distribution: "npx",
+      prepared: true,
+    }),
+  );
 }
 
 it("rechecks the grant before preparing an agent", async () => {
@@ -147,6 +165,7 @@ it("leaves out Registry agents that Winograd supports as their own providers", a
 it("Escape in the search clears it without closing Add provider", async () => {
   setup();
   const onOpenChange = vi.fn();
+
   await using _screen = await render(
     <Dialog open onOpenChange={onOpenChange}>
       <DialogPopup>
@@ -154,8 +173,10 @@ it("Escape in the search clears it without closing Add provider", async () => {
       </DialogPopup>
     </Dialog>,
   );
+
   const search = page.getByRole("searchbox", { name: "Search ACP Registry" });
   await userEvent.fill(search, "gemini");
+
   for (const composition of [
     { key: "Escape", isComposing: true, keyCode: 27 },
     { key: "Escape", isComposing: false, keyCode: 229 },

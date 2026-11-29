@@ -53,14 +53,18 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const databasePath = path.join(
         yield* fs.makeTempDirectoryScoped({ prefix: "t3-preflight-" }),
         "state.sqlite",
       );
+
       const db = new NodeSqlite.DatabaseSync(databasePath);
       db.exec("CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)");
       const insert = db.prepare("INSERT INTO effect_sql_migrations VALUES (?, ?)");
+
       for (const [id, name] of migrationManifest) insert.run(id, name);
+
       const preflight = () =>
         runServicePreflight({ databasePath, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL });
 
@@ -86,9 +90,11 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
         "CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)",
       );
       const insertPreview = previewDb.prepare("INSERT INTO effect_sql_migrations VALUES (?, ?)");
+
       for (const [id, name] of migrationManifest.filter(([id]) => id < 53)) {
         insertPreview.run(id, name);
       }
+
       insertPreview.run(53, "PullRequestFilesViewed");
       insertPreview.run(54, "OrchestrationV2");
       insertPreview.run(55, "RemoveRedundantProjectionIndexes");

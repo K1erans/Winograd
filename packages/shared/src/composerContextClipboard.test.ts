@@ -1,3 +1,4 @@
+import { ComposerContextId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -12,9 +13,10 @@ describe("composerContextClipboard", () => {
   it("preserves rich HTML while carrying context metadata", () => {
     const fragment = encodeComposerContextFragment({
       version: 1,
-      source: { environmentId: "env" as never },
+      source: { environmentId: EnvironmentId.make("env") },
       records: [],
     })!;
+
     const rich = '<p><strong>Important</strong> <a href="https://example.com">link</a></p>';
     const html = encodeComposerContextClipboardHtml("Important link", fragment, rich);
     expect(html).toContain(rich);
@@ -23,10 +25,10 @@ describe("composerContextClipboard", () => {
   it("round-trips selections larger than two million characters", () => {
     const fragment = {
       version: 1 as const,
-      source: { environmentId: "env" as never },
+      source: { environmentId: EnvironmentId.make("env") },
       records: Array.from({ length: 32 }, (_, index) => ({
         version: 1 as const,
-        contextId: `terminal-${index}` as never,
+        contextId: ComposerContextId.make(`terminal-${index}`),
         kind: "terminal" as const,
         label: "Build",
         terminalId: "build",
@@ -36,6 +38,7 @@ describe("composerContextClipboard", () => {
         text: "x".repeat(64_000),
       })),
     };
+
     const encoded = encodeComposerContextFragment(fragment);
     expect(encoded?.length).toBeGreaterThan(2_000_000);
     expect(decodeComposerContextFragment(encoded)).toEqual(fragment);
@@ -67,6 +70,7 @@ describe("composerContextClipboard", () => {
         },
       ],
     });
+
     const html = encodeComposerContextClipboardHtml("<script> & café", raw);
     expect(html).toContain("&lt;script&gt; &amp; café");
     expect(html).not.toContain("<script>");
@@ -94,6 +98,7 @@ describe("composerContextClipboard", () => {
         },
       ],
     });
+
     const html = encodeComposerContextClipboardHtml("error: can't find module", raw);
     expect(decodeComposerContextClipboardHtml(html)).toEqual(JSON.parse(raw));
     expect(
@@ -130,12 +135,25 @@ describe("composerContextClipboard", () => {
   it("round-trips a fragment and drops records it cannot decode", () => {
     const encoded = encodeComposerContextFragment({
       version: 1,
-      source: { environmentId: "env-1" as never, threadId: "thread-1" as never },
+      source: { environmentId: EnvironmentId.make("env-1"), threadId: ThreadId.make("thread-1") },
       records: [
-        { version: 1, contextId: "ctx-1" as never, kind: "skill", label: "$x", name: "x" },
-        { version: 1, contextId: "ctx-2" as never, kind: "image", label: "bad" } as never,
+        {
+          version: 1,
+          contextId: ComposerContextId.make("ctx-1"),
+          kind: "skill",
+          label: "$x",
+          name: "x",
+        },
+        // SAFETY: deliberately malformed record (image without attachment) to prove decode drops it.
+        {
+          version: 1,
+          contextId: ComposerContextId.make("ctx-2"),
+          kind: "image",
+          label: "bad",
+        } as never,
       ],
     });
+
     const decoded = decodeComposerContextFragment(encoded);
     expect(decoded?.source.threadId).toBe("thread-1");
     expect(decoded?.records.map((record) => record.contextId)).toEqual(["ctx-1"]);

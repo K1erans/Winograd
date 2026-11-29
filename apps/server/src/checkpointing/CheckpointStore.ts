@@ -122,6 +122,7 @@ export const make = Effect.gen(function* () {
     cwd: string,
   ) {
     const handle = yield* vcsRegistry.resolve({ cwd });
+
     return handle.driver.checkpoints satisfies VcsCheckpointOps;
   });
 
@@ -131,6 +132,7 @@ export const make = Effect.gen(function* () {
   )(function* (cwd) {
     if ((yield* vcsRegistry.detect({ cwd, requestedKind: "git" })) !== null) return true;
     const git = yield* vcsRegistry.get("git");
+
     return (yield* git.detectRepository(cwd)) !== null;
   });
 
@@ -138,6 +140,7 @@ export const make = Effect.gen(function* () {
     "captureCheckpoint",
   )(function* (input) {
     const checkpoints = yield* resolveCheckpoints(input.cwd);
+
     return yield* checkpoints.captureCheckpoint(input);
   });
 
@@ -145,6 +148,7 @@ export const make = Effect.gen(function* () {
     "CheckpointStore.resolveCleanHead",
   )(function* (cwd) {
     const checkpoints = yield* resolveCheckpoints(cwd);
+
     return yield* checkpoints.resolveCleanHead(cwd);
   });
 
@@ -152,6 +156,7 @@ export const make = Effect.gen(function* () {
     "CheckpointStore.captureHeadCheckpoint",
   )(function* (input) {
     const checkpoints = yield* resolveCheckpoints(input.cwd);
+
     return yield* checkpoints.captureHeadCheckpoint(input);
   });
 
@@ -159,6 +164,7 @@ export const make = Effect.gen(function* () {
     "hasCheckpointRef",
   )(function* (input) {
     const checkpoints = yield* resolveCheckpoints(input.cwd);
+
     return yield* checkpoints.hasCheckpointRef(input);
   });
 
@@ -166,6 +172,7 @@ export const make = Effect.gen(function* () {
     "CheckpointStore.copyCheckpointRef",
   )(function* (input) {
     const checkpoints = yield* resolveCheckpoints(input.cwd);
+
     return yield* checkpoints.copyCheckpointRef(input);
   });
 
@@ -173,6 +180,7 @@ export const make = Effect.gen(function* () {
     "restoreCheckpoint",
   )(function* (input) {
     const checkpoints = yield* resolveCheckpoints(input.cwd);
+
     return yield* checkpoints.restoreCheckpoint(input);
   });
 
@@ -180,6 +188,7 @@ export const make = Effect.gen(function* () {
     "diffCheckpoints",
   )(function* (input) {
     const checkpoints = yield* resolveCheckpoints(input.cwd);
+
     return yield* checkpoints.diffCheckpoints(input);
   });
 
@@ -187,6 +196,7 @@ export const make = Effect.gen(function* () {
     "listAuthoredPaths",
   )(function* (input) {
     const checkpoints = yield* resolveCheckpoints(input.cwd);
+
     return yield* checkpoints.listAuthoredPaths(input);
   });
 
@@ -194,6 +204,7 @@ export const make = Effect.gen(function* () {
     "deleteCheckpointRefs",
   )(function* (input) {
     const checkpoints = yield* resolveCheckpoints(input.cwd);
+
     return yield* checkpoints.deleteCheckpointRefs(input);
   });
 

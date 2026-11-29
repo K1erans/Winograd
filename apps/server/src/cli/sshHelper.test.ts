@@ -1,8 +1,9 @@
 import { assert, it } from "@effect/vitest";
 
 import { keepsRunningServer } from "./sshHelper.ts";
+import type * as Schema from "effect/Schema";
 
-const runtime = (fields: Record<string, unknown>) =>
+const runtime = (fields: Record<string, Schema.Json>) =>
   JSON.stringify({ version: 1, pid: 42, port: 3773, ...fields });
 
 it("keeps a same-or-newer server and replaces an older or unidentified one", () => {

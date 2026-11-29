@@ -36,6 +36,8 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 const instanceId = ProviderInstanceId.make("codex");
 const driver = ProviderDriverKind.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.4" };
+
+// SAFETY: remote delegation calls only the adapter methods this fake supplies.
 const adapter = {
   instanceId,
   driver,
@@ -49,11 +51,14 @@ class Offers extends Context.Service<
   Offers,
   Ref.Ref<ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>>
 >()("wino/orchestration-v2/RemoteDelegatedTask.test/Offers") {}
+
 const layerOffers = Layer.effect(
   Offers,
   Ref.make<ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>>([]),
 );
+
 const layerDatabase = SqlitePersistence.layerMemory;
+
 const layerTest = Layer.mergeAll(
   layerDatabase,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
@@ -185,6 +190,7 @@ const seedLiveParent = (name: string) =>
         },
       ],
     });
+
     return { threadId, runId, rootNodeId };
   });
 
@@ -199,6 +205,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const parent = yield* seedLiveParent("records");
+
       const request = {
         type: "delegated_task.remote.request" as const,
         commandId: CommandId.make("command:remote-delegate:records"),
@@ -211,6 +218,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         remoteChild,
         completionWake: "always" as const,
       };
+
       yield* orchestrator.dispatch(request);
       yield* orchestrator.dispatch(request);
       const projection = yield* orchestrator.getThreadProjection(parent.threadId);
@@ -255,9 +263,11 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         remoteChild,
       });
       const task = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
+
       const openFor = projections.getOpenRemoteDelegatedTasks.pipe(
         Effect.map((open) => open.filter((entry) => entry.parentThreadId === parent.threadId)),
       );
+
       const complete = {
         type: "delegated_task.remote.complete" as const,
         parentThreadId: parent.threadId,
@@ -265,11 +275,13 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         status: "completed" as const,
         result: "Original result.",
       };
+
       yield* orchestrator.dispatch({
         ...complete,
         commandId: CommandId.make("command:result:stop-generation"),
         stoppedThere: "ran-out",
       });
+
       for (const count of [1, 2]) {
         yield* orchestrator.dispatch({
           type: "delegated_task.remote.stop",
@@ -278,19 +290,30 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
           commandId: CommandId.make(`command:stop-generation:${count}`),
         });
       }
+
       // Reports from before generation tracking cannot clear a later numbered Stop either.
       for (const stopCount of [undefined, 1]) {
         const rejected = yield* orchestrator
-          .dispatch({
-            ...complete,
-            commandId: CommandId.make(`command:stale-stop:${stopCount}`),
-            stoppedThere: "stopped",
-            ...(stopCount === undefined ? {} : { stopCount }),
-          })
+          .dispatch(
+            stopCount === undefined
+              ? {
+                  ...complete,
+                  commandId: CommandId.make(`command:stale-stop:${stopCount}`),
+                  stoppedThere: "stopped",
+                }
+              : {
+                  ...complete,
+                  commandId: CommandId.make(`command:stale-stop:${stopCount}`),
+                  stoppedThere: "stopped",
+                  stopCount,
+                },
+          )
           .pipe(Effect.flip);
+
         assert.equal(rejected._tag, "OrchestratorDispatchError");
         assert.deepEqual(yield* openFor, [{ parentThreadId: parent.threadId, taskId: task.id }]);
       }
+
       yield* orchestrator.dispatch({
         ...complete,
         commandId: CommandId.make("command:current-stop:2"),
@@ -322,11 +345,13 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         remoteChild,
       });
       const task = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
+
       const complete = {
         type: "delegated_task.remote.complete" as const,
         parentThreadId: parent.threadId,
         taskId: task.id,
       };
+
       yield* orchestrator.dispatch({
         ...complete,
         commandId: CommandId.make("command:result:stop-after-result"),
@@ -359,6 +384,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const parent = yield* seedLiveParent("completes");
+
       const recorded = yield* orchestrator.dispatch({
         type: "delegated_task.remote.request",
         commandId: CommandId.make("command:remote-delegate:completes"),
@@ -371,20 +397,26 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         remoteChild,
         completionWake: "always",
       });
+
       const taskEvent = recorded.storedEvents.find(
         (stored) => stored.event.type === "subagent.updated",
       );
+
       const taskId =
         taskEvent?.event.type === "subagent.updated" ? taskEvent.event.payload.id : undefined;
+
       assert.isDefined(taskId);
       // Until it completes, it is open, and a restarted follower picks it up.
       const projections = yield* ProjectionStore.ProjectionStoreV2;
+
       const openFor = projections.getOpenRemoteDelegatedTasks.pipe(
         Effect.map((open) => open.filter((task) => task.parentThreadId === parent.threadId)),
       );
+
       assert.deepEqual(yield* openFor, [{ parentThreadId: parent.threadId, taskId: taskId! }]);
       const offers = yield* Offers;
       yield* Ref.set(offers, []);
+
       const complete = (result: string) =>
         orchestrator.dispatch({
           type: "delegated_task.remote.complete",
@@ -395,6 +427,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
           result,
           stoppedThere: "ran-out",
         });
+
       yield* complete("All 412 tests pass on the box.");
       // A second report is refused, so the first result stands.
       const late = yield* complete("A late, different answer.").pipe(Effect.flip);
@@ -408,13 +441,17 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       assert.equal(task?.completionDelivery?.state, "claimed");
       // Nothing is left for the follower to pick up after a restart.
       assert.deepEqual(yield* openFor, []);
+
       const item = projection.turnItems.find(
         (candidate) => candidate.type === "subagent" && candidate.subagentId === taskId,
       );
+
       assert.equal(item?.status, "completed");
+
       // The parent's live run is offered the delivery, as for a local child.
       const delivery = projection.runs.find((run) => run.id === parent.runId)?.delegatedCompletion
         ?.delivery;
+
       assert.deepEqual(delivery?.taskIds, [taskId]);
       const offered = yield* Ref.get(offers);
       assert.equal(offered.length, 1);

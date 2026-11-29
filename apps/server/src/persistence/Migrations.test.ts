@@ -24,17 +24,21 @@ const newerMigrationId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
 
 const history = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+
   const rows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
     SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id
   `;
+
   return rows.map((row) => [row.migration_id, row.name] as const);
 });
 
 const v2TableCount = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+
   const rows = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'orchestration_v2_%'
   `;
+
   return rows.length;
 });
 
@@ -71,9 +75,11 @@ describe("runMigrations", () => {
       const exit = yield* Effect.exit(runMigrations());
 
       assert.isTrue(Exit.isFailure(exit));
+
       for (const [id, name] of v2Migrations) {
         assert.include(String(exit), `${id}_${name} (recorded: nothing)`);
       }
+
       assert.deepStrictEqual(yield* history, before);
       assert.strictEqual(yield* v2TableCount, 0);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -88,13 +94,16 @@ describe("runMigrations", () => {
       const loggedSteps: Array<Progress | null> = [];
       let output = "";
       const pretty = Logger.consolePretty({ mode: "tty", colors: false });
+
       const logger = Logger.make((options) => {
         pretty.log(options);
+
         if (String(options.message).startsWith(DATABASE_MIGRATION_PROGRESS_MESSAGE)) {
           steps.push(Ref.getUnsafe(current));
           loggedSteps.push(databaseMigrationProgress(output.slice(-4_000)));
         }
       });
+
       assert.deepStrictEqual(
         yield* runMigrations().pipe(
           Effect.provideService(DatabaseMigrationProgress.DatabaseMigrationProgress, { current }),
@@ -152,8 +161,10 @@ describe("runMigrations", () => {
         SELECT name FROM sqlite_master
         WHERE type = 'index' AND tbl_name = 'orchestration_events' AND sql IS NOT NULL
       `;
+
       const indexNames = indexes.map((row) => row.name);
       assert.notInclude(indexNames, "idx_orch_events_correlation_id");
+
       for (const kept of [
         "idx_orch_events_stream_version",
         "idx_orch_events_stream_sequence",
@@ -162,9 +173,11 @@ describe("runMigrations", () => {
       ]) {
         assert.include(indexNames, kept);
       }
+
       const events = yield* sql<{ readonly correlation_id: string | null }>`
         SELECT correlation_id FROM orchestration_events WHERE event_id = 'event-1'
       `;
+
       assert.deepStrictEqual(events, [{ correlation_id: "correlation-1" }]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -211,6 +224,7 @@ describe("runMigrations", () => {
       yield* sql`CREATE TABLE orchestration_v2_projection_turn_item_counts (thread_id TEXT)`;
 
       const current = yield* Ref.make<Progress | null>(null);
+
       const exit = yield* Effect.exit(
         runMigrations().pipe(
           Effect.provideService(DatabaseMigrationProgress.DatabaseMigrationProgress, { current }),
@@ -260,10 +274,13 @@ it.effect("registers every migration file", () =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const dir = path.join(import.meta.dirname, "Migrations");
+
     const files = (yield* fs.readDirectory(dir)).flatMap((name) => {
       const match = /^(\d+)_(\w+)\.ts$/.exec(name);
+
       return match ? [[Number(match[1]), match[2]] as const] : [];
     });
+
     assert.deepStrictEqual(
       files.toSorted(([a], [b]) => a - b),
       migrationManifest,

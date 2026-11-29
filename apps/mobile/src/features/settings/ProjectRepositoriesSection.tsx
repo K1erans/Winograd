@@ -28,6 +28,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
+import { Predicate } from "effect";
 
 const FOLDER_STATE_LABELS: Record<WorkspaceFolderState, string> = {
   git: msg("Git repository"),
@@ -46,6 +47,7 @@ export function ProjectRepositoriesSection(props: {
   const tracked = member.trackedFolders ?? [];
   const canEdit = useEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope);
   const canReadFiles = useEnvironmentScope(member.environmentId, AuthFilesystemReadScope);
+
   // Read from disk: the project's own copy of the list can be a moment behind a clone.
   const listQuery = useEnvironmentQuery(
     canReadFiles
@@ -55,8 +57,10 @@ export function ProjectRepositoriesSection(props: {
         })
       : null,
   );
+
   const folders: ReadonlyArray<ProjectTrackedFolder & { state?: WorkspaceFolderState }> =
     listQuery.data?.folders ?? tracked;
+
   // Only a workspace file's folders are offered: the rest is found without asking.
   const scanQuery = useEnvironmentQuery(
     canReadFiles
@@ -66,6 +70,7 @@ export function ProjectRepositoriesSection(props: {
         })
       : null,
   );
+
   const suggested = suggestedTrackedFolders(folders, scanQuery.data?.folders ?? []);
   const updateProject = useAtomCommand(projectEnvironment.update, { reportFailure: false });
   const [isSaving, setIsSaving] = useState(false);
@@ -79,6 +84,7 @@ export function ProjectRepositoriesSection(props: {
     change: { readonly track: ProjectTrackedFolder } | { readonly untrack: string },
   ) => {
     setIsSaving(true);
+
     const result = await updateProject({
       environmentId: member.environmentId,
       input: {
@@ -88,8 +94,10 @@ export function ProjectRepositoriesSection(props: {
           : { untrackFolders: [change.untrack] }),
       },
     });
+
     setIsSaving(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
@@ -97,8 +105,10 @@ export function ProjectRepositoriesSection(props: {
           error instanceof Error ? error.message : gt("An error occurred."),
         );
       }
+
       return;
     }
+
     listQuery.refresh();
   };
 
@@ -115,13 +125,16 @@ export function ProjectRepositoriesSection(props: {
 
   const add = (folder: ProjectTrackedFolder) => {
     const next = appendTrackedFolders(added, [folder]);
+
     if (next === null) {
       Dialog.alert(
         gt("Too many folders"),
         gt("A project can cover up to {max} folders.", { max: PROJECT_TRACKED_FOLDERS_MAX }),
       );
+
       return;
     }
+
     void save({ track: folder });
   };
 

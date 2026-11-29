@@ -15,5 +15,6 @@ export const GET: APIRoute = () => {
     `Expires: ${new Date(Date.now() + ONE_YEAR_MS).toISOString()}`,
     "",
   ].join("\n");
+
   return new Response(body, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
 };

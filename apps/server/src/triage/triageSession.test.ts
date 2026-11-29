@@ -15,14 +15,17 @@ it.effect("reports the version the running server recorded, not the CLI's", () =
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+
     const statePath = path.join(
       yield* fs.makeTempDirectoryScoped({ prefix: "t3-triage-" }),
       "server-runtime.json",
     );
+
     const state = yield* makePersistedServerRuntimeState({
       config: { host: undefined, devUrl: undefined },
       port: 3773,
     });
+
     yield* persistServerRuntimeState({ path: statePath, state });
 
     assert.equal(

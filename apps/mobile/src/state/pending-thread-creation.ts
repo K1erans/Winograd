@@ -24,6 +24,11 @@ export type PendingThreadCreation = {
   readonly outcome: PendingThreadCreationOutcome | null;
 };
 
+interface ThreadCreationDetail<Ref> {
+  readonly pendingCreation: PendingThreadCreation | null;
+  readonly detailRef: Ref | null;
+}
+
 export function selectThreadCreationDetail<Ref>(input: {
   readonly threadRef: Ref | null;
   readonly threadKey: string | null;
@@ -31,18 +36,22 @@ export function selectThreadCreationDetail<Ref>(input: {
     Record<string, ReadonlyArray<QueuedThreadMessage> | undefined>
   >;
   readonly outcomes: Readonly<Record<string, PendingThreadCreationOutcome | undefined>>;
-}): { readonly pendingCreation: PendingThreadCreation | null; readonly detailRef: Ref | null } {
+}): ThreadCreationDetail<Ref> {
   const pendingCreation = ((): PendingThreadCreation | null => {
     if (input.threadKey === null) {
       return null;
     }
+
     const queued = input.queuedMessagesByThreadKey[input.threadKey]?.find(
       (message) => message.creation !== undefined,
     );
+
     const outcome = input.outcomes[input.threadKey] ?? null;
     const message = queued ?? outcome?.message ?? null;
+
     return message === null ? null : { message, outcome };
   })();
+
   // The shell can arrive before creation is acknowledged. Wait for delivery
   // before subscribing: an early not-found is cached as a deleted thread.
   // Every detail reader must use this ref, not the route id.
@@ -50,6 +59,7 @@ export function selectThreadCreationDetail<Ref>(input: {
     pendingCreation === null || pendingCreation.outcome?.kind === "delivered"
       ? input.threadRef
       : null;
+
   return { pendingCreation, detailRef };
 }
 
@@ -63,22 +73,26 @@ export function resolvePendingThreadCreation(input: {
   } | null;
 }): PendingThreadCreation | null {
   const creation = input.pending ?? input.previous;
+
   if (
     creation === null ||
     scopedThreadKey(creation.message.environmentId, creation.message.threadId) !== input.threadKey
   ) {
     return null;
   }
+
   if (creation.outcome?.kind === "failed") return creation;
   const detail = input.detail;
   const latestRun = detail?.runs.at(-1);
   const terminalStatus = latestRun?.status;
+
   if (
     terminalStatus === "failed" ||
     terminalStatus === "cancelled" ||
     terminalStatus === "interrupted"
   )
     return null;
+
   // Message delivery can precede startup; wait for turn timing before replacing the preparing pill.
   if (
     detail !== null &&
@@ -90,6 +104,7 @@ export function resolvePendingThreadCreation(input: {
   ) {
     return null;
   }
+
   return creation;
 }
 
@@ -107,9 +122,11 @@ export function recordPendingThreadCreationOutcome(outcome: PendingThreadCreatio
 
 export function clearPendingThreadCreationOutcome(threadKey: string): void {
   const current = appAtomRegistry.get(pendingThreadCreationOutcomesAtom);
+
   if (!current[threadKey]) {
     return;
   }
+
   const next = { ...current };
   delete next[threadKey];
   appAtomRegistry.set(pendingThreadCreationOutcomesAtom, next);
@@ -147,22 +164,30 @@ export function withLaunchingThreads(
 ): ReadonlyArray<EnvironmentThreadShell> {
   if (input.launches.length === 0) return input.threads;
   const launchByKey = new Map<string, QueuedThreadMessage>();
+
   for (const message of input.launches) {
     if (!message.creation || input.hiddenThreadKeys.has(threadKey(message))) continue;
     launchByKey.set(scopedThreadKey(message.environmentId, message.threadId), message);
   }
+
   if (launchByKey.size === 0) return input.threads;
+
   const threads = input.threads.map((thread) => {
     const key = scopedThreadKey(thread.environmentId, thread.id);
     const launch = launchByKey.get(key);
+
     if (!launch) return thread;
     launchByKey.delete(key);
+
     return asLaunchingThread(thread);
   });
+
   for (const launch of launchByKey.values()) {
     const shell = pendingThreadCreationShell(launch, resolve);
+
     if (shell) threads.push(asLaunchingThread(shell));
   }
+
   return threads;
 }
 
@@ -171,10 +196,13 @@ export function pendingThreadCreationShell(
   resolve: MessageResolver = m,
 ): EnvironmentThreadShell | null {
   const creation = message.creation;
+
   if (!creation || !message.modelSelection) {
     return null;
   }
+
   const timestamp = DateTime.makeUnsafe(message.createdAt);
+
   return presentThreadShell(message.environmentId, {
     id: message.threadId,
     projectId: creation.projectId,

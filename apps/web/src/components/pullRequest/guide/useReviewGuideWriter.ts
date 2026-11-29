@@ -13,6 +13,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { toastManager } from "../../ui/toast";
 import { readableFailure } from "../pullRequestDetail.logic";
 import { guideRunKey, useGuideRunStore } from "./guideRunStore";
+import { Predicate } from "effect";
 
 export function useReviewGuideWriter({
   environmentId,
@@ -26,12 +27,15 @@ export function useReviewGuideWriter({
   const query = useEnvironmentQuery(
     pullRequestEnvironment.reviewGuide({ environmentId, input: reference }),
   );
+
   const canWrite = useAtomValue(
     pullRequestEnvironment.generateReviewGuide.permissionAtom(environmentId),
   );
+
   const generate = useAtomCommand(pullRequestEnvironment.generateReviewGuide, {
     reportFailure: false,
   });
+
   const [starting, setStarting] = useState(false);
   const data = query.data;
   const running = starting || data?.run?._tag === "Running";
@@ -50,7 +54,8 @@ export function useReviewGuideWriter({
     });
     const result = await generate({ environmentId, input: reference });
     setStarting(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       useGuideRunStore.getState().settle(guideRunKey(environmentId, reference));
       toastManager.add({
         type: "error",

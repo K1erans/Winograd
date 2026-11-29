@@ -27,6 +27,7 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
       "",
       "Done.",
     ].join("\n");
+
     expect(buildCollapsedProposedPlanPreviewMarkdown(plan, { maxLines: 3 })).toBe(
       ["- Step", "  ```ts", "  const a = 1;", "  ```", "", "..."].join("\n"),
     );

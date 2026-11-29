@@ -71,6 +71,7 @@ const CHIP_CLASS = [
 export function WorkflowChip(props: { readonly name: string }) {
   const chip = workflowChip(props.name);
   const [surface, text] = (CHIP_CLASS[chip.tone % CHIP_CLASS.length] ?? CHIP_CLASS[0]).split(" ");
+
   return (
     <View className={cn("h-5 w-6 items-center justify-center rounded-md", surface)}>
       <Text className={cn("font-t3-bold text-3xs", text)}>{chip.letters}</Text>
@@ -87,6 +88,7 @@ function RunRow(props: {
   const { run } = props.node;
   const m = useMessages();
   const state = workflowRunState(props.node, m);
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -153,14 +155,18 @@ function EnvironmentRuns(props: {
   const [showSkipped, setShowSkipped] = useState(false);
   const { snapshot, tab } = props;
   const visible = listedWorkflowRuns(snapshot.runs, showSkipped);
+
   const inTab = workflowRunLists(
     groupWorkflowRuns(snapshot.workflows, visible.runs, snapshot.questions),
   )[tab];
+
   const kind = tab === "needs-you" ? props.kind : null;
+
   const listed =
     kind === null
       ? inTab
       : inTab.filter((node) => workflowRunAsksKind(snapshot.workflows, node, kind));
+
   return (
     <View>
       {props.label === null ? null : (
@@ -226,13 +232,16 @@ export function WorkflowsScreen() {
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const m = useMessages();
+
   const live = useAtomValue(
     serverEnvironment.workflowsLiveAcross(
       JSON.stringify(environments.map((environment) => environment.environmentId)),
     ),
   );
+
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
+
   if (isReady && environments.length === 0) {
     return (
       <EmptyState
@@ -242,18 +251,23 @@ export function WorkflowsScreen() {
       />
     );
   }
+
   const sections = environments.map((environment) => {
     const result = live.find((entry) => entry.environmentId === environment.environmentId)?.result;
+
     return {
       environment,
       snapshot: result === undefined ? null : Option.getOrNull(AsyncResult.value(result)),
       error: result?._tag === "Failure" ? formatEnvironmentQueryError(result.cause, m) : null,
     };
   });
+
   const withRuns = sections.flatMap(({ environment, snapshot }) =>
     snapshot !== null && snapshot.runs.length > 0 ? [{ environment, snapshot }] : [],
   );
+
   const settled = sections.every(({ snapshot, error }) => snapshot !== null || error !== null);
+
   // Open on the most pressing list any environment has.
   const opening =
     TAB_ORDER.find((candidate) =>
@@ -264,21 +278,26 @@ export function WorkflowsScreen() {
           ) === candidate,
       ),
     ) ?? "all";
+
   const shown = tab ?? opening;
+
   // The pick stays when its last question is answered: the rest must not appear in its place.
   const kind =
     shown === "needs-you" && AsyncResult.isSuccess(preferences)
       ? (preferences.value.workflowQuestionKind ?? null)
       : null;
+
   const kinds =
     shown === "needs-you"
       ? workflowQuestionKinds(needsYouSources(withRuns.map(({ snapshot }) => snapshot)), kind)
       : [];
+
   const pickKind = (next: string | undefined) => {
     // Held here, so answering the kind's last question does not move the list on.
     setTab("needs-you");
     void savePreferences({ workflowQuestionKind: next });
   };
+
   return (
     <ScreenScrollView
       contentInsetAdjustmentBehavior="automatic"

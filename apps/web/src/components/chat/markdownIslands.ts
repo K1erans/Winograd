@@ -1,7 +1,13 @@
 import type { Element, ElementContent, Properties, Root, RootContent } from "hast";
 import { find, html as htmlSchema, svg as svgSchema } from "property-information";
 import { toJsxRuntime, type Components } from "hast-util-to-jsx-runtime";
-import { createElement, Fragment as ReactFragment, type ReactNode } from "react";
+import {
+  type AllHTMLAttributes,
+  type Attributes,
+  createElement,
+  Fragment as ReactFragment,
+  type ReactNode,
+} from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
 export interface MarkdownIslandOptions {
@@ -39,25 +45,32 @@ function transformStatic(
   if (node.type !== "element") return node;
   const element = staticElement(node);
   let children: ElementContent[] | undefined;
+
   for (let index = 0; index < element.children.length; index++) {
     const child = element.children[index]!;
     const next = transformStatic(child, staticElement);
+
     if (next !== child) {
       children ??= element.children.slice();
       children[index] = next;
     }
   }
+
   return children ? { ...element, children } : element;
 }
 
 function innerHtml(node: Element, options: MarkdownIslandOptions): string {
   const cached = innerHtmlCache.get(node);
+
   if (cached?.variant === options.variant) return cached.html;
   let html = "";
+
   for (const child of node.children) {
     html += serialize(transformStatic(child, options.staticElement));
   }
+
   innerHtmlCache.set(node, { variant: options.variant, html });
+
   return html;
 }
 
@@ -73,6 +86,7 @@ const attributeInfo = new Map<string, AttributeInfo>();
 function infoFor(property: string, inSvg: boolean): AttributeInfo {
   const key = inSvg ? `svg:${property}` : property;
   let info = attributeInfo.get(key);
+
   if (!info) {
     const found = find(inSvg ? svgSchema : htmlSchema, property);
     info = {
@@ -82,6 +96,7 @@ function infoFor(property: string, inSvg: boolean): AttributeInfo {
     };
     attributeInfo.set(key, info);
   }
+
   return info;
 }
 
@@ -89,6 +104,7 @@ const escapeText = (value: string) =>
   value.includes("&") || value.includes("<") || value.includes(">")
     ? value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     : value;
+
 const escapeAttribute = (value: string) =>
   value.includes("&") || value.includes('"')
     ? value.replace(/&/g, "&amp;").replace(/"/g, "&quot;")
@@ -97,38 +113,52 @@ const escapeAttribute = (value: string) =>
 /** HTML for the elements and text this pipeline builds; the DOM matches hast-util-to-html's. */
 function serialize(node: ElementContent, inSvg = false): string {
   if (node.type === "text") return escapeText(node.value);
+
   if (node.type !== "element") return "";
   const svg = inSvg || node.tagName === "svg";
   let html = `<${node.tagName}`;
   const { properties } = node;
+
   for (const key in properties) {
     const value = properties[key];
+
     if (value === null || value === undefined || value === false || Number.isNaN(value)) continue;
     const info = infoFor(key, svg);
+
     if (info.boolean && value) {
       html += ` ${info.name}`;
       continue;
     }
+
     const text = Array.isArray(value)
       ? value.join(info.separator)
       : value === true
         ? ""
         : String(value);
+
     html += ` ${info.name}="${escapeAttribute(text)}"`;
   }
+
   html += ">";
+
   if (VOID_ELEMENTS.has(node.tagName)) return html;
+
   for (const child of node.children) html += serialize(child, svg);
+
   return `${html}</${node.tagName}>`;
 }
 
+type ElementProps = AllHTMLAttributes<globalThis.Element> & Attributes;
+
 /** React props for an element, converted as hast-util-to-jsx-runtime converts them. */
-function shallowProps(node: Element, components: Partial<Components>): Record<string, unknown> {
+function shallowProps(node: Element, components: Partial<Components>): ElementProps {
   const element = toJsxRuntime(
     { ...node, children: [] },
     { ...jsxOptions(components), components: {}, passNode: false },
-  ) as { props: Record<string, unknown> };
+  );
+
   const { children: _children, ...props } = element.props;
+
   return props;
 }
 
@@ -145,7 +175,9 @@ function renderContent(
   plan: Plan,
 ): ReactNode {
   if (node.type === "text") return node.value;
+
   if (node.type !== "element") return null;
+
   if (plan.islands.has(node)) {
     return createElement(
       ReactFragment,
@@ -153,8 +185,10 @@ function renderContent(
       toJsxRuntime(node, jsxOptions(options.components)),
     );
   }
+
   const element = options.staticElement(node);
-  const props: Record<string, unknown> = { ...shallowProps(element, options.components), key };
+  const props: ElementProps = { ...shallowProps(element, options.components), key };
+
   if (plan.ancestors.has(node)) {
     return createElement(
       element.tagName,
@@ -162,9 +196,11 @@ function renderContent(
       ...element.children.map((child, index) => renderContent(child, index, options, plan)),
     );
   }
+
   if (element.children.length > 0 && !VOID_ELEMENTS.has(element.tagName)) {
     props.dangerouslySetInnerHTML = { __html: innerHtml(node, options) };
   }
+
   return createElement(element.tagName, props);
 }
 
@@ -176,31 +212,40 @@ export function renderHastWithIslands(tree: Root, options: MarkdownIslandOptions
   // The same elements again let React skip the block; islands still follow their context.
   let signature = options.variant;
   const plan: Plan = { islands: new Set(), ancestors: new Set() };
+
   const visit = (node: Root | Element): boolean => {
     let below = false;
+
     for (const child of node.children) {
       if (child.type !== "element") continue;
       const island = options.isIsland(child);
       signature += island ? "1" : "0";
+
       if (island) {
         plan.islands.add(child);
         below = true;
         continue;
       }
+
       if (visit(child)) {
         plan.ancestors.add(child);
         below = true;
       }
     }
+
     return below;
   };
+
   visit(tree);
   const cached = renderedTrees.get(tree);
+
   if (cached?.signature === signature && cached.components === options.components) {
     return cached.node;
   }
+
   const node = tree.children.map((child, index) => renderContent(child, index, options, plan));
   renderedTrees.set(tree, { signature, components: options.components, node });
+
   return node;
 }
 

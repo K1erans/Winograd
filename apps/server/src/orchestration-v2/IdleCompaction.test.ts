@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
+import type * as Types from "effect/Types";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSettings from "../serverSettings.ts";
@@ -40,9 +41,10 @@ const modelSelection = { instanceId, model: "claude-opus-5-5" };
 
 function records(
   usage: { readonly usedTokens?: number; readonly cacheExpiresInMs?: number } = {},
-): { -readonly [Key in keyof IdleCompactionRecords]: IdleCompactionRecords[Key] } {
+): Types.Mutable<IdleCompactionRecords> {
   const messageId = MessageId.make("message-1");
   const nodeId = NodeId.make("root-node");
+
   return {
     thread: {
       id: threadId,
@@ -133,13 +135,14 @@ function records(
         status: "completed",
         startedAt: at(-MINUTE_MS),
         completedAt: at(),
-        tokenUsage: {
-          usedTokens: usage.usedTokens ?? 250_000,
-          ...(usage.cacheExpiresInMs === undefined
-            ? {}
-            : { promptCacheExpiresAt: DateTime.formatIso(at(usage.cacheExpiresInMs)) }),
-          updatedAt: DateTime.formatIso(at()),
-        },
+        tokenUsage:
+          usage.cacheExpiresInMs === undefined
+            ? { usedTokens: usage.usedTokens ?? 250_000, updatedAt: DateTime.formatIso(at()) }
+            : {
+                usedTokens: usage.usedTokens ?? 250_000,
+                promptCacheExpiresAt: DateTime.formatIso(at(usage.cacheExpiresInMs)),
+                updatedAt: DateTime.formatIso(at()),
+              },
       },
     ],
     runtimeRequests: [],
@@ -246,13 +249,17 @@ describe("IdleCompactionService", () => {
         projectDisabled: false,
         ...scenario,
       } as const;
+
       return Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
+
         const selectedInstance = ProviderInstanceId.make(
           "instance" in test ? test.instance : "claudeAgent",
         );
+
         const driver = ProviderDriverKind.make("driver" in test ? test.driver : "claudeAgent");
         const base = records({ cacheExpiresInMs: 2 * MINUTE_MS });
+
         const data: OrchestrationV2ThreadProjection = {
           ...base,
           thread: {
@@ -281,21 +288,26 @@ describe("IdleCompactionService", () => {
           visibleTurnItems: [],
           updatedAt: at(),
         };
+
         let historyReads = 0;
         let dispatches = 0;
         const done = yield* Deferred.make<void>();
+
         const tracer = Tracer.make({
           span(options) {
             const span = new Tracer.NativeSpan(options);
             const end = span.end.bind(span);
             span.end = (...args) => {
               end(...args);
+
               if (span.name === "IdleCompactionService.compactWhenDue")
                 Deferred.doneUnsafe(done, Effect.void);
             };
+
             return span;
           },
         });
+
         const dependencies = Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
             streamDomainEvents: Stream.make({
@@ -309,6 +321,7 @@ describe("IdleCompactionService", () => {
             dispatch: () =>
               Effect.sync(() => {
                 dispatches++;
+
                 return { sequence: 1, storedEvents: [] };
               }),
           }),
@@ -317,6 +330,7 @@ describe("IdleCompactionService", () => {
             getThreadRecords: () =>
               Effect.sync(() => {
                 historyReads++;
+
                 return data;
               }),
           }),
@@ -344,6 +358,7 @@ describe("IdleCompactionService", () => {
             }),
           }),
         );
+
         yield* Effect.gen(function* () {
           const service = yield* IdleCompactionService.make;
           yield* service.start();
@@ -362,12 +377,14 @@ describe("IdleCompactionService", () => {
       const laterRunId = RunId.make("run-2");
       const laterMessageId = MessageId.make("message-2");
       const earlierRun = base.runs[0]!;
+
       const laterRun = {
         ...earlierRun,
         id: laterRunId,
         ordinal: 2,
         userMessageId: laterMessageId,
       };
+
       const cancelledRun = {
         ...earlierRun,
         id: RunId.make("run-3"),
@@ -376,6 +393,7 @@ describe("IdleCompactionService", () => {
         status: "cancelled" as const,
         startedAt: null,
       };
+
       const data: OrchestrationV2ThreadProjection = {
         ...base,
         runs: [earlierRun, laterRun, cancelledRun],
@@ -395,6 +413,7 @@ describe("IdleCompactionService", () => {
         visibleTurnItems: [],
         updatedAt: at(),
       };
+
       const completed = (run: typeof earlierRun) => ({
         id: EventId.make(`completed-${run.id}`),
         type: "run.updated" as const,
@@ -403,8 +422,10 @@ describe("IdleCompactionService", () => {
         occurredAt: at(),
         payload: run,
       });
+
       const dispatched: Array<string> = [];
       const streamDone = yield* Deferred.make<void>();
+
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           // A delegated completion on the earlier run lands after the later run completed.
@@ -414,6 +435,7 @@ describe("IdleCompactionService", () => {
           dispatch: (command) =>
             Effect.sync(() => {
               dispatched.push(command.commandId);
+
               return { sequence: 1, storedEvents: [] };
             }),
         }),
@@ -436,6 +458,7 @@ describe("IdleCompactionService", () => {
           }),
         }),
       );
+
       yield* Effect.gen(function* () {
         const service = yield* IdleCompactionService.make;
         yield* service.start();

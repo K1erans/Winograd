@@ -18,6 +18,7 @@ import * as ServerConfig from "../config.ts";
 import { MCP_APPROVAL_SUBJECT_PREFIX } from "../persistence/AuthPairingLinks.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
+import { Predicate } from "effect";
 
 const layerServerConfig = (
   overrides?: Partial<
@@ -28,6 +29,7 @@ const layerServerConfig = (
     ServerConfig.ServerConfig,
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
+
       return {
         ...config,
         ...overrides,
@@ -78,6 +80,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
       const formatted = issued.credential.match(/.{1,4}/g)!.join("-");
       const consumed = yield* bootstrapCredentials.consume(formatted.toLowerCase());
       const second = yield* bootstrapCredentials.issueOneTimeToken();
+
       const spaced = yield* bootstrapCredentials.consume(
         second.credential.match(/.{1,4}/g)!.join(" "),
       );
@@ -91,6 +94,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
     Effect.gen(function* () {
       const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
       const token = yield* bootstrapCredentials.issueOneTimeToken();
+
       const results = yield* Effect.all(
         Array.from({ length: 8 }, () =>
           Effect.result(
@@ -104,11 +108,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
         },
       );
 
-      const successes = results.filter((result) => result._tag === "Success");
-      const failures = results.filter((result) => result._tag === "Failure");
+      const successes = results.filter((result) => Predicate.isTagged(result, "Success"));
+      const failures = results.filter((result) => Predicate.isTagged(result, "Failure"));
 
       expect(successes).toHaveLength(1);
       expect(failures).toHaveLength(7);
+
       for (const failure of failures) {
         expect(failure.failure._tag).toBe("UnknownBootstrapCredentialError");
         expect(failure.failure.message).toContain("Unknown bootstrap credential");
@@ -119,24 +124,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
   it.effect("requires the bound proof key thumbprint when present", () =>
     Effect.gen(function* () {
       const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
+
       const token = yield* bootstrapCredentials.issueOneTimeToken({
         proofKeyThumbprint: "client-proof-key-thumbprint",
         scopes: ["orchestration:read"],
       });
 
       const missing = yield* Effect.flip(bootstrapCredentials.consume(token.credential));
+
       const wrong = yield* Effect.flip(
         bootstrapCredentials.consume(token.credential, {
           proofKeyThumbprint: "other-proof-key-thumbprint",
           requestedScopes: ["access:write"],
         }),
       );
+
       const forbiddenScope = yield* Effect.flip(
         bootstrapCredentials.consume(token.credential, {
           proofKeyThumbprint: "client-proof-key-thumbprint",
           requestedScopes: ["access:write"],
         }),
       );
+
       const consumed = yield* bootstrapCredentials.consume(token.credential, {
         proofKeyThumbprint: "client-proof-key-thumbprint",
         requestedScopes: ["orchestration:read"],
@@ -198,17 +207,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
 
       yield* TestClock.adjust(Duration.days(5));
       const now = 5 * 24 * 60 * 60 * 1000;
+
       const current = yield* bootstrapCredentials.consume(
         yield* currentDesktopBootstrapToken("desktop-secret", now).pipe(
           Effect.provide(NodeCrypto.layerMac),
         ),
       );
+
       expect(current.method).toBe("desktop-bootstrap");
 
       const staleToken = yield* currentDesktopBootstrapToken(
         "desktop-secret",
         now - 2 * window,
       ).pipe(Effect.provide(NodeCrypto.layerMac));
+
       const stale = yield* Effect.flip(bootstrapCredentials.consume(staleToken));
       expect(stale._tag).toBe("UnknownBootstrapCredentialError");
 
@@ -240,10 +252,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
       yield* grants.consume(approval.credential, {
         allowedSubject: `${MCP_APPROVAL_SUBJECT_PREFIX}auto`,
       });
+
       for (const input of [{}, { label: "Synthetic phone" }]) {
         const issued = yield* grants.issueOneTimeToken(input);
         const change = yield* Queue.take(changes);
         expect(change?.type).toBe("pairingLinkUpserted");
+
         if (change?.type !== "pairingLinkUpserted")
           throw new Error("Expected a pairing link update");
         expect(change.pairingLink.id).toBe(issued.id);

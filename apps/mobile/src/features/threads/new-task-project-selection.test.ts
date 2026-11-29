@@ -63,16 +63,20 @@ function makeScope(projects: ReadonlyArray<EnvironmentProject>): HomeProjectScop
 describe("getProjectScopeSelectionTarget", () => {
   it("chooses an open copy of a repository over an archived copy on the preferred machine", () => {
     const repo = { repositoryKey: "github.com/t3tools/t3code" };
+
     const archived = {
       ...makeProject("archived-copy", "mac", repo),
       archivedAt: "2026-07-02T00:00:00.000Z",
     };
+
     const open = makeProject("open-copy", "server", repo);
+
     const [scope] = buildHomeProjectScopes({
       projects: [archived, open],
       environmentId: null,
       projectGroupingMode: "repository",
     });
+
     if (!scope || scope.archived) throw new Error("Expected a pickable repository group");
 
     expect(
@@ -87,12 +91,14 @@ describe("getProjectScopeSelectionTarget", () => {
   it("prefers a connected copy of a project that spans environments", () => {
     const mac = makeProject("t3code", "mac");
     const server = makeProject("t3code", "server");
+
     const target = (connected: ReadonlyArray<string>, preferred: string | null = null) =>
       getProjectScopeSelectionTarget(
         makeScope([mac, server]),
         preferred === null ? null : EnvironmentId.make(preferred),
         new Set(connected.map((id) => EnvironmentId.make(id))),
       );
+
     expect(target(["server"])).toBe(server);
     expect(target(["server"], "mac")).toBe(server);
     expect(target(["mac", "server"], "server")).toBe(server);
@@ -107,15 +113,19 @@ describe("getProjectScopeSelectionTarget", () => {
       ...project.repositoryIdentity!,
       rootPath: "/work/workspace",
     });
+
     const base = makeProject("old-tool", "mac", {
       workspaceRoot: "/work/workspace/_archive/old-tool",
       repositoryKey: "github.com/owner/workspace",
     });
+
     const subfolder = { ...base, repositoryIdentity: identity(base) };
+
     const root = {
       ...makeProject("workspace", "mac", { workspaceRoot: "/work/workspace" }),
       repositoryIdentity: identity(base),
     };
+
     expect(
       getProjectScopeSelectionTarget(
         { ...makeScope([subfolder, root]), representative: root },
@@ -144,8 +154,10 @@ describe("newTaskFilteredProject", () => {
     const mac = makeProject("t3code", "mac");
     const server = makeProject("t3code", "server");
     const connected = new Set([mac.environmentId, server.environmentId]);
+
     const filtered = (last?: { readonly environmentId: string; readonly projectId: string }) =>
       newTaskFilteredProject(makeScope([mac, server]), null, connected, last);
+
     expect(filtered({ environmentId: "server", projectId: "t3code" })).toEqual({
       environmentId: "server",
       projectId: "t3code",
@@ -160,20 +172,24 @@ describe("newTaskFilteredProject", () => {
 describe("resolveEnvironmentProjectMatch", () => {
   it("follows the same repository onto the target machine", () => {
     const selected = makeProject("t3code", "mac", { repositoryKey: "github.com/t3tools/t3code" });
+
     const target = [
       makeProject("other", "server", { repositoryKey: "github.com/t3tools/other" }),
       makeProject("t3code-clone", "server", { repositoryKey: "github.com/t3tools/t3code" }),
     ];
+
     expect(resolveEnvironmentProjectMatch(target, selected)).toBe(target[1]);
     expect(isSameRepository(target[1]!, selected)).toBe(true);
   });
 
   it("falls back to workspace basename, then title, for unindexed projects", () => {
     const selected = makeProject("t3code", "mac", { workspaceRoot: "/Users/me/t3code" });
+
     const byBasename = [
       makeProject("other", "server"),
       makeProject("srv", "server", { workspaceRoot: "/home/me/t3code" }),
     ];
+
     expect(resolveEnvironmentProjectMatch(byBasename, selected)).toBe(byBasename[1]);
     expect(isSameRepository(byBasename[1]!, selected)).toBe(false);
 
@@ -181,6 +197,7 @@ describe("resolveEnvironmentProjectMatch", () => {
       makeProject("other", "server"),
       makeProject("srv", "server", { title: "t3code" }),
     ];
+
     expect(resolveEnvironmentProjectMatch(byTitle, selected)).toBe(byTitle[1]);
   });
 
@@ -189,10 +206,12 @@ describe("resolveEnvironmentProjectMatch", () => {
       title: "Winograd",
       workspaceRoot: "C:\\Users\\me\\t3code",
     });
+
     const mac = makeProject("mac", "mac", {
       title: "t3 (mac)",
       workspaceRoot: "/Users/me/t3code/",
     });
+
     const other = makeProject("other", "server");
 
     expect(resolveEnvironmentProjectMatch([other, mac], windows)).toBe(mac);
@@ -206,11 +225,13 @@ describe("resolveEnvironmentProjectMatch", () => {
       repositoryKey: "github.com/t3tools/t3code",
       workspaceRoot: "/Users/me/t3code",
     });
+
     const fork = makeProject("fork", "server", {
       repositoryKey: "github.com/someone/t3code",
       title: "t3code",
       workspaceRoot: "/home/me/t3code",
     });
+
     const unindexed = makeProject("unindexed", "server", { workspaceRoot: "/srv/t3code" });
     expect(resolveEnvironmentProjectMatch([fork, unindexed], selected)).toBe(unindexed);
     expect(resolveEnvironmentProjectMatch([fork], selected)).toBe(fork);
@@ -223,6 +244,7 @@ describe("workspaceFolderName", () => {
     for (const root of ["", "/", "\\", "C:", "C:\\", "c:/"]) {
       expect(workspaceFolderName(root)).toBeNull();
     }
+
     expect(workspaceFolderName("C:\\Users\\me\\t3code\\")).toBe("t3code");
     expect(workspaceFolderName("\\\\server\\share")).toBe("share");
     expect(workspaceFolderName("/home/me/t3code//")).toBe("t3code");
@@ -278,12 +300,14 @@ describe("resolveDraftProjectSelection", () => {
 
   it("starts a share draft in the last project when Use last project is on", () => {
     const scopes = [makeScope([projects[0]!]), makeScope([projects[1]!])];
+
     const shareDraft = {
       incomingShareId: "share",
       pickerClosed: false,
       useLastProject: undefined,
       lastProject: { environmentId: "environment", projectId: "t3code-2" },
     };
+
     expect(resolveDraftProjectSelection(null, projects, scopes, shareDraft)).toEqual({
       kind: "select",
       project: projects[1],

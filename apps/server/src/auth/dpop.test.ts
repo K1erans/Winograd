@@ -3,6 +3,7 @@ import * as PlatformError from "effect/PlatformError";
 
 import { SecretStorePersistError } from "./ServerSecretStore.ts";
 import { mapDpopReplayStoreError } from "./dpop.ts";
+import { Predicate } from "effect";
 
 const storeFailure = (tag: "AlreadyExists" | "PermissionDenied") =>
   new SecretStorePersistError({
@@ -21,7 +22,8 @@ describe("mapDpopReplayStoreError", () => {
     const error = mapDpopReplayStoreError(cause);
 
     expect(error._tag).toBe("ServerAuthInvalidCredentialError");
-    if (error._tag === "ServerAuthInvalidCredentialError") {
+
+    if (Predicate.isTagged(error, "ServerAuthInvalidCredentialError")) {
       expect(error.cause).toBe(cause);
       expect(error.dpopFailureReason).toBe("replay");
     }

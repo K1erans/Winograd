@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 
 import type { ReferenceInput, WorkflowStore } from "./WorkflowStore.ts";
+import { Predicate } from "effect";
 
 /** Keeps what the step whose code is running touches, against that step. */
 export class StepReferences extends Context.Service<
@@ -42,7 +43,7 @@ export const noteFor = (
 /** Keep that the running step touched `reference`. Outside a step it does nothing. */
 export const noteReference = (reference: ReferenceInput): Effect.Effect<void> =>
   Effect.flatMap(Effect.serviceOption(StepReferences), (current) =>
-    current._tag === "None" ? Effect.void : current.value.note(reference),
+    Predicate.isTagged(current, "None") ? Effect.void : current.value.note(reference),
   );
 
 /** Keep what `runId` is about, among what it touched too, so it opens as they do. */
@@ -67,13 +68,15 @@ export const issueReference = (
 ): ReferenceInput => ({
   kind: WorkflowReferenceKind.issue,
   key: JSON.stringify([ref.tracker, ref.host ?? "", ref.scope.toLowerCase(), ref.key]),
-  address: {
-    projectId: ref.projectId,
-    tracker: ref.tracker,
-    ...(ref.host === undefined ? {} : { host: ref.host }),
-    scope: ref.scope,
-    key: ref.key,
-  } satisfies Schema.Json,
+  address: (ref.host === undefined
+    ? { projectId: ref.projectId, tracker: ref.tracker, scope: ref.scope, key: ref.key }
+    : {
+        projectId: ref.projectId,
+        tracker: ref.tracker,
+        host: ref.host,
+        scope: ref.scope,
+        key: ref.key,
+      }) satisfies Schema.Json,
   title: seen?.title ?? "",
   url: seen?.url,
   state: seen?.state.category,

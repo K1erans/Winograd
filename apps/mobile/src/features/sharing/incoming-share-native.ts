@@ -1,12 +1,14 @@
 import type { SharePayload } from "expo-sharing";
+import { Predicate } from "effect";
 
 const IOS_APP_GROUP_UNAVAILABLE_ERROR_CODE = "ERR_FAILED_TO_RESOLVE_APP_GROUP_ID";
 
-function errorCode(error: unknown): string | null {
-  if (typeof error !== "object" || error === null || !("code" in error)) {
+function errorCode(cause: unknown): string | null {
+  if (!Predicate.isObjectOrArray(cause) || !("code" in cause)) {
     return null;
   }
-  return typeof error.code === "string" ? error.code : null;
+
+  return Predicate.isString(cause.code) ? cause.code : null;
 }
 
 /** Personal Teams cannot include expo-sharing's App Group. */
@@ -26,8 +28,10 @@ export function createIncomingSharePayloadReader(input: {
     } catch (error) {
       if (input.platform === "ios" && errorCode(error) === IOS_APP_GROUP_UNAVAILABLE_ERROR_CODE) {
         isUnavailable = true;
+
         return [];
       }
+
       throw error;
     }
   };

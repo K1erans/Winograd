@@ -10,6 +10,8 @@ import * as Schema from "effect/Schema";
 
 import { probeOpenCodeBinary } from "../versionProbe.ts";
 
+type ServiceEnsureEnv = NonNullable<NonNullable<Parameters<typeof Service.ensure>[0]>["env"]>;
+
 const decodeServiceConfig = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({ env: Schema.optional(Schema.Record(Schema.String, Schema.String)) }),
@@ -19,6 +21,7 @@ const decodeServiceConfig = Schema.decodeUnknownOption(
 function isRegisteredService(registeredUrl: string, serverUrl: string): boolean {
   const registered = URL.parse(registeredUrl);
   const configured = URL.parse(serverUrl);
+
   if (
     registered === null ||
     configured === null ||
@@ -27,6 +30,7 @@ function isRegisteredService(registeredUrl: string, serverUrl: string): boolean 
   ) {
     return false;
   }
+
   // A wildcard listener covers only its own address family's loopback; `localhost` could be either.
   return (
     registered.hostname === configured.hostname ||
@@ -46,24 +50,30 @@ export const replaceOutdatedService = Effect.fn("OpenCode2Service.replaceOutdate
     readonly environment: NodeJS.ProcessEnv;
   }) {
     const { generation, version } = yield* probeOpenCodeBinary(input.binaryPath, input.environment);
+
     if (generation !== "v2") return;
 
     const path = yield* Path.Path;
     const fileSystem = yield* FileSystem.FileSystem;
     const home = input.environment.HOME ?? (yield* HostProcess.HomeDirectory);
+
     const file = path.join(
       input.environment.XDG_STATE_HOME ?? path.join(home, ".local", "state"),
       "opencode",
       "service.json",
     );
+
     // `Service.incumbent` would send the local service's password to the configured URL, which may
     // be another machine. `discover` only contacts the address in the local registration.
     const service = yield* Service.discover({ file });
+
     if (service === undefined || !isRegisteredService(service.url, input.serverUrl)) return;
 
     // Configured variables below can change PATH, which a bare name would then resolve against.
     const executable = yield* resolveCommandPath(input.binaryPath, { env: input.environment });
+
     if (executable === null) return;
+
     // A scope of its own keeps the service alive when Winograd's systemd unit stops.
     const launch = yield* (yield* AgentScope).wrap({
       command: executable,
@@ -73,11 +83,13 @@ export const replaceOutdatedService = Effect.fn("OpenCode2Service.replaceOutdate
       shared: true,
       survivesRestart: true,
     });
+
     const command = yield* resolveSpawnCommand(launch.command, launch.args, {
       env: input.environment,
       extendEnv: true,
       bypassNpmShim: true,
     });
+
     // The service spawns without a shell; stopping it first would leave nothing running.
     if (command.shell) {
       return yield* Effect.logWarning("OpenCode service cannot be replaced through a shell shim");
@@ -92,14 +104,18 @@ export const replaceOutdatedService = Effect.fn("OpenCode2Service.replaceOutdate
         ),
       )
       .pipe(Effect.option, Effect.map(Option.flatMap(decodeServiceConfig)));
+
     // The CLI passes configured variables but never lets them move the registration file.
     const { XDG_STATE_HOME: _state, ...configured } = Option.getOrUndefined(config)?.env ?? {};
     const env: Record<string, string> = {};
+
     for (const [name, value] of Object.entries({ ...input.environment, ...configured })) {
       if (value !== undefined) env[name] = value;
     }
 
     if ((yield* Service.discover({ file, version })) !== undefined) return;
+
+    const spawnEnv: NodeJS.ProcessEnv = { ...env, ELECTRON_RUN_AS_NODE: undefined };
 
     // `ensure` with a version would kill every new service whose version never matches the probe,
     // and being interrupted between the stop and the start would leave no service running.
@@ -108,8 +124,8 @@ export const replaceOutdatedService = Effect.fn("OpenCode2Service.replaceOutdate
         Service.ensure({
           file,
           command: [command.command, ...command.args],
-          // T3 Desktop's backend sets this; undefined overrides the inherited value at spawn.
-          env: { ...env, ELECTRON_RUN_AS_NODE: undefined } as unknown as Record<string, string>,
+          // SAFETY: Node spawn unsets undefined env vars despite EnsureOptions requiring string values.
+          env: spawnEnv as ServiceEnsureEnv,
         }),
       ),
       Effect.uninterruptible,

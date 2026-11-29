@@ -34,7 +34,9 @@ export function useLocalDispatchState(input: {
     hasPendingUserInput: input.activePendingUserInput !== null,
     threadError: input.threadError,
   });
+
   const activeLocalDispatch = serverAcknowledgedLocalDispatch ? null : localDispatch;
+
   const beginLocalDispatch = (options?: {
     preparingWorktree?: boolean;
     submissionIntent?: ComposerSubmissionIntent;
@@ -42,13 +44,16 @@ export function useLocalDispatchState(input: {
     const preparingWorktree = Boolean(options?.preparingWorktree);
     setLocalDispatch((current) => {
       const active = serverAcknowledgedLocalDispatch ? null : current;
+
       if (active) {
         const submissionIntent = options?.submissionIntent ?? active.submissionIntent;
+
         return active.preparingWorktree === preparingWorktree &&
           active.submissionIntent === submissionIntent
           ? active
           : { ...active, preparingWorktree, submissionIntent };
       }
+
       return createLocalDispatchSnapshot(input.activeThread, {
         ...options,
         environmentId: input.environmentId,

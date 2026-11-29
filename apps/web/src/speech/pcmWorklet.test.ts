@@ -1,8 +1,10 @@
 import { expect, it, vi } from "vite-plus/test";
+import { Predicate } from "effect";
 
 it("meters microphone-only capture like transcription without emitting PCM", async () => {
   using globals = new DisposableStack();
-  const setGlobal = (name: string, value: unknown) => {
+
+  const setGlobal = <T>(name: string, value: T) => {
     const original = Object.getOwnPropertyDescriptor(globalThis, name);
     globals.defer(() => {
       if (original) Object.defineProperty(globalThis, name, original);
@@ -10,15 +12,18 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
     });
     Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   };
+
   class Worklet {
     readonly port = {
+      // SAFETY: a null literal only widens to the handler type pcmWorklet assigns.
       onmessage: null as ((event: { data: string }) => void) | null,
-      postMessage: vi.fn<(data: unknown) => void>(),
+      postMessage: vi.fn<(data: number | string | Float32Array, transfer?: Transferable[]) => void>(),
     };
     process(_inputs: Float32Array[][]): boolean {
       return true;
     }
   }
+
   let Processor!: new (options?: { processorOptions: { meterOnly: boolean } }) => Worklet;
   setGlobal("sampleRate", 48_000);
   setGlobal("AudioWorkletProcessor", Worklet);
@@ -30,14 +35,16 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
   const microphone = new Processor({ processorOptions: { meterOnly: true } });
   transcription.port.onmessage?.({ data: "start" });
   microphone.port.onmessage?.({ data: "start" });
+
   const feed = (samples: Float32Array) => {
     transcription.process([[samples]]);
     microphone.process([[samples]]);
   };
+
   const levels = (processor: Worklet) =>
     processor.port.postMessage.mock.calls
       .map(([data]) => data)
-      .filter((data) => typeof data === "number");
+      .filter((data) => Predicate.isNumber(data));
 
   feed(new Float32Array(2_399).fill(0.1));
   expect(levels(microphone)).toHaveLength(0);
@@ -56,7 +63,7 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
   expect(
     transcription.port.postMessage.mock.calls.some(([data]) => data instanceof Float32Array),
   ).toBe(true);
-  expect(microphone.port.postMessage.mock.calls.every(([data]) => typeof data === "number")).toBe(
+  expect(microphone.port.postMessage.mock.calls.every(([data]) => Predicate.isNumber(data))).toBe(
     true,
   );
   microphone.port.onmessage?.({ data: "stop" });

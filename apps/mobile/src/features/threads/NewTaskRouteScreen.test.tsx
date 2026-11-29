@@ -4,6 +4,7 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
 
@@ -59,21 +60,25 @@ vi.mock("react-native", () => ({
     </button>
   ),
 }));
+
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
+
 vi.mock("gt-react-native", () => ({
   msg: (text: string) => text,
   T: ({ children }: { children?: ReactNode }) => <>{children}</>,
   useGT: () => (text: string) => text,
   useMessages: () => (text: string) => text,
 }));
+
 vi.mock("@react-navigation/native", () => ({
   StackActions: { push: (name: string) => ({ type: "PUSH", name }) },
   useFocusEffect: (effect: () => () => void) => React.useEffect(effect, [effect]),
   useIsFocused: () => true,
   useNavigation: () => harness.navigation,
 }));
+
 vi.mock("../../components/ui/NavigationRow", () => ({
   NavigationRow: (props: { title: string; disabled?: boolean; onPress?: () => void }) => (
     <button aria-label={props.title} disabled={props.disabled === true} onClick={props.onPress}>
@@ -81,43 +86,62 @@ vi.mock("../../components/ui/NavigationRow", () => ({
     </button>
   ),
 }));
+
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
+
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
+
 vi.mock("../../components/ui/AppBar", () => ({ AppBar: () => null }));
+
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+
 vi.mock("../../components/ui/Button", () => ({ Button: () => null }));
+
 vi.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));
+
 vi.mock("../../components/ui/ScreenScrollView", () => ({
   ScreenScrollView: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));
+
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
+
 vi.mock("../../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }));
+
 vi.mock("../connection/environmentStatusText", () => ({ runtimeConnectionErrorText: () => null }));
+
 vi.mock("../../state/entities", () => ({
   useProjects: () => [regular, scratch],
   useServerConfigs: () => new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
 }));
+
 vi.mock("../../state/projects", () => ({ projectEnvironment: { openScratch: {} } }));
+
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.openScratch }));
+
 vi.mock("../../state/use-composer-drafts", () => ({ retargetSavedNewTaskDraft: vi.fn() }));
+
 vi.mock("../../state/use-remote-environment-registry", () => ({
   useRemoteConnectionStatus: () => ({
     connectedEnvironments: [{ environmentId, connectionState: "connected" }],
   }),
 }));
+
 vi.mock("../../state/workspace", () => ({
   useWorkspaceState: () => ({ state: { hasReadyEnvironment: true } }),
 }));
+
 vi.mock("../sharing/IncomingShareProvider", () => ({
   useIncomingShare: () => ({ getShare: () => null, releaseShareReservation: vi.fn() }),
 }));
+
 vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({
   useSelectWorkspaceDetail: () => harness.selectDetail,
 }));
+
 vi.mock("./new-task-flow-provider", () => ({
   useNewTaskFlow: () => ({
     projectScopes: [
@@ -139,6 +163,7 @@ vi.mock("./new-task-flow-provider", () => ({
 import { NewTaskRouteScreen } from "./NewTaskRouteScreen";
 
 it("keeps the project picked while No project was still opening", async () => {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const opening = Promise.withResolvers<unknown>();
   harness.openScratch.mockReturnValue(opening.promise);
@@ -146,18 +171,20 @@ it("keeps the project picked while No project was still opening", async () => {
   const container = document.createElement("div");
   const root = createRoot(container);
   using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  // SAFETY: the screen only reads `route.params`, which may be undefined.
   act(() => root.render(<NewTaskRouteScreen route={{ params: undefined } as never} />));
   const row = (label: string) => container.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
 
   act(() => row("No project").click());
   await act(async () => row("app").click());
-  await act(async () => opening.resolve({ _tag: "Success", value: scratch }));
+  await act(async () => opening.resolve(AsyncResult.success(scratch)));
 
   expect(harness.setProject.mock.calls).toEqual([[regular]]);
   expect(harness.navigation.goBack).toHaveBeenCalledTimes(1);
 });
 
 function renderWithSavedDraft() {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const opening = Promise.withResolvers<unknown>();
   const retargeting = Promise.withResolvers<boolean>();
@@ -171,8 +198,10 @@ function renderWithSavedDraft() {
 
   const container = document.createElement("div");
   const root = createRoot(container);
+  // SAFETY: the screen only reads `route.params`.
   const route = { params: { draftId: "existing-draft" } } as never;
   act(() => root.render(<NewTaskRouteScreen key="first" route={route} />));
+
   return {
     opening,
     retargeting,
@@ -200,7 +229,7 @@ it("keeps the picked project after backing out and reopening while No project is
   act(() => screen.root.render(<NewTaskRouteScreen key="second" route={screen.route} />));
   await act(async () => screen.row("app").click());
   await act(async () => {
-    screen.opening.resolve({ _tag: "Success", value: scratch });
+    screen.opening.resolve(AsyncResult.success(scratch));
     screen.retargeting.resolve(true);
   });
 
@@ -211,10 +240,12 @@ it("cancels the No project draft retarget when another project is picked", async
   using screen = renderWithSavedDraft();
 
   act(() => screen.row("No project").click());
-  await act(async () => screen.opening.resolve({ _tag: "Success", value: scratch }));
+  await act(async () => screen.opening.resolve(AsyncResult.success(scratch)));
+
   const scratchSignal = vi
     .mocked(retargetSavedNewTaskDraft)
     .mock.calls.find(([, target]) => target.projectId === scratch.id)?.[2];
+
   expect(scratchSignal?.aborted).toBe(false);
   await act(async () => screen.row("app").click());
   expect(scratchSignal?.aborted).toBe(true);

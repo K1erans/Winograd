@@ -11,6 +11,7 @@ import { ContextChipPopover } from "../contextChipParts";
 import { Button } from "../ui/button";
 import { PopoverClose } from "../ui/popover";
 import { ModelMentionChip } from "./ModelMentionChip";
+import { Predicate } from "effect";
 
 function SkillInlineText(props: {
   text: string;
@@ -19,6 +20,7 @@ function SkillInlineText(props: {
   environmentId: EnvironmentId | null;
 }) {
   const chips: Array<{ start: number; end: number; node: ReactNode }> = [];
+
   for (const { start, end, skill, rawText } of matchInlineSkills(props.text, props.skills)) {
     chips.push({
       start,
@@ -34,6 +36,7 @@ function SkillInlineText(props: {
       ),
     });
   }
+
   for (const mention of collectComposerModelMentions(props.text)) {
     chips.push({
       start: mention.start,
@@ -49,23 +52,29 @@ function SkillInlineText(props: {
       ),
     });
   }
+
   if (chips.length === 0) {
     return <>{props.text}</>;
   }
 
   const nodes: ReactNode[] = [];
   let cursor = 0;
+
   for (const chip of chips.toSorted((left, right) => left.start - right.start)) {
     if (chip.start < cursor) continue;
+
     if (chip.start > cursor) {
       nodes.push(props.text.slice(cursor, chip.start));
     }
+
     nodes.push(chip.node);
     cursor = chip.end;
   }
+
   if (cursor < props.text.length) {
     nodes.push(props.text.slice(cursor));
   }
+
   return <>{nodes}</>;
 }
 
@@ -76,7 +85,7 @@ export function renderSkillInlineMarkdownChildren(
   environmentId: EnvironmentId | null,
 ): ReactNode {
   return Children.map(children, (child) => {
-    if (typeof child === "string") {
+    if (Predicate.isString(child)) {
       return (
         <SkillInlineText
           text={child}
@@ -86,17 +95,22 @@ export function renderSkillInlineMarkdownChildren(
         />
       );
     }
+
     if (!isValidElement<{ children?: ReactNode; node?: { tagName?: string } }>(child)) {
       return child;
     }
+
     // Custom markdown components replace intrinsic types; check their hast tags.
-    const markdownTagName = typeof child.type === "string" ? child.type : child.props.node?.tagName;
+    const markdownTagName = Predicate.isString(child.type) ? child.type : child.props.node?.tagName;
+
     if (markdownTagName === "code" || markdownTagName === "a") {
       return child;
     }
+
     if (!("children" in child.props)) {
       return child;
     }
+
     return cloneElement(
       child,
       undefined,
@@ -116,6 +130,7 @@ export function skillInstructionsOpener(
   skill: Pick<ServerProviderSkill, "path"> | undefined,
 ) {
   if (!threadRef || !skill?.path) return undefined;
+
   return () => useRightPanelStore.getState().openFile(threadRef, skill.path);
 }
 
@@ -126,6 +141,7 @@ export function SkillChipPopover(props: {
   onViewInstructions: (() => void) | undefined;
 }) {
   const gt = useGT();
+
   return (
     <ContextChipPopover
       kind="skill"

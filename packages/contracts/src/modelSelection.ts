@@ -5,6 +5,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderOptionSelections } from "./model.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
+import { Predicate } from "effect";
 
 const ModelSelectionWire = Schema.Struct({
   instanceId: ProviderInstanceId,
@@ -27,25 +28,26 @@ export const ModelSelection = ModelSelectionSource.pipe(
         const instanceIdSource =
           raw.instanceId !== undefined
             ? raw.instanceId
-            : typeof raw.provider === "string"
+            : Predicate.isString(raw.provider)
               ? raw.provider
               : undefined;
-        const base: Record<string, unknown> = {
-          instanceId: instanceIdSource,
-          model: raw.model,
-        };
-        if (raw.options !== undefined && raw.options !== null) base.options = raw.options;
-        return Effect.succeed(base as typeof ModelSelectionWire.Encoded);
+
+        const normalized =
+          raw.options !== undefined && raw.options !== null
+            ? { instanceId: instanceIdSource, model: raw.model, options: raw.options }
+            : { instanceId: instanceIdSource, model: raw.model };
+
+        // SAFETY: ModelSelectionWire decodes and validates the normalized fields immediately after.
+        return Effect.succeed(normalized as typeof ModelSelectionWire.Encoded);
       },
-      encode: (value) => {
-        const base: Record<string, unknown> = {
-          instanceId: value.instanceId,
-          model: value.model,
-        };
-        if (value.options !== undefined) base.options = value.options;
-        return Effect.succeed(base as typeof ModelSelectionSource.Encoded);
-      },
+      encode: (value) =>
+        Effect.succeed(
+          value.options !== undefined
+            ? { instanceId: value.instanceId, model: value.model, options: value.options }
+            : { instanceId: value.instanceId, model: value.model },
+        ),
     }),
   ),
 );
+
 export type ModelSelection = typeof ModelSelection.Type;

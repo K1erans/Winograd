@@ -30,14 +30,18 @@ export function ManagedRuntimeModeNotice(props: {
   const draftSettings = useComposerDraftSettings(props.threadKey);
   const runtimeMode = draftSettings.runtimeMode ?? props.threadRuntimeMode;
   const denial = managedRuntimeModeDenial(props.policy, runtimeMode, messages);
+
   if (denial === undefined) return null;
   const choices = runtimeModeChoicesForSupportedModes(props.supportedRuntimeModes);
+
   const target = clampManagedRuntimeMode(
     props.policy,
     runtimeMode,
     choices.map((choice) => choice.mode),
   );
+
   const targetLabel = choices.find((choice) => choice.mode === target)?.label;
+
   return (
     <View className="gap-2 px-4 pb-3">
       <AppText textRole="footnote" className="text-foreground-muted">

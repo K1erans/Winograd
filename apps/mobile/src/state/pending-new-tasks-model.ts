@@ -62,6 +62,7 @@ export function pendingDraftBranchNeedsRefs(
   defaults: PendingDraftProjectDefaults,
 ): boolean {
   const selection = defaults.canChooseWorkspace ? draft.workspaceSelection : undefined;
+
   return selection === undefined ? defaults.defaultMode === "worktree" : selection.branch === null;
 }
 
@@ -97,6 +98,7 @@ export function isQueuedCreationSending(
   gate: ThreadOutboxSendGate,
 ): boolean {
   const environmentId = message.environmentId;
+
   return (
     isQueuedThreadCreationSendable(message) &&
     gate.retryingMessageIds[message.messageId] !== true &&
@@ -120,11 +122,13 @@ export function buildPendingNewTasks(
   resolve: MessageResolver = m,
 ): ReadonlyArray<PendingNewTask> {
   const tasks: PendingNewTask[] = [];
+
   for (const message of input.queuedMessages) {
     // Listing a creation already being sent would flash an "Unsent" row.
     if (!message.creation || isQueuedCreationSending(message, input.sendGate)) {
       continue;
     }
+
     tasks.push({
       kind: "pending",
       key: `pending-task:${message.messageId}`,
@@ -139,10 +143,12 @@ export function buildPendingNewTasks(
       creation: message.creation,
     });
   }
+
   for (const [draftKey, draft] of Object.entries(input.drafts)) {
     if (!isNewTaskDraftKey(draftKey) || !draft.project || !composerDraftHasUserContent(draft)) {
       continue;
     }
+
     tasks.push({
       kind: "draft",
       key: `draft-task:${draftKey}`,
@@ -156,11 +162,14 @@ export function buildPendingNewTasks(
       draft,
     });
   }
+
   tasks.sort((left, right) => {
     if (left.kind !== right.kind) {
       return left.kind === "draft" ? -1 : 1;
     }
+
     return right.createdAt.localeCompare(left.createdAt) || left.key.localeCompare(right.key);
   });
+
   return tasks;
 }

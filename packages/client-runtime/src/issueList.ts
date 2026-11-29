@@ -43,6 +43,7 @@ export function holdIssuePages(
   pages: ReadonlyMap<EnvironmentId, HeldIssuePage>,
 ): ReadonlyMap<EnvironmentId, HeldIssuePage> {
   const next = new Map<EnvironmentId, HeldIssuePage>();
+
   for (const [environmentId, answer] of answers) {
     const previous = pages.get(environmentId);
     next.set(
@@ -59,6 +60,7 @@ export function holdIssuePages(
           },
     );
   }
+
   return next;
 }
 
@@ -79,7 +81,9 @@ export function continueIssuePage(
 ): HeldIssuePage {
   if ("failure" in next) return { ...page, moreFailure: next.failure };
   const moreErrors = page.moreErrors.filter((more) => !more.asked.some((key) => key in asked));
+
   if (next.errors.length > 0) moreErrors.push({ asked: Object.keys(asked), errors: next.errors });
+
   return {
     answer: page.answer,
     entries: mergeIssueListPage(page.entries, next.entries),
@@ -97,6 +101,7 @@ export function continueIssuePage(
 export function issueOrder(sort: IssueListSort) {
   const date = (issue: IssueListEntry) =>
     Date.parse(sort === "created" ? issue.createdAt : issue.updatedAt);
+
   return (left: IssueListEntry, right: IssueListEntry) => date(right) - date(left);
 }
 
@@ -115,21 +120,29 @@ export function groupIssues(
       more: EnvironmentId[];
     }
   >();
+
   const listed = new Set<string>();
   const needle = query.toLowerCase();
+
   for (const [environmentId, page] of held) {
     for (const tracker of page.answer.trackers) {
       const key = issueTrackerKey(tracker);
+
       if (!byTracker.has(key)) byTracker.set(key, { tracker, rows: [], errors: [], more: [] });
       const group = byTracker.get(key)!;
+
       if (!group.tracker.configured && tracker.configured) group.tracker = tracker;
+
       if (Object.keys(page.nextCursors).some((c) => c.startsWith(`${tracker.host} `)))
         group.more.push(environmentId);
     }
+
     for (const entry of page.entries) {
       const key = issueTrackerKey(entry);
       const group = byTracker.get(key);
+
       if (!group) continue;
+
       // A tracker that cannot search is narrowed here instead.
       if (
         needle.length > 0 &&
@@ -138,26 +151,35 @@ export function groupIssues(
         !entry.displayKey.toLowerCase().includes(needle)
       )
         continue;
+
       // Environments holding the same repository answer the same issue; the first one keeps it.
       if (listed.has(entry.url)) continue;
       listed.add(entry.url);
       group.rows.push({ ...entry, environmentId });
     }
+
     for (const error of page.errors) {
       const project = projects.find(
         (p) => p.environmentId === environmentId && p.id === error.projectId,
       );
+
+      // SAFETY: the server writes repository identity providers with SourceControlProviderKind spellings.
       const kind = project?.repositoryIdentity?.provider as SourceControlProviderKind | undefined;
+
       const host = kind
         ? sourceControlClients.changeRequestHost(project?.repositoryIdentity, kind)
         : null;
+
       const group =
         (host ? byTracker.get(`${kind} ${host.toLowerCase()}`) : undefined) ??
         [...byTracker.values()][0];
+
       group?.errors.push({ ...error, environmentId });
     }
   }
+
   for (const group of byTracker.values()) group.rows.sort(issueOrder(sort));
+
   return [...byTracker.values()].sort((a, b) =>
     issueTrackerKey(a.tracker).localeCompare(issueTrackerKey(b.tracker)),
   );
@@ -170,19 +192,24 @@ export function issueFilterScopes(
 ) {
   const scopes: Array<{ readonly environmentId: EnvironmentId; readonly input: IssueScopeRef }> =
     [];
+
   // A repository's scope is the same scope on every server. A bound tracker's scope is not: two
   // accounts, or two servers, may both have an ENG team, so those are deduplicated per server only.
   const fromRepository = new Set<IssueScopeRef>();
+
   for (const [environmentId, page] of held) {
     for (const project of projects) {
       if (project.environmentId !== environmentId) continue;
+
       for (const { tracker: kind, host, scope } of sourceControlClients.issueBindings(
         project.repositoryIdentity,
       )) {
         const tracker = page.answer.trackers.find(
           (t) => String(t.tracker) === kind && t.host.toLowerCase() === host.toLowerCase(),
         );
+
         if (!tracker?.configured || tracker.capabilities === null) continue;
+
         if (
           scopes.some(
             (s) => s.input.scope.toLowerCase() === scope.toLowerCase() && s.input.host === host,
@@ -194,6 +221,7 @@ export function issueFilterScopes(
         scopes.push({ environmentId, input });
       }
     }
+
     // A tracker bound in settings (a Linear team) is no repository's; the answer names its scope,
     // matched or not. Older servers do not, so their rows stand in.
     const covered: ReadonlyArray<IssueScopeRef> =
@@ -204,13 +232,18 @@ export function issueFilterScopes(
         host,
         scope,
       }));
+
     for (const input of covered) {
       const host = input.host?.toLowerCase();
+
       const tracker = page.answer.trackers.find(
         (t) => t.tracker === input.tracker && t.host.toLowerCase() === host,
       );
+
       if (!tracker?.configured) continue;
+
       if (!tracker.capabilities?.labels && !tracker.capabilities?.assignees) continue;
+
       // An answer names each scope once per account; rows standing in for one repeat.
       if (
         scopes.some(
@@ -225,5 +258,6 @@ export function issueFilterScopes(
       scopes.push({ environmentId, input });
     }
   }
+
   return scopes;
 }

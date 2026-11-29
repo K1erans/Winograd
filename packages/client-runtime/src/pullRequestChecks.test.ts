@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { resolvePullRequestDetailChecks } from "./pullRequestChecks.ts";
 
+// SAFETY: check resolution reads only the title, state and checks set here.
 const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =>
   ({ title: "Cache the title", state: "open", checks: [], ...overrides }) as PullRequestDetail;
 
@@ -14,6 +15,7 @@ describe("resolvePullRequestDetailChecks", () => {
       url: null,
       description: null,
     });
+
     const original = detail({ checks: [pending("build"), pending("test")] });
     const checks = [pending("build"), { ...pending("test"), status: "success" as const }];
     expect(resolvePullRequestDetailChecks(original, { state: "closed", checks }, true)).toEqual({
@@ -35,13 +37,16 @@ describe("resolvePullRequestDetailChecks", () => {
       url: null,
       description: null,
     };
+
     const cached = detail({ observedAt: 1_000, checks: [pending], workflowApprovalsRequired: 1 });
+
     const checks = {
       state: "open" as const,
       checks: [{ ...pending, status: "success" as const }],
       observedAt: 2_000,
       workflowApprovalsRequired: 0,
     };
+
     const resolved = resolvePullRequestDetailChecks(cached, checks, false);
     expect(resolved?.checks).toEqual(checks.checks);
     expect(resolved?.workflowApprovalsRequired).toBe(0);

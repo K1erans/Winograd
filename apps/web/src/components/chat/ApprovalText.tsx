@@ -26,6 +26,7 @@ export function ApprovalText({
   const [endClipped, setEndClipped] = useState(false);
   const { parts, tail, hiddenLength } = approvalTextParts(text);
   const cut = hiddenLength > 0;
+
   return (
     <>
       <ApprovalTextBox
@@ -83,11 +84,14 @@ function ApprovalTextBox({
 }) {
   const watch = (box: HTMLElement | null) => {
     if (!box) return;
+
     if (fromEnd) box.scrollTop = box.scrollHeight;
     const measure = () => onClipped(box.scrollHeight > box.clientHeight + 1);
     measure();
+
     return observeResize(box, measure);
   };
+
   return (
     <code
       ref={watch}

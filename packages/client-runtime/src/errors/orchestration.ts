@@ -3,14 +3,14 @@ import * as Schema from "effect/Schema";
 
 const isOrchestrationDispatchCommandError = Schema.is(OrchestrationDispatchCommandError);
 
-export function wasBootstrapThreadDeleted(error: unknown): boolean {
+export function wasBootstrapThreadDeleted(cause: unknown): boolean {
   return (
-    isOrchestrationDispatchCommandError(error) && error.bootstrapThreadDisposition === "deleted"
+    isOrchestrationDispatchCommandError(cause) && cause.bootstrapThreadDisposition === "deleted"
   );
 }
 
-export function wasBootstrapThreadNotCreated(error: unknown): boolean {
+export function wasBootstrapThreadNotCreated(cause: unknown): boolean {
   return (
-    isOrchestrationDispatchCommandError(error) && error.bootstrapThreadDisposition === "not-created"
+    isOrchestrationDispatchCommandError(cause) && cause.bootstrapThreadDisposition === "not-created"
   );
 }

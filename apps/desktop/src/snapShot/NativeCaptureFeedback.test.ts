@@ -4,7 +4,9 @@ import * as NodeStream from "node:stream";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 const spawn = vi.hoisted(() => vi.fn());
+
 vi.mock("node:child_process", () => ({ spawn }));
+
 import { startNativeCaptureFeedback } from "./NativeCaptureFeedback.ts";
 
 const options = {
@@ -13,12 +15,15 @@ const options = {
   flash: true,
   animate: true,
 };
+
 let child: NodeEvents.EventEmitter & {
   stdin: NodeStream.PassThrough;
   stdout: NodeStream.PassThrough;
   kill: ReturnType<typeof vi.fn>;
 };
+
 let commands: string[];
+
 beforeEach(() => {
   vi.useFakeTimers();
   commands = [];
@@ -30,11 +35,18 @@ beforeEach(() => {
   child.stdin.on("data", (value: Buffer) => commands.push(value.toString()));
   spawn.mockReturnValue(child);
 });
+
 afterEach(() => {
   child.emit("close");
   vi.useRealTimers();
 });
-function event(value: unknown) {
+
+type FeedbackEvent =
+  | { readonly event: "ready"; readonly animate: boolean }
+  | { readonly event: "landed" }
+  | { readonly event: "done" };
+
+function event(value: FeedbackEvent) {
   child.stdout.write(`${JSON.stringify(value)}\n`);
 }
 
@@ -52,9 +64,11 @@ it("waits for compositor readiness and landing, then waits for cleanup on acknow
   const frame = { x: 0.1, y: 0.7, width: 0.2, height: 0.1 };
   const flight = feedback.animateTo('My "Draft"', frame);
   let completed = false;
+
   const complete = feedback.complete().then(() => {
     completed = true;
   });
+
   expect(commands.map((line) => JSON.parse(line))).toEqual([
     { command: "animate", title: 'My "Draft"', frame },
   ]);

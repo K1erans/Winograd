@@ -13,9 +13,9 @@ import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   applyGrokAcpModelSelection,
+  createGrokAcpRuntime,
   currentGrokModelIdFromSessionSetup,
   currentGrokReasoningEffortFromSessionSetup,
-  makeGrokAcpRuntime,
   resolveGrokAcpBaseModelId,
 } from "./acpSupport.ts";
 
@@ -23,7 +23,7 @@ const GROK_TIMEOUT_MS = 180_000;
 
 const isTextGenerationError = Schema.is(TextGenerationError);
 
-export const makeGrokTextGeneration = Effect.fn("makeGrokTextGeneration")(function* (
+export const createGrokTextGeneration = Effect.fn("createGrokTextGeneration")(function* (
   grokSettings: GrokSettings,
   environment: NodeJS.ProcessEnv = process.env,
 ) {
@@ -35,7 +35,8 @@ export const makeGrokTextGeneration = Effect.fn("makeGrokTextGeneration")(functi
       const { operation, cwd, prompt, modelSelection } = request;
 
       const outputRef = yield* Ref.make("");
-      const runtime = yield* makeGrokAcpRuntime({
+
+      const runtime = yield* createGrokAcpRuntime({
         grokSettings,
         environment,
         cwd,
@@ -53,23 +54,29 @@ export const makeGrokTextGeneration = Effect.fn("makeGrokTextGeneration")(functi
 
       yield* runtime.handleSessionUpdate((notification) => {
         const update = notification.update;
+
         if (update.sessionUpdate !== "agent_message_chunk") {
           return Effect.void;
         }
+
         const content = update.content;
+
         if (content.type !== "text") {
           return Effect.void;
         }
+
         return Ref.update(outputRef, (current) => current + content.text);
       });
 
       const promptResult = yield* Effect.gen(function* () {
         const resolvedModel = resolveGrokAcpBaseModelId(modelSelection.model);
         const started = yield* runtime.start();
+
         const requestedReasoningEffort = getModelSelectionStringOptionValue(
           modelSelection,
           "reasoningEffort",
         );
+
         yield* applyGrokAcpModelSelection({
           runtime,
           currentModelId: currentGrokModelIdFromSessionSetup(started.sessionSetupResult),
@@ -85,6 +92,7 @@ export const makeGrokTextGeneration = Effect.fn("makeGrokTextGeneration")(functi
               cause,
             }),
         });
+
         return yield* runtime.prompt({
           prompt: [{ type: "text", text: prompt }],
         });
@@ -111,6 +119,7 @@ export const makeGrokTextGeneration = Effect.fn("makeGrokTextGeneration")(functi
       );
 
       const trimmed = (yield* Ref.get(outputRef)).trim();
+
       if (!trimmed) {
         return yield* new TextGenerationError({
           operation,
@@ -125,6 +134,7 @@ export const makeGrokTextGeneration = Effect.fn("makeGrokTextGeneration")(functi
     },
     (effect, request) => {
       const { operation } = request;
+
       return effect.pipe(
         Effect.mapError((cause) =>
           isTextGenerationError(cause)

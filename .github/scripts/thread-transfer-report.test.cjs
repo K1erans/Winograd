@@ -18,6 +18,7 @@ function result(overrides = {}) {
     measuredTurnWebSocketDecodedBytes: 1_150_000,
     measuredTurnWebSocketMessages: 15,
   };
+
   const ceiling = {
     totalWireBytes: 2_900_000,
     threadSnapshotWireBytes: 2_600_000,
@@ -25,6 +26,7 @@ function result(overrides = {}) {
     measuredTurnWebSocketDecodedBytes: 1_550_000,
     measuredTurnWebSocketMessages: 20,
   };
+
   return {
     schemaVersion: 1,
     scenario: {
@@ -59,6 +61,7 @@ function scenarios(overrides = {}) {
       ceiling: 1,
     },
   ];
+
   return {
     schemaVersion: 1,
     providers: { codex: [{ ...rows[0], ...overrides }, rows[1]], claudeAgent: rows },
@@ -77,9 +80,11 @@ test("validates the fixed artifact schema", () => {
   );
 
   assert.equal(validateScenarios(scenarios()).schemaVersion, 1);
+
   for (const phase of ["@everyone", "[link](https://example.com)", "a | b", "<img>", ""]) {
     assert.throws(() => validateScenarios(scenarios({ phase })), /short plain label/);
   }
+
   assert.throws(() => validateScenarios(scenarios({ note: "extra" })), /unexpected fields/);
   assert.throws(() => validateScenarios(scenarios({ ceiling: null })), /non-negative safe integer/);
   assert.throws(
@@ -91,6 +96,7 @@ test("validates the fixed artifact schema", () => {
 
 test("lists scenario rows that changed or failed above the collapsed table", () => {
   const run = { sha: "abcdef1234", url: "https://example.com/run", conclusion: "success" };
+
   const render = (currentScenarios, baselineScenarios) =>
     renderComment({
       current: result(),
@@ -100,6 +106,7 @@ test("lists scenario rows that changed or failed above the collapsed table", () 
       currentRun: run,
       baselineRun: { ...run, matchesBase: true },
     });
+
   const open = (body) => body.slice(0, body.indexOf("<details>"));
 
   const unchanged = render(scenarios(), scenarios());
@@ -134,11 +141,13 @@ test("lists scenario rows that changed or failed above the collapsed table", () 
 test("resolves a fallback PR with a redacted head repo and exact main baseline", async () => {
   const outputs = {};
   const listWorkflowRunArtifacts = () => {};
+
   // The exact base run sits far past the newest page of main CI runs.
   const mainRuns = Array.from({ length: 1_000 }, (_, index) => ({
     id: 1_000 - index,
     head_sha: index === 900 ? "base-sha" : `main-sha-${index}`,
   }));
+
   const listWorkflowRuns = async ({ head_sha, per_page }) => ({
     data: {
       workflow_runs: mainRuns
@@ -146,7 +155,9 @@ test("resolves a fallback PR with a redacted head repo and exact main baseline",
         .slice(0, per_page),
     },
   });
+
   const listPullRequestsAssociatedWithCommit = () => {};
+
   const github = {
     paginate: async (method, input) => {
       if (method === listPullRequestsAssociatedWithCommit) {
@@ -158,6 +169,7 @@ test("resolves a fallback PR with a redacted head repo and exact main baseline",
           },
         ];
       }
+
       if (method === listWorkflowRunArtifacts) {
         return [
           {
@@ -167,6 +179,7 @@ test("resolves a fallback PR with a redacted head repo and exact main baseline",
           },
         ];
       }
+
       throw new Error("unexpected pagination call");
     },
     rest: {
@@ -182,6 +195,7 @@ test("resolves a fallback PR with a redacted head repo and exact main baseline",
       repos: { listPullRequestsAssociatedWithCommit },
     },
   };
+
   await resolve({
     github,
     context: {
@@ -222,6 +236,7 @@ test("does not guess when a fallback commit belongs to multiple PRs", async () =
     github: {
       paginate: async (method) => {
         assert.equal(method, listPullRequestsAssociatedWithCommit);
+
         return [5350, 5351].map((number) => ({
           number,
           state: "open",
@@ -276,10 +291,12 @@ test("skips a missing PR commit but preserves other lookup failures", async () =
     [403, "API rate limit exceeded", false],
   ]) {
     const outputs = {};
+
     const error = Object.assign(new Error(message), {
       status,
       response: { data: { message } },
     });
+
     const run = resolve({
       github: {
         paginate: async () => {
@@ -300,6 +317,7 @@ test("skips a missing PR commit but preserves other lookup failures", async () =
         },
       },
     });
+
     if (shouldSkip) {
       await run;
       assert.equal(outputs.publish, "false");
@@ -313,10 +331,12 @@ test("skips a missing PR commit but preserves other lookup failures", async () =
 test("does not report a passing run that skipped the server tests", async () => {
   const outputs = {};
   const listWorkflowRunArtifacts = () => {};
+
   await resolve({
     github: {
       paginate: async (method) => {
         assert.equal(method, listWorkflowRunArtifacts);
+
         return [];
       },
       rest: {
@@ -355,10 +375,12 @@ test("does not report a passing run that skipped the server tests", async () => 
 test("does not publish a stale result after the PR head advances", async () => {
   let listedComments = false;
   const info = [];
+
   const published = await upsertCommentForCurrentHead(
     {
       paginate: async () => {
         listedComments = true;
+
         return [];
       },
       rest: {
@@ -391,6 +413,7 @@ test("does not publish a stale result after the PR head advances", async () => {
 test("preserves a successful result when a same-SHA rerun has no artifact", async () => {
   let updatedComment = false;
   const sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
   const published = await upsertCommentForCurrentHead(
     {
       paginate: async () => [

@@ -1,6 +1,7 @@
 export function normalizeSecureRelayUrl(value: string): string | null {
   try {
     const url = new URL(value.trim());
+
     if (
       url.protocol !== "https:" ||
       url.username.length > 0 ||
@@ -11,6 +12,7 @@ export function normalizeSecureRelayUrl(value: string): string | null {
     ) {
       return null;
     }
+
     return url.origin;
   } catch {
     return null;

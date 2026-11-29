@@ -26,16 +26,20 @@ import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { GUEST_PENDING_BUBBLE_CLASS_NAME, GuestMessageName } from "./guestMessageStyle";
+import { Predicate } from "effect";
 
 const NO_GUEST_SHARE_ATOM = Atom.make<ThreadGuestShare | null>(null);
 
 function guestShareAtom(ref: ScopedThreadRef) {
   let previous: ThreadGuestShare | null = null;
+
   return Atom.make((get) => {
     const next =
       get(environmentThreadDetails.threadAtom(ref))?.projection.thread.guestShare ?? null;
+
     // The thread record is replaced on unrelated updates; only share changes matter here.
     if (JSON.stringify(next) !== JSON.stringify(previous)) previous = next;
+
     return previous;
   });
 }
@@ -45,11 +49,12 @@ export function useThreadGuestShare(threadRef: ScopedThreadRef | null): ThreadGu
     () => (threadRef === null ? NO_GUEST_SHARE_ATOM : guestShareAtom(threadRef)),
     [threadRef],
   );
+
   return useAtomValue(shareAtom);
 }
 
 function alertOnFailure(failureTitle: string, result: AtomCommandResult<unknown, unknown>) {
-  if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+  if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
     const error = squashAtomCommandFailure(result);
     Dialog.alert(failureTitle, errorDisplayMessage(error, m) ?? m(msg("Try again.")));
   }
@@ -77,15 +82,19 @@ export function ThreadGuestShareBar(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms a timer that flips the share label when the guest link expires
   useEffect(() => {
     if (expiresAt === undefined) return;
+
     const timer = setTimeout(
       () => setExpiredAt(expiresAt),
       Math.max(0, Date.parse(expiresAt) - Date.now()),
     );
+
     return () => clearTimeout(timer);
   }, [expiresAt]);
+
   if (threadRef === null || !share) return null;
 
   const disabled = busy || !props.canOperateThread;
+
   const stopSharing = () =>
     Dialog.confirm({
       title: gt("Stop sharing?"),
@@ -135,16 +144,19 @@ export function ThreadGuestPendingMessage(props: {
   const { threadRef, guestName, message } = props;
   const gt = useGT();
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+
   const resolveGuestMessage = useAtomCommand(
     threadEnvironment.resolveGuestMessage,
     "resolve guest message",
   );
+
   // One request at a time: a second tap while the first is in flight would double-send.
   const [busy, setBusy] = useState(false);
 
   const resolve = async (decision: "send" | "dismiss") => {
     if (busy) return;
     setBusy(true);
+
     const result = await resolveGuestMessage({
       environmentId: threadRef.environmentId,
       input: {
@@ -154,6 +166,7 @@ export function ThreadGuestPendingMessage(props: {
         creationSource: "mobile",
       },
     });
+
     setBusy(false);
     alertOnFailure(
       decision === "send"

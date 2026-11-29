@@ -31,19 +31,23 @@ const pageSource = Effect.fn("HtmlToolkit.pageSource")(function* (input: {
   if (input.html !== undefined && input.path === undefined) {
     return { html: input.html } satisfies HtmlRender.HtmlRenderSource;
   }
+
   if (input.path === undefined || input.html !== undefined) {
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message: "Pass exactly one of html or path.",
     });
   }
+
   const { limits } = yield* loadCaller();
+
   if (limits.runtimeMode !== "full-access") {
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
       message: "Pass html instead of path: only full-access threads may pass a path.",
     });
   }
+
   return { path: input.path } satisfies HtmlRender.HtmlRenderSource;
 });
 
@@ -53,9 +57,11 @@ const handlers = {
     Effect.gen(function* () {
       const htmlRender = yield* HtmlRender.HtmlRender;
       const source = yield* pageSource(input);
+
       const { png, ...preview } = yield* htmlRender
         .preview({ ...source, width: input.width, appearance: input.appearance })
         .pipe(Effect.mapError(toFailure));
+
       return {
         ...preview,
         screenshot: {
@@ -73,9 +79,11 @@ const handlers = {
       const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "html_render");
       const htmlRender = yield* HtmlRender.HtmlRender;
       const source = yield* pageSource(input);
+
       const reference = yield* htmlRender
         .publish({ ...source, threadId: thread.threadId, title: input.title, height: input.height })
         .pipe(Effect.mapError(toFailure));
+
       return {
         htmlRender: reference,
         message:

@@ -6,10 +6,13 @@ import { normalizeThreadPullRequestKey } from "./threadPullRequests.ts";
 
 const parse = (url: string) => {
   const parsed = sourceControlClients.parseChangeRequestUrl(url);
+
   if (parsed === null) return null;
   const { repositoryUrl: _repositoryUrl, ...link } = parsed.link;
+
   return link;
 };
+
 const kindOf = (url: string) => sourceControlClients.parseChangeRequestUrl(url)?.definition.kind;
 
 describe("sourceControlClients.parseChangeRequestUrl", () => {
@@ -31,6 +34,7 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
       });
       expect(kindOf(url), path).toBe("gitcafe");
     }
+
     expect(parse("https://staging.git.cafe/team/repo/pull/7/files")).toEqual({
       host: "staging.git.cafe",
       repository: "team/repo",
@@ -63,6 +67,7 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
       });
       expect(kindOf(url), url).toBe("cursor-origin");
     }
+
     expect(
       sourceControlClients.parseChangeRequestUrl("https://cursor.com/codebase/acme/web/pull/42")
         ?.link.repositoryUrl,
@@ -134,6 +139,7 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
   it("reads Azure DevOps Server links and keeps servers on different ports distinct", () => {
     for (const host of ["scm.example.test", "git.cafe", "code.bitbucket.example.test"]) {
       const repository = "tfs/collection/project/_git/repo";
+
       const linked = {
         projectId: ProjectId.make("project-1"),
         host,
@@ -141,6 +147,7 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
         number: 123,
         url: `https://${host.toUpperCase()}:8443/tfs/Collection/Project/_git/Repo/pullrequest/123`,
       };
+
       const other = { ...linked, url: linked.url.replace(":8443/", ":9443/") };
       expect.soft(parse(linked.url), host).toEqual({
         host,
@@ -240,6 +247,7 @@ describe("sourceControlClients.isSameChangeRequest", () => {
 describe("change request URLs built from a parsed link", () => {
   const sibling = (url: string, number: number) => {
     const parsed = sourceControlClients.parseChangeRequestUrl(url)!;
+
     return parsed.definition.changeRequestUrl({
       host: parsed.link.host,
       repository: parsed.link.repository,
@@ -270,6 +278,7 @@ describe("change request URLs built from a parsed link", () => {
     const url = sourceControlClients
       .get("azure-devops")
       .changeRequestUrl({ host, repository, number: 42 });
+
     expect(parse(url!)).toEqual({
       host: "dev.azure.com",
       repository: "org/project/_git/web",
@@ -307,6 +316,7 @@ describe("sourceControlClients.recognizeRemote", () => {
       name: "github-work",
       baseUrl: "https://github-work",
     });
+
     for (const local of ["/srv/git/repo.git", "C:/repos/project", "file:///srv/git/repo.git", ""]) {
       expect(sourceControlClients.recognizeRemote(local), local).toBeNull();
     }
@@ -379,6 +389,7 @@ describe("sourceControlClients project hosts", () => {
       owner: "group",
       name: "service",
     };
+
     expect(sourceControlClients.repositorySelector(repository)).toBe("group/subgroup/service");
     expect(
       sourceControlClients.repositorySelector({
@@ -412,6 +423,7 @@ describe("sourceControlClients project hosts", () => {
         displayName: "acme/web",
         origin: { canonicalKey: `${new URL(originUrl).hostname}/me/web`, remoteUrl: originUrl },
       };
+
       expect(sourceControlClients.issueBindings(identity).map((binding) => binding.scope)).toEqual(
         both ? ["acme/web", "me/web"] : ["acme/web"],
       );

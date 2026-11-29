@@ -28,8 +28,11 @@ describe("threadQueueControlPresentation", () => {
   it("shows an assistant quote as its quoted text", () => {
     const href = formatAssistantCitationHref({
       version: 1,
+      // SAFETY: fixture id; the presentation only compares ids, never validates their brand.
       environmentId: "environment:test" as never,
+      // SAFETY: fixture id; the presentation only compares ids, never validates their brand.
       threadId: "thread:test" as never,
+      // SAFETY: fixture id; the presentation only compares ids, never validates their brand.
       messageId: "message:assistant" as never,
       text: "Retry the sync after the lock clears.",
       start: 0,
@@ -37,6 +40,7 @@ describe("threadQueueControlPresentation", () => {
       prefix: "",
       suffix: "",
     });
+
     const controls = resolveThreadQueueRowControls({
       busy: false,
       canPromoteToSteer: true,
@@ -55,11 +59,13 @@ describe("threadQueueControlPresentation", () => {
       contextId: ComposerContextId.make("environment_mac"),
       label: "MacBook",
     });
+
     const file = formatComposerContextReference({
       kind: "file",
       contextId: ComposerContextId.make("report"),
       label: "report.pdf",
     });
+
     const image = formatComposerContextReference({
       kind: "image",
       contextId: ComposerContextId.make("screenshot"),

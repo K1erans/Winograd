@@ -61,6 +61,7 @@ export function ReadOnlyThreadTimeline(props: {
   // The rest is what ChatView derives from the same projection.
   const [projectQuestionHistory] = useState(() => createQuestionHistoryProjector());
   const items = projectQuestionHistory(projection);
+
   const entries = useIncrementalTimelineEntries(threadKey, {
     visibleTurnItems: items,
     optimisticMessages: NO_OPTIMISTIC_MESSAGES,
@@ -69,13 +70,17 @@ export function ReadOnlyThreadTimeline(props: {
     nodes: projection.nodes,
     plans: projection.plans,
   });
+
   const activityRun = deriveThreadActivityRun(projection);
   const runtime = deriveThreadStructureRuntime(projection);
   const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
   const isWorking = derivePhase(runtime) === "running" || runlessWorkStartedAt !== null;
+
   const workStartedAt =
     deriveActiveWorkStartedAt(activityRun, runtime, null) ?? runlessWorkStartedAt;
+
   const runningRunId = runtime?.activeRunId ?? null;
+
   const follow = useTimelineFollow({
     legendListRef: listRef,
     composerTimelineInset: 0,
@@ -91,6 +96,7 @@ export function ReadOnlyThreadTimeline(props: {
     timelineAnchorMessageId: null,
     setTimelineAnchor: ignore,
   });
+
   return (
     <>
       <div className="relative min-h-0 flex-1">

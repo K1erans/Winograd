@@ -12,7 +12,9 @@ const SettingsWindow = Schema.NullOr(
     frontmost: Schema.Boolean,
   }),
 );
+
 export type SettingsWindow = typeof SettingsWindow.Type;
+
 const decodeSettingsWindow = Schema.decodeUnknownSync(Schema.fromJsonString(SettingsWindow));
 
 // Window bounds/PIDs need no Screen Recording grant. Match the bundle id to avoid localized titles.
@@ -60,6 +62,7 @@ export function settingsHelperBounds(settings: NonNullable<SettingsWindow>): Ele
   const sidebarWidth = 216;
   const inset = 16;
   const width = Math.min(560, settings.width - sidebarWidth - inset * 2);
+
   return {
     x: Math.round(settings.x + sidebarWidth + (settings.width - sidebarWidth - width) / 2),
     y: Math.round(settings.y + settings.height - 140 - inset),
@@ -79,31 +82,39 @@ export function watchMacSettingsWindow(
       stdio: ["ignore", "pipe", "ignore"],
     },
   );
+
   let pending = "";
   let closed = false;
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (chunk: string) => {
     pending += chunk;
     let end: number;
+
     while ((end = pending.indexOf("\n")) !== -1) {
       const line = pending.slice(0, end);
       pending = pending.slice(end + 1);
+
       if (closed) return;
       let settings: SettingsWindow;
+
       try {
         settings = decodeSettingsWindow(line);
       } catch {
         onUnavailable();
         continue;
       }
+
       onChange(settings);
     }
   });
+
   const onExit = () => {
     if (!closed) onUnavailable();
   };
+
   child.on("error", onExit);
   child.on("exit", onExit);
+
   return () => {
     closed = true;
     child.stdout.removeAllListeners("data");

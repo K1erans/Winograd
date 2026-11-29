@@ -11,6 +11,7 @@ it.each([
 ])("shows the exact Japanese line label $label", async ({ lineEnd, label }) => {
   initializeI18n(() => {});
   const translations = await getTranslationsSnapshot("ja");
+
   await using screen = await render(
     <GTProvider locale="ja" translations={translations}>
       <TerminalContextInlineChip

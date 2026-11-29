@@ -11,11 +11,13 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "../../index.css";
 import type { ScopedSettingsPatch } from "./scopedSettings";
 
+// SAFETY: widens the empty starting list so tests can assign presets.
 const state = vi.hoisted(() => ({
   presets: [] as ReadonlyArray<SnoozePresetSetting>,
   updateSettings: vi.fn<(patch: ScopedSettingsPatch) => void>(),
 }));
 
+// SAFETY: the fake returns full default settings with the test's presets.
 vi.mock(import("./useScopedSettings"), async (original) => ({
   ...(await original()),
   useScopedSettings: (() => ({
@@ -25,6 +27,7 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
   useScopedSettingsMixed: () => false,
   useUpdateScopedSettings: () => state.updateSettings,
 }));
+
 vi.mock(import("./settingsLayout"), async (original) => ({
   ...(await original()),
   SettingsRow: ({ children }) => <div>{children}</div>,

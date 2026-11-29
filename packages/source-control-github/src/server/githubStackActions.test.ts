@@ -1,8 +1,10 @@
 import { expect, it } from "@effect/vitest";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
@@ -15,6 +17,7 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import { runGitHubStackAction as runStackAction } from "./githubStackActions.ts";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
+import { Predicate } from "effect";
 
 const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
   enabled: false,
@@ -23,17 +26,21 @@ const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
 });
 
 type Call = ReadonlyArray<string>;
+
 type Send = (call: Call, kind: "graphql" | "rest") => Effect.Effect<unknown>;
 
 let gitCalls: Array<ReadonlyArray<string>> = [];
+
 const fakeGit = Layer.mergeAll(
   TestSourceControlHost.layer({
     process: {
       run: (input) =>
         Effect.sync(() => {
           gitCalls.push(input.args);
+
           const stdout =
             input.args[0] === "rev-parse" || input.args[0] === "merge-base" ? "new-sha\n" : "";
+
           return {
             exitCode: ChildProcessSpawner.ExitCode(0),
             stdout,
@@ -47,17 +54,48 @@ const fakeGit = Layer.mergeAll(
   FileSystem.layerNoop({ makeTempDirectoryScoped: () => Effect.succeed("/tmp/scratch") }),
 );
 
+type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | ReadonlyArray<JsonValue>
+  | { readonly [key: string]: JsonValue };
+
+type JsonObject = { readonly [key: string]: JsonValue };
+
+const JsonValueSchema: Schema.Codec<JsonValue> = Schema.Union([
+  Schema.String,
+  Schema.Number,
+  Schema.Boolean,
+  Schema.Null,
+  Schema.Array(Schema.suspend(() => JsonValueSchema)),
+  Schema.Record(
+    Schema.String,
+    Schema.suspend(() => JsonValueSchema),
+  ),
+]);
+
+const decodeGraphQlBody = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      query: Schema.String,
+      variables: Schema.Record(Schema.String, JsonValueSchema),
+    }),
+  ),
+);
+
+const decodeJsonObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, JsonValueSchema));
+
 const graphQlHttp = (send: Send) =>
   HttpClient.make((request) =>
     Effect.gen(function* () {
-      const sent =
-        request.body._tag === "Uint8Array"
-          ? (JSON.parse(new TextDecoder().decode(request.body.body)) as {
-              readonly query: string;
-              readonly variables: Readonly<Record<string, unknown>>;
-            })
-          : { query: "", variables: {} };
+      const sent = Predicate.isTagged(request.body, "Uint8Array")
+        ? decodeGraphQlBody(new TextDecoder().decode(request.body.body))
+        : { query: "", variables: {} };
+
       const data = yield* send(words(sent.query, sent.variables), "graphql");
+
       return HttpClientResponse.fromWeb(
         request,
         new Response(encodeJson({ data }), { headers: { "content-type": "application/json" } }),
@@ -73,7 +111,13 @@ const runGitHubStackAction = (send: Send, input: Parameters<typeof runStackActio
         Layer.mock(GitHubRest.GitHubRest)({
           credential: () => Effect.succeed({ token: Redacted.make("token"), fingerprint: "fp" }),
           rest: (request) =>
-            send(words(request.path, request.body), "rest").pipe(
+            send(
+              words(
+                request.path,
+                Option.getOrElse(decodeJsonObject(request.body), (): JsonObject => ({})),
+              ),
+              "rest",
+            ).pipe(
               Effect.map((body) => ({
                 status: 200,
                 headers: {},
@@ -114,11 +158,11 @@ const runGitHubStackAction = (send: Send, input: Parameters<typeof runStackActio
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-function words(head: string, fields: unknown): Call {
+function words(head: string, fields: JsonObject): Call {
   return [
     head,
-    ...Object.entries((fields ?? {}) as Record<string, unknown>).map(
-      ([key, value]) => `${key}=${typeof value === "string" ? value : encodeJson(value)}`,
+    ...Object.entries(fields).map(
+      ([key, value]) => `${key}=${Predicate.isString(value) ? value : encodeJson(value)}`,
     ),
   ];
 }
@@ -149,6 +193,7 @@ const stack = [
     ],
   },
 ];
+
 const input = {
   cwd: "/repo",
   repository: "acme/web",
@@ -161,11 +206,14 @@ const input = {
   ],
   action: "merge" as const,
 };
+
 const writable = { headRepository: { viewerPermission: "WRITE" }, maintainerCanModify: false };
+
 const accessOf = (...pullRequests: ReadonlyArray<unknown>) =>
   Object.fromEntries(
     pullRequests.map((pullRequest, index) => [`_${index}_repository`, { pullRequest }]),
   );
+
 const access = accessOf(writable, writable);
 
 const branch = (number: number, headRefOid: string, behindBy = 1, processed: string[] = []) => ({
@@ -176,20 +224,26 @@ const branch = (number: number, headRefOid: string, behindBy = 1, processed: str
     },
   },
 });
+
 const rebased = {
   data: { updatePullRequestBranch: { pullRequest: { headRefOid: "rebased-sha" } } },
 };
+
 const rebaseResponses = [branch(2, "bbb"), rebased, branch(3, "ccc", 1, ["rebased-sha"]), rebased];
 
 function fake(responses: readonly unknown[]) {
   const calls: Call[] = [];
+
   const execute: Send = (call) =>
     Effect.sync(() => {
       calls.push(call);
       const value = responses[calls.length - 1];
+
       if (value === undefined) throw new Error("Unexpected GitHub request");
+
       return value;
     });
+
   return { execute, calls };
 }
 
@@ -218,6 +272,7 @@ it.effect("merges through the selected layer without including later draft layer
         })),
       },
     ];
+
     const api = fake([fiveLayers, { status: "merged", details: {} }]);
     yield* runGitHubStackAction(api.execute, {
       ...input,
@@ -234,12 +289,19 @@ it.effect("merges through the selected layer without including later draft layer
 it.effect("rejects stale reviewed heads below a selected middle layer", () =>
   Effect.gen(function* () {
     const api = fake([stack]);
+
     const result = yield* runGitHubStackAction(api.execute, {
       ...input,
       number: 2,
       expectedStackHeads: [{ number: 2, headSha: "old-head" }],
     }).pipe(Effect.result);
-    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "GitHubStackChangedError" } });
+
+    expect(Result.isFailure(result)).toBe(true);
+
+    if (Result.isFailure(result)) {
+      expect(result.failure._tag).toBe("GitHubStackChangedError");
+    }
+
     expect(api.calls).toHaveLength(1);
   }),
 );
@@ -247,15 +309,19 @@ it.effect("rejects stale reviewed heads below a selected middle layer", () =>
 it.effect("does not merge from an already merged layer", () =>
   Effect.gen(function* () {
     const api = fake([stack]);
+
     const result = yield* runGitHubStackAction(api.execute, {
       ...input,
       number: 1,
       expectedStackHeads: [],
     }).pipe(Effect.result);
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "GitHubStackUnsupportedError" },
-    });
+
+    expect(Result.isFailure(result)).toBe(true);
+
+    if (Result.isFailure(result)) {
+      expect(result.failure._tag).toBe("GitHubStackUnsupportedError");
+    }
+
     expect(api.calls).toHaveLength(1);
   }),
 );
@@ -265,16 +331,17 @@ it.effect("retains stack identity and a rejection response without a message", (
     const rejection = { status: "failed", details: {} };
     const api = fake([stack, rejection]);
     const result = yield* runGitHubStackAction(api.execute, input).pipe(Effect.result);
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: {
-        _tag: "GitHubStackMergeRejectedError",
+    expect(Result.isFailure(result)).toBe(true);
+
+    if (Result.isFailure(result)) {
+      expect(result.failure._tag).toBe("GitHubStackMergeRejectedError");
+      expect(result.failure).toMatchObject({
         repository: input.repository,
         number: input.number,
         stackNumber: input.stackNumber,
         cause: rejection,
-      },
-    });
+      });
+    }
   }),
 );
 
@@ -287,14 +354,18 @@ it.effect("refuses the entire rebase before mutation when a later fork denies wr
         maintainerCanModify: false,
       }),
     ]);
+
     const result = yield* runGitHubStackAction(api.execute, {
       ...input,
       action: "update-branch",
     }).pipe(Effect.result);
-    expect(result).toMatchObject({
-      _tag: "Failure",
-      failure: { _tag: "GitHubStackPermissionError" },
-    });
+
+    expect(Result.isFailure(result)).toBe(true);
+
+    if (Result.isFailure(result)) {
+      expect(result.failure._tag).toBe("GitHubStackPermissionError");
+    }
+
     expect(api.calls).toHaveLength(2);
   }),
 );
@@ -309,6 +380,7 @@ it.effect("allows a fork that explicitly permits maintainer updates", () =>
       }),
       ...rebaseResponses,
     ]);
+
     yield* runGitHubStackAction(api.execute, { ...input, action: "update-branch" });
     expect(gitCalls.filter((args) => args[0] === "push")).toHaveLength(2);
   }),
@@ -317,6 +389,7 @@ it.effect("allows a fork that explicitly permits maintainer updates", () =>
 it.effect("rebases for a GitHub App, which GitHub gives no permission to read", () =>
   Effect.gen(function* () {
     gitCalls = [];
+
     const api = fake([
       stack,
       accessOf(
@@ -325,6 +398,7 @@ it.effect("rebases for a GitHub App, which GitHub gives no permission to read", 
       ),
       ...rebaseResponses,
     ]);
+
     yield* runGitHubStackAction(api.execute, { ...input, action: "update-branch" });
     expect(gitCalls.filter((args) => args[0] === "push")).toHaveLength(2);
   }),

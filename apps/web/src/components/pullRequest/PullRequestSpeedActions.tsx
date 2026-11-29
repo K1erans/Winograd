@@ -51,19 +51,23 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
 }) {
   const gt = useGT();
   const resolve = useMessages();
+
   const canWrite = useAtomValue(
     pullRequestEnvironment.runAction.permissionAtom(entry.environmentId),
   );
+
   const resolveProjectDefault = usePullRequestDefaultMergeMethodResolver(
     entry.environmentId,
     entry.projectId,
   );
+
   const reference = {
     projectId: entry.projectId,
     host: entry.host,
     repository: entry.repository,
     number: entry.number,
   };
+
   const { actionPending, perform } = usePullRequestActionRunner({
     environmentId: entry.environmentId,
     reference,
@@ -73,8 +77,10 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
       const allowed = detail.capabilities.mergeMethods.filter(
         (method) => detail.mergeCapabilities[method],
       );
+
       if (allowed.length === 0)
         throw new Error(m(msg("No merge method is available for this repository.")));
+
       return resolvePullRequestMergeMethod(
         allowed,
         null,
@@ -83,9 +89,12 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
       );
     },
   });
+
   const actions = pullRequestQuickActions(entry, hostActions);
   const busy = actionPending || closing || sweeping;
+
   if (actions.length === 0) return null;
+
   return (
     <SpeedModeGroup
       busy={busy}
@@ -101,6 +110,7 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
       {actions.map((action) => {
         const label = resolve(ACTIONS[action].label);
         const Icon = ACTIONS[action].Icon;
+
         return (
           <SharedTooltipTrigger
             key={action}
@@ -147,8 +157,10 @@ export const PullRequestSpeedModeContext = createContext(false);
 /** Tracks Shift for the quick actions below it. */
 export function PullRequestSpeedModeProvider({ children }: { children: ReactNode }) {
   const modifiers = useShortcutModifierState(true);
+
   const speedMode =
     modifiers.shiftKey && !modifiers.metaKey && !modifiers.ctrlKey && !modifiers.altKey;
+
   return <PullRequestSpeedModeContext value={speedMode}>{children}</PullRequestSpeedModeContext>;
 }
 
@@ -164,6 +176,7 @@ function SpeedModeGroup({
   children: ReactNode;
 }) {
   const speedMode = use(PullRequestSpeedModeContext);
+
   return (
     <div
       className="shrink-0 items-center gap-1 pr-3"

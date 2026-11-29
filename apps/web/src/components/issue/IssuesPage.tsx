@@ -90,6 +90,7 @@ import {
   selectSelectedRightPanelSurface,
   selectThreadRightPanelState,
   useRightPanelStore,
+  type IssueSurfaceTarget,
   type PullRequestSurface,
   type RightPanelSurface,
 } from "~/rightPanelStore";
@@ -100,6 +101,7 @@ import { useEnvironments, useIssuesSupported } from "~/state/environments";
 import { issueEnvironment, useIssueList } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
+import { Predicate, type Types } from "effect";
 
 export interface IssuesSearch extends IssueListPreferences {
   readonly selectedEnvironmentId?: EnvironmentId | undefined;
@@ -156,36 +158,49 @@ function hostOptionsFor(
   resolve: MessageResolver,
 ) {
   const hosts = new Map<string, IssueTrackerSummary>();
+
   const ordered = [...trackers].sort((a, b) =>
     issueTrackerKey(a).localeCompare(issueTrackerKey(b)),
   );
+
   for (const tracker of ordered) {
     const existing = hosts.get(tracker.host);
+
     if (existing === undefined || (!existing.configured && tracker.configured))
       hosts.set(tracker.host, tracker);
   }
+
   return [
     { value: "", label: resolve(msg("All", { $context: "issue filter" })), Icon: Plug2Icon },
     // A remembered host no project is on any more stays listed, so the filter can be taken off.
     ...(chosen !== undefined && !hosts.has(chosen)
       ? [{ value: chosen, label: chosen, Icon: Plug2Icon }]
       : []),
-    ...[...hosts.values()].map((tracker) => ({
-      value: tracker.host,
-      label:
-        hosts.size > 1 && issueTrackerPresentation(tracker.tracker).providerName === tracker.host
-          ? tracker.host
-          : `${issueTrackerPresentation(tracker.tracker).providerName} (${tracker.host})`,
-      Icon: issueTrackerPresentation(tracker.tracker).Icon,
-      ...(tracker.configured
-        ? {}
+    ...[...hosts.values()].map((tracker) =>
+      tracker.configured
+        ? {
+            value: tracker.host,
+            label:
+              hosts.size > 1 &&
+              issueTrackerPresentation(tracker.tracker).providerName === tracker.host
+                ? tracker.host
+                : `${issueTrackerPresentation(tracker.tracker).providerName} (${tracker.host})`,
+            Icon: issueTrackerPresentation(tracker.tracker).Icon,
+          }
         : {
+            value: tracker.host,
+            label:
+              hosts.size > 1 &&
+              issueTrackerPresentation(tracker.tracker).providerName === tracker.host
+                ? tracker.host
+                : `${issueTrackerPresentation(tracker.tracker).providerName} (${tracker.host})`,
+            Icon: issueTrackerPresentation(tracker.tracker).Icon,
             unavailable:
               tracker.detail === null
                 ? resolve(msg("Unavailable"))
                 : issueTrackerDetailText(tracker.detail, resolve),
-          }),
-    })),
+          },
+    ),
   ];
 }
 
@@ -202,29 +217,40 @@ export function IssuesPage() {
   const capableEnvironments = environments.filter(
     (environment) => environment.serverConfig?.environment.capabilities.issues === true,
   );
+
   const environmentLabels = new Map(environments.map((e) => [e.environmentId, e.label] as const));
+
   const filterProjects = issueFilterProjects(
     projects.filter((project) =>
       capableEnvironments.some((e) => e.environmentId === project.environmentId),
     ),
     environmentLabels,
   );
+
   const hiddenProjects = issueProjectKeys(search.hideProjects);
 
   const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
-  const listInput: IssueListInput = {
+
+  const listInput: Types.Mutable<IssueListInput> = {
     state: search.status,
     involvement: search.who,
     limit: PAGE_SIZE,
-    ...(search.host ? { host: search.host } : {}),
-    ...(debouncedQuery ? { query: debouncedQuery } : {}),
-    ...(search.label?.length ? { labels: search.label } : {}),
-    ...(search.assignee ? { assignee: search.assignee } : {}),
-    ...(search.order ? { sort: search.order } : {}),
   };
+
+  if (search.host) listInput.host = search.host;
+
+  if (debouncedQuery) listInput.query = debouncedQuery;
+
+  if (search.label?.length) listInput.labels = search.label;
+
+  if (search.assignee) listInput.assignee = search.assignee;
+
+  if (search.order) listInput.sort = search.order;
+
   const everyProjectHidden =
     filterProjects.length > 0 &&
     filterProjects.every((project) => hiddenProjects.has(pullRequestProjectKey(project)));
+
   const targets = everyProjectHidden
     ? []
     : issueListTargets(
@@ -233,6 +259,7 @@ export function IssuesPage() {
         search.hideProjects,
         listInput,
       );
+
   const list = useIssueList(targets);
   // Refreshing a list still loading would cancel it and start over, losing the scopes already read.
   useLiveRefresh(
@@ -246,24 +273,27 @@ export function IssuesPage() {
   const held = holdIssuePages(list.answers, pages);
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
+
   // One tracker group's button carries on that tracker's scopes only.
   const loadMore = async (environmentId: EnvironmentId, host: string) => {
     const page = held.get(environmentId);
     const cursors = page ? issueCursorsForHost(page.nextCursors, host) : {};
+
     if (!page || Object.keys(cursors).length === 0 || loadingMore !== null) return;
     setLoadingMore(`${environmentId} ${host}`);
     const input = targets.find((target) => target.environmentId === environmentId)?.input;
+
     if (!input) return;
     const result = await loadPage({ environmentId, input: { ...input, cursors } });
     setLoadingMore(null);
-    const failure = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
+    const failure = Predicate.isTagged(result, "Failure") ? squashAtomCommandFailure(result) : null;
     setPages((current) => {
       const next = new Map(current);
       next.set(
         environmentId,
         continueIssuePage(
           page,
-          result._tag === "Failure"
+          Predicate.isTagged(result, "Failure")
             ? {
                 failure:
                   failure instanceof Error ? failure.message : m(msg("The next page failed.")),
@@ -272,6 +302,7 @@ export function IssuesPage() {
           cursors,
         ),
       );
+
       return next;
     });
   };
@@ -280,6 +311,7 @@ export function IssuesPage() {
   // would be, and each tracker's rows carry on from their own cursors.
   // The server names every tracker so the menu can switch hosts, but reads only the chosen one.
   const chosenHost = search.host?.toLowerCase();
+
   // A server older than `excludeProjectIds` still answers for hidden projects.
   const shown =
     chosenHost || hiddenProjects.size > 0
@@ -318,7 +350,9 @@ export function IssuesPage() {
           ]),
         )
       : held;
+
   const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
+
   const filterScopes = issueFilterScopes(
     shown,
     projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
@@ -332,27 +366,40 @@ export function IssuesPage() {
 
   const updateSearch = (patch: { [Key in keyof IssuesSearch]?: IssuesSearch[Key] | undefined }) => {
     const merged = { ...search, ...patch };
-    const next: IssuesSearch = {
+
+    const next: Types.Mutable<IssuesSearch> = {
       who: merged.who ?? search.who,
       status: merged.status ?? search.status,
-      ...(merged.hideProjects?.length ? { hideProjects: merged.hideProjects } : {}),
-      ...(merged.host ? { host: merged.host } : {}),
-      q: merged.q || undefined,
-      ...(merged.label?.length ? { label: merged.label } : {}),
-      ...(merged.assignee ? { assignee: merged.assignee } : {}),
-      ...(merged.order ? { order: merged.order } : {}),
-      ...(merged.selectedEnvironmentId
-        ? { selectedEnvironmentId: merged.selectedEnvironmentId }
-        : {}),
-      ...(merged.selectedProjectId ? { selectedProjectId: merged.selectedProjectId } : {}),
-      ...(merged.selectedHost ? { selectedHost: merged.selectedHost } : {}),
-      ...(merged.tracker ? { tracker: merged.tracker } : {}),
-      ...(merged.scope ? { scope: merged.scope } : {}),
-      ...(merged.key ? { key: merged.key } : {}),
     };
+
+    if (merged.hideProjects?.length) next.hideProjects = merged.hideProjects;
+
+    if (merged.host) next.host = merged.host;
+
+    next.q = merged.q || undefined;
+
+    if (merged.label?.length) next.label = merged.label;
+
+    if (merged.assignee) next.assignee = merged.assignee;
+
+    if (merged.order) next.order = merged.order;
+
+    if (merged.selectedEnvironmentId) next.selectedEnvironmentId = merged.selectedEnvironmentId;
+
+    if (merged.selectedProjectId) next.selectedProjectId = merged.selectedProjectId;
+
+    if (merged.selectedHost) next.selectedHost = merged.selectedHost;
+
+    if (merged.tracker) next.tracker = merged.tracker;
+
+    if (merged.scope) next.scope = merged.scope;
+
+    if (merged.key) next.key = merged.key;
+
     writeIssueListPreferences(issueListPreferences(next));
     void navigate({ search: next });
   };
+
   const clearedSelection = {
     selectedEnvironmentId: undefined,
     selectedProjectId: undefined,
@@ -364,18 +411,23 @@ export function IssuesPage() {
 
   // One shared panel for the page, with a fixed sentinel ref, as the pull-request page does.
   const rightPanelRef = capableEnvironments.length === 0 ? null : ISSUES_PANEL_REF;
+
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, rightPanelRef),
   );
+
   const selectedSurface = useRightPanelStore((state) =>
     selectSelectedRightPanelSurface(state.byThreadKey, rightPanelRef),
   );
+
   const panelSurface =
     selectedSurface?.kind === "issue" || selectedSurface?.kind === "pull-request"
       ? selectedSurface
       : null;
+
   const { active: panelAnimationsActive, durationMs } = usePanelAnimationSettings();
   const presenceValue = { activeSurface: panelSurface, surfaces: rightPanelState.surfaces };
+
   const presence = usePanelPresence(
     rightPanelState.isOpen && panelSurface !== null,
     presenceValue,
@@ -383,8 +435,11 @@ export function IssuesPage() {
     rightPanelRef?.threadId ?? null,
     durationMs,
   );
+
   const renderedSurface = presence.value?.activeSurface ?? null;
+
   const panelEnvironmentId =
+    // SAFETY: the panel store keeps ids as plain strings; issue surfaces are opened from typed rows.
     (renderedSurface?.environmentId as EnvironmentId | undefined) ??
     capableEnvironments[0]?.environmentId ??
     null;
@@ -397,6 +452,7 @@ export function IssuesPage() {
             (row) =>
               row.environmentId === panelEnvironmentId &&
               issueEntryKey(row) ===
+                // SAFETY: the panel store keeps ids as plain strings; issue surfaces are opened from typed rows.
                 issueEntryKey({
                   ...renderedSurface,
                   host: renderedSurface.host ?? row.host,
@@ -407,6 +463,7 @@ export function IssuesPage() {
 
   const selectSurfaceInUrl = (surface: RightPanelSurface | null) =>
     updateSearch(
+      // SAFETY: the panel store keeps ids as plain strings; issue surfaces are opened from typed rows.
       surface?.kind === "issue"
         ? {
             selectedEnvironmentId: surface.environmentId as EnvironmentId | undefined,
@@ -443,16 +500,21 @@ export function IssuesPage() {
       !search.selectedProjectId
     )
       return;
-    useRightPanelStore.getState().openIssue(rightPanelRef, {
-      ...(search.selectedEnvironmentId === undefined
-        ? {}
-        : { environmentId: search.selectedEnvironmentId }),
+
+    const target: IssueSurfaceTarget = {
       projectId: search.selectedProjectId,
-      ...(search.selectedHost === undefined ? {} : { host: search.selectedHost }),
       tracker: search.tracker,
       scope: search.scope,
       key: search.key,
-    });
+    };
+
+    if (search.selectedEnvironmentId !== undefined) {
+      target.environmentId = search.selectedEnvironmentId;
+    }
+
+    if (search.selectedHost !== undefined) target.host = search.selectedHost;
+
+    useRightPanelStore.getState().openIssue(rightPanelRef, target);
   }, [
     rightPanelRef,
     search.tracker,
@@ -473,29 +535,39 @@ export function IssuesPage() {
       selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, rightPanelRef),
     );
   };
+
   const toggleRightPanel = () => {
     if (rightPanelRef === null) return;
+
     if (rightPanelState.isOpen) {
       useRightPanelStore.getState().close(rightPanelRef);
       updateSearch(clearedSelection);
+
       return;
     }
+
     if (panelSurface === null) return;
     useRightPanelStore.getState().show(rightPanelRef);
     selectSurfaceInUrl(panelSurface);
   };
 
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
+
   const onRightPanelKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || isCommandPaletteOpen() || panelSurface === null) return;
+
     const command = resolveShortcutCommand(event, keybindings, {
       context: { ...getShortcutContext(), rightPanelOpen: rightPanelState.isOpen },
     });
+
     if (command === "rightPanel.close" && !rightPanelState.isOpen) return;
+
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
     event.preventDefault();
     event.stopPropagation();
+
     if (event.repeat) return;
+
     if (command === "rightPanel.close") {
       if (!rightPanelTabsRef.current?.closeSelectedTabs()) closeSurfaces([panelSurface]);
     } else toggleRightPanel();
@@ -504,6 +576,7 @@ export function IssuesPage() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the document right panel shortcut
   useEffect(() => {
     document.addEventListener("keydown", onRightPanelKeyDown);
+
     return () => document.removeEventListener("keydown", onRightPanelKeyDown);
   }, []);
 
@@ -572,6 +645,7 @@ export function IssuesPage() {
       {groups.map((group) => {
         const presentation = issueTrackerPresentation(group.tracker.tracker);
         const showScope = new Set(group.rows.map((row) => row.scope.toLowerCase())).size > 1;
+
         return (
           <section key={issueTrackerKey(group.tracker)} className="flex flex-col gap-1">
             <h2 className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-3 text-xs font-medium text-muted-foreground">
@@ -613,14 +687,17 @@ export function IssuesPage() {
             ) : null}
             {group.rows.map((row) => {
               const key = issueEntryKey(row);
+
               const selected =
                 renderedSurface?.kind === "issue" &&
                 renderedSurface.environmentId === row.environmentId &&
+                // SAFETY: the panel store keeps ids as plain strings; issue surfaces are opened from typed rows.
                 issueEntryKey({
                   ...renderedSurface,
                   host: renderedSurface.host ?? "",
                   projectId: renderedSurface.projectId as ProjectId,
                 }) === key;
+
               return (
                 <IssueRow
                   key={`${row.environmentId}:${key}`}
@@ -637,6 +714,7 @@ export function IssuesPage() {
             })}
             {group.more.map((environmentId) => {
               const moreFailure = held.get(environmentId)?.moreFailure ?? null;
+
               return (
                 <Fragment key={environmentId}>
                   {moreFailure === null ? null : (
@@ -858,28 +936,49 @@ export function IssuesPage() {
                   key={`${panelEnvironmentId}:${renderedSurface.id}`}
                   environmentId={panelEnvironmentId}
                   listEntry={panelListEntry}
-                  reference={{
-                    projectId: renderedSurface.projectId as ProjectId,
-                    tracker: renderedSurface.tracker as IssueTrackerKind,
-                    ...(renderedSurface.host ? { host: renderedSurface.host } : {}),
-                    scope: renderedSurface.scope,
-                    key: renderedSurface.key,
-                  }}
+                  reference={
+                    // SAFETY: issue surfaces are opened from typed rows, so the stored strings are a
+                    // ProjectId and an IssueTrackerKind.
+                    renderedSurface.host
+                      ? {
+                          projectId: renderedSurface.projectId as ProjectId,
+                          tracker: renderedSurface.tracker as IssueTrackerKind,
+                          host: renderedSurface.host,
+                          scope: renderedSurface.scope,
+                          key: renderedSurface.key,
+                        }
+                      : {
+                          projectId: renderedSurface.projectId as ProjectId,
+                          tracker: renderedSurface.tracker as IssueTrackerKind,
+                          scope: renderedSurface.scope,
+                          key: renderedSurface.key,
+                        }
+                  }
                   onSelectPullRequest={(reference) => {
-                    useRightPanelStore.getState().openPullRequest(rightPanelRef, {
-                      projectId: reference.projectId,
-                      repository: reference.repository,
-                      number: reference.number,
-                      ...(reference.host === undefined ? {} : { host: reference.host }),
-                      environmentId: panelEnvironmentId,
-                    });
+                    useRightPanelStore.getState().openPullRequest(
+                      rightPanelRef,
+                      reference.host === undefined
+                        ? {
+                            projectId: reference.projectId,
+                            repository: reference.repository,
+                            number: reference.number,
+                            environmentId: panelEnvironmentId,
+                          }
+                        : {
+                            projectId: reference.projectId,
+                            repository: reference.repository,
+                            number: reference.number,
+                            host: reference.host,
+                            environmentId: panelEnvironmentId,
+                          },
+                    );
                   }}
                   onSelectIssue={({ host, ...reference }) =>
-                    selectEntry({
-                      ...reference,
-                      ...(host === undefined ? {} : { host }),
-                      environmentId: panelEnvironmentId,
-                    })
+                    selectEntry(
+                      host === undefined
+                        ? { ...reference, environmentId: panelEnvironmentId }
+                        : { ...reference, host, environmentId: panelEnvironmentId },
+                    )
                   }
                 />
               ) : (
@@ -888,14 +987,22 @@ export function IssuesPage() {
                   getShortcutContext={getShortcutContext}
                   shortcutsEnabled={panelSurface?.id === renderedSurface.id}
                   environmentId={panelEnvironmentId}
-                  reference={{
-                    projectId: (renderedSurface as PullRequestSurface).projectId as ProjectId,
-                    repository: (renderedSurface as PullRequestSurface).repository,
-                    number: (renderedSurface as PullRequestSurface).number,
-                    ...((renderedSurface as PullRequestSurface).host
-                      ? { host: (renderedSurface as PullRequestSurface).host }
-                      : {}),
-                  }}
+                  reference={
+                    // SAFETY: panelSurface admits only issue and pull-request surfaces, and the issue
+                    // branch is above; pull-request surfaces are opened from typed ProjectIds.
+                    (renderedSurface as PullRequestSurface).host
+                      ? {
+                          projectId: (renderedSurface as PullRequestSurface).projectId as ProjectId,
+                          repository: (renderedSurface as PullRequestSurface).repository,
+                          number: (renderedSurface as PullRequestSurface).number,
+                          host: (renderedSurface as PullRequestSurface).host,
+                        }
+                      : {
+                          projectId: (renderedSurface as PullRequestSurface).projectId as ProjectId,
+                          repository: (renderedSurface as PullRequestSurface).repository,
+                          number: (renderedSurface as PullRequestSurface).number,
+                        }
+                  }
                 />
               )}
             </PullRequestMarkdownPanelContext>
@@ -918,7 +1025,9 @@ function FilterMenu<Value extends string>({
   onChange: (value: Value) => void;
 }) {
   const current = options.find((option) => option.value === value) ?? options[0];
+
   if (!current) return null;
+
   return (
     <Menu>
       <MenuTrigger aria-label={`${label}: ${current.label}`} render={<Button variant="outline" />}>
@@ -926,7 +1035,11 @@ function FilterMenu<Value extends string>({
         <span className="truncate">{current.label}</span>
       </MenuTrigger>
       <MenuPopup align="start">
-        <MenuRadioGroup value={value} onValueChange={(next) => onChange(next as Value)}>
+        <MenuRadioGroup
+          value={value}
+          // SAFETY: every radio item's value comes from `options`, which are all `Value`s.
+          onValueChange={(next) => onChange(next as Value)}
+        >
           {options.map((option) => (
             <MenuRadioItem
               key={option.value}

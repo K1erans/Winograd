@@ -47,13 +47,16 @@ function useChangedFiles(params: PullRequestDiffParams) {
   const detail = useEnvironmentQuery(composerPullRequests.detail(pullRequestTarget(params)));
   // A commit's diff is part of the pull request, so the PR's file counts and viewed state don't apply.
   const pr = params.commit ? null : detail.data;
+
   const terminology = sourceControlClients.get(
     (detail.data ?? params.initialSummary)?.provider,
   ).changeRequest;
+
   const diff = usePullRequestDiff(params, terminology);
   const viewed = usePullRequestFilesViewed(params, pr);
   const filter = usePullRequestFileFilter(diff.parsed);
   const parsed = filter.parsed;
+
   return {
     diff,
     filter,
@@ -77,6 +80,7 @@ function describeFiles(
   resolve: MessageResolver,
 ) {
   const count = parsed.fileCount;
+
   return [
     filter.hiddenCount
       ? resolve(
@@ -119,6 +123,7 @@ const FileRow = memo(function FileRow(props: {
   const { file } = props;
   const gt = useGT();
   const values = { path: file.path, additions: file.additions, deletions: file.deletions };
+
   return (
     <RowPressable
       accessibilityRole="button"
@@ -189,6 +194,7 @@ function FileRowSkeleton(props: { readonly index: number }) {
 
 function FileFilterMenu({ filter }: { readonly filter: ChangedFiles["filter"] }) {
   const gt = useGT();
+
   return (
     <Menu
       title={gt("Review files")}
@@ -216,6 +222,7 @@ function FileFilterMenu({ filter }: { readonly filter: ChangedFiles["filter"] })
 function NoVisibleFiles({ files }: { readonly files: ChangedFiles }) {
   const { diff, filter, parsed } = files;
   const gt = useGT();
+
   if (parsed.kind === "files") {
     return parsed.files.length === 0 && filter.hiddenCount > 0 ? (
       <EmptyState
@@ -226,6 +233,7 @@ function NoVisibleFiles({ files }: { readonly files: ChangedFiles }) {
       />
     ) : null;
   }
+
   return !diff.isPending && !diff.error ? (
     <Text textRole="footnote" className="py-6 text-foreground-muted">
       <T>No text changes available.</T>
@@ -236,6 +244,7 @@ function NoVisibleFiles({ files }: { readonly files: ChangedFiles }) {
 function FilesFooter({ files }: { readonly files: ChangedFiles }) {
   const { diff, viewed, parsed } = files;
   const gt = useGT();
+
   return (
     <>
       {diff.nextCursor ? (
@@ -265,9 +274,12 @@ function ChangeBreakdownLine(props: {
   readonly breakdown: NonNullable<PullRequestChangeBreakdown>;
 }) {
   const m = useMessages();
+
+  // SAFETY: BREAKDOWN_LABELS is a literal object, so its keys are exactly its declared keys.
   const parts = (Object.keys(BREAKDOWN_LABELS) as Array<keyof typeof BREAKDOWN_LABELS>).flatMap(
     (kind) => {
       const { additions, deletions } = props.breakdown[kind];
+
       return additions === 0 && deletions === 0
         ? []
         : [
@@ -275,6 +287,7 @@ function ChangeBreakdownLine(props: {
           ];
     },
   );
+
   return (
     <Text textRole="caption" className="tabular-nums text-foreground-muted" numberOfLines={2}>
       {parts.join(" · ")}
@@ -292,11 +305,14 @@ export function usePullRequestFilesSection(params: PullRequestParams) {
   const m = useMessages();
   const files = useChangedFiles(params);
   const { diff, filter, viewed, pr, parsed, loading } = files;
+
   const breakdown = useEnvironmentQuery(
     composerPullRequests.changeBreakdown(pullRequestTarget(params)),
   ).data;
+
   const expected = pr ?? params.initialSummary;
   const openFile = (path: string) => navigation.navigate("PullRequestFile", { ...params, path });
+
   return {
     refresh: diff.refresh,
     header: (
@@ -386,6 +402,7 @@ function DirectoryRow(props: {
 }) {
   const gt = useGT();
   const label = props.directory || gt("Repository root");
+
   return (
     <RowPressable
       accessibilityRole="button"
@@ -417,12 +434,16 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
   const { diff, filter, viewed, parsed, loading } = files;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [animationsReady, setAnimationsReady] = useState(false);
+
   const toggleDirectory = (directory: string) =>
     setCollapsed((current) => {
       const next = new Set(current);
+
       if (!next.delete(directory)) next.add(directory);
+
       return next;
     });
+
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader

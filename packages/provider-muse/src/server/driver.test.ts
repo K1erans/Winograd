@@ -9,6 +9,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Sink from "effect/Sink";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -50,9 +51,11 @@ const layerTest = TestProviderHost.layer({
 function nativeHost() {
   let notify: Parameters<sdk.MuseSdkHost["connection"]["onNotification"]>[0] = () => {};
   let close!: () => void;
+
   const closed = new Promise<void>((resolve) => {
     close = resolve;
   });
+
   const host: sdk.MuseSdkHost = {
     connection: {
       mintCommandId: () => "command",
@@ -92,9 +95,10 @@ function nativeHost() {
       close();
     },
   };
+
   return {
     host,
-    emit: (method: string, params: Record<string, unknown>) =>
+    emit: (method: string, params: Record<string, Schema.Json>) =>
       notify({ jsonrpc: "2.0", method, params }),
   };
 }
@@ -106,6 +110,7 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
       Effect.gen(function* () {
         const hosts: ReturnType<typeof nativeHost>[] = [];
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
         using spawn = vi.spyOn(spawner, "spawn").mockImplementation(() =>
           Effect.succeed(
             ChildProcessSpawner.makeHandle({
@@ -123,18 +128,24 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
             }),
           ),
         );
+
         const createHost: typeof sdk.createMuseSdkHost = async () => {
           const fake = nativeHost();
           hosts.push(fake);
+
           return fake.host;
         };
+
         const original = (yield* Effect.promise(() => vi.importActual<typeof sdk>("./sdk.ts")))
           .createMuseSdkHostEffect;
+
         using _hostEffect = vi
           .spyOn(sdk, "createMuseSdkHostEffect")
           .mockImplementation((options) => original(options, createHost));
+
         using _host = vi.spyOn(sdk, "createMuseSdkHost").mockImplementation(createHost);
         const instanceId = ProviderInstanceId.make("muse-test");
+
         const instance = yield* MuseDriver.create({
           instanceId,
           displayName: "Muse test",
@@ -142,14 +153,17 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
           environment: [],
           config: { ...MuseDriver.defaultConfig(), binaryPath: process.execPath },
         });
+
         yield* Stream.take(instance.snapshot.streamChanges, 1).pipe(Stream.runDrain);
         expect((yield* instance.snapshot.getSnapshot).status).toBe("ready");
         expect((yield* instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
+
         const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: null,
         });
+
         const sessions = yield* Effect.forEach(
           ["one", "two"],
           Effect.fnUntraced(function* (id) {
@@ -159,6 +173,7 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
               modelSelection: { instanceId, model: "muse-wonder-1.0", options: [] },
               runtimePolicy: policy,
             });
+
             const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
             yield* runtime.events.pipe(
               Stream.runForEach((event) => Queue.offer(events, event)),
@@ -169,15 +184,18 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
               modelSelection: { instanceId, model: "muse-wonder-1.0", options: [] },
               runtimePolicy: policy,
             });
+
             return { fake: hosts.at(-1)!, events };
           }),
         );
+
         const reading = (observedAtMs: number, usedPercent: number, tier: string) => ({
           window: { usedPercent, windowDurationMins: 300, resetsAtMs: 1791465557000 },
           weekly: { usedPercent: 50, resetsAtMs: 1791763200000 },
           observedAtMs,
           tier,
         });
+
         const publish = Effect.fnUntraced(function* (
           index: number,
           report: ReturnType<typeof reading>,
@@ -197,6 +215,7 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
             }),
           );
         });
+
         yield* publish(1, reading(1791447762610, 70, "tier-2"));
         const latest = yield* instance.snapshot.getSnapshot;
         expect(latest.usageLimits?.unavailable).toBeUndefined();

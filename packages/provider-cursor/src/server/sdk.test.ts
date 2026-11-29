@@ -3,13 +3,16 @@ import { describe, expect, it, vi } from "vite-plus/test";
 const fixture = vi.hoisted(() => {
   // @effect-diagnostics-next-line extendsNativeError:off - stands in for the Cursor SDK's native Error classes.
   class SdkError extends Error {}
+
   const sdk = {
     CursorSdkError: SdkError,
     AuthenticationError: SdkError,
     ConfigurationError: SdkError,
   };
+
   const sqlite = { SqliteLocalAgentStore: {} };
   const requireSdk = vi.fn((id: string) => (id === "@cursor/sdk" ? sdk : sqlite));
+
   return { sdk, sqlite, requireSdk };
 });
 
@@ -22,10 +25,12 @@ describe("Cursor disk modules", () => {
     const sdk = await import("./sdk.ts");
     expect(fixture.requireSdk).not.toHaveBeenCalled();
     expect(sdk.isCursorSdkError(new Error("unloaded"), "CursorSdkError")).toBe(false);
+
     const modules = await Promise.all([
       Promise.resolve().then(sdk.loadCursorSdk),
       Promise.resolve().then(sdk.loadCursorSdk),
     ]);
+
     expect(modules).toEqual([fixture.sdk, fixture.sdk]);
     expect(modules[0]).toBe(modules[1]);
     expect(fixture.requireSdk.mock.calls).toEqual([["@cursor/sdk"]]);

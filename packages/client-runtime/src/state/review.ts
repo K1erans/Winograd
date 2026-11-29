@@ -19,6 +19,7 @@ import {
   type QueryAnswerHandler,
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { Predicate } from "effect";
 
 interface PreviewRevisionState {
   readonly key: string | null;
@@ -39,6 +40,7 @@ export function createReviewEnvironmentAtoms<R, E>(
 ) {
   const patchReads = Semaphore.makeUnsafe(4);
   const diffFileScheduler = createAtomCommandScheduler();
+
   const diffPreview = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:review:diff-preview",
     tag: WS_METHODS.reviewGetDiffPreview,
@@ -49,6 +51,7 @@ export function createReviewEnvironmentAtoms<R, E>(
       previous: Option.Option<ReviewDiffPreviewResult>,
     ) {
       const hasCompletePreview = Option.exists(previous, (preview) => !preview.incomplete);
+
       if (
         !hasCompletePreview &&
         input.sourceKind &&
@@ -60,9 +63,11 @@ export function createReviewEnvironmentAtoms<R, E>(
           ...input,
           trackedOnly: true,
         });
+
         // Older servers ignore trackedOnly and already return the complete preview.
         if (!tracked.incomplete) return tracked;
         yield* emit(tracked);
+
         if (tracked.completionToken !== undefined) {
           return yield* request(WS_METHODS.reviewGetDiffPreview, {
             ...input,
@@ -70,10 +75,12 @@ export function createReviewEnvironmentAtoms<R, E>(
           });
         }
       }
+
       return yield* request(WS_METHODS.reviewGetDiffPreview, input);
     }),
-    ...(options.onDiffPreviewAnswer === undefined ? {} : { onAnswer: options.onDiffPreviewAnswer }),
+    onAnswer: options.onDiffPreviewAnswer,
   });
+
   // A file patch is a slice of the comparison its preview generated, so a preview revision
   // requested after the patch was read makes it stale. A read that overlaps the revision's own
   // read, such as the Diff panel's patches requested as it revalidates on show, is as fresh as it.
@@ -83,33 +90,44 @@ export function createReviewEnvironmentAtoms<R, E>(
   ) => {
     // Held outside the node so a swept and rebuilt node does not report a revision change.
     const states = new WeakMap<AtomRegistry.AtomRegistry, PreviewRevisionState>();
+
     return Atom.make((get) => {
       // Reading the preview here keeps its query mounted while any of its patches is read.
       const result = get(diffPreview(target));
+
       // A failed refresh keeps the last revision, so an error does not refresh every patch.
       const key = Option.match(AsyncResult.value(result), {
         onNone: () => null,
         onSome: (preview) => DateTime.formatIso(preview.generatedAt),
       });
+
       const previous = states.get(get.registry);
+
       const requestedAt = result.waiting
         ? // @effect-diagnostics-next-line globalDate:off - Compared with `AsyncResult` timestamps, which come from `Date.now`.
           (previous?.requestedAt ?? Date.now())
         : undefined;
+
       let revision = key;
+
       if (previous !== undefined && key === previous.key) revision = previous.revision;
       else if (previous !== undefined) {
         const since = requestedAt ?? previous.requestedAt;
         const read = get.once(patch);
+
         const fresh =
           since !== undefined &&
-          (read.waiting || (read._tag === "Success" && read.timestamp >= since));
+          (read.waiting || (Predicate.isTagged(read, "Success") && read.timestamp >= since));
+
         if (fresh) revision = previous.revision;
       }
+
       states.set(get.registry, { key, requestedAt, revision });
+
       return revision;
     });
   };
+
   return {
     branchCommits: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:review:branch-commits",
@@ -136,6 +154,7 @@ export function createReviewEnvironmentAtoms<R, E>(
             const source = result.sources.find(
               (source) => source.kind === input.request.file.sourceKind,
             );
+
             return source
               ? Effect.succeed(source)
               : Effect.fail(

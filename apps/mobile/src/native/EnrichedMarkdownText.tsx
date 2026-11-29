@@ -52,6 +52,7 @@ function enrichedStyle(
   const monospace = style.monoFontFamily;
   // The system family bolds only by weight, and Android bolds fallback glyphs only at a bold weight (app.config.ts).
   const boldFontWeight = "bold";
+
   // Keep the radius modest: iOS clips square table-cell borders without stroking the corner arcs.
   const block = {
     marginTop: 4,
@@ -60,6 +61,7 @@ function enrichedStyle(
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: style.dividerColor,
   };
+
   const body = {
     color: style.color,
     fontFamily: style.fontFamily,
@@ -68,8 +70,10 @@ function enrichedStyle(
     marginTop: 0,
     marginBottom: 8,
   };
+
   const heading = (level: number) => {
     const fontSize = style.headingFontSizes?.[level - 1] ?? style.fontSize * (1.6 - level * 0.1);
+
     return {
       ...body,
       color: style.strongColor,
@@ -80,6 +84,7 @@ function enrichedStyle(
       marginTop: 8,
     };
   };
+
   return {
     paragraph: body,
     math: {
@@ -194,11 +199,13 @@ function codeBlockElement(
   selectionMenuConfig: TextSelectionMenuConfig,
 ): ReactElement | undefined {
   const renderer = codeFenceRenderer(block.language, mathRenderingEnabled);
+
   if (renderer.kind === "mermaid") {
     return block.isComplete ? (
       <MermaidCodeBlock code={block.code} textStyle={textStyle} />
     ) : undefined;
   }
+
   if (renderer.kind === "math") {
     return block.isComplete ? (
       <EnrichedMarkdownText
@@ -216,6 +223,7 @@ function codeBlockElement(
       />
     ) : undefined;
   }
+
   if (renderer.kind === "highlight" && markdownStyle.codeBlock) {
     return (
       <HighlightedCodeBlock
@@ -229,6 +237,7 @@ function codeBlockElement(
       />
     );
   }
+
   return undefined;
 }
 
@@ -236,6 +245,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
+
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
   const accessibilityLabels = useMemo<AccessibilityLabels>(
     () => ({
@@ -257,6 +267,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     }),
     [gt],
   );
+
   // The library's built-in selection menu items default to English labels.
   const selectionMenuConfig = useMemo<TextSelectionMenuConfig>(
     () => ({
@@ -269,6 +280,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     }),
     [gt],
   );
+
   const { markdown, fileHrefs } = useMemo(() => {
     if (!fileEmbedLabel) {
       return {
@@ -278,17 +290,22 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         fileHrefs: new Set<string>(),
       };
     }
+
     const content = markdownWithInlineFileLinks(
       markdownForNativeParsing(props.markdown),
       ENRICHED_INLINE_FILE_LINK_REGEX,
     );
+
     const files = markdownWithFileEmbeds(content, fileEmbedLabel);
+
     return {
       ...files,
       markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown)),
     };
   }, [props.markdown, fileEmbedLabel]);
+
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
+
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];
     setParsedLinkUrls((previous) =>
@@ -297,10 +314,12 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         : urls,
     );
   };
+
   const textLinkRegex = useMemo(
     () => enrichedTextLinkRegex(props.skills, props.models),
     [props.skills, props.models],
   );
+
   // Recognized text links are added as the text is drawn, so
   // onLinksChange never reports them. Joined so a streaming tick keeps the value.
   const textLinkKey = useMemo(
@@ -310,26 +329,36 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         : "",
     [markdown, textLinkRegex],
   );
+
   const linkUrls = textLinkKey
     ? [...new Set([...parsedLinkUrls, ...textLinkKey.split("\n")])]
     : parsedLinkUrls;
+
   const { linkVariants, linkPillContent } = useEnrichedLinkVariants(linkUrls, props, fileHrefs);
   const linkRecognition = useMemo(() => ({ text: textLinkRegex ?? undefined }), [textLinkRegex]);
+
   const [activeMenu, setActiveMenu] = useState<{
     url: string;
     menu: NonNullable<ReturnType<NonNullable<typeof props.fileContextMenu>>>;
   } | null>(null);
+
   const { fileContextMenu, onFileContextMenuAction } = props;
+
   const onLinkPress = (url: string) => {
     const model = enrichedModelReference(url, props.models);
+
     if (model) {
       Dialog.alert(model.label, enrichedModelDetails(model));
+
       return;
     }
+
     (fileHrefs.has(url) ? (props.onImagePress ?? props.onLinkPress) : props.onLinkPress)?.(url);
   };
+
   const modelContextMenu = (url: string) => {
     const model = enrichedModelReference(url, props.models);
+
     return model
       ? {
           title: model.label,
@@ -340,12 +369,14 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         }
       : undefined;
   };
+
   const performMenuAction = (url: string, actionId: string) => {
     if (actionId === "enriched-open-link") onLinkPress(url);
     else if (actionId === "enriched-copy-link") copyTextWithHaptic(url);
     else if (actionId === "enriched-share-link") void Share.share({ message: url });
     else onFileContextMenuAction?.(url, actionId);
   };
+
   const linkContextMenuItems =
     Platform.OS === "ios" && (fileContextMenu || props.onLinkPress || props.onImagePress)
       ? Object.fromEntries(
@@ -359,6 +390,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
                   { id: "enriched-share-link", title: gt("Share link") },
                 ],
               };
+
             return [
               enrichedLinkVariantPattern(url),
               menu.actions.map((action) => ({
@@ -370,13 +402,17 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           }),
         )
       : undefined;
+
   const selectionClipboard = useMemo(() => {
     const fragment = decodeComposerContextFragment(props.contextClipboardFragment);
+
     if (!fragment) return undefined;
     const references = collectComposerContextReferences(props.markdown);
+
     const linkTextByUrl = Object.fromEntries(
       references.flatMap((reference) => {
         const record = fragment.records.find((entry) => entry.contextId === reference.contextId);
+
         return record
           ? [
               [
@@ -387,6 +423,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           : [];
       }),
     );
+
     return {
       linkTextByUrl,
       htmlAttributes: {
@@ -395,9 +432,12 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       mimeTypes: { "app.t3.context-fragment": props.contextClipboardFragment! },
     };
   }, [props.contextClipboardFragment, props.markdown]);
+
   const { fontScale } = useWindowDimensions();
+
   const baseMarkdownStyle = useMemo(() => {
     const style = enrichedStyle(props.textStyle, themeAppearance === "dark", fontScale);
+
     return {
       ...style,
       paragraph: props.textAlign
@@ -405,12 +445,14 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         : style.paragraph,
     };
   }, [props.textStyle, props.textAlign, themeAppearance, fontScale]);
+
   // Link variants change as a message streams. The code renderer reads only the base style, so
   // it stays the same function and the library keeps its rendered blocks.
   const markdownStyle = useMemo(
     () => ({ ...baseMarkdownStyle, linkVariants }),
     [baseMarkdownStyle, linkVariants],
   );
+
   const renderers = {
     image: renderImage
       ? (block: MarkdownImageBlock) => {
@@ -419,6 +461,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
             alt: block.altText || null,
             title: block.title || null,
           });
+
           return isValidElement(element) ? element : undefined;
         }
       : undefined,
@@ -433,7 +476,9 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         selectionMenuConfig,
       ),
   };
+
   const resolveNativeImageSource = useRetryingImageSource(resolveImageSource);
+
   const renderMarkdown = (openAndroidMenu?: () => void) => {
     const onLinkLongPress =
       Platform.OS === "android" && props.fileContextMenu
@@ -446,6 +491,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
                   { id: "enriched-copy-link", title: gt("Copy link") },
                 ],
               };
+
             setActiveMenu({ url, menu });
             openAndroidMenu?.();
           }

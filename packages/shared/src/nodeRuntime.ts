@@ -35,10 +35,12 @@ export interface SelfInvocation {
 /** Packaged binaries repeat the binary at argv[1]; callers must not assemble execPath/argv[1] themselves. */
 export const resolveSelfInvocation = Effect.fn("nodeRuntime.resolveSelfInvocation")(function* () {
   const command = yield* HostProcess.ExecutablePath;
+
   if (yield* HostProcess.IsExecutable)
     return { command, entrypoint: undefined } satisfies SelfInvocation;
   const path = yield* Path.Path;
   const entry = (yield* HostProcess.Arguments)[1];
+
   // Children spawn from their own working directory, so the script path must be absolute.
   return {
     command,
@@ -57,25 +59,32 @@ export const resolveNodeExecutable = Effect.fn("nodeRuntime.resolveNodeExecutabl
   environment?: NodeJS.ProcessEnv,
 ) {
   const executablePath = yield* HostProcess.ExecutablePath;
+
   if (!(yield* HostProcess.IsExecutable)) return executablePath;
 
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const env = environment ?? (yield* HostProcess.Environment);
+
   const resolvedNodePath = yield* resolveCommandPath(platform === "win32" ? "node.exe" : "node", {
     env: platform === "win32" ? { ...env, PATHEXT: ".EXE" } : env,
   }).pipe(Effect.provideService(CommandResolutionCache, new Map()));
+
   if (resolvedNodePath === null) return yield* new NodeRuntimeUnavailableError({ feature });
   const nodePath = path.resolve(resolvedNodePath);
+
   const resolvedPath = yield* fs
     .realPath(nodePath)
     .pipe(Effect.mapError((cause) => new NodeRuntimeUnavailableError({ feature, cause })));
+
   if (resolvedPath === executablePath) return yield* new NodeRuntimeUnavailableError({ feature });
+
   const [hostInfo, nodeInfo] = yield* Effect.all([
     fs.stat(executablePath).pipe(Effect.option),
     fs.stat(nodePath).pipe(Effect.option),
   ]);
+
   if (
     Option.isSome(hostInfo) &&
     Option.isSome(nodeInfo) &&
@@ -87,6 +96,7 @@ export const resolveNodeExecutable = Effect.fn("nodeRuntime.resolveNodeExecutabl
   ) {
     return yield* new NodeRuntimeUnavailableError({ feature });
   }
+
   // Launchers such as Vite+ dispatch by argv[0]; keep the node name intact.
   return nodePath;
 });

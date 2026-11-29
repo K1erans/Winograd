@@ -36,6 +36,7 @@ import {
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
+
 type BooleanDescriptor = Extract<ProviderOptionDescriptor, { type: "boolean" }>;
 
 /** Service tiers, Claude's Fast mode, and Ultracode sit in the footer, not the column. */
@@ -46,6 +47,7 @@ function splitSpeed(
   const speedSelect = selects.find((descriptor) => descriptor.id === "serviceTier") ?? null;
   const fastToggle = toggles.find((descriptor) => descriptor.id === "fastMode") ?? null;
   const ultracodeToggle = toggles.find((descriptor) => descriptor.id === "ultracode") ?? null;
+
   return {
     speedSelect,
     fastToggle,
@@ -70,12 +72,20 @@ function columnControls(
   toggles: ReadonlyArray<BooleanDescriptor>,
 ) {
   const { columnSelects, columnToggles } = splitSpeed(selects, toggles);
+
   const controls: ReadonlyArray<ColumnControl> = [
     ...columnSelects.map((descriptor) => ({ kind: "select" as const, descriptor })),
     ...columnToggles.map((descriptor) => ({ kind: "boolean" as const, descriptor })),
   ];
+
   const effort = controls.find((control) => isReasoningControl(control.descriptor)) ?? null;
+
   return { effort, others: controls.filter((control) => control !== effort) };
+}
+
+interface ComposerEffortDescription {
+  suffix: ReactNode;
+  detail: string | null;
 }
 
 /**
@@ -88,15 +98,19 @@ export function describeComposerEffort(
   effortDisplay: EffortDisplay,
   size: ComposerControlSize,
   resolve: MessageResolver = m,
-): { suffix: ReactNode; detail: string | null } {
+): ComposerEffortDescription {
   if (!traits) return { suffix: null, detail: null };
   const visibility = getTraitsSectionVisibility({ ...traits, resolve });
+
   if (!visibility.hasAnyControls) return { suffix: null, detail: null };
+
   const modelSelection =
     traits.instanceId && traits.model
       ? { instanceId: traits.instanceId, model: traits.model, options: traits.modelOptions ?? [] }
       : null;
+
   const primary = visibility.primarySelectDescriptor;
+
   const display = buildTraitsTriggerDisplay(
     {
       descriptors: visibility.descriptors,
@@ -107,11 +121,14 @@ export function describeComposerEffort(
     },
     resolve,
   );
+
   // The same reasoning control the column lists, wherever the agent put it among its options.
   const reasoning =
     columnControls(visibility.selectDescriptors, visibility.booleanDescriptors).effort
       ?.descriptor ?? null;
+
   const ultrathink = visibility.ultrathinkPromptControlled && reasoning === primary;
+
   const glyph =
     reasoning?.type === "select"
       ? resolveEffortGlyph(
@@ -121,6 +138,7 @@ export function describeComposerEffort(
             : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection),
         )
       : null;
+
   // Workflow levels such as Ultracode always show their name; the setting names every level.
   const word = glyph
     ? (glyph.special ?? (effortDisplay === "label" ? glyph.label : null))
@@ -137,7 +155,9 @@ export function describeComposerEffort(
               modelSelection,
               traits.reportedModelSelection,
             ) ?? (reasoning.id === "thinking" ? reasoning.label : null));
+
   const fast = display.speedLabel === "Fast" || display.speedLabel === "Ultrafast";
+
   // Agent options such as modes live in the picker; the trigger adds only the context window.
   const contextWindow =
     visibility.contextWindowDescriptor &&
@@ -146,8 +166,10 @@ export function describeComposerEffort(
       modelSelection,
       traits.reportedModelSelection,
     );
+
   if (!word && !glyph && !fast && !display.ultracode && !contextWindow)
     return { suffix: null, detail: display.label };
+
   return {
     detail: display.label,
     suffix: (
@@ -186,6 +208,7 @@ export function describeComposerEffort(
 
 const COLUMN_ROW =
   "flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-sm text-foreground outline-none hover:bg-foreground/[0.09] focus-visible:bg-foreground/[0.09] disabled:cursor-not-allowed disabled:opacity-64";
+
 const COLUMN_LABEL = "px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs";
 
 function ColumnRow(props: {
@@ -200,6 +223,7 @@ function ColumnRow(props: {
   onPick: () => void;
 }) {
   const gt = useGT();
+
   const rowProps = {
     type: "button",
     role: "radio",
@@ -213,6 +237,7 @@ function ColumnRow(props: {
     className: COLUMN_ROW,
     onClick: props.onPick,
   } as const;
+
   const content = (
     <>
       <span className="min-w-0 flex-1 truncate">{props.label}</span>
@@ -232,7 +257,9 @@ function ColumnRow(props: {
       ) : null}
     </>
   );
+
   if (!props.description) return <button {...rowProps}>{content}</button>;
+
   return (
     <SharedTooltipTrigger
       render={<button {...rowProps} />}
@@ -247,6 +274,7 @@ function ColumnRow(props: {
 
 function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
   const arrow = event.key === "ArrowDown" || event.key === "ArrowUp";
+
   if (
     !arrow &&
     (event.key.length !== 1 ||
@@ -257,17 +285,23 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
       event.nativeEvent.isComposing)
   )
     return;
+
   // An option's side menu is a React child here, but it moves through its own items.
+  // SAFETY: keyboard events always target a DOM node.
   if (!event.currentTarget.contains(event.target as Node)) return;
+
   const rows = Array.from(
     event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-effort-row]:not(:disabled)"),
   );
+
   const index = rows.findIndex((row) => row === document.activeElement);
+
   const next = arrow
     ? rows[Math.min(rows.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)))]
     : [...rows.slice(index + 1), ...rows.slice(0, index + 1)].find((row) =>
         row.dataset.effortLevel?.toLowerCase().startsWith(event.key.toLowerCase()),
       );
+
   if (!next) return;
   event.preventDefault();
   event.stopPropagation();
@@ -278,11 +312,13 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
 function EffortLevels(props: { traits: TraitsSelectionInput }) {
   const traits = useTraitsSelection(props.traits);
   const { effort, others } = columnControls(traits.selectDescriptors, traits.booleanDescriptors);
+
   if (traits.modelIsUnavailable) {
     return (
       <>
         {traits.descriptors.map((descriptor) => {
           const value = traits.currentLabel(descriptor);
+
           return value ? (
             <div key={descriptor.id}>
               <div className={COLUMN_LABEL}>{descriptor.label}</div>
@@ -293,10 +329,13 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
       </>
     );
   }
+
   if (!effort && others.length === 0) return <NoEffortRow />;
+
   // Ultrathink in the prompt locks the levels; the first option then holds the tab stop.
   const locked =
     effort?.descriptor.id === traits.primarySelectDescriptor?.id && traits.ultrathinkInBodyText;
+
   return (
     <>
       {effort ? <EffortRows control={effort} traits={traits} locked={locked} /> : null}
@@ -334,6 +373,7 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
   const messages = useMessages();
   const { control, traits } = props;
   const { descriptor } = control;
+
   if (control.kind === "boolean") {
     return (
       <div role="radiogroup" aria-label={descriptor.label} className="flex flex-col gap-0.5">
@@ -353,11 +393,13 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
       </div>
     );
   }
+
   const { locked } = props;
   const value = traits.selectValue(control.descriptor);
   const choices = selectableProviderOptionChoices(control.descriptor);
   // An "Ultrathink:" prefix selects a level the column does not offer.
   const shown = choices.some((option) => option.id === value);
+
   return (
     <div role="radiogroup" aria-label={descriptor.label} className="flex flex-col gap-0.5">
       {locked ? (
@@ -410,6 +452,7 @@ function OptionMenuRow(props: {
   const choices = selectableProviderOptionChoices(descriptor);
   const value = traits.selectValue(descriptor);
   const current = choices.find((choice) => choice.id === value)?.label ?? "";
+
   return (
     <Menu
       open={open}
@@ -418,9 +461,11 @@ function OptionMenuRow(props: {
       onOpenChange={setOpen}
       onOpenChangeComplete={(isOpen) => {
         if (!isOpen) return;
+
         const checked = popupRef.current?.querySelector<HTMLElement>(
           '[role="menuitemradio"][aria-checked="true"]',
         );
+
         checked?.focus({ preventScroll: true });
         checked?.scrollIntoView({ block: "nearest" });
       }}
@@ -508,6 +553,7 @@ function OptionSwitchRow(props: {
   const gt = useGT();
   const { descriptor, traits } = props;
   const checked = descriptor.currentValue === true;
+
   return (
     <label className={cn(OPTION_ROW, "has-focus-visible:bg-foreground/[0.09]")}>
       <OptionRowText
@@ -541,13 +587,16 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
   const gt = useGT();
   const messages = useMessages();
   const picker = use(DockedPickerContext);
+
   const visibility = props.traits
     ? getTraitsSectionVisibility({ ...props.traits, resolve: messages })
     : null;
+
   const controls =
     props.traits && visibility
       ? columnControls(visibility.selectDescriptors, visibility.booleanDescriptors)
       : null;
+
   return (
     <>
       {/* Matches the search row's box, so one rule runs across the top of the popup. */}
@@ -588,6 +637,7 @@ function SpeedSegment(props: {
   onPick: () => void;
 }) {
   const speed = props.speed ?? props.label;
+
   const buttonProps = {
     type: "button",
     role: "radio",
@@ -596,6 +646,7 @@ function SpeedSegment(props: {
     className: FOOTER_SEGMENT,
     onClick: props.onPick,
   } as const;
+
   const content = (
     <>
       {speed === "Fast" || speed === "Ultrafast" ? (
@@ -604,7 +655,9 @@ function SpeedSegment(props: {
       {props.label}
     </>
   );
+
   if (!props.description) return <button {...buttonProps}>{content}</button>;
+
   return (
     <SharedTooltipTrigger render={<button {...buttonProps} />} label={props.description}>
       {content}
@@ -615,11 +668,14 @@ function SpeedSegment(props: {
 function SpeedControl(props: { traits: TraitsSelectionInput }) {
   const gt = useGT();
   const traits = useTraitsSelection(props.traits);
+
   const { speedSelect, fastToggle } = splitSpeed(
     traits.selectDescriptors,
     traits.booleanDescriptors,
   );
+
   if (traits.modelIsUnavailable || (!speedSelect && !fastToggle)) return null;
+
   return (
     <div
       role="radiogroup"
@@ -658,8 +714,10 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
 function UltracodeControl(props: { traits: TraitsSelectionInput }) {
   const traits = useTraitsSelection(props.traits);
   const { ultracodeToggle } = splitSpeed(traits.selectDescriptors, traits.booleanDescriptors);
+
   if (traits.modelIsUnavailable || !ultracodeToggle) return null;
   const on = ultracodeToggle.currentValue === true;
+
   return (
     <div className="flex rounded-lg bg-input/40 p-0.5">
       <button
@@ -685,8 +743,10 @@ function PermissionsMenu(props: {
   const gt = useGT();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const current = props.options.find((option) => option.mode === props.runtimeMode);
+
   if (!current) return null;
   const CurrentIcon = current.icon;
+
   return (
     <Menu
       onOpenChangeComplete={(open) => {

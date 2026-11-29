@@ -1,4 +1,5 @@
 import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -9,11 +10,13 @@ const actions = vi.hoisted(() => ({
   onOpenChange: vi.fn(),
   canManageProviders: true,
 }));
+
 const settingsHooks = vi.hoisted(() => ({
   read: vi.fn(() => ({ providerInstances: {} })),
   mutate: vi.fn(),
   useMutation: vi.fn(),
 }));
+
 const preparedAgent = vi.hoisted((): AcpRegistrySearchAgent => ({
   id: "kilo",
   name: "Kilo Code",
@@ -32,24 +35,33 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
   ...(await original()),
   squashAtomCommandFailure: () => new Error("The settings update failed."),
 }));
+
+// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useEnvironmentSettings: settingsHooks.read as never,
   usePersistEnvironmentProviderInstanceMutation: settingsHooks.useMutation as never,
 }));
+
 vi.mock(import("../../state/session"), async (original) => {
   const hasScope = (environmentId: EnvironmentId, scope: string) =>
     environmentId === "remote-device" && scope === "providers:manage" && actions.canManageProviders;
+
+  // SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
   return {
     ...(await original()),
     useEnvironmentScope: hasScope as never,
     readEnvironmentScope: hasScope as never,
   };
 });
+
 vi.mock(import("../ui/toast"), async (original) => {
   const actual = await original();
+
   return { ...actual, toastManager: { ...actual.toastManager, add: actions.toast } };
 });
+
+// SAFETY: partial test double; `never` lets the stub stand in for the real export's wider type.
 vi.mock(import("./AcpRegistrySearchStep"), async (original) => ({
   ...(await original()),
   AcpRegistrySearchStep: ((props: {
@@ -70,6 +82,7 @@ vi.mock(import("./AcpRegistrySearchStep"), async (original) => ({
     </div>
   )) as never,
 }));
+
 vi.mock(import("./ProviderWizardAuthenticationStep"), async (original) => ({
   ...(await original()),
   ProviderWizardAuthenticationStep: (props: {
@@ -92,9 +105,11 @@ const remoteEnvironmentId = EnvironmentId.make("remote-device");
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
+
   const promise = new Promise<T>((done) => {
     resolve = done;
   });
+
   return { promise, resolve };
 }
 
@@ -106,27 +121,36 @@ const dialog = () => (
     onOpenChange={actions.onOpenChange}
   />
 );
+
 function button(label: string) {
   const found = [...document.querySelectorAll("button")].find(
     (element) => element.textContent?.trim() === label,
   );
+
   expect(found, `button ${label}`).toBeDefined();
+
   return found!;
 }
+
 const click = (label: string) => act(async () => button(label).click());
+
 const radio = (label: string) =>
   [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
     (element) => element.textContent?.trim() === label,
   );
+
 const input = (selector: string) => {
   const found = document.querySelector<HTMLInputElement>(selector);
   expect(found, selector).not.toBeNull();
+
   return found!;
 };
+
 async function type(selector: string, value: string) {
   await userEvent.fill(input(selector), value);
   await act(async () => input(selector).blur());
 }
+
 const signInStep = () => document.querySelector('[aria-label="Sign-in step"]');
 
 async function prepareCodexInstance() {
@@ -136,6 +160,7 @@ async function prepareCodexInstance() {
   await type("#add-provider-label", "Work");
   await click("Next");
   stack.move();
+
   return screen;
 }
 
@@ -144,7 +169,7 @@ function setup() {
   actions.toast.mockReset();
   actions.onOpenChange.mockReset();
   settingsHooks.read.mockReset().mockReturnValue({ providerInstances: {} });
-  settingsHooks.mutate.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
+  settingsHooks.mutate.mockReset().mockResolvedValue(AsyncResult.success({}));
   settingsHooks.useMutation.mockReset().mockReturnValue(settingsHooks.mutate);
 }
 
@@ -212,7 +237,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
 
   it("awaits an atomic create before closing and retains prepared ACP metadata", async () => {
     setup();
-    const mutation = deferred<{ readonly _tag: "Success"; readonly value: unknown }>();
+    const mutation = deferred<AsyncResult.AsyncResult<unknown, unknown>>();
     settingsHooks.mutate.mockReturnValueOnce(mutation.promise);
     await using _screen = await render(dialog());
     await click("Show more");
@@ -236,7 +261,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
     expect(signInStep()).toBeNull();
 
-    await act(async () => mutation.resolve({ _tag: "Success", value: {} }));
+    await act(async () => mutation.resolve(AsyncResult.success({})));
     expect(actions.onOpenChange).not.toHaveBeenCalled();
     expect(signInStep()?.textContent).toContain("remote-device/acpRegistry_kilo_code");
     expect(settingsHooks.mutate).toHaveBeenCalledTimes(1);
@@ -255,10 +280,13 @@ describe("AddProviderInstanceDialog environment routing", () => {
 
     await type("#add-provider-acpRegistry-manual-commandPath", "dsh");
     const commandArgs = ["--profile", "acp", " literal $(value) ; ", ""];
+
     for (const [index, argument] of commandArgs.entries()) {
       await click("Add argument");
+
       if (argument) await type(`input[aria-label="Argument ${index + 1}"]`, argument);
     }
+
     await click("Add variable");
     await type('input[aria-label="Environment variable name 1"]', "DSH_PROFILE");
     await act(async () =>

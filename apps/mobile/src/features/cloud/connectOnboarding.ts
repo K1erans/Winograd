@@ -15,18 +15,23 @@ let pending: PendingRequest | null = null;
 
 export function requestConnectOnboarding(accountId: string): void {
   clearConnectOnboardingRequest();
+
   const request: PendingRequest = {
     accountId,
     timer: setTimeout(() => {
       void (async () => {
         const optedOut = await isConnectOnboardingOptedOut(accountId).catch(() => false);
+
         // A sign-out or a newer sign-in may have replaced this request while
         // the opt-out read was in flight.
         if (pending !== request) return;
+
         if (optedOut) {
           pending = null;
+
           return;
         }
+
         // Stays pending until navigation is ready, so a sign-out meanwhile still cancels it.
         whenRootNavigationReady(() => {
           if (pending !== request) return;
@@ -36,6 +41,7 @@ export function requestConnectOnboarding(accountId: string): void {
       })();
     }, PRESENT_ONBOARDING_DELAY_MS),
   };
+
   pending = request;
 }
 

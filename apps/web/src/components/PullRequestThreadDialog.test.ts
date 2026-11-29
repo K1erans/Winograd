@@ -4,66 +4,90 @@ import {
   EnvironmentId,
   ThreadId,
 } from "@t3tools/contracts";
+import type { BeginVcsActionInput, VcsActionTarget } from "@t3tools/client-runtime/state/vcs";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import { isValidElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({
+interface DialogTestState {
+  canOperate: boolean;
+  canWriteSourceControl: boolean;
+  hookValues: unknown[];
+  hookIndex: number;
+  tracks: number;
+  resets: number;
+  manager: { operation: string | null; error: null; isRunning: boolean };
+  interrupted: boolean;
+  pendingResponse: Promise<void> | undefined;
+  openChanges: boolean[];
+  checkouts: string[];
+  setupScripts: number;
+  prepared: { branch: string; worktreePath: string | null }[];
+}
+
+const state = vi.hoisted((): DialogTestState => ({
   canOperate: false,
   canWriteSourceControl: true,
-  hookValues: [] as unknown[],
+  hookValues: [],
   hookIndex: 0,
   tracks: 0,
   resets: 0,
-  manager: { operation: null as string | null, error: null, isRunning: false },
+  manager: { operation: null, error: null, isRunning: false },
   interrupted: false,
-  pendingResponse: undefined as Promise<void> | undefined,
-  openChanges: [] as boolean[],
-  checkouts: [] as string[],
+  pendingResponse: undefined,
+  openChanges: [],
+  checkouts: [],
   setupScripts: 0,
-  prepared: [] as { branch: string; worktreePath: string | null }[],
+  prepared: [],
 }));
 
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
-  useCallback: (callback: unknown) => callback,
-  useMemo: (factory: () => unknown) => factory(),
-  useState: (initial: unknown) => {
+  useCallback: <F>(callback: F) => callback,
+  useMemo: <T>(factory: () => T) => factory(),
+  useState: <S>(initial: S) => {
     const index = state.hookIndex++;
+
     if (index === state.hookValues.length) state.hookValues.push(initial);
-    return [state.hookValues[index], (value: unknown) => (state.hookValues[index] = value)];
+
+    return [state.hookValues[index], (value: S) => (state.hookValues[index] = value)];
   },
-  useRef: (current: unknown) => ({ current }),
+  useRef: <T>(current: T) => ({ current }),
   useEffect: () => {},
 }));
+
 vi.mock("gt-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("gt-react")>()),
   useGT:
     () =>
-    (text: string, values: Record<string, unknown> = {}) =>
+    (text: string, values: Record<string, string | number> = {}) =>
       text.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key])),
   useMessages: () => (text: string) => text,
   T: ({ children }: { children: ReactNode }) => children,
   Var: ({ children }: { children: ReactNode }) => children,
 }));
+
 vi.mock("@tanstack/react-pacer", () => ({
-  useDebouncedValue: (value: unknown) => [value, { state: { isPending: false } }],
+  useDebouncedValue: <T>(value: T) => [value, { state: { isPending: false } }],
 }));
+
 vi.mock("~/state/session", () => ({
-  useEnvironmentScope: (_environmentId: unknown, scope: string) =>
+  useEnvironmentScope: (_environmentId: EnvironmentId, scope: string) =>
     scope === AuthOrchestrationOperateScope
       ? state.canOperate
       : scope === AuthSourceControlWriteScope && state.canWriteSourceControl,
-  readEnvironmentScope: (_environmentId: unknown, scope: string) =>
+  readEnvironmentScope: (_environmentId: EnvironmentId, scope: string) =>
     scope === AuthOrchestrationOperateScope
       ? state.canOperate
       : scope === AuthSourceControlWriteScope && state.canWriteSourceControl,
 }));
+
 vi.mock("~/state/sourceControlActions", async () => {
   const { usePreparePullRequestThreadAction } = await vi.importActual<
     typeof import("~/state/sourceControlActions")
   >("~/state/sourceControlActions");
+
   return {
     readCachedPullRequestResolution: () => null,
     usePullRequestResolutionState: () => ({
@@ -72,12 +96,17 @@ vi.mock("~/state/sourceControlActions", async () => {
     usePreparePullRequestThreadAction,
   };
 });
+
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => state.manager }));
+
 vi.mock("~/rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
+
 vi.mock("~/state/use-atom-command", () => ({
-  useAtomCommand: (command: unknown) => command,
+  useAtomCommand: <C>(command: C) => command,
 }));
+
 vi.mock("~/state/sourceControl", () => ({ sourceControlEnvironment: {} }));
+
 vi.mock("~/state/git", () => ({
   gitEnvironment: {
     preparePullRequestThread: async ({
@@ -86,9 +115,12 @@ vi.mock("~/state/git", () => ({
       input: { mode: string; threadId?: string };
     }) => {
       state.checkouts.push(mode);
+
       if (mode === "worktree" && threadId) state.setupScripts += 1;
       await state.pendingResponse;
+
       if (state.interrupted) return AsyncResult.failure(Cause.interrupt());
+
       return AsyncResult.success({
         branch: "feature/pr",
         worktreePath: mode === "worktree" ? "/worktree" : null,
@@ -97,23 +129,37 @@ vi.mock("~/state/git", () => ({
     },
   },
 }));
+
 vi.mock("~/lib/utils", () => ({ cn: () => "" }));
+
 vi.mock("~/state/query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
+
 vi.mock("~/state/vcs", () => ({
   vcsEnvironment: { status: () => null },
   vcsActionManager: {
     stateAtom: () => "vcs-state",
-    track: (_registry: unknown, _target: unknown, _input: unknown, execute: () => unknown) => {
+    track: <A>(
+      _registry: AtomRegistry.AtomRegistry,
+      _target: VcsActionTarget,
+      _input: BeginVcsActionInput,
+      execute: () => A,
+    ) => {
       state.tracks += 1;
+
       return execute();
     },
     resetError: () => state.resets++,
   },
 }));
+
 vi.mock("./ui/button", () => ({ Button: "Button" }));
+
 vi.mock("./ui/input", () => ({ Input: "Input" }));
+
 vi.mock("./ui/spinner", () => ({ Spinner: "Spinner" }));
+
 vi.mock("./ui/toast", () => ({ toastManager: { add: vi.fn() } }));
+
 vi.mock("./ui/dialog", () => ({
   Dialog: "Dialog",
   DialogDescription: "DialogDescription",
@@ -126,21 +172,29 @@ vi.mock("./ui/dialog", () => ({
 
 import { PullRequestThreadDialog } from "./PullRequestThreadDialog";
 
-function findAction(node: ReactNode, label: string): (() => unknown) | null {
+type DialogAction = () => Promise<void> | void;
+
+function findAction(node: ReactNode, label: string): DialogAction | null {
   if (Array.isArray(node)) {
     for (const child of node) {
       const action = findAction(child, label);
+
       if (action) return action;
     }
+
     return null;
   }
-  if (!isValidElement<{ children?: ReactNode; onClick?: () => unknown }>(node)) return null;
+
+  if (!isValidElement<{ children?: ReactNode; onClick?: DialogAction }>(node)) return null;
+
   if (node.props.children === label) return node.props.onClick ?? null;
+
   return findAction(node.props.children, label);
 }
 
 function renderDialog() {
   state.hookIndex = 0;
+
   return PullRequestThreadDialog({
     open: true,
     environmentId: EnvironmentId.make("environment"),
@@ -156,7 +210,9 @@ function renderDialog() {
 
 function prepareAction(label: "Local" | "Worktree") {
   const action = findAction(renderDialog(), label);
+
   if (!action) throw new Error(`${label} action missing`);
+
   return action;
 }
 

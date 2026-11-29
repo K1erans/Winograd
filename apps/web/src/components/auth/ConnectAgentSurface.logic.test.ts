@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { AuthMcpClientAccess, RuntimeMode } from "@t3tools/contracts";
+import { AuthMcpApprovalDecision, AuthMcpClientAccess, RuntimeMode } from "@t3tools/contracts";
 
 import {
   agentRedirectUrl,
@@ -22,6 +22,7 @@ it("checks a typed code even in a signed-in browser, and approves without one at
     redirectHost: "poke.com",
     environmentHost: "prod-a1.t3coderelay.com",
   };
+
   const details = { ...signedOut, csrfToken: "csrf", oneClickAccess: AuthMcpClientAccess.literals };
   const access = resolveMcpAccess(null, undefined, false);
 
@@ -32,17 +33,13 @@ it("checks a typed code even in a signed-in browser, and approves without one at
       access: resolveMcpAccess(null, undefined, true),
       details,
     }),
-  ).toEqual({ _tag: "pairing-code", access: "auto", code: "7K2P9QXR4MZT" });
-  expect(resolveApprovalDecision({ code: "auto-q8rz3nwd5ktc", access, details })).toEqual({
-    _tag: "pairing-code",
-    access: "auto",
-    code: "auto-q8rz3nwd5ktc",
-  });
-  expect(resolveApprovalDecision({ code: "", access, details })).toEqual({
-    _tag: "browser-session",
-    access: "read-only",
-    csrfToken: "csrf",
-  });
+  ).toEqual(AuthMcpApprovalDecision.members[1].make({ access: "auto", code: "7K2P9QXR4MZT" }));
+  expect(resolveApprovalDecision({ code: "auto-q8rz3nwd5ktc", access, details })).toEqual(
+    AuthMcpApprovalDecision.members[1].make({ access: "auto", code: "auto-q8rz3nwd5ktc" }),
+  );
+  expect(resolveApprovalDecision({ code: "", access, details })).toEqual(
+    AuthMcpApprovalDecision.members[2].make({ access: "read-only", csrfToken: "csrf" }),
+  );
   expect(resolveApprovalDecision({ code: "", access, details: signedOut })).toBeNull();
 });
 
@@ -53,6 +50,7 @@ it("follows only https or loopback http redirects to an agent", () => {
   expect(agentRedirectUrl("http://localhost:51234/callback?code=x")).toBe(
     "http://localhost:51234/callback?code=x",
   );
+
   for (const url of [
     "javascript:alert(document.domain)",
     "data:text/html,hi",

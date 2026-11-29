@@ -48,11 +48,13 @@ const isThreadTranscriptTooLargeError = Schema.is(
   ThreadManagementService.ThreadTranscriptTooLargeError,
 );
 
-function isThreadNotFound(error: unknown): boolean {
+function isThreadNotFound(
+  error: unknown,
+): error is { readonly cause: { readonly _tag: "ProjectionStoreThreadNotFoundError" } } {
   return (
     Predicate.hasProperty(error, "cause") &&
     Predicate.hasProperty(error.cause, "_tag") &&
-    error.cause._tag === "ProjectionStoreThreadNotFoundError"
+    Predicate.isTagged(error.cause, "ProjectionStoreThreadNotFoundError")
   );
 }
 
@@ -92,15 +94,16 @@ export const layer = HttpApiBuilder.group(
           sql,
           listShellIndex: threadManagement.listActiveShellIndex(),
           readThreads: (threadIds) =>
-            threadManagement.readShellSnapshot({
-              location: "active",
-              ...(threadIds === undefined ? {} : { threadIds }),
-            }),
+            threadManagement.readShellSnapshot(
+              threadIds === undefined ? { location: "active" } : { location: "active", threadIds },
+            ),
           listProjects: projectStore.listShells(),
           latestSequence: applicationEvents.latestApplicationSequence,
           options,
         });
+
         const projects = yield* enrichProjectShells(snapshot.projects);
+
         return { ...snapshot, projects, projectIdentities: projectIdentitiesDigest(projects) };
       },
     );
@@ -112,6 +115,7 @@ export const layer = HttpApiBuilder.group(
       readonly resumeFrom?: string;
     }) => {
       const resumeFrom = query.resumeFrom === undefined ? Number.NaN : Number(query.resumeFrom);
+
       return loadShellUnlessResumable({
         events: applicationEvents,
         resumeFrom: Number.isSafeInteger(resumeFrom) && resumeFrom >= 0 ? resumeFrom : undefined,
@@ -139,6 +143,7 @@ export const layer = HttpApiBuilder.group(
             if (isThreadNotFound(error)) {
               return yield* failEnvironmentNotFound("thread_not_found");
             }
+
             return yield* failEnvironmentInternal(failureReason, error);
           }),
         ),
@@ -164,8 +169,8 @@ export const layer = HttpApiBuilder.group(
               anchorItemId === undefined
                 ? THREAD_HISTORY_PAGE_POLICY.maxUserTurns
                 : OLDER_THREAD_USER_TURN_LIMIT,
-            ...(anchorItemId === undefined ? {} : { anchorItemId }),
-            ...(anchorThreadId === undefined ? {} : { anchorThreadId }),
+            anchorItemId,
+            anchorThreadId,
           })
           .pipe(
             Effect.map((snapshot) => ({
@@ -177,6 +182,7 @@ export const layer = HttpApiBuilder.group(
                 if (isThreadNotFound(error)) {
                   return yield* failEnvironmentNotFound("thread_not_found");
                 }
+
                 return yield* failEnvironmentInternal("orchestration_thread_history_failed", error);
               }),
             ),
@@ -190,6 +196,7 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.orchestration.shellSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+
           return yield* answerShellSnapshot(args.query).pipe(
             traceLocalHandlerWork,
             Effect.catch((cause) =>
@@ -203,6 +210,7 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.orchestration.threadSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+
           const body = yield* loadThreadSnapshot(
             args.params.threadId,
             "orchestration_thread_snapshot_failed",
@@ -220,6 +228,7 @@ export const layer = HttpApiBuilder.group(
             ),
             traceLocalHandlerWork,
           );
+
           return HttpServerResponse.stream(body, { contentType: "application/json" });
         }),
       )
@@ -228,6 +237,7 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.orchestration.threadTranscript")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+
           return yield* threadManagement.getThreadTranscript(args.params.threadId).pipe(
             Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
             traceLocalHandlerWork,
@@ -236,9 +246,11 @@ export const layer = HttpApiBuilder.group(
                 if (isThreadTranscriptTooLargeError(error)) {
                   return yield* failEnvironmentInvalidRequest("thread_transcript_too_large");
                 }
+
                 if (isThreadNotFound(error)) {
                   return yield* failEnvironmentNotFound("thread_not_found");
                 }
+
                 return yield* failEnvironmentInternal(
                   "orchestration_thread_snapshot_failed",
                   error,
@@ -253,16 +265,19 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.orchestration.threadBoundedSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+
           const snapshot = yield* loadThreadSnapshotWindow(
             args.params.threadId,
             undefined,
             undefined,
             args.query.deferWork === "1",
           ).pipe(traceLocalHandlerWork);
+
           const bounded = buildBoundedThreadProjection({
             projection: snapshot.projection,
             snapshotSequence: snapshot.snapshotSequence,
           });
+
           return {
             snapshotSequence: snapshot.snapshotSequence,
             ...boundedSnapshotResponseFields({
@@ -280,12 +295,16 @@ export const layer = HttpApiBuilder.group(
           yield* annotateEnvironmentRequest(args.endpoint.name);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           const decoded = Result.try(() => decodeThreadHistoryCursor(args.query.cursor));
+
           if (Result.isFailure(decoded)) {
             const cause = decoded.failure;
+
             if (isInvalidThreadHistoryCursorError(cause))
               return yield* failEnvironmentInvalidRequest("invalid_history_cursor");
+
             return yield* failEnvironmentInternal("orchestration_thread_history_failed", cause);
           }
+
           return yield* threadManagement
             .getThreadHistoryPage(
               args.params.threadId,
@@ -307,6 +326,7 @@ export const layer = HttpApiBuilder.group(
                 Effect.fnUntraced(function* (cause) {
                   if (isThreadNotFound(cause))
                     return yield* failEnvironmentNotFound("thread_not_found");
+
                   return yield* failEnvironmentInternal(
                     "orchestration_thread_history_failed",
                     cause,

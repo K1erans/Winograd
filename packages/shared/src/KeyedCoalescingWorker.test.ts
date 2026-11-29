@@ -19,12 +19,14 @@ describe("makeKeyedCoalescingWorker", () => {
         process: (key, value): Effect.Effect<void> =>
           Effect.gen(function* () {
             processed.push(`${key}:${value}`);
+
             if (key !== "busy") return;
 
             if (value === 1) {
               yield* Deferred.succeed(busyStarted, undefined);
               yield* Deferred.await(releaseBusy);
             }
+
             if (value < 4) yield* worker.enqueue(key, value + 1);
           }),
       });
@@ -55,6 +57,7 @@ describe("makeKeyedCoalescingWorker", () => {
         process: (key, value) =>
           Effect.gen(function* () {
             processed.push(`${key}:${value}`);
+
             if (value === "first") {
               yield* Deferred.succeed(busyStarted, undefined);
               yield* Deferred.await(releaseBusy);
@@ -161,6 +164,7 @@ describe("makeKeyedCoalescingWorker", () => {
             if (value === "first") {
               yield* Deferred.succeed(firstStarted, undefined).pipe(Effect.orDie);
               yield* Deferred.await(releaseFailure);
+
               return yield* Effect.fail("boom");
             }
 
@@ -187,15 +191,18 @@ describe("makeKeyedCoalescingWorker", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const processed: string[] = [];
+
           const worker = yield* makeKeyedCoalescingWorker<string, string, never, never>({
             merge: (_current, next) => next,
             process: (key, value) => {
               if (value === "broken") throw new Error("processor construction failed");
+
               return Effect.sync(() => {
                 processed.push(`${key}:${value}`);
               });
             },
           });
+
           yield* worker.enqueue("first", "broken");
           yield* worker.enqueue("second", "healthy");
           yield* worker.drainKey("first");
@@ -205,6 +212,49 @@ describe("makeKeyedCoalescingWorker", () => {
           expect(processed).toEqual(["second:healthy", "first:recovered"]);
         }),
       ),
+  );
+
+  it.effect("unblocks drainKey on queued and pending work when the worker scope closes", () =>
+    Effect.gen(function* () {
+      const busyStarted = yield* Deferred.make<void>();
+      const workerScope = yield* Scope.make();
+
+      const worker = yield* makeKeyedCoalescingWorker<string, string, never, never>({
+        merge: (_current, next) => next,
+        process: (key) =>
+          Effect.gen(function* () {
+            if (key === "active") {
+              yield* Deferred.succeed(busyStarted, undefined);
+
+              return yield* Effect.never;
+            }
+          }),
+      }).pipe(Scope.provide(workerScope));
+
+      yield* worker.enqueue("active", "first");
+      yield* Deferred.await(busyStarted);
+      yield* worker.enqueue("active", "pending");
+      yield* worker.enqueue("queued", "waiting");
+
+      const drainedQueued = yield* Deferred.make<void>();
+      const drainedActive = yield* Deferred.make<void>();
+
+      yield* Effect.forkChild(
+        worker.drainKey("queued").pipe(Effect.andThen(Deferred.succeed(drainedQueued, undefined))),
+        { startImmediately: true },
+      );
+      yield* Effect.forkChild(
+        worker.drainKey("active").pipe(Effect.andThen(Deferred.succeed(drainedActive, undefined))),
+        { startImmediately: true },
+      );
+
+      yield* Scope.close(workerScope, Exit.void);
+
+      yield* Deferred.await(drainedQueued);
+      yield* Deferred.await(drainedActive);
+      yield* worker.enqueue("after-close", "ignored");
+      yield* worker.drainKey("after-close");
+    }),
   );
 
   it.effect("releases drainers once the worker scope closes with work still queued", () =>

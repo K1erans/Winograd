@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { run } from "./shell.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "Automatic machine selection uses the chosen project's workspace default",
@@ -12,9 +12,11 @@ test(
     const repository = {
       ".git/config": '[remote "origin"]\n\turl = https://github.com/scenario/demo.git\n',
     };
+
     await t3.project("demo", repository);
-    const second = makeState(SECOND_HOME);
+    const second = createState(SECOND_HOME);
     const server = startSecondServer(app.baseUrl ?? "");
+
     try {
       const { host, token } = await server.ready;
       const remoteProject = await second.state.project("demo", repository);

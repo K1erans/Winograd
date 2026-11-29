@@ -32,6 +32,7 @@ function parseChangeRequestUrl(url: URL) {
   const link = isTanStackSourceHost(url.hostname)
     ? parseChangeRequestPath(url, CHANGE_REQUEST_PATH)
     : null;
+
   return link === null
     ? null
     : { ...link, repositoryUrl: `${url.origin}/@${CHANGE_REQUEST_PATH.exec(url.pathname)![1]}` };
@@ -46,6 +47,7 @@ export const withoutOwnerMark = (repository: string) => repository.replace(/^(?:
 /** Links stored with the web's spelling compare equal to the project's own key. */
 function canonicalRepositoryKey(key: string): string | null {
   const slash = key.indexOf("/");
+
   return slash > 0 && isTanStackSourceHost(key.slice(0, slash))
     ? `${TANSTACK_SOURCE_HOST}/${withoutOwnerMark(key.slice(slash + 1))}`
     : null;
@@ -55,12 +57,14 @@ function canonicalRepositoryKey(key: string): string | null {
 function repositoryKeyFromRemote(key: string): string | null {
   // Remote parsing spells the `@` percent-encoded.
   const match = /^source\.tanstack\.com\/(?:@|%40)([^/@%]+\/[^/]+)$/u.exec(key);
+
   return match?.[1] === undefined
     ? null
     : `${TANSTACK_SOURCE_HOST}/${match[1].replace(/\.git$/u, "")}`;
 }
 
 export const settings = makeProviderSettingsSchema(hostCredentialSettingsFields);
+
 export type TanStackSourceSettings = typeof settings.Type;
 
 export const definition = defineSourceControl({

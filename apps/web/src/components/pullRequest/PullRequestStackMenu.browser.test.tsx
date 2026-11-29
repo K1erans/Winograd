@@ -3,15 +3,18 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-const state = vi.hoisted(() => ({ detail: "", sent: [] as unknown[] }));
+const state = vi.hoisted(() => ({ detail: "", sent: new Array<unknown>() }));
 
 vi.mock(import("~/state/use-atom-command"), async () => {
   const { PullRequestOperationError } = await import("@t3tools/contracts");
   const { Cause } = await import("effect");
   const { AsyncResult } = await import("effect/reactivity");
+
   return {
+    // SAFETY: every command the stack menu runs fails through this mock with the test's detail.
     useAtomCommand: (() => async (call: { readonly input: unknown }) => {
       state.sent.push(call.input);
+
       return AsyncResult.failure(
         Cause.fail(new PullRequestOperationError({ operation: "runAction", detail: state.detail })),
       );
@@ -42,6 +45,7 @@ it.each([
   },
 ])("$label refused with $detail shows $description", async (row) => {
   setup(row.detail);
+
   await using screen = await render(
     <ToastProvider>
       <PullRequestStackMenu
@@ -73,12 +77,14 @@ it.each([
       />
     </ToastProvider>,
   );
+
   if (row.label === "Rebase stack") {
     await screen.getByRole("button", { name: "Stack 1, layer 1 of 1" }).click();
     await page.getByRole("menuitem", { name: row.label }).click();
   } else {
     await screen.getByRole("button", { name: row.label, exact: true }).click();
   }
+
   await page.getByRole("dialog").getByRole("button", { name: row.label, exact: true }).click();
   await expect.element(page.getByText(row.description, { exact: true })).toBeInTheDocument();
   // The stack's own read can be ahead of the head the reader was shown; a merge lands only that one.
@@ -89,5 +95,6 @@ it.each([
         : { action: "update-branch" },
     ),
   ]);
+
   if (row.label !== "Merge stack") expect(state.sent[0]).not.toHaveProperty("expectedHeadSha");
 });

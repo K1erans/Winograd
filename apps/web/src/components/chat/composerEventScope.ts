@@ -21,10 +21,13 @@ export function useComposerMenuProps() {
       composerRef && !isCoarsePointer
         ? () => {
             const activeElement = document.activeElement;
+
             if (activeElement !== document.body && !isInsideComposerFloatingLayer(activeElement)) {
               return false;
             }
+
             composerRef.current?.focusAtEnd();
+
             return false;
           }
         : undefined,
@@ -63,6 +66,7 @@ export function markOpenToPermissions(trigger: HTMLElement): void {
 export function focusRequestedPermission(open: boolean, trigger: HTMLElement | null): void {
   if (!trigger?.dataset.openToPermissions) return;
   delete trigger.dataset.openToPermissions;
+
   if (open) focusCheckedPermission(trigger);
 }
 
@@ -87,11 +91,15 @@ export function markOpenToEffort(trigger: HTMLElement): void {
 export function takeOpenTarget(trigger: HTMLElement | null): "effort" | "permissions" | null {
   if (trigger?.dataset.openToEffort) {
     delete trigger.dataset.openToEffort;
+
     return "effort";
   }
+
   if (trigger?.dataset.openToPermissions) {
     delete trigger.dataset.openToPermissions;
+
     return "permissions";
   }
+
   return null;
 }

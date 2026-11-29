@@ -11,10 +11,13 @@ import { installFileEditorDismissal } from "./fileEditorDismissal";
 describe("installFileEditorDismissal", () => {
   it("keeps a text selection made outside the file while its search is open", async () => {
     let editor: Editor<"file" | "file-diff", undefined, undefined> | undefined;
+
     const createEditor: EditorFactory<undefined, undefined> = (...args) =>
       (editor = new Editor(...args));
+
     // File paints nothing until the shared highlighter has loaded; once it has, mount renders synchronously.
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+
     await using screen = await render(
       <>
         <p>Assistant reply</p>
@@ -25,6 +28,7 @@ describe("installFileEditorDismissal", () => {
         </div>
       </>,
     );
+
     const shadowRoot = () => screen.container.querySelector("diffs-container")?.shadowRoot;
     const content = shadowRoot()?.querySelector<HTMLElement>("[data-content]");
     expect(content).toBeTruthy();
@@ -48,12 +52,14 @@ describe("installFileEditorDismissal", () => {
 
     using _dismissal = {
       [Symbol.dispose]: installFileEditorDismissal({
+        // SAFETY: the file-surface test id is on a div, an HTMLElement.
         root: screen.getByTestId("file-surface").element() as HTMLElement,
         editor: editor!,
         isBlocked: () => false,
         onDismiss: () => {},
       }),
     };
+
     const reply = screen.getByText("Assistant reply").element();
     const range = document.createRange();
     range.selectNodeContents(reply);
@@ -66,9 +72,12 @@ describe("installFileEditorDismissal", () => {
 
   it("leaves the editor focused when Escape belongs to an IME composition", async () => {
     let editor: Editor<"file" | "file-diff", undefined, undefined> | undefined;
+
     const createEditor: EditorFactory<undefined, undefined> = (...args) =>
       (editor = new Editor(...args));
+
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+
     await using screen = await render(
       <div data-testid="file-surface">
         <EditProvider createEditor={createEditor}>
@@ -76,6 +85,7 @@ describe("installFileEditorDismissal", () => {
         </EditProvider>
       </div>,
     );
+
     const shadowRoot = screen.container.querySelector("diffs-container")?.shadowRoot;
     const content = shadowRoot?.querySelector<HTMLElement>("[data-content]");
     expect(content).toBeTruthy();
@@ -85,17 +95,21 @@ describe("installFileEditorDismissal", () => {
     const onDismiss = vi.fn();
     const onAppKeyDown = vi.fn();
     window.addEventListener("keydown", onAppKeyDown);
+
     using _appKeyDown = {
       [Symbol.dispose]: () => window.removeEventListener("keydown", onAppKeyDown),
     };
+
     using _dismissal = {
       [Symbol.dispose]: installFileEditorDismissal({
+        // SAFETY: the file-surface test id is on a div, an HTMLElement.
         root: screen.getByTestId("file-surface").element() as HTMLElement,
         editor: editor!,
         isBlocked: () => false,
         onDismiss,
       }),
     };
+
     const pressEscape = (init: KeyboardEventInit) => {
       const event = new KeyboardEvent("keydown", {
         key: "Escape",
@@ -104,7 +118,9 @@ describe("installFileEditorDismissal", () => {
         cancelable: true,
         ...init,
       });
+
       content!.dispatchEvent(event);
+
       return event;
     };
 
@@ -123,13 +139,17 @@ describe("installFileEditorDismissal", () => {
 
   it("lets clicks beside the open search panel reach the file's code", async () => {
     let editor: Editor<"file" | "file-diff", undefined, undefined> | undefined;
+
     const createEditor: EditorFactory<undefined, undefined> = (...args) =>
       (editor = new Editor(...args));
+
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+
     const contents = Array.from(
       { length: 12 },
       (_, index) => `const server${index} = "a line long enough to run under the find bar";\n`,
     ).join("");
+
     await using screen = await render(
       <div style={{ width: 600 }}>
         <EditProvider createEditor={createEditor}>
@@ -137,6 +157,7 @@ describe("installFileEditorDismissal", () => {
         </EditProvider>
       </div>,
     );
+
     const shadowRoot = screen.container.querySelector("diffs-container")?.shadowRoot;
     const content = shadowRoot?.querySelector<HTMLElement>("[data-content]");
     expect(content).toBeTruthy();
@@ -156,15 +177,20 @@ describe("installFileEditorDismissal", () => {
         cancelable: true,
       }),
     );
+
     const widget = await vi.waitFor(() => {
       const panelHost = [...shadowRoot!.querySelectorAll("*")].find((element) =>
         element.shadowRoot?.querySelector("[data-search-panel]"),
       );
+
       const found = panelHost?.shadowRoot?.querySelector("[data-editor-widget]");
       expect(found).toBeTruthy();
+
       return found!;
     });
+
     const widgetBox = widget.getBoundingClientRect();
+
     const beside = shadowRoot!.elementFromPoint(
       widgetBox.left - 100,
       widgetBox.top + widgetBox.height / 2,

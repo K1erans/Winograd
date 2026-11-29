@@ -97,6 +97,7 @@ export const openCodeForkSessions = [
 ] as const;
 
 const userData = '{"time":{"created":1792619988283},"text":"Say usage proof"}';
+
 const assistantData =
   '{"time":{"created":1792619988284,"completed":1792619988285},"agent":"build","model":{"id":"claude-sonnet-4-5","providerID":"anthropic"},"content":[{"type":"text","text":"usage proof"}],"finish":"stop","cost":0.01,"tokens":{"input":1000,"output":200,"reasoning":0,"cache":{"read":300,"write":0}}}';
 

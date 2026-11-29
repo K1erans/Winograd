@@ -39,6 +39,7 @@ describe("client settings hydration", () => {
     timestampFormat: "12-hour" as const,
     favorites: [{ provider: ProviderInstanceId.make("codex_work"), model: "gpt-5.6" }],
   };
+
   const onboardingCompletedAt = "2026-09-05T12:00:00.000Z";
   const complete = (current: ClientSettings) => ({ ...current, onboardingCompletedAt });
 
@@ -50,10 +51,12 @@ describe("client settings hydration", () => {
         finishRead = resolve;
       }),
     );
+
     const patch = prepareModelPreferencesPatch(DEFAULT_SERVER_SETTINGS, {
       setModelFavorites: [{ provider, model: "new", favorite: true }],
       setModelsHidden: [{ provider, model: "new", hidden: true }],
     });
+
     expect(getClientSettings()).toBe(DEFAULT_CLIENT_SETTINGS);
     finishRead({
       ...savedSettings,
@@ -106,6 +109,7 @@ describe("client settings hydration", () => {
           finishRead = resolve;
         }),
     );
+
     const persisted = new Promise<ClientSettings>((resolve) => {
       persistenceMocks.setClientSettings.mockImplementationOnce(async (settings) => {
         resolve(settings);
@@ -125,19 +129,26 @@ describe("client settings hydration", () => {
 
   it("preserves patch order across hydration and a blocked completion write", async () => {
     let finishRead!: (settings: ClientSettings) => void;
+
     const read = new Promise<ClientSettings>((resolve) => {
       finishRead = resolve;
     });
+
     persistenceMocks.getClientSettings.mockReturnValue(read);
     let finishCompletionWrite!: () => void;
+
     const blockedWrite = new Promise<void>((resolve) => {
       finishCompletionWrite = resolve;
     });
+
     let signalCompletionWrite!: () => void;
+
     const completionWriteStarted = new Promise<void>((resolve) => {
       signalCompletionWrite = resolve;
     });
+
     let durableSettings: ClientSettings = savedSettings;
+
     const persist = vi
       .fn<(settings: ClientSettings) => Promise<void>>()
       .mockImplementationOnce(async (settings) => {
@@ -171,11 +182,14 @@ describe("persistClientSettingsPatch", () => {
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     let finishFirst!: () => void;
     let markFirstStarted!: () => void;
+
     const firstStarted = new Promise<void>((resolve) => {
       markFirstStarted = resolve;
     });
+
     persistenceMocks.setClientSettings.mockImplementationOnce(() => {
       markFirstStarted();
+
       return new Promise<void>((resolve) => {
         finishFirst = resolve;
       });
@@ -199,6 +213,7 @@ describe("persistClientSettingsPatch", () => {
   // regression: #35010 a save in one tab reverted settings another tab saved after it loaded
   it("keeps a setting another tab saved after this tab loaded", async () => {
     vi.stubGlobal("window", new EventTarget());
+
     try {
       await ensureClientSettingsHydrated();
       const otherTabSettings = { ...DEFAULT_CLIENT_SETTINGS, timestampFormat: "12-hour" as const };
@@ -222,9 +237,11 @@ describe("persistClientSettingsPatch", () => {
 describe("persistClientSettingsUpdate", () => {
   it("publishes the update only after persistence succeeds", async () => {
     let finishPersistence!: () => void;
+
     const persistence = new Promise<void>((resolve) => {
       finishPersistence = resolve;
     });
+
     const setClientSettings = vi.fn(() => persistence);
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
 
@@ -245,9 +262,11 @@ describe("persistClientSettingsUpdate", () => {
   it("preserves an optimistic write made while an awaited update persists", async () => {
     let finishFirstPersistence!: () => void;
     let durableSettings = DEFAULT_CLIENT_SETTINGS;
+
     const firstPersistence = new Promise<void>((resolve) => {
       finishFirstPersistence = resolve;
     });
+
     const persist = vi
       .fn<(settings: typeof DEFAULT_CLIENT_SETTINGS) => Promise<void>>()
       .mockImplementationOnce((settings) =>
@@ -258,6 +277,7 @@ describe("persistClientSettingsUpdate", () => {
       .mockImplementation(async (settings) => {
         durableSettings = settings;
       });
+
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     const importedProfile = { id: "profile-import", name: "Imported", kind: "persistent" as const };
 
@@ -268,6 +288,7 @@ describe("persistClientSettingsUpdate", () => {
       }),
       persist,
     );
+
     await Promise.resolve();
     const patch = persistClientSettingsPatch({ wordWrap: false }, persist);
     finishFirstPersistence();
@@ -292,6 +313,7 @@ describe("mergeEnvironmentSettings", () => {
       sidebarAutoSettleAfterDays: 14,
       sidebarAutoSettleOnMerge: false,
     };
+
     const legacyClientSettings = {
       ...DEFAULT_CLIENT_SETTINGS,
       sidebarAutoSettleAfterDays: 1,
@@ -308,10 +330,12 @@ describe("mergeEnvironmentSettings", () => {
 describe("onboarding completion persistence", () => {
   it("keeps onboarding incomplete after a failed save and preserves preferences on retry", async () => {
     const failure = new Error("disk full");
+
     const persist = vi
       .fn<(settings: typeof DEFAULT_CLIENT_SETTINGS) => Promise<void>>()
       .mockRejectedValueOnce(failure)
       .mockResolvedValue(undefined);
+
     const existingSettings = {
       ...DEFAULT_CLIENT_SETTINGS,
       timestampFormat: "12-hour" as const,
@@ -322,8 +346,10 @@ describe("onboarding completion persistence", () => {
         },
       ],
     };
+
     __setClientSettingsForTests(existingSettings);
     const onboardingCompletedAt = "2026-09-01T12:00:00.000Z";
+
     const complete = (current: typeof DEFAULT_CLIENT_SETTINGS) => ({
       ...current,
       onboardingCompletedAt,
@@ -348,13 +374,16 @@ it("uses the environment's model preferences after migration, including empty li
     favorites: [{ provider: ProviderInstanceId.make("codex_work"), model: "old" }],
     providerModelPreferences: { codex_work: { hiddenModels: ["old"], modelOrder: [] } },
   };
+
   expect(mergeEnvironmentSettings(DEFAULT_SERVER_SETTINGS, client).favorites).toEqual(
     client.favorites,
   );
+
   const merged = mergeEnvironmentSettings(
     { ...DEFAULT_SERVER_SETTINGS, favorites: [], providerModelPreferences: {} },
     client,
   );
+
   expect(merged.favorites).toEqual([]);
   expect(merged.providerModelPreferences).toEqual({});
 });

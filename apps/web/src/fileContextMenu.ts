@@ -31,6 +31,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { msg, useMessages } from "gt-react";
 
 import type { MessageResolver } from "./i18n/messages";
+import { Predicate } from "effect";
 
 export type FileContextMenuAction =
   | "reveal-in-folder"
@@ -54,12 +55,15 @@ export function resolveFileContextMenuAbsolutePath(target: FileContextMenuTarget
     workspaceRoot: target.workspaceRoot,
     repositoryRoot: target.repositoryRoot,
   });
+
   if (workspaceFilePath === null) return null;
+
   if (target.workspaceRoot === undefined) {
     return workspaceFilePath.startsWith("/") || /^[a-zA-Z]:/.test(workspaceFilePath)
       ? workspaceFilePath
       : null;
   }
+
   return resolvePathLinkTarget(workspaceFilePath, target.workspaceRoot);
 }
 
@@ -79,6 +83,7 @@ function buildFileContextMenuItems(input: {
 }): readonly ContextMenuItem<FileContextMenuAction>[] {
   if (!input.hasAbsolutePath) return [];
   const items: ContextMenuItem<FileContextMenuAction>[] = [];
+
   if (input.capabilities.canOpenDefault) {
     items.push({
       id: "open",
@@ -86,6 +91,7 @@ function buildFileContextMenuItems(input: {
       icon: "pencil",
     });
   }
+
   if (input.capabilities.revealLabel !== undefined) {
     items.push({
       id: "reveal-in-folder",
@@ -93,21 +99,30 @@ function buildFileContextMenuItems(input: {
       icon: "folder-tree",
     });
   }
+
   const editorIds = input.capabilities.editorIds.filter((id) => id !== "file-manager");
+
   if (editorIds.length > 0) {
     items.push({
       id: "open-with",
       label: input.resolve(msg("Open with")),
       children: editorIds.map((editorId) => {
         const iconImage = input.editorIcons.get(editorId);
-        return {
-          id: `editor:${editorId}` as FileContextMenuAction,
-          label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
-          ...(iconImage === undefined ? {} : { iconImage }),
-        };
+
+        return iconImage === undefined
+          ? {
+              id: `editor:${editorId}` as const,
+              label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
+            }
+          : {
+              id: `editor:${editorId}` as const,
+              label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
+              iconImage,
+            };
       }),
     });
   }
+
   return items;
 }
 
@@ -129,6 +144,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     : mode === "remote-links"
       ? remoteCapableEditors
       : [];
+
   const capabilities: FileContextMenuCapabilities = {
     // WSL can reveal in Windows Explorer despite reporting Linux; use server wording.
     revealLabel:
@@ -142,6 +158,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     canOpenDefault: isLocalExec && availableEditors.includes("file-manager"),
     editorIds: availableEditors,
   };
+
   const editorIcons = useEditorMenuIcons(availableEditors);
 
   const editorFailureTitle = (editor: EditorId) =>
@@ -156,15 +173,21 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     target: FileContextMenuTarget,
   ): Promise<void> => {
     const absolutePath = resolveFileContextMenuAbsolutePath(target);
+
     if (absolutePath === null || environmentId === null) return;
 
     const reveal = action === "reveal-in-folder";
+
+    // SAFETY: every action besides open and reveal is `editor:${EditorId}`, so the suffix is an EditorId.
     const editor =
       action === "open" || reveal
         ? ("file-manager" as const)
         : (action.slice("editor:".length) as EditorId);
+
     if (action === "open" && !capabilities.canOpenDefault) return;
+
     if (reveal && capabilities.revealLabel === undefined) return;
+
     if (action !== "open" && !reveal && !capabilities.editorIds.includes(editor)) return;
 
     if (remoteHost !== null) {
@@ -174,20 +197,23 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
         absolutePath,
         isFile: target.isDirectory !== true,
       });
+
       if (url !== undefined && (await openRemoteEditorUrl(url))) return;
       toastManager.add({
         type: "error",
         title: editorFailureTitle(editor),
         description: absolutePath,
       });
+
       return;
     }
 
     const result = await openInEditor({
       environmentId,
-      input: { cwd: absolutePath, editor, ...(reveal ? { reveal: true } : {}) },
+      input: reveal ? { cwd: absolutePath, editor, reveal: true } : { cwd: absolutePath, editor },
     });
-    if (result._tag !== "Failure") return;
+
+    if (!Predicate.isTagged(result, "Failure")) return;
     toastManager.add({
       type: "error",
       title:
@@ -206,16 +232,19 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     source?: ContextMenuSource,
   ): Promise<void> => {
     const api = readLocalApi();
+
     const items = buildFileContextMenuItems({
       hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
       capabilities,
       editorIcons,
       resolve,
     });
+
     if (items.length === 0 || api === undefined) return;
     const clicked = await api.contextMenu.show(items, position, source);
+
     if (clicked === null) return;
-    await activate(clicked as FileContextMenuAction, target);
+    await activate(clicked, target);
   };
 
   return {
@@ -234,6 +263,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
 
 export function useFileContextMenuHandler(environmentId: EnvironmentId | null) {
   const contextMenu = useFileContextMenu(environmentId);
+
   return (
     target: FileContextMenuTarget,
     event?: Pick<MouseEvent, "type" | "button" | "detail" | "clientX" | "clientY">,

@@ -20,6 +20,7 @@ export const detect = Effect.fn("gitLabChangeRequestTemplate.detect")(
       maxOutputBytes: TREE_LIST_MAX_BYTES,
       appendTruncationMarker: true,
     });
+
     if (listing.stdoutTruncated) {
       return Option.none();
     }
@@ -28,6 +29,7 @@ export const detect = Effect.fn("gitLabChangeRequestTemplate.detect")(
       .split("\0")
       .map((record) => /^100(?:644|755) blob ([0-9a-f]{40,64})\t(.+)$/.exec(record))
       .find((entry) => entry?.[2]?.toLowerCase() === `${TEMPLATE_DIRECTORY}/default.md`)?.[1];
+
     if (!objectId) {
       return Option.none();
     }
@@ -39,10 +41,13 @@ export const detect = Effect.fn("gitLabChangeRequestTemplate.detect")(
       maxOutputBytes: TEMPLATE_MAX_BYTES,
       appendTruncationMarker: true,
     });
+
     const template = blob.stdout.trim();
+
     if (template.length === 0) {
       return Option.none();
     }
+
     return Option.some(
       blob.stdoutTruncated && !template.endsWith(TRUNCATION_MARKER)
         ? `${template}\n\n${TRUNCATION_MARKER}`

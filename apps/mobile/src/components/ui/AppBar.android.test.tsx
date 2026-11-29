@@ -7,41 +7,55 @@ vi.mock("react-native", () => ({
   Keyboard: { dismiss: () => {} },
   BackHandler: { addEventListener: () => ({ remove: () => {} }) },
 }));
+
 const useIsFocusedMock = vi.fn<() => boolean>(() => {
   throw new Error("Couldn't find a navigation object.");
 });
+
 // React Navigation throws this outside a navigator, as for the Arrange threads sheet.
 vi.mock("@react-navigation/native", () => ({
   useIsFocused: () => useIsFocusedMock(),
 }));
+
 vi.mock("./AndroidScreenHeader.android", () => ({
   AndroidScreenHeader: (props: { readonly title: string }) => <h1>{props.title}</h1>,
 }));
+
 vi.mock("./WorkspaceAppBar.android", () => ({
   useHasWorkspaceAppBar: () => false,
   WorkspaceAppBar: () => null,
 }));
+
 vi.mock("./AndroidAnchoredMenu.android", () => ({
   AndroidAnchoredMenu: (props: {
     readonly children?: ReactNode | ((open: () => void) => ReactNode);
-  }) => (typeof props.children === "function" ? props.children(() => {}) : props.children),
+  }) => (Predicate.isFunction(props.children) ? props.children(() => {}) : props.children),
 }));
+
 vi.mock("./ScreenHeaderButton.android", () => ({ ScreenHeaderButton: () => null }));
+
 vi.mock("./SearchField", () => ({ SearchField: () => null }));
+
 vi.mock("./Button", () => ({ Button: () => null }));
+
 vi.mock("../../features/layout/adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
 }));
+
 vi.mock("./useToolbarLayout", () => ({
   useToolbarLayout: () => ({ height: 48, paddingTop: 0, paddingBottom: 0 }),
 }));
+
 vi.mock("../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
+
 vi.mock("../../features/layout/useSidebarToggle", () => ({ useSidebarToggle: () => null }));
+
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeVariables: {} }),
 }));
 
 import { AppBar } from "./AppBar.android";
+import { Predicate } from "effect";
 
 const roots: Root[] = [];
 

@@ -5,9 +5,10 @@ import * as NodePath from "node:path";
 import { expect } from "e2e";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { createState, runPromise, test, WEB } from "./t3.ts";
 
 const CHOSEN_MODEL = "anthropic/claude-sonnet-4";
+
 // A supported Pi whose RPC discovery fails, so its catalog falls back to the "default" alias.
 const FAKE_PI = `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "0.84.3"; exit 0; fi
@@ -24,6 +25,7 @@ test(
     const settingsPath = NodePath.join(T3_HOME, "userdata/settings.json");
     const originalSettings = await NodeFSP.readFile(settingsPath, "utf8");
     const settings = JSON.parse(originalSettings);
+
     try {
       await NodeFSP.writeFile(fakePi, FAKE_PI, { mode: 0o755 });
       settings.providerInstances.pi = {
@@ -44,14 +46,17 @@ test(
 
       await screen.getByRole("textbox").fill("Which model is this?");
       await screen.getByRole("textbox").press("Enter");
-      const { cli } = makeState(T3_HOME);
+      const { cli } = createState(T3_HOME);
       await expect
         .poll(
           async () => {
             const listed = await runPromise(
               cli(["thread", "list", "--project", project, "--json"]),
             );
+
+            // SAFETY: `thread list --json` prints an array of thread summaries that each name a model.
             const threads = JSON.parse(listed.stdout) as Array<{ model: string }>;
+
             return threads[0]?.model ?? null;
           },
           { timeout: 30_000 },

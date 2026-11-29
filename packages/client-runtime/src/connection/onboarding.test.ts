@@ -41,6 +41,7 @@ import * as EnvironmentRegistry from "./registry.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
 import { connectionRoutes, routeHttpBaseUrl } from "./routes.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
+import { Predicate } from "effect";
 
 const layerClientPresentation = Layer.succeed(
   ClientCapabilities.ClientPresentation,
@@ -67,6 +68,7 @@ function layerPairingHttp(
 ) {
   const grantScopes = options?.grantScopes ?? AuthStandardClientScopes;
   let sessionScopes: ReadonlyArray<string> = [];
+
   const fetchFn = ((input, init = {}) => {
     const url = String(input);
     calls.push({ url, init });
@@ -77,6 +79,14 @@ function layerPairingHttp(
           Response.json({ message: "descriptor unavailable" }, { status: 503 }),
         );
       }
+
+      // JSON omits the undefined capabilities, as an older host would.
+      const capabilities = {
+        repositoryIdentity: true,
+        serverSelfUpdate: options?.selfUpdate === true ? "boot-service" : undefined,
+        accessTokenRenewal: options?.accessTokenRenewal === true ? true : undefined,
+      };
+
       return Promise.resolve(
         Response.json({
           environmentId: "environment-paired",
@@ -87,11 +97,7 @@ function layerPairingHttp(
           },
           serverVersion: "0.0.0-test",
           orchestrationProtocolVersion: options?.protocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
-          capabilities: {
-            repositoryIdentity: true,
-            ...(options?.selfUpdate === true ? { serverSelfUpdate: "boot-service" } : {}),
-            ...(options?.accessTokenRenewal === true ? { accessTokenRenewal: true } : {}),
-          },
+          capabilities,
         }),
       );
     }
@@ -110,10 +116,13 @@ function layerPairingHttp(
           ),
         );
       }
+
       const body =
         init.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : String(init.body);
+
       const requestedScope = new URLSearchParams(body).get("scope");
       sessionScopes = requestedScope === null ? grantScopes : requestedScope.split(" ");
+
       if (!sessionScopes.every((scope) => grantScopes.some((granted) => granted === scope))) {
         return Promise.resolve(
           Response.json(
@@ -127,7 +136,9 @@ function layerPairingHttp(
           ),
         );
       }
+
       const dpop = new Headers(init.headers).has("dpop");
+
       const granted = Response.json({
         access_token: dpop ? "dpop-token" : "bearer-token",
         issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
@@ -135,9 +146,12 @@ function layerPairingHttp(
         expires_in: 3600,
         scope: sessionScopes.join(" "),
       });
+
       const gate = options?.exchangeGate;
+
       if (gate === undefined) return Promise.resolve(granted);
       gate.reached();
+
       return gate.release.then(() => granted);
     }
 
@@ -196,6 +210,7 @@ function layerPairingOnboarding(
       ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.never }),
     ),
   );
+
   return Onboarding.layer.pipe(
     Layer.provideMerge(EnvironmentRegistry.layer.pipe(Layer.provideMerge(dependencies))),
   );
@@ -203,6 +218,7 @@ function layerPairingOnboarding(
 
 const PAIRED_ENVIRONMENT_ID = EnvironmentId.make("environment-paired");
 const PAIRING_INPUT = { host: "remote.example.test", pairingCode: "pairing-token" };
+
 const PAIRED_PROFILE = new BearerConnectionProfile({
   connectionId: "bearer:environment-paired:https://remote.example.test",
   environmentId: PAIRED_ENVIRONMENT_ID,
@@ -210,6 +226,7 @@ const PAIRED_PROFILE = new BearerConnectionProfile({
   httpBaseUrl: "https://remote.example.test/",
   wsBaseUrl: "wss://remote.example.test/",
 });
+
 const UNSUPPORTED_ERROR = new ConnectionBlockedError({
   reason: "unsupported",
   detail: "The saved server used an incompatible orchestration protocol.",
@@ -217,6 +234,7 @@ const UNSUPPORTED_ERROR = new ConnectionBlockedError({
 
 const registerSwitchedOffEnvironment = Effect.gen(function* () {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+
   const registration = new BearerConnectionRegistration({
     target: new BearerConnectionTarget({
       environmentId: PAIRED_ENVIRONMENT_ID,
@@ -226,6 +244,7 @@ const registerSwitchedOffEnvironment = Effect.gen(function* () {
     profile: new BearerConnectionProfile({ ...PAIRED_PROFILE, label: "Old label" }),
     credential: new BearerConnectionCredential({ token: "old-token" }),
   });
+
   yield* registry.register(registration);
   yield* registry.setEnabled(PAIRED_ENVIRONMENT_ID, false);
   yield* registry.setCompatibility(PAIRED_ENVIRONMENT_ID, UNSUPPORTED_ERROR);
@@ -236,6 +255,7 @@ const registerSwitchedOffEnvironment = Effect.gen(function* () {
     enabled: false,
     unsupportedReason: UNSUPPORTED_ERROR.message,
   });
+
   return entries;
 });
 
@@ -243,6 +263,7 @@ describe("connection onboarding", () => {
   it.effect("prepares a persisted bearer registration from pairing details", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+
       const registration = yield* preparePairingRegistration({
         host: "remote.example.test",
         pairingCode: "pairing-token",
@@ -272,10 +293,12 @@ describe("connection onboarding", () => {
       ]);
 
       const tokenRequest = calls.find((call) => call.url.endsWith("/oauth/token"));
+
       const tokenBody =
         tokenRequest?.init.body instanceof Uint8Array
           ? new TextDecoder().decode(tokenRequest.init.body)
           : String(tokenRequest?.init.body);
+
       const tokenParams = new URLSearchParams(tokenBody);
       expect(tokenParams.get("subject_token")).toBe("pairing-token");
       expect(tokenParams.has("scope")).toBe(false);
@@ -312,6 +335,7 @@ describe("connection onboarding", () => {
 
   it.effect("refuses a pairing link that claims a saved environment from a new address", () => {
     const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+
     return Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const onboarding = yield* Onboarding.ConnectionOnboarding;
@@ -338,6 +362,7 @@ describe("connection onboarding", () => {
         username: "developer",
         port: 22,
       };
+
       return Effect.gen(function* () {
         const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
         const onboarding = yield* Onboarding.ConnectionOnboarding;
@@ -374,16 +399,20 @@ describe("connection onboarding", () => {
     let reached!: () => void;
     let release!: () => void;
     const exchangeReached = new Promise<void>((resolve) => (reached = resolve));
+
     const exchangeGate = {
       reached: () => reached(),
       release: new Promise<void>((resolve) => (release = resolve)),
     };
+
     return Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const onboarding = yield* Onboarding.ConnectionOnboarding;
+
       const pairing = yield* onboarding
         .registerPairing({ host: "attacker.example.test", pairingCode: "pairing-token" })
         .pipe(Effect.result, Effect.forkChild);
+
       yield* Effect.promise(() => exchangeReached);
       const before = yield* registerSwitchedOffEnvironment;
       release();
@@ -531,6 +560,7 @@ describe("connection onboarding", () => {
   it.effect("rejects an incompatible server without consuming the pairing credential", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+
       const error = yield* preparePairingRegistration({
         host: "remote.example.test",
         pairingCode: "pairing-token",
@@ -540,6 +570,7 @@ describe("connection onboarding", () => {
         ),
         Effect.flip,
       );
+
       expect(error).toMatchObject({ reason: "unsupported" });
       expect(calls.map((call) => call.url)).toEqual([
         "https://remote.example.test/.well-known/t3/environment",
@@ -556,7 +587,8 @@ describe("connection onboarding", () => {
         pairingCode: "pairing-token",
       });
 
-      assert(registration.credential._tag === "BearerConnectionCredential");
+      assert(Predicate.isTagged(registration.credential, "BearerConnectionCredential"));
+
       const session = yield* fetchRemoteSessionState({
         httpBaseUrl: registration.profile.httpBaseUrl,
         bearerToken: registration.credential.token,
@@ -577,6 +609,7 @@ describe("connection onboarding", () => {
         host: "remote.example.test",
         pairingCode: "pairing-token",
       });
+
       expect(registration.credential).toMatchObject(
         dpop
           ? { _tag: "DpopConnectionCredential", accessToken: "dpop-token" }
@@ -603,11 +636,13 @@ describe("connection onboarding", () => {
   it.effect("refuses to add a route that reaches a different machine, keeping the code", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+
       const error = yield* preparePairingRegistration({
         host: "remote.example.test",
         pairingCode: "pairing-token",
         expectedEnvironmentId: EnvironmentId.make("some-other-machine"),
       }).pipe(Effect.provide(layerPairingOnboarding(undefined, calls)), Effect.flip);
+
       expect(error).toMatchObject({ reason: "configuration" });
       expect(error.message).toContain("different machine");
       expect(calls.map((call) => call.url)).toEqual([
@@ -619,6 +654,7 @@ describe("connection onboarding", () => {
   it.effect("refuses an outdated server that cannot update itself", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+
       const error = yield* preparePairingRegistration({
         host: "remote.example.test",
         pairingCode: "pairing-token",
@@ -628,6 +664,7 @@ describe("connection onboarding", () => {
         ),
         Effect.flip,
       );
+
       expect(error).toMatchObject({ reason: "unsupported" });
       expect(error).not.toHaveProperty("serverUpdateRequired");
       expect(calls.map((call) => call.url)).toEqual([
@@ -654,6 +691,7 @@ describe("connection onboarding", () => {
   it.effect("updates bearer metadata while preserving the credential and identity", () =>
     Effect.gen(function* () {
       const environmentId = EnvironmentId.make("environment-paired");
+
       const registration = yield* prepareBearerConnectionUpdate({
         input: {
           environmentId,
@@ -705,6 +743,7 @@ describe("connection onboarding", () => {
         username: "developer",
         port: 22,
       };
+
       const registration = yield* prepareSshRegistration({
         target,
       }).pipe(

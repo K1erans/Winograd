@@ -1,15 +1,22 @@
 import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { Predicate } from "effect";
+import type { ReactNode } from "react";
 
 /** Base UI updates omit undefined; clear actions with defined actionProps and empty children, treated as
  * invisible. */
-export function hasVisibleToastAction(actionProps: unknown): boolean {
-  if (actionProps == null || typeof actionProps !== "object") {
+export function hasVisibleToastAction(
+  actionProps: { readonly children?: ReactNode } | null | undefined,
+): boolean {
+  if (actionProps == null) {
     return false;
   }
+
   if (!("children" in actionProps)) {
     return false;
   }
+
   const children = actionProps.children;
+
   return children != null && children !== false && children !== "";
 }
 
@@ -18,6 +25,7 @@ export function shouldHideCollapsedToastContent(
   visibleToastCount: number,
 ): boolean {
   if (visibleToastCount <= 1) return false;
+
   return visibleToastIndex > 0;
 }
 
@@ -37,12 +45,14 @@ type VisibleToastLayoutItem<TToast extends object> = {
   offsetY: number;
 };
 
+export interface VisibleToastLayout<TToast extends object> {
+  frontmostHeight: number;
+  items: VisibleToastLayoutItem<TToast>[];
+}
+
 export function buildVisibleToastLayout<TToast extends object>(
   visibleToasts: readonly (TToast & ToastWithLayoutProps)[],
-): {
-  frontmostHeight: number;
-  items: VisibleToastLayoutItem<TToast & ToastWithLayoutProps>[];
-} {
+): VisibleToastLayout<TToast & ToastWithLayoutProps> {
   let fullIndex = 0;
   let fullOffsetY = 0;
   let liveIndex = 0;
@@ -58,8 +68,10 @@ export function buildVisibleToastLayout<TToast extends object>(
           visibleIndex: fullIndex,
           offsetY: fullOffsetY,
         };
+
         fullOffsetY += height;
         fullIndex += 1;
+
         return item;
       }
 
@@ -73,6 +85,7 @@ export function buildVisibleToastLayout<TToast extends object>(
       fullIndex += 1;
       liveOffsetY += height;
       liveIndex += 1;
+
       return item;
     },
   );
@@ -86,7 +99,7 @@ export function buildVisibleToastLayout<TToast extends object>(
 }
 
 function normalizeToastHeight(height: number | null | undefined): number {
-  return typeof height === "number" && Number.isFinite(height) && height > 0 ? height : 0;
+  return Predicate.isNumber(height) && Number.isFinite(height) && height > 0 ? height : 0;
 }
 
 export function shouldRenderThreadScopedToast(
@@ -107,6 +120,7 @@ export function shouldRenderThreadScopedToast(
   }
 
   const toastThreadId = data?.threadId;
+
   if (!toastThreadId) {
     return true;
   }

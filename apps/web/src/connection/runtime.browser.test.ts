@@ -7,6 +7,7 @@ import { connectionAtomRuntime } from "./runtime";
 function visit(path: string): Disposable {
   const previous = `${window.location.pathname}${window.location.search}`;
   window.history.replaceState(window.history.state, "", path);
+
   return {
     [Symbol.dispose]: () => window.history.replaceState(window.history.state, "", previous),
   };

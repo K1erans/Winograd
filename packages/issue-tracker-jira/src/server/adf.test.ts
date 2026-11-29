@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { adfToMarkdown, hasUnwritableContent, markdownToAdf } from "./adf.ts";
+import { type AdfNode, adfToMarkdown, hasUnwritableContent, markdownToAdf } from "./adf.ts";
 
 const MARKDOWN = [
   "# Crash on launch",
@@ -89,34 +89,37 @@ describe("adf", () => {
 
   // https://github.com/pingdotgg/t3code/pull/38003#discussion_r4717362382
   it("keeps edge spaces outside marks and table cells it cannot rewrite", () => {
-    const text = (value: string, marks?: ReadonlyArray<{ type: string }>) => ({
-      type: "text",
-      text: value,
-      ...(marks ? { marks } : {}),
-    });
+    const text = (value: string, marks?: ReadonlyArray<{ type: string }>) =>
+      marks ? { type: "text", text: value, marks } : { type: "text", text: value };
+
     const document = {
       type: "doc",
       content: [
         { type: "paragraph", content: [text("bold ", [{ type: "strong" }]), text("next")] },
       ],
     };
+
     expect(adfToMarkdown(document)).toBe("**bold** next");
     expect(markdownToAdf(adfToMarkdown(document)).content?.[0]?.content?.[0]).toMatchObject({
       text: "bold",
       marks: [{ type: "strong" }],
     });
-    const paragraph = (value: string) => ({ type: "paragraph", content: [text(value)] });
-    const cell = (...content: ReadonlyArray<unknown>) => ({ type: "tableCell", content });
-    const table = (first: unknown) => ({
+    const paragraph = (value: string): AdfNode => ({ type: "paragraph", content: [text(value)] });
+    const cell = (...content: ReadonlyArray<AdfNode>): AdfNode => ({ type: "tableCell", content });
+
+    const table = (first: AdfNode): AdfNode => ({
       type: "doc",
       content: [{ type: "table", content: [{ type: "tableRow", content: [first] }] }],
     });
+
     expect(hasUnwritableContent(table(cell(paragraph("alpha"))))).toBe(false);
     expect(hasUnwritableContent(table(cell(paragraph("alpha"), paragraph("beta"))))).toBe(true);
+
     const bullets = {
       type: "bulletList",
       content: [{ type: "listItem", content: [paragraph("a")] }],
     };
+
     expect(hasUnwritableContent(table(cell(bullets)))).toBe(true);
     const broken = { type: "paragraph", content: [text("a"), { type: "hardBreak" }, text("b")] };
     expect(hasUnwritableContent(table(cell(broken)))).toBe(true);
@@ -127,6 +130,7 @@ describe("adf", () => {
       "See [the log][log] and ![shot][img].",
       "[log]: https://logs.test/1\n[Log]: https://logs.test/2\n[img]: https://img.test/a.png",
     ].join("\n\n");
+
     expect(adfToMarkdown(markdownToAdf(markdown))).toBe(
       "See [the log](https://logs.test/1) and [shot](https://img.test/a.png).",
     );
@@ -140,11 +144,13 @@ describe("adf", () => {
     const status = { type: "status", attrs: { text: "In Progress", color: "blue" } };
     const emoji = { type: "emoji", attrs: { shortName: ":tada:", text: "🎉" } };
     const underlined = { ...text(" today"), marks: [{ type: "underline" }] };
+
     const mergedHeader = {
       type: "tableHeader",
       attrs: { colspan: 2 },
       content: [paragraph("Both")],
     };
+
     const document = {
       type: "doc",
       content: [
@@ -177,6 +183,7 @@ describe("adf", () => {
         { type: "mediaSingle", content: [{ type: "media", attrs: { id: "m" } }] },
       ],
     };
+
     expect(adfToMarkdown(document)).toBe(
       [
         "@Theo see https://acme.atlassian.net/browse/ENG-1 is In Progress 🎉 today",
@@ -184,6 +191,7 @@ describe("adf", () => {
         "_(attachment, open in Jira to view)_",
       ].join("\n\n"),
     );
+
     // Each of these alone is something a rewrite from markdown would drop or flatten.
     const lossy = [
       mention,
@@ -197,6 +205,7 @@ describe("adf", () => {
       mergedHeader,
       { type: "tableCell", attrs: { rowspan: 2 }, content: [paragraph("tall")] },
     ];
+
     expect(lossy.filter((node) => !hasUnwritableContent({ type: "doc", content: [node] }))).toEqual(
       [],
     );

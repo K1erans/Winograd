@@ -55,6 +55,7 @@ it("tells watching a pull request apart from unwatching it", () => {
         watching,
       }),
     );
+
   expect(watch(true)).toEqual({ feature: "thread.pull_request.watch", variant: "on" });
   expect(watch(false)).toEqual({ feature: "thread.pull_request.watch", variant: "off" });
 });
@@ -71,18 +72,32 @@ it("reads RPC variants from enums, never from paths or text", () => {
 it("counts the owner's guest share actions, and only guest message sends", () => {
   const send = (guestMessageId?: string) =>
     commandFeatureUsage(
-      command({
-        ...ids,
-        type: "message.dispatch",
-        messageId: "message-private",
-        text: "secret prompt",
-        attachments: [],
-        createdBy: "user",
-        creationSource: "web",
-        dispatchMode: { type: "start_immediately" },
-        ...(guestMessageId === undefined ? {} : { guestMessageId }),
-      }),
+      command(
+        guestMessageId === undefined
+          ? {
+              ...ids,
+              type: "message.dispatch",
+              messageId: "message-private",
+              text: "secret prompt",
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+              dispatchMode: { type: "start_immediately" },
+            }
+          : {
+              ...ids,
+              type: "message.dispatch",
+              messageId: "message-private",
+              text: "secret prompt",
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+              dispatchMode: { type: "start_immediately" },
+              guestMessageId,
+            },
+      ),
     );
+
   expect(send("guest-message-private")).toEqual({ feature: "guest_message.send" });
   expect(send()).toBe(undefined);
   expect(

@@ -21,6 +21,7 @@ const withTerminals = <A, E>(use: (terminals: AcpClientTerminals) => Effect.Effe
     const terminals = yield* makeAcpClientTerminals({
       defaultCwd: process.cwd(),
     });
+
     return yield* use(terminals).pipe(Effect.ensuring(terminals.disposeAll));
   }).pipe(Effect.provide(NodeServices.layer));
 
@@ -38,12 +39,14 @@ describe("AcpClientTerminals", () => {
           sessionId: "session",
           terminalId: created.terminalId,
         });
+
         expect(exit.exitCode).toBe(3);
 
         const output = yield* terminals.output({
           sessionId: "session",
           terminalId: created.terminalId,
         });
+
         expect(output.output).toContain("hello from acp");
         expect(output.truncated).toBe(false);
         expect(output.exitStatus?.exitCode).toBe(3);
@@ -55,6 +58,7 @@ describe("AcpClientTerminals", () => {
     Effect.gen(function* () {
       const stdoutStarted = yield* Deferred.make<void>();
       const stderrWritten = yield* Deferred.make<void>();
+
       const child = ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
@@ -75,12 +79,14 @@ describe("AcpClientTerminals", () => {
         getOutputFd: () => Stream.empty,
         unref: Effect.succeed(Effect.void),
       });
+
       const terminals = yield* makeAcpClientTerminals({ defaultCwd: process.cwd() }).pipe(
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make(() => Effect.succeed(child)),
         ),
       );
+
       yield* Effect.addFinalizer(() => terminals.disposeAll);
       const terminal = yield* terminals.create({ sessionId: "session", command: "fixture" });
       const request = { sessionId: "session", ...terminal };
@@ -100,6 +106,7 @@ describe("AcpClientTerminals", () => {
   it.live("resolves terminal environment from the requesting ACP session", () =>
     Effect.gen(function* () {
       const inheritedEnvironment = yield* HostProcess.Environment;
+
       const terminals = yield* makeAcpClientTerminals({
         defaultCwd: process.cwd(),
         environmentForSession: (sessionId) =>
@@ -110,6 +117,7 @@ describe("AcpClientTerminals", () => {
                 T3CODE_THREAD_ID: sessionId,
               },
       });
+
       yield* Effect.addFinalizer(() => terminals.disposeAll);
       inheritedEnvironment.T3_TEST_INHERITED = "refreshed";
 
@@ -118,23 +126,28 @@ describe("AcpClientTerminals", () => {
         ["session-b", "token-b||session-b|refreshed|T3_TEST_OVERRIDE=request"],
         ["unknown", "|||refreshed|T3_TEST_OVERRIDE=inherited"],
       ] as const) {
-        const created = yield* terminals.create({
+        const request = {
           sessionId,
           command: process.execPath,
           args: [
             "-e",
             "const env = process.env; process.stdout.write([env.T3_ACP_MCP_AUTHORIZATION ?? '', env.t3_Acp_Mcp_Endpoint ?? '', env.T3CODE_THREAD_ID ?? '', env.T3_TEST_INHERITED, ...Object.keys(env).filter((name) => name.toUpperCase() === 'T3_TEST_OVERRIDE').map((name) => name + '=' + env[name])].join('|'))",
           ],
-          ...(sessionId === "unknown"
-            ? {}
+        };
+
+        const created = yield* terminals.create(
+          sessionId === "unknown"
+            ? request
             : {
+                ...request,
                 env: [
                   { name: "T3_TEST_OVERRIDE", value: "first" },
                   { name: "t3_Test_Override", value: "second" },
                   { name: "T3_TEST_OVERRIDE", value: "request" },
                 ],
-              }),
-        });
+              },
+        );
+
         yield* terminals.waitForExit({ sessionId, terminalId: created.terminalId });
         const output = yield* terminals.output({ sessionId, terminalId: created.terminalId });
         expect(output.output).toBe(expected);
@@ -161,11 +174,14 @@ describe("AcpClientTerminals", () => {
         shellCommands: true,
         environmentForSession: () => ({ T3_ACP_MCP_NODE: "mailbox-probe" }),
       });
+
       yield* Effect.addFinalizer(() => terminals.disposeAll);
+
       const terminal = yield* terminals.create({
         sessionId: "devin",
         command: 'printf "%s\\n" "$T3_ACP_MCP_NODE" | tr a-z A-Z',
       });
+
       const exit = yield* terminals.waitForExit({ sessionId: "devin", ...terminal });
       const output = yield* terminals.output({ sessionId: "devin", ...terminal });
       expect(exit.exitCode).toBe(0);
@@ -185,12 +201,14 @@ describe("AcpClientTerminals", () => {
           args: ["-e", `process.stdout.write(${JSON.stringify(text)});`],
           outputByteLimit: limit,
         });
+
         yield* terminals.waitForExit({ sessionId: "session", terminalId: created.terminalId });
 
         const output = yield* terminals.output({
           sessionId: "session",
           terminalId: created.terminalId,
         });
+
         expect(output.truncated).toBe(true);
         expect(output.output.endsWith("TAIL")).toBe(true);
         expect(Buffer.byteLength(output.output)).toBeLessThanOrEqual(limit);
@@ -207,12 +225,16 @@ describe("AcpClientTerminals", () => {
           command: process.execPath,
           args: ["-e", "setInterval(() => {}, 1000);"],
         });
+
         yield* terminals.kill({ sessionId: "session", terminalId: created.terminalId });
+
         const exit = yield* terminals.waitForExit({
           sessionId: "session",
           terminalId: created.terminalId,
         });
+
         expect(exit.exitCode === 0 ? null : exit.exitCode).not.toBe(0);
+
         // Windows has no signals: a killed process only reports an exit code.
         if (yield* HostProcess.isWindows) {
           expect(exit.signal).toBeNull();
@@ -221,9 +243,11 @@ describe("AcpClientTerminals", () => {
         }
 
         yield* terminals.release({ sessionId: "session", terminalId: created.terminalId });
+
         const rejected = yield* Effect.flip(
           terminals.output({ sessionId: "session", terminalId: created.terminalId }),
         );
+
         expect(rejected.message).toContain("unknown terminal ID");
 
         expect(terminals.readOutputSnapshot("session", created.terminalId)).toBeDefined();
@@ -236,6 +260,7 @@ describe("AcpClientTerminals", () => {
       // Models `sh -c "setsid server & echo done"`: sh exits, the orphan inherits stdout/stderr.
       const orphanExited = yield* Deferred.make<void>();
       const heldOpen = Stream.fromEffectDrain(Deferred.await(orphanExited));
+
       const child = ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
@@ -249,12 +274,14 @@ describe("AcpClientTerminals", () => {
         getOutputFd: () => Stream.empty,
         unref: Effect.succeed(Effect.void),
       });
+
       const terminals = yield* makeAcpClientTerminals({ defaultCwd: process.cwd() }).pipe(
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make(() => Effect.succeed(child)),
         ),
       );
+
       yield* Effect.addFinalizer(() =>
         Deferred.succeed(orphanExited, undefined).pipe(Effect.andThen(terminals.disposeAll)),
       );
@@ -279,6 +306,7 @@ describe("AcpClientTerminals", () => {
     ({ forceKillAfter, deadlineMillis }) =>
       Effect.gen(function* () {
         const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+
         const child = ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: Deferred.await(exited),
@@ -299,24 +327,28 @@ describe("AcpClientTerminals", () => {
           getOutputFd: () => Stream.empty,
           unref: Effect.succeed(Effect.void),
         });
+
         const terminals = yield* makeAcpClientTerminals({
           defaultCwd: process.cwd(),
-          ...(forceKillAfter === undefined ? {} : { forceKillAfter }),
+          forceKillAfter,
         }).pipe(
           Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
             ChildProcessSpawner.make(() => Effect.succeed(child)),
           ),
         );
+
         yield* Effect.addFinalizer(() =>
           Deferred.succeed(exited, ChildProcessSpawner.ExitCode(137)).pipe(
             Effect.andThen(terminals.disposeAll),
           ),
         );
+
         const terminal = yield* terminals.create({
           sessionId: "session",
           command: "ignores-SIGTERM",
         });
+
         const request = { sessionId: "session", ...terminal };
         const killing = yield* terminals.kill(request).pipe(Effect.forkChild);
         const waiting = yield* terminals.waitForExit(request).pipe(Effect.forkChild);
@@ -338,6 +370,7 @@ describe("AcpClientTerminals", () => {
       const ready = yield* Deferred.make<void>();
       const spawned = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
       let stdout = "";
+
       const terminals = yield* makeAcpClientTerminals({
         defaultCwd: process.cwd(),
         forceKillAfter: "50 millis",
@@ -352,6 +385,7 @@ describe("AcpClientTerminals", () => {
                 stdout: child.stdout.pipe(
                   Stream.tap((chunk) => {
                     stdout += Buffer.from(chunk).toString("utf8");
+
                     return stdout.includes("ready")
                       ? Deferred.succeed(ready, undefined)
                       : Effect.void;
@@ -361,7 +395,9 @@ describe("AcpClientTerminals", () => {
             ),
         }),
       );
+
       yield* Effect.addFinalizer(() => terminals.disposeAll);
+
       const terminal = yield* terminals.create({
         sessionId: "session",
         command: process.execPath,
@@ -370,6 +406,7 @@ describe("AcpClientTerminals", () => {
           "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000);",
         ],
       });
+
       const child = yield* Deferred.await(spawned);
       // Reap only this test's captured child, including when the regression fails.
       yield* Effect.addFinalizer(() => child.kill({ killSignal: "SIGKILL" }).pipe(Effect.ignore));
@@ -378,10 +415,12 @@ describe("AcpClientTerminals", () => {
       const request = { sessionId: "session", ...terminal };
       yield* terminals.kill(request);
       const exit = yield* terminals.waitForExit(request);
+
       // Windows has no signals: the command is terminated without a signal name.
       if (!(yield* HostProcess.isWindows)) {
         expect(exit).toEqual({ exitCode: null, signal: "SIGKILL" });
       }
+
       expect(yield* child.isRunning).toBe(false);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -412,12 +451,14 @@ describe("AcpClientTerminals", () => {
     withTerminals((terminals) =>
       Effect.gen(function* () {
         const terminalIds: string[] = [];
+
         for (let index = 0; index < 64; index += 1) {
           const created = yield* terminals.create({
             sessionId: "session",
             command: process.execPath,
             args: ["-e", `process.stdout.write('${index}');`],
           });
+
           yield* terminals.waitForExit({
             sessionId: "session",
             terminalId: created.terminalId,
@@ -432,6 +473,7 @@ describe("AcpClientTerminals", () => {
             args: ["-e", ""],
           })
           .pipe(Effect.result);
+
         expect(Result.isFailure(rejected)).toBe(true);
         expect(terminals.readOutputSnapshot("session", terminalIds[0]!)).toBeDefined();
         expect(terminals.readOutputSnapshot("session", terminalIds.at(-1)!)).toBeDefined();
@@ -443,6 +485,7 @@ describe("AcpClientTerminals", () => {
     withTerminals((terminals) =>
       Effect.gen(function* () {
         const terminalIds: string[] = [];
+
         for (let index = 0; index < 3; index += 1) {
           const created = yield* terminals.create({
             sessionId: "session",
@@ -450,6 +493,7 @@ describe("AcpClientTerminals", () => {
             args: ["-e", "process.stdout.write('x'.repeat(8 * 1024 * 1024));"],
             outputByteLimit: 8 * 1024 * 1024,
           });
+
           yield* terminals.waitForExit({
             sessionId: "session",
             terminalId: created.terminalId,
@@ -460,10 +504,12 @@ describe("AcpClientTerminals", () => {
         const snapshots = terminalIds.map((terminalId) =>
           terminals.readOutputSnapshot("session", terminalId)!,
         );
+
         const retainedBytes = snapshots.reduce(
           (total, snapshot) => total + Buffer.byteLength(snapshot.output),
           0,
         );
+
         expect(retainedBytes).toBeLessThanOrEqual(16 * 1024 * 1024);
         expect(snapshots.some((snapshot) => snapshot.truncated)).toBe(true);
       }),
@@ -478,10 +524,12 @@ describe("AcpClientTerminals", () => {
           command: process.execPath,
           args: ["-e", "process.stdout.write('owned');"],
         });
+
         const foreignRequest = {
           sessionId: "foreign-session",
           terminalId: created.terminalId,
         };
+
         const results = yield* Effect.forEach(
           [
             terminals.output(foreignRequest),

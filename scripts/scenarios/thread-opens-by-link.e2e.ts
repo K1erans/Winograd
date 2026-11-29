@@ -7,11 +7,13 @@ test(
   WEB,
   async ({ t3, app, screen }) => {
     const project = await t3.project("demo");
+
     const thread = await t3.thread({
       project,
       title: "Earlier work",
       messages: ["first", "second"],
     });
+
     await t3.open(thread);
 
     await expect(screen.getByText("second fixture turn complete", { exact: false })).toBeVisible();

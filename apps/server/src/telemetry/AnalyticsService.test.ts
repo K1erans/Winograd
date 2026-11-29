@@ -26,6 +26,7 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { getTelemetryIdentity } from "./Identify.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
+import { Predicate } from "effect";
 
 interface RecordedBatchRequest {
   readonly path: string;
@@ -82,8 +83,11 @@ const SentBatch = Schema.fromJsonString(
     ),
   }),
 );
+
 const decodeSentBatch = Schema.decodeEffect(SentBatch);
+
 type SentEvent = (typeof SentBatch.Type)["batch"][number];
+
 type Respond = (
   request: HttpClientRequest.HttpClientRequest,
 ) => Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>;
@@ -100,19 +104,23 @@ const respondWithStatus =
 const failingFor = (minutes: number) => {
   const answers: Array<{ readonly at: number; readonly status: number }> = [];
   let firstSend: number | undefined;
+
   const respond: Respond = (request) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) => {
       firstSend ??= now;
       const at = now - firstSend;
       const status = at < minutes * 60_000 ? 503 : 204;
       answers.push({ at, status });
+
       return respondWithStatus(status)(request);
     });
+
   return { respond, answers };
 };
 
 const recordTwentyEvents = Effect.gen(function* () {
   const analytics = yield* AnalyticsService.AnalyticsService;
+
   for (let index = 0; index < 20; index += 1) {
     yield* analytics.record("test.retry", { index });
   }
@@ -166,25 +174,31 @@ const sendFor = (
 ) =>
   Effect.gen(function* () {
     const batches: Array<ReadonlyArray<SentEvent>> = [];
+
     const client = HttpClient.make((request) =>
       Effect.gen(function* () {
-        if (request.body._tag === "Uint8Array") {
+        if (Predicate.isTagged(request.body, "Uint8Array")) {
           const body = yield* decodeSentBatch(new TextDecoder().decode(request.body.body)).pipe(
             Effect.orDie,
           );
+
           batches.push(body.batch);
         }
+
         return yield* respond(request);
       }),
     );
+
     const runtimeLayer = analyticsLayerWith(client, policy, telemetryEnv);
 
     yield* Effect.gen(function* () {
       yield* record;
+
       for (let second = 0; second < minutes * 60; second += 1) {
         yield* TestClock.adjust("1 second");
       }
     }).pipe(Effect.provide(runtimeLayer));
+
     return batches;
   });
 
@@ -192,6 +206,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
   it.effect("waits for desktop shell consent and honors a late telemetry opt-out", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };
+
       const batches = yield* sendFor(
         0,
         respondWithStatus(204),
@@ -208,6 +223,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           yield* analytics.flush;
         }),
       ).pipe(Effect.provideService(HostProcess.Environment, env));
+
       assert.deepEqual(
         batches.flat().map((event) => event.event),
         ["test.allowed"],
@@ -218,6 +234,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
   it.effect("sends nothing while DO_NOT_TRACK is set", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { DO_NOT_TRACK: "1" };
+
       const batches = yield* sendFor(
         0,
         respondWithStatus(204),
@@ -230,6 +247,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           yield* analytics.flush;
         }),
       ).pipe(Effect.provideService(HostProcess.Environment, env));
+
       assert.deepEqual(
         batches.flat().map((event) => event.event),
         ["test.allowed"],
@@ -249,6 +267,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           yield* analytics.flush;
         }),
       );
+
       assert.equal(batches.length, 2);
       const [linked, anonymous] = batches.map(([event]) => event);
 
@@ -280,6 +299,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           yield* analytics.recordOwners([{ source: "connect", ownerId: "a".repeat(64) }], "server");
         }),
       );
+
       const owners = batches.flat().map((event) => event.properties.observedBy);
 
       assert.equal(owners.filter((observedBy) => observedBy === "client").length, 1_000);
@@ -315,15 +335,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     () =>
       Effect.gen(function* () {
         const policy = { schemaVersion: 1, organization: "Example Corp" } as const;
+
         const allowed = yield* sendFor(1, respondWithStatus(204), recordTwentyEvents, {
           ...policy,
           limits: { telemetry: true },
         });
+
         assert.equal(allowed.length, 1);
+
         const denied = yield* sendFor(1, respondWithStatus(204), recordTwentyEvents, {
           ...policy,
           limits: { telemetry: false },
         });
+
         assert.deepEqual(denied, []);
       }),
   );
@@ -334,6 +358,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         sendFor(1, respondWithStatus(204), recordTwentyEvents, undefined, telemetryEnv).pipe(
           Effect.provideService(HostProcess.Environment, { GITHUB_ACTIONS: "true" }),
         );
+
       assert.deepEqual(yield* onCi({}), []);
       assert.equal((yield* onCi({ T3CODE_TELEMETRY_ENABLED: true })).length, 1);
     }),
@@ -349,10 +374,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
   it.effect("shutdown stops waiting for a telemetry endpoint that never answers", () =>
     Effect.gen(function* () {
       const scope = yield* Scope.make();
+
       const context = yield* Layer.buildWithScope(
         analyticsLayerWith(HttpClient.make(() => Effect.never)),
         scope,
       );
+
       yield* recordTwentyEvents.pipe(Effect.provide(context));
 
       const shutdown = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
@@ -364,11 +391,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
   it.effect("flush drains all buffered events across multiple batches", () =>
     Effect.gen(function* () {
       const capturedRequests: Array<RecordedBatchRequest> = [];
+
       const layerServerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
         prefix: "t3-telemetry-base-",
       });
 
       const layerTelemetry = AnalyticsService.layer.pipe(Layer.provideMerge(layerServerConfig));
+
       const layerConfig = ConfigProvider.layer(
         ConfigProvider.fromUnknown({
           T3CODE_TELEMETRY_ENABLED: true,
@@ -379,14 +408,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           WSL_DISTRO_NAME: "Acme-Client-Secret-Ubuntu",
         }),
       );
+
       const layerBatchServer = HttpServer.serve(
         Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest;
+
           if (request.method !== "POST") {
             return HttpServerResponse.empty({ status: 404 });
           }
 
           const payload = yield* request.json.pipe(
+            // SAFETY: the service posts its batch as this JSON body.
             Effect.map((body) => body as RecordedBatchRequest["body"]),
             Effect.orElseSucceed(() => null),
           );
@@ -396,6 +428,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           return HttpServerResponse.jsonUnsafe({});
         }),
       );
+
       const layerRuntime = layerTelemetry.pipe(
         Layer.provide(layerConfig),
         Layer.provide(
@@ -425,6 +458,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         (request): request is RecordedBatchRequest & { readonly body: RecordedBatchBody } =>
           Array.isArray(request.body?.batch),
       );
+
       assert.equal(batchRequests.length, 3);
       assert.equal(
         batchRequests.every(
@@ -432,11 +466,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         ),
         true,
       );
+
       const deliveredIndexes = batchRequests.flatMap((request) =>
         request.body.batch
           .filter((event) => event.event === "test.flush.drain")
           .map((event) => event.properties?.index)
-          .filter((index): index is number => typeof index === "number"),
+          .filter((index): index is number => Predicate.isNumber(index)),
       );
 
       const sorted = deliveredIndexes.toSorted((a, b) => a - b);
@@ -472,10 +507,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
   it.effect("does not send batch requests when telemetry is disabled", () =>
     Effect.gen(function* () {
       const capturedPaths: Array<string> = [];
+
       const layerServerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
         prefix: "t3-telemetry-disabled-",
       });
+
       const layerTelemetry = AnalyticsService.layer.pipe(Layer.provideMerge(layerServerConfig));
+
       const layerConfig = ConfigProvider.layer(
         ConfigProvider.fromUnknown({
           T3CODE_TELEMETRY_ENABLED: false,
@@ -483,13 +521,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           T3CODE_TELEMETRY_HOST: "http://localhost",
         }),
       );
+
       const layerBatchServer = HttpServer.serve(
         Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest;
           capturedPaths.push(request.url);
+
           return HttpServerResponse.jsonUnsafe({});
         }),
       );
+
       const layerRuntime = layerTelemetry.pipe(
         Layer.provide(layerConfig),
         Layer.provide(

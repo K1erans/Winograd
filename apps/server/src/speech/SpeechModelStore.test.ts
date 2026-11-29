@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -9,6 +9,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
@@ -22,6 +23,7 @@ const SPLIT = 20;
 
 const harness = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
+
   const model = {
     id: "fixture/speech-model",
     revision: "a".repeat(40),
@@ -29,6 +31,7 @@ const harness = Effect.gen(function* () {
     size: bytes.length,
     sha256: Hex.encode(yield* digest.digest(Digest.sha256, bytes).pipe(Effect.orDie)),
   };
+
   const config = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
@@ -38,21 +41,25 @@ const harness = Effect.gen(function* () {
   yield* fs.writeFile(stale, new Uint8Array(bytes.length));
   const bodyStarted = yield* Deferred.make<void>();
   const requests: HttpClientRequest.HttpClientRequest[] = [];
+
   const transportFailure = (request: HttpClientRequest.HttpClientRequest) =>
     new HttpClientError.HttpClientError({
       reason: new HttpClientError.TransportError({ request, cause: new Error("reset") }),
     });
+
   const bodies = {
     current: (
       request: HttpClientRequest.HttpClientRequest,
     ): Stream.Stream<Uint8Array, HttpClientError.HttpClientError> =>
       Stream.fail(transportFailure(request)),
   };
+
   const client = HttpClient.make((request) =>
     Effect.sync(() => {
       requests.push(request);
       const body = bodies.current(request);
       const resumed = request.headers["range"] === `bytes=${SPLIT}-`;
+
       return Object.defineProperty(
         HttpClientResponse.fromWeb(
           request,
@@ -76,12 +83,15 @@ const harness = Effect.gen(function* () {
       );
     }),
   );
+
   const openStore = SpeechModelStore.SpeechModelStore.pipe(
     Effect.provide(
       SpeechModelStore.layer.pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, client))),
     ),
   );
+
   const store = yield* openStore;
+
   return {
     model,
     directory,
@@ -115,9 +125,11 @@ it.effect("resumes an interrupted transfer, replaces a corrupt same-size file, a
     expect(yield* h.store.isReady(h.model)).toBe(false);
 
     const progress: number[] = [];
+
     const installed = yield* h.store.download(h.model, {
       onProgress: (downloaded) => progress.push(downloaded),
     });
+
     expect(installed).toBe(h.stale);
     expect(h.requests.map((request) => request.headers["range"])).toEqual([
       undefined,
@@ -145,7 +157,8 @@ it.effect("rejects a same-size download whose SHA-256 differs from the catalog",
     const h = yield* harness;
     h.bodies.current = () => Stream.succeed(new Uint8Array(bytes.length));
     const result = yield* Effect.result(h.store.download(h.model));
-    expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "verification" } });
+    assert(Result.isFailure(result));
+    expect(result.failure).toMatchObject({ reason: "verification" });
     expect(yield* h.fs.readDirectory(h.directory)).toEqual(["model.gguf"]);
     expect(yield* h.store.installedPath(h.model)).toBeUndefined();
   }).pipe(Effect.provide(dependencies)),
@@ -205,11 +218,13 @@ it.effect("installs from a Hugging Face cache copy instead of downloading", () =
     const h = yield* harness;
     const path = yield* Path.Path;
     const home = yield* h.fs.makeTempDirectoryScoped({ prefix: "speech-home-" });
+
     const snapshot = path.join(
       home,
       ".cache/huggingface/hub/models--fixture--speech-model/snapshots",
       h.model.revision,
     );
+
     yield* h.fs.makeDirectory(snapshot, { recursive: true });
     const cached = path.join(snapshot, h.model.filename);
     yield* h.fs.writeFile(cached, bytes);

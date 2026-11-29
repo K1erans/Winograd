@@ -3,6 +3,7 @@ import * as NodeModule from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const requireCjs = NodeModule.createRequire(import.meta.url);
+
 const {
   WindowsPtyAgent,
 }: {
@@ -30,6 +31,7 @@ const makeAgent = (): FakeAgent => {
     _outSocket: { readable: true, destroy: vi.fn() },
     _cleanUpProcess: () => WindowsPtyAgent.prototype._cleanUpProcess.call(agent),
   };
+
   return agent;
 };
 
@@ -43,6 +45,7 @@ interface Timer {
   readonly dueAt: number;
   readonly run: () => void;
 }
+
 let now = 0;
 let nextId = 0;
 let timers: Timer[] = [];
@@ -54,11 +57,14 @@ const runExpiredTimers = () => {
     timer.run();
   }
 };
+
 const runImmediates = () => {
   const batch = immediates;
   immediates = [];
+
   for (const run of batch) run();
 };
+
 /** One loop iteration after `ms` of wall time; `poll` runs between the timers and check phases. */
 const loopIteration = (ms: number, poll?: () => void) => {
   now += ms;
@@ -78,6 +84,7 @@ describe("node-pty Windows exit flush", () => {
     vi.stubGlobal("setTimeout", (run: () => void, ms: number) => {
       const id = ++nextId;
       timers.push({ id, dueAt: now + ms, run });
+
       return id;
     });
     vi.stubGlobal("clearTimeout", (id: number) => {
@@ -85,6 +92,7 @@ describe("node-pty Windows exit flush", () => {
     });
     vi.stubGlobal("setImmediate", (run: () => void) => {
       immediates.push(run);
+
       return ++nextId;
     });
   });

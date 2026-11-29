@@ -7,8 +7,10 @@ const { test } = require("node:test");
 
 const release = readFileSync(join(__dirname, "../workflows/release.yml"), "utf8");
 const preview = readFileSync(join(__dirname, "../workflows/web-preview.yml"), "utf8");
+
 const stepPattern =
   /        name: (?:Build staged deployment|Deploy preview)\n        shell: bash\n(?:        env:\n(?:          .*\n)+)?        run: \|\n((?:          .*\n|\n)+)/g;
+
 const steps = [
   ...Array.from(release.matchAll(stepPattern), (match, index) => [
     index === 0 ? "hosted web" : "marketing",
@@ -16,6 +18,7 @@ const steps = [
   ]),
   ...Array.from(preview.matchAll(stepPattern), (match) => ["web preview", match[1]]),
 ];
+
 assert.equal(steps.length, 3, "Expected both release steps and the preview step");
 
 const url = "https://t3code-fixture-pinglabs.vercel.app";
@@ -24,6 +27,7 @@ const warning = 'Error while parsing config file: "/runner/t3code/pnpm-lock.yaml
 function runStep(script, stdout, exitCode = 0) {
   const directory = mkdtempSync(join(tmpdir(), "t3-vercel-output-"));
   const outputFile = join(directory, "output");
+
   try {
     const result = spawnSync(
       "bash",
@@ -46,7 +50,9 @@ function runStep(script, stdout, exitCode = 0) {
         },
       },
     );
+
     assert.ifError(result.error);
+
     return {
       ...result,
       output: existsSync(outputFile) ? readFileSync(outputFile, "utf8") : "",

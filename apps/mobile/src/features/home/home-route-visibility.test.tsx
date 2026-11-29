@@ -25,24 +25,30 @@ import {
 const shellsAtom = Atom.make(0).pipe(Atom.keepAlive);
 
 function setup() {
+  // SAFETY: React reads this optional flag from the global object in test environments.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const registry = AtomRegistry.make();
   let latest: number | undefined;
+
   function Probe() {
     const visible = useHomeRouteVisible();
     const value = useAtomValueWhileVisible(shellsAtom, visible);
     useLayoutEffect(() => {
       latest = value;
     });
+
     return null;
   }
+
   const root = createRoot(document.createElement("div"));
+
   const sidebar = {
     presented: true,
     selectedThreadKey: "env-1:thread-1",
     selectedPullRequestKey: null,
     selectedIssueKey: null,
   };
+
   return {
     registry,
     get latest() {

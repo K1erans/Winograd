@@ -14,6 +14,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { baseSshArgs, parseSshResolveOutput, remoteStateKey, runSshCommand } from "./command.ts";
 import { SshCommandError } from "./errors.ts";
+import { Predicate } from "effect";
 
 const encoder = new TextEncoder();
 const isSshCommandError = Schema.is(SshCommandError);
@@ -21,6 +22,7 @@ const isSshCommandError = Schema.is(SshCommandError);
 const makeFailedProcess = (input: { readonly stdout: string; readonly stderr?: string }) => {
   const stdoutStream = Stream.make(encoder.encode(input.stdout));
   const stderrStream = input.stderr ? Stream.make(encoder.encode(input.stderr)) : Stream.empty;
+
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(123),
     stdout: stdoutStream,
@@ -56,10 +58,13 @@ describe("ssh command", () => {
 
   it.effect("passes an option-shaped alias to ssh as the destination", () => {
     const spawned: Array<ReadonlyArray<string>> = [];
+
     const spawner = ChildProcessSpawner.make((command) => {
       if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
+
       return Effect.succeed(makeFailedProcess({ stdout: "", stderr: "bad hostname\n" }));
     });
+
     return runSshCommand(
       { alias: "-oProxyCommand=false", hostname: "devbox", username: null, port: null },
       { remoteCommandArgs: ["sh", "-s"] },
@@ -140,6 +145,7 @@ describe("ssh command", () => {
       const diagnostic = "\nPANIC: emulator SDK is broken\n";
       const stdout = `${prefix}{"credential":"${secret}"}${diagnostic}`;
       const nativeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
       // Replace only the SSH endpoint with a real, deterministic process.
       const spawner = ChildProcessSpawner.make(() =>
         nativeSpawner.spawn(
@@ -149,14 +155,18 @@ describe("ssh command", () => {
           ]),
         ),
       );
+
       const command = runSshCommand(
         { alias: "synthetic-fixture", hostname: "synthetic-fixture", username: null, port: null },
         keepErrorOutputTail === undefined ? {} : { keepErrorOutputTail },
       ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
       if (exitCode === 0) {
         assert.deepEqual(yield* command, { stdout, stderr });
+
         return;
       }
+
       const failure = yield* Effect.flip(command);
       assert.instanceOf(failure, SshCommandError);
       assert.equal(failure.exitCode, 1);
@@ -177,6 +187,7 @@ describe("ssh command", () => {
     () =>
       Effect.gen(function* () {
         const nativeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
         // Stands in for ssh and a ProxyCommand: ssh exits on SIGTERM, the proxy ignores it.
         const spawner = ChildProcessSpawner.make((command) =>
           nativeSpawner.spawn(
@@ -188,10 +199,11 @@ describe("ssh command", () => {
               process.stdout.write(proxy.pid + "\\n");
               setInterval(() => {}, 1000);`,
               ],
-              command._tag === "StandardCommand" ? command.options : {},
+              Predicate.isTagged(command, "StandardCommand") ? command.options : {},
             ),
           ),
         );
+
         const failure = yield* runSshCommand(
           { alias: "synthetic-fixture", hostname: "synthetic-fixture", username: null, port: null },
           { timeoutMs: 1_000, keepErrorOutputTail: true },
@@ -199,13 +211,16 @@ describe("ssh command", () => {
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.flip,
         );
+
         assert.instanceOf(failure, SshCommandError);
         assert.equal(failure.message, "SSH command timed out after 1000ms.");
         const proxyPid = Number(failure.stdout?.trim());
         assert.isTrue(Number.isSafeInteger(proxyPid) && proxyPid > 1);
+
         const state = (yield* nativeSpawner.string(
           ChildProcess.make("ps", ["-p", String(proxyPid), "-o", "stat="]),
         )).trim();
+
         if (state !== "" && !state.startsWith("Z")) process.kill(proxyPid, "SIGKILL");
         assert.isTrue(state === "" || state.startsWith("Z"), `proxy still running (${state})`);
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
@@ -218,6 +233,7 @@ describe("ssh command", () => {
         { alias: "synthetic-fixture", hostname: "synthetic-fixture", username: null, port: null },
         { preHostArgs: ["-F", "none", "-G"], timeoutMs: 900_000 },
       );
+
       assert.match(stdout, /^serveraliveinterval 15\r?$/mu);
       assert.match(stdout, /^serveralivecountmax 3\r?$/mu);
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -227,6 +243,7 @@ describe("ssh command", () => {
     const spawner = ChildProcessSpawner.make(() =>
       Effect.succeed(makeFailedProcess({ stdout: '{"credential":"pairing-secret"}\n' })),
     );
+
     const layerSpawner = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner);
     const layerProcess = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner);
 
@@ -244,6 +261,7 @@ describe("ssh command", () => {
       );
 
       assert.isTrue(Result.isFailure(result));
+
       if (Result.isFailure(result)) {
         assert.instanceOf(result.failure, SshCommandError);
         assert.equal(result.failure.message, '{"credential":"[redacted]"}');
@@ -276,6 +294,7 @@ describe("ssh command", () => {
         }),
       ),
     );
+
     const layerSpawner = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner);
 
     return Effect.gen(function* () {
@@ -283,6 +302,7 @@ describe("ssh command", () => {
         { alias: "devbox", hostname: "devbox", username: null, port: null },
         { remoteCommandArgs: ["sh", "-s"], timeoutMs: 1_000, keepErrorOutputTail: true },
       ).pipe(Effect.flip, Effect.forkChild);
+
       yield* TestClock.adjust("1 second");
       const failure = yield* Fiber.join(fiber);
 
@@ -332,11 +352,14 @@ describe("ssh command", () => {
     const spawner = ChildProcessSpawner.make(() =>
       Effect.succeed(makeFailedProcess({ stdout: "", stderr })),
     );
+
     return runSshCommand({ ...target, hostname: "devbox", port: null }).pipe(
       Effect.flip,
       Effect.map((error) => {
         assert.isTrue(isSshCommandError(error));
+
         for (const text of expected) assert.include(error.message, text);
+
         if (isSshCommandError(error)) assert.equal(error.stderr, stderr);
       }),
       Effect.provideService(HostProcess.Platform, platform),

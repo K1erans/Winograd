@@ -10,6 +10,7 @@ export const ThreadTag = TrimmedNonEmptyString.check(
     /[\p{Cc}]/u.test(value) ? "A thread tag must be a single line of text." : true,
   ),
 );
+
 export type ThreadTag = typeof ThreadTag.Type;
 
 /** Tags read back from storage or a peer. Lenient so a later tag rule never fails a whole thread. */

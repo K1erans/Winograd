@@ -7,6 +7,7 @@ import { type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
 import type { ConnectionCatalogEntry } from "./catalog.ts";
 import type { ConnectionTarget, SupervisorConnectionState } from "./model.ts";
 import { connectionRouteId, connectionRoutes, routeHttpBaseUrl } from "./routes.ts";
+import { Match, Predicate } from "effect";
 
 export type EnvironmentConnectionPhase =
   | "available"
@@ -48,11 +49,13 @@ export interface EnvironmentPresentation {
 function failureError(
   failure: SupervisorConnectionState["lastFailure"],
 ): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId"> {
-  return {
-    error: failure?.message ?? null,
-    ...(failure?.i18nMessage !== undefined ? { i18nError: failure.i18nMessage } : {}),
-    traceId: failure?.traceId ?? null,
-  };
+  return failure?.i18nMessage !== undefined
+    ? {
+        error: failure?.message ?? null,
+        i18nError: failure.i18nMessage,
+        traceId: failure?.traceId ?? null,
+      }
+    : { error: failure?.message ?? null, traceId: failure?.traceId ?? null };
 }
 
 export function presentConnectionState(
@@ -68,6 +71,7 @@ export function presentConnectionState(
       awaitingApproval: true,
     };
   }
+
   switch (state.phase) {
     case "available":
       return { phase: "available", error: null, traceId: null };
@@ -99,6 +103,7 @@ export function connectionErrorText(
   resolve: MFunctionType = mFallback,
 ): string | null {
   if (connection.error === null) return null;
+
   return connection.i18nError !== undefined
     ? resolveMarkedText(connection.i18nError, resolve)
     : connection.error;
@@ -109,6 +114,7 @@ export function connectionStatusText(
   resolve: MFunctionType = mFallback,
 ): string {
   const error = connectionErrorText(connection, resolve);
+
   switch (connection.phase) {
     case "available":
       return resolve(msg("Available", { $context: "connection status" }));
@@ -120,6 +126,7 @@ export function connectionStatusText(
       if (connection.awaitingApproval) {
         return error ?? resolve(msg("Waiting for approval on the host"));
       }
+
       return error
         ? resolve(msg("Failed to connect. Reconnecting... Reason: {error}", { error }))
         : resolve(msg("Reconnecting..."));
@@ -141,9 +148,11 @@ export function connectionStatusTitle(
   if (connection.awaitingApproval) {
     return resolve(msg("Waiting for approval"));
   }
+
   if (connection.phase === "reconnecting" && connection.error) {
     return resolve(msg("Failed to connect. Reconnecting..."));
   }
+
   return connectionStatusText({ ...connection, error: null }, resolve);
 }
 
@@ -158,46 +167,57 @@ export function environmentMcpUrl(input: {
   readonly connectedTarget?: ConnectionTarget | null | undefined;
 }): string | null {
   const relayMcpUrl = input.relayHttpBaseUrl ? mcpUrlFromBase(input.relayHttpBaseUrl) : null;
+
   if (relayMcpUrl !== null) return relayMcpUrl;
   const connectedRouteId = input.connectedTarget ? connectionRouteId(input.connectedTarget) : null;
   const routes = connectionRoutes(input.entry);
+
   const connectedRoute = routes.find(
     (route) => connectionRouteId(route.target) === connectedRouteId,
   );
+
   for (const route of connectedRoute ? [connectedRoute, ...routes] : routes) {
     const httpBaseUrl = routeHttpBaseUrl(route);
     const mcpUrl = httpBaseUrl === null ? null : mcpUrlFromBase(httpBaseUrl);
+
     if (mcpUrl !== null) return mcpUrl;
   }
+
   return null;
 }
 
 function mcpUrlFromBase(httpBaseUrl: string): string | null {
   let url: URL;
+
   try {
     url = new URL(httpBaseUrl);
   } catch {
     return null;
   }
+
   url.pathname = "/mcp";
   url.search = "";
   url.hash = "";
+
   return url.toString();
 }
 
 export function connectionCatalogDisplayUrl(entry: ConnectionCatalogEntry): string | null {
-  switch (entry.target._tag) {
-    case "PrimaryConnectionTarget":
-      return entry.target.httpBaseUrl;
-    case "RelayConnectionTarget":
-      return null;
-    case "BearerConnectionTarget":
-      return Option.isSome(entry.profile) && entry.profile.value._tag === "BearerConnectionProfile"
+  return Match.value(entry.target).pipe(
+    Match.tag("PrimaryConnectionTarget", (target) => target.httpBaseUrl),
+    Match.tag("RelayConnectionTarget", () => null),
+    Match.tag("BearerConnectionTarget", () =>
+      Option.isSome(entry.profile) &&
+      Predicate.isTagged(entry.profile.value, "BearerConnectionProfile")
         ? entry.profile.value.httpBaseUrl
-        : null;
-    case "SshConnectionTarget":
-      return Option.isSome(entry.profile) && entry.profile.value._tag === "SshConnectionProfile"
+        : null,
+    ),
+    Match.tag("SshConnectionTarget", () =>
+      Option.isSome(entry.profile) &&
+      Predicate.isTagged(entry.profile.value, "SshConnectionProfile")
         ? `${entry.profile.value.target.username}@${entry.profile.value.target.hostname}`
-        : null;
-  }
+        : null,
+    ),
+    Match.exhaustive,
+  );
 }

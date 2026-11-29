@@ -29,6 +29,7 @@ function harness(
 ) {
   const requests: Array<HttpClientRequest.HttpClientRequest> = [];
   let invalidations = 0;
+
   const services = Layer.mergeAll(
     Layer.succeed(GitHubCredentials.GitHubCredentials, {
       get: (host) =>
@@ -49,6 +50,7 @@ function harness(
       HttpClient.HttpClient,
       HttpClient.make((request) => {
         requests.push(request);
+
         return Effect.succeed(HttpClientResponse.fromWeb(request, respond(request)));
       }),
     ),
@@ -62,11 +64,21 @@ function harness(
           invalidate: () => Effect.void,
         }),
   );
+
   const layer = GitHubRest.layer.pipe(Layer.provideMerge(services));
+
   return { layer, requests, invalidations: () => invalidations };
 }
 
-const json = (body: unknown, init?: ResponseInit) =>
+type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | ReadonlyArray<JsonValue>
+  | { readonly [key: string]: JsonValue | undefined };
+
+const json = (body: JsonValue, init?: ResponseInit) =>
   new Response(JSON.stringify(body), {
     ...init,
     headers: { "content-type": "application/json", ...init?.headers },
@@ -77,6 +89,7 @@ const readStats = (host: string, number = 7) =>
     const client = yield* GraphQLClient.make(
       PullRequestBatchesGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
     ).pipe(Effect.provide(GitHubGraphQlClient.layer));
+
     return yield* GraphQLResolver.request(
       { owner: "acme", name: "web", number },
       GraphQLResolver.aliased(client.PullRequestStats, {
@@ -104,6 +117,7 @@ describe("GitHubGraphQlAuth", () => {
           : json({ data: { _0_repository: { pullRequest: stats } } }),
       { appToken: "app-token" },
     );
+
     return Effect.gen(function* () {
       expect(yield* readStats("github.com")).toEqual({ repository: { pullRequest: stats } });
       expect(requests.map((request) => request.headers["authorization"])).toEqual([
@@ -119,13 +133,16 @@ describe("GitHubGraphQlAuth", () => {
       const { layer, requests } = harness(() =>
         json({ data: { _0_repository: { pullRequest: stats } } }),
       );
+
       return Effect.gen(function* () {
         const client = yield* GraphQLClient.make(
           PullRequestBatchesGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
         ).pipe(Effect.provide(GitHubGraphQlClient.layer));
+
         const resolver = GraphQLResolver.aliased(client.PullRequestStats, {
           batchKey: GitHubGraphQlClient.batchKey,
         });
+
         const lookup = (host: string) =>
           GraphQLResolver.request({ owner: "acme", name: "web", number: 7 }, resolver).pipe(
             Effect.provideService(GitHubGraphQlClient.GitHubGraphQlTarget, {
@@ -133,6 +150,7 @@ describe("GitHubGraphQlAuth", () => {
               operation: "stats",
             }),
           );
+
         yield* Effect.all([lookup("github.com"), lookup("github.acme.test")], {
           concurrency: "unbounded",
         });
@@ -148,55 +166,67 @@ describe("GitHubGraphQlAuth", () => {
 
   it.effect("pauses the host on a RATE_LIMITED answer sent with HTTP 200", () => {
     const reset = Math.floor(NOW / 1000) + 600;
+
     const { layer, requests } = harness(() =>
       json(
         { data: null, errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }] },
         { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) } },
       ),
     );
+
     return Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       const first = yield* Effect.flip(readStats("github.com"));
-      expect(first).toMatchObject({ _tag: "GitHubApiRateLimitError", retryAt: reset * 1000 });
+      expect(first._tag).toBe("GitHubApiRateLimitError");
+      expect(first).toMatchObject({ retryAt: reset * 1000 });
       const api = yield* GitHubRest.GitHubRest;
+
       const rest = yield* Effect.flip(
         api.rest({ host: "github.com", operation: "stack", path: "repos/acme/web/stacks" }),
       );
-      expect(rest).toMatchObject({ _tag: "SourceControlRateLimitPausedError" });
+
+      expect(rest._tag).toBe("SourceControlRateLimitPausedError");
       expect(requests).toHaveLength(1);
     }).pipe(Effect.provide(layer));
   });
 
   it.effect("reads an untyped exhausted-quota error sent with HTTP 200 as a rate limit", () => {
     const reset = Math.floor(NOW / 1000) + 900;
+
     const { layer } = harness(() =>
       json(
         { data: null, errors: [{ message: "API rate limit already exceeded for user ID 1." }] },
         { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) } },
       ),
     );
+
     return Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       const error = yield* Effect.flip(readStats("github.com"));
-      expect(error).toMatchObject({ _tag: "GitHubApiRateLimitError", retryAt: reset * 1000 });
+      expect(error._tag).toBe("GitHubApiRateLimitError");
+      expect(error).toMatchObject({ retryAt: reset * 1000 });
     }).pipe(Effect.provide(layer));
   });
 
   it.effect("traces the query hash and quota, never the variables, token or URL", () => {
     const spans: Array<Tracer.NativeSpan> = [];
+
     const tracer = Tracer.make({
       span: (options) => {
         const span = new Tracer.NativeSpan(options);
         spans.push(span);
+
         return span;
       },
     });
+
     const { layer } = harness(() =>
       json(
         { data: { _0_repository: { pullRequest: stats } } },
         { headers: { "x-ratelimit-remaining": "4990", "x-ratelimit-resource": "graphql" } },
       ),
     );
+
     return Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       yield* readStats("github.com", 4242);
@@ -210,9 +240,11 @@ describe("GitHubGraphQlAuth", () => {
         "github.ratelimit.resource": "graphql",
       });
       expect(String(attributes["github.graphql.query_hash"])).toMatch(/^[0-9a-f]{8}$/);
+
       const everything = spans
         .flatMap((span) => [...span.attributes].map(([key, value]) => `${key}=${String(value)}`))
         .join("\n");
+
       expect(everything).not.toContain("4242");
       expect(everything).not.toContain("secret");
       expect(spans.some((span) => span.attributes.has("url.full"))).toBe(false);
@@ -228,23 +260,25 @@ describe("GitHubGraphQlAuth", () => {
         { status: 403, headers: { "retry-after": "60" } },
       ),
     ];
+
     const { layer, invalidations } = harness(() => answers.shift()!);
+
     return Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       expect((yield* Effect.flip(readStats("github.com")))._tag).toBe("GitHubApiRateLimitError");
       expect((yield* Effect.flip(readStats("github.example")))._tag).toBe(
         "GitHubApiAuthenticationError",
       );
-      expect(yield* Effect.flip(readStats("github.acme.test"))).toMatchObject({
-        _tag: "GitHubApiRateLimitError",
-        retryAt: NOW + 60_000,
-      });
+      const third = yield* Effect.flip(readStats("github.acme.test"));
+      expect(third._tag).toBe("GitHubApiRateLimitError");
+      expect(third).toMatchObject({ retryAt: NOW + 60_000 });
       expect(invalidations()).toBe(1);
     }).pipe(Effect.provide(layer));
   });
 
   it.effect("keeps the quota reserve for interactive requests", () => {
     const reset = Math.floor(NOW / 1000) + 600;
+
     const { layer, requests } = harness(() =>
       json(
         { data: { _0_repository: { pullRequest: stats } } },
@@ -258,6 +292,7 @@ describe("GitHubGraphQlAuth", () => {
         },
       ),
     );
+
     return Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       yield* readStats("github.com", 1).pipe(
@@ -278,6 +313,7 @@ const callStats = (target: Partial<GitHubGraphQlClient.GitHubGraphQlTarget["Serv
     const client = yield* GraphQLClient.make(
       PullRequestBatchesGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
     ).pipe(Effect.provide(GitHubGraphQlClient.layer));
+
     return yield* client
       .PullRequestStats({ owner: "acme", name: "web", number: 7 })
       .pipe(GitHubGraphQlClient.call({ host: "github.com", operation: "stats", ...target }));
@@ -293,10 +329,11 @@ describe("call", () => {
         ],
       }),
     );
+
     return Effect.gen(function* () {
       const error = yield* Effect.flip(callStats());
+      expect(error._tag).toBe("GitHubApiNotFoundError");
       expect(error).toMatchObject({
-        _tag: "GitHubApiNotFoundError",
         host: "github.com",
         operation: "stats",
         githubErrors: ["Could not resolve to a Repository (at repository)"],
@@ -319,10 +356,11 @@ describe("call", () => {
           ],
         }),
       );
+
       return Effect.gen(function* () {
         const error = yield* Effect.flip(callStats());
+        expect(error._tag).toBe("GitHubApiResponseError");
         expect(error).toMatchObject({
-          _tag: "GitHubApiResponseError",
           status: 200,
           githubErrors: [
             "Could not resolve head ref 'refs/pull/7/head'. (at repository.pullRequest.baseRef.compare)",
@@ -345,10 +383,11 @@ describe("call", () => {
           ],
         }),
       );
+
       return Effect.gen(function* () {
         const error = yield* Effect.flip(callStats());
+        expect(error._tag).toBe("GitHubApiResponseError");
         expect(error).toMatchObject({
-          _tag: "GitHubApiResponseError",
           status: 200,
           githubErrors: ["Could not resolve", "Resource not accessible", "Unknown error"],
           githubErrorTypes: ["NOT_FOUND", "FORBIDDEN", null],
@@ -361,9 +400,11 @@ describe("call", () => {
     const { layer } = harness(() =>
       json({ data: { repository: { pullRequest: { ...stats, padding: "x".repeat(200) } } } }),
     );
+
     return Effect.gen(function* () {
       const error = yield* Effect.flip(callStats({ maxResponseBytes: 64 }));
-      expect(error).toMatchObject({ _tag: "GitHubApiResponseError", status: 200 });
+      expect(error._tag).toBe("GitHubApiResponseError");
+      expect(error).toMatchObject({ status: 200 });
     }).pipe(Effect.provide(layer));
   });
 });

@@ -16,11 +16,13 @@ export function codexAuthCallbackPage(
 ) {
   const destination = codexAuthReturnUrl(returnUrl);
   const title = success ? "You're signed in" : "Sign-in couldn't finish";
+
   const description = success
     ? destination
       ? "Returning to Winograd. You're ready to continue."
       : "Return to Winograd to continue. You can close this tab."
     : "Return to Winograd and try signing in again.";
+
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark"><title>${escapeHtml(title)} · Winograd</title>

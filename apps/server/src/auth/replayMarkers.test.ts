@@ -42,16 +42,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("replayMarkers", 
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const now = DateTime.makeUnsafe("2026-01-01T00:00:00Z");
+
       const setAge = (fileName: string, age: Duration.Duration) => {
         const mtime = DateTime.toDateUtc(DateTime.subtractDuration(now, age));
+
         return fileSystem.utimes(path.join(secretsDir, fileName), mtime, mtime);
       };
+
       const writeAged = (name: string, age: Duration.Duration) =>
         secretStore
           .create(name, Uint8Array.from([1]))
           .pipe(Effect.andThen(setAge(`${name}.bin`, age)));
 
       const justExpired = Duration.sum(REPLAY_MARKER_MAX_AGE, Duration.seconds(1));
+
       const expiredMarkers = [
         "dpop-proof-old",
         "cloud-mint-jti-old",
@@ -59,8 +63,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("replayMarkers", 
         "cloud-health-jti-old",
         "cloud-health-nonce-old",
       ];
+
       for (const name of expiredMarkers) yield* writeAged(name, justExpired);
       yield* writeAged("dpop-proof-at-max-age", REPLAY_MARKER_MAX_AGE);
+
       for (const name of REAL_SECRET_NAMES) yield* writeAged(name, Duration.days(30));
       const pendingSetFile = "dpop-proof-pending.bin.0000.tmp";
       yield* fileSystem.writeFile(path.join(secretsDir, pendingSetFile), Uint8Array.from([1]));

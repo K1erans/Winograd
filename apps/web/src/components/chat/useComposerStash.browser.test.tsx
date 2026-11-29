@@ -22,20 +22,24 @@ type StashInput = Parameters<typeof useComposerStash>[0];
 
 function Harness({ input }: { input: StashInput }) {
   useComposerStash(input);
+
   return null;
 }
 
 it("keeps the draft when stashing while a pasted image is still compressing", async () => {
   const target = DraftId.make("stash-preparing-image");
+
   using _draft = {
     [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
   };
+
   using _stash = {
     [Symbol.dispose]: () => {
       writePromptStashStorageForTest("");
       removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
     },
   };
+
   addPreparingComposerImages(target, [
     {
       id: "pasted",
@@ -44,11 +48,14 @@ it("keeps the draft when stashing while a pasted image is still compressing", as
       hidden: false,
     },
   ]);
+
   using _preparing = {
     [Symbol.dispose]: () => removePreparingComposerImages(target, new Set(["pasted"])),
   };
+
   const environmentId = EnvironmentId.make("stash-env");
   const promptRef = { current: "Describe this screenshot" };
+
   const input = {
     environmentId,
     composerDraftTarget: target,
@@ -75,6 +82,7 @@ it("keeps the draft when stashing while a pasted image is still compressing", as
     importContextRecords: () => new Map(),
     expandMobileComposer: vi.fn(),
   } satisfies StashInput;
+
   await using _screen = await render(<Harness input={input} />);
 
   const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
@@ -91,17 +99,21 @@ it("keeps the draft when stashing while a pasted image is still compressing", as
 
 it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async () => {
   const target = DraftId.make("stash-side-chat");
+
   using _draft = {
     [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
   };
+
   using _stash = {
     [Symbol.dispose]: () => {
       writePromptStashStorageForTest("");
       removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
     },
   };
+
   const environmentId = EnvironmentId.make("stash-env");
   const promptRef = { current: "Side chat question" };
+
   const input = {
     environmentId,
     composerDraftTarget: target,
@@ -128,6 +140,7 @@ it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async (
     importContextRecords: () => new Map(),
     expandMobileComposer: vi.fn(),
   } satisfies StashInput;
+
   // SideThreadPane renders an on-screen side chat this way.
   await using screen = await render(
     <BackgroundThreadContext value>

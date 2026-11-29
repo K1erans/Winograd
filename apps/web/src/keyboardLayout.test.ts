@@ -3,13 +3,16 @@ import { getKeyboardLayoutMap, trackKeyboardLayout } from "./keyboardLayout";
 import { keybindingFromKeyboardEvent } from "./components/settings/KeybindingsSettings.logic";
 
 let stop: (() => void) | undefined;
+
 afterEach(() => stop?.());
 
 function pendingLayout() {
   let resolve!: (layout: Map<string, string>) => void;
+
   const promise = new Promise<Map<string, string>>((done) => {
     resolve = done;
   });
+
   return { promise, resolve };
 }
 
@@ -17,12 +20,15 @@ it.each([true, false])(
   "records Option symbols and refreshes the current layout (keyboard events: %s)",
   async (supportsEvents) => {
     let layout = Promise.resolve(new Map([["KeyQ", "a"]]));
+
     const keyboard = Object.assign(supportsEvents ? new EventTarget() : {}, {
       getLayoutMap: () => layout,
     });
+
     const focusTarget = new EventTarget();
     stop = trackKeyboardLayout(keyboard, focusTarget);
     await keyboard.getLayoutMap();
+
     const event = {
       key: "Æ",
       code: "KeyQ",
@@ -31,6 +37,7 @@ it.each([true, false])(
       altKey: true,
       shiftKey: true,
     };
+
     assert.strictEqual(keybindingFromKeyboardEvent(event, "MacIntel"), "mod+alt+shift+a");
     assert.strictEqual(
       keybindingFromKeyboardEvent(event, "MacIntel", { layoutCharacter: true }),

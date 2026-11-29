@@ -12,6 +12,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
+import { Predicate } from "effect";
+import { NativeAppIconReference } from "@t3tools/contracts";
+
+const AppPathReference = NativeAppIconReference.members[1];
 
 it.effect("resolves the exact bundle path without Spotlight and caches the converted icon", () =>
   Effect.gen(function* () {
@@ -23,30 +27,37 @@ it.effect("resolves the exact bundle path without Spotlight and caches the conve
     yield* fs.makeDirectory(resources, { recursive: true });
     yield* fs.writeFileString(path.join(resources, "AppIcon.icns"), "icon");
     const commands: string[] = [];
+
     const spawner = Layer.mock(ChildProcessSpawner.ChildProcessSpawner)({
       string: (command) =>
         Effect.gen(function* () {
-          if (command._tag !== "StandardCommand") return "";
+          if (!Predicate.isTagged(command, "StandardCommand")) return "";
           commands.push(command.command);
+
           if (command.command === "/usr/bin/plutil") return "AppIcon";
+
           if (command.command === "/usr/bin/sips") {
             expect(command.args.slice(0, 3)).toEqual(["-z", "128", "128"]);
             yield* fs.writeFileString(String(command.args.at(-1)), "converted icon");
           }
+
           return "";
         }),
     });
+
     yield* Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const canonicalBundle = yield* fs.realPath(bundle);
       const sourceIcon = path.join(canonicalBundle, "Contents", "Resources", "AppIcon.icns");
       const digest = yield* Digest.Digest;
+
       const legacyKey = yield* digest
         .digest(
           Digest.sha256,
           new TextEncoder().encode(`${canonicalBundle}\0AppIcon\0${sourceIcon}`),
         )
         .pipe(Effect.map(Hex.encode), Effect.orDie);
+
       const cacheDirectory = path.join(config.providerStatusCacheDir, "native-app-icons");
       yield* fs.makeDirectory(cacheDirectory, { recursive: true });
       const legacyIcon = path.join(cacheDirectory, `${legacyKey}.png`);
@@ -55,17 +66,18 @@ it.effect("resolves the exact bundle path without Spotlight and caches the conve
       const reference = { _tag: "app-path" as const, path: bundle };
       const icon = yield* resolver.resolve(reference);
       expect(icon).not.toBeNull();
+
       if (icon === null) return;
       expect(yield* fs.readFileString(icon)).toBe("converted icon");
       expect(icon).not.toBe(legacyIcon);
       expect(yield* resolver.resolve(reference)).toBe(icon);
-      expect(yield* resolver.resolve({ _tag: "app-path", path: "~/Build Output/My App.app" })).toBe(
-        icon,
-      );
+      expect(
+        yield* resolver.resolve(AppPathReference.make({ path: "~/Build Output/My App.app" })),
+      ).toBe(icon);
       expect(commands.filter((command) => command === "/usr/bin/sips")).toHaveLength(1);
       expect(commands).not.toContain("/usr/bin/mdfind");
-      expect(yield* resolver.resolve({ _tag: "app-path", path: "relative.app" })).toBeNull();
-      expect(yield* resolver.resolve({ _tag: "app-path", path: root })).toBeNull();
+      expect(yield* resolver.resolve(AppPathReference.make({ path: "relative.app" }))).toBeNull();
+      expect(yield* resolver.resolve(AppPathReference.make({ path: root }))).toBeNull();
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

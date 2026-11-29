@@ -7,9 +7,12 @@ contextBridge.exposeInMainWorld("previewPictureInPicture", {
   onFrame: (listener: (frame: DesktopPreviewRecordingFrame) => void) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, frame: unknown) => {
       if (typeof frame !== "object" || frame === null) return;
+      // SAFETY: the main process only sends recording frames on this channel.
       listener(frame as DesktopPreviewRecordingFrame);
     };
+
     ipcRenderer.on(PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL, wrappedListener);
+
     return () =>
       ipcRenderer.removeListener(PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL, wrappedListener);
   },

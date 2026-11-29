@@ -33,6 +33,7 @@ import {
   voiceSpeechModelsAtom,
   voiceSpeechStatusAtom,
 } from "../voice-input/voiceDestination";
+import { Predicate } from "effect";
 
 const isDownloading = (model: EnvironmentSpeechModel) =>
   model.state === "downloading" || model.state === "verifying";
@@ -57,12 +58,14 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
   useEffect(() => {
     if (!downloading) return;
     const timer = setInterval(refreshModels, 1_000);
+
     return () => clearInterval(timer);
   }, [downloading, refreshModels]);
 
-  const run = async (title: string, work: () => Promise<unknown>, downloadId?: string) => {
+  const run = async <A,>(title: string, work: () => Promise<A>, downloadId?: string) => {
     if (downloadId) setRequested(downloadId);
     else setBusy(true);
+
     try {
       await work();
     } catch (error) {
@@ -71,17 +74,20 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
         error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : String(error),
       );
     }
+
     if (downloadId) setRequested(null);
     else setBusy(false);
     refreshModels();
     refreshStatus();
   };
+
   const ready = connection !== null && status?.supported === true;
+
   return {
     connection,
     status,
     models,
-    loading: modelsResult._tag === "Initial",
+    loading: Predicate.isTagged(modelsResult, "Initial"),
     canManage,
     requested,
     busy,
@@ -122,11 +128,14 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
 export type VoiceModels = ReturnType<typeof useVoiceModels>;
 
 const languageNames = new Map<string, Intl.DisplayNames>();
+
 function languageLabel(code: string, locale: string) {
-  if (typeof Intl.DisplayNames !== "function") return code.toUpperCase();
+  if (!Predicate.isFunction(Intl.DisplayNames)) return code.toUpperCase();
   let names = languageNames.get(locale);
+
   if (!names)
     languageNames.set(locale, (names = new Intl.DisplayNames([locale], { type: "language" })));
+
   return names.of(code) ?? code.toUpperCase();
 }
 
@@ -134,12 +143,15 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
   const { model, language } = props;
   const locale = useLocale();
   const data = model.benchmark;
+
   const code = !data
     ? undefined
     : data.accuracy[language]
       ? language
       : (model.languages.find((candidate) => data.accuracy[candidate]) ?? model.languages[0]);
+
   const score = code ? data?.accuracy[code] : undefined;
+
   const parts: ReadonlyArray<readonly [string, ReactNode]> = [
     ...(code && score
       ? ([
@@ -190,6 +202,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
         : ([["languages", languageLabel(model.languages[0] ?? "", locale)]] as const)),
     ["size", formatBytes(model.size)],
   ];
+
   return (
     <Text textRole="footnote" className="text-foreground-muted tabular-nums">
       {parts.map(([key, part], index) => (
@@ -236,6 +249,7 @@ export function VoiceModelRow(props: {
   const gt = useGT();
   const { model, voice, separated } = props;
   const meta = <ModelStats model={model} language={props.language} />;
+
   if (model.state === "installed")
     return (
       <ListChoiceRow
@@ -249,10 +263,12 @@ export function VoiceModelRow(props: {
         onPress={() => voice.select(model)}
       />
     );
+
   const percent =
     model.downloaded === undefined
       ? undefined
       : speechModelDownloadPercent(model.downloaded, model.size);
+
   if (isDownloading(model) || voice.requested === model.id)
     return (
       <View className={separated ? "border-t border-border-subtle" : ""}>
@@ -276,6 +292,7 @@ export function VoiceModelRow(props: {
         />
       </View>
     );
+
   return (
     <View className={separated ? "border-t border-border-subtle" : ""}>
       <ListActionRow
@@ -301,8 +318,10 @@ export function LocalModelChoice(props: {
   const navigation = useNavigation();
   const voice = useVoiceModels(props.environmentId, props.label);
   const { status } = voice;
+
   const open = () =>
     navigation.navigate("SettingsVoiceModels", { environmentId: props.environmentId });
+
   if (!voice.connection || !status || !status.supported)
     return (
       <ListChoiceRow
@@ -322,6 +341,7 @@ export function LocalModelChoice(props: {
 
   const active = status.state === "missing-model" ? null : status;
   const pending = voice.models.find(isDownloading);
+
   return (
     <ListRow
       label={active?.model ?? gt("Local model")}
@@ -345,6 +365,7 @@ export function LocalModelChoice(props: {
       selected={props.selected}
       onPress={() => {
         if (!props.selected) props.onSelect();
+
         // Switching to an installed model needs no further step.
         if (props.selected || !active) open();
       }}

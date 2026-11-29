@@ -54,7 +54,7 @@ export const MCP_APPS: readonly McpApp[] = [
     logo: pokeLogo,
     handoff: {
       kind: "open",
-      link: (url) => `https://poke.com/integrations/new?name=T3%20Code&url=${encoded(url)}`,
+      link: (url) => `https://poke.com/integrations/new?name=Winograd&url=${encoded(url)}`,
     },
     steps: [msg("Open poke.com/integrations/new."), msg("Paste the URL and add the integration.")],
     docs: "https://poke.com/docs/mcp-servers",
@@ -66,7 +66,7 @@ export const MCP_APPS: readonly McpApp[] = [
     handoff: {
       kind: "open",
       link: (url) =>
-        `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=T3%20Code&connectorUrl=${encoded(url)}`,
+        `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Winograd&connectorUrl=${encoded(url)}`,
     },
     steps: [
       msg("In Claude, open Customize, then Connectors."),
@@ -189,6 +189,7 @@ export const OTHER_MCP_APP_STEPS = [msg("Add a remote MCP server with OAuth.")] 
  */
 export function mcpHandoffAction(app: McpApp, mcpUrl: string, resolve: MessageResolver = m) {
   const { handoff } = app;
+
   switch (handoff.kind) {
     case "open":
       return {
@@ -206,6 +207,7 @@ export function mcpHandoffAction(app: McpApp, mcpUrl: string, resolve: MessageRe
       };
     case "copy-message": {
       const message = handoff.message(mcpUrl);
+
       return {
         label: resolve(msg("Copy message and open {app}", { app: app.name })),
         link: handoff.link,
@@ -213,6 +215,7 @@ export function mcpHandoffAction(app: McpApp, mcpUrl: string, resolve: MessageRe
         copy: { text: message, title: resolve(msg("Message copied")) },
       };
     }
+
     case "commands":
       return null;
   }

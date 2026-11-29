@@ -15,6 +15,7 @@ export async function createRecordingCompositor(
 ) {
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d", { alpha: false });
+
   if (!context) throw new Error("Recording canvas is unavailable.");
   const video = document.createElement("video");
   video.muted = true;
@@ -28,8 +29,10 @@ export async function createRecordingCompositor(
   let sized = false;
   let frameId: number | undefined;
   let timer: number | undefined;
+
   const draw = () => {
     if (disposed || video.readyState < 2) return;
+
     // The encoded size stays at the first frame's: avc1 MP4 stores one set of decoder
     // parameters, so a resized source is letterboxed instead of changing the stream size.
     if (!sized) {
@@ -37,6 +40,7 @@ export async function createRecordingCompositor(
       canvas.height = video.videoHeight || canvas.height;
       sized = true;
     }
+
     const sourceWidth = video.videoWidth || canvas.width;
     const sourceHeight = video.videoHeight || canvas.height;
     const fit = Math.min(canvas.width / sourceWidth, canvas.height / sourceHeight);
@@ -44,10 +48,12 @@ export async function createRecordingCompositor(
     const height = Math.round(sourceHeight * fit);
     const left = Math.floor((canvas.width - width) / 2);
     const top = Math.floor((canvas.height - height) / 2);
+
     if (width < canvas.width || height < canvas.height) {
       context.fillStyle = "#000";
       context.fillRect(0, 0, canvas.width, canvas.height);
     }
+
     context.drawImage(video, left, top, width, height);
     const now = performance.now();
     context.save();
@@ -59,23 +65,29 @@ export async function createRecordingCompositor(
     const idle = 1000 / options.frameRate;
     timer = window.setTimeout(draw, Math.min(decorations.nextRedraw(now) ?? idle, idle));
   };
+
   const frame = () => {
     if (disposed) return;
     draw();
     frameId = video.requestVideoFrameCallback(frame);
   };
+
   const output = canvas.captureStream(options.frameRate);
   let unsubscribe: (() => void) | undefined;
+
   const dispose = () => {
     if (disposed) return;
     disposed = true;
     unsubscribe?.();
     window.clearTimeout(timer);
+
     if (frameId !== undefined) video.cancelVideoFrameCallback(frameId);
     video.pause();
     video.srcObject = null;
+
     for (const track of output.getTracks()) track.stop();
   };
+
   try {
     unsubscribe = subscribe((input) => {
       decorations.apply(input, performance.now());
@@ -84,6 +96,7 @@ export async function createRecordingCompositor(
     frameId = video.requestVideoFrameCallback(frame);
     await video.play();
     draw();
+
     return { stream: output, dispose };
   } catch (error) {
     dispose();
@@ -147,6 +160,7 @@ class RecordingDecorations {
     ) {
       return 1000 / this.options.frameRate;
     }
+
     return this.key?.expiresAt !== null &&
       this.key?.expiresAt !== undefined &&
       now < this.key.expiresAt
@@ -158,6 +172,7 @@ class RecordingDecorations {
     // Guest coordinates are CSS pixels; native frames include zoom and display scale.
     const scale = width / (this.key?.width ?? this.ring?.width ?? 1280);
     const ring = this.ring;
+
     if (ring && (ring.held || (ring.releasedAt !== null && now < ring.releasedAt + 600))) {
       const progress = ring.releasedAt === null ? 0 : Math.min(1, (now - ring.releasedAt) / 600);
       context.save();
@@ -181,14 +196,18 @@ class RecordingDecorations {
       context.stroke();
       context.restore();
     }
+
     const key = this.key;
+
     if (key && (key.expiresAt === null || now < key.expiresAt)) {
       context.save();
       context.font = `500 ${26 * scale}px system-ui, sans-serif`;
+
       const badgeWidth = Math.min(
         width - 32 * scale,
         context.measureText(key.label).width + 36 * scale,
       );
+
       const badgeHeight = 54 * scale;
       const left = (width - badgeWidth) / 2;
       const top = height - 24 * scale - badgeHeight;

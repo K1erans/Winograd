@@ -10,9 +10,11 @@ import { Toolbar } from "./Toolbar";
 import { createNativeHeaderMenu } from "./nativeHeaderMenu.ios";
 import { useControlTheme } from "./useControlTheme";
 import type { SheetCloseButtonProps, SheetHeaderProps } from "./SheetHeader.types";
+import { Predicate } from "effect";
 
 export function SheetCloseButton(props: SheetCloseButtonProps) {
   const gt = useGT();
+
   return (
     <IconButton
       icon="xmark"
@@ -74,7 +76,7 @@ function NativeSheetHeader(props: SheetHeaderProps) {
           {props.actions?.map((action) => (
             <Toolbar.Button
               key={action.accessibilityLabel}
-              icon={typeof action.icon === "string" ? action.icon : action.icon.ios}
+              icon={Predicate.isString(action.icon) ? action.icon : action.icon.ios}
               accessibilityLabel={action.accessibilityLabel}
               disabled={action.disabled || action.loading}
               tintColor={action.tintColor}
@@ -121,6 +123,7 @@ function InlineConfirmation({
   readonly confirmation: NonNullable<SheetHeaderProps["confirm"]>;
 }) {
   const confirmDisabled = confirmation.disabled || confirmation.loading;
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -160,7 +163,9 @@ function InlineSheetHeader(props: SheetHeaderProps) {
       disabled={props.dismissDisabled}
     />
   );
+
   const confirm = props.confirm ? <InlineConfirmation confirmation={props.confirm} /> : null;
+
   const trailing =
     props.trailing || confirm || props.actions?.length ? (
       <View className="flex-row items-center gap-2">

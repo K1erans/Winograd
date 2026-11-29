@@ -14,6 +14,7 @@ describe("webhookAddress", () => {
       { ...endpoint, url: "https://connect.example.com/hooks/abc" },
       null,
     );
+
     expect(result.address).toBe("https://connect.example.com/hooks/abc");
     expect(result.copyable).toBe(true);
     expect(result.note).toBeNull();

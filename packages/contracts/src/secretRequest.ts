@@ -8,6 +8,7 @@ export function secretRequestPageUrl(value: string): URL | null {
   // React Native's URL has no `canParse`.
   try {
     const url = new URL(value);
+
     return (url.protocol === "https:" || url.protocol === "http:") && url.host !== "" ? url : null;
   } catch {
     return null;
@@ -30,6 +31,7 @@ export const SecretRequestAnswerInput = Schema.Struct({
     Schema.Struct({ type: Schema.Literal("reference"), reference: SecretReference }),
   ]),
 });
+
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;
 
 /** What the agent reads when its card ends without a secret. */
@@ -42,7 +44,28 @@ export const SECRET_REQUEST_UNSAVED_NOTE = {
     "No answer in time. Don't ask in chat; ask again with a new clientRequestId only if it is still needed.",
 } as const;
 
-const SECRET_REQUEST_FAILURE_MESSAGES = {
+const SECRET_REQUEST_FAILURE_REASONS = [
+  "load_failed",
+  "not_found",
+  "already_answered",
+  "fields_mismatch",
+  "agent_stopped",
+  "store_failed",
+  "reference_unreadable",
+  "record_failed",
+  "invalid_ref",
+  "read_failed",
+  "ref_unavailable",
+  "ref_expired",
+  "consume_failed",
+  "not_a_file_request",
+] as const;
+
+export const SecretRequestFailureReason = Schema.Literals(SECRET_REQUEST_FAILURE_REASONS);
+
+export type SecretRequestFailureReason = typeof SecretRequestFailureReason.Type;
+
+const SECRET_REQUEST_FAILURE_MESSAGES: Record<SecretRequestFailureReason, string> = {
   load_failed: "Could not load the secret request.",
   not_found: "This secret request no longer exists.",
   already_answered: "This secret request was already answered.",
@@ -59,14 +82,7 @@ const SECRET_REQUEST_FAILURE_MESSAGES = {
   consume_failed: "Could not use that secretRef. Try again.",
   not_a_file_request:
     'The user did not save this secret for shell use. Ask again with request_secret and delivery: "file".',
-} as const;
-
-export const SecretRequestFailureReason = Schema.Literals(
-  Object.keys(SECRET_REQUEST_FAILURE_MESSAGES) as Array<
-    keyof typeof SECRET_REQUEST_FAILURE_MESSAGES
-  >,
-);
-export type SecretRequestFailureReason = typeof SecretRequestFailureReason.Type;
+};
 
 export class SecretRequestError extends Schema.TaggedError<SecretRequestError>()(
   "SecretRequestError",
@@ -81,6 +97,7 @@ export class SecretRequestError extends Schema.TaggedError<SecretRequestError>()
     if (this.reason === "reference_unreadable" && this.provider !== undefined) {
       return `Could not read the secret from the secret provider "${this.provider}". Unlock it and try again, or enter the value.`;
     }
+
     return SECRET_REQUEST_FAILURE_MESSAGES[this.reason];
   }
 }

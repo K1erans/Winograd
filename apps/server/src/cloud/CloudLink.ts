@@ -115,18 +115,22 @@ import {
   parseManagedEndpointLocalOrigin,
 } from "./linkChecks.ts";
 import { desktopUpdateRestartPending, pendingUpdateHandoffExists } from "./updateHandoff.ts";
+import { Predicate } from "effect";
 
 const CLOUD_MINT_NONCE_PREFIX = "cloud-mint-nonce-";
 const CLOUD_MINT_JTI_PREFIX = "cloud-mint-jti-";
 const CLOUD_HEALTH_NONCE_PREFIX = "cloud-health-nonce-";
 const CLOUD_HEALTH_JTI_PREFIX = "cloud-health-jti-";
+
 export const CLOUD_REPLAY_MARKER_PREFIXES = [
   CLOUD_MINT_NONCE_PREFIX,
   CLOUD_MINT_JTI_PREFIX,
   CLOUD_HEALTH_NONCE_PREFIX,
   CLOUD_HEALTH_JTI_PREFIX,
 ] as const;
+
 const MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT = Duration.minutes(2);
+
 const RELAY_CONFIG_FIELD_MESSAGES = {
   relayUrl: "Relay URL must be a secure absolute HTTPS URL.",
   relayIssuer: "Relay issuer must be a secure absolute HTTPS URL.",
@@ -258,6 +262,7 @@ const INTERNAL_OPERATION_MESSAGES = {
 export class CloudLinkInternalError extends Schema.TaggedError<CloudLinkInternalError>()(
   "CloudLinkInternalError",
   {
+    // SAFETY: Object.keys of a non-empty `as const` literal returns exactly its keys.
     operation: Schema.Literals(
       Object.keys(INTERNAL_OPERATION_MESSAGES) as [
         keyof typeof INTERNAL_OPERATION_MESSAGES,
@@ -290,10 +295,10 @@ const isPermanentLinkError = Schema.is(
   ]),
 );
 
-export const shouldRetryCloudLink = (error: unknown): boolean =>
-  shouldRetryRelayRequest(error) &&
-  !isPermanentLinkError(error) &&
-  !(CliTokenManager.isCloudCliCredentialRefreshError(error) && error.requiresLogin);
+export const shouldRetryCloudLink = (cause: unknown): boolean =>
+  shouldRetryRelayRequest(cause) &&
+  !isPermanentLinkError(cause) &&
+  !(CliTokenManager.isCloudCliCredentialRefreshError(cause) && cause.requiresLogin);
 
 const rollbackFailed = (cause: unknown) =>
   Effect.logWarning("Could not roll back a T3 Connect preference", { cause });
@@ -345,11 +350,15 @@ function invalidRelayConfigField(
   payload: RelayEnvironmentConfigRequest,
 ): CloudLinkRelayConfigInvalidError["field"] | null {
   if (!isSecureRelayUrl(payload.relayUrl)) return "relayUrl";
+
   if (payload.relayIssuer !== undefined && !isSecureRelayUrl(payload.relayIssuer)) {
     return "relayIssuer";
   }
+
   if (payload.environmentCredential.trim().length === 0) return "environmentCredential";
+
   if (payload.cloudUserId.trim().length === 0) return "cloudUserId";
+
   return null;
 }
 
@@ -357,6 +366,7 @@ function validateRelayConfigPayload(
   payload: RelayEnvironmentConfigRequest,
 ): Effect.Effect<void, CloudLinkRelayConfigInvalidError> {
   const field = invalidRelayConfigField(payload);
+
   return field === null
     ? Effect.void
     : Effect.fail(new CloudLinkRelayConfigInvalidError({ field }));
@@ -534,10 +544,12 @@ const make = Effect.gen(function* () {
   // Untraced: it runs twice per proof inside the health and mint spans.
   const replayMarkerName = Effect.fnUntraced(function* (prefix: string, value: string) {
     const hash = yield* digest.digest(Digest.sha256, stringToBytes(value)).pipe(Effect.orDie);
+
     return `${prefix}${Hex.encode(hash)}`;
   });
 
   const withSecrets = Effect.provideService(ServerSecretStore.ServerSecretStore, secrets);
+
   const withRuntimeFiles = <A, E>(
     effect: Effect.Effect<A, E, ServerConfig.ServerConfig | FileSystem.FileSystem | Path.Path>,
   ) =>
@@ -561,7 +573,9 @@ const make = Effect.gen(function* () {
         if (Option.isNone(existing)) {
           return Effect.void;
         }
+
         const existingCloudUserId = bytesToString(existing.value);
+
         return existingCloudUserId === cloudUserId
           ? Effect.void
           : Effect.fail(new CloudLinkAccountMismatchError({}));
@@ -586,15 +600,19 @@ const make = Effect.gen(function* () {
   // The tunnel must reach this server, so the signed origin is its own loopback address, never the caller's.
   const serverLoopbackOrigin = Effect.gen(function* () {
     const address = httpServer.address;
-    if (typeof address === "string" || !("port" in address)) {
+
+    if (Predicate.isString(address) || !("port" in address)) {
       return yield* new CloudLinkInternalError({ operation: "resolve-server-origin" });
     }
+
     const { origin } = parseManagedEndpointLocalOrigin(
       `http://${loopbackUrlHostForAddress(address)}:${address.port}`,
     );
+
     if (!isLoopbackEndpointOrigin(origin)) {
       return yield* new CloudLinkOriginInvalidError({ origin: "local" });
     }
+
     return origin;
   });
 
@@ -604,17 +622,21 @@ const make = Effect.gen(function* () {
     if (!isSupportedLinkProviderKind(request)) {
       return yield* new CloudLinkOriginInvalidError({ origin: "endpoint" });
     }
+
     const origin = yield* serverLoopbackOrigin;
     const now = yield* DateTime.now;
     const nowSeconds = Math.floor(now.epochMilliseconds / 1_000);
+
     // Borrow only the relay clock; the relay still verifies and consumes the challenge.
     const issuedAt = yield* decodeRelayJwt(request.challenge).pipe(
       Effect.map(({ iat }) =>
-        typeof iat === "number" && Number.isSafeInteger(iat) && iat > 0 ? iat : nowSeconds,
+        Predicate.isNumber(iat) && Number.isSafeInteger(iat) && iat > 0 ? iat : nowSeconds,
       ),
       Effect.orElseSucceed(() => nowSeconds),
     );
+
     const descriptor = yield* environment.getDescriptor;
+
     const payload = {
       iss: `t3-env:${descriptor.environmentId}`,
       aud: normalizeRelayIssuer(request.relayIssuer),
@@ -630,6 +652,7 @@ const make = Effect.gen(function* () {
       origin,
       scopes: linkProofScopes(request),
     } satisfies RelayEnvironmentLinkProofPayload;
+
     return yield* signingKey
       .sign({
         typ: RELAY_LINK_PROOF_TYP,
@@ -661,24 +684,30 @@ const make = Effect.gen(function* () {
       return yield* endpointRuntime.withLinkStateLock(
         Effect.gen(function* () {
           const currentConfig = yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG);
+
           if (
             Option.isNone(currentConfig) ||
             bytesToString(currentConfig.value) !== input.configJson
           ) {
             return null;
           }
+
           const status = yield* endpointRuntime.applyConfig(input.config);
+
           if (status.status !== "running") {
             return yield* new CloudLinkEndpointUnavailableError({
               reason: "runtime-not-started",
               endpointRuntimeStatus: status,
             });
           }
+
           const marker = yield* encodeConfirmedOriginJson({
             config: input.config,
             origin: input.origin,
           });
+
           yield* secrets.set(CLOUD_ENDPOINT_CONFIRMED_ORIGIN, stringToBytes(marker));
+
           return status;
         }),
       );
@@ -694,11 +723,12 @@ const make = Effect.gen(function* () {
     retryRuntimeFailures: boolean,
   ) => {
     const activate = activateManagedTunnel(input);
+
     return retryRuntimeFailures
       ? activate.pipe(
           Effect.retry({
             while: (error) =>
-              error._tag === "CloudLinkEndpointUnavailableError" &&
+              Predicate.isTagged(error, "CloudLinkEndpointUnavailableError") &&
               ManagedEndpointRuntime.isRetryableManagedEndpointRuntimeStatus(
                 error.endpointRuntimeStatus,
               ),
@@ -717,23 +747,29 @@ const make = Effect.gen(function* () {
     "environment.cloud.startManagedCloudTunnelIfOriginConfirmed",
   )(function* (localOrigin: string, options?: { readonly requireConfirmedOrigin?: boolean }) {
     const requireConfirmedOrigin = options?.requireConfirmedOrigin ?? true;
+
     const parsedOrigin = yield* Effect.try({
       try: () => parseManagedEndpointLocalOrigin(localOrigin),
       catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
     });
+
     return yield* endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
         const [runtimeBytes, markerBytes] = yield* Effect.all([
           secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
           secrets.get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
         ]);
+
         if (Option.isNone(runtimeBytes)) return false;
         const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeBytes.value)));
+
         if (config === null || config.providerKind !== "cloudflare_tunnel") return false;
+
         // Require the relay-confirmed port unless falling back after the relay stayed unreachable.
         if (requireConfirmedOrigin) {
           if (Option.isNone(markerBytes)) return false;
           const marker = Option.getOrNull(decodeConfirmedOrigin(bytesToString(markerBytes.value)));
+
           if (
             marker === null ||
             !managedEndpointRuntimeConfigsMatch(marker.config, config) ||
@@ -743,13 +779,16 @@ const make = Effect.gen(function* () {
             return false;
           }
         }
+
         const status = yield* endpointRuntime.applyConfig(config);
+
         if (status.status !== "running") {
           return yield* new CloudLinkEndpointUnavailableError({
             reason: "runtime-not-started",
             endpointRuntimeStatus: status,
           });
         }
+
         return true;
       }),
     );
@@ -766,6 +805,7 @@ const make = Effect.gen(function* () {
     const apply = Effect.gen(function* () {
       yield* validateRelayConfigPayload(payload);
       yield* validateCloudMintPublicKey(payload.cloudMintPublicKey);
+
       // Reject unsupported runtimes before they can stop a healthy tunnel.
       if (
         payload.endpointRuntime !== null &&
@@ -779,12 +819,14 @@ const make = Effect.gen(function* () {
           },
         });
       }
+
       // Only an explicit link replaces a revoked one: a clock-skew 401 can mark a live link revoked.
       if (options?.replaceRevokedLink === true) {
         const [revoked, previousUserId] = yield* Effect.all([
           secrets.get(CLOUD_LINK_REVOKED),
           secrets.get(CLOUD_LINKED_USER_ID),
         ]);
+
         // The CLI token may belong to the old account. Release it before the drop so a failed
         // write leaves the revoked mark for a retry; a partial drop can leave no user id.
         if (
@@ -796,12 +838,16 @@ const make = Effect.gen(function* () {
         ) {
           yield* setCliDesiredCloudLink(false).pipe(withSecrets);
         }
+
         yield* dropRevokedCloudLink.pipe(withSecrets);
       }
+
       yield* validateLinkedCloudUser(payload.cloudUserId);
+
       const endpointRuntimeJson = payload.endpointRuntime
         ? yield* encodeEndpointRuntimeConfigJson(payload.endpointRuntime)
         : null;
+
       yield* endpointRuntime.applyConfig(null);
       yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
       // Store runtime config last so partial writes cannot appear managed or respawn a stale tunnel.
@@ -820,29 +866,37 @@ const make = Effect.gen(function* () {
       yield* secrets.remove(CLOUD_LINK_REVOKED);
       yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
       yield* awarenessRelay.requestCatchUp();
+
       if (endpointRuntimeJson !== null) {
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(endpointRuntimeJson));
       }
+
       if (payload.endpointRuntime === null || options?.confirmedOrigin === undefined) {
         return {
           ok: true,
           endpointRuntimeStatus: { status: "disabled" },
         } satisfies EnvironmentCloudRelayConfigResult;
       }
+
       const endpointRuntimeStatus = yield* endpointRuntime.applyConfig(payload.endpointRuntime);
+
       if (endpointRuntimeStatus.status !== "running") {
         return yield* new CloudLinkEndpointUnavailableError({
           reason: "runtime-not-started",
           endpointRuntimeStatus,
         });
       }
+
       const marker = yield* encodeConfirmedOriginJson({
         config: payload.endpointRuntime,
         origin: options.confirmedOrigin,
       });
+
       yield* secrets.set(CLOUD_ENDPOINT_CONFIRMED_ORIGIN, stringToBytes(marker));
+
       return { ok: true, endpointRuntimeStatus } satisfies EnvironmentCloudRelayConfigResult;
     });
+
     return yield* options?.lockHeld ? apply : endpointRuntime.withLinkStateLock(apply);
   });
 
@@ -870,6 +924,7 @@ const make = Effect.gen(function* () {
         try: () => parseManagedEndpointLocalOrigin(localOrigin),
         catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
       });
+
       const token = yield* cliTokenManager.getExisting.pipe(
         Effect.flatMap(
           Option.match({
@@ -878,9 +933,11 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
+
       const mode = yield* readCliDesiredLinkMode.pipe(withSecrets);
       const managedTunnelsEnabled = mode !== "publish_only";
       const relayUrl = yield* requireRelayUrl;
+
       const challenge = yield* relayClientRequest({
         url: `${relayUrl}/v1/client/environment-link-challenges`,
         token: token.accessToken,
@@ -891,6 +948,7 @@ const make = Effect.gen(function* () {
         },
         schema: RelayEnvironmentLinkChallengeResponse,
       });
+
       const proof = yield* makeCloudLinkProof({
         challenge: challenge.challenge,
         relayIssuer: relayUrl,
@@ -901,6 +959,7 @@ const make = Effect.gen(function* () {
         },
         origin: parsedOrigin.origin,
       });
+
       const link = yield* relayClientRequest({
         url: `${relayUrl}/v1/client/environment-links`,
         token: token.accessToken,
@@ -913,6 +972,7 @@ const make = Effect.gen(function* () {
         schema: RelayEnvironmentLinkResponse,
         timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
       });
+
       yield* setCliDesiredCloudLink(true, mode).pipe(withSecrets);
       yield* applyCloudRelayConfig(
         {
@@ -928,6 +988,7 @@ const make = Effect.gen(function* () {
           confirmedOrigin: parsedOrigin.origin,
         },
       );
+
       return mode;
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("persist-desired-link")),
@@ -941,6 +1002,7 @@ const make = Effect.gen(function* () {
         if (!(yield* readCliDesiredCloudLink.pipe(withSecrets))) {
           return null;
         }
+
         return yield* reconcileDesiredCloudLinkWith(localOrigin);
       }),
     );
@@ -952,6 +1014,7 @@ const make = Effect.gen(function* () {
     const configuredIssuer = yield* secrets.get(RELAY_ISSUER_SECRET);
     const now = yield* DateTime.now;
     const issuedAt = Math.floor(now.epochMilliseconds / 1_000);
+
     const claims = {
       iss: `t3-env:${input.environmentId}`,
       aud: normalizeRelayIssuer(
@@ -964,6 +1027,7 @@ const make = Effect.gen(function* () {
       environmentId: input.environmentId,
       cloudUserId: input.cloudUserId,
     };
+
     const payload =
       input.action === "register"
         ? {
@@ -991,14 +1055,17 @@ const make = Effect.gen(function* () {
     endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
         const current = yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+
         if (Option.isNone(current) || bytesToString(current.value) !== credential) {
           return false;
         }
+
         yield* Effect.logWarning(
           "T3 Connect no longer accepts this environment's link. Link it again to restore remote access.",
           { cause },
         );
         yield* secrets.set(CLOUD_LINK_REVOKED, stringToBytes("true"));
+
         return true;
       }),
     );
@@ -1012,6 +1079,7 @@ const make = Effect.gen(function* () {
       secrets.get(CLOUD_LINKED_USER_ID),
       secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
     ]);
+
     if (
       Option.isNone(runtimeConfig) ||
       Option.isNone(relayUrl) ||
@@ -1022,6 +1090,7 @@ const make = Effect.gen(function* () {
     }
 
     const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeConfig.value)));
+
     if (config?.providerKind !== "cloudflare_tunnel") {
       return { status: "not_linked" as const };
     }
@@ -1030,13 +1099,16 @@ const make = Effect.gen(function* () {
       try: () => parseManagedEndpointLocalOrigin(localOrigin),
       catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
     });
+
     if (config.tunnelId === undefined) {
       return { status: "recovery_required" as const, config };
     }
+
     const origin = parsedOrigin.origin;
     const environmentId = yield* environment.getEnvironmentId;
     const relayUrlValue = bytesToString(relayUrl.value);
     const cloudUserIdValue = bytesToString(cloudUserId.value);
+
     const proof = yield* makeManagedTunnelRecoveryProof({
       action: "register",
       environmentId,
@@ -1045,7 +1117,9 @@ const make = Effect.gen(function* () {
       tunnelId: config.tunnelId,
       origin,
     });
+
     const credential = bytesToString(environmentCredential.value);
+
     const registered = yield* relayClientRequest({
       url: `${relayUrlValue}/v1/environments/${encodeURIComponent(environmentId)}/tunnel/recovery`,
       token: credential,
@@ -1066,13 +1140,17 @@ const make = Effect.gen(function* () {
             : Effect.fail(error),
       }),
     );
+
     if (registered === "revoked" || registered === "superseded") {
       return { status: registered };
     }
+
     yield* secrets.remove(CLOUD_LINK_REVOKED);
+
     if (registered.status === "recovery_required") {
       return { status: registered.status, config };
     }
+
     const endpointRuntimeStatus = yield* activateManagedTunnelWithRetry(
       {
         config,
@@ -1081,6 +1159,7 @@ const make = Effect.gen(function* () {
       },
       options?.retryRuntimeFailures === true,
     );
+
     return endpointRuntimeStatus === null
       ? { status: "superseded" as const }
       : { status: "ready" as const, endpointRuntimeStatus };
@@ -1097,6 +1176,7 @@ const make = Effect.gen(function* () {
       secrets.get(CLOUD_LINKED_USER_ID),
       secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
     ]);
+
     if (
       Option.isNone(runtimeConfig) ||
       Option.isNone(relayUrl) ||
@@ -1105,8 +1185,10 @@ const make = Effect.gen(function* () {
     ) {
       return false;
     }
+
     if (expectedConfig !== undefined) {
       const current = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeConfig.value)));
+
       if (
         current === null ||
         current.providerKind !== expectedConfig.providerKind ||
@@ -1127,6 +1209,7 @@ const make = Effect.gen(function* () {
     const relayUrlValue = bytesToString(relayUrl.value);
     const cloudUserIdValue = bytesToString(cloudUserId.value);
     const origin = parsedOrigin.origin;
+
     const proof = yield* makeManagedTunnelRecoveryProof({
       action: "recover",
       environmentId,
@@ -1134,7 +1217,9 @@ const make = Effect.gen(function* () {
       relayUrl: relayUrlValue,
       origin,
     });
+
     const credential = bytesToString(environmentCredential.value);
+
     const recovered = yield* relayClientRequest({
       url: `${relayUrlValue}/v1/environments/${encodeURIComponent(environmentId)}/tunnel`,
       token: credential,
@@ -1150,6 +1235,7 @@ const make = Effect.gen(function* () {
         error.rejection === "unauthorized" ? markLinkRevoked(credential, error) : Effect.void,
       ),
     );
+
     if (recovered.endpointRuntime.providerKind !== "cloudflare_tunnel") {
       return yield* new CloudLinkInternalError({ operation: "unsupported-recovered-tunnel" });
     }
@@ -1159,22 +1245,28 @@ const make = Effect.gen(function* () {
         (cause) => new CloudLinkInternalError({ operation: "persist-recovered-tunnel", cause }),
       ),
     );
+
     const stored = yield* endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
         const currentConfig = yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG);
+
         if (
           Option.isNone(currentConfig) ||
           bytesToString(currentConfig.value) !== bytesToString(runtimeConfig.value)
         ) {
           return false;
         }
+
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(encoded));
         yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
         yield* secrets.remove(CLOUD_LINK_REVOKED);
+
         return true;
       }),
     );
+
     if (!stored) return false;
+
     const status = yield* activateManagedTunnelWithRetry(
       {
         config: recovered.endpointRuntime,
@@ -1183,43 +1275,53 @@ const make = Effect.gen(function* () {
       },
       options?.retryRuntimeFailures === true,
     );
+
     return status !== null;
   });
 
   const applyRelayConfig = Effect.fn("environment.cloud.relayConfig")(
     function* (payload: RelayEnvironmentConfigRequest) {
       const result = yield* applyCloudRelayConfig(payload, { replaceRevokedLink: true });
+
       if (payload.endpointRuntime?.providerKind === "cloudflare_tunnel") {
         const address = httpServer.address;
-        if (typeof address === "string" || !("port" in address)) {
+
+        if (Predicate.isString(address) || !("port" in address)) {
           return yield* new CloudLinkInternalError({ operation: "resolve-server-origin" });
         }
+
         const registration = yield* registerManagedTunnelRecovery(
           `http://${loopbackUrlHostForAddress(address)}:${address.port}`,
         ).pipe(
           Effect.retry({
             times: 2,
             while: (error) =>
-              shouldRetryCloudLink(error) && error._tag !== "CloudLinkEndpointUnavailableError",
+              shouldRetryCloudLink(error) &&
+              !Predicate.isTagged(error, "CloudLinkEndpointUnavailableError"),
           }),
         );
+
         if (registration.status === "superseded") {
           return yield* new CloudLinkTunnelSupersededError({});
         }
+
         if (registration.status === "recovery_required") {
           yield* endpointRuntime.requestRecovery(registration.config);
         }
+
         if (registration.status !== "ready") {
           return yield* new CloudLinkEndpointUnavailableError({
             reason: "origin-unconfirmed",
             endpointRuntimeStatus: { status: "disabled" },
           });
         }
+
         return {
           ok: true,
           endpointRuntimeStatus: registration.endpointRuntimeStatus,
         } satisfies EnvironmentCloudRelayConfigResult;
       }
+
       return result;
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("persist-relay-config")),
@@ -1233,9 +1335,11 @@ const make = Effect.gen(function* () {
     "environment.cloud.releaseManagedTunnelOnShutdown",
   )(function* () {
     const runtimeConfig = yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG);
+
     if (Option.isNone(runtimeConfig)) {
       return false;
     }
+
     // CLI authorization releases only CLI-desired managed links; web/mobile links recover by credential and expire through the relay reaper.
     if (
       !(yield* readCliDesiredCloudLink.pipe(withSecrets)) ||
@@ -1243,16 +1347,20 @@ const make = Effect.gen(function* () {
     ) {
       return false;
     }
+
     // Update handoffs reuse the tunnel: replacing it adds 1-2 minutes of hostname propagation.
     if (
       (yield* withRuntimeFiles(desktopUpdateRestartPending)) ||
       (yield* withRuntimeFiles(pendingUpdateHandoffExists))
     ) {
       yield* Effect.logInfo("Keeping the managed tunnel across the update restart");
+
       return false;
     }
+
     const relayUrl = yield* requireRelayUrl.pipe(Effect.option);
     const installedRelayUrl = yield* secrets.get(RELAY_URL_SECRET);
+
     if (
       Option.isNone(relayUrl) ||
       Option.isNone(installedRelayUrl) ||
@@ -1260,12 +1368,16 @@ const make = Effect.gen(function* () {
     ) {
       return false;
     }
+
     const token = yield* cliTokenManager.getExisting;
+
     if (Option.isNone(token)) {
       return false;
     }
+
     const environmentId = yield* environment.getEnvironmentId;
     yield* endpointRuntime.applyConfig(null);
+
     const response = yield* HttpClientRequest.delete(
       `${relayUrl.value}/v1/client/environment-links/${encodeURIComponent(environmentId)}/tunnel`,
     ).pipe(
@@ -1276,12 +1388,15 @@ const make = Effect.gen(function* () {
       Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayOkResponse)),
       withRelayClientTracing,
     );
+
     // ok:false means concurrent provisioning owns the tunnel; preserve its config.
     if (!response.ok) {
       return false;
     }
+
     // Released tokens are dead; remove only this shutdown's config to preserve a fast restart's replacement.
     const storedConfig = yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG);
+
     if (
       Option.isSome(storedConfig) &&
       bytesToString(storedConfig.value) === bytesToString(runtimeConfig.value)
@@ -1289,6 +1404,7 @@ const make = Effect.gen(function* () {
       yield* secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG);
       yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
     }
+
     return true;
   });
 
@@ -1315,10 +1431,12 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: 8 },
     );
+
     // The hostname arrives once cloudflared connects, before any check passes.
     const connector = Option.isSome(endpointRuntimeConfig)
       ? yield* endpointRuntime.inspectConnector
       : null;
+
     // A not-linked check predates the stored tunnel config; the next check replaces it.
     const currentReachability = Option.filter(
       latestReachability,
@@ -1326,7 +1444,8 @@ const make = Effect.gen(function* () {
         Option.isNone(endpointRuntimeConfig) ||
         !(result.status === "unreachable" && result.cause === "not_linked"),
     );
-    return {
+
+    const state = {
       linked: Option.isSome(cloudUserId),
       linkRevoked: Option.isSome(cloudUserId) && Option.isSome(revoked),
       cloudUserId: Option.isSome(cloudUserId) ? bytesToString(cloudUserId.value) : null,
@@ -1338,9 +1457,18 @@ const make = Effect.gen(function* () {
         : false,
       holdWebhooksWhileOffline:
         Option.isSome(holdWebhooks) && bytesToString(holdWebhooks.value) === "true",
-      ...(Option.isSome(currentReachability) ? { reachability: currentReachability.value } : {}),
-      ...(connector?.hostname ? { tunnelHostname: connector.hostname } : {}),
     } satisfies EnvironmentCloudLinkStateResult;
+
+    const withReachability = Option.isSome(currentReachability)
+      ? { ...state, reachability: currentReachability.value }
+      : state;
+
+    return connector?.hostname
+      ? ({
+          ...withReachability,
+          tunnelHostname: connector.hostname,
+        } satisfies EnvironmentCloudLinkStateResult)
+      : withReachability;
   });
 
   const linkState = Effect.fn("environment.cloud.linkState")(
@@ -1371,6 +1499,7 @@ const make = Effect.gen(function* () {
             { concurrency: 10 },
           );
           yield* setCliDesiredCloudLink(false).pipe(withSecrets);
+
           return { ok: true, endpointRuntimeStatus } satisfies EnvironmentCloudRelayConfigResult;
         }),
       );
@@ -1381,9 +1510,11 @@ const make = Effect.gen(function* () {
   const pushHoldWebhooksWhileOffline = Effect.fn("CloudPreferences.pushHoldWebhooksWhileOffline")(
     function* (holdWebhooksWhileOffline: boolean) {
       const connection = yield* readRelayConnection.pipe(withSecrets);
+
       if (connection === null) {
         return yield* new CloudLinkNotLinkedError({});
       }
+
       const environmentId = yield* environment.getEnvironmentId;
       const client = yield* makeRelayEnvironmentClient(connection);
       yield* client.server
@@ -1407,15 +1538,19 @@ const make = Effect.gen(function* () {
       // Read rollback targets before changing anything; failed reads must abort.
       const readCurrent = (name: string) =>
         secrets.get(name).pipe(Effect.catch(internalError("read-preferences")));
+
       const previousActivity = yield* readCurrent(PUBLISH_AGENT_ACTIVITY_SECRET);
       const previousHold = yield* readCurrent(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET);
       yield* savePreference(PUBLISH_AGENT_ACTIVITY_SECRET, input.publishAgentActivity);
+
       if (input.holdWebhooksWhileOffline !== undefined) {
         const next = input.holdWebhooksWhileOffline;
+
         const previous = Option.match(previousHold, {
           onNone: () => false,
           onSome: (bytes) => bytesToString(bytes) === "true",
         });
+
         yield* pushHoldWebhooksWhileOffline(next).pipe(
           Effect.andThen(
             savePreference(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, next).pipe(
@@ -1434,6 +1569,7 @@ const make = Effect.gen(function* () {
           ),
         );
       }
+
       yield* awarenessRelay.requestCatchUp();
     },
     // Finish or roll back even if the client disconnects mid-update.
@@ -1444,6 +1580,7 @@ const make = Effect.gen(function* () {
   const updatePreferences = Effect.fn("environment.cloud.preferences")(
     function* (input: EnvironmentCloudPreferencesRequest) {
       yield* savePreferences(input);
+
       return yield* readCloudLinkState();
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("read-preferences")),
@@ -1456,11 +1593,14 @@ const make = Effect.gen(function* () {
           const connection = yield* readRelayConnection.pipe(withSecrets);
           const cloudUserId = yield* secrets.get(CLOUD_LINKED_USER_ID);
           const revoked = yield* secrets.get(CLOUD_LINK_REVOKED);
+
           if (connection === null || Option.isNone(cloudUserId) || Option.isSome(revoked)) {
             return { ok: false };
           }
+
           const environmentId = yield* environment.getEnvironmentId;
           const client = yield* makeRelayEnvironmentClient(connection);
+
           return yield* client.server
             .updateLiveActivityPreference({
               params: { environmentId },
@@ -1491,6 +1631,7 @@ const make = Effect.gen(function* () {
               : Effect.fail(new EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError({})),
           ),
         );
+
       const relayIssuer = yield* secrets
         .get(RELAY_ISSUER_SECRET)
         .pipe(
@@ -1510,10 +1651,12 @@ const make = Effect.gen(function* () {
                   ),
           ),
         );
+
       const environmentId = yield* environment.getEnvironmentId;
       const linkedCloudUserId = yield* readInstalledCloudUserId;
       const now = yield* DateTime.now;
       const nowSeconds = Math.floor(now.epochMilliseconds / 1_000);
+
       const proofOption = yield* verifyRelayJwt(RelayCloudEnvironmentHealthProofPayload, {
         publicKey: cloudMintPublicKey,
         token: request.proof,
@@ -1521,6 +1664,7 @@ const make = Effect.gen(function* () {
         issuer: normalizeRelayIssuer(relayIssuer),
         audience: `t3-env:${environmentId}`,
       }).pipe(Effect.provideService(Signature.Signature, signature), Effect.option);
+
       if (
         Option.isNone(proofOption) ||
         proofOption.value.environmentId !== environmentId ||
@@ -1530,21 +1674,25 @@ const make = Effect.gen(function* () {
       ) {
         return yield* new CloudLinkProofRejectedError({ request: "health" });
       }
+
       const proof = proofOption.value;
 
       const jtiSecretName = yield* replayMarkerName(CLOUD_HEALTH_JTI_PREFIX, proof.jti);
       const nonceSecretName = yield* replayMarkerName(CLOUD_HEALTH_NONCE_PREFIX, proof.nonce);
+
       const consumedReplayGuards = yield* consumeCloudReplayGuards({
         secrets,
         names: [jtiSecretName, nonceSecretName],
         value: stringToBytes(DateTime.formatIso(now)),
       });
+
       if (!consumedReplayGuards) {
         return yield* new CloudLinkProofReplayedError({ request: "health" });
       }
 
       const descriptor = yield* environment.getDescriptor;
       const responseExpiresAt = DateTime.add(now, { minutes: 5 });
+
       const responsePayload = {
         iss: `t3-env:${environmentId}`,
         aud: normalizeRelayIssuer(relayIssuer),
@@ -1558,6 +1706,7 @@ const make = Effect.gen(function* () {
         descriptor,
         checkedAt: DateTime.formatIso(now),
       } satisfies RelayEnvironmentHealthResponseProofPayload;
+
       const responseProof = yield* signingKey
         .sign({
           typ: RELAY_HEALTH_RESPONSE_TYP,
@@ -1571,6 +1720,7 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+
       return {
         environmentId,
         status: "online",
@@ -1593,6 +1743,7 @@ const make = Effect.gen(function* () {
               : Effect.fail(new EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError({})),
           ),
         );
+
       const relayIssuer = yield* secrets
         .get(RELAY_ISSUER_SECRET)
         .pipe(
@@ -1612,10 +1763,12 @@ const make = Effect.gen(function* () {
                   ),
           ),
         );
+
       const environmentId = yield* environment.getEnvironmentId;
       const linkedCloudUserId = yield* readInstalledCloudUserId;
       const now = yield* DateTime.now;
       const nowSeconds = Math.floor(now.epochMilliseconds / 1_000);
+
       const proofOption = yield* verifyRelayJwt(RelayCloudMintCredentialProofPayload, {
         publicKey: cloudMintPublicKey,
         token: request.proof,
@@ -1623,6 +1776,7 @@ const make = Effect.gen(function* () {
         issuer: normalizeRelayIssuer(relayIssuer),
         audience: `t3-env:${environmentId}`,
       }).pipe(Effect.provideService(Signature.Signature, signature), Effect.option);
+
       if (
         Option.isNone(proofOption) ||
         proofOption.value.environmentId !== environmentId ||
@@ -1633,15 +1787,18 @@ const make = Effect.gen(function* () {
       ) {
         return yield* new CloudLinkProofRejectedError({ request: "mint" });
       }
+
       const proof = proofOption.value;
 
       const jtiSecretName = yield* replayMarkerName(CLOUD_MINT_JTI_PREFIX, proof.jti);
       const nonceSecretName = yield* replayMarkerName(CLOUD_MINT_NONCE_PREFIX, proof.nonce);
+
       const consumedReplayGuards = yield* consumeCloudReplayGuards({
         secrets,
         names: [jtiSecretName, nonceSecretName],
         value: stringToBytes(DateTime.formatIso(now)),
       });
+
       if (!consumedReplayGuards) {
         return yield* new CloudLinkProofReplayedError({ request: "mint" });
       }
@@ -1649,10 +1806,12 @@ const make = Effect.gen(function* () {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.catch(internalError("issue-credential")),
       );
+
       const issued = yield* environmentAuth.issueConnectCredential({
         proofKeyThumbprint: proof.clientProofKeyThumbprint,
         requireApproval: settings.requireConnectDeviceApproval,
       });
+
       const responsePayload = {
         iss: `t3-env:${environmentId}`,
         aud: normalizeRelayIssuer(relayIssuer),
@@ -1665,6 +1824,7 @@ const make = Effect.gen(function* () {
         requestNonce: proof.nonce,
         credential: issued.credential,
       } satisfies RelayEnvironmentMintResponseProofPayload;
+
       const responseProof = yield* signingKey
         .sign({
           typ: RELAY_MINT_RESPONSE_TYP,
@@ -1678,6 +1838,7 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+
       return {
         credential: issued.credential,
         expiresAt: DateTime.formatIso(issued.expiresAt),
@@ -1695,14 +1856,18 @@ const make = Effect.gen(function* () {
         Effect.logWarning("Failed to unlink T3 Connect turned off by managed policy", { cause }),
       ),
     );
+
     const refused = Effect.fn("CloudLink.refusedByPolicy")(function* () {
       return yield* ManagedLimits.refuseConnect(managedPolicy);
     });
+
     const notLinked = Effect.fn("CloudLink.notLinkedByPolicy")(() =>
       Effect.succeed({ status: "not_linked" as const }),
     );
+
     const notDesired = Effect.fn("CloudLink.notDesiredByPolicy")(() => Effect.succeed(null));
     const notStarted = Effect.fn("CloudLink.notStartedByPolicy")(() => Effect.succeed(false));
+
     return CloudLink.of({
       linkProof: refused,
       applyRelayConfig: refused,

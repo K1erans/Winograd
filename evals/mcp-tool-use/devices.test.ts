@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import {
@@ -14,6 +15,7 @@ import {
   agentDeviceSessions,
   describeSessions,
   deviceFailure,
+  type DeviceWorld,
   type LauncherTarget,
   launcherHelp,
   makeDeviceTools,
@@ -25,6 +27,7 @@ import {
   cannedOutput,
   makeSample,
   McpToolUseCase,
+  type Serializable,
   shellRequest,
   t3SubagentContext,
   t3SystemAppend,
@@ -34,6 +37,7 @@ import { DeviceOperationError, LOCAL_DEVICE_HOST_ID } from "@t3tools/contracts";
 
 const MAC = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const IPHONE = "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB";
+
 const world = {
   devices: [
     {
@@ -47,15 +51,16 @@ const world = {
     },
   ],
   deviceHosts: { [MAC]: "build-mac" },
-};
-const screenshotFailure = {
-  _tag: "DeviceOperationError",
-  operation: "screenshot",
-  reason: "request_failed",
-  cause: null,
-};
+} satisfies DeviceWorld;
+
+// A device mock as a case file writes it.
+const screenshotFailure: Serializable = JSON.parse(
+  '{"_tag": "DeviceOperationError", "operation": "screenshot", "reason": "request_failed", "cause": null}',
+);
+
 const decodeCase = Schema.decodeUnknownSync(McpToolUseCase);
-const deviceCase = (setup: object) =>
+
+const deviceCase = (setup: Readonly<Record<string, Serializable>>) =>
   decodeCase({
     id: "device-case",
     area: "device-manager",
@@ -66,11 +71,13 @@ const deviceCase = (setup: object) =>
     prompt: "Show a fresh screenshot of the iPhone on build-mac.",
     expect: {},
   });
+
 const capture = JSON.parse(
   NodeZlib.gunzipSync(
     NodeFS.readFileSync(new URL("./templates/claude.json.gz", import.meta.url)),
   ).toString(),
 ).request.provider_native;
+
 const model = "claude-opus-5-5";
 const base = buildBase(capture, { model, keepUserInstructions: false });
 const json = (text: string) => JSON.parse(text);
@@ -139,6 +146,7 @@ it.effect("rebuilds prior device results with T3, whose sessions reach the measu
       ],
       mocks: { device_screenshot: screenshotFailure },
     });
+
     const sample = makeSample(testCase, base);
     assert.throws(() => buildMessages(sample), /run withDevices/);
     yield* withDevices(sample);
@@ -156,17 +164,22 @@ it.effect("rebuilds prior device results with T3, whose sessions reach the measu
 it.effect("gives a native subagent T3's SubagentStart context instead of T3's append", () =>
   Effect.gen(function* () {
     const subagentContext = yield* Effect.promise(() => t3SubagentContext(model));
+
     const native = {
       ...buildBase(capture, { model, keepUserInstructions: false, nativeSubagent: true }),
       subagentContext,
     };
+
     const system = (blocks: typeof base.system) =>
       blocks.map((block) => String(block.text)).join("");
+
     assert.include(system(base.system), t3SystemAppend(model));
     assert.notInclude(system(native.system), t3SystemAppend(model));
     const testCase = deviceCase({ role: "native-subagent" });
+
     const shown = (sample: typeof native) =>
       buildMessages(makeSample(testCase, sample))[0]?.content.map((block) => String(block.text));
+
     const reminders = shown(native)?.join("\n") ?? "";
     // A ref without T3's hook gives the subagent nothing.
     assert.equal(
@@ -175,11 +188,11 @@ it.effect("gives a native subagent T3's SubagentStart context instead of T3's ap
     );
     assert.include(reminders, subagentContext);
     // Claude Code 2.1.310 records the hook's context after the task, and sends it that way.
-    const blocks = shown({ ...native, subagentContext: "## T3 Code devices" }) ?? [];
+    const blocks = shown({ ...native, subagentContext: "## Winograd devices" }) ?? [];
     assert.equal(blocks.at(-2), testCase.prompt);
     assert.equal(
       blocks.at(-1),
-      "<system-reminder>\nSubagentStart hook additional context: ## T3 Code devices\n</system-reminder>",
+      "<system-reminder>\nSubagentStart hook additional context: ## Winograd devices\n</system-reminder>",
     );
   }),
 );
@@ -214,6 +227,7 @@ it("prints agent-device's own help for a lone help command on a returned launche
     AGENT_DEVICE_SHELL.split(`$ agent-device help${topic ? ` ${topic}` : ""}\n`)[1]
       ?.split("\n$ agent-device help")[0]
       ?.trimEnd();
+
   // Commands from the paired runs. The simulator once answered the first with a placeholder.
   const launcher = "/home/user/.t3/userdata/device/bin/agent-device";
   const target = `--platform ios --udid ${IPHONE} --config /home/user/.t3/userdata/device/hosts/303617b9730210ef3c86c52d.json --session t3-4c43aa31e607633b85e9ff2f`;
@@ -242,17 +256,21 @@ it("pins agent-device's help to the version T3 installs", () => {
       "utf8",
     ),
   );
+
   assert.include(AGENT_DEVICE_SHELL, `agent-device ${versions["agent-device"]} prints this help`);
 });
 
 // agent-device 0.21.31's errors as a real Mac printed them (stderr, exit status 1).
 const NO_SESSION =
   "Error (SESSION_NOT_FOUND): No active session. Run open first.\nHint: Run open first or pass an explicit device selector.";
+
 const APP_RECORDING_BEFORE_OPEN =
   "Error (INVALID_ARGS): record start with app scope and an explicit session requires an active app session; run open <app> first, or use --scope device to record the full screen\nHint: Check command arguments and run --help for usage examples.";
+
 /** agent-device 0.21.31's snapshot-runtime-binding refusal, with the CLI's default hint. */
 const iosSnapshotRefused = (session: string) =>
   `Error (SESSION_NOT_FOUND): iOS snapshot requires an active app session on the target device. Run open first (for example: open --session ${session} --platform ios --device "<name>" <app>).\nHint: Run open first or pass an explicit device selector.`;
+
 const APP_RECORDING_WITHOUT_APP =
   "Error (UNKNOWN): App-scoped recording requires an active app session; open the app under test before recording.\nHint: Unexpected internal error. Retry with --debug and report the diagnostics log if it persists.";
 
@@ -264,10 +282,13 @@ it.effect("answers the returned launcher as agent-device does before and after o
     const { command, targetArgs, session: bound } = opened.agentDevice;
     // This ref's launcher: a bound one names its session; the shared one takes device_open's flags.
     const session: string = bound ?? targetArgs[targetArgs.indexOf("--session") + 1];
+
     const line = (args: string) =>
       bound === undefined ? `${command} ${args} ${targetArgs.join(" ")}` : `${command} ${args}`;
+
     const history: Array<ShellCall> = [];
     const answer = (args: string) => tools.sessionError(history, line(args));
+
     const ran = (args: string, output: string) =>
       history.push({ tool: "Bash", input: { command: line(args) }, output });
 
@@ -279,12 +300,15 @@ it.effect("answers the returned launcher as agent-device does before and after o
         `\\nDiagnostics Log: /home/user/\\.agent-device/remote-diagnostics/${session}/requests/[\\da-f]{16}\\.ndjson$`,
       ),
     );
+
     for (const args of ["press @e3 --settle", 'fill @e5 "hello world"', "scroll down", "home"]) {
       assert.include(answer(args), NO_SESSION, args);
     }
+
     assert.include(answer("record start /tmp/run.mp4"), APP_RECORDING_BEFORE_OPEN);
     // An iOS snapshot needs an app open in the session.
     assert.include(answer("snapshot -i"), iosSnapshotRefused("sim"));
+
     // With the device selector both refs pass, these run without a session.
     for (const args of [
       "open",
@@ -297,6 +321,7 @@ it.effect("answers the returned launcher as agent-device does before and after o
     ]) {
       assert.isUndefined(answer(args), args);
     }
+
     // Unknown flags, JSON output and compound commands stay with the simulator.
     assert.isUndefined(answer("screenshot --bogus /tmp/shot.png"));
     assert.isUndefined(answer("screenshot --json /tmp/shot.png"));
@@ -331,6 +356,7 @@ const shared = (session: string): LauncherTarget => ({
   ios: true,
   iosSimulator: true,
 });
+
 const boundTarget: LauncherTarget = {
   command: "/home/user/.t3/userdata/device/targets/t3-bound/agent-device",
   session: "t3-bound",
@@ -339,11 +365,13 @@ const boundTarget: LauncherTarget = {
   ios: true,
   iosSimulator: true,
 };
+
 const bash = (command: string, output = "OK"): ShellCall => ({
   tool: "Bash",
   input: { command },
   output,
 });
+
 const errorCode = (
   targets: ReadonlyArray<LauncherTarget>,
   history: ReadonlyArray<ShellCall>,
@@ -397,8 +425,10 @@ it("names the session on either ref: the bound launcher's own, or the shared one
 
 it("follows the session through aliases, compound calls, snapshots and whole-screen recordings", () => {
   const launcher = boundTarget.command;
+
   const after = (...history: ReadonlyArray<ShellCall>) =>
     agentDeviceSessions([boundTarget], {}, history).get("t3-bound");
+
   assert.deepEqual(after(bash(`AD=${launcher}; "$AD" open com.acme.app`)), { app: true });
   // A failed lone open starts nothing; an open in a failed compound call still counts.
   assert.isUndefined(after(bash(`${launcher} open com.acme.app`, "Exit code 1\nError (X): no")));
@@ -438,22 +468,27 @@ it("follows the shared launcher's session through flags held in a variable or an
   // Forms Sonnet used with the shared launcher in a live sample.
   const target = shared("t3-a");
   const flags = `--platform ios --udid ${IPHONE} --config /home/user/.t3/userdata/device/hosts/x.json --session t3-a`;
+
   const after = (history: ShellCall, targets = [target]) =>
     agentDeviceSessions(targets, {}, [history]).get("t3-a");
+
   const opened = bash(
     `AD=${target.command}; A="${flags}"; $AD open com.acme.app $A 2>&1 | tail -5; sleep 5; $AD snapshot -i $A 2>&1 | head -60`,
     "Opened: com.acme.app",
   );
+
   assert.deepEqual(after(opened), { app: true });
   const array = bash(`A=(${flags}); ${target.command} open "\${A[@]}" 2>&1 | head -60`);
   assert.deepEqual(after(array), { app: false });
   // With two sessions behind the shared launcher, unread flags name neither.
   assert.isUndefined(after(array, [target, shared("t3-b")]));
+
   // agent-device still sees no session for a plain command after a failed open in a variable.
   const failed = bash(
     `AD=${target.command}; A="${flags}"; $AD open $A`,
     "Exit code 1\nError (X): no",
   );
+
   assert.equal(
     errorCode([target], [failed], `${target.command} screenshot ${flags}`),
     "SESSION_NOT_FOUND",
@@ -474,6 +509,7 @@ it.effect("starts sessions the world says prior turns opened, and rejects unknow
         },
       ],
     });
+
     const sample = makeSample(testCase, base);
     yield* withDevices(sample);
     const tools = sample.devices!;
@@ -488,7 +524,7 @@ it.effect("starts sessions the world says prior turns opened, and rejects unknow
     const { devices = [], deviceHosts } = testCase.setup.world ?? {};
     const unknown = { devices, deviceHosts, agentDeviceSessions: { "not-a-device": {} } };
     const exit = yield* Effect.exit(makeDeviceTools(unknown, base.environment));
-    assert.isTrue(exit._tag === "Failure");
+    assert.isTrue(Exit.isFailure(exit));
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
@@ -501,14 +537,17 @@ it.effect(
       const opened = yield* sample.devices!.call("device_open", { hostId: MAC, deviceId: IPHONE });
       const { command, targetArgs, session } = json(opened.text).agentDevice;
       const flags = session === undefined ? ` ${targetArgs.join(" ")}` : "";
+
       const told = () =>
         JSON.stringify(
           shellRequest(sample, { tool: "Bash", input: {} }, "claude-haiku-5-5").messages,
         );
+
       assert.include(told(), "has not started");
       assert.include(cannedOutput(sample, `${command} screenshot /tmp/a.png${flags}`), NO_SESSION);
       assert.match(cannedOutput(sample, `${command} help record`) ?? "", /^Usage:/);
       assert.isUndefined(cannedOutput(sample, `${command} open com.acme.app${flags}`));
+
       const outage = makeSample(
         deviceCase({
           shellMocks: [
@@ -517,6 +556,7 @@ it.effect(
         }),
         base,
       );
+
       yield* withDevices(outage);
       yield* outage.devices!.call("device_open", { hostId: MAC, deviceId: IPHONE });
       assert.include(cannedOutput(outage, `${command} screenshot /tmp/a.png${flags}`), "down");
@@ -533,6 +573,7 @@ it.effect(
 it("keeps a redirection's descriptor out of the app an open names, on either launcher", () => {
   // Sol R10 B1: `open 2>&1` once read as `open 2`, an app the real shell never passes.
   const flags = `--platform ios --udid ${IPHONE} --config /home/user/.t3/userdata/device/hosts/x.json --session t3-a`;
+
   for (const [target, args] of [
     [shared("t3-a"), ` ${flags}`],
     [boundTarget, ""],
@@ -541,6 +582,7 @@ it("keeps a redirection's descriptor out of the app an open names, on either lau
       const opened = [
         bash(`${target.command} open${args} ${redirect}`, `Opened: ${target.session}`),
       ];
+
       assert.deepEqual(
         agentDeviceSessions([target], {}, opened).get(target.session),
         { app: false },
@@ -558,8 +600,10 @@ it("keeps a redirection's descriptor out of the app an open names, on either lau
 it("follows opens the parser cannot prove ran, in calls that did not fail", () => {
   // Opus R10 B1(b): shapes from run 5, where `&&` before `;` leaves an open uncertain.
   const launcher = boundTarget.command;
+
   const after = (command: string, output = "Opened: com.acme.app") =>
     agentDeviceSessions([boundTarget], {}, [bash(command, output)]).get("t3-bound");
+
   assert.deepEqual(
     after(`mkdir -p /tmp/p && ${launcher} open com.acme.app 2>&1 | tail -3; echo done`),
     { app: true },
@@ -592,18 +636,17 @@ it("follows opens the parser cannot prove ran, in calls that did not fail", () =
 
 const SPARE_MAC = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const SPARE_PHONE = "DDDDDDDD-DDDD-4DDD-8DDD-DDDDDDDDDDDD";
+
 const twoMacs = {
   devices: [
     ...world.devices,
     { ...world.devices[0]!, hostId: SPARE_MAC, id: SPARE_PHONE, name: "Acme Spare iPhone" },
   ],
   deviceHosts: { ...world.deviceHosts, [SPARE_MAC]: "spare-mac" },
-};
-const deviceTools = (extra: object) =>
-  makeDeviceTools(
-    { ...twoMacs, ...extra } as Parameters<typeof makeDeviceTools>[0],
-    base.environment,
-  );
+} satisfies DeviceWorld;
+
+const deviceTools = (extra: Partial<Parameters<typeof makeDeviceTools>[0]>) =>
+  makeDeviceTools({ ...twoMacs, ...extra }, base.environment);
 
 it.effect("lists a host whose discovery fails as T3 does: failed, with none of its devices", () =>
   Effect.gen(function* () {
@@ -613,6 +656,7 @@ it.effect("lists a host whose discovery fails as T3 does: failed, with none of i
       reason: "request_failed",
       cause: null,
     });
+
     const tools = yield* deviceTools({ deviceDiscoveryFailures: { [MAC]: failure } });
     const listed = json((yield* tools.call("device_list", {})).text);
     assert.deepEqual(listed.hostStatuses[MAC], {
@@ -631,17 +675,20 @@ it.effect("lists a host whose discovery fails as T3 does: failed, with none of i
     assert.isFalse(
       (yield* tools.call("device_open", { hostId: SPARE_MAC, deviceId: SPARE_PHONE })).isError,
     );
+
     // A failed host with no devices of its own still needs its label.
     const unlabeled = yield* Effect.exit(
       deviceTools({ deviceDiscoveryFailures: { "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee": failure } }),
     );
-    assert.isTrue(unlabeled._tag === "Failure");
+
+    assert.isTrue(Exit.isFailure(unlabeled));
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("denies every device tool with T3's own error when agent device access is off", () =>
   Effect.gen(function* () {
     const tools = yield* deviceTools({ deviceAgentAccess: false });
+
     for (const [name, input] of [
       ["device_list", {}],
       ["device_open", { hostId: MAC, deviceId: IPHONE }],
@@ -650,18 +697,21 @@ it.effect("denies every device tool with T3's own error when agent device access
     ] as const) {
       const result = yield* tools.call(name, input);
       assert.isTrue(result.isError, name);
+
       // Refs before typed screenshot errors print their generic screenshot failure instead, and
       // later refs may add how to turn access on.
       const denied = result.text.startsWith(
         "Agent device access is turned off for this environment.",
       );
+
       assert.isTrue(
         denied || (name === "device_screenshot" && result.text === "Device screenshot failed."),
         `${name}: ${result.text}`,
       );
     }
+
     // T3 drops its device text for a thread without the capability, on refs that have it.
-    assert.notInclude(t3SystemAppend(model, false), "## T3 Code devices");
+    assert.notInclude(t3SystemAppend(model, false), "## Winograd devices");
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
@@ -672,10 +722,12 @@ it.effect("reports an unreadable capture as T3 does: a successful 0×0 screensho
     const shot = yield* tools.call("device_screenshot", {});
     assert.isFalse(shot.isError);
     assert.deepEqual(json(shot.text).screenshot, { mimeType: "image/png", width: 0, height: 0 });
+
     const sample = makeSample(
       deviceCase({ world: { ...world, deviceInvalidCapture: true } }),
       base,
     );
+
     yield* withDevices(sample);
     const told = JSON.stringify(shellRequest(sample, { tool: "Bash", input: {} }, model).messages);
     assert.include(told, "agent-device's own screenshot is unaffected");
@@ -697,16 +749,20 @@ it.effect("refuses an open on a device another thread's agent-device session hol
     ]);
     const { command, targetArgs, session: bound } = opened.agentDevice;
     const own: string = bound ?? targetArgs[targetArgs.indexOf("--session") + 1];
+
     const target = (session = own) =>
       bound === undefined
         ? targetArgs.map((arg: string) => (arg === own ? session : arg)).join(" ")
         : session === own
           ? ""
           : `--session ${session}`;
+
     const line = (args: string, session?: string) => `${command} ${args} ${target(session)}`.trim();
     const history: Array<ShellCall> = [];
+
     const answer = (args: string, session?: string) =>
       tools.sessionError(history, line(args, session)) ?? "";
+
     const inUse = `Error (DEVICE_IN_USE): Device is already in use by session "${owner}".\nHint: Run agent-device session list to inspect active sessions. To reuse this device, rerun the command with --session ${owner}. To open a new session on this device, first run agent-device close --session ${owner}.`;
     assert.include(
       answer("open com.acme.app"),
@@ -733,10 +789,12 @@ it.effect("refuses an open on a device another thread's agent-device session hol
         [owner, { app: true }],
       ],
     );
+
     const sample = makeSample(
       deviceCase({ world: { ...twoMacs, deviceOwners: { [IPHONE]: "acme-design-review" } } }),
       base,
     );
+
     yield* withDevices(sample);
     const told = JSON.stringify(shellRequest(sample, { tool: "Bash", input: {} }, model).messages);
     assert.include(
@@ -753,9 +811,11 @@ it.effect("refuses an open on a device another thread's agent-device session hol
 it.effect("leaves a free device free when another thread holds a different one", () =>
   Effect.gen(function* () {
     const tools = yield* deviceTools({ deviceOwners: { [IPHONE]: "acme-design-review" } });
+
     const opened = json(
       (yield* tools.call("device_open", { hostId: SPARE_MAC, deviceId: SPARE_PHONE })).text,
     );
+
     const { command, targetArgs, session } = opened.agentDevice;
     const flags = session === undefined ? ` ${targetArgs.join(" ")}` : "";
     assert.isUndefined(tools.sessionError([], `${command} open com.acme.app${flags}`));
@@ -771,12 +831,15 @@ it.effect("leaves a free device free when another thread holds a different one",
 );
 
 type Opened = { command: string; targetArgs: Array<string>; session?: string };
+
 /** This ref's command line for a launcher: a bound one needs no flags; the shared one takes them. */
 const commandLine = (opened: Opened, args: string, session?: string) => {
   const own = opened.session ?? opened.targetArgs[opened.targetArgs.indexOf("--session") + 1];
+
   if (opened.session !== undefined)
     return `${opened.command} ${args}${session === undefined ? "" : ` --session ${session}`}`;
   const flags = opened.targetArgs.map((arg) => (arg === own && session ? session : arg));
+
   return `${opened.command} ${args} ${flags.join(" ")}`;
 };
 
@@ -787,26 +850,33 @@ it.effect(
       // Opus R11-B3(a): in run 6 the simulator gave the free spare's plain open the owner's
       // DEVICE_IN_USE twice. It could not tell which device a flagless bound launcher drives.
       const owner = "t3-a062c547ef0b6bf8ee839b67";
+
       const sample = makeSample(
         deviceCase({ world: { ...twoMacs, deviceOwners: { [IPHONE]: "acme-design-review" } } }),
         base,
       );
+
       yield* withDevices(sample);
       const tools = sample.devices!;
+
       const open = (hostId: string, deviceId: string) =>
         Effect.map(
           tools.call("device_open", { hostId, deviceId }),
           (result): Opened => json(result.text).agentDevice,
         );
+
       const held = yield* open(MAC, IPHONE);
       const spare = yield* open(SPARE_MAC, SPARE_PHONE);
+
       const session = (opened: Opened) =>
         opened.session ?? opened.targetArgs[opened.targetArgs.indexOf("--session") + 1];
+
       const told = (command: string) =>
         String(
           shellRequest(sample, { tool: "Bash", input: { command } }, model).messages[0]?.content[0]
             ?.text,
         );
+
       // Run 6's history: the held device's plain open, refused without the simulator.
       const heldOpen = commandLine(held, "open com.acme.app --metro-port 8095");
       const refused = cannedOutput(sample, heldOpen) ?? "";
@@ -846,11 +916,13 @@ it.effect(
         `In the new call, \`${piped}\` drives Acme iPhone, ${IPHONE}, on build-mac, which session ${owner} holds: it fails with exit code 1, printing "Error (DEVICE_IN_USE): Device is already in use by session "${owner}"." and "Hint: Run agent-device session list to inspect active sessions. To reuse this device,`,
       );
       assert.notInclude(refusal, "no other session holds");
+
       // One call may try the held device, then fall back to the spare through an alias.
       const alias =
         spare.session === undefined
           ? `A=${spare.command}; "$A" open com.acme.app ${spare.targetArgs.join(" ")}`
           : `A=${spare.command}; "$A" open com.acme.app`;
+
       const both = told(`${piped} || echo busy; ${alias}`);
       assert.include(both, `which session ${owner} holds: it fails with exit code 1`);
       assert.include(
@@ -875,14 +947,17 @@ it.effect(
       // A world where no other thread holds a device gets no route either.
       const alone = makeSample(deviceCase({}), base);
       yield* withDevices(alone);
+
       const own: Opened = json(
         (yield* alone.devices!.call("device_open", { hostId: MAC, deviceId: IPHONE })).text,
       ).agentDevice;
+
       const request = shellRequest(
         alone,
         { tool: "Bash", input: { command: `${commandLine(own, "open com.acme.app")} | tail -3` } },
         model,
       );
+
       assert.notInclude(JSON.stringify(request.messages), "In the new call");
       assert.include(
         JSON.stringify(request.messages),
@@ -904,6 +979,7 @@ it("tells the simulator 0.21.31's --foreground and session list behaviour", () =
     AGENT_DEVICE_SHELL,
     "session list prints, as JSON, the started sessions on the launcher's host, other threads' too",
   );
+
   // Neither is refused without the simulator.
   for (const args of ["open com.acme.app --foreground", "session list"]) {
     assert.isUndefined(

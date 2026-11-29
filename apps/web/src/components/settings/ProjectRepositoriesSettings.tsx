@@ -43,6 +43,7 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { Predicate } from "effect";
 
 const NO_TRACKED_FOLDERS: ReadonlyArray<ProjectTrackedFolder> = [];
 const BROWSE_SUGGESTION_LIMIT = 100;
@@ -61,7 +62,9 @@ export function ProjectRepositoriesSettings({
 }) {
   const checkouts = members.filter((member) => !member.isScratch);
   const gt = useGT();
+
   if (checkouts.length === 0) return null;
+
   return (
     <SettingsSection id="project-repositories" title={gt("Repositories")}>
       {checkouts.map((member) => (
@@ -79,14 +82,17 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
   const canEdit = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const access = useFilesystemReadAccess(environmentId);
   const tracked = member.trackedFolders ?? NO_TRACKED_FOLDERS;
+
   // Read from disk: the project's own copy of the list can be a moment behind a clone.
   const listQuery = useEnvironmentQuery(
     access.canReadFiles
       ? filesystemEnvironment.listFolders({ environmentId, input: { projectId: member.id } })
       : null,
   );
+
   const folders: ReadonlyArray<ProjectTrackedFolder & { state?: WorkspaceFolderState }> =
     listQuery.data?.folders ?? tracked;
+
   // Only a workspace file's folders are offered: the rest is found without asking.
   const scanQuery = useEnvironmentQuery(
     access.canReadFiles
@@ -96,10 +102,13 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
         })
       : null,
   );
+
   const suggested = suggestedTrackedFolders(folders, scanQuery.data?.folders ?? []);
+
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     reportFailure: false,
   });
+
   const [isSaving, setIsSaving] = useState(false);
   const [isAddingFolder, setIsAddingFolder] = useState(false);
   // A save builds on the listed folders, so it waits for the list that follows the last one.
@@ -115,6 +124,7 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
   ) => {
     if (checkProjectAccess([member], failureTitle)) return false;
     setIsSaving(true);
+
     const result = await updateProject({
       environmentId,
       input: {
@@ -124,12 +134,17 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
           : { untrackFolders: [change.untrack] }),
       },
     });
+
     setIsSaving(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       reportProjectFailure(failureTitle, result);
+
       return false;
     }
+
     listQuery.refresh();
+
     return true;
   };
 
@@ -260,12 +275,15 @@ function AddTrackedFolderDialog(props: {
   readonly onClose: () => void;
 }) {
   const inputId = useId();
+
   // Repositories next to the project folder are the common case, so the listing starts there.
   const [query, setQuery] = useState(
     () =>
       getBrowseParentPath(props.workspaceRoot) ?? ensureBrowseDirectoryPath(props.workspaceRoot),
   );
+
   const browsePath = getFilesystemBrowsePath(query, props.platform, props.canBrowse);
+
   const browseQuery = useEnvironmentQuery(
     browsePath.isBrowsing && browsePath.directoryPath.length > 0
       ? filesystemEnvironment.browse({
@@ -274,17 +292,21 @@ function AddTrackedFolderDialog(props: {
         })
       : null,
   );
+
   const { visibleEntries, exactEntry } = filterFilesystemBrowseEntries(
     browseQuery.data?.entries ?? [],
     browsePath.filterQuery,
   );
+
   const folder = resolveTrackedFolderInput({
     query,
     listedDirectoryPath: browseQuery.data?.parentPath ?? null,
     exactEntryPath: exactEntry?.fullPath ?? null,
   });
+
   const parentPath = browsePath.canBrowseUp ? browsePath.parentPath : null;
   const hiddenCount = Math.max(0, visibleEntries.length - BROWSE_SUGGESTION_LIMIT);
+
   const rowClassName =
     "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-muted/50 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
 
@@ -300,6 +322,7 @@ function AddTrackedFolderDialog(props: {
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
+
             if (folder && !props.busy) props.onAdd(folder);
           }}
         >

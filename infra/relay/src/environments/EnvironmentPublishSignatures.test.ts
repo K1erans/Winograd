@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type {
   RelayAgentActivityPublishProofPayload,
   RelayAgentActivityPublishRequest,
@@ -25,6 +26,7 @@ const keyPair = NodeCrypto.generateKeyPairSync("ed25519", {
   privateKeyEncoding: { format: "pem", type: "pkcs8" },
   publicKeyEncoding: { format: "pem", type: "spki" },
 });
+
 const config = RelayConfiguration.RelayConfiguration.of({
   relayIssuer: "https://relay.example.test",
   apns: {
@@ -43,9 +45,10 @@ const config = RelayConfiguration.RelayConfiguration.of({
   managedEndpointBaseDomain: undefined,
   managedEndpointNamespace: undefined,
 });
+
 const state: RelayAgentActivityState = {
-  environmentId: "env" as RelayAgentActivityState["environmentId"],
-  threadId: "thread" as RelayAgentActivityState["threadId"],
+  environmentId: EnvironmentId.make("env"),
+  threadId: ThreadId.make("thread"),
   projectTitle: "Project",
   threadTitle: "Thread",
   modelTitle: "gpt-5.4",
@@ -54,21 +57,25 @@ const state: RelayAgentActivityState = {
   updatedAt: "2026-05-25T00:00:00.000Z",
   deepLink: "/threads/env/thread",
 };
+
 const isEnvironmentPublishSignatureInvalid = Schema.is(
   EnvironmentPublishSignatures.EnvironmentPublishSignatureInvalid,
 );
 
-function signTestJwt(payload: object, privateKey: string): string {
+function signTestJwt(payload: RelayAgentActivityPublishProofPayload, privateKey: string): string {
   const header = Buffer.from(
     JSON.stringify({ alg: "EdDSA", typ: RELAY_ACTIVITY_PUBLISH_TYP }),
   ).toString("base64url");
+
   const encodedPayload = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const signingInput = `${header}.${encodedPayload}`;
+
   return `${signingInput}.${NodeCrypto.sign(null, Buffer.from(signingInput), privateKey).toString("base64url")}`;
 }
 
 const freshRequest = Effect.gen(function* () {
   const now = yield* DateTime.now;
+
   const payload = {
     iss: "t3-env:env",
     aud: "https://relay.example.test",
@@ -80,6 +87,7 @@ const freshRequest = Effect.gen(function* () {
     threadId: state.threadId,
     state,
   } satisfies RelayAgentActivityPublishProofPayload;
+
   return {
     state,
     proof: signTestJwt(payload, keyPair.privateKey),
@@ -106,6 +114,7 @@ function layer(replay?: Partial<DpopProofs.DpopProofReplay["Service"]>) {
 describe("EnvironmentPublishSignatures", () => {
   it.effect("verifies activity JWTs and scopes replay storage to the environment key", () => {
     let replayThumbprint: string | null = null;
+
     return Effect.gen(function* () {
       const request = yield* freshRequest;
       const signatures = yield* EnvironmentPublishSignatures.EnvironmentPublishSignatures;
@@ -131,6 +140,7 @@ describe("EnvironmentPublishSignatures", () => {
           consume: (input) =>
             Effect.sync(() => {
               replayThumbprint = input.thumbprint;
+
               return true;
             }),
         }),
@@ -142,6 +152,7 @@ describe("EnvironmentPublishSignatures", () => {
     Effect.gen(function* () {
       const request = yield* freshRequest;
       const signatures = yield* EnvironmentPublishSignatures.EnvironmentPublishSignatures;
+
       const result = yield* Effect.result(
         signatures.verify({
           environmentId: state.environmentId,
@@ -150,9 +161,12 @@ describe("EnvironmentPublishSignatures", () => {
           request: { ...request, state: { ...state, headline: "Tampered" } },
         }),
       );
+
       expect(Result.isFailure(result)).toBe(true);
+
       if (Result.isFailure(result)) {
         expect(isEnvironmentPublishSignatureInvalid(result.failure)).toBe(true);
+
         if (isEnvironmentPublishSignatureInvalid(result.failure)) {
           expect(result.failure).toMatchObject({
             environmentId: state.environmentId,
@@ -169,6 +183,7 @@ describe("EnvironmentPublishSignatures", () => {
     Effect.gen(function* () {
       const request = yield* freshRequest;
       const signatures = yield* EnvironmentPublishSignatures.EnvironmentPublishSignatures;
+
       const result = yield* Effect.result(
         signatures.verify({
           environmentId: state.environmentId,
@@ -177,9 +192,12 @@ describe("EnvironmentPublishSignatures", () => {
           request,
         }),
       );
+
       expect(Result.isFailure(result)).toBe(true);
+
       if (Result.isFailure(result)) {
         expect(isEnvironmentPublishSignatureInvalid(result.failure)).toBe(true);
+
         if (isEnvironmentPublishSignatureInvalid(result.failure)) {
           expect(result.failure).toMatchObject({
             environmentId: state.environmentId,

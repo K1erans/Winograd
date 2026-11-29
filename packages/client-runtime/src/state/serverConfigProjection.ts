@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 
 export interface ServerConfigProjection {
   readonly config: ServerConfig;
@@ -20,7 +21,9 @@ export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
   if (config.environmentThemes === undefined && config.usageLimitSources === undefined) {
     return config;
   }
+
   const { environmentThemes: _themes, usageLimitSources: _sources, ...rest } = config;
+
   return rest;
 }
 
@@ -30,38 +33,48 @@ export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
  */
 export function reuseUnchanged<T>(previous: unknown, next: T): T {
   if (Object.is(previous, next)) return next;
-  if (
-    typeof previous !== "object" ||
-    typeof next !== "object" ||
-    previous === null ||
-    next === null ||
-    Array.isArray(previous) !== Array.isArray(next)
-  ) {
-    return next;
-  }
-  if (Array.isArray(next)) {
-    const before = previous as ReadonlyArray<unknown>;
-    let same = before.length === next.length;
+
+  if (!Predicate.isObjectOrArray(previous) || !Predicate.isObjectOrArray(next)) return next;
+
+  if (Array.isArray(previous) || Array.isArray(next)) {
+    if (!Array.isArray(previous) || !Array.isArray(next)) return next;
+    let same = previous.length === next.length;
+
     const merged = next.map((item, index) => {
-      const reused = reuseUnchanged(before[index], item);
-      if (reused !== before[index]) same = false;
+      const reused = reuseUnchanged(previous[index], item);
+
+      if (reused !== previous[index]) same = false;
+
       return reused;
     });
+
+    // SAFETY: `merged` holds next's items, each reused only where deep-equal, and `previous` is
+    // returned only when every item matched, so either value has next's shape `T`.
     return (same ? previous : merged) as T;
   }
+
   // Decoded settings carry Durations, which are fresh instances on every push.
-  if (Equal.isEqual(next)) return (Equal.equals(previous, next) ? previous : next) as T;
-  if (Object.getPrototypeOf(next) !== Object.prototype) return next;
-  const before = previous as Record<string, unknown>;
-  const after = next as Record<string, unknown>;
-  const keys = Object.keys(after);
-  let same = keys.length === Object.keys(before).length;
-  const merged: Record<string, unknown> = {};
-  for (const key of keys) {
-    const reused = reuseUnchanged(before[key], after[key]);
-    if (reused !== before[key] || !(key in before)) same = false;
-    merged[key] = reused;
+  if (Equal.isEqual(next)) {
+    // SAFETY: `previous` is returned only when Equal.equals reports it equal to `next`.
+    return (Equal.equals(previous, next) ? previous : next) as T;
   }
+
+  if (Object.getPrototypeOf(next) !== Object.prototype) return next;
+  const keys = Object.keys(next);
+  let same = keys.length === Object.keys(previous).length;
+
+  const merged = Object.fromEntries(
+    keys.map((key) => {
+      const reused = reuseUnchanged(previous[key], next[key]);
+
+      if (reused !== previous[key] || !(key in previous)) same = false;
+
+      return [key, reused];
+    }),
+  );
+
+  // SAFETY: `merged` is a plain copy of next's own keys with deep-equal values reused, and
+  // `previous` is returned only when it has exactly those keys and values, so both are a `T`.
   return (same ? previous : merged) as T;
 }
 
@@ -76,20 +89,24 @@ function withHeldProviderCatalogs(
   next: ServerProviders,
 ): ServerProviders {
   if (previous === undefined) return next;
+
   return next.map((provider) => {
     if (provider.catalogDigest === undefined || provider.loadedCatalogDigest !== undefined) {
       return provider;
     }
+
     const held = previous.find((candidate) => candidate.instanceId === provider.instanceId);
+
     if (held === undefined) return provider;
-    return {
-      ...provider,
-      slashCommands: held.slashCommands,
-      skills: held.skills,
-      ...(held.loadedCatalogDigest === undefined
-        ? {}
-        : { loadedCatalogDigest: held.loadedCatalogDigest }),
-    };
+
+    return held.loadedCatalogDigest === undefined
+      ? { ...provider, slashCommands: held.slashCommands, skills: held.skills }
+      : {
+          ...provider,
+          slashCommands: held.slashCommands,
+          skills: held.skills,
+          loadedCatalogDigest: held.loadedCatalogDigest,
+        };
   });
 }
 
@@ -104,18 +121,29 @@ export function applyServerConfigProjection(
       const carriedThemes = Option.isSome(current)
         ? current.value.config.environmentThemes
         : undefined;
+
       const carriedSources = Option.isSome(current)
         ? current.value.config.usageLimitSources
         : undefined;
-      const config: ServerConfig = {
+
+      const wireConfig: ServerConfig = {
         ...event.config,
         providers: withHeldProviderCatalogs(
           Option.getOrUndefined(current)?.config.providers,
           event.config.providers,
         ),
-        ...(carriedThemes === undefined ? {} : { environmentThemes: carriedThemes }),
-        ...(carriedSources === undefined ? {} : { usageLimitSources: carriedSources }),
       };
+
+      const themedConfig: ServerConfig =
+        carriedThemes === undefined
+          ? wireConfig
+          : { ...wireConfig, environmentThemes: carriedThemes };
+
+      const config: ServerConfig =
+        carriedSources === undefined
+          ? themedConfig
+          : { ...themedConfig, usageLimitSources: carriedSources };
+
       return Option.some({
         // Every reconnect re-sends the whole config, usually unchanged apart from timestamps.
         config: Option.isSome(current) ? reuseUnchanged(current.value.config, config) : config,
@@ -123,6 +151,7 @@ export function applyServerConfigProjection(
         source: "live" as const,
       });
     }
+
     case "keybindingsUpdated":
       return Option.map(current, (projection) => ({
         config: {
@@ -137,10 +166,12 @@ export function applyServerConfigProjection(
     case "providerStatusDeltas":
       return Option.map(current, (projection) => {
         const previous = projection.config.providers;
+
         const providers =
           event.type === "providerStatuses"
             ? event.payload.providers
             : applyServerProviderDeltas(previous, event.payload.providers);
+
         return {
           config: {
             ...projection.config,
@@ -153,6 +184,7 @@ export function applyServerConfigProjection(
     case "settingsUpdated":
       return Option.map(current, (projection) => {
         const settings = reuseUnchanged(projection.config.settings, event.payload.settings);
+
         return {
           config:
             settings === projection.config.settings

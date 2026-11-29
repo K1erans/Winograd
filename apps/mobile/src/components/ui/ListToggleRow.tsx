@@ -18,10 +18,12 @@ export function ListToggleRow(
 ) {
   const gt = useGT();
   const [picked, setPicked] = useState(false);
+
   const pick = (value: boolean) => {
     setPicked(value);
     props.onValueChange(value);
   };
+
   return (
     <ListRowLayout
       icon={props.icon}

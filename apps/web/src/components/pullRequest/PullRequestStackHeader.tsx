@@ -13,6 +13,7 @@ export function PullRequestStackHeader({
   stale?: boolean;
 }) {
   const gt = useGT();
+
   return (
     <MenuGroupLabel>
       <div className="flex items-center justify-between gap-2">

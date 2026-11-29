@@ -32,6 +32,7 @@ function chipCustomization(
   chip: ReturnType<typeof enrichedContextLinkPresentation>,
 ): MarkdownLinkCustomization | undefined {
   if (!chip) return undefined;
+
   return {
     label: chip.label,
     icon: contextChipIconSource(chip.icon),
@@ -68,8 +69,10 @@ function presentation(
   props: Pick<SelectableMarkdownTextProps, "linkCustomization" | "skills" | "models" | "textStyle">,
 ): MarkdownLinkCustomization | undefined {
   const custom = props.linkCustomization?.(url);
+
   if (custom) return custom;
   const citation = parseAssistantCitationHref(url);
+
   if (citation)
     return {
       label: assistantCitationLabel(citation),
@@ -77,8 +80,10 @@ function presentation(
       chip: { accent: contextChipPresentation("citation").accent, tintsIcon: true },
     };
   const context = enrichedContextLinkCustomization(url);
+
   if (context) return context;
   const skill = enrichedSkillReference(url, props.skills);
+
   if (skill)
     return {
       label: formatProviderSkillDisplayName(skill),
@@ -86,8 +91,10 @@ function presentation(
       chip: { accent: contextChipPresentation("skill").accent, tintsIcon: true },
     };
   const model = enrichedModelReference(url, props.models);
+
   if (model) {
     const icon = modelChipIcon(model);
+
     return {
       label: model.label,
       icon: icon.source,
@@ -97,7 +104,9 @@ function presentation(
       },
     };
   }
+
   const link = resolveMarkdownLinkPresentation(url);
+
   if (link.kind === "file")
     return {
       label: link.label,
@@ -105,12 +114,15 @@ function presentation(
       chip: { accent: contextChipPresentation("mention").accent, tintsIcon: false },
     };
   const icon = link.kind === "external" ? markdownLinkIcon(link.host) : null;
+
   return icon
-    ? {
-        color: props.textStyle.linkColor,
-        icon: icon.source,
-        ...(icon.tints ? { iconTintColor: props.textStyle.linkColor } : {}),
-      }
+    ? icon.tints
+      ? {
+          color: props.textStyle.linkColor,
+          icon: icon.source,
+          iconTintColor: props.textStyle.linkColor,
+        }
+      : { color: props.textStyle.linkColor, icon: icon.source }
     : undefined;
 }
 
@@ -122,11 +134,14 @@ export function useEnrichedLinkVariants(
   const { linkCustomization, skills, models, textStyle, fileEmbedLabel } = props;
   const theme = useUniwindTheme();
   const { fontFamilies } = useAppearancePreferences();
+
   const links = useMemo(() => {
     const byUrl = new Map<string, MarkdownLinkCustomization>();
+
     for (const url of urls) {
       if (byUrl.has(url)) continue;
       const label = fileHrefs.has(url) ? fileEmbedLabel?.(url, false) : null;
+
       const value = label
         ? {
             label,
@@ -134,10 +149,13 @@ export function useEnrichedLinkVariants(
             icon: markdownFileIconSource(resolveMarkdownFileIcon(label)),
           }
         : presentation(url, { linkCustomization, skills, models, textStyle });
+
       if (value) byUrl.set(url, value);
     }
+
     return byUrl;
   }, [urls, linkCustomization, skills, models, textStyle, fileHrefs, fileEmbedLabel]);
+
   const chipForegrounds = useMemo(
     () =>
       new Map(
@@ -150,6 +168,7 @@ export function useEnrichedLinkVariants(
       ),
     [links, textStyle, theme],
   );
+
   const icons = useMemo(
     () =>
       new Map(
@@ -163,6 +182,7 @@ export function useEnrichedLinkVariants(
       ),
     [chipForegrounds, links],
   );
+
   // A link that shows its own text wraps with its icon in front; a pill is one unbreakable box,
   // so only links that swap in a short label become pills.
   const linkVariants = useMemo<MarkdownStyle["linkVariants"]>(
@@ -172,6 +192,7 @@ export function useEnrichedLinkVariants(
           const chipForeground = chipForegrounds.get(url);
           const icon = icons.get(url);
           const inlineIconUri = link.label === undefined && icon?.iconUri;
+
           return [
             enrichedLinkVariantPattern(url),
             {
@@ -196,6 +217,7 @@ export function useEnrichedLinkVariants(
       ),
     [chipForegrounds, fontFamilies, icons, links, textStyle],
   );
+
   const linkPillContent = useMemo<Record<string, LinkPillContent>>(
     () =>
       Object.fromEntries(
@@ -203,5 +225,6 @@ export function useEnrichedLinkVariants(
       ),
     [icons, links],
   );
+
   return { linkVariants, linkPillContent };
 }

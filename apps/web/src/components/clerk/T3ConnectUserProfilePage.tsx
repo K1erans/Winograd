@@ -30,11 +30,13 @@ import {
 } from "./ClerkUserProfilePage";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { useT3ChatLink } from "./useT3ChatLink";
+import { Predicate } from "effect";
 
 const linkedAtFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
 function linkedAtLabel(value: string, resolve: MessageResolver): string {
   const linkedAt = new Date(value);
+
   return Number.isNaN(linkedAt.getTime())
     ? resolve(msg("Link date unavailable"))
     : resolve(msg("Linked {date}", { date: linkedAtFormatter.format(linkedAt) }));
@@ -59,6 +61,7 @@ function T3ConnectEnvironmentRow(props: {
   const { environment } = props;
   const gt = useGT();
   const m = useMessages();
+
   return (
     <ClerkUserProfileRow icon={<ServerIcon className="size-4" />}>
       <Collapsible open={props.confirmationOpen} onOpenChange={props.onConfirmationChange}>
@@ -134,7 +137,9 @@ function T3ConnectTunnelUsage() {
   const t3Chat = useT3ChatLink();
   const gt = useGT();
   const m = useMessages();
+
   if (usage.used === null || usage.limit === null) return null;
+
   return (
     <div className="border-t py-4">
       <TunnelUsageMeter used={usage.used} limit={usage.limit} />
@@ -181,18 +186,24 @@ function T3ConnectTunnelUsage() {
 export function T3ConnectUserProfilePage() {
   const environmentsState = useManagedRelayEnvironments();
   const gt = useGT();
+
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
     reportFailure: false,
   });
+
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refreshAfterMutation, {
     reportFailure: false,
   });
+
   const [deregisteringEnvironmentId, setDeregisteringEnvironmentId] =
     useState<EnvironmentId | null>(null);
+
   const [confirmingEnvironmentId, setConfirmingEnvironmentId] = useState<EnvironmentId | null>(
     null,
   );
+
   const mutationPendingRef = useRef(false);
+
   const [removedEnvironments, setRemovedEnvironments] = useState<{
     readonly accountId: string | null;
     readonly linkedAtById: ReadonlyMap<EnvironmentId, string>;
@@ -200,22 +211,26 @@ export function T3ConnectUserProfilePage() {
 
   const handleDeregister = async (environment: RelayClientEnvironmentRecord) => {
     const accountId = environmentsState.accountId;
+
     if (!accountId || mutationPendingRef.current) return;
 
     mutationPendingRef.current = true;
     setDeregisteringEnvironmentId(environment.environmentId);
+
     const result = await deregisterEnvironment({
       accountId,
       environmentId: environment.environmentId,
     });
+
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
     setConfirmingEnvironmentId(null);
 
-    if (result._tag === "Success") {
+    if (Predicate.isTagged(result, "Success")) {
       setRemovedEnvironments((current) => {
         const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);
         linkedAtById.set(environment.environmentId, environment.linkedAt);
+
         return { accountId, linkedAtById };
       });
       environmentsState.refresh();
@@ -225,8 +240,10 @@ export function T3ConnectUserProfilePage() {
         title: gt("Server deregistered"),
         description: gt("T3 Connect access was revoked and a host space is now available."),
       });
+
       return;
     }
+
     if (isAtomCommandInterrupted(result)) return;
 
     // The relay may have removed it before failing.
@@ -241,21 +258,26 @@ export function T3ConnectUserProfilePage() {
       cause,
     });
     toastManager.add(
-      stackedThreadToast({
-        type: "error",
-        title: gt("Could not deregister server"),
-        description: relayFailureReason(cause) ?? message,
-        ...(traceId
+      stackedThreadToast(
+        traceId
           ? {
+              type: "error",
+              title: gt("Could not deregister server"),
+              description: relayFailureReason(cause) ?? message,
               actionProps: {
                 children: gt("Copy trace ID"),
                 onClick: () => void navigator.clipboard?.writeText(traceId),
               },
               actionVariant: "outline",
+              data: { hideCopyButton: true },
             }
-          : {}),
-        data: { hideCopyButton: true },
-      }),
+          : {
+              type: "error",
+              title: gt("Could not deregister server"),
+              description: relayFailureReason(cause) ?? message,
+              data: { hideCopyButton: true },
+            },
+      ),
     );
   };
 
@@ -263,12 +285,15 @@ export function T3ConnectUserProfilePage() {
     removedEnvironments.accountId === environmentsState.accountId
       ? removedEnvironments.linkedAtById
       : new Map<EnvironmentId, string>();
+
   const environments = (environmentsState.data ?? []).filter(
     (environment) =>
       removedEnvironmentLinkedAt.get(environment.environmentId) !== environment.linkedAt,
   );
+
   const usage = useManagedTunnelUsage();
   const refreshAll = usage.refresh;
+
   const isInitialLoad =
     !environmentsState.accountId || (environmentsState.data === null && !environmentsState.error);
 

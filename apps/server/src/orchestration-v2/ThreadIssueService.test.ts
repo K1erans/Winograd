@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -14,6 +15,7 @@ describe("ThreadIssueService", () => {
   it.effect("fails an unlink whose thread cannot be read instead of reporting it unlinked", () =>
     Effect.gen(function* () {
       const service = yield* ThreadIssueService.ThreadIssueService;
+
       const error = yield* service
         .unlink({
           threadId: THREAD_ID,
@@ -25,7 +27,9 @@ describe("ThreadIssueService", () => {
           },
         })
         .pipe(Effect.flip);
-      expect(error).toMatchObject({ _tag: "OrchestratorProjectionError", threadId: THREAD_ID });
+
+      expect(Predicate.isTagged(error, "OrchestratorProjectionError")).toBe(true);
+      expect(error).toMatchObject({ threadId: THREAD_ID });
     }).pipe(
       Effect.provide(
         ThreadIssueService.layer.pipe(

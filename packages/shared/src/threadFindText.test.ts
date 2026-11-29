@@ -15,6 +15,7 @@ it("excludes review attachments rendered as context chips", () => {
     "</review_comment>",
     "After review",
   ].join("\n");
+
   expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual([
     "Before review",
     " After review",
@@ -37,8 +38,10 @@ it("indexes the spaces typed at the start of a user's lines, as the bubble shows
     "    Step one",
     " \tDetail",
   ]);
+
   const indexed = (text: string) =>
     searchableMessageSegments({ role: "user", text, streaming: false });
+
   // A task's checkbox does not move where its continuation lines start.
   expect(indexed("- [ ] task\n    detail")).toEqual([" task", "   detail"]);
   // A space or tab written as a character reference is dropped there, as without the indentation.
@@ -70,6 +73,7 @@ it("excludes the hidden prompt of an attachment-only message", () => {
 it("does not upgrade literal legacy tags in messages with structured context", () => {
   const text =
     "<terminal_context>\n- Terminal 1 line 12:\n  12 | visible output\n</terminal_context>";
+
   expect(
     searchableMessageSegments({
       role: "user",
@@ -84,6 +88,7 @@ it("does not upgrade literal legacy tags in messages with structured context", (
 it("excludes repeated legacy attachments containing literal context tags", () => {
   const context =
     "<terminal_context>\n- Terminal 1 line 12:\n  12 | <terminal_context>literal</terminal_context>\n</terminal_context>";
+
   expect(
     searchableMessageSegments({
       role: "user",
@@ -110,6 +115,7 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
       "/workspace/repo",
     ),
   ).toEqual(["index.ts · repo/src index.ts · repo/lib"]);
+
   for (const text of [
     "[a](/repo/app/(a)/page.tsx) and [b](/repo/app/(b)/page.tsx)",
     String.raw`[a](/repo/app/\(a\)/page.tsx) and [b](/repo/app/\(b\)/page.tsx)`,
@@ -118,6 +124,7 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
       "a page.tsx · app/(a) and b page.tsx · app/(b)",
     ]);
   }
+
   expect(
     assistantSegments(
       String.raw`[a](C:\repo\.a\page.tsx) and [b](C:\repo\.b\page.tsx)`,
@@ -194,6 +201,7 @@ it.each([
       source === "plan"
         ? searchablePlanSegments(text, cwd)
         : searchableMessageSegments({ role: source, text, streaming: false }, cwd);
+
     expect(segments).toEqual(expected);
   },
 );
@@ -218,6 +226,7 @@ it("indexes a citation by its comment, not its quote or link text", () => {
     prefix: "",
     suffix: "",
   };
+
   const text = `Please fix ${serializeAssistantCitation(citation)} thanks`;
   expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual([
     "Please fix ",

@@ -25,9 +25,11 @@ export function BrowserSurfaceSlot(props: {
     fitSourceContent = false,
     children,
   } = props;
+
   const presentationRef = useRef({ visible, cornerRadius, zIndex });
   const updateRef = useRef<(() => void) | null>(null);
   const [lifted, setLifted] = useState<{ zIndex: number; container: Element } | null>(null);
+
   const liftedRect = useBrowserSurfaceStore((state) =>
     lifted === null ? null : (state.byTabId[tabId]?.rect ?? null),
   );
@@ -39,13 +41,16 @@ export function BrowserSurfaceSlot(props: {
     // it. Lift it above the sheet, and its overlays with it, since they cannot leave the sheet's context.
     const sheet = element.closest('[data-slot="sheet-viewport"]');
     const minZIndex = sheet ? Number(getComputedStyle(sheet).zIndex) + 1 || 0 : 0;
+
     if (sheet?.parentElement && minZIndex > 0) {
       setLifted({ zIndex: minZIndex, container: sheet.parentElement });
     }
+
     const update = () => {
       const rect = element.getBoundingClientRect();
       const presentation = presentationRef.current;
       const zIndex = Math.max(presentation.zIndex, minZIndex);
+
       const presented = lease.present(
         {
           x: Math.round(rect.x),
@@ -57,6 +62,7 @@ export function BrowserSurfaceSlot(props: {
         presentation.cornerRadius,
         zIndex,
       );
+
       if (presentation.visible && !presented) {
         lease.release();
         lease = acquireBrowserSurface(tabId, fitSourceContent);
@@ -73,21 +79,25 @@ export function BrowserSurfaceSlot(props: {
         );
       }
     };
+
     updateRef.current = update;
     update();
     const observed: Element[] = [element];
     // Inline shells animate without resizing the slot, so observe the shell too.
     const panel = element.closest('[data-preview-panel-mode="inline"]');
+
     if (panel) observed.push(panel);
     // Sidebar width changes move the slot without changing its size or column offset.
     observed.push(...document.querySelectorAll('[data-slot="sidebar-gap"]'));
     const stopObserving = observeResize(observed, update);
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
+
     return () => {
       stopObserving();
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
+
       if (updateRef.current === update) updateRef.current = null;
       lease.release();
     };

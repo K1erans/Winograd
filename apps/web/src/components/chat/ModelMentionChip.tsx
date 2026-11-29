@@ -34,17 +34,24 @@ function presentationsEqual(left: ModelMentionPresentation, right: ModelMentionP
 // Keyed per mention so provider status pushes don't rerender every message that names a model.
 const modelMentionPresentationAtom = Atom.family((key: string) =>
   Atom.make((get): ModelMentionPresentation | null => {
+    // SAFETY: keys are always built as three NUL-joined segments: environment, instance, model.
     const [environmentId, instanceId, model] = key.split("\u0000") as [string, string, string];
+
     if (!environmentId) return null;
+    // SAFETY: the first segment is the caller's EnvironmentId, checked non-empty above.
     const config = get(serverEnvironment.configValueAtom(environmentId as EnvironmentId));
     const provider = config?.providers.find((candidate) => candidate.instanceId === instanceId);
     const option = provider?.models.find((candidate) => candidate.slug === model);
+
     if (!config || !provider || !option) return null;
+
     const [entry] = brandProviderInstanceEntries(
       deriveProviderInstanceEntries([provider]),
       config.settings,
     );
+
     if (!entry) return null;
+
     const next: ModelMentionPresentation = {
       label: getDisplayModelName(option),
       providerLabel: option.subProvider ?? entry.displayName,
@@ -53,7 +60,9 @@ const modelMentionPresentationAtom = Atom.family((key: string) =>
       acpRegistryAgentId: entry.acpRegistryAgentId,
       acpRegistryIconUrl: entry.acpRegistryIconUrl,
     };
+
     const previous = Option.getOrNull(get.self<ModelMentionPresentation | null>());
+
     return previous && presentationsEqual(previous, next) ? previous : next;
   }).pipe(Atom.withLabel("model-mention-presentation")),
 );
@@ -65,15 +74,19 @@ export function modelMentionKey(instanceId: string, model: string): string {
 // Keeps its identity until the environment's models change, so status pushes don't reconcile the composer.
 export const modelMentionKeysAtom = Atom.family((environmentId: string) =>
   Atom.make((get): ReadonlySet<string> => {
+    // SAFETY: the family is keyed by the composer's EnvironmentId, checked non-empty here.
     const config = environmentId
       ? get(serverEnvironment.configValueAtom(environmentId as EnvironmentId))
       : null;
+
     const next = new Set(
       config?.providers.flatMap((provider) =>
         provider.models.map((option) => modelMentionKey(provider.instanceId, option.slug)),
       ),
     );
+
     const previous = Option.getOrNull(get.self<ReadonlySet<string>>());
+
     return previous && previous.size === next.size && [...next].every((key) => previous.has(key))
       ? previous
       : next;
@@ -82,6 +95,7 @@ export const modelMentionKeysAtom = Atom.family((environmentId: string) =>
 
 function logoAccent(driverKind: ProviderDriverKind): string | undefined {
   const color = providerLogoColor(driverKind);
+
   return (color && contextChipAccentWithHueOf("model", color)) || undefined;
 }
 
@@ -92,13 +106,16 @@ export function ModelMentionChip(props: {
   source: string;
 }) {
   const gt = useGT();
+
   const presentation = useAtomValue(
     modelMentionPresentationAtom(
       `${props.environmentId ?? ""}\u0000${modelMentionKey(props.instanceId, props.model)}`,
     ),
   );
+
   if (!presentation) return props.source;
   const accent = logoAccent(presentation.driverKind);
+
   return (
     <ContextChipPopover
       kind="neutral"

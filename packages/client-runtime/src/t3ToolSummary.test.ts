@@ -3,7 +3,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { summarizeT3ToolCalls, type T3ToolSummaryCall } from "./t3ToolSummary.ts";
 
-function completed(input: unknown, output?: unknown): T3ToolSummaryCall {
+function completed(
+  input: T3ToolSummaryCall["input"],
+  output?: T3ToolSummaryCall["output"],
+): T3ToolSummaryCall {
   return { input, output, outcome: "completed" };
 }
 
@@ -11,6 +14,7 @@ describe("summarizeT3ToolCalls", () => {
   it("reads provider result envelopes without treating JSON in the message as result data", () => {
     const result = { messageId: "message-1", threadId: "actual-thread" };
     const json = JSON.stringify(result);
+
     const outputs = [
       result,
       { structuredContent: result },
@@ -18,6 +22,7 @@ describe("summarizeT3ToolCalls", () => {
       { content: [{ text: { text: json } }], isError: false },
       json,
     ];
+
     const calls = outputs.map((output) =>
       completed(
         {
@@ -27,6 +32,7 @@ describe("summarizeT3ToolCalls", () => {
         output,
       ),
     );
+
     expect(summarizeT3ToolCalls("thread-send", calls).label).toBe("Sent 1 message to 1 thread");
     expect(
       summarizeT3ToolCalls("thread-send", [
@@ -86,6 +92,7 @@ describe("summarizeT3ToolCalls", () => {
         {},
         { checks: outcomes.map((outcome, index) => ({ name: `c${index}`, rerun: outcome })) },
       );
+
     expect(summarizeT3ToolCalls("ci-rerun", [rerun(true, true)])).toEqual({
       label: "Re-ran 2 checks",
       failedCount: 0,
@@ -113,6 +120,7 @@ describe("summarizeT3ToolCalls", () => {
         created: false,
       }),
     );
+
     expect(summarizeT3ToolCalls("create-pr", [createExisting]).label).toBe(
       "Found 1 open pull request",
     );
@@ -121,10 +129,12 @@ describe("summarizeT3ToolCalls", () => {
       { auto: false },
       compactT3McpToolOutput("t3-code.pull_request_merge", { number: 1, state: "open" }),
     );
+
     const mergeLanded = completed(
       { auto: true },
       compactT3McpToolOutput("t3-code.pull_request_merge", { number: 2, state: "merged" }),
     );
+
     expect(summarizeT3ToolCalls("merge-pr", [mergeQueued]).label).toBe(
       "Queued 1 pull request to merge",
     );
@@ -139,6 +149,7 @@ describe("summarizeT3ToolCalls", () => {
         ],
       }),
     );
+
     expect(summarizeT3ToolCalls("write-pr-guides", [guidesMixed])).toEqual({
       label: "Started 1 review guide, 1 failed",
       failedCount: 1,
@@ -153,6 +164,7 @@ describe("summarizeT3ToolCalls", () => {
         ],
       }),
     );
+
     const rerunEmpty = completed({}, compactT3McpToolOutput("t3-code.ci_rerun", { checks: [] }));
     expect(summarizeT3ToolCalls("ci-rerun", [rerunMixed])).toEqual({
       label: "Re-ran 1 check, 1 refused",
@@ -175,6 +187,7 @@ describe("summarizeT3ToolCalls", () => {
       ]),
       { input: { threadId: "cancelled" }, output: undefined, outcome: "unfinished" },
     ];
+
     expect(summarizeT3ToolCalls("thread-send", calls)).toEqual({
       label: "Sent 1 message to 1 thread",
       failedCount: 2,

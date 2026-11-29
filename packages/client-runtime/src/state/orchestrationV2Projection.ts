@@ -46,11 +46,14 @@ function replaceProjectionArrayItem<T>(
   const next = items.slice();
   next[index] = item;
   let replacements = arrayReplacements.get(items);
+
   if (replacements === undefined) {
     replacements = new WeakMap();
     arrayReplacements.set(items, replacements);
   }
+
   replacements.set(next, index);
+
   return next;
 }
 
@@ -59,9 +62,11 @@ function upsertEntity<T extends { readonly id: unknown }>(
   item: T,
 ): ReadonlyArray<T> {
   const index = items.findIndex((candidate) => candidate.id === item.id);
+
   if (index === -1) return [...items, item];
   const next = [...items];
   next[index] = item;
+
   return next;
 }
 
@@ -80,7 +85,9 @@ function removeVisibleItem(
   sourceItemId: OrchestrationV2TurnItem["id"],
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const index = rows.findIndex((row) => row.sourceItemId === sourceItemId);
+
   if (index === -1) return rows;
+
   return renumberVisibleItems([...rows.slice(0, index), ...rows.slice(index + 1)]);
 }
 
@@ -106,21 +113,27 @@ function activeVisibleTurnItems(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
+
   const isVisible = createOrchestrationV2TurnItemVisibility({
     runs: projection.runs,
     attempts: projection.attempts,
     items: projection.turnItems,
   });
+
   let next: Array<(typeof rows)[number]> | null = null;
+
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index]!;
     const keep = row.visibility !== "local" || isVisible(row.item);
+
     if (!keep) {
       next ??= rows.slice(0, index);
       continue;
     }
+
     next?.push(row);
   }
+
   return next === null ? rows : renumberVisibleItems(next);
 }
 
@@ -128,12 +141,15 @@ function oldestLocalTurnOrdinal(
   rows: OrchestrationV2ThreadProjection["visibleTurnItems"],
 ): number | null {
   let oldest: number | null = null;
+
   for (const row of rows) {
     if (row.visibility !== "local") continue;
+
     if (oldest === null || row.item.ordinal < oldest) {
       oldest = row.item.ordinal;
     }
   }
+
   return oldest;
 }
 
@@ -153,9 +169,11 @@ function shouldDropMissingPartialTurnItem(
   if (projection.visibleTurnItems.some((row) => row.sourceItemId === item.id)) {
     return false;
   }
+
   if (item.runId === null) {
     return isBelowPartialWindow(projection, item, latestLocalTurnOrdinal);
   }
+
   // A queued run keeps the ordinal it got when queued, so a steer sent later
   // can raise the watermark past it. Items of a run that has not finished are
   // new, not unloaded history: the first lands while the run is still queued,
@@ -165,6 +183,7 @@ function shouldDropMissingPartialTurnItem(
   ) {
     return false;
   }
+
   if (
     projection.visibleTurnItems.some(
       (row) =>
@@ -175,6 +194,7 @@ function shouldDropMissingPartialTurnItem(
   ) {
     return false;
   }
+
   return isBelowPartialWindow(projection, item, latestLocalTurnOrdinal);
 }
 
@@ -190,7 +210,9 @@ function isBelowPartialWindow(
   ) {
     return true;
   }
+
   const oldest = oldestLocalTurnOrdinal(projection.visibleTurnItems);
+
   return oldest !== null && item.ordinal < oldest;
 }
 
@@ -204,7 +226,9 @@ function upsertVisibleTurnItem(
   // Streamed updates land on the newest rows. Item ids are unique, so the
   // search can start there.
   let index = rows.length - 1;
+
   while (index >= 0 && rows[index]!.sourceItemId !== item.id) index -= 1;
+
   const next = {
     position: 0,
     visibility: "local" as const,
@@ -212,17 +236,21 @@ function upsertVisibleTurnItem(
     sourceItemId: item.id,
     item,
   };
+
   const previous = index === -1 ? undefined : rows[index]!;
+
   if (
     previous !== undefined &&
     previous.visibility === next.visibility &&
     previous.sourceThreadId === next.sourceThreadId
   ) {
     if (previous.item === item) return rows;
+
     if (previous.item.ordinal === item.ordinal) {
       return replaceProjectionArrayItem(rows, index, { ...next, position: previous.position });
     }
   }
+
   if (
     index === -1 &&
     partialTimeline &&
@@ -230,12 +258,15 @@ function upsertVisibleTurnItem(
   ) {
     return rows;
   }
+
   // The item goes before the first later local row, as if its old row were
   // removed first. Inserts, reorders, and inherited-to-local changes need
   // this ordering pass; replacements above preserve every other row.
   let insertion = rows.length;
+
   for (let candidate = 0; candidate < rows.length; candidate += 1) {
     const row = rows[candidate]!;
+
     if (
       candidate !== index &&
       row.visibility === "local" &&
@@ -247,16 +278,23 @@ function upsertVisibleTurnItem(
       break;
     }
   }
+
   const updated: Array<(typeof rows)[number]> = [];
+
   for (let source = 0; source < rows.length; source += 1) {
     if (source === insertion) updated.push(next);
+
     if (source !== index) updated.push(rows[source]!);
   }
+
   if (insertion === rows.length) updated.push(next);
+
   for (let position = 0; position < updated.length; position += 1) {
     const row = updated[position]!;
+
     if (row.position !== position) updated[position] = { ...row, position };
   }
+
   return updated;
 }
 
@@ -269,9 +307,11 @@ function restoreQueuedUserItems(
   runId: OrchestrationV2Run["id"],
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   let visibleTurnItems = projection.visibleTurnItems;
+
   for (const item of projection.turnItems) {
     if (item.runId !== runId || item.type !== "user_message" || item.inputIntent !== "queued_turn")
       continue;
+
     if (!shouldShowLocalTurnItem(projection, item)) continue;
     visibleTurnItems = upsertVisibleTurnItem(
       { ...projection, visibleTurnItems },
@@ -280,6 +320,7 @@ function restoreQueuedUserItems(
       null,
     );
   }
+
   return visibleTurnItems;
 }
 
@@ -293,6 +334,7 @@ export function applyOrchestrationV2ProjectionEvent(
   const partialTimeline = options?.partialTimeline === true;
   const latestLocalTurnOrdinal = options?.latestLocalTurnOrdinal;
   const base = { ...projection, updatedAt: event.occurredAt };
+
   switch (event.type) {
     case "thread.pull-request-link-updated":
       return {
@@ -336,17 +378,21 @@ export function applyOrchestrationV2ProjectionEvent(
       // Lifecycle updates carry the run as it was when the turn started. What the run returned
       // is written by its own event, and an update without it must not take it away.
       const known = base.runs.find((run) => run.id === event.payload.id);
+
       const run =
         event.payload.output === undefined && known?.output !== undefined
           ? { ...event.payload, output: known.output }
           : event.payload;
+
       const next = { ...base, runs: upsertEntity(base.runs, run) };
       const visible = { ...next, visibleTurnItems: activeVisibleTurnItems(next) };
       const wasQueued = known?.status === "queued";
+
       return wasQueued && event.payload.status !== "queued"
         ? { ...visible, visibleTurnItems: restoreQueuedUserItems(visible, event.payload.id) }
         : visible;
     }
+
     case "run.background-work-cancelled":
       return {
         ...base,
@@ -369,8 +415,10 @@ export function applyOrchestrationV2ProjectionEvent(
     case "run-attempt.created":
     case "run-attempt.updated": {
       const next = { ...base, attempts: upsertEntity(base.attempts, event.payload) };
+
       return { ...next, visibleTurnItems: activeVisibleTurnItems(next) };
     }
+
     case "node.updated":
       return { ...base, nodes: upsertEntity(base.nodes, event.payload) };
     case "subagent.updated":
@@ -410,18 +458,19 @@ export function applyOrchestrationV2ProjectionEvent(
     case "provider-turn.updated":
       return {
         ...base,
-        providerTurns: upsertEntity(base.providerTurns, {
-          ...event.payload,
-          ...((event.payload.tokenUsage ??
+        providerTurns: upsertEntity(
+          base.providerTurns,
+          (event.payload.tokenUsage ??
             base.providerTurns.find((turn) => turn.id === event.payload.id)?.tokenUsage) ===
-          undefined
-            ? {}
+            undefined
+            ? { ...event.payload }
             : {
+                ...event.payload,
                 tokenUsage:
                   event.payload.tokenUsage ??
                   base.providerTurns.find((turn) => turn.id === event.payload.id)?.tokenUsage,
-              }),
-        }),
+              },
+        ),
       };
     case "runtime-request.updated":
       return { ...base, runtimeRequests: upsertEntity(base.runtimeRequests, event.payload) };
@@ -433,12 +482,16 @@ export function applyOrchestrationV2ProjectionEvent(
       let payload = restoreTurnItemBodies(event.payload, latestBodies(projection));
       // Streamed updates land on the newest items, so search from the end.
       let itemIndex = projection.turnItems.length - 1;
+
       while (itemIndex >= 0 && projection.turnItems[itemIndex]!.id !== payload.id) {
         itemIndex -= 1;
       }
+
       const deferredWork =
         itemIndex === -1 ? undefined : projection.turnItems[itemIndex]?.deferredWork;
+
       if (deferredWork !== undefined) payload = { ...payload, deferredWork };
+
       if (
         partialTimeline &&
         itemIndex === -1 &&
@@ -446,18 +499,22 @@ export function applyOrchestrationV2ProjectionEvent(
       ) {
         return projection;
       }
+
       const turnItems =
         itemIndex === -1
           ? [...projection.turnItems, payload]
           : replaceProjectionArrayItem(projection.turnItems, itemIndex, payload);
+
       const next = { ...base, turnItems };
       // Only interrupt requests can change another item's visibility. Streaming
       // text/tool updates must not recheck every row against every run.
       const previous = itemIndex === -1 ? undefined : projection.turnItems[itemIndex];
+
       const visible =
         payload.type === "run_interrupt_request" || previous?.type === "run_interrupt_request"
           ? { ...next, visibleTurnItems: activeVisibleTurnItems(next) }
           : next;
+
       return {
         ...next,
         visibleTurnItems: shouldShowLocalTurnItem(next, payload)
@@ -465,6 +522,7 @@ export function applyOrchestrationV2ProjectionEvent(
           : removeVisibleItem(visible.visibleTurnItems, payload.id),
       };
     }
+
     case "checkpoint-scope.created":
       return { ...base, checkpointScopes: upsertEntity(base.checkpointScopes, event.payload) };
     case "checkpoint.captured":

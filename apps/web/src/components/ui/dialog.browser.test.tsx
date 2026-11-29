@@ -43,6 +43,7 @@ describe("dialog initial focus", () => {
 
   it("focuses the dialog action and keeps the caller's popup ref", async () => {
     const popup = createRef<HTMLDivElement>();
+
     await using _screen = await render(
       <Dialog>
         <DialogTrigger>Open retry</DialogTrigger>
@@ -53,6 +54,7 @@ describe("dialog initial focus", () => {
         </DialogPopup>
       </Dialog>,
     );
+
     await act(() => page.getByRole("button", { name: "Open retry" }).element().focus());
     await userEvent.keyboard("{Enter}");
 
@@ -64,6 +66,7 @@ describe("dialog initial focus", () => {
     "falls back to Cancel for a %s",
     async (reason) => {
       const cancel = createRef<HTMLButtonElement>();
+
       await using _screen = await render(
         <Dialog defaultOpen>
           <DialogPopup {...(reason === "caller initialFocus" ? { initialFocus: cancel } : {})}>

@@ -31,6 +31,7 @@ const AUTH_HOST = "git.cafe";
 const isGitCafeApiError = Schema.is(GitCafeApi.GitCafeApiError);
 const ADMISSION_TIMEOUT = "30 seconds";
 const ADMISSION_POLL_INTERVAL = "500 millis";
+
 const cliArgs = (host: string) => [
   "--host",
   `https://${host}/api`,
@@ -46,6 +47,7 @@ const decodeAuth = Schema.decodeUnknownResult(
     }),
   ),
 );
+
 const decodeFailure = Schema.decodeUnknownResult(
   Schema.fromJsonString(
     Schema.Struct({
@@ -58,6 +60,7 @@ const decodeFailure = Schema.decodeUnknownResult(
     }),
   ),
 );
+
 const cliFailure = (output: string) =>
   [output.trim(), ...output.split(/\r?\n/u).toReversed()]
     .map((line) => decodeFailure(line.trim()))
@@ -72,6 +75,7 @@ const cliDiscovery = {
   authArgs: [...cliArgs(AUTH_HOST), "auth", "status", "--json"],
   parseAuth: (input) => {
     const signedIn = decodeAuth(input.stdout.trim());
+
     if (input.exitCode === 0 && Result.isSuccess(signedIn))
       return providerAuth({
         status: "authenticated",
@@ -79,6 +83,7 @@ const cliDiscovery = {
         account: signedIn.success.data.username,
       });
     const failure = cliFailure(input.stderr) ?? cliFailure(input.stdout);
+
     if (failure)
       return providerAuth({
         // Forbidden/offline responses do not establish that a login is gone.
@@ -89,6 +94,7 @@ const cliDiscovery = {
         host: AUTH_HOST,
         detail: failure.message,
       });
+
     return providerAuth({
       status: "unknown",
       host: AUTH_HOST,
@@ -103,6 +109,7 @@ export const parseAuth = cliDiscovery.parseAuth;
 export const makeDiscovery = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
   const credentials = yield* GitCafeCredentials.GitCafeCredentials;
+
   return {
     type: "managed-cli",
     kind: cliDiscovery.kind,
@@ -119,7 +126,7 @@ export const makeDiscovery = Effect.gen(function* () {
               run: (input) =>
                 process.run({
                   ...input,
-                  env: { ...input.env, ...(Result.isSuccess(env) ? env.success : {}) },
+                  env: Result.isSuccess(env) ? { ...input.env, ...env.success } : { ...input.env },
                 }),
             },
           }).pipe(
@@ -146,6 +153,7 @@ const Repository = Schema.Struct({
   name: TrimmedNonEmptyString,
   defaultBranch: Schema.NullOr(TrimmedNonEmptyString),
 });
+
 const Pull = Schema.Struct({
   number: PositiveInt,
   title: TrimmedNonEmptyString,
@@ -156,6 +164,7 @@ const Pull = Schema.Struct({
   headOid: Schema.optional(Schema.NullOr(Schema.String)),
   updatedAt: Schema.OptionFromNullOr(Schema.DateTimeUtcFromString),
 });
+
 const PullDetail = Schema.Struct({
   ...Pull.fields,
   sourceRepo: Schema.NullOr(
@@ -164,13 +173,16 @@ const PullDetail = Schema.Struct({
   closedAt: Schema.NullOr(Schema.String),
   mergedAt: Schema.NullOr(Schema.String),
 });
+
 const Pulls = Schema.Struct({ items: Schema.Array(Pull), next: Schema.NullOr(Schema.String) });
+
 const RepositoryAdmission = Schema.Struct({
   repoId: TrimmedNonEmptyString,
   state: Schema.String,
   owner: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
 });
+
 const RepositoryId = Schema.Struct({ id: TrimmedNonEmptyString });
 const CreatedPull = Schema.Struct({ number: PositiveInt });
 const encodeBranches = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -195,13 +207,12 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
 
   const error = (operation: string, cwd: string, detail: string, cause?: unknown) =>
-    new SourceControlProviderError({
-      provider: SourceControlProviderKind.make("gitcafe"),
-      operation,
-      cwd,
-      detail,
-      ...(cause === undefined ? {} : { cause }),
-    });
+    new SourceControlProviderError(
+      cause === undefined
+        ? { provider: SourceControlProviderKind.make("gitcafe"), operation, cwd, detail }
+        : { provider: SourceControlProviderKind.make("gitcafe"), operation, cwd, detail, cause },
+    );
+
   const read = <S extends Schema.Codec<unknown, unknown, never, never>>(
     operation: string,
     cwd: string,
@@ -218,6 +229,7 @@ export const make = Effect.gen(function* () {
         ),
       ),
     );
+
   const resolveTarget = Effect.fn("GitCafeSourceControlProvider.resolveTarget")(function* (
     operation: string,
     input: {
@@ -228,12 +240,15 @@ export const make = Effect.gen(function* () {
   ) {
     const named =
       input.repository === undefined ? null : GitCafeHosts.parseGitCafeRemote(input.repository);
+
     if (named) return named;
+
     const readRemote = host.git
       .resolvePrimaryRemoteName(input.cwd)
       .pipe(
         Effect.flatMap((remote) => host.git.readConfigValue(input.cwd, `remote.${remote}.url`)),
       );
+
     const remoteUrl =
       input.context?.remoteUrl ??
       (input.repository === undefined
@@ -243,14 +258,20 @@ export const make = Effect.gen(function* () {
             ),
           )
         : yield* readRemote.pipe(Effect.orElseSucceed(() => null)));
+
     const remote = remoteUrl ? GitCafeHosts.parseGitCafeRemote(remoteUrl) : null;
+
     if (input.repository === undefined) {
       if (remote) return remote;
+
       return yield* error(operation, input.cwd, "No GitCafe repository remote was found.");
     }
+
     const repository = GitCafeHosts.gitCafeRepositoryPath(input.repository);
+
     if (repository !== null)
       return { host: remote?.host ?? AUTH_HOST, repository } satisfies Target;
+
     return yield* error(
       operation,
       input.cwd,
@@ -265,38 +286,42 @@ export const make = Effect.gen(function* () {
   }) {
     const match = parsePullRequestUrl(input.reference.trim());
     const urlHost = match === null ? null : GitCafeHosts.gitCafeHost(match.host);
+
     const target: Target =
       urlHost && match
         ? { host: urlHost, repository: match.repository }
         : yield* resolveTarget("getChangeRequest", input);
+
     const number = match
       ? urlHost
         ? String(match.number)
         : undefined
       : /^#?([1-9]\d*)$/u.exec(input.reference.trim())?.[1];
+
     if (number === undefined)
       return yield* error(
         "getChangeRequest",
         input.cwd,
         "A GitCafe pull request is a number or a git.cafe pull request URL.",
       );
+
     const pull = yield* read(
       "getChangeRequest",
       input.cwd,
       { host: target.host, path: `/repos/${target.repository}/pulls/${number}` },
       PullDetail,
     );
+
     const owner = target.repository.split("/")[0] ?? null;
-    return {
+
+    let changeRequest: ChangeRequest = {
       provider: SourceControlProviderKind.make("gitcafe"),
       number: pull.number,
       title: pull.title,
       url: `https://${target.host}/${target.repository}/pulls/${pull.number}`,
       baseRefName: pull.targetBranch,
       headRefName: pull.sourceBranch,
-      ...(pull.headOid ? { headSha: pull.headOid } : {}),
       state: pull.state,
-      ...(pull.draft ? { isDraft: true } : {}),
       closedAt: pull.closedAt,
       mergedAt: pull.mergedAt,
       updatedAt: pull.updatedAt,
@@ -305,7 +330,17 @@ export const make = Effect.gen(function* () {
         ? `${pull.sourceRepo.owner}/${pull.sourceRepo.name}`
         : target.repository,
       headRepositoryOwnerLogin: pull.sourceRepo?.owner ?? owner,
-    } satisfies ChangeRequest;
+    };
+
+    if (pull.headOid) {
+      changeRequest = { ...changeRequest, headSha: pull.headOid };
+    }
+
+    if (pull.draft) {
+      changeRequest = { ...changeRequest, isDraft: true };
+    }
+
+    return changeRequest;
   });
 
   return SourceControlProvider.SourceControlProvider.of({
@@ -320,51 +355,66 @@ export const make = Effect.gen(function* () {
         const limit = input.limit ?? 20;
         const items: Array<ChangeRequest> = [];
         let after: string | null = null;
+
         do {
           const query = new URLSearchParams({
             sourceBranches: encodeBranches([branch]),
             limit: String(Math.min(limit, 100)),
             sort: "newest",
           });
+
           if (input.state !== "all") query.set("state", input.state);
+
           if (after !== null) query.set("after", after);
+
           const page: typeof Pulls.Type = yield* read(
             "listChangeRequests",
             input.cwd,
             { host: target.host, path: `/repos/${target.repository}/pulls?${query}` },
             Pulls,
           );
+
           for (const pull of page.items) {
             if (pull.sourceBranch !== branch || items.length >= limit) continue;
+
             // List rows omit fork identity; read matching branches in full.
             const detail = yield* getPull({
               cwd: input.cwd,
               reference: `https://${target.host}/${target.repository}/pulls/${pull.number}`,
             });
+
             if (
               (!source?.repository || detail.headRepositoryNameWithOwner === source.repository) &&
               (!source?.owner || detail.headRepositoryOwnerLogin === source.owner)
             )
               items.push(detail);
           }
+
           after = page.items.length === 0 || page.next === after ? null : page.next;
         } while (after !== null && items.length < limit);
+
         return items;
       },
     ),
     createChangeRequest: Effect.fn("GitCafeSourceControlProvider.createChangeRequest")(
       function* (input) {
-        const target = yield* resolveTarget("createChangeRequest", {
-          ...input,
-          ...(input.target?.repository ? { repository: input.target.repository } : {}),
-        });
+        const target = yield* resolveTarget(
+          "createChangeRequest",
+          input.target?.repository
+            ? { ...input, repository: input.target.repository }
+            : { ...input },
+        );
+
         const source = SourceControlProvider.sourceControlRefFromInput(input);
+
         const sourceRepository =
           source?.repository ??
           (source?.owner
             ? `${source.owner}/${target.repository.split("/")[1]}`
             : target.repository);
+
         const branch = SourceControlProvider.sourceBranch(input);
+
         // GitCafe names the head by its repository's id, so the head repository is looked up first.
         const head = yield* read(
           "createChangeRequest",
@@ -372,6 +422,7 @@ export const make = Effect.gen(function* () {
           { host: target.host, path: `/repos/${sourceRepository}` },
           RepositoryId,
         );
+
         const description = yield* fileSystem
           .readFileString(input.bodyFile)
           .pipe(
@@ -384,6 +435,7 @@ export const make = Effect.gen(function* () {
               ),
             ),
           );
+
         yield* read(
           "createChangeRequest",
           input.cwd,
@@ -391,13 +443,21 @@ export const make = Effect.gen(function* () {
             host: target.host,
             method: "POST",
             path: `/repos/${target.repository}/pulls`,
-            body: {
-              repo: head.id,
-              source: branch,
-              target: input.target?.refName ?? input.baseRefName,
-              title: input.title,
-              ...(description.trim().length === 0 ? {} : { description }),
-            },
+            body:
+              description.trim().length === 0
+                ? {
+                    repo: head.id,
+                    source: branch,
+                    target: input.target?.refName ?? input.baseRefName,
+                    title: input.title,
+                  }
+                : {
+                    repo: head.id,
+                    source: branch,
+                    target: input.target?.refName ?? input.baseRefName,
+                    title: input.title,
+                    description,
+                  },
           },
           CreatedPull,
         );
@@ -414,7 +474,9 @@ export const make = Effect.gen(function* () {
         ).pipe(
           Effect.mapError((failure) => {
             const cause = failure.cause;
+
             if (!isGitCafeApiError(cause) || cause.reason !== "not-found") return failure;
+
             return error(
               "getRepositoryCloneUrls",
               input.cwd,
@@ -426,12 +488,14 @@ export const make = Effect.gen(function* () {
             );
           }),
         );
+
         return cloneUrls(target);
       },
     ),
     createRepository: Effect.fn("GitCafeSourceControlProvider.createRepository")(function* (input) {
       const target = yield* resolveTarget("createRepository", input);
       const [owner = "", name = ""] = target.repository.split("/");
+
       const pending = yield* read(
         "createRepository",
         input.cwd,
@@ -448,9 +512,11 @@ export const make = Effect.gen(function* () {
         },
         RepositoryAdmission,
       );
+
       // GitCafe admits a repository asynchronously and answers while admission is still running,
       // so wait for it to settle the way `cafe repo create --clone` does.
       const settled = (state: string) => state === "complete" || state === "blocked";
+
       const resource = settled(pending.state)
         ? pending
         : yield* read(
@@ -469,22 +535,26 @@ export const make = Effect.gen(function* () {
             Effect.timeoutOption(ADMISSION_TIMEOUT),
             Effect.map(Option.getOrElse(() => pending)),
           );
+
       if (resource.state !== "complete")
         return yield* error(
           "createRepository",
           input.cwd,
           `GitCafe repository ${target.repository} is ${resource.state}. Check it on GitCafe before retrying.`,
         );
+
       return cloneUrls({ host: target.host, repository: `${resource.owner}/${resource.name}` });
     }),
     getDefaultBranch: Effect.fn("GitCafeSourceControlProvider.getDefaultBranch")(function* (input) {
       const target = yield* resolveTarget("getDefaultBranch", input);
+
       const repository = yield* read(
         "getDefaultBranch",
         input.cwd,
         { host: target.host, path: `/repos/${target.repository}` },
         Repository,
       );
+
       return repository.defaultBranch;
     }),
     // `cafe` has no forced checkout.
@@ -493,15 +563,18 @@ export const make = Effect.gen(function* () {
         const pull = yield* getPull(input);
         const pullHost = new URL(pull.url).host;
         const sourceRepository = pull.headRepositoryNameWithOwner;
+
         if (!sourceRepository)
           return yield* error(
             "checkoutChangeRequest",
             input.cwd,
             "GitCafe did not name the pull request's source repository.",
           );
+
         const contextRemote = input.context
           ? GitCafeHosts.parseGitCafeRemote(input.context.remoteUrl)
           : null;
+
         const git = host.git;
         yield* Effect.gen(function* () {
           const remoteName =
@@ -516,14 +589,18 @@ export const make = Effect.gen(function* () {
                     ? `ssh@${pullHost}:${sourceRepository}.git`
                     : `https://${pullHost}/${sourceRepository}.git`,
                 });
+
           const localBranch = pull.isCrossRepository
             ? `pr-${pull.number}/${pull.headRefName}`
             : pull.headRefName;
+
           const branches = yield* git.listLocalBranchNames(input.cwd);
           const remoteBranch = { cwd: input.cwd, remoteName, remoteBranch: pull.headRefName };
+
           if (input.force !== true && !branches.includes(localBranch))
             yield* git.fetchRemoteBranch({ ...remoteBranch, localBranch });
           else yield* git.fetchRemoteTrackingBranch(remoteBranch);
+
           if (input.force === true)
             yield* git.execute({
               operation: "GitCafeSourceControlProvider.checkoutChangeRequest",

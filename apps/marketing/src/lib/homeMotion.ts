@@ -27,6 +27,7 @@ export function startHomeMotion({
     visible.has(element) &&
     document.visibilityState === "visible" &&
     !reducedMotion.matches;
+
   const canParallax = () => finePointer.matches && marks.some(canMove);
 
   function resetPointer() {
@@ -41,19 +42,24 @@ export function startHomeMotion({
     for (const element of gated) {
       element.style.setProperty("--home-motion-state", canMove(element) ? "running" : "paused");
     }
+
     const parallax = canParallax();
     field.style.setProperty("--parallax-duration", parallax ? "0.7s" : "0s");
+
     if (!parallax) resetPointer();
   }
 
   const observer = new IntersectionObserver((entries) => {
     if (disposed) return;
+
     for (const entry of entries) {
       if (entry.isIntersecting) visible.add(entry.target);
       else visible.delete(entry.target);
     }
+
     update();
   });
+
   for (const element of gated) observer.observe(element);
 
   hero.addEventListener(
@@ -63,8 +69,10 @@ export function startHomeMotion({
       pointer = { x: event.clientX, y: event.clientY };
       pointerFrame ??= requestAnimationFrame(() => {
         pointerFrame = undefined;
+
         if (!pointer || !canParallax()) return;
         const bounds = hero.getBoundingClientRect();
+
         if (bounds.width === 0 || bounds.height === 0) return;
         field.style.setProperty(
           "--px",

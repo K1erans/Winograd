@@ -42,8 +42,30 @@ const entry = () => ({
     },
   },
 });
+
 const decodeSettings = Schema.decodeSync(MuseSettings);
-const parse = (value: unknown) => museUsageFormat.parseLine(JSON.stringify(value), undefined);
+const parse = <A>(value: A) => museUsageFormat.parseLine(JSON.stringify(value), undefined);
+
+function makeStubMuseHost(
+  museHome: string | undefined,
+  close: MuseSdk.MuseSdkHost["close"] = async () => {},
+): MuseSdk.MuseSdkHost {
+  return {
+    initializeResult:
+      museHome === undefined ? { grantedCapabilities: [] } : { grantedCapabilities: [], museHome },
+    connection: {
+      request: async () => ({}),
+      command: async () => ({}),
+      mintCommandId: () => "test-command",
+      onNotification: () => {},
+      onServerRequest: () => {},
+      onProtocolError: () => {},
+      closed: new Promise(() => {}),
+    },
+    exited: new Promise(() => {}),
+    close,
+  };
+}
 
 it("normalizes inclusive cache and reasoning counters without doubling the subsets", () => {
   const [record] = parse(entry());
@@ -97,6 +119,7 @@ it("includes automated review inference models and ignores workflow and telemetr
       },
     })[0]?.model,
   ).toBe("review-model");
+
   for (const kind of [
     "workflow_completed",
     "goal_usage_attribution",
@@ -107,6 +130,7 @@ it("includes automated review inference models and ignores workflow and telemetr
       parse({ ...value, payload: { ...value.payload, event: { ...value.payload.event, kind } } }),
     ).toEqual([]);
   }
+
   expect(parse({ ...value, payload_type: "run.telemetry" })).toEqual([]);
   expect(parse({ ...value, record_type: "snapshot" })).toEqual([]);
   expect(parse({ ...value, stream: { kind: "run", id: "run-1" } })).toEqual([]);
@@ -114,6 +138,7 @@ it("includes automated review inference models and ignores workflow and telemetr
 
 it("includes native version 3 automated review inferences", () => {
   const value = entry();
+
   const review = {
     ...value,
     payload_schema_version: 3,
@@ -132,6 +157,7 @@ it("includes native version 3 automated review inferences", () => {
       },
     },
   };
+
   expect(parse(review)).toEqual([
     {
       ...parse(value)[0],
@@ -151,14 +177,17 @@ it("includes native version 3 automated review inferences", () => {
 it("handles malformed and partial data and rejects unsupported timestamps or schemas", () => {
   expect(museUsageFormat.parseLine("not json", undefined)).toEqual([]);
   expect(museUsageFormat.parseLine(JSON.stringify(entry()).slice(0, -1), undefined)).toEqual([]);
+
   for (const recorded_at of [NaN, Infinity, -1, "1785578400123456", Number.MAX_SAFE_INTEGER + 1]) {
     expect(museUsageFormat.parseProjected({ ...entry(), recorded_at }, undefined)).toEqual([]);
   }
+
   expect(parse({ ...entry(), schema_version: 2 })).toEqual([]);
   expect(parse({ ...entry(), payload_schema_version: 2 })).toEqual([]);
   expect(parse({ ...entry(), id: "" })).toEqual([]);
   expect(parse({ ...entry(), payload: { event: { kind: "model_completed" } } })).toEqual([]);
   const value = entry();
+
   const result = parse({
     ...value,
     payload: {
@@ -174,6 +203,7 @@ it("handles malformed and partial data and rejects unsupported timestamps or sch
       },
     },
   });
+
   expect(result[0]?.totals).toEqual({
     uncachedInputTokens: 0,
     cachedInputTokens: 10,
@@ -201,13 +231,13 @@ describe("Muse history discovery", () => {
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const close = vi.fn(async () => {});
-        using create = vi.spyOn(MuseSdk, "createMuseSdkHostEffect").mockReturnValue(
-          Effect.succeed({
-            initializeResult: { grantedCapabilities: [], museHome: "/native/configured-home" },
-            close,
-          } as unknown as MuseSdk.MuseSdkHost),
-        );
+
+        using create = vi
+          .spyOn(MuseSdk, "createMuseSdkHostEffect")
+          .mockReturnValue(Effect.succeed(makeStubMuseHost("/native/configured-home", close)));
+
         if (museUsageReader.kind !== "transcripts") throw new Error("Expected a transcript reader");
+
         const directories = yield* museUsageReader.directories(
           {
             instanceId: ProviderInstanceId.make("muse-other"),
@@ -217,6 +247,7 @@ describe("Muse history discovery", () => {
           },
           AWAIT_REFRESH,
         );
+
         expect(directories).toEqual([
           { dir: path.join("/native/configured-home", "sessions"), fileName: "session.jsonl" },
         ]);
@@ -246,7 +277,9 @@ describe("Muse history discovery", () => {
   it.effect("reports no history without starting Muse when its CLI is not installed", () =>
     Effect.gen(function* () {
       using create = vi.spyOn(MuseSdk, "createMuseSdkHostEffect");
+
       if (museUsageReader.kind !== "transcripts") throw new Error("Expected a transcript reader");
+
       const directories = yield* museUsageReader.directories(
         {
           instanceId: ProviderInstanceId.make("muse"),
@@ -256,6 +289,7 @@ describe("Muse history discovery", () => {
         },
         { awaitRefresh: false },
       );
+
       expect(directories).toEqual([]);
       expect(create).not.toHaveBeenCalled();
     }).pipe(
@@ -273,7 +307,9 @@ describe("Muse history discovery", () => {
             new MuseSdk.MuseSdkError({ operation: "start", cause: new Error("not installed") }),
           ),
         );
+
       if (museUsageReader.kind !== "transcripts") throw new Error("Expected a transcript reader");
+
       const directories = yield* museUsageReader.directories(
         {
           instanceId: ProviderInstanceId.make("muse"),
@@ -283,6 +319,7 @@ describe("Muse history discovery", () => {
         },
         AWAIT_REFRESH,
       );
+
       expect(directories).toEqual([]);
     }).pipe(Effect.provide([NodeServices.layer, MuseUsageHome.layer]), onPath),
   );
@@ -293,20 +330,22 @@ describe("Muse history discovery", () => {
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const close = vi.fn(async () => {});
-        using create = vi.spyOn(MuseSdk, "createMuseSdkHostEffect").mockReturnValue(
-          Effect.succeed({
-            initializeResult: { museHome: "/native/home" },
-            close,
-          } as unknown as MuseSdk.MuseSdkHost),
-        );
+
+        using create = vi
+          .spyOn(MuseSdk, "createMuseSdkHostEffect")
+          .mockReturnValue(Effect.succeed(makeStubMuseHost("/native/home", close)));
+
         if (museUsageReader.kind !== "transcripts") throw new Error("Expected a transcript reader");
+
         const instance = {
           instanceId: ProviderInstanceId.make("disabled-muse"),
           configured: true,
           config: decodeSettings({ binaryPath: "~/bin/muse", enabled: false }),
           environment: { PATH: "/bin", XDG_DATA_HOME: "/data" },
         };
+
         const first = yield* museUsageReader.directories(instance, AWAIT_REFRESH);
+
         const second = yield* museUsageReader.directories(
           {
             ...instance,
@@ -324,6 +363,7 @@ describe("Muse history discovery", () => {
           },
           AWAIT_REFRESH,
         );
+
         expect(second).toEqual(first);
         expect(first).toEqual([
           { dir: path.join("/native/home", "sessions"), fileName: "session.jsonl" },
@@ -342,19 +382,21 @@ describe("Muse history discovery", () => {
     "rediscovers when the binary, instance environment, or inherited environment changes",
     () =>
       Effect.gen(function* () {
-        using create = vi.spyOn(MuseSdk, "createMuseSdkHostEffect").mockImplementation((options) =>
-          Effect.succeed({
-            initializeResult: { museHome: options.environment?.XDG_DATA_HOME },
-            close: async () => {},
-          } as unknown as MuseSdk.MuseSdkHost),
-        );
+        using create = vi
+          .spyOn(MuseSdk, "createMuseSdkHostEffect")
+          .mockImplementation((options) =>
+            Effect.succeed(makeStubMuseHost(options.environment?.XDG_DATA_HOME)),
+          );
+
         if (museUsageReader.kind !== "transcripts") throw new Error("Expected a transcript reader");
+
         const instance = {
           instanceId: ProviderInstanceId.make("muse"),
           configured: true,
           config: undefined,
           environment: {},
         };
+
         const first = yield* museUsageReader.directories(instance, AWAIT_REFRESH);
         expect(
           yield* museUsageReader.directories(
@@ -365,6 +407,7 @@ describe("Muse history discovery", () => {
             AWAIT_REFRESH,
           ),
         ).toEqual(first);
+
         const changed = yield* museUsageReader.directories(
           {
             ...instance,
@@ -372,12 +415,15 @@ describe("Muse history discovery", () => {
           },
           AWAIT_REFRESH,
         );
+
         expect(changed).not.toEqual(first);
+
         const inherited = yield* museUsageReader
           .directories(instance, AWAIT_REFRESH)
           .pipe(
             Effect.provideService(HostProcess.Environment, { XDG_DATA_HOME: "/new-host-data" }),
           );
+
         expect(inherited).not.toEqual(first);
         expect(inherited).not.toEqual(changed);
         expect(create).toHaveBeenCalledTimes(4);
@@ -392,24 +438,30 @@ describe("Muse history discovery", () => {
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
       const ready = yield* Deferred.make<MuseSdk.MuseSdkHost>();
+
       using create = vi
         .spyOn(MuseSdk, "createMuseSdkHostEffect")
         .mockImplementation(() =>
           Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(ready))),
         );
+
       const close = vi.fn(async () => {});
+
       if (museUsageReader.kind !== "transcripts") throw new Error("Expected a transcript reader");
+
       const instance = {
         instanceId: ProviderInstanceId.make("muse"),
         configured: true,
         config: undefined,
         environment: {},
       };
+
       const pending = [{ dir: "muse", refreshing: true }];
       expect(yield* museUsageReader.directories(instance, { awaitRefresh: false })).toEqual(
         pending,
       );
       yield* Deferred.await(started);
+
       const reads = yield* Effect.all(
         [
           museUsageReader.directories(instance, AWAIT_REFRESH),
@@ -417,13 +469,11 @@ describe("Muse history discovery", () => {
         ],
         { concurrency: "unbounded" },
       ).pipe(Effect.forkChild);
+
       expect(yield* museUsageReader.directories(instance, { awaitRefresh: false })).toEqual(
         pending,
       );
-      yield* Deferred.succeed(ready, {
-        initializeResult: { museHome: "/native/home" },
-        close,
-      } as unknown as MuseSdk.MuseSdkHost);
+      yield* Deferred.succeed(ready, makeStubMuseHost("/native/home", close));
       const [first, second] = yield* Fiber.join(reads);
       expect(first).toEqual(second);
       expect(first).toHaveLength(1);
@@ -449,19 +499,17 @@ describe("Muse history discovery", () => {
             new MuseSdk.MuseSdkError({ operation: "start", cause: new Error("not installed") }),
           ),
         )
-        .mockReturnValue(
-          Effect.succeed({
-            initializeResult: { museHome: "/installed/home" },
-            close: async () => {},
-          } as unknown as MuseSdk.MuseSdkHost),
-        );
+        .mockReturnValue(Effect.succeed(makeStubMuseHost("/installed/home")));
+
       if (museUsageReader.kind !== "transcripts") throw new Error("Expected a transcript reader");
+
       const instance = {
         instanceId: ProviderInstanceId.make("muse"),
         configured: false,
         config: undefined,
         environment: {},
       };
+
       expect(yield* museUsageReader.directories(instance, AWAIT_REFRESH)).toEqual([]);
       expect(yield* museUsageReader.directories(instance, { awaitRefresh: false })).toEqual([]);
       expect(create).toHaveBeenCalledOnce();

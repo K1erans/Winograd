@@ -16,6 +16,7 @@ export const makeReplayRecorderDeferredRegistry = Effect.fn("makeReplayRecorderD
     ) {
       return yield* SynchronizedRef.modifyEffect(state, (deferreds) => {
         const existing = deferreds.get(key);
+
         if (existing !== undefined) {
           return Effect.succeed([existing, deferreds] as const);
         }
@@ -24,6 +25,7 @@ export const makeReplayRecorderDeferredRegistry = Effect.fn("makeReplayRecorderD
           Effect.map((deferred) => {
             const next = new Map(deferreds);
             next.set(key, deferred);
+
             return [deferred, next] as const;
           }),
         );

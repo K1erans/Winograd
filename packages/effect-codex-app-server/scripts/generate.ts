@@ -6,15 +6,18 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { make as makeJsonSchemaGenerator } from "@effect/openapi-generator/JsonSchemaGenerator";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import type * as JsonSchema from "effect/JsonSchema";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const UPSTREAM_REF = "687a119f0fcaace47e1f1abcc77cec6c813fd6da";
 const USER_AGENT = "effect-codex-app-server-generator";
+
 const GITHUB_API_BASE =
   "https://api.github.com/repos/openai/codex/contents/codex-rs/app-server-protocol";
 
@@ -26,6 +29,7 @@ const GithubContentEntries = Schema.Array(
     type: Schema.String,
   }),
 );
+
 type GithubContentEntry = (typeof GithubContentEntries.Type)[number];
 
 const JsonSchemaDocument = Schema.StructWithRest(
@@ -34,6 +38,7 @@ const JsonSchemaDocument = Schema.StructWithRest(
   }),
   [Schema.Record(Schema.String, Schema.Json)],
 );
+
 const decodeGithubContentEntries = Schema.decodeEffect(Schema.fromJsonString(GithubContentEntries));
 const decodeJsonSchemaDocument = Schema.decodeEffect(Schema.fromJsonString(JsonSchemaDocument));
 
@@ -71,7 +76,7 @@ const ManualClientRequests: ReadonlyArray<MethodEntry> = [
   { method: "thread/settings/update", paramsType: "ThreadSettingsUpdateParams" },
 ];
 
-const ManualSchemas: Record<string, Schema.Json> = {
+const ManualSchemas = {
   ThreadSettingsUpdateParams: {
     type: "object",
     title: "ThreadSettingsUpdateParams",
@@ -159,38 +164,41 @@ const ManualSchemas: Record<string, Schema.Json> = {
     },
     required: ["authMethod", "authToken", "requiresOpenaiAuth"],
   },
-};
+} satisfies Record<string, Schema.Json>;
 
 // Winograd only uses the plan for labels, so an unknown slug must not fail the whole
 // `account/read` decode and take the provider down with it.
-const DefinitionOverrides: Record<string, Schema.Json> = {
-  PlanType: { type: "string" },
+const DefinitionOverrides = new Map<string, Schema.Json>([
+  ["PlanType", { type: "string" }],
   // Newer Codex releases add hook events (e.g. `preModelRequest`); a closed enum drops their notifications.
-  HookEventName: { type: "string" },
+  ["HookEventName", { type: "string" }],
   // Newer custom Codex binaries emit partial answers before additional tools or text.
-  MessagePhase: {
-    description:
-      'Classifies an assistant message as interim commentary or final answer text.\n\nProviders do not emit this consistently, so callers must treat `None` as "phase unknown" and keep compatibility behavior for legacy models.',
-    oneOf: [
-      {
-        type: "string",
-        enum: ["commentary"],
-        description:
-          "Mid-turn assistant text (for example preamble/progress narration).\n\nAdditional tool calls or assistant output may follow before turn completion.",
-      },
-      {
-        type: "string",
-        enum: ["partial_answer"],
-        description: "Stable answer text that may be followed by more assistant output or tools.",
-      },
-      {
-        type: "string",
-        enum: ["final_answer"],
-        description: "The assistant's terminal answer text for the current turn.",
-      },
-    ],
-  },
-};
+  [
+    "MessagePhase",
+    {
+      description:
+        'Classifies an assistant message as interim commentary or final answer text.\n\nProviders do not emit this consistently, so callers must treat `None` as "phase unknown" and keep compatibility behavior for legacy models.',
+      oneOf: [
+        {
+          type: "string",
+          enum: ["commentary"],
+          description:
+            "Mid-turn assistant text (for example preamble/progress narration).\n\nAdditional tool calls or assistant output may follow before turn completion.",
+        },
+        {
+          type: "string",
+          enum: ["partial_answer"],
+          description: "Stable answer text that may be followed by more assistant output or tools.",
+        },
+        {
+          type: "string",
+          enum: ["final_answer"],
+          description: "The assistant's terminal answer text for the current turn.",
+        },
+      ],
+    },
+  ],
+]);
 
 // Codex sends error codes this ref does not list yet (e.g. `modelNotFound`). A closed enum
 // fails the whole notification decode, which drops a failed `turn/completed` and leaves the turn running.
@@ -198,6 +206,7 @@ const OpenStringEnumDefinitions = new Set(["CodexErrorInfo"]);
 
 function openStringEnum(schema: Schema.Json): Schema.Json {
   if (!isJsonSchemaNode(schema) || !Array.isArray(schema.oneOf)) return schema;
+
   return {
     ...schema,
     oneOf: schema.oneOf.map((variant: Schema.Json) =>
@@ -212,6 +221,7 @@ function openStringEnum(schema: Schema.Json): Schema.Json {
 // Requiring `result` fails the whole notification decode and drops the finished image.
 function acceptImageFileIds(schema: Schema.Json): Schema.Json {
   if (!isJsonSchemaNode(schema) || !Array.isArray(schema.oneOf)) return schema;
+
   return {
     ...schema,
     oneOf: schema.oneOf.map((variant: Schema.Json) => {
@@ -225,6 +235,7 @@ function acceptImageFileIds(schema: Schema.Json): Schema.Json {
       ) {
         return variant;
       }
+
       return {
         ...variant,
         properties: { ...variant.properties, fileId: { type: "string" } },
@@ -237,6 +248,7 @@ function acceptImageFileIds(schema: Schema.Json): Schema.Json {
 const getGeneratedPaths = Effect.fn("getGeneratedPaths")(function* () {
   const path = yield* Path.Path;
   const generatedDir = path.join(import.meta.dirname, "..", "src", "_generated");
+
   return {
     generatedDir,
     schemaOutputPath: path.join(generatedDir, "schema.gen.ts"),
@@ -274,6 +286,7 @@ const fetchText = Effect.fn("fetchText")(function* (url: string) {
 
 const fetchDirectoryEntries = Effect.fn("fetchDirectoryEntries")(function* (path: string) {
   const raw = yield* fetchText(`${GITHUB_API_BASE}/${path}?ref=${UPSTREAM_REF}`);
+
   return yield* decodeGithubContentEntries(raw);
 });
 
@@ -284,20 +297,24 @@ function collectSchemaEntries(
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.length > 0 && !line.startsWith("//"));
+
   const entries: Array<{ name: string; code: string }> = [];
 
   for (let index = 0; index < lines.length; index += 1) {
     const typeLine = lines[index];
+
     if (!typeLine?.startsWith("export type ")) {
       continue;
     }
 
     const constLine = lines[index + 1];
+
     if (!constLine?.startsWith("export const ")) {
       throw new Error(`Malformed generator output near: ${typeLine}`);
     }
 
     const match = /^export type ([A-Za-z0-9_]+)/.exec(typeLine);
+
     if (!match?.[1]) {
       throw new Error(`Could not extract schema name from: ${typeLine}`);
     }
@@ -316,33 +333,39 @@ function normalizeNullableTypes(value: Schema.Json): Schema.Json {
   if (Array.isArray(value)) {
     return value.map(normalizeNullableTypes);
   }
-  if (value === null || typeof value !== "object") {
+
+  if (!isJsonSchemaNode(value)) {
     return value;
   }
 
-  const normalizedEntries = Object.entries(value).map(([key, child]) => [
-    key,
-    normalizeNullableTypes(child),
-  ]);
-  const normalizedObject = Object.fromEntries(normalizedEntries) as Record<string, Schema.Json>;
+  const normalizedObject: Record<string, Schema.Json> = {};
+
+  for (const [key, child] of Object.entries(value)) {
+    normalizedObject[key] = normalizeNullableTypes(child);
+  }
+
   const typeValue = normalizedObject.type;
 
   if (!Array.isArray(typeValue)) {
     return normalizedObject;
   }
 
-  const normalizedTypes = typeValue.filter((entry): entry is string => typeof entry === "string");
+  const normalizedTypes = typeValue.filter(Predicate.isString);
+
   if (normalizedTypes.length !== typeValue.length || !normalizedTypes.includes("null")) {
     return normalizedObject;
   }
 
   const nonNullTypes = normalizedTypes.filter((entry) => entry !== "null");
+
   if (nonNullTypes.length !== 1) {
     return normalizedObject;
   }
+
   const nonNullType = nonNullTypes[0]!;
 
   const nextObject: Record<string, Schema.Json> = {};
+
   for (const [key, child] of Object.entries(normalizedObject)) {
     if (key !== "type") {
       nextObject[key] = child;
@@ -364,21 +387,26 @@ function stripNullDefaults(value: Schema.Json): Schema.Json {
   if (Array.isArray(value)) {
     return value.map(stripNullDefaults);
   }
-  if (value === null || typeof value !== "object") {
+
+  if (!isJsonSchemaNode(value)) {
     return value;
   }
 
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([key, child]) => !(key === "default" && child === null))
-      .map(([key, child]) => [key, stripNullDefaults(child)]),
-  ) as Schema.Json;
+  const result: Record<string, Schema.Json> = {};
+
+  for (const [key, child] of Object.entries(value)) {
+    if (!(key === "default" && child === null)) {
+      result[key] = stripNullDefaults(child);
+    }
+  }
+
+  return result;
 }
 
-type JsonSchemaNode = { readonly [key: string]: Schema.Json };
+type JsonSchemaNode = Schema.JsonObject;
 
 function isJsonSchemaNode(value: Schema.Json | undefined): value is JsonSchemaNode {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+  return Predicate.isObject(value);
 }
 
 // Visit only schema positions so fields literally named properties stay untouched.
@@ -388,17 +416,24 @@ function adaptSchemaForEffect(value: Schema.Json): Schema.Json {
   if (!isJsonSchemaNode(value)) {
     return value;
   }
-  const node: Record<string, Schema.Json> = { ...value };
+
+  const node = { ...value };
+
   for (const key of ["items", "additionalProperties"]) {
     const child = node[key];
+
     if (isJsonSchemaNode(child)) node[key] = adaptSchemaForEffect(child);
   }
+
   for (const key of ["anyOf", "oneOf", "allOf"]) {
     const child = node[key];
+
     if (Array.isArray(child)) node[key] = child.map(adaptSchemaForEffect);
   }
+
   for (const key of ["properties", "definitions"]) {
     const child = node[key];
+
     if (isJsonSchemaNode(child)) {
       node[key] = Object.fromEntries(
         Object.entries(child).map(([name, schema]) => [name, adaptSchemaForEffect(schema)]),
@@ -407,6 +442,7 @@ function adaptSchemaForEffect(value: Schema.Json): Schema.Json {
   }
 
   const { properties } = node;
+
   if (
     isJsonSchemaNode(properties) &&
     Object.keys(properties).length > 0 &&
@@ -417,6 +453,7 @@ function adaptSchemaForEffect(value: Schema.Json): Schema.Json {
 
   const alternativesKey = "anyOf" in node ? "anyOf" : "oneOf";
   const alternatives = node[alternativesKey];
+
   if (
     !isJsonSchemaNode(properties) ||
     !Array.isArray(alternatives) ||
@@ -426,6 +463,7 @@ function adaptSchemaForEffect(value: Schema.Json): Schema.Json {
   ) {
     return node;
   }
+
   const {
     properties: _shared,
     required,
@@ -433,15 +471,24 @@ function adaptSchemaForEffect(value: Schema.Json): Schema.Json {
     additionalProperties: _closed,
     ...rest
   } = node;
+
   const sharedRequired = Array.isArray(required) ? required : [];
+
   return {
     ...rest,
     [alternativesKey]: alternatives.map((alternative) => {
-      const branch = alternative as JsonSchemaNode;
-      const branchProperties = isJsonSchemaNode(branch.properties) ? branch.properties : {};
-      const branchRequired = Array.isArray(branch.required) ? branch.required : [];
+      if (!isJsonSchemaNode(alternative)) {
+        return alternative;
+      }
+
+      const branchProperties = isJsonSchemaNode(alternative.properties)
+        ? alternative.properties
+        : {};
+
+      const branchRequired = Array.isArray(alternative.required) ? alternative.required : [];
+
       return {
-        ...branch,
+        ...alternative,
         properties: { ...properties, ...branchProperties },
         required: [...new Set([...sharedRequired, ...branchRequired])],
       };
@@ -463,12 +510,14 @@ function parseRequestEntries(fileContents: string): ReadonlyArray<MethodEntry> {
   const entryPattern = /\{\s*"method":\s*"([^"]+)",\s*id:\s*RequestId,\s*params(\??):\s*([^,}|]+)/g;
   const entries: Array<MethodEntry> = [];
   let match: RegExpExecArray | null;
+
   while ((match = entryPattern.exec(fileContents)) !== null) {
     entries.push({
       method: match[1]!,
       paramsType: `${match[2] ? "Nullable" : ""}${match[3]!.trim()}`,
     });
   }
+
   return entries;
 }
 
@@ -476,12 +525,13 @@ function parseNotificationEntries(fileContents: string): ReadonlyArray<MethodEnt
   const entryPattern = /\{\s*"method":\s*"([^"]+)"(?:,\s*"params":\s*([^ }]+))?\s*\}/g;
   const entries: Array<MethodEntry> = [];
   let match: RegExpExecArray | null;
+
   while ((match = entryPattern.exec(fileContents)) !== null) {
-    entries.push({
-      method: match[1]!,
-      ...(match[2] ? { paramsType: match[2].trim() } : {}),
-    });
+    const method = match[1]!;
+    const paramsType = match[2]?.trim();
+    entries.push(paramsType ? { method, paramsType } : { method });
   }
+
   return entries;
 }
 
@@ -499,6 +549,7 @@ function resolveSchemaTypeName(
     `V1${rawTypeName}`,
     `SerdeJson${rawTypeName}`,
   ];
+
   for (const candidate of candidates) {
     if (generatedSchemaNames.has(candidate)) {
       return candidate;
@@ -508,33 +559,35 @@ function resolveSchemaTypeName(
   throw new Error(`Unable to resolve schema type name: ${rawTypeName}`);
 }
 
+const ResponseTypeOverrides = new Map<string, string>([
+  ["account/gatewayOAuth/cancel", "GatewayOAuthCancelResponse"],
+  ["account/gatewayOAuth/login", "GatewayOAuthLoginResponse"],
+  ["account/gatewayOAuth/read", "GatewayOAuthReadResponse"],
+  ["account/logout", "LogoutAccountResponse"],
+  ["account/rateLimits/read", "GetAccountRateLimitsResponse"],
+  ["account/usage/read", "GetAccountTokenUsageResponse"],
+  ["account/workspaceMessages/read", "GetWorkspaceMessagesResponse"],
+  ["config/batchWrite", "ConfigWriteResponse"],
+  ["config/mcpServer/reload", "McpServerRefreshResponse"],
+  ["config/value/write", "ConfigWriteResponse"],
+  ["configRequirements/read", "ConfigRequirementsReadResponse"],
+  ["externalAgentConfig/import/readHistories", "ExternalAgentConfigImportHistoriesReadResponse"],
+]);
+
 function resolveResponseTypeName(
   method: string,
   paramsType: string | undefined,
   generatedSchemaNames: ReadonlySet<string>,
 ): string {
-  const overrides: Record<string, string> = {
-    "account/gatewayOAuth/cancel": "GatewayOAuthCancelResponse",
-    "account/gatewayOAuth/login": "GatewayOAuthLoginResponse",
-    "account/gatewayOAuth/read": "GatewayOAuthReadResponse",
-    "account/logout": "LogoutAccountResponse",
-    "account/rateLimits/read": "GetAccountRateLimitsResponse",
-    "account/usage/read": "GetAccountTokenUsageResponse",
-    "account/workspaceMessages/read": "GetWorkspaceMessagesResponse",
-    "config/batchWrite": "ConfigWriteResponse",
-    "config/mcpServer/reload": "McpServerRefreshResponse",
-    "config/value/write": "ConfigWriteResponse",
-    "configRequirements/read": "ConfigRequirementsReadResponse",
-    "externalAgentConfig/import/readHistories": "ExternalAgentConfigImportHistoriesReadResponse",
-  };
+  const override = ResponseTypeOverrides.get(method);
 
-  const override = overrides[method];
   if (override) {
     return resolveSchemaTypeName(override, generatedSchemaNames);
   }
 
   if (paramsType && paramsType !== "undefined") {
     const fromParams = paramsType.replace(/Params$/, "Response");
+
     try {
       return resolveSchemaTypeName(fromParams, generatedSchemaNames);
     } catch {}
@@ -576,6 +629,7 @@ function renderSchemaMap(
     `export const ${constantName} = {`,
     ...entries.map((entry) => {
       const schemaName = typeName(entry);
+
       return `  ${JSON.stringify(entry.method)}: ${
         schemaName === "undefined" ? "undefined" : `CodexSchema.${schemaName}`
       },`;
@@ -591,49 +645,59 @@ function renderSchemaTypeReference(schemaName: string) {
 
 function exportNameForPath(filePath: string): string {
   const relative = filePath.replace(/^schema\/json\//, "").replace(/\.json$/, "");
+
   if (!relative.includes("/")) {
     return relative;
   }
 
-  const [namespace, name] = relative.split("/", 2) as [string, string];
+  const [namespace = "", name = ""] = relative.split("/", 2);
+
   const namespacePrefix = namespace
     .split(/[^A-Za-z0-9]+/)
     .filter(Boolean)
     .map((segment) => segment[0]!.toUpperCase() + segment.slice(1))
     .join("");
+
   return `${namespacePrefix}${name}`;
 }
 
 function buildJsonSchemaFiles(
   entries: ReadonlyArray<GithubContentEntry>,
 ): ReadonlyArray<JsonSchemaFile> {
-  return entries
-    .filter(
-      (entry) =>
-        entry.type === "file" &&
-        entry.name.endsWith(".json") &&
-        entry.download_url !== null &&
-        !entry.name.startsWith("codex_app_server_protocol."),
-    )
-    .map((entry) => {
-      const relative = entry.path.replace(/^codex-rs\/app-server-protocol\/schema\/json\//, "");
-      const parts = relative.split("/");
-      if (parts.length > 1) {
-        return {
+  return entries.flatMap((entry) => {
+    if (
+      entry.type !== "file" ||
+      !entry.name.endsWith(".json") ||
+      entry.download_url === null ||
+      entry.name.startsWith("codex_app_server_protocol.")
+    ) {
+      return [];
+    }
+
+    const relative = entry.path.replace(/^codex-rs\/app-server-protocol\/schema\/json\//, "");
+    const parts = relative.split("/");
+
+    if (parts.length > 1) {
+      return [
+        {
           namespace: parts[0]!,
           exportName: exportNameForPath(relative),
           fileName: entry.name,
-          downloadUrl: entry.download_url!,
+          downloadUrl: entry.download_url,
           qualifiedName: relative.replace(/\.json$/, ""),
-        } satisfies JsonSchemaFile;
-      }
-      return {
+        } satisfies JsonSchemaFile,
+      ];
+    }
+
+    return [
+      {
         exportName: exportNameForPath(relative),
         fileName: entry.name,
-        downloadUrl: entry.download_url!,
+        downloadUrl: entry.download_url,
         qualifiedName: relative.replace(/\.json$/, ""),
-      } satisfies JsonSchemaFile;
-    });
+      } satisfies JsonSchemaFile,
+    ];
+  });
 }
 
 function rewriteExternalRefs(
@@ -647,51 +711,54 @@ function rewriteExternalRefs(
       rewriteExternalRefs(entry, localDefinitionNames, currentNamespace, exportNameByQualifiedName),
     );
   }
-  if (value === null || typeof value !== "object") {
+
+  if (!isJsonSchemaNode(value)) {
     return value;
   }
 
-  return Object.fromEntries(
-    Object.entries(value).map(([key, child]) => {
-      if (key === "$ref" && typeof child === "string" && child.startsWith("#/definitions/")) {
-        const definitionName = child.slice("#/definitions/".length);
-        const localRewrite = localDefinitionNames.get(definitionName);
-        if (localRewrite) {
-          return [key, `#/components/schemas/${localRewrite}`];
-        }
+  const rewrittenObject: Record<string, Schema.Json> = {};
 
-        const candidates = [
-          ...(currentNamespace ? [`${currentNamespace}/${definitionName}`] : []),
-          definitionName,
-          definitionName.replace(/^v[12]\//, ""),
-          definitionName.replace(/^serde_json\//, ""),
-          `v2/${definitionName}`,
-          `v1/${definitionName}`,
-          `serde_json/${definitionName}`,
-        ];
+  for (const [key, child] of Object.entries(value)) {
+    if (key === "$ref" && Predicate.isString(child) && child.startsWith("#/definitions/")) {
+      const definitionName = child.slice("#/definitions/".length);
+      const localRewrite = localDefinitionNames.get(definitionName);
 
-        const rewritten = candidates
-          .map((candidate) => exportNameByQualifiedName.get(candidate))
-          .find((candidate) => candidate !== undefined);
-
-        if (!rewritten) {
-          throw new Error(`Missing rewritten definition for ref: ${child}`);
-        }
-
-        return [key, `#/components/schemas/${rewritten}`];
+      if (localRewrite) {
+        rewrittenObject[key] = `#/components/schemas/${localRewrite}`;
+        continue;
       }
 
-      return [
-        key,
-        rewriteExternalRefs(
-          child,
-          localDefinitionNames,
-          currentNamespace,
-          exportNameByQualifiedName,
-        ),
+      const candidates = [
+        ...(currentNamespace ? [`${currentNamespace}/${definitionName}`] : []),
+        definitionName,
+        definitionName.replace(/^v[12]\//, ""),
+        definitionName.replace(/^serde_json\//, ""),
+        `v2/${definitionName}`,
+        `v1/${definitionName}`,
+        `serde_json/${definitionName}`,
       ];
-    }),
-  ) as Schema.Json;
+
+      const rewritten = candidates
+        .map((candidate) => exportNameByQualifiedName.get(candidate))
+        .find((candidate) => candidate !== undefined);
+
+      if (!rewritten) {
+        throw new Error(`Missing rewritten definition for ref: ${child}`);
+      }
+
+      rewrittenObject[key] = `#/components/schemas/${rewritten}`;
+      continue;
+    }
+
+    rewrittenObject[key] = rewriteExternalRefs(
+      child,
+      localDefinitionNames,
+      currentNamespace,
+      exportNameByQualifiedName,
+    );
+  }
+
+  return rewrittenObject;
 }
 
 const generateFiles = Effect.fn("generateFiles")(function* () {
@@ -712,11 +779,13 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
   const exportNameByQualifiedName = new Map(
     jsonSchemaFiles.map((file) => [file.qualifiedName, file.exportName]),
   );
+
   const aggregateSchemas: Record<string, Schema.Json> = {};
 
   for (const file of jsonSchemaFiles) {
     const raw = yield* fetchText(file.downloadUrl);
     const parsed = yield* decodeJsonSchemaDocument(raw);
+
     const localDefinitionNames = new Map(
       Object.keys(parsed.definitions ?? {}).map((definitionName) => [
         definitionName,
@@ -727,7 +796,7 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
     for (const [definitionName, definitionSchema] of Object.entries(parsed.definitions ?? {})) {
       aggregateSchemas[localDefinitionNames.get(definitionName)!] = pipe(
         rewriteExternalRefs(
-          DefinitionOverrides[definitionName] ??
+          DefinitionOverrides.get(definitionName) ??
             (OpenStringEnumDefinitions.has(definitionName)
               ? openStringEnum(definitionSchema)
               : definitionName === "ThreadItem"
@@ -743,6 +812,7 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
     }
 
     const topLevelSchema: Record<string, Schema.Json> = {};
+
     for (const [key, value] of Object.entries(parsed)) {
       if (key !== "definitions") {
         topLevelSchema[key] = value;
@@ -768,15 +838,24 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
   }
 
   const generator = makeJsonSchemaGenerator();
+  const componentSchemas: JsonSchema.Definitions = {};
+
   for (const [name, schema] of Object.entries(aggregateSchemas).toSorted(([left], [right]) =>
     left.localeCompare(right),
   )) {
-    aggregateSchemas[name] = adaptSchemaForEffect(schema);
-    generator.addSchema(name, aggregateSchemas[name] as never);
+    const adapted = adaptSchemaForEffect(schema);
+    aggregateSchemas[name] = adapted;
+
+    if (isJsonSchemaNode(adapted)) {
+      const schemaObject: JsonSchema.JsonSchema = { ...adapted };
+      componentSchemas[name] = schemaObject;
+      generator.addSchema(name, schemaObject);
+    }
   }
 
   const generatedEntries = new Map<string, string>();
-  const output = generator.generate("openapi-3.1", aggregateSchemas as never, false).trim();
+  const output = generator.generate("openapi-3.1", componentSchemas, false).trim();
+
   if (output.length > 0) {
     for (const entry of collectSchemaEntries(output)) {
       if (!generatedEntries.has(entry.name)) {
@@ -786,15 +865,19 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
   }
 
   const generatedSchemaNames = new Set(generatedEntries.keys());
+
   const clientRequestRaw = yield* fetchText(
     `https://raw.githubusercontent.com/openai/codex/${UPSTREAM_REF}/codex-rs/app-server-protocol/schema/typescript/ClientRequest.ts`,
   );
+
   const clientNotificationRaw = yield* fetchText(
     `https://raw.githubusercontent.com/openai/codex/${UPSTREAM_REF}/codex-rs/app-server-protocol/schema/typescript/ClientNotification.ts`,
   );
+
   const serverRequestRaw = yield* fetchText(
     `https://raw.githubusercontent.com/openai/codex/${UPSTREAM_REF}/codex-rs/app-server-protocol/schema/typescript/ServerRequest.ts`,
   );
+
   const serverNotificationRaw = yield* fetchText(
     `https://raw.githubusercontent.com/openai/codex/${UPSTREAM_REF}/codex-rs/app-server-protocol/schema/typescript/ServerNotification.ts`,
   );
@@ -882,10 +965,12 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
   ].join("\n");
 
   const namespaceGroups = new Map<string, Array<JsonSchemaFile>>();
+
   for (const file of jsonSchemaFiles) {
     if (!file.namespace) {
       continue;
     }
+
     const current = namespaceGroups.get(file.namespace) ?? [];
     current.push(file);
     namespaceGroups.set(file.namespace, current);
@@ -899,6 +984,7 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
       .toSorted(([left], [right]) => left.localeCompare(right))
       .map(([namespace, files]) => {
         const constantName = namespace.replace(/[^A-Za-z0-9]/g, "");
+
         return [
           `export const ${constantName} = {`,
           ...files
@@ -914,8 +1000,10 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
   ].join("\n");
 
   const fs = yield* FileSystem.FileSystem;
+
   const { generatedDir, metaOutputPath, namespacesOutputPath, schemaOutputPath } =
     yield* getGeneratedPaths();
+
   yield* fs.writeFileString(schemaOutputPath, schemaOutput);
   yield* fs.writeFileString(metaOutputPath, metaOutput);
   yield* fs.writeFileString(namespacesOutputPath, namespacesOutput);

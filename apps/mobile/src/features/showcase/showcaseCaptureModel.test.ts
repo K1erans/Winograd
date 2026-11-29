@@ -66,6 +66,7 @@ describe("showcaseReadinessKey", () => {
       scene: "agent-activity",
       requestedScene: "agent-activity",
     } as const;
+
     expect(showcaseReadinessKey(agentActivity)).toBeNull();
     expect(showcaseReadinessKey({ ...agentActivity, agentActivityStaged: true })).not.toBeNull();
   });

@@ -20,6 +20,7 @@ function configuredBackendUrl(): string {
 
 function configuredHostedAppChannel(): HostedAppChannel | null {
   const channel = import.meta.env.VITE_HOSTED_APP_CHANNEL?.trim().toLowerCase();
+
   return channel === "latest" || channel === "nightly" ? channel : null;
 }
 
@@ -45,6 +46,7 @@ export function isHostedStaticApp(url?: URL): boolean {
   }
 
   const hostedOrigin = originFromUrl(configuredHostedAppUrl());
+
   return hostedOrigin !== null && (url ?? new URL(window.location.href)).origin === hostedOrigin;
 }
 
@@ -77,6 +79,7 @@ export function buildHostedPairingUrl(input: {
   url.searchParams.set("host", input.host);
 
   const label = input.label?.trim();
+
   if (label) {
     url.searchParams.set("label", label);
   }
@@ -89,5 +92,6 @@ export function buildHostedChannelSelectionUrl(input: {
 }): string {
   const url = new URL("/__t3code/channel", configuredHostedAppUrl());
   url.searchParams.set("channel", input.channel);
+
   return url.toString();
 }

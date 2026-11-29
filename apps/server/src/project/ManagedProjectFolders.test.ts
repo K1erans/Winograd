@@ -38,6 +38,8 @@ import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 
+const NOT_FOUND_TAG: PlatformError.SystemErrorTag = "NotFound";
+
 const layerGitWorkflow = (vcsProcess?: Layer.Layer<VcsProcess.VcsProcess>) =>
   GitWorkflow.layer.pipe(
     Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(vcsProcess ?? VcsProcess.layer))),
@@ -105,6 +107,7 @@ const withScratch = <A, E>(
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-managed-folders-" });
+
     return yield* body({ baseDir }).pipe(Effect.provide(layer(baseDir, options)));
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
@@ -116,14 +119,17 @@ const git = (cwd: string, args: ReadonlyArray<string>) =>
 
 const requireRoot = Effect.gen(function* () {
   const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+
   return Option.getOrThrow(yield* scratch.scratchRoot);
 });
 
 it.effect("offers nothing, and says why once, when the data dir sits inside a Git checkout", () => {
   const warnings: string[] = [];
+
   const logger = Logger.make(({ logLevel, message }) => {
     if (logLevel === "Warn") warnings.push(String(message));
   });
+
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -168,7 +174,7 @@ it.effect("offers a Scratch folder when Git is not installed", () =>
               command: input.command,
               cwd: input.cwd,
               cause: PlatformError.systemError({
-                _tag: "NotFound",
+                _tag: NOT_FOUND_TAG,
                 module: "ChildProcess",
                 method: "spawn",
                 syscall: `spawn ${input.command}`,
@@ -194,11 +200,13 @@ it.effect("offers the Scratch folder once a Git check that timed out is asked ag
         VcsProcess.VcsProcess,
         Effect.map(VcsProcess.make, (real) => {
           let timedOut = false;
+
           return VcsProcess.VcsProcess.of({
             run: (input) =>
               Effect.suspend(() => {
                 if (timedOut) return real.run(input);
                 timedOut = true;
+
                 return Effect.fail(
                   new VcsProcessTimeoutError({
                     operation: input.operation,
@@ -223,10 +231,12 @@ it.effect("creates one Scratch project, even for concurrent first requests", () 
     Effect.gen(function* () {
       const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
       const projects = yield* ProjectService.ProjectService;
+
       const racers = yield* Effect.all(
         Array.from({ length: 8 }, () => scratch.ensureScratchProject),
         { concurrency: "unbounded" },
       );
+
       const again = yield* scratch.ensureScratchProject;
       assert.deepEqual(
         new Set(racers.map((result) => result.projectId)),
@@ -260,11 +270,13 @@ it.effect("recreates the Scratch folder after it is deleted", () =>
       assert.isTrue(yield* fileSystem.exists(root));
 
       yield* fileSystem.remove(root, { recursive: true });
+
       const folder = yield* scratch.folderForThread({
         projectId,
         threadId: ThreadId.make("thread-after-delete"),
         text: "Still works",
       });
+
       assert.isTrue(yield* fileSystem.exists(Option.getOrThrow(folder)));
     }),
   ),
@@ -279,6 +291,7 @@ it.effect("gives each Scratch thread its own folder, named from its message", ()
       const { projectId } = yield* scratch.ensureScratchProject;
       const root = yield* requireRoot;
       const text = "Convert these PNGs to WebP, please!";
+
       const first = Option.getOrThrow(
         yield* scratch.folderForThread({
           projectId,
@@ -286,6 +299,7 @@ it.effect("gives each Scratch thread its own folder, named from its message", ()
           text,
         }),
       );
+
       const second = Option.getOrThrow(
         yield* scratch.folderForThread({
           projectId,
@@ -303,6 +317,7 @@ it.effect("gives each Scratch thread its own folder, named from its message", ()
       );
 
       assert.equal(new Set([first, second, third]).size, 3);
+
       for (const folder of [first, second, third]) {
         assert.equal(path.dirname(folder), root);
         assert.match(path.basename(folder), /^\d{4}-\d{2}-\d{2}-convert-these-pngs-to-webp-/);
@@ -316,6 +331,7 @@ it.effect("gives each Scratch thread its own folder, named from its message", ()
           text: `${"word ".repeat(10_000)}../../etc`,
         }),
       );
+
       assert.equal(path.dirname(pasted), root);
       assert.isAtMost(path.basename(pasted).length, 80);
 
@@ -326,6 +342,7 @@ it.effect("gives each Scratch thread its own folder, named from its message", ()
           text: "tìm kiếm skill",
         }),
       );
+
       assert.match(path.basename(accented), /^\d{4}-\d{2}-\d{2}-tim-kiem-skill-/);
     }),
   ),
@@ -339,6 +356,7 @@ it.effect("leaves threads in other projects alone", () =>
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const { projectId: scratchId } = yield* scratch.ensureScratchProject;
+
       const other = yield* projects.create({
         commandId: CommandId.make("command:other"),
         projectId: ProjectId.make("project:other"),
@@ -352,6 +370,7 @@ it.effect("leaves threads in other projects alone", () =>
         threadId: ThreadId.make("thread-other"),
         text: "Hello",
       });
+
       assert.isTrue(Option.isNone(folder));
       assert.deepEqual(yield* fileSystem.readDirectory(yield* requireRoot), []);
       assert.isTrue(yield* scratch.isScratchProject(scratchId));
@@ -403,7 +422,9 @@ const withGitEnv = <A, E, R>(
     const fileSystem = yield* FileSystem.FileSystem;
     const emptyConfig = yield* fileSystem.makeTempFileScoped({ prefix: "t3-gitconfig-" });
     const hostEnv: NodeJS.ProcessEnv = { ...(yield* HostProcess.Environment) };
+
     for (const key of GIT_IDENTITY_KEYS) delete hostEnv[key];
+
     return yield* effect.pipe(
       Effect.provideService(HostProcess.Environment, {
         ...hostEnv,
@@ -455,11 +476,14 @@ it.effect("starts a named project as a committed repository, and suffixes a take
         const readme = yield* fileSystem.readFileString(
           path.join(first.workspaceRoot, "README.md"),
         );
+
         assert.include(readme, "# Pinball Stats");
         assert.include(readme, `src="assets/icon.svg"`);
+
         const icon = yield* fileSystem.readFileString(
           path.join(first.workspaceRoot, "assets", "icon.svg"),
         );
+
         assert.include(icon, ">PS</text>");
         assert.equal(
           yield* gitOutput(first.workspaceRoot, ["log", "--format=%s"]),
@@ -482,6 +506,7 @@ it.effect("gives concurrent named projects with the same name distinct folders",
       Effect.gen(function* () {
         const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
         const projects = yield* ProjectService.ProjectService;
+
         const created = yield* Effect.all(
           Array.from({ length: 4 }, () => folders.createNamedProject({ name: "Race" })),
           { concurrency: "unbounded" },
@@ -490,6 +515,7 @@ it.effect("gives concurrent named projects with the same name distinct folders",
         assert.equal(new Set(created.map((result) => result.workspaceRoot)).size, 4);
         assert.equal(new Set(created.map((result) => result.projectId)).size, 4);
         const snapshot = yield* projects.snapshot;
+
         for (const result of created) {
           assert.isTrue(
             snapshot.projects.some((project) => project.workspaceRoot === result.workspaceRoot),
@@ -550,7 +576,7 @@ it.effect("says Git is not installed when a named project cannot start Git", () 
             ChildProcessSpawner.make(() =>
               Effect.fail(
                 PlatformError.systemError({
-                  _tag: "NotFound",
+                  _tag: NOT_FOUND_TAG,
                   module: "ChildProcess",
                   method: "spawn",
                   syscall: "spawn git",
@@ -645,6 +671,7 @@ it.effect("removes the folder when the create is cancelled before the project ex
           const fiber = yield* folders
             .createNamedProject({ name: "Cancelled" })
             .pipe(Effect.forkChild);
+
           yield* Deferred.await(scaffolding);
           assert.deepEqual(yield* fileSystem.readDirectory(path.resolve(baseDir, "projects")), [
             "cancelled",

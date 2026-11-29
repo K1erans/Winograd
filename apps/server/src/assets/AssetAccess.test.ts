@@ -7,6 +7,7 @@ import {
   AssetAccessError,
   AssetCreateUrlInput,
   AssetPreviewTypeValidationError,
+  AssetResource,
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   TurnItemId,
@@ -20,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effect/http";
@@ -45,20 +47,40 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 import { sourceControlMediaResponse } from "./sourceControlMediaResponse.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+const [
+  WorkspaceFileResource,
+  MediaFileResource,
+  DraftWorkspaceFileResource,
+  AttachmentResource,
+  ,
+  ProjectFaviconResource,
+  ,
+  EnvironmentThemeBackgroundResource,
+  SourceControlMediaResource,
+] = AssetResource.members;
+
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
+
   return { ...actual, open: vi.fn(actual.open), realpath: vi.fn(actual.realpath) };
 });
+
+const NOT_FOUND_TAG: PlatformError.SystemErrorTag = "NotFound";
 
 const layerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-asset-access-test-",
 });
+
 const screenshotPng = new Uint8Array(24);
+
 screenshotPng.set([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
 ]);
+
 new DataView(screenshotPng.buffer).setUint32(16, 390);
+
 new DataView(screenshotPng.buffer).setUint32(20, 844);
+
 const screenshotItem = {
   id: TurnItemId.make("tool-screenshot"),
   type: "dynamic_tool" as const,
@@ -153,6 +175,7 @@ describe("AssetAccess", () => {
         const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-mcp-html-" });
         const file = path.join(directory, "app.html");
         const limit = MCP_APP_MAX_HTML_BYTES + 128 * 1024;
+
         for (const size of [limit + 1, limit * 2]) {
           yield* fileSystem.writeFile(file, new Uint8Array(size).fill(120));
           expect(yield* readMcpAppHtml(file)).toBeNull();
@@ -166,6 +189,7 @@ describe("AssetAccess", () => {
         const path = yield* Path.Path;
         const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-mcp-html-" });
         const file = path.join(directory, "app.html");
+
         for (const html of ["", "<body>" + "☃".repeat(100_000) + "</body>"]) {
           const expected = new TextEncoder().encode(html);
           yield* fileSystem.writeFile(file, expected);
@@ -197,6 +221,7 @@ describe("AssetAccess", () => {
         itemId: screenshotItem.id,
         index: 0,
       };
+
       const result = yield* issueAssetUrl({ resource });
       expect(result.imageDimensions).toEqual({ width: 390, height: 844 });
       const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
@@ -206,13 +231,17 @@ describe("AssetAccess", () => {
         mimeType: "image/png",
         bytes: Buffer.from(screenshotPng),
       });
+
       const missing = yield* issueAssetUrl({ resource: { ...resource, index: 1 } }).pipe(
         Effect.flip,
       );
+
       expect(missing._tag).toBe("AssetWorkspaceAssetNotFoundError");
+
       const oversized = yield* issueAssetUrl({
         resource: { ...resource, itemId: oversizedScreenshotItem.id },
       }).pipe(Effect.flip);
+
       expect(oversized._tag).toBe("AssetWorkspaceAssetNotFoundError");
     }).pipe(Effect.provide(layerTest)),
   );
@@ -224,14 +253,17 @@ describe("AssetAccess", () => {
       yield* fs.makeDirectory(environmentThemesDir, { recursive: true });
       const imagePath = `${environmentThemesDir}/frieren.png`;
       yield* fs.writeFile(imagePath, screenshotPng);
+
       const result = yield* issueAssetUrl({
-        resource: { _tag: "environment-theme-background", themeId: "frieren" },
+        resource: EnvironmentThemeBackgroundResource.make({ themeId: "frieren" }),
       });
+
       const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
       const separator = suffix.indexOf("/");
       const token = suffix.slice(0, separator);
       const asset = yield* resolveAsset(token, suffix.slice(separator + 1));
       expect(asset).toMatchObject({ kind: "file", path: yield* fs.realPath(imagePath) });
+
       if (asset?.kind !== "file") return;
       const response = yield* assetFileResponse(asset);
       expect(response.headers["content-type"]).toBe("image/png");
@@ -247,6 +279,7 @@ describe("AssetAccess", () => {
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-root-" });
       const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-outside-" });
+
       for (const [name, mimeType] of [
         ["screenshot.png", "image/png"],
         ["recording.mp4", "video/mp4"],
@@ -273,10 +306,12 @@ describe("AssetAccess", () => {
         const filePath = path.join(outside, name);
         yield* fs.writeFileString(filePath, "media");
         const canonicalFile = yield* fs.realPath(filePath);
+
         const result = yield* issueAssetUrl({
-          resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: filePath },
+          resource: MediaFileResource.make({ threadId: ThreadId.make("thread-1"), path: filePath }),
           workspaceRoot: root,
         });
+
         const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
         const separator = suffix.indexOf("/");
         const token = suffix.slice(0, separator);
@@ -299,6 +334,7 @@ describe("AssetAccess", () => {
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-download-root-" });
       const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-download-outside-" });
+
       for (const name of [
         "data.csv",
         "report.docx",
@@ -316,6 +352,7 @@ describe("AssetAccess", () => {
           const filePath = path.join(directory, name);
           yield* fs.writeFileString(filePath, "shared file bytes");
           const requested = directory === root ? name : filePath;
+
           const resource = draft
             ? {
                 _tag: "draft-workspace-file" as const,
@@ -329,6 +366,7 @@ describe("AssetAccess", () => {
                 path: requested,
                 disposition: "attachment" as const,
               };
+
           const result = yield* issueAssetUrl({ resource, workspaceRoot: root });
           const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
           const separator = suffix.indexOf("/");
@@ -340,6 +378,7 @@ describe("AssetAccess", () => {
             fileName: name,
             mimeType: "application/octet-stream",
           });
+
           if (asset?.kind !== "file") throw new Error("Expected a downloadable file");
           const response = HttpServerResponse.toWeb(yield* assetFileResponse(asset));
           expect(response.headers.get("content-disposition")).toContain("attachment;");
@@ -353,14 +392,15 @@ describe("AssetAccess", () => {
           expect(yield* resolveAsset(token, name)).toBeNull();
         }
       }
+
       const directoryError = yield* issueAssetUrl({
-        resource: {
-          _tag: "media-file",
+        resource: MediaFileResource.make({
           threadId: ThreadId.make("thread-1"),
           path: root,
           disposition: "attachment",
-        },
+        }),
       }).pipe(Effect.flip);
+
       expect(directoryError._tag).toBe("AssetWorkspaceAssetNotFoundError");
     }).pipe(Effect.provide(layerTest)),
   );
@@ -372,13 +412,19 @@ describe("AssetAccess", () => {
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-relative-" });
       const root = path.join(directory, "workspace");
       yield* fs.makeDirectory(root);
+
       for (const relativePath of ["screenshot.png", "../recording.mp4"]) {
         const filePath = path.resolve(root, relativePath);
         yield* fs.writeFileString(filePath, "media");
+
         const result = yield* issueAssetUrl({
-          resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: relativePath },
+          resource: MediaFileResource.make({
+            threadId: ThreadId.make("thread-1"),
+            path: relativePath,
+          }),
           workspaceRoot: root,
         });
+
         const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
         const separator = suffix.indexOf("/");
         expect(
@@ -396,42 +442,51 @@ describe("AssetAccess", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-draft-media-" });
+
       for (const [name, mimeType] of [
         ["video.mp4", "video/mp4"],
         ["audio.wav", "audio/wav"],
       ] as const) {
         const filePath = path.join(root, name);
         yield* fs.writeFileString(filePath, "media bytes");
+
         const result = yield* issueAssetUrl({
-          resource: { _tag: "draft-workspace-file", cwd: root, path: name },
+          resource: DraftWorkspaceFileResource.make({ cwd: root, path: name }),
           workspaceRoot: root,
         });
+
         expect(result.fileRevision).toEqual(expect.any(String));
         const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
         const separator = suffix.indexOf("/");
         const token = suffix.slice(0, separator);
         const asset = yield* resolveAsset(token, suffix.slice(separator + 1));
         expect(asset).toMatchObject({ kind: "file", path: yield* fs.realPath(filePath), mimeType });
+
         if (asset?.kind !== "file") throw new Error("Expected draft media file");
+
         for (const [range, status, body] of [
           [undefined, 200, "media bytes"],
           ["bytes=2-5", 206, "dia "],
         ] as const) {
           const resolved = yield* resolveAsset(token, suffix.slice(separator + 1));
+
           if (resolved?.kind !== "file") throw new Error("Expected draft media file");
           const response = HttpServerResponse.toWeb(yield* assetFileResponse(resolved, range));
           expect(response.status).toBe(status);
           expect(response.headers.get("content-type")).toBe(mimeType);
           expect(response.headers.get("content-length")).toBe(String(body.length));
+
           if (range) expect(response.headers.get("content-range")).toBe("bytes 2-5/11");
           expect(yield* Effect.promise(() => response.text())).toBe(body);
         }
+
         for (const requestedPath of [
           name === "video.mp4" ? "audio.wav" : "video.mp4",
           `../${name}`,
         ]) {
           expect(yield* resolveAsset(token, requestedPath)).toBeNull();
         }
+
         expect(yield* resolveAsset(`${token}tampered`, name)).toBeNull();
       }
     }).pipe(Effect.provide(layerTest)),
@@ -446,26 +501,34 @@ describe("AssetAccess", () => {
         const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-draft-boundary-" });
         const root = path.join(directory, "workspace");
         yield* fs.makeDirectory(root);
+
         for (const name of ["video.mp4", "audio.wav", "secret.txt"]) {
           yield* fs.writeFileString(path.join(root, name), "workspace bytes");
           yield* fs.writeFileString(path.join(directory, name), "outside bytes");
         }
+
         for (const [requestedPath, tag] of [
           ["../video.mp4", "AssetWorkspacePathValidationError"],
           ["../audio.wav", "AssetWorkspacePathValidationError"],
           ["secret.txt", "AssetPreviewTypeValidationError"],
         ] as const) {
           const error = yield* issueAssetUrl({
-            resource: { _tag: "draft-workspace-file", cwd: root, path: requestedPath },
+            resource: DraftWorkspaceFileResource.make({ cwd: root, path: requestedPath }),
             workspaceRoot: root,
           }).pipe(Effect.flip);
+
           expect(error._tag).toBe(tag);
         }
+
         for (const name of ["video.mp4", "audio.wav"]) {
           const error = yield* issueAssetUrl({
-            resource: { _tag: "workspace-file", threadId: ThreadId.make("thread-1"), path: name },
+            resource: WorkspaceFileResource.make({
+              threadId: ThreadId.make("thread-1"),
+              path: name,
+            }),
             workspaceRoot: root,
           }).pipe(Effect.flip);
+
           expect(error._tag).toBe("AssetPreviewTypeValidationError");
         }
       }).pipe(Effect.provide(layerTest)),
@@ -481,10 +544,12 @@ describe("AssetAccess", () => {
         const secret = path.join(root, "secret.txt");
         yield* fs.writeFileString(secret, "private bytes");
         yield* fs.symlink(secret, path.join(root, "disguised.wav"));
+
         const error = yield* issueAssetUrl({
-          resource: { _tag: "draft-workspace-file", cwd: root, path: "disguised.wav" },
+          resource: DraftWorkspaceFileResource.make({ cwd: root, path: "disguised.wav" }),
           workspaceRoot: root,
         }).pipe(Effect.flip);
+
         expect(error._tag).toBe("AssetPreviewTypeValidationError");
       }).pipe(Effect.provide(layerTest)),
   );
@@ -506,17 +571,15 @@ describe("AssetAccess", () => {
         yield* fs.symlink(outside, path.join(root, "_files"));
 
         for (const resource of [
-          {
-            _tag: "workspace-file",
+          WorkspaceFileResource.make({
             threadId: ThreadId.make("thread-1"),
             path: "_files/specs/diagram.png",
-          },
-          { _tag: "draft-workspace-file", cwd: root, path: "_files/specs/diagram.png" },
-          {
-            _tag: "workspace-file",
+          }),
+          DraftWorkspaceFileResource.make({ cwd: root, path: "_files/specs/diagram.png" }),
+          WorkspaceFileResource.make({
             threadId: ThreadId.make("thread-1"),
             path: "_files/specs/page.html",
-          },
+          }),
         ] as const) {
           const result = yield* issueAssetUrl({ resource, workspaceRoot: root });
           const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
@@ -540,15 +603,18 @@ describe("AssetAccess", () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-draft-absolute-" });
+
         for (const extension of ["png", "mp4", "wav"]) {
           const target = path.join(root, `target.${extension}`);
           const alias = path.join(root, `alias.${extension}`);
           yield* fs.writeFileString(target, "preview bytes");
           yield* fs.symlink(target, alias);
+
           const result = yield* issueAssetUrl({
-            resource: { _tag: "draft-workspace-file", cwd: root, path: alias },
+            resource: DraftWorkspaceFileResource.make({ cwd: root, path: alias }),
             workspaceRoot: root,
           });
+
           const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
           const separator = suffix.indexOf("/");
           expect(
@@ -573,27 +639,31 @@ describe("AssetAccess", () => {
         yield* fs.writeFileString(outside, "outside video");
         const canonicalFile = yield* fs.realPath(filePath);
         let swapped = false;
+
         const swappingFileSystem = FileSystem.FileSystem.of({
           ...fs,
           stat: Effect.fn(function* (requestedPath) {
             const info = yield* fs.stat(requestedPath);
+
             if (requestedPath === canonicalFile && !swapped) {
               swapped = true;
               yield* fs.remove(filePath);
               yield* fs.symlink(outside, filePath);
             }
+
             return info;
           }),
         });
+
         const result = yield* issueAssetUrl({
-          resource: { _tag: "draft-workspace-file", cwd: root, path: "video.mp4" },
+          resource: DraftWorkspaceFileResource.make({ cwd: root, path: "video.mp4" }),
           workspaceRoot: root,
         }).pipe(Effect.result, Effect.provideService(FileSystem.FileSystem, swappingFileSystem));
+
         expect(swapped).toBe(true);
-        expect(result).toMatchObject({
-          _tag: "Failure",
-          failure: { _tag: "AssetWorkspaceAssetNotFoundError" },
-        });
+        expect(Result.isFailure(result) && result.failure._tag).toBe(
+          "AssetWorkspaceAssetNotFoundError",
+        );
       }).pipe(Effect.provide(layerTest)),
   );
 
@@ -616,27 +686,43 @@ describe("AssetAccess", () => {
             undefined,
           ]) {
             if (workspaceRoot) yield* fs.makeDirectory(workspaceRoot, { recursive: true });
+
             for (const requestedPath of ["~/Downloads/repro.mp4", "~\\Downloads/repro.mp4"]) {
-              const result = yield* issueAssetUrl({
-                resource: {
-                  ...(tag === "media-file"
-                    ? { _tag: tag, threadId: ThreadId.make("thread-1") }
-                    : { _tag: tag, cwd: workspaceRoot ?? directory }),
-                  path: requestedPath,
-                },
-                ...(workspaceRoot ? { workspaceRoot } : {}),
-              });
+              const result = yield* issueAssetUrl(
+                workspaceRoot
+                  ? {
+                      resource: {
+                        ...(tag === "media-file"
+                          ? { _tag: tag, threadId: ThreadId.make("thread-1") }
+                          : { _tag: tag, cwd: workspaceRoot ?? directory }),
+                        path: requestedPath,
+                      },
+                      workspaceRoot,
+                    }
+                  : {
+                      resource: {
+                        ...(tag === "media-file"
+                          ? { _tag: tag, threadId: ThreadId.make("thread-1") }
+                          : { _tag: tag, cwd: workspaceRoot ?? directory }),
+                        path: requestedPath,
+                      },
+                    },
+              );
+
               const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
               const separator = suffix.indexOf("/");
+
               const asset = yield* resolveAsset(
                 suffix.slice(0, separator),
                 suffix.slice(separator + 1),
               );
+
               expect(asset).toMatchObject({
                 kind: "file",
                 path: canonicalFile,
                 mimeType: "video/mp4",
               });
+
               if (asset?.kind !== "file") throw new Error("Expected a resolved home media file");
               const response = HttpServerResponse.toWeb(yield* assetFileResponse(asset));
               expect(yield* Effect.promise(() => response.text())).toBe("recording bytes");
@@ -661,8 +747,8 @@ describe("AssetAccess", () => {
         const drivePath = "C:\\Users\\me\\Pictures\\shot.png";
 
         for (const resource of [
-          { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: drivePath },
-          { _tag: "draft-workspace-file", cwd: workspaceRoot, path: drivePath },
+          MediaFileResource.make({ threadId: ThreadId.make("thread-1"), path: drivePath }),
+          DraftWorkspaceFileResource.make({ cwd: workspaceRoot, path: drivePath }),
         ] as const) {
           const result = yield* underWsl(issueAssetUrl({ resource, workspaceRoot }));
           expect(result.imageDimensions).toEqual({ width: 390, height: 844 });
@@ -688,8 +774,8 @@ describe("AssetAccess", () => {
         const gitBashPath = `/${canonicalFile[0]!.toLowerCase()}${canonicalFile.slice(2).replaceAll("\\", "/")}`;
 
         for (const resource of [
-          { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: gitBashPath },
-          { _tag: "draft-workspace-file", cwd: workspaceRoot, path: gitBashPath },
+          MediaFileResource.make({ threadId: ThreadId.make("thread-1"), path: gitBashPath }),
+          DraftWorkspaceFileResource.make({ cwd: workspaceRoot, path: gitBashPath }),
         ] as const) {
           const result = yield* issueAssetUrl({ resource, workspaceRoot });
           expect(result.imageDimensions).toEqual({ width: 390, height: 844 });
@@ -709,13 +795,15 @@ describe("AssetAccess", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const resolved: Array<string> = [];
+
       const recordingFileSystem = FileSystem.FileSystem.of({
         ...fs,
         realPath: (requestedPath) => {
           resolved.push(requestedPath);
+
           return Effect.fail(
             PlatformError.systemError({
-              _tag: "NotFound",
+              _tag: NOT_FOUND_TAG,
               module: "FileSystem",
               method: "realPath",
               pathOrDescriptor: requestedPath,
@@ -723,22 +811,25 @@ describe("AssetAccess", () => {
           );
         },
       });
+
       const share = "//nas.test/share/project";
+
       for (const resource of [
-        {
-          _tag: "media-file",
+        MediaFileResource.make({
           threadId: ThreadId.make("thread-1"),
           path: "//attacker.test/s/a.png",
-        },
-        { _tag: "draft-workspace-file", cwd: share, path: "//attacker.test/s/a.png" },
-        { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: `${share}/a.png` },
+        }),
+        DraftWorkspaceFileResource.make({ cwd: share, path: "//attacker.test/s/a.png" }),
+        MediaFileResource.make({ threadId: ThreadId.make("thread-1"), path: `${share}/a.png` }),
       ] as const) {
         const error = yield* issueAssetUrl({ resource, workspaceRoot: share }).pipe(
           Effect.provideService(FileSystem.FileSystem, recordingFileSystem),
           Effect.flip,
         );
+
         expect(error._tag).toBe("AssetWorkspaceAssetNotFoundError");
       }
+
       expect(resolved).toEqual([path.resolve(`${share}/a.png`)]);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -749,26 +840,31 @@ describe("AssetAccess", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const directory = yield* fs.realPath(
         yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-no-native-realpath-" }),
       );
+
       const filePath = path.join(directory, "preview-test.jpg");
       yield* fs.writeFileString(filePath, "media");
+
       const nativeRealPathFails = FileSystem.FileSystem.of({
         ...fs,
         realPath: (requestedPath) =>
           Effect.fail(
             PlatformError.systemError({
-              _tag: "NotFound",
+              _tag: NOT_FOUND_TAG,
               module: "FileSystem",
               method: "realPath",
               pathOrDescriptor: requestedPath,
             }),
           ),
       });
+
       const result = yield* issueAssetUrl({
-        resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: filePath },
+        resource: MediaFileResource.make({ threadId: ThreadId.make("thread-1"), path: filePath }),
       }).pipe(Effect.provideService(FileSystem.FileSystem, nativeRealPathFails));
+
       const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
       const separator = suffix.indexOf("/");
       expect(
@@ -786,33 +882,42 @@ describe("AssetAccess", () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-validation-" });
+
         for (const name of ["report.md", "secret.txt", "secret.%70ng", "secret.png#private.txt"]) {
           const filePath = path.join(root, name);
           yield* fs.writeFileString(filePath, "not media");
+
           const error = yield* issueAssetUrl({
-            resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: filePath },
+            resource: MediaFileResource.make({
+              threadId: ThreadId.make("thread-1"),
+              path: filePath,
+            }),
           }).pipe(Effect.flip);
+
           expect(error).toBeInstanceOf(AssetPreviewTypeValidationError);
         }
+
         const disguisedPath = path.join(root, "disguised.png");
         yield* fs.symlink(path.join(root, "secret.txt"), disguisedPath);
+
         const disguisedError = yield* issueAssetUrl({
-          resource: {
-            _tag: "media-file",
+          resource: MediaFileResource.make({
             threadId: ThreadId.make("thread-1"),
             path: disguisedPath,
-          },
+          }),
         }).pipe(Effect.flip);
+
         expect(disguisedError).toBeInstanceOf(AssetPreviewTypeValidationError);
         const directoryPath = path.join(root, "directory.png");
         yield* fs.makeDirectory(directoryPath);
+
         const directoryError = yield* issueAssetUrl({
-          resource: {
-            _tag: "media-file",
+          resource: MediaFileResource.make({
             threadId: ThreadId.make("thread-1"),
             path: directoryPath,
-          },
+          }),
         }).pipe(Effect.flip);
+
         expect(directoryError._tag).toBe("AssetWorkspaceAssetNotFoundError");
       }).pipe(Effect.provide(layerTest)),
   );
@@ -827,17 +932,19 @@ describe("AssetAccess", () => {
         yield* fs.writeFileString(path.join(root, "page.xhtml"), "<html/>");
         yield* fs.writeFileString(path.join(root, "real.pdf"), "%PDF-1.4");
         const link = path.join(root, "report.pdf");
+
         const issue = issueAssetUrl({
-          resource: {
-            _tag: "workspace-file",
+          resource: WorkspaceFileResource.make({
             threadId: ThreadId.make("thread-1"),
             path: "report.pdf",
-          },
+          }),
           workspaceRoot: root,
         });
+
         const resolveIssued = (relativeUrl: string) => {
           const suffix = relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
           const separator = suffix.indexOf("/");
+
           return resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1));
         };
 
@@ -870,23 +977,22 @@ describe("AssetAccess", () => {
       const alias = path.join(root, "alias");
       yield* fs.symlink(stateFile, alias);
       const threadId = ThreadId.make("thread-1");
+
       for (const resource of [
-        { _tag: "media-file", threadId, path: stateFile, disposition: "attachment" },
-        { _tag: "media-file", threadId, path: alias, disposition: "attachment" },
-        {
-          _tag: "media-file",
+        MediaFileResource.make({ threadId, path: stateFile, disposition: "attachment" }),
+        MediaFileResource.make({ threadId, path: alias, disposition: "attachment" }),
+        MediaFileResource.make({
           threadId,
           path: path.join(config.secretsDir, "..", "secrets", "example.bin"),
           disposition: "attachment",
-        },
-        { _tag: "media-file", threadId, path: config.dbPath },
-        { _tag: "draft-workspace-file", cwd: config.stateDir, path: "statev2.sqlite" },
-        {
-          _tag: "draft-workspace-file",
+        }),
+        MediaFileResource.make({ threadId, path: config.dbPath }),
+        DraftWorkspaceFileResource.make({ cwd: config.stateDir, path: "statev2.sqlite" }),
+        DraftWorkspaceFileResource.make({
           cwd: config.stateDir,
           path: "statev2.sqlite",
           disposition: "attachment",
-        },
+        }),
       ] as const) {
         const error = yield* issueAssetUrl({ resource }).pipe(Effect.flip);
         expect(error._tag).toBe("AssetWorkspaceAssetNotFoundError");
@@ -895,15 +1001,19 @@ describe("AssetAccess", () => {
       const icon = path.join(config.baseDir, "icon.png");
       yield* fs.symlink(stateFile, icon);
       yield* fs.writeFileString(path.join(config.baseDir, "page.html"), '<img src="icon.png">');
+
       const page = yield* issueAssetUrl({
-        resource: { _tag: "draft-workspace-file", cwd: config.baseDir, path: "page.html" },
+        resource: DraftWorkspaceFileResource.make({ cwd: config.baseDir, path: "page.html" }),
       });
+
       const pageToken = page.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length).split("/")[0]!;
       expect(yield* resolveAsset(pageToken, "icon.png")).toBeNull();
+
       const faviconError = yield* issueAssetUrl({
-        resource: { _tag: "project-favicon", cwd: root },
+        resource: ProjectFaviconResource.make({ cwd: root }),
         projectFaviconPath: icon,
       }).pipe(Effect.flip);
+
       expect(faviconError._tag).toBe("AssetProjectFaviconNotFoundError");
     }).pipe(Effect.provide(layerTest)),
   );
@@ -922,9 +1032,14 @@ describe("AssetAccess", () => {
         yield* fs.writeFileString(replacementPath, "<svg>private</svg>");
         yield* fs.symlink(filePath, aliasPath);
         const canonicalFile = yield* fs.realPath(filePath);
+
         const result = yield* issueAssetUrl({
-          resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: aliasPath },
+          resource: MediaFileResource.make({
+            threadId: ThreadId.make("thread-1"),
+            path: aliasPath,
+          }),
         });
+
         const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
         const separator = suffix.indexOf("/");
         const token = suffix.slice(0, separator);
@@ -952,11 +1067,14 @@ describe("AssetAccess", () => {
         const secretPath = path.join(root, "secret.txt");
         yield* fs.writeFileString(filePath, "0123456789");
         yield* fs.writeFileString(secretPath, "private information");
+
         const result = yield* issueAssetUrl({
-          resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: filePath },
+          resource: MediaFileResource.make({ threadId: ThreadId.make("thread-1"), path: filePath }),
         });
+
         const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
         const separator = suffix.indexOf("/");
+
         for (const [range, expected, status] of [
           [undefined, "0123456789", 200],
           ["bytes=2-5", "2345", 206],
@@ -965,6 +1083,7 @@ describe("AssetAccess", () => {
             suffix.slice(0, separator),
             suffix.slice(separator + 1),
           );
+
           if (asset?.kind !== "file") throw new Error("Expected a resolved media file");
 
           yield* fs.rename(filePath, savedPath);
@@ -991,22 +1110,28 @@ describe("AssetAccess", () => {
         yield* fs.writeFileString(filePath, "video");
         yield* fs.writeFileString(secretPath, "secret");
         const canonicalPath = yield* fs.realPath(filePath);
+
         const result = yield* issueAssetUrl({
-          resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: filePath },
+          resource: MediaFileResource.make({ threadId: ThreadId.make("thread-1"), path: filePath }),
         });
+
         const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
         const separator = suffix.indexOf("/");
+
         const swappingFileSystem = FileSystem.FileSystem.of({
           ...fs,
           stat: Effect.fn(function* (requestedPath) {
             const info = yield* fs.stat(requestedPath);
+
             if (requestedPath === canonicalPath) {
               yield* fs.remove(filePath);
               yield* fs.symlink(secretPath, filePath);
             }
+
             return info;
           }),
         });
+
         expect(
           yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1)).pipe(
             Effect.provideService(FileSystem.FileSystem, swappingFileSystem),
@@ -1030,39 +1155,50 @@ describe("AssetAccess", () => {
         yield* fs.writeFileString(filePath, "public video");
         yield* fs.writeFileString(path.join(privateDirectory, "recording.mp4"), "private video");
         const canonicalPath = yield* fs.realPath(filePath);
+
         const result = yield* issueAssetUrl({
-          resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: filePath },
+          resource: MediaFileResource.make({ threadId: ThreadId.make("thread-1"), path: filePath }),
         });
+
         const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
         const separator = suffix.indexOf("/");
+
         const native = yield* Effect.promise(() =>
           vi.importActual<typeof NodeFSP>("node:fs/promises"),
         );
+
         const savedDirectory = path.join(root, "saved");
+
         const realpathSpy = vi.mocked(NodeFSP.realpath).mockImplementationOnce(async () => {
           await native.unlink(publicDirectory);
           await native.rename(savedDirectory, publicDirectory);
           const canonical = await native.realpath(canonicalPath);
           await native.rename(publicDirectory, savedDirectory);
           await native.symlink(privateDirectory, publicDirectory, "junction");
+
           return canonical;
         });
+
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => realpathSpy.mockReset().mockImplementation(native.realpath)),
         );
+
         const swappingFileSystem = FileSystem.FileSystem.of({
           ...fs,
           realPath: Effect.fn(function* (requestedPath) {
             const canonical = yield* fs.realPath(requestedPath);
+
             if (requestedPath === canonicalPath) {
               yield* fs.rename(publicDirectory, savedDirectory);
               yield* Effect.promise(() =>
                 NodeFSP.symlink(privateDirectory, publicDirectory, "junction"),
               );
             }
+
             return canonical;
           }),
         });
+
         expect(
           yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1)).pipe(
             Effect.provideService(FileSystem.FileSystem, swappingFileSystem),
@@ -1079,6 +1215,7 @@ describe("AssetAccess", () => {
       const filePath = path.join(root, "recording.mp4");
       yield* fs.writeFileString(filePath, "original");
       yield* Effect.promise(() => NodeFSP.utimes(filePath, 1_000, 1_000));
+
       const input = {
         resource: {
           _tag: "media-file" as const,
@@ -1086,6 +1223,7 @@ describe("AssetAccess", () => {
           path: filePath,
         },
       };
+
       const original = yield* issueAssetUrl(input);
       expect(original.fileRevision).toEqual(expect.any(String));
 
@@ -1115,6 +1253,7 @@ describe("AssetAccess", () => {
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-replacement-" });
       const filePath = path.join(root, "recording.mp4");
       yield* fs.writeFileString(filePath, "original");
+
       const input = {
         resource: {
           _tag: "media-file" as const,
@@ -1122,6 +1261,7 @@ describe("AssetAccess", () => {
           path: filePath,
         },
       };
+
       const original = yield* issueAssetUrl(input);
       const suffix = original.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
       const separator = suffix.indexOf("/");
@@ -1129,6 +1269,7 @@ describe("AssetAccess", () => {
       const name = suffix.slice(separator + 1);
       yield* fs.writeFileString(filePath, "in-place edit");
       const edited = yield* resolveAsset(token, name);
+
       if (edited?.kind !== "file") throw new Error("Expected the edited media file");
       const editedResponse = HttpServerResponse.toWeb(yield* assetFileResponse(edited));
       expect(yield* Effect.promise(() => editedResponse.text())).toBe("in-place edit");
@@ -1141,10 +1282,12 @@ describe("AssetAccess", () => {
       const renewed = yield* issueAssetUrl(input);
       const renewedSuffix = renewed.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
       const renewedSeparator = renewedSuffix.indexOf("/");
+
       const renewedAsset = yield* resolveAsset(
         renewedSuffix.slice(0, renewedSeparator),
         renewedSuffix.slice(renewedSeparator + 1),
       );
+
       if (renewedAsset?.kind !== "file") throw new Error("Expected the replacement media file");
       const renewedResponse = HttpServerResponse.toWeb(yield* assetFileResponse(renewedAsset));
       expect(yield* Effect.promise(() => renewedResponse.text())).toBe("replacement");
@@ -1165,17 +1308,20 @@ describe("AssetAccess", () => {
       const root = yield* fs.makeTempDirectoryScoped();
       const page = path.join(root, "report.html");
       yield* fs.writeFileString(page, "<!doctype html>");
+
       for (const name of ["report.css", ".internal.css", "notes.txt"]) {
         yield* fs.writeFileString(path.join(root, name), "fixture");
       }
+
       yield* fs.symlink(path.join(root, "report.css"), path.join(root, "theme.css"));
       yield* fs.symlink(path.join(root, ".internal.css"), path.join(root, "internal.css"));
       yield* fs.symlink(path.join(root, "notes.txt"), path.join(root, "notes.css"));
 
       const result = yield* issueAssetUrl({
-        resource: { _tag: "workspace-file", threadId: ThreadId.make("thread-1"), path: page },
+        resource: WorkspaceFileResource.make({ threadId: ThreadId.make("thread-1"), path: page }),
         workspaceRoot: root,
       });
+
       const suffix = result.relativeUrl.slice(ASSET_ROUTE_PREFIX.length + 1);
       const token = suffix.slice(0, suffix.indexOf("/"));
       expect(yield* resolveAsset(token, "theme.css")).toMatchObject({
@@ -1198,6 +1344,7 @@ describe("AssetAccess", () => {
         yield* fs.makeDirectory(path.join(root, ".secret"));
         const page = path.join(reportsDirectory, "report.html");
         yield* fs.writeFileString(page, "<!doctype html>");
+
         const dependencies = [
           { name: "linked.css", target: path.join(root, ".secret", "key.css"), allowed: false },
           {
@@ -1208,18 +1355,23 @@ describe("AssetAccess", () => {
           { name: "shared.css", target: path.join(root, "shared.css"), allowed: false },
           { name: "local.css", target: path.join(reportsDirectory, "real.css"), allowed: true },
         ];
+
         for (const { name, target } of dependencies) {
           yield* fs.writeFileString(target, "fixture");
           yield* fs.symlink(target, path.join(reportsDirectory, name));
         }
+
         const result = yield* issueAssetUrl({
-          resource: { _tag: "workspace-file", threadId: ThreadId.make("thread-1"), path: page },
+          resource: WorkspaceFileResource.make({ threadId: ThreadId.make("thread-1"), path: page }),
           workspaceRoot: root,
         });
+
         const suffix = result.relativeUrl.slice(ASSET_ROUTE_PREFIX.length + 1);
         const token = suffix.slice(0, suffix.indexOf("/"));
+
         for (const { name, target, allowed } of dependencies) {
           const resolved = yield* resolveAsset(token, name);
+
           if (allowed) {
             expect(resolved).toEqual({
               kind: "file",
@@ -1241,9 +1393,11 @@ describe("AssetAccess", () => {
         const path = yield* Path.Path;
         const root = yield* fs.makeTempDirectoryScoped();
         const site = path.join(root, "site");
+
         for (const directory of ["site/img", "src", "templates"]) {
           yield* fs.makeDirectory(path.join(root, directory), { recursive: true });
         }
+
         for (const name of [
           "site/page.html",
           "site/app.js",
@@ -1253,6 +1407,7 @@ describe("AssetAccess", () => {
         ]) {
           yield* fs.writeFileString(path.join(root, name), "fixture");
         }
+
         yield* fs.symlink(path.join(root, "src", "main.js"), path.join(site, "main.js"));
         yield* fs.symlink(path.join(root, "src"), path.join(site, "vendor"));
         yield* fs.symlink(path.join(site, "app.js"), path.join(site, "alias.js"));
@@ -1263,20 +1418,24 @@ describe("AssetAccess", () => {
 
         const tokenFor = Effect.fn(function* (entry: string) {
           const result = yield* issueAssetUrl({
-            resource: {
-              _tag: "workspace-file",
+            resource: WorkspaceFileResource.make({
               threadId: ThreadId.make("thread-1"),
               path: path.join(site, entry),
-            },
+            }),
             workspaceRoot: root,
           });
+
           const suffix = result.relativeUrl.slice(ASSET_ROUTE_PREFIX.length + 1);
+
           return suffix.slice(0, suffix.indexOf("/"));
         });
+
         const token = yield* tokenFor("page.html");
+
         for (const name of ["page.html", "app.js", "alias.js", "img/logo.png"]) {
           expect(yield* resolveAsset(token, name), name).toMatchObject({ kind: "file" });
         }
+
         for (const name of ["main.js", "vendor/main.js", "linked.html"]) {
           expect(yield* resolveAsset(token, name), name).toBeNull();
         }
@@ -1295,9 +1454,11 @@ describe("AssetAccess", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const root = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-asset-workspace-",
       });
+
       const htmlPath = path.join(root, "report.html");
       const cssPath = path.join(root, "report.css");
       yield* fileSystem.writeFileString(htmlPath, '<link rel="stylesheet" href="report.css">');
@@ -1307,13 +1468,13 @@ describe("AssetAccess", () => {
       const canonicalCssPath = yield* fileSystem.realPath(cssPath);
 
       const result = yield* issueAssetUrl({
-        resource: {
-          _tag: "workspace-file",
+        resource: WorkspaceFileResource.make({
           threadId: ThreadId.make("thread-1"),
           path: htmlPath,
-        },
+        }),
         workspaceRoot: root,
       });
+
       const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
       const separatorIndex = suffix.indexOf("/");
       const token = suffix.slice(0, separatorIndex);
@@ -1329,6 +1490,7 @@ describe("AssetAccess", () => {
         renderIntent: "file-preview",
       });
       yield* fileSystem.makeDirectory(path.join(root, "clips"));
+
       for (const mediaName of ["clips/clip.mp4", "clips/clip.webm", "clips/clip.mp3"]) {
         const mediaPath = path.join(root, mediaName);
         yield* fileSystem.writeFileString(mediaPath, "media bytes");
@@ -1337,11 +1499,13 @@ describe("AssetAccess", () => {
           path: yield* fileSystem.realPath(mediaPath),
         });
       }
+
       for (const extension of ["otf", "ttf", "woff", "woff2"]) {
         const fontName = `preview.${extension}`;
         const fontPath = path.join(root, fontName);
         yield* fileSystem.writeFileString(fontPath, "font bytes");
         const canonicalFontPath = yield* fileSystem.realPath(fontPath);
+
         for (const resource of [
           { _tag: "workspace-file" as const, threadId: ThreadId.make("thread-1"), path: htmlPath },
           { _tag: "draft-workspace-file" as const, cwd: root, path: "report.html" },
@@ -1355,6 +1519,7 @@ describe("AssetAccess", () => {
           });
         }
       }
+
       expect(yield* resolveAsset(token, "../secret.txt")).toBeNull();
       expect(yield* resolveAsset(token, ".env")).toBeNull();
       expect(yield* resolveAsset(`${token}tampered`, "report.html")).toBeNull();
@@ -1366,14 +1531,15 @@ describe("AssetAccess", () => {
       yield* fileSystem.writeFileString(dotHtmlPath, "<h1>Quarterly report</h1>");
       yield* fileSystem.writeFileString(dotCssPath, "body { color: red; }");
       yield* fileSystem.writeFileString(path.join(reportsDirectory, ".cache", "hidden.css"), "");
+
       const dotUrl = yield* issueAssetUrl({
-        resource: {
-          _tag: "workspace-file",
+        resource: WorkspaceFileResource.make({
           threadId: ThreadId.make("thread-1"),
           path: dotHtmlPath,
-        },
+        }),
         workspaceRoot: root,
       });
+
       const dotSuffix = dotUrl.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
       const dotToken = dotSuffix.slice(0, dotSuffix.indexOf("/"));
       expect(yield* resolveAsset(dotToken, "report.html")).toEqual({
@@ -1387,6 +1553,7 @@ describe("AssetAccess", () => {
         renderIntent: "file-preview",
       });
       expect(yield* resolveAsset(dotToken, ".cache/hidden.css")).toBeNull();
+
       for (const extension of [
         "odt",
         "ods",
@@ -1415,6 +1582,7 @@ describe("AssetAccess", () => {
       ]) {
         const siblingName = `private.${extension}`;
         yield* fileSystem.writeFileString(path.join(root, siblingName), "private sibling");
+
         for (const resource of [
           { _tag: "workspace-file" as const, threadId: ThreadId.make("thread-1"), path: htmlPath },
           { _tag: "draft-workspace-file" as const, cwd: root, path: "report.html" },
@@ -1436,6 +1604,7 @@ describe("AssetAccess", () => {
       yield* fileSystem.makeDirectory(pages);
       // Coarse kernel clocks can stamp two quick same-size writes alike, so each edit gets its own mtime.
       let editedAt = 1_000;
+
       const write = (name: string, text: string) =>
         fileSystem
           .writeFileString(path.join(pages, name), text)
@@ -1444,25 +1613,29 @@ describe("AssetAccess", () => {
               Effect.promise(() => NodeFSP.utimes(path.join(pages, name), ++editedAt, editedAt)),
             ),
           );
+
       yield* write("a.html", '<link rel="stylesheet" href="a.css"><script src="late.js"></script>');
       yield* write("a.css", "body { color: red; }");
       yield* write("b.html", "<h1>b</h1>");
+
       const mint = (name: string) =>
         issueAssetUrl({
-          resource: {
-            _tag: "workspace-file",
+          resource: WorkspaceFileResource.make({
             threadId: ThreadId.make("thread-1"),
             path: path.join(pages, name),
-          },
+          }),
           workspaceRoot: root,
         });
+
       const load = Effect.fn(function* (name: string, requests: ReadonlyArray<string>) {
         const { relativeUrl } = yield* mint(name);
         const suffix = relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+
         for (const request of requests) {
           yield* resolveAsset(suffix.slice(0, suffix.indexOf("/")), request);
         }
       });
+
       const revisions = Effect.fn(function* () {
         return [(yield* mint("a.html")).fileRevision, (yield* mint("b.html")).fileRevision];
       });
@@ -1503,10 +1676,12 @@ describe("AssetAccess", () => {
 
       // Overlapping mints after one edit agree, so the edit reloads the page once.
       yield* write("late.js", "document.title = 'later';");
+
       const overlapping = yield* Effect.all(
         Array.from({ length: 8 }, () => mint("a.html")),
         { concurrency: "unbounded" },
       );
+
       expect(new Set(overlapping.map((minted) => minted.fileRevision)).size).toBe(1);
       expect(overlapping[0]?.fileRevision).not.toBe(afterRemove[0]);
 
@@ -1527,31 +1702,33 @@ describe("AssetAccess", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const root = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-asset-root-",
       });
+
       const outside = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-asset-outside-",
       });
+
       const htmlPath = path.join(outside, "report.html");
       yield* fileSystem.writeFileString(htmlPath, "<p>outside</p>");
 
       const error = yield* issueAssetUrl({
-        resource: {
-          _tag: "workspace-file",
+        resource: WorkspaceFileResource.make({
           threadId: ThreadId.make("thread-1"),
           path: htmlPath,
-        },
+        }),
         workspaceRoot: root,
       }).pipe(Effect.flip);
+
       expect(error.message).toBe("Workspace file path must be relative to the project root.");
+      expect(error._tag).toBe("AssetWorkspacePathValidationError");
       expect(error).toMatchObject({
-        _tag: "AssetWorkspacePathValidationError",
-        resource: {
-          _tag: "workspace-file",
-          threadId: "thread-1",
+        resource: WorkspaceFileResource.make({
+          threadId: ThreadId.make("thread-1"),
           path: htmlPath,
-        },
+        }),
       });
       expect(error.cause).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
     }).pipe(Effect.provide(layerTest)),
@@ -1561,15 +1738,18 @@ describe("AssetAccess", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const root = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-asset-image-workspace-",
       });
+
       const assetsDirectory = path.join(root, "assets");
       yield* fileSystem.makeDirectory(assetsDirectory, { recursive: true });
       yield* fileSystem.writeFileString(
         path.join(assetsDirectory, "private.docx"),
         "private document",
       );
+
       for (const extension of [
         "pdf",
         "odt",
@@ -1608,6 +1788,7 @@ describe("AssetAccess", () => {
           "private sibling",
         );
         const canonicalPath = yield* fileSystem.realPath(filePath);
+
         for (const resource of [
           {
             _tag: "workspace-file" as const,
@@ -1660,18 +1841,20 @@ describe("AssetAccess", () => {
         const filePath = path.join(directory, name);
         yield* fileSystem.writeFileString(filePath, "preview fixture");
         const canonicalFile = yield* fileSystem.realPath(filePath);
+
         const result = yield* issueAssetUrl({
-          resource: {
-            _tag: "workspace-file",
+          resource: WorkspaceFileResource.make({
             threadId: ThreadId.make("thread-1"),
             path: filePath,
-          },
+          }),
           workspaceRoot: root,
         });
+
         const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
         const token = suffix.slice(0, suffix.indexOf("/"));
 
         expect(yield* resolveAsset(token, name)).toEqual({ kind: "file", path: canonicalFile });
+
         if (name.endsWith(".png")) {
           expect(yield* resolveAsset(token, "other.png")).toBeNull();
         }
@@ -1679,14 +1862,15 @@ describe("AssetAccess", () => {
 
       const disguisedPath = path.join(root, "image.png#notes.txt");
       yield* fileSystem.writeFileString(disguisedPath, "not an image");
+
       const error = yield* issueAssetUrl({
-        resource: {
-          _tag: "workspace-file",
+        resource: WorkspaceFileResource.make({
           threadId: ThreadId.make("thread-1"),
           path: disguisedPath,
-        },
+        }),
         workspaceRoot: root,
       }).pipe(Effect.flip);
+
       expect(error).toBeInstanceOf(AssetPreviewTypeValidationError);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -1697,27 +1881,31 @@ describe("AssetAccess", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+
       for (const extension of ["html", "pdf"]) {
         const attachmentId = `thread-1-00000000-0000-4000-8000-000000000031-${extension}`;
         yield* fs.writeFileString(
           path.join(config.attachmentsDir, `${attachmentId}.${extension}`),
           "capture",
         );
+
         for (const disposition of ["inline", "attachment"] as const) {
           const result = yield* issueAssetUrl({
-            resource: {
-              _tag: "attachment",
+            resource: AttachmentResource.make({
               attachmentId,
               disposition,
               renderIntent: "mcp-app",
-            },
+            }),
           });
+
           const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
           const separator = suffix.indexOf("/");
+
           const asset = yield* resolveAsset(
             suffix.slice(0, separator),
             suffix.slice(separator + 1),
           );
+
           if (asset?.kind !== "file") throw new Error("Expected attachment file");
           expect("renderIntent" in asset ? asset.renderIntent : undefined).toBe(
             extension === "html" && disposition === "inline" ? "mcp-app" : undefined,
@@ -1749,13 +1937,14 @@ describe("AssetAccess", () => {
         yield* fs.writeFile(path.join(realAttachmentsDir, `${attachmentId}.png`), screenshotPng);
 
         const result = yield* issueAssetUrl({
-          resource: { _tag: "attachment", attachmentId },
+          resource: AttachmentResource.make({ attachmentId }),
         }).pipe(
           Effect.provideService(ServerConfig.ServerConfig, {
             ...config,
             attachmentsDir: linkedAttachmentsDir,
           }),
         );
+
         expect(result.imageDimensions).toEqual({ width: 390, height: 844 });
       }).pipe(Effect.provide(layerTest)),
   );
@@ -1766,6 +1955,7 @@ describe("AssetAccess", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       yield* fileSystem.makeDirectory(config.attachmentsDir, { recursive: true });
+
       for (const [extension, mimeType] of [
         ["pdf", "application/pdf"],
         ["svg", "image/svg+xml"],
@@ -1789,14 +1979,14 @@ describe("AssetAccess", () => {
         yield* fileSystem.writeFile(attachmentPath, new Uint8Array([1, 2, 3]));
 
         const result = yield* issueAssetUrl({
-          resource: {
-            _tag: "attachment",
+          resource: AttachmentResource.make({
             attachmentId,
             fileName: `report.${extension}`,
             mimeType: "text/html",
             disposition: "inline",
-          },
+          }),
         });
+
         const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
         const separatorIndex = suffix.indexOf("/");
 
@@ -1823,14 +2013,14 @@ describe("AssetAccess", () => {
       yield* fileSystem.writeFile(attachmentPath, new Uint8Array([1, 2, 3]));
 
       const result = yield* issueAssetUrl({
-        resource: {
-          _tag: "attachment",
+        resource: AttachmentResource.make({
           attachmentId,
           fileName: "archive.7z",
           mimeType: "text/html",
           disposition: "inline",
-        },
+        }),
       });
+
       const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
       const separatorIndex = suffix.indexOf("/");
 
@@ -1851,8 +2041,9 @@ describe("AssetAccess", () => {
       yield* fileSystem.writeFile(attachmentPath, screenshotPng);
 
       const result = yield* issueAssetUrl({
-        resource: { _tag: "attachment", attachmentId, mimeType: "text/html" },
+        resource: AttachmentResource.make({ attachmentId, mimeType: "text/html" }),
       });
+
       const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
       const separatorIndex = suffix.indexOf("/");
 
@@ -1865,9 +2056,11 @@ describe("AssetAccess", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const root = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-asset-favicon-",
       });
+
       const faviconPath = path.join(root, "favicon.svg");
       const initialFavicon = "<svg>a</svg>";
       const updatedFavicon = "<svg>b</svg>";
@@ -1876,13 +2069,14 @@ describe("AssetAccess", () => {
       const canonicalFaviconPath = yield* fileSystem.realPath(faviconPath);
 
       const faviconResult = yield* issueAssetUrl({
-        resource: { _tag: "project-favicon", cwd: root },
+        resource: ProjectFaviconResource.make({ cwd: root }),
       });
+
       expect(faviconResult.sourcePath).toBe("favicon.svg");
       expect(faviconResult.relativeUrl).toMatch(/\/v[0-9a-f]{64}-favicon\.svg$/);
       expect(
         yield* issueAssetUrl({
-          resource: { _tag: "project-favicon", cwd: root },
+          resource: ProjectFaviconResource.make({ cwd: root }),
         }),
       ).toEqual(faviconResult);
       const faviconSuffix = faviconResult.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
@@ -1895,17 +2089,21 @@ describe("AssetAccess", () => {
       ).toEqual({ kind: "file", path: canonicalFaviconPath });
 
       yield* fileSystem.writeFileString(faviconPath, updatedFavicon);
+
       const updatedFaviconResult = yield* issueAssetUrl({
-        resource: { _tag: "project-favicon", cwd: root },
+        resource: ProjectFaviconResource.make({ cwd: root }),
       });
+
       expect(
         updatedFaviconResult.relativeUrl.slice(updatedFaviconResult.relativeUrl.lastIndexOf("/")),
       ).not.toBe(faviconResult.relativeUrl.slice(faviconResult.relativeUrl.lastIndexOf("/")));
 
       yield* fileSystem.remove(faviconPath);
+
       const fallbackResult = yield* issueAssetUrl({
-        resource: { _tag: "project-favicon", cwd: root },
+        resource: ProjectFaviconResource.make({ cwd: root }),
       });
+
       expect(fallbackResult.relativeUrl.endsWith(`/${PROJECT_FAVICON_FALLBACK_MARKER}`)).toBe(true);
       expect(fallbackResult.sourcePath).toBeUndefined();
       const fallbackSuffix = fallbackResult.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
@@ -1923,12 +2121,15 @@ describe("AssetAccess", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const root = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-asset-favicon-workspace-",
       });
+
       const pictures = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-asset-favicon-pictures-",
       });
+
       const externalPath = path.join(pictures, "custom.png");
       const siblingPath = path.join(pictures, "sibling.png");
       yield* fileSystem.writeFile(externalPath, new Uint8Array([1, 2, 3]));
@@ -1937,9 +2138,10 @@ describe("AssetAccess", () => {
       const canonicalSiblingPath = yield* fileSystem.realPath(siblingPath);
 
       const result = yield* issueAssetUrl({
-        resource: { _tag: "project-favicon", cwd: root },
+        resource: ProjectFaviconResource.make({ cwd: root }),
         projectFaviconPath: externalPath,
       });
+
       const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
       const separatorIndex = suffix.indexOf("/");
 
@@ -1948,10 +2150,12 @@ describe("AssetAccess", () => {
       expect(
         yield* resolveAsset(suffix.slice(0, separatorIndex), suffix.slice(separatorIndex + 1)),
       ).toEqual({ kind: "file", path: canonicalPath });
+
       const tamperedSuffixResult = yield* resolveAsset(
         suffix.slice(0, separatorIndex),
         "sibling.png",
       );
+
       expect(tamperedSuffixResult).toEqual({ kind: "file", path: canonicalPath });
       expect(tamperedSuffixResult).not.toEqual({ kind: "file", path: canonicalSiblingPath });
     }).pipe(Effect.provide(layerTest)),
@@ -1961,24 +2165,31 @@ describe("AssetAccess", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const root = yield* fs.realPath(
         yield* fs.makeTempDirectoryScoped({ prefix: "t3-asset-favicon-link-" }),
       );
+
       const pictures = yield* fs.realPath(
         yield* fs.makeTempDirectoryScoped({ prefix: "t3-asset-favicon-link-pictures-" }),
       );
+
       yield* fs.writeFileString(path.join(root, "page.xhtml"), "<html/>");
       yield* fs.writeFileString(path.join(root, "real.svg"), "<svg/>");
+
       const resolveIssued = (relativeUrl: string) => {
         const suffix = relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
         const separator = suffix.indexOf("/");
+
         return resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1));
       };
+
       for (const link of [path.join(root, "favicon.svg"), path.join(pictures, "custom.svg")]) {
-        const issue = issueAssetUrl({
-          resource: { _tag: "project-favicon", cwd: root },
-          ...(link.startsWith(pictures) ? { projectFaviconPath: link } : {}),
-        });
+        const issue = issueAssetUrl(
+          link.startsWith(pictures)
+            ? { resource: ProjectFaviconResource.make({ cwd: root }), projectFaviconPath: link }
+            : { resource: ProjectFaviconResource.make({ cwd: root }) },
+        );
 
         yield* fs.symlink(path.join(root, "page.xhtml"), link);
         expect((yield* issue.pipe(Effect.flip))._tag).toBe("AssetPreviewTypeValidationError");
@@ -2006,15 +2217,17 @@ describe("AssetAccess", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const root = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-asset-favicon-hint-",
       });
+
       yield* fileSystem.makeDirectory(path.join(root, "brand"));
       yield* fileSystem.writeFileString(path.join(root, "brand", "hint.svg"), "<svg>hint</svg>");
       yield* fileSystem.writeFileString(path.join(root, "brand", "saved.svg"), "<svg>saved</svg>");
 
       const result = yield* issueAssetUrl({
-        resource: { _tag: "project-favicon", cwd: root, path: "brand/hint.svg" },
+        resource: ProjectFaviconResource.make({ cwd: root, path: "brand/hint.svg" }),
         projectFaviconPath: "brand/saved.svg",
       });
 
@@ -2026,12 +2239,14 @@ describe("AssetAccess", () => {
   it.effect("preserves the change request repository through RPC decoding and signed media", () =>
     Effect.gen(function* () {
       const decodeAssetCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
+
       const resource = {
         _tag: SOURCE_CONTROL_MEDIA_ASSET,
         cwd: "/personal-fork",
         url: "https://github.com/user-attachments/assets/1a1842fb-6383-492f-873c-57aa0033fa6c",
         repository: "enterprise/private",
       };
+
       const input = yield* decodeAssetCreateUrlInput({ resource });
       const issued = yield* issueAssetUrl(input);
       const suffix = issued.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
@@ -2054,8 +2269,10 @@ describe("AssetAccess", () => {
       headers: Readonly<Record<string, string>>;
       repository?: string;
     }> = [];
+
     const url = "https://github.com/owner/repo/blob/main/docs/shot.png";
     const media = sourceControlDefinitions.mediaUrl(url)!;
+
     const layerDrivers = Layer.succeed(BuiltInDrivers.SourceControlDrivers, [
       {
         driver: { kind: media.definition.kind, definition: media.definition },
@@ -2064,6 +2281,7 @@ describe("AssetAccess", () => {
           fetchMedia: (request) =>
             Effect.sync(() => {
               fetched.push(request);
+
               return HttpClientResponse.fromWeb(
                 HttpClientRequest.get(request.url),
                 new Response("bytes", { status: 206, headers: { "content-length": "5" } }),
@@ -2072,6 +2290,7 @@ describe("AssetAccess", () => {
         }),
       },
     ]);
+
     // Clients that predate `repository` get the checkout's.
     const layerIdentities = Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
       resolve: () =>
@@ -2083,13 +2302,15 @@ describe("AssetAccess", () => {
           name: "repo",
         }),
     });
+
     return Effect.gen(function* () {
       const decodeAssetCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
 
       // Every client and server release spells the resource this way on the wire.
       const { resource } = yield* decodeAssetCreateUrlInput({
-        resource: { _tag: "github-media", cwd: "/repo", url },
+        resource: SourceControlMediaResource.make({ cwd: "/repo", url }),
       });
+
       const issued = yield* issueAssetUrl({ resource });
       const suffix = issued.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
       const separator = suffix.indexOf("/");
@@ -2100,12 +2321,14 @@ describe("AssetAccess", () => {
         cwd: "/repo",
         expiresAt: issued.expiresAt,
       });
+
       if (asset?.kind !== "source-control-media") return;
 
       const response = yield* sourceControlMediaResponse(asset, {
         range: "bytes=0-4",
         cookie: "session",
       });
+
       expect(fetched).toEqual([
         { url: media.fetchUrl, headers: { range: "bytes=0-4" }, repository: "owner/repo" },
       ]);
@@ -2131,6 +2354,7 @@ describe("AssetAccess", () => {
         const error = yield* issueAssetUrl({
           resource: { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd: "/repo", url },
         }).pipe(Effect.flip);
+
         expect(error._tag).toBe("AssetGitHubMediaUrlValidationError");
         const encoded = yield* encodeAssetAccessError(error);
         expect(encoded).not.toContain(url);

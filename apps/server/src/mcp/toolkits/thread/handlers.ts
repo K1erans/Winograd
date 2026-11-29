@@ -29,6 +29,7 @@ import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
+import { Predicate } from "effect";
 
 function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -37,22 +38,27 @@ function queueEntry(
 ) {
   const run = projection.runs.find((run) => run.id === runId && run.status === "queued");
   const message = projection.messages.find((message) => message.id === run?.userMessageId);
+
   if (run === undefined || message === undefined) return undefined;
   const characters = Array.from(message.text);
+
   return {
     queuedRunId: run.id,
     text: characters.slice(0, limit).join(""),
     truncated: characters.length > limit,
   };
 }
+
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   threadId: ThreadId | undefined,
   command: (common: { commandId: CommandId; threadId: ThreadId }) => OrchestrationV2Command,
 ) {
   const { threads, projection } = yield* readThread(threadId);
+
   const result = yield* threads
     .dispatch(command({ commandId: yield* newCommandId(), threadId: projection.thread.id }))
     .pipe(Effect.mapError(dispatchFailure));
+
   return { sequence: result.sequence };
 });
 
@@ -65,8 +71,10 @@ const topOfPinnedRunKey = Effect.fn("mcp.topOfPinnedRunKey")(function* (
   threads: Pick<ThreadManagement.ThreadManagementService["Service"], "listActiveShellIndex">,
 ) {
   const index = yield* threads.listActiveShellIndex().pipe(Effect.orElseSucceed(() => null));
+
   if (index === null) return undefined;
   const pinnedKeys = index.flatMap((entry) => (entry.pinnedAt == null ? [] : [entry.pinOrderKey]));
+
   return topOfPinnedRunOrderKey(pinnedKeys) ?? undefined;
 });
 
@@ -75,17 +83,21 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   requestId: RuntimeRequestId;
 }) {
   const context = yield* readThread(input.threadId, ["runtimeRequests", "turnItems"]);
+
   const request = context.projection.runtimeRequests.find(
     (request) => request.id === input.requestId && request.kind === "user_input",
   );
+
   const item = context.projection.turnItems.find(
     (item) => item.type === "user_input_request" && item.requestId === input.requestId,
   );
+
   if (request === undefined || item?.type !== "user_input_request")
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message: "The pending user-input request was not found.",
     });
+
   if (request.status !== "pending")
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
@@ -94,8 +106,10 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
           ? "The user-input request was already answered."
           : `The user-input request is no longer pending (${request.status}).`,
     });
+
   return { ...context, request, item };
 });
+
 /** A field the chosen action needs. `null` counts as given, as in `beforeRunId: null`. */
 const required = <A>(value: A | undefined, name: string) =>
   value === undefined
@@ -106,6 +120,7 @@ const required = <A>(value: A | undefined, name: string) =>
         }),
       )
     : Effect.succeed(value);
+
 const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
@@ -115,11 +130,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;
       const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
+
       if (!tasks.some((task) => task.id === input.taskId))
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: "The scheduled task was not found.",
         });
+
       const { task, threadId } = yield* scheduler
         .runNow({ id: input.taskId })
         .pipe(
@@ -128,20 +145,27 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
           ),
         );
+
       const scope = yield* McpInvocationContext.McpInvocationContext;
-      return {
-        taskId: task.id,
-        threadId,
-        ...(threadId === null
-          ? {}
-          : {
-              link: McpInvocationContext.threadLinkFor(scope, threadId),
-            }),
-        lastRunStatus: task.lastRunStatus,
-        lastRunError: task.lastRunError,
-        runCount: task.runCount,
-        nextRunAt: task.nextRunAt,
-      };
+
+      return threadId === null
+        ? {
+            taskId: task.id,
+            threadId,
+            lastRunStatus: task.lastRunStatus,
+            lastRunError: task.lastRunError,
+            runCount: task.runCount,
+            nextRunAt: task.nextRunAt,
+          }
+        : {
+            taskId: task.id,
+            threadId,
+            link: McpInvocationContext.threadLinkFor(scope, threadId),
+            lastRunStatus: task.lastRunStatus,
+            lastRunError: task.lastRunError,
+            runCount: task.runCount,
+            nextRunAt: task.nextRunAt,
+          };
     }),
   ),
   t3_thread_search: McpToolAccess.reads((input) =>
@@ -149,9 +173,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       const { caller } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
+
       const { matches } = yield* threadSearch
         .searchThreads({ ...input, projectId: input.projectId ?? caller?.projectId })
         .pipe(Effect.mapError(unavailable));
+
       return {
         currentThreadId: scope.thread?.threadId ?? null,
         matches: matches.map((match) => ({
@@ -166,6 +192,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const { projection } = yield* readThread(input.threadId, ["contextTransfers"]);
+
         return {
           transfers: projection.contextTransfers.map(
             ({ id, sourceThreadId, targetThreadId, status }) => ({
@@ -185,9 +212,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           const sourcePoint = input.sourcePoint ?? { type: "latest_stable" as const };
           const { threads, projection } = yield* readThread(input.threadId);
           const commandId = yield* newCommandId();
+
           if (input.action === "merge_back") {
             const targetThreadId = yield* required(input.targetThreadId, "targetThreadId");
             yield* readThread(targetThreadId);
+
             const result = yield* threads
               .dispatch({
                 type: "thread.merge_back",
@@ -199,21 +228,37 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                 creationSource: "mcp",
               })
               .pipe(Effect.mapError(dispatchFailure));
+
             return { sequence: result.sequence, targetThreadId };
           }
+
           const targetThreadId = ThreadId.make(`${commandId}:fork`);
+
           const result = yield* threads
-            .dispatch({
-              type: "thread.fork",
-              commandId,
-              sourceThreadId: projection.thread.id,
-              targetThreadId,
-              sourcePoint,
-              ...(input.title === undefined ? {} : { title: input.title }),
-              createdBy: "agent",
-              creationSource: "mcp",
-            })
+            .dispatch(
+              input.title === undefined
+                ? {
+                    type: "thread.fork",
+                    commandId,
+                    sourceThreadId: projection.thread.id,
+                    targetThreadId,
+                    sourcePoint,
+                    createdBy: "agent",
+                    creationSource: "mcp",
+                  }
+                : {
+                    type: "thread.fork",
+                    commandId,
+                    sourceThreadId: projection.thread.id,
+                    targetThreadId,
+                    sourcePoint,
+                    title: input.title,
+                    createdBy: "agent",
+                    creationSource: "mcp",
+                  },
+            )
             .pipe(Effect.mapError(dispatchFailure));
+
           return { sequence: result.sequence, targetThreadId };
         }),
     ),
@@ -225,6 +270,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const {
           projection: { thread },
         } = yield* readThread(input.threadId);
+
         return {
           threadId: thread.id,
           modelSelection: thread.modelSelection,
@@ -236,10 +282,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     writesThread((input) =>
       Effect.gen(function* () {
         const modelSelection = yield* required(input.modelSelection, "modelSelection");
+
         const {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
+
         const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
         yield* refuseAgentModePick({
           callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
@@ -253,9 +301,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               : undefined,
         });
         const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
+
         const result = yield* threads
           .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
           .pipe(Effect.mapError(dispatchFailure));
+
         return { sequence: result.sequence };
       }),
     ),
@@ -266,14 +316,17 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         if (input.action === "list") {
           const { projection } = yield* readThread(input.threadId, ["runtimeRequests"]);
+
           return {
             requestIds: projection.runtimeRequests
               .filter((request) => request.kind === "user_input" && request.status === "pending")
               .map((request) => request.id),
           };
         }
+
         const requestId = yield* required(input.requestId, "requestId");
         const { item } = yield* readQuestion({ threadId: input.threadId, requestId });
+
         return { requestId, questions: item.questions };
       }),
     ),
@@ -281,10 +334,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const requestId = yield* required(input.requestId, "requestId");
         const answers = yield* required(input.answers, "answers");
+
         const { threads, projection } = yield* readQuestion({
           threadId: input.threadId,
           requestId,
         });
+
         const result = yield* threads
           .dispatch({
             type: "runtime-request.respond",
@@ -294,6 +349,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             answers,
           })
           .pipe(Effect.mapError(dispatchFailure));
+
         return { sequence: result.sequence };
       }),
     ),
@@ -301,7 +357,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   t3_submit_output: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const { scope, threads } = yield* readCaller();
+
       if (scope.thread === undefined) return yield* unavailable();
+
       return yield* threads
         .submitRunOutput({
           threadId: scope.thread.threadId,
@@ -310,7 +368,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         })
         .pipe(
           Effect.mapError((error) =>
-            error._tag === "ThreadManagementRunOutputRejectedError"
+            Predicate.isTagged(error, "ThreadManagementRunOutputRejectedError")
               ? new OrchestratorMcpFailure({
                   code: "invalid_request",
                   // The agent wrote the value, so it is told what in it did not fit.
@@ -328,26 +386,33 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const { threads, projection: queued } = yield* readThread(input.threadId, ["runs"], {
           runStatuses: ["queued"],
         });
+
         const messages = yield* threads
           .getMessagesById(
             queued.thread.id,
             queued.runs.map((run) => run.userMessageId),
           )
           .pipe(Effect.mapError(unavailable));
+
         const projection = { runs: queued.runs, messages: [...messages.values()] };
+
         if (input.action === "list") {
           const runs = queuedRunsInDeliveryOrder(projection);
           const cursor = input.cursor ?? 0;
           const end = cursor + (input.limit ?? 20);
+
           return {
             items: runs.slice(cursor, end).flatMap((run) => {
               const entry = queueEntry(projection, run.id, 1000);
+
               return entry === undefined ? [] : [entry];
             }),
             nextCursor: end < runs.length ? end : null,
           };
         }
+
         const queuedRunId = yield* required(input.queuedRunId, "queuedRunId");
+
         return (
           queueEntry(projection, queuedRunId, 16000) ??
           (yield* new OrchestratorMcpFailure({
@@ -360,10 +425,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     writesThread((input) =>
       Effect.gen(function* () {
         const runId = yield* required(input.queuedRunId, "queuedRunId");
+
         switch (input.action) {
           case "edit": {
             const text = yield* required(input.text, "text");
             const { threads, projection } = yield* readThread(input.threadId);
+
             // An agent must not turn a person's queued message into a provider sign-out.
             const command = yield* ThreadMessageIntake.withQueuedAttachmentsOnSignOutText({
               type: "queued-run.edit",
@@ -373,7 +440,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               text,
             }).pipe(
               Effect.mapError((error) =>
-                error._tag === "EnvironmentAuthorizationError"
+                Predicate.isTagged(error, "EnvironmentAuthorizationError")
                   ? new OrchestratorMcpFailure({
                       code: "invalid_request",
                       message: "A queued message cannot be edited into a provider sign-out.",
@@ -381,11 +448,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                   : dispatchFailure(error),
               ),
             );
+
             const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+
             return { sequence: result.sequence };
           }
+
           case "reorder": {
             const beforeRunId = yield* required(input.beforeRunId, "beforeRunId");
+
             return yield* dispatch(input.threadId, (common) => ({
               ...common,
               type: "queued-run.reorder",
@@ -393,8 +464,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               beforeRunId,
             }));
           }
+
           case "promote_to_steer": {
             const targetRunId = yield* required(input.targetRunId, "targetRunId");
+
             return yield* dispatch(input.threadId, (common) => ({
               ...common,
               type: "queued-message.promote-to-steer",
@@ -402,6 +475,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               targetRunId,
             }));
           }
+
           default:
             return yield* dispatch(input.threadId, (common) => ({
               ...common,
@@ -416,12 +490,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const { threads, projection, caller } = yield* readThread(input.threadId);
       const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+
       if (input.action === "settle") {
         return yield* threads
           .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
           .pipe(Effect.mapError(dispatchFailure));
       }
+
       let command: OrchestrationV2Command;
+
       switch (input.action) {
         case "snooze":
           if (input.snoozedUntil === undefined) {
@@ -430,6 +507,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               message: "snooze requires snoozedUntil.",
             });
           }
+
           command = { ...common, type: "thread.snooze", snoozedUntil: input.snoozedUntil };
           break;
         case "unsnooze":
@@ -444,13 +522,18 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           // thread that is already pinned, and a projection read before this
           // command can be stale if an unpin commits in between.
           const orderKey = yield* topOfPinnedRunKey(threads);
-          command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
+          command = orderKey
+            ? { ...common, type: "thread.pin", orderKey }
+            : { ...common, type: "thread.pin" };
           break;
         }
+
         default:
           command = { ...common, type: `thread.${input.action}` };
       }
+
       const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+
       return { sequence: result.sequence };
     }),
   ),

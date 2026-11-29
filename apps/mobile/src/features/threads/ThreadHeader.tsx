@@ -32,6 +32,7 @@ export function ThreadHeader(props: {
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
+
   const actions: AppBarAction[] = props.hasThreadCwd
     ? [
         {
@@ -44,6 +45,7 @@ export function ThreadHeader(props: {
         },
       ]
     : [];
+
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
 
   return (

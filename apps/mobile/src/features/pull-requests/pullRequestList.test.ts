@@ -39,7 +39,7 @@ function entry(number: number, patch: Partial<PullRequestListEntry> = {}): PullR
     provider: SourceControlProviderKind.make("github"),
     host: "github.com",
     repository: "org/repo",
-    projectId: "project" as PullRequestListEntry["projectId"],
+    projectId: ProjectId.make("project"),
     projectTitle: "Project",
     title: `Change ${number}`,
     url: `https://github.com/org/repo/pull/${number}`,
@@ -59,6 +59,7 @@ function entry(number: number, patch: Partial<PullRequestListEntry> = {}): PullR
     ...patch,
   };
 }
+
 function page(
   entries: readonly PullRequestListEntry[],
   nextCursors: PullRequestListResult["nextCursors"] = {},
@@ -112,6 +113,7 @@ describe("mobile PR list pagination", () => {
       null,
       page([entry(3)], { "github.com org/repo": "opaque-boundary" }),
     );
+
     expect(
       nextPullRequestListInput(first, {
         state: "open",
@@ -126,10 +128,12 @@ describe("mobile PR list pagination", () => {
       limit: 30,
       cursors: { "github.com org/repo": "opaque-boundary" },
     });
+
     const next = appendPullRequestListPage(first, page([entry(2), entry(1)]), {
       state: "open",
       cursors: first.nextCursors,
     });
+
     expect(next.entries.map((row) => row.number)).toEqual([3, 2, 1]);
     expect(nextPullRequestListInput(next, { state: "open" })).toBeNull();
   });
@@ -152,14 +156,17 @@ describe("mobile PR list pagination", () => {
   });
   it("refreshes the head without dropping older loaded pages or rewinding their cursor", () => {
     const first = pullRequestListHead(null, page([entry(3)], { repo: "first" }));
+
     const continued = appendPullRequestListPage(first, page([entry(2)], { repo: "second" }), {
       state: "open",
       cursors: first.nextCursors,
     });
+
     const updated = pullRequestListHead(
       continued,
       page([entry(4), entry(3, { title: "New title", observedAt: 2 })], { repo: "first-new" }),
     );
+
     expect(updated.entries.map((row) => row.number)).toEqual([4, 3, 2]);
     expect(updated.entries[1]?.title).toBe("New title");
     expect(updated.nextCursors).toEqual({ repo: "second" });
@@ -179,10 +186,12 @@ describe("all-environment PR list", () => {
   it("combines independent pages, collapses duplicate PRs, and keeps their source for navigation", () => {
     const first = pullRequestListHead(null, page([entry(3), entry(1)], { repo: "cups-next" }));
     const second = pullRequestListHead(null, page([entry(2), entry(1)], { repo: "mbp-next" }));
+
     const merged = mergeEnvironmentPullRequestPages([
       { environmentId: cups, pages: first },
       { environmentId: mbp, pages: second },
     ]);
+
     const rows = filterPullRequestList(
       merged.entries,
       DEFAULT_PR_LIST_CONTROLS,
@@ -190,6 +199,7 @@ describe("all-environment PR list", () => {
       "",
       merged.localSearchHosts,
     );
+
     expect(rows.map((row) => [row.number, row.environmentId])).toEqual([
       [3, cups],
       [2, mbp],
@@ -202,10 +212,12 @@ describe("all-environment PR list", () => {
     expect(nextPullRequestListInput(second, { state: "open" })?.cursors).toEqual({
       repo: "mbp-next",
     });
+
     const continued = appendPullRequestListPage(first, page([entry(4)]), {
       state: "open",
       cursors: first.nextCursors,
     });
+
     expect(nextPullRequestListInput(continued, { state: "open" })).toBeNull();
     expect(nextPullRequestListInput(second, { state: "open" })?.cursors).toEqual({
       repo: "mbp-next",
@@ -216,11 +228,14 @@ describe("all-environment PR list", () => {
       ...page([entry(1, { author: { login: "other", name: null, avatarUrl: null } })]),
       viewers: { "github.com": "other" },
     };
+
     const local = page([entry(1), entry(2)]);
+
     const merged = mergeEnvironmentPullRequestPages([
       { environmentId: cups, pages: pullRequestListHead(null, remote) },
       { environmentId: mbp, pages: pullRequestListHead(null, local) },
     ]);
+
     const byMe = filterPullRequestList(
       merged.entries,
       { ...DEFAULT_PR_LIST_CONTROLS, involvement: "authored" },
@@ -228,11 +243,13 @@ describe("all-environment PR list", () => {
       "",
       merged.localSearchHosts,
     );
+
     expect(byMe.map((row) => [row.number, row.environmentId])).toEqual([
       [2, mbp],
       [1, cups],
     ]);
     const localOnlySearch = new Set([`${cups} github.com`]);
+
     const searched = filterPullRequestList(
       merged.entries,
       DEFAULT_PR_LIST_CONTROLS,
@@ -240,6 +257,7 @@ describe("all-environment PR list", () => {
       "body match",
       localOnlySearch,
     );
+
     expect(searched.map((row) => [row.number, row.environmentId])).toEqual([
       [2, mbp],
       [1, mbp],
@@ -250,6 +268,7 @@ describe("all-environment PR list", () => {
       { environmentId: cups, pages: pullRequestListHead(null, page([entry(1)])) },
       { environmentId: mbp, pages: pullRequestListHead(null, page([entry(2)])) },
     ]);
+
     expect(
       filterPullRequestList(
         merged.entries,
@@ -298,11 +317,13 @@ describe("mobile PR scan and filters", () => {
       limit: PR_LIST_PAGE_SIZE,
       query: "fix",
     });
+
     const rows = [
       entry(1, { title: "Fix parser" }),
       entry(2, { title: "Fix drafts", isDraft: true }),
       entry(3),
     ];
+
     expect(
       filterPullRequestList(
         rows,
@@ -338,10 +359,12 @@ describe("mobile PR scan and filters", () => {
       { ...entry(1), environmentId: "laptop" },
       { ...entry(1), environmentId: "server" },
     ];
+
     const pick = (connected: ReadonlySet<string>) =>
       filterPullRequestList(rows, DEFAULT_PR_LIST_CONTROLS, {}, "", new Set(), connected).map(
         (row) => row.environmentId,
       );
+
     expect(pick(new Set(["server"]))).toEqual(["server"]);
     expect(pick(new Set(["laptop", "server"]))).toEqual(["laptop"]);
     expect(pick(new Set())).toEqual(["laptop"]);
@@ -359,6 +382,7 @@ describe("withoutScratchProjectScope", () => {
       { ...DEFAULT_PR_LIST_CONTROLS, projectId: "scratch", projectEnvironmentId: "env-a" },
       projects,
     );
+
     expect(controls.projectId).toBeUndefined();
     expect(controls.projectEnvironmentId).toBeUndefined();
   });
@@ -369,6 +393,7 @@ describe("withoutScratchProjectScope", () => {
       projectId: "repo",
       projectEnvironmentId: "env-a",
     };
+
     expect(withoutScratchProjectScope(repository, projects)).toBe(repository);
     const pending = { ...repository, projectId: "scratch" };
     expect(withoutScratchProjectScope(pending, [])).toBe(pending);
@@ -380,6 +405,7 @@ describe("withoutScratchProjectScope", () => {
       projectId: "scratch",
       projectEnvironmentId: "env-b",
     };
+
     expect(withoutScratchProjectScope(elsewhere, projects)).toBe(elsewhere);
   });
 });
@@ -409,6 +435,7 @@ describe("filter menu values ignore case", () => {
       }),
       entry(2, { labels: [label("bug"), label("docs")] }),
     ]);
+
     expect(facets.authors).toEqual(["Octocat"]);
     expect(facets.labels).toEqual(["Bug", "docs"]);
   });
@@ -433,12 +460,14 @@ describe("pullRequestFilterChoices", () => {
 
   it("leaves room for the host's answers when loaded matches alone would fill the list", () => {
     const loaded = Array.from({ length: 120 }, (_, index) => `label-${index}`);
+
     const rows = pullRequestFilterChoices({
       selected: [],
       suggestions: loaded,
       hosted: ["label-from-host"],
       query: "label",
     });
+
     expect(rows).toHaveLength(100);
     expect(rows[50]).toBe("label-from-host");
   });
@@ -447,6 +476,7 @@ describe("pullRequestFilterChoices", () => {
 describe("pullRequestProjectChoices", () => {
   const laptop = EnvironmentId.make("env-laptop");
   const desktop = EnvironmentId.make("env-desktop");
+
   const project = (id: string, environmentId: EnvironmentId) => ({
     id: ProjectId.make(id),
     environmentId,
@@ -454,7 +484,9 @@ describe("pullRequestProjectChoices", () => {
     workspaceRoot: `/work/${id}`,
     repositoryIdentity: { canonicalKey: "github.com/pingdotgg/t3code" },
   });
+
   const projects = [project("main", laptop), project("worktree", laptop), project("main", desktop)];
+
   const choices = (
     servesPullRequests: (environmentId: EnvironmentId) => boolean,
     scope: { projectId?: string; projectEnvironmentId?: string } = {},
@@ -493,13 +525,15 @@ describe("pullRequestProjectChoices", () => {
 
 describe("shown PR diff stats", () => {
   const cups = EnvironmentId.make("cups");
+
   const stat = (number: number, additions: number, deletions: number) => ({
-    projectId: "project" as PullRequestListEntry["projectId"],
+    projectId: ProjectId.make("project"),
     repository: "org/repo",
     number,
     additions,
     deletions,
   });
+
   const rows = [
     { ...entry(1), environmentId: cups },
     { ...entry(2, { additions: 4, deletions: 1 }), environmentId: cups },
@@ -520,6 +554,7 @@ describe("shown PR diff stats", () => {
       { environmentId: EnvironmentId.make("mbp"), stats: [stat(1, 7, 7)] },
       { environmentId: cups, stats: [stat(1, 3, 2), stat(2, 9, 9)] },
     ]);
+
     expect(filled.map(({ additions, deletions }) => [additions, deletions])).toEqual([
       [3, 2],
       [4, 1],
@@ -530,7 +565,7 @@ describe("shown PR diff stats", () => {
 
 describe("cached PR diff stats", () => {
   const stat = (number: number, additions: number) => ({
-    projectId: "project" as PullRequestListEntry["projectId"],
+    projectId: ProjectId.make("project"),
     repository: "org/repo",
     number,
     additions,
@@ -545,6 +580,7 @@ describe("cached PR diff stats", () => {
         number,
       })),
     };
+
     const listed = withListedPullRequests(EMPTY_PULL_REQUEST_STATS_CACHE, [entry(1), entry(2)]);
     expect(listed.refresh).toEqual([]);
     const answered = withAnsweredPullRequestStats(listed.cache, query, [stat(1, 5), stat(2, 7)]);
@@ -557,6 +593,7 @@ describe("cached PR diff stats", () => {
       entry(1, { updatedAt: "2026-10-20T00:00:00Z" }),
       entry(2),
     ]);
+
     expect([...pushed.cache.stats.values()]).toEqual([stat(2, 7)]);
     expect(pushed.refresh).toEqual([query]);
   });

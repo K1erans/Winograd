@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAssetUrlState } from "~/assets/assetUrls";
 
 import { AudioPreview } from "./AudioPreview";
+import { Predicate } from "effect";
 
 export function InlineAudioPreview(props: {
   readonly name: string;
@@ -17,24 +18,30 @@ export function InlineAudioPreview(props: {
   const container = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
   const asset = useAssetUrlState(
     visible ? (props.environmentId ?? null) : null,
     visible ? (props.resource ?? null) : null,
   );
-  const src = visible ? (asset._tag === "Success" ? asset.url : props.src) : undefined;
-  const failed = asset._tag === "Failure" || (src !== undefined && failedSrc === src);
+
+  const src = visible ? (Predicate.isTagged(asset, "Success") ? asset.url : props.src) : undefined;
+  const failed = Predicate.isTagged(asset, "Failure") || (src !== undefined && failedSrc === src);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- IntersectionObserver defers loading the audio until the element scrolls into view
   useEffect(() => {
     const element = container.current;
+
     if (!element) return;
+
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) {
         setVisible(true);
         observer.disconnect();
       }
     });
+
     observer.observe(element);
+
     return () => observer.disconnect();
   }, []);
 

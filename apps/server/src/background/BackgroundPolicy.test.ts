@@ -53,6 +53,7 @@ function layerFor(
     Effect.gen(function* () {
       const changes = yield* PubSub.sliding<HostPowerSnapshot>(1);
       let snapshot = hostPower;
+
       return HostPowerMonitor.HostPowerMonitor.of({
         snapshot: Effect.sync(() => snapshot),
         report: (next) =>
@@ -63,6 +64,7 @@ function layerFor(
       });
     }),
   );
+
   return BackgroundPolicy.layer.pipe(
     Layer.provide(Layer.merge(layerHost, ServerSettings.layerTest(settingsOverrides))),
   );
@@ -115,6 +117,7 @@ describe("BackgroundPolicy", () => {
       const policy = yield* BackgroundPolicy.BackgroundPolicy;
       const sessionId = AuthSessionId.make("session-1");
       const rpcClientId = RpcClientId.make(1);
+
       for (
         let index = 0;
         index <= BackgroundPolicy.MAX_CLIENT_ACTIVITY_LEASES_PER_RPC_CLIENT;
@@ -171,10 +174,13 @@ describe("BackgroundPolicy", () => {
       const nominal = yield* BackgroundPolicy.BackgroundPolicy.pipe(
         Effect.provide(layerFor({ ...nominalHostPower, stale: false })),
       );
+
       assert.equal(yield* nominal.shouldRunHostWork, true);
+
       const locked = yield* BackgroundPolicy.BackgroundPolicy.pipe(
         Effect.provide(layerFor({ ...nominalHostPower, locked: "true", stale: false })),
       );
+
       assert.equal(yield* locked.shouldRunHostWork, false);
     }),
   );

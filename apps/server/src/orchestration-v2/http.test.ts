@@ -5,6 +5,9 @@ import {
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
   EnvironmentId,
+  type EnvironmentInternalError,
+  type EnvironmentRequestInvalidError,
+  type EnvironmentResourceNotFoundError,
   EventId,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
@@ -49,13 +52,23 @@ import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 class TranscriptTestApi extends HttpApi.make("environment").add(
   EnvironmentHttpApi.groups.orchestration,
 ) {}
+
 const decodeTranscript = Schema.decodeUnknownEffect(
   Schema.toCodecJson(OrchestrationV2ThreadTranscript),
 );
 
+const REQUEST_INVALID_TAG: EnvironmentRequestInvalidError["_tag"] =
+  "EnvironmentRequestInvalidError";
+
+const RESOURCE_NOT_FOUND_TAG: EnvironmentResourceNotFoundError["_tag"] =
+  "EnvironmentResourceNotFoundError";
+
+const INTERNAL_ERROR_TAG: EnvironmentInternalError["_tag"] = "EnvironmentInternalError";
+
 const now = DateTime.makeUnsafe("2026-09-29T00:00:00.000Z");
 const environmentId = EnvironmentId.make("source-بيئة");
 const output = "Full tool output. ".repeat(4_000);
+
 const thread = Schema.decodeSync(OrchestrationV2AppThread)({
   id: "source-thread",
   projectId: "source-project",
@@ -79,6 +92,7 @@ const thread = Schema.decodeSync(OrchestrationV2AppThread)({
   lastVisitedAt: null,
   deletedAt: null,
 });
+
 const items = Schema.decodeUnknownSync(Schema.Array(OrchestrationV2TurnItem))(
   Array.from({ length: 200 }, (_, position) => ({
     id: `item-${position}`,
@@ -122,7 +136,7 @@ const rolledBackRun = Schema.decodeSync(OrchestrationV2Run)({
 // Serves the orchestration HTTP routes over real stores; `allowed` gates the read scope.
 const serveOrchestrationHttp = (
   allowed: () => boolean,
-  getThreadSnapshot?: ThreadManagementService.ThreadManagementServiceShape["getThreadSnapshot"],
+  getThreadSnapshot?: ThreadManagementService.ThreadManagementServiceApi["getThreadSnapshot"],
 ) =>
   Effect.gen(function* () {
     const runtime = ProviderReplayHarness.layerWithRegistry(
@@ -130,6 +144,7 @@ const serveOrchestrationHttp = (
       ProviderAdapterRegistry.layerFromAdapters([]),
       { runEffectWorker: false },
     );
+
     const services = yield* Layer.build(
       Layer.mergeAll(
         runtime,
@@ -142,6 +157,7 @@ const serveOrchestrationHttp = (
         ProjectStore.layer,
       ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
     );
+
     const eventSink = Context.get(services, EventSinkV2);
     yield* eventSink.write({
       events: [
@@ -154,6 +170,7 @@ const serveOrchestrationHttp = (
         },
       ],
     });
+
     const routes = HttpApiBuilder.layer(TranscriptTestApi).pipe(
       Layer.provide(OrchestrationHttp.layer),
       Layer.provide(
@@ -190,8 +207,10 @@ const serveOrchestrationHttp = (
       Layer.provide(Etag.layerWeak),
       Layer.provide(NodeServices.layer),
     );
+
     const { handler, dispose } = HttpRouter.toWebHandler(routes, { disableLogger: true });
     yield* Effect.addFinalizer(() => Effect.promise(dispose));
+
     return { services, eventSink, handler };
   });
 
@@ -199,6 +218,7 @@ it.effect("exports full history with size, scope, and missing-thread checks", ()
   Effect.gen(function* () {
     let allowed = true;
     const { services, eventSink, handler } = yield* serveOrchestrationHttp(() => allowed);
+
     const read = (threadId: ThreadId) =>
       Effect.promise(() =>
         handler(
@@ -246,14 +266,18 @@ it.effect("exports full history with size, scope, and missing-thread checks", ()
     const emptyOutputRows = transcript.items.map((row, position) =>
       position === 0 ? { ...row, item: { ...row.item, output: "" } } : row,
     );
+
     const header = threadTranscriptHeader(environmentId, transcript);
+
     const baseSize =
       Buffer.byteLength(header, "utf8") +
       emptyOutputRows.reduce(
         (size, row) => size + Buffer.byteLength(`${JSON.stringify(row)}\n`, "utf8"),
         0,
       );
+
     const boundaryOutput = "界" + "x".repeat(PROVIDER_SEND_TURN_MAX_FILE_BYTES - baseSize - 3);
+
     for (const [suffix, expectedStatus] of [
       ["", 200],
       ["x", 400],
@@ -274,22 +298,25 @@ it.effect("exports full history with size, scope, and missing-thread checks", ()
       });
       const response = yield* read(thread.id);
       expect(response.status).toBe(expectedStatus);
+
       if (expectedStatus === 200) continue;
       expect(yield* readTranscriptError).toBeInstanceOf(
         ThreadManagementService.ThreadTranscriptTooLargeError,
       );
       expect(yield* Effect.promise(() => response.json())).toMatchObject({
-        _tag: "EnvironmentRequestInvalidError",
+        _tag: REQUEST_INVALID_TAG,
         reason: "thread_transcript_too_large",
       });
     }
 
     const sql = Context.get(services, SqlClient.SqlClient);
     const commandItemId = items.find((item) => item.type === "command_execution")!.id;
+
     const setCommandPayload = (payload: Statement.Fragment) => sql`
       UPDATE orchestration_v2_projection_turn_items SET payload_json = ${payload}
       WHERE turn_item_id = ${commandItemId}
     `;
+
     const fill = (bytes: number) => sql`printf('%.*c', ${bytes}, 'x')`;
     // Stored bytes the export drops do not count, and neither does a row SQLite cannot parse:
     // only what the export keeps can reject it.
@@ -319,6 +346,7 @@ it.effect("exports full history with size, scope, and missing-thread checks", ()
       yield* readTranscriptError.pipe(
         Effect.provideService(Statement.CurrentTransformer, (statement) => {
           reads.push(statement.compile()[0]);
+
           return Effect.succeed(statement);
         }),
       ),
@@ -370,6 +398,7 @@ it.effect("streams the full snapshot with the endpoint's errors", () =>
         payload: item,
       })),
     });
+
     const read = (serve: typeof handler, threadId: ThreadId) =>
       Effect.promise(() =>
         serve(
@@ -378,6 +407,7 @@ it.effect("streams the full snapshot with the endpoint's errors", () =>
           }),
         ),
       );
+
     const snapshot = yield* Context.get(
       services,
       ThreadManagementService.ThreadManagementService,
@@ -393,22 +423,26 @@ it.effect("streams the full snapshot with the endpoint's errors", () =>
     const missing = yield* read(handler, ThreadId.make("missing"));
     expect(missing.status).toBe(404);
     expect(yield* Effect.promise(() => missing.json())).toMatchObject({
-      _tag: "EnvironmentResourceNotFoundError",
+      _tag: RESOURCE_NOT_FOUND_TAG,
       reason: "thread_not_found",
     });
+
     const failing = yield* serveOrchestrationHttp(
       () => true,
       (threadId) =>
         Effect.fail(new OrchestratorProjectionError({ threadId, cause: new Error("disk I/O") })),
     );
+
     const failed = yield* read(failing.handler, thread.id);
     expect(failed.status).toBe(500);
     expect(yield* Effect.promise(() => failed.json())).toMatchObject({
-      _tag: "EnvironmentInternalError",
+      _tag: INTERNAL_ERROR_TAG,
       reason: "orchestration_thread_snapshot_failed",
     });
     // A projection its schema rejects is an empty 500, as a failed response encoding is.
     const [first, ...rest] = snapshot.projection.turnItems;
+    const invalidStatus: string = "unknown";
+
     const unencodable = yield* serveOrchestrationHttp(
       () => true,
       () =>
@@ -417,12 +451,14 @@ it.effect("streams the full snapshot with the endpoint's errors", () =>
           projection: {
             ...snapshot.projection,
             turnItems: [
-              { ...first!, status: "unknown" } as unknown as OrchestrationV2TurnItem,
+              // SAFETY: the status is deliberately outside the schema so response encoding fails.
+              { ...first!, status: invalidStatus as OrchestrationV2TurnItem["status"] },
               ...rest,
             ],
           },
         }),
     );
+
     const rejected = yield* read(unencodable.handler, thread.id);
     expect(rejected.status).toBe(500);
     expect(yield* Effect.promise(() => rejected.text())).toBe("");
@@ -435,6 +471,7 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
     yield* eventSink.write({
       events: Array.from({ length: 26 }, (_, index) => {
         const id = ThreadId.make(`settled-${index}`);
+
         return {
           id: EventId.make(`create-${id}`),
           type: "thread.created" as const,
@@ -450,6 +487,7 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
         };
       }),
     });
+
     const shell = (query: string) =>
       Effect.promise(async () => {
         const response = await handler(
@@ -457,6 +495,8 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
             headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
           }),
         );
+
+        // SAFETY: the shell route encodes this response shape; the test reads only these fields.
         return (await response.json()) as {
           readonly snapshotSequence: number;
           readonly projectIdentities?: string;
@@ -478,6 +518,7 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
     expect(full.projectIdentities).toBeTypeOf("string");
     expect(yield* shell(`?resumeFrom=${full.snapshotSequence}`)).toEqual({ resumable: true });
     expect(yield* shell(`?resumeFrom=${full.snapshotSequence - 1}`)).toEqual({ resumable: true });
+
     for (const cursor of [full.snapshotSequence + 1, "x"]) {
       expect((yield* shell(`?omitOlderSettled=1&resumeFrom=${cursor}`)).threads).toHaveLength(26);
     }

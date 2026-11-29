@@ -33,6 +33,7 @@ export function shouldOpenMarkdownFileLinkInEditor(
 export function rewriteMarkdownFileUriHref(href: string | undefined): string | null {
   if (!href) return null;
   const target = parseFileUrlHref(normalizeMarkdownLinkDestination(href));
+
   return target ? `${target.path}${target.hash}` : null;
 }
 
@@ -55,10 +56,13 @@ function memoized(
   resolve: () => MarkdownFileLinkMeta | null,
 ): MarkdownFileLinkMeta | null {
   const cached = cache.get(key);
+
   if (cached !== undefined) return cached;
+
   if (cache.size >= MAX_MEMOIZED) cache.clear();
   const meta = resolve();
   cache.set(key, meta);
+
   return meta;
 }
 
@@ -78,6 +82,7 @@ function resolveInlineCodeFileLinkMetaUncached(
   baseDir: string | undefined,
 ): MarkdownFileLinkMeta | null {
   const candidate = inlineCodeFilePathCandidate(codeText);
+
   if (candidate === null) return null;
 
   return resolveMarkdownFileLinkMeta(
@@ -93,8 +98,11 @@ function inlineCodePathNamesFromWorkspaceRoot(
   baseDir: string | undefined,
 ): boolean {
   if (!cwd || !baseDir || !isRelativeFilePath(candidate)) return false;
+
   if (/^(?:~|\.{1,2})\//.test(candidate)) return false;
+
   if (!splitFilePathPosition(candidate).path.includes("/")) return false;
+
   return workspaceRelativeFilePath(baseDir, cwd) !== null;
 }
 
@@ -104,6 +112,7 @@ export function resolveMarkdownFileLinkMeta(
   baseDir: string | undefined = cwd,
 ): MarkdownFileLinkMeta | null {
   if (href === undefined) return null;
+
   return memoized(linkMetas, `${cwd ?? ""}\u0000${baseDir ?? ""}\u0000${href}`, () =>
     resolveMarkdownFileLinkMetaUncached(href, cwd, baseDir),
   );
@@ -115,12 +124,15 @@ function resolveMarkdownFileLinkMetaUncached(
   baseDir: string | undefined,
 ): MarkdownFileLinkMeta | null {
   const resolved = resolveMarkdownFileLink(href, cwd, baseDir);
+
   if (!resolved) return null;
+
   const {
     sourcePath,
     targetPath,
     position: { path, ...lines },
   } = resolved;
+
   return {
     filePath: path,
     targetPath,

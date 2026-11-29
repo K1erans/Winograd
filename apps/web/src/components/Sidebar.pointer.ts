@@ -27,6 +27,7 @@ export class SidebarPointerSensor {
   private readonly window: Window;
 
   constructor(private readonly props: Omit<SensorProps<Options>, "activeNode" | "context">) {
+    // SAFETY: this sensor is only bound to pointerdown, so its activator event is a PointerEvent.
     this.pointer = props.event as PointerEvent;
     this.document = getOwnerDocument(this.pointer.target);
     this.window = getWindow(this.pointer.target);
@@ -59,18 +60,22 @@ export class SidebarPointerSensor {
   private move = (event: PointerEvent) => {
     if (this.phase === "finished" || event.pointerId !== this.pointer.pointerId) return;
     const coordinates = { x: event.clientX, y: event.clientY };
+
     // Desktop may report buttons=0 before pointerup: a pending press is released like pointerup so its
     // click lands; an active drag drops context before cancelling sort.
     if ((event.buttons & 1) === 0) {
       if (this.phase === "pending") return this.finish(false);
       this.props.options.onDrop?.(coordinates);
+
       return this.cancel();
     }
+
     if (this.phase === "pending") {
       const offset = {
         x: event.clientX - this.pointer.clientX,
         y: event.clientY - this.pointer.clientY,
       };
+
       if (Math.hypot(offset.x, offset.y) <= this.props.options.distance) {
         this.props.onPending(
           this.props.active,
@@ -78,16 +83,20 @@ export class SidebarPointerSensor {
           this.coordinates(),
           offset,
         );
+
         return;
       }
+
       this.phase = "dragging";
       this.document.addEventListener("click", this.suppressClick, { capture: true });
       this.document.addEventListener("selectionchange", this.clearSelection);
       this.clearSelection();
       this.props.onStart(this.coordinates());
     }
+
     if (this.phase === "dragging") {
       if (event.cancelable) event.preventDefault();
+
       if (this.props.options.onMove?.(coordinates) === true) return;
       this.props.onMove(coordinates);
     }
@@ -95,9 +104,11 @@ export class SidebarPointerSensor {
 
   private end = (event: PointerEvent) => {
     if (event.pointerId !== this.pointer.pointerId) return;
+
     const dropped =
       this.phase === "dragging" &&
       this.props.options.onDrop?.({ x: event.clientX, y: event.clientY }) === true;
+
     this.finish(dropped);
   };
   private pointerCancel = (event: PointerEvent) => {
@@ -126,18 +137,21 @@ export class SidebarPointerSensor {
     this.document.removeEventListener("dragstart", this.preventDefault);
     this.document.removeEventListener("contextmenu", this.preventDefault);
     this.document.removeEventListener("selectionchange", this.clearSelection);
+
     // Suppress the eventual click after cancellation; a fresh pointerdown clears suppression after
     // out-of-document release.
     if (!aborted || cancelled) {
       this.document.addEventListener("click", this.suppressClick, { capture: true });
       this.document.addEventListener("pointerdown", this.clearClickSuppression, { capture: true });
     }
+
     try {
       // Release the preview before dnd-kit clears transforms; end/cancel events may be omitted before first
       // layout.
       this.props.options.onFinish(!aborted);
     } finally {
       if (aborted) this.props.onAbort(this.props.active);
+
       if (cancelled) this.props.onCancel();
       else this.props.onEnd();
     }

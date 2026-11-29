@@ -8,19 +8,25 @@ import { revisionedQuery } from "./revisionedQuery";
 describe("revisionedQuery in React", () => {
   it("refetches for a new revision without updating a component during render", async () => {
     let fetches = 0;
+
     const query = Atom.make(() => {
       fetches += 1;
+
       return fetches;
     }).pipe(Atom.keepAlive);
+
     const registry = AtomRegistry.make();
+
     function Reader({ revision }: { revision: string }) {
       return <span>fetch {useAtomValue(revisionedQuery(query, revision))}</span>;
     }
+
     const ui = (revision: string) => (
       <RegistryContext.Provider value={registry}>
         <Reader revision={revision} />
       </RegistryContext.Provider>
     );
+
     using consoleError = vi.spyOn(console, "error");
     // A bare atom reader: no links or navigation to route.
     await using screen = await render(ui("mutation-1"), { router: false });

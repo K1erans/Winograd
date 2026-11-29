@@ -24,6 +24,7 @@ export function mobileClientPlatformLabel(device: RelayClientDeviceRecord): stri
       : device.iosMajorVersion === null
         ? "iOS"
         : `iOS ${device.iosMajorVersion}`;
+
   return `${platform}${device.appVersion ? ` · Winograd ${device.appVersion}` : ""}`;
 }
 
@@ -39,6 +40,7 @@ export function mobileClientNotificationDetail(
   const enabledPreferences = NOTIFICATION_PREFERENCES.flatMap(([preference, label]) =>
     device.notifications[preference] ? [resolve(label)] : [],
   );
+
   return enabledPreferences.length > 0
     ? resolve(msg("Alerts enabled for {alerts}.", { alerts: enabledPreferences.join(", ") }))
     : resolve(msg("Push notifications are enabled, but no alert types are selected."));
@@ -49,6 +51,7 @@ export function mobileClientUpdatedAtLabel(
   resolve: MessageResolver = m,
 ): string {
   const date = new Date(updatedAt);
+
   return Number.isNaN(date.getTime())
     ? resolve(msg("Update time unavailable"))
     : resolve(msg("Updated {date}", { date: mobileClientUpdatedAtFormatter.format(date) }));

@@ -7,6 +7,7 @@ import * as Jws from "effect/jose/Jws";
 import * as Jwt from "effect/jose/Jwt";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import { Predicate } from "effect";
 
 export const RELAY_LINK_PROOF_TYP = "t3-env-link+jwt";
 export const RELAY_MINT_REQUEST_TYP = "t3-cloud-mint+jwt";
@@ -34,10 +35,12 @@ export class RelayJwtError extends Schema.TaggedError<RelayJwtError>()("RelayJwt
   static diagnosticCode(error: RelayJwtError): string {
     if (JoseError.isJoseError(error.cause)) {
       const reason = error.cause.reason;
-      return reason._tag === "ClaimValidationFailed"
+
+      return Predicate.isTagged(reason, "ClaimValidationFailed")
         ? `${reason._tag}.${reason.claim}.${reason.reason}`
         : reason._tag;
     }
+
     return Schema.isSchemaError(error.cause) ? "SchemaError" : "unknown";
   }
 }
@@ -55,6 +58,7 @@ export const decodeRelayJwt = Effect.fn("relayJwt.decode")(function* (
   const unverified = yield* Jwt.decodeUnverified(token).pipe(
     Effect.mapError((cause) => new RelayJwtError({ operation: "decode", cause })),
   );
+
   return unverified.claims;
 });
 
@@ -75,20 +79,22 @@ const requireEdDsa = <K extends Jwk.PrivateKey | Jwk.PublicKey>(key: K) =>
     ? Effect.succeed(key)
     : Effect.fail(new JoseError.JoseError({ reason: new JoseError.AlgorithmNotAllowed() }));
 
-export const signRelayJwt = Effect.fn("relayJwt.sign")(function* (input: {
+export const signRelayJwt = Effect.fn("relayJwt.sign")(function* <TPayload extends object>(input: {
   readonly privateKey: string | Jwk.PrivateKey;
   readonly typ: string;
-  readonly payload: Readonly<Record<string, unknown>>;
+  readonly payload: TPayload;
 }): Effect.fn.Return<string, RelayJwtError, Signature.Signature> {
   const privateKey = input.privateKey;
+
   const token = yield* (
-    typeof privateKey === "string" ? importRelayPrivateKey(privateKey) : requireEdDsa(privateKey)
+    Predicate.isString(privateKey) ? importRelayPrivateKey(privateKey) : requireEdDsa(privateKey)
   ).pipe(
     Effect.flatMap((key) =>
       Jws.sign(new TextEncoder().encode(JSON.stringify(input.payload)), key, { typ: input.typ }),
     ),
     Effect.mapError((cause) => new RelayJwtError({ operation: "sign", typ: input.typ, cause })),
   );
+
   return Redacted.value(token);
 });
 
@@ -105,8 +111,9 @@ export const verifyRelayJwt = Effect.fn("relayJwt.verify")(function* <A>(
   },
 ): Effect.fn.Return<A, RelayJwtError, Signature.Signature> {
   const publicKey = input.publicKey;
+
   const verified = yield* (
-    typeof publicKey === "string" ? importRelayPublicKey(publicKey) : requireEdDsa(publicKey)
+    Predicate.isString(publicKey) ? importRelayPublicKey(publicKey) : requireEdDsa(publicKey)
   ).pipe(
     Effect.flatMap((key) =>
       Jwt.verify(schema, input.token, key, {
@@ -128,5 +135,6 @@ export const verifyRelayJwt = Effect.fn("relayJwt.verify")(function* <A>(
         }),
     ),
   );
+
   return verified.claims;
 });

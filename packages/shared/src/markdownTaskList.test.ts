@@ -40,6 +40,7 @@ describe("markdownTaskMarkerOffset", () => {
     "- [ ] Wrapped",
     "  onto two lines",
   ].join("\n");
+
   const marker = (offset: number | null) =>
     offset === null ? null : markdown.slice(offset, offset + 3);
 
@@ -47,10 +48,12 @@ describe("markdownTaskMarkerOffset", () => {
     expect(marker(markdownTaskMarkerOffset(markdown, 0, "vp lint passes", true))).toBe("[ ]");
     expect(marker(markdownTaskMarkerOffset(markdown, 1, "Nested step", false))).toBe("[x]");
     expect(marker(markdownTaskMarkerOffset(markdown, 2, "Quoted link", false))).toBe("[X]");
+
     // Android cuts the text at a line break, a soft one too with hard line breaks; iOS doesn't.
     for (const text of ["Wrapped", "Wrapped onto two lines"]) {
       expect(markdownTaskMarkerOffset(markdown, 3, text, true)).toBe(markdown.lastIndexOf("[ ]"));
     }
+
     expect(markdownTaskMarkerOffset("- [ ]\n  Task", 0, "Task", true)).toBe(2);
   });
 
@@ -89,6 +92,7 @@ describe("markdownTaskMarkerOffset", () => {
     expect(markdownTaskMarkerOffset(markdown, 4, "", true)).toBeNull();
 
     const similar = "- [ ] Similar\n\n```text\nseparator\n```\n\n- [ ] Similar<br>different\n";
+
     for (const label of ["Similar [docs](https://github.com/pingdotgg/t3code)", "Similar $x$"]) {
       const attachment = similar.replace("Similar<br>different", label);
       expect(markdownTaskMarkerOffset(attachment, 1, "Similar \uFFFC", true)).toBeNull();

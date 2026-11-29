@@ -11,7 +11,9 @@ import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPalette";
+import { CommandPaletteUiAction } from "./CommandPalette.logic";
 
+// SAFETY: each cast only widens an empty initial value to the type the tests later assign.
 const entities = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
   threads: [] as ReadonlyArray<Thread>,
@@ -19,11 +21,13 @@ const entities = vi.hoisted(() => ({
   delegatedUnderParent: new Set<string>() as ReadonlySet<string>,
   handleNewThread: vi.fn(async () => undefined),
 }));
+
 vi.mock("../state/server", async (original) => {
   const actual = await original<typeof import("../state/server")>();
   const { Atom } = await import("effect/reactivity");
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
   const { THREAD_JUMP_KEYBINDING_COMMANDS } = await import("@t3tools/contracts");
+
   // The default jump bindings are desktop-only; these hold in the browser too.
   const jumpBindings = compileResolvedKeybindingsConfig(
     THREAD_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({
@@ -31,10 +35,13 @@ vi.mock("../state/server", async (original) => {
       command,
     })),
   );
+
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(jumpBindings) };
 });
+
 vi.mock("../hooks/useHandleNewThread", async (original) => {
   const actual = await original<typeof import("../hooks/useHandleNewThread")>();
+
   return {
     ...actual,
     useHandleNewThread: () => ({
@@ -44,6 +51,7 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
     }),
   };
 });
+
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
@@ -85,6 +93,7 @@ describe("CommandPalette open intents", () => {
       threads: [makeThreadFixture({ environmentId, id: threadId, title: "Drag this thread" })],
     });
     const onDrop = vi.fn();
+
     await using screen = await render(
       <CommandPalette>
         <div
@@ -98,11 +107,13 @@ describe("CommandPalette open intents", () => {
         </div>
       </CommandPalette>,
     );
+
     const pathname = screen.router?.state.location.pathname;
     openCommandPalette({ query: "Drag this thread" });
     const row = page.getByRole("option", { name: /Drag this thread/ });
     await expect.element(row).toBeVisible();
     const bounds = row.element().getBoundingClientRect();
+
     const pointer = (type: string, x: number, y: number) =>
       new PointerEvent(type, {
         bubbles: true,
@@ -114,6 +125,7 @@ describe("CommandPalette open intents", () => {
         clientX: x,
         clientY: y,
       });
+
     await act(() => {
       row.element().dispatchEvent(pointer("pointerdown", bounds.x + 20, bounds.y + 10));
       document.dispatchEvent(pointer("pointermove", bounds.x + 30, bounds.y + 20));
@@ -124,6 +136,7 @@ describe("CommandPalette open intents", () => {
       document.dispatchEvent(pointer("pointerup", 50, window.innerHeight - 30));
     });
     expect(onDrop).toHaveBeenCalledOnce();
+    // SAFETY: onDrop is registered as the listener for the thread-context drop CustomEvent.
     expect((onDrop.mock.calls[0]![0] as CustomEvent).detail).toEqual([
       { environmentId, threadId, title: "Drag this thread" },
     ]);
@@ -141,6 +154,7 @@ describe("CommandPalette open intents", () => {
 
   it("highlights the first project when New thread in... opens from the root list", async () => {
     const environmentId = EnvironmentId.make("local");
+
     const project = (id: string, title: string): Project => ({
       id: ProjectId.make(id),
       environmentId,
@@ -152,6 +166,7 @@ describe("CommandPalette open intents", () => {
       updatedAt: "2026-03-01T00:00:00.000Z",
       scripts: [],
     });
+
     setup({
       projects: [project("acme", "Acme"), project("beta", "Beta"), project("gamma", "Gamma")],
     });
@@ -260,16 +275,19 @@ describe("CommandPalette open intents", () => {
         remoteUrl: "https://github.com/example/acme.git",
       },
     };
+
     const archived = {
       ...makeProject("acme"),
       repositoryIdentity,
       archivedAt: "2026-03-02T00:00:00.000Z",
     };
+
     const open = {
       ...makeProject("acme"),
       environmentId: EnvironmentId.make("remote"),
       repositoryIdentity,
     };
+
     setup({
       projects: [archived, open],
       activeThread: makeThreadFixture({
@@ -336,6 +354,7 @@ describe("CommandPalette open intents", () => {
         cancelable: true,
         ...init,
       });
+
       await act(() => submenuInput.element().dispatchEvent(event));
       expect(event.defaultPrevented).toBe(false);
       await expect.element(submenuInput).toBeVisible();
@@ -354,11 +373,12 @@ describe("CommandPalette open intents", () => {
     await expect.element(palette).toHaveAttribute("data-palette-mode", "command");
 
     await act(() => {
-      dispatchCommandPalette({
-        _tag: "OpenChildSearch",
-        mode: "files",
-        context: { query: "", linkedThreadSearch: null },
-      });
+      dispatchCommandPalette(
+        CommandPaletteUiAction.OpenChildSearch({
+          mode: "files",
+          context: { query: "", linkedThreadSearch: null },
+        }),
+      );
     });
     await expect.element(palette).toHaveAttribute("data-palette-mode", "files");
 

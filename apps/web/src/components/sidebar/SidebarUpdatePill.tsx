@@ -5,6 +5,7 @@ import { TriangleAlertIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { Predicate } from "effect";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isElectron } from "../../env";
 import { m } from "../../i18n/messages";
@@ -49,11 +50,16 @@ import {
   saveUpdateEverythingResult,
   useUpdateEverythingRun,
 } from "./updateEverythingRun";
-import { type ReportLocalUpdateError, useUpdateEverything } from "./useUpdateEverything";
+import {
+  type ReportLocalUpdateError,
+  type UpdateEverythingLocalActions,
+  useUpdateEverything,
+} from "./useUpdateEverything";
 
 type SidebarUpdatePopoverChangeDetails = Parameters<
   NonNullable<ComponentProps<typeof Popover>["onOpenChange"]>
 >[1];
+
 type SidebarUpdatePopoverHandle = ReturnType<typeof PopoverCreateHandle>;
 
 function shouldUseSidebarUpdateReleaseNotesPopover(
@@ -94,6 +100,7 @@ function resolveSidebarUpdatePresentation({
   readonly showCheckIcon: boolean;
 }) {
   const showUpdateDetails = action !== "none" || showsEverything || run !== null || isDownloading;
+
   const iconStatus: DesktopUpdateStatusIconState = showCheckIcon
     ? "checking"
     : isDownloading
@@ -125,6 +132,7 @@ function SidebarUpdateArchitectureWarningContent() {
   const state = useDesktopUpdateState();
   const messages = useMessages();
   const visible = shouldShowArm64IntelBuildWarning(state);
+
   const description =
     state && visible ? getArm64IntelBuildWarningDescription(state, messages) : null;
 
@@ -154,19 +162,24 @@ export async function downloadLocalUpdate(
 ): Promise<boolean> {
   try {
     const result = await bridge.downloadUpdate();
+
     if (result.completed && notifyDownloaded) {
       showDesktopUpdateDownloadedToast(bridge, result.state);
     }
+
     const actionError = shouldToastDesktopUpdateActionResult(result)
       ? getDesktopUpdateActionError(result)
       : null;
+
     if (actionError) reportError(m(msg("Could not download update")), actionError);
+
     return result.completed;
   } catch (error) {
     reportError(
       m(msg("Could not start update download")),
       thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
     );
+
     return false;
   }
 }
@@ -178,21 +191,27 @@ export async function installLocalUpdate(
 ): Promise<boolean> {
   try {
     const result = await installDesktopUpdate(bridge, expectedVersion);
+
     if (!result.accepted) {
       showDesktopUpdateDownloadedToast(bridge, result.state);
+
       return false;
     }
+
     const actionError = shouldToastDesktopUpdateActionResult(result)
       ? getDesktopUpdateActionError(result)
       : null;
+
     if (!actionError) return true;
     reportError(m(msg("Could not install update")), actionError);
+
     return false;
   } catch (error) {
     reportError(
       m(msg("Could not install update")),
       thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
     );
+
     return false;
   }
 }
@@ -219,15 +238,19 @@ function SidebarUpdateControl() {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
 
   const updateStatus = state?.status;
+
   const [isCheckAnimationLatched, setIsCheckAnimationLatched] = useState(
     () => !prefersReducedMotion && updateStatus === "checking",
   );
+
   const [latchInputs, setLatchInputs] = useState({ prefersReducedMotion, updateStatus });
+
   if (
     latchInputs.prefersReducedMotion !== prefersReducedMotion ||
     latchInputs.updateStatus !== updateStatus
   ) {
     setLatchInputs({ prefersReducedMotion, updateStatus });
+
     if (prefersReducedMotion) {
       setIsCheckAnimationLatched(false);
     } else if (updateStatus === "checking") {
@@ -237,18 +260,22 @@ function SidebarUpdateControl() {
 
   const action = state ? resolveDesktopUpdateButtonAction(state) : "none";
   const isDownloading = state?.status === "downloading";
+
   const localUpdateVersion =
     state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
+
   const everything = useUpdateEverything(localUpdateVersion);
   const checkProviderUpdates = useCheckProviderUpdates();
   const runsEverything = everything.hasUpdates && !isDownloading;
   const run = useUpdateEverythingRun();
   const isRunningEverything = run !== null;
+
   const showCheckIcon = shouldShowDesktopUpdateCheckIcon({
     isAnimationLatched: isCheckAnimationLatched,
     isChecking: state?.status === "checking" || isCheckingProviders,
     prefersReducedMotion,
   });
+
   const { iconStatus, showUpdateDetails, showUpdateIconState } = resolveSidebarUpdatePresentation({
     action,
     showsEverything: runsEverything,
@@ -256,10 +283,12 @@ function SidebarUpdateControl() {
     isDownloading,
     showCheckIcon,
   });
+
   const idleTooltip =
     !showUpdateDetails && !showCheckIcon
       ? getDesktopUpdateIdleTooltip(state, updatesDenial, messages)
       : null;
+
   const tooltip = runsEverything
     ? everything.summary
     : showUpdateDetails
@@ -269,6 +298,7 @@ function SidebarUpdateControl() {
       : showCheckIcon
         ? gt("Checking for updates…")
         : (idleTooltip?.title ?? gt("Check for updates"));
+
   const disabled = showCheckIcon
     ? true
     : runsEverything
@@ -276,7 +306,9 @@ function SidebarUpdateControl() {
       : showUpdateDetails
         ? isDesktopUpdateButtonDisabled(state)
         : !canCheckForUpdate(state);
+
   const isInteractionDisabled = disabled || isActionPending || isRunningEverything;
+
   const showReleaseNotesPopover =
     !isRunningEverything && shouldUseSidebarUpdateReleaseNotesPopover(showUpdateDetails, state);
 
@@ -285,6 +317,7 @@ function SidebarUpdateControl() {
   // Release notes close when they stop applying, and open when they start
   // applying while the trigger already holds keyboard focus.
   const [releaseNotesShownBefore, setReleaseNotesShownBefore] = useState(showReleaseNotesPopover);
+
   if (releaseNotesShownBefore !== showReleaseNotesPopover) {
     setReleaseNotesShownBefore(showReleaseNotesPopover);
     setReleaseNotesOpen(showReleaseNotesPopover && releaseNotesTriggerFocusVisible);
@@ -292,6 +325,7 @@ function SidebarUpdateControl() {
 
   const handleAction = async () => {
     const bridge = window.desktopBridge;
+
     if (isInteractionDisabled) return;
 
     if (runsEverything) {
@@ -299,6 +333,7 @@ function SidebarUpdateControl() {
       // Machines that still cache an older latest version add their rows while the dialog is open.
       setProviderCheck("dialog");
       void checkProviderUpdates({ quiet: true }).finally(() => setProviderCheck(null));
+
       return;
     }
 
@@ -309,11 +344,13 @@ function SidebarUpdateControl() {
       void downloadLocalUpdate(bridge, { notifyDownloaded: true }).finally(() =>
         setIsActionPending(false),
       );
+
       return;
     }
 
     if (action === "install") {
       let confirmed = false;
+
       try {
         confirmed = await ensureLocalApi().dialogs.confirm(
           getDesktopUpdateInstallConfirmationMessage(state),
@@ -328,13 +365,18 @@ function SidebarUpdateControl() {
             description: thrownErrorMessage(error, m) ?? gt("Update confirmation failed."),
           }),
         );
+
         return;
       }
+
       if (!confirmed) {
         setIsActionPending(false);
+
         return;
       }
+
       void installLocalUpdate(bridge).finally(() => setIsActionPending(false));
+
       return;
     }
 
@@ -342,6 +384,7 @@ function SidebarUpdateControl() {
       setIsCheckAnimationLatched(true);
       setCheckAnimationKey((key) => key + 1);
     }
+
     const appCheck = bridge
       .checkForUpdate()
       .then((result) => {
@@ -366,6 +409,7 @@ function SidebarUpdateControl() {
           }),
         );
       });
+
     setProviderCheck("button");
     const providersChecked = checkProviderUpdates().finally(() => setProviderCheck(null));
     void Promise.allSettled([appCheck, providersChecked]).then(() => setIsActionPending(false));
@@ -375,20 +419,21 @@ function SidebarUpdateControl() {
     const bridge = window.desktopBridge;
     setIsConfirmingEverything(false);
     setIsActionPending(true);
-    const result = await settlePromise(() =>
-      everything.run({
-        ...(bridge && action === "download"
-          ? {
-              downloadLocal: (reportError) =>
-                downloadLocalUpdate(bridge, { notifyDownloaded: false, reportError }),
-            }
-          : {}),
-        ...(bridge && action !== "none"
-          ? { installLocal: (reportError) => installLocalUpdate(bridge, reportError) }
-          : {}),
-      }),
-    );
-    if (result._tag === "Failure") {
+
+    const localUpdates: UpdateEverythingLocalActions = {};
+
+    if (bridge && action === "download") {
+      localUpdates.downloadLocal = (reportError) =>
+        downloadLocalUpdate(bridge, { notifyDownloaded: false, reportError });
+    }
+
+    if (bridge && action !== "none") {
+      localUpdates.installLocal = (reportError) => installLocalUpdate(bridge, reportError);
+    }
+
+    const result = await settlePromise(() => everything.run(localUpdates));
+
+    if (Predicate.isTagged(result, "Failure")) {
       const error = squashAtomCommandFailure(result);
       toastManager.add(
         stackedThreadToast({
@@ -398,6 +443,7 @@ function SidebarUpdateControl() {
         }),
       );
     }
+
     setIsActionPending(false);
   };
 
@@ -421,6 +467,7 @@ function SidebarUpdateControl() {
       status={iconStatus}
     />
   );
+
   const confirmDialog = (
     <UpdateEverythingDialog
       open={isConfirmingEverything}
@@ -441,6 +488,7 @@ function SidebarUpdateControl() {
         : state?.status === "downloading"
           ? { status: "downloading", percent: state.downloadPercent }
           : { status: "waiting" };
+
     return (
       <SidebarMenuItem className="@container/sidebar-update ml-auto flex min-w-8 flex-1">
         <SidebarUpdateCapsule
@@ -458,6 +506,7 @@ function SidebarUpdateControl() {
                     failures: [],
                     restarting: [],
                   });
+
                   if (!(await installLocalUpdate(window.desktopBridge!))) {
                     clearSavedUpdateEverythingResult();
                   }
@@ -501,11 +550,15 @@ function SidebarUpdateControl() {
       onFocus={(event) => {
         const focusVisible = event.currentTarget.matches(":focus-visible");
         setReleaseNotesTriggerFocusVisible(focusVisible);
+
         if (!showReleaseNotesPopover || !focusVisible) return;
+
         if (suppressReleaseNotesFocusOpen.current) {
           suppressReleaseNotesFocusOpen.current = false;
+
           return;
         }
+
         flushSync(() => releaseNotesPopoverHandle.open(releaseNotesTriggerId));
       }}
       onKeyDown={(event) => {
@@ -530,9 +583,12 @@ function SidebarUpdateControl() {
         onOpenChange={(open, details) => {
           if (open && !showReleaseNotesPopover) {
             details.cancel();
+
             return;
           }
+
           handleSidebarUpdateReleaseNotesPopoverOpenChange(open, details);
+
           if (!details.isCanceled) setReleaseNotesOpen(open);
         }}
       >

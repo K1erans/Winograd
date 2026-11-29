@@ -20,6 +20,7 @@ export const OrchestrationClientOrigin = Schema.Struct({
   surface: Schema.optional(ClientSurface),
   appVersion: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type OrchestrationClientOrigin = typeof OrchestrationClientOrigin.Type;
 
 export const ApplicationEventMetadata = Schema.Struct({
@@ -31,6 +32,7 @@ export const ApplicationEventMetadata = Schema.Struct({
   ingestedAt: Schema.optional(IsoDateTime),
   origin: Schema.optional(OrchestrationClientOrigin),
 });
+
 export type ApplicationEventMetadata = typeof ApplicationEventMetadata.Type;
 
 export const ApplicationProjectCreatedPayload = Schema.Struct({
@@ -47,6 +49,7 @@ export const ApplicationProjectCreatedPayload = Schema.Struct({
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
+
 export type ApplicationProjectCreatedPayload = typeof ApplicationProjectCreatedPayload.Type;
 
 export const ApplicationProjectMetaUpdatedPayload = Schema.Struct({
@@ -66,12 +69,14 @@ export const ApplicationProjectMetaUpdatedPayload = Schema.Struct({
   archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   updatedAt: IsoDateTime,
 });
+
 export type ApplicationProjectMetaUpdatedPayload = typeof ApplicationProjectMetaUpdatedPayload.Type;
 
 export const ApplicationProjectDeletedPayload = Schema.Struct({
   projectId: ProjectId,
   deletedAt: IsoDateTime,
 });
+
 export type ApplicationProjectDeletedPayload = typeof ApplicationProjectDeletedPayload.Type;
 
 const ApplicationProjectEventBaseFields = {
@@ -91,6 +96,7 @@ export const ApplicationProjectCreatedEvent = Schema.Struct({
   type: Schema.Literal("project.created"),
   payload: ApplicationProjectCreatedPayload,
 });
+
 export type ApplicationProjectCreatedEvent = typeof ApplicationProjectCreatedEvent.Type;
 
 export const ApplicationProjectMetaUpdatedEvent = Schema.Struct({
@@ -98,6 +104,7 @@ export const ApplicationProjectMetaUpdatedEvent = Schema.Struct({
   type: Schema.Literal("project.meta-updated"),
   payload: ApplicationProjectMetaUpdatedPayload,
 });
+
 export type ApplicationProjectMetaUpdatedEvent = typeof ApplicationProjectMetaUpdatedEvent.Type;
 
 export const ApplicationProjectDeletedEvent = Schema.Struct({
@@ -105,6 +112,7 @@ export const ApplicationProjectDeletedEvent = Schema.Struct({
   type: Schema.Literal("project.deleted"),
   payload: ApplicationProjectDeletedPayload,
 });
+
 export type ApplicationProjectDeletedEvent = typeof ApplicationProjectDeletedEvent.Type;
 
 export const ApplicationProjectEvent = Schema.Union([
@@ -112,6 +120,7 @@ export const ApplicationProjectEvent = Schema.Union([
   ApplicationProjectMetaUpdatedEvent,
   ApplicationProjectDeletedEvent,
 ]);
+
 export type ApplicationProjectEvent = typeof ApplicationProjectEvent.Type;
 
 export type ApplicationStoredEvent = ApplicationProjectEvent | OrchestrationV2StoredEvent;

@@ -16,6 +16,7 @@ import {
   TrimmedString,
   type UnknownUnionMember,
 } from "./baseSchemas.ts";
+import { Predicate } from "effect";
 
 const PROJECT_SEARCH_ENTRIES_MAX_LIMIT = 200;
 const PROJECT_SEARCH_CONTENTS_MAX_LIMIT = 500;
@@ -31,6 +32,7 @@ export const ProjectScriptIcon = Schema.Literals([
   "build",
   "debug",
 ]);
+
 export type ProjectScriptIcon = typeof ProjectScriptIcon.Type;
 
 export const ProjectScript = Schema.Struct({
@@ -45,6 +47,7 @@ export const ProjectScript = Schema.Struct({
   previewUrl: Schema.optional(TrimmedNonEmptyString),
   autoOpenPreview: Schema.optional(Schema.Boolean),
 });
+
 export type ProjectScript = typeof ProjectScript.Type;
 
 export const PROJECT_TRACKED_FOLDERS_MAX = 128;
@@ -62,6 +65,7 @@ export const ProjectTrackedFolder = Schema.Struct({
    */
   discovered: Schema.optional(Schema.Boolean),
 });
+
 export type ProjectTrackedFolder = typeof ProjectTrackedFolder.Type;
 
 /** The folders a caller adds to a project. Which repositories sit inside it is the server's to say. */
@@ -93,6 +97,7 @@ export const ProjectIconColor = Schema.Literals([
   "pink",
   "rose",
 ]);
+
 export type ProjectIconColor = typeof ProjectIconColor.Type;
 
 const ProjectLucideIconName = TrimmedNonEmptyString.check(
@@ -113,19 +118,23 @@ const ProjectLucideIcon = Schema.Struct({
   name: ProjectLucideIconName,
   color: ProjectIconColor,
 });
+
 const ProjectEmojiIcon = Schema.Struct({
   kind: Schema.Literal("emoji"),
   emoji: ProjectEmoji,
 });
+
 const ProjectMonogramIcon = Schema.Struct({
   kind: Schema.Literal("monogram"),
   text: ProjectMonogramText,
   color: ProjectIconColor,
 });
+
 export const ProjectFaviconPath = TrimmedNonEmptyString.check(
   Schema.isMaxLength(1024),
   Schema.isPattern(/\.(?:avif|gif|icns|ico|jpe?g|png|svg|webp)$/i),
 );
+
 export type ProjectFaviconPath = typeof ProjectFaviconPath.Type;
 
 export const ProjectIconOverride = Schema.Union([
@@ -133,6 +142,7 @@ export const ProjectIconOverride = Schema.Union([
   ProjectEmojiIcon,
   ProjectMonogramIcon,
 ]);
+
 export type ProjectIconOverride = typeof ProjectIconOverride.Type;
 
 const ProjectLucideIconWithLegacyMonogram = Schema.Struct({
@@ -140,16 +150,19 @@ const ProjectLucideIconWithLegacyMonogram = Schema.Struct({
   monogramText: Schema.optional(ProjectMonogramText),
   monogram: Schema.optional(ProjectMonogramText),
 });
+
 const projectIconMembers = [
   ProjectLucideIconWithLegacyMonogram,
   ProjectEmojiIcon,
   ProjectMonogramIcon,
 ] as const;
+
 type ProjectIconMember = (typeof projectIconMembers)[number]["Type"];
 
 const fromLegacyMonogram = (icon: ProjectIconMember): ProjectIconOverride => {
   if (icon.kind !== "lucide") return icon;
   const text = icon.monogramText ?? icon.monogram;
+
   return text === undefined
     ? { kind: "lucide", name: icon.name, color: icon.color }
     : { kind: "monogram", text, color: icon.color };
@@ -173,6 +186,7 @@ export const ReceivedProjectIcon = ForwardCompatibleUnion(projectIconMembers, "k
       ProjectIconMember | UnknownUnionMember<"kind">
     >({
       decode: (icon) => (isUnknownUnionMember(icon) ? null : fromLegacyMonogram(icon)),
+      // SAFETY: null only results from decoding unknown icon kinds; encoding expects a known icon.
       encode: (icon) => icon as ProjectIconMember,
     }),
   ),
@@ -198,12 +212,14 @@ export const Project = Schema.Struct({
   updatedAt: IsoDateTime,
   deletedAt: Schema.NullOr(IsoDateTime),
 });
+
 export type Project = typeof Project.Type;
 
 export const ProjectSnapshot = Schema.Struct({
   projects: Schema.Array(Project),
   updatedAt: IsoDateTime,
 });
+
 export type ProjectSnapshot = typeof ProjectSnapshot.Type;
 
 export const ProjectCreatePayload = Schema.Struct({
@@ -214,6 +230,7 @@ export const ProjectCreatePayload = Schema.Struct({
   scripts: Schema.optional(Schema.Array(ProjectScript)),
   trackedFolders: Schema.optional(ProjectAddedFolders),
 });
+
 export type ProjectCreatePayload = typeof ProjectCreatePayload.Type;
 
 export const ProjectUpdatePayload = Schema.Struct({
@@ -237,6 +254,7 @@ export const ProjectUpdatePayload = Schema.Struct({
     }),
   ),
 });
+
 export type ProjectUpdatePayload = typeof ProjectUpdatePayload.Type;
 
 export const ProjectMutation = Schema.Union([
@@ -262,6 +280,7 @@ export const ProjectMutation = Schema.Union([
     force: Schema.optional(Schema.Boolean),
   }),
 ]);
+
 export type ProjectMutation = typeof ProjectMutation.Type;
 
 export class ProjectMutationError extends Schema.TaggedError<ProjectMutationError>()(
@@ -274,6 +293,7 @@ export class ProjectMutationError extends Schema.TaggedError<ProjectMutationErro
 ) {}
 
 export const ProjectEntryKind = Schema.Literals(["file", "directory"]);
+
 export type ProjectEntryKind = typeof ProjectEntryKind.Type;
 
 export const ProjectSearchEntriesInput = Schema.Struct({
@@ -283,6 +303,7 @@ export const ProjectSearchEntriesInput = Schema.Struct({
   kind: Schema.optional(ProjectEntryKind),
   imageOnly: Schema.optional(Schema.Boolean),
 });
+
 export type ProjectSearchEntriesInput = typeof ProjectSearchEntriesInput.Type;
 
 export const ProjectEntry = Schema.Struct({
@@ -290,12 +311,14 @@ export const ProjectEntry = Schema.Struct({
   kind: ProjectEntryKind,
   ignored: Schema.optional(Schema.Boolean),
 });
+
 export type ProjectEntry = typeof ProjectEntry.Type;
 
 export const ProjectSearchEntriesResult = Schema.Struct({
   entries: Schema.Array(ProjectEntry),
   truncated: Schema.Boolean,
 });
+
 export type ProjectSearchEntriesResult = typeof ProjectSearchEntriesResult.Type;
 
 export const ProjectSearchContentsInput = Schema.Struct({
@@ -310,12 +333,14 @@ export const ProjectSearchContentsInput = Schema.Struct({
   wholeWord: Schema.Boolean,
   useRegex: Schema.Boolean,
 });
+
 export type ProjectSearchContentsInput = typeof ProjectSearchContentsInput.Type;
 
 export const ProjectContentMatchRange = Schema.Struct({
   start: NonNegativeInt,
   end: NonNegativeInt,
 });
+
 export type ProjectContentMatchRange = typeof ProjectContentMatchRange.Type;
 
 export const ProjectContentMatch = Schema.Struct({
@@ -324,6 +349,7 @@ export const ProjectContentMatch = Schema.Struct({
   lineContent: Schema.String,
   matchRanges: Schema.Array(ProjectContentMatchRange),
 });
+
 export type ProjectContentMatch = typeof ProjectContentMatch.Type;
 
 export const ProjectSearchContentsResult = Schema.Struct({
@@ -331,18 +357,21 @@ export const ProjectSearchContentsResult = Schema.Struct({
   truncated: Schema.Boolean,
   regexFallbackError: Schema.optional(Schema.String),
 });
+
 export type ProjectSearchContentsResult = typeof ProjectSearchContentsResult.Type;
 
 export const ProjectListEntriesInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   directoryPath: Schema.optional(TrimmedString),
 });
+
 export type ProjectListEntriesInput = typeof ProjectListEntriesInput.Type;
 
 export const ProjectListEntriesResult = Schema.Struct({
   entries: Schema.Array(ProjectEntry),
   truncated: Schema.Boolean,
 });
+
 export type ProjectListEntriesResult = typeof ProjectListEntriesResult.Type;
 
 // Untracked files git ignores. Wholly ignored folders such as `node_modules`
@@ -352,18 +381,21 @@ export const ProjectListIgnoredFilesInput = Schema.Struct({
   /** Case-insensitive path substring, applied before the listing cap. */
   query: Schema.optionalKey(TrimmedString.check(Schema.isMaxLength(256))),
 });
+
 export type ProjectListIgnoredFilesInput = typeof ProjectListIgnoredFilesInput.Type;
 
 export const ProjectIgnoredFile = Schema.Struct({
   path: TrimmedNonEmptyString,
   byteLength: NonNegativeInt,
 });
+
 export type ProjectIgnoredFile = typeof ProjectIgnoredFile.Type;
 
 export const ProjectListIgnoredFilesResult = Schema.Struct({
   files: Schema.Array(ProjectIgnoredFile),
   truncated: Schema.Boolean,
 });
+
 export type ProjectListIgnoredFilesResult = typeof ProjectListIgnoredFilesResult.Type;
 
 export const ProjectEntriesFailure = Schema.Literals([
@@ -376,6 +408,7 @@ export const ProjectEntriesFailure = Schema.Literals([
   "search_index_search_failed",
   "directory_list_failed",
 ]);
+
 export type ProjectEntriesFailure = typeof ProjectEntriesFailure.Type;
 
 type ProjectEntriesFailureContext = {
@@ -386,9 +419,12 @@ type ProjectEntriesFailureContext = {
   readonly cause?: unknown;
 };
 
-function decodedProjectErrorMessage(props: object): string | undefined {
+function decodedProjectErrorMessage(
+  props: ProjectEntriesFailureContext | ProjectFileFailureContext,
+): string | undefined {
   if (!("message" in props)) return undefined;
-  return typeof props.message === "string" ? props.message : undefined;
+
+  return Predicate.isString(props.message) ? props.message : undefined;
 }
 
 export class ProjectSearchEntriesError extends Schema.TaggedError<ProjectSearchEntriesError>()(
@@ -418,7 +454,7 @@ export class ProjectSearchEntriesError extends Schema.TaggedError<ProjectSearchE
       message:
         decodedProjectErrorMessage(props) ??
         `Failed to search workspace entries in '${props.cwd}'.`,
-    } as any);
+    });
   }
 }
 
@@ -449,7 +485,7 @@ export class ProjectSearchContentsError extends Schema.TaggedError<ProjectSearch
       message:
         decodedProjectErrorMessage(props) ??
         `Failed to search workspace contents in '${props.cwd}'.`,
-    } as any);
+    });
   }
 }
 
@@ -471,7 +507,7 @@ export class ProjectListEntriesError extends Schema.TaggedError<ProjectListEntri
       ...props,
       message:
         decodedProjectErrorMessage(props) ?? `Failed to list workspace entries in '${props.cwd}'.`,
-    } as any);
+    });
   }
 }
 
@@ -482,6 +518,7 @@ export const ProjectReadFileInput = Schema.Struct({
   // Optional files can be absent without failing the read.
   allowMissing: Schema.optional(Schema.Boolean),
 });
+
 export type ProjectReadFileInput = typeof ProjectReadFileInput.Type;
 
 export const ProjectReadFileResult = Schema.Struct({
@@ -494,6 +531,7 @@ export const ProjectReadFileResult = Schema.Struct({
   // True when a link takes a workspace path outside the root, where writes are refused.
   readOnly: Schema.optional(Schema.Boolean),
 });
+
 export type ProjectReadFileResult = typeof ProjectReadFileResult.Type;
 
 export const ProjectFileFailure = Schema.Literals([
@@ -503,6 +541,7 @@ export const ProjectFileFailure = Schema.Literals([
   "binary_file",
   "operation_failed",
 ]);
+
 export type ProjectFileFailure = typeof ProjectFileFailure.Type;
 
 export const ProjectFileOperation = Schema.Literals([
@@ -515,6 +554,7 @@ export const ProjectFileOperation = Schema.Literals([
   "make-directory",
   "write-file",
 ]);
+
 export type ProjectFileOperation = typeof ProjectFileOperation.Type;
 
 type ProjectFileFailureContext = {
@@ -549,7 +589,7 @@ export class ProjectReadFileError extends Schema.TaggedError<ProjectReadFileErro
       message:
         decodedProjectErrorMessage(props) ??
         `Failed to read workspace file '${props.relativePath}' in '${props.cwd}'.`,
-    } as any);
+    });
   }
 }
 
@@ -558,21 +598,25 @@ export const ProjectWriteFileInput = Schema.Struct({
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_WRITE_FILE_PATH_MAX_LENGTH)),
   contents: Schema.String,
 });
+
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 
 export const ProjectWriteFileResult = Schema.Struct({
   relativePath: Schema.NonEmptyString,
 });
+
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
 
 export const ProjectEnsureScratchResult = Schema.Struct({
   projectId: ProjectId,
 });
+
 export type ProjectEnsureScratchResult = typeof ProjectEnsureScratchResult.Type;
 
 export const ProjectCreateNewInput = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
 });
+
 export type ProjectCreateNewInput = typeof ProjectCreateNewInput.Type;
 
 export const ProjectCreateNewResult = Schema.Struct({
@@ -581,16 +625,19 @@ export const ProjectCreateNewResult = Schema.Struct({
   /** The project and its files exist either way. */
   commitError: Schema.optionalKey(TrimmedNonEmptyString),
 });
+
 export type ProjectCreateNewResult = typeof ProjectCreateNewResult.Type;
 
 export const ProjectCreateFromThreadInput = Schema.Struct({
   threadId: ThreadId,
 });
+
 export type ProjectCreateFromThreadInput = typeof ProjectCreateFromThreadInput.Type;
 
 export const ProjectCreateFromThreadResult = Schema.Struct({
   projectId: ProjectId,
 });
+
 export type ProjectCreateFromThreadResult = typeof ProjectCreateFromThreadResult.Type;
 
 export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileError>()(
@@ -614,6 +661,6 @@ export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileEr
       message:
         decodedProjectErrorMessage(props) ??
         `Failed to write workspace file '${props.relativePath}' in '${props.cwd}'.`,
-    } as any);
+    });
   }
 }

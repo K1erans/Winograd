@@ -19,15 +19,18 @@ test(
     await browser.evaluate(
       ({ plain, html }) => {
         const editor = document.activeElement;
+
         if (!(editor instanceof HTMLElement) || !editor.isContentEditable) {
           throw new Error("The composer is not focused");
         }
+
         const clipboardData = new DataTransfer();
         clipboardData.setData("text/plain", plain);
         clipboardData.setData("text/html", html);
         editor.dispatchEvent(
           new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
         );
+
         return null;
       },
       { plain: PREFIX + LABEL, html: `<p>${PREFIX}<a href="${URL}">${LABEL}</a></p>` },
@@ -41,9 +44,12 @@ test(
       const message = [...document.querySelectorAll("[data-user-message-body]")].find((body) =>
         body.textContent?.includes(prefix),
       );
+
       if (!message) throw new Error("The pasted message is missing");
+
       return message.querySelector("a")?.getAttribute("href") ?? null;
     }, PREFIX);
+
     expect(destination).toBe(URL);
   },
 );

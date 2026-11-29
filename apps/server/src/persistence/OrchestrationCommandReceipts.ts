@@ -23,11 +23,13 @@ export const OrchestrationCommandReceipt = Schema.Struct({
   status: Schema.Literals(["accepted", "rejected"]),
   error: Schema.NullOr(Schema.String),
 });
+
 export type OrchestrationCommandReceipt = typeof OrchestrationCommandReceipt.Type;
 
 export const GetByCommandIdInput = Schema.Struct({
   commandId: CommandId,
 });
+
 export type GetByCommandIdInput = typeof GetByCommandIdInput.Type;
 
 export class OrchestrationCommandReceiptRepository extends Context.Service<

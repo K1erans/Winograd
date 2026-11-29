@@ -18,6 +18,7 @@ function enqueue<T>(operation: () => Promise<T>): Promise<T> {
     () => {},
     () => {},
   );
+
   return result;
 }
 
@@ -47,12 +48,15 @@ export function acquireAudioSession(
   onRelease?: () => void,
 ) {
   const token: AudioSessionToken = { kind, onCancel, onRelease, released: false };
+
   if (kind === "playback" && owner?.kind === "recording" && !owner.released) return token;
   const previous = owner;
   // Publish before cancelling the old player, including callbacks already queued by Expo.
   AudioModule.setAudioSessionOwner?.(true);
   owner = token;
+
   if (previous && !previous.released) previous.onCancel?.();
+
   return token;
 }
 
@@ -66,27 +70,39 @@ export function activateAudioSession(
 ): Promise<boolean> {
   return enqueue(async () => {
     if (!isAudioSessionOwner(token)) return false;
+
     // Video configures and activates its own native session, including moviePlayback on iOS.
     if (options.nativePlayback) return true;
-    await setAudioModeAsync({
-      allowsRecording: token.kind === "recording",
-      ...(token.kind === "recording" && options.allowBluetoothRecording === false
-        ? { allowBluetoothRecording: false }
-        : {}),
-      interruptionMode: "doNotMix",
-      playsInSilentMode: true,
-      shouldPlayInBackground: false,
-    });
+    await setAudioModeAsync(
+      token.kind === "recording" && options.allowBluetoothRecording === false
+        ? {
+            allowsRecording: token.kind === "recording",
+            allowBluetoothRecording: false,
+            interruptionMode: "doNotMix",
+            playsInSilentMode: true,
+            shouldPlayInBackground: false,
+          }
+        : {
+            allowsRecording: token.kind === "recording",
+            interruptionMode: "doNotMix",
+            playsInSilentMode: true,
+            shouldPlayInBackground: false,
+          },
+    );
+
     if (!isAudioSessionOwner(token)) return false;
     await setIsAudioActiveAsync(true);
+
     return isAudioSessionOwner(token);
   });
 }
 
 export function releaseAudioSession(token: AudioSessionToken): Promise<void> {
   token.released = true;
+
   return enqueue(async () => {
     if (owner !== token) return;
+
     try {
       if (token.kind === "recording") await setAudioModeAsync({ allowsRecording: false });
     } finally {
@@ -95,6 +111,7 @@ export function releaseAudioSession(token: AudioSessionToken): Promise<void> {
         // Expo pause releases the native session without disabling its global playback gate.
         // Repeat it after any pending activation, even if playback never started.
         token.onRelease?.();
+
         if (owner === token) {
           AudioModule.setAudioSessionOwner?.(false);
           owner = null;
@@ -110,6 +127,7 @@ export function createAudioPlaybackSession(
   onRequestedChange?: (requested: boolean) => void,
 ) {
   let token: AudioSessionToken | null = null;
+
   const stopPlayer = () => {
     // useAudioPlayer/useVideoPlayer may have disposed the native ref during unmount.
     try {
@@ -117,23 +135,31 @@ export function createAudioPlaybackSession(
       else pauseAudioPlayer(player);
     } catch {}
   };
+
   const pause = () => {
     const previous = token;
     token = null;
     onRequestedChange?.(false);
     stopPlayer();
+
     if (previous) void releaseAudioSession(previous).catch(() => {});
   };
+
   const acquire = () => {
     const next = acquireAudioSession("playback", pause, stopPlayer);
+
     if (!isAudioSessionOwner(next)) {
       stopPlayer();
+
       return null;
     }
+
     token = next;
     onRequestedChange?.(true);
+
     return next;
   };
+
   return {
     pause,
     get requested() {
@@ -141,10 +167,14 @@ export function createAudioPlaybackSession(
     },
     async play(prepare?: () => Promise<void>) {
       const current = token ?? acquire();
+
       if (!current) return;
+
       try {
         await prepare?.();
+
         if (!(await activateAudioSession(current, { nativePlayback }))) return;
+
         if (token !== current || !isAudioSessionOwner(current)) return;
         player.play();
       } catch (error) {

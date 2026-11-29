@@ -16,6 +16,15 @@ interface LegacyV2EventRow {
   readonly payload_json: string;
 }
 
+interface LegacyApplicationEventMetadata {
+  applicationEventVersion: 2;
+  runId?: string;
+  nodeId?: string;
+  driver?: string;
+  providerInstanceId?: string;
+  rawEventId?: string;
+}
+
 interface ProjectProjectionRow {
   readonly project_id: string;
   readonly title: string;
@@ -67,16 +76,23 @@ export default Effect.gen(function* () {
     legacyV2Events,
     (event) =>
       Effect.gen(function* () {
-        const metadata = yield* encodeJson({
-          applicationEventVersion: 2,
-          ...(event.run_id === null ? {} : { runId: event.run_id }),
-          ...(event.node_id === null ? {} : { nodeId: event.node_id }),
-          ...(event.driver === null ? {} : { driver: event.driver }),
-          ...(event.provider_instance_id === null
-            ? {}
-            : { providerInstanceId: event.provider_instance_id }),
-          ...(event.raw_event_id === null ? {} : { rawEventId: event.raw_event_id }),
-        });
+        // Assigned in this order so the stored JSON keeps its key order.
+        const fields: LegacyApplicationEventMetadata = { applicationEventVersion: 2 };
+
+        if (event.run_id !== null) fields.runId = event.run_id;
+
+        if (event.node_id !== null) fields.nodeId = event.node_id;
+
+        if (event.driver !== null) fields.driver = event.driver;
+
+        if (event.provider_instance_id !== null) {
+          fields.providerInstanceId = event.provider_instance_id;
+        }
+
+        if (event.raw_event_id !== null) fields.rawEventId = event.raw_event_id;
+
+        const metadata = yield* encodeJson(fields);
+
         yield* sql`
         INSERT INTO orchestration_events (
           event_id,
@@ -136,11 +152,13 @@ export default Effect.gen(function* () {
     FROM projection_projects
     ORDER BY created_at ASC, project_id ASC
   `;
+
   yield* Effect.forEach(
     projectRows,
     (project) =>
       Effect.gen(function* () {
         const createdEventId = `migration:39:project:${project.project_id}:baseline`;
+
         const createdPayload = {
           projectId: project.project_id,
           title: project.title,
@@ -153,11 +171,14 @@ export default Effect.gen(function* () {
           createdAt: project.created_at,
           updatedAt: project.updated_at,
         };
+
         const createdPayloadJson = yield* encodeJson(createdPayload);
+
         const migrationMetadataJson = yield* encodeJson({
           applicationEventVersion: 2,
           migration: 39,
         });
+
         yield* sql`
           INSERT INTO orchestration_events (
             event_id,
@@ -203,6 +224,7 @@ export default Effect.gen(function* () {
             projectId: project.project_id,
             deletedAt: project.deleted_at,
           });
+
           yield* sql`
             INSERT INTO orchestration_events (
               event_id,

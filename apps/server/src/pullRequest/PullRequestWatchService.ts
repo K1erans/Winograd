@@ -1,6 +1,7 @@
 import {
   CommandId,
   ThreadId,
+  type OrchestrationV2Command,
   type OrchestrationV2ThreadShell,
   type PullRequestChecksState,
   type PullRequestUnavailableError,
@@ -12,6 +13,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as PullRequestService from "./PullRequestService.ts";
@@ -90,9 +92,11 @@ const make = Effect.gen(function* () {
     const thread = yield* engine
       .getThreadShell(threadId)
       .pipe(Effect.mapError((cause) => new PullRequestWatchFailedError({ cause })));
+
     if (thread === null || thread.deletedAt !== null) {
       return yield* new PullRequestWatchThreadNotFoundError({ threadId });
     }
+
     return thread;
   });
 
@@ -105,19 +109,25 @@ const make = Effect.gen(function* () {
   }) {
     const { watching } = input;
     const thread = yield* requireThread(input.threadId);
+
     const project = yield* pullRequests
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new PullRequestWatchFailedError({ cause })));
+
     const target = yield* resolveTarget(input.target, project);
+
     const watchedLink = (shell: OrchestrationV2ThreadShell) =>
       threadPullRequestsOf(shell).find(
         (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
       );
+
     if (watching && thread.lineage.relationshipToParent === "subagent") {
       return yield* new PullRequestWatchFromSubagentError();
     }
+
     const before = watchedLink(thread);
     const wasWatching = before?.watch !== undefined;
+
     // A watch on an ended PR could only report that it ended, so report it now instead.
     const alreadyEnded = (state: "merged" | "closed") => ({
       ...target,
@@ -125,11 +135,13 @@ const make = Effect.gen(function* () {
       wasWatching,
       state,
     });
+
     // A closed snapshot still gets a read below, since the PR may have reopened.
     if (watching && before?.snapshot?.state === "merged") return alreadyEnded("merged");
     // A pending rollup has no failure yet, so any failure the first read finds is news.
     let checksPendingAtStart: boolean | undefined;
     let checksStateAtStart: PullRequestChecksState | undefined;
+
     if (watching && !wasWatching) {
       const read = yield* pullRequests
         .summary(
@@ -149,34 +161,44 @@ const make = Effect.gen(function* () {
             PullRequestOperationError: () => Effect.undefined,
           }),
         );
+
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
     }
+
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
-    yield* engine
-      .dispatch({
-        type: "thread.pull-request.watch",
-        commandId: CommandId.make(`server:mcp-pr-watch:${thread.id}:${uuid}`),
-        threadId: thread.id,
-        host: target.host,
-        repository: target.repository,
-        number: target.number,
-        watching,
-        ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
-        ...(watching && input.until !== undefined && { until: input.until }),
-        ...(watching && checksPendingAtStart !== undefined
-          ? { checksPending: checksPendingAtStart }
-          : {}),
-      })
-      .pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.failCause(cause as Cause.Cause<never>)
-            : Effect.fail(new PullRequestWatchFailedError({ cause })),
-        ),
-      );
+
+    const command: Types.Mutable<
+      Extract<OrchestrationV2Command, { readonly type: "thread.pull-request.watch" }>
+    > = {
+      type: "thread.pull-request.watch",
+      commandId: CommandId.make(`server:mcp-pr-watch:${thread.id}:${uuid}`),
+      threadId: thread.id,
+      host: target.host,
+      repository: target.repository,
+      number: target.number,
+      watching,
+    };
+
+    if (watching) command.link = { url: target.url, source: "agent" };
+
+    if (watching && input.until !== undefined) command.until = input.until;
+
+    if (watching && checksPendingAtStart !== undefined) {
+      command.checksPending = checksPendingAtStart;
+    }
+
+    yield* engine.dispatch(command).pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? // SAFETY: an interrupt-only cause holds no typed failures, so its error type is empty.
+            Effect.failCause(cause as Cause.Cause<never>)
+          : Effect.fail(new PullRequestWatchFailedError({ cause })),
+      ),
+    );
     const after = yield* requireThread(thread.id);
+
     return {
       ...target,
       watching: watchedLink(after)?.watch !== undefined,

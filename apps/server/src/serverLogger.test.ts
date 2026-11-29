@@ -27,6 +27,7 @@ import {
   logBrowserAutoOpenUnavailable,
   maybeOpenBrowser,
 } from "./serverRuntimeStartup.ts";
+import { Predicate } from "effect";
 
 interface ExportedRequest {
   readonly url: string;
@@ -42,9 +43,11 @@ const layerCollector = (requests: Array<ExportedRequest>) =>
         requests.push({
           url: request.url,
           headers: request.headers,
-          body:
-            request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "",
+          body: Predicate.isTagged(request.body, "Uint8Array")
+            ? new TextDecoder().decode(request.body.body)
+            : "",
         });
+
         return HttpClientResponse.fromWeb(request, new Response(null, { status: 200 }));
       }),
     ),
@@ -57,6 +60,7 @@ const layerConfig = (overrides: Partial<ServerConfig.ServerConfig["Service"]>) =
       const path = yield* Path.Path;
       const baseDir = path.join(NodeOS.tmpdir(), "t3-server-logger-test");
       const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
+
       return ServerConfig.make({
         logLevel: "Info",
         traceMinLevel: "Info",
@@ -107,16 +111,19 @@ const logInSpanThrough = (
   Effect.gen(function* () {
     const requests: Array<ExportedRequest> = [];
     const spans: Array<Tracer.NativeSpan> = [];
+
     const layerTracer = Layer.succeed(
       Tracer.Tracer,
       Tracer.make({
         span: (spanOptions) => {
           const span = new Tracer.NativeSpan(spanOptions);
           spans.push(span);
+
           return span;
         },
       }),
     );
+
     yield* program.pipe(
       Effect.withSpan("server-logger-test"),
       Effect.provide(
@@ -129,24 +136,30 @@ const logInSpanThrough = (
         ),
       ),
     );
+
     return { requests, spans };
   });
 
-const printThroughConsole = (fields: object) =>
+const printThroughConsole = <Fields extends { readonly cause: Cause.Cause<Error> }>(
+  fields: Fields,
+) =>
   Effect.gen(function* () {
     const printed: Array<string> = [];
+
     const testConsole = {
       ...globalThis.console,
       log: (...args: ReadonlyArray<unknown>) => {
         printed.push(NodeUtil.format(...args));
       },
     } satisfies Console.Console;
+
     yield* Effect.logWarning("pull request watch check failed", fields).pipe(
       Effect.provide(
         ServerLogger.layer.pipe(Layer.provide(layerConfig({})), Layer.provide(layerCollector([]))),
       ),
       Effect.provideService(Console.Console, testConsole),
     );
+
     return printed.join("\n");
   });
 
@@ -244,6 +257,7 @@ describe("ServerLoggerLive", () => {
   describe("startup pairing URL", () => {
     const pairingToken = "PAIRTOKEN7Q4K9";
     const pairingUrl = `http://localhost:3773/pair#token=${pairingToken}`;
+
     const announce = announceStartupPairingUrl(pairingUrl).pipe(
       Effect.andThen(logBrowserAutoOpenUnavailable),
     );
@@ -258,9 +272,11 @@ describe("ServerLoggerLive", () => {
         const body = requests.map((request) => request.body).join("\n");
         assert.include(body, "Authentication required");
         assert.notInclude(body, pairingToken);
+
         const printed = (yield* TestConsole.logLines).map((line) =>
           Array.isArray(line) ? line.join(" ") : String(line),
         );
+
         assert.isTrue(printed.some((line) => line.includes(`pairingUrl: ${pairingUrl}`)));
       }).pipe(Effect.provide(TestConsole.layer)),
     );
@@ -272,6 +288,7 @@ describe("ServerLoggerLive", () => {
         const events = JSON.stringify(
           spans.flatMap((span) => span.events.map(([name, , attributes]) => [name, attributes])),
         );
+
         assert.include(events, "Authentication required");
         assert.notInclude(events, pairingToken);
       }).pipe(Effect.provide(TestConsole.layer)),
@@ -297,6 +314,7 @@ describe("ServerLoggerLive", () => {
             ),
           ),
         );
+
         const { spans } = yield* logInSpanThrough({}, failingLaunch);
 
         const recorded = JSON.stringify(
@@ -304,11 +322,12 @@ describe("ServerLoggerLive", () => {
             name: span.name,
             events: span.events.map(([name, , attributes]) => [name, attributes]),
             exit:
-              span.status._tag === "Ended" && Exit.isFailure(span.status.exit)
+              Predicate.isTagged(span.status, "Ended") && Exit.isFailure(span.status.exit)
                 ? Cause.pretty(span.status.exit.cause)
                 : null,
           })),
         );
+
         assert.include(recorded, "browser auto-open unavailable");
         assert.notInclude(recorded, pairingToken);
       }),

@@ -34,6 +34,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate } from "effect";
 
 /**
  * The threads an issue is linked to, and the control that links it to one more: the thread it is
@@ -53,33 +54,41 @@ export function IssueThreadLinks({
   const gt = useGT();
   const thread = useThreadShell(threadRef?.environmentId === environmentId ? threadRef : null);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+
   const listsThreads =
     useServerConfigs().get(environmentId)?.environment.capabilities.issueLinkedThreads === true;
+
   const link = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
   const unlink = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: false });
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const hidingAnywhere = useAnyEnvironmentHiding();
   const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
+
   const key = {
     tracker: reference.tracker,
     host: reference.host,
     scope: reference.scope,
     key: reference.key,
   };
+
   const relationsAtom = issueEnvironment.linkedThreads({ environmentId, input: key });
   const relations = useEnvironmentQuery(listsThreads ? relationsAtom : null);
   // Retain the last count while refresh temporarily clears query data.
   const [lastRelations, setLastRelations] = useState(relations.data);
+
   if (relations.data !== null && relations.data !== lastRelations) {
     setLastRelations(relations.data);
   }
+
   const [pending, setPending] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const linkedHere = (thread?.issues ?? []).some((existing) => threadIssueKeysEqual(existing, key));
+
   const changeLink = async (threadId: ThreadId, remove: boolean) => {
     if (pending) return;
     setPending(true);
+
     const result = await (remove
       ? unlink({ environmentId, input: { threadId, ...key } })
       : link({
@@ -94,8 +103,10 @@ export function IssueThreadLinks({
             source: "manual",
           },
         }));
+
     setPending(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       toastManager.add({
         type: "error",
         title: remove ? m(msg("Could not unlink the issue")) : m(msg("Could not link the issue")),
@@ -104,8 +115,10 @@ export function IssueThreadLinks({
           m(msg("The server refused it.")),
         ),
       });
+
       return;
     }
+
     if (listsThreads) appAtomRegistry.refresh(relationsAtom);
     setPickerOpen(false);
   };
@@ -117,6 +130,7 @@ export function IssueThreadLinks({
     hiddenKeys,
     hidingAnywhere,
   );
+
   const linkedThreadsLabel =
     linkedThreads.length > 0
       ? gt(
@@ -124,8 +138,10 @@ export function IssueThreadLinks({
           { count: linkedThreads.length },
         )
       : gt("Linked threads");
+
   // A failed read shows "?" and falls back to searching threads for the issue's link.
   const relationsKnown = (relations.data ?? lastRelations) !== null;
+
   return (
     <>
       {linkedThreads.length > 0 || (!relationsKnown && relations.error !== null) ? (
@@ -136,12 +152,11 @@ export function IssueThreadLinks({
               variant="ghost"
               aria-label={linkedThreadsLabel}
               onClick={() =>
-                openCommandPalette({
-                  query: issue.url,
-                  ...(relationsKnown
-                    ? { linkedThreads: { environmentId, threads: linkedThreads } }
-                    : {}),
-                })
+                openCommandPalette(
+                  relationsKnown
+                    ? { query: issue.url, linkedThreads: { environmentId, threads: linkedThreads } }
+                    : { query: issue.url },
+                )
               }
             >
               <MessageSquareIcon aria-hidden className="size-3.5" />

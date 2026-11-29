@@ -96,11 +96,11 @@ interface TestBinding {
 }
 
 function compile(bindings: TestBinding[]): ResolvedKeybindingsConfig {
-  return bindings.map((binding) => ({
-    command: binding.command,
-    shortcut: binding.shortcut,
-    ...(binding.whenAst ? { whenAst: binding.whenAst } : {}),
-  }));
+  return bindings.map((binding) =>
+    binding.whenAst
+      ? { command: binding.command, shortcut: binding.shortcut, whenAst: binding.whenAst }
+      : { command: binding.command, shortcut: binding.shortcut },
+  );
 }
 
 const DEFAULT_BINDINGS = compile([
@@ -208,6 +208,7 @@ describe("effectiveShortcutsForCommand", () => {
   it("passes only effective preview shortcuts to the desktop bridge", () => {
     const reopen = modShortcut("t", { shiftKey: true });
     const second = modShortcut("y", { shiftKey: true });
+
     const keybindings = compile([
       { shortcut: reopen, command: "view.reopenClosed" },
       {
@@ -221,6 +222,7 @@ describe("effectiveShortcutsForCommand", () => {
         whenAst: whenIdentifier("previewFocus"),
       },
     ]);
+
     assert.deepEqual(
       effectiveShortcutsForCommand(keybindings, "view.reopenClosed", {
         platform: "MacIntel",
@@ -281,6 +283,7 @@ describe("split/new/close terminal shortcuts", () => {
       },
       { shortcut: modShortcut("j"), command: "terminal.toggle" },
     ]);
+
     assert.isTrue(
       isTerminalSplitShortcut(event({ key: "\\", ctrlKey: true }), keybindings, {
         platform: "Win32",
@@ -435,6 +438,7 @@ describe("chat/editor shortcuts", () => {
         ctrlKey: platform !== "MacIntel",
         shiftKey: true,
       });
+
       assert.strictEqual(
         resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
           platform,
@@ -603,6 +607,7 @@ describe("resolveChatShortcutCommand", () => {
     "preserves active binding precedence with terminalFocus=%s",
     (terminalFocus) => {
       const primary = compile([{ shortcut: modShortcut("r"), command: "script.setup.run" }]);
+
       const active = compile([
         { shortcut: modShortcut("r"), command: "script.deploy.run" },
         {
@@ -611,6 +616,7 @@ describe("resolveChatShortcutCommand", () => {
           whenAst: whenIdentifier("terminalFocus"),
         },
       ]);
+
       const options = { platform: "Linux", context: { terminalFocus } };
       const shortcut = event({ key: "r", ctrlKey: true });
 
@@ -633,6 +639,7 @@ describe("resolveShortcutCommand", () => {
       const keybindings = compileResolvedKeybindingsConfig([
         { key: "mod+j", command: "terminal.toggle", when },
       ]);
+
       assert.strictEqual(
         resolveShortcutCommand(event({ code: "KeyJ", ctrlKey: true }), keybindings, {
           platform: "Linux",
@@ -671,8 +678,10 @@ describe("resolveShortcutCommand", () => {
       resolveShortcutCommand(forward, DEFAULT_RESOLVED_KEYBINDINGS, { platform: "Linux" }),
       "navigation.forward",
     );
+
     for (const platform of ["MacIntel", "Win32", "Linux"]) {
       const mac = platform === "MacIntel";
+
       for (const [key, shiftedKey, code, direction] of [
         ["[", "{", "BracketLeft", "previous"],
         ["]", "}", "BracketRight", "next"],
@@ -685,6 +694,7 @@ describe("resolveShortcutCommand", () => {
           altKey: !mac,
           shiftKey: mac,
         });
+
         assert.strictEqual(
           resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
             platform,
@@ -692,6 +702,7 @@ describe("resolveShortcutCommand", () => {
           }),
           `terminal.${direction}`,
         );
+
         if (mac) {
           assert.strictEqual(
             resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
@@ -702,6 +713,7 @@ describe("resolveShortcutCommand", () => {
           );
         }
       }
+
       if (mac) {
         for (const key of ["[", "]"]) {
           const command = resolveShortcutCommand(
@@ -712,10 +724,12 @@ describe("resolveShortcutCommand", () => {
               context: { terminalFocus: true },
             },
           );
+
           assert.notStrictEqual(command, "terminal.previous");
           assert.notStrictEqual(command, "terminal.next");
         }
       }
+
       assert.isNull(
         resolveShortcutCommand(event({ key: "[", ctrlKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
           platform,
@@ -824,6 +838,7 @@ describe("resolveShortcutCommand", () => {
       { shortcut: modShortcut("a", { altKey: true, shiftKey: true }), command: "appearance.cycle" },
       { shortcut: modShortcut("q", { altKey: true, shiftKey: true }), command: "sidebar.toggle" },
     ]);
+
     assert.strictEqual(
       resolveShortcutCommand(
         event({ key: "Æ", code: "KeyQ", metaKey: true, altKey: true, shiftKey: true }),
@@ -839,6 +854,7 @@ describe("resolveShortcutCommand", () => {
       const keybindings = compile([
         { shortcut: modShortcut(key, { altKey: true }), command: "diff.toggle" },
       ]);
+
       assert.strictEqual(
         resolveShortcutCommand(
           event({ key: "µ", code: "Semicolon", metaKey: true, altKey: true }),
@@ -855,6 +871,7 @@ describe("resolveShortcutCommand", () => {
       { shortcut: modShortcut("a", { altKey: true }), command: "appearance.cycle" },
       { shortcut: modShortcut("q", { altKey: true }), command: "sidebar.toggle" },
     ]);
+
     const options = { platform: "MacIntel", keyboardLayoutMap: new Map([["KeyQ", "a"]]) };
     assert.strictEqual(
       resolveShortcutCommand(
@@ -864,6 +881,7 @@ describe("resolveShortcutCommand", () => {
       ),
       "sidebar.toggle",
     );
+
     for (const keyboardLayoutMap of [new Map<string, string>(), new Map([["KeyQ", "й"]])]) {
       assert.strictEqual(
         resolveShortcutCommand(
@@ -874,6 +892,7 @@ describe("resolveShortcutCommand", () => {
         "sidebar.toggle",
       );
     }
+
     assert.strictEqual(
       resolveShortcutCommand(
         event({
@@ -996,12 +1015,14 @@ describe("composer and pull request shortcuts", () => {
       (binding) =>
         binding.command !== "pullRequest.copyNumber" && binding.command !== "thread.copyReference",
     );
+
     const bindings = mergeWithDefaultKeybindings([
       ...olderServerBindings,
       ...compileResolvedKeybindingsConfig([
         { key: "mod+shift+8", command: "thread.copyReference", when: "!terminalFocus" },
       ]),
     ]);
+
     for (const [key, command] of [
       ["k", "pullRequest.copyNumber"],
       ["8", "thread.copyReference"],
@@ -1024,13 +1045,16 @@ describe("composer and pull request shortcuts", () => {
         metaKey: platform === "MacIntel",
         ctrlKey: platform !== "MacIntel",
       };
+
       const shiftedEnter = event({ key: "Enter", shiftKey: true, ...modifier });
+
       for (const composerRequiresModifier of [false, true]) {
         const context = {
           composerFocus: true,
           turnRunning: true,
           composerRequiresModifier,
         };
+
         assert.strictEqual(
           resolveShortcutCommand(shiftedEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
             platform,
@@ -1072,6 +1096,7 @@ describe("composer and pull request shortcuts", () => {
         altKey: true,
         getModifierState: (key) => key === "AltGraph",
       });
+
       assert.isNull(resolveShortcutCommand(input, altEffortBindings, { platform }));
       assert.strictEqual(
         resolveShortcutCommand({ ...input, getModifierState: () => false }, altEffortBindings, {
@@ -1112,6 +1137,7 @@ describe("Usage shortcuts", () => {
         ctrlKey: platform === "Linux",
         metaKey: platform === "MacIntel",
       });
+
       assert.strictEqual(
         resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
           platform,

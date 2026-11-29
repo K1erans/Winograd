@@ -50,13 +50,17 @@ export function npmLauncherPackageManifest(version: string, databaseMigration: n
 const latestServerMigrationId = Effect.fn("latestServerMigrationId")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const dir = yield* path.fromFileUrl(
     new URL("../apps/server/src/persistence/Migrations/", import.meta.url),
   );
+
   const ids = (yield* fs.readDirectory(dir)).flatMap((name) => {
     const id = /^(\d+)_\w+\.ts$/.exec(name)?.[1];
+
     return id === undefined ? [] : [Number(id)];
   });
+
   return Math.max(0, ...ids);
 });
 
@@ -70,10 +74,12 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
   const sourceDir = yield* path.fromFileUrl(new URL("./npm-launcher/", import.meta.url));
 
   yield* fs.makeDirectory(input.outputDir, { recursive: true });
+
   const scratch = yield* fs.makeTempDirectoryScoped({
     directory: input.outputDir,
     prefix: ".launcher-",
   });
+
   const stageDir = path.join(scratch, "package");
   yield* fs.makeDirectory(path.join(stageDir, "bin"), { recursive: true });
   yield* fs.makeDirectory(path.join(stageDir, "dist"));
@@ -87,6 +93,7 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
   yield* fs.chmod(path.join(stageDir, "bin/wino.mjs"), 0o755);
   yield* fs.copyFile(path.join(sourceDir, "bin.mjs"), path.join(stageDir, "dist/bin.mjs"));
   const readme = yield* path.fromFileUrl(new URL("../apps/server/README.md", import.meta.url));
+
   if (yield* fs.exists(readme)) {
     yield* fs.copyFile(readme, path.join(stageDir, "README.md"));
   }
@@ -95,6 +102,7 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
   const tarball = path.join(input.outputDir, `${NPM_LAUNCHER_PACKAGE_NAME}.tgz`);
   yield* fs.remove(tarball, { force: true });
   const tar = (yield* HostProcess.Platform) === "win32" ? windowsSystemTar() : "tar";
+
   // npm tarballs root everything under `package/`.
   const child = yield* spawner.spawn(
     ChildProcess.make(tar, ["-czf", tarball, "-C", scratch, "package"], {
@@ -102,13 +110,17 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
       stderr: "inherit",
     }),
   );
+
   const exitCode = Number(yield* child.exitCode);
+
   if (exitCode !== 0) {
     return yield* new NpmLauncherCommandFailedError({ command: `tar (${tarball})`, exitCode });
   }
+
   yield* fs.remove(packageDir, { recursive: true, force: true });
   yield* fs.rename(stageDir, packageDir);
   yield* Effect.log(`[npm-launcher] Wrote ${packageDir} and ${tarball}`);
+
   return { packageDir, tarball };
 }, Effect.scoped);
 

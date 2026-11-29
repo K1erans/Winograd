@@ -10,9 +10,11 @@ function paintedChannels(variable: string, canvas: readonly number[] = [0, 0, 0]
   const probe = document.createElement("div");
   probe.style.backgroundColor = `var(${variable})`;
   document.body.append(probe);
+
   try {
     const color = toRgb(getComputedStyle(probe).backgroundColor)!;
     const alpha = color.alpha ?? 1;
+
     return [color.r, color.g, color.b].map(
       (channel, index) => (channel * alpha + (canvas[index]! / 255) * (1 - alpha)) * 255,
     );
@@ -24,11 +26,13 @@ function paintedChannels(variable: string, canvas: readonly number[] = [0, 0, 0]
 describe("standard painted theme colors", () => {
   it("match the chip surfaces index.css paints", () => {
     const root = document.documentElement;
+
     try {
       for (const appearance of ["light", "dark"] as const) {
         root.classList.toggle("dark", appearance === "dark");
         const colors = getStandardPaintedThemeColors(appearance);
         const canvas = paintedChannels("--background");
+
         for (const [variable, role] of [
           ["--background", "canvas"],
           ["--card", "surface"],

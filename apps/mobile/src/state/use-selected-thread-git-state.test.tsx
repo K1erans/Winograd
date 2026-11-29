@@ -17,16 +17,21 @@ vi.mock("./use-thread-selection", () => ({
     selectedThreadProject: { workspaceRoot: harness.root },
   }),
 }));
+
 vi.mock("./use-selected-thread-worktree", () => ({
   useSelectedThreadWorktree: () => ({ selectedThreadCwd: harness.cwd }),
 }));
+
 vi.mock("./use-vcs-action-state", () => ({
   useVcsActionState: () => ({ currentLabel: null }),
 }));
+
 vi.mock("./sourceControl", () => ({
   sourceControlEnvironment: { discovery: () => null },
 }));
+
 vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
+
 vi.mock("./queries", () => ({
   useBranches: ({ cwd }: { cwd: string }) => ({
     data: {
@@ -54,15 +59,19 @@ import { useSelectedThreadGitState } from "./use-selected-thread-git-state";
 
 it("marks the selected checkout's branch current when switching threads in one project", () => {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mobile-branches-"));
+
   const git = (...args: string[]) =>
     NodeChildProcess.execFileSync("git", ["-c", "commit.gpgsign=false", ...args], {
       cwd: directory,
       encoding: "utf8",
       stdio: "pipe",
     });
+
   const root = createRoot(document.createElement("div"));
+  // SAFETY: React reads this optional test-environment flag from globalThis; setting it opts into act().
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   let currentBranches: string[] = [];
+
   function Consumer() {
     const { selectedThreadBranches } = useSelectedThreadGitState();
     useLayoutEffect(() => {
@@ -70,6 +79,7 @@ it("marks the selected checkout's branch current when switching threads in one p
         .filter((branch) => branch.current)
         .map((branch) => branch.name);
     }, [selectedThreadBranches]);
+
     return null;
   }
 

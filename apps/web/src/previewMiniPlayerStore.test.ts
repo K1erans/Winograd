@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
@@ -8,7 +8,7 @@ import {
   usePreviewMiniPlayerStore,
 } from "./previewMiniPlayerStore";
 
-const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
+const refA = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-A"));
 const tabA = browserMiniPlayerSource("tab-a");
 const tabB = browserMiniPlayerSource("tab-b");
 

@@ -6,6 +6,7 @@ import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-
 
 const cups = EnvironmentId.make("env-cups");
 const nucbox = EnvironmentId.make("env-nucbox");
+
 const labels = new Map([
   [cups, "cups"],
   [nucbox, "nucbox-1"],
@@ -99,6 +100,7 @@ describe("pull request project filter choices", () => {
   it("distinguishes servers with the same display name and checkout path", () => {
     const first = project("main");
     const second = project("main", cups);
+
     const repeatedLabels = new Map([
       [cups, "nucbox-1"],
       [nucbox, "nucbox-1"],

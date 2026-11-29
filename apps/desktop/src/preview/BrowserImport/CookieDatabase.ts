@@ -24,17 +24,20 @@ export interface CookieReadResult {
   readonly undecryptableHosts: ReadonlyArray<string>;
 }
 
-export const cookieScope = (
-  host: string,
-  path: string,
-  secure: boolean,
-): { readonly url: string; readonly domain: string | undefined } => {
+export interface CookieScope {
+  readonly url: string;
+  readonly domain: string | undefined;
+}
+
+export const cookieScope = (host: string, path: string, secure: boolean): CookieScope => {
   const isDomainCookie = host.startsWith(".");
   const unwrappedHost = bareHost(host);
+
   const authority =
     unwrappedHost.includes(":") && !(unwrappedHost.startsWith("[") && unwrappedHost.endsWith("]"))
       ? `[${unwrappedHost}]`
       : unwrappedHost;
+
   return {
     url: `${secure ? "https" : "http"}://${authority}${path}`,
     domain: isDomainCookie ? host : undefined,
@@ -56,5 +59,6 @@ export const snapshotCookieDatabase = Effect.fn("CookieDatabase.snapshotCookieDa
     const sql = yield* SqlClient.SqlClient;
     yield* sql`VACUUM INTO ${target}`;
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: cookiePath, readonly: true })));
+
   return target;
 });

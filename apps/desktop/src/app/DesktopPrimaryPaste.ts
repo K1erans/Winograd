@@ -21,6 +21,7 @@ const gsettingsQuery = ChildProcess.make(
   ["get", "org.gnome.desktop.interface", "gtk-enable-primary-paste"],
   { stdin: "ignore", stderr: "ignore" },
 );
+
 const dconfQuery = ChildProcess.make(
   "dconf",
   ["read", "/org/gnome/desktop/interface/gtk-enable-primary-paste"],
@@ -30,9 +31,11 @@ const dconfQuery = ChildProcess.make(
 export const readGtkPrimaryPasteEnabled = Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   const output = yield* env.XDG_CURRENT_DESKTOP?.split(":").includes("GNOME")
     ? spawner.string(gsettingsQuery)
     : spawner.string(dconfQuery).pipe(Effect.catch(() => spawner.string(gsettingsQuery)));
+
   return output.trim() !== "false";
 }).pipe(
   Effect.timeout("2 seconds"),
@@ -41,9 +44,11 @@ export const readGtkPrimaryPasteEnabled = Effect.gen(function* () {
 
 const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
+
   // Resolved before any window exists so the first preload never sees a provisional value.
   const enabled =
     platform === "darwin" || platform === "win32" ? true : yield* readGtkPrimaryPasteEnabled;
+
   return DesktopPrimaryPaste.of({ enabled });
 });
 

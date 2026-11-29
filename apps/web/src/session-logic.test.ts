@@ -1,4 +1,5 @@
 import {
+  AssetResource,
   MessageId,
   RuntimeRequestId,
   CheckpointId,
@@ -22,6 +23,7 @@ import {
 import type { ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { deriveMessagesTimelineRows } from "./components/chat/MessagesTimeline.logic";
 import * as DateTime from "effect/DateTime";
+import { Match } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -37,6 +39,7 @@ import {
   createMessageAttachmentPreviewProjector,
   providerErrorPresentation,
   type TimelineEntry,
+  type WorkLogEntry,
   workEntryIndicatesToolFailure,
   workEntryDisplayIndicatesToolFailure,
   workEntryIndicatesToolSuccess,
@@ -48,6 +51,13 @@ import {
   withStreamedText,
 } from "./test-fixtures";
 import type { ChatMessage } from "./types";
+
+type DynamicToolOutput = Extract<
+  OrchestrationV2TurnItem,
+  { readonly type: "dynamic_tool" }
+>["output"];
+
+const AttachmentAssetResource = AssetResource.members[3];
 
 function streamingPlanArtifact(
   fixture: ReturnType<typeof makeStreamingWorkTimelineFixture>,
@@ -105,6 +115,7 @@ describe("V2 session presentation", () => {
       lastError: null,
       updatedAt: "2026-09-29T00:00:00.000Z",
     });
+
     const runId = RunId.make("run-stop-while-starting");
 
     for (const status of ["preparing", "starting", "running"] as const) {
@@ -126,6 +137,7 @@ describe("V2 session presentation", () => {
 
   it("labels provider retry progress, delay, recovery, and exhaustion", () => {
     const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+
     const retryItem = {
       id: TurnItemId.make("item-provider-retry"),
       threadId: ThreadId.make("thread-provider-retry"),
@@ -162,12 +174,14 @@ describe("V2 session presentation", () => {
         failure: { ...retryItem.failure, class: "usage_limit" },
       }),
     ).toMatchObject({ label: "Usage limit reached after 2/10 retries" });
+
     const recoveredLimit = {
       ...retryItem,
       status: "completed" as const,
       completedAt: now,
       failure: { ...retryItem.failure, class: "usage_limit" as const },
     };
+
     const [recoveredEntry] = deriveTimelineEntriesFromVisibleTurnItems({
       visibleTurnItems: [
         {
@@ -180,6 +194,7 @@ describe("V2 session presentation", () => {
       ],
       optimisticMessages: [],
     });
+
     if (recoveredEntry?.kind !== "work") throw new Error("Expected recovered provider work");
     expect(recoveredEntry.entry.label).toBe("Provider recovered (2/10 retries)");
     expect(recoveredEntry.entry.sourceActivityKind).not.toBe("runtime.warning");
@@ -210,6 +225,7 @@ describe("V2 session presentation", () => {
     const turnStartMessageId = MessageId.make("message-turn-start");
     const steerMessageId = MessageId.make("message-steer");
     const assistantMessageId = MessageId.make("message-assistant");
+
     const messages: ChatMessage[] = [
       {
         id: turnStartMessageId,
@@ -241,6 +257,7 @@ describe("V2 session presentation", () => {
         updatedAt: "2026-06-20T00:00:02.000Z",
       },
     ];
+
     const timelineEntries: TimelineEntry[] = messages.map((message): TimelineEntry => ({
       id: message.id,
       kind: "message",
@@ -255,7 +272,7 @@ describe("V2 session presentation", () => {
         {
           runId,
           checkpointTurnCount: 1,
-          checkpointRef: "checkpoint-run-1" as never,
+          checkpointRef: CheckpointRef.make("checkpoint-run-1"),
           status: "ready",
           files: [],
           assistantMessageId,
@@ -270,38 +287,53 @@ describe("V2 session presentation", () => {
 
   describe("revert targets after a rewind", () => {
     const runId = (ordinal: number) => RunId.make(`run-${ordinal}`);
+
     const turn = (ordinal: number): TimelineEntry[] =>
       (["user", "assistant"] as const).map((role) => {
         const id = MessageId.make(`${role}-${ordinal}`);
         const createdAt = `2026-06-20T00:00:0${ordinal}.000Z`;
+
         return {
           id,
           kind: "message",
           createdAt,
-          message: {
-            id,
-            role,
-            text: role,
-            runId: runId(ordinal),
-            ...(role === "user" ? { inputIntent: "turn_start" as const } : {}),
-            streaming: false,
-            createdAt,
-            updatedAt: createdAt,
-          },
+          message:
+            role === "user"
+              ? {
+                  id,
+                  role,
+                  text: role,
+                  runId: runId(ordinal),
+                  inputIntent: "turn_start" as const,
+                  streaming: false,
+                  createdAt,
+                  updatedAt: createdAt,
+                }
+              : {
+                  id,
+                  role,
+                  text: role,
+                  runId: runId(ordinal),
+                  streaming: false,
+                  createdAt,
+                  updatedAt: createdAt,
+                },
         };
       });
+
     const checkpoint = (
       ordinal: number,
       status: "ready" | "missing" | "stale" | "error" = "ready",
     ) => ({
       runId: runId(ordinal),
       checkpointTurnCount: ordinal,
-      checkpointRef: `checkpoint-${ordinal}` as never,
+      checkpointRef: CheckpointRef.make(`checkpoint-${ordinal}`),
       status,
       files: [],
       assistantMessageId: MessageId.make(`assistant-${ordinal}`),
       completedAt: "2026-06-20T00:00:09.000Z",
     });
+
     const targets = (
       ordinals: ReadonlyArray<number>,
       checkpoints: ReadonlyArray<ReturnType<typeof checkpoint>>,
@@ -339,7 +371,9 @@ describe("V2 session presentation", () => {
     it("preserves a notification-only wake run while ignoring inherited and unrelated work", () => {
       const fixture = makeStreamingTimelineFixture();
       const first = fixture.visibleTurnItems[0]!;
+
       if (first.item.type !== "user_message") throw new Error("Expected a user message fixture.");
+
       const notification = {
         ...first,
         item: {
@@ -352,6 +386,7 @@ describe("V2 session presentation", () => {
           summary: "Delegated task finished",
         },
       };
+
       const inherited = {
         ...notification,
         visibility: "inherited" as const,
@@ -364,6 +399,7 @@ describe("V2 session presentation", () => {
           runId: runId(7),
         },
       };
+
       const work: TimelineEntry = {
         id: "background-work",
         kind: "work",
@@ -430,6 +466,7 @@ describe("V2 session presentation", () => {
 
     it("never rewinds to a tracked repository's checkpoint", () => {
       const now = DateTime.makeUnsafe("2026-11-10T00:00:00.000Z");
+
       const entry = (id: string, scope: string, ordinal: number, appRunOrdinal: number | null) => ({
         id: CheckpointId.make(id),
         threadId: ThreadId.make("thread"),
@@ -444,6 +481,7 @@ describe("V2 session presentation", () => {
         files: [],
         capturedAt: now,
       });
+
       const projection = {
         checkpoints: [
           entry("root-start", "root", 0, null),
@@ -467,6 +505,7 @@ describe("V2 session presentation", () => {
           },
         ],
       };
+
       expect(findRevertCheckpoint(projection, 0)?.id).toBe("root-start");
       expect(findRevertCheckpoint(projection, 1)?.id).toBe("root-1");
       expect(findRevertCheckpoint(null, 0)).toBeUndefined();
@@ -474,12 +513,14 @@ describe("V2 session presentation", () => {
 
     it("leaves inherited history uneditable and restores the first local run to thread start", () => {
       const fixture = makeStreamingTimelineFixture();
+
       const inheritedEntries = deriveTimelineEntriesFromVisibleTurnItems({
         visibleTurnItems: fixture.visibleTurnItems
           .filter(({ item }) => item.runId === fixture.historyRunId)
           .map((item) => ({ ...item, visibility: "inherited" as const })),
         optimisticMessages: [],
       });
+
       expect(
         Object.fromEntries(
           deriveRevertTurnCountByUserMessageId({
@@ -496,6 +537,7 @@ describe("V2 session presentation", () => {
     const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
     const threadId = ThreadId.make("thread-visible");
     const runId = RunId.make("run-visible");
+
     const base = (id: string, ordinal: number) => ({
       id: TurnItemId.make(id),
       threadId,
@@ -512,6 +554,7 @@ describe("V2 session presentation", () => {
       completedAt: now,
       updatedAt: now,
     });
+
     const userItem = {
       ...base("item-user", 0),
       type: "user_message" as const,
@@ -522,11 +565,13 @@ describe("V2 session presentation", () => {
       createdBy: "user" as const,
       creationSource: "web" as const,
     } satisfies OrchestrationV2TurnItem;
+
     const requestItem = {
       ...base("item-interrupt-request", 1),
       type: "run_interrupt_request" as const,
       message: "Stopping",
     } satisfies OrchestrationV2TurnItem;
+
     const commandItem = {
       ...base("item-command", 2),
       type: "command_execution" as const,
@@ -534,11 +579,13 @@ describe("V2 session presentation", () => {
       output: "done",
       exitCode: 0,
     } satisfies OrchestrationV2TurnItem;
+
     const resultItem = {
       ...base("item-interrupt-result", 3),
       type: "run_interrupt_result" as const,
       message: "Stopped",
     } satisfies OrchestrationV2TurnItem;
+
     const todoItem = {
       ...base("item-todo", 4),
       type: "todo_list" as const,
@@ -549,6 +596,7 @@ describe("V2 session presentation", () => {
         { id: "step-2", text: "Second", status: "pending" as const },
       ],
     } satisfies OrchestrationV2TurnItem;
+
     const errorItem = {
       ...base("item-error", 5),
       status: "failed" as const,
@@ -560,6 +608,7 @@ describe("V2 session presentation", () => {
         retryable: false,
       },
     } satisfies OrchestrationV2TurnItem;
+
     const threadCreatedItem = {
       ...base("item-thread-created", 6),
       type: "thread_created" as const,
@@ -569,6 +618,7 @@ describe("V2 session presentation", () => {
       targetProviderInstanceId: ProviderInstanceId.make("claude-default"),
       targetModel: "claude-sonnet-4-6",
     } satisfies OrchestrationV2TurnItem;
+
     const workspacePreparationItem = {
       ...base("item-workspace-preparation", 7),
       type: "command_execution" as const,
@@ -577,6 +627,7 @@ describe("V2 session presentation", () => {
       output: "Workspace preparation completed.",
       exitCode: 0,
     } satisfies OrchestrationV2TurnItem;
+
     const visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = [
       userItem,
       requestItem,
@@ -611,21 +662,26 @@ describe("V2 session presentation", () => {
     const commandEntry = entries[2];
     const userEntry = entries[0];
     expect(userEntry?.kind).toBe("message");
+
     if (userEntry?.kind === "message") {
       expect(userEntry.projectedItem).toBe(visibleTurnItems[0]);
       expect(userEntry.message.inputIntent).toBe("turn_start");
       expect(userEntry.message.createdBy).toBe("user");
       expect(userEntry.message.creationSource).toBe("web");
     }
+
     expect(commandEntry?.kind).toBe("work");
+
     if (commandEntry?.kind === "work") {
       expect(commandEntry.entry.projectedItem).toBe(visibleTurnItems[2]);
       expect(commandEntry.entry.structuredPayload).toBe(commandItem);
       expect(commandEntry.entry.command).toBe(commandItem.input);
       expect(commandEntry.entry.detail).toBeUndefined();
     }
+
     const errorEntry = entries[5];
     expect(errorEntry?.kind).toBe("work");
+
     if (errorEntry?.kind === "work") {
       expect(errorEntry.entry.projectedItem).toBe(visibleTurnItems[5]);
       expect(errorEntry.entry.label).toBe("Provider error");
@@ -633,11 +689,14 @@ describe("V2 session presentation", () => {
       expect(errorEntry.entry.tone).toBe("info");
       expect(errorEntry.entry.toolLifecycleStatus).toBe("failed");
     }
+
     const threadCreatedEntry = entries[6];
     expect(threadCreatedEntry?.kind).toBe("work");
+
     if (threadCreatedEntry?.kind === "work") {
       expect(threadCreatedEntry.entry.projectedItem?.item.type).toBe("thread_created");
     }
+
     expect(
       deriveTimelineEntriesFromVisibleTurnItems({
         visibleTurnItems: [
@@ -663,6 +722,7 @@ describe("V2 session presentation", () => {
       const nodeId = NodeId.make("node-tasks");
       const planId = PlanId.make("plan-tasks");
       const steps = [{ id: "step-1", text: "Verify the change", status: stepStatus }];
+
       const item = {
         id: TurnItemId.make("item-tasks"),
         threadId: projection.thread.id,
@@ -682,6 +742,7 @@ describe("V2 session presentation", () => {
         planId,
         steps,
       } satisfies OrchestrationV2TurnItem;
+
       const plans = [
         {
           id: planId,
@@ -724,6 +785,7 @@ describe("V2 session presentation", () => {
     const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
     const runId = RunId.make("run-dispatched-queued");
     const messageId = MessageId.make("message-dispatched-queued");
+
     const optimisticMessage = {
       id: messageId,
       role: "user" as const,
@@ -767,6 +829,7 @@ describe("V2 session presentation", () => {
       scheduledTaskId: ScheduledTaskId.make("task-queued"),
       senderThreadId: ThreadId.make("thread-agent-sender"),
     } satisfies OrchestrationV2TurnItem;
+
     for (const inputIntent of [
       "queued_turn",
       "turn_start",
@@ -788,6 +851,7 @@ describe("V2 session presentation", () => {
         }),
       ).toHaveLength(inputIntent === "queued_turn" ? 0 : 1);
     }
+
     const promotedEntries = deriveTimelineEntriesFromVisibleTurnItems({
       visibleTurnItems: [
         {
@@ -800,8 +864,10 @@ describe("V2 session presentation", () => {
       ],
       optimisticMessages: [optimisticMessage],
     });
+
     expect(promotedEntries.map((entry) => entry.id)).toEqual([messageId]);
     expect(promotedEntries[0]?.kind).toBe("message");
+
     if (promotedEntries[0]?.kind === "message") {
       expect(promotedEntries[0].message.inputIntent).toBe("turn_start");
       expect(promotedEntries[0].message.scheduledTaskId).toBe("task-queued");
@@ -811,6 +877,7 @@ describe("V2 session presentation", () => {
 
   it("anchors feedback before later committed turns without reordering canonical history", () => {
     const threadId = ThreadId.make("thread-feedback-order");
+
     const messageItem = (input: {
       readonly id: string;
       readonly role: "user" | "assistant";
@@ -818,6 +885,7 @@ describe("V2 session presentation", () => {
       readonly ordinal: number;
     }): OrchestrationV2TurnItem => {
       const timestamp = DateTime.makeUnsafe(input.createdAt);
+
       const common = {
         id: TurnItemId.make(`item-${input.id}`),
         threadId,
@@ -836,6 +904,7 @@ describe("V2 session presentation", () => {
         messageId: MessageId.make(input.id),
         text: input.id,
       };
+
       return input.role === "user"
         ? {
             ...common,
@@ -847,6 +916,7 @@ describe("V2 session presentation", () => {
           }
         : { ...common, type: "assistant_message", streaming: false };
     };
+
     const canonicalItems = [
       messageItem({ id: "old-user", role: "user", createdAt: "2026-08-29T00:00:01Z", ordinal: 1 }),
       messageItem({
@@ -868,6 +938,7 @@ describe("V2 session presentation", () => {
         ordinal: 4,
       }),
     ];
+
     const visibleTurnItems = canonicalItems.map((item, position) => ({
       position,
       visibility: "local" as const,
@@ -875,6 +946,7 @@ describe("V2 session presentation", () => {
       sourceItemId: item.id,
       item,
     }));
+
     const feedback = (id: string, role: "user" | "assistant"): ChatMessage => ({
       id: MessageId.make(id),
       role,
@@ -884,6 +956,7 @@ describe("V2 session presentation", () => {
       createdAt: "2026-08-29T00:00:03Z",
       updatedAt: "2026-08-29T00:00:03Z",
     });
+
     const entries = deriveTimelineEntriesFromVisibleTurnItems({
       visibleTurnItems,
       anchoredMessages: [
@@ -918,6 +991,7 @@ describe("V2 session presentation", () => {
     const runId = RunId.make("run-timeline-artifacts");
     const nodeId = NodeId.make("node-timeline-artifacts");
     const planId = PlanId.make("plan-timeline-artifacts");
+
     const base = {
       threadId,
       runId,
@@ -932,6 +1006,7 @@ describe("V2 session presentation", () => {
       completedAt: now,
       updatedAt: now,
     };
+
     const planItem = {
       ...base,
       id: TurnItemId.make("item-proposed-plan"),
@@ -941,6 +1016,7 @@ describe("V2 session presentation", () => {
       markdown: "Finished plan",
       streaming: false,
     } satisfies OrchestrationV2TurnItem;
+
     const fileItem = {
       ...base,
       id: TurnItemId.make("item-file-change"),
@@ -949,6 +1025,7 @@ describe("V2 session presentation", () => {
       fileName: "src/example.ts",
       newStr: "export const answer = 42;\n",
     } satisfies OrchestrationV2TurnItem;
+
     const visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = [
       planItem,
       fileItem,
@@ -978,11 +1055,14 @@ describe("V2 session presentation", () => {
     });
 
     expect(entries[0]?.kind).toBe("proposed-plan");
+
     if (entries[0]?.kind === "proposed-plan") {
       expect(entries[0].proposedPlan.status).toBe("completed");
       expect(entries[0].proposedPlan.planMarkdown).toBe("Finished plan");
     }
+
     expect(entries[1]?.kind).toBe("work");
+
     if (entries[1]?.kind === "work") {
       expect(entries[1].entry.detail).toBeUndefined();
       expect(entries[1].entry.changedFiles).toEqual([fileItem.fileName]);
@@ -1000,6 +1080,7 @@ describe("V2 session presentation", () => {
     const activeAttemptId = RunAttemptId.make("attempt-2");
     const providerInstanceId = ProviderInstanceId.make("codex-default");
     const providerThreadId = ProviderThreadId.make("provider-thread-attempts");
+
     const attempts: ReadonlyArray<OrchestrationV2RunAttempt> = [
       {
         id: supersededAttemptId,
@@ -1028,6 +1109,7 @@ describe("V2 session presentation", () => {
         completedAt: null,
       },
     ];
+
     const node = (
       id: OrchestrationV2ExecutionNode["id"],
       rootNodeId: OrchestrationV2ExecutionNode["rootNodeId"],
@@ -1049,11 +1131,13 @@ describe("V2 session presentation", () => {
       startedAt: now,
       completedAt: null,
     });
+
     const nodes = [
       node(supersededRootNodeId, supersededRootNodeId, null),
       node(supersededChildNodeId, supersededRootNodeId, supersededRootNodeId),
       node(activeRootNodeId, activeRootNodeId, null),
     ];
+
     const assistantItem = (
       id: string,
       messageId: string,
@@ -1080,6 +1164,7 @@ describe("V2 session presentation", () => {
       text,
       streaming: true,
     });
+
     const items = [
       assistantItem(
         "item-superseded",
@@ -1090,6 +1175,7 @@ describe("V2 session presentation", () => {
       ),
       assistantItem("item-active", "message-active", activeRootNodeId, "Current response", 1),
     ];
+
     const visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = items.map(
       (item, position) => ({
         position,
@@ -1113,12 +1199,14 @@ describe("V2 session presentation", () => {
     ]);
     const input = { visibleTurnItems, optimisticMessages: [], attempts, nodes };
     const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
+
     const nextInput = {
       ...input,
       attempts: attempts.map((attempt) =>
         attempt.id === activeAttemptId ? { ...attempt, status: "superseded" as const } : attempt,
       ),
     };
+
     const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(nextInput, previous);
     expect(next.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(nextInput));
     expect(next.entries.at(-1)?.attempt?.status).toBe("superseded");
@@ -1128,6 +1216,7 @@ describe("V2 session presentation", () => {
 
 describe("native provider presentation in the v2 timeline", () => {
   const timestamp = DateTime.makeUnsafe("2026-09-04T12:00:00.000Z");
+
   const base = {
     id: TurnItemId.make("native-item"),
     threadId: ThreadId.make("native-thread"),
@@ -1144,6 +1233,7 @@ describe("native provider presentation in the v2 timeline", () => {
     completedAt: timestamp,
     updatedAt: timestamp,
   };
+
   const visible = (item: OrchestrationV2TurnItem): OrchestrationV2ProjectedTurnItem => ({
     position: 0,
     visibility: "local",
@@ -1154,6 +1244,7 @@ describe("native provider presentation in the v2 timeline", () => {
 
   it("keeps async answers in the question row, including incrementally appended replies", () => {
     const requestId = RuntimeRequestId.make("question");
+
     const question: OrchestrationV2TurnItem = {
       ...base,
       type: "user_input_request",
@@ -1161,6 +1252,7 @@ describe("native provider presentation in the v2 timeline", () => {
       questions: [],
       questionAnswer: { requestId, answers: { color: "Blue" }, attachmentsByQuestionId: {} },
     };
+
     const reply: OrchestrationV2TurnItem = {
       ...base,
       id: TurnItemId.make("answer"),
@@ -1172,6 +1264,7 @@ describe("native provider presentation in the v2 timeline", () => {
       creationSource: "server",
       attachments: [],
     };
+
     const input = { visibleTurnItems: [visible(question)], optimisticMessages: [] };
     const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
     const nextInput = { ...input, visibleTurnItems: [...input.visibleTurnItems, visible(reply)] };
@@ -1180,10 +1273,12 @@ describe("native provider presentation in the v2 timeline", () => {
     expect(next.entries).toHaveLength(1);
     const replyFirst = { ...input, visibleTurnItems: [visible(reply)] };
     const replyProjection = deriveTimelineEntriesFromVisibleTurnItemsWithState(replyFirst);
+
     const questionAfterReply = {
       ...input,
       visibleTurnItems: [...replyFirst.visibleTurnItems, visible(question)],
     };
+
     expect(
       deriveTimelineEntriesFromVisibleTurnItemsWithState(questionAfterReply, replyProjection)
         .entries,
@@ -1201,8 +1296,10 @@ describe("native provider presentation in the v2 timeline", () => {
 
   it("shows a late async answer that started a later run where that run begins", () => {
     const requestId = RuntimeRequestId.make("late-question");
+
     const inRun = (item: OrchestrationV2TurnItem, runId: string, ordinal: number) =>
       visible({ ...item, runId: RunId.make(runId), ordinal });
+
     const userMessage = (
       id: string,
       text: string,
@@ -1217,6 +1314,7 @@ describe("native provider presentation in the v2 timeline", () => {
       creationSource: "web",
       attachments: [],
     });
+
     const assistantMessage = (id: string, text: string): OrchestrationV2TurnItem => ({
       ...base,
       id: TurnItemId.make(id),
@@ -1225,6 +1323,7 @@ describe("native provider presentation in the v2 timeline", () => {
       text,
       streaming: false,
     });
+
     const question = inRun(
       {
         ...base,
@@ -1237,12 +1336,15 @@ describe("native provider presentation in the v2 timeline", () => {
       "run-8",
       8_000_070,
     );
+
     const answerMessageId = MessageId.make(`async-answer:${requestId}`);
+
     const settledPrefix = [
       question,
       inRun(userMessage("queued", "Queued follow-up"), "run-9", 9_000_001),
       inRun(assistantMessage("reply-9", "RUN 9 REPLY"), "run-9", 9_000_002),
     ];
+
     const lateRun = [
       inRun(
         {
@@ -1255,18 +1357,23 @@ describe("native provider presentation in the v2 timeline", () => {
       ),
       inRun(assistantMessage("reply-10", "RUN 10 ACKNOWLEDGED BLUE"), "run-10", 10_000_002),
     ];
+
     const input = { visibleTurnItems: [...settledPrefix, ...lateRun], optimisticMessages: [] };
+
     const messageIds = (entries: ReadonlyArray<TimelineEntry>) =>
       entries.flatMap((entry) => (entry.kind === "message" ? [entry.message.id] : []));
+
     const expectedMessageIds = ["queued", "reply-9", answerMessageId, "reply-10"];
 
     expect
       .soft(messageIds(deriveTimelineEntriesFromVisibleTurnItems(input)), "full projection")
       .toEqual(expectedMessageIds);
+
     const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState({
       ...input,
       visibleTurnItems: settledPrefix,
     });
+
     expect
       .soft(
         messageIds(deriveTimelineEntriesFromVisibleTurnItemsWithState(input, previous).entries),
@@ -1283,6 +1390,7 @@ describe("native provider presentation in the v2 timeline", () => {
       text: "Done",
       streaming: false,
     };
+
     const checkpoint: OrchestrationV2TurnItem = {
       ...base,
       id: TurnItemId.make("checkpoint"),
@@ -1291,11 +1399,14 @@ describe("native provider presentation in the v2 timeline", () => {
       scopeId: CheckpointScopeId.make("scope"),
       files: [],
     };
+
     const entries = deriveTimelineEntriesFromVisibleTurnItems({
       visibleTurnItems: [visible(message), visible(checkpoint)],
       optimisticMessages: [],
     });
+
     expect(entries.map((entry) => entry.kind)).toEqual(["message"]);
+
     const rows = deriveMessagesTimelineRows({
       timelineEntries: entries,
       latestRun: {
@@ -1309,6 +1420,7 @@ describe("native provider presentation in the v2 timeline", () => {
       turnDiffSummaries: [],
       supportsConversationRollback: false,
     });
+
     expect(rows.map((row) => row.kind)).toEqual(["message"]);
   });
 
@@ -1323,10 +1435,12 @@ describe("native provider presentation in the v2 timeline", () => {
       input: "foo",
       ...result,
     } satisfies OrchestrationV2TurnItem;
+
     const [entry] = deriveTimelineEntriesFromVisibleTurnItems({
       visibleTurnItems: [visible(item)],
       optimisticMessages: [],
     });
+
     if (entry?.kind !== "work") throw new Error("Expected a command work entry");
 
     expect(entry.entry.detail).toBeUndefined();
@@ -1339,8 +1453,10 @@ describe("native provider presentation in the v2 timeline", () => {
 
 describe("HTML renders in the timeline", () => {
   const runId = RunId.make("render-run");
+
   const at = (second: number) =>
     DateTime.makeUnsafe(`2026-09-04T12:00:${String(second).padStart(2, "0")}.000Z`);
+
   const base = (id: string, second: number) => ({
     id: TurnItemId.make(id),
     threadId: ThreadId.make("render-thread"),
@@ -1357,6 +1473,7 @@ describe("HTML renders in the timeline", () => {
     completedAt: at(second),
     updatedAt: at(second),
   });
+
   const visible = (item: OrchestrationV2TurnItem): OrchestrationV2ProjectedTurnItem => ({
     position: item.ordinal,
     visibility: "local",
@@ -1364,23 +1481,36 @@ describe("HTML renders in the timeline", () => {
     sourceItemId: item.id,
     item,
   });
+
   const htmlRender = { attachmentId: "render-thread-chart.html", title: "Chart", height: 420 };
+
   const renderCall = (
     status: OrchestrationV2TurnItem["status"],
-    output?: unknown,
-  ): OrchestrationV2TurnItem => ({
-    ...base("render", 2),
-    status,
-    type: "dynamic_tool",
-    toolName: "mcp__t3-code__html_render",
-    input: { title: "Chart", height: 420 },
-    ...(output === undefined ? {} : { output }),
-  });
+    output?: DynamicToolOutput,
+  ): OrchestrationV2TurnItem =>
+    output === undefined
+      ? {
+          ...base("render", 2),
+          status,
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__html_render",
+          input: { title: "Chart", height: 420 },
+        }
+      : {
+          ...base("render", 2),
+          status,
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__html_render",
+          input: { title: "Chart", height: 420 },
+          output,
+        };
+
   const command = (id: string, second: number): OrchestrationV2TurnItem => ({
     ...base(id, second),
     type: "command_execution",
     input: "vp test run",
   });
+
   const turn = (render: OrchestrationV2TurnItem) => {
     const items: OrchestrationV2TurnItem[] = [
       {
@@ -1404,31 +1534,50 @@ describe("HTML renders in the timeline", () => {
         streaming: false,
       },
     ];
+
     return deriveTimelineEntriesFromVisibleTurnItems({
       visibleTurnItems: items.map(visible),
       optimisticMessages: [],
     });
   };
+
   const rowsFor = (entries: TimelineEntry[], expanded: boolean) =>
-    deriveMessagesTimelineRows({
-      timelineEntries: entries,
-      latestRun: {
-        runId,
-        status: "completed",
-        startedAt: DateTime.formatIso(at(0)),
-        completedAt: DateTime.formatIso(at(5)),
-      },
-      ...(expanded ? { expandedRunIds: new Set([runId]) } : {}),
-      isWorking: false,
-      activeTurnStartedAt: null,
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    }).map((row) => row.kind);
+    deriveMessagesTimelineRows(
+      expanded
+        ? {
+            timelineEntries: entries,
+            latestRun: {
+              runId,
+              status: "completed",
+              startedAt: DateTime.formatIso(at(0)),
+              completedAt: DateTime.formatIso(at(5)),
+            },
+            expandedRunIds: new Set([runId]),
+            isWorking: false,
+            activeTurnStartedAt: null,
+            turnDiffSummaries: [],
+            supportsConversationRollback: false,
+          }
+        : {
+            timelineEntries: entries,
+            latestRun: {
+              runId,
+              status: "completed",
+              startedAt: DateTime.formatIso(at(0)),
+              completedAt: DateTime.formatIso(at(5)),
+            },
+            isWorking: false,
+            activeTurnStartedAt: null,
+            turnDiffSummaries: [],
+            supportsConversationRollback: false,
+          },
+    ).map((row) => row.kind);
 
   it("shows a completed render in place, above the reply, through the turn fold", () => {
     const entries = turn(
       renderCall("completed", { structuredContent: { htmlRender }, content: [] }),
     );
+
     expect(entries.find((entry) => entry.kind === "html-render")).toMatchObject({
       id: "render",
       runId,
@@ -1447,17 +1596,28 @@ describe("HTML renders in the timeline", () => {
 
   it("shows a sent message in place through the turn fold, and only once sent", () => {
     const sentMessage = "Draft reply:\n\n> Thanks, Thursday works.";
+
     const send = (
       status: OrchestrationV2TurnItem["status"],
-      output?: unknown,
-    ): OrchestrationV2TurnItem => ({
-      ...base("render", 2),
-      status,
-      type: "dynamic_tool",
-      toolName: "mcp__t3-code__send_to_user",
-      input: { message: sentMessage },
-      ...(output === undefined ? {} : { output }),
-    });
+      output?: DynamicToolOutput,
+    ): OrchestrationV2TurnItem =>
+      output === undefined
+        ? {
+            ...base("render", 2),
+            status,
+            type: "dynamic_tool",
+            toolName: "mcp__t3-code__send_to_user",
+            input: { message: sentMessage },
+          }
+        : {
+            ...base("render", 2),
+            status,
+            type: "dynamic_tool",
+            toolName: "mcp__t3-code__send_to_user",
+            input: { message: sentMessage },
+            output,
+          };
+
     const entries = turn(send("completed", { structuredContent: { sentMessage }, content: [] }));
     expect(entries.find((entry) => entry.kind === "sent-message")).toMatchObject({
       id: "render",
@@ -1475,10 +1635,13 @@ describe("HTML renders in the timeline", () => {
       tool: "get_weather",
       resourceUri: "ui://weather/dashboard",
     };
+
     const call = renderCall("completed", { t3McpApp: mcpApp, result: { content: [] } });
+
     const entries = turn(
       call.type === "dynamic_tool" ? { ...call, toolName: "weather.get_weather" } : call,
     );
+
     expect(entries.find((entry) => entry.kind === "mcp-app")).toMatchObject({
       id: "mcp-app:render",
       itemId: "render",
@@ -1494,17 +1657,22 @@ describe("HTML renders in the timeline", () => {
       tool: "aggregate_rum_events",
       resourceUri: "ui://repro/dataviz",
     };
+
     const result = { content: [{ type: "text", text: "Notice\nview\tcount\n/home\t42" }] };
     const call = renderCall("completed", { t3McpApp: mcpApp, result });
+
     const entries = turn(
       call.type === "dynamic_tool" ? { ...call, toolName: "repro.aggregate_rum_events" } : call,
     );
+
     expect(entries.find((entry) => entry.kind === "mcp-app")).toMatchObject({ mcpApp });
+
     const toolRows = entries.flatMap((entry) =>
       entry.kind === "work" && entry.entry.toolTitle === "repro.aggregate_rum_events"
         ? [entry.entry]
         : [],
     );
+
     expect(toolRows).toMatchObject([{ toolData: { output: { result } } }]);
   });
 
@@ -1515,18 +1683,23 @@ describe("HTML renders in the timeline", () => {
       tool: "aggregate_rum_events",
       resourceUri: "ui://repro/dataviz",
     };
-    const call = (output: unknown) => ({
+
+    const call = (output: DynamicToolOutput) => ({
       ...renderCall("completed", output),
       toolName: "repro.aggregate_rum_events",
     });
+
     const result = { content: [{ type: "text", text: "rows" }] };
-    const input = (output: unknown) => ({
+
+    const input = (output: DynamicToolOutput) => ({
       visibleTurnItems: [visible(command("before", 1)), visible(call(output))],
       optimisticMessages: [],
     });
+
     const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(
       input({ t3McpApp: mcpApp, result }),
     );
+
     const nextInput = input({ result });
     const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(nextInput, previous);
     expect(next.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(nextInput));
@@ -1539,13 +1712,16 @@ describe("HTML renders in the timeline", () => {
       tool: "create_pull_request",
       resourceUri: "ui://github-mcp-server/pr-create",
     };
+
     const call = renderCall("failed", {
       t3McpApp: mcpApp,
       result: { content: [], isError: true },
     });
+
     const entries = turn(
       call.type === "dynamic_tool" ? { ...call, toolName: "github.create_pull_request" } : call,
     );
+
     expect(entries.find((entry) => entry.kind === "mcp-app")).toMatchObject({ mcpApp });
   });
 
@@ -1563,11 +1739,13 @@ describe("HTML renders in the timeline", () => {
       startedAt: at(0),
       completedAt: at(4),
     };
+
     const entries = turn(
       renderCall("completed", { structuredContent: { htmlRender }, content: [] }),
     ).map((entry) =>
       entry.kind === "message" && entry.message.role === "user" ? entry : { ...entry, attempt },
     );
+
     expect(rowsFor(entries, true)).toEqual(["message", "turn-fold", "attempt-fold", "html-render"]);
   });
 
@@ -1583,14 +1761,13 @@ describe("HTML renders in the timeline", () => {
 });
 
 describe("work-log failure policy (#7999/#7893)", () => {
-  const toolEntry = (overrides: Record<string, unknown>) =>
-    ({
-      id: "entry-1",
-      createdAt: "2026-08-27T00:00:00.000Z",
-      label: "Ran command",
-      tone: "tool",
-      ...overrides,
-    }) as never;
+  const toolEntry = (overrides: Partial<WorkLogEntry>): WorkLogEntry => ({
+    id: "entry-1",
+    createdAt: "2026-08-27T00:00:00.000Z",
+    label: "Ran command",
+    tone: "tool",
+    ...overrides,
+  });
 
   it("flags success-status rows whose output text reports a failure", () => {
     expect(
@@ -1610,6 +1787,7 @@ describe("work-log failure policy (#7999/#7893)", () => {
       toolLifecycleStatus: "completed",
       command: "rg 'command not found' src/",
     });
+
     expect(workEntryIndicatesToolFailure(entry)).toBe(true);
     expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
   });
@@ -1618,6 +1796,7 @@ describe("work-log failure policy (#7999/#7893)", () => {
 describe("incremental v2 timeline entries", () => {
   it("retains history and attachment previews through decoded streaming updates", () => {
     const fixture = makeStreamingTimelineFixture("Partial");
+
     const attachment = {
       type: "image" as const,
       id: "stream-image",
@@ -1625,21 +1804,27 @@ describe("incremental v2 timeline entries", () => {
       mimeType: "image/png",
       sizeBytes: 42,
     };
+
     const visibleTurnItems = fixture.visibleTurnItems.map((row) =>
       row.item.type === "assistant_message"
         ? { ...row, item: { ...row.item, attachments: [attachment] } }
         : row,
     );
+
     const input = {
       visibleTurnItems,
       optimisticMessages: [],
       attachmentUrlById: new Map([[attachment.id, "https://server.test/image"]]),
     };
+
     const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
     Object.freeze(previous.entries);
+
     for (const entry of previous.entries) Object.freeze(entry);
     const last = visibleTurnItems.at(-1)!;
+
     if (last.item.type !== "assistant_message") throw new Error("Expected assistant fixture");
+
     const nextItem = {
       ...last,
       item: {
@@ -1650,21 +1835,27 @@ describe("incremental v2 timeline entries", () => {
         updatedAt: DateTime.makeUnsafe(fixture.time(8)),
       },
     };
+
     const nextInput = {
       ...input,
       visibleTurnItems: [...visibleTurnItems.slice(0, -1), nextItem],
       attachmentUrlById: new Map(input.attachmentUrlById),
     };
+
     const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(nextInput, previous);
     expect(next.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(nextInput));
+
     for (const [index, entry] of previous.entries.slice(0, -1).entries()) {
       expect(next.entries[index]).toBe(entry);
     }
+
     const beforeMessage = previous.entries.at(-1)!;
     const nextMessage = next.entries.at(-1)!;
+
     if (beforeMessage.kind !== "message" || nextMessage.kind !== "message") {
       throw new Error("Expected assistant entries");
     }
+
     expect(nextMessage.message.attachments).toBe(beforeMessage.message.attachments);
     expect(nextMessage.projectedItem).toBe(nextItem);
     expect(nextMessage.message.text).toBe("Next token");
@@ -1674,6 +1865,7 @@ describe("incremental v2 timeline entries", () => {
       ...nextInput,
       attachmentUrlById: new Map([[attachment.id, "https://renewed.test/image"]]),
     };
+
     const renewed = deriveTimelineEntriesFromVisibleTurnItemsWithState(renewedInput, next);
     expect(renewed.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(renewedInput));
     expect(renewed.entries.at(-1)).toMatchObject({
@@ -1686,6 +1878,7 @@ describe("incremental v2 timeline entries", () => {
     const restored = deriveTimelineEntriesFromVisibleTurnItemsWithState(restoredInput, renewed);
     expect(restored.entries.at(-1)).toMatchObject({ message: { attachments: [attachment] } });
     const restoredMessage = restored.entries.at(-1)!;
+
     if (restoredMessage.kind !== "message") throw new Error("Expected assistant entry");
     expect(restoredMessage.message.attachments?.[0]).not.toHaveProperty("previewUrl");
   });
@@ -1695,6 +1888,7 @@ describe("incremental v2 timeline entries", () => {
     const input = { visibleTurnItems: fixture.visibleTurnItems, optimisticMessages: [] };
     const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
     const last = fixture.visibleTurnItems.at(-1)!;
+
     const appended = {
       ...last,
       position: last.position + 1,
@@ -1706,26 +1900,31 @@ describe("incremental v2 timeline entries", () => {
         startedAt: DateTime.makeUnsafe(fixture.time(0)),
       },
     };
+
     const nextInput = { ...input, visibleTurnItems: [...input.visibleTurnItems, appended] };
     const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(nextInput, previous);
     expect(next.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(nextInput));
     expect(next.entries.at(-1)).toMatchObject({ id: "late-message" });
+
     for (const [index, entry] of previous.entries.entries())
       expect(next.entries[index]).toBe(entry);
   });
 
   it("re-derives only the work entry whose tool item changed", () => {
     const fixture = makeStreamingTimelineFixture("Partial");
+
     const visibleTurnItems = fixture.visibleTurnItems.map((row) =>
       row.item.id === "live-work"
         ? { ...row, item: { ...row.item, status: "running" as const, completedAt: null } }
         : row,
     );
+
     const input = { visibleTurnItems, optimisticMessages: [] };
     const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
     const nextInput = { ...input, visibleTurnItems: fixture.visibleTurnItems };
     const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(nextInput, previous);
     expect(next.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(nextInput));
+
     for (const [index, entry] of previous.entries.entries()) {
       if (entry.id === "live-work") expect(next.entries[index]).not.toBe(entry);
       else expect(next.entries[index]).toBe(entry);
@@ -1745,7 +1944,9 @@ describe("incremental v2 timeline entries", () => {
         },
       ],
     };
+
     const anchored = deriveTimelineEntriesFromVisibleTurnItemsWithState(anchoredInput);
+
     const movedInput = {
       ...anchoredInput,
       visibleTurnItems: anchoredInput.visibleTurnItems.map((row) =>
@@ -1754,6 +1955,7 @@ describe("incremental v2 timeline entries", () => {
           : row,
       ),
     };
+
     expect(
       deriveTimelineEntriesFromVisibleTurnItemsWithState(movedInput, anchored).entries,
     ).toEqual(deriveTimelineEntriesFromVisibleTurnItems(movedInput));
@@ -1766,36 +1968,44 @@ describe("incremental v2 timeline entries", () => {
       const input = { visibleTurnItems: fixture.visibleTurnItems, optimisticMessages: [] };
       const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
       const last = fixture.visibleTurnItems.at(-1)!;
+
       if (last.item.type !== "assistant_message") throw new Error("Expected assistant fixture");
+
+      const changedItem = Match.value(change).pipe(
+        Match.when("completion", () => ({
+          ...last.item,
+          streaming: false,
+          status: "completed" as const,
+        })),
+        Match.when("ordering", () => ({
+          ...last.item,
+          startedAt: DateTime.makeUnsafe(fixture.time(0)),
+        })),
+        Match.when("run", () => ({ ...last.item, runId: fixture.historyRunId })),
+        Match.orElse(() => ({
+          ...last.item,
+          attachments: [
+            {
+              type: "image",
+              id: "new-image",
+              name: "new.png",
+              mimeType: "image/png",
+              sizeBytes: 42,
+            },
+          ],
+        })),
+      );
+
       const changed =
         change === "provenance"
           ? { ...last, sourceThreadId: ThreadId.make("inherited-thread") }
-          : {
-              ...last,
-              item:
-                change === "completion"
-                  ? { ...last.item, streaming: false, status: "completed" as const }
-                  : change === "ordering"
-                    ? { ...last.item, startedAt: DateTime.makeUnsafe(fixture.time(0)) }
-                    : change === "run"
-                      ? { ...last.item, runId: fixture.historyRunId }
-                      : {
-                          ...last.item,
-                          attachments: [
-                            {
-                              type: "image",
-                              id: "new-image",
-                              name: "new.png",
-                              mimeType: "image/png",
-                              sizeBytes: 42,
-                            },
-                          ],
-                        },
-            };
+          : { ...last, item: changedItem };
+
       const nextInput = {
         ...input,
         visibleTurnItems: [...input.visibleTurnItems.slice(0, -1), changed],
       };
+
       const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(nextInput, previous);
       expect(next.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(nextInput));
       expect(next.entries.at(-1)).not.toBe(previous.entries.at(-1));
@@ -1804,6 +2014,7 @@ describe("incremental v2 timeline entries", () => {
 
   it("deduplicates optimistic sends when committed items arrive and retains anchored ordering", () => {
     const fixture = makeStreamingTimelineFixture();
+
     const input = {
       visibleTurnItems: fixture.visibleTurnItems.slice(0, 3),
       optimisticMessages: [
@@ -1829,6 +2040,7 @@ describe("incremental v2 timeline entries", () => {
         },
       ],
     };
+
     const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
     const nextInput = { ...input, visibleTurnItems: fixture.visibleTurnItems };
     const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(nextInput, previous);
@@ -1849,6 +2061,7 @@ describe("incremental v2 timeline entries", () => {
     const fixture = makeStreamingWorkTimelineFixture("proposed_plan");
     // Codex emits `plan.updated` with each delta, so the artifact array is rebuilt too.
     const plans = (markdown: string) => [streamingPlanArtifact(fixture, markdown, "active")];
+
     let input = {
       visibleTurnItems: withStreamedText(
         fixture.visibleTurnItems,
@@ -1859,7 +2072,9 @@ describe("incremental v2 timeline entries", () => {
       optimisticMessages: [],
       plans: plans("Let"),
     };
+
     let projection = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
+
     for (const [step, text] of ["Let me", "Let me check the tests"].entries()) {
       input = {
         visibleTurnItems: withStreamedText(
@@ -1874,6 +2089,7 @@ describe("incremental v2 timeline entries", () => {
       const previous = projection;
       projection = deriveTimelineEntriesFromVisibleTurnItemsWithState(input, previous);
       expect(projection.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(input));
+
       for (const [index, entry] of previous.entries.entries()) {
         if (entry.id !== fixture.streamingItemId) expect(projection.entries[index]).toBe(entry);
       }
@@ -1882,22 +2098,26 @@ describe("incremental v2 timeline entries", () => {
 
   it("rebuilds the plan entry when only its artifact status changes", () => {
     const fixture = makeStreamingWorkTimelineFixture("proposed_plan");
+
     const visibleTurnItems = withStreamedText(
       fixture.visibleTurnItems,
       fixture.streamingItemId,
       "Plan",
       fixture.time(20),
     );
+
     const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState({
       visibleTurnItems,
       optimisticMessages: [],
       plans: [streamingPlanArtifact(fixture, "Plan", "active")],
     });
+
     const input = {
       visibleTurnItems,
       optimisticMessages: [],
       plans: [streamingPlanArtifact(fixture, "Plan", "superseded")],
     };
+
     const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(input, previous);
     expect(next.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(input));
     expect(next.entries.find((entry) => entry.kind === "proposed-plan")).toMatchObject({
@@ -1914,6 +2134,7 @@ describe("image asset requests", () => {
     mimeType: "image/png",
     sizeBytes: 42,
   };
+
   const message = {
     id: MessageId.make("image-message"),
     role: "user" as const,
@@ -1939,10 +2160,10 @@ describe("image asset requests", () => {
     ]);
 
     expect(selectMessageImageResources(attachments)).toEqual([
-      { _tag: "attachment", attachmentId: "image" },
-      { _tag: "attachment", attachmentId: "second" },
-      { _tag: "attachment", attachmentId: "crop" },
-      { _tag: "attachment", attachmentId: "provided" },
+      AttachmentAssetResource.make({ attachmentId: "image" }),
+      AttachmentAssetResource.make({ attachmentId: "second" }),
+      AttachmentAssetResource.make({ attachmentId: "crop" }),
+      AttachmentAssetResource.make({ attachmentId: "provided" }),
     ]);
   });
 
@@ -1952,22 +2173,26 @@ describe("image asset requests", () => {
       id: MessageId.make("history"),
       attachments: [{ ...image, id: "history-image" }],
     };
+
     const offscreen = {
       ...message,
       id: MessageId.make("offscreen"),
       attachments: [image, { ...image, id: "crop", name: "preview-annotation-1.png" }],
     };
+
     const empty = {
       ...message,
       id: MessageId.make("empty"),
       attachments: [{ ...image, id: "empty" }],
     };
+
     const assistant = {
       ...message,
       id: MessageId.make("assistant"),
       role: "assistant" as const,
       attachments: [{ ...image, id: "assistant-image" }],
     };
+
     expect(
       selectHandoffImageResources([history, message, offscreen, empty, assistant], {
         [message.id]: ["blob:message"],
@@ -1976,8 +2201,8 @@ describe("image asset requests", () => {
         [assistant.id]: ["blob:unused"],
       }),
     ).toEqual([
-      { _tag: "attachment", attachmentId: "image" },
-      { _tag: "attachment", attachmentId: "crop" },
+      AttachmentAssetResource.make({ attachmentId: "image" }),
+      AttachmentAssetResource.make({ attachmentId: "crop" }),
     ]);
   });
 
@@ -1985,13 +2210,15 @@ describe("image asset requests", () => {
     const server = createMessageAttachmentPreviewProjector();
     const handoff = createMessageAttachmentPreviewProjector();
     const row = createMessageAttachmentPreviewProjector();
+
     const pending = handoff(
       server(message, () => undefined),
       () => "blob:pending",
     );
+
     expect(selectMessageImageResources(pending.attachments)).toEqual([]);
     expect(selectHandoffImageResources([message], { [message.id]: ["blob:pending"] })).toEqual([
-      { _tag: "attachment", attachmentId: image.id },
+      AttachmentAssetResource.make({ attachmentId: image.id }),
     ]);
 
     const ready = server(message, () => "https://server.test/image");
@@ -2000,7 +2227,7 @@ describe("image asset requests", () => {
     );
     const released = server(message, () => undefined);
     expect(selectMessageImageResources(released.attachments)).toEqual([
-      { _tag: "attachment", attachmentId: image.id },
+      AttachmentAssetResource.make({ attachmentId: image.id }),
     ]);
     const displayed = row(released, () => "https://server.test/image");
     expect(displayed).toEqual(ready);
@@ -2015,6 +2242,7 @@ describe("image asset requests", () => {
 
 it("renders automatic completion as a work entry instead of a user bubble", () => {
   const now = DateTime.makeUnsafe("2026-09-09T00:00:00Z");
+
   const item = {
     id: TurnItemId.make("wake-item"),
     threadId: ThreadId.make("parent"),
@@ -2035,6 +2263,7 @@ it("renders automatic completion as a work entry instead of a user bubble", () =
     outcome: "unknown" as const,
     summary: "Delegated task finished",
   };
+
   const row = {
     item,
     position: 0,
@@ -2042,10 +2271,12 @@ it("renders automatic completion as a work entry instead of a user bubble", () =
     sourceThreadId: item.threadId,
     sourceItemId: item.id,
   };
+
   const entries = deriveTimelineEntriesFromVisibleTurnItems({
     optimisticMessages: [],
     visibleTurnItems: [row],
   });
+
   expect(entries).toHaveLength(1);
   expect(entries[0]).toMatchObject({
     kind: "work",

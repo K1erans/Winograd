@@ -28,14 +28,17 @@ describe("IndexedDB query cache", () => {
       const openTab = Layer.build(Layer.fresh(ConnectionStorage.layer)).pipe(
         Effect.map((context) => Context.get(context, EnvironmentQueryStore)!),
       );
+
       const tabs = [yield* openTab, yield* openTab];
       const environmentId = EnvironmentId.make("query-bounded");
+
       const saveAll = (keys: ReadonlyArray<string>, payload: (key: string) => string) =>
         Effect.forEach(keys, (key, index) =>
           tabs[index % 2]!.save(environmentId, key, payload(key)).pipe(
             Effect.andThen(TestClock.adjust("1 millis")),
           ),
         );
+
       const loadAll = (keys: ReadonlyArray<string>) =>
         Effect.forEach(keys, (key) => tabs[0]!.load(environmentId, key)).pipe(
           Effect.map((loaded) => loaded.filter(Option.isSome).map((stored) => stored.value)),
@@ -51,10 +54,12 @@ describe("IndexedDB query cache", () => {
       const answer = "x".repeat(4 * 1024 * 1024);
       const large = Array.from({ length: 9 }, (_, index) => `large-${index}`);
       yield* saveAll(large, () => answer);
+
       const keptBytes = (yield* loadAll([...rows, ...large])).reduce(
         (total, payload) => total + payload.length,
         0,
       );
+
       expect(keptBytes).toBeLessThanOrEqual(32 * 1024 * 1024);
       expect(yield* tabs[1]!.load(environmentId, "large-8")).toEqual(Option.some(answer));
     }),

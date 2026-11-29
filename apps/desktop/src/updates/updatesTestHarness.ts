@@ -66,10 +66,13 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
 
   const removeListener = (eventName: string, listener: (...args: readonly unknown[]) => void) => {
     const eventListeners = listeners.get(eventName);
+
     if (!eventListeners) {
       return;
     }
+
     eventListeners.delete(listener);
+
     if (eventListeners.size === 0) {
       listeners.delete(eventName);
     }
@@ -109,11 +112,13 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     on: (eventName, listener) =>
       Effect.acquireRelease(
         Effect.sync(() => {
-          addListener(eventName, listener as unknown as (...args: readonly unknown[]) => void);
+          // SAFETY: emitted events call each listener with the arguments its event defines.
+          addListener(eventName, listener as (...args: readonly unknown[]) => void);
         }),
         () =>
           Effect.sync(() => {
-            removeListener(eventName, listener as unknown as (...args: readonly unknown[]) => void);
+            // SAFETY: emitted events call each listener with the arguments its event defines.
+            removeListener(eventName, listener as (...args: readonly unknown[]) => void);
           }),
       ).pipe(Effect.asVoid),
   } satisfies ElectronUpdater.ElectronUpdater["Service"]);
@@ -129,6 +134,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     reveal: () => Effect.void,
     sendAll: (_channel, state) =>
       Effect.sync(() => {
+        // SAFETY: the code under test only touches the DesktopUpdateState members this fake provides.
         sentStates.push(state as DesktopUpdateState);
       }),
     destroyAll: Effect.sync(() => {
@@ -144,6 +150,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   });
 
   let backendDesiredRunning = options.backendDesiredRunning ?? true;
+
   const stubBackendInstance: DesktopBackendPool.DesktopBackendInstance = {
     id: DesktopBackendPool.PRIMARY_INSTANCE_ID,
     label: Effect.succeed("Windows"),
@@ -165,6 +172,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     })),
     waitForReady: () => Effect.succeed(true),
   };
+
   const layerBackend = DesktopBackendPool.layerTest(
     options.backendInstances ??
       (options.wslBackend
@@ -203,13 +211,17 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     ),
   );
 
-  let testSettings: DesktopAppSettings.DesktopSettings = {
-    ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-    ...(options.savedChannel === undefined
-      ? {}
-      : { updateChannel: options.savedChannel, updateChannelConfiguredByUser: true }),
-  };
+  let testSettings: DesktopAppSettings.DesktopSettings =
+    options.savedChannel === undefined
+      ? { ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS }
+      : {
+          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+          updateChannel: options.savedChannel,
+          updateChannelConfiguredByUser: true,
+        };
+
   const setUpdateChannelError = options.setUpdateChannelError;
+
   const layerSettings =
     setUpdateChannelError || options.beforeSetUpdateChannel || options.savedChannel
       ? Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
@@ -230,6 +242,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
                         updateChannel: channel,
                         updateChannelConfiguredByUser: true,
                       };
+
                       return { settings: testSettings, changed };
                     }),
                   ),
@@ -248,14 +261,18 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const installRecords = new Map<string, string>();
   const deletedFiles = new Set<string>();
   let previousInstallRecord = options.installRecord;
+
   const isInstallRecord = (path: string) =>
     path.endsWith(DesktopUpdates.DESKTOP_UPDATE_INSTALL_RECORD_FILE);
+
   const layerFileSystem = FileSystem.layerNoop({
     readFileString: (path) => {
       const installRecord = isInstallRecord(path)
         ? (installRecords.get(path) ?? previousInstallRecord)
         : undefined;
+
       if (installRecord !== undefined) return Effect.succeed(installRecord);
+
       return path === "/missing/resources/package-type" && options.packageType !== undefined
         ? Effect.succeed(options.packageType)
         : Effect.fail(
@@ -280,6 +297,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     rename: (from, to) =>
       Effect.sync(() => {
         const contents = updateMarkerContents.get(from);
+
         if (contents !== undefined) updateMarkerContents.set(to, contents);
         updateMarkerContents.delete(from);
       }),
@@ -288,6 +306,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         updateRestartMarkers.delete(path);
         updateMarkerContents.delete(path);
         installRecords.delete(path);
+
         if (isInstallRecord(path)) previousInstallRecord = undefined;
       }),
   });

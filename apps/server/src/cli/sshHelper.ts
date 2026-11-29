@@ -51,12 +51,15 @@ const pickPort = Command.make("pick-port", {
       const raw = NodeFS.existsSync(portFile) ? NodeFS.readFileSync(portFile, "utf8").trim() : "";
       const preferred = Number.parseInt(raw, 10);
       const start = Number.isInteger(preferred) ? preferred : defaultPort;
+
       for (let port = start; port < start + scanWindow; port += 1) {
         if ((await canBind(port)) && !(await answersOnLoopback(port))) {
           process.stdout.write(String(port));
+
           return;
         }
       }
+
       process.exitCode = 1;
     }),
   ),
@@ -74,6 +77,7 @@ const probe = (port: number, probeTimeoutMs: number) =>
         });
       },
     );
+
     request.once("timeout", () => {
       request.destroy();
       resolve("not-ready");
@@ -92,12 +96,15 @@ const waitReady = Command.make("wait-ready", {
     Effect.promise(async () => {
       const deadline = Date.now() + timeoutMs;
       let refusedOnly = true;
+
       while (Date.now() < deadline) {
         const result = await probe(port, probeTimeoutMs);
+
         if (result === "ready") return;
         refusedOnly &&= result === "refused";
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
+
       // The launcher reads 2 as "nothing listens on this port".
       process.exitCode = refusedOnly ? 2 : 1;
     }),
@@ -111,23 +118,31 @@ const runtimePort = Command.make("runtime-port", {
   Command.withHandler(({ runtimeFile }) =>
     Effect.sync(() => {
       try {
+        // SAFETY: every field is read as unknown and checked below before it is used.
         // @effect-diagnostics-next-line globalJsonInEffect:off - mirrors the shell snippet's loose parse.
         const runtime = JSON.parse(NodeFS.readFileSync(runtimeFile, "utf8")) as {
           pid?: unknown;
           port?: unknown;
           origin?: unknown;
         };
+
         const pid = Number(runtime.pid);
         const port = Number(runtime.port);
+
         if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(port)) {
           process.exitCode = 1;
+
           return;
         }
+
         const origin = new URL(String(runtime.origin ?? ""));
+
         if (origin.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(origin.hostname)) {
           process.exitCode = 1;
+
           return;
         }
+
         process.kill(pid, 0);
         process.stdout.write(`${pid} ${port}`);
       } catch {
@@ -161,6 +176,7 @@ const keepServer = Command.make("keep-server", {
       const runtimeJson = NodeFS.existsSync(runtimeFile)
         ? NodeFS.readFileSync(runtimeFile, "utf8")
         : "";
+
       if (!keepsRunningServer(runtimeJson, pid, packageJson.version)) process.exitCode = 1;
     }),
   ),

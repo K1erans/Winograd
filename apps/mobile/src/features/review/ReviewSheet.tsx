@@ -43,6 +43,7 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { useReviewCacheForThread } from "./reviewState";
 import {
   isNativeReviewDiffDrawEvent,
+  type NativeReviewDiffDebugEvent,
   type NativeReviewDiffViewHandle,
   resolveNativeReviewDiffView,
 } from "../diffs/nativeReviewDiffSurface";
@@ -77,6 +78,7 @@ function ReviewHeader(
   const { panes } = useWorkspacePaneState();
   const presentation = useReviewHeaderPresentation(props);
   const gt = useGT();
+
   const sectionAction = (section: ReviewSectionItem | null, title: string): AppBarMenuItem => ({
     id: section ? `section:${section.id}` : `unavailable:${title}`,
     title,
@@ -86,6 +88,7 @@ function ReviewHeader(
       if (section) props.onSelectSection(section.id);
     },
   });
+
   return (
     <AppBar
       title={presentation.title}
@@ -280,6 +283,7 @@ const ReviewFileNavigatorRow = function ReviewFileNavigatorRow(props: {
   readonly onSelectFile: (fileId: string | null) => void;
 }) {
   const { file, selected, onSelectFile } = props;
+
   const handlePress = () => {
     onSelectFile(selected ? null : file.id);
   };
@@ -324,7 +328,9 @@ function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFile
     readonly sectionId: string | null;
     readonly fileId: string | null;
   }>({ sectionId: null, fileId: null });
+
   const availableFileIds = files.map((file) => file.id);
+
   const selectedFileId = resolveSelectedReviewFileId({
     selection: fileSelection,
     sectionId,
@@ -338,10 +344,12 @@ function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFile
         if (fileId !== null && !availableFileIds.includes(fileId)) {
           return;
         }
+
         setFileSelection((current) => {
           if (current.sectionId === sectionId && current.fileId === fileId) {
             return current;
           }
+
           return { sectionId, fileId };
         });
       },
@@ -353,6 +361,7 @@ function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFile
     setFileSelection({ sectionId, fileId });
     onSelectFile(fileId);
   };
+
   const gt = useGT();
 
   const renderFile = ({ item }: { readonly item: ReviewNavigatorFile }) => (
@@ -427,20 +436,25 @@ export function ReviewSheet(props: ReviewSheetProps) {
     threadId,
     reviewCache,
   });
+
   useReviewDiffPrewarming({
     threadKey: reviewCache.threadKey,
     sections: reviewSections,
     selectedSectionId: selectedSection?.id ?? null,
   });
+
   const [repositorySelection, setRepositorySelection] = useState<{
     readonly sectionId: string;
     readonly key: string;
   } | null>(null);
+
   const repositoryGroups = selectedSection?.repositoryGroups;
+
   const selectedRepository =
     repositorySelection !== null && repositorySelection.sectionId === selectedSection?.id
       ? (repositoryGroups?.find((group) => group.key === repositorySelection.key) ?? null)
       : null;
+
   const {
     headerDiffSummary,
     nativeReviewDiffData,
@@ -466,28 +480,35 @@ export function ReviewSheet(props: ReviewSheetProps) {
             folders: repositoryGroups.map((group) => group.relativePath).join("\0"),
           },
   });
+
   // Expo may return null before registration or in older binaries; use the fallback.
   const NativeReviewDiffView = resolveNativeReviewDiffView();
   const nativeReviewDiffViewRef = useRef<NativeReviewDiffViewHandle>(null);
   const showcasedReviewDrawRef = useRef<string | null>(null);
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+
   const handlePullToRefresh = async () => {
     setIsPullRefreshing(true);
     await refreshSelectedSection();
     setIsPullRefreshing(false);
   };
+
   const isRefreshing = isPullRefreshing || isSelectedSectionPending || areFilePatchesPending;
   // A refresh that starts programmatically adds its height to the native top inset and
   // subtracts it when it ends. If topContentInset changes in between, the inset ends up
   // short and the content sits under the header, so the fallback ScrollView starts over.
   const [fallbackInset, setFallbackInset] = useState(topContentInset);
   const [fallbackScrollViewKey, setFallbackScrollViewKey] = useState(0);
+
   if (fallbackInset !== topContentInset) {
     setFallbackInset(topContentInset);
+
     if (isRefreshing) setFallbackScrollViewKey((key) => key + 1);
   }
+
   const reviewFileNavigatorRef = useRef<ReviewFileNavigatorHandle>(null);
   const reviewFiles = parsedDiff.kind === "files" ? parsedDiff.files : [];
+
   // Hidden files keep their viewed and expanded state for when they are shown again.
   const fileVisibility = useReviewFileVisibility({
     threadKey: reviewCache.threadKey,
@@ -501,16 +522,20 @@ export function ReviewSheet(props: ReviewSheetProps) {
       ? reviewCache.viewedFileIdsBySection[selectedSection.id]
       : undefined,
   });
+
   const { collapsedFileIds, toggleExpandedFile, toggleViewedFile, viewedFileIds } = fileVisibility;
+
   const commentSelection = useReviewCommentSelectionController({
     environmentId,
     threadId,
     selectedSection,
     nativeReviewDiffData,
   });
+
   const reviewContentKey = selectedSection
     ? `${selectedSection.id}:${selectedRepository?.key ?? ""}`
     : null;
+
   const nativeBridge = useNativeReviewDiffBridge({
     threadKey: reviewCache.threadKey,
     sectionId: reviewContentKey,
@@ -521,12 +546,15 @@ export function ReviewSheet(props: ReviewSheetProps) {
     selectedRowIds: commentSelection.selectedRowIds,
     canHighlight: parsedDiff.kind === "files",
   });
+
   const showcaseReviewKey =
     SHOWCASE_ENABLED && parsedDiff.kind === "files" && selectedSection
       ? `${reviewCache.threadKey}:${selectedSection.id}:${nativeBridge.tokensResetKey}:${nativeBridge.themeId}`
       : null;
-  const handleNativeDebug = (event: NativeSyntheticEvent<Record<string, unknown>>) => {
+
+  const handleNativeDebug = (event: NativeReviewDiffDebugEvent) => {
     nativeBridge.onDebug(event);
+
     if (
       showcaseReviewKey === null ||
       showcasedReviewDrawRef.current === showcaseReviewKey ||
@@ -534,6 +562,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     ) {
       return;
     }
+
     showcasedReviewDrawRef.current = showcaseReviewKey;
     reportShowcaseSceneRendered({ scene: "review", themeId: nativeBridge.themeId });
   };
@@ -544,29 +573,37 @@ export function ReviewSheet(props: ReviewSheetProps) {
       key === null || !selectedSection ? null : { sectionId: selectedSection.id, key },
     );
   };
+
   const handleSelectFile = async (fileId: string | null) => {
     loadVisibleFile(fileId, true);
     commentSelection.clearSelection();
+
     if (fileId !== null && collapsedFileIds.includes(fileId)) {
       toggleExpandedFile(fileId);
     }
+
     const nativeView = nativeReviewDiffViewRef.current;
+
     if (!nativeView) return;
+
     const result = await settlePromise(() =>
       fileId === null
         ? nativeView.scrollToTop(!reduceMotion)
         : nativeView.scrollToFile(fileId, !reduceMotion),
     );
+
     if (AsyncResult.isFailure(result)) {
       console.error("[review] Failed to navigate to diff file", squashAtomCommandFailure(result));
     }
   };
+
   const handleVisibleFileChange = (
     event: NativeSyntheticEvent<{ readonly fileId?: string | null }>,
   ) => {
     loadVisibleFile(event.nativeEvent.fileId ?? null);
     reviewFileNavigatorRef.current?.setVisibleFile(event.nativeEvent.fileId ?? null);
   };
+
   const renderInspector = () => (
     <ReviewFileNavigator
       ref={reviewFileNavigatorRef}
@@ -578,6 +615,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
 
   const handleNativeToggleFile = (event: NativeSyntheticEvent<{ readonly fileId?: string }>) => {
     const { fileId } = event.nativeEvent;
+
     if (fileId) {
       loadVisibleFile(fileId, true);
       toggleExpandedFile(fileId);
@@ -588,6 +626,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     event: NativeSyntheticEvent<{ readonly fileId?: string }>,
   ) => {
     const { fileId } = event.nativeEvent;
+
     if (fileId) {
       toggleViewedFile(fileId);
     }
@@ -595,28 +634,35 @@ export function ReviewSheet(props: ReviewSheetProps) {
 
   const parsedDiffNotice =
     parsedDiff.kind === "files" || parsedDiff.kind === "raw" ? parsedDiff.notice : null;
+
   const hasCachedSelectedDiff = selectedSection?.diff != null;
   const hasAnyCachedDiff = reviewSections.some((section) => section.diff != null);
   const sectionMenu = buildReviewSectionMenu(reviewSections);
+
   const { showConnectionNotice, showSectionToolbar } = resolveReviewAvailability({
     hasEnvironmentPresentation: environment.isReady,
     isEnvironmentConnected: isEnvironmentReady,
     hasCachedSelectedDiff,
     hasAnyCachedDiff,
   });
+
   const handleRetryEnvironment = () => {
     void retryEnvironment(environmentId);
   };
+
   const handleReturnToThread = () => {
     if (navigation.canGoBack()) {
       navigation.goBack();
+
       return;
     }
+
     selectDetail({
       name: "Thread",
       params: { environmentId: String(environmentId), threadId: String(threadId) },
     });
   };
+
   const androidHeaderSubtitle = [
     selectedSection?.title,
     selectedRepository?.name,
@@ -631,9 +677,11 @@ export function ReviewSheet(props: ReviewSheetProps) {
     selectedSection !== null &&
     parsedDiff.kind === "files" &&
     NativeReviewDiffView !== null;
+
   const showChangedFilesToggle = panes.supportsAuxiliaryPane && showChangedFilesPane;
 
   const allFilesHidden = reviewFiles.length === 0 && fileFilter.hiddenCount > 0;
+
   const listHeader = (() => {
     const children: ReactElement[] = [];
 
@@ -685,6 +733,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
 
     return <>{children}</>;
   })();
+
   const headerSubtitle = [
     selectedRepository?.name,
     headerDiffSummary.additions,
@@ -697,6 +746,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   ]
     .filter(Boolean)
     .join(" · ");
+
   const headerTitleText = selectedSection?.title ?? gt("Review changes");
 
   return (

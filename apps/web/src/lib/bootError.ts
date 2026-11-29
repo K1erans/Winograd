@@ -18,6 +18,7 @@ function launcherCommand(launcherPath: string) {
       ? launcherPath
       : `& '${launcherPath.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&")}'`;
   }
+
   return /^[\w@%+=:,./-]+$/.test(launcherPath)
     ? launcherPath
     : `'${launcherPath.replaceAll("'", `'"'"'`)}'`;
@@ -27,6 +28,7 @@ function launcherCommand(launcherPath: string) {
 export async function resolveTriageCommand(bridge: DesktopBridge | undefined) {
   try {
     const state = await bridge?.cliCommand.getState();
+
     // Windows reports onPath from its PATH entry alone; only an existing launcher proves it runs.
     if (state?.launcherPath) {
       return state.onPath ? "wino triage" : `${launcherCommand(state.launcherPath)} triage`;
@@ -34,6 +36,7 @@ export async function resolveTriageCommand(bridge: DesktopBridge | undefined) {
   } catch (error) {
     console.warn("Could not read the desktop CLI state.", error);
   }
+
   return FALLBACK_TRIAGE_COMMAND;
 }
 
@@ -51,28 +54,31 @@ export function updateActionFor(state: DesktopUpdateState | null | undefined) {
   }
 }
 
-function safeString(value: unknown) {
+function safeString(cause: unknown) {
   try {
-    return String(value);
+    return String(cause);
   } catch {
     return "";
   }
 }
 
-function describeOne(value: unknown) {
-  if (value instanceof Error) {
-    const header = value.message ? `${value.name}: ${value.message}` : value.name;
+function describeOne(cause: unknown) {
+  if (cause instanceof Error) {
+    const header = cause.message ? `${cause.name}: ${cause.message}` : cause.name;
     // V8 stacks start with the header; Safari and Firefox stacks do not.
-    const stack = typeof value.stack === "string" ? value.stack : "";
+    const stack = typeof cause.stack === "string" ? cause.stack : "";
+
     return stack === header || stack.startsWith(`${header}\n`)
       ? stack
       : [header, stack].filter(Boolean).join("\n");
   }
-  if (typeof value === "string") return value;
+
+  if (typeof cause === "string") return cause;
+
   try {
-    return JSON.stringify(value) ?? safeString(value);
+    return JSON.stringify(cause) ?? safeString(cause);
   } catch {
-    return safeString(value);
+    return safeString(cause);
   }
 }
 
@@ -93,23 +99,28 @@ export interface BootErrorEnvironment {
 }
 
 /** Plain text that is shown and copied as-is, so users see exactly what they share. */
-export function buildErrorReport(error: unknown, environment: BootErrorEnvironment) {
+export function buildErrorReport(cause: unknown, environment: BootErrorEnvironment) {
   const parts: Array<string> = [];
   const seen = new Set<unknown>();
-  let current = error;
+  let current = cause;
+
   while (current != null && !seen.has(current) && parts.length <= MAX_CAUSES) {
     seen.add(current);
     const text = describeOne(current);
     parts.push(parts.length === 0 ? text : `Caused by: ${text}`);
     current = current instanceof Error ? current.cause : undefined;
   }
+
   let details = redact(parts.join("\n") || "(no error message)");
+
   if (details.length > MAX_ERROR_CHARS) {
     let end = MAX_ERROR_CHARS;
     const last = details.charCodeAt(end - 1);
+
     if (last >= 0xd800 && last <= 0xdbff) end -= 1;
     details = `${details.slice(0, end)}\n[truncated]`;
   }
+
   return [
     details,
     "",
@@ -132,6 +143,7 @@ function clientPlatform(bridge: DesktopBridge | undefined) {
 
 function readEnvironment(bridge: DesktopBridge | undefined): BootErrorEnvironment {
   const version = import.meta.env.APP_VERSION;
+
   return {
     version,
     channel:
@@ -148,6 +160,7 @@ function isRepeatFailure(now: number) {
   try {
     const previous = Number(sessionStorage.getItem(LAST_FAILURE_KEY));
     sessionStorage.setItem(LAST_FAILURE_KEY, String(now));
+
     return now - previous < REPEAT_FAILURE_MS;
   } catch {
     return false;
@@ -156,9 +169,11 @@ function isRepeatFailure(now: number) {
 
 const icon = (paths: string) =>
   `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+
 const COPY_ICON = icon(
   '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
 );
+
 const CHECK_ICON = icon('<path d="M20 6 9 17l-5-5"/>');
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -168,6 +183,7 @@ function element<K extends keyof HTMLElementTagNameMap>(
 ) {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
+
   return node;
 }
 
@@ -191,12 +207,15 @@ function copySelection() {
 function copyText(target: HTMLElement, onCopied: () => void, onBlocked: (hint: string) => void) {
   const fallback = () => {
     selectContents(target);
+
     if (copySelection()) return onCopied();
     onBlocked(
       /Mac|iPhone|iPad/.test(navigator.platform) ? "Press ⌘C to copy" : "Press Ctrl+C to copy",
     );
   };
+
   const clipboard = window.isSecureContext ? navigator.clipboard : undefined;
+
   if (typeof clipboard?.writeText !== "function") return fallback();
   clipboard.writeText(target.textContent ?? "").then(onCopied, fallback);
 }
@@ -208,15 +227,20 @@ function mountUpdateButton(
   announce: (text: string) => void,
 ) {
   let action: ReturnType<typeof updateActionFor> = null;
+
   const render = (state: DesktopUpdateState) => {
     action = updateActionFor(state);
     button.hidden = action === null;
     // aria-disabled keeps keyboard focus on the button while the download runs.
     button.setAttribute("aria-disabled", String(action?.kind === "downloading"));
+
     if (action?.kind === "download") button.textContent = "Download update";
+
     if (action?.kind === "downloading")
       button.textContent = `Downloading update (${action.percent}%)`;
+
     if (action?.kind === "install") button.textContent = "Restart to update";
+
     const failure = !action
       ? ""
       : state.errorContext === "download"
@@ -224,11 +248,14 @@ function mountUpdateButton(
         : state.errorContext === "install"
           ? UPDATE_INSTALL_FAILED
           : "";
+
     if (failure === note.textContent) return;
     note.textContent = failure;
     note.hidden = !failure;
+
     if (failure) announce(failure);
   };
+
   button.addEventListener("click", () => {
     const run =
       action?.kind === "install"
@@ -236,13 +263,15 @@ function mountUpdateButton(
         : action?.kind === "download"
           ? bridge.downloadUpdate()
           : undefined;
+
     run?.then(
       (result) => render(result.state),
-      (error: unknown) => console.warn("Could not update Winograd.", error),
+      (cause: unknown) => console.warn("Could not update Winograd.", cause),
     );
   });
   // A pushed state is newer than the initial read, so the read must not overwrite it.
   let pushed = false;
+
   try {
     bridge.onUpdateState((state) => {
       pushed = true;
@@ -250,16 +279,17 @@ function mountUpdateButton(
     });
     bridge.getUpdateState().then(
       (state) => pushed || render(state),
-      (error: unknown) => console.warn("Could not read the desktop update state.", error),
+      (cause: unknown) => console.warn("Could not read the desktop update state.", cause),
     );
   } catch (error) {
     console.warn("Could not read the desktop update state.", error);
   }
 }
 
-export function showBootError(error: unknown) {
-  console.error("Winograd failed to start.", error);
+export function showBootError(cause: unknown) {
+  console.error("Winograd failed to start.", cause);
   const bootShell = document.getElementById("boot-shell");
+
   if (!bootShell) return;
 
   const bridge = window.desktopBridge;
@@ -270,6 +300,7 @@ export function showBootError(error: unknown) {
   status.setAttribute("aria-live", "polite");
   // Clearing first makes screen readers announce a repeated message.
   let announcement: ReturnType<typeof setTimeout> | undefined;
+
   const announce = (text: string) => {
     clearTimeout(announcement);
     status.textContent = "";
@@ -284,6 +315,7 @@ export function showBootError(error: unknown) {
         : "We are not sure why. Try a reload first.",
     }),
   ]);
+
   message.setAttribute("role", "alert");
 
   const reload = element("button", {
@@ -291,12 +323,15 @@ export function showBootError(error: unknown) {
     type: "button",
     textContent: "Reload",
   });
+
   reload.addEventListener("click", () => window.location.reload());
   const update = element("button", { id: "boot-error-update", type: "button", hidden: true });
   const updateNote = element("p", { id: "boot-error-update-note", hidden: true });
+
   if (bridge) mountUpdateButton(bridge, update, updateNote, announce);
 
   const command = element("code", { textContent: FALLBACK_TRIAGE_COMMAND });
+
   const copyCommand = element("button", {
     className: "boot-error-icon",
     type: "button",
@@ -304,6 +339,7 @@ export function showBootError(error: unknown) {
     title: "Copy command",
     innerHTML: COPY_ICON,
   });
+
   // oxlint-disable-next-line t3code/no-untranslated-copy -- boot failure page renders before the i18n runtime loads
   copyCommand.setAttribute("aria-label", "Copy command");
   copyCommand.addEventListener("click", () =>
@@ -328,11 +364,13 @@ export function showBootError(error: unknown) {
   void resolveTriageCommand(bridge).then((value) => (command.textContent = value));
 
   let report = "(no error message)";
+
   try {
-    report = buildErrorReport(error, environment);
+    report = buildErrorReport(cause, environment);
   } catch (reportError) {
     console.warn("Could not describe the startup error.", reportError);
   }
+
   const details = element("pre", { id: "boot-error-details", tabIndex: 0, textContent: report });
   const copyDetails = element("button", { type: "button", textContent: "Copy error details" });
   copyDetails.addEventListener("click", () =>
@@ -356,8 +394,10 @@ export function showBootError(error: unknown) {
   issue.searchParams.set("area", "apps/web");
   issue.searchParams.set("version", `${environment.version} (${environment.channel})`);
   issue.searchParams.set("environment", `${environment.surface}, ${environment.platform}`);
+
   const link = (href: string, textContent: string) =>
     element("a", { href, textContent, target: "_blank", rel: "noreferrer" });
+
   const nightly = environment.channel === "nightly";
 
   const more = element("details", { open: isRepeatFailure(Date.now()) }, [

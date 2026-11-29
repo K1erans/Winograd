@@ -29,10 +29,13 @@ export function usePreviewPresentation(
   useEffect(() => {
     if (presentationKey === null) return;
     Keyboard.dismiss();
+
     if (!navigation.isFocused()) {
       close();
+
       return;
     }
+
     return navigation.addListener("blur", () => close());
   }, [presentationKey, navigation]);
 }

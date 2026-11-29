@@ -57,10 +57,12 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
         Effect.gen(function* () {
           const current = yield* Ref.get(buffered);
           const updates: Array<ProviderTextDeltaUpdate> = [];
+
           for (const message of current.values()) {
             if (!options.predicate(message) || (options.onlyDirty && !message.dirty)) {
               continue;
             }
+
             updates.push({
               turnId: message.turnId,
               itemId: message.itemId,
@@ -68,22 +70,26 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
               completed: options.completed,
             });
           }
+
           const emitUpdates = Effect.forEach(updates, input.emit, { discard: true });
           yield* options.releaseSchedule === true
             ? emitUpdates.pipe(Effect.ensuring(Ref.set(flushScheduled, false)))
             : emitUpdates;
           yield* Ref.update(buffered, (current) => {
             const next = new Map(current);
+
             for (const [key, message] of current) {
               if (!options.predicate(message) || (options.onlyDirty && !message.dirty)) {
                 continue;
               }
+
               if (options.completed) {
                 next.delete(key);
               } else {
                 next.set(key, { ...message, dirty: false });
               }
             }
+
             return next;
           });
         }),
@@ -114,11 +120,14 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
                         text: `${existing?.text ?? ""}${delta}`,
                         dirty: true,
                       });
+
                       return next;
                     });
+
                     return yield* Ref.modify(flushScheduled, (scheduled) => [!scheduled, true]);
                   }),
                 );
+
                 if (shouldSchedule) {
                   yield* Effect.sleep(Duration.millis(Math.max(1, input.flushIntervalMs))).pipe(
                     Effect.andThen(flushDirty),
@@ -134,14 +143,18 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
             const key = providerTextBufferKey(turnId, itemId);
             const existing = (yield* Ref.get(buffered)).get(key);
             const text = finalText !== undefined ? finalText : (existing?.text ?? "");
+
             if (emitEmpty || text.length > 0) {
               yield* input.emit({ turnId, itemId, text, completed: true });
             }
+
             yield* Ref.update(buffered, (current) => {
               const next = new Map(current);
               next.delete(key);
+
               return next;
             });
+
             return text;
           }),
         ),

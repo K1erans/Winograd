@@ -8,6 +8,7 @@ const input = (screen: Screen) => screen.container.querySelector("input")!;
 
 async function edit(screen: Screen, value: string) {
   await userEvent.clear(input(screen));
+
   if (value) await userEvent.type(input(screen), value);
   await userEvent.click(document.body);
 }

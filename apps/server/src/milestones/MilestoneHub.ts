@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -15,8 +16,10 @@ import { routineSpan } from "@t3tools/shared/observability";
 
 // Enough for a client that was away for a while to catch up; older news is in the stores.
 const KEPT = 1_000;
+
 // Ids outlive the events they name, so a late repeat of an evicted milestone is still one.
 const IDS_KEPT = 4 * KEPT;
+
 // A subscriber this far behind loses its oldest milestones, not the server's memory.
 const SUBSCRIBER_BACKLOG = 256;
 const RECENT_LIMIT = 200;
@@ -38,10 +41,13 @@ export interface MilestoneReadOptions {
 }
 
 /** What a follower reads after its start: a milestone, a position passed without one, or a gap. */
-export type MilestoneFollowItem =
-  | ({ readonly _tag: "Milestone" } & PositionedMilestone)
-  | { readonly _tag: "Position"; readonly cursor: string }
-  | { readonly _tag: "Gap"; readonly cursor: string };
+export type MilestoneFollowItem = Data.TaggedEnum<{
+  Milestone: PositionedMilestone;
+  Position: { readonly cursor: string };
+  Gap: { readonly cursor: string };
+}>;
+
+const FollowItem = Data.taggedEnum<MilestoneFollowItem>();
 
 export class MilestoneHub extends Context.Service<
   MilestoneHub,
@@ -103,9 +109,11 @@ const make = Effect.gen(function* () {
   // Sequence numbers restart with the server; the epoch tells an old cursor from a new one.
   const epoch = (yield* Clock.currentTimeMillis).toString(36);
   const cursorAt = (at: number) => `${epoch}.${at}`;
+
   const seqOf = (cursor: string) => {
     const [cursorEpoch, at] = cursor.split(".");
     const value = Number(at);
+
     return cursorEpoch === epoch && Number.isSafeInteger(value) && value >= 0 && value <= seq
       ? value
       : undefined;
@@ -114,10 +122,13 @@ const make = Effect.gen(function* () {
   const remember = (event: MilestoneEvent) => {
     if (seen.has(event.id)) return undefined;
     seen.add(event.id);
+
     if (seen.size > IDS_KEPT) seen.delete(seen.values().next().value!);
     const entry = { event, seq: ++seq };
     kept.push(entry);
+
     if (kept.length > KEPT) kept.shift();
+
     return entry;
   };
 
@@ -128,6 +139,7 @@ const make = Effect.gen(function* () {
     const oldest = kept[0]?.seq ?? seq + 1;
     let entries = from === undefined ? kept : kept.filter((entry) => entry.seq > from);
     let truncated = from === undefined || from < oldest - 1;
+
     if (options.maxAgeMs !== undefined) {
       // Kept in publication order, which `occurredAt` need not follow, so each one is checked.
       const floor = now - options.maxAgeMs;
@@ -135,6 +147,7 @@ const make = Effect.gen(function* () {
       truncated ||= young.length < entries.length;
       entries = young;
     }
+
     return { entries, truncated };
   };
 
@@ -145,6 +158,7 @@ const make = Effect.gen(function* () {
 
   const subscribe = Effect.fn("MilestoneHub.subscribe")(function* (filter?: MilestoneFilter) {
     const subscription = yield* PubSub.subscribe(pubsub);
+
     return Stream.fromSubscription(subscription).pipe(
       Stream.map((entry) => entry.event),
       Stream.filter((event) => milestoneMatches(event, filter)),
@@ -155,18 +169,24 @@ const make = Effect.gen(function* () {
     options = {},
   ) {
     const limit = Math.max(1, Math.min(options.limit ?? RECENT_LIMIT, KEPT));
+
     const at =
       options.sinceId === undefined
         ? -1
         : kept.findIndex((entry) => entry.event.id === options.sinceId);
+
     const gap = options.sinceId !== undefined && at === -1;
-    const matching = kept
-      .slice(at + 1)
-      .map((entry) => entry.event)
-      .filter((event) => milestoneMatches(event, options.filter));
+
+    const matching = kept.slice(at + 1).flatMap((entry) => {
+      const event = entry.event;
+
+      return milestoneMatches(event, options.filter) ? [event] : [];
+    });
+
     // Paging forward from a known id; otherwise the newest, as there is no place to start.
     const events =
       options.sinceId !== undefined && !gap ? matching.slice(0, limit) : matching.slice(-limit);
+
     return yield* Effect.succeed({ events, truncated: gap || events.length < matching.length });
   });
 
@@ -175,6 +195,7 @@ const make = Effect.gen(function* () {
     const matching = from.entries.filter((entry) => milestoneMatches(entry.event, options.filter));
     const events = matching.slice(0, Math.max(1, options.limit));
     const hasMore = events.length < matching.length;
+
     return {
       events: events.map(positioned),
       cursor: hasMore ? cursorAt(events.at(-1)!.seq) : cursorAt(seq),
@@ -186,6 +207,7 @@ const make = Effect.gen(function* () {
   return MilestoneHub.of({
     publish: Effect.fn("MilestoneHub.publish", { attributes: routineSpan })(function* (event) {
       const entry = remember(event);
+
       if (entry === undefined) return;
       yield* PubSub.publish(pubsub, entry);
     }),
@@ -198,29 +220,33 @@ const make = Effect.gen(function* () {
       const caught = yield* read({ ...options, limit: KEPT });
       const first = caught.events[0];
       let last = seqOf(caught.cursor)!;
+
       const items = live.pipe(
         Stream.flatMap((entry) => {
           if (entry.seq <= last) return Stream.empty;
           // A follower that fell behind the subscriber backlog lost the milestones in between.
           const gap = entry.seq > last + 1;
           last = entry.seq;
-          const item: MilestoneFollowItem = milestoneMatches(entry.event, options.filter)
-            ? { _tag: "Milestone", ...positioned(entry) }
-            : { _tag: "Position", cursor: cursorAt(entry.seq) };
+
+          const item = milestoneMatches(entry.event, options.filter)
+            ? FollowItem.Milestone(positioned(entry))
+            : FollowItem.Position({ cursor: cursorAt(entry.seq) });
+
           return Stream.fromIterable(
-            gap ? [{ _tag: "Gap" as const, cursor: cursorAt(entry.seq - 1) }, item] : [item],
+            gap ? [FollowItem.Gap({ cursor: cursorAt(entry.seq - 1) }), item] : [item],
           );
         }),
       );
+
       return {
         // The position before the first replayed milestone, which each one then advances.
         cursor: first === undefined ? caught.cursor : cursorAt(seqOf(first.cursor)! - 1),
         truncated: caught.truncated,
         items: Stream.fromIterable<MilestoneFollowItem>([
-          ...caught.events.map((event): MilestoneFollowItem => ({ _tag: "Milestone", ...event })),
+          ...caught.events.map((event) => FollowItem.Milestone(event)),
           // Replay checked past its last match; told after it, so no client skips a replayed one.
           ...(first !== undefined && caught.events.at(-1)!.cursor !== caught.cursor
-            ? [{ _tag: "Position" as const, cursor: caught.cursor }]
+            ? [FollowItem.Position({ cursor: caught.cursor })]
             : []),
         ]).pipe(Stream.concat(items)),
       };

@@ -9,6 +9,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
+import { Match } from "effect";
 
 export const ServerAuthPolicy = Schema.Literals([
   "desktop-managed-local",
@@ -16,9 +17,11 @@ export const ServerAuthPolicy = Schema.Literals([
   "remote-reachable",
   "unsafe-no-auth",
 ]);
+
 export type ServerAuthPolicy = typeof ServerAuthPolicy.Type;
 
 export const ServerAuthBootstrapMethod = Schema.Literals(["desktop-bootstrap", "one-time-token"]);
+
 export type ServerAuthBootstrapMethod = typeof ServerAuthBootstrapMethod.Type;
 
 export const ServerAuthSessionMethod = Schema.Literals([
@@ -26,11 +29,13 @@ export const ServerAuthSessionMethod = Schema.Literals([
   "bearer-access-token",
   "dpop-access-token",
 ]);
+
 export type ServerAuthSessionMethod = typeof ServerAuthSessionMethod.Type;
 
 export const AuthOrchestrationReadScope = "orchestration:read" as const;
 export const AuthOrchestrationOperateScope = "orchestration:operate" as const;
 export const AuthSettingsWriteScope = "settings:write" as const;
+
 // Also decides where credentials go: secret providers, references, and key-bearing endpoints.
 export const AuthProvidersManageScope = "providers:manage" as const;
 export const AuthEnvironmentMaintainScope = "environment:maintain" as const;
@@ -41,6 +46,7 @@ export const AuthTerminalOperateScope = "terminal:operate" as const;
 export const AuthSourceControlWriteScope = "source-control:write" as const;
 export const AuthFilesystemReadScope = "filesystem:read" as const;
 export const AuthFilesystemWriteScope = "filesystem:write" as const;
+
 /** Retained for decoding existing credentials; grants no current RPC access. */
 const AuthReviewWriteScope = "review:write" as const;
 export const AuthAccessReadScope = "access:read" as const;
@@ -48,6 +54,7 @@ export const AuthAccessWriteScope = "access:write" as const;
 export const AuthRelayReadScope = "relay:read" as const;
 export const AuthRelayWriteScope = "relay:write" as const;
 export const AuthRelayConfigureScope = "relay:configure" as const;
+
 export const AuthEnvironmentScope = Schema.Literals([
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
@@ -68,15 +75,21 @@ export const AuthEnvironmentScope = Schema.Literals([
   AuthRelayWriteScope,
   AuthRelayConfigureScope,
 ]);
+
 export type AuthEnvironmentScope = typeof AuthEnvironmentScope.Type;
+
 export const AuthEnvironmentScopes = Schema.Array(AuthEnvironmentScope);
+
 export type AuthEnvironmentScopes = typeof AuthEnvironmentScopes.Type;
 
 export const AuthGrantScope = Schema.Literals(
   AuthEnvironmentScope.literals.filter((scope) => scope !== AuthReviewWriteScope),
 );
+
 export type AuthGrantScope = typeof AuthGrantScope.Type;
+
 export const AuthGrantScopes = Schema.Array(AuthGrantScope);
+
 export type AuthGrantScopes = typeof AuthGrantScopes.Type;
 
 const legacyScopes = new Set<AuthEnvironmentScope>([
@@ -135,15 +148,20 @@ export function sessionGrantsScope(
   scope: AuthEnvironmentScope,
 ): boolean {
   if (!session.authenticated) return false;
+
   if (session.permissions !== undefined) return session.permissions.includes(scope);
+
   if (session.scopes?.includes(scope)) return true;
+
   if (session.auth?.serverUpdateScope !== undefined) return false;
   const parent = legacyParents[scope];
+
   return parent !== undefined && session.scopes?.includes(parent) === true;
 }
 
 export function sessionHasLegacyPermissions(session: SessionGrantInput): boolean {
   const permissions = session.permissions;
+
   return (
     session.authenticated &&
     permissions !== undefined &&
@@ -179,7 +197,9 @@ export const AuthAdministrativeClientScopes = [
 
 export const AuthTokenExchangeGrantType =
   "urn:ietf:params:oauth:grant-type:token-exchange" as const;
+
 export const AuthAccessTokenType = "urn:ietf:params:oauth:token-type:access_token" as const;
+
 export const AuthEnvironmentBootstrapTokenType =
   "urn:t3:params:oauth:token-type:environment-bootstrap" as const;
 
@@ -191,11 +211,13 @@ export const ServerAuthDescriptor = Schema.Struct({
   /** Older servers omit this and authorize self-updates with orchestration:operate. */
   serverUpdateScope: Schema.optionalKey(Schema.Literal(AuthEnvironmentMaintainScope)),
 });
+
 export type ServerAuthDescriptor = typeof ServerAuthDescriptor.Type;
 
 export const AuthBrowserSessionRequest = Schema.Struct({
   credential: TrimmedNonEmptyString,
 });
+
 export type AuthBrowserSessionRequest = typeof AuthBrowserSessionRequest.Type;
 
 export const AuthBrowserSessionResult = Schema.Struct({
@@ -204,6 +226,7 @@ export const AuthBrowserSessionResult = Schema.Struct({
   sessionMethod: ServerAuthSessionMethod,
   expiresAt: Schema.DateTimeUtc,
 });
+
 export type AuthBrowserSessionResult = typeof AuthBrowserSessionResult.Type;
 
 export const AuthClientMetadataDeviceType = Schema.Literals([
@@ -213,6 +236,7 @@ export const AuthClientMetadataDeviceType = Schema.Literals([
   "bot",
   "unknown",
 ]);
+
 export type AuthClientMetadataDeviceType = typeof AuthClientMetadataDeviceType.Type;
 
 export const AuthClientPresentationMetadata = Schema.Struct({
@@ -226,6 +250,7 @@ export const AuthClientPresentationMetadata = Schema.Struct({
   browser: Schema.optionalKey(TrimmedNonEmptyString),
   appVersion: Schema.optionalKey(TrimmedNonEmptyString),
 });
+
 export type AuthClientPresentationMetadata = typeof AuthClientPresentationMetadata.Type;
 
 export const AuthTokenExchangeRequest = Schema.Struct({
@@ -239,6 +264,7 @@ export const AuthTokenExchangeRequest = Schema.Struct({
   client_device_type: Schema.optionalKey(AuthClientMetadataDeviceType),
   client_os: Schema.optionalKey(TrimmedNonEmptyString),
 }).pipe(HttpApiSchema.asFormUrlEncoded());
+
 export type AuthTokenExchangeRequest = typeof AuthTokenExchangeRequest.Type;
 
 export const AuthAccessTokenResult = Schema.Struct({
@@ -248,12 +274,14 @@ export const AuthAccessTokenResult = Schema.Struct({
   expires_in: Schema.Number,
   scope: TrimmedNonEmptyString,
 });
+
 export type AuthAccessTokenResult = typeof AuthAccessTokenResult.Type;
 
 export const AuthWebSocketTicketResult = Schema.Struct({
   ticket: Schema.RedactedFromValue(TrimmedNonEmptyString),
   expiresAt: Schema.DateTimeUtc,
 });
+
 export type AuthWebSocketTicketResult = typeof AuthWebSocketTicketResult.Type;
 
 /**
@@ -263,6 +291,7 @@ export type AuthWebSocketTicketResult = typeof AuthWebSocketTicketResult.Type;
  * Older clients mint at the bare path and receive tickets valid for either use.
  */
 export const AuthWebSocketTicketUse = Schema.Literals(["rpc", "media"]);
+
 export type AuthWebSocketTicketUse = typeof AuthWebSocketTicketUse.Type;
 
 export const AuthWebSocketTicketParams = Schema.Struct({ use: AuthWebSocketTicketUse });
@@ -274,20 +303,21 @@ export const AuthMcpClientAccess = Schema.Literals([
   "auto",
   "full-access",
 ]);
+
 export type AuthMcpClientAccess = typeof AuthMcpClientAccess.Type;
 
 /** The scopes an agent session gets for an access level, and a pairing code must carry. */
 export const mcpClientScopes = (access: AuthMcpClientAccess): ReadonlyArray<AuthGrantScope> =>
-  access === "read-only"
-    ? [AuthOrchestrationReadScope]
-    : access === "full-access"
-      ? [
-          AuthOrchestrationReadScope,
-          AuthOrchestrationOperateScope,
-          AuthSettingsWriteScope,
-          AuthSourceControlWriteScope,
-        ]
-      : [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+  Match.value(access).pipe(
+    Match.when("read-only", () => [AuthOrchestrationReadScope]),
+    Match.when("full-access", () => [
+      AuthOrchestrationReadScope,
+      AuthOrchestrationOperateScope,
+      AuthSettingsWriteScope,
+      AuthSourceControlWriteScope,
+    ]),
+    Match.orElse(() => [AuthOrchestrationReadScope, AuthOrchestrationOperateScope]),
+  );
 
 /** The random part of a one-time pairing code: this many characters from this alphabet. */
 export const PAIRING_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -315,11 +345,14 @@ export function parseMcpApprovalCode(
   code: string,
 ): { readonly access: AuthMcpClientAccess; readonly code: string } | undefined {
   const match = MCP_APPROVAL_CODE_PATTERN.exec(code.trim());
+
   if (match === null) return undefined;
   const prefix = match[1]!.toUpperCase();
+
   const access = AuthMcpClientAccess.literals.find(
     (level) => MCP_APPROVAL_CODE_PREFIXES[level] === prefix,
   );
+
   return access && { access, code: mcpApprovalCode(access, match[2]!.toUpperCase()) };
 }
 
@@ -332,6 +365,7 @@ export const AuthPairingCredentialResult = Schema.Struct({
   /** Set when the code approves one agent sign-in at this level. Older servers omit it. */
   access: Schema.optionalKey(AuthMcpClientAccess),
 });
+
 export type AuthPairingCredentialResult = typeof AuthPairingCredentialResult.Type;
 
 const BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -342,10 +376,12 @@ const BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
  */
 export function connectDeviceVerificationCode(proofKeyThumbprint: string): string {
   let code = "";
+
   for (const character of proofKeyThumbprint.slice(0, 8)) {
     const value = Math.max(0, BASE64URL_ALPHABET.indexOf(character));
     code += PAIRING_CODE_ALPHABET[value % PAIRING_CODE_ALPHABET.length]!;
   }
+
   return `${code.slice(0, 4)}-${code.slice(4)}`;
 }
 
@@ -357,6 +393,7 @@ export const AuthClientMetadata = Schema.Struct({
   os: Schema.optionalKey(TrimmedNonEmptyString),
   browser: Schema.optionalKey(TrimmedNonEmptyString),
 });
+
 export type AuthClientMetadata = typeof AuthClientMetadata.Type;
 
 /** A T3 Connect device waiting for someone on this environment to approve it. */
@@ -365,6 +402,7 @@ export const AuthConnectDeviceRequest = Schema.Struct({
   /** What the device said about itself when it first asked. Absent until it does. */
   client: Schema.optionalKey(AuthClientMetadata),
 });
+
 export type AuthConnectDeviceRequest = typeof AuthConnectDeviceRequest.Type;
 
 export const AuthPairingLink = Schema.Struct({
@@ -377,6 +415,7 @@ export const AuthPairingLink = Schema.Struct({
   /** Set while a T3 Connect device waits for approval. Older servers never send it. */
   connectDeviceRequest: Schema.optionalKey(AuthConnectDeviceRequest),
 });
+
 export type AuthPairingLink = typeof AuthPairingLink.Type;
 
 /** A T3 Connect device key this environment trusts to connect without asking again. */
@@ -386,6 +425,7 @@ export const AuthConnectDevice = Schema.Struct({
   client: Schema.optionalKey(AuthClientMetadata),
   approvedAt: Schema.DateTimeUtc,
 });
+
 export type AuthConnectDevice = typeof AuthConnectDevice.Type;
 
 export const AuthClientSession = Schema.Struct({
@@ -400,6 +440,7 @@ export const AuthClientSession = Schema.Struct({
   connected: Schema.Boolean,
   current: Schema.Boolean,
 });
+
 export type AuthClientSession = typeof AuthClientSession.Type;
 
 export const AuthAccessSnapshot = Schema.Struct({
@@ -408,6 +449,7 @@ export const AuthAccessSnapshot = Schema.Struct({
   /** Older servers omit it; they have no device approval. */
   connectDevices: Schema.optionalKey(Schema.Array(AuthConnectDevice)),
 });
+
 export type AuthAccessSnapshot = typeof AuthAccessSnapshot.Type;
 
 export const AuthAccessStreamSnapshotEvent = Schema.Struct({
@@ -416,6 +458,7 @@ export const AuthAccessStreamSnapshotEvent = Schema.Struct({
   type: Schema.Literal("snapshot"),
   payload: AuthAccessSnapshot,
 });
+
 export type AuthAccessStreamSnapshotEvent = typeof AuthAccessStreamSnapshotEvent.Type;
 
 export const AuthAccessStreamPairingLinkUpsertedEvent = Schema.Struct({
@@ -424,6 +467,7 @@ export const AuthAccessStreamPairingLinkUpsertedEvent = Schema.Struct({
   type: Schema.Literal("pairingLinkUpserted"),
   payload: AuthPairingLink,
 });
+
 export type AuthAccessStreamPairingLinkUpsertedEvent =
   typeof AuthAccessStreamPairingLinkUpsertedEvent.Type;
 
@@ -435,6 +479,7 @@ export const AuthAccessStreamPairingLinkRemovedEvent = Schema.Struct({
     id: TrimmedNonEmptyString,
   }),
 });
+
 export type AuthAccessStreamPairingLinkRemovedEvent =
   typeof AuthAccessStreamPairingLinkRemovedEvent.Type;
 
@@ -460,6 +505,7 @@ export const AuthAccessStreamClientUpsertedEvent = Schema.Struct({
   type: Schema.Literal("clientUpserted"),
   payload: AuthClientSession,
 });
+
 export type AuthAccessStreamClientUpsertedEvent = typeof AuthAccessStreamClientUpsertedEvent.Type;
 
 export const AuthAccessStreamClientRemovedEvent = Schema.Struct({
@@ -470,6 +516,7 @@ export const AuthAccessStreamClientRemovedEvent = Schema.Struct({
     sessionId: AuthSessionId,
   }),
 });
+
 export type AuthAccessStreamClientRemovedEvent = typeof AuthAccessStreamClientRemovedEvent.Type;
 
 export const AuthAccessStreamEvent = Schema.Union([
@@ -479,36 +526,43 @@ export const AuthAccessStreamEvent = Schema.Union([
   AuthAccessStreamClientUpsertedEvent,
   AuthAccessStreamClientRemovedEvent,
 ]);
+
 export type AuthAccessStreamEvent = typeof AuthAccessStreamEvent.Type;
 
 export const AuthRevokePairingLinkInput = Schema.Struct({
   id: TrimmedNonEmptyString,
 });
+
 export type AuthRevokePairingLinkInput = typeof AuthRevokePairingLinkInput.Type;
 
 export const AuthRevokeClientSessionInput = Schema.Struct({
   sessionId: AuthSessionId,
 });
+
 export type AuthRevokeClientSessionInput = typeof AuthRevokeClientSessionInput.Type;
 
 export const AuthApproveConnectDeviceInput = Schema.Struct({
   pairingLinkId: TrimmedNonEmptyString,
 });
+
 export type AuthApproveConnectDeviceInput = typeof AuthApproveConnectDeviceInput.Type;
 
 export const AuthApproveConnectDeviceResult = Schema.Struct({
   approved: Schema.Boolean,
 });
+
 export type AuthApproveConnectDeviceResult = typeof AuthApproveConnectDeviceResult.Type;
 
 export const AuthRevokeConnectDeviceInput = Schema.Struct({
   proofKeyThumbprint: TrimmedNonEmptyString,
 });
+
 export type AuthRevokeConnectDeviceInput = typeof AuthRevokeConnectDeviceInput.Type;
 
 export const AuthRevokeConnectDeviceResult = Schema.Struct({
   revoked: Schema.Boolean,
 });
+
 export type AuthRevokeConnectDeviceResult = typeof AuthRevokeConnectDeviceResult.Type;
 
 const pairingCredentialFields = {
@@ -528,6 +582,7 @@ export const AuthCreatePairingCredentialInput = Schema.Union([
     purpose: Schema.Literal("peer-link"),
   }),
 ]);
+
 export type AuthCreatePairingCredentialInput = typeof AuthCreatePairingCredentialInput.Type;
 
 export const AuthSessionState = Schema.Struct({
@@ -540,6 +595,7 @@ export const AuthSessionState = Schema.Struct({
   sessionId: Schema.optionalKey(AuthSessionId),
   expiresAt: Schema.optionalKey(Schema.DateTimeUtc),
 });
+
 export type AuthSessionState = typeof AuthSessionState.Type;
 
 export const AuthMcpProtectedResourceMetadata = Schema.Struct({
@@ -549,6 +605,7 @@ export const AuthMcpProtectedResourceMetadata = Schema.Struct({
   bearer_methods_supported: Schema.Array(Schema.Literal("header")),
   resource_name: Schema.String,
 });
+
 export type AuthMcpProtectedResourceMetadata = typeof AuthMcpProtectedResourceMetadata.Type;
 
 export const AuthMcpAuthorizationServerMetadata = Schema.Struct({
@@ -565,6 +622,7 @@ export const AuthMcpAuthorizationServerMetadata = Schema.Struct({
   scopes_supported: Schema.Array(AuthEnvironmentScope),
   authorization_response_iss_parameter_supported: Schema.Boolean,
 });
+
 export type AuthMcpAuthorizationServerMetadata = typeof AuthMcpAuthorizationServerMetadata.Type;
 
 /**
@@ -580,6 +638,7 @@ export const AuthMcpClientRegistration = Schema.Struct({
   redirect_uris: Schema.optionalKey(Schema.Array(Schema.String)),
   token_endpoint_auth_method: Schema.optionalKey(Schema.String),
 });
+
 export type AuthMcpClientRegistration = typeof AuthMcpClientRegistration.Type;
 
 export const AuthMcpRegisteredClient = Schema.Struct({
@@ -590,6 +649,7 @@ export const AuthMcpRegisteredClient = Schema.Struct({
   response_types: Schema.Array(Schema.Literal("code")),
   token_endpoint_auth_method: Schema.Literal("none"),
 }).pipe(HttpApiSchema.status(201));
+
 export type AuthMcpRegisteredClient = typeof AuthMcpRegisteredClient.Type;
 
 export class AuthMcpRegistrationError extends Schema.Error<AuthMcpRegistrationError>(
@@ -616,6 +676,7 @@ export const AuthMcpAuthorizationRequest = Schema.Struct({
   state: Schema.optionalKey(Schema.RedactedFromValue(Schema.String)),
   resource: Schema.optionalKey(Schema.String),
 });
+
 export type AuthMcpAuthorizationRequest = typeof AuthMcpAuthorizationRequest.Type;
 
 /** Server-validated request details, trusted by the client only for display. */
@@ -632,11 +693,13 @@ export const AuthMcpApprovalDetails = Schema.Struct({
     Schema.Struct({ organization: Schema.String, maxRuntimeMode: RuntimeMode }),
   ),
 });
+
 export type AuthMcpApprovalDetails = typeof AuthMcpApprovalDetails.Type;
 
 export const AuthMcpApprovalRedirect = Schema.Struct({
   redirectTo: Schema.String,
 });
+
 export type AuthMcpApprovalRedirect = typeof AuthMcpApprovalRedirect.Type;
 
 export const AuthMcpApprovalDecision = Schema.Union([
@@ -650,12 +713,14 @@ export const AuthMcpApprovalDecision = Schema.Union([
     csrfToken: Schema.String,
   }),
 ]);
+
 export type AuthMcpApprovalDecision = typeof AuthMcpApprovalDecision.Type;
 
 export const AuthMcpApprovalDecisionRequest = Schema.Struct({
   authorization: AuthMcpAuthorizationRequest,
   decision: AuthMcpApprovalDecision,
 });
+
 export type AuthMcpApprovalDecisionRequest = typeof AuthMcpApprovalDecisionRequest.Type;
 
 export class AuthMcpApprovalError extends Schema.TaggedError<AuthMcpApprovalError>()(
@@ -672,6 +737,7 @@ export const AuthMcpTokenRequest = Schema.Struct({
   code_verifier: Schema.optionalKey(Schema.RedactedFromValue(Schema.String)),
   resource: Schema.optionalKey(Schema.String),
 }).pipe(HttpApiSchema.asFormUrlEncoded());
+
 export type AuthMcpTokenRequest = typeof AuthMcpTokenRequest.Type;
 
 /** RFC 7009: the holder of an access token ends its session. */
@@ -679,6 +745,7 @@ export const AuthMcpRevokeRequest = Schema.Struct({
   token: Schema.optionalKey(Schema.RedactedFromValue(Schema.String)),
   token_type_hint: Schema.optionalKey(Schema.String),
 }).pipe(HttpApiSchema.asFormUrlEncoded());
+
 export type AuthMcpRevokeRequest = typeof AuthMcpRevokeRequest.Type;
 
 export const AuthMcpTokenResult = Schema.Struct({
@@ -687,6 +754,7 @@ export const AuthMcpTokenResult = Schema.Struct({
   expires_in: Schema.Number,
   scope: Schema.String,
 });
+
 export type AuthMcpTokenResult = typeof AuthMcpTokenResult.Type;
 
 export class AuthMcpTokenError extends Schema.Error<AuthMcpTokenError>("AuthMcpTokenError")(

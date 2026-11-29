@@ -8,6 +8,7 @@ export function toFileViewedStates(
   result: PullRequestFilesViewedResult | null,
 ): FileViewedStates | null {
   if (result === null) return null;
+
   return new Map(result.files.map((file) => [file.path, file.state]));
 }
 
@@ -25,6 +26,7 @@ export function isFileViewed(
   overlay: FileViewedOverlay,
 ): boolean {
   const pressed = overlay.get(path);
+
   return pressed ?? isViewedState(states?.get(path));
 }
 
@@ -33,12 +35,15 @@ export function countViewedFiles(
   overlay: FileViewedOverlay,
 ): number {
   let count = 0;
+
   for (const [path, state] of states ?? []) {
     if (overlay.get(path) ?? isViewedState(state)) count++;
   }
+
   for (const [path, viewed] of overlay) {
     if (viewed && !states?.has(path)) count++;
   }
+
   return count;
 }
 
@@ -51,10 +56,13 @@ export function settleFileViewedOverlay(
 ): FileViewedOverlay {
   if (states === null || overlay.size === 0) return overlay;
   const next = new Map(overlay);
+
   for (const [path, pressed] of overlay) {
     if (pending.has(path)) continue;
+
     if (answered.has(path) || isViewedState(states.get(path)) === pressed) next.delete(path);
   }
+
   return next.size === overlay.size ? overlay : next;
 }
 
@@ -65,10 +73,13 @@ export function revertFileViewedOverlay(
   owned: ReadonlySet<string>,
 ): FileViewedOverlay {
   const next = new Map(overlay);
+
   for (const { path, viewed } of batch) {
     if (!owned.has(path)) continue;
+
     if (next.get(path) === viewed) next.delete(path);
   }
+
   return next.size === overlay.size ? overlay : next;
 }
 

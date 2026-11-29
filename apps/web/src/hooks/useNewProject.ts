@@ -17,15 +17,17 @@ import { projectEnvironment } from "~/state/projects";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
+import { Predicate } from "effect";
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error && error.message.trim().length > 0
-    ? error.message
+function errorMessage(cause: unknown): string {
+  return cause instanceof Error && cause.message.trim().length > 0
+    ? cause.message
     : m(msg("An error occurred."));
 }
 
 export function useNewProject(openProject: (projectRef: ScopedProjectRef) => Promise<void>) {
   const createNew = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
+
   const publishRepository = useAtomCommand(sourceControlEnvironment.publishRepository, {
     reportFailure: false,
   });
@@ -36,6 +38,7 @@ export function useNewProject(openProject: (projectRef: ScopedProjectRef) => Pro
     readonly target: NewProjectPublishTarget;
   }) => {
     const { label } = input.target.definition;
+
     const result = await publishRepository({
       environmentId: input.environmentId,
       input: {
@@ -45,7 +48,8 @@ export function useNewProject(openProject: (projectRef: ScopedProjectRef) => Pro
         visibility: "private",
       },
     });
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       if (!isAtomCommandInterrupted(result)) {
         toastManager.add(
           stackedThreadToast({
@@ -59,8 +63,10 @@ export function useNewProject(openProject: (projectRef: ScopedProjectRef) => Pro
           }),
         );
       }
+
       return;
     }
+
     toastManager.add(
       stackedThreadToast({
         type: "success",
@@ -80,7 +86,8 @@ export function useNewProject(openProject: (projectRef: ScopedProjectRef) => Pro
       environmentId: input.environmentId,
       input: { name: input.name },
     });
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       if (!isAtomCommandInterrupted(result)) {
         toastManager.add(
           stackedThreadToast({
@@ -90,6 +97,7 @@ export function useNewProject(openProject: (projectRef: ScopedProjectRef) => Pro
           }),
         );
       }
+
       return false;
     }
 
@@ -114,6 +122,7 @@ export function useNewProject(openProject: (projectRef: ScopedProjectRef) => Pro
             },
       ),
     );
+
     if (input.publishTo) {
       void publishNewRepository({
         environmentId: input.environmentId,
@@ -123,31 +132,35 @@ export function useNewProject(openProject: (projectRef: ScopedProjectRef) => Pro
     }
 
     const projectRef = scopeProjectRef(input.environmentId, projectId);
+
     // Wait for the stored project path; drafts use it as their key.
-    const project = await waitForProject(projectRef).catch((error: unknown) => {
+    const project = await waitForProject(projectRef).catch((cause: unknown) => {
       toastManager.add(
         stackedThreadToast({
           type: "error",
           title: m(msg("Failed to open project")),
           description: m(
             msg("{error} It will appear in the sidebar once this client catches up.", {
-              error: errorMessage(error),
+              error: errorMessage(cause),
             }),
           ),
         }),
       );
+
       return null;
     });
+
     if (project === null) return true;
-    await openProject(projectRef).catch((error: unknown) => {
+    await openProject(projectRef).catch((cause: unknown) => {
       toastManager.add(
         stackedThreadToast({
           type: "error",
           title: m(msg("Failed to open project")),
-          description: errorMessage(error),
+          description: errorMessage(cause),
         }),
       );
     });
+
     return true;
   };
 }

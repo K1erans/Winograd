@@ -1,3 +1,5 @@
+import type { ProviderUserInputAnswers } from "@t3tools/contracts";
+
 /** Adapter and client match these dialog strings; reword them only here. */
 export const CLAUDE_RESUME_COMPACTION_NEVER_ANSWER = "Don't ask again";
 export const CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER = "Compact and continue";
@@ -10,6 +12,7 @@ export function formatClaudeResumeCompactionQuestion(input: {
     input.ageMinutes >= 60
       ? `${Math.floor(input.ageMinutes / 60)}h ${input.ageMinutes % 60}m`
       : `${input.ageMinutes}m`;
+
   return `This session is ${ageLabel} old and uses ${input.estimatedTokens.toLocaleString("en-US")} tokens. Compact it before continuing?`;
 }
 
@@ -26,15 +29,18 @@ export function isClaudeResumeCompactionQuestion(question: string): boolean {
  */
 export function claudeResumeCompactionAge(questionAnswer: {
   readonly questionTextById?: Readonly<Record<string, string>> | undefined;
-  readonly answers: Readonly<Record<string, unknown>>;
+  readonly answers: ProviderUserInputAnswers;
 }): string | null {
   for (const [id, answer] of Object.entries(questionAnswer.answers)) {
     const age = CLAUDE_RESUME_COMPACTION_QUESTION_PATTERN.exec(
       questionAnswer.questionTextById?.[id] ?? id,
     )?.[1];
+
     const chosen = Array.isArray(answer) ? answer : [answer];
+
     if (age !== undefined && chosen.includes(CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER)) return age;
   }
+
   return null;
 }
 

@@ -28,6 +28,7 @@ class PreviewSessionThreadKeyParseError extends Schema.TaggedError<PreviewSessio
 
 const previewSessionSyncAtom = Atom.family((threadKey: string) => {
   const threadRef = parseScopedThreadKey(threadKey);
+
   if (threadRef === null) {
     throw new PreviewSessionThreadKeyParseError({ threadKey });
   }
@@ -36,6 +37,7 @@ const previewSessionSyncAtom = Atom.family((threadKey: string) => {
     environmentId: threadRef.environmentId,
     input: { threadId: threadRef.threadId },
   });
+
   const eventsAtom = previewEnvironment.events({
     environmentId: threadRef.environmentId,
     input: {},
@@ -48,6 +50,7 @@ const previewSessionSyncAtom = Atom.family((threadKey: string) => {
     const reconcileSessions = (result: Atom.Type<typeof sessionsAtom>) => {
       if (result.waiting || !AsyncResult.isSuccess(result)) return;
       reconcilePreviewServerSessions(threadRef, result.value);
+
       if (!readThreadPreviewState(threadRef).listLoaded) {
         // An event overtook the initial list; retry before using the partial index for surface cleanup.
         queueMicrotask(() => {
@@ -59,10 +62,13 @@ const previewSessionSyncAtom = Atom.family((threadKey: string) => {
     const applyLatestEvent = (result: Atom.Type<typeof eventsAtom>) => {
       if (!AsyncResult.isSuccess(result) || result.value.threadId !== threadRef.threadId) return;
       const currentEpoch = readThreadPreviewState(threadRef).serverEpoch;
+
       if (currentEpoch !== null && currentEpoch !== result.value.serverEpoch) {
         get.refresh(sessionsAtom);
+
         return;
       }
+
       applyPreviewServerEvent(threadRef, result.value);
     };
 
@@ -86,7 +92,9 @@ const previewSessionSyncAtom = Atom.family((threadKey: string) => {
       // Keep local tabs until authoritative refresh; stale cached emptiness could remove automation-created
       // tabs.
       const current = get.once(sessionsAtom);
+
       if (!AsyncResult.isInitial(current) && !current.waiting) get.refresh(sessionsAtom);
+
       if (eventsVersion === 0) applyLatestEvent(initialEvent);
     });
   }).pipe(Atom.setIdleTTL(1_000), Atom.withLabel(`preview:session-sync:${threadKey}`));
@@ -103,6 +111,7 @@ const inactiveAtom = Atom.make(() => undefined);
 // absent, then release it so closed previews stop costing a list and a fan-out.
 const desktopHostedPreviewSyncAtom = Atom.family((environmentId: EnvironmentId) => {
   const eventsAtom = previewEnvironment.events({ environmentId, input: {} });
+
   return Atom.make((get) => {
     const releaseByThreadId = new Map<string, () => void>();
     get.addFinalizer(() => {
@@ -113,12 +122,14 @@ const desktopHostedPreviewSyncAtom = Atom.family((environmentId: EnvironmentId) 
       (result) => {
         if (!AsyncResult.isSuccess(result) || result.value.type === "closed") return;
         const threadId = result.value.threadId;
+
         if (releaseByThreadId.has(threadId)) return;
         const threadKey = scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make(threadId)));
         const unmount = get.registry.mount(previewSessionSyncAtom(threadKey));
         // The opening event may not be applied yet, so wait until a tab has
         // been seen. A pending local close can still be cancelled and restored.
         let hadSessions = false;
+
         const unwatch = get.registry.subscribe(
           previewStateAtom(threadKey),
           (state) => {
@@ -127,11 +138,13 @@ const desktopHostedPreviewSyncAtom = Atom.family((environmentId: EnvironmentId) 
           },
           { immediate: true },
         );
+
         function release() {
           unwatch();
           unmount();
           releaseByThreadId.delete(threadId);
         }
+
         releaseByThreadId.set(threadId, release);
       },
       { immediate: true },

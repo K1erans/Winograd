@@ -36,19 +36,23 @@ describe("paged mobile pull request diffs", () => {
     const pages = [{ cursor: null, result }];
     const first = getCachedPullRequestDiffPages(pages, "first", GITHUB);
     const otherScope = getCachedPullRequestDiffPages(pages, "second", GITHUB);
+
     const otherCursor = getCachedPullRequestDiffPages(
       [{ cursor: "next", result }],
       "first",
       GITHUB,
     );
+
     const otherProvider = getCachedPullRequestDiffPages(
       pages,
       "first",
       sourceControlClients.get("gitlab").changeRequest,
     );
+
     expect(otherScope).not.toBe(first);
     expect(otherCursor).not.toBe(first);
     expect(otherProvider).not.toBe(first);
+
     if (first.kind !== "files" || otherScope.kind !== "files" || otherProvider.kind !== "files")
       throw new Error("Expected structured files");
     expect(otherScope.files[0]?.id).not.toBe(first.files[0]?.id);
@@ -64,10 +68,12 @@ describe("paged mobile pull request diffs", () => {
     const nextPage = { cursor: "next", result: withheldDiff() };
     const combined = getCachedPullRequestDiffPages([firstPage, nextPage], "append", GITHUB);
     expect(parse).toHaveBeenCalledTimes(2);
+
     if (first.kind !== "files" || combined.kind !== "files") throw new Error("Expected files");
     expect(combined.files[0]).toBe(first.files[0]);
     expect(combined.files.map((file) => file.path)).toEqual(["first.ts", "large.ts"]);
     expect(getCachedPullRequestDiffPages([firstPage, nextPage], "append", GITHUB)).toBe(combined);
+
     const refreshed = getCachedPullRequestDiffPages(
       [
         firstPage,
@@ -82,8 +88,10 @@ describe("paged mobile pull request diffs", () => {
       "append",
       GITHUB,
     );
+
     expect(parse).toHaveBeenCalledTimes(3);
     expect(refreshed).not.toBe(combined);
+
     if (refreshed.kind !== "files") throw new Error("Expected refreshed files");
     expect(refreshed.files[0]).toBe(first.files[0]);
     expect(refreshed.files[1]).toMatchObject({ additions: 4000, deletions: 2000 });
@@ -95,6 +103,7 @@ describe("paged mobile pull request diffs", () => {
     const cache = new WeakMap<PullRequestDiffResult, ReviewParsedDiff>();
     const pages = [{ cursor: null, result }];
     const parsed = combinePullRequestDiffPages(pages, cache, "pr", GITHUB);
+
     if (parsed.kind !== "files") throw new Error("Expected structured diff");
     expect(parsed.files[0]).toMatchObject({
       path: "large.ts",
@@ -108,6 +117,7 @@ describe("paged mobile pull request diffs", () => {
       "Some file contents are unavailable. Open the pull request on its provider to see the full changes.",
     );
     const cached = combinePullRequestDiffPages(pages, cache, "pr", GITHUB);
+
     if (cached.kind !== "files") throw new Error("Expected structured diff");
     expect(cached.files[0]).toBe(parsed.files[0]);
   });
@@ -116,12 +126,15 @@ describe("paged mobile pull request diffs", () => {
     const first = { ...diff("first.ts"), nextCursor: "second" };
     const withheld = withheldDiff();
     const cache = new WeakMap<PullRequestDiffResult, ReviewParsedDiff>();
+
     const pages = retainPullRequestDiffPage(
       retainPullRequestDiffPage([], null, first),
       "second",
       withheld,
     );
+
     const before = combinePullRequestDiffPages(pages, cache, "pr", GITHUB);
+
     if (before.kind !== "files") throw new Error("Expected structured diff");
     expect(before.files.map((file) => [file.path, file.additions, file.deletions])).toEqual([
       ["first.ts", 1, 1],
@@ -134,7 +147,9 @@ describe("paged mobile pull request diffs", () => {
       ...withheld,
       omittedFileStats: [{ path: "large.ts", additions: 4000, deletions: 2000 }],
     });
+
     const after = combinePullRequestDiffPages(refreshed, cache, "pr", GITHUB);
+
     if (after.kind !== "files") throw new Error("Expected structured diff");
     expect(after.files[0]).toBe(before.files[0]);
     expect(after.files[1]?.id).toBe(before.files[1]?.id);
@@ -147,11 +162,13 @@ describe("paged mobile pull request diffs", () => {
 
   it("discards later pages when a refreshed page changes", () => {
     const first = diff("first.ts");
+
     const pages = retainPullRequestDiffPage(
       retainPullRequestDiffPage([], null, first),
       "second",
       diff("second.ts"),
     );
+
     expect(retainPullRequestDiffPage(pages, null, first)).toBe(pages);
     expect(retainPullRequestDiffPage(pages, null, { ...first })).toBe(pages);
     const refreshed = retainPullRequestDiffPage(pages, null, diff("changed.ts"));
@@ -162,9 +179,11 @@ describe("paged mobile pull request diffs", () => {
   it("swaps a loaded withheld file in under its id and says what a tap does for the rest", () => {
     const pages = [{ cursor: null, result: withheldDiff() }];
     const parsed = combinePullRequestDiffPages(pages, new WeakMap(), "pr", GITHUB);
+
     if (parsed.kind !== "files") throw new Error("Expected structured diff");
     const placeholder = parsed.files[0];
     let merged: ReviewParsedDiff = parsed;
+
     const fileWith = (load: WithheldFileLoad | undefined, canLoad = true) => {
       merged = withWithheldFiles(
         parsed,
@@ -172,8 +191,10 @@ describe("paged mobile pull request diffs", () => {
         canLoad,
         "pr",
       );
+
       return merged.kind === "files" ? merged.files[0] : undefined;
     };
+
     expect(fileWith(undefined)).toMatchObject({
       notice: "Diff too large to display. Tap to load it.",
       noticeTone: "warning",

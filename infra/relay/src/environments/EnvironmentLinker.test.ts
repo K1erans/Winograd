@@ -1,6 +1,7 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync or sign.
 import * as NodeCrypto from "node:crypto";
 import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
+import { EnvironmentId } from "@t3tools/contracts";
 import type {
   RelayEnvironmentLinkProofPayload,
   RelayEnvironmentLinkRequest,
@@ -10,6 +11,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -28,10 +30,12 @@ const relayKeyPair = NodeCrypto.generateKeyPairSync("ed25519", {
   privateKeyEncoding: { format: "pem", type: "pkcs8" },
   publicKeyEncoding: { format: "pem", type: "spki" },
 });
+
 const environmentKeyPair = NodeCrypto.generateKeyPairSync("ed25519", {
   privateKeyEncoding: { format: "pem", type: "pkcs8" },
   publicKeyEncoding: { format: "pem", type: "spki" },
 });
+
 const config = RelayConfiguration.RelayConfiguration.of({
   relayIssuer: "https://relay.example.test",
   apns: {
@@ -50,12 +54,18 @@ const config = RelayConfiguration.RelayConfiguration.of({
   managedEndpointBaseDomain: undefined,
   managedEndpointNamespace: undefined,
 });
+
 const isEnvironmentLinkProofInvalid = Schema.is(EnvironmentLinker.EnvironmentLinkProofInvalid);
 
-function signTestJwt(payload: object, typ: string, privateKey: string): string {
+function signTestJwt(
+  payload: RelayEnvironmentLinkProofPayload,
+  typ: string,
+  privateKey: string,
+): string {
   const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ })).toString("base64url");
   const encodedPayload = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const signingInput = `${header}.${encodedPayload}`;
+
   return `${signingInput}.${NodeCrypto.sign(null, Buffer.from(signingInput), privateKey).toString("base64url")}`;
 }
 
@@ -63,6 +73,7 @@ const makeRequest = Effect.gen(function* () {
   const now = yield* DateTime.now;
   const expiresAt = DateTime.add(now, { minutes: 5 });
   const relayTokens = yield* RelayTokens.RelayTokens;
+
   const challenge = yield* relayTokens.issueLinkChallenge({
     userId: "user_123",
     request: {
@@ -74,6 +85,7 @@ const makeRequest = Effect.gen(function* () {
     issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
     expiresAtEpochSeconds: Math.floor(expiresAt.epochMilliseconds / 1_000),
   });
+
   const payload = {
     iss: "t3-env:env-link-test",
     aud: "https://relay.example.test",
@@ -82,9 +94,9 @@ const makeRequest = Effect.gen(function* () {
     iat: Math.floor(now.epochMilliseconds / 1_000),
     exp: Math.floor(expiresAt.epochMilliseconds / 1_000),
     challenge,
-    environmentId: "env-link-test" as RelayEnvironmentLinkProofPayload["environmentId"],
+    environmentId: EnvironmentId.make("env-link-test"),
     descriptor: {
-      environmentId: "env-link-test" as RelayEnvironmentLinkProofPayload["environmentId"],
+      environmentId: EnvironmentId.make("env-link-test"),
       label: "Link Test Environment",
       platform: { os: "darwin", arch: "arm64" },
       serverVersion: "0.0.0-test",
@@ -99,6 +111,7 @@ const makeRequest = Effect.gen(function* () {
     origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
     scopes: ["agent_activity_notifications", "managed_tunnels"],
   } satisfies RelayEnvironmentLinkProofPayload;
+
   return {
     request: {
       proof: signTestJwt(payload, RELAY_LINK_PROOF_TYP, environmentKeyPair.privateKey),
@@ -168,6 +181,7 @@ function layerTest(input?: {
 describe("EnvironmentLinker", () => {
   it.effect("uses verified JWT claims when linking an environment", () => {
     let persistedEnvironmentId: string | null = null;
+
     return Effect.gen(function* () {
       const { request, payload } = yield* makeRequest;
       const linker = yield* EnvironmentLinker.EnvironmentLinker;
@@ -190,10 +204,12 @@ describe("EnvironmentLinker", () => {
   it.effect("links a publish-only environment with a non-secure nominal endpoint", () => {
     let persistedEndpoint: string | null = null;
     let deprovisionedEnvironmentId: string | null = null;
+
     return Effect.gen(function* () {
       const now = yield* DateTime.now;
       const expiresAt = DateTime.add(now, { minutes: 5 });
       const relayTokens = yield* RelayTokens.RelayTokens;
+
       const challenge = yield* relayTokens.issueLinkChallenge({
         userId: "user_123",
         request: {
@@ -205,6 +221,7 @@ describe("EnvironmentLinker", () => {
         issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
         expiresAtEpochSeconds: Math.floor(expiresAt.epochMilliseconds / 1_000),
       });
+
       const payload = {
         iss: "t3-env:env-link-test",
         aud: "https://relay.example.test",
@@ -213,9 +230,9 @@ describe("EnvironmentLinker", () => {
         iat: Math.floor(now.epochMilliseconds / 1_000),
         exp: Math.floor(expiresAt.epochMilliseconds / 1_000),
         challenge,
-        environmentId: "env-link-test" as RelayEnvironmentLinkProofPayload["environmentId"],
+        environmentId: EnvironmentId.make("env-link-test"),
         descriptor: {
-          environmentId: "env-link-test" as RelayEnvironmentLinkProofPayload["environmentId"],
+          environmentId: EnvironmentId.make("env-link-test"),
           label: "Link Test Environment",
           platform: { os: "darwin", arch: "arm64" },
           serverVersion: "0.0.0-test",
@@ -230,12 +247,14 @@ describe("EnvironmentLinker", () => {
         origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
         scopes: ["agent_activity_notifications"],
       } satisfies RelayEnvironmentLinkProofPayload;
+
       const request = {
         proof: signTestJwt(payload, RELAY_LINK_PROOF_TYP, environmentKeyPair.privateKey),
         notificationsEnabled: true,
         liveActivitiesEnabled: true,
         managedTunnelsEnabled: false,
       } satisfies RelayEnvironmentLinkRequest;
+
       const linker = yield* EnvironmentLinker.EnvironmentLinker;
       const result = yield* linker.link({ userId: "user_123", request });
       expect(result.environmentCredential).toBe("t3env_credential_secret");
@@ -252,6 +271,7 @@ describe("EnvironmentLinker", () => {
           deprovision: (input) =>
             Effect.sync(() => {
               deprovisionedEnvironmentId = input.environmentId;
+
               return true;
             }),
         }),
@@ -261,6 +281,7 @@ describe("EnvironmentLinker", () => {
 
   it.effect("rejects a tampered compact proof before persistence", () => {
     let persisted = false;
+
     return Effect.gen(function* () {
       const { request } = yield* makeRequest;
       const segments = request.proof.split(".");
@@ -270,18 +291,21 @@ describe("EnvironmentLinker", () => {
       const linker = yield* EnvironmentLinker.EnvironmentLinker;
       const result = yield* Effect.result(linker.link({ userId: "user_123", request: tampered }));
       expect(Result.isFailure(result)).toBe(true);
+
       if (Result.isFailure(result)) {
         expect(isEnvironmentLinkProofInvalid(result.failure)).toBe(true);
+
         if (isEnvironmentLinkProofInvalid(result.failure)) {
           expect(result.failure).toMatchObject({
             userId: "user_123",
             environmentId: "env-link-test",
             reason: "invalid_signature_or_scope",
             stage: "verify_proof",
-            cause: { _tag: "RelayJwtError" },
           });
+          expect(Predicate.isTagged(result.failure.cause, "RelayJwtError")).toBe(true);
         }
       }
+
       expect(persisted).toBe(false);
     }).pipe(
       Effect.provide(
@@ -297,8 +321,9 @@ describe("EnvironmentLinker", () => {
 
   it.effect("refuses to move an active link to a different environment key", () => {
     const touched: Array<string> = [];
+
     const activeLink = (environmentPublicKey: string) => ({
-      environmentId: "env-link-test" as RelayEnvironmentLinkProofPayload["environmentId"],
+      environmentId: EnvironmentId.make("env-link-test"),
       label: "Link Test Environment",
       endpoint: {
         httpBaseUrl: "https://managed.example.test/",
@@ -308,16 +333,18 @@ describe("EnvironmentLinker", () => {
       environmentPublicKey,
       linkedAt: "2026-01-01T00:00:00.000Z",
     });
+
     let linkedKey = "another-environment-key";
+
     return Effect.gen(function* () {
       const linker = yield* EnvironmentLinker.EnvironmentLinker;
+
       const refused = yield* linker
         .link({ userId: "user_123", request: (yield* makeRequest).request })
         .pipe(Effect.flip);
-      expect(refused).toMatchObject({
-        _tag: "EnvironmentLinkProofInvalid",
-        reason: "environment_key_mismatch",
-      });
+
+      expect(Predicate.isTagged(refused, "EnvironmentLinkProofInvalid")).toBe(true);
+      expect(refused).toMatchObject({ reason: "environment_key_mismatch" });
       expect(touched).toEqual([]);
 
       linkedKey = environmentKeyPair.publicKey.trim();
@@ -339,15 +366,19 @@ describe("EnvironmentLinker", () => {
     ({ managedTunnelsEnabled }) => {
       const touched: Array<string> = [];
       let tornDown = false;
+
       return Effect.gen(function* () {
         const linker = yield* EnvironmentLinker.EnvironmentLinker;
+
         const link = Effect.gen(function* () {
           const { request } = yield* makeRequest;
+
           return yield* linker.link({
             userId: "user_123",
             request: { ...request, managedTunnelsEnabled },
           });
         });
+
         expect((yield* link.pipe(Effect.flip))._tag).toBe("ManagedEndpointDeprovisioningFailed");
         expect(touched).toEqual(["deprovision"]);
 
@@ -385,8 +416,10 @@ describe("EnvironmentLinker", () => {
       const linker = yield* EnvironmentLinker.EnvironmentLinker;
       const result = yield* Effect.result(linker.link({ userId: "user_123", request }));
       expect(Result.isFailure(result)).toBe(true);
+
       if (Result.isFailure(result)) {
         expect(isEnvironmentLinkProofInvalid(result.failure)).toBe(true);
+
         if (isEnvironmentLinkProofInvalid(result.failure)) {
           expect(result.failure).toMatchObject({
             userId: "user_123",

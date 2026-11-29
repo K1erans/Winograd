@@ -24,6 +24,7 @@ describe("microphoneOrder", () => {
       { kind: "bluetooth", uid: "airpods", name: "AirPods" },
       { kind: "builtIn" },
     ];
+
     expect(keys(microphoneOrder(saved))).toEqual([
       "kind:wired",
       "kind:builtIn",

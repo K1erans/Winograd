@@ -13,9 +13,11 @@ export function waitForQuerySettled<A, E, R>(input: {
   readonly signal: AbortSignal;
 }): Promise<R | undefined> {
   const { registry, atom, settle, signal } = input;
+
   return new Promise((resolve) => {
     let done = false;
     let unsubscribe: (() => void) | undefined;
+
     const finish = (result: R | undefined) => {
       if (done) return;
       done = true;
@@ -23,15 +25,20 @@ export function waitForQuerySettled<A, E, R>(input: {
       signal.removeEventListener("abort", onAbort);
       resolve(result);
     };
+
     const onAbort = () => finish(undefined);
+
     const check = (result: AsyncResult.AsyncResult<A, E>) => {
       if (AsyncResult.isFailure(result)) return finish(undefined);
       const settled = settle(AsyncResult.getOrElse(result, () => null));
+
       if (settled !== undefined) finish(settled);
     };
+
     if (signal.aborted) return finish(undefined);
     signal.addEventListener("abort", onAbort);
     unsubscribe = registry.subscribe(atom, check, { immediate: true });
+
     if (done) unsubscribe();
   });
 }

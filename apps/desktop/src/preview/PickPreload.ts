@@ -50,6 +50,7 @@ import {
   START_PICK_CHANNEL,
   THUMB_PRESS_CHANNEL,
 } from "./GuestProtocol.ts";
+
 const OVERLAY_ATTRIBUTE = "data-t3code-annotation-ui";
 const INPUT_LAYER_ATTRIBUTE = "data-t3code-annotation-input";
 const Z_INDEX_OVERLAY = 2147483646;
@@ -59,6 +60,7 @@ const MAX_MARQUEE_ELEMENTS = 20;
 const ELEMENT_CONTEXT_TIMEOUT_MS = 5_000;
 const CONTENT_LAYER_Z_INDEX = 1;
 const CHROME_LAYER_Z_INDEX = 10;
+
 // Page dialogs (Radix, react-remove-scroll) dismiss, refocus or block scrolling on document events
 // that shadow retargeting attributes to the overlay host.
 const PAGE_ISOLATED_EVENTS = [
@@ -71,32 +73,37 @@ const PAGE_ISOLATED_EVENTS = [
 ] as const;
 
 let recordingCursor: ReturnType<typeof installRecordingCursor> | null = null;
-ipcRenderer.on(
-  RECORDING_CURSOR_CHANNEL,
-  (_event, active: unknown, inputOptions: unknown, controller: unknown) => {
-    if (active === true) {
-      const options =
-        typeof inputOptions === "object" && inputOptions !== null
-          ? {
-              showKeyPresses:
-                "showKeyPresses" in inputOptions && inputOptions.showKeyPresses === true,
-              showMousePresses:
-                "showMousePresses" in inputOptions && inputOptions.showMousePresses === true,
-            }
-          : DEFAULT_RECORDING_INPUT_OPTIONS;
-      recordingCursor ??= installRecordingCursor(document, window, options, (input) =>
-        ipcRenderer.send(RECORDING_INPUT_CHANNEL, input),
-      );
-      recordingCursor.setTheme(annotationTheme);
-      if (controller === "agent" || controller === "human" || controller === "none")
-        recordingCursor.setController(controller);
-    } else {
-      recordingCursor?.dispose();
-      recordingCursor = null;
-    }
-  },
-);
-ipcRenderer.on(RECORDING_CONTROLLER_CHANNEL, (_event, controller: unknown, point: unknown) => {
+
+ipcRenderer.on(RECORDING_CURSOR_CHANNEL, (_event, ...args: unknown[]) => {
+  const [active, inputOptions, controller] = args;
+
+  if (active === true) {
+    const options =
+      typeof inputOptions === "object" && inputOptions !== null
+        ? {
+            showKeyPresses:
+              "showKeyPresses" in inputOptions && inputOptions.showKeyPresses === true,
+            showMousePresses:
+              "showMousePresses" in inputOptions && inputOptions.showMousePresses === true,
+          }
+        : DEFAULT_RECORDING_INPUT_OPTIONS;
+
+    recordingCursor ??= installRecordingCursor(document, window, options, (input) =>
+      ipcRenderer.send(RECORDING_INPUT_CHANNEL, input),
+    );
+    recordingCursor.setTheme(annotationTheme);
+
+    if (controller === "agent" || controller === "human" || controller === "none")
+      recordingCursor.setController(controller);
+  } else {
+    recordingCursor?.dispose();
+    recordingCursor = null;
+  }
+});
+
+ipcRenderer.on(RECORDING_CONTROLLER_CHANNEL, (_event, ...args: unknown[]) => {
+  const [controller, point] = args;
+
   const humanPoint =
     typeof point === "object" &&
     point !== null &&
@@ -108,10 +115,14 @@ ipcRenderer.on(RECORDING_CONTROLLER_CHANNEL, (_event, controller: unknown, point
     Number.isFinite(point.y)
       ? { x: point.x, y: point.y }
       : undefined;
+
   if (controller === "agent" || controller === "human" || controller === "none")
     recordingCursor?.setController(controller, humanPoint);
 });
-ipcRenderer.on(RECORDING_KEY_CHANNEL, (_event, input: unknown) => {
+
+ipcRenderer.on(RECORDING_KEY_CHANNEL, (_event, ...args: unknown[]) => {
+  const [input] = args;
+
   if (
     typeof input !== "object" ||
     input === null ||
@@ -127,7 +138,10 @@ ipcRenderer.on(RECORDING_KEY_CHANNEL, (_event, input: unknown) => {
     shiftKey: "shiftKey" in input && input.shiftKey === true,
   });
 });
-ipcRenderer.on(RECORDING_POINTER_CHANNEL, (_event, point: unknown) => {
+
+ipcRenderer.on(RECORDING_POINTER_CHANNEL, (_event, ...args: unknown[]) => {
+  const [point] = args;
+
   if (
     typeof point === "object" &&
     point !== null &&
@@ -172,6 +186,7 @@ const applyAnnotationTheme = (
 ): void => {
   if (!theme) return;
   host.style.colorScheme = theme.colorScheme;
+
   const variables = {
     "--t3-radius": theme.radius,
     "--t3-background": theme.background,
@@ -190,6 +205,7 @@ const applyAnnotationTheme = (
     "--t3-font-sans": theme.fontSans,
     "--t3-font-mono": theme.fontMono,
   };
+
   for (const [name, value] of Object.entries(variables)) {
     host.style.setProperty(name, value);
   }
@@ -218,12 +234,14 @@ const reportHumanKeyInput = (event: KeyboardEvent): void => {
 };
 
 window.addEventListener("pointerdown", reportHumanPointerInput, true);
+
 window.addEventListener("keydown", reportHumanKeyInput, true);
 
 // Capture runs before a page can stop the event; the task delay lets every page
 // listener call preventDefault before the host is told the key went unhandled.
 const reportUnhandledShortcut = (event: KeyboardEvent): void => {
   if (!event.isTrusted || event.repeat || event.isComposing) return;
+
   if (!event.metaKey && !event.ctrlKey && !event.altKey && !/^F\d{1,2}$/u.test(event.key)) return;
   setTimeout(() => {
     if (event.defaultPrevented) return;
@@ -253,27 +271,32 @@ for (const type of ["keydown", "keypress", "keyup"] as const)
   window.addEventListener(type, isolateOverlayKey, true);
 
 let replayedThumbPress: { readonly x: number; readonly y: number } | null = null;
-ipcRenderer.on(
-  THUMB_PRESS_CHANNEL,
-  (_event, phase: unknown, x: unknown, y: unknown, button: unknown) => {
-    if (phase !== "down" && phase !== "up") return;
-    if (typeof x !== "number" || typeof y !== "number" || typeof button !== "number") return;
-    // Main reports presses inside a frame in that frame's coordinates.
-    const inFrame = document.querySelector("iframe:hover, frame:hover, object:hover, embed:hover");
-    if (phase === "up") {
-      const pressed = replayedThumbPress;
-      replayedThumbPress = null;
-      // A replayed press is always released, at its own point if the release lands in a frame.
-      if (pressed) recordingCursor?.press(inFrame ? pressed : { x, y }, "up");
-      return;
-    }
-    if (inFrame) return;
-    replayedThumbPress = { x, y };
-    ipcRenderer.sendToHost(POINTER_DOWN_HOST_CHANNEL);
-    ipcRenderer.send(HUMAN_INPUT_CHANNEL, { kind: "pointer", x, y, button });
-    recordingCursor?.press({ x, y }, "down");
-  },
-);
+
+ipcRenderer.on(THUMB_PRESS_CHANNEL, (_event, ...args: unknown[]) => {
+  const [phase, x, y, button] = args;
+
+  if (phase !== "down" && phase !== "up") return;
+
+  if (typeof x !== "number" || typeof y !== "number" || typeof button !== "number") return;
+  // Main reports presses inside a frame in that frame's coordinates.
+  const inFrame = document.querySelector("iframe:hover, frame:hover, object:hover, embed:hover");
+
+  if (phase === "up") {
+    const pressed = replayedThumbPress;
+    replayedThumbPress = null;
+
+    // A replayed press is always released, at its own point if the release lands in a frame.
+    if (pressed) recordingCursor?.press(inFrame ? pressed : { x, y }, "up");
+
+    return;
+  }
+
+  if (inFrame) return;
+  replayedThumbPress = { x, y };
+  ipcRenderer.sendToHost(POINTER_DOWN_HOST_CHANNEL);
+  ipcRenderer.send(HUMAN_INPUT_CHANNEL, { kind: "pointer", x, y, button });
+  recordingCursor?.press({ x, y }, "down");
+});
 
 const nextId = createAnnotationIdSource();
 
@@ -307,6 +330,7 @@ function unionRects(
   const top = Math.min(...rects.map((rect) => rect.y));
   const right = Math.max(...rects.map((rect) => rect.x + rect.width));
   const bottom = Math.max(...rects.map((rect) => rect.y + rect.height));
+
   // Main clips to the captured viewport; clipping here would lose offscreen bounds.
   return {
     x: left - padding,
@@ -316,7 +340,7 @@ function unionRects(
   };
 }
 
-function isAnnotationNode(element: Element): boolean {
+function isAnnotationNode(element: EventTarget | null): boolean {
   return element instanceof Element && element.closest(`[${OVERLAY_ATTRIBUTE}]`) !== null;
 }
 
@@ -336,6 +360,7 @@ function pickFromPoint(clientX: number, clientY: number): Element | null {
 function describeRawElement(element: Element): string {
   const tag = element.tagName.toLowerCase();
   const id = element.id ? `#${element.id}` : "";
+
   const classes =
     element instanceof HTMLElement && typeof element.className === "string"
       ? element.className
@@ -346,6 +371,7 @@ function describeRawElement(element: Element): string {
           .map((name) => `.${name}`)
           .join("")
       : "";
+
   return `${tag}${id}${classes}`;
 }
 
@@ -362,14 +388,17 @@ function createBox(color: string, fill: string): HTMLDivElement {
     "display:none",
     `z-index:${CONTENT_LAYER_Z_INDEX}`,
   ].join(";");
+
   return node;
 }
 
 function positionBox(node: HTMLElement, rect: PreviewAnnotationRect): void {
   if (rect.width <= 0 || rect.height <= 0) {
     node.style.display = "none";
+
     return;
   }
+
   node.style.display = "block";
   node.style.transform = `translate(${rect.x}px, ${rect.y}px)`;
   node.style.width = `${rect.width}px`;
@@ -382,6 +411,7 @@ function visibleElementRect(element: Element): PreviewAnnotationRect {
   let top = Math.max(0, rect.top);
   let right = Math.min(document.documentElement.clientWidth, rect.right);
   let bottom = Math.min(document.documentElement.clientHeight, rect.bottom);
+
   if (getComputedStyle(element).position !== "fixed") {
     for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
       if (ancestor === document.body || ancestor === document.documentElement) break;
@@ -389,16 +419,19 @@ function visibleElementRect(element: Element): PreviewAnnotationRect {
       const bounds = ancestor.getBoundingClientRect();
       const clipLeft = bounds.left + ancestor.clientLeft;
       const clipTop = bounds.top + ancestor.clientTop;
+
       if (style.overflowX !== "visible") {
         left = Math.max(left, clipLeft);
         right = Math.min(right, clipLeft + ancestor.clientWidth);
       }
+
       if (style.overflowY !== "visible") {
         top = Math.max(top, clipTop);
         bottom = Math.min(bottom, clipTop + ancestor.clientHeight);
       }
     }
   }
+
   return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
 }
 
@@ -414,6 +447,7 @@ function createLabel(): HTMLDivElement {
     "text-overflow:ellipsis",
     `z-index:${CONTENT_LAYER_Z_INDEX}`,
   ].join(";");
+
   return label;
 }
 
@@ -421,42 +455,47 @@ function updateSelectedVisual(target: SelectedElement): void {
   if (!target.element.isConnected) {
     target.outline.style.display = "none";
     target.label.style.display = "none";
+
     return;
   }
+
   target.rect = rectFromDomRect(target.element.getBoundingClientRect());
   const rect = visibleElementRect(target.element);
   positionBox(target.outline, rect);
+
   if (rect.width === 0 || rect.height === 0) {
     target.label.style.display = "none";
+
     return;
   }
+
   target.label.textContent = describeRawElement(target.element);
   target.label.style.display = "block";
   target.label.style.transform = `translate(${Math.max(4, rect.x)}px, ${Math.max(4, rect.y - 22)}px)`;
 }
 
-// Everything the page's world returns is page-controlled, so each field is checked, not trusted.
-const pageField = (source: unknown, key: string): unknown =>
-  typeof source === "object" && source !== null ? Reflect.get(source, key) : undefined;
-const pageString = (source: unknown, key: string): string | null => {
-  const value = pageField(source, key);
-  return typeof value === "string" ? value : null;
-};
-const pageNumber = (source: unknown, key: string): number | null => {
-  const value = pageField(source, key);
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-};
+type PageElementContext = Awaited<ReturnType<typeof pageWorld.elementContext>>;
 
-const toStackFrame = (frame: unknown): PickedElementStackFrame => ({
-  functionName: pageString(frame, "functionName"),
-  fileName: pageString(frame, "fileName"),
-  lineNumber: pageNumber(frame, "lineNumber"),
-  columnNumber: pageNumber(frame, "columnNumber"),
+type PageStackFrame = NonNullable<PageElementContext["stack"]>[number];
+
+// Everything the page's world returns is page-controlled, so each declared field type is re-checked.
+const pageString = (value: string | null | undefined): string | null =>
+  typeof value === "string" ? value : null;
+
+const pageNumber = (value: number | null | undefined): number | null =>
+  typeof value === "number" && Number.isFinite(value) ? value : null;
+
+const toStackFrame = (frame: PageStackFrame | null | undefined): PickedElementStackFrame => ({
+  functionName: pageString(frame?.functionName),
+  fileName: pageString(frame?.fileName),
+  lineNumber: pageNumber(frame?.lineNumber),
+  columnNumber: pageNumber(frame?.columnNumber),
 });
 
 /** React-internals lookups can remain pending forever; bound them so submit cannot stall the overlay. */
 function withCaptureTimeout<A>(promise: Promise<A>, millis: number): Promise<A | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+
   return Promise.race([
     promise,
     new Promise<null>((resolve) => {
@@ -475,29 +514,34 @@ async function captureElement(element: Element): Promise<PickedElementPayload> {
     tagName: element.tagName.toLowerCase(),
     pickedAt: new Date().toISOString(),
   };
+
   try {
-    const context: unknown = await withCaptureTimeout(
+    const context = await withCaptureTimeout(
       Promise.resolve(pageWorld.elementContext(element)),
       ELEMENT_CONTEXT_TIMEOUT_MS,
     );
+
     if (typeof context === "object" && context !== null) {
-      const frames = pageField(context, "stack");
-      const stack = Array.isArray(frames) ? frames.map(toStackFrame) : [];
+      const frames = context.stack;
+      const stack = Array.isArray(frames) ? frames.map((frame) => toStackFrame(frame)) : [];
+
       return {
         ...base,
-        selector: pageString(context, "selector"),
-        htmlPreview: pageString(context, "htmlPreview") ?? "",
-        componentName: pageString(context, "componentName"),
+        selector: pageString(context.selector),
+        htmlPreview: pageString(context.htmlPreview) ?? "",
+        componentName: pageString(context.componentName),
         source: stack[0] ?? null,
         stack,
-        styles: pageString(context, "styles") ?? "",
+        styles: pageString(context.styles) ?? "",
       };
     }
   } catch {}
+
   const html = element.outerHTML;
   const before = html.charCodeAt(HTML_PREVIEW_MAX_CHARS - 1);
   const after = html.charCodeAt(HTML_PREVIEW_MAX_CHARS);
   const splitPair = before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+
   return {
     ...base,
     selector: null,
@@ -516,6 +560,7 @@ function createButton(label: string, title: string): HTMLButtonElement {
   button.title = title;
   button.className =
     "inline-flex h-7 cursor-pointer items-center justify-center rounded-md border border-transparent px-2 font-sans text-xs font-medium text-foreground outline-none hover:bg-accent disabled:pointer-events-none disabled:opacity-60";
+
   return button;
 }
 
@@ -533,6 +578,7 @@ function createUnitControl(input: HTMLInputElement): HTMLElement {
   unit.className =
     "pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 font-mono text-xs text-muted-foreground";
   wrapper.append(input, unit);
+
   return wrapper;
 }
 
@@ -550,12 +596,14 @@ function createField(
     text,
     input instanceof HTMLInputElement && input.dataset.unit ? createUnitControl(input) : input,
   );
+
   return label;
 }
 
 function createStyleSection(): HTMLElement {
   const section = document.createElement("section");
   section.className = "grid gap-1 border-t border-border py-2";
+
   return section;
 }
 
@@ -565,6 +613,7 @@ function createUnitInput(unit: string, placeholder = "0"): HTMLInputElement {
   input.placeholder = placeholder;
   input.style.paddingRight = "30px";
   input.dataset.unit = unit;
+
   return input;
 }
 
@@ -675,6 +724,7 @@ function startAnnotation(
     " h-7 w-7 shrink-0 rounded-full border-primary bg-primary p-0 text-primary-foreground hover:bg-primary/90";
   const voiceSkip = createButton("Skip", "Skip transcript cleanup");
   voiceSkip.className += " h-7 shrink-0 rounded-full px-2.5";
+
   // createButton's rounded-md sorts after rounded-full in the generated CSS, so it would win.
   for (const button of [voiceCancel, voiceFinish, voiceSkip]) button.classList.remove("rounded-md");
   const voiceStatus = document.createElement("div");
@@ -687,22 +737,27 @@ function startAnnotation(
     "flex h-5 min-w-0 flex-1 items-center justify-between gap-px overflow-hidden";
   waveform.setAttribute("aria-hidden", "true");
   const waveformLevels = Array<number>(24).fill(0);
+
   const waveformBars = waveformLevels.map(() => {
     const bar = document.createElement("span");
     bar.className = "h-full w-0.5 shrink-0 origin-center rounded-full bg-primary";
     bar.style.transform = "scaleY(0.08)";
     bar.style.opacity = "0.25";
     waveform.appendChild(bar);
+
     return bar;
   });
+
   const voiceElapsed = document.createElement("span");
   voiceElapsed.className = "shrink-0 text-xs tabular-nums text-muted-foreground";
   let recordingStartedAt = 0;
   let elapsedTimer: ReturnType<typeof setInterval> | null = null;
+
   const updateElapsed = () => {
     const seconds = Math.floor((Date.now() - recordingStartedAt) / 1_000);
     voiceElapsed.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   };
+
   voiceStatus.append(voiceStatusText, waveform, voiceElapsed);
   voicePill.append(voiceCancel, voiceStatus, voiceSkip, voiceFinish);
   voiceRow.appendChild(voicePill);
@@ -710,49 +765,60 @@ function startAnnotation(
   voicePreview.className = "px-2 pb-2 text-sm text-muted-foreground";
   voicePreview.setAttribute("role", "status");
   voicePreview.hidden = true;
+
   const sendVoice = (
     action: DesktopPreviewAnnotationVoiceEvent["action"],
     keyboard?: KeyboardEvent,
   ) => {
     if (!voice || finished) return;
-    const event: DesktopPreviewAnnotationVoiceEvent = {
+
+    const base = {
       sessionId: voice.sessionId,
       text: comment.value,
       cursor: comment.selectionStart,
       selectionEnd: comment.selectionEnd,
       action,
-      ...(keyboard
-        ? {
-            keyboard: {
-              type: keyboard.type === "keyup" ? ("keyup" as const) : ("keydown" as const),
-              key: keyboard.key,
-              code: keyboard.code,
-              metaKey: keyboard.metaKey,
-              ctrlKey: keyboard.ctrlKey,
-              shiftKey: keyboard.shiftKey,
-              altKey: keyboard.altKey,
-              repeat: keyboard.repeat,
-            },
-          }
-        : {}),
     };
+
+    const event: DesktopPreviewAnnotationVoiceEvent = keyboard
+      ? {
+          ...base,
+          keyboard: {
+            type: keyboard.type === "keyup" ? ("keyup" as const) : ("keydown" as const),
+            key: keyboard.key,
+            code: keyboard.code,
+            metaKey: keyboard.metaKey,
+            ctrlKey: keyboard.ctrlKey,
+            shiftKey: keyboard.shiftKey,
+            altKey: keyboard.altKey,
+            repeat: keyboard.repeat,
+          },
+        }
+      : base;
+
     ipcRenderer.send(ANNOTATION_VOICE_EVENT_CHANNEL, event);
   };
+
   const isDictationChord = (event: KeyboardEvent) =>
     voice !== undefined &&
     voice.shortcuts.some((shortcut) =>
       matchesKeybindingShortcut(event, shortcut, navigator.platform),
     );
+
   for (const button of [voiceButton, voiceFinish, voiceCancel, voiceSkip]) {
     button.addEventListener("pointerdown", (event) => event.preventDefault());
   }
+
   // Page scripts cannot reach the closed shadow root, and a synthetic click never counts.
   voiceButton.addEventListener("click", (event) => {
     if (!event.isTrusted) return;
+
     if (voiceSettings) {
       sendVoice("settings");
+
       return;
     }
+
     if (!voiceAvailable || (voiceBusy && voicePhase !== "recording")) return;
     sendVoice(voicePhase === "recording" ? "stop" : "start");
   });
@@ -767,6 +833,7 @@ function startAnnotation(
   voiceSkip.addEventListener("click", (event) => {
     if (event.isTrusted) sendVoice("skip");
   });
+
   const onVoiceState = (
     _event: Electron.IpcRendererEvent,
     state: DesktopPreviewAnnotationVoiceState,
@@ -780,12 +847,14 @@ function startAnnotation(
     voiceBusy = state.blocksSubmission;
     voiceAvailable = state.available;
     comment.readOnly = state.freezesEditor;
+
     if (state.draft) {
       voiceSubmissionReady = pendingVoiceSubmission !== null;
       comment.value = state.draft.text;
       comment.setSelectionRange(state.draft.cursor, state.draft.cursor);
       resizeComment();
     }
+
     const recording = state.phase === "recording";
     const active = state.phase !== "idle" && state.phase !== "error";
     const wasActive = voicePill.parentElement === composerRow;
@@ -798,14 +867,17 @@ function startAnnotation(
     // An active dictation takes the textarea's place; it takes focus once (sr-only) so Enter still attaches.
     voiceRow.hidden = state.phase === "idle" || active;
     comment.classList.toggle("sr-only", active);
+
     if (active && !wasActive) comment.focus({ preventScroll: true });
     submit.hidden = active;
+
     // Re-inserting on every level update would blur a focused Finish or Cancel.
     if (active && voicePill.parentElement !== composerRow) comment.after(voicePill);
     else if (!active && voicePill.parentElement !== voiceRow) voiceRow.appendChild(voicePill);
     voicePill.className = active
       ? "flex h-8 min-w-0 flex-1 items-center gap-2"
       : "flex min-w-0 items-center gap-1";
+
     // A draft that arrived while the textarea was sr-only was measured at 1px wide.
     if (wasActive && !active) resizeComment();
     else if (phaseChanged) queueEditorLayout();
@@ -819,6 +891,7 @@ function startAnnotation(
     voiceStatusText.hidden = recording;
     waveform.hidden = !recording;
     voiceElapsed.hidden = !recording;
+
     if (recording && elapsedTimer === null) {
       recordingStartedAt = Date.now();
       waveformLevels.fill(0);
@@ -828,6 +901,7 @@ function startAnnotation(
       clearInterval(elapsedTimer);
       elapsedTimer = null;
     }
+
     if (recording) {
       waveformLevels.copyWithin(0, 1);
       waveformLevels[waveformLevels.length - 1] = state.level;
@@ -838,29 +912,37 @@ function startAnnotation(
         bar.style.transform = `scaleY(${reducedMotion ? 0.35 : Math.max(0.08, level)})`;
       });
     }
+
     voiceSkip.hidden = state.phase !== "post-processing";
     voiceFinish.hidden = !active || state.phase === "post-processing";
     voiceFinish.disabled = !recording;
     voiceFinish.title = recording ? "Finish voice input" : (state.status ?? "Voice input is busy");
+
     if (recording && state.shortcutLabel) voiceFinish.title += ` (${state.shortcutLabel})`;
     voiceFinish.setAttribute("aria-label", voiceFinish.title);
+
     if (phaseChanged)
       voiceFinish.innerHTML = recording
         ? '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m5 12 4 4L19 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
         : '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+
     if (!active) voicePill.append(voiceStatus, voiceCancel);
     else if (phaseChanged) voicePill.append(voiceCancel, voiceStatus, voiceSkip, voiceFinish);
     voicePreview.textContent = state.preview;
     voicePreview.hidden = !state.preview;
+
     if (phaseChanged || submissionChanged || previewChanged || state.draft) updateStatus();
+
     if (pendingVoiceSubmission !== null) {
       // submitAnnotation already asked if recording had begun; level ticks repeat the phase.
       if (phaseChanged && state.phase === "recording") sendVoice("stop");
 
       if (state.phase === "error") pendingVoiceSubmission = null;
+
       if (state.phase === "idle") {
         const submission = pendingVoiceSubmission;
         pendingVoiceSubmission = null;
+
         if (voiceSubmissionReady && submission !== null) submitAnnotation(submission);
         voiceSubmissionReady = false;
       }
@@ -876,11 +958,13 @@ function startAnnotation(
   composerRow.appendChild(dragHandle);
 
   const submit = createButton("Attach", "Attach annotation and screenshot (Enter)");
+
   const updateSendHint = () => {
     submit.title = sendEnabled
       ? "Attach annotation and screenshot (Enter). Send with Cmd/Ctrl+Enter."
       : "Attach annotation and screenshot (Enter)";
   };
+
   updateSendHint();
   submit.className +=
     " h-8 shrink-0 border-primary bg-primary px-3 text-primary-foreground shadow-sm hover:bg-primary/90";
@@ -903,19 +987,23 @@ function startAnnotation(
   // select, so it starts on Region.
   const isPdf = document.contentType === "application/pdf";
   const inputLayer = isPdf ? document.createElement("div") : null;
+
   if (inputLayer) {
     inputLayer.setAttribute(INPUT_LAYER_ATTRIBUTE, "");
     inputLayer.tabIndex = -1;
     inputLayer.style.cssText = `position:fixed;inset:0;z-index:${Z_INDEX_OVERLAY - 1};cursor:crosshair;outline:none`;
   }
+
   let tool: AnnotationTool = isPdf ? "marquee" : "select";
   let dragStart: PreviewAnnotationPoint | null = null;
+
   let activeStroke: {
     target: PreviewAnnotationStrokeTarget;
     geometry: StrokeGeometry;
     group: SVGGElement;
     path: SVGPathElement;
   } | null = null;
+
   let pendingCapture = false;
   let editorExpanded = false;
   let editorWasShown = false;
@@ -931,6 +1019,7 @@ function startAnnotation(
     comment.style.overflowY = comment.scrollHeight > maxHeight ? "auto" : "hidden";
     queueEditorLayout();
   };
+
   comment.addEventListener("input", () => {
     resizeComment();
     sendVoice("sync");
@@ -938,16 +1027,19 @@ function startAnnotation(
 
   const updateStatus = (): void => {
     const hasTargets = selected.size > 0 || regions.length > 0 || strokes.length > 0;
+
     if (!hasTargets && voiceBusy) {
       pendingVoiceSubmission = null;
       sendVoice("cancel");
     }
+
     editor.style.display = hasTargets ? "flex" : "none";
     submit.disabled = !hasTargets || voicePhase === "preparing" || pendingCapture;
     submit.style.opacity = hasTargets ? "1" : "0.45";
     adjust.disabled = !hasTargets;
     stylePanel.style.display = editorExpanded && selected.size > 0 ? "grid" : "none";
     queueEditorLayout();
+
     if (hasTargets && !editorWasShown) {
       editorWasShown = true;
       window.setTimeout(() => comment.focus({ preventScroll: true }), 0);
@@ -961,7 +1053,9 @@ function startAnnotation(
       button.classList.toggle("text-primary", active);
       button.classList.toggle("text-foreground", !active);
     }
+
     if (tool !== "select") hoverOutline.style.display = "none";
+
     if (tool !== "marquee") marqueeBox.style.display = "none";
     document.documentElement.setAttribute("data-t3code-annotation-tool", tool);
   };
@@ -973,9 +1067,11 @@ function startAnnotation(
         else target.element.style.removeProperty(property);
       }
     }
+
     selected.delete(target.element);
     target.outline.remove();
     target.label.remove();
+
     for (const [key, change] of styleChanges) {
       if (change.targetId === target.id) styleChanges.delete(key);
     }
@@ -983,6 +1079,7 @@ function startAnnotation(
 
   const addSelected = (element: Element): void => {
     if (selected.has(element)) return;
+
     const target: SelectedElement = {
       id: nextId("element"),
       element,
@@ -991,9 +1088,11 @@ function startAnnotation(
       baselineStyles: new Map(),
       rect: rectFromDomRect(element.getBoundingClientRect()),
     };
+
     selected.set(element, target);
     root.append(target.outline, target.label);
     updateSelectedVisual(target);
+
     if (editorExpanded) {
       stylePanel.style.display = "grid";
       syncStyleControls();
@@ -1002,14 +1101,17 @@ function startAnnotation(
 
   const toggleSelected = (element: Element, additive: boolean): void => {
     const existing = selected.get(element);
+
     if (existing) {
       removeSelected(existing);
     } else {
       if (!additive) {
         for (const target of Array.from(selected.values())) removeSelected(target);
       }
+
       addSelected(element);
     }
+
     updateStatus();
   };
 
@@ -1017,13 +1119,17 @@ function startAnnotation(
     for (const target of selected.values()) {
       if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement))
         continue;
+
       if (!target.baselineStyles.has(property)) {
         target.baselineStyles.set(property, target.element.style.getPropertyValue(property));
       }
+
       const key = `${target.id}:${property}`;
+
       const previousValue =
         styleChanges.get(key)?.previousValue ??
         getComputedStyle(target.element).getPropertyValue(property).trim();
+
       target.element.style.setProperty(property, value, "important");
       styleChanges.set(key, {
         targetId: target.id,
@@ -1043,12 +1149,14 @@ function startAnnotation(
   stylePanel.append(textSection, colorsSection, bordersSection, sizingSection);
 
   const fontFamily = document.createElement("select");
+
   for (const value of ["inherit", "system-ui", "sans-serif", "serif", "monospace"]) {
     const option = document.createElement("option");
     option.value = value;
     option.textContent = value;
     fontFamily.appendChild(option);
   }
+
   fontFamily.addEventListener("change", () => setStyleForSelected("font-family", fontFamily.value));
   textSection.appendChild(createField("Font", fontFamily));
 
@@ -1061,12 +1169,14 @@ function startAnnotation(
   textSection.appendChild(createField("Font size", fontSize));
 
   const fontWeight = document.createElement("select");
+
   for (const value of ["300", "400", "500", "600", "700", "800", "900"]) {
     const option = document.createElement("option");
     option.value = value;
     option.textContent = value;
     fontWeight.appendChild(option);
   }
+
   fontWeight.addEventListener("change", () => setStyleForSelected("font-weight", fontWeight.value));
   textSection.appendChild(createField("Font weight", fontWeight));
 
@@ -1078,11 +1188,7 @@ function startAnnotation(
   });
   textSection.appendChild(createField("Line height", lineHeight));
 
-  const createColorRow = (
-    labelText: string,
-    property: string,
-    section: HTMLElement,
-  ): { row: HTMLLabelElement; color: HTMLInputElement; text: HTMLInputElement } => {
+  const createColorRow = (labelText: string, property: string, section: HTMLElement) => {
     const row = document.createElement("label");
     row.className =
       "grid min-h-7 grid-cols-[82px_minmax(0,1fr)] items-center gap-2 font-sans text-xs font-medium text-muted-foreground";
@@ -1107,13 +1213,16 @@ function startAnnotation(
     });
     text.addEventListener("change", () => {
       const value = text.value.trim();
+
       if (!value) return;
       setStyleForSelected(property, value);
+
       if (/^#[0-9a-f]{6}$/i.test(value)) color.value = value;
     });
     control.append(color, text);
     row.append(label, control);
     section.appendChild(row);
+
     return { row, color, text };
   };
 
@@ -1178,6 +1287,7 @@ function startAnnotation(
 
   let aspectLocked = true;
   let aspectRatio = 1;
+
   const refreshAspectButton = (): void => {
     aspectLock.innerHTML = aspectLocked
       ? '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M8 6.5 9.5 5A3.5 3.5 0 0 1 14.5 10l-1.5 1.5M12 13.5 10.5 15A3.5 3.5 0 0 1 5.5 10L7 8.5M7.5 12.5l5-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>'
@@ -1188,14 +1298,17 @@ function startAnnotation(
     aspectLock.classList.toggle("bg-muted", !aspectLocked);
     aspectLock.classList.toggle("text-muted-foreground", !aspectLocked);
   };
+
   aspectLock.addEventListener("click", () => {
     aspectLocked = !aspectLocked;
     refreshAspectButton();
   });
   widthInput.addEventListener("input", () => {
     const width = Number(widthInput.value);
+
     if (!Number.isFinite(width) || width <= 0) return;
     setStyleForSelected("width", `${width}px`);
+
     if (aspectLocked && aspectRatio > 0) {
       const height = Math.max(1, Math.round(width / aspectRatio));
       heightInput.value = String(height);
@@ -1204,8 +1317,10 @@ function startAnnotation(
   });
   heightInput.addEventListener("input", () => {
     const height = Number(heightInput.value);
+
     if (!Number.isFinite(height) || height <= 0) return;
     setStyleForSelected("height", `${height}px`);
+
     if (aspectLocked && aspectRatio > 0) {
       const width = Math.max(1, Math.round(height * aspectRatio));
       widthInput.value = String(width);
@@ -1226,14 +1341,17 @@ function startAnnotation(
       if (input.value.trim()) setStyleForSelected(property, input.value.trim());
     });
     sizingSection.appendChild(createField(label, input));
+
     return input;
   };
+
   const padding = addSpacingField("Padding", "padding", "0 0 0 0");
   const margin = addSpacingField("Margin", "margin", "0 0 0 0");
   const gap = addSpacingField("Gap", "gap", "0px");
 
   const syncStyleControls = (): void => {
-    const first = selected.values().next().value as SelectedElement | undefined;
+    const first = selected.values().next().value;
+
     if (!first) return;
     const computed = getComputedStyle(first.element);
     const rect = first.element.getBoundingClientRect();
@@ -1265,6 +1383,7 @@ function startAnnotation(
     ["draw", "Draw", "Draw freehand (D)"],
     ["erase", "Erase", "Remove an annotation target (E)"],
   ];
+
   for (const [candidate, label, title] of tools) {
     const button = createButton(label, title);
     button.className += " h-8 px-2.5 text-sm";
@@ -1276,9 +1395,10 @@ function startAnnotation(
     toolbar.appendChild(button);
   }
 
-  const clampEditorPosition = (left: number, top: number): { left: number; top: number } => {
+  const clampEditorPosition = (left: number, top: number) => {
     const margin = 8;
     const rect = editor.getBoundingClientRect();
+
     return {
       left: Math.min(
         Math.max(margin, left),
@@ -1297,6 +1417,7 @@ function startAnnotation(
     editor.style.top = `${clamped.top}px`;
     editor.style.right = "auto";
     editor.style.bottom = "auto";
+
     if (editorExpanded) editorPosition = clamped;
   };
 
@@ -1314,9 +1435,11 @@ function startAnnotation(
 
   const positionCompactEditor = (): void => {
     const bounds = getAnnotationBounds();
+
     if (!bounds) return;
     const editorRect = editor.getBoundingClientRect();
     const gap = 8;
+
     const candidates = [
       { left: bounds.x + bounds.width + gap, top: bounds.y },
       { left: bounds.x - editorRect.width - gap, top: bounds.y },
@@ -1329,14 +1452,17 @@ function startAnnotation(
         top: bounds.y - editorRect.height - gap,
       },
     ];
+
     const overflow = (position: { left: number; top: number }): number =>
       Math.max(0, -position.left) +
       Math.max(0, -position.top) +
       Math.max(0, position.left + editorRect.width - window.innerWidth) +
       Math.max(0, position.top + editorRect.height - window.innerHeight);
+
     const best = candidates.reduce((current, candidate) =>
       overflow(candidate) < overflow(current) ? candidate : current,
     );
+
     applyEditorPosition(best);
   };
 
@@ -1344,7 +1470,9 @@ function startAnnotation(
     if (editorLayoutFrame !== null) window.cancelAnimationFrame(editorLayoutFrame);
     editorLayoutFrame = window.requestAnimationFrame(() => {
       editorLayoutFrame = null;
+
       if (editor.style.display === "none") return;
+
       if (editorExpanded && editorPosition) applyEditorPosition(editorPosition);
       else positionCompactEditor();
     });
@@ -1352,6 +1480,7 @@ function startAnnotation(
 
   adjust.addEventListener("click", () => {
     if (selected.size === 0) return;
+
     if (!editorExpanded) {
       const rect = editor.getBoundingClientRect();
       editorExpanded = true;
@@ -1361,6 +1490,7 @@ function startAnnotation(
       adjust.setAttribute("aria-expanded", "true");
       adjust.title = "Collapse annotation editor";
       adjust.setAttribute("aria-label", "Collapse annotation editor");
+
       if (selected.size > 0) syncStyleControls();
     } else {
       editorExpanded = false;
@@ -1371,6 +1501,7 @@ function startAnnotation(
       adjust.title = "Expand annotation editor";
       adjust.setAttribute("aria-label", "Expand annotation editor");
     }
+
     queueEditorLayout();
   });
 
@@ -1402,11 +1533,13 @@ function startAnnotation(
     if (!editorDrag || editorDrag.pointerId !== event.pointerId) return;
     editorDrag = null;
     dragHandle.style.cursor = "grab";
+
     if (dragHandle.hasPointerCapture(event.pointerId))
       dragHandle.releasePointerCapture(event.pointerId);
     event.preventDefault();
     event.stopPropagation();
   };
+
   dragHandle.addEventListener("pointerdown", onEditorPointerDown);
   dragHandle.addEventListener("pointermove", onEditorPointerMove);
   dragHandle.addEventListener("pointerup", onEditorPointerUp);
@@ -1416,25 +1549,31 @@ function startAnnotation(
     for (const target of selected.values()) updateSelectedVisual(target);
     queueEditorLayout();
   };
+
   const onScroll = (): void => {
     // A detached element's last rect no longer matches what is on screen once the page scrolls.
     for (const target of selected.values()) {
       if (!target.element.isConnected) target.rect = { x: 0, y: 0, width: 0, height: 0 };
     }
+
     repaint();
   };
+
   // A scrollbar appearing narrows the viewport without a window resize.
   const rootResizeObserver = new ResizeObserver(repaint);
 
   const removeTargetAtPoint = (x: number, y: number): boolean => {
     for (const target of Array.from(selected.values()).toReversed()) {
       const rect = target.element.getBoundingClientRect();
+
       if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
         removeSelected(target);
         updateStatus();
+
         return true;
       }
     }
+
     const regionIndex = regions.findIndex(
       (region) =>
         x >= region.rect.x &&
@@ -1442,12 +1581,15 @@ function startAnnotation(
         y >= region.rect.y &&
         y <= region.rect.y + region.rect.height,
     );
+
     if (regionIndex >= 0) {
       const [removed] = regions.splice(regionIndex, 1);
       root.querySelector(`[data-region-id="${removed?.id}"]`)?.remove();
       updateStatus();
+
       return true;
     }
+
     const strokeIndex = strokes.findIndex(
       (stroke) =>
         x >= stroke.bounds.x &&
@@ -1455,12 +1597,15 @@ function startAnnotation(
         y >= stroke.bounds.y &&
         y <= stroke.bounds.y + stroke.bounds.height,
     );
+
     if (strokeIndex >= 0) {
       const [removed] = strokes.splice(strokeIndex, 1);
       svg.querySelector(`[data-stroke-id="${removed?.id}"]`)?.remove();
       updateStatus();
+
       return true;
     }
+
     return false;
   };
 
@@ -1470,6 +1615,7 @@ function startAnnotation(
       .map((element) => ({ element, rect: element.getBoundingClientRect() }))
       .filter(({ rect: candidate }) => {
         if (candidate.width < 2 || candidate.height < 2) return false;
+
         return !(
           candidate.right < rect.x ||
           candidate.left > rect.x + rect.width ||
@@ -1480,6 +1626,7 @@ function startAnnotation(
       .filter(({ element, rect: candidate }) => {
         const centerX = candidate.left + candidate.width / 2;
         const centerY = candidate.top + candidate.height / 2;
+
         return (
           centerX >= rect.x &&
           centerX <= rect.x + rect.width &&
@@ -1495,7 +1642,9 @@ function startAnnotation(
         (left, right) => left.rect.width * left.rect.height - right.rect.width * right.rect.height,
       )
       .slice(0, MAX_MARQUEE_ELEMENTS);
+
     for (const candidate of candidates) addSelected(candidate.element);
+
     return candidates.length;
   };
 
@@ -1504,56 +1653,75 @@ function startAnnotation(
   };
 
   const onPointerMove = (event: PointerEvent): void => {
-    if (isAnnotationNode(event.target as Element)) {
+    if (isAnnotationNode(event.target)) {
       clearHoverOutline();
+
       return;
     }
+
     if (tool === "select" && dragStart === null) {
       const target = pickFromPoint(event.clientX, event.clientY);
+
       if (target) positionBox(hoverOutline, visibleElementRect(target));
       else clearHoverOutline();
+
       return;
     }
+
     clearHoverOutline();
+
     if (tool === "marquee" && dragStart) {
       positionBox(
         marqueeBox,
         normalizeRect(dragStart.x, dragStart.y, event.clientX, event.clientY),
       );
+
       return;
     }
+
     if (tool === "draw" && activeStroke) {
       const closedPath = addStrokePoint(activeStroke.geometry, {
         x: event.clientX,
         y: event.clientY,
       });
+
       activeStroke.target.bounds = strokeBounds(activeStroke.geometry, activeStroke.target.width);
+
       if (closedPath !== null) {
         activeStroke.path.setAttribute("d", closedPath);
         activeStroke.path = activeStroke.group.appendChild(
           document.createElementNS("http://www.w3.org/2000/svg", "path"),
         );
       }
+
       activeStroke.path.setAttribute("d", openStrokePath(activeStroke.geometry));
     }
   };
 
   const onPointerDown = (event: PointerEvent): void => {
-    if (event.button !== 0 || isAnnotationNode(event.target as Element)) return;
+    if (event.button !== 0 || isAnnotationNode(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
+
     if (tool === "select") {
       const target = pickFromPoint(event.clientX, event.clientY);
+
       if (target) toggleSelected(target, event.shiftKey);
+
       return;
     }
+
     if (tool === "erase") {
       removeTargetAtPoint(event.clientX, event.clientY);
+
       return;
     }
+
     dragStart = { x: event.clientX, y: event.clientY };
+
     if (tool === "draw") {
       const geometry = startStroke(dragStart);
+
       const stroke: PreviewAnnotationStrokeTarget = {
         id: nextId("stroke"),
         color: annotationTheme?.primary ?? "#2563eb",
@@ -1561,6 +1729,7 @@ function startAnnotation(
         points: geometry.points,
         bounds: { x: dragStart.x, y: dragStart.y, width: 1, height: 1 },
       };
+
       const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
       group.setAttribute(OVERLAY_ATTRIBUTE, "");
       group.setAttribute("data-stroke-id", stroke.id);
@@ -1569,9 +1738,11 @@ function startAnnotation(
       group.setAttribute("stroke-width", String(stroke.width));
       group.setAttribute("stroke-linecap", "round");
       group.setAttribute("stroke-linejoin", "round");
+
       const path = group.appendChild(
         document.createElementNS("http://www.w3.org/2000/svg", "path"),
       );
+
       svg.appendChild(group);
       activeStroke = { target: stroke, geometry, group, path };
     }
@@ -1581,18 +1752,23 @@ function startAnnotation(
     if (!dragStart) return;
     event.preventDefault();
     event.stopPropagation();
+
     if (tool === "marquee") {
       const rect = normalizeRect(dragStart.x, dragStart.y, event.clientX, event.clientY);
       marqueeBox.style.display = "none";
+
       if (isUsableRect(rect)) {
         const found = selectElementsInRect(rect);
+
         if (found === 0) {
           const region: PreviewAnnotationRegionTarget = { id: nextId("region"), rect };
           regions.push(region);
+
           const regionBox = createBox(
             PRIMARY,
             "color-mix(in srgb, var(--t3-primary) 6%, transparent)",
           );
+
           regionBox.setAttribute("data-region-id", region.id);
           positionBox(regionBox, rect);
           root.appendChild(regionBox);
@@ -1603,17 +1779,19 @@ function startAnnotation(
       else activeStroke.group.remove();
       activeStroke = null;
     }
+
     dragStart = null;
     updateStatus();
   };
 
   const onClick = (event: MouseEvent): void => {
-    if (isAnnotationNode(event.target as Element)) return;
+    if (isAnnotationNode(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
   };
 
   const stopAtOverlay = (event: Event): void => event.stopPropagation();
+
   // Focus moving from the page into the overlay targets the page element, so the host never sees it.
   const onFocusOutToOverlay = (event: FocusEvent): void => {
     if (event.relatedTarget instanceof Element && isAnnotationNode(event.relatedTarget))
@@ -1624,29 +1802,41 @@ function startAnnotation(
   // everything outside it inert, so the overlay is shown last and lives inside the topmost modal.
   // Modals in the order they opened, since DOM order does not say which one blocks the rest.
   const openedModals: Element[] = [];
+
   const raiseOverlay = (): void => {
     const focused = shadowRoot.activeElement;
+
     const parent =
       document.activeElement?.closest("dialog:modal") ??
       openedModals.findLast((dialog) => dialog.matches(":modal")) ??
       Array.from(document.querySelectorAll("dialog:modal")).at(-1) ??
       document.documentElement;
+
     if (host.parentElement !== parent) parent.appendChild(host);
+
     if (host.matches(":popover-open")) host.hidePopover();
     host.showPopover();
+
     if (focused instanceof HTMLElement && !focused.matches(":focus"))
       focused.focus({ preventScroll: true });
   };
+
   const onPageToggle = (event: Event): void => {
     const target = event.target;
+
     if (target === host) return;
+
     if (target instanceof HTMLDialogElement) {
       const index = openedModals.indexOf(target);
+
       if (index !== -1) openedModals.splice(index, 1);
+
       if (target.matches(":modal")) openedModals.push(target);
     }
+
     raiseOverlay();
   };
+
   // Removing an open dialog hides the overlay inside it without a toggle event.
   const detachObserver = new MutationObserver(() => {
     if (!host.isConnected || !host.matches(":popover-open")) raiseOverlay();
@@ -1659,6 +1849,7 @@ function startAnnotation(
   const onWindowFocus = (): void => {
     if (editor.style.display !== "none") sendVoice("focus");
   };
+
   const onWindowBlur = (): void => {
     sendVoice("blur");
     clearHoverOutline();
@@ -1668,6 +1859,7 @@ function startAnnotation(
     for (const target of selected.values()) {
       if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement))
         continue;
+
       for (const [property, baseline] of target.baselineStyles) {
         if (baseline) target.element.style.setProperty(property, baseline);
         else target.element.style.removeProperty(property);
@@ -1695,14 +1887,17 @@ function startAnnotation(
     dragHandle.removeEventListener("pointermove", onEditorPointerMove);
     dragHandle.removeEventListener("pointerup", onEditorPointerUp);
     dragHandle.removeEventListener("pointercancel", onEditorPointerUp);
+
     for (const type of PAGE_ISOLATED_EVENTS) host.removeEventListener(type, stopAtOverlay);
     window.removeEventListener("toggle", onPageToggle, true);
     detachObserver.disconnect();
     document.documentElement.removeEventListener("focusout", onFocusOutToOverlay);
+
     if (editorLayoutFrame !== null) window.cancelAnimationFrame(editorLayoutFrame);
     ipcRenderer.off(CANCEL_PICK_CHANNEL, onCancel);
     ipcRenderer.off(ANNOTATION_CAPTURED_CHANNEL, onCaptured);
     ipcRenderer.off(ANNOTATION_VOICE_STATE_CHANNEL, onVoiceState);
+
     if (elapsedTimer !== null) clearInterval(elapsedTimer);
     document.documentElement.removeAttribute("data-t3code-annotation-tool");
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
@@ -1711,11 +1906,13 @@ function startAnnotation(
     inputLayer?.remove();
     host.remove();
     activeSession = null;
+
     if (notifyMain) ipcRenderer.send(ELEMENT_PICKED_CHANNEL, null);
   };
 
   const onCancel = (): void => teardown(false);
   const onCaptured = (): void => teardown(false);
+
   const onVoiceKeyUp = (event: KeyboardEvent): void => {
     if (!event.isTrusted || (event.code || event.key) !== voiceKeyCode) return;
     voiceKeyCode = null;
@@ -1723,6 +1920,7 @@ function startAnnotation(
     event.stopImmediatePropagation();
     sendVoice("key", event);
   };
+
   const onKeyDown = (event: KeyboardEvent): void => {
     // Only the keyboard drives dictation; a page cannot synthesize the chord or Escape.
     if (voice && event.isTrusted && !event.isComposing && event.keyCode !== 229) {
@@ -1732,22 +1930,28 @@ function startAnnotation(
         voiceKeyCode = null;
         pendingVoiceSubmission = null;
         sendVoice("key", event);
+
         return;
       }
+
       if (voiceAvailable && editor.style.display !== "none" && isDictationChord(event)) {
         event.preventDefault();
         event.stopImmediatePropagation();
         voiceKeyCode = event.code || event.key;
         sendVoice("key", event);
+
         return;
       }
     }
+
     if (event.key === "Escape" && !event.isComposing) {
       event.preventDefault();
       event.stopPropagation();
       teardown(true);
+
       return;
     }
+
     if (shadowRoot.activeElement?.matches("input, textarea, select")) return;
 
     // pointerup finishes a drag with the tool that started it.
@@ -1763,16 +1967,21 @@ function startAnnotation(
 
   const submitAnnotation = (submission: PreviewAnnotationSubmission): void => {
     if (submission === "send" && !sendEnabled) return;
+
     if (voicePhase === "preparing") return;
+
     // Submitting while dictating finishes the recording and submits once the text lands.
     if (voiceBusy) {
       if (pendingVoiceSubmission === null) {
         pendingVoiceSubmission = submission;
         voiceSubmissionReady = false;
+
         if (voicePhase === "recording") sendVoice("stop");
       }
+
       return;
     }
+
     if (pendingCapture || (selected.size === 0 && regions.length === 0 && strokes.length === 0))
       return;
     pendingCapture = true;
@@ -1786,11 +1995,13 @@ function startAnnotation(
     void Promise.all(
       Array.from(selected.values()).map(async (target) => {
         const element = await captureElement(target.element);
+
         for (const change of submittedStyleChanges) {
           if (change.targetId === target.id && element.selector !== null) {
             change.selector = element.selector;
           }
         }
+
         return {
           id: target.id,
           element,
@@ -1803,6 +2014,7 @@ function startAnnotation(
       .then((elements) => {
         // A late submit must not reach a replacement pick's listener.
         if (finished) return;
+
         const annotation: PreviewAnnotationPayload = {
           id: nextId("annotation"),
           pageUrl: location.href,
@@ -1815,14 +2027,17 @@ function startAnnotation(
           screenshot: null,
           createdAt: new Date().toISOString(),
         };
+
         editor.style.display = "none";
         toolbar.style.display = "none";
         hoverOutline.style.display = "none";
+
         const screenshotRect = unionRects([
           ...elements.map((target) => target.rect),
           ...submittedRegions.map((region) => region.rect),
           ...submittedStrokes.map((stroke) => stroke.bounds),
         ]);
+
         ipcRenderer.send(
           ELEMENT_PICKED_CHANNEL,
           annotation,
@@ -1836,16 +2051,22 @@ function startAnnotation(
         teardown(true);
       });
   };
+
   submit.addEventListener("click", (event) => {
     if (event.isTrusted) submitAnnotation("attach");
   });
+
   const handleOverlayKey = (event: KeyboardEvent): void => {
     if (event.type === "keyup") onVoiceKeyUp(event);
+
     if (event.type !== "keydown") return;
     onKeyDown(event);
+
     if (event.cancelBubble) return;
+
     const submission =
       shadowRoot.activeElement === comment ? resolveAnnotationSubmission(event, sendEnabled) : null;
+
     if (!submission) return;
     event.preventDefault();
     submitAnnotation(submission);
@@ -1862,17 +2083,21 @@ function startAnnotation(
   window.addEventListener("keyup", onVoiceKeyUp, { capture: true });
   window.addEventListener("scroll", onScroll, { capture: true, passive: true });
   window.addEventListener("resize", repaint, { passive: true });
+
   // Bubble phase, so the overlay's own handlers still see these events.
   for (const type of PAGE_ISOLATED_EVENTS)
     host.addEventListener(type, stopAtOverlay, { passive: true });
   document.documentElement.addEventListener("focusout", onFocusOutToOverlay);
   ipcRenderer.on(CANCEL_PICK_CHANNEL, onCancel);
   ipcRenderer.on(ANNOTATION_CAPTURED_CHANNEL, onCaptured);
+
   if (voice) ipcRenderer.on(ANNOTATION_VOICE_STATE_CHANNEL, onVoiceState);
+
   if (inputLayer) {
     document.documentElement.appendChild(inputLayer);
     inputLayer.focus({ preventScroll: true });
   }
+
   raiseOverlay();
   window.addEventListener("toggle", onPageToggle, true);
   detachObserver.observe(document.documentElement, { childList: true, subtree: true });
@@ -1903,12 +2128,15 @@ ipcRenderer.on(
     startAnnotation(sendEnabled === true, voice);
   },
 );
+
 ipcRenderer.on(ANNOTATION_SEND_ENABLED_CHANNEL, (_event, enabled: boolean) => {
   activeSession?.setSendEnabled(enabled === true);
 });
+
 ipcRenderer.on(ANNOTATION_THEME_CHANNEL, (_event, theme: DesktopPreviewAnnotationTheme) => {
   annotationTheme = theme;
   recordingCursor?.setTheme(theme);
   activeSession?.applyTheme(theme);
 });
+
 ipcRenderer.on(CANCEL_PICK_CHANNEL, () => activeSession?.teardown(false));

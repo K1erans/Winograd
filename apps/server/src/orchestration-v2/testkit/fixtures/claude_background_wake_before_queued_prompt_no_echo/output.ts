@@ -14,16 +14,19 @@ export function assertClaudeBackgroundWakeBeforeQueuedPromptNoEchoOutput(
 ) {
   const projection = projectionFor(result, transcript.scenario);
   assertSemanticProjectionIntegrity(projection);
+
   const repliesFor = (text: string) => {
     const run = projection.runs.find(
       (candidate) =>
         projection.messages.find((message) => message.id === candidate.userMessageId)?.text ===
         text,
     );
+
     return projection.turnItems.flatMap((item) =>
       item.runId === run?.id && item.type === "assistant_message" ? [item.text.trim()] : [],
     );
   };
+
   assert.deepEqual(repliesFor(CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_STOP_PROMPT), ["B_STOPPED"]);
   assert.deepEqual(repliesFor(CLAUDE_BACKGROUND_SUBAGENT_LIFECYCLE_RESUME_PROMPT), [
     "Agent B has been confirmed killed.",

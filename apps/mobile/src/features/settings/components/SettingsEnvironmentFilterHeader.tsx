@@ -8,6 +8,7 @@ import { useSettingsEnvironmentFilter } from "../settings-environment-filter";
 /** The settings scope filter, as an `AppBar` menu. */
 export function useSettingsEnvironmentMenu(): AppBarMenu {
   const gt = useGT();
+
   const {
     availableTargets,
     selectedTargets,
@@ -18,6 +19,7 @@ export function useSettingsEnvironmentMenu(): AppBarMenu {
     selectedProjectKey,
     selectProject,
   } = useSettingsEnvironmentFilter();
+
   return {
     title: gt("Filter settings environments and projects"),
     icon:

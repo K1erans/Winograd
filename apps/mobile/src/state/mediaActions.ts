@@ -32,6 +32,7 @@ import {
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import { loadLocalAttachmentPreview } from "../lib/localAttachmentPreview";
 import { canSaveImageToLibrary, saveImageToLibrary } from "../lib/saveImageToLibrary";
+import { Predicate } from "effect";
 
 function allowsHostMedia(session: SessionGrantInput | null) {
   return session === null || sessionGrantsScope(session, AuthFilesystemReadScope);
@@ -40,7 +41,11 @@ function allowsHostMedia(session: SessionGrantInput | null) {
 function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
   if (environmentId === null) return true;
   const result = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
-  return result._tag !== "Failure" && allowsHostMedia(AsyncResult.getOrElse(result, () => null));
+
+  return (
+    !Predicate.isTagged(result, "Failure") &&
+    allowsHostMedia(AsyncResult.getOrElse(result, () => null))
+  );
 }
 
 export function useMediaActions(
@@ -50,22 +55,28 @@ export function useMediaActions(
 ) {
   const navigation = useNavigation();
   const gt = useGT();
+
   const hostEnvironmentId =
     source &&
     "resource" in source &&
-    (source.resource._tag === "workspace-file" || source.resource._tag === "media-file")
+    (Predicate.isTagged(source.resource, "workspace-file") ||
+      Predicate.isTagged(source.resource, "media-file"))
       ? source.environmentId
       : null;
+
   const fileSession = useEnvironmentQuery(
     hostEnvironmentId === null ? null : environmentSession.sessionStateAtom(hostEnvironmentId),
   );
+
   const canReadMedia =
     hostEnvironmentId === null ||
     (fileSession.error === null && fileSession.data !== null && allowsHostMedia(fileSession.data));
+
   const refresh = useRefreshAssetUrl(
     source && "environmentId" in source ? source.environmentId : null,
     source && "resource" in source ? source.resource : null,
   );
+
   const controller = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState<"share" | "save-image" | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels page-owned work and stops updating busy state on unmount
@@ -80,18 +91,20 @@ export function useMediaActions(
     controller.current = request;
     setBusy(kind);
     const signal = kind === "save-image" && options ? options.getSaveImageSignal() : request.signal;
+
     return task(source, signal)
-      .catch((error: unknown) => {
+      .catch((cause: unknown) => {
         if (!signal.aborted) {
           Dialog.alert(
             kind === "share" ? m(msg("Could not share file")) : m(msg("Could not save image")),
-            errorDisplayMessage(error, m) ?? m(msg("Try again.")),
+            errorDisplayMessage(cause, m) ?? m(msg("Try again.")),
           );
         }
       })
       .finally(() => {
         if (controller.current === request) {
           controller.current = null;
+
           if (!request.signal.aborted) setBusy(null);
         }
       });
@@ -99,10 +112,13 @@ export function useMediaActions(
 
   const hostUri = async (source: MediaActionsSource, signal: AbortSignal) => {
     const uri = "uri" in source ? normalizeNativeMarkdownUrl(source.uri) : await refresh();
+
     if (signal.aborted || !canReadHostMedia(hostEnvironmentId)) return null;
+
     if (uri === null) {
       throw new Error(m(msg("The file could not be loaded. Reconnect and try again.")));
     }
+
     return uri;
   };
 
@@ -110,19 +126,26 @@ export function useMediaActions(
     run("share", async (source, signal) => {
       if ("attachment" in source) {
         const preview = await loadLocalAttachmentPreview(source.attachment, signal);
+
         if (!preview) return;
         const shared = await settlePromise(() => preview.share(signal, source.sourceIdentifier));
         preview.dispose();
+
         if (AsyncResult.isFailure(shared)) throw squashAtomCommandFailure(shared);
+
         return;
       }
+
       const uri = await hostUri(source, signal);
+
       if (uri === null) return;
+
       const input = {
         attachment: { name: source.name, mimeType: source.mimeType },
         signal,
         sourceIdentifier: source.sourceIdentifier,
       };
+
       if (/^(file|content):/i.test(uri)) await shareLocalAttachment({ ...input, uri });
       else await downloadAndShareAttachment({ ...input, url: uri });
     });
@@ -130,8 +153,11 @@ export function useMediaActions(
   const localImageFile = async (source: MediaActionsSource, signal: AbortSignal) => {
     if ("attachment" in source) return loadLocalAttachmentPreview(source.attachment, signal);
     const uri = await hostUri(source, signal);
+
     if (uri === null) return null;
+
     if (/^(file|content):/i.test(uri)) return { uri, dispose: () => {} };
+
     return downloadAttachmentForPreview({
       url: uri,
       attachment: { name: source.name, mimeType: source.mimeType },
@@ -142,12 +168,17 @@ export function useMediaActions(
   const saveImage = () =>
     run("save-image", async (source, signal) => {
       const file = await localImageFile(source, signal);
+
       if (!file) return;
+
       const saved = signal.aborted
         ? null
         : await settlePromise(() => saveImageToLibrary(file.uri, source.mimeType, source.name));
+
       file.dispose();
+
       if (saved === null) return;
+
       if (AsyncResult.isFailure(saved)) throw squashAtomCommandFailure(saved);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     });
@@ -155,6 +186,7 @@ export function useMediaActions(
   const reference = source?.reference;
   const relativePath = reference?.kind === "file" ? reference.relativePath : undefined;
   const threadId = source && "threadId" in source ? source.threadId : undefined;
+
   const actions: { id: MediaActionId; title: string; run: () => void; disabled?: boolean }[] =
     source
       ? [
@@ -227,6 +259,7 @@ export function useMediaActions(
           },
         ]
       : [];
+
   return {
     title: reference?.kind === "file" ? reference.path : reference?.url,
     actions,

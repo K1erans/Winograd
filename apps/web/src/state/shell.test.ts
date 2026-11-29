@@ -70,15 +70,19 @@ function catalogState(environmentIds: readonly EnvironmentId[]): EnvironmentCata
 
 function makeHarness(requiresPrimaryEnvironment = true) {
   const catalog = Atom.make<EnvironmentCatalogState>({ isReady: false, entries: new Map() });
+
   const shells = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<EnvironmentShellState>(shellState("empty")),
   );
+
   const ready = createAllEnvironmentProjectSnapshotsReadyAtom({
     catalogValueAtom: catalog,
     shellStateValueAtom: shells,
     requiresPrimaryEnvironment,
   });
+
   const registry = AtomRegistry.make();
+
   return { catalog, shells, ready, registry };
 }
 
@@ -146,17 +150,21 @@ describe("project snapshot readiness", () => {
 
 it("calls an environment unreachable only once primary discovery can prove it absent", () => {
   const UNKNOWN = EnvironmentId.make("unknown");
+
   const unreachable = (catalog: EnvironmentCatalogState, environmentId: EnvironmentId) => {
     const registry = AtomRegistry.make({
       initialValues: [[environmentCatalog.catalogValueAtom, catalog]],
     });
+
     try {
       return registry.get(environmentUnreachableAtom(environmentId));
     } finally {
       registry.dispose();
     }
   };
+
   vi.stubGlobal("window", { desktopBridge: { getLocalEnvironmentEnabled: () => true } });
+
   try {
     expect(unreachable(catalogState([REMOTE]), LOCAL)).toBe(false);
     expect(unreachable(catalogState([LOCAL, REMOTE]), UNKNOWN)).toBe(true);
@@ -169,12 +177,14 @@ it("calls an environment unreachable only once primary discovery can prove it ab
 it("expects a primary environment only on desktops with the local environment enabled", () => {
   const desktop = (enabled: boolean) => {
     vi.stubGlobal("window", { desktopBridge: { getLocalEnvironmentEnabled: () => enabled } });
+
     try {
       return expectsPrimaryEnvironment();
     } finally {
       vi.unstubAllGlobals();
     }
   };
+
   expect(desktop(true)).toBe(true);
   expect(desktop(false)).toBe(false);
 });
@@ -184,10 +194,13 @@ it.each([undefined, "", "Server update required"])(
   (unsupportedReason) => {
     const catalog = catalogState([LOCAL, REMOTE]);
     const entries = new Map(catalog.entries);
-    entries.set(REMOTE, {
-      ...entries.get(REMOTE)!,
-      ...(unsupportedReason === undefined ? {} : { unsupportedReason }),
-    });
+    entries.set(
+      REMOTE,
+      unsupportedReason === undefined
+        ? { ...entries.get(REMOTE)! }
+        : { ...entries.get(REMOTE)!, unsupportedReason },
+    );
+
     const registry = AtomRegistry.make({
       initialValues: [
         [environmentCatalog.catalogValueAtom, { ...catalog, entries }],
@@ -195,6 +208,7 @@ it.each([undefined, "", "Server update required"])(
         [environmentCatalog.stateAtom(REMOTE), AsyncResult.success(AVAILABLE_CONNECTION_STATE)],
       ],
     });
+
     try {
       expect(registry.get(defaultProjectFallbackReadyAtom("remote:project"))).toBe(
         unsupportedReason !== undefined,

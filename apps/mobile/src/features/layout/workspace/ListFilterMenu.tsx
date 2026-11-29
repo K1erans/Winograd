@@ -13,6 +13,7 @@ export function ListFilterMenu(props: {
   readonly onSelect: (id: string) => void;
 }) {
   const { themeAppearance } = useAppearancePreferences();
+
   return (
     <Menu
       title={props.accessibilityLabel}

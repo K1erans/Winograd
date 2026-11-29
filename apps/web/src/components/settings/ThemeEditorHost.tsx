@@ -44,17 +44,22 @@ export function ThemeEditorHost() {
             description: m(msg("Browser storage is unavailable, so the change was not kept.")),
           }),
         );
+
         return false;
       }
+
       return true;
     }
+
     if (!created) {
       // Reapply the palette without setTheme, which would clear a mix containing the edited theme.
       const wasActive =
         getThemeDefinition(theme)?.id === savedTheme.id ||
         themeHalves?.light === savedTheme.id ||
         themeHalves?.dark === savedTheme.id;
+
       if (wasActive) refreshTheme();
+
       return true;
     }
 
@@ -66,8 +71,10 @@ export function ThemeEditorHost() {
           description: m(msg("Browser storage is unavailable, so the change was not kept.")),
         }),
       );
+
       return false;
     }
+
     return true;
   };
 

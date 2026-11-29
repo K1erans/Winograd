@@ -14,12 +14,14 @@ test(
   WEB,
   async ({ t3, app, screen, browser }) => {
     const project = await t3.project("demo");
+
     const thread = await t3.thread({
       project,
       title: "Reading position",
       messages: ["Start"],
       model: "multi-turn",
     });
+
     await browser.setViewport({ width: 1440, height: 1000 });
     await t3.open(thread);
     await screen.getByRole("button", "Toggle thread details panel").tap();
@@ -34,29 +36,36 @@ test(
           const scroller = document.querySelector<HTMLElement>(
             draft ? ".composer-tiptap" : ".messages-timeline-scroll",
           )!;
+
           const content = draft
             ? scroller
             : Array.from(scroller.querySelectorAll("[data-user-message-body]")).find(
                 (body) => (body.textContent?.length ?? 0) >= 3000,
               );
+
           if (!content) throw new Error("The long message is not rendered");
           const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
           let node = walker.nextNode();
+
           while (node && (node.textContent?.length ?? 0) < 3000) node = walker.nextNode();
+
           if (!node) throw new Error("The long paragraph is not rendered");
           const range = document.createRange();
           range.setStart(node, 2500);
           range.collapse(true);
+
           if (place) {
             scroller.blur();
             scroller.scrollTop +=
               range.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 48;
           }
+
           await new Promise<void>((resolve) =>
             requestAnimationFrame(() =>
               requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
             ),
           );
+
           return range.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
         },
         { draft, place },
@@ -64,8 +73,10 @@ test(
 
     const point = await browser.evaluate(() => {
       const box = document.querySelector(".messages-timeline-scroll")!.getBoundingClientRect();
+
       return { x: box.left + box.width / 2, y: box.top + 150 };
     });
+
     await browser.mouse.move(point.x, point.y);
     await browser.mouse.wheel(0, -800);
     // The wheel's native scroll completes asynchronously before positioning the fixture text.
@@ -76,7 +87,9 @@ test(
         ),
     );
     let timelineBefore = await position(false, true);
+
     if (Math.abs(timelineBefore - 48) > 2) timelineBefore = await position(false, true);
+
     if (Math.abs(timelineBefore - 48) > 2)
       throw new Error(`The conversation did not settle at the reading position: ${timelineBefore}`);
     await app.screenshot("conversation-panel-closed");
@@ -87,6 +100,7 @@ test(
 
     await screen.getByRole("textbox").fill(text);
     const draftBefore = await position(true, true);
+
     if (Math.abs(draftBefore - 48) > 2)
       throw new Error("The draft did not settle at the reading position");
     await app.screenshot("draft-panel-closed");
@@ -96,6 +110,7 @@ test(
 
     // The panel shortcut is pressed inside the focused draft, with a caret and then a selection.
     const shortcutShifts: number[] = [];
+
     for (const length of [0, 20]) {
       const shortcutBefore = await browser.evaluate((length) => {
         const scroller = document.querySelector<HTMLElement>(".composer-tiptap")!;
@@ -106,8 +121,10 @@ test(
         range.setStart(node, 2500);
         scroller.scrollTop +=
           range.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 48;
+
         return range.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
       }, length);
+
       await browser.keyboard.press("Control+Alt+B");
       shortcutShifts.push(Math.abs((await position(true, false)) - shortcutBefore));
       await app.screenshot(length === 0 ? "draft-caret-shortcut" : "draft-selection-shortcut");

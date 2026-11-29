@@ -1,10 +1,18 @@
 import { describe, expect, it } from "@effect/vitest";
+import type { Table } from "drizzle-orm";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as RelayDb from "../db.ts";
 import { relayManagedEndpointAllocations } from "../persistence/schema.ts";
+import { fakeRelayDb } from "../testing/fakeRelayDb.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
+
+interface AllocationUpdateValues {
+  readonly updatedAt?: string;
+  readonly tunnelReleasedAt?: string | null;
+  readonly readyAt?: string | null;
+}
 
 const layerWithDb = (db: RelayDb.RelayDb["Service"]) =>
   ManagedEndpointAllocations.layer.pipe(Layer.provide(Layer.succeed(RelayDb.RelayDb, db)));
@@ -20,10 +28,12 @@ describe("ManagedEndpointAllocations", () => {
       updatedAt: "2026-08-25T12:00:00.000Z",
       generation: 1,
     };
-    const fakeDb = {
+
+    const fakeDb = fakeRelayDb({
       select: () => ({
-        from: (table: unknown) => {
+        from: (table: Table) => {
           expect(table).toBe(relayManagedEndpointAllocations);
+
           return {
             leftJoin: () => ({
               where: () =>
@@ -57,10 +67,11 @@ describe("ManagedEndpointAllocations", () => {
           };
         },
       }),
-    } as unknown as RelayDb.RelayDb["Service"];
+    });
 
     return Effect.gen(function* () {
       const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
+
       const result = yield* allocations.listByTunnelNames([
         "first-tunnel",
         "second-tunnel",
@@ -78,17 +89,19 @@ describe("ManagedEndpointAllocations", () => {
   it.effect("teardown claims leave updatedAt to provisioning writes", () => {
     // The tunnel limit compares link and allocation updatedAt; a claim that bumps it makes a
     // failed revoke cleanup look like a reprovision and keeps holding the user's slot.
-    const writes: Array<Record<string, unknown>> = [];
-    const fakeDb = {
+    const writes: Array<AllocationUpdateValues> = [];
+
+    const fakeDb = fakeRelayDb({
       update: () => ({
-        set: (values: Record<string, unknown>) => {
+        set: (values: AllocationUpdateValues) => {
           writes.push(values);
+
           return {
             where: () => ({ returning: () => Effect.succeed([{ generation: 2 }]) }),
           };
         },
       }),
-    } as unknown as RelayDb.RelayDb["Service"];
+    });
 
     return Effect.gen(function* () {
       const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
@@ -98,7 +111,7 @@ describe("ManagedEndpointAllocations", () => {
       yield* allocations.claimRelease({ ...key, tunnelId: "tunnel-1", markReleased: true });
 
       expect(writes.map((values) => "updatedAt" in values)).toEqual([false, false, true]);
-      expect(writes[2]?.["updatedAt"]).toBe(writes[2]?.["tunnelReleasedAt"]);
+      expect(writes[2]?.updatedAt).toBe(writes[2]?.tunnelReleasedAt);
     }).pipe(Effect.provide(layerWithDb(fakeDb)));
   });
 });

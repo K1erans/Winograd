@@ -19,8 +19,10 @@ const authorizationUrl = () => {
     code_challenge_method: "S256",
     code_challenge: "b".repeat(43),
   }).toString();
+
   return url.toString();
 };
+
 const input = {
   authorizationUrl: authorizationUrl(),
   returnUrl: "https://app.t3.codes/welcome#agents:remote-environment",
@@ -28,6 +30,7 @@ const input = {
   instanceId: ProviderInstanceId.make("work-codex"),
   flowId: "flow-one",
 };
+
 const callbackUrl = `http://127.0.0.1:54213/auth/callback?state=${"a".repeat(43)}&code=one-time-code&client_id=oaiapp_test`;
 
 describe("Codex desktop handoff", () => {

@@ -67,6 +67,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { resolveAgentAwarenessPlatformPresentation } from "./SettingsRouteScreen.logic";
+import { Predicate } from "effect";
 
 const updateLiveActivityPreference = createEnvironmentCommand(connectionAtomRuntime, {
   label: "updateLiveActivityPreference",
@@ -94,7 +95,9 @@ const updateEnvironmentPreference = Effect.fn("updateEnvironmentPreference")(fun
   const exit = yield* Effect.exit(
     updateLiveActivityPreference.run(appAtomRegistry, { environmentId, input: enabled }),
   );
+
   if (Exit.isSuccess(exit)) return exit.value;
+
   return yield* toCloudEnvironmentLinkError(
     Cause.squash(exit.cause),
     resolveMessage(msg("Could not update the environment's Live Activity preference.")),
@@ -111,7 +114,9 @@ const linkEnvironmentWithPreference = Effect.fn("linkEnvironmentWithPreference")
   const exit = yield* Effect.exit(
     linkLiveActivityEnvironment.run(appAtomRegistry, { environmentId, input }),
   );
+
   if (Exit.isSuccess(exit)) return;
+
   return yield* toCloudEnvironmentLinkError(
     Cause.squash(exit.cause),
     resolveMessage(msg("Could not configure environment relay access.")),
@@ -129,6 +134,7 @@ function canManageConnect(
   const policy = appAtomRegistry.get(
     serverEnvironment.configValueAtom(environmentId),
   )?.managedPolicy;
+
   return (
     readEnvironmentScope(environmentId, scope) &&
     managedCapabilityDenial(policy, "connect") === undefined
@@ -136,6 +142,7 @@ function canManageConnect(
 }
 
 type NotificationStatus = "checking" | "enabled" | "disabled" | "unsupported";
+
 type LiveActivityStatus = "checking" | "enabled" | "disabled" | "signed-out" | "linking";
 
 const notificationStatusAtom = makePermissionStatusAtom<NotificationStatus>({
@@ -144,10 +151,13 @@ const notificationStatusAtom = makePermissionStatusAtom<NotificationStatus>({
   read: async () => {
     if (Platform.OS !== "ios" && Platform.OS !== "android") return "unsupported";
     const result = await settlePromise(() => Notifications.getPermissionsAsync());
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       reportAtomCommandResult(result, { label: "notification permission refresh" });
+
       return "disabled";
     }
+
     return result.value.granted ? "enabled" : "disabled";
   },
 });
@@ -164,9 +174,13 @@ function liveActivityStatusFrom(
   preferencesResult: AsyncResult.AsyncResult<{ readonly liveActivitiesEnabled?: boolean }, unknown>,
 ): LiveActivityStatus {
   if (!isLoaded) return "checking";
+
   if (!isSignedIn) return "signed-out";
+
   if (AsyncResult.isFailure(preferencesResult)) return "enabled";
+
   if (!AsyncResult.isSuccess(preferencesResult)) return "checking";
+
   return preferencesResult.value.liveActivitiesEnabled === false ? "disabled" : "enabled";
 }
 
@@ -176,6 +190,7 @@ function useDeviceRegistered(): boolean {
     getAgentAwarenessRegistrationStatus,
     () => "unknown" as const,
   );
+
   return status === "registered";
 }
 
@@ -189,6 +204,7 @@ function useNotificationsReady(): boolean {
 
 export function SettingsNotificationsRouteScreen() {
   const gt = useGT();
+
   if (!hasCloudPublicConfig()) {
     return (
       <SettingsScreen title={gt("Notifications")}>
@@ -213,23 +229,28 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const agentAwarenessPushAvailable = supportsAgentAwarenessPush();
   const agentAwarenessPlatform = resolveAgentAwarenessPlatformPresentation(Platform.OS, m);
+
   const agentAwarenessSubtitle =
     Platform.OS === "android" && !agentAwarenessPushAvailable
       ? gt("Install a newer app build to enable notifications")
       : agentAwarenessPlatform.subtitle;
+
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const { getToken, isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const { savedConnectionsById } = useSavedRemoteConnections();
   const notificationStatus = useAtomValue(notificationStatusAtom);
   const setNotificationStatus = useAtomSet(notificationStatusAtom);
+
   // A write in progress or a failed one shows its own status until the auth or
   // preference state it was based on changes.
   const [liveActivityOverride, setLiveActivityOverride] = useState<{
     readonly status: LiveActivityStatus;
     readonly basis: LiveActivityBasis;
   } | null>(null);
+
   const liveActivityBasis: LiveActivityBasis = { isLoaded, isSignedIn, preferencesResult };
+
   const liveActivityStatus =
     liveActivityOverride !== null &&
     liveActivityOverride.basis.isLoaded === isLoaded &&
@@ -237,14 +258,18 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     liveActivityOverride.basis.preferencesResult === preferencesResult
       ? liveActivityOverride.status
       : liveActivityStatusFrom(isLoaded, isSignedIn, preferencesResult);
+
   const setLiveActivityStatus = (status: LiveActivityStatus) =>
     setLiveActivityOverride({ status, basis: liveActivityBasis });
+
   const liveActivityWriteInFlight = useRef(false);
   const deviceRegistered = useDeviceRegistered();
   const notificationsReady = useNotificationsReady();
+
   const liveActivitiesPreferenceEnabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.liveActivitiesEnabled !== false
     : true;
+
   const canClearLiveActivitiesPreference =
     AsyncResult.isSuccess(preferencesResult) &&
     preferencesResult.value.liveActivitiesEnabled !== false;
@@ -262,7 +287,8 @@ function ConfiguredSettingsNotificationsRouteScreen() {
         ),
       ),
     );
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
@@ -272,10 +298,13 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             : gt("Could not request notification permission."),
         );
       }
+
       return;
     }
+
     if (result.value.type === "granted") {
       setNotificationStatus("enabled");
+
       if (!agentAwarenessNotificationsReady()) {
         Dialog.alert(
           gt("Couldn't finish enabling notifications"),
@@ -285,21 +314,28 @@ function ConfiguredSettingsNotificationsRouteScreen() {
           ),
         );
       }
+
       return;
     }
+
     if (result.value.type === "unsupported") {
       setNotificationStatus("unsupported");
       Dialog.alert(
         gt("Notifications unavailable"),
         gt("Agent notifications are unavailable on this platform."),
       );
+
       return;
     }
+
     setNotificationStatus("disabled");
+
     if (result.value.canAskAgain) {
       Dialog.alert(gt("Notifications disabled"), gt("Notifications were not enabled."));
+
       return;
     }
+
     Dialog.alert(
       gt("Notifications disabled"),
       gt("Notifications were denied for this app. Open Settings to enable them."),
@@ -329,15 +365,18 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   const linkEnvironments = async () => {
     if (!isSignedIn) {
       promptSignIn();
+
       return;
     }
 
     setLiveActivityStatus("linking");
+
     if (Platform.OS === "android") {
       const permission = await settleAsyncResult(() =>
         runtime.runPromiseExit(requestAgentNotificationPermission),
       );
-      if (permission._tag === "Failure") {
+
+      if (Predicate.isTagged(permission, "Failure")) {
         setLiveActivityStatus("disabled");
         const error = squashAtomCommandFailure(permission);
         Dialog.alert(
@@ -346,8 +385,10 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
             : gt("Could not enable agent notifications."),
         );
+
         return;
       }
+
       if (permission.value.type !== "granted") {
         setLiveActivityStatus("disabled");
         Dialog.alert(
@@ -358,12 +399,16 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             { text: gt("Open Settings"), onPress: () => void Linking.openSettings() },
           ],
         );
+
         return;
       }
+
       setNotificationStatus("enabled");
     }
+
     const tokenResult = await settlePromise(() => getToken(resolveRelayClerkTokenOptions()));
-    if (tokenResult._tag === "Failure") {
+
+    if (Predicate.isTagged(tokenResult, "Failure")) {
       setLiveActivityStatus("disabled");
       const error = squashAtomCommandFailure(tokenResult);
       Dialog.alert(
@@ -374,11 +419,14 @@ function ConfiguredSettingsNotificationsRouteScreen() {
           ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
           : gt("Could not enable agent activity updates."),
       );
+
       return;
     }
+
     if (!tokenResult.value) {
       promptSignIn();
       setLiveActivityStatus("signed-out");
+
       return;
     }
 
@@ -399,10 +447,13 @@ function ConfiguredSettingsNotificationsRouteScreen() {
         }),
       ),
     );
-    if (updateResult._tag === "Failure") {
+
+    if (Predicate.isTagged(updateResult, "Failure")) {
       setLiveActivityStatus("disabled");
+
       if (!isAtomCommandInterrupted(updateResult)) {
         const error = squashAtomCommandFailure(updateResult);
+
         if (reportPartialEnvironmentUpdate(error)) return;
         Dialog.alert(
           Platform.OS === "android"
@@ -413,11 +464,13 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             : gt("Could not enable agent activity updates."),
         );
       }
+
       return;
     }
 
     refreshManagedRelayEnvironments();
     setLiveActivityStatus("enabled");
+
     // Environment linking can precede device registration; only registered devices can receive Live Activities.
     if (updateResult.value) {
       Dialog.alert(
@@ -450,9 +503,12 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     if (enabled) {
       if (!isSignedIn) {
         promptSignIn();
+
         return;
       }
+
       void requestNotifications();
+
       return;
     }
 
@@ -468,15 +524,19 @@ function ConfiguredSettingsNotificationsRouteScreen() {
 
   async function disableLiveActivities() {
     let token: string | null = null;
+
     if (isSignedIn) {
       const tokenResult = await settlePromise(() => getToken(resolveRelayClerkTokenOptions()));
-      if (tokenResult._tag === "Failure") {
+
+      if (Predicate.isTagged(tokenResult, "Failure")) {
         setLiveActivityStatus("enabled");
         reportAtomCommandResult(tokenResult, {
           label: "live activity disable token lookup",
         });
+
         return;
       }
+
       token = tokenResult.value;
     }
 
@@ -497,17 +557,22 @@ function ConfiguredSettingsNotificationsRouteScreen() {
         }),
       ),
     );
-    if (updateResult._tag === "Failure") {
+
+    if (Predicate.isTagged(updateResult, "Failure")) {
       setLiveActivityStatus(isSignedIn ? "enabled" : "signed-out");
+
       if (!reportPartialEnvironmentUpdate(squashAtomCommandFailure(updateResult))) {
         reportAtomCommandResult(updateResult, {
           label: "live activity disable",
         });
       }
+
       return;
     }
+
     refreshManagedRelayEnvironments();
     setLiveActivityStatus("disabled");
+
     if (updateResult.value) {
       Dialog.alert(
         gt("Some environments need an update"),
@@ -518,31 +583,35 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     }
   }
 
-  function reportPartialEnvironmentUpdate(error: unknown): boolean {
-    if (!isLiveActivityEnvironmentUpdateError(error)) return false;
+  function reportPartialEnvironmentUpdate(cause: unknown): boolean {
+    if (!isLiveActivityEnvironmentUpdateError(cause)) return false;
     refreshManagedRelayEnvironments();
     Dialog.alert(
       gt("Some environments were updated"),
       gt("The device setting was not saved. The new setting was applied to: {environments}.", {
-        environments: error.updatedEnvironments.join(", "),
+        environments: cause.updatedEnvironments.join(", "),
       }),
     );
+
     return true;
   }
 
   // Both writers settle their own failures, so awaiting them never throws.
   const handleLiveActivitiesChange = async (enabled: boolean) => {
     if (liveActivityWriteInFlight.current) return;
+
     if (!enabled) {
       liveActivityWriteInFlight.current = true;
       setLiveActivityStatus("linking");
       await disableLiveActivities();
       liveActivityWriteInFlight.current = false;
+
       return;
     }
 
     if (!isSignedIn) {
       promptSignIn();
+
       return;
     }
 

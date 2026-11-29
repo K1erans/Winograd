@@ -51,17 +51,20 @@ const plan = (command: ProjectCommand, state: Partial<ProjectCommandState> = {})
 
 const payloadOf = (result: ReturnType<typeof plan>) => {
   assert.isTrue(Result.isSuccess(result));
-  return Result.getOrThrow(result).payload as Record<string, unknown>;
+
+  return Result.getOrThrow(result).payload;
 };
 
 const failureOf = (result: ReturnType<typeof plan>) => {
   assert.isTrue(Result.isFailure(result));
+
   return Result.isFailure(result) ? result.failure : assert.fail("expected a rejection");
 };
 
 describe("planProjectCommand", () => {
   it("keeps legacy scripts editable and removable while rejecting new invalid ones", () => {
     const legacy = script("install-javascript-dependencies");
+
     const withLegacy = (scripts: ReadonlyArray<ProjectScript>) =>
       plan(
         {
@@ -72,9 +75,11 @@ describe("planProjectCommand", () => {
         },
         { project: row({ scripts: [legacy] }) },
       );
+
     for (const scripts of [[{ ...legacy, command: "vp install" }, script("lint")], []]) {
-      assert.deepEqual(payloadOf(withLegacy(scripts)).scripts, scripts);
+      assert.deepInclude(payloadOf(withLegacy(scripts)), { scripts });
     }
+
     assert.equal(
       failureOf(withLegacy([legacy, script("another.invalid.id")]))._tag,
       "ProjectCommandInvariantError",
@@ -83,6 +88,7 @@ describe("planProjectCommand", () => {
 
   it("keeps the first pin and archive time, and clears both on undo", () => {
     const earlier = "2025-12-01T00:00:00.000Z";
+
     const update = (project: ProjectRow, change: { pinned?: boolean; archived?: boolean }) =>
       payloadOf(
         plan(
@@ -95,6 +101,7 @@ describe("planProjectCommand", () => {
           { project },
         ),
       );
+
     assert.deepInclude(update(row(), { pinned: true, archived: true }), {
       pinnedAt: "2026-01-01T00:00:00.000Z",
       archivedAt: "2026-01-01T00:00:00.000Z",
@@ -115,32 +122,51 @@ describe("planProjectCommand", () => {
 
   it("records tracked folders on create and replaces them on update", () => {
     const trackedFolders = [{ path: "/tmp/shared", name: "Shared" }];
+
     const create = (folders?: typeof trackedFolders) =>
       payloadOf(
-        plan({
-          type: "project.create",
-          commandId: CommandId.make("cmd-create-tracked"),
-          projectId,
-          title: "Tracked",
-          workspaceRoot: "/tmp/scripts",
-          ...(folders === undefined ? {} : { trackedFolders: folders }),
-        }),
+        plan(
+          folders === undefined
+            ? {
+                type: "project.create",
+                commandId: CommandId.make("cmd-create-tracked"),
+                projectId,
+                title: "Tracked",
+                workspaceRoot: "/tmp/scripts",
+              }
+            : {
+                type: "project.create",
+                commandId: CommandId.make("cmd-create-tracked"),
+                projectId,
+                title: "Tracked",
+                workspaceRoot: "/tmp/scripts",
+                trackedFolders: folders,
+              },
+        ),
       );
+
     const update = (folders?: typeof trackedFolders) =>
       payloadOf(
         plan(
-          {
-            type: "project.meta.update",
-            commandId: CommandId.make("cmd-update-tracked"),
-            projectId,
-            ...(folders === undefined ? {} : { trackedFolders: folders }),
-          },
+          folders === undefined
+            ? {
+                type: "project.meta.update",
+                commandId: CommandId.make("cmd-update-tracked"),
+                projectId,
+              }
+            : {
+                type: "project.meta.update",
+                commandId: CommandId.make("cmd-update-tracked"),
+                projectId,
+                trackedFolders: folders,
+              },
           { project: row({ trackedFolders }) },
         ),
       );
-    assert.deepEqual(create(trackedFolders).trackedFolders, trackedFolders);
+
+    assert.deepInclude(create(trackedFolders), { trackedFolders });
     assert.notProperty(create(), "trackedFolders");
-    assert.deepEqual(update([]).trackedFolders, []);
+    assert.deepInclude(update([]), { trackedFolders: [] });
     assert.notProperty(update(), "trackedFolders");
   });
 
@@ -149,6 +175,7 @@ describe("planProjectCommand", () => {
       projectId: ProjectId.make("project-existing"),
       workspaceRoot: "/tmp/project",
     });
+
     const create = failureOf(
       plan(
         {
@@ -161,11 +188,13 @@ describe("planProjectCommand", () => {
         { workspaceOwner: owner },
       ),
     );
+
     assert.equal(create._tag, "ProjectWorkspaceConflictError");
     assert.equal(
       create.message,
       "Active project 'project-existing' already exists for workspace root '/tmp/project'.",
     );
+
     const move = failureOf(
       plan(
         {
@@ -177,6 +206,7 @@ describe("planProjectCommand", () => {
         { project: row(), workspaceOwner: owner },
       ),
     );
+
     assert.equal(move._tag, "ProjectWorkspaceConflictError");
   });
 
@@ -188,12 +218,14 @@ describe("planProjectCommand", () => {
       title: "Twice",
       workspaceRoot: "/tmp/twice",
     };
+
     assert.include(failureOf(plan(create, { project: row() })).message, "cannot be created twice");
     const deleted = row({ deletedAt: "2026-01-01T00:00:00.000Z" });
     assert.include(
       failureOf(plan(create, { project: deleted })).message,
       "cannot be created twice",
     );
+
     for (const command of [
       { type: "project.meta.update", commandId: CommandId.make("cmd-missing"), projectId },
       { type: "project.delete", commandId: CommandId.make("cmd-missing"), projectId },

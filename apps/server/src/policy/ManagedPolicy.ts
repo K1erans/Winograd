@@ -15,6 +15,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -29,6 +30,7 @@ import { telemetryChannel } from "../config.ts";
 import * as ManagedLimits from "./managedLimits.ts";
 import * as ManagedProviders from "./managedProviders.ts";
 import * as ManagedSettings from "./managedSettings.ts";
+import { Predicate } from "effect";
 
 export class ManagedPolicy extends Context.Service<
   ManagedPolicy,
@@ -53,10 +55,12 @@ export const loadedPolicy = Effect.fn("ManagedPolicy.loadedPolicy")(function* (
 ) {
   if (policy.document === undefined) return null;
   const json = yield* encodeDocumentJson(policy.document).pipe(Effect.orDie);
+
   const digest = yield* (yield* Digest.Digest).digest(
     Digest.sha256,
     new TextEncoder().encode(json),
   );
+
   return {
     source: policy.path,
     organization: policy.document.organization,
@@ -89,13 +93,17 @@ export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
       summary: undefined,
     });
   }
+
   const maxRuntimeMode = document.limits?.maxRuntimeMode;
   const settings = ManagedSettings.makeManagedSettings(document.settings ?? {}, maxRuntimeMode);
-  if (settings._tag === "Invalid") {
+
+  if (Predicate.isTagged(settings, "Invalid")) {
     return yield* new ManagedPolicyFileError({ path, reason: settings.reason });
   }
+
   // A ceiling alone also shapes providers: their launch configuration becomes the administrator's.
   const providerLimits = document.limits?.providers;
+
   const providers =
     providerLimits === undefined && maxRuntimeMode === undefined
       ? undefined
@@ -104,23 +112,28 @@ export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
           maxRuntimeMode,
           yield* HostProcess.Platform,
         );
+
   if (providers?._tag === "Invalid") {
     return yield* new ManagedPolicyFileError({ path, reason: providers.reason });
   }
+
   const lockedInstanceFields = providers?.providers.lockedInstanceFields ?? {};
+  const lockedSettings = settings.settings.lockedPaths;
+
+  const identity =
+    document.supportUrl === undefined
+      ? { organization: document.organization }
+      : { organization: document.organization, supportUrl: document.supportUrl };
+
   return ManagedPolicy.of({
     path,
     document,
     settings: settings.settings,
     providers: providers?.providers ?? ManagedProviders.unmanagedProviders,
-    summary: {
-      organization: document.organization,
-      ...(document.supportUrl === undefined ? {} : { supportUrl: document.supportUrl }),
-      lockedSettings: settings.settings.lockedPaths,
-      ...(document.limits === undefined
-        ? {}
-        : { limits: summarizeLimits(document, lockedInstanceFields) }),
-    },
+    summary:
+      document.limits === undefined
+        ? { ...identity, lockedSettings }
+        : { ...identity, lockedSettings, limits: summarizeLimits(document, lockedInstanceFields) },
   });
 });
 
@@ -140,35 +153,49 @@ function summarizeLimits(
     providers,
     updates,
   } = document.limits ?? {};
+
   const connect = ManagedLimits.allowsConnect({ document });
-  return {
-    ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
-    ...(clients === undefined ? {} : { clients }),
-    ...(connect ? {} : { connect: false }),
-    ...(webhookTasks === undefined ? {} : { webhookTasks }),
-    ...(telemetry === undefined ? {} : { telemetry }),
-    ...(browserCookieImport === undefined ? {} : { browserCookieImport }),
-    ...(previewTunnel === undefined ? {} : { previewTunnel }),
-    ...(worktreeLayoutCommands === undefined ? {} : { worktreeLayoutCommands }),
-    ...(providers?.allowedDrivers === undefined && Object.keys(lockedInstanceFields).length === 0
-      ? {}
-      : {
-          providers: {
-            ...(providers?.allowedDrivers === undefined
-              ? {}
-              : { allowedDrivers: providers.allowedDrivers }),
-            ...(Object.keys(lockedInstanceFields).length === 0 ? {} : { lockedInstanceFields }),
-          },
-        }),
-    ...(updates === undefined
-      ? {}
-      : {
-          updates: {
-            mode: updates.mode,
-            ...(updates.allowNightly === undefined ? {} : { allowNightly: updates.allowNightly }),
-          },
-        }),
-  };
+
+  const summary: Types.Mutable<LimitsSummary> = {};
+
+  if (maxRuntimeMode !== undefined) summary.maxRuntimeMode = maxRuntimeMode;
+
+  if (clients !== undefined) summary.clients = clients;
+
+  if (!connect) summary.connect = false;
+
+  if (webhookTasks !== undefined) summary.webhookTasks = webhookTasks;
+
+  if (telemetry !== undefined) summary.telemetry = telemetry;
+
+  if (browserCookieImport !== undefined) summary.browserCookieImport = browserCookieImport;
+
+  if (previewTunnel !== undefined) summary.previewTunnel = previewTunnel;
+
+  if (worktreeLayoutCommands !== undefined) summary.worktreeLayoutCommands = worktreeLayoutCommands;
+
+  if (providers?.allowedDrivers !== undefined || Object.keys(lockedInstanceFields).length !== 0) {
+    const providersSummary: Types.Mutable<NonNullable<LimitsSummary["providers"]>> = {};
+
+    if (providers?.allowedDrivers !== undefined) {
+      providersSummary.allowedDrivers = providers.allowedDrivers;
+    }
+
+    if (Object.keys(lockedInstanceFields).length !== 0) {
+      providersSummary.lockedInstanceFields = lockedInstanceFields;
+    }
+
+    summary.providers = providersSummary;
+  }
+
+  if (updates !== undefined) {
+    summary.updates =
+      updates.allowNightly === undefined
+        ? { mode: updates.mode }
+        : { mode: updates.mode, allowNightly: updates.allowNightly };
+  }
+
+  return summary;
 }
 
 /** Read and validate the policy at `path`; a missing file means no policy. */
@@ -185,7 +212,9 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => Option.none<string>()),
         )
       : Option.none<string>();
+
   const platform = yield* HostProcess.Platform;
+
   const policy = yield* Option.match(devPath, {
     onSome: load,
     onNone: () =>
@@ -198,7 +227,9 @@ const make = Effect.gen(function* () {
         ),
       ),
   });
+
   const path = policy.path;
+
   if (policy.summary !== undefined) {
     yield* Effect.logInfo("Managed policy applies.", {
       path,
@@ -206,6 +237,7 @@ const make = Effect.gen(function* () {
       lockedSettings: policy.summary.lockedSettings,
     });
   }
+
   return policy;
 });
 
@@ -214,6 +246,7 @@ const requireForFfi = NodeModule.createRequire(import.meta.url);
 
 export const layer = Layer.effect(ManagedPolicy, make).pipe(
   Layer.provide(
+    // SAFETY: "ffi-rs" is a declared dependency, so require returns that module's exports.
     layerWindowsRegistry(async () => requireForFfi("ffi-rs") as typeof import("ffi-rs")),
   ),
 );

@@ -20,9 +20,26 @@ const NATIVE_REVIEW_DIFF_PAYLOAD_RETRY_FRAMES = 60;
 
 interface ExpoGlobalWithViewConfig {
   readonly expo?: {
-    getViewConfig?: (moduleName: string, viewName?: string) => unknown;
+    getViewConfig?: (moduleName: string, viewName?: string) => object | null | undefined;
   };
 }
+
+/** A value native code can send across the Expo event bridge. */
+export type NativeDebugValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | ReadonlyArray<NativeDebugValue>
+  | { readonly [key: string]: NativeDebugValue };
+
+/** Diagnostics the native diff view reports; which fields are present depends on `message`. */
+export interface NativeReviewDiffDebugPayload {
+  readonly [key: string]: NativeDebugValue;
+}
+
+export type NativeReviewDiffDebugEvent = NativeSyntheticEvent<NativeReviewDiffDebugPayload>;
 
 export interface NativeReviewDiffRow {
   readonly kind: "file" | "hunk" | "line" | "notice" | "comment";
@@ -148,7 +165,7 @@ export interface NativeReviewDiffViewProps extends ViewProps {
   readonly refreshing?: boolean;
   readonly nativeViewRef?: Ref<NativeReviewDiffViewHandle>;
   readonly onPullToRefresh?: (event: NativeSyntheticEvent<Record<string, never>>) => void;
-  readonly onDebug?: (event: NativeSyntheticEvent<Record<string, unknown>>) => void;
+  readonly onDebug?: (event: NativeReviewDiffDebugEvent) => void;
   readonly onVisibleFileChange?: (
     event: NativeSyntheticEvent<{ readonly fileId?: string | null }>,
   ) => void;
@@ -175,7 +192,7 @@ export interface NativeReviewDiffViewHandle {
   readonly scrollToTop: (animated?: boolean) => Promise<void>;
 }
 
-export function isNativeReviewDiffDrawEvent(payload: Readonly<Record<string, unknown>>): boolean {
+export function isNativeReviewDiffDrawEvent(payload: NativeReviewDiffDebugPayload): boolean {
   return payload.message === "draw-metrics" || payload.message === "visible-range";
 }
 
@@ -200,12 +217,13 @@ let nativeReviewDiffViewResolutionFailed = false;
 
 type NativeReviewDiffPayloadMethod = "setRowsJson" | "setTokensJson" | "setTokensPatchJson";
 
-export function isPendingNativeViewRegistration(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
+export function isPendingNativeViewRegistration(cause: unknown): boolean {
+  if (!(cause instanceof Error)) return false;
+
   return (
-    error.message.includes(`Unable to find the '${NATIVE_REVIEW_DIFF_MODULE_NAME}' view`) ||
-    (error.message.includes("Unable to find the class") &&
-      error.message.includes("T3ReviewDiffView view with tag"))
+    cause.message.includes(`Unable to find the '${NATIVE_REVIEW_DIFF_MODULE_NAME}' view`) ||
+    (cause.message.includes("Unable to find the class") &&
+      cause.message.includes("T3ReviewDiffView view with tag"))
   );
 }
 
@@ -233,6 +251,7 @@ function useNativeReviewDiffPayload(
       }
 
       const view = nativeRef.current;
+
       if (!view?.[method]) {
         if (attempts < NATIVE_REVIEW_DIFF_PAYLOAD_RETRY_FRAMES) {
           attempts += 1;
@@ -241,12 +260,14 @@ function useNativeReviewDiffPayload(
           console.error(`[native-review-diff] ${method} unavailable`);
           onFailure?.();
         }
+
         return;
       }
 
       void Promise.resolve()
         .then((): Promise<void | boolean> | undefined => {
           if (cancelled) return;
+
           // Fabric can apply the contentResetKey prop after this call, so rows carry the key.
           return method === "setRowsJson"
             ? view.setRowsJson(payload, resetKey ?? "")
@@ -254,23 +275,28 @@ function useNativeReviewDiffPayload(
         })
         .then((accepted) => {
           if (cancelled) return;
+
           // This promise resolves after native decode, reset validation, and merge.
           if (method === "setTokensPatchJson" && accepted !== true) {
             throw new Error("Native token patch was not accepted");
           }
+
           onDelivered?.(payload);
         })
-        .catch((error: unknown) => {
+        .catch((cause: unknown) => {
           if (cancelled) return;
+
           if (
             attempts < NATIVE_REVIEW_DIFF_PAYLOAD_RETRY_FRAMES &&
-            isPendingNativeViewRegistration(error)
+            isPendingNativeViewRegistration(cause)
           ) {
             attempts += 1;
             frame = requestAnimationFrame(dispatch);
+
             return;
           }
-          console.error(`[native-review-diff] ${method} failed`, error);
+
+          console.error(`[native-review-diff] ${method} failed`, cause);
           onFailure?.();
         });
     };
@@ -280,6 +306,7 @@ function useNativeReviewDiffPayload(
 
     return () => {
       cancelled = true;
+
       if (frame !== null) {
         cancelAnimationFrame(frame);
       }
@@ -288,16 +315,25 @@ function useNativeReviewDiffPayload(
 }
 
 function getExpoViewConfig(moduleName: string) {
+  // SAFETY: Expo installs `expo` on the global object; getViewConfig may be missing on old runtimes.
   return (globalThis as typeof globalThis & ExpoGlobalWithViewConfig).expo?.getViewConfig?.(
     moduleName,
   );
+}
+
+/** JS-side diagnostics share the native debug channel; listeners only read `nativeEvent`. */
+function debugEvent(nativeEvent: NativeReviewDiffDebugPayload): NativeReviewDiffDebugEvent {
+  // SAFETY: debug listeners only read `nativeEvent`, never the synthetic event's other fields.
+  return { nativeEvent } as NativeReviewDiffDebugEvent;
 }
 
 function NativeReviewDiffView(props: NativeReviewDiffViewProps) {
   const messages = useMessages();
   const [failedRowsJson, setFailedRowsJson] = useState<string | null>(null);
   const onRowsFailure = useCallback(() => setFailedRowsJson(props.rowsJson), [props.rowsJson]);
+
   if (failedRowsJson !== null && failedRowsJson !== props.rowsJson) setFailedRowsJson(null);
+
   if (failedRowsJson === props.rowsJson) {
     return createElement(
       View,
@@ -318,14 +354,13 @@ function NativeReviewDiffView(props: NativeReviewDiffViewProps) {
         variant: "plain",
         actionLabel: messages(msg("Retry diff")),
         onAction: () => {
-          props.onDebug?.({
-            nativeEvent: { message: "surface-retry" },
-          } as unknown as NativeSyntheticEvent<Record<string, unknown>>);
+          props.onDebug?.(debugEvent({ message: "surface-retry" }));
           setFailedRowsJson(null);
         },
       }),
     );
   }
+
   return createElement(NativeReviewDiffContent, { ...props, onRowsFailure });
 }
 
@@ -341,6 +376,7 @@ function NativeReviewDiffContent(
     onDebug,
     ...nativeProps
   } = props;
+
   const nativeRef = useRef<NativeReviewDiffViewRef>(null);
   useNativeReviewDiffPayload(
     nativeRef,
@@ -361,30 +397,34 @@ function NativeReviewDiffContent(
     // Effect replay keeps the same native content; only a new mount loses tokens.
     if (reportedMountRef.current) return;
     reportedMountRef.current = true;
-    onDebugRef.current?.({
-      nativeEvent: { message: "surface-content-mounted" },
-    } as unknown as NativeSyntheticEvent<Record<string, unknown>>);
+    onDebugRef.current?.(debugEvent({ message: "surface-content-mounted" }));
   }, []);
+
   const reportTokenDelivery = useCallback((json: string, message: string) => {
+    // SAFETY: token patch JSON is produced by the highlighter with these optional fields.
     const patch = JSON.parse(json) as { resetKey?: string; chunkIndex?: number };
+
     if (patch.chunkIndex === undefined) return;
-    onDebugRef.current?.({
-      nativeEvent: {
+    onDebugRef.current?.(
+      debugEvent({
         message,
         resetKey: patch.resetKey,
         chunkIndex: patch.chunkIndex,
-      },
-    } as unknown as NativeSyntheticEvent<Record<string, unknown>>);
+      }),
+    );
   }, []);
+
   const onTokensDelivered = useCallback(
     (json: string) => {
       reportTokenDelivery(json, "tokens-patch-delivered");
     },
     [reportTokenDelivery],
   );
+
   const onTokensFailure = useCallback(() => {
     if (tokensPatchJson !== undefined) reportTokenDelivery(tokensPatchJson, "tokens-patch-failed");
   }, [reportTokenDelivery, tokensPatchJson]);
+
   useNativeReviewDiffPayload(
     nativeRef,
     "setTokensPatchJson",
@@ -407,6 +447,7 @@ function NativeReviewDiffContent(
   );
 
   const RawNativeView = cachedNativeReviewDiffRawView;
+
   if (!RawNativeView) {
     return null;
   }
@@ -420,6 +461,7 @@ function NativeReviewDiffContent(
         console.error("[native-review-diff] rows decode failed", event.nativeEvent.error);
         onRowsFailure();
       }
+
       onDebug?.(event);
     },
     ref: nativeRef,
@@ -452,6 +494,7 @@ export function resolveNativeReviewDiffView(): ComponentType<NativeReviewDiffVie
         cause,
       }),
     );
+
     return null;
   }
 

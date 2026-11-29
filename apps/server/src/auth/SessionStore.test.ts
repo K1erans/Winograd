@@ -22,12 +22,14 @@ import * as SessionStore from "./SessionStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "./utils.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
+import { Predicate } from "effect";
 
 const layerServerConfig = (overrides?: Partial<ServerConfig.ServerConfig["Service"]>) =>
   Layer.effect(
     ServerConfig.ServerConfig,
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
+
       return {
         ...config,
         ...overrides,
@@ -64,23 +66,24 @@ const makeDiskSessionStoreLayer = Effect.fn("makeDiskSessionStoreLayer")(functio
   token?: string,
 ) {
   const devUrl = new URL("http://127.0.0.1:5173");
+
   const paths = yield* ServerConfig.deriveServerPaths(baseDir, devUrl, {
     baseDirIsExplicit: true,
   });
+
   yield* ServerConfig.ensureServerDirectories(paths);
   const layerPersistence = SqlitePersistence.layerFromPath(paths.dbPath);
+
   return SessionStore.layer.pipe(
     Layer.provide(layerPersistence),
     Layer.provide(ServerSecretStore.layer),
     Layer.provide(layerServerEnvironment(EnvironmentId.make(baseDir))),
     Layer.provide(
-      layerServerConfig({
-        ...paths,
-        baseDir,
-        mode: "web",
-        devUrl,
-        ...(token === undefined ? {} : { devAuthToken: Redacted.make(token) }),
-      }),
+      layerServerConfig(
+        token === undefined
+          ? { ...paths, baseDir, mode: "web", devUrl }
+          : { ...paths, baseDir, mode: "web", devUrl, devAuthToken: Redacted.make(token) },
+      ),
     ),
   );
 });
@@ -100,12 +103,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
             Effect.andThen(Deferred.succeed(ownerInvalidated, undefined)),
             Effect.forkScoped({ startImmediately: true }),
           );
+
         const first = yield* sessions
           .awaitInvalidation(client.sessionId, relaySessionInput.proofKeyThumbprint)
           .pipe(Effect.forkScoped({ startImmediately: true }));
+
         const second = yield* sessions
           .awaitInvalidation(client.sessionId, relaySessionInput.proofKeyThumbprint)
           .pipe(Effect.forkScoped({ startImmediately: true }));
+
         if (operation === "revoke") yield* sessions.revoke(client.sessionId);
         else if (operation === "revokeAllExcept") yield* sessions.revokeAllExcept(owner.sessionId);
         else yield* sessions.issue({ ...relaySessionInput, replaceSessionId: client.sessionId });
@@ -122,12 +128,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       const client = yield* sessions.issue(relaySessionInput);
       yield* sessions.markConnected(client.sessionId);
       const invalidated = yield* Deferred.make<void>();
+
       const watcher = yield* sessions
         .awaitInvalidation(client.sessionId, relaySessionInput.proofKeyThumbprint)
         .pipe(
           Effect.andThen(Deferred.succeed(invalidated, undefined)),
           Effect.forkScoped({ startImmediately: true }),
         );
+
       yield* TestClock.adjust(Duration.minutes(59));
       expect(yield* Deferred.isDone(invalidated)).toBe(false);
       yield* TestClock.adjust(Duration.minutes(1));
@@ -171,6 +179,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       const sessions = yield* SessionStore.SessionStore;
       const client = yield* sessions.issue(relaySessionInput);
       const invalidated = yield* Deferred.make<void>();
+
       // Media tickets carry no proof key, so their routes wait without one.
       const watched =
         "ticket" in testCase
@@ -181,22 +190,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
               sessionId: client.sessionId,
               proofKeyThumbprint: relaySessionInput.proofKeyThumbprint,
             };
+
       const watcher = yield* sessions
         .awaitInvalidation(watched.sessionId, watched.proofKeyThumbprint)
         .pipe(
           Effect.andThen(Deferred.succeed(invalidated, undefined)),
           Effect.forkScoped({ startImmediately: true }),
         );
+
       yield* TestClock.adjust(Duration.minutes(59));
       const renewal = yield* sessions.issue({ ...relaySessionInput, ...testCase.renewal });
       yield* TestClock.adjust(Duration.millis((testCase.closesAtMinute - 59) * 60_000 - 1));
       expect(yield* Deferred.isDone(invalidated)).toBe(false);
       yield* TestClock.adjust(Duration.millis(1));
+
       if ("revoke" in testCase) {
         yield* sessions.revoke(
           testCase.revoke === "original" ? client.sessionId : renewal.sessionId,
         );
       }
+
       yield* Fiber.join(watcher);
     }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );
@@ -207,12 +220,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       const renewable = { ttl: Duration.hours(1), renewalWindow: Duration.hours(2) };
       const client = yield* sessions.issue({ ...relaySessionInput, ...renewable });
       const invalidated = yield* Deferred.make<void>();
+
       const watcher = yield* sessions
         .awaitInvalidation(client.sessionId, relaySessionInput.proofKeyThumbprint)
         .pipe(
           Effect.andThen(Deferred.succeed(invalidated, undefined)),
           Effect.forkScoped({ startImmediately: true }),
         );
+
       yield* TestClock.adjust(Duration.minutes(90));
       yield* sessions.renew(client.token, {
         proofKeyThumbprint: relaySessionInput.proofKeyThumbprint,
@@ -231,12 +246,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       const sessions = yield* SessionStore.SessionStore;
       const client = yield* sessions.issue(relaySessionInput);
       const invalidated = yield* Deferred.make<void>();
+
       const watcher = yield* sessions
         .awaitInvalidation(client.sessionId, relaySessionInput.proofKeyThumbprint)
         .pipe(
           Effect.andThen(Deferred.succeed(invalidated, undefined)),
           Effect.forkScoped({ startImmediately: true }),
         );
+
       yield* TestClock.adjust(Duration.minutes(59));
       const first = yield* sessions.issue(relaySessionInput);
       yield* TestClock.adjust(Duration.minutes(59));
@@ -255,12 +272,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       const client = yield* sessions.issue(relaySessionInput);
       yield* sessions.markConnected(client.sessionId);
       const invalidated = yield* Deferred.make<void>();
+
       const watcher = yield* sessions
         .awaitInvalidation(client.sessionId, relaySessionInput.proofKeyThumbprint)
         .pipe(
           Effect.andThen(Deferred.succeed(invalidated, undefined)),
           Effect.forkScoped({ startImmediately: true }),
         );
+
       yield* TestClock.adjust(Duration.minutes(59));
       yield* sessions.issue(relaySessionInput);
       yield* TestClock.adjust(Duration.minutes(2));
@@ -278,6 +297,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       const cookieName = (stateDir: string, environmentId: EnvironmentId) =>
         Effect.gen(function* () {
           const sessions = yield* SessionStore.SessionStore;
+
           return sessions.cookieName;
         }).pipe(
           Effect.provide(
@@ -301,12 +321,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       const baseA = yield* fs.makeTempDirectoryScoped({ prefix: "t3-dev-auth-a-" });
       const baseB = yield* fs.makeTempDirectoryScoped({ prefix: "t3-dev-auth-b-" });
       const layerA = yield* makeDiskSessionStoreLayer(baseA, token);
+
       const fromA = yield* Effect.gen(function* () {
         const sessions = yield* SessionStore.SessionStore;
         const dev = yield* sessions.verify(token);
         const local = yield* sessions.issue({ subject: "environment-a" });
         const ticket = yield* sessions.issueWebSocketToken(local.sessionId);
         yield* sessions.revoke(dev.sessionId);
+
         return { dev, local, ticket };
       }).pipe(Effect.provide(layerA), Effect.scoped);
 
@@ -347,14 +369,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       const oldToken = "old-reusable-dev-auth-token-that-is-long-enough";
       const newToken = "new-reusable-dev-auth-token-that-is-long-enough";
       const layerInitial = yield* makeDiskSessionStoreLayer(baseDir, oldToken);
+
       const old = yield* Effect.gen(function* () {
         const sessions = yield* SessionStore.SessionStore;
         const dev = yield* sessions.verify(oldToken);
         const ticket = yield* sessions.issueWebSocketToken(dev.sessionId);
+
         return { dev, ticket };
       }).pipe(Effect.provide(layerInitial), Effect.scoped);
 
       const layerRotated = yield* makeDiskSessionStoreLayer(baseDir, newToken);
+
       const rotated = yield* Effect.gen(function* () {
         const sessions = yield* SessionStore.SessionStore;
         expect((yield* Effect.flip(sessions.verify(oldToken)))._tag).toBe(
@@ -368,6 +393,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
         ).toBe(true);
         const dev = yield* sessions.verify(newToken);
         const ticket = yield* sessions.issueWebSocketToken(dev.sessionId);
+
         return { dev, ticket };
       }).pipe(Effect.provide(layerRotated), Effect.scoped);
 
@@ -390,11 +416,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
   it.effect("carries a runtime-mode ceiling only on sessions issued with one", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;
+
       const capped = yield* sessions.issue({
         subject: "mcp-client",
         method: "bearer-access-token",
         runtimeModeCeiling: "auto",
       });
+
       const uncapped = yield* sessions.issue({ method: "bearer-access-token" });
 
       expect((yield* sessions.verify(capped.token)).runtimeModeCeiling).toBe("auto");
@@ -410,14 +438,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       const [encodedPayload] = issued.token.split(".");
       const currentClaims = base64UrlDecodeUtf8(encodedPayload!);
       expect(currentClaims).toContain('"v":1');
+
       const signer = yield* PayloadSigner.fromSecret(
         yield* secrets.getOrCreateRandom("server-signing-key", 32),
       );
+
       const resign = (claims: string) => {
         const payload = base64UrlEncode(claims);
+
         return signer.sign(payload).pipe(Effect.map((signature) => `${payload}.${signature}`));
       };
+
       const legacyToken = yield* resign(currentClaims.replace('"v":1', '"v":2'));
+
       const editedToken = yield* resign(
         currentClaims.replace(/"scopes":\[[^\]]*\]/, '"scopes":["access:write"]'),
       );
@@ -440,10 +473,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
   it.effect("atomically replaces active sessions with the same subject and method", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;
+
       const browser = yield* sessions.issue({
         subject: "desktop-bootstrap",
         method: "browser-session-cookie",
       });
+
       const [firstBearer, secondBearer] = yield* Effect.all(
         [
           sessions.issue({
@@ -461,6 +496,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       );
 
       const active = yield* sessions.listActive();
+
       const bearerVerification = yield* Effect.all([
         sessions.verify(firstBearer.token).pipe(Effect.option),
         sessions.verify(secondBearer.token).pipe(Effect.option),
@@ -482,10 +518,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;
       const sql = yield* SqlClient.SqlClient;
+
       const previous = yield* sessions.issue({
         subject: "desktop-bootstrap",
         method: "bearer-access-token",
       });
+
       yield* sql`
         CREATE TRIGGER reject_auth_session_insert BEFORE INSERT ON auth_sessions
         BEGIN
@@ -517,6 +555,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
         const sql = yield* SqlClient.SqlClient;
         const previous = yield* sessions.issue({ subject: "one-time-token" });
         const unrelated = yield* sessions.issue({ subject: "one-time-token" });
+
         if (operation === "insert") {
           yield* sql`
             CREATE TRIGGER reject_auth_session_insert BEFORE INSERT ON auth_sessions
@@ -553,18 +592,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
   it.effect("rejects websocket tokens once the parent session has expired", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;
+
       const issued = yield* sessions.issue({
         method: "bearer-access-token",
         subject: "short-lived",
         ttl: Duration.seconds(1),
       });
+
       const websocket = yield* sessions.issueWebSocketToken(issued.sessionId);
 
       yield* TestClock.adjust(Duration.seconds(2));
 
       const error = yield* Effect.flip(sessions.verifyWebSocketToken(websocket.token));
       expect(error._tag).toBe("WebSocketSessionExpiredError");
-      if (error._tag === "WebSocketSessionExpiredError") {
+
+      if (Predicate.isTagged(error, "WebSocketSessionExpiredError")) {
         expect(error.sessionId).toBe(issued.sessionId);
         expect(error.expiresAt.epochMilliseconds).toBe(issued.expiresAt.epochMilliseconds);
         expect(error.observedAt.epochMilliseconds).toBeGreaterThan(
@@ -580,8 +622,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       const step = Duration.days(1);
       const issued = yield* sessions.issue({ subject: "owner" });
       const idle = yield* sessions.issue({ subject: "owner" });
+
       const millis = (expiresAt: Option.Option<DateTime.Utc>) =>
         Option.getOrNull(Option.map(expiresAt, (value) => value.epochMilliseconds));
+
       const stored = sessions
         .listActive()
         .pipe(
@@ -622,6 +666,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
   it.effect("lists active sessions, tracks connectivity, and revokes other sessions", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;
+
       const administrative = yield* sessions.issue({
         subject: "desktop-bootstrap",
         scopes: ["orchestration:read", "access:write"],
@@ -632,6 +677,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
           browser: "Electron",
         },
       });
+
       const client = yield* sessions.issue({
         subject: "one-time-token",
         scopes: ["orchestration:read"],
@@ -643,6 +689,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
           ipAddress: "192.168.1.88",
         },
       });
+
       const clientWebSocket = yield* sessions.issueWebSocketToken(client.sessionId);
 
       yield* sessions.markConnected(client.sessionId);
@@ -650,6 +697,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       const revokedCount = yield* sessions.revokeAllExcept(administrative.sessionId);
       const afterRevoke = yield* sessions.listActive();
       const revokedClient = yield* Effect.flip(sessions.verify(client.token));
+
       const revokedClientWebSocket = yield* Effect.flip(
         sessions.verifyWebSocketToken(clientWebSocket.token),
       );
@@ -669,12 +717,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       expect(afterRevoke).toHaveLength(1);
       expect(afterRevoke[0]?.sessionId).toBe(administrative.sessionId);
       expect(revokedClient._tag).toBe("SessionTokenRevokedError");
-      if (revokedClient._tag === "SessionTokenRevokedError") {
+
+      if (Predicate.isTagged(revokedClient, "SessionTokenRevokedError")) {
         expect(revokedClient.sessionId).toBe(client.sessionId);
         expect(revokedClient.revokedAt.epochMilliseconds).toBeGreaterThanOrEqual(0);
       }
+
       expect(revokedClientWebSocket._tag).toBe("WebSocketSessionRevokedError");
-      if (revokedClientWebSocket._tag === "WebSocketSessionRevokedError") {
+
+      if (Predicate.isTagged(revokedClientWebSocket, "WebSocketSessionRevokedError")) {
         expect(revokedClientWebSocket.sessionId).toBe(client.sessionId);
         expect(revokedClientWebSocket.revokedAt.epochMilliseconds).toBeGreaterThanOrEqual(0);
       }

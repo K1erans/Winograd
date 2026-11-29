@@ -2,6 +2,7 @@ import { ProjectMonogramText } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 import { lucideIconNames } from "./lib/lucideIconByName";
+
 export { PROJECT_ICON_COLORS, projectIconColorClassName } from "./projectIconColors";
 
 const isProjectMonogramText = Schema.is(ProjectMonogramText);
@@ -68,7 +69,9 @@ export const PROJECT_EMOJIS: ReadonlyArray<{ readonly emoji: string; readonly la
 
 export function filterProjectIconNames(query: string): ReadonlyArray<string> {
   const normalized = query.trim().toLowerCase().replaceAll(/\s+/g, "-");
+
   if (!normalized) return POPULAR_PROJECT_ICONS;
+
   return lucideIconNames.filter((name) => name.includes(normalized)).slice(0, 60);
 }
 
@@ -76,18 +79,22 @@ export function filterProjectIconNames(query: string): ReadonlyArray<string> {
 export function isValidProjectMonogram(text: string): boolean {
   if (!isProjectMonogramText(text)) return false;
   const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text);
+
   return Array.from(segments).length <= 2;
 }
 
 export function firstEmoji(value: string): string | null {
   const trimmed = value.trim();
+
   if (!trimmed) return null;
   const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(trimmed);
   const segment = segments[Symbol.iterator]().next().value?.segment;
   const isFlag = /^\p{Regional_Indicator}{2}$/u.test(segment ?? "");
   const isKeycap = /^[#*0-9]\uFE0F?\u20E3$/u.test(segment ?? "");
+
   if (!segment || (!/\p{Extended_Pictographic}/u.test(segment) && !isFlag && !isKeycap)) {
     return null;
   }
+
   return segment;
 }

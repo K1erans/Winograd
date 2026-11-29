@@ -29,6 +29,7 @@ import { RpcClientError } from "effect/rpc";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import { Predicate } from "effect";
 
 export class EnvironmentRpcUnavailableError extends Schema.TaggedError<EnvironmentRpcUnavailableError>()(
   "EnvironmentRpcUnavailableError",
@@ -56,6 +57,7 @@ export class EnvironmentRpcRequestObserver extends Context.Reference<{
 }) {}
 
 export type EnvironmentRpcTag = keyof WsRpcProtocolClient & string;
+
 type RpcMethod<TTag extends EnvironmentRpcTag> = WsRpcProtocolClient[TTag];
 
 export type EnvironmentSubscriptionRpcTag =
@@ -122,6 +124,7 @@ const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError)
 
 export function scopeRequiredError(scope: AuthEnvironmentScope): EnvironmentAuthorizationError {
   const text = msg("This connection requires {scope}.", { scope });
+
   return withI18nMessage(
     new EnvironmentAuthorizationError({
       ...authScopeRequiredResponse(scope),
@@ -134,7 +137,7 @@ export function scopeRequiredError(scope: AuthEnvironmentScope): EnvironmentAuth
 /** A subscription never retries an authorization failure on its own. */
 export const isAuthorizationFailure = (cause: Cause.Cause<unknown>) =>
   cause.reasons.some(
-    (reason) => reason._tag === "Fail" && isEnvironmentAuthorizationError(reason.error),
+    (reason) => Predicate.isTagged(reason, "Fail") && isEnvironmentAuthorizationError(reason.error),
   );
 
 const MAX_EXPECTED_FAILURE_RETRY_DELAY_MS = 30_000;
@@ -169,6 +172,7 @@ export type EnvironmentRpcStreamFailure<TTag extends EnvironmentStreamRpcTag> =
 
 export const currentSession = Effect.fn("EnvironmentRpc.currentSession")(function* () {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+
   return yield* SubscriptionRef.get(supervisor.session).pipe(
     Effect.flatMap(
       Option.match({
@@ -190,29 +194,31 @@ export const currentSession = Effect.fn("EnvironmentRpc.currentSession")(functio
 export const getInitialServerConfig = Effect.fn("EnvironmentRpc.getInitialServerConfig")(
   function* () {
     const session = yield* currentSession();
+
     return yield* session.initialConfig;
   },
 );
 
 /** Installed by the shared command boundary. A missing boundary denies protected writes. */
 export class RpcPermissionGuard extends Context.Reference<{
-  readonly authorize: (
+  readonly authorize: <Input>(
     environmentId: EnvironmentId,
     method: string,
-    input: unknown,
+    input: Input,
   ) => Effect.Effect<void, EnvironmentAuthorizationError>;
 }>("@t3tools/client-runtime/rpc/RpcPermissionGuard", {
   defaultValue: () => ({
     authorize: (_environmentId, method, input) => {
       const scope = clientRpcRequiredScopes(method, input)[0];
+
       return scope === undefined ? Effect.void : Effect.fail(scopeRequiredError(scope));
     },
   }),
 }) {}
 
-const authorizeRequest = Effect.fn("EnvironmentRpc.authorize")(function* (
+const authorizeRequest = Effect.fn("EnvironmentRpc.authorize")(function* <Input>(
   method: string,
-  input: unknown,
+  input: Input,
 ) {
   if (clientRpcRequiredScopes(method, input).length === 0) return;
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
@@ -230,14 +236,18 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request")(function* <
   });
   yield* authorizeRequest(tag, input);
   const observer = yield* EnvironmentRpcRequestObserver;
+
+  // SAFETY: client[tag] is the unary RPC method for TTag; TS cannot correlate the indexed union with TTag.
   const method = session.client[tag] as (
     input: EnvironmentRpcInput<TTag>,
   ) => Effect.Effect<EnvironmentRpcSuccess<TTag>, EnvironmentRpcFailure<TTag>>;
+
   const completeObservation = yield* observer.observe({
     environmentId: supervisor.target.environmentId,
     environmentLabel: supervisor.target.label,
     method: tag,
   });
+
   return yield* method(input).pipe(Effect.ensuring(completeObservation));
 });
 
@@ -273,9 +283,11 @@ export function runStreamInSession<TTag extends EnvironmentStreamCommandRpcTag>(
   EnvironmentRpcStreamFailure<TTag> | EnvironmentAuthorizationError,
   EnvironmentSupervisor.EnvironmentSupervisor
 > {
+  // SAFETY: client[tag] is the streaming RPC method for TTag; TS cannot correlate the indexed union with TTag.
   const method = session.client[tag] as (
     input: EnvironmentRpcInput<TTag>,
   ) => Stream.Stream<EnvironmentRpcStreamValue<TTag>, EnvironmentRpcStreamFailure<TTag>>;
+
   return Stream.unwrap(authorizeRequest(tag, input).pipe(Effect.map(() => method(input)))).pipe(
     Stream.withSpan("EnvironmentRpc.runStream", {
       attributes: { "rpc.method": tag },
@@ -314,6 +326,7 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const observer = yield* EnvironmentRpcSubscriptionObserver;
       const sessionChanges = SubscriptionRef.changes(supervisor.session);
+
       const sessions =
         options?.resubscribe === undefined
           ? sessionChanges
@@ -323,11 +336,13 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                 Stream.mapEffect(() => SubscriptionRef.get(supervisor.session)),
               ),
             );
+
       return sessions.pipe(
         Stream.switchMap(
           Option.match({
             onNone: () => Stream.empty,
             onSome: (session) => {
+              // SAFETY: both branches are the streaming method for TTag (the session wrapper shares its signature).
               const method = (
                 tag === WS_METHODS.subscribeServerConfig
                   ? session.subscribeServerConfig
@@ -338,19 +353,23 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                 EnvironmentRpcStreamValue<TTag>,
                 EnvironmentRpcStreamFailure<TTag>
               >;
+
               let expectedFailureRetries = 0;
               // Not reset by a first value: a stream can emit before every chunk failure.
               let streamFailureRetries = 0;
+
               const subscribeToSession = (): Stream.Stream<A, EnvironmentRpcStreamFailure<TTag>> =>
                 Stream.suspend(() =>
                   Stream.unwrap(
                     Effect.gen(function* () {
                       const input = yield* makeInput(session);
+
                       const completeObservation = yield* observer.observe({
                         environmentId: supervisor.target.environmentId,
                         method: tag,
                         input,
                       });
+
                       const stream = mapStream(
                         session,
                         input,
@@ -362,6 +381,7 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                           }),
                         ),
                       );
+
                       return stream.pipe(Stream.ensuring(completeObservation));
                     }),
                   ).pipe(
@@ -369,10 +389,10 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                       options?.onDefect !== undefined &&
                       cause.reasons.some(
                         (reason) =>
-                          reason._tag === "Die" ||
-                          (reason._tag === "Fail" &&
+                          Predicate.isTagged(reason, "Die") ||
+                          (Predicate.isTagged(reason, "Fail") &&
                             isRpcClientError(reason.error) &&
-                            reason.error.reason._tag === "RpcClientDefect"),
+                            Predicate.isTagged(reason.error.reason, "RpcClientDefect")),
                       )
                         ? options.onDefect(cause)
                         : Effect.void,
@@ -383,14 +403,18 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                           Stream.drain,
                           Stream.concat(subscribeToSession()),
                         );
+
                       const hasOnlyExpectedFailures =
                         cause.reasons.length > 0 &&
-                        cause.reasons.every((reason) => reason._tag === "Fail");
+                        cause.reasons.every((reason) => Predicate.isTagged(reason, "Fail"));
+
                       const isTransportFailure =
                         hasOnlyExpectedFailures &&
                         cause.reasons.every(
-                          (reason) => reason._tag === "Fail" && isRpcClientError(reason.error),
+                          (reason) =>
+                            Predicate.isTagged(reason, "Fail") && isRpcClientError(reason.error),
                         );
+
                       // The RPC client dies with a SchemaError when one stream chunk fails to
                       // decode, ending only that request while the socket stays open. A caller
                       // with `onDefect` owns its defect recovery.
@@ -398,14 +422,18 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                         options?.onDefect === undefined &&
                         cause.reasons.length > 0 &&
                         cause.reasons.every(
-                          (reason) => reason._tag === "Die" && Schema.isSchemaError(reason.defect),
+                          (reason) =>
+                            Predicate.isTagged(reason, "Die") &&
+                            Schema.isSchemaError(reason.defect),
                         );
+
                       // Both end one stream while the session can stay healthy, so nothing else
                       // would replace it. A dead session is replaced by the supervisor, which
                       // interrupts this retry through switchMap. A finite search must settle
                       // rather than restart, so it keeps waiting for the next session.
                       const resubscribesOnSameSession =
                         tag !== ORCHESTRATION_V2_WS_METHODS.searchThreadStream;
+
                       if (isTransportFailure && !resubscribesOnSameSession) {
                         return Stream.fromEffect(
                           Effect.logWarning(
@@ -418,6 +446,7 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                           ),
                         ).pipe(Stream.drain);
                       }
+
                       if (
                         resubscribesOnSameSession &&
                         (isTransportFailure || isChunkDecodeDefect)
@@ -441,31 +470,37 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                           ),
                         );
                       }
+
                       if (hasOnlyExpectedFailures && options?.onExpectedFailure !== undefined) {
                         const handled = Stream.fromEffect(options.onExpectedFailure(cause)).pipe(
                           Stream.drain,
                         );
+
                         if (
                           options.retryExpectedFailureAfter === undefined ||
                           isAuthorizationFailure(cause)
                         ) {
                           return handled;
                         }
+
                         return handled.pipe(
                           Stream.concat(
                             retryAfter(options.retryExpectedFailureAfter, expectedFailureRetries++),
                           ),
                         );
                       }
+
                       // A reported defect parks until the next session or resubscribe. Failing would
                       // end the whole subscription, so a mounted screen never syncs again.
                       if (options?.onDefect !== undefined && Cause.hasDies(cause)) {
                         return Stream.empty;
                       }
+
                       return Stream.failCause(cause);
                     }),
                   ),
                 );
+
               return subscribeToSession();
             },
           }),
@@ -568,7 +603,7 @@ export const subscribeVcsBranch = (
                   ...input,
                   includeRemote: false,
                 }).pipe(
-                  Stream.filter((event) => event._tag !== "remoteUpdated"),
+                  Stream.filter((event) => !Predicate.isTagged(event, "remoteUpdated")),
                   Stream.map(({ local }) => ({ refName: local.refName, isRepo: local.isRepo })),
                 ),
           ),
@@ -581,6 +616,7 @@ export const refreshVcsBranch = Effect.fn("EnvironmentRpc.refreshVcsBranch")(fun
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const session = yield* currentSession();
+
   const config = yield* session.initialConfig.pipe(
     Effect.mapError(
       (error) =>
@@ -590,6 +626,7 @@ export const refreshVcsBranch = Effect.fn("EnvironmentRpc.refreshVcsBranch")(fun
         }),
     ),
   );
+
   if (config.environment.capabilities.vcsBranchStatus === true) {
     return yield* requestInSession(session, WS_METHODS.vcsRefreshBranch, input);
   }

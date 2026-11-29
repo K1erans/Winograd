@@ -11,6 +11,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     branchNaming: { onChange: (_patch: ServerSettingsPatch) => {} },
     updateSettings: vi.fn(),
     alert: vi.fn(),
+    // SAFETY: an empty seed widened to the targets tests assign later.
     targets: [] as ReturnType<typeof environment>[],
     readOnly: new Set<string>(),
     projectSelected: false,
@@ -36,21 +37,29 @@ vi.mock("react-native", () => ({
     </button>
   ),
 }));
+
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => AsyncResult.success({}),
   useAtomSet: () => () => {},
 }));
+
 vi.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: {},
   saveMobilePreferences: {},
 }));
+
 vi.mock("./components/AutoSettleDaysField", () => ({ AutoSettleDaysField: () => null }));
+
 vi.mock("./components/IssueTrackerSection", () => ({ IssueTrackerSection: () => null }));
+
 vi.mock("./components/SourceControlProvidersSection", () => ({
   SourceControlProvidersSection: () => null,
 }));
+
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
+
 vi.mock("../../state/session", () => ({
   readEnvironmentScope: () => true,
   useEnvironmentsWithScope: () =>
@@ -60,17 +69,24 @@ vi.mock("../../state/session", () => ({
         .filter((environmentId) => !mocks.readOnly.has(environmentId)),
     ),
 }));
+
 vi.mock("../../state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
+
 vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
+
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => mocks.updateSettings,
 }));
+
 vi.mock("../threads/thread-settings-options", () => ({
   RUNTIME_MODE_CHOICES: [],
   withManagedRuntimeModeLimits: (choices: readonly unknown[]) => choices,
 }));
+
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
+
 vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+
 vi.mock("../../components/ui/Button", () => ({
   Button: ({
     label,
@@ -86,7 +102,9 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
+
 vi.mock("./components/SettingsScreen", () => ({ SettingsScreen: Children }));
+
 vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
   useSettingsEnvironmentMenu: () => ({
     title: "Filter",
@@ -94,9 +112,13 @@ vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
     items: [],
   }),
 }));
+
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
+
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
+
 vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
+
 vi.mock("./components/SettingsSwitchRow", () => ({
   SettingsSwitchRow: ({
     label,
@@ -119,13 +141,17 @@ vi.mock("./components/SettingsSwitchRow", () => ({
     </button>
   ),
 }));
+
 vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
+
 vi.mock("./components/BranchNamingSettings", () => ({
   BranchNamingSettings: (props: { onChange: (patch: ServerSettingsPatch) => void }) => {
     mocks.branchNaming.onChange = props.onChange;
+
     return null;
   },
 }));
+
 vi.mock("./settings-environment-filter", () => ({
   useSettingsEnvironmentFilter: () => ({
     selectedTargets: mocks.targets,
@@ -169,6 +195,7 @@ let root: Root;
 let container: HTMLDivElement;
 
 beforeEach(() => {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   container = document.createElement("div");
   root = createRoot(container);
@@ -210,6 +237,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     const pending = Promise.withResolvers<AsyncResult.Success<void>>();
     mocks.updateSettings.mockReturnValueOnce(pending.promise);
     act(() => root.render(<SettingsThreadsRouteScreen />));
+
     const toggle = (label: string) =>
       [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
         (button) => button.textContent === label,
@@ -234,6 +262,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     const autoSettle = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
       (button) => button.textContent === "Auto-settle merged threads",
     )!;
+
     expect(autoSettle.disabled).toBe(true);
   });
 });

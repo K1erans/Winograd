@@ -65,7 +65,9 @@ const CatalogUser = Schema.Struct({
   userFirstName: Schema.optionalKey(Schema.String),
   userLastName: Schema.optionalKey(Schema.String),
 });
+
 const ModelParameterValue = Schema.Struct({ id: Schema.String, value: Schema.String });
+
 const CatalogModel = Schema.Struct({
   id: Schema.String,
   displayName: Schema.String,
@@ -94,11 +96,14 @@ const CatalogModel = Schema.Struct({
     ).pipe(Schema.mutable),
   ),
 });
+
 const CatalogModels = Schema.Struct({ items: Schema.Array(CatalogModel).pipe(Schema.mutable) });
+
 const ApiError = Schema.Struct({
   code: Schema.optionalKey(Schema.String),
   message: Schema.optionalKey(Schema.String),
 });
+
 const ApiErrorEnvelope = Schema.Struct({ error: ApiError });
 const decodeApiError = Schema.decodeUnknownOption(ApiError);
 const decodeApiErrorEnvelope = Schema.decodeUnknownOption(ApiErrorEnvelope);
@@ -107,10 +112,12 @@ const isCatalogError = Schema.is(CursorSdkCatalogError);
 // Catalog discovery uses public HTTP routes so signed-in startup does not initialize the agent runtime.
 const makeLiveProbes = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
+
   const baseUrl = (yield* Config.String("CURSOR_BACKEND_URL").pipe(
     Config.withDefault("https://api.cursor.com"),
     Effect.orDie,
   )).replace(/\/$/, "");
+
   const request = Effect.fn("CursorSdkCatalog.request")(function* (apiKey: string, path: string) {
     const response = yield* client
       .execute(
@@ -121,20 +128,36 @@ const makeLiveProbes = Effect.gen(function* () {
           (cause) => new CursorSdkCatalogError({ authenticationFailure: false, cause }),
         ),
       );
+
     if (response.status < 200 || response.status >= 300) {
       const body = yield* response.json.pipe(Effect.orElseSucceed(() => undefined));
       const nested = decodeApiErrorEnvelope(body);
       const parsed = Option.isSome(nested) ? Option.some(nested.value.error) : decodeApiError(body);
       const error = Option.getOrUndefined(parsed);
-      return yield* new CursorSdkCatalogError({
-        authenticationFailure: response.status === 401,
-        status: response.status,
-        ...(error?.code === undefined ? {} : { code: error.code }),
-        cause: new Error(error?.message ?? `Cursor ${path} returned HTTP ${response.status}.`),
-      });
+
+      return yield* new CursorSdkCatalogError(
+        error?.code === undefined
+          ? {
+              authenticationFailure: response.status === 401,
+              status: response.status,
+              cause: new Error(
+                error?.message ?? `Cursor ${path} returned HTTP ${response.status}.`,
+              ),
+            }
+          : {
+              authenticationFailure: response.status === 401,
+              status: response.status,
+              code: error.code,
+              cause: new Error(
+                error?.message ?? `Cursor ${path} returned HTTP ${response.status}.`,
+              ),
+            },
+      );
     }
+
     return response;
   });
+
   return {
     readUser: (apiKey) =>
       request(apiKey, "/v1/me").pipe(
@@ -166,6 +189,7 @@ export const makeCursorSdkCatalog = Effect.fn("CursorSdkCatalog.make")(function*
     timeToLive: (exit) =>
       Exit.isSuccess(exit) && exit.value.length > 0 ? Duration.minutes(30) : Duration.zero,
   });
+
   return CursorSdkCatalog.of({
     read: Effect.fn("CursorSdkCatalog.read")(function (apiKey) {
       return Effect.all(

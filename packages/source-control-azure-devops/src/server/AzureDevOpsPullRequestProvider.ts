@@ -37,6 +37,7 @@ import type {
   AzureDevOpsRepositoryLocation,
 } from "./azureDevOpsPullRequestJson.ts";
 import { definition } from "../shared/definition.ts";
+import { Predicate } from "effect";
 
 /** A file the blob batch missed pays for two Python startups. */
 const DIFF_FILE_CONCURRENCY = 4;
@@ -58,27 +59,36 @@ export const BLOB_BATCH_FILES = 100;
 /** Least recently used goes first. */
 function remember<V>(cache: Map<string, V>, capacity: number, key: string, value: V): V {
   cache.delete(key);
+
   if (cache.size >= capacity) {
     const oldest = cache.keys().next().value;
+
     if (oldest !== undefined) cache.delete(oldest);
   }
+
   cache.set(key, value);
+
   return value;
 }
 
 function recall<V>(cache: Map<string, V>, key: string): V | undefined {
   const held = cache.get(key);
+
   if (held !== undefined) remember(cache, Number.POSITIVE_INFINITY, key, held);
+
   return held;
 }
 
 /** The blobs a file's two sides need, as the change list names them. */
 function blobIdsOf(change: AzureDevOpsChangeEntry): ReadonlyArray<string> {
   const ids: string[] = [];
+
   if (change.changeKind !== "new" && change.originalObjectId !== null) {
     ids.push(change.originalObjectId);
   }
+
   if (change.changeKind !== "deleted" && change.objectId !== null) ids.push(change.objectId);
+
   return ids;
 }
 
@@ -123,10 +133,17 @@ const AZURE_DEVOPS_VIEWER_PERMISSIONS: PullRequestViewerPermissions = {
 function azureDevOpsProviderFailure(
   error: AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError,
 ): PullRequestProviderFailure {
-  if (error._tag === "AzureDevOpsCliUnavailableError") return { reason: "missing-tool" };
-  if (error._tag === "AzureDevOpsCliAuthenticationError") return { reason: "unauthenticated" };
-  if (error._tag === "AzureDevOpsCliRateLimitError") return { reason: "rate-limited" };
-  if (error._tag === "AzureDevOpsPullRequestNotFoundError") return { reason: "not-found" };
+  if (Predicate.isTagged(error, "AzureDevOpsCliUnavailableError"))
+    return { reason: "missing-tool" };
+
+  if (Predicate.isTagged(error, "AzureDevOpsCliAuthenticationError"))
+    return { reason: "unauthenticated" };
+
+  if (Predicate.isTagged(error, "AzureDevOpsCliRateLimitError")) return { reason: "rate-limited" };
+
+  if (Predicate.isTagged(error, "AzureDevOpsPullRequestNotFoundError"))
+    return { reason: "not-found" };
+
   return { reason: "failed" };
 }
 
@@ -173,8 +190,10 @@ function toSummary(pullRequest: AzureDevOpsPullRequest): ProviderChangeRequestSu
 export const make = Effect.gen(function* () {
   const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
   const diffSpawns = yield* Semaphore.make(MAX_DIFF_SPAWNS);
+
   const readItemContent = (input: Parameters<typeof cli.readItemContent>[0]) =>
     diffSpawns.withPermits(1)(cli.readItemContent(input));
+
   const readBlobs = (input: Parameters<typeof cli.readBlobs>[0]) =>
     diffSpawns.withPermits(1)(cli.readBlobs(input));
 
@@ -218,16 +237,20 @@ export const make = Effect.gen(function* () {
   const readPullRequest = (input: { readonly cwd: string; readonly number: number }) =>
     Effect.suspend(() => {
       const key = `${input.cwd} ${input.number}`;
+
       const pending = Deferred.makeUnsafe<
         AzureDevOpsRepositoryLocation | null,
         AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError
       >();
+
       pendingLocations.set(key, pending);
+
       return cli.getPullRequest({ cwd: input.cwd, number: input.number }).pipe(
         Effect.map((pullRequest) => {
           if (pullRequest.location !== null) {
             remember(locations, LOCATION_CACHE_CAPACITY, key, pullRequest.location);
           }
+
           return pullRequest;
         }),
         Effect.onExit((exit) =>
@@ -246,11 +269,15 @@ export const make = Effect.gen(function* () {
     Effect.suspend(() => {
       const key = `${input.cwd} ${input.number}`;
       const held = recall(locations, key);
+
       if (held !== undefined) return Effect.succeed(held);
+
       const ownRead = readPullRequest(input).pipe(
         Effect.map((pullRequest) => pullRequest.location),
       );
+
       const pending = pendingLocations.get(key);
+
       // A read that failed or was interrupted under another request is retried here.
       return pending === undefined
         ? ownRead
@@ -271,21 +298,26 @@ export const make = Effect.gen(function* () {
     readonly iterationId?: number;
   }) {
     const location = yield* locationOf(input);
+
     if (location === null) return null;
     const key = `${input.cwd} ${input.number}`;
     const held = recall(knownIterations, key);
+
     if (
       input.iterationId !== undefined &&
       held?.some((iteration) => iteration.id === input.iterationId)
     ) {
       return { location, iterations: held };
     }
+
     const iterations = yield* cli.listIterations({
       cwd: input.cwd,
       location,
       number: input.number,
     });
+
     remember(knownIterations, LOCATION_CACHE_CAPACITY, key, iterations);
+
     return { location, iterations };
   });
 
@@ -297,6 +329,7 @@ export const make = Effect.gen(function* () {
   }) => {
     const key = `${input.cwd} ${input.number} ${input.iterationId}`;
     const held = recall(iterationChanges, key);
+
     return held !== undefined
       ? Effect.succeed(held)
       : cli
@@ -351,11 +384,12 @@ export const make = Effect.gen(function* () {
     readonly iterations: ReadonlyArray<AzureDevOpsIteration>;
   }) => {
     const latest = input.iterations.at(-1);
+
     return latest === undefined
-      ? Effect.succeed({
+      ? Effect.succeed<AzureDevOpsPullRequestCli.AzureDevOpsIterationChanges>({
           changes: [],
           truncated: false,
-        } as AzureDevOpsPullRequestCli.AzureDevOpsIterationChanges)
+        })
       : changesOf({
           cwd: input.cwd,
           location: input.location,
@@ -418,6 +452,7 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const pullRequest = yield* readPullRequest(input);
         const checks = yield* readChecks(input, pullRequest);
+
         return { state: pullRequest.state, checks };
       },
       Effect.mapError(fail("getChangeRequestChecks")),
@@ -426,15 +461,16 @@ export const make = Effect.gen(function* () {
     getChangeRequestSummary: Effect.fn("AzureDevOpsPullRequestProvider.getChangeRequestSummary")(
       function* (input) {
         const pullRequest = yield* readPullRequest(input);
+
         // Undefined keeps the last known state; null would claim no checks exist.
         const checksState = yield* readChecks(input, pullRequest).pipe(
           Effect.map((checks) => rollupCheckStatuses(checks.map((check) => check.status))),
           Effect.orElseSucceed(() => undefined),
         );
-        return {
-          ...toSummary(pullRequest),
-          ...(checksState === undefined ? {} : { checksState }),
-        };
+
+        return checksState === undefined
+          ? { ...toSummary(pullRequest) }
+          : { ...toSummary(pullRequest), checksState };
       },
       Effect.mapError(fail("getChangeRequestSummary")),
     ),
@@ -443,14 +479,17 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const pullRequest = yield* readPullRequest(input);
         const location = pullRequest.location;
+
         const iterations =
           location === null
             ? []
             : yield* cli
                 .listIterations({ cwd: input.cwd, location, number: input.number })
                 .pipe(Effect.orElseSucceed(() => []));
+
         // The trial merge's lastMergeSourceCommit can lag behind a new source push.
         const headSha = iterations.at(-1)?.headCommit;
+
         const changedFiles =
           location === null
             ? 0
@@ -463,18 +502,20 @@ export const make = Effect.gen(function* () {
                 Effect.map((listed) => listed.changes.length),
                 Effect.orElseSucceed(() => 0),
               );
+
         const checks = yield* readChecks(input, pullRequest).pipe(Effect.orElseSucceed(() => []));
+
         const labels =
           location === null
             ? pullRequest.labels
             : yield* cli
                 .listLabels({ cwd: input.cwd, location, number: input.number })
                 .pipe(Effect.orElseSucceed(() => pullRequest.labels));
-        const detail: ProviderChangeRequestDetail = {
+
+        let detail: ProviderChangeRequestDetail = {
           ...toChangeRequest(pullRequest),
           labels,
           body: pullRequest.body,
-          ...(headSha === undefined ? {} : { headSha }),
           changedFiles,
           mergedAt: pullRequest.state === "merged" ? pullRequest.closedAt : null,
           closedAt: pullRequest.state === "closed" ? pullRequest.closedAt : null,
@@ -483,10 +524,16 @@ export const make = Effect.gen(function* () {
           mergeCapabilities: { merge: true, squash: true, rebase: false },
           viewerPermissions: AZURE_DEVOPS_VIEWER_PERMISSIONS,
           autoMergeEnabled: pullRequest.autoMergeEnabled,
-          ...(pullRequest.autoMergeMethod === undefined
-            ? {}
-            : { autoMergeMethod: pullRequest.autoMergeMethod }),
         };
+
+        if (headSha !== undefined) {
+          detail = { ...detail, headSha };
+        }
+
+        if (pullRequest.autoMergeMethod !== undefined) {
+          detail = { ...detail, autoMergeMethod: pullRequest.autoMergeMethod };
+        }
+
         return detail;
       },
       Effect.mapError(fail("getChangeRequest")),
@@ -527,23 +574,29 @@ export const make = Effect.gen(function* () {
     getDiff: Effect.fn("AzureDevOpsPullRequestProvider.getDiff")(
       function* (input) {
         const cursor = parseAzureDevOpsDiffCursor(input.cursor);
-        const scope = yield* diffScope({
-          cwd: input.cwd,
-          number: input.number,
-          ...(cursor === null ? {} : { iterationId: cursor.iterationId }),
-        });
+
+        const scope = yield* diffScope(
+          cursor === null
+            ? { cwd: input.cwd, number: input.number }
+            : { cwd: input.cwd, number: input.number, iterationId: cursor.iterationId },
+        );
+
         if (scope === null) return EMPTY_DIFF_SLICE;
+
         const iteration =
           cursor === null
             ? scope.iterations.at(-1)
             : scope.iterations.find((candidate) => candidate.id === cursor.iterationId);
+
         if (iteration === undefined) return EMPTY_DIFF_SLICE;
+
         const listed = yield* changesOf({
           cwd: input.cwd,
           location: scope.location,
           number: input.number,
           iterationId: iteration.id,
         });
+
         const changes = listed.changes;
 
         const sections: string[] = [];
@@ -552,11 +605,14 @@ export const make = Effect.gen(function* () {
         let edits = 0;
         let index = cursor?.fileIndex ?? 0;
         let full = false;
+
         // Prefetched files beyond the slice must be read again.
         const batchWidth = () => {
           if (sections.length === 0) return DIFF_FILE_CONCURRENCY;
+
           const admits = (left: number, spent: number) =>
             Math.ceil(left / Math.max(1, spent / sections.length));
+
           return Math.max(
             1,
             Math.min(
@@ -567,13 +623,17 @@ export const make = Effect.gen(function* () {
             ),
           );
         };
+
         let blobs: ReadonlyMap<string, AzureDevOpsItemContent> = new Map();
         let blobsUntil = index;
+
         const fromBlobs = (change: AzureDevOpsChangeEntry): AzureDevOpsFileTexts | null => {
           const side = (id: string | null) =>
             id === null ? undefined : blobs.get(id.toLowerCase());
+
           const oldItem = change.changeKind === "new" ? EMPTY_ITEM : side(change.originalObjectId);
           const newItem = change.changeKind === "deleted" ? EMPTY_ITEM : side(change.objectId);
+
           return oldItem === undefined || newItem === undefined
             ? null
             : {
@@ -582,6 +642,7 @@ export const make = Effect.gen(function* () {
                 binary: oldItem.isBinary || newItem.isBinary,
               };
         };
+
         while (!full && index < changes.length) {
           if (index >= blobsUntil) {
             blobsUntil = index + BLOB_BATCH_FILES;
@@ -598,12 +659,15 @@ export const make = Effect.gen(function* () {
               }),
             );
           }
+
           const batch = changes.slice(index, Math.min(index + batchWidth(), blobsUntil));
+
           const read = yield* Effect.forEach(
             batch,
             (change) =>
               Effect.suspend(() => {
                 const held = fromBlobs(change);
+
                 return held === null
                   ? readTexts({ cwd: input.cwd, location: scope.location, iteration, change })
                   : Effect.succeed(held);
@@ -618,18 +682,22 @@ export const make = Effect.gen(function* () {
               ),
             { concurrency: DIFF_FILE_CONCURRENCY },
           );
+
           for (const { change, texts } of read) {
             // Synchronous diffs need yields to let other server work run.
             yield* Effect.yieldNow;
+
             const file =
               texts === null
                 ? azureDevOpsUnreadableFilePatch(change)
                 : azureDevOpsFilePatch({ change, texts });
+
             sections.push(file.section);
             bytes += byteLength(file.section);
             edits += file.edits;
             truncated = truncated || file.truncated;
             index += 1;
+
             // Add a file before checking budgets so oversized files cannot stall the cursor.
             if (
               bytes >= MAX_DIFF_SLICE_BYTES ||
@@ -651,6 +719,7 @@ export const make = Effect.gen(function* () {
               ? null
               : formatAzureDevOpsDiffCursor({ iterationId: iteration.id, fileIndex: index }),
         };
+
         return slice;
       },
       Effect.mapError(fail("getDiff")),
@@ -660,7 +729,9 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const scope = yield* diffScope(input);
         const iteration = scope?.iterations.at(-1);
+
         if (scope === null || iteration === undefined) return { oldContents: "", newContents: "" };
+
         return yield* readTexts({
           cwd: input.cwd,
           location: scope.location,
@@ -683,24 +754,31 @@ export const make = Effect.gen(function* () {
     getFileRevisions: Effect.fn("AzureDevOpsPullRequestProvider.getFileRevisions")(
       function* (input) {
         const revisions = new Map<string, string>();
+
         if (input.paths.length === 0) return { revisions };
         const scope = yield* diffScope(input);
+
         if (scope === null) return { revisions };
+
         const listed = yield* listLatestChanges({
           ...scope,
           cwd: input.cwd,
           number: input.number,
         });
+
         const marked = new Set(input.paths);
+
         for (const change of listed.changes) {
           if (!marked.has(change.path) || change.objectId === null) continue;
           revisions.set(change.path, change.objectId);
         }
+
         if (!listed.truncated) {
           for (const path of input.paths) {
             if (!revisions.has(path)) revisions.set(path, "");
           }
         }
+
         return { revisions };
       },
       Effect.mapError(fail("getFileRevisions")),
@@ -708,23 +786,28 @@ export const make = Effect.gen(function* () {
 
     runAction: (input) =>
       cli
-        .runPullRequestAction({
-          cwd: input.cwd,
-          number: input.number,
-          action: input.action,
-          ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
-        })
+        .runPullRequestAction(
+          input.mergeMethod === undefined
+            ? { cwd: input.cwd, number: input.number, action: input.action }
+            : {
+                cwd: input.cwd,
+                number: input.number,
+                action: input.action,
+                mergeMethod: input.mergeMethod,
+              },
+        )
         .pipe(
           Effect.mapError(fail("runAction")),
           Effect.map(
             (pullRequest) =>
-              pullRequest && {
-                ...toSummary(pullRequest),
-                autoMergeEnabled: pullRequest.autoMergeEnabled,
-                ...(pullRequest.autoMergeMethod === undefined
-                  ? {}
-                  : { autoMergeMethod: pullRequest.autoMergeMethod }),
-              },
+              pullRequest &&
+              (pullRequest.autoMergeMethod === undefined
+                ? { ...toSummary(pullRequest), autoMergeEnabled: pullRequest.autoMergeEnabled }
+                : {
+                    ...toSummary(pullRequest),
+                    autoMergeEnabled: pullRequest.autoMergeEnabled,
+                    autoMergeMethod: pullRequest.autoMergeMethod,
+                  }),
           ),
         ),
 

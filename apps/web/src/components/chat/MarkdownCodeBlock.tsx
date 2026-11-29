@@ -27,6 +27,7 @@ import {
 } from "./MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { PierreEntryIcon } from "./PierreEntryIcon";
+import { Predicate } from "effect";
 
 const MAX_HIGHLIGHT_CACHE_ENTRIES = 500;
 const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 50 * 1024 * 1024;
@@ -36,6 +37,7 @@ const highlightedCodeCache = new LRUCache<string>(
   MAX_HIGHLIGHT_CACHE_MEMORY_BYTES,
 );
 
+// SAFETY: React forwards data-* attributes to the DOM; HTMLAttributes just does not declare them.
 const THREAD_FIND_IGNORE_PROPS = {
   "data-thread-find-ignore": "",
 } as React.HTMLAttributes<HTMLDivElement>;
@@ -101,6 +103,7 @@ function MarkdownCodeBlockTitleContent({
   theme: "light" | "dark";
 }) {
   const gt = useGT();
+
   if (fenceTitle) {
     return (
       <>
@@ -111,9 +114,11 @@ function MarkdownCodeBlockTitleContent({
   }
 
   const fileName = syntheticFileNameForLanguageId(language);
+
   if (!hasSpecificPierreIconForFileName(fileName)) {
     return <span className="truncate">{language}</span>;
   }
+
   return (
     <SharedTooltipTrigger
       label={language}
@@ -153,24 +158,25 @@ export function MarkdownCodeBlock({
   children: ReactNode;
 }) {
   const gt = useGT();
+
   const { copyToClipboard, isCopied: copied } = useCopyToClipboard({
     timeout: 1200,
     onError: (cause) =>
       reportMarkdownActionFailure(
-        {
-          operation: "copy-code-block",
-          language,
-          ...(fenceTitle ? { fenceTitle } : {}),
-        },
+        fenceTitle
+          ? { operation: "copy-code-block", language, fenceTitle }
+          : { operation: "copy-code-block", language },
         cause,
       ),
   });
+
   const defaultWrapped = useClientSettings((settings) => settings.wordWrap);
   const [wrapOverride, setWrapOverride] = useState<boolean | null>(null);
   const wrapped = wrapOverride ?? defaultWrapped;
   const wrapLabel = wrapped ? gt("Disable line wrap") : gt("Wrap lines");
   const copyLabel = copied ? gt("Copied") : gt("Copy code");
   const command = code.trim();
+
   const canRun =
     onRunShellCommand !== undefined &&
     !isStreaming &&
@@ -283,9 +289,11 @@ export function SuspenseShikiCodeBlock({
   isStreaming,
 }: SuspenseShikiCodeBlockProps) {
   const [hasStreamed, setHasStreamed] = useState(isStreaming);
+
   if (isStreaming && !hasStreamed) setHasStreamed(true);
   const language = extractFenceLanguage(className);
   const cacheKey = createHighlightCacheKey(code, language, themeName);
+
   // Once lines are mounted individually, keep that renderer when streaming
   // finishes so switching to cached HTML cannot clear an existing selection.
   const cachedHighlightedHtml =
@@ -330,15 +338,19 @@ function UncachedShikiCodeBlock({
   preserveLines,
 }: UncachedShikiCodeBlockProps) {
   const highlighter = use(getSyntaxHighlighterPromise(language));
+
   const incrementalHighlight = preserveLines
     ? createIncrementalHighlightedDocument(highlighter, language, themeName)
     : null;
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the incremental Shiki highlighter when it is replaced or the block unmounts
   useEffect(() => () => incrementalHighlight?.dispose(), [incrementalHighlight]);
+
   const highlighted = (() => {
     const result = (() => {
       try {
         if (incrementalHighlight) return incrementalHighlight(code);
+
         return preserveLines
           ? highlightCodeToHast(highlighter, code, language, themeName)
           : highlighter.codeToHtml(code, { lang: language, theme: themeName });
@@ -347,24 +359,27 @@ function UncachedShikiCodeBlock({
           `Code highlighting failed for language "${language}", falling back to plain text.`,
           error instanceof Error ? error.message : error,
         );
+
         return preserveLines
           ? highlightCodeToHast(highlighter, code, "text", themeName)
           : highlighter.codeToHtml(code, { lang: "text", theme: themeName });
       }
     })();
+
     // A finished block is cached for the next mount; a streaming one is still changing.
     if (!isStreaming) {
-      const highlightedHtml = typeof result === "string" ? result : toHtml(result);
+      const highlightedHtml = Predicate.isString(result) ? result : toHtml(result);
       highlightedCodeCache.set(
         cacheKey,
         highlightedHtml,
         estimateHighlightedSize(highlightedHtml, cacheKey),
       );
     }
+
     return result;
   })();
 
-  return typeof highlighted === "string" ? (
+  return Predicate.isString(highlighted) ? (
     <div className="chat-markdown-shiki" dangerouslySetInnerHTML={{ __html: highlighted }} />
   ) : (
     <div className="chat-markdown-shiki">

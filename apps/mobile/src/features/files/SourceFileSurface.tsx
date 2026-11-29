@@ -70,6 +70,7 @@ const HighlightedSourceLine = function HighlightedSourceLine(props: {
 }) {
   const gt = useGT();
   const selectable = props.onLongPress === undefined;
+
   const row = (
     <View
       className={cn("flex-row", props.highlighted && "bg-primary/10")}
@@ -99,6 +100,7 @@ const HighlightedSourceLine = function HighlightedSourceLine(props: {
         {props.tokens && props.tokens.length > 0
           ? (() => {
               let offset = 0;
+
               return props.tokens.map((token) => {
                 const start = offset;
                 offset += token.content.length;
@@ -107,6 +109,7 @@ const HighlightedSourceLine = function HighlightedSourceLine(props: {
                   token.fontStyle !== null && (token.fontStyle & 2) === 2
                     ? ("700" as const)
                     : ("400" as const);
+
                 const fontStyle =
                   token.fontStyle !== null && (token.fontStyle & 1) === 1
                     ? ("italic" as const)
@@ -134,7 +137,9 @@ const HighlightedSourceLine = function HighlightedSourceLine(props: {
       </NativeText>
     </View>
   );
+
   const onLongPress = props.onLongPress;
+
   return onLongPress ? (
     <Pressable
       onLongPress={onLongPress}
@@ -154,17 +159,21 @@ function useSourceFileModel(props: SourceFileSurfaceProps) {
   const { themeAppearance: theme } = useAppearancePreferences();
   const document = prepareSourceFileDocument(props.contents);
   const { contents: normalizedContents, lines, rowsJson } = document;
+
   const targetIndex =
     props.initialLine !== null && props.initialLine !== undefined && props.initialLine > 0
       ? Math.min(Math.floor(props.initialLine) - 1, Math.max(0, lines.length - 1))
       : null;
+
   const highlightAtom = sourceHighlightAtom({
     path: props.path,
     contents: normalizedContents,
     theme,
   });
+
   const highlightResult = useAtomValue(highlightAtom);
   const tokens = AsyncResult.isSuccess(highlightResult) ? highlightResult.value : null;
+
   const status: SourceHighlightStatus = AsyncResult.isFailure(highlightResult)
     ? "error"
     : AsyncResult.isSuccess(highlightResult)
@@ -178,6 +187,7 @@ function SourceHighlightStatusView(props: { readonly status: SourceHighlightStat
   if (props.status === "highlighting") {
     return <LoadingStrip />;
   }
+
   if (props.status === "error") {
     return (
       <View className="border-b border-border bg-card px-4 py-2">
@@ -187,20 +197,24 @@ function SourceHighlightStatusView(props: { readonly status: SourceHighlightStat
       </View>
     );
   }
+
   return null;
 }
 
 function useSourceFileRefresh(onRefresh: SourceFileSurfaceProps["onRefresh"]) {
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+
   const handlePullToRefresh = async () => {
     if (!onRefresh) {
       return;
     }
+
     setIsPullRefreshing(true);
     // RefreshControl only needs the spinner cleared; the caller surfaces its own errors.
     await settlePromise(async () => onRefresh());
     setIsPullRefreshing(false);
   };
+
   return { isPullRefreshing, handlePullToRefresh };
 }
 
@@ -220,11 +234,14 @@ function NativeSourceFileSurface(
   const { rowsJson, status, targetIndex, tokens } = useSourceFileModel(props);
   const { isPullRefreshing, handlePullToRefresh } = useSourceFileRefresh(onRefresh);
   const tokensJson = JSON.stringify(buildNativeSourceTokens(tokens));
+
   const selectedRowIdsJson = JSON.stringify(
     targetIndex === null ? [] : [nativeSourceRowId(targetIndex)],
   );
+
   const themeJson = JSON.stringify(createNativeReviewDiffTheme(themeAppearance, themeId, appTheme));
   const styleJson = JSON.stringify(nativeSourceStyle);
+
   const contentWidth = codeWordBreak
     ? Math.max(240, viewportWidth - codeSurface.gutterWidth - 24)
     : NATIVE_SOURCE_CONTENT_WIDTH;
@@ -273,6 +290,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
   const selectableTokens = props.selectable ? boundedSelectableSourceTokens(tokens) : null;
   const listRef = useRef<LegendListRef>(null);
   const { isPullRefreshing, handlePullToRefresh } = useSourceFileRefresh(props.onRefresh);
+
   const refreshControl = props.onRefresh ? (
     <RefreshControl refreshing={isPullRefreshing} onRefresh={() => void handlePullToRefresh()} />
   ) : undefined;
@@ -288,6 +306,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
     if (targetIndex === null || !usesLineList) {
       return;
     }
+
     const frame = requestAnimationFrame(() => {
       void listRef.current?.scrollToIndex({
         index: targetIndex,
@@ -295,11 +314,13 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
         viewPosition: 0.3,
       });
     });
+
     return () => cancelAnimationFrame(frame);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Opening another file at the same line index, or leaving selection mode, scrolls the remounted list to it.
   }, [props.path, targetIndex, usesLineList]);
 
   const { onLongPressLine } = props;
+
   const renderLine = ({ item, index }: { item: string; index: number }) => (
     <HighlightedSourceLine
       codeSurface={codeSurface}
@@ -330,6 +351,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
               index,
             ) => /* oxlint-disable react/no-array-index-key -- Source lines and highlight tokens are stateless positions within the loaded file. */ {
                 const lineTokens = selectableTokens[index] ?? null;
+
                 const body =
                   lineTokens && lineTokens.length > 0
                     ? lineTokens.map((token, tokenIndex) => (
@@ -351,6 +373,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
                         </SourceText>
                       ))
                     : line;
+
                 return (
                   <SourceText key={index}>
                     {body}
@@ -457,11 +480,13 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
 export function SourceFileSurface(props: SourceFileSurfaceProps) {
   const NativeView = resolveNativeReviewDiffView();
   const { codeWordBreak } = useAppearanceCodeSurface();
+
   const surface =
     NativeView && !codeWordBreak && !props.selectable ? (
       <NativeSourceFileSurface {...props} NativeView={NativeView} />
     ) : (
       <JavaScriptSourceFileSurface {...props} />
     );
+
   return surface;
 }

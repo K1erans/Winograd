@@ -6,10 +6,12 @@ import { closingTerminalIds, holdTerminalIdWhileClosing } from "./closingTermina
 function deferred() {
   let resolve!: () => void;
   let reject!: (error: Error) => void;
+
   const promise = new Promise<void>((onResolve, onReject) => {
     resolve = onResolve;
     reject = onReject;
   });
+
   return { promise, resolve, reject };
 }
 

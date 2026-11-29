@@ -17,6 +17,7 @@ export function reviewPositionInPatch(
   let inHunks = false;
   let oldLine = 0;
   let newLine = 0;
+
   for (const text of patch.split("\n")) {
     if (text.startsWith("diff --git ")) {
       oldPath = null;
@@ -29,6 +30,7 @@ export function reviewPositionInPatch(
     } else if (text.startsWith("@@")) {
       // Every file's hunks count, so another file's `+++ ` source line is never a header.
       const header = HUNK_HEADER.exec(text);
+
       if (header === null) continue;
       inHunks = true;
       oldLine = Number(header[1]);
@@ -44,10 +46,12 @@ export function reviewPositionInPatch(
         if ((side === "new" ? newLine : oldLine) === line) {
           return { kind: "context", oldLine, newLine, side: side === "new" ? "right" : "left" };
         }
+
         oldLine += 1;
         newLine += 1;
       }
     }
   }
+
   return null;
 }

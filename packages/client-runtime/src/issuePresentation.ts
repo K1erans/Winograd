@@ -5,6 +5,7 @@ import type { MFunctionType } from "gt-i18n/types";
 /** "completed" → "Completed"; a reason the tracker spells with a dash reads as words. */
 function issueCloseReasonLabel(reason: string): string {
   const words = reason.replace(/[-_]+/g, " ").trim();
+
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
@@ -65,8 +66,10 @@ export function issueWriteAccess(
     : !detail.writable
       ? resolve(msg("This issue is outside every project's own scope, so it is read-only here."))
       : null;
+
   const may = (capability: boolean, permission: boolean) =>
     blocked === null && capability && permission;
+
   return {
     blocked,
     comment: may(detail.capabilities.comment, detail.viewerPermissions.comment),

@@ -8,6 +8,7 @@ describe("runAbRounds", () => {
   effectIt.effect("keeps the runs that finished when a later run fails", () =>
     Effect.gen(function* () {
       const files: Record<0 | 1, ReadonlyArray<string>> = { 0: [], 1: [] };
+
       const failure = yield* Effect.flip(
         runAbRounds({
           rounds: 3,
@@ -16,6 +17,7 @@ describe("runAbRounds", () => {
           save: (side, runs) => Effect.sync(() => (files[side] = [...runs])),
         }),
       );
+
       expect(failure).toBe("b crashed");
       expect(files).toEqual({ 0: ["a1"], 1: [] });
     }),

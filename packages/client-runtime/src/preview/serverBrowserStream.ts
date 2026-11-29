@@ -143,12 +143,15 @@ export async function uploadPreviewStreamFiles(
   files: ReadonlyArray<Blob & { readonly name?: string }>,
 ): Promise<void> {
   const body = new FormData();
+
   for (const file of files) body.append("file", file, file.name ?? "file");
+
   const response = await fetch(chooser.uploadUrl, {
     method: "POST",
     body,
     credentials: chooser.credentials ? "include" : "omit",
   });
+
   if (!response.ok) throw new Error((await response.text()) || "The upload was refused.");
 }
 
@@ -246,6 +249,7 @@ export interface PreviewStreamClient {
 }
 
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
+
 export function createPreviewStreamClient(
   target: PreviewStreamTarget,
   events: PreviewStreamEvents,
@@ -256,6 +260,7 @@ export function createPreviewStreamClient(
     maxWidth: String(Math.max(1, Math.round(target.maxWidth))),
     maxHeight: String(Math.max(1, Math.round(target.maxHeight))),
   });
+
   if (target.interactive === false) query.set("interactive", "false");
   const url = withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
   let stopped = false;
@@ -272,6 +277,7 @@ export function createPreviewStreamClient(
     fileChooser = null;
     events.onFileChooser?.(null);
   };
+
   // A menu's answer only reaches the server session that offered it.
   const withdrawSelectMenu = () => {
     if (selectMenu === null) return;
@@ -292,20 +298,27 @@ export function createPreviewStreamClient(
     });
     ws.addEventListener("message", (event) => {
       if (socket !== ws) return;
+
       if (event.data instanceof ArrayBuffer) {
         failures = 0;
         ws.send(ACK_MESSAGE);
         events.onFrame(event.data);
+
         return;
       }
+
       if (typeof event.data !== "string") return;
       let message: unknown;
+
       try {
         message = JSON.parse(event.data);
       } catch {
         return;
       }
+
       if (typeof message !== "object" || message === null) return;
+
+      // SAFETY: `message` is a parsed JSON object; each field is type-checked below before use.
       const {
         type,
         x,
@@ -329,6 +342,7 @@ export function createPreviewStreamClient(
         options,
         selectedIndex,
       } = message as Record<string, unknown>;
+
       if (
         type === "fileChooser" &&
         typeof id === "string" &&
@@ -409,6 +423,7 @@ export function createPreviewStreamClient(
           generation,
           dialog,
         };
+
         control = nextControl;
         events.onControl?.(nextControl);
       }
@@ -419,24 +434,33 @@ export function createPreviewStreamClient(
       control = null;
       withdrawFileChooser();
       withdrawSelectMenu();
+
       if (opened) events.onConnectedChange(false);
+
       if (stopped) return;
+
       if (event.code === 4404) {
         stopped = true;
         events.onGone?.();
+
         return;
       }
+
       if (event.code === PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE) {
         stopped = true;
         events.onHostSetup?.(decodeHostSetup(event.reason));
+
         return;
       }
+
       // Rejected upgrades surface as 1006 before open for both cookies and tickets.
       if (event.code === 1008 || event.code === 4401 || (!opened && event.code === 1006)) {
         stopped = true;
         events.onUnauthorized();
+
         return;
       }
+
       retryTimer = setTimeout(connect, Math.min(500 * 2 ** failures++, 10_000));
     });
     ws.addEventListener("error", () => ws.close());
@@ -447,13 +471,17 @@ export function createPreviewStreamClient(
   return {
     send: (input) => {
       if (socket?.readyState !== WebSocket.OPEN) return false;
+
       if (!control?.canOperate) return false;
+
       if (input.type !== "takeControl" && control.controller !== "you") return false;
       socket.send(JSON.stringify(input));
+
       return true;
     },
     stop: () => {
       stopped = true;
+
       if (retryTimer !== null) clearTimeout(retryTimer);
       const ws = socket;
       socket = null;
@@ -479,18 +507,22 @@ export function createPreviewFramePainter(
   let stopped = false;
   let decoding = false;
   let waiting: ArrayBuffer | null = null;
+
   const draw = (jpeg: ArrayBuffer) => {
     decoding = true;
     void createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }))
       .then((bitmap) => {
         if (stopped || !context) {
           bitmap.close();
+
           return;
         }
+
         if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
           canvas.width = bitmap.width;
           canvas.height = bitmap.height;
         }
+
         context.drawImage(bitmap, 0, 0);
         bitmap.close();
         onPainted?.();
@@ -500,12 +532,15 @@ export function createPreviewFramePainter(
         decoding = false;
         const next = waiting;
         waiting = null;
+
         if (next && !stopped) draw(next);
       });
   };
+
   return {
     paint: (jpeg) => {
       if (stopped) return;
+
       if (decoding) waiting = jpeg;
       else draw(jpeg);
     },
@@ -518,7 +553,9 @@ export function createPreviewFramePainter(
 
 const decodeHostSetup = (reason: string): PreviewStreamHostSetup => {
   try {
+    // SAFETY: only read through the field checks below, which reject anything else.
     const value = JSON.parse(reason) as Partial<PreviewStreamHostSetup>;
+
     if (
       (value.need === "sandbox" || value.need === "libraries") &&
       typeof value.command === "string"
@@ -526,6 +563,7 @@ const decodeHostSetup = (reason: string): PreviewStreamHostSetup => {
       return { need: value.need, command: value.command };
     }
   } catch {}
+
   return { need: "sandbox", command: "sudo npx t3 browser setup" };
 };
 

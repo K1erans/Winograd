@@ -25,6 +25,7 @@ export const removeEmptyDirectory = (path: string) =>
   }).pipe(
     Effect.as(true),
     Effect.catchIf(
+      // SAFETY: the cause is what fs.promises.rmdir rejected with, a Node errno error.
       (error) => (error.cause as NodeJS.ErrnoException | undefined)?.code === "ENOTEMPTY",
       () => Effect.succeed(false),
     ),

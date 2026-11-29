@@ -15,6 +15,7 @@ import * as VcsProcess from "./VcsProcess.ts";
  * or modified file. The index lives in the common Git directory, never in the worktree.
  */
 const DIRECTORY = "t3-checkpoint-indexes";
+
 // Archived threads stop capturing; their indexes age out instead of waiting for a delete.
 const IDLE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_INDEXES = 32;
@@ -28,6 +29,7 @@ const Meta = Schema.Struct({
   tree: Schema.String,
   fingerprint: Schema.String,
 });
+
 const MetaJson = Schema.fromJsonString(Meta);
 const decodeMeta = Schema.decodeEffect(MetaJson);
 const encodeMeta = Schema.encodeEffect(MetaJson);
@@ -76,11 +78,14 @@ export const removeForScopes = Effect.fn("GitVcsDriver.checkpoints.removeCapture
  */
 export const lastConfigValue = (stdout: string, key: string) => {
   let value: string | null | undefined;
+
   for (const record of stdout.split("\0")) {
     const newline = record.indexOf("\n");
+
     if ((newline === -1 ? record : record.slice(0, newline)) === key)
       value = newline === -1 ? null : record.slice(newline + 1);
   }
+
   return value;
 };
 
@@ -90,8 +95,10 @@ export const lastConfigValue = (stdout: string, key: string) => {
  */
 export const gitBool = (value: string | null) => {
   if (value === null) return true;
+
   if (/^(?:true|yes|on)$/i.test(value)) return true;
   const integer = /^\s*[+-]?(?:0x([\da-f]+)|([1-9]\d*|0[0-7]*))[kmg]?$/i.exec(value);
+
   return integer !== null && /[1-9a-f]/i.test(integer[1] ?? integer[2]!);
 };
 
@@ -115,12 +122,15 @@ export const make = (
     readonly cwd: string;
   }) => {
     const scope = scopeOf(input.checkpointRef);
+
     const directory = path.join(
       storeRoot(path, input.gitCommonDir),
       `${scopeDirectoryPrefix(scope)}${hex(input.cwd)}`,
     );
+
     return { scope, cwd: input.cwd, directory };
   };
+
   type Location = ReturnType<typeof locate>;
 
   /**
@@ -137,6 +147,7 @@ export const make = (
       readonly hostEnv: NodeJS.ProcessEnv;
     }) {
       const { HOME: home, XDG_CONFIG_HOME: xdgConfigHome } = input.hostEnv;
+
       // Git expands ~, ~user and %(prefix) itself, so only a configured value costs a command.
       const globalAttributes =
         lastConfigValue(input.config, "core.attributesfile") === undefined
@@ -151,9 +162,11 @@ export const make = (
               args: ["config", "--type=path", "--get", "core.attributesFile"],
               allowNonZeroExit: true,
             })).stdout.replace(/\n$/, "");
+
       // Files inside the folder are staged, so a change to a tracked or untracked .gitattributes
       // there shows in the tree; an ignored one above it, the root included, does not.
       const parents = [""];
+
       for (
         let end = input.prefix.indexOf("/");
         end !== -1;
@@ -161,6 +174,7 @@ export const make = (
       ) {
         if (end + 1 < input.prefix.length) parents.push(input.prefix.slice(0, end + 1));
       }
+
       const signatures = yield* Effect.forEach(
         [
           path.join(input.gitCommonDir, "info", "attributes"),
@@ -170,6 +184,7 @@ export const make = (
         ],
         (file) => (file === "" ? Effect.succeed("-") : statSignature(fileSystem, file)),
       );
+
       return `${input.config}\0${signatures.join("\0")}`;
     },
   );
@@ -202,6 +217,7 @@ export const make = (
         path.join(input.location.directory, `index.${meta.tree}`),
         input.indexFile,
       );
+
       if (
         meta.scope !== input.location.scope ||
         meta.cwd !== input.location.cwd ||
@@ -209,12 +225,15 @@ export const make = (
       ) {
         return undefined;
       }
+
       const excluded = input.excludePaths.map(
         (entry) => `${input.prefix}${entry.replace(/^\.\//, "").replace(/\/+$/, "")}`,
       );
+
       if (excluded.some((entry) => entry === input.prefix || /(?:^|\/)\.\.(?:\/|$)/.test(entry))) {
         return undefined;
       }
+
       const staged = (entryPath: string) =>
         entryPath.startsWith(input.prefix) &&
         !excluded.some((entry) => entryPath === entry || entryPath.startsWith(`${entry}/`));
@@ -235,17 +254,22 @@ export const make = (
         maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
         outputMode: "error",
       });
+
       // Records are ":<old mode> <new mode> <old oid> <new oid> <status> NUL <path> NUL".
       const fields = diff.stdout.split("\0");
       const updates: string[] = [];
       const candidates: Array<{ path: string; oid: string }> = [];
       const kept = new Set<string>();
+
       for (let field = 0; field + 1 < fields.length; field += 2) {
         const [oldMode = "", newMode = "", oldOid = "", newOid = ""] =
           fields[field]!.slice(1).split(" ");
+
         const entryPath = fields[field + 1]!;
+
         // U+FFFD marks a name that is not UTF-8 and so cannot be fed back to Git from here.
         if (entryPath.includes("�")) return undefined;
+
         if (
           !staged(entryPath) ||
           oldMode === "000000" ||
@@ -270,6 +294,7 @@ export const make = (
         // and stages a directory that became a repository as one gitlink.
         // ./ avoids leading : pathspec magic; check-ignore rejects --literal-pathspecs.
         const stdin = candidates.map((entry) => `./${entry.path}\0`).join("");
+
         const ignored = yield* execute({
           operation,
           cwd: input.topLevel,
@@ -279,11 +304,15 @@ export const make = (
           maxOutputBytes: Buffer.byteLength(stdin),
           outputMode: "error",
         });
+
         if (ignored.exitCode > 1) return undefined;
+
         const ignoredPaths = new Set(
           ignored.stdout.split("\0").map((entryPath) => entryPath.replace(/^\.\//, "")),
         );
+
         const directories = new Set<string>();
+
         for (const entry of candidates) {
           for (
             let end = entry.path.lastIndexOf("/");
@@ -293,6 +322,7 @@ export const make = (
             directories.add(entry.path.slice(0, end));
           }
         }
+
         const repositories = new Set<string>();
         yield* Effect.forEach(
           directories,
@@ -304,6 +334,7 @@ export const make = (
             ),
           { concurrency: 64, discard: true },
         );
+
         const insideRepository = (entryPath: string) => {
           for (
             let end = entryPath.lastIndexOf("/");
@@ -312,8 +343,10 @@ export const make = (
           ) {
             if (repositories.has(entryPath.slice(0, end))) return true;
           }
+
           return false;
         };
+
         for (const entry of candidates) {
           if (ignoredPaths.has(entry.path) || insideRepository(entry.path)) {
             updates.push(`0 ${entry.oid}\t${entry.path}`);
@@ -333,7 +366,9 @@ export const make = (
           maxOutputBytes: kept.size * 128,
           outputMode: "error",
         });
+
         const present = new Set(objects.stdout.split("\n"));
+
         for (const oid of kept) if (!present.has(`${oid} blob`)) return undefined;
       }
 
@@ -341,6 +376,7 @@ export const make = (
         // Restore the timestamp Git's racy check reads; update-index advances it.
         const { mtime } = yield* fileSystem.stat(input.indexFile);
         const indexTime = Option.isSome(mtime) ? Math.floor(mtime.value.getTime() / 1000) : 0;
+
         if (indexTime <= 0) return undefined;
         yield* execute({
           operation,
@@ -351,6 +387,7 @@ export const make = (
         });
         yield* fileSystem.utimes(input.indexFile, indexTime, indexTime);
       }
+
       return meta.tree;
     },
     Effect.orElseSucceed(() => undefined),
@@ -417,6 +454,7 @@ export const make = (
       );
 
       const now = yield* Clock.currentTimeMillis;
+
       const others = yield* Effect.forEach(
         (yield* fileSystem.readDirectory(root)).filter(
           (entry) => path.join(root, entry) !== directory,
@@ -430,9 +468,11 @@ export const make = (
             Effect.orElseSucceed(() => ({ entry, at: 0 })),
           ),
       );
+
       const stale = others
         .toSorted((left, right) => right.at - left.at)
         .filter((other, index) => index >= MAX_INDEXES - 1 || now - other.at > IDLE_MS);
+
       yield* Effect.forEach(
         stale,
         ({ entry }) =>

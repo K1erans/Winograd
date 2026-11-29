@@ -3,11 +3,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import packageJson from "../package.json" with { type: "json" };
 import type * as ServerConfig from "./config.ts";
+import { Predicate } from "effect";
 
 export const PersistedServerRuntimeState = Schema.Struct({
   version: Schema.Literal(1),
@@ -33,6 +35,7 @@ export const PersistedServerRuntimeState = Schema.Struct({
     ),
   ),
 });
+
 export type PersistedServerRuntimeState = typeof PersistedServerRuntimeState.Type;
 
 export class ServerRuntimeStateError extends Schema.TaggedError<ServerRuntimeStateError>()(
@@ -58,6 +61,7 @@ const runtimeOriginForConfig = (
 ): PersistedServerRuntimeState["origin"] => {
   const hostname =
     config.host && !isWildcardHost(config.host) ? formatHostForUrl(config.host) : "127.0.0.1";
+
   return `http://${hostname}:${port}`;
 };
 
@@ -70,19 +74,28 @@ export const makePersistedServerRuntimeState = (input: {
   readonly serviceManaged?: boolean;
   readonly managedPolicy?: PersistedServerRuntimeState["managedPolicy"];
 }): Effect.Effect<PersistedServerRuntimeState> =>
-  Effect.map(DateTime.now, (now) => ({
-    version: 1,
-    pid: process.pid,
-    ...(input.config.host ? { host: input.config.host } : {}),
-    ...(input.config.privateNetworkOnly ? { privateNetworkOnly: true } : {}),
-    port: input.port,
-    origin: runtimeOriginForConfig(input.config, input.port),
-    ...(input.config.devUrl ? { devUrl: input.config.devUrl.toString() } : {}),
-    startedAt: DateTime.formatIso(now),
-    ...(input.serviceManaged ? { serviceManaged: true } : {}),
-    serverVersion: packageJson.version,
-    ...(input.managedPolicy === undefined ? {} : { managedPolicy: input.managedPolicy }),
-  }));
+  Effect.map(DateTime.now, (now) => {
+    const state: Types.Mutable<PersistedServerRuntimeState> = {
+      version: 1,
+      pid: process.pid,
+      port: input.port,
+      origin: runtimeOriginForConfig(input.config, input.port),
+      startedAt: DateTime.formatIso(now),
+      serverVersion: packageJson.version,
+    };
+
+    if (input.config.host) state.host = input.config.host;
+
+    if (input.config.privateNetworkOnly) state.privateNetworkOnly = true;
+
+    if (input.config.devUrl) state.devUrl = input.config.devUrl.toString();
+
+    if (input.serviceManaged) state.serviceManaged = true;
+
+    if (input.managedPolicy !== undefined) state.managedPolicy = input.managedPolicy;
+
+    return state;
+  });
 
 export const persistServerRuntimeState = (input: {
   readonly path: string;
@@ -131,8 +144,10 @@ export const clearPersistedServerRuntimeState = Effect.fn(
 /** Signal 0 only probes existence; EPERM still means alive. */
 export const isProcessAlive = (pid: number): boolean => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
+
   try {
     process.kill(pid, 0);
+
     return true;
   } catch (error) {
     return error instanceof Error && "code" in error && error.code === "EPERM";
@@ -144,10 +159,11 @@ export const readPersistedServerRuntimeState = Effect.fn(
 )(
   function* (path: string) {
     const fs = yield* FileSystem.FileSystem;
+
     const raw = yield* fs.readFileString(path).pipe(
       Effect.matchEffect({
         onFailure: (cause) =>
-          cause.reason._tag === "NotFound"
+          Predicate.isTagged(cause.reason, "NotFound")
             ? Effect.succeed(Option.none<string>())
             : Effect.fail(
                 new ServerRuntimeStateError({
@@ -159,11 +175,13 @@ export const readPersistedServerRuntimeState = Effect.fn(
         onSuccess: (contents) => Effect.succeedSome(contents),
       }),
     );
+
     if (Option.isNone(raw)) {
       return Option.none<PersistedServerRuntimeState>();
     }
 
     const trimmed = raw.value.trim();
+
     if (trimmed.length === 0) {
       return Option.none<PersistedServerRuntimeState>();
     }

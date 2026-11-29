@@ -17,6 +17,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -61,19 +62,20 @@ export class PeerThreadRelay extends Context.Service<
 const decodeStreamItem = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadStreamItem)),
 );
+
 const decodeHistoryPage = Schema.decodeUnknownEffect(
   Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
 );
+
 const decodeItem = Schema.decodeUnknownEffect(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
 const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.String }));
 
 const unreachable = (label: string, cause?: unknown) =>
-  new PeerLinkThreadReadError({
-    reason: "unreachable",
-    label,
-    message: `${label} did not answer.`,
-    ...(cause === undefined ? {} : { cause }),
-  });
+  new PeerLinkThreadReadError(
+    cause === undefined
+      ? { reason: "unreachable", label, message: `${label} did not answer.` }
+      : { reason: "unreachable", label, message: `${label} did not answer.`, cause },
+  );
 
 /** A link that cannot be used, as the client that asked hears it. */
 const fromLinkError = (error: PeerLinkError, label: string) =>
@@ -98,6 +100,7 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
       message: `That thread is no longer on ${label}.`,
     });
   }
+
   // An address that stopped serving the route, as after a downgrade there.
   if (status === 404) {
     return new PeerLinkThreadReadError({
@@ -106,6 +109,7 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
       message: `${label} runs a Winograd version that does not share its threads over a link. Update it to read its threads from here.`,
     });
   }
+
   if (status === 401 || status === 403) {
     return new PeerLinkThreadReadError({
       reason: "rejected",
@@ -116,6 +120,7 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
           : `${label} refused the read. Its link may have been revoked there; link it again.`,
     });
   }
+
   return unreachable(label, `HTTP ${status}`);
 };
 
@@ -148,6 +153,7 @@ const make = Effect.gen(function* () {
         message: PeerLinks.LINKED_ENVIRONMENTS_OFF,
       });
     }
+
     const link = yield* links.get(input.environmentId).pipe(
       Effect.mapError(
         (error) =>
@@ -159,6 +165,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+
     if (Option.isNone(link)) {
       return yield* new PeerLinkThreadReadError({
         reason: "unknown_link",
@@ -166,15 +173,20 @@ const make = Effect.gen(function* () {
         message: "This environment is no longer linked to the one this thread is on.",
       });
     }
+
     const { label } = link.value;
+
     const resolved = yield* links
       .resolve(input.environmentId)
       .pipe(Effect.mapError((error) => fromLinkError(error, label)));
+
     if (resolved.capabilities.linkThreadStream !== true) {
       return yield* fromStatus(404, undefined, label);
     }
+
     const timeout = PeerLinks.probeTimeout(resolved.url);
     const query = new URLSearchParams({ thread: input.threadId, ...params });
+
     const response = yield* HttpClient.withScope(httpClient)
       .execute(
         HttpClientRequest.get(`${resolved.url}${route}?${query}`).pipe(
@@ -189,6 +201,7 @@ const make = Effect.gen(function* () {
           links.recordOutcome(input.environmentId, { error: error.message }),
         ),
       );
+
     if (response.status !== 200) {
       // A refusal whose body never arrives is still the refusal its status names.
       const refusal = yield* response.json.pipe(
@@ -196,26 +209,32 @@ const make = Effect.gen(function* () {
         Effect.map(decodeRefusal),
         Effect.orElseSucceed(() => Option.none()),
       );
+
       const failure = fromStatus(response.status, Option.getOrUndefined(refusal)?.error, label);
       // A refusal is still an answer: the link reached the peer, except where it was turned away.
       yield* links.recordOutcome(input.environmentId, {
         error: failure.reason === "thread_not_found" ? null : failure.message,
       });
+
       return yield* failure;
     }
+
     yield* links.recordOutcome(input.environmentId, { error: null });
+
     // A peer renews a link each time it is used, and says when it now ends.
     const renewed = Option.flatMap(
       Option.fromNullishOr(response.headers[McpInvocationContext.LINK_EXPIRES_AT_HEADER]),
       DateTime.make,
     );
+
     if (Option.isSome(renewed)) yield* links.recordExpiry(input.environmentId, renewed.value);
+
     return { label, response, timeout };
   });
 
   const readJson = <A>(
     opened: ReturnType<typeof open>,
-    decode: (body: unknown) => Effect.Effect<A, Schema.SchemaError>,
+    decode: (body: Schema.Json) => Effect.Effect<A, Schema.SchemaError>,
   ) =>
     opened.pipe(
       Effect.flatMap(({ label, response, timeout }) =>
@@ -244,12 +263,15 @@ const make = Effect.gen(function* () {
             // That includes an event type from a newer peer, which cannot be encoded again.
             Stream.filterMap((event) => {
               const item = decodeStreamItem(event.data);
+
               return Option.isSome(item) && item.value.kind !== "unknown-event"
                 ? Result.succeed(item.value)
                 : Result.failVoid;
             }),
             Stream.mapError((error) =>
-              error._tag === "PeerLinkThreadReadError" ? error : unreachable(label, error),
+              Predicate.isTagged(error, "PeerLinkThreadReadError")
+                ? error
+                : unreachable(label, error),
             ),
             // The peer closed the stream: the client hears it and asks again.
             Stream.concat(Stream.fail(unreachable(label))),

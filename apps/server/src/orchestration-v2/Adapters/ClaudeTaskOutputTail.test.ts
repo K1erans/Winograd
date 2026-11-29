@@ -17,6 +17,7 @@ const makeTaskFile = Effect.gen(function* () {
   const path = yield* Path.Path;
   const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-task-output-" });
   const tasks = path.join(root, "-private-tmp-project", SESSION_ID, "tasks");
+
   return { root, tasks, file: path.join(tasks, `${TASK_ID}.output`) };
 });
 
@@ -110,6 +111,7 @@ describe("tailClaudeTaskOutput", () => {
       const chunks: Array<string> = [];
       const stop = yield* Deferred.make<void>();
       const first = yield* Deferred.make<void>();
+
       const fiber = yield* tailClaudeTaskOutput({
         root,
         sessionId: SESSION_ID,
@@ -120,6 +122,7 @@ describe("tailClaudeTaskOutput", () => {
             Effect.andThen(Deferred.succeed(first, undefined)),
           ),
       }).pipe(Effect.forkScoped);
+
       yield* Deferred.await(first);
       yield* fileSystem.writeFileString(file, "one\ntwo\n");
       yield* Deferred.succeed(stop, undefined);
@@ -136,11 +139,13 @@ describe("claudeTaskOutputRoot", () => {
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const user = `claude-${process.getuid?.()}`;
+
         const root = (
           environment: Record<string, string>,
           platform: NodeJS.Platform,
           cwd: string | null = null,
         ) => claudeTaskOutputRoot(environment, path, cwd, platform);
+
         assert.equal(root({ TMPDIR: "/var/folders/x/T/" }, "linux"), `/var/folders/x/T/${user}`);
         assert.equal(root({ TMP: "/tmp/user/1000" }, "linux"), `/tmp/user/1000/${user}`);
         assert.equal(root({}, "linux"), `/tmp/${user}`);

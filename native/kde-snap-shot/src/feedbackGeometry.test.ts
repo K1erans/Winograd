@@ -4,19 +4,23 @@ import * as NodeVM from "node:vm";
 import { expect, it } from "vite-plus/test";
 
 const source = await NodeFSP.readFile(new URL("./feedbackGeometry.js", import.meta.url), "utf8");
+
 const target = {
   pid: 123,
   caption: "Draft",
   minimized: false,
   clientGeometry: { x: -1920, y: 30, width: 1280, height: 900 },
 };
+
 const frame = { x: 0.25, y: 0.5, width: 0.2, height: 0.1 };
+
 function destination(windows = [target], relative = frame) {
   return NodeVM.runInNewContext(`${source}\ndestination(windows, 123, "Draft", relative)`, {
     windows,
     relative,
   });
 }
+
 it("maps normalized composer coordinates to the exact owning window's client area", () => {
   expect(destination([{ ...target, pid: 999 }, target]).frame).toEqual({
     x: -1600,
@@ -25,6 +29,7 @@ it("maps normalized composer coordinates to the exact owning window's client are
     height: 90,
   });
 });
+
 it("rejects lookalikes, ambiguous or hidden windows", () => {
   for (const windows of [
     [],

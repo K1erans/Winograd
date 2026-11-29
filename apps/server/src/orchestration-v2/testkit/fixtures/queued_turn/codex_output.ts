@@ -43,6 +43,7 @@ export function assertQueuedTurnOutput(
   const run2Events = result.domainEvents
     .filter((event) => event.type === "run.created" || event.type === "run.updated")
     .filter((event) => event.runId === projection.runs[1]?.id);
+
   assert.equal(run2Events[0]?.type, "run.created");
   assert.equal(run2Events[0]?.payload.status, "queued");
   assert.isTrue(run2Events.some((event) => event.payload.status === "running"));

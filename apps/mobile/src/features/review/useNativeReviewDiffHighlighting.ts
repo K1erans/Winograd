@@ -8,7 +8,10 @@ import {
   highlightNativeReviewDiffVisibleRows,
   type NativeReviewDiffHighlightChunk,
 } from "../diffs/nativeReviewDiffHighlighter";
-import type { NativeReviewDiffRow } from "../diffs/nativeReviewDiffSurface";
+import type {
+  NativeReviewDiffDebugPayload,
+  NativeReviewDiffRow,
+} from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffFile } from "../diffs/nativeReviewDiffTypes";
 import { diffHighlightTraceId, traceDiffHighlight } from "../diffs/nativeReviewDiffTrace";
 
@@ -16,6 +19,7 @@ import {
   createReviewDiffHighlightScheduler,
   type NativeReviewVisibleRange,
 } from "./reviewDiffHighlightScheduler";
+import { Predicate } from "effect";
 
 function createEmptyTokenPatch(resetKey: string): string {
   return JSON.stringify({ resetKey, tokensByRowId: {} });
@@ -32,16 +36,21 @@ export function useNativeReviewDiffHighlighting(input: {
   const { collapsedFileIds, enabled, files, resetKey, rows, scheme } = input;
   const highlightedRowIdsRef = useRef<Set<string>>(new Set());
   const viewportScope = `${enabled}:${resetKey}:${rows.length}`;
+
   const [viewport, setViewport] = useState<{
     scope: string;
     range: NativeReviewVisibleRange | null;
   }>(() => ({ scope: viewportScope, range: null }));
+
   const visibleChunkIndexRef = useRef(0);
+
   // Keep undelivered chunks, rather than repeatedly serializing every highlighted row.
   const pendingPatchesRef = useRef<
     Array<{ resetKey: string; chunkIndex: number; json: string; rowIds: string[] }>
   >([]);
+
   const [tokensPatchJson, setTokensPatchJson] = useState(() => createEmptyTokenPatch(resetKey));
+
   const [scheduler] = useState(() =>
     createReviewDiffHighlightScheduler((range) =>
       setViewport((current) => ({ ...current, range })),
@@ -63,9 +72,11 @@ export function useNativeReviewDiffHighlighting(input: {
     // oxlint-disable-next-line react/set-state-in-effect -- Resetting the native highlighter clears the viewport and token-patch snapshots together.
     setViewport({ scope: viewportScope, range: null });
     setTokensPatchJson(createEmptyTokenPatch(resetKey));
+
     // A token reset need not produce another native range event. Reuse only an
     // observed viewport, with the same coalescing that lets a new jump replace it.
     if (previousRange) scheduler.update(previousRange);
+
     return () => scheduler.cancel();
   }, [enabled, resetKey, rows.length, scheduler, viewportScope]);
 
@@ -92,10 +103,13 @@ export function useNativeReviewDiffHighlighting(input: {
       if (abortController.signal.aborted || result.rowCount === 0) return;
       const retryableRowIds = new Set(result.retryableRowIds);
       const rowIds = Object.keys(result.tokensByRowId);
+
       for (const rowId of rowIds) {
         if (!retryableRowIds.has(rowId)) highlightedRowIdsRef.current.add(rowId);
       }
+
       const chunkIndex = visibleChunkIndexRef.current++;
+
       const json = JSON.stringify({
         resetKey,
         chunkIndex,
@@ -106,6 +120,7 @@ export function useNativeReviewDiffHighlighting(input: {
         durationMs: result.durationMs,
         tokensByRowId: result.tokensByRowId,
       });
+
       pendingPatchesRef.current.push({ resetKey, chunkIndex, json, rowIds });
       traceDiffHighlight("patch-queued", {
         generation,
@@ -114,14 +129,17 @@ export function useNativeReviewDiffHighlighting(input: {
         rows: rowIds.length,
         pending: pendingPatchesRef.current.length,
       });
+
       if (pendingPatchesRef.current.length === 1) setTokensPatchJson(json);
     };
 
     void (async () => {
       // Deliver viewport tokens before offscreen source fetches can delay them.
       let retryableViewportRowIds: ReadonlyArray<string> = [];
+
       for (const overscanRows of [0, undefined]) {
         const deliveredRowIds = new Set<string>();
+
         const settled = await settlePromise(() =>
           highlightNativeReviewDiffVisibleRows({
             files,
@@ -139,14 +157,18 @@ export function useNativeReviewDiffHighlighting(input: {
             onChunk: (chunk) => {
               // Provisional rows still need the final result's tokens.
               const retryable = new Set(chunk.retryableRowIds);
+
               for (const rowId of Object.keys(chunk.tokensByRowId)) {
                 if (!retryable.has(rowId)) deliveredRowIds.add(rowId);
               }
+
               enqueueChunk(chunk);
             },
           }),
         );
+
         if (abortController.signal.aborted) return;
+
         if (AsyncResult.isFailure(settled)) {
           console.warn("[review-sheet] native visible highlight failed", {
             error: squashAtomCommandFailure(settled),
@@ -156,8 +178,10 @@ export function useNativeReviewDiffHighlighting(input: {
             firstRowIndex: requestRange.firstRowIndex,
             lastRowIndex: requestRange.lastRowIndex,
           });
+
           return;
         }
+
         const result = settled.value;
         traceDiffHighlight("viewport-result", {
           generation,
@@ -166,12 +190,14 @@ export function useNativeReviewDiffHighlighting(input: {
           rows: result.rowCount,
           retryable: result.retryableRowIds.length,
         });
+
         if (result.rowCount === 0) continue;
         retryableViewportRowIds = result.retryableRowIds;
 
         const remaining = Object.fromEntries(
           Object.entries(result.tokensByRowId).filter(([rowId]) => !deliveredRowIds.has(rowId)),
         );
+
         enqueueChunk({
           ...result,
           tokensByRowId: remaining,
@@ -186,32 +212,35 @@ export function useNativeReviewDiffHighlighting(input: {
     };
   }, [collapsedFileIds, enabled, files, resetKey, rows, scheme, viewport, viewportScope]);
 
-  const acknowledgeTokenPatch = (payload: Readonly<Record<string, unknown>>) => {
+  const acknowledgeTokenPatch = (payload: NativeReviewDiffDebugPayload) => {
     const pending = pendingPatchesRef.current;
     const head = pending[0];
     traceDiffHighlight("patch-ack", {
       reset: diffHighlightTraceId(payload.resetKey),
-      chunk: typeof payload.chunkIndex === "number" ? payload.chunkIndex : -1,
+      chunk: Predicate.isNumber(payload.chunkIndex) ? payload.chunkIndex : -1,
       matches:
         !!head && payload.resetKey === head.resetKey && payload.chunkIndex === head.chunkIndex,
       pending: pending.length,
     });
+
     if (!head || payload.resetKey !== head.resetKey || payload.chunkIndex !== head.chunkIndex)
       return;
     pending.shift();
     setTokensPatchJson(pending[0]?.json ?? createEmptyTokenPatch(head.resetKey));
   };
 
-  const rejectTokenPatch = (payload: Readonly<Record<string, unknown>>) => {
+  const rejectTokenPatch = (payload: NativeReviewDiffDebugPayload) => {
     const head = pendingPatchesRef.current[0];
     traceDiffHighlight("patch-rejected", {
       reset: diffHighlightTraceId(payload.resetKey),
-      chunk: typeof payload.chunkIndex === "number" ? payload.chunkIndex : -1,
+      chunk: Predicate.isNumber(payload.chunkIndex) ? payload.chunkIndex : -1,
       matches:
         !!head && payload.resetKey === head.resetKey && payload.chunkIndex === head.chunkIndex,
     });
+
     if (!head || payload.resetKey !== head.resetKey || payload.chunkIndex !== head.chunkIndex)
       return;
+
     for (const rowId of head.rowIds) highlightedRowIdsRef.current.delete(rowId);
     // Retry these rows only on a later viewport request, not in a failure loop.
     acknowledgeTokenPatch(payload);

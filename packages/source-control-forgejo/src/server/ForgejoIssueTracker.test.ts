@@ -1,12 +1,18 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as ForgejoCli from "./ForgejoCli.ts";
 import * as ForgejoIssueTracker from "./ForgejoIssueTracker.ts";
 
-const encode = (value: unknown) => JSON.stringify(value);
+interface MockApiReply {
+  readonly stdout: string;
+  readonly stderr?: string;
+}
+
+const encode = (value: Schema.Json) => JSON.stringify(value);
 
 const ISSUE = {
   number: 42,
@@ -25,8 +31,9 @@ const ISSUE = {
 };
 
 /** Every endpoint the detail read touches, answered by path; stderr carries the `Link` header. */
-function answer(path: string): { readonly stdout: string; readonly stderr?: string } {
+function answer(path: string): MockApiReply {
   const [route] = path.split("?");
+
   switch (route) {
     case "user":
       return { stdout: encode({ login: "julius" }) };
@@ -56,7 +63,9 @@ function answer(path: string): { readonly stdout: string; readonly stderr?: stri
           ]),
         };
       }
+
       if (!path.endsWith("page=1")) return { stdout: "[]" };
+
       return {
         stdout: encode([
           {
@@ -135,17 +144,13 @@ function answer(path: string): { readonly stdout: string; readonly stderr?: stri
   }
 }
 
-function tracker(
-  onApi: (input: ForgejoCli.ForgejoApiInput) => {
-    readonly stdout: string;
-    readonly stderr?: string;
-  },
-) {
+function tracker(onApi: (input: ForgejoCli.ForgejoApiInput) => MockApiReply) {
   return ForgejoIssueTracker.make.pipe(
     Effect.provide(
       Layer.mock(ForgejoCli.ForgejoCli)({
         api: (input) => {
           const { stdout, stderr } = onApi(input);
+
           return Effect.succeed(
             TestSourceControlHost.processOutput(stdout, { stderr: stderr ?? "" }),
           );
@@ -159,16 +164,20 @@ describe("ForgejoIssueTracker", () => {
   it.effect("joins the issue, timeline and conversation into the neutral issue shape", () =>
     Effect.gen(function* () {
       const hosts = new Set<string | undefined>();
+
       const api = yield* tracker((input) => {
         hosts.add(input.host);
+
         return answer(input.path);
       });
+
       const issue = yield* api.getIssue({
         cwd: "/w",
         host: "forgejo.test:3000",
         scope: "acme/web",
         key: "42",
       });
+
       // The custom host and port reach the CLI, which resolves the login for them.
       expect([...hosts]).toEqual(["forgejo.test:3000"]);
       expect(issue).toMatchObject({
@@ -238,10 +247,13 @@ describe("ForgejoIssueTracker", () => {
   it.effect("cuts the unpaged comments into pages and resolves labels past the first page", () =>
     Effect.gen(function* () {
       const calls: Array<readonly [string, string, unknown]> = [];
+
       const api = yield* tracker((input) => {
         calls.push([input.method ?? "GET", input.path, input.body]);
         const [route] = input.path.split("?");
+
         if (route === "user") return { stdout: encode({ login: "julius" }) };
+
         if (route === "repos/acme/web/issues/42/comments") {
           return {
             stdout: encode(
@@ -255,6 +267,7 @@ describe("ForgejoIssueTracker", () => {
             ),
           };
         }
+
         if (route === "repos/acme/web/labels") {
           return input.path.endsWith("page=1")
             ? {
@@ -263,8 +276,10 @@ describe("ForgejoIssueTracker", () => {
               }
             : { stdout: encode([{ id: 9, name: "urgent" }]), stderr: "link: \n" };
         }
+
         return { stdout: "[]" };
       });
+
       const target = { cwd: "/w", host: "forgejo.test:3000", scope: "acme/web", key: "42" };
       const page = yield* api.getComments({ ...target, cursor: "2" });
       expect(page.comments.map((comment) => comment.id)).toEqual(["51"]);
@@ -276,9 +291,11 @@ describe("ForgejoIssueTracker", () => {
       expect(calls.at(-1)).toEqual(["PUT", "repos/acme/web/issues/42/labels", { labels: [3, 9] }]);
       // A name the repository lacks refuses the save before anything is written.
       calls.length = 0;
+
       const error = yield* Effect.flip(
         api.update!({ ...target, title: "Renamed", labels: ["bug", "missing"] }),
       );
+
       expect(error.reason).toBe("failed");
       expect(calls.map(([method]) => method)).toEqual(["GET", "GET"]);
     }),
@@ -287,10 +304,13 @@ describe("ForgejoIssueTracker", () => {
   it.effect("moves an issue to a state by its name and refuses any other name", () =>
     Effect.gen(function* () {
       const writes: unknown[] = [];
+
       const api = yield* tracker((input) => {
         writes.push([input.method, input.path, input.body]);
+
         return { stdout: "{}" };
       });
+
       const target = { cwd: "/w", host: "forgejo.test:3000", scope: "acme/web", key: "42" };
       yield* api.setState!({ ...target, state: "Closed" });
       yield* api.setState!({ ...target, state: "Open" });
@@ -307,12 +327,15 @@ describe("ForgejoIssueTracker", () => {
   it.effect("lists issues by page and leaves pull requests out of the rows", () =>
     Effect.gen(function* () {
       const paths: string[] = [];
+
       const api = yield* tracker((input) => {
         paths.push(input.path);
+
         return {
           stdout: encode([ISSUE, { ...ISSUE, number: 43, pull_request: { merged: false } }]),
         };
       });
+
       const page = yield* api.listIssues({
         cwd: "/w",
         host: "forgejo.test:3000",
@@ -324,6 +347,7 @@ describe("ForgejoIssueTracker", () => {
         limit: 50,
         cursor: "2",
       });
+
       // Forgejo matches any of the labels it is sent, so a row missing one is dropped here.
       const filtered = yield* api.listIssues({
         cwd: "/w",
@@ -336,7 +360,9 @@ describe("ForgejoIssueTracker", () => {
         sort: "created",
         limit: 50,
       });
+
       expect(filtered.items).toEqual([]);
+
       // One `assigned_by` cannot name two people: "assigned to me" is kept by dropping rows here.
       const mine = {
         cwd: "/w",
@@ -348,6 +374,7 @@ describe("ForgejoIssueTracker", () => {
         sort: "created",
         limit: 50,
       } as const;
+
       expect((yield* api.listIssues({ ...mine, viewer: "julius" })).items).toEqual([]);
       expect(
         (yield* api.listIssues({ ...mine, viewer: "Theo" })).items.map((item) => item.key),

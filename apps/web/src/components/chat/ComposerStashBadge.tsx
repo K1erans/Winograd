@@ -13,8 +13,10 @@ export const ComposerStashBadge = memo(function ComposerStashBadge(props: {
   onToggleMenu: () => void;
 }) {
   const gt = useGT();
+
   if (props.count === 0) return null;
   const pulsed = props.pulseKey > 0;
+
   const count = (
     <ComposerBanner.Count
       // Remounting the count per stash restarts its CSS pulse; no timer has to end it.

@@ -11,15 +11,18 @@ const it = test.runIf(process.platform === "linux");
 let directory: string;
 let path: string;
 let setup: CaptureShortcutConfig;
+
 const tools = {
   validateNiri: vi.fn<(path: string) => Promise<void>>(),
   hyprlandBindings:
     vi.fn<() => Promise<{ modmask: number; key: string; dispatcher: string; arg: string }[]>>(),
   reloadHyprland: vi.fn<() => Promise<void>>(),
 };
+
 const appId = "com.t3tools.T3Code";
 const install = { operation: "install", chooseFile: false } as const;
 const target = () => ({ desktop: "niri" as const, path, appId });
+
 beforeEach(async () => {
   directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-capture-config-"));
   path = NodePath.join(directory, "config.kdl");
@@ -29,6 +32,7 @@ beforeEach(async () => {
   tools.reloadHyprland.mockReset().mockResolvedValue(undefined);
   setup = new CaptureShortcutConfig(NodeOS.homedir(), tools);
 });
+
 afterEach(async () => {
   await NodeFSP.rm(directory, { recursive: true, force: true });
 });
@@ -48,12 +52,14 @@ it("reads without writing, then applies only the approved diff with a backup", a
   expect(tools.validateNiri).toHaveBeenCalledOnce();
   await expect(setup.apply(preview.id, "niri")).rejects.toThrow("expired");
 });
+
 it("rechecks Hyprland conflicts before writing", async () => {
   const hypr = {
     ...target(),
     desktop: "hyprland" as const,
     path: NodePath.join(directory, "hyprland.conf"),
   };
+
   await NodeFSP.writeFile(hypr.path, "# unchanged\n");
   const preview = await setup.preview(hypr, install);
   tools.hyprlandBindings.mockResolvedValue([
@@ -62,6 +68,7 @@ it("rechecks Hyprland conflicts before writing", async () => {
   await expect(setup.apply(preview.id, "hyprland")).rejects.toThrow("already used");
   expect(await NodeFSP.readFile(hypr.path, "utf8")).toBe(preview.before);
 });
+
 it("notices an optional include created while the diff is open", async () => {
   await NodeFSP.appendFile(path, 'include optional=true "later.kdl"\n');
   const preview = await setup.preview(target(), install);
@@ -72,6 +79,7 @@ it("notices an optional include created while the diff is open", async () => {
   await expect(setup.apply(preview.id, "niri")).rejects.toThrow("changed since");
   expect(await NodeFSP.readFile(path, "utf8")).toBe(preview.before);
 });
+
 it("does not overwrite edits made after preview", async () => {
   const preview = await setup.preview(target(), install);
   await NodeFSP.appendFile(path, "// edited elsewhere\n");
@@ -79,6 +87,7 @@ it("does not overwrite edits made after preview", async () => {
   expect(await NodeFSP.readFile(path, "utf8")).toBe(preview.before + "// edited elsewhere\n");
   expect(await NodeFSP.readdir(directory)).toEqual(["config.kdl"]);
 });
+
 it("rechecks after validation and cleans the staged file on concurrent edits", async () => {
   const preview = await setup.preview(target(), install);
   tools.validateNiri.mockImplementation(async () => {
@@ -88,6 +97,7 @@ it("rechecks after validation and cleans the staged file on concurrent edits", a
   expect(await NodeFSP.readdir(directory)).toEqual(["config.kdl"]);
   expect(await NodeFSP.readFile(path, "utf8")).toContain("keep this");
 });
+
 it("preserves symlink-managed dotfiles and identifies their actual target", async () => {
   const link = NodePath.join(directory, "linked.kdl");
   await NodeFSP.symlink(path, link);
@@ -98,6 +108,7 @@ it("preserves symlink-managed dotfiles and identifies their actual target", asyn
   expect((await NodeFSP.lstat(link)).isSymbolicLink()).toBe(true);
   expect(await NodeFSP.readFile(link, "utf8")).toBe(preview.after);
 });
+
 it("refuses a symlink retargeted since preview", async () => {
   const link = NodePath.join(directory, "linked.kdl");
   const other = NodePath.join(directory, "other.kdl");
@@ -109,6 +120,7 @@ it("refuses a symlink retargeted since preview", async () => {
   await expect(setup.apply(preview.id, "niri")).rejects.toThrow("changed since");
   expect(await NodeFSP.readFile(other, "utf8")).toBe("binds {}\n");
 });
+
 it("validates symlinked configs from their original directory so relative includes stay valid", async () => {
   const active = NodePath.join(directory, "active");
   await NodeFSP.mkdir(active);
@@ -128,6 +140,7 @@ it("validates symlinked configs from their original directory so relative includ
   expect((await NodeFSP.readdir(active)).sort()).toEqual(["config.kdl", "keys.kdl"]);
   expect((await NodeFSP.lstat(link)).isSymbolicLink()).toBe(true);
 });
+
 it("does not apply invalid Niri configs", async () => {
   const preview = await setup.preview(target(), install);
   tools.validateNiri.mockRejectedValue(new Error("Invalid config"));
@@ -135,6 +148,7 @@ it("does not apply invalid Niri configs", async () => {
   expect(await NodeFSP.readFile(path, "utf8")).toBe(preview.before);
   expect(await NodeFSP.readdir(directory)).toEqual(["config.kdl"]);
 });
+
 it("leaves already configured files unchanged, without creating a backup", async () => {
   await NodeFSP.writeFile(path, `binds { ${captureConfigBinding("niri", appId, "Ctrl+Alt+Y")} }`);
   const preview = await setup.preview(target(), install);
@@ -143,12 +157,14 @@ it("leaves already configured files unchanged, without creating a backup", async
   expect(await setup.apply(preview.id, "niri")).toEqual({ backupPath: null, warning: null });
   expect(await NodeFSP.readdir(directory)).toEqual(["config.kdl"]);
 });
+
 it("accepts an unchanged capture shortcut reported as a Lua callback", async () => {
   const hypr = {
     ...target(),
     desktop: "hyprland" as const,
     path: NodePath.join(directory, "bindings.lua"),
   };
+
   const before = `${captureConfigBinding("hyprland-lua", appId, "Ctrl+Shift+2")}\n`;
   await NodeFSP.writeFile(hypr.path, before);
   tools.hyprlandBindings.mockResolvedValue([
@@ -168,6 +184,7 @@ it("accepts an unchanged capture shortcut reported as a Lua callback", async () 
   await expect(setup.apply(unchanged.id, "hyprland")).rejects.toThrow("changed since");
   expect(await NodeFSP.readFile(hypr.path, "utf8")).toBe(before + "-- edited elsewhere\n");
 });
+
 it.each(["preview", "apply"] as const)(
   "checks unchanged Hyprland .conf shortcuts for conflicts during %s",
   async (stage) => {
@@ -176,14 +193,17 @@ it.each(["preview", "apply"] as const)(
       desktop: "hyprland" as const,
       path: NodePath.join(directory, "hyprland.conf"),
     };
+
     const before = `${captureConfigBinding("hyprland", appId, "Ctrl+Shift+2")}\n`;
     await NodeFSP.writeFile(hypr.path, before);
+
     const ownBinding = {
       modmask: 5,
       key: "2",
       dispatcher: "global",
       arg: `${appId}:capture-window`,
     };
+
     tools.hyprlandBindings.mockResolvedValue([ownBinding]);
     const unchanged = await setup.preview(hypr, install);
     expect(unchanged.after).toBe(before);
@@ -205,12 +225,14 @@ it.each(["preview", "apply"] as const)(
     expect(tools.reloadHyprland).not.toHaveBeenCalled();
   },
 );
+
 it("rejects changing an existing capture shortcut to keys used by another Lua callback", async () => {
   const hypr = {
     ...target(),
     desktop: "hyprland" as const,
     path: NodePath.join(directory, "bindings.lua"),
   };
+
   const before = `${captureConfigBinding("hyprland-lua", appId, "Ctrl+Alt+Y")}\n`;
   await NodeFSP.writeFile(hypr.path, before);
   const request = { ...install, shortcut: "Ctrl+Shift+2" };
@@ -224,12 +246,14 @@ it("rejects changing an existing capture shortcut to keys used by another Lua ca
   await expect(setup.apply(preview.id, "hyprland")).rejects.toThrow("already used");
   expect(await NodeFSP.readFile(hypr.path, "utf8")).toBe(before);
 });
+
 it("detects conflicts in included Niri configs without changing either file", async () => {
   await NodeFSP.appendFile(path, 'include "keys.kdl"\n');
   await NodeFSP.writeFile(NodePath.join(directory, "keys.kdl"), "binds { Shift+Ctrl+2 { quit; } }");
   await expect(setup.preview(target(), install)).rejects.toThrow("already used");
   expect((await NodeFSP.readdir(directory)).sort()).toEqual(["config.kdl", "keys.kdl"]);
 });
+
 it("does not edit Omarchy's shipped defaults", async () => {
   const defaults = NodePath.join(directory, "omarchy", "default", "hypr");
   await NodeFSP.mkdir(defaults, { recursive: true });

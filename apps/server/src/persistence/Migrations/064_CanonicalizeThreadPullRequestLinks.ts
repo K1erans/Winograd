@@ -6,8 +6,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 const decodeLegacyLink = Schema.decodeEffect(Schema.fromJsonString(ThreadLinkedPullRequest));
 const encodeLinks = Schema.encodeSync(Schema.fromJsonString(Schema.Array(ThreadPullRequestLink)));
+
 const linksJson = Effect.fnUntraced(function* (linkedPullRequestJson: string, linkedAt: string) {
   const linked = yield* decodeLegacyLink(linkedPullRequestJson);
+
   return encodeLinks([
     {
       ...legacyThreadPullRequestKey(linked),
@@ -24,6 +26,7 @@ export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const pageSize = 500;
   let afterThreadId = "";
+
   while (true) {
     const rows = yield* sql<{
       readonly thread_id: string;
@@ -40,6 +43,7 @@ export default Effect.gen(function* () {
       ORDER BY thread_id
       LIMIT ${pageSize}
     `;
+
     for (const row of rows) {
       const pullRequests = yield* linksJson(row.linked_pull_request_json, row.updated_at);
       yield* sql`
@@ -48,12 +52,14 @@ export default Effect.gen(function* () {
         WHERE thread_id = ${row.thread_id}
       `;
     }
+
     if (rows.length < pageSize) break;
     afterThreadId = rows.at(-1)!.thread_id;
   }
 
   // Normalize the source events too, so rebuilding projections cannot restore the old shape.
   let afterSequence = 0;
+
   while (true) {
     const rows = yield* sql<{
       readonly sequence: number;
@@ -72,6 +78,7 @@ export default Effect.gen(function* () {
       ORDER BY sequence
       LIMIT ${pageSize}
     `;
+
     for (const row of rows) {
       const pullRequests = yield* linksJson(row.linked_pull_request_json, row.updated_at);
       yield* sql`
@@ -80,6 +87,7 @@ export default Effect.gen(function* () {
         WHERE sequence = ${row.sequence}
       `;
     }
+
     if (rows.length < pageSize) break;
     afterSequence = rows.at(-1)!.sequence;
   }

@@ -35,8 +35,10 @@ const dependencies = Layer.mergeAll(
   Layer.mock(ThreadManagementService.ThreadManagementService)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
 );
+
 const serviceLayer = ScheduledTaskService.layer.pipe(Layer.provide(dependencies));
 const decodeInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
+
 const input = {
   commandId: "interval-duration",
   title: "Interval review",
@@ -120,10 +122,12 @@ it.effect.each([
     yield* TestClock.setTime(Date.parse(from));
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
+
       const decoded = yield* decodeInput({
         ...input,
         schedule: { type: "fixed_time", timeOfDay: "09:00" },
       });
+
       const created = yield* service.upsert(decoded);
       expect(created.task.nextRunAt).toBe(expected);
       expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(expected);
@@ -151,10 +155,12 @@ it.effect("runs a one-time schedule once and rejects past times", () =>
     yield* TestClock.setTime(Date.parse("2026-11-01T07:59:00.000Z"));
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
+
       const decoded = yield* decodeInput({
         ...input,
         schedule: { type: "once", runAt: "2026-11-01T03:00:00-05:00" },
       });
+
       const created = yield* service.upsert(decoded);
       expect(created.task.schedule).toEqual({ type: "once", runAt: "2026-11-01T08:00:00.000Z" });
       expect(created.task.nextRunAt).toBe("2026-11-01T08:00:00.000Z");
@@ -168,14 +174,17 @@ it.effect("runs a one-time schedule once and rejects past times", () =>
       expect((yield* service.list()).tasks[0]?.nextRunAt).toBeNull();
 
       yield* service.setEnabled({ id: created.task.id, enabled: false });
+
       const resumed = yield* service
         .setEnabled({ id: created.task.id, enabled: true })
         .pipe(Effect.flip);
+
       expect(resumed.message).toBe("The run time has passed. Pick a time in the future.");
 
       const past = yield* service
         .upsert({ ...decoded, commandId: undefined, title: "Late" })
         .pipe(Effect.flip);
+
       expect(past.message).toBe("The run time has passed. Pick a time in the future.");
     }).pipe(Effect.provide(slowLaunchLayer));
   }).pipe(
@@ -185,6 +194,7 @@ it.effect("runs a one-time schedule once and rejects past times", () =>
 );
 
 const ONCE = { type: "once", runAt: "2026-11-01T08:00:00Z" } as const;
+
 /** A next run that only the simulated concurrent write produces. */
 const MOVED = "2030-01-01T00:00:00.000Z";
 
@@ -215,11 +225,13 @@ it.effect.each([
   ({ saved, edited, pause, expected }) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+
       // The project check runs between the save's read and write, so it stands in for
       // a concurrent write in that gap.
       const writeMidSave = Layer.unwrap(
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+
           return Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
             namedProjectsRoot: "/projects",
             isScratchProject: () =>
@@ -230,9 +242,11 @@ it.effect.each([
           });
         }),
       );
+
       const layer = ScheduledTaskService.layer.pipe(
         Layer.provide(Layer.merge(dependencies, writeMidSave)),
       );
+
       yield* Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
         const worktree = { type: "worktree", baseRef: "main" };
@@ -243,6 +257,7 @@ it.effect.each([
             workspaceStrategy: { type: "root" },
           }),
         );
+
         const renamed = yield* service.upsert(
           yield* decodeInput({
             ...onceInput,
@@ -251,6 +266,7 @@ it.effect.each([
             title: "Renamed",
           }),
         );
+
         expect(renamed.task.enabled).toBe(true);
         expect(renamed.task.nextRunAt).toBe(expected);
       }).pipe(Effect.provide(layer));
@@ -264,10 +280,13 @@ it.effect("keeps a one-time run after a restart interrupts an earlier manual run
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T07:59:00.000Z"));
     const sql = yield* SqlClient.SqlClient;
+
     const created = yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
+
       return yield* service.upsert(yield* decodeInput(onceInput));
     }).pipe(Effect.provide(serviceLayer));
+
     yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = '2026-11-01T07:59:00.000Z'`;
 
     yield* TestClock.setTime(Date.parse("2026-11-01T08:05:00.000Z"));
@@ -287,10 +306,12 @@ it.effect("keeps a one-time run after a restart interrupts an earlier manual run
 it.effect("reports the stored task when the row was replaced during the run", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+
     // The launch stands in for a delete and same-id recreate while the run is out.
     const replaceRowDuringLaunch = Layer.unwrap(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+
         return Layer.mock(ThreadLaunchService.ThreadLaunchService)({
           launch: () =>
             sql`UPDATE scheduled_tasks SET last_run_status = 'never', last_run_at = NULL, run_count = 0`.pipe(
@@ -300,9 +321,11 @@ it.effect("reports the stored task when the row was replaced during the run", ()
         });
       }),
     );
+
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(Layer.merge(dependencies, replaceRowDuringLaunch)),
     );
+
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const created = yield* service.upsert(yield* decodeInput(onceInput));

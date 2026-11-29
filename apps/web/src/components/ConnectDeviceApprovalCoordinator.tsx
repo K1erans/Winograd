@@ -22,6 +22,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { describeConnectDeviceClient } from "./settings/ConnectionsSettings.logic";
 import { toastManager } from "./ui/toast";
 import { stackedThreadToast } from "./ui/toastHelpers";
+import { Predicate } from "effect";
 
 /**
  * Asks whoever can approve to look at T3 Connect devices waiting on an environment, and tells
@@ -29,6 +30,7 @@ import { stackedThreadToast } from "./ui/toastHelpers";
  */
 export function ConnectDeviceApprovalCoordinator() {
   const { environments } = useEnvironments();
+
   return environments.map((environment) =>
     environment.connection.phase === "connected" && environment.serverConfig ? (
       <EnvironmentConnectDevices
@@ -50,7 +52,9 @@ function EnvironmentConnectDevices({
   readonly approvalRequired: boolean;
 }) {
   const canApprove = useEnvironmentScope(props.environmentId, AuthAccessWriteScope);
+
   if (!canApprove) return null;
+
   return (
     <>
       {approvalRequired ? <ConnectDeviceRequestToasts {...props} /> : null}
@@ -74,20 +78,25 @@ function NewConnectDeviceToast({
 }) {
   const navigate = useNavigate();
   const access = useEnvironmentQuery(authEnvironment.accessChanges({ environmentId, input: null }));
+
   // Older servers omit the list.
   const devices =
     access.data?.type === "snapshot" ? (access.data.payload.connectDevices ?? null) : null;
+
   const shown = useRef<{ toastId: string; renderedKey: string } | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens, updates and closes an imperative toastManager toast to match devices this client has not announced
   useEffect(() => {
     if (devices === null) return;
+
     const seenThrough = readLocalStorageValue(
       CONNECT_DEVICES_SEEN_KEY,
       {},
       ConnectDevicesSeenThrough,
     )[environmentId];
+
     const { unseen, newest } = unseenConnectDevices(devices, seenThrough);
+
     const markSeen = () =>
       writeLocalStorageValue(
         CONNECT_DEVICES_SEEN_KEY,
@@ -98,18 +107,25 @@ function NewConnectDeviceToast({
         {},
         ConnectDevicesSeenThrough,
       );
+
     const close = () => {
       if (shown.current) toastManager.close(shown.current.toastId);
       shown.current = null;
     };
+
     if (!announce || unseen.length === 0) {
       close();
+
       if (seenThrough !== newest) markSeen();
+
       return;
     }
+
     const renderedKey = unseen.map((device) => device.proofKeyThumbprint).join(",");
+
     if (shown.current?.renderedKey === renderedKey) return;
     const [first] = unseen;
+
     const options = stackedThreadToast({
       type: "warning",
       title: m(msg("New device signed in to {environmentLabel}", { environmentLabel })),
@@ -140,11 +156,13 @@ function NewConnectDeviceToast({
         hideCopyButton: true,
         onClose: () => {
           markSeen();
+
           // A dismissed toast is gone, so the next unseen device needs a new one.
           if (shown.current?.renderedKey === renderedKey) shown.current = null;
         },
       },
     });
+
     if (shown.current) {
       toastManager.update(shown.current.toastId, options);
       shown.current = { toastId: shown.current.toastId, renderedKey };
@@ -170,7 +188,9 @@ async function reportFailure(
   action: () => Promise<AtomCommandResult<unknown, unknown>>,
 ): Promise<boolean> {
   const result = await action();
-  if (result._tag !== "Failure") return false;
+
+  if (!Predicate.isTagged(result, "Failure")) return false;
+
   if (!isAtomCommandInterrupted(result)) {
     const error = squashAtomCommandFailure(result);
     toastManager.add(
@@ -181,6 +201,7 @@ async function reportFailure(
       }),
     );
   }
+
   return true;
 }
 
@@ -197,6 +218,7 @@ function ConnectDeviceRequestToasts({
   const deny = useAtomCommand(authEnvironment.revokePairingLink, { reportFailure: false });
   const toasts = useRef(new Map<string, { toastId: string; renderedKey: string }>());
   const [, setRetryGeneration] = useState(0);
+
   // A failed approve or deny forgets its toast and re-renders, so the request is offered again.
   const settle = async (id: string, failed: Promise<boolean>) => {
     if (!(await failed)) return;
@@ -218,25 +240,34 @@ function ConnectDeviceRequestToasts({
     if (requests === null) return;
     // The server publishes no event when a request expires, so the toast ends itself then.
     const now = Date.now();
+
     const live = requests.flatMap((entry) => {
       const remainingMs = DateTime.toEpochMillis(entry.expiresAt) - now;
+
       return remainingMs > 0 ? [{ ...entry, remainingMs }] : [];
     });
+
     const pendingIds = new Set(live.map(({ id }) => id));
+
     for (const [id, tracked] of toasts.current) {
       if (pendingIds.has(id)) continue;
       toastManager.close(tracked.toastId);
       toasts.current.delete(id);
     }
+
     for (const { id, request, remainingMs } of live) {
       const device = describeConnectDeviceClient(request);
       const renderedKey = `${request.verificationCode}:${device}`;
       const tracked = toasts.current.get(id);
+
       if (tracked?.renderedKey === renderedKey) continue;
+
       const close = () => {
         const current = toasts.current.get(id);
+
         if (current) toastManager.close(current.toastId);
       };
+
       const options = stackedThreadToast({
         type: "info",
         title: m(msg("A device wants to connect to {environmentLabel}", { environmentLabel })),
@@ -285,6 +316,7 @@ function ConnectDeviceRequestToasts({
           ],
         },
       });
+
       if (tracked) {
         toastManager.update(tracked.toastId, options);
         toasts.current.set(id, { toastId: tracked.toastId, renderedKey });
@@ -297,6 +329,7 @@ function ConnectDeviceRequestToasts({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes this environment's imperative toasts when it stops needing approval
   useEffect(() => {
     const tracked = toasts.current;
+
     return () => {
       for (const { toastId } of tracked.values()) toastManager.close(toastId);
       tracked.clear();

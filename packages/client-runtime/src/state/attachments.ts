@@ -4,9 +4,11 @@ import {
   type AttachmentCreateUploadUrlInput,
   type AttachmentCreateUploadUrlResult,
   type AttachmentDeleteInput,
+  type AssetResource,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { mFallback, msg } from "gt-i18n";
@@ -20,6 +22,7 @@ import {
   runAtomCommand,
   type AtomCommand,
 } from "./runtime.ts";
+import { Predicate } from "effect";
 
 export function createAttachmentEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -41,14 +44,17 @@ export function createAttachmentEnvironmentAtoms<R, E>(
  * lookup. A structural `_tag` check rather than a schema check: the squashed cause of a failed
  * RPC is not guaranteed to be a decoded error class instance, only a tagged value.
  */
-export function isAssetAttachmentNotFoundFailure(error: unknown): boolean {
+export function isAssetAttachmentNotFoundFailure(
+  error: unknown,
+): error is { readonly _tag: "AssetAttachmentNotFoundError" } {
   return (
-    typeof error === "object" &&
-    error !== null &&
+    Predicate.isObjectOrArray(error) &&
     "_tag" in error &&
-    error._tag === "AssetAttachmentNotFoundError"
+    Predicate.isTagged(error, "AssetAttachmentNotFoundError")
   );
 }
+
+const AssetResources = Data.taggedEnum<AssetResource>();
 
 export type PersistedAttachmentVerification =
   | { readonly status: "verified" }
@@ -70,7 +76,7 @@ export function verifyPersistedAttachmentUpload<A, E>(input: {
     input.registry,
     input.createAssetUrl({
       environmentId: input.environmentId,
-      input: { resource: { _tag: "attachment", attachmentId: input.attachmentId } },
+      input: { resource: AssetResources.attachment({ attachmentId: input.attachmentId }) },
     }),
     // `refresh` forces a server round trip: the asset URL query atom caches
     // results (SWR), so a retry right after a transient failure would
@@ -81,6 +87,7 @@ export function verifyPersistedAttachmentUpload<A, E>(input: {
       onSuccess: (): PersistedAttachmentVerification => ({ status: "verified" }),
       onFailure: (cause): PersistedAttachmentVerification => {
         const error = Cause.squash(cause);
+
         return isAssetAttachmentNotFoundFailure(error)
           ? { status: "missing" }
           : { status: "failed", error };
@@ -148,6 +155,7 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
           input: input.upload,
         }),
       );
+
       if (Exit.isFailure(minted)) {
         return {
           status: "failed",
@@ -156,10 +164,13 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
           error: Cause.squash(minted.cause),
         } as const;
       }
+
       const attachmentId = minted.value.attachmentId;
+
       return yield* restore(
         Effect.suspend(() => {
           const url = input.resolveUploadUrl(minted.value.relativeUrl);
+
           if (!url) {
             return Effect.succeed<AttachmentUploadCycleResult>({
               status: "failed",
@@ -168,6 +179,7 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
               error: new Error("The environment is not connected."),
             });
           }
+
           return input.transport(url).pipe(
             Effect.as<AttachmentUploadCycleResult>({ status: "uploaded", attachmentId }),
             Effect.catch((error) =>
@@ -210,6 +222,7 @@ export function formatAttachmentSize(
 ): string {
   if (sizeBytes === 0) return resolve(msg("0 bytes"));
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
+
   // Pick the unit after rounding, so 1023.5 KB reads "1.0 MB", not "1024 KB".
   return kilobytes >= 1024
     ? resolve(msg("{size} MB", { size: (sizeBytes / (1024 * 1024)).toFixed(1) }))
@@ -231,5 +244,6 @@ export function fileAttachmentTooLargeMessage(
               count: maxUploadBytes,
             }),
           );
+
   return resolve(msg("''{name}'' exceeds the {size} attachment limit.", { name, size }));
 }

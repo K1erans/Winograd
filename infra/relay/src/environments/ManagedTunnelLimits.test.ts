@@ -8,14 +8,16 @@ import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { ne } from "drizzle-orm";
+import { ne, type SQL, type Table } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { DEFAULT_MANAGED_TUNNEL_LIMIT, type RelayT3ChatPlan } from "@t3tools/contracts/relay";
 
 import * as RelayDb from "../db.ts";
 import { relayManagedEndpointAllocations } from "../persistence/schema.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
+import { fakeRelayDb } from "../testing/fakeRelayDb.ts";
 import * as ManagedTunnelLimits from "./ManagedTunnelLimits.ts";
+import { Predicate } from "effect";
 
 const BACKFILL_MIGRATION = "20261028062605_backfill_withdrawn_tunnel_allocations";
 
@@ -33,10 +35,12 @@ interface FakeDbInput {
 function makeFakeDb(input: FakeDbInput) {
   const userLock = Semaphore.makeUnsafe(1);
   const dialect = new PgDialect();
-  return {
+
+  return fakeRelayDb({
     $client: {
       withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => {
         const transaction = { holdsLock: false };
+
         return effect.pipe(
           Effect.provideService(FakeTransaction, transaction),
           Effect.ensuring(
@@ -48,16 +52,19 @@ function makeFakeDb(input: FakeDbInput) {
     execute: () =>
       Effect.gen(function* () {
         const transaction = yield* Effect.serviceOption(FakeTransaction);
-        if (transaction._tag === "None") {
+
+        if (Predicate.isTagged(transaction, "None")) {
           return yield* Effect.die("advisory lock taken outside a transaction");
         }
+
         yield* userLock.take(1);
         transaction.value.holdsLock = true;
+
         return [];
       }),
     select: () => ({
-      from: (table: unknown) => ({
-        where: (condition: unknown) => {
+      from: (table: Table) => ({
+        where: (condition: SQL) => {
           if (table !== relayManagedEndpointAllocations) {
             return {
               limit: () =>
@@ -66,9 +73,11 @@ function makeFakeDb(input: FakeDbInput) {
                 ),
             };
           }
+
           const countsOthers = dialect
-            .sqlToQuery(condition as never)
+            .sqlToQuery(condition)
             .sql.includes('"relay_managed_endpoint_allocations"."environment_id" <>');
+
           return Effect.yieldNow.pipe(
             Effect.andThen(
               Effect.sync(() => [
@@ -79,7 +88,7 @@ function makeFakeDb(input: FakeDbInput) {
         },
       }),
     }),
-  } as unknown as RelayDb.RelayDb["Service"];
+  });
 }
 
 const t3ChatLayer = (plan: RelayT3ChatPlan | "lookup-fails", lookups?: Array<string>) =>
@@ -87,6 +96,7 @@ const t3ChatLayer = (plan: RelayT3ChatPlan | "lookup-fails", lookups?: Array<str
     available: true,
     getLink: ({ userId }) => {
       lookups?.push(userId);
+
       return plan === "lookup-fails"
         ? Effect.fail(
             new T3ChatAccounts.T3ChatRequestFailed({
@@ -107,6 +117,7 @@ const reserve = (
 ) =>
   Effect.gen(function* () {
     const limits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
+
     return yield* limits.withCapacity({ userId: "user-1", environmentId: "env-new" }, Effect.void);
   }).pipe(
     Effect.provide(
@@ -125,6 +136,7 @@ const reserve = (
 const getOverride = (override?: number) =>
   Effect.gen(function* () {
     const limits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
+
     return yield* limits.getOverride({ userId: "user-1" });
   }).pipe(
     Effect.provide(
@@ -132,10 +144,9 @@ const getOverride = (override?: number) =>
         Layer.provide(
           Layer.succeed(
             RelayDb.RelayDb,
-            makeFakeDb({
-              otherSlots: () => 0,
-              ...(override === undefined ? {} : { override }),
-            }),
+            makeFakeDb(
+              override === undefined ? { otherSlots: () => 0 } : { otherSlots: () => 0, override },
+            ),
           ),
         ),
         Layer.provide(t3ChatLayer("free")),
@@ -150,6 +161,7 @@ describe("ManagedTunnelLimits", () => {
 
     return Effect.gen(function* () {
       const limits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
+
       const results = yield* Effect.forEach(
         Array.from({ length: attempts }, (_, index) => `environment-${index}`),
         (environmentId) =>
@@ -166,7 +178,8 @@ describe("ManagedTunnelLimits", () => {
       expect(
         results.filter(
           (result) =>
-            result._tag === "Failure" && result.failure._tag === "ManagedTunnelLimitExceeded",
+            Predicate.isTagged(result, "Failure") &&
+            Predicate.isTagged(result.failure, "ManagedTunnelLimitExceeded"),
         ),
       ).toHaveLength(2);
     }).pipe(
@@ -184,26 +197,33 @@ describe("ManagedTunnelLimits", () => {
   it.effect("counts each allocation by its tunnel and link state", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+
       const pg = yield* Effect.acquireRelease(
         Effect.promise(() => PGlite.create()),
         (client) => Effect.promise(() => client.close()),
       );
+
       const path = yield* Path.Path;
+
       const migrationsDir = yield* path.fromFileUrl(
         new URL("../../migrations/postgres/", import.meta.url),
       );
+
       const migrations = (yield* fs.readDirectory(migrationsDir)).toSorted();
+
       const applyMigrations = (names: ReadonlyArray<string>) =>
         Effect.forEach(names, (name) =>
           fs
             .readFileString(`${migrationsDir}${name}/migration.sql`)
             .pipe(Effect.flatMap((migration) => Effect.promise(() => pg.exec(migration)))),
         );
+
       const backfill = migrations.indexOf(BACKFILL_MIGRATION);
       expect(backfill).toBeGreaterThan(-1);
       yield* applyMigrations(migrations.slice(0, backfill));
 
       const at = (minutes: number) => `2026-10-27T12:${String(minutes).padStart(2, "0")}:00.000Z`;
+
       const cases: ReadonlyArray<{
         readonly environmentId: string;
         readonly counted: boolean;
@@ -282,6 +302,7 @@ describe("ManagedTunnelLimits", () => {
         },
         { environmentId: "self", counted: false, allocation: { tunnelId: "t", updatedAt: 10 } },
       ];
+
       // Written before the deploy: claimDeprovision bumped updatedAt past the revoke, then cleanup failed.
       const legacyCases: typeof cases = [
         {
@@ -303,6 +324,7 @@ describe("ManagedTunnelLimits", () => {
           link: { updatedAt: 20 },
         },
       ];
+
       const insert = (entries: typeof cases) =>
         Effect.forEach(entries, (entry) =>
           Effect.promise(async () => {
@@ -318,6 +340,7 @@ describe("ManagedTunnelLimits", () => {
               ],
             );
             const link = entry.link;
+
             if (link !== undefined) {
               await pg.query(
                 `insert into relay_environment_links
@@ -335,6 +358,7 @@ describe("ManagedTunnelLimits", () => {
             }
           }),
         );
+
       yield* insert(legacyCases);
       yield* applyMigrations(migrations.slice(backfill));
       yield* insert(cases);
@@ -363,8 +387,7 @@ describe("ManagedTunnelLimits", () => {
 
       expect(counted.map((row) => row.environmentId).toSorted()).toEqual(
         [...legacyCases, ...cases]
-          .filter((entry) => entry.counted)
-          .map((entry) => entry.environmentId)
+          .flatMap((entry) => (entry.counted ? [entry.environmentId] : []))
           .toSorted(),
       );
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -386,7 +409,8 @@ describe("ManagedTunnelLimits", () => {
       ] as const) {
         yield* reserve({ activeTunnels: limit - 1, plan });
         const error = yield* Effect.flip(reserve({ activeTunnels: limit, plan }));
-        expect(error).toMatchObject({ _tag: "ManagedTunnelLimitExceeded", maxTunnels: limit });
+        expect(Predicate.isTagged(error, "ManagedTunnelLimitExceeded")).toBe(true);
+        expect(error).toMatchObject({ maxTunnels: limit });
       }
     }),
   );
@@ -395,7 +419,8 @@ describe("ManagedTunnelLimits", () => {
     Effect.gen(function* () {
       for (const plan of ["free", "lookup-fails"] as const) {
         const error = yield* Effect.flip(reserve({ activeTunnels: 3, plan }));
-        expect(error).toMatchObject({ _tag: "ManagedTunnelLimitExceeded", maxTunnels: 3 });
+        expect(Predicate.isTagged(error, "ManagedTunnelLimitExceeded")).toBe(true);
+        expect(error).toMatchObject({ maxTunnels: 3 });
       }
     }),
   );
@@ -403,13 +428,17 @@ describe("ManagedTunnelLimits", () => {
   it.effect("treats a manual override as the exact cap", () =>
     Effect.gen(function* () {
       const lookups: Array<string> = [];
+
       for (const override of [1, 200]) {
         const error = yield* Effect.flip(
           reserve({ override, activeTunnels: override, plan: "premier", lookups }),
         );
-        expect(error).toMatchObject({ _tag: "ManagedTunnelLimitExceeded", maxTunnels: override });
+
+        expect(Predicate.isTagged(error, "ManagedTunnelLimitExceeded")).toBe(true);
+        expect(error).toMatchObject({ maxTunnels: override });
         expect(yield* getOverride(override)).toBe(override);
       }
+
       expect(yield* getOverride()).toBeNull();
       expect(lookups).toEqual([]);
     }),

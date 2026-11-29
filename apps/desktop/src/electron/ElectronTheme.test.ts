@@ -4,9 +4,20 @@ import { vi } from "vite-plus/test";
 
 import type { LinuxColorScheme } from "./LinuxColorScheme.ts";
 
-const { nativeTheme } = vi.hoisted(() => ({
-  nativeTheme: { themeSource: "system" as "system" | "light" | "dark" },
-}));
+interface FakeNativeTheme {
+  themeSource: "system" | "light" | "dark";
+}
+
+interface PortalStub {
+  report: (scheme: LinuxColorScheme) => void;
+  stopped: boolean;
+}
+
+const { nativeTheme } = vi.hoisted(() => {
+  const theme: FakeNativeTheme = { themeSource: "system" };
+
+  return { nativeTheme: theme };
+});
 
 vi.mock("electron", () => ({ nativeTheme }));
 
@@ -14,18 +25,22 @@ import * as ElectronTheme from "./ElectronTheme.ts";
 
 function setup() {
   nativeTheme.themeSource = "system";
-  const portal: { report: (scheme: LinuxColorScheme) => void; stopped: boolean } = {
+
+  const portal: PortalStub = {
     report: () => undefined,
     stopped: false,
   };
+
   const watch = (onChange: (scheme: LinuxColorScheme) => void) => {
     portal.report = onChange;
+
     return {
       stop: () => {
         portal.stopped = true;
       },
     };
   };
+
   return { portal, watch };
 }
 
@@ -71,9 +86,11 @@ describe("ElectronTheme", () => {
   it.effect("leaves the system appearance to Electron when the portal is unavailable", () =>
     Effect.gen(function* () {
       setup();
+
       const theme = yield* ElectronTheme.makeWith(() => {
         throw new Error("no session bus");
       });
+
       yield* theme.setSource("system");
       assert.equal(nativeTheme.themeSource, "system");
     }),

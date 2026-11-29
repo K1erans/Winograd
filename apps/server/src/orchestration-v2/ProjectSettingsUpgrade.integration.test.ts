@@ -46,17 +46,20 @@ const expectedSettings = {
 
 const readSettings = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+
   const rows = yield* sql<typeof expectedSettings>`
     SELECT default_thread_env_mode, auto_pull, favicon_path, project_icon_json
     FROM projection_projects
     WHERE project_id = ${projectId}
   `;
+
   return rows[0];
 });
 
 const seedV1Database = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* runMigrations({ toMigrationInclusive: 54 });
+
   const events = [
     {
       type: "project.created",
@@ -84,6 +87,7 @@ const seedV1Database = Effect.gen(function* () {
       },
     },
   ] as const;
+
   for (const [version, event] of events.entries()) {
     yield* sql`
       INSERT INTO orchestration_events (
@@ -96,6 +100,7 @@ const seedV1Database = Effect.gen(function* () {
       )
     `;
   }
+
   yield* sql`
     INSERT INTO projection_projects (
       project_id, title, workspace_root, default_model_selection_json, default_thread_env_mode,
@@ -125,9 +130,11 @@ const layerRuntime = (dbPath: string) => {
       resolveLink: () => Effect.die("unused"),
     }),
   );
+
   const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
     prefix: "t3-project-upgrade-",
   });
+
   const layerCheckpointStore = CheckpointStore.layer.pipe(
     Layer.provide(
       VcsDriverRegistry.layer.pipe(
@@ -137,6 +144,7 @@ const layerRuntime = (dbPath: string) => {
       ),
     ),
   );
+
   return Layer.mergeAll(
     RuntimeLayer.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService)),
     RuntimeLayer.layerProjectService,

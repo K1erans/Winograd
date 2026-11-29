@@ -1,8 +1,10 @@
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { Predicate } from "effect";
+import { afterEach, assert, describe, expect, it, vi } from "vite-plus/test";
 
 function createLocalStorageStub(): Storage {
   const store = new Map<string, string>();
+
   return {
     getItem: (key) => store.get(key) ?? null,
     setItem: (key, value) => {
@@ -21,14 +23,25 @@ function createLocalStorageStub(): Storage {
   };
 }
 
-function getTestWindow(): Window & typeof globalThis {
+function getTestWindow() {
   const localStorage = createLocalStorageStub();
-  const testWindow = {
-    localStorage,
-  } as Window & typeof globalThis;
+
+  const testWindow = { localStorage };
+
   vi.stubGlobal("window", testWindow);
   vi.stubGlobal("localStorage", localStorage);
+
   return testWindow;
+}
+
+function thrownBy(run: () => void) {
+  try {
+    run();
+  } catch (cause) {
+    return cause;
+  }
+
+  return undefined;
 }
 
 afterEach(() => {
@@ -45,13 +58,12 @@ describe("clientPersistenceStorage", () => {
       testWindow.localStorage.setItem("t3code:client-settings:v1", value);
       const { readBrowserClientSettings } = await import("./clientPersistenceStorage");
 
-      expect(() => readBrowserClientSettings()).toThrow(
-        expect.objectContaining({
-          _tag: "LocalStorageOperationError",
-          operation: "decode",
-          storageKey: "t3code:client-settings:v1",
-        }),
-      );
+      const error = thrownBy(readBrowserClientSettings);
+      assert.isTrue(Predicate.isTagged(error, "LocalStorageOperationError"));
+      expect(error).toMatchObject({
+        operation: "decode",
+        storageKey: "t3code:client-settings:v1",
+      });
       expect(testWindow.localStorage.getItem("t3code:client-settings:v1")).toBe(value);
     },
   );
@@ -67,14 +79,13 @@ describe("clientPersistenceStorage", () => {
     });
     const { readBrowserClientSettings } = await import("./clientPersistenceStorage");
 
-    expect(() => readBrowserClientSettings()).toThrow(
-      expect.objectContaining({
-        _tag: "LocalStorageOperationError",
-        operation: "read",
-        storageKey: "t3code:client-settings:v1",
-        cause: failure,
-      }),
-    );
+    const error = thrownBy(readBrowserClientSettings);
+    assert.isTrue(Predicate.isTagged(error, "LocalStorageOperationError"));
+    expect(error).toMatchObject({
+      operation: "read",
+      storageKey: "t3code:client-settings:v1",
+      cause: failure,
+    });
     expect(readBrowserClientSettings()).toEqual(settings);
     expect(write).not.toHaveBeenCalled();
   });

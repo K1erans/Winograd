@@ -18,7 +18,9 @@ export function resolveCenteredFileLineScrollTop(input: CenteredFileLineScrollIn
     input.renderedLine === undefined
       ? input.fileTop + input.estimatedLine.top
       : input.scrollTop + input.renderedLine.top - input.viewportTop;
+
   const lineHeight = input.renderedLine?.height ?? input.estimatedLine.height;
   const centeredTop = Math.max(0, lineTop - Math.max(0, (input.viewportHeight - lineHeight) / 2));
+
   return Math.min(centeredTop, Math.max(0, input.scrollHeight - input.viewportHeight));
 }

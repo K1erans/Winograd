@@ -30,6 +30,8 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
+
+// SAFETY: secret request recording only reaches these adapter members; no session is opened.
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
@@ -37,7 +39,9 @@ const adapter = {
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for record controls"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
+
 const layerDatabase = SqlitePersistence.layerMemory;
+
 const layerTest = Layer.mergeAll(
   layerDatabase,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
@@ -202,6 +206,7 @@ it.effect("closes a secret card recorded under an earlier root after a steering 
         reason: "To check the passenger in.",
         secretStatus: "pending" as const,
       });
+
     const readCard = (id: TurnItemId) =>
       projections
         .getThreadRecords(threadId, ["turnItems"], {
@@ -211,6 +216,7 @@ it.effect("closes a secret card recorded under an earlier root after a steering 
         .pipe(
           Effect.map((records) => {
             const item = records.turnItems.find((candidate) => candidate.id === id);
+
             return item?.type === "secret_request" ? item : undefined;
           }),
         );
@@ -288,6 +294,8 @@ it.effect("closes a secret card recorded under an earlier root after a steering 
     const stale = yield* Effect.flip(
       record("secret-request-record:stale-open", originalRoot, staleCardId),
     );
+
+    // SAFETY: the failure is an error object; reading an absent `cause` just yields undefined.
     assert.match(String((stale as { cause?: unknown }).cause ?? ""), /is not the root of run/);
   }).pipe(Effect.provide(layerTest)),
 );

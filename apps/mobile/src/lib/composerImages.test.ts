@@ -12,11 +12,14 @@ const files = new Map<
 
 const manipulator = vi.hoisted(() => {
   const state = { sourceSize: { width: 0, height: 0 }, renderedBase64: "cmVuZGVyZWQ=" };
+
   const manipulate = vi.fn((source: string | { width: number; height: number }) => {
-    let size = typeof source === "string" ? state.sourceSize : source;
+    let size = Predicate.isString(source) ? state.sourceSize : source;
+
     const context = {
       resize: vi.fn((next: { width: number; height: number }) => {
         size = next;
+
         return context;
       }),
       renderAsync: vi.fn(async () => ({
@@ -25,12 +28,15 @@ const manipulator = vi.hoisted(() => {
         saveAsync: vi.fn(async (options: { format: string }) => {
           const uri = `file:///cache/rendered.${options.format}`;
           files.set(uri, { base64: state.renderedBase64, deleted: false });
+
           return { uri, base64: state.renderedBase64 };
         }),
       })),
     };
+
     return context;
   });
+
   return { state, manipulate };
 });
 
@@ -46,7 +52,7 @@ vi.mock("expo-file-system", () => ({
     readonly parentDirectory: { readonly uri: string };
 
     constructor(parent: string | { readonly uri: string }, name?: string) {
-      const parentUri = typeof parent === "string" ? parent : parent.uri;
+      const parentUri = Predicate.isString(parent) ? parent : parent.uri;
       this.uri = name ? `${parentUri}/${name}` : parentUri;
       this.name = name ?? this.uri.split("/").at(-1) ?? "file";
       this.parentDirectory = { uri: this.uri.slice(0, -(this.name.length + 1)) };
@@ -62,6 +68,7 @@ vi.mock("expo-file-system", () => ({
 
     get size(): number | null {
       const entry = files.get(this.uri);
+
       return entry && !entry.deleted
         ? Math.floor((entry.base64.replace(/=+$/, "").length * 3) / 4)
         : null;
@@ -69,20 +76,24 @@ vi.mock("expo-file-system", () => ({
 
     async copy(destination: { readonly uri: string }): Promise<void> {
       const entry = files.get(this.uri);
+
       if (!entry) throw new Error("missing file");
       files.set(destination.uri, { ...entry });
     }
 
     async base64(): Promise<string> {
       const entry = files.get(this.uri);
+
       if (!entry || entry.deleted) {
         throw new Error("missing file");
       }
+
       return entry.base64;
     }
 
     delete(): void {
       const entry = files.get(this.uri);
+
       if (entry) {
         entry.deleted = true;
       }
@@ -98,6 +109,7 @@ vi.mock("expo-file-system", () => ({
 
     moveSync(destination: { readonly uri: string }): void {
       const entry = files.get(this.uri);
+
       if (!entry) throw new Error("missing staged file");
       files.set(destination.uri, entry);
       files.delete(this.uri);
@@ -126,6 +138,7 @@ vi.mock("./uuid", () => ({
 }));
 
 import { convertPastedImagesToAttachments, persistComposerAttachmentFile } from "./composerImages";
+import { Predicate } from "effect";
 
 const STORED = "file:///documents/t3-composer-attachments/attachment-id";
 
@@ -135,6 +148,7 @@ function oversizedPng(): string {
   png.write("IHDR", 12);
   png.writeUInt32BE(2000, 16);
   png.writeUInt32BE(2000, 20);
+
   return png.toString("base64");
 }
 
@@ -210,8 +224,10 @@ describe("native pasted image cleanup", () => {
   it("stores owned pastes in an attachment file and deletes the source", async () => {
     const uri =
       "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/id.png";
+
     const gif =
       "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/anim.gif";
+
     files.set(uri, { base64: "aGVsbG8=", deleted: false });
     files.set(gif, { base64: "R0lGODlh", deleted: false });
 
@@ -236,8 +252,10 @@ describe("native pasted image cleanup", () => {
   it("deletes rejected and overflow owned files without deleting user-owned files", async () => {
     const rejected =
       "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/bad.png";
+
     const overflow =
       "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/overflow.png";
+
     const userOwned = "file:///private/var/mobile/photos/library.png";
     files.set(rejected, { base64: "", deleted: false });
     files.set(overflow, { base64: "aGVsbG8=", deleted: false });
@@ -256,6 +274,7 @@ describe("native pasted image cleanup", () => {
   it("re-renders an over-limit paste whose dimensions already fit, like the photo picker", async () => {
     const uri =
       "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/photo.png";
+
     files.set(uri, { base64: oversizedPng(), deleted: false });
     manipulator.state.sourceSize = { width: 2000, height: 2000 };
 
@@ -272,8 +291,10 @@ describe("native pasted image cleanup", () => {
   it("keeps the readable images of a paste and still reports the one it dropped", async () => {
     const gone =
       "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/gone.png";
+
     const kept =
       "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/kept.png";
+
     files.set(kept, { base64: "aGVsbG8=", deleted: false });
 
     const result = await convertPastedImagesToAttachments({ uris: [gone, kept], existingCount: 0 });
@@ -287,6 +308,7 @@ describe("native pasted image cleanup", () => {
   it("reports the size limit when even the JPEG re-render is too large", async () => {
     const uri =
       "file:///private/var/mobile/Containers/Data/Application/app/tmp/t3-composer-paste/huge.png";
+
     files.set(uri, { base64: oversizedPng(), deleted: false });
     manipulator.state.sourceSize = { width: 2000, height: 2000 };
     manipulator.state.renderedBase64 = oversizedPng();
@@ -326,6 +348,7 @@ describe("composerStripAttachments", () => {
     sizeBytes: 10,
     dataUrl: "",
   };
+
   const video = {
     id: "vid-1",
     type: "file" as const,
@@ -334,6 +357,7 @@ describe("composerStripAttachments", () => {
     sizeBytes: 20,
     fileUri: "file:///clip.mp4",
   };
+
   const doc = {
     id: "doc-1",
     type: "file" as const,
@@ -346,6 +370,7 @@ describe("composerStripAttachments", () => {
   it("keeps media beside a document rather than dropping the whole strip", async () => {
     const { composerStripAttachments } = await import("./composerImages");
     expect(
+      // SAFETY: composerStripAttachments only reads id, type and mimeType from these fixtures.
       composerStripAttachments([doc, image, video] as never, () => ({
         status: "uploading",
         progress: 0.5,
@@ -355,10 +380,13 @@ describe("composerStripAttachments", () => {
 
   it("shows a document whose upload failed until its retry finishes", async () => {
     const { composerStripAttachments } = await import("./composerImages");
+
+    // SAFETY: composerStripAttachments only reads id, type and mimeType from these fixtures.
     const strip = (upload: ComposerAttachmentUploadState) =>
       composerStripAttachments([doc, image] as never, (a) =>
         a.id === "doc-1" ? upload : undefined,
       ).map((a) => a.id);
+
     expect(strip({ status: "failed", reason: "Service unavailable" })).toEqual(["doc-1", "img-1"]);
     expect(strip({ status: "uploading", progress: 0.4, retrying: true })).toEqual([
       "doc-1",
@@ -370,6 +398,7 @@ describe("composerStripAttachments", () => {
   it("keeps oversized document-picked images visible while sending them as files", async () => {
     const { composerStripAttachments, isComposerImageAttachment } =
       await import("./composerImages");
+
     const oversizedImage = {
       ...video,
       id: "large-image",

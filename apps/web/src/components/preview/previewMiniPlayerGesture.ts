@@ -42,12 +42,15 @@ export function stepPreviewMiniPlayerGesture(
   container: PreviewMiniPlayerSize,
 ): PreviewMiniPlayerGestureStep {
   if (pointer.pointerId !== gesture.pointerId) return { kind: "ignore" };
+
   // A release the handle never saw (over a native view, another window) leaves only this trace.
   if ((pointer.buttons & 1) === 0) return { kind: "end" };
   const delta = { x: pointer.clientX - gesture.pointerX, y: pointer.clientY - gesture.pointerY };
+
   if (!gesture.moved && Math.hypot(delta.x, delta.y) < HANDLE_TAP_SLOP_PX) {
     return { kind: "ignore" };
   }
+
   if (gesture.direction === null) {
     return {
       kind: "move",
@@ -58,6 +61,7 @@ export function stepPreviewMiniPlayerGesture(
       ),
     };
   }
+
   return {
     kind: "resize",
     frame: resizePreviewMiniPlayer({
@@ -82,7 +86,9 @@ export function settlePreviewMiniPlayerResize(input: {
   readonly container: PreviewMiniPlayerSize;
 }): PreviewMiniPlayerFrame | null {
   const { frame, direction, held, source, container } = input;
+
   if (held.width * source.height === source.width * held.height) return null;
+
   return resizePreviewMiniPlayer({
     start: frame,
     direction,

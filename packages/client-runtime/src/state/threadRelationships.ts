@@ -38,6 +38,7 @@ export function resolveMergeBackTargetThreadId(
   projection: Pick<ThreadStructure, "thread"> | null,
 ): ThreadId | null {
   if (projection?.thread.lineage.relationshipToParent !== "fork") return null;
+
   return projection.thread.forkedFrom?.type === "run"
     ? projection.thread.forkedFrom.threadId
     : projection.thread.lineage.parentThreadId;
@@ -52,6 +53,7 @@ export function deriveThreadRelationshipGraph(input: {
   readonly projection: ThreadStructure | null;
 }): ThreadRelationshipGraph {
   const threadsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
+
   for (const thread of input.threads) {
     // Callers order shells from most to least authoritative. In particular,
     // live shells precede archived snapshots, which may still contain a stale
@@ -60,16 +62,21 @@ export function deriveThreadRelationshipGraph(input: {
       threadsById.set(thread.id, thread);
     }
   }
+
   const threads = [...threadsById.values()];
+
   const nodes = new Map<ThreadId, ThreadRelationshipNode>(
     threads.map((thread) => [thread.id, { threadId: thread.id, thread, missing: false }]),
   );
+
   const edgesByKey = new Map<string, ThreadRelationshipEdge>();
+
   const ensureNode = (threadId: ThreadId) => {
     if (!nodes.has(threadId)) {
       nodes.set(threadId, { threadId, thread: null, missing: true });
     }
   };
+
   const addEdge = (edge: ThreadRelationshipEdge) => {
     ensureNode(edge.sourceThreadId);
     ensureNode(edge.targetThreadId);
@@ -82,15 +89,18 @@ export function deriveThreadRelationshipGraph(input: {
   };
 
   const selectedThread = input.projection?.thread;
+
   const lineageThreads =
     selectedThread !== undefined && !threadsById.has(selectedThread.id)
       ? [...threads, { ...selectedThread, activityRunStatus: null, status: null }]
       : threads;
+
   for (const thread of lineageThreads) {
     const parentThreadId =
       thread.forkedFrom?.type === "run"
         ? thread.forkedFrom.threadId
         : thread.lineage.parentThreadId;
+
     if (parentThreadId === null) continue;
     addEdge({
       sourceThreadId: parentThreadId,
@@ -102,6 +112,7 @@ export function deriveThreadRelationshipGraph(input: {
 
   if (input.projection !== null) {
     const ownerThreadId = input.projection.thread.id;
+
     for (const subagent of input.projection.subagents) {
       if (subagent.childThreadId === null) continue;
       const child = threadsById.get(subagent.childThreadId);
@@ -116,6 +127,7 @@ export function deriveThreadRelationshipGraph(input: {
             : subagent.status),
       });
     }
+
     for (const transfer of input.projection.contextTransfers) {
       if (transfer.sourceThreadId === transfer.targetThreadId) continue;
       addEdge({
@@ -144,6 +156,7 @@ export function immediateThreadRelationships(
         : edge.targetThreadId === threadId
           ? edge.sourceThreadId
           : null;
+
     if (relatedId === null || visited.has(relatedId)) continue;
     visited.add(relatedId);
     rows.push({ threadId: relatedId, fromThreadId: threadId, depth: 1, edge });
@@ -166,14 +179,18 @@ export function threadRelationshipRowStatus(
   if (row.edge.kind === "transfer" || row.threadId === row.edge.targetThreadId) {
     return row.edge.status;
   }
+
   const thread = graph.nodes.get(row.threadId)?.thread;
+
   return thread?.activityRunStatus ?? thread?.status ?? null;
 }
 
 function threadCreatedAtMillis(node: ThreadRelationshipNode | undefined): number | null {
   const createdAt: unknown = node?.thread?.createdAt;
+
   if (!DateTime.isDateTime(createdAt)) return null;
   const millis = DateTime.toEpochMillis(createdAt);
+
   return Number.isFinite(millis) ? millis : null;
 }
 
@@ -189,20 +206,27 @@ export function orderWebThreadLineageRows(input: {
 }): ReadonlyArray<ThreadRelationshipWalkRow> {
   const pinRank = (row: ThreadRelationshipWalkRow): number => {
     if (isParentThreadRelationship(row.edge, input.currentThreadId)) return 0;
+
     if (row.threadId === input.mergeTargetThreadId) return 1;
+
     return 2;
   };
 
   return [...input.rows].sort((left, right) => {
     const rankDelta = pinRank(left) - pinRank(right);
+
     if (rankDelta !== 0) return rankDelta;
     const leftCreatedAt = threadCreatedAtMillis(input.graph.nodes.get(left.threadId));
     const rightCreatedAt = threadCreatedAtMillis(input.graph.nodes.get(right.threadId));
+
     if (leftCreatedAt !== rightCreatedAt) {
       if (leftCreatedAt === null) return 1;
+
       if (rightCreatedAt === null) return -1;
+
       return rightCreatedAt - leftCreatedAt;
     }
+
     return left.threadId < right.threadId ? -1 : left.threadId > right.threadId ? 1 : 0;
   });
 }

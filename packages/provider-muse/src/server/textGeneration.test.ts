@@ -1,32 +1,47 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type { NotificationHandler } from "@muse-code/sdk";
-import { ProviderInstanceId, type ServerProviderModel } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  TextGenerationError,
+  type ServerProviderModel,
+} from "@t3tools/contracts";
 import { MuseSettings } from "../settings.ts";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { vi } from "vite-plus/test";
 
 import type { MuseSdkHost } from "./sdk.ts";
 import { museModelCapabilities } from "./modelCatalog.ts";
-import { makeMuseTextGeneration } from "./textGeneration.ts";
+import { createMuseTextGeneration } from "./textGeneration.ts";
 
 const settings = Schema.decodeSync(MuseSettings)({ enabled: true });
+
 const modelSelection = createModelSelection(
   ProviderInstanceId.make("muse"),
   "muse-spark-1.3-contributor",
   [{ id: "reasoningEffort", value: "high" }],
 );
+
 const titleInput = {
   cwd: "/project/should-not-be-used",
   message: "Fix the login form",
   modelSelection,
 };
 
+type TestJsonValue = Schema.Json | undefined;
+
+type TestJsonObject = { readonly [key: string]: TestJsonValue };
+
+type TestEmit = (method: string, params: TestJsonObject) => void;
+
+const decodeJsonObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Json));
+
 function fixture(
-  onTurn?: (emit: (method: string, params: Record<string, unknown>) => void) => void,
+  onTurn?: (emit: TestEmit) => void,
   acknowledgeTurn = true,
   modelCatalog?: Effect.Effect<ReadonlyArray<ServerProviderModel>>,
 ) {
@@ -36,39 +51,47 @@ function fixture(
   const mintCommandId = () => `turn-${++commandSequence}`;
   const started = Promise.withResolvers<void>();
   const closed = Promise.withResolvers<void>();
-  const emit = (method: string, params: Record<string, unknown>) =>
+
+  const emit: TestEmit = (method, params) => {
+    const item = decodeJsonObject(params.item);
+
     handler({
       jsonrpc: "2.0",
       method,
-      params: {
-        sessionId: "session-1",
-        turnId: activeTurnId,
-        ...params,
-        ...(params.item
-          ? {
-              item: {
-                revision: 1,
-                turnId: activeTurnId,
-                ...(params.item as Record<string, unknown>),
-              },
-            }
-          : {}),
-      },
+      params: Option.isSome(item)
+        ? {
+            sessionId: "session-1",
+            turnId: activeTurnId,
+            ...params,
+            item: {
+              revision: 1,
+              turnId: activeTurnId,
+              ...item.value,
+            },
+          }
+        : { sessionId: "session-1", turnId: activeTurnId, ...params },
     });
+  };
+
   const host: MuseSdkHost = {
     initializeResult: { grantedCapabilities: [] },
     connection: {
       command: vi.fn(async (method, _params, options) => {
         // Connection.command overwrites params.commandId unless supplied in options.
         const commandId = options?.commandId ?? mintCommandId();
+
         if (method === "session/start") return { session: { sessionId: "session-1" } };
+
         if (method === "turn/start") {
           activeTurnId = commandId;
           started.resolve();
           onTurn?.(emit);
-          if (!acknowledgeTurn) return await new Promise<Record<string, unknown>>(() => {});
+
+          if (!acknowledgeTurn) return await new Promise<Record<string, Schema.Json>>(() => {});
+
           return { turnId: commandId };
         }
+
         return {};
       }),
       request: vi.fn(async () => ({})),
@@ -85,11 +108,14 @@ function fixture(
     }),
     exited: new Promise(() => {}),
   };
+
   const createHost = vi.fn(async () => host);
-  const make = makeMuseTextGeneration(settings, {
-    createHost,
-    ...(modelCatalog ? { modelCatalog } : {}),
-  });
+
+  const make = createMuseTextGeneration(
+    settings,
+    modelCatalog ? { createHost, modelCatalog } : { createHost },
+  );
+
   return {
     host,
     createHost,
@@ -100,14 +126,13 @@ function fixture(
   };
 }
 
-const finish =
-  (text: string) => (emit: (method: string, params: Record<string, unknown>) => void) => {
-    emit("item/updated", { item: { itemId: "answer", kind: "agentMessage", text: "partial" } });
-    emit("item/completed", {
-      item: { itemId: "answer", kind: "agentMessage", revision: 2, text },
-    });
-    emit("turn/completed", { terminal: "completed" });
-  };
+const finish = (text: string) => (emit: TestEmit) => {
+  emit("item/updated", { item: { itemId: "answer", kind: "agentMessage", text: "partial" } });
+  emit("item/completed", {
+    item: { itemId: "answer", kind: "agentMessage", revision: 2, text },
+  });
+  emit("turn/completed", { terminal: "completed" });
+};
 
 it.layer(NodeServices.layer)("Muse text generation", (it) => {
   it.effect("validates the final item once and closes an isolated restrictive host", () =>
@@ -163,6 +188,7 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
             },
           ]),
         );
+
         const service = yield* test.make;
         yield* service.generateThreadTitle({
           ...titleInput,
@@ -172,9 +198,11 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
             saved !== undefined ? [{ id: "reasoningEffort", value: saved }] : undefined,
           ),
         });
+
         const turn = vi
           .mocked(test.host.connection.command)
           .mock.calls.find(([method]) => method === "turn/start");
+
         expect(turn?.[1].reasoningEffort).toBe(expected);
         expect(Object.hasOwn(turn?.[1] ?? {}, "reasoningEffort")).toBe(expected !== undefined);
       }
@@ -195,6 +223,7 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
         emit("turn/completed", { turnId: "another-turn", terminal: "completed" });
         finish('{"title":"Fix login form"}')(emit);
       });
+
       const service = yield* test.make;
       expect(yield* service.generateThreadTitle(titleInput)).toEqual({ title: "Fix login form" });
       expect(test.host.connection.command).toHaveBeenCalledWith(
@@ -218,10 +247,11 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
         });
         emit("turn/completed", { terminal: "completed" });
       });
+
       const service = yield* test.make;
-      expect(yield* service.generateThreadTitle(titleInput).pipe(Effect.flip)).toMatchObject({
-        _tag: "TextGenerationError",
-      });
+      expect(yield* service.generateThreadTitle(titleInput).pipe(Effect.flip)).toBeInstanceOf(
+        TextGenerationError,
+      );
       expect(test.host.close).toHaveBeenCalledOnce();
     }),
   );
@@ -229,6 +259,7 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
   it.effect("explains a failed turn by Muse's error category", () =>
     Effect.gen(function* () {
       const message = "API error 429: raw provider text";
+
       const cases = [
         {
           error: { kind: "modelError", quota: { limitKind: "tierLimit", resetsAtMs: 1 } },
@@ -262,8 +293,10 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
             "Muse Code text generation failed. Check Muse login and availability on this T3 server host.",
         },
       ];
+
       for (const { error, reason, detail } of cases) {
         const raw = error === undefined ? reason : "message" in error ? error.message : message;
+
         const test = fixture((emit) =>
           emit("turn/completed", {
             terminal: "failed",
@@ -272,9 +305,11 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
               : { error: { message, ...error, retryable: false } }),
           }),
         );
+
         const service = yield* test.make;
         const failure = yield* service.generateThreadTitle(titleInput).pipe(Effect.flip);
-        expect(failure).toMatchObject({ _tag: "TextGenerationError", detail });
+        expect(failure).toBeInstanceOf(TextGenerationError);
+        expect(failure.detail).toBe(detail);
         expect(failure.detail).not.toContain(raw);
         expect(failure.cause).toMatchObject({ cause: { message: raw } });
         expect(test.host.close).toHaveBeenCalledOnce();
@@ -295,12 +330,14 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
     Effect.gen(function* () {
       const test = fixture();
       const service = yield* test.make;
+
       const pending = yield* service
         .generateThreadTitle(titleInput)
         .pipe(Effect.flip, Effect.forkChild);
+
       yield* Effect.promise(() => test.started);
       test.closeConnection();
-      expect(yield* Fiber.join(pending)).toMatchObject({ _tag: "TextGenerationError" });
+      expect(yield* Fiber.join(pending)).toBeInstanceOf(TextGenerationError);
       expect(test.host.close).toHaveBeenCalledOnce();
     }),
   );
@@ -325,10 +362,11 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
           availableChoices: [{ choiceId: "deny-1", decision: "denied" }],
         }),
       );
+
       const service = yield* test.make;
-      expect(yield* service.generateThreadTitle(titleInput).pipe(Effect.flip)).toMatchObject({
-        _tag: "TextGenerationError",
-      });
+      expect(yield* service.generateThreadTitle(titleInput).pipe(Effect.flip)).toBeInstanceOf(
+        TextGenerationError,
+      );
       expect(test.host.connection.command).toHaveBeenCalledWith("approval/decide", {
         sessionId: "session-1",
         approvalId: "approval-1",

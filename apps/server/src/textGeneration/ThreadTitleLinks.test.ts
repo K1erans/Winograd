@@ -8,6 +8,7 @@ import { resolveThreadTitleLinks } from "./ThreadTitleLinks.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 
 const layerRegistry = Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry);
+
 const encodeSubject = Schema.encodeSync(
   Schema.fromJsonString(Schema.Struct({ title: Schema.String, body: Schema.String })),
 );
@@ -17,6 +18,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const calls: string[] = [];
+
       const result = yield* resolveThreadTitleLinks({
         cwd: "/tmp/project",
         message:
@@ -31,6 +33,7 @@ it.effect(
                     calls.push(url.href);
                     // Change 1 puts an emoji across each limit; change 2 ends one inside it.
                     const pad = url.pathname.endsWith("/1") ? 0 : 1;
+
                     return {
                       title: `${"t".repeat(299 - pad)}🚀${"t".repeat(100)}`,
                       body: `${"b".repeat(1_199 - pad)}🚀${"b".repeat(800)}`,
@@ -40,6 +43,7 @@ it.effect(
           }),
         ),
       );
+
       expect(calls).toEqual(["https://forge.test/change/1", "https://forge.test/change/2"]);
       expect(result).toBe(
         [

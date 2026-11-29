@@ -28,14 +28,19 @@ export async function applyLinkedPromptToThreadDraft(
       m(msg("Could not open link")),
       m(msg("Drafts could not be loaded, so the prompt was not added.")),
     );
+
     return;
   }
+
   const action = linkedThreadDraftAction(getComposerDraftSnapshot(draftKey).text, prompt.text);
+
   if (action !== "ask") {
     if (action === "fill") setComposerDraftText(draftKey, prompt.text);
     showPromptLinkNotice(notice);
+
     return;
   }
+
   Dialog.alert(m(msg("Linked prompt ready. Replace draft?")), notice, [
     { text: m(msg("Keep mine")), style: "cancel" },
     {

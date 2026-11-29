@@ -18,6 +18,7 @@ describe("DesktopEarlyElectronStartup", () => {
       joinPath,
       readFileString: (path) => {
         assert.equal(path, "/home/user/.t3-test/userdata/desktop-settings.json");
+
         return JSON.stringify({ linuxPasswordStore: "kwallet6" });
       },
     });
@@ -54,22 +55,22 @@ describe("DesktopEarlyElectronStartup", () => {
 
   describe("resolveLinuxDisableFeaturesSwitch", () => {
     const hyprland = { XDG_CURRENT_DESKTOP: "Hyprland", XDG_SESSION_TYPE: "wayland" };
-    const releaseCommits: Record<string, string> = {
-      "0.48.0": "5ee35f914f921e5696030698e74fb5566a804768",
-      "0.48.1": "29e2e59fdbab8ed2cc23a20e3c6043d5decb5cdc",
-      "0.50.1": "4e242d086e20b32951fdc0ebcbfb4d41b5be8dcc",
-    };
-    const hyprctlVersion =
-      (version: string, overrides: Record<string, unknown> = {}) =>
-      () =>
-        JSON.stringify({
-          commit: releaseCommits[version] ?? "0123456789abcdef0123456789abcdef01234567",
-          version,
-          dirty: false,
-          tag: `v${version}`,
-          flags: [],
-          ...overrides,
-        });
+
+    const releaseCommits = new Map([
+      ["0.48.0", "5ee35f914f921e5696030698e74fb5566a804768"],
+      ["0.48.1", "29e2e59fdbab8ed2cc23a20e3c6043d5decb5cdc"],
+      ["0.50.1", "4e242d086e20b32951fdc0ebcbfb4d41b5be8dcc"],
+    ]);
+
+    const hyprctlVersion = (version: string) => () =>
+      JSON.stringify({
+        commit: releaseCommits.get(version) ?? "0123456789abcdef0123456789abcdef01234567",
+        version,
+        dirty: false,
+        tag: `v${version}`,
+        flags: [],
+      });
+
     const brokenHyprland = {
       env: hyprland,
       ozonePlatform: "wayland",
@@ -185,6 +186,7 @@ describe("Linux device scale persistence failures", () => {
       },
       readFileString: (path) => {
         reads.push(path);
+
         return "1.75";
       },
       writeFileString: (_path, value) => {

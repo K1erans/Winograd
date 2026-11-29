@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
@@ -21,6 +22,7 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 
 const PREVIEW_PARTITION_PREFIX = "persist:t3code-preview-";
+
 /** Ephemeral partitions omit persist: but retain a product prefix so the webview gate recognizes them. */
 const PREVIEW_EPHEMERAL_PARTITION_PREFIX = "t3code-preview-ephemeral-";
 const PROFILE_PARTITION_MARKER = "profile-";
@@ -55,8 +57,10 @@ const NEVER_EXTERNAL_PROTOCOLS: ReadonlySet<string> = new Set([
 
 const externalProtocolPromptUrl = (rawUrl: string | undefined): string | null => {
   if (!rawUrl) return null;
+
   try {
     const url = new URL(rawUrl);
+
     return NEVER_EXTERNAL_PROTOCOLS.has(url.protocol) ? null : url.href;
   } catch {
     return null;
@@ -75,24 +79,30 @@ const GREASE_VERSIONS = ["8", "99", "24"];
  * The low-entropy User-Agent client hints the renderer sends on fetches. Mirrors Chromium's
  * GenerateBrandVersionList with no embedder brand, as Electron builds it.
  */
-export const lowEntropyClientHints = (
-  chromeVersion: string,
-  platform: NodeJS.Platform,
-): Record<string, string> => {
+export const lowEntropyClientHints = (chromeVersion: string, platform: NodeJS.Platform) => {
   const major = Number.parseInt(chromeVersion, 10);
   const grease = `"Not${GREASE_CHARS[major % 11]}A${GREASE_CHARS[(major + 1) % 11]}Brand";v="${GREASE_VERSIONS[major % 3]}"`;
   const chromium = `"Chromium";v="${major}"`;
+
+  const platformName = Match.value(platform).pipe(
+    Match.when("darwin", () => "macOS"),
+    Match.when("win32", () => "Windows"),
+    Match.orElse(() => "Linux"),
+  );
+
   return {
     "sec-ch-ua": major % 2 === 0 ? `${grease}, ${chromium}` : `${chromium}, ${grease}`,
     "sec-ch-ua-mobile": "?0",
-    "sec-ch-ua-platform": `"${platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : "Linux"}"`,
+    "sec-ch-ua-platform": `"${platformName}"`,
   };
 };
 
 const isPotentiallyTrustworthy = (rawUrl: string): boolean => {
   try {
     const { protocol, hostname } = new URL(rawUrl);
+
     if (protocol === "https:") return true;
+
     return (
       protocol === "http:" &&
       (hostname === "localhost" ||
@@ -112,8 +122,10 @@ const truncateForPrompt = (text: string): string =>
 
 const permissionOrigin = (rawUrl: string | undefined): string | null => {
   if (!rawUrl) return null;
+
   try {
     const { origin } = new URL(rawUrl);
+
     return origin === "null" ? null : origin;
   } catch {
     return null;
@@ -138,6 +150,7 @@ const OVERRIDABLE_CERTIFICATE_ERRORS: ReadonlyMap<string, string> = new Map([
 const certificateOrigin = (rawUrl: string): string | null => {
   try {
     const url = new URL(rawUrl);
+
     return url.protocol === "https:" || url.protocol === "wss:" ? `https://${url.host}` : null;
   } catch {
     return null;
@@ -149,7 +162,9 @@ const CertificateApproval = Schema.Struct({
   fingerprint: Schema.String,
   error: Schema.String,
 });
+
 type CertificateApproval = typeof CertificateApproval.Type;
+
 const CertificateApprovalsJson = Schema.fromJsonString(Schema.Array(CertificateApproval));
 const decodeCertificateApprovals = Schema.decodeEffect(CertificateApprovalsJson);
 const encodeCertificateApprovals = Schema.encodeEffect(CertificateApprovalsJson);
@@ -163,6 +178,7 @@ const CERTIFICATE_APPROVALS_FILE = "t3code-certificate-approvals.json";
 /** Server-chosen certificate names must not add lines or flood the prompt. */
 const promptCertificateName = (name: string): string => {
   const flat = name.replace(/\s+/g, " ").trim();
+
   return flat.length > 120 ? `${flat.slice(0, 120)}…` : flat;
 };
 
@@ -181,7 +197,11 @@ interface CertificateTrust {
 type MediaDevice = "camera" | "microphone";
 
 const mediaDeviceFor = (mediaType: string | undefined): MediaDevice | null =>
-  mediaType === "video" ? "camera" : mediaType === "audio" ? "microphone" : null;
+  Match.value(mediaType).pipe(
+    Match.when("video", () => "camera" as const),
+    Match.when("audio", () => "microphone" as const),
+    Match.orElse(() => null),
+  );
 
 // Whole sentences per device set, so each language can phrase them its own way.
 const mediaRequestMessage = (devices: ReadonlyArray<MediaDevice>, origin: string): string =>
@@ -209,10 +229,13 @@ const ensureSystemMediaAccess = async (
 ): Promise<ReadonlyArray<MediaDevice>> => {
   if (platform !== "darwin") return [];
   const statuses = devices.map((device) => systemPreferences.getMediaAccessStatus(device));
+
   const refused = devices.filter(
     (_device, index) => statuses[index] !== "granted" && statuses[index] !== "not-determined",
   );
+
   if (refused.length > 0) return refused;
+
   const results = await Promise.all(
     devices.map((device, index) =>
       statuses[index] === "granted"
@@ -220,6 +243,7 @@ const ensureSystemMediaAccess = async (
         : systemPreferences.askForMediaAccess(device).catch(() => false),
     ),
   );
+
   return devices.filter((_device, index) => !results[index]);
 };
 
@@ -283,6 +307,7 @@ export const BrowserSessionGetSessionError = Schema.Union([
   BrowserSessionPartitionDerivationError,
   BrowserSessionCreationError,
 ]);
+
 export type BrowserSessionGetSessionError = typeof BrowserSessionGetSessionError.Type;
 
 export const BrowserSessionError = Schema.Union([
@@ -291,6 +316,7 @@ export const BrowserSessionError = Schema.Union([
   BrowserSessionStorageClearError,
   BrowserSessionCacheClearError,
 ]);
+
 export type BrowserSessionError = typeof BrowserSessionError.Type;
 
 export class BrowserSession extends Context.Service<
@@ -344,7 +370,9 @@ const encodeScopeForDigest = (scope: string): Uint8Array =>
 const previewHostWindow = (guest: WebContents | null): BrowserWindow | undefined => {
   if (guest === null || guest.isDestroyed()) return undefined;
   const host = guest.hostWebContents ?? guest;
+
   if (host.isDestroyed()) return undefined;
+
   return BrowserWindow.fromWebContents(host) ?? undefined;
 };
 
@@ -360,6 +388,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
   // One prompt at a time, so a page cannot stack dialogs by looping a deep link.
   let permissionPromptOpen = false;
   let mediaRecoveryOpen = false;
+
   /** Settles with `undefined` when the user gave no answer: another prompt was open or the dialog failed. */
   const promptPermission = (
     requester: WebContents | null,
@@ -372,31 +401,40 @@ export const make = Effect.gen(function* BrowserSessionMake() {
   ): void => {
     if (permissionPromptOpen || requester?.isDestroyed()) {
       callback(undefined);
+
       return;
     }
+
     permissionPromptOpen = true;
     const dismiss = new AbortController();
     const abandon = () => dismiss.abort();
     requester?.once("destroyed", abandon);
+
     const settle = (answer: boolean | undefined) =>
       Effect.sync(() => {
         permissionPromptOpen = false;
         requester?.off("destroyed", abandon);
         callback(dismiss.signal.aborted || requester?.isDestroyed() ? undefined : answer);
       });
+
+    const dialogOptions: Electron.MessageBoxOptions = {
+      type: "question",
+      signal: dismiss.signal,
+      buttons: [...prompt.buttons],
+      // Default to deny so an Enter typed into the page cannot accept a prompt it raised.
+      defaultId: 1,
+      cancelId: 1,
+      message: prompt.message,
+    };
+
+    if (prompt.detail !== undefined) {
+      dialogOptions.detail = prompt.detail;
+    }
+
     runFork(
       electronDialog
         .showMessageBox(
-          {
-            type: "question",
-            signal: dismiss.signal,
-            buttons: [...prompt.buttons],
-            // Default to deny so an Enter typed into the page cannot accept a prompt it raised.
-            defaultId: 1,
-            cancelId: 1,
-            message: prompt.message,
-            ...(prompt.detail === undefined ? {} : { detail: prompt.detail }),
-          },
+          dialogOptions,
           platform === "win32" ? undefined : previewHostWindow(requester),
         )
         .pipe(
@@ -407,6 +445,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
         ),
     );
   };
+
   /** Electron launches external protocols after granting openExternal; untrusted pages require confirmation. */
   const confirmOpenExternal = (
     requester: WebContents | null,
@@ -414,10 +453,13 @@ export const make = Effect.gen(function* BrowserSessionMake() {
     callback: (granted: boolean) => void,
   ): void => {
     const url = externalProtocolPromptUrl(rawUrl);
+
     if (url === null) {
       callback(false);
+
       return;
     }
+
     promptPermission(
       requester,
       {
@@ -438,6 +480,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
 
   const certificateTrust = new WeakMap<Session, CertificateTrust>();
   const writeCertificateApprovals = yield* Semaphore.make(1);
+
   const loadCertificateTrust = Effect.fn("BrowserSession.loadCertificateTrust")(function* (
     browserSession: Session,
   ) {
@@ -445,28 +488,29 @@ export const make = Effect.gen(function* BrowserSessionMake() {
       browserSession.storagePath == null
         ? null
         : path.join(browserSession.storagePath, CERTIFICATE_APPROVALS_FILE);
+
     const approvals: ReadonlyArray<CertificateApproval> =
       file === null
         ? []
         : yield* fileSystem.readFileString(file).pipe(
             Effect.flatMap(decodeCertificateApprovals),
-            Effect.catchTags({
-              PlatformError: (error) =>
-                error.reason._tag === "NotFound" ? Effect.succeed([]) : Effect.fail(error),
-            }),
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])),
             Effect.catch((cause) =>
               Effect.logWarning("Ignored saved certificate approvals.", { file, cause }).pipe(
                 Effect.as([]),
               ),
             ),
           );
+
     const trust: CertificateTrust = {
       file,
       approvals: new Map(approvals.map((approval) => [certificateApprovalKey(approval), approval])),
       revocations: 0,
     };
+
     return trust;
   });
+
   const writeApprovalsFile = Effect.fn("BrowserSession.writeApprovalsFile")(function* (
     file: string,
     approvals: ReadonlyMap<string, CertificateApproval>,
@@ -478,6 +522,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
       yield* encodeCertificateApprovals([...approvals.values()]),
     );
   });
+
   /**
    * Saved before it is trusted, so a failed write cannot leave an approval that
    * silently ends at restart. Writes share one lock, so a slower write cannot
@@ -490,14 +535,19 @@ export const make = Effect.gen(function* BrowserSessionMake() {
     revocations: number,
   ) {
     if (trust.revocations !== revocations) return false;
+
     if (trust.file !== null) {
       yield* writeApprovalsFile(trust.file, new Map(trust.approvals).set(key, approval));
+
       // A revocation during the write queues its own rewrite behind this one.
       if (trust.revocations !== revocations) return false;
     }
+
     trust.approvals.set(key, approval);
+
     return true;
   }, writeCertificateApprovals.withPermits(1));
+
   /**
    * Rewrites the file from memory. Clearing cookies runs this even when memory
    * is already empty, so retrying after a failed removal still deletes the file.
@@ -514,6 +564,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
     readonly key: string;
     readonly callbacks: Array<(trusted: boolean) => void>;
   } | null = null;
+
   const confirmCertificate = (
     contents: WebContents,
     trust: CertificateTrust,
@@ -523,35 +574,44 @@ export const make = Effect.gen(function* BrowserSessionMake() {
     callback: (trusted: boolean) => void,
   ): void => {
     const key = certificateApprovalKey(approval);
+
     if (certificatePrompt !== null) {
       if (certificatePrompt.trust === trust && certificatePrompt.key === key) {
         certificatePrompt.callbacks.push(callback);
       } else {
         callback(false);
       }
+
       return;
     }
+
     const prompt = { trust, key, callbacks: [callback] };
     certificatePrompt = prompt;
     // A prompt for a tab that closed or moved on would approve a page nobody is waiting for.
     const dismiss = new AbortController();
     const abandon = () => dismiss.abort();
+
     const navigated = (
       event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
     ) => {
       if (event.isMainFrame && !event.isSameDocument) abandon();
     };
+
     contents.once("destroyed", abandon);
     contents.on("did-start-navigation", navigated);
+
     const settle = (trusted: boolean) =>
       Effect.sync(() => {
         certificatePrompt = null;
+
         if (!contents.isDestroyed()) {
           contents.off("destroyed", abandon);
           contents.off("did-start-navigation", navigated);
         }
+
         for (const waiter of prompt.callbacks) waiter(trusted);
       });
+
     const host = new URL(approval.origin).host;
     const revocations = trust.revocations;
     runFork(
@@ -616,6 +676,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
         ),
     );
   };
+
   yield* electronApp.on(
     "certificate-error",
     (
@@ -632,18 +693,24 @@ export const make = Effect.gen(function* BrowserSessionMake() {
       const trust = certificateTrust.get(contents.session);
       const origin = certificateOrigin(url);
       const reason = OVERRIDABLE_CERTIFICATE_ERRORS.get(error);
+
       if (trust === undefined || origin === null || reason === undefined) return;
       const approval = { origin, fingerprint: certificate.fingerprint, error };
       event.preventDefault();
+
       if (trust.approvals.has(certificateApprovalKey(approval))) {
         callback(true);
+
         return;
       }
+
       // Only a page navigation asks; a subresource the user has not accepted stays blocked.
       if (!isMainFrame) {
         callback(false);
+
         return;
       }
+
       confirmCertificate(contents, trust, approval, certificate, reason, callback);
     },
   );
@@ -654,11 +721,13 @@ export const make = Effect.gen(function* BrowserSessionMake() {
     browserSession: Session,
   ) {
     const trust = certificateTrust.get(browserSession);
+
     if (trust === undefined) return;
     const hadApprovals = trust.approvals.size > 0;
     trust.revocations += 1;
     trust.approvals.clear();
     const saved = yield* saveCertificateApprovals(trust).pipe(Effect.result);
+
     // An open connection already passed its certificate check.
     if (hadApprovals) {
       yield* Effect.tryPromise({
@@ -666,6 +735,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
         catch: (cause) => new BrowserSessionStorageClearError({ partition, cause }),
       });
     }
+
     if (Result.isFailure(saved)) {
       return yield* new BrowserSessionStorageClearError({ partition, cause: saved.failure });
     }
@@ -673,8 +743,10 @@ export const make = Effect.gen(function* BrowserSessionMake() {
 
   /** Camera and microphone answers by Session; clearing a profile's cookies forgets them too. */
   const mediaConsentBySession = new WeakMap<Session, MediaConsent>();
+
   const forgetMediaDecisions = (browserSession: Session): void => {
     const consent = mediaConsentBySession.get(browserSession);
+
     if (consent === undefined) return;
     consent.resets += 1;
     consent.decisions.clear();
@@ -696,7 +768,9 @@ export const make = Effect.gen(function* BrowserSessionMake() {
           }),
       ),
     );
+
     const prefix = persistent ? PREVIEW_PARTITION_PREFIX : PREVIEW_EPHEMERAL_PARTITION_PREFIX;
+
     return `${prefix}${namespace === "profile" ? PROFILE_PARTITION_MARKER : ""}${Hex.encode(digest).slice(0, 20)}`;
   });
 
@@ -706,17 +780,22 @@ export const make = Effect.gen(function* BrowserSessionMake() {
     namespace?: BrowserSessionPartitionNamespace,
   ) {
     const partition = yield* getPartition(scope, persistent, namespace);
+
     return yield* SynchronizedRef.modifyEffect(sessionsRef, (sessions) => {
       const existing = sessions.get(partition);
+
       if (existing) return Effect.succeed([existing, sessions] as const);
+
       return Effect.try({
         try: () => {
           const browserSession = session.fromPartition(partition);
+
           // Location and clipboard decisions are remembered separately for each origin.
           const permissionDecisions = {
             "clipboard-read": new Map<string, boolean>(),
             geolocation: new Map<string, boolean>(),
           };
+
           const confirmOriginPermission = (
             requester: WebContents,
             permission: keyof typeof permissionDecisions,
@@ -724,17 +803,23 @@ export const make = Effect.gen(function* BrowserSessionMake() {
             callback: (granted: boolean) => void,
           ): void => {
             const origin = permissionOrigin(rawUrl);
+
             if (origin === null) {
               // A frame URL such as about:srcdoc cannot establish whether its origin is inherited or opaque.
               callback(false);
+
               return;
             }
+
             const decisions = permissionDecisions[permission];
             const remembered = decisions.get(origin);
+
             if (remembered !== undefined) {
               callback(remembered);
+
               return;
             }
+
             promptPermission(
               requester,
               {
@@ -757,11 +842,13 @@ export const make = Effect.gen(function* BrowserSessionMake() {
               },
             );
           };
+
           // Camera and microphone ask once per origin and device, like clipboard reads.
           const mediaConsent: MediaConsent = { decisions: new Map(), resets: 0 };
           mediaConsentBySession.set(browserSession, mediaConsent);
           const mediaDecisions = mediaConsent.decisions;
           const mediaKey = (origin: string, device: MediaDevice) => `${device} ${origin}`;
+
           const confirmMedia = (
             requester: WebContents,
             rawUrl: string | undefined,
@@ -769,29 +856,40 @@ export const make = Effect.gen(function* BrowserSessionMake() {
             callback: (granted: boolean) => void,
           ): void => {
             const origin = permissionOrigin(rawUrl);
+
             const devices = [
               ...new Set((mediaTypes ?? []).map(mediaDeviceFor).filter((d) => d !== null)),
             ];
+
             if (origin === null || devices.length === 0) {
               callback(false);
+
               return;
             }
+
             // A reset while a prompt or the macOS check is pending must not grant or remember.
             const resets = mediaConsent.resets;
+
             const isStale = () =>
               mediaConsent.resets !== resets || requester?.isDestroyed() === true;
+
             const finish = (granted: boolean) => {
               if (!granted || isStale()) {
                 callback(false);
+
                 return;
               }
+
               void ensureSystemMediaAccess(platform, devices).then(
                 (blocked) => {
                   const systemGranted = blocked.length === 0;
+
                   if (isStale()) {
                     callback(false);
+
                     return;
                   }
+
                   if (!systemGranted && !mediaRecoveryOpen) {
                     mediaRecoveryOpen = true;
                     runFork(
@@ -819,25 +917,33 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                         ),
                     );
                   }
+
                   callback(systemGranted);
                 },
                 () => callback(false),
               );
             };
+
             const remembered = devices.map((device) =>
               mediaDecisions.get(mediaKey(origin, device)),
             );
+
             if (remembered.some((answer) => answer === false)) {
               callback(false);
+
               return;
             }
+
             if (remembered.every((answer) => answer === true)) {
               finish(true);
+
               return;
             }
+
             const undecided = devices.filter(
               (device) => !mediaDecisions.has(mediaKey(origin, device)),
             );
+
             promptPermission(
               requester,
               {
@@ -852,10 +958,12 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                   for (const device of undecided)
                     mediaDecisions.set(mediaKey(origin, device), answer);
                 }
+
                 finish(answer === true);
               },
             );
           };
+
           // Rewriting Electron's native User-Agent makes Turnstile fail integrity checks with error 600010.
           browserSession.setPermissionRequestHandler(
             (webContents, permission, callback, details) => {
@@ -865,8 +973,10 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                   "externalURL" in details ? details.externalURL : undefined,
                   callback,
                 );
+
                 return;
               }
+
               if (permission === "clipboard-read" || permission === "geolocation") {
                 confirmOriginPermission(
                   webContents,
@@ -874,8 +984,10 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                   "requestingUrl" in details ? details.requestingUrl : undefined,
                   callback,
                 );
+
                 return;
               }
+
               if (permission === "media") {
                 confirmMedia(
                   webContents,
@@ -884,8 +996,10 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                   "mediaTypes" in details ? details.mediaTypes : undefined,
                   callback,
                 );
+
                 return;
               }
+
               callback(ALLOWED_PREVIEW_PERMISSIONS.has(permission));
             },
           );
@@ -897,9 +1011,11 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                   true
                 );
               }
+
               if (permission === "media") {
                 const origin = permissionOrigin(requestingOrigin);
                 const device = mediaDeviceFor(details?.mediaType);
+
                 return (
                   origin !== null &&
                   device !== null &&
@@ -908,6 +1024,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                     systemPreferences.getMediaAccessStatus(device) === "granted")
                 );
               }
+
               return ALLOWED_PREVIEW_PERMISSIONS.has(permission);
             },
           );
@@ -917,6 +1034,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
             { urls: ["http://*/*", "https://*/*"] },
             ({ url, resourceType, requestHeaders }, callback) => {
               let next = requestHeaders;
+
               if (
                 (resourceType === "mainFrame" || resourceType === "subFrame") &&
                 !Object.keys(requestHeaders).some((name) => name.toLowerCase() === "sec-ch-ua") &&
@@ -924,18 +1042,22 @@ export const make = Effect.gen(function* BrowserSessionMake() {
               ) {
                 next = { ...next, ...clientHints };
               }
+
               if (isTeamsUrl(url)) {
                 const userAgent = Object.entries(next).find(
                   ([name]) => name.toLowerCase() === "user-agent",
                 );
+
                 if (userAgent !== undefined) {
                   const [name, value] = userAgent;
                   next = { ...next, [name]: value.replace(/ Electron\/\S+/, "") };
                 }
               }
+
               callback(next === requestHeaders ? {} : { requestHeaders: next });
             },
           );
+
           return browserSession;
         },
         catch: (cause) =>
@@ -951,6 +1073,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
               certificateTrust.set(browserSession, trust);
               const next = new Map(sessions);
               next.set(partition, browserSession);
+
               return [browserSession, next] as const;
             }),
           ),
@@ -968,6 +1091,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
     clearCookies: Effect.fn("BrowserSession.clearCookies")(function* (partitions?) {
       const sessions = yield* SynchronizedRef.get(sessionsRef);
       const selected = selectSessions(sessions, partitions);
+
       for (const [, browserSession] of selected) forgetMediaDecisions(browserSession);
       yield* Effect.forEach(
         selected,
@@ -990,8 +1114,10 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                   cause,
                 }),
             }).pipe(Effect.result);
+
             // Approvals go even when the storage clear fails, since the user asked to forget them.
             yield* revokeCertificates(partition, browserSession);
+
             if (Result.isFailure(cleared)) return yield* cleared.failure;
           }),
         { concurrency: "unbounded", discard: true },
@@ -999,6 +1125,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
     }),
     cookiesCleared: Effect.fn("BrowserSession.cookiesCleared")(function* (browserSession) {
       const sessions = yield* SynchronizedRef.get(sessionsRef);
+
       for (const [partition, candidate] of sessions) {
         if (candidate !== browserSession) continue;
         forgetMediaDecisions(browserSession);

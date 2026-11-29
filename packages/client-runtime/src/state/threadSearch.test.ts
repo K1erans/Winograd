@@ -41,6 +41,7 @@ it("encodes scoped thread keys without delimiter collisions", () => {
     environmentId: EnvironmentId.make("env\u0000thread"),
     threadId: ThreadId.make("id"),
   });
+
   const second = threadSearchMatchKey({
     environmentId: EnvironmentId.make("env"),
     threadId: ThreadId.make("thread\u0000id"),
@@ -51,13 +52,16 @@ it("encodes scoped thread keys without delimiter collisions", () => {
 
 it("ignores invalid search keys", () => {
   let searchCount = 0;
+
   const searchAtom = createThreadSearchResultsAtomFamily<Error>({
     getSearchAtom: () => {
       searchCount += 1;
+
       return Atom.make(AsyncResult.success({ matches: [] }));
     },
     labelPrefix: "test:thread-search",
   }).results;
+
   const registry = AtomRegistry.make();
 
   try {
@@ -84,6 +88,7 @@ it("merges successful environments, and reports a failure only when none answere
       },
     ],
   };
+
   const searchAtom = createThreadSearchResultsAtomFamily<Error>({
     getSearchAtom: (environmentId) =>
       environmentId === envA
@@ -95,6 +100,7 @@ it("merges successful environments, and reports a failure only when none answere
           ),
     labelPrefix: "test:thread-search",
   }).results;
+
   const registry = AtomRegistry.make();
 
   const state = registry.get(searchAtom(makeThreadSearchKey([envB, envA], "needle")));
@@ -118,17 +124,22 @@ it("merges successful environments, and reports a failure only when none answere
 
 it("asks environments that omit older settled threads for their rows, with the caller's scope", () => {
   const inputs: Array<readonly [EnvironmentId, OrchestrationV2SearchThreadsInput]> = [];
+  // SAFETY: the search atom only passes rows through; the test compares identity.
   const row = { id: ThreadId.make("thread-old") } as OrchestrationV2ThreadShell;
+
   const search = createThreadSearchResultsAtomFamily<Error>({
     getSearchAtom: (environmentId, input) => {
       inputs.push([environmentId, input]);
+
       return Atom.make(AsyncResult.success({ matches: [], snapshotSequence: 9, threads: [row] }));
     },
     olderSettledBefore: (environmentId) =>
       Atom.make(environmentId === envA ? "2026-10-01T00:00:00.000Z" : null),
     labelPrefix: "test:thread-search",
   });
+
   const registry = AtomRegistry.make();
+
   const scope = {
     projectIds: [ProjectId.make("project-a")],
     environmentLabels: { [envA]: "Laptop" },
@@ -173,6 +184,7 @@ it("keeps the previous results visible only while a refined or widened query is 
       },
     ],
   };
+
   expect(visibleThreadSearch("websocke", null, previous)).toBe(previous);
   expect(visibleThreadSearch("webso", null, previous)).toBe(previous);
   expect(visibleThreadSearch("billing", null, previous)).toEqual({ query: "", matches: [] });
@@ -191,6 +203,7 @@ it("ranks recent threads by this client's own latest open", () => {
     latestUserMessageAt: null,
     opens: { openedAt: 1_000, score: 1, picks: [] },
   };
+
   claimThreadOpen(envA, "thread-local", 5_000);
   expect(threadSearchSubject(thread, null).opens?.openedAt).toBe(5_000);
   // Also when the server has no record of opens, as an older server would not.
@@ -216,6 +229,7 @@ it("counts recency from what the user wrote, else from when the thread began", (
     latestUserMessageAt: "2026-10-20T00:00:00.000Z",
     opens: null,
   };
+
   expect(
     threadSearchSubject({ ...thread, latestUserAuthoredMessageAt: null }, null).activityAt,
   ).toBe(Date.parse("2026-10-01T00:00:00.000Z"));

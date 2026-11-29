@@ -69,6 +69,7 @@ function ConfiguredT3ConnectSidebarSignIn() {
       </SidebarMenu>
     );
   }
+
   if (!isLoaded || isSignedIn) return null;
 
   return (

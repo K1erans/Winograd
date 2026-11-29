@@ -14,9 +14,12 @@ export function pickElementAtPoint<E extends { readonly shadowRoot: PickScope<E>
 ): E | null {
   for (const candidate of scope.elementsFromPoint(x, y)) {
     if (!scope.contains(candidate) || isExcluded(candidate)) continue;
+
     const inner =
       candidate.shadowRoot && pickElementAtPoint(candidate.shadowRoot, x, y, isExcluded);
+
     return inner ?? candidate;
   }
+
   return null;
 }

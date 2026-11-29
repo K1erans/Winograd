@@ -133,6 +133,7 @@ import { downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
+import { Predicate, Match } from "effect";
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
@@ -149,6 +150,7 @@ const SIDEBAR_PROJECT_SORT_ORDER_LABELS: Record<SidebarProjectSortOrder, string>
   created_at: msg("Created at"),
   manual: msg("Manual"),
 };
+
 const isSidebarProjectSortOrder = Schema.is(SidebarProjectSortOrder);
 
 const TIMESTAMP_FORMAT_LABELS = {
@@ -169,6 +171,7 @@ const QUIT_CONFIRMATION_MODE_LABELS: Record<QuitConfirmationMode, string> = {
 };
 
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
+
 function AboutVersionSection() {
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -177,11 +180,13 @@ function AboutVersionSection() {
   const [switchChannel, setSwitchChannel] = useState<DesktopUpdateChannel | null>(null);
   const [isUpdateActionPending, setIsUpdateActionPending] = useState(false);
   const { environments } = useEnvironments();
+
   const sessionStates = useAtomValue(
     environmentSessionStatesAtom(
       environmentIdsKey(environments.map(({ environmentId }) => environmentId)),
     ),
   );
+
   // A second run would replace the first run's progress and local download.
   const updateRun = useUpdateEverythingRun();
   const checkProviderUpdates = useCheckProviderUpdates();
@@ -190,18 +195,23 @@ function AboutVersionSection() {
   const selectedUpdateChannel = updateState?.channel ?? "latest";
   // The desktop updates this machine, whose policy the primary environment reports.
   const primaryPolicy = usePrimaryManagedPolicy();
+
   const updatesDenial = hasDesktopBridge
     ? managedUpdatesDenial(primaryPolicy, messages)
     : undefined;
+
   const nightlyDeniedBy =
     hasDesktopBridge && primaryPolicy?.limits?.updates?.allowNightly === false
       ? primaryPolicy.organization
       : undefined;
+
   const selectedHostedAppChannel = hasDesktopBridge ? null : HOSTED_APP_CHANNEL;
+
   // A switch that failed part way leaves this app or a server on the other track.
   // With its updater off, a switch cannot move this app, so it is not counted.
   const appOffTrack =
     updateState?.enabled !== false && desktopUpdateChannelOf(APP_VERSION) !== selectedUpdateChannel;
+
   const unswitchedMachines =
     (appOffTrack ? 1 : 0) +
     environments.filter(
@@ -219,12 +229,14 @@ function AboutVersionSection() {
 
   const handleButtonClick = async () => {
     const bridge = window.desktopBridge;
+
     if (!bridge) return;
 
     const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
 
     if (action === "download") {
       void downloadLocalUpdate(bridge, { notifyDownloaded: false });
+
       return;
     }
 
@@ -232,6 +244,7 @@ function AboutVersionSection() {
       if (isUpdateActionPending) return;
       setIsUpdateActionPending(true);
       let confirmed = false;
+
       try {
         confirmed = await ensureLocalApi().dialogs.confirm(
           getDesktopUpdateInstallConfirmationMessage(
@@ -251,15 +264,20 @@ function AboutVersionSection() {
                 : gt("Update confirmation failed."),
           }),
         );
+
         return;
       }
+
       if (!confirmed) {
         setIsUpdateActionPending(false);
+
         return;
       }
+
       void installDesktopUpdate(bridge)
         .then((result) => {
           const actionError = getDesktopUpdateActionError(result);
+
           if (!actionError) return;
           toastManager.add(
             stackedThreadToast({
@@ -269,23 +287,24 @@ function AboutVersionSection() {
             }),
           );
         })
-        .catch((error: unknown) => {
+        .catch((cause: unknown) => {
           toastManager.add(
             stackedThreadToast({
               type: "error",
               title: gt("Could not install update"),
               description:
-                error instanceof Error
-                  ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+                cause instanceof Error
+                  ? (thrownErrorMessage(cause, resolveMessage) ?? cause.message)
                   : gt("Install failed."),
             }),
           );
         })
         .finally(() => setIsUpdateActionPending(false));
+
       return;
     }
 
-    if (typeof bridge.checkForUpdate !== "function") return;
+    if (!Predicate.isFunction(bridge.checkForUpdate)) return;
     void checkProviderUpdates();
     void bridge
       .checkForUpdate()
@@ -303,14 +322,14 @@ function AboutVersionSection() {
           );
         }
       })
-      .catch((error: unknown) => {
+      .catch((cause: unknown) => {
         toastManager.add(
           stackedThreadToast({
             type: "error",
             title: gt("Could not check for updates"),
             description:
-              error instanceof Error
-                ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+              cause instanceof Error
+                ? (thrownErrorMessage(cause, resolveMessage) ?? cause.message)
                 : gt("Update check failed."),
           }),
         );
@@ -319,20 +338,30 @@ function AboutVersionSection() {
 
   const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
   const buttonTooltip = updateState ? getDesktopUpdateButtonTooltip(updateState, messages) : null;
+
   const buttonDisabled =
     action === "none"
       ? !canCheckForUpdate(updateState)
       : isDesktopUpdateButtonDisabled(updateState);
 
-  const actionLabel: Record<string, string> = { download: gt("Download"), install: gt("Install") };
-  const statusLabel: Record<string, string> = {
-    checking: gt("Checking…"),
-    downloading: gt("Downloading…"),
-    // Off its track, "up to date" only means no switch is pending; Review moves it.
-    ...(appOffTrack ? {} : { "up-to-date": gt("Up to Date") }),
-  };
+  const actionLabel = new Map([
+    ["download", gt("Download")],
+    ["install", gt("Install")],
+  ]);
+
+  const statusLabel = new Map([
+    ["checking", gt("Checking…")],
+    ["downloading", gt("Downloading…")],
+  ]);
+
+  // Off its track, "up to date" only means no switch is pending; Review moves it.
+  if (!appOffTrack) statusLabel.set("up-to-date", gt("Up to Date"));
+
   const buttonLabel =
-    actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt("Check for Updates");
+    actionLabel.get(action) ??
+    statusLabel.get(updateState?.status ?? "") ??
+    gt("Check for Updates");
+
   const description =
     action === "download" || action === "install"
       ? gt("Update available.")
@@ -413,6 +442,7 @@ function AboutVersionSection() {
               value={selectedUpdateChannel}
               onValueChange={(value) => {
                 if (value !== selectedUpdateChannel) {
+                  // SAFETY: the select only offers DesktopUpdateChannel item values.
                   setSwitchChannel(value as DesktopUpdateChannel);
                 }
               }}
@@ -449,6 +479,7 @@ function AboutVersionSection() {
               value={selectedHostedAppChannel}
               onValueChange={(value) => {
                 if (value === selectedHostedAppChannel) return;
+                // SAFETY: the select only offers HostedAppChannel item values.
                 window.location.assign(
                   buildHostedChannelSelectionUrl({ channel: value as HostedAppChannel }),
                 );
@@ -480,6 +511,7 @@ function AboutVersionSection() {
 export function useSettingsRestore(onRestored?: () => void) {
   const messages = useMessages();
   const gt = useGT();
+
   const {
     theme,
     setTheme,
@@ -489,6 +521,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     clearThemeHalves,
     themeHalves,
   } = useTheme();
+
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
 
@@ -496,6 +529,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     settings.textGenerationModelSelection ?? null,
     DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
   );
+
   const isBackgroundActivityDirty = hasChangedBackgroundActivitySettings(settings);
 
   const changedSettingLabels = [
@@ -659,6 +693,7 @@ export function useSettingsRestore(onRestored?: () => void) {
   const restoreDefaults = async () => {
     if (changedSettingLabels.length === 0) return;
     const api = readLocalApi();
+
     const confirmed = await (api ?? ensureLocalApi()).dialogs.confirm(
       [
         gt("Restore default settings?"),
@@ -666,18 +701,22 @@ export function useSettingsRestore(onRestored?: () => void) {
       ].join("\n"),
       { variant: "destructive" },
     );
+
     if (!confirmed) return;
 
     // Reset only dirty theme keys so storage failures cannot block other settings; re-read after confirmation
     // for safe rollback.
     let previousTheme = theme;
+
     try {
       previousTheme = readThemePreference();
     } catch {}
+
     const liveHalves = readThemeHalves();
     const needsThemeReset = previousTheme !== "system";
     const needsMixReset = liveHalves !== null;
     const needsFollowSystemReset = readAppearanceModePreference(previousTheme) !== "system";
+
     const notifyThemeRestoreFailure = () => {
       toastManager.add(
         stackedThreadToast({
@@ -687,27 +726,38 @@ export function useSettingsRestore(onRestored?: () => void) {
         }),
       );
     };
+
     // Restore the base preference before the mix because restoring the base clears the mix.
     const previousHalves = liveHalves;
+
     const rollbackThemeState = () => {
       if (needsThemeReset) setTheme(previousTheme);
+
       if (previousHalves?.light) setThemeHalf("light", previousHalves.light);
+
       if (previousHalves?.dark) setThemeHalf("dark", previousHalves.dark);
     };
+
     if (needsThemeReset && !setTheme("system")) {
       notifyThemeRestoreFailure();
+
       return;
     }
+
     if (needsMixReset && !clearThemeHalves()) {
       rollbackThemeState();
       notifyThemeRestoreFailure();
+
       return;
     }
+
     if (needsFollowSystemReset && !setFollowSystem(true)) {
       rollbackThemeState();
       notifyThemeRestoreFailure();
+
       return;
     }
+
     updateSettings({
       appearanceContrast: DEFAULT_UNIFIED_SETTINGS.appearanceContrast,
       diffColorScheme: DEFAULT_UNIFIED_SETTINGS.diffColorScheme,
@@ -806,11 +856,13 @@ function AutoSettleDaysInput({
   const gt = useGT();
   const [stored, setField] = useState(() => autoSettleDaysField(value));
   const field = syncAutoSettleDaysField(stored, value);
+
   if (field !== stored) setField(field);
 
   const commit = () => {
     const next = commitAutoSettleDaysField(field);
     setField(next.field);
+
     if (next.submit === null) return;
     const { revision } = next.field;
     onCommit(next.submit, {
@@ -830,7 +882,9 @@ function AutoSettleDaysInput({
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return;
+
         if (event.key === "Enter") commit();
+
         if (event.key === "Escape" && field.dirty) {
           // An unhandled Escape closes the settings page, and the blur that follows would save.
           event.preventDefault();
@@ -849,9 +903,11 @@ export function GeneralSettingsPanel() {
   const setting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
   );
+
   const languageValue = SUPPORTED_LOCALES.includes(settings.language)
     ? settings.language
     : SYSTEM_LANGUAGE;
@@ -903,6 +959,7 @@ export function GeneralSettingsPanel() {
                   lastEnabledProjectGroupingMode.current = settings.sidebarProjectGroupingMode;
                   rememberEnabledProjectGroupingMode(settings.sidebarProjectGroupingMode);
                 }
+
                 updateSettings({
                   sidebarProjectGroupingMode: projectGroupingModeFromToggle(
                     checked,
@@ -1234,6 +1291,7 @@ export function ChatSettingsPanel() {
   const setting = useSearchableSetting();
   const gt = useGT();
   const modifierLabel = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
+
   const sendShortcutOptions = [
     { value: "enter", label: "Enter" },
     {
@@ -1242,6 +1300,7 @@ export function ChatSettingsPanel() {
     },
     { value: "mod-enter", label: gt("{modifierLabel} + Enter always", { modifierLabel }) },
   ] as const;
+
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
 
@@ -1292,6 +1351,7 @@ export function ChatSettingsPanel() {
               value={settings.sendShortcut}
               onValueChange={(value) => {
                 const option = sendShortcutOptions.find((option) => option.value === value);
+
                 if (option) updateSettings({ sendShortcut: option.value });
               }}
             >
@@ -1354,22 +1414,26 @@ export function ChatSettingsPanel() {
       <SettingsSection id="follow-ups" title={gt("Follow-ups")}>
         <SettingsRow
           {...setting("follow-up-behavior")}
-          description={
-            settings.sendShortcut === "mod-enter-multiline"
-              ? gt(
-                  "Queue follow-ups while the agent runs or steer the current run. Press {modifier} + Enter for single-line prompts or {modifier} + Shift + Enter for multiline prompts to do the opposite for one message.",
-                  { modifier: modifierLabel },
-                )
-              : settings.sendShortcut === "mod-enter"
-                ? gt(
-                    "Queue follow-ups while the agent runs or steer the current run. Press {modifier} + Shift + Enter to do the opposite for one message.",
-                    { modifier: modifierLabel },
-                  )
-                : gt(
-                    "Queue follow-ups while the agent runs or steer the current run. Press {modifier} + Enter to do the opposite for one message.",
-                    { modifier: modifierLabel },
-                  )
-          }
+          description={Match.value(settings.sendShortcut).pipe(
+            Match.when("mod-enter-multiline", () =>
+              gt(
+                "Queue follow-ups while the agent runs or steer the current run. Press {modifier} + Enter for single-line prompts or {modifier} + Shift + Enter for multiline prompts to do the opposite for one message.",
+                { modifier: modifierLabel },
+              ),
+            ),
+            Match.when("mod-enter", () =>
+              gt(
+                "Queue follow-ups while the agent runs or steer the current run. Press {modifier} + Shift + Enter to do the opposite for one message.",
+                { modifier: modifierLabel },
+              ),
+            ),
+            Match.orElse(() =>
+              gt(
+                "Queue follow-ups while the agent runs or steer the current run. Press {modifier} + Enter to do the opposite for one message.",
+                { modifier: modifierLabel },
+              ),
+            ),
+          )}
           resetAction={
             settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior ? (
               <SettingResetButton
@@ -1497,6 +1561,7 @@ function ToolCallVisibilityRow() {
   const gt = useGT();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+
   return (
     <SettingsRow
       {...setting("tool-call-visibility")}
@@ -1552,6 +1617,7 @@ function ScreenReaderAnnouncementsRow() {
   const gt = useGT();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+
   return (
     <SettingsRow
       {...setting("screen-reader-announcements")}
@@ -1607,6 +1673,7 @@ function ScreenReaderWindowTitleRow() {
   const gt = useGT();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+
   return (
     <SettingsRow
       {...setting("screen-reader-window-title")}
@@ -1641,6 +1708,7 @@ function DiffColorsSettingsRow() {
   const gt = useGT();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+
   return (
     <SettingsRow
       {...setting("diff-color-scheme")}
@@ -1895,6 +1963,7 @@ function ScopedCompactIdleThreadsRow() {
           value={idleCompaction.mixed ? null : globalIdleCompaction(settings)}
           onValueChange={(value) => {
             const mode = IDLE_COMPACTION_MODES.find((candidate) => candidate.value === value);
+
             if (mode) updateSettings({ idleCompaction: mode.value });
           }}
         >
@@ -1908,7 +1977,8 @@ function ScopedCompactIdleThreadsRow() {
                 value === null
                   ? gt("Mixed")
                   : IDLE_COMPACTION_MODES.some((mode) => mode.value === value)
-                    ? messages(IDLE_COMPACTION_MODE_LABELS[value as IdleCompactionMode])
+                    ? // SAFETY: the some() check above proves value is an IdleCompactionMode.
+                      messages(IDLE_COMPACTION_MODE_LABELS[value as IdleCompactionMode])
                     : undefined
               }
             </SelectValue>
@@ -1945,10 +2015,12 @@ export function ThreadsSettingsPanel() {
   const hasServerTargets = connectedEnvironments.length > 0;
   const mixedResponseStreamingMode = useScopedSettingsMixed(["responseStreamingMode"]);
   const providersByEnvironment = useEnvironmentProviders();
+
   const serverProviders =
     (environment?.serverConfig
       ? providersByEnvironment.get(environment.environmentId)
       : undefined) ?? EMPTY_SERVER_PROVIDERS;
+
   const supportsAutoSettlementScope = connectedEnvironments.every(
     (target) => target.serverConfig?.environment.capabilities.threadAutoSettlementScope === true,
   );
@@ -1960,38 +2032,48 @@ export function ThreadsSettingsPanel() {
     projectId: target?.projectId ?? null,
     selections: [settings.textGenerationModelSelection],
   });
+
   const textGenerationProviders = textGenerationTargets.providers;
+
   const textGenerationModelSelection = resolveAppModelSelectionState(
     settings,
     textGenerationProviders,
   );
+
   const textGenInstanceId = textGenerationModelSelection.instanceId;
   const textGenModel = textGenerationModelSelection.model;
   const textGenModelOptions = textGenerationModelSelection.options;
   const textGenerationModelInstanceEntries = textGenerationTargets.entries;
+
   const hasTextGenerationProvider = textGenerationModelInstanceEntries.some(
     (entry) => entry.enabled && entry.isAvailable,
   );
+
   const textGenInstanceEntry = textGenerationModelInstanceEntries.find(
     (entry) => entry.instanceId === textGenInstanceId,
   );
+
   const textGenProvider: ProviderDriverKind =
     textGenInstanceEntry?.driverKind ?? DEFAULT_DRIVER_KIND;
+
   const textGenerationModelOptionsByInstance = getTextGenerationModelOptionsByInstance(
     settings,
     textGenerationProviders,
     textGenInstanceId,
     textGenModel,
   );
+
   const isTextGenerationModelDirty = !Equal.equals(
     settings.textGenerationModelSelection ?? null,
     DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
   );
+
   const textGenerationModelDisabledReason = useScopedModelDisabledReason(
     settings,
     textGenerationModelInstanceEntries,
     true,
   );
+
   const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
   const mixedTextGenerationModel = useScopedSettingsMixed(["textGenerationModelSelection"]);
 
@@ -2261,14 +2343,17 @@ export function ThreadsSettingsPanel() {
                     : {})}
                   onInstanceModelChange={(instanceId, model) => {
                     const reason = textGenerationModelDisabledReason(instanceId, model);
+
                     if (reason) {
                       toastManager.add({
                         type: "error",
                         title: gt("Text generation model not saved"),
                         description: reason,
                       });
+
                       return;
                     }
+
                     updateSettings({
                       textGenerationModelSelection: resolveAppModelSelectionState(
                         {
@@ -2531,6 +2616,7 @@ export function AboutSettingsPanel() {
   // The Welcome page sets up this computer, so it needs one.
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const telemetryOff = managedTelemetryOffMessage(primaryPolicy, messages);
+
   return (
     <SettingsPageContainer>
       <SettingsSection id="about" title={gt("App")}>

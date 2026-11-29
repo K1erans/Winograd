@@ -43,19 +43,25 @@ export function modelShortName(
   nativeFamilies: ReadonlyArray<string>,
 ): string | undefined {
   const unprefixed = name.replace(VENDOR_PREFIX, "");
+
   const short =
     withoutFamily(unprefixed, nativeFamilies) ?? (namesModel(unprefixed) ? unprefixed : name);
+
   return short === name ? undefined : short;
 }
 
 function withoutFamily(name: string, nativeFamilies: ReadonlyArray<string>): string | undefined {
   const prefix = FAMILY_PREFIXES.find((candidate) => name.startsWith(candidate));
+
   if (!prefix) return undefined;
   const rest = name.slice(prefix.length).trim();
+
   const keep = nativeFamilies.includes(prefix)
     ? nonVersionWords(rest).length > 0
     : namesModel(rest);
+
   if (!keep) return undefined;
+
   return /\s/.test(rest) ? rest : rest.replaceAll("-", " ");
 }
 

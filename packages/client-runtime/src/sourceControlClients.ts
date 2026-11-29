@@ -48,8 +48,11 @@ export function appSignInTargetForRemote(remoteUrl: string): {
   const provider = sourceControlClients.recognizeRemote(remoteUrl);
   const definition = provider ? sourceControlClients.find(provider.kind) : undefined;
   const appSignIn = definition?.credentials?.appSignIn;
+
   if (parsed === null || definition === undefined || appSignIn === undefined) return null;
+
   if (!appSignIn.hosts.includes(parsed.host)) return null;
+
   // The parser lowercases; keep the remote's own casing for display when it names the same path.
   const asWritten = remoteUrl
     .trim()
@@ -57,7 +60,9 @@ export function appSignInTargetForRemote(remoteUrl: string): {
     .split(/[/:]/)
     .slice(-2)
     .join("/");
+
   const repository = asWritten.toLowerCase() === parsed.path ? asWritten : parsed.path;
+
   return {
     definition,
     appSignIn,

@@ -18,6 +18,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import type * as Types from "effect/Types";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
@@ -38,6 +39,7 @@ export interface EnvironmentThread {
 }
 
 type ProjectionTurnItem = OrchestrationV2ThreadProjection["turnItems"][number];
+
 type StreamedProjectionTurnItem = Extract<
   ProjectionTurnItem,
   { readonly type: "assistant_message" | "reasoning" }
@@ -135,6 +137,7 @@ export function threadRuntimeIsActive(runtime: ThreadStructureRuntime | null | u
 
 export function threadRuntimeCanArchive(runtime: ThreadRuntimeSummary | null | undefined): boolean {
   if (runtime?.status === "queued") return runtime.activeRunId === null;
+
   return (
     runtime?.status !== "preparing" &&
     runtime?.status !== "starting" &&
@@ -247,10 +250,13 @@ function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeSummary 
   const parkAtIdle =
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&
     thread.status !== "failed";
+
   if (thread.latestRunId === null && !parkAtIdle) {
     return null;
   }
+
   const status = parkAtIdle ? "idle" : (thread.activityRunStatus ?? thread.status);
+
   return {
     status,
     activeRunId: thread.activeRunId,
@@ -283,6 +289,7 @@ export function presentThreadShell(
   pendingSubagentRequest: PendingSubagentRequest | null = null,
 ): EnvironmentThreadShell {
   const updatedAt = iso(thread.updatedAt);
+
   const latestRun =
     thread.latestRunId === null
       ? null
@@ -299,8 +306,10 @@ export function presentThreadShell(
               : nullableIso(thread.latestRunCompletedAt),
           assistantMessageId: null,
         } satisfies ThreadRunSummary);
+
   const runtime = shellRuntime(thread);
-  return {
+
+  const shell: Types.Mutable<EnvironmentThreadShell> = {
     environmentId,
     id: thread.id,
     projectId: thread.projectId,
@@ -328,9 +337,6 @@ export function presentThreadShell(
     runtime,
     blockedOnThreadWait: thread.blockedOnThreadWait ?? false,
     latestUserMessageAt: nullableIso(thread.latestUserMessageAt),
-    ...(thread.latestUserAuthoredMessageAt === undefined
-      ? {}
-      : { latestUserAuthoredMessageAt: nullableIso(thread.latestUserAuthoredMessageAt) }),
     hasPendingApprovals:
       thread.pendingRuntimeRequest !== null &&
       thread.pendingRuntimeRequest.kind !== "user_input" &&
@@ -362,9 +368,6 @@ export function presentThreadShell(
     autoSettleDisabledAt: nullableIso(thread.autoSettleDisabledAt ?? null),
     pinOrderKey: thread.pinOrderKey ?? null,
     activeOrderKey: thread.activeOrderKey ?? null,
-    ...(thread.lastVisitedAt === undefined
-      ? {}
-      : { lastVisitedAt: nullableIso(thread.lastVisitedAt) }),
     opens: thread.opens ?? null,
     titleRegeneration:
       thread.titleRegeneration == null
@@ -376,6 +379,14 @@ export function presentThreadShell(
     deletedAt: nullableIso(thread.deletedAt),
     source: thread,
   };
+
+  if (thread.latestUserAuthoredMessageAt !== undefined) {
+    shell.latestUserAuthoredMessageAt = nullableIso(thread.latestUserAuthoredMessageAt);
+  }
+
+  if (thread.lastVisitedAt !== undefined) shell.lastVisitedAt = nullableIso(thread.lastVisitedAt);
+
+  return shell;
 }
 
 export function scopeThreadShell(
@@ -392,6 +403,7 @@ export function resolveThreadProviderStack(
 ): ReadonlyArray<ProviderInstanceId> {
   const current = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
   const previous = thread.providerInstanceHistory.filter((instanceId) => instanceId !== current);
+
   return [...previous.slice(-(THREAD_PROVIDER_STACK_LIMIT - 1)), current];
 }
 
@@ -408,11 +420,14 @@ export function resolveThreadWorkingStartedAt(input: {
 }): string | null {
   const valid = (value: string | null | undefined) =>
     value != null && Number.isFinite(Date.parse(value)) ? value : null;
+
   if (input.runtime?.activityStartedAt !== undefined) return valid(input.runtime.activityStartedAt);
   const run = input.latestRun;
+
   if (run?.completedAt === null && run.runId === input.runtime?.activeRunId) {
     return valid(run.startedAt) ?? valid(run.requestedAt);
   }
+
   return null;
 }
 
@@ -421,9 +436,12 @@ export function formatWorkingDurationLabel(
   resolve: MFunctionType = mFallback,
 ): string {
   const seconds = Number.isFinite(elapsedMs) ? Math.max(0, Math.floor(elapsedMs / 1000)) : 0;
+
   if (seconds < 60) return resolve(msg("{count}s", { count: seconds }));
   const minutes = Math.floor(seconds / 60);
+
   if (minutes < 60) return resolve(msg("{count}m", { count: minutes }));
+
   return resolve(
     msg("{hours}h {minutes}m", { hours: Math.floor(minutes / 60), minutes: minutes % 60 }),
   );

@@ -8,6 +8,7 @@ vi.mock("../../lib/imageCompression", () => ({ readFileAsDataUrl: vi.fn() }));
 
 function image(id: string): ComposerImageAttachment {
   const file = new File([id], `${id}.png`, { type: "image/png" });
+
   return {
     type: "image",
     id,
@@ -64,6 +65,7 @@ describe("serializeComposerImages", () => {
 
   it("preserves cached bytes without trying to read an unavailable file", async () => {
     const a = image("a");
+
     const persisted = {
       id: a.id,
       name: a.name,
@@ -71,6 +73,7 @@ describe("serializeComposerImages", () => {
       sizeBytes: a.sizeBytes,
       dataUrl: "data:image/png;base64,YQ==",
     };
+
     vi.mocked(readFileAsDataUrl).mockRejectedValue(new Error("File is unavailable"));
 
     expect(await serializeComposerImages([a], [persisted])).toEqual([persisted]);
@@ -81,9 +84,11 @@ describe("serializeComposerImages", () => {
     const large = image("large");
     const small = image("small");
     let finishLargeRead = (_dataUrl: string) => {};
+
     const largeRead = new Promise<string>((resolve) => {
       finishLargeRead = resolve;
     });
+
     vi.mocked(readFileAsDataUrl).mockImplementation(async (file) =>
       file === large.file ? largeRead : "data:image/png;base64,c21hbGw=",
     );

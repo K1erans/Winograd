@@ -80,12 +80,11 @@ describe("pull request checkout commands", () => {
     );
   });
 
-  const reference = (host?: string): PullRequestRef => ({
-    projectId: ProjectId.make("project-1"),
-    ...(host === undefined ? {} : { host }),
-    repository: "acme/web",
-    number: 42,
-  });
+  const reference = (host?: string): PullRequestRef =>
+    host === undefined
+      ? { projectId: ProjectId.make("project-1"), repository: "acme/web", number: 42 }
+      : { projectId: ProjectId.make("project-1"), host, repository: "acme/web", number: 42 };
+
   const identity = (provider: string, canonicalKey: string): RepositoryIdentity => ({
     canonicalKey,
     locator: {
@@ -159,6 +158,7 @@ describe("pull request activity refresh", () => {
     ).toBe(false);
   });
 });
+
 describe("review thread comment pages", () => {
   it("appends new comments once and keeps refreshed base comments", () => {
     expect(
@@ -267,6 +267,7 @@ describe("review verdicts", () => {
     const commits = [
       { oid: "c0ffee", messageHeadline: "later work", committedDate: "2026-07-05T00:00:00Z" },
     ];
+
     const review = (createdAt: string): PullRequestComment => ({
       ...TIMELINE_SOURCE.comments[0]!,
       kind: "review",
@@ -326,6 +327,7 @@ describe("pull request timeline", () => {
   it("names the comment or commit a link points at for its hover card", () => {
     const pr = "https://github.com/o/r/pull/1";
     const sha = "a".repeat(40);
+
     const activity = {
       comments: [
         {
@@ -356,10 +358,12 @@ describe("pull request timeline", () => {
       ],
       commits: [{ oid: sha, messageHeadline: "fix it", committedDate: "2026-07-02T00:00:00Z" }],
     };
+
     expect(pullRequestLinkSubject(`${pr}#issuecomment-5`, activity)).toMatchObject({
       kind: "comment",
       excerpt: "Looks good, see run()",
     });
+
     for (const [body, excerpt] of [
       ["Keep `[!NOTE]` in the file.", "Keep [!NOTE] in the file."],
       ["> [!NOTE]\n> Real alert.", "Real alert."],
@@ -378,6 +382,7 @@ describe("pull request timeline", () => {
         body,
       ).toMatchObject({ kind: "comment", excerpt });
     }
+
     // A review with no text of its own is shown through the comment it posted.
     expect(pullRequestLinkSubject(`${pr}#pullrequestreview-9`, activity)).toMatchObject({
       kind: "comment",
@@ -388,21 +393,26 @@ describe("pull request timeline", () => {
       kind: "commit",
       commit: { messageHeadline: "fix it" },
     });
+
     for (const url of [pr, `${pr}/files`, `${pr}/checks`, `${pr}#issuecomment-6`]) {
       expect(pullRequestLinkSubject(url, activity), url).toBeNull();
     }
+
     // An emoji straddling the cut is dropped whole rather than split into a lone surrogate.
     const long = {
       ...activity,
       comments: [{ ...activity.comments[0]!, body: `${"i ".repeat(139)}😀bb` }],
     };
+
     const cut = pullRequestLinkSubject(`${pr}#issuecomment-5`, long);
     const excerpt = cut && "excerpt" in cut ? cut.excerpt : null;
     expect(excerpt).toMatch(/^(?:i ?)+…$/u);
+
     const between = {
       ...activity,
       comments: [{ ...activity.comments[0]!, body: `${"a".repeat(278)} word` }],
     };
+
     const cutBetween = pullRequestLinkSubject(`${pr}#issuecomment-5`, between);
     expect(cutBetween && "excerpt" in cutBetween ? cutBetween.excerpt : null).toBe(
       `${"a".repeat(278)}…`,
@@ -435,6 +445,7 @@ describe("pull request timeline", () => {
         },
       ],
     });
+
     expect(events.find((event) => event.id === "c1")?.body).toBeNull();
     expect(events.find((event) => event.id === "c2")?.body).toBe(
       "<!-- summarize by coderabbit.ai -->\nNeeds a test.",
@@ -447,6 +458,7 @@ describe("pull request timeline", () => {
       mergedAt: "2026-07-04T00:00:00Z",
       closedAt: "2026-07-04T00:00:00Z",
     });
+
     expect(events[0]?.id).toBe("merged");
     expect(events.some((event) => event.id === "closed")).toBe(false);
   });
@@ -460,6 +472,7 @@ describe("pull request timeline", () => {
       })
         .filter((event) => event.kind === "opened" || event.kind === "closed")
         .map((event) => event.title);
+
     expect(titles("github")).toEqual(["Pull request closed", "opened this pull request"]);
     expect(titles("gitlab")).toEqual(["Merge request closed", "opened this merge request"]);
   });
@@ -551,6 +564,7 @@ describe("pull request timeline", () => {
 
 describe("review thread conversations", () => {
   const bot = { login: "review[bot]", name: null, avatarUrl: null, isBot: true };
+
   const comment = (id: string, day: number): PullRequestComment => ({
     ...TIMELINE_SOURCE.comments[0]!,
     id,
@@ -560,16 +574,20 @@ describe("review thread conversations", () => {
     url: `https://example.test/pull/1#${id}`,
     path: "src/a.ts",
   });
+
   const finding = { ...comment("finding", 2), author: bot };
+
   const reply = {
     ...comment("reply", 4),
     reactions: [
       { content: "thumbs-up" as const, count: 2, actors: ["author"], viewerHasReacted: true },
     ],
   };
+
   const lastReply = comment("last-reply", 6);
   const loose = TIMELINE_SOURCE.comments[0]!;
   const comments = [finding, loose, reply, lastReply];
+
   const thread: PullRequestReviewThread = {
     id: "thread",
     path: "src/a.ts",
@@ -586,6 +604,7 @@ describe("review thread conversations", () => {
       comments,
       reviewThreads: [thread],
     });
+
     expect(events.map((event) => event.id)).toEqual(["c1", "finding", "1baf7bdcafe", "created"]);
     expect(events[1]).toMatchObject({
       id: finding.id,
@@ -640,15 +659,18 @@ describe("review thread conversations", () => {
 
   it("filters whole conversations when any member matches, including resolved and dismissed reviews", () => {
     const botOnly = { ...comment("bot-only", 7), author: bot };
+
     const dismissed = {
       ...comment("dismissed", 8),
       kind: "review" as const,
       reviewState: "DISMISSED",
     };
+
     const items = pullRequestConversationItems(
       [...comments, botOnly, dismissed],
       [thread, { ...thread, id: "bot-thread", comments: [botOnly] }],
     );
+
     const kept = filterPullRequestConversationItems(items, { bots: false, resolved: false });
     expect(kept.map((item) => item.id)).toEqual(["thread", "c1"]);
     expect(pullRequestConversationItemComments(kept[0]!)).toEqual([finding, reply, lastReply]);
@@ -673,6 +695,7 @@ describe("review thread conversations", () => {
       kind: "review" as const,
       reviewState,
     });
+
     const items = pullRequestConversationItems(
       [
         review("approved", "APPROVED"),
@@ -681,6 +704,7 @@ describe("review thread conversations", () => {
       ],
       [],
     );
+
     expect(
       filterPullRequestConversationItems(items, { bots: false, resolved: false }).map(
         (item) => item.id,
@@ -695,6 +719,7 @@ describe("review thread conversations", () => {
         comments,
         reviewThreads: [reviewThread],
       }).find((event) => event.id === finding.id)?.thread;
+
     expect(timeline({ ...thread, commentCount: 5 })).toMatchObject({
       moreReplies: 2,
       hasMoreReplies: true,
@@ -718,7 +743,7 @@ describe("fix findings handoff", () => {
     baseBranch: "main",
     state: "open" as const,
     isDraft: false,
-    comments: [] as ReadonlyArray<PullRequestComment>,
+    comments: new Array<PullRequestComment>(),
     commentsTruncated: false,
   };
 
@@ -759,6 +784,7 @@ describe("fix findings handoff", () => {
       reviewThreads: [thread("rename the helper")],
       checks: [],
     });
+
     expect(handoff.reviewComments).toEqual([
       expect.objectContaining({ pullRequest: expect.objectContaining({ url: base.url }) }),
       expect.objectContaining({
@@ -783,8 +809,10 @@ describe("fix findings handoff", () => {
         commentsTruncated: false,
         inThisThread,
       }).prompt;
+
     const resolve = (inThisThread: boolean) =>
       buildResolveConflictsPrompt({ ...base, inThisThread });
+
     expect(fix(false)).toContain("prepared checkout");
     expect(resolve(false)).toContain("checkout prepared");
     expect(fix(true)).not.toMatch(/prepared/u);
@@ -799,19 +827,24 @@ describe("fix findings handoff", () => {
       reviewThreads: [thread("x".repeat(5_000))],
       checks: [],
     });
+
     expect(handoff.reviewComments[1]?.text).toHaveLength(1_000);
     expect(handoff.reviewComments[1]?.text.endsWith("...")).toBe(true);
+
     const emojiAtCut = buildFixFindingsHandoff({
       ...base,
       reviewThreads: [thread(`${"x".repeat(986)}😀 and more of the review.${"y".repeat(100)}`)],
       checks: [],
     });
+
     expect(emojiAtCut.reviewComments[1]?.text).toBe(`reviewer: ${"x".repeat(986)}...`);
+
     const spaceAtCut = buildFixFindingsHandoff({
       ...base,
       reviewThreads: [thread(`${"x".repeat(986)} and more of the review.${"y".repeat(100)}`)],
       checks: [],
     });
+
     expect(spaceAtCut.reviewComments[1]?.text).toBe(`reviewer: ${"x".repeat(986)}...`);
   });
 
@@ -823,6 +856,7 @@ describe("fix findings handoff", () => {
       ),
       checks: [failingCheck],
     });
+
     const texts = handoff.reviewComments.map((comment) => comment.text);
     expect(texts).toHaveLength(20);
     expect(texts.at(-1)).toBe("reviewer: finding 24");
@@ -835,6 +869,7 @@ describe("fix findings handoff", () => {
     const reviewThreads = Array.from({ length: 21 }, (_, index) =>
       thread(index === 0 ? "Fix wrong total" : "<!-- marker -->", { id: `t${index}` }),
     );
+
     const handoff = buildFixFindingsHandoff({ ...base, reviewThreads, checks: [] });
     expect(handoff.reviewComments.slice(1).map((comment) => comment.text)).toEqual([
       "reviewer: Fix wrong total",
@@ -842,6 +877,7 @@ describe("fix findings handoff", () => {
     expect(handoff.prompt).not.toContain("further findings were omitted");
 
     const hiddenRoot = reviewThreads[1]!;
+
     const withReply = buildFixFindingsHandoff({
       ...base,
       reviewThreads: [
@@ -852,6 +888,7 @@ describe("fix findings handoff", () => {
       ],
       checks: [],
     });
+
     expect(withReply.reviewComments.slice(1).map((comment) => comment.text)).toEqual([
       "reviewer: Fix wrong total",
     ]);
@@ -865,6 +902,7 @@ describe("fix findings handoff", () => {
       reviewThreads: [],
       checks: [],
     });
+
     expect(handoff.prompt).toContain("Fix the actionable findings on MR #42");
     expect(handoff.prompt).toContain("The MR branch is `feat/page`");
     expect(handoff.prompt).toContain("inspect the merge request and its failing checks");
@@ -881,8 +919,8 @@ describe("findings that cannot be attached", () => {
     baseBranch: "main",
     state: "open" as const,
     isDraft: false,
-    reviewThreads: [] as ReadonlyArray<PullRequestReviewThread>,
-    checks: [] as ReadonlyArray<PullRequestCheck>,
+    reviewThreads: new Array<PullRequestReviewThread>(),
+    checks: new Array<PullRequestCheck>(),
     commentsTruncated: false,
   };
 
@@ -913,6 +951,7 @@ describe("findings that cannot be attached", () => {
       author: { login: "reviewer", name: null, avatarUrl: null },
       body: `<!--${"x".repeat(1_200)}-->\nFix wrong total`,
     };
+
     const handoff = buildFixFindingsHandoff({ ...base, comments: [annotatedReview] });
 
     expect(handoff.prompt).toContain("> reviewer: Fix wrong total");
@@ -921,6 +960,7 @@ describe("findings that cannot be attached", () => {
 
   it("does not repeat a remark that was already attached as a thread", () => {
     const attachedId = "t1c1";
+
     const handoff = buildFixFindingsHandoff({
       ...base,
       reviewThreads: [
@@ -982,6 +1022,7 @@ describe("one finding handed over on its own", () => {
   it("keeps the pull request chip free of ask instructions when a fix and an ask share a draft", () => {
     const metadata = { ...base, state: "open" as const, isDraft: false };
     const ask = buildAskAboutPullRequestHandoff(metadata);
+
     for (const fix of [
       buildFixFindingHandoff({ ...metadata, finding: { kind: "thread", thread: reviewThread } }),
       buildFixFindingHandoff({
@@ -1076,6 +1117,7 @@ describe("what to say when an action fails", () => {
         detail,
         reason,
       });
+
     expect(
       checkoutFailureDescription(diagnostic("git worktree add failed", "path_already_exists")),
     ).toBe("git worktree add failed (path_already_exists)");
@@ -1088,6 +1130,7 @@ describe("what to say when an action fails", () => {
     expect(checkoutFailureDescription(diagnostic(`${"x".repeat(318)} tail`))).toBe(
       `${"x".repeat(318)}…`,
     );
+
     for (const failure of [undefined, diagnostic(""), diagnostic("exited with code 1")]) {
       expect(checkoutFailureDescription(failure)).toBe(
         "Check that the branch still exists and is not checked out elsewhere, then try again.",
@@ -1119,11 +1162,13 @@ describe("asking about a change rather than working on it", () => {
       text: "what is this for?",
       diff: "+const answer = 42;",
     };
+
     const handoff = buildAddSelectionToAgentHandoff({
       ...base,
       comment,
       request: "what is this for?",
     });
+
     expect(handoff.prompt).toBe("what is this for?");
     expect(handoff.reviewComments.map((entry) => entry.filePath)).toEqual([
       "PR #42",
@@ -1145,27 +1190,33 @@ describe("asking about a change rather than working on it", () => {
       text: "",
       diff: "+const answer = 42;",
     });
+
     const otherUrl = "https://github.com/acme/other/pull/42";
+
     const first = buildAddSelectionToAgentHandoff({
       ...base,
       comment: selection("pull-request-selection:page.tsx:12:18"),
       request: "why?",
     });
+
     const second = buildAddSelectionToAgentHandoff({
       ...base,
       url: otherUrl,
       comment: selection("pull-request-selection:page.tsx:12:18"),
       request: "and here?",
     });
+
     const third = buildAddSelectionToAgentHandoff({
       ...base,
       comment: selection("pull-request-selection:page.tsx:20:26", 20),
       request: "and this other range in the first pull request?",
     });
+
     const draft = appendHandoff(
       appendHandoff(appendHandoff({ prompt: "", reviewComments: [] }, first), second),
       third,
     );
+
     expect(draft.reviewComments.map((comment) => comment.pullRequest?.url)).toEqual([
       base.url,
       undefined,
@@ -1178,6 +1229,7 @@ describe("asking about a change rather than working on it", () => {
         .filter((comment) => comment.diff !== "")
         .map((comment) => {
           const record = reviewCommentContextRecord(comment);
+
           return projectComposerContextForProvider({
             text: formatComposerContextReference(record),
             records: [record],
@@ -1196,6 +1248,7 @@ describe("asking about a change rather than working on it", () => {
       title: "Add the page",
       url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/42",
     });
+
     expect(handoff.prompt).toBe("Explain this merge request.");
     expect(handoff.reviewComments[0]?.text).toContain("The merge request is #42");
     expect(handoff.reviewComments[0]?.text).not.toContain("pull request");
@@ -1214,6 +1267,7 @@ describe("adding a remark to the chat", () => {
     url: "https://github.com/pingdotgg/t3code/pull/42",
     reviewThreads: [],
   };
+
   const remark = (id: string, body: string): PullRequestComment => ({
     id,
     kind: "issue-comment",
@@ -1237,6 +1291,7 @@ describe("adding a remark to the chat", () => {
 
   it("keeps a review summary longer than a fix finding's bound whole", () => {
     const summary = `No critical issues. ${"One misplaced doc comment inline. ".repeat(80)}End.`;
+
     const context = buildPullRequestCommentContext(pullRequest, {
       kind: "comment",
       comment: remark("c1", summary),
@@ -1247,12 +1302,14 @@ describe("adding a remark to the chat", () => {
 
   it("gives a GitHub review summary its link and the line comments it posted", () => {
     const url = "https://github.com/pingdotgg/t3code/pull/42";
+
     const review: PullRequestComment = {
       ...remark("r9", "One misplaced doc comment inline."),
       kind: "review",
       url: `${url}#pullrequestreview-9`,
       reviewState: "COMMENTED",
     };
+
     const lineComment = (id: string, reviewUrl: string, body: string) => ({
       id,
       author: { login: "octocat", name: null, avatarUrl: null },
@@ -1261,6 +1318,7 @@ describe("adding a remark to the chat", () => {
       url: `${url}#discussion_${id}`,
       reviewUrl,
     });
+
     const reviewThreads = [
       {
         id: "t1",
@@ -1323,11 +1381,14 @@ describe("adding a remark to the chat", () => {
       },
       { kind: "comment", comment: review },
     )!;
+
     const beforeRecord = reviewCommentContextRecord(beforeContext);
+
     const beforePrompt = projectComposerContextForProvider({
       text: formatComposerContextReference(beforeRecord),
       records: [beforeRecord],
     });
+
     expect(beforePrompt).toContain("`src/main.rs` line 12 (before)");
 
     const sent = reviewCommentContextRecord(
@@ -1336,6 +1397,7 @@ describe("adding a remark to the chat", () => {
         { kind: "comment", comment: { ...review, body: `Summary ${"x".repeat(15_990)}` } },
       )!,
     ).text;
+
     expect(sent).toContain(`Review: ${url}#pullrequestreview-9`);
     expect(sent).toContain("This doc comment belongs below.");
     expect(sent).toContain("more characters of the review summary are omitted");
@@ -1349,6 +1411,7 @@ describe("adding a remark to the chat", () => {
           comment: remark(id, "why?"),
         }) ?? [],
     );
+
     const handedOff = buildAskAboutPullRequestHandoff({
       number: 42,
       title: "Add the pull requests page",
@@ -1380,6 +1443,7 @@ describe("adding a remark to the chat", () => {
     });
 
     expect(context?.text).toBe("octocat: This leaks the token.\n\n```html\n<!-- kept -->\n```");
+
     // A stray backtick before the comment opens no code span across the paragraphs.
     const stray = buildPullRequestCommentContext(pullRequest, {
       kind: "comment",
@@ -1388,6 +1452,7 @@ describe("adding a remark to the chat", () => {
         "Avoid `foo.\n\n<!-- bot state -->\nSee `bar` and `` a ` <!-- b --> ``.",
       ),
     });
+
     expect(stray?.text).toBe("octocat: Avoid `foo.\n\nSee `bar` and `` a ` <!-- b --> ``.");
   });
 
@@ -1405,6 +1470,7 @@ describe("adding a remark to the chat", () => {
       kind: "comment",
       comment: remark("c1", "```md\n> ```\n<!-- kept -->\n```\nMine. <!-- bot -->"),
     });
+
     const unquoted = buildPullRequestCommentContext(pullRequest, {
       kind: "comment",
       comment: remark("c2", "> ```\n> code\nMine. <!-- bot -->"),
@@ -1443,6 +1509,7 @@ describe("adding a remark to the chat", () => {
 
   it("keeps remarks from two repositories apart when their host ids match", () => {
     const other = { ...pullRequest, url: "https://github.com/octocat/fork/pull/42" };
+
     const ids = [pullRequest, other].map(
       (target) =>
         buildPullRequestCommentContext(target, { kind: "comment", comment: remark("c1", "why?") })
@@ -1477,6 +1544,7 @@ describe("adding a remark to the chat", () => {
       reviewState: _reviewState,
       ...bookkeeping
     } = remark("tc1", "<!-- bot bookkeeping -->");
+
     expect(
       buildPullRequestCommentContext(pullRequest, {
         kind: "thread",
@@ -1506,6 +1574,7 @@ describe("a second handoff into the same composer", () => {
     text: "",
     diff: "",
   });
+
   const ids = (comments: ReadonlyArray<ReviewCommentContext>) => comments.map((c) => c.id);
 
   it("keeps the earlier findings and their chips", () => {
@@ -1516,6 +1585,7 @@ describe("a second handoff into the same composer", () => {
       },
       { prompt: "Fix the second finding.", reviewComments: [chip("pull-request-finding:t2")] },
     );
+
     expect(next.prompt).toBe("Fix the first finding.\n\nFix the second finding.");
     expect(ids(next.reviewComments)).toEqual([
       "pull-request-finding:t1",
@@ -1540,6 +1610,7 @@ describe("a second handoff into the same composer", () => {
         ],
       },
     );
+
     expect(next.prompt).toBe("why this?\n\nand this?");
     expect(ids(next.reviewComments)).toEqual([
       "pull-request-context:42",
@@ -1551,10 +1622,12 @@ describe("a second handoff into the same composer", () => {
   it("swaps in the newer copy of a chip it already holds", () => {
     const stale = { ...chip("pull-request-context:42"), text: "Explain only." };
     const fresh = { ...chip("pull-request-context:42"), text: "" };
+
     const next = appendHandoff(
       { prompt: "Explain this pull request.", reviewComments: [stale, chip("file-comment:3")] },
       { prompt: "why this?", reviewComments: [fresh] },
     );
+
     expect(next.reviewComments).toEqual([fresh, chip("file-comment:3")]);
   });
 
@@ -1575,12 +1648,14 @@ describe("a second handoff into the same composer", () => {
       prompt: "Fix the review finding attached to this message.  \nThe pull request is #42.",
       reviewComments: [chip("pull-request-finding:t1")],
     };
+
     const once = appendHandoff({ prompt: "", reviewComments: [] }, handoff);
     expect(appendHandoff(once, handoff)).toEqual(once);
   });
 
   it("keeps each finding prompt intact, including its preamble", () => {
     const preamble = "The pull request is #42.\nIts branch is `feature`.";
+
     const next = appendHandoff(
       {
         prompt: `Fix the review remark quoted below.\n${preamble}\n> reviewer: rename it`,
@@ -1588,6 +1663,7 @@ describe("a second handoff into the same composer", () => {
       },
       { prompt: `Fix the review remark quoted below.\n${preamble}\n> reviewer: add a test` },
     );
+
     expect(next.prompt).toBe(
       `Fix the review remark quoted below.\n${preamble}\n> reviewer: rename it\n\nFix the review remark quoted below.\n${preamble}\n> reviewer: add a test`,
     );
@@ -1608,6 +1684,7 @@ describe("a second handoff into the same composer", () => {
         checks: [{ name: "lint", status: "failure", description: null, url: null }],
         commentsTruncated: false,
       });
+
     const first = appendHandoff({ prompt: "", reviewComments: [] }, fixFindings(42)).prompt;
     const both = appendHandoff({ prompt: first, reviewComments: [] }, fixFindings(43)).prompt;
     expect(both.slice(first.length)).toContain("Failing checks:\n> lint");
@@ -1633,16 +1710,17 @@ describe("a second handoff into the same composer", () => {
 });
 
 describe("how the branch stands against its base", () => {
-  const detail = (overrides: Record<string, unknown> = {}) =>
-    ({
-      state: "open",
-      mergeability: "mergeable",
-      baseComparison: "behind",
-      behindBy: 12,
-      capabilities: { updateMethods: ["merge", "rebase"] },
-      viewerPermissions: { updateMethods: ["merge", "rebase"] },
-      ...overrides,
-    }) as Parameters<typeof resolveBaseFreshness>[0];
+  type FreshnessInput = Parameters<typeof resolveBaseFreshness>[0];
+
+  const detail = (overrides: Partial<FreshnessInput> = {}): FreshnessInput => ({
+    state: "open",
+    mergeability: "mergeable",
+    baseComparison: "behind",
+    behindBy: 12,
+    capabilities: { updateMethods: ["merge", "rebase"] },
+    viewerPermissions: { updateMethods: ["merge", "rebase"] },
+    ...overrides,
+  });
 
   it("says nothing where the host could not compare, rather than claiming it is current", () => {
     expect(resolveBaseFreshness(detail({ baseComparison: "unknown" }))).toBeNull();
@@ -1671,6 +1749,7 @@ describe("pull request panel context beside a thread", () => {
     stack: null,
     ...overrides,
   });
+
   const surface = (
     number: number,
     overrides: Partial<Parameters<typeof pullRequestPanelContext>[1]> = {},
@@ -1681,6 +1760,7 @@ describe("pull request panel context beside a thread", () => {
     number,
     ...overrides,
   });
+
   const stackThread = {
     projectId: "proj-a",
     pullRequests: [
@@ -1715,6 +1795,7 @@ describe("pull request panel context beside a thread", () => {
         url: "https://github.com/pingdotgg/t3code/pull/11105",
       },
     };
+
     expect(pullRequestPanelContext(thread, surface(11101))).toBe("thread");
     expect(pullRequestPanelContext(thread, surface(11105))).toBe("thread");
     expect(pullRequestPanelContext({ ...thread, linkedPullRequest: null }, surface(11101))).toBe(
@@ -1751,6 +1832,7 @@ describe("pull request panel context beside a thread", () => {
       projectId: "proj-a",
       pullRequests: [link(1), link(2, { source: "stack-dismissed" })],
     };
+
     expect(pullRequestPanelContext(thread, surface(2))).toBe("page");
   });
 
@@ -1761,10 +1843,12 @@ describe("pull request panel context beside a thread", () => {
       number: 3,
       url: "https://github.com/pingdotgg/t3code/pull/3",
     };
+
     const mixedCaseLegacy = {
       ...legacy,
       repository: "PingDotGG/T3Code",
     };
+
     expect(
       pullRequestPanelContext({ projectId: "proj-a", linkedPullRequest: legacy }, surface(3)),
     ).toBe("thread");
@@ -1810,12 +1894,14 @@ describe("pull request panel context beside a thread", () => {
 
     it("reuses the legacy reference only for the same pull request on the same host", () => {
       const linkedPullRequest = legacy(15046);
+
       const onHost = (host: string) =>
         threadPullRequestPanelTarget({
           projectId: "proj-a",
           pullRequests: [link(15046, { host, url: `https://${host}/pingdotgg/t3code/pull/15046` })],
           linkedPullRequest,
         });
+
       expect(onHost("github.com")).toBe(linkedPullRequest);
       expect(onHost("github.example.com")).toMatchObject({ host: "github.example.com" });
     });
@@ -1858,9 +1944,11 @@ describe("the compact row's single action slot", () => {
     description: null,
     url: null,
   });
+
   const openDetail = (
     overrides: Partial<Parameters<typeof resolveThreadPanelPullRequestAction>[0] & object> = {},
   ) =>
+    // SAFETY: the action resolver reads only actions and merge methods from capabilities and permissions.
     ({
       state: "open",
       isDraft: false,
@@ -1868,10 +1956,10 @@ describe("the compact row's single action slot", () => {
       capabilities: {
         actions: ["merge", "ready", "draft", "close", "reopen"],
         mergeMethods: ["merge", "squash"],
-      } as unknown as PullRequestDetailView["capabilities"],
+      },
       viewerPermissions: {
         actions: ["merge", "ready", "draft", "close", "reopen"],
-      } as unknown as PullRequestDetailView["viewerPermissions"],
+      },
       mergeCapabilities: { merge: true, squash: true, rebase: false },
       checks: [check("success")],
       ...overrides,
@@ -1910,9 +1998,7 @@ describe("the compact row's single action slot", () => {
     expect(
       resolveThreadPanelPullRequestAction(
         openDetail({
-          viewerPermissions: {
-            actions: [],
-          } as unknown as PullRequestDetailView["viewerPermissions"],
+          viewerPermissions: { ...openDetail().viewerPermissions, actions: [] },
         }),
       ),
     ).toBeNull();
@@ -1923,7 +2009,9 @@ describe("the compact row's single action slot", () => {
 
 describe("cached pull request detail", () => {
   const reference = { projectId: ProjectId.make("project-1"), repository: "acme/web", number: 7 };
+
   const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =>
+    // SAFETY: a complete GitHub detail fixture whose ids are plain strings in place of their brands.
     ({
       provider: SourceControlProviderKind.make("github"),
       capabilities: {
@@ -1977,6 +2065,7 @@ describe("cached pull request detail", () => {
 
   const makeStorage = () => {
     const held = new Map<string, string>();
+
     return {
       getItem: (key: string) => held.get(key) ?? null,
       setItem: (key: string, value: string) => void held.set(key, value),
@@ -1988,9 +2077,11 @@ describe("cached pull request detail", () => {
   it("keeps only the 20 most recently saved pull requests", () => {
     const storage = makeStorage();
     const numbered = (number: number) => ({ ...reference, number });
+
     for (let number = 1; number <= 21; number += 1) {
       writePullRequestDetailSnapshot(storage, "env-1", numbered(number), detail({ number }));
     }
+
     expect(readPullRequestDetailSnapshot(storage, "env-1", numbered(1))).toBeNull();
     expect(readPullRequestDetailSnapshot(storage, "env-1", numbered(2))?.number).toBe(2);
     expect(readPullRequestDetailSnapshot(storage, "env-1", numbered(21))?.number).toBe(21);
@@ -2000,9 +2091,11 @@ describe("cached pull request detail", () => {
   it("saving a pull request again keeps it as the newest without growing the list", () => {
     const storage = makeStorage();
     const numbered = (number: number) => ({ ...reference, number });
+
     for (let number = 1; number <= 20; number += 1) {
       writePullRequestDetailSnapshot(storage, "env-1", numbered(number), detail({ number }));
     }
+
     writePullRequestDetailSnapshot(storage, "env-1", numbered(1), detail({ number: 1 }));
     writePullRequestDetailSnapshot(storage, "env-1", numbered(21), detail({ number: 21 }));
     expect(readPullRequestDetailSnapshot(storage, "env-1", numbered(1))?.number).toBe(1);
@@ -2018,6 +2111,7 @@ describe("cached pull request detail", () => {
       { ...reference, host: "github.com" },
       detail(),
     );
+
     const resolved = resolvePullRequestReferenceHost(reference, {
       canonicalKey: "github.com/acme/web",
       locator: {
@@ -2027,6 +2121,7 @@ describe("cached pull request detail", () => {
       },
       provider: SourceControlProviderKind.make("github"),
     });
+
     expect(readPullRequestDetailSnapshot(storage, "env-1", resolved)?.title).toBe(
       "Cache the title",
     );
@@ -2059,10 +2154,12 @@ describe("cached pull request detail", () => {
 
   it("keeps Forgejo ports isolated when recovering legacy snapshots", () => {
     const storage = makeStorage();
+
     const cached = detail({
       provider: SourceControlProviderKind.make("forgejo"),
       url: "https://forge.example:8443/acme/web/pulls/7",
     });
+
     writePullRequestDetailSnapshot(storage, "env-1", reference, cached);
     const resolved = { ...reference, host: "forge.example:8443" };
     expect(readPullRequestDetailSnapshot(storage, "env-1", resolved)?.title).toBe(cached.title);
@@ -2088,10 +2185,12 @@ describe("cached pull request detail", () => {
       const storage = makeStorage();
       const host = `${provider}.example.com`;
       const hosted = { ...reference, host };
+
       const cached = detail({
         provider,
         url: `https://${host}:8443/acme/web/${provider === "github" ? "pull" : "-/merge_requests"}/7`,
       });
+
       writePullRequestDetailSnapshot(storage, "env-1", hosted, cached);
       expect(readPullRequestDetailSnapshot(storage, "env-1", hosted)?.title).toBe(cached.title);
     },
@@ -2113,10 +2212,12 @@ describe("cached pull request detail", () => {
     const publicRef = { ...reference, host: "github.com" };
     const enterpriseRef = { ...reference, host: "ghe.example.com" };
     const publicDetail = detail();
+
     const enterpriseDetail = detail({
       title: "Enterprise change",
       url: "https://ghe.example.com/acme/web/pull/7",
     });
+
     writePullRequestDetailSnapshot(storage, "env-1", publicRef, publicDetail);
     expect(readPullRequestDetailSnapshot(storage, "env-1", enterpriseRef)).toBeNull();
     writePullRequestDetailSnapshot(storage, "env-1", enterpriseRef, enterpriseDetail);
@@ -2196,6 +2297,7 @@ describe("readableFailure", () => {
     ]) {
       expect(readableFailure(new Error(message), "Try again.")).toBe("Try again.");
     }
+
     expect(readableFailure(new Error("Branch is protected."), "Try again.")).toBe(
       "Branch is protected.",
     );

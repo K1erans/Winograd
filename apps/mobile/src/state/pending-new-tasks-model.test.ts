@@ -19,33 +19,47 @@ import type { QueuedThreadMessage } from "./thread-outbox-model";
 import type { ComposerDraft, ComposerDraftWorkspaceSelection } from "./use-composer-drafts";
 
 const projectCwd = "/repo";
+
 const localDefault: PendingDraftProjectDefaults = {
   canChooseWorkspace: true,
   defaultMode: "local",
   defaultModeSettled: true,
 };
+
 const worktreeDefault: PendingDraftProjectDefaults = { ...localDefault, defaultMode: "worktree" };
+
 const resolve = (
   input: Omit<Parameters<typeof resolvePendingDraftBranch>[0], "defaults" | "isGitRepo"> & {
     readonly defaults?: PendingDraftProjectDefaults;
   },
 ) => resolvePendingDraftBranch({ defaults: localDefault, isGitRepo: true, ...input });
+
 const branches = [
   { name: "feature", current: true, isDefault: false },
   { name: "origin/main", current: false, isDefault: true, isRemote: true },
 ];
 
 function draft(workspaceSelection?: ComposerDraftWorkspaceSelection): ComposerDraft {
-  return {
-    text: "unsent",
-    attachments: [],
-    project: {
-      environmentId: EnvironmentId.make("env-1"),
-      projectId: ProjectId.make("project-1"),
-      createdAt: "2026-10-26T00:00:00.000Z",
-    },
-    ...(workspaceSelection ? { workspaceSelection } : {}),
-  };
+  return workspaceSelection
+    ? {
+        text: "unsent",
+        attachments: [],
+        project: {
+          environmentId: EnvironmentId.make("env-1"),
+          projectId: ProjectId.make("project-1"),
+          createdAt: "2026-10-26T00:00:00.000Z",
+        },
+        workspaceSelection,
+      }
+    : {
+        text: "unsent",
+        attachments: [],
+        project: {
+          environmentId: EnvironmentId.make("env-1"),
+          projectId: ProjectId.make("project-1"),
+          createdAt: "2026-10-26T00:00:00.000Z",
+        },
+      };
 }
 
 describe("resolvePendingDraftBranch", () => {
@@ -82,6 +96,7 @@ describe("resolvePendingDraftBranch", () => {
       worktreePath: null,
       followsCurrentCheckout: true,
     });
+
     expect(resolve({ draft: local, branches, projectCwd })).toBe("feature");
     expect(resolve({ draft: local, branches: [], projectCwd })).toBeNull();
   });
@@ -119,6 +134,7 @@ describe("buildPendingNewTasks", () => {
     const readOnly = EnvironmentId.make("read-only");
     const retrying = EnvironmentId.make("retrying");
     const { modelSelection: _model, ...modelless } = queuedCreation("sending");
+
     const tasks = buildPendingNewTasks({
       queuedMessages: [
         ...["sending", "syncing", "read-only", "retrying", "offline"].map(queuedCreation),
@@ -153,12 +169,14 @@ describe("buildPendingNewTasks", () => {
       sizeBytes: 1,
       fileUri: `file:///${id}.txt`,
     });
+
     const offline = (id: string, text: string, attachments: DraftComposerFileAttachment[]) => ({
       ...queuedCreation("offline"),
       messageId: MessageId.make(id),
       text,
       attachments,
     });
+
     const tasks = buildPendingNewTasks({
       queuedMessages: [
         offline("one", "", [file("a")]),

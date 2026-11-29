@@ -9,6 +9,7 @@ const second = EnvironmentId.make("env-second");
 
 function Probe(props: { environmentId: EnvironmentId | null }) {
   const held = useEnvironmentStateHeldFor(props.environmentId, 1_000);
+
   return <output>{held ? "held" : "waiting"}</output>;
 }
 
@@ -18,6 +19,7 @@ describe("useEnvironmentStateHeldFor", () => {
       // A bare hook probe; nothing here navigates.
       router: false,
     });
+
     using _timers = fakeTimers();
     await screen.rerender(<Probe environmentId={second} />);
     await expect.element(screen.getByText("waiting")).toBeInTheDocument();

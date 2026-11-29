@@ -9,6 +9,7 @@ export function resolveThreadWorkGroupInitialScroll(
   position: ThreadWorkGroupScrollPosition | undefined,
 ) {
   const index = position ? rows.findIndex((row) => row.id === position.rowId) : -1;
+
   return index >= 0 && position ? { index, viewOffset: -position.offsetWithinRow } : undefined;
 }
 

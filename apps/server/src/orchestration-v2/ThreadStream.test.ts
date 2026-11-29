@@ -2,6 +2,8 @@ import {
   ContextHandoffId,
   ContextTransferId,
   EventId,
+  ProjectId,
+  ProviderInstanceId,
   OrchestrationV2ThreadStreamItem,
   ProviderThreadId,
   RunId,
@@ -39,6 +41,7 @@ function timelineProjection(itemCount: number): OrchestrationV2ThreadProjection 
     { length: itemCount },
     (_, index) => {
       const id = TurnItemId.make(`item-${index}`);
+
       const item = {
         id,
         type: "command_execution",
@@ -59,6 +62,7 @@ function timelineProjection(itemCount: number): OrchestrationV2ThreadProjection 
         completedAt: NOW,
         updatedAt: NOW,
       } satisfies OrchestrationV2TurnItem;
+
       return {
         position: index,
         visibility: "local",
@@ -68,13 +72,14 @@ function timelineProjection(itemCount: number): OrchestrationV2ThreadProjection 
       };
     },
   );
+
   return {
     thread: {
       id: THREAD_ID,
-      projectId: "project-stream-test",
+      projectId: ProjectId.make("project-stream-test"),
       title: "Thread stream test",
-      providerInstanceId: "codex",
-      modelSelection: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: null,
@@ -94,6 +99,7 @@ function timelineProjection(itemCount: number): OrchestrationV2ThreadProjection 
       settledOverride: null,
       settledAt: null,
       deletedAt: null,
+      lastVisitedAt: null,
     },
     runs: [],
     attempts: [],
@@ -112,7 +118,7 @@ function timelineProjection(itemCount: number): OrchestrationV2ThreadProjection 
     contextTransfers: [],
     visibleTurnItems,
     updatedAt: NOW,
-  } as unknown as OrchestrationV2ThreadProjection;
+  };
 }
 
 describe("decideThreadResume", () => {
@@ -155,6 +161,7 @@ describe("decideThreadResume", () => {
 
   it("builds socket fallback snapshots with a bounded timeline and history cursor", () => {
     const projection = timelineProjection(80);
+
     // A delivered side chat digest stays "ready", which bounded snapshots keep.
     const sideChatHandoff = {
       id: ContextHandoffId.make("side-chat-handoff"),
@@ -173,6 +180,7 @@ describe("decideThreadResume", () => {
       createdAt: NOW,
       updatedAt: NOW,
     } satisfies OrchestrationV2ContextHandoff;
+
     const snapshot = buildBoundedThreadStreamSnapshot({
       snapshotSequence: 44,
       projection: { ...projection, contextHandoffs: [sideChatHandoff] },
@@ -209,6 +217,7 @@ describe("decideThreadResume", () => {
       completedAt: NOW,
       updatedAt: NOW,
     } satisfies OrchestrationV2TurnItem;
+
     const event = {
       id: EventId.make("large-dynamic-tool-event"),
       type: "turn-item.updated" as const,
@@ -216,7 +225,9 @@ describe("decideThreadResume", () => {
       occurredAt: NOW,
       payload: item,
     };
+
     const rawReplay = [{ kind: "event" as const, sequence: 10, event }];
+
     const projectedReplay = [
       {
         kind: "event" as const,
@@ -247,16 +258,20 @@ describe("decideThreadResume", () => {
 
 describe("compact bounded snapshots", () => {
   const FORK_PARENT = ThreadId.make("thread-stream-parent");
+
   const decodeStreamItem = Schema.decodeUnknownSync(
     Schema.toCodecJson(OrchestrationV2ThreadStreamItem),
   );
+
   const encodeStreamItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadStreamItem));
 
   function forkProjection(): OrchestrationV2ThreadProjection {
     const base = timelineProjection(6);
     const local = base.visibleTurnItems.slice(3).map((row, index) => ({ ...row, position: index }));
+
     const inherited = base.visibleTurnItems.slice(0, 3).map((row, index) => {
       const item = { ...row.item, id: TurnItemId.make(`parent-${index}`), threadId: FORK_PARENT };
+
       return {
         position: index,
         visibility: "inherited" as const,
@@ -265,13 +280,16 @@ describe("compact bounded snapshots", () => {
         item,
       };
     });
+
+    // SAFETY: Overrides type and message so the copied base fields form a run_interrupt_request item.
     const request = {
       ...base.turnItems[0]!,
       id: TurnItemId.make("interrupt-request"),
       type: "run_interrupt_request",
       ordinal: 0,
       message: "Stop",
-    } as unknown as OrchestrationV2TurnItem;
+    } as OrchestrationV2TurnItem;
+
     return {
       ...base,
       turnItems: [request, ...local.map((row) => row.item)],
@@ -284,11 +302,15 @@ describe("compact bounded snapshots", () => {
     ["fork with retained interrupt request", forkProjection],
   ])("restores the exact opted-out snapshot for %s threads", (_, makeProjection) => {
     const base = makeProjection();
+
+    // SAFETY: Only modelSelection changes, to a value the projection schema accepts.
     const projection = {
       ...base,
       thread: { ...base.thread, modelSelection: { instanceId: "codex", model: "gpt-5" } },
     } as OrchestrationV2ThreadProjection;
+
     const full = buildBoundedThreadStreamSnapshot({ snapshotSequence: 44, projection });
+
     const compact = buildBoundedThreadStreamSnapshot({
       snapshotSequence: 44,
       projection,
@@ -303,9 +325,11 @@ describe("compact bounded snapshots", () => {
 
     const decodedFull = decodeStreamItem(JSON.parse(JSON.stringify(encodeStreamItem(full))));
     const decodedCompact = decodeStreamItem(JSON.parse(JSON.stringify(encodeStreamItem(compact))));
+
     if (decodedFull.kind !== "snapshot" || decodedCompact.kind !== "snapshot") {
       throw new Error("Expected snapshots");
     }
+
     expect(boundedSnapshotProjection(decodedCompact)).toEqual(decodedFull.projection);
   });
 });

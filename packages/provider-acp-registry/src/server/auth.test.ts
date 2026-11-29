@@ -21,6 +21,7 @@ import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSession
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const instanceId = ProviderInstanceId.make("acp-auth-test");
 const browserMethod = { id: "browser", name: "Browser", type: "agent" as const };
+
 const terminalMethod = {
   id: "terminal",
   name: "Terminal",
@@ -28,6 +29,7 @@ const terminalMethod = {
   args: ["login"],
   env: { LOGIN: "yes", OVERRIDE: "method" },
 };
+
 const resolved: AcpRegistrySupport.ResolvedAcpRegistryAgent = {
   agent: {
     id: "test-agent",
@@ -43,6 +45,7 @@ const resolved: AcpRegistrySupport.ResolvedAcpRegistryAgent = {
     env: { OVERRIDE: "spawn", AGENT_HOME: "/custom/home" },
   },
 };
+
 const catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"] = {
   inspect: () =>
     Effect.succeed({
@@ -81,6 +84,7 @@ const makeHarness = (
     let closedBeforeTerminal = false;
     const written: Array<string | Buffer> = [];
     const sizes: number[][] = [];
+
     const controller = yield* makeAcpRegistryAuth({
       instanceId: providerInstanceId,
       settings,
@@ -98,14 +102,17 @@ const makeHarness = (
               closed.push(id);
             }),
           );
+
           const initialized: AcpSchema.InitializeResponse = {
             protocolVersion: 2,
             agentCapabilities: {},
             authMethods: [{ ...method, name: `${method.name} ${version}` }],
           };
+
           let elicitation:
             | Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleElicitation"]>[0]
             | undefined;
+
           return {
             initialize: () => Effect.succeed(initialized),
             handleElicitation: (handler) =>
@@ -115,9 +122,11 @@ const makeHarness = (
             authenticate: (methodId) =>
               Effect.gen(function* () {
                 authenticated.push(methodId);
+
                 if (authenticateError !== undefined) {
                   return yield* authenticateError;
                 }
+
                 if (elicitation)
                   yield* elicitation(
                     {
@@ -134,12 +143,14 @@ const makeHarness = (
               Effect.gen(function* () {
                 started.push(id);
                 yield* Deferred.await(verify);
+
                 if (failVerification)
                   return yield* new AcpRequestError({
                     method: "session/new",
                     code: -32000,
                     errorMessage: "Authentication required",
                   });
+
                 return {
                   sessionId: "verified",
                   initializeResult: initialized,
@@ -166,6 +177,7 @@ const makeHarness = (
           Effect.sync(() => {
             terminalSpawn = input;
             closedBeforeTerminal = closed.includes(runtimes);
+
             return {
               pid: 123,
               write: (input) => {
@@ -179,12 +191,14 @@ const makeHarness = (
               },
               onData: (callback) => {
                 data = callback;
+
                 return () => {
                   data = undefined;
                 };
               },
               onExit: (callback) => {
                 exit = callback;
+
                 return () => {
                   exit = undefined;
                 };
@@ -193,12 +207,15 @@ const makeHarness = (
           }),
       }),
     );
+
     const state = (predicate: (state: ProviderAuthState) => boolean) =>
       controller
         .subscribe("owner")
         .pipe(Stream.filter(predicate), Stream.runHead, Effect.map(Option.getOrThrow));
+
     const phase = (phase: ProviderAuthState["phase"]) => state((value) => value.phase === phase);
     yield* state((value) => (value.methods?.length ?? 0) > 0);
+
     return {
       controller,
       verify,
@@ -225,12 +242,14 @@ const makeHarness = (
 it.effect("keeps local credentials separate from a matching registry agent ID", () =>
   Effect.gen(function* () {
     const registry = yield* makeHarness(browserMethod);
+
     const local = yield* makeHarness(
       browserMethod,
       false,
       decodeSettings({ source: "local", commandPath: "/different/agent" }),
       ProviderInstanceId.make("test-agent"),
     );
+
     assert.deepEqual(registry.controller.credentialBinding, {
       owner: "provider",
       key: "acp:test-agent",
@@ -293,10 +312,12 @@ it.effect(
         env: { PATH: "/tools", OVERRIDE: "method", AGENT_HOME: "/custom/home", LOGIN: "yes" },
       });
       h.data("Enter code: ");
+
       const output = yield* h.state(
         (value) =>
           value.interaction?.type === "terminal" && value.interaction.output === "Enter code: ",
       );
+
       assert.strictEqual(
         output.interaction?.type === "terminal" && output.interaction.outputOffset,
         12,
@@ -388,6 +409,7 @@ it.effect("surfaces the agent error message when authenticate fails with AcpRequ
       code: -32000,
       errorMessage: "Connect to the VPN, then sign in again.",
     });
+
     const h = yield* makeHarness(
       browserMethod,
       false,
@@ -395,6 +417,7 @@ it.effect("surfaces the agent error message when authenticate fails with AcpRequ
       instanceId,
       error,
     );
+
     yield* h.controller.start("owner", Effect.void, "browser");
     const failed = yield* h.phase("failed");
     assert.strictEqual(
@@ -451,11 +474,13 @@ it("formatFailureDetail handles all cause types and formatting edge cases cleanl
     code: -32000,
     errorMessage: "",
   });
+
   const whitespaceError = new AcpRequestError({
     method: "authenticate",
     code: -32000,
     errorMessage: "   \t\n  ",
   });
+
   assert.strictEqual(formatFailureDetail(baseWithPeriod, emptyError), baseWithPeriod);
   assert.strictEqual(formatFailureDetail(baseWithPeriod, whitespaceError), baseWithPeriod);
 
@@ -465,6 +490,7 @@ it("formatFailureDetail handles all cause types and formatting edge cases cleanl
     code: -32000,
     errorMessage: "Connect to the VPN, then sign in again.",
   });
+
   assert.strictEqual(
     formatFailureDetail(baseWithPeriod, validError),
     "The ACP agent could not complete sign-in. Connect to the VPN, then sign in again.",
@@ -480,6 +506,7 @@ it("formatFailureDetail handles all cause types and formatting edge cases cleanl
     code: -32000,
     errorMessage: "  Invalid credentials  ",
   });
+
   assert.strictEqual(
     formatFailureDetail(baseWithPeriod, unpunctError),
     "The ACP agent could not complete sign-in. Invalid credentials",
@@ -497,11 +524,13 @@ it("formatFailureDetail handles all cause types and formatting edge cases cleanl
 
   // 7. Extremely long error message: truncates to 500 characters with ellipsis
   const longText = "A".repeat(600);
+
   const longError = new AcpRequestError({
     method: "authenticate",
     code: -32000,
     errorMessage: longText,
   });
+
   const expectedLong = `The ACP agent could not complete sign-in. ${"A".repeat(500)}…`;
   assert.strictEqual(formatFailureDetail(baseWithPeriod, longError), expectedLong);
 });

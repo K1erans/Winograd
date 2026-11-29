@@ -34,6 +34,7 @@ import { toastManager } from "../ui/toast";
 import { PullRequestGlyph } from "./pullRequestIcons";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
+import { Predicate } from "effect";
 
 interface PullRequestThreadLinksProps {
   environmentId: EnvironmentId;
@@ -46,12 +47,14 @@ interface PullRequestThreadLinksProps {
 
 export function PullRequestThreadLinks(props: PullRequestThreadLinksProps) {
   const configs = useServerConfigs();
+
   if (
     threadPullRequestLinkMode(configs.get(props.environmentId)?.environment.capabilities) ===
     "unsupported"
   ) {
     return null;
   }
+
   return <EnabledPullRequestThreadLinks key={`${props.environmentId}:${props.url}`} {...props} />;
 }
 
@@ -65,9 +68,11 @@ function EnabledPullRequestThreadLinks({
 }: PullRequestThreadLinksProps) {
   const parsedUrl = sourceControlClients.parseChangeRequestUrl(url);
   const parsed = parsedUrl?.link ?? null;
+
   const term = changeRequestTermKind(
     (parsedUrl?.definition ?? sourceControlClients.get(undefined)).changeRequest,
   );
+
   const thread = useThreadShell(threadRef?.environmentId === environmentId ? threadRef : null);
   const currentThreadRef = thread === null ? null : threadRef;
   const linking = usePullRequestLinking(environmentId);
@@ -75,6 +80,7 @@ function EnabledPullRequestThreadLinks({
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const hidingAnywhere = useAnyEnvironmentHiding();
   const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
+
   const relations = useEnvironmentQuery(
     linking.mode === "multiple" && display !== "menu-item"
       ? pullRequestEnvironment.linkedThreads({
@@ -86,22 +92,28 @@ function EnabledPullRequestThreadLinks({
         })
       : null,
   );
+
   // Retain the last count while refresh temporarily clears query data.
   const gt = useGT();
   const [lastRelations, setLastRelations] = useState(relations.data);
+
   if (relations.data !== null && relations.data !== lastRelations) {
     setLastRelations(relations.data);
   }
+
   const [pending, setPending] = useState(false);
 
   const changeLink = async (threadId: ThreadId, remove: boolean) => {
     if (parsed === null || pending) return;
     setPending(true);
+
     const result = await settlePromise(() =>
       linking.changeLink(scopeThreadRef(environmentId, threadId), url, !remove),
     );
+
     setPending(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
@@ -120,8 +132,10 @@ function EnabledPullRequestThreadLinks({
             ),
         description: thrownErrorMessage(error, m) ?? String(error),
       });
+
       return;
     }
+
     if (linking.mode === "multiple") {
       appAtomRegistry.refresh(
         pullRequestEnvironment.linkedThreads({
@@ -130,10 +144,12 @@ function EnabledPullRequestThreadLinks({
         }),
       );
     }
+
     onPickerOpenChange?.(false);
   };
 
   if (parsed === null || (!linkedHere && !linking.canLink(url))) return null;
+
   const linkedThreads = visibleLinkedThreads(
     linking.mode === "multiple" ? ((relations.data ?? lastRelations)?.threads ?? []) : [],
     environmentId,
@@ -141,6 +157,7 @@ function EnabledPullRequestThreadLinks({
     hiddenKeys,
     hidingAnywhere,
   );
+
   const linkedThreadsLabel =
     linkedThreads.length > 0
       ? gt(
@@ -150,6 +167,7 @@ function EnabledPullRequestThreadLinks({
           },
         )
       : gt("Linked threads");
+
   return (
     <>
       {display === "count" && (linkedThreads.length > 0 || relations.error !== null) ? (
@@ -160,12 +178,11 @@ function EnabledPullRequestThreadLinks({
               variant="ghost"
               aria-label={linkedThreadsLabel}
               onClick={() =>
-                openCommandPalette({
-                  query: url,
-                  ...((relations.data ?? lastRelations) === null
-                    ? {}
-                    : { linkedThreads: { environmentId, threads: linkedThreads } }),
-                })
+                openCommandPalette(
+                  (relations.data ?? lastRelations) === null
+                    ? { query: url }
+                    : { query: url, linkedThreads: { environmentId, threads: linkedThreads } },
+                )
               }
             >
               <MessageSquareIcon aria-hidden className="size-3.5" />

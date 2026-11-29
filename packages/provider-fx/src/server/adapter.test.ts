@@ -6,9 +6,11 @@ describe("fx subagent replies", () => {
   it.each(["", "1", "12", "123"])("preserves literal Unicode spelling ending in u%s", (digits) => {
     for (const slashes of [1, 2]) {
       const suffix = "\\".repeat(slashes) + "u" + digits;
+
       const padding = "x".repeat(
         200 - '{"ok":true,"result":"'.length - JSON.stringify(suffix).length + 2,
       );
+
       const reply = padding + suffix + "4 more text";
       const whole = JSON.stringify({ ok: true, result: reply });
       expect(fxSubagentOutcome(whole)).toEqual({ ok: true, result: reply });

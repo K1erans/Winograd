@@ -20,10 +20,12 @@ export function fileBreadcrumbs(projectName: string, relativePath: string): File
   const homePath = relativePath.startsWith("~\\") ? `~/${relativePath.slice(2)}` : relativePath;
   const parts = homePath.split(windowsPath ? /[\\/]/ : "/").filter(Boolean);
   const root = relativePath.startsWith("\\\\") ? "\\\\" : relativePath.startsWith("/") ? "/" : "";
+
   return [
     ...(hostPath ? [] : [{ label: projectName, path: "", kind: "project" as const }]),
     ...parts.map((part, index) => {
       const path = root + parts.slice(0, index + 1).join(separator);
+
       return {
         label: part,
         // A bare drive (`C:`) means the drive's current directory; its root is `C:\`.
@@ -47,6 +49,7 @@ export function isListableHostFolder(path: string): boolean {
 
 function trailCrumbIndex(trail: string, path: string): number {
   const crumbPath = breadcrumbPathOf(path);
+
   return fileBreadcrumbs("", trail).findIndex((crumb) => crumb.path === crumbPath);
 }
 
@@ -57,12 +60,14 @@ export function retainedBreadcrumbTrail(trail: string | undefined, path: string)
 
 export function trailChildOf(folder: string, trail: string): string | null {
   const index = trailCrumbIndex(trail, folder);
+
   return index < 0 ? null : (fileBreadcrumbs("", trail)[index + 1]?.label ?? null);
 }
 
 export function joinHostPath(folder: string, relativePath: string): string {
   const separator = isWindowsAbsolutePath(folder) ? "\\" : "/";
   const base = folder.endsWith(separator) ? folder : `${folder}${separator}`;
+
   return base + relativePath.split("/").join(separator);
 }
 
@@ -72,11 +77,14 @@ export function fileBreadcrumbChildren(
 ): FileBreadcrumbChild[] {
   let collator: Intl.Collator | undefined;
   const prefix = directoryPath ? `${directoryPath}/` : "";
+
   return entries
     .flatMap((entry) => {
       if (!entry.path.startsWith(prefix)) return [];
       const label = entry.path.slice(prefix.length);
+
       if (!label || label.includes("/")) return [];
+
       return [{ ...entry, label }];
     })
     .toSorted((left, right) => {
@@ -85,6 +93,7 @@ export function fileBreadcrumbChildren(
         numeric: true,
         sensitivity: "base",
       });
+
       return collator.compare(left.label, right.label);
     });
 }
@@ -92,5 +101,6 @@ export function fileBreadcrumbChildren(
 export function fileBreadcrumbParent(directoryPath: string): string | null {
   if (!directoryPath) return null;
   const separatorIndex = directoryPath.lastIndexOf("/");
+
   return separatorIndex === -1 ? "" : directoryPath.slice(0, separatorIndex);
 }

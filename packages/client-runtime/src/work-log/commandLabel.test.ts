@@ -158,9 +158,11 @@ describe("commandProgramName", () => {
 
   it("bounds nested shell unwrapping", () => {
     let command = "git status";
+
     for (let depth = 0; depth < 9; depth += 1) {
       command = `sh -c '${command.replaceAll("'", "'\\''")}'`;
     }
+
     expect(commandProgramName(command)).toBeNull();
   });
 

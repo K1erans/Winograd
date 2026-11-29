@@ -12,8 +12,10 @@ export default defineRule({
   create(context) {
     const isEffectNamespace = (identifier: ESTree.IdentifierReference) => {
       let scope = context.sourceCode.getScope(identifier);
+
       while (true) {
         const variable = scope.set.get(identifier.name);
+
         if (variable !== undefined) {
           return variable.defs.some(
             (def) =>
@@ -23,6 +25,7 @@ export default defineRule({
               def.parent.source.value === "effect/Effect",
           );
         }
+
         if (scope.upper === null) return false;
         scope = scope.upper;
       }
@@ -31,6 +34,7 @@ export default defineRule({
     return {
       ImportDeclaration(node) {
         if (node.source.value !== "effect/Effect") return;
+
         for (const specifier of node.specifiers) {
           if (
             specifier.type === "ImportSpecifier" &&

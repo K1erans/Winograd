@@ -15,6 +15,7 @@ const RELAY_DELIVERY_ID_HEADER = "x-t3-relay-delivery-id";
 const RELAY_RECEIVED_AT_HEADER = "x-t3-relay-received-at";
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const RELAY_HOOK_UPSTREAM_TIMEOUT_MS = 8_000;
+
 // Cloudflare answers 530 when the tunnel for a hostname has no connected origin.
 export const TUNNEL_OFFLINE_STATUS = 530;
 
@@ -52,25 +53,29 @@ const readCapped = (response: HttpClientResponse.HttpClientResponse) =>
   Effect.suspend(() => {
     const chunks: Array<Uint8Array> = [];
     let total = 0;
+
     return response.stream.pipe(
       Stream.runForEach((chunk) => {
         total += chunk.length;
+
         if (total > MAX_RESPONSE_BYTES) return Effect.fail(new ResponseTooLarge());
         chunks.push(chunk);
+
         return Effect.void;
       }),
       Effect.map(() => {
         const body = new Uint8Array(total);
         let offset = 0;
+
         for (const chunk of chunks) {
           body.set(chunk, offset);
           offset += chunk.length;
         }
+
         return body;
       }),
-      Effect.catchIf(
-        (error) => error._tag === "HttpClientError" && error.reason._tag === "EmptyBodyError",
-        () => Effect.succeed(new Uint8Array(0)),
+      Effect.catchReason("HttpClientError", "EmptyBodyError", () =>
+        Effect.succeed(new Uint8Array(0)),
       ),
     );
   });
@@ -88,24 +93,36 @@ export const sendUpstream = Effect.fn("upstream.sendUpstream")(function* (
   // The environment's span joins this trace. Set by hand: the client span
   // that would propagate it is off, because it records the token in url.full.
   const parent = yield* Effect.currentSpan.pipe(Effect.option);
-  const headers: Record<string, string> = {
-    ...hook.headers,
-    ...(Option.isSome(parent) ? HttpTraceContext.toHeaders(parent.value) : {}),
-    [RELAY_DELIVERY_ID_HEADER]: hook.id,
-    [RELAY_RECEIVED_AT_HEADER]: hook.receivedAt,
-  };
+
+  const headers: Record<string, string> = Option.isSome(parent)
+    ? {
+        ...hook.headers,
+        ...HttpTraceContext.toHeaders(parent.value),
+        [RELAY_DELIVERY_ID_HEADER]: hook.id,
+        [RELAY_RECEIVED_AT_HEADER]: hook.receivedAt,
+      }
+    : {
+        ...hook.headers,
+        [RELAY_DELIVERY_ID_HEADER]: hook.id,
+        [RELAY_RECEIVED_AT_HEADER]: hook.receivedAt,
+      };
+
+  // SAFETY: HookForwarder filters requests to GET, POST, PUT, or PATCH before calling sendUpstream.
   let request = HttpClientRequest.make(hook.method as "GET" | "POST" | "PUT" | "PATCH")(
     `${base}api/hooks/${hook.rawHookId}/${hook.rawToken}${hook.query ? `?${hook.query}` : ""}`,
     { headers },
   );
+
   if (HttpMethod.hasBody(request.method)) {
     request = HttpClientRequest.bodyUint8Array(request, hook.body, headers["content-type"]);
   }
+
   return yield* httpClient.execute(request).pipe(
     Effect.flatMap((response) =>
       readCapped(response).pipe(
         Effect.map((body): UpstreamResponse => {
           const outcome = response.headers["x-t3-hook-outcome"];
+
           return {
             status: response.status,
             contentType: response.headers["content-type"],

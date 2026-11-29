@@ -24,6 +24,7 @@ function undoInto(
 ): void {
   const next = undoComposerDraftMergeState(Object.fromEntries(drafts), draftKey, snapshot, merged);
   drafts.clear();
+
   for (const [key, draft] of Object.entries(next)) drafts.set(key, draft);
 }
 
@@ -80,6 +81,7 @@ function setup(overrides: Partial<ShareImportDeps> = {}) {
   const inbox = new Map<string, IncomingShareDraft>([["share-1", share()]]);
   const calls: Array<string> = [];
   const registry = overrides.registry ?? AtomRegistry.make();
+
   const deps: ShareImportDeps = {
     registry,
     getShare: (shareId) => inbox.get(shareId) ?? null,
@@ -100,6 +102,7 @@ function setup(overrides: Partial<ShareImportDeps> = {}) {
     mergeIntoDraft: vi.fn(async (draftKey, content) => {
       calls.push("merge");
       mergeInto(drafts, draftKey, content);
+
       return { skippedAttachmentCount: 0 };
     }),
     selectAttachments: (incoming) => ({
@@ -114,13 +117,17 @@ function setup(overrides: Partial<ShareImportDeps> = {}) {
     leave: vi.fn(),
     ...overrides,
   };
+
   const imports = makeIncomingShareImports(deps);
+
   const watch = (target: ShareImportTarget) => {
     const atom = imports.phaseAtom(target);
     const unmount = registry.mount(atom);
     registry.get(atom);
+
     return { phase: (): ShareImportPhase => registry.get(atom), unmount };
   };
+
   return { imports, deps, drafts, inbox, calls, watch, registry };
 }
 
@@ -138,9 +145,11 @@ describe("incoming share imports", () => {
   it("reserves, attaches and consumes once, releasing files the draft did not keep", async () => {
     const kept = fileAttachment("kept");
     const skipped = fileAttachment("skipped");
+
     const { deps, calls, drafts, inbox, imports, watch } = setup({
       selectAttachments: () => ({ status: "ready", attachments: [kept], warnings: ["too big"] }),
     });
+
     inbox.set("share-1", share([kept, skipped]));
     const target = importTarget();
     const watched = watch(target);
@@ -158,12 +167,15 @@ describe("incoming share imports", () => {
   it("runs once when its atom node is removed and rebuilt", async () => {
     const { imports, deps } = setup();
     const tasks: Array<() => void> = [];
+
     const registry = AtomRegistry.make({
       scheduleTask: (task) => {
         tasks.push(task);
+
         return () => undefined;
       },
     });
+
     const atom = imports.phaseAtom(importTarget());
 
     registry.get(atom);
@@ -184,6 +196,7 @@ describe("incoming share imports", () => {
         throw new Error("disk full");
       }),
     });
+
     const target = importTarget();
     const watched = watch(target);
     await imports.settled(target);
@@ -202,15 +215,18 @@ describe("incoming share imports", () => {
 
   it("a failed cancel can be retried and keeps the original backup", async () => {
     let releaseAttempts = 0;
+
     const { deps, drafts, watch, imports } = setup({
       consume: vi.fn(async () => {
         throw new Error("disk full");
       }),
       release: vi.fn(async () => {
         releaseAttempts += 1;
+
         if (releaseAttempts === 1) throw new Error("locked");
       }),
     });
+
     const target = importTarget();
     const watched = watch(target);
     await imports.settled(target);
@@ -231,12 +247,15 @@ describe("incoming share imports", () => {
   it("stops before consuming once its route leaves the stack", async () => {
     const mergeStarted = Promise.withResolvers<void>();
     const merged = Promise.withResolvers<{ readonly skippedAttachmentCount: number }>();
+
     const { deps, imports, watch } = setup({
       mergeIntoDraft: () => {
         mergeStarted.resolve();
+
         return merged.promise;
       },
     });
+
     const watched = watch(importTarget());
     await mergeStarted.promise;
     expect(watched.phase()).toBe("attaching");
@@ -259,6 +278,7 @@ describe("incoming share imports", () => {
     "a retried cancel keeps a draft the user %s after the undo was shown",
     async (_change, change, expected) => {
       let undoAttempts = 0;
+
       const { deps, drafts, watch, imports } = setup({
         consume: vi.fn(async () => {
           throw new Error("disk full");
@@ -268,10 +288,12 @@ describe("incoming share imports", () => {
           async (draftKey: string, snapshot: ComposerDraft, merged: ComposerDraft) => {
             undoAttempts += 1;
             undoInto(drafts, draftKey, snapshot, merged);
+
             if (undoAttempts === 1) throw new Error("write failed");
           },
         ),
       });
+
       const target = importTarget();
       const watched = watch(target);
       await imports.settled(target);
@@ -289,11 +311,13 @@ describe("incoming share imports", () => {
 
   it("cancel undoes the import after an upload finished on its attachment", async () => {
     const file = fileAttachment("file");
+
     const { drafts, inbox, watch, imports } = setup({
       consume: vi.fn(async () => {
         throw new Error("disk full");
       }),
     });
+
     inbox.set("share-1", share([file]));
     const target = importTarget();
     watch(target);
@@ -319,6 +343,7 @@ describe("incoming share imports", () => {
           throw new Error("write failed");
         }),
       });
+
       const target = importTarget();
       const watched = watch(target);
       await imports.settled(target);
@@ -339,6 +364,7 @@ describe("incoming share imports", () => {
         throw new Error("write failed");
       }),
     });
+
     const target = importTarget();
     watch(target);
     await imports.settled(target);
@@ -357,6 +383,7 @@ describe("incoming share imports", () => {
         throw new Error("locked");
       }),
     });
+
     const target = importTarget();
     const watched = watch(target);
     await imports.settled(target);
@@ -373,9 +400,11 @@ describe("incoming share imports", () => {
 
   it("a route switching drafts abandons the in-flight import", async () => {
     const reserved = Promise.withResolvers<void>();
+
     const { deps, imports, watch } = setup({
       reserve: vi.fn().mockReturnValueOnce(reserved.promise).mockResolvedValue(undefined),
     });
+
     watch(importTarget()).unmount();
     const secondTarget = importTarget({ draftKey: "draft-b" });
     const second = watch(secondTarget);
@@ -390,12 +419,15 @@ describe("incoming share imports", () => {
   it("stays in flight for its route after the screen stops rendering its target", async () => {
     const mergeStarted = Promise.withResolvers<void>();
     const merged = Promise.withResolvers<{ readonly skippedAttachmentCount: number }>();
+
     const { imports, registry, watch } = setup({
       mergeIntoDraft: () => {
         mergeStarted.resolve();
+
         return merged.promise;
       },
     });
+
     const inFlight = imports.inFlightAtom("flow-a");
     const unmountInFlight = registry.mount(inFlight);
     const target = importTarget();

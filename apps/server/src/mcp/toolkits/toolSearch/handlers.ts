@@ -13,7 +13,9 @@ export const layer = McpToolAccess.toLayer(ToolSearchToolkit, {
           McpInvocationContext.requireThreadScope(current, "tool_search"),
         ),
       );
+
       const exposure = yield* McpToolExposure.McpToolExposure;
+
       return {
         tools: yield* exposure.search(scope.thread.providerSessionId, query, {
           mode: scope.toolExposure,

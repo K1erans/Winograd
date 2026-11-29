@@ -22,9 +22,11 @@ const encodeEndpoint = Schema.encodeEffect(
 
 const key = Effect.fn("AgentDeviceTarget.key")(function* (value: string) {
   const crypto = yield* Digest.Digest;
+
   const digest = yield* crypto
     .digest(Digest.sha256, new TextEncoder().encode(value))
     .pipe(Effect.orDie);
+
   return Hex.encode(digest).slice(0, 24);
 });
 
@@ -52,11 +54,17 @@ export const writeAgentDeviceConfig = Effect.fn("AgentDeviceTarget.writeConfig")
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-  const content = yield* encodeEndpoint({
-    daemonBaseUrl: endpoint.baseUrl,
-    daemonAuthToken: endpoint.token,
-    ...(endpoint.stateDir === undefined ? {} : { stateDir: endpoint.stateDir }),
-  });
+
+  const content = yield* encodeEndpoint(
+    endpoint.stateDir === undefined
+      ? { daemonBaseUrl: endpoint.baseUrl, daemonAuthToken: endpoint.token }
+      : {
+          daemonBaseUrl: endpoint.baseUrl,
+          daemonAuthToken: endpoint.token,
+          stateDir: endpoint.stateDir,
+        },
+  );
+
   if ((yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""))) === content) return;
   const temporary = yield* fs.makeTempFile({ directory: path.dirname(file), prefix: ".endpoint-" });
   yield* Effect.gen(function* () {

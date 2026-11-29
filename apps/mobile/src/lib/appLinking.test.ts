@@ -138,6 +138,7 @@ describe("nested link routes", () => {
       ...route,
       params: { pairingUrl: "x" },
     }));
+
     expect(findLinkedRoute(next, ["SettingsEnvironmentNew"])?.params).toEqual({ pairingUrl: "x" });
     expect(next?.routes[0]).toBe(settingsLink.routes[0]);
     expect(updateLinkedRoute(settingsLink, ["ConnectionsNew"], (route) => route)).toBe(
@@ -147,6 +148,7 @@ describe("nested link routes", () => {
 });
 
 describe("findStackRoute", () => {
+  // SAFETY: the literal sets every NavigationState field; the cast only fixes the "stack" type literal.
   const stack = (key: string, routes: NavigationState["routes"]) =>
     ({
       key,
@@ -166,6 +168,7 @@ describe("findStackRoute", () => {
         state: stack("settings-stack", [{ key: "new-task", name: "NewTaskProject" }]),
       },
     ]);
+
     expect(findStackRoute(root, "NewTaskProject")).toEqual({
       navigatorKey: "settings-stack",
       routeKey: "new-task",
@@ -178,6 +181,7 @@ describe("findStackRoute", () => {
       { key: "new-task", name: "NewTaskProject" },
       { key: "add-project", name: "AddProject" },
     ]);
+
     expect(findStackRoute(covered, "NewTaskProject")?.focused).toBe(false);
     expect(findStackRoute(covered, "AddProject")?.focused).toBe(true);
   });
@@ -187,6 +191,7 @@ describe("findStackRoute", () => {
       { key: "first", name: "NewTaskProject" },
       { key: "second", name: "NewTaskProject" },
     ]);
+
     expect(findStackRoute(root, "NewTaskProject")?.routeKey).toBe("second");
     expect(findStackRoute(root, "Thread")).toBeUndefined();
   });

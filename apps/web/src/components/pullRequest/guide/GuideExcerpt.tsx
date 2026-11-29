@@ -85,17 +85,23 @@ function excerptSlice(file: FileDiffMetadata | null, excerpt: PullRequestReviewG
   if (file === null) return null;
   const rows = fileDiffRows(file);
   const shown = excerptRows(rows, excerpt);
+
   if (shown.length === 0) return null;
+
   const parsed = getRenderablePatch(
     rowsToPatch(excerpt.path, resolveFileDiffPreviousPath(file), shown),
     `pull-request-guide-excerpt:${excerpt.path}:${excerpt.side}:${excerpt.start}-${excerpt.end}`,
   );
+
   const fileDiff = parsed?.kind === "files" ? parsed.files[0] : undefined;
+
   if (fileDiff === undefined) return null;
+
   const drawn = {
     additions: new Set(shown.flatMap((row) => (row.newLine === null ? [] : [row.newLine]))),
     deletions: new Set(shown.flatMap((row) => (row.oldLine === null ? [] : [row.oldLine]))),
   };
+
   return { fileDiff, rows: shown, shown: shown.length, total: rows.length, drawn };
 }
 
@@ -190,18 +196,24 @@ function ExcerptDiff({
 
   const annotations = (() => {
     const groups = new Map<string, DiffLineAnnotation<ExcerptAnnotation>>();
+
     const at = (side: "additions" | "deletions", line: number) => {
       const key = `${side}:${line}`;
       const existing = groups.get(key);
+
       if (existing !== undefined) return existing;
+
       const created: DiffLineAnnotation<ExcerptAnnotation> = {
         side,
         lineNumber: line,
         metadata: { markers: [], pending: [], draft: false },
       };
+
       groups.set(key, created);
+
       return created;
     };
+
     const update = (
       side: "additions" | "deletions",
       line: number,
@@ -210,34 +222,42 @@ function ExcerptDiff({
       const group = at(side, line);
       groups.set(`${side}:${line}`, { ...group, metadata: change(group.metadata) });
     };
+
     const noteSide = excerpt.side === "new" ? "additions" : "deletions";
+
     for (const note of notes) {
       update(noteSide, note.line, (metadata) => ({
         ...metadata,
         markers: [...metadata.markers, ...note.markers],
       }));
     }
+
     for (const comment of commenting?.pending ?? []) {
       if (comment.path !== excerpt.path) continue;
       const anchor = getReviewPositionAnchor(comment.position);
       const side = toViewerSide(anchor.side);
+
       if (!slice.drawn[side].has(anchor.line)) continue;
       update(side, anchor.line, (metadata) => ({
         ...metadata,
         pending: [...metadata.pending, comment],
       }));
     }
+
     if (draft !== null) {
       const anchor = getReviewPositionAnchor(draft.position);
       update(toViewerSide(anchor.side), anchor.line, (metadata) => ({ ...metadata, draft: true }));
     }
+
     return [...groups.values()];
   })();
 
   const beginComment = (range: SelectedLineRange | null) => {
     const next = commentDraftFor(file, range, commenting);
+
     if (next !== null) setDraft(next);
   };
+
   const gt = useGT();
   const interactive = commenting !== null && draft === null;
 
@@ -331,6 +351,7 @@ function ExcerptDiff({
 
 function previousPathOf(file: FileDiffMetadata, path: string): string | null {
   const previous = resolveFileDiffPreviousPath(file);
+
   return previous === path ? null : previous;
 }
 
@@ -341,6 +362,7 @@ export function commentDraftFor(
 ): CommentDraft | null {
   if (range === null || commenting === null) return null;
   const anchor = resolveDiffReviewAnchor(file, range, commenting.rangeComments);
+
   return anchor === null ? null : { range, ...anchor };
 }
 
@@ -359,8 +381,10 @@ export function GuideCommentDraft({
 }) {
   const gt = useGT();
   const onAskAgent = commenting.onAskAgent;
+
   const askAgent = (request: string) => {
     if (onAskAgent === null) return;
+
     const comment = buildDiffReviewComment({
       id: `pull-request-guide:${diffReviewSelectionId(path, draft.range)}`,
       sectionId: `pull-request-guide:${path}`,
@@ -371,9 +395,12 @@ export function GuideCommentDraft({
       range: draft.range,
       text: request,
     });
+
     onClose();
+
     if (comment !== null) onAskAgent(comment, request);
   };
+
   return (
     <DiffCommentAnnotation
       kind="draft"
@@ -396,8 +423,10 @@ export function GuideCommentDraft({
       onComment={(body) => {
         if (!commenting.canComment) {
           askAgent(body);
+
           return;
         }
+
         commenting.onComment({
           path,
           oldPath: previousPathOf(file, path),

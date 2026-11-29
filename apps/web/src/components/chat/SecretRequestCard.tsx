@@ -1,3 +1,4 @@
+import * as Predicate from "effect/Predicate";
 import { pipe } from "effect/Function";
 import {
   secretRequestAnswerInput,
@@ -56,6 +57,7 @@ export function SecretRequestCard(props: {
   const { item } = props;
   const messages = useMessages();
   const display = secretRequestDisplay(item, props.visibility, messages);
+
   if (display.kind === "answered" || display.kind === "pending-elsewhere") {
     const Icon =
       display.kind === "pending-elsewhere"
@@ -63,6 +65,7 @@ export function SecretRequestCard(props: {
         : display.outcome === "saved"
           ? CheckIcon
           : MinusIcon;
+
     return (
       <WorkLogRow
         data-v2-item-type={item.type}
@@ -75,6 +78,7 @@ export function SecretRequestCard(props: {
       />
     );
   }
+
   return <PendingSecretRequestForm environmentId={props.environmentId} item={item} />;
 }
 
@@ -85,6 +89,7 @@ function useSecretRequestSources(environmentId: EnvironmentId) {
   const messages = useMessages();
   // The server accepts a reference answer only with this scope; without it the card is typed.
   const canUseReferences = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+
   return canUseReferences && hasFeatureFlag(config, "secretProviders")
     ? secretRequestSources(config, config?.settings.secretProviders ?? {}, messages)
     : NO_SOURCES;
@@ -99,12 +104,14 @@ function PendingSecretRequestForm(props: {
   const formId = useId();
   const errorId = useId();
   const privacyId = useId();
+
   const answer = useAtomCommand(serverEnvironment.answerSecretRequest, {
     label: "answer secret request",
     // The failure cause holds the request; keep it out of the console.
     reportFailure: false,
     reportDefect: false,
   });
+
   const multiple = item.fields !== undefined;
   // A reference answers one value, so a card with fields is always typed.
   const configuredSources = useSecretRequestSources(props.environmentId);
@@ -120,6 +127,7 @@ function PendingSecretRequestForm(props: {
   const inputs = secretRequestInputs(item, messages);
   const inputId = (index: number) => `${formId}-${index}`;
   const describedBy = error !== null ? `${privacyId} ${errorId}` : privacyId;
+
   const canSave =
     source === null
       ? secretRequestAnswerInput(item, { type: "save", values }) !== null
@@ -127,6 +135,7 @@ function PendingSecretRequestForm(props: {
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);
+
     if (input === null || inFlight.current) return;
     inFlight.current = true;
     setSubmitting(true);
@@ -135,15 +144,20 @@ function PendingSecretRequestForm(props: {
     // so the card is emptied before it closes; a failed answer puts the values back.
     const typed = values;
     setValues({});
+
     const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
       inFlight.current = false;
       setSubmitting(false);
     });
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       setReference("");
+
       return;
     }
+
     setValues(typed);
+
     if (!isAtomCommandInterrupted(result)) {
       pipe(
         squashAtomCommandFailure(result),
@@ -155,6 +169,7 @@ function PendingSecretRequestForm(props: {
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+
     if (source === null) {
       void send({ type: "save", values });
     } else if (secretRequestReference(source, reference) === undefined) {
@@ -165,6 +180,7 @@ function PendingSecretRequestForm(props: {
   };
 
   const link = secretRequestLink(item);
+
   const field = (input: SecretRequestInput, index: number) => (
     <SecretRequestField
       key={input.key}
@@ -179,6 +195,7 @@ function PendingSecretRequestForm(props: {
       onChange={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
     />
   );
+
   const saveButton = (
     <Button type="submit" disabled={submitting || !canSave}>
       <T>Save securely</T>
@@ -196,7 +213,9 @@ function PendingSecretRequestForm(props: {
       // leaves it alone so the reason can still be copied.
       onClick={(event) => {
         if (!(event.target instanceof Element)) return;
+
         if (event.target.closest("input, button, a")) return;
+
         if (window.getSelection()?.isCollapsed === false) return;
         const empty = inputs.findIndex((input) => !secretRequestValue(values, input.key).trim());
         document.getElementById(inputId(Math.max(empty, 0)))?.focus();
@@ -319,6 +338,7 @@ function SecretRequestField(props: {
   const [revealed, setRevealed] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const masked = input.secret && !revealed;
+
   const toggleRevealed = () => {
     const field = inputRef.current;
     const start = field?.selectionStart ?? null;
@@ -329,6 +349,7 @@ function SecretRequestField(props: {
     field?.getBoundingClientRect();
     field?.setSelectionRange(start, end);
   };
+
   const control = (
     <InputGroup>
       <InputGroupInput
@@ -369,7 +390,9 @@ function SecretRequestField(props: {
       ) : null}
     </InputGroup>
   );
+
   if (props.label === undefined) return control;
+
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <label htmlFor={props.id} className="text-xs font-medium text-muted-foreground">

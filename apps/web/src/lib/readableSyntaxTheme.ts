@@ -1,36 +1,47 @@
 import { getResolvedOrResolveTheme, registerCustomTheme, type DiffsTheme } from "@pierre/diffs";
+import { Predicate } from "effect";
 
 /** pierre-light with every syntax color darkened until it reads on every light code surface. */
 export const READABLE_LIGHT_THEME_NAME = "t3-light";
 
 const MIN_CONTRAST = 4.5;
+
 // The darkest light code surface is a changed word on a deleted line (#f8d3d4, luminance
 // 0.71), rounded down for margin.
 const DARKEST_SURFACE_LUMINANCE = 0.69;
 
 function channelLuminance(channel: number): number {
   const value = channel / 255;
+
   return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
 }
 
 function contrastOnLightCode(rgb: readonly [number, number, number]): number {
-  const [r, g, b] = rgb.map(channelLuminance) as [number, number, number];
-  return (DARKEST_SURFACE_LUMINANCE + 0.05) / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05);
+  const [r, g, b] = rgb;
+
+  const luminance =
+    0.2126 * channelLuminance(r) + 0.7152 * channelLuminance(g) + 0.0722 * channelLuminance(b);
+
+  return (DARKEST_SURFACE_LUMINANCE + 0.05) / (luminance + 0.05);
 }
 
 /** Darkens a #rrggbb(aa) color in steps that keep its hue until it reads on light code. */
 export function readableOnLightCode(color: string, minContrast = MIN_CONTRAST): string {
   const match = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(color);
+
   if (!match) return color;
-  let rgb = [0, 2, 4].map((start) => Number.parseInt(match[1]!.slice(start, start + 2), 16)) as [
-    number,
-    number,
-    number,
-  ];
+
+  const hex = match[1]!;
+  const channelAt = (start: number) => Number.parseInt(hex.slice(start, start + 2), 16);
+  let rgb: readonly [number, number, number] = [channelAt(0), channelAt(2), channelAt(4)];
+
   if (contrastOnLightCode(rgb) >= minContrast) return color;
+  const darken = (channel: number) => Math.floor(channel * 0.96);
+
   while (contrastOnLightCode(rgb) < minContrast) {
-    rgb = rgb.map((channel) => Math.floor(channel * 0.96)) as [number, number, number];
+    rgb = [darken(rgb[0]), darken(rgb[1]), darken(rgb[2])];
   }
+
   return `#${rgb.map((channel) => channel.toString(16).padStart(2, "0")).join("")}${match[2] ?? ""}`;
 }
 
@@ -54,13 +65,14 @@ function withReadableSyntax(theme: ZedTheme): ZedTheme {
   const syntax = Object.fromEntries(
     Object.entries(theme.style.syntax ?? {}).map(([scope, style]) => [
       scope,
-      typeof style === "string"
+      Predicate.isString(style)
         ? readableSyntaxColor(style)
         : style.color
           ? { ...style, color: readableSyntaxColor(style.color) }
           : style,
     ]),
   );
+
   return { ...theme, name: READABLE_LIGHT_THEME_NAME, style: { ...theme.style, syntax } };
 }
 
@@ -69,7 +81,9 @@ registerCustomTheme(
   READABLE_LIGHT_THEME_NAME,
   async () => {
     const base = await getResolvedOrResolveTheme("pierre-light", "highlights");
+
     if (!base.zed) throw new Error("pierre-light has no Highlights palette");
+
     return withReadableSyntax(base.zed);
   },
   "zed",

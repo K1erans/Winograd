@@ -20,13 +20,18 @@ import { terminalNavigationShortcutData } from "../../keybindings";
 vi.mock("./vendor/ghostty-vt.wasm?url", async () => ({
   default: (await import("./vendor/ghostty-vt.wasm?inline")).default,
 }));
+
 vi.mock("./vendor/ghostty-write-pty.wasm?url&no-inline", async () => ({
   default: (await import("./vendor/ghostty-write-pty.wasm?inline")).default,
 }));
 
+// SAFETY: encodeKey and terminalNavigationShortcutData read only the key, modifier, and getModifierState fields tests set.
+const keyEvent = (init: Partial<KeyboardEvent>) => init as KeyboardEvent;
+
 function codepointView(codepoints: ReadonlyArray<number>): DataView {
   const view = new DataView(new ArrayBuffer(codepoints.length * 4));
   codepoints.forEach((codepoint, index) => view.setUint32(index * 4, codepoint, true));
+
   return view;
 }
 
@@ -34,9 +39,11 @@ describe("ghosttyCellText", () => {
   it("converts oversized grapheme clusters without hitting engine spread limits", () => {
     const graphemeLength = 130_000;
     const view = new DataView(new ArrayBuffer(graphemeLength * 4));
+
     for (let index = 0; index < graphemeLength; index += 1) {
       view.setUint32(index * 4, index === 0 ? "a".codePointAt(0)! : 0x301, true);
     }
+
     const text = ghosttyCellText(view, graphemeLength);
     expect(text.length).toBe(graphemeLength);
     expect(text.codePointAt(0)).toBe("a".codePointAt(0));
@@ -67,7 +74,9 @@ describe("GhosttyTerminalCore snapshots", () => {
       },
       onData,
     );
+
     cores.add(core);
+
     return core;
   }
 
@@ -110,7 +119,8 @@ describe("GhosttyTerminalCore snapshots", () => {
     { key: "ArrowRight", expected: "\x1b[1;5C" },
   ])("sends Ctrl+$key as a modified arrow instead of Alt+B/F", async ({ key, expected }) => {
     const core = await createCore();
-    const event = {
+
+    const event = keyEvent({
       code: key,
       key,
       repeat: false,
@@ -120,7 +130,7 @@ describe("GhosttyTerminalCore snapshots", () => {
       metaKey: false,
       isComposing: false,
       getModifierState: () => false,
-    } as unknown as KeyboardEvent;
+    });
 
     expect(terminalNavigationShortcutData(event, "Win32") ?? core.encodeKey(event)).toBe(expected);
   });
@@ -139,7 +149,8 @@ describe("GhosttyTerminalCore snapshots", () => {
     "moves the shell prompt on $name but leaves it to full-screen apps",
     async ({ key, altKey = false, metaKey = false, prompt, app }) => {
       const core = await createCore();
-      const event = {
+
+      const event = keyEvent({
         code: key,
         key,
         repeat: false,
@@ -149,7 +160,8 @@ describe("GhosttyTerminalCore snapshots", () => {
         metaKey,
         isComposing: false,
         getModifierState: () => false,
-      } as unknown as KeyboardEvent;
+      });
+
       const send = () =>
         terminalPromptNavigationData(core, event, "MacIntel") ?? core.encodeKey(event);
 
@@ -181,7 +193,8 @@ describe("GhosttyTerminalCore snapshots", () => {
     async ({ mode = "", code, key, numLock = false, expected }) => {
       const core = await createCore();
       core.write(mode);
-      const event = {
+
+      const event = keyEvent({
         code,
         key,
         repeat: false,
@@ -191,7 +204,7 @@ describe("GhosttyTerminalCore snapshots", () => {
         metaKey: false,
         isComposing: false,
         getModifierState: (modifier: string) => modifier === "NumLock" && numLock,
-      } as unknown as KeyboardEvent;
+      });
 
       expect(core.encodeKey(event)).toBe(expected);
     },
@@ -209,7 +222,8 @@ describe("GhosttyTerminalCore snapshots", () => {
     async ({ mode, ctrlKey = false, shiftKey = false, expected }) => {
       const core = await createCore();
       core.write(mode);
-      const event = {
+
+      const event = keyEvent({
         code: "F3",
         key: "F3",
         repeat: false,
@@ -219,7 +233,7 @@ describe("GhosttyTerminalCore snapshots", () => {
         metaKey: false,
         isComposing: false,
         getModifierState: () => false,
-      } as unknown as KeyboardEvent;
+      });
 
       expect(core.encodeKey(event)).toBe(expected);
     },
@@ -229,7 +243,8 @@ describe("GhosttyTerminalCore snapshots", () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     const core = await createCore();
     core.write(mode);
-    const option = {
+
+    const option = keyEvent({
       code: "KeyL",
       key: "@",
       repeat: false,
@@ -239,7 +254,7 @@ describe("GhosttyTerminalCore snapshots", () => {
       metaKey: false,
       isComposing: false,
       getModifierState: () => false,
-    } as unknown as KeyboardEvent;
+    });
 
     expect(core.encodeKey(option)).toBe("@");
     expect(core.encodeKey({ ...option, code: "KeyA", key: "Å", shiftKey: true })).toBe("Å");
@@ -310,11 +325,13 @@ describe("GhosttyTerminalCore snapshots", () => {
 
   it("paints ANSI colors from the theme palette and repaints them when the theme or a program changes colors", async () => {
     const core = await createCore();
+
     const theme = {
       foreground: { r: 255, g: 255, b: 255 },
       background: { r: 0, g: 0, b: 0 },
       cursor: { r: 255, g: 255, b: 255 },
     };
+
     const palette = Array.from({ length: 16 }, (_, index) => ({ r: index, g: 1, b: 2 }));
     core.write("\x1b[31mR\x1b[38;5;196mX\x1b[0m");
     core.setTheme({ ...theme, palette });
@@ -330,8 +347,10 @@ describe("GhosttyTerminalCore snapshots", () => {
     // Inverse, default and explicit-background cells, cached before a program sets OSC 10/11.
     core.resetAndWrite("\x1b[7mI\x1b[0mD\x1b[48;2;9;8;7mB\x1b[0m\r\n");
     core.snapshot();
+
     const colors = () => {
       const { background, rowData } = core.snapshot();
+
       return {
         background,
         cells: rowData[0]!.cells
@@ -339,6 +358,7 @@ describe("GhosttyTerminalCore snapshots", () => {
           .map(({ foreground, background }) => ({ foreground, background })),
       };
     };
+
     const programForeground = { r: 17, g: 34, b: 51 };
     const programBackground = { r: 68, g: 85, b: 102 };
     const explicitBackground = { r: 9, g: 8, b: 7 };
@@ -370,6 +390,7 @@ describe("GhosttyTerminalCore snapshots", () => {
     writeTerminalOutputUpdate(core, first);
     let cursor = first.cursor;
     const reset = vi.spyOn(core, "resetAndWrite");
+
     const inputs = [
       `${"a".repeat(16_383)}🙂`,
       "\x1b[3",
@@ -386,11 +407,15 @@ describe("GhosttyTerminalCore snapshots", () => {
       "\x1b[?1049l",
       "\r\nend",
     ];
+
     let received = "";
+
     for (const [index, data] of inputs.entries()) {
       state = append(state, data);
+
       if (index % 3 !== 0 && index !== inputs.length - 1) continue;
       const update = readTerminalOutputUpdate(state.output, cursor);
+
       if (update.type !== "append") throw new Error(`Expected append, received ${update.type}`);
       received += update.data;
       writeTerminalOutputUpdate(core, update);
@@ -426,12 +451,14 @@ describe("GhosttyTerminalCore snapshots", () => {
     const initial = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR);
     writeTerminalOutputUpdate(core, initial);
     let cursor = initial.cursor;
+
     for (let index = 0; index < 1000; index += 1) {
       state = append(state, "x");
       const update = readTerminalOutputUpdate(state.output, cursor);
       writeTerminalOutputUpdate(core, update);
       cursor = update.cursor;
     }
+
     for (let index = 0; index < 24; index += 1) state = append(state, "x");
     state = append(state, "\x1b[5n");
     const update = readTerminalOutputUpdate(state.output, cursor);
@@ -447,9 +474,11 @@ describe("GhosttyTerminalCore snapshots", () => {
     writeTerminalOutputUpdate(core, initial);
     const reset = vi.spyOn(core, "resetAndWrite");
     const data = "line\r\n".repeat(8192);
+
     for (let index = 0; index < 16; index += 1) state = append(state, data);
 
     const recovery = readTerminalOutputUpdate(state.output, initial.cursor);
+
     if (recovery.type !== "reset") throw new Error(`Expected reset, received ${recovery.type}`);
     expect(new TextEncoder().encode(recovery.data).byteLength).toBe(
       DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
@@ -508,6 +537,7 @@ describe("GhosttyTerminalCore snapshots", () => {
       terminalId: "term-1",
       pendingControlSequence: row.pending,
     } as const;
+
     state = applyTerminalAttachStreamEvent(state, cleared);
     state = append(state, `${row.afterClear}ready\r\n`);
     writeTerminalOutputUpdate(core, readTerminalOutputUpdate(state.output, initial.cursor));
@@ -536,11 +566,13 @@ describe("GhosttyTerminalCore snapshots", () => {
       label: "Terminal",
       updatedAt: "2026-09-04T00:00:01.000Z",
     };
+
     const events = [
       { type: "snapshot", snapshot },
       { type: "cleared", threadId: snapshot.threadId, terminalId: snapshot.terminalId },
       { type: "restarted", threadId: snapshot.threadId, terminalId: snapshot.terminalId, snapshot },
     ] as const;
+
     for (const event of events) {
       core.write("\r\nstale local text");
       state = applyTerminalAttachStreamEvent(state, event);
@@ -564,9 +596,11 @@ describe("GhosttyTerminalCore snapshots", () => {
   it("keeps a running program's screen and input modes when its history is cleared", async () => {
     const replies: string[] = [];
     const core = await createCore((data) => replies.push(data));
+
     const modes = () => {
       replies.length = 0;
       core.write("\x1b[?u");
+
       return {
         alternateScreen: core.isAlternateScreen(),
         applicationCursorKeys: core.isApplicationCursorKeys(),
@@ -574,6 +608,7 @@ describe("GhosttyTerminalCore snapshots", () => {
         kittyFlags: replies.join(""),
       };
     };
+
     let state = createSession("\x1b[?1049h\x1b[>7u\x1b[?1;1000;1006h");
     const initial = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR);
     writeTerminalOutputUpdate(core, initial);
@@ -610,6 +645,7 @@ describe("GhosttyTerminalCore scrollback", () => {
       },
       () => {},
     );
+
     try {
       core.write(Array.from({ length: 1_200 }, (_, index) => `${index}\r\n`).join(""));
       const scrollbar = core.scrollbarState();
@@ -626,6 +662,7 @@ describe("GhosttyTerminalCore mouse encoding", () => {
     // The default 13px font measures a fractional 7.82666015625px cell; rows are 18px.
     const cellWidth = 7.82666015625;
     const cellHeight = 18;
+
     const core = await GhosttyTerminalCore.create(
       54,
       15,
@@ -638,6 +675,7 @@ describe("GhosttyTerminalCore mouse encoding", () => {
       },
       () => {},
     );
+
     const report = (
       x: number,
       y: number,
@@ -661,7 +699,9 @@ describe("GhosttyTerminalCore mouse encoding", () => {
         paddingBottom: 279 - paddingTop - 15 * cellHeight,
         anyButtonPressed: true,
       });
+
     const mouse = (...args: Parameters<typeof report>) => report(...args).data;
+
     try {
       core.write("\x1b[?1002h\x1b[?1006h");
       expect(mouse(218.5, 140, 4)).toBe("\x1b[<0;28;8M");

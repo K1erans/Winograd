@@ -1,3 +1,5 @@
+import { Predicate } from "effect";
+
 export type PreviewAction =
   | "toggle-panel"
   | "refresh"
@@ -18,10 +20,15 @@ export function dispatchPreviewAction(action: PreviewAction): void {
 
 export function subscribePreviewAction(listener: (action: PreviewAction) => void): () => void {
   if (typeof window === "undefined") return () => {};
+
   const handler = (event: Event) => {
+    // SAFETY: only dispatchPreviewAction emits EVENT_NAME, always as a CustomEvent; detail is re-checked below.
     const detail = (event as CustomEvent<PreviewAction>).detail;
-    if (typeof detail === "string") listener(detail);
+
+    if (Predicate.isString(detail)) listener(detail);
   };
+
   window.addEventListener(EVENT_NAME, handler);
+
   return () => window.removeEventListener(EVENT_NAME, handler);
 }

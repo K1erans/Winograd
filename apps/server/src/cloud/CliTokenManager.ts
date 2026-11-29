@@ -36,15 +36,19 @@ import {
   type CloudCliOAuthConfig,
 } from "./publicConfig.ts";
 import { renderLoopbackAuthorizationCompleteHtml } from "./cliAuthHtml.ts";
+import { Data, Predicate, Result } from "effect";
 
 const CLOUD_CLI_OAUTH_TOKEN_SECRET = "cloud-cli-oauth-token";
 const CLOUD_CLI_OAUTH_CALLBACK_TIMEOUT = Duration.minutes(10);
 const CLOUD_CLI_OAUTH_REFRESH_EARLY_MS = Duration.toMillis(Duration.minutes(5));
 const DEVICE_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
+
 // RFC 8628 defaults, used only when Clerk omits the field.
 const DEVICE_AUTHORIZATION_DEFAULT_INTERVAL = Duration.seconds(5);
+
 // RFC 8628 §3.5: a slow_down response means "add 5 seconds to the interval".
 const DEVICE_AUTHORIZATION_SLOW_DOWN_INCREMENT = Duration.seconds(5);
+
 // A stalled OAuth request holds the semaphore and blocks all credential calls.
 const OAUTH_REQUEST_TIMEOUT = Duration.seconds(10);
 const boldTerminalText = (value: string): string => `\u001b[1m${value}\u001b[22m`;
@@ -63,15 +67,25 @@ export type LoopbackAuthorizationResult =
   | { readonly _tag: "AuthorizationCode"; readonly code: string }
   | { readonly _tag: "HeadlessRequested" };
 
+const LoopbackAuthorizationResult = Data.taggedEnum<LoopbackAuthorizationResult>();
+
+export type CloudCliAuthorizationOutcome =
+  | { readonly _tag: "Authorized"; readonly token: PersistedToken }
+  | { readonly _tag: "HeadlessRequested" };
+
+const CloudCliAuthorizationOutcome = Data.taggedEnum<CloudCliAuthorizationOutcome>();
+
 const readLoopbackAuthorizationAction = Effect.fn(
   "cloud.cli_token.read_loopback_authorization_action",
 )(function* (input: Queue.Dequeue<Terminal.UserInput, Cause.Done>) {
   while (true) {
     const event = yield* Queue.take(input).pipe(Effect.mapError(() => new Terminal.QuitError({})));
     const keyName = event.key.name.toLowerCase();
+
     if (!event.key.ctrl && !event.key.meta && keyName === "h") {
       return "headless" as const;
     }
+
     if (keyName === "enter" || keyName === "return") {
       return "open-browser" as const;
     }
@@ -90,22 +104,25 @@ const waitForLoopbackAuthorization = Effect.fn("cloud.cli_token.wait_for_loopbac
     return yield* Effect.scoped(
       Effect.gen(function* () {
         const terminalInput = yield* input.terminal.readInput;
+
         while (true) {
           const result = yield* Effect.raceFirst(
             input.callback.pipe(
-              Effect.map((code): LoopbackAuthorizationResult => ({
-                _tag: "AuthorizationCode",
-                code,
-              })),
+              Effect.map((code): LoopbackAuthorizationResult =>
+                LoopbackAuthorizationResult.AuthorizationCode({ code }),
+              ),
             ),
             readLoopbackAuthorizationAction(terminalInput),
           );
-          if (typeof result !== "string") {
+
+          if (!Predicate.isString(result)) {
             return result;
           }
+
           if (result === "headless") {
-            return { _tag: "HeadlessRequested" } as const;
+            return LoopbackAuthorizationResult.HeadlessRequested();
           }
+
           yield* input
             .launchBrowser(input.authorizationUrl)
             .pipe(
@@ -127,6 +144,7 @@ const PersistedToken = Schema.Struct({
   expiresAtEpochMs: Schema.Number,
   identity: Schema.optional(Schema.String),
 });
+
 export type PersistedToken = typeof PersistedToken.Type;
 
 const PersistedTokenJson = Schema.fromJsonString(PersistedToken);
@@ -145,6 +163,7 @@ const OAuthErrorResponse = Schema.Struct({
   error: Schema.String,
   error_description: Schema.optional(Schema.String),
 });
+
 const OAuthRefreshErrorCode = Schema.Literals([
   "invalid_grant",
   "invalid_client",
@@ -154,6 +173,7 @@ const OAuthRefreshErrorCode = Schema.Literals([
   "invalid_scope",
   "access_denied",
 ]);
+
 const decodeOAuthRefreshErrorResponse = Schema.decodeUnknownOption(
   Schema.Struct({ error: OAuthRefreshErrorCode }),
 );
@@ -177,19 +197,25 @@ const OidcIdentityClaimsJson = Schema.fromJsonString(
     sub: Schema.optional(Schema.String),
   }),
 );
+
 const decodeOidcIdentityClaimsJson = Schema.decodeUnknownOption(OidcIdentityClaimsJson);
 
 function idTokenIdentity(idToken: string | undefined): string | null {
   if (!idToken) return null;
   const payload = idToken.split(".")[1];
+
   if (!payload) return null;
   const decoded = Base64Url.decodeString(payload);
-  if (decoded._tag !== "Success") return null;
+
+  if (Result.isFailure(decoded)) return null;
   const claims = decodeOidcIdentityClaimsJson(decoded.success);
+
   if (Option.isNone(claims)) return null;
+
   for (const value of [claims.value.email, claims.value.preferred_username, claims.value.sub]) {
-    if (typeof value === "string" && value.length > 0) return value;
+    if (Predicate.isString(value) && value.length > 0) return value;
   }
+
   return null;
 }
 
@@ -269,14 +295,14 @@ export const CloudCliTokenManagerError = Schema.Union([
   CloudCliAuthorizationTimeoutError,
   CloudCliAuthorizationDeniedError,
 ]);
+
 export type CloudCliTokenManagerError = typeof CloudCliTokenManagerError.Type;
 
 export class CloudCliTokenManager extends Context.Service<
   CloudCliTokenManager,
   {
     readonly get: Effect.Effect<
-      | { readonly _tag: "Authorized"; readonly token: PersistedToken }
-      | { readonly _tag: "HeadlessRequested" },
+      CloudCliAuthorizationOutcome,
       CloudCliTokenManagerError | Terminal.QuitError
     >;
     readonly getExisting: Effect.Effect<Option.Option<PersistedToken>, CloudCliTokenManagerError>;
@@ -301,13 +327,20 @@ const readTokenResponse = Effect.fn("cloud.cli_token.read_token_response")(funct
   const body = yield* HttpClientResponse.schemaBodyJson(OAuthTokenResponse)(response);
   const now = yield* Clock.currentTimeMillis;
   const identity = idTokenIdentity(body.id_token);
+
   return {
-    token: {
-      accessToken: body.access_token,
-      refreshToken: body.refresh_token ?? params.refresh_token ?? "",
-      expiresAtEpochMs: now + body.expires_in * 1_000,
-      ...(identity === null ? {} : { identity }),
-    } satisfies PersistedToken,
+    token: (identity === null
+      ? {
+          accessToken: body.access_token,
+          refreshToken: body.refresh_token ?? params.refresh_token ?? "",
+          expiresAtEpochMs: now + body.expires_in * 1_000,
+        }
+      : {
+          accessToken: body.access_token,
+          refreshToken: body.refresh_token ?? params.refresh_token ?? "",
+          expiresAtEpochMs: now + body.expires_in * 1_000,
+          identity,
+        }) satisfies PersistedToken,
     identity,
   };
 });
@@ -318,6 +351,7 @@ const exchangeToken = Effect.fn("cloud.cli_token.exchange")(function* (
 ) {
   const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
   const startedAt = yield* Clock.monotonicTimeNanos;
+
   return yield* HttpClientRequest.post(metadata.tokenEndpoint).pipe(
     HttpClientRequest.bodyUrlParams(params),
     httpClient.execute,
@@ -327,18 +361,21 @@ const exchangeToken = Effect.fn("cloud.cli_token.exchange")(function* (
       // The enclosing operation owns the span for this inline handler.
       HttpClientError: Effect.fnUntraced(function* (cause) {
         const reason = cause.reason;
+
         if (
           params.grant_type !== "refresh_token" ||
-          reason._tag !== "StatusCodeError" ||
+          !Predicate.isTagged(reason, "StatusCodeError") ||
           !isPermanentRefreshStatus(reason.response.status)
         ) {
           return yield* cause;
         }
+
         // Reading a rejection body shares the exchange budget without losing
         // the known status when the body stalls or cannot be decoded.
         const elapsed = Duration.toMillis(
           Duration.nanos((yield* Clock.monotonicTimeNanos) - startedAt),
         );
+
         const body = yield* reason.response.json.pipe(
           Effect.timeout(Math.max(0, Duration.toMillis(OAUTH_REQUEST_TIMEOUT) - elapsed)),
           Effect.mapError(
@@ -355,12 +392,14 @@ const exchangeToken = Effect.fn("cloud.cli_token.exchange")(function* (
               }),
           ),
         );
+
         const diagnostic = decodeOAuthRefreshErrorResponse(body);
-        return yield* new CloudCliCredentialRefreshError({
-          cause,
-          status: reason.response.status,
-          ...(Option.isSome(diagnostic) ? { oauthErrorCode: diagnostic.value.error } : {}),
-        });
+
+        return yield* new CloudCliCredentialRefreshError(
+          Option.isSome(diagnostic)
+            ? { cause, status: reason.response.status, oauthErrorCode: diagnostic.value.error }
+            : { cause, status: reason.response.status },
+        );
       }),
     }),
   );
@@ -370,10 +409,13 @@ const makePkceRequest = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const verifier = Base64Url.encode(yield* random.randomBytes(32));
+
   const challenge = Base64Url.encode(
     yield* digest.digest(Digest.sha256, new TextEncoder().encode(verifier)),
   );
+
   const state = Base64Url.encode(yield* random.randomBytes(16));
+
   return { verifier, challenge, state };
 });
 
@@ -384,8 +426,8 @@ export interface DeviceAuthorizationPrompt {
   readonly expiresIn: Duration.Duration;
 }
 
-const isTransportError = (error: unknown) =>
-  HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError";
+const isTransportError = (error: HttpClientError.HttpClientError) =>
+  HttpClientError.isHttpClientError(error) && Predicate.isTagged(error.reason, "TransportError");
 
 const pollDeviceToken = Effect.fn("cloud.cli_token.poll_device_token")(function* (
   metadata: Pick<CloudCliOAuthConfig, "tokenEndpoint" | "clientId">,
@@ -393,30 +435,38 @@ const pollDeviceToken = Effect.fn("cloud.cli_token.poll_device_token")(function*
   initialInterval: Duration.Duration,
 ) {
   const httpClient = yield* HttpClient.HttpClient;
+
   const params = {
     grant_type: DEVICE_CODE_GRANT_TYPE,
     device_code: deviceCode,
     client_id: metadata.clientId,
   };
+
   let interval = initialInterval;
+
   while (true) {
     yield* Effect.sleep(interval);
+
     const response = yield* HttpClientRequest.post(metadata.tokenEndpoint).pipe(
       HttpClientRequest.bodyUrlParams(params),
       httpClient.execute,
       Effect.timeoutOption(OAUTH_REQUEST_TIMEOUT),
       Effect.catchIf(isTransportError, () => Effect.succeedNone),
     );
+
     // Retry transport errors, timeouts and 5xx while the device code is valid, backing off per RFC 8628 §3.5. Drain bodies to reuse connections.
     if (Option.isNone(response) || response.value.status >= 500) {
       if (Option.isSome(response)) yield* Effect.ignore(response.value.text);
       interval = Duration.sum(interval, DEVICE_AUTHORIZATION_SLOW_DOWN_INCREMENT);
       continue;
     }
+
     if (response.value.status >= 200 && response.value.status < 300) {
       return yield* readTokenResponse(response.value, params);
     }
+
     const failure = yield* HttpClientResponse.schemaBodyJson(OAuthErrorResponse)(response.value);
+
     switch (failure.error) {
       case "authorization_pending":
         continue;
@@ -439,6 +489,7 @@ export const deviceAuthorizationLogin = Effect.fn("cloud.cli_token.device_author
   function* <E, R>(showPrompt: (prompt: DeviceAuthorizationPrompt) => Effect.Effect<void, E, R>) {
     const metadata = yield* cloudCliOAuthConfig;
     const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+
     const authorization = yield* HttpClientRequest.post(metadata.deviceAuthorizationEndpoint).pipe(
       HttpClientRequest.bodyUrlParams({
         client_id: metadata.clientId,
@@ -448,17 +499,21 @@ export const deviceAuthorizationLogin = Effect.fn("cloud.cli_token.device_author
       Effect.flatMap(HttpClientResponse.schemaBodyJson(DeviceAuthorizationResponse)),
       Effect.timeout(OAUTH_REQUEST_TIMEOUT),
     );
+
     const expiresIn = Duration.seconds(authorization.expires_in);
+
     const interval =
       authorization.interval === undefined
         ? DEVICE_AUTHORIZATION_DEFAULT_INTERVAL
         : Duration.seconds(authorization.interval);
+
     yield* showPrompt({
       verificationUri: authorization.verification_uri,
       verificationUriComplete: authorization.verification_uri_complete,
       userCode: authorization.user_code,
       expiresIn,
     });
+
     return yield* pollDeviceToken(metadata, authorization.device_code, interval).pipe(
       Effect.timeout(expiresIn),
       Effect.catchTags({
@@ -473,17 +528,21 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const httpClient = yield* HttpClient.HttpClient;
+
   const services = Context.make(SecureRandom.SecureRandom, random).pipe(
     Context.add(Digest.Digest, digest),
     Context.add(HttpClient.HttpClient, httpClient),
   );
+
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const terminal = yield* Terminal.Terminal;
   const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
   const semaphore = yield* Semaphore.make(1);
+
   const persist = Effect.fn("cloud.cli_token.persist")(function* (token: PersistedToken) {
     const encoded = yield* encodePersistedToken(token);
     yield* secrets.set(CLOUD_CLI_OAUTH_TOKEN_SECRET, stringToBytes(encoded));
+
     return token;
   });
 
@@ -493,17 +552,21 @@ export const make = Effect.gen(function* () {
 
   const read = Effect.fn("cloud.cli_token.read")(function* () {
     const encoded = yield* secrets.get(CLOUD_CLI_OAUTH_TOKEN_SECRET);
+
     if (Option.isNone(encoded)) return Option.none<PersistedToken>();
+
     return Option.some(yield* decodePersistedToken(bytesToString(encoded.value)));
   });
 
   const refresh = Effect.fn("cloud.cli_token.refresh")(function* (token: PersistedToken) {
     const metadata = yield* cloudCliOAuthConfig;
+
     const { token: refreshed } = yield* exchangeToken(metadata, {
       grant_type: "refresh_token",
       refresh_token: token.refreshToken,
       client_id: metadata.clientId,
     });
+
     return refreshed.identity === undefined && token.identity !== undefined
       ? { ...refreshed, identity: token.identity }
       : refreshed;
@@ -514,6 +577,7 @@ export const make = Effect.gen(function* () {
     const hostedAppUrl = yield* hostedAppUrlConfig;
     const { verifier, challenge, state } = yield* makePkceRequest;
     const callback = yield* Deferred.make<string>();
+
     const layerCallbackRoute = HttpRouter.add(
       "GET",
       "/callback",
@@ -521,15 +585,19 @@ export const make = Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const url = new URL(request.originalUrl, metadata.redirectUri);
         const code = url.searchParams.get("code");
+
         if (url.searchParams.get("state") !== state || !code) {
           return HttpServerResponse.text("Invalid T3 Connect authorization callback.", {
             status: 400,
           });
         }
+
         yield* Deferred.succeed(callback, code);
+
         return HttpServerResponse.html(renderLoopbackAuthorizationCompleteHtml());
       }),
     );
+
     yield* HttpRouter.serve(layerCallbackRoute, {
       disableListenLog: true,
       disableLogger: true,
@@ -543,6 +611,7 @@ export const make = Effect.gen(function* () {
       ),
       Layer.build,
     );
+
     // /connect establishes a Clerk session first; /oauth/authorize loses parameters across sign-in.
     const authorizationUrl = buildConnectAuthorizeRequestUrl({
       hostedAppUrl,
@@ -550,7 +619,9 @@ export const make = Effect.gen(function* () {
       challenge,
       loopbackPort: metadata.loopbackPort,
     });
+
     yield* Console.log(formatLoopbackAuthorizationPrompt(authorizationUrl));
+
     const authorization = yield* waitForLoopbackAuthorization({
       authorizationUrl,
       callback: Deferred.await(callback).pipe(
@@ -562,9 +633,11 @@ export const make = Effect.gen(function* () {
       terminal,
       launchBrowser: externalLauncher.launchBrowser,
     });
-    if (authorization._tag === "HeadlessRequested") {
+
+    if (LoopbackAuthorizationResult.$is("HeadlessRequested")(authorization)) {
       return authorization;
     }
+
     const { token } = yield* exchangeToken(metadata, {
       grant_type: "authorization_code",
       code: authorization.code,
@@ -572,16 +645,20 @@ export const make = Effect.gen(function* () {
       client_id: metadata.clientId,
       code_verifier: verifier,
     });
-    return { _tag: "Authorized", token } as const;
+
+    return CloudCliAuthorizationOutcome.Authorized({ token });
   });
 
   const getExistingNoLock = Effect.fn("cloud.cli_token.get_existing_no_lock")(function* () {
     const token = yield* read();
+
     if (Option.isNone(token)) return token;
     const now = yield* Clock.currentTimeMillis;
+
     if (token.value.expiresAtEpochMs - CLOUD_CLI_OAUTH_REFRESH_EARLY_MS > now) {
       return token;
     }
+
     return Option.some(
       // The endpoint can rotate the refresh token before shutdown interrupts us.
       // Keep the lock through persistence; the exchange still times out internally.
@@ -594,34 +671,38 @@ export const make = Effect.gen(function* () {
       Effect.mapError((cause) =>
         isCloudCliCredentialRefreshError(cause)
           ? cause
-          : new CloudCliCredentialRefreshError({
-              cause,
-              ...(HttpClientError.isHttpClientError(cause) &&
-              cause.reason._tag === "StatusCodeError"
-                ? { status: cause.reason.response.status }
-                : {}),
-            }),
+          : new CloudCliCredentialRefreshError(
+              HttpClientError.isHttpClientError(cause) &&
+                Predicate.isTagged(cause.reason, "StatusCodeError")
+                ? { cause, status: cause.reason.response.status }
+                : { cause },
+            ),
       ),
       Effect.provide(services),
     ),
   );
+
   const hasCredential = semaphore.withPermits(1)(
     read().pipe(
       Effect.map(Option.isSome),
       Effect.mapError((cause) => new CloudCliCredentialReadError({ cause })),
     ),
   );
+
   const get = semaphore.withPermits(1)(
     Effect.gen(function* () {
       const token = yield* getExistingNoLock().pipe(
         Effect.orElseSucceed(() => Option.none<PersistedToken>()),
       );
+
       if (Option.isSome(token)) {
-        return { _tag: "Authorized", token: token.value } as const;
+        return CloudCliAuthorizationOutcome.Authorized({ token: token.value });
       }
+
       const authorization = yield* Effect.scoped(login());
-      return authorization._tag === "Authorized"
-        ? ({ _tag: "Authorized", token: yield* persist(authorization.token) } as const)
+
+      return CloudCliAuthorizationOutcome.$is("Authorized")(authorization)
+        ? CloudCliAuthorizationOutcome.Authorized({ token: yield* persist(authorization.token) })
         : authorization;
     }).pipe(
       Effect.mapError((cause) =>
@@ -630,6 +711,7 @@ export const make = Effect.gen(function* () {
       Effect.provide(services),
     ),
   );
+
   const store = Effect.fn("cloud.cli_token.store")(function* (token: PersistedToken) {
     yield* semaphore.withPermits(1)(
       persist(token).pipe(

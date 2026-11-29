@@ -14,5 +14,6 @@ export function resolveAnnotationSubmission(
   canSend: boolean,
 ): PreviewAnnotationSubmission | null {
   if (!event.isTrusted || event.key !== "Enter" || event.shiftKey || event.isComposing) return null;
+
   return event.metaKey || event.ctrlKey ? (canSend ? "send" : null) : "attach";
 }

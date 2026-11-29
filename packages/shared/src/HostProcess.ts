@@ -1,9 +1,18 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as NodeDns from "node:dns";
 import * as NodeOS from "node:os";
 import * as NodeSea from "node:sea";
+
+const decodeGlibcProcessReport = Schema.decodeUnknownOption(
+  Schema.Struct({
+    header: Schema.Struct({
+      glibcVersionRuntime: Schema.String,
+    }),
+  }),
+);
 
 export const Platform = Context.Reference<NodeJS.Platform>("@t3tools/shared/HostProcess/Platform", {
   defaultValue: () => process.platform,
@@ -28,10 +37,9 @@ export const LinuxLibc = Context.Reference<"gnu" | "musl">(
   {
     defaultValue: () => {
       try {
-        const report = process.report?.getReport() as
-          | { header?: { glibcVersionRuntime?: unknown } }
-          | undefined;
-        return typeof report?.header?.glibcVersionRuntime === "string" ? "gnu" : "musl";
+        return Option.isSome(decodeGlibcProcessReport(process.report?.getReport()))
+          ? "gnu"
+          : "musl";
       } catch {
         return "musl";
       }
@@ -115,14 +123,17 @@ export const Addresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
       const interfaces = Object.values(NodeOS.networkInterfaces())
         .flat()
         .flatMap((entry) => (entry ? [entry.address] : []));
+
       const hostname = NodeOS.hostname();
+
       const resolved = yield* Effect.tryPromise({
         try: () => NodeDns.promises.lookup(hostname, { all: true }),
         catch: (cause) => new HostnameLookupError({ hostname, cause }),
       }).pipe(
         Effect.map((entries) => entries.map((entry) => entry.address)),
-        Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+        Effect.orElseSucceed((): ReadonlyArray<string> => []),
       );
+
       return new Set([...interfaces, ...resolved]);
     }),
   },

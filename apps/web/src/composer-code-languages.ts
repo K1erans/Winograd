@@ -52,26 +52,26 @@ export const CODE_BLOCK_LANGUAGES = [
 
 export type CodeBlockLanguage = { readonly id: string; readonly label: string };
 
-const LANGUAGE_ALIASES: Record<string, string> = {
-  assembly: "asm",
-  cs: "csharp",
-  "c++": "cpp",
-  js: "javascript",
-  md: "markdown",
-  plaintext: "",
-  py: "python",
-  rb: "ruby",
-  rs: "rust",
-  s: "asm",
-  sh: "bash",
-  shell: "bash",
-  sv: "systemverilog",
-  "system-verilog": "systemverilog",
-  text: "",
-  ts: "typescript",
-  txt: "",
-  yml: "yaml",
-};
+const LANGUAGE_ALIASES = new Map<string, string>([
+  ["assembly", "asm"],
+  ["cs", "csharp"],
+  ["c++", "cpp"],
+  ["js", "javascript"],
+  ["md", "markdown"],
+  ["plaintext", ""],
+  ["py", "python"],
+  ["rb", "ruby"],
+  ["rs", "rust"],
+  ["s", "asm"],
+  ["sh", "bash"],
+  ["shell", "bash"],
+  ["sv", "systemverilog"],
+  ["system-verilog", "systemverilog"],
+  ["text", ""],
+  ["ts", "typescript"],
+  ["txt", ""],
+  ["yml", "yaml"],
+]);
 
 export function languageOfInfoString(info: string): string {
   return info.trim().split(/\s+/, 1)[0] ?? "";
@@ -81,16 +81,20 @@ export function languageOfInfoString(info: string): string {
 export function withInfoStringLanguage(info: string, language: string): string {
   const leading = /^\s*/.exec(info)![0];
   const rest = info.slice(leading.length + languageOfInfoString(info).length);
+
   if (language) return `${leading}${language}${rest}`;
+
   return rest.trim() ? `${leading}text${rest}` : "";
 }
 
 export function codeLanguageEntry(language: string): CodeBlockLanguage | null {
-  const id = LANGUAGE_ALIASES[language.toLowerCase()] ?? language;
+  const id = LANGUAGE_ALIASES.get(language.toLowerCase()) ?? language;
+
   return CODE_BLOCK_LANGUAGES.find((entry) => entry.id === id.toLowerCase()) ?? null;
 }
 
 export function codeLanguageLabel(language: string, resolve: MessageResolver = m): string {
   const label = codeLanguageEntry(language)?.label;
+
   return label === undefined ? language : resolve(label);
 }

@@ -16,10 +16,13 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { signWithJsign } from "./windows-jsign.ts";
 
 const UNSIGNED = "MZ unsigned payload";
+
 const TRANSIENT_CHAIN =
   "jsign: Unable to retrieve the certificate chain 'acct/profile'\nCaused by: java.io.IOException: InternalError - An internal error has occurred.\n";
+
 const TRANSIENT_SIGN =
   "jsign: Couldn't sign t3.exe\nCaused by: java.security.GeneralSecurityException: java.io.IOException: InternalError - An internal error has occurred.\n";
+
 const BAD_SECRET =
   "jsign: Unable to retrieve the certificate chain 'acct/profile'\nCaused by: java.io.IOException: AADSTS7000215: Invalid client secret provided.\n";
 
@@ -29,6 +32,7 @@ type Reply = { readonly exitCode: number; readonly stderr?: string; readonly wri
 /** Stands in for jsign. Records the bytes it received and applies each reply in turn. */
 function stubJsign(replies: ReadonlyArray<Reply>) {
   const inputs: Array<{ readonly path: string; readonly content: string }> = [];
+
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -36,7 +40,9 @@ function stubJsign(replies: ReadonlyArray<Reply>) {
       const target = args.at(-1)!;
       inputs.push({ path: target, content: yield* fs.readFileString(target) });
       const reply = replies[inputs.length - 1] ?? replies.at(-1)!;
+
       if (reply.write !== undefined) yield* fs.writeFileString(target, reply.write);
+
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(reply.exitCode)),
@@ -52,6 +58,7 @@ function stubJsign(replies: ReadonlyArray<Reply>) {
       });
     }).pipe(Effect.provide(NodeServices.layer), Effect.orDie),
   );
+
   return { inputs, spawner };
 }
 
@@ -66,6 +73,7 @@ const runSign = Effect.fn("test.runSign")(function* (replies: ReadonlyArray<Repl
   const stub = stubJsign(replies);
   const sleeps: Array<number> = [];
   const clock = yield* Clock.Clock;
+
   const exit = yield* signWithJsign(file).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, stub.spawner),
     // Records the backoff instead of waiting it out.
@@ -86,6 +94,7 @@ const runSign = Effect.fn("test.runSign")(function* (replies: ReadonlyArray<Repl
     ),
     Effect.exit,
   );
+
   return {
     ok: Exit.isSuccess(exit),
     error: Exit.isFailure(exit)
@@ -110,6 +119,7 @@ it.layer(NodeServices.layer)("signWithJsign", (it) => {
         { exitCode: 1, stderr: TRANSIENT_SIGN, write: "MZ half-written" },
         signed(UNSIGNED),
       ]);
+
       assert.isTrue(result.ok);
       assert.strictEqual(result.content, `${UNSIGNED}+signature`);
       assert.deepStrictEqual(

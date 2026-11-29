@@ -47,14 +47,17 @@ export function buildShowcaseAgentActivity(
   now: number,
 ): AgentActivityProps | null {
   const rows: AgentActivityRowProps[] = [];
+
   for (const definition of SHOWCASE_AGENT_ACTIVITY_ROWS) {
     const thread = threads.find((candidate) => String(candidate.id) === definition.threadId);
+
     const project = thread
       ? projects.find(
           (candidate) =>
             candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
         )
       : undefined;
+
     if (!thread || !project) return null;
     const environmentId = String(thread.environmentId);
     rows.push({
@@ -69,6 +72,7 @@ export function buildShowcaseAgentActivity(
       deepLink: `/threads/${encodeURIComponent(environmentId)}/${encodeURIComponent(definition.threadId)}`,
     });
   }
+
   return {
     title: "Winograd",
     subtitle: m(msg("Agent work in progress")),
@@ -80,7 +84,9 @@ export function buildShowcaseAgentActivity(
 
 function showcaseAgentAlert(activity: AgentActivityProps) {
   const row = activity.activities[0];
+
   if (!row) return null;
+
   return {
     title: row.threadTitle,
     body: `${row.status}: ${row.projectTitle}`,
@@ -98,33 +104,51 @@ export function showcaseAndroidActivityData(
   const attentionCount = activity.activities.filter(
     (row) => row.phase === "waiting_for_approval" || row.phase === "waiting_for_input",
   ).length;
+
   const hero = activity.activities[0];
   const alert = showcaseAgentAlert(activity);
-  return {
-    t3_kind: "agent_activity",
-    updated_at: String(now),
-    active: String(activity.activeCount > 0),
-    activity_chip: attentionCount > 0 ? "Review" : "Active",
-    activity_title: `${activity.activeCount} active agents · ${attentionCount} need attention`,
-    activity_phase: hero?.phase ?? "",
-    activity_active_count: String(activity.activeCount),
-    activity_attention_count: String(attentionCount),
-    activity_body: hero ? `${hero.status}: ${hero.threadTitle} · ${hero.projectTitle}` : "",
-    ...Object.fromEntries(
-      activity.activities.map((row, index) => [
-        `activity_line_${index}`,
-        [row.status, row.threadTitle, row.projectTitle].join("\t"),
-      ]),
-    ),
-    activity_path: hero?.deepLink ?? "/",
-    activity_expires_at: String(now + 2 * 60 * 60_000),
-    ...(alert
-      ? {
-          alert_id: "showcase-alert",
-          alert_title: alert.title,
-          alert_body: alert.body,
-          alert_path: alert.path,
-        }
-      : {}),
-  };
+
+  return alert
+    ? {
+        t3_kind: "agent_activity",
+        updated_at: String(now),
+        active: String(activity.activeCount > 0),
+        activity_chip: attentionCount > 0 ? "Review" : "Active",
+        activity_title: `${activity.activeCount} active agents · ${attentionCount} need attention`,
+        activity_phase: hero?.phase ?? "",
+        activity_active_count: String(activity.activeCount),
+        activity_attention_count: String(attentionCount),
+        activity_body: hero ? `${hero.status}: ${hero.threadTitle} · ${hero.projectTitle}` : "",
+        ...Object.fromEntries(
+          activity.activities.map((row, index) => [
+            `activity_line_${index}`,
+            [row.status, row.threadTitle, row.projectTitle].join("\t"),
+          ]),
+        ),
+        activity_path: hero?.deepLink ?? "/",
+        activity_expires_at: String(now + 2 * 60 * 60_000),
+        alert_id: "showcase-alert",
+        alert_title: alert.title,
+        alert_body: alert.body,
+        alert_path: alert.path,
+      }
+    : {
+        t3_kind: "agent_activity",
+        updated_at: String(now),
+        active: String(activity.activeCount > 0),
+        activity_chip: attentionCount > 0 ? "Review" : "Active",
+        activity_title: `${activity.activeCount} active agents · ${attentionCount} need attention`,
+        activity_phase: hero?.phase ?? "",
+        activity_active_count: String(activity.activeCount),
+        activity_attention_count: String(attentionCount),
+        activity_body: hero ? `${hero.status}: ${hero.threadTitle} · ${hero.projectTitle}` : "",
+        ...Object.fromEntries(
+          activity.activities.map((row, index) => [
+            `activity_line_${index}`,
+            [row.status, row.threadTitle, row.projectTitle].join("\t"),
+          ]),
+        ),
+        activity_path: hero?.deepLink ?? "/",
+        activity_expires_at: String(now + 2 * 60 * 60_000),
+      };
 }

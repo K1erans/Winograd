@@ -68,6 +68,9 @@ const MODE_OPTIONS: Record<SourceControlWritingStyleMode, { label: string; descr
     },
   };
 
+// SAFETY: MODE_OPTIONS is a Record keyed by every SourceControlWritingStyleMode.
+const MODES = Object.keys(MODE_OPTIONS) as SourceControlWritingStyleMode[];
+
 export function SourceControlWritingSettingsSection() {
   const messages = useMessages();
   const setting = useSearchableSetting();
@@ -80,12 +83,15 @@ export function SourceControlWritingSettingsSection() {
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
   const providersByEnvironment = useEnvironmentProviders();
+
   const serverProviders =
     (environment?.serverConfig
       ? providersByEnvironment.get(environment.environmentId)
       : undefined) ?? EMPTY_SERVER_PROVIDERS;
+
   const styleFieldMixed = (field: keyof ServerSettings["sourceControlWritingStyle"]) => {
     const first = targets[0];
+
     return (
       first !== undefined &&
       targets.some(
@@ -95,6 +101,7 @@ export function SourceControlWritingSettingsSection() {
       )
     );
   };
+
   const modeMixed = styleFieldMixed("mode");
   const instructionsMixed = styleFieldMixed("customInstructions");
   const templatesMixed = styleFieldMixed("followChangeRequestTemplates");
@@ -109,6 +116,7 @@ export function SourceControlWritingSettingsSection() {
   const [allInstructions, setAllInstructions] = useState<string | null>(null);
   const style = settings.sourceControlWritingStyle;
   const defaults = DEFAULT_UNIFIED_SETTINGS.sourceControlWritingStyle;
+
   const isSourceControlWritingStyleDirty =
     writingStyleMixed ||
     style.mode !== defaults.mode ||
@@ -117,11 +125,13 @@ export function SourceControlWritingSettingsSection() {
   const textGenerationProviders = serverProviders.filter(
     (provider) => provider.supportsTextGeneration !== false,
   );
+
   const instanceEntries = providerInstanceEntriesFor(
     textGenerationProviders,
     settings,
     target?.projectId ?? null,
   );
+
   // Text generators may write source control text, but never review guides.
   const writerTargets = useTextGenerationTargets({
     environmentId,
@@ -130,20 +140,26 @@ export function SourceControlWritingSettingsSection() {
     projectId: target?.projectId ?? null,
     selections: [settings.sourceControlWriterModelSelection, settings.textGenerationModelSelection],
   });
+
   const writerEntries = writerTargets.entries;
+
   const projectEnabledInstanceIds = new Set(
     writerEntries
       .filter((entry) => entry.enabled && entry.isAvailable)
       .map((entry) => entry.instanceId),
   );
+
   const projectEffectiveTextGenerationProviders = writerTargets.providers.filter((provider) =>
     projectEnabledInstanceIds.has(provider.instanceId),
   );
+
   const defaultModelSelection = resolveAppModelSelectionState(
     settings,
     projectEffectiveTextGenerationProviders,
   );
+
   const usesDedicatedModel = settings.sourceControlWriterModelSelection !== null;
+
   const activeSelection = resolveAppModelSelectionState(
     {
       ...settings,
@@ -155,27 +171,34 @@ export function SourceControlWritingSettingsSection() {
     },
     projectEffectiveTextGenerationProviders,
   );
+
   const canEnableDedicatedModel = writerEntries.some(
     (entry) =>
       entry.instanceId === defaultModelSelection.instanceId && entry.enabled && entry.isAvailable,
   );
+
   const modelOptionsByInstance = getTextGenerationModelOptionsByInstance(
     settings,
     projectEffectiveTextGenerationProviders,
     activeSelection.instanceId,
     activeSelection.model,
   );
+
   const writerModelDisabledReason = useScopedModelDisabledReason(settings, writerEntries, true);
+
   const writerInstanceEntry = writerEntries.find(
     (entry) => entry.instanceId === activeSelection.instanceId,
   );
+
   const usesReviewGuideModel = settings.reviewGuideModelSelection !== null;
+
   // Resolve against agents this project can use, so the fallback never lands on one it turned off.
   const projectAgentProviders = textGenerationProviders.filter((provider) =>
     instanceEntries.some(
       (entry) => entry.instanceId === provider.instanceId && entry.enabled && entry.isAvailable,
     ),
   );
+
   const reviewGuideSelection = resolveAppModelSelectionState(
     {
       ...settings,
@@ -187,16 +210,19 @@ export function SourceControlWritingSettingsSection() {
     },
     projectAgentProviders,
   );
+
   const reviewGuideModelOptionsByInstance = getTextGenerationModelOptionsByInstance(
     settings,
     projectAgentProviders,
     reviewGuideSelection.instanceId,
     reviewGuideSelection.model,
   );
+
   const canEnableReviewGuideModel = instanceEntries.some(
     (entry) =>
       entry.instanceId === reviewGuideSelection.instanceId && entry.enabled && entry.isAvailable,
   );
+
   const reviewGuideInstanceEntry = instanceEntries.find(
     (entry) => entry.instanceId === reviewGuideSelection.instanceId,
   );
@@ -229,11 +255,12 @@ export function SourceControlWritingSettingsSection() {
             value={modeMixed ? null : style.mode}
             onValueChange={(value) => {
               const customInstructions = customInstructionsRef.current?.value.trim();
+              // SAFETY: every SelectItem is valued with a key of MODE_OPTIONS, a SourceControlWritingStyleMode.
               updateSettings({
-                sourceControlWritingStyle: {
-                  mode: value as SourceControlWritingStyleMode,
-                  ...(customInstructions !== undefined ? { customInstructions } : {}),
-                },
+                sourceControlWritingStyle:
+                  customInstructions !== undefined
+                    ? { mode: value as SourceControlWritingStyleMode, customInstructions }
+                    : { mode: value as SourceControlWritingStyleMode },
               });
             }}
           >
@@ -249,7 +276,7 @@ export function SourceControlWritingSettingsSection() {
               </SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
-              {(Object.keys(MODE_OPTIONS) as SourceControlWritingStyleMode[]).map((mode) => (
+              {MODES.map((mode) => (
                 <SelectItem key={mode} hideIndicator value={mode}>
                   {messages(MODE_OPTIONS[mode].label)}
                 </SelectItem>
@@ -310,6 +337,7 @@ export function SourceControlWritingSettingsSection() {
               defaultValue={style.customInstructions}
               onBlur={(event) => {
                 const customInstructions = event.target.value.trim();
+
                 if (customInstructions !== style.customInstructions) {
                   updateSettings({ sourceControlWritingStyle: { customInstructions } });
                 }
@@ -372,14 +400,17 @@ export function SourceControlWritingSettingsSection() {
                       getModelDisabledReason={writerModelDisabledReason}
                       onInstanceModelChange={(instanceId, model) => {
                         const reason = writerModelDisabledReason(instanceId, model);
+
                         if (reason) {
                           toastManager.add({
                             type: "error",
                             title: gt("Review guide model not saved"),
                             description: reason,
                           });
+
                           return;
                         }
+
                         updateSettings({
                           reviewGuideModelSelection: pickModelSelection(
                             mixedReviewGuideModel ? null : reviewGuideSelection,
@@ -420,20 +451,26 @@ export function SourceControlWritingSettingsSection() {
                     onCheckedChange={(checked) => {
                       if (!checked) {
                         updateSettings({ reviewGuideModelSelection: null });
+
                         return;
                       }
+
                       const seed = textGeneratorForSelection(settings, activeSelection.instanceId)
                         ? reviewGuideSelection
                         : activeSelection;
+
                       const reason = writerModelDisabledReason(seed.instanceId, seed.model);
+
                       if (reason) {
                         toastManager.add({
                           type: "error",
                           title: gt("Review guide model not saved"),
                           description: reason,
                         });
+
                         return;
                       }
+
                       updateSettings({
                         reviewGuideModelSelection: createModelSelection(
                           seed.instanceId,
@@ -483,6 +520,7 @@ export function SourceControlWritingSettingsSection() {
                 }
                 onBlur={(event) => {
                   const value = event.target.value.trim();
+
                   if (
                     reviewGuideInstructionsEdited.current &&
                     (mixedReviewGuideInstructions || value !== settings.reviewGuideInstructions)
@@ -581,14 +619,17 @@ export function SourceControlWritingSettingsSection() {
                     getModelDisabledReason={writerModelDisabledReason}
                     onInstanceModelChange={(instanceId, model) => {
                       const reason = writerModelDisabledReason(instanceId, model);
+
                       if (reason) {
                         toastManager.add({
                           type: "error",
                           title: gt("Source control writer model not saved"),
                           description: reason,
                         });
+
                         return;
                       }
+
                       updateSettings({
                         sourceControlWriterModelSelection: pickModelSelection(
                           mixedWriterModel ? null : activeSelection,
@@ -631,15 +672,18 @@ export function SourceControlWritingSettingsSection() {
                         defaultModelSelection.instanceId,
                         defaultModelSelection.model,
                       );
+
                       if (reason) {
                         toastManager.add({
                           type: "error",
                           title: gt("Writer model not saved"),
                           description: reason,
                         });
+
                         return;
                       }
                     }
+
                     updateSettings({
                       sourceControlWriterModelSelection: checked
                         ? createModelSelection(

@@ -55,7 +55,7 @@ vi.mock("electron", () => ({
   }),
   screen: {
     // A 200% display, so the focus target must carry converted bounds.
-    dipToScreenRect: (_window: unknown, rect: Electron.Rectangle) => ({
+    dipToScreenRect: (_window: Electron.BrowserWindow, rect: Electron.Rectangle) => ({
       x: rect.x * 2,
       y: rect.y * 2,
       width: rect.width * 2,
@@ -65,11 +65,17 @@ vi.mock("electron", () => ({
 }));
 
 import * as ElectronWindow from "./ElectronWindow.ts";
+import { Predicate } from "effect";
 
 const layerTestFor = (platform: NodeJS.Platform) =>
   ElectronWindow.layer.pipe(Layer.provide(Layer.succeed(HostProcess.Platform, platform)));
 
 const layerTest = layerTestFor("linux");
+
+function fakeBrowserWindow(overrides: Partial<Electron.BrowserWindow>): Electron.BrowserWindow {
+  // SAFETY: Test stub supplies only the BrowserWindow members exercised by this test.
+  return overrides as Electron.BrowserWindow;
+}
 
 function makeWindowsRevealWindow() {
   return {
@@ -121,10 +127,12 @@ describe("ElectronWindow", () => {
       const foreground = Promise.withResolvers<{ getForegroundWindow: () => bigint }>();
       loadWindowsForegroundApiMock.mockImplementation(() => {
         queryStarted.resolve();
+
         return foreground.promise;
       });
       const electronWindow = yield* ElectronWindow.ElectronWindow;
-      yield* electronWindow.prepareReveal(window as unknown as Electron.BrowserWindow);
+      const browserWindow = fakeBrowserWindow(window);
+      yield* electronWindow.prepareReveal(browserWindow);
       assert.deepEqual(windowsForegroundPrepareMock.mock.calls[0]?.[0], {
         windowId: 41,
         processId: process.pid,
@@ -135,8 +143,9 @@ describe("ElectronWindow", () => {
       window.getTitle.mockClear();
 
       const revealFiber = yield* electronWindow
-        .reveal(window as unknown as Electron.BrowserWindow)
+        .reveal(browserWindow)
         .pipe(Effect.forkChild({ startImmediately: true }));
+
       yield* Effect.promise(() => queryStarted.promise);
       window.isDestroyed.mockReturnValue(true);
       foreground.resolve({ getForegroundWindow: foregroundWindowMock });
@@ -179,23 +188,27 @@ describe("ElectronWindow", () => {
   it.effect("preserves destroy failures and continues with later windows", () =>
     Effect.gen(function* () {
       const cause = new Error("window destroy failed");
-      const window = {
+
+      const window = fakeBrowserWindow({
         id: 43,
         destroy: vi.fn(() => {
           throw cause;
         }),
-      } as unknown as Electron.BrowserWindow;
-      const laterWindow = {
+      });
+
+      const laterWindow = fakeBrowserWindow({
         id: 44,
         destroy: vi.fn(),
-      } as unknown as Electron.BrowserWindow;
+      });
+
       getAllWindowsMock.mockReturnValueOnce([window, laterWindow]);
 
       const electronWindow = yield* ElectronWindow.ElectronWindow;
       const exit = yield* Effect.exit(electronWindow.destroyAll);
 
       assert.equal(exit._tag, "Failure");
-      if (exit._tag === "Failure") {
+
+      if (Predicate.isTagged(exit, "Failure")) {
         const error = Cause.squash(exit.cause);
         assert.instanceOf(error, ElectronWindow.ElectronWindowOperationError);
         assert.equal(error.operation, "destroy-window");
@@ -203,6 +216,7 @@ describe("ElectronWindow", () => {
         assert.isNull(error.channel);
         assert.strictEqual(error.cause, cause);
       }
+
       assert.equal(vi.mocked(laterWindow.destroy).mock.calls.length, 1);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -211,15 +225,15 @@ describe("ElectronWindow", () => {
     Effect.gen(function* () {
       const electronWindow = yield* ElectronWindow.ElectronWindow;
       const auxiliary = yield* electronWindow.create({}, { auxiliary: true });
-      const ordinary = { isDestroyed: () => false } as unknown as Electron.BrowserWindow;
+      const ordinary = fakeBrowserWindow({ isDestroyed: () => false });
       Object.assign(auxiliary, { isDestroyed: () => false });
 
       getAllWindowsMock.mockReturnValue([auxiliary]);
-      assert.isTrue((yield* electronWindow.currentMainOrFirst)._tag === "None");
+      assert.isTrue(Predicate.isTagged(yield* electronWindow.currentMainOrFirst, "None"));
 
       getAllWindowsMock.mockReturnValue([auxiliary, ordinary]);
       const current = yield* electronWindow.currentMainOrFirst;
-      assert.isTrue(current._tag === "Some" && current.value === ordinary);
+      assert.isTrue(Predicate.isTagged(current, "Some") && current.value === ordinary);
     }).pipe(Effect.provide(layerTest)),
   );
 });

@@ -16,6 +16,7 @@ import { assetEnvironment } from "~/state/assets";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { usePreparedConnection } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
+import { Predicate } from "effect";
 
 export { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 
@@ -36,7 +37,9 @@ export function useAssetUrlState(
     resource,
     useFilesystemReadAccess(environmentId, useMessages()),
   );
+
   const preparedConnection = usePreparedConnection(environmentId);
+
   const result = useAtomValue(
     blocked !== null || environmentId === null || resource === null
       ? EMPTY_ASSET_URL_ATOM
@@ -44,14 +47,27 @@ export function useAssetUrlState(
         ? assetEnvironment.createUrl({ environmentId, input: { resource } })
         : revisionedAssetUrl({ environmentId, input: { resource }, revision }),
   );
+
   if (blocked !== null) return blocked;
-  return {
-    ...assetUrlStateFromResult(
-      result,
-      preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
-    ),
-    ...(result.waiting ? { waiting: true } : {}),
-  };
+
+  return result.waiting
+    ? {
+        ...assetUrlStateFromResult(
+          result,
+          Predicate.isTagged(preparedConnection, "Some")
+            ? preparedConnection.value.httpBaseUrl
+            : null,
+        ),
+        waiting: true,
+      }
+    : {
+        ...assetUrlStateFromResult(
+          result,
+          Predicate.isTagged(preparedConnection, "Some")
+            ? preparedConnection.value.httpBaseUrl
+            : null,
+        ),
+      };
 }
 
 export function useAssetUrlRefresh(
@@ -59,15 +75,19 @@ export function useAssetUrlRefresh(
   resource: AssetResource | null,
 ): () => Promise<string | null> {
   const connection = usePreparedConnection(environmentId);
-  const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
+  const httpBaseUrl = Predicate.isTagged(connection, "Some") ? connection.value.httpBaseUrl : null;
+
   const refresh = useAtomQueryRunner(assetEnvironment.createUrl, {
     reportFailure: false,
     refresh: true,
   });
+
   return async () => {
     if (environmentId === null || resource === null || httpBaseUrl === null) return null;
     const result = await refresh({ environmentId, input: { resource } });
-    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+
+    if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
+
     return resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
   };
 }
@@ -78,23 +98,28 @@ export function useAssetUrls(
 ): ReadonlyArray<string | null> {
   const preparedConnection = usePreparedConnection(environmentId);
   const { canReadFiles } = useFilesystemReadAccess(environmentId);
+
   const allowedResources = canReadFiles
     ? resources
     : resources.filter((resource) => !isFileResource(resource));
+
   const results = useAtomValue(
     assetEnvironment.createUrls({
       environmentId,
       resources: allowedResources,
     }),
   );
-  if (preparedConnection._tag === "None") return resources.map(() => null);
+
+  if (Predicate.isTagged(preparedConnection, "None")) return resources.map(() => null);
   const urls: Array<string | null> = [];
   let resultIndex = 0;
+
   for (const resource of resources) {
     if (!canReadFiles && isFileResource(resource)) {
       urls.push(null);
       continue;
     }
+
     const result = results[resultIndex];
     resultIndex += 1;
     urls.push(
@@ -103,14 +128,16 @@ export function useAssetUrls(
         : null,
     );
   }
+
   return urls;
 }
 
 function isFileResource(resource: AssetResource): boolean {
   return (
-    resource._tag === "workspace-file" ||
-    resource._tag === "media-file" ||
-    resource._tag === "draft-workspace-file" ||
-    (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
+    Predicate.isTagged(resource, "workspace-file") ||
+    Predicate.isTagged(resource, "media-file") ||
+    Predicate.isTagged(resource, "draft-workspace-file") ||
+    (Predicate.isTagged(resource, "native-app-icon") &&
+      Predicate.isTagged(resource.app, "app-path"))
   );
 }

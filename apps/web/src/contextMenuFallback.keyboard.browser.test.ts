@@ -28,6 +28,7 @@ function setup() {
   origin.textContent = "Selected thread";
   document.body.append(origin);
   origin.focus();
+
   return {
     origin,
     [Symbol.dispose]() {
@@ -40,6 +41,7 @@ function setup() {
 function press(key: string, shiftKey = false) {
   const event = new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true });
   document.activeElement!.dispatchEvent(event);
+
   return event;
 }
 
@@ -110,12 +112,14 @@ it("closes without taking focus back when focus moves elsewhere", async () => {
 it("takes thumb Back and Forward presses so the app router stays put", () => {
   using _fixture = setup();
   void showContextMenuFallback(items);
+
   for (const button of [3, 4]) {
     const event = new MouseEvent("mouseup", { button, bubbles: true, cancelable: true });
     document.activeElement!.dispatchEvent(event);
     // Chromium runs history back/forward on a thumb-button mouseup nobody cancelled.
     expect(event.defaultPrevented).toBe(true);
   }
+
   expect(isContextMenuOpen()).toBe(true);
 });
 

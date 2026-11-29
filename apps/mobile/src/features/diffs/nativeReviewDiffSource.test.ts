@@ -55,11 +55,13 @@ it.each(failureKeys)(
   "recovers after two transient failures on a later load for a %s key",
   async (_name, createKey) => {
     const key = createKey();
+
     const fetch = vi
       .fn()
       .mockRejectedValueOnce(new Error("Offline"))
       .mockRejectedValueOnce(new Error("Still offline"))
       .mockResolvedValue(SOURCE);
+
     const load = createNativeReviewDiffSourceLoader(fetch);
     await expect(load(key)).rejects.toThrow("Offline");
     await expect(load(key)).rejects.toThrow("Still offline");
@@ -74,9 +76,11 @@ it.each(failureKeys)(
   "remembers permanent unavailability for a %s key",
   async (_name, createKey) => {
     const key = createKey();
+
     const fetch = vi.fn(async () => {
       throw { reason: "unsupported" };
     });
+
     const load = createNativeReviewDiffSourceLoader(fetch);
     expect(await load(key)).toBeNull();
     expect(await load(key)).toBeNull();
@@ -88,6 +92,7 @@ it.each(failureKeys)(
   "resets retries after success and eviction for a %s key",
   async (_name, createKey) => {
     const key = createKey();
+
     const fetch = vi
       .fn()
       .mockRejectedValueOnce(new Error("Offline"))
@@ -95,6 +100,7 @@ it.each(failureKeys)(
       .mockResolvedValueOnce({ oldContents: "", newContents: "x".repeat(8_000_000) })
       .mockRejectedValueOnce(new Error("Offline again"))
       .mockResolvedValueOnce(SOURCE);
+
     const load = createNativeReviewDiffSourceLoader(fetch);
     await expect(load(key)).rejects.toThrow("Offline");
     expect(await load(key)).toBe(SOURCE);
@@ -109,14 +115,18 @@ it("shares an in-flight function request while one subscriber cancels", async ()
   const started = Promise.withResolvers<void>();
   const response = Promise.withResolvers<NativeReviewDiffSource>();
   let calls = 0;
+
   const request = () => {
     calls++;
     started.resolve();
+
     return response.promise;
   };
+
   const load = createNativeReviewDiffSourceLoader((sourceRequest: typeof request) =>
     sourceRequest(),
   );
+
   const controller = new AbortController();
   const first = load(request, controller.signal);
   await started.promise;
@@ -132,11 +142,14 @@ it("shares an in-flight function request while one subscriber cancels", async ()
 it("serializes RPCs and drops cancelled queued files", async () => {
   const started = Promise.withResolvers<void>();
   const response = Promise.withResolvers<NativeReviewDiffSource>();
+
   const fetch = vi.fn((file: string) => {
     if (file !== "active.ts") return Promise.resolve(SOURCE);
     started.resolve();
+
     return response.promise;
   });
+
   const load = createNativeReviewDiffSourceLoader(fetch);
   const active = load("active.ts");
   await started.promise;
@@ -157,17 +170,23 @@ it("starts a shared fresh request for a file whose cancelled request was dropped
   const dropped = Promise.withResolvers<void>();
   const replacementStarted = Promise.withResolvers<void>();
   const replacementResponse = Promise.withResolvers<NativeReviewDiffSource>();
+
   using _trace = vi.spyOn(DiffHighlightTrace, "traceDiffHighlight").mockImplementation((event) => {
     if (event === "source-dropped") dropped.resolve();
   });
+
   const fetch = vi.fn((file: string) => {
     if (file === "active.ts") {
       started.resolve();
+
       return response.promise;
     }
+
     replacementStarted.resolve();
+
     return replacementResponse.promise;
   });
+
   const load = createNativeReviewDiffSourceLoader(fetch);
   const active = load("active.ts");
   await started.promise;

@@ -7,8 +7,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import {
-  makeClaudeCapabilitiesCacheKey,
-  makeClaudeContinuationGroupKey,
+  resolveClaudeCapabilitiesCacheKey,
+  resolveClaudeContinuationGroupKey,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
@@ -24,8 +24,10 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
 
         expect(yield* resolveClaudeHomePath({ homePath })).toBe(resolved);
         expect((yield* makeClaudeEnvironment({ homePath })).CLAUDE_CONFIG_DIR).toBe(resolved);
-        expect(yield* makeClaudeContinuationGroupKey({ homePath })).toBe(`claude:home:${resolved}`);
-        expect(yield* makeClaudeCapabilitiesCacheKey({ binaryPath: "claude", homePath })).toBe(
+        expect(yield* resolveClaudeContinuationGroupKey({ homePath })).toBe(
+          `claude:home:${resolved}`,
+        );
+        expect(yield* resolveClaudeCapabilitiesCacheKey({ binaryPath: "claude", homePath })).toBe(
           `claude\0${resolved}\0`,
         );
       }),
@@ -38,7 +40,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         const environment = { CLAUDE_CONFIG_DIR: inherited };
 
         expect(yield* resolveClaudeHomePath({ homePath: "" }, environment)).toBe(inherited);
-        expect(yield* makeClaudeContinuationGroupKey({ homePath: "" }, environment)).toBe(
+        expect(yield* resolveClaudeContinuationGroupKey({ homePath: "" }, environment)).toBe(
           `claude:home:${inherited}`,
         );
 
@@ -59,10 +61,10 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         yield* fileSystem.makeDirectory(target);
         yield* fileSystem.symlink(target, link);
 
-        const direct = yield* makeClaudeContinuationGroupKey({ homePath: target });
-        expect(yield* makeClaudeContinuationGroupKey({ homePath: link })).toBe(direct);
+        const direct = yield* resolveClaudeContinuationGroupKey({ homePath: target });
+        expect(yield* resolveClaudeContinuationGroupKey({ homePath: link })).toBe(direct);
         expect(
-          yield* makeClaudeContinuationGroupKey({ homePath: "" }, { CLAUDE_CONFIG_DIR: link }),
+          yield* resolveClaudeContinuationGroupKey({ homePath: "" }, { CLAUDE_CONFIG_DIR: link }),
         ).toBe(direct);
         // The spawned process keeps the literal path, because Claude keys its login by that path.
         expect((yield* makeClaudeEnvironment({ homePath: link })).CLAUDE_CONFIG_DIR).toBe(link);
@@ -72,8 +74,8 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
     it.effect("separates capability probes by cwd", () =>
       Effect.gen(function* () {
         const config = { binaryPath: "claude", homePath: "" };
-        const first = yield* makeClaudeCapabilitiesCacheKey(config, "/repo-a");
-        const second = yield* makeClaudeCapabilitiesCacheKey(config, "/repo-b");
+        const first = yield* resolveClaudeCapabilitiesCacheKey(config, "/repo-a");
+        const second = yield* resolveClaudeCapabilitiesCacheKey(config, "/repo-b");
         expect(first).not.toBe(second);
       }),
     );
@@ -86,6 +88,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
+
         const host = {
           CLAUDE_CODE_ENTRYPOINT: "claude-desktop",
           CLAUDECODE: "1",
@@ -95,6 +98,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           ELECTRON_RUN_AS_NODE: "1",
           KEEP: "1",
         };
+
         const instance = [
           { name: "CLAUDE_CODE_ENTRYPOINT", value: "instance", sensitive: false },
           { name: "CLAUDE_EFFORT", value: "low", sensitive: false },

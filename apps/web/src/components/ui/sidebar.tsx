@@ -28,6 +28,7 @@ import {
 import { resolveSidebarState, type ResponsiveSidebarState } from "./sidebarState";
 import * as Schema from "effect/Schema";
 import { announceSidebarVisibility } from "~/lib/accessibilityAnnouncements";
+import { Predicate } from "effect";
 
 const SIDEBAR_WIDTH = "16rem";
 const SIDEBAR_WIDTH_MOBILE = "calc(100vw - var(--spacing) * 3)";
@@ -92,6 +93,7 @@ const SidebarInstanceContext = React.createContext<SidebarInstanceContextProps |
 
 function useSidebar() {
   const context = React.use(SidebarContext);
+
   if (!context) {
     throw new Error("useSidebar must be used within a SidebarProvider.");
   }
@@ -101,12 +103,14 @@ function useSidebar() {
 
 function useSidebarVisibility() {
   const { isMobile, open, openMobile } = useSidebar();
+
   return isMobile ? openMobile : open;
 }
 
 /** Whether the mobile sidebar sheet covers the page; false outside a SidebarProvider. */
 function useMobileSidebarSheetMounted() {
   const context = React.use(SidebarContext);
+
   return context !== null && context.isMobile && context.mobileSheetMounted;
 }
 
@@ -119,10 +123,12 @@ function isMobileViewport(): boolean {
 
 function readStoredSidebarOpen(storageKey: string | undefined): boolean | null {
   if (!storageKey) return null;
+
   try {
     return getLocalStorageItem(storageKey, Schema.Boolean);
   } catch (error) {
     console.error("Could not restore persisted sidebar state.", error);
+
     return null;
   }
 }
@@ -132,11 +138,15 @@ function moveFocusOutOfCollapsingSidebar() {
   const sidebar = document.activeElement?.closest<HTMLElement>(
     '[data-slot="sidebar"][data-collapsible-mode="offcanvas"]',
   );
+
   const wrapper = sidebar?.closest<HTMLElement>('[data-slot="sidebar-wrapper"]');
+
   if (!sidebar || !wrapper) return;
+
   const trigger = Array.from(
     wrapper.querySelectorAll<HTMLElement>('[data-sidebar="trigger"]'),
   ).find((element) => !sidebar.contains(element));
+
   trigger?.focus({ preventScroll: true });
 }
 
@@ -151,29 +161,38 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
     open: readStoredSidebarOpen(storageKey) ?? defaultOpen,
     openMobile: false,
   };
+
   const listeners = new Set<() => void>();
   const collapseListeners = new Set<() => void>();
+
   const publish = (next: SidebarOpenState) => {
     state = next;
+
     for (const listener of listeners) listener();
   };
+
   const setOpen = (open: boolean) => {
     if (!open && state.open) {
       for (const listener of collapseListeners) listener();
       moveFocusOutOfCollapsingSidebar();
     }
+
     if (open !== state.open) {
       if (!isMobileViewport()) announceSidebarVisibility(open);
       publish({ ...state, open });
     }
+
     if (storageKey) writeLocalStorageValue(storageKey, open, defaultOpen, Schema.Boolean);
   };
+
   const setOpenMobile = (openMobile: boolean) => {
     if (openMobile !== state.openMobile) publish({ ...state, openMobile });
   };
+
   return {
     subscribe: (listener: () => void) => {
       listeners.add(listener);
+
       return () => {
         listeners.delete(listener);
       };
@@ -184,6 +203,7 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
     toggle: () => (isMobileViewport() ? setOpenMobile(!state.openMobile) : setOpen(!state.open)),
     onCollapse: (listener: () => void) => {
       collapseListeners.add(listener);
+
       return () => {
         collapseListeners.delete(listener);
       };
@@ -204,15 +224,19 @@ function SidebarProvider({
 }) {
   const isMobile = useMediaQuery(SIDEBAR_MOBILE_QUERY);
   const [store] = React.useState(() => createSidebarOpenStore(defaultOpen, storageKey));
+
   const { open, openMobile } = React.useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,
     store.getSnapshot,
   );
+
   const [mobileSheetMounted, setMobileSheetMounted] = React.useState(false);
+
   if (openMobile && !mobileSheetMounted) {
     setMobileSheetMounted(true);
   }
+
   // Widening mid-close unmounts the sheet before its close completes.
   if (!isMobile && !openMobile && mobileSheetMounted) {
     setMobileSheetMounted(false);
@@ -243,6 +267,7 @@ function SidebarProvider({
         )}
         data-sidebar-state={state}
         data-slot="sidebar-wrapper"
+        // SAFETY: CSS custom properties are absent from CSSProperties; React forwards them to the element.
         style={
           {
             "--sidebar-width": SIDEBAR_WIDTH,
@@ -273,15 +298,20 @@ function resolveSidebarResizable({
     return null;
   }
 
-  const options = typeof resizable === "boolean" ? {} : resizable;
-  return {
+  const options = Predicate.isBoolean(resizable) ? {} : resizable;
+
+  const resolved: SidebarResolvedResizableOptions = {
     collapseOnResize: options.collapseOnResize ?? false,
     maxWidth: options.maxWidth ?? Number.POSITIVE_INFINITY,
     minWidth: options.minWidth ?? SIDEBAR_RESIZE_DEFAULT_MIN_WIDTH,
     storageKey: options.storageKey ?? null,
-    ...(options.onResize ? { onResize: options.onResize } : {}),
-    ...(options.shouldAcceptWidth ? { shouldAcceptWidth: options.shouldAcceptWidth } : {}),
   };
+
+  if (options.onResize) resolved.onResize = options.onResize;
+
+  if (options.shouldAcceptWidth) resolved.shouldAcceptWidth = options.shouldAcceptWidth;
+
+  return resolved;
 }
 
 function Sidebar({
@@ -300,10 +330,12 @@ function Sidebar({
 }) {
   const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted } = useSidebar();
   const gt = useGT();
+
   // Not usePanelAnimationSettings: its navigation suppression would snap the sheet shut mid-exit when an item navigates.
   const panelAnimationDurationMs = useClientSettings(
     (settings) => settings.panelAnimationDurationMs,
   );
+
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const panelAnimationsActive = panelAnimationDurationMs > 0 && !prefersReducedMotion;
   const offcanvasCollapsed = !isMobile && collapsible === "offcanvas" && state === "collapsed";
@@ -351,6 +383,7 @@ function Sidebar({
             data-slot="sidebar"
             showCloseButton={false}
             side={side}
+            // SAFETY: CSS custom properties are absent from CSSProperties; React forwards them to the element.
             style={
               {
                 "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
@@ -473,6 +506,7 @@ function commitSidebarWidth(
   width: number,
 ) {
   wrapper.style.setProperty("--sidebar-width", `${width}px`);
+
   if (options.storageKey) {
     try {
       setLocalStorageItem(options.storageKey, width, Schema.Finite);
@@ -480,6 +514,7 @@ function commitSidebarWidth(
       console.error("Could not persist sidebar width.", error);
     }
   }
+
   options.onResize?.(width);
 }
 
@@ -488,15 +523,18 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
   const gt = useGT();
   const [near, setNear] = React.useState(false);
   const suppressClick = React.useRef(false);
+
   const resize = useResizeDrag<HTMLButtonElement>((event) => {
     if (event.pointerType !== "mouse") return null;
     const wrapper = event.currentTarget.closest<HTMLElement>('[data-slot="sidebar-wrapper"]');
     const sidebar = wrapper?.querySelector<HTMLElement>('[data-slot="sidebar"][data-side="left"]');
     const container = sidebar?.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
     const gap = sidebar?.querySelector<HTMLElement>('[data-slot="sidebar-gap"]');
+
     if (!wrapper || !container || !gap) return null;
     let restorePending = false;
     wrapper.dataset.sidebarDragState = "collapsed";
+
     return {
       width: 0,
       edge: "right",
@@ -504,20 +542,25 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
       cancelOnInterrupt: true,
       resize(nextWidth) {
         const shouldRestore = nextWidth >= 48;
+
         if (shouldRestore !== restorePending) {
           restorePending = shouldRestore;
           wrapper.dataset.sidebarDragState = restorePending ? "expanded" : "collapsed";
         }
+
         const width = clampSidebarWidth(nextWidth, options);
         container.style.left = restorePending ? "0px" : `${-width}px`;
+
         for (const element of [container, gap]) {
           element.style.width = `${restorePending || element === container ? width : 0}px`;
           element.style.transitionDuration = "0ms";
         }
+
         return width;
       },
       finish(width, moved) {
         suppressClick.current = moved;
+
         if (moved && restorePending) {
           commitSidebarWidth(wrapper, options, width);
           setOpen(true);
@@ -526,6 +569,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
       cleanup() {
         delete wrapper.dataset.sidebarDragState;
         container.style.removeProperty("left");
+
         for (const element of [container, gap]) {
           element.style.removeProperty("width");
           element.style.removeProperty("transition-duration");
@@ -533,7 +577,9 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
       },
     };
   });
+
   const { ref: handleRef, ...drag } = resize;
+
   return (
     <div
       className="fixed top-1/2 left-[8px] z-41 h-16 w-[16px] -translate-y-1/2 [-webkit-app-region:no-drag]"
@@ -561,8 +607,10 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
         onClick={(event) => {
           if (suppressClick.current) {
             suppressClick.current = false;
+
             return;
           }
+
           if (event.detail !== 0 && !near) return;
           setOpen(true);
         }}
@@ -589,28 +637,35 @@ function SidebarRail({
   const canResize = resolvedResizable !== null && open;
   const railLabel = canResize ? gt("Resize Sidebar") : gt("Toggle Sidebar");
   const railTitle = canResize ? gt("Drag to resize sidebar") : gt("Toggle Sidebar");
+
   const resize = useResizeDrag<HTMLButtonElement>((event) => {
     const options = resolvedResizable;
+
     if (!options || !open) return null;
     const rail = event.currentTarget;
     const wrapper = rail.closest<HTMLElement>("[data-slot='sidebar-wrapper']");
     const sidebarRoot = rail.closest<HTMLElement>("[data-slot='sidebar']");
+
     const sidebarContainer = sidebarRoot?.querySelector<HTMLElement>(
       "[data-slot='sidebar-container']",
     );
+
     if (!wrapper || !sidebarRoot || !sidebarContainer) return null;
 
     const side = sidebarInstance?.side ?? "left";
     const canCollapse = open && side === "left" && options.collapseOnResize;
     let collapsePending = false;
+
     if (canCollapse) wrapper.dataset.sidebarDragState = "expanded";
     let width = clampSidebarWidth(sidebarContainer.getBoundingClientRect().width, options);
+
     // Write width only to gap/container during drag; inherited --sidebar-width restyles the whole app, so
     // update it at commit.
     const widthTargets = [
       sidebarRoot.querySelector<HTMLElement>("[data-slot='sidebar-gap']"),
       sidebarContainer,
     ].filter((element): element is HTMLElement => element !== null);
+
     const setTargetWidth = (value: number) => {
       widthTargets.forEach((element) => {
         element.style.setProperty(
@@ -618,9 +673,11 @@ function SidebarRail({
           `${collapsePending && element !== sidebarContainer ? 0 : value}px`,
         );
       });
+
       // Match the offcanvas left offset so releasing a drag cannot restart the slide.
       if (canCollapse) sidebarContainer.style.left = collapsePending ? `${-value}px` : "0px";
     };
+
     widthTargets.forEach((element) => {
       element.style.setProperty("transition-duration", "0ms");
     });
@@ -634,10 +691,12 @@ function SidebarRail({
       resize(nextWidth, rawWidth) {
         const shouldCollapse =
           canCollapse && rawWidth < options.minWidth * (1 - SIDEBAR_COLLAPSE_DRAG_RATIO);
+
         if (shouldCollapse !== collapsePending) {
           collapsePending = shouldCollapse;
           wrapper.dataset.sidebarDragState = collapsePending ? "collapsed" : "expanded";
         }
+
         const accepted =
           options.shouldAcceptWidth?.({
             currentWidth: width,
@@ -647,15 +706,19 @@ function SidebarRail({
             sidebarRoot,
             wrapper,
           }) ?? true;
+
         if (accepted) {
           width = nextWidth;
         }
+
         setTargetWidth(width);
+
         return width;
       },
       finish(finalWidth, moved) {
         suppressClickRef.current = moved;
         commitSidebarWidth(wrapper, options, finalWidth);
+
         if (moved && collapsePending) setOpen(false);
       },
       cleanup() {
@@ -663,6 +726,7 @@ function SidebarRail({
           delete wrapper.dataset.sidebarDragState;
           sidebarContainer.style.removeProperty("left");
         }
+
         widthTargets.forEach((element) => {
           element.style.removeProperty("width");
           element.style.removeProperty("transition-duration");
@@ -670,14 +734,18 @@ function SidebarRail({
       },
     };
   });
+
   // Collapsing mid-drag abandons the drag instead of committing a width to a hidden sidebar.
   // Created once: a new ref callback would run the old one's cleanup, which ends a live drag.
   const [railRef] = React.useState(() => {
     const { ref: dragRef, cancel } = resize;
+
     return (node: HTMLButtonElement | null) => {
       const releaseDrag = dragRef(node);
+
       if (!releaseDrag) return undefined;
       const stopCancelOnCollapse = onCollapse(cancel);
+
       return () => {
         stopCancelOnCollapse();
         releaseDrag();
@@ -687,16 +755,22 @@ function SidebarRail({
 
   const handleClick = (event: React.MouseEvent<HTMLButtonElement>) => {
     onClick?.(event);
+
     if (event.defaultPrevented) return;
+
     if (suppressClickRef.current) {
       suppressClickRef.current = false;
       event.preventDefault();
+
       return;
     }
+
     if (resolvedResizable && open) {
       event.preventDefault();
+
       return;
     }
+
     toggleSidebar();
   };
 
@@ -721,22 +795,27 @@ function SidebarRail({
       onClick={handleClick}
       onLostPointerCapture={(event) => {
         onLostPointerCapture?.(event);
+
         if (!event.defaultPrevented) resize.onLostPointerCapture(event);
       }}
       onPointerCancel={(event) => {
         onPointerCancel?.(event);
+
         if (!event.defaultPrevented) resize.onPointerCancel(event);
       }}
       onPointerDown={(event) => {
         onPointerDown?.(event);
+
         if (!event.defaultPrevented) resize.onPointerDown(event);
       }}
       onPointerMove={(event) => {
         onPointerMove?.(event);
+
         if (!event.defaultPrevented) resize.onPointerMove(event);
       }}
       onPointerUp={(event) => {
         onPointerUp?.(event);
+
         if (!event.defaultPrevented) resize.onPointerUp(event);
       }}
       ref={railRef}
@@ -745,6 +824,7 @@ function SidebarRail({
       {...props}
     />
   );
+
   if (canResize && resolvedResizable.collapseOnResize) return rail;
 
   return <SharedTooltipTrigger render={rail} label={railTitle} side="right" />;
@@ -929,7 +1009,7 @@ function SidebarMenuButton({
     return buttonElement;
   }
 
-  if (typeof tooltip === "string") {
+  if (Predicate.isString(tooltip)) {
     tooltip = {
       children: tooltip,
     };
@@ -937,7 +1017,7 @@ function SidebarMenuButton({
 
   return (
     <Tooltip>
-      <TooltipTrigger render={buttonElement as React.ReactElement<Record<string, unknown>>} />
+      <TooltipTrigger render={buttonElement} />
       <TooltipPopup
         align="center"
         hidden={state !== "collapsed" || isMobile}

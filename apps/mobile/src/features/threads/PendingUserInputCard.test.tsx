@@ -1,4 +1,4 @@
-import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -7,7 +7,9 @@ import { expect, it, vi } from "vite-plus/test";
 import type { PendingUserInput } from "../../lib/threadActivity";
 
 const harness = vi.hoisted(() => ({
+  // SAFETY: an empty seed widened to the values tests assign later.
   navigate: [] as Array<[string, object | undefined]>,
+  // SAFETY: an empty seed widened to the values tests assign later.
   openedUrls: [] as string[],
 }));
 
@@ -21,8 +23,10 @@ vi.mock("react-native", () => ({
     <div onClick={onPress}>{children}</div>
   ),
 }));
+
 vi.mock("react-native-reanimated", () => {
   const animation = { duration: () => ({ easing: () => ({}) }) };
+
   return {
     default: { View: ({ children }: Children) => <div>{children}</div> },
     Easing: { out: () => () => 0, cubic: () => 0 },
@@ -32,16 +36,23 @@ vi.mock("react-native-reanimated", () => {
     useSharedValue: (value: number) => ({ value, set: () => {} }),
   };
 });
+
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: Children) => <span>{children}</span>,
 }));
+
 vi.mock("../../components/ui/ControlPill", () => ({ ControlPill: () => null }));
+
 vi.mock("../../components/ui/Button", () => ({ Button: () => null }));
+
 vi.mock("./QuestionAttachments", () => ({ QuestionAttachments: () => null }));
+
 vi.mock("../files/FileMarkdownPreview", () => ({
   useMarkdownPreviewStyles: () => ({ nativeTextStyle: {} }),
 }));
+
 vi.mock("../../native/SelectableMarkdownText", () => ({
   SelectableMarkdownText: (props: { markdown: string; onLinkPress?: (href: string) => void }) => (
     <p>
@@ -53,30 +64,39 @@ vi.mock("../../native/SelectableMarkdownText", () => ({
     </p>
   ),
 }));
+
 vi.mock("../../state/entities", () => ({
   useLiveThreadLinkLabels: (markdown: string) => markdown,
 }));
+
 vi.mock("../../native/useOpenPullRequest", () => ({
   useOpenPullRequest: () => async (url: string) => {
     harness.openedUrls.push(url);
+
     return true;
   },
 }));
+
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({
-    navigate: (name: string, params?: object) => harness.navigate.push([name, params]),
+    navigate: (
+      name: string,
+      params?: ReactNavigation.RootParamList[keyof ReactNavigation.RootParamList],
+    ) => harness.navigate.push([name, params]),
   }),
 }));
 
 import { PendingUserInputCard } from "./PendingUserInputCard";
 
 function setup(questionMarkdown: string) {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   harness.navigate = [];
   harness.openedUrls = [];
 
-  const pendingUserInput = {
-    requestId: "request-1" as RuntimeRequestId,
+  // SAFETY: the card reads only the request id, capability and question fields this fixture sets.
+  const pendingUserInput: PendingUserInput = {
+    requestId: RuntimeRequestId.make("request-1"),
     responseCapability: "resumable",
     questions: [
       {
@@ -87,19 +107,23 @@ function setup(questionMarkdown: string) {
         allowCustomAnswer: false,
       },
     ],
-  } as unknown as PendingUserInput;
+  } as never;
+
   const container = document.createElement("div");
   const root = createRoot(container);
   act(() =>
     root.render(
       <PendingUserInputCard
-        environmentId={"env-1" as EnvironmentId}
-        threadId={"thread-1" as ThreadId}
+        environmentId={EnvironmentId.make("env-1")}
+        threadId={ThreadId.make("thread-1")}
         workspaceRoot="/repo"
         canOperateThread
         pendingUserInput={pendingUserInput}
+        // SAFETY: the card only reads `value` (and calls `set`) on these shared values.
         maxHeight={{ value: 600 } as never}
+        // SAFETY: the card only reads `value` (and calls `set`) on these shared values.
         cardProgress={{ value: 1, set: () => {} } as never}
+        // SAFETY: the card only reads `value` (and calls `set`) on these shared values.
         cardCoverage={{ value: 0, set: () => {} } as never}
         collapsed={false}
         onToggleCollapsed={() => {}}
@@ -113,11 +137,13 @@ function setup(questionMarkdown: string) {
       />,
     ),
   );
+
   return {
     async pressLink(label: string) {
       const link = [...container.querySelectorAll("button")].find(
         (button) => button.textContent === label,
       );
+
       if (!link) throw new Error(`No link labelled ${label}`);
       await act(async () => link.click());
     },

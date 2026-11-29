@@ -32,6 +32,7 @@ import { moveDraftToThread, unbindDraftFromThread } from "./scheduledTaskDraft";
 
 function MissingTaskDraft() {
   const gt = useGT();
+
   return (
     <SettingsScreen title={gt("Scheduled task")}>
       <Text className="p-5 text-base text-foreground-muted">
@@ -47,16 +48,20 @@ export function ScheduledTaskModelPickerRouteScreen() {
   const config = useEnvironmentServerConfig(editor?.environmentId ?? null);
   const selectedModel = editor?.draft.modelSelection ?? null;
   const projectId = editor?.draft.projectId ?? null;
+
   const models = useMemo(
     () => buildModelOptions(config, selectedModel, undefined, projectId),
     [config, selectedModel, projectId],
   );
+
   const providerGroups = useMemo(() => groupByProvider(models), [models]);
+
   const selectedOption = models.find(
     (option) =>
       option.selection.instanceId === selectedModel?.instanceId &&
       option.selection.model === selectedModel.model,
   );
+
   const optionDescriptors = useMemo(
     () =>
       resolveProviderOptionDescriptors({
@@ -131,18 +136,22 @@ export function ScheduledTaskBranchPickerRouteScreen() {
   const navigation = useNavigation();
   const { editor, setEditor } = useScheduledTaskEditor();
   const projects = useProjects();
+
   const project =
     projects.find(
       (entry) =>
         entry.environmentId === editor?.environmentId && entry.id === editor.draft.projectId,
     ) ?? null;
+
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebouncedValue(query, 150);
+
   const branches = usePaginatedBranches({
     environmentId: editor?.environmentId ?? null,
     cwd: project?.workspaceRoot ?? null,
     query: debouncedQuery,
   });
+
   const visibleBranches = branches.refs.filter(
     (branch) => !branch.isRemote && branch.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -206,6 +215,7 @@ export function ScheduledTaskThreadPickerRouteScreen() {
   const currentLabel = useScheduledTaskDestinationLabel(environmentId, threadId);
   const shells = useVisibleThreadShells();
   const [query, setQuery] = useState("");
+
   const search = {
     value: query,
     onChangeText: setQuery,
@@ -215,6 +225,7 @@ export function ScheduledTaskThreadPickerRouteScreen() {
     mode: "inline" as const,
     compactToolbar: true,
   };
+
   const searchToolbarInset = useSearchToolbarInset(search);
   // Mounts older settled threads matching the query, which shells may leave out.
   useThreadSearch(
@@ -226,6 +237,7 @@ export function ScheduledTaskThreadPickerRouteScreen() {
   if (!editor) return <MissingTaskDraft />;
 
   const needle = query.trim().toLocaleLowerCase();
+
   const rows = [
     ...(needle
       ? []
@@ -250,6 +262,7 @@ export function ScheduledTaskThreadPickerRouteScreen() {
         thread,
       })),
   ];
+
   const selectedKey = threadId ?? (editor.draft.threadMode === "new_thread" ? "new-thread" : null);
 
   return (
@@ -287,6 +300,7 @@ export function ScheduledTaskThreadPickerRouteScreen() {
             isLast={index === rows.length - 1}
             onPress={() => {
               void Haptics.selectionAsync();
+
               if (item.key !== selectedKey) {
                 setEditor((current) =>
                   current
@@ -299,6 +313,7 @@ export function ScheduledTaskThreadPickerRouteScreen() {
                     : current,
                 );
               }
+
               navigation.goBack();
             }}
           />

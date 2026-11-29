@@ -15,6 +15,7 @@ test(
       ".gitattributes": "README.md text working-tree-encoding=UTF-16\n",
       "README.md": utf16("base\n"),
     });
+
     const git = (args: ReadonlyArray<string>, allowExit: ReadonlyArray<number> = [0]) =>
       runPromise(
         run(
@@ -23,6 +24,7 @@ test(
           { cwd: project, allowExit },
         ),
       );
+
     const commitReadme = async (text: string) => {
       await runPromise(
         Effect.flatMap(FileSystem.FileSystem, (fs) =>
@@ -31,6 +33,7 @@ test(
       );
       await git(["commit", "--quiet", "--all", "--message", text.trim()]);
     };
+
     await git(["checkout", "--quiet", "-b", "feature"]);
     await commitReadme("feature version\n");
     await git(["checkout", "--quiet", "main"]);

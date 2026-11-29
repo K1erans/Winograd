@@ -30,6 +30,7 @@ import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import type { DesktopBackendStartConfig } from "./DesktopBackendManager.ts";
+import { Predicate } from "effect";
 
 // Models the spawner's release for a backend that ignores SIGTERM, without OS signals.
 const makeFakeBackendProcess = Effect.fn("test.makeFakeBackendProcess")(function* () {
@@ -38,16 +39,19 @@ const makeFakeBackendProcess = Effect.fn("test.makeFakeBackendProcess")(function
   const signals = yield* Queue.unbounded<"SIGTERM" | "SIGKILL">();
   let running = false;
   const killWait = Duration.seconds(1);
+
   const exit = Effect.sync(() => {
     running = false;
   }).pipe(Effect.andThen(Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0))), Effect.asVoid);
+
   const layer = Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
     ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
-        if (command._tag !== "StandardCommand") {
+        if (!Predicate.isTagged(command, "StandardCommand")) {
           return yield* Effect.die("Expected a standard backend command");
         }
+
         const terminateGrace = Duration.fromInputUnsafe(command.options.forceKillAfter ?? 0);
         running = true;
         yield* Effect.addFinalizer(() =>
@@ -60,6 +64,7 @@ const makeFakeBackendProcess = Effect.fn("test.makeFakeBackendProcess")(function
           }),
         );
         yield* Deferred.succeed(started, undefined);
+
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(123),
           stdout: Stream.empty,
@@ -76,6 +81,7 @@ const makeFakeBackendProcess = Effect.fn("test.makeFakeBackendProcess")(function
       }),
     ),
   );
+
   return {
     layer,
     started: Deferred.await(started),
@@ -169,7 +175,7 @@ function layerPool(
               persistFailureSnapshot: () => Effect.void,
               persistFailure: () => Effect.void,
               discardSession: Effect.void,
-            } satisfies DesktopObservability.DesktopBackendOutputLogShape),
+            } satisfies DesktopObservability.DesktopBackendOutputLog),
         } satisfies DesktopObservability.DesktopBackendOutputLogFactory["Service"]),
         Layer.succeed(DesktopTelemetryPublisher.DesktopTelemetryPublisher, {
           latest: Effect.succeedNone,
@@ -238,6 +244,7 @@ const makeUpdateMarkerFixture = () =>
     let nextPid = 123;
     const files = new Map([[markerPath, JSON.stringify({ startedAt: 0, expiresAt: 60_000 })]]);
     const removed: string[] = [];
+
     const config: DesktopBackendStartConfig = {
       executablePath: "/electron",
       args: [],
@@ -260,6 +267,7 @@ const makeUpdateMarkerFixture = () =>
       captureOutput: false,
       preflightFailure: Option.none(),
     };
+
     const layer = layerPool(Ref.makeUnsafe("Local"), {
       config,
       fileSystem: {
@@ -282,11 +290,14 @@ const makeUpdateMarkerFixture = () =>
       spawner: ChildProcessSpawner.make(() =>
         Effect.gen(function* () {
           const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+
           const exit = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
             Effect.asVoid,
           );
+
           // Like the real spawner, closing the run's scope ends the process.
           yield* Effect.addFinalizer(() => exit);
+
           return ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(nextPid++),
             stdout: Stream.empty,
@@ -309,6 +320,7 @@ const makeUpdateMarkerFixture = () =>
       ),
       onReady: Queue.offer(readyRuns, undefined).pipe(Effect.asVoid),
     });
+
     const publishRuntime = (pid: number) =>
       files.set(
         runtimePath,
@@ -320,6 +332,7 @@ const makeUpdateMarkerFixture = () =>
           startedAt: "2026-10-27T00:00:00.000Z",
         }),
       );
+
     return {
       layer,
       files,
@@ -423,15 +436,18 @@ describe("DesktopBackendPool", () => {
         const siblingStarted = yield* Deferred.make<void>();
         const finishSibling = yield* Deferred.make<void>();
         let siblingCompleted = false;
+
         const instance = yield* pool.register({
           id,
           label: Effect.succeed("WSL (Ubuntu)"),
           configResolve: Effect.succeed(runningConfig),
           onReady: () => Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
         });
+
         yield* instance.start;
         yield* backend.started;
         yield* Deferred.await(ready);
+
         const quitFiber = yield* Effect.all(
           [
             instance.stop({ timeout: Duration.seconds(5) }),
@@ -446,6 +462,7 @@ describe("DesktopBackendPool", () => {
           ],
           { concurrency: "unbounded" },
         ).pipe(Effect.forkChild);
+
         yield* Deferred.await(siblingStarted);
         assert.equal(yield* Queue.take(backend.signals), "SIGTERM");
         const unregisterFiber = yield* pool.unregister(id).pipe(Effect.forkChild);
@@ -471,6 +488,7 @@ describe("DesktopBackendPool", () => {
     Effect.gen(function* () {
       const id = DesktopBackendPool.BackendInstanceId("wsl:Ubuntu");
       const pool = yield* DesktopBackendPool.DesktopBackendPool;
+
       const instance = yield* pool.register({
         id,
         label: Effect.succeed("WSL (Ubuntu)"),
@@ -479,6 +497,7 @@ describe("DesktopBackendPool", () => {
           preflightFailure: Option.some({ reason: "WSL starting", fatal: false }),
         }),
       });
+
       yield* instance.start;
       assert.equal((yield* instance.snapshot).restartScheduled, true);
 
@@ -495,6 +514,7 @@ describe("DesktopBackendPool", () => {
     Effect.gen(function* () {
       const events: string[] = [];
       let resolves = 0;
+
       const resolvePrimary = Effect.sync(() =>
         resolves++ === 0
           ? {
@@ -507,6 +527,7 @@ describe("DesktopBackendPool", () => {
             }
           : runningConfig,
       );
+
       const ready = yield* Deferred.make<void>();
       yield* Effect.gen(function* () {
         const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
@@ -522,10 +543,13 @@ describe("DesktopBackendPool", () => {
             spawner: ChildProcessSpawner.make(() =>
               Effect.gen(function* () {
                 const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+
                 const exit = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
                   Effect.asVoid,
                 );
+
                 yield* Effect.addFinalizer(() => exit);
+
                 return ChildProcessSpawner.makeHandle({
                   pid: ChildProcessSpawner.ProcessId(123),
                   stdout: Stream.empty,

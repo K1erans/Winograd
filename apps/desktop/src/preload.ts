@@ -1,5 +1,8 @@
 import type {
+  ContextMenuItem,
+  ContextMenuSource,
   DesktopBridge,
+  DesktopSshEnvironmentTarget,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -21,9 +24,12 @@ const SNAP_SHOT_EVENT_TYPES = new Set([
   "failed",
   "shortcut-changed",
 ]);
+
 function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
   if (typeof value !== "object" || value === null) return false;
+  // SAFETY: a non-null object may lack either field, so both stay optional and unknown.
   const { type, id } = value as { type?: unknown; id?: unknown };
+
   return (
     typeof type === "string" &&
     SNAP_SHOT_EVENT_TYPES.has(type) &&
@@ -36,7 +42,9 @@ exposeClerkBridge({ passkeys: true });
 // Runs before any app script reads localStorage. See DesktopLegacyLocalStorage.
 try {
   const legacyItems: unknown = ipcRenderer.sendSync(IpcChannels.TAKE_LEGACY_LOCAL_STORAGE_CHANNEL);
+
   if (typeof legacyItems === "object" && legacyItems !== null) {
+    // SAFETY: DesktopLegacyLocalStorage sends the old origin's localStorage as string pairs.
     if (mergeLegacyLocalStorage(window.localStorage, legacyItems as Record<string, string>)) {
       void ipcRenderer.invoke(IpcChannels.COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL);
     }
@@ -54,6 +62,7 @@ if (clientPlatform === "darwin") {
       `${90 / webFrame.getZoomFactor()}px`,
     );
   };
+
   window.addEventListener("DOMContentLoaded", syncWindowControlInset, { once: true });
   window.addEventListener("resize", syncWindowControlInset);
 }
@@ -66,11 +75,14 @@ const syncHtmlFullscreen = () => {
     element !== null && element.tagName !== "WEBVIEW",
   );
 };
+
 // A reload or renderer crash never reports the old document's exit, so each document reports its start.
 syncHtmlFullscreen();
+
 document.addEventListener("fullscreenchange", syncHtmlFullscreen);
 
 let primaryPasteEnabled = true;
+
 try {
   primaryPasteEnabled =
     ipcRenderer.sendSync(IpcChannels.GET_PRIMARY_PASTE_ENABLED_CHANNEL) !== false;
@@ -87,6 +99,18 @@ if (!primaryPasteEnabled) {
   );
 }
 
+// The main process decodes these with optional keys, which reject an explicit undefined.
+interface EnsureSshEnvironmentRequest {
+  target: DesktopSshEnvironmentTarget;
+  options?: { issuePairingToken?: boolean };
+}
+
+interface ContextMenuRequest {
+  items: readonly ContextMenuItem<string>[];
+  position?: { x: number; y: number };
+  source?: ContextMenuSource;
+}
+
 function unwrapEnsureSshEnvironmentResult(result: unknown) {
   if (
     typeof result === "object" &&
@@ -98,8 +122,11 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
       "message" in result && typeof result.message === "string"
         ? result.message
         : "SSH authentication cancelled.";
+
     throw new Error(message);
   }
+
+  // SAFETY: the main process encodes every non-cancelled result with DesktopSshEnvironmentEnsureResultSchema.
   return result as Awaited<ReturnType<DesktopBridge["ensureSshEnvironment"]>>;
 }
 
@@ -108,13 +135,17 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL),
   getAppBranding: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_APP_BRANDING_CHANNEL);
+
     if (typeof result !== "object" || result === null) {
       return null;
     }
+
+    // SAFETY: the main process answers this channel with the app branding object or null.
     return result as ReturnType<DesktopBridge["getAppBranding"]>;
   },
   getRelayTelemetryEnabled: () => {
     const enabled = ipcRenderer.sendSync(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL);
+
     return enabled === null ? null : enabled === true;
   },
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
@@ -125,35 +156,43 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   onNotificationBadgeClear: (listener) => {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
+
     return () => ipcRenderer.removeListener(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
   },
   onTrackpadScrollBegin: (listener) => {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.TRACKPAD_SCROLL_BEGIN_CHANNEL, handler);
+
     return () => ipcRenderer.removeListener(IpcChannels.TRACKPAD_SCROLL_BEGIN_CHANNEL, handler);
   },
   onTrackpadScrollEnd: (listener) => {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.TRACKPAD_SCROLL_END_CHANNEL, handler);
+
     return () => ipcRenderer.removeListener(IpcChannels.TRACKPAD_SCROLL_END_CHANNEL, handler);
   },
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
   getSystemLocale: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);
+
     return typeof result === "string" ? result : null;
   },
   getPreferredSystemLanguages: () => {
     const result: unknown = ipcRenderer.sendSync(
       IpcChannels.GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL,
     );
+
     return Array.isArray(result) ? result.filter((tag) => typeof tag === "string") : [];
   },
   getLocalEnvironmentBootstraps: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL);
+
     if (!Array.isArray(result)) {
       return [];
     }
+
+    // SAFETY: the main process answers this channel with an array of local environment bootstraps.
     return result as ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]>;
   },
   getLocalEnvironmentBearerToken: () =>
@@ -189,13 +228,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.SET_CONNECTION_CATALOG_CHANNEL, catalog),
   discoverSshHosts: () => ipcRenderer.invoke(IpcChannels.DISCOVER_SSH_HOSTS_CHANNEL),
   resolveSshHost: (alias) => ipcRenderer.invoke(IpcChannels.RESOLVE_SSH_HOST_CHANNEL, alias),
-  ensureSshEnvironment: async (target, options) =>
-    unwrapEnsureSshEnvironmentResult(
-      await ipcRenderer.invoke(IpcChannels.ENSURE_SSH_ENVIRONMENT_CHANNEL, {
-        target,
-        ...(options === undefined ? {} : { options }),
-      }),
-    ),
+  ensureSshEnvironment: async (target, options) => {
+    const request: EnsureSshEnvironmentRequest = { target };
+
+    if (options !== undefined) request.options = options;
+
+    return unwrapEnsureSshEnvironmentResult(
+      await ipcRenderer.invoke(IpcChannels.ENSURE_SSH_ENVIRONMENT_CHANNEL, request),
+    );
+  },
   disconnectSshEnvironment: (target) =>
     ipcRenderer.invoke(IpcChannels.DISCONNECT_SSH_ENVIRONMENT_CHANNEL, target),
   fetchSshEnvironmentDescriptor: (httpBaseUrl) =>
@@ -210,10 +251,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   onSshPasswordPrompt: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, request: unknown) => {
       if (typeof request !== "object" || request === null) return;
+      // SAFETY: the main process only sends this listener's event shape on this channel.
       listener(request as Parameters<typeof listener>[0]);
     };
 
     ipcRenderer.on(IpcChannels.SSH_PASSWORD_PROMPT_CHANNEL, wrappedListener);
+
     return () => {
       ipcRenderer.removeListener(IpcChannels.SSH_PASSWORD_PROMPT_CHANNEL, wrappedListener);
     };
@@ -225,6 +268,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
 
     ipcRenderer.on(IpcChannels.SSH_PASSWORD_PROMPT_SETTLED_CHANNEL, wrappedListener);
+
     return () => {
       ipcRenderer.removeListener(IpcChannels.SSH_PASSWORD_PROMPT_SETTLED_CHANNEL, wrappedListener);
     };
@@ -249,12 +293,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.PICK_PROJECT_FAVICON_CHANNEL, initialPath),
   pickThemeFiles: () => ipcRenderer.invoke(IpcChannels.PICK_THEME_FILES_CHANNEL, undefined),
   setTheme: (theme) => ipcRenderer.invoke(IpcChannels.SET_THEME_CHANNEL, theme),
-  showContextMenu: (items, position, source) =>
-    ipcRenderer.invoke(IpcChannels.CONTEXT_MENU_CHANNEL, {
-      items,
-      ...(position === undefined ? {} : { position }),
-      ...(source === undefined ? {} : { source }),
-    }),
+  showContextMenu: (items, position, source) => {
+    const request: ContextMenuRequest = { items };
+
+    if (position !== undefined) request.position = position;
+
+    if (source !== undefined) request.source = source;
+
+    return ipcRenderer.invoke(IpcChannels.CONTEXT_MENU_CHANNEL, request);
+  },
   receiveProviderAuthCallback: (url: string) =>
     ipcRenderer.invoke(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL, url),
   cancelProviderAuthCallback: (url: string) =>
@@ -283,6 +330,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
 
     ipcRenderer.on(IpcChannels.MENU_ACTION_CHANNEL, wrappedListener);
+
     return () => {
       ipcRenderer.removeListener(IpcChannels.MENU_ACTION_CHANNEL, wrappedListener);
     };
@@ -294,6 +342,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
 
     ipcRenderer.on(IpcChannels.SNAP_SHOT_EVENT_CHANNEL, wrappedListener);
+
     return () => {
       ipcRenderer.removeListener(IpcChannels.SNAP_SHOT_EVENT_CHANNEL, wrappedListener);
     };
@@ -301,10 +350,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   onQuitShortcut: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, hint: unknown) => {
       if (typeof hint !== "object" || hint === null || !("state" in hint)) return;
+
       if (hint.state === "up") {
         listener({ state: "up" });
+
         return;
       }
+
       if (
         hint.state === "down" &&
         "mode" in hint &&
@@ -315,6 +367,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
 
     ipcRenderer.on(IpcChannels.QUIT_SHORTCUT_CHANNEL, wrappedListener);
+
     return () => {
       ipcRenderer.removeListener(IpcChannels.QUIT_SHORTCUT_CHANNEL, wrappedListener);
     };
@@ -329,6 +382,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
 
     ipcRenderer.on(IpcChannels.WINDOW_FULLSCREEN_STATE_CHANNEL, wrappedListener);
+
     return () => {
       ipcRenderer.removeListener(IpcChannels.WINDOW_FULLSCREEN_STATE_CHANNEL, wrappedListener);
     };
@@ -349,10 +403,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   onUpdateState: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, state: unknown) => {
       if (typeof state !== "object" || state === null) return;
+      // SAFETY: the main process only sends this listener's event shape on this channel.
       listener(state as Parameters<typeof listener>[0]);
     };
 
     ipcRenderer.on(IpcChannels.UPDATE_STATE_CHANNEL, wrappedListener);
+
     return () => {
       ipcRenderer.removeListener(IpcChannels.UPDATE_STATE_CHANNEL, wrappedListener);
     };
@@ -363,7 +419,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       const wrappedListener = (_event: Electron.IpcRendererEvent, url: unknown) => {
         if (typeof url === "string") listener(url);
       };
+
       ipcRenderer.on(IpcChannels.WEB_LINK_OPEN_CHANNEL, wrappedListener);
+
       return () => {
         ipcRenderer.removeListener(IpcChannels.WEB_LINK_OPEN_CHANNEL, wrappedListener);
       };
@@ -377,9 +435,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     onRequest: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, request: unknown) => {
         if (typeof request !== "object" || request === null) return;
+        // SAFETY: the main process only sends this listener's event shape on this channel.
         listener(request as Parameters<typeof listener>[0]);
       };
+
       ipcRenderer.on(IpcChannels.DESKTOP_APP_ACTIVATION_REQUEST_CHANNEL, wrappedListener);
+
       return () => {
         ipcRenderer.removeListener(
           IpcChannels.DESKTOP_APP_ACTIVATION_REQUEST_CHANNEL,
@@ -448,9 +509,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     onTunnelAccessRequest: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, request: unknown) => {
         if (typeof request !== "object" || request === null) return;
+        // SAFETY: the main process only sends this listener's event shape on this channel.
         listener(request as Parameters<typeof listener>[0]);
       };
+
       ipcRenderer.on(IpcChannels.PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL, wrappedListener);
+
       return () =>
         ipcRenderer.removeListener(
           IpcChannels.PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL,
@@ -471,7 +535,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         if (!Array.isArray(forwards)) return;
         listener(forwards);
       };
+
       ipcRenderer.on(IpcChannels.PORT_FORWARD_CHANGE_CHANNEL, wrappedListener);
+
       return () =>
         ipcRenderer.removeListener(IpcChannels.PORT_FORWARD_CHANGE_CHANNEL, wrappedListener);
     },
@@ -486,9 +552,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       onEvent: (listener) => {
         const onEvent = (_event: Electron.IpcRendererEvent, tabId: string, value: unknown) => {
           if (typeof tabId !== "string" || typeof value !== "object" || value === null) return;
+          // SAFETY: the main process only sends this listener's event shape on this channel.
           listener(tabId, value as DesktopPreviewAnnotationVoiceEvent);
         };
+
         ipcRenderer.on(IpcChannels.PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL, onEvent);
+
         return () => ipcRenderer.off(IpcChannels.PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL, onEvent);
       },
       update: (state) =>
@@ -514,9 +583,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       onInput: (listener) => {
         const wrappedListener = (_event: Electron.IpcRendererEvent, event: unknown) => {
           if (typeof event !== "object" || event === null) return;
+          // SAFETY: the main process only sends this listener's event shape on this channel.
           listener(event as DesktopPreviewRecordingInputEvent);
         };
+
         ipcRenderer.on(IpcChannels.PREVIEW_RECORDING_INPUT_CHANNEL, wrappedListener);
+
         return () =>
           ipcRenderer.removeListener(IpcChannels.PREVIEW_RECORDING_INPUT_CHANNEL, wrappedListener);
       },
@@ -538,36 +610,48 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         state: unknown,
       ) => {
         if (typeof tabId !== "string" || typeof state !== "object" || state === null) return;
+        // SAFETY: the main process only sends this listener's event shape on this channel.
         listener(tabId, state as DesktopPreviewTabState);
       };
+
       ipcRenderer.on(IpcChannels.PREVIEW_STATE_CHANGE_CHANNEL, wrappedListener);
+
       return () =>
         ipcRenderer.removeListener(IpcChannels.PREVIEW_STATE_CHANGE_CHANNEL, wrappedListener);
     },
     onPointerEvent: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, pointerEvent: unknown) => {
         if (typeof pointerEvent !== "object" || pointerEvent === null) return;
+        // SAFETY: the main process only sends this listener's event shape on this channel.
         listener(pointerEvent as DesktopPreviewPointerEvent);
       };
+
       ipcRenderer.on(IpcChannels.PREVIEW_POINTER_EVENT_CHANNEL, wrappedListener);
+
       return () =>
         ipcRenderer.removeListener(IpcChannels.PREVIEW_POINTER_EVENT_CHANNEL, wrappedListener);
     },
     onOpenLink: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, linkEvent: unknown) => {
         if (typeof linkEvent !== "object" || linkEvent === null) return;
+        // SAFETY: the main process only sends this listener's event shape on this channel.
         listener(linkEvent as DesktopPreviewOpenLinkEvent);
       };
+
       ipcRenderer.on(IpcChannels.PREVIEW_OPEN_LINK_CHANNEL, wrappedListener);
+
       return () =>
         ipcRenderer.removeListener(IpcChannels.PREVIEW_OPEN_LINK_CHANNEL, wrappedListener);
     },
     onFindResult: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, findEvent: unknown) => {
         if (typeof findEvent !== "object" || findEvent === null) return;
+        // SAFETY: the main process only sends this listener's event shape on this channel.
         listener(findEvent as DesktopPreviewFindResultEvent);
       };
+
       ipcRenderer.on(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
+
       return () =>
         ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
     },

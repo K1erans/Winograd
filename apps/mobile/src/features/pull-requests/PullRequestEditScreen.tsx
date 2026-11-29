@@ -19,6 +19,7 @@ import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
 import { m } from "../../i18n/messages";
+import { Match } from "effect";
 
 export type PullRequestEditParams = PullRequestParams &
   (
@@ -41,18 +42,22 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
   const permissions = usePullRequestPermissions(params, pr);
   const gt = useGT();
   const update = useAtomCommand(composerPullRequests.update, { reportFailure: false });
+
   const updateComment = useAtomCommand(composerPullRequests.updateComment, {
     reportFailure: false,
   });
+
   const term = changeRequestTermKind(sourceControlClients.get(pr?.provider).changeRequest);
-  const original =
-    params.field === "comment"
-      ? params.comment.body
-      : params.field === "title"
-        ? (pr?.title ?? null)
-        : (pr?.body ?? null);
+
+  const original = Match.value(params).pipe(
+    Match.when({ field: "comment" }, ({ comment }) => comment.body),
+    Match.when({ field: "title" }, () => pr?.title ?? null),
+    Match.orElse(() => pr?.body ?? null),
+  );
+
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? original ?? "";
+
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
     projectId: params.projectId,
@@ -60,19 +65,23 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
     onChangeValue: setDraft,
     support: params.field === "title" ? null : (pr?.capabilities ?? null),
   });
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+
   const allowed =
     params.field === "comment"
       ? permissions.canEditComment(params.comment)
       : permissions.canEditChangeRequest;
+
   const canWrite = useAtomValue(
     (params.field === "comment"
       ? composerPullRequests.updateComment
       : composerPullRequests.update
     ).permissionAtom(target.environmentId),
   );
+
   // Name the first thing in the way, so the notice says what would actually fix it.
   const readOnlyReason =
     !pr || allowed
@@ -87,13 +96,16 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
                 "You can't edit this {term, select, mr {merge request} cr {change request} other {pull request}}.",
                 { term },
               );
+
   const unchanged = draft === null || draft === original;
   const invalid = params.field === "title" && value.trim().length === 0;
+
   const save = async () => {
     if (!allowed || unchanged || invalid || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
+
     const result =
       params.field === "comment"
         ? await updateComment({
@@ -112,8 +124,10 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
               ...(params.field === "title" ? { title: value.trim() } : { body: value }),
             },
           });
+
     inFlight.current = false;
     setBusy(false);
+
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       setError(
@@ -121,18 +135,21 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
           ? (errorDisplayMessage(cause, m) ?? cause.message)
           : gt("The provider refused the change."),
       );
+
       return;
     }
+
     // updateComment refreshes the activity on its own; a title or body lives on the detail.
     if (params.field !== "comment") detail.refresh();
     navigation.goBack();
   };
-  const title =
-    params.field === "title"
-      ? gt("Edit title")
-      : params.field === "body"
-        ? gt("Edit description")
-        : gt("Edit comment");
+
+  const title = Match.value(params.field).pipe(
+    Match.when("title", () => gt("Edit title")),
+    Match.when("body", () => gt("Edit description")),
+    Match.orElse(() => gt("Edit comment")),
+  );
+
   return (
     <PullRequestSheetContent
       busy={busy}
@@ -157,19 +174,21 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
         onBlur={completions.onBlur}
         editable={!busy && original !== null}
         autoFocus
-        accessibilityLabel={
-          params.field === "title"
-            ? gt(
-                "{term, select, mr {Merge request} cr {Change request} other {Pull request}} title",
-                { term },
-              )
-            : params.field === "body"
-              ? gt(
-                  "{term, select, mr {Merge request} cr {Change request} other {Pull request}} description",
-                  { term },
-                )
-              : gt("Comment", { $context: "noun, field label" })
-        }
+        accessibilityLabel={Match.value(params.field).pipe(
+          Match.when("title", () =>
+            gt(
+              "{term, select, mr {Merge request} cr {Change request} other {Pull request}} title",
+              { term },
+            ),
+          ),
+          Match.when("body", () =>
+            gt(
+              "{term, select, mr {Merge request} cr {Change request} other {Pull request}} description",
+              { term },
+            ),
+          ),
+          Match.orElse(() => gt("Comment", { $context: "noun, field label" })),
+        )}
         placeholder={
           params.field === "title"
             ? gt("Title", { $context: "field placeholder" })

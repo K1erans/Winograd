@@ -76,12 +76,15 @@ const commandTool = {
     SecureRandom.SecureRandom,
   ],
 };
+
 const queueEntry = Schema.Struct({
   queuedRunId: RunId,
   text: Schema.String,
   truncated: Schema.Boolean,
 });
+
 const QUEUE_READ_ACTIONS = ["list", "read"] as const;
+
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
@@ -127,6 +130,7 @@ const question = Schema.Struct({
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
 });
+
 const PendingRequestTool = Tool.make("t3_pending_request", {
   ...commandTool,
   description:
@@ -153,6 +157,7 @@ const threadConfiguration = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
 });
+
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:

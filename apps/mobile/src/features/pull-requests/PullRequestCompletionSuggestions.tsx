@@ -30,8 +30,10 @@ const STATE_LABEL = {
 
 function CompletionRow({ completion }: { readonly completion: PullRequestCompletion }) {
   const m = useMessages();
+
   if (completion.kind === "mention") {
     const { actor } = completion;
+
     return (
       <>
         <PullRequestAvatar actor={actor} size={20} />
@@ -46,7 +48,9 @@ function CompletionRow({ completion }: { readonly completion: PullRequestComplet
       </>
     );
   }
+
   const { candidate } = completion;
+
   return (
     <>
       <Text className="shrink-0 text-base font-t3-medium text-foreground" numberOfLines={1}>
@@ -70,8 +74,10 @@ export function PullRequestCompletionSuggestions({
 }) {
   const gt = useGT();
   const m = useMessages();
+
   if (completions.kind === null) return null;
   const copy = COPY[completions.kind];
+
   return (
     <GlassSurface
       glassEffectStyle="clear"

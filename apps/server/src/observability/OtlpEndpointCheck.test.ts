@@ -1,6 +1,7 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { OtlpEndpointCheckResult } from "@t3tools/contracts";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import * as Effect from "effect/Effect";
@@ -20,6 +21,7 @@ import { describe } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as OtlpEndpointCheck from "./OtlpEndpointCheck.ts";
+import { Predicate } from "effect";
 
 interface PostedRequest {
   readonly url: string;
@@ -34,13 +36,17 @@ const checkWith = (
   httpClientLayer?: Layer.Layer<HttpClient.HttpClient>,
 ) => {
   const requests: Array<PostedRequest> = [];
+
   const httpClient = HttpClient.make((request, _url, signal) => {
     requests.push({
       url: request.url,
       headers: request.headers,
-      body: request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "",
+      body: Predicate.isTagged(request.body, "Uint8Array")
+        ? new TextDecoder().decode(request.body.body)
+        : "",
       signal,
     });
+
     return status === null
       ? Effect.fail(
           new HttpClientError.HttpClientError({
@@ -49,30 +55,36 @@ const checkWith = (
         )
       : Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status })));
   });
+
   const configLayer = Layer.effect(
     ServerConfig.ServerConfig,
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
+
       return ServerConfig.make({ ...config, ...overrides });
     }),
   ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-otlp-check-" })));
+
   const layer = OtlpEndpointCheck.layer.pipe(
     Layer.provide(httpClientLayer ?? Layer.succeed(HttpClient.HttpClient, httpClient)),
     Layer.provide(configLayer),
     Layer.provide(NodeServices.layer),
   );
+
   return { requests, layer };
 };
 
 const check = (input: Parameters<OtlpEndpointCheck.OtlpEndpointCheck["Service"]["check"]>[0]) =>
   Effect.gen(function* () {
     const service = yield* OtlpEndpointCheck.OtlpEndpointCheck;
+
     return yield* service.check(input);
   });
 
 describe("OtlpEndpointCheck", () => {
   it.effect("keeps T3 credentials paired with each running signal endpoint", () => {
     const signalExport = { ...DEFAULT_SIGNAL_EXPORT, headers: { "x-api-key": "secret" } };
+
     const { requests, layer } = checkWith(200, {
       otlpTracesUrl: "https://collector.example.com/v1/traces",
       otlpMetricsUrl: "https://collector.example.com/v1/metrics",
@@ -82,6 +94,7 @@ describe("OtlpEndpointCheck", () => {
       otlpLogsExport: signalExport,
       otelEnvironment: OtelEnvironment.none,
     });
+
     return Effect.gen(function* () {
       for (const signal of ["traces", "metrics", "logs"] as const) {
         const runningUrl = `https://collector.example.com/v1/${signal}`;
@@ -105,6 +118,7 @@ describe("OtlpEndpointCheck", () => {
       otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer t3" } },
       otelEnvironment: OtelEnvironment.none,
     });
+
     return Effect.gen(function* () {
       const result = yield* check({ signal: "logs", url: "https://new.example.com/v1/logs" });
 
@@ -116,6 +130,7 @@ describe("OtlpEndpointCheck", () => {
 
   it.effect("keeps endpoint URLs and credentials out of traces", () => {
     const url = "https://collector.example.com/v1/logs?api_key=query-secret";
+
     const { requests, layer } = checkWith(200, {
       otlpLogsUrl: url,
       otlpLogsExport: {
@@ -124,7 +139,9 @@ describe("OtlpEndpointCheck", () => {
       },
       otelEnvironment: OtelEnvironment.none,
     });
+
     const recorded: Array<unknown> = [];
+
     const tracer = Tracer.make({
       span: (options) => {
         const span = new Tracer.NativeSpan(options);
@@ -133,9 +150,11 @@ describe("OtlpEndpointCheck", () => {
           end(endTime, exit);
           recorded.push({ name: span.name, attributes: Object.fromEntries(span.attributes) });
         };
+
         return span;
       },
     });
+
     return Effect.gen(function* () {
       yield* check({ signal: "logs", url }).pipe(Effect.withTracer(tracer));
 
@@ -154,15 +173,19 @@ describe("OtlpEndpointCheck", () => {
             const request = yield* HttpServerRequest.HttpServerRequest;
             yield* request.text;
             requests.push({ url: request.url, apiKey: request.headers["x-api-key"] });
+
             return request.url === "/v1/traces"
               ? HttpServerResponse.redirect("/other", { status: 307 })
               : HttpServerResponse.empty({ status: 200 });
           }),
         );
+
         if (!NetAddress.isInetAddress(server.address)) {
           return yield* Effect.die(new Error("Expected a TCP address"));
         }
+
         const url = `http://127.0.0.1:${server.address.port}/v1/traces`;
+
         const { layer } = checkWith(
           200,
           {
@@ -171,9 +194,10 @@ describe("OtlpEndpointCheck", () => {
           },
           FetchHttpClient.layer,
         );
+
         const result = yield* check({ signal: "traces", url }).pipe(Effect.provide(layer));
 
-        assert.deepStrictEqual(result, { _tag: "Rejected", status: 307 });
+        assert.deepStrictEqual(result, OtlpEndpointCheckResult.members[1].make({ status: 307 }));
         assert.deepStrictEqual(requests, [{ url: "/v1/traces", apiKey: "secret" }]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -182,6 +206,7 @@ describe("OtlpEndpointCheck", () => {
   it.effect("keeps OTEL endpoint credentials off other endpoints", () => {
     const otelUrl = "https://otel.example.com/v1/traces";
     const otelExport = { ...DEFAULT_SIGNAL_EXPORT, headers: { "x-api-key": "secret" } };
+
     const { requests, layer } = checkWith(200, {
       otlpTracesUrl: otelUrl,
       otlpTracesExport: otelExport,
@@ -195,6 +220,7 @@ describe("OtlpEndpointCheck", () => {
         }),
       },
     });
+
     return Effect.gen(function* () {
       yield* check({ signal: "traces", url: otelUrl });
       yield* check({ signal: "traces", url: "https://elsewhere.example.com/v1/traces" });

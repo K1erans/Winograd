@@ -41,6 +41,7 @@ import {
   type ComposerNativeEventSnapshot,
 } from "./composerEditorRevision";
 import type { ComposerEditorProps, ComposerEditorSelection } from "./T3ComposerEditor.types";
+import { Match, Predicate } from "effect";
 
 const NATIVE_MODULE_NAME = "T3ComposerEditor";
 const EMPTY_SKILLS: NonNullable<ComposerEditorProps["skills"]> = [];
@@ -125,6 +126,7 @@ function settleViewCommand(command: Promise<void> | undefined): void {
 
 function basename(path: string): string {
   const separator = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+
   return separator >= 0 ? path.slice(separator + 1) : path;
 }
 
@@ -152,13 +154,16 @@ export function ComposerEditor({
   const [, forceNativeEventRender] = useState(0);
   // Start history empty so restored drafts or recycled views receive a non-echo controlled payload.
   const nativeEventSnapshotsRef = useRef<ComposerNativeEventSnapshot[]>([]);
+
   // Tokens advance from the previous committed value; render-phase state keeps
   // an abandoned render from leaking a trailing token into the next one.
   const [confirmedTokens, setConfirmedTokens] = useState(() => ({
     value: props.value,
     tokens: collectComposerInlineTokens(props.value, { findMath: markdownMathRanges }),
   }));
+
   let tokens = confirmedTokens.tokens;
+
   if (confirmedTokens.value !== props.value) {
     tokens = collectComposerInlineTokens(props.value, {
       findMath: markdownMathRanges,
@@ -166,6 +171,7 @@ export function ComposerEditor({
     });
     setConfirmedTokens({ value: props.value, tokens });
   }
+
   const theme = useUniwindTheme();
   const handlePaste = useNativePaste((uris) => onPasteImages?.(uris));
 
@@ -184,26 +190,34 @@ export function ComposerEditor({
   const skillLabels = useMemo(() => composerSkillLabels(skills), [skills]);
   const { modelsBySource, modelTokens } = useComposerModelTokens(props.value, models);
   const chipTextColor = createNativeComposerTheme(theme).text;
+
   const tokensJson = useMemo(() => {
     return JSON.stringify(
       composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens).map((token) => {
         const model = token.type === "model" ? modelsBySource.get(token.source) : undefined;
+
         const record =
           token.type === "context"
             ? props.context?.records.find((record) => record.contextId === token.contextId)
             : undefined;
+
         const presentation = contextChipPresentation(
           token.type === "context" ? token.kind : token.type,
           record,
         );
+
         const icon = contextChipIcon(
           presentation,
           token.type === "mention" ? token.value : contextRecordFileName(record),
         );
+
         return {
           // Android taps only known token types; a model chip opens like a skill chip.
-          type:
-            token.type === "model" ? "skill" : token.type === "citation" ? "context" : token.type,
+          type: Match.value(token.type).pipe(
+            Match.when("model", () => "skill" as const),
+            Match.when("citation", () => "context" as const),
+            Match.orElse((type) => type),
+          ),
           source: token.source,
           start: token.start,
           end: token.end,
@@ -238,6 +252,7 @@ export function ComposerEditor({
     theme,
     chipTextColor,
   ]);
+
   // Every render resolves against the snapshot history, so a render whose
   // (value, selection) lags the acknowledged native state is stamped behind
   // the native revision and rejected by the editor instead of re-applying a
@@ -249,15 +264,18 @@ export function ComposerEditor({
     mostRecentEventCount,
     nativeEventSnapshotsRef.current,
   );
+
   const acknowledgesLatestNativeEvent = isComposerNativeEcho(
     props.value,
     selection ?? null,
     mostRecentEventCount,
     nativeEventSnapshotsRef.current,
   );
+
   /* oxlint-enable react/refs */
   const isNativeEcho =
     controlledEventCount === mostRecentEventCount && acknowledgesLatestNativeEvent;
+
   const controlledDocumentJson = JSON.stringify({
     value: props.value,
     selection: isNativeEcho ? null : (selection ?? null),
@@ -265,6 +283,7 @@ export function ComposerEditor({
     mostRecentEventCount: controlledEventCount,
     isNativeEcho,
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes native editor event snapshots once a committed payload acknowledges them
   useEffect(() => {
     if (!acknowledgesLatestNativeEvent) return;
@@ -291,32 +310,40 @@ export function ComposerEditor({
     controlledDocumentJson,
     nativeEventSnapshotsRef,
   ]);
+
   const acceptNativeEvent = useCallback(
     (eventCount: number, value: string, nextSelection: ComposerEditorSelection) => {
       const acknowledgedEventCount = acknowledgeComposerNativeEvent(
         mostRecentEventCountRef.current,
         eventCount,
       );
+
       if (acknowledgedEventCount === null) {
         return false;
       }
+
       mostRecentEventCountRef.current = acknowledgedEventCount;
       nativeEventSnapshotsRef.current.push({
         eventCount: acknowledgedEventCount,
         value,
         selection: nextSelection,
       });
+
       return acknowledgedEventCount;
     },
     [nativeEventSnapshotsRef],
   );
+
   const { systemColorsActive, fontFamilies } = useAppearancePreferences();
+
   const themeJson = JSON.stringify({
     ...createNativeComposerTheme(theme),
     selection: Platform.OS === "android" || systemColorsActive ? theme["--color-focus"] : null,
   });
+
   const resolvedTextStyle = StyleSheet.flatten(textStyle) ?? {};
   const regularFontFamily = fontFamilies.regular;
+
   return (
     <TextInputWrapper onPaste={handlePaste} style={[{ minHeight: 0 }, style]}>
       <NativeView
@@ -326,17 +353,17 @@ export function ComposerEditor({
         themeJson={themeJson}
         placeholder={props.placeholder ?? ""}
         fontFamily={
-          typeof resolvedTextStyle.fontFamily === "string"
+          Predicate.isString(resolvedTextStyle.fontFamily)
             ? resolvedTextStyle.fontFamily
             : regularFontFamily
         }
         fontSize={
-          typeof resolvedTextStyle.fontSize === "number"
+          Predicate.isNumber(resolvedTextStyle.fontSize)
             ? resolvedTextStyle.fontSize
             : MOBILE_TYPOGRAPHY.body.fontSize
         }
         lineHeight={
-          typeof resolvedTextStyle.lineHeight === "number"
+          Predicate.isNumber(resolvedTextStyle.lineHeight)
             ? resolvedTextStyle.lineHeight
             : MOBILE_TYPOGRAPHY.body.lineHeight
         }
@@ -359,6 +386,7 @@ export function ComposerEditor({
             event.nativeEvent.value,
             event.nativeEvent.selection,
           );
+
           if (acknowledgedEventCount === false) return;
           onChangeText(event.nativeEvent.value);
           onSelectionChange?.(event.nativeEvent.selection);
@@ -371,11 +399,14 @@ export function ComposerEditor({
             event.nativeEvent.value,
             event.nativeEvent.selection,
           );
+
           if (acknowledgedEventCount === false) return;
+
           // Android selection events may precede text changes; publish text and revision together to reject stale drafts.
           if (event.nativeEvent.value !== props.value) {
             onChangeText(event.nativeEvent.value);
           }
+
           onSelectionChange?.(event.nativeEvent.selection);
           setMostRecentEventCount(acknowledgedEventCount);
           forceNativeEventRender((sequence) => sequence + 1);
@@ -384,11 +415,13 @@ export function ComposerEditor({
         onComposerContextPress={(event) => props.onContextPress?.(event.nativeEvent)}
         onComposerPasteContext={(event) => {
           const paste = event.nativeEvent;
+
           const acknowledgedEventCount = acceptNativeEvent(
             paste.eventCount,
             paste.value,
             paste.selection,
           );
+
           if (acknowledgedEventCount === false) return;
           onChangeText(paste.value);
           onSelectionChange?.(paste.selection);
@@ -398,11 +431,13 @@ export function ComposerEditor({
         }}
         onComposerPasteText={(event) => {
           const paste = event.nativeEvent;
+
           const acknowledgedEventCount = acceptNativeEvent(
             paste.eventCount,
             paste.value,
             paste.selection,
           );
+
           if (acknowledgedEventCount === false) return;
           // Sync before capturing async paste targets; props may lag the last native keystroke.
           onChangeText(paste.value);

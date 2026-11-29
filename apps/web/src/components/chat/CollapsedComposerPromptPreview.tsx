@@ -49,8 +49,11 @@ function resolvedContextRecord(
   contextId: string,
 ): ComposerDraftContextRecord | null {
   const entry = records.get(contextId);
+
   if (entry === undefined || entry.kind !== kind) return null;
+
   if (entry.kind === "file" && composerFileNeedsReattach(entry.record)) return null;
+
   return entry;
 }
 
@@ -65,9 +68,11 @@ export function CollapsedComposerPromptPreview(props: {
   theme: Theme;
 }) {
   let offset = 0;
+
   return splitPromptIntoComposerSegments(props.prompt).map((segment) => {
     const key = offset;
     offset += segment.type === "text" ? segment.text.length : segment.source.length;
+
     switch (segment.type) {
       case "text":
         return segment.text;
@@ -94,6 +99,7 @@ export function CollapsedComposerPromptPreview(props: {
         );
       case "context-reference": {
         const entry = resolvedContextRecord(props.contextRecords, segment.kind, segment.contextId);
+
         return entry ? (
           <ContextChipShell
             key={key}
@@ -110,10 +116,12 @@ export function CollapsedComposerPromptPreview(props: {
           />
         );
       }
+
       case "skill": {
         const skill = props.skills.find(
           (candidate) => candidate.name === segment.name && isProviderSkillUserInvocable(candidate),
         );
+
         return skill ? (
           <ContextChip key={key} kind="skill">
             <SkillChipIcon />

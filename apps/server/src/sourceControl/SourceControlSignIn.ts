@@ -37,6 +37,7 @@ const make = Effect.gen(function* () {
 
   const signInFor = (input: SourceControlSignInInput) => {
     const signIn = drivers.find(({ driver }) => driver.kind === input.provider)?.instance.signIn;
+
     return signIn === undefined
       ? Effect.fail(
           new SourceControlSignInError({
@@ -61,6 +62,7 @@ const make = Effect.gen(function* () {
     }),
     access: Effect.fn("SourceControlSignIn.access")(function* (input) {
       const signIn = drivers.find(({ driver }) => driver.kind === input.provider)?.instance.signIn;
+
       return {
         status:
           signIn === undefined ? "signed-out" : yield* signIn.access(input.host, input.repository),
@@ -69,11 +71,13 @@ const make = Effect.gen(function* () {
     starred: Effect.fn("SourceControlSignIn.starred")(function* (input) {
       const isStarred = drivers.find(({ driver }) => driver.kind === input.provider)?.instance
         .isRepositoryStarred;
+
       return isStarred === undefined ? false : yield* isStarred(input.host, input.repository);
     }),
     star: Effect.fn("SourceControlSignIn.star")(function* (input) {
       const star = drivers.find(({ driver }) => driver.kind === input.provider)?.instance
         .starRepository;
+
       return star === undefined ? false : yield* star(input.host, input.repository);
     }),
   });

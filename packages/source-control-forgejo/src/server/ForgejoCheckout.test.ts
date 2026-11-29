@@ -26,6 +26,7 @@ it.effect(
       const source = path.join(root, "source");
       const cwd = path.join(root, "checkout");
       yield* fs.makeDirectory(source);
+
       for (const args of [
         ["init", "-b", "main"],
         ["config", "user.name", "Test"],
@@ -33,17 +34,20 @@ it.effect(
       ])
         yield* git.run({ operation: "test.setup", command: "git", cwd: source, args });
       yield* fs.writeFileString(path.join(source, "base.txt"), "base\n");
+
       for (const args of [
         ["add", "base.txt"],
         ["commit", "-m", "base"],
       ])
         yield* git.run({ operation: "test.setup", command: "git", cwd: source, args });
+
       const base = (yield* git.run({
         operation: "test.setup",
         command: "git",
         cwd: source,
         args: ["rev-parse", "HEAD"],
       })).stdout.trim();
+
       yield* git.run({
         operation: "test.setup",
         command: "git",
@@ -51,19 +55,23 @@ it.effect(
         args: ["clone", source, cwd],
       });
       yield* fs.writeFileString(path.join(source, "feature.txt"), "pull request change\n");
+
       for (const args of [
         ["add", "feature.txt"],
         ["commit", "-m", "feature"],
         ["update-ref", "refs/pull/42/head", "HEAD"],
       ])
         yield* git.run({ operation: "test.setup", command: "git", cwd: source, args });
+
       const head = (yield* git.run({
         operation: "test.setup",
         command: "git",
         cwd: source,
         args: ["rev-parse", "HEAD"],
       })).stdout.trim();
+
       const fetched: string[] = [];
+
       const provider = yield* ForgejoSourceControlProvider.make.pipe(
         Effect.provide(
           Layer.merge(
@@ -74,6 +82,7 @@ it.effect(
                   const url = input.args[2];
                   assert.isDefined(url);
                   fetched.push(url!);
+
                   return git.run({
                     ...input,
                     args: input.args.map((arg) =>
@@ -96,6 +105,7 @@ it.effect(
                   ["repos/reviewer/project", "repos/reviewer/project/pulls/42"],
                   input.path,
                 );
+
                 return Effect.succeed(
                   processOutput(
                     encodeJson(
@@ -123,6 +133,7 @@ it.effect(
           ),
         ),
       );
+
       yield* provider.checkoutChangeRequest({
         cwd,
         reference: "https://forgejo.test/reviewer/project/pulls/42",
@@ -149,6 +160,7 @@ it.effect(
         yield* fs.readFileString(path.join(cwd, "feature.txt")),
         "pull request change\n",
       );
+
       for (const args of [
         ["checkout", "main"],
         ["branch", "-f", "pulls/42", "main"],

@@ -30,9 +30,11 @@ export const THREAD_DETAILS_ITEMS = [
 ] as const;
 
 export type ThreadDetailsItemId = (typeof THREAD_DETAILS_ITEMS)[number]["id"];
+
 export type ThreadDetailsVisibility = Readonly<Record<ThreadDetailsItemId, boolean>>;
 
 type ThreadDetailsItem = (typeof THREAD_DETAILS_ITEMS)[number];
+
 type ThreadDetailsItemSettings = Pick<
   ClientSettings,
   "threadDetailsItems" | "threadDetailsUsageEnabled"
@@ -48,6 +50,7 @@ function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSett
 export function resolveThreadDetailsVisibility(
   settings: ThreadDetailsItemSettings,
 ): ThreadDetailsVisibility {
+  // SAFETY: the entries cover every thread details item id exactly once.
   return Object.fromEntries(
     THREAD_DETAILS_ITEMS.map((item) => [
       item.id,
@@ -63,6 +66,7 @@ export function setThreadDetailsItem(
   visible: boolean,
 ): ClientSettings["threadDetailsItems"] {
   const { [item.id]: _previous, ...rest } = settings.threadDetailsItems;
+
   return visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
 }
 

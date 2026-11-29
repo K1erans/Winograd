@@ -5,6 +5,7 @@ import { languageOfInfoString, withInfoStringLanguage } from "~/composer-code-la
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { MarkdownCodeBlockFrame } from "./MarkdownCodeBlock";
 import { ComposerCodeBlockLanguagePicker } from "./ComposerCodeBlockLanguagePicker";
+import { Predicate } from "effect";
 
 export function ComposerCodeBlockNodeView({
   node,
@@ -13,13 +14,14 @@ export function ComposerCodeBlockNodeView({
   updateAttributes,
 }: NodeViewProps) {
   const resolvedTheme = useRenderedAppearance();
-  const info = typeof node.attrs.language === "string" ? node.attrs.language : "";
+  const info = Predicate.isString(node.attrs.language) ? node.attrs.language : "";
   const language = languageOfInfoString(info);
 
   const changeLanguage = (next: string) => {
     updateAttributes({ language: withInfoStringLanguage(info, next) });
     const position = getPos();
-    if (typeof position === "number") {
+
+    if (Predicate.isNumber(position)) {
       editor
         .chain()
         .focus(position + 1 + node.content.size)

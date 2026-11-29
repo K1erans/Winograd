@@ -23,6 +23,7 @@ import {
   RemoteEnvironmentAuthTimeoutError,
   type RemoteEnvironmentRequestError,
 } from "../rpc/http.ts";
+import { Predicate } from "effect";
 
 export interface EnvironmentHttpAuthHeaders {
   readonly authorization?: string;
@@ -50,11 +51,14 @@ const withEnvironmentRequestInit = <A, E, R>(
   request: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> => {
   if (authorization !== null && requestInit === undefined) return request;
+
   return request.pipe(
-    Effect.provideService(FetchHttpClient.RequestInit, {
-      ...requestInit,
-      ...(authorization === null ? { credentials: "include" as const } : {}),
-    }),
+    Effect.provideService(
+      FetchHttpClient.RequestInit,
+      authorization === null
+        ? { ...requestInit, credentials: "include" as const }
+        : { ...requestInit },
+    ),
   );
 };
 
@@ -68,9 +72,11 @@ const buildEnvironmentAuthHeaders = Effect.fn("environmentHttpAuth.buildEnvironm
     if (authorization === null) {
       return {};
     }
-    if (authorization._tag === "Bearer") {
+
+    if (Predicate.isTagged(authorization, "Bearer")) {
       return { authorization: `Bearer ${authorization.token}` };
     }
+
     if (Option.isNone(signer)) {
       return yield* new RemoteEnvironmentAuthFetchError({
         ...translatableMessage(
@@ -79,6 +85,7 @@ const buildEnvironmentAuthHeaders = Effect.fn("environmentHttpAuth.buildEnvironm
         cause: authorization._tag,
       });
     }
+
     const proof = yield* signer.value
       .createProof({ method, url, accessToken: authorization.accessToken })
       .pipe(
@@ -92,6 +99,7 @@ const buildEnvironmentAuthHeaders = Effect.fn("environmentHttpAuth.buildEnvironm
             }),
         ),
       );
+
     return { authorization: `DPoP ${authorization.accessToken}`, dpop: proof };
   },
 );
@@ -127,12 +135,14 @@ export const executeConnectedEnvironmentHttpRequest = Effect.fn(
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+
   if (Option.isNone(prepared)) {
     return yield* new RemoteEnvironmentAuthFetchError({
       ...translatableMessage(msg("The environment is not connected.")),
       cause: supervisor.target._tag,
     });
   }
+
   return yield* executeAuthenticatedEnvironmentHttpRequest({
     ...input,
     prepared: prepared.value,
@@ -182,14 +192,19 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
   Effect.Services<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>> | R
 > {
   let httpBaseUrl = input.prepared.httpBaseUrl;
+
   const requestUrlFor = (baseUrl: string) =>
     input.url(makeEnvironmentHttpApiUrlBuilder(baseUrl)[input.group]);
+
   return yield* Effect.gen(function* () {
     let rejectedAccessToken: string | undefined;
+
     for (;;) {
       let authorization = input.prepared.httpAuthorization;
+
       if (authorization?._tag === "Dpop") {
         const remote = input.remoteAuthorization;
+
         if (remote === undefined || Option.isNone(remote)) {
           return yield* new RemoteEnvironmentAuthFetchError({
             ...translatableMessage(
@@ -198,39 +213,47 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
             cause: input.prepared.target._tag,
           });
         }
+
         const authFetchError = (cause: unknown) =>
           new RemoteEnvironmentAuthFetchError({
             ...translatableMessage(msg("Could not authorize the environment request.")),
             cause,
           });
+
         const direct = authorization.directConnection;
+
         if (direct !== undefined) {
           authorization = yield* remote.value
             .authorizeDirectDpopHttp(direct, rejectedAccessToken)
             .pipe(Effect.mapError(authFetchError));
         } else {
           const current = yield* remote.value
-            .authorizeDpopHttp({
-              expectedEnvironmentId: input.prepared.environmentId,
-              ...(rejectedAccessToken === undefined ? {} : { rejectedAccessToken }),
-            })
+            .authorizeDpopHttp(
+              rejectedAccessToken === undefined
+                ? { expectedEnvironmentId: input.prepared.environmentId }
+                : { expectedEnvironmentId: input.prepared.environmentId, rejectedAccessToken },
+            )
             .pipe(Effect.mapError(authFetchError));
+
           // A learned direct route keeps its own origin; only the token renews.
-          if (input.prepared.target._tag === "RelayConnectionTarget") {
+          if (Predicate.isTagged(input.prepared.target, "RelayConnectionTarget")) {
             httpBaseUrl = current.httpBaseUrl;
           }
+
           authorization = current.httpAuthorization;
         }
       }
 
       const requestUrl = requestUrlFor(httpBaseUrl);
       const client = yield* makeEnvironmentHttpApiGroupClient(httpBaseUrl, input.group);
+
       const headers = yield* buildEnvironmentAuthHeaders(
         authorization,
         input.method,
         requestUrl,
         input.signer,
       );
+
       const result = yield* executeEnvironmentHttpRequest(
         requestUrl,
         input.timeoutMs,
@@ -245,12 +268,13 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
         if (
           authorization?._tag === "Dpop" &&
           rejectedAccessToken === undefined &&
-          result.failure._tag === "EnvironmentAuthInvalidError" &&
+          Predicate.isTagged(result.failure, "EnvironmentAuthInvalidError") &&
           result.failure.reason === "invalid_credential"
         ) {
           rejectedAccessToken = authorization.accessToken;
           continue;
         }
+
         return yield* result.failure;
       }
 
@@ -262,6 +286,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
           rejectedAccessToken = authorization.accessToken;
           continue;
         }
+
         return yield* new RemoteEnvironmentAuthFetchError({
           ...translatableMessage(
             msg("The environment rejected the renewed session authorization."),
@@ -269,6 +294,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
           cause: result.success,
         });
       }
+
       return result.success;
     }
   }).pipe(

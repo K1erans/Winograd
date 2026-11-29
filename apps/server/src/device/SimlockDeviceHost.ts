@@ -18,11 +18,15 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Match from "effect/Match";
+import * as Predicate from "effect/Predicate";
 import * as Random from "effect/Random";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -39,9 +43,11 @@ import * as DeviceHost from "./DeviceHost.ts";
 
 const CATALOG_TTL_MS = 60_000;
 const REQUEST_TIMEOUT = Duration.seconds(15);
+
 // The gateway queues a lease request for up to five minutes when every device is busy.
 const OPEN_TIMEOUT = Duration.minutes(7);
 const COMMAND_TIMEOUT = Duration.minutes(2);
+
 // Renewal keeps a watched but idle device. It sends no ttlMs: Simlock then keeps the lease's own
 // length, while one above the gateway's lease.maxTtlMs is refused rather than shortened.
 const RENEW_INTERVAL = Duration.minutes(2);
@@ -59,7 +65,9 @@ const Catalog = Schema.Struct({
     }),
   ),
 });
+
 const decodeCatalog = Schema.decodeUnknownEffect(Catalog);
+
 // `/v1/catalog` lists only models a worker can create; enrolled phones are in `/v1/status`.
 const Status = Schema.Struct({
   devices: Schema.optional(
@@ -83,12 +91,16 @@ const Status = Schema.Struct({
     ),
   ),
 });
+
 const decodeStatus = Schema.decodeUnknownEffect(Status);
+
 // A phone in any other state (absent, quarantined, deleted) cannot be leased right now.
 const LEASABLE_PHONE_STATES = new Set(["ready", "leased", "reclaiming"]);
+
 const decodeSessionRecord = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ leaseId: Schema.String })),
 );
+
 const CliFailure = Schema.Struct({
   error: Schema.Struct({
     message: Schema.String,
@@ -98,16 +110,14 @@ const CliFailure = Schema.Struct({
     details: Schema.optional(Schema.Unknown),
   }),
 });
-const responseLine = (details: unknown) =>
-  typeof details === "object" &&
-  details !== null &&
-  "line" in details &&
-  typeof details.line === "string"
-    ? details.line
-    : undefined;
+
+const decodeResponseLine = Schema.decodeUnknownOption(Schema.Struct({ line: Schema.String }));
+
 const decodeCliFailure = Schema.decodeUnknownOption(Schema.fromJsonString(CliFailure));
+
 const describeCliFailure = ({ error }: typeof CliFailure.Type) => {
-  const line = responseLine(error.details);
+  const line = Option.getOrUndefined(decodeResponseLine(error.details))?.line;
+
   return [
     error.message,
     error.hint,
@@ -135,8 +145,11 @@ interface Lease {
 // An enrolled phone's id carries its OS version: two phones of one model can run different ones.
 const catalogId = (platform: DevicePlatform, model: string, osVersion?: string) =>
   `simlock:${platform}${osVersion === undefined ? "" : `@${encodeURIComponent(osVersion)}`}:${model}`;
+
 const parseCatalogId = (id: string) => {
   const match = /^simlock:(ios|android)(?:@([^:]*))?:(.+)$/.exec(id);
+
+  // SAFETY: the pattern's first group matches only "ios" or "android".
   return match
     ? {
         platform: match[1] as DevicePlatform,
@@ -145,10 +158,12 @@ const parseCatalogId = (id: string) => {
       }
     : null;
 };
+
 const platformVersion = (platform: DevicePlatform, runtime: string | undefined) =>
   `${platform === "ios" ? "iOS" : "Android"}${runtime ? ` ${runtime}` : ""}`;
 
 const AGENT_DEVICE_PATH = "/v1/agent-device";
+
 const sameOrigin = (left: string, right: string) => {
   try {
     return new URL(left).origin === new URL(right).origin;
@@ -164,8 +179,10 @@ const sameOrigin = (left: string, right: string) => {
 export const machineSimlockToken = (environment: NodeJS.ProcessEnv) => {
   const base = environment.AGENT_DEVICE_DAEMON_BASE_URL?.trim().replace(/\/+$/, "");
   const agentToken = environment.AGENT_DEVICE_DAEMON_AUTH_TOKEN?.trim();
+
   if (!base?.endsWith(AGENT_DEVICE_PATH) || !agentToken) return null;
   const gatewayUrl = base.slice(0, -AGENT_DEVICE_PATH.length);
+
   return URL.canParse(gatewayUrl) ? { gatewayUrl, agentToken } : null;
 };
 
@@ -186,6 +203,7 @@ export const resolveSimlockToken = Effect.fn("SimlockDeviceHost.resolveToken")(f
       source: "settings" as const,
     };
   const machine = machineSimlockToken(environment);
+
   return machine && sameOrigin(machine.gatewayUrl, gatewayUrl)
     ? { agentToken: machine.agentToken, source: "env" as const }
     : null;
@@ -194,15 +212,19 @@ export const resolveSimlockToken = Effect.fn("SimlockDeviceHost.resolveToken")(f
 /** What went wrong talking to a gateway, without the gateway's own text. */
 export const describeGatewayFailure = (cause: unknown, gatewayUrl: string, tokenOwner: string) => {
   if (Cause.isTimeoutError(cause)) return `Could not reach the Simlock gateway at ${gatewayUrl}.`;
+
   if (!HttpClientError.isHttpClientError(cause))
     return `The Simlock gateway at ${gatewayUrl} sent an answer T3 could not read.`;
-  if (cause.reason._tag === "StatusCodeError") {
+
+  if (Predicate.isTagged(cause.reason, "StatusCodeError")) {
     const status = cause.reason.response.status;
+
     return status === 401 || status === 403
       ? `The Simlock gateway refused the agent token for ${tokenOwner}.`
       : `The Simlock gateway at ${gatewayUrl} answered HTTP ${status}.`;
   }
-  return cause.reason._tag === "TransportError"
+
+  return Predicate.isTagged(cause.reason, "TransportError")
     ? `Could not reach the Simlock gateway at ${gatewayUrl}.`
     : `The Simlock gateway at ${gatewayUrl} sent an answer T3 could not read.`;
 };
@@ -217,6 +239,7 @@ export const simlockIdentity = Effect.fn("SimlockDeviceHost.identity")(function*
   agentToken: string,
 ) {
   const http = yield* HttpClient.HttpClient;
+
   return yield* http
     .execute(
       HttpClientRequest.get(`${gatewayUrl.replace(/\/$/, "")}/v1/identity`).pipe(
@@ -260,22 +283,21 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   let stops = 0;
   const slotLock = yield* Semaphore.make(1);
   const keepAlive = yield* FiberMap.make<string>();
+
   let catalog: {
     readonly at: number;
     readonly devices: ReadonlyArray<DeviceHost.HostDevice>;
   } | null = null;
+
   // The last answer from the gateway; empty until it gives one.
   let platforms: ReadonlyArray<DevicePlatformAvailability> = [];
   let ready: DeviceHost.DeviceHostReady | null = null;
   let cli: { readonly nodePath: string; readonly entryPath: string } | null = null;
 
   const unavailable = (reason: string, cause?: unknown) =>
-    new DeviceHostUnavailableError({
-      hostId,
-      hostLabel: config.label,
-      reason,
-      ...(cause === undefined ? {} : { cause }),
-    });
+    cause === undefined
+      ? new DeviceHostUnavailableError({ hostId, hostLabel: config.label, reason })
+      : new DeviceHostUnavailableError({ hostId, hostLabel: config.label, reason, cause });
 
   // Read on each use, so a rotated or unlocked secret applies without rebuilding the host.
   const currentToken = resolveSimlockToken(secrets, config.gatewayUrl, config, environment).pipe(
@@ -291,18 +313,20 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     agentToken: string,
     method: "GET" | "POST" | "DELETE",
     route: string,
-    body?: Readonly<Record<string, unknown>>,
+    body?: Schema.Json,
   ) =>
     http
       .execute(
-        (method === "GET"
-          ? HttpClientRequest.get(`${gateway}${route}`)
-          : method === "POST"
-            ? HttpClientRequest.post(`${gateway}${route}`).pipe(
-                HttpClientRequest.bodyJsonUnsafe(body ?? {}),
-              )
-            : HttpClientRequest.delete(`${gateway}${route}`)
-        ).pipe(HttpClientRequest.bearerToken(agentToken)),
+        Match.value(method).pipe(
+          Match.when("GET", () => HttpClientRequest.get(`${gateway}${route}`)),
+          Match.when("POST", () =>
+            HttpClientRequest.post(`${gateway}${route}`).pipe(
+              HttpClientRequest.bodyJsonUnsafe(body ?? {}),
+            ),
+          ),
+          Match.orElse(() => HttpClientRequest.delete(`${gateway}${route}`)),
+          HttpClientRequest.bearerToken(agentToken),
+        ),
       )
       .pipe(
         Effect.flatMap(HttpClientResponse.filterStatusOk),
@@ -331,6 +355,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     options: { readonly cwd?: string; readonly timeout?: Duration.Input } = {},
   ) {
     if (!cli) return yield* unavailable(`${config.label} is not ready.`);
+
     const result = yield* runner
       .run({
         command: cli.nodePath,
@@ -344,12 +369,14 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
           "--json",
         ],
         env: agentEnvironment,
-        ...(options.cwd ? { cwd: options.cwd } : {}),
+        cwd: options.cwd ? options.cwd : undefined,
         timeout: options.timeout ?? COMMAND_TIMEOUT,
       })
       .pipe(Effect.mapError((cause) => unavailable("agent-device could not run.", cause)));
+
     if (result.code !== 0) {
       const failure = decodeCliFailure(result.stdout);
+
       return yield* unavailable(
         Option.match(failure, {
           onNone: () => `agent-device ${args[0]} failed (exit code ${result.code ?? "none"}).`,
@@ -357,6 +384,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         }),
       );
     }
+
     return result.stdout;
   });
 
@@ -365,18 +393,25 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     const status = yield* request(agentToken, "GET", "/v1/status").pipe(
       Effect.flatMap(decodeStatus),
     );
+
     const usableWorkers = new Set(
       (status.workers ?? [])
         .filter((worker) => worker.connection === "connected" && !worker.drained)
         .map((worker) => worker.id),
     );
+
     const phones = new Map<string, DeviceHost.HostDevice>();
+
     for (const device of status.devices ?? []) {
       const { platform, model, osVersion } = device.spec;
+
       if (!device.physical || (platform !== "ios" && platform !== "android")) continue;
+
       if (device.class !== undefined && device.class !== "phone" && device.class !== "tablet")
         continue;
+
       if (!LEASABLE_PHONE_STATES.has(device.state)) continue;
+
       if (device.workerId !== undefined && !usableWorkers.has(device.workerId)) continue;
       const id = catalogId(platform, model, osVersion);
       phones.set(id, {
@@ -388,19 +423,23 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         physical: true,
       });
     }
+
     return [...phones.values()];
   });
 
   const fetchCatalog = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
+
     if (catalog && now - catalog.at < CATALOG_TTL_MS) return catalog.devices;
     const agentToken = yield* currentToken;
+
     const decoded = yield* request(agentToken, "GET", "/v1/catalog").pipe(
       Effect.flatMap(decodeCatalog),
       Effect.mapError((cause) =>
         unavailable(describeGatewayFailure(cause, gateway, config.label), cause),
       ),
     );
+
     const byPlatform = decoded.platforms.map((entry) => {
       // A phones-only platform offers no virtual models by design, so it never looks incomplete.
       if (
@@ -409,11 +448,15 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       )
         return null;
       const platform: DevicePlatform = entry.platform;
+
       return Object.entries(entry.modelRuntimes).flatMap(([model, runtimes]) => {
         const kind = entry.modelClasses?.[model];
         const workers = entry.modelWorkers?.[model];
+
         if (runtimes.length === 0 || (workers !== undefined && workers.length === 0)) return [];
+
         if (kind !== undefined && kind !== "phone" && kind !== "tablet") return [];
+
         return [
           {
             id: catalogId(platform, model),
@@ -426,11 +469,14 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         ];
       });
     });
+
     const virtual = byPlatform.flatMap((entry) => entry ?? []);
+
     const phones = yield* fetchPhones(agentToken).pipe(
       Effect.tapError((cause) => Effect.logWarning("Could not list Simlock phones", { cause })),
       Effect.option,
     );
+
     const devices = [...virtual, ...Option.getOrElse(phones, () => [])];
     // A platform with nothing to offer is usually its workers reconnecting; caching that would
     // hide it for the TTL, so only a catalog with devices on every platform is kept. Phones are
@@ -441,6 +487,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       byPlatform.every((entry) => entry === null || entry.length > 0)
         ? { at: now, devices }
         : null;
+
     return devices;
   });
 
@@ -474,6 +521,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   const forget = (lease: Lease) =>
     Effect.suspend(() => {
       leases.delete(lease.leaseId);
+
       return fs.remove(lease.dir, { recursive: true, force: true }).pipe(Effect.ignore);
     });
 
@@ -496,27 +544,34 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     const deadline =
       (yield* Clock.currentTimeMillis) +
       Duration.toMillis(Duration.minutes(config.maxLeaseMinutes));
+
     while (true) {
       const left = deadline - (yield* Clock.currentTimeMillis);
       yield* Effect.sleep(Duration.millis(Math.min(left, Duration.toMillis(RENEW_INTERVAL))));
+
       if ((yield* Clock.currentTimeMillis) >= deadline) break;
+
       const renewed = yield* request(
         lease.token,
         "POST",
         `/v1/leases/${encodeURIComponent(lease.leaseId)}/renew`,
       ).pipe(Effect.result);
-      if (renewed._tag === "Success") continue;
+
+      if (Result.isSuccess(renewed)) continue;
       const error = renewed.failure;
+
       // Simlock ended it (lease_lost, an agent's close, or its TTL): stop listing it.
       if (
-        error._tag === "HttpClientError" &&
-        error.reason._tag === "StatusCodeError" &&
+        Predicate.isTagged(error, "HttpClientError") &&
+        Predicate.isTagged(error.reason, "StatusCodeError") &&
         error.reason.response.status === 404
       ) {
         return yield* forget(lease);
       }
+
       yield* Effect.logWarning("Could not renew Simlock lease", { leaseId: lease.leaseId, error });
     }
+
     yield* Effect.logInfo("Releasing Simlock lease at its maximum age", {
       leaseId: lease.leaseId,
     });
@@ -532,7 +587,9 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
           ),
         );
       }
+
       starting++;
+
       return Effect.void;
     }),
   );
@@ -542,8 +599,10 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     context: DeviceHost.DeviceOpenContext | undefined,
   ) {
     const target = parseCatalogId(device.id);
+
     if (!target) {
       const reason = "This Simlock device is no longer leased. Open it again from the list.";
+
       return yield* new DeviceBootError({
         hostId,
         deviceId: device.id,
@@ -552,6 +611,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         cause: new Error(reason),
       });
     }
+
     const suffix = (yield* Random.nextIntBetween(0, 0xffffff)).toString(16).padStart(6, "0");
     const session = `t3-${suffix}`;
     const dir = path.join(hostDir, suffix);
@@ -565,12 +625,15 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       Effect.provide(services),
       Effect.mapError((cause) => unavailable("Could not write the agent-device config.", cause)),
     );
+
     // agent-device ties installs to the directory that opened the session.
     const installDirectory = context?.workspaceRoot
       ? yield* fs.realPath(context.workspaceRoot).pipe(Effect.orElseSucceed(() => dir))
       : dir;
+
     const pending = { session, configPath };
     const stopsAtOpen = stops;
+
     return yield* Effect.gen(function* () {
       yield* agentDevice(pending, ["connect", "proxy", "--daemon-base-url", agentDeviceUrl]);
       yield* agentDevice(
@@ -585,12 +648,14 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         ],
         { cwd: installDirectory, timeout: OPEN_TIMEOUT },
       );
+
       const record = yield* fs
         .readFileString(path.join(dir, "remote-connections", `${session}.json`))
         .pipe(
           Effect.flatMap(decodeSessionRecord),
           Effect.mapError((cause) => unavailable("agent-device recorded no Simlock lease.", cause)),
         );
+
       const opened: Lease = {
         leaseId: record.leaseId,
         platform: target.platform,
@@ -603,15 +668,17 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         installDirectory,
         token: agentToken,
       };
+
       if (stops !== stopsAtOpen)
         return yield* unavailable("Device support stopped while the device was opening.");
       leases.set(opened.leaseId, opened);
       yield* FiberMap.run(keepAlive, opened.leaseId, renewLoop(opened));
+
       return opened.leaseId;
     }).pipe(
       // A failed or interrupted open may still hold a lease: close the session either way.
       Effect.onExit((exit) =>
-        exit._tag === "Success"
+        Exit.isSuccess(exit)
           ? Effect.void
           : agentDevice(pending, ["close"]).pipe(
               Effect.ignore,
@@ -619,7 +686,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
             ),
       ),
       Effect.mapError((error) =>
-        error._tag === "DeviceHostUnavailableError"
+        Predicate.isTagged(error, "DeviceHostUnavailableError")
           ? new DeviceBootError({
               hostId,
               deviceId: device.id,
@@ -633,6 +700,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   });
 
   const leaseFor = (deviceId: string) => Option.fromNullishOr(leases.get(deviceId));
+
   const operationError = (operation: string) => (cause: unknown) =>
     new DeviceOperationError({ operation, reason: "request_failed", cause });
 
@@ -642,7 +710,9 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         lease.dir,
         `screenshot-${(yield* Random.nextIntBetween(0, 0xffffff)).toString(16)}.png`,
       );
+
       yield* agentDevice(lease, ["screenshot", file]);
+
       return yield* fs
         .readFile(file)
         .pipe(Effect.ensuring(fs.remove(file, { force: true }).pipe(Effect.ignore)));
@@ -713,6 +783,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     Effect.sync(() => {
       const stream = STREAM_PATH.exec(hubPath);
       let deviceId: string | null;
+
       try {
         deviceId = stream
           ? decodeURIComponent(stream[1]!)
@@ -722,8 +793,11 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       } catch {
         return null;
       }
+
       const lease = deviceId === null ? undefined : leases.get(deviceId);
+
       if (!lease) return null;
+
       return {
         url: `${gateway}/v1/leases/${encodeURIComponent(lease.leaseId)}/${stream ? "stream" : "input"}`,
         headers: { authorization: `Bearer ${lease.token}` },
@@ -754,6 +828,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
         }),
       helpers: { serveSimAxSettings: null, serveSimCli: null },
     };
+
     return ready;
   });
 
@@ -762,6 +837,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     yield* FiberMap.clear(keepAlive);
     yield* Effect.forEach([...leases.values()], release, { discard: true, concurrency: 4 });
   }).pipe(Effect.ignore);
+
   yield* Effect.addFinalizer(() => stopAll);
 
   const platformAvailability = (platform: DevicePlatform) =>

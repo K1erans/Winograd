@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { OtlpEndpointCheckResult, OtlpSignal, ServerObservability } from "@t3tools/contracts";
+import { Match, Predicate } from "effect";
 import { useEffect, useEffectEvent, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -40,6 +41,7 @@ const SIGNALS = [
 ] as const;
 
 type SignalDescriptor = (typeof SIGNALS)[number];
+
 type SignalKey = SignalDescriptor["key"];
 
 const OVERRIDE_LABELS = {
@@ -54,7 +56,9 @@ function runningOverride(
 ) {
   const url = running?.[key];
   const source = running?.[sourceKey];
+
   if (url === undefined || (source !== "environment" && source !== "bootstrap")) return undefined;
+
   return { url, label: resolve(OVERRIDE_LABELS[source]), variable: running?.[variableKey] };
 }
 
@@ -73,33 +77,36 @@ function endpointStatus(
       dot: "bg-muted-foreground/40",
     };
   }
+
   if (check?.url !== url) {
     return { label: resolve(msg("Not checked")), dot: "bg-muted-foreground/40" };
   }
+
   const { result } = check;
+
   if (result === null) return { label: resolve(msg("Checking…")), dot: "bg-warning" };
-  switch (result._tag) {
-    case "Accepted":
-      return {
-        label: resolve(msg("Connected · {ms} ms", { ms: Math.round(result.latencyMs) })),
-        dot: "bg-success",
-      };
-    case "Rejected":
-      return {
-        label: resolve(msg("Rejected · HTTP {status}", { status: result.status })),
-        dot: "bg-destructive",
-      };
-    case "Unreachable":
-      return {
-        label: result.timedOut ? resolve(msg("Timed out")) : resolve(msg("Unreachable")),
-        dot: "bg-destructive",
-      };
-  }
+
+  return Match.value(result).pipe(
+    Match.tag("Accepted", ({ latencyMs }) => ({
+      label: resolve(msg("Connected · {ms} ms", { ms: Math.round(latencyMs) })),
+      dot: "bg-success",
+    })),
+    Match.tag("Rejected", ({ status }) => ({
+      label: resolve(msg("Rejected · HTTP {status}", { status })),
+      dot: "bg-destructive",
+    })),
+    Match.tag("Unreachable", ({ timedOut }) => ({
+      label: timedOut ? resolve(msg("Timed out")) : resolve(msg("Unreachable")),
+      dot: "bg-destructive",
+    })),
+    Match.exhaustive,
+  );
 }
 
 export function TelemetryExportSettings() {
   const gt = useGT();
   const { environment, scope } = useSettingsScope();
+
   if (scope.kind !== "environment" || !environment) {
     return (
       <SettingsSection title={gt("OpenTelemetry export")} id="telemetry-export">
@@ -109,6 +116,7 @@ export function TelemetryExportSettings() {
       </SettingsSection>
     );
   }
+
   return <TelemetryExportForm key={environment.environmentId} />;
 }
 
@@ -121,20 +129,26 @@ function TelemetryExportForm() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const environmentId = environment?.environmentId;
+
   const canEdit = useAtomValue(
     serverEnvironment.checkOtlpEndpoint.permissionAtom(environmentId ?? null),
   );
+
   const canCheck =
     canEdit && environment?.serverConfig?.environment.capabilities.otlpEndpointCheck === true;
+
   const running = environment?.serverConfig?.observability;
+
   const [checks, setChecks] = useState<Partial<Record<SignalKey, EndpointCheck>>>(() =>
     Object.fromEntries(
       SIGNALS.flatMap((descriptor) => {
         const url = runningOverride(running, descriptor)?.url ?? saved[descriptor.key];
+
         return isHttpUrl(url) ? [[descriptor.key, { url, result: null }]] : [];
       }),
     ),
   );
+
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
   const checkOtlpEndpoint = useAtomCommand(serverEnvironment.checkOtlpEndpoint);
   const values = { ...saved, ...draft };
@@ -148,8 +162,10 @@ function TelemetryExportForm() {
     setChecks((previous) => {
       if (previous[key] !== attempt) return previous;
       const next = { ...previous };
-      if (response._tag === "Success") next[key] = { url, result: response.value };
+
+      if (Predicate.isTagged(response, "Success")) next[key] = { url, result: response.value };
       else delete next[key];
+
       return next;
     });
   };
@@ -164,9 +180,11 @@ function TelemetryExportForm() {
   const sendPendingChecks = useEffectEvent(() => {
     for (const { key, signal } of SIGNALS) {
       const check = checks[key];
+
       if (check?.result === null) void sendCheck(key, signal, check);
     }
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends pending endpoint check requests once the environment can run them
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- State changes only after the response arrives.
@@ -179,9 +197,11 @@ function TelemetryExportForm() {
         className="grid gap-4 px-4 py-4 sm:px-5"
         onSubmit={async (event) => {
           event.preventDefault();
+
           if (!environment || saving) return;
           setSaving(true);
           setMessage(null);
+
           const result = await updateSettings({
             environmentId: environment.environmentId,
             input: {
@@ -192,8 +212,10 @@ function TelemetryExportForm() {
               },
             },
           });
+
           setSaving(false);
-          if (result._tag === "Success") {
+
+          if (Predicate.isTagged(result, "Success")) {
             setDraft({});
             setMessage(gt("Saved. Restart the server to apply."));
           }
@@ -221,12 +243,14 @@ function TelemetryExportForm() {
           const override = runningOverride(running, descriptor, messages);
           const url = override?.url ?? values[key].trim();
           const check = canCheck ? endpointStatus(url, checks[key], messages) : null;
+
           const status = override
             ? {
                 label: check ? `${override.label} · ${check.label}` : override.label,
                 dot: check?.dot ?? "bg-muted-foreground/40",
               }
             : check;
+
           return (
             <div key={key} className="grid gap-1.5">
               <div className="flex items-center justify-between gap-3">
@@ -251,7 +275,9 @@ function TelemetryExportForm() {
                     // Clear restored drafts so later saves cannot overwrite another client's changes.
                     setDraft((previous) => {
                       const next = { ...previous, [key]: value };
+
                       if (value.trim() === saved[key]) delete next[key];
+
                       return next;
                     });
                     setMessage(null);
@@ -312,10 +338,14 @@ function TelemetryExportForm() {
               onClick={() => {
                 setDraft({});
                 setMessage(null);
+
                 if (!canCheck) return;
+
                 for (const descriptor of SIGNALS) {
                   const { key, signal } = descriptor;
+
                   if (runningOverride(running, descriptor)) continue;
+
                   if (checks[key]?.url !== saved[key]) checkEndpoint(key, signal, saved[key]);
                 }
               }}

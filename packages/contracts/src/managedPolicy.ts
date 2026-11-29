@@ -14,6 +14,7 @@ export const ManagedPolicySetting = Schema.Struct({
   value: Schema.Unknown,
   locked: Schema.Boolean,
 });
+
 export type ManagedPolicySetting = typeof ManagedPolicySetting.Type;
 
 /**
@@ -31,6 +32,7 @@ export const ManagedProviderInstance = Schema.Struct({
   binaryPath: Schema.optionalKey(TrimmedNonEmptyString),
   launchArgs: Schema.optionalKey(TrimmedNonEmptyString),
 });
+
 export type ManagedProviderInstance = typeof ManagedProviderInstance.Type;
 
 export const ManagedProviderLimits = Schema.Struct({
@@ -38,6 +40,7 @@ export const ManagedProviderLimits = Schema.Struct({
   allowedDrivers: Schema.optionalKey(Schema.NonEmptyArray(ProviderDriverKind)),
   instances: Schema.optionalKey(Schema.Record(ProviderDriverKind, ManagedProviderInstance)),
 });
+
 export type ManagedProviderLimits = typeof ManagedProviderLimits.Type;
 
 /**
@@ -45,6 +48,7 @@ export type ManagedProviderLimits = typeof ManagedProviderLimits.Type;
  * asks. `off` never checks, for machines that get Winograd through MDM.
  */
 export const ManagedUpdatesMode = Schema.Literals(["auto", "off"]);
+
 export type ManagedUpdatesMode = typeof ManagedUpdatesMode.Type;
 
 const HttpsUrl = TrimmedNonEmptyString.check(
@@ -60,10 +64,12 @@ export const ManagedUpdatesPolicy = Schema.Struct({
   /** `false` makes the nightly channel unavailable. */
   allowNightly: Schema.optionalKey(Schema.Boolean),
 });
+
 export type ManagedUpdatesPolicy = typeof ManagedUpdatesPolicy.Type;
 
 /** A kind of client the server may accept, mapped onto `ServerAuthPolicy`. */
 export const ManagedPolicyClient = Schema.Literals(["desktop", "local-browser", "remote"]);
+
 export type ManagedPolicyClient = typeof ManagedPolicyClient.Type;
 
 /**
@@ -88,6 +94,7 @@ export const ManagedPolicyLimits = Schema.Struct({
   providers: Schema.optionalKey(ManagedProviderLimits),
   updates: Schema.optionalKey(ManagedUpdatesPolicy),
 });
+
 export type ManagedPolicyLimits = typeof ManagedPolicyLimits.Type;
 
 /** The limits clients see: what the server enforces, which can be broader than the file says. */
@@ -119,6 +126,7 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
   /** No `feedUrl`: it can carry a token, and only the desktop app, which reads the file, uses it. */
   updates: Schema.optionalKey(ManagedUpdatesPolicy.mapFields(Struct.omit(["feedUrl"]))),
 });
+
 export type ManagedPolicySummaryLimits = typeof ManagedPolicySummaryLimits.Type;
 
 /**
@@ -134,6 +142,7 @@ export const ManagedPolicyDocument = Schema.Struct({
   settings: Schema.optionalKey(Schema.Record(Schema.String, ManagedPolicySetting)),
   limits: Schema.optionalKey(ManagedPolicyLimits),
 });
+
 export type ManagedPolicyDocument = typeof ManagedPolicyDocument.Type;
 
 /** What clients learn about the policy: enough to explain a locked control, no values. */
@@ -145,6 +154,7 @@ export const ManagedPolicySummary = Schema.Struct({
   /** What the server enforces; a missing key means no limit. */
   limits: Schema.optionalKey(ManagedPolicySummaryLimits),
 });
+
 export type ManagedPolicySummary = typeof ManagedPolicySummary.Type;
 
 /** The message every surface shows when the policy stops an update. */
@@ -163,6 +173,7 @@ export function isManagedSettingPath(
   path: string,
 ): boolean {
   if (summary === undefined) return false;
+
   return summary.lockedSettings.some(
     (locked) => locked === path || locked.startsWith(`${path}.`) || path.startsWith(`${locked}.`),
   );
@@ -191,6 +202,7 @@ export function managedRuntimeModeDenial(
   mode: RuntimeMode,
 ): string | undefined {
   const ceiling = summary?.limits?.maxRuntimeMode;
+
   return summary !== undefined && ceiling !== undefined && isRuntimeModeAbove(mode, ceiling)
     ? managedRuntimeModeCeilingMessage(summary.organization, ceiling)
     : undefined;
@@ -206,7 +218,9 @@ export function clampManagedRuntimeMode(
   modes: ReadonlyArray<RuntimeMode> = RuntimeMode.literals,
 ): RuntimeMode | undefined {
   const ceiling = summary?.limits?.maxRuntimeMode;
+
   if (!isRuntimeModeAbove(mode, ceiling)) return mode;
+
   return modes.findLast((candidate) => !isRuntimeModeAbove(candidate, ceiling));
 }
 
@@ -225,11 +239,14 @@ export function managedCapabilityDenial(
   capability: keyof typeof CAPABILITY_LABELS,
 ): string | undefined {
   const limits = summary?.limits;
+
   if (summary === undefined || limits === undefined) return undefined;
+
   const denied =
     capability === "remoteClients"
       ? limits.clients !== undefined && !limits.clients.includes("remote")
       : limits[capability] === false;
+
   return denied
     ? managedPolicyDeniedMessage(summary.organization, CAPABILITY_LABELS[capability])
     : undefined;
@@ -251,6 +268,7 @@ export function isManagedDriverAllowed(
   driver: ProviderDriverKind,
 ): boolean {
   const allowed = summary?.limits?.providers?.allowedDrivers;
+
   return allowed === undefined || allowed.includes(driver);
 }
 

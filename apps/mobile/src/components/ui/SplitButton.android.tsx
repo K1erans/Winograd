@@ -34,15 +34,18 @@ export function SplitButton(props: SplitButtonProps) {
   const typography = useScaledTextRole("footnote");
   const { scale, iconSize, mediumIconSize, menuWidth } = useAndroidControlSizing();
   const [expanded, setExpanded] = useState(false);
+
   if (props.actions.length === 0) return <Button {...props} tone="primary" fullWidth />;
   const enabled = !props.disabled && !props.loading;
   const menuEnabled = props.actions.some((action) => !action.attributes?.disabled);
+
   const buttonColors = {
     containerColor: colors["--color-primary"],
     contentColor: colors["--color-primary-foreground"],
     disabledContainerColor: colors["--color-subtle-strong"],
     disabledContentColor: colors["--color-foreground-muted"],
   };
+
   // A usable menu beside a disabled action still takes the disabled palette, so the pair reads as one control.
   const trailingColors = enabled
     ? buttonColors
@@ -51,6 +54,7 @@ export function SplitButton(props: SplitButtonProps) {
         containerColor: buttonColors.disabledContainerColor,
         contentColor: buttonColors.disabledContentColor,
       };
+
   const label = (
     <Row verticalAlignment="center">
       {props.loading ? (
@@ -85,6 +89,7 @@ export function SplitButton(props: SplitButtonProps) {
       <Text style={{ ...typography, fontWeight: "500" }}>{props.label}</Text>
     </Row>
   );
+
   return (
     <NativeThemeHost
       matchContents={{ vertical: true }}
@@ -137,6 +142,7 @@ export function SplitButton(props: SplitButtonProps) {
                   parent={null}
                   onPress={(action) => {
                     setExpanded(false);
+
                     if (action.id !== undefined) props.onPressAction(action.id);
                   }}
                   onBack={() => {}}

@@ -9,6 +9,7 @@ import * as Savings from "./Savings.ts";
 import type { ProtocolBindings } from "./protocolTypes.ts";
 import * as Admission from "./Admission.ts";
 import { developerIdentity } from "./developerAuth.ts";
+import { Predicate } from "effect";
 
 const decodeSummary = Schema.decodeEffect(Schema.fromJsonString(Summary));
 
@@ -42,6 +43,7 @@ const make = Effect.gen(function* () {
   const bindings = yield* Bindings;
   const admission = yield* Admission.Admission;
   const savings = yield* Savings.Savings;
+
   // The source-only protocol dependency is bundled for Workers, never evaluated by Node during deployment.
   const {
     authorizeCacheWrite,
@@ -77,20 +79,24 @@ const make = Effect.gen(function* () {
         key: `t3code:${operation.startsWith("blob/") ? "blob" : operation}`,
       }),
     );
+
     if (!allowed.success) return yield* new CacheError({ status: 429, reason: "rate_limit" });
   });
 
   const handle = Effect.fn("TaskCache.handle")(
     function* (request: Request, context: Pick<Cloudflare.ExecutionContext, "waitUntil">) {
       const url = new URL(request.url);
+
       const route = /^\/projects\/t3code\/(fetch|store|telemetry|blob\/([0-9a-f-]{36}))$/.exec(
         url.pathname,
       );
+
       const operation = route?.[1] ?? "unknown";
       const writing = operation === "store";
       yield* Effect.annotateCurrentSpan({
         "cache.operation": operation.startsWith("blob/") ? "blob" : operation,
       });
+
       if (
         !route ||
         url.search ||
@@ -98,17 +104,21 @@ const make = Effect.gen(function* () {
       ) {
         return yield* new CacheError({ status: 404, reason: "unknown_route" });
       }
+
       if (!request.headers.has("authorization"))
         return yield* new CacheError({ status: 401, reason: "missing_identity" });
       const developer = yield* developerIdentity(request, bindings.developerKeys);
+
       if (writing || operation === "telemetry") {
         if (developer === null)
           return yield* new CacheError({ status: 403, reason: "invalid_identity" });
       } else {
         const reader = developer ?? (yield* developerIdentity(request, bindings.readerKeys));
-        if (typeof reader !== "string")
+
+        if (!Predicate.isString(reader))
           return yield* new CacheError({ status: 403, reason: "read_denied" });
       }
+
       return yield* admission
         .withPermit(
           writing,
@@ -118,6 +128,7 @@ const make = Effect.gen(function* () {
                 Effect.sync(() => new AbortController()),
                 (value) => Effect.sync(() => value.abort()),
               );
+
               const deadline = yield* Effect.acquireRelease(
                 Effect.sync(
                   () =>
@@ -132,6 +143,7 @@ const make = Effect.gen(function* () {
                     value.dispose();
                   }),
               );
+
               const stats = new Observations();
               yield* Effect.addFinalizer(() =>
                 Effect.annotateCurrentSpan(
@@ -140,20 +152,27 @@ const make = Effect.gen(function* () {
                   ),
                 ),
               );
+
               if (!writing && operation !== "telemetry") yield* checkLimit(operation);
               const scope = yield* protocol(() => getScope(bindings.INDEX, "t3code", stats));
+
               if (operation === "telemetry") {
                 let identity = developer ?? undefined;
+
                 if (identity === undefined) {
                   identity = yield* protocol(() => authorizeTelemetry(request, scope, keys));
                 }
+
                 yield* checkLimit(operation);
                 const bytes = yield* protocol(() => readBody(request.body, 256 * 1024, deadline));
+
                 const summary = yield* decodeSummary(new TextDecoder().decode(bytes)).pipe(
                   Effect.mapError(() => new CacheError({ status: 400, reason: "invalid_summary" })),
                 );
+
                 if (summary.tasks.length === 0) return new Response(null, { status: 204 });
                 const now = yield* Clock.currentTimeMillis;
+
                 if (summary.recordedAt > now + 60_000 || summary.recordedAt < now - 30 * 86400_000)
                   return yield* new CacheError({ status: 400, reason: "summary_expired" });
                 yield* savings
@@ -171,13 +190,17 @@ const make = Effect.gen(function* () {
                       () => new CacheError({ status: 503, reason: "telemetry_unavailable" }),
                     ),
                   );
+
                 return new Response(null, { status: 204 });
               }
+
               if (writing) {
                 if (developer !== undefined && !scope.writes_enabled) {
                   return yield* new CacheError({ status: 403, reason: "developer_write_denied" });
                 }
+
                 const now = yield* Clock.currentTimeMillis;
+
                 const identity =
                   developer === undefined
                     ? yield* protocol(() => authorizeCacheWrite(request, scope, keys))
@@ -186,26 +209,35 @@ const make = Effect.gen(function* () {
                         repository_id: scope.repository_id,
                         workflow_ref: `developer/${developer}`,
                       };
+
                 yield* checkLimit(operation);
+
                 return yield* protocol(() =>
                   store(request, bindings, context, scope, identity, defaults, deadline, stats),
                 );
               }
+
               if (operation === "fetch") {
                 const result = yield* protocol(() =>
                   fetchMetadata(request, bindings, context, "t3code", defaults, deadline, stats),
                 );
+
                 return result.response;
               }
+
               const selected = yield* protocol(() =>
                 selectBlob(bindings.INDEX, "t3code", route[2]!, stats),
               );
+
               if (!selected) return yield* new CacheError({ status: 404, reason: "blob_missing" });
               stats.r2_operations++;
               const object = yield* protocol(() => bindings.ARTIFACTS.get(selected.blob_object));
+
               if (!object) return yield* new CacheError({ status: 404, reason: "blob_missing" });
+
               if (object.size !== selected.blob_size)
                 return yield* new CacheError({ status: 503, reason: "blob_size" });
+
               return new Response(object.body, {
                 headers: {
                   "Content-Type": "application/octet-stream",
@@ -230,6 +262,7 @@ const make = Effect.gen(function* () {
       CacheError: Effect.fnUntraced(function* (error) {
         if (error.status >= 500)
           yield* Effect.logWarning("Cache request failed", { reason: error.reason });
+
         return errorResponse(new HttpError(error.status, error.reason));
       }),
     }),

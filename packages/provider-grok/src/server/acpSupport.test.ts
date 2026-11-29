@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import * as Effect from "effect/Effect";
+import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import { applyGrokAcpModelSelection, grokAcpSpawnArgs } from "./acpSupport.ts";
@@ -24,28 +25,34 @@ describe("applyGrokAcpModelSelection", () => {
   const makeRecordingRuntime = (failure?: EffectAcpErrors.AcpError) => {
     const modelCalls: Array<{
       modelId: string;
-      meta?: { readonly [key: string]: unknown } | null;
+      meta?: EffectAcpSchema.SetSessionModelRequest["_meta"];
     }> = [];
+
     const runtime = {
-      setSessionModel: (modelId: string, meta?: { readonly [key: string]: unknown } | null) =>
+      setSessionModel: (modelId: string, meta?: EffectAcpSchema.SetSessionModelRequest["_meta"]) =>
         Effect.gen(function* () {
           modelCalls.push(meta === undefined ? { modelId } : { modelId, meta });
+
           if (failure) return yield* failure;
+
           return {};
         }),
     };
+
     return { runtime, modelCalls };
   };
 
   it.effect("calls session/set_model when the requested model differs from current", () =>
     Effect.gen(function* () {
       const { runtime, modelCalls } = makeRecordingRuntime();
+
       const result = yield* applyGrokAcpModelSelection({
         runtime,
         currentModelId: "grok-build",
         requestedModelId: "grok-mock-alt",
         mapError: (cause) => cause.message,
       });
+
       expect(modelCalls).toEqual([{ modelId: "grok-mock-alt" }]);
       expect(result).toBe("grok-mock-alt");
     }),
@@ -54,6 +61,7 @@ describe("applyGrokAcpModelSelection", () => {
   it.effect("applies reasoning effort through session/set_model metadata", () =>
     Effect.gen(function* () {
       const { runtime, modelCalls } = makeRecordingRuntime();
+
       const result = yield* applyGrokAcpModelSelection({
         runtime,
         currentModelId: "grok-4.6",
@@ -62,6 +70,7 @@ describe("applyGrokAcpModelSelection", () => {
         requestedReasoningEffort: "xhigh",
         mapError: (cause) => cause.message,
       });
+
       expect(modelCalls).toEqual([{ modelId: "grok-4.6", meta: { reasoningEffort: "xhigh" } }]);
       expect(result).toBe("grok-4.6");
     }),
@@ -85,12 +94,14 @@ describe("applyGrokAcpModelSelection", () => {
   it.effect("skips set_model when requested matches current", () =>
     Effect.gen(function* () {
       const { runtime, modelCalls } = makeRecordingRuntime();
+
       const result = yield* applyGrokAcpModelSelection({
         runtime,
         currentModelId: "grok-build",
         requestedModelId: "grok-build",
         mapError: (cause) => cause.message,
       });
+
       expect(modelCalls).toEqual([]);
       expect(result).toBe("grok-build");
     }),
@@ -99,12 +110,14 @@ describe("applyGrokAcpModelSelection", () => {
   it.effect("keeps the session's current model when the product slug is requested", () =>
     Effect.gen(function* () {
       const { runtime, modelCalls } = makeRecordingRuntime();
+
       const result = yield* applyGrokAcpModelSelection({
         runtime,
         currentModelId: "grok-4.6",
         requestedModelId: "grok-build",
         mapError: (cause) => cause.message,
       });
+
       expect(modelCalls).toEqual([]);
       expect(result).toBe("grok-4.6");
     }),
@@ -113,6 +126,7 @@ describe("applyGrokAcpModelSelection", () => {
   it.effect("applies reasoning to the current model when the product slug is requested", () =>
     Effect.gen(function* () {
       const { runtime, modelCalls } = makeRecordingRuntime();
+
       const result = yield* applyGrokAcpModelSelection({
         runtime,
         currentModelId: "grok-4.6",
@@ -121,6 +135,7 @@ describe("applyGrokAcpModelSelection", () => {
         requestedReasoningEffort: "xhigh",
         mapError: (cause) => cause.message,
       });
+
       expect(modelCalls).toEqual([{ modelId: "grok-4.6", meta: { reasoningEffort: "xhigh" } }]);
       expect(result).toBe("grok-4.6");
     }),

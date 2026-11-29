@@ -55,6 +55,7 @@ import { presentConnectionState } from "./presentation.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 import { connectionRouteId, entryWithRoutes, isLearned, mergeLearnedRoutes } from "./routes.ts";
+import { Match, Predicate } from "effect";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -89,6 +90,7 @@ const PREPARED_CONNECTION: PreparedConnection = {
   target: TARGET,
 };
 
+// SAFETY: supervisor tests never issue RPCs through the session client.
 const TEST_RPC_CLIENT = {} as WsRpcProtocolClient;
 
 const LAN_TARGET = new BearerConnectionTarget({
@@ -96,6 +98,7 @@ const LAN_TARGET = new BearerConnectionTarget({
   label: TARGET.label,
   connectionId: "bearer:lan",
 });
+
 const LAN_ROUTE = {
   target: LAN_TARGET,
   profile: Option.some(
@@ -108,6 +111,7 @@ const LAN_ROUTE = {
     }),
   ),
 } satisfies ConnectionRoute;
+
 const LAN_THEN_RELAY_ENTRY: ConnectionCatalogEntry = {
   target: LAN_ROUTE.target,
   profile: LAN_ROUTE.profile,
@@ -131,9 +135,15 @@ const LAN_ENTRY: ConnectionCatalogEntry = {
   enabled: true,
 };
 
+// SAFETY: the supervisor reads only environment.capabilities.connectionProbe from this config.
 const PROBE_CAPABLE_CONFIG = {
   environment: { capabilities: { connectionProbe: true } },
 } as ServerConfig;
+
+function partialConfig(config: Partial<ServerConfig>): ServerConfig {
+  // SAFETY: route learning reads only directEndpoints from the server config.
+  return config as ServerConfig;
+}
 
 function preparedFor(target: ConnectionTarget): PreparedConnection {
   return { ...PREPARED_CONNECTION, target };
@@ -203,9 +213,11 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>(
     options?.networkStatus ?? "online",
   );
+
   const prepareCount = yield* Ref.make(0);
   const sessionCount = yield* Ref.make(0);
   const releaseCount = yield* Ref.make(0);
+
   const wakeups = yield* SubscriptionRef.make<{
     readonly sequence: number;
     readonly reason: ConnectionWakeups.ConnectionWakeup;
@@ -213,6 +225,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
     sequence: 0,
     reason: "application-active",
   });
+
   const closedSessions = yield* Ref.make<
     ReadonlyArray<Deferred.Deferred<never, ConnectionTransientError>>
   >([]);
@@ -224,9 +237,11 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
 
   const prepare = Effect.fn("TestConnectionDriver.prepare")(function* (target: ConnectionTarget) {
     const attempt = yield* Ref.updateAndGet(prepareCount, (count) => count + 1);
+
     if (options?.prepare) {
       return yield* options.prepare(attempt, target);
     }
+
     return PREPARED_CONNECTION;
   });
 
@@ -271,6 +286,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
 
     yield* reportProgress({ stage: "synchronizing", prepared });
     yield* session.ready;
+
     return { prepared, session } satisfies ConnectionDriver.RouteConnection;
   });
 
@@ -279,6 +295,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
     reportProgress: (progress: ConnectionDriver.ConnectionDriverProgress) => Effect.Effect<void>,
   ) {
     yield* reportProgress({ stage: "preparing" });
+
     return yield* ConnectionDriver.connectOverRoutes(entry, checkRoute, (route) =>
       connectRoute(route.target, reportProgress),
     );
@@ -333,6 +350,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
     ) {
       const sessions = yield* Ref.get(closedSessions);
       const latest = sessions.at(-1);
+
       if (latest) {
         yield* Deferred.done(latest, exit);
       }
@@ -344,6 +362,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("does not attempt a connection until it is desired", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY).pipe(
         Effect.provide(harness.dependencies),
       );
@@ -356,6 +375,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("does not let the initial connect signal cancel the first attempt", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY).pipe(
         Effect.provide(harness.dependencies),
       );
@@ -371,6 +391,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("waits while offline and connects immediately when the network returns", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ networkStatus: "offline" });
+
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -399,6 +420,7 @@ describe("EnvironmentSupervisor", () => {
         networkStatus: "offline",
         prepare: () => Effect.sleep("1 second").pipe(Effect.as(PREPARED_CONNECTION)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -409,6 +431,7 @@ describe("EnvironmentSupervisor", () => {
       yield* supervisor.connect;
       yield* supervisor.retryNow;
       yield* TestClock.adjust("1 second");
+
       const settled = yield* awaitState(
         supervisor.state,
         (state) => state.phase === "connected" || state.phase === "offline",
@@ -426,6 +449,7 @@ describe("EnvironmentSupervisor", () => {
   ])("an offline report during setup $label", ({ retry, phase, sessions }) =>
     Effect.gen(function* () {
       const firstAttemptStarted = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         prepare: () =>
           Deferred.succeed(firstAttemptStarted, undefined).pipe(
@@ -433,16 +457,20 @@ describe("EnvironmentSupervisor", () => {
             Effect.as(PREPARED_CONNECTION),
           ),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
 
       yield* Deferred.await(firstAttemptStarted);
+
       if (retry) {
         yield* supervisor.retryNow;
       }
+
       yield* harness.setNetworkStatus("offline");
       yield* TestClock.adjust("1 second");
+
       const settled = yield* awaitState(
         supervisor.state,
         (state) => state.phase === "connected" || state.phase === "offline",
@@ -456,6 +484,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("connects to the primary environment while the device reports offline", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ networkStatus: "offline" });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -480,12 +509,14 @@ describe("EnvironmentSupervisor", () => {
     () =>
       Effect.gen(function* () {
         const started = yield* Deferred.make<void>();
+
         const harness = yield* makeHarness({
           prepare: (attempt) =>
             attempt === 1
               ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))
               : Effect.succeed(PREPARED_CONNECTION),
         });
+
         const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
           initiallyDesired: true,
         }).pipe(Effect.provide(harness.dependencies));
@@ -507,6 +538,7 @@ describe("EnvironmentSupervisor", () => {
         prepare: (attempt) =>
           attempt === 1 ? Effect.fail(transient("Relay connection timed out.")) : Effect.never,
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -522,6 +554,7 @@ describe("EnvironmentSupervisor", () => {
         (state) =>
           state.phase === "connecting" && state.stage === "preparing" && state.attempt === 2,
       );
+
       expect(retrying).toMatchObject({
         phase: "connecting",
         stage: "preparing",
@@ -541,10 +574,12 @@ describe("EnvironmentSupervisor", () => {
         reason: "approval-pending",
         detail: "Approve this device on Mac mini. It shows code K7QM-2XFD.",
       });
+
       const harness = yield* makeHarness({
         prepare: (attempt) =>
           Effect.fail(attempt <= 8 ? pending : transient("Relay connection timed out.")),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -554,14 +589,17 @@ describe("EnvironmentSupervisor", () => {
           supervisor.state,
           (state) => state.phase === "backoff" && state.attempt === attempt,
         );
+
         expect((waiting.retryAt ?? 0) - (yield* Clock.currentTimeMillis)).toBe(4_000);
         yield* TestClock.adjust("4 seconds");
       }
+
       // The waits do not count toward backoff, so an outage right after starts at the bottom.
       const failed = yield* awaitState(
         supervisor.state,
         (state) => state.phase === "backoff" && state.attempt === 9,
       );
+
       expect((failed.retryAt ?? 0) - (yield* Clock.currentTimeMillis)).toBeLessThanOrEqual(2_000);
     }).pipe(Effect.provide(TestClock.layer())),
   );
@@ -572,21 +610,26 @@ describe("EnvironmentSupervisor", () => {
         reason: "approval-pending",
         detail: "Approve this device on Mac mini. It shows code K7QM-2XFD.",
       });
+
       const harness = yield* makeHarness({ prepare: () => Effect.fail(pending) });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
 
       const delays: number[] = [];
+
       for (let attempt = 1; attempt <= 156; attempt++) {
         const waiting = yield* awaitState(
           supervisor.state,
           (state) => state.phase === "backoff" && state.attempt === attempt,
         );
+
         const delay = (waiting.retryAt ?? 0) - (yield* Clock.currentTimeMillis);
         delays.push(delay);
         yield* TestClock.adjust(delay);
       }
+
       // Ten minutes of 4 s checks, then backoff that never polls faster than that.
       expect(delays.slice(0, 150).every((delay) => delay === 4_000)).toBe(true);
       expect(delays.slice(150).every((delay) => delay >= 4_000)).toBe(true);
@@ -602,8 +645,10 @@ describe("EnvironmentSupervisor", () => {
             ? Effect.die(new Error("Native transport defect."))
             : Effect.succeed(PREPARED_CONNECTION),
       });
+
       const logs: unknown[] = [];
       const annotations: unknown[] = [];
+
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(Layer.merge(harness.dependencies, recordLogs(logs, annotations))));
@@ -612,6 +657,7 @@ describe("EnvironmentSupervisor", () => {
         supervisor.state,
         (state) => state.phase === "backoff" && state.attempt === 1,
       );
+
       expect(failed).toMatchObject({
         lastFailure: {
           _tag: "ConnectionTransientError",
@@ -648,9 +694,11 @@ describe("EnvironmentSupervisor", () => {
       const harness = yield* makeHarness({
         prepare: (attempt) => (attempt === 1 ? firstPrepare : Effect.succeed(PREPARED_CONNECTION)),
       });
+
       const statusReads = yield* Ref.make(0);
       const logs: unknown[] = [];
-      const annotations: Array<Record<string, unknown>> = [];
+      const annotations: object[] = [];
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(
@@ -675,6 +723,7 @@ describe("EnvironmentSupervisor", () => {
         supervisor.state,
         (state) => state.phase === "backoff" && state.attempt === 1,
       );
+
       expect(failed).toMatchObject({
         generation: 0,
         lastFailure: { _tag: "ConnectionTransientError", reason: "transport" },
@@ -721,7 +770,9 @@ describe("EnvironmentSupervisor", () => {
             ? Effect.die(new Error("Session release defect."))
             : Effect.void,
       });
+
       const logs: unknown[] = [];
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(Layer.merge(harness.dependencies, recordLogs(logs))));
@@ -753,7 +804,9 @@ describe("EnvironmentSupervisor", () => {
           prepare: (attempt) =>
             attempt === 1 ? Effect.fail(transient()) : Effect.succeed(PREPARED_CONNECTION),
         });
+
         let logCalls = 0;
+
         const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
           initiallyDesired: true,
         }).pipe(
@@ -765,6 +818,7 @@ describe("EnvironmentSupervisor", () => {
                   // Logging the lost session's interruption throws, so the attempt itself defects.
                   Logger.make(() => {
                     logCalls += 1;
+
                     if (logCalls === 1) throw new Error("Logger defect.");
                   }),
                 ],
@@ -785,10 +839,12 @@ describe("EnvironmentSupervisor", () => {
         expect(backoff).toMatchObject({ generation: 1, lastFailure: null });
 
         yield* TestClock.adjust("4 seconds");
+
         const replaced = yield* awaitState(
           supervisor.state,
           (state) => state.phase === "connected",
         );
+
         expect(replaced.generation).toBe(2);
       }).pipe(Effect.provide(TestClock.layer())),
   );
@@ -798,6 +854,7 @@ describe("EnvironmentSupervisor", () => {
       const harness = yield* makeHarness();
       const logs: unknown[] = [];
       let randomReads = 0;
+
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(
@@ -805,7 +862,9 @@ describe("EnvironmentSupervisor", () => {
           // Both session losses below die here, so the second reaches the restart handler again.
           nextDoubleUnsafe: () => {
             randomReads += 1;
+
             if (randomReads <= 2) throw new Error("Random defect.");
+
             return 1 - Number.EPSILON;
           },
           nextIntUnsafe: () => 0,
@@ -830,10 +889,12 @@ describe("EnvironmentSupervisor", () => {
       yield* TestClock.adjust("299999 millis");
       expect(yield* Ref.get(harness.sessionCount)).toBe(1);
       yield* TestClock.adjust("1 millis");
+
       const reconnected = yield* awaitState(
         supervisor.state,
         (state) => state.phase === "connected",
       );
+
       expect(reconnected.generation).toBe(2);
 
       yield* harness.setNetworkStatus("offline");
@@ -856,6 +917,7 @@ describe("EnvironmentSupervisor", () => {
     (phase) =>
       Effect.gen(function* () {
         const preparing = yield* Deferred.make<void>();
+
         const harness = yield* makeHarness({
           prepare: () =>
             Deferred.succeed(preparing, undefined).pipe(
@@ -864,8 +926,10 @@ describe("EnvironmentSupervisor", () => {
               ),
             ),
         });
+
         const logs: unknown[] = [];
         const scope = yield* Scope.make();
+
         const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
           initiallyDesired: true,
         }).pipe(
@@ -891,6 +955,7 @@ describe("EnvironmentSupervisor", () => {
         prepare: (attempt) =>
           attempt === 1 ? Effect.fail(transient()) : Effect.succeed(PREPARED_CONNECTION),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -914,10 +979,13 @@ describe("EnvironmentSupervisor", () => {
     ({ cause }) =>
       Effect.gen(function* () {
         const harness = yield* makeHarness();
+
         const driver = yield* ConnectionDriver.ConnectionDriver.pipe(
           Effect.provide(harness.dependencies),
         );
+
         const connects = yield* Ref.make(0);
+
         const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
           initiallyDesired: true,
         }).pipe(
@@ -989,6 +1057,7 @@ describe("EnvironmentSupervisor", () => {
         prepare: (attempt) =>
           attempt === 1 ? Effect.fail(blocked()) : Effect.succeed(PREPARED_CONNECTION),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1004,10 +1073,12 @@ describe("EnvironmentSupervisor", () => {
   it.effect("does not let platform wakeups reset an in-flight attempt", () =>
     Effect.gen(function* () {
       const firstAttemptStarted = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         prepare: () =>
           Deferred.succeed(firstAttemptStarted, undefined).pipe(Effect.andThen(Effect.never)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1026,6 +1097,7 @@ describe("EnvironmentSupervisor", () => {
       expect(yield* Ref.get(harness.prepareCount)).toBe(1);
 
       yield* TestClock.adjust("15 seconds");
+
       const retrying = yield* awaitState(
         supervisor.state,
         (state) => state.phase === "backoff" && state.attempt === 1,
@@ -1050,10 +1122,12 @@ describe("EnvironmentSupervisor", () => {
         detail:
           "Could not prepare the SSH environment: curl: (28) Operation timed out after 240003 milliseconds",
       });
+
       const harness = yield* makeHarness({
         prepare: () =>
           Effect.sleep("4 minutes").pipe(Effect.andThen(Effect.fail(preparationFailure))),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(SSH_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1062,10 +1136,12 @@ describe("EnvironmentSupervisor", () => {
         supervisor.state,
         (state) => state.phase === "connecting" && state.stage === "preparing",
       );
+
       const firstFailure = yield* awaitState(
         supervisor.state,
         (state) => state.phase === "backoff",
       ).pipe(Effect.forkChild({ startImmediately: true }));
+
       yield* TestClock.adjust("4 minutes");
 
       expect(yield* Fiber.join(firstFailure)).toMatchObject({
@@ -1085,6 +1161,7 @@ describe("EnvironmentSupervisor", () => {
         prepare: () => Effect.sleep("4 minutes").pipe(Effect.as(PREPARED_CONNECTION)),
         ready: () => Effect.never,
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(SSH_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1098,10 +1175,12 @@ describe("EnvironmentSupervisor", () => {
         supervisor.state,
         (state) => state.phase === "connecting" && state.stage === "synchronizing",
       );
+
       const firstFailure = yield* awaitState(
         supervisor.state,
         (state) => state.phase === "backoff",
       ).pipe(Effect.forkChild({ startImmediately: true }));
+
       yield* TestClock.adjust("90 seconds");
 
       expect(yield* Fiber.join(firstFailure)).toMatchObject({
@@ -1122,7 +1201,9 @@ describe("EnvironmentSupervisor", () => {
         label: TARGET.label,
         connectionId: "ssh-connection-2",
       });
+
       const firstRouteFailure = transient("The first SSH route dropped while synchronizing.");
+
       const harness = yield* makeHarness({
         prepare: (attempt, target) =>
           attempt === 1
@@ -1139,6 +1220,7 @@ describe("EnvironmentSupervisor", () => {
               ),
         ready: () => Effect.fail(firstRouteFailure),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(
         { ...SSH_ENTRY, alternateRoutes: [{ target: secondSshTarget, profile: Option.none() }] },
         { initiallyDesired: true },
@@ -1148,10 +1230,12 @@ describe("EnvironmentSupervisor", () => {
         supervisor.state,
         (state) => state.phase === "connecting" && state.stage === "preparing",
       );
+
       const firstFailure = yield* awaitState(
         supervisor.state,
         (state) => state.phase === "backoff",
       ).pipe(Effect.forkChild({ startImmediately: true }));
+
       yield* TestClock.adjust("4 minutes");
 
       // The driver reports the first transient failure across its routes.
@@ -1166,6 +1250,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("treats an involuntary session close as transient and reconnects", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1192,12 +1277,14 @@ describe("EnvironmentSupervisor", () => {
   it.effect("does not report a session lost while suspended as a failed connection", () =>
     Effect.gen(function* () {
       const allowReconnect = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         prepare: (attempt) =>
           attempt === 2
             ? Deferred.await(allowReconnect).pipe(Effect.as(PREPARED_CONNECTION))
             : Effect.succeed(PREPARED_CONNECTION),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1214,10 +1301,12 @@ describe("EnvironmentSupervisor", () => {
       });
 
       yield* harness.wake("application-active");
+
       const replacing = yield* awaitState(
         supervisor.state,
         (state) => state.phase === "connecting" && state.stage === "preparing",
       );
+
       expect(presentConnectionState(replacing).error).toBeNull();
 
       yield* Deferred.succeed(allowReconnect, undefined);
@@ -1236,6 +1325,7 @@ describe("EnvironmentSupervisor", () => {
         probe: (attempt) => (attempt === 2 ? Effect.never : Effect.void),
         checkHost: () => Effect.succeed("answered"),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1266,6 +1356,7 @@ describe("EnvironmentSupervisor", () => {
       const harness = yield* makeHarness({
         prepare: (attempt) => (attempt === 2 ? Effect.never : Effect.succeed(PREPARED_CONNECTION)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1294,12 +1385,14 @@ describe("EnvironmentSupervisor", () => {
     Effect.gen(function* () {
       const probeCount = yield* Ref.make(0);
       const probeCalled = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         probe: () =>
           Ref.update(probeCount, (count) => count + 1).pipe(
             Effect.andThen(Deferred.succeed(probeCalled, undefined)),
           ),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1318,9 +1411,11 @@ describe("EnvironmentSupervisor", () => {
   it.effect("keeps a live mobile session after a long background resume", () =>
     Effect.gen(function* () {
       const probeCount = yield* Ref.make(0);
+
       const harness = yield* makeHarness({
         probe: () => Ref.update(probeCount, (count) => count + 1),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1344,6 +1439,7 @@ describe("EnvironmentSupervisor", () => {
   }) =>
     Effect.gen(function* () {
       const hostChecks = yield* Ref.make<ReadonlyArray<string>>([]);
+
       const harness = yield* makeHarness({
         prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
         initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
@@ -1353,6 +1449,7 @@ describe("EnvironmentSupervisor", () => {
             Effect.map((checks) => options?.checkHost?.(checks.length) ?? "answered"),
           ),
       });
+
       return { ...harness, hostChecks };
     });
 
@@ -1361,6 +1458,7 @@ describe("EnvironmentSupervisor", () => {
     (wakeup) =>
       Effect.gen(function* () {
         const harness = yield* makeSilentSocketHarness();
+
         const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
           initiallyDesired: true,
         }).pipe(Effect.provide(harness.dependencies));
@@ -1383,6 +1481,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("replaces a remote socket only after 2.5 seconds of silence", () =>
     Effect.gen(function* () {
       const harness = yield* makeSilentSocketHarness();
+
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1404,6 +1503,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("replaces a silent remote socket without the wait after a long resume", () =>
     Effect.gen(function* () {
       const harness = yield* makeSilentSocketHarness();
+
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1424,6 +1524,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("replaces a silent socket even while the network reports offline", () =>
     Effect.gen(function* () {
       const harness = yield* makeSilentSocketHarness();
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1441,11 +1542,13 @@ describe("EnvironmentSupervisor", () => {
   it.effect("checks the primary environment's socket when the device reports offline", () =>
     Effect.gen(function* () {
       const harness = yield* makeSilentSocketHarness();
+
       const target = new PrimaryConnectionTarget({
         ...TARGET,
         httpBaseUrl: "http://127.0.0.1:3773",
         wsBaseUrl: "ws://127.0.0.1:3773",
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(
         { ...TARGET_ENTRY, target },
         { initiallyDesired: true },
@@ -1464,6 +1567,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("replaces a remote socket after a long resume while the network reports offline", () =>
     Effect.gen(function* () {
       const harness = yield* makeSilentSocketHarness();
+
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1482,6 +1586,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("checks the host afresh when the network changes after a frame", () =>
     Effect.gen(function* () {
       const frames = yield* Ref.make(0);
+
       const harness = yield* makeHarness({
         prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
         initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
@@ -1489,6 +1594,7 @@ describe("EnvironmentSupervisor", () => {
         inboundFrames: Ref.get(frames),
         checkHost: () => Effect.succeed("answered"),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1514,6 +1620,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("keeps a running check's window when the network changes during a long resume", () =>
     Effect.gen(function* () {
       const harness = yield* makeSilentSocketHarness();
+
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1536,6 +1643,7 @@ describe("EnvironmentSupervisor", () => {
       const harness = yield* makeSilentSocketHarness({
         checkHost: (check) => (check === 1 ? "silent" : "answered"),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1559,6 +1667,7 @@ describe("EnvironmentSupervisor", () => {
       const harness = yield* makeSilentSocketHarness({
         probe: (attempt) => (attempt === 1 ? Effect.sleep("4 seconds") : Effect.void),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1575,6 +1684,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("checks the host when a network change arrives during a foreground probe", () =>
     Effect.gen(function* () {
       const harness = yield* makeSilentSocketHarness();
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1599,6 +1709,7 @@ describe("EnvironmentSupervisor", () => {
     (wakeup) =>
       Effect.gen(function* () {
         const frames = yield* Ref.make(0);
+
         const harness = yield* makeHarness({
           prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
           initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
@@ -1606,6 +1717,7 @@ describe("EnvironmentSupervisor", () => {
           inboundFrames: Ref.get(frames),
           checkHost: () => Ref.update(frames, (count) => count + 1).pipe(Effect.as("answered")),
         });
+
         const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
           initiallyDesired: true,
         }).pipe(Effect.provide(harness.dependencies));
@@ -1622,6 +1734,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("keeps a long-resume socket that delivers a frame during a slow host check", () =>
     Effect.gen(function* () {
       const frames = yield* Ref.make(0);
+
       const harness = yield* makeHarness({
         prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
         initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
@@ -1629,6 +1742,7 @@ describe("EnvironmentSupervisor", () => {
         inboundFrames: Ref.get(frames),
         checkHost: () => Effect.sleep("2 seconds").pipe(Effect.as("answered")),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1652,6 +1766,7 @@ describe("EnvironmentSupervisor", () => {
         probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
         checkHost: () => Effect.succeed("silent"),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1678,6 +1793,7 @@ describe("EnvironmentSupervisor", () => {
           probe: (attempt) => (attempt === 1 ? Effect.sleep("4 seconds") : Effect.void),
           checkHost: () => "silent",
         });
+
         const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
           initiallyDesired: true,
         }).pipe(Effect.provide(harness.dependencies));
@@ -1696,6 +1812,7 @@ describe("EnvironmentSupervisor", () => {
       const harness = yield* makeHarness({
         probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1707,10 +1824,12 @@ describe("EnvironmentSupervisor", () => {
       expect(yield* Ref.get(harness.sessionCount)).toBe(1);
 
       yield* TestClock.adjust("1 millis");
+
       const reconnected = yield* awaitState(
         supervisor.state,
         (state) => state.phase === "connected" && state.generation === 2,
       );
+
       expect(reconnected.lastFailure).toBeNull();
     }).pipe(Effect.provide(TestClock.layer())),
   );
@@ -1718,12 +1837,14 @@ describe("EnvironmentSupervisor", () => {
   it.effect("reconnects immediately when the session closes during a resume probe", () =>
     Effect.gen(function* () {
       const probeStarted = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         probe: (attempt) =>
           attempt === 1
             ? Deferred.succeed(probeStarted, undefined).pipe(Effect.andThen(Effect.never))
             : Effect.void,
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1737,6 +1858,7 @@ describe("EnvironmentSupervisor", () => {
         supervisor.state,
         (state) => state.phase === "connected" && state.generation === 2,
       );
+
       expect(reconnected.attempt).toBe(1);
       expect(yield* Ref.get(harness.sessionCount)).toBe(2);
     }).pipe(Effect.provide(TestClock.layer())),
@@ -1745,6 +1867,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("reconnects immediately when the foreground liveness probe fails", () =>
     Effect.gen(function* () {
       const allowReconnect = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         prepare: (attempt) =>
           attempt === 2
@@ -1753,16 +1876,19 @@ describe("EnvironmentSupervisor", () => {
         probe: (attempt) =>
           attempt === 1 ? Effect.fail(transient("The live session is stale.")) : Effect.void,
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
 
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
       yield* harness.wake("application-active");
+
       const reconnecting = yield* awaitState(
         supervisor.state,
         (state) => state.phase === "connecting",
       );
+
       expect(reconnecting.attempt).toBe(1);
       expect(reconnecting.lastFailure).toBeNull();
       expect(Option.isNone(yield* SubscriptionRef.get(supervisor.session))).toBe(true);
@@ -1781,9 +1907,11 @@ describe("EnvironmentSupervisor", () => {
   it.effect("honors an explicit disconnect while a foreground probe is stalled", () =>
     Effect.gen(function* () {
       const probeStarted = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         probe: () => Deferred.succeed(probeStarted, undefined).pipe(Effect.andThen(Effect.never)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1804,6 +1932,7 @@ describe("EnvironmentSupervisor", () => {
       Effect.gen(function* () {
         const probeCount = yield* Ref.make(0);
         const probeStarted = yield* Queue.unbounded<number>();
+
         const harness = yield* makeHarness({
           probe: () =>
             Ref.updateAndGet(probeCount, (count) => count + 1).pipe(
@@ -1811,6 +1940,7 @@ describe("EnvironmentSupervisor", () => {
               Effect.flatMap((call) => (call === 1 ? Effect.never : Effect.void)),
             ),
         });
+
         const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
           initiallyDesired: true,
         }).pipe(Effect.provide(harness.dependencies));
@@ -1839,10 +1969,12 @@ describe("EnvironmentSupervisor", () => {
   it.effect("replaces a session when the automatic follow-up probe also goes unanswered", () =>
     Effect.gen(function* () {
       const probeCount = yield* Ref.make(0);
+
       const harness = yield* makeHarness({
         probe: () =>
           Ref.update(probeCount, (count) => count + 1).pipe(Effect.andThen(Effect.never)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1869,9 +2001,11 @@ describe("EnvironmentSupervisor", () => {
   it.effect("replaces a session when a retry lands late in a slow foreground probe", () =>
     Effect.gen(function* () {
       const probeStarted = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         probe: () => Deferred.succeed(probeStarted, undefined).pipe(Effect.andThen(Effect.never)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1898,6 +2032,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("does not churn a healthy session when credentials change", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1915,16 +2050,20 @@ describe("EnvironmentSupervisor", () => {
   it.effect("releases and reconnects a relay session when credentials change", () =>
     Effect.gen(function* () {
       const relaySpans: Array<Tracer.NativeSpan> = [];
+
       const relayTracer = Tracer.make({
         span(options) {
           const span = new Tracer.NativeSpan(options);
           relaySpans.push(span);
+
           return span;
         },
       });
+
       const harness = yield* makeHarness({
         prepare: () => Effect.succeed(preparedFor(RELAY_TARGET)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(
@@ -1943,6 +2082,7 @@ describe("EnvironmentSupervisor", () => {
       expect(yield* Ref.get(harness.releaseCount)).toBe(1);
       const attempts = relaySpans.filter((span) => span.name === "relay.connection.attempt");
       expect(attempts).toHaveLength(2);
+
       for (const span of attempts) {
         expect(span.attributes.get("environment.id")).toBe(RELAY_TARGET.environmentId);
         expect(span.attributes.get("environment.target.kind")).toBe(RELAY_TARGET._tag);
@@ -1958,6 +2098,7 @@ describe("EnvironmentSupervisor", () => {
         wsBaseUrl: TARGET.wsBaseUrl,
         providerKind: "cloudflare_tunnel" as const,
       };
+
       const token = yield* Ref.make(
         Option.some(
           new TokenStore.RemoteDpopAccessToken({
@@ -1971,14 +2112,17 @@ describe("EnvironmentSupervisor", () => {
           }),
         ),
       );
+
       const bootstrapFails = yield* Ref.make(false);
       const bootstrapCalls = yield* Ref.make(0);
       const httpPaths: Array<string> = [];
       const sessionAuthorizations: Array<string | null> = [];
+
       const fetchFn = ((input, init) => {
         const request = new Request(input, init);
         const pathname = new URL(request.url).pathname;
         httpPaths.push(pathname);
+
         switch (pathname) {
           case "/.well-known/t3/environment":
             return Promise.resolve(
@@ -2010,6 +2154,7 @@ describe("EnvironmentSupervisor", () => {
           case "/api/auth/session": {
             const authorization = request.headers.get("authorization");
             sessionAuthorizations.push(authorization);
+
             return Promise.resolve(
               Response.json({
                 authenticated: authorization === "DPoP access-token-2",
@@ -2023,15 +2168,19 @@ describe("EnvironmentSupervisor", () => {
               }),
             );
           }
+
           default:
             return Promise.reject(new Error(`Unexpected HTTP request to ${request.url}`));
         }
       }) satisfies typeof fetch;
+
       const signer = ManagedRelay.ManagedRelayDpopSigner.of({
         thumbprint: Effect.succeed("test-thumbprint"),
         createProof: () => Effect.succeed("test-proof"),
       });
+
       const unused = () => Effect.die("Unexpected relay operation.");
+
       const relay = ManagedRelay.ManagedRelayClient.of({
         relayUrl: "https://relay.example.test",
         listEnvironments: unused,
@@ -2045,6 +2194,7 @@ describe("EnvironmentSupervisor", () => {
         getEnvironmentStatus: unused,
         connectEnvironment: Effect.fn("TestConnectionHttp.connectEnvironment")(function* () {
           yield* Ref.update(bootstrapCalls, (count) => count + 1);
+
           if (yield* Ref.get(bootstrapFails)) {
             return yield* new ManagedRelay.ManagedRelayRequestTimeoutError({
               activity: "Relay environment connection",
@@ -2052,6 +2202,7 @@ describe("EnvironmentSupervisor", () => {
               traceId: null,
             });
           }
+
           return {
             environmentId: TARGET.environmentId,
             endpoint,
@@ -2065,7 +2216,9 @@ describe("EnvironmentSupervisor", () => {
         getAgentActivitySnapshot: unused,
         resetTokenCache: Effect.void,
       });
+
       const layerHttp = RpcHttp.layerRemoteHttpClient(fetchFn);
+
       const remoteAuthorization = yield* RemoteEnvironmentAuthorization.make.pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -2091,18 +2244,22 @@ describe("EnvironmentSupervisor", () => {
           ),
         ),
       );
+
       const harness = yield* makeHarness({
         prepare: () =>
           remoteAuthorization
             .authorizeDpop({ expectedEnvironmentId: TARGET.environmentId })
             .pipe(Effect.map((prepared) => ({ ...prepared, target: RELAY_TARGET }))),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
+
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
       const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
       const prepared = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared));
+
       const readSession = fetchEnvironmentSessionState({
         prepared,
         signer: Option.some(signer),
@@ -2141,6 +2298,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("does not lose an explicit disconnect among concurrent wakeup signals", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2167,9 +2325,10 @@ describe("EnvironmentSupervisor routes", () => {
   it.effect("connects over relay before a slow LAN reachability check times out", () =>
     Effect.gen(function* () {
       const checkingLan = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         checkRoute: (route) =>
-          route.target._tag === "BearerConnectionTarget"
+          Predicate.isTagged(route.target, "BearerConnectionTarget")
             ? Deferred.succeed(checkingLan, undefined).pipe(
                 Effect.andThen(Effect.sleep("2500 millis")),
                 Effect.as("silent" as const),
@@ -2177,6 +2336,7 @@ describe("EnvironmentSupervisor routes", () => {
             : Effect.succeed("unchecked"),
         prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2198,6 +2358,7 @@ describe("EnvironmentSupervisor routes", () => {
         label: TARGET.label,
         connectionId: "bearer:second-lan",
       });
+
       const entry: ConnectionCatalogEntry = {
         ...LAN_THEN_RELAY_ENTRY,
         alternateRoutes: [
@@ -2216,11 +2377,13 @@ describe("EnvironmentSupervisor routes", () => {
           { target: RELAY_TARGET, profile: Option.none() },
         ],
       };
+
       const checking = yield* Ref.make(0);
       const checkingLans = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         checkRoute: (route) =>
-          route.target._tag === "BearerConnectionTarget"
+          Predicate.isTagged(route.target, "BearerConnectionTarget")
             ? Ref.updateAndGet(checking, (count) => count + 1).pipe(
                 Effect.flatMap((count) =>
                   count === 2 ? Deferred.succeed(checkingLans, undefined) : Effect.void,
@@ -2231,6 +2394,7 @@ describe("EnvironmentSupervisor routes", () => {
             : Effect.succeed("unchecked"),
         prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(entry, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2247,9 +2411,10 @@ describe("EnvironmentSupervisor routes", () => {
   it.effect("still prefers a LAN route that responds within its head start", () =>
     Effect.gen(function* () {
       const checkingLan = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         checkRoute: (route) =>
-          route.target._tag === "BearerConnectionTarget"
+          Predicate.isTagged(route.target, "BearerConnectionTarget")
             ? Deferred.succeed(checkingLan, undefined).pipe(
                 Effect.andThen(Effect.sleep("100 millis")),
                 Effect.as("answered" as const),
@@ -2257,6 +2422,7 @@ describe("EnvironmentSupervisor routes", () => {
             : Effect.succeed("unchecked"),
         prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2278,6 +2444,7 @@ describe("EnvironmentSupervisor routes", () => {
         label: TARGET.label,
         connectionId: "bearer:tailnet",
       });
+
       // No relay: a Tailscale-only client away from the LAN.
       const entry: ConnectionCatalogEntry = {
         ...LAN_THEN_RELAY_ENTRY,
@@ -2297,8 +2464,10 @@ describe("EnvironmentSupervisor routes", () => {
           },
         ],
       };
+
       const checking = yield* Ref.make(0);
       const checkingBoth = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         checkRoute: (route) =>
           Ref.updateAndGet(checking, (count) => count + 1).pipe(
@@ -2313,11 +2482,12 @@ describe("EnvironmentSupervisor routes", () => {
           ),
         // The dead LAN address never answers the connection itself either.
         prepare: (_attempt, target) =>
-          target._tag === "BearerConnectionTarget" &&
+          Predicate.isTagged(target, "BearerConnectionTarget") &&
           target.connectionId === LAN_TARGET.connectionId
             ? Effect.never
             : Effect.succeed(preparedFor(target)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(entry, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2337,9 +2507,10 @@ describe("EnvironmentSupervisor routes", () => {
     Effect.gen(function* () {
       const checkingLan = yield* Deferred.make<void>();
       const attempted: string[] = [];
+
       const harness = yield* makeHarness({
         checkRoute: (route) =>
-          route.target._tag === "BearerConnectionTarget"
+          Predicate.isTagged(route.target, "BearerConnectionTarget")
             ? Deferred.succeed(checkingLan, undefined).pipe(
                 Effect.andThen(Effect.sleep("2500 millis")),
                 Effect.as("answered" as const),
@@ -2347,11 +2518,13 @@ describe("EnvironmentSupervisor routes", () => {
             : Effect.succeed("unchecked"),
         prepare: (_attempt, target) => {
           attempted.push(target._tag);
-          return target._tag === "RelayConnectionTarget"
+
+          return Predicate.isTagged(target, "RelayConnectionTarget")
             ? Effect.fail(blocked("Sign in to T3 Connect."))
             : Effect.succeed(preparedFor(target));
         },
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2367,9 +2540,10 @@ describe("EnvironmentSupervisor routes", () => {
     Effect.gen(function* () {
       const checkingLan = yield* Deferred.make<void>();
       const attempted: string[] = [];
+
       const harness = yield* makeHarness({
         checkRoute: (route) =>
-          route.target._tag === "BearerConnectionTarget"
+          Predicate.isTagged(route.target, "BearerConnectionTarget")
             ? Deferred.succeed(checkingLan, undefined).pipe(
                 Effect.andThen(Effect.sleep("2500 millis")),
                 Effect.as("silent" as const),
@@ -2377,11 +2551,13 @@ describe("EnvironmentSupervisor routes", () => {
             : Effect.succeed("unchecked"),
         prepare: (_attempt, target) => {
           attempted.push(target._tag);
-          return target._tag === "RelayConnectionTarget"
+
+          return Predicate.isTagged(target, "RelayConnectionTarget")
             ? Effect.fail(transient("Relay socket closed."))
             : Effect.never;
         },
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2397,9 +2573,12 @@ describe("EnvironmentSupervisor routes", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness({
         checkRoute: (route) =>
-          Effect.succeed(route.target._tag === "BearerConnectionTarget" ? "silent" : "unchecked"),
+          Effect.succeed(
+            Predicate.isTagged(route.target, "BearerConnectionTarget") ? "silent" : "unchecked",
+          ),
         prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2416,10 +2595,11 @@ describe("EnvironmentSupervisor routes", () => {
       const harness = yield* makeHarness({
         checkRoute: () => Effect.succeed("answered"),
         prepare: (_attempt, target) =>
-          target._tag === "BearerConnectionTarget"
+          Predicate.isTagged(target, "BearerConnectionTarget")
             ? Effect.fail(blocked("The environment credential is invalid."))
             : Effect.succeed(preparedFor(target)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2446,14 +2626,16 @@ describe("EnvironmentSupervisor routes", () => {
           failureCause: "clock_skew",
         }),
       ];
+
       for (const failure of failures) {
         const harness = yield* makeHarness({
           checkRoute: () => Effect.succeed("answered"),
           prepare: (_attempt, target) =>
-            target._tag === "BearerConnectionTarget"
+            Predicate.isTagged(target, "BearerConnectionTarget")
               ? Effect.fail(failure)
               : Effect.succeed(preparedFor(target)),
         });
+
         const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
           initiallyDesired: true,
         }).pipe(Effect.provide(harness.dependencies));
@@ -2468,14 +2650,16 @@ describe("EnvironmentSupervisor routes", () => {
     Effect.gen(function* () {
       const lanReachable = yield* Ref.make(false);
       const lanRefuses = yield* Ref.make(true);
+
       const checkRoute = (route: ConnectionRoute) =>
-        route.target._tag === "BearerConnectionTarget"
+        Predicate.isTagged(route.target, "BearerConnectionTarget")
           ? Ref.get(lanReachable).pipe(
               Effect.map((reachable): ConnectionDriver.RouteCheck =>
                 reachable ? "answered" : "silent",
               ),
             )
           : Effect.succeed<ConnectionDriver.RouteCheck>("unchecked");
+
       const harness = yield* makeHarness({
         checkRoute,
         preflight: (route) =>
@@ -2483,7 +2667,7 @@ describe("EnvironmentSupervisor routes", () => {
             checkRoute(route),
             Ref.get(lanRefuses).pipe(
               Effect.flatMap((refuses) =>
-                refuses && route.target._tag === "BearerConnectionTarget"
+                refuses && Predicate.isTagged(route.target, "BearerConnectionTarget")
                   ? Effect.fail(hostRefusal())
                   : Effect.succeed(preparedFor(route.target)),
               ),
@@ -2491,6 +2675,7 @@ describe("EnvironmentSupervisor routes", () => {
           ),
         prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2500,10 +2685,12 @@ describe("EnvironmentSupervisor routes", () => {
 
       yield* Ref.set(lanReachable, true);
       yield* harness.wake("network-changed");
+
       const state = yield* awaitState(
         supervisor.state,
         (value) => value.refusedRouteIds.length > 0,
       );
+
       expect(state).toMatchObject({
         phase: "connected",
         generation: connected.generation,
@@ -2515,10 +2702,12 @@ describe("EnvironmentSupervisor routes", () => {
 
       yield* Ref.set(lanRefuses, false);
       yield* harness.wake("network-changed");
+
       const overLan = yield* awaitState(
         supervisor.state,
         (value) => value.phase === "connected" && value.generation > connected.generation,
       );
+
       expect(
         connectionRouteId(
           Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target,
@@ -2535,6 +2724,7 @@ describe("EnvironmentSupervisor routes", () => {
         label: TARGET.label,
         connectionId: "bearer:loopback",
       });
+
       const entry: ConnectionCatalogEntry = {
         target: loopbackTarget,
         profile: Option.some(
@@ -2549,7 +2739,9 @@ describe("EnvironmentSupervisor routes", () => {
         alternateRoutes: [LAN_ROUTE, { target: RELAY_TARGET, profile: Option.none() }],
         enabled: true,
       };
+
       const lanReachable = yield* Ref.make(false);
+
       const checkRoute = (route: ConnectionRoute) =>
         connectionRouteId(route.target) === LAN_TARGET.connectionId
           ? Ref.get(lanReachable).pipe(
@@ -2558,18 +2750,21 @@ describe("EnvironmentSupervisor routes", () => {
               ),
             )
           : Effect.succeed<ConnectionDriver.RouteCheck>(
-              route.target._tag === "BearerConnectionTarget" ? "answered" : "unchecked",
+              Predicate.isTagged(route.target, "BearerConnectionTarget") ? "answered" : "unchecked",
             );
+
       const prepare = (target: ConnectionTarget) =>
         connectionRouteId(target) === loopbackTarget.connectionId
           ? Effect.fail(hostRefusal())
           : Effect.succeed(preparedFor(target));
+
       const harness = yield* makeHarness({
         checkRoute,
         preflight: (route) =>
           ConnectionDriver.preflightRoute(checkRoute(route), prepare(route.target)),
         prepare: (_attempt, target) => prepare(target),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(entry, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2578,6 +2773,7 @@ describe("EnvironmentSupervisor routes", () => {
         supervisor.state,
         (state) => state.phase === "connected" && state.generation === 1,
       );
+
       expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
         "RelayConnectionTarget",
       );
@@ -2585,10 +2781,12 @@ describe("EnvironmentSupervisor routes", () => {
 
       yield* Ref.set(lanReachable, true);
       yield* harness.wake("network-changed");
+
       const overLan = yield* awaitState(
         supervisor.state,
         (state) => state.phase === "connected" && state.generation === 2,
       );
+
       expect(
         connectionRouteId(
           Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target,
@@ -2604,6 +2802,7 @@ describe("EnvironmentSupervisor routes", () => {
         checkRoute: () => Effect.succeed("silent"),
         prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2619,10 +2818,11 @@ describe("EnvironmentSupervisor routes", () => {
       const harness = yield* makeHarness({
         checkRoute: () => Effect.succeed("answered"),
         prepare: (_attempt, target) =>
-          target._tag === "RelayConnectionTarget"
+          Predicate.isTagged(target, "RelayConnectionTarget")
             ? Effect.fail(blocked("Sign in to T3 Connect."))
             : Effect.fail(transient("LAN socket refused.")),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2635,15 +2835,17 @@ describe("EnvironmentSupervisor routes", () => {
   it.effect("moves back to the LAN route when the network changes and it answers again", () =>
     Effect.gen(function* () {
       const lanReachable = yield* Ref.make(false);
+
       const harness = yield* makeHarness({
         checkRoute: (route) =>
-          route.target._tag === "BearerConnectionTarget"
+          Predicate.isTagged(route.target, "BearerConnectionTarget")
             ? Ref.get(lanReachable).pipe(
                 Effect.map((reachable) => (reachable ? "answered" : "silent")),
               )
             : Effect.succeed("unchecked"),
         prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2675,9 +2877,10 @@ describe("EnvironmentSupervisor routes", () => {
     Effect.gen(function* () {
       const lanReachable = yield* Ref.make(false);
       const lanChecks = yield* Ref.make(0);
+
       const harness = yield* makeHarness({
         checkRoute: (route) =>
-          route.target._tag === "BearerConnectionTarget"
+          Predicate.isTagged(route.target, "BearerConnectionTarget")
             ? Ref.update(lanChecks, (count) => count + 1).pipe(
                 Effect.andThen(Ref.get(lanReachable)),
                 Effect.map((reachable) => (reachable ? "answered" : "silent")),
@@ -2685,6 +2888,7 @@ describe("EnvironmentSupervisor routes", () => {
             : Effect.succeed("unchecked"),
         prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2699,6 +2903,7 @@ describe("EnvironmentSupervisor routes", () => {
       for (let minute = 0; minute < 10; minute += 1) {
         yield* TestClock.adjust("60 seconds");
       }
+
       expect(yield* Ref.get(lanChecks)).toBe(3);
 
       yield* Ref.set(lanReachable, true);
@@ -2716,15 +2921,19 @@ describe("EnvironmentSupervisor routes", () => {
   it.effect("keeps checking a LAN route every minute when it answers but cannot be prepared", () =>
     Effect.gen(function* () {
       const lanPreflights = yield* Ref.make(0);
+
       const harness = yield* makeHarness({
         checkRoute: (route) =>
-          Effect.succeed(route.target._tag === "BearerConnectionTarget" ? "silent" : "unchecked"),
+          Effect.succeed(
+            Predicate.isTagged(route.target, "BearerConnectionTarget") ? "silent" : "unchecked",
+          ),
         preflight: (route) =>
-          route.target._tag === "BearerConnectionTarget"
+          Predicate.isTagged(route.target, "BearerConnectionTarget")
             ? Ref.update(lanPreflights, (count) => count + 1).pipe(Effect.as("unprepared" as const))
             : Effect.succeed("unchecked"),
         prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2733,9 +2942,11 @@ describe("EnvironmentSupervisor routes", () => {
         supervisor.state,
         (state) => state.phase === "connected" && state.generation === 1,
       );
+
       for (let minute = 0; minute < 10; minute += 1) {
         yield* TestClock.adjust("60 seconds");
       }
+
       expect(yield* Ref.get(lanPreflights)).toBe(10);
     }),
   );
@@ -2747,19 +2958,22 @@ describe("EnvironmentSupervisor routes", () => {
       const finishCheck = yield* Deferred.make<void>();
       const woke = yield* Ref.make(false);
       const wakeupHandled = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         checkRoute: (route) =>
-          route.target._tag === "BearerConnectionTarget"
+          Predicate.isTagged(route.target, "BearerConnectionTarget")
             ? Ref.updateAndGet(lanChecks, (count) => count + 1).pipe(
                 Effect.flatMap((check) =>
-                  check === 1
-                    ? Effect.succeed("silent" as const)
-                    : check === 2
-                      ? Deferred.succeed(checkStarted, undefined).pipe(
-                          Effect.andThen(Deferred.await(finishCheck)),
-                          Effect.as("silent" as const),
-                        )
-                      : Effect.succeed("answered" as const),
+                  Match.value(check).pipe(
+                    Match.when(1, () => Effect.succeed("silent" as const)),
+                    Match.when(2, () =>
+                      Deferred.succeed(checkStarted, undefined).pipe(
+                        Effect.andThen(Deferred.await(finishCheck)),
+                        Effect.as("silent" as const),
+                      ),
+                    ),
+                    Match.orElse(() => Effect.succeed("answered" as const)),
+                  ),
                 ),
               )
             : Effect.succeed("unchecked"),
@@ -2773,6 +2987,7 @@ describe("EnvironmentSupervisor routes", () => {
             Effect.asVoid,
           ),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2801,9 +3016,10 @@ describe("EnvironmentSupervisor routes", () => {
   it.effect("moves off a dead LAN socket when the phone switches to cellular", () =>
     Effect.gen(function* () {
       const lanReachable = yield* Ref.make(true);
+
       const harness = yield* makeHarness({
         checkRoute: (route) =>
-          route.target._tag === "BearerConnectionTarget"
+          Predicate.isTagged(route.target, "BearerConnectionTarget")
             ? Ref.get(lanReachable).pipe(
                 Effect.map((reachable) => (reachable ? "answered" : "silent")),
               )
@@ -2814,6 +3030,7 @@ describe("EnvironmentSupervisor routes", () => {
             Effect.flatMap((reachable) => (reachable ? Effect.void : Effect.never)),
           ),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -2851,12 +3068,14 @@ describe("EnvironmentSupervisor routes", () => {
                 profile: Option.some(
                   new BearerConnectionProfile({
                     ...Option.getOrThrow(LAN_ROUTE.profile),
-                    ...(discovery === "withdrawn-upgrade"
-                      ? {
-                          httpBaseUrl: "https://old.example.test/",
-                          wsBaseUrl: "wss://old.example.test/",
-                        }
-                      : {}),
+                    httpBaseUrl:
+                      discovery === "withdrawn-upgrade"
+                        ? "https://old.example.test/"
+                        : Option.getOrThrow(LAN_ROUTE.profile).httpBaseUrl,
+                    wsBaseUrl:
+                      discovery === "withdrawn-upgrade"
+                        ? "wss://old.example.test/"
+                        : Option.getOrThrow(LAN_ROUTE.profile).wsBaseUrl,
                     learned: true,
                     authorization: "t3-connect",
                   }),
@@ -2869,12 +3088,14 @@ describe("EnvironmentSupervisor routes", () => {
                 profile: Option.none(),
                 enabled: true,
               };
+
         const initialProcessed = yield* Deferred.make<void>();
         const discoveryProcessed = yield* Deferred.make<void>();
         const discoveryStarted = yield* Deferred.make<void>();
         const finishDiscovery = yield* Deferred.make<void>();
         const lateAddress = "https://fixture.tail1234.ts.net/";
         const learned = yield* Ref.make<ReadonlyArray<string>>([]);
+
         const harness = yield* makeHarness({
           configEvents:
             discovery !== "initial"
@@ -2882,49 +3103,53 @@ describe("EnvironmentSupervisor routes", () => {
                   Stream.make({
                     version: 1 as const,
                     type: "snapshot" as const,
-                    config: (discovery === "omitted"
-                      ? {}
-                      : { directEndpoints: [] }) as unknown as ServerConfig,
+                    config: partialConfig(discovery === "omitted" ? {} : { directEndpoints: [] }),
                   }).pipe(Stream.ensuring(Deferred.succeed(initialProcessed, undefined))),
                   Stream.fromEffect(
                     Deferred.await(finishDiscovery).pipe(
                       Effect.as({
                         version: 1 as const,
                         type: "snapshot" as const,
-                        config: {
+                        config: partialConfig({
                           directEndpoints: [{ kind: "tailnet", httpBaseUrl: lateAddress }],
-                        } as unknown as ServerConfig,
+                        }),
                       }),
                     ),
                   ),
                 ).pipe(Stream.ensuring(Deferred.succeed(discoveryProcessed, undefined)))
               : undefined,
           checkRoute: (route) =>
-            route.target._tag === "BearerConnectionTarget"
+            Predicate.isTagged(route.target, "BearerConnectionTarget")
               ? Effect.succeed("answered")
               : Effect.succeed("unchecked"),
           prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
           initialConfig: () =>
-            Effect.succeed({
-              directEndpoints:
-                discovery !== "initial"
-                  ? []
-                  : [{ kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" }],
-            } as unknown as ServerConfig),
+            Effect.succeed(
+              partialConfig({
+                directEndpoints:
+                  discovery !== "initial"
+                    ? []
+                    : [{ kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" }],
+              }),
+            ),
         });
+
         const current = yield* Ref.make(relayEntry);
+
         const supervisor = yield* EnvironmentSupervisor.make(relayEntry, {
           initiallyDesired: true,
           learnRoutes: ({ activeRoute, reported }) =>
             Effect.gen(function* () {
               yield* Deferred.succeed(discoveryStarted, undefined);
               const entry = yield* Ref.get(current);
+
               const routes = mergeLearnedRoutes({
                 entry,
                 activeRoute,
                 reported,
                 allowInsecure: true,
               });
+
               if (routes === null) return Option.none();
               const next = entryWithRoutes(entry, routes);
               yield* Ref.set(current, next);
@@ -2932,6 +3157,7 @@ describe("EnvironmentSupervisor routes", () => {
                 ...all,
                 ...routes.filter(isLearned).map((route) => connectionRouteId(route.target)),
               ]);
+
               return Option.some(next);
             }),
         }).pipe(Effect.provide(harness.dependencies));
@@ -2943,21 +3169,27 @@ describe("EnvironmentSupervisor routes", () => {
         } else {
           yield* Deferred.await(discoveryStarted);
         }
+
         yield* Deferred.succeed(finishDiscovery, undefined);
+
         if (discovery === "withdrawn-upgrade") {
           yield* Deferred.await(discoveryProcessed);
           yield* TestClock.adjust("60 seconds");
           expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(2);
+
           return;
         }
+
         if (discovery === "withdrawn" || discovery === "omitted") {
           yield* Deferred.await(discoveryProcessed);
           expect(yield* Ref.get(learned)).toContain(
             `learned:${TARGET.environmentId}:https://fixture.tail1234.ts.net`,
           );
           expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+
           return;
         }
+
         yield* awaitState(
           supervisor.state,
           (state) => state.phase === "connected" && state.generation === 2,
@@ -2978,6 +3210,7 @@ describe("EnvironmentSupervisor background fibers", () => {
       const harness = yield* makeHarness();
       const status = yield* SubscriptionRef.make<NetworkStatus>("offline");
       const subscriptions = yield* Ref.make(0);
+
       const dying = Connectivity.Connectivity.of({
         status: SubscriptionRef.get(status),
         changes: Stream.unwrap(
@@ -2990,12 +3223,14 @@ describe("EnvironmentSupervisor background fibers", () => {
           ),
         ),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(
         Effect.provideService(Connectivity.Connectivity, dying),
         Effect.provide(harness.dependencies),
       );
+
       yield* TestClock.adjust("10 minutes");
       expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("offline");
 
@@ -3010,6 +3245,7 @@ describe("EnvironmentSupervisor background fibers", () => {
       const harness = yield* makeHarness({ probe: () => Effect.never });
       const returns = yield* SubscriptionRef.make(0);
       const subscriptions = yield* Ref.make(0);
+
       const dying = ConnectionWakeups.ConnectionWakeups.of({
         changes: Stream.unwrap(
           Ref.updateAndGet(subscriptions, (count) => count + 1).pipe(
@@ -3024,12 +3260,14 @@ describe("EnvironmentSupervisor background fibers", () => {
           ),
         ),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
       }).pipe(
         Effect.provideService(ConnectionWakeups.ConnectionWakeups, dying),
         Effect.provide(harness.dependencies),
       );
+
       yield* TestClock.adjust("10 minutes");
       expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
         phase: "connected",
@@ -3052,9 +3290,10 @@ describe("EnvironmentSupervisor background fibers", () => {
     Effect.gen(function* () {
       const lanReachable = yield* Ref.make(false);
       const preflights = yield* Ref.make(0);
+
       const harness = yield* makeHarness({
         checkRoute: (route) =>
-          route.target._tag === "BearerConnectionTarget"
+          Predicate.isTagged(route.target, "BearerConnectionTarget")
             ? Ref.get(lanReachable).pipe(
                 Effect.map((reachable) => (reachable ? "answered" : "silent")),
               )
@@ -3071,9 +3310,11 @@ describe("EnvironmentSupervisor background fibers", () => {
           ),
         prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
       });
+
       const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
+
       yield* awaitState(
         supervisor.state,
         (state) => state.phase === "connected" && state.generation === 1,
@@ -3082,9 +3323,11 @@ describe("EnvironmentSupervisor background fibers", () => {
       expect(yield* Ref.get(preflights)).toBeGreaterThanOrEqual(1);
 
       yield* Ref.set(lanReachable, true);
+
       for (let minute = 0; minute < 60; minute += 1) {
         yield* TestClock.adjust("60 seconds");
       }
+
       expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
         "BearerConnectionTarget",
       );

@@ -27,9 +27,11 @@ export function assertTurnInterruptOutput(
     "run_interrupt_result",
   ]);
   assertUserMessagesInclude(projection, [TURN_INTERRUPT_PROMPT]);
+
   const interruptRequest = projection.turnItems.find(
     (item) => item.type === "run_interrupt_request",
   );
+
   const interruptResult = projection.turnItems.find((item) => item.type === "run_interrupt_result");
   assert.isDefined(interruptRequest);
   assert.isDefined(interruptResult);

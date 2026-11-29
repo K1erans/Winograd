@@ -44,7 +44,9 @@ export function assertGrokBackgroundBashOutput(
       ? [event.payload]
       : [],
   );
+
   const firstCompleted = commandUpdates.findIndex((update) => update.status === "completed");
+
   for (const tick of GROK_BACKGROUND_BASH_TICKS.slice(0, -1)) {
     const tickUpdate = commandUpdates.findIndex((update) => update.output?.includes(tick));
     assert.isAtLeast(tickUpdate, 0, `missing command update for ${tick}`);
@@ -58,6 +60,7 @@ export function assertGrokBackgroundBashOutput(
       event.payload.id === command?.id &&
       event.payload.status === "completed",
   );
+
   // The root turn ends with the prompt; a background shell may be a dev server that never exits.
   const rootTurnEndedAt = result.domainEvents.findIndex(
     (event) =>
@@ -65,12 +68,14 @@ export function assertGrokBackgroundBashOutput(
       event.payload.id === rootRun?.id &&
       event.payload.status === "completed",
   );
+
   assert.isAtLeast(rootTurnEndedAt, 0);
   assert.isBelow(rootTurnEndedAt, commandCompletedAt, "run 1 waited for the command to end");
 
   const rootTexts = projection.turnItems.flatMap((item) =>
     item.runId === rootRun?.id && item.type === "assistant_message" ? [item.text.trim()] : [],
   );
+
   assert.include(rootTexts, "ROOT_DONE");
 
   assert.deepEqual(backgroundNotifications(projection), [

@@ -14,12 +14,15 @@ const DISPLAY_METRICS_METHODS = `
 
 function insertAfter(contents, anchor, insertion, description) {
   const index = contents.indexOf(anchor);
+
   if (index === -1) {
     throw new Error(
       `withAndroidWindowDisplayMetrics: could not find ${description} in MainActivity — the Expo template changed; update the plugin anchors.`,
     );
   }
+
   const end = index + anchor.length;
+
   return contents.slice(0, end) + insertion + contents.slice(end);
 }
 
@@ -27,6 +30,7 @@ function addImport(contents, importLine) {
   if (contents.includes(importLine)) {
     return contents;
   }
+
   return insertAfter(
     contents,
     "import android.os.Bundle",
@@ -38,9 +42,11 @@ function addImport(contents, importLine) {
 module.exports = function withAndroidWindowDisplayMetrics(config) {
   return withMainActivity(config, (nextConfig) => {
     let contents = nextConfig.modResults.contents;
+
     if (nextConfig.modResults.language !== "kt") {
       throw new Error("withAndroidWindowDisplayMetrics: MainActivity must be Kotlin.");
     }
+
     if (contents.includes("DisplayMetricsHolder.initDisplayMetrics(this)")) {
       return nextConfig;
     }
@@ -53,10 +59,12 @@ module.exports = function withAndroidWindowDisplayMetrics(config) {
       DISPLAY_METRICS_METHODS,
       "the MainActivity class declaration",
     );
+
     // Extend the tablet-orientation override, after ReactHost resets metrics.
     const overrideStart = contents.indexOf(
       "override fun onConfigurationChanged(newConfig: Configuration) {",
     );
+
     if (overrideStart !== -1) {
       contents =
         contents.slice(0, overrideStart) +
@@ -82,6 +90,7 @@ module.exports = function withAndroidWindowDisplayMetrics(config) {
     }
 
     nextConfig.modResults.contents = contents;
+
     return nextConfig;
   });
 };

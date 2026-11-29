@@ -60,11 +60,13 @@ export const readAgentActivityPublishingActive: (
             Option.isSome(bytes) ? new TextDecoder().decode(bytes.value) : null,
           ),
         );
+
     const [enabled, url, environmentCredential] = yield* Effect.all([
       readSecretString(PUBLISH_AGENT_ACTIVITY_SECRET),
       readSecretString(RELAY_URL_SECRET),
       readSecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
     ]);
+
     // Match the publisher, which treats empty strings as unconfigured.
     return (
       isAgentActivityPublishingEnabledValue(enabled) &&

@@ -119,8 +119,10 @@ const REPOSITORY_SHORTHAND = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]
  */
 export function defaultHostCloneUrl(repository: string): string | null {
   const definition = sourceControlClients.get(undefined);
+
   if (definition.publicHost === null) return null;
   const path = repository.endsWith(".git") ? repository : `${repository}.git`;
+
   return definition.defaultCloneTransport === "https"
     ? `https://${definition.publicHost}/${path}`
     : `git@${definition.publicHost}:${path}`;
@@ -140,13 +142,17 @@ export function githubIncompleteOwnerRepositoryMessage(
   resolve: MFunctionType = mFallback,
 ): string | null {
   if (source !== "github") return null;
+
   if (!INCOMPLETE_GITHUB_OWNER_PATH.test(input.trim())) return null;
+
   return resolve(msg("Enter the full owner/repository name."));
 }
 
 export function normalizePastedCloneUrl(input: string): string {
   const trimmed = input.trim();
+
   if (REPOSITORY_SHORTHAND.test(trimmed)) return defaultHostCloneUrl(trimmed) ?? trimmed;
+
   return sourceControlClients.repositoryUrlFromPage(trimmed) ?? trimmed;
 }
 
@@ -190,6 +196,7 @@ export function sortAddProjectProviderSources(
 }
 
 const READY: AddProjectRemoteSourceReadinessEntry = { ready: true, hint: null };
+
 const UNAVAILABLE_HINT = msg(
   "Provider status unavailable. Open Source Control settings and rescan.",
 );
@@ -201,13 +208,17 @@ export function buildAddProjectRemoteSourceReadiness(
   const providerByKind = new Map(
     (discovery?.sourceControlProviders ?? []).map((provider) => [provider.kind, provider]),
   );
+
   return (source) => {
     if (source === "url") return READY;
     const provider = providerByKind.get(source);
+
     if (!provider) return { ready: false, hint: resolve(UNAVAILABLE_HINT) };
+
     if (provider.status !== "available") {
       return { ready: false, hint: sourceControlInstallHintText(provider.installHint, resolve) };
     }
+
     if (provider.auth.status === "unauthenticated") {
       return {
         ready: false,
@@ -221,13 +232,16 @@ export function buildAddProjectRemoteSourceReadiness(
           ),
       };
     }
+
     return READY;
   };
 }
 
 export function getAddProjectInitialQuery(baseDirectory: string | null | undefined): string {
   const trimmed = baseDirectory?.trim() ?? "";
+
   if (trimmed.length === 0) return "~/";
+
   // A bare relative setting such as `Desktop/dev` means a folder under home. The browser
   // navigates `~/` but not `~\` home paths.
   const isAnchored =
@@ -235,29 +249,36 @@ export function getAddProjectInitialQuery(baseDirectory: string | null | undefin
     isAbsolutePath(trimmed) ||
     trimmed.startsWith("~/") ||
     isExplicitRelativePath(trimmed);
+
   return ensureBrowseDirectoryPath(isAnchored ? trimmed : `~/${trimmed}`);
 }
 
 export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {
   const trimmed = (repositoryOrRemoteUrl ?? "").trim();
+
   // Local paths keep both delimiters. SCP paths keep a literal # in the repository name.
   const isLocalPath =
     !trimmed.includes("://") && (isHostPath(trimmed) || isExplicitRelativePath(trimmed));
+
   const withoutQuery = isLocalPath
     ? trimmed
     : trimmed.split(isScpLikeCloneUrl(trimmed) ? "?" : /[?#]/, 1)[0]!;
+
   const schemeIndex = withoutQuery.indexOf("://");
   const hasHost = schemeIndex >= 0 || /^[^/\\:]+@[^/\\:]+:/.test(withoutQuery);
   const pathPart = schemeIndex >= 0 ? withoutQuery.slice(schemeIndex + "://".length) : withoutQuery;
   const segments = pathPart.split(/[/\\:]+/).filter((segment) => segment.trim().length > 0);
+
   if (hasHost && segments.length < 2) {
     return "";
   }
 
   const lastSegment = segments.at(-1)?.trim() ?? "";
+
   if (hasHost && segments.length === 2 && /^\d+$/.test(lastSegment)) {
     return "";
   }
+
   return lastSegment.endsWith(".git") ? lastSegment.slice(0, -".git".length) : lastSegment;
 }
 
@@ -286,10 +307,13 @@ export function getCloneDestinationPath(
   directoryName: string | null | undefined,
 ): string {
   const name = directoryName?.trim() ?? "";
+
   if (name.length === 0) {
     return directoryPath;
   }
+
   const base = ensureBrowseDirectoryPath(directoryPath);
+
   return `${base}${base.endsWith("\\") ? name.replaceAll("/", "\\") : name}`;
 }
 
@@ -307,15 +331,20 @@ export function getNewProjectPublishTargets(
   offered: OfferedSourceControlProviders | undefined,
 ): ReadonlyArray<NewProjectPublishTarget> {
   const readiness = buildAddProjectRemoteSourceReadiness(discovery);
+
   return sourceControlClients.definitions.flatMap((definition) => {
     if (!isSourceControlProviderOffered(offered, definition.kind)) return [];
+
     if (!readiness(definition.kind).ready) return [];
+
     const provider = discovery?.sourceControlProviders.find(
       (candidate) => candidate.kind === definition.kind,
     );
+
     const placement = definition.newRepositoryOwner(
       provider ? Option.getOrNull(provider.auth.account) : null,
     );
+
     return placement === null ? [] : [{ definition, owner: placement.owner }];
   });
 }
@@ -332,6 +361,7 @@ export function getNewProjectRepository(
   workspaceRoot: string,
 ): string {
   const folderName = workspaceRoot.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
+
   return target.owner ? `${target.owner}/${folderName}` : folderName;
 }
 
@@ -345,9 +375,11 @@ export function getCloneDestinationBrowsePath(input: {
     input.browseDirectoryPath,
     input.selectedDirectoryName,
   );
+
   const selectedDirectoryMatches = input.caseSensitive
     ? input.selectedDirectoryName === input.cloneDirectoryName
     : input.selectedDirectoryName.toLowerCase() === input.cloneDirectoryName.toLowerCase();
+
   return selectedDirectoryMatches
     ? selectedDirectoryPath
     : getCloneDestinationPath(selectedDirectoryPath, input.cloneDirectoryName);
@@ -362,9 +394,11 @@ export function getCloneDestinationForPickedFolder(input: {
   readonly caseSensitive: boolean;
 }): string {
   const parentPath = getBrowseParentPath(input.pickedPath);
+
   if (parentPath === null) {
     return getCloneDestinationPath(input.pickedPath, input.cloneDirectoryName);
   }
+
   return getCloneDestinationBrowsePath({
     browseDirectoryPath: parentPath,
     selectedDirectoryName: inferProjectTitleFromPath(input.pickedPath),
@@ -382,22 +416,27 @@ export function resolveAddProjectPath(
   resolve: MFunctionType = mFallback,
 ): { readonly ok: true; readonly path: string } | { readonly ok: false; readonly error: string } {
   const rawPath = input.rawPath.trim();
+
   if (rawPath.length === 0) {
     return { ok: false, error: resolve(msg("Enter a project path.")) };
   }
+
   if (isUnsupportedWindowsProjectPath(rawPath, input.platform)) {
     return {
       ok: false,
       error: resolve(msg("Windows-style paths are only supported on Windows environments.")),
     };
   }
+
   if (isExplicitRelativeProjectPath(rawPath) && !input.currentProjectCwd) {
     return {
       ok: false,
       error: resolve(msg("Relative paths require an active project in this environment.")),
     };
   }
+
   const path = resolveProjectPathForDispatch(rawPath, input.currentProjectCwd);
+
   return path.length === 0
     ? { ok: false, error: resolve(msg("Enter a project path.")) }
     : { ok: true, path };
@@ -422,16 +461,24 @@ export function buildProjectCreateCommand(input: {
   readonly workspaceRoot: string;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
 }): Extract<ProjectMutation, { type: "project.create" }> {
-  return {
-    type: "project.create",
-    commandId: input.commandId,
-    projectId: input.projectId,
-    title: inferProjectTitleFromPath(input.workspaceRoot),
-    workspaceRoot: input.workspaceRoot,
-    createWorkspaceRootIfMissing: true,
-    defaultModelSelection: null,
-    ...(input.trackedFolders === undefined || input.trackedFolders.length === 0
-      ? {}
-      : { trackedFolders: input.trackedFolders }),
-  };
+  return input.trackedFolders === undefined || input.trackedFolders.length === 0
+    ? {
+        type: "project.create",
+        commandId: input.commandId,
+        projectId: input.projectId,
+        title: inferProjectTitleFromPath(input.workspaceRoot),
+        workspaceRoot: input.workspaceRoot,
+        createWorkspaceRootIfMissing: true,
+        defaultModelSelection: null,
+      }
+    : {
+        type: "project.create",
+        commandId: input.commandId,
+        projectId: input.projectId,
+        title: inferProjectTitleFromPath(input.workspaceRoot),
+        workspaceRoot: input.workspaceRoot,
+        createWorkspaceRootIfMissing: true,
+        defaultModelSelection: null,
+        trackedFolders: input.trackedFolders,
+      };
 }

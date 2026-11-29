@@ -32,8 +32,10 @@ export function usePullRequestDescription(
   const savesRunning = useRef(0);
   const [draft, setDraft] = useState<DescriptionDraft | null>(null);
   const kept = descriptionDraftInForce(draft, pr?.url ?? "", reading);
+
   if (kept !== draft) setDraft(kept);
   const body = kept?.body ?? pr?.body ?? "";
+
   const save = async (detail: PullRequestDetail, next: string) => {
     setDraft((current) =>
       startDescriptionSave(current, { url: detail.url, observedAt: reading }, next),
@@ -43,6 +45,7 @@ export function usePullRequestDescription(
     savesRunning.current -= 1;
     const saved = !AsyncResult.isFailure(response);
     setDraft((current) => settleDescriptionSave(current, detail.url, saved));
+
     if (AsyncResult.isFailure(response)) {
       const cause = squashAtomCommandFailure(response);
       Dialog.alert(
@@ -52,8 +55,10 @@ export function usePullRequestDescription(
           : gt("Try again."),
       );
     }
+
     if (savesRunning.current === 0) refreshDetail();
   };
+
   return {
     body,
     /** The edit screen starts from the host's copy, so it waits for a reading with the ticks. */
@@ -62,8 +67,10 @@ export function usePullRequestDescription(
       canEdit && pr !== null
         ? ({ markerOffset, checked }: { markerOffset: number; checked: boolean }) => {
             const next = setMarkdownTaskChecked(body, markerOffset, checked);
+
             if (next === body) return false;
             void save(pr, next);
+
             return true;
           }
         : undefined,

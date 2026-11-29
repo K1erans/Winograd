@@ -53,16 +53,21 @@ export const findOwnedLauncher = Effect.fn("cli.uninstall.find_launcher")(functi
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
+
   if (input.launchedAs === undefined) return undefined;
+
   if (platform === "win32") {
     const shimPath = yield* findWindowsShim(input.launchedAs);
+
     if (shimPath === undefined) return undefined;
     const contents = yield* fs.readFileString(shimPath).pipe(Effect.option);
     const target = Option.isSome(contents) ? generatedWindowsShimTarget(contents.value) : undefined;
+
     return target !== undefined && isVersionExecutable(path, input.versionsDir, target)
       ? shimPath
       : undefined;
   }
+
   return yield* findPosixLauncher({ launchedAs: input.launchedAs, versionsDir: input.versionsDir });
 });
 
@@ -74,10 +79,13 @@ const ownsLauncher = Effect.fn("cli.uninstall.owns_launcher")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
+
   const realVersionsDir = yield* fs
     .realPath(versionsDir)
     .pipe(Effect.orElseSucceed(() => versionsDir));
+
   const scriptTarget = platform === "win32" ? undefined : yield* readPosixLauncherTarget(launcher);
+
   // The link or script text keeps a pruned (dangling) target; the real path sees through a
   // symlinked T3 home.
   const targets =
@@ -99,6 +107,7 @@ const ownsLauncher = Effect.fn("cli.uninstall.owns_launcher")(function* (
             ? yield* fs.realPath(scriptTarget).pipe(Effect.orElseSucceed(() => undefined))
             : undefined,
         ];
+
   return targets.some(
     (target) =>
       target !== undefined &&
@@ -117,13 +126,17 @@ export const findRecordedLaunchers = Effect.fn("cli.uninstall.find_recorded_laun
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const recorded = yield* fs
     .readFileString(path.join(path.dirname(versionsDir), "launchers"))
     .pipe(Effect.orElseSucceed(() => ""));
+
   const owned: Array<string> = [];
+
   for (const launcher of recorded.split(/\r?\n/).filter(Boolean)) {
     if (yield* ownsLauncher(launcher, versionsDir)) owned.push(launcher);
   }
+
   return owned;
 });
 
@@ -131,6 +144,7 @@ export const findRecordedLaunchers = Effect.fn("cli.uninstall.find_recorded_laun
 // starts in System32 and runs ping from there, whatever directory `wino uninstall` was run in.
 export function spawnWindowsRemoval(environment: NodeJS.ProcessEnv, dir: string) {
   const ping = windowsSystem32Path(environment, "ping.exe");
+
   return NodeChildProcess.spawn(
     environment["ComSpec"] ?? environment["COMSPEC"] ?? windowsSystem32Path(environment, "cmd.exe"),
     [
@@ -158,13 +172,16 @@ const planUninstall = Effect.fn("cli.uninstall.plan")(function* (input: {
   const path = yield* Path.Path;
   const service = yield* BootService.BootService;
   const status = yield* service.status;
+
   const installedBaseDir =
     status.supported && status.installed ? status.installedBaseDir : undefined;
+
   const servesThisHome = installedBaseDir !== undefined && status.otherBaseDir === undefined;
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
   const runtimeDir = path.dirname(versionsDir);
   const launchedAs = (yield* HostProcess.IsExecutable) ? yield* resolveLauncherPath : undefined;
   const launchedFrom = yield* findOwnedLauncher({ launchedAs, versionsDir });
+
   const plan: UninstallPlan = {
     service: servesThisHome,
     otherHomeService: servesThisHome ? undefined : installedBaseDir,
@@ -180,6 +197,7 @@ const planUninstall = Effect.fn("cli.uninstall.plan")(function* (input: {
       : undefined,
     userdataDir: path.join(input.baseDir, "userdata"),
   };
+
   return plan;
 });
 
@@ -200,6 +218,7 @@ export const uninstallCommand = Command.make("uninstall", {
     Effect.gen(function* () {
       const logLevel = yield* GlobalFlag.LogLevel;
       const config = yield* resolveCliAuthConfig(flags, logLevel);
+
       return yield* runUninstall({ baseDir: config.baseDir, assumeYes: flags.yes }).pipe(
         Effect.provide(CliService.layer(config)),
       );
@@ -226,21 +245,28 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
 
   if (!plan.service && plan.launchers.length === 0 && plan.runtimeDir === undefined) {
     yield* Console.log(`Nothing to remove: t3 is not installed for ${input.baseDir}.`);
+
     if (!(yield* HostProcess.IsExecutable)) {
       yield* Console.log(
         "  This t3 runs from a Node script, so it was installed by npm or built from source. Remove it the same way (`npm uninstall -g t3`, or delete the checkout).",
       );
     }
+
     yield* logOtherHomeService(plan);
+
     return;
   }
 
   yield* Console.log("This will remove:");
+
   if (plan.service) yield* Console.log("  the background service (stopping it first)");
+
   for (const launcher of plan.launchers) yield* Console.log(`  the launcher at ${launcher}`);
+
   if (plan.runtimeDir !== undefined) {
     yield* Console.log(`  every downloaded version under ${plan.runtimeDir}`);
   }
+
   yield* Console.log(
     `Your projects, threads, and settings under ${plan.userdataDir} are kept. Delete that directory yourself if you want them gone too.`,
   );
@@ -252,11 +278,14 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
           "Not a terminal, so nothing was removed. Rerun with --yes to confirm from a script.",
       });
     }
+
     const confirmed = yield* Prompt.run(
       Prompt.Confirm({ message: "Remove t3 from this machine?", initial: false }),
     ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
+
     if (!confirmed) {
       yield* Console.log("Left as is.");
+
       return;
     }
   }
@@ -268,11 +297,13 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
     yield* service.uninstall;
     yield* Console.log("Removed the background service.");
   }
+
   for (const launcher of plan.launchers) {
     if (!(yield* ownsLauncher(launcher, plan.versionsDir))) {
       yield* Console.log(`Left ${launcher}: it no longer runs this t3.`);
       continue;
     }
+
     yield* fs
       .remove(launcher, { force: true })
       .pipe(
@@ -282,14 +313,17 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
       );
     yield* Console.log(`Removed ${launcher}.`);
   }
+
   if (plan.runtimeDir !== undefined) {
     // Windows refuses to unlink this running executable; a detached shell removes it after exit.
     if (platform === "win32") {
       const runtimeDir = plan.runtimeDir;
+
       const notScheduled = () =>
         new CliUninstallError({
           reason: `Could not schedule removal of ${runtimeDir}. Delete it yourself once this window is closed.`,
         });
+
       yield* awaitDetachedSpawn(() => spawnWindowsRemoval(environment, runtimeDir)).pipe(
         Effect.mapError(notScheduled),
       );
@@ -305,6 +339,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
       yield* Console.log(`Removed ${plan.runtimeDir}.`);
     }
   }
+
   yield* Console.log("");
   yield* Console.log("t3 is uninstalled. Thanks for trying Winograd.");
   yield* logOtherHomeService(plan);

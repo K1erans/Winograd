@@ -41,6 +41,7 @@ function document_() {
 
 it("draws list numbers with the document's faces, and text no bundled face covers with the system's", async () => {
   const opened = await openWordDocument(await document_(), document.fonts);
+
   using fillText = vi
     .spyOn(OffscreenCanvasRenderingContext2D.prototype, "fillText")
     .mockImplementation(() => {});
@@ -51,6 +52,7 @@ it("draws list numbers with the document's faces, and text no bundled face cover
   const marker = opened
     .built(0)
     ?.primitives.find((run) => run.kind === "glyphRun" && run.text === "1.");
+
   expect(marker).toMatchObject({ fallbackFont: expect.stringContaining("Calibri") });
   expect(fillText.mock.calls.map(([text]) => text)).toEqual(["ภาษาไทย"]);
   expect([...document.fonts].map((face) => face.family.replaceAll('"', ""))).toContain("Calibri");
@@ -69,13 +71,17 @@ it("joins missing glyphs only across runs styled alike, with clusters into the j
       docEnd: at + 1,
       ...style,
     }) satisfies GlyphRunPrimitive;
-  const page = {
+
+  const page: DisplayPage = {
+    pageIndex: 0,
     width: 100,
     height: 100,
     primitives: [run("ภ", 0), run("า", 1), run("ษ", 2, { textOutline: true })],
-  } as unknown as DisplayPage;
+  };
+
   const measure = new OffscreenCanvas(1, 1).getContext("2d")!;
 
+  // SAFETY: every primitive on the page is a glyph run, and joining runs keeps them glyph runs.
   const [joined, outlined] = withWholeMissingGlyphs(page, measure)
     .primitives as GlyphRunPrimitive[];
 

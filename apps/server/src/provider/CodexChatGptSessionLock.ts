@@ -13,12 +13,14 @@ export const withChatGptSessionLock = <A, E, R>(
   task: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | ProviderSetupError, R> => {
   if (!directory) return task;
+
   const failure = () =>
     new ProviderSetupError({
       instanceId,
       operation: "credential-lock",
       detail: "Could not lock the ChatGPT connection for an update. Try again.",
     });
+
   return Effect.scoped(
     Effect.gen(function* () {
       const compromised = yield* Deferred.make<never, ProviderSetupError>();
@@ -38,6 +40,7 @@ export const withChatGptSessionLock = <A, E, R>(
         }),
         (release) => Effect.promise(() => release()).pipe(Effect.ignore),
       );
+
       return yield* Effect.raceFirst(task, Deferred.await(compromised));
     }),
   );

@@ -15,6 +15,7 @@ import { createWidgetRefresher, WIDGET_REFRESH_INTERVAL } from "./subscriptionUs
 const shellSettledAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const shell = get(environmentShell.stateValueAtom(environmentId));
+
     return shell.status === "live" || Option.isSome(shell.error);
   }),
 );
@@ -24,12 +25,11 @@ const shellSettledAtom = Atom.family((environmentId: EnvironmentId) =>
  * the host, so on a cold start it waits until it cannot compete with the thread list.
  */
 const refreshableEnvironmentsAtom = Atom.make((get) =>
-  [...get(environmentPresentations.presentationsAtom)]
-    .filter(
-      ([environmentId, presentation]) =>
-        presentation.connection.phase === "connected" && get(shellSettledAtom(environmentId)),
-    )
-    .map(([environmentId]) => environmentId),
+  [...get(environmentPresentations.presentationsAtom)].flatMap(([environmentId, presentation]) =>
+    presentation.connection.phase === "connected" && get(shellSettledAtom(environmentId))
+      ? [environmentId]
+      : [],
+  ),
 );
 
 /**
@@ -46,17 +46,21 @@ export function installSubscriptionUsageRefresh(): () => void {
       { label: serverEnvironment.refreshProviders.label, reportFailure: false },
     ),
   );
+
   const update = () => {
     if (!isAppActive() || !appAtomRegistry.get(environmentCatalog.catalogValueAtom).isReady) return;
     void refresh(appAtomRegistry.get(refreshableEnvironmentsAtom), Date.now());
   };
 
   const unsubscribeCatalog = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, update);
+
   const unsubscribeEnvironments = appAtomRegistry.subscribe(refreshableEnvironmentsAtom, update, {
     immediate: true,
   });
+
   const unsubscribeAppState = subscribeAppState(update);
   const timer = setInterval(update, WIDGET_REFRESH_INTERVAL);
+
   return () => {
     unsubscribeCatalog();
     unsubscribeEnvironments();

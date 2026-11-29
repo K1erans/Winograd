@@ -6,6 +6,7 @@ import { deviceDetailAtom, deviceDetailReadAtom, deviceEnvironment } from "~/sta
 import { formatEnvironmentQueryError } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { deviceForegroundAtom, NO_FOREGROUND_ATOM, NOOP_ATOM } from "./deviceHubAtoms";
+import { Predicate } from "effect";
 
 type ActionBody = DeviceActionInput extends infer A
   ? A extends { readonly type: string }
@@ -27,33 +28,39 @@ export function useDeviceControls(options: {
   const { detail, error } = useAtomValue(deviceDetailAtom(key));
   const setView = useAtomSet(deviceDetailAtom(key));
   useAtomMount(visible ? deviceDetailReadAtom(key) : NOOP_ATOM);
+
   const foreground = useAtomValue(
     access && visible
       ? deviceForegroundAtom({ access, platform: device.platform, deviceId })
       : NO_FOREGROUND_ATOM,
   );
+
   const [pending, setPending] = useState(false);
   // Hiding does not cancel host commands, so actions stay serialized until settlement
   // rather than letting a reopened panel race the previous command.
   const busy = useRef(false);
 
   const available = detail !== null && visible;
+
   const act = async (body: ActionBody) => {
     if (busy.current || !available) return false;
     busy.current = true;
     setPending(true);
     setView((current) => ({ ...current, error: null }));
+
     return runAction({
       environmentId,
+      // SAFETY: ActionBody is a DeviceActionInput variant minus hostId/deviceId, so adding both back rebuilds that variant.
       input: { hostId, deviceId, ...body } as DeviceActionInput,
     })
       .then((result) => {
         setView((current) =>
-          result._tag === "Success"
+          Predicate.isTagged(result, "Success")
             ? { detail: result.value, error: null }
             : { ...current, error: formatEnvironmentQueryError(result.cause) },
         );
-        return result._tag === "Success";
+
+        return Predicate.isTagged(result, "Success");
       })
       .finally(() => {
         busy.current = false;

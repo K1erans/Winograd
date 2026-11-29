@@ -26,6 +26,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem ca
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       const cache = yield* cacheLayer(directory);
+
       const read = yield* cache
         .get(
           "summary",
@@ -36,10 +37,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem ca
           ["pr"],
         )
         .pipe(Effect.forkChild);
+
       yield* Deferred.await(started);
+
       const invalidate = yield* cache
         .invalidate("pr")
         .pipe(Effect.forkChild({ startImmediately: true }));
+
       // Another PR's invalidation does not wait on this read; this one's does.
       yield* cache.invalidate("other-pr");
       assert.isUndefined(invalidate.pollUnsafe());
@@ -81,10 +85,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem ca
       yield* cache.get("third", lookup, ["other-project", "pr-3"]);
       yield* cache.invalidate("pr-1");
       const restarted = yield* cacheLayer(directory);
+
       const answers = yield* Effect.all(
         Array.from({ length: 10 }, () => restarted.get("first", lookup, ["project", "pr-1"])),
         { concurrency: 10 },
       );
+
       assert.deepStrictEqual(answers, Array(10).fill("4"));
       assert.strictEqual(yield* restarted.get("second", lookup, ["project", "pr-2"]), "2");
       yield* restarted.invalidate("project");
@@ -93,10 +99,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem ca
       assert.strictEqual(yield* again.get("third", lookup, ["other-project", "pr-3"]), "3");
       assert.strictEqual(reads, 5);
       const files = (yield* fs.readDirectory(directory)).length;
+
       for (let index = 0; index < 3; index++) {
         yield* again.invalidate("pr-1");
         yield* again.get("first", lookup, ["project", "pr-1"]);
       }
+
       assert.strictEqual((yield* fs.readDirectory(directory)).length, files);
     }),
   );
@@ -110,22 +118,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem ca
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       let reads = 0;
+
       const refresh = cache.get(
         "first",
         Effect.gen(function* () {
           reads++;
           yield* Deferred.succeed(started, undefined);
           yield* Deferred.await(release);
+
           return "fresh";
         }),
         ["pr-1"],
       );
+
       const pending = yield* Effect.all(
         Array.from({ length: 10 }, () => refresh),
         {
           concurrency: 10,
         },
       ).pipe(Effect.forkChild);
+
       yield* Deferred.await(started);
       assert.strictEqual(yield* cache.get("second", Effect.die("cache miss"), ["pr-2"]), "warm");
       yield* Deferred.succeed(release, undefined);
@@ -172,6 +184,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem ca
       const backing = yield* KeyValueStore.KeyValueStore;
       let fail = true;
       let reads = 0;
+
       const cache = yield* PullRequestReadCache.make.pipe(
         Effect.provideService(KeyValueStore.KeyValueStore, {
           ...backing,
@@ -179,17 +192,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem ca
             Effect.suspend(() => {
               if (!fail) return backing.get(key);
               fail = false;
+
               return Effect.fail(
                 new KeyValueStore.KeyValueStoreError({ method: "get", message: "unavailable" }),
               );
             }),
         }),
       );
+
       const read = cache.get(
         "summary",
         Effect.sync(() => String(++reads)),
         ["pr"],
       );
+
       assert.strictEqual(yield* read, "1");
       assert.strictEqual(yield* read, "2");
       assert.strictEqual(yield* read, "2");
@@ -199,18 +215,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem ca
   it.effect("does not keep a caller's data alive after its reads and invalidations", () =>
     Effect.gen(function* () {
       const cache = yield* PullRequestReadCache.make;
+
       class SweepData extends Map<string, number> {}
+
       // Like a sync sweep: an Effect.fn made per run that closes over that run's data.
       const sweep = Effect.fn("sweep")(function* (index: number) {
         const groups = new SweepData(Array.from({ length: 1_000 }, (_, id) => [`group-${id}`, id]));
+
         const read = Effect.fn("read")(function* (pr: string) {
           const size = groups.size;
           yield* cache.invalidate(pr);
           const answer = yield* cache.get(`${pr}-${index}`, Effect.succeed("answer"), [pr]);
+
           return size + answer.length;
         });
+
         yield* Effect.forEach(["pr-1", "pr-2"], read, { discard: true });
       });
+
       for (let index = 0; index < 5; index++) yield* sweep(index);
       // Counts after a full GC. A WeakRef would keep its target alive until the job ends.
       assert.strictEqual(NodeV8.queryObjects(SweepData, { format: "count" }), 0);
@@ -221,11 +243,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem ca
     Effect.gen(function* () {
       const cache = yield* PullRequestReadCache.make;
       const started = yield* Deferred.make<void>();
+
       const read = yield* cache
         .get("summary", Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)), [
           "pr",
         ])
         .pipe(Effect.forkChild);
+
       yield* Deferred.await(started);
       yield* Fiber.interrupt(read);
       yield* cache.invalidate("pr");
@@ -240,6 +264,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem ca
         const backing = yield* KeyValueStore.KeyValueStore;
         const written = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
+
         const cache = yield* PullRequestReadCache.make.pipe(
           Effect.provideService(KeyValueStore.KeyValueStore, {
             ...backing,
@@ -257,12 +282,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PR filesystem ca
                 ),
           }),
         );
+
         yield* cache.get("summary", Effect.succeed("old"), ["pr"]);
         const invalidation = yield* cache.invalidate("pr").pipe(Effect.forkChild);
         yield* Deferred.await(written);
+
         const interrupt = yield* Fiber.interrupt(invalidation).pipe(
           Effect.forkChild({ startImmediately: true }),
         );
+
         yield* Deferred.succeed(release, undefined);
         yield* Fiber.join(interrupt);
         assert.strictEqual(yield* cache.get("summary", Effect.succeed("fresh"), ["pr"]), "fresh");

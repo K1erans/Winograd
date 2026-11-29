@@ -7,6 +7,7 @@ function viewer(initialItems: ReadonlyArray<string>) {
   const items = new Set(initialItems);
   const scrolls: CodeViewScrollTarget[] = [];
   const collapsed = new Set<string>();
+
   return {
     items,
     collapsed,
@@ -68,14 +69,17 @@ describe("createCodeViewFileReveal", () => {
     const view = viewer(["a"]);
     let rendered = false;
     let expanded = false;
+
     const instance = {
       revealLine: () => {
         if (expanded) return false;
         expanded = true;
+
         return true;
       },
       getLinePosition: () => (expanded ? { top: 100, height: 20 } : undefined),
     };
+
     reveal.attach({
       ...view,
       getInstance: () => ({ getRenderedItems: () => (rendered ? [{ id: "a", instance }] : []) }),
@@ -96,7 +100,9 @@ describe("createCodeViewFileReveal", () => {
     const view = viewer(["a"]);
     let partial = true;
     const expanded: unknown[] = [];
+
     const instance = {
+      // SAFETY: the reveal reads only isPartial and the hunk line ranges from the search diff.
       getDiffForSearch: () =>
         ({
           isPartial: partial,
@@ -106,6 +112,7 @@ describe("createCodeViewFileReveal", () => {
       revealLine: () => false,
       getLinePosition: () => ({ top: 100, height: 20 }),
     };
+
     reveal.attach({
       ...view,
       getInstance: () => ({ getRenderedItems: () => [{ id: "a", instance }] }),
@@ -131,6 +138,7 @@ describe("createCodeViewFileReveal", () => {
             id: "d",
             instance: {
               ...instance,
+              // SAFETY: the reveal reads only isPartial and the hunk line ranges from the search diff.
               getDiffForSearch: () =>
                 ({
                   isPartial: true,

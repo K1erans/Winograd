@@ -19,6 +19,7 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const worker = yield* Worker.Worker;
     const observability = yield* Observability;
+
     return {
       url: worker.url,
       workerName: worker.workerName,

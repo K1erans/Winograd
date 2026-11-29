@@ -14,29 +14,38 @@ import { clerkAppearance } from "./clerkAppearance";
 function contrastRatio(first: string, second: string): number {
   const toRgb = (value: string) => {
     const hex = themeColorToHex(value)?.slice(1, 7);
+
     if (!hex) throw new Error(`Expected a theme color, received ${value}`);
+
     return [0, 1, 2].map(
       (channel) => Number.parseInt(hex.slice(channel * 2, channel * 2 + 2), 16) / 255,
     );
   };
+
   const luminance = (value: string) =>
     toRgb(value)
       .map((channel) => (channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4))
       .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index]!, 0);
+
   const lighter = Math.max(luminance(first), luminance(second));
   const darker = Math.min(luminance(first), luminance(second));
+
   return (lighter + 0.05) / (darker + 0.05);
 }
 
 function mixThemeColors(first: string, second: string, firstWeight: number): string {
   const channels = [first, second].map((value) => {
     const hex = themeColorToHex(value)?.slice(1, 7);
+
     if (!hex) throw new Error(`Expected a theme color, received ${value}`);
+
     return [0, 1, 2].map((channel) => Number.parseInt(hex.slice(channel * 2, channel * 2 + 2), 16));
   });
+
   const mixed = channels[0]!.map((channel, index) =>
     Math.round(channel * firstWeight + channels[1]![index]! * (1 - firstWeight)),
   );
+
   return `#${mixed.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 

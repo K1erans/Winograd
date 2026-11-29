@@ -31,6 +31,7 @@ const citation: AssistantCitation = {
 function ReturnControls() {
   const closeAppModal = useCloseAppModal();
   const navigateToMainApp = useNavigateToMainApp();
+
   return (
     <>
       <button type="button" onClick={() => void closeAppModal()}>
@@ -76,6 +77,7 @@ describe("main app return location", () => {
       await settled(router, router.navigate({ href: from }));
       await userEvent.click(screen.getByRole("button", { name: control }));
       await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+
       return router.state.location.href;
     };
 

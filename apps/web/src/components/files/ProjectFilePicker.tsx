@@ -19,6 +19,7 @@ import {
   PROJECT_FILE_PICKER_RESULT_LIMIT,
 } from "./ProjectFilePicker.logic";
 import { useProjectFilePickerQuery } from "./projectFilesQueryState";
+import { Predicate } from "effect";
 
 interface ProjectFilePickerProps {
   readonly setOpen: (open: boolean) => void;
@@ -33,6 +34,7 @@ function HighlightedFuzzyText(props: {
 
   const parts: ReactNode[] = [];
   let cursor = 0;
+
   for (const [start, end] of groupMatchRanges(props.indices)) {
     if (cursor < start) parts.push(props.value.slice(cursor, start));
     parts.push(
@@ -42,6 +44,7 @@ function HighlightedFuzzyText(props: {
     );
     cursor = end;
   }
+
   if (cursor < props.value.length) parts.push(props.value.slice(cursor));
 
   return <span className="text-muted-foreground">{parts}</span>;
@@ -55,15 +58,18 @@ function getEmptyStateMessage(
 ): string {
   if (error) return error;
   const isSearching = query.trim().length > 0;
+
   if (isPending)
     return isSearching
       ? resolve(msg("Searching workspace files…"))
       : resolve(msg("Indexing workspace files…"));
+
   return isSearching ? resolve(msg("No matching files.")) : resolve(msg("No files found."));
 }
 
 function EmptyProjectFilePicker() {
   const gt = useGT();
+
   return (
     <CommandPaletteContent
       aria-label={gt("File picker")}
@@ -87,6 +93,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
   const messages = useMessages();
   const [query, setQuery] = useState("");
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
+
   const result = useProjectFilePickerQuery(
     target.environmentId,
     target.cwd,
@@ -95,10 +102,12 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     undefined,
     messages,
   );
+
   const { resolvedTheme } = useTheme();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const matches = getProjectFilePickerMatches(result.entries, result.matchedQuery);
   const hasMatchedQuery = /\S/.test(result.matchedQuery);
+
   const items: CommandPaletteActionItem[] = matches.map((match) => ({
     kind: "action",
     value: `file:${match.path}`,
@@ -134,7 +143,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
       inputProps={{ placeholder: gt("Search files…") }}
       mode="none"
       onItemHighlighted={(value) => {
-        setHighlightedItemValue(typeof value === "string" ? value : null);
+        setHighlightedItemValue(Predicate.isString(value) ? value : null);
       }}
       onValueChange={(value) => {
         setHighlightedItemValue(null);

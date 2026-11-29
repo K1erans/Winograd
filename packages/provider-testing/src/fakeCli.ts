@@ -38,6 +38,7 @@ export function writeFakeCli(options: FakeCliOptions): string {
       ),
       "utf8",
     );
+
     return launcherPath;
   }
 
@@ -48,6 +49,7 @@ export function writeFakeCli(options: FakeCliOptions): string {
     "utf8",
   );
   NodeFS.chmodSync(launcherPath, 0o755);
+
   return launcherPath;
 }
 

@@ -18,6 +18,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
 
+// SAFETY: each null literal only widens to the state type the tests later assign.
 const testState = vi.hoisted(() => ({
   scopes: new Set<string>(),
   snapshot: null as EnvironmentCloudLinkStateResult | null,
@@ -32,6 +33,7 @@ const testState = vi.hoisted(() => ({
   toast: vi.fn(),
 }));
 
+// SAFETY: the mocked hooks and atoms return only the fields useCloudLinkController reads; `never` lets each fake stand in for the real export's type.
 vi.mock(import("@effect/atom-react"), async (original) => ({
   ...(await original()),
   useAtomValue: (() => ({
@@ -47,16 +49,26 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
     ),
   })) as never,
 }));
+
+// SAFETY: the mocked hooks and atoms return only the fields useCloudLinkController reads; `never` lets each fake stand in for the real export's type.
 vi.mock(import("@clerk/react"), async (original) => ({
   ...(await original()),
   useAuth: (() => ({ getToken: testState.getToken, isSignedIn: true })) as never,
 }));
+
+// SAFETY: the mocked hooks and atoms return only the fields useCloudLinkController reads; `never` lets each fake stand in for the real export's type.
 vi.mock(import("../components/ui/toast"), async (original) => {
   const actual = await original();
+
+  // SAFETY: the fake toast manager keeps the real fields and only swaps add for a spy.
   return { ...actual, toastManager: { ...actual.toastManager, add: testState.toast } as never };
 });
+
+// SAFETY: the mocked hooks and atoms return only the fields useCloudLinkController reads; `never` lets each fake stand in for the real export's type.
 vi.mock(import("../state/relay"), async (original) => {
   const actual = await original();
+
+  // SAFETY: the fake discovery atom keeps the real fields and only swaps refresh for a spy.
   return {
     ...actual,
     relayEnvironmentDiscovery: {
@@ -65,21 +77,28 @@ vi.mock(import("../state/relay"), async (original) => {
     } as never,
   };
 });
+
 vi.mock(import("../state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: (_environmentId, scope) => testState.scopes.has(scope),
   readEnvironmentCanConfigureRelay: () => testState.scopes.has(AuthRelayConfigureScope),
 }));
+
+// SAFETY: the mocked hooks and atoms return only the fields useCloudLinkController reads; `never` lets each fake stand in for the real export's type.
 vi.mock(import("../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: ((command: unknown) => command) as never,
+  useAtomCommand: (<T,>(command: T) => command) as never,
 }));
+
+// SAFETY: the mocked hooks and atoms return only the fields useCloudLinkController reads; `never` lets each fake stand in for the real export's type.
 vi.mock(import("./linkEnvironmentAtoms"), async (original) => ({
   ...(await original()),
   linkEnvironment: testState.link as never,
   unlinkEnvironment: testState.unlink as never,
   updateEnvironmentPreferences: testState.preferences as never,
 }));
+
+// SAFETY: the mocked hooks and atoms return only the fields useCloudLinkController reads; `never` lets each fake stand in for the real export's type.
 vi.mock(import("./cloudLinkState"), async (original) => ({
   ...(await original()),
   readCachedCloudLinkState: () => testState.snapshot,
@@ -91,6 +110,8 @@ vi.mock(import("./cloudLinkState"), async (original) => ({
     refresh: testState.refreshLink,
   })) as never,
 }));
+
+// SAFETY: the mocked hooks and atoms return only the fields useCloudLinkController reads; `never` lets each fake stand in for the real export's type.
 vi.mock(import("./publicConfig"), async (original) => ({
   ...(await original()),
   resolveRelayClerkTokenOptions: () => ({}) as never,
@@ -100,6 +121,7 @@ import { CloudEnvironmentLinkError } from "./linkEnvironment";
 import { useCloudLinkController, type CloudLinkDesiredState } from "./useCloudLinkController";
 
 const target = { environmentId: EnvironmentId.make("service") };
+
 const linkedState: EnvironmentCloudLinkStateResult = {
   linked: true,
   cloudUserId: "account-1",
@@ -116,11 +138,13 @@ function ControllerProbe({ onRender }: { onRender: (controller: Controller) => v
   useLayoutEffect(() => {
     onRender(value);
   });
+
   return null;
 }
 
 async function mountController() {
   let controller: Controller | null = null;
+
   const screen = await render(
     <ControllerProbe
       onRender={(value) => {
@@ -128,6 +152,7 @@ async function mountController() {
       }}
     />,
   );
+
   return Object.assign(screen, {
     // Object.assign would copy a getter's value once, so read the latest render through a function.
     controller: () => controller,
@@ -137,6 +162,7 @@ async function mountController() {
         if (controller === null) throw new Error("Controller is not mounted.");
         succeeded = await controller.reconcileCloudState(desired);
       });
+
       return succeeded;
     },
   });
@@ -154,6 +180,7 @@ function setup() {
   testState.renderedSnapshot = linkedState;
   testState.relayProviderKind = null;
   testState.getToken.mockReset().mockResolvedValue("clerk-token");
+
   for (const command of [
     testState.link,
     testState.unlink,
@@ -162,8 +189,10 @@ function setup() {
   ]) {
     command.mockReset().mockResolvedValue(AsyncResult.success({}));
   }
+
   testState.refreshLink.mockReset();
   testState.toast.mockReset();
+
   return vi.spyOn(console, "error").mockImplementation(() => undefined);
 }
 
@@ -198,6 +227,7 @@ describe("useCloudLinkController", () => {
       await using screen = await mountController();
       testState.getToken.mockImplementationOnce(async () => {
         testState.scopes.delete(scope);
+
         return "clerk-token";
       });
 
@@ -211,6 +241,7 @@ describe("useCloudLinkController", () => {
     await using screen = await mountController();
     testState.getToken.mockImplementationOnce(async () => {
       testState.snapshot = null;
+
       return "clerk-token";
     });
 

@@ -31,6 +31,7 @@ const config: RelayConfiguration.RelayConfiguration["Service"] = {
 describe("ApnsDeliveryQueue", () => {
   it.effect("does not require the deployment RuntimeContext when building the Worker layer", () => {
     const sent: unknown[] = [];
+
     const sender: Cloudflare.Queues.WriteQueueClient = {
       raw: Effect.die("raw queue binding is not used"),
       send: (body) =>
@@ -39,7 +40,10 @@ describe("ApnsDeliveryQueue", () => {
         }),
       sendBatch: () => Effect.die("batch queue binding is not used"),
     };
+
+    // SAFETY: Stub queue sender never inspects Alchemy.BaseRuntimeContext.
     const runtimeContext = {} as Alchemy.BaseRuntimeContext;
+
     const layer = ApnsDeliveryQueue.layerCloudflareQueues(sender, runtimeContext).pipe(
       Layer.provide(NodeCryptoLayer.layer),
       Layer.provide(RelayConfiguration.layer(config)),

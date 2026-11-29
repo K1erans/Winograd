@@ -29,6 +29,7 @@ export function SettingsProviderRow(props: {
   };
 }) {
   const gt = useGT();
+
   const summary = (
     <View className="min-w-0 flex-1 gap-0.5">
       <View className="flex-row items-center gap-2 overflow-hidden">
@@ -59,6 +60,7 @@ export function SettingsProviderRow(props: {
       </Text>
     </View>
   );
+
   return (
     <View
       className={cn(

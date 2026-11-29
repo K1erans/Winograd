@@ -20,13 +20,21 @@ function claudeLine(overrides: {
       role: "assistant",
       model: overrides.model ?? "claude-fable-5",
       content: [{ type: overrides.contentType }],
-      usage: {
-        input_tokens: 2,
-        cache_creation_input_tokens: 66818,
-        cache_read_input_tokens: 1000,
-        output_tokens: overrides.outputTokens ?? 286,
-        ...(overrides.speed === undefined ? {} : { speed: overrides.speed }),
-      },
+      usage:
+        overrides.speed === undefined
+          ? {
+              input_tokens: 2,
+              cache_creation_input_tokens: 66818,
+              cache_read_input_tokens: 1000,
+              output_tokens: overrides.outputTokens ?? 286,
+            }
+          : {
+              input_tokens: 2,
+              cache_creation_input_tokens: 66818,
+              cache_read_input_tokens: 1000,
+              output_tokens: overrides.outputTokens ?? 286,
+              speed: overrides.speed,
+            },
     },
   });
 }
@@ -67,6 +75,7 @@ describe("parseClaudeLine", () => {
         usage: { input_tokens: 0, output_tokens: 0 },
       },
     };
+
     const expected = [
       expect.objectContaining({
         model: "claude-fable-5",
@@ -79,6 +88,7 @@ describe("parseClaudeLine", () => {
         },
       }),
     ];
+
     expect(claudeUsageFormat.parseLine(JSON.stringify(projected), undefined)).toEqual(expected);
     expect(claudeUsageFormat.parseProjected(projected, undefined)).toEqual(expected);
 
@@ -131,11 +141,13 @@ describe("Claude advisor iterations", () => {
       },
     },
   };
+
   const withIterations = (iterations: readonly unknown[]) => ({
     ...advisorTurn,
     message: { ...advisorTurn.message, usage: { ...advisorTurn.message.usage, iterations } },
   });
-  const parse = (turn: unknown) => claudeUsageFormat.parseLine(JSON.stringify(turn), undefined);
+
+  const parse = <Turn>(turn: Turn) => claudeUsageFormat.parseLine(JSON.stringify(turn), undefined);
 
   it("reports the advisor model's tokens as their own record beside the unchanged executor record", () => {
     const executor = {
@@ -154,6 +166,7 @@ describe("Claude advisor iterations", () => {
       speed: "standard",
       dedupeKey: "msg_1:req_1",
     };
+
     const expected = [
       executor,
       {
@@ -178,6 +191,7 @@ describe("Claude advisor iterations", () => {
   it("keys the advisor record apart from the executor and the same across a message's content blocks", () => {
     const block = (type: string) =>
       parse({ ...advisorTurn, message: { ...advisorTurn.message, content: [{ type }] } });
+
     const [executorKey, advisorKey] = block("text").map((record) => record.dedupeKey);
 
     expect(advisorKey).toEqual(expect.any(String));
@@ -189,6 +203,7 @@ describe("Claude advisor iterations", () => {
       requestId: undefined,
       message: { ...advisorTurn.message, id: undefined },
     });
+
     expect(unkeyed.map((record) => record.dedupeKey)).toEqual([null, null]);
   });
 
@@ -223,6 +238,7 @@ describe("Claude advisor iterations", () => {
 describe("Claude cache write pricing", () => {
   it("prices one-hour cache writes at the one-hour rate and the rest at the five-minute rate", () => {
     const model = "claude-opus-4-5-20251101";
+
     const rates = parseRateTable({
       [model]: {
         litellm_provider: "anthropic",
@@ -233,6 +249,7 @@ describe("Claude cache write pricing", () => {
         cache_creation_input_token_cost_above_1hr: 1e-5,
       },
     });
+
     const [record] = parseClaudeLine(
       JSON.stringify({
         type: "assistant",

@@ -10,9 +10,10 @@ import {
   type ThreadPullRequestLink,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
@@ -83,6 +84,7 @@ function makeLink(
   } = {},
 ): ThreadPullRequestLink {
   const { headBranch, baseBranch, ...rest } = overrides;
+
   return {
     host: "github.com",
     repository: "t3tools/t3code",
@@ -121,6 +123,7 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const thread = options.thread === undefined ? makeThread([]) : options.thread;
   const project = options.project === undefined ? makeProject() : options.project;
+
   const dependencies = Layer.mergeAll(
     Layer.mock(Orchestrator.OrchestratorV2)({
       getThreadShell: (id) =>
@@ -151,9 +154,11 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
     }),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
   );
+
   const service = yield* PullRequestWatchService.PullRequestWatchService.pipe(
     Effect.provide(PullRequestWatchService.layer.pipe(Layer.provide(dependencies))),
   );
+
   return {
     commands,
     setWatching: (watching: boolean, target: PullRequestTarget) =>
@@ -178,11 +183,14 @@ describe("PullRequestWatchService", () => {
           undefined,
         ],
       ];
+
       for (const [options, checksPending] of cases) {
         const harness = yield* makeHarness(options);
+
         const result = yield* harness.setWatching(true, {
           url: "https://github.com/t3tools/t3code/pull/9",
         });
+
         expect(result).toMatchObject({ number: 9, wasWatching: false });
         const commands = yield* Ref.get(harness.commands);
         expect(commands).toMatchObject([
@@ -204,9 +212,11 @@ describe("PullRequestWatchService", () => {
   it.effect("tells the caller when the checks already passed, since no wake will report it", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ readChecksState: "passing" });
+
       const result = yield* harness.setWatching(true, {
         url: "https://github.com/t3tools/t3code/pull/9",
       });
+
       expect(result).toMatchObject({ wasWatching: false, checksState: "passing" });
     }),
   );
@@ -218,6 +228,7 @@ describe("PullRequestWatchService", () => {
         provider: SourceControlProviderKind.make("gitlab"),
         requirement: "Install glab on the T3 server's PATH.",
       });
+
       const harness = yield* makeHarness({ readFailure: missing });
       const target = { url: "https://gitlab.example.com/team/project/-/merge_requests/42" };
       const error = yield* harness.setWatching(true, target).pipe(Effect.flip);
@@ -250,7 +261,9 @@ describe("PullRequestWatchService", () => {
         conflicting: false,
         wakes: 0,
       };
+
       const merged = makeLink(1, { headBranch: "done" });
+
       const harness = yield* makeHarness({
         readFailure: new PullRequestUnavailableError({ reason: "cli-missing" }),
         thread: makeThread([
@@ -259,6 +272,7 @@ describe("PullRequestWatchService", () => {
           makeLink(3, { headBranch: "watched", watch }),
         ]),
       });
+
       expect(
         yield* harness.setWatching(true, { repository: "t3tools/t3code", number: 1 }),
       ).toMatchObject({ number: 1, watching: false, state: "merged" });
@@ -278,9 +292,11 @@ describe("PullRequestWatchService", () => {
   it.effect("re-reads a pull request saved as closed, and watches it only if it reopened", () =>
     Effect.gen(function* () {
       const closed = makeLink(1, { headBranch: "closed" });
+
       const closedThread = makeThread([
         { ...closed, snapshot: closed.snapshot && { ...closed.snapshot, state: "closed" } },
       ]);
+
       const stillClosed = yield* makeHarness({ readState: "closed", thread: closedThread });
       expect(
         yield* stillClosed.setWatching(true, { repository: "t3tools/t3code", number: 1 }),
@@ -307,10 +323,12 @@ describe("PullRequestWatchService", () => {
           },
         },
       });
+
       const error = yield* harness
         .setWatching(true, { repository: "t3tools/t3code", number: 1 })
         .pipe(Effect.flip);
-      expect(error).toMatchObject({ _tag: "PullRequestWatchFromSubagentError" });
+
+      assert(Predicate.isTagged(error, "PullRequestWatchFromSubagentError"));
       expect(yield* Ref.get(harness.commands)).toEqual([]);
     }),
   );

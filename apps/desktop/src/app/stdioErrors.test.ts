@@ -5,6 +5,7 @@ import { handleStdioError } from "./stdioErrors.ts";
 
 const errorWithCode = (code: string, errno?: number) =>
   Object.assign(new Error(code), { code, errno });
+
 const EDQUOT_ERRNO = NodeOS.constants.errno.EDQUOT;
 
 it.each(["EPIPE", "ENOSPC"])("ignores %s on console output", (code) => {

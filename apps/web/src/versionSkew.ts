@@ -12,6 +12,7 @@ import { msg } from "gt-react";
 import { APP_VERSION } from "./branding";
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 import { m, type MessageResolver } from "./i18n/messages";
+import { Match } from "effect";
 
 export interface VersionMismatch {
   readonly clientVersion: string;
@@ -39,6 +40,7 @@ type VersionMismatchDismissals = typeof VersionMismatchDismissalsSchema.Type;
 
 function normalizeVersion(version: string | null | undefined): string | null {
   const trimmed = version?.trim();
+
   return trimmed && trimmed.length > 0 ? trimmed : null;
 }
 
@@ -53,15 +55,18 @@ export function resolveVersionMismatch(
 ): VersionMismatch | null {
   const normalizedClientVersion = normalizeVersion(clientVersion);
   const normalizedServerVersion = normalizeVersion(serverVersion);
+
   if (!normalizedClientVersion || !normalizedServerVersion) {
     return null;
   }
 
   const clientCore = versionCore(normalizedClientVersion);
   const serverCore = versionCore(normalizedServerVersion);
+
   const compareNightlyBuilds =
     parseSemver(normalizedClientVersion)?.prerelease[0] === "nightly" &&
     parseSemver(normalizedServerVersion)?.prerelease[0] === "nightly";
+
   const serverIsBehind =
     parseSemver(clientCore) && parseSemver(serverCore)
       ? compareSemverVersions(
@@ -69,6 +74,7 @@ export function resolveVersionMismatch(
           compareNightlyBuilds ? normalizedClientVersion : clientCore,
         ) < 0
       : normalizedServerVersion !== normalizedClientVersion;
+
   if (!serverIsBehind) {
     return null;
   }
@@ -106,15 +112,22 @@ export function manualServerUpdateCommand(
   installation?: ServerInstallation,
 ): string {
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+
   if (installation?.kind === "npm-global") {
     return `npm install --global --prefix ${quote(installation.prefix)} t3@${targetVersion}`;
   }
+
   if (installation?.kind === "t3-launcher") {
     // An inherited T3CODE_HOME would otherwise send the update to a home the launcher is not in.
     return `${quote(installation.launcher)} update --base-dir ${quote(installation.baseDir)} ${targetVersion}`;
   }
-  const runner =
-    installation?.kind === "pnpm-dlx" ? "pnpm dlx" : installation?.kind === "bunx" ? "bunx" : "npx";
+
+  const runner = Match.value(installation?.kind).pipe(
+    Match.when("pnpm-dlx", () => "pnpm dlx"),
+    Match.when("bunx", () => "bunx"),
+    Match.orElse(() => "npx"),
+  );
+
   return `${runner} t3@${targetVersion}`;
 }
 
@@ -135,6 +148,7 @@ function readVersionMismatchDismissals(): VersionMismatchDismissals {
     );
   } catch (error) {
     console.error("Could not read version-mismatch dismissals.", error);
+
     return { keys: [] };
   }
 }
@@ -155,6 +169,7 @@ export function isVersionMismatchDismissed(dismissalKey: string | null | undefin
   if (!dismissalKey) {
     return false;
   }
+
   return readVersionMismatchDismissals().keys.includes(dismissalKey);
 }
 
@@ -162,10 +177,13 @@ export function dismissVersionMismatch(dismissalKey: string | null | undefined):
   if (!dismissalKey) {
     return;
   }
+
   const document = readVersionMismatchDismissals();
+
   if (document.keys.includes(dismissalKey)) {
     return;
   }
+
   writeVersionMismatchDismissals({
     keys: [...document.keys, dismissalKey],
   });

@@ -12,10 +12,10 @@ export interface AzureCliInstall {
   readonly installer: AzureCliInstaller;
 }
 
-const INSTALLERS_BY_LAUNCHER_DIRECTORY: Readonly<Record<string, AzureCliInstaller>> = {
-  wbin: "MSI",
-  bin: "ZIP",
-};
+const INSTALLERS_BY_LAUNCHER_DIRECTORY = new Map<string, AzureCliInstaller>([
+  ["wbin", "MSI"],
+  ["bin", "ZIP"],
+]);
 
 /** The MSI and ZIP builds both launch the interpreter beside the install root, from `wbin` and `bin`. */
 export const azureCliInstall = (
@@ -24,16 +24,22 @@ export const azureCliInstall = (
 ): AzureCliInstall | undefined => {
   const path = NodePath.win32;
   const extension = path.extname(launcherPath).toLowerCase();
+
   if (extension !== ".cmd" && extension !== ".bat") return undefined;
   const launcherDirectory = path.dirname(launcherPath);
-  const installer =
-    INSTALLERS_BY_LAUNCHER_DIRECTORY[path.basename(launcherDirectory).toLowerCase()];
+
+  const installer = INSTALLERS_BY_LAUNCHER_DIRECTORY.get(
+    path.basename(launcherDirectory).toLowerCase(),
+  );
+
   if (installer === undefined) return undefined;
   const install = path.dirname(launcherDirectory);
   // Another tool's `bin\az.cmd` beside a `python.exe` is not the CLI; the CLI ships its own packages.
   const cliPackage = path.join(install, "Lib", "site-packages", "azure", "cli");
+
   if (!pathExists(cliPackage)) return undefined;
   const interpreter = path.join(install, "python.exe");
+
   return pathExists(interpreter) ? { interpreter, installer } : undefined;
 };
 

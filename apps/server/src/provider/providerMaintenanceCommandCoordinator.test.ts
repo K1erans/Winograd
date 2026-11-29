@@ -7,11 +7,12 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import {
   machineLockFile,
-  makeProviderMaintenanceCommandCoordinator,
+  createProviderMaintenanceCommandCoordinator,
 } from "./providerMaintenanceCommandCoordinator.ts";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 const lockModule = NodeModule.createRequire(import.meta.url).resolve("proper-lockfile");
+
 const probe = (file: string) =>
   Effect.promise(async () => {
     const { stdout } = await execFile(process.execPath, [
@@ -28,20 +29,24 @@ const probe = (file: string) =>
       lockModule,
       file,
     ]);
+
     return stdout;
   });
 
 it.live("holds the update's lock key against other server processes while it runs", () =>
   Effect.gen(function* () {
     const lockKey = `test:${NodeCrypto.randomUUID()}`;
-    const coordinator = yield* makeProviderMaintenanceCommandCoordinator({
+
+    const coordinator = yield* createProviderMaintenanceCommandCoordinator({
       makeAlreadyRunningError: () => "already running",
     });
+
     const duringUpdate = yield* coordinator.withCommandLock({
       targetKey: "instance:test",
       lockKey,
       run: probe(machineLockFile(lockKey)),
     });
+
     assert.strictEqual(duringUpdate, "blocked");
     assert.strictEqual(yield* probe(machineLockFile(lockKey)), "acquired");
   }),

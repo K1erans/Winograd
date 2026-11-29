@@ -71,13 +71,16 @@ export function usePreferredEditor(availableEditors: ReadonlyArray<EditorId>) {
 function resolveAndPersistPreferredEditor(availableEditors: readonly EditorId[]): EditorId | null {
   const availableEditorIds = new Set(availableEditors);
   let stored: EditorId | null = null;
+
   try {
     stored = getLocalStorageItem(LAST_EDITOR_KEY, EditorId);
   } catch (error) {
     console.warn("Could not read the preferred editor.", error);
   }
+
   if (stored && availableEditorIds.has(stored)) return stored;
   const editor = EDITORS.find((editor) => availableEditorIds.has(editor.id))?.id ?? null;
+
   if (editor) {
     try {
       setLocalStorageItem(LAST_EDITOR_KEY, editor, EditorId);
@@ -85,6 +88,7 @@ function resolveAndPersistPreferredEditor(availableEditors: readonly EditorId[])
       console.warn("Could not save the preferred editor.", error);
     }
   }
+
   return editor ?? null;
 }
 
@@ -96,6 +100,7 @@ export function useOpenInPreferredEditor(
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, {
     reportFailure: false,
   });
+
   type OpenInEditorError = AtomCommandFailure<Awaited<ReturnType<typeof openInEditor>>>;
 
   return async (
@@ -118,6 +123,7 @@ export function useOpenInPreferredEditor(
         ),
       );
     }
+
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       return AsyncResult.failure(
         Cause.fail(
@@ -128,7 +134,9 @@ export function useOpenInPreferredEditor(
         ),
       );
     }
+
     const editor = resolveAndPersistPreferredEditor(availableEditors);
+
     if (!editor) {
       return AsyncResult.failure(
         Cause.fail(
@@ -140,17 +148,15 @@ export function useOpenInPreferredEditor(
         ),
       );
     }
+
     const uri = /^file:\/\//iu.test(targetPath) ? parseFileUrlHref(targetPath) : null;
     const { line, column } = uri ? splitFilePathPosition("", uri.hash) : {};
-    const result = await openInEditor({
-      environmentId,
-      input: {
-        cwd: uri ? safeDecodeURIComponent(uri.path) : targetPath,
-        ...(uri ? { position: { line, column } } : {}),
-        editor,
-        ...(projectRoot ? { projectRoot } : {}),
-      },
-    });
+
+    const target = { cwd: uri ? safeDecodeURIComponent(uri.path) : targetPath, editor };
+    const positioned = uri ? { ...target, position: { line, column } } : target;
+    const input = projectRoot ? { ...positioned, projectRoot } : positioned;
+    const result = await openInEditor({ environmentId, input });
+
     return mapAtomCommandResult(result, () => editor);
   };
 }

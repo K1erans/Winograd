@@ -34,8 +34,10 @@ const make = Effect.gen(function* () {
         yield* sql`
           DELETE FROM layout_command_approvals WHERE project_id = ${projectId} AND kind = ${kind}
         `.pipe(Effect.mapError(failed));
+
         return;
       }
+
       const hash = yield* commandHash(digest, command);
       const approvedAt = DateTime.formatIso(yield* DateTime.now);
       yield* sql`

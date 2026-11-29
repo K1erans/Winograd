@@ -1,14 +1,15 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createScratchProjectActions } from "./useScratchProject";
 
-const local = "local" as EnvironmentId;
-const remote = "remote" as EnvironmentId;
-const other = "other" as EnvironmentId;
+const local = EnvironmentId.make("local");
+const remote = EnvironmentId.make("remote");
+const other = EnvironmentId.make("other");
 
 function scratchEnvironment(environmentId: EnvironmentId, scratchWorkspaceRoot: string | null) {
+  // SAFETY: the scratch project logic reads only these connection and server config fields.
   return {
     environmentId,
     connection: { phase: "connected" },
@@ -26,6 +27,7 @@ function actions(
     scratchEnvironment(remote, remoteRoot),
     scratchEnvironment(other, "/other/scratch"),
   ];
+
   return createScratchProjectActions({
     environments: () => environments,
     primaryEnvironmentId: () => primary,

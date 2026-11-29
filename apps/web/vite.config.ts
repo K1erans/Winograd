@@ -6,7 +6,7 @@ import compression from "compression";
 import { playwright } from "vite-plus/test/browser-playwright";
 import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/test/config";
 import "vite-plus/test/config";
-import { defineConfig, type Connect, type Plugin } from "vite-plus";
+import { defineConfig, type Connect, type Plugin, type UserConfig } from "vite-plus";
 import * as Hash from "effect/Hash";
 import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
@@ -21,6 +21,7 @@ import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
 
 const repoEnv = loadRepoEnv();
+
 Object.assign(process.env, repoEnv);
 
 // Signal single-origin dev explicitly; loadRepoEnv can restore deleted URL keys from .env.
@@ -39,25 +40,33 @@ const configuredRelayTracingUrl = repoEnv.VITE_RELAY_OTLP_TRACES_URL?.trim() || 
 const configuredRelayTracingDataset = repoEnv.VITE_RELAY_OTLP_TRACES_DATASET?.trim() || "";
 const configuredRelayTracingToken = repoEnv.VITE_RELAY_OTLP_TRACES_TOKEN?.trim() || "";
 const configuredHostedAppChannel = process.env.VITE_HOSTED_APP_CHANNEL?.trim() || "";
+
 const configuredReleaseChannel =
   process.env.T3CODE_BUILT_DEV === "1" ? "dev" : process.env.VITE_RELEASE_CHANNEL?.trim() || "";
+
 const configuredDesktopUpdateRepository =
   process.env.T3CODE_DESKTOP_UPDATE_REPOSITORY?.trim() ||
   process.env.GITHUB_REPOSITORY?.trim() ||
   "";
+
 const configuredHostedAppUrl = (() => {
   const explicitHostedAppUrl = process.env.VITE_HOSTED_APP_URL?.trim();
+
   if (explicitHostedAppUrl) {
     return explicitHostedAppUrl;
   }
+
   if (process.env.VERCEL_ENV === "production" && process.env.VERCEL_PROJECT_PRODUCTION_URL) {
     return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
   }
+
   if (process.env.VERCEL_URL) {
     return `https://${process.env.VERCEL_URL}`;
   }
+
   return undefined;
 })();
+
 const sourcemapEnv = process.env.T3CODE_WEB_SOURCEMAP?.trim().toLowerCase();
 
 // `vp run dev --share --built` rebuilds on every change. The license manifest
@@ -171,6 +180,7 @@ function resolveDevProxyTarget(
   wsUrl: string | undefined,
 ): string | undefined {
   const port = Number(backendPort?.trim());
+
   if (Number.isInteger(port) && port > 0) {
     return `http://localhost:${port}/`;
   }
@@ -182,14 +192,17 @@ function resolveDevProxyTarget(
 
   try {
     const url = new URL(wsUrl);
+
     if (url.protocol === "ws:") {
       url.protocol = "http:";
     } else if (url.protocol === "wss:") {
       url.protocol = "https:";
     }
+
     url.pathname = "";
     url.search = "";
     url.hash = "";
+
     return url.toString();
   } catch {
     return undefined;
@@ -205,9 +218,10 @@ function devCompressionPlugin(): Plugin {
     apply: "serve",
     configureServer(server) {
       server.middlewares.use(
+        // SAFETY: compression only uses the Node request/response APIs that Connect passes to middleware.
         compression({
           brotli: { params: { [NodeZlib.constants.BROTLI_PARAM_QUALITY]: 5 } },
-        }) as unknown as Connect.NextHandleFunction,
+        }) as Connect.NextHandleFunction,
       );
     },
   };
@@ -221,17 +235,23 @@ function chunkCycleGuardPlugin(): Plugin {
     apply: "build",
     generateBundle(_options, bundle) {
       const done = new Set<string>();
+
       const visit = (fileName: string, path: string[]) => {
         if (done.has(fileName)) return;
         const start = path.indexOf(fileName);
+
         if (start !== -1) {
           this.error(`Chunk import cycle: ${[...path.slice(start), fileName].join(" -> ")}`);
         }
+
         const chunk = bundle[fileName];
+
         if (chunk?.type !== "chunk") return;
+
         for (const imported of chunk.imports) visit(imported, [...path, fileName]);
         done.add(fileName);
       };
+
       for (const fileName of Object.keys(bundle)) visit(fileName, []);
     },
   };
@@ -256,6 +276,7 @@ function bundledDevStableNamesPlugin(): Plugin {
 // Desktop swaps in its injected branding from an inline script in index.html.
 function bootstrapTitlePlugin(): Plugin {
   let development = false;
+
   return {
     name: "t3code:bootstrap-title",
     configResolved(config) {
@@ -267,7 +288,9 @@ function bootstrapTitlePlugin(): Plugin {
         hostedAppChannel: configuredHostedAppChannel,
         development,
       });
+
       const title = formatAppDisplayName({ baseName: "Winograd", stageLabel });
+
       return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
     },
   };
@@ -278,7 +301,14 @@ const configuredAllowedHosts = (process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
   .split(",")
   .map((entry) => entry.trim())
   .filter((entry) => entry.length > 0);
+
 const allowedHosts = [".ts.net", ...configuredAllowedHosts];
+
+type ServerConfig = NonNullable<UserConfig["server"]>;
+
+type DevProxyOptions = Exclude<NonNullable<ServerConfig["proxy"]>[string], string>;
+
+type BuildConfig = NonNullable<UserConfig["build"]>;
 
 export default defineConfig(({ command }) => {
   // `vp dev` and `--built` dev pair this client with a server run from source, which reports the
@@ -288,6 +318,51 @@ export default defineConfig(({ command }) => {
     (command === "build" && !builtDev
       ? resolveTaggedSourceVersion(`${import.meta.dirname}/../..`, pkg.version)
       : pkg.version);
+
+  const server: ServerConfig = {
+    host,
+    port,
+    strictPort: true,
+    allowedHosts,
+    // Warm the module graph before first request to avoid serial import transforms over tailnet.
+    // Bundled dev ignores this; warmBundledDevPlugin handles it there.
+    warmup: {
+      clientFiles: ["./src/main.tsx"],
+    },
+    watch: { exclude: rolldownWatchExclude },
+  };
+
+  if (devProxyTarget) {
+    // Share prefixes with the backend catch-all so the proxy and 404 lists cannot drift.
+    server.proxy = Object.fromEntries(
+      DEV_PROXIED_PATH_PREFIXES.map((prefix) => {
+        const proxy: DevProxyOptions = {
+          target: devProxyTarget,
+          // Keep the client's Host: OAuth metadata, cookie Origin checks and DPoP proofs
+          // all compare against the URL the client used.
+          changeOrigin: false,
+        };
+
+        if (prefix === "/ws" || prefix === "/api") proxy.ws = true;
+
+        return [prefix, proxy];
+      }),
+    );
+  }
+
+  // Electron needs an explicit HMR host; elsewhere derive it from page origin for Tailscale/LAN.
+  if (explicitHost) {
+    server.hmr = {
+      protocol: "ws",
+      host: explicitHost,
+      clientPort: port,
+    };
+  }
+
+  const buildWatch: Pick<BuildConfig, "watch"> = {};
+
+  if (builtDev) buildWatch.watch = { exclude: rolldownWatchExclude };
+
   return {
     run: {
       tasks: {
@@ -364,55 +439,17 @@ export default defineConfig(({ command }) => {
     experimental: {
       bundledDev,
     },
-    server: {
-      host,
-      port,
-      strictPort: true,
-      allowedHosts,
-      // Warm the module graph before first request to avoid serial import transforms over tailnet.
-      // Bundled dev ignores this; warmBundledDevPlugin handles it there.
-      warmup: {
-        clientFiles: ["./src/main.tsx"],
-      },
-      watch: { exclude: rolldownWatchExclude },
-      ...(devProxyTarget
-        ? {
-            // Share prefixes with the backend catch-all so the proxy and 404 lists cannot drift.
-            proxy: Object.fromEntries(
-              DEV_PROXIED_PATH_PREFIXES.map((prefix) => [
-                prefix,
-                {
-                  target: devProxyTarget,
-                  // Keep the client's Host: OAuth metadata, cookie Origin checks and DPoP proofs
-                  // all compare against the URL the client used.
-                  changeOrigin: false,
-                  ...(prefix === "/ws" || prefix === "/api" ? { ws: true } : {}),
-                },
-              ]),
-            ),
-          }
-        : {}),
-      // Electron needs an explicit HMR host; elsewhere derive it from page origin for Tailscale/LAN.
-      ...(explicitHost
-        ? {
-            hmr: {
-              protocol: "ws",
-              host: explicitHost,
-              clientPort: port,
-            },
-          }
-        : {}),
-    },
+    server,
     // Tailwind needs devSourcemap to avoid Rolldown SOURCEMAP_BROKEN on sourcemapped builds.
     css: {
       devSourcemap: buildSourcemap !== false,
     },
     build: {
+      ...buildWatch,
       outDir: "dist",
       emptyOutDir: true,
       manifest: true,
       sourcemap: buildSourcemap,
-      ...(builtDev ? { watch: { exclude: rolldownWatchExclude } } : {}),
       rolldownOptions: {
         input: ["index.html", "epub-preview.html"],
         output: {

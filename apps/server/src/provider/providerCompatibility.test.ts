@@ -28,7 +28,9 @@ import bundledManifest from "./model-manifest.json" with { type: "json" };
 const decodeCompatibilityPolicies = Schema.decodeUnknownSync(
   Schema.Array(ProviderCompatibilityPolicy),
 );
+
 const driver = ProviderDriverKind.make("codex");
+
 const policy: ProviderCompatibilityPolicy = {
   driver,
   t3CodeRange: ">=0.0.0",
@@ -41,6 +43,7 @@ const policy: ProviderCompatibilityPolicy = {
     { range: ">=2.0.0 <3.0.0", status: "supported" },
   ],
 };
+
 const provider: ServerProvider = {
   driver,
   instanceId: ProviderInstanceId.make("codex-work"),
@@ -60,6 +63,7 @@ describe("provider compatibility", () => {
   it("keeps releases before V2 on the OpenCode 1 policy they shipped with", () => {
     // Older builds fetch main's manifest; their V1 orchestrator cannot drive OpenCode 2.
     const opencode = ProviderDriverKind.make("opencode");
+
     for (const [version, expected] of [
       ["1.14.19", "supported"],
       ["2.0.18", "broken"],
@@ -71,9 +75,11 @@ describe("provider compatibility", () => {
         version,
         "0.0.45",
       );
+
       assert.strictEqual(advisory?.status, expected, `OpenCode ${version} on 0.0.45`);
       assert.strictEqual(advisory?.recommendedVersion, "1.14.19");
     }
+
     // The current policy rates a prerelease or build by its base version.
     for (const [version, expected] of [
       ["1.13.0-beta.1", "broken"],
@@ -90,6 +96,7 @@ describe("provider compatibility", () => {
         `OpenCode ${version}`,
       );
     }
+
     assert.isUndefined(
       resolveProviderCompatibility(
         ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
@@ -102,6 +109,7 @@ describe("provider compatibility", () => {
 
   it("compares Cursor build dates without treating semver prereleases as stable", () => {
     const cursor = ProviderDriverKind.make("cursor");
+
     const cursorPolicy: ProviderCompatibilityPolicy = {
       driver: cursor,
       t3CodeRange: policy.t3CodeRange,
@@ -111,6 +119,7 @@ describe("provider compatibility", () => {
         { range: ">=2026.05.09", status: "supported" },
       ],
     };
+
     for (const [version, expected] of [
       ["2026.05.08-a1b2c3d", "unsupported"],
       ["2026.05.09-a1b2c3d", "supported"],
@@ -123,6 +132,7 @@ describe("provider compatibility", () => {
         expected,
       );
     }
+
     assert.strictEqual(
       resolveProviderCompatibility([policy], driver, "2.0.0-a1b2c3d")?.status,
       "unknown",
@@ -132,6 +142,7 @@ describe("provider compatibility", () => {
   it("marks Antigravity below 1.5 broken and recommends 1.5.12 in the bundled manifest", () => {
     const policies = decodeCompatibilityPolicies(bundledManifest.compatibility);
     const antigravity = ProviderDriverKind.make("antigravity");
+
     for (const version of [
       "1.1.1",
       "1.3.0",
@@ -144,6 +155,7 @@ describe("provider compatibility", () => {
       const advisory = resolveProviderCompatibility(policies, antigravity, version);
       assert.strictEqual(advisory?.status, "broken", version);
     }
+
     const supported = resolveProviderCompatibility(policies, antigravity, "1.5.11");
     assert.strictEqual(supported?.status, "supported");
     assert.strictEqual(supported?.recommendedRange, ">=1.5.12 <2");
@@ -171,12 +183,14 @@ describe("provider compatibility", () => {
 
   it("applies policies only within their Winograd version range", () => {
     const scopedPolicy = { ...policy, t3CodeRange: ">=0.0.42 <0.1.0" };
+
     for (const version of ["0.0.42", "0.0.45"]) {
       assert.strictEqual(
         resolveProviderCompatibility([scopedPolicy], driver, "0.9.0", version)?.status,
         "broken",
       );
     }
+
     for (const version of ["0.0.41", "0.1.0"]) {
       assert.isUndefined(resolveProviderCompatibility([scopedPolicy], driver, "0.9.0", version));
     }
@@ -211,12 +225,14 @@ describe("provider compatibility", () => {
   it("rejects invalid ranges and recommendations outside the first supported match", () => {
     const decode = Schema.decodeUnknownSync(ProviderCompatibilityPolicy);
     assert.doesNotThrow(() => decode(policy));
+
     const prefixed = decode({
       ...policy,
       t3CodeRange: ">=v0.0.42 <v0.1",
       recommendedRange: "^v2",
       ranges: [{ range: ">=v2.0 <v3", status: "supported" }],
     });
+
     assert.strictEqual(
       resolveProviderCompatibility([prefixed], driver, "2.0.0", "0.0.45")?.status,
       "supported",
@@ -225,6 +241,7 @@ describe("provider compatibility", () => {
       resolveProviderCompatibility([prefixed], driver, "3.0.0", "0.0.45")?.status,
       "unknown",
     );
+
     for (const invalid of [
       { ...policy, t3CodeRange: "*" },
       { ...policy, recommendedVersion: "3.0.0" },
@@ -240,16 +257,19 @@ it.effect("a remote policy refresh preserves a newer health result on the regist
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
+
     const health = yield* Ref.make<ServerProvider>({
       ...provider,
-      status: "ready" as ServerProvider["status"],
+      status: "ready",
       message: "Healthy",
     });
+
     const manifest = yield* Ref.make<ModelManifest.ModelManifestData>({
       version: 1,
       currentModels: {},
       compatibility: [policy],
     });
+
     const instance: ProviderInstance = {
       instanceId: provider.instanceId,
       driverKind: driver,
@@ -266,9 +286,12 @@ it.effect("a remote policy refresh preserves a newer health result on the regist
             makeManualOnlyProviderMaintenanceCapabilities({ provider: driver, packageName: null }),
           ),
       },
+      // SAFETY: the registry stream under test never calls the orchestration adapter.
       orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+      // SAFETY: the registry stream under test never calls text generation.
       textGeneration: {} as ProviderInstance["textGeneration"],
     };
+
     const refresh = Deferred.succeed(started, undefined).pipe(
       Effect.andThen(Deferred.await(release)),
       Effect.andThen(
@@ -280,6 +303,7 @@ it.effect("a remote policy refresh preserves a newer health result on the regist
         })),
       ),
     );
+
     const layerDependencies = Layer.mergeAll(
       ProviderLatestVersions.layer,
       Layer.succeed(ModelManifest.ModelManifest, {
@@ -300,6 +324,7 @@ it.effect("a remote policy refresh preserves a newer health result on the regist
         Layer.provideMerge(NodeServices.layer),
       ),
     );
+
     yield* Effect.gen(function* () {
       const registry = yield* ProviderRegistry.ProviderRegistry;
       yield* Deferred.await(started);
@@ -310,11 +335,13 @@ it.effect("a remote policy refresh preserves a newer health result on the regist
       yield* Ref.set(health, provider);
       const latestHealth = yield* registry.refreshInstance(provider.instanceId);
       assert.strictEqual(latestHealth[0]?.message, "Authentication failed");
+
       const supported = yield* Stream.toPull(
         registry.streamChanges.pipe(
           Stream.filter((snapshots) => snapshots[0]?.compatibilityAdvisory?.status === "supported"),
         ),
       );
+
       const subscribed = yield* supported.pipe(Effect.forkScoped({ startImmediately: true }));
       yield* Deferred.succeed(release, undefined);
       const updated = (yield* Fiber.join(subscribed))[0]?.[0];

@@ -37,9 +37,11 @@ export function assertKiroSubagentOutput(
 
   assert.lengthOf(projection.subagents, 2);
   assert.lengthOf(result.shellSnapshot.threads, 3);
+
   const parentText = projection.turnItems
     .flatMap((item) => (item.type === "assistant_message" ? [item.text] : []))
     .join("\n");
+
   for (const subagent of projection.subagents) {
     assert.equal(subagent.status, "completed");
     assert.equal(subagent.origin, "provider_native");
@@ -47,6 +49,7 @@ export function assertKiroSubagentOutput(
     assert.isNotNull(subagent.nativeTaskRef);
     assert.isNotNull(subagent.title);
     assert.isNotNull(subagent.result);
+
     if (subagent.childThreadId === null) {
       throw new Error(`Subagent ${subagent.id} is missing its child thread`);
     }
@@ -58,6 +61,7 @@ export function assertKiroSubagentOutput(
     assert.lengthOf(child.runs, 0);
     assertTurnItemTypes(child, ["user_message", "dynamic_tool", "assistant_message"]);
     assertUserMessagesInclude(child, [subagent.prompt]);
+
     for (const item of child.turnItems) {
       if (item.type !== "assistant_message") continue;
       assert.notInclude(parentText, item.text.trim().slice(0, 40));

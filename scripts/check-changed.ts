@@ -70,6 +70,7 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
   // take free slots ahead of a waiting heavier one, which would delay typecheck.
   const admission = yield* Semaphore.make(1);
   const serial = yield* Semaphore.make(1);
+
   return yield* Effect.forEach(
     steps,
     (step) => {
@@ -77,25 +78,33 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
         const started = yield* Clock.currentTimeMillis;
         const result = yield* Effect.timeoutOption(step.run, `${options.timeoutSeconds} seconds`);
         const seconds = ((yield* Clock.currentTimeMillis) - started) / 1000;
+
         const outcome: Outcome = Option.match(result, {
           onNone: () => "TIMEOUT",
           onSome: ({ ok }) => (ok ? "pass" : "FAIL"),
         });
+
         const time =
           outcome === "TIMEOUT"
             ? `killed after ${options.timeoutSeconds}s`
             : `${seconds.toFixed(1)}s`;
+
         yield* Console.log(`\n> vp ${step.name}  ${outcome}  ${time}`);
         const output = Option.getOrUndefined(result)?.output.trimEnd();
+
         if (output) yield* Console.log(output);
+
         return { name: step.name, outcome, time };
       });
+
       const slots = Math.min(step.weight ?? 1, options.concurrency);
+
       const limited = Effect.acquireUseRelease(
         admission.withPermit(budget.take(slots)),
         () => timed,
         () => budget.release(slots),
       );
+
       return step.serial ? serial.withPermit(limited) : limited;
     },
     { concurrency: "unbounded" },
@@ -105,8 +114,10 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
 const CacheEntry = Schema.fromJsonString(
   Schema.Struct({ key: Schema.String, summary: Schema.Array(Schema.String) }),
 );
+
 const decodeCacheEntry = Schema.decodeEffect(CacheEntry);
 const encodeCacheEntry = Schema.encodeEffect(CacheEntry);
+
 const decodeRootPackageJson = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
@@ -129,24 +140,29 @@ export const git = Effect.fn("checkChanged.git")(function* (
   args: ReadonlyArray<string>,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const handle = yield* spawner.spawn(
         ChildProcess.make("git", ["-c", "core.quotePath=false", ...args], { cwd }),
       );
+
       const [stdout, stderr, exitCode] = yield* Effect.all(
         [collectBytes(handle.stdout), collectBytes(handle.stderr), handle.exitCode],
         { concurrency: "unbounded" },
       );
+
       if (exitCode !== 0) {
         return yield* Effect.fail(
           `check:changed: git ${args.join(" ")} exited with ${exitCode}: ${stderr.toString().trim()}`,
         );
       }
+
       return stdout;
     }),
   );
 });
+
 export const gitLines = (cwd: string, args: ReadonlyArray<string>) =>
   git(cwd, args).pipe(Effect.map((stdout) => stdout.toString().split("\n").filter(Boolean)));
 
@@ -163,28 +179,35 @@ export const ignoredCheckInputs = Effect.fn("checkChanged.ignoredCheckInputs")(f
     git(root, ["ls-files", "-z", ...args]).pipe(
       Effect.map((stdout) => stdout.toString().split("\0").filter(Boolean)),
     );
+
   const ignored = ["--others", "--ignored", "--exclude-standard"];
+
   // `--directory` hides a directory where the index has a file; `-k` lists those.
   const [listed, replaced] = yield* Effect.all(
     [list([...ignored, "--directory"]), list(["-k", "--directory"])],
     { concurrency: 2 },
   );
+
   const entries = [...new Set([...listed, ...replaced])].sort();
+
   // git lists an untracked directory whose contents are all ignored together with them;
   // listing it again would walk its node_modules.
   const directories = entries.filter(
     (entry, index) =>
       entry.endsWith("/") && !inNodeModules.test(entry) && !entries[index + 1]?.startsWith(entry),
   );
+
   const files = entries.filter((entry) => !entry.endsWith("/"));
   // Calls fit Windows' 32,767-character command line: 16 covers `:(literal)`, quotes, a space.
   // `.git/` matches nothing; it stops git starting its walk inside a nested repository.
   const longest = directories.reduce((max, dir) => Math.max(max, dir.length), 0);
   const size = Math.max(1, Math.floor(30_000 / (longest + 16)));
+
   for (let start = 0; start < directories.length; start += size) {
     const batch = directories.slice(start, start + size).map((dir) => `:(literal)${dir}`);
     files.push(...(yield* list([...ignored, "--", ":(literal).git/", ...batch])));
   }
+
   // A nested repository is listed by its directory, as the old pathspecs listed it.
   return files
     .filter((file) => !inNodeModules.test(file) && (file.endsWith("/") || checkInput.test(file)))
@@ -201,37 +224,48 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
         ref: name + "/main",
         rev: "refs/remotes/" + name + "/main",
       }));
+
   let closest: { ref: string; base: string; ahead: number } | undefined;
+
   for (const { ref, rev } of candidates) {
     const base = yield* git(root, ["merge-base", "HEAD", rev]).pipe(
       Effect.map((stdout) => stdout.toString().trim()),
       Effect.orElseSucceed(() => undefined),
     );
+
     if (!base) continue;
     const ahead = Number((yield* git(root, ["rev-list", "--count", base + "..HEAD"])).toString());
+
     if (!closest || ahead < closest.ahead) closest = { ref, base, ahead };
   }
+
   if (!closest) {
     const tried = candidates.map(({ ref }) => ref).join(", ") || "a remote main";
+
     return yield* Effect.fail(
       "check:changed: no merge base with " + tried + ". Run git fetch or pass a ref.",
     );
   }
+
   return closest;
 });
 
 // CI's lint and knip also read Astro components' frontmatter.
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.test\.[cm]?[jt]sx?$/;
+
 // CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
 const NODE_TEST = /^\.github[/\\]scripts[/\\]/;
+
 export const splitTests = (tests: Iterable<string>) => {
   const all = [...tests];
+
   return {
     vitestTests: all.filter((file) => !NODE_TEST.test(file)),
     nodeTests: all.filter((file) => NODE_TEST.test(file)),
   };
 };
+
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // A flag wins over its environment variable; either must be a positive integer.
@@ -243,9 +277,11 @@ const override = Effect.fn("checkChanged.override")(function* (
   const [name, value] = Option.isSome(flag)
     ? [`--${flagName}`, flag]
     : [envName, yield* Config.option(Config.Int(envName))];
+
   if (Option.isSome(value) && value.value < 1) {
     return yield* Effect.fail(`check:changed: ${name} must be a positive integer.`);
   }
+
   return value;
 });
 
@@ -269,6 +305,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // macOS counts its file cache as used, so available memory there would
   // starve a large Mac. Elsewhere availableMemory() honors a cgroup limit.
   const platform = yield* HostProcess.Platform;
+
   const concurrency = Option.getOrElse(
     yield* override("concurrency", input.concurrency, "CHECK_CHANGED_CONCURRENCY"),
     () =>
@@ -277,6 +314,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         platform === "darwin" ? NodeOS.totalmem() : process.availableMemory(),
       ),
   );
+
   const timeoutSeconds = Option.getOrElse(
     yield* override("timeout", input.timeout, "CHECK_CHANGED_TIMEOUT"),
     () => 900,
@@ -292,14 +330,17 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   if (files.length === 0) {
     yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
+
     return true;
   }
+
   yield* Console.log(`check:changed: ${files.length} files since ${base.slice(0, 12)} (${ref})`);
 
   // Ignored generated sources, declarations, env files, and install state affect check results.
   // Include them in the key, but skip large ignored folders that no check reads.
   // Recompute after a passing run so edits made during it are never cached as passing.
   const ci = Option.getOrElse(yield* Config.option(Config.String("CI")), () => "");
+
   const inputKey = Effect.gen(function* () {
     const hash = NodeCrypto.createHash("sha256");
     // CI changes test behavior (vite.config.ts rejects .only under CI).
@@ -316,6 +357,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       ]),
     );
     const ignored = yield* ignoredCheckInputs(root);
+
     for (const file of [
       // Raw bytes of changed files too: .gitattributes normalizes line endings in
       // the diff, but the formatter reads the file as it is on disk.
@@ -328,21 +370,28 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       hash.update(`\0${file}\0`);
       // Untracked nested repositories are listed as directories.
       const info = yield* Effect.option(fs.stat(inRoot(file)));
+
       if (Option.isSome(info) && info.value.type === "File") {
         hash.update(yield* fs.readFile(inRoot(file)));
       }
     }
+
     return hash.digest("hex");
   });
+
   const key = yield* inputKey;
   const cachePath = inRoot("node_modules/.cache/check-changed.json");
+
   // A missing or unreadable cache is a miss, never a failure.
   const cached = yield* fs
     .readFileString(cachePath)
     .pipe(Effect.flatMap(decodeCacheEntry), Effect.option);
+
   if (Option.isSome(cached) && cached.value.key === key) {
     yield* Console.log("Nothing changed since the last passing run.\n");
+
     for (const line of cached.value.summary) yield* Console.log(line);
+
     return true;
   }
 
@@ -356,14 +405,18 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
   const tests = new Set(code.filter((file) => TEST.test(file)));
+
   for (const file of code) {
     const dir = path.dirname(file);
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
+
     for (const entry of yield* fs.readDirectory(inRoot(dir))) {
       if (entry.startsWith(prefix) && TEST.test(entry)) tests.add(path.join(dir, entry));
     }
   }
+
   for (const test of docReaderTests(files)) tests.add(test);
+
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   const { vitestTests, nodeTests } = splitTests(tests);
@@ -393,11 +446,15 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     },
   ].flatMap(({ test, root: appRoot, name, compiled, always }) => {
     const changed = files.filter((file) => file.startsWith(appRoot) && compiled(file));
+
     if (changed.length === 0 || tests.has(test)) return [];
+
     const names = changed
       .filter((file) => present.includes(file))
       .map((file) => `compiles ${escapeRegExp(name(file))}$`);
+
     const pattern = [...names, ...always];
+
     return pattern.length > 0 ? [{ test, names, pattern }] : [];
   });
 
@@ -407,20 +464,25 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const runKnip = files.some(
     (file) => CODE.test(file) || path.basename(file) === "package.json" || file === "knip.jsonc",
   );
+
   // CI runs knip:check as a task that depends on one script per pass. The passes
   // do not depend on each other, so they run side by side here.
   const rootPackage = yield* fs
     .readFileString(inRoot("package.json"))
     .pipe(Effect.flatMap(decodeRootPackageJson), Effect.orDie);
+
   const knipPasses: Array<Array<string>> = [];
+
   for (const command of [
     rootPackage.scripts["knip:check:files"],
     rootPackage.scripts["knip:check:exports"],
   ]) {
     const [bin, ...args] = command.trim().split(/\s+/);
+
     if (bin !== "knip" || /["'$\\|;&<>]/.test(command)) {
       return yield* Effect.fail(`check:changed cannot split knip:check: ${command}`);
     }
+
     knipPasses.push(["exec", "knip", ...args]);
   }
 
@@ -439,10 +501,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   // Output is piped, so keep the colors a terminal would get.
   const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
+
   const vp = (args: ReadonlyArray<string>, cwd = root) =>
     Effect.scoped(
       Effect.gen(function* () {
         const [command, commandArgs] = vitePlusCommand(args, platform);
+
         const handle = yield* spawner.spawn(
           ChildProcess.make(command, commandArgs, {
             cwd,
@@ -451,10 +515,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
             forceKillAfter: "5 seconds",
           }),
         );
+
         const [output, exitCode] = yield* Effect.all(
           [Stream.mkString(Stream.decodeText(handle.all)), handle.exitCode],
           { concurrency: 2 },
         );
+
         return { ok: exitCode === 0, output };
       }),
     ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
@@ -465,26 +531,35 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const checkPatches = Effect.scoped(
     Effect.gen(function* () {
       const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-patch-check-" });
+
       const copy = Effect.fnUntraced(function* (relative: string) {
         const dest = path.join(temp, relative);
         yield* fs.makeDirectory(path.dirname(dest), { recursive: true });
         yield* fs.copy(inRoot(relative), dest);
       });
+
       yield* copy("package.json");
       yield* copy("pnpm-workspace.yaml");
+
       for (const pkg of packages) yield* copy(`${pkg.dir}/package.json`);
       const modulesDir = "apps/mobile/modules";
+
       if (yield* fs.exists(inRoot(modulesDir))) {
         for (const entry of yield* fs.readDirectory(inRoot(modulesDir))) {
           const manifest = `${modulesDir}/${entry}/package.json`;
+
           if (yield* fs.exists(inRoot(manifest))) yield* copy(manifest);
         }
       }
+
       for (const extra of ["apps/mobile/deps", "apps/web/deps", "patches", ".pnpmfile.cjs"]) {
         if (yield* fs.exists(inRoot(extra))) yield* copy(extra);
       }
+
       const result = yield* vp(["install", "--lockfile-only", "--ignore-scripts"], temp);
+
       if (result.ok || !result.output.includes("ERR_PNPM_UNUSED_PATCH")) return result;
+
       return {
         ok: false,
         output:
@@ -502,6 +577,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     "packages/issue-tracker-linear",
     "packages/source-control-github",
   ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
+
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
   const typecheckWorkers = Math.min(concurrency, affected.length);
   const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
@@ -582,15 +658,18 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const results = yield* runSteps(steps, { concurrency, timeoutSeconds });
 
   const summary = ["check:changed summary"];
+
   for (const result of results) {
     summary.push(`  ${result.outcome}  ${result.name}  ${result.time}`);
   }
+
   if (results.some((result) => result.outcome === "TIMEOUT")) {
     summary.push(
       `  TIMEOUT: ran past ${timeoutSeconds}s and was killed; this is not a check failure. ` +
         "Raise --timeout or lower --concurrency.",
     );
   }
+
   const ciOnly = Object.entries({
     "full test suites": outputs.test || outputs.test_web || outputs.test_server,
     build: outputs.build,
@@ -598,16 +677,22 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     "mobile native lint": outputs.mobile_native,
     "release smoke": outputs.release_smoke,
   }).flatMap(([job, runs]) => (runs ? [job] : []));
+
   if (ciOnly.length > 0) summary.push(`  CI also runs: ${ciOnly.join(", ")}`);
+
   if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
+
   if (!runKnip) summary.push("  knip skipped: no code or manifest changed");
   yield* Console.log(`\n${summary.join("\n")}`);
 
   if (results.some((result) => result.outcome !== "pass")) return false;
+
   if ((yield* inputKey) !== key) {
     yield* Console.log("  pass not cached: files changed during the run");
+
     return true;
   }
+
   // Write then rename, so a concurrent run never reads half a file.
   const temp = `${cachePath}.${process.pid}`;
   yield* Effect.gen(function* () {
@@ -615,6 +700,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     yield* fs.writeFileString(temp, yield* encodeCacheEntry({ key, summary }));
     yield* fs.rename(temp, cachePath);
   }).pipe(Effect.catch((error) => Console.warn(`  pass not cached: ${error.message}`)));
+
   return true;
 });
 

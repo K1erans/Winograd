@@ -10,6 +10,11 @@ import { Observations } from "../vendor/vite-plus-remote-cache-cloudflare/src/ob
 import * as Admission from "./Admission.ts";
 import * as Cache from "./Cache.ts";
 import * as Savings from "./Savings.ts";
+import {
+  createTestCacheBindings,
+  createTestProtocolArtifacts,
+  createTestProtocolR2ObjectBody,
+} from "./testBindings.ts";
 
 vi.mock("../vendor/vite-plus-remote-cache-cloudflare/src/database.ts", () => ({
   getScope: async () => ({}),
@@ -19,17 +24,23 @@ vi.mock("../vendor/vite-plus-remote-cache-cloudflare/src/database.ts", () => ({
 
 it.effect("includes successful blob downloads in exported R2 usage", () =>
   Effect.gen(function* () {
-    const get = vi.fn(async () => ({ size: 4, body: new Blob(["data"]).stream() }));
-    const bindings = {
+    const get = vi.fn(async () =>
+      createTestProtocolR2ObjectBody({ size: 4, body: new Blob(["data"]).stream() }),
+    );
+
+    const bindings = createTestCacheBindings({
       developerKeys: JSON.stringify({
         julius: "210eb3d2c67a7207923e1999751300a87a2dd22839b258b80c3d805a6fe64984",
       }),
-      ARTIFACTS: { get },
+      ARTIFACTS: createTestProtocolArtifacts({ get }),
       readLimit: { limit: async () => ({ success: true }) },
-    } as unknown as Cache.Bindings["Service"];
+    });
+
     using observations = vi.spyOn(Observations.prototype, "toJSON");
+
     const response = yield* Effect.gen(function* () {
       const cache = yield* Cache.Cache;
+
       return yield* cache.handle(
         new Request(
           "https://cache.example/projects/t3code/blob/12345678-1234-1234-1234-123456789abc",
@@ -56,6 +67,7 @@ it.effect("includes successful blob downloads in exported R2 usage", () =>
         ),
       ),
     );
+
     expect(response.status).toBe(200);
     expect(yield* Effect.promise(() => response.text())).toBe("data");
     expect(get).toHaveBeenCalledWith("artifact");
@@ -67,19 +79,24 @@ it.effect("returns 503 immediately when authenticated requests fill all read per
   Effect.gen(function* () {
     const entered = yield* Deferred.make<void>();
     const logs: unknown[] = [];
-    const get = vi.fn(() => {
+
+    const get = vi.fn<Cache.Bindings["Service"]["ARTIFACTS"]["get"]>(() => {
       if (get.mock.calls.length === 4) Deferred.doneUnsafe(entered, Effect.void);
+
       return new Promise(() => {});
     });
-    const bindings = {
+
+    const bindings = createTestCacheBindings({
       developerKeys: JSON.stringify({
         julius: "210eb3d2c67a7207923e1999751300a87a2dd22839b258b80c3d805a6fe64984",
       }),
-      ARTIFACTS: { get },
+      ARTIFACTS: createTestProtocolArtifacts({ get }),
       readLimit: { limit: async () => ({ success: true }) },
-    } as unknown as Cache.Bindings["Service"];
+    });
+
     yield* Effect.gen(function* () {
       const cache = yield* Cache.Cache;
+
       const request = () =>
         cache.handle(
           new Request(
@@ -92,9 +109,11 @@ it.effect("returns 503 immediately when authenticated requests fill all read per
           ),
           { waitUntil: () => {} },
         );
+
       const pending = yield* Effect.all(
         Array.from({ length: 4 }, () => request().pipe(Effect.forkChild)),
       );
+
       yield* Deferred.await(entered);
       const response = yield* request();
       expect(response.status).toBe(503);
@@ -130,6 +149,7 @@ it.effect("aborts the upstream deadline before disposing it on interruption", ()
     const entered = yield* Deferred.make<void>();
     const cancelled: boolean[] = [];
     const originalDispose = Deadline.prototype.dispose;
+
     using _dispose = vi.spyOn(Deadline.prototype, "dispose").mockImplementation(function (
       this: Deadline,
     ) {
@@ -139,22 +159,27 @@ it.effect("aborts the upstream deadline before disposing it on interruption", ()
       } catch {
         cancelled.push(true);
       }
+
       originalDispose.call(this);
     });
-    const bindings = {
+
+    const bindings = createTestCacheBindings({
       developerKeys: JSON.stringify({
         julius: "210eb3d2c67a7207923e1999751300a87a2dd22839b258b80c3d805a6fe64984",
       }),
-      ARTIFACTS: {
+      ARTIFACTS: createTestProtocolArtifacts({
         get: () => {
           Deferred.doneUnsafe(entered, Effect.void);
+
           return new Promise(() => {});
         },
-      },
+      }),
       readLimit: { limit: async () => ({ success: true }) },
-    } as unknown as Cache.Bindings["Service"];
+    });
+
     yield* Effect.gen(function* () {
       const cache = yield* Cache.Cache;
+
       const fiber = yield* cache
         .handle(
           new Request(
@@ -168,6 +193,7 @@ it.effect("aborts the upstream deadline before disposing it on interruption", ()
           { waitUntil: () => {} },
         )
         .pipe(Effect.forkChild);
+
       yield* Deferred.await(entered);
       yield* Fiber.interrupt(fiber);
       expect(cancelled).toEqual([true]);
@@ -191,8 +217,10 @@ it.effect("aborts the upstream deadline before disposing it on interruption", ()
 
 it.effect("does not charge authenticated budgets for anonymous or malformed requests", () => {
   const limit = vi.fn(async (_options: { key: string }) => ({ success: true }));
+
   return Effect.gen(function* () {
     const cache = yield* Cache.Cache;
+
     for (const operation of [
       "fetch",
       "store",
@@ -206,10 +234,13 @@ it.effect("does not charge authenticated budgets for anonymous or malformed requ
         );
       }
     }
+
     expect(limit).not.toHaveBeenCalled();
+
     const headers = {
       authorization: `Basic ${btoa("julius:fixture-token-012345678901234567890123456789")}`,
     };
+
     yield* cache.handle(
       new Request("https://cache.example/projects/t3code/telemetry", {
         method: "POST",
@@ -230,15 +261,21 @@ it.effect("does not charge authenticated budgets for anonymous or malformed requ
     Effect.provide(
       Cache.layer.pipe(
         Layer.provide([
-          Layer.succeed(Cache.Bindings, {
-            developerKeys: JSON.stringify({
-              julius: "210eb3d2c67a7207923e1999751300a87a2dd22839b258b80c3d805a6fe64984",
+          Layer.succeed(
+            Cache.Bindings,
+            createTestCacheBindings({
+              developerKeys: JSON.stringify({
+                julius: "210eb3d2c67a7207923e1999751300a87a2dd22839b258b80c3d805a6fe64984",
+              }),
+              readerKeys: "{}",
+              readLimit: { limit },
+              storeLimit: { limit },
+              ARTIFACTS: createTestProtocolArtifacts({
+                get: async () =>
+                  createTestProtocolR2ObjectBody({ size: 4, body: new Blob(["data"]).stream() }),
+              }),
             }),
-            readerKeys: "{}",
-            readLimit: { limit },
-            storeLimit: { limit },
-            ARTIFACTS: { get: async () => ({ size: 4, body: new Blob(["data"]).stream() }) },
-          } as unknown as Cache.Bindings["Service"]),
+          ),
           Admission.layer,
           Layer.succeed(Savings.Savings, {
             record: () => Effect.void,
@@ -254,8 +291,10 @@ it.effect("does not charge authenticated budgets for anonymous or malformed requ
 it.effect("authenticates setup probes without recording empty savings", () => {
   const record = vi.fn(() => Effect.void);
   const emitTotals = vi.fn(() => Effect.void);
+
   return Effect.gen(function* () {
     const cache = yield* Cache.Cache;
+
     const response = yield* cache.handle(
       new Request("https://cache.example/projects/t3code/telemetry", {
         method: "POST",
@@ -275,6 +314,7 @@ it.effect("authenticates setup probes without recording empty savings", () => {
       }),
       { waitUntil: () => {} },
     );
+
     expect(response.status).toBe(204);
     expect(record).not.toHaveBeenCalled();
     expect(emitTotals).not.toHaveBeenCalled();
@@ -282,12 +322,15 @@ it.effect("authenticates setup probes without recording empty savings", () => {
     Effect.provide(
       Cache.layer.pipe(
         Layer.provide([
-          Layer.succeed(Cache.Bindings, {
-            developerKeys: JSON.stringify({
-              julius: "210eb3d2c67a7207923e1999751300a87a2dd22839b258b80c3d805a6fe64984",
+          Layer.succeed(
+            Cache.Bindings,
+            createTestCacheBindings({
+              developerKeys: JSON.stringify({
+                julius: "210eb3d2c67a7207923e1999751300a87a2dd22839b258b80c3d805a6fe64984",
+              }),
+              readLimit: { limit: async () => ({ success: true }) },
             }),
-            readLimit: { limit: async () => ({ success: true }) },
-          } as unknown as Cache.Bindings["Service"]),
+          ),
           Admission.layer,
           Layer.succeed(Savings.Savings, { record, emitTotals, cleanup: Effect.void }),
         ]),
@@ -301,6 +344,7 @@ it.effect("keeps artifacts private and limits CI reader credentials to reads", (
     const cache = yield* Cache.Cache;
     const context = { waitUntil: () => {} };
     const blob = "https://cache.example/projects/t3code/blob/12345678-1234-1234-1234-123456789abc";
+
     for (const url of [blob, "https://cache.example/projects/t3code/fetch"]) {
       const method = url === blob ? "GET" : "POST";
       expect((yield* cache.handle(new Request(url, { method }), context)).status).toBe(401);
@@ -314,9 +358,11 @@ it.effect("keeps artifacts private and limits CI reader credentials to reads", (
         )).status,
       ).toBe(403);
     }
+
     const headers = {
       authorization: `Basic ${btoa("ci-reader:fixture-token-012345678901234567890123456789")}`,
     };
+
     expect((yield* cache.handle(new Request(blob, { headers }), context)).status).toBe(200);
     expect(
       (yield* cache.handle(
@@ -328,15 +374,22 @@ it.effect("keeps artifacts private and limits CI reader credentials to reads", (
     Effect.provide(
       Cache.layer.pipe(
         Layer.provide([
-          Layer.succeed(Cache.Bindings, {
-            developerKeys: "{}",
-            readerKeys: JSON.stringify({
-              "ci-reader": "210eb3d2c67a7207923e1999751300a87a2dd22839b258b80c3d805a6fe64984",
+          Layer.succeed(
+            Cache.Bindings,
+            createTestCacheBindings({
+              developerKeys: "{}",
+              readerKeys: JSON.stringify({
+                "ci-reader": "210eb3d2c67a7207923e1999751300a87a2dd22839b258b80c3d805a6fe64984",
+              }),
+              ARTIFACTS: createTestProtocolArtifacts({
+                get: vi.fn(async () =>
+                  createTestProtocolR2ObjectBody({ size: 4, body: new Blob(["data"]).stream() }),
+                ),
+              }),
+              readLimit: { limit: async () => ({ success: true }) },
+              storeLimit: { limit: async () => ({ success: true }) },
             }),
-            ARTIFACTS: { get: vi.fn(async () => ({ size: 4, body: new Blob(["data"]).stream() })) },
-            readLimit: { limit: async () => ({ success: true }) },
-            storeLimit: { limit: async () => ({ success: true }) },
-          } as unknown as Cache.Bindings["Service"]),
+          ),
           Admission.layer,
           Layer.succeed(Savings.Savings, {
             record: () => Effect.void,
@@ -352,6 +405,7 @@ it.effect("keeps artifacts private and limits CI reader credentials to reads", (
 it.effect("rejects anonymous and invalid Basic requests before admission", () =>
   Effect.gen(function* () {
     const cache = yield* Cache.Cache;
+
     for (const operation of ["store", "telemetry", "fetch"]) {
       for (const authorization of [undefined, `Basic ${btoa("attacker:invalid")}`]) {
         const response = yield* cache.handle(
@@ -361,6 +415,7 @@ it.effect("rejects anonymous and invalid Basic requests before admission", () =>
           }),
           { waitUntil: () => {} },
         );
+
         expect(response.status).toBe(authorization ? 403 : 401);
       }
     }
@@ -368,10 +423,13 @@ it.effect("rejects anonymous and invalid Basic requests before admission", () =>
     Effect.provide(
       Cache.layer.pipe(
         Layer.provide([
-          Layer.succeed(Cache.Bindings, {
-            developerKeys: "{}",
-            readerKeys: "{}",
-          } as Cache.Bindings["Service"]),
+          Layer.succeed(
+            Cache.Bindings,
+            createTestCacheBindings({
+              developerKeys: "{}",
+              readerKeys: "{}",
+            }),
+          ),
           Layer.succeed(Admission.Admission, {
             withPermit: () => Effect.die("Unauthenticated request reached admission"),
           }),

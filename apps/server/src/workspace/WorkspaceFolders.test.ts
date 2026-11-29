@@ -49,6 +49,7 @@ const layerFor = (project?: {
 // Resolved, so a symlinked temp directory does not show up as a second spelling of each path.
 const makeTempDir = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
+
   return yield* fileSystem.realPath(
     yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-workspace-folders-" }),
   );
@@ -60,6 +61,7 @@ it("matches reopened submodule sections by their decoded, case-sensitive names",
 [SUBMODULE "le\gacy"] path = real
 [submodule "Legacy"] path = another
 `;
+
   assert.deepEqual(WorkspaceFolders.parseGitmodulesPaths(gitmodules), ["real", "another"]);
 });
 
@@ -75,6 +77,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const cut = `${"a".repeat(127)}🚀`;
       const fits = `${"b".repeat(126)}🚀`;
       const padded = `${" ".repeat(127)}🚀`;
+
       for (const folder of [
         ".git",
         `${cut}/.git`,
@@ -101,9 +104,11 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       ]) {
         yield* fileSystem.makeDirectory(path.join(root, folder), { recursive: true });
       }
+
       if (!(yield* HostProcess.isWindows)) {
         yield* fileSystem.makeDirectory(path.join(root, "trailing "), { recursive: true });
       }
+
       yield* fileSystem.symlink(outside, path.join(root, "linked"));
       yield* fileSystem.symlink(root, path.join(root, "self"));
       // A worktree of `api`: its history is that repository's.
@@ -233,9 +238,11 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const workspaceRoot = path.join(tmp, "wrapper");
       const outside = path.join(tmp, "outside");
       const repository = (name: string) => path.join(workspaceRoot, "src", name);
+
       for (const folder of ["src/api/.git", "src/notes", "docs/.git", "vendor/big/.git", "tree"]) {
         yield* fileSystem.makeDirectory(path.join(workspaceRoot, folder), { recursive: true });
       }
+
       // A worktree of `docs` follows that repository, even when a workspace file lists it.
       yield* fileSystem.writeFileString(
         path.join(workspaceRoot, "tree", ".git"),
@@ -252,6 +259,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         path.join(workspaceRoot, "t3.json"),
         JSON.stringify({ ignoreRepositories: ["vendor/big"] }),
       );
+
       // The stored list is only trusted for what someone added.
       const trackedFolders = [
         { path: path.join(workspaceRoot, "gone"), name: "gone", discovered: true },
@@ -260,9 +268,11 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
 
       yield* Effect.gen(function* () {
         const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+
         const listed = Effect.map(workspaceFolders.list({ projectId }), ({ folders }) =>
           folders.map((folder) => [folder.name, folder.path]),
         );
+
         assert.deepEqual(yield* listed, [
           ["docs", path.join(workspaceRoot, "docs")],
           ["api", repository("api")],
@@ -284,22 +294,27 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const workspaceRoot = yield* makeTempDir;
+
       for (const folder of ["api/.git", "src/web/.git", "notes"]) {
         yield* fileSystem.makeDirectory(path.join(workspaceRoot, folder), { recursive: true });
       }
+
       yield* fileSystem.writeFileString(
         path.join(workspaceRoot, "t3.json"),
         JSON.stringify({ ignoreRepositories: ["."] }),
       );
       const probed: Array<string> = [];
+
       const counting = FileSystem.FileSystem.of({
         ...fileSystem,
         readDirectory: (target, options) => {
           probed.push(target);
+
           return fileSystem.readDirectory(target, options);
         },
         stat: (target) => {
           probed.push(target);
+
           return fileSystem.stat(target);
         },
       });
@@ -357,21 +372,25 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const path = yield* Path.Path;
       const tmp = yield* makeTempDir;
       const workspaceRoot = path.join(tmp, "app");
+
       const folder = (name: string, ...segments: ReadonlyArray<string>) => ({
         name,
         path: path.join(tmp, ...segments),
       });
+
       const inside = folder("web", "app", "packages", "web");
       const repository = folder("api", "api");
       const missing = folder("gone", "gone");
       const linked = folder("shared", "app", "linked");
       const shared = path.join(tmp, "shared");
       const worktree = path.join(tmp, "tree");
+
       // `lib` is checked out with a submodule of its own; `docs` was never initialized. A path
       // listed twice is one submodule. Git reads config keys in any case, so `PATH` declares one.
       // `ext` is a symlink out of the repository, so what it leads to is no submodule of it.
       const gitmodules =
         '[submodule "lib"]\n\tpath = vendor/lib\n[submodule "docs"]\n\tpath = docs\n[submodule "again"]\n\tpath = vendor/lib\n[submodule "out"]\n\tpath = ext/x\n';
+
       for (const root of [workspaceRoot, worktree]) {
         yield* fileSystem.makeDirectory(path.join(root, "vendor", "lib", "deep", ".git"), {
           recursive: true,
@@ -384,9 +403,11 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           '[submodule "deep"]\n\tPATH = deep\n',
         );
       }
+
       for (const directory of [inside.path, path.join(repository.path, ".git"), shared]) {
         yield* fileSystem.makeDirectory(directory, { recursive: true });
       }
+
       yield* fileSystem.symlink(shared, linked.path);
       yield* fileSystem.makeDirectory(path.join(tmp, "elsewhere", "x", ".git"), {
         recursive: true,
@@ -465,6 +486,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const realWorktrees = path.join(tmp, "disk", "worktrees");
       const worktrees = path.join(tmp, "worktrees");
       const taskRoot = path.join(worktrees, "x", "feature-0123");
+
       for (const directory of [
         lib,
         app,
@@ -474,7 +496,9 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       ]) {
         yield* fileSystem.makeDirectory(directory, { recursive: true });
       }
+
       yield* fileSystem.symlink(realWorktrees, worktrees);
+
       const trackedFolders = [
         { name: "app", path: app },
         { name: "lib", path: lib },
@@ -483,6 +507,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       yield* Effect.gen(function* () {
         const taskFolders = yield* TaskFolderStore.TaskFolderStore;
         const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+
         const taskFolder = {
           root: taskRoot,
           projectId,
@@ -499,7 +524,9 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             },
           ],
         };
+
         yield* taskFolders.put(taskFolder);
+
         const expected = {
           folders: [
             {
@@ -521,6 +548,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             path.join(realWorktrees, "x", "feature-0123", "app"),
           ],
         };
+
         // The thread stores the path as named; a sandbox or Git may hand back the resolved one.
         for (const worktreePath of [
           path.join(taskRoot, "ctx"),
@@ -531,6 +559,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             expected,
           );
         }
+
         assert.deepEqual(
           yield* taskFolders.findContaining(
             path.join(realWorktrees, "x", "feature-0123", "app", "src"),
@@ -555,9 +584,11 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const tmp = yield* makeTempDir;
       const project = path.join(tmp, "project");
       const taskRoot = path.join(tmp, "worktrees", "feature");
+
       for (const name of ["web", "backend", "mobile"]) {
         yield* fileSystem.makeDirectory(path.join(project, name, ".git"), { recursive: true });
       }
+
       yield* fileSystem.makeDirectory(path.join(taskRoot, "web"), { recursive: true });
       yield* fileSystem.makeDirectory(path.join(taskRoot, "mobile"), { recursive: true });
       // A linked worktree keeps `.git` as a file; `mobile` was never checked out.

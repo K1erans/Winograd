@@ -25,16 +25,20 @@ const RequestPermissionRequest = jsonRpcRequest(
   "session/request_permission",
   AcpSchema.RequestPermissionRequest,
 );
+
 const InitializeRequest = jsonRpcRequest("initialize", AcpSchema.InitializeRequest);
 const InitializeResponse = jsonRpcResponse(AcpSchema.InitializeResponse);
 const RequestPermissionResponse = jsonRpcResponse(AcpSchema.RequestPermissionResponse);
+
 const SessionCancelNotification = jsonRpcNotification(
   "session/cancel",
   AcpSchema.CancelSessionNotification,
 );
+
 const ExtPingNotification = jsonRpcNotification("x/ping", Schema.Struct({ count: Schema.Number }));
 const ExtRequest = jsonRpcRequest("x/test", Schema.Struct({ hello: Schema.String }));
 const ExtResponse = jsonRpcResponse(Schema.Struct({ ok: Schema.Boolean }));
+
 const DieResponse = Schema.Struct({
   id: Schema.Number,
   error: Schema.Struct({
@@ -42,9 +46,11 @@ const DieResponse = Schema.Struct({
     message: Schema.Literal("Internal error"),
   }),
 });
+
 const decodeRequestPermissionRequest = Schema.decodeEffect(
   Schema.fromJsonString(RequestPermissionRequest),
 );
+
 const decodeInitializeResponse = Schema.decodeEffect(Schema.fromJsonString(InitializeResponse));
 const decodeExtResponse = Schema.decodeEffect(Schema.fromJsonString(ExtResponse));
 
@@ -248,6 +254,7 @@ it.effect("effect-acp agent keeps RPC ids within int32 and apart from extension 
           options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
         })
         .pipe(Effect.forkScoped);
+
       const extFiber = yield* agent.client
         .extRequest("x/test", { hello: "world" })
         .pipe(Effect.forkScoped);
@@ -258,12 +265,14 @@ it.effect("effect-acp agent keeps RPC ids within int32 and apart from extension 
       const decodedPermission = Schema.decodeEffect(
         Schema.fromJsonString(RequestPermissionRequest),
       );
+
       const decodedExt = Schema.decodeEffect(Schema.fromJsonString(ExtRequest));
       const firstIsPermission = yield* decodedPermission(firstOutbound).pipe(Effect.isSuccess);
 
       const permissionRequest = firstIsPermission
         ? yield* decodedPermission(firstOutbound)
         : yield* decodedPermission(secondOutbound);
+
       const extRequest = firstIsPermission
         ? yield* decodedExt(secondOutbound)
         : yield* decodedExt(firstOutbound);
@@ -304,6 +313,7 @@ it.effect("effect-acp agent keeps RPC ids within int32 and apart from extension 
       const nextPermissionFiber = yield* agent.client
         .requestPermission(permissionRequest.params)
         .pipe(Effect.forkScoped);
+
       const nextPermissionRequest = yield* decodedPermission(yield* Queue.take(output));
       assert.equal(nextPermissionRequest.id, 2 ** 30 + 1);
       yield* Queue.offer(
@@ -348,6 +358,7 @@ it.effect.each([0, 2 ** 30, 2 ** 32])(
           options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
         })
         .pipe(Effect.forkScoped);
+
       const outbound = yield* decodeRequestPermissionRequest(yield* Queue.take(output));
 
       yield* Queue.offer(
@@ -411,9 +422,11 @@ it.effect("effect-acp agent answers a request whose handler dies with an error f
         headers: [],
       }),
     );
+
     const response = yield* Queue.take(output).pipe(
       Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(DieResponse))),
     );
+
     assert.equal(response.id, 7);
     yield* Scope.close(scope, Exit.void);
   }),

@@ -46,6 +46,7 @@ describe("resolveUsageAccess", () => {
       },
       hasSessionError: false,
     });
+
     const failed = resolveUsageAccess({
       connectionPhase: "connected",
       session: null,

@@ -1,4 +1,5 @@
 import type { OrchestrationV2WorkflowAgent } from "@t3tools/contracts";
+import type { Types } from "effect";
 
 import { field, text } from "./unknownField.ts";
 
@@ -11,6 +12,7 @@ export function mergeWorkflowAgentMetadata(
   previous: WorkflowAgentMetadata = {},
 ): WorkflowAgentMetadata {
   let metadata = previous;
+
   for (const entry of lines) {
     if (
       field(entry, "type") !== "assistant" ||
@@ -22,12 +24,17 @@ export function mergeWorkflowAgentMetadata(
     const messageId = text(field(message, "id"));
     const effort = text(field(entry, "effort"));
     const speed = text(field(field(message, "usage"), "speed"));
-    metadata = {
-      ...(messageId !== undefined && messageId === metadata.messageId ? metadata : {}),
-      ...(messageId === undefined ? {} : { messageId }),
-      ...(effort === undefined ? {} : { effort }),
-      ...(speed === undefined ? {} : { speed }),
-    };
+
+    const next: Types.Mutable<WorkflowAgentMetadata> =
+      messageId !== undefined && messageId === metadata.messageId ? { ...metadata } : {};
+
+    if (messageId !== undefined) next.messageId = messageId;
+
+    if (effort !== undefined) next.effort = effort;
+
+    if (speed !== undefined) next.speed = speed;
+    metadata = next;
   }
+
   return metadata;
 }

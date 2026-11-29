@@ -4,10 +4,23 @@ import * as NodePath from "node:path";
 
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+
+const RunOutput = Schema.Struct({
+  threadId: Schema.String,
+  status: Schema.String,
+  reply: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String),
+});
+
+type Run = Schema.Schema.Type<typeof RunOutput>;
+
+const decodeRunOutput = Schema.decodeUnknownSync(Schema.fromJsonString(RunOutput));
 
 // The agent drops "model-a" from its model list after its first reply, as an agent that lost its
 // network can, and offers it again once the scenario creates the online flag. Each agent process
@@ -79,6 +92,7 @@ test(
       enabled: true,
       config: { source: "local", commandPath: process.execPath, commandArgs: [script, onlineFlag] },
     };
+
     try {
       await NodeFSP.writeFile(settingsPath, JSON.stringify(settings));
       // The settings watcher registers the agent asynchronously; start once the server lists it.
@@ -87,27 +101,34 @@ test(
           const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
           yield* client.subscribeServerConfig({}).pipe(
             Stream.filter((event) =>
-              (event.type === "snapshot"
-                ? event.config.providers
-                : event.type === "providerStatuses"
-                  ? event.payload.providers
-                  : []
-              ).some((provider) => provider.instanceId === "refusing-agent"),
+              Match.value(event)
+                .pipe(
+                  Match.when({ type: "snapshot" }, (snapshot) => snapshot.config.providers),
+                  Match.when(
+                    { type: "providerStatuses" },
+                    (statuses) => statuses.payload.providers,
+                  ),
+                  Match.orElse(() => []),
+                )
+                .some((provider) => provider.instanceId === "refusing-agent"),
             ),
             Stream.runHead,
           );
         }).pipe(Effect.scoped),
       );
-      const { cli } = makeState(T3_HOME);
-      type Run = { threadId: string; status: string; reply: string | null; error: string | null };
+      const { cli } = createState(T3_HOME);
+
       const refusedModel = (run: Run) =>
         run.status === "failed" && (run.error ?? "").includes('did not accept the model "model-a"');
+
       const send = async (threadId: string, text: string): Promise<Run> => {
         const sent = await runPromise(
           cli(["thread", "send", threadId, text, "--wait", "--json"], [0, 1]),
         );
-        return JSON.parse(sent.stdout) as Run;
+
+        return decodeRunOutput(sent.stdout);
       };
+
       const started = await runPromise(
         cli(
           [
@@ -127,15 +148,19 @@ test(
           [0, 1],
         ),
       );
-      const first = JSON.parse(started.stdout) as Run;
+
+      const first = decodeRunOutput(started.stdout);
+
       if (first.status !== "completed" || first.reply === null) {
         throw new Error(`The first turn did not complete: ${JSON.stringify(first)}`);
       }
+
       const session = first.reply.split(" ")[0];
 
       // Two messages while the agent no longer offers the model: both are refused before a prompt.
       for (const text of ["Second request", "Third request"]) {
         const refused = await send(first.threadId, text);
+
         if (!refusedModel(refused)) {
           throw new Error(`The agent was expected to refuse the model: ${JSON.stringify(refused)}`);
         }
@@ -148,12 +173,14 @@ test(
       await NodeFSP.writeFile(onlineFlag, "online");
       await expect(modelLabel).toHaveText("Model A", { timeout: 30_000 });
       const last = await send(first.threadId, "Fourth request");
+
       if (last.status !== "completed") {
         throw new Error(`The fourth request did not complete: ${JSON.stringify(last)}`);
       }
 
       const reply = screen.getByText(/answered prompt/).last();
       await reply.waitFor({ timeout: 60_000 });
+
       try {
         // The refused messages never reached the agent, so the same session answers its second prompt.
         await expect(reply).toHaveText(`${session} answered prompt 2`);

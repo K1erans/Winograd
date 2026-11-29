@@ -16,6 +16,7 @@ export function armFreshSession(threadKey: string): void {
 /** With `arm`, clears only that arm, so a send never consumes one made while it was in flight. */
 export function disarmFreshSession(threadKey: string, arm?: number): void {
   const current = appAtomRegistry.get(freshSessionArmsAtom);
+
   if (current[threadKey] === undefined || (arm !== undefined && current[threadKey] !== arm)) return;
   const { [threadKey]: _removed, ...rest } = current;
   appAtomRegistry.set(freshSessionArmsAtom, rest);

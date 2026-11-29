@@ -16,26 +16,38 @@ import { steadyNavigationThreadShellsAtom } from "./threads";
 
 vi.mock("./atom-registry", async () => {
   const { AtomRegistry } = await import("effect/reactivity");
+
   return { appAtomRegistry: AtomRegistry.make() };
 });
+
 vi.mock("./threads", async () => {
   const { Atom } = await import("effect/reactivity");
+
   return {
     steadyNavigationThreadShellsAtom: Atom.make([]).pipe(Atom.keepAlive),
   };
 });
+
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
+
   return { environmentServerConfigsAtom: Atom.make(new Map()).pipe(Atom.keepAlive) };
 });
+
 vi.mock("./use-thread-outbox", async () => {
   const { Atom } = await import("effect/reactivity");
+
   return { queuedThreadKeysAtom: Atom.make(new Set<string>()).pipe(Atom.keepAlive) };
 });
 
 type ServerConfigs = Atom.Type<typeof environmentServerConfigsAtom>;
+
 type ServerConfig = ServerConfigs extends ReadonlyMap<EnvironmentId, infer Config> ? Config : never;
+
+// SAFETY: the ./server mock above creates this atom with Atom.make, so it is writable.
 const configsAtom = environmentServerConfigsAtom as Atom.Writable<ServerConfigs, ServerConfigs>;
+
+// SAFETY: the shell mock above creates this atom with Atom.make, so it is writable.
 const shellsAtom = steadyNavigationThreadShellsAtom as Atom.Writable<
   readonly EnvironmentThreadShell[],
   readonly EnvironmentThreadShell[]
@@ -49,7 +61,9 @@ function fixture() {
       createdAt: `2026-06-01T0${2 - index}:00:00.000Z`,
     }),
   );
+
   appAtomRegistry.set(shellsAtom, rows);
+
   const pending = createPendingThreadOrder({
     section: "active",
     ordered: rows,
@@ -60,7 +74,9 @@ function fixture() {
       { id: "env:a", orderKey: "bb" },
     ],
   });
+
   const start = () => beginPendingThreadOrder(pending);
+
   const upsert = (id: string, key: string) => {
     const current = appAtomRegistry.get(shellsAtom);
     appAtomRegistry.set(
@@ -68,6 +84,7 @@ function fixture() {
       current.map((row) => (row.id === id ? { ...row, activeOrderKey: key } : row)),
     );
   };
+
   return { rows, start, upsert };
 }
 
@@ -122,19 +139,23 @@ describe("shared mobile pending move", () => {
 
   it("retires the hold when a snooze expiry changes the section without a shell event", () => {
     vi.useFakeTimers();
+
     try {
       vi.setSystemTime(new Date("2026-06-01T03:00:00.000Z"));
       const { rows, start } = fixture();
       // Only the snooze capability matters to the section filter; afterEach's
       // registry reset restores the empty configs.
+      // SAFETY: the section filter reads only environment.capabilities.threadSnooze from a config.
       const config = { environment: { capabilities: { threadSnooze: true } } } as ServerConfig;
       appAtomRegistry.set(configsAtom, new Map([[EnvironmentId.make("env"), config]]));
+
       const snoozed = makeThreadShellFixture({
         id: ThreadId.make("c"),
         environmentId: EnvironmentId.make("env"),
         createdAt: "2026-06-01T00:00:00.000Z",
         snoozedUntil: "2026-06-01T03:00:05.000Z",
       });
+
       appAtomRegistry.set(shellsAtom, [...rows, snoozed]);
       start();
       expect(getPendingThreadOrder()).not.toBeNull();
@@ -149,15 +170,18 @@ describe("shared mobile pending move", () => {
 
   it("tears down a superseded hold's clocks when another hold begins", () => {
     vi.useFakeTimers();
+
     try {
       vi.setSystemTime(new Date("2026-06-01T03:00:00.000Z"));
       const { rows, start } = fixture();
+
       const snoozed = makeThreadShellFixture({
         id: ThreadId.make("c"),
         environmentId: EnvironmentId.make("env"),
         createdAt: "2026-06-01T00:00:00.000Z",
         snoozedUntil: "2026-06-01T04:00:00.000Z",
       });
+
       appAtomRegistry.set(shellsAtom, [...rows, snoozed]);
       start();
       start().cancel();

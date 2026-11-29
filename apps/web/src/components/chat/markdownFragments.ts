@@ -1,11 +1,14 @@
+import type { Properties } from "hast";
 import type { MouseEvent as ReactMouseEvent } from "react";
 
 import { hastPlainTextDeep } from "./markdownHast.logic";
+import { Predicate } from "effect";
 
 const SANITIZED_FRAGMENT_PREFIX = "user-content-";
 
 function decodeMarkdownFragmentId(href: string): string {
   const encodedId = href.slice(1);
+
   try {
     return decodeURIComponent(encodedId);
   } catch {
@@ -15,14 +18,17 @@ function decodeMarkdownFragmentId(href: string): string {
 
 function normalizeSanitizedFragmentId(id: string): string {
   let normalizedId = id;
+
   while (normalizedId.startsWith(SANITIZED_FRAGMENT_PREFIX)) {
     normalizedId = normalizedId.slice(SANITIZED_FRAGMENT_PREFIX.length);
   }
+
   return normalizedId;
 }
 
 export function normalizeMarkdownFragmentId(hrefOrId: string): string {
   const raw = hrefOrId.startsWith("#") ? decodeMarkdownFragmentId(hrefOrId) : hrefOrId;
+
   return normalizeSanitizedFragmentId(raw);
 }
 
@@ -31,14 +37,19 @@ function findMarkdownFragmentTarget(anchor: HTMLAnchorElement, href: string): HT
   // Add the sanitizer prefix without stripping prefixes that belong to the authored slug.
   const sanitizedId = `${SANITIZED_FRAGMENT_PREFIX}${decodedId}`;
   const normalizedId = normalizeSanitizedFragmentId(decodedId);
+
   const matchesFragment = (element: HTMLElement) =>
     element.id === decodedId || normalizeSanitizedFragmentId(element.id) === normalizedId;
+
   const markdownRoot = anchor.closest<HTMLElement>(".chat-markdown");
+
   if (markdownRoot) {
     const localTargets = Array.from(markdownRoot.querySelectorAll<HTMLElement>("[id]"));
+
     const localTarget =
       localTargets.find((element) => element.id === sanitizedId) ??
       localTargets.find(matchesFragment);
+
     if (localTarget) return localTarget;
   }
 
@@ -74,7 +85,7 @@ export function handleMarkdownFragmentClick(
 type HeadingHastNode = {
   type?: string;
   tagName?: string;
-  properties?: Record<string, unknown>;
+  properties?: Properties;
   children?: HeadingHastNode[];
 };
 
@@ -94,31 +105,41 @@ export function githubHeadingSlug(text: string): string {
 export function rehypeHeadingIds() {
   return (tree: HeadingHastNode) => {
     const taken = new Set<string>();
+
     const collect = (node: HeadingHastNode) => {
       const id = node.properties?.id;
-      if (typeof id === "string") taken.add(id);
+
+      if (Predicate.isString(id)) taken.add(id);
       node.children?.forEach(collect);
     };
+
     collect(tree);
     const nextSuffix = new Map<string, number>();
+
     const visit = (node: HeadingHastNode) => {
       if (node.type === "element" && node.tagName && /^h[1-6]$/.test(node.tagName)) {
         const slug = githubHeadingSlug(hastPlainTextDeep(node));
+
         if (node.properties?.id === undefined && slug) {
           let count = nextSuffix.get(slug) ?? 0;
           let id = `${SANITIZED_FRAGMENT_PREFIX}${slug}`;
+
           while (taken.has(id)) {
             count += 1;
             id = `${SANITIZED_FRAGMENT_PREFIX}${slug}-${count}`;
           }
+
           nextSuffix.set(slug, count);
           taken.add(id);
           node.properties = { ...node.properties, id };
         }
+
         return;
       }
+
       node.children?.forEach(visit);
     };
+
     visit(tree);
   };
 }

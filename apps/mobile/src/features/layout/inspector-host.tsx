@@ -24,6 +24,7 @@ const PANE_HEADER_OPTIONS = { ...GLASS_HEADER_OPTIONS, headerShown: false };
 
 function PaneHeader(props: { readonly store: InspectorBarStore }) {
   const options = useSyncExternalStore(props.store.subscribe, props.store.getSnapshot);
+
   // Its own search identity, so opening the inspector doesn't morph the sidebar's search into it.
   return (
     <V5StackHeader
@@ -41,6 +42,7 @@ function PaneScreenContent(props: {
 }) {
   const gt = useGT();
   const { store, slot } = useInspectorBarSlot();
+
   const content = (
     <WorkspaceSlotOptionsContext value={slot}>
       <RenderErrorBoundary
@@ -53,6 +55,7 @@ function PaneScreenContent(props: {
       </RenderErrorBoundary>
     </WorkspaceSlotOptionsContext>
   );
+
   return (
     <InspectorCloseContext value={props.onClose}>
       <PaneContext value="inspector">
@@ -75,11 +78,13 @@ export function InspectorColumnScreens(props: {
   readonly overlay?: ReactNode;
 }) {
   const panes = useMountedInspectorPanes(props.content);
+
   return (
     <Split.Inspector>
       <Stack.Host>
         {panes.map((pane) => {
           const active = pane.key === props.content?.active;
+
           return (
             <Stack.Screen
               key={pane.key}
@@ -106,7 +111,9 @@ export function InspectorPanes(props: {
   readonly onClose: () => void;
 }) {
   const panes = useMountedInspectorPanes(props.content);
+
   if (panes.length === 0) return null;
+
   return (
     <Stack.Host>
       {panes.map((pane) => (

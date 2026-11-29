@@ -58,6 +58,7 @@ describe("markdownWithTextDirection", () => {
       "",
       "[Plantur]: /product",
     ].join("\n");
+
     expect(markdownWithTextDirection(markdown)).toBe(
       [
         `${RLM}[Plantur] هذا شرح عربي طويل للمنتج`,

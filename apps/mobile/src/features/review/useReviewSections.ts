@@ -26,11 +26,13 @@ import {
   type ReviewSectionItem,
 } from "./reviewModel";
 import { setReviewSelectedSectionId, type ReviewCacheForThread } from "./reviewState";
+import { Match } from "effect";
 
 const NO_GIT_SECTIONS_ATOM = Atom.make<ReadonlyArray<ReviewDiffPreviewSource>>([]).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:review:git-sections:null"),
 );
+
 const NO_TURN_DIFFS_ATOM = Atom.make<Readonly<Record<number, string>>>({}).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:review:turn-diffs:null"),
@@ -45,10 +47,13 @@ export function useReviewSections(input: {
   const { environmentId, reviewCache, threadId } = input;
   const messages = useMessages();
   const enabled = input.enabled ?? true;
+
   const fileAccessSession = useEnvironmentQuery(
     environmentId === undefined ? null : environmentSession.sessionStateAtom(environmentId),
   );
+
   const fileEnvironment = useEnvironmentPresentation(environmentId ?? null);
+
   const fileAccess = resolveFilesystemReadAccess(
     {
       isCatalogReady: fileEnvironment.isReady,
@@ -58,10 +63,12 @@ export function useReviewSections(input: {
     },
     messages,
   );
+
   const { canReadFiles } = fileAccess;
   const selectedThread = useSelectedThreadProjection();
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const { selectedThreadProject } = useThreadSelection();
+
   const diffPreviewQuery = (sourceKind: ReviewGitSectionKind) =>
     canReadFiles && enabled && environmentId !== undefined && selectedThreadCwd !== null
       ? reviewEnvironment.diffPreview({
@@ -69,8 +76,10 @@ export function useReviewSections(input: {
           input: { cwd: selectedThreadCwd, sourceKind },
         })
       : null;
+
   const workingTreePreview = useEnvironmentQuery(diffPreviewQuery("working-tree"));
   const branchPreview = useEnvironmentQuery(diffPreviewQuery("branch-range"));
+
   const lastGitSections = useAtomValue(
     environmentId !== undefined && selectedThreadCwd !== null
       ? lastReviewGitSectionsAtom(environmentId, selectedThreadCwd)
@@ -98,22 +107,38 @@ export function useReviewSections(input: {
   const readyCheckpoints = getReadyReviewCheckpoints(
     selectedThread === null ? [] : deriveThreadCheckpointSummaries(selectedThread.projection),
   );
+
   const checkpointBySectionId = new Map(
     readyCheckpoints.map((checkpoint) => [getReviewSectionIdForCheckpoint(checkpoint), checkpoint]),
   );
+
   // Turns show their last answered diff; the active turn's live query below overrides it.
   // Section ids and the selection do not depend on the live query, so they are resolved first.
-  const cachedSections = buildReviewSectionItems({
-    checkpoints: readyCheckpoints,
-    gitSections: canReadFiles || fileAccess.isPending ? gitSections : [],
-    turnDiffById: reviewTurnDiffsBySectionId(readyCheckpoints, lastTurnDiffs),
-    gitSectionStates: {
-      "working-tree": gitSectionState(fileAccess.isPending, workingTreePreview),
-      "branch-range": gitSectionState(fileAccess.isPending, branchPreview),
-    },
-    ...(selectedThreadProject ? { rootName: selectedThreadProject.title } : {}),
-    resolve: messages,
-  });
+  const cachedSections = buildReviewSectionItems(
+    selectedThreadProject
+      ? {
+          checkpoints: readyCheckpoints,
+          gitSections: canReadFiles || fileAccess.isPending ? gitSections : [],
+          turnDiffById: reviewTurnDiffsBySectionId(readyCheckpoints, lastTurnDiffs),
+          gitSectionStates: {
+            "working-tree": gitSectionState(fileAccess.isPending, workingTreePreview),
+            "branch-range": gitSectionState(fileAccess.isPending, branchPreview),
+          },
+          rootName: selectedThreadProject.title,
+          resolve: messages,
+        }
+      : {
+          checkpoints: readyCheckpoints,
+          gitSections: canReadFiles || fileAccess.isPending ? gitSections : [],
+          turnDiffById: reviewTurnDiffsBySectionId(readyCheckpoints, lastTurnDiffs),
+          gitSectionStates: {
+            "working-tree": gitSectionState(fileAccess.isPending, workingTreePreview),
+            "branch-range": gitSectionState(fileAccess.isPending, branchPreview),
+          },
+          resolve: messages,
+        },
+  );
+
   const selectedSectionId = resolveReviewSelectedSectionId(
     cachedSections,
     reviewCache.selectedSectionId,
@@ -121,10 +146,13 @@ export function useReviewSections(input: {
 
   const selectedCheckpoint =
     selectedSectionId === null ? undefined : checkpointBySectionId.get(selectedSectionId);
+
   const activeCheckpoint = selectedCheckpoint ?? readyCheckpoints[0] ?? null;
+
   const activeSectionId = activeCheckpoint
     ? getReviewSectionIdForCheckpoint(activeCheckpoint)
     : null;
+
   const activeTurnDiff = useCheckpointDiff({
     environmentId: enabled ? (environmentId ?? null) : null,
     threadId: enabled ? (threadId ?? null) : null,
@@ -133,7 +161,9 @@ export function useReviewSections(input: {
     toTurnCount: enabled ? (activeCheckpoint?.checkpointTurnCount ?? null) : null,
     ignoreWhitespace: false,
   });
+
   const activeTurnDiffData = activeTurnDiff.data;
+
   const activeTurnDiffText = useMemo(
     () => (activeTurnDiffData == null ? null : reviewTurnDiffText(activeTurnDiffData)),
     [activeTurnDiffData],
@@ -149,27 +179,31 @@ export function useReviewSections(input: {
           }
         : section;
     }
+
     // Keep the selected section while its grant loads, without displaying cached host files.
     return fileAccess.isPending ? { ...section, diff: null, isLoading: true } : section;
   });
+
   const selectedSection =
     reviewSections.find((section) => section.id === selectedSectionId) ?? null;
 
-  const selectedGitPreview =
-    selectedSection?.kind === "working-tree"
-      ? workingTreePreview
-      : selectedSection?.kind === "branch-range"
-        ? branchPreview
-        : null;
+  const selectedGitPreview = Match.value(selectedSection?.kind).pipe(
+    Match.when("working-tree", () => workingTreePreview),
+    Match.when("branch-range", () => branchPreview),
+    Match.orElse(() => null),
+  );
 
   const refreshSelectedSection = async () => {
     if (!enabled) {
       return;
     }
+
     if (selectedSection?.kind === "turn") {
       activeTurnDiff.refresh();
+
       return;
     }
+
     if (selectedGitPreview) {
       selectedGitPreview.refresh();
     } else {
@@ -208,5 +242,6 @@ function gitSectionState(
   preview: { readonly isPending: boolean; readonly error: string | null },
 ) {
   if (isFileAccessPending || preview.isPending) return "loading";
+
   return preview.error === null ? null : "failed";
 }

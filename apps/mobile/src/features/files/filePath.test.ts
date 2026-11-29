@@ -31,6 +31,7 @@ describe("resolveMarkdownFileLinkPath", () => {
   it("resolves home links from home and other links from the Markdown folder", () => {
     const resolve = (path: string) =>
       resolveMarkdownFileLinkPath("/home/u/repo", "/home/u/repo/docs", path);
+
     expect(resolve("~/notes.md")).toBe("/home/u/notes.md");
     expect(resolve("other.md")).toBe("/home/u/repo/docs/other.md");
   });
@@ -76,6 +77,7 @@ describe("workspace preview classifiers", () => {
     for (const path of ["notes/clip#1.wav", "notes/clip?1.wav", "notes#old/clip.wav"]) {
       expect(isAudioPreviewFile(path)).toBe(true);
     }
+
     for (const path of [
       "docs/draft#1.md",
       "docs/draft?1.md",

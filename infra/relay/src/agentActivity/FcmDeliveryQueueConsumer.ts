@@ -7,7 +7,8 @@ export const processMessage = Effect.fn("relay.fcm_delivery_queue.process_messag
   message: Cloudflare.Queues.Message<unknown>,
 ) {
   const deliveries = yield* FcmDeliveries.FcmDeliveries;
-  yield* deliveries.process(message.body).pipe(
+  yield* FcmDeliveries.decodeFcmDeliveryJob(message.body).pipe(
+    Effect.flatMap(deliveries.process),
     Effect.matchEffect({
       // The enclosing operation owns the span for this inline handler.
       onFailure: Effect.fnUntraced(function* (error) {

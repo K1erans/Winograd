@@ -176,6 +176,7 @@ describe("mobile-audit diff", () => {
           .png()
           .toBuffer(),
       );
+
       yield* fs.writeFile(beforePng, blankPng);
       yield* fs.writeFile(afterPng, blankPng);
 

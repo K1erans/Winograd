@@ -11,6 +11,7 @@ export {
   type VoiceRecorder,
   type VoiceRecorderStatus,
 } from "./controller.ts";
+
 export {
   cancelEnvironmentSpeechModelDownload,
   downloadEnvironmentSpeechModel,
@@ -32,7 +33,9 @@ export {
   updateEnvironmentSpeechAcceleration,
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "./environment.ts";
+
 export { openSpeechStream } from "./stream.ts";
+
 export {
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,

@@ -8,6 +8,7 @@ export function keepOrder<T>(
 ): T[] {
   if (order === null) return [...items];
   const rank = new Map(order.map((itemKey, index) => [itemKey, index]));
+
   return items
     .map((item, index) => ({ item, rank: rank.get(key(item)) ?? order.length + index }))
     .toSorted((a, b) => a.rank - b.rank)
@@ -21,6 +22,7 @@ export function withArrivedKeys(
 ): ReadonlyArray<string> | null {
   const known = new Set(order);
   const arrived = keys.filter((itemKey) => !known.has(itemKey));
+
   return arrived.length === 0 ? order : [...(order ?? []), ...arrived];
 }
 
@@ -35,12 +37,17 @@ export function useOrderWhileOpen<T>(
   open: boolean,
 ): T[] {
   const [order, setOrder] = useState<ReadonlyArray<string> | null>(null);
+
   if (!open) {
     if (order !== null) setOrder(null);
+
     return [...items];
   }
+
   const ordered = keepOrder(items, order, key);
   const nextOrder = withArrivedKeys(order, ordered.map(key));
+
   if (nextOrder !== order) setOrder(nextOrder);
+
   return ordered;
 }

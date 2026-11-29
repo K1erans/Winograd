@@ -22,6 +22,7 @@ function scheduleFlush() {
 function clearSpoken() {
   clearTimeout(clearTimer);
   spokenSources = [];
+
   for (const region of regions ?? []) region.textContent = "";
 }
 
@@ -43,6 +44,7 @@ function createRegion() {
   region.setAttribute("aria-live", "polite");
   region.setAttribute("aria-atomic", "true");
   document.body.append(region);
+
   return region;
 }
 
@@ -53,13 +55,16 @@ function createRegion() {
 export function announce(message: string, source?: string) {
   // Stores announce without a mounted owner, so they also run where no DOM exists (unit tests).
   if (typeof document === "undefined") return;
+
   if (!regions) {
     regions = [createRegion(), createRegion()];
     document.addEventListener("focusin", () => {
       if (pending.length > 0) scheduleFlush();
     });
   }
+
   if (source !== undefined) pending = pending.filter((entry) => entry.source !== source);
+
   if (pending.at(-1)?.message !== message) pending.push({ message, source });
   scheduleFlush();
 }
@@ -67,5 +72,6 @@ export function announce(message: string, source?: string) {
 /** Drops a message from `source`, waiting or already spoken, once it no longer applies. */
 export function cancelAnnouncement(source: string) {
   pending = pending.filter((entry) => entry.source !== source);
+
   if (spokenSources.includes(source)) clearSpoken();
 }

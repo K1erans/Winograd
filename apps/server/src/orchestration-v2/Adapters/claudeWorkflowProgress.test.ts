@@ -2,21 +2,32 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { mergeClaudeWorkflowProgress } from "./claudeWorkflowProgress.ts";
 
+type WorkflowProgressEntry = Readonly<Record<string, string | number>>;
+
 const snapshotFrame = (
-  entries: ReadonlyArray<Record<string, unknown>>,
+  entries: ReadonlyArray<WorkflowProgressEntry>,
   usage?: Record<string, number>,
-) => ({
-  type: "system",
-  subtype: "task_progress",
-  task_id: "w1",
-  description: "Alpha: alpha:one",
-  workflow_progress: entries,
-  ...(usage === undefined ? {} : { usage }),
-});
+) =>
+  usage === undefined
+    ? {
+        type: "system",
+        subtype: "task_progress",
+        task_id: "w1",
+        description: "Alpha: alpha:one",
+        workflow_progress: entries,
+      }
+    : {
+        type: "system",
+        subtype: "task_progress",
+        task_id: "w1",
+        description: "Alpha: alpha:one",
+        workflow_progress: entries,
+        usage,
+      };
 
 const phase = (index: number, title: string) => ({ type: "workflow_phase", index, title });
 
-const agent = (overrides: Record<string, unknown>) => ({
+const agent = (overrides: WorkflowProgressEntry) => ({
   type: "workflow_agent",
   index: 1,
   label: "alpha:one",
@@ -50,6 +61,7 @@ describe("mergeClaudeWorkflowProgress", () => {
         agent({ index: 3, state: "progress", lastProgressAt: 2000 }),
       ]),
     });
+
     expect(workflow?.phases).toEqual([{ index: 1, title: "Alpha" }]);
     expect(workflow?.agents[0]).toEqual({
       index: 1,
@@ -79,11 +91,14 @@ describe("mergeClaudeWorkflowProgress", () => {
       previous: undefined,
       message: snapshotFrame([agent({ state: "start", queuedAt: 1000 })]),
     });
+
     expect(scheduled?.agents[0]?.state).toBe("queued");
+
     const started = mergeClaudeWorkflowProgress({
       previous: scheduled,
       message: snapshotFrame([agent({ state: "start", queuedAt: 1000, startedAt: 21_000 })]),
     });
+
     expect(started?.agents[0]).toMatchObject({ state: "running", startedAt: 21_000 });
   });
 
@@ -94,6 +109,7 @@ describe("mergeClaudeWorkflowProgress", () => {
         previous: undefined,
         message: snapshotFrame([agent({ state })]),
       });
+
       expect(workflow?.agents[0]?.state).toBe("running");
     },
   );
@@ -108,10 +124,12 @@ describe("mergeClaudeWorkflowProgress", () => {
         duration_ms: 40,
       }),
     });
+
     const second = mergeClaudeWorkflowProgress({
       previous: first,
       message: snapshotFrame([], { total_tokens: 250, tool_uses: 2, duration_ms: 900 }),
     });
+
     expect(second?.agents).toHaveLength(1);
     expect(second?.phases).toHaveLength(1);
     expect(second?.name).toBe("probe-wf");
@@ -138,8 +156,10 @@ describe("mergeClaudeWorkflowProgress", () => {
         agent({ index: 2, state: "done" }),
       ]),
     });
+
     expect(first?.agents[0]?.completedAt).toBe(2010);
     expect(first?.agents[1]).not.toHaveProperty("completedAt");
+
     const second = mergeClaudeWorkflowProgress({
       previous: first && {
         ...first,
@@ -156,6 +176,7 @@ describe("mergeClaudeWorkflowProgress", () => {
         },
       ]),
     });
+
     expect(second?.agents).toEqual([
       {
         index: 1,
@@ -176,10 +197,12 @@ describe("mergeClaudeWorkflowProgress", () => {
       previous: undefined,
       message: snapshotFrame([agent({ state: "done", attempt: 2, resultPreview: "New result" })]),
     });
+
     const second = mergeClaudeWorkflowProgress({
       previous: first,
       message: snapshotFrame([agent({ state: "error", attempt: 1, resultPreview: "Old result" })]),
     });
+
     expect(second?.agents).toEqual(first?.agents);
   });
 
@@ -196,12 +219,14 @@ describe("mergeClaudeWorkflowProgress", () => {
         agent({ state, attempt: 2, startedAt: 1010, resultPreview: "Current result" }),
       ]),
     });
+
     const second = mergeClaudeWorkflowProgress({
       previous: first,
       message: snapshotFrame([
         agent({ state: staleState, attempt: 2, startedAt: 1010, resultPreview: "Old result" }),
       ]),
     });
+
     expect(second?.agents).toEqual(first?.agents);
   });
 
@@ -217,6 +242,7 @@ describe("mergeClaudeWorkflowProgress", () => {
         }),
       ]),
     });
+
     const second = mergeClaudeWorkflowProgress({
       previous: first && {
         ...first,
@@ -224,6 +250,7 @@ describe("mergeClaudeWorkflowProgress", () => {
       },
       message: snapshotFrame([agent({ state: "done", resultPreview: "Current result" })]),
     });
+
     expect(second?.agents[0]).toMatchObject({
       state: "completed",
       attempt: 2,
@@ -246,6 +273,7 @@ describe("mergeClaudeWorkflowProgress", () => {
         phase(1, "Alpha"),
       ]),
     });
+
     expect(workflow).toEqual({ phases: [{ index: 1, title: "Alpha" }], agents: [] });
   });
 });

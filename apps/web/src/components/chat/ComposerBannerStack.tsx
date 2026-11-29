@@ -6,6 +6,7 @@ import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ComposerBanner, type ComposerBannerVariant } from "./ComposerBanner";
 import { observeResize } from "~/lib/observeResize";
+import { Predicate } from "effect";
 
 /**
  * Where a notice sits in the stack. The machine comes first, then what needs you; the
@@ -46,6 +47,7 @@ export function ComposerBannerStack({
   const ordered = GROUPS.flatMap((group) =>
     items.filter((item) => (item.group ?? "attention") === group),
   );
+
   if (detached) {
     return ordered.map((item) => (
       <div key={item.id} data-composer-banner-stack="true" className={FADE_IN}>
@@ -53,6 +55,7 @@ export function ComposerBannerStack({
       </div>
     ));
   }
+
   return ordered.map((item) => (
     <ComposerBanner.Attachment key={item.id} data-composer-banner-stack="true" className={FADE_IN}>
       <NoticeCard item={item} />
@@ -80,14 +83,17 @@ export function NoticeText({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures text overflow in the DOM via ResizeObserver and MutationObserver to show the details button
   useLayoutEffect(() => {
     const text = textRef.current;
+
     if (!text) return;
     const banner = text.closest("[data-slot=composer-banner]");
     const range = document.createRange();
+
     const measure = () => {
       // Ignore the space taken by the details button itself so it cannot
       // sustain its own overflow after the text would otherwise fit.
       const recoveredWidth = detailsRef.current ? detailsRef.current.offsetWidth + 4 : 0;
       const hidden = getComputedStyle(text).position === "absolute";
+
       const overflowing =
         hidden ||
         [text, ...text.querySelectorAll("*")].some((element) => {
@@ -96,11 +102,13 @@ export function NoticeText({
           // The two rects can disagree by float rounding (~0.00001px on phones); real
           // overflow is at least one layout unit, 1/64 of a device pixel.
           range.selectNodeContents(element);
+
           return (
             range.getBoundingClientRect().width >
             element.getBoundingClientRect().width + recoveredWidth + SUBPIXEL_ROUNDING
           );
         });
+
       // The button's width can wrap the banner's actions onto a second row, which gives
       // the text room and removes the button, which unwraps the row again. Once shown,
       // the button stays until the banner itself gets wider than where it appeared.
@@ -113,17 +121,22 @@ export function NoticeText({
             : null,
       );
     };
+
     measure();
     const stopObserving = observeResize([text, banner ?? text], measure);
     let content = text.textContent;
+
     const mutations = new MutationObserver(() => {
       if (text.textContent !== content) {
         content = text.textContent;
         setDetailsAtWidth(null);
       }
+
       measure();
     });
+
     mutations.observe(text, { childList: true, subtree: true, characterData: true });
+
     return () => {
       stopObserving();
       mutations.disconnect();
@@ -173,6 +186,7 @@ function NoticeCard({
   readonly detached?: boolean;
 }) {
   const gt = useGT();
+
   return (
     <ComposerBanner.Root
       role={item.variant === "error" || item.variant === "warning" ? "alert" : undefined}
@@ -188,7 +202,7 @@ function NoticeCard({
         <ComposerBanner.Content className="items-baseline whitespace-nowrap">
           <NoticeText
             detailsLabel={
-              typeof item.title === "string"
+              Predicate.isString(item.title)
                 ? gt("Show full title: {title}", { title: item.title })
                 : gt("Show title details")
             }
@@ -199,7 +213,7 @@ function NoticeCard({
           {item.description ? (
             <NoticeText
               detailsLabel={
-                typeof item.title === "string"
+                Predicate.isString(item.title)
                   ? gt("Show details: {title}", { title: item.title })
                   : gt("Show notice details")
               }

@@ -20,26 +20,32 @@ describe("async attachment references", () => {
     "keeps a deferred image in its original draft after a %s switch",
     async (switchKind) => {
       const targetA = scopeThreadRef(EnvironmentId.make("env-A"), ThreadId.make("thread-A"));
+
       const targetB = scopeThreadRef(
         EnvironmentId.make(switchKind === "environment" ? "env-B" : "env-A"),
         ThreadId.make(switchKind === "environment" ? "thread-A" : "thread-B"),
       );
+
       const store = useComposerDraftStore.getState();
       store.setPrompt(targetA, "Draft A original");
       store.setPrompt(targetB, "Draft B original");
       let liveTargetKey = composerTargetKey(targetA);
       const promptRef = { current: "Draft A original" };
       const editor = { text: promptRef.current, caret: 4 };
+
       const insertReferences = vi.fn(() => {
         const next = ensureInlineContextReferences(promptRef.current, [
           imageContextReference(image),
         ]);
+
         store.setPrompt(targetA, next);
         promptRef.current = next;
         editor.text = next;
         editor.caret = next.length;
+
         return true;
       });
+
       const image: ComposerImageAttachment = {
         type: "image",
         id: "image-1",
@@ -49,13 +55,17 @@ describe("async attachment references", () => {
         file: new File(["png"], "picture.png", { type: "image/png" }),
         previewUrl: "blob:picture",
       };
+
       let finishCompression!: (image: ComposerImageAttachment) => void;
+
       const compression = new Promise<ComposerImageAttachment>((resolve) => {
         finishCompression = resolve;
       });
+
       const pending = compression.then((compressed) => {
         const accepted = store.addImages(targetA, [compressed]);
         expect(accepted).toEqual([image.id]);
+
         return insertAttachmentReferencesForDraft({
           target: targetA,
           liveAttachmentTargetKey: liveTargetKey,

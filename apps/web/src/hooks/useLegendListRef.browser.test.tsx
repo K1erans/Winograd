@@ -12,10 +12,13 @@ function ListProbe({
   listRef: RefObject<LegendListRef | null>;
 }) {
   const [edges, setEdges] = useState("");
+
   const ref = useLegendListRef(listRef, () => {
     const state = listRef.current?.getState();
+
     if (state) setEdges(`${state.isAtStart}:${state.isAtEnd}`);
   });
+
   return (
     <>
       <output aria-label="List edges">{edges}</output>
@@ -32,6 +35,7 @@ function ListProbe({
 
 it("keeps rows at their layout height when they re-render while an ancestor is scaled", async () => {
   const items = Array.from({ length: 6 }, (_, index) => `Row ${index}`);
+
   // Dialogs and popovers scale in from 0.98; a re-render mid-animation must not record scaled sizes.
   const list = (highlighted: string) => (
     <div style={{ scale: "0.98" }}>
@@ -44,6 +48,7 @@ it("keeps rows at their layout height when they re-render while an ancestor is s
       />
     </div>
   );
+
   await using screen = await render(list("Row 0"));
   await expect.element(screen.getByText("Row 5")).toBeVisible();
   await screen.rerender(list("Row 1"));

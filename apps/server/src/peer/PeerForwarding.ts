@@ -28,6 +28,7 @@ import { readCaller, unavailable } from "../mcp/threadAccess.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+import { Predicate } from "effect";
 
 // Match local waits: return before MCP client timeouts and T3 Connect's ~100 s idle drop.
 const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
@@ -98,16 +99,17 @@ export const remoteTarget = (scope: Scope, environmentId: EnvironmentId | undefi
 // Older peers reject beforePosition during parameter validation.
 const BEFORE_POSITION_REFUSAL =
   /^Invalid parameters for tool 't3_thread_read': Unknown arguments? (?:"[^"]+", )*"beforePosition"(?:, "[^"]+")*\. Accepted arguments: /;
+
 export const refusesBeforePosition = (failure: {
   readonly code: string;
   readonly message: string;
 }) => failure.code === "invalid_request" && BEFORE_POSITION_REFUSAL.test(failure.message);
 
 /** A newest-page read, retried as the peer always served it when the peer refuses the cursor. */
-export const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(function* <A>(
-  read: (args: unknown) => Effect.Effect<A, OrchestratorMcpFailure>,
-  newest: unknown,
-  params: unknown,
+export const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(function* <A, P>(
+  read: (args: P) => Effect.Effect<A, OrchestratorMcpFailure>,
+  newest: P,
+  params: P,
 ) {
   return yield* read(newest).pipe(Effect.catchIf(refusesBeforePosition, () => read(params)));
 });
@@ -150,14 +152,18 @@ const make = Effect.gen(function* () {
    */
   const assertWithinLinkAccess = Effect.fn("PeerForwarding.assertWithinLinkAccess")(function* (
     environmentId: EnvironmentId,
-    requested: unknown,
+    requested: Schema.Json | undefined,
   ) {
     if (!isRuntimeMode(requested)) return;
     const link = yield* links.get(environmentId).pipe(Effect.mapError(linkStorageFailure));
+
     if (Option.isNone(link)) return;
+
     if (DateTime.isLessThanOrEqualTo(link.value.expiresAt, yield* DateTime.now)) return;
     const { label, access } = link.value;
+
     if (access === "read-only" || runtimeModeRank(requested) <= runtimeModeRank(access)) return;
+
     return yield* new OrchestratorMcpFailure({
       code: "runtime_mode_escalation_denied",
       message: `Linked environment "${label}" was linked with ${access} access, so work there cannot run in ${requested}. Omit runtimeMode to run it at a mode up to ${access}, or link it again with broader access.`,
@@ -165,20 +171,25 @@ const make = Effect.gen(function* () {
   });
 
   /** Tool and contract schemas are plain data: they encode and decode without services. */
-  const forward = Effect.fn("PeerForwarding.forward")(function* <A>(
+  const forward = Effect.fn("PeerForwarding.forward")(function* <A, P>(
     scope: Scope,
     toolName: string,
     parameters: Schema.Top,
     success: Schema.Top,
     environmentId: EnvironmentId,
-    params: unknown,
+    params: P,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
-    const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
+
+    // SAFETY: tool parameter schemas are plain data with no encoding services, and an MCP tool's
+    // parameters are a JSON object, so they encode to one.
+    const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<Schema.Json>)(
       params,
-    ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
+    ).pipe(Effect.mapError(unavailable))) as PeerMcpClient.PeerToolArguments;
+
     const { environmentId: _target, ...args } = encoded;
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
+
     // A pending upload lives here, so it cannot go with the call.
     if (Array.isArray(args.attachments) && args.attachments.length > 0) {
       return yield* new OrchestratorMcpFailure({
@@ -186,9 +197,11 @@ const make = Effect.gen(function* () {
         message: "A launch in a linked environment cannot carry attachments yet.",
       });
     }
-    if (typeof args.clientRequestId === "string") {
+
+    if (Predicate.isString(args.clientRequestId)) {
       args.clientRequestId = yield* scopedRequestId(scope.requestNamespace, args.clientRequestId);
     }
+
     // So a message sent there names the thread that sent it, even to a client that cannot reach here.
     const sender =
       caller === undefined
@@ -198,18 +211,30 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
-    return yield* peers.call({
-      environmentId,
-      tool: toolName,
-      arguments: args,
-      limits,
-      ...(sender === undefined ? {} : { sender }),
-      success: success as Schema.Decoder<A>,
-    });
+
+    // SAFETY: `success` is the tool's own success schema, which decodes to the caller's `A`.
+    return yield* peers.call(
+      sender === undefined
+        ? {
+            environmentId,
+            tool: toolName,
+            arguments: args,
+            limits,
+            success: success as Schema.Decoder<A>,
+          }
+        : {
+            environmentId,
+            tool: toolName,
+            arguments: args,
+            limits,
+            sender,
+            success: success as Schema.Decoder<A>,
+          },
+    );
   });
 
   const readThread: PeerForwarding["Service"]["readThread"] = (scope, environmentId, input) =>
-    forward<OrchestratorMcpThreadReadResult>(
+    forward<OrchestratorMcpThreadReadResult, OrchestratorMcpThreadReadInput>(
       scope,
       "t3_thread_read",
       OrchestratorMcpThreadReadInput,
@@ -223,7 +248,7 @@ const make = Effect.gen(function* () {
     environmentId,
     input,
   ) =>
-    forward<OrchestratorMcpThreadInterruptResult>(
+    forward<OrchestratorMcpThreadInterruptResult, OrchestratorMcpThreadInterruptInput>(
       scope,
       "t3_thread_interrupt",
       OrchestratorMcpThreadInterruptInput,
@@ -233,7 +258,7 @@ const make = Effect.gen(function* () {
     );
 
   const waitForThread: PeerForwarding["Service"]["waitForThread"] = (scope, environmentId, input) =>
-    forward<OrchestratorMcpThreadWaitResult>(
+    forward<OrchestratorMcpThreadWaitResult, OrchestratorMcpThreadWaitInput>(
       scope,
       "t3_thread_wait",
       OrchestratorMcpThreadWaitInput,
@@ -255,20 +280,26 @@ const make = Effect.gen(function* () {
   );
 
   // Older peers page some cursorless reads forward; ask for the newest page, as a read here gets.
-  const newestPage = (toolName: string, params: unknown) => {
+  const newestPage = <P>(toolName: string, params: P): P | undefined => {
     if (toolName !== "t3_thread_read") return undefined;
+    // SAFETY: only `t3_thread_read` reaches here, and its parameters are its read input.
     const input = params as OrchestratorMcpThreadReadInput;
-    return input.afterPosition === undefined && input.beforePosition === undefined
-      ? { ...input, beforePosition: Number.MAX_SAFE_INTEGER }
-      : undefined;
+
+    if (input.afterPosition !== undefined || input.beforePosition !== undefined) return undefined;
+
+    // SAFETY: the same read input with a cursor added is still `t3_thread_read`'s parameters.
+    return { ...input, beforePosition: Number.MAX_SAFE_INTEGER } as P;
   };
 
   const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
     const forwardTool = (
-      args: unknown,
+      args: Tool.Parameters<typeof tool>,
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
       forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, args);
+
     const newest = newestPage(tool.name, params);
+
+    // SAFETY: a `t3_thread_wait` tool's parameters and success are the wait input and result.
     const forwarded: Effect.Effect<
       Tool.Success<typeof tool>,
       OrchestratorMcpFailure
@@ -281,6 +312,7 @@ const make = Effect.gen(function* () {
       : newest === undefined
         ? forwardTool(params)
         : readNewestOrRetry(forwardTool, newest, params);
+
     return Effect.andThen(requireEnabled, forwarded);
   };
 
@@ -296,6 +328,7 @@ const make = Effect.gen(function* () {
       yield* forwardingCaller(scope);
       yield* requireEnabled;
       const listed = yield* links.list.pipe(Effect.mapError(linkStorageFailure));
+
       return {
         environmentId: scope.environmentId,
         links: listed.map((link) => ({

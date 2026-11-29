@@ -156,6 +156,7 @@ export function deckText(bytes: Uint8Array, snapshot: DeckSnapshot): DeckText {
           inspected.themes?.flatMap((theme) =>
             theme.theme?.fontScheme ? [theme.theme.fontScheme] : [],
           ) ?? [];
+
         const minor = schemes[0]?.minorFont.latin ?? "";
 
         const drawings = [
@@ -175,11 +176,13 @@ export function deckText(bytes: Uint8Array, snapshot: DeckSnapshot): DeckText {
         return summarize(
           [...drawings.flatMap(drawingRuns), ...defaults].flatMap((run) => {
             const family = run.style?.fontFamily;
+
             if (
               !schemes.length ||
               (family && !family.startsWith("+mn") && !family.startsWith("+mj"))
             )
               return [run];
+
             return schemes.map((scheme) => ({
               ...run,
               style: {
@@ -302,8 +305,10 @@ function readEntries(view: DataView, directory: number, end: number, count: numb
         return undefined;
 
       const nameLength = view.getUint16(state.at + 28, true);
+
       const length =
         46 + nameLength + view.getUint16(state.at + 30, true) + view.getUint16(state.at + 32, true);
+
       const local = view.getUint32(state.at + 42, true);
 
       // A local header is 30 bytes before its name and data.
@@ -379,6 +384,7 @@ function summarize(
     string,
     { name: string; weight: number; styles: Map<string, FontStyle> }
   >();
+
   const body = theme.trim().toLowerCase();
   const text = runs.map((run) => run.text).join("");
 
@@ -388,6 +394,7 @@ function summarize(
     if (!name) return;
 
     const style = { bold: run.style?.bold ?? false, italic: run.style?.italic ?? false };
+
     const family = families.get(name.toLowerCase()) ?? {
       name,
       weight: 0,

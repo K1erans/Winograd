@@ -19,6 +19,7 @@ export default Effect.gen(function* () {
   // first skips parsing the JSON of every other message.
   const pageSize = 500;
   let afterMessageId = "";
+
   while (true) {
     const rows = yield* sql<{ readonly message_id: string; readonly text: string }>`
       SELECT message_id, json_extract(payload_json, '$.text') AS text
@@ -29,8 +30,10 @@ export default Effect.gen(function* () {
       ORDER BY message_id
       LIMIT ${pageSize}
     `;
+
     for (const row of rows) {
       const searchText = readableSearchText(row.text);
+
       if (searchText === null) continue;
       yield* sql`
         UPDATE orchestration_v2_projection_messages
@@ -38,6 +41,7 @@ export default Effect.gen(function* () {
         WHERE message_id = ${row.message_id}
       `;
     }
+
     if (rows.length < pageSize) break;
     afterMessageId = rows.at(-1)!.message_id;
   }

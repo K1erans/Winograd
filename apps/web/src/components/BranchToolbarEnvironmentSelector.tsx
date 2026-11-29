@@ -47,10 +47,12 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
 }: BranchToolbarEnvironmentSelectorProps) {
   const gt = useGT();
   const composerFloatingLayerProps = useComposerMenuProps();
+
   const shortcutLabel = shortcutLabelForCommand(
     useAtomValue(primaryServerKeybindingsAtom),
     "composer.host",
   );
+
   const activeEnvironment =
     availableEnvironments.find((env) => env.environmentId === environmentId) ?? null;
 
@@ -80,6 +82,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
         <ComposerContextLabel>{activeEnvironment?.label ?? gt("Run on")}</ComposerContextLabel>
       </span>
     );
+
     return (
       <SharedTooltipTrigger render={lockedRow} label={activeEnvironment?.label ?? gt("Run on")} />
     );
@@ -95,6 +98,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
         } else if (value === AUTO_VALUE) {
           onAutoEnvironment?.();
         } else if (value?.startsWith("env:")) {
+          // SAFETY: "env:" items are built by environmentValue from an EnvironmentId.
           onEnvironmentChange?.(value.slice(4) as EnvironmentId);
         }
       }}

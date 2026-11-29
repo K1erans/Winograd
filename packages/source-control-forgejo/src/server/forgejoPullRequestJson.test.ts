@@ -16,15 +16,25 @@ const decodeForgejoReview = Schema.decodeSync(ForgejoReview);
 
 describe("forgejoComment", () => {
   const createdAt = "2026-10-10T19:52:40Z";
+
   const comment = (updatedAt: string | null | undefined) =>
     forgejoComment(
-      decodeForgejoComment({
-        id: 29061,
-        body: "Performance: five rounds complete",
-        user: { login: "forgejo-actions" },
-        created_at: createdAt,
-        ...(updatedAt === undefined ? {} : { updated_at: updatedAt }),
-      }),
+      decodeForgejoComment(
+        updatedAt === undefined
+          ? {
+              id: 29061,
+              body: "Performance: five rounds complete",
+              user: { login: "forgejo-actions" },
+              created_at: createdAt,
+            }
+          : {
+              id: 29061,
+              body: "Performance: five rounds complete",
+              user: { login: "forgejo-actions" },
+              created_at: createdAt,
+              updated_at: updatedAt,
+            },
+      ),
     );
 
   it.each([undefined, null, createdAt, "2026-10-10T19:52:40.000Z"])(
@@ -48,26 +58,28 @@ describe("forgejoChangeRequest", () => {
   const headBranch = (
     head: { ref: string; label?: string; repo: { full_name: string } | null },
     flow?: number,
-  ) =>
-    forgejoChangeRequest(
-      decodeForgejoPullRequest({
-        number: 7,
-        title: "Merged feature",
-        body: null,
-        html_url: "https://forgejo.test/maria/project/pulls/7",
-        user: null,
-        state: "closed",
-        merged: true,
-        ...(flow === undefined ? {} : { flow }),
-        head: { ...head, sha: "head" },
-        base: { ref: "main", label: "main", sha: "base", repo: null },
-        created_at: "2026-10-10T19:52:40Z",
-        updated_at: "2026-10-12T00:00:00Z",
-        closed_at: "2026-10-12T00:00:00Z",
-        merged_at: "2026-10-12T00:00:00Z",
-        labels: null,
-      }),
+  ) => {
+    const basePullRequest = {
+      number: 7,
+      title: "Merged feature",
+      body: null,
+      html_url: "https://forgejo.test/maria/project/pulls/7",
+      user: null,
+      state: "closed",
+      merged: true,
+      head: { ...head, sha: "head" },
+      base: { ref: "main", label: "main", sha: "base", repo: null },
+      created_at: "2026-10-10T19:52:40Z",
+      updated_at: "2026-10-12T00:00:00Z",
+      closed_at: "2026-10-12T00:00:00Z",
+      merged_at: "2026-10-12T00:00:00Z",
+      labels: null,
+    };
+
+    return forgejoChangeRequest(
+      decodeForgejoPullRequest(flow === undefined ? basePullRequest : { ...basePullRequest, flow }),
     ).headBranch;
+  };
 
   it("reads a deleted head branch from its label", () => {
     const head = { ref: "refs/pull/7/head", label: "feature" };
@@ -101,6 +113,7 @@ describe("forgejoReview", () => {
         comments_count: 0,
       }),
     );
+
     assert.strictEqual(mapped.reviewState, reviewState);
   });
 });

@@ -31,8 +31,9 @@ function formatRemainingSeconds(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function getPromptErrorMessage(error: unknown): string {
-  const message = thrownErrorMessage(error, m) ?? m(msg("SSH verification prompt failed."));
+function getPromptErrorMessage(cause: unknown): string {
+  const message = thrownErrorMessage(cause, m) ?? m(msg("SSH verification prompt failed."));
+
   return message.includes("expired") || message.includes("no longer pending")
     ? m(msg("This SSH verification prompt expired. Try connecting again."))
     : message;
@@ -43,6 +44,7 @@ const promptQueueListeners = new Set<() => void>();
 
 function setPromptQueue(next: readonly DesktopSshPasswordPromptRequest[]) {
   promptQueue = next;
+
   for (const listener of promptQueueListeners) listener();
 }
 
@@ -52,12 +54,16 @@ function setPromptQueue(next: readonly DesktopSshPasswordPromptRequest[]) {
  */
 export function startSshPasswordPromptQueue(): () => void {
   const bridge = window.desktopBridge;
+
   if (!bridge) return () => undefined;
+
   const stopPrompts = bridge.onSshPasswordPrompt((request) => {
     if (promptQueue.some((queued) => queued.requestId === request.requestId)) return;
     setPromptQueue([...promptQueue, request]);
   });
+
   const stopSettled = bridge.onSshPasswordPromptSettled(removeSshPasswordPrompt);
+
   return () => {
     stopPrompts();
     stopSettled();
@@ -66,6 +72,7 @@ export function startSshPasswordPromptQueue(): () => void {
 
 function subscribePromptQueue(listener: () => void): () => void {
   promptQueueListeners.add(listener);
+
   return () => {
     promptQueueListeners.delete(listener);
   };
@@ -105,14 +112,18 @@ function ActiveSshPasswordPrompt({
   const expiresAtMs = Date.parse(request.expiresAt);
   const now = useNowSecond();
   const isExpired = useDeadlinePassed(Number.isFinite(expiresAtMs) ? expiresAtMs : null);
+
   const remainingMs = Number.isFinite(expiresAtMs)
     ? isExpired
       ? 0
       : Math.max(0, expiresAtMs - now)
     : null;
+
   const remainingSeconds = remainingMs === null ? null : Math.ceil(remainingMs / 1_000);
+
   const remainingLabel =
     remainingSeconds === null ? null : formatRemainingSeconds(remainingSeconds);
+
   const visibleResponseError = isExpired
     ? gt("This SSH verification prompt expired. Try connecting again.")
     : responseError;
@@ -123,22 +134,27 @@ function ActiveSshPasswordPrompt({
     }
 
     const requestId = request.requestId;
+
     if (nextPassword !== null && isExpired) {
       setResponseError(gt("This SSH verification prompt expired. Try connecting again."));
+
       return;
     }
 
     isRespondingRef.current = true;
     setIsResponding(true);
     setResponseError(null);
+
     const result = await settlePromise(async () =>
       window.desktopBridge?.resolveSshPasswordPrompt(requestId, nextPassword),
     );
+
     if (AsyncResult.isSuccess(result) || nextPassword === null) {
       removeSshPasswordPrompt(requestId);
     } else {
       setResponseError(getPromptErrorMessage(Cause.squash(result.cause)));
     }
+
     isRespondingRef.current = false;
     setIsResponding(false);
   };
@@ -150,8 +166,10 @@ function ActiveSshPasswordPrompt({
   const cancelPrompt = () => {
     if (isExpired) {
       dismissExpiredPrompt();
+
       return;
     }
+
     void respond(null);
   };
 

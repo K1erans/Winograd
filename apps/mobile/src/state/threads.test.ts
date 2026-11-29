@@ -14,19 +14,26 @@ import { threadOutboxManager } from "./thread-outbox";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 import { startOpeningEnvironmentThread } from "./threads";
 
+// SAFETY: widens an initial value to the type later writes use, which is always sound.
 const loads = vi.hoisted(() => [] as string[]);
 
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
+
 vi.mock("../connection/catalog", () => ({ environmentCatalog: {} }));
+
 vi.mock("./shell", () => ({ environmentShell: {} }));
+
 vi.mock("@t3tools/client-runtime/state/threads", async (importOriginal) => {
   const { Atom } = await import("effect/reactivity");
+
   const stateAtom = Atom.family((key: string) =>
     Atom.make(() => {
       loads.push(key);
+
       return null;
     }),
   );
+
   return {
     ...(await importOriginal<object>()),
     createThreadFamilyAtoms: () => ({}),
@@ -44,6 +51,7 @@ vi.mock("@t3tools/client-runtime/state/threads", async (importOriginal) => {
 const environmentId = EnvironmentId.make("environment-1");
 const threadId = ThreadId.make("thread-1");
 const threadKey = `${environmentId}:${threadId}`;
+
 const creation: QueuedThreadMessage = {
   environmentId,
   threadId,

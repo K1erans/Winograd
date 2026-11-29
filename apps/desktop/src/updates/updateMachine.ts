@@ -53,6 +53,7 @@ export function reduceDesktopUpdateStateOnCheckStart(
   checkedAt: string,
 ): DesktopUpdateState {
   const hasDownloadedUpdate = state.downloadedVersion !== null;
+
   return {
     ...withoutTrackMismatch(state),
     status: "checking",
@@ -84,16 +85,26 @@ export function reduceDesktopUpdateStateOnCheckFailure(
     };
   }
 
-  return {
-    ...withoutTrackMismatch(state),
-    status: "error",
-    message,
-    checkedAt,
-    downloadPercent: null,
-    errorContext: "check",
-    canRetry: true,
-    ...(trackMismatch === undefined ? {} : { trackMismatch }),
-  };
+  return trackMismatch === undefined
+    ? {
+        ...withoutTrackMismatch(state),
+        status: "error",
+        message,
+        checkedAt,
+        downloadPercent: null,
+        errorContext: "check",
+        canRetry: true,
+      }
+    : {
+        ...withoutTrackMismatch(state),
+        status: "error",
+        message,
+        checkedAt,
+        downloadPercent: null,
+        errorContext: "check",
+        canRetry: true,
+        trackMismatch,
+      };
 }
 
 export function reduceDesktopUpdateStateOnUpdateAvailable(
@@ -105,6 +116,7 @@ export function reduceDesktopUpdateStateOnUpdateAvailable(
 ): DesktopUpdateState {
   const isDownloadedVersion = state.downloadedVersion === version;
   const preserveReleaseNotes = isDownloadedVersion && releaseNotes.length === 0;
+
   return {
     ...withoutTrackMismatch(state),
     status: isDownloadedVersion ? "downloaded" : "available",
@@ -213,6 +225,7 @@ export function reduceDesktopUpdateStateOnDownloadLost(
   state: DesktopUpdateState,
 ): DesktopUpdateState {
   if (state.downloadedVersion === null) return state;
+
   return {
     ...withoutTrackMismatch(state),
     status: "available",

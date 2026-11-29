@@ -1,7 +1,7 @@
-import type { AnyRouter } from "@tanstack/react-router";
 import {
   EnvironmentId,
   ProjectId,
+  PullRequestReviewGuideRun,
   type PullRequestRef,
   type PullRequestReviewGuideResult,
 } from "@t3tools/contracts";
@@ -11,17 +11,18 @@ import { expect, it, vi } from "vite-plus/test";
 import { guideRunKey, useGuideRunStore } from "./guideRunStore";
 import { startGuideRunNotifications } from "./PullRequestGuideRunCoordinator";
 
-const guides = vi.hoisted(() => ({
-  family: null as unknown as (key: string) => unknown,
-}));
+const guides: { family?: (key: string) => ReturnType<typeof guideAtom> } = vi.hoisted(() => ({}));
+
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
+
   return {
     ...actual,
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
+      // SAFETY: the coordinator only reads the atom the reviewGuide family returns for a target.
       reviewGuide: ((target: { environmentId: string; input: PullRequestRef }) =>
-        guides.family(`${target.environmentId}:${target.input.number}`)) as never,
+        guides.family?.(`${target.environmentId}:${target.input.number}`)) as never,
     },
   };
 });
@@ -29,27 +30,40 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
 const guideAtom = Atom.family((_key: string) =>
   Atom.make<AsyncResult.AsyncResult<PullRequestReviewGuideResult, never>>(AsyncResult.initial()),
 );
+
 guides.family = guideAtom;
 
 const environmentId = EnvironmentId.make("env-1");
+
 function reference(number: number): PullRequestRef {
   return { projectId: ProjectId.make("project-1"), repository: "acme/app", number };
 }
-const running = {
+
+const [RunningGuideRun, FailedGuideRun] = PullRequestReviewGuideRun.members;
+
+const running: PullRequestReviewGuideResult = {
   guide: null,
-  run: { _tag: "Running" },
-} as unknown as PullRequestReviewGuideResult;
-const idle = { guide: null, run: null } as unknown as PullRequestReviewGuideResult;
+  run: RunningGuideRun.make({ headSha: "head", startedAt: "2026-10-01T00:00:00.000Z" }),
+  currentHeadSha: null,
+};
+
+const idle: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: null };
 
 function setup() {
   useGuideRunStore.setState({ watches: {} });
   const registry = AtomRegistry.make();
   const refresh = vi.spyOn(registry, "refresh");
+
   const refreshed = () =>
     refresh.mock.calls.flatMap(([atom]) =>
-      [1, 2].filter((number) => atom === guideAtom(`${environmentId}:${number}`)).map(String),
+      [1, 2].flatMap((number) =>
+        atom === guideAtom(`${environmentId}:${number}`) ? [String(number)] : [],
+      ),
     );
-  const stop = startGuideRunNotifications(registry, { navigate: vi.fn() } as unknown as AnyRouter);
+
+  // SAFETY: the coordinator only calls the router's navigate, which this fake provides.
+  const stop = startGuideRunNotifications(registry, { navigate: vi.fn() } as never);
+
   const watch = (number: number, since = 0) =>
     useGuideRunStore.getState().watch({
       environmentId,
@@ -59,6 +73,7 @@ function setup() {
       previousFailedAt: null,
       since,
     });
+
   return { registry, refreshed, stop, watch };
 }
 
@@ -100,8 +115,13 @@ it("does not report the previous run's failure when a Running answer starts a wa
     atom,
     AsyncResult.success({
       guide: null,
-      run: { _tag: "Failed", failedAt: "2026-10-01T00:00:00.000Z", detail: "old failure" },
-    } as unknown as PullRequestReviewGuideResult),
+      run: FailedGuideRun.make({
+        headSha: "head",
+        failedAt: "2026-10-01T00:00:00.000Z",
+        detail: "old failure",
+      }),
+      currentHeadSha: null,
+    }),
   );
   // What the reviewGuide answer handler does before the Running answer replaces the atom's value.
   useGuideRunStore.getState().watch({

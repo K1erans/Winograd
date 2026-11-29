@@ -32,19 +32,23 @@ import {
   decodeProviderReplayNdjson,
   materializeReplayTranscriptWorkspace,
 } from "@t3tools/provider-testing/replayTranscript";
+import { Predicate } from "effect";
 
 const CODEX_MODEL_SELECTION = {
   instanceId: ProviderInstanceId.make("codex"),
   model: "gpt-5.4",
 } as const;
+
 const CLAUDE_MODEL_SELECTION = {
   instanceId: ProviderInstanceId.make("claudeAgent"),
   model: "claude-sonnet-4-6",
 } as const;
+
 const PRIOR_TURN_TRANSCRIPT_PATH = `${import.meta.dirname}/fixtures/thread_fork_native_prior_turn/codex_transcript.ndjson`;
 const CLAUDE_TRANSCRIPT_PATH = `${import.meta.dirname}/fixtures/thread_fork_native/claude_transcript.ndjson`;
 const CLAUDE_PRIOR_TURN_TRANSCRIPT_PATH = `${import.meta.dirname}/fixtures/thread_fork_native_prior_turn/claude_transcript.ndjson`;
 const CLAUDE_FORK_LOCAL_ROLLBACK_TRANSCRIPT_PATH = `${import.meta.dirname}/fixtures/thread_fork_native_fork_local_rollback/claude_transcript.ndjson`;
+
 const CODEX_READ_ONLY_NEVER_POLICY = {
   approvalPolicy: "never",
   sandboxPolicy: {
@@ -77,6 +81,7 @@ function runGit(
   return Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const exitCode = yield* spawner.exitCode(ChildProcess.make("git", args, { cwd }));
+
     if (Number(exitCode) !== 0) {
       return yield* new ThreadForkGitCommandError({
         command: `git ${args.join(" ")}`,
@@ -96,6 +101,7 @@ const makeCheckpointWorkspace = Effect.gen(function* () {
   yield* fs.writeFileString(path.join(cwd, "README.md"), "# thread fork\n");
   yield* runGit(cwd, ["add", "README.md"]);
   yield* runGit(cwd, ["commit", "-m", "initial"]);
+
   return cwd;
 });
 
@@ -103,15 +109,18 @@ function readTranscript(transcriptPath: string) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const text = yield* fs.readFileString(transcriptPath);
+
     return yield* decodeProviderReplayNdjson(text);
   });
 }
 
 function metadataString(transcript: ProviderReplayTranscript, key: string): string {
   const value = transcript.metadata?.[key];
-  if (typeof value !== "string") {
+
+  if (!Predicate.isString(value)) {
     throw new Error(`Transcript ${transcript.scenario} is missing metadata string ${key}.`);
   }
+
   return value;
 }
 
@@ -120,9 +129,11 @@ function metadataStringArray(
   key: string,
 ): ReadonlyArray<string> {
   const value = transcript.metadata?.[key];
-  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
+
+  if (!Array.isArray(value) || !value.every((entry) => Predicate.isString(entry))) {
     throw new Error(`Transcript ${transcript.scenario} is missing metadata string array ${key}.`);
   }
+
   return value;
 }
 
@@ -132,6 +143,7 @@ function userAndAssistantText(
   return projection.visibleTurnItems
     .flatMap((row) => {
       const item = row.item;
+
       return item.type === "user_message" || item.type === "assistant_message" ? [item.text] : [];
     })
     .join("\n");
@@ -145,6 +157,7 @@ describe("orchestration V2 thread fork", () => {
         const rawTranscript = yield* readTranscript(CLAUDE_TRANSCRIPT_PATH);
         const transcript = yield* ClaudeOrchestratorReplayHarness.decodeTranscript(rawTranscript);
         const forkedNativeSessionId = metadataString(transcript, "forkedNativeSessionId");
+
         const cwd = yield* Effect.acquireRelease(makeCheckpointWorkspace, (directory) =>
           Effect.service(FileSystem.FileSystem).pipe(
             Effect.flatMap((fs) => fs.remove(directory, { recursive: true, force: true })),
@@ -155,10 +168,12 @@ describe("orchestration V2 thread fork", () => {
         const materialized = yield* Effect.gen(function* () {
           const ids = yield* IdAllocator.IdAllocatorV2;
           const projectId = yield* ids.allocate.project({ fixtureName: "thread-fork-native" });
+
           const sourceThreadId = yield* ids.allocate.thread({
             fixtureName: "thread-fork-native-source",
             projectId,
           });
+
           const targetThreadId = ThreadId.make("thread-fork-native-target");
 
           const commands = [
@@ -271,6 +286,7 @@ describe("orchestration V2 thread fork", () => {
         const transfers = targetProjection.contextTransfers.filter(
           (transfer) => transfer.targetThreadId === materialized.targetThreadId,
         );
+
         assert.lengthOf(transfers, 1);
         assert.equal(transfers[0]?.status, "consumed");
         assert.equal(transfers[0]?.resolution?.strategy, "native_fork");
@@ -283,25 +299,30 @@ describe("orchestration V2 thread fork", () => {
   it.effect("forks a Codex native thread at the selected native turn boundary", () =>
     Effect.gen(function* () {
       const rawTranscript = yield* readTranscript(PRIOR_TURN_TRANSCRIPT_PATH);
+
       const cwd = yield* Effect.acquireRelease(makeCheckpointWorkspace, (directory) =>
         Effect.service(FileSystem.FileSystem).pipe(
           Effect.flatMap((fs) => fs.remove(directory, { recursive: true, force: true })),
           Effect.orDie,
         ),
       );
+
       const transcript = yield* CodexOrchestratorReplayHarness.decodeTranscript(
         materializeReplayTranscriptWorkspace(rawTranscript, cwd),
       );
 
       const materialized = yield* Effect.gen(function* () {
         const ids = yield* IdAllocator.IdAllocatorV2;
+
         const projectId = yield* ids.allocate.project({
           fixtureName: "thread-fork-native-prior-turn",
         });
+
         const sourceThreadId = yield* ids.allocate.thread({
           fixtureName: "thread-fork-native-prior-turn-source",
           projectId,
         });
+
         const targetThreadId = ThreadId.make("thread-fork-native-prior-turn-target");
         const firstRunId = ids.derive.run({ threadId: sourceThreadId, ordinal: 1 });
 
@@ -411,10 +432,12 @@ describe("orchestration V2 thread fork", () => {
 
       const targetProjection = result.projections.get(materialized.targetThreadId);
       assert.isDefined(targetProjection);
+
       const targetAssistantText = targetProjection.turnItems
         .filter((item) => item.type === "assistant_message")
         .map((item) => item.text)
         .join("\n");
+
       assert.include(targetAssistantText, "fork boundary alpha");
       assert.notInclude(
         targetAssistantText,
@@ -439,9 +462,11 @@ describe("orchestration V2 thread fork", () => {
       const forkMarker = targetProjection.visibleTurnItems.find((row) => row.item.type === "fork");
       assert.isDefined(forkMarker, "fork target projection should include a visible fork marker");
       assert.equal(forkMarker.visibility, "synthetic");
+
       const targetShell = result.shellSnapshot.threads.find(
         (thread) => thread.id === materialized.targetThreadId,
       );
+
       assert.isDefined(targetShell, "shell snapshot should include the fork target thread");
       assert.equal(targetShell.visibleItemCount, targetProjection.visibleTurnItems.length);
       assert.equal(targetShell.lineage.relationshipToParent, "fork");
@@ -451,6 +476,7 @@ describe("orchestration V2 thread fork", () => {
         .filter((item) => item.type === "user_message" || item.type === "assistant_message")
         .map((item) => item.text)
         .join("\n");
+
       assert.include(visibleText, "fork boundary alpha");
       assert.notInclude(
         visibleText,
@@ -465,10 +491,12 @@ describe("orchestration V2 thread fork", () => {
       const rawTranscript = yield* readTranscript(CLAUDE_PRIOR_TURN_TRANSCRIPT_PATH);
       const transcript = yield* ClaudeOrchestratorReplayHarness.decodeTranscript(rawTranscript);
       const forkedNativeSessionId = metadataString(transcript, "forkedNativeSessionId");
+
       const sourceAssistantMessageUuids = metadataStringArray(
         transcript,
         "sourceAssistantMessageUuids",
       );
+
       const cwd = yield* Effect.acquireRelease(makeCheckpointWorkspace, (directory) =>
         Effect.service(FileSystem.FileSystem).pipe(
           Effect.flatMap((fs) => fs.remove(directory, { recursive: true, force: true })),
@@ -478,22 +506,28 @@ describe("orchestration V2 thread fork", () => {
 
       const materialized = yield* Effect.gen(function* () {
         const ids = yield* IdAllocator.IdAllocatorV2;
+
         const projectId = yield* ids.allocate.project({
           fixtureName: "thread-fork-native-prior-turn-source-rollback",
         });
+
         const sourceThreadId = yield* ids.allocate.thread({
           fixtureName: "thread-fork-native-prior-turn-source-rollback-source",
           projectId,
         });
+
         const targetThreadId = ThreadId.make(
           "thread-fork-native-prior-turn-source-rollback-target",
         );
+
         const firstRunId = ids.derive.run({ threadId: sourceThreadId, ordinal: 1 });
         const secondRunId = ids.derive.run({ threadId: sourceThreadId, ordinal: 2 });
+
         const checkpointScopeId = yield* ids.allocate.checkpointScope({
           threadId: sourceThreadId,
           name: "root",
         });
+
         const firstCheckpointId = yield* ids.allocate.checkpoint({
           checkpointScopeId,
           name: "1",
@@ -669,6 +703,7 @@ describe("orchestration V2 thread fork", () => {
       const resumeSessionAt = metadataString(transcript, "resumeSessionAt");
       const prompts = metadataStringArray(transcript, "prompts");
       const [sourcePrompt, forkFirstPrompt, forkSecondPrompt, repeatPrompt] = prompts;
+
       if (
         sourcePrompt === undefined ||
         forkFirstPrompt === undefined ||
@@ -687,19 +722,24 @@ describe("orchestration V2 thread fork", () => {
 
       const materialized = yield* Effect.gen(function* () {
         const ids = yield* IdAllocator.IdAllocatorV2;
+
         const projectId = yield* ids.allocate.project({
           fixtureName: "thread-fork-native-fork-local-rollback",
         });
+
         const sourceThreadId = yield* ids.allocate.thread({
           fixtureName: "thread-fork-native-fork-local-rollback-source",
           projectId,
         });
+
         const targetThreadId = ThreadId.make("thread-fork-native-fork-local-rollback-target");
         const targetSecondRunId = ids.derive.run({ threadId: targetThreadId, ordinal: 2 });
+
         const targetCheckpointScopeId = yield* ids.allocate.checkpointScope({
           threadId: targetThreadId,
           name: "root",
         });
+
         const targetFirstCheckpointId = yield* ids.allocate.checkpoint({
           checkpointScopeId: targetCheckpointScopeId,
           name: "1",
@@ -867,6 +907,7 @@ describe("orchestration V2 thread fork", () => {
         .filter((item) => item.type === "assistant_message")
         .map((item) => item.text)
         .join("\n");
+
       assert.notInclude(
         targetVisibleAssistantText,
         "fork local second",

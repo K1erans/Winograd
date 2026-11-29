@@ -16,6 +16,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 
 import { CHECKPOINT_DIFF_MAX_OUTPUT_BYTES } from "../vcs/VcsDriver.ts";
 import {
@@ -34,6 +35,7 @@ import {
 } from "./Errors.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
 import { isGitImport, parseTurnDiffFilesFromNumstat, type TurnDiffFileSummary } from "./Diffs.ts";
+import { Predicate } from "effect";
 
 // Windows limits a command line to 32,767 characters. Leave room for the rest of git's arguments.
 const MAX_PATHSPEC_CHARS = 24_000;
@@ -43,18 +45,23 @@ function batchFilePaths(files: ReadonlyArray<TurnDiffFileSummary>) {
   const batches: string[][] = [];
   let batch: string[] = [];
   let length = 0;
+
   for (const file of files) {
     const paths = file.previousPath === undefined ? [file.path] : [file.previousPath, file.path];
     const size = paths.reduce((total, path) => total + path.length + 16, 0);
+
     if (batch.length > 0 && length + size > MAX_PATHSPEC_CHARS) {
       batches.push(batch);
       batch = [];
       length = 0;
     }
+
     batch.push(...paths);
     length += size;
   }
+
   if (batch.length > 0) batches.push(batch);
+
   return batches;
 }
 
@@ -82,13 +89,20 @@ function buildTurnDiffResult(
   diff: string,
   repositories?: ReadonlyArray<ThreadTurnRepositoryDiff>,
 ): OrchestrationGetTurnDiffResultType {
-  return {
-    threadId: input.threadId,
-    fromTurnCount: input.fromTurnCount,
-    toTurnCount: input.toTurnCount,
-    diff,
-    ...(repositories === undefined ? {} : { repositories }),
-  };
+  return repositories === undefined
+    ? {
+        threadId: input.threadId,
+        fromTurnCount: input.fromTurnCount,
+        toTurnCount: input.toTurnCount,
+        diff,
+      }
+    : {
+        threadId: input.threadId,
+        fromTurnCount: input.fromTurnCount,
+        toTurnCount: input.toTurnCount,
+        diff,
+        repositories,
+      };
 }
 
 type ContextCheckpoint = ProjectionCheckpointContext["checkpoints"][number];
@@ -110,8 +124,10 @@ function repositoryDiffRange(
         checkpoint.ordinalWithinScope <= range.toTurnCount,
     )
     .toSorted((left, right) => left.ordinalWithinScope - right.ordinalWithinScope);
+
   const from = ready[0];
   const to = ready.at(-1);
+
   return from === undefined || to === undefined || from === to ? undefined : { from, to };
 }
 
@@ -139,6 +155,7 @@ export const make = Effect.gen(function* () {
     const authoredPaths = yield* checkpointStore
       .listAuthoredPaths(comparison)
       .pipe(Effect.orElseSucceed(() => null));
+
     const files =
       authoredPaths === null
         ? []
@@ -146,7 +163,9 @@ export const make = Effect.gen(function* () {
             Effect.map(parseTurnDiffFilesFromNumstat),
             Effect.orElseSucceed(() => []),
           );
+
     const retainedFiles = files.filter((file) => !isGitImport(file, authoredPaths));
+
     return retainedFiles.length === files.length ? null : retainedFiles;
   });
 
@@ -159,17 +178,23 @@ export const make = Effect.gen(function* () {
     const pathBatches = retainedFiles === null ? [undefined] : batchFilePaths(retainedFiles);
     let diff = "";
     let remainingBytes = maxBytes;
+
     for (const filePaths of pathBatches) {
+      const input: Types.Mutable<CheckpointStore.DiffCheckpointsInput> = {
+        ...comparison,
+        // One extra byte distinguishes an exact fit from a truncated patch.
+        maxOutputBytes: remainingBytes + 1,
+      };
+
+      if (filePaths !== undefined) input.filePaths = filePaths;
+
       const patch = yield* checkpointStore
-        .diffCheckpoints({
-          ...comparison,
-          ...(filePaths === undefined ? {} : { filePaths }),
-          // One extra byte distinguishes an exact fit from a truncated patch.
-          maxOutputBytes: remainingBytes + 1,
-        })
+        .diffCheckpoints(input)
         .pipe(Effect.withSpan("checkpoint.turnDiff.diffCheckpoints"));
+
       const patchBytes = Buffer.byteLength(patch);
       diff += patch;
+
       if (patchBytes > remainingBytes) {
         // Reserve marker space only on overflow, which may trim an earlier batch.
         // Streaming decode drops an incomplete final UTF-8 character at the byte boundary.
@@ -183,8 +208,10 @@ export const make = Effect.gen(function* () {
           ) + CHECKPOINT_DIFF_TRUNCATED_MARKER;
         break;
       }
+
       remainingBytes -= patchBytes;
     }
+
     return diff;
   });
 
@@ -200,22 +227,34 @@ export const make = Effect.gen(function* () {
     readonly maxBytes: number;
   }) {
     const changed = yield* Effect.forEach(
-      input.projection.checkpointScopes.filter((scope) => typeof scope.repositoryPath === "string"),
+      input.projection.checkpointScopes.filter((scope) => Predicate.isString(scope.repositoryPath)),
       (scope) => {
         const range = repositoryDiffRange(
           input.projection.checkpoints.filter((checkpoint) => checkpoint.scopeId === scope.id),
           input,
         );
+
         if (range === undefined) return Effect.succeed([]);
         const excludePaths = input.nested.get(scope.id);
-        const comparison: Comparison = {
-          cwd: scope.cwd,
-          fromCheckpointRef: range.from.ref,
-          toCheckpointRef: range.to.ref,
-          fallbackFromToHead: false,
-          ignoreWhitespace: input.ignoreWhitespace,
-          ...(excludePaths === undefined ? {} : { excludePaths }),
-        };
+
+        const comparison: Comparison =
+          excludePaths === undefined
+            ? {
+                cwd: scope.cwd,
+                fromCheckpointRef: range.from.ref,
+                toCheckpointRef: range.to.ref,
+                fallbackFromToHead: false,
+                ignoreWhitespace: input.ignoreWhitespace,
+              }
+            : {
+                cwd: scope.cwd,
+                fromCheckpointRef: range.from.ref,
+                toCheckpointRef: range.to.ref,
+                fallbackFromToHead: false,
+                ignoreWhitespace: input.ignoreWhitespace,
+                excludePaths,
+              };
+
         return checkpointStore.diffCheckpoints({ ...comparison, format: "numstat" }).pipe(
           Effect.map((numstat) => (numstat === "" ? [] : [{ scope, comparison }])),
           Effect.catch((cause) =>
@@ -228,8 +267,10 @@ export const make = Effect.gen(function* () {
       },
       { concurrency: REPOSITORY_DIFF_CONCURRENCY },
     );
+
     const repositories: Array<ThreadTurnRepositoryDiff> = [];
     let remainingBytes = input.maxBytes;
+
     for (const { scope, comparison } of changed.flat()) {
       const diff = yield* patchBetween(comparison, remainingBytes).pipe(
         Effect.catch((cause) =>
@@ -239,6 +280,7 @@ export const make = Effect.gen(function* () {
           }).pipe(Effect.as("")),
         ),
       );
+
       if (diff === "") continue;
       remainingBytes = Math.max(0, remainingBytes - Buffer.byteLength(diff));
       repositories.push({
@@ -248,6 +290,7 @@ export const make = Effect.gen(function* () {
         diff,
       });
     }
+
     return repositories;
   });
 
@@ -264,12 +307,14 @@ export const make = Effect.gen(function* () {
 
       if (input.fromTurnCount === input.toTurnCount) {
         const emptyDiff = buildTurnDiffResult(input, "");
+
         if (!isTurnDiffResult(emptyDiff)) {
           return yield* new CheckpointDiffResultInvalidError({
             operation,
             threadId: input.threadId,
           });
         }
+
         return emptyDiff;
       }
 
@@ -283,12 +328,15 @@ export const make = Effect.gen(function* () {
         ),
         Effect.withSpan("checkpoint.turnDiff.lookupContext"),
       );
+
       const completedRunIds = new Set(
         projection.runs.filter((run) => run.status === "completed").map((run) => run.id),
       );
-      const hasRepositories = projection.checkpointScopes.some(
-        (scope) => typeof scope.repositoryPath === "string",
+
+      const hasRepositories = projection.checkpointScopes.some((scope) =>
+        Predicate.isString(scope.repositoryPath),
       );
+
       // A thread folder that is not a Git repository records missing checkpoints; its turns still
       // exist, for the repositories inside it and as an empty patch while none of them changed.
       const turnCheckpoints = projection.checkpoints.filter(
@@ -298,13 +346,16 @@ export const make = Effect.gen(function* () {
           checkpoint.runId !== null &&
           completedRunIds.has(checkpoint.runId),
       );
+
       const readyCheckpoints = turnCheckpoints.filter(
         (checkpoint) => checkpoint.status === "ready",
       );
+
       const maxTurnCount = turnCheckpoints.reduce(
         (max, checkpoint) => Math.max(max, checkpoint.appRunOrdinal ?? 0),
         0,
       );
+
       if (input.toTurnCount > maxTurnCount) {
         return yield* new CheckpointTurnRangeUnavailableError({
           operation,
@@ -317,6 +368,7 @@ export const make = Effect.gen(function* () {
       const toCheckpoint = turnCheckpoints.find(
         (checkpoint) => checkpoint.appRunOrdinal === input.toTurnCount,
       );
+
       if (toCheckpoint === undefined) {
         return yield* new CheckpointRefUnavailableError({
           operation,
@@ -329,6 +381,7 @@ export const make = Effect.gen(function* () {
       const toScope = projection.checkpointScopes.find(
         (scope) => scope.id === toCheckpoint.scopeId,
       );
+
       if (toScope === undefined) {
         return yield* new CheckpointWorkspacePathMissingError({
           operation,
@@ -342,7 +395,7 @@ export const make = Effect.gen(function* () {
             // A folder that became a repository after the range still belongs to the thread's patch.
             ...projection.checkpointScopes.filter(
               (scope) =>
-                typeof scope.repositoryPath === "string" &&
+                Predicate.isString(scope.repositoryPath) &&
                 projection.checkpoints.some(
                   (checkpoint) =>
                     checkpoint.scopeId === scope.id &&
@@ -354,6 +407,7 @@ export const make = Effect.gen(function* () {
             Effect.provideService(Path.Path, path),
           )
         : undefined;
+
       const withRepositories = Effect.fnUntraced(function* (diff: string) {
         const repositories =
           nested === undefined
@@ -367,15 +421,19 @@ export const make = Effect.gen(function* () {
                 nested,
                 maxBytes: Math.max(0, CHECKPOINT_DIFF_MAX_OUTPUT_BYTES - Buffer.byteLength(diff)),
               });
+
         const turnDiff = buildTurnDiffResult(input, diff, repositories);
+
         if (!isTurnDiffResult(turnDiff)) {
           return yield* new CheckpointDiffResultInvalidError({
             operation,
             threadId: input.threadId,
           });
         }
+
         return turnDiff;
       });
+
       if (toCheckpoint.status === "missing") return yield* withRepositories("");
 
       // Capture compares against the preceding scope ordinal, even when that
@@ -394,6 +452,7 @@ export const make = Effect.gen(function* () {
         input.fromTurnCount === 0
           ? projection.checkpointScopes.find((scope) => scope.kind === "root_run")
           : undefined;
+
       const fromCheckpointRef =
         input.fromTurnCount === 0
           ? firstScope === undefined
@@ -408,6 +467,7 @@ export const make = Effect.gen(function* () {
                 (checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount,
               )
             )?.ref;
+
       if (fromCheckpointRef === undefined) {
         return yield* new CheckpointRefUnavailableError({
           operation,
@@ -418,17 +478,27 @@ export const make = Effect.gen(function* () {
       }
 
       const excludePaths = nested?.get(toScope.id);
+
       const diff = yield* patchBetween(
-        {
-          cwd: toScope.cwd,
-          fromCheckpointRef,
-          toCheckpointRef: toCheckpoint.ref,
-          fallbackFromToHead: false,
-          ignoreWhitespace,
-          ...(excludePaths === undefined ? {} : { excludePaths }),
-        },
+        excludePaths === undefined
+          ? {
+              cwd: toScope.cwd,
+              fromCheckpointRef,
+              toCheckpointRef: toCheckpoint.ref,
+              fallbackFromToHead: false,
+              ignoreWhitespace,
+            }
+          : {
+              cwd: toScope.cwd,
+              fromCheckpointRef,
+              toCheckpointRef: toCheckpoint.ref,
+              fallbackFromToHead: false,
+              ignoreWhitespace,
+              excludePaths,
+            },
         CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
       );
+
       return yield* withRepositories(diff);
     },
   );
@@ -455,12 +525,14 @@ export const make = Effect.gen(function* () {
         },
         "",
       );
+
       if (!isTurnDiffResult(emptyDiff)) {
         return yield* new CheckpointDiffResultInvalidError({
           operation,
           threadId: input.threadId,
         });
       }
+
       return emptyDiff satisfies OrchestrationGetFullThreadDiffResult;
     }
 
@@ -470,6 +542,7 @@ export const make = Effect.gen(function* () {
       toTurnCount: input.toTurnCount,
       ignoreWhitespace,
     });
+
     if (!isTurnDiffResult(turnDiff)) {
       return yield* new CheckpointDiffResultInvalidError({
         operation,

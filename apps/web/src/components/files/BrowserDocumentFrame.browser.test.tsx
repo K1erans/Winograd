@@ -18,10 +18,13 @@ const links = vi.hoisted(() => ({
   openChangeRequestLink: vi.fn(() => false),
   openIssueLink: vi.fn(() => true),
 }));
+
 vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => links.openLink }));
+
 vi.mock("~/lib/openPullRequestLink", () => ({
   useOpenChangeRequestLink: () => links.openChangeRequestLink,
 }));
+
 vi.mock("~/lib/openIssueLink", () => ({ useOpenIssueLink: () => links.openIssueLink }));
 
 const sizeChanged = (height: number) => ({
@@ -35,9 +38,12 @@ describe("HtmlRenderDocument", () => {
     using pageUrl = (() => {
       const page = `<script>parent.postMessage(${JSON.stringify(sizeChanged(321))}, "*");</script>`;
       const url = URL.createObjectURL(new Blob([page], { type: "text/html" }));
+
       return { url, [Symbol.dispose]: () => URL.revokeObjectURL(url) };
     })();
+
     const onContentHeight = vi.fn();
+
     await using _screen = await render(
       <HtmlRenderDocument src={pageUrl.url} title="Report" onContentHeight={onContentHeight} />,
     );
@@ -48,6 +54,7 @@ describe("HtmlRenderDocument", () => {
     const delivered = new Promise<void>((resolve) =>
       window.addEventListener("message", () => resolve(), { once: true }),
     );
+
     window.postMessage(sizeChanged(999), "*");
     await delivered;
     expect(onContentHeight).toHaveBeenCalledTimes(1);
@@ -58,11 +65,13 @@ describe("HtmlRenderDocument", () => {
       `data:image/svg+xml,${encodeURIComponent(
         `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="50"><rect width="80" height="50" fill="${color}"/></svg>`,
       )}`;
+
     const html = injectHtmlRenderBootstrap(
       `<!doctype html><html><body><div>${["Red", "Green", "Blue"]
         .map((name) => `<img alt="${name}" src="${swatch(name.toLowerCase())}">`)
         .join("")}</div></body></html>`,
     );
+
     const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
     using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
     await using screen = await render(<HtmlRenderDocument src={src} title="Swatches" />);
@@ -77,12 +86,15 @@ describe("HtmlRenderDocument", () => {
 
   it("opens a clicked issue link beside the thread, as chat Markdown does", async () => {
     const issueUrl = "https://github.com/pingdotgg/t3code/issues/41939";
+
     const html = injectHtmlRenderBootstrap(
       `<!doctype html><html><body><a href="${issueUrl}">Issue #41939</a></body></html>`,
     );
+
     const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
     using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
     const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread"));
+
     await using screen = await render(
       <HtmlRenderDocument src={src} title="Links" threadRef={threadRef} />,
     );
@@ -115,6 +127,7 @@ it("keeps the chat in place when a label far from its hidden radio is clicked", 
       parent.postMessage({ type: "radio-changed", id: "opt-b" }, "*");
     });
   </script></body></html>`);
+
   const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
   using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
   const scroller = document.createElement("div");
@@ -129,9 +142,11 @@ it("keeps the chat in place when a label far from its hidden radio is clicked", 
     },
     { signal: messages.signal },
   );
+
   const contentHeight = vi.fn((height: number) => {
     scroller.style.setProperty("--content-height", `${height}px`);
   });
+
   await using screen = await render(
     <>
       <style>{`iframe[title="Toggle"] {
@@ -144,6 +159,7 @@ it("keeps the chat in place when a label far from its hidden radio is clicked", 
     { container: scroller },
   );
 
+  // SAFETY: getByTitle("Toggle") resolves the document frame, an iframe.
   const frame = screen.getByTitle("Toggle").element() as HTMLIFrameElement;
   await vi.waitFor(() => expect(frame.getBoundingClientRect().height).toBeGreaterThan(1400));
   scroller.scrollTop = scroller.scrollHeight;
@@ -204,9 +220,11 @@ it.each([
       },
       { signal: messages.signal },
     );
+
     const contentHeight = vi.fn((height: number) => {
       if (frameCase.fitted) scroller.style.setProperty("--content-height", `${height}px`);
     });
+
     await using screen = await render(
       <>
         <style>{`iframe[title="Index"] {
@@ -224,11 +242,14 @@ it.each([
       { container: scroller },
     );
 
+    // SAFETY: getByTitle("Index") resolves the document frame, an iframe.
     const frame = screen.getByTitle("Index").element() as HTMLIFrameElement;
     await vi.waitFor(() => expect(contentHeight).toHaveBeenCalled());
+
     if (frameCase.fitted) {
       await vi.waitFor(() => expect(frame.getBoundingClientRect().height).toBeGreaterThan(1400));
     }
+
     scroller.scrollTop = scroller.scrollHeight;
     const scrollTop = scroller.scrollTop;
 
@@ -241,6 +262,7 @@ it.each([
     // and in a capped frame the page itself.
     expect(deep.card).toBeGreaterThan(0);
     expect(deep.panel).toBeGreaterThan(0);
+
     if (!frameCase.fitted) expect(deep.page).toBeGreaterThan(0);
     expect(scroller.scrollTop).toBe(scrollTop);
 
@@ -248,6 +270,7 @@ it.each([
     await vi.waitFor(() =>
       expect(scrolled).toHaveBeenCalledWith(expect.objectContaining({ id: "top" })),
     );
+
     if (frameCase.containScroll) expect(scroller.scrollTop).toBe(scrollTop);
     else expect(scroller.scrollTop).toBeLessThan(scrollTop);
   },
@@ -293,10 +316,12 @@ it("keeps the first and last selected card rings inside the fitted renderer fram
       }, "*");
     });
   </script></body></html>`);
+
   const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
   using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
   const container = document.createElement("div");
   container.style.width = "728px";
+
   const reports = new Map<
     string,
     {
@@ -312,21 +337,25 @@ it("keeps the first and last selected card rings inside the fitted renderer fram
       scrollWidth: number;
     }
   >();
+
   const messages = new AbortController();
   using _messages = { [Symbol.dispose]: () => messages.abort() };
   window.addEventListener(
     "message",
     (event) => {
       const frame = container.querySelector("iframe");
+
       if (event.source === frame?.contentWindow && event.data?.type === "selected-card-bounds") {
         reports.set(event.data.id, event.data);
       }
     },
     { signal: messages.signal },
   );
+
   const contentHeight = vi.fn((height: number) => {
     container.style.setProperty("--content-height", `${height}px`);
   });
+
   await using screen = await render(
     <>
       <style>{`iframe[title="Edge cards"] {
@@ -338,6 +367,7 @@ it("keeps the first and last selected card rings inside the fitted renderer fram
   );
 
   await vi.waitFor(() => expect(contentHeight).toHaveBeenCalled());
+  // SAFETY: getByTitle("Edge cards") resolves the document frame, an iframe.
   const frame = screen.getByTitle("Edge cards").element() as HTMLIFrameElement;
   await vi.waitFor(() => {
     expect(frame.getBoundingClientRect().height).toBe(contentHeight.mock.lastCall?.[0]);
@@ -365,9 +395,13 @@ describe("BrowserDocumentFrame", () => {
       const urls = ["first", "second", "third"].map((name) =>
         URL.createObjectURL(new Blob([`<p>${name}</p>`], { type: "text/html" })),
       );
+
       return { urls, [Symbol.dispose]: () => urls.forEach((url) => URL.revokeObjectURL(url)) };
     })();
+
+    // SAFETY: urls maps the three page names above, so it holds exactly three strings.
     const [first, second, third] = pages.urls as [string, string, string];
+
     const frame = (revision: string, src: string) => (
       <div className="flex h-75 w-100 flex-col">
         <BrowserDocumentFrame
@@ -379,13 +413,17 @@ describe("BrowserDocumentFrame", () => {
         />
       </div>
     );
+
     await using screen = await render(frame("1", first));
     const srcs = () => Array.from(screen.container.querySelectorAll("iframe"), (f) => f.src);
+
     const onScreen = () => {
       const box = screen.container.getBoundingClientRect();
       const hit = document.elementFromPoint(box.left + box.width / 2, box.top + 10);
+
       return hit instanceof HTMLIFrameElement ? hit.src : null;
     };
+
     await vi.waitFor(() => expect(onScreen()).toBe(first));
 
     // The incoming frame cannot have loaded when it is inserted, so the current page must cover it.
@@ -395,8 +433,10 @@ describe("BrowserDocumentFrame", () => {
         observer.disconnect();
         resolve(onScreen());
       });
+
       observer.observe(screen.container, { childList: true, subtree: true });
     });
+
     await screen.rerender(frame("2", second));
     expect(await atInsertion).toBe(first);
     await vi.waitFor(() => expect(srcs()).toEqual([second]));
@@ -412,6 +452,7 @@ describe("BrowserDocumentFrame", () => {
   it("opens the next revision where the reader left the page", async () => {
     // The first page scrolls itself, as a reader would; the second is served without scrolling.
     const tall = '<div style="height:5000px">report</div>';
+
     using pages = (() => {
       const urls = [
         `${tall}<script>addEventListener("load",()=>scrollTo(0,1200))</script>`,
@@ -419,16 +460,23 @@ describe("BrowserDocumentFrame", () => {
       ].map((body) =>
         URL.createObjectURL(new Blob([body + FILE_PREVIEW_SCROLL_SCRIPT], { type: "text/html" })),
       );
+
       return { urls, [Symbol.dispose]: () => urls.forEach((url) => URL.revokeObjectURL(url)) };
     })();
+
+    // SAFETY: urls lists the two page sources above, so it holds exactly two strings.
     const [first, second] = pages.urls as [string, string];
     const reports: Array<{ source: MessageEventSource | null; y: number }> = [];
+
     const onMessage = (event: MessageEvent) => {
       const scroll = readFilePreviewScroll(event.data);
+
       if (scroll !== undefined) reports.push({ source: event.source, y: scroll.y });
     };
+
     window.addEventListener("message", onMessage);
     using _listener = { [Symbol.dispose]: () => window.removeEventListener("message", onMessage) };
+
     const frame = (revision: string, src: string) => (
       <div className="flex h-75 w-100 flex-col">
         <BrowserDocumentFrame
@@ -440,6 +488,7 @@ describe("BrowserDocumentFrame", () => {
         />
       </div>
     );
+
     await using screen = await render(frame("1", first));
     const iframes = () => Array.from(screen.container.querySelectorAll("iframe"));
     await vi.waitFor(() => expect(reports.map((report) => report.y)).toContain(1200));
@@ -448,7 +497,7 @@ describe("BrowserDocumentFrame", () => {
     await vi.waitFor(() => expect(iframes().map((element) => element.src)).toEqual([second]));
     const shown = iframes()[0]!.contentWindow;
     expect(
-      reports.filter((report) => report.source === shown).map((report) => report.y),
+      reports.flatMap((report) => (report.source === shown ? [report.y] : [])),
       "the next revision was uncovered before it took the reader's position",
     ).toContain(1200);
   });

@@ -11,23 +11,24 @@ import { View } from "react-native";
 import { useControlTheme } from "./useControlTheme";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { SymbolView } from "./AppSymbol";
+import { Match } from "effect";
 
 export function IconButton(props: IconButtonProps) {
   const { colors } = useControlTheme();
   const { iconSize, buttonSize } = useAndroidControlSizing();
   const variant = props.variant ?? "standard";
-  const Component =
-    variant === "standard"
-      ? ComposeIconButton
-      : variant === "tonal"
-        ? FilledTonalIconButton
-        : FilledIconButton;
-  const containerColor =
-    variant === "primary"
-      ? colors["--color-primary"]
-      : variant === "danger"
-        ? colors["--color-danger"]
-        : colors["--color-secondary"];
+
+  let Component = FilledIconButton;
+
+  if (variant === "standard") Component = ComposeIconButton;
+  else if (variant === "tonal") Component = FilledTonalIconButton;
+
+  const containerColor = Match.value(variant).pipe(
+    Match.when("primary", () => colors["--color-primary"]),
+    Match.when("danger", () => colors["--color-danger"]),
+    Match.orElse(() => colors["--color-secondary"]),
+  );
+
   const iconTint = props.disabled
     ? "accent-icon-subtle"
     : variant === "primary"
@@ -37,6 +38,7 @@ export function IconButton(props: IconButtonProps) {
         : variant === "tonal"
           ? "accent-secondary-foreground"
           : (props.tintColorClassName ?? "accent-foreground");
+
   return (
     <View
       accessible

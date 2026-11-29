@@ -37,23 +37,29 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 
 const driver = ProviderDriverKind.make("codex");
 const providerInstanceId = ProviderInstanceId.make("codex-restart-test");
+
 const initialSelection = {
   instanceId: providerInstanceId,
   model: "restart-model-a",
 } satisfies ModelSelection;
+
 const replacementSelection = {
   instanceId: providerInstanceId,
   model: "restart-model-b",
 } satisfies ModelSelection;
+
 const seedSelection = {
   instanceId: providerInstanceId,
   model: "seed-model",
 } satisfies ModelSelection;
+
 const modelSwitches = (projection: OrchestrationV2ThreadProjection) =>
   projection.turnItems.flatMap((item) =>
     item.type === "user_message" && item.modelSwitch !== undefined ? [item.modelSwitch] : [],
   );
+
 const pooledCapabilities: OrchestrationV2ProviderCapabilities = CodexProviderCapabilitiesV2;
+
 const exclusiveCapabilities: OrchestrationV2ProviderCapabilities = {
   ...CodexProviderCapabilitiesV2,
   sessions: {
@@ -104,6 +110,7 @@ function makeRestartAdapter(
           const shouldFail =
             sessionInput.modelSelection.model === replacementSelection.model &&
             !current.failedReplacementOpen;
+
           return [
             shouldFail,
             {
@@ -119,6 +126,7 @@ function makeRestartAdapter(
             },
           ] as const;
         });
+
         if (failThisOpen) {
           return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
             driver,
@@ -129,6 +137,7 @@ function makeRestartAdapter(
 
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const now = yield* DateTime.now;
+
         const providerSession: OrchestrationV2ProviderSession = {
           id: sessionInput.providerSessionId,
           driver,
@@ -141,6 +150,7 @@ function makeRestartAdapter(
           updatedAt: now,
           lastError: null,
         };
+
         yield* Effect.addFinalizer(() =>
           Ref.update(state, (current) => ({
             ...current,
@@ -191,6 +201,7 @@ function makeRestartAdapter(
           ensureThread: (threadInput) =>
             Effect.gen(function* () {
               const createdAt = yield* DateTime.now;
+
               return {
                 id: ProviderThreadId.make(`provider-thread:${threadInput.threadId}`),
                 driver,
@@ -227,10 +238,12 @@ function makeRestartAdapter(
                   },
                 ],
               }));
+
               const active = {
                 input,
                 providerTurnId: ProviderTurnId.make(`provider-turn:${input.attemptId}`),
               } satisfies ActiveTurn;
+
               if (input.modelSelection.model === initialSelection.model) {
                 const occurredAt = yield* DateTime.now;
                 yield* Ref.update(state, (current) => ({ ...current, activeTurn: active }));
@@ -253,14 +266,17 @@ function makeRestartAdapter(
                     completedAt: null,
                   },
                 });
+
                 return;
               }
+
               yield* publishTerminal(active, "completed");
             }),
           steerTurn: () => Effect.void,
           interruptTurn: () =>
             Effect.gen(function* () {
               const active = (yield* Ref.get(state)).activeTurn;
+
               if (active !== null) {
                 const updatedAt = yield* DateTime.now;
                 yield* Queue.offer(events, {
@@ -289,6 +305,7 @@ it.live("retries a failed selection restart session open before completing", () 
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("selection-restart-lifecycle");
     const threadId = ThreadId.make("thread:selection-restart-lifecycle");
+
     const state = yield* Ref.make<RestartAdapterState>({
       activeTurn: null,
       opened: [],
@@ -296,6 +313,7 @@ it.live("retries a failed selection restart session open before completing", () 
       closedSessionCount: 0,
       failedReplacementOpen: false,
     });
+
     const layerRegistry = ProviderAdapterRegistry.layerSingle(makeRestartAdapter(state));
 
     const result = yield* Effect.gen(function* () {
@@ -317,6 +335,7 @@ it.live("retries a failed selection restart session open before completing", () 
         branch: null,
         worktreePath: cwd,
       });
+
       const running = yield* eventSink
         .stream({
           threadId,
@@ -331,6 +350,7 @@ it.live("retries a failed selection restart session open before completing", () 
           Stream.runDrain,
           Effect.forkScoped,
         );
+
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         createdBy: "user",
@@ -348,6 +368,7 @@ it.live("retries a failed selection restart session open before completing", () 
       const activeProjection = yield* orchestrator.getThreadProjection(threadId);
       assert.isTrue(activeProjection.providerTurns.some((turn) => turn.status === "running"));
       const activeRunId = activeProjection.runs[0]?.id;
+
       if (activeRunId === undefined) {
         return yield* Effect.die("active restart test run is missing");
       }
@@ -366,6 +387,7 @@ it.live("retries a failed selection restart session open before completing", () 
           Stream.runDrain,
           Effect.forkScoped,
         );
+
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         createdBy: "user",
@@ -380,6 +402,7 @@ it.live("retries a failed selection restart session open before completing", () 
       });
       yield* Fiber.join(completed);
       yield* worker.drain();
+
       return {
         projection: yield* orchestrator.getThreadProjection(threadId),
         captured: yield* Ref.get(state),
@@ -392,6 +415,7 @@ it.live("retries a failed selection restart session open before completing", () 
         ),
       ),
     );
+
     const { projection, captured } = result;
 
     assert.lengthOf(projection.runs, 1);
@@ -452,6 +476,7 @@ it.live.each(["pooled", "exclusive"] as const)(
       const cwd = yield* checkpointWorkspace(`workspace-handoff-${mode}`);
       const handoffCwd = yield* checkpointWorkspace(`workspace-handoff-${mode}-target`);
       const threadId = ThreadId.make(`thread:workspace-handoff:${mode}`);
+
       const state = yield* Ref.make<RestartAdapterState>({
         activeTurn: null,
         opened: [],
@@ -459,11 +484,14 @@ it.live.each(["pooled", "exclusive"] as const)(
         closedSessionCount: 0,
         failedReplacementOpen: false,
       });
+
       const base = makeRestartAdapter(
         state,
         mode === "pooled" ? pooledCapabilities : exclusiveCapabilities,
       );
+
       const handoffToolId = TurnItemId.make(`turn-item:workspace-handoff:${mode}:tool`);
+
       // A session that closes on detach is never asked to interrupt: Claude's cannot answer.
       // Its turn is inside the handoff's own tool call, which the closed session never ends.
       const adapter: ProviderAdapter.ProviderAdapterV2["Service"] =
@@ -474,8 +502,10 @@ it.live.each(["pooled", "exclusive"] as const)(
               openSession: (input) =>
                 Effect.gen(function* () {
                   const session = yield* base.openSession(input);
+
                   const toolEvents =
                     yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+
                   return {
                     ...session,
                     events: Stream.merge(session.events, Stream.fromQueue(toolEvents)),
@@ -512,6 +542,7 @@ it.live.each(["pooled", "exclusive"] as const)(
                   };
                 }),
             };
+
       const layerRegistry = ProviderAdapterRegistry.layerSingle(adapter);
 
       const projection = yield* Effect.gen(function* () {
@@ -533,6 +564,7 @@ it.live.each(["pooled", "exclusive"] as const)(
           branch: null,
           worktreePath: cwd,
         });
+
         const running = yield* eventSink
           .stream({
             threadId,
@@ -548,6 +580,7 @@ it.live.each(["pooled", "exclusive"] as const)(
             Stream.runDrain,
             Effect.forkScoped,
           );
+
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "user",
@@ -581,6 +614,7 @@ it.live.each(["pooled", "exclusive"] as const)(
             Stream.runDrain,
             Effect.forkScoped,
           );
+
         // The continuation starts from an async run.updated reaction, which drain alone does not await.
         const continuationRunning = yield* eventSink
           .stream({
@@ -597,6 +631,7 @@ it.live.each(["pooled", "exclusive"] as const)(
             Stream.runDrain,
             Effect.forkScoped,
           );
+
         // What t3_worktree_handoff dispatches while the calling turn is still running.
         const bound = yield* orchestrator.dispatch({
           type: "thread.metadata.update",
@@ -609,6 +644,7 @@ it.live.each(["pooled", "exclusive"] as const)(
             text: "continue in the worktree",
           },
         });
+
         // The detach can settle the run at once, so its follow-up must exist in the same commit.
         assert.deepEqual(
           bound.storedEvents.flatMap(({ event }) =>
@@ -619,6 +655,7 @@ it.live.each(["pooled", "exclusive"] as const)(
         yield* Fiber.join(settled);
         yield* Fiber.join(continuationRunning);
         yield* worker.drain();
+
         return yield* orchestrator.getThreadProjection(threadId);
       }).pipe(
         Effect.provide(
@@ -638,6 +675,7 @@ it.live.each(["pooled", "exclusive"] as const)(
         ),
         "an intentional workspace handoff must not project an interrupt result or a failure",
       );
+
       if (mode === "exclusive") {
         // regression: #39410 the handoff's tool call stayed running after its session closed.
         assert.equal(
@@ -645,6 +683,7 @@ it.live.each(["pooled", "exclusive"] as const)(
           "interrupted",
         );
       }
+
       assert.deepEqual(
         (yield* Ref.get(state)).started.map((turn) => turn.cwd),
         [cwd, handoffCwd],
@@ -656,6 +695,7 @@ it.live("Stop during a restart interrupts the turn the restart could not stop", 
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("selection-restart-stop");
     const threadId = ThreadId.make("thread:selection-restart-stop");
+
     const state = yield* Ref.make<RestartAdapterState>({
       activeTurn: null,
       opened: [],
@@ -663,7 +703,9 @@ it.live("Stop during a restart interrupts the turn the restart could not stop", 
       closedSessionCount: 0,
       failedReplacementOpen: false,
     });
+
     const base = makeRestartAdapter(state);
+
     // A wedged provider ignores the restart's soft cancel; only Stop ends its turn.
     const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
       ...base,
@@ -682,6 +724,7 @@ it.live("Stop during a restart interrupts the turn the restart could not stop", 
     const result = yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+
       const running = yield* orchestrator.streamDomainEvents.pipe(
         Stream.filter(
           (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
@@ -690,6 +733,7 @@ it.live("Stop during a restart interrupts the turn the restart could not stop", 
         Stream.runDrain,
         Effect.forkScoped({ startImmediately: true }),
       );
+
       yield* orchestrator.dispatch({
         type: "thread.create",
         createdBy: "user",
@@ -739,6 +783,7 @@ it.live("Stop during a restart interrupts the turn the restart could not stop", 
         runId,
       });
       yield* worker.drain();
+
       return {
         projection: yield* orchestrator.getThreadProjection(threadId),
         captured: yield* Ref.get(state),
@@ -769,6 +814,7 @@ it.live(
       const name = "selection-restart-dead-stopped";
       const cwd = yield* checkpointWorkspace(name);
       const threadId = ThreadId.make(`thread:${name}`);
+
       const state = yield* Ref.make<RestartAdapterState>({
         activeTurn: null,
         opened: [],
@@ -776,6 +822,7 @@ it.live(
         closedSessionCount: 0,
         failedReplacementOpen: true,
       });
+
       const layerRegistry = ProviderAdapterRegistry.layerSingle(
         makeRestartAdapter(state, exclusiveCapabilities),
       );
@@ -784,6 +831,7 @@ it.live(
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const eventSink = yield* EventSink.EventSinkV2;
+
         const dispatch = (step: string, modelSelection: ModelSelection) =>
           Effect.gen(function* () {
             const terminal = yield* orchestrator.streamDomainEvents.pipe(
@@ -794,6 +842,7 @@ it.live(
               Stream.runDrain,
               Effect.forkScoped,
             );
+
             yield* orchestrator.dispatch({
               type: "message.dispatch",
               createdBy: "user",
@@ -809,8 +858,10 @@ it.live(
             yield* worker.drain();
             yield* Fiber.join(terminal);
             yield* worker.drain();
+
             return yield* orchestrator.getThreadProjection(threadId);
           });
+
         yield* orchestrator.dispatch({
           type: "thread.create",
           createdBy: "user",
@@ -826,12 +877,15 @@ it.live(
           worktreePath: cwd,
         });
         const first = yield* dispatch("first", seedSelection);
+
         const liveSession = first.providerSessions.find(
           (session) => session.status !== "stopped" && session.status !== "error",
         );
+
         assert.isDefined(liveSession);
 
         const deadAt = yield* DateTime.now;
+
         const deadSession: OrchestrationV2ProviderSession = {
           id: ProviderSessionId.make(`session:${name}:dead`),
           driver,
@@ -844,6 +898,7 @@ it.live(
           updatedAt: deadAt,
           lastError: null,
         };
+
         yield* eventSink.write({
           events: [
             {
@@ -880,9 +935,11 @@ it.live(
           modelSelection: replacementSelection,
         });
         yield* worker.drain();
+
         const storedSwitchEvents = yield* eventSink
           .readByCommandId({ commandId: switchCommandId })
           .pipe(Stream.runCollect);
+
         const detachedSessionIds = [...storedSwitchEvents].flatMap((stored) =>
           stored.event.type === "provider-session.detached"
             ? [stored.event.payload.providerSessionId]
@@ -890,6 +947,7 @@ it.live(
         );
 
         const second = yield* dispatch("second", replacementSelection);
+
         return {
           projection: second,
           captured: yield* Ref.get(state),
@@ -914,6 +972,7 @@ it.live(
         captured.started.map((turn) => turn.model),
         [seedSelection.model, replacementSelection.model],
       );
+
       const servingSession = projection.providerSessions.find(
         (session) =>
           session.id ===
@@ -921,6 +980,7 @@ it.live(
             (providerThread) => providerThread.id === projection.thread.activeProviderThreadId,
           )?.providerSessionId,
       );
+
       assert.equal(servingSession?.model, replacementSelection.model);
     }),
 );
@@ -944,6 +1004,7 @@ it.live.each(accountSwitchModes)(
       const cwd = yield* checkpointWorkspace(name);
       const threadId = ThreadId.make(`thread:${name}`);
       const targetId = ProviderInstanceId.make("codex-shadow-account");
+
       const state = yield* Ref.make<RestartAdapterState>({
         activeTurn: null,
         opened: [],
@@ -951,14 +1012,18 @@ it.live.each(accountSwitchModes)(
         closedSessionCount: 0,
         failedReplacementOpen: true,
       });
+
       const resumes: Array<{
         instanceId: ProviderInstanceId;
         nativeId: string | null | undefined;
       }> = [];
+
       const messages: string[] = [];
       const capabilities = mode === "pooled" ? pooledCapabilities : exclusiveCapabilities;
+
       const adapters = [providerInstanceId, targetId].map((instanceId) => {
         const base = makeRestartAdapter(state, capabilities, instanceId);
+
         return {
           ...base,
           openSession: (input) =>
@@ -971,6 +1036,7 @@ it.live.each(accountSwitchModes)(
                       instanceId,
                       nativeId: input.providerThread.nativeThreadRef?.nativeId,
                     });
+
                     return yield* session.resumeThread(input);
                   }),
                 startTurn: (input) =>
@@ -982,6 +1048,7 @@ it.live.each(accountSwitchModes)(
             ),
         } satisfies ProviderAdapter.ProviderAdapterV2["Service"];
       });
+
       const layerRegistry = Layer.succeed(ProviderAdapterRegistry.ProviderAdapterRegistryV2, {
         get: (instanceId) =>
           Effect.succeed(adapters.find((adapter) => adapter.instanceId === instanceId)!),
@@ -994,13 +1061,16 @@ it.live.each(accountSwitchModes)(
             capabilities,
           }),
       });
+
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+
         const selection = {
           ...initialSelection,
           model: active ? initialSelection.model : "complete",
         };
+
         yield* orchestrator.dispatch({
           type: "thread.create",
           commandId: CommandId.make(`${name}:create`),
@@ -1015,6 +1085,7 @@ it.live.each(accountSwitchModes)(
           createdBy: "user",
           creationSource: "web",
         });
+
         const dispatch = (step: string, modelSelection: ModelSelection, targetRunId?: RunId) =>
           Effect.gen(function* () {
             const terminal = yield* orchestrator.streamDomainEvents.pipe(
@@ -1027,6 +1098,7 @@ it.live.each(accountSwitchModes)(
               Stream.runDrain,
               Effect.forkScoped,
             );
+
             yield* orchestrator.dispatch({
               type: "message.dispatch",
               commandId: CommandId.make(`${name}:${step}`),
@@ -1045,13 +1117,18 @@ it.live.each(accountSwitchModes)(
             yield* worker.drain();
             yield* Fiber.join(terminal);
             yield* worker.drain();
+
             return yield* orchestrator.getThreadProjection(threadId);
           });
+
         const first = yield* dispatch("first", selection);
+
         const originalThread = first.providerThreads.find(
           (thread) => thread.id === first.thread.activeProviderThreadId,
         )!;
+
         const targetSelection = { instanceId: targetId, model: "complete" };
+
         if (mode === "selection-command") {
           yield* orchestrator.dispatch({
             type: "provider.switch",
@@ -1061,14 +1138,17 @@ it.live.each(accountSwitchModes)(
           });
           yield* worker.drain();
         }
+
         const second = yield* dispatch(
           "second",
           targetSelection,
           active ? first.runs[0]!.id : undefined,
         );
+
         const targetThread = second.providerThreads.find(
           (thread) => thread.id === second.thread.activeProviderThreadId,
         )!;
+
         if (separateHome) {
           assert.notEqual(targetThread.id, originalThread.id);
           assert.lengthOf(second.contextHandoffs, 1);
@@ -1081,8 +1161,10 @@ it.live.each(accountSwitchModes)(
           assert.lengthOf(second.contextTransfers, 1);
           assert.isEmpty(resumes);
           assert.notEqual(messages[1], "second");
+
           return;
         }
+
         assert.equal(targetThread.id, originalThread.id);
         assert.deepEqual(targetThread.nativeThreadRef, originalThread.nativeThreadRef);
         assert.equal(targetThread.providerInstanceId, targetId);
@@ -1094,6 +1176,7 @@ it.live.each(accountSwitchModes)(
         ]);
         assert.deepEqual(messages, ["first", "second"]);
         assert.equal((yield* Ref.get(state)).closedSessionCount, mode === "pooled" ? 0 : 1);
+
         if (mode === "pooled") {
           assert.isFalse(
             second.providerSessions.some(
@@ -1101,10 +1184,13 @@ it.live.each(accountSwitchModes)(
             ),
           );
         }
+
         const third = yield* dispatch("third", { ...selection, model: "complete" });
+
         const returnedThread = third.providerThreads.find(
           (thread) => thread.id === third.thread.activeProviderThreadId,
         )!;
+
         assert.equal(returnedThread.id, originalThread.id);
         assert.deepEqual(returnedThread.nativeThreadRef, originalThread.nativeThreadRef);
         assert.equal(returnedThread.providerInstanceId, providerInstanceId);

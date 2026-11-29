@@ -18,9 +18,11 @@ export const SHOWCASE_SCENES = [
   "environments",
   "agent-activity",
 ] as const;
+
 export type ShowcaseScene = (typeof SHOWCASE_SCENES)[number];
 
 const MODEL_SELECTION = JSON.stringify({ instanceId: "codex", model: "gpt-5.4" });
+
 const PROJECT_SCRIPTS = JSON.stringify([
   {
     id: "dev",
@@ -342,14 +344,17 @@ function insertThread(
   const turnId = `${input.id}-turn`;
   const updatedAt = minutesBefore(now, input.minutesAgo);
   const isWorking = input.state === "working";
+
   const snoozedUntil =
     input.snoozeMinutes === undefined
       ? null
       : new Date(now + input.snoozeMinutes * 60_000).toISOString();
+
   const snoozedAt =
     input.snoozeMinutes === undefined
       ? null
       : minutesBefore(now, Math.max(1, Math.floor(input.minutesAgo / 2)));
+
   database
     .prepare(
       `INSERT INTO projection_threads (
@@ -402,23 +407,30 @@ const SEEDED_THREAD_COLUMNS = ["snoozed_until", "snoozed_at"] as const;
 
 function hasSeedableSchema(dbPath: string): boolean {
   let database: NodeSqlite.DatabaseSync;
+
   try {
     database = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
   } catch {
     return false;
   }
+
   try {
+    // SAFETY: COUNT(*) AS count always yields one row with a numeric count.
     const tableCount = database
       .prepare(
         `SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN (${SEEDED_PROJECTION_TABLES.map(() => "?").join(", ")})`,
       )
       .get(...SEEDED_PROJECTION_TABLES) as { count: number };
+
     if (tableCount.count !== SEEDED_PROJECTION_TABLES.length) return false;
 
+    // SAFETY: PRAGMA table_info returns one row per column, each with its name.
     const threadColumns = database.prepare("PRAGMA table_info(projection_threads)").all() as Array<{
       name: string;
     }>;
+
     const threadColumnNames = new Set(threadColumns.map((column) => column.name));
+
     return SEEDED_THREAD_COLUMNS.every((column) => threadColumnNames.has(column));
   } catch {
     return false;
@@ -429,10 +441,12 @@ function hasSeedableSchema(dbPath: string): boolean {
 
 async function waitForSeedableSchema(dbPath: string, timeoutMs = 60_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
+
   while (Date.now() < deadline) {
     if (hasSeedableSchema(dbPath)) return;
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
+
   throw new Error(`The environment server did not migrate ${dbPath} within ${timeoutMs}ms.`);
 }
 
@@ -445,25 +459,32 @@ function seedDatabase(
 ): void {
   // The running server writes migrations/projections concurrently; wait for its lock instead of failing SQLITE_BUSY.
   const database = new NodeSqlite.DatabaseSync(dbPath, { timeout: 30_000 });
+
   try {
     database.exec("BEGIN IMMEDIATE");
+
     for (const table of SEEDED_V1_TABLES) {
       database.exec(`DELETE FROM ${table}`);
     }
+
     const insertProject = database.prepare(
       `INSERT OR REPLACE INTO projection_projects (
           project_id, title, workspace_root, default_model_selection_json, scripts_json,
           created_at, updated_at, deleted_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
     );
+
     for (const [index, project] of projects.entries()) {
       const workspaceRoot = workspaceRoots.get(project.id);
+
       if (!workspaceRoot) throw new Error(`Missing workspace root for ${project.id}.`);
+
       const latestThreadMinutes = Math.min(
-        ...threads
-          .filter((thread) => thread.projectId === project.id)
-          .map((thread) => thread.minutesAgo),
+        ...threads.flatMap((thread) =>
+          thread.projectId === project.id ? [thread.minutesAgo] : [],
+        ),
       );
+
       insertProject.run(
         project.id,
         project.title,
@@ -477,12 +498,15 @@ function seedDatabase(
 
     for (const thread of threads) {
       const workspaceRoot = workspaceRoots.get(thread.projectId);
+
       if (!workspaceRoot) throw new Error(`Missing workspace root for ${thread.projectId}.`);
-      insertThread(database, now, {
-        ...thread,
-        ...("state" in thread ? { state: thread.state } : {}),
-        workspaceRoot,
-      });
+      insertThread(
+        database,
+        now,
+        "state" in thread
+          ? { ...thread, state: thread.state, workspaceRoot }
+          : { ...thread, workspaceRoot },
+      );
     }
 
     const insertMessage = database.prepare(
@@ -491,6 +515,7 @@ function seedDatabase(
         created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
     );
+
     for (const thread of threads) {
       const turnId = `${thread.id}-turn`;
       const requestTime = minutesBefore(now, thread.minutesAgo + 5);
@@ -503,6 +528,7 @@ function seedDatabase(
         requestTime,
         requestTime,
       );
+
       if (thread.response !== null) {
         const responseTime = minutesBefore(now, thread.minutesAgo);
         insertMessage.run(
@@ -523,6 +549,7 @@ function seedDatabase(
     try {
       database.exec("ROLLBACK");
     } catch {}
+
     throw error;
   } finally {
     database.close();
@@ -535,46 +562,56 @@ export async function seedShowcaseEnvironment(input: {
   readonly now?: number;
 }): Promise<{ readonly dbPath: string; readonly workspaceRoot: string }> {
   const now = input.now ?? Date.now();
+
   const selectedProjectIds = new Set(
     input.projectIds ?? SHOWCASE_PROJECTS.map((project) => project.id),
   );
+
   const projects = SHOWCASE_PROJECTS.filter((project) => selectedProjectIds.has(project.id));
+
   if (projects.length === 0) throw new Error("At least one showcase project must be selected.");
   const threads = SHOWCASE_THREADS.filter((thread) => selectedProjectIds.has(thread.projectId));
   const workspaceBase = NodePath.join(input.baseDir, "workspace");
+
   const workspaceRoots = new Map(
     projects.map(
       (project) => [project.id, NodePath.join(workspaceBase, project.directory)] as const,
     ),
   );
+
   const primaryProject =
     projects.find((project) => project.id === SHOWCASE_PROJECT_ID) ?? projects[0];
+
   if (!primaryProject) throw new Error("The primary showcase workspace is not configured.");
   const workspaceRoot = workspaceRoots.get(primaryProject.id);
+
   if (!workspaceRoot) throw new Error("The primary showcase workspace is not configured.");
   const dbPath = NodePath.join(input.baseDir, "userdata", "statev2.sqlite");
+
   if (primaryProject.id === SHOWCASE_PROJECT_ID) {
     await seedT3CodeWorkspace(workspaceRoot);
   }
+
   await Promise.all(
-    projects
-      .filter((project) => project.id !== SHOWCASE_PROJECT_ID)
-      .map(async (project) => {
-        const projectWorkspaceRoot = workspaceRoots.get(project.id);
-        if (!projectWorkspaceRoot) throw new Error(`Missing workspace root for ${project.id}.`);
-        await seedCompanionWorkspace({
-          workspaceRoot: projectWorkspaceRoot,
-          title: project.title,
-          repositoryUrl: project.repositoryUrl,
-          favicon: project.favicon,
-        });
-      }),
+    projects.map(async (project) => {
+      if (project.id === SHOWCASE_PROJECT_ID) return;
+      const projectWorkspaceRoot = workspaceRoots.get(project.id);
+
+      if (!projectWorkspaceRoot) throw new Error(`Missing workspace root for ${project.id}.`);
+      await seedCompanionWorkspace({
+        workspaceRoot: projectWorkspaceRoot,
+        title: project.title,
+        repositoryUrl: project.repositoryUrl,
+        favicon: project.favicon,
+      });
+    }),
   );
   // Listening precedes migration completion; wait for the schema before reseeding.
   await waitForSeedableSchema(dbPath);
   seedDatabase(dbPath, workspaceRoots, projects, threads, now);
 
   const terminalDirectory = NodePath.join(input.baseDir, "userdata", "logs", "terminals");
+
   if (selectedProjectIds.has(SHOWCASE_PROJECT_ID)) {
     const safeThreadId = Buffer.from(SHOWCASE_THREAD_ID).toString("base64url");
     await NodeFSP.mkdir(terminalDirectory, { recursive: true });
@@ -583,5 +620,6 @@ export async function seedShowcaseEnvironment(input: {
       SHOWCASE_TERMINAL_BUFFER,
     );
   }
+
   return { dbPath, workspaceRoot };
 }

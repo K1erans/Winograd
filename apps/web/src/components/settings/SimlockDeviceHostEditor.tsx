@@ -36,9 +36,11 @@ import {
   type SimlockHostEnvironment,
   type SimlockTokenEntry,
 } from "./simlockDeviceHostsSettings.logic";
+import { Predicate } from "effect";
 
 const failureMessage = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause);
+
   return error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error);
 };
 
@@ -65,6 +67,7 @@ export function SimlockDeviceHostEditor(props: {
   const gt = useGT();
   const [draft, setDraft] = useState(props.host);
   const [urlEdited, setUrlEdited] = useState(false);
+
   const machineGateways = useAtomValue(
     machineGatewaysAtom(
       environmentIdsKey(
@@ -72,14 +75,19 @@ export function SimlockDeviceHostEditor(props: {
       ),
     ),
   );
+
   // A new host starts at the gateway an environment's agent-device already uses.
   const detectedUrl = machineGateways
     .map((result) => Option.getOrUndefined(AsyncResult.value(result))?.gatewayUrl)
     .find(Boolean);
+
   const gatewayUrl = urlEdited || draft.gatewayUrl ? draft.gatewayUrl : (detectedUrl ?? "");
+
   const savedValue = (environment: SimlockHostEnvironment) =>
     environment.hosts.find((host) => host.id === props.host.id)?.agentToken ?? "";
+
   const savedToken = (environment: SimlockHostEnvironment) => savedValue(environment) !== "";
+
   const [tokens, setTokens] = useState<ReadonlyMap<EnvironmentId, SimlockTokenEntry>>(
     () =>
       new Map(
@@ -89,21 +97,25 @@ export function SimlockDeviceHostEditor(props: {
         ]),
       ),
   );
+
   const next: SimlockDeviceHostConfig = {
     ...draft,
     label: draft.label.trim(),
     gatewayUrl: gatewayUrl.trim(),
   };
+
   const checkUrl = simlockDeviceHostProblem(next) === null ? next.gatewayUrl : null;
   // Environments whose token field holds a secret reference that cannot be saved yet.
   const [invalidTokens, setInvalidTokens] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const plan = planSimlockDeviceHostSave(props.environments, next, tokens, messages);
+
   const problem =
     "problem" in plan
       ? plan.problem
       : invalidTokens.size > 0
         ? gt("Enter a valid secret reference.")
         : null;
+
   const several = props.environments.length > 1;
 
   const limit = (
@@ -140,6 +152,7 @@ export function SimlockDeviceHostEditor(props: {
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
+
             if (problem === null && !props.busy) props.onSave(next, tokens);
           }}
         >
@@ -211,8 +224,10 @@ export function SimlockDeviceHostEditor(props: {
                   onValidityChange={(valid) =>
                     setInvalidTokens((current) => {
                       const nextInvalid = new Set(current);
+
                       if (valid) nextInvalid.delete(environment.environmentId);
                       else nextInvalid.add(environment.environmentId);
+
                       return nextInvalid;
                     })
                   }
@@ -286,13 +301,15 @@ function SimlockTokenField(props: {
   const sources = useSecretSources(props.environmentId);
   const [inputKey, setInputKey] = useState(0);
   // Emptying the field or leaving a reference returns to a saved literal, never to a saved reference.
-  const savedLiteral = typeof props.saved === "string" && props.saved !== "";
+  const savedLiteral = Predicate.isString(props.saved) && props.saved !== "";
+
   const entered =
     props.token.kind !== "new"
       ? ""
-      : typeof props.token.value === "string"
+      : Predicate.isString(props.token.value)
         ? props.token.value.trim()
         : props.token.value;
+
   // A cleared field asks about the machine's own token, which a blank one falls back to.
   const check = useAtomValue(
     props.gatewayUrl === null
@@ -309,9 +326,11 @@ function SimlockTokenField(props: {
           },
         }),
   );
+
   const identity = AsyncResult.isSuccess(check) ? check.value : null;
+
   const status =
-    props.gatewayUrl === null ? null : check._tag === "Initial" || check.waiting ? (
+    props.gatewayUrl === null ? null : AsyncResult.isInitial(check) || check.waiting ? (
       <span className="text-muted-foreground">
         <T>Checking…</T>
       </span>
@@ -330,6 +349,7 @@ function SimlockTokenField(props: {
         {failureMessage(check.cause)}
       </span>
     ) : null;
+
   return (
     <div className="space-y-1.5 text-sm">
       <label htmlFor={id} className="block">
@@ -342,7 +362,7 @@ function SimlockTokenField(props: {
           aria-label={gt("Agent token")}
           environmentId={props.environmentId}
           className="min-w-0 flex-1"
-          configured={props.token.kind === "saved" && typeof props.saved === "string"}
+          configured={props.token.kind === "saved" && Predicate.isString(props.saved)}
           value={
             props.token.kind === "new"
               ? props.token.value

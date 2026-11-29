@@ -73,9 +73,11 @@ const withSettings = <A, E, R>(
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
+
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-desktop-settings-test-",
     });
+
     return yield* effect.pipe(
       Effect.provide(
         DesktopAppSettings.layer.pipe(
@@ -100,22 +102,27 @@ describe("DesktopSettings", () => {
   it.effect("records one bounds operation span with its input attributes", () =>
     Effect.gen(function* () {
       const spans: Array<Tracer.Span> = [];
+
       const tracer = Tracer.make({
         span: (options) => {
           const span = new Tracer.NativeSpan(options);
           spans.push(span);
+
           return span;
         },
       });
+
       yield* withSettings(
         Effect.gen(function* () {
           const settings = yield* DesktopAppSettings.DesktopAppSettings;
           yield* settings.setMainWindowBounds({ x: 10, y: 20, width: 900, height: 600 }, true);
         }),
       ).pipe(Effect.provideService(Tracer.Tracer, tracer));
+
       const operationSpans = spans.filter(
         (span) => span.name === "desktop.settings.setMainWindowBounds",
       );
+
       assert.lengthOf(operationSpans, 1);
       assert.deepEqual(Object.fromEntries(operationSpans[0]!.attributes), {
         x: 10,
@@ -167,13 +174,16 @@ describe("DesktopSettings", () => {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         yield* writeSettingsPatch({ serverExposureMode: "network-accessible" });
+
         const cause = PlatformError.systemError({
           _tag: "PermissionDenied",
           module: "FileSystem",
           method: "readFileString",
           pathOrDescriptor: environment.desktopSettingsPath,
         });
+
         let failRead = true;
+
         const settings = yield* DesktopAppSettings.make.pipe(
           Effect.provideService(
             FileSystem.FileSystem,
@@ -183,8 +193,10 @@ describe("DesktopSettings", () => {
                 Effect.suspend(() => {
                   if (failRead && path === environment.desktopSettingsPath) {
                     failRead = false;
+
                     return Effect.fail(cause);
                   }
+
                   return fileSystem.readFileString(path);
                 }),
             }),
@@ -199,6 +211,7 @@ describe("DesktopSettings", () => {
         const persisted = yield* decodeDesktopSettingsPatch(
           yield* fileSystem.readFileString(environment.desktopSettingsPath),
         );
+
         assert.equal(persisted.serverExposureMode, "network-accessible");
       }),
     ),
@@ -266,6 +279,7 @@ describe("DesktopSettings", () => {
     withSettings(
       Effect.gen(function* () {
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
+
         for (const bounds of [
           { x: 10.5, y: 20, width: 400, height: 360 },
           { x: 10, y: 20, width: 399, height: 360 },
@@ -299,6 +313,7 @@ describe("DesktopSettings", () => {
         const persisted = yield* decodeDesktopSettingsPatch(
           yield* fileSystem.readFileString(environment.desktopSettingsPath),
         );
+
         assert.deepEqual(persisted, {
           mainWindowBounds: { x: -1200, y: 40, width: 400, height: 360 },
           mainWindowMaximized: true,
@@ -307,8 +322,10 @@ describe("DesktopSettings", () => {
 
         const restored = yield* Effect.gen(function* () {
           const freshSettings = yield* DesktopAppSettings.DesktopAppSettings;
+
           return yield* freshSettings.load;
         }).pipe(Effect.provide(DesktopAppSettings.layer));
+
         assert.deepEqual(restored.mainWindowBounds, persisted.mainWindowBounds);
         assert.isTrue(restored.mainWindowMaximized);
       }),
@@ -321,9 +338,11 @@ describe("DesktopSettings", () => {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
+
         const dotfiles = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-desktop-settings-dotfiles-",
         });
+
         const linkedSettingsPath = `${dotfiles}/desktop-settings.json`;
         yield* fileSystem.writeFileString(linkedSettingsPath, "{}\n");
         yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
@@ -335,9 +354,11 @@ describe("DesktopSettings", () => {
           yield* fileSystem.readLink(environment.desktopSettingsPath),
           linkedSettingsPath,
         );
+
         const persisted = yield* decodeDesktopSettingsPatch(
           yield* fileSystem.readFileString(linkedSettingsPath),
         );
+
         assert.equal(persisted.serverExposureMode, "network-accessible");
       }),
     ),

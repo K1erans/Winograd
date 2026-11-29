@@ -49,6 +49,7 @@ export const PROVIDER_PRESENTATION = {
   },
 } satisfies Record<UsageProviderKind, UsageProviderPresentation>;
 
+// SAFETY: PROVIDER_PRESENTATION satisfies Record<UsageProviderKind, …>, so its keys are exactly the kinds.
 export const PROVIDER_ORDER = Object.keys(PROVIDER_PRESENTATION) as UsageProviderKind[];
 
 export function providersWithUsage(
@@ -59,10 +60,9 @@ export function providersWithUsage(
   }[],
 ): readonly UsageProviderKind[] {
   const active = new Set(
-    totals
-      .filter((entry) => entry.totalTokens > 0 || entry.costUsd > 0)
-      .map((entry) => entry.provider),
+    totals.flatMap((entry) => (entry.totalTokens > 0 || entry.costUsd > 0 ? [entry.provider] : [])),
   );
+
   return PROVIDER_ORDER.filter((provider) => active.has(provider));
 }
 
@@ -76,7 +76,9 @@ export function rankProvidersByMetric(
   metric: UsageMetric,
 ): readonly UsageProviderKind[] {
   const field = metric === "cost" ? "costUsd" : "totalTokens";
+
   const value = (provider: UsageProviderKind) =>
     totals.find((entry) => entry.provider === provider)?.[field] ?? 0;
+
   return providers.toSorted((left, right) => value(right) - value(left));
 }

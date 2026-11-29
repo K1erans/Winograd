@@ -13,6 +13,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { assetEnvironment } from "~/state/assets";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { usePreparedConnection } from "~/state/session";
+import { Predicate } from "effect";
 
 type AssetUrlTarget = {
   readonly environmentId: EnvironmentId;
@@ -33,33 +34,42 @@ export function makeLongLivedAssetUrlFamily(
   options: { readonly minLifeMs: number; readonly now?: () => number },
 ) {
   const now = options.now ?? Date.now;
+
   const family = Atom.family((key: string) => {
     const [environmentId, resource] = decodeAssetUrlKey(JSON.parse(key));
     const query = createUrl({ environmentId, input: { resource } });
+
     return Atom.transform(
       query,
       (get) => {
         let minting = false;
+
         const settle = (
           value: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>,
         ): AsyncResult.AsyncResult<AssetCreateUrlResult, unknown> => {
-          if (value._tag !== "Success") return value;
+          if (!Predicate.isTagged(value, "Success")) return value;
           const lasts = value.value.expiresAt - now() > options.minLifeMs;
+
           // An expiring URL must not be handed out while its successor mints,
           // whichever reader started the mint.
           if (value.waiting) return lasts ? value : AsyncResult.initial(true);
+
           if (minting || lasts) return value;
           minting = true;
           get.refresh(query);
+
           return AsyncResult.initial(true);
         };
+
         get.subscribe(query, (value) => get.setSelf(settle(value)));
+
         return settle(get.once(query));
       },
       { initialValueTarget: query },
       // Each mount gets its own node, so a later mount may mint again.
     ).pipe(Atom.setIdleTTL(0));
   });
+
   return (target: AssetUrlTarget) =>
     family(JSON.stringify([target.environmentId, target.input.resource]));
 }
@@ -77,15 +87,19 @@ export function useLongLivedAssetUrl(
     resource,
     useFilesystemReadAccess(environmentId, useMessages()),
   );
+
   const preparedConnection = usePreparedConnection(environmentId);
+
   const result = useAtomValue(
     blocked !== null || environmentId === null
       ? EMPTY_ASSET_URL_ATOM
       : longLivedAssetUrl({ environmentId, input: { resource } }),
   );
+
   if (blocked !== null) return blocked;
+
   return assetUrlStateFromResult(
     result,
-    preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
+    Predicate.isTagged(preparedConnection, "Some") ? preparedConnection.value.httpBaseUrl : null,
   );
 }

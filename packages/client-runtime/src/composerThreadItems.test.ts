@@ -51,6 +51,7 @@ it("ranks thread mentions like the palette and leaves out subagent threads", () 
     query: "model",
     now: Date.parse("2026-10-23T00:00:00.000Z"),
   });
+
   expect(items.map((item) => item.thread.threadId)).toEqual(["word", "newer-mid-word"]);
 });
 
@@ -61,7 +62,9 @@ it("offers the composer thread's own used side chats, but not other threads' sid
     relationshipToParent: "fork" as const,
     sideChat: true,
   });
+
   const latestUserMessageAt = "2026-10-22T00:00:00.000Z";
+
   const items = matchComposerThreadItems({
     shells: [
       shell("mine", "Why is the build slow?", { lineage: sideChatOf("main"), latestUserMessageAt }),
@@ -77,6 +80,7 @@ it("offers the composer thread's own used side chats, but not other threads' sid
     query: "slow",
     now: Date.parse("2026-10-23T00:00:00.000Z"),
   });
+
   expect(items.map(({ thread, description }) => ({ id: thread.threadId, description }))).toEqual([
     { id: "mine", description: "Side chat" },
   ]);
@@ -84,6 +88,7 @@ it("offers the composer thread's own used side chats, but not other threads' sid
 
 it("also offers threads on linked machines, naming the machine, but no other machine's", () => {
   const vps = EnvironmentId.make("env-vps");
+
   const items = matchComposerThreadItems({
     shells: [
       shell("here", "Deploy script"),
@@ -96,6 +101,7 @@ it("also offers threads on linked machines, naming the machine, but no other mac
     query: "deploy",
     now: Date.parse("2026-10-23T00:00:00.000Z"),
   });
+
   expect(items.map(({ thread, label, description }) => ({ thread, label, description }))).toEqual([
     { thread: { environmentId, threadId: "here" }, label: "Deploy script", description: "Thread" },
     {

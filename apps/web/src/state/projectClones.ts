@@ -8,6 +8,7 @@ import { environmentServerConfigsAtom } from "./server";
 import { sourceControlEnvironment } from "./sourceControl";
 
 const EMPTY_CLONES: ReadonlyArray<ProjectCloneSnapshot> = [];
+
 const EMPTY_CLONE_ATOM = Atom.make<ProjectCloneSnapshot | null>(null).pipe(
   Atom.withLabel("web-project-clone:empty"),
 );
@@ -16,15 +17,18 @@ export const environmentProjectClonesAtom = Atom.family((environmentId: Environm
   Atom.make((get): ReadonlyArray<ProjectCloneSnapshot> => {
     if (!get(environmentServerConfigsAtom).has(environmentId)) return EMPTY_CLONES;
     const result = get(sourceControlEnvironment.projectClones({ environmentId, input: {} }));
+
     return AsyncResult.getOrElse(result, () => EMPTY_CLONES);
   }).pipe(Atom.withLabel(`web-project-clones:${environmentId}`)),
 );
 
 const projectCloneAtom = Atom.family((key: string) => {
   const ref = parseScopedProjectKey(key);
+
   return Atom.make((get): ProjectCloneSnapshot | null => {
     if (ref === null) return null;
     const clones = get(environmentProjectClonesAtom(ref.environmentId));
+
     return clones.find((clone) => clone.projectId === ref.projectId) ?? null;
   }).pipe(Atom.withLabel(`web-project-clone:${key}`));
 });
@@ -46,6 +50,7 @@ export const useProjectCloneToastHolds = create<ReadonlySet<string>>(() => new S
 export function holdProjectCloneToasts(ref: ScopedProjectRef) {
   const key = scopedProjectKey(ref);
   useProjectCloneToastHolds.setState((held) => new Set(held).add(key), true);
+
   return () => {
     const held = new Set(useProjectCloneToastHolds.getState());
     held.delete(key);

@@ -46,11 +46,13 @@ const scanForWslPort = Effect.fn("desktop.wslBackend.scanForWslPort")(function* 
   startPort: number,
 ): Effect.fn.Return<number, NetService.NetError, NetService.NetService> {
   const net = yield* NetService.NetService;
+
   for (let port = startPort; port <= MAX_TCP_PORT; port += 1) {
     if (yield* net.canListenOnHost(port, "127.0.0.1")) {
       return port;
     }
   }
+
   return yield* new NetService.NetError({
     message: `No loopback port available for WSL backend between ${startPort} and ${MAX_TCP_PORT}.`,
   });
@@ -69,6 +71,7 @@ export const layer = Layer.effect(
     const reconcileMutex = yield* Semaphore.make(1);
 
     const preflightErrorRef = yield* Ref.make(Option.none<string>());
+
     const ownershipRefusedRef = yield* Ref.make(
       Option.none<DesktopBackendPool.BackendInstanceId>(),
     );
@@ -93,6 +96,7 @@ export const layer = Layer.effect(
       readonly distro: string | null;
     }) {
       const primaryConfig = yield* serverExposure.backendConfig;
+
       const port = yield* scanForWslPort(primaryConfig.port + 1).pipe(
         Effect.provideService(NetService.NetService, net),
         Effect.asSome,
@@ -106,6 +110,7 @@ export const layer = Layer.effect(
       if (Option.isNone(port)) {
         return;
       }
+
       const allocatedPort = port.value;
 
       const targetId = resolveTargetInstanceId(input.distro);
@@ -156,6 +161,7 @@ export const layer = Layer.effect(
 
     const reconcileBody = Effect.gen(function* () {
       const settings = yield* appSettings.get;
+
       if (!settings.localEnvironmentEnabled) return;
       const available = yield* wslEnvironment.isAvailable;
       const existing = yield* findExistingWslInstance;
@@ -163,6 +169,7 @@ export const layer = Layer.effect(
 
       // In wsl-only mode WSL is already primary; do not start a second backend on the same distro.
       const shouldRun = settings.wslBackendEnabled && available && !settings.wslOnly;
+
       const targetId = shouldRun
         ? Option.some(resolveTargetInstanceId(settings.wslDistro))
         : Option.none<DesktopBackendPool.BackendInstanceId>();
@@ -170,6 +177,7 @@ export const layer = Layer.effect(
       if (Option.isNone(targetId) && Option.isNone(existingId)) {
         return;
       }
+
       if (
         Option.isSome(targetId) &&
         Option.isSome(existing) &&
@@ -177,15 +185,19 @@ export const layer = Layer.effect(
       ) {
         const existingInstance = existing.value;
         const snapshot = yield* existingInstance.snapshot;
+
         const isIdle =
           !snapshot.ready && Option.isNone(snapshot.activePid) && !snapshot.restartScheduled;
+
         if (isIdle) {
           const refused = yield* Ref.get(ownershipRefusedRef);
+
           if (Option.isSome(refused) && refused.value === existingInstance.id) return;
           yield* logWslBackendInfo("retrying idle WSL backend", { id: existingInstance.id });
           yield* Ref.set(preflightErrorRef, Option.none());
           yield* existingInstance.start;
         }
+
         return;
       }
 

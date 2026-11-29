@@ -61,13 +61,16 @@ export function rememberPullRequestHosts(
     EnvironmentId,
     Map<string, { configured: boolean; observedAt: number }>
   >();
+
   for (const [environmentId, { providers }, observedAt] of observations) {
     if (observedAt <= (previous.get(environmentId)?.resetAt ?? -Infinity)) continue;
     let hosts = activeHosts.get(environmentId);
+
     if (hosts === undefined) {
       hosts = new Map();
       activeHosts.set(environmentId, hosts);
     }
+
     for (const provider of providers) {
       const host = provider.host.toLowerCase();
       const held = hosts.get(host);
@@ -77,18 +80,23 @@ export function rememberPullRequestHosts(
       });
     }
   }
+
   let next = previous;
+
   for (const [environmentId, { providers }, observedAt] of observations) {
     const before = next.get(environmentId);
+
     if (observedAt <= (before?.resetAt ?? -Infinity)) continue;
     const hosts = new Map(before?.hosts);
     const projectHosts = new Map(before?.projectHosts);
     let changed = false;
     let latestObservedAt = observedAt;
+
     for (const provider of providers) {
       const host = provider.host.toLowerCase();
       const active = activeHosts.get(environmentId)!.get(host)!;
       const held = hosts.get(host);
+
       if (
         active.observedAt > (held?.observedAt ?? -Infinity) ||
         (active.observedAt === held?.observedAt && active.configured && !held.configured)
@@ -97,6 +105,7 @@ export function rememberPullRequestHosts(
         latestObservedAt = Math.max(latestObservedAt, active.observedAt);
         changed = true;
       }
+
       for (const projectId of provider.projectIds ?? []) {
         if (observedAt > (projectHosts.get(projectId)?.observedAt ?? -Infinity)) {
           projectHosts.set(projectId, { host, observedAt });
@@ -104,6 +113,7 @@ export function rememberPullRequestHosts(
         }
       }
     }
+
     if (!changed) continue;
     next = new Map(next).set(environmentId, {
       ...before,
@@ -112,6 +122,7 @@ export function rememberPullRequestHosts(
       projectHosts,
     });
   }
+
   return next;
 }
 
@@ -128,35 +139,48 @@ export function assignProjectsToEnvironments(
 ): Map<EnvironmentId, ProjectId[]> {
   const rank = new Map(environmentIds.map((id, index) => [id, index] as const));
   const owner = new Map<string, AssignableProject>();
+
   const unreadable = (project: AssignableProject) => {
     const availability = hostAvailability?.get(project.environmentId);
+
     const host =
       availability?.projectHosts.get(project.id)?.host ??
       sourceControlClients.changeRequestHost(
         project.repositoryIdentity,
+        // SAFETY: a stored provider is a provider kind, and "unknown" is the kind for a project without one.
         (project.repositoryIdentity?.provider ?? "unknown") as SourceControlProviderKind,
       );
+
     return availability?.hosts.get(host)?.configured === false;
   };
+
   const cost = (project: AssignableProject) =>
     (unreachableEnvironmentIds.has(project.environmentId) ? 2 : 0) + (unreadable(project) ? 1 : 0);
+
   for (const project of projects) {
     const key = repositoryKey(project);
+
     if (!key) continue;
     const environmentRank = rank.get(project.environmentId);
+
     if (environmentRank === undefined) continue;
     const current = owner.get(key);
+
     if (current === undefined) {
       owner.set(key, project);
       continue;
     }
+
     const currentCost = cost(current);
     const candidateCost = cost(project);
+
     if (currentCost !== candidateCost) {
       if (candidateCost < currentCost) owner.set(key, project);
       continue;
     }
+
     if (current.environmentId === preferredEnvironmentId) continue;
+
     if (
       project.environmentId === preferredEnvironmentId ||
       environmentRank < (rank.get(current.environmentId) ?? Number.MAX_SAFE_INTEGER)
@@ -164,15 +188,20 @@ export function assignProjectsToEnvironments(
       owner.set(key, project);
     }
   }
+
   const assignment = new Map<EnvironmentId, ProjectId[]>();
+
   for (const project of projects) {
     if (!rank.has(project.environmentId)) continue;
     const key = repositoryKey(project);
+
     if (key && owner.get(key)?.environmentId !== project.environmentId) continue;
     const listed = assignment.get(project.environmentId);
+
     if (listed === undefined) assignment.set(project.environmentId, [project.id]);
     else listed.push(project.id);
   }
+
   return assignment;
 }
 
@@ -192,21 +221,29 @@ export function pullRequestProjectQueries(
     hostAvailability,
     unreachableEnvironmentIds,
   );
+
   const totals = new Map<EnvironmentId, number>();
+
   for (const project of projects)
     totals.set(project.environmentId, (totals.get(project.environmentId) ?? 0) + 1);
+
   return environmentIds.flatMap((environmentId) => {
     const projectIds = assignment.get(environmentId);
+
     if (projectIds === undefined) return [];
+
     if (projectIds.length === totals.get(environmentId)) return [{ environmentId }];
+
     const queries: Array<{ environmentId: EnvironmentId; projectIds: ReadonlyArray<ProjectId> }> =
       [];
+
     for (let offset = 0; offset < projectIds.length; offset += PULL_REQUEST_LIST_PROJECT_LIMIT) {
       queries.push({
         environmentId,
         projectIds: projectIds.slice(offset, offset + PULL_REQUEST_LIST_PROJECT_LIMIT),
       });
     }
+
     return queries;
   });
 }
@@ -232,38 +269,60 @@ export function resolvePickableEnvironments(
     (project) =>
       project.environmentId === current.environmentId && project.id === current.projectId,
   );
+
   const key = own === undefined ? undefined : repositoryKey(own);
+
   const ownEnvironment = environments.find(
     (environment) => environment.environmentId === current.environmentId,
   );
+
   if (own === undefined || !key || ownEnvironment === undefined) return [];
+
   const others = environments.flatMap((environment) => {
     if (environment.environmentId === current.environmentId) return [];
+
     const copy = projects.find(
       (project) =>
         project.environmentId === environment.environmentId && repositoryKey(project) === key,
     );
+
     return copy === undefined
       ? []
       : [
-          {
-            environmentId: environment.environmentId,
-            projectId: copy.id,
-            workspaceRoot: copy.workspaceRoot,
-            label: environment.label,
-            ...(environment.machine === undefined ? {} : { machine: environment.machine }),
-          },
+          environment.machine === undefined
+            ? {
+                environmentId: environment.environmentId,
+                projectId: copy.id,
+                workspaceRoot: copy.workspaceRoot,
+                label: environment.label,
+              }
+            : {
+                environmentId: environment.environmentId,
+                projectId: copy.id,
+                workspaceRoot: copy.workspaceRoot,
+                label: environment.label,
+                machine: environment.machine,
+              },
         ];
   });
+
   if (others.length === 0) return [];
+
   return [
-    {
-      environmentId: current.environmentId,
-      projectId: own.id,
-      workspaceRoot: own.workspaceRoot,
-      label: ownEnvironment.label,
-      ...(ownEnvironment.machine === undefined ? {} : { machine: ownEnvironment.machine }),
-    },
+    ownEnvironment.machine === undefined
+      ? {
+          environmentId: current.environmentId,
+          projectId: own.id,
+          workspaceRoot: own.workspaceRoot,
+          label: ownEnvironment.label,
+        }
+      : {
+          environmentId: current.environmentId,
+          projectId: own.id,
+          workspaceRoot: own.workspaceRoot,
+          label: ownEnvironment.label,
+          machine: ownEnvironment.machine,
+        },
     ...others,
   ];
 }

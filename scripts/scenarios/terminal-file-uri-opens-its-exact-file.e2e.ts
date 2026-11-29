@@ -14,7 +14,9 @@ const readLines = (file: string) =>
   runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+
       if (!(yield* fs.exists(file))) return [];
+
       return (yield* fs.readFileString(file)).trim().split("\n");
     }),
   );
@@ -27,6 +29,7 @@ const removeEditorArgs = () =>
 // GNU ls, made hostless, for filenames that end like a position.
 const listed = (name: string) =>
   `command ls -d --hyperlink=always --color=never -1 --quoting-style=literal -- '${name}' | sed -E 's@file://[^/]+/@file:///@'`;
+
 // An opaque label, so only the URI can name the file.
 const hashed = (uriPath: string) =>
   `printf '\\033]8;;file://%s\\033\\\\CLICKME\\033]8;;\\033\\\\\\n' "$PWD/${uriPath}"`;
@@ -44,18 +47,21 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     await removeEditorArgs();
-    const files: Record<string, string> = {
-      "build:2026/keep.txt": "keep\n",
-      "numeric.txt:12:1:1/keep.txt": "decoy\n",
-    };
-    for (const name of ["report.txt:12-64", "zero.txt:0", "numeric.txt:12", "position.txt"]) {
-      files[name] = `${name}\n`;
-    }
-    // Enough rows to scroll, so every row is the link. Scripts keep the typed commands short.
-    for (const [index, link] of LINKS.entries()) {
-      files[`print-${index}.sh`] =
-        `for i in $(seq 1 100); do ${link.print}; done; touch printed-${index}\n`;
-    }
+
+    const files = Object.fromEntries([
+      ["build:2026/keep.txt", "keep\n"],
+      ["numeric.txt:12:1:1/keep.txt", "decoy\n"],
+      ...["report.txt:12-64", "zero.txt:0", "numeric.txt:12", "position.txt"].map((name) => [
+        name,
+        `${name}\n`,
+      ]),
+      // Enough rows to scroll, so every row is the link. Scripts keep the typed commands short.
+      ...LINKS.map((link, index) => [
+        `print-${index}.sh`,
+        `for i in $(seq 1 100); do ${link.print}; done; touch printed-${index}\n`,
+      ]),
+    ]);
+
     const project = await t3.project("demo", files);
     const thread = await t3.thread({ project, title: "List", messages: ["List it"] });
     await t3.open(thread);
@@ -80,8 +86,10 @@ test(
           .querySelector('[aria-label="Terminal input"]')
           ?.parentElement?.querySelector("canvas")
           ?.getBoundingClientRect();
+
         return box ? { x: box.x, y: box.y, width: box.width, height: box.height } : null;
       });
+
       if (!canvas) throw new Error("The terminal canvas is not on the page.");
       // Alternate rows, or a quick second click on the same spot counts as a double-click.
       await browser.mouse.move(canvas.x + 16, canvas.y + canvas.height / 2 - (index % 2) * 40);

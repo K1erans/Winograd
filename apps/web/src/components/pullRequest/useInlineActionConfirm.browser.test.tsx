@@ -6,6 +6,7 @@ import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 function MergeButton({ scopeKey, onConfirm }: { scopeKey: string; onConfirm: () => void }) {
   const confirm = useInlineActionConfirm(scopeKey);
+
   return (
     <button type="button" {...confirm.props("merge", onConfirm)}>
       {confirm.isArmed("merge") ? "Confirm merge?" : "Merge"}
@@ -16,6 +17,7 @@ function MergeButton({ scopeKey, onConfirm }: { scopeKey: string; onConfirm: () 
 function pressEscape(): KeyboardEvent {
   const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   window.dispatchEvent(event);
+
   return event;
 }
 
@@ -56,6 +58,7 @@ it("stops swallowing Escape once the scope changes", async () => {
 // action changes under an armed merge button.
 function ToolbarWithMergeButton({ shown }: { shown: boolean }) {
   const confirm = useInlineActionConfirm("a");
+
   return shown ? (
     <button type="button" {...confirm.props("merge", () => undefined)}>
       {confirm.isArmed("merge") ? "Confirm merge?" : "Merge"}
@@ -84,6 +87,7 @@ it.each(["merge", "enable-auto-merge"] as const)(
   async (primaryAction) => {
     const perform = vi.fn(async () => true);
     const { PullRequestPrimaryAction } = await import("./PullRequestDetailActions");
+
     const control = (mergeBlockedReason: string | null) => (
       <PullRequestPrimaryAction
         pullRequestKey="owner/repo/7"
@@ -100,6 +104,7 @@ it.each(["merge", "enable-auto-merge"] as const)(
         resolveConflicts={null}
       />
     );
+
     await using screen = await render(control("Checking stack membership…"));
     using _timers = fakeTimers();
     const button = screen.getByRole("button");

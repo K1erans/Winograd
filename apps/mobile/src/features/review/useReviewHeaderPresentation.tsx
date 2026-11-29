@@ -30,6 +30,7 @@ export function useReviewHeaderPresentation(props: {
   const { selectedThread, selectedThreadProject } = useThreadSelection();
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
+
   const gitStatusQuery = useEnvironmentQuery(
     selectedThread !== null && props.selectedThreadCwd !== null
       ? vcsEnvironment.status({
@@ -38,9 +39,11 @@ export function useReviewHeaderPresentation(props: {
         })
       : null,
   );
+
   // Selection-based git hooks apply only to reviews of the selected thread.
   const gitMenuAvailable =
     selectedThread !== null && String(selectedThread.id) === String(props.threadId);
+
   const gitMenu = useThreadGitMenuDefinition({
     environmentId: props.environmentId,
     threadId: props.threadId,
@@ -51,6 +54,7 @@ export function useReviewHeaderPresentation(props: {
     onPull: gitActions.onPullSelectedThreadBranch,
     onRunAction: gitActions.onRunSelectedThreadGitAction,
   });
+
   return {
     title: props.title,
     subtitle: props.subtitle,

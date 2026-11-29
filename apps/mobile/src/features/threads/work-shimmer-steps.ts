@@ -8,6 +8,7 @@ const SHIMMER_STEP_MS = SHIMMER_SWEEP_MS / SHIMMER_STEPS;
 export function startShimmerSteps(progress: { setValue(value: number): void }): () => void {
   let step = 0;
   let timer: ReturnType<typeof setTimeout>;
+
   const advance = () => {
     step = (step % SHIMMER_STEPS) + 1;
     progress.setValue(step / SHIMMER_STEPS);
@@ -16,6 +17,8 @@ export function startShimmerSteps(progress: { setValue(value: number): void }): 
       step === SHIMMER_STEPS ? SHIMMER_PAUSE_MS + SHIMMER_STEP_MS : SHIMMER_STEP_MS,
     );
   };
+
   timer = setTimeout(advance, SHIMMER_STEP_MS);
+
   return () => clearTimeout(timer);
 }

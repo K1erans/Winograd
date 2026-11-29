@@ -22,6 +22,7 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
     const startMs = Date.parse("2026-07-01T09:00:00.000Z");
     const queries = yield* Queue.unbounded<number>();
     const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+
     const layer = UsageLimitRecoveryWorker.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -43,6 +44,7 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
             streamDomainEvents: Stream.fromQueue(events),
           }),
           Layer.mock(ServerSettings.ServerSettingsService)({
+            // SAFETY: the recovery worker reads only these two settings.
             getSettings: Effect.succeed({
               autoResumeLimitedThreads: true,
               snoozeLimitedThreads: false,
@@ -52,16 +54,19 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
         ),
       ),
     );
+
     yield* Effect.gen(function* () {
       assert.equal(yield* Queue.take(queries), 0);
       // Eleven idle ticks before the recorded wake time, then the wake tick itself.
       yield* TestClock.adjust("60 seconds");
       assert.equal(yield* Queue.take(queries), 60_000);
+      // SAFETY: the worker reads only the event type and a turn item's payload type.
       yield* Queue.offer(events, {
         type: "turn-item.updated",
         payload: { type: "assistant_message" },
       } as never);
       yield* TestClock.adjust("30 seconds");
+      // SAFETY: the worker reads only the event type of a run update.
       yield* Queue.offer(events, { type: "run.updated", payload: { status: "failed" } } as never);
       yield* TestClock.adjust("5 seconds");
       // A streaming item at 90s does not wake it; the failed run does on the 95s tick.
@@ -75,6 +80,7 @@ const nowMs = Date.parse("2026-10-19T12:00:00.000Z");
 
 const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   const failedAt = DateTime.makeUnsafe(nowMs - failedAgoMs);
+
   const candidate: ProjectionStore.ProjectionLimitRecoveryCandidate = {
     id: ThreadId.make("thread:limited"),
     status: "failed",
@@ -89,6 +95,7 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
     limitRecovery: null,
     snoozedUntil: null,
   };
+
   return candidate;
 };
 

@@ -24,8 +24,10 @@ export function gitRepositoryTargetFromRoute(
   params: GitRepositoryRouteParams,
 ): GitRepositoryTarget | undefined {
   const cwd = params.repositoryCwd?.trim() ?? "";
+
   if (cwd.length === 0) return undefined;
   const name = params.repositoryName?.trim() ?? "";
+
   return { key: cwd, cwd, name: name.length > 0 ? name : folderName(cwd) };
 }
 

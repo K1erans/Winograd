@@ -18,6 +18,7 @@ const Page = withRecordIdTable(
   }),
   () => null,
 );
+
 const encode = Schema.encodeSync(Schema.toCodecJson(Page));
 const decode = Schema.decodeUnknownSync(Schema.toCodecJson(Page));
 
@@ -29,6 +30,7 @@ describe("record ID table", () => {
         { id: "row:b", count: 3, parentIds: [], item: { ownerId: null, legacyId: 0 } },
       ],
     };
+
     const wire = JSON.parse(JSON.stringify(encode({ ...value, idTable: true })));
 
     expect(wire).toEqual({

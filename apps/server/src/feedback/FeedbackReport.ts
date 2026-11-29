@@ -32,6 +32,7 @@ export const FeedbackInput = Schema.Struct({
 });
 
 export const FeedbackTrace = AgentFeedbackTrace;
+
 export type FeedbackTrace = AgentFeedbackTrace;
 
 const storedFields = {
@@ -63,6 +64,7 @@ export const FeedbackAwaitingApproval = Schema.Struct({
   status: Schema.Literal("awaiting_approval"),
   note: Schema.String,
 });
+
 export type FeedbackAwaitingApproval = typeof FeedbackAwaitingApproval.Type;
 
 export const FEEDBACK_OFF_MESSAGE =
@@ -81,6 +83,7 @@ export type FeedbackSource = "mcp" | "cli";
 
 // Requested reports count when their card is shown, unprompted ones when stored.
 export const MAX_REPORTS_PER_TURN = 3;
+
 // Reports from no turn, such as `wino feedback`, have no turn to count in.
 export const MAX_REPORTS_OUTSIDE_TURNS_PER_HOUR = 10;
 
@@ -125,7 +128,7 @@ export const FEEDBACK_CLI_CLIENT_LABEL = "wino feedback cli";
 
 /** Listed `wino` command paths a report may name. A CLI test keeps this in step with binCli. */
 export const T3_CLI_COMMANDS: ReadonlyArray<string> = [
-  "t3",
+  "wino",
   "wino help",
   "wino serve",
   "wino app",
@@ -208,6 +211,7 @@ export const T3_CLI_COMMANDS: ReadonlyArray<string> = [
 ];
 
 export type FeedbackInput = typeof FeedbackInput.Type;
+
 export type FeedbackReport = typeof FeedbackReport.Type;
 
 export const FEEDBACK_SUBJECT_MESSAGE =
@@ -220,9 +224,12 @@ const T3_PREFIX = /^(?:mcp__t3[-_]?code(?:[-_]direct)?__|t3[-_]?code(?:[-_]direc
 /** The bare name of a registered T3 tool however a provider prefixed it, else undefined. */
 export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>) => {
   const tool = resolveT3McpToolId(name) ?? name.replace(T3_PREFIX, "");
+
   if (toolNames.includes(tool)) return tool;
+
   // OpenCode 2 prefixes tools with `t3-code-<thread>_`, underscores and all: the longest name wins.
   if (!/^t3-code-/iu.test(name)) return undefined;
+
   return toolNames
     .filter((candidate) => name.endsWith(`_${candidate}`))
     .toSorted((a, b) => b.length - a.length)[0];
@@ -231,6 +238,8 @@ export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>
 /** The stored subject, or undefined when the value names no T3 tool, `wino` command, or `general`. */
 export const resolveFeedbackSubject = (value: string, toolNames: ReadonlyArray<string>) => {
   const subject = value.trim();
+
   if (subject === "general" || T3_CLI_COMMANDS.includes(subject)) return subject;
+
   return resolveT3ToolName(subject, toolNames);
 };

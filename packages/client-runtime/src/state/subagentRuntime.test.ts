@@ -77,6 +77,7 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
         },
       }),
     ]);
+
     expect(settled?.status).toBe("completed");
     expect(settled?.completedAt).toBe("2026-08-01T10:00:04.432Z");
     expect(settled?.result).toBe("A1");
@@ -97,18 +98,22 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
     expect(workflowMemberModelSelection({ model: null, effort: "xhigh" }, instanceId)).toBe(
       undefined,
     );
+
     const provider = {
       driver: ProviderDriverKind.make("claudeAgent"),
       models: [
         { slug: "claude-opus-5", name: "Claude Opus 5", isCustom: false, capabilities: null },
       ],
     };
+
     const modelSelection = workflowMemberModelSelection(settled!, instanceId);
+
     const { modelSlug } = resolveSubagentMetadata({
       model: settled!.model,
       modelSelection,
       provider,
     });
+
     expect(formatSubagentEffort({ modelSlug, modelSelection, provider })).toBe("xhigh");
   });
 
@@ -145,6 +150,7 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
           },
         }),
       ]);
+
       expect(groups[0]?.workflow.status).toBe(status);
       const members = groups[0]?.phases.flatMap((phase) => phase.members);
       expect(members?.map((agent) => agent.status)).toEqual([status, status, "completed"]);
@@ -163,6 +169,7 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
     const [untitled] = projectedSubagentsToRuntime([
       subagent({ title: null, prompt: `${"a".repeat(76)}😀 and more work.` }),
     ]);
+
     expect(untitled?.title).toBe(`${"a".repeat(76)}...`);
   });
 });
@@ -192,6 +199,7 @@ describe("deriveWorkflowGroups over a dynamic workflow", () => {
         },
       }),
     ]);
+
     const group = groups[0];
     expect(group?.phases.map((phase) => [phase.title, phase.state])).toEqual([
       ["Alpha", "done"],
@@ -204,9 +212,11 @@ describe("deriveWorkflowGroups over a dynamic workflow", () => {
 
   it.each([false, true])("keeps a reported phase title, missing title first=%s", (missingFirst) => {
     const agents = [member({ phaseTitle: "Review" }), member({ index: 2, phaseTitle: undefined })];
+
     const groups = groupsOf([
       subagent({ workflow: { phases: [], agents: missingFirst ? agents.toReversed() : agents } }),
     ]);
+
     expect(groups[0]?.phases[0]?.title).toBe("Review");
   });
 
@@ -223,6 +233,7 @@ describe("deriveWorkflowGroups over a dynamic workflow", () => {
       subagent({ id: "constructor", workflow: { phases: [], agents: [] } }),
       subagent({ id: "orphan", workflow: { phases: [], agents: [member()] } }),
     ]);
+
     const groups = deriveWorkflowGroups(runtime.filter((agent) => agent.id !== "orphan"));
     expect(groups.map((group) => group.workflow.id)).toEqual(["__proto__", "constructor"]);
     expect(groups[0]?.phases).toEqual([]);
@@ -234,6 +245,7 @@ describe("deriveWorkflowGroups over a dynamic workflow", () => {
 
 describe("resolveWorkflowOpening", () => {
   const SCRIPT = '// probe\nexport const meta = { name: "probe-wf" };\nconst GROUPS = [];';
+
   const childThread = {
     id: ThreadId.make("child"),
     lineage: {
@@ -243,21 +255,21 @@ describe("resolveWorkflowOpening", () => {
     },
     creationSource: "provider" as const,
   };
+
   const coordinator = (workflow?: OrchestrationV2SubagentWorkflow) => ({
-    ...subagent({
-      title: "Run the alpha workflow",
-      childThreadId: "child",
-      ...(workflow === undefined ? {} : { workflow }),
-    }),
+    ...subagent(
+      workflow === undefined
+        ? { title: "Run the alpha workflow", childThreadId: "child" }
+        : { title: "Run the alpha workflow", childThreadId: "child", workflow },
+    ),
     driver: ProviderDriverKind.make("claudeAgent"),
     providerInstanceId: ProviderInstanceId.make("claude"),
   });
-  const brief = (text: string, workflowScript?: boolean) => ({
-    id: "message-1",
-    role: "user",
-    text,
-    ...(workflowScript === undefined ? {} : { workflowScript }),
-  });
+
+  const brief = (text: string, workflowScript?: boolean) =>
+    workflowScript === undefined
+      ? { id: "message-1", role: "user", text }
+      : { id: "message-1", role: "user", text, workflowScript };
 
   it("opens a marked thread with the coordinator's plan and members", () => {
     const opening = resolveWorkflowOpening({
@@ -271,6 +283,7 @@ describe("resolveWorkflowOpening", () => {
         }),
       ],
     });
+
     expect(opening).toMatchObject({
       messageId: "message-1",
       script: SCRIPT,
@@ -291,6 +304,7 @@ describe("resolveWorkflowOpening", () => {
       messages: [brief(SCRIPT)],
       parentSubagents: null,
     });
+
     expect(opening).toMatchObject({ script: SCRIPT, name: null, group: null });
   });
 

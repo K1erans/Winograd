@@ -9,6 +9,7 @@ const stancePaths = {
 
 export function DeviceDuoGlyph({ pose, rotated = false }: { pose: DuoPose; rotated?: boolean }) {
   const stance = pose === "laptop" || pose === "tent";
+
   return (
     <svg
       viewBox={stance ? "0 0 22 16" : "0 0 24 24"}

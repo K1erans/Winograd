@@ -15,6 +15,7 @@ export function parseMcpToolExposureMode(
   value: string | undefined,
 ): McpToolExposureMode | undefined {
   const trimmed = value?.trim();
+
   return trimmed === "deferred" || trimmed === "deferred-proxy" ? trimmed : undefined;
 }
 
@@ -38,13 +39,13 @@ export function withAgentDeviceEnvironment(
   config: Pick<McpProviderSessionConfig, "agentDeviceEnvironment"> | undefined,
 ): NodeJS.ProcessEnv {
   const extra = config?.agentDeviceEnvironment;
+
   if (!extra) return base;
   const separator = extra.PATH_SEPARATOR ?? ":";
   const basePath = base.PATH ?? base.Path;
   const { PATH: shimDir, PATH_SEPARATOR: _separator, ...rest } = extra;
-  return {
-    ...base,
-    ...rest,
-    ...(shimDir ? { PATH: basePath ? `${shimDir}${separator}${basePath}` : shimDir } : {}),
-  };
+
+  return shimDir
+    ? { ...base, ...rest, PATH: basePath ? `${shimDir}${separator}${basePath}` : shimDir }
+    : { ...base, ...rest };
 }

@@ -18,6 +18,7 @@ function elf(loads: Array<{ offset: bigint; address: bigint; size: bigint }>) {
     view.setBigUint64(start + 40, load.size, true);
     view.setBigUint64(start + 48, 0x1000n, true);
   });
+
   return bytes;
 }
 

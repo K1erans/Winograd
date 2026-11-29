@@ -32,15 +32,20 @@ export class ProviderInstallationGate extends Context.Service<
 export const layer = Layer.sync(ProviderInstallationGate, () => {
   // Instances are few and configured, so their gates are kept for the server's lifetime.
   const gates = new Map<ProviderInstanceId, InstanceGate>();
+
   const gateFor = (instanceId: ProviderInstanceId) =>
     Effect.sync(() => {
       const existing = gates.get(instanceId);
+
       if (existing) return existing;
+
       const gate = {
         turnstile: Semaphore.makeUnsafe(1),
         room: Semaphore.makeUnsafe(ROOM_PERMITS),
       };
+
       gates.set(instanceId, gate);
+
       return gate;
     });
 
@@ -50,6 +55,7 @@ export const layer = Layer.sync(ProviderInstallationGate, () => {
   ) {
     const gate = yield* gateFor(instanceId);
     yield* gate.turnstile.withPermits(1)(Effect.void);
+
     return yield* gate.room.withPermits(1)(effect);
   });
 
@@ -59,10 +65,12 @@ export const layer = Layer.sync(ProviderInstallationGate, () => {
   ) {
     // A stable order keeps two updates that share instances from deadlocking.
     const instanceGates = yield* Effect.forEach(Array.from(new Set(instanceIds)).sort(), gateFor);
+
     const drained = instanceGates.reduceRight(
       (inner, gate) => gate.room.withPermits(ROOM_PERMITS)(inner),
       effect,
     );
+
     return yield* instanceGates.reduceRight(
       (inner, gate) => gate.turnstile.withPermits(1)(inner),
       drained,

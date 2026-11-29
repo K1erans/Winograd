@@ -5,6 +5,7 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import type { ImageSource } from "expo-image";
+import { Match, Predicate } from "effect";
 
 /**
  * Signed URLs change on each mint and reconnect, so a URL-keyed cache misses every time.
@@ -16,30 +17,31 @@ export function assetImageCacheKey(
   resource: AssetResource,
   fileRevision?: string,
 ): string | undefined {
-  switch (resource._tag) {
-    case "attachment":
-      return `t3-attachment:${JSON.stringify([environmentId, resource.attachmentId])}`;
-    case SOURCE_CONTROL_MEDIA_ASSET: {
-      const media = sourceControlClients.mediaUrl(resource.url);
+  return Match.value(resource).pipe(
+    Match.tag(
+      "attachment",
+      (attachment) => `t3-attachment:${JSON.stringify([environmentId, attachment.attachmentId])}`,
+    ),
+    Match.tag(SOURCE_CONTROL_MEDIA_ASSET, (asset) => {
+      const media = sourceControlClients.mediaUrl(asset.url);
+
       return media?.immutable
         ? `t3-media:${JSON.stringify([environmentId, media.fetchUrl])}`
         : undefined;
-    }
-    case "media-file":
-    case "workspace-file":
-    case "draft-workspace-file":
-      return fileRevision === undefined
+    }),
+    Match.tag("media-file", "workspace-file", "draft-workspace-file", (file) =>
+      fileRevision === undefined
         ? undefined
         : `t3-file:${JSON.stringify([
             environmentId,
-            resource._tag === "draft-workspace-file" ? resource.cwd : resource.threadId,
-            resource.path,
+            Predicate.isTagged(file, "draft-workspace-file") ? file.cwd : file.threadId,
+            file.path,
             fileRevision,
-          ])}`;
+          ])}`,
+    ),
     // A tool can replace the image at its index, and nothing cheap identifies its bytes.
-    default:
-      return undefined;
-  }
+    Match.orElse(() => undefined),
+  );
 }
 
 export function assetImageSource(
@@ -49,5 +51,6 @@ export function assetImageSource(
   fileRevision?: string,
 ): ImageSource {
   const cacheKey = assetImageCacheKey(environmentId, resource, fileRevision);
+
   return cacheKey === undefined ? { uri } : { uri, cacheKey };
 }

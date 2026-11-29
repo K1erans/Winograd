@@ -55,6 +55,9 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
+import { Predicate } from "effect";
+
+type ToolArguments = NonNullable<(typeof McpSchema.CallTool.payloadSchema.Type)["arguments"]>;
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -64,6 +67,7 @@ const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
 /** A task delegated here always has a local child thread. */
 const localChild = (childThreadId: ThreadId | null): ThreadId => {
   if (childThreadId === null) throw new Error("expected a local delegated child");
+
   return childThreadId;
 };
 
@@ -84,9 +88,11 @@ const decodeThreadRead = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadRes
 const longFollowupResult = "Long delegated follow-up line. ".repeat(1_500);
 
 const decodeDelegateTaskResult = Schema.decodeUnknownEffect(OrchestratorMcpDelegateTaskResult);
+
 const decodeThreadInterruptResult = Schema.decodeUnknownEffect(
   OrchestratorMcpThreadInterruptResult,
 );
+
 const decodeThreadSendResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadSendResult);
 
 const codexSelection = {
@@ -105,6 +111,7 @@ const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTran
     const text = yield* fs.readFileString(NodeURL.fileURLToPath(delegatedTaskStatusTranscriptFile));
     // The recording names the parent, then the child, after the fixture's titles; this test's differ.
     const threadNames = ["MCP replay parent", delegatedPrompt];
+
     const transcript = yield* decodeProviderReplayNdjson(
       text
         .replaceAll(queuedFollowupResult, followupResult)
@@ -113,6 +120,7 @@ const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTran
           () => `"name":${JSON.stringify(threadNames.shift())}`,
         ),
     );
+
     // The recording ends when the recorder closes the app-server while the parent
     // turn is still open. This test keeps acting as that parent afterwards, and
     // replaying the exit would kill the shared process and fail the parent run.
@@ -170,6 +178,7 @@ const client = McpSchema.McpServerClient.of({
 
 const layerMemorySecretStore = Layer.sync(ServerSecretStore.ServerSecretStore, () => {
   const stored = new Map<string, Uint8Array>();
+
   return ServerSecretStore.ServerSecretStore.of({
     get: (name) => Effect.succeed(Option.fromNullishOr(stored.get(name))),
     set: (name, value) => Effect.sync(() => void stored.set(name, value)),
@@ -177,9 +186,11 @@ const layerMemorySecretStore = Layer.sync(ServerSecretStore.ServerSecretStore, (
     getOrCreateRandom: (name, bytes) =>
       Effect.sync(() => {
         const existing = stored.get(name);
+
         if (existing) return existing;
         const value = new Uint8Array(bytes).fill(7);
         stored.set(name, value);
+
         return value;
       }),
     remove: (name) => Effect.sync(() => void stored.delete(name)),
@@ -214,9 +225,11 @@ describe("orchestrator MCP toolkit", () => {
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("delegated-task-status");
       const rawTranscript = yield* readDelegatedTaskStatusTranscript(result);
+
       const transcript = yield* CodexOrchestratorReplayHarness.decodeTranscript(
         materializeReplayTranscriptWorkspace(rawTranscript, cwd),
       );
+
       const layerOrchestrator = ProviderReplayHarness.layerProviderReplay(
         {
           name: "delegated-task-status/codex",
@@ -226,17 +239,20 @@ describe("orchestrator MCP toolkit", () => {
         },
         CodexOrchestratorReplayHarness,
       );
+
       // SQL spans carry no bound parameters, so this records which thread each tool read.
       const threadRecordReads: Array<{
         readonly threadId: ThreadId;
         readonly fields: ReadonlyArray<string>;
       }> = [];
+
       const layerOrchestration = Layer.merge(
         layerOrchestrator,
         Layer.effect(
           ThreadManagementService.ThreadManagementService,
           Effect.gen(function* () {
             const service = yield* ThreadManagementService.ThreadManagementService;
+
             return ThreadManagementService.ThreadManagementService.of({
               ...service,
               getThreadRecords: (threadId, fields, filter) =>
@@ -257,6 +273,7 @@ describe("orchestrator MCP toolkit", () => {
           ),
         ),
       );
+
       const layerProviderRegistry = ProviderRegistryMock.layer([
         makeProviderSnapshot({
           instanceId: codexInstanceId,
@@ -264,6 +281,7 @@ describe("orchestrator MCP toolkit", () => {
           model: codexModel,
         }),
       ]);
+
       const layerTest = layerOrchestratorToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(layerOrchestration),
@@ -295,6 +313,7 @@ describe("orchestrator MCP toolkit", () => {
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const server = yield* McpServer.McpServer;
+
         const parentCreate = yield* orchestrator.dispatch({
           type: "thread.create",
           createdBy: "user",
@@ -309,6 +328,7 @@ describe("orchestrator MCP toolkit", () => {
           branch: null,
           worktreePath: cwd,
         });
+
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "user",
@@ -353,7 +373,8 @@ describe("orchestrator MCP toolkit", () => {
           capabilities: new Set(["orchestration"]),
           issuedAt: 1,
         };
-        const invoke = (name: string, args: Record<string, unknown>, scope = invocation) =>
+
+        const invoke = (name: string, args: ToolArguments, scope = invocation) =>
           server
             .callTool({ name, arguments: args })
             .pipe(
@@ -362,6 +383,7 @@ describe("orchestrator MCP toolkit", () => {
             );
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
+
         const delegatedCall = yield* invoke("delegate_task", {
           task: delegatedPrompt,
           target: {
@@ -371,9 +393,11 @@ describe("orchestrator MCP toolkit", () => {
           mode: "async",
           clientRequestId: "delegate-codex-replay-1",
         });
+
         const delegatedStart = yield* decodeDelegateTaskResult(
           delegatedCall.structuredContent,
         ).pipe(Effect.orDie);
+
         expect(delegatedStart.childRunId).not.toBeNull();
         yield* orchestrator
           .streamStoredEventsFrom({
@@ -396,12 +420,15 @@ describe("orchestrator MCP toolkit", () => {
               }),
             ),
           );
+
         const delegatedStatusCall = yield* invoke("task_status", {
           taskId: delegatedStart.taskId,
         });
+
         const delegated = yield* decodeDelegateTaskResult(
           delegatedStatusCall.structuredContent,
         ).pipe(Effect.orDie);
+
         expect(delegated).toMatchObject({
           status: "completed",
           summary: delegatedResult,
@@ -417,19 +444,24 @@ describe("orchestrator MCP toolkit", () => {
         const delegatedChild = yield* orchestrator.getThreadProjection(
           localChild(delegated.childThreadId),
         );
+
         expect(delegatedChild.thread.lineage.relationshipToParent).toBe("subagent");
         expect(isProviderNativeSubagentThread(delegatedChild.thread)).toBe(false);
+
         const followupStartSequence = yield* orchestrator.getThreadEventSequence(
           localChild(delegated.childThreadId),
         );
+
         const runningFollowupCall = yield* invoke("t3_thread_send", {
           threadId: localChild(delegated.childThreadId),
           message: cancellationPrompt,
           clientRequestId: "delegated-child-replay-running-1",
         });
+
         const runningFollowup = yield* decodeThreadSendResult(
           runningFollowupCall.structuredContent,
         ).pipe(Effect.orDie);
+
         yield* orchestrator
           .streamStoredEventsFrom({
             threadId: localChild(delegated.childThreadId),
@@ -456,9 +488,11 @@ describe("orchestrator MCP toolkit", () => {
           mode: "queue",
           clientRequestId: "delegated-child-replay-queued-1",
         });
+
         const queuedFollowup = yield* decodeThreadSendResult(
           queuedFollowupCall.structuredContent,
         ).pipe(Effect.orDie);
+
         expect(queuedFollowup).toMatchObject({
           status: "queued",
           delivery: "queued",
@@ -467,11 +501,13 @@ describe("orchestrator MCP toolkit", () => {
         const pendingProjection = yield* orchestrator.getThreadProjection(
           localChild(delegated.childThreadId),
         );
+
         const followupTasks = (yield* orchestrator.getThreadProjection(
           parentThreadId,
         )).subagents.filter(
           (task) => task.childThreadId === delegated.childThreadId && task.id !== delegated.taskId,
         );
+
         expect(followupTasks).toHaveLength(2);
         expect(followupTasks.every((task) => task.result === null)).toBe(true);
         expect(followupTasks.map((task) => task.id)).toEqual([
@@ -496,9 +532,11 @@ describe("orchestrator MCP toolkit", () => {
         const pendingStatusCall = yield* invoke("task_status", {
           taskId: delegated.taskId,
         });
+
         const pendingStatus = yield* decodeDelegateTaskResult(
           pendingStatusCall.structuredContent,
         ).pipe(Effect.orDie);
+
         expect(pendingStatus).toMatchObject({
           childRunId: delegated.childRunId,
           status: "completed",
@@ -514,15 +552,18 @@ describe("orchestrator MCP toolkit", () => {
         const finalSequence = yield* orchestrator.getThreadEventSequence(
           localChild(delegated.childThreadId),
         );
+
         const interruptCall = yield* invoke("t3_thread_interrupt", {
           threadId: localChild(delegated.childThreadId),
           runId: runningFollowup.runId,
           reason: "Allow the queued replay follow-up to run.",
           clientRequestId: "interrupt-delegated-child-replay-1",
         });
+
         const interrupt = yield* decodeThreadInterruptResult(interruptCall.structuredContent).pipe(
           Effect.orDie,
         );
+
         expect(interrupt).toMatchObject({
           runId: runningFollowup.runId,
           status: "interrupt_requested",
@@ -551,6 +592,7 @@ describe("orchestrator MCP toolkit", () => {
         const finalProjection = yield* orchestrator.getThreadProjection(
           localChild(delegated.childThreadId),
         );
+
         expect(finalProjection.runs.find((run) => run.id === runningFollowup.runId)?.status).toBe(
           "interrupted",
         );
@@ -605,12 +647,15 @@ describe("orchestrator MCP toolkit", () => {
           finishedParent.subagents.find((task) => task.id === followupTasks[1]!.id)
             ?.completionDelivery?.state,
         ).toBe("claimed");
+
         const finalStatusCall = yield* invoke("task_status", {
           taskId: delegated.taskId,
         });
+
         const finalStatus = yield* decodeDelegateTaskResult(finalStatusCall.structuredContent).pipe(
           Effect.orDie,
         );
+
         expect(finalStatus).toMatchObject({
           childRunId: delegated.childRunId,
           status: "completed",
@@ -621,11 +666,13 @@ describe("orchestrator MCP toolkit", () => {
           latestTerminalStatus: "completed",
           latestTerminalSummary: latestSummary,
         });
+
         const followupTransfer = finishedParent.contextTransfers.find(
           (transfer) =>
             transfer.type === "subagent_result" &&
             transfer.sourcePoint.runId === queuedFollowup.runId,
         );
+
         expect(followupTransfer).toBeDefined();
         expect(finalStatus.latestTerminalResultContextTransferId).toBe(followupTransfer?.id);
         expect(finalStatus.latestTerminalResultContextTransferId).not.toBe(
@@ -636,6 +683,7 @@ describe("orchestrator MCP toolkit", () => {
         const runReads: Array<string> = [];
         const projectionTableReads: Array<string> = [];
         const acknowledgementReads: Array<string> = [];
+
         const tracer = Tracer.make({
           span(options) {
             const span = new Tracer.NativeSpan(options);
@@ -643,8 +691,10 @@ describe("orchestrator MCP toolkit", () => {
             span.end = (endTime, exit) => {
               end(endTime, exit);
               const query = span.attributes.get("db.query.text");
-              if (typeof query !== "string") return;
+
+              if (!Predicate.isString(query)) return;
               let parent = Option.getOrUndefined(span.parent);
+
               while (parent?._tag === "Span") {
                 if (
                   parent.name === "Orchestrator.dispatchDelegatedTaskCompletionDeliveryResolution"
@@ -652,41 +702,52 @@ describe("orchestrator MCP toolkit", () => {
                   acknowledgementReads.push(query);
                   break;
                 }
+
                 parent = Option.getOrUndefined(parent.parent);
               }
+
               for (const [, table] of query.matchAll(/FROM orchestration_v2_projection_(\w+)/gi)) {
                 projectionTableReads.push(table!);
               }
+
               if (/SELECT[\s\S]*FROM orchestration_v2_projection_context_transfers/i.test(query)) {
                 transferReads.push(query);
               }
+
               if (/SELECT\s+payload_json\s+FROM orchestration_v2_projection_runs/i.test(query)) {
                 runReads.push(query);
               }
+
               if (
                 /SELECT\s+payload_json\s+FROM orchestration_v2_projection_messages/i.test(query)
               ) {
                 messageReads.push(query);
               }
             };
+
             return span;
           },
         });
+
         const wait = yield* invoke(
           "t3_thread_wait",
           { threadId: delegated.childThreadId, runId: queuedFollowup.runId },
           { ...invocation, thread: undefined },
         ).pipe(Effect.withTracer(tracer));
+
         expect(wait.isError).not.toBe(true);
+
         const expectedWait = {
           threadId: delegated.childThreadId,
           runId: queuedFollowup.runId,
           status: "completed",
           timedOut: false,
         };
+
         expect(wait.structuredContent).toEqual(expectedWait);
         expect(messageReads).toEqual([]);
         expect(transferReads).toHaveLength(0);
+
         const settledWait = yield* invoke(
           "t3_thread_wait",
           {
@@ -696,6 +757,7 @@ describe("orchestrator MCP toolkit", () => {
           },
           { ...invocation, thread: undefined },
         ).pipe(Effect.withTracer(tracer));
+
         expect(settledWait.isError).not.toBe(true);
         expect(settledWait.structuredContent).toMatchObject({
           ...expectedWait,
@@ -709,6 +771,7 @@ describe("orchestrator MCP toolkit", () => {
         expect(
           messageReads.filter((query) => !query.includes("$.notification.source.kind")),
         ).toHaveLength(1);
+
         const parentlessRead = yield* invoke(
           "t3_thread_read",
           {
@@ -718,6 +781,7 @@ describe("orchestrator MCP toolkit", () => {
           },
           { ...invocation, thread: undefined },
         ).pipe(Effect.withTracer(tracer));
+
         expect(parentlessRead.isError).not.toBe(true);
         expect(transferReads).toHaveLength(0);
         const afterParentlessRead = yield* orchestrator.getThreadProjection(parentThreadId);
@@ -726,16 +790,19 @@ describe("orchestrator MCP toolkit", () => {
             ?.completionDelivery?.state,
         ).toBe("claimed");
 
-        const read = yield* invoke("t3_thread_read", {
-          threadId: delegated.childThreadId,
-          limit: 100,
-          ...(result === "😀" ? { maxCharsPerItem: 1 } : {}),
-        }).pipe(Effect.withTracer(tracer));
+        const read = yield* invoke(
+          "t3_thread_read",
+          result === "😀"
+            ? { threadId: delegated.childThreadId, limit: 100, maxCharsPerItem: 1 }
+            : { threadId: delegated.childThreadId, limit: 100 },
+        ).pipe(Effect.withTracer(tracer));
+
         expect(read.isError).not.toBe(true);
         expect(transferReads.length).toBeGreaterThan(0);
         const firstPage = yield* decodeThreadRead(read.structuredContent);
         const finalItem = firstPage.items.find((item) => item.text === result.slice(0, 500));
         expect(finalItem).toBeDefined();
+
         if (result.length > 500) {
           yield* invoke("t3_thread_read", {
             threadId: delegated.childThreadId,
@@ -745,24 +812,29 @@ describe("orchestrator MCP toolkit", () => {
         } else {
           expect(read.structuredContent).toEqual(parentlessRead.structuredContent);
         }
+
         let text = finalItem!.text ?? "";
         let nextTextOffset = finalItem?.nextTextOffset ?? null;
+
         while (nextTextOffset !== null) {
           const beforeContinuation = yield* orchestrator.getThreadProjection(parentThreadId);
           expect(
             beforeContinuation.subagents.find((task) => task.id === queuedFollowup.taskId)
               ?.completionDelivery?.state,
           ).toBe("claimed");
+
           const continuation = yield* invoke("t3_thread_read", {
             threadId: delegated.childThreadId,
             itemId: finalItem!.itemId,
             textOffset: nextTextOffset,
             maxCharsPerItem: 50_000,
           }).pipe(Effect.withTracer(tracer));
+
           const nextPage = yield* decodeThreadRead(continuation.structuredContent);
           text += nextPage.items[0]?.text ?? "";
           nextTextOffset = nextPage.items[0]?.nextTextOffset ?? null;
         }
+
         expect(text).toBe(result);
         // The acknowledgement reads the task and its spawning run by id, not the parent's history.
         expect(acknowledgementReads.length).toBeGreaterThan(0);
@@ -784,9 +856,11 @@ describe("orchestrator MCP toolkit", () => {
 
         const messageReadsBeforeCapabilities = messageReads.length;
         const tableReadsBeforeCapabilities = projectionTableReads.length;
+
         const capabilities = yield* invoke("orchestrator_capabilities", {}).pipe(
           Effect.withTracer(tracer),
         );
+
         expect(capabilities.isError).not.toBe(true);
         expect(messageReads).toHaveLength(messageReadsBeforeCapabilities);
         // The caller check reads only the thread row, never its history.
@@ -796,9 +870,11 @@ describe("orchestrator MCP toolkit", () => {
         const runReadsBeforeStatus = runReads.length;
         const transferReadsBeforeStatus = transferReads.length;
         const threadRecordReadsBeforeStatus = threadRecordReads.length;
+
         const statusAgain = yield* invoke("task_status", { taskId: delegated.taskId }).pipe(
           Effect.withTracer(tracer),
         );
+
         expect(statusAgain.isError).not.toBe(true);
         // A task wait reads result transfers and runs from the child; the parent's stay unread.
         expect(runReads).toHaveLength(runReadsBeforeStatus + 1);
@@ -806,8 +882,9 @@ describe("orchestrator MCP toolkit", () => {
         expect(
           threadRecordReads
             .slice(threadRecordReadsBeforeStatus)
-            .filter(({ fields }) => fields.includes("runs") || fields.includes("contextTransfers"))
-            .map(({ threadId }) => threadId),
+            .flatMap(({ fields, threadId }) =>
+              fields.includes("runs") || fields.includes("contextTransfers") ? [threadId] : [],
+            ),
         ).toEqual([delegated.childThreadId]);
       }).pipe(Effect.provide(layerTest));
     }),

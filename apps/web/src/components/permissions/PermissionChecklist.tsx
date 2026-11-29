@@ -51,6 +51,7 @@ export function PermissionContinueButton({
   ...props
 }: Omit<ComponentProps<typeof Button>, "disabled"> & { ready: boolean; busy?: boolean }) {
   const gt = useGT();
+
   return (
     <Button {...props} disabled={!ready || busy}>
       {children ?? gt("Continue")}

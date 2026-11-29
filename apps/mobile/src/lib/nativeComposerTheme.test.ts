@@ -11,6 +11,7 @@ describe("native composer colors", () => {
       "--color-composer-surface": "#ffffffff",
       "--color-placeholder": "#0000009e",
     });
+
     expect(theme.placeholder).toBe("#616161");
   });
 });

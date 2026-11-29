@@ -13,8 +13,10 @@ const WORD_CLASS_NAME = "[overflow-wrap:anywhere]";
 let embeddedScriptsModule:
   | Promise<typeof import("@t3tools/client-runtime/work-log/embedded-scripts")>
   | undefined;
+
 function loadEmbeddedScripts() {
   embeddedScriptsModule ??= import("@t3tools/client-runtime/work-log/embedded-scripts");
+
   return embeddedScriptsModule;
 }
 
@@ -36,6 +38,7 @@ function HighlightedCommand({ code, theme }: { code: string; theme: "light" | "d
   const { embeddedScripts } = use(loadEmbeddedScripts());
   const language = commandHighlightLanguage(code);
   const embedded = language === "shellscript" ? embeddedScripts(code) : [];
+
   return (
     <HighlightedTokens
       code={code}
@@ -50,8 +53,10 @@ function HighlightedCommand({ code, theme }: { code: string; theme: "light" | "d
 export function ShellCommandBlock({ command }: { command: string }) {
   const resolvedTheme = useRenderedAppearance();
   const code = withVisibleControlCharacters(command.trim());
+
   if (!code) return null;
   const plain = <PlainWords code={code} />;
+
   return (
     <div className="text-foreground/85">
       <RenderErrorBoundary fallback={plain} resetKeys={[code]}>

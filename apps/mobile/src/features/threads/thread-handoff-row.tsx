@@ -30,6 +30,7 @@ import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIco
 import { environmentThreadDetails } from "../../state/threads";
 import { serverEnvironment } from "../../state/server";
 import { ThreadContextDivider } from "./thread-context-divider";
+import { Predicate } from "effect";
 
 type HandoffProvider = ServerProvider & {
   readonly driverKind: ServerProvider["driver"];
@@ -42,12 +43,15 @@ function handoffEndpointsAtom(
 ) {
   let previous: ReturnType<typeof resolveHandoffEndpoints> | null = null;
   const ref = scopeThreadRef(environmentId, sourceThreadId);
+
   return Atom.make((get) => {
     if (item.type !== "handoff") return null;
     const projection = get(environmentThreadDetails.threadAtom(ref))?.projection;
     const next = resolveHandoffEndpoints(item, projection?.runs ?? []);
+
     // Run activity changes frequently; only endpoint changes affect this row.
     if (JSON.stringify(next) !== JSON.stringify(previous)) previous = next;
+
     return previous;
   });
 }
@@ -60,17 +64,23 @@ export function ThreadModelSwitchDivider(props: {
 }) {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
   const change = resolveModelSwitchChange(props.modelSwitch, providers);
+
   if (change === null) return null;
+
   const describe = (selection: ModelSelection, effort: string | undefined) => {
     const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
     const model = provider?.models.find((candidate) => candidate.slug === selection.model);
+
     const modelName =
       (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
       model?.name ??
       selection.model;
+
     return [change.modelChanged ? modelName : null, effort].filter(Boolean).join(" ");
   };
+
   const { from, to } = props.modelSwitch;
+
   return (
     <ThreadContextDivider
       label={`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
@@ -87,13 +97,17 @@ export function ThreadHandoffRow(props: {
 }) {
   const gt = useGT();
   const { item } = props.projectedItem;
+
   const endpointsAtom = useMemo(
     () => handoffEndpointsAtom(props.environmentId, props.projectedItem),
     [props.environmentId, props.projectedItem],
   );
+
   const endpoints = useAtomValue(endpointsAtom);
+
   if (item.type !== "handoff" || endpoints === null) return null;
   const color = item.status === "failed" ? "#e11d48" : props.iconColor;
+
   return (
     <ThreadHandoffDivider
       environmentId={props.environmentId}
@@ -116,23 +130,25 @@ export function ThreadHandoffDivider(props: {
 }) {
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const { endpoints } = props;
+
   const endpointProps = {
     providers: (config?.providers ?? []).map((provider) => {
       const rawConfig = config?.settings.providerInstances[provider.instanceId]?.config;
-      const instanceConfig =
-        rawConfig !== null && typeof rawConfig === "object"
-          ? (rawConfig as Readonly<Record<string, unknown>>)
-          : null;
+
+      const instanceConfig = Predicate.isObject(rawConfig) ? rawConfig : null;
+
       const agentId = instanceConfig?.source === "local" ? undefined : instanceConfig?.agentId;
+
       return {
         ...provider,
         driverKind: provider.driver,
         accentColor: normalizeProviderAccentColor(provider.accentColor),
-        acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
+        acpRegistryAgentId: Predicate.isString(agentId) ? agentId.trim() || undefined : undefined,
       };
     }),
     surfaceColor: props.surfaceColor,
   };
+
   return (
     <ThreadContextDivider
       label={props.label}
@@ -172,12 +188,15 @@ function HandoffEndpoint(props: {
   const gt = useGT();
   const provider = props.providers.find((candidate) => candidate.instanceId === props.instanceId);
   const model = provider?.models.find((candidate) => candidate.slug === props.model);
+
   const label =
     (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
     model?.name ??
     props.model ??
     (provider ? resolveProviderInstanceDisplayName(provider) : props.instanceId);
+
   const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, props.providers);
+
   return (
     <Pressable
       accessibilityRole="button"

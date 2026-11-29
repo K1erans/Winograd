@@ -22,6 +22,7 @@ describe("bottom controls around reserved regions", () => {
       ...innerDisplay,
       reservedRegions: [{ kind: "division", x: 456, y: 0, width: 48, height: 560 }],
     });
+
     expect(insets).toEqual({ left: 8, right: 504, bottom: 0 });
     expect(innerDisplay.width - insets.left - insets.right).toBeGreaterThan(320);
   });
@@ -175,6 +176,7 @@ describe("Duo workspace sizing", () => {
       safeArea: { top: 82, bottom: 34, left: 0, right: 0 },
       reservedRegions: [{ kind: "occlusion", x: 535, y: 0, width: 134, height: 82 }],
     };
+
     expect(deriveLayout({ ...portrait, nativeMetrics: portrait }).usesSplitView).toBe(true);
     const withoutHinge = { ...portrait, hasHinge: false };
     expect(deriveLayout({ ...withoutHinge, nativeMetrics: withoutHinge }).usesSplitView).toBe(
@@ -187,15 +189,18 @@ describe("Duo workspace sizing", () => {
       ...innerDisplay,
       reservedRegions: [{ kind: "division" as const, x: 456, y: 0, width: 48, height: 560 }],
     };
+
     const layout = deriveLayout({ ...metrics, nativeMetrics: metrics });
     expect(layout.listPaneWidth).toBe(456);
     expect(layout.listPaneGap).toBe(48);
+
     const panes = deriveWorkspacePaneLayout({
       layout,
       viewportWidth: 960,
       primarySidebarPreferredVisible: true,
       auxiliaryPanePreferredVisible: false,
     });
+
     expect(panes.contentPaneWidth).toBe(456);
     expect(
       deriveWorkspacePaneLayout({

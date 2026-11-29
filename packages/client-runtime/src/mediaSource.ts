@@ -1,4 +1,4 @@
-import type { AssetResource, ThreadId } from "@t3tools/contracts";
+import { AssetResource, type ThreadId } from "@t3tools/contracts";
 import {
   audioMimeTypeFromExtension,
   mediaMimeType,
@@ -19,6 +19,11 @@ import {
   mediaUrlReference,
   type MediaReference,
 } from "./mediaReference.ts";
+import * as Data from "effect/Data";
+import type * as Types from "effect/Types";
+
+const ImageSource = Data.taggedEnum<MarkdownImageSource>();
+const MediaFileResource = AssetResource.members[1];
 
 export type MediaSourceResource = Extract<AssetResource, { readonly _tag: "media-file" }>;
 
@@ -53,7 +58,7 @@ export interface ResolveMediaSourceInput {
 function classify(source: string, input: ResolveMediaSourceInput): MarkdownImageSource {
   return input.resolvedFilePath === undefined
     ? classifyMarkdownImageSource(source, input.workspaceRoot)
-    : { _tag: "WorkspaceFile", path: input.resolvedFilePath };
+    : ImageSource.WorkspaceFile({ path: input.resolvedFilePath });
 }
 
 export function resolveMediaSource(
@@ -61,52 +66,57 @@ export function resolveMediaSource(
   input: ResolveMediaSourceInput,
 ): ResolvedMediaSource | null {
   const classified = classify(source, input);
-  if (classified._tag === "Blocked") return null;
 
-  const path =
-    classified._tag === "Direct"
-      ? splitMarkdownLinkSearchAndHash(classified.uri).path
-      : splitFilePathPosition(classified.path).path;
+  if (ImageSource.$is("Blocked")(classified)) return null;
+
+  const path = ImageSource.$is("Direct")(classified)
+    ? splitMarkdownLinkSearchAndHash(classified.uri).path
+    : splitFilePathPosition(classified.path).path;
+
   // Local paths have already been decoded. Do not interpret literal #, ?, or % characters again.
   // A data URI carries no file name; its last path segment is the payload.
   const basename = /^data:/i.test(path) ? "" : fileBasename(path);
   const extensionIndex = basename.lastIndexOf(".");
-  const detectedMimeType =
-    classified._tag === "Direct"
-      ? mediaMimeType(classified.uri)
-      : extensionIndex < 0
-        ? null
-        : (mediaMimeTypeFromExtension(basename.slice(extensionIndex)) ??
-          audioMimeTypeFromExtension(basename.slice(extensionIndex)));
+
+  const detectedMimeType = ImageSource.$is("Direct")(classified)
+    ? mediaMimeType(classified.uri)
+    : extensionIndex < 0
+      ? null
+      : (mediaMimeTypeFromExtension(basename.slice(extensionIndex)) ??
+        audioMimeTypeFromExtension(basename.slice(extensionIndex)));
+
   const mimeType = detectedMimeType ?? (input.imageEmbed ? "image/*" : null);
+
   if (mimeType === null || mimeType.startsWith("audio/")) return null;
   const kind = mimeType.startsWith("video/") ? "video" : "image";
 
-  const reference =
-    classified._tag === "Direct"
-      ? mediaUrlReference(classified.uri)
-      : mediaFileReference(path, input.workspaceRoot);
-  const name = (reference && mediaReferenceFileName(reference)) || basename || kind;
-  const common = {
-    kind,
-    mimeType,
-    name,
-    ...(reference ? { reference } : {}),
-    srcFragment: markdownImageSourceFragment(source),
-  } as const;
+  const reference = ImageSource.$is("Direct")(classified)
+    ? mediaUrlReference(classified.uri)
+    : mediaFileReference(path, input.workspaceRoot);
 
-  if (classified._tag === "Direct") {
+  const name = (reference && mediaReferenceFileName(reference)) || basename || kind;
+
+  const common: Types.Mutable<
+    Pick<ResolvedMediaSource, "kind" | "mimeType" | "name" | "reference" | "srcFragment">
+  > = { kind, mimeType, name, srcFragment: markdownImageSourceFragment(source) };
+
+  if (reference) common.reference = reference;
+
+  if (ImageSource.$is("Direct")(classified)) {
     return { ...common, access: "direct", uri: classified.uri };
   }
+
   if (input.threadId === undefined) return { ...common, access: "unavailable" };
+
   return {
     ...common,
     access: "environment",
-    resource: {
-      _tag: "media-file",
-      threadId: input.threadId,
-      path,
-      ...(classified.relative ? { hostOnly: true as const } : {}),
-    },
+    // A file the agent named can hold any path; this only addresses it, the host checks it.
+    resource: MediaFileResource.make(
+      classified.relative
+        ? { threadId: input.threadId, path, hostOnly: true }
+        : { threadId: input.threadId, path },
+      { disableChecks: true },
+    ),
   };
 }

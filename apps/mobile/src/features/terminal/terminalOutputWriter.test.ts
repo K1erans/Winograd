@@ -26,6 +26,7 @@ it("appends across rollover without replay and seeds fresh writers with only bou
   let state = EMPTY_TERMINAL_BUFFER_STATE;
   const chunks: string[] = [];
   await writer.write(state.output);
+
   for (let index = 0; index < 128; index += 1) {
     const chunk = `${index}\r\n`.padEnd(16 * 1024, "x");
     chunks.push(chunk);
@@ -33,6 +34,7 @@ it("appends across rollover without replay and seeds fresh writers with only bou
     await writer.write(state.output);
     expect(write).toHaveBeenLastCalledWith(chunk, false);
   }
+
   expect(state.output.retainedBytes).toBe(DEFAULT_MAX_TERMINAL_BUFFER_BYTES);
   const retained = chunks.slice(-32).join("");
   expect(terminalOutputText(state.output)).toBe(retained);

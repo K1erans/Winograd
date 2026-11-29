@@ -11,7 +11,8 @@ function fileWithHunks(
     additionCount: number;
   }>,
 ): FileDiffMetadata {
-  return { name: "src/app.ts", hunks } as unknown as FileDiffMetadata;
+  // SAFETY: the viewed-range helpers read only the file name and each hunk's line spans.
+  return { name: "src/app.ts", hunks } as FileDiffMetadata;
 }
 
 describe("isLineInFileDiff", () => {

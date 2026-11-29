@@ -43,6 +43,7 @@ function ExpandableSearch({
     if (!open) return;
     containerRef.current?.querySelector("input")?.focus();
   }, [open]);
+
   if (open || searchValue.length > 0) {
     return (
       <div
@@ -62,6 +63,7 @@ function ExpandableSearch({
       </div>
     );
   }
+
   return (
     <Button
       size="icon-sm"
@@ -125,12 +127,16 @@ export function PullRequestsColumn({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- IntersectionObserver on the scroll marker condenses the topbar
   useEffect(() => {
     const marker = markerRef.current;
+
     if (!marker) return;
+
     const observer = new IntersectionObserver(
       ([entry]) => setCondensed(entry ? !entry.isIntersecting : false),
       { root: scrollRef.current },
     );
+
     observer.observe(marker);
+
     return () => observer.disconnect();
   }, [scrollRef]);
   // Typing into the topbar search narrows the list, and a short enough list un-scrolls the
@@ -143,27 +149,36 @@ export function PullRequestsColumn({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener focuses the visible search input on Cmd/Ctrl+F
   useEffect(() => {
     if (maximizedAway) return;
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
+
       if (event.key.toLowerCase() !== "f" || !(event.metaKey || event.ctrlKey)) return;
+
       if (event.altKey || event.shiftKey) return;
       event.preventDefault();
+
       // A closed topbar search has no input yet; opening it mounts one that focuses itself.
       if (condensed) setSearchOpen(true);
       const input = (condensed ? topbarSearchRef : inFlowSearchRef).current?.querySelector("input");
       input?.focus();
       input?.select();
     };
+
     window.addEventListener("keydown", onKeyDown);
+
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [condensed, maximizedAway]);
+
   if (!condensed && searchOpen) setSearchOpen(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus to the in-flow search when the topbar search it was typed in unmounts
   useEffect(() => {
     if (condensed) return;
+
     if (!topbarSearchFocusedRef.current) return;
     topbarSearchFocusedRef.current = false;
     const input = inFlowSearchRef.current?.querySelector("input");
+
     if (!input) return;
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
@@ -290,6 +305,7 @@ function PullRequestRefreshControl({
   onRefresh: () => void;
 }) {
   const gt = useGT();
+
   return (
     <Button
       size={compact ? "icon-sm" : "icon"}

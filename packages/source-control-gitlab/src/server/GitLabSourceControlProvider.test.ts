@@ -122,6 +122,7 @@ it.effect.each([
   ([remoteUrl, authenticated, expectedProvider, expectedAuthHost = "code.example.test"]) =>
     Effect.gen(function* () {
       const provider = yield* makeProvider({});
+
       const identity = {
         canonicalKey: normalizeGitRemoteUrl(remoteUrl),
         locator: { source: "git-remote" as const, remoteName: "upstream", remoteUrl },
@@ -131,7 +132,9 @@ it.effect.each([
           expectedProvider === "github" ? "github" : "unknown",
         ),
       };
+
       let authCalls = 0;
+
       const refined = yield* (
         provider.refineRepositoryIdentity?.({
           identity,
@@ -150,6 +153,7 @@ it.effect.each([
                       cwd: "/repo",
                     },
                   );
+
                   return Effect.succeed(
                     processOutput(
                       authenticated
@@ -167,6 +171,7 @@ it.effect.each([
             ),
         }) ?? Effect.succeed(identity)
       );
+
       if (expectedProvider === "gitlab") {
         const [host, ...repository] = refined.canonicalKey.split("/");
         assert.strictEqual(
@@ -178,10 +183,12 @@ it.effect.each([
           "https://code.example.test/team/repo/-/merge_requests/42",
         );
       }
+
       assert.deepStrictEqual(refined, {
         ...identity,
         provider: SourceControlProviderKind.make(expectedProvider),
       });
+
       if (expectedProvider === "github") assert.strictEqual(authCalls, 0);
     }),
 );
@@ -236,6 +243,7 @@ it.effect.each(["merge_requests", "issues"])(
           ]);
           assert.strictEqual(input.maxOutputBytes, 32_000);
           assert.strictEqual(input.timeoutMs, 3_000);
+
           return Effect.succeed({
             exitCode: ChildProcessSpawner.ExitCode(0),
             stdout: JSON.stringify({
@@ -248,15 +256,18 @@ it.effect.each(["merge_requests", "issues"])(
           });
         },
       });
+
       const lookup = provider.resolveLink?.({
         cwd: "/unrelated",
         url: new URL(`https://gitlab.com/group/subgroup/project/-/${kind}/42`),
       });
+
       assert.ok(lookup);
       assert.deepStrictEqual(yield* lookup, {
         title: "Pairing expiry",
         body: "Preserve remote access",
       });
+
       for (const url of [
         "https://gitlab.com/owner/repo",
         "https://gitlab.attacker.test/team/project/-/issues/1",
@@ -279,6 +290,7 @@ it.effect.each(["read", "decode"] as const)(
         operation: "execute",
         cause: new Error("private response text"),
       });
+
       const provider = yield* makeProvider({
         execute: () =>
           stage === "read"
@@ -291,15 +303,18 @@ it.effect.each(["read", "decode"] as const)(
                 stderrTruncated: false,
               }),
       });
+
       const lookup = provider.resolveLink?.({
         cwd: "/repo",
         url: new URL("https://gitlab.com/owner/repo/-/issues/42"),
       });
+
       assert.ok(lookup);
       const error = yield* Effect.flip(lookup);
       assert.strictEqual(error.operation, stage === "read" ? "resolveLink" : "resolveLink.decode");
       assert.strictEqual(error.detail, "The linked subject could not be read.");
       assert.notInclude(error.message, "private response text");
+
       if (stage === "read") assert.strictEqual(error.cause, cause);
       else assert.propertyVal(error.cause, "_tag", "SchemaError");
     }),
@@ -320,13 +335,16 @@ it.effect.each([
 ])("creates a fork MR from $sourceProject into the current project", (testCase) =>
   Effect.gen(function* () {
     const requests: ReadonlyArray<string>[] = [];
+
     const host = TestSourceControlHost.layer({
       process: {
         run: (input) => {
           requests.push(input.args);
+
           if (input.args[1] === "projects/:fullpath") {
             return Effect.succeed(processOutput(JSON.stringify({ id: 100, path: "t3code" })));
           }
+
           assert.deepStrictEqual(input.args, [
             "api",
             "--method",
@@ -344,10 +362,12 @@ it.effect.each([
             "description=@-",
           ]);
           assert.strictEqual(input.stdin, "Body");
+
           return Effect.succeed(processOutput("{}"));
         },
       },
     });
+
     const provider = yield* GitLabSourceControlProvider.make.pipe(
       Effect.provide(
         Layer.merge(
@@ -359,14 +379,25 @@ it.effect.each([
         ),
       ),
     );
-    yield* provider.createChangeRequest({
-      cwd: "/repo",
-      baseRefName: "main",
-      headSelector: testCase.headSelector,
-      ...(testCase.source ? { source: testCase.source } : {}),
-      title: "Fix remote flow",
-      bodyFile: "/tmp/body.md",
-    });
+
+    yield* provider.createChangeRequest(
+      testCase.source
+        ? {
+            cwd: "/repo",
+            baseRefName: "main",
+            headSelector: testCase.headSelector,
+            source: testCase.source,
+            title: "Fix remote flow",
+            bodyFile: "/tmp/body.md",
+          }
+        : {
+            cwd: "/repo",
+            baseRefName: "main",
+            headSelector: testCase.headSelector,
+            title: "Fix remote flow",
+            bodyFile: "/tmp/body.md",
+          },
+    );
     assert.strictEqual(requests.length, 2);
     assert.deepStrictEqual(requests[0], ["api", "projects/:fullpath"]);
   }),

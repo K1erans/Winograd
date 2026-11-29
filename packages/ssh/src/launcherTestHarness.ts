@@ -12,20 +12,29 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import { launchOrReuseRemoteServer, type RemoteT3RunnerOptions } from "./tunnel.ts";
+import { Predicate } from "effect";
 
 // Capture exactly the script sent over SSH, then run it with fake remote commands.
 export const captureLauncherFor = Effect.fn("test.captureLauncher")(function* (
   runner: RemoteT3RunnerOptions,
 ) {
   let script = "";
+
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
-      if (command._tag === "StandardCommand") {
+      if (Predicate.isTagged(command, "StandardCommand")) {
         const stdin = command.options.stdin;
-        if (typeof stdin === "object" && "stream" in stdin && Stream.isStream(stdin.stream)) {
+
+        if (
+          stdin !== undefined &&
+          !Predicate.isString(stdin) &&
+          "stream" in stdin &&
+          Stream.isStream(stdin.stream)
+        ) {
           script = yield* stdin.stream.pipe(Stream.decodeText(), Stream.mkString);
         }
       }
+
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(123),
         stdout: Stream.make(new TextEncoder().encode('{"remotePort":3773}\n')),
@@ -41,6 +50,7 @@ export const captureLauncherFor = Effect.fn("test.captureLauncher")(function* (
       });
     }),
   );
+
   yield* launchOrReuseRemoteServer(
     { alias: "test", hostname: "test.invalid", username: null, port: null },
     undefined,
@@ -54,6 +64,7 @@ export const captureLauncherFor = Effect.fn("test.captureLauncher")(function* (
       ),
     ),
   );
+
   return script;
 });
 
@@ -62,6 +73,7 @@ export const captureLauncher = captureLauncherFor({ nodeScriptPath: "/fake/serve
 function holdLock(path: string) {
   const db = new NodeSqlite.DatabaseSync(path);
   db.exec("BEGIN EXCLUSIVE;");
+
   return { [Symbol.dispose]: () => db.close() };
 }
 
@@ -84,23 +96,27 @@ export function runLauncher(
 ) {
   const root = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
   const home = NodeFS.mkdtempSync(NodePath.join(root, "packages/ssh/.ssh-launcher-test-"));
+
   try {
     const bin = NodePath.join(home, "bin");
     const runtime = NodePath.join(home, ".t3/runtime");
     NodeFS.mkdirSync(bin);
     NodeFS.mkdirSync(runtime, { recursive: true });
     const markerPath = NodePath.join(runtime, "desktop-update-in-progress");
+
     if (options.marker)
       NodeFS.writeFileSync(
         markerPath,
-        typeof options.marker === "string" ? options.marker : JSON.stringify(options.marker),
+        Predicate.isString(options.marker) ? options.marker : JSON.stringify(options.marker),
       );
     NodeFS.writeFileSync(NodePath.join(home, "clock"), "0");
     NodeFS.writeFileSync(NodePath.join(home, "events"), "");
+
     const executable = (name: string, body: string) =>
       NodeFS.writeFileSync(NodePath.join(bin, name), `#!/bin/sh\nset -eu\n${body}\n`, {
         mode: 0o755,
       });
+
     NodeFS.writeFileSync(
       NodePath.join(home, "clock.cjs"),
       `
@@ -169,6 +185,7 @@ fi`,
 fi
 PATH=/usr/bin:/bin exec ps "$@"`,
     );
+
     if (options.recordedKind) {
       const state = NodePath.join(home, ".t3/ssh-launch/test-target");
       NodeFS.mkdirSync(state, { recursive: true });
@@ -176,9 +193,11 @@ PATH=/usr/bin:/bin exec ps "$@"`,
       NodeFS.writeFileSync(NodePath.join(state, "port"), "5999");
       NodeFS.writeFileSync(NodePath.join(state, "managed"), options.recordedKind);
       const runner = script.split("cat >\"$RUNNER_NEXT\" <<'SH'\n")[1]?.split("\nSH\n")[0];
+
       if (!runner) throw new Error("runner missing");
       NodeFS.writeFileSync(NodePath.join(state, "run-t3.sh"), runner + "\n");
     }
+
     if (options.archive) {
       executable("node", 'printf "unexpected host node invocation\\n" >&2; exit 1');
       const version = NodePath.join(home, ".t3/runtime/versions/1.2.3");
@@ -210,9 +229,11 @@ esac
         { mode: 0o755 },
       );
     }
+
     using _serving = options.serviceServing
       ? holdLock(NodePath.join(runtime, "service-serving.lock"))
       : undefined;
+
     const result = NodeChildProcess.spawnSync("/bin/sh", ["-s", "--", "test-target"], {
       input: `kill() {
   if [ "$1" = -0 ]; then command kill "$@"; else
@@ -236,10 +257,12 @@ ${script}`,
         TEST_PUBLISH_AFTER_FIRST_READ: options.publishAfterFirstRuntimeRead ? "1" : "0",
       },
     });
+
     if (result.error || (result.status !== 0 && !options.allowFailure))
       throw new Error(
         `launcher failed: ${result.error ?? result.status}\n${result.stderr}\n${result.stdout}\n${NodeFS.readFileSync(NodePath.join(home, "events"), "utf8")}`,
       );
+
     return {
       status: result.status,
       stderr: result.stderr,

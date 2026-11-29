@@ -2,11 +2,16 @@ const COMPOSER_FOOTER_COMPACT_BREAKPOINT_PX = 620;
 const COMPOSER_FOOTER_WIDE_ACTIONS_COMPACT_BREAKPOINT_PX = 780;
 const RESTING_COMPOSER_IMAGE_THUMBNAIL_LIMIT = 3;
 
-export function getRestingComposerImagePreviewCounts(imageCount: number): {
+type RestingComposerImagePreviewCounts = {
   visibleCount: number;
   overflowCount: number;
-} {
+};
+
+export function getRestingComposerImagePreviewCounts(
+  imageCount: number,
+): RestingComposerImagePreviewCounts {
   const visibleCount = Math.min(imageCount, RESTING_COMPOSER_IMAGE_THUMBNAIL_LIMIT);
+
   return {
     visibleCount,
     overflowCount: Math.max(0, imageCount - visibleCount),
@@ -20,6 +25,7 @@ export function shouldUseCompactComposerFooter(
   const breakpoint = options?.hasWideActions
     ? COMPOSER_FOOTER_WIDE_ACTIONS_COMPACT_BREAKPOINT_PX
     : COMPOSER_FOOTER_COMPACT_BREAKPOINT_PX;
+
   return width !== null && width < breakpoint;
 }
 
@@ -38,6 +44,7 @@ export function shouldUseCompactComposerPrimaryActions(
   if (!options?.hasWideActions) {
     return false;
   }
+
   return width !== null && width < COMPOSER_FOOTER_WIDE_ACTIONS_COMPACT_BREAKPOINT_PX;
 }
 
@@ -58,6 +65,7 @@ function restingComposerControlsWidth(
 ): number {
   const { blockWidths, gap } = input;
   const visibleCount = blockWidths.length - hiddenCount;
+
   return (
     fixedWidth +
     blockWidths
@@ -93,12 +101,15 @@ export function resolveRestingComposerControlsLayout(
 ): { hiddenCount: number; iconOnlyCount?: number; visible: boolean } {
   const { blockWidths, hostWidth, previous } = input;
   const iconSteps = input.iconOnlyBlockWidths ? blockWidths.length : 0;
+
   const previousStep = previous
     ? previous.hiddenCount > 0
       ? iconSteps + Math.min(previous.hiddenCount, blockWidths.length)
       : Math.min(previous.iconOnlyCount ?? 0, iconSteps)
     : 0;
+
   let step = 0;
+
   const widthAtStep = (candidate: number, fixedWidth = input.naturalFixedWidth) =>
     restingComposerControlsWidth(
       input,
@@ -106,6 +117,7 @@ export function resolveRestingComposerControlsLayout(
       fixedWidth,
       Math.min(candidate, iconSteps),
     );
+
   // Use 1px slack for natural-width jitter on promotion; demote immediately to avoid clipping or layout
   // flapping.
   while (
@@ -114,14 +126,19 @@ export function resolveRestingComposerControlsLayout(
   ) {
     step += 1;
   }
+
   const hiddenCount = Math.max(0, step - iconSteps);
   const iconOnlyCount = Math.min(step, iconSteps);
   const minimumWidth = widthAtStep(step, input.minimumFixedWidth);
+
   const visible =
     previous && !previous.visible
       ? minimumWidth <= hostWidth - RESTING_CONTROLS_SLACK_PX
       : minimumWidth <= hostWidth;
-  return { hiddenCount, ...(input.iconOnlyBlockWidths ? { iconOnlyCount } : {}), visible };
+
+  return input.iconOnlyBlockWidths
+    ? { hiddenCount, iconOnlyCount, visible }
+    : { hiddenCount, visible };
 }
 
 export function resolveScrollToEndClearance(input: {
@@ -132,11 +149,14 @@ export function resolveScrollToEndClearance(input: {
 }): number {
   let contentTop = input.mainSurfaceTop;
   let top = contentTop;
+
   for (const attachment of input.attachments) {
     contentTop = Math.min(contentTop, attachment.top);
+
     if (attachment.left < input.button.right && attachment.right > input.button.left) {
       top = Math.min(top, attachment.top);
     }
   }
+
   return Math.ceil(input.overlayHeight - (top - contentTop));
 }

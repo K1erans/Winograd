@@ -30,6 +30,7 @@ const setup = Effect.gen(function* () {
     JSON.stringify({ name: "wino", version: VERSION }),
   );
   const binDir = path.join(root, "bin");
+
   const provide = <A, E, R>(effect: Effect.Effect<A, E, R>, env: NodeJS.ProcessEnv = {}) =>
     effect.pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
@@ -44,6 +45,7 @@ const setup = Effect.gen(function* () {
         ...env,
       }),
     );
+
   return { root, npmPackage, runtimeDir, executable, link: path.join(binDir, "wino"), provide };
 });
 
@@ -74,15 +76,18 @@ it.layer(NodeServices.layer)("wino install", (it) => {
       const otherBin = path.join(root, "other-bin");
       yield* fs.makeDirectory(otherBin);
       yield* fs.writeFileString(path.join(otherBin, "wino"), "", { mode: 0o755 });
+
       const installIn = (cwd: string, PATH: string) =>
         provide(installCli().pipe(Effect.provideService(HostProcess.WorkingDirectory, cwd)), {
           PATH,
         });
+
       const assertShadowed = (result: Effect.Success<ReturnType<typeof installCli>>) => {
         assert.isFalse(result.onPath);
         assert.equal(result.shadowedBy, path.join(otherBin, "wino"));
         assert.isUndefined(result.pathCommand);
       };
+
       assertShadowed(yield* provide(installCli(), { PATH: `${otherBin}:${binDir}` }));
       // Relative and empty entries resolve against the working directory.
       assertShadowed(yield* installIn(root, `other-bin:${binDir}`));
@@ -94,17 +99,21 @@ it.layer(NodeServices.layer)("wino install", (it) => {
       // A symlink to binDir, or a relative entry to it that wins first, is this install.
       yield* fs.remove(alias);
       yield* fs.symlink(binDir, alias);
+
       for (const pathEnv of [`${alias}:${otherBin}`, `bin:other-bin:${binDir}`]) {
         const installedOnPath = yield* installIn(root, pathEnv);
         assert.isTrue(installedOnPath.onPath);
         assert.isUndefined(installedOnPath.shadowedBy);
       }
+
       yield* fs.remove(alias);
       yield* fs.remove(path.join(otherBin, "wino"));
       yield* fs.makeDirectory(path.join(otherBin, "wino"));
+
       const directory = yield* provide(installCli(), {
         PATH: `${otherBin}:${path.join(root, "bin")}`,
       });
+
       assert.isTrue(directory.onPath);
       assert.isUndefined(directory.shadowedBy);
       const recorded = yield* fs.readFileString(path.join(runtimeDir, "launchers"));
@@ -134,6 +143,7 @@ it.layer(NodeServices.layer)("wino install", (it) => {
 
       // An empty spot is created exclusively: a file that appears first is kept.
       yield* fs.remove(link);
+
       const racing = installCli().pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
@@ -143,16 +153,20 @@ it.layer(NodeServices.layer)("wino install", (it) => {
               .pipe(Effect.andThen(fs.link(from, to))),
         }),
       );
+
       assert.include((yield* provide(racing).pipe(Effect.flip)).message, "Could not write");
       assert.equal(yield* fs.readFileString(link), "#!/bin/sh\necho raced\n");
       yield* fs.remove(link);
 
       // Windows writes a wino.cmd: only over its own, and only for paths cmd can run.
       const shim = path.join(root, "bin", "wino.cmd");
+
       const windows = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         provide(effect.pipe(Effect.provideService(HostProcess.Platform, "win32")));
+
       const desktopShim =
         '@echo off\r\nrem Written by Winograd\r\n"C:\\Winograd\\Winograd.exe" "x" %*\r\n';
+
       yield* fs.writeFileString(shim, desktopShim);
       const foreignShim = yield* windows(installCli()).pipe(Effect.flip);
       assert.include(foreignShim.message, "Another wino is already at");
@@ -177,6 +191,7 @@ it.layer(NodeServices.layer)("wino install", (it) => {
       assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${executable}" %*`);
       // A PowerShell command for this window; the saved PATH is left to the user.
       assert.equal(windowsInstalled.pathCommand, `$env:Path += ';${path.join(root, "bin")}'`);
+
       const unrunnable = yield* windows(
         installCli().pipe(
           Effect.provideService(
@@ -185,6 +200,7 @@ it.layer(NodeServices.layer)("wino install", (it) => {
           ),
         ),
       ).pipe(Effect.flip);
+
       assert.include(unrunnable.message, "has % or non-ASCII characters");
     }),
   );
@@ -197,6 +213,7 @@ it.layer(NodeServices.layer)("wino install", (it) => {
         const path = yield* Path.Path;
         const { root, npmPackage, runtimeDir, executable, link, provide } = yield* setup;
         let asked = 0;
+
         const offer = (
           answer: boolean | undefined | Effect.Effect<boolean>,
           options: {
@@ -255,11 +272,13 @@ it.layer(NodeServices.layer)("wino install", (it) => {
         // A runner's own .bin on PATH, even found through a bare launcher record, is not an installed t3.
         const npxBin = path.join(npmPackage, "../.bin");
         const pnpmBin = path.join(root, ".cache/pnpm/dlx/abc/node_modules/.bin");
+
         for (const bin of [npxBin, pnpmBin]) {
           yield* fs.makeDirectory(bin, { recursive: true });
           yield* fs.writeFileString(path.join(bin, "wino"), "");
           yield* fs.chmod(path.join(bin, "wino"), 0o755);
         }
+
         yield* fs.writeFileString(path.join(runtimeDir, "launchers"), "t3\n");
         assert.isFalse(yield* offer(undefined, { env: { PATH: `${npxBin}:${pnpmBin}` } }));
         assert.equal(asked, 1);
@@ -300,9 +319,11 @@ it.layer(NodeServices.layer)("wino install", (it) => {
         yield* fs.remove(declined);
         yield* fs.remove(link);
         const waiting = yield* Deferred.make<void>();
+
         const unanswered = yield* offer(
           Effect.andThen(Deferred.succeed(waiting, undefined), Effect.never),
         ).pipe(Effect.forkChild);
+
         yield* Deferred.await(waiting);
         yield* TestClock.adjust("30 seconds");
         assert.isTrue(yield* Fiber.join(unanswered));
@@ -316,6 +337,7 @@ it.layer(NodeServices.layer)("wino install", (it) => {
       // The command name can hold spaces and parentheses.
       const stat = (pgrp: number, tpgid: number) =>
         `4242 (t3 (serve) x) S 100 ${pgrp} 100 34816 ${tpgid} 4194560 0 0`;
+
       assert.isTrue(isForegroundProcStat(stat(4242, 4242)));
       assert.isFalse(isForegroundProcStat(stat(4242, 4300)));
       assert.isFalse(isForegroundProcStat(stat(4242, -1)));

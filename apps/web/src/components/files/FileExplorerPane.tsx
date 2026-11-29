@@ -34,6 +34,7 @@ export function FileExplorerPane({
   const gt = useGT();
   const [maxWidth, setMaxWidth] = useState(MAX_WIDTH);
   const [responsiveDefaultWidth, setResponsiveDefaultWidth] = useState(defaultWidth);
+
   const { width, setWidth, handlers } = useResizableWidth({
     storageKey,
     defaultWidth: responsiveDefaultWidth,
@@ -42,25 +43,39 @@ export function FileExplorerPane({
     edge: "left",
   });
 
+  // SAFETY: CSSProperties omits custom properties; the pane's own width reads this variable.
+  const resizableStyle = resizable
+    ? ({
+        [RESIZABLE_WIDTH_PROPERTY]: `${width}px`,
+        width: `var(${RESIZABLE_WIDTH_PROPERTY})`,
+      } as CSSProperties)
+    : undefined;
+
   return (
     <aside
       ref={(host) => {
         const row = host?.parentElement;
+
         if (!row || !resizable) return;
+
         const measure = () => {
           const initialWidth = Math.max(
             minWidth,
             Math.min(defaultWidth, row.clientWidth * (defaultWidthFraction ?? 1)),
           );
+
           // A responsive default must not shrink to make room for the content reserve.
           const availableWidth = Math.max(
             row.clientWidth - FILE_CONTENT_MIN_WIDTH,
             defaultWidthFraction === undefined ? minWidth : initialWidth,
           );
+
           setMaxWidth(Math.max(minWidth, Math.min(MAX_WIDTH, availableWidth)));
           setResponsiveDefaultWidth(initialWidth);
         };
+
         measure();
+
         return observeResize(row, measure);
       }}
       aria-label={gt("File explorer")}
@@ -68,14 +83,7 @@ export function FileExplorerPane({
         "relative flex min-h-0 min-w-0 shrink-0 bg-background",
         resizable ? "border-l border-border/60" : "flex-1",
       )}
-      style={
-        resizable
-          ? ({
-              [RESIZABLE_WIDTH_PROPERTY]: `${width}px`,
-              width: `var(${RESIZABLE_WIDTH_PROPERTY})`,
-            } as CSSProperties)
-          : undefined
-      }
+      style={resizableStyle}
     >
       {resizable ? (
         <RightPanelResizeHandle
@@ -88,6 +96,7 @@ export function FileExplorerPane({
           onKeyDown={(event) => {
             if (event.altKey || event.ctrlKey || event.metaKey) return;
             let nextWidth: number;
+
             switch (event.key) {
               case "ArrowLeft":
                 nextWidth = width + 16;
@@ -104,6 +113,7 @@ export function FileExplorerPane({
               default:
                 return;
             }
+
             event.preventDefault();
             event.stopPropagation();
             setWidth(nextWidth);

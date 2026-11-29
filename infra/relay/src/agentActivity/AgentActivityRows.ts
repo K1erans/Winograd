@@ -109,6 +109,7 @@ const make = Effect.gen(function* () {
         "relay.thread_id": input.state.threadId,
       });
       const now = yield* DateTime.now;
+
       const stateJson = yield* encodeRelayAgentActivityStateJson(input.state).pipe(
         Effect.flatMap(decodeJsonString),
         Effect.map(Function.cast<unknown, RelayAgentActivityState>),
@@ -121,6 +122,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+
       yield* db
         .insert(relayAgentActivityRows)
         .values({
@@ -266,10 +268,12 @@ const make = Effect.gen(function* () {
           Effect.map((rows) => {
             for (const row of rows) {
               const decoded = decodeRelayAgentActivityState(row.stateJson);
+
               if (Option.isSome(decoded)) {
                 return decoded.value;
               }
             }
+
             return null;
           }),
           Effect.mapError(

@@ -19,8 +19,10 @@ test(
       "long.md": sections("Long"),
       "other.md": sections("Other"),
     });
+
     const message =
       'See :codex-file-citation{path="long.md"} and :codex-file-citation{path="other.md"}';
+
     const first = await t3.thread({ project, title: "First reading", messages: [message] });
     await t3.thread({ project, title: "Second reading", messages: [message] });
 
@@ -30,23 +32,31 @@ test(
         const scroller = [...document.querySelectorAll<HTMLElement>(".scrollbar-gutter-both")].find(
           (element) => element.querySelector("h2"),
         );
+
         if (!scroller) return null;
         const top = scroller.getBoundingClientRect().top;
+
         for (const heading of scroller.querySelectorAll("h2"))
           if (heading.getBoundingClientRect().bottom > top) return heading.textContent;
+
         return null;
       });
+
     const scrollBy = (pixels: number) =>
       browser.evaluate((amount) => {
         const scroller = [...document.querySelectorAll<HTMLElement>(".scrollbar-gutter-both")].find(
           (element) => element.querySelector("h2"),
         );
+
         scroller?.scrollBy(0, amount);
+
         return null;
       }, pixels);
+
     const openFile = async (name: string) => {
       await screen.getByRole("link", new RegExp(`^${name.replace(".", "\\.")}`)).tap();
     };
+
     const expandMessage = () => screen.getByRole("button", /^Agent See/).tap();
 
     await t3.open(first);

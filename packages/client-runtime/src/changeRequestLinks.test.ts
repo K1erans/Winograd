@@ -15,7 +15,8 @@ import {
 } from "./changeRequestLinks.ts";
 
 describe("findProjectForChangeRequest", () => {
-  const project = (identity: Record<string, unknown>) =>
+  // SAFETY: the resolvers read only the id and repository identity set here.
+  const project = (identity: Partial<RepositoryIdentity>) =>
     ({ id: "p1", repositoryIdentity: identity }) as never;
 
   it("matches a nested GitLab group by the whole path below the host", () => {
@@ -28,6 +29,7 @@ describe("findProjectForChangeRequest", () => {
         name: "t3code",
       }),
     ];
+
     expect(
       findProjectForChangeRequest(projects, {
         host: "gitlab.com",
@@ -46,6 +48,7 @@ describe("findProjectForChangeRequest", () => {
         name: "t3code",
       }),
     ];
+
     expect(
       findProjectForChangeRequest(projects, {
         host: "github.com-evil.test",
@@ -57,17 +60,20 @@ describe("findProjectForChangeRequest", () => {
 });
 
 describe("findProjectOnChangeRequestHost", () => {
-  const project = (id: string, identity: Record<string, unknown>) =>
+  // SAFETY: the resolvers read only the id and repository identity set here.
+  const project = (id: string, identity: Partial<RepositoryIdentity>) =>
     ({ id, repositoryIdentity: identity }) as never;
+
   const frontend = project("frontend", {
     canonicalKey: "github.com/acme/frontend",
-    provider: "github",
+    provider: SourceControlProviderKind.make("github"),
     owner: "acme",
     name: "frontend",
   });
+
   const backend = project("backend", {
     canonicalKey: "github.com/acme/backend",
-    provider: "github",
+    provider: SourceControlProviderKind.make("github"),
     owner: "acme",
     name: "backend",
   });
@@ -96,6 +102,7 @@ describe("findProjectOnChangeRequestHost", () => {
 describe("resolveChangeRequestLinkTarget", () => {
   const local = EnvironmentId.make("local");
   const remote = EnvironmentId.make("remote");
+
   const project = (id: string, environmentId: EnvironmentId, canonicalKey: string) => ({
     id: ProjectId.make(id),
     environmentId,
@@ -108,6 +115,7 @@ describe("resolveChangeRequestLinkTarget", () => {
       locator: { source: "git-remote", remoteName: "origin", remoteUrl: `https://${canonicalKey}` },
     } satisfies RepositoryIdentity,
   });
+
   const mirrored = project("mirrored", local, "git.cafe/acme/app");
   const sibling = project("sibling", local, "github.com/acme/tools");
   const elsewhere = project("elsewhere", remote, "github.com/acme/app");
@@ -163,6 +171,7 @@ describe("resolveChangeRequestLinkTarget", () => {
 
 describe("resolvePullRequestPreviewTarget", () => {
   const environmentId = EnvironmentId.make("env-1");
+
   const project = {
     id: ProjectId.make("project-1"),
     environmentId,
@@ -182,6 +191,7 @@ describe("resolvePullRequestPreviewTarget", () => {
         pullRequestsEnabled: true,
         url,
       });
+
     expect(target("https://github.com/acme/web/pull/7")).toEqual({
       environmentId,
       input: { projectId: project.id, host: "github.com", repository: "acme/web", number: 7 },
@@ -219,6 +229,7 @@ describe("projectChangeRequestUrl", () => {
       },
       webUrl: "http://git.example.com:3000/code/acme/repo",
     };
+
     expect(projectChangeRequestUrl(forgejo, "code/acme/repo", 7)).toBe(
       "http://git.example.com:3000/code/acme/repo/pulls/7",
     );
@@ -239,6 +250,7 @@ describe("projectChangeRequestUrl", () => {
         remoteUrl: "https://dev.azure.com/org/project/_git/web",
       },
     };
+
     expect(projectChangeRequestUrl(azure, "web", 42)).toBe(
       "https://dev.azure.com/org/project/_git/web/pullrequest/42",
     );

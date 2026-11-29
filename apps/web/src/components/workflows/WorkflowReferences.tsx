@@ -11,7 +11,11 @@ import { CircleCheckIcon, CircleDotIcon, ExternalLinkIcon, LinkIcon } from "luci
 import { isElectron } from "~/env";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import { cn } from "../../lib/utils";
-import { ISSUES_PANEL_REF, useRightPanelStore } from "../../rightPanelStore";
+import {
+  ISSUES_PANEL_REF,
+  type IssueSurfaceTarget,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { IssueDetailPanel } from "../issue/IssueDetailPanel";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
@@ -27,11 +31,14 @@ type Shown = WorkflowRunSubject & Partial<Pick<WorkflowRunReference, "state">>;
  */
 function referenceGlyph(reference: Shown) {
   const unknown = reference.state === undefined ? { toneClassName: "text-muted-foreground" } : {};
+
   if (workflowReferencePullRequest(reference) !== null) {
     const state =
       reference.state === "closed" || reference.state === "merged" ? reference.state : "open";
+
     return { ...PULL_REQUEST_STATE_PRESENTATION[state], ...unknown };
   }
+
   if (workflowReferenceIssue(reference) !== null) {
     return reference.state === "closed"
       ? {
@@ -44,11 +51,13 @@ function referenceGlyph(reference: Shown) {
           ...unknown,
         };
   }
+
   return { Icon: LinkIcon, toneClassName: "text-muted-foreground" };
 }
 
 export function WorkflowReferenceMark({ reference }: { readonly reference: Shown }) {
   const glyph = referenceGlyph(reference);
+
   return <glyph.Icon aria-hidden className={cn("size-3 shrink-0", glyph.toneClassName)} />;
 }
 
@@ -69,6 +78,7 @@ export function WorkflowReferenceChip({
   const label = workflowReferenceLabel(reference);
   const title = reference.title === label ? "" : reference.title;
   const name = title === "" ? label : `${label} ${title}`;
+
   return (
     <button
       type="button"
@@ -102,50 +112,78 @@ export function useOpenReferencePage(
   environmentId: EnvironmentId,
 ): (reference: WorkflowRunReference) => (() => void) | null {
   const navigate = useNavigate();
+
   return (reference) => {
     const issue = workflowReferenceIssue(reference);
+
     if (issue !== null) {
       return () => {
-        // The Issues page shows the issue its panel has open; the address keeps the list's place.
-        useRightPanelStore.getState().openIssue(ISSUES_PANEL_REF, {
+        const target: IssueSurfaceTarget = {
           environmentId,
           projectId: issue.projectId,
           tracker: issue.tracker,
-          ...(issue.host === undefined ? {} : { host: issue.host }),
           scope: issue.scope,
           key: issue.key,
-          ...(reference.url === null ? {} : { url: reference.url }),
-        });
+        };
+
+        if (issue.host !== undefined) target.host = issue.host;
+
+        if (reference.url !== null) target.url = reference.url;
+        // The Issues page shows the issue its panel has open; the address keeps the list's place.
+        useRightPanelStore.getState().openIssue(ISSUES_PANEL_REF, target);
         void navigate({
           to: "/issues",
-          search: {
-            ...readIssueListPreferences(),
-            selectedEnvironmentId: environmentId,
-            selectedProjectId: issue.projectId,
-            ...(issue.host === undefined ? {} : { selectedHost: issue.host }),
-            tracker: issue.tracker,
-            scope: issue.scope,
-            key: issue.key,
-          },
+          search:
+            issue.host === undefined
+              ? {
+                  ...readIssueListPreferences(),
+                  selectedEnvironmentId: environmentId,
+                  selectedProjectId: issue.projectId,
+                  tracker: issue.tracker,
+                  scope: issue.scope,
+                  key: issue.key,
+                }
+              : {
+                  ...readIssueListPreferences(),
+                  selectedEnvironmentId: environmentId,
+                  selectedProjectId: issue.projectId,
+                  selectedHost: issue.host,
+                  tracker: issue.tracker,
+                  scope: issue.scope,
+                  key: issue.key,
+                },
         });
       };
     }
+
     const pullRequest = workflowReferencePullRequest(reference);
+
     if (pullRequest !== null) {
       return () =>
         void navigate({
           to: "/pull-requests",
-          search: {
-            involvement: "all",
-            state: "all",
-            repository: pullRequest.repository,
-            number: pullRequest.number,
-            ...(pullRequest.host === undefined ? {} : { selectedHost: pullRequest.host }),
-            selectedProjectId: pullRequest.projectId,
-            selectedEnvironmentId: environmentId,
-          },
+          search:
+            pullRequest.host === undefined
+              ? {
+                  involvement: "all",
+                  state: "all",
+                  repository: pullRequest.repository,
+                  number: pullRequest.number,
+                  selectedProjectId: pullRequest.projectId,
+                  selectedEnvironmentId: environmentId,
+                }
+              : {
+                  involvement: "all",
+                  state: "all",
+                  repository: pullRequest.repository,
+                  number: pullRequest.number,
+                  selectedHost: pullRequest.host,
+                  selectedProjectId: pullRequest.projectId,
+                  selectedEnvironmentId: environmentId,
+                },
         });
     }
+
     return null;
   };
 }
@@ -159,10 +197,13 @@ export function WorkflowReferencePanel({
   readonly reference: WorkflowRunReference;
 }) {
   const issue = workflowReferenceIssue(reference);
+
   if (issue !== null) {
     return <IssueDetailPanel environmentId={environmentId} reference={issue} />;
   }
+
   const pullRequest = workflowReferencePullRequest(reference);
+
   if (pullRequest !== null) {
     return (
       <PullRequestDetailPanel
@@ -173,6 +214,7 @@ export function WorkflowReferencePanel({
       />
     );
   }
+
   // A kind this client does not know yet: what the run knows of it, and where it lives.
   return (
     <div className="space-y-2 p-4">

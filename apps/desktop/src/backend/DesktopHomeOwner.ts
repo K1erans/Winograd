@@ -20,6 +20,7 @@ const HomeOwnerRuntimeState = Schema.Struct({
   serviceManaged: Schema.optional(Schema.Boolean),
   serverVersion: Schema.optional(Schema.String),
 });
+
 export type HomeOwner = typeof HomeOwnerRuntimeState.Type;
 
 const decodeHomeOwner = Schema.decodeUnknownOption(Schema.fromJsonString(HomeOwnerRuntimeState));
@@ -27,8 +28,10 @@ const decodeHomeOwner = Schema.decodeUnknownOption(Schema.fromJsonString(HomeOwn
 /** Signal 0 only probes existence; EPERM still means alive. */
 const isProcessAlive = (pid: number): boolean => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
+
   try {
     process.kill(pid, 0);
+
     return true;
   } catch (error) {
     return error instanceof Error && "code" in error && error.code === "EPERM";
@@ -43,12 +46,15 @@ const isHomeOwnershipLocked = Effect.fn("DesktopHomeOwner.isHomeOwnershipLocked"
   const path = yield* Path.Path;
   const { stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
   const lockPath = path.join(stateDir, "server-owner.sqlite");
+
   return yield* Effect.sync(() => {
     try {
       const db = new NodeSqlite.DatabaseSync(lockPath, { readOnly: true });
+
       try {
         db.exec("PRAGMA busy_timeout = 0");
         db.prepare("SELECT count(*) FROM sqlite_master").get();
+
         return false;
       } finally {
         db.close();
@@ -70,6 +76,7 @@ export const awaitHomeOwnershipRelease = Effect.fn("DesktopHomeOwner.awaitHomeOw
     while (yield* isHomeOwnershipLocked()) {
       yield* Effect.sleep(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL);
     }
+
     return true;
   },
   Effect.timeoutOrElse({
@@ -83,9 +90,11 @@ export const readLiveHomeOwner = Effect.fn("DesktopHomeOwner.readLiveHomeOwner")
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
+
   const raw = yield* fs
     .readFileString(path.join(stateDir, "server-runtime.json"))
     .pipe(Effect.option);
+
   return Option.flatMap(raw, decodeHomeOwner).pipe(
     Option.filter((owner) => isProcessAlive(owner.pid)),
   );
@@ -105,6 +114,7 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
         port: String(owner.port),
         version: owner.serverVersion ?? "",
       };
+
       if (owner.serviceManaged) {
         return owner.serverVersion
           ? m(
@@ -120,6 +130,7 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
               variables,
             );
       }
+
       return owner.serverVersion
         ? m(
             msg(

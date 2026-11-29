@@ -28,6 +28,7 @@ import { m, type MessageResolver } from "./i18n/messages";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { formatEnvironmentQueryError } from "./state/query";
 import { serverEnvironment } from "./state/server";
+import { Predicate } from "effect";
 
 export interface TextGeneratorPreset {
   readonly id: "openai" | "openrouter" | "anthropic" | "custom";
@@ -64,10 +65,13 @@ export function textGeneratorDisplayName(
   resolve: MessageResolver = m,
 ): string {
   if (config.label) return config.label;
+
   const preset = TEXT_GENERATOR_PRESETS.find(
     (candidate) => candidate.baseUrl === config.baseUrl && candidate.kind === config.kind,
   );
+
   if (preset) return resolve(preset.label);
+
   try {
     return new URL(config.baseUrl).host;
   } catch {
@@ -82,15 +86,21 @@ export function textGeneratorDisplayName(
 export function textGeneratorBrand(config: Pick<TextGeneratorConfig, "kind" | "baseUrl">) {
   if (config.kind === "anthropic") return ProviderDriverKind.make("anthropic");
   let url: URL | null = null;
+
   try {
     url = new URL(config.baseUrl);
   } catch {}
+
   const host = url?.hostname ?? "";
+
   if (host === "openrouter.ai" || host.endsWith(".openrouter.ai")) {
     return ProviderDriverKind.make("openrouter");
   }
+
   if (host === "api.openai.com") return ProviderDriverKind.make("openai");
+
   if (url?.port === "11434" || host.includes("ollama")) return ProviderDriverKind.make("ollama");
+
   return ProviderDriverKind.make("openaiCompatible");
 }
 
@@ -110,10 +120,13 @@ export function nextTextGeneratorId(
     ...providers.map((provider) => provider.instanceId),
     ...providerClients.definitions.map((definition) => definition.driverKind),
   ]);
+
   let id = base;
+
   for (let suffix = 2; taken.has(id); suffix += 1) {
     id = `${base}-${suffix}`;
   }
+
   return ProviderInstanceId.make(id);
 }
 
@@ -131,10 +144,12 @@ const refreshCountAtom = Atom.family((key: string) =>
 );
 
 const textGeneratorModelsAtom = Atom.family((key: string) => {
-  const [environmentId, id] = JSON.parse(key) as ModelsKey;
+  const [environmentId, id]: ModelsKey = JSON.parse(key);
+
   return Atom.make((get) => {
     // Read again after a refresh; the server's cache already holds the new list by then.
     get(refreshCountAtom(`${environmentId}:${id}`));
+
     return serverEnvironment.listTextGeneratorModels
       .run(get.registry, { environmentId, input: { id } })
       .pipe(
@@ -145,9 +160,11 @@ const textGeneratorModelsAtom = Atom.family((key: string) => {
 });
 
 const textGeneratorCatalogAtom = Atom.family((keys: string) =>
-  Atom.make((get) =>
-    (JSON.parse(keys) as ReadonlyArray<string>).map((key) => get(textGeneratorModelsAtom(key))),
-  ).pipe(Atom.withLabel(`text-generator-catalog:${keys}`)),
+  Atom.make((get) => {
+    const modelKeys: ReadonlyArray<string> = JSON.parse(keys);
+
+    return modelKeys.map((key) => get(textGeneratorModelsAtom(key)));
+  }).pipe(Atom.withLabel(`text-generator-catalog:${keys}`)),
 );
 
 /**
@@ -173,8 +190,10 @@ export async function refreshTextGeneratorModels(
     { environmentId, input: { id, refresh: true } },
     { reportFailure: false },
   );
+
   rereadTextGeneratorModels(environmentId, id);
-  return result._tag === "Success"
+
+  return Predicate.isTagged(result, "Success")
     ? { count: result.value.models.length }
     : { error: formatEnvironmentQueryError(result.cause) };
 }
@@ -191,7 +210,8 @@ export async function checkTextGeneratorConfig(
     { environmentId, input: { id, config } },
     { reportFailure: false },
   );
-  return result._tag === "Success"
+
+  return Predicate.isTagged(result, "Success")
     ? { models: result.value.models }
     : { error: formatEnvironmentQueryError(result.cause) };
 }
@@ -211,7 +231,8 @@ export async function testTextGeneratorModel(
     { environmentId, input: { id, test: true, model } },
     { reportFailure: false },
   );
-  return result._tag === "Success" ? null : formatEnvironmentQueryError(result.cause);
+
+  return Predicate.isTagged(result, "Success") ? null : formatEnvironmentQueryError(result.cause);
 }
 
 /** A saved text generator's model list, shared with the pickers. */
@@ -246,32 +267,53 @@ function textGeneratorSnapshot(
   resolve: MessageResolver,
 ): ServerProvider {
   const discovered = AsyncResult.isSuccess(result) ? result.value.map(toProviderModel) : [];
-  const missing = [...new Set(selectedModels)]
-    .filter((slug) => !discovered.some((model) => model.slug === slug))
-    .map((slug): ServerProviderModel => ({
-      slug,
-      name: slug,
-      isCustom: false,
-      capabilities: null,
-    }));
+
+  const missing = [...new Set(selectedModels)].flatMap((slug): ServerProviderModel[] =>
+    discovered.some((model) => model.slug === slug)
+      ? []
+      : [{ slug, name: slug, isCustom: false, capabilities: null }],
+  );
+
   const failure = Option.getOrUndefined(AsyncResult.error(result));
-  return {
-    instanceId: id,
-    driver: textGeneratorBrand(config),
-    displayName: textGeneratorDisplayName(config, resolve),
-    supportsTextGeneration: true,
-    enabled: config.enabled,
-    installed: true,
-    version: null,
-    status: failure === undefined ? "ready" : "error",
-    ...(failure === undefined ? {} : { message: failure }),
-    auth: { status: "unknown" },
-    checkedAt: new Date(0).toISOString(),
-    models: [...discovered, ...missing],
-    slashCommands: [],
-    skills: [],
-  };
+
+  return failure === undefined
+    ? {
+        instanceId: id,
+        driver: textGeneratorBrand(config),
+        displayName: textGeneratorDisplayName(config, resolve),
+        supportsTextGeneration: true,
+        enabled: config.enabled,
+        installed: true,
+        version: null,
+        status: failure === undefined ? "ready" : "error",
+        auth: { status: "unknown" },
+        checkedAt: new Date(0).toISOString(),
+        models: [...discovered, ...missing],
+        slashCommands: [],
+        skills: [],
+      }
+    : {
+        instanceId: id,
+        driver: textGeneratorBrand(config),
+        displayName: textGeneratorDisplayName(config, resolve),
+        supportsTextGeneration: true,
+        enabled: config.enabled,
+        installed: true,
+        version: null,
+        status: failure === undefined ? "ready" : "error",
+        message: failure,
+        auth: { status: "unknown" },
+        checkedAt: new Date(0).toISOString(),
+        models: [...discovered, ...missing],
+        slashCommands: [],
+        skills: [],
+      };
 }
+
+type TextGenerationTargets = {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly entries: ReadonlyArray<ProviderInstanceEntry>;
+};
 
 /**
  * The environment's text generation providers plus its enabled text generators, for the pickers
@@ -287,16 +329,15 @@ export function useTextGenerationTargets(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly projectId: ProjectId | null;
   readonly selections: ReadonlyArray<ModelSelection | null | undefined>;
-}): {
-  readonly providers: ReadonlyArray<ServerProvider>;
-  readonly entries: ReadonlyArray<ProviderInstanceEntry>;
-} {
+}): TextGenerationTargets {
   const { environmentId, settings } = input;
   const resolve = useMessages();
+
   const generators =
     environmentId === null
       ? []
-      : (
+      : // SAFETY: textGenerators is keyed by ProviderInstanceId; Object.entries only widens keys to string.
+        (
           Object.entries(settings.textGenerators) as Array<
             [ProviderInstanceId, TextGeneratorConfig]
           >
@@ -313,9 +354,11 @@ export function useTextGenerationTargets(input: {
               config.apiKey,
             ] satisfies ModelsKey),
           }));
+
   const results = useAtomValue(
     textGeneratorCatalogAtom(JSON.stringify(generators.map((generator) => generator.key))),
   );
+
   const generatorProviders = generators.map(({ id, config }, index) =>
     textGeneratorSnapshot(
       id,
@@ -327,9 +370,11 @@ export function useTextGenerationTargets(input: {
       resolve,
     ),
   );
+
   const providers = input.providers.filter(
     (provider) => !Object.hasOwn(settings.textGenerators, provider.instanceId),
   );
+
   return {
     providers: [...providers, ...generatorProviders],
     // Project provider overrides do not apply to text generators, so their entries skip them.

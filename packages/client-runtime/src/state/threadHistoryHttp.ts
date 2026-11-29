@@ -12,6 +12,14 @@ import {
 
 const DEFAULT_THREAD_HISTORY_TIMEOUT_MS = 6_000;
 
+type ThreadHistoryPageQuery = {
+  cursor: string;
+  compactIds: string;
+  deferWork?: string;
+  view?: "conversation" | "activity" | "work";
+  throughEntryId?: string;
+};
+
 export const fetchEnvironmentThreadHistoryPage = Effect.fn(
   "clientRuntime.state.fetchEnvironmentThreadHistoryPage",
 )(function* (input: {
@@ -24,16 +32,15 @@ export const fetchEnvironmentThreadHistoryPage = Effect.fn(
   readonly remoteAuthorization?: Option.Option<RemoteEnvironmentAuthorization["Service"]>;
   readonly timeoutMs?: number;
 }) {
-  const endpoint = {
-    params: { threadId: input.threadId },
-    query: {
-      cursor: input.cursor,
-      compactIds: "1",
-      ...(input.throughEntryId === undefined ? { deferWork: "1" } : {}),
-      ...(input.view === undefined ? {} : { view: input.view }),
-      ...(input.throughEntryId === undefined ? {} : { throughEntryId: input.throughEntryId }),
-    },
-  };
+  const query: ThreadHistoryPageQuery = { cursor: input.cursor, compactIds: "1" };
+
+  if (input.throughEntryId === undefined) query.deferWork = "1";
+
+  if (input.view !== undefined) query.view = input.view;
+
+  if (input.throughEntryId !== undefined) query.throughEntryId = input.throughEntryId;
+  const endpoint = { params: { threadId: input.threadId }, query };
+
   return yield* executeAuthenticatedEnvironmentHttpRequest({
     ...input,
     group: "orchestration",

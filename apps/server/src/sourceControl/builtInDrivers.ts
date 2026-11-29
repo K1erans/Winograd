@@ -23,16 +23,17 @@ export class SourceControlDrivers extends Context.Service<
 >()("wino/sourceControl/builtInDrivers/SourceControlDrivers") {}
 
 /** Drivers offered only while their feature flag is on. */
-const FLAGGED_DRIVERS: Readonly<Record<string, "tanstackSource">> = {
-  "tanstack-source": "tanstackSource",
-};
+const FLAGGED_DRIVERS = new Map<string, "tanstackSource">([["tanstack-source", "tanstackSource"]]);
 
 const make = Effect.gen(function* () {
   const flags = yield* FeatureFlags.FeatureFlags;
+
   const drivers = BUILT_IN_SOURCE_CONTROL_DRIVER_LIST.filter((driver) => {
-    const flag = FLAGGED_DRIVERS[driver.kind];
+    const flag = FLAGGED_DRIVERS.get(driver.kind);
+
     return flag === undefined || flags[flag];
   });
+
   return yield* Effect.forEach(drivers, (driver) =>
     driver.make.pipe(Effect.map((instance) => ({ driver, instance }))),
   );

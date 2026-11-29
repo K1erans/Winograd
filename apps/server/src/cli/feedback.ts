@@ -33,6 +33,7 @@ import {
   ThreadToolFailedError,
   withThreadTools,
 } from "./thread.ts";
+import { Predicate } from "effect";
 
 /** The server hides the feedback tools from every session while the setting is off. */
 const feedbackOff = ({ tool }: { readonly tool: string }) =>
@@ -47,8 +48,12 @@ class FeedbackListError extends Schema.TaggedError<FeedbackListError>()("Feedbac
   }
 }
 
+// Every failure is one line on stderr; the runtime does not log it again.
+const failListing = (detail: string) =>
+  Console.error(detail).pipe(Effect.andThen(Effect.fail(new FeedbackListError({ detail }))));
+
 const firstLine = (error: { readonly _tag: string; readonly message?: unknown }) =>
-  (typeof error.message === "string" && error.message.trim() !== ""
+  (Predicate.isString(error.message) && error.message.trim() !== ""
     ? error.message
     : error._tag
   ).split("\n")[0];
@@ -58,13 +63,17 @@ const listReports = Effect.fn("cli.feedback.listReports")(function* (flags: CliA
   const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
     quietLogs: true,
   });
+
   return yield* Effect.gen(function* () {
     // Settings first, from the file alone, so Off never opens the database.
     const { agentFeedback } = yield* ServerSettings.readServerSettingsFromDisk;
+
     if (agentFeedback.mode === "off") return yield* new FeedbackOffError({});
     const { dbPath } = yield* ServerConfig.ServerConfig;
     const fs = yield* FileSystem.FileSystem;
+
     if (!(yield* fs.exists(dbPath))) return [];
+
     // Read-only: no setup, no migrations, no writes, whether or not a server runs.
     return yield* readFeedbackReports.pipe(
       Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })),
@@ -81,7 +90,9 @@ const feedbackListCommand = Command.make("list", { ...authLocationFlags, json: j
     Effect.fn("cli.feedback.list")(
       function* (flags) {
         const reports = yield* listReports(flags);
+
         if (flags.json) return yield* printJson(reports);
+
         for (const report of reports) {
           yield* Console.log(
             [
@@ -95,7 +106,9 @@ const feedbackListCommand = Command.make("list", { ...authLocationFlags, json: j
           );
           yield* Console.log(`  expected: ${report.expected}`);
           yield* Console.log(`  actual: ${report.actual}`);
+
           if (report.workaround) yield* Console.log(`  workaround: ${report.workaround}`);
+
           if (report.trace) {
             const { turns, textTurns, entries } = report.trace;
             yield* Console.log(
@@ -104,16 +117,9 @@ const feedbackListCommand = Command.make("list", { ...authLocationFlags, json: j
           }
         }
       },
-      // Every failure is one line on stderr; the runtime does not log it again.
-      Effect.catch((error) => {
-        const detail =
-          error._tag === "FeedbackOffError"
-            ? error.message
-            : `Could not read this machine's feedback reports: ${firstLine(error)}`;
-        return Console.error(detail).pipe(
-          Effect.andThen(Effect.fail(new FeedbackListError({ detail }))),
-        );
-      }),
+      Effect.catchTags({ FeedbackOffError: (error) => failListing(error.message) }, (error) =>
+        failListing(`Could not read this machine's feedback reports: ${firstLine(error)}`),
+      ),
     ),
   ),
 );
@@ -145,6 +151,7 @@ export const feedbackCommand = Command.make("feedback", {
           { kind, subject, expected, actual, workaround },
           FeedbackSubmitResult,
         );
+
         yield* printJson(report);
       }),
     ).pipe(Effect.catchTags({ ThreadToolMissingError: feedbackOff }), reportThreadErrors),

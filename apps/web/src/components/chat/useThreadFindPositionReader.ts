@@ -43,6 +43,7 @@ export function useThreadFindPositionReader({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches the timeline viewport's position reader to the thread find registry
   useLayoutEffect(() => {
     if (!timelineViewportElement) return;
+
     const read: ThreadFindPositionReader = (query) => {
       const foldRunIds =
         findFoldRunIds ??
@@ -54,19 +55,24 @@ export function useThreadFindPositionReader({
           runlessWorkActive,
           toolCallVisibility,
         });
+
       const entryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));
+
       return readThreadFindPosition(
         timelineViewportElement,
         query,
         (rowId) => {
           const rowIndex = rows.findIndex((row) => row.id === rowId);
+
           for (const row of rows.slice(Math.max(0, rowIndex))) {
             if (row.kind !== "turn-fold" && row.kind !== "attempt-fold") {
               const entry = entryById.get(row.kind === "assistant-meta" ? row.message.id : row.id);
+
               if (entry && (entry.kind === "message" || entry.kind === "proposed-plan"))
                 return entry.id;
               continue;
             }
+
             const entry = timelineEntries.find((entry) => {
               const runId =
                 row.kind === "turn-fold"
@@ -76,20 +82,24 @@ export function useThreadFindPositionReader({
                     : entry.kind === "proposed-plan"
                       ? entry.proposedPlan.runId
                       : null;
+
               return (
                 runId === row.runId &&
                 (entry.kind !== "message" || entry.message.role === "assistant") &&
                 (row.kind !== "attempt-fold" || entry.attempt?.id === row.attemptId)
               );
             });
+
             if (entry && (entry.kind === "message" || entry.kind === "proposed-plan"))
               return entry.id;
           }
+
           return undefined;
         },
         contentInsetEndAdjustment,
       );
     };
+
     return attachThreadFindTimeline({ threadKey, readPosition: read, navigate });
   }, [
     contentInsetEndAdjustment,

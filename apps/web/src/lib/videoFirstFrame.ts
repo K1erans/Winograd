@@ -17,6 +17,7 @@ export function prepareVideoFirstFrame(
   }
 
   const fragment = video.src.split("#", 2)[1];
+
   if (fragment && new URLSearchParams(fragment).has("t")) return;
 
   try {

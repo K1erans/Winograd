@@ -31,17 +31,23 @@ const program = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+
   const response = yield* HttpClientRequest.post(EXPO_GRAPHQL_URL).pipe(
     HttpClientRequest.bodyJson({ query: getIntrospectionQuery() }),
     Effect.flatMap(client.execute),
     Effect.flatMap(HttpClientResponse.schemaBodyJson(IntrospectionResponse)),
   );
+
   // Sorted so a refresh diffs by what Expo changed, not by its declaration order.
+  // SAFETY: the body answers getIntrospectionQuery(), so `__schema` is an introspection schema.
+  const introspection = response.data as IntrospectionQuery;
+
   const sdl = pipe(
-    buildClientSchema(response.data as unknown as IntrospectionQuery),
+    buildClientSchema(introspection),
     lexicographicSortSchema,
     printSchema,
   );
+
   const target = path.join(import.meta.dirname, "..", "schema", "expo.graphql");
   yield* fs.makeDirectory(path.dirname(target), { recursive: true });
   yield* fs.writeFileString(target, `${sdl}\n`);

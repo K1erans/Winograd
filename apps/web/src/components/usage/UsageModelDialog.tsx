@@ -51,15 +51,18 @@ export function UsageModelDialog({
 }) {
   const gt = useGT();
   const locale = useLocale();
+
   const usage = mergeAnsweredUsage(
     environments,
     (bucket) => bucket.provider === model.provider && bucket.model === model.model,
   );
+
   const providers = [model.provider];
   const presentation = PROVIDER_PRESENTATION[model.provider];
   const costUnknown = isModelCostUnknown(model);
   const hitRate = cacheHitRate(model);
   const perMillion = costPerMillionTokens(model);
+
   const stats = [
     { label: gt("Cost"), value: costUnknown ? gt("Unpriced") : formatUsd(model.costUsd, locale) },
     { label: gt("Tokens"), value: formatTokens(model.totalTokens) },
@@ -161,6 +164,7 @@ export function UsageModelDialog({
 
 export function SpeedPremium({ premiumUsd }: { readonly premiumUsd: number }) {
   const locale = useLocale();
+
   return (
     <span className="text-xs text-muted-foreground">
       <T>

@@ -25,6 +25,7 @@ import {
   prependThreadHistory,
   type ThreadStreamState,
 } from "./state/threadStream.ts";
+import { Predicate } from "effect";
 
 /** A thread on a linked environment, read through the environment that holds the link. */
 export interface LinkedThreadTarget {
@@ -55,8 +56,11 @@ export function resolveLinkedThreadOpen(input: {
   readonly linked: boolean;
 }): LinkedThreadOpen {
   if (input.environmentId === input.viaEnvironmentId) return "direct";
+
   if (input.own?.connected === true) return "direct";
+
   if (input.linked) return "linked";
+
   return input.own === undefined ? "unavailable" : "direct";
 }
 
@@ -86,8 +90,10 @@ export async function connectLinkedEnvironment(options: {
   }) => Promise<boolean>;
 }): Promise<LinkedEnvironmentConnection> {
   const pairing = await options.requestPairing();
+
   if (pairing === null) return { type: "manual", label: options.label, host: null };
   const { label, urls } = pairing;
+
   // Asked together, taken in the linking environment's order of preference.
   const probes = urls.map((url) =>
     options.reaches(url).then(
@@ -95,31 +101,37 @@ export async function connectLinkedEnvironment(options: {
       () => null,
     ),
   );
+
   let host: string | null = null;
+
   for (const probe of probes) {
     host = await probe;
+
     if (host !== null) break;
   }
+
   if (pairing.type === "unsupported") {
     return { type: "manual", label, host: host ?? urls[0] ?? null };
   }
+
   if (host === null) return { type: "unreachable", label };
+
   return (await options.pair({ host, pairingCode: pairing.credential }))
     ? { type: "connected" }
     : { type: "manual", label, host };
 }
 
 const hasStringField = <K extends string>(value: unknown, key: K): value is Record<K, string> =>
-  typeof value === "object" &&
-  value !== null &&
-  typeof (value as Record<string, unknown>)[key] === "string";
+  Predicate.isObjectOrArray(value) &&
+  Predicate.hasProperty(value, key) &&
+  Predicate.isString(value[key]);
 
 /** Whether a failed read can succeed later with nothing changed: the linked environment was only out of reach. */
-const isLinkedThreadUnreachable = (error: unknown): boolean =>
-  hasStringField(error, "_tag") &&
-  error._tag === "PeerLinkThreadReadError" &&
-  hasStringField(error, "reason") &&
-  error.reason === "unreachable";
+const isLinkedThreadUnreachable = (cause: unknown): boolean =>
+  hasStringField(cause, "_tag") &&
+  Predicate.isTagged(cause, "PeerLinkThreadReadError") &&
+  hasStringField(cause, "reason") &&
+  cause.reason === "unreachable";
 
 export interface LinkedThreadFailure {
   readonly title: string;
@@ -133,13 +145,14 @@ export interface LinkedThreadFailure {
  * knows them; the server's own label wins once it has answered with one.
  */
 export function linkedThreadFailure(
-  error: unknown,
+  cause: unknown,
   names: { readonly via: string; readonly label: string },
   resolve: MFunctionType = mFallback,
 ): LinkedThreadFailure {
   const via = names.via;
-  const serverMessage = hasStringField(error, "message") ? error.message : "";
-  if (!hasStringField(error, "_tag") || error._tag !== "PeerLinkThreadReadError") {
+  const serverMessage = hasStringField(cause, "message") ? cause.message : "";
+
+  if (!hasStringField(cause, "_tag") || !Predicate.isTagged(cause, "PeerLinkThreadReadError")) {
     // An environment from before this read answers with an unknown method.
     return {
       title: resolve(msg("Could not read this thread through {via}", { via })),
@@ -149,9 +162,11 @@ export function linkedThreadFailure(
       retryable: true,
     };
   }
-  const retryable = isLinkedThreadUnreachable(error);
-  const label = hasStringField(error, "label") ? error.label : names.label;
-  const reason = hasStringField(error, "reason") ? error.reason : "";
+
+  const retryable = isLinkedThreadUnreachable(cause);
+  const label = hasStringField(cause, "label") ? cause.label : names.label;
+  const reason = hasStringField(cause, "reason") ? cause.reason : "";
+
   switch (reason) {
     case "disabled":
       return {
@@ -294,10 +309,12 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
       let requested = false;
       let previous = source.previous ?? null;
       let snapshotWindow: LinkedHistoryWindow | null = null;
+
       const requestPage = (window: LinkedHistoryWindow, cursor: string) => {
         requested = true;
         Queue.offerUnsafe(requests, { window, cursor });
       };
+
       let view: LinkedThreadView = {
         thread: initialThreadStreamState,
         error: null,
@@ -305,27 +322,34 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
         loadedHistory: null,
         loadEarlier: () => {
           const cursor = view.thread.historyCursor;
+
           if (requested || snapshotWindow === null || cursor === null) return;
           requestPage(snapshotWindow, cursor);
         },
       };
+
       const show = (patch: Partial<LinkedThreadView>) => {
         view = { ...view, ...patch };
+
         return view;
       };
 
       const onItem = (item: OrchestrationV2ThreadStreamItem) => {
         let thread = applyThreadStreamItem(view.thread, item);
+
         if (item.kind !== "snapshot") return show({ thread, error: null });
 
         const kept = view.thread.projection === null ? previous : view;
         previous = null;
         const loaded = kept?.loadedHistory;
+
         const window =
           thread.historyCursor === null
             ? null
             : { sequence: thread.sequence, cursor: thread.historyCursor };
+
         let loadedHistory: LinkedThreadView["loadedHistory"] = null;
+
         if (window && kept?.thread.projection && loaded) {
           // A live update can advance the revision and move the window without invalidating held rows.
           if (
@@ -343,6 +367,7 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
             loadedHistory = { ...loaded, window };
           } else if (window.sequence > kept.thread.sequence) {
             const oldest = loaded.restoreThrough ?? kept.thread.projection.visibleTurnItems[0];
+
             if (oldest && !includesHistoryAnchor(item.projection.visibleTurnItems, oldest)) {
               const { sourceThreadId, sourceItemId } = oldest;
               loadedHistory = {
@@ -356,11 +381,13 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
 
         snapshotWindow = window;
         requested = false;
+
         if (window && thread.historyCursor !== null && loadedHistory?.restoreThrough) {
           requestPage(window, thread.historyCursor);
         } else {
           Queue.offerUnsafe(requests, null);
         }
+
         return show({
           thread,
           loadedHistory,
@@ -409,18 +436,23 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
       return Stream.merge(attempt(), earlier, { haltStrategy: "left" }).pipe(
         Stream.filterMap((update) => {
           if (update.kind === "item") return Result.succeed(onItem(update.item));
+
           if (update.kind === "unreachable") return Result.succeed(show({ error: update.error }));
           const { window, cursor } = update.request;
+
           if (snapshotWindow !== window || view.thread.historyCursor !== cursor) {
             return Result.failVoid;
           }
+
           if (update.kind === "loading") {
             return view.history.loading
               ? Result.failVoid
               : Result.succeed(show({ history: { loading: true, failed: false } }));
           }
+
           requested = false;
           const page = update.page;
+
           if (
             Result.isFailure(page) ||
             page.success.snapshotSequence < window.sequence ||
@@ -432,6 +464,7 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
           const thread = applyThreadHistoryPage(view.thread, cursor, page.success);
           let restoreThrough = view.loadedHistory?.restoreThrough ?? null;
           const nextCursor = thread.historyCursor;
+
           if (
             restoreThrough !== null &&
             (nextCursor === null ||
@@ -439,7 +472,9 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
           ) {
             restoreThrough = null;
           }
+
           if (restoreThrough !== null && nextCursor !== null) requestPage(window, nextCursor);
+
           return Result.succeed(
             show({
               thread,

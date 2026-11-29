@@ -20,10 +20,13 @@ it.each(["combobox", "menu"] as const)(
       </div>,
       { router: false /* input focus does not involve navigation */ },
     );
+
     const row = screen.getByTestId("search-row");
+
     const field = screen.getByRole(kind === "combobox" ? "combobox" : "textbox", {
       name: "Search options",
     });
+
     const { width, height } = row.element().getBoundingClientRect();
 
     for (const x of [4, width / 2, width - 20, width - 4]) {
@@ -31,6 +34,7 @@ it.each(["combobox", "menu"] as const)(
       await userEvent.click(row, { position: { x, y: height / 2 } });
       await expect.element(field).toHaveFocus();
     }
+
     await userEvent.keyboard("project");
     await expect.element(field).toHaveValue("project");
   },

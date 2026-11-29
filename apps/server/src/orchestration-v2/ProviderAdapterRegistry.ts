@@ -39,9 +39,10 @@ export const ProviderAdapterRegistryV2Error = Schema.Union([
   ProviderAdapterRegistryMetadataError,
   ProviderAdapterDriverCreateError,
 ]);
+
 export type ProviderAdapterRegistryV2Error = typeof ProviderAdapterRegistryV2Error.Type;
 
-export interface ProviderAdapterRegistryV2Shape {
+export interface ProviderAdapterRegistryV2Api {
   readonly get: (
     instanceId: ProviderInstanceId,
   ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2["Service"], ProviderAdapterRegistryV2Error>;
@@ -59,7 +60,7 @@ export interface ProviderAdapterRegistryV2Shape {
 
 export class ProviderAdapterRegistryV2 extends Context.Service<
   ProviderAdapterRegistryV2,
-  ProviderAdapterRegistryV2Shape
+  ProviderAdapterRegistryV2Api
 >()("wino/orchestration-v2/ProviderAdapterRegistry/ProviderAdapterRegistryV2") {}
 
 export const layerFromProviderInstanceRegistry: Layer.Layer<
@@ -71,6 +72,7 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
   Effect.gen(function* () {
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const manifest = yield* ModelManifest.ModelManifest;
+
     return ProviderAdapterRegistryV2.of({
       get: Effect.fn("ProviderAdapterRegistryV2.get")(function (instanceId) {
         return instances.getInstance(instanceId).pipe(
@@ -79,6 +81,7 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
               return new ProviderAdapterRegistryLookupError({ instanceId });
             const adapter = instance.orchestrationAdapter;
             const auth = instance.auth;
+
             const refuseBroken = Effect.fnUntraced(function* (snapshot: ServerProvider) {
               return snapshot.version
                 ? brokenRuntimeError({
@@ -93,18 +96,23 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
                   })
                 : undefined;
             });
+
             return Effect.succeed({
               ...adapter,
               openSession: (input) => {
                 const open = Effect.gen(function* () {
                   if (!adapter.checksVersionAtHandshake) {
                     let refused = yield* refuseBroken(yield* instance.snapshot.getSnapshot);
+
                     // The last probe may predate an update, so look again before refusing.
                     if (refused) refused = yield* refuseBroken(yield* instance.snapshot.refresh);
+
                     if (refused) return yield* refused;
                   }
+
                   if (!auth) return yield* adapter.openSession(input);
                   const binding = auth.credentialBinding;
+
                   const related = binding
                     ? (yield* instances.listInstances).filter(
                         (instance) =>
@@ -112,6 +120,7 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
                           instance.auth.credentialBinding.owner === binding.owner,
                       )
                     : [instance];
+
                   for (const instance of related) {
                     if (
                       instance.auth?.isChangingCredentials &&
@@ -123,17 +132,21 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
                         detail: "This provider's sign-in is changing. Try again after it finishes.",
                       });
                   }
+
                   let admitted: Effect.Effect<
                     ProviderAdapter.ProviderAdapterV2SessionRuntime,
                     ProviderAdapter.ProviderAdapterV2Error | ProviderSetupError,
                     Scope.Scope
                   > = adapter.openSession(input);
+
                   // Shared credential changes must interrupt a peer's startup too.
                   for (const peer of related) {
                     if (peer.auth?.withAccess) admitted = peer.auth.withAccess(admitted);
                   }
+
                   return yield* admitted;
                 });
+
                 return open.pipe(
                   Effect.mapError((cause) =>
                     isProviderSetupError(cause)
@@ -157,9 +170,11 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
       }),
       getMetadata: Effect.fn("ProviderAdapterRegistry.getMetadata")(function* (instanceId) {
         const instance = yield* instances.getInstance(instanceId);
+
         if (instance === undefined) {
           return yield* new ProviderAdapterRegistryLookupError({ instanceId });
         }
+
         const capabilities = yield* instance.orchestrationAdapter
           .getCapabilities()
           .pipe(
@@ -167,6 +182,7 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
               (cause) => new ProviderAdapterRegistryMetadataError({ instanceId, cause }),
             ),
           );
+
         return {
           driver: instance.driverKind,
           continuationKey: instance.continuationIdentity.continuationKey,
@@ -180,13 +196,15 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
 
 function makeRegistry(
   adapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>,
-): ProviderAdapterRegistryV2Shape {
+): ProviderAdapterRegistryV2Api {
   return {
     get: Effect.fn("ProviderAdapterRegistry.get")(function* (instanceId) {
       const adapter = adapters.find((candidate) => candidate.instanceId === instanceId);
+
       if (!adapter) {
         return yield* new ProviderAdapterRegistryLookupError({ instanceId });
       }
+
       return adapter;
     }),
     list: () => Effect.succeed(adapters.map((adapter) => adapter.instanceId)),

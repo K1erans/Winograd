@@ -7,12 +7,13 @@ const native = vi.hoisted(() => ({
   setBadgeCount: vi.fn(),
   setOverlayIcon: vi.fn(),
   isDestroyed: vi.fn(() => false),
-  getFocusedWindow: vi.fn(() => null as object | null),
+  getFocusedWindow: vi.fn<() => { readonly focused?: boolean } | null>(() => null),
   image: { isEmpty: vi.fn(() => false) },
   createFromDataURL: vi.fn(),
   webContents: { send: vi.fn() },
   listeners: new Map<string, () => void>(),
 }));
+
 vi.mock("electron", () => ({
   app: {
     setBadgeCount: native.setBadgeCount,
@@ -50,6 +51,7 @@ it.effect("validates IPC and clears on native focus, quit, and disposal", () =>
         yield* installNotificationBadge();
         const handler = handlers.get("desktop:set-notification-badge")!;
         const event = { sender: { id: 1 } };
+
         for (const invalid of [
           { ...badge, count: -1 },
           { ...badge, count: 0.5 },
@@ -59,6 +61,7 @@ it.effect("validates IPC and clears on native focus, quit, and disposal", () =>
         ]) {
           yield* Effect.promise(() => expect(handler(event, invalid)).rejects.toBeDefined());
         }
+
         expect(native.setBadgeCount).not.toHaveBeenCalled();
         yield* Effect.promise(() => Promise.resolve(handler(event, badge)));
         expect(native.setBadgeCount).toHaveBeenLastCalledWith(2);

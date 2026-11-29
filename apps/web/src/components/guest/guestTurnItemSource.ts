@@ -28,6 +28,7 @@ class GuestItemReadError extends Schema.TaggedError<GuestItemReadError>()("Guest
 }) {}
 
 const decodeDetail = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
+
 const decodeFrame = Schema.decodeUnknownOption(
   Schema.fromJsonString(OrchestrationV2CommandOutputFrame),
 );
@@ -41,14 +42,19 @@ async function fetchGuestItemDetail(
   itemId: string,
 ): Promise<OrchestrationV2GetTurnItemResult> {
   const response = await fetch(itemUrl(GUEST_ITEM_ROUTE, shareId, itemId));
+
   if (response.status === 403) return { item: null };
+
   if (!response.ok) throw new Error(`Guest item request failed with ${response.status}.`);
+
   return decodeDetail(await response.json());
 }
 
 // Keys are JSON so a share id or item id can never run into the next part.
 const guestItemDetailAtom = Atom.family((key: string) => {
+  // SAFETY: the only caller builds the key with JSON.stringify([shareId, itemId, revision]).
   const [shareId, itemId] = JSON.parse(key) as [string, string, string];
+
   return Atom.make(
     Effect.tryPromise({
       try: () => fetchGuestItemDetail(shareId, itemId),
@@ -59,15 +65,19 @@ const guestItemDetailAtom = Atom.family((key: string) => {
 
 /** Ends after the frame of a settled command, so the browser does not reconnect to it. */
 const guestCommandOutputAtom = Atom.family((key: string) => {
+  // SAFETY: the only caller builds the key with JSON.stringify([shareId, itemId]).
   const [shareId, itemId] = JSON.parse(key) as [string, string];
+
   const frames = Stream.callback<OrchestrationV2CommandOutputFrame, GuestItemReadError>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
         const source = new EventSource(itemUrl(GUEST_COMMAND_OUTPUT_ROUTE, shareId, itemId));
         source.addEventListener("message", (message) => {
           const frame = decodeFrame(message.data);
+
           if (Option.isNone(frame)) return;
           Queue.offerUnsafe(queue, frame.value);
+
           if (!frame.value.running) {
             source.close();
             Queue.endUnsafe(queue);
@@ -84,11 +94,13 @@ const guestCommandOutputAtom = Atom.family((key: string) => {
             );
           }
         });
+
         return source;
       }),
       (source) => Effect.sync(() => source.close()),
     ),
   );
+
   // `scan` emits its seed first; skipping it keeps the row "loading" until the first frame.
   return Atom.make(
     frames.pipe(

@@ -29,6 +29,7 @@ describe("announce", () => {
 
   it("speaks the same message twice in a row through the other region", () => {
     using _timers = fakeTimers();
+
     const regionTexts = () =>
       Array.from(document.querySelectorAll('[aria-live="polite"]'), (region) => region.textContent);
 

@@ -40,6 +40,7 @@ export const makeWith = Effect.fn("ElectronTheme.make")(function* (
 ) {
   let source: DesktopTheme = Electron.nativeTheme.themeSource;
   let systemScheme: LinuxColorScheme = null;
+
   // On Linux, Electron reads the desktop color scheme once and then ignores the settings
   // portal (electron/electron#48736), so "system" is resolved from the portal directly.
   const apply = () => {
@@ -77,11 +78,13 @@ export const makeWith = Effect.fn("ElectronTheme.make")(function* (
       return Effect.acquireRelease(
         Effect.suspend(() => {
           Electron.nativeTheme.on("updated", listener);
+
           return Effect.void;
         }),
         () =>
           Effect.suspend(() => {
             Electron.nativeTheme.removeListener("updated", listener);
+
             return Effect.void;
           }),
       );
@@ -92,6 +95,7 @@ export const makeWith = Effect.fn("ElectronTheme.make")(function* (
 /** @public */
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
+
   return yield* makeWith(platform === "linux" ? watchLinuxColorScheme : undefined);
 });
 

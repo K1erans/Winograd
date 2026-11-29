@@ -16,6 +16,7 @@ const decodeAgentInput = Schema.decodeUnknownOption(
     run_in_background: Schema.optionalKey(Schema.Boolean),
   }),
 );
+
 const decodeAsyncResponse = Schema.decodeUnknownOption(
   Schema.Struct({
     claudeCode: Schema.Struct({ toolResponse: Schema.Struct({ isAsync: Schema.Boolean }) }),
@@ -36,11 +37,14 @@ export function extractClaudeSubagentUpdate(
 ): AcpAdapterV2SubagentUpdate | undefined {
   if (tool.data.name !== "Agent" && tool.data.name !== "Task") return;
   const input = decodeAgentInput(tool.data.rawInput);
+
   if (Option.isNone(input)) return;
   const response = decodeAsyncResponse(tool.data.meta);
+
   const background =
     input.value.run_in_background === true ||
     (Option.isSome(response) && response.value.claudeCode.toolResponse.isAsync);
+
   return {
     nativeTaskId: tool.toolCallId,
     childSessionId: null,
@@ -67,6 +71,7 @@ const decodeChildState = Schema.decodeUnknownOption(
     }),
   }),
 );
+
 const decodeDelegation = Schema.decodeUnknownOption(
   Schema.Struct({
     messageId: Schema.String,
@@ -82,12 +87,16 @@ export function extractClaudeSubagentSessionEvent(
   notification: AcpSchema.SessionNotification,
 ): AcpSubagentSessionEvent | undefined {
   const update = notification.update;
+
   if (update.sessionUpdate !== "_t3_unknown") return;
+
   if (update.originalSessionUpdate === "subagent_update") {
     const child = decodeChildState(update.raw);
+
     if (Option.isNone(child)) return;
     const { sessionId, state } = child.value;
     const unfinishedMessage = acpUnfinishedStopMessage(state.stopReason);
+
     return {
       type: "state",
       childSessionId: sessionId,
@@ -103,9 +112,12 @@ export function extractClaudeSubagentSessionEvent(
       result: state.error?.message ?? unfinishedMessage ?? null,
     };
   }
+
   if (update.originalSessionUpdate === "session_message") {
     const delegation = decodeDelegation(update.raw);
+
     if (Option.isNone(delegation)) return;
+
     return {
       type: "delegation",
       childSessionId: notification.sessionId,

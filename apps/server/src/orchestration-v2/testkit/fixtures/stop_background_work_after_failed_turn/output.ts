@@ -22,6 +22,7 @@ export function assertStopBackgroundWorkAfterFailedTurnOutput(
   const before = result.capturedShellSnapshots
     .get("before-stop")
     ?.threads.find((thread) => thread.id === projection.thread.id);
+
   assert.deepEqual(
     before?.pendingBackgroundTasks?.map((task) => task.kind),
     ["command"],

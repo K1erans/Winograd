@@ -12,6 +12,7 @@ const SHELL = "org.gnome.Shell";
 const SHELL_PATH = "/org/gnome/Shell";
 const EXTENSIONS = "org.gnome.Shell.Extensions";
 const NumberValue = Schema.Struct({ value: Schema.Number });
+
 const decodeInfo = Schema.decodeUnknownSync(
   Schema.Struct({
     state: Schema.optional(NumberValue),
@@ -19,17 +20,20 @@ const decodeInfo = Schema.decodeUnknownSync(
     error: Schema.optional(Schema.Struct({ value: Schema.String })),
   }),
 );
+
 const decodeProperties = Schema.decodeUnknownSync(
   Schema.Struct({
     ShellVersion: Schema.Struct({ value: Schema.String }),
     UserExtensionsEnabled: Schema.Struct({ value: Schema.Boolean }),
   }),
 );
+
 const Metadata = Schema.Struct({
   uuid: Schema.Literal(GNOME_CAPTURE_UUID),
   version: Schema.Number,
   "shell-version": Schema.Array(Schema.String),
 });
+
 const decodeMetadata = Schema.decodeUnknownSync(Schema.fromJsonString(Metadata));
 
 type SetupPaths = { readonly bundle: string; readonly dataHome: string };
@@ -38,32 +42,42 @@ export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths
   const metadata = decodeMetadata(
     await NodeFSP.readFile(NodePath.join(bundle, "metadata.json"), "utf8"),
   );
+
   const parent = NodePath.join(dataHome, "gnome-shell", "extensions");
   const target = NodePath.join(parent, GNOME_CAPTURE_UUID);
   await NodeFSP.mkdir(parent, { recursive: true });
+
   const existing = await NodeFSP.lstat(target).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
+
     return undefined;
   });
+
   if (existing && (!existing.isDirectory() || existing.isSymbolicLink()))
     throw new Error(
       "The extension installation is not a regular directory. Manage it in GNOME Extensions instead.",
     );
+
   if (existing) {
     const installed = decodeMetadata(
       await NodeFSP.readFile(NodePath.join(target, "metadata.json"), "utf8"),
     );
+
     if (installed.version > metadata.version)
       throw new Error("A newer extension is installed. Update Winograd instead of replacing it.");
   }
+
   const staged = await NodeFSP.mkdtemp(NodePath.join(parent, ".t3-capture-install-"));
   let backup: string | undefined;
+
   try {
     for (const name of GNOME_CAPTURE_FILES) {
       await NodeFSP.copyFile(NodePath.join(bundle, name), NodePath.join(staged, name));
       await NodeFSP.chmod(NodePath.join(staged, name), 0o644);
     }
+
     await NodeFSP.chmod(staged, 0o755);
+
     if (existing) {
       const backupParent = NodePath.join(dataHome, "t3code", "extension-backups");
       await NodeFSP.mkdir(backupParent, { recursive: true });
@@ -73,6 +87,7 @@ export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths
       );
       await NodeFSP.rename(target, backup);
     }
+
     try {
       await NodeFSP.rename(staged, target);
     } catch (error) {
@@ -84,12 +99,14 @@ export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths
   }
 }
 
+export type GnomeSetupBus = Pick<MessageBus, "call" | "disconnect" | "on">;
+
 export class GnomeCaptureSetup {
   private readonly disconnected: Promise<never>;
   private readonly paths: SetupPaths;
-  private readonly bus: MessageBus;
+  private readonly bus: GnomeSetupBus;
   private failure: Error | undefined;
-  constructor(paths: SetupPaths, bus: MessageBus = sessionBus()) {
+  constructor(paths: SetupPaths, bus: GnomeSetupBus = sessionBus()) {
     this.paths = paths;
     this.bus = bus;
     this.disconnected = new Promise((_, reject) =>
@@ -108,6 +125,7 @@ export class GnomeCaptureSetup {
   private async call(message: Omit<MessageLike, "destination" | "path">) {
     if (this.failure) throw this.failure;
     let timer: ReturnType<typeof setTimeout> | undefined;
+
     try {
       const reply = await Promise.race([
         this.bus.call(new Message({ destination: SHELL, path: SHELL_PATH, ...message })),
@@ -124,8 +142,10 @@ export class GnomeCaptureSetup {
           );
         }),
       ]);
+
       if (!reply) throw new Error("GNOME returned no setup information.");
-      return reply.body[0] as unknown;
+
+      return reply;
     } finally {
       clearTimeout(timer);
     }
@@ -139,13 +159,13 @@ export class GnomeCaptureSetup {
           member: "GetAll",
           signature: "s",
           body: [EXTENSIONS],
-        }).then(decodeProperties),
+        }).then((reply) => decodeProperties(reply.body[0])),
         this.call({
           interface: EXTENSIONS,
           member: "GetExtensionInfo",
           signature: "s",
           body: [GNOME_CAPTURE_UUID],
-        }).then(decodeInfo),
+        }).then((reply) => decodeInfo(reply.body[0])),
         NodeFSP.readFile(NodePath.join(this.paths.bundle, "metadata.json"), "utf8").then(
           decodeMetadata,
         ),
@@ -162,44 +182,53 @@ export class GnomeCaptureSetup {
           .then(decodeMetadata)
           .catch((error: NodeJS.ErrnoException) => {
             if (error.code !== "ENOENT") throw error;
+
             return undefined;
           }),
       ]);
+
       const major = properties.ShellVersion.value.split(".")[0]!;
+
       if (!bundled["shell-version"].includes(major))
         return {
           status: "unsupported",
           message: `The bundled extension supports GNOME ${bundled["shell-version"].join(", ")}. This session runs GNOME ${major}.`,
         };
+
       if (!info.state && !installed)
         return {
           status: "not-installed",
           message:
             "Install the bundled extension to capture the active window without a picker. No download or administrator password is needed.",
         };
+
       if (installed && (!info.state || (info.version && installed.version > info.version.value)))
         return {
           status: "restart-required",
           message:
             "Installed. Save your work, sign out of GNOME and sign back in, then return here to enable the extension. Restarting Winograd alone is not enough.",
         };
+
       if ((installed?.version ?? info.version?.value ?? 0) < bundled.version)
         return {
           status: "update-required",
           message:
             "A newer extension is bundled with this app. Install it, then sign out and back in to load the update.",
         };
+
       if (!properties.UserExtensionsEnabled.value)
         return {
           status: "extensions-disabled",
           message:
             "GNOME has disabled user extensions. Turn on Extensions in the GNOME Extensions app, then check again. Winograd will not enable your other extensions for you.",
         };
+
       if (info.state?.value === 1)
         return {
           status: "enabled",
           message: "The Winograd extension is running. Active-window snapshots are available.",
         };
+
       if (info.state?.value === 3 || info.state?.value === 4)
         return {
           status: "error",
@@ -207,6 +236,7 @@ export class GnomeCaptureSetup {
             info.error?.value ||
             "GNOME could not load the extension. Check GNOME Extensions for details, or sign out and back in.",
         };
+
       return {
         status: "disabled",
         message:
@@ -222,22 +252,27 @@ export class GnomeCaptureSetup {
 
   async perform(action: "install-extension" | "enable-extension" | "disable-extension") {
     const state = await this.state();
+
     if (action === "install-extension") {
       if (state.status !== "not-installed" && state.status !== "update-required")
         throw new Error(state.message);
       await installGnomeCaptureBundle(this.paths);
+
       // GNOME discovers a newly installed local extension at the next login.
       return;
     }
+
     if (action === "enable-extension" && state.status !== "disabled")
       throw new Error(state.message);
+
     const result = await this.call({
       interface: EXTENSIONS,
       member: action === "enable-extension" ? "EnableExtension" : "DisableExtension",
       signature: "s",
       body: [GNOME_CAPTURE_UUID],
     });
-    if (result !== true)
+
+    if (result.body[0] !== true)
       throw new Error("GNOME has not loaded the extension. Sign out and back in, then try again.");
   }
 }

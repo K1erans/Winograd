@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { EnvironmentId } from "@t3tools/contracts";
 import { vi } from "vite-plus/test";
 
 const openDatabaseAsync = vi.hoisted(() => vi.fn());
@@ -10,13 +11,14 @@ vi.mock("expo-sqlite", () => ({ openDatabaseAsync }));
 import * as MobileDatabase from "./mobile-database";
 
 describe("offline pull request cache", () => {
-  const environmentId = "cached-environment" as import("@t3tools/contracts").EnvironmentId;
-  const otherEnvironment = "other-environment" as import("@t3tools/contracts").EnvironmentId;
+  const environmentId = EnvironmentId.make("cached-environment");
+  const otherEnvironment = EnvironmentId.make("other-environment");
 
   async function sqliteDatabase() {
     const { DatabaseSync } = await import("node:sqlite");
     const sqlite = new DatabaseSync(":memory:");
     sqlite.exec("PRAGMA user_version = 1");
+
     const database = {
       execAsync: async (sql: string) => {
         sqlite.exec(sql);
@@ -34,7 +36,9 @@ describe("offline pull request cache", () => {
         sqlite.close();
       },
     };
+
     openDatabaseAsync.mockResolvedValueOnce(database);
+
     return sqlite;
   }
 

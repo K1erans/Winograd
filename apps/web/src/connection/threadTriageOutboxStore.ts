@@ -11,6 +11,7 @@ export const browserThreadTriageOutboxStore = makeThreadTriageOutboxStore((next)
   Effect.try({
     try: () => {
       const value = next(window.localStorage.getItem(KEY));
+
       if (value !== null) window.localStorage.setItem(KEY, value);
     },
     catch: (cause) => new ThreadTriageOutboxStorageError({ cause }),

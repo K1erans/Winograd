@@ -21,6 +21,7 @@ export function GuideRail({
   const gt = useGT();
   const messages = useMessages();
   const reviewed = seen.size;
+
   const renderStop = (stop: PullRequestReviewGuideStop, index: number) => (
     <li key={index}>
       <RailRow
@@ -95,6 +96,7 @@ function RailRow({
 
 function StopBullet({ number, seen }: { number: number; seen: boolean }) {
   const gt = useGT();
+
   return (
     <span
       className={cn(

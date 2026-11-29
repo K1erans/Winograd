@@ -53,6 +53,7 @@ export function assertGrokSubagentLineageOutput(
     assert.isNotNull(subagent.childThreadId);
     assert.isNotNull(subagent.providerThreadId);
     assert.equal(subagent.result, expected.result);
+
     if (subagent.childThreadId === null || subagent.providerThreadId === null) {
       throw new Error(`Grok subagent ${expected.title} is missing lineage`);
     }
@@ -67,9 +68,11 @@ export function assertGrokSubagentLineageOutput(
     assert.lengthOf(child.providerThreads, 1);
     assert.equal(child.providerThreads[0]?.nativeThreadRef?.nativeId, expected.sessionId);
     const forkedFrom = child.providerThreads[0]?.forkedFrom;
+
     if (forkedFrom == null) {
       throw new Error(`Grok subagent ${expected.title} is missing provider lineage`);
     }
+
     assert.notEqual(forkedFrom.providerThreadId, subagent.providerThreadId);
     assert.isTrue(
       parent.providerTurns.some(
@@ -85,6 +88,7 @@ export function assertGrokSubagentLineageOutput(
     assert.include(assistant.text, expected.first);
     assert.include(assistant.text, expected.second);
     assert.isBelow(assistant.text.indexOf(expected.first), assistant.text.indexOf(expected.second));
+
     for (const other of EXPECTED_CHILDREN) {
       if (other.sessionId !== expected.sessionId) {
         assert.notInclude(

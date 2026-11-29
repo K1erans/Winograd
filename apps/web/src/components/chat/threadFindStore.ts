@@ -65,6 +65,7 @@ function timelineFor(threadKey: string): ThreadFindTimeline | null {
 /** Attaches the timeline showing a thread; returns the detach. */
 export function attachThreadFindTimeline(timeline: ThreadFindTimeline): () => void {
   attachedTimeline = timeline;
+
   return () => {
     if (attachedTimeline === timeline) attachedTimeline = null;
   };
@@ -91,20 +92,20 @@ export function openThreadFind(threadKey: string): void {
   const query = current.query.trim();
   const start = query ? readThreadFindPosition(threadKey, query) : undefined;
   announceOpening(previous, threadKey);
-  useThreadFindStore.setState({
-    ...current,
-    threadKey,
-    focusRequestId: previous.focusRequestId + 1,
-    ...(query
+  useThreadFindStore.setState(
+    query
       ? {
+          ...current,
+          threadKey,
+          focusRequestId: previous.focusRequestId + 1,
           start,
           offset: 0,
           localSelection: null,
           navigationId: current.navigationId + 1,
           requestId: current.navigationId + 1,
         }
-      : {}),
-  });
+      : { ...current, threadKey, focusRequestId: previous.focusRequestId + 1 },
+  );
 }
 
 export interface PendingThreadFind {
@@ -165,16 +166,19 @@ export function retainThreadFindForRoute(route: {
 }): void {
   if (route.modalPage) return;
   const { threadKey } = useThreadFindStore.getState();
+
   if (threadKey === null) return;
   const shownKey = route.threadRef ? scopedThreadKey(route.threadRef) : null;
   const findRef = parseScopedThreadKey(threadKey);
   const hostKey = findRef ? scopedThreadKey(rightPanelHostRef(findRef)) : threadKey;
+
   if (threadKey !== shownKey && hostKey !== shownKey) closeThreadFind();
 }
 
 /** Whether find is open in `thread`, as long as find is available there. */
 export function useThreadFindOpen(thread: ScopedThreadRef | null, enabled: boolean): boolean {
   const openThreadKey = useThreadFindStore((state) => state.threadKey);
+
   return enabled && thread !== null && openThreadKey === scopedThreadKey(thread);
 }
 
@@ -189,26 +193,34 @@ export function findForMessageMatch(
   query: string,
 ): PendingThreadFind {
   const start = match.messageId ? { start: { entryId: match.messageId, occurrence: 0 } } : {};
+
   if (messageSearchTokens(query).exact) {
     const range = findSearchTokenRanges(match.snippet, query)[0];
+
     if (range) return { query: match.snippet.slice(range.start, range.end), ...start };
   }
+
   // Apostrophes are straight in the query; straightening keeps offsets.
   const together = messagePhrase(query)?.exec(match.snippet.replace(/[\u2018\u2019]/g, "'"));
+
   if (together) {
     return {
       query: match.snippet.slice(together.index, together.index + together[0].length),
       ...start,
     };
   }
+
   const word =
     messageSearchTokens(query).long.reduce(
       (longest, token) => (token.length > longest.length ? token : longest),
       "",
     ) || query;
+
   const ranges = findSearchTokenRanges(match.snippet, word);
+
   // A whole word first, as search ranked it: "Café", not "Cafe" in "Cafeteria".
   const shown =
     ranges.find((range) => !/[\p{L}\p{N}]/u.test(match.snippet[range.end] ?? "")) ?? ranges[0];
+
   return { query: shown ? match.snippet.slice(shown.start, shown.end) : word, ...start };
 }

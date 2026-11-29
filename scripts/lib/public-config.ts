@@ -27,78 +27,70 @@ export function loadRepoEnv({
 }: {
   readonly baseEnv?: Environment;
   readonly repoRoot?: string;
-} = {}): Record<string, string | undefined> {
+} = {}) {
   const rootEnv = readEnvFile(NodePath.join(repoRoot, ".env"));
   const localEnv = readEnvFile(NodePath.join(repoRoot, ".env.local"));
   const config = resolvePublicConfig(baseEnv, localEnv, rootEnv);
 
-  return {
+  const env = {
     ...rootEnv,
     ...localEnv,
     ...baseEnv,
-    ...(config.clerkPublishableKey
-      ? {
-          T3CODE_CLERK_PUBLISHABLE_KEY: config.clerkPublishableKey,
-          VITE_CLERK_PUBLISHABLE_KEY: config.clerkPublishableKey,
-          EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: config.clerkPublishableKey,
-        }
-      : {}),
-    ...(config.clerkJwtTemplate
-      ? {
-          T3CODE_CLERK_JWT_TEMPLATE: config.clerkJwtTemplate,
-          VITE_CLERK_JWT_TEMPLATE: config.clerkJwtTemplate,
-          EXPO_PUBLIC_CLERK_JWT_TEMPLATE: config.clerkJwtTemplate,
-        }
-      : {}),
-    ...(config.clerkCliOAuthClientId
-      ? {
-          T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: config.clerkCliOAuthClientId,
-          VITE_CLERK_CLI_OAUTH_CLIENT_ID: config.clerkCliOAuthClientId,
-        }
-      : {}),
-    ...(config.relayUrl
-      ? {
-          T3CODE_RELAY_URL: config.relayUrl,
-          VITE_T3CODE_RELAY_URL: config.relayUrl,
-        }
-      : {}),
-    ...(config.mobileOtlpTracesUrl
-      ? {
-          T3CODE_MOBILE_OTLP_TRACES_URL: config.mobileOtlpTracesUrl,
-          EXPO_PUBLIC_OTLP_TRACES_URL: config.mobileOtlpTracesUrl,
-        }
-      : {}),
-    ...(config.mobileOtlpTracesDataset
-      ? {
-          T3CODE_MOBILE_OTLP_TRACES_DATASET: config.mobileOtlpTracesDataset,
-          EXPO_PUBLIC_OTLP_TRACES_DATASET: config.mobileOtlpTracesDataset,
-        }
-      : {}),
-    ...(config.mobileOtlpTracesToken
-      ? {
-          T3CODE_MOBILE_OTLP_TRACES_TOKEN: config.mobileOtlpTracesToken,
-          EXPO_PUBLIC_OTLP_TRACES_TOKEN: config.mobileOtlpTracesToken,
-        }
-      : {}),
-    ...(config.relayClientOtlpTracesUrl
-      ? {
-          T3CODE_RELAY_CLIENT_OTLP_TRACES_URL: config.relayClientOtlpTracesUrl,
-          VITE_RELAY_OTLP_TRACES_URL: config.relayClientOtlpTracesUrl,
-        }
-      : {}),
-    ...(config.relayClientOtlpTracesDataset
-      ? {
-          T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET: config.relayClientOtlpTracesDataset,
-          VITE_RELAY_OTLP_TRACES_DATASET: config.relayClientOtlpTracesDataset,
-        }
-      : {}),
-    ...(config.relayClientOtlpTracesToken
-      ? {
-          T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: config.relayClientOtlpTracesToken,
-          VITE_RELAY_OTLP_TRACES_TOKEN: config.relayClientOtlpTracesToken,
-        }
-      : {}),
   };
+
+  if (config.clerkPublishableKey) {
+    env.T3CODE_CLERK_PUBLISHABLE_KEY = config.clerkPublishableKey;
+    env.VITE_CLERK_PUBLISHABLE_KEY = config.clerkPublishableKey;
+    env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY = config.clerkPublishableKey;
+  }
+
+  if (config.clerkJwtTemplate) {
+    env.T3CODE_CLERK_JWT_TEMPLATE = config.clerkJwtTemplate;
+    env.VITE_CLERK_JWT_TEMPLATE = config.clerkJwtTemplate;
+    env.EXPO_PUBLIC_CLERK_JWT_TEMPLATE = config.clerkJwtTemplate;
+  }
+
+  if (config.clerkCliOAuthClientId) {
+    env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID = config.clerkCliOAuthClientId;
+    env.VITE_CLERK_CLI_OAUTH_CLIENT_ID = config.clerkCliOAuthClientId;
+  }
+
+  if (config.relayUrl) {
+    env.T3CODE_RELAY_URL = config.relayUrl;
+    env.VITE_T3CODE_RELAY_URL = config.relayUrl;
+  }
+
+  if (config.mobileOtlpTracesUrl) {
+    env.T3CODE_MOBILE_OTLP_TRACES_URL = config.mobileOtlpTracesUrl;
+    env.EXPO_PUBLIC_OTLP_TRACES_URL = config.mobileOtlpTracesUrl;
+  }
+
+  if (config.mobileOtlpTracesDataset) {
+    env.T3CODE_MOBILE_OTLP_TRACES_DATASET = config.mobileOtlpTracesDataset;
+    env.EXPO_PUBLIC_OTLP_TRACES_DATASET = config.mobileOtlpTracesDataset;
+  }
+
+  if (config.mobileOtlpTracesToken) {
+    env.T3CODE_MOBILE_OTLP_TRACES_TOKEN = config.mobileOtlpTracesToken;
+    env.EXPO_PUBLIC_OTLP_TRACES_TOKEN = config.mobileOtlpTracesToken;
+  }
+
+  if (config.relayClientOtlpTracesUrl) {
+    env.T3CODE_RELAY_CLIENT_OTLP_TRACES_URL = config.relayClientOtlpTracesUrl;
+    env.VITE_RELAY_OTLP_TRACES_URL = config.relayClientOtlpTracesUrl;
+  }
+
+  if (config.relayClientOtlpTracesDataset) {
+    env.T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET = config.relayClientOtlpTracesDataset;
+    env.VITE_RELAY_OTLP_TRACES_DATASET = config.relayClientOtlpTracesDataset;
+  }
+
+  if (config.relayClientOtlpTracesToken) {
+    env.T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN = config.relayClientOtlpTracesToken;
+    env.VITE_RELAY_OTLP_TRACES_TOKEN = config.relayClientOtlpTracesToken;
+  }
+
+  return env;
 }
 
 function resolvePublicConfig(...sources: readonly Environment[]): T3CodePublicConfig {
@@ -158,11 +150,13 @@ function firstNonEmpty(sources: readonly Environment[], ...names: readonly strin
   for (const source of sources) {
     for (const name of names) {
       const value = source[name]?.trim();
+
       if (value) {
         return value;
       }
     }
   }
+
   return undefined;
 }
 

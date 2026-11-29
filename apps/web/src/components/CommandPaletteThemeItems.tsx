@@ -43,15 +43,15 @@ function useThemeCards() {
   const customThemes = useCustomThemes();
   const environmentThemes = useEnvironmentThemeDefinitions();
   const seen = new Set<string>();
+
   return [
     ...STANDARD_THEME_CARDS.map((card) => ({ ...card, id: null })),
-    ...[...BUILT_IN_THEMES, ...customThemes, ...environmentThemes]
-      .filter((definition) => {
-        if (seen.has(definition.id)) return false;
-        seen.add(definition.id);
-        return true;
-      })
-      .map(getThemeCardDefinition),
+    ...[...BUILT_IN_THEMES, ...customThemes, ...environmentThemes].flatMap((definition) => {
+      if (seen.has(definition.id)) return [];
+      seen.add(definition.id);
+
+      return [getThemeCardDefinition(definition)];
+    }),
   ];
 }
 
@@ -65,6 +65,7 @@ export function useCommandPaletteThemeItems() {
     setTheme,
     setThemeHalf,
   } = useTheme();
+
   const themeCards = useThemeCards();
   const gt = useGT();
   const messages = useMessages();
@@ -117,6 +118,7 @@ export function useCommandPaletteThemeItems() {
               previews.length === 1 && id !== null
                 ? setThemeHalf(previews[0]!.mode, id)
                 : setTheme(id ?? appearanceMode);
+
             if (!saved) notifyThemeSaveFailure();
           },
         })),

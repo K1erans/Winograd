@@ -28,9 +28,11 @@ const textDecoderUtf8 = new TextDecoder();
 /** True ISO-8859-1. WHATWG's "latin1" label is windows-1252, which remaps 0x80-0x9F. */
 function decodeLatin1(bytes: Uint8Array): string {
   let result = "";
+
   for (let offset = 0; offset < bytes.length; offset += 0x8000) {
     result += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
   }
+
   return result;
 }
 
@@ -46,23 +48,28 @@ class Reader {
   }
   byte(): number {
     if (this.offset >= this.bytes.length) fail("unexpected end of data");
+
     return this.bytes[this.offset++]!;
   }
   varint(): number {
     let result = 0;
     let multiplier = 1;
+
     for (let shift = 0; shift < 64; shift += 7) {
       const byte = this.byte();
       result += (byte & 0x7f) * multiplier;
+
       if ((byte & 0x80) === 0) return result;
       multiplier *= 128;
     }
+
     return fail("varint too long");
   }
   take(length: number): Uint8Array {
     if (length < 0 || this.offset + length > this.bytes.length) fail("length out of range");
     const slice = this.bytes.subarray(this.offset, this.offset + length);
     this.offset += length;
+
     return slice;
   }
   lengthPrefixed(): Uint8Array {
@@ -76,22 +83,28 @@ const readUint32 = (bytes: Uint8Array, offset: number) =>
 
 const CRC32C_TABLE = (() => {
   const table = new Uint32Array(256);
+
   for (let index = 0; index < 256; index++) {
     let crc = index;
+
     for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0x82f63b78 : crc >>> 1;
     table[index] = crc >>> 0;
   }
+
   return table;
 })();
 
 function crc32c(bytes: Uint8Array): number {
   let crc = 0xffffffff;
+
   for (const byte of bytes) crc = CRC32C_TABLE[(crc ^ byte) & 0xff]! ^ (crc >>> 8);
+
   return (crc ^ 0xffffffff) >>> 0;
 }
 
 const unmaskCrc = (masked: number) => {
   const rotated = (masked - 0xa282ead8) >>> 0;
+
   return ((rotated >>> 17) | (rotated << 15)) >>> 0;
 };
 
@@ -99,24 +112,32 @@ function decompressSnappy(input: Uint8Array): Uint8Array {
   const reader = new Reader(input);
   const output = new Uint8Array(reader.varint());
   let written = 0;
+
   while (!reader.done) {
     const tag = reader.byte();
     const kind = tag & 3;
+
     if (kind === 0) {
       let length = tag >>> 2;
+
       if (length >= 60) {
         const extraBytes = length - 59;
         length = 0;
+
         for (let index = 0; index < extraBytes; index++) length += reader.byte() * 256 ** index;
       }
+
       length += 1;
+
       if (written + length > output.length) fail("snappy literal overflows output");
       output.set(reader.take(length), written);
       written += length;
       continue;
     }
+
     let length: number;
     let offset: number;
+
     if (kind === 1) {
       length = 4 + ((tag >>> 2) & 7);
       offset = ((tag >>> 5) << 8) | reader.byte();
@@ -127,16 +148,20 @@ function decompressSnappy(input: Uint8Array): Uint8Array {
       length = (tag >>> 2) + 1;
       offset = readUint32(reader.take(4), 0);
     }
+
     if (offset === 0 || offset > written || written + length > output.length) {
       fail("snappy copy out of range");
     }
+
     // Copies may overlap their own output, so they go byte by byte.
     for (let index = 0; index < length; index++) {
       output[written] = output[written - offset]!;
       written++;
     }
   }
+
   if (written !== output.length) fail("snappy output length mismatch");
+
   return output;
 }
 
@@ -145,18 +170,23 @@ function readLogRecords(bytes: Uint8Array): Uint8Array[] {
   const records: Uint8Array[] = [];
   let pending: Uint8Array[] | null = null;
   let offset = 0;
+
   while (offset + LOG_HEADER_SIZE <= bytes.length) {
     const blockRemaining = LOG_BLOCK_SIZE - (offset % LOG_BLOCK_SIZE);
+
     if (blockRemaining < LOG_HEADER_SIZE) {
       offset += blockRemaining;
       continue;
     }
+
     const length = bytes[offset + 4]! | (bytes[offset + 5]! << 8);
     const type = bytes[offset + 6]!;
     const end = offset + LOG_HEADER_SIZE + length;
     const fitsBlock = LOG_HEADER_SIZE + length <= blockRemaining;
+
     if (fitsBlock && end > bytes.length) break;
     const typeAndPayload = bytes.subarray(offset + 6, end);
+
     if (
       type === 0 ||
       !fitsBlock ||
@@ -166,8 +196,10 @@ function readLogRecords(bytes: Uint8Array): Uint8Array[] {
       pending = null;
       continue;
     }
+
     const payload = typeAndPayload.subarray(1);
     offset = end;
+
     if (type === 1) {
       records.push(payload);
       pending = null;
@@ -180,16 +212,19 @@ function readLogRecords(bytes: Uint8Array): Uint8Array[] {
       const total = pending.reduce((sum, part) => sum + part.length, 0);
       const record = new Uint8Array(total);
       let position = 0;
+
       for (const part of pending) {
         record.set(part, position);
         position += part.length;
       }
+
       records.push(record);
       pending = null;
     } else {
       pending = null;
     }
   }
+
   return records;
 }
 
@@ -205,11 +240,14 @@ function readManifest(bytes: Uint8Array): LiveFiles {
   let previousLogNumber = 0;
   // LevelDB refuses to open a MANIFEST missing any of these, and so do we.
   const required = new Set([2, 3, 4]);
+
   for (const record of readLogRecords(bytes)) {
     const reader = new Reader(record);
+
     while (!reader.done) {
       const tag = reader.varint();
       required.delete(tag);
+
       switch (tag) {
         case 1:
           reader.lengthPrefixed();
@@ -237,6 +275,7 @@ function readManifest(bytes: Uint8Array): LiveFiles {
           reader.lengthPrefixed();
           break;
         }
+
         case 9:
           previousLogNumber = reader.varint();
           break;
@@ -245,7 +284,9 @@ function readManifest(bytes: Uint8Array): LiveFiles {
       }
     }
   }
+
   if (required.size > 0) fail("incomplete manifest");
+
   return { tables: [...tables], logNumber, previousLogNumber };
 }
 
@@ -261,6 +302,7 @@ const keyId = decodeLatin1;
 function record(entries: EntryMap, key: Uint8Array, entry: VersionedEntry) {
   const id = keyId(key);
   const existing = entries.get(id);
+
   if (!existing || existing.entry.sequence < entry.sequence) entries.set(id, { key, entry });
 }
 
@@ -269,9 +311,11 @@ function readWriteBatch(entries: EntryMap, batch: Uint8Array) {
   const sequence = readUint32(batch, 0) + readUint32(batch, 4) * 0x100000000;
   const count = readUint32(batch, 8);
   const reader = new Reader(batch, 12);
+
   for (let index = 0; index < count; index++) {
     const type = reader.byte();
     const key = reader.lengthPrefixed();
+
     if (type === 1) {
       record(entries, key, { sequence: sequence + index, value: reader.lengthPrefixed() });
     } else if (type === 0) {
@@ -285,13 +329,18 @@ function readWriteBatch(entries: EntryMap, batch: Uint8Array) {
 function readBlock(table: Uint8Array, reader: Reader): Uint8Array {
   const offset = reader.varint();
   const size = reader.varint();
+
   if (offset + size + BLOCK_TRAILER_SIZE > table.length) fail("block handle out of range");
   const contents = table.subarray(offset, offset + size);
   const compression = table[offset + size]!;
   const checksum = unmaskCrc(readUint32(table, offset + size + 1));
+
   if (crc32c(table.subarray(offset, offset + size + 1)) !== checksum) fail("block checksum");
+
   if (compression === 0) return contents;
+
   if (compression === 1) return decompressSnappy(contents);
+
   return fail(`unsupported block compression ${compression}`);
 }
 
@@ -299,13 +348,16 @@ function* blockEntries(block: Uint8Array): Generator<[Uint8Array, Uint8Array]> {
   if (block.length < 4) fail("block too short");
   const restartCount = readUint32(block, block.length - 4);
   const limit = block.length - 4 - restartCount * 4;
+
   if (limit < 0) fail("restart array out of range");
   const reader = new Reader(block.subarray(0, limit));
   let key = new Uint8Array(0);
+
   while (!reader.done) {
     const shared = reader.varint();
     const unshared = reader.varint();
     const valueLength = reader.varint();
+
     if (shared > key.length) fail("block key prefix out of range");
     const nextKey = new Uint8Array(shared + unshared);
     nextKey.set(key.subarray(0, shared));
@@ -321,14 +373,18 @@ function readTable(entries: EntryMap, table: Uint8Array) {
   footer.varint();
   footer.varint();
   const index = readBlock(table, footer);
+
   for (const [, handle] of blockEntries(index)) {
     const block = readBlock(table, new Reader(handle));
+
     for (const [internalKey, value] of blockEntries(block)) {
       if (internalKey.length < 8) fail("internal key too short");
       const trailerOffset = internalKey.length - 8;
+
       const trailer =
         readUint32(internalKey, trailerOffset) +
         readUint32(internalKey, trailerOffset + 4) * 0x100000000;
+
       const type = trailer % 256;
       const sequence = Math.floor(trailer / 256);
       const key = internalKey.subarray(0, trailerOffset);
@@ -341,8 +397,11 @@ function readTable(entries: EntryMap, table: Uint8Array) {
 function decodeChromiumString(bytes: Uint8Array): string | null {
   if (bytes.length === 0) return null;
   const body = bytes.subarray(1);
+
   if (bytes[0] === 1) return decodeLatin1(body);
+
   if (bytes[0] === 0 && body.length % 2 === 0) return textDecoderUtf16.decode(body);
+
   return null;
 }
 
@@ -365,10 +424,12 @@ export const readChromiumLocalStorage = Effect.fn("desktop.chromiumLocalStorage.
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const readFile = (name: string) => fs.readFile(path.join(directory, name));
+
   const wrap = Effect.mapError(
     (cause: PlatformError.PlatformError | LevelDbFormatError) =>
       new ChromiumLocalStorageReadError({ directory, cause }),
   );
+
   const decode = <A>(run: () => A) =>
     Effect.try({
       try: run,
@@ -377,35 +438,40 @@ export const readChromiumLocalStorage = Effect.fn("desktop.chromiumLocalStorage.
     });
 
   const current = textDecoderUtf8.decode(yield* readFile("CURRENT").pipe(wrap)).trim();
+
   if (!/^MANIFEST-\d+$/.test(current)) {
     return yield* new ChromiumLocalStorageReadError({
       directory,
       cause: new LevelDbFormatError({ detail: "bad CURRENT" }),
     });
   }
+
   const manifest = yield* readFile(current).pipe(wrap);
   const live = yield* decode(() => readManifest(manifest)).pipe(wrap);
+
   const logs = (yield* fs.readDirectory(directory).pipe(wrap))
     .map((name) => /^(\d+)\.log$/.exec(name))
     .filter((match) => {
       const number = Number(match?.[1]);
+
       return number >= live.logNumber || number === live.previousLogNumber;
     })
     .map((match) => match![0]);
 
   const entries: EntryMap = new Map();
+
   for (const number of live.tables) {
     const name = String(number).padStart(6, "0");
+
     // Newer LevelDB names tables .ldb; older databases may still hold .sst files.
     const bytes = yield* readFile(`${name}.ldb`).pipe(
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => readFile(`${name}.sst`),
-      ),
+      Effect.catchReason("PlatformError", "NotFound", () => readFile(`${name}.sst`)),
       wrap,
     );
+
     yield* decode(() => readTable(entries, bytes)).pipe(wrap);
   }
+
   for (const name of logs) {
     const bytes = yield* readFile(name).pipe(wrap);
     yield* decode(() => {
@@ -416,6 +482,7 @@ export const readChromiumLocalStorage = Effect.fn("desktop.chromiumLocalStorage.
   // Concurrent flushes can move entries beyond this MANIFEST snapshot; detect changes so the caller retries.
   const currentAfter = textDecoderUtf8.decode(yield* readFile("CURRENT").pipe(wrap)).trim();
   const manifestAfter = yield* fs.stat(path.join(directory, current)).pipe(wrap);
+
   if (currentAfter !== current || Number(manifestAfter.size) !== manifest.length) {
     return yield* new ChromiumLocalStorageReadError({
       directory,
@@ -425,11 +492,14 @@ export const readChromiumLocalStorage = Effect.fn("desktop.chromiumLocalStorage.
 
   const prefix = `_${origin}\u0000`;
   const items = new Map<string, string>();
+
   for (const [id, { key: rawKey, entry }] of entries) {
     if (!id.startsWith(prefix) || entry.value === null) continue;
     const key = decodeChromiumString(rawKey.subarray(prefix.length));
     const value = decodeChromiumString(entry.value);
+
     if (key !== null && value !== null) items.set(key, value);
   }
+
   return items;
 });

@@ -37,23 +37,23 @@ const LABEL_SLOTS = [
 
 function PullRequestRowLabels({ labels }: { labels: EnvironmentPullRequestEntry["labels"] }) {
   if (labels.length === 0) return null;
+
   return (
     <span className="flex min-w-0 items-center gap-1">
       {LABEL_SLOTS.map((slot, index) => {
         const label = labels[index];
+
         if (!label) return null;
         const remaining = labels.length - index - 1;
+
         return (
           <PullRequestLabelChip
             key={label.name}
             label={label}
-            className={
-              index === 0
-                ? ""
-                : index === 1
-                  ? "hidden @xl/pr-row-meta:inline-flex"
-                  : "hidden @3xl/pr-row-meta:inline-flex"
-            }
+            className={cn(
+              index === 1 && "hidden @xl/pr-row-meta:inline-flex",
+              index > 1 && "hidden @3xl/pr-row-meta:inline-flex",
+            )}
           >
             {remaining > 0 ? (
               <span className={cn("shrink-0", slot.overflow)}>+{remaining}</span>
@@ -108,6 +108,7 @@ function PullRequestRowImpl({
   onCloseSweepStart?: (entry: EnvironmentPullRequestEntry, event: PointerEvent) => void;
 }) {
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
+
   return (
     <div
       ref={statsRef}

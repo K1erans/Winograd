@@ -36,13 +36,17 @@ const encodeOrchestrationV2TurnItemJson = Schema.encodeSync(OrchestrationV2TurnI
 const decodeOrchestrationV2Subagent = Schema.decodeUnknownSync(OrchestrationV2Subagent);
 const decodeCheckpointFileSummary = Schema.decodeSync(OrchestrationV2CheckpointFileSummary);
 const encodeOrchestrationV2SubagentJson = Schema.encodeSync(OrchestrationV2SubagentJson);
+
 const decodeOrchestrationV2ProviderThreadJson = Schema.decodeUnknownSync(
   OrchestrationV2ProviderThreadJson,
 );
+
 const encodeOrchestrationV2ProviderThreadJson = Schema.encodeSync(
   OrchestrationV2ProviderThreadJson,
 );
+
 const decodeOrchestrationV2ProviderThread = Schema.decodeUnknownSync(OrchestrationV2ProviderThread);
+
 const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
   OrchestrationV2ProviderCapabilities,
 );
@@ -60,6 +64,7 @@ describe("orchestration V2 contracts", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),
     );
+
     const detached = (id: string, sequence: number) => ({
       kind: "event",
       sequence,
@@ -105,10 +110,16 @@ describe("orchestration V2 contracts", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),
     );
+
     const decodeHistoryPage = Schema.decodeUnknownSync(
       Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
     );
-    const item = (id: string, type: string, extra: Record<string, unknown>) => ({
+
+    const item = (
+      id: string,
+      type: string,
+      extra: { readonly message?: string; readonly beam?: string },
+    ) => ({
       id,
       type,
       threadId: "thread-1",
@@ -126,8 +137,10 @@ describe("orchestration V2 contracts", () => {
       updatedAt: DateTime.formatIso(now),
       ...extra,
     });
+
     const known = item("item-known", "system_notice", { message: "Hello" });
     const future = item("item-future", "hologram", { beam: "ref-1" });
+
     const projected = (position: number, turnItem: { readonly id: string }) => ({
       position,
       visibility: "local",
@@ -135,6 +148,7 @@ describe("orchestration V2 contracts", () => {
       sourceItemId: turnItem.id,
       item: turnItem,
     });
+
     const projection = {
       thread: {
         createdBy: "user",
@@ -174,7 +188,8 @@ describe("orchestration V2 contracts", () => {
       visibleTurnItems: [projected(0, future), projected(1, known)],
       updatedAt: DateTime.formatIso(now),
     };
-    const turnItemEvent = (sequence: number, payload: unknown) => ({
+
+    const turnItemEvent = (sequence: number, payload: ReturnType<typeof item>) => ({
       kind: "event",
       sequence,
       event: {
@@ -193,11 +208,13 @@ describe("orchestration V2 contracts", () => {
     ]);
 
     expect(snapshot).toMatchObject({ kind: "snapshot" });
+
     if (snapshot?.kind !== "snapshot") throw new Error("expected a snapshot");
     expect(snapshot.projection.turnItems.map((turnItem) => turnItem.id)).toEqual(["item-known"]);
     expect(snapshot.projection.visibleTurnItems.map((row) => row.item.id)).toEqual(["item-known"]);
     // The same snapshot with an ID table: refs resolve before unknown items are skipped.
     const tabled = (turnItem: { readonly id: string }, ref: number) => ({ ...turnItem, id: ref });
+
     const [tabledSnapshot] = decodeWireItems([
       {
         kind: "snapshot",
@@ -213,6 +230,7 @@ describe("orchestration V2 contracts", () => {
         ids: ["item-future", "item-known"],
       },
     ]);
+
     expect(tabledSnapshot).toEqual(snapshot);
     expect(futureEvent).toEqual({
       kind: "unknown-event",
@@ -344,6 +362,7 @@ describe("orchestration V2 contracts", () => {
       ...legacyCapabilities,
       runtimePolicy: { enforcement: "native" },
     });
+
     expect(explicit.runtimePolicy).toEqual({ enforcement: "native" });
   });
 
@@ -388,8 +407,10 @@ describe("orchestration V2 contracts", () => {
           ],
         },
       };
+
       const { workflow, ...coordinator } = subagent;
       const incoming = { ...encodeOrchestrationV2SubagentJson(coordinator), workflow };
+
       for (const codec of [
         OrchestrationV2SubagentJson,
         Schema.toCodecJson(OrchestrationV2Subagent),
@@ -471,6 +492,7 @@ describe("orchestration V2 contracts", () => {
       createdAt: now,
       updatedAt: now,
     });
+
     expect(runtimeThread.pendingBackgroundTasks).toEqual([]);
     expect(runtimeThread.contextUsage).toBeNull();
     expect(runtimeThread.nativeMetadata).toBeNull();
@@ -510,6 +532,7 @@ describe("thread open stats", () => {
       settledAt: null,
       deletedAt: null,
     };
+
     const decode = Schema.decodeUnknownSync(OrchestrationV2ThreadShellJson);
     const opens = { openedAt: 1, score: 1, picks: [{ query: "upl", at: 1 }] };
     expect(decode({ ...shell, opens }).opens).toEqual(opens);
@@ -518,7 +541,15 @@ describe("thread open stats", () => {
 });
 
 describe("background work kinds from older or newer servers", () => {
-  const storedNotification = (source: unknown) => ({
+  interface TestNotificationSource {
+    readonly kind: string;
+    readonly nativeRef?: { readonly driver: string; readonly nativeId: string };
+    readonly taskIds?: readonly string[];
+    readonly childThreadId?: string;
+    readonly workflowId?: string;
+  }
+
+  const storedNotification = (source: TestNotificationSource) => ({
     id: "notification",
     threadId: "parent",
     runId: null,
@@ -540,10 +571,12 @@ describe("background work kinds from older or newer servers", () => {
   });
 
   it("decodes notification sources stored before specific kinds existed", () => {
-    const sourceOf = (source: unknown) => {
+    const sourceOf = (source: TestNotificationSource) => {
       const item = decodeOrchestrationV2TurnItemJson(storedNotification(source));
+
       return item.type === "notification" ? item.source : undefined;
     };
+
     expect(
       sourceOf({ kind: "background_task", nativeRef: { driver: "claude", nativeId: "task-1" } }),
     ).toEqual({ kind: "background_task" });
@@ -565,8 +598,10 @@ describe("background work kinds from older or newer servers", () => {
       summary: Schema.String,
       detail: Schema.optional(Schema.String),
     });
+
     const decodePreSpecificKinds = Schema.decodeUnknownSync(PreSpecificKindsNotification);
     const sendOverWire = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2TurnItem));
+
     const cases = [
       [{ kind: "subagent", childThreadId: "child" }, { kind: "background_task" }],
       [{ kind: "subagent" }, { kind: "background_task" }],
@@ -578,12 +613,15 @@ describe("background work kinds from older or newer servers", () => {
         { kind: "delegated_task", taskIds: ["task-1"] },
       ],
     ] as const;
+
     for (const [source, preSpecificKindsSource] of cases) {
       const item = decodeOrchestrationV2TurnItemJson(storedNotification(source));
+
       for (const encoded of [encodeOrchestrationV2TurnItemJson(item), sendOverWire(item)]) {
         expect(decodePreSpecificKinds(encoded).source).toEqual(preSpecificKindsSource);
         expect(decodeOrchestrationV2TurnItemJson(encoded)).toEqual(item);
       }
+
       expect(item).toMatchObject({ source });
     }
   });
@@ -592,6 +630,7 @@ describe("background work kinds from older or newer servers", () => {
     const item = decodeOrchestrationV2TurnItemJson(
       storedNotification({ kind: "workflow", workflowId: "wf-1" }),
     );
+
     expect(item).toMatchObject({ type: "notification", source: { kind: "background_task" } });
   });
 
@@ -621,6 +660,7 @@ describe("background work kinds from older or newer servers", () => {
         { taskId: "bg-6", kind: "subagent", providerInstanceId: "claudeAgent" },
       ],
     });
+
     expect(providerThread.pendingBackgroundTasks).toEqual([
       { taskId: "bg-1", description: "Background sleep", kind: "background_task" },
       { taskId: "bg-2", kind: "background_task" },
@@ -631,6 +671,7 @@ describe("background work kinds from older or newer servers", () => {
     ]);
     const encoded = encodeOrchestrationV2ProviderThreadJson(providerThread).pendingBackgroundTasks;
     expect(encoded).toEqual(providerThread.pendingBackgroundTasks);
+
     const decodePreKindsRoster = Schema.decodeUnknownSync(
       Schema.Array(
         Schema.Struct({
@@ -640,6 +681,7 @@ describe("background work kinds from older or newer servers", () => {
         }),
       ),
     );
+
     expect(decodePreKindsRoster(encoded).map((task) => task.taskId)).toEqual([
       "bg-1",
       "bg-2",
@@ -665,6 +707,7 @@ describe("latestProviderTurnForAttempt", () => {
       { id: "last", runAttemptId: RunAttemptId.make("goal-attempt"), ordinal: 5 },
       { id: "subagent", runAttemptId: null, ordinal: 7 },
     ];
+
     expect(latestProviderTurnForAttempt(turns, RunAttemptId.make("goal-attempt"))?.id).toBe("last");
     expect(latestProviderTurnForAttempt(turns, null)).toBeUndefined();
   });
@@ -672,6 +715,7 @@ describe("latestProviderTurnForAttempt", () => {
 
 describe("repositoryRewindCheckpoint", () => {
   const run = RunId.make("run");
+
   // Runs 2 and 6 changed the repository; a rewind to run 3 already discarded what run 5 recorded.
   // Run 11's snapshot failed, run 12 left the repository alone, run 13 changed it.
   const checkpoints = [
@@ -715,6 +759,7 @@ describe("withMessageSenderNote", () => {
     creationSource: "mcp",
     senderThreadId: ThreadId.make("t"),
   } as const;
+
   it.each([
     [thread, "Hi", '[Winograd: the agent in T3 thread "t" sent this message, not the user.]\n\nHi'],
     [thread, "", '[Winograd: the agent in T3 thread "t" sent this message, not the user.]'],

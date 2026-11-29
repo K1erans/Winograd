@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import type {
+  createPreviewStreamClient,
   PreviewStreamControl,
-  PreviewStreamEvents,
   PreviewStreamInput,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -9,24 +9,35 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
 
-const mocks = vi.hoisted(() => ({
-  createClient: vi.fn<(target: unknown, handlers: PreviewStreamEvents) => unknown>(),
-  sent: [] as PreviewStreamInput[],
-  access: { url: "ws://preview.test", token: "test" },
-  painted: null as (() => void) | null,
-}));
+interface SurfaceMocks {
+  createClient: ReturnType<typeof vi.fn<typeof createPreviewStreamClient>>;
+  sent: PreviewStreamInput[];
+  access: { url: string; token: string };
+  painted: (() => void) | null;
+}
+
+const mocks = vi.hoisted(
+  (): SurfaceMocks => ({
+    createClient: vi.fn<typeof createPreviewStreamClient>(),
+    sent: [],
+    access: { url: "ws://preview.test", token: "test" },
+    painted: null,
+  }),
+);
 
 vi.mock(import("@t3tools/client-runtime/preview/server-browser-stream"), async (original) => ({
   ...(await original()),
-  createPreviewStreamClient: mocks.createClient as never,
+  createPreviewStreamClient: mocks.createClient,
   createPreviewFramePainter: (_canvas, onPainted) => {
     mocks.painted = onPainted ?? null;
+
     return { paint: () => undefined, stop: () => undefined };
   },
 }));
 
 vi.mock(import("~/state/previewStream"), async (original) => ({
   ...(await original()),
+  // SAFETY: the mocked stream client ignores the access; the surface only checks it is present.
   usePreviewStreamAccess: () => mocks.access as never,
 }));
 
@@ -36,7 +47,11 @@ function setup() {
   mocks.sent.length = 0;
   mocks.painted = null;
   mocks.createClient.mockReset().mockImplementation(() => ({
-    send: (input: PreviewStreamInput) => mocks.sent.push(input),
+    send: (input: PreviewStreamInput) => {
+      mocks.sent.push(input);
+
+      return true;
+    },
     stop: () => undefined,
   }));
 }
@@ -45,6 +60,7 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
   const container = document.createElement("div");
   container.style.cssText = "width: 400px; height: 300px; display: flex;";
   await using stack = new AsyncDisposableStack();
+
   const screen = stack.use(
     await render(
       <ServerBrowserSurface
@@ -58,6 +74,7 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
       { container },
     ),
   );
+
   await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
   const handlers = mocks.createClient.mock.calls.at(-1)![1];
   await act(() =>
@@ -67,6 +84,7 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
   const input = container.querySelector("textarea")!;
   const canvas = container.querySelector("canvas")!;
   stack.move();
+
   return { screen, input, canvas };
 }
 
@@ -129,9 +147,11 @@ describe("ServerBrowserSurface clipboard commands", () => {
     await userEvent.click(canvas);
     input.focus();
     const prevented: boolean[] = [];
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (/^[cx]$/i.test(event.key)) prevented.push(event.defaultPrevented);
     };
+
     window.addEventListener("keydown", onKeyDown);
     using _listener = { [Symbol.dispose]: () => window.removeEventListener("keydown", onKeyDown) };
 
@@ -178,6 +198,7 @@ describe("ServerBrowserSurface clipboard commands", () => {
 const mouseUp = (canvas: HTMLCanvasElement, button: number) => {
   const event = new MouseEvent("mouseup", { button, bubbles: true, cancelable: true });
   canvas.dispatchEvent(event);
+
   return event;
 };
 
@@ -221,6 +242,7 @@ describe("ServerBrowserSurface history", () => {
       handlers.onViewport({ width: 400, height: 300 });
     });
     const { left, top } = canvas.getBoundingClientRect();
+
     const press = (type: "pointerdown" | "pointerup", button: number) =>
       canvas.dispatchEvent(
         new PointerEvent(type, {
@@ -232,12 +254,14 @@ describe("ServerBrowserSurface history", () => {
           bubbles: true,
         }),
       );
+
     const mouseInputs = () => mocks.sent.filter((input) => input.type === "mouse");
 
     for (const button of [3, 4]) {
       press("pointerdown", button);
       press("pointerup", button);
     }
+
     expect(mouseInputs()).toEqual([]);
 
     press("pointerdown", 0);
@@ -251,6 +275,7 @@ describe("ServerBrowserSurface frames", () => {
     const onNoFrames = vi.fn();
     const container = document.createElement("div");
     container.style.cssText = "width: 400px; height: 300px; display: flex;";
+
     await using _screen = await render(
       <ServerBrowserSurface
         environmentId={EnvironmentId.make("environment-frames")}
@@ -263,6 +288,7 @@ describe("ServerBrowserSurface frames", () => {
       />,
       { container },
     );
+
     await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
     using _timers = fakeTimers();
     const handlers = mocks.createClient.mock.calls.at(-1)![1];

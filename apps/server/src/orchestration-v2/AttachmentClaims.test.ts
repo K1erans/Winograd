@@ -23,6 +23,7 @@ import {
   claimPendingAttachments,
   releaseClaimedAttachments,
 } from "./AttachmentClaims.ts";
+import { Predicate } from "effect";
 
 const layerTest = Layer.mergeAll(NodeServices.layer).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-attachment-claims-" })),
@@ -36,6 +37,7 @@ const stagePendingUpload = Effect.fn("test.stagePendingUpload")(function* (input
 }) {
   const config = yield* ServerConfig.ServerConfig;
   const pendingId = createPendingAttachmentId();
+
   const attachment: ChatAttachment = {
     type: "image",
     id: ChatAttachmentId.make(pendingId!),
@@ -43,10 +45,12 @@ const stagePendingUpload = Effect.fn("test.stagePendingUpload")(function* (input
     mimeType: input.mimeType,
     sizeBytes: input.bytes.byteLength,
   };
+
   yield* Effect.sync(() => {
     NodeFS.mkdirSync(config.attachmentsDir, { recursive: true });
     NodeFS.writeFileSync(NodePath.join(config.attachmentsDir, `${pendingId}.png`), input.bytes);
   });
+
   return attachment;
 });
 
@@ -58,6 +62,7 @@ describe("AttachmentClaims", () => {
       const path = NodePath.join(config.attachmentsDir, pendingId + ".docx");
       NodeFS.writeFileSync(path, "invalid document");
       NodeFS.writeFileSync(path + ".txt", "North calibration: 946");
+
       const claimed = yield* claimPendingAttachments({
         threadId: "thread-document",
         attachments: [
@@ -70,6 +75,7 @@ describe("AttachmentClaims", () => {
           },
         ],
       });
+
       expect(claimed.claimedPaths).toHaveLength(2);
       expect(NodeFS.readFileSync(claimed.claimedPaths[1]!, "utf8")).toBe("North calibration: 946");
       const documents = yield* DocumentText.DocumentText;
@@ -87,6 +93,7 @@ describe("AttachmentClaims", () => {
         bytes: new Uint8Array([1]),
         mimeType: "image/png",
       });
+
       const images: ChatAttachment[] = Array.from({ length: 9 }, (_, index) => ({
         type: "image",
         id: ChatAttachmentId.make(`existing-image-${index}`),
@@ -94,14 +101,17 @@ describe("AttachmentClaims", () => {
         mimeType: "image/png",
         sizeBytes: 10 * 1024 * 1024,
       }));
+
       const result = yield* Effect.exit(
         claimPendingAttachments({
           threadId: "thread-image-budget",
           attachments: [pending, ...images],
         }),
       );
+
       expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") expect(String(result.cause)).toContain("80 MiB");
+
+      if (Predicate.isTagged(result, "Failure")) expect(String(result.cause)).toContain("80 MiB");
       const config = yield* ServerConfig.ServerConfig;
       expect(NodeFS.readdirSync(config.attachmentsDir)).toHaveLength(1);
     }).pipe(Effect.provide(layerTest)),
@@ -114,6 +124,7 @@ describe("AttachmentClaims", () => {
         bytes: new Uint8Array([1, 2, 3, 4]),
         mimeType: "image/png",
       });
+
       const config = yield* ServerConfig.ServerConfig;
 
       const claimed = yield* claimPendingAttachments({
@@ -127,9 +138,11 @@ describe("AttachmentClaims", () => {
       expect(parseThreadSegmentFromAttachmentId(attachment.id)).toBe("thread-claims-1");
       expect(claimed.claimedPaths).toHaveLength(1);
       expect(NodeFS.existsSync(claimed.claimedPaths[0]!)).toBe(true);
+
       const pendingFiles = NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
         entry.startsWith("pending-"),
       );
+
       expect(pendingFiles).toHaveLength(1);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -141,11 +154,13 @@ describe("AttachmentClaims", () => {
         bytes: new Uint8Array([1, 2, 3, 4]),
         mimeType: "image/png",
       });
+
       const staged = yield* stagePendingUpload({
         name: "two.png",
         bytes: new Uint8Array([1, 2, 3, 4]),
         mimeType: "image/png",
       });
+
       const mismatched = { ...staged, sizeBytes: 999 };
       const config = yield* ServerConfig.ServerConfig;
 
@@ -157,13 +172,16 @@ describe("AttachmentClaims", () => {
       );
 
       expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") {
+
+      if (Predicate.isTagged(result, "Failure")) {
         const error = result.cause;
         expect(String(error)).toContain("stored size does not match");
       }
+
       const claimedFiles = NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
         entry.startsWith("thread-claims-4-"),
       );
+
       expect(claimedFiles).toHaveLength(0);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -175,6 +193,7 @@ describe("AttachmentClaims", () => {
         bytes: new Uint8Array([5, 5, 5]),
         mimeType: "image/png",
       });
+
       const config = yield* ServerConfig.ServerConfig;
 
       const result = yield* Effect.exit(
@@ -185,9 +204,11 @@ describe("AttachmentClaims", () => {
       );
 
       expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") {
+
+      if (Predicate.isTagged(result, "Failure")) {
         expect(String(result.cause)).toContain("Duplicate attachment ids");
       }
+
       expect(
         NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
           entry.startsWith("thread-claims-dupe-"),
@@ -206,12 +227,15 @@ describe("AttachmentClaims", () => {
         bytes: new Uint8Array([7, 7, 7]),
         mimeType: "image/png",
       });
+
       const config = yield* ServerConfig.ServerConfig;
       const fileSystem = yield* FileSystem.FileSystem;
 
       const copyArgs = yield* Deferred.make<readonly [string, string]>();
       const copyDone = yield* Deferred.make<void>();
+
       // fs.copyFile cannot be cancelled; its separate writer must finish after the awaiting effect is interrupted.
+      // SAFETY: Object.create keeps every FileSystem method from the prototype and overrides copyFile.
       const gatedFileSystem = Object.create(fileSystem, {
         copyFile: {
           value: (from: string, to: string) =>
@@ -228,6 +252,7 @@ describe("AttachmentClaims", () => {
 
       const [sourcePath, claimedPath] = yield* Deferred.await(copyArgs);
       claimFiber.interruptUnsafe();
+
       const writer = yield* fileSystem
         .copyFile(sourcePath, claimedPath)
         .pipe(Effect.ensuring(Deferred.succeed(copyDone, undefined)), Effect.forkChild);
@@ -252,9 +277,11 @@ describe("AttachmentClaims", () => {
         bytes: new Uint8Array([7]),
         mimeType: "image/png",
       });
+
       const started = yield* Deferred.make<string>();
       const publish = yield* Deferred.make<void>();
       const fileSystem = yield* FileSystem.FileSystem;
+
       const claimFiber = yield* claimPendingAttachments({
         threadId: "thread-extraction-interrupt",
         attachments: [pending],
@@ -274,6 +301,7 @@ describe("AttachmentClaims", () => {
         ),
         Effect.forkChild,
       );
+
       const claimedPath = yield* Deferred.await(started);
       claimFiber.interruptUnsafe();
       yield* Deferred.succeed(publish, undefined);

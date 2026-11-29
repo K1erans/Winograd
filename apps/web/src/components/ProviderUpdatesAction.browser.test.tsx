@@ -14,6 +14,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
 
+// SAFETY: the empty fixtures are valid values of the types tests fill in later.
 const state = vi.hoisted(() => ({
   environments: [] as {
     environmentId: EnvironmentId;
@@ -28,11 +29,15 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock(import("~/state/environments"), () => ({
+  // SAFETY: the hooks under test read only these environment fields.
   useEnvironments: (() => ({ environments: state.environments })) as never,
   useEnvironmentProviders: () => state.providers,
 }));
+
 vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
   const actual = await original();
+
+  // SAFETY: every test registers a session atom for each environment it renders.
   return {
     ...actual,
     createEnvironmentSessionAtoms: ((
@@ -43,17 +48,24 @@ vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
     })) as typeof actual.createEnvironmentSessionAtoms,
   };
 });
+
 vi.mock(import("~/state/server"), () => ({
+  // SAFETY: the useAtomCommand fake below dispatches on these command names.
   serverEnvironment: { updateProvider: "update", refreshProviders: "refresh" } as never,
 }));
+
+// SAFETY: the fake runner returns the AsyncResult values the real command resolves to.
 vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: ((command: string) =>
     async ({ environmentId, input }: { environmentId: EnvironmentId; input: unknown }) => {
       if (command !== "refresh") {
         state.requests.push(environmentId);
+
         return AsyncResult.success(undefined);
       }
+
       state.checks.push({ environmentId, input });
+
       return state.checkResult ?? AsyncResult.success(undefined);
     }) as never,
 }));
@@ -112,6 +124,7 @@ function setup() {
   state.requests = [];
   state.checks = [];
   state.checkResult = null;
+
   const sessions = new Map<EnvironmentId, Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>>(
     [
       [state.environments[0]!.environmentId, Atom.make(session(["orchestration:read"]))],
@@ -124,7 +137,9 @@ function setup() {
       ],
     ],
   );
+
   state.sessions = sessions;
+
   return { sessions };
 }
 
@@ -132,6 +147,7 @@ it("provider updates and checks exclude connections without a confirmed manageme
   const fixture = setup();
   let updates!: ReturnType<typeof useProviderUpdates>;
   let check!: ReturnType<typeof useCheckProviderUpdates>;
+
   function Probe() {
     const nextUpdates = useProviderUpdates();
     const nextCheck = useCheckProviderUpdates();
@@ -139,8 +155,10 @@ it("provider updates and checks exclude connections without a confirmed manageme
       updates = nextUpdates;
       check = nextCheck;
     }, [nextUpdates, nextCheck]);
+
     return null;
   }
+
   await using _screen = await render(
     <RegistryContext.Provider value={appAtomRegistry}>
       <Probe />

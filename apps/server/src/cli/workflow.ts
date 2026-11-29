@@ -10,6 +10,7 @@ import * as Workflows from "../workflows/Workflows.ts";
 import { WorkflowRun, WorkflowStep } from "../workflows/WorkflowStore.ts";
 import { projectLocationFlags } from "./config.ts";
 import {
+  definedArguments,
   jsonFlag,
   printJson,
   reportThreadErrors,
@@ -22,14 +23,17 @@ const RunResult = Schema.Struct({ run: WorkflowRun, steps: Schema.Array(Workflow
 const RunsResult = Schema.Struct({ runs: Schema.Array(WorkflowRun) });
 const QuestionsResult = Schema.Struct({ questions: Schema.Array(Workflows.WorkflowQuestion) });
 const HooksResult = Schema.Struct({ hooks: Schema.Array(WorkflowHook) });
+
 const WithdrawResult = Schema.Struct({
   ...RunResult.fields,
   withdrawal: Schema.Literals(["withdrawn", "not_open"]),
 });
+
 const ThreadTitleResult = Schema.Struct({ thread: Schema.Struct({ title: Schema.String }) });
 const SignalResult = Schema.Struct({ delivery: Schema.Literals(["delivered", "buffered"]) });
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
+
 const jsonArgument = (text: string, what: string) =>
   decodeJson(text).pipe(
     Effect.mapError(() => new ThreadUsageError({ detail: `${what} is not valid JSON.` })),
@@ -44,6 +48,7 @@ const printRun = Effect.fn("cli.workflow.printRun")(function* (
 ) {
   if (json) return yield* printJson(result);
   yield* Console.log(runLine(result.run));
+
   for (const step of result.steps) {
     yield* Console.log(
       `  ${step.status.padEnd(9)}  ${step.kind.padEnd(5)}  ${step.name}${
@@ -53,10 +58,12 @@ const printRun = Effect.fn("cli.workflow.printRun")(function* (
       }`,
     );
   }
+
   if (result.run.result !== null) yield* printJson(result.run.result);
 });
 
 const runArgument = Argument.String("run").pipe(Argument.withDescription("Run id."));
+
 const readRun = (tools: ThreadTools, runId: string) =>
   tools.call("t3_workflow", { action: "read", runId }, RunResult);
 
@@ -78,9 +85,11 @@ const startCommand = Command.make("start", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const input = yield* jsonArgument(flags.input, "--input");
+
       if (flags.key.trim() === "") {
         return yield* new ThreadUsageError({ detail: "--key cannot be blank." });
       }
+
       yield* withThreadTools(
         flags,
         Effect.fn("cli.workflow.start")(function* (tools) {
@@ -89,6 +98,7 @@ const startCommand = Command.make("start", {
             { action: "start", workflow: flags.workflow, input, idempotencyKey: flags.key },
             RunResult,
           );
+
           yield* printRun(started, flags.json);
         }),
       );
@@ -121,19 +131,22 @@ const listCommand = Command.make("list", {
       Effect.fn("cli.workflow.list")(function* (tools) {
         const { runs } = yield* tools.call(
           "t3_workflow",
-          {
+          definedArguments({
             action: "list",
-            ...(Option.isSome(flags.status) ? { status: flags.status.value } : {}),
-            ...(Option.isSome(flags.tag) ? { tag: flags.tag.value } : {}),
-            ...(Option.isSome(flags.subject) ? { subject: flags.subject.value } : {}),
-          },
+            status: Option.getOrUndefined(flags.status),
+            tag: Option.getOrUndefined(flags.tag),
+            subject: Option.getOrUndefined(flags.subject),
+          }),
           RunsResult,
         );
+
         // A workflow skips what was never its to do, and that is most of what a trigger brings.
         const listed = Option.isSome(flags.status)
           ? runs
           : runs.filter((run) => run.status !== "skipped" || run.parentRunId !== null);
+
         if (flags.json) return yield* printJson(listed);
+
         for (const run of listed) yield* Console.log(runLine(run));
       }),
     ).pipe(reportThreadErrors),
@@ -163,6 +176,7 @@ const noOpReason = (action: "resume" | "cancel", run: WorkflowRun) => {
       ? undefined
       : `Run ${run.runId} is ${run.status}; nothing to cancel.`;
   }
+
   return run.status === "paused"
     ? undefined
     : `Run ${run.runId} is ${run.status}; nothing to resume.`;
@@ -175,20 +189,22 @@ const steer = Effect.fn("cli.workflow.steer")(function* (
 ) {
   const before = yield* readRun(tools, flags.run);
   const skipped = noOpReason(action, before.run);
+
   if (skipped !== undefined) {
     // Stderr, so --json output stays the run alone.
     yield* Console.error(skipped);
+
     return yield* printRun(before, flags.json);
   }
+
   const after = yield* tools.call(
     "t3_workflow",
-    {
-      action,
-      runId: flags.run,
-      ...(Option.isSome(flags.reason) ? { reason: flags.reason.value } : {}),
-    },
+    Option.isSome(flags.reason)
+      ? { action, runId: flags.run, reason: flags.reason.value }
+      : { action, runId: flags.run },
     RunResult,
   );
+
   yield* printRun(after, flags.json);
 });
 
@@ -254,21 +270,26 @@ const signalCommand = Command.make("signal", {
       const value = yield* jsonArgument(flags.value, "The value");
       const byRun = Option.isSome(flags.run) || Option.isSome(flags.wait);
       const byChannel = Option.isSome(flags.workflow) || Option.isSome(flags.channel);
+
       if (byRun && byChannel) {
         return yield* new ThreadUsageError({
           detail:
             "Address a signal with --run and --wait, or with --workflow and --channel, not both.",
         });
       }
+
       const completeRun = Option.isSome(flags.run) && Option.isSome(flags.wait);
       const completeChannel = Option.isSome(flags.workflow) && Option.isSome(flags.channel);
+
       if (!completeRun && !completeChannel) {
         return yield* new ThreadUsageError({
           detail: "Address a signal with --run and --wait, or with --workflow and --channel.",
         });
       }
+
       // An agent answers through this command, so its answer is named after its thread.
       const callingThread = (yield* HostProcess.Environment).T3CODE_THREAD_ID?.trim();
+
       const threadTitle =
         callingThread === undefined || callingThread === ""
           ? undefined
@@ -282,23 +303,25 @@ const signalCommand = Command.make("signal", {
               Effect.map(({ thread }) => thread.title.trim()),
               Effect.orElseSucceed(() => undefined),
             );
+
       yield* withThreadTools(
         // Named on the answer to a question it sends.
         { ...flags, json: false, clientLabel: threadTitle || "wino workflow signal" },
         Effect.fn("cli.workflow.signal")(function* (tools) {
           const { delivery } = yield* tools.call(
             "t3_workflow",
-            {
+            definedArguments({
               action: "signal",
               value,
-              ...(Option.isSome(flags.run) ? { runId: flags.run.value } : {}),
-              ...(Option.isSome(flags.wait) ? { wait: flags.wait.value } : {}),
-              ...(Option.isSome(flags.workflow) ? { workflow: flags.workflow.value } : {}),
-              ...(Option.isSome(flags.channel) ? { channel: flags.channel.value } : {}),
-              ...(Option.isSome(flags.id) ? { signalId: flags.id.value } : {}),
-            },
+              runId: Option.getOrUndefined(flags.run),
+              wait: Option.getOrUndefined(flags.wait),
+              workflow: Option.getOrUndefined(flags.workflow),
+              channel: Option.getOrUndefined(flags.channel),
+              signalId: Option.getOrUndefined(flags.id),
+            }),
             SignalResult,
           );
+
           yield* Console.log(
             delivery === "delivered" ? "Delivered." : "Kept until a run waits for it.",
           );
@@ -327,20 +350,19 @@ const withdrawCommand = Command.make("withdraw", {
       Effect.fn("cli.workflow.withdraw")(function* (tools) {
         const { withdrawal, ...result } = yield* tools.call(
           "t3_workflow",
-          {
-            action: "withdraw",
-            runId: flags.run,
-            wait: flags.wait,
-            ...(Option.isSome(flags.reason) ? { reason: flags.reason.value } : {}),
-          },
+          Option.isSome(flags.reason)
+            ? { action: "withdraw", runId: flags.run, wait: flags.wait, reason: flags.reason.value }
+            : { action: "withdraw", runId: flags.run, wait: flags.wait },
           WithdrawResult,
         );
+
         if (withdrawal === "not_open") {
           // Stderr, so --json output stays the run alone.
           yield* Console.error(
             `Run ${flags.run} has no open question "${flags.wait}"; nothing to withdraw.`,
           );
         }
+
         yield* printRun(result, flags.json);
       }),
     ).pipe(reportThreadErrors),
@@ -362,10 +384,14 @@ const questionsCommand = Command.make("questions", {
       Effect.fn("cli.workflow.questions")(function* (tools) {
         const { questions } = yield* tools.call(
           "t3_workflow",
-          { action: "questions", ...(Option.isSome(flags.kind) ? { kind: flags.kind.value } : {}) },
+          Option.isSome(flags.kind)
+            ? { action: "questions", kind: flags.kind.value }
+            : { action: "questions" },
           QuestionsResult,
         );
+
         if (flags.json) return yield* printJson(questions);
+
         for (const question of questions) {
           yield* Console.log(
             [question.runId, question.name, question.kind ?? ""].join("  ").trimEnd(),
@@ -389,7 +415,9 @@ const hooksCommand = Command.make("hooks", {
       flags,
       Effect.fn("cli.workflow.hooks")(function* (tools) {
         const { hooks } = yield* tools.call("t3_workflow", { action: "hooks" }, HooksResult);
+
         if (flags.json) return yield* printJson(hooks);
+
         for (const hook of hooks) {
           yield* Console.log(`${hook.workflow}  ${hook.name}  ${hook.path}`);
         }
@@ -401,6 +429,7 @@ const hooksCommand = Command.make("hooks", {
 const StoreResult = Schema.Struct({
   entries: Schema.Array(Schema.Struct({ key: Schema.String, value: Schema.Json })),
 });
+
 const keyArgument = Argument.String("key").pipe(Argument.withDescription("The key in the store."));
 
 const storeListCommand = Command.make("list", {
@@ -418,10 +447,12 @@ const storeListCommand = Command.make("list", {
       Effect.fn("cli.workflow.store.list")(function* (tools) {
         const { entries } = yield* tools.call(
           "t3_workflow",
-          { action: "store", ...(flags.prefix === "" ? {} : { key: flags.prefix }) },
+          flags.prefix === "" ? { action: "store" } : { action: "store", key: flags.prefix },
           StoreResult,
         );
+
         if (flags.json) return yield* printJson(entries);
+
         for (const entry of entries) {
           yield* Console.log(entry.key);
           yield* printJson(entry.value);

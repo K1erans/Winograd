@@ -12,6 +12,7 @@ layer("086_QueuedTurnInputIndex", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 85 });
+
       const insertUserMessage = (id: string) => sql`
         INSERT INTO orchestration_v2_projection_turn_items (
           turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
@@ -21,6 +22,7 @@ layer("086_QueuedTurnInputIndex", (it) => {
           '2026-11-14T00:00:00.000Z', '{not json'
         )
       `;
+
       yield* insertUserMessage("before-86");
 
       yield* runMigrations();
@@ -29,6 +31,7 @@ layer("086_QueuedTurnInputIndex", (it) => {
       const rows = yield* sql<{ readonly turn_item_id: string }>`
         SELECT turn_item_id FROM orchestration_v2_projection_turn_items ORDER BY turn_item_id
       `;
+
       assert.deepEqual(
         rows.map((row) => row.turn_item_id),
         ["after-86", "before-86"],

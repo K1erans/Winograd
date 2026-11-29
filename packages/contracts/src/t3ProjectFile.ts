@@ -16,10 +16,12 @@ const T3_PROJECT_FILE_MAX_SCRIPTS = 50;
 // Encoded-side annotations survive into JSON Schema; decoding still trims and rejects empty strings.
 const trimmedNonEmpty = (annotations: { readonly description: string }, maxLength?: number) => {
   const annotated = Schema.String.annotate(annotations);
+
   const encoded =
     maxLength === undefined
       ? annotated.check(Schema.isNonEmpty())
       : annotated.check(Schema.isNonEmpty(), Schema.isMaxLength(maxLength));
+
   return encoded.pipe(Schema.decodeTo(encoded, SchemaTransformation.trim()));
 };
 
@@ -74,6 +76,7 @@ export const T3ProjectFileScript = Schema.Struct({
 }).annotate({
   description: "A project script that team members can import into Winograd.",
 });
+
 export type T3ProjectFileScript = typeof T3ProjectFileScript.Type;
 
 export const T3ProjectFile = Schema.Struct({
@@ -153,6 +156,7 @@ export const T3ProjectFile = Schema.Struct({
   description:
     "Checked-in project configuration for Winograd (t3.json at the repository root). See https://t3.codes for documentation.",
 });
+
 export type T3ProjectFile = typeof T3ProjectFile.Type;
 
 /** Keys must be nullable in ServerSettings so both environment and project overrides can inherit t3.json. */
@@ -172,6 +176,7 @@ export const PROJECT_FILE_BACKED_SETTINGS = {
     readonly builtIn: Exclude<ServerSettings[K], null>;
   };
 };
+
 export type ProjectFileBackedSettingKey = keyof typeof PROJECT_FILE_BACKED_SETTINGS;
 
 export type ResolvedServerSettings = Omit<ServerSettings, ProjectFileBackedSettingKey> & {

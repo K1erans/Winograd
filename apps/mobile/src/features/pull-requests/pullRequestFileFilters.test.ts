@@ -15,7 +15,9 @@ describe("mobile PR test file filter", () => {
         .join("\n"),
       "pr",
     );
+
     const visible = filterPullRequestTestFiles(parsed, true);
+
     if (parsed.kind !== "files" || visible.kind !== "files") throw new Error("Expected files");
     expect(visible.files.map((file) => file.path)).toEqual(["src/first.ts", "src/second.ts"]);
     expect(visible.fileCount).toBe(2);
@@ -36,7 +38,9 @@ describe("mobile PR test file filter", () => {
       ["src/first.test.ts", "src/app.ts", "src/second.test.ts"].map(patch).join("\n"),
       "pr",
     );
+
     const visible = filterPullRequestTestFiles(parsed, true, "src/second.test.ts");
+
     if (parsed.kind !== "files" || visible.kind !== "files") throw new Error("Expected files");
     expect(visible.files.map((file) => file.path)).toEqual(["src/app.ts", "src/second.test.ts"]);
     expect(visible.files[1]).toBe(parsed.files[2]);
@@ -47,16 +51,20 @@ describe("mobile PR test file filter", () => {
       "diff --git a/tests/helper.ts b/src/helper.ts\nsimilarity index 100%\nrename from tests/helper.ts\nrename to src/helper.ts\n",
       "pr",
     );
+
     expect(filterPullRequestTestFiles(parsed, true)).toBe(parsed);
   });
 
   it("keeps an all-test result distinct from a missing diff and preserves truncation notices", () => {
     const parsed = buildReviewParsedDiff(patch("src/app.test.ts"), "pr");
+
     if (parsed.kind !== "files") throw new Error("Expected files");
+
     const visible = filterPullRequestTestFiles(
       { ...parsed, notice: "More files unavailable" },
       true,
     );
+
     expect(visible).toMatchObject({
       kind: "files",
       files: [],
@@ -75,6 +83,7 @@ describe("mobile PR test file filter", () => {
     const files = ["a.test.ts", "b.test.ts", "c.test.ts", "d.ts", "e.test.ts", "f.ts", "g.ts"].map(
       (path) => ({ path }),
     );
+
     expect(shownPatchIndices(files, true, null)).toEqual([3, 5, 6]);
     expect(shownPatchIndices(files, true, 5)).toEqual([5, 6]);
     expect(shownPatchIndices(files, false, null)).toEqual([0, 1, 2]);

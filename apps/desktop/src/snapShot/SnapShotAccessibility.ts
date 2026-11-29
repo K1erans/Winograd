@@ -37,7 +37,15 @@ export type SnapShotAccessibilityRequest = {
   readonly imageSize: Electron.Size;
 };
 
-type AccessibilityApp = (typeof import("@crowecawcaw/xa11y"))["App"];
+type AccessibilityApp = Pick<
+  (typeof import("@crowecawcaw/xa11y"))["App"],
+  "byPid" | "list" | "foreground"
+>;
+
+type MutableAccessibilityContext = {
+  accessibleText?: string;
+  accessibility?: SnapShotAccessibility;
+};
 
 type AccessibilityReadProgress = {
   accessibleText: string | undefined;
@@ -58,11 +66,14 @@ function accessibilityReadSnapshot(
         descendantLocationsReliable: progress.richLocationsReliable,
       })
     : undefined;
+
   const richText = richTree
     ? accessibleWindowText(richTree.root, SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS)
     : undefined;
+
   const accessibleText = progress.accessibleText ?? richText;
   const richTruncated = progress.richTruncated || richTree?.truncated === true;
+
   const accessibility: SnapShotAccessibility | undefined =
     progress.richComplete &&
     richTree &&
@@ -89,16 +100,21 @@ function accessibilityReadSnapshot(
               root: richTree.root,
             }
           : undefined;
+
   if (!accessibleText && !accessibility) return undefined;
-  return JSON.parse(
-    JSON.stringify({
-      ...(accessibleText ? { accessibleText } : {}),
-      ...(accessibility ? { accessibility } : {}),
-    }),
-  ) as CapturedWindowAccessibilityContext;
+
+  const snapshot: MutableAccessibilityContext = {};
+
+  if (accessibleText) snapshot.accessibleText = accessibleText;
+
+  if (accessibility) snapshot.accessibility = accessibility;
+
+  return structuredClone(snapshot);
 }
 
-type AccessibilityElement = Awaited<ReturnType<InstanceType<AccessibilityApp>["children"]>>[number];
+type AccessibilityElement = Awaited<
+  ReturnType<Awaited<ReturnType<AccessibilityApp["byPid"]>>["children"]>
+>[number];
 
 async function windowsForPid(
   App: AccessibilityApp,
@@ -112,6 +128,7 @@ async function windowsForPid(
 /** Flatpak apps reach AT-SPI through xdg-dbus-proxy, so the compositor PID misses. */
 async function windowsFromAppList(App: AccessibilityApp): Promise<readonly AccessibilityElement[]> {
   const apps = await App.list().catch(() => []);
+
   return (await Promise.all(apps.map((app) => app.children().catch(() => [])))).flat();
 }
 
@@ -123,13 +140,16 @@ async function readCapturedWindowAccessibility(
 ): Promise<CapturedWindowAccessibilityContext | undefined> {
   const { active, platform, sourceTitle, imageSize } = request;
   const foreground = platform === "win32" ? await App.foreground({ timeout: 0 }) : undefined;
+
   const pidWindows =
     foreground !== undefined
       ? foreground.pid === active.owner.processId
         ? await foreground.children().catch(() => [])
         : []
       : await windowsForPid(App, active.owner.processId);
+
   const matchMode = isWaylandSession(platform, process.env) ? "wayland" : "screen-bounds";
+
   const captured = {
     title: active.title,
     sourceTitle,
@@ -138,17 +158,22 @@ async function readCapturedWindowAccessibility(
     platform,
     bundleId: pidWindows.length > 0 ? active.owner.bundleId : undefined,
   };
+
   const window = findAccessibleWindow(
     pidWindows.length > 0 || foreground !== undefined ? pidWindows : await windowsFromAppList(App),
     captured,
     matchMode,
     { allowUntitledUniqueBounds: foreground === undefined && pidWindows.length > 0 },
   );
+
   if (!window) {
     onStarted();
+
     return undefined;
   }
+
   const accessibleBounds = window.bounds;
+
   const matchingBounds =
     matchMode === "wayland" &&
     active.clientBounds &&
@@ -157,12 +182,14 @@ async function readCapturedWindowAccessibility(
     Math.abs(accessibleBounds.height - active.clientBounds.height) <= 2
       ? active.clientBounds
       : active.bounds;
+
   const locationsReliable =
     active.accessibilityBoundsReliable !== false &&
     (matchMode === "screen-bounds" ||
       (accessibleBounds !== null &&
         Math.abs(accessibleBounds.x - matchingBounds.x) <= 2 &&
         Math.abs(accessibleBounds.y - matchingBounds.y) <= 2));
+
   const flatRead = window
     .tree(MAX_ACCESSIBILITY_TREE_DEPTH)
     .then((tree) => {
@@ -173,11 +200,13 @@ async function readCapturedWindowAccessibility(
     .catch(() => {
       progress.flatComplete = true;
     });
+
   // Preserve the screenshot frame origin and scale so accessibility coordinates include decorations.
   const sourceBounds =
     matchMode === "wayland" && active.clientBounds
       ? active.bounds
       : (accessibleBounds ?? active.bounds);
+
   const richRead = accessibleWindowElementTree(window, sourceBounds, imageSize, {
     locationsReliable,
     onProgress: (root, truncated, descendantLocationsReliable) => {
@@ -190,6 +219,7 @@ async function readCapturedWindowAccessibility(
   })
     .then((rich) => {
       progress.richComplete = true;
+
       if (rich) {
         progress.richRoot = rich.root;
         progress.richTruncated = rich.truncated;
@@ -198,8 +228,10 @@ async function readCapturedWindowAccessibility(
     .catch(() => {
       progress.richComplete = true;
     });
+
   onStarted();
   await Promise.all([flatRead, richRead]);
+
   return accessibilityReadSnapshot(progress, imageSize);
 }
 
@@ -216,6 +248,7 @@ async function raceAccessibleRead<T>(
     if (activeAccessibilityRead === read) activeAccessibilityRead = undefined;
   });
   let timeout: ReturnType<typeof setTimeout> | undefined;
+
   try {
     return await Promise.race([
       read,
@@ -241,10 +274,12 @@ export function readAccessibleWindowContextWithApp(
     richTruncated: false,
     timedOut: false,
   };
+
   return raceAccessibleRead(
     () => readCapturedWindowAccessibility(App, request, progress, onStarted),
     () => {
       progress.timedOut = true;
+
       return accessibilityReadSnapshot(progress, request.imageSize);
     },
   );

@@ -3,6 +3,7 @@ import { IsoDateTime, NonNegativeInt, ProjectId, TrimmedNonEmptyString } from ".
 import { ProviderInstanceId } from "./providerInstance.ts";
 
 export const AgentSessionSource = Schema.Literals(["claudeAgent", "codex", "pi"]);
+
 export type AgentSessionSource = typeof AgentSessionSource.Type;
 
 export const AgentSessionImportSource = Schema.Struct({
@@ -18,15 +19,18 @@ export const AgentSessionImportSource = Schema.Struct({
   inode: Schema.NullOr(Schema.Union([Schema.String, Schema.Number])),
   birthtimeMs: Schema.NullOr(Schema.Number),
 });
+
 export type AgentSessionImportSource = typeof AgentSessionImportSource.Type;
 
 export const AgentSessionScanInput = Schema.Struct({});
+
 export type AgentSessionScanInput = typeof AgentSessionScanInput.Type;
 
 export const AgentSessionProjectGit = Schema.Struct({
   remoteKey: Schema.NullOr(Schema.String),
   repository: Schema.NullOr(Schema.String),
 });
+
 export type AgentSessionProjectGit = typeof AgentSessionProjectGit.Type;
 
 export const AgentSessionProjectCandidate = Schema.Struct({
@@ -39,6 +43,7 @@ export const AgentSessionProjectCandidate = Schema.Struct({
   alreadyImported: Schema.Boolean,
   git: Schema.optionalKey(Schema.NullOr(AgentSessionProjectGit)),
 });
+
 export type AgentSessionProjectCandidate = typeof AgentSessionProjectCandidate.Type;
 
 export const AgentSessionScanResult = Schema.Struct({
@@ -46,12 +51,14 @@ export const AgentSessionScanResult = Schema.Struct({
   scannedAt: IsoDateTime,
   truncated: Schema.optional(Schema.Boolean),
 });
+
 export type AgentSessionScanResult = typeof AgentSessionScanResult.Type;
 
 export const AgentSessionImportInput = Schema.Struct({
   projectId: ProjectId,
   expectedWorkspaceRoot: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type AgentSessionImportInput = typeof AgentSessionImportInput.Type;
 
 export class AgentSessionImportProjectNotFoundError extends Schema.TaggedError<AgentSessionImportProjectNotFoundError>()(
@@ -76,6 +83,7 @@ export const AgentSessionImportResult = Schema.Struct({
   importedCount: NonNegativeInt,
   skippedCount: NonNegativeInt,
 });
+
 export type AgentSessionImportResult = typeof AgentSessionImportResult.Type;
 
 export class AgentSessionScanError extends Schema.TaggedError<AgentSessionScanError>()(

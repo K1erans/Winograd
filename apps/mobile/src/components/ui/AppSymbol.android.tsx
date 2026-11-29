@@ -145,6 +145,7 @@ import IconX from "@tabler/icons-react-native/IconX";
 import type { AndroidSymbol, SFSymbol, SymbolViewProps } from "expo-symbols";
 import { StyleSheet, View } from "react-native";
 import { withUniwind } from "uniwind";
+import { Predicate } from "effect";
 
 const ANDROID_ICON_BY_SF_SYMBOL = {
   plusminus: IconPlusMinus,
@@ -313,6 +314,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
     Icon
   >
 >;
+
 const SF_ICON_LOOKUP: Partial<
   Record<
     | SFSymbol
@@ -357,6 +359,7 @@ const ANDROID_ICON_BY_MATERIAL_NAME = {
 } satisfies Partial<Record<AndroidSymbol, Icon>>;
 
 export type { SFSymbol } from "expo-symbols";
+
 export type AppSymbolName =
   | keyof typeof ANDROID_ICON_BY_SF_SYMBOL
   | {
@@ -371,8 +374,9 @@ export function isAppSymbolName(name: string): name is Extract<AppSymbolName, st
 }
 
 function AppSymbolView(props: AppSymbolViewProps) {
-  const materialName = typeof props.name === "string" ? undefined : props.name.android;
-  const sfSymbol = typeof props.name === "string" ? props.name : props.name.ios;
+  const materialName = Predicate.isString(props.name) ? undefined : props.name.android;
+  const sfSymbol = Predicate.isString(props.name) ? props.name : props.name.ios;
+
   const AndroidIcon =
     (materialName ? ANDROID_ICON_BY_MATERIAL_NAME[materialName] : undefined) ??
     (sfSymbol ? SF_ICON_LOOKUP[sfSymbol] : undefined);
@@ -384,6 +388,7 @@ function AppSymbolView(props: AppSymbolViewProps) {
   // react-native-svg applies style.transform to its inner path around (0,0), so a
   // rotated icon draws outside its box. Transform a wrapping View instead.
   const transformed = StyleSheet.flatten(props.style)?.transform !== undefined;
+
   const icon = (
     <AndroidIcon
       accessibilityLabel={props.accessibilityLabel}
@@ -394,6 +399,7 @@ function AppSymbolView(props: AppSymbolViewProps) {
       testID={props.testID}
     />
   );
+
   return transformed ? <View style={props.style}>{icon}</View> : icon;
 }
 

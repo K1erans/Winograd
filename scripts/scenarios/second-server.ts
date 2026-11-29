@@ -28,6 +28,7 @@ const runSecondServer = Effect.fn("scenario.secondServer")(function* (
   const port = yield* (yield* NetService.NetService).reserveLoopbackPort();
   yield* prepareHome(SECOND_HOME);
   const token = yield* Deferred.make<string>();
+
   const server = yield* start({
     cwd: APP_DIR,
     command: node,
@@ -51,9 +52,11 @@ const runSecondServer = Effect.fn("scenario.secondServer")(function* (
     },
     onLine: (line) => {
       const value = /^Token:\s*(\S+)/.exec(line)?.[1];
+
       return value === undefined ? Effect.void : Deferred.succeed(token, value).pipe(Effect.asVoid);
     },
   });
+
   // A server that exits before printing its token never will: fail instead of waiting forever.
   const exited = server.exitCode.pipe(
     Effect.flatMap(
@@ -61,26 +64,31 @@ const runSecondServer = Effect.fn("scenario.secondServer")(function* (
         new ScenarioError({ message: `The second server exited with code ${code} at startup.` }),
     ),
   );
+
   paired({
     host: `http://127.0.0.1:${port}`,
     token: yield* Effect.raceFirst(Deferred.await(token), exited),
   });
+
   return yield* Effect.never;
 });
 
 /** Starts the second server for the web app at `devUrl`. `ready` settles with its pairing input. */
 export function startSecondServer(devUrl: string) {
   const pairing = Promise.withResolvers<{ readonly host: string; readonly token: string }>();
+
   const server = Effect.runFork(
     runSecondServer(devUrl, pairing.resolve).pipe(
       Effect.scoped,
       Effect.provide([NodeServices.layer, NetService.layer]),
     ),
   );
+
   server.addObserver((exit) =>
     pairing.reject(
       Exit.isFailure(exit) ? Cause.squash(exit.cause) : new Error("The second server stopped."),
     ),
   );
+
   return { ready: pairing.promise, stop: () => Effect.runPromise(Fiber.interrupt(server)) };
 }

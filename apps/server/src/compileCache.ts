@@ -1,5 +1,6 @@
 import * as NodeModule from "node:module";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 class CompileCacheFlushError extends Schema.TaggedError<CompileCacheFlushError>()(
@@ -14,7 +15,10 @@ class CompileCacheFlushError extends Schema.TaggedError<CompileCacheFlushError>(
 // Windows force-kills on quit; persist the cache after startup.
 export const flushCompileCache = Effect.try({
   try: () => {
-    if (!Reflect.get(globalThis, Symbol.for("t3code.preparedServerCache"))) {
+    const preparedServerCache = Symbol.for("t3code.preparedServerCache");
+    const host = globalThis;
+
+    if (!(Predicate.hasProperty(host, preparedServerCache) && host[preparedServerCache])) {
       NodeModule.flushCompileCache();
     }
   },

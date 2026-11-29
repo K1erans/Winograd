@@ -19,9 +19,11 @@ export function PreviewRecentUrlCard({ threadRef, entry, onOpen, onRemove }: Pro
   const parsed = new URL(entry.url);
   const path = parsed.pathname === "/" ? "" : parsed.pathname;
   const label = `${parsed.host}${path}${parsed.search}${parsed.hash}`;
+
   const visitedAt = isValidHistoryTimestamp(entry.lastVisitedAt) ? (
     <RelativeTime timestamp={new Date(entry.lastVisitedAt).toISOString()} />
   ) : null;
+
   return (
     <div className="group relative flex w-full items-center">
       <button

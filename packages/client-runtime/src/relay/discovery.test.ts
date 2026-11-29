@@ -17,7 +17,11 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import * as ManagedRelay from "./managedRelay.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as Connectivity from "../connection/connectivity.ts";
-import { ConnectionBlockedError, type NetworkStatus } from "../connection/model.ts";
+import {
+  ConnectionBlockedError,
+  ConnectionTransientError,
+  type NetworkStatus,
+} from "../connection/model.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as RelayEnvironmentDiscovery from "./discovery.ts";
 import { NETWORK_BLOCKING_HINT } from "../errors/network.ts";
@@ -62,12 +66,15 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>("online");
   const listCalls = yield* Ref.make(0);
   const statusCalls = yield* Ref.make(0);
+
   const listedEnvironments =
     yield* Ref.make<ReadonlyArray<RelayClientEnvironmentRecord>>(environments);
+
   const listFailure = yield* Ref.make<ManagedRelay.ManagedRelayClientError | null>(null);
   const secondListCall = yield* Deferred.make<void>();
   const clerkToken = yield* Ref.make<string | null>("clerk-token");
   const sessionIdentity = { accountId: "account-1" };
+
   const wakeups = yield* SubscriptionRef.make<{
     readonly sequence: number;
     readonly reason: ConnectionWakeups.ConnectionWakeup;
@@ -75,20 +82,24 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
     sequence: 0,
     reason: "application-active",
   });
+
   const statusRequests = yield* Ref.make(
     new Map<
       string,
       Deferred.Deferred<RelayEnvironmentStatusResponse, ManagedRelay.ManagedRelayClientError>
     >(),
   );
+
   for (const environment of environments) {
     const request = yield* Deferred.make<
       RelayEnvironmentStatusResponse,
       ManagedRelay.ManagedRelayClientError
     >();
+
     yield* Ref.update(statusRequests, (current) => {
       const next = new Map(current);
       next.set(environment.environmentId, request);
+
       return next;
     });
   }
@@ -98,13 +109,17 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
     listEnvironments: () =>
       Effect.gen(function* () {
         const count = yield* Ref.updateAndGet(listCalls, (current) => current + 1);
+
         if (count >= 2) {
           yield* Deferred.succeed(secondListCall, undefined);
         }
+
         const failure = yield* Ref.get(listFailure);
+
         if (failure) {
           return yield* failure;
         }
+
         return yield* Ref.get(listedEnvironments);
       }),
     getEnvironmentStatus: ({ environmentId }) =>
@@ -126,10 +141,12 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
     getAgentActivitySnapshot: () => Effect.die("unused"),
     resetTokenCache: Effect.void,
   } satisfies ManagedRelay.ManagedRelayClient["Service"]);
+
   const connectivity = Connectivity.Connectivity.of({
     status: SubscriptionRef.get(networkStatus),
     changes: SubscriptionRef.changes(networkStatus),
   });
+
   const layer = RelayEnvironmentDiscovery.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -192,11 +209,13 @@ describe("RelayEnvironmentDiscovery", () => {
       const harness = yield* makeHarness();
       yield* Effect.gen(function* () {
         const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+
         const atoms = createRelayEnvironmentDiscoveryAtoms(
           Atom.runtime(
             Layer.succeed(RelayEnvironmentDiscovery.RelayEnvironmentDiscovery, discovery),
           ),
         );
+
         const registry = AtomRegistry.make();
         yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
 
@@ -204,31 +223,39 @@ describe("RelayEnvironmentDiscovery", () => {
           Effect.exit(atoms.refresh.run(registry, undefined)),
           { startImmediately: true },
         );
+
         yield* SubscriptionRef.changes(discovery.state).pipe(
           Stream.filter((state) => state.environments.size === environments.length),
           Stream.runHead,
         );
+
         const coalescedRefresh = yield* Effect.forkChild(
           Effect.exit(atoms.refresh.run(registry, undefined)),
           { startImmediately: true },
         );
+
         yield* Ref.set(harness.listedEnvironments, [environments[1]!]);
+
         const mutationRefresh = yield* Effect.forkChild(
           Effect.exit(atoms.refreshAfterMutation.run(registry, undefined)),
           { startImmediately: true },
         );
 
         const requests = yield* Ref.get(harness.statusRequests);
+
         for (const environment of environments) {
           yield* Deferred.succeed(
             requests.get(environment.environmentId)!,
             status(environment, "online"),
           );
         }
+
         const results = yield* Fiber.joinAll([refresh, coalescedRefresh, mutationRefresh]);
+
         for (const result of results) {
           expect(result._tag).toBe("Success");
         }
+
         expect(yield* Ref.get(harness.listCalls)).toBe(2);
         const complete = yield* SubscriptionRef.get(discovery.state);
         expect([...complete.environments.keys()]).toEqual([environments[1]!.environmentId]);
@@ -249,6 +276,7 @@ describe("RelayEnvironmentDiscovery", () => {
           Stream.runHead,
           Effect.map(Option.getOrThrow),
         );
+
         expect(
           [...checking.environments.values()].every((entry) => entry.availability === "checking"),
         ).toBe(true);
@@ -267,6 +295,7 @@ describe("RelayEnvironmentDiscovery", () => {
           Stream.runHead,
           Effect.map(Option.getOrThrow),
         );
+
         expect(
           partiallyResolved.environments.get(environments[0]!.environmentId)?.availability,
         ).toBe("checking");
@@ -299,12 +328,14 @@ describe("RelayEnvironmentDiscovery", () => {
         );
 
         const requests = yield* Ref.get(harness.statusRequests);
+
         for (const environment of environments) {
           yield* Deferred.succeed(
             requests.get(environment.environmentId)!,
             status(environment, "online"),
           );
         }
+
         yield* discovery.refresh;
 
         const after = yield* SubscriptionRef.get(discovery.state);
@@ -326,12 +357,14 @@ describe("RelayEnvironmentDiscovery", () => {
         yield* Effect.gen(function* () {
           const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
           const requests = yield* Ref.get(harness.statusRequests);
+
           for (const environment of environments) {
             yield* Deferred.succeed(
               requests.get(environment.environmentId)!,
               status(environment, "online"),
             );
           }
+
           yield* discovery.refresh;
 
           const offlineFiber = yield* SubscriptionRef.changes(discovery.state).pipe(
@@ -339,6 +372,7 @@ describe("RelayEnvironmentDiscovery", () => {
             Stream.runHead,
             Effect.forkChild,
           );
+
           yield* SubscriptionRef.set(harness.networkStatus, "offline");
           yield* Fiber.join(offlineFiber);
           expect((yield* SubscriptionRef.get(discovery.state)).environments.size).toBe(2);
@@ -353,6 +387,7 @@ describe("RelayEnvironmentDiscovery", () => {
   it.effect("publishes listing failures without rejecting the refresh command", () =>
     Effect.gen(function* () {
       const networkStatus = yield* SubscriptionRef.make<NetworkStatus>("online");
+
       const client = ManagedRelay.ManagedRelayClient.of({
         relayUrl: "https://relay.example.test",
         listEnvironments: () =>
@@ -378,6 +413,7 @@ describe("RelayEnvironmentDiscovery", () => {
         getAgentActivitySnapshot: () => Effect.die("unused"),
         resetTokenCache: Effect.void,
       } satisfies ManagedRelay.ManagedRelayClient["Service"]);
+
       const layer = RelayEnvironmentDiscovery.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -404,8 +440,8 @@ describe("RelayEnvironmentDiscovery", () => {
 
         const state = yield* SubscriptionRef.get(discovery.state);
         expect(state.refreshing).toBe(false);
+        expect(Option.getOrThrow(state.error)).toBeInstanceOf(ConnectionTransientError);
         expect(Option.getOrThrow(state.error)).toMatchObject({
-          _tag: "ConnectionTransientError",
           reason: "timeout",
           message: `Relay environment listing timed out. ${NETWORK_BLOCKING_HINT}`,
         });
@@ -419,12 +455,14 @@ describe("RelayEnvironmentDiscovery", () => {
       yield* Effect.gen(function* () {
         const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
         const requests = yield* Ref.get(harness.statusRequests);
+
         for (const environment of environments) {
           yield* Deferred.succeed(
             requests.get(environment.environmentId)!,
             status(environment, "online"),
           );
         }
+
         yield* discovery.refresh;
         expect((yield* SubscriptionRef.get(discovery.state)).environments.size).toBe(2);
 
@@ -456,6 +494,7 @@ describe("RelayEnvironmentDiscovery", () => {
       yield* Effect.gen(function* () {
         const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
         const requests = yield* Ref.get(harness.statusRequests);
+
         for (const environment of environments) {
           yield* Deferred.succeed(
             requests.get(environment.environmentId)!,
@@ -468,6 +507,7 @@ describe("RelayEnvironmentDiscovery", () => {
         yield* Effect.yieldNow;
 
         yield* harness.wake("credentials-changed");
+
         const populated = yield* SubscriptionRef.changes(discovery.state).pipe(
           Stream.filter(
             (state) => state.environments.size === environments.length && !state.refreshing,
@@ -475,6 +515,7 @@ describe("RelayEnvironmentDiscovery", () => {
           Stream.runHead,
           Effect.map(Option.getOrThrow),
         );
+
         expect(Option.isNone(populated.error)).toBe(true);
         expect(yield* Ref.get(harness.listCalls)).toBe(1);
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
@@ -490,24 +531,29 @@ describe("RelayEnvironmentDiscovery", () => {
         yield* Effect.gen(function* () {
           const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
           const requests = yield* Ref.get(harness.statusRequests);
+
           for (const environment of environments) {
             yield* Deferred.succeed(
               requests.get(environment.environmentId)!,
               status(environment, "online"),
             );
           }
+
           // Let the scoped connectivity and wakeup subscriptions start before signing in.
           yield* Effect.yieldNow;
           yield* harness.wake("credentials-changed");
+
           const signedIn = yield* SubscriptionRef.changes(discovery.state).pipe(
             Stream.filter((state) => state.listed && !state.refreshing),
             Stream.runHead,
             Effect.map(Option.getOrThrow),
           );
+
           expect([...signedIn.environments.keys()]).toEqual([environments[0]!.environmentId]);
 
           yield* Ref.set(harness.listedEnvironments, environments);
           yield* harness.wake(reason);
+
           const relisted = yield* SubscriptionRef.changes(discovery.state).pipe(
             Stream.filter(
               (state) => state.environments.size === environments.length && !state.refreshing,
@@ -515,6 +561,7 @@ describe("RelayEnvironmentDiscovery", () => {
             Stream.runHead,
             Effect.map(Option.getOrThrow),
           );
+
           expect([...relisted.environments.keys()]).toEqual(
             environments.map((environment) => environment.environmentId),
           );
@@ -540,12 +587,14 @@ describe("RelayEnvironmentDiscovery", () => {
         // Let the wakeup reach discovery while the first refresh still holds the lock.
         yield* Effect.yieldNow;
         const requests = yield* Ref.get(harness.statusRequests);
+
         for (const environment of environments) {
           yield* Deferred.succeed(
             requests.get(environment.environmentId)!,
             status(environment, "online"),
           );
         }
+
         yield* Fiber.join(refreshFiber);
 
         const relisted = yield* SubscriptionRef.changes(discovery.state).pipe(
@@ -555,6 +604,7 @@ describe("RelayEnvironmentDiscovery", () => {
           Stream.runHead,
           Effect.map(Option.getOrThrow),
         );
+
         expect([...relisted.environments.keys()]).toEqual(
           environments.map((environment) => environment.environmentId),
         );
@@ -584,16 +634,19 @@ describe("RelayEnvironmentDiscovery", () => {
           yield* harness.wake(reason);
           yield* Effect.yieldNow;
         }
+
         // Waits on the lock behind every refresh the wakeups queued.
         const lastRefresh = yield* Effect.forkChild(discovery.refresh);
         yield* Effect.yieldNow;
         const requests = yield* Ref.get(harness.statusRequests);
+
         for (const environment of environments) {
           yield* Deferred.succeed(
             requests.get(environment.environmentId)!,
             status(environment, "online"),
           );
         }
+
         yield* Fiber.join(refreshFiber);
         yield* Fiber.join(lastRefresh);
 
@@ -609,12 +662,14 @@ describe("RelayEnvironmentDiscovery", () => {
       yield* Effect.gen(function* () {
         const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
         const requests = yield* Ref.get(harness.statusRequests);
+
         for (const environment of environments) {
           yield* Deferred.succeed(
             requests.get(environment.environmentId)!,
             status(environment, "online"),
           );
         }
+
         yield* Effect.yieldNow;
         yield* discovery.refresh;
         const settled = yield* SubscriptionRef.get(discovery.state);
@@ -643,12 +698,14 @@ describe("RelayEnvironmentDiscovery", () => {
       yield* Effect.gen(function* () {
         const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
         const requests = yield* Ref.get(harness.statusRequests);
+
         for (const environment of environments) {
           yield* Deferred.succeed(
             requests.get(environment.environmentId)!,
             status(environment, "online"),
           );
         }
+
         yield* Effect.yieldNow;
         yield* discovery.refresh;
         const settled = yield* SubscriptionRef.get(discovery.state);
@@ -704,12 +761,14 @@ describe("RelayEnvironmentDiscovery", () => {
         );
 
         const requests = yield* Ref.get(harness.statusRequests);
+
         for (const environment of environments) {
           yield* Deferred.succeed(
             requests.get(environment.environmentId)!,
             status(environment, "online"),
           );
         }
+
         yield* Fiber.join(refreshFiber);
         yield* Effect.yieldNow;
 

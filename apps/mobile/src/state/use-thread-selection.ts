@@ -35,6 +35,7 @@ import {
   useSavedRemoteConnection,
 } from "./use-remote-environment-registry";
 import { useThreadOutboxMessages } from "./use-thread-outbox";
+
 type ThreadSelectionRouteParams = {
   readonly environmentId?: string | string[];
   readonly threadId?: string | string[];
@@ -42,6 +43,7 @@ type ThreadSelectionRouteParams = {
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
+
   return first === undefined || first.trim().length === 0 ? null : first;
 }
 
@@ -50,6 +52,7 @@ function latestUserMessageAt(
 ): OrchestrationV2ThreadShell["latestUserMessageAt"] {
   for (let index = projection.messages.length - 1; index >= 0; index -= 1) {
     const message = projection.messages[index];
+
     if (message?.role === "user") {
       return message.createdAt;
     }
@@ -65,8 +68,10 @@ function threadDetailToShell(
   const thread = projection.thread;
   const latestRun = deriveLatestThreadRun(projection);
   const runtime = deriveThreadRuntime(projection);
+
   const pendingRequest =
     projection.runtimeRequests.find((request) => request.status === "pending") ?? null;
+
   return presentThreadShell(environmentId, {
     id: thread.id,
     projectId: thread.projectId,
@@ -120,6 +125,7 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
   const routeThreadId = firstRouteParam(routeParams.threadId);
   // Retain the last complete thread ref while closing routes drop params.
   const [lastRouteThreadRef, setLastRouteThreadRef] = useState<ScopedThreadRef | null>(null);
+
   if (
     routeEnvironmentId !== null &&
     routeThreadId !== null &&
@@ -131,6 +137,7 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
       threadId: ThreadId.make(routeThreadId),
     });
   }
+
   const selectedThreadRef =
     routeEnvironmentId !== null && routeThreadId !== null
       ? lastRouteThreadRef?.environmentId === routeEnvironmentId &&
@@ -141,27 +148,36 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
             threadId: ThreadId.make(routeThreadId),
           }
       : lastRouteThreadRef;
+
   const selectedThreadShell = useQuietThreadShell(selectedThreadRef);
+
   const selectedThreadKey =
     selectedThreadRef === null
       ? null
       : scopedThreadKey(selectedThreadRef.environmentId, selectedThreadRef.threadId);
+
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
   const creationOutcome = useAtomValue(pendingThreadCreationOutcomesAtom);
+
   const { pendingCreation, detailRef: selectedThreadDetailRef } = selectThreadCreationDetail({
     threadRef: selectedThreadRef,
     threadKey: selectedThreadKey,
     queuedMessagesByThreadKey,
     outcomes: creationOutcome,
   });
+
   const [previousCreation, setPreviousCreation] = useState<PendingThreadCreation | null>(null);
+
   const needsDetail =
     selectedThreadShell === null || pendingCreation !== null || previousCreation !== null;
+
   const selectedThreadDetailState = useEnvironmentThread(
     needsDetail ? (selectedThreadDetailRef?.environmentId ?? null) : null,
     needsDetail ? (selectedThreadDetailRef?.threadId ?? null) : null,
   );
+
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
+
   const selectedThread =
     selectedThreadShell ??
     (selectedThreadRef !== null && selectedThreadDetail !== null
@@ -169,12 +185,14 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
       : pendingCreation !== null
         ? pendingThreadCreationShell(pendingCreation.message, resolve)
         : null);
+
   const resolvedCreation = resolvePendingThreadCreation({
     threadKey: selectedThreadKey,
     pending: pendingCreation,
     previous: previousCreation,
     detail: selectedThreadDetail,
   });
+
   // Compare pendingCreation contents; new render-time objects would otherwise continually set state.
   const creationUnchanged =
     resolvedCreation === previousCreation ||
@@ -182,10 +200,13 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
       previousCreation !== null &&
       resolvedCreation.message === previousCreation.message &&
       resolvedCreation.outcome === previousCreation.outcome);
+
   if (!creationUnchanged) {
     setPreviousCreation(resolvedCreation);
   }
+
   const selectedThreadCreation = creationUnchanged ? previousCreation : resolvedCreation;
+
   const selectedProjectRef: ScopedProjectRef | null =
     selectedThread === null
       ? null
@@ -193,6 +214,7 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
           environmentId: selectedThread.environmentId,
           projectId: selectedThread.projectId,
         };
+
   const selectedThreadProject = useProject(selectedProjectRef);
   const selectedEnvironmentId = selectedThread?.environmentId ?? null;
   const selectedEnvironmentConnection = useSavedRemoteConnection(selectedEnvironmentId);
@@ -213,5 +235,6 @@ type ThreadSelectionState = ReturnType<typeof useResolvedThreadSelection>;
 
 export function useThreadSelection(): ThreadSelectionState {
   const route = useRoute<RouteProp<Record<string, ThreadSelectionRouteParams | undefined>>>();
+
   return useResolvedThreadSelection(route.params);
 }

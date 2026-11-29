@@ -15,7 +15,9 @@ export function useTallEnoughToFold(enabled = true) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the fold depends on the rendered height, which only the DOM knows
   useLayoutEffect(() => {
     const content = ref.current;
+
     if (!enabled || !content) return;
+
     // The observer reports after the browser's own layout and flushes before paint, so the first
     // frame is already folded. Measuring here instead would force a layout mid-commit.
     return observeResize(content, (entries) => {
@@ -24,5 +26,6 @@ export function useTallEnoughToFold(enabled = true) {
       setTallEnough(height >= FOLDED_HEIGHT_REM * 2 * remPx);
     });
   }, [enabled]);
+
   return { ref, tallEnough: enabled && tallEnough };
 }

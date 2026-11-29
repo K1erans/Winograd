@@ -188,6 +188,7 @@ export function GuideStop({
                 {otherFiles.map((file) => {
                   const diff = files.get(file.path);
                   const stat = diff === undefined ? null : getDiffLineStat([diff]);
+
                   return (
                     <li key={file.path} className="border-border/60 not-first:border-t">
                       <Collapsible>

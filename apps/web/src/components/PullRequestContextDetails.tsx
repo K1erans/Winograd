@@ -12,6 +12,7 @@ export function PullRequestContextDetails({ metadata }: { metadata: PullRequestC
   const gt = useGT();
   const messages = useMessages();
   const state = resolvePullRequestState(metadata, messages);
+
   // A context chip carries the change request's URL alone, so the URL names its host.
   const term = changeRequestTermKind(
     (
@@ -19,6 +20,7 @@ export function PullRequestContextDetails({ metadata }: { metadata: PullRequestC
       sourceControlClients.get(undefined)
     ).changeRequest,
   );
+
   return (
     <div className="max-w-80 space-y-1 overflow-hidden py-0.5 text-left">
       <div className="flex items-center gap-1.5 text-xs font-medium">

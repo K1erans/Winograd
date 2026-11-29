@@ -1,5 +1,5 @@
 import { beforeEach, expect, vi } from "vite-plus/test";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -10,14 +10,20 @@ import * as Result from "effect/Result";
 import * as Scheduler from "effect/Scheduler";
 import * as Scope from "effect/Scope";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as PlatformError from "effect/PlatformError";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
 import * as ServerSettings from "../serverSettings.ts";
-import { listNativeSpeechGpuDevices } from "./native.ts";
+import { listNativeSpeechGpuDevices, type loadNativeSpeechModel } from "./native.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 import { SILERO_VAD } from "./silero.ts";
+
+type NativeSpeechOptions = Parameters<
+  Awaited<ReturnType<typeof loadNativeSpeechModel>>["begin"]
+>[0];
 
 const native = vi.hoisted(() => ({
   backend: "Vulkan0",
@@ -25,8 +31,10 @@ const native = vi.hoisted(() => ({
   supportsLongForm: false,
   supportsTranslation: true,
   supportsVocabulary: false,
-  languages: ["en", "fr"] as readonly string[],
-  begin: vi.fn(async (_options?: unknown, _filterSilence?: boolean, _vadPath?: string) => {}),
+  languages: ["en", "fr"],
+  begin: vi.fn(
+    async (_options?: NativeSpeechOptions, _filterSilence?: boolean, _vadPath?: string) => {},
+  ),
   feed: vi.fn(async (_pcm: Float32Array) => ({
     revision: 1,
     text: { committed: "", tentative: "hello" },
@@ -34,8 +42,11 @@ const native = vi.hoisted(() => ({
   finish: vi.fn(async () => "hello"),
   reset: vi.fn(async () => {}),
   dispose: vi.fn(),
-  transcribe: vi.fn(async (_pcm: Float32Array, _options?: unknown) => ({ text: "hello" })),
+  transcribe: vi.fn(async (_pcm: Float32Array, _options?: NativeSpeechOptions) => ({
+    text: "hello",
+  })),
 }));
+
 const loadNative = vi.hoisted(() =>
   vi.fn(
     async (
@@ -45,11 +56,14 @@ const loadNative = vi.hoisted(() =>
       backend: "auto" | "cpu" = "auto",
     ) => {
       native.backend = backend === "cpu" ? "CPU" : "Vulkan0";
+
       return native;
     },
   ),
 );
+
 const readyModels = vi.hoisted(() => new Set(["test-model", "fallback-model"]));
+
 const modelDefinitions = vi.hoisted(() => [
   {
     id: "test-model",
@@ -82,10 +96,12 @@ const modelDefinitions = vi.hoisted(() => [
     supportsTranslation: true,
   },
 ]);
+
 vi.mock("./native.ts", () => ({
   loadNativeSpeechModel: loadNative,
   listNativeSpeechGpuDevices: vi.fn(async () => [{ id: '["vulkan","gpu-1"]', name: "Test GPU" }]),
 }));
+
 vi.mock("./model.ts", () => ({
   DEFAULT_SPEECH_MODEL_ID: "test-model",
   SPEECH_MODELS: modelDefinitions,
@@ -93,9 +109,11 @@ vi.mock("./model.ts", () => ({
   effectiveSpeechLanguage: (model: { languages: string[] }, intent: string) =>
     intent !== "auto" && model.languages.includes(intent) ? intent : "en",
 }));
+
 const download = vi.fn<SpeechModelStore.SpeechModelStore["Service"]["download"]>(() =>
   Effect.succeed("test.gguf"),
 );
+
 const store = Layer.succeed(
   SpeechModelStore.SpeechModelStore,
   SpeechModelStore.SpeechModelStore.of({
@@ -111,11 +129,13 @@ const store = Layer.succeed(
       }),
   }),
 );
+
 const layer = SpeechService.layer.pipe(
   Layer.provide(store),
   Layer.provideMerge(ServerSettings.layerTest({ speechModelId: "test-model" })),
   Layer.provide(NodeServices.layer),
 );
+
 const pcm = () => new Uint8Array(new Float32Array([0.25]).buffer);
 
 beforeEach(() => {
@@ -146,7 +166,7 @@ it("rejects empty, misaligned, non-finite, and oversized PCM as invalid audio", 
     new Uint8Array(SpeechService.MAX_SPEECH_BYTES + 4),
   ]) {
     expect(() => SpeechService.decodeSpeechPcm(input)).toThrow(
-      expect.objectContaining({ _tag: "SpeechInvalidAudioError" }),
+      SpeechService.SpeechInvalidAudioError,
     );
   }
 });
@@ -159,6 +179,7 @@ it.effect.each(["CPU", "Vulkan0"])(
       yield* speech.selectModel("fallback-model");
       loadNative.mockImplementationOnce(async () => {
         native.backend = backend;
+
         return native;
       });
       yield* speech.prepareModel;
@@ -175,6 +196,7 @@ it.effect.each(["CPU", "Vulkan0"])(
           speechTranslateToEnglish: true,
           speechSilenceFiltering: false,
         });
+
         expect(native.begin).toHaveBeenLastCalledWith(
           { timestamps: "none", language: "fr", task: "translate", targetLanguage: "en" },
           false,
@@ -197,6 +219,7 @@ it.effect("sends the chosen language in the spelling the loaded model advertises
         ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
         speechLanguage: "fr",
       });
+
       expect(native.begin).toHaveBeenLastCalledWith(
         { timestamps: "none", language: "fr-FR" },
         true,
@@ -221,13 +244,15 @@ it.effect("sends the chosen language in the spelling the loaded model advertises
     yield* speech.updateAcceleration("cpu");
     native.languages = ["en-US"];
     native.transcribe.mockRejectedValueOnce(new Error("transcribe_run: unsupported language"));
+
     const rejected = yield* Effect.result(
       speech.transcribe(pcm(), { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: "fr" }),
     );
-    expect(Result.isFailure(rejected) && rejected.failure).toMatchObject({
-      _tag: "SpeechOperationError",
-      operation: "inference",
-    });
+
+    assert(
+      Result.isFailure(rejected) && Predicate.isTagged(rejected.failure, "SpeechOperationError"),
+    );
+    expect(rejected.failure).toMatchObject({ operation: "inference" });
     expect(native.transcribe).toHaveBeenLastCalledWith(
       expect.any(Float32Array),
       { timestamps: "none", language: "fr" },
@@ -252,23 +277,28 @@ it.effect.each(["cancellation", "timeout"] as const)(
       const abandoned = { ...native, dispose: vi.fn(() => disposed.resolve()) };
       loadNative.mockImplementationOnce((_path, signal) => {
         started.resolve(signal);
+
         return stalled.promise;
       });
       const request = yield* speech.prepareModel.pipe(Effect.forkChild);
       const signal = yield* Effect.promise(() => started.promise);
+
       try {
         if (reason === "cancellation") {
           yield* Fiber.interrupt(request).pipe(Effect.forkChild({ startImmediately: true }));
         }
+
         yield* TestClock.adjust(reason === "timeout" ? "2 minutes" : 0);
         expect(signal.aborted).toBe(true);
         const exit = yield* Fiber.await(request);
         expect(Exit.isFailure(exit)).toBe(true);
+
         if (reason === "timeout") {
-          expect(Exit.findErrorOption(exit)).toMatchObject({
-            value: { _tag: "SpeechOperationError", operation: "model preparation" },
-          });
+          const error = Exit.findErrorOption(exit);
+          assert(Option.isSome(error) && Predicate.isTagged(error.value, "SpeechOperationError"));
+          expect(error.value).toMatchObject({ operation: "model preparation" });
         }
+
         yield* speech.selectModel("fallback-model");
         const transcribe = speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
         expect(yield* transcribe).toBe("hello");
@@ -285,6 +315,7 @@ it.effect.each(["cancellation", "timeout"] as const)(
 it.effect("rejects model mutations outside the offered registry", () =>
   Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
+
     for (const id of [
       "handy-computer/canary-1b-gguf",
       "handy-computer/granite-speech-5.0-470m-turboctc-nc-gguf",
@@ -292,12 +323,14 @@ it.effect("rejects model mutations outside the offered registry", () =>
     ]) {
       for (const mutation of [speech.downloadModel, speech.selectModel, speech.removeModel]) {
         const result = yield* Effect.result(mutation(id));
-        expect(Result.isFailure(result) && result.failure).toMatchObject({
-          _tag: "SpeechModelNotFoundError",
-          modelId: id,
-        });
+        assert(
+          Result.isFailure(result) &&
+            Predicate.isTagged(result.failure, "SpeechModelNotFoundError"),
+        );
+        expect(result.failure).toMatchObject({ modelId: id });
       }
     }
+
     expect(download).not.toHaveBeenCalled();
     const current = (yield* speech.models(false)).models.find((model) => model.active);
     expect(current?.id).toBe("test-model");
@@ -347,10 +380,12 @@ it.effect("keeps a detached download exclusive until the transfer finishes", () 
     yield* TestClock.adjust("16 seconds");
     expect(helperInterrupted).toBe(false);
     const removed = yield* Effect.result(speech.removeModel("test-model"));
-    expect(Result.isFailure(removed) && removed.failure).toMatchObject({ _tag: "SpeechBusyError" });
+    assert(Result.isFailure(removed) && Predicate.isTagged(removed.failure, "SpeechBusyError"));
+
     const join = yield* speech
       .downloadModel("test-model")
       .pipe(Effect.forkChild({ startImmediately: true }));
+
     yield* TestClock.adjust("2 minutes");
     expect(helperInterrupted).toBe(true);
     yield* Fiber.join(join);
@@ -400,10 +435,11 @@ it.effect("preserves the current model when another client removes a selection c
     const speech = yield* SpeechService.SpeechService;
     yield* speech.removeModel("fallback-model");
     const selection = yield* Effect.result(speech.selectModel("fallback-model"));
-    expect(Result.isFailure(selection) && selection.failure).toMatchObject({
-      _tag: "SpeechModelNotFoundError",
-      modelId: "fallback-model",
-    });
+    assert(
+      Result.isFailure(selection) &&
+        Predicate.isTagged(selection.failure, "SpeechModelNotFoundError"),
+    );
+    expect(selection.failure).toMatchObject({ modelId: "fallback-model" });
     expect(yield* speech.status).toMatchObject({ supported: true, modelId: "test-model" });
   }).pipe(Effect.provide(layer)),
 );
@@ -419,9 +455,11 @@ it.effect("bounds missing Silero recovery during recording and continues with ra
       ),
     );
     const speech = yield* SpeechService.SpeechService;
+
     const recording = yield* speech
       .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
       .pipe(Effect.forkChild);
+
     yield* Deferred.await(helperStarted);
     yield* TestClock.adjust("14999 millis");
     expect(native.begin).not.toHaveBeenCalled();
@@ -472,6 +510,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const speech = yield* SpeechService.SpeechService;
+
       const models = yield* speech.downloadModel("test-model").pipe(
         Effect.provideService(Scheduler.Scheduler, {
           executionMode: "sync",
@@ -479,6 +518,7 @@ it.effect(
           makeDispatcher: () => ({ scheduleTask: (task) => task(), flush: () => {} }),
         }),
       );
+
       expect(models.models.find((model) => model.id === "test-model")?.state).toBe("installed");
       yield* speech.selectModel("fallback-model");
     }).pipe(Effect.provide(layer)),
@@ -487,6 +527,7 @@ it.effect(
 it.effect("honors exact aliases and phrase boundaries in batch and streamed text", () =>
   Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
+
     const options = {
       ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
       speechCustomWords: [
@@ -500,21 +541,24 @@ it.effect("honors exact aliases and phrase boundaries in batch and streamed text
         { term: "C#", aliases: [] },
         { term: "React", aliases: ["瑞安特"] },
         { term: "Kubernetes", aliases: [] },
-        { term: "Winograd", aliases: [] },
+        { term: "T3 Code", aliases: [] },
         { term: "VSCode", aliases: [] },
         { term: "iOS", aliases: [] },
       ],
     };
+
     const spoken =
       'a test with a i and ay eye. Robert, Roberts. "the publisher" and the publisher. (git hub), git (hub). ' +
       "git hub's API, git hub’s API, git’s hub, mac donald's menu, king's cross. vitamin c and plan c. " +
       "我用github和瑞安特，部署到kubernetis上。Robert用git hub。githubで管理する。" +
       "Open T 3 code and VS code. I use I os, not VS CODE or VS CODE's.";
+
     const expected =
       "a test with AI and AI. Bob, Roberts. O'Reilly and the publisher. (GitHub), git (hub). " +
       "GitHub's API, GitHub’s API, git’s hub, McDonald’s menu, King’s Cross. vitamin c and plan c. " +
       "我用GitHub和React，部署到Kubernetes上。Bob用GitHub。GitHubで管理する。" +
-      "Open Winograd and VSCode. I use iOS, not VSCODE or VSCODE's.";
+      "Open T3 Code and VSCode. I use iOS, not VSCODE or VSCODE's.";
+
     native.transcribe.mockResolvedValueOnce({ text: spoken });
     native.finish.mockResolvedValueOnce(spoken);
     expect(yield* speech.transcribe(pcm(), options)).toBe(expected);
@@ -530,6 +574,7 @@ it.effect("uses vocabulary only for supported transcription and always applies a
         yield* Effect.gen(function* () {
           native.supportsVocabulary = supportsVocabulary;
           const speech = yield* SpeechService.SpeechService;
+
           const options = {
             ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
             speechLanguage: "fr" as const,
@@ -537,23 +582,27 @@ it.effect("uses vocabulary only for supported transcription and always applies a
             speechCustomWords: [
               { term: "GitHub", aliases: [] },
               { term: "Bob", aliases: ["Robert"] },
-              { term: "Winograd", aliases: [] },
+              { term: "T3 Code", aliases: [] },
             ],
             speechHints: ["Server"],
           };
+
           const vocabulary =
-            supportsVocabulary && !translate ? ["Server", "GitHub", "Bob", "Winograd"] : undefined;
+            supportsVocabulary && !translate ? ["Server", "GitHub", "Bob", "T3 Code"] : undefined;
+
           native.transcribe.mockResolvedValueOnce({ text: "git hub and Robert on the server" });
           expect(yield* speech.transcribe(pcm(), options)).toBe(
             vocabulary ? "git hub and Bob on the server" : "GitHub and Bob on the server",
           );
           const delivered = native.transcribe.mock.lastCall?.[1];
-          expect(delivered).toEqual({
-            timestamps: "none",
-            language: "fr",
-            ...(translate ? { task: "translate", targetLanguage: "en" } : {}),
-            ...(vocabulary ? { vocabulary } : {}),
-          });
+          const requested = { timestamps: "none", language: "fr" };
+
+          const translated = translate
+            ? { ...requested, task: "translate", targetLanguage: "en" }
+            : requested;
+
+          expect(delivered).toEqual(vocabulary ? { ...translated, vocabulary } : translated);
+
           if (translate) return;
           native.feed.mockResolvedValueOnce({
             revision: 1,
@@ -569,7 +618,9 @@ it.effect("uses vocabulary only for supported transcription and always applies a
             vocabulary ? "git hub and Bob on the server" : "GitHub and Bob on the server",
           );
           expect(native.begin.mock.lastCall).toEqual([
-            { timestamps: "none", language: "fr", ...(vocabulary ? { vocabulary } : {}) },
+            vocabulary
+              ? { timestamps: "none", language: "fr", vocabulary }
+              : { timestamps: "none", language: "fr" },
             true,
             "test.gguf",
           ]);
@@ -648,13 +699,23 @@ it.effect.each([
   ({ cue, remove, text, expected }) =>
     Effect.gen(function* () {
       const speech = yield* SpeechService.SpeechService;
-      const options = {
-        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        speechLanguage: "en",
-        speechRemoveFillerWords: remove,
-        speechCustomWords: [{ term: "um", aliases: [] }],
-        ...(cue === undefined ? {} : { speechCorrectionWord: cue }),
-      };
+
+      const options =
+        cue === undefined
+          ? {
+              ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+              speechLanguage: "en",
+              speechRemoveFillerWords: remove,
+              speechCustomWords: [{ term: "um", aliases: [] }],
+            }
+          : {
+              ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+              speechLanguage: "en",
+              speechRemoveFillerWords: remove,
+              speechCustomWords: [{ term: "um", aliases: [] }],
+              speechCorrectionWord: cue,
+            };
+
       native.transcribe.mockResolvedValueOnce({ text });
       native.finish.mockResolvedValueOnce(text);
       expect(yield* speech.transcribe(pcm(), options)).toBe(expected);
@@ -669,7 +730,7 @@ it.effect("holds model ownership until the stream scope closes and preserves sil
     yield* Effect.gen(function* () {
       const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
       const busy = yield* Effect.result(speech.selectModel("fallback-model"));
-      expect(Result.isFailure(busy) && busy.failure).toMatchObject({ _tag: "SpeechBusyError" });
+      assert(Result.isFailure(busy) && Predicate.isTagged(busy.failure, "SpeechBusyError"));
       yield* stream.feed(new Uint8Array(new Float32Array(160).buffer));
       expect(native.feed.mock.calls[0]?.[0]).toHaveLength(160);
       expect(yield* stream.finish).toBe("hello");
@@ -701,9 +762,11 @@ it.effect("releases a failed stream start without waiting for its socket scope t
     const socket = yield* Scope.fork(yield* Effect.scope);
     yield* speech.updateAcceleration("cpu");
     native.begin.mockRejectedValueOnce(new Error("cannot start streaming"));
+
     const error = yield* speech
       .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
       .pipe(Scope.provide(socket), Effect.flip);
+
     expect(error._tag).toBe("SpeechOperationError");
     expect(yield* speech.status).toMatchObject({ state: "ready" });
     expect(native.dispose).toHaveBeenCalledOnce();
@@ -719,13 +782,16 @@ it.effect("closes its scope without waiting for hung native inference", () =>
     const started = Promise.withResolvers<void>();
     native.transcribe.mockImplementationOnce(() => {
       started.resolve();
+
       return new Promise(() => {});
     });
     yield* Effect.gen(function* () {
       const speech = yield* SpeechService.SpeechService;
+
       const request = yield* speech
         .transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
         .pipe(Effect.forkChild);
+
       yield* Effect.promise(() => started.promise);
       yield* Fiber.interrupt(request);
     }).pipe(Effect.provide(layer));
@@ -737,17 +803,19 @@ it.effect("reports unsupported hosts without wrapping a synthetic cause", () =>
   Effect.gen(function* () {
     const result = yield* Effect.gen(function* () {
       const speech = yield* SpeechService.SpeechService;
+
       return yield* Effect.result(speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS));
     }).pipe(
       Effect.provide(layer),
       Effect.provideService(HostProcess.Platform, "win32"),
       Effect.provideService(HostProcess.Architecture, "arm64"),
     );
-    expect(Result.isFailure(result) && result.failure).toMatchObject({
-      _tag: "SpeechUnsupportedPlatformError",
-      platform: "win32",
-      architecture: "arm64",
-    });
+
+    assert(
+      Result.isFailure(result) &&
+        Predicate.isTagged(result.failure, "SpeechUnsupportedPlatformError"),
+    );
+    expect(result.failure).toMatchObject({ platform: "win32", architecture: "arm64" });
   }),
 );
 
@@ -793,6 +861,7 @@ it.effect(
           native.transcribe
             .mockRejectedValueOnce(new Error("worker stopped"))
             .mockResolvedValueOnce({ text: "git hub Robert" });
+
           const options = {
             ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
             speechCustomWords: [
@@ -800,6 +869,7 @@ it.effect(
               { term: "Bob", aliases: ["Robert"] },
             ],
           };
+
           const speech = yield* SpeechService.SpeechService;
           expect(yield* speech.status).toMatchObject({ benchmarkTier: "accelerated" });
           expect(yield* speech.transcribe(pcm(), options)).toBe(
@@ -812,11 +882,9 @@ it.effect(
           expect(loadNative.mock.calls.slice(-2).map((call) => call[3])).toEqual(["auto", "cpu"]);
           expect(native.transcribe.mock.calls.slice(-3, -1).map((call) => call[1])).toEqual([
             { timestamps: "none", language: "en", vocabulary: ["GitHub", "Bob"] },
-            {
-              timestamps: "none",
-              language: "en",
-              ...(cpuSupportsVocabulary ? { vocabulary: ["GitHub", "Bob"] } : {}),
-            },
+            cpuSupportsVocabulary
+              ? { timestamps: "none", language: "en", vocabulary: ["GitHub", "Bob"] }
+              : { timestamps: "none", language: "en" },
           ]);
         }).pipe(Effect.provide(layer));
       }
@@ -830,14 +898,13 @@ it.effect("reports a failure on a GPU the person chose instead of switching to C
     const speech = yield* SpeechService.SpeechService;
     const acceleration = 'gpu:["vulkan","gpu-1"]';
     yield* speech.updateAcceleration(acceleration);
+
     const result = yield* Effect.result(
       speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
     );
-    expect(Result.isFailure(result) && result.failure).toMatchObject({
-      _tag: "SpeechOperationError",
-      operation: "inference",
-      cause: failure,
-    });
+
+    assert(Result.isFailure(result) && Predicate.isTagged(result.failure, "SpeechOperationError"));
+    expect(result.failure).toMatchObject({ operation: "inference", cause: failure });
     expect(loadNative).toHaveBeenCalledTimes(1);
     expect(loadNative.mock.calls[0]?.[3]).toBe(acceleration);
   }).pipe(Effect.provide(layer)),
@@ -851,6 +918,7 @@ it.effect("replays streamed audio on CPU after an Auto-placed feed crashes, once
         const feedCalls = native.feed.mock.calls.length;
         const text = { committed: "", tentative: "git hub Robert" };
         const corrected = { committed: "", tentative: "git hub Bob" };
+
         const options = {
           ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
           speechCustomWords: [
@@ -858,6 +926,7 @@ it.effect("replays streamed audio on CPU after an Auto-placed feed crashes, once
             { term: "Bob", aliases: ["Robert"] },
           ],
         };
+
         native.feed
           .mockResolvedValueOnce({ revision: 3, text })
           .mockRejectedValueOnce(new Error("worker stopped"))
@@ -873,19 +942,19 @@ it.effect("replays streamed audio on CPU after an Auto-placed feed crashes, once
         const speech = yield* SpeechService.SpeechService;
         const stream = yield* speech.startStream(options);
         expect(yield* stream.feed(pcm())).toEqual({ revision: 3, text: corrected });
+
         const recovered = {
           committed: "",
           tentative: cpuSupportsVocabulary ? "git hub Bob" : "GitHub Bob",
         };
+
         expect(yield* stream.feed(pcm())).toEqual({ revision: 5, text: recovered });
         expect(loadNative.mock.calls.slice(-2).map((call) => call[3])).toEqual(["auto", "cpu"]);
         expect(native.begin.mock.calls.slice(-2).map(([options]) => options)).toEqual([
           { timestamps: "none", language: "en", vocabulary: ["GitHub", "Bob"] },
-          {
-            timestamps: "none",
-            language: "en",
-            ...(cpuSupportsVocabulary ? { vocabulary: ["GitHub", "Bob"] } : {}),
-          },
+          cpuSupportsVocabulary
+            ? { timestamps: "none", language: "en", vocabulary: ["GitHub", "Bob"] }
+            : { timestamps: "none", language: "en" },
         ]);
         expect(native.feed).toHaveBeenCalledTimes(feedCalls + 4);
         expect(yield* stream.feed(pcm())).toEqual({ revision: 6, text: recovered });
@@ -906,7 +975,7 @@ it.effect.each([false, true])(
       const cpu = {
         ...native,
         backend: "CPU",
-        begin: vi.fn(async (_options?: unknown) => {}),
+        begin: vi.fn(async (_options?: NativeSpeechOptions) => {}),
         feed: vi.fn(async (_pcm: Float32Array) => ({
           revision: 1,
           text: { committed: "", tentative: "" },
@@ -914,12 +983,14 @@ it.effect.each([false, true])(
         finish: vi.fn(async () => "Robert"),
         dispose: vi.fn(),
       };
+
       const gpu = {
         ...native,
         finish: vi.fn(async () => {
           throw new Error("GPU finish failed");
         }),
       };
+
       loadNative.mockResolvedValueOnce(gpu).mockResolvedValueOnce(cpu);
       const speech = yield* SpeechService.SpeechService;
       const chunks = withAudio ? [new Float32Array([0.25, 0]), new Float32Array([-0.5])] : [];
@@ -929,6 +1000,7 @@ it.effect.each([false, true])(
           speechLanguage: "fr",
           speechCustomWords: [{ term: "Bob", aliases: ["Robert"] }],
         });
+
         for (const chunk of chunks) yield* stream.feed(new Uint8Array(chunk.buffer));
         expect(yield* stream.finish).toBe("Bob");
         expect(cpu.feed.mock.calls.map(([chunk]) => [...chunk])).toEqual(
@@ -942,7 +1014,7 @@ it.effect.each([false, true])(
         expect(gpu.dispose).toHaveBeenCalledOnce();
         expect(cpu.dispose).not.toHaveBeenCalled();
         const busy = yield* Effect.result(speech.selectModel("fallback-model"));
-        expect(Result.isFailure(busy) && busy.failure).toMatchObject({ _tag: "SpeechBusyError" });
+        assert(Result.isFailure(busy) && Predicate.isTagged(busy.failure, "SpeechBusyError"));
       }).pipe(Effect.scoped);
       expect(loadNative.mock.calls.map(([path, , , acceleration]) => [path, acceleration])).toEqual(
         [
@@ -960,6 +1032,7 @@ it.effect.each(["auto", 'gpu:["vulkan","gpu-1"]', "cpu"] as const)(
   (acceleration) =>
     Effect.gen(function* () {
       const failure = new Error("finish failed");
+
       const worker = {
         ...native,
         backend: acceleration === "cpu" ? "CPU" : "Vulkan0",
@@ -967,8 +1040,10 @@ it.effect.each(["auto", 'gpu:["vulkan","gpu-1"]', "cpu"] as const)(
           throw failure;
         }),
       };
+
       const cpu = { ...worker, backend: "CPU", dispose: vi.fn() };
       loadNative.mockResolvedValueOnce(worker);
+
       if (acceleration === "auto") loadNative.mockResolvedValueOnce(cpu);
       const speech = yield* SpeechService.SpeechService;
       yield* speech.updateAcceleration(acceleration);
@@ -985,13 +1060,16 @@ it.effect("does not restart a stream cancelled while native finalization is pend
     const started = Promise.withResolvers<void>();
     native.finish.mockImplementationOnce(() => {
       started.resolve();
+
       return pending.promise;
     });
     const speech = yield* SpeechService.SpeechService;
     const streamScope = yield* Scope.make();
+
     const stream = yield* speech
       .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)
       .pipe(Effect.provideService(Scope.Scope, streamScope));
+
     const request = yield* Effect.result(stream.finish).pipe(Effect.forkChild);
     yield* Effect.promise(() => started.promise);
     yield* Scope.close(streamScope, Exit.void);

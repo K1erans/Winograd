@@ -37,6 +37,7 @@ test(
       active: false,
       state: "downloadable",
     } satisfies EnvironmentSpeechModel;
+
     let installed = false;
     await browser.route(/\/api\/voice\/status$/, (route) => {
       const status = {
@@ -52,6 +53,7 @@ test(
         modelUnloadTimeout: "never",
         gpuDevices: [],
       } satisfies EnvironmentSpeechStatus;
+
       return route.fulfill({ json: status });
     });
     await browser.route(/\/api\/voice\/models(?:\?|$)/, (route) =>
@@ -61,6 +63,7 @@ test(
     );
     await browser.route(/\/api\/voice\/models\/download$/, (route) => {
       installed = true;
+
       return route.fulfill({
         json: { models: [{ ...model, active: true, state: "installed" }] },
       });
@@ -70,8 +73,10 @@ test(
       const oldMicrophone = { kind: "audioinput", deviceId: "desk", label: "Desk microphone" };
       const newMicrophone = { kind: "audioinput", deviceId: "usb", label: "USB microphone" };
       const { promise: held, resolve: markHeld } = Promise.withResolvers<void>();
+
       const { promise: old, resolve: release } =
         Promise.withResolvers<Array<typeof oldMicrophone>>();
+
       let holdNext = false;
       let current = oldMicrophone;
       const media = navigator.mediaDevices;
@@ -81,6 +86,7 @@ test(
           if (!holdNext) return Promise.resolve([current]);
           holdNext = false;
           markHeld();
+
           return old;
         },
       });
@@ -118,6 +124,7 @@ test(
     await download.waitFor();
     await browser.evaluate(() => {
       window.voiceSetupDevices.holdNext();
+
       return null;
     });
     await download.tap();
@@ -125,6 +132,7 @@ test(
     await browser.evaluate(async () => {
       await window.voiceSetupDevices.held;
       window.voiceSetupDevices.replaceMicrophone();
+
       return null;
     });
     await screen.getByRole("combobox", "Microphone", { exact: true }).tap();
@@ -133,15 +141,18 @@ test(
 
     await browser.evaluate(async () => {
       await window.voiceSetupDevices.releaseOld();
+
       return null;
     });
     await app.screenshot("microphones-after-both-refreshes");
+
     const labels = await browser.evaluate(() =>
       Array.from(
         document.querySelectorAll('[role="listbox"] [role="option"]'),
         (option) => option.textContent?.trim() ?? "",
       ),
     );
+
     expect(labels, "The microphone picker lists only the current devices").toEqual([
       "System default",
       "USB microphone",

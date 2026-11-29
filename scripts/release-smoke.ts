@@ -72,18 +72,20 @@ function copyWorkspaceManifestFixture(targetRoot: string): void {
   // Fork tarballs that file: dependencies install from.
   for (const forks of ["apps/mobile/deps", "apps/web/deps"]) {
     const source = NodePath.resolve(repoRoot, forks);
+
     if (NodeFS.existsSync(source)) {
       NodeFS.cpSync(source, NodePath.resolve(targetRoot, forks), { recursive: true });
     }
   }
 
   const patchesDirectory = NodePath.resolve(repoRoot, "patches");
+
   if (NodeFS.existsSync(patchesDirectory)) {
     NodeFS.cpSync(patchesDirectory, NodePath.resolve(targetRoot, "patches"), { recursive: true });
   }
 }
 
-function writeMacManifestFixtures(targetRoot: string): { arm64Path: string; x64Path: string } {
+function writeMacManifestFixtures(targetRoot: string) {
   const assetDirectory = NodePath.resolve(targetRoot, "release-assets");
   NodeFS.mkdirSync(assetDirectory, { recursive: true });
 
@@ -125,10 +127,7 @@ releaseDate: '2026-03-08T10:36:07.540Z'
   return { arm64Path, x64Path };
 }
 
-function writeWindowsManifestFixtures(
-  targetRoot: string,
-  channel: string,
-): { arm64Path: string; x64Path: string } {
+function writeWindowsManifestFixtures(targetRoot: string, channel: string) {
   const assetDirectory = NodePath.resolve(targetRoot, "release-assets");
   NodeFS.mkdirSync(assetDirectory, { recursive: true });
 
@@ -170,15 +169,13 @@ releaseDate: '2026-03-08T10:36:07.540Z'
   return { arm64Path, x64Path };
 }
 
-function writeWindowsBuilderDebugFixtures(targetRoot: string): {
-  arm64Path: string;
-  x64Path: string;
-} {
+function writeWindowsBuilderDebugFixtures(targetRoot: string) {
   const assetDirectory = NodePath.resolve(targetRoot, "release-assets");
   NodeFS.mkdirSync(assetDirectory, { recursive: true });
 
   const arm64Path = NodePath.resolve(assetDirectory, "builder-debug-win-arm64.yml");
   const x64Path = NodePath.resolve(assetDirectory, "builder-debug-win-x64.yml");
+
   const debugFixture = `arm64:
   firstOrDefaultFilePatterns:
     - '**/*'
@@ -192,6 +189,7 @@ nsis:
 
   return { arm64Path, x64Path };
 }
+
 function assertContains(haystack: string, needle: string, message: string): void {
   if (!haystack.includes(needle)) {
     throw new Error(message);
@@ -205,6 +203,7 @@ function assertExists(path: string, message: string): void {
 }
 
 function assertPackageVersion(path: string, version: string): void {
+  // SAFETY: package.json is a JSON object; version is compared, not trusted.
   const packageJson = JSON.parse(NodeFS.readFileSync(path, "utf8")) as {
     readonly version?: unknown;
   };
@@ -280,6 +279,7 @@ try {
       encoding: "utf8",
     },
   );
+
   assertContains(
     nightlyReleaseMetadata,
     "version=9.9.10-nightly.20260413.321",
@@ -297,19 +297,27 @@ try {
   );
 
   const { arm64Path, x64Path } = writeMacManifestFixtures(tempRoot);
+
   const { arm64Path: winArm64Path, x64Path: winX64Path } = writeWindowsManifestFixtures(
     tempRoot,
     "latest",
   );
+
   const mergedWindowsManifestPath = NodePath.resolve(tempRoot, "release-assets/latest.yml");
+
   const { arm64Path: nightlyWinArm64Path, x64Path: nightlyWinX64Path } =
     writeWindowsManifestFixtures(tempRoot, "nightly");
+
   const mergedNightlyWindowsManifestPath = NodePath.resolve(tempRoot, "release-assets/nightly.yml");
+
   const { arm64Path: previewWinArm64Path, x64Path: previewWinX64Path } =
     writeWindowsManifestFixtures(tempRoot, "preview");
+
   const mergedPreviewWindowsManifestPath = NodePath.resolve(tempRoot, "release-assets/preview.yml");
+
   const { arm64Path: winDebugArm64Path, x64Path: winDebugX64Path } =
     writeWindowsBuilderDebugFixtures(tempRoot);
+
   NodeChildProcess.execFileSync(
     process.execPath,
     [
@@ -346,10 +354,12 @@ try {
     "T3-Code-9.9.9-smoke.0-x64.exe",
     "Merged Windows manifest is missing the x64 asset.",
   );
+
   const mergedNightlyWindowsManifest = NodeFS.readFileSync(
     mergedNightlyWindowsManifestPath,
     "utf8",
   );
+
   assertContains(
     mergedNightlyWindowsManifest,
     "T3-Code-9.9.9-smoke.0-arm64.exe",
@@ -360,10 +370,12 @@ try {
     "T3-Code-9.9.9-smoke.0-x64.exe",
     "Merged nightly Windows manifest is missing the x64 asset.",
   );
+
   const mergedPreviewWindowsManifest = NodeFS.readFileSync(
     mergedPreviewWindowsManifestPath,
     "utf8",
   );
+
   assertContains(
     mergedPreviewWindowsManifest,
     "T3-Code-9.9.9-smoke.0-arm64.exe",

@@ -24,6 +24,7 @@ function TimelineAction({ shared }: { shared: boolean }) {
       </SharedTooltipProvider>
     );
   }
+
   return (
     <Tooltip>
       <TooltipTrigger>Timeline action</TooltipTrigger>
@@ -41,6 +42,7 @@ it.each([
   "scrolling with a $focus-focused hovered trigger (shared: $shared) keeps it open: $keptOpen",
   async (c) => {
     const onScroll = vi.fn();
+
     await using screen = await render(
       <TooltipScrollDismissArea
         data-testid="timeline"
@@ -51,7 +53,9 @@ it.each([
         <div className="h-96" />
       </TooltipScrollDismissArea>,
     );
+
     const trigger = screen.getByRole("button", { name: "Timeline action" });
+
     if (c.focus === "mouse") {
       // A press closes the tooltip; hovering again reopens it with mouse focus kept.
       await userEvent.click(trigger);
@@ -59,6 +63,7 @@ it.each([
     } else {
       await userEvent.keyboard("{Tab}");
     }
+
     await userEvent.hover(trigger);
     await expect.element(trigger).toHaveFocus();
     await expect.element(page.getByText("Description")).toBeVisible();
@@ -90,6 +95,7 @@ it("closes a hovered tooltip when the combobox list scrolls under a stationary p
       </ComboboxPopup>
     </Combobox>,
   );
+
   await userEvent.click(screen.getByText("Projects"));
   const trigger = page.getByText("Remote project");
   await userEvent.hover(trigger);
@@ -112,6 +118,7 @@ it("refreshes an open shared tooltip's label and links aria-describedby on focus
       </SharedTooltipTrigger>
     </SharedTooltipProvider>,
   );
+
   const trigger = screen.getByRole("button", { name: "Copy" });
   await userEvent.keyboard("{Tab}");
   await expect.element(trigger).toHaveFocus();
@@ -142,6 +149,7 @@ it("refreshes a pending shared tooltip if its label changes during the open dela
       </SharedTooltipTrigger>
     </SharedTooltipProvider>,
   );
+
   const trigger = screen.getByRole("button", { name: "Copy" });
   await userEvent.hover(trigger);
   await screen.rerender(
@@ -166,14 +174,17 @@ it("opens a shared tooltip in place the first time", async () => {
       </SharedTooltipProvider>
     </div>,
   );
+
   // Focus opens it at once, while a position transition would still be running.
   await userEvent.keyboard("{Tab}");
   await expect.element(page.getByText("Description")).toBeVisible();
+
   const moving = document
     .getAnimations()
     .filter((animation) => animation instanceof CSSTransition)
     .map((transition) => transition.transitionProperty)
     .filter((property) => ["top", "left", "right", "bottom", "transform"].includes(property));
+
   expect(moving).toEqual([]);
 });
 
@@ -190,6 +201,7 @@ it("closes the shared tooltip when its open trigger is removed", async () => {
       </SharedTooltipTrigger>
     </SharedTooltipProvider>
   );
+
   await using screen = await render(tree(true));
   await userEvent.keyboard("{Tab}");
   await expect.element(screen.getByRole("button", { name: "Reaction" })).toHaveFocus();
@@ -211,6 +223,7 @@ it("closes the shared tooltip when its control becomes disabled", async () => {
       </SharedTooltipTrigger>
     </SharedTooltipProvider>
   );
+
   await using screen = await render(tree(false));
   // Hover, not focus: disabling a focused button blurs it, which would close the tooltip anyway.
   await userEvent.hover(screen.getByRole("button", { name: "Refresh" }));
@@ -235,6 +248,7 @@ it("keeps another trigger's pending open when a trigger is disabled", async () =
       </SharedTooltipTrigger>
     </SharedTooltipProvider>
   );
+
   await using screen = await render(tree(false));
   await userEvent.hover(screen.getByRole("button", { name: "First" }));
   await userEvent.hover(screen.getByRole("button", { name: "Second" }));
@@ -251,6 +265,7 @@ it("shows the shared tooltip when keyboard focus lands on a control inside a wra
       </SharedTooltipTrigger>
     </SharedTooltipProvider>,
   );
+
   await userEvent.keyboard("{Tab}");
   await expect.element(screen.getByRole("button", { name: "Maximize" })).toHaveFocus();
   await expect.element(page.getByText("Maximize panel")).toBeVisible();

@@ -36,6 +36,7 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
     const sourceId = ThreadId.make("fork-source");
     const targetId = ThreadId.make("fork-target");
     const providerInstanceId = ProviderInstanceId.make("codex");
+
     const source: OrchestrationV2AppThread = {
       id: sourceId,
       projectId: ProjectId.make("project"),
@@ -61,6 +62,7 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
       snoozedAt: null,
       lastVisitedAt: null,
     };
+
     yield* sink.write({
       events: [
         {
@@ -72,6 +74,7 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
         },
       ],
     });
+
     const plannedFork = {
       commandId: CommandId.make("fork"),
       commandType: "thread.fork",
@@ -92,6 +95,7 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
         },
       ],
     };
+
     yield* sink.write({
       events: [
         {

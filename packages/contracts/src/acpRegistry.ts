@@ -19,13 +19,16 @@ export function officialAcpRegistryIconUrlForAgentId(
   if (agentId === null || agentId === undefined || !ACP_REGISTRY_AGENT_ID_PATTERN.test(agentId)) {
     return null;
   }
+
   return `https://${ACP_REGISTRY_CDN_HOSTNAME}/registry/v1/latest/${agentId}.svg`;
 }
 
 export function resolveOfficialAcpRegistryIconUrl(icon: string | null | undefined): string | null {
   if (!icon) return null;
+
   try {
     const url = new URL(icon);
+
     if (
       url.protocol !== "https:" ||
       url.hostname !== ACP_REGISTRY_CDN_HOSTNAME ||
@@ -35,6 +38,7 @@ export function resolveOfficialAcpRegistryIconUrl(icon: string | null | undefine
     ) {
       return null;
     }
+
     return url.href;
   } catch {
     return null;
@@ -42,9 +46,11 @@ export function resolveOfficialAcpRegistryIconUrl(icon: string | null | undefine
 }
 
 export const AcpRegistryDistribution = Schema.Literals(["binary", "npx", "uvx"]);
+
 export type AcpRegistryDistribution = typeof AcpRegistryDistribution.Type;
 
 export const AcpRegistryIntegrity = Schema.Literals(["sha256", "registry"]);
+
 export type AcpRegistryIntegrity = typeof AcpRegistryIntegrity.Type;
 
 export const ACP_REGISTRY_MAX_AGENTS = 512;
@@ -56,6 +62,7 @@ export const AcpRegistrySearchInput = Schema.Struct({
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: ACP_REGISTRY_MAX_AGENTS })),
   ),
 });
+
 export type AcpRegistrySearchInput = typeof AcpRegistrySearchInput.Type;
 
 const AcpRegistryUrl = Schema.String.check(Schema.isMaxLength(2_048));
@@ -73,16 +80,19 @@ export const AcpRegistrySearchAgent = Schema.Struct({
   distribution: AcpRegistryDistribution,
   integrity: AcpRegistryIntegrity,
 });
+
 export type AcpRegistrySearchAgent = typeof AcpRegistrySearchAgent.Type;
 
 export const AcpRegistrySearchResult = Schema.Struct({
   agents: Schema.Array(AcpRegistrySearchAgent).check(Schema.isMaxLength(ACP_REGISTRY_MAX_AGENTS)),
 });
+
 export type AcpRegistrySearchResult = typeof AcpRegistrySearchResult.Type;
 
 export const AcpRegistryPrepareInput = Schema.Struct({
   agentId: AcpRegistryAgentId,
 });
+
 export type AcpRegistryPrepareInput = typeof AcpRegistryPrepareInput.Type;
 
 export const AcpRegistryPrepareResult = Schema.Struct({
@@ -91,11 +101,13 @@ export const AcpRegistryPrepareResult = Schema.Struct({
   distribution: AcpRegistryDistribution,
   prepared: Schema.Literal(true),
 });
+
 export type AcpRegistryPrepareResult = typeof AcpRegistryPrepareResult.Type;
 
 export const AcpRegistryManagedBinaryUninstallInput = Schema.Struct({
   agentId: AcpRegistryAgentId,
 });
+
 export type AcpRegistryManagedBinaryUninstallInput =
   typeof AcpRegistryManagedBinaryUninstallInput.Type;
 
@@ -103,6 +115,7 @@ export const AcpRegistryManagedBinaryUninstallResult = Schema.Struct({
   agentId: AcpRegistryAgentId,
   removed: Schema.Boolean,
 });
+
 export type AcpRegistryManagedBinaryUninstallResult =
   typeof AcpRegistryManagedBinaryUninstallResult.Type;
 
@@ -118,6 +131,7 @@ export const AcpRegistryProbeAuthMethod = Schema.Struct({
   envVarNames: Schema.optionalKey(Schema.Array(AcpRegistryProbeText).check(Schema.isMaxLength(16))),
   link: Schema.optionalKey(AcpRegistryUrl),
 });
+
 export type AcpRegistryProbeAuthMethod = typeof AcpRegistryProbeAuthMethod.Type;
 
 export const AcpRegistryUrlAuthAction = Schema.Struct({
@@ -127,17 +141,20 @@ export const AcpRegistryUrlAuthAction = Schema.Struct({
   createdAt: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
   expiresAt: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
 });
+
 export type AcpRegistryUrlAuthAction = typeof AcpRegistryUrlAuthAction.Type;
 
 export const AcpRegistryAcceptUrlAuthInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   elicitationId: AcpRegistryProbeText,
 });
+
 export type AcpRegistryAcceptUrlAuthInput = typeof AcpRegistryAcceptUrlAuthInput.Type;
 
 export const AcpRegistryAcceptUrlAuthResult = Schema.Struct({
   accepted: Schema.Boolean,
 });
+
 export type AcpRegistryAcceptUrlAuthResult = typeof AcpRegistryAcceptUrlAuthResult.Type;
 
 const AcpRegistrySessionId = TrimmedNonEmptyString.check(Schema.isMaxLength(1_024));
@@ -153,6 +170,7 @@ export const AcpRegistrySession = Schema.Struct({
   /** The imported thread still lacks the session's history, so importing again copies it. */
   nativeHistoryPending: Schema.optionalKey(Schema.Boolean),
 });
+
 export type AcpRegistrySession = typeof AcpRegistrySession.Type;
 
 export const AcpRegistryListSessionsInput = Schema.Struct({
@@ -160,6 +178,7 @@ export const AcpRegistryListSessionsInput = Schema.Struct({
   projectId: ProjectId,
   cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2_048))),
 });
+
 export type AcpRegistryListSessionsInput = typeof AcpRegistryListSessionsInput.Type;
 
 export const AcpRegistryListSessionsResult = Schema.Struct({
@@ -169,6 +188,7 @@ export const AcpRegistryListSessionsResult = Schema.Struct({
   canResume: Schema.Boolean,
   canDelete: Schema.Boolean,
 });
+
 export type AcpRegistryListSessionsResult = typeof AcpRegistryListSessionsResult.Type;
 
 export const AcpRegistryImportSessionInput = Schema.Struct({
@@ -180,12 +200,14 @@ export const AcpRegistryImportSessionInput = Schema.Struct({
     Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
   ),
 });
+
 export type AcpRegistryImportSessionInput = typeof AcpRegistryImportSessionInput.Type;
 
 export const AcpRegistryImportSessionResult = Schema.Struct({
   threadId: ThreadId,
   imported: Schema.Boolean,
 });
+
 export type AcpRegistryImportSessionResult = typeof AcpRegistryImportSessionResult.Type;
 
 export const AcpRegistryDeleteSessionInput = Schema.Struct({
@@ -193,9 +215,11 @@ export const AcpRegistryDeleteSessionInput = Schema.Struct({
   projectId: ProjectId,
   sessionId: AcpRegistrySessionId,
 });
+
 export type AcpRegistryDeleteSessionInput = typeof AcpRegistryDeleteSessionInput.Type;
 
 export const AcpRegistryDeleteSessionResult = Schema.Struct({ deleted: Schema.Literal(true) });
+
 export type AcpRegistryDeleteSessionResult = typeof AcpRegistryDeleteSessionResult.Type;
 
 const AcpRegistryProviderId = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
@@ -212,17 +236,20 @@ export const AcpRegistryConfigurableProvider = Schema.Struct({
     }),
   ),
 });
+
 export type AcpRegistryConfigurableProvider = typeof AcpRegistryConfigurableProvider.Type;
 
 export const AcpRegistryListProvidersInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   projectId: ProjectId,
 });
+
 export type AcpRegistryListProvidersInput = typeof AcpRegistryListProvidersInput.Type;
 
 export const AcpRegistryListProvidersResult = Schema.Struct({
   providers: Schema.Array(AcpRegistryConfigurableProvider).check(Schema.isMaxLength(64)),
 });
+
 export type AcpRegistryListProvidersResult = typeof AcpRegistryListProvidersResult.Type;
 
 export const AcpRegistrySetProviderInput = Schema.Struct({
@@ -239,9 +266,11 @@ export const AcpRegistrySetProviderInput = Schema.Struct({
     ),
   ),
 });
+
 export type AcpRegistrySetProviderInput = typeof AcpRegistrySetProviderInput.Type;
 
 export const AcpRegistrySetProviderResult = Schema.Struct({ configured: Schema.Literal(true) });
+
 export type AcpRegistrySetProviderResult = typeof AcpRegistrySetProviderResult.Type;
 
 export const AcpRegistryDisableProviderInput = Schema.Struct({
@@ -249,19 +278,23 @@ export const AcpRegistryDisableProviderInput = Schema.Struct({
   projectId: ProjectId,
   providerId: AcpRegistryProviderId,
 });
+
 export type AcpRegistryDisableProviderInput = typeof AcpRegistryDisableProviderInput.Type;
 
 export const AcpRegistryDisableProviderResult = Schema.Struct({ disabled: Schema.Literal(true) });
+
 export type AcpRegistryDisableProviderResult = typeof AcpRegistryDisableProviderResult.Type;
 
 export const AcpRegistryLogoutInput = Schema.Struct({
   instanceId: ProviderInstanceId,
 });
+
 export type AcpRegistryLogoutInput = typeof AcpRegistryLogoutInput.Type;
 
 export const AcpRegistryLogoutResult = Schema.Struct({
   loggedOut: Schema.Literal(true),
 });
+
 export type AcpRegistryLogoutResult = typeof AcpRegistryLogoutResult.Type;
 
 export const AcpRegistryProbeModel = Schema.Struct({
@@ -271,6 +304,7 @@ export const AcpRegistryProbeModel = Schema.Struct({
   // The reasoning control the agent advertises for this model; null when it has none.
   reasoningEffort: Schema.optionalKey(Schema.NullOr(ProviderOptionDescriptor)),
 });
+
 export type AcpRegistryProbeModel = typeof AcpRegistryProbeModel.Type;
 
 export const AcpRegistryProbeResult = Schema.Struct({
@@ -307,6 +341,7 @@ export const AcpRegistryProbeResult = Schema.Struct({
     ),
   ),
 });
+
 export type AcpRegistryProbeResult = typeof AcpRegistryProbeResult.Type;
 
 export const AcpRegistryOperationErrorReason = Schema.Literals([
@@ -335,6 +370,7 @@ export const AcpRegistryOperationErrorReason = Schema.Literals([
   "unsupported_distribution",
   "unsupported_platform",
 ]);
+
 export type AcpRegistryOperationErrorReason = typeof AcpRegistryOperationErrorReason.Type;
 
 export class AcpRegistryOperationError extends Schema.TaggedError<AcpRegistryOperationError>()(

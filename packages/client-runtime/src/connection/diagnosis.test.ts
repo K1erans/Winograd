@@ -71,6 +71,7 @@ describe("presentConnectionDiagnosis", () => {
       new RemoteEnvironmentAuthFetchError({ message: "Failed to fetch", cause: new TypeError() }),
       "relay",
     );
+
     // A learned LAN route makes the environment's usual route direct; the failure still names the relay.
     const diagnosis = diagnose(backoff(failure), "direct");
     expect(diagnosis?.headline).toBe("This device can't reach Mac mini's tunnel");
@@ -86,6 +87,7 @@ describe("presentConnectionDiagnosis", () => {
         cause: new TypeError("Failed to fetch"),
       }),
     );
+
     expect(diagnose(backoff(failure))?.headline).toBe("This device can't reach T3 Connect");
     expect(results(backoff(failure))).toEqual([
       "device:ok",
@@ -103,6 +105,7 @@ describe("presentConnectionDiagnosis", () => {
         status: 502,
       }),
     );
+
     const diagnosis = diagnose(backoff(failure));
     expect(diagnosis?.headline).toBe("T3 Connect returned an error");
     expect(diagnosis?.steps.join(" ")).not.toContain("this device");
@@ -121,13 +124,16 @@ describe("presentConnectionDiagnosis", () => {
       via: "relay",
       relayStatus: { status: "offline", endpointFailure: "tunnel_down", endpointStatus: 530 },
     });
+
     expect(diagnosis?.headline).toBe("Mac mini's tunnel is offline");
+
     const origin = presentConnectionDiagnosis({
       hostLabel: "Mac mini",
       state: AVAILABLE_CONNECTION_STATE,
       via: "direct",
       relayStatus: { status: "offline", endpointFailure: "origin_unreachable" },
     });
+
     expect(origin?.hops.map((hop) => hop.hop)).toEqual(["device", "relay", "tunnel", "server"]);
   });
 
@@ -136,6 +142,7 @@ describe("presentConnectionDiagnosis", () => {
       reason: "session-pending",
       detail: "Waiting for the T3 Connect sign-in to load.",
     });
+
     const diagnosis = diagnose(backoff(failure));
     expect(diagnosis?.headline).not.toContain("did not answer");
     expect(diagnosis?.hops.find((hop) => hop.result === "failed")?.hop).toBe("device");
@@ -160,6 +167,7 @@ describe("presentConnectionDiagnosis", () => {
         }),
       ),
     );
+
     expect(diagnosis?.headline).toBe("Mac mini is waiting for someone to approve this device");
     expect(diagnosis?.steps.join(" ")).toContain("wino auth connect-device approve K7QM-2XFD");
   });
@@ -172,6 +180,7 @@ describe("presentConnectionDiagnosis", () => {
         traceId: "trace-1",
       }),
     );
+
     const steps = diagnose(backoff(failure), "direct")?.steps.join(" ");
     expect(steps).not.toContain("Make sure Winograd is running");
     expect(steps).toMatch(/pair|sign in/i);
@@ -182,6 +191,7 @@ describe("presentConnectionDiagnosis", () => {
       reason: "authentication",
       detail: "Your cloud sign-in changed. Sign in again to authorize the environment.",
     });
+
     expect(results(backoff(failure))).not.toContainEqual(expect.stringMatching(/:ok$/));
   });
 
@@ -189,12 +199,14 @@ describe("presentConnectionDiagnosis", () => {
     const failure = mapRemoteEnvironmentError(
       new RemoteEnvironmentAuthFetchError({ message: "Failed to fetch", cause: new TypeError() }),
     );
+
     const diagnosis = presentConnectionDiagnosis({
       hostLabel: "Mac mini",
       state: backoff(failure),
       via: "direct",
       relayStatus: { status: "offline", endpointFailure: "tunnel_down", endpointStatus: 530 },
     });
+
     expect(diagnosis?.facts.map(([label]) => label)).not.toContain("HTTP status");
   });
 });

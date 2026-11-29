@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { Predicate } from "effect";
 
 export class WorkspaceRootNotExistsError extends Schema.TaggedError<WorkspaceRootNotExistsError>()(
   "WorkspaceRootNotExistsError",
@@ -78,6 +79,7 @@ export const WorkspacePathsError = Schema.Union([
   WorkspaceRootNotDirectoryError,
   WorkspacePathOutsideRootError,
 ]);
+
 export type WorkspacePathsError = typeof WorkspacePathsError.Type;
 
 export class WorkspacePaths extends Context.Service<
@@ -115,7 +117,7 @@ const make = Effect.gen(function* () {
     return yield* fileSystem.stat(normalizedWorkspaceRoot).pipe(
       Effect.matchEffect({
         onFailure: (cause) =>
-          cause.reason._tag === "NotFound"
+          Predicate.isTagged(cause.reason, "NotFound")
             ? Effect.succeed(null)
             : Effect.fail(
                 new WorkspaceRootStatFailedError({
@@ -136,11 +138,13 @@ const make = Effect.gen(function* () {
     const normalizedWorkspaceRoot = path.resolve(
       expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
     );
+
     let workspaceStat = yield* statWorkspaceRoot(
       workspaceRoot,
       normalizedWorkspaceRoot,
       "validate-existing",
     );
+
     if (!workspaceStat && options?.createIfMissing) {
       yield* fileSystem.makeDirectory(normalizedWorkspaceRoot, { recursive: true }).pipe(
         Effect.mapError(
@@ -158,18 +162,21 @@ const make = Effect.gen(function* () {
         "verify-created",
       );
     }
+
     if (!workspaceStat) {
       return yield* new WorkspaceRootNotExistsError({
         workspaceRoot,
         normalizedWorkspaceRoot,
       });
     }
+
     if (workspaceStat.type !== "Directory") {
       return yield* new WorkspaceRootNotDirectoryError({
         workspaceRoot,
         normalizedWorkspaceRoot,
       });
     }
+
     return normalizedWorkspaceRoot;
   });
 
@@ -183,10 +190,12 @@ const make = Effect.gen(function* () {
       }
 
       const absolutePath = path.resolve(input.workspaceRoot, input.relativePath);
+
       // Only the host separator becomes `/`: on POSIX `\` is a file name character.
       const relativeToRoot = path
         .relative(input.workspaceRoot, absolutePath)
         .replaceAll(path.sep, "/");
+
       if (
         relativeToRoot.length === 0 ||
         relativeToRoot === "." ||

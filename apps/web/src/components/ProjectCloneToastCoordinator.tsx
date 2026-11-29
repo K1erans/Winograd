@@ -31,9 +31,11 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { toastManager } from "./ui/toast";
 import { stackedThreadToast } from "./ui/toastHelpers";
+import { Predicate } from "effect";
 
 export function ProjectCloneToastCoordinator() {
   const { environments } = useEnvironments();
+
   return environments.map((environment) => (
     <EnvironmentCloneToasts
       key={environment.environmentId}
@@ -59,7 +61,8 @@ async function runCloneAction(
   action: () => Promise<AtomCommandResult<unknown, unknown>>,
 ) {
   const result = await action();
-  if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+  if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
     const error = squashAtomCommandFailure(result);
     toastManager.add(
       stackedThreadToast({
@@ -76,18 +79,23 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
   const toastHolds = useProjectCloneToastHolds();
   const handleNewThread = useNewThreadHandler();
   const { draftId: routeDraftId } = useParams({ strict: false });
+
   const cancelClone = useAtomCommand(sourceControlEnvironment.cancelProjectClone, {
     reportFailure: false,
   });
+
   const retryClone = useAtomCommand(sourceControlEnvironment.retryProjectClone, {
     reportFailure: false,
   });
+
   const removeClonedProject = useRemoveClonedProject();
   const toasts = useRef(new Map<ProjectId, TrackedToast>());
 
   const isViewingProjectDraft = (projectId: ProjectId) => {
     if (!routeDraftId) return false;
+    // SAFETY: the router only exposes draftId on draft routes, where it is a DraftId.
     const draft = useComposerDraftStore.getState().getDraftSession(routeDraftId as DraftId);
+
     return draft?.environmentId === environmentId && draft.projectId === projectId;
   };
 
@@ -98,24 +106,30 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens, updates and closes imperative toastManager toasts to match the current project clones
   useEffect(() => {
     const seen = new Set<ProjectId>();
+
     for (const clone of clones) {
       seen.add(clone.projectId);
       const key = renderKey(clone);
       const tracked = toasts.current.get(clone.projectId);
       const sameAttempt = tracked?.startedAt === clone.startedAt;
       const name = projectCloneDisplayName(clone);
+
       const closeToast = () => {
         const current = toasts.current.get(clone.projectId);
+
         if (!current) return;
         toastManager.close(current.toastId);
         toasts.current.delete(clone.projectId);
       };
+
       const ref = { environmentId, projectId: clone.projectId };
+
       if (isViewingProjectDraft(clone.projectId)) {
         silenceProjectCloneToasts(ref);
         closeToast();
         continue;
       }
+
       if (
         (isProjectCloneToastSilenced(ref) || toastHolds.has(scopedProjectKey(ref))) &&
         (clone.phase === "running" || clone.phase === "done")
@@ -123,7 +137,9 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
         closeToast();
         continue;
       }
+
       if (sameAttempt && tracked.renderedKey === key) continue;
+
       if (
         sameAttempt &&
         tracked.closed &&
@@ -134,9 +150,11 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
 
       const showToast = (options: ReturnType<typeof stackedThreadToast>) => {
         const rendered = { renderedKey: key, phase: clone.phase, startedAt: clone.startedAt };
+
         if (tracked && !tracked.closed) {
           toastManager.update(tracked.toastId, options);
           toasts.current.set(clone.projectId, { toastId: tracked.toastId, ...rendered });
+
           return;
         }
 
@@ -145,11 +163,13 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
           // Updates to a closing toast are ignored, even before it has been removed.
           onClose: () => {
             const current = toasts.current.get(clone.projectId);
+
             if (current?.toastId === toastId) {
               toasts.current.set(clone.projectId, { ...current, closed: true });
             }
           },
         });
+
         toasts.current.set(clone.projectId, { toastId, ...rendered });
       };
 
@@ -169,6 +189,7 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
           },
           data: { hideCopyButton: true },
         });
+
         showToast(options);
         continue;
       }
@@ -188,11 +209,13 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
           },
           data: { hideCopyButton: true },
         });
+
         showToast(options);
         continue;
       }
 
       const cancelled = clone.phase === "cancelled";
+
       const options = stackedThreadToast({
         type: cancelled ? "info" : "error",
         title: cancelled
@@ -210,21 +233,32 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
             );
           },
         },
-        data: {
-          ...(cancelled ? { hideCopyButton: true } : {}),
-          secondaryActionProps: {
-            children: m(msg("Remove project")),
-            onClick: () => {
-              void removeClonedProject({ environmentId, projectId: clone.projectId });
+        data: cancelled
+          ? {
+              hideCopyButton: true,
+              secondaryActionProps: {
+                children: m(msg("Remove project")),
+                onClick: () => {
+                  void removeClonedProject({ environmentId, projectId: clone.projectId });
+                },
+              },
+            }
+          : {
+              secondaryActionProps: {
+                children: m(msg("Remove project")),
+                onClick: () => {
+                  void removeClonedProject({ environmentId, projectId: clone.projectId });
+                },
+              },
             },
-          },
-        },
       });
+
       showToast(options);
     }
 
     for (const [projectId, tracked] of toasts.current) {
       if (seen.has(projectId)) continue;
+
       if (tracked.phase !== "done") toastManager.close(tracked.toastId);
       toasts.current.delete(projectId);
     }

@@ -48,6 +48,7 @@ export function isExternalCliDependency(id: string): boolean {
 
 export function shouldBundleCliDependency(id: string): boolean {
   if (id.startsWith("node:")) return false;
+
   return !isExternalCliDependency(id);
 }
 
@@ -59,12 +60,14 @@ export function selectCliRuntimeExternalDependencies(
   );
 }
 
-/** regionCount distinguishes a clean bundle from a changed marker format the scan cannot see. */
-export function findInlinedExternalPackages(source: string): {
+export interface InlinedExternalPackagesResult {
   readonly regionCount: number;
   readonly inlined: ReadonlyArray<string>;
   readonly inlinedPackages: ReadonlyArray<string>;
-} {
+}
+
+/** regionCount distinguishes a clean bundle from a changed marker format the scan cannot see. */
+export function findInlinedExternalPackages(source: string): InlinedExternalPackagesResult {
   // Rolldown marks each inlined module with a `//#region <path>` line; newer
   // releases (vite-plus 1.4) emit a bare `// <path>` line instead.
   const regionPattern = /^\/\/(?:#region)?[ \t]+(\S+)[ \t]*$/gm;
@@ -73,13 +76,17 @@ export function findInlinedExternalPackages(source: string): {
   let regionCount = 0;
   const inlined = new Set<string>();
   const inlinedPackages = new Set<string>();
+
   for (const region of source.matchAll(regionPattern)) {
     regionCount += 1;
     const regionPath = region[1] ?? "";
+
     for (const candidate of regionPath.matchAll(packagePattern)) {
       const name = candidate[1];
+
       if (name === undefined || name === ".pnpm") continue;
       inlinedPackages.add(name);
+
       if (isExternalCliDependency(name)) inlined.add(name);
     }
   }

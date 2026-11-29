@@ -3,11 +3,13 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import { Predicate } from "effect";
 
 // Hermes copies the string on every `trim()`, even when nothing changes.
 // Returning the original keeps repeated IDs shared after decode.
 const trim = (value: string) => {
   const trimmed = value.trim();
+
   return trimmed.length === value.length ? value : trimmed;
 };
 
@@ -20,12 +22,14 @@ export const TrimmedString = Schema.String.pipe(
     }),
   ),
 );
+
 // `make` and encode see untrimmed values; `isNonEmpty` would accept whitespace that encodes to an invalid empty string.
 const isNonBlank = Schema.makeFilter((value: string) => value.trim().length > 0, {
   expected: "a non-blank string",
   toJsonSchema: () => [{ minLength: 1 }, true],
   arbitraryConstraint: { minLength: 1 },
 });
+
 export const TrimmedNonEmptyString = TrimmedString.check(isNonBlank);
 
 // Git forbids ASCII space and control characters in ref names but allows Unicode whitespace such
@@ -33,8 +37,11 @@ export const TrimmedNonEmptyString = TrimmedString.check(isNonBlank);
 export function trimAsciiWhitespace(value: string): string {
   let start = 0;
   let end = value.length;
+
   while (start < end && isAsciiWhitespace(value.charCodeAt(start))) start++;
+
   while (end > start && isAsciiWhitespace(value.charCodeAt(end - 1))) end--;
+
   return end - start === value.length ? value : value.slice(start, end);
 }
 
@@ -50,6 +57,7 @@ const isNonBlankGitRefName = Schema.makeFilter(
     arbitraryConstraint: { minLength: 1 },
   },
 );
+
 /** A branch, ref or remote name. Unlike `TrimmedNonEmptyString`, it keeps Unicode whitespace. */
 export const GitRefName = Schema.String.pipe(
   Schema.decodeTo(
@@ -73,13 +81,20 @@ export const DpopFailureReason = Schema.Literals([
   "replay",
   "invalid_proof",
 ]);
+
 export type DpopFailureReason = typeof DpopFailureReason.Type;
 
 export const IsoDateTime = Schema.String;
+
 export type IsoDateTime = typeof IsoDateTime.Type;
 
-export const ForwardCompatibleOptional = <Value extends Schema.Top>(value: Value) => {
-  const decodeValue = Schema.decodeUnknownOption(value as never);
+export const ForwardCompatibleOptional = <
+  Value extends Schema.Top & { readonly DecodingServices: never },
+>(
+  value: Value,
+) => {
+  const decodeValue = Schema.decodeUnknownOption(value);
+
   // Unreadable values drop the key: an own undefined property is not JSON and fails RPC encoding.
   return Schema.optionalKey(Schema.Unknown).pipe(
     Schema.decodeTo(
@@ -87,7 +102,8 @@ export const ForwardCompatibleOptional = <Value extends Schema.Top>(value: Value
       SchemaTransformation.transformOptional<Value["Encoded"] | undefined, unknown>({
         decode: (raw) =>
           Option.isSome(raw) && Option.isSome(decodeValue(raw.value))
-            ? Option.some(raw.value as Value["Encoded"])
+            ? // SAFETY: decodeValue succeeded, confirming raw.value matches Value["Encoded"].
+              Option.some(raw.value as Value["Encoded"])
             : Option.none(),
         encode: (raw) => (Option.isSome(raw) && raw.value !== undefined ? raw : Option.none()),
       }),
@@ -95,13 +111,21 @@ export const ForwardCompatibleOptional = <Value extends Schema.Top>(value: Value
   );
 };
 
-export const ForwardCompatibleNullable = <Value extends Schema.Top>(value: Value) => {
-  const decodeValue = Schema.decodeUnknownOption(value as never);
+export const ForwardCompatibleNullable = <
+  Value extends Schema.Top & { readonly DecodingServices: never },
+>(
+  value: Value,
+) => {
+  const decodeValue = Schema.decodeUnknownOption(value);
+
   return Schema.Unknown.pipe(
     Schema.decodeTo(
       Schema.NullOr(value),
       SchemaTransformation.transform<Value["Encoded"] | null, unknown>({
-        decode: (raw) => (Option.isSome(decodeValue(raw)) ? (raw as Value["Encoded"]) : null),
+        decode: (raw) => {
+          // SAFETY: decodeValue succeeded, confirming raw matches Value["Encoded"].
+          return Option.isSome(decodeValue(raw)) ? (raw as Value["Encoded"]) : null;
+        },
         encode: (raw) => raw,
       }),
     ),
@@ -109,18 +133,24 @@ export const ForwardCompatibleNullable = <Value extends Schema.Top>(value: Value
 };
 
 /** Missing or unknown values decode to null; null encodes as absent for older clients requiring a literal. */
-export const OmittedWhenNull = <Value extends Schema.Top>(value: Value) => {
-  const decodeValue = Schema.decodeUnknownOption(value as never);
+export const OmittedWhenNull = <Value extends Schema.Top & { readonly DecodingServices: never }>(
+  value: Value,
+) => {
+  const decodeValue = Schema.decodeUnknownOption(value);
+
   return Schema.optionalKey(Schema.Unknown).pipe(
     Schema.decodeTo(
       Schema.NullOr(value),
       SchemaTransformation.transformOptional<Value["Encoded"] | null, unknown>({
-        decode: (raw) =>
-          Option.some(
+        decode: (raw) => {
+          // SAFETY: decodeValue succeeded, confirming raw.value matches Value["Encoded"].
+          const decoded =
             Option.isSome(raw) && Option.isSome(decodeValue(raw.value))
               ? (raw.value as Value["Encoded"])
-              : null,
-          ),
+              : null;
+
+          return Option.some(decoded);
+        },
         encode: (raw) =>
           Option.isSome(raw) && raw.value !== null ? Option.some(raw.value) : Option.none(),
       }),
@@ -136,9 +166,9 @@ const UnknownArrayElement = Schema.Unknown.pipe(
 );
 
 /** Prefer {@link ForwardCompatibleUnion} for tagged unions so malformed known members still fail. */
-export const ForwardCompatibleArray = <Element extends Schema.Top>(element: Element) =>
+export const ForwardCompatibleArray = <Element extends Schema.Top>(element: Element) => {
   // Exit derives its wire codec from the encoded shape, which keeps the union but drops recovery middleware.
-  Schema.Array(
+  const codec: Schema.Top = Schema.Array(
     Schema.Union([element, UnknownArrayElement]).pipe(
       Schema.catchEncoding(() => Effect.succeedSome(undefined)),
     ),
@@ -156,6 +186,7 @@ export const ForwardCompatibleArray = <Element extends Schema.Top>(element: Elem
             for (let index = 0; index < values.length; index++) {
               if (values[index] === undefined) return false;
             }
+
             return true;
           },
           { expected: "an array without holes" },
@@ -170,7 +201,12 @@ export const ForwardCompatibleArray = <Element extends Schema.Top>(element: Elem
         encode: (values) => values.filter((value) => value !== undefined),
       }),
     ),
-  ) as unknown as ForwardCompatibleArray<Element>;
+  );
+
+  // SAFETY: UnknownArrayElement only recovers decode holes; encoding emits Element["Encoded"][].
+  return codec as ForwardCompatibleArray<Element>;
+};
+
 export type ForwardCompatibleArray<Element extends Schema.Top> = Schema.Codec<
   ReadonlyArray<Element["Type"]>,
   ReadonlyArray<Element["Encoded"]>,
@@ -197,13 +233,17 @@ export const ForwardCompatibleUnion = <
   tag: Tag,
 ) => {
   const known = knownTags(members, tag);
-  const unknownMember = Schema.Struct({
+
+  // SAFETY: computed key is the literal Tag string.
+  const unknownMemberFields = {
     [tag]: Schema.String.check(
       Schema.makeFilter(
         (value: string) => !known.has(value) || `A known ${tag} must decode in full.`,
       ),
     ),
-  } as Record<Tag, Schema.String>).pipe(
+  } as Record<Tag, Schema.String>;
+
+  const unknownMember = Schema.Struct(unknownMemberFields).pipe(
     Schema.decodeTo(Schema.instanceOf(UnknownUnionMember<Tag>), {
       decode: SchemaGetter.transform(
         (raw: Record<string, string>) => new UnknownUnionMember(tag, raw[tag]!),
@@ -211,11 +251,13 @@ export const ForwardCompatibleUnion = <
       encode: SchemaGetter.forbidden(() => `Unknown ${tag} values are never sent.`),
     }),
   );
-  return Schema.Union([...members, unknownMember]) as unknown as ForwardCompatibleUnion<
-    Members,
-    Tag
-  >;
+
+  const union: Schema.Top = Schema.Union([...members, unknownMember]);
+
+  // SAFETY: unknownMember forbids encoding, so the encoded union stays Members[number]["Encoded"].
+  return union as ForwardCompatibleUnion<Members, Tag>;
 };
+
 export type ForwardCompatibleUnion<
   Members extends ReadonlyArray<Schema.Top>,
   Tag extends string,
@@ -229,13 +271,13 @@ export type ForwardCompatibleUnion<
 export const hasUnknownUnionTag = (
   members: ReadonlyArray<Schema.Top & { readonly fields: object }>,
   tag: string,
-): ((value: unknown) => boolean) => {
+): (<T>(value: T) => boolean) => {
   const known = knownTags(members, tag);
+
   return (value) =>
-    typeof value === "object" &&
-    value !== null &&
-    tag in value &&
-    !known.has((value as Record<string, unknown>)[tag] as string);
+    Predicate.isObjectOrArray(value) &&
+    Predicate.hasProperty(value, tag) &&
+    (!Predicate.isString(value[tag]) || !known.has(value[tag]));
 };
 
 export const isUnknownUnionMember = <A>(
@@ -257,9 +299,7 @@ export const ForwardCompatibleUnionArray = <
         ReadonlyArray<Members[number]["Type"] | UnknownUnionMember<Tag>>
       >({
         decode: (values) =>
-          values.filter((value) => !isUnknownUnionMember(value)) as ReadonlyArray<
-            Members[number]["Type"]
-          >,
+          values.filter((value): value is Members[number]["Type"] => !isUnknownUnionMember(value)),
         encode: (values) => values,
       }),
     ),
@@ -270,17 +310,29 @@ const knownTags = (
   tag: string,
 ): ReadonlySet<string> => {
   const tags = new Set<string>();
+
   for (const member of members) {
-    const field = (member.fields as Record<string, unknown>)[tag] as
-      | { readonly literal?: unknown; readonly literals?: ReadonlyArray<unknown> }
-      | undefined;
-    for (const literal of field?.literals ?? [field?.literal]) {
-      if (typeof literal !== "string") {
+    if (!Predicate.hasProperty(member.fields, tag)) {
+      throw new Error(`Every ForwardCompatibleUnion member needs a string literal ${tag}.`);
+    }
+
+    const field = member.fields[tag];
+
+    // Schema literals are callable, so `Predicate.isObject` would reject them.
+    const rawLiterals: ReadonlyArray<unknown> =
+      Predicate.hasProperty(field, "literals") && Array.isArray(field.literals)
+        ? field.literals
+        : [Predicate.hasProperty(field, "literal") ? field.literal : undefined];
+
+    for (const literal of rawLiterals) {
+      if (!Predicate.isString(literal)) {
         throw new Error(`Every ForwardCompatibleUnion member needs a string literal ${tag}.`);
       }
+
       tags.add(literal);
     }
   }
+
   return tags;
 };
 
@@ -289,35 +341,63 @@ const makeEntityId = <Brand extends string>(brand: Parameters<typeof Schema.bran
 };
 
 export const ThreadId = makeEntityId("ThreadId");
+
 export type ThreadId = typeof ThreadId.Type;
+
 export const ProjectId = makeEntityId("ProjectId");
+
 export type ProjectId = typeof ProjectId.Type;
+
 export const EnvironmentId = makeEntityId("EnvironmentId");
+
 export type EnvironmentId = typeof EnvironmentId.Type;
+
 export const CommandId = makeEntityId("CommandId");
+
 export type CommandId = typeof CommandId.Type;
+
 export const EventId = makeEntityId("EventId");
+
 export type EventId = typeof EventId.Type;
+
 export const MessageId = makeEntityId("MessageId");
+
 export type MessageId = typeof MessageId.Type;
+
 export const TurnId = makeEntityId("TurnId");
+
 export type TurnId = typeof TurnId.Type;
+
 export const RunId = makeEntityId("RunId");
+
 export type RunId = typeof RunId.Type;
+
 export const RunAttemptId = makeEntityId("RunAttemptId");
+
 export type RunAttemptId = typeof RunAttemptId.Type;
+
 export const NodeId = makeEntityId("NodeId");
+
 export type NodeId = typeof NodeId.Type;
+
 export const GuestShareId = makeEntityId("GuestShareId");
+
 export type GuestShareId = typeof GuestShareId.Type;
+
 export const GuestMessageId = makeEntityId("GuestMessageId");
+
 export type GuestMessageId = typeof GuestMessageId.Type;
+
 export const AuthSessionId = makeEntityId("AuthSessionId");
+
 export type AuthSessionId = typeof AuthSessionId.Type;
+
 export const RpcClientId = NonNegativeInt.pipe(Schema.brand("RpcClientId"));
+
 export type RpcClientId = typeof RpcClientId.Type;
 
 export const ClientSurface = Schema.Literals(["web", "desktop", "mobile", "cli"]);
+
 export type ClientSurface = typeof ClientSurface.Type;
 
 export const ClientOs = Schema.Literals([
@@ -330,47 +410,82 @@ export const ClientOs = Schema.Literals([
   "other",
   "unknown",
 ]);
+
 export type ClientOs = typeof ClientOs.Type;
 
 export const ClientDeviceType = Schema.Literals(["desktop", "phone", "tablet", "unknown"]);
+
 export type ClientDeviceType = typeof ClientDeviceType.Type;
 
 export const ClientWebDeployment = Schema.Literals(["hosted", "server"]);
+
 export type ClientWebDeployment = typeof ClientWebDeployment.Type;
 
 export const ClientConnectionMethod = Schema.Literals(["direct", "ssh", "relay", "unknown"]);
+
 export type ClientConnectionMethod = typeof ClientConnectionMethod.Type;
 
 export const ProviderItemId = makeEntityId("ProviderItemId");
+
 export type ProviderItemId = typeof ProviderItemId.Type;
+
 export const ProviderSessionId = makeEntityId("ProviderSessionId");
+
 export type ProviderSessionId = typeof ProviderSessionId.Type;
+
 export const ProviderThreadId = makeEntityId("ProviderThreadId");
+
 export type ProviderThreadId = typeof ProviderThreadId.Type;
+
 export const ProviderTurnId = makeEntityId("ProviderTurnId");
+
 export type ProviderTurnId = typeof ProviderTurnId.Type;
+
 export const TurnItemId = makeEntityId("TurnItemId");
+
 export type TurnItemId = typeof TurnItemId.Type;
+
 export const RuntimeRequestId = makeEntityId("RuntimeRequestId");
+
 export type RuntimeRequestId = typeof RuntimeRequestId.Type;
+
 export const ScheduledTaskId = makeEntityId("ScheduledTaskId");
+
 /** A one-use handle to a secret the user entered for an agent; the agent never sees the value. */
 export const SecretRef = makeEntityId("SecretRef");
+
 export type SecretRef = typeof SecretRef.Type;
+
 export type ScheduledTaskId = typeof ScheduledTaskId.Type;
+
 export const ApprovalRequestId = makeEntityId("ApprovalRequestId");
+
 export type ApprovalRequestId = typeof ApprovalRequestId.Type;
+
 export const CheckpointRef = makeEntityId("CheckpointRef");
+
 export type CheckpointRef = typeof CheckpointRef.Type;
+
 export const CheckpointId = makeEntityId("CheckpointId");
+
 export type CheckpointId = typeof CheckpointId.Type;
+
 export const CheckpointScopeId = makeEntityId("CheckpointScopeId");
+
 export type CheckpointScopeId = typeof CheckpointScopeId.Type;
+
 export const ContextHandoffId = makeEntityId("ContextHandoffId");
+
 export type ContextHandoffId = typeof ContextHandoffId.Type;
+
 export const ContextTransferId = makeEntityId("ContextTransferId");
+
 export type ContextTransferId = typeof ContextTransferId.Type;
+
 export const RawEventId = makeEntityId("RawEventId");
+
 export type RawEventId = typeof RawEventId.Type;
+
 export const PlanId = makeEntityId("PlanId");
+
 export type PlanId = typeof PlanId.Type;

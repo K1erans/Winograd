@@ -3,11 +3,11 @@ import { EnvironmentId } from "@t3tools/contracts";
 import type { RelayEnvironmentView } from "../connection/useConnectionController";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 
-const SHOWCASE_LOCAL_ENVIRONMENT_DISPLAY_URLS: Readonly<Record<string, string>> = {
-  "Moonbase Terminal": "https://moonbase.tail9f3a.ts.net/",
-  "Suspense Station": "https://suspense-vps.hel1.t3.sh/",
-  "Kernel Cabin": "http://100.82.16.5:3773/",
-};
+const SHOWCASE_LOCAL_ENVIRONMENT_DISPLAY_URLS = new Map([
+  ["Moonbase Terminal", "https://moonbase.tail9f3a.ts.net/"],
+  ["Suspense Station", "https://suspense-vps.hel1.t3.sh/"],
+  ["Kernel Cabin", "http://100.82.16.5:3773/"],
+]);
 
 export function applyShowcaseLocalEnvironmentDisplayUrls(
   environments: ReadonlyArray<ConnectedEnvironmentSummary>,
@@ -15,7 +15,7 @@ export function applyShowcaseLocalEnvironmentDisplayUrls(
   return environments.map((environment) => ({
     ...environment,
     displayUrl:
-      SHOWCASE_LOCAL_ENVIRONMENT_DISPLAY_URLS[environment.environmentLabel] ??
+      SHOWCASE_LOCAL_ENVIRONMENT_DISPLAY_URLS.get(environment.environmentLabel) ??
       environment.displayUrl,
   }));
 }
@@ -31,6 +31,7 @@ export function resolveShowcaseEnvironmentUpdateDisplayUrl(input: {
 }
 
 const pocketPiId = EnvironmentId.make("showcase-pocket-pi");
+
 const pocketPiEndpoint = {
   httpBaseUrl: "https://pocket-pi.t3.sh",
   wsBaseUrl: "wss://pocket-pi.t3.sh",

@@ -54,6 +54,7 @@ export function assertOpenCodeRunningChildApprovalOutput(
   const approval = approvalItems[0]!;
   assert.equal(approval.runId, run.id);
   assert.equal(approval.status, "completed");
+
   if (approval.type !== "approval_request") throw new Error("expected an approval item");
   assert.equal(approval.requestId, request.id);
   assert.include(approval.prompt ?? "", "running-child.txt");
@@ -61,6 +62,7 @@ export function assertOpenCodeRunningChildApprovalOutput(
   const pendingShell = result.capturedShellSnapshots.get(
     OPENCODE_RUNNING_CHILD_APPROVAL_PENDING_SHELL_KEY,
   );
+
   assert.isDefined(pendingShell);
   const pendingThreads = pendingShell.threads;
   const parentShell = pendingThreads.find((thread) => thread.id === projection.thread.id);

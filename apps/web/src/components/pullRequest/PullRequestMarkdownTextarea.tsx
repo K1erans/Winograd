@@ -28,6 +28,7 @@ import { Popover, PopoverPopup } from "../ui/popover";
 import { Textarea, type TextareaProps } from "../ui/textarea";
 import { PULL_REQUEST_STATE_PRESENTATION } from "./pullRequestIcons";
 import { PullRequestActorAvatar, resolvePullRequestState } from "./pullRequestPresentation";
+import { Predicate } from "effect";
 
 /** The repository whose users `@` completes and whose issues and change requests `#` does. */
 export interface PullRequestCompletionScope {
@@ -43,10 +44,12 @@ export function pullRequestCompletionScope(
   reference: PullRequestRef,
 ): PullRequestCompletionScope | null {
   const { mentions, referenceSigils } = detail.capabilities;
+
   return mentions === true || (referenceSigils?.length ?? 0) > 0
     ? { environmentId, projectId: reference.projectId, support: { mentions, referenceSigils } }
     : null;
 }
+
 // About a full list of suggestions. The popup fits itself to the space it opens into, so it never
 // flips once results grow it; the side is picked up front from the room a full list needs.
 const SUGGESTION_LIST_HEIGHT = 320;
@@ -54,6 +57,7 @@ const SUGGESTION_LIST_HEIGHT = 320;
 function suggestionSide(target: HTMLTextAreaElement): "top" | "bottom" {
   const rect = target.getBoundingClientRect();
   const below = window.innerHeight - rect.bottom;
+
   return below < SUGGESTION_LIST_HEIGHT && rect.top > below ? "top" : "bottom";
 }
 
@@ -66,8 +70,10 @@ function useCompletions(
 ) {
   const key = pullRequestCompletionKey(trigger);
   const sentKey = useDebouncedValue(key, COMPLETION_SEARCH_DEBOUNCE_MS);
+
   const sent =
     trigger === null ? undefined : debouncedPullRequestCompletionSearch(trigger, sentKey);
+
   const hosted = usePullRequestFilterOptions(
     scope === null || trigger === null
       ? []
@@ -76,18 +82,24 @@ function useCompletions(
             environmentId: scope.environmentId,
             input:
               trigger.kind === "mention"
-                ? { kind: "authors", projectId: scope.projectId, ...(sent ? { query: sent } : {}) }
-                : {
-                    kind: "references",
-                    projectId: scope.projectId,
-                    sigil: trigger.sigil,
-                    ...(sent ? { query: sent } : {}),
-                  },
+                ? sent
+                  ? { kind: "authors", projectId: scope.projectId, query: sent }
+                  : { kind: "authors", projectId: scope.projectId }
+                : sent
+                  ? {
+                      kind: "references",
+                      projectId: scope.projectId,
+                      sigil: trigger.sigil,
+                      query: sent,
+                    }
+                  : { kind: "references", projectId: scope.projectId, sigil: trigger.sigil },
           },
         ],
   );
+
   // Older answers stay useful while the debounced search catches up, narrowed to what is typed now.
   const completions = pullRequestCompletions(trigger, hosted, COMPLETION_SUGGESTION_LIMIT);
+
   return {
     completions,
     isPending: hosted.isPending || sentKey !== key,
@@ -97,6 +109,7 @@ function useCompletions(
 
 function ReferenceStateIcon({ candidate }: { candidate: PullRequestReferenceCandidate }) {
   const m = useMessages();
+
   const presentation =
     candidate.kind === "change-request"
       ? resolvePullRequestState({ state: candidate.state, isDraft: false }, m)
@@ -111,6 +124,7 @@ function ReferenceStateIcon({ candidate }: { candidate: PullRequestReferenceCand
             Icon: CircleCheckIcon,
             toneClassName: PULL_REQUEST_STATE_PRESENTATION.merged.toneClassName,
           };
+
   return (
     <presentation.Icon
       role="img"
@@ -123,6 +137,7 @@ function ReferenceStateIcon({ candidate }: { candidate: PullRequestReferenceCand
 function CompletionRow({ completion }: { completion: PullRequestCompletion }) {
   if (completion.kind === "mention") {
     const { actor } = completion;
+
     return (
       <>
         <PullRequestActorAvatar actor={actor} className="size-5" />
@@ -133,7 +148,9 @@ function CompletionRow({ completion }: { completion: PullRequestCompletion }) {
       </>
     );
   }
+
   const { candidate } = completion;
+
   return (
     <>
       <ReferenceStateIcon candidate={candidate} />
@@ -159,7 +176,7 @@ const EMPTY_STATE = {
 } as const;
 
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
-  if (typeof ref === "function") ref(value);
+  if (Predicate.isFunction(ref)) ref(value);
   else if (ref) ref.current = value;
 }
 
@@ -191,16 +208,20 @@ export function PullRequestMarkdownTextarea({
     completionScope === null || caret === null || props.readOnly
       ? null
       : detectPullRequestComposerTrigger(value, caret, completionScope.support);
+
   const open = trigger !== null && trigger.rangeStart !== dismissedAt;
+
   const {
     completions: candidates,
     isPending,
     failed,
   } = useCompletions(completionScope, open ? trigger : null);
+
   const activeIndex =
     trigger !== null && highlight.query === trigger.query
       ? Math.min(highlight.index, Math.max(0, candidates.length - 1))
       : 0;
+
   const active = open ? candidates[activeIndex] : undefined;
   const optionId = (token: string) => `${listId}-${token}`;
 
@@ -254,30 +275,40 @@ export function PullRequestMarkdownTextarea({
             const handled = (() => {
               if (event.key === "Escape") {
                 setDismissedAt(trigger.rangeStart);
+
                 return true;
               }
+
               if (candidates.length === 0) return false;
               const plain = !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
+
               if ((event.key === "ArrowDown" || event.key === "ArrowUp") && plain) {
                 const step = event.key === "ArrowDown" ? 1 : -1;
                 setHighlight({
                   query: trigger.query,
                   index: (activeIndex + step + candidates.length) % candidates.length,
                 });
+
                 return true;
               }
+
               if ((event.key === "Enter" || event.key === "Tab") && plain && active) {
                 select(active);
+
                 return true;
               }
+
               return false;
             })();
+
             if (handled) {
               event.preventDefault();
               event.stopPropagation();
+
               return;
             }
           }
+
           onKeyDown?.(event);
         }}
       />
@@ -286,6 +317,7 @@ export function PullRequestMarkdownTextarea({
         modal={false}
         onOpenChange={(next, details) => {
           if (next || details.event?.target === element) return;
+
           if (trigger !== null) setDismissedAt(trigger.rangeStart);
         }}
       >

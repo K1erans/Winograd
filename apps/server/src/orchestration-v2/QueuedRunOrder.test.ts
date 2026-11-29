@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 
 const at = (time: string) => DateTime.makeUnsafe(`2026-01-01T${time}Z`);
+
 const delegatedCompletion = {
   generation: 1,
   parentRunId: "run:parent",
@@ -12,6 +13,7 @@ const delegatedCompletion = {
 
 describe("queued run delivery order", () => {
   it("delivers completions and queued messages in request order, keeping manual queue order", () => {
+    // SAFETY: queued run ordering reads only the run fields this fixture supplies.
     const projection = {
       messages: [
         { id: "message:old" },

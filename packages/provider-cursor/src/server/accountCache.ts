@@ -1,6 +1,8 @@
 // Occurrence indices are fetch-local; replace entire refetched ranges to prevent key collisions.
 import { cursorRateModel } from "./accountUsage.ts";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 export type CursorCredentialSource = { readonly kind: "apiKey"; readonly apiKey: string };
 
@@ -50,11 +52,14 @@ export function cursorFetchRange(
   if (cache === undefined || cache.untilMs - REFETCH_OVERLAP_MS < retentionStartMs) {
     return { sinceMs: Math.max(retentionStartMs, nowMs - maxSpanMs), untilMs: nowMs };
   }
+
   if (cache.untilMs < nowMs || cache.sinceMs <= retentionStartMs) {
     // Overlap at most half the span so a narrow read still moves forward.
     const sinceMs = cache.untilMs - Math.min(REFETCH_OVERLAP_MS, maxSpanMs / 2);
+
     return { sinceMs, untilMs: Math.min(nowMs, sinceMs + maxSpanMs) };
   }
+
   return {
     sinceMs: Math.max(retentionStartMs, cache.sinceMs - maxSpanMs),
     untilMs: cache.sinceMs,
@@ -71,32 +76,40 @@ export function mergeCursorFetch(
 ) {
   const inRange = (record: UsageRecord) =>
     record.timestampMs >= range.sinceMs && record.timestampMs <= range.untilMs;
+
   const base =
     cache !== undefined && range.sinceMs <= cache.untilMs && range.untilMs >= cache.sinceMs
       ? cache
       : undefined;
+
   const older = base !== undefined && range.untilMs <= base.sinceMs;
   const previous = base?.records ?? [];
   const added = fetched.filter(inRange);
   const replacedKeys = new Set<string | null>();
   let pruned = false;
+
   for (const record of previous) {
     if (inRange(record)) replacedKeys.add(record.dedupeKey);
     else if (record.timestampMs < retentionStartMs) pruned = true;
   }
+
   const changed =
     base === undefined ||
     base.sinceMs > retentionStartMs ||
     pruned ||
     replacedKeys.size !== added.length ||
     added.some((record) => !replacedKeys.has(record.dedupeKey));
+
   let records = previous;
+
   if (changed) {
     const kept = previous.filter(
       (record) => !inRange(record) && record.timestampMs >= retentionStartMs,
     );
+
     records = older ? added.concat(kept) : kept.concat(added);
   }
+
   return {
     changed,
     cache: {
@@ -136,16 +149,21 @@ interface SerializedAccount {
 export function encodeCursorAccountCaches(caches: ReadonlyMap<string, CursorAccountCache>): string {
   const strings: string[] = [];
   const indexes = new Map<string, number>();
+
   const intern = (value: string) => {
     let index = indexes.get(value);
+
     if (index === undefined) {
       index = strings.length;
       strings.push(value);
       indexes.set(value, index);
     }
+
     return index;
   };
+
   const accounts: Record<string, SerializedAccount> = {};
+
   for (const [credentialKey, cache] of caches) {
     accounts[credentialKey] = {
       accountKey: cache.accountKey,
@@ -165,62 +183,60 @@ export function encodeCursorAccountCaches(caches: ReadonlyMap<string, CursorAcco
       ]),
     };
   }
+
   return JSON.stringify({ version: CURSOR_ACCOUNT_CACHE_VERSION, strings, accounts });
 }
 
-const isFiniteNumber = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value);
+const SerializedRecordSchema = Schema.Tuple([
+  Schema.Finite,
+  Schema.Finite,
+  Schema.Finite,
+  Schema.Finite,
+  Schema.Finite,
+  Schema.Finite,
+  Schema.Finite,
+  Schema.NullOr(Schema.Finite),
+  Schema.NullOr(Schema.String),
+]);
+
+const SerializedAccountSchema = Schema.Struct({
+  accountKey: Schema.String,
+  sinceMs: Schema.Finite,
+  untilMs: Schema.Finite,
+  fetchedAtMs: Schema.Finite,
+  records: Schema.Array(SerializedRecordSchema),
+});
+
+const SerializedCacheDocumentSchema = Schema.Struct({
+  version: Schema.Literal(CURSOR_ACCOUNT_CACHE_VERSION),
+  strings: Schema.Array(Schema.String),
+  accounts: Schema.Record(Schema.String, Schema.Json),
+});
+
+const decodeSerializedCacheDocument = Schema.decodeUnknownOption(SerializedCacheDocumentSchema);
+const decodeSerializedAccount = Schema.decodeUnknownOption(SerializedAccountSchema);
 
 /** Drop a malformed account whole; surviving records would leave gaps in a range marked complete. */
-export function decodeCursorAccountCaches(document: unknown): Map<string, CursorAccountCache> {
+export function decodeCursorAccountCaches(
+  document: Schema.Json | null,
+): Map<string, CursorAccountCache> {
   const caches = new Map<string, CursorAccountCache>();
-  if (typeof document !== "object" || document === null) return caches;
-  const root = document as {
-    readonly version?: unknown;
-    readonly strings?: unknown;
-    readonly accounts?: unknown;
-  };
-  const strings = root.strings;
-  if (
-    root.version !== CURSOR_ACCOUNT_CACHE_VERSION ||
-    !Array.isArray(strings) ||
-    !strings.every((value): value is string => typeof value === "string") ||
-    typeof root.accounts !== "object" ||
-    root.accounts === null
-  ) {
-    return caches;
-  }
-  const stringAt = (index: unknown): string | undefined =>
-    typeof index === "number" ? strings[index] : undefined;
+  const decodedRoot = decodeSerializedCacheDocument(document);
 
-  const decodeRecord = (row: unknown): UsageRecord | null => {
-    if (!Array.isArray(row)) return null;
-    const [
-      timestampMs,
-      modelIndex,
-      sessionIndex,
-      uncached,
-      cached,
-      creation,
-      output,
-      cost,
-      key,
-    ]: readonly unknown[] = row;
-    const model = stringAt(modelIndex);
-    const sessionId = stringAt(sessionIndex);
-    if (
-      !isFiniteNumber(timestampMs) ||
-      model === undefined ||
-      sessionId === undefined ||
-      !isFiniteNumber(uncached) ||
-      !isFiniteNumber(cached) ||
-      !isFiniteNumber(creation) ||
-      !isFiniteNumber(output) ||
-      (cost !== null && !isFiniteNumber(cost)) ||
-      (key !== null && typeof key !== "string")
-    ) {
+  if (Option.isNone(decodedRoot)) return caches;
+  const { strings, accounts } = decodedRoot.value;
+
+  const decodeRecord = (row: SerializedRecord): UsageRecord | null => {
+    const [timestampMs, modelIndex, sessionIndex, uncached, cached, creation, output, cost, key] =
+      row;
+
+    const model = strings[modelIndex];
+    const sessionId = strings[sessionIndex];
+
+    if (model === undefined || sessionId === undefined) {
       return null;
     }
+
     return {
       provider: "cursor",
       timestampMs,
@@ -240,24 +256,20 @@ export function decodeCursorAccountCaches(document: unknown): Map<string, Cursor
     };
   };
 
-  for (const [credentialKey, raw] of Object.entries(root.accounts)) {
-    if (typeof raw !== "object" || raw === null) continue;
-    const account = raw as Partial<Record<keyof SerializedAccount, unknown>>;
-    if (
-      typeof account.accountKey !== "string" ||
-      !isFiniteNumber(account.sinceMs) ||
-      !isFiniteNumber(account.untilMs) ||
-      !isFiniteNumber(account.fetchedAtMs) ||
-      !Array.isArray(account.records)
-    ) {
-      continue;
-    }
+  for (const [credentialKey, raw] of Object.entries(accounts)) {
+    const decodedAccount = decodeSerializedAccount(raw);
+
+    if (Option.isNone(decodedAccount)) continue;
+    const account = decodedAccount.value;
     const records: UsageRecord[] = [];
+
     for (const row of account.records) {
       const record = decodeRecord(row);
+
       if (record === null) break;
       records.push(record);
     }
+
     if (records.length !== account.records.length) continue;
     caches.set(credentialKey, {
       accountKey: account.accountKey,
@@ -267,5 +279,6 @@ export function decodeCursorAccountCaches(document: unknown): Map<string, Cursor
       records,
     });
   }
+
   return caches;
 }

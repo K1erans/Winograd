@@ -83,6 +83,7 @@ import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { ReactionBar } from "../pullRequest/PullRequestReactions";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { issueTrackerPresentation, issueStatePresentation } from "./issuePresentation";
+import { Predicate } from "effect";
 
 function IssueReactionBar({
   reactions,
@@ -98,6 +99,7 @@ function IssueReactionBar({
   reference: IssueRef;
 }) {
   const react = useAtomCommand(issueEnvironment.react, { reportFailure: false });
+
   return (
     <ReactionBar
       reactions={reactions}
@@ -105,14 +107,13 @@ function IssueReactionBar({
       onReact={async (content, reacted) => {
         const result = await react({
           environmentId,
-          input: {
-            ...reference,
-            ...(subjectId === undefined ? {} : { subjectId }),
-            content,
-            reacted,
-          },
+          input:
+            subjectId === undefined
+              ? { ...reference, content, reacted }
+              : { ...reference, subjectId, content, reacted },
         });
-        return result._tag !== "Failure";
+
+        return !Predicate.isTagged(result, "Failure");
       }}
     />
   );
@@ -137,38 +138,48 @@ function IssueLabelPicker({
   const [picks, setPicks] = useState(noIssuePicks<IssueLabelCandidate>);
   const current = issuePicksFor(picks, detail, open);
   const draft = current.draft;
+
   const candidatesQuery = useEnvironmentQuery(
     open ? issueEnvironment.candidates({ environmentId, input: reference }) : null,
   );
+
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const applied = new Set(detail.labels.map((label) => label.name));
   const needle = query.trim().toLowerCase();
+
   const candidates = (candidatesQuery.data?.labels ?? []).filter(
     (label) =>
       needle.length === 0 ||
       label.name.toLowerCase().includes(needle) ||
       (label.description ?? "").toLowerCase().includes(needle),
   );
+
   const onOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
+
     if (nextOpen) {
       // Picks made against an older read are not this picker's any more.
       setPicks(issuePicksFor(picks, detail, false));
+
       return;
     }
+
     const labels = issueWriteAfterPicks(
       issueLabelsAfterPicks(detail, draft),
       detail.labels.map((label) => label.name),
       current.written,
     );
+
     if (labels === null) return;
     const sent = { ...current, written: labels };
     setPicks(sent);
     void update({ environmentId, input: { ...reference, labels } }).then((result) => {
-      if (result._tag !== "Failure") {
+      if (!Predicate.isTagged(result, "Failure")) {
         refreshIssueLists(environmentId);
+
         return;
       }
+
       setPicks((latest) => issuePicksAfterFailedWrite(latest, sent));
       toastManager.add({
         type: "error",
@@ -180,6 +191,7 @@ function IssueLabelPicker({
       });
     });
   };
+
   return (
     <PullRequestCandidatePicker
       icon={<TagIcon className="size-3.5" />}
@@ -209,6 +221,7 @@ function IssueLabelPicker({
     >
       {(candidate) => {
         const dot = pullRequestLabelColor(candidate.color);
+
         return (
           <>
             <span
@@ -254,17 +267,21 @@ function IssueAssigneePicker({
   const [picks, setPicks] = useState(noIssuePicks<IssueAssigneeCandidate>);
   const current = issuePicksFor(picks, detail, open);
   const draft = current.draft;
+
   const candidatesQuery = useEnvironmentQuery(
     open ? issueEnvironment.candidates({ environmentId, input: reference }) : null,
   );
+
   const debouncedQuery = useDebouncedValue(query.trim(), 250);
   const searchable = candidatesQuery.data?.assigneeSearch === true;
   const hostQuery = searchable && debouncedQuery.length > 0 ? debouncedQuery : null;
+
   const search = useEnvironmentQuery(
     open && hostQuery !== null
       ? issueEnvironment.candidates({ environmentId, input: { ...reference, query: hostQuery } })
       : null,
   );
+
   const view = issueAssigneeSearchView({
     loaded: candidatesQuery.data?.assignees ?? [],
     searchable,
@@ -272,28 +289,36 @@ function IssueAssigneePicker({
     debouncedQuery,
     search,
   });
+
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const candidates = view.candidates;
+
   const onOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
+
     if (nextOpen) {
       // Picks made against an older read are not this picker's any more.
       setPicks(issuePicksFor(picks, detail, false));
+
       return;
     }
+
     const assignees = issueWriteAfterPicks(
       issueAssigneesAfterPicks(detail, draft),
       detail.assignees.map((actor) => actor.login),
       current.written,
     );
+
     if (assignees === null) return;
     const sent = { ...current, written: assignees };
     setPicks(sent);
     void update({ environmentId, input: { ...reference, assignees } }).then((result) => {
-      if (result._tag !== "Failure") {
+      if (!Predicate.isTagged(result, "Failure")) {
         refreshIssueLists(environmentId);
+
         return;
       }
+
       setPicks((latest) => issuePicksAfterFailedWrite(latest, sent));
       toastManager.add({
         type: "error",
@@ -305,6 +330,7 @@ function IssueAssigneePicker({
       });
     });
   };
+
   return (
     <PullRequestCandidatePicker
       icon={<UserPlusIcon className="size-3.5" />}
@@ -383,8 +409,10 @@ function LinkedPullRequestRow({
       </PullRequestMetaLine>
     </>
   );
+
   const className =
     "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent";
+
   return onSelect ? (
     <button type="button" className={className} onClick={onSelect}>
       {body}
@@ -409,7 +437,9 @@ function IssueEventText({
 }) {
   const source = event.reference;
   const at = event.detail === null ? -1 : sentence.indexOf(event.detail);
+
   if (source === undefined || event.detail === null || at < 0) return <span>{sentence}</span>;
+
   return (
     <span>
       {sentence.slice(0, at)}
@@ -457,6 +487,7 @@ export function IssueDetailPanel({
   const detail = detailQuery.data;
   const canWrite = useAtomValue(issueEnvironment.comment.permissionAtom(environmentId));
   const projects = useProjects();
+
   const cwd =
     projects.find((p) => p.environmentId === environmentId && p.id === reference.projectId)
       ?.workspaceRoot ?? "";
@@ -471,6 +502,7 @@ export function IssueDetailPanel({
   const [changingState, setChangingState] = useState(false);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const panelRef = threadRef ?? listPanelRef;
+
   const scrollKey =
     detail === null
       ? null
@@ -481,15 +513,19 @@ export function IssueDetailPanel({
           reference.projectId,
           detail.url,
         ]);
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const restoringScroll = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the issue scroller before paint, including when detail loads after a remount
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
+
     if (scrollKey === null || scroller === null) return;
     const scrollTop = issueScrollPositions.get(scrollKey) ?? 0;
+
     if (scrollTop === 0) return;
     restoringScroll.current = true;
+
     return holdScrollTop(scroller, scrollTop, () => {
       restoringScroll.current = false;
     });
@@ -505,6 +541,7 @@ export function IssueDetailPanel({
         />
       );
     }
+
     return <IssueDetailGhost seed={listEntry} />;
   }
 
@@ -525,6 +562,7 @@ export function IssueDetailPanel({
   const currentState = issueStatePresentation(detail.state);
 
   const host = reference.host === undefined ? {} : { host: reference.host };
+
   const openEventSource = (source: IssueEventReference) => {
     if (source.kind === "pull-request") {
       if (!onSelectPullRequest) return false;
@@ -534,8 +572,10 @@ export function IssueDetailPanel({
         repository: source.repository,
         number: source.number,
       });
+
       return true;
     }
+
     if (!onSelectIssue) return false;
     onSelectIssue({
       projectId: reference.projectId,
@@ -545,6 +585,7 @@ export function IssueDetailPanel({
       key: String(source.number),
       url: source.url,
     });
+
     return true;
   };
 
@@ -552,6 +593,7 @@ export function IssueDetailPanel({
     const failure = await pager.loadOlder(registry, (cursor) =>
       loadComments({ environmentId, input: { ...reference, cursor } }),
     );
+
     if (failure) {
       toastManager.add({ type: "error", title: m(msg("Older comments could not be read")) });
     }
@@ -561,7 +603,8 @@ export function IssueDetailPanel({
     setSaving(true);
     const result = await update({ environmentId, input: { ...reference, ...patch } });
     setSaving(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       toastManager.add({
         type: "error",
         title: m(msg("The issue could not be updated")),
@@ -570,8 +613,10 @@ export function IssueDetailPanel({
           m(msg("The tracker refused it.")),
         ),
       });
+
       return;
     }
+
     refreshIssueLists(environmentId);
     setEditing(null);
   };
@@ -579,12 +624,15 @@ export function IssueDetailPanel({
   const moveTo = async (state: string) => {
     if (changingState) return;
     setChangingState(true);
+
     const result = await setState({
       environmentId,
       input: { ...reference, state },
     });
+
     setChangingState(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       toastManager.add({
         type: "error",
         title: m(msg("The state could not be changed")),
@@ -593,8 +641,10 @@ export function IssueDetailPanel({
           m(msg("The tracker refused it.")),
         ),
       });
+
       return;
     }
+
     refreshIssueLists(environmentId);
   };
 
@@ -604,6 +654,7 @@ export function IssueDetailPanel({
       className={cn("size-3.5 shrink-0", currentState.toneClassName)}
     />
   );
+
   const stateControl: ReactNode =
     otherStates.length > 0 ? (
       <Menu>
@@ -624,6 +675,7 @@ export function IssueDetailPanel({
         <MenuPopup align="end">
           {otherStates.map((state) => {
             const presentation = issueStatePresentation(state);
+
             return (
               <MenuItem key={state.name} onClick={() => void moveTo(state.name)}>
                 <presentation.Icon
@@ -700,6 +752,7 @@ export function IssueDetailPanel({
               onClick={() =>
                 void pager.refresh(registry, () => {
                   issueEnvironment.oweDetailRefresh(registry, detailAtom);
+
                   return executeAtomQuery(registry, detailAtom, {
                     refresh: true,
                     reportFailure: false,
@@ -726,6 +779,7 @@ export function IssueDetailPanel({
               onSubmit={(event) => {
                 event.preventDefault();
                 const next = titleDraft.trim();
+
                 if (next.length > 0 && next !== detail.title) void save({ title: next });
                 else setEditing(null);
               }}
@@ -918,12 +972,20 @@ export function IssueDetailPanel({
                   onSelect={
                     onSelectPullRequest
                       ? () =>
-                          onSelectPullRequest({
-                            projectId: reference.projectId,
-                            ...(reference.host === undefined ? {} : { host: reference.host }),
-                            repository: link.repository,
-                            number: link.number,
-                          })
+                          onSelectPullRequest(
+                            reference.host === undefined
+                              ? {
+                                  projectId: reference.projectId,
+                                  repository: link.repository,
+                                  number: link.number,
+                                }
+                              : {
+                                  projectId: reference.projectId,
+                                  host: reference.host,
+                                  repository: link.repository,
+                                  number: link.number,
+                                },
+                          )
                       : null
                   }
                 />

@@ -13,8 +13,10 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
@@ -25,6 +27,7 @@ const TOKEN_TTL = Duration.minutes(5);
 const MISSING_TTL = Duration.seconds(10);
 
 export const TanStackSourceCredentialSource = Schema.Literals(["settings", "env", "src"]);
+
 export type TanStackSourceCredentialSource = typeof TanStackSourceCredentialSource.Type;
 
 export interface TanStackSourceCredential {
@@ -105,7 +108,9 @@ export function environmentToken(
   env: Readonly<Record<string, string | undefined>>,
 ): string | null {
   const configured = env.SRC_HOST?.trim().toLowerCase() || TanStackSource.TANSTACK_SOURCE_HOST;
+
   if (configured !== normalizeHost(host)) return null;
+
   return env.SRC_TOKEN?.trim() || null;
 }
 
@@ -134,32 +139,40 @@ export const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.mapError((error) =>
-          error._tag === "VcsProcessSpawnError" &&
-          error.cause instanceof PlatformError.PlatformError &&
-          error.cause.reason._tag === "NotFound"
-            ? new TanStackSourceCliMissingError({ host })
-            : // src exits 1 with "no oauth token found" when it has no login for the host.
-              error._tag === "VcsProcessExitError"
-              ? new TanStackSourceNotSignedInError({
+          Match.value(error).pipe(
+            Match.tag("VcsProcessSpawnError", (spawnError) =>
+              spawnError.cause instanceof PlatformError.PlatformError &&
+              Predicate.isTagged(spawnError.cause.reason, "NotFound")
+                ? new TanStackSourceCliMissingError({ host })
+                : new TanStackSourceCliFailedError({ host, cause: spawnError }),
+            ),
+            // src exits 1 with "no oauth token found" when it has no login for the host.
+            Match.tag(
+              "VcsProcessExitError",
+              () =>
+                new TanStackSourceNotSignedInError(
+                  account === undefined ? { host } : { host, account },
+                ),
+            ),
+            Match.tag(
+              "VcsProcessTimeoutError",
+              (timeoutError) =>
+                new TanStackSourceCliTimeoutError({
                   host,
-                  ...(account === undefined ? {} : { account }),
-                })
-              : error._tag === "VcsProcessTimeoutError"
-                ? new TanStackSourceCliTimeoutError({
-                    host,
-                    timeoutMs: error.timeoutMs,
-                    cause: error,
-                  })
-                : new TanStackSourceCliFailedError({ host, cause: error }),
+                  timeoutMs: timeoutError.timeoutMs,
+                  cause: timeoutError,
+                }),
+            ),
+            Match.orElse((other) => new TanStackSourceCliFailedError({ host, cause: other })),
+          ),
         ),
         Effect.map((output) => output.stdout.trim()),
         Effect.filterOrFail(
           (token) => token !== "",
           () =>
-            new TanStackSourceNotSignedInError({
-              host,
-              ...(account === undefined ? {} : { account }),
-            }),
+            new TanStackSourceNotSignedInError(
+              account === undefined ? { host } : { host, account },
+            ),
         ),
       );
 
@@ -194,6 +207,7 @@ export const make = Effect.gen(function* () {
   const lookup = Effect.fn("TanStackSourceCredentials.lookup")(function* (key: string) {
     const [host = key, account] = key.split("\u0000");
     const fromEnv = environmentToken(host, environment);
+
     const token =
       fromEnv ??
       (yield* fromCli(host, account).pipe(
@@ -202,6 +216,7 @@ export const make = Effect.gen(function* () {
             account === undefined ? Effect.fail(error) : fromCli(host, undefined),
         }),
       ));
+
     return {
       host,
       token: Redacted.make(token),
@@ -217,8 +232,8 @@ export const make = Effect.gen(function* () {
         : Exit.findErrorOption(exit).pipe(
               Option.exists(
                 (error) =>
-                  error._tag === "TanStackSourceCliFailedError" ||
-                  error._tag === "TanStackSourceCliTimeoutError",
+                  Predicate.isTagged(error, "TanStackSourceCliFailedError") ||
+                  Predicate.isTagged(error, "TanStackSourceCliTimeoutError"),
               ),
             )
           ? Duration.zero
@@ -228,17 +243,22 @@ export const make = Effect.gen(function* () {
   return TanStackSourceCredentials.of({
     get: Effect.fn("TanStackSourceCredentials.get")(function* (rawHost) {
       const host = normalizeHost(rawHost);
+
       // Only Source's own hosts get a token, whatever host a remote or link names.
       if (Hosts.tanStackSourceHost(host) === null)
         return yield* new TanStackSourceNotSignedInError({ host });
       const choice = yield* hostChoice(host);
+
       if (choice?.enabled === false) return yield* new TanStackSourceHostDisabledError({ host });
       const saved = yield* savedToken(host);
+
       if (saved !== null) return { host, token: Redacted.make(saved), source: "settings" as const };
+
       return yield* Cache.get(cache, cacheKey(host, choice?.account));
     }),
     invalidate: Effect.fn("TanStackSourceCredentials.invalidate")(function (rawHost) {
       const host = normalizeHost(rawHost);
+
       return hostChoice(host).pipe(
         Effect.flatMap((choice) => Cache.invalidate(cache, cacheKey(host, choice?.account))),
       );

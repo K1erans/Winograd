@@ -1,3 +1,4 @@
+import { attachmentResource } from "./assetResources";
 import type {
   EnvironmentId,
   UserInputAttachmentAnswerPayload,
@@ -15,8 +16,9 @@ function AnswerFile(props: {
   environmentId: EnvironmentId;
   attachment: UserInputAttachments[string][number];
 }) {
-  const resource = { _tag: "attachment", attachmentId: props.attachment.id } as const;
+  const resource = attachmentResource({ attachmentId: props.attachment.id });
   const url = useAssetUrl(props.environmentId, resource);
+
   return (
     <Pressable
       accessibilityRole="link"

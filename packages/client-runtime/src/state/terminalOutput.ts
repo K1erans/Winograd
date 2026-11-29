@@ -62,6 +62,7 @@ export type TerminalOutputUpdate =
 const DEFAULT_TERMINAL_CHUNK_BYTES = 16 * 1024;
 const MAX_TERMINAL_OUTPUT_CHUNKS = 1_024;
 const textEncoder = new TextEncoder();
+
 // A BOM at a retained chunk boundary is terminal data, not an encoding marker.
 const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
@@ -84,25 +85,31 @@ function splitStringByUtf8Bytes(data: string, maxBytes: number): ReadonlyArray<U
   if (data.length === 0) return [];
 
   const encoded = textEncoder.encode(data);
+
   if (encoded.byteLength <= maxBytes) {
     return [{ data, byteLength: encoded.byteLength }];
   }
 
   const chunks: Utf8Chunk[] = [];
   let offset = 0;
+
   while (offset < encoded.byteLength) {
     let end = Math.min(offset + maxBytes, encoded.byteLength);
+
     while (end < encoded.byteLength && ((encoded[end] ?? 0) & 0xc0) === 0x80) {
       end -= 1;
     }
+
     // A degenerate budget smaller than one code point still has to advance:
     // include the whole code point rather than looping forever.
     if (end === offset) {
       end = Math.min(offset + maxBytes, encoded.byteLength);
+
       while (end < encoded.byteLength && ((encoded[end] ?? 0) & 0xc0) === 0x80) {
         end += 1;
       }
     }
+
     const bytes = encoded.subarray(offset, end);
     chunks.push({ data: textDecoder.decode(bytes), byteLength: bytes.byteLength });
     offset = end;
@@ -111,22 +118,26 @@ function splitStringByUtf8Bytes(data: string, maxBytes: number): ReadonlyArray<U
   return chunks;
 }
 
+type SplitOutputChunks = {
+  readonly chunks: ReadonlyArray<TerminalOutputChunk>;
+  readonly nextOffset: number;
+  readonly byteLength: number;
+};
+
 function splitOutputChunks(
   data: string,
   firstOffset: number,
   maxChunkBytes = DEFAULT_TERMINAL_CHUNK_BYTES,
-): {
-  readonly chunks: ReadonlyArray<TerminalOutputChunk>;
-  readonly nextOffset: number;
-  readonly byteLength: number;
-} {
+): SplitOutputChunks {
   const split = splitStringByUtf8Bytes(data, maxChunkBytes);
   let byteLength = 0;
   let nextOffset = firstOffset;
+
   const chunks = split.map((chunk) => {
     byteLength += chunk.byteLength;
     const startOffset = nextOffset;
     nextOffset += chunk.data.length;
+
     return {
       startOffset,
       data: chunk.data,
@@ -143,8 +154,10 @@ function splitOutputChunks(
 
 function compactRetainedChunks(chunks: ReadonlyArray<TerminalOutputChunk>) {
   const compacted: TerminalOutputChunk[] = [];
+
   for (const chunk of chunks) {
     const previous = compacted.at(-1);
+
     if (
       previous !== undefined &&
       previous.startOffset + previous.data.length === chunk.startOffset &&
@@ -159,6 +172,7 @@ function compactRetainedChunks(chunks: ReadonlyArray<TerminalOutputChunk>) {
       compacted.push(chunk);
     }
   }
+
   return compacted;
 }
 
@@ -168,11 +182,13 @@ function trimOutputChunkStart(
 ): TerminalOutputChunk {
   let offset = 0;
   let droppedBytes = 0;
+
   while (droppedBytes < bytesToDrop && offset < chunk.data.length) {
     const codepoint = chunk.data.codePointAt(offset)!;
     droppedBytes += codepoint <= 0x7f ? 1 : codepoint <= 0x7ff ? 2 : codepoint <= 0xffff ? 3 : 4;
     offset += codepoint <= 0xffff ? 1 : 2;
   }
+
   return {
     ...chunk,
     startOffset: chunk.startOffset + offset,
@@ -187,10 +203,13 @@ function appendOutput(
   maxBufferBytes: number,
 ): TerminalOutputState {
   const pending = current.pendingSnapshotSequenceState;
+
   if (pending === undefined || data.length === 0) {
     return appendRetainedOutput(current, data, maxBufferBytes);
   }
+
   const continuation = skipTerminalSnapshotContinuation(pending, data);
+
   return appendRetainedOutput(
     {
       ...current,
@@ -208,6 +227,7 @@ function appendRetainedOutput(
   maxBufferBytes: number,
 ): TerminalOutputState {
   if (data.length === 0) return current;
+
   if (maxBufferBytes <= 0) {
     return {
       generation: current.generation,
@@ -219,6 +239,7 @@ function appendRetainedOutput(
       textStartOffset: current.textStartOffset,
     };
   }
+
   const appended = splitOutputChunks(
     data,
     current.nextOffset,
@@ -229,9 +250,11 @@ function appendRetainedOutput(
   let retainedBytes = current.retainedBytes + appended.byteLength;
   let sequenceState = current.sequenceState;
   let firstRetainedIndex = 0;
+
   while (retainedBytes > maxBufferBytes && firstRetainedIndex < chunks.length) {
     const first = chunks[firstRetainedIndex]!;
     const bytesToDrop = retainedBytes - maxBufferBytes;
+
     if (bytesToDrop < first.byteLength) {
       const trimmed = trimOutputChunkStart(first, bytesToDrop);
       sequenceState = terminalSequenceStateAfter(
@@ -241,27 +264,33 @@ function appendRetainedOutput(
         first.data.length - trimmed.data.length,
       );
       retainedBytes -= first.byteLength - trimmed.byteLength;
+
       if (trimmed.byteLength > 0) {
         chunks[firstRetainedIndex] = trimmed;
       } else {
         firstRetainedIndex += 1;
       }
+
       break;
     }
+
     sequenceState = terminalSequenceStateAfter(sequenceState, first.data);
     retainedBytes -= first.byteLength;
     firstRetainedIndex += 1;
   }
 
   let retainedChunks = firstRetainedIndex === 0 ? chunks : chunks.slice(firstRetainedIndex);
+
   if (retainedChunks.length > MAX_TERMINAL_OUTPUT_CHUNKS) {
     retainedChunks = compactRetainedChunks(retainedChunks);
     const excessChunks = retainedChunks.length - MAX_TERMINAL_OUTPUT_CHUNKS;
+
     if (excessChunks > 0) {
       for (const chunk of retainedChunks.slice(0, excessChunks)) {
         sequenceState = terminalSequenceStateAfter(sequenceState, chunk.data);
         retainedBytes -= chunk.byteLength;
       }
+
       retainedChunks = retainedChunks.slice(excessChunks);
     }
   }
@@ -283,11 +312,13 @@ function resetOutput(
   maxBufferBytes: number,
 ): TerminalOutputState {
   const retained = retainTerminalSnapshotHistory(snapshot.history, maxBufferBytes);
+
   const reset = splitOutputChunks(
     retained.history,
     0,
     Math.min(DEFAULT_TERMINAL_CHUNK_BYTES, Math.max(1, maxBufferBytes)),
   );
+
   return {
     generation: current.generation,
     chunks: reset.chunks,
@@ -311,6 +342,7 @@ function clearOutput(
   pendingControlSequence = "",
 ): TerminalOutputState {
   const data = CLEAR_TERMINAL_TEXT + pendingControlSequence;
+
   // The erase rides over the budget: trimming here would evict the output that set those modes.
   const cleared = appendOutput(
     { ...current, pendingSnapshotSequenceState: undefined },
@@ -319,12 +351,14 @@ function clearOutput(
       ? maxBufferBytes
       : Math.max(maxBufferBytes, current.retainedBytes + textEncoder.encode(data).byteLength),
   );
+
   return { ...cleared, textStartOffset: cleared.nextOffset };
 }
 
 /** Everything a fresh emulator replays: retained output from outside any control sequence. */
 export function terminalOutputReplay(output: TerminalOutputState): string {
   const text = output.chunks.map((chunk) => chunk.data).join("");
+
   return text.slice(terminalSequenceEnd(output.sequenceState, text));
 }
 
@@ -335,6 +369,7 @@ export function terminalOutputText(output: TerminalOutputState): string {
   const start = Math.max(0, output.textStartOffset - firstOffset);
   const sequenceState = terminalSequenceStateAfter(output.sequenceState, text, 0, start);
   const visible = text.slice(start);
+
   return visible.slice(terminalSequenceEnd(sequenceState, visible));
 }
 
@@ -347,7 +382,9 @@ export function readTerminalOutputUpdate(
     resetVersion: output.resetVersion,
     offset: output.nextOffset,
   };
+
   const firstChunk = output.chunks[0];
+
   if (
     cursor.generation !== output.generation ||
     cursor.resetVersion !== output.resetVersion ||
@@ -355,6 +392,7 @@ export function readTerminalOutputUpdate(
   ) {
     const text = output.chunks.map((chunk) => chunk.data).join("");
     const start = terminalSequenceEnd(output.sequenceState, text);
+
     return {
       type: "reset",
       data: text.slice(start),
@@ -367,23 +405,30 @@ export function readTerminalOutputUpdate(
 
   // Appends and compaction preserve offset order, so unread chunks form a suffix.
   let firstUnread = output.chunks.length;
+
   while (firstUnread > 0) {
     const chunk = output.chunks[firstUnread - 1]!;
+
     if (!(chunk.startOffset + chunk.data.length > cursor.offset)) break;
     firstUnread -= 1;
   }
+
   const text = output.chunks
     .slice(firstUnread)
     .map((chunk) => chunk.data.slice(Math.max(0, cursor.offset - chunk.startOffset)))
     .join("");
+
   const start = terminalSequenceEnd(cursor.sequenceState, text);
+
   const nextCursor = {
     ...position,
     sequenceState: terminalSequenceStateAfter(cursor.sequenceState, text, 0, start),
   };
+
   if (start === text.length) {
     return { type: "none", cursor: nextCursor };
   }
+
   return { type: "append", data: text.slice(start), cursor: nextCursor };
 }
 

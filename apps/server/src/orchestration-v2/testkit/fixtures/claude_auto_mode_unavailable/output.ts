@@ -36,6 +36,7 @@ export function assertClaudeAutoModeUnavailableOutput(
   const notices = projection.turnItems.flatMap((item) =>
     item.type === "system_notice" ? [item.message] : [],
   );
+
   assert.lengthOf(notices, 1);
   assert.include(notices[0], "Asking about each action");
 }

@@ -67,10 +67,13 @@ function RevokeConnectDeviceDialogPopup({
 
   const confirm = async () => {
     setBusy(true);
+
     if (turnOnApproval && !(await requireApproval())) {
       setBusy(false);
+
       return;
     }
+
     await request.revoke();
     setBusy(false);
     onClose();

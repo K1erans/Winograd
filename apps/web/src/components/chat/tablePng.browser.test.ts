@@ -25,20 +25,26 @@ async function readPng(blob: Blob, table: HTMLTableElement): Promise<Pixels> {
   const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
   const origin = table.getBoundingClientRect();
   const scale = bitmap.width / (origin.width + MARGIN * 2);
+
   const index = (x: number, y: number) =>
     (Math.round((y - origin.top + MARGIN) * scale) * bitmap.width +
       Math.round((x - origin.left + MARGIN) * scale)) *
     4;
+
   const at = (x: number, y: number) => Array.from(data.subarray(index(x, y), index(x, y) + 3));
+
   const hasInk = (rect: DOMRect) => {
     for (let y = rect.top; y < rect.bottom; y += 1 / scale) {
       for (let x = rect.left; x < rect.right; x += 1 / scale) {
         const pixel = at(x, y);
+
         if (pixel.some((channel, i) => Math.abs(channel - BACKDROP[i]!) > 24)) return true;
       }
     }
+
     return false;
   };
+
   return {
     width: bitmap.width,
     height: bitmap.height,
@@ -55,6 +61,7 @@ function mountTable(cells: string, style = "") {
   host.style.cssText = `background: rgb(${BACKDROP.join(",")}); color: white; padding: 40px; font: 14px/20px sans-serif;`;
   host.innerHTML = `<table style="border-collapse: collapse; ${style}"><tbody>${cells}</tbody></table>`;
   document.body.append(host);
+
   return {
     table: host.querySelector("table")!,
     [Symbol.dispose]: () => host.remove(),
@@ -64,6 +71,7 @@ function mountTable(cells: string, style = "") {
 function textRects(element: Element): DOMRect[] {
   const range = document.createRange();
   range.selectNodeContents(element);
+
   return [...range.getClientRects()];
 }
 
@@ -74,6 +82,7 @@ describe("renderTablePng", () => {
       // A fractional height, so the canvas size is rounded.
       "width: 300px; height: 40.6px",
     );
+
     const { table } = mounted;
     const pixels = await readPng(await renderTablePng(table), table);
     expect(pixels.width).toBe(Math.floor((pixels.origin.width + MARGIN * 2) * devicePixelRatio));
@@ -96,10 +105,12 @@ describe("renderTablePng", () => {
     using mounted = mountTable(
       `<tr><td style="width: 100px">alpha beta gamma delta epsilon zeta eta theta iota kappa</td><td style="padding-left: 24px">done</td></tr>`,
     );
+
     const { table } = mounted;
     const pixels = await readPng(await renderTablePng(table), table);
     const lines = textRects(table.querySelector("td")!);
     expect(lines.length).toBeGreaterThan(2);
+
     for (const line of lines) expect(pixels.hasInk(line)).toBe(true);
     // Nothing spills into the gap after the wrapped column.
     const done = table.querySelectorAll("td")[1]!.getBoundingClientRect();
@@ -110,6 +121,7 @@ describe("renderTablePng", () => {
     using mounted = mountTable(
       `<tr><td><span id="chip" style="display: inline-block; max-width: 80px; overflow-x: clip; text-overflow: ellipsis; white-space: nowrap">a-very-long-file-name.tsx</span></td><td style="padding-left: 60px">x</td></tr>`,
     );
+
     const { table } = mounted;
     const pixels = await readPng(await renderTablePng(table), table);
     const chipElement = document.getElementById("chip")!;
@@ -117,8 +129,10 @@ describe("renderTablePng", () => {
     // Chromium reports the visible part of the cut text as its own, shorter rect.
     const visibleRight = Math.min(...textRects(chipElement).map((rect) => rect.right));
     expect(visibleRight).toBeLessThan(chip.right - 4);
+
     const tail = (top: number, bottom: number) =>
       new DOMRect(visibleRight + 1, top, chip.right - visibleRight - 1, bottom - top);
+
     // After the last whole glyph only the ellipsis's dots remain: low on the line, not letters.
     expect(pixels.hasInk(tail(chip.top, chip.top + chip.height * 0.45))).toBe(false);
     expect(pixels.hasInk(tail(chip.top + chip.height * 0.45, chip.bottom))).toBe(true);
@@ -129,6 +143,7 @@ describe("renderTablePng", () => {
     using mounted = mountTable(
       `<tr><td><div id="clip" style="width: 60px; overflow: hidden"><div style="width: 120px; height: 20px; background: rgb(255, 0, 0)"></div></div></td><td style="padding-left: 80px">x</td></tr>`,
     );
+
     const { table } = mounted;
     const pixels = await readPng(await renderTablePng(table), table);
     const clip = document.getElementById("clip")!.getBoundingClientRect();
@@ -142,9 +157,11 @@ describe("renderTablePng", () => {
     sprite.innerHTML = `<symbol id="test-icon" viewBox="0 0 10 10"><rect width="10" height="10" fill="currentColor"/></symbol>`;
     document.body.append(sprite);
     using _sprite = { [Symbol.dispose]: () => sprite.remove() };
+
     using mounted = mountTable(
       `<tr><td><svg id="icon" width="20" height="20" style="color: rgb(0, 255, 0)"><use href="#test-icon"/></svg></td></tr>`,
     );
+
     const { table } = mounted;
     const pixels = await readPng(await renderTablePng(table), table);
     const icon = document.getElementById("icon")!.getBoundingClientRect();
@@ -157,13 +174,18 @@ describe("renderTablePng", () => {
     const sources = ["127.0.0.1", "[::1]"].map((hostname) => {
       const url = new URL("/favicon-32x32.png", location.href);
       url.hostname = hostname;
+
       return url.href;
     });
+
     using mounted = mountTable(`<tr><td><img id="image" width="32" height="32"></td></tr>`);
     const { table } = mounted;
+    // SAFETY: the mounted table holds an <img id="image">.
     const image = document.getElementById("image") as HTMLImageElement;
+
     for (const source of sources) {
       image.src = source;
+
       if (
         await image.decode().then(
           () => true,
@@ -172,6 +194,7 @@ describe("renderTablePng", () => {
       )
         break;
     }
+
     const probe = new OffscreenCanvas(1, 1).getContext("2d")!;
     probe.drawImage(image, 0, 0);
     expect(() => probe.getImageData(0, 0, 1, 1)).toThrow();
@@ -183,6 +206,7 @@ describe("renderTablePng", () => {
     using mounted = mountTable(
       `<tr><td id="cell" style="position: relative; width: 80px; height: 20px"><span style="position: absolute; inset: 0; clip-path: inset(50%)">hidden label</span></td></tr>`,
     );
+
     const { table } = mounted;
     const pixels = await readPng(await renderTablePng(table), table);
     expect(pixels.hasInk(document.getElementById("cell")!.getBoundingClientRect())).toBe(false);

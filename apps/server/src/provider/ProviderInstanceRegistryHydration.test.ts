@@ -114,6 +114,7 @@ describe("seedDevReplayInstance", () => {
         Effect.provideService(ServerConfig.ServerConfig, { ...config, devUrl }),
       );
       const settings = yield* ServerSettingsService;
+
       return (yield* settings.getSettings).providerInstances[DEV_REPLAY_INSTANCE_ID];
     }).pipe(
       Effect.provide(
@@ -169,15 +170,18 @@ describe("layerSettingsWatcher", () => {
       const changes = yield* Queue.unbounded<ServerSettings>();
       const reconciled = yield* Queue.unbounded<void>();
       let reloads = 0;
+
       const mutator = Layer.succeed(ProviderInstanceRegistryMutator, {
         reconcile: () => Queue.offer(reconciled, undefined),
         reloadSecrets: () => Effect.sync(() => void reloads++),
         rebuild: () => Effect.void,
         applySecret: () => Effect.succeed([]),
       });
+
       yield* Layer.build(
         layerSettingsWatcher(Stream.fromQueue(changes), initial).pipe(Layer.provide(mutator)),
       );
+
       return {
         reloads: () => reloads,
         // Changes run one at a time, so the repeat's reconcile means the first one's reload decision is done.
@@ -236,17 +240,20 @@ describe("providerHostLayer", () => {
     () =>
       Effect.gen(function* () {
         const seen = new Map<string, ProviderHost.ProviderHost["Service"]>();
+
         const capture = (label: string) =>
           Layer.effectDiscard(
             Effect.map(ProviderHost.ProviderHost, (host) => {
               seen.set(label, host);
             }),
           );
+
         // Like server.ts: the ACP registry builds ProviderHostLive.layer before PortDiscovery exists.
         const early = capture("early").pipe(
           Layer.provide(ProviderHostLive.layer),
           Layer.provide(layerHostDeps),
         );
+
         const hydrated = capture("hydrated").pipe(
           Layer.provide(providerHostLayer),
           Layer.provide(
@@ -254,6 +261,7 @@ describe("providerHostLayer", () => {
           ),
           Layer.provide(layerHostDeps),
         );
+
         // Build in order on one memo map, so a reused early host would fail the hydrated check.
         const memoMap = yield* Layer.makeMemoMap;
         const scope = yield* Effect.scope;

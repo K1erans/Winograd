@@ -7,6 +7,8 @@ import {
   assertSemanticProjectionIntegrity,
   assertVisibleTurnItemsMirrorLocalTurnItems,
   projectionFor,
+  field,
+  replayFrame,
 } from "../shared.ts";
 import { MUSE_PERMISSION_APPROVED_FILE, MUSE_PERMISSION_DECLINED_FILE } from "./input.ts";
 
@@ -31,6 +33,7 @@ export function assertMusePermissionOutput(
   const requests = projection.runtimeRequests.toSorted((left, right) =>
     left.createdAt < right.createdAt ? -1 : 1,
   );
+
   assert.deepEqual(
     requests.map((request) => [request.kind, request.status, request.decision]),
     [
@@ -50,13 +53,11 @@ export function assertMusePermissionOutput(
   );
 
   const decisions = transcript.entries.flatMap((entry) =>
-    entry.type === "expect_outbound" &&
-    typeof entry.frame === "object" &&
-    entry.frame !== null &&
-    Reflect.get(entry.frame, "method") === "approval/decide"
-      ? [Reflect.get(Reflect.get(entry.frame, "params") as object, "choiceId")]
+    entry.type === "expect_outbound" && field(replayFrame(entry), "method") === "approval/decide"
+      ? [field(field(replayFrame(entry), "params"), "choiceId")]
       : [],
   );
+
   assert.deepEqual(decisions, ["allow_once", "abort"]);
 
   const shells = projection.turnItems.filter((item) => item.type === "command_execution");

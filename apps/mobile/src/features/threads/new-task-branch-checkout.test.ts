@@ -7,7 +7,7 @@ import {
   type BranchCheckoutRequest,
   type BranchCheckoutResult,
   branchCheckoutRequestKey,
-  makeNewTaskBranchCheckouts,
+  createNewTaskBranchCheckouts,
 } from "./new-task-branch-checkout";
 
 function request(flowKey: string, branch: string): BranchCheckoutRequest {
@@ -26,9 +26,11 @@ function setup() {
     readonly request: BranchCheckoutRequest;
     readonly settle: (result: BranchCheckoutResult) => void;
   }> = [];
+
   const holds: Array<Promise<unknown>> = [];
   const onFailure = vi.fn();
-  const checkouts = makeNewTaskBranchCheckouts({
+
+  const checkouts = createNewTaskBranchCheckouts({
     run: (input) =>
       new Promise((resolve) => {
         runs.push({ request: input, settle: resolve });
@@ -36,11 +38,13 @@ function setup() {
     holdNavigation: (operation) => holds.push(operation),
     onFailure,
   });
+
   return { checkouts, runs, holds, onFailure };
 }
 
 const success = (name: string): BranchCheckoutResult =>
   AsyncResult.success({ name, current: true, isDefault: false, worktreePath: null });
+
 const failure: BranchCheckoutResult = AsyncResult.failure(Cause.fail(new Error("dirty tree")));
 
 describe("new task branch checkouts", () => {
@@ -51,12 +55,15 @@ describe("new task branch checkouts", () => {
     // A render read with no subscriber, then the node is dropped before the
     // subscription commits, then the subscription builds a fresh node.
     const tasks: Array<() => void> = [];
+
     const registry = AtomRegistry.make({
       scheduleTask: (task) => {
         tasks.push(task);
+
         return () => undefined;
       },
     });
+
     const flushRemovals = () => tasks.splice(0).forEach((task) => task());
 
     registry.get(checkouts.atom(key));
@@ -75,12 +82,15 @@ describe("new task branch checkouts", () => {
 
   it("serializes checkouts across routes", async () => {
     const { checkouts, runs } = setup();
+
     const unmountA = appAtomRegistry.mount(
       checkouts.atom(branchCheckoutRequestKey(request("flow-a", "a"))),
     );
+
     const unmountB = appAtomRegistry.mount(
       checkouts.atom(branchCheckoutRequestKey(request("flow-b", "b"))),
     );
+
     await vi.waitFor(() => expect(runs).toHaveLength(1));
     expect(runs[0]!.request.branch).toBe("a");
 
@@ -119,9 +129,11 @@ describe("new task branch checkouts", () => {
 
   it("stops holding navigation when its route leaves the stack", async () => {
     const { checkouts, runs, holds } = setup();
+
     const unmount = appAtomRegistry.mount(
       checkouts.atom(branchCheckoutRequestKey(request("flow-a", "a"))),
     );
+
     await vi.waitFor(() => expect(runs).toHaveLength(1));
     runs[0]!.settle(success("a"));
 

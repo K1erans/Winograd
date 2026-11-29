@@ -11,6 +11,7 @@ test("the comment round-trips its state", () => {
     android: { fingerprint, client: "", group: "8e413a0a" },
     ios: { fingerprint: "ios-fingerprint", client: "https://expo.dev/ios", group: "ios-group" },
   };
+
   const body = render(state, run);
   assert.deepEqual(readState(body), state);
   assert.match(body, /Client unavailable/);
@@ -66,11 +67,13 @@ test("state from the comment is always three strings", () => {
 
 test("publishing consolidates platform comments and preserves unrelated comments", async () => {
   const android = { fingerprint, client: "https://expo.dev/android", group: "android-group" };
+
   const ios = {
     fingerprint: "ios-fingerprint",
     client: "https://expo.dev/ios",
     group: "ios-group",
   };
+
   const comments = new Map([
     [
       1,
@@ -105,6 +108,7 @@ test("publishing consolidates platform comments and preserves unrelated comments
       },
     ],
   ]);
+
   await main({
     env: {
       GITHUB_REPOSITORY: "pingdotgg/t3code",
@@ -116,6 +120,7 @@ test("publishing consolidates platform comments and preserves unrelated comments
     request: async (path, init = {}) => {
       if (!init.method) return [...comments.values()];
       const id = Number(path.split("/").at(-1));
+
       if (init.method === "DELETE") comments.delete(id);
       else if (init.method === "PATCH") comments.get(id).body = JSON.parse(init.body).body;
       else assert.fail("an existing preview should be reused");
@@ -139,6 +144,7 @@ test("publishing consolidates platform comments and preserves unrelated comments
     },
     request: async (path) => {
       assert.equal(path, "/repos/pingdotgg/t3code/pulls/1");
+
       return { head: { sha: "new-head" } };
     },
   });

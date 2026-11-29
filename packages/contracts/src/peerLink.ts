@@ -20,16 +20,19 @@ export const PeerLink = Schema.Struct({
   lastReachedAt: Schema.NullOr(Schema.DateTimeUtc),
   lastError: Schema.NullOr(Schema.String),
 });
+
 export type PeerLink = typeof PeerLink.Type;
 
 /** Whether a link can be used now, as worked out when it is listed. */
 export const PeerLinkStatus = Schema.Literals(["reachable", "unreachable", "expired"]);
+
 export type PeerLinkStatus = typeof PeerLinkStatus.Type;
 
 export const PeerLinkSummary = Schema.Struct({
   ...PeerLink.fields,
   status: PeerLinkStatus,
 });
+
 export type PeerLinkSummary = typeof PeerLinkSummary.Type;
 
 /**
@@ -40,6 +43,7 @@ export const PeerLinkName = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
 });
+
 export type PeerLinkName = typeof PeerLinkName.Type;
 
 export const PeerLinkCreateInput = Schema.Struct({
@@ -58,9 +62,11 @@ export const PeerLinkCreateInput = Schema.Struct({
   /** What the user calls that environment, to name it when it cannot be reached. */
   expectedLabel: Schema.optionalKey(TrimmedNonEmptyString),
 });
+
 export type PeerLinkCreateInput = typeof PeerLinkCreateInput.Type;
 
 export const PeerLinkRemoveInput = Schema.Struct({ environmentId: EnvironmentId });
+
 export type PeerLinkRemoveInput = typeof PeerLinkRemoveInput.Type;
 
 export const PeerLinkRemoveResult = Schema.Struct({
@@ -68,6 +74,7 @@ export const PeerLinkRemoveResult = Schema.Struct({
   // Whether the peer ended the link's session. Older servers never ask it to.
   endedThere: Schema.optionalKey(Schema.Boolean),
 });
+
 export type PeerLinkRemoveResult = typeof PeerLinkRemoveResult.Type;
 
 /** Why linking or calling a peer failed, in words a user can act on. */
@@ -119,6 +126,7 @@ export const PeerLinkThreadInput = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
 });
+
 export type PeerLinkThreadInput = typeof PeerLinkThreadInput.Type;
 
 export const PeerLinkThreadHistoryInput = Schema.Struct({
@@ -126,6 +134,7 @@ export const PeerLinkThreadHistoryInput = Schema.Struct({
   /** The `historyCursor` of the snapshot or of the page before. */
   cursor: TrimmedNonEmptyString,
 });
+
 export type PeerLinkThreadHistoryInput = typeof PeerLinkThreadHistoryInput.Type;
 
 export const PeerLinkThreadItemInput = Schema.Struct({
@@ -134,6 +143,7 @@ export const PeerLinkThreadItemInput = Schema.Struct({
   /** Unused by the server; a client keys its cache on it, as for its own threads' items. */
   revision: Schema.optional(Schema.String),
 });
+
 export type PeerLinkThreadItemInput = typeof PeerLinkThreadItemInput.Type;
 
 /** Why a linked environment's thread could not be read, with the reason in words. */
@@ -162,6 +172,7 @@ export class PeerLinkThreadReadError extends Schema.TaggedError<PeerLinkThreadRe
 
 /** A client of this environment asks to pair with one it links to, without typing a code. */
 export const PeerLinkClientPairingInput = Schema.Struct({ environmentId: EnvironmentId });
+
 export type PeerLinkClientPairingInput = typeof PeerLinkClientPairingInput.Type;
 
 /**
@@ -173,6 +184,7 @@ export const PeerLinkLinkPairingInput = Schema.Struct({
   /** The access the new link will have. */
   access: AuthMcpClientAccess,
 });
+
 export type PeerLinkLinkPairingInput = typeof PeerLinkLinkPairingInput.Type;
 
 const peerLinkClientPairingTarget = {
@@ -208,6 +220,7 @@ export const PeerLinkClientPairingResult = Schema.Union([
     ]),
   }),
 ]);
+
 export type PeerLinkClientPairingResult = typeof PeerLinkClientPairingResult.Type;
 
 /** What a linking environment asks of the linked one, over the link, for one of its clients. */
@@ -222,12 +235,14 @@ export const PeerLinkClientPairingRequest = Schema.Struct({
    */
   link: Schema.optionalKey(Schema.Struct({ access: AuthMcpClientAccess })),
 });
+
 export type PeerLinkClientPairingRequest = typeof PeerLinkClientPairingRequest.Type;
 
 export const PeerLinkClientPairingCredential = Schema.Struct({
   credential: TrimmedNonEmptyString,
   expiresAt: Schema.DateTimeUtc,
 });
+
 export type PeerLinkClientPairingCredential = typeof PeerLinkClientPairingCredential.Type;
 
 /**
@@ -255,21 +270,26 @@ export const PeerLinkRequestAnswerInput = Schema.Struct({
     Schema.Struct({ type: Schema.Literal("decline") }),
   ]),
 });
+
 export type PeerLinkRequestAnswerInput = typeof PeerLinkRequestAnswerInput.Type;
 
-const PEER_LINK_REQUEST_FAILURE_MESSAGES = {
+const PEER_LINK_REQUEST_FAILURE_REASONS = [
+  "load_failed",
+  "not_found",
+  "already_answered",
+  "record_failed",
+] as const;
+
+export const PeerLinkRequestFailureReason = Schema.Literals(PEER_LINK_REQUEST_FAILURE_REASONS);
+
+export type PeerLinkRequestFailureReason = typeof PeerLinkRequestFailureReason.Type;
+
+const PEER_LINK_REQUEST_FAILURE_MESSAGES: Record<PeerLinkRequestFailureReason, string> = {
   load_failed: "Could not load the link request.",
   not_found: "This link request no longer exists.",
   already_answered: "This link request was already answered.",
   record_failed: "Could not update the link request.",
-} as const;
-
-export const PeerLinkRequestFailureReason = Schema.Literals(
-  Object.keys(PEER_LINK_REQUEST_FAILURE_MESSAGES) as Array<
-    keyof typeof PEER_LINK_REQUEST_FAILURE_MESSAGES
-  >,
-);
-export type PeerLinkRequestFailureReason = typeof PeerLinkRequestFailureReason.Type;
+};
 
 /**
  * Answering a link request failed before anything was linked. A link the

@@ -8,6 +8,7 @@ import {
 } from "./runtime.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
+import { Predicate } from "effect";
 
 type CodexFeedbackSubmissionDetails = {
   readonly id: MessageId;
@@ -24,10 +25,13 @@ export type CodexFeedbackSubmission = CodexFeedbackSubmissionDetails &
 
 export function parseCodexFeedbackCommand(text: string): { readonly reason?: string } | null {
   const match = /^\/feedback(?:\s+([\s\S]*))?$/iu.exec(text.trim());
+
   if (!match) {
     return null;
   }
+
   const reason = match[1]?.trim();
+
   return reason ? { reason } : {};
 }
 
@@ -109,7 +113,8 @@ export async function submitCodexFeedback<E>(
   input.clearDraft();
 
   const result = await input.upload();
-  if (result._tag === "Success") {
+
+  if (Predicate.isTagged(result, "Success")) {
     input.onUpdate({
       ...input.submission,
       status: "sent",

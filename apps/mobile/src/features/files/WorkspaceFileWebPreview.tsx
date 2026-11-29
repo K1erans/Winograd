@@ -17,9 +17,11 @@ import { useContentTopInset } from "../../components/ui/useBarInset";
 
 export function WorkspaceFileWebPreview(props: { readonly uri: string | null }) {
   const gt = useGT();
+
   if (props.uri === null) {
     return <FilePreviewLoading message={gt("Preparing preview...")} background="card" />;
   }
+
   return <DocumentWebPreview key={props.uri} uri={props.uri} />;
 }
 
@@ -32,6 +34,7 @@ function DocumentWebPreview(props: { readonly uri: string }) {
 
   useHardwareBack(linkedPdf !== null, () => {
     setLinkedPdf(null);
+
     return true;
   });
 
@@ -71,8 +74,10 @@ function DocumentWebPreview(props: { readonly uri: string }) {
           onShouldStartLoadWithRequest={(request) => {
             if (request.isTopFrame !== false && isPdfPreviewUri(request.url)) {
               setLinkedPdf(request.url);
+
               return false;
             }
+
             return true;
           }}
           startInLoadingState

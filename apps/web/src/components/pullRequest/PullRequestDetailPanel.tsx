@@ -18,6 +18,7 @@ import {
   AuthSourceControlWriteScope,
   type EnvironmentId,
   type PullRequestAction,
+  type PullRequestActionInput,
   type PullRequestDetail,
   type PullRequestMergeMethod,
   type PullRequestListEntry,
@@ -28,6 +29,7 @@ import {
   resolveEnvironmentMachineKind,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { Predicate, type Types } from "effect";
 import {
   ArrowDownUpIcon,
   ArrowLeftIcon,
@@ -60,6 +62,7 @@ import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import {
+  isDraftCheckoutCancelled,
   prepareDraftCheckout,
   usePullRequestDefaultMergeMethodResolver,
   writeHandoffToComposer,
@@ -410,22 +413,29 @@ export function PullRequestDetailPanel({
   const resolve = useMessages();
   const environmentConfigs = useServerConfigs();
   const projects = useProjects();
+
   const project = projects.find(
     (project) =>
       project.id === requestedReference.projectId && project.environmentId === environmentId,
   );
+
   const repositoryIdentity = project?.repositoryIdentity;
   const supportsThreadPullRequests = environmentConfigs.get(environmentId) !== undefined;
+
   const reference = internPullRequestReference(
     resolvePullRequestReference(requestedReference, repositoryIdentity, supportsThreadPullRequests),
   );
+
   const loadingCheckoutCommand = loadingPullRequestCheckoutCommand(reference, repositoryIdentity);
+
   const unavailableHostUrl = projectChangeRequestUrl(
     repositoryIdentity,
     reference.repository,
     reference.number,
   );
+
   const pullRequestKey = pullRequestRefKey(reference);
+
   const matchingListEntry =
     listEntry?.projectId === reference.projectId &&
     listEntry.repository.toLowerCase() === reference.repository.toLowerCase() &&
@@ -434,9 +444,11 @@ export function PullRequestDetailPanel({
     listEntry.number === reference.number
       ? listEntry
       : null;
+
   const linkedReference = sourceControlClients.parseChangeRequestUrl(
     matchingListEntry?.url ?? unavailableHostUrl ?? "",
   )?.link;
+
   useEnvironmentQuery(
     context === "page" &&
       supportsThreadPullRequests &&
@@ -452,6 +464,7 @@ export function PullRequestDetailPanel({
   useEnvironmentQuery(pullRequestEnvironment.changeBreakdown({ environmentId, input: reference }));
   const [threadPickerOpen, setThreadPickerOpen] = useState(false);
   const [openReviewRequest, setOpenReviewRequest] = useState(0);
+
   const {
     canWriteSourceControl,
     detailQuery,
@@ -462,74 +475,98 @@ export function PullRequestDetailPanel({
     detail,
     observedAt,
   } = usePullRequestDetail(environmentId, reference, matchingListEntry);
+
   const revealAnchor = parsePullRequestAnchor(revealUrl);
+
   const [selectedTab, setTab] = useState<PullRequestDetailTab>(
     () => linkedTab(revealAnchor) ?? initialTab,
   );
+
   const reviewGuidesEnabled = useEnvironmentSettings(
     environmentId,
     (settings) => settings.reviewGuidesEnabled,
   );
+
   const guideKey = guideRunKey(environmentId, reference);
+
   const pageTab = useGuideRunStore((state) =>
     tabOnPage && state.pageDetailTab?.key === guideKey ? state.pageDetailTab.tab : null,
   );
+
   const requestedTab = tabOnPage ? (pageTab ?? initialTab) : selectedTab;
+
   const isTabAvailable = (value: PullRequestDetailTab) =>
     (value !== "code" || detail === null || detail.capabilities.diff) &&
     (value !== "guide" || reviewGuidesEnabled);
+
   // An unavailable tab falls back without overwriting the saved selection.
   const tab = isTabAvailable(requestedTab) ? requestedTab : "summary";
+
   const selectTab = (next: PullRequestDetailTab) => {
     if (tabOnPage) useGuideRunStore.getState().showPageDetailTab(guideKey, next);
     else setTab(next);
     onTabChange?.(next);
   };
+
   const [timelineOrder, setTimelineOrder] = useState<"newest" | "oldest">("newest");
+
   const [codeCommitScope, setCodeCommitScope] = useState<{
     readonly pullRequestKey: string;
     readonly oid: string | null;
   }>(() => ({ pullRequestKey, oid: pullRequestLinkCommit(revealUrl) }));
+
   const selectedCodeCommitOid =
     codeCommitScope.pullRequestKey === pullRequestKey ? codeCommitScope.oid : null;
+
   const selectCodeCommit = (oid: string | null) => {
     setCodeCommitScope({ pullRequestKey, oid });
   };
+
   const openCommit = (oid: string) => {
     selectCodeCommit(oid);
     selectTab("code");
   };
+
   const [codeRevealRequest, setCodeRevealRequest] = useState<{
     readonly path: string;
     readonly nonce: number;
   } | null>(null);
+
   const openFileInCode = (path: string) => {
     selectCodeCommit(null);
     setCodeRevealRequest((previous) => ({ path, nonce: (previous?.nonce ?? 0) + 1 }));
     void loadCodeTab();
     selectTab("code");
   };
+
   // Cached activity can predate a linked comment, so a miss waits for one host read. `after` is
   // when that read's invalidation finished; null while it runs.
   const revealHostRead = useRef<{ readonly url: string; readonly after: number | null } | null>(
     null,
   );
+
   const settleReveal = (url: string) => {
     revealHostRead.current = null;
     onRevealSettled?.(url);
   };
+
   const followLink = useEffectEvent(() => {
     if (revealUrl === undefined) return;
     const next = linkedTab(revealAnchor);
+
     if (next === null) return settleReveal(revealUrl);
+
     if (next === "code") {
       selectCodeCommit(pullRequestLinkCommit(revealUrl));
       void loadCodeTab();
     }
+
     selectTab(next);
+
     // These name a tab, not a place in it.
     if (revealAnchor?.kind === "code" || revealAnchor?.kind === "commits") settleReveal(revealUrl);
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a clicked link lives in the panel store and selects its tab even when the panel is already mounted
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- link navigation selects the PR tab and commit scope
@@ -537,18 +574,22 @@ export function PullRequestDetailPanel({
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each clicked link is a navigation request
   }, [revealUrl]);
   const tabScopeKey = `${environmentId}:${pullRequestKey}`;
+
   const [tabMountState, setTabMountState] = useState(() => ({
     key: tabScopeKey,
     tabs: new Set<PullRequestDetailTab>([tab]),
   }));
+
   // Hidden Code tabs must not fetch later pull requests' diffs.
   const mountedTabs =
     tabMountState.key === tabScopeKey ? tabMountState.tabs : new Set<PullRequestDetailTab>([tab]);
+
   if (tabMountState.key !== tabScopeKey) {
     setTabMountState({ key: tabScopeKey, tabs: new Set([tab]) });
   } else if (!tabMountState.tabs.has(tab)) {
     setTabMountState({ key: tabScopeKey, tabs: new Set(tabMountState.tabs).add(tab) });
   }
+
   // A pointer on the Code tab reads the page it opens on; only intent costs the host a read.
   const [codeIntentKey, setCodeIntentKey] = useState<string | null>(null);
   useEnvironmentQuery(
@@ -556,12 +597,15 @@ export function PullRequestDetailPanel({
       ? pullRequestEnvironment.diff({ environmentId, input: { ...reference } })
       : null,
   );
+
   // Each tab restores the condensed state its own scrolling left behind.
   const [condensedByTab, setCondensedByTab] = useState<
     Partial<Record<PullRequestDetailTab, boolean>>
   >(() => ({ summary: summaryCondensedByScopeKey.get(tabScopeKey) ?? false }));
+
   const condensed = condensedByTab[tab] ?? false;
   const scrollerByTab = useRef<Partial<Record<PullRequestDetailTab, HTMLElement | null>>>({});
+
   // Fresh ref callbacks would detach and reattach every scroller on each render.
   const [scrollerRefs] = useState(() => ({
     summary: (node: HTMLElement | null) => {
@@ -574,8 +618,10 @@ export function PullRequestDetailPanel({
       scrollerByTab.current.code = node;
     },
   }));
+
   const foldRef = useRef<HTMLDivElement | null>(null);
   const condensedRowRef = useRef<HTMLDivElement | null>(null);
+
   // Save the target before collapse: the browser may clamp scrollTop as the viewport grows,
   // so applying a delta afterward would compensate twice.
   const compensationRef = useRef<{
@@ -583,11 +629,14 @@ export function PullRequestDetailPanel({
     scroller: HTMLElement;
     target: number;
   } | null>(null);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the scroller's scrollTop before paint after the header condenses
   useLayoutEffect(() => {
     const compensation = compensationRef.current;
+
     if (compensation === null) return;
     compensationRef.current = null;
+
     if (
       !condensed ||
       compensation.tab !== tab ||
@@ -598,25 +647,33 @@ export function PullRequestDetailPanel({
   }, [condensed, tab]);
   const lastSelectedMergeMethod = useUiStateStore((state) => state.pullRequestMergeMethod);
   const setLastSelectedMergeMethod = useUiStateStore((state) => state.setPullRequestMergeMethod);
+
   const resolveProjectDefaultMergeMethod = usePullRequestDefaultMergeMethodResolver(
     environmentId,
     reference.projectId,
   );
+
   const projectDefaultMergeMethod = resolveProjectDefaultMergeMethod();
+
   const [mergeMethodSelection, setMergeMethodSelection] = useState<{
     readonly pullRequestKey: string;
     readonly method: PullRequestMergeMethod;
   } | null>(null);
+
   const setMergeMethod = (method: PullRequestMergeMethod) => {
     setMergeMethodSelection({ pullRequestKey, method });
   };
+
   const [handoff, setHandoff] = useState<string | null>(null);
   const turnRefresh = usePullRequestTurnRefresh(environmentId);
   const handoffSummary = detail ?? sharedSummary;
+
   const terminology = sourceControlClients.get(
     handoffSummary?.provider ?? listEntry?.provider ?? repositoryIdentity?.provider,
   ).changeRequest;
+
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+
   const { copyToClipboard: copyReference } = useCopyToClipboard<string>({
     target: {
       target: `${terminology.singular} reference`,
@@ -636,14 +693,18 @@ export function PullRequestDetailPanel({
         description: error.message,
       }),
   });
+
   const copyFromShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (!shortcutsEnabled || event.defaultPrevented || isCommandPaletteOpen()) return;
+
     const command = resolveShortcutCommand(event, keybindings, {
       context: getShortcutContext(),
     });
+
     if (command !== "pullRequest.copyNumber") return;
     event.preventDefault();
     event.stopPropagation();
+
     if (!event.repeat)
       copyReference(
         `#${reference.number}`,
@@ -654,34 +715,43 @@ export function PullRequestDetailPanel({
         ),
       );
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown capture listener for the copy-number shortcut
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => copyFromShortcut(event);
     window.addEventListener("keydown", onKeyDown, true);
+
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
   const autoMergeKey = `${pullRequestKey}:${detail?.autoMergeMethod ?? ""}`;
   const [seenAutoMergeKey, setSeenAutoMergeKey] = useState<string | null>(null);
+
   if (seenAutoMergeKey !== autoMergeKey) {
     setSeenAutoMergeKey(autoMergeKey);
+
     if (detail?.autoMergeMethod !== undefined) setMergeMethod(detail.autoMergeMethod);
   }
+
   const repositoryUrl =
     detail === null
       ? null
       : (sourceControlClients.parseChangeRequestUrl(detail.url)?.link.repositoryUrl ?? null);
+
   const hostClient = sourceControlClients.get(detail?.provider);
   const openOnHostText = openOnHostLabel(hostClient, resolve);
+
   const markdownContext = pullRequestMarkdownContext(
     detail?.provider ?? null,
     detail?.url ?? null,
     detail?.repository ?? null,
     threadRef,
   );
+
   const authorProfileUrl =
     detail?.author && repositoryUrl !== null
       ? hostClient.authorProfileUrl(detail.author.login, repositoryUrl)
       : null;
+
   const checkoutCommand = handoffSummary
     ? pullRequestCheckoutCommand(
         handoffSummary.provider,
@@ -691,6 +761,7 @@ export function PullRequestDetailPanel({
         sourceControlClients.parseChangeRequestUrl(handoffSummary.url)?.link.repositoryUrl ?? null,
       )
     : loadingCheckoutCommand;
+
   const branchRefsQuery = useEnvironmentQuery(
     detail === null
       ? null
@@ -703,29 +774,36 @@ export function PullRequestDetailPanel({
           },
         }),
   );
+
   const isStackedPullRequest =
     detail !== null &&
     isStackedPullRequestBase(detail.baseBranch, branchRefsQuery.data?.refs ?? []);
+
   const stackReference = pullRequestStackReference(detail, reference, supportsThreadPullRequests);
   const nativeStackQuery = usePullRequestStack(environmentId, stackReference);
   const nativeStack = nativeStackQuery.data;
+
   const supportsStackActions =
     supportsThreadPullRequests &&
     detail?.capabilities.stacks === true &&
     detail.capabilities.stackActions === true;
+
   const canMergeSinglePullRequest = allowsSinglePullRequestMerge({
     supportsStackActions,
     hasStack: nativeStack !== null,
     stackPending: !nativeStackQuery.isFresh,
     stackError: nativeStackQuery.error,
   });
+
   const stackOwnsMerge = supportsStackActions && nativeStack !== null;
   const stackAutoMerge = supportsStackActions && detail?.capabilities.stackAutoMerge === true;
+
   const mergeBlockedReason = canMergeSinglePullRequest
     ? null
     : nativeStackQuery.error
       ? gt("Couldn't check stack membership")
       : gt("Checking stack membership…");
+
   const activityPending = activityQuery.isPending && activity === null;
   const activityError = activity === null ? activityQuery.error : null;
   // Reads only the refresh functions: the query views are new whenever a read starts or settles,
@@ -733,37 +811,47 @@ export function PullRequestDetailPanel({
   const { refresh: refreshDetailQuery } = detailQuery;
   const { refresh: refreshActivityQuery } = activityQuery;
   const { refresh: refreshNativeStack } = nativeStackQuery;
+
   const refreshDetail = () => {
     refreshDetailQuery();
     refreshActivityQuery();
     refreshNativeStack();
   };
+
   const [refreshToken, setRefreshToken] = useState(0);
   const seenHeadKey = `${environmentId}:${pullRequestKey}`;
+
   const [storedSeenHead, setSeenHead] = useState<ReturnType<typeof seenPullRequestHead> | null>(
     null,
   );
+
   // A stored answer paints first, so only a settled read counts as shown.
   const seenHead = seenPullRequestHead(
     storedSeenHead,
     seenHeadKey,
     detailQuery.isPending ? undefined : detail?.headSha,
   );
+
   if (seenHead !== storedSeenHead) setSeenHead(seenHead);
   const shownHeadSha = seenHead.sha ?? detail?.headSha;
+
   const unseenHeadSha =
     detail?.state === "open" && detail.headSha !== shownHeadSha ? detail.headSha : undefined;
+
   const [activityRevision, setActivityRevision] = useState<{
     readonly key: string;
     readonly updatedAt: string;
   } | null>(null);
+
   const [activityRevalidations, setActivityRevalidations] = useState(0);
   const coreUpdatedAt = coreDetail?.updatedAt ?? null;
+
   if (
     coreUpdatedAt !== null &&
     (activityRevision?.key !== tabScopeKey || activityRevision.updatedAt !== coreUpdatedAt)
   ) {
     const next = { key: tabScopeKey, updatedAt: coreUpdatedAt };
+
     if (!shouldRefreshPullRequestActivity(activityRevision, next)) {
       setActivityRevision(next);
     } else if (!activityQuery.isPending) {
@@ -773,6 +861,7 @@ export function PullRequestDetailPanel({
       setRefreshToken((token) => token + 1);
     }
   }
+
   const revalidateActivity = useEffectEvent(() => activityQuery.refresh());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the activity query after commit when render counts a new detail revision
   useEffect(() => {
@@ -787,6 +876,7 @@ export function PullRequestDetailPanel({
   const invalidate = useAtomCommand(pullRequestEnvironment.invalidate, { reportFailure: false });
   const [isInvalidating, setIsInvalidating] = useState(false);
   const refreshing = isInvalidating || detailQuery.isPending;
+
   /** Resolves whether the host cache was invalidated before the refetch. */
   const refetchFromHost = async () => {
     setIsInvalidating(true);
@@ -795,11 +885,14 @@ export function PullRequestDetailPanel({
     refreshDetail();
     setRefreshToken((token) => token + 1);
     setIsInvalidating(false);
-    return invalidated._tag === "Success";
+
+    return Predicate.isTagged(invalidated, "Success");
   };
+
   const refreshFromHost = async () => {
     await refetchFromHost();
   };
+
   const timelineAnchor =
     revealAnchor?.kind !== "timeline"
       ? null
@@ -810,6 +903,7 @@ export function PullRequestDetailPanel({
             detail.comments,
             detail.reviewThreads,
           );
+
   // Loaded activity without the linked item, keyed by load so a refetch is checked again.
   const revealMissedAt =
     timelineAnchor !== null &&
@@ -820,27 +914,34 @@ export function PullRequestDetailPanel({
     )
       ? activityQuery.dataUpdatedAt
       : null;
+
   const revealReadFailed = revealMissedAt !== null && activityQuery.error !== null;
+
   const readHostForReveal = useEffectEvent(() => {
     if (revealUrl === undefined || revealMissedAt === null) return;
     const read = revealHostRead.current;
+
     if (read?.url !== revealUrl) {
       const request = { url: revealUrl, after: null };
       revealHostRead.current = request;
       void refetchFromHost().then((invalidated) => {
         if (revealHostRead.current !== request) return;
+
         // Without an invalidation the refetch could only repeat the cached read.
         if (!invalidated) return settleReveal(request.url);
         revealHostRead.current = { url: request.url, after: Date.now() };
       });
+
       return;
     }
+
     // A read that finished before the invalidation cannot show the item is missing. `after` is
     // stamped once the refetch was requested, so a read in that same millisecond is the new one.
     if (read.after !== null && (revealReadFailed || revealMissedAt >= read.after)) {
       settleReveal(revealUrl);
     }
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a linked comment missing from cached activity asks the host once before the link settles
   useEffect(() => {
     readHostForReveal();
@@ -861,16 +962,20 @@ export function PullRequestDetailPanel({
     appliedForcedToken.current = forcedRefreshToken;
     refreshFromHostOnRequest();
   }, [forcedRefreshToken]);
+
   const runAction = useAtomCommand(pullRequestEnvironment.runAction, {
     reportFailure: false,
   });
+
   const postComment = useAtomCommand(pullRequestEnvironment.comment, {
     reportFailure: false,
   });
+
   const [pendingAction, setPendingAction] = useState<PullRequestAction | null>(null);
   const actionPending = pendingAction !== null;
   const newThread = useNewThreadHandler();
   const { environments } = useEnvironments();
+
   const pickableEnvironments =
     context === "page"
       ? resolvePickableEnvironments(
@@ -883,18 +988,25 @@ export function PullRequestDetailPanel({
           })),
         )
       : [];
+
   const [actingScope, setActingScope] = useState<{
     readonly pullRequestKey: string;
     readonly environmentId: EnvironmentId;
   } | null>(null);
+
   const chosenEnvironmentId =
     actingScope?.pullRequestKey === pullRequestKey ? actingScope.environmentId : environmentId;
+
   const acting =
     pickableEnvironments.find((entry) => entry.environmentId === chosenEnvironmentId) ?? null;
+
   const actingEnvironmentId = acting?.environmentId ?? environmentId;
+
   const checkoutRoot =
     acting?.workspaceRoot ?? detail?.workspaceRoot ?? project?.workspaceRoot ?? null;
+
   const canOperateThread = useEnvironmentScope(actingEnvironmentId, AuthOrchestrationOperateScope);
+
   const prepareThread = usePreparePullRequestThreadAction({
     environmentId: actingEnvironmentId,
     cwd: checkoutRoot,
@@ -906,34 +1018,42 @@ export function PullRequestDetailPanel({
     updateMethod?: PullRequestUpdateMethod,
   ) => {
     onActed?.(action, "sent");
-    const result = await runAction({
-      environmentId,
-      input: {
-        ...reference,
-        action,
-        ...mergeHeadPin(action, shownHeadSha),
-        ...(method ? { mergeMethod: method } : {}),
-        ...(updateMethod ? { updateMethod } : {}),
-      },
-    });
+
+    const input: Types.Mutable<PullRequestActionInput> = {
+      ...reference,
+      action,
+      ...mergeHeadPin(action, shownHeadSha),
+    };
+
+    if (method) input.mergeMethod = method;
+
+    if (updateMethod) input.updateMethod = updateMethod;
+    const result = await runAction({ environmentId, input });
+
     setPendingAction(null);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       // Azure DevOps provides no strategy availability; explain policy failures after the attempt.
       const failure = squashAtomCommandFailure(result);
+
       const hint =
         updateMethod === "rebase"
           ? m(UPDATE_BRANCH_REBASE_FAILURE_HINT)
           : actionFailureHints(changeRequestTermKind(terminology))[action];
+
       toastManager.add({
         type: "error",
         title: actionFailureLabels(changeRequestTermKind(terminology))[action],
         description: readableFailure(failure, hint),
       });
+
       // A refused merge usually means new commits, so show what the host has now.
       if (action === "merge" || action === "enable-auto-merge") refreshDetail();
       onActed?.(action, "failed");
+
       return false;
     }
+
     if (action === "revert") {
       toastManager.add({
         type: "success",
@@ -945,9 +1065,11 @@ export function PullRequestDetailPanel({
         ),
       });
     }
+
     if (action === "delete-branch") {
       toastManager.add({ type: "success", title: m(msg("Branch deleted")) });
     }
+
     if (pullRequestActionNeedsHostRefresh(action)) {
       void refreshFromHost();
     } else {
@@ -955,7 +1077,9 @@ export function PullRequestDetailPanel({
       activityQuery.refresh();
       nativeStackQuery.refresh();
     }
+
     onActed?.(action, "done", result.value);
+
     return true;
   };
 
@@ -966,24 +1090,31 @@ export function PullRequestDetailPanel({
   ) => {
     if (!canWriteSourceControl || pendingAction !== null) return false;
     setPendingAction(action);
+
     return finishAction(action, method, updateMethod);
   };
 
   const performCommentAction = async (body: string, action: "close" | "reopen") => {
     if (!canWriteSourceControl || pendingAction !== null) return { commentPosted: false };
     setPendingAction(action);
+
     const commentResult = await postComment({
       environmentId,
       input: { ...reference, body },
     });
-    if (commentResult._tag === "Failure") {
+
+    if (Predicate.isTagged(commentResult, "Failure")) {
       setPendingAction(null);
       toastManager.add({ type: "error", title: m(msg("Could not post the comment")) });
+
       return { commentPosted: false };
     }
+
     const actionSucceeded = await finishAction(action);
+
     // Refresh the posted comment even if the subsequent state change fails.
     if (!actionSucceeded) refreshDetail();
+
     return { commentPosted: true };
   };
 
@@ -996,13 +1127,16 @@ export function PullRequestDetailPanel({
   const canPrepareWorktree = prepareThread.isAllowed && canOperateThread;
   const canFixFindings = attachTarget !== null || canPrepareWorktree;
   const handoffLabels = pullRequestHandoffLabels(attachTarget !== null, resolve);
+
   const guideWriter = useReviewGuideWriter({
     environmentId,
     reference,
     title: detail?.title ?? null,
   });
+
   const writeGuide = () => {
     void guideWriter.write();
+
     if (guideWriter.data?.guide == null) selectTab("guide");
   };
 
@@ -1017,9 +1151,12 @@ export function PullRequestDetailPanel({
         (result) => result,
         () => null,
       ));
+
     if (session === null) return null;
+
     if (task === null) return session;
     writeHandoffToComposer(session.draftId, task);
+
     return session;
   };
 
@@ -1029,6 +1166,7 @@ export function PullRequestDetailPanel({
     options?: { readonly keepGuide?: boolean },
   ) => {
     if (!detail || handoff !== null) return;
+
     if (attachTarget !== null) {
       writeHandoffToComposer(attachTarget, task);
       toastManager.add({
@@ -1046,36 +1184,53 @@ export function PullRequestDetailPanel({
                 ),
               ),
       });
+
       return;
     }
+
     setHandoff(kind);
     const projectRef = scopeProjectRef(actingEnvironmentId, acting?.projectId ?? detail.projectId);
     const opened = await openThreadWithTask(projectRef, task);
     setHandoff(null);
+
     if (opened !== null && options?.keepGuide === true) {
       const draft = useComposerDraftStore.getState().getDraftSession(opened.draftId);
+
       if (draft !== null) {
-        useRightPanelStore
-          .getState()
-          .openPullRequest(scopeThreadRef(draft.environmentId, draft.threadId), {
-            environmentId,
-            projectId: reference.projectId,
-            ...(reference.host === undefined ? {} : { host: reference.host }),
-            repository: reference.repository,
-            number: reference.number,
-            url: detail.url,
-            detailTab: "guide",
-          });
+        useRightPanelStore.getState().openPullRequest(
+          scopeThreadRef(draft.environmentId, draft.threadId),
+          reference.host === undefined
+            ? {
+                environmentId,
+                projectId: reference.projectId,
+                repository: reference.repository,
+                number: reference.number,
+                url: detail.url,
+                detailTab: "guide",
+              }
+            : {
+                environmentId,
+                projectId: reference.projectId,
+                host: reference.host,
+                repository: reference.repository,
+                number: reference.number,
+                url: detail.url,
+                detailTab: "guide",
+              },
+        );
       }
     }
+
     if (opened === null) {
       toastManager.add({
         type: "error",
         title: m(msg("Could not open a thread")),
         description: m(msg("Try again from the project, or open a thread first.")),
       });
+
       return;
     }
+
     toastManager.add({
       type: "success",
       title: m(msg("Asked in a thread")),
@@ -1099,6 +1254,7 @@ export function PullRequestDetailPanel({
     mode: "worktree" | "local" = "worktree",
   ) => {
     if (!handoffSummary || handoff !== null) return;
+
     if (attachTarget !== null && task !== null) {
       writeHandoffToComposer(attachTarget, task);
       toastManager.add({
@@ -1106,22 +1262,28 @@ export function PullRequestDetailPanel({
         title: m(msg("Added to the composer")),
         description: m(msg("The task is in the composer. Read it over, then send.")),
       });
+
       return;
     }
+
     if (checkoutRoot === null) return;
+
     if (
       !prepareThread.isAllowed ||
       !readEnvironmentScope(actingEnvironmentId, AuthSourceControlWriteScope)
     ) {
       return;
     }
+
     if (
       mode === "worktree" &&
       !readEnvironmentScope(actingEnvironmentId, AuthOrchestrationOperateScope)
     ) {
       return;
     }
+
     setHandoff(kind);
+
     const toastId = toastManager.add({
       type: "loading",
       title: m(
@@ -1131,15 +1293,18 @@ export function PullRequestDetailPanel({
         ),
       ),
     });
+
     const projectRef = scopeProjectRef(
       actingEnvironmentId,
       acting?.projectId ?? handoffSummary.projectId,
     );
+
     // Checkout setup requires the thread to exist first.
     const opened = await newThread(projectRef).then(
       (session) => session,
       () => null,
     );
+
     if (opened === null) {
       setHandoff(null);
       toastManager.update(toastId, {
@@ -1147,8 +1312,10 @@ export function PullRequestDetailPanel({
         title: m(msg("Could not open a thread for the checkout")),
         description: m(msg("Try again from the project, or open a thread first.")),
       });
+
       return;
     }
+
     const prepared = await prepareDraftCheckout(
       opened.draftId,
       projectRef,
@@ -1158,12 +1325,16 @@ export function PullRequestDetailPanel({
         threadId: opened.threadId,
       }),
     );
+
     setHandoff(null);
-    if (prepared._tag === "Cancelled") {
+
+    if (isDraftCheckoutCancelled(prepared)) {
       toastManager.close(toastId);
+
       return;
     }
-    if (prepared._tag === "Failure") {
+
+    if (Predicate.isTagged(prepared, "Failure")) {
       toastManager.update(toastId, {
         type: "error",
         title: m(
@@ -1176,8 +1347,10 @@ export function PullRequestDetailPanel({
           isAtomCommandInterrupted(prepared) ? undefined : squashAtomCommandFailure(prepared),
         ),
       });
+
       return;
     }
+
     if (task === null) {
       toastManager.update(
         toastId,
@@ -1206,8 +1379,10 @@ export function PullRequestDetailPanel({
             }
           : offHeadPullRequestCheckoutToast(terminology),
       );
+
       return;
     }
+
     await openThreadWithTask(projectRef, task, opened);
     toastManager.update(
       toastId,
@@ -1305,18 +1480,22 @@ export function PullRequestDetailPanel({
    */
   const addCommentToChat = (subject: PullRequestChatSubject) => {
     if (!detail || attachTarget === null) return;
+
     const thread =
       subject.kind === "comment"
         ? detail.reviewThreads.find((candidate) =>
             candidate.comments.some((comment) => comment.id === subject.comment.id),
           )
         : undefined;
+
     const comment = buildPullRequestCommentContext(
       detail,
       thread === undefined ? subject : { kind: "thread", thread },
     );
+
     if (comment === null) return;
     const store = useComposerDraftStore.getState();
+
     const reference = buildPullRequestContext({
       number: detail.number,
       title: detail.title,
@@ -1326,9 +1505,11 @@ export function PullRequestDetailPanel({
       state: detail.state,
       isDraft: detail.isDraft,
     });
+
     const hasReference = (store.getComposerDraft(attachTarget)?.reviewComments ?? []).some(
       (existing) => existing.pullRequest?.url === detail.url,
     );
+
     // The active editor may be answering a provider question rather than editing this draft.
     if (!hasReference) store.addReviewComment(attachTarget, reference, { insertAtCaret: false });
     store.addReviewComment(attachTarget, comment, { insertAtCaret: false });
@@ -1396,45 +1577,60 @@ export function PullRequestDetailPanel({
     setMergeMethod(method);
     setLastSelectedMergeMethod(method);
   };
+
   const selectActingEnvironment = (next: EnvironmentId) =>
     setActingScope({ pullRequestKey, environmentId: next });
+
   const allowedMergeMethods = allowedPullRequestMergeMethods(detail);
+
   const currentMergeMethod =
     mergeMethodSelection?.pullRequestKey === pullRequestKey ? mergeMethodSelection.method : null;
+
   const selectedMergeMethod = resolvePullRequestMergeMethod(
     allowedMergeMethods,
     currentMergeMethod,
     projectDefaultMergeMethod,
     lastSelectedMergeMethod,
   );
+
   const selectedMergeMethodLabel = resolve(PULL_REQUEST_MERGE_METHOD_LABELS[selectedMergeMethod]);
   const pendingAutoMergeLabel = resolve(AUTO_MERGE_LABELS[selectedMergeMethod]);
   const conflicting = isPullRequestConflicting(detail);
   const autoMergeArmed = detail?.state === "open" && detail.autoMergeEnabled === true;
   const armedMergeMethod = detail?.autoMergeMethod;
+
   const armedAutoMergeLabel = armedMergeMethod
     ? resolve(AUTO_MERGE_LABELS[armedMergeMethod])
     : gt("Auto-merge");
+
   const workflowApprovalsRequired =
     detail?.state === "open" ? (detail.workflowApprovalsRequired ?? 0) : 0;
+
   const freshness = detail === null ? null : resolveBaseFreshness(detail);
+
   const visibleTabs = resolveFilterOptions(
     TABS.filter((item) => isTabAvailable(item.value)),
     resolve,
   );
+
   const can = (action: PullRequestAction) =>
     detail?.capabilities.actions.includes(action) === true &&
     detail.viewerPermissions.actions.includes(action);
+
   const detailChecksState = detail ? pullRequestChecksState(detail.checks) : null;
+
   const latestChecksState =
     sharedSummary?.checksState === undefined ? detailChecksState : sharedSummary.checksState;
+
   // List rollups can omit workflows awaiting approval. Only refreshed detail can clear those.
   const checksState =
     latestChecksState !== "failing" &&
     detail?.checks.some((check) => check.status === "action-required")
       ? "pending"
       : latestChecksState;
+
   const checksStale = checksState !== detailChecksState;
+
   const primaryAction = detail
     ? resolvePullRequestPrimaryControl({
         state: detail.state,
@@ -1448,10 +1644,12 @@ export function PullRequestDetailPanel({
         canEnableAutoMerge: !stackOwnsMerge && can("enable-auto-merge"),
       })
     : null;
+
   const showsDraftToggle =
     detail?.state === "open" &&
     can(detail.isDraft ? "ready" : "draft") &&
     !(detail.isDraft && primaryAction === "ready");
+
   const showsAutoMerge =
     canMergeSinglePullRequest &&
     detail?.state === "open" &&
@@ -1462,6 +1660,7 @@ export function PullRequestDetailPanel({
         !conflicting &&
         can("enable-auto-merge") &&
         allowedMergeMethods.length > 0));
+
   const showsMergeNow =
     canMergeSinglePullRequest &&
     detail?.state === "open" &&
@@ -1470,22 +1669,28 @@ export function PullRequestDetailPanel({
     !detail.isDraft &&
     !conflicting &&
     allowedMergeMethods.length > 0;
+
   const showsMergeMethods =
     detail?.state === "open" &&
     can("merge") &&
     !detail.isDraft &&
     !conflicting &&
     allowedMergeMethods.length > 1;
+
   const statePresentation = detail
     ? resolvePullRequestState({ state: detail.state, isDraft: detail.isDraft }, resolve)
     : null;
+
   const showsDeleteBranch = detail !== null && canDeletePullRequestBranch(detail);
+
   const environmentConnected = environments.some(
     (environment) =>
       environment.environmentId === environmentId && environment.connection.phase === "connected",
   );
+
   const confirmDeleteBranch = async () => {
     if (detail === null) return;
+
     const confirmed = await readLocalApi()?.dialogs.confirm(
       [
         m(msg("Delete branch {branch}?", { branch: detail.headBranch })),
@@ -1501,10 +1706,13 @@ export function PullRequestDetailPanel({
       ].join("\n"),
       { variant: "destructive" },
     );
+
     if (confirmed) void perform("delete-branch");
   };
+
   const showsApproveWorkflows =
     workflowApprovalsRequired > 0 && !checksStale && can("approve-workflows");
+
   const checksSummary = checksStale
     ? checksState === null
       ? gt("No checks reported")
@@ -1512,6 +1720,7 @@ export function PullRequestDetailPanel({
     : detail
       ? summarizePullRequestChecks(detail.checks, resolve)
       : null;
+
   const approvalCount =
     detail && !detail.commentsTruncated
       ? latestPullRequestReviewOutcomes(detail.comments, detail.commits).filter(
@@ -1675,7 +1884,7 @@ export function PullRequestDetailPanel({
                 threadRef={threadRef}
                 linkThreadRef={
                   threadRef ??
-                  (typeof composerDraftTarget === "object" ? composerDraftTarget : null)
+                  (Predicate.isString(composerDraftTarget) ? null : (composerDraftTarget ?? null))
                 }
                 onThreadPickerOpenChange={setThreadPickerOpen}
                 refreshing={refreshing}
@@ -2004,7 +2213,8 @@ export function PullRequestDetailPanel({
                   label={checksSummary}
                 />
               )
-            ) : tab === "timeline" ? (
+            ) : null}
+            {tab === "timeline" ? (
               <div className="ml-auto flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
                 <PullRequestMetaLine
                   className={cn(
@@ -2104,11 +2314,13 @@ export function PullRequestDetailPanel({
         className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
         onScrollCapture={(event) => {
           const scroller = scrollerByTab.current[tab];
+
           if (event.target !== scroller || scroller === null || scroller === undefined) return;
           const top = scroller.scrollTop;
           const previous = condensedByTab[tab] ?? false;
           const foldHeight = foldRef.current?.scrollHeight ?? 0;
           let next = previous;
+
           if (previous) {
             if (top < 4 && foldHeight > 0) next = false;
           } else if (foldHeight > 0 && top > foldHeight + 32) {
@@ -2116,7 +2328,9 @@ export function PullRequestDetailPanel({
             compensationRef.current = { tab, scroller, target: top - chromeDelta };
             next = true;
           }
+
           if (next === previous) return;
+
           if (tab === "summary") summaryCondensedByScopeKey.set(tabScopeKey, next);
           setCondensedByTab({ ...condensedByTab, [tab]: next });
         }}

@@ -32,6 +32,7 @@ it("recognizes a saved view regardless of filter property or label ordering", ()
       author: "me",
     },
   } as const;
+
   expect(pullRequestViewMatches(view, { ...view, query: " bug ", controls })).toBe(true);
   expect(view.controls.filters.labels).toEqual([["bug", "fix"], ["urgent"]]);
   expect(

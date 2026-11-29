@@ -8,14 +8,20 @@ import { highlightNativeReviewDiffVisibleRows } from "./nativeReviewDiffHighligh
 import { buildNativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
 import { buildReviewParsedDiff } from "../review/reviewModel";
 
-const tokenization = vi.hoisted(() => ({
-  calls: [] as string[],
-  afterCall: undefined as (() => void) | undefined,
+interface TokenizationProbe {
+  calls: string[];
+  afterCall: (() => void) | undefined;
+}
+
+const tokenization = vi.hoisted((): TokenizationProbe => ({
+  calls: [],
+  afterCall: undefined,
 }));
 
 vi.mock("react-native-nitro-modules", async () => {
   const { createWasmHighlightsModule } = await import("../../lib/highlights.testing");
   const module = createWasmHighlightsModule();
+
   return {
     NitroModules: {
       hasHybridObject: () => true,
@@ -24,6 +30,7 @@ vi.mock("react-native-nitro-modules", async () => {
           tokenization.calls.push(code);
           const records = module.tokenize(code, language);
           tokenization.afterCall?.();
+
           return records;
         },
       }),
@@ -82,14 +89,17 @@ function highlight(
 describe("highlightNativeReviewDiffVisibleRows", () => {
   it("keeps overscan within the visible files, including a file header at the viewport edge", async () => {
     const loadedFiles: string[] = [];
+
     const files = Array.from({ length: 14 }, (_, index) => {
       const id = `file-${index}`;
       const source = Array.from({ length: 3 }, (_, line) => `const value${line} = ${line};`);
+
       return {
         ...TYPESCRIPT_FILE,
         id,
         loadContents: async () => {
           loadedFiles.push(id);
+
           return { oldContents: "", newContents: source.join("\n") };
         },
         rows: [
@@ -107,6 +117,7 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
         ] satisfies NativeReviewDiffRow[],
       };
     });
+
     const input = {
       rows: files.flatMap((file) => file.rows),
       files,
@@ -114,23 +125,28 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
       firstRowIndex: 30,
       lastRowIndex: 32,
     };
+
     const viewport = await highlightNativeReviewDiffVisibleRows({ ...input, overscanRows: 0 });
     const visibleIds = ["file-7-line-2", "file-7-line-3"];
     expect(Object.keys(viewport.tokensByRowId)).toEqual(visibleIds);
+
     const overscan = await highlightNativeReviewDiffVisibleRows({
       ...input,
       overscanRows: 160,
       alreadyHighlightedRowIds: new Set(visibleIds),
     });
+
     expect(Object.keys(overscan.tokensByRowId).sort()).toEqual([
       "file-7-line-1",
       "file-8-line-1",
       "file-8-line-2",
       "file-8-line-3",
     ]);
+
     for (const tokens of Object.values({ ...viewport.tokensByRowId, ...overscan.tokensByRowId })) {
       expect(tokens.some((token) => token.color !== null)).toBe(true);
     }
+
     expect([...new Set(loadedFiles)].sort()).toEqual(["file-7", "file-8"]);
   });
 
@@ -139,19 +155,23 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
       { length: 100_000 },
       (_, index) => `int hidden${index} = 1;`,
     );
+
     const expandedSource = [
       "/* open",
       ...Array.from({ length: 222 }, () => "still a comment"),
       "*/ int visible = 1;",
     ];
+
     const collapsedLoad = vi.fn(async () => ({
       oldContents: "",
       newContents: collapsedSource.join("\n"),
     }));
+
     const expandedLoad = vi.fn(async () => ({
       oldContents: "",
       newContents: expandedSource.join("\n"),
     }));
+
     const files = [
       {
         ...TYPESCRIPT_FILE,
@@ -168,8 +188,10 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
         loadContents: expandedLoad,
       },
     ];
+
     const rows = [collapsedSource, expandedSource].flatMap((source, fileIndex) => {
       const fileId = files[fileIndex]!.id;
+
       return [
         { kind: "file", id: `${fileId}-header`, fileId },
         ...source.map((content, index) => ({
@@ -183,6 +205,7 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
         })),
       ] satisfies NativeReviewDiffRow[];
     });
+
     const input = {
       rows,
       files,
@@ -190,6 +213,7 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
       firstRowIndex: 0,
       lastRowIndex: rows.length - 1,
     };
+
     // A collapsed header and the next expanded header can share an iOS viewport,
     // with 100,000 zero-height code rows between their canonical indices.
     const viewport = await highlightNativeReviewDiffVisibleRows({
@@ -197,15 +221,18 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
       collapsedFileIds: new Set(["collapsed"]),
       overscanRows: 0,
     });
+
     expect(Object.keys(viewport.tokensByRowId)).toEqual(
       expandedSource.map((_, index) => `expanded-${index}`),
     );
+
     const overscan = await highlightNativeReviewDiffVisibleRows({
       ...input,
       collapsedFileIds: new Set(["collapsed"]),
       lastRowIndex: 100_002,
       alreadyHighlightedRowIds: new Set(["expanded-0"]),
     });
+
     expect(Object.keys(overscan.tokensByRowId)).toEqual(
       Array.from({ length: 160 }, (_, index) => `expanded-${index + 1}`),
     );
@@ -221,6 +248,7 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
       collapsedFileIds: new Set(),
       overscanRows: 0,
     });
+
     expect(expanded.rowCount).toBe(360);
     expect(expanded.tokensByRowId["collapsed-0"]).toBeDefined();
     expect(collapsedLoad).toHaveBeenCalledTimes(1);
@@ -229,10 +257,13 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
   it("delivers the dominant viewport file before fetching a smaller blocked neighbor", async () => {
     const neighborStarted = Promise.withResolvers<void>();
     const neighborResponse = Promise.withResolvers<{ oldContents: string; newContents: string }>();
+
     const source = Array.from({ length: 27 }, (_, index) => `const value${index} = true;`).join(
       "\n",
     );
+
     const chunks = vi.fn();
+
     const rows = [
       ...Array.from({ length: 5 }, (_, index) => ({
         ...makeLine({
@@ -254,6 +285,7 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
         }),
       ),
     ];
+
     const highlighting = highlightNativeReviewDiffVisibleRows({
       rows,
       files: [
@@ -262,6 +294,7 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
           id: "neighbor",
           loadContents: () => {
             neighborStarted.resolve();
+
             return neighborResponse.promise;
           },
         },
@@ -276,6 +309,7 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
       overscanRows: 0,
       onChunk: chunks,
     });
+
     try {
       await neighborStarted.promise;
       expect(chunks).toHaveBeenCalledTimes(1);
@@ -307,6 +341,7 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
       oldLineNumber: null,
       newLineNumber: 100,
     });
+
     const rows = [
       makeHunk("hunk-1"),
       makeLine({
@@ -343,6 +378,7 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
       oldLineNumber: null,
       newLineNumber: 1,
     });
+
     const closingRow = makeLine({
       id: "template-close",
       content: "closed`;",
@@ -350,6 +386,7 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
       oldLineNumber: null,
       newLineNumber: 2,
     });
+
     const trailingRow = makeLine({
       id: "trailing-row",
       content: "export const answer = 42;",
@@ -357,6 +394,7 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
       oldLineNumber: null,
       newLineNumber: 3,
     });
+
     const commentRow: NativeReviewDiffRow = {
       kind: "comment",
       id: "comment-1",
@@ -380,6 +418,7 @@ describe("highlightNativeReviewDiffVisibleRows", () => {
       oldLineNumber: null,
       newLineNumber: 3,
     });
+
     const rows = [
       makeLine({
         id: "template-open",
@@ -423,6 +462,7 @@ const OLD_SOURCE = [
   "  return heading.trim();",
   "}",
 ];
+
 const NEW_SOURCE = [
   "export function render(name: string) {",
   "  const heading = `Greetings ${name}",
@@ -476,6 +516,7 @@ describe("source context", () => {
     const newSource = [...OLD_SOURCE];
     newSource[2] = NEW_SOURCE[2]!;
     newSource[7] = NEW_SOURCE[7]!;
+
     const parsed = buildReviewParsedDiff(
       [
         "diff --git a/example.ts b/example.ts",
@@ -494,6 +535,7 @@ describe("source context", () => {
       ].join("\n"),
       "crlf-context",
     );
+
     expect(parsed.kind).toBe("files");
     const { rows, files } = buildNativeReviewDiffData(parsed);
     const lineRows = rows.filter((row) => row.kind === "line");
@@ -502,6 +544,7 @@ describe("source context", () => {
     expect(originalContents.every((content) => content?.endsWith("\r"))).toBe(true);
     const oldTokens = await authoritativeTokens(OLD_SOURCE);
     const newTokens = await authoritativeTokens(newSource);
+
     const result = await highlightNativeReviewDiffVisibleRows({
       rows,
       files: files.map((file) => ({
@@ -516,11 +559,13 @@ describe("source context", () => {
       lastRowIndex: rows.length - 1,
       overscanRows: 0,
     });
+
     for (const row of lineRows) {
       const expected =
         row.change === "delete"
           ? oldTokens[row.oldLineNumber! - 1]
           : newTokens[row.newLineNumber! - 1];
+
       const tokens = result.tokensByRowId[row.id];
       expect(tokens, row.id).toEqual(expected);
       expect(
@@ -531,6 +576,7 @@ describe("source context", () => {
         (row.newLineNumber ?? row.oldLineNumber)! <= 4 ? "#5ecc71" : "#737373",
       );
     }
+
     expect(lineRows.map((row) => row.content)).toEqual(originalContents);
     expect(result.retryableRowIds).toEqual([]);
   });
@@ -539,6 +585,7 @@ describe("source context", () => {
     const rows = completeDiffRows();
     const oldTokens = await authoritativeTokens(OLD_SOURCE);
     const newTokens = await authoritativeTokens(NEW_SOURCE);
+
     const result = await highlightNativeReviewDiffVisibleRows({
       rows,
       files: [TYPESCRIPT_FILE],
@@ -547,11 +594,13 @@ describe("source context", () => {
       lastRowIndex: rows.length - 1,
       overscanRows: 0,
     });
+
     for (const row of rows) {
       const expected =
         row.change === "delete"
           ? oldTokens[row.oldLineNumber! - 1]
           : newTokens[row.newLineNumber! - 1];
+
       expect(result.tokensByRowId[row.id], row.id).toEqual(expected);
     }
   });
@@ -559,6 +608,7 @@ describe("source context", () => {
   it("uses NEW grammar for shared rows when OLD remains inside a comment", async () => {
     const oldSource = ["/* Retired renderer", "const value = 3;", "finish();"];
     const newSource = ["// Active renderer", "const value = 3;", "finish();"];
+
     const rows = [
       makeLine({
         id: "old-open",
@@ -596,8 +646,10 @@ describe("source context", () => {
         newLineNumber: 3,
       }),
     ];
+
     const oldTokens = await authoritativeTokens(oldSource);
     const newTokens = await authoritativeTokens(newSource);
+
     const result = await highlightNativeReviewDiffVisibleRows({
       rows,
       files: [TYPESCRIPT_FILE],
@@ -606,6 +658,7 @@ describe("source context", () => {
       lastRowIndex: rows.length - 1,
       overscanRows: 0,
     });
+
     expect(oldTokens[1]).not.toEqual(newTokens[1]);
     expect(result.tokensByRowId.shared).toEqual(newTokens[1]);
     expect(result.tokensByRowId["old-tail"]).toEqual(oldTokens[2]);
@@ -616,6 +669,7 @@ describe("source context", () => {
     const rows = [sourceRow("add", 3)];
     const patchTokens = (await highlight(rows)).tokensByRowId[rows[0]!.id];
     expect(patchTokens!.some((token) => token.color !== null)).toBe(true);
+
     for (const source of [null, { oldContents: "", newContents: "different revision" }]) {
       const result = await highlightNativeReviewDiffVisibleRows({
         rows,
@@ -625,6 +679,7 @@ describe("source context", () => {
         lastRowIndex: 0,
         overscanRows: 0,
       });
+
       expect(result.tokensByRowId[rows[0]!.id]).toEqual(patchTokens);
     }
   });
@@ -635,6 +690,7 @@ it("reuses full native records across viewport and theme changes and evicts old 
     oldContents: "",
     newContents: `/* ${i}\ninside\n*/\nconst tail = 2;`,
   }));
+
   const rows = [
     makeLine({
       id: "body",
@@ -651,6 +707,7 @@ it("reuses full native records across viewport and theme changes and evicts old 
       newLineNumber: 4,
     }),
   ];
+
   const input = {
     rows,
     scheme: "dark" as const,
@@ -658,14 +715,17 @@ it("reuses full native records across viewport and theme changes and evicts old 
     lastRowIndex: 0,
     overscanRows: 0,
   };
+
   const files = [{ ...TYPESCRIPT_FILE, loadContents: async () => sources[0]! }];
   const initial = await highlightNativeReviewDiffVisibleRows({ ...input, files });
+
   const moved = await highlightNativeReviewDiffVisibleRows({
     ...input,
     files,
     firstRowIndex: 1,
     lastRowIndex: 1,
   });
+
   await highlightNativeReviewDiffVisibleRows({ ...input, files, scheme: "light" });
   expect(tokenization.calls).toEqual([sources[0]!.newContents]);
   expect(initial.tokensByRowId.body).toEqual(
@@ -675,12 +735,14 @@ it("reuses full native records across viewport and theme changes and evicts old 
     highlightCode(sources[0]!.newContents, "typescript", "dark")[3],
   );
   tokenization.calls = [];
+
   for (const source of sources.slice(1)) {
     await highlightNativeReviewDiffVisibleRows({
       ...input,
       files: [{ ...TYPESCRIPT_FILE, loadContents: async () => source }],
     });
   }
+
   await highlightNativeReviewDiffVisibleRows({ ...input, files });
   expect(tokenization.calls).toHaveLength(9);
   expect(tokenization.calls.at(-1)).toBe(sources[0]!.newContents);
@@ -696,6 +758,7 @@ it("reuses segment records across themes and replaces records when the language 
       newLineNumber: 1,
     }),
   ];
+
   const input = {
     rows,
     files: [TYPESCRIPT_FILE],
@@ -704,6 +767,7 @@ it("reuses segment records across themes and replaces records when the language 
     lastRowIndex: 0,
     overscanRows: 0,
   };
+
   const first = await highlightNativeReviewDiffVisibleRows(input);
   await highlightNativeReviewDiffVisibleRows({ ...input, scheme: "light" });
   expect(tokenization.calls).toEqual([rows[0]!.content]);
@@ -723,8 +787,10 @@ it("uses full grammar after an oversized line and expands only selected rows in 
     "*/",
     "int done = 2;",
   ].join("\n");
+
   expect(contents.length).toBeGreaterThan(500_000);
   const source = { oldContents: "", newContents: contents };
+
   const rows = [
     makeLine({
       id: "body",
@@ -741,6 +807,7 @@ it("uses full grammar after an oversized line and expands only selected rows in 
       newLineNumber: 100_000,
     }),
   ];
+
   const input = {
     rows,
     files: [{ ...TYPESCRIPT_FILE, language: "c", loadContents: async () => source }],
@@ -749,16 +816,19 @@ it("uses full grammar after an oversized line and expands only selected rows in 
     lastRowIndex: 0,
     overscanRows: 0,
   };
+
   const result = await highlightNativeReviewDiffVisibleRows(input);
   expect(Object.keys(result.tokensByRowId)).toEqual(["body"]);
   expect(result.tokensByRowId.body).toEqual([
     { content: rows[0]!.content, color: "#737373", fontStyle: 0 },
   ]);
+
   const moved = await highlightNativeReviewDiffVisibleRows({
     ...input,
     firstRowIndex: 1,
     lastRowIndex: 1,
   });
+
   expect(moved.tokensByRowId.end?.some((token) => token.color !== "#737373")).toBe(true);
   expect(tokenization.calls).toEqual([contents]);
 });
@@ -767,6 +837,7 @@ it("publishes no cancelled file chunk and never tokenizes its next side", async 
   const controller = new AbortController();
   tokenization.afterCall = () => controller.abort();
   const chunks = vi.fn();
+
   const result = await highlightNativeReviewDiffVisibleRows({
     rows: [sourceRow("delete", 3), sourceRow("add", 3)],
     files: [
@@ -785,6 +856,7 @@ it("publishes no cancelled file chunk and never tokenizes its next side", async 
     signal: controller.signal,
     onChunk: chunks,
   });
+
   expect(tokenization.calls).toHaveLength(1);
   expect(chunks).not.toHaveBeenCalled();
   expect(result.tokensByRowId).toEqual({});
@@ -796,6 +868,7 @@ it("does not tokenize or publish a source that arrives after cancellation", asyn
   const started = Promise.withResolvers<void>();
   const response = Promise.withResolvers<{ oldContents: string; newContents: string }>();
   const chunks = vi.fn();
+
   const work = highlightNativeReviewDiffVisibleRows({
     rows: [sourceRow("add", 3)],
     files: [
@@ -803,6 +876,7 @@ it("does not tokenize or publish a source that arrives after cancellation", asyn
         ...TYPESCRIPT_FILE,
         loadContents: () => {
           started.resolve();
+
           return response.promise;
         },
       },
@@ -813,6 +887,7 @@ it("does not tokenize or publish a source that arrives after cancellation", asyn
     signal: controller.signal,
     onChunk: chunks,
   });
+
   await started.promise;
   controller.abort();
   response.resolve({ oldContents: "", newContents: NEW_SOURCE.join("\n") });

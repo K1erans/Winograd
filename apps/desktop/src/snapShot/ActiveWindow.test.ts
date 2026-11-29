@@ -15,7 +15,7 @@ function stubMacLookup(stdout: string) {
     (
       _file: string,
       _args: ReadonlyArray<string>,
-      _options: unknown,
+      _options: { readonly timeout?: number; readonly maxBuffer?: number },
       callback: (error: Error | null, stdout: string) => void,
     ) => callback(null, stdout),
   );

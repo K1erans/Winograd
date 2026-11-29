@@ -5,15 +5,17 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { BrowserDeviceToolbar } from "./BrowserDeviceToolbar";
+import { isFillViewport, PreviewViewport } from "./browserViewportLayout";
 
 function Viewport({ width = 1920, height = 1080 }: { width?: number; height?: number }) {
-  const [setting, setSetting] = useState<PreviewViewportSetting>({
-    _tag: "freeform",
-    width,
-    height,
-  });
+  const [setting, setSetting] = useState<PreviewViewportSetting>(
+    PreviewViewport.freeform({ width, height }),
+  );
+
   const [aspectRatio, setAspectRatio] = useState<number | null>(width / height);
-  if (setting._tag === "fill") throw new Error("Expected fixed viewport");
+
+  if (isFillViewport(setting)) throw new Error("Expected fixed viewport");
+
   return (
     <>
       <BrowserDeviceToolbar

@@ -33,8 +33,10 @@ export function TerminalContextSheet(props: {
   const [anchor, setAnchor] = useState<number | null>(null);
   const selectedText = lines.slice(range.start, range.end + 1).join("\n");
   const tooLarge = selectedText.length > COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS;
+
   const attach = () => {
     if (!selectedText.trim() || tooLarge) return;
+
     const record = {
       version: 1 as const,
       kind: "terminal" as const,
@@ -48,6 +50,7 @@ export function TerminalContextSheet(props: {
       lineEnd: range.end + 1,
       text: selectedText,
     };
+
     if (
       !insertComposerDraftContext(`${props.environmentId}:${props.threadId}`, {
         text: formatComposerContextReference(record),
@@ -58,10 +61,13 @@ export function TerminalContextSheet(props: {
         m(msg("Too many context items")),
         m(msg("Remove some context from the draft and try again.")),
       );
+
       return;
     }
+
     props.onAttach();
   };
+
   return (
     <Sheet title={gt("Terminal output")} onClose={props.onClose}>
       <ScrollView

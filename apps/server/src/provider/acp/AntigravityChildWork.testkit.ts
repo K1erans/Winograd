@@ -5,6 +5,7 @@ import * as NodeURL from "node:url";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { Predicate } from "effect";
 
 export const ROOT = "7d40e54d-5977-4239-940b-246cdd81a12b";
 export const CHILD = "a357bf2720914589dd1ec49f7a816115";
@@ -14,16 +15,21 @@ export const LAUNCH = { role: "Readme Reader", prompt: "Read README.md and repor
 // 143: invoke_subagent{9: specs{2 role, 3 prompt}, 10: results{1 conversation, 2 log uri}}}.
 const varint = (value: number): number[] => {
   const bytes: number[] = [];
+
   while (value >= 0x80) {
     bytes.push((value & 0x7f) | 0x80);
     value = Math.floor(value / 0x80);
   }
+
   return [...bytes, value];
 };
+
 const field = (number: number, value: string | Uint8Array) => {
-  const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+  const bytes = Predicate.isString(value) ? new TextEncoder().encode(value) : value;
+
   return [...varint(number * 8 + 2), ...varint(bytes.length), ...bytes];
 };
+
 const proto = (...parts: number[][]) => Uint8Array.from(parts.flat());
 const toolCall = (id: string) => proto(field(1, id), field(2, "invoke_subagent"));
 
@@ -47,6 +53,7 @@ export const invokeStep = (input: {
       ),
     ),
   );
+
 export const plannerStep = (callIds: ReadonlyArray<string>) =>
   proto(field(20, proto(...callIds.map((id) => field(7, toolCall(id))))));
 
@@ -92,11 +99,14 @@ export const makeProfile = Effect.fn("makeProfile")(function* (input: {
   database.exec(
     "CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL DEFAULT 0, step_format integer NOT NULL DEFAULT 0, step_payload blob)",
   );
+
   const insert = database.prepare(
     "INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)",
   );
+
   for (const [idx, type, payload] of input.steps(logUri)) insert.run(idx, type, payload);
   database.close();
+
   return { profile, transcriptPath, logUri };
 });
 

@@ -6,6 +6,7 @@ import { composerImageGallery } from "./composerImageGallery";
 import { contextImageGallery } from "./contextImageGallery";
 import { messageImageGallery } from "../features/threads/messageImageGallery";
 import { filePreviewGallery, filePreviewKey, filePreviewName } from "./filePreviewGallery";
+import { assetResource } from "./assetResource";
 
 vi.mock("./uuid", () => ({}));
 
@@ -15,15 +16,20 @@ describe("image preview groups", () => {
     (fileBacked) => {
       const environmentId = EnvironmentId.make("test");
       const context = { environmentId, threadId: ThreadId.make("thread"), workspaceRoot: null };
-      const attachments: DraftComposerAttachment[] = ["a", "b"].map((id) => ({
-        id,
-        type: "image",
-        name: `${id}.png`,
-        mimeType: "image/png",
-        sizeBytes: 3,
-        previewUri: `data:image/png;base64,${id}`,
-        ...(fileBacked ? { fileUri: `file:///documents/${id}.png` } : {}),
-      }));
+
+      const attachments: DraftComposerAttachment[] = ["a", "b"].map((id) => {
+        const attachment: DraftComposerAttachment = {
+          id,
+          type: "image",
+          name: `${id}.png`,
+          mimeType: "image/png",
+          sizeBytes: 3,
+          previewUri: `data:image/png;base64,${id}`,
+        };
+
+        return fileBacked ? { ...attachment, fileUri: `file:///documents/${id}.png` } : attachment;
+      });
+
       const delivered = (id: string) =>
         messageImageGallery(
           {
@@ -40,11 +46,14 @@ describe("image preview groups", () => {
           },
           context,
         )[0]!;
+
       const local = composerImageGallery(attachments, environmentId);
+
       const uploading = composerImageGallery(
         [{ ...attachments[0]!, uploadedAttachmentId: "uploaded-a" }, attachments[1]!],
         environmentId,
       );
+
       const uploaded = composerImageGallery(
         attachments.map((attachment) => ({
           ...attachment,
@@ -52,6 +61,7 @@ describe("image preview groups", () => {
         })),
         environmentId,
       );
+
       for (const [selected, gallery] of [
         [local[0]!, local],
         [delivered("a"), uploading],
@@ -64,6 +74,7 @@ describe("image preview groups", () => {
         expect(result).toHaveLength(2);
         expect(result.map(filePreviewKey)).toEqual([...new Set(gallery.map(filePreviewKey))]);
       }
+
       expect(composerImageGallery(attachments)).toEqual(local);
     },
   );
@@ -71,6 +82,7 @@ describe("image preview groups", () => {
   it("gives every remote image page its own media actions", () => {
     const environmentId = EnvironmentId.make("test");
     const ids = ["a", "b"];
+
     const galleries = [
       messageImageGallery(
         {
@@ -118,23 +130,24 @@ describe("image preview groups", () => {
         name: "b.png",
         mimeType: "image/png",
         environmentId,
-        resource: {
-          _tag: "attachment",
+        resource: assetResource.attachment({
           attachmentId: "uploaded-b",
           fileName: "b.png",
           mimeType: "image/png",
-        },
+        }),
       });
     }
   });
 
   it("matches remote originals despite metadata and property order differences", () => {
     const environmentId = EnvironmentId.make("test");
+
     const a: FilePreviewItem = {
       kind: "image",
       environmentId,
       resource: { _tag: "attachment", attachmentId: "a", fileName: "old.png" },
     };
+
     const b: FilePreviewItem = {
       kind: "image",
       environmentId,
@@ -145,6 +158,7 @@ describe("image preview groups", () => {
         mimeType: "image/png",
       },
     };
+
     expect(filePreviewKey(a)).toBe(filePreviewKey(b));
     expect(filePreviewGallery(b, [a])).toEqual([b]);
   });

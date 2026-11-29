@@ -70,6 +70,7 @@ function layerFor(input: {
 
 it.effect("excludes ready checkpoints from rolled-back runs", () => {
   const projection = makeProjection();
+
   const layer = layerFor({
     projection: Effect.succeed({
       ...projection,
@@ -91,6 +92,7 @@ it.effect("excludes ready checkpoints from rolled-back runs", () => {
 
   return Effect.gen(function* () {
     const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+
     const error = yield* query
       .getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 })
       .pipe(Effect.flip);
@@ -108,6 +110,7 @@ it.effect("excludes ready checkpoints from rolled-back runs", () => {
 
 function makeProjectionAfterStoppedRun(stoppedRunCheckpoint: boolean) {
   const thirdRunId = RunId.make("run:checkpoint-diff-v2:3");
+
   const checkpoint = (
     ordinalWithinScope: number,
     runId: RunId | null,
@@ -119,6 +122,7 @@ function makeProjectionAfterStoppedRun(stoppedRunCheckpoint: boolean) {
     status: "ready",
     ref: CheckpointRef.make(`refs/t3/test/ordinal/${ordinalWithinScope}`),
   });
+
   return {
     runs: [
       { id: firstRunId, ordinal: 1, status: "completed" },
@@ -149,6 +153,7 @@ it.effect.each([false, true])(
     const diffCheckpoints = vi.fn((_input: CheckpointStore.DiffCheckpointsInput) =>
       Effect.succeed("diff --git a/file b/file"),
     );
+
     const layer = layerFor({
       projection: Effect.succeed(makeProjectionAfterStoppedRun(stoppedRunCheckpoint)),
       diffCheckpoints,
@@ -178,9 +183,11 @@ it.effect.each([false, true])(
           },
         ],
       );
+
       const stoppedTurnError = yield* query
         .getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 })
         .pipe(Effect.flip);
+
       assert.instanceOf(stoppedTurnError, CheckpointRefUnavailableError);
       assert.deepEqual(
         { checkpoint: stoppedTurnError.checkpoint, turnCount: stoppedTurnError.turnCount },
@@ -191,10 +198,12 @@ it.effect.each([false, true])(
 );
 
 const layerVcsProcess = VcsProcess.layer.pipe(Layer.provide(NodeServices.layer));
+
 const layerStore = CheckpointStore.layer.pipe(
   Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(layerVcsProcess))),
   Layer.provide(NodeServices.layer),
 );
+
 const layerTest = Layer.merge(layerStore, layerVcsProcess).pipe(
   Layer.provideMerge(NodeServices.layer),
   Layer.provideMerge(NodeCrypto.layer),
@@ -207,14 +216,14 @@ it.effect("shares the turn and full-thread diff budget across real Git batches",
     const process = yield* VcsProcess.VcsProcess;
     const store = yield* CheckpointStore.CheckpointStore;
     const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-diff-aggregate-" });
+
     const git = (args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) =>
-      process.run({
-        operation: "CheckpointDiffQuery.test.git",
-        command: "git",
-        cwd,
-        args,
-        ...(env === undefined ? {} : { env }),
-      });
+      process.run(
+        env === undefined
+          ? { operation: "CheckpointDiffQuery.test.git", command: "git", cwd, args }
+          : { operation: "CheckpointDiffQuery.test.git", command: "git", cwd, args, env },
+      );
+
     yield* git(["init"]);
     yield* git(["config", "user.email", "test@test.com"]);
     yield* git(["config", "user.name", "Test"]);
@@ -225,10 +234,12 @@ it.effect("shares the turn and full-thread diff budget across real Git batches",
     const threadId = ThreadId.make("thread:aggregate-runtime");
     const runId = RunId.make("run:aggregate-runtime");
     const scopeId = CheckpointScopeId.make("scope:aggregate-runtime");
+
     const fromCheckpointRef = yield* checkpointRefForScopeOrdinal({
       scopeId,
       ordinalWithinScope: 0,
     });
+
     const toCheckpointRef = CheckpointRef.make("refs/t3/test/aggregate-after");
     yield* store.captureCheckpoint({ cwd, checkpointRef: fromCheckpointRef });
     // The old commit models files imported by a pull after the baseline was captured.
@@ -251,6 +262,7 @@ it.effect("shares the turn and full-thread diff budget across real Git batches",
     yield* store.captureCheckpoint({ cwd, checkpointRef: toCheckpointRef });
 
     const patchSizes: number[] = [];
+
     const query = yield* CheckpointDiffQuery.make.pipe(
       Effect.provide(
         Layer.mock(ThreadManagement.ThreadManagementService)({
@@ -285,6 +297,7 @@ it.effect("shares the turn and full-thread diff budget across real Git batches",
           ),
       }),
     );
+
     const turn = yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 1 });
     const turnPatchSizes = patchSizes.splice(0);
     const fullThread = yield* query.getFullThreadDiff({ threadId, toTurnCount: 1 });
@@ -305,6 +318,7 @@ it.effect("shares the turn and full-thread diff budget across real Git batches",
 
 it.effect("truncates a storage-cut UTF-8 character without replacement text", () => {
   const prefix = "x".repeat(9_999_985);
+
   const layer = layerFor({
     projection: Effect.succeed(makeProjection()),
     diffCheckpoints: (input) =>
@@ -314,6 +328,7 @@ it.effect("truncates a storage-cut UTF-8 character without replacement text", ()
           .toString("utf8"),
       ),
   });
+
   return Effect.gen(function* () {
     const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
     const result = yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 });
@@ -328,6 +343,7 @@ it.effect("preserves an exact-fit filtered patch across batches without a marker
   const ownPaths = Array.from({ length: 1_000 }, (_, index) => `src/module-${index}/file.ts`);
   const patches = ["é".repeat(3_000_000), "x".repeat(4_000_000)];
   let patchReads = 0;
+
   const layer = layerFor({
     projection: Effect.succeed(makeProjection()),
     authoredPaths: new Set(ownPaths),
@@ -338,6 +354,7 @@ it.effect("preserves an exact-fit filtered patch across batches without a marker
           : patches[patchReads++]!,
       ),
   });
+
   return Effect.gen(function* () {
     const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
     const result = yield* query.getFullThreadDiff({ threadId, toTurnCount: 2 });
@@ -348,8 +365,10 @@ it.effect("preserves an exact-fit filtered patch across batches without a marker
 
 it.effect("adds a patch for each tracked repository that changed in the range", () => {
   const projection = makeProjection();
+
   const repository = (name: string, cwd: string, ordinals: ReadonlyArray<number>) => {
     const id = CheckpointScopeId.make(`scope:checkpoint-diff-v2:${name}`);
+
     return {
       scope: {
         id,
@@ -369,14 +388,17 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
       })),
     };
   };
+
   const sibling = repository("shared", "/work/shared", [1, 2]);
   // Nothing before the range's end, so there is no patch to make.
   const nested = repository("ui", "/work/app/packages/ui", [2]);
   // Became a repository after the range, so the thread's own patch still covers its folder.
   const later = repository("later", "/work/app/packages/later", [3]);
+
   const diffCheckpoints = vi.fn((input: CheckpointStore.DiffCheckpointsInput) =>
     Effect.succeed(input.format === "numstat" ? "1\t0\tfile.ts\0" : `patch of ${input.cwd}`),
   );
+
   const layer = layerFor({
     projection: Effect.succeed({
       ...projection,
@@ -395,6 +417,7 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
     }),
     diffCheckpoints,
   });
+
   return Effect.gen(function* () {
     const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
     const result = yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 });
@@ -417,6 +440,7 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
 
 it.effect("answers a turn in a folder that is not a repository with an empty patch", () => {
   const projection = makeProjection();
+
   const layer = layerFor({
     projection: Effect.succeed({
       ...projection,
@@ -426,6 +450,7 @@ it.effect("answers a turn in a folder that is not a repository with an empty pat
       })),
     }),
   });
+
   return Effect.gen(function* () {
     const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
     const result = yield* query.getFullThreadDiff({ threadId, toTurnCount: 2 });

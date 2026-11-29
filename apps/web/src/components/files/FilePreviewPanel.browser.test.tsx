@@ -1,5 +1,10 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
-import { EnvironmentId, ThreadId, type ProjectReadFileResult } from "@t3tools/contracts";
+import {
+  AssetResource,
+  EnvironmentId,
+  ThreadId,
+  type ProjectReadFileResult,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -7,87 +12,131 @@ import { cdp, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
+import type { AssetUrlState } from "~/assets/assetUrls";
+import type { AssetUrlState as RuntimeAssetUrlState } from "@t3tools/client-runtime/state/assets";
 import {
   createWorkspaceFocusController,
   startWorkspaceFocus,
   workspaceAreaProps,
 } from "~/lib/workspaceFocus";
 
-const state = vi.hoisted(() => ({
-  file: null as ProjectReadFileResult | null,
-  optimistic: null as ProjectReadFileResult | null,
-  writeFile: vi.fn(),
-  assetUrl: { _tag: "Loading" } as import("~/assets/assetUrls").AssetUrlState,
-  assetResources: [] as Array<import("@t3tools/contracts").AssetResource>,
-  mintUrl: vi.fn<() => Promise<string | null>>(),
-  browserAssetMints: 0,
-  openedBrowserUrls: [] as string[],
-  diffWorkersReady: true,
-}));
+interface FilePreviewTestFields {
+  file: ProjectReadFileResult | null;
+  optimistic: ProjectReadFileResult | null;
+  assetUrl: AssetUrlState;
+  assetResources: Array<AssetResource>;
+  browserAssetMints: number;
+  openedBrowserUrls: string[];
+  diffWorkersReady: boolean;
+}
 
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
-  ...(await original()),
-  runAtomCommand: ((_registry: unknown, _command: unknown, request: unknown) =>
-    state.writeFile(request)) as never,
-}));
+const state = await vi.hoisted(async () => {
+  const { Data } = await import("effect");
+
+  const fields: FilePreviewTestFields = {
+    file: null,
+    optimistic: null,
+    assetUrl: Data.taggedEnum<RuntimeAssetUrlState>().Loading(),
+    assetResources: [],
+    browserAssetMints: 0,
+    openedBrowserUrls: [],
+    diffWorkersReady: true,
+  };
+
+  return {
+    ...fields,
+    writeFile: vi.fn(),
+    mintUrl: vi.fn<() => Promise<string | null>>(),
+  };
+});
+
+vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => {
+  const actual = await original();
+
+  return {
+    ...actual,
+    // SAFETY: the stub records the write request and returns whatever the write spy returns, as the test needs.
+    runAtomCommand: ((...args: Parameters<typeof actual.runAtomCommand>) =>
+      state.writeFile(args[2])) as never,
+  };
+});
+
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
   useEnvironmentScope: () => true,
 }));
+
 vi.mock(import("~/state/filesystem"), async (original) => ({
   ...(await original()),
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
 }));
+
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
+  // SAFETY: the editor only calls the command it gets back with the write request, which the spy records.
   useAtomCommand: (() => state.writeFile) as never,
 }));
+
 vi.mock(import("~/state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const noConfig = Atom.make(null);
+
   return {
     ...actual,
+    // SAFETY: the panel reads only that the config atom yields null; the full atom family is not needed.
     serverEnvironment: { ...actual.serverEnvironment, configValueAtom: (() => noConfig) as never },
   };
 });
+
 vi.mock(import("~/remoteOpen"), async (original) => ({
   ...(await original()),
+  // SAFETY: the panel reads only `mode` from the remote-open state.
   useRemoteOpenState: () => ({ mode: "local-exec" }) as never,
+  // SAFETY: the panel reads only `state.mode` and `isResolved` from the resolution.
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
 }));
+
 vi.mock(import("~/hooks/useTheme"), async (original) => ({
   ...(await original()),
+  // SAFETY: the preview reads only `resolvedTheme` from the theme hook.
   useTheme: () => ({ resolvedTheme: "dark" }) as never,
   useRenderedAppearance: () => "dark",
 }));
+
 vi.mock(import("~/hooks/useWorkspaceMutationRefresh"), () => ({
   useWorkspaceMutationRefresh: vi.fn(),
 }));
+
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),
   useAssetUrlRefresh: () => state.mintUrl,
   useAssetUrlState: (
-    _environmentId: unknown,
+    _environmentId: EnvironmentId | null,
     resource: import("@t3tools/contracts").AssetResource | null,
   ) => {
     if (resource) state.assetResources.push(resource);
+
     return state.assetUrl;
   },
 }));
+
 vi.mock(import("~/browser/previewRuntime"), async (original) => ({
   ...(await original()),
   usePreviewAvailable: () => true,
 }));
+
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
   useEnvironmentHttpBaseUrl: () => "http://environment.test",
 }));
+
 vi.mock(import("~/state/assets"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const Effect = await import("effect/Effect");
+
   // Like the real query family, a minted URL stays cached until the atom is refreshed.
   const createUrl = Atom.family((_key: string) =>
     Atom.make(
@@ -97,40 +146,50 @@ vi.mock(import("~/state/assets"), async (original) => {
       })),
     ).pipe(Atom.keepAlive),
   );
+
   return {
     ...actual,
     assetEnvironment: {
       ...actual.assetEnvironment,
+      // SAFETY: the panel only passes a target whose input resource carries the requested path.
       createUrl: ((target: { input: { resource: { path: string } } }) =>
         createUrl(target.input.resource.path)) as never,
     },
   };
 });
+
 vi.mock(import("~/browser/openFileInPreview"), async (original) => {
   const actual = await original();
+
   return {
     ...actual,
+    // SAFETY: the stub returns a settled success, which is all the panel reads from openFileInPreview.
     openFileInPreview: (async (input: Parameters<typeof actual.openFileInPreview>[0]) => {
       const result = await input.createAssetUrl({
         environmentId: input.threadRef.environmentId,
         input: {
-          resource: {
-            _tag: "workspace-file",
-            threadId: input.threadRef.threadId,
-            path: input.filePath,
-          },
+          resource: WorkspaceFileResource.make(
+            { threadId: input.threadRef.threadId, path: input.filePath },
+            { disableChecks: true },
+          ),
         },
       });
-      if (result._tag === "Success") state.openedBrowserUrls.push(result.value.relativeUrl);
+
+      if (Predicate.isTagged(result, "Success"))
+        state.openedBrowserUrls.push(result.value.relativeUrl);
+
       return AsyncResult.success(undefined);
     }) as never,
   };
 });
+
 // The Word engine compiles a large WebAssembly bundle; these tests only need the URL it loads.
 vi.mock(import("./OfficeFilePreview"), () => ({
   OfficeFilePreview: ({ src }: { src: string }) => <div data-testid="office-preview">{src}</div>,
 }));
+
 vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
+
 vi.mock(import("./FileBrowserPanel"), () => ({
   default: () => (
     <div role="tree">
@@ -143,12 +202,14 @@ vi.mock(import("./FileBrowserPanel"), () => ({
     </div>
   ),
 }));
+
 vi.mock(import("../DiffWorkerPoolProvider"), () => ({
   // Like the real provider, a pool that is still starting unmounts the viewer it wraps.
   DiffWorkerPoolProvider: ({ children }: { children?: ReactNode }) => (
     <>{state.diffWorkersReady ? children : null}</>
   ),
 }));
+
 vi.mock(import("./projectFilesQueryState"), async (original) => ({
   ...(await original()),
   useProjectFileQuery: () => ({
@@ -180,9 +241,14 @@ import { PreviewPositionKey } from "./previewPosition";
 import VirtualTablePreview from "./VirtualTablePreview";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
+import { Data, Predicate } from "effect";
+
+const AssetUrlStates = Data.taggedEnum<RuntimeAssetUrlState>();
+const WorkspaceFileResource = AssetResource.members[0];
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
+
 function setup() {
   const keys = ["t3code.fileExplorerOpen", "t3code.renderMarkdown"];
   const previous = keys.map((key) => localStorage.getItem(key));
@@ -190,17 +256,19 @@ function setup() {
   localStorage.setItem(keys[1]!, "true");
   state.file = null;
   state.optimistic = null;
-  state.assetUrl = { _tag: "Loading" };
+  state.assetUrl = AssetUrlStates.Loading();
   state.assetResources = [];
   state.openedBrowserUrls = [];
   state.diffWorkersReady = true;
   let mints = 0;
   state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+
   return {
     [Symbol.dispose]() {
       for (const [index, key] of keys.entries()) {
         const value = previous[index];
+
         if (value == null) localStorage.removeItem(key);
         else localStorage.setItem(key, value);
       }
@@ -219,6 +287,7 @@ function markdownPreview(
     byteLength: truncated ? 1_200_000 : contents.length,
     truncated,
   };
+
   return filePreview(relativePath);
 }
 
@@ -253,18 +322,20 @@ function filePreview(
 
 function documentPreview(workspaceMutationId: string, fileRevision: string) {
   state.file = null;
-  state.assetUrl = {
-    _tag: "Success",
+  state.assetUrl = AssetUrlStates.Success({
     url: "/assets/report.docx",
     expiresAt: Number.MAX_SAFE_INTEGER,
     fileRevision,
-  };
+  });
+
   return filePreview("report.docx", workspaceMutationId);
 }
 
 function deepActiveElement() {
   let active = document.activeElement;
+
   while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+
   return active;
 }
 
@@ -276,11 +347,13 @@ describe("source file focus", () => {
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+
     const panel = () => (
       <div {...workspaceAreaProps("panel", 1, "Workspace panel")}>
         <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
       </div>
     );
+
     const editorHasFocus = () => expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
 
     await using screen = await render(panel());
@@ -298,6 +371,7 @@ describe("source file focus", () => {
     await userEvent.keyboard("x");
     await vi.waitFor(() => expect(deepActiveElement()?.textContent).toContain("xconst server"));
 
+    // SAFETY: the focused element is the editor's content element, an HTMLElement.
     (deepActiveElement() as HTMLElement).blur();
     expect(focus.focus("panel", false)).toBe(true);
     await vi.waitFor(editorHasFocus);
@@ -306,11 +380,13 @@ describe("source file focus", () => {
     );
     await vi.waitFor(() => expect(deepActiveElement()).toBeInstanceOf(HTMLInputElement));
 
+    // SAFETY: the find field focused by the shortcut is an HTMLInputElement, as the waitFor above asserted.
     const findField = deepActiveElement() as HTMLInputElement;
     await userEvent.keyboard("server");
     findField.blur();
     expect(focus.focus("panel", false)).toBe(true);
     await vi.waitFor(editorHasFocus);
+    // SAFETY: the focused editor content is an HTMLElement.
     const editor = deepActiveElement() as HTMLElement;
     await userEvent.keyboard("ab");
     await vi.waitFor(() => expect(editor.textContent).toContain("xabconst server"));
@@ -332,14 +408,18 @@ describe("source file focus", () => {
       byteLength: 18,
       truncated: false,
     };
+
     await using screen = await render(
       <div {...workspaceAreaProps("panel", 1, "Workspace panel")} style={{ width: 900 }}>
         <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
       </div>,
     );
+
     using _focus = {
+      // SAFETY: startWorkspaceFocus only subscribes to the controller, which this stub supports.
       [Symbol.dispose]: startWorkspaceFocus({ subscribe: () => () => {} } as never),
     };
+
     const editorHasFocus = () => expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
     // The explorer measures its parent row; a wrapper without a box would cap it at the minimum.
     await expect
@@ -348,6 +428,7 @@ describe("source file focus", () => {
     const folderRow = screen.getByRole("treeitem", { name: "src" });
     const fileRow = screen.getByRole("treeitem", { name: "server.ts" });
 
+    // SAFETY: tree rows render as HTML elements.
     (folderRow.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
     expect(document.activeElement).toBe(folderRow.element());
@@ -355,6 +436,7 @@ describe("source file focus", () => {
     await userEvent.click(fileRow);
     await vi.waitFor(editorHasFocus);
 
+    // SAFETY: tree rows render as HTML elements.
     (fileRow.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(editorHasFocus);
@@ -369,9 +451,11 @@ describe("source file scroll", () => {
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+
     const sourceFile = (relativePath: string, lines: number) => {
       const contents = Array.from({ length: lines }, (_, i) => `const line${i} = ${i};`).join("\n");
       state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+
       // The app mounts under StrictMode, whose remount must not wipe the saved offset.
       return (
         <StrictMode>
@@ -381,6 +465,7 @@ describe("source file scroll", () => {
         </StrictMode>
       );
     };
+
     const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
 
     await using screen = await render(sourceFile("a.ts", 2000));
@@ -405,12 +490,15 @@ describe("source file scroll", () => {
     const contents = Array.from({ length: 2000 }, (_, i) => `const line${i} = ${i};`).join("\n");
     state.file = { relativePath: "a.ts", contents, byteLength: contents.length, truncated: false };
     const otherThread = { environmentId, threadId: ThreadId.make("other-thread") };
+
     const panel = (thread: typeof threadRef) => (
       <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
         {filePreview("a.ts", null, null, thread)}
       </div>
     );
+
     const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
+
     const scrollTo = async (top: number) => {
       await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(5000));
       scroller()!.scrollTop = top;
@@ -424,6 +512,7 @@ describe("source file scroll", () => {
       await using _screen = await render(panel(thread));
       await scrollTo(top);
     }
+
     for (const [thread, top] of [
       [threadRef, 4200],
       [otherThread, 1000],
@@ -449,12 +538,15 @@ describe("source file scroll", () => {
       state.file = { relativePath: path, contents, byteLength: contents.length, truncated: false };
       const first = { environmentId, threadId: ThreadId.make(`mounted-first:${path}`) };
       const second = { environmentId, threadId: ThreadId.make(`mounted-second:${path}`) };
+
       const panel = (thread: typeof threadRef) => (
         <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
           {filePreview(path, null, null, thread)}
         </div>
       );
+
       const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
+
       const scrollTo = async (top: number) => {
         await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(5000));
         scroller()!.scrollTop = top;
@@ -479,29 +571,37 @@ describe("source file scroll", () => {
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["text"] });
+
     // Wrapped lines of differing lengths, so the viewer estimates heights until it measures them.
     const contents = Array.from(
       { length: 140 },
       (_, i) =>
         `Line ${i + 1}. ${"Notes that wrap across the preview. ".repeat(2 + ((i * 7) % 9))}`,
     ).join("\n");
+
     // A file outside the workspace is read-only, which CodeView renders.
     const hostFile = (reveal: { line: number; requestId: number } | null) => {
       const relativePath = "/outside/notes.txt";
       state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+
       return (
         <div style={{ height: 400, width: 500, display: "flex", flexDirection: "column" }}>
           {filePreview(relativePath, null, reveal)}
         </div>
       );
     };
+
     const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
+
     const row = (line: number) =>
       document.querySelector("diffs-container")?.shadowRoot?.querySelector(`[data-line="${line}"]`);
+
     const middle = (element: Element | null | undefined) => {
       const rect = element?.getBoundingClientRect();
+
       return rect ? (rect.top + rect.bottom) / 2 : Number.NaN;
     };
+
     const lineIsCentered = () =>
       expect(Math.abs(middle(row(82)) - middle(scroller()))).toBeLessThan(2);
 
@@ -591,6 +691,7 @@ describe("source file scroll", () => {
       );
 
       const scroller = screen.container.querySelector<HTMLElement>(".file-preview-virtualizer")!;
+
       if (initialScrollLine !== null) {
         if (direction === "up") {
           await vi.waitFor(() => expect(scroller.scrollHeight).toBeGreaterThan(5000));
@@ -601,9 +702,11 @@ describe("source file scroll", () => {
             ).toBe(true),
           );
         }
+
         const target = [...rows()].find(
           (row) => row.getAttribute("data-line") === String(initialScrollLine),
         );
+
         expect(target).toBeDefined();
         target!.scrollIntoView({ block: direction === "up" ? "end" : "start" });
         await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(0));
@@ -612,12 +715,14 @@ describe("source file scroll", () => {
       const startRow = [...rows()].find(
         (row) => row.getAttribute("data-line") === String(startLine),
       );
+
       expect(startRow).toBeDefined();
       const startRect = startRow!.getBoundingClientRect();
       const scrollerRect = scroller.getBoundingClientRect();
       const nearEdgeY = direction === "down" ? scrollerRect.bottom - 5 : scrollerRect.top + 5;
       const outsideEdgeY = direction === "down" ? scrollerRect.bottom + 60 : scrollerRect.top - 60;
       const frame = window.frameElement?.getBoundingClientRect();
+
       const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
         cdp().send("Input.dispatchMouseEvent", {
           type,
@@ -629,16 +734,19 @@ describe("source file scroll", () => {
         });
 
       const startX = direction === "up" ? startRect.left + 140 : startRect.left + 2;
+
       // The editor records the drag anchor on the press's selectionchange; drag only after it.
       const anchored = new Promise((resolve) =>
         document.addEventListener("selectionchange", resolve, { once: true }),
       );
+
       await mouse("mousePressed", startX, startRect.top + 5);
       await anchored;
       await mouse("mouseMoved", startRect.left + 80, nearEdgeY);
       await mouse("mouseMoved", startRect.left + 80, outsideEdgeY);
       await vi.waitFor(() => {
         const firstMounted = Number(rows()[0]?.getAttribute("data-line"));
+
         if (direction === "down") {
           expect(firstMounted).toBeGreaterThanOrEqual(targetFirstMounted);
         } else {
@@ -652,6 +760,7 @@ describe("source file scroll", () => {
 
       const clipboardData = new DataTransfer();
       const contentEl = shadowRoot()!.querySelector("[data-content]")!;
+
       const handled = !contentEl.dispatchEvent(
         new ClipboardEvent("copy", {
           clipboardData,
@@ -660,6 +769,7 @@ describe("source file scroll", () => {
           composed: true,
         }),
       );
+
       expect(handled).toBe(true);
       const copied = clipboardData.getData("text/plain");
       expect(copied).toContain(`line ${startLine} `);
@@ -694,11 +804,14 @@ describe("source file scroll", () => {
         {filePreview("wrapped.ts")}
       </div>,
     );
+
     await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(20_000));
+
     const shadowRows = () =>
       [...document.querySelectorAll("*")].flatMap((host) =>
         host.shadowRoot ? [...host.shadowRoot.querySelectorAll<HTMLElement>("[data-line]")] : [],
       );
+
     await userEvent.click(shadowRows().find((row) => row.getAttribute("data-line") === "1")!);
     await vi.waitFor(() => expect(deepActiveElement()?.matches("[data-content]")).toBe(true));
     await userEvent.keyboard(
@@ -709,13 +822,16 @@ describe("source file scroll", () => {
 
     const visibleLines = () => {
       const viewport = scroller()!.getBoundingClientRect();
+
       return shadowRows()
         .filter((row) => {
           const box = row.getBoundingClientRect();
+
           return box.height > 0 && box.top >= viewport.top && box.bottom <= viewport.bottom;
         })
         .map((row) => Number(row.getAttribute("data-line")));
     };
+
     await vi.waitFor(() => expect(visibleLines()).toContain(801));
   });
 });
@@ -723,12 +839,12 @@ describe("source file scroll", () => {
 describe("rendered Markdown task saves", () => {
   it("renders the whole file of a truncated read, read-only", async () => {
     using _settings = setup();
-    state.assetUrl = {
-      _tag: "Success",
+    state.assetUrl = AssetUrlStates.Success({
       url: "/assets/tasks.md",
       expiresAt: Number.MAX_SAFE_INTEGER,
-    };
+    });
     const realFetch = globalThis.fetch;
+
     using _fetch = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation((input, init) =>
@@ -738,6 +854,7 @@ describe("rendered Markdown task saves", () => {
             )
           : realFetch(input, init),
       );
+
     await using screen = await render(markdownPreview(true));
     await expect.element(screen.getByText("Past the first megabyte")).toBeVisible();
     const checkbox = screen.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
@@ -790,7 +907,7 @@ describe("workspace document previews", () => {
     await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=1");
     const loaded = preview.element();
 
-    state.assetUrl = { _tag: "Loading" };
+    state.assetUrl = AssetUrlStates.Loading();
     await screen.rerender(filePreview("report.docx", "mutation-1"));
     await screen.rerender(documentPreview("mutation-1", "revision-1"));
 
@@ -810,7 +927,7 @@ describe("workspace document previews", () => {
     const preview = screen.getByTestId("office-preview");
     await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=1");
 
-    state.assetUrl = { _tag: "Failure" };
+    state.assetUrl = AssetUrlStates.Failure({});
     await screen.rerender(filePreview("report.docx", "mutation-2"));
 
     await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=2");
@@ -854,12 +971,14 @@ describe("open file in preview browser", () => {
 describe("rendered Markdown select all", () => {
   it("selects only the rendered file, including after a task toggle", async () => {
     using _settings = setup();
+
     await using screen = await render(
       <>
         <p>Transcript text from the chat thread.</p>
         {markdownPreview(false, "- [ ] Task item\n\nRendered file body.\n")}
       </>,
     );
+
     const expectFileOnlySelection = async () => {
       await userEvent.keyboard(
         isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
@@ -879,24 +998,30 @@ describe("rendered Markdown select all", () => {
   it("copies the whole chunked file with its own line endings", async () => {
     using _settings = setup();
     const contents = `first\r\r# ${"x\r\r# ".repeat(2_000)}end`;
+
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
         {markdownPreview(false, contents, "cr.md")}
       </div>,
     );
+
     const firstChunk = await vi.waitFor(() => {
       const first = document.querySelector("h1");
       expect(first).not.toBeNull();
+
       return first!;
     });
+
     await userEvent.click(firstChunk);
     await userEvent.keyboard(
       isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
     );
     let copied: string | undefined;
+
     const read = (event: ClipboardEvent) => {
       copied = event.clipboardData?.getData("text/plain");
     };
+
     window.addEventListener("copy", read);
     using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
     document.execCommand("copy");
@@ -910,13 +1035,17 @@ describe("rendered Markdown relative images", () => {
     ["/README.md", "/diagram.png"],
   ])("resolves relative images in %s against its folder", async (relativePath, expectedPath) => {
     using _settings = setup();
+
     await using _screen = await render(
       markdownPreview(false, "![diagram](diagram.png)\n", relativePath),
     );
+
     await vi.waitFor(() => expect(state.assetResources).not.toHaveLength(0));
-    expect(state.assetResources).toContainEqual(
-      expect.objectContaining({ _tag: "media-file", path: expectedPath }),
-    );
+    expect(
+      state.assetResources.flatMap((resource) =>
+        Predicate.isTagged(resource, "media-file") ? [resource.path] : [],
+      ),
+    ).toContain(expectedPath);
   });
 });
 
@@ -924,6 +1053,7 @@ function withAppCss() {
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);
+
   return { [Symbol.dispose]: () => style.remove() };
 }
 
@@ -940,23 +1070,31 @@ describe("rendered Markdown scroll position", () => {
     { length: 200 },
     (_, index) => `## Section ${index}\n\nParagraph ${index}.\n`,
   ).join("\n");
+
   const scroller = () =>
     document.querySelector<HTMLElement>(".scrollbar-gutter-both") ?? expect.unreachable();
+
   /** The first heading in view and its offset from the top of the viewport. */
   const readingPosition = () => {
     const top = scroller().getBoundingClientRect().top;
+
     for (const heading of scroller().querySelectorAll("h2")) {
       const offset = Math.round(heading.getBoundingClientRect().top - top);
+
       if (offset > -100) return { heading: heading.textContent, offset };
     }
+
     return null;
   };
+
   const scrollDown = async () => {
     scroller().scrollTop = 3000;
     scroller().dispatchEvent(new Event("scroll"));
     await vi.waitFor(() => expect(readingPosition()?.heading).not.toBe("Section 0"));
+
     return readingPosition();
   };
+
   const expectReadingPosition = (saved: ReturnType<typeof readingPosition>) =>
     vi.waitFor(() => {
       const position = readingPosition();
@@ -975,11 +1113,13 @@ describe("rendered Markdown scroll position", () => {
       await expect.element(screen.getByText("Section 0", { exact: true })).toBeInTheDocument();
       saved = await scrollDown();
     }
+
     {
       await using screen = await render(preview("other.md"));
       await expect.element(screen.getByText("Section 0", { exact: true })).toBeInTheDocument();
       expect(scroller().scrollTop, "another file opens at the top").toBe(0);
     }
+
     await using _screen = await render(preview("long.md"));
     await expectReadingPosition(saved);
   });
@@ -988,6 +1128,7 @@ describe("rendered Markdown scroll position", () => {
     using _settings = setup();
     using _style = withAppCss();
     const { chunks, definitions } = splitMarkdown(sections, 200);
+
     const preview = (loaded: number, loading: boolean) =>
       sized(
         <ChunkedMarkdown
@@ -1007,6 +1148,7 @@ describe("rendered Markdown scroll position", () => {
       await expect.element(screen.getByText("Section 0", { exact: true })).toBeInTheDocument();
       saved = await scrollDown();
     }
+
     await using screen = await render(preview(3, true));
     expect(document.querySelector(".scrollbar-gutter-both"), "no list before the chunk").toBeNull();
     await screen.rerender(preview(chunks.length, false));
@@ -1017,6 +1159,7 @@ describe("rendered Markdown scroll position", () => {
     using _settings = setup();
     using _style = withAppCss();
     const { chunks, definitions } = splitMarkdown(sections, 200);
+
     const preview = (threadId: string) =>
       sized(
         <ChunkedMarkdown
@@ -1043,11 +1186,13 @@ describe("rendered Markdown footnotes across chunks", () => {
   it("renders cross-chunk footnotes with document-wide numbering and one footnotes section", async () => {
     using _settings = setup();
     using _style = withAppCss();
+
     const paragraphs = Array.from(
       { length: 60 },
       (_, i) =>
         `Paragraph ${i}. ${"Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(2)}`,
     );
+
     const markdown = [
       "A footnote reference.[^1]",
       "",
@@ -1060,6 +1205,7 @@ describe("rendered Markdown footnotes across chunks", () => {
       "",
       "    - [ ] Footnote task",
     ].join("\n");
+
     const onTaskListChange = vi.fn();
 
     const split = splitMarkdown(markdown);
@@ -1083,9 +1229,12 @@ describe("rendered Markdown footnotes across chunks", () => {
       const link = screen.container.querySelector<HTMLAnchorElement>(
         'a[data-footnote-ref][href="#user-content-fn-1"]',
       );
+
       expect(link).not.toBeNull();
+
       return link!;
     });
+
     expect(firstRef.textContent).toBe("1");
     expect(screen.container.textContent).not.toContain("[^1]");
 
@@ -1113,6 +1262,7 @@ describe("rendered Markdown footnotes across chunks", () => {
     const backref = screen.container.querySelector<HTMLAnchorElement>(
       'section[data-footnotes] a[data-footnote-backref][href="#user-content-fnref-1"]',
     );
+
     expect(backref).not.toBeNull();
     const scroller = screen.container.querySelector<HTMLElement>(".scrollbar-gutter-both")!;
     expect(scroller.scrollTop).toBeGreaterThan(0);
@@ -1121,6 +1271,7 @@ describe("rendered Markdown footnotes across chunks", () => {
       const topRef = screen.container.querySelector<HTMLAnchorElement>(
         'a[data-footnote-ref][id$="fnref-1"]',
       );
+
       expect(topRef).not.toBeNull();
       expect(topRef!.textContent).toBe("1");
       expect(scroller.scrollTop).toBeLessThan(200);
@@ -1132,6 +1283,7 @@ function withPreviewAppCss() {
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);
+
   return { [Symbol.dispose]: () => style.remove() };
 }
 
@@ -1160,15 +1312,19 @@ describe("large text scroll position", () => {
       }
     />
   );
+
   const scroller = () =>
     document
       .querySelector<HTMLElement>("[data-preview-row]")
       ?.closest<HTMLElement>(".overflow-auto") ?? expect.unreachable();
+
   const firstVisibleRow = () => {
     const top = scroller().getBoundingClientRect().top;
+
     const row = Array.from(scroller().querySelectorAll<HTMLElement>("[data-preview-row]")).find(
       (node) => node.getBoundingClientRect().bottom > top + 1,
     );
+
     return Number(row?.dataset.previewRow);
   };
 
@@ -1183,10 +1339,12 @@ describe("large text scroll position", () => {
       await vi.waitFor(() => expect(firstVisibleRow()).toBeGreaterThan(900));
       saved = firstVisibleRow();
     }
+
     {
       await using _screen = await render(opened("other.log", log(5000)));
       await vi.waitFor(() => expect(firstVisibleRow(), "another file opens at the top").toBe(0));
     }
+
     await using screen = await render(opened("app.log", log(100)));
     await vi.waitFor(() => expect(firstVisibleRow()).toBe(0));
     await screen.rerender(opened("app.log", log(5000)));
@@ -1205,14 +1363,17 @@ describe("large text scroll position", () => {
         scroller().dispatchEvent(new Event("scroll"));
         await vi.waitFor(() => expect(firstVisibleRow()).toBe(1499));
       }
+
       // While indexing, the viewer has no line request yet.
       await using screen = await render(
         opened(key, indexing ? log(2000, true) : log(66000, false, 1000), 608),
       );
+
       if (indexing) {
         await vi.waitFor(() => expect(firstVisibleRow()).toBe(1499));
         await screen.rerender(opened(key, log(66000, false, 1000), 608));
       }
+
       await vi.waitFor(() => expect(firstVisibleRow()).toBe(1499));
     },
   );
@@ -1233,6 +1394,7 @@ describe("large text scroll position", () => {
           ? undefined
           : Array.from({ length: PREVIEW_PAGE_ROWS }, (_, local) => {
               const index = page * PREVIEW_PAGE_ROWS + local;
+
               return [
                 `entry ${index}: ${index >= 80 ? "wrapped content ".repeat(wide && index >= 96 ? 2 : 60) : ""}`,
               ];
@@ -1240,20 +1402,25 @@ describe("large text scroll position", () => {
       }
     />
   );
+
   const row = (index: number) =>
     scroller().querySelector<HTMLElement>(`[data-preview-row="${index}"]`);
+
   const waitForRowLayout = (index: number) =>
     new Promise<void>((resolve) => {
       const observer = new ResizeObserver(() => {
         observer.disconnect();
         resolve();
       });
+
       observer.observe(row(index)!);
     });
+
   const atEnd = (index: number) =>
     Math.abs(
       (row(index)?.getBoundingClientRect().bottom ?? 0) - scroller().getBoundingClientRect().bottom,
     ) < 2;
+
   const scrollToEnd = async () => {
     await vi.waitFor(() => expect(firstVisibleRow()).toBe(0));
     await act(() =>
@@ -1262,6 +1429,7 @@ describe("large text scroll position", () => {
     await vi.waitFor(() => expect(atEnd(99)).toBe(true));
     await act(() => scroller().dispatchEvent(new Event("scroll")));
   };
+
   const scrollToRow = async (index: number) => {
     const viewport = scroller();
     await act(() => {
@@ -1280,15 +1448,19 @@ describe("large text scroll position", () => {
     {
       await using _screen = await render(opened(name, wrappedLog(100)));
       await scrollToEnd();
+
       if (interior) await scrollToRow(94);
     }
+
     await using screen = await render(
       opened(name, wrappedLog(interior ? count : 85, { indexing: !interior })),
     );
+
     if (!interior) {
       await vi.waitFor(() => expect(firstVisibleRow()).toBe(0));
       await screen.rerender(opened(name, wrappedLog(count)));
     }
+
     await vi.waitFor(() => {
       if (interior) expect(firstVisibleRow()).toBe(94);
       else expect(atEnd(count - 1)).toBe(true);
@@ -1302,6 +1474,7 @@ describe("large text scroll position", () => {
       await using _screen = await render(opened(key, wrappedLog(100)));
       await scrollToEnd();
     }
+
     await using screen = await render(opened(key, wrappedLog(100, { missingPage: 3 })));
     await vi.waitFor(() => expect(row(94)?.textContent).toContain("entry 94"));
     await scrollToRow(94);
@@ -1321,17 +1494,21 @@ describe("large text scroll position", () => {
         await scrollToEnd();
         await scrollToRow(96);
       }
+
       await using screen = await render(opened(key, wrappedLog(100, { missingPage: 2 })));
       await vi.waitFor(() => expect(row(96)?.textContent).toContain("entry 96"));
       await waitForRowLayout(96);
       const viewport = scroller();
+
       if (manualScroll) {
         viewport.style.overflowAnchor = "none";
         await scrollToRow(97);
       }
+
       const manualTop = viewport.scrollTop;
       await screen.rerender(opened(key, wrappedLog(100)));
       await vi.waitFor(() => expect(row(94)?.textContent).toContain("entry 94"));
+
       if (manualScroll) {
         await waitForRowLayout(94);
         expect(viewport.scrollTop).toBe(manualTop);
@@ -1346,6 +1523,7 @@ describe("large text scroll position", () => {
       await using _screen = await render(opened(key, wrappedLog(100, { wide: true })));
       await scrollToEnd();
     }
+
     await using screen = await render(opened(key, wrappedLog(100, { wide: true, missingPage: 2 })));
     // Require the preview to preserve the bottom even when the browser does not anchor it.
     scroller().style.overflowAnchor = "none";
@@ -1366,6 +1544,7 @@ describe("large text scroll position", () => {
       await scrollToEnd();
       await scrollToRow(94);
     }
+
     await using _screen = await render(opened(key, wrappedLog(100, { wrap: false })));
     const viewport = scroller();
     await vi.waitFor(() => {
@@ -1394,13 +1573,16 @@ describe("notebook scroll position", () => {
       }}
     />
   );
+
   const scroller = () =>
     document.querySelector<HTMLElement>("section")?.closest<HTMLElement>(".overflow-auto") ??
     expect.unreachable();
+
   const readingPosition = () => {
     const top = scroller().getBoundingClientRect().top;
     const cells = Array.from(scroller().querySelectorAll("section"));
     const cell = cells.findIndex((node) => node.getBoundingClientRect().bottom > top);
+
     return { cell, offset: Math.round(top - cells[cell]!.getBoundingClientRect().top) };
   };
 
@@ -1411,6 +1593,7 @@ describe("notebook scroll position", () => {
       await screen.getByRole("button", { name: /Show more cells/ }).click();
       await vi.waitFor(() => expect(scroller().querySelectorAll("section")).toHaveLength(40));
     }
+
     await using _screen = await render(opened("expanded.ipynb", notebook));
     await vi.waitFor(() => expect(scroller().querySelectorAll("section")).toHaveLength(40));
   });
@@ -1427,11 +1610,13 @@ describe("notebook scroll position", () => {
       saved = readingPosition();
       expect(saved.cell, "scrolled into the cells Show more added").toBeGreaterThan(20);
     }
+
     {
       await using _screen = await render(opened("other.ipynb", notebook));
       await vi.waitFor(() => expect(scroller().querySelectorAll("section")).toHaveLength(20));
       expect(scroller().scrollTop, "another notebook opens at the top").toBe(0);
     }
+
     await using _screen = await render(opened("analysis.ipynb", notebook));
     await vi.waitFor(() => {
       const position = readingPosition();

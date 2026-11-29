@@ -18,6 +18,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { writeTextToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useScratchProject } from "./useScratchProject";
+import { Predicate } from "effect";
 
 export const TRIAGE_CLI_COMMAND = "npx wino triage";
 
@@ -67,6 +68,7 @@ export function useStartTriage() {
         data: { hideCopyButton: true },
       }),
     );
+
   const failWith = (
     result: Extract<AtomCommandResult<unknown, unknown>, { readonly _tag: "Failure" }>,
   ) => {
@@ -82,9 +84,12 @@ export function useStartTriage() {
       environmentId,
       input: { client: currentClientMetadata() },
     });
-    if (prepared._tag === "Failure") return failWith(prepared);
+
+    if (Predicate.isTagged(prepared, "Failure")) return failWith(prepared);
     const project = await openScratch({ environmentId, input: {} });
-    if (project._tag === "Failure") return failWith(project);
+
+    if (Predicate.isTagged(project, "Failure")) return failWith(project);
+
     if (routeChanged()) return;
     // A null result means the user went elsewhere; only a throw is a failure.
     await handleNewThread(scopeProjectRef(project.value.environmentId, project.value.id), {
@@ -95,12 +100,15 @@ export function useStartTriage() {
   return async (environmentId: EnvironmentId) => {
     if (scratchWorkspaceRootFor(environmentId) === null) {
       fail(m(msg("This machine cannot start threads without a project.")));
+
       return;
     }
+
     const requestingRouteHref = router.state.location.href;
     // The palette is already closed, and a slow network can hold up the source
     // lookup, so say something when the draft does not open at once.
     let pendingToastId: ReturnType<typeof toastManager.add> | undefined;
+
     const pendingTimer = setTimeout(() => {
       pendingToastId = toastManager.add({
         type: "loading",
@@ -108,11 +116,13 @@ export function useStartTriage() {
         timeout: 0,
       });
     }, 400);
+
     await openTriageDraft(
       environmentId,
       () => router.state.location.href !== requestingRouteHref,
     ).finally(() => {
       clearTimeout(pendingTimer);
+
       if (pendingToastId !== undefined) toastManager.close(pendingToastId);
     });
   };

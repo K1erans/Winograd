@@ -62,6 +62,7 @@ describe("delimited file previews", () => {
           truncated: false,
         });
       }
+
       expect(parseDelimitedPreview('""', delimiter)).toEqual({
         rows: [[""]],
         truncated: false,
@@ -90,6 +91,7 @@ describe("delimited file previews", () => {
       ).join("\n"),
       ",",
     );
+
     expect(table.truncated).toBe(true);
     expect(table.rows).toHaveLength(100);
     expect(table.rows[0]).toHaveLength(30);
@@ -133,11 +135,13 @@ describe("delimited file previews", () => {
     const text = Array.from({ length: 128 }, (_, row) =>
       Array.from({ length: 40 }, (_, column) => `${row}:${column}`).join(","),
     ).join("\n");
+
     const result = parseDelimitedPreview(text, ",", {
       maxRows: 128,
       maxColumns: 40,
       maxCellLength: 4096,
     });
+
     expect(result.rows).toHaveLength(128);
     expect(result.rows.at(-1)?.at(-1)).toBe("127:39");
     expect(result.truncated).toBe(false);

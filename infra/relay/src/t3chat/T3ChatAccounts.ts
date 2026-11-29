@@ -78,11 +78,13 @@ export const signLinkToken = (
   payload: { readonly sub: string; readonly email: string; readonly exp: number },
 ) => {
   const encoded = Base64Url.encode(JSON.stringify({ v: 1, ...payload }));
+
   const signature = hmac(
     sha256,
     new TextEncoder().encode(secret),
     new TextEncoder().encode(encoded),
   );
+
   return `${encoded}.${Base64Url.encode(signature)}`;
 };
 
@@ -102,6 +104,7 @@ export const make = Effect.gen(function* () {
     userId: string,
   ) {
     const { baseUrl, linkSecret } = yield* requireSettings;
+
     return yield* HttpClientRequest.post(new URL(path, baseUrl).toString()).pipe(
       HttpClientRequest.bearerToken(Redacted.value(linkSecret)),
       HttpClientRequest.bodyJsonUnsafe({ clerkUserId: userId }),
@@ -122,8 +125,11 @@ export const make = Effect.gen(function* () {
           secretKey: Redacted.value(config.clerkSecretKey),
           publishableKey: config.clerkPublishableKey,
         }).users.getUser(userId);
+
         const email = user.primaryEmailAddress?.emailAddress;
+
         if (!email) throw new Error("Clerk user has no primary email address.");
+
         return email;
       },
       catch: (cause) => new ClerkUserLookupFailed({ cause }),
@@ -141,20 +147,25 @@ export const make = Effect.gen(function* () {
       const { baseUrl, linkSecret } = yield* requireSettings;
       const email = yield* lookupClerkPrimaryEmail(input.userId);
       const now = yield* DateTime.now;
+
       const token = signLinkToken(Redacted.value(linkSecret), {
         sub: input.userId,
         email,
         exp: Math.floor(now.epochMilliseconds / 1_000) + LINK_TOKEN_TTL_SECONDS,
       });
+
       const url = new URL("/link/t3code", baseUrl);
       url.searchParams.set("token", token);
+
       return url.toString();
     }),
     getLink: Effect.fn("relay.t3chat.get_link")(function* (input) {
       const body = yield* post("get-link", "/api/t3code/link", input.userId);
+
       const decoded = yield* decodeLinkResponse(body).pipe(
         Effect.mapError((cause) => new T3ChatRequestFailed({ operation: "get-link", cause })),
       );
+
       return decoded.link;
     }),
     unlink: Effect.fn("relay.t3chat.unlink")(function* (input) {

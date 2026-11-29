@@ -23,16 +23,33 @@ describe("window capture IPC", () => {
     shortcut: "Ctrl+Shift+2",
     operation: "install" as const,
   };
+
+  const makeMainWindow = (id: number): Electron.BrowserWindow => {
+    const webContents: Partial<Electron.WebContents> = { id };
+
+    const window: Partial<Electron.BrowserWindow> = {
+      // SAFETY: snapShot IPC handlers only compare event.sender.id against webContents.id.
+      webContents: webContents as Electron.WebContents,
+    };
+
+    // SAFETY: snapShot IPC handlers only access main.webContents.id.
+    return window as Electron.BrowserWindow;
+  };
+
   it.effect("requires a trusted renderer for both config read and write approval", () => {
     const calls: string[] = [];
+
     return Effect.gen(function* () {
       const request = { operation: "install" as const, chooseFile: false };
+
       const untrustedRead = yield* Effect.exit(
         previewSnapShotConfig.handler(request, { sender: { id: 8 } }),
       );
+
       const untrustedWrite = yield* Effect.exit(
         applySnapShotConfig.handler(configPreview.id, { sender: { id: 8 } }),
       );
+
       assert(Exit.isFailure(untrustedRead));
       assert(Exit.isFailure(untrustedWrite));
       assert.deepEqual(calls, []);
@@ -43,25 +60,24 @@ describe("window capture IPC", () => {
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          Layer.succeed(ElectronWindow.ElectronWindow, {
-            main: Effect.succeedSome({ webContents: { id: 7 } }),
-          } as ElectronWindow.ElectronWindow["Service"]),
-          Layer.succeed(DesktopSnapShot.DesktopSnapShot, {
+          Layer.mock(ElectronWindow.ElectronWindow, {
+            main: Effect.succeedSome(makeMainWindow(7)),
+          }),
+          Layer.mock(DesktopSnapShot.DesktopSnapShot, {
             previewConfig: () =>
               Effect.sync(() => {
                 calls.push("read");
+
                 return configPreview;
               }),
             applyConfig: (id: string) =>
               Effect.sync(() => {
                 calls.push(id);
+
                 return { backupPath: null, warning: null };
               }),
-          } as unknown as DesktopSnapShot.DesktopSnapShot["Service"]),
-          Layer.succeed(
-            ElectronDialog.ElectronDialog,
-            {} as ElectronDialog.ElectronDialog["Service"],
-          ),
+          }),
+          Layer.mock(ElectronDialog.ElectronDialog, {}),
         ),
       ),
     );
@@ -69,26 +85,29 @@ describe("window capture IPC", () => {
 
   it.effect("allows capture setup only from the trusted main renderer", () => {
     const actions: string[] = [];
+
     return Effect.gen(function* () {
       yield* setupSnapShot.handler("install-extension", { sender: { id: 7 } });
       assert.deepEqual(actions, ["install-extension"]);
+
       const rejected = yield* Effect.exit(
         setupSnapShot.handler("enable-extension", { sender: { id: 8 } }),
       );
+
       assert(Exit.isFailure(rejected));
       assert.deepEqual(actions, ["install-extension"]);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          Layer.succeed(ElectronWindow.ElectronWindow, {
-            main: Effect.succeedSome({ webContents: { id: 7 } }),
-          } as ElectronWindow.ElectronWindow["Service"]),
-          Layer.succeed(DesktopSnapShot.DesktopSnapShot, {
+          Layer.mock(ElectronWindow.ElectronWindow, {
+            main: Effect.succeedSome(makeMainWindow(7)),
+          }),
+          Layer.mock(DesktopSnapShot.DesktopSnapShot, {
             setup: (action: string) =>
               Effect.sync(() => {
                 actions.push(action);
               }),
-          } as unknown as DesktopSnapShot.DesktopSnapShot["Service"]),
+          }),
         ),
       ),
     );

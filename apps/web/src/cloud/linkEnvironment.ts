@@ -33,6 +33,7 @@ import {
   reportRelayClientInstallProgress,
   requestRelayClientInstallConfirmation,
 } from "./relayClientInstallDialog";
+import { Predicate } from "effect";
 
 function relayUrl(): string | null {
   return resolveCloudPublicConfig().relayUrl;
@@ -60,12 +61,15 @@ const ensureRelayClientAvailable = Effect.fn("linkEnvironment.ensureRelayClientA
     environmentId: EnvironmentId,
   ): Effect.fn.Return<void, CloudEnvironmentLinkError, EnvironmentRegistry.EnvironmentRegistry> {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+
     const status = yield* registry
       .run(environmentId, request(WS_METHODS.cloudGetRelayClientStatus, {}))
       .pipe(
         Effect.mapError(relayClientRpcError(m(msg("Could not check relay client availability.")))),
       );
+
     if (status.status === "available") return;
+
     if (status.status === "unsupported") {
       return yield* new CloudEnvironmentLinkError({
         message: m(
@@ -81,6 +85,7 @@ const ensureRelayClientAvailable = Effect.fn("linkEnvironment.ensureRelayClientA
       try: () => requestRelayClientInstallConfirmation(status.version),
       catch: relayClientRpcError(m(msg("Could not confirm relay client installation."))),
     });
+
     if (!confirmed) {
       return yield* new CloudEnvironmentLinkError({
         message: m(msg("Relay client installation was cancelled.")),
@@ -99,12 +104,15 @@ const ensureRelayClientAvailable = Effect.fn("linkEnvironment.ensureRelayClientA
         Effect.mapError(relayClientRpcError(m(msg("Could not install the relay client.")))),
         Effect.ensuring(Effect.sync(finishRelayClientInstall)),
       );
+
     if (Option.isNone(installed) || installed.value.type !== "complete") {
       return yield* new CloudEnvironmentLinkError({
         message: m(msg("The relay client install completed without a final status.")),
       });
     }
+
     const installedStatus = installed.value.status;
+
     if (installedStatus.status !== "available") {
       return yield* new CloudEnvironmentLinkError({
         message:
@@ -137,14 +145,19 @@ const isEnvironmentCloudApiError = Schema.is(
 
 function decodedRelayClientError(message: string) {
   return (cause: ManagedRelay.ManagedRelayClientError) => {
-    const failed = cause._tag === "ManagedRelayRequestFailedError" ? cause : undefined;
+    const failed = Predicate.isTagged(cause, "ManagedRelayRequestFailedError") ? cause : undefined;
     const traceId = "traceId" in cause ? cause.traceId : undefined;
     const detail = (failed && relayRequestFailureDetail(failed)) ?? cause.message;
-    return new CloudEnvironmentLinkError({
-      message: detail ? m(msg("{message}: {detail}", { message, detail })) : message,
-      cause,
-      ...(traceId ? { traceId } : {}),
-    });
+
+    return new CloudEnvironmentLinkError(
+      traceId
+        ? {
+            message: detail ? m(msg("{message}: {detail}", { message, detail })) : message,
+            cause,
+            traceId,
+          }
+        : { message: detail ? m(msg("{message}: {detail}", { message, detail })) : message, cause },
+    );
   };
 }
 
@@ -152,9 +165,11 @@ function findEnvironmentCloudApiError(cause: unknown): { readonly message: strin
   if (isEnvironmentCloudApiError(cause)) {
     return cause;
   }
-  if (typeof cause !== "object" || cause === null) {
+
+  if (!Predicate.isObjectOrArray(cause)) {
     return null;
   }
+
   return "cause" in cause ? findEnvironmentCloudApiError(cause.cause) : null;
 }
 
@@ -166,6 +181,7 @@ interface EnvironmentFailureCopy {
 
 const environmentApiError = (copy: EnvironmentFailureCopy) => (cause: unknown) => {
   const environmentError = findEnvironmentCloudApiError(cause);
+
   return new CloudEnvironmentLinkError({
     message: environmentError
       ? m(copy.withDetail, { detail: environmentError.message })
@@ -176,6 +192,7 @@ const environmentApiError = (copy: EnvironmentFailureCopy) => (cause: unknown) =
 
 function endpointOrigin(httpBaseUrl: string) {
   const url = new URL(httpBaseUrl);
+
   return {
     localHttpHost: "127.0.0.1",
     localHttpPort: Number(url.port || (url.protocol === "https:" ? 443 : 80)),
@@ -195,11 +212,13 @@ function ensureLinkedEnvironmentMatches(input: {
       message: m(msg("Relay returned credentials for a different environment.")),
     });
   }
+
   if (input.link.endpoint.providerKind !== input.expectedProviderKind) {
     return new CloudEnvironmentLinkError({
       message: m(msg("Relay returned credentials for a different endpoint provider.")),
     });
   }
+
   return Effect.void;
 }
 
@@ -257,10 +276,9 @@ const preparedEndpoint = (target: CloudLinkTarget) =>
         onSome: ({ httpBaseUrl, target }) =>
           Effect.succeed({
             httpBaseUrl,
-            wsBaseUrl:
-              target._tag === "PrimaryConnectionTarget"
-                ? target.wsBaseUrl
-                : httpBaseUrl.replace(/^http/, "ws"),
+            wsBaseUrl: Predicate.isTagged(target, "PrimaryConnectionTarget")
+              ? target.wsBaseUrl
+              : httpBaseUrl.replace(/^http/, "ws"),
           }),
       }),
     ),
@@ -321,6 +339,7 @@ export const updateCloudPreferences: (input: {
   readonly holdWebhooksWhileOffline?: boolean;
 }) {
   const { target, ...payload } = input;
+
   return yield* connectRequest(
     target,
     {
@@ -360,6 +379,7 @@ export const unlinkEnvironmentFromCloud: (input: {
   );
 
   const configuredRelayUrl = relayUrl();
+
   if (configuredRelayUrl && input.clerkToken) {
     const relayClient = yield* ManagedRelay.ManagedRelayClient;
     yield* relayClient
@@ -399,18 +419,23 @@ export const linkEnvironmentToCloud: (input: {
   readonly mode?: CloudLinkMode;
 }) {
   const configuredRelayUrl = relayUrl();
+
   if (!configuredRelayUrl) {
     return yield* new CloudEnvironmentLinkError({
       message: m(msg("{name} is not configured.", { name: "T3CODE_RELAY_URL" })),
     });
   }
+
   const managedTunnelsEnabled = (input.mode ?? "managed") === "managed";
+
   const providerKind = managedTunnelsEnabled
     ? MANAGED_ENDPOINT_PROVIDER_KIND
     : PUBLISH_ONLY_PROVIDER_KIND;
+
   const relayClient = yield* ManagedRelay.ManagedRelayClient;
   // The environment only signs a proof for the loopback origin this request reaches it on.
   const endpoint = yield* preparedEndpoint(input.target);
+
   if (managedTunnelsEnabled) {
     yield* ensureRelayClientAvailable(input.target.environmentId);
   }
@@ -435,6 +460,7 @@ export const linkEnvironmentToCloud: (input: {
         ),
       ),
     );
+
   const proof = yield* connectRequest(
     input.target,
     {
@@ -456,6 +482,7 @@ export const linkEnvironmentToCloud: (input: {
       withDetail: msg("Could not obtain environment link proof: {detail}"),
     },
   );
+
   const link = yield* relayClient
     .linkEnvironment({
       clerkToken: input.clerkToken,
@@ -473,6 +500,7 @@ export const linkEnvironmentToCloud: (input: {
         ),
       ),
     );
+
   yield* ensureLinkedEnvironmentMatches({
     expectedEnvironmentId: input.target.environmentId,
     expectedProviderKind: providerKind,

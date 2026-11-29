@@ -12,6 +12,7 @@ import { m } from "../i18n/messages";
 
 export async function copyThreadReference(target: ThreadReferenceCopyTarget): Promise<void> {
   const fragment = target.fragment ? encodeComposerContextFragment(target.fragment) : null;
+
   try {
     await writeTextToClipboard(
       target.value,

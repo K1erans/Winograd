@@ -37,17 +37,21 @@ describe("issueListTargets", () => {
   it("leaves hidden projects out and skips an environment with every project hidden", () => {
     const laptop = EnvironmentId.make("laptop");
     const vps = EnvironmentId.make("vps");
+
     const projects = [
       { environmentId: laptop, id: ProjectId.make("web") },
       { environmentId: laptop, id: ProjectId.make("api") },
       { environmentId: vps, id: ProjectId.make("docs") },
     ];
+
     const input = { state: "open" } as const;
+
     const hidden = [
       [laptop, ProjectId.make("api")],
       [laptop, ProjectId.make("removed")],
       [vps, ProjectId.make("docs")],
     ] as const;
+
     expect(issueListTargets([laptop, vps], projects, hidden, input)).toEqual([
       { environmentId: laptop, input: { state: "open", excludeProjectIds: ["api"] } },
     ]);
@@ -66,7 +70,9 @@ describe("issueListTargets", () => {
 describe("issueFilterProjects", () => {
   it("keeps every project, scratch ones too, as its own choice", () => {
     const environmentId = EnvironmentId.make("env");
+
     const project = (id: string, isScratch = false) =>
+      // SAFETY: issueFilterProjects reads only these fields and replaces repositoryIdentity itself.
       ({
         id: ProjectId.make(id),
         environmentId,
@@ -74,11 +80,13 @@ describe("issueFilterProjects", () => {
         workspaceRoot: `/work/${id}`,
         repositoryIdentity: { canonicalKey: "github.com/pingdotgg/t3code" },
         isScratch,
-      }) as unknown as EnvironmentProject;
+      }) as EnvironmentProject;
+
     const choices = issueFilterProjects(
       [project("main"), project("worktree"), project("scratch", true)],
       new Map([[environmentId, "laptop"]]),
     );
+
     expect(choices.map((choice) => [choice.id, choice.title])).toEqual([
       ["main", "t3code · laptop · /work/main"],
       ["scratch", "t3code · laptop · /work/scratch"],

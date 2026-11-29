@@ -7,6 +7,7 @@ import type {
 import type { Project } from "../../types";
 
 export const SCRATCH_PROJECT_TITLE = "No project";
+
 const SCRATCH_PROJECT_ICON = {
   kind: "lucide",
   name: "message-square-dashed",
@@ -21,6 +22,7 @@ export function scopeProjectSettingsGroup(
     members.find(
       (member) => member.environmentId === group.environmentId && member.id === group.id,
     ) ?? members[0]!;
+
   return { ...group, ...representative, memberProjects: members };
 }
 
@@ -44,7 +46,9 @@ export function hasDefaultProjectIcon(
 ): boolean {
   if (project.faviconPath != null) return false;
   const icon = project.projectIcon ?? null;
+
   if (!project.isScratch) return icon === null;
+
   return (
     icon?.kind === "lucide" &&
     icon.name === SCRATCH_PROJECT_ICON.name &&

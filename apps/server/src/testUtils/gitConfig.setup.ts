@@ -9,7 +9,9 @@ const entries: ReadonlyArray<readonly [key: string, value: string]> = [
 ];
 
 const existing = Number(process.env.GIT_CONFIG_COUNT ?? "0");
+
 process.env.GIT_CONFIG_COUNT = String(existing + entries.length);
+
 entries.forEach(([key, value], index) => {
   process.env[`GIT_CONFIG_KEY_${existing + index}`] = key;
   process.env[`GIT_CONFIG_VALUE_${existing + index}`] = value;

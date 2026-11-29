@@ -1,33 +1,51 @@
 import "~/index.css";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, type PullRequestUpdateInput } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { Cause } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 const mocks = vi.hoisted(() => ({
   update:
-    vi.fn<(input: unknown) => Promise<{ _tag: "Success" } | { _tag: "Failure"; cause: unknown }>>(),
+    vi.fn<
+      (call: {
+        readonly environmentId: EnvironmentId;
+        readonly input: PullRequestUpdateInput;
+      }) => Promise<AsyncResult.AsyncResult<undefined, Error>>
+    >(),
   notify: vi.fn(),
 }));
+
 vi.mock(
   import("~/state/pullRequests"),
+  // SAFETY: the menu only hands this command to the mocked useAtomCommand, which ignores it.
   () => ({ pullRequestEnvironment: { update: {} } }) as never,
 );
+
 vi.mock(
   import("~/state/use-atom-command"),
+  // SAFETY: the menu only calls the update command this hook returns.
   () => ({ useAtomCommand: () => mocks.update }) as never,
 );
 
+// SAFETY: the menu only adds toasts.
 vi.mock(import("../ui/toast"), () => ({ toastManager: { add: mocks.notify } }) as never);
+
 vi.mock(import("~/state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
+
+  // SAFETY: the menu only reads the keybindings atom from this module.
   return { primaryServerKeybindingsAtom: Atom.make([]) } as never;
 });
+
 vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => async () => {} }));
+
 vi.mock(import("./PullRequestThreadLinks"), () => ({ PullRequestThreadLinks: () => null }));
+
 vi.mock(
   import("./PullRequestDetailActions"),
+  // SAFETY: the menu only renders the environment picker from this module.
   () => ({ ActOnEnvironmentPicker: () => null }) as never,
 );
 
@@ -68,8 +86,9 @@ const openDetail: Detail = {
 };
 
 function setup() {
-  mocks.update.mockReset().mockResolvedValue({ _tag: "Success" });
+  mocks.update.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   mocks.notify.mockReset();
+
   return (detail: Detail = openDetail) => (
     <PullRequestActionsMenu
       environmentId={environmentId}
@@ -132,7 +151,7 @@ it("saves maintainer edits, locks while saving, and restores the saved value whe
     input: { ...reference, maintainerCanModify: false },
   });
 
-  let settle!: (value: { _tag: "Failure"; cause: unknown }) => void;
+  let settle!: (value: AsyncResult.AsyncResult<undefined, Error>) => void;
   mocks.update.mockReturnValueOnce(
     new Promise((resolve) => {
       settle = resolve;
@@ -142,10 +161,7 @@ it("saves maintainer edits, locks while saving, and restores the saved value whe
   await expect.element(checkbox).toBeChecked();
   await expect.element(checkbox).toBeDisabled();
   await expect.element(page.getByRole("status")).toHaveTextContent("Saving…");
-  settle({
-    _tag: "Failure",
-    cause: Cause.fail(new Error("Resource not accessible by integration")),
-  });
+  settle(AsyncResult.failure(Cause.fail(new Error("Resource not accessible by integration"))));
   await expect.element(checkbox).not.toBeChecked();
   expect(mocks.notify).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
@@ -161,7 +177,7 @@ it("keeps a saved choice through a stale refresh, then follows the host", async 
   await using screen = await render(control());
   await screen.getByRole("button", { name: "More pull request actions" }).click();
   const checkbox = page.getByRole("menuitemcheckbox", { name: "Allow edits from maintainers" });
-  let settle!: (value: { _tag: "Success" }) => void;
+  let settle!: (value: AsyncResult.AsyncResult<undefined, Error>) => void;
   mocks.update.mockReturnValueOnce(
     new Promise((resolve) => {
       settle = resolve;
@@ -169,7 +185,7 @@ it("keeps a saved choice through a stale refresh, then follows the host", async 
   );
   await checkbox.click();
   await screen.rerender(control({ ...openDetail, observedAt: 2 }));
-  settle({ _tag: "Success" });
+  settle(AsyncResult.success(undefined));
   await expect.element(page.getByRole("status")).not.toBeInTheDocument();
   await screen.rerender(control({ ...openDetail, observedAt: 2 }));
   await expect.element(checkbox).not.toBeChecked();

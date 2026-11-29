@@ -20,20 +20,26 @@ export const detect = Effect.fn("azureDevOpsChangeRequestTemplate.detect")(
       maxOutputBytes: TREE_LIST_MAX_BYTES,
       appendTruncationMarker: true,
     });
+
     if (root.stdoutTruncated) {
       return Option.none();
     }
 
     const rootEntries = root.stdout.split("\0");
     let objectId: string | undefined;
+
     for (const directory of TEMPLATE_DIRECTORIES) {
       let entries = rootEntries;
+
       if (directory !== "") {
         const trees = rootEntries.flatMap((record) => {
           const entry = /^040000 tree ([0-9a-f]{40,64})\t(.+)$/.exec(record);
+
           return entry?.[1] && entry[2]?.toLowerCase() === directory ? [entry[1]] : [];
         });
+
         entries = [];
+
         for (const tree of trees) {
           const listing = yield* executeGit({
             operation: "azureDevOpsChangeRequestTemplate.listTemplates",
@@ -42,20 +48,25 @@ export const detect = Effect.fn("azureDevOpsChangeRequestTemplate.detect")(
             maxOutputBytes: TREE_LIST_MAX_BYTES,
             appendTruncationMarker: true,
           });
+
           if (listing.stdoutTruncated) {
             return Option.none();
           }
+
           entries.push(...listing.stdout.split("\0"));
         }
       }
+
       // Only regular committed blobs qualify, so symlinks never reach the host filesystem.
       objectId = entries
         .map((record) => /^100(?:644|755) blob ([0-9a-f]{40,64})\t(.+)$/.exec(record))
         .find((entry) => /^pull_request_template\.(?:md|txt)$/i.test(entry?.[2] ?? ""))?.[1];
+
       if (objectId) {
         break;
       }
     }
+
     if (!objectId) {
       return Option.none();
     }
@@ -67,10 +78,13 @@ export const detect = Effect.fn("azureDevOpsChangeRequestTemplate.detect")(
       maxOutputBytes: TEMPLATE_MAX_BYTES,
       appendTruncationMarker: true,
     });
+
     const template = blob.stdout.trim();
+
     if (template.length === 0) {
       return Option.none();
     }
+
     return Option.some(
       blob.stdoutTruncated && !template.endsWith(TRUNCATION_MARKER)
         ? `${template}\n\n${TRUNCATION_MARKER}`

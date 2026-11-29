@@ -12,6 +12,7 @@ export const WelcomeImportSelection = Schema.Struct({
   // Unchecking the main box also leaves out projects found later, until it is checked again.
   optedOut: Schema.Boolean,
 });
+
 export type WelcomeImportSelection = typeof WelcomeImportSelection.Type;
 
 export const StoredWelcomeImportSelection = Schema.NullOr(WelcomeImportSelection);

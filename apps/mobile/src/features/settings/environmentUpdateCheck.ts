@@ -41,6 +41,7 @@ export const environmentReleaseCheckAtom = Atom.family((environmentId: Environme
   Atom.fn((readServerVersion: () => Promise<string>) =>
     Effect.gen(function* () {
       const fromVersion = yield* Effect.tryPromise({ try: readServerVersion, catch: asError });
+
       const targetVersion = yield* Effect.tryPromise({
         try: (signal) => findEnvironmentUpdate(fromVersion, signal),
         catch: asError,
@@ -55,6 +56,7 @@ export const environmentReleaseCheckAtom = Atom.family((environmentId: Environme
             ),
         }),
       );
+
       return { fromVersion, targetVersion } satisfies EnvironmentReleaseCheck;
     }),
   ).pipe(Atom.withLabel(`mobile:environment-release-check:${environmentId}`)),
@@ -70,5 +72,6 @@ export function releaseCheckError(
   result: AsyncResult.AsyncResult<EnvironmentReleaseCheck, Error>,
 ): string | null {
   if (!AsyncResult.isFailure(result) || result.waiting) return null;
+
   return Option.getOrNull(AsyncResult.error(result))?.message ?? null;
 }

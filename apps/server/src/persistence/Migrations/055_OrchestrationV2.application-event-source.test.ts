@@ -48,6 +48,7 @@ layer("055_OrchestrationV2 application event source", (it) => {
         WHERE stream_id = 'project:existing'
         ORDER BY sequence ASC
       `;
+
       assert.deepStrictEqual(events, [
         {
           aggregate_kind: "project",

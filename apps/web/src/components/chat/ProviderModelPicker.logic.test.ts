@@ -6,6 +6,7 @@ import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 const claude = ProviderDriverKind.make("claudeAgent");
 const opus = { slug: "claude-opus-5-5", name: "Claude Opus 5.5", shortName: "Opus 5.5" };
 const sonnet = { slug: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", shortName: "Sonnet 5.5" };
+
 const retained = (enabled: boolean, isAvailable: boolean, models = [sonnet, opus]) =>
   retainedModelWhileProviderLocked({ driverKind: claude, enabled, isAvailable, models }, opus.slug);
 

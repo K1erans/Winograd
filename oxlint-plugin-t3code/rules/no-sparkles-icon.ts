@@ -1,6 +1,8 @@
 import { defineRule } from "@oxlint/plugins";
+import * as Predicate from "effect/Predicate";
 
 const SPARKLE_NAME = /sparkle/iu;
+
 // SF Symbol (`sparkles`, `sparkles.square.filled.on.square`, `wand.and.sparkles`) and
 // Material (`auto_awesome`) names reach native icons as plain strings.
 const SPARKLE_SYMBOL_NAME = /^(?:(?:[\w]+\.)*sparkles?(?:\.[\w.]+)?|auto_awesome(?:_\w+)?)$/u;
@@ -21,23 +23,29 @@ export default defineRule({
     return {
       ImportDeclaration(node) {
         const source = node.source.value;
+
         if (source === "lucide" || source === "lucide-react" || TABLER_SOURCE.test(source)) {
           if (TABLER_SOURCE.test(source) && SPARKLE_NAME.test(source.split("/").at(-1) ?? "")) {
             context.report({ node: node.source, message: MESSAGE });
+
             return;
           }
+
           for (const specifier of node.specifiers) {
             if (specifier.type !== "ImportSpecifier") continue;
+
             const imported =
               specifier.imported.type === "Identifier"
                 ? specifier.imported.name
                 : specifier.imported.value;
+
             if (SPARKLE_NAME.test(imported)) context.report({ node: specifier, message: MESSAGE });
           }
         }
       },
       Literal(node) {
-        if (typeof node.value !== "string" || !SPARKLE_SYMBOL_NAME.test(node.value)) return;
+        if (!Predicate.isString(node.value) || !SPARKLE_SYMBOL_NAME.test(node.value)) return;
+
         if (node.parent.type === "ImportDeclaration") return;
         context.report({ node, message: MESSAGE });
       },

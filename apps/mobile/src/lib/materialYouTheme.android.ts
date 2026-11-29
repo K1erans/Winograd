@@ -5,19 +5,24 @@ import type { MaterialYouPalette } from "./materialYouPalette";
 
 function withAlpha(color: string, alpha: number): string {
   const match = /^#([\da-f]{6})(?:[\da-f]{2})?$/iu.exec(color);
+
   if (!match?.[1]) return color;
+
   const alphaByte = Math.round(Math.min(1, Math.max(0, alpha)) * 255)
     .toString(16)
     .padStart(2, "0")
     .toUpperCase();
+
   return `#${match[1]}${alphaByte}`;
 }
 
 function materialTone(color: string, tone: number): string {
   const match = /^#([\da-f]{6})(?:[\da-f]{2})?$/iu.exec(color);
+
   if (!match?.[1]) return color;
 
   const source = Hct.fromInt(argbFromHex(match[1]));
+
   return `${hexFromArgb(Hct.from(source.hue, source.chroma, tone).toInt()).toUpperCase()}FF`;
 }
 

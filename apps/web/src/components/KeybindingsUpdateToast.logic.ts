@@ -1,10 +1,14 @@
 import type { ServerConfigStreamEvent } from "@t3tools/contracts";
+import * as Data from "effect/Data";
 
 const KEYBINDINGS_TOAST_COOLDOWN_MS = 2_000;
 
-export type KeybindingsUpdateToastDecision =
-  | { readonly _tag: "Success" }
-  | { readonly _tag: "InvalidConfiguration"; readonly message: string };
+export type KeybindingsUpdateToastDecision = Data.TaggedEnum<{
+  Success: {};
+  InvalidConfiguration: { readonly message: string };
+}>;
+
+export const KeybindingsUpdateToastDecision = Data.taggedEnum<KeybindingsUpdateToastDecision>();
 
 export interface KeybindingsUpdateToastController {
   readonly handle: (event: ServerConfigStreamEvent | null) => KeybindingsUpdateToastDecision | null;
@@ -23,14 +27,16 @@ export function createKeybindingsUpdateToastController(input: {
       }
 
       const issue = event.payload.issues.find((entry) => entry.kind.startsWith("keybindings."));
+
       const decision: KeybindingsUpdateToastDecision = issue
-        ? { _tag: "InvalidConfiguration", message: issue.message }
-        : { _tag: "Success" };
+        ? KeybindingsUpdateToastDecision.InvalidConfiguration({ message: issue.message })
+        : KeybindingsUpdateToastDecision.Success();
 
       // A save and the server's file watcher each publish the same snapshot,
       // so an identical toast inside the cooldown is the same change twice.
       const key = issue ? `invalid:${issue.message}` : "success";
       const currentTime = now();
+
       if (
         lastToast !== null &&
         lastToast.key === key &&
@@ -40,6 +46,7 @@ export function createKeybindingsUpdateToastController(input: {
       }
 
       lastToast = { key, at: currentTime };
+
       return decision;
     },
   };

@@ -4,11 +4,14 @@ import { coalescedRun } from "./coalescedRun";
 
 function deferredRuns() {
   const runs: Array<PromiseWithResolvers<void>> = [];
+
   const run = () => {
     const next = Promise.withResolvers<void>();
     runs.push(next);
+
     return next.promise;
   };
+
   return { runs, run };
 }
 
@@ -47,9 +50,11 @@ describe("coalescedRun", () => {
 
   it("runs once per call when calls do not overlap", async () => {
     let count = 0;
+
     const refresh = coalescedRun(async () => {
       count += 1;
     });
+
     await refresh();
     await refresh();
     expect(count).toBe(2);

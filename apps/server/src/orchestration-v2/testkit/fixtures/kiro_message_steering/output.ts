@@ -11,6 +11,7 @@ import {
   field,
   MESSAGE_STEERING_STEER_PROMPT,
   projectionFor,
+  replayFrame,
 } from "../shared.ts";
 import { KIRO_MESSAGE_STEERING_PROMPT } from "./input.ts";
 
@@ -19,8 +20,9 @@ export function assertKiroMessageSteeringOutput(
   transcript: ProviderReplayTranscript,
 ) {
   const methods = transcript.entries.flatMap((entry) =>
-    entry.type === "expect_outbound" ? [String(field(entry.frame, "method"))] : [],
+    entry.type === "expect_outbound" ? [String(field(replayFrame(entry), "method"))] : [],
   );
+
   // Kiro steers natively: one prompt, one `_session/steer`, and no cancel-and-re-prompt.
   assert.deepEqual(
     ["session/prompt", "_session/steer", "session/cancel"].map(

@@ -23,6 +23,7 @@ export function resolveServerAuthPolicy(
   config: Pick<ServerConfig.ServerConfig["Service"], "mode" | "host">,
 ): ServerAuthPolicy {
   if (isRemoteReachableHost(config.host)) return "remote-reachable";
+
   return config.mode === "desktop" ? "desktop-managed-local" : "loopback-browser";
 }
 

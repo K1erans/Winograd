@@ -24,6 +24,7 @@ const first: FilesViewedTarget = {
   environmentId: EnvironmentId.make("files-viewed"),
   reference: reference(1),
 };
+
 const second: FilesViewedTarget = { ...first, reference: reference(2) };
 
 const answer = (viewed: boolean): PullRequestFilesViewedResult => ({
@@ -35,28 +36,35 @@ function setup(initial: PullRequestFilesViewedResult | null = answer(false)) {
   vi.useFakeTimers();
   const answers = new Map<string, (answer: PullRequestFilesViewedResult | null) => void>();
   const settles: Array<(result: AsyncResult.AsyncResult<unknown, unknown>) => void> = [];
+
   const send = vi.fn<FilesViewedStoreDeps["send"]>(
     () =>
       new Promise((resolve) => {
+        // SAFETY: each test settles a send with the result shape that send resolves to.
         settles.push((result) => resolve(result as never));
       }),
   );
+
   const refresh = vi.fn();
   const reportFailure = vi.fn();
+
   const store = createFilesViewedStore({
     flushDelayMs: 400,
     subscribeAnswers: (target, onAnswer) => {
       const key = String(target.reference.number);
       answers.set(key, onAnswer);
       onAnswer(initial);
+
       return () => answers.delete(key);
     },
     send,
     refresh,
     reportFailure,
   });
+
   const answerFor = (target: FilesViewedTarget, next: PullRequestFilesViewedResult | null) =>
     answers.get(String(target.reference.number))?.(next);
+
   return {
     store,
     send,

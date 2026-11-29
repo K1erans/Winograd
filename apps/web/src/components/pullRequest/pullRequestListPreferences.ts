@@ -7,6 +7,7 @@ import {
   PullRequestListFilters,
   PullRequestListState,
 } from "@t3tools/contracts";
+import { Predicate, type Types } from "effect";
 
 export const PullRequestListSort = Schema.Literals([
   "ready",
@@ -17,6 +18,7 @@ export const PullRequestListSort = Schema.Literals([
   "largest",
   "smallest",
 ]);
+
 export type PullRequestListSort = typeof PullRequestListSort.Type;
 
 export interface PullRequestListPreferences {
@@ -44,6 +46,7 @@ const DEFAULT_PULL_REQUEST_LIST_PREFERENCES = {
 } as const satisfies PullRequestListPreferences;
 
 const BoundedPreference = Schema.String.check(Schema.isMaxLength(200));
+
 export const PullRequestListPreferencesSchema = Schema.Struct({
   involvement: PullRequestInvolvement,
   state: PullRequestListState,
@@ -62,7 +65,9 @@ export const PullRequestListPreferencesSchema = Schema.Struct({
 const decodePullRequestListPreferences = Schema.decodeUnknownOption(
   PullRequestListPreferencesSchema,
 );
+
 const PULL_REQUEST_LIST_PREFERENCES_STORAGE_KEY = "t3.pullRequests.preferences";
+
 type PreferenceStorage = Pick<Storage, "getItem" | "setItem">;
 
 function resolvePreferenceStorage(
@@ -74,20 +79,32 @@ function resolvePreferenceStorage(
 export function pullRequestListPreferences(
   search: PullRequestListPreferences | Schema.Schema.Type<typeof PullRequestListPreferencesSchema>,
 ): PullRequestListPreferences {
-  return {
+  const preferences: Types.Mutable<PullRequestListPreferences> = {
     involvement: search.involvement,
     state: search.state,
-    ...(search.environmentId ? { environmentId: search.environmentId } : {}),
-    ...(search.projectId ? { projectId: search.projectId } : {}),
-    ...(search.host ? { host: search.host } : {}),
-    ...(search.q ? { q: search.q } : {}),
-    ...(search.draft ? { draft: search.draft } : {}),
-    ...(search.review ? { review: search.review } : {}),
-    ...(search.checks ? { checks: search.checks } : {}),
-    ...(search.author ? { author: search.author } : {}),
-    ...(search.labels && search.labels.length > 0 ? { labels: search.labels } : {}),
-    ...(search.sort && search.sort !== "ready" ? { sort: search.sort } : {}),
   };
+
+  if (search.environmentId) preferences.environmentId = search.environmentId;
+
+  if (search.projectId) preferences.projectId = search.projectId;
+
+  if (search.host) preferences.host = search.host;
+
+  if (search.q) preferences.q = search.q;
+
+  if (search.draft) preferences.draft = search.draft;
+
+  if (search.review) preferences.review = search.review;
+
+  if (search.checks) preferences.checks = search.checks;
+
+  if (search.author) preferences.author = search.author;
+
+  if (search.labels && search.labels.length > 0) preferences.labels = search.labels;
+
+  if (search.sort && search.sort !== "ready") preferences.sort = search.sort;
+
+  return preferences;
 }
 
 export function readPullRequestListPreferences(
@@ -97,9 +114,11 @@ export function readPullRequestListPreferences(
     const raw = resolvePreferenceStorage(storage)?.getItem(
       PULL_REQUEST_LIST_PREFERENCES_STORAGE_KEY,
     );
+
     if (!raw) return DEFAULT_PULL_REQUEST_LIST_PREFERENCES;
     const decoded = decodePullRequestListPreferences(JSON.parse(raw));
-    return decoded._tag === "Some"
+
+    return Predicate.isTagged(decoded, "Some")
       ? pullRequestListPreferences(decoded.value)
       : DEFAULT_PULL_REQUEST_LIST_PREFERENCES;
   } catch {

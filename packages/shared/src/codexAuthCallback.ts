@@ -27,6 +27,7 @@ export async function receiveCodexAuthCallback(
   signal?: AbortSignal,
 ) {
   const request = codexAuthorizationRequest(authorizationUrl);
+
   if (listeners.has(request.state))
     throw new Error("This sign-in is already open on this computer.");
   const abort = new AbortController();
@@ -36,18 +37,22 @@ export async function receiveCodexAuthCallback(
   const callback = Promise.withResolvers<string>();
   // Keep early open/bind failures from leaving an unobserved rejection behind.
   void callback.promise.catch(() => undefined);
+
   const server = NodeHttp.createServer((incoming, response) => {
     try {
       if (incoming.method !== "GET") throw new Error("method");
+
       const url = codexCallbackUrl(
         new URL(incoming.url ?? "/", request.redirectUri).toString(),
         request.redirectUri,
         request.state,
       ).toString();
+
       const returnUrl = destination?.(url);
       response.setHeader("cache-control", "no-store");
       response.setHeader("referrer-policy", "no-referrer");
       response.setHeader("x-content-type-options", "nosniff");
+
       if (returnUrl) {
         response.writeHead(303, { location: returnUrl }).end();
       } else {
@@ -61,18 +66,23 @@ export async function receiveCodexAuthCallback(
             '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Winograd</title><style>body{font-family:system-ui;display:grid;place-items:center;min-height:90vh;margin:0}main{max-width:360px;padding:32px}h1{font-size:24px}p{line-height:1.6;opacity:.7}</style></head><body><main><h1>Return to Winograd</h1><p>Your sign-in response has been received. Winograd is finishing the connection. You can close this tab.</p></main></body></html>',
           );
       }
+
       callback.resolve(url);
     } catch {
       response.writeHead(400).end("This response does not belong to the active sign-in.");
     }
   });
+
   const cancelled = () => callback.reject(new Error("Sign-in cancelled on this computer."));
   abort.signal.addEventListener("abort", cancelled, { once: true });
+
   const timer = setTimeout(
     () => callback.reject(new Error("Sign-in expired. Try again.")),
     300_000,
   );
+
   timer.unref();
+
   try {
     if (signal?.aborted) throw new Error("Sign-in cancelled on this computer.");
     await new Promise<void>((resolve, reject) => {
@@ -85,9 +95,12 @@ export async function receiveCodexAuthCallback(
       );
       server.listen(Number(new URL(request.redirectUri).port), "127.0.0.1", resolve);
     });
+
     if (abort.signal.aborted) throw new Error("Sign-in cancelled on this computer.");
     const opened = await Promise.race([openBrowser(request.authorizationUrl), callback.promise]);
+
     if (!opened) throw new Error("Could not open your sign-in browser.");
+
     return await callback.promise;
   } finally {
     clearTimeout(timer);

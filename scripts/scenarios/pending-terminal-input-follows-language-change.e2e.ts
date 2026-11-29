@@ -12,14 +12,17 @@ test(
 
     await browser.evaluate(() => {
       const load = FontFace.prototype.load;
+
       const ready = new Promise<void>((resolve) => {
         window.addEventListener("release-terminal-font", () => resolve(), { once: true });
       });
+
       FontFace.prototype.load = function () {
         return this.family.includes("Symbols Nerd Font Mono")
           ? ready.then(() => load.call(this))
           : load.call(this);
       };
+
       return null;
     });
 
@@ -28,6 +31,7 @@ test(
     await expect(input).toHaveAttribute("aria-label", "Terminal input");
     await browser.evaluate(() => {
       document.querySelector(".t3-ghostty-input")!.setAttribute("data-original-terminal", "");
+
       return null;
     });
 
@@ -39,6 +43,7 @@ test(
     const originalInput = browser.locator(
       ".t3-ghostty-input[data-original-terminal]:not([data-workspace-focus-default])",
     );
+
     await app.screenshot("pending-terminal-input-after-language-change");
     await expect(originalInput).toHaveAttribute("aria-label", "ターミナルの入力");
     await browser.evaluate(() => window.dispatchEvent(new Event("release-terminal-font")));
@@ -46,6 +51,7 @@ test(
     const readyInput = browser.locator(
       ".t3-ghostty-input[data-original-terminal][data-workspace-focus-default]",
     );
+
     await expect(readyInput).toHaveAttribute("aria-label", "ターミナルの入力");
     await screen.getByLabel("言語", { exact: true }).tap();
     await screen.getByText("English", { exact: true }).tap();

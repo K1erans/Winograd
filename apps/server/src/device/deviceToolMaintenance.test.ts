@@ -17,11 +17,14 @@ describe.each([false, true])("device tool cleanup, flat=%s", (flat) => {
   it("keeps current, previous, active and incomplete installs, pruning unused completed versions", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-tool-cleanup-"));
     const name = "expo-device-hub";
+
     const directory = (version: string) =>
       flat ? NodePath.join(root, `${name}@${version}`) : NodePath.join(root, name, version);
+
     try {
       for (const version of ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0"]) {
         await NodeFSP.mkdir(directory(version), { recursive: true });
+
         if (version === "0.5.0") continue;
         const sentinel = NodePath.join(directory(version), ".install-complete");
         await NodeFSP.writeFile(sentinel, version);
@@ -31,6 +34,7 @@ describe.each([false, true])("device tool cleanup, flat=%s", (flat) => {
           Number(version.split(".")[1]),
         );
       }
+
       const script =
         deviceToolMaintenanceScript +
         `
@@ -38,6 +42,7 @@ describe.each([false, true])("device tool cleanup, flat=%s", (flat) => {
   const root = ${JSON.stringify(root)};
   await pruneTools(root, [['${name}', '0.6.0']], ${flat});
 })().catch(error => { console.error(error); process.exitCode = 1; });`;
+
       await exec(process.execPath, [
         "-e",
         script,
@@ -45,6 +50,7 @@ describe.each([false, true])("device tool cleanup, flat=%s", (flat) => {
       ]);
       await expect(NodeFSP.stat(directory("0.1.0"))).rejects.toThrow();
       await expect(NodeFSP.stat(directory("0.3.0"))).rejects.toThrow();
+
       for (const version of ["0.2.0", "0.4.0", "0.5.0", "0.6.0"])
         expect((await NodeFSP.stat(directory(version))).isDirectory()).toBe(true);
     } finally {
@@ -54,14 +60,17 @@ describe.each([false, true])("device tool cleanup, flat=%s", (flat) => {
 
   it("keeps every install when the process scan fails", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-tool-scan-"));
+
     try {
       for (const version of ["0.1.0", "0.2.0", "0.3.0"]) {
         const dir = flat
           ? NodePath.join(root, `expo-device-hub@${version}`)
           : NodePath.join(root, "expo-device-hub", version);
+
         await NodeFSP.mkdir(dir, { recursive: true });
         await NodeFSP.writeFile(NodePath.join(dir, ".install-complete"), version);
       }
+
       await exec(process.execPath, [
         "-e",
         deviceToolMaintenanceScript +
@@ -79,10 +88,12 @@ describe.each([false, true])("device tool cleanup, flat=%s", (flat) => {
 
   it("does not prune before the required version has completed installation", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-tool-cleanup-"));
+
     try {
       const dir = flat
         ? NodePath.join(root, "expo-device-hub@0.1.0")
         : NodePath.join(root, "expo-device-hub/0.1.0");
+
       await NodeFSP.mkdir(dir, { recursive: true });
       await NodeFSP.writeFile(NodePath.join(dir, ".install-complete"), "0.1.0");
       await exec(process.execPath, [
@@ -110,13 +121,15 @@ it.effect("maintenance failures retain safe context and the original process res
       stdoutInvalidUtf8: false,
       stderrInvalidUtf8: false,
     };
+
     for (const [operation, run] of [["prune", pruneLocalDeviceTools]] as const) {
       const error = yield* run("/tools", process.execPath, "hub").pipe(
         Effect.provideService(ProcessRunner.ProcessRunner, { run: () => Effect.succeed(output) }),
         Effect.flip,
       );
+
+      expect(error._tag).toBe("DeviceToolMaintenanceError");
       expect(error).toMatchObject({
-        _tag: "DeviceToolMaintenanceError",
         operation,
         tool: "hub",
         exitCode: 1,
@@ -130,6 +143,7 @@ it.effect("maintenance failures retain safe context and the original process res
 
 it("serializes competing maintenance processes after reclaiming a stale lock", async () => {
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-tool-contention-"));
+
   try {
     const lock = NodePath.join(root, ".maintenance-lock");
     await NodeFSP.mkdir(lock);
@@ -137,6 +151,7 @@ it("serializes competing maintenance processes after reclaiming a stale lock", a
       NodePath.join(lock, "stale-owner.json"),
       JSON.stringify({ pid: 2147483647, identity: "dead" }),
     );
+
     const script =
       deviceToolMaintenanceScript +
       `
@@ -151,6 +166,7 @@ it("serializes competing maintenance processes after reclaiming a stale lock", a
     maintenanceFs.unlinkSync(marker);
   });
 })().catch(error => { console.error(error); process.exitCode = 1; });`;
+
     await Promise.all(Array.from({ length: 6 }, () => exec(process.execPath, ["-e", script])));
     await expect(NodeFSP.stat(lock)).rejects.toThrow();
     expect(await NodeFSP.readdir(root)).toEqual([]);

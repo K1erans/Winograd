@@ -1,5 +1,6 @@
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
+import { Predicate } from "effect";
 
 /** "A, B, and C" in `locale`. Hermes ships without Intl.ListFormat, so it joins with `resolve`. */
 export function formatConjunctionList(
@@ -7,15 +8,18 @@ export function formatConjunctionList(
   locale: string,
   resolve: MFunctionType = mFallback,
 ): string {
-  if (typeof Intl.ListFormat === "function") {
+  if (Predicate.isFunction(Intl.ListFormat)) {
     return new Intl.ListFormat(locale, { type: "conjunction" }).format(items);
   }
+
   if (items.length <= 1) return items[0] ?? "";
+
   if (items.length === 2) {
     return resolve(
       msg("{first} and {second}", { first: items[0]!, second: items[1]!, $context: "list of two" }),
     );
   }
+
   let list = resolve(
     msg("{first}, and {last}", {
       first: items.at(-2)!,
@@ -23,6 +27,7 @@ export function formatConjunctionList(
       $context: "last two items of a list of three or more",
     }),
   );
+
   for (let index = items.length - 3; index >= 0; index -= 1) {
     list = resolve(
       msg("{first}, {rest}", {
@@ -32,5 +37,6 @@ export function formatConjunctionList(
       }),
     );
   }
+
   return list;
 }

@@ -4,7 +4,9 @@ import { expect, it, vi } from "vite-plus/test";
 
 const checkout = vi.hoisted(() => ({
   projectRoot: "",
+  // SAFETY: an empty seed widened to the values tests assign later.
   worktreePath: null as string | null,
+  // SAFETY: an empty seed widened to the values tests assign later.
   branches: [] as Array<{ name: string; worktreePath: string | null }>,
 }));
 
@@ -12,18 +14,24 @@ vi.mock("@react-navigation/native", () => ({
   useFocusEffect: () => {},
   useNavigation: () => ({}),
 }));
+
 vi.mock("../../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
+
 vi.mock("../../../components/ui/FitSheet", () => ({
   FitSheet: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
+
 vi.mock("../../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
+
 vi.mock("../../../components/ui/FormSection", () => ({
   FormSection: () => null,
   FormField: () => null,
 }));
+
 vi.mock("../../../components/ui/ListSection", () => ({
   ListSection: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
+
 vi.mock("../../../components/ui/ListChoiceRow", () => ({
   ListChoiceRow: (props: { label: string; description: string; disabled: boolean }) => (
     <button disabled={props.disabled}>
@@ -32,31 +40,41 @@ vi.mock("../../../components/ui/ListChoiceRow", () => ({
     </button>
   ),
 }));
+
 vi.mock("./gitSheetComponents", () => ({ SheetActionButton: () => null }));
+
 vi.mock("../../../state/entities", () => ({}));
+
 vi.mock("../../../state/threads", () => ({}));
+
 vi.mock("../../../state/use-thread-selection", () => ({
   useThreadSelection: () => ({
     selectedThread: { environmentId: "environment-1", worktreePath: checkout.worktreePath },
     selectedThreadProject: { workspaceRoot: checkout.projectRoot },
   }),
 }));
+
 vi.mock("../../../state/use-thread-detail", () => ({
   useSelectedThreadWorktreePath: () => checkout.worktreePath,
 }));
+
 vi.mock("../../../state/use-selected-thread-git-state", () => ({
   useSelectedThreadGitState: () => ({
     selectedThreadBranches: checkout.branches,
     gitOperationLabel: null,
   }),
 }));
+
 vi.mock("../../../state/queries", () => ({
   usePaginatedBranches: () => ({ data: null, refs: [], isPending: false }),
 }));
+
 vi.mock("../../../state/use-selected-thread-git-actions", () => ({
   useSelectedThreadGitActions: () => ({ canChangeThreadBranch: true }),
 }));
+
 vi.mock("../../../state/query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
+
 vi.mock("../../../state/vcs", () => ({ vcsEnvironment: { branch: () => null } }));
 
 import { GitBranchesSheet } from "./GitBranchesSheet";
@@ -70,9 +88,11 @@ it("recognizes both the main checkout and a linked worktree as this thread's che
     { name: "feature/linked", worktreePath: linked },
     { name: "main", worktreePath: directory },
   ];
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
+
   const rows = () => {
     act(() => {
       root.render(
@@ -81,12 +101,14 @@ it("recognizes both the main checkout and a linked worktree as this thread's che
         />,
       );
     });
+
     return [...container.querySelectorAll("button")].map((button) => ({
       name: button.querySelectorAll("span")[0]?.textContent,
       subtitle: button.querySelectorAll("span")[1]?.textContent,
       disabled: button.disabled,
     }));
   };
+
   try {
     checkout.worktreePath = null;
     expect(rows()).toEqual([

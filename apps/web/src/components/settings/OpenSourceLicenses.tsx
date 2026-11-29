@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { FetchHttpClient, HttpClient } from "effect/http";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -37,6 +37,7 @@ const licenseManifestAtom = Atom.make(
     const response = yield* HttpClient.get(
       `${import.meta.env.BASE_URL.replace(/\/$/, "")}/third-party-licenses.json`,
     );
+
     if (response.status < 200 || response.status >= 300) {
       return yield* new LicenseManifestLoadError({
         message: m(
@@ -46,7 +47,9 @@ const licenseManifestAtom = Atom.make(
         ),
       });
     }
+
     const body = yield* response.json;
+
     return yield* Effect.try({
       try: () => decodeThirdPartyLicenseManifest(body, m),
       catch: (error) =>
@@ -86,6 +89,7 @@ function LicenseNoticeRow({
 }) {
   const gt = useGT();
   const messages = useMessages();
+
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
       <article>
@@ -140,6 +144,7 @@ function LicenseCount({
   totalCount: number;
 }) {
   const gt = useGT();
+
   return (
     <p className="whitespace-nowrap text-xs font-normal text-muted-foreground tabular-nums">
       {filteredCount === totalCount
@@ -170,6 +175,7 @@ function LicenseHeaderAction({
   totalCount: number;
 }) {
   const gt = useGT();
+
   if (!searchOpen) {
     return (
       <div className="flex items-center gap-1.5">
@@ -257,11 +263,12 @@ export function OpenSourceLicensesPanel() {
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [openEntryKey, setOpenEntryKey] = useState<string | null>(null);
-  const manifest = result._tag === "Success" ? result.value : null;
+  const manifest = AsyncResult.isSuccess(result) ? result.value : null;
   const entries = manifest?.entries ?? [];
   const filteredEntries = filterThirdPartyLicenseEntries(entries, query);
+
   const errorMessage =
-    result._tag === "Failure" && !result.waiting
+    AsyncResult.isFailure(result) && !result.waiting
       ? Option.match(Cause.findErrorOption(result.cause), {
           onNone: () => gt("The license manifest could not load."),
           onSome: (error) => error.message,
@@ -290,6 +297,7 @@ export function OpenSourceLicensesPanel() {
             {filteredEntries.length > 0 ? (
               filteredEntries.map((entry) => {
                 const entryKey = thirdPartyLicenseEntryKey(entry);
+
                 return (
                   <LicenseNoticeRow
                     key={entryKey}

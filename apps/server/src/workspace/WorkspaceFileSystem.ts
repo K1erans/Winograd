@@ -28,12 +28,14 @@ import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
+import { Predicate } from "effect";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 
 // NTFS reaches .git through trailing dots/spaces, stream suffixes and GIT~1; compare uppercased names.
 const isGitMetadataName = (segment: string) => {
   const name = (segment.split(":")[0] ?? "").replace(/[. ]+$/, "").toUpperCase();
+
   return name === ".GIT" || name === "GIT~1";
 };
 
@@ -108,6 +110,7 @@ export const WorkspaceFileSystemError = Schema.Union([
   WorkspacePathNotFileError,
   WorkspaceBinaryFileError,
 ]);
+
 export type WorkspaceFileSystemError = typeof WorkspaceFileSystemError.Type;
 
 export class WorkspaceFileSystem extends Context.Service<
@@ -145,9 +148,12 @@ async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
       (NodeFS.constants.O_NOFOLLOW ?? 0) |
       (NodeFS.constants.O_NONBLOCK ?? 0),
   ).catch(() => null);
+
   if (!handle) return false;
+
   try {
     const { bytesRead, buffer } = await handle.read(Buffer.alloc(3), 0, 3, 0);
+
     return bytesRead === 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf;
   } catch {
     return false;
@@ -176,15 +182,21 @@ export const make = Effect.gen(function* () {
       yield* toHostPath(requestedPath),
       yield* HostProcess.HomeDirectory,
     );
+
     // Chips ask as soon as an agent's message renders, and touching a network
     // path makes Windows sign in to its host with the user's NTLM credentials.
     if (!path.isAbsolute(expandedPath) || isNetworkPath(expandedPath)) return null;
     const stat = yield* fileSystem.stat(expandedPath).pipe(Effect.option);
+
     // Server state files answer like missing paths, as readFile refuses them.
-    if (stat._tag === "None" || (yield* isServerInternalPath(expandedPath))) return null;
+    if (Predicate.isTagged(stat, "None") || (yield* isServerInternalPath(expandedPath)))
+      return null;
+
     if (stat.value.type === "Directory") return { kind: "directory" } as const;
+
     if (stat.value.type !== "File") return { kind: "other" } as const;
     let mimeType: string | undefined;
+
     if (path.extname(expandedPath) === "" && stat.value.size > 0) {
       mimeType = yield* Effect.tryPromise({
         try: async () => {
@@ -192,10 +204,12 @@ export const make = Effect.gen(function* () {
             expandedPath,
             NodeFS.constants.O_RDONLY | NodeFS.constants.O_NONBLOCK,
           );
+
           try {
             if (!(await handle.stat()).isFile()) return undefined;
             const buffer = Buffer.alloc(512);
             const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+
             return fileHeaderMimeType(buffer.subarray(0, bytesRead));
           } finally {
             await handle.close();
@@ -204,11 +218,12 @@ export const make = Effect.gen(function* () {
         catch: () => undefined,
       }).pipe(Effect.orElseSucceed(() => undefined));
     }
-    return {
-      kind: "file",
-      byteLength: Number(stat.value.size),
-      ...(mimeType === undefined ? {} : { mimeType }),
-    } satisfies FilesystemEntryMetadata;
+
+    return (
+      mimeType === undefined
+        ? { kind: "file", byteLength: Number(stat.value.size) }
+        : { kind: "file", byteLength: Number(stat.value.size), mimeType }
+    ) satisfies FilesystemEntryMetadata;
   });
 
   const getMetadata: WorkspaceFileSystem["Service"]["getMetadata"] = Effect.fn(
@@ -217,12 +232,14 @@ export const make = Effect.gen(function* () {
     const paths = [...new Set(input.paths)];
     const entries = yield* Effect.forEach(paths, metadataForPath, { concurrency: 8 });
     const byPath = new Map(paths.map((value, index) => [value, entries[index] ?? null]));
+
     return { entries: input.paths.map((value) => byPath.get(value) ?? null) };
   });
 
   /** Both paths must already be real paths. */
   const isInsideRealRoot = (realWorkspaceRoot: string, realPath: string) => {
     const relative = path.relative(realWorkspaceRoot, realPath);
+
     return !(
       relative.startsWith(`..${path.sep}`) ||
       relative === ".." ||
@@ -234,6 +251,7 @@ export const make = Effect.gen(function* () {
   // Stop at linked worktrees' .git files since worktrees can sit inside bare repos.
   const isInGitFolder = async (absolutePath: string) => {
     if (absolutePath.split(path.sep).some(isGitMetadataName)) return true;
+
     for (let folder = path.dirname(absolutePath); ; folder = path.dirname(folder)) {
       const [head, commondir, objects, refs, dotGit] = await Promise.all(
         ["HEAD", "commondir", "objects", "refs", ".git"].map((name) =>
@@ -244,8 +262,10 @@ export const make = Effect.gen(function* () {
           }),
         ),
       );
+
       // Git recognizes HEAD with commondir or objects/refs as a repository.
       if (head && (commondir || (objects && refs))) return true;
+
       if (dotGit?.isFile() || path.dirname(folder) === folder) return false;
     }
   };
@@ -260,10 +280,12 @@ export const make = Effect.gen(function* () {
     input: ProjectReadFileInput,
   ) {
     const requestedPath = input.relativePath;
+
     const hostPath =
       requestedPath.startsWith("~/") || requestedPath.startsWith("~\\")
         ? expandHomePath(requestedPath, yield* HostProcess.HomeDirectory)
         : yield* toHostPath(requestedPath);
+
     if (
       isNetworkPath(hostPath) &&
       !KnownWorkspaces.isWithinRoot(path, path.resolve(hostPath), path.resolve(input.cwd))
@@ -273,11 +295,13 @@ export const make = Effect.gen(function* () {
         relativePath: input.relativePath,
       });
     }
+
     if (path.isAbsolute(hostPath)) {
       // Native realpath hands Windows a `\\?\` path as written, `..` included,
       // so a network path must be the resolved one the check above approved.
       // Others keep POSIX `link/..` semantics, which resolving first would change.
       const absolutePath = isNetworkPath(hostPath) ? path.resolve(hostPath) : hostPath;
+
       const realTargetPath = yield* Effect.tryPromise({
         try: () => NodeFSP.realpath(absolutePath),
         catch: (cause) =>
@@ -292,10 +316,12 @@ export const make = Effect.gen(function* () {
       }).pipe(
         Effect.catchIf(
           (error) =>
+            // SAFETY: the cause is the rejected Node fs call's ErrnoException.
             input.allowMissing === true && (error.cause as NodeJS.ErrnoException).code === "ENOENT",
           () => Effect.succeed(null),
         ),
       );
+
       return { relativePath: requestedPath, realTargetPath, outsideRoot: false };
     }
 
@@ -319,16 +345,20 @@ export const make = Effect.gen(function* () {
       // Storage cleanup removes idle worktrees but keeps their path, so nothing below them exists.
       Effect.catchIf(
         (error) =>
+          // SAFETY: the cause is the rejected Node fs call's ErrnoException.
           input.allowMissing === true && (error.cause as NodeJS.ErrnoException).code === "ENOENT",
         () => Effect.succeed(null),
       ),
     );
+
     if (realWorkspaceRoot === null) {
       return { relativePath: target.relativePath, realTargetPath: null, outsideRoot: false };
     }
+
     const resolved = yield* Effect.tryPromise({
       try: async () => {
         let candidate = target.absolutePath;
+
         for (;;) {
           try {
             return {
@@ -339,18 +369,22 @@ export const make = Effect.gen(function* () {
               exists: candidate === target.absolutePath,
             };
           } catch (error) {
+            // SAFETY: Node fs calls in this try block reject with ErrnoException.
             if (!input.allowMissing || (error as NodeJS.ErrnoException).code !== "ENOENT") {
               throw error;
             }
+
             // Like writes, missing reads must check the nearest existing ancestor.
             // An existing entry that cannot resolve is a dangling link, not absence.
             const exists = await NodeFSP.lstat(candidate).then(
               () => true,
               (cause: NodeJS.ErrnoException) => {
                 if (cause.code !== "ENOENT") throw cause;
+
                 return false;
               },
             );
+
             if (exists || path.dirname(candidate) === candidate) throw error;
             candidate = path.dirname(candidate);
           }
@@ -366,8 +400,10 @@ export const make = Effect.gen(function* () {
           cause,
         }),
     });
+
     // A link out of the workspace reads like an absolute path would; writes still refuse it.
     const outsideRoot = !isInsideRealRoot(realWorkspaceRoot, resolved.realTargetPath);
+
     if (outsideRoot && isNetworkPath(resolved.realTargetPath)) {
       return yield* new WorkspaceFilePathEscapeError({
         workspaceRoot: input.cwd,
@@ -376,6 +412,7 @@ export const make = Effect.gen(function* () {
         resolvedPath: resolved.realTargetPath,
       });
     }
+
     return {
       relativePath: target.relativePath,
       realTargetPath: resolved.exists ? resolved.realTargetPath : null,
@@ -387,6 +424,7 @@ export const make = Effect.gen(function* () {
     "WorkspaceFileSystem.readFile",
   )(function* (input) {
     const target = yield* resolveReadTarget(input);
+
     const absentResult = {
       relativePath: target.relativePath,
       contents: "",
@@ -394,8 +432,11 @@ export const make = Effect.gen(function* () {
       truncated: false,
       exists: false,
     };
+
     const realTargetPath = target.realTargetPath;
+
     if (realTargetPath === null) return absentResult;
+
     if (yield* isServerInternalPath(realTargetPath)) {
       return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
         workspaceRoot: input.cwd,
@@ -423,6 +464,7 @@ export const make = Effect.gen(function* () {
       }).pipe(
         Effect.catchIf(
           (error) =>
+            // SAFETY: the cause is the rejected Node fs call's ErrnoException.
             input.allowMissing === true && (error.cause as NodeJS.ErrnoException).code === "ENOENT",
           () => Effect.succeed(null),
         ),
@@ -430,6 +472,7 @@ export const make = Effect.gen(function* () {
       (handle) =>
         Effect.gen(function* () {
           if (handle === null) return absentResult;
+
           const stat = yield* Effect.tryPromise({
             try: () => handle.stat(),
             catch: (cause) =>
@@ -442,6 +485,7 @@ export const make = Effect.gen(function* () {
                 cause,
               }),
           });
+
           if (!stat.isFile()) {
             return yield* new WorkspacePathNotFileError({
               workspaceRoot: input.cwd,
@@ -453,6 +497,7 @@ export const make = Effect.gen(function* () {
           const bytesToRead = Math.min(stat.size, PROJECT_READ_FILE_MAX_BYTES);
           const buffer = Buffer.alloc(bytesToRead);
           let offset = 0;
+
           while (offset < bytesToRead) {
             const { bytesRead } = yield* Effect.tryPromise({
               try: () => handle.read(buffer, offset, bytesToRead - offset, offset),
@@ -466,18 +511,23 @@ export const make = Effect.gen(function* () {
                   cause,
                 }),
             });
+
             if (bytesRead <= 0) break;
             offset += bytesRead;
           }
+
           const fileBytes = buffer.subarray(0, offset);
           const truncated = stat.size > PROJECT_READ_FILE_MAX_BYTES;
+
           const binaryFileError = () =>
             new WorkspaceBinaryFileError({
               workspaceRoot: input.cwd,
               relativePath: input.relativePath,
               resolvedPath: realTargetPath,
             });
+
           if (fileBytes.includes(0)) return yield* binaryFileError();
+
           // Fatal decoding rejects invalid UTF-8, since U+FFFD contents would corrupt the file on save.
           // Streaming decode drops a character the byte limit split, instead of rejecting it.
           const contents = yield* Effect.try({
@@ -485,13 +535,16 @@ export const make = Effect.gen(function* () {
               new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
             catch: binaryFileError,
           });
-          return {
-            relativePath: target.relativePath,
-            contents,
-            byteLength: stat.size,
-            truncated,
-            ...(target.outsideRoot ? { readOnly: true } : {}),
-          };
+
+          return target.outsideRoot
+            ? {
+                relativePath: target.relativePath,
+                contents,
+                byteLength: stat.size,
+                truncated,
+                readOnly: true,
+              }
+            : { relativePath: target.relativePath, contents, byteLength: stat.size, truncated };
         }),
       (handle) =>
         handle === null
@@ -519,6 +572,7 @@ export const make = Effect.gen(function* () {
       workspaceRoot: input.cwd,
       relativePath: input.relativePath,
     });
+
     const realWorkspaceRoot = yield* Effect.tryPromise({
       // Resolve `..` in cwd the way the relative path was resolved, before following links.
       try: () => NodeFSP.realpath(path.resolve(input.cwd)),
@@ -535,10 +589,12 @@ export const make = Effect.gen(function* () {
 
     // Split the host path, not the display relativePath: on POSIX `\` is a file name character.
     const segments = path.relative(input.cwd, target.absolutePath).split(path.sep);
+
     const realTargetPath = yield* Effect.tryPromise({
       try: async () => {
         for (let depth = segments.length; depth > 0; depth--) {
           const candidate = path.join(realWorkspaceRoot, ...segments.slice(0, depth));
+
           try {
             return path.join(await NodeFSP.realpath(candidate), ...segments.slice(depth));
           } catch (error) {
@@ -547,9 +603,12 @@ export const make = Effect.gen(function* () {
               () => true,
               () => false,
             );
+
+            // SAFETY: Node fs calls in this try block reject with ErrnoException.
             if ((error as NodeJS.ErrnoException).code !== "ENOENT" || exists) throw error;
           }
         }
+
         return path.join(realWorkspaceRoot, ...segments);
       },
       catch: (cause) =>
@@ -562,8 +621,10 @@ export const make = Effect.gen(function* () {
           cause,
         }),
     });
+
     // The path as named is checked too: a `.git/config` symlink resolves away the `.git`.
     const namedTargetPath = path.join(realWorkspaceRoot, ...segments);
+
     const inGitFolder = Effect.fn("WorkspaceFileSystem.inGitFolder")((checkedPath: string) =>
       Effect.tryPromise({
         try: () => isInGitFolder(checkedPath),
@@ -578,6 +639,7 @@ export const make = Effect.gen(function* () {
           }),
       }),
     );
+
     if (
       !isInsideRealRoot(realWorkspaceRoot, realTargetPath) ||
       (yield* inGitFolder(realTargetPath)) ||
@@ -590,6 +652,7 @@ export const make = Effect.gen(function* () {
         resolvedPath: realTargetPath,
       });
     }
+
     return { relativePath: target.relativePath, realTargetPath };
   });
 
@@ -599,14 +662,17 @@ export const make = Effect.gen(function* () {
     yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* resolveWriteTarget(input);
     const realTargetPath = target.realTargetPath;
+
     const replacesFile = yield* fileSystem
       .exists(realTargetPath)
       .pipe(Effect.orElseSucceed(() => false));
+
     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
     const keepsBom =
       replacesFile &&
       !input.contents.startsWith(UTF8_BOM) &&
       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
+
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
     yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
@@ -642,12 +708,14 @@ export const make = Effect.gen(function* () {
           cause,
         }),
     });
+
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
     // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
     // workspace, and the save would wait for it.
     if (!replacesFile) {
       yield* workspaceEntries.refresh(input.cwd);
     }
+
     return { relativePath: target.relativePath };
   });
 

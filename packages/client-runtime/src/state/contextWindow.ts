@@ -17,6 +17,7 @@ import * as DateTime from "effect/DateTime";
 
 import { resolvePendingHandoff } from "../handoff.ts";
 import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
+import { Predicate } from "effect";
 
 // Fallback TTL: Claude's 1h cache plus slack.
 const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
@@ -25,8 +26,8 @@ const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
 // bare one ahead of it would run an uninstructed compaction first and charge for two.
 export const COMPACT_COMMAND_PATTERN = /^\/compact(?:\s|$)/i;
 
-function asFiniteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
+function asFiniteNumber(value: number | null | undefined): number | null {
+  return Predicate.isNumber(value) && Number.isFinite(value) ? value : null;
 }
 
 type NullableContextWindowUsage = {
@@ -52,17 +53,23 @@ export function latestProviderTurnTokenUsage(
   providerThread?: Pick<OrchestrationV2ProviderThread, "id" | "contextUsage"> | null,
 ): OrchestrationV2ProviderTurnTokenUsage | null {
   let latest: OrchestrationV2ProviderTurnTokenUsage | null = null;
+
   for (const { providerThreadId, tokenUsage } of turns) {
     if (tokenUsage === undefined) continue;
+
     if (providerThread != null && providerThreadId !== providerThread.id) continue;
+
     // Ties go to the later entry, since live upserts append.
     if (latest === null || Date.parse(tokenUsage.updatedAt) >= Date.parse(latest.updatedAt)) {
       latest = tokenUsage;
     }
   }
+
   if (latest !== null || projection == null || providerThread?.contextUsage != null) return latest;
   const forkedFrom = projection.thread.forkedFrom;
+
   if (forkedFrom?.type !== "run") return null;
+
   return (
     projection.contextTransfers.find(
       (transfer) =>
@@ -96,9 +103,12 @@ function compactionSnapshot(
   updatedAt: string,
 ): ContextWindowSnapshot | null {
   const usedTokens = asFiniteNumber(item.afterTokenCount);
+
   if (usedTokens === null || usedTokens < 0) return null;
+
   const usedPercentage =
     maxTokens !== null && maxTokens > 0 ? Math.min(100, (usedTokens / maxTokens) * 100) : null;
+
   return {
     usedTokens,
     totalProcessedTokens: asFiniteNumber(item.beforeTokenCount),
@@ -137,13 +147,16 @@ export function deriveLatestContextWindowSnapshot(
       entry.item.status === "completed" &&
       !isRetiredProviderThreadItem(entry.item, providerThread),
   )?.item;
+
   const usageUpdatedAt =
     liveUsage?.updatedAt ??
     (providerThread?.contextUsage != null ? DateTime.formatIso(providerThread.updatedAt) : null);
+
   if (latestCompletedCompaction !== undefined) {
     const compactedAt = DateTime.formatIso(
       latestCompletedCompaction.completedAt ?? latestCompletedCompaction.updatedAt,
     );
+
     // Usage reported before the compaction describes the context it just discarded; usage at
     // the same instant is the provider's own post-compaction report.
     if (usageUpdatedAt === null || Date.parse(compactedAt) > Date.parse(usageUpdatedAt)) {
@@ -158,11 +171,15 @@ export function deriveLatestContextWindowSnapshot(
   if (liveUsage != null) {
     const usedTokens = Math.max(0, liveUsage.usedTokens);
     const maxTokens = liveUsage.maxTokens ?? null;
+
     const usedPercentage =
       maxTokens !== null && maxTokens > 0 ? Math.min(100, (usedTokens / maxTokens) * 100) : null;
+
     const remainingTokens =
       maxTokens !== null ? Math.max(0, Math.round(maxTokens - usedTokens)) : null;
+
     const remainingPercentage = usedPercentage !== null ? Math.max(0, 100 - usedPercentage) : null;
+
     return {
       usedTokens,
       totalProcessedTokens: null,
@@ -187,8 +204,10 @@ export function deriveLatestContextWindowSnapshot(
       updatedAt: liveUsage.updatedAt,
     };
   }
+
   const providerUsage = providerThread?.contextUsage;
   const providerUsageUpdatedAt = providerThread?.updatedAt;
+
   if (
     providerUsage !== null &&
     providerUsage !== undefined &&
@@ -196,8 +215,10 @@ export function deriveLatestContextWindowSnapshot(
   ) {
     const maxTokens = asFiniteNumber(providerUsage.maxTokens);
     const usedTokens = providerUsage.usedTokens;
+
     const usedPercentage =
       maxTokens !== null && maxTokens > 0 ? Math.min(100, (usedTokens / maxTokens) * 100) : null;
+
     return {
       usedTokens,
       totalProcessedTokens: asFiniteNumber(providerUsage.totalProcessedTokens),
@@ -222,16 +243,20 @@ export function deriveLatestContextWindowSnapshot(
       updatedAt: DateTime.formatIso(providerUsageUpdatedAt),
     };
   }
+
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const item = entries[index]?.item;
+
     if (item?.type !== "compaction" || isRetiredProviderThreadItem(item, providerThread)) {
       continue;
     }
+
     const snapshot = compactionSnapshot(
       item,
       null,
       DateTime.formatIso(item.startedAt ?? item.updatedAt),
     );
+
     if (snapshot !== null) return snapshot;
   }
 
@@ -244,9 +269,14 @@ export function hasDismissedResumeCompaction(
   return activities.some((activity) => {
     if (activity.kind !== "user-input.resolved") return false;
     const payload = activity.payload;
-    if (!payload || typeof payload !== "object") return false;
-    const answers = (payload as { readonly answers?: unknown }).answers;
-    if (!answers || typeof answers !== "object" || Array.isArray(answers)) return false;
+
+    if (!Predicate.isObjectOrArray(payload) || !Predicate.hasProperty(payload, "answers")) {
+      return false;
+    }
+
+    const answers = payload.answers;
+
+    if (!Predicate.isObject(answers)) return false;
 
     return Object.entries(answers).some(
       ([question, answer]) =>
@@ -272,6 +302,7 @@ export function shouldOfferResumeCompaction(input: {
 
   const updatedAt = Date.parse(input.updatedAt ?? "");
   const now = Date.parse(input.now);
+
   return (
     Number.isFinite(updatedAt) &&
     Number.isFinite(now) &&
@@ -309,6 +340,7 @@ export function compactBeforeSendTokens(input: {
 }): number | null {
   const { projection } = input;
   const provider = input.providers.find((entry) => entry.instanceId === input.selection.instanceId);
+
   if (
     provider === undefined ||
     !input.threadIdle ||
@@ -339,20 +371,25 @@ export function compactBeforeSendTokens(input: {
   ) {
     return null;
   }
+
   const activeProviderThreadId = projection.thread.activeProviderThreadId;
+
   const providerThread = projection.providerThreads.find(
     (thread) => thread.id === activeProviderThreadId,
   );
+
   const liveUsage = latestProviderTurnTokenUsage(
     projection.providerTurns.filter((turn) => turn.providerThreadId === activeProviderThreadId),
     input.selection.instanceId === projection.thread.modelSelection.instanceId ? projection : null,
     providerThread,
   );
+
   const contextWindow = deriveLatestContextWindowSnapshot(
     input.visibleTurnItems,
     liveUsage,
     providerThread,
   );
+
   return contextWindow !== null &&
     shouldOfferResumeCompaction({
       provider: provider.driver,

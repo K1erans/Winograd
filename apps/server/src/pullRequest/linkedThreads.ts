@@ -25,6 +25,7 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
   function* (input: ThreadPullRequestKey) {
     const key = normalizeThreadPullRequestKey(input);
     const sql = yield* SqlClient.SqlClient;
+
     const rows = yield* sql<{
       id: string;
       projectId: string;
@@ -53,6 +54,7 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
         AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
       ORDER BY "updatedAt" DESC, id ASC
     `.pipe(NodeSqliteClient.readOnly);
+
     const threads = rows
       .filter((row) => threadPullRequestKeysEqual(row, key))
       .map(({ id, projectId, title, archivedAt, settled }) => ({
@@ -62,6 +64,7 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
         archivedAt,
         settled: settled === 1,
       }));
+
     return yield* decodeLinkedThreads({ threads });
   },
   Effect.mapError(
@@ -77,6 +80,7 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
 // Mirrors the rows and filters of `listLinkedPullRequestThreads` and `listLinkedIssueThreads`.
 function linkedKeys(thread: OrchestrationV2AppThread): ReadonlyArray<string> {
   if (thread.deletedAt !== null || thread.lineage.sideChat === true) return [];
+
   return [
     ...visibleThreadPullRequests(thread.pullRequests ?? []).map(threadPullRequestKeyOf),
     ...(thread.issues ?? []).map(threadIssueKeyOf),
@@ -89,6 +93,7 @@ function linkedThreadsView(
 ): string | null {
   if (keys.length === 0) return null;
   const settled = thread.settledAt !== null || thread.settledOverride === "settled";
+
   return JSON.stringify([
     keys,
     thread.title,
@@ -104,37 +109,49 @@ function linkedThreadsView(
  * are unknown since a restart, which can reorder answers. A thread's first full event after a
  * restart counts as a change, since its earlier links are unknown.
  */
-export function makeLinkedThreadsChangeDetector() {
+export function createLinkedThreadsChangeDetector() {
   const views = new Map<ThreadId, string | null>();
   // Last activity of each thread with visible links.
   const activeAt = new Map<ThreadId, number>();
+
   const active = (threadId: ThreadId, at: DateTime.Utc): boolean => {
     const previous = activeAt.get(threadId);
+
     if (previous === undefined) return false;
     const millis = DateTime.toEpochMillis(at);
+
     if (millis <= previous) return false;
     activeAt.set(threadId, millis);
+
     return true;
   };
+
   return (event: OrchestrationV2DomainEvent): "changed" | "reordered" | null => {
     // The projection stamps every non-thread event as the thread's activity. A thread not seen
     // since startup may be linked already, since history is not replayed.
     if (!event.type.startsWith("thread.")) {
       if (!views.has(event.threadId)) return "reordered";
+
       return active(event.threadId, event.occurredAt) ? "reordered" : null;
     }
+
     if (!("lineage" in event.payload)) return null;
     const thread = event.payload;
     const view = linkedThreadsView(thread, linkedKeys(thread));
     const known = views.has(event.threadId) || event.type === "thread.created";
     const previous = views.get(event.threadId) ?? null;
+
     if (event.type === "thread.deleted") views.delete(event.threadId);
     else views.set(event.threadId, view);
+
     if (view === null) activeAt.delete(event.threadId);
+
     if (!known || view !== previous) {
       if (view !== null) activeAt.set(event.threadId, DateTime.toEpochMillis(thread.updatedAt));
+
       return "changed";
     }
+
     return active(event.threadId, thread.updatedAt) ? "reordered" : null;
   };
 }

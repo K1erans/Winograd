@@ -5,7 +5,7 @@ import * as Path from "effect/Path";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { createState, runPromise, test, WEB } from "./t3.ts";
 
 // Stand in for the Azure CLI upstream. The real tracker builds WIQL and decodes its rows.
 const azureCli = String.raw`#!/usr/bin/env node
@@ -79,6 +79,7 @@ test(
   WEB,
   async ({ t3, app, screen }) => {
     const workspace = await t3.project("demo");
+
     const { repository, changed } = await runPromise(
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -86,12 +87,14 @@ test(
         const shim = path.join(T3_HOME, "bin", "az");
         yield* fs.writeFileString(shim, azureCli);
         yield* fs.chmod(shim, 0o755);
+
         return {
           repository: path.join(T3_HOME, "release"),
           changed: path.join(T3_HOME, "bin", "workflow-changed"),
         };
       }),
     );
+
     await runPromise(run("git", ["clone", "--quiet", workspace, repository]));
     await runPromise(
       run(
@@ -102,8 +105,9 @@ test(
         },
       ),
     );
-    const primary = makeState(T3_HOME);
+    const primary = createState(T3_HOME);
     await runPromise(primary.cli(["project", "add", repository, "--title", "Release"]));
+
     try {
       await t3.open("/issues?status=closed");
       // The initial Closed list warms the workflow cache.

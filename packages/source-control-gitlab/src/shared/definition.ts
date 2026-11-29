@@ -16,16 +16,19 @@ import { icon } from "./icon.ts";
 import { gitLabReferenceAutolinks } from "./referenceAutolinks.ts";
 
 const CHECKOUT_COMMAND = /^glab\s+mr\s+checkout\s+(.+)$/i;
+
 const CHANGE_REQUEST_REFERENCE =
   /^https?:\/\/[^/?#\s]+\/[^/?#\s]+(?:\/[^/?#\s]+)+\/-\/merge_requests\/(\d+)(?:[/?#].*)?$/i;
 
 // Self-managed GitLab runs on any hostname and nests projects in groups.
 const CHANGE_REQUEST_PATH = /^\/([^/]+(?:\/[^/]+)+)\/-\/merge_requests\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH = /^\/([^/]+(?:\/[^/]+)+)\/-\/commit\/([0-9a-f]+)\/?$/iu;
+
 // An incident is an issue that GitLab also serves at `/-/issues/incident/<iid>`. No project is
 // below `/groups/`: a work item there is the group's own, such as an epic.
 const ISSUE_PATH =
   /^\/(?!groups\/)([^/]+(?:\/[^/]+)+)\/-\/(?:issues(?:\/incident)?|work_items)\/(\d+)(?:\/|$)/u;
+
 // Every GitLab page inside a project sits below its first `/-/`.
 const REPOSITORY_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/-\//u;
 
@@ -36,6 +39,7 @@ const ALT_SSH_HOST_KEY = /^altssh\.gitlab\.com\/(.+)$/u;
 
 function canonicalRepositoryKey(key: string): string | null {
   const repository = ALT_SSH_HOST_KEY.exec(key)?.[1];
+
   return repository === undefined ? null : `gitlab.com/${repository}`;
 }
 
@@ -48,6 +52,7 @@ function withCanonicalKey<Identity extends { readonly canonicalKey: string }>(
   identity: Identity,
 ): Identity {
   const canonicalKey = canonicalRepositoryKey(identity.canonicalKey);
+
   return canonicalKey === null ? identity : { ...identity, canonicalKey };
 }
 
@@ -120,6 +125,7 @@ export const definition = defineSourceControl({
   canonicalRepositoryKey,
   isChangeRequestInRepository: (saved, link) => {
     const identity = withCanonicalKey(saved);
+
     return isChangeRequestInProjectRepository(
       projectChangeRequestHost(identity, KIND),
       identity,
@@ -128,6 +134,7 @@ export const definition = defineSourceControl({
   },
   canReadChangeRequestOnHost: (saved, link) => {
     const identity = withCanonicalKey(saved);
+
     return isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link);
   },
 });

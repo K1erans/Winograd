@@ -21,6 +21,7 @@ import { Input } from "../ui/input";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { SettingsRow } from "./settingsLayout";
+import { Predicate } from "effect";
 
 const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
 
@@ -43,9 +44,11 @@ export function AddCodexAccountDialog({
   const settings = useEnvironmentSettings(environmentId);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const update = useAtomCommand(serverEnvironment.updateSettings, "Add ChatGPT account");
+
   const [name, setName] = useState(() =>
     gt("Personal", { $context: "default name for a ChatGPT account" }),
   );
+
   const displayName = `ChatGPT - ${name.trim()}`;
   const [instanceId, setInstanceId] = useState<ProviderInstanceId | null>(null);
   const [pending, setPending] = useState(false);
@@ -59,6 +62,7 @@ export function AddCodexAccountDialog({
       return;
     setPending(true);
     const id = ProviderInstanceId.make(`codex_${randomUUID()}`);
+
     const result = await update({
       environmentId,
       input: {
@@ -75,10 +79,12 @@ export function AddCodexAccountDialog({
         },
       },
     });
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       onAccountCreated?.(id, displayName);
       setInstanceId(id);
     }
+
     setPending(false);
   };
 

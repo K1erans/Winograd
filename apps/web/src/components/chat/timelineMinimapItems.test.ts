@@ -14,6 +14,7 @@ describe("deriveTimelineMinimapItems", () => {
     "omits bootstrap text from the minimap label and tooltip (%j)",
     (prefix) => {
       const at = "2026-10-01T00:00:00Z";
+
       const items = deriveTimelineMinimapItems([
         {
           kind: "message",
@@ -33,6 +34,7 @@ describe("deriveTimelineMinimapItems", () => {
           },
         },
       ]);
+
       expect(items).toEqual([{ id: "image-only", rowIndex: 0, userText: "", assistantText: null }]);
       expect(resolveTimelineMinimapPreview(items[0]!)?.userText).toBeNull();
     },
@@ -48,6 +50,7 @@ describe("resolveTimelineMinimapPreview", () => {
       assistantText:
         "Started <t3-thread://v2/env-1/thread-1> and [Fix CI](t3-thread://v2/env-1/t2).",
     });
+
     expect(preview?.assistantText).toBe("Started a thread and Fix CI.");
   });
 
@@ -63,17 +66,20 @@ describe("resolveTimelineMinimapPreview", () => {
       prefix: "",
       suffix: "",
     });
+
     const file = formatComposerContextReference({
       kind: "file",
       contextId: toComposerContextId("readme"),
       label: "README.md",
     });
+
     const preview = resolveTimelineMinimapPreview({
       id: "turn-1",
       rowIndex: 0,
       userText: `${quote}\nWhere do ${file} and [math.ts](src/math.ts) cover this?`,
       assistantText: null,
     });
+
     expect(preview?.userText).toBe(
       "The cache misses on a cold start. Where do README.md and math.ts cover this?",
     );
@@ -87,13 +93,16 @@ describe("resolveTimelineMinimapPreview", () => {
       assistantText:
         "Done:\n\n- **Cache**: warm on start.\n- Run `vp test`, then [ship](https://example.com/ship).",
     });
+
     expect(preview?.assistantText).toBe("Done: Cache: warm on start. Run vp test, then ship.");
+
     const nested = resolveTimelineMinimapPreview({
       id: "turn-1",
       rowIndex: 0,
       userText: null,
       assistantText: "- **One**\n  - two\n\n  three\n- ```\n  four\n  ```",
     });
+
     expect(nested?.assistantText).toBe("One two three four");
   });
 
@@ -104,6 +113,7 @@ describe("resolveTimelineMinimapPreview", () => {
       userText: null,
       assistantText: "Checked the cache first[^1] and it was stale.\n\n[^1]: Redis TTL is 60s.",
     });
+
     expect(preview?.assistantText).toBe("Checked the cache first and it was stale.");
   });
 
@@ -111,12 +121,14 @@ describe("resolveTimelineMinimapPreview", () => {
     const linkStart = "[Build log](https://example.com/builds/1042/log?sig=";
     const linkEnd = ") ";
     const pad = "a".repeat(1_499 - linkStart.length - linkEnd.length);
+
     const preview = resolveTimelineMinimapPreview({
       id: "turn-1",
       rowIndex: 0,
       userText: `${linkStart}${pad}${linkEnd}🎉 the release build passed`,
       assistantText: null,
     });
+
     expect(preview?.userText).toBe("Build log");
   });
 });

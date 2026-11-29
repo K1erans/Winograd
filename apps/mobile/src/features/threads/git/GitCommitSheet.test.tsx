@@ -12,23 +12,33 @@ type PressProps = {
   accessibilityState?: { checked?: boolean };
   onPress: () => void;
 };
+
 type InputProps = {
   value?: string;
   onChangeText?: (text: string) => void;
 };
+
 const state = vi.hoisted(() => ({
+  // SAFETY: a seed widened to the values tests assign later.
   refName: "main" as string | null,
   cwd: "/repo",
   files: [
     { path: "include.ts", insertions: 1, deletions: 0 },
     { path: "later.ts", insertions: 1, deletions: 0 },
   ],
+  // SAFETY: an empty seed widened to the values tests assign later.
   result: null as object | null,
+  // SAFETY: an empty seed widened to the values tests assign later.
   pressables: [] as PressProps[],
+  // SAFETY: an empty seed widened to the values tests assign later.
   buttons: [] as PressProps[],
+  // SAFETY: an empty seed widened to the values tests assign later.
   inputs: [] as InputProps[],
+  // SAFETY: an empty seed widened to the values tests assign later.
   ran: [] as object[],
+  // SAFETY: an empty seed widened to the values tests assign later.
   createdBranch: undefined as string | undefined,
+  // SAFETY: an empty seed widened to the values tests assign later.
   waitBeforeProgress: null as Promise<void> | null,
 }));
 
@@ -36,28 +46,38 @@ vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => children,
   Pressable: (props: PressProps & { children: ReactNode }) => {
     state.pressables.push(props);
+
     return null;
   },
 }));
+
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ goBack: () => {} }) }));
+
 vi.mock("../../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
+
 vi.mock("../../../components/ui/FitSheet", () => ({
   FitSheet: ({ children }: { children: ReactNode }) => children,
 }));
+
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: () => null,
   AppTextInput: (props: InputProps) => {
     state.inputs.push(props);
+
     return null;
   },
 }));
+
 vi.mock("../../../components/ui/Button", () => ({
   Button: (props: PressProps) => {
     state.buttons.push(props);
+
     return null;
   },
 }));
+
 vi.mock("../../../state/query", () => ({
   useEnvironmentQuery: () => ({
     data: {
@@ -69,15 +89,19 @@ vi.mock("../../../state/query", () => ({
     },
   }),
 }));
+
 vi.mock("../../../state/use-thread-selection", () => ({
   useThreadSelection: () => ({ selectedThread: { environmentId: "environment" } }),
 }));
+
 vi.mock("../../../state/use-selected-thread-worktree", () => ({
   useSelectedThreadWorktree: () => ({ selectedThreadCwd: state.cwd }),
 }));
+
 vi.mock("../../../state/use-selected-thread-git-state", () => ({
   useSelectedThreadGitState: () => ({ gitOperationLabel: null }),
 }));
+
 vi.mock("../../../state/use-selected-thread-git-actions", () => ({
   useSelectedThreadGitActions: () => ({
     canWriteSourceControl: true,
@@ -87,7 +111,9 @@ vi.mock("../../../state/use-selected-thread-git-actions", () => ({
       ...input
     }: GitActionRequestInput & Pick<RunVcsStackedActionInput, "onProgress">) => {
       state.ran.push(input);
+
       if (state.waitBeforeProgress) await state.waitBeforeProgress;
+
       if (state.createdBranch) {
         onProgress?.({
           actionId: "commit",
@@ -99,17 +125,21 @@ vi.mock("../../../state/use-selected-thread-git-actions", () => ({
           createdBranch: state.createdBranch,
         });
       }
+
       return state.result;
     },
   }),
 }));
+
 vi.mock("../../../state/vcs", () => ({ vcsEnvironment: { status: () => null } }));
 
 import { GitCommitSheet } from "./GitCommitSheet";
 
 function openSheet() {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(document.createElement("div"));
+
   const render = () => {
     state.pressables = [];
     state.buttons = [];
@@ -118,10 +148,13 @@ function openSheet() {
       <GitCommitSheet route={{ params: { environmentId: "environment", threadId: "thread" } }} />,
     );
   };
+
   act(render);
   const row = (path: string) => state.pressables.findLast((p) => p.accessibilityLabel === path)!;
+
   const toggleAllButton = () =>
     state.buttons.findLast((b) => b.label === "Select all" || b.label === "Deselect all");
+
   return {
     isIncluded: (path: string) => row(path).accessibilityState?.checked,
     toggle: (path: string) => act(() => row(path).onPress()),
@@ -260,11 +293,11 @@ it.each([
   expect(retry.isIncluded("later.ts")).toBe(scenario.includedAfterFailure);
   state.result = { commit: { status: "created" } };
   await retry.commit();
-  expect(state.ran.at(-1)).toEqual({
-    action: "commit",
-    featureBranch: false,
-    ...(scenario.includedAfterFailure ? {} : { filePaths: ["include.ts"] }),
-  });
+  expect(state.ran.at(-1)).toEqual(
+    scenario.includedAfterFailure
+      ? { action: "commit", featureBranch: false }
+      : { action: "commit", featureBranch: false, filePaths: ["include.ts"] },
+  );
 });
 
 it("clears inherited exclusions and message on success with stale branch status", async () => {
@@ -301,6 +334,7 @@ it("treats remaining files as all selected when an excluded file disappears", as
   state.waitBeforeProgress = null;
 
   const sheet = openSheet();
+
   try {
     sheet.toggle("later.ts");
     state.files = initialFiles.slice(0, 1);

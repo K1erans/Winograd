@@ -41,10 +41,13 @@ layer("057_ScheduledTaskWebhooks", (it) => {
         task_id: string;
         webhook_token: string | null;
       }>`SELECT task_id, webhook_token FROM scheduled_tasks`;
+
       assert.deepEqual(rows, [{ task_id: "existing", webhook_token: null }]);
+
       const deliveries = yield* sql<{
         count: number;
       }>`SELECT COUNT(*) AS count FROM scheduled_task_webhook_deliveries`;
+
       assert.equal(deliveries[0]?.count, 0);
     }),
   );

@@ -15,10 +15,12 @@ const source = { width: 1_600, height: 1_000 };
 const gap = PREVIEW_MINI_PLAYER_EDGE_GAP;
 const composer = { left: 100, right: 900, height: 150 };
 const obstacles: PreviewMiniPlayerObstacles = { composer, detailsCard: null };
+
 const tallComposer: PreviewMiniPlayerObstacles = {
   composer: { ...composer, height: 300 },
   detailsCard: null,
 };
+
 const detailsCard = { left: 680, right: 988, bottom: 260 };
 const withCard: PreviewMiniPlayerObstacles = { composer, detailsCard };
 
@@ -43,12 +45,14 @@ describe("resolvePreviewMiniPlayerFrame", () => {
       container,
       obstacles: tallComposer,
     });
+
     expect(frame).toEqual({ x: 100, y: PREVIEW_MINI_PLAYER_EDGE_GAP, width: 602, height: 376 });
   });
 
   it("keeps a tall frame parked beside the composer across layout passes", () => {
     const phone = { width: 390, height: 844 };
     const beside = { composer: { left: 300, right: 900, height: 300 }, detailsCard: null };
+
     const resized = resizePreviewMiniPlayer({
       start: { x: 12, y: 100, width: 240, height: 519 },
       direction: "east",
@@ -57,6 +61,7 @@ describe("resolvePreviewMiniPlayerFrame", () => {
       container,
       obstacles: beside,
     });
+
     expect(
       resolvePreviewMiniPlayerFrame({
         width: resized.width,
@@ -82,6 +87,7 @@ describe("resizePreviewMiniPlayer", () => {
         container,
       }),
     );
+
     expect(Math.abs(frames[0]!.width - frames[2]!.width)).toBeLessThanOrEqual(2);
   });
 
@@ -195,6 +201,7 @@ describe("resolvePreviewMiniPlayerFrame with the details card", () => {
       container,
       obstacles: withCard,
     });
+
     expect(frame).toEqual({
       x: 680 - gap - 480,
       y: 700 - 150 - gap - 300,
@@ -250,6 +257,7 @@ describe("clampPreviewMiniPlayerPosition", () => {
       composer,
       detailsCard: { left: 0, right: 1_000, bottom: 690 },
     };
+
     expect(clampPreviewMiniPlayerPosition({ x: 300, y: 500 }, container, player, wall)).toEqual({
       x: 300,
       y: 700 - gap - player.height,

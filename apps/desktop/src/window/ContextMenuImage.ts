@@ -8,13 +8,17 @@ export async function copyContextMenuImage(
   params: Electron.ContextMenuParams,
 ): Promise<void> {
   const frame = params.frame;
+
   if (contents.isDestroyed() || !frame || frame.isDestroyed()) return;
+
   if (frame === contents.mainFrame) {
     contents.copyImageAt(params.x, params.y);
+
     return;
   }
 
   const url = new URL(params.srcURL);
+
   if (
     !["https:", "http:", "data:"].includes(url.protocol) ||
     url.username ||
@@ -23,30 +27,38 @@ export async function copyContextMenuImage(
   ) {
     throw new Error("Unsupported image URL");
   }
+
   const fetchImage = url.protocol === "data:" ? globalThis.fetch : Electron.net.fetch;
+
   const response = await fetchImage(url.href, {
     credentials: "omit",
     redirect: "error",
     signal: AbortSignal.timeout(10_000),
   });
+
   if (!response.ok || Number(response.headers.get("content-length")) > MAX_IMAGE_BYTES) {
     await response.body?.cancel();
     throw new Error("Image request failed or exceeded the size limit");
   }
+
   if (!response.body) throw new Error("Image response has no body");
 
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let byteLength = 0;
+
   try {
     while (true) {
       const chunk = await reader.read();
+
       if (chunk.done) break;
       byteLength += chunk.value.byteLength;
+
       if (byteLength > MAX_IMAGE_BYTES) {
         await reader.cancel();
         throw new Error("Image exceeded the size limit");
       }
+
       chunks.push(chunk.value);
     }
   } finally {
@@ -55,6 +67,7 @@ export async function copyContextMenuImage(
 
   const bytes = Buffer.concat(chunks, byteLength);
   const dimensions = sourceDimensions(bytes, MAX_IMAGE_BYTES / 4);
+
   if (
     !dimensions ||
     dimensions.width <= 0 ||
@@ -63,9 +76,11 @@ export async function copyContextMenuImage(
   ) {
     throw new Error("Image dimensions exceed the size limit");
   }
+
   if (contents.isDestroyed() || frame.isDestroyed()) return;
   const image = Electron.nativeImage.createFromBuffer(bytes);
   let png: Buffer;
+
   if (image.isEmpty()) {
     const decoded: unknown = await contents.executeJavaScriptInIsolatedWorld(1002, [
       {
@@ -89,12 +104,15 @@ export async function copyContextMenuImage(
         })()`,
       },
     ]);
+
     if (!(decoded instanceof ArrayBuffer)) throw new Error("Image could not be decoded");
     png = Buffer.from(decoded);
   } else {
     png = image.toPNG();
   }
+
   if (png.byteLength > MAX_IMAGE_BYTES) throw new Error("PNG exceeded the size limit");
+
   if (contents.isDestroyed() || frame.isDestroyed()) return;
   await Electron.clipboard.write([
     new Electron.ClipboardItem({

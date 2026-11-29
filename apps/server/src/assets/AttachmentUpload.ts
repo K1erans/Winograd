@@ -50,6 +50,7 @@ const AttachmentUploadClaims = Schema.Struct({
   sizeBytes: Schema.Number,
   expiresAt: Schema.Number,
 });
+
 export type AttachmentUploadClaims = typeof AttachmentUploadClaims.Type;
 
 const attachmentUploadClaimsJson = Schema.fromJsonString(AttachmentUploadClaims);
@@ -70,29 +71,36 @@ export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(f
   const config = yield* ServerConfig.ServerConfig;
   const nowMs = yield* Clock.currentTimeMillis;
   const previousSweep = lastPendingSweepByDirectory.get(config.attachmentsDir);
+
   if (
     previousSweep === undefined ||
     nowMs - previousSweep >= PENDING_ATTACHMENT_SWEEP_INTERVAL_MS
   ) {
     lastPendingSweepByDirectory.set(config.attachmentsDir, nowMs);
+
     const swept = sweepStalePendingAttachments({
       attachmentsDir: config.attachmentsDir,
       nowMs,
     });
+
     if (swept.deleted > 0) {
       yield* Effect.logInfo("Removed expired attachment uploads.", { deleted: swept.deleted });
     }
   }
 
   const attachmentType = input.type ?? "image";
+
   const name =
     attachmentType === "file" && isSvgAttachment(input) && !/\.svg$/i.test(input.name)
       ? `${input.name}.svg`
       : input.name;
+
   const attachmentId = createPendingAttachmentId(
     attachmentType === "file" ? attachmentFileExtension(name) : undefined,
   );
+
   const expiresAt = nowMs + ATTACHMENT_UPLOAD_URL_TTL_MS;
+
   const encodedPayload = base64UrlEncode(
     encodeAttachmentUploadClaims({
       version: 1,
@@ -107,9 +115,11 @@ export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(f
   );
 
   const signer = yield* AssetSigner.AssetSigner;
+
   const signature = yield* signer
     .sign(encodedPayload)
     .pipe(Effect.mapError((cause) => new AttachmentUploadSigningKeyError({ cause })));
+
   return {
     attachmentId,
     relativeUrl: `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/${encodedPayload}.${signature}`,
@@ -121,25 +131,30 @@ export const validateAttachmentUploadToken = Effect.fn("AttachmentUpload.validat
   token: string,
 ) {
   const [encodedPayload, signature, unexpectedSegment] = token.split(".");
+
   if (!encodedPayload || !signature || unexpectedSegment) {
     return null;
   }
 
   const signer = yield* AssetSigner.AssetSigner;
+
   const verified = yield* signer.verify(encodedPayload, signature).pipe(
     Effect.tapError((cause) =>
       Effect.logError("Failed to load the attachment upload signing key.", { cause }),
     ),
     Effect.orElseSucceed(() => false),
   );
+
   if (!verified) {
     return null;
   }
 
   const claims = decodeClaims(encodedPayload);
+
   if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) {
     return null;
   }
+
   return claims;
 });
 
@@ -160,21 +175,27 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
   }
 
   const config = yield* ServerConfig.ServerConfig;
+
   const extension =
     claims.type === "file"
       ? attachmentFileExtension(claims.name)
       : inferImageExtension({ mimeType: claims.mimeType, fileName: claims.name });
+
   const relativePath = `${claims.attachmentId}${extension}`;
+
   const finalPath = resolveAttachmentRelativePath({
     attachmentsDir: config.attachmentsDir,
     relativePath,
   });
+
   const random = yield* SecureRandom.SecureRandom;
   const partId = yield* random.uuidV4();
+
   const partPath = resolveAttachmentRelativePath({
     attachmentsDir: config.attachmentsDir,
     relativePath: `${relativePath}.${partId}.part`,
   });
+
   if (!finalPath || !partPath) {
     return { ok: false, status: 500, detail: "Failed to resolve attachment path." };
   }
@@ -183,17 +204,20 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
   const path = yield* Path.Path;
   let receivedBytes = 0;
   const bodyStream = body instanceof Uint8Array ? Stream.make(body) : body;
+
   return yield* Effect.gen(function* () {
     yield* fileSystem.makeDirectory(path.dirname(finalPath), { recursive: true });
     yield* Stream.run(
       bodyStream.pipe(
         Stream.takeWhile((chunk) => {
           receivedBytes += chunk.byteLength;
+
           return receivedBytes <= claims.sizeBytes;
         }),
       ),
       fileSystem.sink(partPath),
     );
+
     if (receivedBytes !== claims.sizeBytes) {
       return {
         ok: false,
@@ -201,37 +225,40 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
         detail: `Body was ${receivedBytes} bytes, expected ${claims.sizeBytes}.`,
       } satisfies StoreAttachmentUploadResult;
     }
+
     // Publishing without replacement keeps an upload and its cached text immutable.
     const published = yield* fileSystem.link(partPath, finalPath).pipe(
       Effect.as(true),
-      Effect.catch((error) => {
-        if (error.reason._tag === "AlreadyExists") return Effect.succeed(false);
-        return Effect.tryPromise({
-          try: () => NodeFSP.copyFile(partPath, finalPath, NodeFSP.constants.COPYFILE_EXCL),
-          catch: (cause) =>
-            PlatformError.systemError({
-              _tag:
-                cause instanceof Error && "code" in cause && cause.code === "EEXIST"
-                  ? "AlreadyExists"
-                  : "Unknown",
-              module: "FileSystem",
-              method: "copyFile",
-              pathOrDescriptor: finalPath,
-              cause,
-            }),
-        }).pipe(
-          Effect.as(true),
-          Effect.catchIf(
-            (error) => error.reason._tag === "AlreadyExists",
-            () => Effect.succeed(false),
+      Effect.catchReason(
+        "PlatformError",
+        "AlreadyExists",
+        () => Effect.succeed(false),
+        () =>
+          Effect.tryPromise({
+            try: () => NodeFSP.copyFile(partPath, finalPath, NodeFSP.constants.COPYFILE_EXCL),
+            catch: (cause) =>
+              PlatformError.systemError({
+                _tag:
+                  cause instanceof Error && "code" in cause && cause.code === "EEXIST"
+                    ? "AlreadyExists"
+                    : "Unknown",
+                module: "FileSystem",
+                method: "copyFile",
+                pathOrDescriptor: finalPath,
+                cause,
+              }),
+          }).pipe(
+            Effect.as(true),
+            Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.succeed(false)),
           ),
-        );
-      }),
+      ),
     );
+
     if (!published) {
       if (Number((yield* fileSystem.stat(finalPath)).size) !== receivedBytes) {
         return { ok: false, status: 409, detail: "Attachment already uploaded." };
       }
+
       const hashes = yield* Effect.forEach([partPath, finalPath], (file) =>
         fileSystem.stream(file).pipe(
           Stream.runFold(
@@ -241,12 +268,15 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
           Effect.map((hash) => hash.digest("hex")),
         ),
       );
+
       if (hashes[0] !== hashes[1]) {
         return { ok: false, status: 409, detail: "Attachment already uploaded." };
       }
     }
+
     const documents = yield* DocumentText.DocumentText;
     yield* documents.ensure(finalPath);
+
     return { ok: true } satisfies StoreAttachmentUploadResult;
   }).pipe(
     Effect.catch((cause) =>
@@ -275,10 +305,12 @@ export const deletePendingAttachment = Effect.fn("AttachmentUpload.deletePending
   }
 
   const config = yield* ServerConfig.ServerConfig;
+
   const attachmentPath = resolveAttachmentPathById({
     attachmentsDir: config.attachmentsDir,
     attachmentId,
   });
+
   if (!attachmentPath) {
     return;
   }

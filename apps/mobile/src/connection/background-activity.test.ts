@@ -7,11 +7,17 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
+interface AppStateHarness {
+  current: string;
+  listener: ((next: string) => void) | undefined;
+}
+
 const appState = vi.hoisted(() => {
-  const state: { current: string; listener: ((next: string) => void) | undefined } = {
+  const state: AppStateHarness = {
     current: "active",
     listener: undefined,
   };
+
   return state;
 });
 
@@ -22,6 +28,7 @@ vi.mock("react-native", () => ({
     },
     addEventListener: (_event: string, listener: (next: string) => void) => {
       appState.listener = listener;
+
       return { remove: () => (appState.listener = undefined) };
     },
   },
@@ -31,10 +38,12 @@ const reports = vi.hoisted((): Array<ClientActivityReportInput> => []);
 
 vi.mock("@t3tools/client-runtime/rpc", async (importOriginal) => {
   const { void: sent } = await import("effect/Effect");
+
   return {
     ...(await importOriginal<typeof import("@t3tools/client-runtime/rpc")>()),
     request: (_method: string, input: ClientActivityReportInput) => {
       reports.push(input);
+
       return sent;
     },
   };
@@ -70,12 +79,15 @@ describe("mobile background activity", () => {
   it.effect("retains VCS demand only while the mobile subscription is active", () =>
     Effect.gen(function* () {
       const environmentId = EnvironmentId.make("mobile-environment");
+
       const releasePassive = yield* observeMobileBackgroundActivitySubscription({
         environmentId,
         method: WS_METHODS.subscribeVcsStatus,
         input: { cwd: "/workspace", includeRemote: false },
       });
+
       expect(retainedMobileBackgroundScopes(environmentId)).toEqual([]);
+
       const release = yield* observeMobileBackgroundActivitySubscription({
         environmentId,
         method: WS_METHODS.subscribeVcsStatus,
@@ -100,11 +112,13 @@ describe("mobile background activity", () => {
     Effect.gen(function* () {
       const firstEnvironmentId = EnvironmentId.make("a");
       const secondEnvironmentId = EnvironmentId.make("a:vcs-status:b");
+
       const releaseFirst = yield* observeMobileBackgroundActivitySubscription({
         environmentId: firstEnvironmentId,
         method: WS_METHODS.subscribeVcsStatus,
         input: { cwd: "b:vcs-status:c" },
       });
+
       const releaseSecond = yield* observeMobileBackgroundActivitySubscription({
         environmentId: secondEnvironmentId,
         method: WS_METHODS.subscribeVcsStatus,
@@ -125,6 +139,7 @@ describe("mobile background activity", () => {
   it.effect("returns a release handle when a retained-scope listener throws", () =>
     Effect.gen(function* () {
       const environmentId = EnvironmentId.make("throwing-listener-environment");
+
       const removeListener = onRetainedMobileBackgroundScopesChange(() => {
         throw new Error("listener failed");
       });
@@ -134,6 +149,7 @@ describe("mobile background activity", () => {
         method: WS_METHODS.subscribeVcsStatus,
         input: { cwd: "/workspace" },
       });
+
       expect(retainedMobileBackgroundScopes(environmentId)).toEqual([
         { type: "vcs-status", cwd: "/workspace" },
       ]);
@@ -147,17 +163,23 @@ describe("mobile background activity", () => {
   it.effect("ignores inactive and skips periodic reports while backgrounded", () =>
     Effect.gen(function* () {
       setup();
+
       const entries = yield* SubscriptionRef.make(
         new Map([[EnvironmentId.make("environment-reporter-test"), {}]]),
       );
+
       let calls = 0;
+
+      // SAFETY: the reporter under test reads only `entries` and `run` from the registry.
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
         entries,
         run: () => {
           calls += 1;
+
           return Effect.void;
         },
       } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
       const secureStorage = MobileSecureStorage.MobileSecureStorage.of({
         getItem: () => Effect.succeed("device"),
         setItem: () => Effect.void,

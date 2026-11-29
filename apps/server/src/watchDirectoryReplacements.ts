@@ -13,6 +13,8 @@ import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+const unknownSystemErrorTag: PlatformError.SystemErrorTag = "Unknown";
+
 /** Buffer parent events before opening the child watch so a replacement cannot strand it. */
 export const watchDirectoryReplacements = <R>(
   watchParent: (ready: Deferred.Deferred<void>) => Stream.Stream<unknown, unknown>,
@@ -21,11 +23,13 @@ export const watchDirectoryReplacements = <R>(
   Stream.unwrap(
     Effect.gen(function* () {
       const ready = yield* Deferred.make<void>();
+
       const replacements = yield* watchParent(ready).pipe(
         Stream.ignoreCause({ log: true }),
         Stream.ensuring(Deferred.succeed(ready, undefined)),
         Stream.toQueue({ capacity: 1, strategy: "sliding" }),
       );
+
       yield* Deferred.await(ready);
 
       return Stream.make(watchChild).pipe(
@@ -38,14 +42,16 @@ export const watchDirectoryReplacements = <R>(
 const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>) => {
   const directory = NodePath.dirname(path);
   const name = NodePath.basename(path);
+
   const watchError = (cause: unknown) =>
     PlatformError.systemError({
-      _tag: "Unknown",
+      _tag: unknownSystemErrorTag,
       module: "FileSystem",
       method: "watch",
       pathOrDescriptor: directory,
       cause,
     });
+
   // Filter in the native callback to avoid queueing and statting unrelated entries.
   return Stream.callback<void, PlatformError.PlatformError>(
     (events) =>
@@ -55,10 +61,12 @@ const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>) => {
             const watcher = NodeFS.watch(directory, (_, filename) => {
               if (filename === name || filename === null) Queue.offerUnsafe(events, undefined);
             });
+
             watcher.on("error", (error) =>
               Queue.failCauseUnsafe(events, Cause.fail(watchError(error))),
             );
             watcher.on("close", () => Queue.endUnsafe(events));
+
             return watcher;
           },
           catch: watchError,
@@ -83,14 +91,17 @@ const resolveLinkedPath = Effect.fn("watchDirectoryReplacements.resolveLinkedPat
 ) {
   const path = yield* Path.Path;
   const resolved = yield* realPath(entry).pipe(Effect.option);
+
   if (Option.isSome(resolved)) return resolved.value;
 
   // A dangling link needs a watch on the directory where its target should appear.
   const rawTarget = path.isAbsolute(link) ? link : `${path.dirname(entry)}${path.sep}${link}`;
   const parent = yield* realPath(path.dirname(rawTarget)).pipe(Effect.option);
+
   if (Option.isNone(parent)) return entry;
 
   const unresolved = path.join(parent.value, path.basename(rawTarget));
+
   return yield* resolveSymlinkTarget(unresolved).pipe(Effect.orElseSucceed(() => unresolved));
 });
 
@@ -101,14 +112,17 @@ export const watchDirectoryPath = (
   consumeMissingObservation: Effect.Effect<boolean>,
 ) => {
   const entry = NodePath.resolve(directory);
+
   return watchDirectoryReplacements(
     (ready) => watchDirectoryEntry(entry, ready),
     Stream.unwrap(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         let childEnded = false;
+
         const watchContents = Stream.suspend(() => {
           childEnded = false;
+
           return watchChild.pipe(
             Stream.onEnd(
               Effect.sync(() => {
@@ -126,6 +140,7 @@ export const watchDirectoryPath = (
                 `${info.dev}:${info.ino.valueOrUndefined}:${info.birthtime.valueOrUndefined?.getTime()}`,
             ),
           );
+
         // One probe per second catches replacements the watches cannot see: a link target's
         // ancestors, or the entry becoming a link before macOS has armed the parent watch.
         // A missing entry probes as null and a link whose target is missing as "".
@@ -143,12 +158,15 @@ export const watchDirectoryPath = (
               ),
           }),
         );
+
         // The identity of the tree the current watches were acquired on.
         let previous: string | null | undefined;
+
         return watchDirectoryReplacements(
           (ready) => {
             let retryDelay = 1;
             let nextRetry = 0;
+
             return Stream.tick("1 second").pipe(
               Stream.mapEffect(() => identity),
               Stream.zipWithIndex,
@@ -164,13 +182,17 @@ export const watchDirectoryPath = (
                     retryDelay = 1;
                     nextRetry = tick + 1;
                   }
+
                   if (firstProbe) return false;
+
                   if (replaced || sawMissing) return true;
+
                   if (!childEnded || !current || tick < nextRetry) return false;
 
                   // A stable inode can stay unwatchable due to permissions or OS watch limits.
                   retryDelay = Math.min(60, retryDelay * 2);
                   nextRetry = tick + retryDelay;
+
                   return true;
                 }),
               ),
@@ -192,6 +214,7 @@ export const watchDirectoryPath = (
               ),
               Effect.map((target) => {
                 if (target === entry || target === NodePath.dirname(target)) return watchContents;
+
                 return watchDirectoryReplacements(
                   (ready) => watchDirectoryEntry(NodePath.dirname(target), ready),
                   watchDirectoryReplacements(

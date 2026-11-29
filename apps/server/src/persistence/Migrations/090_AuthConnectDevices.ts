@@ -7,12 +7,14 @@ export default Effect.gen(function* () {
   const pairingLinkColumns = yield* sql<{ readonly name: string }>`
     PRAGMA table_info(auth_pairing_links)
   `;
+
   if (!pairingLinkColumns.some((column) => column.name === "requires_connect_approval")) {
     yield* sql`
       ALTER TABLE auth_pairing_links
       ADD COLUMN requires_connect_approval INTEGER NOT NULL DEFAULT 0
     `;
   }
+
   if (!pairingLinkColumns.some((column) => column.name === "requested_client_json")) {
     yield* sql`
       ALTER TABLE auth_pairing_links
@@ -23,6 +25,7 @@ export default Effect.gen(function* () {
   const sessionColumns = yield* sql<{ readonly name: string }>`
     PRAGMA table_info(auth_sessions)
   `;
+
   if (!sessionColumns.some((column) => column.name === "proof_key_thumbprint")) {
     yield* sql`
       ALTER TABLE auth_sessions

@@ -53,6 +53,7 @@ import {
   useConnectionDiagnosis,
 } from "../connection/ConnectionDiagnosisDetails";
 import { environmentStatusText } from "../connection/environmentStatusText";
+import { Predicate } from "effect";
 
 const BRANCH_SEARCH_DEBOUNCE_MS = 150;
 
@@ -71,9 +72,11 @@ function EnvironmentPickerRow(props: {
   const { diagnosis, state } = useConnectionDiagnosis(props.environmentId, presentation);
   const { onReconnectEnvironment } = useRemoteConnections();
   const connection = presentation?.connection;
+
   const status =
     diagnosis?.headline ??
     (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt("Offline"));
+
   return (
     <View className={cn("bg-grouped-card", !props.isLast && "border-b border-border-subtle")}>
       <View className="flex-row items-center">
@@ -193,6 +196,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   const flow = useNewTaskFlow();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
       <AppBar title={gt("Environment")} hideBottomBorder onBack={() => navigation.goBack()} />
@@ -233,10 +237,12 @@ export function NewTaskEnvironmentPickerRouteScreen() {
 export function NewTaskBranchPickerRouteScreen() {
   const gt = useGT();
   const flow = useNewTaskFlow();
+
   const canWriteSourceControl = useEnvironmentScope(
     flow.selectedProject?.environmentId ?? null,
     AuthSourceControlWriteScope,
   );
+
   const navigation = useNavigation();
   const readRefs = useAtomCommand(vcsEnvironment.readRefs, { reportFailure: false });
   const switchRef = useAtomCommand(vcsEnvironment.switchRef, { reportFailure: false });
@@ -245,14 +251,17 @@ export function NewTaskBranchPickerRouteScreen() {
   const [branchQuery, setBranchQuery] = useState("");
   const branchSearchQuery = sanitizeNewRefName(branchQuery);
   const debouncedBranchQuery = useDebouncedValue(branchSearchQuery, BRANCH_SEARCH_DEBOUNCE_MS);
+
   const branchState = usePaginatedBranches({
     environmentId: flow.selectedProject?.environmentId ?? null,
     cwd: flow.selectedProject?.workspaceRoot || null,
     query: debouncedBranchQuery,
   });
+
   const branchesLoading =
     branchSearchQuery !== debouncedBranchQuery ||
     (branchState.isPending && branchState.data === null);
+
   const refreshBranches = () => {
     if (!flow.selectedProject) return;
     setPendingConnectionError(null);
@@ -265,23 +274,30 @@ export function NewTaskBranchPickerRouteScreen() {
       branchWorktreePath: branch.worktreePath,
       workspaceMode: flow.workspaceMode,
     });
+
     if (selectingBranchNameRef.current !== null || (needsCheckout && !canWriteSourceControl)) {
       return;
     }
+
     selectingBranchNameRef.current = branch.name;
     void Haptics.selectionAsync();
 
     const project = flow.selectedProject;
+
     if (!project) {
       selectingBranchNameRef.current = null;
+
       return;
     }
+
     setSwitchingBranchName(branch.name);
+
     // The guard belongs to this checkout: back actions are refused while it is
     // in flight, and our own goBack runs after it is lifted.
     const releaseRemovalGuard = navigation.addListener("beforeRemove", (event) => {
       event.preventDefault();
     });
+
     const result = await checkoutNewTaskBranch({
       branch,
       project,
@@ -289,9 +305,12 @@ export function NewTaskBranchPickerRouteScreen() {
       readRefs,
       switchRef,
     }).finally(releaseRemovalGuard);
+
     setSwitchingBranchName(null);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       selectingBranchNameRef.current = null;
+
       if (navigation.isFocused() && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
@@ -299,15 +318,19 @@ export function NewTaskBranchPickerRouteScreen() {
           errorDisplayMessage(error, m) ?? gt("The branch could not be checked out."),
         );
       }
+
       return;
     }
 
     // Checkout already changed Git; persist the draft selection even if the sheet dismissed mid-command.
     flow.selectBranch(result.value);
+
     if (!navigation.isFocused()) {
       selectingBranchNameRef.current = null;
+
       return;
     }
+
     navigation.goBack();
     selectingBranchNameRef.current = null;
   };
@@ -353,6 +376,7 @@ export function NewTaskRepositoriesPickerRouteScreen() {
   const choices = flow.worktreeRepositoryChoices;
   const selection = flow.worktreeRepositorySelection;
   const selected = new Set(selection.selected);
+
   const toggle = (repositoryPath: string) => {
     if (choices === null) return;
     void Haptics.selectionAsync();
@@ -364,6 +388,7 @@ export function NewTaskRepositoriesPickerRouteScreen() {
       ),
     );
   };
+
   const header =
     choices === null || choices.length === 0 ? null : (
       <View className="gap-3 pb-3">
@@ -390,6 +415,7 @@ export function NewTaskRepositoriesPickerRouteScreen() {
         </View>
       </View>
     );
+
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
       <AppBar title={gt("Repositories")} hideBottomBorder onBack={() => navigation.goBack()} />
@@ -468,6 +494,7 @@ export function BranchPickerScreen(props: {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   useRefreshBranchesOnFocus(props.project?.environmentId, props.project?.workspaceRoot);
+
   const search: AppBarSearch = {
     value: props.query,
     onChangeText: props.onQueryChange,
@@ -476,12 +503,15 @@ export function BranchPickerScreen(props: {
     mode: "inline",
     compactToolbar: true,
   };
+
   const searchToolbarInset = useSearchToolbarInset(search);
+
   const selectedBranchName =
     props.selectedBranchName ??
     props.branches.find((branch) => branch.current)?.name ??
     props.branches.find((branch) => branch.isDefault)?.name ??
     null;
+
   const branchListContentStyle = {
     paddingBottom: searchToolbarInset
       ? searchToolbarInset + 16

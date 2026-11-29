@@ -12,22 +12,25 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as DesktopCliCommand from "./DesktopCliCommand.ts";
 import * as DesktopCliShim from "./DesktopCliShim.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import { partialFake } from "../testing/partialFake.ts";
 
 const environmentFor = (
   path: Path.Path,
   input: { home: string; baseDir: string; platform?: NodeJS.Platform; isPackaged?: boolean },
 ) =>
-  DesktopEnvironment.DesktopEnvironment.of({
-    path,
-    platform: input.platform ?? "linux",
-    isPackaged: input.isPackaged ?? true,
-    homeDirectory: input.home,
-    baseDir: input.baseDir,
-    stateDir: path.join(input.baseDir, "userdata"),
-    desktopSettingsPath: path.join(input.baseDir, "userdata", "desktop-settings.json"),
-    serverRoot: "/opt/Winograd/resources/app.asar",
-    appImagePath: Option.none(),
-  } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
+  DesktopEnvironment.DesktopEnvironment.of(
+    partialFake<DesktopEnvironment.DesktopEnvironment["Service"]>({
+      path,
+      platform: input.platform ?? "linux",
+      isPackaged: input.isPackaged ?? true,
+      homeDirectory: input.home,
+      baseDir: input.baseDir,
+      stateDir: path.join(input.baseDir, "userdata"),
+      desktopSettingsPath: path.join(input.baseDir, "userdata", "desktop-settings.json"),
+      serverRoot: "/opt/Winograd/resources/app.asar",
+      appImagePath: Option.none(),
+    }),
+  );
 
 const commandIn = (
   input: {
@@ -44,6 +47,7 @@ const commandIn = (
     const fs = yield* FileSystem.FileSystem;
     const baseDir = input.baseDir ?? path.join(input.home, ".t3");
     yield* fs.makeDirectory(path.join(baseDir, "userdata"), { recursive: true });
+
     const make = DesktopCliCommand.make.pipe(
       Effect.provideService(
         DesktopEnvironment.DesktopEnvironment,
@@ -51,6 +55,7 @@ const commandIn = (
       ),
       Effect.provideService(HostProcess.Environment, input.env ?? { PATH: "", SHELL: "/bin/zsh" }),
     );
+
     return yield* spawner
       ? make.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
       : make;
@@ -59,14 +64,18 @@ const commandIn = (
 /** `inherited` stands in for the app's own environment, which `extendEnv` passes on. */
 const fakePowerShell = (initial: string, inherited: Record<string, string> = {}) => {
   const registry = { path: initial, failReads: false, writes: 0 };
+
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.sync(() => {
-      const { options } = command as unknown as {
+      // SAFETY: the code under test only spawns standard commands with plain string arguments.
+      const { options } = command as {
         readonly options: { readonly env?: Record<string, string>; readonly extendEnv?: boolean };
       };
-      const env = { ...(options.extendEnv ? inherited : {}), ...options.env };
+
+      const env = options.extendEnv ? { ...inherited, ...options.env } : { ...options.env };
       let exitCode = 0;
       let stdout = "";
+
       if (env.T3_SET === "1") {
         registry.path = env.T3_PATH ?? "";
         registry.writes += 1;
@@ -75,6 +84,7 @@ const fakePowerShell = (initial: string, inherited: Record<string, string> = {})
       } else {
         stdout = Buffer.from(registry.path, "utf8").toString("base64");
       }
+
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
@@ -90,6 +100,7 @@ const fakePowerShell = (initial: string, inherited: Record<string, string> = {})
       });
     }),
   );
+
   return { registry, spawner };
 };
 
@@ -391,9 +402,11 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(registry).toMatchObject({ path: userPath, writes: 0 });
 
       registry.failReads = false;
+
       const launcherDir = DesktopCliShim.launcherPath(
         environmentFor(yield* Path.Path, { home, baseDir: `${home}/.t3`, platform: "win32" }),
       ).replace(/[\\/]wino\.cmd$/, "");
+
       yield* command.install;
       expect(registry.path).toBe(`${userPath};${launcherDir}`);
       yield* command.uninstall;
@@ -401,10 +414,12 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
 
       // A `;` in the folder would split it into two PATH entries, so nothing is written.
       const split = fakePowerShell(userPath);
+
       const semicolon = yield* commandIn(
         { home, baseDir: `${home}\\T3;Home`, platform: "win32" },
         split.spawner,
       );
+
       expect((yield* Effect.flip(semicolon.install)).message).toContain('has a ";"');
       expect(split.registry).toMatchObject({ path: userPath, writes: 0 });
 
@@ -421,11 +436,13 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
+
       const launcherDir = path.dirname(
         DesktopCliShim.launcherPath(
           environmentFor(path, { home, baseDir: path.join(home, ".t3"), platform: "win32" }),
         ),
       );
+
       const userPath = `C:\\Tools;${launcherDir}`;
       const { registry, spawner } = fakePowerShell(userPath);
       const command = yield* commandIn({ home, platform: "win32" }, spawner);

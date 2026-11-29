@@ -16,6 +16,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 
 export const environmentShell = createEnvironmentShellAtoms(connectionAtomRuntime);
 export const environmentSnapshotAtom = createEnvironmentSnapshotAtom(environmentShell.stateAtom);
+
 export const environmentShellSummaryAtom = createEnvironmentShellSummaryAtom({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   shellStateValueAtom: environmentShell.stateValueAtom,
@@ -25,6 +26,7 @@ const EMPTY_ENVIRONMENT_SHELL_STATE_ATOM = Atom.make<EnvironmentShellState>(EMPT
 
 const shellStatus = (state: EnvironmentShellState) => state.status;
 const shellHasError = (state: EnvironmentShellState) => Option.isSome(state.error);
+
 // The empty placeholder stands until the environment has read its cached shell.
 const shellCacheRead = (state: EnvironmentShellState) => state !== EMPTY_SHELL_STATE;
 
@@ -38,12 +40,15 @@ const shellCacheReadAtom = Atom.family((environmentId: EnvironmentId) =>
  */
 export const shellCachesReadAtom = Atom.make((get) => {
   const catalog = get(environmentCatalog.catalogValueAtom);
+
   if (!catalog.isReady) return false;
   // Reads every environment, so each one loads its cache now and not after the one before it.
   let allRead = true;
+
   for (const environmentId of enabledEnvironmentIds(catalog)) {
     if (!get(shellCacheReadAtom(environmentId))) allRead = false;
   }
+
   return allRead;
 }).pipe(Atom.withLabel("mobile-shell-caches-read"));
 
@@ -52,6 +57,7 @@ export function useEnvironmentShellReadiness(environmentId: EnvironmentId | null
     environmentId === null
       ? EMPTY_ENVIRONMENT_SHELL_STATE_ATOM
       : environmentShell.stateValueAtom(environmentId);
+
   return {
     status: useAtomValue(atom, shellStatus),
     hasError: useAtomValue(atom, shellHasError),

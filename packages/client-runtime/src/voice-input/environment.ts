@@ -23,9 +23,11 @@ import {
 } from "../rpc/http.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "../state/environmentHttpAuth.ts";
 import { VoiceTranscriptionError } from "./transcription.ts";
+import { Predicate } from "effect";
 
 const INFERENCE_OR_DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
 const isCloudSpeechError = Schema.is(CloudSpeechError);
+
 type EnvironmentApiClient<G extends "voice" | "auth"> = Effect.Success<
   ReturnType<typeof makeEnvironmentHttpApiGroupClient<G>>
 >;
@@ -121,7 +123,7 @@ export const setCloudSpeechKey = (
       client.setCloudKey({
         headers,
         params: { provider },
-        payload: { key: typeof key === "string" ? Redacted.make(key) : key },
+        payload: { key: Predicate.isString(key) ? Redacted.make(key) : key },
       }),
   });
 
@@ -134,6 +136,7 @@ export const transcribeCloudPcm = (
   model?: CloudSpeechModelId,
 ) => {
   const query = model === undefined ? {} : { model };
+
   return request({
     group: "voice",
     prepared,
@@ -150,7 +153,8 @@ export const transcribeCloudPcm = (
       }),
   }).pipe(
     Effect.mapError((error) =>
-      error._tag === "RemoteEnvironmentAuthFetchError" && isCloudSpeechError(error.cause)
+      Predicate.isTagged(error, "RemoteEnvironmentAuthFetchError") &&
+      isCloudSpeechError(error.cause)
         ? new VoiceTranscriptionError({
             code: "transcription-failed",
             message: error.cause.message,
@@ -162,12 +166,14 @@ export const transcribeCloudPcm = (
 
 export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) => {
   let endpoint = prepared.httpBaseUrl;
+
   return request({
     group: "auth",
     prepared,
     method: "POST",
     path: (urls) => {
       endpoint = urls.webSocketTicketFor({ params: { use: "media" } });
+
       return endpoint;
     },
     run: ({ client, headers }) => client.webSocketTicketFor({ headers, params: { use: "media" } }),
@@ -176,6 +182,7 @@ export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) => {
       const url = new URL(SPEECH_STREAM_PATH, endpoint);
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
       url.searchParams.set("wsTicket", Redacted.value(ticket));
+
       return url.toString();
     }),
   );
@@ -186,6 +193,7 @@ export const getEnvironmentSpeechModels = (
   includeBenchmarks = false,
 ) => {
   const query = includeBenchmarks ? { benchmarks: "1" as const } : {};
+
   return request({
     group: "voice",
     prepared,
@@ -220,7 +228,9 @@ export function getSpeechModelDownloadOutcome(
 ) {
   if (download.cancelled) return "incomplete";
   const model = download.models.find(({ id }) => id === modelId);
+
   if (model?.state !== "installed") return "incomplete";
+
   return model.active ? "already-selected" : "needs-selection";
 }
 
@@ -229,7 +239,9 @@ export const installEnvironmentSpeechModel = Effect.fn(
   "clientRuntime.voiceInput.installEnvironmentSpeechModel",
 )(function* (prepared: PreparedConnection, modelId: string) {
   const downloaded = yield* downloadEnvironmentSpeechModel(prepared, modelId);
+
   if (getSpeechModelDownloadOutcome(downloaded, modelId) !== "needs-selection") return downloaded;
+
   return yield* selectEnvironmentSpeechModel(prepared, modelId);
 });
 

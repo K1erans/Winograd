@@ -24,6 +24,7 @@ import {
   toSafeThreadAttachmentSegment,
 } from "../attachmentStore.ts";
 import type * as ResourceAttribution from "../resourceTelemetry/ResourceAttribution.ts";
+import { Predicate, Match } from "effect";
 
 const MEBIBYTE = 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -51,6 +52,7 @@ const transientCanonicalEventTypes = new Set([
   "tool.progress",
   "turn.proposed.delta",
 ]);
+
 const transientNativeMethods = new Set([
   "item/agentMessage/delta",
   "item/commandExecution/outputDelta",
@@ -62,7 +64,9 @@ const transientNativeMethods = new Set([
   "thread/realtime/transcript/delta",
   "turn/diff/updated",
 ]);
+
 const transientAcpUpdates = new Set(["agent_message_chunk", "agent_thought_chunk"]);
+
 const transientCursorUpdates = new Set([
   "text-delta",
   "thinking-delta",
@@ -151,27 +155,40 @@ interface DrainResult {
   readonly failures: ReadonlyArray<FileOperationFailure>;
 }
 
-function logWarning(message: string, context: Record<string, unknown>): Effect.Effect<void> {
+interface LogWarningContext {
+  readonly filePath?: string;
+  readonly errorTag: string;
+}
+
+function logWarning(message: string, context: LogWarningContext): Effect.Effect<void> {
   return Effect.logWarning(message, context).pipe(Effect.annotateLogs({ scope: LOG_SCOPE }));
 }
 
 function resolveThreadSegment(raw: string | null | undefined): string {
-  if (typeof raw !== "string") return GLOBAL_THREAD_SEGMENT;
+  if (!Predicate.isString(raw)) return GLOBAL_THREAD_SEGMENT;
   const normalized = toSafeThreadAttachmentSegment(raw);
+
   if (normalized === null) return GLOBAL_THREAD_SEGMENT;
+
   // Delegated thread ids share a prefix longer than the segment, so ids that may be cut get a hash.
   if (raw.length <= ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS) return normalized;
   const hash = NodeCrypto.createHash("sha256").update(raw).digest("hex").slice(0, 16);
+
   return `${normalized}-${hash}`;
 }
 
 function resolveStreamLabel(stream: EventNdjsonStream): string {
-  return stream === "native" ? "NTIVE" : stream === "orchestration" ? "ORCH" : "CANON";
+  return Match.value(stream).pipe(
+    Match.when("native", () => "NTIVE"),
+    Match.when("orchestration", () => "ORCH"),
+    Match.orElse(() => "CANON"),
+  );
 }
 
 function providerLogPrefix(filePath: string): string {
   const basename = NodePath.basename(filePath);
   const extension = NodePath.extname(basename);
+
   return `${extension.length > 0 ? basename.slice(0, -extension.length) : basename}.`;
 }
 
@@ -179,89 +196,118 @@ function providerLogPath(directory: string, prefix: string, threadSegment: strin
   return NodePath.join(directory, `${prefix}${threadSegment}.log`);
 }
 
-export function shouldPersistProviderEvent(stream: EventNdjsonStream, event: unknown): boolean {
-  if (stream === "orchestration" || typeof event !== "object" || event === null) {
+export function shouldPersistProviderEvent<Event>(
+  stream: EventNdjsonStream,
+  event: Event,
+): boolean {
+  if (stream === "orchestration" || !Predicate.isObjectOrArray(event)) {
     return true;
   }
+
+  // Arrays carry none of the inspected fields, so they are always persisted.
+  if (!Predicate.isObject(event)) return true;
+
   try {
-    const type = Reflect.get(event, "type");
-    if (typeof type === "string" && transientCanonicalEventTypes.has(type)) {
+    const type = event.type;
+
+    if (Predicate.isString(type) && transientCanonicalEventTypes.has(type)) {
       return false;
     }
+
     if (stream !== "native") return true;
 
-    const nested = Reflect.get(event, "event");
-    const envelope = typeof nested === "object" && nested !== null ? nested : event;
+    const nested = event.event;
+
+    if (Array.isArray(nested)) return true;
+    const envelope = Predicate.isObject(nested) ? nested : event;
+
     // Decoded frames preserve raw-frame information without duplicating every token delta.
-    if (Reflect.get(envelope, "stage") === "raw") return false;
-    const decodedPayload = Reflect.get(envelope, "payload");
+    if (envelope.stage === "raw") return false;
+    const decodedPayload = envelope.payload;
+
+    if (envelope.stage === "decoded" && Array.isArray(decodedPayload)) return true;
+
     const nativeEvent =
-      Reflect.get(envelope, "stage") === "decoded" &&
-      typeof decodedPayload === "object" &&
-      decodedPayload !== null
+      envelope.stage === "decoded" && Predicate.isObject(decodedPayload)
         ? decodedPayload
         : envelope;
-    const method = Reflect.get(nativeEvent, "method");
+
+    const method = nativeEvent.method;
+
     if (
-      typeof method === "string" &&
+      Predicate.isString(method) &&
       (transientNativeMethods.has(method) ||
         method.startsWith("claude/stream_event/content_block_delta/"))
     ) {
       return false;
     }
 
-    const nativeType = Reflect.get(nativeEvent, "type");
-    if (nativeType === "system" && Reflect.get(nativeEvent, "subtype") === "thinking_tokens") {
+    const nativeType = nativeEvent.type;
+
+    if (nativeType === "system" && nativeEvent.subtype === "thinking_tokens") {
       return false;
     }
+
     if (nativeType === "message.part.delta") return false;
+
     if (nativeType === "stream_event") {
-      const streamEvent = Reflect.get(nativeEvent, "event");
-      if (
-        typeof streamEvent === "object" &&
-        streamEvent !== null &&
-        Reflect.get(streamEvent, "type") === "content_block_delta"
-      ) {
+      const streamEvent = nativeEvent.event;
+
+      if (Predicate.isObject(streamEvent) && streamEvent.type === "content_block_delta") {
         return false;
       }
     }
 
     if (nativeType === "interaction.update") {
-      let update = Reflect.get(nativeEvent, "update");
-      if (typeof update !== "object" || update === null) return true;
+      let update = nativeEvent.update;
+
+      if (!Predicate.isObject(update)) return true;
+
       // Subagent updates arrive wrapped; keep the wrapper when it carries a lifecycle record.
-      if (Reflect.get(update, "type") === "tool-call-delta") {
-        update = Reflect.get(update, "taskUpdate");
-        if (typeof update !== "object" || update === null) return true;
+      if (update.type === "tool-call-delta") {
+        update = update.taskUpdate;
+
+        if (!Predicate.isObject(update)) return true;
       }
-      const updateType = Reflect.get(update, "type");
-      return typeof updateType !== "string" || !transientCursorUpdates.has(updateType);
+
+      const updateType = update.type;
+
+      return !Predicate.isString(updateType) || !transientCursorUpdates.has(updateType);
     }
 
-    const payload = Reflect.get(nativeEvent, "payload");
-    if (typeof payload !== "object" || payload === null) return true;
+    const payload = nativeEvent.payload;
+
+    if (!Predicate.isObject(payload)) return true;
 
     if (method === "session/update") {
-      const update = Reflect.get(payload, "update");
-      if (typeof update !== "object" || update === null) return true;
-      const updateType = Reflect.get(update, "sessionUpdate");
-      return typeof updateType !== "string" || !transientAcpUpdates.has(updateType);
+      const update = payload.update;
+
+      if (!Predicate.isObject(update)) return true;
+      const updateType = update.sessionUpdate;
+
+      return !Predicate.isString(updateType) || !transientAcpUpdates.has(updateType);
     }
 
     if (nativeType === "message.part.updated") {
-      const properties = Reflect.get(payload, "properties");
-      if (typeof properties !== "object" || properties === null) return true;
-      const part = Reflect.get(properties, "part");
-      if (typeof part !== "object" || part === null) return true;
-      const partType = Reflect.get(part, "type");
+      const properties = payload.properties;
+
+      if (!Predicate.isObject(properties)) return true;
+      const part = properties.part;
+
+      if (!Predicate.isObject(part)) return true;
+      const partType = part.type;
+
       if (partType === "text" || partType === "reasoning") return false;
+
       if (partType === "tool") {
         // Running snapshots repeat growing output.
-        const state = Reflect.get(part, "state");
-        if (typeof state === "object" && state !== null) {
-          return Reflect.get(state, "status") !== "running";
+        const state = part.state;
+
+        if (Predicate.isObject(state)) {
+          return state.status !== "running";
         }
       }
+
       return true;
     }
 
@@ -307,31 +353,62 @@ const summaryFields = [
   "content",
 ] as const;
 
-function summarizeProviderEvent(event: unknown): unknown {
+type SummaryField = (typeof summaryFields)[number];
+
+type ProviderEventSummary =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | { readonly omittedCharacters: number }
+  | { readonly itemCount: number }
+  | TruncatedProviderEvent;
+
+interface TruncatedProviderEvent extends Partial<Record<SummaryField, ProviderEventSummary>> {
+  readonly truncated: true;
+}
+
+function summarizeProviderEvent<Event>(event: Event): ProviderEventSummary {
   let remainingFields = 128;
   let remainingCharacters = 8 * 1024;
-  const summarize = (value: unknown, depth: number): unknown => {
-    if (typeof value === "string") {
+
+  const summarize = <Value>(value: Value, depth: number): ProviderEventSummary => {
+    if (Predicate.isString(value)) {
       if (value.length > Math.min(1_024, remainingCharacters)) {
         return { omittedCharacters: value.length };
       }
+
       remainingCharacters -= value.length;
+
       return value;
     }
-    if (value === null || typeof value === "number" || typeof value === "boolean") return value;
-    if (typeof value !== "object") return undefined;
+
+    if (value === null) return null;
+
+    if (Predicate.isNumber(value)) return value;
+
+    if (Predicate.isBoolean(value)) return value;
+
     if (Array.isArray(value)) return { itemCount: value.length };
-    const summary: Record<string, unknown> = { truncated: true };
+
+    if (!Predicate.isObject(value)) return undefined;
+    const summary: TruncatedProviderEvent = { truncated: true };
+
     if (depth >= 6) return summary;
+
     for (const key of summaryFields) {
       if (remainingFields <= 0) break;
-      const nested = Reflect.get(value, key);
+      const nested = value[key];
+
       if (nested === undefined) continue;
       remainingFields -= 1;
       summary[key] = summarize(nested, depth + 1);
     }
+
     return summary;
   };
+
   try {
     return summarize(event, 0);
   } catch {
@@ -339,36 +416,41 @@ function summarizeProviderEvent(event: unknown): unknown {
   }
 }
 
-export function boundProviderEventForLogging(event: unknown): unknown {
+export function boundProviderEventForLogging<Event>(event: Event): Event | ProviderEventSummary {
   let remainingCharacters = MAX_RECORD_CHARACTERS;
   let remainingFields = MAX_RECORD_FIELDS;
   const ancestors = new WeakSet<object>();
-  const fits = (value: unknown, depth: number): boolean => {
-    if (typeof value === "string") {
+
+  const fits = <Value>(value: Value, depth: number): boolean => {
+    if (Predicate.isString(value)) {
       remainingCharacters -= value.length;
+
       return remainingCharacters >= 0;
     }
-    if (typeof value !== "object" || value === null) return true;
+
+    if (!Predicate.isObjectOrArray(value)) return true;
+
     if (depth > MAX_RECORD_DEPTH || ancestors.has(value)) return false;
+
     if (Array.isArray(value) && value.length > remainingFields) return false;
     ancestors.add(value);
-    for (const key in value) {
-      if (!Object.hasOwn(value, key)) continue;
+
+    for (const [key, nested] of Object.entries(value)) {
       remainingFields -= 1;
       remainingCharacters -= key.length;
-      if (
-        remainingFields < 0 ||
-        remainingCharacters < 0 ||
-        !fits(Reflect.get(value, key), depth + 1)
-      )
-        return false;
+
+      if (remainingFields < 0 || remainingCharacters < 0 || !fits(nested, depth + 1)) return false;
     }
+
     ancestors.delete(value);
+
     return true;
   };
+
   try {
     if (fits(event, 0)) return event;
   } catch {}
+
   return summarizeProviderEvent(event);
 }
 
@@ -394,12 +476,15 @@ export const writeBatchedMessages = Effect.fnUntraced(function* (
     if (pendingBytes > 0 && pendingBytes + record.bytes > maxBytes) {
       yield* flush;
     }
+
     pendingRecords.push(record);
     pendingBytes += record.bytes;
+
     if (pendingBytes >= maxBytes) {
       yield* flush;
     }
   }
+
   yield* flush;
 });
 
@@ -409,12 +494,15 @@ async function isProviderLogFile(
   filePrefix: string,
 ): Promise<boolean> {
   if (!/\.log(?:\.\d+)?$/u.test(fileName)) return false;
+
   if (fileName.startsWith(filePrefix)) return true;
 
   const descriptor = await NodeFS.promises.open(filePath, "r");
+
   try {
     const header = Buffer.alloc(256);
     const { bytesRead } = await descriptor.read(header, 0, header.byteLength, 0);
+
     return /^\[[^\]\r\n]+\] (?:NTIVE|CANON|ORCH): /u.test(header.toString("utf8", 0, bytesRead));
   } finally {
     await descriptor.close();
@@ -430,16 +518,19 @@ async function enforceRetention(input: {
   readonly now: number;
 }): Promise<RetentionResult> {
   const failures: Array<FileOperationFailure> = [];
+
   interface RetentionEntry {
     readonly name: string;
     readonly members: Array<{ path: string; size: number }>;
     mtimeMs: number;
   }
+
   const files = new Map<string, RetentionEntry>();
   let totalBytes = 0;
   const unreadable = new Set<string>();
 
   let entries: ReadonlyArray<NodeFS.Dirent>;
+
   try {
     entries = await NodeFS.promises.readdir(input.directory, { withFileTypes: true });
   } catch (cause) {
@@ -447,9 +538,11 @@ async function enforceRetention(input: {
   }
 
   const pending = new Set<string>();
+
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     const base = rotationSidecarBase(entry.name);
+
     if (base?.startsWith(input.filePrefix) && base.endsWith(".log")) pending.add(base);
   }
 
@@ -459,6 +552,7 @@ async function enforceRetention(input: {
     const sidecar = rotationSidecarBase(entry.name);
     const base = sidecar ?? entry.name.replace(/\.\d+$/u, "");
     const group = pending.has(base) ? base : entry.name;
+
     try {
       if (
         !(sidecar && pending.has(sidecar)) &&
@@ -479,6 +573,7 @@ async function enforceRetention(input: {
 
   const removalOrder = (path: string) =>
     path.endsWith(".rotating.json") ? 2 : path.endsWith(".rotating") ? 1 : 0;
+
   const remove = async (file: RetentionEntry) => {
     if (
       unreadable.has(file.name) ||
@@ -486,23 +581,30 @@ async function enforceRetention(input: {
     ) {
       return false;
     }
+
     // Keep the staged file and journal until the other payload files have been removed.
     file.members.sort((left, right) => removalOrder(left.path) - removalOrder(right.path));
+
     while (file.members.length > 0) {
       const { path: filePath, size } = file.members[0]!;
+
       try {
         await NodeFS.promises.rm(filePath, { force: true });
       } catch (cause) {
         failures.push({ filePath, cause });
+
         return false;
       }
+
       file.members.shift();
       totalBytes -= size;
     }
+
     return true;
   };
 
   const retained: RetentionEntry[] = [];
+
   for (const file of files.values()) {
     if (input.now - file.mtimeMs <= input.maxAgeMs || !(await remove(file))) retained.push(file);
   }
@@ -552,10 +654,12 @@ const drainPending = Effect.fnUntraced(function* (input: {
   const sinks = new Map(input.state.sinks);
   const writtenSegments = new Set(input.state.writtenSinceRetention);
   const failures: Array<FileOperationFailure> = [];
+
   const attributionByStream = new Map<
     EventNdjsonStream,
     { count: number; logicalWriteBytes: number }
   >();
+
   const recordsBySegment = new Map<string, Array<PendingRecord>>();
 
   for (const record of input.state.pending) {
@@ -568,12 +672,15 @@ const drainPending = Effect.fnUntraced(function* (input: {
     const filePath = providerLogPath(input.directory, input.filePrefix, threadSegment);
     writtenSegments.add(threadSegment);
     let sink = sinks.get(threadSegment);
+
     if (!sink) {
       const created = yield* input.makeSink(filePath).pipe(Effect.result);
+
       if (Result.isFailure(created)) {
         failures.push({ filePath, cause: created.failure });
         continue;
       }
+
       sink = created.success;
       sinks.set(threadSegment, sink);
     }
@@ -588,6 +695,7 @@ const drainPending = Effect.fnUntraced(function* (input: {
             count: 0,
             logicalWriteBytes: 0,
           };
+
           attributionByStream.set(record.stream, {
             count: current.count + 1,
             logicalWriteBytes: current.logicalWriteBytes + record.bytes,
@@ -595,6 +703,7 @@ const drainPending = Effect.fnUntraced(function* (input: {
         }
       },
     ).pipe(Effect.result);
+
     if (Result.isFailure(written)) {
       sinks.delete(threadSegment);
       failures.push({ filePath, cause: written.failure });
@@ -603,6 +712,7 @@ const drainPending = Effect.fnUntraced(function* (input: {
 
   const retentionDue =
     input.now - input.state.lastRetentionAt >= input.options.retentionCheckIntervalMs;
+
   if (retentionDue) {
     // A sink idle for a whole retention interval reopens from disk on its next
     // write, so retention may remove its files without leaving a stale size.
@@ -610,6 +720,7 @@ const drainPending = Effect.fnUntraced(function* (input: {
       if (!writtenSegments.has(threadSegment)) sinks.delete(threadSegment);
     }
   }
+
   const retention = retentionDue
     ? yield* Effect.promise(() =>
         enforceRetention({
@@ -647,7 +758,7 @@ const drainPending = Effect.fnUntraced(function* (input: {
   ];
 });
 
-const serializeEvent = Effect.fnUntraced(function* (event: unknown) {
+const serializeEvent = Effect.fnUntraced(function* <Event>(event: Event) {
   return yield* encodeUnknownJsonString(event).pipe(
     Effect.catch((error) =>
       logWarning("failed to serialize provider event log record", {
@@ -674,6 +785,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
   yield* fs
     .makeDirectory(directory, { recursive: true })
     .pipe(Effect.mapError((cause) => new EventNdjsonLogDirectoryError({ directory, cause })));
+
   const makeSink = (filePath: string) =>
     makeAsyncRotatingFileSink({
       filePath,
@@ -685,6 +797,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     );
 
   const initializedAt = yield* Clock.currentTimeMillis;
+
   const initialRetention = yield* Effect.promise(() =>
     enforceRetention({
       directory,
@@ -695,6 +808,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
       now: initializedAt,
     }),
   );
+
   for (const failure of initialRetention.failures) {
     yield* logWarning("provider event log retention failed", {
       filePath: failure.filePath,
@@ -711,10 +825,12 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     closed: false,
     lastRetentionAt: initializedAt,
   });
+
   const timerScope = yield* Scope.make();
 
   const flush = Effect.fnUntraced(function* (timerFired: boolean, close: boolean) {
     const startedAt = yield* Clock.currentTimeMillis;
+
     const result = yield* SynchronizedRef.modifyEffect(stateRef, (state) =>
       drainPending({
         directory,
@@ -738,10 +854,12 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     if (resolved.attribution && result.attributions.length > 0) {
       const completedAt = yield* Clock.currentTimeMillis;
       const durationMs = Math.max(0, completedAt - startedAt);
+
       const totalBytes = result.attributions.reduce(
         (total, entry) => total + entry.logicalWriteBytes,
         0,
       );
+
       yield* Effect.forEach(
         result.attributions,
         (entry) =>
@@ -774,17 +892,22 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
   });
 
   const loggerViews = new Map<EventNdjsonStream, ProviderEventLoggers.EventNdjsonLogger>();
+
   const logger = (stream: EventNdjsonStream): ProviderEventLoggers.EventNdjsonLogger => {
     const existing = loggerViews.get(stream);
+
     if (existing) return existing;
 
-    const write = Effect.fnUntraced(function* (event: unknown, threadId: ThreadId | null) {
+    const write = Effect.fnUntraced(function* <Event>(event: Event, threadId: ThreadId | null) {
       if (!shouldPersistProviderEvent(stream, event)) return;
       let payload = yield* serializeEvent(boundProviderEventForLogging(event));
+
       if (payload === undefined) return;
+
       // Escaping can expand strings beyond their input size.
       if (Buffer.byteLength(payload) > MAX_RECORD_CHARACTERS) {
         payload = yield* serializeEvent(summarizeProviderEvent(event));
+
         if (payload === undefined) return;
       }
 
@@ -792,24 +915,30 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
       const line = `[${observedAt}] ${resolveStreamLabel(stream)}: ${payload}\n`;
       const bytes = Buffer.byteLength(line);
       const threadSegment = resolveThreadSegment(threadId);
+
       const action = yield* SynchronizedRef.modifyEffect(stateRef, (state) => {
         if (state.closed) {
           return Effect.succeed([{ flush: false }, state] as const);
         }
+
         const pending = state.pending;
         pending.push({ stream, threadSegment, line, bytes });
         const pendingBytes = state.pendingBytes + bytes;
+
         const flush =
           resolved.batchWindowMs === 0 ||
           pending.length >= resolved.maxBufferedRecords ||
           pendingBytes >= resolved.maxBufferedBytes;
+
         const schedule = !flush && !state.flushScheduled;
+
         const nextState = {
           ...state,
           pending,
           pendingBytes,
           flushScheduled: state.flushScheduled || schedule,
         };
+
         return (schedule ? scheduleFlush() : Effect.void).pipe(
           Effect.as([{ flush }, nextState] as const),
         );
@@ -825,7 +954,9 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
       write,
       close: () => Effect.void,
     } satisfies ProviderEventLoggers.EventNdjsonLogger;
+
     loggerViews.set(stream, view);
+
     return view;
   };
 

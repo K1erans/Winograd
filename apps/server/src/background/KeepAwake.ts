@@ -54,6 +54,7 @@ export function inhibitorCommand(
       stdin: "pipe",
     };
   }
+
   switch (platform) {
     case "darwin":
       return {
@@ -119,6 +120,7 @@ const backoff = Schedule.exponential("5 seconds").pipe(
     Effect.succeed(Duration.min(duration, Duration.minutes(10))),
   ),
 );
+
 const retryWithBackoff =
   (message: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -140,6 +142,7 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
     const fileSystem = yield* FileSystem.FileSystem;
+
     // Services started by systemd lack WSL_DISTRO_NAME and WSL_INTEROP; the kernel release does not.
     const isWsl =
       platform === "linux" &&
@@ -147,7 +150,9 @@ export const layer = Layer.effectDiscard(
         Effect.map((release) => release.toLowerCase().includes("microsoft")),
         Effect.orElseSucceed(() => false),
       ));
+
     const command = inhibitorCommand(platform, process.pid, isWsl, yield* HostProcess.Environment);
+
     if (command === undefined) return;
     const settings = yield* Settings.ServerSettingsService;
     const events = yield* OrchestrationEventStore.OrchestrationEventStore;
@@ -163,6 +168,7 @@ export const layer = Layer.effectDiscard(
       Effect.map((rows) => rows[0]?.active === 1),
       retryWithBackoff("keep-awake could not read active runs"),
     );
+
     // Read the cursor before the snapshot so a run changing in between is replayed, not missed.
     const active = Stream.unwrap(
       events.latestApplicationSequence.pipe(
@@ -190,13 +196,16 @@ export const layer = Layer.effectDiscard(
       ),
       Stream.retry(backoff),
     );
+
     const enabled = Stream.unwrap(
       Effect.gen(function* () {
         const changes = yield* settings.subscribeChanges;
+
         const current = yield* settings.getSettings.pipe(
           Effect.map((value) => value.keepAwakeWhileAgentsWork),
           Effect.orElseSucceed(() => true),
         );
+
         return Stream.concat(
           Stream.succeed(current),
           Stream.map(changes, (value) => value.keepAwakeWhileAgentsWork),
@@ -214,11 +223,13 @@ export const layer = Layer.effectDiscard(
           stderr: "pipe",
         }),
       );
+
       const stderr = yield* child.stderr.pipe(
         Stream.decodeText(),
         Stream.mkString,
         Effect.forkScoped,
       );
+
       const held = yield* Ref.make(false);
       yield* Effect.addFinalizer(() =>
         Effect.when(Effect.logInfo("keep-awake released sleep inhibitor"), Ref.get(held)),
@@ -235,11 +246,13 @@ export const layer = Layer.effectDiscard(
         Effect.forkScoped,
       );
       const exitCode = yield* child.exitCode;
+
       return yield* new KeepAwakeInhibitorExited({
         exitCode: Number(exitCode),
         stderr: (yield* Fiber.join(stderr)).trim(),
       });
     }).pipe(Effect.scoped);
+
     const hold = holdOnce.pipe(
       retryWithBackoff("keep-awake sleep inhibitor stopped"),
       Effect.ignore,

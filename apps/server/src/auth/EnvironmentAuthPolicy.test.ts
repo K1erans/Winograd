@@ -16,6 +16,7 @@ const layerEnvironmentAuthPolicy = (overrides?: Partial<ServerConfig.ServerConfi
         ServerConfig.ServerConfig,
         Effect.gen(function* () {
           const config = yield* ServerConfig.ServerConfig;
+
           return {
             ...config,
             ...overrides,

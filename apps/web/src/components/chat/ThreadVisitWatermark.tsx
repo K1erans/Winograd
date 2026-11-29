@@ -11,11 +11,13 @@ import { environmentThreadShells, threadEnvironment } from "../../state/threads"
 
 const isDocumentViewed = () => {
   const activity = getDocumentActivity();
+
   return activity.visible && activity.focused;
 };
 
 const documentViewedAtom = Atom.make((get) => {
   get.addFinalizer(subscribeDocumentActivity(() => get.setSelf(isDocumentViewed())));
+
   return isDocumentViewed();
 }).pipe(Atom.withLabel("document-viewed"));
 
@@ -33,5 +35,6 @@ const threadVisitTracker = createThreadVisitTracker({
 // it outside React, so ChatView keeps reading the quiet shell.
 export function ThreadVisitWatermark(props: { readonly threadRef: ScopedThreadRef }) {
   useAtomMount(threadVisitTracker(props.threadRef));
+
   return null;
 }

@@ -35,13 +35,17 @@ function Launcher(props: { keys: string; received: string[] }) {
     const claim = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       const key = surfaceShortcutKey(event);
+
       if (key === null || !props.keys.toLowerCase().includes(key)) return;
       event.preventDefault();
       props.received.push(event.key);
     };
+
     window.addEventListener("keydown", claim, true);
+
     return () => window.removeEventListener("keydown", claim, true);
   }, [props.keys, props.received]);
+
   return (
     <div
       ref={focusOnMount}
@@ -67,14 +71,15 @@ function Chat(props: {
     scriptKeybindings: props.scriptKeybindings ?? [],
     getShortcutContext: () => shortcutContext,
     threadFindActive: false,
-    // Type-to-focus only calls insertTextAtEnd, so the stand-in composer implements just that.
+    // SAFETY: type-to-focus only calls insertTextAtEnd, so the stand-in composer implements just that.
     composerRef: {
       current: {
         insertTextAtEnd: (key: string) => {
           props.composerKeys.push(key);
+
           return true;
         },
-      } as Partial<ChatComposerHandle> as ChatComposerHandle,
+      } satisfies Partial<ChatComposerHandle> as ChatComposerHandle,
     },
     branchToolbarRef: { current: null },
     closeThreadFind: () => {},
@@ -82,6 +87,7 @@ function Chat(props: {
     fallback: (command) =>
       props.scriptsRan ? () => void props.scriptsRan?.push(command) : undefined,
   });
+
   return props.launcher ? <Launcher {...props.launcher} /> : null;
 }
 
@@ -125,6 +131,7 @@ it("leaves a non-Latin launcher letter to the launcher by its physical key", asy
     bubbles: true,
     cancelable: true,
   });
+
   (document.activeElement ?? document.body).dispatchEvent(event);
 
   expect(composerKeys).toEqual([]);
@@ -169,6 +176,7 @@ function UnavailableTerminalCommand({
     commands: { [command]: () => false },
     fallback: () => undefined,
   });
+
   return (
     <div data-terminal-owner={owner ?? undefined}>
       <input ref={focusOnMount} />
@@ -189,11 +197,13 @@ it.each([
     <UnavailableTerminalCommand command={command} owner={owner} />,
     options,
   );
+
   const input = screen.container.querySelector("input")!;
   const received: string[] = [];
   input.addEventListener("keydown", (event) => received.push(event.key));
   const previous = command === "terminal.previous";
   const key = previous ? "{" : "}";
+
   const event = new KeyboardEvent("keydown", {
     key,
     code: previous ? "BracketLeft" : "BracketRight",
@@ -202,6 +212,7 @@ it.each([
     bubbles: true,
     cancelable: true,
   });
+
   input.dispatchEvent(event);
   expect(event.defaultPrevented).toBe(prevented);
   expect(received).toEqual(prevented ? [] : [key]);
@@ -233,10 +244,13 @@ function SideChat(props: {
     scriptKeybindings: [],
     getShortcutContext: () => ({ ...shortcutContext, previewFocus: isPreviewFocused() }),
     threadFindActive: props.findCloses !== undefined,
+    // SAFETY: these shortcuts only call toggleModelPicker on the composer.
     composerRef: {
       current: {
-        toggleModelPicker: () => props.toggles.push("model"),
-      } as Partial<ChatComposerHandle> as ChatComposerHandle,
+        toggleModelPicker: () => {
+          props.toggles.push("model");
+        },
+      } satisfies Partial<ChatComposerHandle> as ChatComposerHandle,
     },
     branchToolbarRef: { current: null },
     closeThreadFind: () => void props.findCloses?.push("side"),
@@ -246,6 +260,7 @@ function SideChat(props: {
     },
     fallback: () => undefined,
   });
+
   return (
     <>
       <div data-preview-panel-mode="inline">
@@ -280,6 +295,7 @@ it("runs a side chat's composer chords only from its composer, and never thread 
 
 it("opens the side chat's own find for mod+F anywhere in its pane, not the main chat's", async () => {
   const finds: string[] = [];
+
   await using screen = await render(
     <>
       <Chat composerKeys={[]} finds={finds} />
@@ -298,16 +314,21 @@ it("opens the side chat's own find for mod+F anywhere in its pane, not the main 
 
 it("closes the side chat's find for Escape in its find input and elsewhere in its pane", async () => {
   const findCloses: string[] = [];
+
   await using screen = await render(
     <SideChat toggles={[]} stops={[]} findCloses={findCloses} />,
     options,
   );
+
   // Stands in for the narrow right panel sheet, which also closes on an Escape that reaches it.
   const sheetEscapes: string[] = [];
+
   const onSheetKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") sheetEscapes.push("sheet");
   };
+
   document.addEventListener("keydown", onSheetKeyDown);
+
   using _sheet = {
     [Symbol.dispose]: () => document.removeEventListener("keydown", onSheetKeyDown),
   };
@@ -338,13 +359,15 @@ function ChatWithSideChatPane(props: { ran: string[] }) {
     scriptKeybindings: [],
     getShortcutContext: () => shortcutContext,
     threadFindActive: false,
+    // SAFETY: type-to-focus only calls insertTextAtEnd on the stand-in composer.
     composerRef: {
       current: {
         insertTextAtEnd: (key: string) => {
           props.ran.push(`typed ${key}`);
+
           return true;
         },
-      } as Partial<ChatComposerHandle> as ChatComposerHandle,
+      } satisfies Partial<ChatComposerHandle> as ChatComposerHandle,
     },
     branchToolbarRef: { current: null },
     closeThreadFind: () => {},
@@ -355,6 +378,7 @@ function ChatWithSideChatPane(props: { ran: string[] }) {
     },
     fallback: () => undefined,
   });
+
   return (
     <div data-side-chat-pane>
       <div role="region" aria-label="Conversation" tabIndex={0}>
@@ -381,6 +405,7 @@ it("runs right panel commands from inside a side chat pane, but not thread comma
 
 it("leaves keys to a focused video player with controls", async () => {
   const composerKeys: string[] = [];
+
   await using _screen = await render(
     <>
       <Chat composerKeys={composerKeys} />
@@ -392,7 +417,7 @@ it("leaves keys to a focused video player with controls", async () => {
   await userEvent.keyboard(" m");
   expect(composerKeys).toEqual([]);
 
-  (document.activeElement as HTMLElement).blur();
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   await userEvent.keyboard("a");
   expect(composerKeys).toEqual(["a"]);
 });
@@ -400,6 +425,7 @@ it("leaves keys to a focused video player with controls", async () => {
 it("leaves project-script shortcuts alone inside a keybinding capture field", async () => {
   const scriptsRan: string[] = [];
   const prevented: boolean[] = [];
+
   await using screen = await render(
     <>
       <Chat

@@ -122,14 +122,16 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** @public */
-export function resolveT3McpToolPresentation(
+export function resolveT3McpToolPresentation<TInput = undefined>(
   toolName: string | null | undefined,
-  input?: unknown,
+  input?: TInput,
   resolve: MFunctionType = mFallback,
 ): T3McpToolPresentation | null {
   const definition = resolveT3McpToolDefinition(toolName, input);
+
   if (definition === null) return null;
   const displayName = DISPLAY_NAMES.get(definition.displayName);
+
   return {
     displayName: displayName === undefined ? definition.displayName : resolve(displayName),
     logo: "t3-code",

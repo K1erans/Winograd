@@ -20,6 +20,7 @@ import {
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { Match } from "effect";
 
 export function SettingsAboutRouteScreen() {
   const gt = useGT();
@@ -42,19 +43,24 @@ export function SettingsAboutRouteScreen() {
 
 function AppSettingsSection() {
   const gt = useGT();
+
   const [checkState, setCheckState] = useState<{
     readonly state: AppUpdateCheckState;
     // "Up to date" is a confirmation that fades back to idle.
     readonly settledUntil: number | null;
   }>({ state: "idle", settledUntil: null });
+
   const confirmationExpired = useDeadlinePassed(checkState.settledUntil);
+
   const updateState =
     checkState.state === "current" && confirmationExpired ? "idle" : checkState.state;
+
   const updateInFlight = useRef(false);
   const hiddenUpdateTapCount = useRef(0);
 
   const version = Constants.expoConfig?.version ?? "0.0.0";
   // Match app.config.ts's production fallback to avoid mislabeling builds as development.
+  // SAFETY: app.config.ts always writes `extra.appVariant` as a string when it sets it.
   const variant = (Constants.expoConfig?.extra?.appVariant as string | undefined) ?? "production";
   const variantLabel = variant === "production" ? "" : capitalize(variant);
   // EAS assigns build numbers remotely; only the installed binary knows its own.
@@ -62,6 +68,7 @@ function AppSettingsSection() {
   const versionWithBuild = build ? `${version} (${build})` : version;
   const versionLabel = variantLabel ? `${versionWithBuild} · ${variantLabel}` : versionWithBuild;
   const updateCheckAvailable = isAppUpdateCheckAvailable();
+
   const busy =
     updateState === "checking" || updateState === "downloading" || updateState === "restarting";
 
@@ -88,23 +95,20 @@ function AppSettingsSection() {
     if (!updateCheckAvailable || updateInFlight.current) return;
     const tap = registerHiddenUpdateTap(hiddenUpdateTapCount.current);
     hiddenUpdateTapCount.current = tap.nextCount;
+
     if (tap.shouldCheck) {
       void checkForUpdate();
     }
   }
 
-  const statusLabel =
-    updateState === "checking"
-      ? gt("Checking…")
-      : updateState === "downloading"
-        ? gt("Downloading…")
-        : updateState === "ready"
-          ? gt("Update ready")
-          : updateState === "restarting"
-            ? gt("Restarting…")
-            : updateState === "current"
-              ? gt("Up to date")
-              : null;
+  const statusLabel = Match.value(updateState).pipe(
+    Match.when("checking", () => gt("Checking…")),
+    Match.when("downloading", () => gt("Downloading…")),
+    Match.when("ready", () => gt("Update ready")),
+    Match.when("restarting", () => gt("Restarting…")),
+    Match.when("current", () => gt("Up to date")),
+    Match.orElse(() => null),
+  );
 
   const versionRow = (
     <View className="flex-row items-center gap-4 p-4">

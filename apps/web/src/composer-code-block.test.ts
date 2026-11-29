@@ -46,12 +46,14 @@ function codeEditor(code: string, at?: { from: number; to?: number }) {
       content: [{ type: "codeBlock", content: [{ type: "text", text: code }] }],
     },
   });
+
   const start = 1;
   const from = start + (at?.from ?? code.length);
   const to = start + (at?.to ?? at?.from ?? code.length);
   editor.view.dispatch(
     editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, to)),
   );
+
   return editor;
 }
 
@@ -74,6 +76,7 @@ describe("indentedNewlineInCodeBlock", () => {
 
 function pressEnter(editor: Editor) {
   const dispatch = (tr: Parameters<typeof editor.view.dispatch>[0]) => editor.view.dispatch(tr);
+
   return (
     exitCodeBlockOnTrailingBlankLines(editor.view) ||
     indentedNewlineInCodeBlock(editor.state, dispatch) ||
@@ -107,16 +110,21 @@ describe("exitCodeBlockOnTrailingBlankLines", () => {
   ])("reverses exiting a code block with %s fence in a single undo", (_, close) => {
     const schema = getSchema(extensions);
     let previous: ComposerChangeKind | null = null;
+
     let state = EditorState.create({
       schema,
       doc: schema.node("doc", null, [schema.node("codeBlock", { close }, [schema.text("a\n\n")])]),
       plugins: [history({ newGroupDelay: COMPOSER_UNDO_GROUP_DELAY })],
     });
+
     const dispatch = (tr: Transaction) => {
       previous = groupUndoByChangeKind(tr, previous);
       state = state.apply(tr);
     };
+
     dispatch(state.tr.setSelection(TextSelection.atEnd(state.doc)));
+
+    // SAFETY: the commands under test touch only `view.state` and `view.dispatch`.
     const view = {
       get state() {
         return state;
@@ -223,6 +231,7 @@ describe("selections across two identical fences", () => {
     editor.view.dispatch(
       editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 2, 7)),
     );
+
     return editor;
   }
 
@@ -241,9 +250,11 @@ describe("convertCodeFenceOnEnter", () => {
       extensions,
       content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] },
     });
+
     editor.view.dispatch(
       editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1 + text.length)),
     );
+
     return editor;
   }
 
@@ -271,6 +282,7 @@ describe("convertCodeFenceOnEnter", () => {
 
   it("refuses to open a fence inside a list item", () => {
     const text = "```ts";
+
     const editor = new Editor({
       extensions,
       content: {
@@ -288,6 +300,7 @@ describe("convertCodeFenceOnEnter", () => {
         ],
       },
     });
+
     editor.view.dispatch(
       editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 3 + text.length)),
     );
@@ -312,6 +325,7 @@ describe("convertCodeFenceOnEnter", () => {
         ],
       },
     });
+
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
     expect(convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr))).toBe(true);
     expect(editor.state.doc.firstChild?.attrs.language).toBe("ts @a.md");

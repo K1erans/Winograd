@@ -21,6 +21,7 @@ import {
 } from "@t3tools/shared/backgroundActivitySettings";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
+import * as Predicate from "effect/Predicate";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -34,6 +35,7 @@ export function projectGroupingModeFromToggle(
   lastEnabledMode: SidebarProjectGroupingMode = "repository",
 ): SidebarProjectGroupingMode {
   if (!enabled) return "separate";
+
   return lastEnabledMode === "repository_path" ? "repository_path" : "repository";
 }
 
@@ -51,6 +53,7 @@ export function readLastEnabledProjectGroupingMode(): SidebarProjectGroupingMode
 
 export function rememberEnabledProjectGroupingMode(mode: SidebarProjectGroupingMode): void {
   if (mode === "separate") return;
+
   try {
     localStorage.setItem(LAST_ENABLED_PROJECT_GROUPING_MODE_KEY, mode);
   } catch {}
@@ -135,9 +138,13 @@ function isSamePreviewViewport(
   right: PreviewViewportSetting,
 ): boolean {
   if (left._tag !== right._tag) return false;
-  if (left._tag === "fill" || right._tag === "fill") return true;
+
+  // Only "fill" has no size, and both sides share a tag here.
+  if (!("width" in left) || !("width" in right)) return true;
+
   if (left.width !== right.width || left.height !== right.height) return false;
-  return left._tag === "preset" && right._tag === "preset"
+
+  return Predicate.isTagged(left, "preset") && Predicate.isTagged(right, "preset")
     ? left.presetId === right.presetId
     : true;
 }
@@ -185,6 +192,7 @@ export function resolveBackgroundActivityProfileOption(
   settings: ServerSettings,
 ): BackgroundActivityProfile | "advanced" {
   const resolved = resolveServerBackgroundActivitySettings(settings);
+
   const normalized = normalizeBackgroundActivitySettings({
     schemaVersion: 1,
     profile: "custom",
@@ -200,6 +208,7 @@ export function resolveBackgroundActivityProfileOption(
       pauseWhenOnBattery: resolved.pauseWhenOnBattery,
     },
   });
+
   return normalized.profile === "custom" ? "advanced" : normalized.profile;
 }
 
@@ -208,6 +217,7 @@ export function backgroundActivitySharedPolicySettings(
   profile: BackgroundActivityProfile,
 ): BackgroundActivitySettings {
   const normalized = normalizeServerBackgroundActivitySettings(settings);
+
   return {
     schemaVersion: 1,
     profile: "custom",
@@ -224,15 +234,16 @@ export function buildProviderInstanceUpdatePatch(input: {
     | ServerSettings["textGenerationModelSelection"]
     | undefined;
 }): Partial<UnifiedSettings> {
-  return {
+  const patch: Partial<UnifiedSettings> = {
     providerInstances: {
       ...input.settings.providerInstances,
       [input.instanceId]: input.instance,
     },
-    ...(input.textGenerationModelSelection !== undefined
-      ? { textGenerationModelSelection: input.textGenerationModelSelection }
-      : {}),
   };
+
+  return input.textGenerationModelSelection === undefined
+    ? patch
+    : { ...patch, textGenerationModelSelection: input.textGenerationModelSelection };
 }
 
 export const PROVIDER_HEALTH_INTERVAL_STEP_SECONDS = 30;
@@ -251,6 +262,7 @@ export function normalizeIntervalSeconds(value: number | null, minimum = 0): num
   if (value === null || !Number.isFinite(value)) {
     return minimum;
   }
+
   return Math.max(minimum, Math.round(value));
 }
 
@@ -270,11 +282,15 @@ export function backgroundActivityOverrideSettings(
     pauseWhenOnBattery: resolved.pauseWhenOnBattery,
     ...overrides,
   };
+
   for (const [key, value] of Object.entries(nextOverrides)) {
     if (value === undefined) {
+      // SAFETY: Object.entries over nextOverrides yields only its own keys.
       delete nextOverrides[key as keyof typeof nextOverrides];
     }
   }
+
+  // SAFETY: undefined entries were deleted above, so every remaining value is a settled override.
   return {
     backgroundActivity: {
       schemaVersion: 1 as const,
@@ -307,7 +323,9 @@ export function syncAutoSettleDaysField(
 ): AutoSettleDaysField {
   // An earlier save can be confirmed while a later one is still in flight.
   const pending = field.pending === saved ? null : field.pending;
+
   if (field.saved === saved && pending === field.pending) return field;
+
   return {
     ...field,
     saved,
@@ -327,12 +345,15 @@ export function cancelAutoSettleDaysField(field: AutoSettleDaysField): AutoSettl
   return { ...field, draft: String(field.pending ?? field.saved), dirty: false };
 }
 
-export function commitAutoSettleDaysField(field: AutoSettleDaysField): {
+interface AutoSettleDaysCommit {
   readonly field: AutoSettleDaysField;
   readonly submit: number | null;
-} {
+}
+
+export function commitAutoSettleDaysField(field: AutoSettleDaysField): AutoSettleDaysCommit {
   const current = field.pending ?? field.saved;
   const days = field.draft.trim() === "" ? Number.NaN : Number(field.draft);
+
   if (
     !Number.isInteger(days) ||
     days < MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS ||
@@ -340,10 +361,13 @@ export function commitAutoSettleDaysField(field: AutoSettleDaysField): {
   ) {
     return { field: { ...field, draft: String(current), dirty: false }, submit: null };
   }
+
   const settled = { ...field, draft: String(days), dirty: false };
+
   // An edit ending on the saved value is sent again: a save can land on the shown environment
   // and fail on another, and retyping the number is how it is retried.
   if (!field.dirty || days === field.pending) return { field: settled, submit: null };
+
   return { field: { ...settled, pending: days, revision: field.revision + 1 }, submit: days };
 }
 
@@ -352,5 +376,6 @@ export function failAutoSettleDaysField(
   revision: number,
 ): AutoSettleDaysField {
   if (field.revision !== revision) return field;
+
   return { ...field, pending: null, draft: field.dirty ? field.draft : String(field.saved) };
 }

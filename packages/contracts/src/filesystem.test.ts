@@ -6,6 +6,7 @@ import { FilesystemBrowseError } from "./filesystem.ts";
 describe("FilesystemBrowseError", () => {
   it("derives a stable message from browse context while retaining the cause", () => {
     const cause = new Error("sensitive filesystem detail");
+
     const error = new FilesystemBrowseError({
       cwd: "/workspace",
       partialPath: "./src/mai",
@@ -21,10 +22,10 @@ describe("FilesystemBrowseError", () => {
 
   it("decodes legacy message-only errors during rolling upgrades", () => {
     const decodeError = Schema.decodeUnknownSync(FilesystemBrowseError);
-    const error = decodeError({
-      _tag: "FilesystemBrowseError",
-      message: "Legacy filesystem browse failure.",
-    });
+
+    const error = decodeError(
+      JSON.parse('{"_tag":"FilesystemBrowseError","message":"Legacy filesystem browse failure."}'),
+    );
 
     expect(error.message).toBe("Legacy filesystem browse failure.");
     expect(error.partialPath).toBeUndefined();

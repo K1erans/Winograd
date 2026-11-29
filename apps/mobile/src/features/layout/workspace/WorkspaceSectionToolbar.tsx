@@ -12,6 +12,7 @@ import {
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useCompactWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
+import { Match } from "effect";
 
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
 const ISSUE_ICON = require("../../../../assets/icons/issue.png");
@@ -23,13 +24,16 @@ export function WorkspaceTabToolbarButtons() {
   const hidden = useHiddenNavigationTabs();
   const workspace = useWorkspaceTabs()!;
   const selectTab = useSelectWorkspaceTab();
+
   const selected = selectedNavigationTab(
     order,
     workspace.state.selectedTab,
     workspace.settingsOpen,
     hidden,
   );
+
   const selectedTint = useControlTheme().colors["--color-primary"];
+
   return (
     <>
       {visibleNavigationTabs(order, hidden).map((tab) => (
@@ -37,13 +41,19 @@ export function WorkspaceTabToolbarButtons() {
           key={tab}
           identifier={`workspace-tab-${tab}`}
           accessibilityLabel={m(WORKSPACE_TAB_LABELS[tab])}
-          icon={
-            tab === "pullRequests"
-              ? { type: "image", source: PULL_REQUEST_ICON, tinted: true }
-              : tab === "issues"
-                ? { type: "image", source: ISSUE_ICON, tinted: true }
-                : NAVIGATION_TAB_ICONS[tab]
-          }
+          icon={Match.value(tab).pipe(
+            Match.when("pullRequests", () => ({
+              type: "image" as const,
+              source: PULL_REQUEST_ICON,
+              tinted: true,
+            })),
+            Match.when("issues", () => ({
+              type: "image" as const,
+              source: ISSUE_ICON,
+              tinted: true,
+            })),
+            Match.orElse(() => NAVIGATION_TAB_ICONS[tab]),
+          )}
           tintColor={selected === tab ? selectedTint : undefined}
           onPress={() => selectTab(tab)}
         />
@@ -70,6 +80,7 @@ export function WorkspaceSectionToolbar({
   const sidebarTabs = useSidebarWorkspaceTabs();
   const compactTabs = useCompactWorkspaceTabs();
   const deviceType = useDeviceType();
+
   return (
     <>
       {showCompose && sidebarTabs !== "picker" && deviceType !== "duo-unfolded" && !compactTabs ? (

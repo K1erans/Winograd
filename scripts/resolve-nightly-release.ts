@@ -20,11 +20,14 @@ export interface NightlyReleaseMetadata {
 }
 
 const DateSchema = Schema.String.check(Schema.isPattern(/^\d{8}$/));
+
 const RunNumberSchema = Schema.FiniteFromString.check(
   Schema.isInt(),
   Schema.isGreaterThanOrEqualTo(1),
 );
+
 const ShaSchema = Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,40}$/i));
+
 const DesktopPackageJsonSchema = Schema.Struct({
   version: Schema.NonEmptyString,
 });
@@ -79,6 +82,7 @@ export class NightlyReleaseGitHubOutputAppendError extends Schema.TaggedError<Ni
 const RepoRoot = Effect.service(Path.Path).pipe(
   Effect.flatMap((path) => path.fromFileUrl(new URL("..", import.meta.url))),
 );
+
 const decodeDesktopPackageJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(DesktopPackageJsonSchema),
 );
@@ -88,15 +92,18 @@ export const resolveNightlyBaseVersion = (version: string) => version.replace(/[
 export const resolveNightlyTargetVersion = (version: string) => {
   const stableCore = resolveNightlyBaseVersion(version);
   const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(stableCore);
+
   if (!match) {
     return Effect.fail(new InvalidDesktopPackageVersionError({ version }));
   }
 
   const [, major, minor, patch] = match;
+
   return Effect.succeed(`${major}.${minor}.${Number(patch) + 1}`);
 };
 
 export const PrereleaseChannel = Schema.Literals(["nightly", "preview"]);
+
 export type PrereleaseChannel = typeof PrereleaseChannel.Type;
 
 const CHANNEL_RELEASE_LABELS: Record<PrereleaseChannel, string> = {
@@ -113,6 +120,7 @@ export const resolveNightlyReleaseMetadata = (
 ) => {
   const shortSha = sha.slice(0, 12);
   const version = `${baseVersion}-${channel}.${date}.${runNumber}`;
+
   return {
     baseVersion,
     version,
@@ -129,6 +137,7 @@ export const readDesktopBaseVersion = Effect.fn("readDesktopBaseVersion")(functi
   const path = yield* Path.Path;
   const workspaceRoot = rootDir ? path.resolve(rootDir) : yield* RepoRoot;
   const packageJsonPath = path.join(workspaceRoot, "apps/desktop/package.json");
+
   const packageJsonSource = yield* fs.readFileString(packageJsonPath).pipe(
     Effect.mapError(
       (cause) =>
@@ -139,6 +148,7 @@ export const readDesktopBaseVersion = Effect.fn("readDesktopBaseVersion")(functi
         }),
     ),
   );
+
   const packageJson = yield* decodeDesktopPackageJson(packageJsonSource).pipe(
     Effect.mapError(
       (cause) =>
@@ -149,6 +159,7 @@ export const readDesktopBaseVersion = Effect.fn("readDesktopBaseVersion")(functi
         }),
     ),
   );
+
   return yield* resolveNightlyTargetVersion(packageJson.version);
 });
 
@@ -175,6 +186,7 @@ export const writeNightlyReleaseOutput = Effect.fn("writeNightlyReleaseOutput")(
           }),
       ),
     );
+
     const serialized = entries.map(([key, value]) => `${key}=${value}\n`).join("");
     yield* fs.writeFileString(githubOutputPath, serialized, { flag: "a" }).pipe(
       Effect.mapError(

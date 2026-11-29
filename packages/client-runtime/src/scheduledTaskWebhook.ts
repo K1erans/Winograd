@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
+import { Match } from "effect";
 
 export const DEFAULT_WEBHOOK_PROMPT = "Handle this webhook:\n{{body}}";
 
@@ -15,6 +16,7 @@ export const DEFAULT_WEBHOOK_PROMPT = "Handle this webhook:\n{{body}}";
 export function parseMaxDeliveryAge(value: string): number | null | undefined {
   if (value.trim() === "") return null;
   const minutes = Number(value.trim());
+
   return Number.isInteger(minutes) && minutes > 0 && minutes <= MAX_WEBHOOK_DELIVERY_AGE_MINUTES
     ? minutes
     : undefined;
@@ -65,9 +67,37 @@ export function webhookFilterDrafts(
     id: nextWebhookFilterDraftId(),
     path: filter.path,
     op: filter.op,
-    value:
-      filter.op === "exists" ? "" : filter.op === "in" ? filter.value.join(", ") : filter.value,
+    value: filterDraftValue(filter),
   }));
+}
+
+function filterDraftValue(filter: ScheduledTaskWebhookFilter): string {
+  switch (filter.op) {
+    case "exists":
+      return "";
+    case "in":
+      return filter.value.join(", ");
+    default:
+      return filter.value;
+  }
+}
+
+function filterFromDraft(path: string, draft: WebhookFilterDraft) {
+  switch (draft.op) {
+    case "exists":
+      return { path, op: draft.op };
+    case "in":
+      return {
+        path,
+        op: draft.op,
+        value: draft.value
+          .split(",")
+          .map((item) => item.trim())
+          .filter((item) => item !== ""),
+      };
+    default:
+      return { path, op: draft.op, value: draft.value };
+  }
 }
 
 const decodeFilter = Schema.decodeUnknownOption(ScheduledTaskWebhookFilter);
@@ -83,48 +113,46 @@ export function parseWebhookFilterDrafts(
   if (drafts.length > MAX_WEBHOOK_FILTERS) {
     return { error: resolve(msg("Use at most {max} filters.", { max: MAX_WEBHOOK_FILTERS })) };
   }
+
   const filters: ScheduledTaskWebhookFilter[] = [];
+
   for (const [index, draft] of drafts.entries()) {
     const path = draft.path.trim();
-    const filter = decodeFilter(
-      draft.op === "exists"
-        ? { path, op: draft.op }
-        : draft.op === "in"
-          ? {
-              path,
-              op: draft.op,
-              value: draft.value
-                .split(",")
-                .map((item) => item.trim())
-                .filter((item) => item !== ""),
-            }
-          : { path, op: draft.op, value: draft.value },
-    );
+
+    const filter = decodeFilter(filterFromDraft(path, draft));
+
     if (Option.isNone(filter)) {
       return {
-        error:
-          draft.op === "exists"
-            ? resolve(
-                msg("Filter {number} needs a path under body, headers or query.", {
-                  number: index + 1,
-                }),
-              )
-            : draft.op === "in"
-              ? resolve(
-                  msg(
-                    "Filter {number} needs a path under body, headers or query, and at least one value.",
-                    { number: index + 1 },
-                  ),
-                )
-              : resolve(
-                  msg("Filter {number} needs a path under body, headers or query, and a value.", {
-                    number: index + 1,
-                  }),
-                ),
+        error: Match.value(draft.op).pipe(
+          Match.when("exists", () =>
+            resolve(
+              msg("Filter {number} needs a path under body, headers or query.", {
+                number: index + 1,
+              }),
+            ),
+          ),
+          Match.when("in", () =>
+            resolve(
+              msg(
+                "Filter {number} needs a path under body, headers or query, and at least one value.",
+                { number: index + 1 },
+              ),
+            ),
+          ),
+          Match.orElse(() =>
+            resolve(
+              msg("Filter {number} needs a path under body, headers or query, and a value.", {
+                number: index + 1,
+              }),
+            ),
+          ),
+        ),
       };
     }
+
     filters.push(filter.value);
   }
+
   return { filters };
 }
 

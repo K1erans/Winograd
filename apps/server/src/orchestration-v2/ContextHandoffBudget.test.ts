@@ -33,6 +33,7 @@ const decodeHandoff = Schema.decodeUnknownSync(OrchestrationV2ContextHandoff);
 
 const now = DateTime.makeUnsafe("2026-09-17T00:00:00Z");
 const threadId = ThreadId.make("thread:handoff");
+
 const providerThread: OrchestrationV2ProviderThread = {
   id: ProviderThreadId.make("provider-thread:target"),
   driver: ProviderDriverKind.make("codex"),
@@ -54,6 +55,7 @@ const providerThread: OrchestrationV2ProviderThread = {
   createdAt: now,
   updatedAt: now,
 };
+
 const message = (
   id: string,
   role: "user" | "assistant",
@@ -68,10 +70,12 @@ const message = (
   status: "interrupted",
   kind: role === "user" ? "user_message" : "assistant_message",
 });
+
 const messages = [
   message("item:one", "user", "Preserve every line.\n\n  And this indentation.\n"),
   message("item:two", "assistant", "Partial work: 日本語 🧪 مرحبا\n" + "x".repeat(600)),
 ];
+
 const handoff: OrchestrationV2ContextHandoff = {
   id: ContextHandoffId.make("handoff:one"),
   threadId,
@@ -104,6 +108,7 @@ describe("handoff budget", () => {
         itemIds: [messages[0]!.itemId],
       },
     });
+
     assert.equal(projected.summaryText, "");
     assert.isUndefined(projected.history);
     assert.isUndefined(projected.delivery);
@@ -127,6 +132,7 @@ describe("handoff budget", () => {
       completedAt: now,
       updatedAt: now,
     };
+
     const command = historicalMessage({
       ...base,
       type: "command_execution",
@@ -134,6 +140,7 @@ describe("handoff budget", () => {
       output: "Failure near the end: " + "界".repeat(300),
       exitCode: 1,
     });
+
     assert.equal(command?.role, "assistant");
     assert.equal(command?.kind, "command_execution");
     assert.include(command!.text, "Exit code: 1");
@@ -173,11 +180,13 @@ describe("handoff budget", () => {
       message("old", "assistant", "a".repeat(4_000)),
       messages[1]!,
     ];
+
     const selected = selectHistory({
       messages: candidates,
       coverage: "thread:handoff runs 1-4",
       budget: 3_000,
     });
+
     assert.deepEqual(selected.messages, messages);
     assert.equal(selected.omittedItems, 2);
     assert.isAtMost(historyCost(selected.messages, selected.context), 3_000);
@@ -185,6 +194,7 @@ describe("handoff budget", () => {
 
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
     const omitted = message("item:omitted", "assistant", "o".repeat(4_000));
+
     const selected = selectHistory({
       messages: [
         messages[0]!,
@@ -194,6 +204,7 @@ describe("handoff budget", () => {
       coverage: handoffCoverage({ threadId, coveredRunOrdinals: { from: 1, to: 46 }, items: [] }),
       budget: 3_000,
     });
+
     assert.deepEqual(selected.omittedItemIds, [omitted.itemId]);
     assert.include(selected.context, omitted.itemId);
   });
@@ -202,12 +213,14 @@ describe("handoff budget", () => {
     const candidates = Array.from({ length: 500 }, (_, i) =>
       message(`item:${i}`, i % 2 ? "assistant" : "user", '\u0000\\"🧪界'.repeat(15)),
     );
+
     for (const budget of [1_024, 4_000, 16_000]) {
       const selected = selectHistory({
         messages: candidates,
         coverage: "Retrieve omitted history",
         budget,
       });
+
       assert.isAtMost(historyCost(selected.messages, selected.context), budget);
       assert.isAbove(selected.omittedItems, 0);
     }
@@ -217,6 +230,7 @@ describe("handoff budget", () => {
     const candidates = Array.from({ length: 20 }, (_, index) =>
       message(`boundary:${index}`, "user", "Short request"),
     );
+
     for (let budget = 4_000; budget <= 9_000; budget++) {
       const selected = selectHistory({
         messages: candidates,
@@ -224,6 +238,7 @@ describe("handoff budget", () => {
         omittedItems: 90,
         budget,
       });
+
       assert.isAtMost(historyCost(selected.messages, selected.context), budget);
     }
   });
@@ -237,6 +252,7 @@ describe("handoff budget", () => {
       nativeContextEstimate: 0,
       modelContextWindow: 32_000,
     };
+
     assert.isBelow(handoffBudget(base), 16_000);
     assert.isBelow(handoffBudget({ ...base, nativeContextEstimate: 8_000 }), handoffBudget(base));
     assert.equal(handoffBudget({ ...base, userText: "界".repeat(30_000) }), 0);
@@ -250,6 +266,7 @@ describe("handoff budget", () => {
       }),
       0,
     );
+
     for (const sizeBytes of [100_000, 10 * 1024 * 1024]) {
       const attachments = [
         {
@@ -260,6 +277,7 @@ describe("handoff budget", () => {
           sizeBytes,
         },
       ];
+
       const withImage = handoffBudget({ ...base, attachments });
       assert.isAbove(withImage, 4_000);
       assert.isBelow(withImage, handoffBudget(base));
@@ -279,7 +297,9 @@ describe("handoff budget", () => {
         64_000,
       );
     }
+
     assert.equal(handoffBudget({ ...base, tokenCap: 2_000 }), 8_000);
+
     // The work reserve never takes more than half of a small local window.
     for (const [modelContextWindow, nativeContextEstimate, expected] of [
       [8_192, 0, 4_086],
@@ -299,6 +319,7 @@ describe("handoff budget", () => {
       maxTokens: 258_400,
       autoCompactThreshold: 32_000,
     };
+
     assert.isNull(
       contextUsageForHandoff({
         sameNativeThread: false,
@@ -351,6 +372,7 @@ describe("handoff budget", () => {
       reuseTelemetry: false,
       previousUsage: previous,
     });
+
     assert.equal(
       handoffBudget({
         tokenCap: 16_000,
@@ -390,6 +412,7 @@ describe("handoff budget", () => {
   });
   it("reserves context for image batches up to the attachment limit, honoring smaller known windows", () => {
     let previousBudget = 64_000;
+
     for (let count = 1; count <= PROVIDER_SEND_TURN_MAX_ATTACHMENTS; count++) {
       const input = {
         tokenCap: 16_000,
@@ -404,20 +427,26 @@ describe("handoff budget", () => {
           sizeBytes: 100_000,
         })),
       };
+
       const budget = handoffBudget(input);
       assert.isAtLeast(budget, 0);
       assert.isAtMost(budget, previousBudget);
       previousBudget = budget;
+
       if (count <= 3) assert.equal(budget, 64_000);
+
       if (count >= 4 && count <= 10) {
         assert.isAbove(budget, 0);
         assert.isBelow(budget, 64_000);
       }
+
       if (count === PROVIDER_SEND_TURN_MAX_ATTACHMENTS) assert.equal(budget, 0);
+
       if (budget > 0) {
         const selected = selectHistory({ messages, coverage: "Recover omitted history", budget });
         assert.isAtMost(historyCost(selected.messages, selected.context), budget);
       }
+
       assert.equal(handoffBudget({ ...input, modelContextWindow: 2_000_000 }), 64_000);
       // 20k window: half is reserved for work, then 27 prompt bytes and 8,192 per image.
       const smallWindowBudget = count === 1 ? 1_781 : 0;
@@ -452,6 +481,7 @@ describe("handoff delivery", () => {
     Effect.gen(function* () {
       const omittedBeforeDelivery = TurnItemId.make("item:omitted-during-preparation");
       const oversized = message("item:oversized", "user", "x".repeat(20_000));
+
       let durable: OrchestrationV2ContextHandoff = {
         ...handoff,
         history: {
@@ -461,6 +491,7 @@ describe("handoff delivery", () => {
           omittedItemIds: [omittedBeforeDelivery],
         },
       };
+
       const result = yield* deliverContextHandoffs({
         handoffs: [durable],
         providerThread,
@@ -472,6 +503,7 @@ describe("handoff delivery", () => {
             value.messages.map((item) => item.itemId),
             oversized.itemId,
           );
+
           return Effect.succeed(native);
         },
         persist: (value) =>
@@ -479,6 +511,7 @@ describe("handoff delivery", () => {
             durable = value;
           }),
       });
+
       assert.equal(durable.delivery?.status, native ? "injected" : "pending");
       yield* result.delivered;
       assert.equal(durable.delivery?.status, native ? "injected" : "inline");
@@ -496,6 +529,7 @@ describe("handoff delivery", () => {
       let durable = handoff;
       const history: unknown[] = [];
       const statuses: string[] = [];
+
       const input = {
         providerThread,
         budget: 16_000,
@@ -503,6 +537,7 @@ describe("handoff delivery", () => {
         inject: (value: ProviderAdapter.ProviderAdapterV2HistoricalContext) =>
           Effect.sync(() => {
             history.push(...historyResponseItems(value.messages, value.context));
+
             return true;
           }),
         persist: (value: OrchestrationV2ContextHandoff) =>
@@ -511,6 +546,7 @@ describe("handoff delivery", () => {
             statuses.push(value.delivery!.status);
           }),
       };
+
       const first = yield* deliverContextHandoffs({ ...input, handoffs: [durable] });
       assert.equal(first.context, "");
       assert.deepEqual(statuses, ["pending", "injected"]);
@@ -526,6 +562,7 @@ describe("handoff delivery", () => {
     () =>
       Effect.gen(function* () {
         let durable = handoff;
+
         const result = yield* deliverContextHandoffs({
           handoffs: [handoff],
           providerThread,
@@ -537,6 +574,7 @@ describe("handoff delivery", () => {
               durable = value;
             }),
         });
+
         assert.include(result.context, messages[0]!.text);
         assert.include(result.context, messages[1]!.text);
         assert.equal(durable.delivery?.status, "pending");
@@ -550,10 +588,12 @@ describe("handoff delivery", () => {
     () =>
       Effect.gen(function* () {
         let durable = handoff;
+
         const persist = (value: OrchestrationV2ContextHandoff) =>
           Effect.sync(() => {
             durable = value;
           });
+
         const compact = yield* deliverContextHandoffs({
           handoffs: [durable],
           providerThread,
@@ -563,9 +603,11 @@ describe("handoff delivery", () => {
           inject: () => Effect.succeed(false),
           persist,
         });
+
         yield* compact.delivered;
         assert.equal(compact.context, "");
         assert.isUndefined((() => durable.delivery)());
+
         const next = yield* deliverContextHandoffs({
           handoffs: [durable],
           providerThread,
@@ -574,6 +616,7 @@ describe("handoff delivery", () => {
           inject: () => Effect.succeed(false),
           persist,
         });
+
         assert.include(next.context, messages[0]!.text);
         yield* next.delivered;
         assert.equal(durable.delivery?.status, "inline");
@@ -586,7 +629,9 @@ describe("handoff delivery", () => {
         ...handoff,
         id: ContextHandoffId.make(`handoff:retry:${index}`),
       }));
+
       let captured: ProviderAdapter.ProviderAdapterV2HistoricalContext | undefined;
+
       const result = yield* deliverContextHandoffs({
         handoffs: many,
         providerThread,
@@ -595,10 +640,12 @@ describe("handoff delivery", () => {
         inject: (history) =>
           Effect.sync(() => {
             captured = history;
+
             return true;
           }),
         persist: () => Effect.void,
       });
+
       assert.equal(result.context, "");
       assert.isDefined(captured);
       assert.include(captured.context, "detailed coverage references omitted");
@@ -613,6 +660,7 @@ describe("handoff delivery", () => {
     Effect.gen(function* () {
       let durable = handoff;
       let calls = 0;
+
       const input = {
         providerThread,
         budget: 16_000,
@@ -626,11 +674,14 @@ describe("handoff delivery", () => {
             durable = value;
           }),
       };
+
       yield* deliverContextHandoffs({ ...input, handoffs: [durable] }).pipe(Effect.result);
       assert.equal(durable.delivery?.status, "pending");
+
       const retry = yield* deliverContextHandoffs({ ...input, handoffs: [durable] }).pipe(
         Effect.result,
       );
+
       assert.equal(retry._tag, "Failure");
       assert.equal(calls, 1);
     }),
@@ -646,6 +697,7 @@ describe("handoff delivery", () => {
           messages: [...messages, message("item:three", "assistant", "Latest result")],
         },
       };
+
       let delivered: ReadonlyArray<unknown> = [];
       yield* deliverContextHandoffs({
         handoffs: [handoff, extra],
@@ -655,6 +707,7 @@ describe("handoff delivery", () => {
         inject: (value) =>
           Effect.sync(() => {
             delivered = historyResponseItems(value.messages, value.context);
+
             return true;
           }),
         persist: () => Effect.void,
@@ -670,6 +723,7 @@ describe("handoff delivery", () => {
   it.effect("fails before delivery when even the coverage marker cannot fit", () =>
     Effect.gen(function* () {
       let calls = 0;
+
       const result = yield* deliverContextHandoffs({
         handoffs: [handoff],
         providerThread,
@@ -678,10 +732,12 @@ describe("handoff delivery", () => {
         inject: () =>
           Effect.sync(() => {
             calls++;
+
             return true;
           }),
         persist: () => Effect.void,
       }).pipe(Effect.result);
+
       assert.equal(result._tag, "Failure");
       assert.equal(calls, 0);
     }),

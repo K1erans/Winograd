@@ -13,6 +13,7 @@ export const WorkflowRunStatus = Schema.Literals([
   "skipped",
   "cancelled",
 ]);
+
 export type WorkflowRunStatus = typeof WorkflowRunStatus.Type;
 
 /**
@@ -27,6 +28,7 @@ export const WorkflowRunSubject = Schema.Struct({
   title: Schema.String,
   url: Schema.NullOr(Schema.String),
 });
+
 export type WorkflowRunSubject = typeof WorkflowRunSubject.Type;
 
 export const WorkflowRun = Schema.Struct({
@@ -56,6 +58,7 @@ export const WorkflowRun = Schema.Struct({
   updatedAt: Schema.String,
   endedAt: Schema.NullOr(Schema.String),
 });
+
 export type WorkflowRun = typeof WorkflowRun.Type;
 
 export const WorkflowStep = Schema.Struct({
@@ -78,6 +81,7 @@ export const WorkflowStep = Schema.Struct({
   startedAt: Schema.String,
   endedAt: Schema.NullOr(Schema.String),
 });
+
 export type WorkflowStep = typeof WorkflowStep.Type;
 
 /** A question a run asked. Answer it with a signal to its run and name. */
@@ -94,6 +98,7 @@ export const WorkflowQuestion = Schema.Struct({
     Schema.Struct({ threadId: Schema.String, environmentId: Schema.NullOr(Schema.String) }),
   ),
 });
+
 export type WorkflowQuestion = typeof WorkflowQuestion.Type;
 
 /** Where a workflow takes requests. `path` holds the hook's secret. */
@@ -102,6 +107,7 @@ export const WorkflowHook = Schema.Struct({
   name: Schema.String,
   path: Schema.String,
 });
+
 export type WorkflowHook = typeof WorkflowHook.Type;
 
 /** What a client shows of workflows: recent runs, newest first, and the questions still open. */
@@ -114,6 +120,7 @@ export const WorkflowSummary = Schema.Struct({
   /** The kinds of question it declares, in that order, each with its label. Absent when none. */
   asks: Schema.optional(Schema.Array(Schema.Struct({ kind: Schema.String, label: Schema.String }))),
 });
+
 export type WorkflowSummary = typeof WorkflowSummary.Type;
 
 /** Something wrong with the definitions: in `file` when it is one file's, at `line` when it names one. */
@@ -122,6 +129,7 @@ export const WorkflowDefinitionProblem = Schema.Struct({
   file: Schema.optional(Schema.String),
   line: Schema.optional(Schema.Number),
 });
+
 export type WorkflowDefinitionProblem = typeof WorkflowDefinitionProblem.Type;
 
 /** Which loading of the definitions file is running, and what is wrong with the file now. */
@@ -140,6 +148,7 @@ export const WorkflowDefinitionFile = Schema.Struct({
   workflows: Schema.Array(Schema.String),
   problems: Schema.Array(WorkflowDefinitionProblem),
 });
+
 export type WorkflowDefinitionFile = typeof WorkflowDefinitionFile.Type;
 
 /** The files that define this server's workflows. */
@@ -153,21 +162,26 @@ export const WorkflowDefinitionFiles = Schema.Struct({
   problems: Schema.Array(WorkflowDefinitionProblem),
   ...WorkflowDefinitionState.fields,
 });
+
 export type WorkflowDefinitionFiles = typeof WorkflowDefinitionFiles.Type;
 
 export const WorkflowDefinitionGetInput = Schema.Struct({});
+
 /** A file by its name in the folder. Saving a name that is not there yet makes the file. */
 export const WorkflowDefinitionSaveInput = Schema.Struct({
   name: Schema.String,
   source: Schema.String,
 });
+
 export const WorkflowDefinitionDeleteInput = Schema.Struct({ name: Schema.String });
+
 export const WorkflowDefinitionChangeResult = Schema.Struct({
   /** The file was written or deleted. */
   changed: Schema.Boolean,
   /** Empty when the change is what runs now. With `changed`, why it does not run yet. */
   problems: Schema.Array(WorkflowDefinitionProblem),
 });
+
 export type WorkflowDefinitionChangeResult = typeof WorkflowDefinitionChangeResult.Type;
 
 export const WorkflowRunsSnapshot = Schema.Struct({
@@ -186,7 +200,9 @@ export const WorkflowCounts = Schema.Struct({
   /** Runs there have ever been, so a client knows whether workflows are in use at all. */
   total: Schema.Number,
 });
+
 export type WorkflowCounts = typeof WorkflowCounts.Type;
+
 export type WorkflowRunsSnapshot = typeof WorkflowRunsSnapshot.Type;
 
 /** What changed in the runs list since the last frame a watcher was sent. */
@@ -206,6 +222,7 @@ export const WorkflowRunsChange = Schema.TaggedStruct("changed", {
  * since the last frame. A server older than `changes` ignores it and sends whole lists.
  */
 export const WorkflowRunsUpdate = Schema.Union([WorkflowRunsSnapshot, WorkflowRunsChange]);
+
 export type WorkflowRunsUpdate = typeof WorkflowRunsUpdate.Type;
 
 /** The list once `update` is applied, in the order the server lists runs: newest first. */
@@ -215,11 +232,13 @@ export function applyWorkflowRunsUpdate(
 ): WorkflowRunsSnapshot {
   if (!("_tag" in update)) return update;
   const base = snapshot ?? { workflows: [], runs: [], questions: [] };
+
   // Stable sorts, so entries of the same moment keep the order they were sent in.
   const runs = merged(base.runs, update.runs, update.removed, (run) => run.runId).sort(
     (left, right) =>
       left.startedAt === right.startedAt ? 0 : left.startedAt < right.startedAt ? 1 : -1,
   );
+
   const questions = merged(
     base.questions,
     update.questions,
@@ -228,6 +247,7 @@ export function applyWorkflowRunsUpdate(
   ).sort((left, right) =>
     left.askedAt === right.askedAt ? 0 : left.askedAt < right.askedAt ? -1 : 1,
   );
+
   return { ...base, runs, questions };
 }
 
@@ -244,13 +264,17 @@ function merged<A>(
 ): Array<A> {
   const fresh = new Map(changed.map((entry) => [key(entry), entry]));
   const left = new Set(gone);
+
   const kept = held.flatMap((entry) => {
     const id = key(entry);
+
     if (left.has(id)) return [];
     const next = fresh.get(id);
     fresh.delete(id);
+
     return [next ?? entry];
   });
+
   return [...fresh.values(), ...kept];
 }
 
@@ -270,12 +294,15 @@ export const WorkflowRunsAboutInput = Schema.Struct({
   issue: Schema.optionalKey(IssueRef),
   pullRequest: Schema.optionalKey(PullRequestRef),
 });
+
 export type WorkflowRunsAboutInput = typeof WorkflowRunsAboutInput.Type;
+
 /** Those runs, newest first and 500 at most, with the questions they have open. */
 export const WorkflowRunsAbout = Schema.Struct({
   runs: Schema.Array(WorkflowRun),
   questions: Schema.Array(WorkflowQuestion),
 });
+
 export type WorkflowRunsAbout = typeof WorkflowRunsAbout.Type;
 
 /**
@@ -291,6 +318,7 @@ export const WorkflowRunReference = Schema.Struct({
   steps: Schema.Array(Schema.String),
   origin: Schema.Literals(["trigger", "step"]),
 });
+
 export type WorkflowRunReference = typeof WorkflowRunReference.Type;
 
 /**
@@ -303,6 +331,7 @@ export const WorkflowReferenceKind = {
   thread: "thread",
   url: "url",
 } as const;
+
 export const WorkflowIssueAddress = IssueRef;
 export const WorkflowPullRequestAddress = PullRequestRef;
 
@@ -312,6 +341,7 @@ export const WorkflowRunDetail = Schema.Struct({
   steps: Schema.Array(WorkflowStep),
   references: Schema.Array(WorkflowRunReference),
 });
+
 export type WorkflowRunDetail = typeof WorkflowRunDetail.Type;
 
 /** A person's answer to a `WorkflowQuestion`: one of its choices and, if they gave one, why. */

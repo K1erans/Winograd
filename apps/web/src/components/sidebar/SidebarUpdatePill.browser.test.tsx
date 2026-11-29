@@ -7,14 +7,24 @@ import { act, render } from "../../../test/render";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
-const mocks = vi.hoisted(() => {
+interface UpdatePillMocks {
+  update: DesktopUpdateState | null;
+  hasUpdates: boolean;
+  rows: ReadonlyArray<UpdateEverythingRow>;
+  subscribe: (listener: () => void) => () => boolean;
+  notify: () => void;
+}
+
+const mocks = vi.hoisted((): UpdatePillMocks => {
   const listeners = new Set<() => void>();
+
   return {
-    update: null as DesktopUpdateState | null,
+    update: null,
     hasUpdates: false,
-    rows: [] as ReadonlyArray<UpdateEverythingRow>,
+    rows: [],
     subscribe: (listener: () => void) => {
       listeners.add(listener);
+
       return () => listeners.delete(listener);
     },
     notify: () => {
@@ -22,6 +32,7 @@ const mocks = vi.hoisted(() => {
     },
   };
 });
+
 vi.mock("../../state/desktopUpdate", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/desktopUpdate")>()),
   useDesktopUpdateState: (await import("react")).useSyncExternalStore.bind(
@@ -30,11 +41,13 @@ vi.mock("../../state/desktopUpdate", async (importOriginal) => ({
     () => mocks.update,
   ),
 }));
+
 // The pill only renders in the desktop app.
 vi.mock("../../env", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../env")>()),
   isElectron: true,
 }));
+
 vi.mock("./useUpdateEverything", () => ({
   useUpdateEverything: () => ({
     hasUpdates: mocks.hasUpdates,

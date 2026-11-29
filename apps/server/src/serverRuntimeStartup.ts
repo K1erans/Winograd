@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
+import type * as Types from "effect/Types";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -108,15 +109,18 @@ export const makeCommandGate = Effect.gen(function* () {
   const commandWorker = Effect.forever(
     Queue.take(commandQueue).pipe(Effect.flatMap((command) => command.run)),
   );
+
   yield* Effect.forkScoped(commandWorker);
 
   const enqueueCommand = Effect.fn("serverRuntimeStartup.enqueueCommand")(function* <A, E>(
     effect: Effect.Effect<A, E>,
   ): Effect.fn.Return<A, E | ServerRuntimeStartupError> {
     const readinessState = yield* Ref.get(commandReadinessState);
+
     if (readinessState === "ready") {
       return yield* effect;
     }
+
     if (readinessState !== "pending") {
       return yield* readinessState;
     }
@@ -129,6 +133,7 @@ export const makeCommandGate = Effect.gen(function* () {
         Effect.flatMap((exit) => settleQueuedCommand(result, exit)),
       ),
     });
+
     return yield* Deferred.await(result);
   });
 
@@ -193,11 +198,14 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   settings = DEFAULT_SERVER_SETTINGS,
 ) {
   const git = yield* GitVcsDriver.GitVcsDriver;
+
   const workspaceRoots = [
     ...new Set(
-      projects
-        .filter((project) => resolveProjectSettings(settings, project.id).settings.defaultAutoPull)
-        .map((project) => project.workspaceRoot),
+      projects.flatMap((project) =>
+        resolveProjectSettings(settings, project.id).settings.defaultAutoPull
+          ? [project.workspaceRoot]
+          : [],
+      ),
     ),
   ];
 
@@ -209,6 +217,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         const status = yield* git
           .statusDetails(cwd)
           .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+
         if (
           !status.isRepo ||
           !status.isDefaultBranch ||
@@ -228,6 +237,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
                     ? "working-tree-changes"
                     : "local-commits",
           });
+
           return;
         }
 
@@ -276,6 +286,7 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
 
   if (serverConfig.autoBootstrapProjectFromCwd) {
     const threadModelSelection = getAutoBootstrapThreadModelSelection();
+
     const bootstrapped = yield* projects
       .bootstrap({
         commandId: CommandId.make(yield* randomUUID),
@@ -292,14 +303,18 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
             ),
         }),
       );
+
     if (bootstrapped === undefined) return {} satisfies AutoBootstrapWelcomeTargets;
     const { project } = bootstrapped;
+
     const existingThread = (yield* threads.listActiveShellIndex()).find(
       (thread) => thread.projectId === project.id && isListedThreadLineage(thread.lineage),
     );
+
     if (existingThread === undefined) {
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const settings = yield* serverSettings.getSettings;
+
       const launched = yield* threadLaunch
         .launch({
           commandId: CommandId.make(yield* randomUUID),
@@ -330,6 +345,7 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
               }).pipe(Effect.as(undefined)),
           }),
         );
+
       bootstrapProjectId = project.id;
       bootstrapThreadId = launched?.threadId;
     } else {
@@ -338,17 +354,22 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
     }
   }
 
-  return {
-    ...(bootstrapProjectId ? { bootstrapProjectId } : {}),
-    ...(bootstrapThreadId ? { bootstrapThreadId } : {}),
-  } satisfies AutoBootstrapWelcomeTargets;
+  const targets: Types.Mutable<AutoBootstrapWelcomeTargets> = {};
+
+  if (bootstrapProjectId) targets.bootstrapProjectId = bootstrapProjectId;
+
+  if (bootstrapThreadId) targets.bootstrapThreadId = bootstrapThreadId;
+
+  return targets;
 });
 
 const resolveStartupBrowserTarget = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+
   const baseTarget =
     serverConfig.devUrl?.toString() ?? resolveLocalOrigin(serverConfig.host, serverConfig.port);
+
   return serverConfig.mode === "desktop"
     ? baseTarget
     : yield* serverAuth.issueStartupPairingUrl(baseTarget);
@@ -369,9 +390,11 @@ export const maybeOpenBrowser = Effect.fn("serverRuntimeStartup.maybeOpenBrowser
   target: string,
 ) {
   const serverConfig = yield* ServerConfig.ServerConfig;
+
   if (serverConfig.noBrowser) {
     return;
   }
+
   const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
 
   yield* externalLauncher.launchBrowser(target).pipe(
@@ -408,6 +431,7 @@ export const startEffectWorkerWithRelay = Effect.fn(
       if (Exit.isSuccess(exit)) {
         return Effect.void;
       }
+
       return Ref.getAndSet(input.workerFiberRef, null).pipe(
         Effect.flatMap((ownedWorkerFiber) =>
           ownedWorkerFiber === null
@@ -446,6 +470,7 @@ const runOrderedV2StartupPhases = Effect.fn("serverRuntimeStartup.runOrderedV2St
     yield* input.recoverDelegatedTasks;
     yield* input.startEffectWorker;
     const bootstrap = yield* input.autoBootstrap;
+
     return { recovery, bootstrap } as const;
   },
 );
@@ -479,9 +504,11 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         }),
       );
       const workerFiber = yield* Ref.getAndSet(effectWorkerFiber, null);
+
       if (workerFiber !== null) {
         yield* Fiber.interrupt(workerFiber).pipe(Effect.ignore);
       }
+
       yield* providerRuntimeRecovery.prepareForShutdown.pipe(
         Effect.ensuring(providerSessions.shutdown),
       );
@@ -531,6 +558,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     const welcomeBase = yield* resolveWelcomeBase;
     const environment = yield* serverEnvironment.getDescriptor;
     const legacyMigrationThreadCount = yield* legacyV1ThreadImporter.pendingThreadCount;
+
     if (legacyMigrationThreadCount > 0) {
       yield* lifecycleEvents.publish({
         version: 1,
@@ -541,6 +569,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         },
       });
     }
+
     const { recovery, bootstrap: bootstrapTargets } = yield* runOrderedV2StartupPhases({
       importLegacyShells: runStartupPhase(
         "orchestration-v2.legacy-v1.import-shells",
@@ -575,12 +604,14 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         : Effect.succeed({})
       ).pipe(Effect.map((targets): AutoBootstrapWelcomeTargets => targets)),
     });
+
     yield* Effect.logInfo("V2 orchestration recovery completed", recovery);
     // Runs after activation: the status check fetches every enabled project's
     // remote, and awaiting it here held command readiness for that long.
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
     const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+
     const autoPullEnabledProjects = Effect.gen(function* () {
       const projects = yield* projectStore.listShells();
       const settings = yield* serverSettings.getSettings;
@@ -590,16 +621,19 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         Effect.logWarning("Failed to load projects for automatic pull", { cause }),
       ),
     );
+
     // Status subscriptions only poll roots someone views, so unviewed roots are pulled here.
     const autoPullOnFetchInterval = Effect.gen(function* () {
       const interval = yield* automaticFetchInterval;
       yield* Effect.sleep(
         Duration.isZero(interval) ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL : interval,
       );
+
       if (!Duration.isZero(interval) && (yield* backgroundPolicy.shouldRunHostWork)) {
         yield* autoPullEnabledProjects;
       }
     }).pipe(Effect.forever);
+
     yield* runStartupPhase("projects.auto-pull", autoPullEnabledProjects).pipe(
       Effect.andThen(autoPullOnFetchInterval),
       forkParked,
@@ -612,6 +646,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           : Effect.logInfo("Hydrated legacy v1 thread transcripts", summary),
       ),
     );
+
     yield* (
       legacyMigrationThreadCount > 0
         ? importPendingTranscripts.pipe(
@@ -638,6 +673,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           }),
           Effect.ignoreCause({ log: true }),
         );
+
         if (serverConfig.startupPresentation === "headless") {
           yield* Effect.logDebug("startup phase: headless access info");
           const output = yield* headlessServeOutput({ serviceManaged: launcher.managed });
@@ -645,9 +681,11 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         } else {
           yield* Effect.logDebug("startup phase: browser open check");
           const startupBrowserTarget = yield* resolveStartupBrowserTarget;
+
           if (serverConfig.mode !== "desktop") {
             yield* announceStartupPairingUrl(startupBrowserTarget);
           }
+
           yield* runStartupPhase("browser.open", maybeOpenBrowser(startupBrowserTarget));
         }
       }),
@@ -688,11 +726,10 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       lifecycleEvents.publish({
         version: 1,
         type: "ready",
-        payload: {
-          at: DateTime.formatIso(yield* DateTime.now),
-          environment,
-          ...(updateOutcome === undefined ? {} : { updateOutcome }),
-        },
+        payload:
+          updateOutcome === undefined
+            ? { at: DateTime.formatIso(yield* DateTime.now), environment }
+            : { at: DateTime.formatIso(yield* DateTime.now), environment, updateOutcome },
       }),
     );
     yield* Effect.logDebug("startup phase: complete");
@@ -713,12 +750,14 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     Effect.exit(startup).pipe(
       Effect.flatMap((startupExit) => {
         if (Exit.isSuccess(startupExit)) return Effect.void;
+
         const error = new ServerRuntimeStartupError({
           mode: serverConfig.mode,
           host: serverConfig.host ?? null,
           port: serverConfig.port,
           cause: startupExit.cause,
         });
+
         return Effect.logError("server runtime startup failed", {
           cause: Cause.pretty(startupExit.cause),
         }).pipe(

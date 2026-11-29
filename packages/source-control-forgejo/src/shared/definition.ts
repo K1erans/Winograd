@@ -18,6 +18,7 @@ import {
 import { icon } from "./icon.ts";
 
 const CHECKOUT_COMMAND = /^(?:gt\s+pr|tea\s+(?:pr|pulls?))\s+(?:checkout|co)\s+(.+)$/i;
+
 const CHANGE_REQUEST_REFERENCE =
   /^https?:\/\/[^/\s]+\/(?:[^/\s]+\/)+[^/\s]+\/pulls\/(\d+)(?:[/?#].*)?$/i;
 
@@ -31,6 +32,7 @@ const KIND = SourceControlProviderKind.make("forgejo");
 
 function isForgejoHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
+
   return (
     host === "codeberg.org" ||
     host.split(".").includes("forgejo") ||
@@ -46,8 +48,10 @@ const changeRequestHeadRef = (number: number) => `refs/pull/${number}/head`;
  */
 function resolvedWebUrl(identity: ChangeRequestHostIdentity): URL | null {
   if (!identity?.webUrl) return null;
+
   try {
     const url = new URL(identity.webUrl);
+
     return url.protocol === "http:" || url.protocol === "https:" ? url : null;
   } catch {
     return null;
@@ -57,15 +61,19 @@ function resolvedWebUrl(identity: ChangeRequestHostIdentity): URL | null {
 /** A server's identity includes its port, which only its web URL or an HTTP remote names. */
 function changeRequestHost(identity: ChangeRequestHostIdentity): string {
   const web = resolvedWebUrl(identity);
+
   if (web) return web.host.toLowerCase();
+
   try {
     const remote = new URL(identity?.locator?.remoteUrl ?? "");
+
     if (remote.protocol === "http:" || remote.protocol === "https:") {
       return remote.host.toLowerCase();
     }
   } catch {
     // SSH remotes do not name the web server.
   }
+
   return projectChangeRequestHost(identity, KIND);
 }
 
@@ -97,6 +105,7 @@ export const definition = defineSourceControl({
   // A server's identity includes its port, so the link carries it.
   parseChangeRequestUrl: (url) => {
     const link = parseChangeRequestPath(url, CHANGE_REQUEST_PATH);
+
     return link === null ? null : { ...link, authority: url.host.toLowerCase() };
   },
   // `/issues/` is too generic a path to believe from a host not named after Forgejo or Gitea,
@@ -110,6 +119,7 @@ export const definition = defineSourceControl({
     // A mount path may itself contain `src/branch/`, so a `.git` path is always the clone URL.
     if (url.pathname.replace(/\/$/u, "").endsWith(".git")) return null;
     const repositoryUrl = repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH);
+
     // Elsewhere the same path is a GitLab project nested under groups named `src` and `branch`.
     return repositoryUrl === null || known ? repositoryUrl : url.href;
   },
@@ -141,8 +151,10 @@ export const definition = defineSourceControl({
   isChangeRequestInRepository: (identity, link) => {
     if (!isChangeRequestAuthorityOfProject(identity, link)) return false;
     const web = resolvedWebUrl(identity);
+
     if (!web)
       return isChangeRequestInProjectRepository(changeRequestHost(identity), identity, link);
+
     return (
       web.host.toLowerCase() === (link.authority ?? link.host).toLowerCase() &&
       canonicalRepositoryPath(web.pathname.replace(/^\/+|\/+$/g, "")) ===
@@ -152,12 +164,15 @@ export const definition = defineSourceControl({
   // A server mounted below a path serves only repositories under that mount.
   canReadChangeRequestOnHost: (identity, link) => {
     const web = resolvedWebUrl(identity);
+
     if (!web) return isChangeRequestOnProjectHost(changeRequestHost(identity), identity, link);
+
     const mount = web.pathname
       .replace(/^\/+|\/+$/g, "")
       .split("/")
       .slice(0, -2)
       .join("/");
+
     return (
       web.host.toLowerCase() === (link.authority ?? link.host).toLowerCase() &&
       (!mount || link.repository.toLowerCase().startsWith(`${mount.toLowerCase()}/`))

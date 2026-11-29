@@ -45,6 +45,7 @@ export function slideFonts(deck: PresentationHandle, fonts: FontFaceSet) {
       bold: requested.bold && source.weight === 700,
       italic: requested.italic && source.style === "italic",
     };
+
     // The worker holds this deck's faces alone, so the names only need to differ from each other.
     const css = names.get(wantKey(want)) ?? `slide-${names.size}`;
     const key = faceKey(want, style);
@@ -144,6 +145,7 @@ export function slideFonts(deck: PresentationHandle, fonts: FontFaceSet) {
      */
     load: async (text: DeckText) => {
       const regular = { bold: false, italic: false };
+
       // The engine lays no text out without a face, so a deck that names none gets PowerPoint's own default.
       const families =
         text.families.length > 0 ? text.families : [{ name: "Calibri", styles: [regular] }];

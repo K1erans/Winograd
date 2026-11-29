@@ -44,10 +44,12 @@ const makeCopiedCheckout = Effect.acquireRelease(
       ["-c", "index.version=2", `--work-tree=${source}`, "read-tree", "--reset", "-u", tree],
       env,
     );
+
     // Old mtimes keep every entry clear of Git's racy-clean re-read.
     for (const name of ["a.txt", "nested/b.txt", "run.sh", ".gitattributes"]) {
       NodeFS.utimesSync(NodePath.join(source, name), 1_000_000, 1_000_000);
     }
+
     git(
       repo,
       ["-c", "index.version=2", `--work-tree=${source}`, "update-index", "-q", "--refresh"],
@@ -57,6 +59,7 @@ const makeCopiedCheckout = Effect.acquireRelease(
     NodeChildProcess.execFileSync("cp", ["-a", source, copy]);
     // Setup ran the filter itself; only reads after this point count.
     NodeFS.rmSync(NodePath.join(root, "clean-runs"), { force: true });
+
     return { root, repo, source, sourceIndex, copy };
   }),
   ({ root }) => Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
@@ -85,6 +88,7 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
       assert.isNotNull(restated);
       const copyIndex = NodePath.join(root, "copy.index");
       NodeFS.writeFileSync(copyIndex, restated!);
+
       const status = git(
         repo,
         [`--work-tree=${copy}`, "status", "--porcelain", "--untracked-files=no"],
@@ -92,6 +96,7 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
           GIT_INDEX_FILE: copyIndex,
         },
       );
+
       assert.equal(status, "");
       assert.isFalse(NodeFS.existsSync(NodePath.join(root, "clean-runs")));
     }),

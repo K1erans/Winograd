@@ -19,6 +19,7 @@ export class PendingSettleScripts extends Context.Service<
 
 export const layer = Layer.sync(PendingSettleScripts, () => {
   const counts = new Map<ThreadId, number>();
+
   return {
     has: (threadId) => counts.has(threadId),
     track: (threadId) => (effect) =>
@@ -28,6 +29,7 @@ export const layer = Layer.sync(PendingSettleScripts, () => {
         () =>
           Effect.sync(() => {
             const count = (counts.get(threadId) ?? 1) - 1;
+
             if (count === 0) counts.delete(threadId);
             else counts.set(threadId, count);
           }),

@@ -26,10 +26,12 @@ export default function ProviderAuthTerminal({
   useEffect(() => {
     if (!surface) return;
     const delta = offset - written.current;
+
     if (delta > 0 && delta <= output.length) surface.write(output.slice(-delta));
     else if (delta !== 0) surface.resetAndWrite(output);
     written.current = offset;
   }, [surface, output, offset]);
+
   const mountSurface = (element: HTMLDivElement) => {
     let disposed = false;
     let created: GhosttyTerminalSurface | null = null;
@@ -52,19 +54,23 @@ export default function ProviderAuthTerminal({
       .then((terminal) => {
         if (disposed) {
           terminal.dispose();
+
           return;
         }
+
         created = terminal;
         written.current = 0;
         setSurface(terminal);
       })
       .catch(() => setError(gt("Could not load the sign-in terminal. Cancel and retry sign-in.")));
+
     return () => {
       disposed = true;
       created?.dispose();
       setSurface(null);
     };
   };
+
   return (
     <>
       <div

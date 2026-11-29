@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const files = new Map<string, { text: string; deleted: boolean }>();
+
 const failMode = vi.hoisted(() => ({
+  // SAFETY: widens an initial value to the type later writes use, which is always sound.
   current: "none" as "none" | "write" | "move",
   cleanupFails: false,
 }));
@@ -13,7 +15,7 @@ vi.mock("expo-file-system", () => ({
     readonly parentDirectory: { readonly uri: string };
 
     constructor(parent: string | { readonly uri: string }, name?: string) {
-      const parentUri = typeof parent === "string" ? parent : parent.uri;
+      const parentUri = Predicate.isString(parent) ? parent : parent.uri;
       this.uri = name ? `${parentUri}/${name}` : parentUri;
       this.name = name ?? this.uri.split("/").at(-1) ?? "file";
       this.parentDirectory = { uri: parentUri };
@@ -29,6 +31,7 @@ vi.mock("expo-file-system", () => ({
 
     async write(text: string): Promise<void> {
       await Promise.resolve(); // Exercise asynchronous file-write rejection.
+
       if (failMode.current === "write") throw new Error("disk full");
       files.set(this.uri, { text, deleted: false });
     }
@@ -36,6 +39,7 @@ vi.mock("expo-file-system", () => ({
     moveSync(destination: { readonly uri: string }): void {
       if (failMode.current === "move") throw new Error("rename failed");
       const entry = files.get(this.uri);
+
       if (!entry) throw new Error("missing staged file");
       files.set(destination.uri, entry);
       files.delete(this.uri);
@@ -43,6 +47,7 @@ vi.mock("expo-file-system", () => ({
 
     delete(): void {
       if (failMode.cleanupFails) throw new Error("cleanup failed");
+
       if (!files.has(this.uri)) throw new Error("missing file");
       files.delete(this.uri);
     }
@@ -51,6 +56,7 @@ vi.mock("expo-file-system", () => ({
 
 import { writeFileAtomically } from "./atomic-file";
 import { File as ExpoFile } from "expo-file-system";
+import { Predicate } from "effect";
 
 const DIRECTORY_URI = "file:///documents/thread-outbox";
 

@@ -1,30 +1,38 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import * as TanStackSourceApi from "./TanStackSourceApi.ts";
 import * as TanStackSourceIssueTracker from "./TanStackSourceIssueTracker.ts";
 
 const target = { cwd: "/repo", host: "source.tanstack.com", scope: "TanStack/ai" };
 
-function withApi(routes: Readonly<Record<string, unknown>>) {
+function withApi(routes: Readonly<Record<string, Schema.Json>>) {
   const paths: Array<string> = [];
   const writes: Array<readonly [string, string, unknown]> = [];
+
   const request = (input: TanStackSourceApi.TanStackSourceApiRequest) => {
     paths.push(input.path);
+
     if (input.method !== undefined && input.method !== "GET") {
       writes.push([input.method, input.path, input.body]);
+
       return Effect.succeed("{}");
     }
+
     const body = routes[input.path];
+
     return body === undefined
       ? Effect.die(`unexpected ${input.path}`)
       : Effect.succeed(JSON.stringify(body));
   };
+
   const api = TanStackSourceApi.TanStackSourceApi.of({
     request,
     response: (input) =>
       request(input).pipe(Effect.map((text) => ({ status: 200, headers: {}, text }))),
   });
+
   return {
     paths,
     writes,
@@ -55,8 +63,10 @@ describe("TanStackSourceIssueTracker", () => {
         next: null,
       },
     });
+
     return Effect.gen(function* () {
       const issues = yield* tracker;
+
       const first = yield* issues.listIssues({
         ...target,
         involvement: "all",
@@ -64,6 +74,7 @@ describe("TanStackSourceIssueTracker", () => {
         limit: 2,
         sort: "created",
       });
+
       assert.deepStrictEqual(
         first.items.map((issue) => [issue.key, issue.state.category]),
         [
@@ -73,6 +84,7 @@ describe("TanStackSourceIssueTracker", () => {
       );
       assert.strictEqual(first.items[0]?.url, "https://source.tanstack.com/@TanStack/ai/issues/4");
       assert.isNotNull(first.nextCursor);
+
       const second = yield* issues.listIssues({
         ...target,
         involvement: "all",
@@ -81,6 +93,7 @@ describe("TanStackSourceIssueTracker", () => {
         sort: "created",
         cursor: first.nextCursor!,
       });
+
       assert.deepStrictEqual(
         second.items.map((issue) => issue.key),
         ["1"],
@@ -112,6 +125,7 @@ describe("TanStackSourceIssueTracker", () => {
         fixedBy: [{ number: 2221, title: "fix(ai-mcp): follow the spec", state: "open" }],
       },
     });
+
     return Effect.gen(function* () {
       const issues = yield* tracker;
       const issue = yield* issues.getIssue({ ...target, key: "2219" });
@@ -156,8 +170,10 @@ describe("TanStackSourceIssueTracker", () => {
         next: null,
       },
     });
+
     return Effect.gen(function* () {
       const issues = yield* tracker;
+
       const page = yield* issues.listIssues({
         ...target,
         involvement: "assigned",
@@ -167,6 +183,7 @@ describe("TanStackSourceIssueTracker", () => {
         limit: 50,
         sort: "created",
       });
+
       assert.deepStrictEqual(
         page.items.map((issue) => issue.key),
         ["1"],
@@ -177,6 +194,7 @@ describe("TanStackSourceIssueTracker", () => {
 
   it.effect("writes each changed field on its own route, clearing labels and assignees", () => {
     const { tracker, writes } = withApi({});
+
     return Effect.gen(function* () {
       const issues = yield* tracker;
       yield* issues.update!({ ...target, key: "7", title: "New title", labels: [], assignees: [] });
@@ -192,10 +210,13 @@ describe("TanStackSourceIssueTracker", () => {
 
   it.effect("sends nothing for a key that is not an issue number", () => {
     const { tracker, paths } = withApi({ "/user": { username: "alice" } });
+
     return Effect.gen(function* () {
       const issues = yield* tracker;
+
       for (const key of ["7/labels", "7/../8", "7?state=open", "0", "x"]) {
         const issue = { ...target, key };
+
         const exits = yield* Effect.forEach(
           [
             issues.getIssue(issue),
@@ -206,12 +227,14 @@ describe("TanStackSourceIssueTracker", () => {
           ],
           (effect) => Effect.exit(effect),
         );
+
         assert.deepStrictEqual(
           exits.map((exit) => exit._tag),
           ["Failure", "Failure", "Failure", "Failure", "Failure"],
           key,
         );
       }
+
       // Reading an issue asks for the viewer alongside it.
       assert.deepStrictEqual(
         paths.filter((path) => path !== "/user"),

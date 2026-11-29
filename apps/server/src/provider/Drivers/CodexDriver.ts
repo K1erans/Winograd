@@ -29,7 +29,7 @@ import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
   checkCodexProviderStatus,
   makeCodexAppServerHelper,
-  makePendingCodexProvider,
+  buildPendingCodexProvider,
   makeCodexSkillsProbe,
   probeCodexUsageLimits,
   withCodexAppServerClient,
@@ -66,6 +66,7 @@ import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -74,12 +75,15 @@ const CODEX_STANDALONE_HOME_PATTERN = /^(.*)\/packages\/standalone\//is;
 function codexStandaloneHome(commandPath: string): string | null {
   // Slash replacement preserves indices; Unicode lowercasing can change the path length.
   const match = CODEX_STANDALONE_HOME_PATTERN.exec(commandPath.replaceAll("\\", "/"));
+
   if (!match) {
     return null;
   }
+
   const home = match[1]!;
   // Keep root separators: `C:` is drive-relative, and an empty home is not `/`.
   const isRoot = home === "" || /^[a-z]:$/i.test(home);
+
   return commandPath.slice(0, home.length + (isRoot ? 1 : 0));
 }
 
@@ -113,6 +117,7 @@ function withCodexNativeLatestVersion(
   http: HttpClient.HttpClient,
 ): ProviderMaintenanceCapabilities {
   if (capabilities.update?.lockKey !== `${DRIVER_KIND}-native`) return capabilities;
+
   return {
     ...capabilities,
     latestVersion: null,
@@ -189,17 +194,22 @@ export const CodexDriver: ProviderDriver<
     const installation = yield* CodexInstallation.CodexInstallation;
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER_KIND);
+
     const processEnv = yield* mergeProviderInstanceEnvironment(
       environment,
       yield* HostProcess.Environment,
     );
+
     const environmentHome = processEnv.CODEX_HOME;
+
     const homeConfig =
       !config.homePath.trim() && environmentHome?.trim()
         ? { ...config, homePath: environmentHome }
         : config;
+
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
     const continuationIdentity = codexContinuationIdentity(homeLayout);
+
     const stampIdentity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
@@ -207,6 +217,7 @@ export const CodexDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+
     yield* materializeCodexShadowHome(homeLayout).pipe(
       Effect.mapError(
         (cause) =>
@@ -218,6 +229,7 @@ export const CodexDriver: ProviderDriver<
           }),
       ),
     );
+
     const effectiveConfig = {
       ...config,
       enabled,
@@ -225,6 +237,7 @@ export const CodexDriver: ProviderDriver<
       homePath: homeLayout.effectiveHomePath ?? "",
       launchArgs: codexHomeLaunchArgs(pathService, homeLayout, config.launchArgs),
     } satisfies CodexSettings;
+
     const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
       resolveProviderMaintenanceCapabilitiesEffect(
         makeCodexMaintenanceResolver(homeLayout.sharedHomePath),
@@ -239,6 +252,7 @@ export const CodexDriver: ProviderDriver<
         Effect.provideService(Path.Path, pathService),
       ),
     );
+
     const resolveMaintenance: typeof resolveInstallation = (options) =>
       resolveInstallation(options).pipe(
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
@@ -287,15 +301,19 @@ export const CodexDriver: ProviderDriver<
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, pathService),
     );
+
     const codexHelper = yield* makeCodexAppServerHelper().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
+
     const checkUsageLimits = probeCodexUsageLimits({
       helper: codexHelper,
       codexSettings: effectiveConfig,
       environment: processEnv,
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
+
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<CodexSettings>>({
       resolveMaintenance,
       getSettings: snapshotSettings.getSettings,
@@ -303,7 +321,7 @@ export const CodexDriver: ProviderDriver<
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       initialSnapshot: (settings) =>
         Effect.zipWith(
-          makePendingCodexProvider(settings.provider),
+          buildPendingCodexProvider(settings.provider),
           currentCatalog,
           (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
         ),
@@ -331,14 +349,17 @@ export const CodexDriver: ProviderDriver<
           }),
       ),
     );
+
     const textGeneration = yield* makeCodexTextGeneration(
       effectiveConfig,
       processEnv,
       snapshot.getSnapshot.pipe(Effect.map((value) => value.models)),
     );
+
     const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
+
     const snapshotForCwd = (cwd: string) =>
       !effectiveConfig.enabled
         ? snapshot.getSnapshot
@@ -368,6 +389,7 @@ export const CodexDriver: ProviderDriver<
     // until the outcome, and bound the wait so a hung app-server cannot hold the account lock.
     // Auth overlays use effectiveHomePath; the continuation key would conflate them with shared homes.
     const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
+
     const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = () =>
       resetCreditCoordinator
         .redeem(accountKey, (idempotencyKey) =>
@@ -379,9 +401,11 @@ export const CodexDriver: ProviderDriver<
               cwd: process.cwd(),
               environment: processEnv,
             });
+
             const response = yield* client.request("account/rateLimitResetCredit/consume", {
               idempotencyKey,
             });
+
             return response.outcome;
           }).pipe(Effect.scoped, Effect.timeout("20 seconds")),
         )
@@ -432,6 +456,7 @@ export const CodexDriver: ProviderDriver<
         Effect.forkScoped,
       );
     }
+
     return {
       instanceId,
       driverKind: DRIVER_KIND,

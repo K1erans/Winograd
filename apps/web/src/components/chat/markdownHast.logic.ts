@@ -1,42 +1,46 @@
-export function plainHastText(node: unknown): string | null {
-  if (!node || typeof node !== "object" || !("children" in node) || !Array.isArray(node.children)) {
+import { Predicate } from "effect";
+
+/** The hast fields these text readers use; any hast node, or a looser plugin node, fits. */
+interface HastTextNode {
+  readonly type?: string;
+  readonly value?: string;
+  readonly children?: ReadonlyArray<HastTextNode>;
+}
+
+export function plainHastText(node: HastTextNode | null | undefined): string | null {
+  if (!node?.children) {
     return null;
   }
+
   const parts = node.children.map((child) => {
-    if (
-      child &&
-      typeof child === "object" &&
-      "type" in child &&
-      child.type === "text" &&
-      "value" in child &&
-      typeof child.value === "string"
-    ) {
+    if (child && child.type === "text" && Predicate.isString(child.value)) {
       return child.value;
     }
+
     return null;
   });
+
   return parts.every((part) => part !== null) ? parts.join("") : null;
 }
 
-export function hastPlainTextDeep(node: unknown): string {
-  if (!node || typeof node !== "object") return "";
-  if ("type" in node && node.type === "text" && "value" in node && typeof node.value === "string") {
+export function hastPlainTextDeep(node: HastTextNode | null | undefined): string {
+  if (!node) return "";
+
+  if (node.type === "text" && Predicate.isString(node.value)) {
     return node.value;
   }
-  if (!("children" in node) || !Array.isArray(node.children)) return "";
+
+  if (!node.children) return "";
+
   return node.children.map(hastPlainTextDeep).join("");
 }
 
-export function hastHasText(node: unknown): boolean {
-  if (!node || typeof node !== "object") return false;
-  if (
-    "type" in node &&
-    node.type === "text" &&
-    "value" in node &&
-    typeof node.value === "string" &&
-    node.value.trim().length > 0
-  ) {
+export function hastHasText(node: HastTextNode | null | undefined): boolean {
+  if (!node) return false;
+
+  if (node.type === "text" && Predicate.isString(node.value) && node.value.trim().length > 0) {
     return true;
   }
-  return "children" in node && Array.isArray(node.children) && node.children.some(hastHasText);
+
+  return node.children?.some(hastHasText) === true;
 }

@@ -22,6 +22,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { ExpoApiGraphQLGroup, type T3EasSimulatorSession } from "./ExpoApi.graphql.ts";
 import type { DeviceRunSessionStatus } from "../../schema/expo.graphql.ts";
+import { Predicate } from "effect";
 
 const EXPO_GRAPHQL_URL = "https://api.expo.dev/graphql";
 const REQUEST_TIMEOUT = "30 seconds";
@@ -106,6 +107,7 @@ const ExpoState = Schema.fromJsonString(
     ),
   }),
 );
+
 const decodeExpoState = Schema.decodeUnknownOption(ExpoState);
 
 /** A token saved for the host, then EXPO_TOKEN, then the `eas login` session. */
@@ -113,17 +115,22 @@ export const resolveExpoCredential = Effect.fn("ExpoApi.resolveExpoCredential")(
   savedToken: string,
 ) {
   const saved = savedToken.trim();
+
   if (saved !== "") return yield* credential("settings", "authorization", saved);
   const fromEnv = (yield* HostProcess.Environment).EXPO_TOKEN?.trim();
+
   if (fromEnv) return yield* credential("env", "authorization", fromEnv);
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const statePath = path.join(yield* HostProcess.HomeDirectory, ".expo", "state.json");
   const state = yield* fs.readFileString(statePath).pipe(Effect.option);
+
   const secret = Option.flatMap(state, decodeExpoState).pipe(
     Option.flatMap((value) => Option.fromNullishOr(value.auth?.sessionSecret?.trim() || null)),
   );
+
   if (Option.isNone(secret)) return yield* new ExpoNotSignedInError();
+
   return yield* credential("eas-login", "expo-session", secret.value);
 });
 
@@ -168,64 +175,79 @@ const toExpoApiError = (
   error: GraphQLClientError.GraphQLClientError,
 ): ExpoApiError => {
   const reason = error.reason;
+
   const status =
-    reason._tag === "TransportError" || reason._tag === "ResponseError" ? reason.status : undefined;
+    Predicate.isTagged(reason, "TransportError") || Predicate.isTagged(reason, "ResponseError")
+      ? reason.status
+      : undefined;
+
   // Expo user errors have `errorType: "USER"`, no `isTransient`, and null data (eas-cli's rule).
   // Apollo's `code` is unreliable: Expo also uses INTERNAL_SERVER_ERROR for user errors.
   // GraphQL errors at 5xx, beside data, or caused by Expo may follow a request that ran.
-  const errors = reason._tag === "ResponseError" ? reason.errors : [];
+  const errors = Predicate.isTagged(reason, "ResponseError") ? reason.errors : [];
+
   const fault = errors.some(
     ({ extensions }) =>
       extensions?.isTransient === true ||
       (extensions?.errorType !== undefined && extensions.errorType !== "USER") ||
       extensions?.errorCode === "INTERNAL_SERVER_ERROR",
   );
+
   const usersFault =
     errors.length > 0 && errors.every(({ extensions }) => extensions?.errorType === "USER");
+
   const uncertain =
-    reason._tag === "ResponseError" &&
+    Predicate.isTagged(reason, "ResponseError") &&
     (fault || (reason.data !== undefined && !(reason.data === null && usersFault)));
+
   const rejected =
-    reason._tag === "EncodeError" ||
+    Predicate.isTagged(reason, "EncodeError") ||
     (status !== undefined &&
       status < 500 &&
       !uncertain &&
-      (status >= 400 || reason._tag === "ResponseError"));
+      (status >= 400 || Predicate.isTagged(reason, "ResponseError")));
+
   // Expo's own messages are the reason the user acts on, but nothing promises
   // they never echo a request: the credential is cut out, and they are bounded.
   const secret = Redacted.value(credential.header.value);
   const token = secret.replace(/^Bearer /, "");
+
   const scrub = (text: string) =>
     text.replaceAll(secret, "[redacted]").replaceAll(token, "[redacted]").slice(0, 300);
+
   const failure = (detail: string) =>
-    new ExpoApiError({
-      operation,
-      detail: scrub(detail),
-      rejected,
-      ...(status !== undefined ? { status } : {}),
-    });
+    new ExpoApiError(
+      status !== undefined
+        ? { operation, detail: scrub(detail), rejected, status }
+        : { operation, detail: scrub(detail), rejected },
+    );
+
   if (status === 401 || status === 403) {
     const what = credential.source === "eas-login" ? "eas login session" : "access token";
+
     return failure(`the ${what} was rejected (HTTP ${status})`);
   }
-  switch (reason._tag) {
-    case "ResponseError":
-      return failure(reason.errors.map((graphQlError) => graphQlError.message).join("; "));
-    case "TransportError":
-      return failure(
-        status === undefined ? "Expo's API is unreachable" : `unexpected response (HTTP ${status})`,
-      );
-    case "EncodeError":
-      return failure("the request could not be encoded");
-    default:
-      return failure("unexpected response");
+
+  if (Predicate.isTagged(reason, "ResponseError")) {
+    return failure(reason.errors.map((graphQlError) => graphQlError.message).join("; "));
   }
+
+  if (Predicate.isTagged(reason, "TransportError")) {
+    return failure(
+      status === undefined ? "Expo's API is unreachable" : `unexpected response (HTTP ${status})`,
+    );
+  }
+
+  if (Predicate.isTagged(reason, "EncodeError")) return failure("the request could not be encoded");
+
+  return failure("unexpected response");
 };
 
 const toSession = (
   session: T3EasSimulatorSession.Result["deviceRunSessions"]["byId"],
 ): EasSession => {
   const remote = session.remoteConfig;
+
   return {
     id: session.id,
     status: session.status,
@@ -246,7 +268,7 @@ const toSession = (
 };
 
 /** Typed calls against Expo's API with one resolved credential. */
-export const makeExpoApi = (http: HttpClient.HttpClient, credential: ExpoCredential) => {
+export const createExpoApi = (http: HttpClient.HttpClient, credential: ExpoCredential) => {
   const client = GraphQLClient.make(ExpoGroup).pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -269,6 +291,7 @@ export const makeExpoApi = (http: HttpClient.HttpClient, credential: ExpoCredent
       ),
     ),
   );
+
   const call = <A>(
     operation: string,
     run: (
@@ -344,4 +367,4 @@ export const makeExpoApi = (http: HttpClient.HttpClient, credential: ExpoCredent
   };
 };
 
-export type ExpoApi = ReturnType<typeof makeExpoApi>;
+export type ExpoApi = ReturnType<typeof createExpoApi>;

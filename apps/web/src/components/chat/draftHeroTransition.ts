@@ -1,4 +1,5 @@
 import { flushSync } from "react-dom";
+import { Predicate } from "effect";
 
 export const DRAFT_HERO_TRANSITION_ANIMATION_ID = "t3-draft-hero-transition";
 export const DRAFT_HERO_TRANSITION_EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
@@ -18,8 +19,10 @@ type ComposerViewTransitionDocument = Document & {
 
 export async function waitForDraftHeroTransition(): Promise<void> {
   const mobileComposerTransition = activeMobileComposerTransition;
-  if (typeof document === "undefined" || typeof document.getAnimations !== "function") {
+
+  if (typeof document === "undefined" || !Predicate.isFunction(document.getAnimations)) {
     await mobileComposerTransition;
+
     return;
   }
 
@@ -45,30 +48,39 @@ export function runMobileComposerTransition(
 ): Promise<void> | undefined {
   if (typeof document === "undefined" || typeof window === "undefined") {
     runInlineUpdate(update);
+
     return;
   }
 
+  // SAFETY: ComposerViewTransitionDocument only adds optional members the code checks before use.
   const transitionDocument = document as ComposerViewTransitionDocument;
   const mobileViewport = window.matchMedia?.("(max-width: 639px)").matches ?? false;
+
   const prefersReducedMotion =
     window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+
   const startViewTransition = transitionDocument.startViewTransition?.bind(transitionDocument);
+
   if (!options.active || !mobileViewport || prefersReducedMotion || !startViewTransition) {
     runInlineUpdate(update);
+
     return;
   }
 
   return new Promise<void>((resolveUpdated) => {
     let updateStarted = false;
+
     const runUpdate = () => {
       if (updateStarted) return;
       updateStarted = true;
+
       try {
         flushSync(update);
       } finally {
         resolveUpdated();
       }
     };
+
     void runViewTransition(startViewTransition, runUpdate, options.durationMs);
   });
 }
@@ -88,10 +100,12 @@ async function runViewTransition(
   let transitionFinished: Promise<void> | null = null;
   root.style.setProperty(MOBILE_COMPOSER_TRANSITION_DURATION_PROPERTY, `${String(durationMs)}ms`);
   root.dataset.mobileComposerRouteTransition = "true";
+
   try {
     const transition = startViewTransition(runUpdate);
     transitionFinished = transition.finished.catch(() => undefined);
     activeMobileComposerTransition = transitionFinished;
+
     try {
       await transition.finished;
     } catch {
@@ -103,6 +117,7 @@ async function runViewTransition(
     if (activeMobileComposerTransition === transitionFinished) {
       activeMobileComposerTransition = null;
     }
+
     delete root.dataset.mobileComposerRouteTransition;
     root.style.removeProperty(MOBILE_COMPOSER_TRANSITION_DURATION_PROPERTY);
   }

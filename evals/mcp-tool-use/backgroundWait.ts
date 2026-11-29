@@ -41,6 +41,8 @@ import * as RemoteDelegation from "../../apps/server/src/peer/RemoteDelegation.t
 import * as SqlitePersistence from "../../apps/server/src/persistence/Sqlite.ts";
 import * as ServerSettings from "../../apps/server/src/serverSettings.ts";
 
+import type { Serializable } from "./run.ts";
+
 const threadId = ThreadId.make("mcp-tool-use-eval");
 const providerThreadId = ProviderThreadId.make("provider-thread:mcp-tool-use-eval");
 const providerSessionId = ProviderSessionId.make("provider-session:mcp-tool-use-eval");
@@ -52,33 +54,57 @@ export const makeBackgroundWait = Effect.fn("evaluateMcpToolUse.makeBackgroundWa
   running: ReadonlyArray<string>,
 ) {
   const now = yield* DateTime.now;
-  const providerThread = {
+
+  const providerThread: OrchestrationV2ProviderThread = {
     id: providerThreadId,
     driver,
     providerInstanceId,
     providerSessionId,
     appThreadId: threadId,
+    ownerNodeId: null,
     nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+    nativeConversationHeadRef: null,
+    status: "active",
+    firstRunOrdinal: null,
+    lastRunOrdinal: null,
+    handoffIds: [],
+    forkedFrom: null,
     pendingBackgroundTasks: running.map((taskId) => ({ taskId, kind: "command" })),
     createdAt: now,
     updatedAt: now,
-  } as unknown as OrchestrationV2ProviderThread;
-  const runtime = {
+  };
+
+  const runtimeFields: Partial<ProviderAdapter.ProviderAdapterV2SessionRuntime> = {
     driver,
     providerSessionId,
     awaitBackgroundTasks: (input: { readonly taskIds: ReadonlyArray<string> }) =>
       Effect.succeed({ matched: [...new Set(input.taskIds)].filter((id) => running.includes(id)) }),
-  } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  };
+
+  // SAFETY: background wait calls only `awaitBackgroundTasks` on the session runtime.
+  const runtime = runtimeFields as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+
+  const threadFields: Pick<
+    OrchestrationV2ThreadProjection["thread"],
+    "id" | "deletedAt" | "activeProviderThreadId"
+  > = { id: threadId, deletedAt: null, activeProviderThreadId: providerThreadId };
+
+  // SAFETY: background wait reads only the thread's id, deletion, and active provider thread.
+  const thread = threadFields as OrchestrationV2ThreadProjection["thread"];
+
+  const records: Pick<OrchestrationV2ThreadProjection, "thread" | "providerThreads"> = {
+    thread,
+    providerThreads: [providerThread],
+  };
+
   const real = yield* Layer.build(
     ThreadManagementService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
             getThreadRecords: () =>
-              Effect.succeed({
-                thread: { id: threadId, deletedAt: null, activeProviderThreadId: providerThreadId },
-                providerThreads: [providerThread],
-              } as unknown as OrchestrationV2ThreadProjection),
+              // SAFETY: background wait asks for only the thread and its provider threads.
+              Effect.succeed(records as OrchestrationV2ThreadProjection),
           }),
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
             get: () => Effect.succeedSome(runtime),
@@ -90,12 +116,15 @@ export const makeBackgroundWait = Effect.fn("evaluateMcpToolUse.makeBackgroundWa
     ),
     // The receipt store's in-memory migrations log every step.
   ).pipe(Effect.provideService(References.MinimumLogLevel, "Error"));
+
   const service = Context.get(real, ThreadManagementService.ThreadManagementService);
+
   // The caller's thread is live on the Claude instance, mid-turn.
   const threads = Layer.mock(ThreadManagementService.ThreadManagementService)({
     ...service,
     getThreadShell: () => Effect.succeed({ ...liveThreadShell(threadId), providerInstanceId }),
   });
+
   const context = yield* Layer.build(
     McpHttpServer.toolkitRegistration(OrchestratorToolkit, OrchestratorHandlers.layer).pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
@@ -108,11 +137,15 @@ export const makeBackgroundWait = Effect.fn("evaluateMcpToolUse.makeBackgroundWa
       Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
     ),
   );
+
   type Entry = Parameters<McpServer.McpServer["Service"]["addTool"]>[0];
-  // The registry keeps each tool's handler; its public type lists only definitions.
+
+  // SAFETY: the registry keeps each tool's handler; its public type lists only definitions.
   const tools = Context.get(context, McpServer.McpServer).tools as ReadonlyArray<Entry>;
   const entry = tools.find((tool) => tool.tool.name === "t3_background_wait");
+
   if (entry === undefined) return yield* Effect.die(new Error("T3 has no t3_background_wait."));
+
   const scope: McpInvocationContext.McpThreadInvocationScope = {
     environmentId: EnvironmentId.make("00000000-0000-4000-8000-0000000000e0"),
     requestNamespace: "mcp-tool-use-eval",
@@ -121,12 +154,14 @@ export const makeBackgroundWait = Effect.fn("evaluateMcpToolUse.makeBackgroundWa
     capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration", "background-wait"]),
     issuedAt: 0,
   };
+
   const request = McpSchema.McpRequestContext.of({
     clientId: 0,
     protocolVersion: "2025-06-18",
     clientCapabilities: {},
   });
-  return Effect.fn("evaluateMcpToolUse.backgroundWait")(function* (input: unknown) {
+
+  return Effect.fn("evaluateMcpToolUse.backgroundWait")(function* (input: Serializable) {
     const result = yield* entry.handle(input).pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
       Effect.provideService(McpSchema.McpRequestContext, request),
@@ -140,15 +175,20 @@ export const makeBackgroundWait = Effect.fn("evaluateMcpToolUse.makeBackgroundWa
         ),
       ),
     );
+
     if (!("content" in result))
       return yield* Effect.die(new Error("Background wait asked for input."));
+
     const text = result.content
       .flatMap((part) => (part.type === "text" ? [part.text] : []))
       .join("\n");
+
     if (text === "Tool execution failed due to an internal server error.") {
       return yield* Effect.die(new Error("t3_background_wait hit a defect in T3 or the eval."));
     }
+
     return { text, isError: result.isError === true };
   });
 });
+
 export type BackgroundWait = Effect.Success<ReturnType<typeof makeBackgroundWait>>;

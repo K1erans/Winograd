@@ -18,6 +18,7 @@ export const TEST_FORMATS: Record<
   muse: museUsageFormat,
 };
 
+// SAFETY: TEST_FORMATS is keyed by provider kind; Object.entries only widens the keys to string.
 export const TEST_FORMAT_MAP = new Map<UsageProviderKind, TranscriptUsageFormat<unknown>>(
   Object.entries(TEST_FORMATS) as Array<[UsageProviderKind, TranscriptUsageFormat<unknown>]>,
 );

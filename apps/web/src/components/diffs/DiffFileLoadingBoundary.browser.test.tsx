@@ -5,21 +5,32 @@ import { DiffFileLoadingBoundary } from "./DiffFileLoadingBoundary";
 
 function stubIntersectionObserver() {
   let observeCount = 0;
+
   // Like the real observer, every observe() reports the target's current state; this boundary
   // is always in range.
-  class InRangeIntersectionObserver {
+  class InRangeIntersectionObserver implements IntersectionObserver {
+    readonly root = null;
+    readonly rootMargin = "0px";
+    readonly scrollMargin = "0px";
+    readonly thresholds = [0];
     constructor(readonly callback: IntersectionObserverCallback) {}
     observe(target: Element) {
       observeCount += 1;
       this.callback(
+        // SAFETY: the boundary reads only `isIntersecting` (and `target`) from its entries.
         [{ target, isIntersecting: true } as IntersectionObserverEntry],
-        this as unknown as IntersectionObserver,
+        this,
       );
     }
     unobserve() {}
     disconnect() {}
+    takeRecords(): IntersectionObserverEntry[] {
+      return [];
+    }
   }
+
   vi.stubGlobal("IntersectionObserver", InRangeIntersectionObserver);
+
   return {
     get observeCount() {
       return observeCount;
@@ -32,10 +43,12 @@ describe("DiffFileLoadingBoundary", () => {
   it("observes once and loads once while its parent re-renders with a new load", async () => {
     using observer = stubIntersectionObserver();
     const load = vi.fn();
+
     // DiffPanel hands over a new loadNextFiles whenever any file patch changes.
     await using screen = await render(<DiffFileLoadingBoundary load={() => load()} count={8} />, {
       router: false, // the boundary does not touch routing
     });
+
     await screen.rerender(<DiffFileLoadingBoundary load={() => load()} count={8} />);
     await screen.rerender(<DiffFileLoadingBoundary load={() => load()} count={8} />);
     await screen.rerender(<DiffFileLoadingBoundary load={() => load()} count={8} />);

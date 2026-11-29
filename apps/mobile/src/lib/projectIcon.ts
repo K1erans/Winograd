@@ -16,14 +16,17 @@ export function countGlyphs(text: string): number {
 function projectMonogramColor(projectName: string): ProjectIconColor {
   const seed = projectName.normalize("NFKC").trim().toLocaleLowerCase("en-US") || "project";
   let index = 0;
+
   for (const glyph of seed) {
     index = (index * 31 + (glyph.codePointAt(0) ?? 0)) % ProjectIconColor.literals.length;
   }
+
   return ProjectIconColor.literals[index] ?? "blue";
 }
 
 export function projectAutoMonogram(projectTitle: string): ProjectIconGlyph | null {
   if (!projectTitle.trim()) return null;
+
   return {
     kind: "monogram",
     text: projectMonogram(projectTitle),
@@ -47,15 +50,16 @@ export function resolveProjectIconGlyph(
   }
 }
 
-const SYMBOL_BY_LUCIDE_NAME: Partial<Record<string, AppSymbolName>> = {
-  "message-square-dashed": "text.bubble",
-};
+const SYMBOL_BY_LUCIDE_NAME: ReadonlyMap<string, AppSymbolName> = new Map([
+  ["message-square-dashed", "text.bubble"],
+]);
 
 export function resolveProjectIconSymbol(
   projectIcon: ProjectIconOverride | null | undefined,
 ): { readonly name: AppSymbolName; readonly color: ProjectIconColor } | null {
   if (projectIcon?.kind !== "lucide") return null;
-  const name = SYMBOL_BY_LUCIDE_NAME[projectIcon.name];
+  const name = SYMBOL_BY_LUCIDE_NAME.get(projectIcon.name);
+
   return name ? { name, color: projectIcon.color } : null;
 }
 
@@ -72,9 +76,12 @@ export function resolveProjectChipIcon(
 ): ProjectChipIcon | null {
   if (!project || isScratchProject(project, scratchWorkspaceRoot)) return null;
   const glyph = resolveProjectIconGlyph(project.projectIcon, project.title);
+
   if (glyph) return glyph;
   const url = faviconUrl();
+
   if (url && !isProjectFaviconFallbackUrl(url)) return { kind: "favicon", uri: url };
+
   return projectAutoMonogram(project.title);
 }
 

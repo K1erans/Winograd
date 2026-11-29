@@ -32,6 +32,7 @@ export function advanceWorkspaceVisit(
 ): WorkspaceVisit {
   if (visit === null || visit.threadKey !== input.threadKey) {
     const next = (visit?.visit ?? 0) + 1;
+
     return {
       threadKey: input.threadKey,
       visit: next,
@@ -40,6 +41,7 @@ export function advanceWorkspaceVisit(
       baseline: undefined,
     };
   }
+
   return visit.awaitsBaseline && visit.baseline === undefined && !input.unloaded
     ? { ...visit, baseline: input.mutationId }
     : visit;
@@ -50,7 +52,9 @@ export function workspaceRevisionOf(
   mutationId: string | null,
 ): WorkspaceRevision {
   if (!visit.awaitsBaseline) return { revision: mutationId, pending: false };
+
   if (visit.baseline === undefined) return { revision: visit.revision, pending: true };
+
   return { revision: mutationId === visit.baseline ? visit.revision : mutationId, pending: false };
 }
 
@@ -63,6 +67,8 @@ export function useWorkspaceRevision(input: WorkspaceVisitInput): WorkspaceRevis
   const instanceId = useId();
   const [visit, setVisit] = useState(() => advanceWorkspaceVisit(null, input, instanceId));
   const current = advanceWorkspaceVisit(visit, input, instanceId);
+
   if (current !== visit) setVisit(current);
+
   return workspaceRevisionOf(current, input.mutationId);
 }

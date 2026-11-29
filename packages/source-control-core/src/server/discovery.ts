@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 
 import type * as SourceControlProvider from "./SourceControlProvider.ts";
 import type * as SourceControlHost from "./SourceControlHost.ts";
+import { Predicate } from "effect";
 
 export interface SourceControlAuthProbeInput {
   readonly stdout: string;
@@ -88,6 +89,7 @@ type SourceControlCliRemoteRefinementSpec = SourceControlCliDiscoverySpec & {
 };
 
 const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
+
 /** An API host that stalls must not hold the whole discovery answer behind it. */
 const API_PROBE_TIMEOUT = "3 seconds";
 
@@ -110,6 +112,7 @@ export function firstNonEmptyLine(text: string): Option.Option<string> {
     .split(/\r?\n/)
     .map((entry) => entry.trim())
     .find((entry) => entry.length > 0);
+
   return line === undefined ? Option.none() : Option.some(line);
 }
 
@@ -117,21 +120,25 @@ export function detailFromCause(cause: unknown): Option.Option<string> {
   if (cause instanceof Error && cause.message.trim().length > 0) {
     return Option.some(cause.message.trim());
   }
+
   return Option.none();
 }
 
 function authAccount(account: string | undefined): Option.Option<string> {
   const trimmed = account?.trim();
+
   return trimmed === undefined || trimmed.length === 0 ? Option.none() : Option.some(trimmed);
 }
 
 function authHost(host: string | undefined): Option.Option<string> {
   const trimmed = host?.trim();
+
   return trimmed === undefined || trimmed.length === 0 ? Option.none() : Option.some(trimmed);
 }
 
 function authDetail(detail: string | undefined): Option.Option<string> {
   const trimmed = detail?.trim();
+
   return trimmed === undefined || trimmed.length === 0 ? Option.none() : Option.some(trimmed);
 }
 
@@ -155,22 +162,28 @@ function unknownAuth(detail?: string): SourceControlProviderAuth {
 
 export function combinedAuthOutput(input: SourceControlAuthProbeInput): string {
   const parts: string[] = [];
+
   for (const entry of [input.stdout, input.stderr]) {
     if (entry.trim().length > 0) {
       parts.push(entry);
     }
   }
+
   return parts.join("\n");
 }
 
 function sanitizedAuthLines(text: string): ReadonlyArray<string> {
   const lines: string[] = [];
+
   for (const entry of text.split(/\r?\n/)) {
     const line = entry.trim();
+
     if (line.length === 0) continue;
+
     if (/^[-\s]*token(?:\s+scopes?)?:/iu.test(line)) continue;
     lines.push(line);
   }
+
   return lines;
 }
 
@@ -188,8 +201,10 @@ export function matchFirst(text: string, patterns: ReadonlyArray<RegExp>): strin
   for (const pattern of patterns) {
     const match = pattern.exec(text);
     const value = match?.[1]?.trim();
+
     if (value && value.length > 0) return value;
   }
+
   return undefined;
 }
 
@@ -208,6 +223,7 @@ export const isExecutableOnPath = Effect.fnUntraced(function* (executable: strin
   const platform = yield* HostProcess.Platform;
   const env = yield* HostProcess.Environment;
   const path = yield* Effect.promise(async () => resolveExecutable(executable, platform, env));
+
   return path !== undefined;
 });
 
@@ -263,6 +279,7 @@ export function probeSourceControlProvider(input: {
   readonly cwd: string;
 }): Effect.Effect<SourceControlProviderDiscoveryItem> {
   if (input.spec.type === "managed-cli") return input.spec.probe(input.cwd);
+
   if (input.spec.type === "api") {
     return input.spec.probeAuth.pipe(
       Effect.timeoutOption(API_PROBE_TIMEOUT),
@@ -287,33 +304,52 @@ export function probeSourceControlProvider(input: {
   }
 
   const spec = input.spec;
+
   const runAuth = (args: ReadonlyArray<string>, environment: NodeJS.ProcessEnv) =>
     input.process
-      .run({
-        operation: "source-control.discovery.auth",
-        command: spec.executable,
-        args,
-        cwd: input.cwd,
-        ...(spec.probeEnv ? { env: spec.probeEnv(args, environment) } : {}),
-        allowNonZeroExit: true,
-        timeoutMs: probeTimeoutMs(spec),
-        maxOutputBytes: 8_000,
-        appendTruncationMarker: true,
-      })
+      .run(
+        spec.probeEnv
+          ? {
+              operation: "source-control.discovery.auth",
+              command: spec.executable,
+              args,
+              cwd: input.cwd,
+              env: spec.probeEnv(args, environment),
+              allowNonZeroExit: true,
+              timeoutMs: probeTimeoutMs(spec),
+              maxOutputBytes: 8_000,
+              appendTruncationMarker: true,
+            }
+          : {
+              operation: "source-control.discovery.auth",
+              command: spec.executable,
+              args,
+              cwd: input.cwd,
+              allowNonZeroExit: true,
+              timeoutMs: probeTimeoutMs(spec),
+              maxOutputBytes: 8_000,
+              appendTruncationMarker: true,
+            },
+      )
       .pipe(
         Effect.map(spec.parseAuth),
         Effect.catch((cause) =>
           Effect.succeed(unknownAuth(Option.getOrUndefined(detailFromCause(cause)))),
         ),
       );
+
   const auth = Effect.gen(function* () {
     const environment = yield* HostProcess.Environment;
     const first = yield* runAuth(spec.authArgs, environment);
+
     if (first.status !== "unauthenticated") return first;
+
     for (const retryArgs of spec.authRetryArgs?.(environment) ?? []) {
       const retry = yield* runAuth(retryArgs, environment);
+
       if (retry.status === "authenticated") return retry;
     }
+
     return first;
   });
 
@@ -321,6 +357,7 @@ export function probeSourceControlProvider(input: {
     ...item,
     auth: unknownAuth(item.installHint),
   });
+
   // A CLI that is not installed is never spawned. Version and auth run together because a slow
   // version command (`az --version` takes seconds) would otherwise hold the whole answer. A `gt`
   // on PATH may be Graphite, so its auth waits until the version probe says which CLI it is.
@@ -339,7 +376,9 @@ export function probeSourceControlProvider(input: {
           }),
         );
       }
+
       const version = probeCli({ spec, process: input.process, cwd: input.cwd });
+
       if (spec.rejectedVersionMeansMissing === true) {
         return Effect.flatMap(version, (item) =>
           item.status === "available"
@@ -347,6 +386,7 @@ export function probeSourceControlProvider(input: {
             : Effect.succeed(missing(item)),
         );
       }
+
       return Effect.all([version, auth], { concurrency: "unbounded" }).pipe(
         Effect.map(([item, auth]) =>
           item.status === "available" ? { ...item, auth } : missing(item),
@@ -359,12 +399,12 @@ export function probeSourceControlProvider(input: {
 const isVcsProcessSpawnError = Schema.is(VcsProcessSpawnError);
 
 /** The spawner checks cwd first, so ChildProcess NotFound identifies the executable. */
-export function isMissingExecutable(error: unknown): boolean {
+export function isMissingExecutable(cause: unknown): boolean {
   return (
-    isVcsProcessSpawnError(error) &&
-    PlatformError.isPlatformError(error.cause) &&
-    error.cause.reason._tag === "NotFound" &&
-    error.cause.reason.module === "ChildProcess"
+    isVcsProcessSpawnError(cause) &&
+    PlatformError.isPlatformError(cause.cause) &&
+    Predicate.isTagged(cause.cause.reason, "NotFound") &&
+    cause.cause.reason.module === "ChildProcess"
   );
 }
 
@@ -378,6 +418,7 @@ const unavailableInstallHint = Effect.fn("discovery.unavailableInstallHint")(fun
   cause: unknown,
 ) {
   const platform = yield* HostProcess.Platform;
+
   if (
     platform !== "darwin" ||
     !isVcsProcessSpawnError(cause) ||
@@ -387,10 +428,12 @@ const unavailableInstallHint = Effect.fn("discovery.unavailableInstallHint")(fun
   ) {
     return installHint;
   }
+
   const resolveExecutable = yield* SpawnExecutableResolution;
   const env = yield* HostProcess.Environment;
   const path = yield* Effect.promise(async () => resolveExecutable(executable, platform, env));
   const architecture = yield* HostProcess.Architecture;
+
   return `\`${path ?? executable}\` is built for another CPU architecture, so this ${architecture} machine cannot run it. Remove or replace it. ${installHint}`;
 });
 
@@ -400,11 +443,13 @@ function probeFailureHint(
   cause: unknown,
 ): string {
   const command = `\`${[probe.executable, ...probe.versionArgs].join(" ")}\``;
+
   const outcome = isVcsProcessTimeoutError(cause)
     ? `timed out after ${cause.timeoutMs}ms`
     : isVcsProcessExitError(cause)
       ? `exited with status ${cause.exitCode}`
       : "failed";
+
   return `${command} ${outcome}. Check the \`${probe.executable}\` that the server's PATH resolves.`;
 }
 
@@ -418,6 +463,7 @@ export const failedProbeHint = Effect.fn("discovery.failedProbeHint")(function* 
   cause: unknown,
 ) {
   const hint = yield* unavailableInstallHint(probe.executable, probe.installHint, cause);
+
   // A wrong-CPU hint or an absent executable keeps its advice; other failures need repair.
   return hint !== probe.installHint ||
     isMissingExecutable(cause) ||
@@ -443,29 +489,46 @@ function refineWithSpec(input: {
   readonly context: SourceControlProvider.SourceControlProviderContext;
 }): Effect.Effect<SourceControlProviderInfo | null, Cause.YieldableError> {
   const { spec, context } = input;
+
   if (spec.type === "managed-cli") {
     return spec.refineUnknownRemote({ cwd: input.cwd, context });
   }
+
   if (!isCliRemoteRefinementSpec(spec)) return Effect.succeed(null);
   const args = spec.remoteRefinementArgs?.(context) ?? spec.authArgs;
+
   return Effect.service(HostProcess.Environment).pipe(
     Effect.flatMap((environment) =>
-      input.process.run({
-        operation: "source-control.discovery.refine-unknown-remote",
-        command: spec.executable,
-        args,
-        cwd: input.cwd,
-        ...(spec.probeEnv ? { env: spec.probeEnv(args, environment) } : {}),
-        allowNonZeroExit: true,
-        timeoutMs: probeTimeoutMs(spec),
-        maxOutputBytes: 8_000,
-        appendTruncationMarker: true,
-      }),
+      input.process.run(
+        spec.probeEnv
+          ? {
+              operation: "source-control.discovery.refine-unknown-remote",
+              command: spec.executable,
+              args,
+              cwd: input.cwd,
+              env: spec.probeEnv(args, environment),
+              allowNonZeroExit: true,
+              timeoutMs: probeTimeoutMs(spec),
+              maxOutputBytes: 8_000,
+              appendTruncationMarker: true,
+            }
+          : {
+              operation: "source-control.discovery.refine-unknown-remote",
+              command: spec.executable,
+              args,
+              cwd: input.cwd,
+              allowNonZeroExit: true,
+              timeoutMs: probeTimeoutMs(spec),
+              maxOutputBytes: 8_000,
+              appendTruncationMarker: true,
+            },
+      ),
     ),
     Effect.catchIf(isMissingExecutable, () => Effect.void),
     Effect.flatMap((auth) => {
       const provider =
         auth === undefined ? null : spec.refineUnknownRemote({ cwd: input.cwd, context, auth });
+
       return provider === undefined
         ? Effect.fail(new UnknownRemoteUnanswered())
         : Effect.succeed(provider);
@@ -483,12 +546,15 @@ export const refineUnknownRemoteProvider = Effect.fn("refineUnknownRemoteProvide
     const results = yield* Effect.forEach(input.specs, (spec) =>
       refineWithSpec({ ...input, spec }).pipe(Effect.result),
     );
+
     // An earlier integration that could not answer might have claimed this host.
     let settled = true;
+
     for (const result of results) {
       if (Result.isFailure(result)) settled = false;
       else if (result.success !== null) return { provider: result.success, settled };
     }
+
     return { provider: null, settled };
   },
 );

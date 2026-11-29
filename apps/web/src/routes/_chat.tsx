@@ -12,6 +12,7 @@ import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
+
   return (
     <>
       {shownTarget?.kind === "server" && !modalOpen ? (
@@ -38,6 +39,7 @@ export const Route = createFileRoute("/_chat")({
     ) {
       throw redirect({ to: "/pair", replace: true });
     }
+
     return { appModalPage: isAppModalPage(location.pathname) };
   },
   component: ChatRouteLayout,

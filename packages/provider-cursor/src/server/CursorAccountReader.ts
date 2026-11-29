@@ -5,7 +5,10 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 
 import type { CursorCredentialSource } from "./accountCache.ts";
-import { makeCursorAccountUsageReader, type CursorAccountUsageReadResult } from "./accountUsage.ts";
+import {
+  createCursorAccountUsageReader,
+  type CursorAccountUsageReadResult,
+} from "./accountUsage.ts";
 
 export class CursorAccountReader extends Context.Service<
   CursorAccountReader,
@@ -22,7 +25,8 @@ export const layer = Layer.effect(
   CursorAccountReader,
   Effect.gen(function* () {
     const context = yield* Effect.context<Digest.Digest | HttpClient.HttpClient>();
-    const read = yield* makeCursorAccountUsageReader;
+    const read = yield* createCursorAccountUsageReader;
+
     return CursorAccountReader.of({
       read: Effect.fn("CursorAccountReader.read")(function (credentialSource, sinceMs, untilMs) {
         return read(credentialSource, sinceMs, untilMs).pipe(Effect.provideContext(context));

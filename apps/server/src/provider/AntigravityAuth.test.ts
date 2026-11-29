@@ -24,9 +24,12 @@ import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSession
 const instanceId = ProviderInstanceId.make("antigravity-auth-test");
 const owner = "t3-auth-session-owner";
 const otherOwner = "t3-auth-session-other";
+
 const authorizationUrl =
   "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A51234%2F&state=test-state";
+
 const callbackUrl = "http://127.0.0.1:51234/?state=test-state&code=test-code";
+
 const loginUrl =
   "https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=login-state";
 
@@ -35,6 +38,7 @@ const initialized = {
   authMethods: [{ id: "oauth-personal", name: "Log in with Google" }],
   agentCapabilities: { auth: { logout: {} } },
 } satisfies AcpSchema.InitializeResponse;
+
 const started: AcpSessionRuntime.AcpSessionRuntimeStartResult = {
   sessionId: "native-session",
   initializeResult: initialized,
@@ -72,11 +76,14 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
   const closed = yield* Deferred.make<void>();
   const authenticateCalled = yield* Deferred.make<void>();
   const events: string[] = [];
+
   let receiveAuthorizationUrl:
     | ((url: string) => Effect.Effect<void, AcpErrors.AcpError>)
     | undefined;
+
   let forwarded = 0;
   let catalog = ["previous-account-model"];
+
   const auth = yield* makeAntigravityAuth({
     instanceId,
     makeRuntime: (input) =>
@@ -89,16 +96,19 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
             yield* Deferred.succeed(closed, undefined);
           }),
         );
+
         // Like AcpSessionRuntime, `start` reuses one memoized initialize handshake.
         const initialize = yield* Effect.cached(
           Effect.gen(function* () {
             events.push("initialize");
             yield* options.beforeInitialize ?? Effect.void;
+
             return options.supportsLogout === false
               ? { ...initialized, agentCapabilities: {} }
               : initialized;
           }),
         );
+
         return {
           initialize: () => initialize,
           start: () =>
@@ -106,19 +116,23 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
               yield* initialize;
               events.push("authenticate");
               yield* Deferred.succeed(authenticateCalled, undefined);
+
               if (options.interactive !== false && input.onAuthorizationUrl) {
                 for (const url of options.authorizationUrls ?? [authorizationUrl]) {
                   yield* input.onAuthorizationUrl(url);
                 }
               }
+
               yield* Deferred.await(authenticated);
               events.push("session-new");
               yield* Deferred.await(discovered);
+
               return started;
             }),
           request: (method) =>
             Effect.sync(() => {
               events.push(method);
+
               return {};
             }),
         } satisfies AntigravityAuthRuntime;
@@ -143,6 +157,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
         events.push("login-open");
         yield* Effect.addFinalizer(() => Effect.sync(() => events.push("login-close")));
         yield* onAuthorizationUrl(loginUrl);
+
         return {
           submit: (response: string) =>
             Effect.sync(() => loginCodes.push(response)).pipe(
@@ -153,6 +168,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
         };
       }),
   });
+
   return {
     auth,
     authenticated,
@@ -198,6 +214,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       const waiting = yield* phase(harness.auth, "waiting");
       assert.equal(waiting.authorizationUrl, loginUrl);
       assert.equal(waiting.interaction?.type, "credentials");
+
       const respond = (code: string) =>
         harness.auth.controller.respond!(owner, {
           instanceId,
@@ -205,9 +222,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
           interactionId: state.flowId!,
           response: { type: "credentials", values: { code } },
         });
+
       for (const invalid of [callbackUrl, "two words", ""]) {
         assert.isTrue(Exit.isFailure(yield* respond(invalid).pipe(Effect.exit)), invalid);
       }
+
       assert.equal((yield* respond("4/0Ab-code")).phase, "verifying");
       assert.deepEqual(harness.loginCodes, ["4/0Ab-code"]);
 
@@ -232,6 +251,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       const harness = yield* makeHarness({
         authorizationUrls: [authorizationUrl, `${authorizationUrl}&scope=another-request`],
       });
+
       yield* harness.auth.controller.start(owner);
 
       const failed = yield* phase(harness.auth, "failed");
@@ -251,9 +271,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       const other = yield* phase(harness.auth, "waiting", otherOwner);
       assert.isNull(other.authorizationUrl);
       assert.isNull(other.flowId);
+
       const stolen = yield* harness.auth.controller
         .complete(otherOwner, { flowId: state.flowId!, callbackUrl })
         .pipe(Effect.exit);
+
       assert.isTrue(Exit.isFailure(stolen));
       assert.equal(harness.forwarded(), 0);
 
@@ -261,6 +283,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
         flowId: state.flowId!,
         callbackUrl,
       });
+
       assert.equal(verifying.phase, "verifying");
       assert.equal(harness.forwarded(), 1);
       assert.deepEqual(harness.catalog(), ["previous-account-model"]);
@@ -365,11 +388,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       yield* Deferred.await(harness.authenticateCalled);
 
       yield* TestClock.adjust("30 seconds");
+
       const stalled = yield* harness.auth.controller.subscribe(owner).pipe(
         Stream.filter((state) => state.message?.includes("Broken IPv6") === true),
         Stream.runHead,
         Effect.map(Option.getOrThrow),
       );
+
       assert.equal(stalled.phase, "starting");
 
       yield* TestClock.adjust("270 seconds");
@@ -386,16 +411,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
     Effect.gen(function* () {
       const initializing = yield* Deferred.make<void>();
       const ready = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         interactive: false,
         beforeInitialize: Deferred.succeed(initializing, undefined).pipe(
           Effect.andThen(Deferred.await(ready)),
         ),
       });
+
       const hasHint = harness.auth.controller.subscribe(owner).pipe(
         Stream.runHead,
         Effect.map((state) => Option.getOrThrow(state).message?.includes("Broken IPv6") === true),
       );
+
       yield* harness.auth.controller.start(owner);
       yield* Deferred.await(initializing);
 
@@ -409,11 +437,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       assert.isFalse(yield* hasHint);
 
       yield* TestClock.adjust("1 second");
+
       const stalled = yield* harness.auth.controller.subscribe(owner).pipe(
         Stream.filter((state) => state.message?.includes("Broken IPv6") === true),
         Stream.runHead,
         Effect.map(Option.getOrThrow),
       );
+
       assert.equal(stalled.phase, "starting");
     }),
   );
@@ -421,21 +451,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
   it.effect("does not blame the network when the runtime never answers initialize", () =>
     Effect.gen(function* () {
       const initializing = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         beforeInitialize: Deferred.succeed(initializing, undefined).pipe(
           Effect.andThen(Effect.never),
         ),
       });
+
       yield* harness.auth.controller.start(owner);
       yield* Deferred.await(initializing);
       const blamesNetwork = /reach(ed)? Google|network|ipv6/i;
 
       yield* TestClock.adjust("90 seconds");
+
       const stalled = yield* harness.auth.controller.subscribe(owner).pipe(
         Stream.filter((state) => state.message !== "Starting Google sign-in."),
         Stream.runHead,
         Effect.map(Option.getOrThrow),
       );
+
       assert.equal(stalled.phase, "starting");
       assert.notMatch(stalled.message ?? "", blamesNetwork);
       assert.match(stalled.message ?? "", /not started|stuck/i);
@@ -476,6 +510,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       const harness = yield* makeHarness();
       const state = yield* harness.auth.controller.start(owner);
       yield* phase(harness.auth, "waiting");
+
       for (const invalidUrl of [
         callbackUrl.replace("51234", "51235"),
         callbackUrl.replace("test-state", "wrong-state"),
@@ -485,8 +520,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
         const result = yield* harness.auth.controller
           .complete(owner, { flowId: state.flowId!, callbackUrl: invalidUrl })
           .pipe(Effect.exit);
+
         assert.isTrue(Exit.isFailure(result));
       }
+
       assert.equal(harness.forwarded(), 0);
       assert.equal((yield* phase(harness.auth, "waiting")).authorizationUrl, authorizationUrl);
       yield* harness.auth.controller.cancel(owner, state.flowId!);
@@ -496,6 +533,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
   it.effect("fails the flow when delivery fails after the requesting client disconnects", () =>
     Effect.gen(function* () {
       const deliveryGate = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         forwardCallback: Deferred.await(deliveryGate).pipe(
           Effect.andThen(
@@ -509,11 +547,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
           ),
         ),
       });
+
       const state = yield* harness.auth.controller.start(owner);
       yield* phase(harness.auth, "waiting");
+
       const request = yield* harness.auth.controller
         .complete(owner, { flowId: state.flowId!, callbackUrl })
         .pipe(Effect.forkScoped);
+
       yield* phase(harness.auth, "verifying");
       yield* Fiber.interrupt(request);
       yield* Deferred.succeed(deliveryGate, undefined);
@@ -528,9 +569,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       const harness = yield* makeHarness();
       const state = yield* harness.auth.controller.start(owner);
       yield* phase(harness.auth, "waiting");
+
       const wrongOwner = yield* harness.auth.controller
         .cancel(otherOwner, state.flowId!)
         .pipe(Effect.exit);
+
       assert.isTrue(Exit.isFailure(wrongOwner));
       const cancelled = yield* harness.auth.controller.cancel(owner, state.flowId!);
       assert.equal(cancelled.phase, "cancelled");
@@ -562,21 +605,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       const harness = yield* makeHarness();
       const processScope = yield* Scope.make();
       yield* Effect.addFinalizer(() => Scope.close(processScope, Exit.void));
+
       const stop = Effect.gen(function* () {
         harness.events.push("chat-close");
         yield* Scope.close(processScope, Exit.void);
       });
+
       yield* harness.auth.withProcess(stop, Effect.void).pipe(Scope.provide(processScope));
+
       const stopSessions = Effect.gen(function* () {
         harness.events.push("sessions-stop");
+
         const denied = yield* harness.auth
           .withProcess(
             Effect.void,
             Effect.sync(() => harness.events.push("late-process")),
           )
           .pipe(Effect.scoped, Effect.exit);
+
         assert.isTrue(Exit.isFailure(denied));
       });
+
       const result = yield* harness.auth.controller.logout(stopSessions);
       assert.equal(result.phase, "idle");
       assert.deepEqual(harness.events, [
@@ -602,14 +651,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
         const continueStartup = yield* Deferred.make<void>();
         const processScope = yield* Scope.make();
         yield* Effect.addFinalizer(() => Scope.close(processScope, Exit.void));
+
         const task = Effect.gen(function* () {
           yield* Deferred.succeed(entering, undefined);
           yield* Deferred.await(continueStartup);
           harness.events.push("late-spawn");
         });
+
         const startup = yield* harness.auth
           .withProcess(Scope.close(processScope, Exit.void), task)
           .pipe(Scope.provide(processScope), Effect.forkScoped);
+
         yield* Deferred.await(entering);
         yield* harness.auth.controller.logout(Effect.void);
         yield* Deferred.succeed(continueStartup, undefined);
@@ -624,11 +676,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       const harness = yield* makeHarness();
       const processScope = yield* Scope.make();
       yield* Effect.addFinalizer(() => Scope.close(processScope, Exit.void));
+
       const stop = Effect.gen(function* () {
         harness.events.push("chat-close");
         yield* Scope.close(processScope, Exit.void);
       });
+
       yield* harness.auth.withProcess(stop, Effect.void).pipe(Scope.provide(processScope));
+
       const result = yield* harness.auth.controller
         .logout(
           Effect.fail(
@@ -640,6 +695,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
           ),
         )
         .pipe(Effect.exit);
+
       assert.isTrue(Exit.isFailure(result));
       assert.deepEqual(harness.events, ["chat-close"]);
       assert.deepEqual(harness.catalog(), ["previous-account-model"]);
@@ -651,6 +707,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       const harness = yield* makeHarness();
       const stopping = yield* Deferred.make<void>();
       const continueStop = yield* Deferred.make<void>();
+
       const request = yield* harness.auth.controller
         .logout(
           Effect.gen(function* () {
@@ -659,14 +716,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
           }),
         )
         .pipe(Effect.forkScoped);
+
       yield* Deferred.await(stopping);
       yield* Fiber.interrupt(request);
       yield* Deferred.succeed(continueStop, undefined);
+
       const result = yield* harness.auth.controller.subscribe(owner).pipe(
         Stream.filter((state) => state.message === "Signed out of Google."),
         Stream.runHead,
         Effect.map(Option.getOrThrow),
       );
+
       assert.equal(result.phase, "idle");
       assert.deepEqual(harness.catalog(), []);
       assert.include(harness.events, "logout");

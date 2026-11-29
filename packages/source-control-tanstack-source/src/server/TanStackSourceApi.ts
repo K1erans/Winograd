@@ -12,6 +12,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import * as Credentials from "./TanStackSourceCredentials.ts";
 import * as Hosts from "./tanStackSourceHosts.ts";
+import { Match } from "effect";
 
 const NO_REDIRECT: RequestInit = { redirect: "manual" };
 const MAX_REDIRECTS = 3;
@@ -82,34 +83,38 @@ const decodeProblem = Schema.decodeUnknownOption(
 );
 
 const reasonForStatus = (status: number): typeof TanStackSourceApiFailure.Type =>
-  status === 401
-    ? "unauthenticated"
-    : status === 403
-      ? "forbidden"
-      : status === 429
-        ? "rate-limited"
-        : status === 404
-          ? "not-found"
-          : "failed";
+  Match.value(status).pipe(
+    Match.when(401, () => "unauthenticated" as const),
+    Match.when(403, () => "forbidden" as const),
+    Match.when(429, () => "rate-limited" as const),
+    Match.when(404, () => "not-found" as const),
+    Match.orElse(() => "failed" as const),
+  );
 
 const MAX_PROBLEM_TEXT = 300;
+
 const boundedProblemText = (text: string | undefined) => {
   const line = text?.replace(/\s+/gu, " ").trim();
+
   if (!line) return undefined;
+
   return line.length > MAX_PROBLEM_TEXT ? `${line.slice(0, MAX_PROBLEM_TEXT)}…` : line;
 };
 
 const credentialFailure = (
   error: Credentials.TanStackSourceCredentialUnavailableError,
 ): typeof TanStackSourceApiFailure.Type =>
-  error._tag === "TanStackSourceCliMissingError"
-    ? "missing-tool"
-    : error._tag === "TanStackSourceCliFailedError" ||
-        error._tag === "TanStackSourceCliTimeoutError"
-      ? "failed"
-      : "unauthenticated";
+  Match.value(error).pipe(
+    Match.tag("TanStackSourceCliMissingError", () => "missing-tool" as const),
+    Match.tags({
+      TanStackSourceCliFailedError: () => "failed" as const,
+      TanStackSourceCliTimeoutError: () => "failed" as const,
+    }),
+    Match.orElse(() => "unauthenticated" as const),
+  );
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
 // 307 and 308 keep the method and body; the others only safely repeat a read.
 const METHOD_PRESERVING = new Set([307, 308]);
 
@@ -121,8 +126,10 @@ const redirectTarget = (
   response: { readonly status: number; readonly location: string | undefined },
 ): string | null => {
   if (!REDIRECTS.has(response.status) || response.location === undefined) return null;
+
   if (method !== "GET" && !METHOD_PRESERVING.has(response.status)) return null;
   const target = URL.parse(response.location, from);
+
   return target !== null &&
     target.origin === origin &&
     target.username === "" &&
@@ -134,6 +141,7 @@ const redirectTarget = (
 
 const retryAtFrom = (headers: Readonly<Record<string, string>>, now: number) => {
   const seconds = Number(headers["retry-after"]);
+
   return Number.isFinite(seconds) && seconds >= 0 ? now + seconds * 1_000 : undefined;
 };
 
@@ -145,23 +153,36 @@ export const make = Effect.gen(function* () {
   const response = Effect.fn("TanStackSourceApi.request")(function* (
     input: TanStackSourceApiRequest,
   ) {
+    type ApiErrorFields = ConstructorParameters<typeof TanStackSourceApiError>[0];
+
     const fail = (
       fields: Pick<TanStackSourceApiError, "status" | "reason" | "detail"> & {
         readonly cause?: unknown;
         readonly retryAt?: number | undefined;
       },
-    ) =>
-      new TanStackSourceApiError({
+    ) => {
+      let payload: ApiErrorFields = {
         host: input.host,
         operation: input.operation,
         status: fields.status,
         reason: fields.reason,
         detail: fields.detail,
-        ...(fields.retryAt === undefined ? {} : { retryAt: fields.retryAt }),
-        ...(fields.cause === undefined ? {} : { cause: fields.cause }),
-      });
+      };
+
+      if (fields.retryAt !== undefined) {
+        payload = { ...payload, retryAt: fields.retryAt };
+      }
+
+      if (fields.cause !== undefined) {
+        payload = { ...payload, cause: fields.cause };
+      }
+
+      return new TanStackSourceApiError(payload);
+    };
+
     // A remote or link may name any host; the token only goes to Source's own.
     const host = Hosts.tanStackSourceHost(input.host);
+
     if (host === null)
       return yield* fail({
         status: null,
@@ -174,6 +195,7 @@ export const make = Effect.gen(function* () {
       "tanstack_source.operation": input.operation,
       "http.request.method": method,
     });
+
     const credential = yield* credentials
       .get(host)
       .pipe(
@@ -181,7 +203,9 @@ export const make = Effect.gen(function* () {
           fail({ status: null, reason: credentialFailure(cause), detail: cause.message, cause }),
         ),
       );
+
     const origin = `https://${host}`;
+
     const send = (url: string) => {
       const base = HttpClientRequest.make(method)(url).pipe(
         HttpClientRequest.bearerToken(Redacted.value(credential.token)),
@@ -190,6 +214,7 @@ export const make = Effect.gen(function* () {
           "user-agent": "t3code",
         }),
       );
+
       return Effect.gen(function* () {
         const reply = yield* httpClient
           .execute(
@@ -203,6 +228,7 @@ export const make = Effect.gen(function* () {
             // fetch would carry the bearer token to any redirect target.
             Effect.provideService(FetchHttpClient.RequestInit, NO_REDIRECT),
           );
+
         return { status: reply.status, headers: reply.headers, text: yield* reply.text };
       }).pipe(
         Effect.timeout(TIMEOUT),
@@ -216,22 +242,29 @@ export const make = Effect.gen(function* () {
         ),
       );
     };
+
     let url = `${origin}/api/v1${input.path}`;
     let reply = yield* send(url);
+
     for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
       const next = redirectTarget(method, origin, url, {
         status: reply.status,
         location: reply.headers.location,
       });
+
       if (next === null) break;
       url = next;
       reply = yield* send(url);
     }
+
     yield* Effect.annotateCurrentSpan({ "http.response.status_code": reply.status });
+
     if (reply.status >= 200 && reply.status < 300) return reply;
+
     // The source may hold a newer token than the one that was refused.
     if (reply.status === 401) yield* credentials.invalidate(host);
     const problem = Option.getOrUndefined(decodeProblem(reply.text));
+
     return yield* fail({
       status: reply.status,
       reason: reasonForStatus(reply.status),

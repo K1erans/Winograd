@@ -11,9 +11,11 @@ export function normalizeSearchQuery(
   },
 ): string {
   const trimmed = input.trim();
+
   if (!trimmed) {
     return "";
   }
+
   return options?.trimLeadingPattern
     ? trimmed.replace(options.trimLeadingPattern, "").toLowerCase()
     : trimmed.toLowerCase();
@@ -35,6 +37,7 @@ export function scoreSubsequenceMatch(
   for (let valueIndex = 0, valueStep = 1; valueIndex < value.length; valueIndex += valueStep) {
     const valueCodePoint = value.codePointAt(valueIndex)!;
     valueStep = valueCodePoint > 0xffff ? 2 : 1;
+
     if (valueCodePoint !== queryCodePoint) {
       continue;
     }
@@ -42,20 +45,26 @@ export function scoreSubsequenceMatch(
     if (firstMatchIndex === -1) {
       firstMatchIndex = valueIndex;
     }
+
     if (previousMatchIndex !== -1) {
       gapPenalty += valueIndex - previousMatchIndex - 1;
     }
 
     previousMatchIndex = valueIndex + valueStep - 1;
     queryIndex += valueStep;
+
     if (queryIndex === query.length) {
       const spanPenalty = previousMatchIndex - firstMatchIndex + 1 - query.length;
+
       if (options?.ignorePosition) {
         return gapPenalty * 3 + spanPenalty;
       }
+
       const lengthPenalty = Math.min(64, value.length - query.length);
+
       return firstMatchIndex * 2 + gapPenalty * 3 + spanPenalty + lengthPenalty;
     }
+
     queryCodePoint = query.codePointAt(queryIndex);
   }
 
@@ -75,11 +84,13 @@ function findBoundaryMatchIndex(
 
   for (const marker of boundaryMarkers) {
     const index = value.indexOf(`${marker}${query}`);
+
     if (index === -1) {
       continue;
     }
 
     const matchIndex = index + marker.length;
+
     if (bestIndex === null || matchIndex < bestIndex) {
       bestIndex = matchIndex;
     }
@@ -122,6 +133,7 @@ export function scoreQueryMatch(input: {
       query,
       input.boundaryMarkers ?? [" ", "-", "_", "/"],
     );
+
     if (boundaryIndex !== null) {
       return input.boundaryBase + (ignorePosition ? 0 : boundaryIndex * 2) + penalty;
     }
@@ -129,6 +141,7 @@ export function scoreQueryMatch(input: {
 
   if (input.includesBase !== undefined) {
     const includesIndex = value.indexOf(query);
+
     if (includesIndex !== -1) {
       return input.includesBase + (ignorePosition ? 0 : includesIndex * 2) + penalty;
     }
@@ -136,6 +149,7 @@ export function scoreQueryMatch(input: {
 
   if (input.fuzzyBase !== undefined) {
     const fuzzyScore = scoreSubsequenceMatch(value, query, { ignorePosition });
+
     if (fuzzyScore !== null) {
       return input.fuzzyBase + fuzzyScore;
     }
@@ -149,7 +163,9 @@ function compareRankedSearchResults<T>(
   right: RankedSearchResult<T>,
 ): number {
   const scoreDelta = left.score - right.score;
+
   if (scoreDelta !== 0) return scoreDelta;
+
   return left.tieBreaker.localeCompare(right.tieBreaker);
 }
 
@@ -163,6 +179,7 @@ function findInsertionIndex<T>(
   while (low < high) {
     const middle = low + Math.floor((high - low) / 2);
     const current = rankedEntries[middle];
+
     if (!current) {
       break;
     }
@@ -187,8 +204,10 @@ export function insertRankedSearchResult<T>(
   }
 
   const insertionIndex = findInsertionIndex(rankedEntries, candidate);
+
   if (rankedEntries.length < limit) {
     rankedEntries.splice(insertionIndex, 0, candidate);
+
     return;
   }
 

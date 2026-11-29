@@ -16,6 +16,7 @@ export const REMOTE_ACCESS_UNITS = ["tailscaled.service", "ssh.service", "sshd.s
 
 // Covers app.slice (the server's 1536M) and init.scope (the user manager's 256M).
 const USER_CHAIN_LOW = "MemoryLow=2G";
+
 // Near the floor, but unlike -1000 the kernel can still kill it as a last resort.
 const PROTECTED_OOM_SCORE = "OOMScoreAdjust=-900";
 
@@ -47,12 +48,19 @@ const dropIn = (
   section: string,
   properties: ReadonlyArray<string>,
   shared = false,
-): DropIn => ({
-  unit,
-  path: `${directory}/${unit}.d/${PROTECT_DROP_IN}`,
-  contents: [`[${section}]`, ...properties, ""].join("\n"),
-  ...(shared ? { shared } : {}),
-});
+): DropIn =>
+  shared
+    ? {
+        unit,
+        path: `${directory}/${unit}.d/${PROTECT_DROP_IN}`,
+        contents: [`[${section}]`, ...properties, ""].join("\n"),
+        shared,
+      }
+    : {
+        unit,
+        path: `${directory}/${unit}.d/${PROTECT_DROP_IN}`,
+        contents: [`[${section}]`, ...properties, ""].join("\n"),
+      };
 
 /**
  * Memory protection only reaches the server when every ancestor cgroup grants
@@ -67,12 +75,16 @@ export function protectionPlan(input: {
   const manager = `user@${input.uid}.service`;
   const remote = input.remoteAccessUnits;
   const systemUnitDir = input.systemUnitDir ?? SYSTEM_UNIT_DIR;
+
   const system = (unit: string, section: string, properties: ReadonlyArray<string>) =>
     dropIn(systemUnitDir, unit, section, properties);
+
   const shared = (unit: string, section: string, properties: ReadonlyArray<string>) =>
     dropIn(systemUnitDir, unit, section, properties, true);
+
   const user = (unit: string, section: string, properties: ReadonlyArray<string>) =>
     dropIn(input.userUnitDir, unit, section, properties);
+
   return {
     systemUnitDir,
     system: [
@@ -101,6 +113,7 @@ const directoryOf = (file: string) => file.slice(0, file.lastIndexOf("/"));
 
 export function renderPrivilegedScript(plan: ProtectionPlan, mode: "apply" | "undo"): string {
   const lines = ["set -e"];
+
   const remove = (dropIns: ReadonlyArray<DropIn>, indent = "") => {
     for (const { path } of dropIns) {
       lines.push(
@@ -109,6 +122,7 @@ export function renderPrivilegedScript(plan: ProtectionPlan, mode: "apply" | "un
       );
     }
   };
+
   if (mode === "apply") {
     for (const { path, contents } of plan.system) {
       lines.push(
@@ -128,6 +142,7 @@ export function renderPrivilegedScript(plan: ProtectionPlan, mode: "apply" | "un
     );
     lines.push("fi");
   }
+
   lines.push(
     "systemctl daemon-reload",
     // OOMScoreAdjust applies at exec; this gives running main processes the configured score.
@@ -139,6 +154,7 @@ export function renderPrivilegedScript(plan: ProtectionPlan, mode: "apply" | "un
     "done",
     "",
   );
+
   return lines.join("\n");
 }
 
@@ -178,6 +194,7 @@ export function loadedRemoteAccessUnits(systemctlShow: string): ReadonlyArray<st
     .filter((values) => values.get("LoadState") === "loaded")
     .map((values) => values.get("Id") ?? "")
     .filter((id) => REMOTE_ACCESS_UNITS.includes(id));
+
   return [...new Set(units)];
 }
 
@@ -187,12 +204,15 @@ const run = Effect.fn("ServiceProtection.run")(function* (
   args: ReadonlyArray<string>,
 ) {
   const runner = yield* ProcessRunner.ProcessRunner;
+
   const result = yield* runner
     .run({ command, args, timeout: "30 seconds" })
     .pipe(Effect.mapError((cause) => new ServiceProtectionError({ step, cause })));
+
   if (result.code !== 0) {
     return yield* new ServiceProtectionError({ step, exitCode: Number(result.code) });
   }
+
   return result.stdout;
 });
 
@@ -222,6 +242,7 @@ const writeDropIns = Effect.fn("ServiceProtection.writeDropIns")(function* (
   dropIns: ReadonlyArray<DropIn>,
 ) {
   const fs = yield* FileSystem.FileSystem;
+
   for (const { path, contents } of dropIns) {
     yield* fs.makeDirectory(directoryOf(path), { recursive: true });
     yield* fs.writeFileString(path, contents);
@@ -232,6 +253,7 @@ const removeDropIns = Effect.fn("ServiceProtection.removeDropIns")(function* (
   dropIns: ReadonlyArray<DropIn>,
 ) {
   const fs = yield* FileSystem.FileSystem;
+
   for (const { path } of dropIns) {
     yield* fs.remove(path, { force: true });
     yield* fs.remove(directoryOf(path)).pipe(Effect.ignore);
@@ -241,6 +263,7 @@ const removeDropIns = Effect.fn("ServiceProtection.removeDropIns")(function* (
 const runPrivileged = Effect.fn("ServiceProtection.runPrivileged")(function* (script: string) {
   const step = "change the system's service settings";
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   const exitCode = yield* spawner
     .exitCode(
       // Effect detaches children on POSIX by default; sudo then has no controlling
@@ -253,6 +276,7 @@ const runPrivileged = Effect.fn("ServiceProtection.runPrivileged")(function* (sc
       }),
     )
     .pipe(Effect.mapError((cause) => new ServiceProtectionError({ step, cause })));
+
   if (exitCode !== 0) {
     return yield* new ServiceProtectionError({ step, exitCode: Number(exitCode) });
   }
@@ -262,17 +286,22 @@ export const applyProtection = Effect.fn("ServiceProtection.apply")(function* (
   plan: ProtectionPlan,
 ) {
   const fs = yield* FileSystem.FileSystem;
+
   const hadManagerDefaults = yield* fs
     .exists(plan.managerDefaults.path)
     .pipe(Effect.orElseSucceed(() => false));
+
   yield* writeDropIns([plan.managerDefaults]);
   // A partial run may already have lowered the manager; its default must then stay.
   const manager = plan.system.find(({ unit }) => unit.startsWith("user@"));
+
   const rollBack = Effect.gen(function* () {
     if (hadManagerDefaults) return;
+
     if (manager !== undefined && (yield* fs.exists(manager.path))) return;
     yield* removeDropIns([plan.managerDefaults]);
   }).pipe(Effect.ignore);
+
   yield* runPrivileged(renderPrivilegedScript(plan, "apply")).pipe(Effect.tapError(() => rollBack));
   yield* writeDropIns(plan.user);
   yield* reloadUserManager;
@@ -283,6 +312,7 @@ export const removeProtection = Effect.fn("ServiceProtection.remove")(function* 
 ) {
   yield* removeDropIns(plan.user);
   yield* reloadUserManager;
+
   if (plan.system.length > 0) yield* runPrivileged(renderPrivilegedScript(plan, "undo"));
   yield* removeDropIns([plan.managerDefaults]);
   yield* reloadUserManager;
@@ -297,6 +327,7 @@ export const installedProtection = Effect.fn("ServiceProtection.installed")(func
   const system = yield* Effect.filter(plan.system, exists);
   const user = yield* Effect.filter(plan.user, exists);
   const managerDefaults = yield* exists(plan.managerDefaults);
+
   return system.length + user.length === 0 && !managerDefaults
     ? undefined
     : { ...plan, system, user };
@@ -308,9 +339,11 @@ export const installedProtection = Effect.fn("ServiceProtection.installed")(func
  */
 export const memoryControllerAvailable = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
+
   const controllers = yield* fs
     .readFileString("/sys/fs/cgroup/cgroup.controllers")
     .pipe(Effect.option);
+
   return Option.match(controllers, {
     onNone: () => true,
     onSome: (text) => text.split(/\s+/).includes("memory"),
@@ -329,33 +362,42 @@ export interface ServiceProtectionState {
 export const readProtection = Effect.fn("ServiceProtection.read")(function* (userUnitDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const shown = yield* run("read the service's cgroup", "systemctl", [
     "--user",
     "show",
     BOOT_SERVICE_UNIT_FILE,
     "--property=ControlGroup,MainPID",
   ]).pipe(Effect.option);
+
   if (Option.isNone(shown)) return undefined;
   const values = parseUnits(shown.value)[0] ?? new Map<string, string>();
   const controlGroup = (values.get("ControlGroup") ?? "").split("/").filter(Boolean);
+
   if (controlGroup.length === 0) return undefined;
+
   const read = (file: string) =>
     fs.readFileString(file).pipe(
       Effect.map((text) => text.trim()),
       Effect.orElseSucceed(() => ""),
     );
+
   const memoryController = yield* memoryControllerAvailable;
   let unprotected: string | undefined;
   const grants = (value: string) => value !== "" && value !== "0";
   const depths = memoryController ? controlGroup.length : 0;
+
   for (let depth = 1; depth <= depths && unprotected === undefined; depth++) {
     const directory = path.join("/sys/fs/cgroup", ...controlGroup.slice(0, depth));
     const low = yield* read(path.join(directory, "memory.low"));
     const min = yield* read(path.join(directory, "memory.min"));
+
     if (!grants(low) && !grants(min)) unprotected = controlGroup[depth - 1];
   }
+
   const pid = Number(values.get("MainPID") ?? 0);
   const score = pid > 0 ? yield* read(`/proc/${pid}/oom_score_adj`) : "";
+
   return {
     memoryControllerAvailable: memoryController,
     unprotected,

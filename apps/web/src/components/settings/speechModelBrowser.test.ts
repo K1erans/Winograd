@@ -19,6 +19,7 @@ const model: EnvironmentSpeechModel = {
   active: true,
   state: "installed",
 };
+
 const models: readonly EnvironmentSpeechModel[] = [
   model,
   {
@@ -95,6 +96,7 @@ it("combines text, all selected languages, and completed downloads without retai
     accuracyLanguage: "en",
     benchmarkTier: "accelerated",
   } as const;
+
   expect(filterSpeechModels(models, options).map((entry) => entry.id)).toEqual(["fast", "active"]);
   expect(
     filterSpeechModels(models, { ...options, search: "fast" }).map((entry) => entry.id),
@@ -108,6 +110,7 @@ it("ranks language recommendations before the rest without changing explicit sor
     active: false,
     state: "downloadable" as const,
   }));
+
   const options = {
     search: "",
     languages: ["en"],
@@ -116,6 +119,7 @@ it("ranks language recommendations before the rest without changing explicit sor
     accuracyLanguage: "en",
     benchmarkTier: "accelerated",
   } as const;
+
   expect(filterSpeechModels(catalog, options).map(({ id }) => id)).toEqual([
     "fast",
     "active",

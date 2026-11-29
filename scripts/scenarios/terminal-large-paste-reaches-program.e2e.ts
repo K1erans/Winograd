@@ -37,6 +37,7 @@ const EMOJI_LINE = '  {"user":"🧑🏽‍💻","note":"naïve 𝔘𝔫𝔦𝔠�
 const HEAD = LINE.repeat(Math.ceil(65_529 / LINE.length)).slice(0, 65_529);
 const PASTE = HEAD + "🧑🏽‍💻" + EMOJI_LINE.repeat(Math.ceil(34_000 / EMOJI_LINE.length));
 const EXPECTED = Buffer.from("\x1b[200~" + PASTE + "\x1b[201~");
+
 const compare = (received: Uint8Array) => ({
   bytes: received.length,
   intact: EXPECTED.equals(received),
@@ -49,20 +50,25 @@ test(
     await browser.emulateMedia({ colorScheme: "dark" });
     const project = await t3.project("demo", { "paste-probe.mjs": PROBE });
     const thread = await t3.thread({ project, title: "Paste", messages: ["hello"] });
+
     const read = (file: string) =>
       runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
+
           return yield* fs.readFileString(`${project}/${file}`);
         }).pipe(Effect.orElseSucceed(() => "")),
       );
+
     const received = () =>
       runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
+
           return compare(yield* fs.readFile(`${project}/received`));
         }).pipe(Effect.orElseSucceed(() => compare(new Uint8Array()))),
       );
+
     await t3.open(thread);
 
     await screen.getByRole("button", "Toggle terminal drawer").tap();
@@ -75,6 +81,7 @@ test(
           await terminal.focus();
           await browser.keyboard.type(`echo ready > '${project}/shell-ready'`);
           await browser.keyboard.press("Enter");
+
           return read("shell-ready");
         },
         { timeout: 30_000 },
@@ -88,12 +95,14 @@ test(
 
     await browser.evaluate((text) => {
       const input = document.querySelector('[aria-label="Terminal input"]');
+
       if (!input) throw new Error("no terminal input");
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", text);
       input.dispatchEvent(
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );
+
       return null;
     }, PASTE);
 

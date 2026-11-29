@@ -14,16 +14,22 @@ const state = vi.hoisted(() => ({
   run: vi.fn(),
 }));
 
-vi.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
+vi.mock("react", () => ({ useCallback: <T>(callback: T) => callback }));
+
 vi.mock("./session", () => ({ readEnvironmentScope: state.readScope }));
+
 vi.mock("./use-atom-command", () => ({ useAtomCommand: () => state.run }));
 
 import { useOrchestrationCommand } from "./use-orchestration-command";
+import { Predicate } from "effect";
 
 const first = EnvironmentId.make("primary");
 const second = EnvironmentId.make("secondary");
+
 type Target = { environmentId: EnvironmentId; input: { threadId: string } };
+
 const command: AtomCommand<Target, string, Error> = { label: "thread mutation", run: state.run };
+
 const target = (environmentId: EnvironmentId): Target => ({
   environmentId,
   input: { threadId: "thread-1" },
@@ -44,13 +50,15 @@ it("checks the command's environment instead of borrowing the primary grant", as
   state.allowed.add(first);
   const mutate = useOrchestrationCommand(command, { reportFailure: false });
   const result = await mutate(target(second));
-  assert(result._tag === "Failure");
+  assert(Predicate.isTagged(result, "Failure"));
   const error = Cause.squash(result.cause);
   expect(error).toBeInstanceOf(EnvironmentAuthorizationError);
   expect(error).toMatchObject({ requiredScope: AuthOrchestrationOperateScope });
   expect(state.run).not.toHaveBeenCalled();
 
-  expect(await mutate(target(first))).toMatchObject({ _tag: "Success", value: "receipt" });
+  const allowed = await mutate(target(first));
+  assert(AsyncResult.isSuccess(allowed));
+  expect(allowed.value).toBe("receipt");
   expect(state.run).toHaveBeenCalledWith(target(first));
 });
 

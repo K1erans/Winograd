@@ -20,6 +20,7 @@ import {
 } from "../../state/use-composer-drafts";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { usePrepareTriage } from "./usePrepareTriage";
+import { Predicate } from "effect";
 
 const CLI_COMMAND = "npx wino triage";
 
@@ -55,11 +56,13 @@ export function useStartTriage() {
         { text: gt("OK"), style: "cancel" },
       ],
     );
-  const errorMessage = (error: unknown, fallback: string) =>
-    error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : fallback;
+
+  const errorMessage = (cause: unknown, fallback: string) =>
+    cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : fallback;
 
   const activeRoute = () => {
     const state = navigation.getState();
+
     return state?.routes[state.index];
   };
 
@@ -67,14 +70,20 @@ export function useStartTriage() {
     // If the user goes elsewhere while this waits, the draft stays closed
     // instead of pulling them away. Split view changes params, not the route.
     const startRoute = activeRoute();
+
     const routeChanged = () => {
       const route = activeRoute();
+
       if (route === startRoute) return false;
+
       if (route === undefined || startRoute === undefined) return true;
+
       return route.key !== startRoute.key || route.params !== startRoute.params;
     };
+
     const scratch = await openScratch({ environmentId, input: {} });
-    if (scratch._tag === "Failure") {
+
+    if (Predicate.isTagged(scratch, "Failure")) {
       if (!isAtomCommandInterrupted(scratch)) {
         pipe(
           squashAtomCommandFailure(scratch),
@@ -83,10 +92,13 @@ export function useStartTriage() {
           fail,
         );
       }
+
       return;
     }
+
     const prepared = await prepare(environmentId);
-    if (prepared._tag === "Failure") {
+
+    if (Predicate.isTagged(prepared, "Failure")) {
       if (!isAtomCommandInterrupted(prepared)) {
         pipe(
           squashAtomCommandFailure(prepared),
@@ -94,19 +106,25 @@ export function useStartTriage() {
           fail,
         );
       }
+
       return;
     }
+
     try {
       await waitForComposerDraftsLoaded();
     } catch {
       fail(gt("Drafts could not be loaded."));
+
       return;
     }
+
     if (routeChanged()) return;
+
     const draftId = createNewTaskDraft({
       environmentId,
       projectId: scratch.value.id,
     });
+
     setComposerDraftText(draftId, prepared.value.prompt);
     selectDetail({
       name: "Thread",

@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
-import { environmentId, makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { environmentId, createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const decodeCredential = Schema.decodeUnknownSync(Schema.Struct({ credential: Schema.String }));
 
@@ -14,17 +14,21 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("primary");
+
     const parent = await t3.thread({
       project,
       title: "Current work",
       messages: ["Keep this conversation open"],
     });
+
     const origin = app.baseUrl ?? "";
     const server = startSecondServer(origin);
+
     try {
       const { host } = await server.ready;
-      const second = makeState(SECOND_HOME);
+      const second = createState(SECOND_HOME);
       const issued = await runPromise(second.cli(["auth", "session", "issue", "--token-only"]));
+
       // @effect-diagnostics-next-line globalFetch:off -- Seeds the real peer link from the scenario's Node fixture.
       const pairing = await fetch(`${host}/api/auth/pairing-token`, {
         method: "POST",
@@ -34,15 +38,18 @@ test(
         },
         body: JSON.stringify({ purpose: "peer-link", access: "full-access" }),
       });
+
       if (!pairing.ok) throw new Error(`Could not mint a peer-link code: ${pairing.status}`);
       const { credential } = decodeCredential(await pairing.json());
       await runPromise(
         Effect.gen(function* () {
           const primary = yield* rpcClient(T3_HOME, origin);
           const remote = yield* rpcClient(SECOND_HOME, host);
+
           for (const client of [primary, remote]) {
             yield* client["server.updateSettings"]({ patch: { linkedEnvironmentsEnabled: true } });
           }
+
           yield* primary["peerLinks.link"]({
             url: host,
             pairingCode: credential,
@@ -54,11 +61,13 @@ test(
       const linkedProject = await second.state.project("linked");
       const linkedTitle = "Remote design notes";
       const linkedPrompt = "Read the remote design notes";
+
       const remoteThread = await second.state.thread({
         project: linkedProject,
         title: linkedTitle,
         messages: [linkedPrompt],
       });
+
       const via = await runPromise(environmentId(origin));
       const linked = await runPromise(environmentId(host));
       await browser.setViewport({ width: 1440, height: 900 });
@@ -113,6 +122,7 @@ test(
         await release.promise;
         await route.continue();
       });
+
       try {
         await t3.open(parent);
         await screen.getByText(linkedPrompt, { exact: true }).waitFor();

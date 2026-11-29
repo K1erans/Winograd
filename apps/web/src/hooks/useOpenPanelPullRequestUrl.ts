@@ -23,17 +23,18 @@ function panelPullRequestReference(
   repositoryIdentity: Parameters<typeof resolvePullRequestReferenceHost>[1],
 ) {
   if (requestedReference === null) return null;
+
   const input = {
     projectId: ProjectId.make(requestedReference.projectId),
     repository: requestedReference.repository,
     number: requestedReference.number,
   };
+
   return supportsMultiplePullRequests
     ? resolvePullRequestReferenceHost(
-        {
-          ...input,
-          ...(requestedReference.host === undefined ? {} : { host: requestedReference.host }),
-        },
+        requestedReference.host === undefined
+          ? { ...input }
+          : { ...input, host: requestedReference.host },
         repositoryIdentity,
       )
     : input;
@@ -43,21 +44,27 @@ export function useOpenPanelPullRequestUrl(threadRef: ScopedThreadRef | null) {
   const surface = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, threadRef),
   );
+
   const requestedReference = surface?.kind === "pull-request" ? surface : null;
+
   const environmentId = requestedReference?.environmentId
     ? EnvironmentId.make(requestedReference.environmentId)
     : threadRef?.environmentId;
+
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(environmentId ?? null);
+
   const project = useProject(
     requestedReference && environmentId
       ? scopeProjectRef(environmentId, ProjectId.make(requestedReference.projectId))
       : null,
   );
+
   const reference = panelPullRequestReference(
     requestedReference,
     supportsMultiplePullRequests,
     project?.repositoryIdentity,
   );
+
   // Keep all reference/project reads before the query hook to preserve caching of reference and its detail atom.
   const cachedDetail =
     reference && environmentId
@@ -67,10 +74,12 @@ export function useOpenPanelPullRequestUrl(threadRef: ScopedThreadRef | null) {
           reference,
         )
       : null;
+
   const fallbackUrl = reference
     ? (requestedReference?.url ??
       projectChangeRequestUrl(project?.repositoryIdentity, reference.repository, reference.number))
     : undefined;
+
   const detail = useEnvironmentQuery(
     reference && environmentId
       ? pullRequestEnvironment.detail({
@@ -79,5 +88,6 @@ export function useOpenPanelPullRequestUrl(threadRef: ScopedThreadRef | null) {
         })
       : null,
   ).data;
+
   return reference ? ((detail ?? cachedDetail)?.url ?? fallbackUrl) : undefined;
 }

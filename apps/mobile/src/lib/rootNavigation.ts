@@ -20,6 +20,7 @@ export function attachRootNavigation(
   navigation: NavigationContainerRef<ReactNavigation.RootParamList> | null,
 ): () => void {
   rootNavigationRef.current = navigation;
+
   return () => {
     if (rootNavigationRef.current === navigation) rootNavigationRef.current = null;
   };
@@ -31,8 +32,10 @@ const pendingUntilReady: Array<() => void> = [];
 export function whenRootNavigationReady(navigate: () => void): void {
   if (rootNavigationRef.isReady()) {
     navigate();
+
     return;
   }
+
   pendingUntilReady.push(navigate);
 }
 

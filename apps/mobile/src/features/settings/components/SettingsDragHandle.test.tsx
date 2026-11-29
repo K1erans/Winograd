@@ -4,23 +4,27 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 type PanEvent = { readonly translationY: number };
+
 type PanHandlers = {
   onStart?: () => void;
   onUpdate?: (event: PanEvent) => void;
   onFinalize?: (event: PanEvent, success: boolean) => void;
 };
 
+// SAFETY: an empty list the gesture mock fills with handler sets.
 const pans = vi.hoisted(() => [] as PanHandlers[]);
 
 vi.mock("react-native", () => ({
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
+
 vi.mock("react-native-gesture-handler", () => ({
   GestureDetector: ({ children }: { children?: ReactNode }) => children,
   Gesture: {
     Pan: () => {
       const handlers: PanHandlers = {};
       pans.push(handlers);
+
       const pan = {
         minDistance: () => pan,
         shouldCancelWhenOutside: () => pan,
@@ -32,10 +36,12 @@ vi.mock("react-native-gesture-handler", () => ({
           pan
         ),
       };
+
       return pan;
     },
   },
 }));
+
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 
 import { SettingsDragHandle } from "./SettingsDragHandle";

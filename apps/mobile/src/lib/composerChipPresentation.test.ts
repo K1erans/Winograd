@@ -37,8 +37,10 @@ const CHIP_ACCENTS = [
 function relativeLuminance(hex: string): number {
   const [red = 0, green = 0, blue = 0] = [1, 3, 5].map((offset) => {
     const value = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
+
     return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
   });
+
   return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
 }
 
@@ -46,11 +48,13 @@ function contrastRatio(first: string, second: string): number {
   const [darker = 0, lighter = 0] = [relativeLuminance(first), relativeLuminance(second)].sort(
     (a, b) => a - b,
   );
+
   return (lighter + 0.05) / (darker + 0.05);
 }
 
 function chipSurfaces(theme: MobileThemeVariables) {
   const screen = theme["--color-screen"];
+
   return (
     [
       ["--color-user-bubble", "--color-user-bubble-foreground"],
@@ -75,6 +79,7 @@ describe("contextChipAccent", () => {
     for (const { name, theme } of BUILT_IN_THEMES) {
       for (const accent of CHIP_ACCENTS) {
         const shown = contextChipAccent(accent, theme, theme["--color-md-body"])!;
+
         for (const { surface, text } of chipSurfaces(theme)) {
           expect(contextChipAccent(accent, theme, text)).toBe(shown);
           expect(
@@ -92,6 +97,7 @@ describe("contextChipAccent", () => {
       "--color-user-bubble": "#6750a4",
       "--color-user-bubble-foreground": "#ffffff",
     };
+
     for (const { surface, text } of chipSurfaces(theme)) {
       for (const accent of CHIP_ACCENTS) {
         const shown = contextChipAccent(accent, theme, text)!;

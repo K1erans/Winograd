@@ -67,10 +67,12 @@ const archived = (sequence: number): OrchestrationV2StoredEvent => ({
 const serveBox = Effect.gen(function* () {
   const live = yield* Queue.unbounded<OrchestrationV2StoredEvent, Cause.Done>();
   const closed = yield* Deferred.make<void>();
+
   const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
     getThreadShell: (threadId) => Effect.succeed(threadId === boxThread ? boxShell : null),
     ensureLegacyTranscript: () => Effect.void,
     getThreadSnapshotWindow: () =>
+      // SAFETY: the relay reads only the snapshot's sequence and projection.
       Effect.succeed({ snapshotSequence: 7, projection: boxProjection } as never),
     streamStoredEventsFrom: () =>
       Stream.fromQueue(live).pipe(Stream.ensuring(Deferred.succeed(closed, undefined))),
@@ -78,11 +80,13 @@ const serveBox = Effect.gen(function* () {
       Effect.succeed({ snapshotSequence: 7, items: [], hasMoreHistory: false, nextCursor: cursor }),
     getTurnItem: () => Effect.succeed({ item: null }),
   });
+
   const peer = yield* servePeer(box, Layer.empty, LinkThreadHttp.layer).pipe(
     Effect.provide(
       Layer.merge(threads, Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({})),
     ),
   );
+
   return { ...peer, live, closed };
 });
 
@@ -90,6 +94,7 @@ const serveBox = Effect.gen(function* () {
 const makeLaptop = Effect.gen(function* () {
   const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
   const answered = yield* Queue.unbounded<number>();
+
   const relay = yield* PeerThreadRelay.layer.pipe(
     Layer.provide(Layer.succeedContext(linking)),
     Layer.provide(
@@ -103,6 +108,7 @@ const makeLaptop = Effect.gen(function* () {
     ),
     Layer.build,
   );
+
   return {
     links: Context.get(linking, PeerLinks.PeerLinks),
     settings: Context.get(linking, ServerSettings.ServerSettingsService),
@@ -124,10 +130,12 @@ it.effect("relays a linked thread's snapshot and live items, and stops when the 
       yield* linkTo(a.links, b, "read-only");
 
       const received = yield* Queue.unbounded<unknown>();
+
       const subscription = yield* a.relay.subscribe(input).pipe(
         Stream.runForEach((item) => Queue.offer(received, item)),
         Effect.forkScoped,
       );
+
       expect(yield* Queue.take(received)).toMatchObject({
         kind: "snapshot",
         snapshotSequence: 7,
@@ -159,9 +167,11 @@ it.effect("tells the client when the linked environment closes the stream", () =
       const b = yield* serveBox;
       const a = yield* makeLaptop;
       yield* linkTo(a.links, b);
+
       const ended = yield* a.relay
         .subscribe(input)
         .pipe(Stream.runDrain, Effect.flip, Effect.forkScoped);
+
       yield* Queue.end(b.live);
       expect(yield* Fiber.join(ended)).toMatchObject({ reason: "unreachable", label: "Box" });
     }),
@@ -175,13 +185,16 @@ it.effect("serves a thread only to a link's own session", () =>
       const a = yield* makeLaptop;
       yield* linkTo(a.links, b);
       const linkBearer = `Bearer ${(yield* a.links.resolve(box.environmentId)).token}`;
+
       const agent = yield* b.auth.issueMcpClientSession({
         label: "ChatGPT",
         access: "full-access",
         peerLink: false,
         client: { deviceType: "bot" },
       });
+
       const http = yield* HttpClient.HttpClient;
+
       const statusOf = (headers: Record<string, string>) =>
         http
           .execute(
@@ -211,6 +224,7 @@ it.effect("tells a client why a linked environment's thread cannot be read", () 
       const a = yield* makeLaptop;
       yield* linkTo(a.links, b);
       const session = (yield* b.linkedSessions)[0]!.sessionId;
+
       const reasonOf = (target: Partial<typeof input> = {}) =>
         a.relay.subscribe({ ...input, ...target }).pipe(
           Stream.runHead,
@@ -256,6 +270,7 @@ it.effect("leaves out what a newer linked environment sends that this one cannot
         JSON.stringify({ kind: "event", sequence: 8, event: { type: "thread.teleported" } }),
         encodeStreamItem({ kind: "event", ...archived(9) }),
       ];
+
       const b = yield* servePeer(
         box,
         Layer.empty,
@@ -274,6 +289,7 @@ it.effect("leaves out what a newer linked environment sends that this one cannot
           ),
         ),
       );
+
       const a = yield* makeLaptop;
       yield* linkTo(a.links, b);
 
@@ -300,6 +316,7 @@ it.effect("gives up on an answer whose body never arrives", () =>
             { status, contentType: "application/json" },
           ),
         );
+
       const b = yield* servePeer(
         box,
         Layer.empty,
@@ -308,12 +325,14 @@ it.effect("gives up on an answer whose body never arrives", () =>
           HttpRouter.add("GET", PEER_LINK_THREAD_HISTORY_ROUTE, stalled(403)),
         ),
       );
+
       const a = yield* makeLaptop;
       yield* linkTo(a.links, b);
 
       const item = yield* a.relay
         .item({ ...input, itemId: boxItem })
         .pipe(Effect.flip, Effect.forkScoped);
+
       expect(yield* Queue.take(a.answered)).toBe(200);
       yield* TestClock.adjust(Duration.seconds(10));
       expect(yield* Fiber.join(item)).toMatchObject({ reason: "unreachable", label: "Box" });
@@ -322,6 +341,7 @@ it.effect("gives up on an answer whose body never arrives", () =>
       const page = yield* a.relay
         .historyPage({ ...input, cursor: "cursor-1" })
         .pipe(Effect.flip, Effect.forkScoped);
+
       expect(yield* Queue.take(a.answered)).toBe(403);
       yield* TestClock.adjust(Duration.seconds(10));
       expect(yield* Fiber.join(page)).toMatchObject({ reason: "rejected", label: "Box" });

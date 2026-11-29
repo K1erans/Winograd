@@ -7,6 +7,7 @@ describe("shouldShowOpenInPicker", () => {
   it("shows both local environments when the primary has a separate WSL home", () => {
     const primaryEnvironmentId = EnvironmentId.make("wsl");
     const hostEnvironmentId = EnvironmentId.make("host");
+
     for (const [activeThreadEnvironmentId, visible] of [
       [primaryEnvironmentId, true],
       [hostEnvironmentId, true],

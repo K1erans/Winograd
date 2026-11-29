@@ -1,10 +1,12 @@
+import type { Properties } from "hast";
 import { LETTER, RTL_LETTER, textDirection } from "~/textDirection";
+import { Predicate } from "effect";
 
 type HastNode = {
   type?: string;
   tagName?: string;
   value?: string;
-  properties?: Record<string, unknown>;
+  properties?: Properties;
   children?: HastNode[];
 };
 
@@ -35,17 +37,22 @@ const BLOCK_TAGS = new Set([
 
 function proseText(node: HastNode): string {
   if (node.type === "text") return node.value ?? "";
+
   if (node.tagName === "code") return " ";
   const text = (node.children ?? []).map(proseText).join("");
+
   return node.tagName && BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
 
 function isolateInlineCode(node: HastNode): void {
   if (node.tagName === "pre") return;
+
   if (node.tagName === "code") {
     node.properties = { ...node.properties, dir: "ltr" };
+
     return;
   }
+
   node.children?.forEach(isolateInlineCode);
 }
 
@@ -67,8 +74,10 @@ function blockTextDirections(tree: HastNode) {
   for (const block of tree.children ?? []) {
     if (block.type !== "element" || block.tagName === "pre") continue;
     const authored = block.properties?.dir;
-    if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
+
+    if (Predicate.isString(authored) && /^(?:ltr|rtl)$/i.test(authored)) continue;
     const dir = scriptOf(block) === "rtl" ? textDirection(proseText(block)) : scriptOf(block);
+
     if (dir) block.properties = { ...block.properties, dir };
   }
 }
@@ -76,15 +85,22 @@ function blockTextDirections(tree: HastNode) {
 /** "rtl" when any prose letter is right-to-left; otherwise what textDirection would say. */
 function scriptOf(node: HastNode): "rtl" | "ltr" | undefined {
   let found: "ltr" | undefined;
+
   const visit = (current: HastNode): boolean => {
     if (current.type === "text") {
       const value = current.value ?? "";
+
       if (RTL_LETTER.test(value)) return true;
+
       if (!found && LETTER.test(value)) found = "ltr";
+
       return false;
     }
+
     if (current.tagName === "code") return false;
+
     return (current.children ?? []).some(visit);
   };
+
   return visit(node) ? "rtl" : found;
 }

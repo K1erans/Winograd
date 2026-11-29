@@ -21,6 +21,7 @@ export interface PoolAccess {
 export async function openPool(repoRoot: string, workspace: string): Promise<PoolAccess> {
   const agentDeviceUrl = NodeProcess.env.SIMLOCK_AGENT_DEVICE_URL;
   const token = NodeProcess.env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
+
   if (!agentDeviceUrl || !token)
     throw new Error(
       "Set SIMLOCK_AGENT_DEVICE_URL (<gateway>/v1/agent-device) and AGENT_DEVICE_DAEMON_AUTH_TOKEN (a Simlock agent token) to run on the device pool.",
@@ -34,6 +35,7 @@ export async function openPool(repoRoot: string, workspace: string): Promise<Poo
     { mode: 0o600 },
   );
   const real = await NodeFSP.realpath(workspace);
+
   return {
     pool: {
       repoRoot,
@@ -61,15 +63,18 @@ export async function leaseAndInstall(
 ): Promise<Device> {
   for (let attempt = 1; ; attempt++) {
     let device: Device | null = null;
+
     try {
       log(`leasing ${pose.device}`);
       device = await Device.lease(pose, pool, attempt === 1 ? runId : `${runId}-retry`);
       log("installing the dev client");
       await device.install();
+
       return device;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await device?.release();
+
       if (attempt >= 2 || !poolError(message)) throw error;
       log(`retrying after: ${message.split("\n")[0]}`);
     }
@@ -79,8 +84,10 @@ export async function leaseAndInstall(
 /** Keeps a lease alive while cases run: they go minutes without an agent-device call. */
 export function renewWhileRunning(access: PoolAccess, session: string) {
   const gateway = access.pool.agentDeviceUrl.replace(/\/v1\/agent-device\/?$/, "");
+
   const timer = setInterval(() => {
     const record = NodePath.join(access.stateDir, "remote-connections", `${session}.json`);
+    // SAFETY: agent-device writes each remote connection record as JSON with its leaseId.
     void NodeFSP.readFile(record, "utf8")
       .then((text) => (JSON.parse(text) as { leaseId: string }).leaseId)
       .then((leaseId) =>
@@ -91,6 +98,7 @@ export function renewWhileRunning(access: PoolAccess, session: string) {
       )
       .catch(() => undefined);
   }, 90_000);
+
   return () => clearInterval(timer);
 }
 
@@ -99,16 +107,18 @@ export function renewWhileRunning(access: PoolAccess, session: string) {
  * leaked lease holds the device until the pool's TTL. Returns the function that unregisters it.
  */
 export function releaseOnCrash(device: Device, access: PoolAccess) {
-  const crash = (error: unknown) => {
-    NodeProcess.stderr.write(`Crashed (${String(error)}); releasing ${device.session}.\n`);
+  const crash = (cause: unknown) => {
+    NodeProcess.stderr.write(`Crashed (${String(cause)}); releasing ${device.session}.\n`);
     void device
       .release()
       .catch(() => undefined)
       .then(() => access.close())
       .finally(() => NodeProcess.exit(1));
   };
+
   process.on("uncaughtException", crash);
   process.on("unhandledRejection", crash);
+
   return () => {
     process.off("uncaughtException", crash);
     process.off("unhandledRejection", crash);

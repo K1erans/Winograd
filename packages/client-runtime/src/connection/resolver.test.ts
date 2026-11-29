@@ -35,10 +35,12 @@ import {
 } from "./pullRequestRoutingPermissions.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
+
 const ENDPOINT = {
   httpBaseUrl: "https://environment.example.test",
   wsBaseUrl: "wss://environment.example.test",
 };
+
 const SSH_TARGET: DesktopSshEnvironmentTarget = {
   alias: "development",
   hostname: "development.example.test",
@@ -66,6 +68,7 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
   const profiles = new Map(
     (options?.profiles ?? []).map((profile) => [profile.connectionId, profile]),
   );
+
   const credentials = new Map(options?.credentials ?? []);
 
   const profileStore = ConnectionProfileStore.ConnectionProfileStore.of({
@@ -73,12 +76,14 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
     put: (profile) => Effect.sync(() => void profiles.set(profile.connectionId, profile)),
     remove: (connectionId) => Effect.sync(() => void profiles.delete(connectionId)),
   });
+
   const credentialStore = ConnectionCredentialStore.ConnectionCredentialStore.of({
     get: (connectionId) => Effect.succeed(Option.fromNullishOr(credentials.get(connectionId))),
     put: (connectionId, credential) =>
       Effect.sync(() => void credentials.set(connectionId, credential)),
     remove: (connectionId) => Effect.sync(() => void credentials.delete(connectionId)),
   });
+
   const remote = RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization.of({
     authorizeBearer:
       options?.authorizeBearer ??
@@ -113,6 +118,7 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
     rememberCheckedDescriptor: () => Effect.void,
     renewDpopBeforeExpiry: () => Effect.die("unused"),
   });
+
   const ssh = ClientCapabilities.SshEnvironmentGateway.of({
     provision: () => Effect.die("unused"),
     prepare:
@@ -175,6 +181,7 @@ describe("ConnectionResolver", () => {
     Effect.gen(function* () {
       const layerBroker = yield* makeDependencies({ descriptorProtocolVersion: null });
       const broker = yield* ConnectionResolver.ConnectionResolver.pipe(Effect.provide(layerBroker));
+
       const target = new PrimaryConnectionTarget({
         environmentId: ENVIRONMENT_ID,
         label: "Primary",
@@ -193,6 +200,7 @@ describe("ConnectionResolver", () => {
     Effect.gen(function* () {
       const layerBroker = yield* makeDependencies();
       const broker = yield* ConnectionResolver.ConnectionResolver.pipe(Effect.provide(layerBroker));
+
       const target = new PrimaryConnectionTarget({
         environmentId: ENVIRONMENT_ID,
         label: "Primary",
@@ -224,17 +232,20 @@ describe("ConnectionResolver", () => {
   it.effect("offers the saved SSH token on each connect and saves the one it gets back", () =>
     Effect.gen(function* () {
       const offeredTokens = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
+
       const target = new SshConnectionTarget({
         environmentId: ENVIRONMENT_ID,
         label: "SSH",
         connectionId: "ssh-1",
       });
+
       const profile = new SshConnectionProfile({
         connectionId: "ssh-1",
         environmentId: ENVIRONMENT_ID,
         label: "SSH",
         target: SSH_TARGET,
       });
+
       const layerBroker = yield* makeDependencies({
         credentials: [["ssh-1", new BearerConnectionCredential({ token: "revoked-token" })]],
         // The host accepts only the token it paired last; anything else pairs again.
@@ -251,6 +262,7 @@ describe("ConnectionResolver", () => {
             }),
           ),
       });
+
       const broker = yield* ConnectionResolver.ConnectionResolver.pipe(Effect.provide(layerBroker));
       const entry = catalogEntry(target, Option.some(profile));
 
@@ -268,26 +280,32 @@ describe("ConnectionResolver", () => {
     (scenario) =>
       Effect.gen(function* () {
         const calls: string[] = [];
+
         const target = new SshConnectionTarget({
           environmentId: ENVIRONMENT_ID,
           label: "SSH",
           connectionId: "ssh-1",
         });
+
         const profile = new SshConnectionProfile({
           connectionId: target.connectionId,
           environmentId: ENVIRONMENT_ID,
           label: "SSH",
           target: SSH_TARGET,
         });
+
         const entry = catalogEntry(target, Option.some(profile));
+
         const preparedTarget =
           scenario === "unchanged"
             ? SSH_TARGET
             : { ...SSH_TARGET, hostname: "replacement.example.test" };
+
         const failure = new ConnectionTransientError({
           reason: "remote-unavailable",
           detail: "Could not persist routing consent.",
         });
+
         const permissions = yield* makePullRequestRoutingPermissions({
           read: Effect.succeed([
             {
@@ -303,7 +321,9 @@ describe("ConnectionResolver", () => {
               Effect.andThen(scenario === "revocation-failed" ? Effect.fail(failure) : Effect.void),
             ),
         });
+
         let savedProfile: ConnectionProfile = profile;
+
         const layerBroker = yield* makeDependencies({
           profileStore: {
             get: () => Effect.sync(() => Option.some(savedProfile)),
@@ -327,6 +347,7 @@ describe("ConnectionResolver", () => {
           authorizeBearer: (input) =>
             Effect.sync(() => {
               calls.push("authorize");
+
               return {
                 environmentId: input.expectedEnvironmentId,
                 label: "SSH",
@@ -336,12 +357,15 @@ describe("ConnectionResolver", () => {
               };
             }),
         });
+
         const broker = yield* ConnectionResolver.ConnectionResolver.pipe(
           Effect.provide(layerBroker),
         );
+
         const prepare = broker
           .prepare(entry)
           .pipe(Effect.provideService(PullRequestRoutingPermissions, permissions));
+
         if (scenario === "revocation-failed") {
           expect(yield* Effect.flip(prepare)).toBe(failure);
           expect(savedProfile).toBe(profile);
@@ -355,6 +379,7 @@ describe("ConnectionResolver", () => {
               : ["revoke", "profile", "authorize"],
           );
         }
+
         expect(yield* permissions.get(entry)).toBe(scenario === "changed" ? "off" : "read-write");
       }),
   );

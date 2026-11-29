@@ -25,6 +25,7 @@ export const makeDrainableWorker = Effect.fn("DrainableWorker.makeDrainableWorke
   process: (item: A) => Effect.Effect<void, E, R>,
 ): Effect.fn.Return<DrainableWorker<A>, never, Scope.Scope | R> {
   const outstanding = yield* TxRef.make(0);
+
   const queue = yield* Effect.acquireRelease(TxQueue.unbounded<A>(), (queue) =>
     // Uncount only the dropped items: an item still running uncounts itself,
     // even when a parallel scope closes it after this finalizer.
@@ -43,6 +44,7 @@ export const makeDrainableWorker = Effect.fn("DrainableWorker.makeDrainableWorke
         // The worker outlives the span it was made under; each item starts its own trace.
         Effect.updateContext(
           (context: Context.Context<R>) =>
+            // SAFETY: ParentSpan is ambient tracing metadata outside worker requirements.
             Context.omit(Tracer.ParentSpan)(context) as Context.Context<R>,
         ),
         // Only the item's own failure, defect, or interruption lands here and

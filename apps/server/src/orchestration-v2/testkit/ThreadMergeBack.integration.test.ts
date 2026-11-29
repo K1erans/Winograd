@@ -15,6 +15,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 
 import { ClaudeOrchestratorReplayHarness } from "../Adapters/ClaudeAdapterV2.testkit.ts";
@@ -23,6 +24,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { provideDeterministicTestRuntime } from "./DeterministicRuntime.ts";
 import {
   CODEX_MODEL_SELECTION,
+  field,
+  replayFrame,
   THREAD_MERGE_BACK_SIBLINGS_FIRST_FORK_PROMPT,
   THREAD_MERGE_BACK_SIBLINGS_FIRST_HANDOFF_PROMPT,
   THREAD_MERGE_BACK_SIBLINGS_RECALL,
@@ -37,6 +40,7 @@ import {
   decodeProviderReplayNdjson,
   materializeReplayTranscriptWorkspace,
 } from "@t3tools/provider-testing/replayTranscript";
+import { Predicate } from "effect";
 
 const CodexHistoryReplayHarness: typeof CodexOrchestratorReplayHarness = {
   ...CodexOrchestratorReplayHarness,
@@ -45,6 +49,7 @@ const CodexHistoryReplayHarness: typeof CodexOrchestratorReplayHarness = {
       ProviderAdapterRegistry.ProviderAdapterRegistryV2,
       Effect.gen(function* () {
         const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+
         return {
           ...registry,
           get: (id) =>
@@ -60,6 +65,7 @@ const CodexHistoryReplayHarness: typeof CodexOrchestratorReplayHarness = {
                           const userTexts = history.messages
                             .filter((message) => message.role === "user")
                             .map((message) => message.text);
+
                           assert.lengthOf(userTexts, 1);
                           assert.include(
                             [
@@ -74,6 +80,7 @@ const CodexHistoryReplayHarness: typeof CodexOrchestratorReplayHarness = {
                                 message.role === "assistant" && message.text.includes("stored"),
                             ),
                           );
+
                           return true;
                         }),
                     })),
@@ -93,8 +100,10 @@ const CLAUDE_MODEL_SELECTION = {
   instanceId: ProviderInstanceId.make("claudeAgent"),
   model: "claude-sonnet-4-6",
 } as const;
+
 const FIRST_SIBLING_MERGE_USER_TEXT =
   "Retain the first transferred marker for later. Respond with exactly: first merge delta stored";
+
 const SECOND_SIBLING_MERGE_USER_TEXT =
   "Retain the second transferred marker for later. Respond with exactly: second merge delta stored";
 
@@ -117,6 +126,7 @@ const PROVIDERS: ReadonlyArray<ProviderVariant> = [
 
 function transcriptPath(scenario: string, driver: ProviderDriverKind): string {
   const fileName = driver === "codex" ? "codex_transcript.ndjson" : "claude_transcript.ndjson";
+
   return `${import.meta.dirname}/fixtures/${scenario}/${fileName}`;
 }
 
@@ -124,12 +134,14 @@ function readTranscript(scenario: string, driver: ProviderDriverKind) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const text = yield* fs.readFileString(transcriptPath(scenario, driver));
+
     return yield* decodeProviderReplayNdjson(text);
   });
 }
 
 function compactExpectedText(text: string, maxLength = 240): string {
   const compacted = text.replace(/\s+/gu, " ").trim();
+
   return compacted.length <= maxLength ? compacted : `${compacted.slice(0, maxLength - 3)}...`;
 }
 
@@ -162,16 +174,25 @@ function providerMessage(summary: string, userText: string): string {
   ].join("\n");
 }
 
-function replaceExactString(value: unknown, from: string, to: string): unknown {
+function isJsonObject(value: Schema.Json): value is Schema.JsonObject {
+  return Predicate.isObject(value);
+}
+
+function replaceExactString(value: Schema.Json, from: string, to: string): Schema.Json {
   if (value === from) {
     return to;
   }
+
   if (Array.isArray(value)) {
-    return value.map((entry) => replaceExactString(entry, from, to));
+    const items: ReadonlyArray<Schema.Json> = value;
+
+    return items.map((entry) => replaceExactString(entry, from, to));
   }
-  if (typeof value !== "object" || value === null) {
+
+  if (!isJsonObject(value)) {
     return value;
   }
+
   return Object.fromEntries(
     Object.entries(value).map(([key, entry]) => [key, replaceExactString(entry, from, to)]),
   );
@@ -181,33 +202,49 @@ function parameterizeHandoffs(
   transcript: ProviderReplayTranscript,
   replacements: ReadonlyArray<readonly [recorded: string, generated: string]>,
 ): ProviderReplayTranscript {
-  return replacements.reduce(
-    (current, [recorded, generated]) =>
-      replaceExactString(current, recorded, generated) as ProviderReplayTranscript,
-    transcript,
-  );
+  // The recorded handoff prompts only ever appear inside provider frames.
+  return {
+    ...transcript,
+    entries: transcript.entries.map((entry) => {
+      const frame = replayFrame(entry);
+
+      if (entry.type === "runtime_exit" || frame === undefined) return entry;
+
+      return {
+        ...entry,
+        frame: replacements.reduce(
+          (current, [recorded, generated]) => replaceExactString(current, recorded, generated),
+          frame,
+        ),
+      };
+    }),
+  };
 }
 
 function nativeSourceThreadId(transcript: ProviderReplayTranscript): string {
   if (transcript.provider === "claudeAgent") {
     const value = transcript.metadata?.nativeSessionId;
-    if (typeof value !== "string") {
+
+    if (!Predicate.isString(value)) {
       throw new Error(`${transcript.scenario} is missing metadata.nativeSessionId.`);
     }
+
     return value;
   }
+
   for (const entry of transcript.entries) {
     if (entry.type !== "emit_inbound") {
       continue;
     }
-    const frame = entry.frame as {
-      readonly method?: unknown;
-      readonly params?: { readonly thread?: { readonly id?: unknown } };
-    };
-    if (frame.method === "thread/started" && typeof frame.params?.thread?.id === "string") {
-      return frame.params.thread.id;
+
+    const frame = replayFrame(entry);
+    const threadId = field(field(field(frame, "params"), "thread"), "id");
+
+    if (field(frame, "method") === "thread/started" && Predicate.isString(threadId)) {
+      return threadId;
     }
   }
+
   throw new Error(`${transcript.scenario} is missing the source native thread id.`);
 }
 
@@ -251,20 +288,25 @@ describe("orchestration V2 merge-back provider replay", () => {
     (variant) =>
       Effect.gen(function* () {
         const rawTranscript = yield* readTranscript("thread_merge_back_siblings", variant.driver);
+
         const materialized = yield* Effect.gen(function* () {
           const ids = yield* IdAllocator.IdAllocatorV2;
           const fixtureName = `thread-merge-back-siblings-${variant.driver}`;
           const projectId = yield* ids.allocate.project({ fixtureName });
+
           const sourceThreadId = yield* ids.allocate.thread({
             fixtureName: `${fixtureName}-source`,
             projectId,
           });
+
           const firstForkThreadId = ThreadId.make(`${fixtureName}-first-fork`);
           const secondForkThreadId = ThreadId.make(`${fixtureName}-second-fork`);
           const firstForkRunId = ids.derive.run({ threadId: firstForkThreadId, ordinal: 1 });
           const secondForkRunId = ids.derive.run({ threadId: secondForkThreadId, ordinal: 1 });
+
           const commandId = (commandName: string) =>
             ids.allocate.command({ fixtureName, commandName });
+
           const commands = [
             makeCreateCommand({
               commandId: yield* commandId("create"),
@@ -383,6 +425,7 @@ describe("orchestration V2 merge-back provider replay", () => {
               dispatchMode: { type: "start_immediately" },
             },
           ] satisfies ReadonlyArray<OrchestrationV2Command>;
+
           return {
             commands,
             sourceThreadId,
@@ -392,18 +435,21 @@ describe("orchestration V2 merge-back provider replay", () => {
             secondForkRunId,
           };
         }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
+
         const firstSummary = forkDeltaSummary({
           sourceThreadId: materialized.firstForkThreadId,
           targetThreadId: materialized.sourceThreadId,
           forkUserText: THREAD_MERGE_BACK_SIBLINGS_FIRST_FORK_PROMPT,
           forkAssistantText: "first merge sibling stored",
         });
+
         const secondSummary = forkDeltaSummary({
           sourceThreadId: materialized.secondForkThreadId,
           targetThreadId: materialized.sourceThreadId,
           forkUserText: THREAD_MERGE_BACK_SIBLINGS_SECOND_FORK_PROMPT,
           forkAssistantText: "second merge sibling stored",
         });
+
         const transcript = parameterizeHandoffs(rawTranscript, [
           [
             THREAD_MERGE_BACK_SIBLINGS_FIRST_HANDOFF_PROMPT,
@@ -418,6 +464,7 @@ describe("orchestration V2 merge-back provider replay", () => {
               : providerMessage(secondSummary, SECOND_SIBLING_MERGE_USER_TEXT),
           ],
         ]);
+
         const cwd = yield* Effect.acquireRelease(
           Effect.promise(() => makeCheckpointWorkspace(`merge-back-siblings-${variant.driver}`)),
           (directory) =>
@@ -426,6 +473,7 @@ describe("orchestration V2 merge-back provider replay", () => {
               Effect.orDie,
             ),
         );
+
         const steps = [
           { type: "dispatch" as const, command: materialized.commands[0]!, await: true },
           { type: "advance_clock" as const, duration: "1 millis" as const },
@@ -446,6 +494,7 @@ describe("orchestration V2 merge-back provider replay", () => {
           { type: "dispatch" as const, command: materialized.commands[10]!, await: true },
           { type: "await_thread_idle" as const, threadId: materialized.sourceThreadId },
         ];
+
         const scenario = {
           name: `thread_merge_back_siblings/${variant.driver}`,
           commands: materialized.commands,
@@ -457,6 +506,7 @@ describe("orchestration V2 merge-back provider replay", () => {
           ],
           runtimePolicyOverride: { cwd },
         };
+
         const result =
           variant.driver === "codex"
             ? yield* runOrchestratorV2ProviderReplayScenario(
@@ -497,9 +547,11 @@ describe("orchestration V2 merge-back provider replay", () => {
           source.contextHandoffs.map((handoff) => handoff.summaryText),
           [firstSummary, secondSummary],
         );
+
         const mergeTransfers = source.contextTransfers.filter(
           (transfer) => transfer.type === "merge_back",
         );
+
         assert.lengthOf(mergeTransfers, 2);
         assert.deepEqual(
           mergeTransfers.map((transfer) => transfer.status),

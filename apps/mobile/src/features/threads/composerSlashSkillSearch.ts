@@ -5,13 +5,16 @@ import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
 export function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number | null {
   if (!skill.enabled) return null;
   const normalizedQuery = query.toLowerCase();
+
   const skillQuery =
     normalizedQuery === "skill"
       ? ""
       : normalizedQuery.startsWith("skill:")
         ? normalizedQuery.slice("skill:".length)
         : normalizedQuery;
+
   if (!skillQuery) return 0;
+
   const scores = [
     scoreQueryMatch({
       value: skill.name.toLowerCase(),
@@ -47,5 +50,6 @@ export function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string):
       includesBase: 36,
     }),
   ].filter((score): score is number => score !== null);
+
   return scores.length > 0 ? Math.min(...scores) : null;
 }

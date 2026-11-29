@@ -43,6 +43,7 @@ describe("WebSocket RPC contracts", () => {
 
   it("rejects server-internal commands sent to dispatchCommand", () => {
     const dispatchCommand = WsRpcGroup.requests.get(ORCHESTRATION_V2_WS_METHODS.dispatchCommand);
+
     if (dispatchCommand === undefined) throw new Error("dispatchCommand is not registered");
     const decode = Schema.decodeUnknownExit(dispatchCommand.payloadSchema);
 
@@ -72,6 +73,7 @@ describe("WebSocket RPC contracts", () => {
 
   it("lets the server pick a new worktree's folder", () => {
     const createWorktree = WsRpcGroup.requests.get(WS_METHODS.vcsCreateWorktree);
+
     if (createWorktree === undefined) throw new Error("vcs.createWorktree is not registered");
     const decode = Schema.decodeUnknownExit(createWorktree.payloadSchema);
     const request = { cwd: "/repo", refName: "main", newRefName: "feature/x" };

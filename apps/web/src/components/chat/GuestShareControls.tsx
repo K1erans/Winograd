@@ -41,6 +41,7 @@ import { buildExpandedImagePreview, type ExpandedImagePreview } from "./Expanded
 import { GuestMessageAttachments } from "./GuestMessageAttachments";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { guestShareDialogThreadAtom } from "./guestShareDialogState";
+import { Predicate } from "effect";
 
 function useThreadGuestShare(threadRef: ScopedThreadRef | null): ThreadGuestShare | null {
   return useQuietThreadProjection(threadRef)?.projection.thread.guestShare ?? null;
@@ -48,7 +49,9 @@ function useThreadGuestShare(threadRef: ScopedThreadRef | null): ThreadGuestShar
 
 export function GuestShareDialogHost() {
   const threadRef = useAtomValue(guestShareDialogThreadAtom);
+
   if (threadRef === null) return null;
+
   return (
     <GuestShareDialog
       key={`${threadRef.environmentId}:${threadRef.threadId}`}
@@ -73,12 +76,15 @@ function GuestShareDialog({
 }) {
   const gt = useGT();
   const activeShare = useThreadGuestShare(threadRef);
+
   const canCreate = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId),
   );
+
   const createGuestShare = useAtomCommand(serverEnvironment.createGuestShare, {
     reportFailure: false,
   });
+
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: {
       target: "guest link",
@@ -86,22 +92,29 @@ function GuestShareDialog({
       failureMessage: msg("Failed to copy guest link to the clipboard."),
     },
   });
+
   const [state, setState] = useState<CreateState>({ status: "idle" });
 
   const create = async () => {
     setState({ status: "creating" });
+
     const result = await createGuestShare({
       environmentId: threadRef.environmentId,
       input: { threadId: threadRef.threadId },
     });
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       setState({ status: "created", url: result.value.url });
+
       return;
     }
+
     if (isAtomCommandInterrupted(result)) {
       setState({ status: "idle" });
+
       return;
     }
+
     const error = squashAtomCommandFailure(result);
     setState({
       status: "failed",
@@ -188,11 +201,15 @@ function GuestShareDialog({
 /** Header status for a shared thread, with the way to end the share. */
 export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const share = useThreadGuestShare(threadRef);
+
   const closeGuestShare = useOrchestrationCommand(threadEnvironment.closeGuestShare, {
     label: "stop guest share",
   });
+
   const [closing, setClosing] = useState(false);
+
   if (share === null) return null;
+
   return (
     <div className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
       <UserIcon aria-hidden className="size-3.5" />
@@ -219,6 +236,7 @@ export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedT
 function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
   const gt = useGT();
   const expired = useDeadlinePassed(Date.parse(share.expiresAt));
+
   // The share stays on the thread after it expires, until the owner clears it.
   if (expired) {
     return (
@@ -227,6 +245,7 @@ function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
       </span>
     );
   }
+
   return (
     <span>
       {share.guestName !== null
@@ -252,30 +271,38 @@ export function GuestPendingMessages({
   const gt = useGT();
   const share = useThreadGuestShare(threadRef);
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+
   const resolveGuestMessage = useOrchestrationCommand(threadEnvironment.resolveGuestMessage, {
     label: "resolve guest message",
   });
+
   const [busyIds, setBusyIds] = useState<ReadonlySet<GuestMessageId>>(new Set());
   const pending = share?.messages.filter((message) => message.status === "pending") ?? [];
   // The files are the thread's attachments, which the owner's environment serves like any other.
   const images = pending.flatMap((message) => message.attachments ?? []).filter(isImageAttachment);
+
   const imageUrls = useAssetUrls(
     threadRef.environmentId,
     images.map((image) => ({ _tag: "attachment" as const, attachmentId: image.id })),
   );
+
   const imageUrlById = new Map(
     images.flatMap((image, index) => {
       const url = imageUrls[index];
+
       return url ? [[image.id, url] as const] : [];
     }),
   );
+
   if (share === null || pending.length === 0) return null;
   const guestName = share.guestName ?? gt("Guest");
+
   const openImage = (attachment: ChatAttachment) => {
     const preview = buildExpandedImagePreview(
       images.map((image) => ({ ...image, previewUrl: imageUrlById.get(image.id) ?? "" })),
       attachment.id,
     );
+
     if (preview) onImageExpand(preview);
   };
 
@@ -288,6 +315,7 @@ export function GuestPendingMessages({
     setBusyIds((ids) => {
       const next = new Set(ids);
       next.delete(guestMessageId);
+
       return next;
     });
   };
@@ -303,6 +331,7 @@ export function GuestPendingMessages({
     >
       {pending.map((message) => {
         const busy = busyIds.has(message.id);
+
         return (
           <li key={message.id} className="flex flex-col items-end gap-1">
             <GuestMessageName name={guestName} />

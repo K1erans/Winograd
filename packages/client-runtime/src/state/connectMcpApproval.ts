@@ -68,9 +68,11 @@ const callConnectMcpApproval = Effect.fn("clientRuntime.state.connectMcpApproval
     readonly call: ConnectMcpApprovalCall;
   }) {
     const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
     const authorized = yield* remote.authorizeDpopHttp({
       expectedEnvironmentId: input.environmentId,
     });
+
     const common = {
       prepared: {
         environmentId: input.environmentId,
@@ -89,6 +91,7 @@ const callConnectMcpApproval = Effect.fn("clientRuntime.state.connectMcpApproval
           // Untraced: the relay authorization it may call owns the span.
           authorizeDpopHttp: Effect.fnUntraced(function* (request) {
             if (request.rejectedAccessToken === undefined) return authorized;
+
             return yield* remote.authorizeDpopHttp(request);
           }),
         }),
@@ -97,7 +100,9 @@ const callConnectMcpApproval = Effect.fn("clientRuntime.state.connectMcpApproval
       method: "POST",
       timeoutMs: REQUEST_TIMEOUT_MS,
     } as const;
+
     const { call } = input;
+
     const answer =
       call.kind === "approval"
         ? yield* executeAuthenticatedEnvironmentHttpRequest({
@@ -119,6 +124,7 @@ const callConnectMcpApproval = Effect.fn("clientRuntime.state.connectMcpApproval
                 .decision({ headers, payload: call.payload })
                 .pipe(Effect.map(answerFrom), Effect.catchTags({ AuthMcpApprovalError: refused })),
           });
+
     return { answer, environmentUrl: authorized.httpBaseUrl, environmentLabel: authorized.label };
   },
   Effect.mapError((cause) => new ConnectMcpApprovalUnavailableError({ cause })),

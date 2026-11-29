@@ -12,19 +12,25 @@ export function OpenMediaLink(props: {
   readonly className?: string | undefined;
 }) {
   const gt = useGT();
+
   const originalUrl =
     resolveExternalWebLinkHost(props.originalUrl) !== null ? props.originalUrl : undefined;
+
   const source = originalUrl ?? props.src;
+
   if (!source) return null;
   const url = resolveProtocolRelativeMediaUrl(source);
   let isBlob = false;
+
   try {
     const protocol = new URL(url).protocol;
+
     if (protocol !== "http:" && protocol !== "https:" && protocol !== "blob:") return null;
     isBlob = protocol === "blob:";
   } catch {
     return null;
   }
+
   return (
     <Button
       size="sm"

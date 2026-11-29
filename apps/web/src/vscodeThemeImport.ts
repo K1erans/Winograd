@@ -9,6 +9,7 @@ import {
   getStandardThemeColors,
   getThemeModes,
   isReservedThemeId,
+  isThemeFileObject,
   parseThemeFile,
   readableThemeColorOn,
   renameTheme,
@@ -18,14 +19,15 @@ import {
   type ThemeAppearance,
   type ThemeColorRole,
   type ThemeDefinition,
+  type ThemeFileObject,
+  type ThemeFileValue,
 } from "./themePalette";
+import { Predicate } from "effect";
+import type * as Schema from "effect/Schema";
 
 type VsCodeRgba = { r: number; g: number; b: number; a: number };
-type VsCodeRgb = { r: number; g: number; b: number };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+type VsCodeRgb = { r: number; g: number; b: number };
 
 function decodeGamma(value: number): number {
   return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
@@ -33,53 +35,68 @@ function decodeGamma(value: number): number {
 
 function encodeGamma(value: number): number {
   const clamped = Math.max(0, Math.min(1, value));
+
   return clamped <= 0.0031308 ? clamped * 12.92 : 1.055 * clamped ** (1 / 2.4) - 0.055;
 }
 
 function parseColorFunction(value: string): VsCodeRgba | null {
   const match = /^color\(\s*(display-p3|srgb)\s+([^)]+)\)$/i.exec(value);
+
   if (!match) return null;
   const [space, body] = [match[1]!.toLowerCase(), match[2]!];
   const [channelPart, alphaPart] = body.split("/");
+
   const channels = channelPart!
     .trim()
     .split(/\s+/)
     .map((part) => (part.endsWith("%") ? Number.parseFloat(part) / 100 : Number.parseFloat(part)));
+
   if (channels.length !== 3 || channels.some((channel) => !Number.isFinite(channel))) return null;
   const alphaRaw = alphaPart?.trim();
+
   const alpha =
     alphaRaw === undefined
       ? 1
       : alphaRaw.endsWith("%")
         ? Number.parseFloat(alphaRaw) / 100
         : Number.parseFloat(alphaRaw);
+
   if (!Number.isFinite(alpha)) return null;
 
+  // SAFETY: the length check above guarantees exactly three channels.
   const [red, green, blue] = channels as [number, number, number];
+
   if (space === "srgb") {
     return { r: red * 255, g: green * 255, b: blue * 255, a: Math.max(0, Math.min(1, alpha)) };
   }
-  const [linearRed, linearGreen, linearBlue] = [red, green, blue].map(decodeGamma) as [
-    number,
-    number,
-    number,
-  ];
-  const srgb = [
-    1.2249401762805 * linearRed - 0.2249401762805 * linearGreen,
-    -0.042056961239 * linearRed + 1.042056961239 * linearGreen,
-    -0.0196375547643 * linearRed - 0.0786360655012 * linearGreen + 1.0982736202656 * linearBlue,
-  ].map((channel) => encodeGamma(channel) * 255) as [number, number, number];
-  return { r: srgb[0], g: srgb[1], b: srgb[2], a: Math.max(0, Math.min(1, alpha)) };
+
+  const linearRed = decodeGamma(red);
+  const linearGreen = decodeGamma(green);
+  const linearBlue = decodeGamma(blue);
+  const toSrgbChannel = (channel: number) => encodeGamma(channel) * 255;
+
+  return {
+    r: toSrgbChannel(1.2249401762805 * linearRed - 0.2249401762805 * linearGreen),
+    g: toSrgbChannel(-0.042056961239 * linearRed + 1.042056961239 * linearGreen),
+    b: toSrgbChannel(
+      -0.0196375547643 * linearRed - 0.0786360655012 * linearGreen + 1.0982736202656 * linearBlue,
+    ),
+    a: Math.max(0, Math.min(1, alpha)),
+  };
 }
 
-function parseVsCodeColor(value: unknown): VsCodeRgba | null {
-  if (typeof value !== "string") return null;
+function parseVsCodeColor(value: ThemeFileValue): VsCodeRgba | null {
+  if (!Predicate.isString(value)) return null;
   const trimmed = value.trim();
+
   if (trimmed.startsWith("color(")) return parseColorFunction(trimmed);
   const hex = trimmed.replace(/^#/, "");
+
   if (!/^(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(hex)) return null;
+
   const expand = (part: string) =>
     part.length === 1 ? Number.parseInt(part + part, 16) : Number.parseInt(part, 16);
+
   if (hex.length <= 4) {
     return {
       r: expand(hex[0]!),
@@ -88,6 +105,7 @@ function parseVsCodeColor(value: unknown): VsCodeRgba | null {
       a: hex.length === 4 ? expand(hex[3]!) / 255 : 1,
     };
   }
+
   return {
     r: Number.parseInt(hex.slice(0, 2), 16),
     g: Number.parseInt(hex.slice(2, 4), 16),
@@ -101,12 +119,14 @@ function toHex(color: VsCodeRgb): string {
     Math.max(0, Math.min(255, Math.round(value)))
       .toString(16)
       .padStart(2, "0");
+
   return `#${channel(color.r)}${channel(color.g)}${channel(color.b)}`;
 }
 
 // Composite VS Code translucent overlays onto their surfaces; our roles are opaque.
 function flattenOver(color: VsCodeRgba, base: VsCodeRgb): string {
   if (color.a >= 1) return toHex(color);
+
   return toHex({
     r: color.r * color.a + base.r * (1 - color.a),
     g: color.g * color.a + base.g * (1 - color.a),
@@ -117,14 +137,17 @@ function flattenOver(color: VsCodeRgba, base: VsCodeRgb): string {
 function relativeLuminance(color: VsCodeRgb): number {
   const channel = (value: number) => {
     const ratio = value / 255;
+
     return ratio <= 0.03928 ? ratio / 12.92 : ((ratio + 0.055) / 1.055) ** 2.4;
   };
+
   return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
 }
 
 function contrastRatio(first: VsCodeRgb, second: VsCodeRgb): number {
   const a = relativeLuminance(first);
   const b = relativeLuminance(second);
+
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
@@ -132,33 +155,43 @@ function hexToRgb(value: string): VsCodeRgb {
   return parseVsCodeColor(themeColorToHex(value) ?? value) ?? { r: 0, g: 0, b: 0, a: 1 };
 }
 
-export function isVsCodeThemeFile(value: unknown): boolean {
-  if (!isRecord(value)) return false;
+export function isVsCodeThemeFile(value: ThemeFileValue): boolean {
+  if (!isThemeFileObject(value)) return false;
+
   if (value.version === THEME_FILE_VERSION) return false;
+
   const hasWorkbenchColors =
-    isRecord(value.colors) && Object.keys(value.colors).some((key) => key.includes("."));
+    isThemeFileObject(value.colors) && Object.keys(value.colors).some((key) => key.includes("."));
+
   return hasWorkbenchColors || Array.isArray(value.tokenColors);
 }
 
 export function parseThemeImport(source: string): ThemeDefinition {
   const errors: ParseError[] = [];
-  const value: unknown = parse(source, errors, { allowTrailingComma: true });
+  const value: Schema.Json = parse(source, errors, { allowTrailingComma: true });
+
   if (errors.length > 0) throw new Error(m(msg("That theme file is not valid JSON.")));
+
   return isVsCodeThemeFile(value)
     ? parseVsCodeThemeFile(value)
     : parseThemeFile(JSON.parse(source));
 }
 
-function resolveAppearance(value: Record<string, unknown>, canvas: VsCodeRgb): ThemeAppearance {
-  const type = typeof value.type === "string" ? value.type.toLowerCase() : null;
+function resolveAppearance(value: ThemeFileObject, canvas: VsCodeRgb): ThemeAppearance {
+  const type = Predicate.isString(value.type) ? value.type.toLowerCase() : null;
+
   if (type === "light" || type === "hc-light") return "light";
+
   if (type === "dark" || type === "hc-black") return "dark";
+
   return relativeLuminance(canvas) < 0.179 ? "dark" : "light";
 }
 
 export function humanizeThemeName(raw: string): string {
   const trimmed = raw.trim();
+
   if (/\s/.test(trimmed) || !/[-_.]/.test(trimmed)) return trimmed;
+
   return trimmed
     .split(/[-_.]+/)
     .filter(Boolean)
@@ -166,34 +199,41 @@ export function humanizeThemeName(raw: string): string {
     .join(" ");
 }
 
-function resolveName(value: Record<string, unknown>): string {
+function resolveName(value: ThemeFileObject): string {
   for (const candidate of [value.displayName, value.name]) {
-    if (typeof candidate !== "string") continue;
+    if (!Predicate.isString(candidate)) continue;
     const humanized = humanizeThemeName(candidate);
+
     if (humanized.length > 0) {
       return humanized.slice(0, splitsSurrogatePair(humanized, 48) ? 47 : 48);
     }
   }
+
   return m(msg("VS Code theme"));
 }
 
-export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
-  if (!isRecord(value)) throw new Error(m(msg("Theme files must contain a JSON object.")));
-  const colors = isRecord(value.colors) ? value.colors : {};
+export function parseVsCodeThemeFile(value: ThemeFileValue): ThemeDefinition {
+  if (!isThemeFileObject(value)) throw new Error(m(msg("Theme files must contain a JSON object.")));
+  const colors = isThemeFileObject(value.colors) ? value.colors : {};
 
   const pick = (...keys: ReadonlyArray<string>): VsCodeRgba | null => {
     for (const key of keys) {
       const parsed = parseVsCodeColor(colors[key]);
+
       if (parsed) return parsed;
     }
+
     return null;
   };
+
   const solidOver = (base: VsCodeRgb, ...keys: ReadonlyArray<string>): string | null => {
     const parsed = pick(...keys);
+
     return parsed ? flattenOver(parsed, base) : null;
   };
 
   const canvasColor = pick("editor.background", "editorPane.background");
+
   if (!canvasColor) {
     throw new Error(
       m(
@@ -203,10 +243,12 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
       ),
     );
   }
+
   const canvas = { r: canvasColor.r, g: canvasColor.g, b: canvasColor.b };
   const appearance = resolveAppearance(value, canvas);
 
   const canvasHex = toHex(canvas);
+
   const raisedSurfaceCandidateHex = solidOver(
     canvas,
     "editorWidget.background",
@@ -218,6 +260,7 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
 
   let accentColor: VsCodeRgba | null = null;
   let accentHex: string | null = null;
+
   for (const key of [
     "focusBorder",
     "button.background",
@@ -227,8 +270,10 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
     "badge.background",
   ]) {
     const candidate = parseVsCodeColor(colors[key]);
+
     if (!candidate) continue;
     const candidateHex = flattenOver(candidate, canvas);
+
     if (
       !standsApart(candidateHex, canvasHex) ||
       (raisedSurfaceCandidateHex !== null && !standsApart(candidateHex, raisedSurfaceCandidateHex))
@@ -238,6 +283,7 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
     accentHex = candidateHex;
     break;
   }
+
   if (!accentColor || !accentHex) {
     const standardAccentHex = themeColorToHex(getStandardThemeColors(appearance).accent)!;
     accentHex =
@@ -253,12 +299,17 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
     { r: accentColor.r, g: accentColor.g, b: accentColor.b, a: 0.2 },
     canvas,
   );
+
   const derived = createVividThemeColors(appearance, canvasHex, mutedAccentHex);
+
   const sidebarHex =
     solidOver(canvas, "sideBar.background", "activityBar.background") ?? derived.sidebar;
+
   const sidebar = hexToRgb(sidebarHex);
+
   const terminalHex =
     solidOver(canvas, "terminal.background", "panel.background") ?? derived.terminalBackground;
+
   const terminal = hexToRgb(terminalHex);
 
   const readableOn = (
@@ -269,10 +320,14 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
     const surfaceRgb = hexToRgb(surface);
     const isReadable = (candidate: string) => contrastRatio(hexToRgb(candidate), surfaceRgb) >= 4.5;
     const specified = solidOver(surfaceRgb, ...keys);
+
     if (specified && isReadable(specified)) return specified;
+
     if (isReadable(fallback)) return fallback;
+
     return relativeLuminance(surfaceRgb) < 0.179 ? "#ffffff" : "#000000";
   };
+
   // Status colors also fill controls such as destructive buttons, which carry
   // white text, so a dim one is lightened along its hue rather than replaced
   // by readableOn's black or white. One hidden in the canvas has no hue to
@@ -280,16 +335,19 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
   const readableStatusColor = (fallback: string, ...keys: ReadonlyArray<string>): string => {
     const specified = solidOver(canvas, ...keys);
     const base = specified && standsApart(specified, canvasHex) ? specified : fallback;
+
     return readableThemeColorOn(base, canvasHex, 4.5);
   };
 
   const surfaceRaisedHex = raisedSurfaceCandidateHex ?? derived.surfaceRaised;
   // Checked tracks use messageAction; resolve it before the unchecked input role.
   const buttonHex = solidOver(canvas, "button.background");
+
   const actionHex =
     buttonHex && standsApart(buttonHex, canvasHex) && standsApart(buttonHex, surfaceRaisedHex)
       ? buttonHex
       : accentHex;
+
   const inputCandidates = [
     derived.input,
     derived.surfaceRaised,
@@ -298,19 +356,24 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
     "#ffffff",
     "#808080",
   ];
+
   let inputHex =
     inputCandidates.find(
       (candidate) => standsApart(candidate, canvasHex) && standsApart(candidate, actionHex),
     ) ?? "#808080";
+
   for (const key of ["input.background", "input.border"]) {
     const candidate = solidOver(canvas, key);
+
     if (candidate && standsApart(candidate, canvasHex) && standsApart(candidate, actionHex)) {
       inputHex = candidate;
       break;
     }
   }
+
   const searchMatchBackground =
     solidOver(canvas, "editor.findMatchHighlightBackground") ?? derived.searchMatchBackground;
+
   const searchMatchActiveBackground =
     solidOver(canvas, "editor.findMatchBackground") ?? derived.searchMatchActiveBackground;
 
@@ -374,6 +437,7 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
     terminalScrollbar:
       solidOver(terminal, "scrollbarSlider.background") ?? derived.terminalScrollbar,
   };
+
   overrides.accent = accentHex;
   overrides.focus = accentHex;
   overrides.messageAction = actionHex;
@@ -386,13 +450,18 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
 
   const name = resolveName(value);
   const generatedId = themeIdFromName(name);
-  return parseThemeFile({
-    version: THEME_FILE_VERSION,
-    ...(isReservedThemeId(generatedId) ? { id: `${generatedId}-vscode` } : {}),
-    name,
-    appearance,
-    colors: { ...derived, ...overrides },
-  });
+
+  return parseThemeFile(
+    isReservedThemeId(generatedId)
+      ? {
+          version: THEME_FILE_VERSION,
+          id: `${generatedId}-vscode`,
+          name,
+          appearance,
+          colors: { ...derived, ...overrides },
+        }
+      : { version: THEME_FILE_VERSION, name, appearance, colors: { ...derived, ...overrides } },
+  );
 }
 
 export function pairVsCodeThemes(
@@ -408,23 +477,29 @@ export function pairVsCodeThemes(
       .trim();
 
   type Group = { light: ThemeDefinition[]; dark: ThemeDefinition[]; order: number };
+
   const groups = new Map<string, Group>();
   const passthrough: Array<{ theme: ThemeDefinition; order: number }> = [];
   themes.forEach((theme, order) => {
     const key = stripAppearance(theme.label);
+
     if (getThemeModes(theme).length !== 1 || key === theme.label || !/[a-z0-9]/i.test(key)) {
       passthrough.push({ theme, order });
+
       return;
     }
+
     const group = groups.get(key) ?? { light: [], dark: [], order };
     group[theme.appearance].push(theme);
     groups.set(key, group);
   });
 
   const paired: Array<{ theme: ThemeDefinition; order: number }> = [];
+
   for (const [key, group] of groups) {
     const [light] = group.light;
     const [dark] = group.dark;
+
     // A theme carries one stylesheet for both modes, so conflicting CSS stays as two themes.
     if (
       light &&
@@ -436,19 +511,31 @@ export function pairVsCodeThemes(
       try {
         paired.push({
           order: group.order,
-          theme: parseThemeFile({
-            version: THEME_FILE_VERSION,
-            ...(options?.pairedId ? { id: options.pairedId(light, dark) } : {}),
-            name: key,
-            appearance: "light",
-            colors: light.colors,
-            variants: { dark: dark.colors },
-            css: light.css ?? dark.css,
-          }),
+          theme: parseThemeFile(
+            options?.pairedId
+              ? {
+                  version: THEME_FILE_VERSION,
+                  id: options.pairedId(light, dark),
+                  name: key,
+                  appearance: "light",
+                  colors: light.colors,
+                  variants: { dark: dark.colors },
+                  css: light.css ?? dark.css,
+                }
+              : {
+                  version: THEME_FILE_VERSION,
+                  name: key,
+                  appearance: "light",
+                  colors: light.colors,
+                  variants: { dark: dark.colors },
+                  css: light.css ?? dark.css,
+                },
+          ),
         });
         continue;
       } catch {}
     }
+
     for (const theme of [...group.light, ...group.dark]) {
       paired.push({ theme, order: group.order });
     }
@@ -460,15 +547,19 @@ export function pairVsCodeThemes(
 export function numberedThemeName(label: string, suffix: string): string {
   const suffixId = themeIdFromName(suffix);
   const base = [...label];
+
   while (base.length > 0) {
     const stem = base.join("").trimEnd();
     const name = `${stem}${suffix}`;
     const id = themeIdFromName(name);
+
     if (name.length <= 48 && id.split("-").at(-1) === suffixId && id !== themeIdFromName(stem)) {
       return name;
     }
+
     base.pop();
   }
+
   return suffix.trimStart();
 }
 
@@ -484,34 +575,44 @@ export function resolveThemeLabelCollisions(
   };
 
   const counts = new Map<string, number>();
+
   for (const entry of entries) {
     counts.set(entry.theme.id, (counts.get(entry.theme.id) ?? 0) + 1);
   }
+
   const relabelled = entries.map(({ theme, sourceName }) => {
     if ((counts.get(theme.id) ?? 0) < 2) return theme;
     const stem = sourceName?.replace(/\.[^.]+$/, "");
     const fromFile = stem ? humanizeThemeName(stem) : null;
+
     const renamed =
       fromFile && fromFile.toLowerCase() !== theme.label.toLowerCase()
         ? rename(theme, fromFile)
         : null;
+
     return renamed ?? theme;
   });
 
   const inputIds = new Set(relabelled.map(({ id }) => id));
   const seen = new Set<string>();
+
   return relabelled.map((theme) => {
     if (!seen.has(theme.id)) {
       seen.add(theme.id);
+
       return theme;
     }
+
     for (let suffix = 2; suffix < 100; suffix += 1) {
       const candidate = rename(theme, numberedThemeName(theme.label, ` ${suffix}`));
+
       if (candidate && !inputIds.has(candidate.id) && !seen.has(candidate.id)) {
         seen.add(candidate.id);
+
         return candidate;
       }
     }
+
     return theme;
   });
 }

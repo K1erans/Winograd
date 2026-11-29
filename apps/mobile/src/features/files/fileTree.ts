@@ -35,13 +35,20 @@ function createMutableNode(
 }
 
 function freezeNode(node: MutableFileTreeNode): FileTreeNode {
-  return {
-    path: node.path,
-    name: node.name,
-    kind: node.kind,
-    ...(node.ignored ? { ignored: true } : {}),
-    children: [...node.children.values()].sort(compareNodes).map(freezeNode),
-  };
+  return node.ignored
+    ? {
+        path: node.path,
+        name: node.name,
+        kind: node.kind,
+        ignored: true,
+        children: [...node.children.values()].sort(compareNodes).map(freezeNode),
+      }
+    : {
+        path: node.path,
+        name: node.name,
+        kind: node.kind,
+        children: [...node.children.values()].sort(compareNodes).map(freezeNode),
+      };
 }
 
 const fileNameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -53,6 +60,7 @@ function compareNodes(
   if (left.kind !== right.kind) {
     return left.kind === "directory" ? -1 : 1;
   }
+
   return fileNameCollator.compare(left.name, right.name);
 }
 
@@ -61,13 +69,16 @@ export function buildFileTree(entries: ReadonlyArray<ProjectEntry>): ReadonlyArr
 
   for (const entry of entries) {
     const parts = entry.path.split("/").filter(Boolean);
+
     if (parts.length === 0) {
       continue;
     }
 
     let current = root;
+
     for (let index = 0; index < parts.length; index += 1) {
       const part = parts[index];
+
       if (!part) {
         continue;
       }
@@ -76,12 +87,14 @@ export function buildFileTree(entries: ReadonlyArray<ProjectEntry>): ReadonlyArr
       const isLeaf = index === parts.length - 1;
       const kind = isLeaf ? entry.kind : "directory";
       let child = current.children.get(part);
+
       if (!child) {
         child = createMutableNode(path, part, kind);
         current.children.set(part, child);
       } else if (isLeaf) {
         child.kind = entry.kind;
       }
+
       if (isLeaf && entry.ignored) child.ignored = true;
       current = child;
     }
@@ -112,8 +125,10 @@ function flattenNode(
   }
 
   const visible = !isSearching || matches || descendantMatches;
+
   if (!visible) {
     output.length = start;
+
     return false;
   }
 
@@ -127,8 +142,10 @@ export function flattenFileTree(input: {
   readonly searchResultPaths?: ReadonlySet<string> | null;
 }): ReadonlyArray<VisibleFileTreeNode> {
   const output: VisibleFileTreeNode[] = [];
+
   for (const node of input.nodes) {
     flattenNode(output, node, 0, input.expanded, input.searchResultPaths ?? null);
   }
+
   return output;
 }

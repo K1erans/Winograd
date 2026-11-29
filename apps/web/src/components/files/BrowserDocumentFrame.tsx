@@ -90,6 +90,7 @@ function PdfDocument(props: {
   actions?: ReactNode;
 }) {
   const [view, setView] = useState<PdfViewState>({ page: 0, offset: 0, zoom: null, left: 0 });
+
   return (
     <PdfDocumentRevision
       key={props.documentKey}
@@ -116,6 +117,7 @@ function PdfDocumentRevision(props: {
 }) {
   const [src] = useState(props.src);
   const openLink = useOpenLink(props.threadRef);
+
   // The Electron shell does not enable PDF plugins. WebKit embeds on iOS
   // expose only the first page, even when pdfViewerEnabled reports support.
   const native =
@@ -123,6 +125,7 @@ function PdfDocumentRevision(props: {
     navigator.pdfViewerEnabled &&
     !/iPad|iPhone|iPod/.test(navigator.userAgent) &&
     !(navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
   return native ? (
     // oxlint-disable-next-line react/iframe-missing-sandbox -- Chromium's PDF plugin requires an unsandboxed frame; src is an exact-file asset grant.
     <iframe
@@ -165,6 +168,7 @@ export function BrowserDocumentFrame(props: {
   readonly pdfActions?: ReactNode;
 }) {
   const key = props.documentKey ?? props.src;
+
   return props.pdf ? (
     <PdfDocument
       key={props.documentId ?? key}
@@ -223,6 +227,7 @@ function FileDocument(props: {
     shown: { key: props.documentKey, src: props.src },
     next: null,
   }));
+
   if ((frames.next ?? frames.shown).key !== props.documentKey) {
     setFrames({
       shown: frames.shown,
@@ -230,17 +235,21 @@ function FileDocument(props: {
         frames.shown.key === props.documentKey ? null : { key: props.documentKey, src: props.src },
     });
   }
+
   const { next } = frames;
   const shownFrame = useRef<HTMLIFrameElement>(null);
   const nextFrame = useRef<HTMLIFrameElement>(null);
   // The page reports its scroll position (see FILE_PREVIEW_SCROLL_SCRIPT); the next revision
   // scrolls there before it is uncovered.
   const scroll = useRef<FilePreviewScroll | null>(null);
+
   // Two frames let the browser paint the incoming page before it is uncovered.
   const reveal = (revision: FileDocumentRevision) =>
     requestAnimationFrame(() => requestAnimationFrame(() => setFrames(showRevision(revision))));
+
   const onFrameMessage = useEffectEvent((event: MessageEvent) => {
     const position = readFilePreviewScroll(event.data);
+
     if (position !== undefined) {
       if (event.source === shownFrame.current?.contentWindow) scroll.current = position;
     } else if (
@@ -251,18 +260,22 @@ function FileDocument(props: {
       reveal(next);
     }
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the frames' scroll reports
   useEffect(() => {
     const onMessage = (event: MessageEvent) => onFrameMessage(event);
     window.addEventListener("message", onMessage);
+
     return () => window.removeEventListener("message", onMessage);
   }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- swaps in a revision whose load event never arrives
   useEffect(() => {
     if (next === null) return;
     const timer = setTimeout(() => setFrames(showRevision(next)), FILE_DOCUMENT_SWAP_TIMEOUT_MS);
+
     return () => clearTimeout(timer);
   }, [next]);
+
   // The shown frame stays last so it paints on top and is never moved, which would reload it.
   return (
     <div className="relative min-h-0 flex-1">
@@ -283,8 +296,10 @@ function FileDocument(props: {
                 ? (event) => {
                     if (scroll.current === null) {
                       reveal(revision);
+
                       return;
                     }
+
                     event.currentTarget.contentWindow?.postMessage(
                       filePreviewRestoreScrollMessage(scroll.current),
                       "*",
@@ -313,24 +328,31 @@ export function HtmlRenderDocument(props: {
 }) {
   const theme = useHtmlRenderTheme();
   const frameRef = useRef<HTMLIFrameElement>(null);
+
   const [src] = useState(
     () =>
       `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
   );
+
   const [loaded, setLoaded] = useState(false);
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
+
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the current theme to the sandboxed iframe's window
   useEffect(postTheme, [theme]);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+
   const environmentKeybindings = useAtomValue(
     serverEnvironment.configValueAtom(props.threadRef?.environmentId ?? null),
   )?.keybindings;
+
   // Replay only Cmd/Ctrl chords exclusive to allowed commands regardless of when; live resolution could
   // otherwise type in the composer.
   const mac = isMacPlatform(navigator.platform);
+
   const resolve = (shortcut: KeybindingShortcut): HtmlRenderShortcut => ({
     key: shortcut.key,
     metaKey: shortcut.metaKey || (shortcut.modKey && mac),
@@ -338,10 +360,13 @@ export function HtmlRenderDocument(props: {
     shiftKey: shortcut.shiftKey,
     altKey: shortcut.altKey,
   });
-  const blocked = [...keybindings, ...(environmentKeybindings ?? [])]
-    .filter((binding) => !HTML_RENDER_SHORTCUT_COMMANDS.has(binding.command))
-    .map((binding) => resolve(binding.shortcut));
+
+  const blocked = [...keybindings, ...(environmentKeybindings ?? [])].flatMap((binding) =>
+    !HTML_RENDER_SHORTCUT_COMMANDS.has(binding.command) ? [resolve(binding.shortcut)] : [],
+  );
+
   const shortcutsByKey = new Map<string, HtmlRenderShortcut>();
+
   for (const { command, shortcut } of keybindings) {
     if (
       HTML_RENDER_SHORTCUT_COMMANDS.has(command) &&
@@ -350,22 +375,28 @@ export function HtmlRenderDocument(props: {
       shortcutsByKey.set(shortcutConflictKey(shortcut), resolve(shortcut));
     }
   }
+
   const shortcuts = [...shortcutsByKey.values()];
+
   const postShortcuts = () => {
     frameRef.current?.contentWindow?.postMessage(
       htmlRenderShortcutsMessage(shortcuts, blocked),
       "*",
     );
   };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts allowed and blocked shortcuts to the sandboxed iframe's window
   useEffect(postShortcuts, [blocked, shortcuts]);
+
   // Pages can forge key/code pairs; reject pairs matching other bindings and require named keys to match the
   // shortcut.
   const isShortcut = useEffectEvent(
     (key: NonNullable<ReturnType<typeof readHtmlRenderKeyDown>>) => {
       const matches = (shortcut: HtmlRenderShortcut) =>
         matchesKeybindingShortcut(key, { ...shortcut, modKey: false }, navigator.platform);
+
       const allowed = shortcuts.filter(matches);
+
       return (
         allowed.length > 0 &&
         !blocked.some(matches) &&
@@ -375,21 +406,26 @@ export function HtmlRenderDocument(props: {
       );
     },
   );
+
   const openChangeRequestLink = useOpenChangeRequestLink(props.threadRef);
   const openIssueLink = useOpenIssueLink(props.threadRef);
   const openLink = useOpenLink(props.threadRef);
+
   const open = useEffectEvent((url: string, modifiers: { metaKey: boolean; ctrlKey: boolean }) => {
     if (modifiers.metaKey || modifiers.ctrlKey) {
       void readLocalApi()
         ?.shell.openExternal(url)
         .catch((cause: unknown) => console.error(cause));
+
       return;
     }
+
     const event = {
       ...modifiers,
       preventDefault: () => undefined,
       stopPropagation: () => undefined,
     };
+
     if (
       props.threadRef !== undefined &&
       (openChangeRequestLink(event, url, undefined, props.threadRef.environmentId) ||
@@ -397,56 +433,76 @@ export function HtmlRenderDocument(props: {
     ) {
       return;
     }
+
     void openLink(url, { event: modifiers }).catch((cause: unknown) => console.error(cause));
   });
+
   const { onFullscreenChange } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports fullscreen to the parent while the image viewer is open, and clears it on unmount
   useEffect(() => {
     if (expandedImage === null) return;
     onFullscreenChange?.(true);
+
     return () => onFullscreenChange?.(false);
   }, [expandedImage, onFullscreenChange]);
+
   // Links, keys and images require frame focus and recent reader activity: a page can take
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
     const height = readHtmlRenderContentHeight(event.data);
+
     if (height !== undefined) {
       props.onContentHeight?.(height);
+
       return;
     }
+
     if (document.activeElement !== frame || navigator.userActivation?.isActive === false) return;
     const linkRequest = readHtmlRenderLinkRequest(event.data);
+
     if (linkRequest !== undefined) {
       open(linkRequest.url, linkRequest);
       frame.contentWindow?.postMessage(htmlRenderResult(linkRequest.id), "*");
+
       return;
     }
+
     const key = readHtmlRenderKeyDown(event.data);
+
     if (key !== undefined) {
       if (isShortcut(key)) {
         frame.dispatchEvent(
           new KeyboardEvent("keydown", { ...key, bubbles: true, cancelable: true }),
         );
       }
+
       return;
     }
+
     const imageRequest = readHtmlRenderImageRequest(event.data);
+
     if (imageRequest !== undefined) {
       setExpandedImage({ images: [...imageRequest.images], index: imageRequest.index });
     }
   });
+
   // Attach at commit because a fast page may post its initial height before passive effects run.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches a window message listener for the iframe at commit, before its first height post
   useLayoutEffect(() => {
     const frame = frameRef.current;
+
     if (frame === null) return;
+
     const onMessage = (event: MessageEvent) => {
       if (event.source === frame.contentWindow) onFrameMessage(frame, event);
     };
+
     window.addEventListener("message", onMessage);
+
     return () => window.removeEventListener("message", onMessage);
   }, []);
+
   return (
     <>
       <iframe

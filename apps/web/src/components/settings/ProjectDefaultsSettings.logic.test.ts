@@ -9,6 +9,7 @@ import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettin
 const claudeId = ProviderInstanceId.make("claudeAgent");
 const high = [{ id: "effort", value: "high" }];
 const savedClaude = createModelSelection(claudeId, "claude-opus-4-8", high);
+
 function provider(input: {
   instanceId: string;
   driver: string;
@@ -16,26 +17,42 @@ function provider(input: {
   availability?: ServerProvider["availability"];
   models: ReadonlyArray<string>;
 }): ServerProvider {
-  return {
-    instanceId: ProviderInstanceId.make(input.instanceId),
-    driver: ProviderDriverKind.make(input.driver),
-    enabled: input.enabled ?? true,
-    installed: true,
-    version: null,
-    status: "ready",
-    ...(input.availability ? { availability: input.availability } : {}),
-    auth: { status: "authenticated" },
-    checkedAt: "2026-01-01T00:00:00.000Z",
-    models: input.models.map((slug, index) => ({
-      slug,
-      name: slug,
-      isCustom: false,
-      ...(index === 0 ? { isDefault: true } : {}),
-      capabilities: {},
-    })),
-    slashCommands: [],
-    skills: [],
-  };
+  return input.availability
+    ? {
+        instanceId: ProviderInstanceId.make(input.instanceId),
+        driver: ProviderDriverKind.make(input.driver),
+        enabled: input.enabled ?? true,
+        installed: true,
+        version: null,
+        status: "ready",
+        availability: input.availability,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: input.models.map((slug, index) =>
+          index === 0
+            ? { slug, name: slug, isCustom: false, isDefault: true, capabilities: {} }
+            : { slug, name: slug, isCustom: false, capabilities: {} },
+        ),
+        slashCommands: [],
+        skills: [],
+      }
+    : {
+        instanceId: ProviderInstanceId.make(input.instanceId),
+        driver: ProviderDriverKind.make(input.driver),
+        enabled: input.enabled ?? true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: input.models.map((slug, index) =>
+          index === 0
+            ? { slug, name: slug, isCustom: false, isDefault: true, capabilities: {} }
+            : { slug, name: slug, isCustom: false, capabilities: {} },
+        ),
+        slashCommands: [],
+        skills: [],
+      };
 }
 
 const claudeAndCodex = [
@@ -52,6 +69,7 @@ function present(
     defaultModelSelection: savedClaude,
     ...overrides,
   };
+
   return resolveDefaultModelSettingsPresentation({
     entries: providerInstanceEntriesFor(providers, settings, null),
     providers,
@@ -69,9 +87,11 @@ const claudeOff: Partial<UnifiedSettings> = {
 describe("resolveDefaultModelSettingsPresentation", () => {
   it("keeps the saved model and explains why when its provider cannot run", () => {
     const withoutClaude = claudeAndCodex.filter((entry) => entry.instanceId !== claudeId);
+
     const claudeUnavailable = claudeAndCodex.map((entry) =>
       entry.instanceId === claudeId ? { ...entry, availability: "unavailable" as const } : entry,
     );
+
     // Settings turn Claude off before the server snapshot reflects it.
     expect(present(claudeAndCodex, claudeOff)).toEqual({
       selection: savedClaude,
@@ -106,6 +126,7 @@ describe("resolveDefaultModelSettingsPresentation", () => {
         },
       },
     );
+
     expect(row.providerNote).toBeNull();
     expect(row.selection).toMatchObject({ instanceId: claudeId, model: "claude-sonnet-5" });
   });

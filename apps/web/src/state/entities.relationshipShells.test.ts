@@ -1,21 +1,19 @@
-import type {
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+import { ThreadId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { selectThreadRelationshipShells } from "./entities";
 
 type Projection = Parameters<typeof selectThreadRelationshipShells>[1];
 
-const shell = (id: string, parentThreadId: string | null = null) =>
+// SAFETY: the selector reads only id, forkedFrom, and lineage from each shell.
+const shell = (id: string, parentThreadId: string | null = null): OrchestrationV2ThreadShell =>
   ({
     id,
     forkedFrom: null,
     lineage: { parentThreadId, relationshipToParent: parentThreadId === null ? null : "fork" },
-  }) as unknown as OrchestrationV2ThreadShell;
+  }) as never;
 
-const threadId = "current" as OrchestrationV2ThreadShell["id"];
+const threadId = ThreadId.make("current");
 
 describe("selectThreadRelationshipShells", () => {
   it("keeps the thread, its parent, its children and the threads its projection names", () => {
@@ -29,7 +27,9 @@ describe("selectThreadRelationshipShells", () => {
       shell("unrelated"),
       shell("grandchild", "child"),
     ];
-    const projection = {
+
+    // SAFETY: the selector reads only these thread ids from the projection.
+    const projection: Projection = {
       thread: threads[0],
       subagents: [
         {
@@ -39,10 +39,7 @@ describe("selectThreadRelationshipShells", () => {
         { childThreadId: null },
       ],
       contextTransfers: [{ sourceThreadId: "transfer-source", targetThreadId: "current" }],
-    } as unknown as Pick<
-      OrchestrationV2ThreadProjection,
-      "thread" | "subagents" | "contextTransfers"
-    >;
+    } as never;
 
     expect(
       selectThreadRelationshipShells(threadId, projection, threads).map((thread) => thread.id),
@@ -59,7 +56,7 @@ describe("selectThreadRelationshipShells", () => {
   it("finds the parent from the shell before the projection loads", () => {
     const threads = [shell("current", "parent"), shell("parent"), shell("unrelated")];
     expect(
-      selectThreadRelationshipShells(threadId, null as Projection, threads).map(
+      selectThreadRelationshipShells(threadId, null, threads).map(
         (thread) => thread.id,
       ),
     ).toEqual(["current", "parent"]);

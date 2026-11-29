@@ -32,6 +32,7 @@ import {
   getDesktopUpdateDownloadedVersion,
   resolveDesktopUpdateButtonAction,
 } from "../desktopUpdate.logic";
+import { Predicate } from "effect";
 
 /** Keep terminal:read with terminal:operate to avoid creating unseen shells on every script run. */
 export function togglePairingScopeSelection(
@@ -41,12 +42,15 @@ export function togglePairingScopeSelection(
 ): ReadonlyArray<AuthGrantScope> {
   const without = (scopes: ReadonlyArray<AuthGrantScope>) =>
     scopes.filter((currentScope) => currentScope !== scope);
+
   if (!checked) {
     return scope === AuthTerminalReadScope
       ? without(current).filter((currentScope) => currentScope !== AuthTerminalOperateScope)
       : without(current);
   }
+
   const next = [...without(current), scope];
+
   return scope === AuthTerminalOperateScope && !next.includes(AuthTerminalReadScope)
     ? [...next, AuthTerminalReadScope]
     : next;
@@ -82,10 +86,13 @@ export function resolveTailscaleServeBaseUrl(
   isPortValid: boolean,
 ): string | null {
   if (!endpoint) return null;
+
   if (!isPortValid) return endpoint.httpBaseUrl;
+
   try {
     const url = new URL(endpoint.httpBaseUrl);
     url.port = String(port);
+
     return url.toString().replace(/\/$/u, "");
   } catch {
     return endpoint.httpBaseUrl;
@@ -97,6 +104,7 @@ export function isWslSettingsRowVisible(input: {
   readonly error: string | null;
 }): boolean {
   const { state, error } = input;
+
   return state ? state.available || state.enabled || state.wslOnly : error !== null;
 }
 
@@ -109,27 +117,33 @@ export function resolveLocalVersionStatusLabel(
   resolve: MessageResolver = m,
 ): string {
   if (!state) return resolve(msg("Up to date"));
+
   if (state.status === "downloading") {
     return state.availableVersion
       ? resolve(msg("Downloading update {version}", { version: state.availableVersion }))
       : resolve(msg("Downloading update"));
   }
+
   const action = resolveDesktopUpdateButtonAction(state);
+
   if (
     action === "install" ||
     state.status === "downloaded" ||
     (state.status === "checking" && state.downloadedVersion !== null)
   ) {
     const version = getDesktopUpdateDownloadedVersion(state);
+
     return version
       ? resolve(msg("Update {version} downloaded", { version }))
       : resolve(msg("Update downloaded"));
   }
+
   if (action === "download") {
     return state.availableVersion
       ? resolve(msg("Update {version} available", { version: state.availableVersion }))
       : resolve(msg("Update available"));
   }
+
   return resolve(msg("Up to date"));
 }
 
@@ -166,9 +180,11 @@ export async function applyWslEnableSelection(input: {
 
   // Stage preferences before enabling; only the final call should relaunch WSL with the complete selection.
   await bridge.setWslOnly(mode === "wsl-only");
+
   if (persistedDistro !== nextDistro) {
     await bridge.setWslDistro(nextDistro);
   }
+
   return await bridge.setWslBackendEnabled(true);
 }
 
@@ -179,9 +195,11 @@ const accessTimestampFormatter = new Intl.DateTimeFormat(undefined, {
 
 export function formatAccessTimestamp(value: string): string {
   const parsed = new Date(value);
+
   if (Number.isNaN(parsed.getTime())) {
     return value;
   }
+
   return accessTimestampFormatter.format(parsed);
 }
 
@@ -194,6 +212,7 @@ export function parseManualDesktopSshTarget(
   resolve: MessageResolver = m,
 ): DesktopSshEnvironmentTarget {
   const rawHost = input.host.trim();
+
   if (rawHost.length === 0) {
     throw new Error(resolve(msg("SSH host or alias is required.")));
   }
@@ -203,22 +222,27 @@ export function parseManualDesktopSshTarget(
   let port: number | null = null;
 
   const atIndex = hostname.lastIndexOf("@");
+
   if (atIndex > 0) {
     const inlineUsername = hostname.slice(0, atIndex).trim();
     hostname = hostname.slice(atIndex + 1).trim();
+
     if (!username && inlineUsername.length > 0) {
       username = inlineUsername;
     }
   }
 
   const bracketedHostMatch = /^\[([^\]]+)\](?::(\d+))?$/u.exec(hostname);
+
   if (bracketedHostMatch) {
     hostname = bracketedHostMatch[1]!.trim();
+
     if (bracketedHostMatch[2]) {
       port = Number.parseInt(bracketedHostMatch[2], 10);
     }
   } else {
     const colonSegments = hostname.split(":");
+
     if (colonSegments.length === 2 && /^\d+$/u.test(colonSegments[1] ?? "")) {
       hostname = colonSegments[0]!.trim();
       port = Number.parseInt(colonSegments[1]!, 10);
@@ -226,6 +250,7 @@ export function parseManualDesktopSshTarget(
   }
 
   const rawPort = input.port.trim();
+
   if (rawPort.length > 0) {
     port = /^\d+$/u.test(rawPort) ? Number.parseInt(rawPort, 10) : Number.NaN;
   }
@@ -250,6 +275,7 @@ export function parsePairingUrlFields(
   input: string,
 ): { readonly host: string; readonly pairingCode: string } | null {
   const trimmed = input.trim();
+
   if (!trimmed) return null;
 
   try {
@@ -257,8 +283,10 @@ export function parsePairingUrlFields(
       /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//u.test(trimmed) || trimmed.startsWith("//")
         ? trimmed
         : `https://${trimmed}`;
+
     const url = new URL(urlLikeInput, window.location.origin);
     const hostedPairingRequest = readHostedPairingRequest(url);
+
     if (hostedPairingRequest) {
       return {
         host: hostedPairingRequest.host,
@@ -267,7 +295,9 @@ export function parsePairingUrlFields(
     }
 
     const pairingCode = getPairingTokenFromUrl(url);
+
     if (!pairingCode) return null;
+
     return {
       host: url.origin,
       pairingCode,
@@ -277,42 +307,52 @@ export function parsePairingUrlFields(
   }
 }
 
+interface RemotePairingFields {
+  readonly host: string;
+  readonly pairingCode: string;
+}
+
 export function parseRemotePairingFields(
   input: {
     readonly host: string;
     readonly pairingCode: string;
   },
   resolve: MessageResolver = m,
-): {
-  readonly host: string;
-  readonly pairingCode: string;
-} {
+): RemotePairingFields {
   const parsedPairingUrl = parsePairingUrlFields(input.host);
+
   if (parsedPairingUrl) return parsedPairingUrl;
 
   const host = input.host.trim();
   const pairingCode = input.pairingCode.trim();
+
   if (!host) {
     throw new Error(resolve(msg("Enter a backend host.")));
   }
+
   if (!pairingCode) {
     throw new Error(resolve(msg("Enter a pairing code.")));
   }
+
   return { host, pairingCode };
 }
 
 export function formatDesktopSshConnectionError(
-  error: unknown,
+  cause: unknown,
   resolve: MessageResolver = m,
 ): string {
   const fallback = resolve(msg("Failed to connect SSH host."));
+
   const rawMessage =
-    error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : fallback;
+    cause instanceof Error ? (thrownErrorMessage(cause, m) ?? cause.message) : fallback;
+
   const withoutIpcPrefix = rawMessage.replace(
     /^Error invoking remote method 'desktop:ensure-ssh-environment':\s*/u,
     "",
   );
+
   const withoutTaggedErrorPrefix = withoutIpcPrefix.replace(/^Ssh[A-Za-z]+Error:\s*/u, "");
+
   return withoutTaggedErrorPrefix.trim() || fallback;
 }
 
@@ -341,6 +381,7 @@ export function summarizeAuthorizedClients(
         )
       : null,
   ];
+
   return parts.filter((part): part is string => part !== null).join(" · ");
 }
 
@@ -349,9 +390,11 @@ export function sortDesktopClientSessions(sessions: ReadonlyArray<ServerClientSe
     if (left.current !== right.current) {
       return left.current ? -1 : 1;
     }
+
     if (left.connected !== right.connected) {
       return left.connected ? -1 : 1;
     }
+
     return new Date(right.issuedAt).getTime() - new Date(left.issuedAt).getTime();
   });
 }
@@ -385,14 +428,17 @@ export function selectPairingEndpoint(
   defaultEndpointKey?: string | null,
 ): AdvertisedEndpoint | null {
   const availableEndpoints = endpoints.filter((endpoint) => endpoint.status !== "unavailable");
+
   if (defaultEndpointKey) {
     const selectedEndpoint = availableEndpoints.find(
       (endpoint) => endpointDefaultPreferenceKey(endpoint) === defaultEndpointKey,
     );
+
     if (selectedEndpoint) {
       return selectedEndpoint;
     }
   }
+
   return (
     availableEndpoints.find((endpoint) => endpoint.isDefault) ??
     availableEndpoints.find((endpoint) => endpoint.reachability !== "loopback") ??
@@ -407,6 +453,7 @@ export function isServerNetworkAccessible(input: {
   readonly directEndpoints: ReadonlyArray<ServerDirectEndpoint> | undefined;
 }): boolean {
   if (input.authPolicy === "remote-reachable") return true;
+
   return input.authPolicy === "loopback-browser" && (input.directEndpoints?.length ?? 0) > 0;
 }
 
@@ -418,17 +465,21 @@ export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): stri
   if (endpoint.id.startsWith("desktop-loopback:")) {
     return "desktop-core:loopback:http";
   }
+
   if (endpoint.id.startsWith("desktop-lan:")) {
     return "desktop-core:lan:http";
   }
+
   if (endpoint.id.startsWith("tailscale-ip:")) {
     return "tailscale:ip:http";
   }
+
   if (isTailscaleHttpsEndpoint(endpoint)) {
     return "tailscale:magicdns:https";
   }
 
   let scheme = "unknown";
+
   try {
     scheme = new URL(endpoint.httpBaseUrl).protocol.replace(/:$/u, "");
   } catch {}
@@ -446,6 +497,7 @@ export function resolveAdvertisedEndpointPairingUrl(
       resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential)
     );
   }
+
   return resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential);
 }
 
@@ -454,16 +506,19 @@ export function resolveCurrentOriginPairingUrl(
   currentHref: string = window.location.href,
 ): string | null {
   const url = new URL("/pair", currentHref);
+
   // The packaged desktop window loads from t3code://app, which no other device can open.
   if ((url.protocol !== "http:" && url.protocol !== "https:") || isLoopbackHostname(url.hostname)) {
     return null;
   }
+
   return setPairingTokenOnUrl(url, credential).toString();
 }
 
 export function isHostedAppPairingUrl(value: string): boolean {
   try {
     const url = new URL(value);
+
     return url.pathname === "/pair" && url.searchParams.has("host");
   } catch {
     return false;
@@ -478,6 +533,7 @@ export function endpointShareHint(
   if (isHostedAppPairingUrl(url)) {
     return resolve(msg("Opens the hosted app, no install needed"));
   }
+
   switch (endpoint.reachability) {
     case "lan":
       return resolve(msg("Devices on the same network"));
@@ -501,8 +557,11 @@ export function resolveAccessEnvironmentId(input: {
 }): EnvironmentId | null {
   const isListed = (environmentId: EnvironmentId | null) =>
     input.environments.some((environment) => environment.environmentId === environmentId);
+
   if (isListed(input.selected)) return input.selected;
+
   if (isListed(input.primaryEnvironmentId)) return input.primaryEnvironmentId;
+
   return (
     (input.environments.find((environment) => environment.connected) ?? input.environments[0])
       ?.environmentId ?? null
@@ -531,7 +590,8 @@ export function describeConnectDeviceClient(
   resolve: MessageResolver = m,
 ): string {
   const bits = [client?.label, client?.os, client?.browser, client?.ipAddress].filter(
-    (value): value is string => typeof value === "string" && value.length > 0,
+    (value): value is string => Predicate.isString(value) && value.length > 0,
   );
+
   return bits.length > 0 ? [...new Set(bits)].join(" · ") : resolve(msg("Unknown device"));
 }

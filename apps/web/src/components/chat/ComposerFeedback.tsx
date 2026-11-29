@@ -2,6 +2,7 @@ import {
   codexFeedbackNotice,
   type CodexFeedbackSubmission,
 } from "@t3tools/client-runtime/state/threads";
+import { Match } from "effect";
 import { msg } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 
@@ -17,11 +18,16 @@ export function feedbackBannerItem(
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem | null {
   const notice = codexFeedbackNotice(submission, resolve);
+
   if (!notice) return null;
-  return {
+
+  const item: ComposerBannerStackItem = {
     id: `feedback:${submission.id}`,
-    variant:
-      submission.status === "failed" ? "error" : submission.status === "sent" ? "success" : "info",
+    variant: Match.value(submission.status).pipe(
+      Match.when("failed", () => "error" as const),
+      Match.when("sent", () => "success" as const),
+      Match.orElse(() => "info" as const),
+    ),
     icon: <MessageSquareIcon />,
     ...notice,
     actions:
@@ -36,11 +42,11 @@ export function feedbackBannerItem(
                 "Clipboard API is unavailable while copying Codex feedback thread ID.",
               ),
               failureMessage: msg("Failed to copy Codex feedback thread ID to the clipboard."),
-            }).catch((error: unknown) => {
+            }).catch((cause: unknown) => {
               toastManager.add({
                 type: "error",
                 title: m(msg("Could not copy thread ID")),
-                description: error instanceof Error ? error.message : m(msg("An error occurred.")),
+                description: cause instanceof Error ? cause.message : m(msg("An error occurred.")),
               });
             });
           }}
@@ -48,8 +54,9 @@ export function feedbackBannerItem(
           {resolve(msg("Copy ID"))}
         </Button>
       ) : undefined,
-    ...(submission.status !== "uploading"
-      ? { dismissLabel: resolve(msg("Dismiss feedback notice")), onDismiss }
-      : {}),
   };
+
+  return submission.status !== "uploading"
+    ? { ...item, dismissLabel: resolve(msg("Dismiss feedback notice")), onDismiss }
+    : item;
 }

@@ -43,6 +43,7 @@ const MIB = 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * MIB;
 const MAX_PAGE_BYTES = 25 * MIB;
 const HTML_FILE_EXTENSION = /\.html?$/i;
+
 // Like the image check, judge the bytes: a renamed .env or key does not start like a page.
 const HTML_DOCUMENT_START = /^\s*<(?:!doctype\s+html|html)[\s>]/i;
 const formatMib = (bytes: number) => `${(bytes / MIB).toFixed(1)} MiB`;
@@ -105,6 +106,7 @@ export class HtmlRenderViewportHeightError extends Schema.TaggedError<HtmlRender
 // Consume unclosed comments, tags, or quotes through EOF to keep both patterns linear.
 const CSS_SOURCE =
   /<!--[\s\S]*?(?:-->|$)|<style\b[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi;
+
 // vb and vmax follow the frame height too; vmin stays, as the frame width caps it.
 // The lookbehind skips base64 runs, such as an inlined image that happens to contain "1vh",
 // and identifiers such as the class `.h-100vmax`, while a negative `-50vh` still counts.
@@ -115,8 +117,10 @@ const rejectViewportHeight = (html: string) => {
   for (const [, sheet, doubleQuoted, singleQuoted, unquoted] of html.matchAll(CSS_SOURCE)) {
     const css = sheet ?? doubleQuoted ?? singleQuoted ?? unquoted ?? "";
     const found = VIEWPORT_HEIGHT_UNIT.exec(css)?.[0];
+
     if (found !== undefined) return Effect.fail(new HtmlRenderViewportHeightError({ found }));
   }
+
   return Effect.void;
 };
 
@@ -182,25 +186,29 @@ export class HtmlRender extends Context.Service<
   }
 >()("wino/htmlRender/HtmlRender") {}
 
-const IMAGE_MIME_TYPES: Record<string, string> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  avif: "image/avif",
-  svg: "image/svg+xml",
-  bmp: "image/bmp",
-  ico: "image/x-icon",
-};
-const IMAGE_EXTENSIONS = Object.keys(IMAGE_MIME_TYPES).join("|");
+const IMAGE_MIME_TYPES = new Map<string, string>([
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"],
+  ["avif", "image/avif"],
+  ["svg", "image/svg+xml"],
+  ["bmp", "image/bmp"],
+  ["ico", "image/x-icon"],
+]);
+
+const IMAGE_EXTENSIONS = [...IMAGE_MIME_TYPES.keys()].join("|");
 const ABSOLUTE_PATH = String.raw`(?:/(?!/)|[a-z]:[\\/])`;
+
 const LOCAL_IMAGE_PATTERN = new RegExp(
   String.raw`(["'\x60])(${ABSOLUTE_PATH}(?:(?!\1)[^\r\n]){0,2048}?\.(?:${IMAGE_EXTENSIONS}))\1` +
     String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\s"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))\s*\)`,
   "gid",
 );
+
 const HTML_TAG_END = String.raw`(?:[^"'<>]|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)`;
+
 const HTML_COMMENT_CONTEXT = new RegExp(
   String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END}[\s\S]*?(?:</\1(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
   "gi",
@@ -218,6 +226,7 @@ const findLocalImages = (html: string) =>
       .matchAll(LOCAL_IMAGE_PATTERN),
   ).flatMap((match) => {
     const span = match.indices?.[2] ?? match.indices?.[3];
+
     return span ? [{ start: span[0], end: span[1], path: html.slice(span[0], span[1]) }] : [];
   });
 
@@ -226,7 +235,7 @@ const filePathFor = (reference: string) =>
   /^[a-z]:/i.test(reference) ? reference.replaceAll("\\\\", "\\") : reference;
 
 const dataUriPrefix = (path: string) =>
-  `data:${IMAGE_MIME_TYPES[path.slice(path.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream"};base64,`;
+  `data:${IMAGE_MIME_TYPES.get(path.slice(path.lastIndexOf(".") + 1).toLowerCase()) ?? "application/octet-stream"};base64,`;
 
 const latin1 = (bytes: Uint8Array, start: number, end: number) =>
   String.fromCharCode(...bytes.subarray(start, end));
@@ -234,6 +243,7 @@ const latin1 = (bytes: Uint8Array, start: number, end: number) =>
 // Validate bytes, not filenames, so renamed files or symlinks cannot inline secrets.
 const isImageBytes = (bytes: Uint8Array) => {
   const head = latin1(bytes, 0, 12);
+
   if (
     head.startsWith("\x89PNG") ||
     head.startsWith("\xff\xd8\xff") ||
@@ -245,32 +255,39 @@ const isImageBytes = (bytes: Uint8Array) => {
   ) {
     return true;
   }
+
   return hasSvgRoot(new TextDecoder().decode(bytes.subarray(0, 4096)));
 };
 
 const after = (text: string, token: string, from: number) => {
   const at = text.indexOf(token, from);
+
   return at === -1 ? -1 : at + token.length;
 };
 
 const hasSvgRoot = (text: string) => {
   let at = 0;
+
   while (at !== -1) {
     while (/\s/.test(text.charAt(at))) at += 1;
+
     if (text.startsWith("<?", at)) at = after(text, "?>", at + 2);
     else if (text.startsWith("<!--", at)) at = after(text, "-->", at + 4);
     else if (text.slice(at, at + 9).toLowerCase() === "<!doctype") at = afterDoctype(text, at + 9);
     // XML names are case-sensitive, and only these characters can end one here.
     else return /^<svg[ \t\r\n/>]/.test(text.slice(at, at + 5));
   }
+
   return false;
 };
 
 const afterDoctype = (text: string, from: number) => {
   let inSubset = false;
   let at = from;
+
   while (at !== -1 && at < text.length) {
     const char = text[at];
+
     if (char === '"' || char === "'") at = after(text, char, at + 1);
     else if (inSubset && text.startsWith("<!--", at)) at = after(text, "-->", at + 4);
     else if (inSubset && text.startsWith("<?", at)) at = after(text, "?>", at + 2);
@@ -281,12 +298,14 @@ const afterDoctype = (text: string, from: number) => {
       at += 1;
     }
   }
+
   return -1;
 };
 
 const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (html: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const references = findLocalImages(html);
+
   const files = yield* Effect.forEach(
     [...new Set(references.map((reference) => reference.path))],
     (path) =>
@@ -299,16 +318,21 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (h
       ),
     { concurrency: 8 },
   );
+
   const oversized = files.find((file) => file.size !== undefined && file.size > MAX_IMAGE_BYTES);
+
   if (oversized?.size !== undefined) {
     return yield* new HtmlRenderImageTooLargeError({
       path: oversized.path,
       sizeBytes: oversized.size,
     });
   }
+
   const sizes = new Map(files.map((file) => [file.path, file.size]));
+
   const pageBytes = references.reduce((total, reference) => {
     const size = sizes.get(reference.path);
+
     return size === undefined
       ? total
       : total +
@@ -316,11 +340,14 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (h
           Math.ceil(size / 3) * 4 -
           Buffer.byteLength(reference.path);
   }, Buffer.byteLength(html));
+
   if (pageBytes > MAX_PAGE_BYTES) {
     return yield* new HtmlRenderPageTooLargeError({ sizeBytes: pageBytes });
   }
+
   // Files can grow after stat; bound each read and stop when accumulated images cannot fit.
   let readBytes = 0;
+
   const images = yield* Effect.forEach(
     files.filter((file) => file.size !== undefined),
     (file) =>
@@ -328,22 +355,28 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (h
         const read = yield* fileSystem
           .stream(filePathFor(file.path), { bytesToRead: MAX_IMAGE_BYTES + 1 })
           .pipe(Stream.mkUint8Array, Effect.option);
+
         if (Option.isNone(read) || !isImageBytes(read.value)) return [];
         const bytes = read.value;
+
         if (bytes.byteLength > MAX_IMAGE_BYTES) {
           return yield* new HtmlRenderImageTooLargeError({
             path: file.path,
             sizeBytes: bytes.byteLength,
           });
         }
+
         readBytes += Math.ceil(bytes.byteLength / 3) * 4;
+
         if (readBytes > MAX_PAGE_BYTES) {
           return yield* new HtmlRenderPageTooLargeError({ sizeBytes: readBytes });
         }
+
         return [{ path: file.path, bytes }];
       }),
     { concurrency: 4 },
   ).pipe(Effect.map((entries) => entries.flat()));
+
   const dataUris = new Map(
     images.map(
       (image) =>
@@ -353,20 +386,26 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (h
         ] as const,
     ),
   );
+
   const parts: Array<string> = [];
   let cursor = 0;
+
   for (const reference of references) {
     const dataUri = dataUris.get(reference.path);
+
     if (dataUri === undefined) continue;
     parts.push(html.slice(cursor, reference.start), dataUri);
     cursor = reference.end;
   }
+
   parts.push(html.slice(cursor));
   const inlined = parts.join("");
   const inlinedBytes = Buffer.byteLength(inlined);
+
   if (inlinedBytes > MAX_PAGE_BYTES) {
     return yield* new HtmlRenderPageTooLargeError({ sizeBytes: inlinedBytes });
   }
+
   return {
     html: inlined,
     missing: files.filter((file) => !dataUris.has(file.path)).map((file) => file.path),
@@ -389,12 +428,15 @@ const make = Effect.gen(function* () {
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+
   const services = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
   >();
+
   const browsers = yield* Semaphore.make(MAX_CONCURRENT_BROWSERS);
   // Keep Chrome sandboxed unless explicitly disabled; root must opt out to run.
   const noSandbox = PreviewBrowserHost.sandboxDisabled(yield* HostProcess.Environment);
+
   // sudo resets the environment, so the command has to name this server's home.
   const setupCommand = yield* resolveRootCliCommand(PreviewBrowserHost.SETUP_SUBCOMMAND, [
     "--base-dir",
@@ -426,7 +468,9 @@ const make = Effect.gen(function* () {
   const measure = Effect.fn("HtmlRender.measure")(
     function* (html: string) {
       const executable = yield* previewBrowser.installed;
+
       if (Option.isNone(executable)) return undefined;
+
       const heights = yield* launching(executable.value, (noSandbox) =>
         HeadlessChrome.measureHtmlHeights({
           executable: executable.value,
@@ -446,6 +490,7 @@ const make = Effect.gen(function* () {
             ),
         }),
       );
+
       return heights.toSorted(([left], [right]) => left - right);
     },
     Effect.catch((cause) =>
@@ -457,45 +502,56 @@ const make = Effect.gen(function* () {
 
   const readPageFile = Effect.fn("HtmlRender.readPageFile")(function* (filePath: string) {
     const unreadable = new HtmlRenderFileError({ path: filePath });
+
     if (!path.isAbsolute(filePath) || isNetworkPath(filePath)) return yield* unreadable;
+
     // Check the resolved file, so a symlink named .html cannot reach another file.
     const realPath = yield* fileSystem
       .realPath(filePath)
       .pipe(Effect.mapError((cause) => new HtmlRenderFileError({ path: filePath, cause })));
+
     if (!HTML_FILE_EXTENSION.test(realPath) || (yield* isServerInternalPath(realPath))) {
       return yield* unreadable;
     }
+
     // Open without following links and recheck the path, so a link or FIFO swapped in is refused.
     const html = yield* Effect.scoped(
       Effect.gen(function* () {
         const file = yield* openMediaFile(realPath).pipe(
           Effect.mapError((cause) => new HtmlRenderFileError({ path: filePath, cause })),
         );
+
         // Unlike client reads, the caller may be sandboxed: a second hard link could give any
         // file an .html name.
         if (file === null || file.info.nlink !== 1n) return yield* unreadable;
+
         if (file.info.size > BigInt(MAX_PAGE_BYTES)) {
           return yield* new HtmlRenderFileTooLargeError({
             path: filePath,
             sizeBytes: Number(file.info.size),
           });
         }
+
         // One read may return fewer bytes, so fill up to the checked size; growth past it is ignored.
         return yield* Effect.tryPromise({
           try: async () => {
             const buffer = Buffer.alloc(Number(file.info.size));
             let filled = 0;
+
             while (filled < buffer.length) {
               const { bytesRead } = await file.handle.read(buffer, filled, buffer.length - filled);
+
               if (bytesRead === 0) break;
               filled += bytesRead;
             }
+
             return buffer.toString("utf8", 0, filled);
           },
           catch: (cause) => new HtmlRenderFileError({ path: filePath, cause }),
         });
       }),
     );
+
     return HTML_DOCUMENT_START.test(html) ? html : yield* unreadable;
   });
 
@@ -509,9 +565,11 @@ const make = Effect.gen(function* () {
   const prepare = Effect.fn("HtmlRender.prepare")(function* (html: string) {
     yield* rejectViewportHeight(html);
     const inlined = yield* inline(html);
+
     if (inlined.missing.length > 0) {
       return yield* new HtmlRenderImagesNotFoundError({ paths: inlined.missing });
     }
+
     return inlined.html;
   });
 
@@ -526,6 +584,7 @@ const make = Effect.gen(function* () {
     const html = yield* prepare(source);
     // The `-html` id suffix makes the asset route serve it as a sandboxed text/html document.
     const attachmentId = createAttachmentId(input.threadId, "html");
+
     const filePath =
       attachmentId === null
         ? null
@@ -533,23 +592,25 @@ const make = Effect.gen(function* () {
             attachmentsDir: config.attachmentsDir,
             relativePath: `${attachmentId}.html`,
           });
+
     if (attachmentId === null || filePath === null) {
       return yield* new HtmlRenderStoreError({ cause: new Error("Invalid thread id.") });
     }
+
     const baseReference: HtmlRenderReference = {
       attachmentId,
       title: input.title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
       height: clampHtmlRenderHeight(input.height),
     };
+
     return yield* fileSystem.writeFileString(filePath, html).pipe(
       Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
       Effect.uninterruptible,
       Effect.andThen(measure(html)),
       Effect.andThen((heights) => {
-        const reference: HtmlRenderReference = {
-          ...baseReference,
-          ...(heights === undefined ? {} : { heights }),
-        };
+        const reference: HtmlRenderReference =
+          heights === undefined ? { ...baseReference } : { ...baseReference, heights };
+
         return mcpSessions
           .recordHtmlRender(
             input.threadId,
@@ -586,16 +647,19 @@ const make = Effect.gen(function* () {
       MAX_PREVIEW_WIDTH,
       Math.max(MIN_PREVIEW_WIDTH, Math.round(input.width ?? HTML_RENDER_COLUMN_WIDTH)),
     );
+
     const appearance = input.appearance ?? "dark";
     const source = yield* readSource(input);
     yield* rejectViewportHeight(source);
     const inlined = yield* inline(source);
     const executable = yield* previewBrowser.executable;
+
     const theme = htmlRenderTheme(
       appearance === "light" ? T3_CODE_LIGHT_THEME_COLORS : T3_CODE_DARK_THEME_COLORS,
       appearance,
       HTML_RENDER_MEASURE_FONTS,
     );
+
     const screenshot = yield* launching(executable, (noSandbox) =>
       HeadlessChrome.captureHtmlScreenshot({
         executable,
@@ -606,11 +670,12 @@ const make = Effect.gen(function* () {
         appearance,
       }).pipe(Effect.provideContext(services)),
     );
-    return {
-      ...screenshot,
-      width,
-      ...(inlined.missing.length === 0 ? {} : { missingImages: inlined.missing }),
-    } satisfies HtmlPreview;
+
+    return (
+      inlined.missing.length === 0
+        ? { ...screenshot, width }
+        : { ...screenshot, width, missingImages: inlined.missing }
+    ) satisfies HtmlPreview;
   });
 
   return HtmlRender.of({ prepare, publish, preview });

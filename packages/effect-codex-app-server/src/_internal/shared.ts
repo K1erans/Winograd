@@ -17,15 +17,17 @@ export const JsonRpcResponseEnvelope = Schema.Struct({
   error: Schema.optional(JsonRpcError),
 });
 
-export const decodeOptionalPayload = <A, I>(
+export const decodeOptionalPayload = <A, I, Raw = Schema.Json | undefined>(
   method: string,
   schema: Schema.Codec<A, I> | undefined,
-  raw: unknown,
+  raw: Raw,
 ): Effect.Effect<A, CodexError.CodexAppServerRequestError> => {
   if (!schema) {
     if (raw === undefined) {
+      // SAFETY: Methods without a payload schema declare `undefined` as their decoded type `A`.
       return Effect.sync(() => undefined as A);
     }
+
     return Effect.fail(
       CodexError.CodexAppServerRequestError.unexpectedPayload(method, "decode-payload", raw),
     );
@@ -47,6 +49,7 @@ export const encodeOptionalPayload = <A, I>(
     if (payload === undefined) {
       return Effect.undefined;
     }
+
     return Effect.fail(
       CodexError.CodexAppServerRequestError.unexpectedPayload(method, "encode-payload", payload),
     );
@@ -62,7 +65,7 @@ export const encodeOptionalPayload = <A, I>(
 export const decodeNotificationPayload = <A, I>(
   method: string,
   schema: Schema.Codec<A, I> | undefined,
-  raw: unknown,
+  raw: Schema.Json | undefined,
 ): Effect.Effect<A, CodexError.CodexAppServerProtocolParseError> =>
   decodeOptionalPayload(method, schema, raw).pipe(
     Effect.mapError((error) =>

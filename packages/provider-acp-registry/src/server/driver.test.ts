@@ -43,12 +43,14 @@ import {
 } from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
+
 const identity = {
   instanceId: ProviderInstanceId.make("acpRegistry_test"),
   displayName: "Test ACP",
   accentColor: undefined,
   continuationKey: "acpRegistry:instance:acpRegistry_test",
 };
+
 const noSessionManagement = {
   canList: false,
   canLoad: false,
@@ -110,6 +112,7 @@ function providerWithModels(
 describe("acpRegistrySnapshotReadiness", () => {
   it("keeps the custom model display name and options saved by the Settings editor", () => {
     const fastMode = { id: "fast", label: "Fast mode", type: "boolean" } as const;
+
     const snapshot = buildCheckedAcpRegistrySnapshot({
       ...identity,
       settings: decodeSettings({
@@ -125,6 +128,7 @@ describe("acpRegistrySnapshotReadiness", () => {
       checkedAt: "2026-08-13T10:00:00.000Z",
       inspection: { status: "ready", agentId: "test-agent", version: "1.0.0", distribution: "npx" },
     });
+
     const model = snapshot.models.find((entry) => entry.slug === "gateway/my-model");
     expect(model?.name).toBe("My model");
     expect(model?.capabilities?.optionDescriptors).toEqual([fastMode]);
@@ -140,6 +144,7 @@ describe("acpRegistrySnapshotReadiness", () => {
       sessionSetupResult: {},
       modelConfigId: undefined,
     });
+
     const snapshot = buildCheckedAcpRegistrySnapshot({
       ...identity,
       settings: decodeSettings({ source: "local", commandPath: "example" }),
@@ -147,13 +152,16 @@ describe("acpRegistrySnapshotReadiness", () => {
       inspection: { status: "ready", agentId: "example", version: null, distribution: "local" },
       probe: { probe, slashCommands: [], skills: [] },
     });
+
     expect(snapshot.version).toBe("1.5.9");
+
     const withoutVersion = acpRegistryProbeResult(identity.instanceId, {
       sessionId: "test-session",
       initializeResult: { protocolVersion: 1 },
       sessionSetupResult: {},
       modelConfigId: undefined,
     });
+
     expect(
       buildCheckedAcpRegistrySnapshot({
         ...identity,
@@ -197,6 +205,7 @@ describe("acpRegistrySnapshotReadiness", () => {
       provider,
       Option.some({ slashCommands: [], skills: [] }),
     );
+
     expect(replaced.slashCommands).toEqual([]);
     expect(replaced.skills).toEqual([]);
     expect(applyAcpRegistryAvailableCommands(provider, Option.none()).slashCommands).toEqual([
@@ -237,6 +246,7 @@ describe("acpRegistrySnapshotReadiness", () => {
         skills: [],
       },
     });
+
     expect(snapshot.auth.status).toBe("unknown");
     expect(snapshot.setup?.canAuthenticate).toBe(true);
     expect(
@@ -316,6 +326,7 @@ describe("acpRegistrySnapshotReadiness", () => {
         currentValue: "high",
       },
     ];
+
     expect(
       applyAcpRegistryLiveConfiguration(
         provider,
@@ -343,10 +354,12 @@ describe("acpRegistrySnapshotReadiness", () => {
       options: [{ id: "ask", label: "Ask" }],
       currentValue: "ask",
     };
+
     const twoModelList = [
       { id: "glm", name: "GLM", description: null },
       { id: "opus", name: "Opus", description: null },
     ];
+
     const afterGlm = applyAcpRegistryLiveConfiguration(
       provider,
       {
@@ -357,6 +370,7 @@ describe("acpRegistrySnapshotReadiness", () => {
       },
       [],
     );
+
     const twoModels = afterGlm.models;
     expect(twoModels.find((model) => model.slug === "glm")).toMatchObject({
       capabilities: { optionDescriptors: [{ id: "effort" }, { id: "mode" }] },
@@ -364,6 +378,7 @@ describe("acpRegistrySnapshotReadiness", () => {
     expect(
       twoModels.find((model) => model.slug === "opus")?.capabilities?.optionDescriptors ?? [],
     ).toEqual([sharedMode]);
+
     // A later session on another model keeps the options learned for this one.
     const afterOpus = applyAcpRegistryLiveConfiguration(
       afterGlm,
@@ -375,6 +390,7 @@ describe("acpRegistrySnapshotReadiness", () => {
       },
       [],
     ).models;
+
     expect(afterOpus.find((model) => model.slug === "glm")).toMatchObject({
       capabilities: { optionDescriptors: [{ id: "mode" }, { id: "effort" }] },
     });
@@ -391,6 +407,7 @@ describe("acpRegistrySnapshotReadiness", () => {
       currentValue: "high",
       options: [{ value: "high", name: "High" }],
     };
+
     const advertised = applyAcpRegistryLiveConfiguration(
       provider,
       normalizeAcpRegistryLiveConfiguration([effort], undefined, {
@@ -407,6 +424,7 @@ describe("acpRegistrySnapshotReadiness", () => {
       }),
       [],
     ).models.map((model) => model.capabilities?.optionDescriptors ?? []);
+
     expect(advertised).toEqual([
       [{ ...liveOptions[0]!, role: "reasoning" }],
       [
@@ -447,6 +465,7 @@ describe("acpRegistrySnapshotReadiness", () => {
         skills: [],
       },
     });
+
     // Mistral Vibe 3.1.1 sends its levels under category "thinking", for the session's model only.
     const vibeSession = (model: string, levels: ReadonlyArray<string>) =>
       normalizeAcpRegistryLiveConfiguration([
@@ -470,6 +489,7 @@ describe("acpRegistrySnapshotReadiness", () => {
           options: levels.map((value) => ({ value, name: value })),
         },
       ]);
+
     const thinking = (levels: ReadonlyArray<string>) => ({
       id: "thinking",
       label: "Thinking",
@@ -478,6 +498,7 @@ describe("acpRegistrySnapshotReadiness", () => {
       currentValue: "high",
       role: "reasoning",
     });
+
     const descriptors = (snapshot: typeof provider) =>
       snapshot.models.map((model) => [model.slug, model.capabilities?.optionDescriptors ?? []]);
 
@@ -486,15 +507,18 @@ describe("acpRegistrySnapshotReadiness", () => {
       vibeSession("mistral-large-4-0-3", ["low", "medium", "high"]),
       [],
     );
+
     expect(descriptors(onLarge)).toEqual([
       ["mistral-large-4-0-3", [thinking(["low", "medium", "high"])]],
       ["mistral-medium-3.5", []],
     ]);
+
     const onMedium = applyAcpRegistryLiveConfiguration(
       onLarge,
       vibeSession("mistral-medium-3.5", ["off", "high"]),
       [],
     );
+
     expect(descriptors(onMedium)).toEqual([
       ["mistral-large-4-0-3", [thinking(["low", "medium", "high"])]],
       ["mistral-medium-3.5", [thinking(["off", "high"])]],
@@ -650,6 +674,7 @@ describe("acpRegistrySnapshotReadiness", () => {
       const settings = decodeSettings({ agentId: "test-agent" });
       const environment = { PATH: "/provider/bin" };
       let receivedEnvironment: NodeJS.ProcessEnv | undefined;
+
       const snapshot = yield* checkAcpRegistryProviderStatus(
         {
           ...identity,
@@ -660,6 +685,7 @@ describe("acpRegistrySnapshotReadiness", () => {
         (input) =>
           Effect.sync(() => {
             receivedEnvironment = input.environment;
+
             return {
               probe: {
                 instanceId: identity.instanceId,
@@ -745,6 +771,7 @@ describe("acpRegistrySnapshotReadiness", () => {
       },
       [],
     );
+
     expect(fallbackSelected.models.map((m) => m.slug)).toEqual(["auto", "qmodel", "kmodel"]);
     expect(fallbackSelected.models.find((m) => m.slug === "auto")?.isDefault).toBe(true);
 
@@ -758,6 +785,7 @@ describe("acpRegistrySnapshotReadiness", () => {
       },
       [],
     );
+
     expect(liveSelected.models.map((m) => m.slug)).toEqual(["auto", "qmodel", "kmodel"]);
     expect(liveSelected.models.find((m) => m.slug === "qmodel")?.isDefault).toBe(true);
     expect(liveSelected.models.find((m) => m.slug === "auto")?.isDefault).not.toBe(true);
@@ -783,6 +811,7 @@ describe("acpRegistrySnapshotReadiness", () => {
       },
       [],
     );
+
     expect(entitled.models.map((m) => m.slug)).toEqual(["gmodel"]);
     expect(entitled.models.find((m) => m.slug === "gmodel")?.isDefault).toBe(true);
 
@@ -796,6 +825,7 @@ describe("acpRegistrySnapshotReadiness", () => {
       },
       [],
     );
+
     expect(narrowed.models.map((m) => m.slug)).toEqual(["qmodel"]);
     expect(narrowed.models.find((m) => m.slug === "qmodel")?.isDefault).toBe(true);
   });
@@ -809,6 +839,7 @@ describe("acpRegistryEnrichmentCache", () => {
     expect(isAcpRegistryCacheValid(entry, "2.0.0", false, 999)).toBe(false);
     expect(isAcpRegistryCacheValid(entry, "1.0.0", false, 999)).toBe(true);
   });
+
   const settledConfiguration = {
     models: [
       { id: "auto", name: "Auto", description: null },
@@ -840,6 +871,7 @@ describe("acpRegistryEnrichmentCache", () => {
       [{ id: "smodel", name: "Default", description: null }],
       "smodel",
     );
+
     const cache = { generation: 1, entry: { provider, expiresAt: 1_000 } };
 
     const updated = updateAcpRegistryEnrichmentCache({
@@ -875,6 +907,7 @@ describe("acpRegistryEnrichmentCache", () => {
       configOptions: [],
       modelsFromModelSelect: false,
     };
+
     const emptyCache = { generation: 4, entry: null };
     expect(
       updateAcpRegistryEnrichmentCache({
@@ -887,12 +920,14 @@ describe("acpRegistryEnrichmentCache", () => {
 
     const provider = providerWithModels(settledConfiguration.models, "auto");
     const populatedCache = { generation: 2, entry: { provider, expiresAt: 1_000 } };
+
     const updated = updateAcpRegistryEnrichmentCache({
       cache: populatedCache,
       configuration: optionsOnly,
       customModels: [],
       now: 5_000,
     });
+
     expect(updated.generation).toBe(2);
     expect(updated.entry?.expiresAt).toBe(1_000);
     expect(updated.entry?.provider.models.find((m) => m.slug === "qmodel")?.isDefault).toBe(true);
@@ -1067,6 +1102,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           inspect: () => Effect.die("inspected during creation"),
         }),
       );
+
       expect(yield* instance.snapshot.getSnapshot).toMatchObject({
         installed: false,
         message: "Checking ACP Registry agent readiness...",
@@ -1106,9 +1142,11 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             }),
         }),
       );
+
       const modelSlugs = instance.snapshot.streamChanges.pipe(
         Stream.map((snapshot) => snapshot.models.map((model) => model.slug)),
       );
+
       const waitForModels = (expected: ReadonlyArray<string>) =>
         modelSlugs.pipe(
           Stream.filter((slugs) => slugs.join() === expected.join()),
@@ -1118,6 +1156,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const probed = yield* waitForModels(["old-model", "other-model"]).pipe(
         Effect.forkScoped({ startImmediately: true }),
       );
+
       yield* instance.snapshot.refresh;
       yield* Fiber.join(probed);
       yield* coordinator.publishLiveConfiguration(
@@ -1135,6 +1174,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const refreshed = yield* waitForModels(["old-model", "new-model"]).pipe(
         Effect.forkScoped({ startImmediately: true }),
       );
+
       yield* instance.invalidateCaches ?? Effect.void;
       yield* instance.snapshot.refresh;
       expect(Option.isSome(yield* Fiber.join(refreshed))).toBe(true);
@@ -1172,11 +1212,13 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             }),
         }),
       );
+
       const probed = yield* instance.snapshot.streamChanges.pipe(
         Stream.filter((snapshot) => snapshot.version === "1.5.9"),
         Stream.runHead,
         Effect.forkScoped({ startImmediately: true }),
       );
+
       yield* instance.snapshot.refresh;
       yield* Fiber.join(probed);
 
@@ -1184,6 +1226,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         Stream.runHead,
         Effect.forkScoped({ startImmediately: true }),
       );
+
       yield* instance.invalidateCaches ?? Effect.void;
       yield* instance.snapshot.refresh;
       const next = yield* Fiber.join(nextPublished);
@@ -1223,6 +1266,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             }),
         }),
       );
+
       const effortBySlug = (snapshot: ServerProvider) =>
         snapshot.models
           .map(
@@ -1230,11 +1274,13 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
               `${model.slug}:${(model.capabilities?.optionDescriptors ?? []).map((option) => option.id).join("+")}`,
           )
           .join();
+
       const waitFor = (expected: string) =>
         instance.snapshot.streamChanges.pipe(
           Stream.filter((snapshot) => effortBySlug(snapshot) === expected),
           Stream.runHead,
         );
+
       const session = (currentModelId: string) =>
         normalizeAcpRegistryLiveConfiguration(
           [
@@ -1263,11 +1309,14 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const probed = yield* waitFor("model-a:,model-b:").pipe(
         Effect.forkScoped({ startImmediately: true }),
       );
+
       yield* instance.snapshot.refresh;
       yield* Fiber.join(probed);
+
       const learned = yield* waitFor("model-a:effort,model-b:effort").pipe(
         Effect.forkScoped({ startImmediately: true }),
       );
+
       yield* coordinator.publishLiveConfiguration(identity.instanceId, session("model-b"));
       yield* coordinator.publishLiveConfiguration(identity.instanceId, session("model-a"));
       yield* Fiber.join(learned);
@@ -1291,6 +1340,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     yield* fileSystem.writeFileString(agentPath, perModelEffortAgentSource);
     yield* fileSystem.writeFileString(logPath, "");
     yield* fileSystem.writeFileString(modelsPath, JSON.stringify(levels));
+
     return {
       spawn: { command: process.execPath, args: [agentPath, logPath, modelsPath] },
       modelSwitches: fileSystem
@@ -1298,6 +1348,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         .pipe(Effect.map((log) => log.split("\n").filter((line) => line.length > 0))),
     };
   });
+
   const createRegistryInstance = (
     instanceId: ProviderInstanceId,
     spawn: { readonly command: string; readonly args: ReadonlyArray<string> },
@@ -1320,16 +1371,20 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         resolve: () => Effect.succeed({ distribution: "npx" as const, spawn }),
       }),
     );
+
   const effortLevels = (snapshot: ServerProvider) =>
     snapshot.models
       .map((model) => {
         const effort = model.capabilities?.optionDescriptors?.find(
           (option) => option.id === "effort",
         );
+
         const levels = effort?.type === "select" ? effort.options.map((option) => option.id) : [];
+
         return `${model.slug}:${levels.join("+")}`;
       })
       .join();
+
   const refreshUntilEffortLevels = (
     instance: Effect.Success<ReturnType<typeof createRegistryInstance>>,
     expected: string,
@@ -1340,6 +1395,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         Stream.runHead,
         Effect.forkScoped({ startImmediately: true }),
       );
+
       yield* instance.snapshot.refresh;
       yield* Fiber.join(reached);
     });
@@ -1377,6 +1433,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         favorites: [{ provider: instanceId, model: "fav" }],
         providerModelPreferences: { [instanceId]: { hiddenModels: ["hidden"], modelOrder: [] } },
       });
+
       const agent = yield* makePerModelEffortAgent({
         default: ["medium", "high"],
         plain: null,
@@ -1384,6 +1441,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         hidden: ["low"],
         fav: ["none", "max"],
       });
+
       const instance = yield* createRegistryInstance(instanceId, agent.spawn, "1.0.0");
 
       yield* refreshUntilEffortLevels(
@@ -1396,6 +1454,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       // What a live session reports for a model outranks what discovery read for it.
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
       const models = ["default", "plain", "other", "hidden", "fav"];
+
       const live = yield* instance.snapshot.streamChanges.pipe(
         Stream.filter(
           (snapshot) =>
@@ -1404,6 +1463,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         Stream.runHead,
         Effect.forkScoped({ startImmediately: true }),
       );
+
       yield* coordinator.publishLiveConfiguration(
         instanceId,
         liveSession(models, "other", ["xhigh"]),
@@ -1426,11 +1486,13 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           [instanceId]: { hiddenModels: [], modelOrder: [...others, "opus"] },
         },
       });
+
       const agent = yield* makePerModelEffortAgent({
         sonnet: ["medium"],
         ...Object.fromEntries(others.map((slug) => [slug, ["low"]])),
         opus: ["high", "max"],
       });
+
       const instance = yield* createRegistryInstance(instanceId, agent.spawn, "1.0.0");
 
       yield* refreshUntilEffortLevels(
@@ -1445,10 +1507,12 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acpRegistry_persisted");
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+
       const agent = yield* makePerModelEffortAgent({
         default: ["medium", "high"],
         other: ["low", "high"],
       });
+
       const runInstance = (
         version: string,
         expected: string,
@@ -1474,6 +1538,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             Stream.runHead,
             Effect.forkScoped({ startImmediately: true }),
           );
+
           const models = ["default", "other"];
           yield* coordinator.publishLiveConfiguration(
             instanceId,
@@ -1516,6 +1581,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           agentId: "test-agent",
           version: "1.0.0",
         };
+
         let invalidations = 0;
         let refreshes = 0;
 
@@ -1536,6 +1602,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             refreshIndex: () =>
               Effect.sync(() => {
                 refreshes += 1;
+
                 if (inspection.status === "unsupported") {
                   inspection = {
                     status: "ready",
@@ -1544,8 +1611,10 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
                     distribution: "npx",
                     launchIdentity: "v1",
                   };
+
                   return true;
                 }
+
                 if (
                   invalidations > 0 &&
                   inspection.status === "ready" &&
@@ -1558,8 +1627,10 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
                     distribution: "npx",
                     launchIdentity: "v2",
                   };
+
                   return true;
                 }
+
                 return false;
               }),
             resolve: () =>
@@ -1634,10 +1705,12 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             resolve: () =>
               Effect.gen(function* () {
                 const gate = resolveGate;
+
                 if (gate !== undefined) {
                   yield* Deferred.succeed(gate.entered, undefined);
                   yield* Deferred.await(gate.release);
                 }
+
                 return {
                   distribution: "npx" as const,
                   spawn: { command: process.execPath, args: [agentPath, modelsPath] },
@@ -1700,6 +1773,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           },
           { includeCatalog: false },
         );
+
         yield* coordinator.publishLiveConfiguration(instanceId, optionsOnlyLive);
 
         const reconciled = yield* waitForModels(["old-a", "probed-c"]);

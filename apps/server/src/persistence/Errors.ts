@@ -1,19 +1,23 @@
+import * as Match from "effect/Match";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
 function summarizeSchemaIssue(issue: SchemaIssue.Issue): string {
-  switch (issue._tag) {
-    case "Filter":
-    case "Encoding":
-    case "Pointer":
-      return `${issue._tag}(${summarizeSchemaIssue(issue.issue)})`;
-    case "Composite":
-    case "AnyOf":
-      return `${issue._tag}(${issue.issues.map(summarizeSchemaIssue).join(",")})`;
-    default:
-      return issue._tag;
-  }
+  return Match.value(issue).pipe(
+    Match.tag(
+      "Filter",
+      "Encoding",
+      "Pointer",
+      (nested) => `${nested._tag}(${summarizeSchemaIssue(nested.issue)})`,
+    ),
+    Match.tag(
+      "Composite",
+      "AnyOf",
+      (group) => `${group._tag}(${group.issues.map(summarizeSchemaIssue).join(",")})`,
+    ),
+    Match.orElse((other) => other._tag),
+  );
 }
 
 export const PersistenceErrorCorrelation = Schema.Union([
@@ -22,6 +26,7 @@ export const PersistenceErrorCorrelation = Schema.Union([
   Schema.Struct({ pairingLinkId: Schema.String }),
   Schema.Struct({ threadId: Schema.String }),
 ]);
+
 export type PersistenceErrorCorrelation = typeof PersistenceErrorCorrelation.Type;
 
 export class PersistenceSqlError extends Schema.TaggedError<PersistenceSqlError>()(
@@ -54,12 +59,11 @@ export class PersistenceDecodeError extends Schema.TaggedError<PersistenceDecode
     cause: Schema.SchemaError,
     correlation?: PersistenceErrorCorrelation,
   ): PersistenceDecodeError {
-    return new PersistenceDecodeError({
-      operation,
-      issue: summarizeSchemaIssue(cause.issue),
-      ...(correlation === undefined ? {} : { correlation }),
-      cause,
-    });
+    return new PersistenceDecodeError(
+      correlation === undefined
+        ? { operation, issue: summarizeSchemaIssue(cause.issue), cause }
+        : { operation, issue: summarizeSchemaIssue(cause.issue), correlation, cause },
+    );
   }
 
   override get message(): string {
@@ -69,34 +73,37 @@ export class PersistenceDecodeError extends Schema.TaggedError<PersistenceDecode
 
 function sqliteCondition(cause: unknown): string | undefined {
   let value = cause;
+
   for (let depth = 0; depth < 4 && Predicate.isObject(value); depth += 1) {
     if (
       "errcode" in value &&
-      typeof value.errcode === "number" &&
+      Predicate.isNumber(value.errcode) &&
       "errstr" in value &&
-      typeof value.errstr === "string"
+      Predicate.isString(value.errstr)
     ) {
       return `SQLITE(${value.errcode}) ${value.errstr}`;
     }
+
     value = "cause" in value ? value.cause : undefined;
   }
+
   return undefined;
 }
 
 // Keep rejected payloads out of diagnostics; report only schema issue tags or normalized driver conditions.
 function describeSqlCause(cause: unknown): string | undefined {
   if (Schema.isSchemaError(cause)) return summarizeSchemaIssue(cause.issue);
+
   return sqliteCondition(cause);
 }
 
 export function toPersistenceSqlError(operation: string) {
   return (cause: unknown): PersistenceSqlError => {
     const detail = describeSqlCause(cause);
-    return new PersistenceSqlError({
-      operation,
-      ...(detail === undefined ? {} : { detail }),
-      cause,
-    });
+
+    return new PersistenceSqlError(
+      detail === undefined ? { operation, cause } : { operation, detail, cause },
+    );
   };
 }
 
@@ -112,10 +119,15 @@ export type OrchestrationCommandReceiptRepositoryError =
   | PersistenceDecodeError;
 
 export type ProviderSessionRuntimeRepositoryError = PersistenceSqlError | PersistenceDecodeError;
+
 export type AuthPairingLinkRepositoryError = PersistenceSqlError | PersistenceDecodeError;
+
 export type AuthSessionRepositoryError = PersistenceSqlError | PersistenceDecodeError;
+
 export type PullRequestFilesViewedRepositoryError = PersistenceSqlError | PersistenceDecodeError;
+
 export type IssueTrackerBindingsRepositoryError = PersistenceSqlError | PersistenceDecodeError;
+
 export type PullRequestReviewGuideRepositoryError = PersistenceSqlError | PersistenceDecodeError;
 
 export type ProjectionRepositoryError = PersistenceSqlError | PersistenceDecodeError;

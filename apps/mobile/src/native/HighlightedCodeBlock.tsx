@@ -12,22 +12,24 @@ import { fencedCodeMarkdown } from "./codeBlockMarkdown";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
 
 // Header names from enriched-markdown's CodeBlockLanguages.cpp that are not the fence capitalized.
-const FENCE_DISPLAY_NAMES: Readonly<Record<string, string>> = {
-  cc: "C++",
-  cpp: "C++",
-  cxx: "C++",
-  cs: "C#",
-  csharp: "C#",
-  graphql: "GraphQL",
-  objc: "Objective-C",
-  objectivec: "Objective-C",
-  php: "PHP",
-  rb: "Ruby",
-  scss: "SCSS",
-  sql: "SQL",
-  toml: "TOML",
-  xml: "XML",
-};
+const FENCE_DISPLAY_NAMES = new Map(
+  Object.entries({
+    cc: "C++",
+    cpp: "C++",
+    cxx: "C++",
+    cs: "C#",
+    csharp: "C#",
+    graphql: "GraphQL",
+    objc: "Objective-C",
+    objectivec: "Objective-C",
+    php: "PHP",
+    rb: "Ruby",
+    scss: "SCSS",
+    sql: "SQL",
+    toml: "TOML",
+    xml: "XML",
+  }),
+);
 
 // The native block's long-press menu, with its labels and iOS symbols.
 const CODE_MENU_ACTIONS = [
@@ -54,13 +56,16 @@ export function HighlightedCodeBlock(props: {
   const gt = useGT();
   const resolve = useMessages();
   const [wrapped, setWrapped] = useState(false);
+
   const lines = useMarkdownCodeHighlight({
     code,
     language: props.language,
     theme: props.scheme,
     enabled: props.complete,
   });
+
   const fence = props.fence.toLowerCase();
+
   const text = (
     // Not selectable: as in the native block, a long-press opens the copy menu instead.
     <Text
@@ -73,6 +78,7 @@ export function HighlightedCodeBlock(props: {
     >
       {(lines ? withTokenStarts(lines) : undefined)?.flatMap((line, lineIndex) => {
         const separator = lineIndex > 0 ? "\n" : "";
+
         return [
           separator,
           ...line.map(({ token, start }) => {
@@ -86,6 +92,7 @@ export function HighlightedCodeBlock(props: {
       }) ?? code}
     </Text>
   );
+
   // Inside the scroller: on iOS an ancestor JS responder disables a ScrollView's panning.
   const content = (
     <Menu
@@ -101,9 +108,10 @@ export function HighlightedCodeBlock(props: {
       <Pressable style={{ padding: codeStyle.padding }}>{text}</Pressable>
     </Menu>
   );
+
   return (
     <CodeBlockFrame
-      label={FENCE_DISPLAY_NAMES[fence] ?? fence.charAt(0).toUpperCase() + fence.slice(1)}
+      label={FENCE_DISPLAY_NAMES.get(fence) ?? fence.charAt(0).toUpperCase() + fence.slice(1)}
       textStyle={textStyle}
       actions={
         <>

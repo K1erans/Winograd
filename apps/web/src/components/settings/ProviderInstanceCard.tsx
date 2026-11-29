@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
+import { Predicate, type Types } from "effect";
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -61,6 +62,7 @@ import {
   ProviderSettingsForm,
   reconcileRowsDraft,
   seedRowsDraft,
+  type ProviderConfigDraft,
 } from "./ProviderSettingsForm";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -97,6 +99,7 @@ function ProviderStatusDiagnostic({
   children: ReactElement;
 }) {
   if (!detail) return children;
+
   return <SharedTooltipTrigger render={children} label={detail} />;
 }
 
@@ -104,6 +107,7 @@ const ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER = "VARIABLE_NAME";
 
 let environmentVariableDraftId = 0;
 const DRAFT_ROW_ID_PREFIX = "provider-env-";
+
 const nextEnvironmentVariableDraftId = () =>
   `${DRAFT_ROW_ID_PREFIX}${environmentVariableDraftId++}`;
 
@@ -119,13 +123,16 @@ function makeEnvironmentDraftRow(
   variable: ProviderInstanceEnvironmentVariable,
   index: number,
 ): EnvironmentDraftRow {
-  return {
+  const row: Types.Mutable<EnvironmentDraftRow> = {
     id: `${index}:${variable.name}`,
     name: variable.name,
     value: variable.value,
     sensitive: variable.sensitive,
-    ...(variable.valueRedacted !== undefined ? { valueRedacted: variable.valueRedacted } : {}),
   };
+
+  if (variable.valueRedacted !== undefined) row.valueRedacted = variable.valueRedacted;
+
+  return row;
 }
 
 const toEnvironmentDraftRows = (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) =>
@@ -135,7 +142,8 @@ function environmentValuesEqual(
   left: ProviderInstanceEnvironmentVariable["value"],
   right: ProviderInstanceEnvironmentVariable["value"],
 ): boolean {
-  if (typeof left === "string" || typeof right === "string") return left === right;
+  if (Predicate.isString(left) || Predicate.isString(right)) return left === right;
+
   return left.provider === right.provider && left.reference === right.reference;
 }
 
@@ -147,6 +155,7 @@ function providerEnvironmentsEqual(
     left.length === right.length &&
     left.every((variable, index) => {
       const other = right[index];
+
       return (
         other !== undefined &&
         variable.name === other.name &&
@@ -158,22 +167,10 @@ function providerEnvironmentsEqual(
   );
 }
 
-function readConfigString(config: unknown, key: string): string | null {
-  if (config === null || typeof config !== "object") return null;
-  const value = (config as Record<string, unknown>)[key];
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
-}
+function readConfigString(config: ProviderInstanceConfig["config"], key: string): string | null {
+  const value = Predicate.isObject(config) ? config[key] : undefined;
 
-/** Preserve explicit empty arrays/objects; clearing a custom list differs from selecting driver defaults. */
-function nextConfigBlobWithValue(
-  config: unknown,
-  key: string,
-  value: unknown,
-): Record<string, unknown> {
-  const base: Record<string, unknown> =
-    config !== null && typeof config === "object" ? { ...(config as Record<string, unknown>) } : {};
-  base[key] = value;
-  return base;
+  return Predicate.isString(value) && value.trim().length > 0 ? value.trim() : null;
 }
 
 export function deriveProviderModelsForDisplay(input: {
@@ -185,8 +182,10 @@ export function deriveProviderModelsForDisplay(input: {
       model.isCustom ? Result.succeed([model.slug, model] as const) : Result.failVoid,
     ),
   );
+
   const serverModels = input.liveModels?.filter((model) => !model.isCustom) ?? [];
   const serverSlugs = new Set(serverModels.map((model) => model.slug));
+
   const customModels = input.customModels.flatMap((entry) =>
     serverSlugs.has(entry.slug)
       ? []
@@ -200,12 +199,14 @@ export function deriveProviderModelsForDisplay(input: {
           },
         ],
   );
+
   return [...serverModels, ...customModels];
 }
 
 function ProviderAuthEmail(props: { readonly email: string | undefined }) {
   const gt = useGT();
   const email = props.email?.trim();
+
   if (!email) return null;
 
   return (
@@ -247,7 +248,9 @@ export function nextProviderEnvironmentWithFieldValue(
       next.push(variable);
       continue;
     }
+
     found = true;
+
     if (trimmed.length > 0) {
       next.push({
         name: variable.name,
@@ -274,6 +277,7 @@ export function nextProviderEnvironmentWithFieldSecret(
   secret: SecretReference | undefined,
 ): ReadonlyArray<ProviderInstanceEnvironmentVariable> {
   const others = providerEnvironmentWithoutNames(environment, new Set([field.name]));
+
   return secret === undefined
     ? others
     : [...others, { name: field.name, value: secret, sensitive: true }];
@@ -310,7 +314,7 @@ function ProviderEnvironmentFieldRow(props: {
               size="sm"
               className="min-w-0 flex-1"
               autoComplete="off"
-              value={typeof value === "string" ? value : ""}
+              value={Predicate.isString(value) ? value : ""}
               onCommit={(next) => props.onCommit(props.field, next)}
               placeholder={props.field.placeholder}
               spellCheck={false}
@@ -357,35 +361,44 @@ export function ProviderEnvironmentSection(props: {
   readonly environmentId?: EnvironmentId | undefined;
 }) {
   const gt = useGT();
+
   const [storedDraft, setDraft] = useState(() =>
     seedRowsDraft(props.environment, toEnvironmentDraftRows),
   );
+
   let draft = reconcileRowsDraft(
     storedDraft,
     props.environment,
     providerEnvironmentsEqual,
     toEnvironmentDraftRows,
   );
+
   if (draft.rows !== storedDraft.rows) {
     // Keep rows the server never acknowledged, even across an external reseed.
     const acknowledged = new Set(storedDraft.seen.map((variable) => variable.name));
+
     const unpublished = storedDraft.rows.filter(
       (row) =>
         row.id.startsWith(DRAFT_ROW_ID_PREFIX) &&
         !acknowledged.has(row.name) &&
         !draft.rows.some((incoming) => incoming.name === row.name),
     );
+
     if (unpublished.length > 0) draft = { ...draft, rows: [...draft.rows, ...unpublished] };
   }
+
   if (draft !== storedDraft) setDraft(draft);
   const rows = draft.rows;
+
   const setRows = (nextRows: ReadonlyArray<EnvironmentDraftRow>) =>
     setDraft({ ...draft, rows: nextRows });
 
   const publishRows = (nextRows: ReadonlyArray<EnvironmentDraftRow>) => {
     const published: ProviderInstanceEnvironmentVariable[] = [];
+
     for (const row of nextRows) {
       const name = row.name.trim();
+
       if (!ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) {
         if (
           name.length > 0 ||
@@ -395,11 +408,14 @@ export function ProviderEnvironmentSection(props: {
         ) {
           return;
         }
+
         continue;
       }
+
       const { id: _id, ...rest } = row;
       published.push({ ...rest, name });
     }
+
     setDraft({ rows: nextRows, seen: draft.seen, lastPublished: published });
     props.onChange(published);
   };
@@ -407,15 +423,15 @@ export function ProviderEnvironmentSection(props: {
   const updateVariable = (id: string, patch: Partial<Omit<EnvironmentDraftRow, "id">>) => {
     // A row named like a pinned variable renders as the policy's, with no way to edit or remove it.
     if (patch.name !== undefined && props.managed?.names.has(patch.name)) return;
+
     const nextRows = rows.map((row) =>
-      row.id === id
-        ? {
-            ...row,
-            ...patch,
-            ...(patch.value !== undefined ? { valueRedacted: false } : {}),
-          }
-        : row,
+      row.id !== id
+        ? row
+        : patch.value !== undefined
+          ? { ...row, ...patch, valueRedacted: false }
+          : { ...row, ...patch },
     );
+
     setRows(nextRows);
     publishRows(nextRows);
   };
@@ -424,8 +440,10 @@ export function ProviderEnvironmentSection(props: {
     const nextRows = rows.map((row) => {
       if (row.id !== id) return row;
       const { valueRedacted: _valueRedacted, ...rest } = row;
+
       return { ...rest, value: secret ?? "" };
     });
+
     setRows(nextRows);
     publishRows(nextRows);
   };
@@ -471,6 +489,7 @@ export function ProviderEnvironmentSection(props: {
                 </div>
               );
             }
+
             const nameInput = (
               <DraftInput
                 size="sm"
@@ -484,6 +503,7 @@ export function ProviderEnvironmentSection(props: {
                 aria-label={gt("Environment variable name {number}", { number: index + 1 })}
               />
             );
+
             const removeButton = (
               <Button
                 type="button"
@@ -497,39 +517,42 @@ export function ProviderEnvironmentSection(props: {
                 <XIcon className="size-3" />
               </Button>
             );
-            const sensitiveToggle =
-              typeof variable.value === "string" ? (
-                <SharedTooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      size="icon-micro"
-                      variant="ghost-muted"
-                      disabled={variable.valueRedacted === true}
-                      onClick={() => {
-                        const sensitive = !variable.sensitive;
-                        updateVariable(variable.id, {
-                          sensitive,
-                          ...(sensitive && variable.valueRedacted === undefined
-                            ? {}
-                            : { valueRedacted: sensitive ? variable.valueRedacted : false }),
-                        });
-                      }}
-                      aria-pressed={variable.sensitive}
-                      aria-label={gt("Mark environment variable {name} as sensitive", {
-                        name: variable.name || index + 1,
-                      })}
-                    >
-                      {variable.sensitive ? (
-                        <LockIcon className="size-3" />
-                      ) : (
-                        <LockOpenIcon className="size-3" />
-                      )}
-                    </Button>
-                  }
-                  label={variable.sensitive ? gt("Sensitive, stored separately") : gt("Plain text")}
-                />
-              ) : null;
+
+            const sensitiveToggle = Predicate.isString(variable.value) ? (
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-micro"
+                    variant="ghost-muted"
+                    disabled={variable.valueRedacted === true}
+                    onClick={() => {
+                      const sensitive = !variable.sensitive;
+                      updateVariable(
+                        variable.id,
+                        !sensitive
+                          ? { sensitive, valueRedacted: false }
+                          : variable.valueRedacted === undefined
+                            ? { sensitive }
+                            : { sensitive, valueRedacted: variable.valueRedacted },
+                      );
+                    }}
+                    aria-pressed={variable.sensitive}
+                    aria-label={gt("Mark environment variable {name} as sensitive", {
+                      name: variable.name || index + 1,
+                    })}
+                  >
+                    {variable.sensitive ? (
+                      <LockIcon className="size-3" />
+                    ) : (
+                      <LockOpenIcon className="size-3" />
+                    )}
+                  </Button>
+                }
+                label={variable.sensitive ? gt("Sensitive, stored separately") : gt("Plain text")}
+              />
+            ) : null;
+
             const layout = (source: ReactNode, value: ReactNode) => (
               <div className="flex min-w-0 flex-col gap-1.5 rounded-lg border p-2">
                 <div className="flex min-w-0 items-center gap-1.5">
@@ -543,6 +566,7 @@ export function ProviderEnvironmentSection(props: {
                 </div>
               </div>
             );
+
             return (
               <Fragment key={variable.id}>
                 {variable.sensitive ? (
@@ -572,7 +596,7 @@ export function ProviderEnvironmentSection(props: {
                       font="mono"
                       className="min-w-0 flex-1"
                       value={
-                        variable.valueRedacted || typeof variable.value !== "string"
+                        variable.valueRedacted || !Predicate.isString(variable.value)
                           ? ""
                           : variable.value
                       }
@@ -610,6 +634,7 @@ function ProjectOverrideInheritance({
   readonly deviceEnabled: boolean;
 }) {
   const gt = useGT();
+
   const layers = [
     {
       key: "project",
@@ -624,6 +649,7 @@ function ProjectOverrideInheritance({
       effective: false,
     },
   ];
+
   return (
     <Popover>
       <SharedTooltipTrigger
@@ -750,19 +776,24 @@ function useCustomModelSaves(
   const [saves, setSaves] = useState<ReadonlyArray<CustomModelSave>>([]);
   const storedKey = customModelsKey(stored);
   const [previousStoredKey, setPreviousStoredKey] = useState(storedKey);
+
   if (previousStoredKey !== storedKey) {
     setPreviousStoredKey(storedKey);
     // Unchanged contents can match a queued restore, so only a stream change can be an echo.
     setSaves((list) => pendingCustomModelSaves(list, storedKey));
   }
+
   const current = saves.at(-1)?.models ?? stored;
+
   const update = useStableCallback(async (next: ReadonlyArray<CustomModelDefinition>) => {
     const sent: CustomModelSave = { models: next, key: customModelsKey(next) };
     setSaves((list) => [...list, sent]);
     const saved = await save(next);
     setSaves((list) => settleCustomModelSave(list, sent, saved));
+
     return saved;
   });
+
   return [current, update] as const;
 }
 
@@ -806,57 +837,74 @@ export function ProviderInstanceCard({
   const compatibility = enabled ? liveProvider?.compatibilityAdvisory : undefined;
   const statusKey = enabled ? getProviderStatusKey(effectiveProvider) : "disabled";
   const statusStyle = PROVIDER_STATUS_STYLES[statusKey];
+
   const summary = enabled
     ? getProviderSummary(effectiveProvider, m)
     : { headline: gt("Disabled", { $context: "provider status" }), detail: null };
+
   const authEmail = liveProvider?.auth.email?.trim();
   const isAuthenticated = enabled && liveProvider?.auth.status === "authenticated";
+
   const authLabel =
     enabled && liveProvider?.auth.status === "authenticated"
       ? (providerAuthLabel(liveProvider.auth, m) ?? null)
       : null;
+
   const versionLabel = getProviderVersionLabel(liveProvider?.version);
+
   const versionAdvisory = getProviderVersionAdvisoryPresentation(
     liveProvider?.versionAdvisory,
     liveProvider?.compatibilityAdvisory,
     enabled,
     m,
   );
+
   const updateCommand = versionAdvisory?.updateCommand ?? null;
   const updateState = liveProvider?.updateState;
+
   const updateProgress = isUpdating
     ? ((updateState?.status === "queued" || updateState?.status === "running"
         ? updateState.message
         : null) ?? gt("Starting update"))
     : null;
+
   const updateProblem =
     !isUpdating && (updateState?.status === "failed" || updateState?.status === "unchanged")
       ? updateState.message
       : null;
+
   const restartNotice =
     enabled && !isUpdating && liveProvider ? getProviderRestartNotice(liveProvider) : null;
+
   const hasCompatibilityWarning =
     compatibility !== undefined &&
     compatibility.status !== "supported" &&
     compatibility.status !== "unknown";
+
   const VersionAdvisoryIcon = hasCompatibilityWarning ? AlertTriangleIcon : ArrowUpCircleIcon;
+
   const onRunVersionAction = readOnly
     ? undefined
     : versionAdvisory?.targetVersion
       ? onInstallRecommended
       : onRunUpdate;
+
   const urlAuthAction = liveProvider?.auth.action;
+
   const displayName =
     instance.displayName?.trim() || driverOption?.label || String(instance.driver);
+
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
   const managedPolicy = useManagedPolicy(environmentId);
   const instanceLocks = managedInstanceLocks(managedPolicy, instance.driver, m);
+
   const managedDriverReason = isManagedDriverAllowed(managedPolicy, instance.driver)
     ? undefined
     : disallowedProviderMessage(
         managedPolicy?.organization,
         driverOption?.label ?? String(instance.driver),
       );
+
   const { copyToClipboard } = useCopyToClipboard<{ providerName: string }>({
     onCopy: ({ providerName }) => {
       toastManager.add({
@@ -879,97 +927,93 @@ export function ProviderInstanceCard({
   const driverKind: ProviderDriverKind | null = isProviderDriverKind(instance.driver)
     ? instance.driver
     : null;
-  const storedCustomModels =
-    instance.config !== null && typeof instance.config === "object"
-      ? (instance.config as Record<string, unknown>).customModels
-      : undefined;
+
+  const storedCustomModels = Predicate.isObject(instance.config)
+    ? instance.config.customModels
+    : undefined;
+
   const [customModels, updateCustomModels] = useCustomModelSaves(
     instance.driver === "antigravity"
       ? NO_CUSTOM_MODELS
       : readCustomModelEntries(storedCustomModels),
     (next) => {
-      const nextConfig = nextConfigBlobWithValue(
-        instance.config,
-        "customModels",
-        next.map(toCustomModelSetting),
-      );
-      const { config: _omit, ...rest } = instance;
-      return onUpdate({ ...rest, config: nextConfig } as ProviderInstanceConfig);
+      // Preserve explicit empty arrays/objects; clearing a custom list differs from selecting driver defaults.
+      const nextConfig = {
+        ...(Predicate.isObject(instance.config) ? instance.config : undefined),
+        customModels: next.map(toCustomModelSetting),
+      };
+
+      return onUpdate({ ...instance, config: nextConfig });
     },
   );
+
   const modelsForDisplay = deriveProviderModelsForDisplay({
     liveModels: liveProvider?.models,
     customModels,
   });
+
   const updateDisplayName = (value: string) => {
     const trimmed = value.trim();
     const { displayName: _omit, ...rest } = instance;
-    onUpdate(
-      trimmed.length > 0
-        ? ({ ...rest, displayName: trimmed } as ProviderInstanceConfig)
-        : (rest as ProviderInstanceConfig),
-    );
+    onUpdate(trimmed.length > 0 ? { ...rest, displayName: trimmed } : rest);
   };
 
   const updateEnabled = (value: boolean) => {
     if (projectOverride) {
       projectOverride.onChange(value);
+
       return;
     }
+
     onUpdate({ ...instance, enabled: value });
   };
 
   const updateAccentColor = (value: string) => {
     const normalized = normalizeProviderAccentColor(value);
     const { accentColor: _omit, ...rest } = instance;
-    onUpdate(
-      normalized
-        ? ({ ...rest, accentColor: normalized } as ProviderInstanceConfig)
-        : (rest as ProviderInstanceConfig),
-    );
+    onUpdate(normalized ? { ...rest, accentColor: normalized } : rest);
   };
 
-  const updateConfig = (nextConfig: Record<string, unknown> | undefined) => {
+  const updateConfig = (nextConfig: ProviderConfigDraft | undefined) => {
     const { config: _omit, ...rest } = instance;
-    onUpdate(
-      nextConfig !== undefined
-        ? ({ ...rest, config: nextConfig } as ProviderInstanceConfig)
-        : (rest as ProviderInstanceConfig),
-    );
+    onUpdate(nextConfig !== undefined ? { ...rest, config: nextConfig } : rest);
   };
 
   const updateEnvironment = (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) => {
     const cleaned = environment.filter((variable) => variable.name.trim().length > 0);
     const { environment: _omit, ...rest } = instance;
-    onUpdate(
-      cleaned.length > 0
-        ? ({ ...rest, environment: cleaned } as ProviderInstanceConfig)
-        : (rest as ProviderInstanceConfig),
-    );
+    onUpdate(cleaned.length > 0 ? { ...rest, environment: cleaned } : rest);
   };
+
   const environmentFields = driverOption?.environmentFields ?? [];
   const environmentFieldNames = new Set(environmentFields.map((field) => field.name));
+
   const genericEnvironment = providerEnvironmentWithoutNames(
     instance.environment,
     environmentFieldNames,
   );
+
   const updateGenericEnvironment = (
     environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>,
   ) => {
     const dedicatedEnvironment = (instance.environment ?? []).filter((variable) =>
       environmentFieldNames.has(variable.name),
     );
+
     updateEnvironment([...dedicatedEnvironment, ...environment]);
   };
+
   const updateEnvironmentField = (field: ProviderEnvironmentField, value: string) => {
     updateEnvironment(nextProviderEnvironmentWithFieldValue(instance.environment, field, value));
   };
+
   const updateEnvironmentFieldSecret = (
     field: ProviderEnvironmentField,
     secret: SecretReference | undefined,
   ) => {
     updateEnvironment(nextProviderEnvironmentWithFieldSecret(instance.environment, field, secret));
   };
+
   const removeEnvironmentField = (field: ProviderEnvironmentField) => {
     updateEnvironment(providerEnvironmentWithoutNames(instance.environment, new Set([field.name])));
   };
@@ -1008,8 +1052,10 @@ export function ProviderInstanceCard({
     statusKey === "warning" || statusKey === "error" ? (
       <span className={cn("size-1.5 shrink-0 rounded-full", statusStyle.dot)} aria-hidden />
     ) : null;
+
   const needsAttention = statusKey === "warning" || statusKey === "error";
   const statusDiagnostic = hasCompatibilityWarning && needsAttention ? summary.detail : null;
+
   const inlineStatusDetail = hasCompatibilityWarning
     ? compatibility?.status === "broken"
       ? gt("Incompatible")
@@ -1017,6 +1063,7 @@ export function ProviderInstanceCard({
         ? gt("Unsupported")
         : gt("Limited support")
     : summary.detail;
+
   const editorStatusNode =
     isAuthenticated && authEmail ? (
       <>
@@ -1043,6 +1090,7 @@ export function ProviderInstanceCard({
         ) : null}
       </>
     );
+
   const versionAdvisoryNode = versionAdvisory ? (
     <Popover>
       <SharedTooltipTrigger

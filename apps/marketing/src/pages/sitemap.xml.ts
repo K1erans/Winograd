@@ -24,19 +24,24 @@ const alternateLinks = (path: LocalizedPath) =>
 export const GET: APIRoute = () => {
   const urls = STATIC_PAGES.flatMap((page) => {
     const path = page.path;
+
     if (!isLocalizedPath(path)) {
       return [`  <url><loc>${absoluteUrl(path)}</loc><priority>${page.priority}</priority></url>`];
     }
+
     const alternates = alternateLinks(path);
+
     return LOCALES.map(
       (entry) =>
         `  <url>\n    <loc>${absoluteUrl(localizedHref(entry.code, path))}</loc>\n    <priority>${page.priority}</priority>\n${alternates}\n  </url>`,
     );
   });
+
   const body = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
 ${urls.join("\n")}
 </urlset>
 `;
+
   return new Response(body, { headers: { "Content-Type": "application/xml; charset=utf-8" } });
 };

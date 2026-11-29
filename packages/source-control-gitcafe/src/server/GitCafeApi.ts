@@ -11,6 +11,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import * as GitCafeCredentials from "./GitCafeCredentials.ts";
 import * as GitCafeHosts from "./gitCafeHosts.ts";
+import { Match } from "effect";
 
 const NO_REDIRECT: RequestInit = { redirect: "manual" };
 const MAX_REDIRECTS = 3;
@@ -63,31 +64,37 @@ const decodeProblem = Schema.decodeUnknownOption(
 );
 
 const reasonForStatus = (status: number): typeof GitCafeApiFailure.Type =>
-  status === 401
-    ? "unauthenticated"
-    : status === 429
-      ? "rate-limited"
-      : status === 404
-        ? "not-found"
-        : "failed";
+  Match.value(status).pipe(
+    Match.when(401, () => "unauthenticated" as const),
+    Match.when(429, () => "rate-limited" as const),
+    Match.when(404, () => "not-found" as const),
+    Match.orElse(() => "failed" as const),
+  );
 
 const MAX_PROBLEM_TEXT = 300;
+
 const boundedProblemText = (text: string | undefined) => {
   const line = text?.replace(/\s+/gu, " ").trim();
+
   if (!line) return undefined;
+
   return line.length > MAX_PROBLEM_TEXT ? `${line.slice(0, MAX_PROBLEM_TEXT)}…` : line;
 };
 
 const credentialFailure = (
   error: GitCafeCredentials.GitCafeCredentialUnavailableError,
 ): typeof GitCafeApiFailure.Type =>
-  error._tag === "GitCafeCliMissingError"
-    ? "missing-tool"
-    : error._tag === "GitCafeNotSignedInError" || error._tag === "SettingsSecretUnresolvedError"
-      ? "unauthenticated"
-      : "failed";
+  Match.value(error).pipe(
+    Match.tag("GitCafeCliMissingError", () => "missing-tool" as const),
+    Match.tags({
+      GitCafeNotSignedInError: () => "unauthenticated" as const,
+      SettingsSecretUnresolvedError: () => "unauthenticated" as const,
+    }),
+    Match.orElse(() => "failed" as const),
+  );
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
 // 307 and 308 keep the method and body; the others only safely repeat a read.
 const METHOD_PRESERVING = new Set([307, 308]);
 
@@ -98,8 +105,10 @@ const redirectTarget = (
   response: { readonly status: number; readonly location: string | undefined },
 ): string | null => {
   if (!REDIRECTS.has(response.status) || response.location === undefined) return null;
+
   if (method !== "GET" && !METHOD_PRESERVING.has(response.status)) return null;
   const target = URL.parse(response.location, from);
+
   return target !== null &&
     target.origin === origin &&
     target.username === "" &&
@@ -118,16 +127,28 @@ export const make = Effect.gen(function* () {
     const fail = (
       fields: Pick<GitCafeApiError, "status" | "reason" | "detail"> & { cause?: unknown },
     ) =>
-      new GitCafeApiError({
-        host: input.host,
-        operation: input.operation,
-        status: fields.status,
-        reason: fields.reason,
-        detail: fields.detail,
-        ...(fields.cause === undefined ? {} : { cause: fields.cause }),
-      });
+      new GitCafeApiError(
+        fields.cause === undefined
+          ? {
+              host: input.host,
+              operation: input.operation,
+              status: fields.status,
+              reason: fields.reason,
+              detail: fields.detail,
+            }
+          : {
+              host: input.host,
+              operation: input.operation,
+              status: fields.status,
+              reason: fields.reason,
+              detail: fields.detail,
+              cause: fields.cause,
+            },
+      );
+
     // Remote URLs must not send tokens outside GitCafe's hosts.
     const host = GitCafeHosts.gitCafeHost(input.host);
+
     if (host === null)
       return yield* fail({
         status: null,
@@ -139,6 +160,7 @@ export const make = Effect.gen(function* () {
       "gitcafe.operation": input.operation,
       "http.request.method": input.method ?? "GET",
     });
+
     const credential = yield* credentials
       .get(host)
       .pipe(
@@ -146,13 +168,16 @@ export const make = Effect.gen(function* () {
           fail({ status: null, reason: credentialFailure(cause), detail: cause.message, cause }),
         ),
       );
+
     const origin = `https://${host}`;
     const method = input.method ?? "GET";
+
     const send = (url: string) => {
       const base = HttpClientRequest.make(method)(url).pipe(
         HttpClientRequest.bearerToken(Redacted.value(credential.token)),
         HttpClientRequest.setHeaders({ accept: "application/json", "user-agent": "t3code" }),
       );
+
       return Effect.gen(function* () {
         const response = yield* httpClient
           .execute(
@@ -166,6 +191,7 @@ export const make = Effect.gen(function* () {
             // fetch would carry the bearer token to any redirect target.
             Effect.provideService(FetchHttpClient.RequestInit, NO_REDIRECT),
           );
+
         return {
           status: response.status,
           location: response.headers.location,
@@ -178,22 +204,29 @@ export const make = Effect.gen(function* () {
         ),
       );
     };
+
     // A renumbered pull request (provisional number replaced by the synced GitHub one)
     // answers with a redirect; follow it only within this host's API.
     let url = `${origin}/api${input.path}`;
     let response = yield* send(url);
+
     for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
       const next = redirectTarget(method, origin, url, response);
+
       if (next === null) break;
       url = next;
       response = yield* send(url);
     }
+
     const { status, text } = response;
     yield* Effect.annotateCurrentSpan({ "http.response.status_code": status });
+
     if (status >= 200 && status < 300) return text;
+
     // The source may hold a newer token than the one that was refused.
     if (status === 401) yield* credentials.invalidate(host);
     const problem = Option.getOrUndefined(decodeProblem(text));
+
     return yield* fail({
       status,
       reason: reasonForStatus(status),

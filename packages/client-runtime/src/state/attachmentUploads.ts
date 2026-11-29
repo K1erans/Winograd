@@ -20,6 +20,7 @@ const isAttachmentUploadError = Schema.is(AttachmentUploadError);
 
 export function attachmentUploadError(cause: unknown): AttachmentUploadError {
   if (isAttachmentUploadError(cause)) return cause;
+
   return new AttachmentUploadError({
     ...(cause instanceof Error
       ? messageFromError(cause)
@@ -47,12 +48,18 @@ class UploadKey<Request> implements Equal.Equal {
     this.request = request;
     this.retry = retry;
   }
-  [Equal.symbol](that: unknown): boolean {
+  [Equal.symbol](that: Equal.Equal): boolean {
     return that instanceof UploadKey && that.id === this.id;
   }
   [Hash.symbol](): number {
     return Hash.string(this.id);
   }
+}
+
+type UploadOwner = { readonly key: string };
+
+interface AttachmentUploadStatuses {
+  readonly [key: string]: AttachmentUploadStatus;
 }
 
 /**
@@ -77,9 +84,11 @@ export function createAttachmentUploadRegistry<Request>(options: {
   ) => Effect.Effect<void, AttachmentUploadError>;
   readonly onChange?: (statuses: Readonly<Record<string, AttachmentUploadStatus>>) => void;
 }) {
-  let statuses: Readonly<Record<string, AttachmentUploadStatus>> = {};
+  let statuses: AttachmentUploadStatuses = {};
+
   function setStatus(key: string, status: AttachmentUploadStatus | undefined) {
     const previous = statuses[key];
+
     if (
       previous === status ||
       (previous?.status === "uploading" &&
@@ -89,6 +98,7 @@ export function createAttachmentUploadRegistry<Request>(options: {
     )
       return;
     const next = { ...statuses };
+
     if (status) next[key] = status;
     else delete next[key];
     statuses = next;
@@ -96,28 +106,39 @@ export function createAttachmentUploadRegistry<Request>(options: {
   }
 
   const permits = new Map<EnvironmentId, Semaphore.Semaphore>();
+
   const permitsFor = (environmentId: EnvironmentId) => {
     let semaphore = permits.get(environmentId);
+
     if (semaphore === undefined) {
       semaphore = Semaphore.makeUnsafe(options.concurrencyPerEnvironment);
       permits.set(environmentId, semaphore);
     }
+
     return semaphore;
   };
+
   const running = new Map<string, Fiber.Fiber<string, AttachmentUploadError>>();
   // The entry that owns each key's status: an invalidated entry finishing or closing late must
   // not overwrite or clear the status of the entry that replaced it.
-  const owners = new Map<string, object>();
-  const setOwnStatus = (owner: object, key: string, status: AttachmentUploadStatus | undefined) => {
+  const owners = new Map<string, UploadOwner>();
+
+  const setOwnStatus = (
+    owner: UploadOwner,
+    key: string,
+    status: AttachmentUploadStatus | undefined,
+  ) => {
     if (owners.get(key) === owner) setStatus(key, status);
   };
 
-  const transfer = (key: UploadKey<Request>, owner: object) => {
+  const transfer = (key: UploadKey<Request>, owner: UploadOwner) => {
     const request = key.request!;
+
     return Effect.suspend(() => {
       if (statuses[key.id]?.status !== "uploading") {
         setOwnStatus(owner, key.id, uploading(0, key.retry));
       }
+
       return options.upload(request, (progress) =>
         setOwnStatus(
           owner,
@@ -136,38 +157,47 @@ export function createAttachmentUploadRegistry<Request>(options: {
   };
 
   const scope = Scope.makeUnsafe();
+
   const uploads = Effect.runSync(
     Scope.provide(scope)(
       RcMap.make({
         lookup: Effect.fn("AttachmentUploads.lookup")(function* (key: UploadKey<Request>) {
-          const owner = {};
+          const owner: UploadOwner = { key: key.id };
           owners.set(key.id, owner);
           setStatus(key.id, uploading(0, key.retry));
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
               setOwnStatus(owner, key.id, undefined);
+
               if (owners.get(key.id) === owner) owners.delete(key.id);
             }),
           );
+
           // Starts in the holder's call, so an upload begins as soon as something holds it.
           const fiber = yield* Effect.forkScoped(transfer(key, owner), {
             startImmediately: true,
           });
+
           running.set(key.id, fiber);
           fiber.addObserver(() => {
             if (running.get(key.id) === fiber) running.delete(key.id);
           });
+
           return fiber;
         }),
       }),
     ),
   );
+
   let disposed = false;
+
   function holdUpload(key: UploadKey<Request>): () => void {
     if (disposed) return () => {};
+
     const holder = Scope.makeUnsafe();
     Effect.runSync(Scope.provide(holder)(RcMap.get(uploads, key)));
     let released = false;
+
     return () => {
       if (released) return;
       released = true;
@@ -177,15 +207,18 @@ export function createAttachmentUploadRegistry<Request>(options: {
 
   const synced = new Map<string, () => void>();
   let requested: ReadonlyArray<Request> = [];
+
   function syncUploads(requests: ReadonlyArray<Request>, retryKey?: string) {
     if (disposed) return;
     requested = requests;
     const keys = new Map(requests.map((request) => [options.key(request), request]));
+
     for (const [id, release] of synced) {
       if (keys.has(id)) continue;
       synced.delete(id);
       release();
     }
+
     for (const [id, request] of keys) {
       if (!synced.has(id)) synced.set(id, holdUpload(new UploadKey(id, request, id === retryKey)));
     }
@@ -225,7 +258,9 @@ export function createAttachmentUploadRegistry<Request>(options: {
         if (disposed) return Effect.fail(attachmentUploadError(new Error("Upload cancelled.")));
         const key = options.key(request);
         const retry = statuses[key]?.status === "failed";
+
         if (retry) restart(key);
+
         return RcMap.get(uploads, new UploadKey(key, request, retry)).pipe(
           Effect.flatMap(Fiber.join),
           Effect.scoped,

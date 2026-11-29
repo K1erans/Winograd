@@ -33,6 +33,7 @@ const FIRST_RUN_DECISION_TIMEOUT_MS = 4_000;
 
 const primaryShellLiveAtom = Atom.make((get) => {
   const serverConfig = get(primaryServerConfigAtom);
+
   return (
     serverConfig !== null &&
     get(environmentShell.stateValueAtom(serverConfig.environment.environmentId)).status === "live"
@@ -62,6 +63,7 @@ const threadCountAtom = Atom.make(
 
 const soleThreadAtom = Atom.make((get) => {
   const threads = get(environmentThreadShells.threadShellsAtom);
+
   return threads.length === 1 ? threads[0]! : null;
 }).pipe(Atom.withLabel("web-onboarding-sole-thread"));
 
@@ -88,6 +90,7 @@ export function FirstRunGate({
   const serverWelcome = useAtomValue(primaryServerWelcomeAtom);
   const primaryShellLive = useAtomValue(primaryShellLiveAtom);
   const workspaceEvidenceLive = useAtomValue(workspaceEvidenceLiveAtom);
+
   const [gateState, setGateState] = useState<FirstRunGateState>(() => ({
     decision:
       (!enabled && !hostedStatic) || (hydrated && onboardingCompletedAt !== null)
@@ -95,11 +98,13 @@ export function FirstRunGate({
         : "pending",
     stalled: false,
   }));
+
   const { decision, stalled } = gateState;
   const settingsReadFailed = hydrationStatus === "failed" || hydrationStatus === "retrying";
   // The server's sole cwd-bootstrap project/thread still counts as fresh so npx t3 users see onboarding.
   const serverCwd = serverConfig?.cwd ?? null;
   const primaryEnvironmentId = serverConfig?.environment.environmentId ?? null;
+
   const workspaceFresh =
     threadCount <= 1 &&
     isFreshFirstRunWorkspace({
@@ -138,12 +143,14 @@ export function FirstRunGate({
       type: "evidence",
       decision: nextDecision,
     });
+
     if (transitioned !== gateState) setGateState(transitioned);
   }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists onboarding completion to settings once the gate settles on skipping the wizard
   useEffect(() => {
     if (decision === "wizard" || !hydrated) return;
+
     if (persistCompletion && onboardingCompletedAt === null) {
       void completeOnboarding().catch(() => undefined);
     }
@@ -152,10 +159,12 @@ export function FirstRunGate({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- timer gives up on a pending first-run decision after the timeout
   useEffect(() => {
     if (!enabled || decision !== "pending" || !hydrated) return;
+
     const timer = window.setTimeout(
       () => setGateState((state) => transitionFirstRunGateState(state, { type: "timeout" })),
       FIRST_RUN_DECISION_TIMEOUT_MS,
     );
+
     return () => window.clearTimeout(timer);
   }, [decision, enabled, hydrated]);
 
@@ -172,12 +181,15 @@ export function FirstRunGate({
   if (settingsReadFailed) {
     return <FirstRunRecovery reason="settings" retrying={hydrationStatus === "retrying"} />;
   }
+
   if (decision === "wizard" && !wizardOwnsRoute) {
     return children;
   }
+
   if (decision !== "app") {
     return stalled ? <FirstRunRecovery reason="connection" /> : null;
   }
+
   return children;
 }
 
@@ -190,6 +202,7 @@ function FirstRunRecovery({
 }) {
   const settingsReadFailed = reason === "settings";
   const gt = useGT();
+
   return (
     <main className="flex h-dvh min-h-0 items-center justify-center bg-background px-6 text-foreground">
       <div className="flex max-w-sm flex-col items-center text-center">

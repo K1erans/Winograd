@@ -1,8 +1,15 @@
 import {
   DEFAULT_CLIENT_SETTINGS,
+  EnvironmentId,
   type PreviewSessionSnapshot,
-  type ScopedThreadRef,
+  PreviewNavStatus,
+  PreviewViewportSetting,
+  ThreadId,
 } from "@t3tools/contracts";
+
+const [, , NavSuccess] = PreviewNavStatus.members;
+const [, FreeformViewport] = PreviewViewportSetting.members;
+
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -20,16 +27,17 @@ import {
 } from "./rightPanelStore";
 
 const threadRef = {
-  environmentId: "local" as ScopedThreadRef["environmentId"],
-  threadId: "thread-1" as ScopedThreadRef["threadId"],
+  environmentId: EnvironmentId.make("local"),
+  threadId: ThreadId.make("thread-1"),
 };
+
 const snapshot: PreviewSessionSnapshot = {
   threadId: threadRef.threadId,
   tabId: "old-tab",
-  navStatus: { _tag: "Success", url: "https://example.com", title: "Example" },
+  navStatus: NavSuccess.make({ url: "https://example.com", title: "Example" }),
   canGoBack: false,
   canGoForward: false,
-  viewport: { _tag: "freeform", width: 1200, height: 800 },
+  viewport: FreeformViewport.make({ width: 1200, height: 800 }),
   profileId: "work",
   zoomFactor: 1.5,
   colorScheme: "dark",
@@ -52,26 +60,38 @@ describe("reopenClosedView", () => {
     "restores the captured file or folder tab at '$relativePath'",
     async ({ relativePath, line, folderTrail }) => {
       const panels = useRightPanelStore.getState();
+
       if (folderTrail === undefined) panels.openFile(threadRef, relativePath, line ?? undefined);
       else {
         panels.openFile(threadRef, folderTrail);
         panels.navigateFolder(threadRef, `file:${folderTrail}`, relativePath, folderTrail);
       }
+
       const expected =
         relativePath === ""
           ? { kind: "files", id: "files", folderTrail }
-          : {
-              kind: "file",
-              id: `file:${relativePath}`,
-              relativePath,
-              revealLine: line,
-              revealRequestId: expect.any(Number),
-              ...(folderTrail === undefined ? {} : { folderTrail }),
-            };
+          : folderTrail === undefined
+            ? {
+                kind: "file",
+                id: `file:${relativePath}`,
+                relativePath,
+                revealLine: line,
+                revealRequestId: expect.any(Number),
+              }
+            : {
+                kind: "file",
+                id: `file:${relativePath}`,
+                relativePath,
+                revealLine: line,
+                revealRequestId: expect.any(Number),
+                folderTrail,
+              };
+
       const before = selectThreadRightPanelState(
         useRightPanelStore.getState().byThreadKey,
         threadRef,
       );
+
       expect(before.surfaces).toEqual([expected]);
       panels.closeSurface(threadRef, expected.id);
       expect(
@@ -82,15 +102,19 @@ describe("reopenClosedView", () => {
         { id: expect.any(String), kind: "panel-tab", threadRef, surface: expected },
       ]);
       const openPreview = vi.fn();
+
       const reopened = await reopenClosedView(entries[0]!, {
         openPreview,
         workspaceAvailable: true,
       });
+
       expect(reopened).toBe(true);
+
       const state = selectThreadRightPanelState(
         useRightPanelStore.getState().byThreadKey,
         threadRef,
       );
+
       expect(state.isOpen).toBe(true);
       expect(state.activeSurfaceId).toBe(expected.id);
       expect(state.surfaces).toEqual([expected]);
@@ -111,22 +135,29 @@ describe("reopenClosedView", () => {
       panels.navigateFolder(threadRef, "file:apps/web/src", "", "apps/web/src");
       panels.closeSurface(threadRef, "files");
       const entry = useClosedViewStore.getState().entries[0]!;
+
       const hostRef = hosted
-        ? { ...threadRef, threadId: "host" as ScopedThreadRef["threadId"] }
+        ? { ...threadRef, threadId: ThreadId.make("host") }
         : threadRef;
+
       const unhost = hosted ? hostRightPanel(threadRef, hostRef) : undefined;
+
       try {
         if (folderTrail === undefined) panels.open(threadRef, "files");
         else {
           panels.openFile(threadRef, folderTrail);
           panels.navigateFolder(threadRef, `file:${folderTrail}`, "", folderTrail);
         }
+
         panels.close(threadRef);
+
         const before = selectThreadRightPanelState(
           useRightPanelStore.getState().byThreadKey,
           hostRef,
         );
+
         expect(before.isOpen).toBe(false);
+
         const plan = planNextReopen([entry], () => ({
           environmentKnown: true,
           catalogReady: true,
@@ -135,19 +166,24 @@ describe("reopenClosedView", () => {
           shellLive: true,
           panel: before,
         }));
+
         expect(plan.restore).toBe(entry);
         const openPreview = vi.fn();
         expect(
           await reopenClosedView(plan.restore!, { openPreview, workspaceAvailable: true }),
         ).toBe(true);
+
         const after = selectThreadRightPanelState(
           useRightPanelStore.getState().byThreadKey,
           hostRef,
         );
+
         expect(after.isOpen).toBe(true);
         expect(after.activeSurfaceId).toBe("files");
         expect(after.surfaces).toEqual([
-          { kind: "files", id: "files", ...(folderTrail === undefined ? {} : { folderTrail }) },
+          folderTrail === undefined
+            ? { kind: "files", id: "files" }
+            : { kind: "files", id: "files", folderTrail },
         ]);
         expect(openPreview).not.toHaveBeenCalled();
       } finally {
@@ -161,6 +197,7 @@ describe("reopenClosedView", () => {
       openPreview: vi.fn(),
       workspaceAvailable: false,
     };
+
     for (const surface of [
       { kind: "files", id: "files", folderTrail: "apps/web/src" },
       {
@@ -183,6 +220,7 @@ describe("reopenClosedView", () => {
         false,
       );
     }
+
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces,
     ).toEqual([]);
@@ -191,10 +229,12 @@ describe("reopenClosedView", () => {
   it("recreates a server browser tab with its saved URL, viewport, profile, zoom and appearance, then selects its new ID", async () => {
     using _runtime = vi.spyOn(previewRuntime, "previewRuntimeFor").mockReturnValue("server");
     const openPreview = vi.fn(async () => AsyncResult.success({ ...snapshot, tabId: "new-tab" }));
+
     const result = await reopenClosedView(
       { kind: "browser", threadRef, snapshot },
       { openPreview, workspaceAvailable: false },
     );
+
     expect(result).toBe(true);
     expect(openPreview).toHaveBeenCalledWith({
       environmentId: threadRef.environmentId,
@@ -223,6 +263,7 @@ describe("reopenClosedView", () => {
         workspaceAvailable: false,
       },
     );
+
     expect(result).toBe(false);
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces,
@@ -235,6 +276,7 @@ describe("planNextReopen", () => {
     { id: "a", kind: "panel-tab", threadRef, surface: { kind: "diff", id: "diff" } },
     { id: "b", kind: "panel-tab", threadRef, surface: { kind: "files", id: "files" } },
   ];
+
   const known: ReopenOwnerState = {
     environmentKnown: true,
     catalogReady: true,
@@ -243,6 +285,7 @@ describe("planNextReopen", () => {
     shellLive: true,
     panel: { isOpen: false, activeSurfaceId: null, surfaces: [] },
   };
+
   const openDiff: ThreadRightPanelState = {
     isOpen: true,
     activeSurfaceId: "diff",
@@ -299,6 +342,7 @@ describe("planNextReopen", () => {
       entries.slice(0, owners.length),
       (e) => owners[entries.indexOf(e)]!,
     );
+
     expect(plan.drop.map((e) => e.id)).toEqual(dropped);
     expect(plan.restore?.id ?? null).toBe(restored);
   });

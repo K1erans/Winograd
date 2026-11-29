@@ -13,6 +13,7 @@ import { FleetDetails } from "./EnvironmentsMapDetails";
 import { buildFleetGraph, type FleetEnvironmentInput, fleetStacks } from "./environmentsMap.logic";
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
+
 // One linked machine on the map, so a search can reach a node that is not this browser.
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
@@ -45,6 +46,7 @@ vi.mock(import("../../state/environments"), async (original) => ({
 }));
 
 const linkedAt = DateTime.makeUnsafe("2026-11-19T12:00:00.000Z");
+
 const hub: FleetEnvironmentInput = {
   environmentId: EnvironmentId.make("hub"),
   label: "hub",
@@ -109,9 +111,11 @@ describe("EnvironmentsMap", () => {
     // Safari leaves focus where it was when a button is clicked.
     const keepFocus = (event: MouseEvent) => event.preventDefault();
     document.addEventListener("mousedown", keepFocus, true);
+
     using _keepFocus = {
       [Symbol.dispose]: () => document.removeEventListener("mousedown", keepFocus, true),
     };
+
     const settings = page.getByRole("dialog", { name: "Settings" });
     const browser = page.getByRole("button", { name: "This browser", exact: true });
 
@@ -134,6 +138,7 @@ describe("EnvironmentsMap", () => {
     await browser.click();
     await expect.element(browser).toHaveAttribute("aria-pressed", "true");
     // Choosing a machine or link inside the details leaves focus on the panel.
+    // SAFETY: the locator resolves to a rendered HTML element.
     (details.element() as HTMLElement).focus();
     await userEvent.keyboard("{Escape}");
 
@@ -151,8 +156,10 @@ describe("EnvironmentsMap", () => {
       connectMachines: [],
       now: linkedAt,
     });
+
     const [stack] = fleetStacks(graph, new Set());
     const onSelect = vi.fn();
+
     await using _screen = await render(
       <AppRouteModal label="Settings">
         <FleetDetails
@@ -173,6 +180,7 @@ describe("EnvironmentsMap", () => {
       </AppRouteModal>,
       { router: "/settings/connections" },
     );
+
     const settings = page.getByRole("dialog", { name: "Settings" });
     const filter = page.getByRole("searchbox", { name: "Filter these machines by name" });
 
@@ -185,6 +193,7 @@ describe("EnvironmentsMap", () => {
     expect(onSelect).not.toHaveBeenCalled();
 
     await filter.fill("vm-1");
+
     // An Escape that cancels an IME composition (Safari reports keyCode 229) belongs to the IME.
     for (const composition of [
       { isComposing: true, keyCode: 27 },

@@ -28,6 +28,7 @@ export type ActiveWindow = {
 const MAC_LOOKUP_TIMEOUT_MS = 5_000;
 
 const MAC_HELPER_STRIP_MAX_THICKNESS_RATIO = 0.25;
+
 // During a ScreenCaptureKit window share macOS adds a titled sharing indicator (66x20 or 31x20)
 // to the shared app's own window list, in front of the window being shared.
 const MAC_SHARING_INDICATOR_TITLE = "Window";
@@ -55,6 +56,7 @@ const MacActiveWindowLookup = Schema.Struct({
     }),
   ),
 });
+
 const decodeMacActiveWindowLookup = Schema.decodeUnknownSync(
   Schema.fromJsonString(MacActiveWindowLookup),
 );
@@ -116,11 +118,14 @@ function runMacLookup(): Promise<string> {
 
 async function macActiveWindow(): Promise<ActiveWindow | undefined> {
   const output = (await runMacLookup()).trim();
+
   if (!output) return undefined;
   const lookup = decodeMacActiveWindowLookup(output);
+
   const visible = lookup.windows.filter(
     (window) => window.alpha > 0 && window.bounds.width > 0 && window.bounds.height > 0,
   );
+
   // Helpers belong to the content behind them, which may not be the app's largest window.
   const window = visible.find((candidate, index) => {
     if (
@@ -130,10 +135,13 @@ async function macActiveWindow(): Promise<ActiveWindow | undefined> {
     ) {
       return false;
     }
+
     if (candidate.title.trim() !== "") return true;
     const bounds = candidate.bounds;
+
     return !visible.some((reference, referenceIndex) => {
       if (referenceIndex <= index) return false;
+
       return (
         (bounds.x === reference.bounds.x &&
           bounds.width === reference.bounds.width &&
@@ -152,30 +160,37 @@ async function macActiveWindow(): Promise<ActiveWindow | undefined> {
       );
     });
   });
+
   if (!window) return undefined;
+
   return {
     platform: "macos",
     id: window.id,
     title: window.title,
     bounds: window.bounds,
-    owner: {
-      name: lookup.owner.name,
-      processId: lookup.owner.processId,
-      path: lookup.owner.path,
-      ...(lookup.owner.bundleId ? { bundleId: lookup.owner.bundleId } : {}),
-    },
+    owner: lookup.owner.bundleId
+      ? {
+          name: lookup.owner.name,
+          processId: lookup.owner.processId,
+          path: lookup.owner.path,
+          bundleId: lookup.owner.bundleId,
+        }
+      : { name: lookup.owner.name, processId: lookup.owner.processId, path: lookup.owner.path },
   };
 }
 
 async function windowsActiveWindow(): Promise<ActiveWindow | undefined> {
   const api = await loadWindowsForegroundApi();
   const handle = api.getForegroundWindow();
+
   if (handle === 0n) return undefined;
   const bounds = api.getWindowRect(handle);
+
   if (!bounds) return undefined;
   const { processId } = api.getWindowThreadAndProcessId(handle);
   const path = processId === 0 ? "" : api.getProcessImagePath(processId);
   const name = path.split(/[\\/]/).pop() ?? "";
+
   return {
     platform: "windows",
     id: Number(handle),
@@ -187,6 +202,8 @@ async function windowsActiveWindow(): Promise<ActiveWindow | undefined> {
 
 export function activeWindow(platform: NodeJS.Platform): Promise<ActiveWindow | undefined> {
   if (platform === "darwin") return macActiveWindow();
+
   if (platform === "win32") return windowsActiveWindow();
+
   return Promise.resolve(undefined);
 }

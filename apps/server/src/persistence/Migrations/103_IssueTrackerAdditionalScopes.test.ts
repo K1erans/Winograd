@@ -16,9 +16,11 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
         yield* runMigrations({ toMigrationInclusive: 102 });
         yield* sql`INSERT INTO issue_tracker_bindings VALUES ('web', 'linear', 'ENG', '2026-11-21')`;
         yield* runMigrations();
+
         const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository.pipe(
           Effect.provide(IssueTrackerBindings.layer),
         );
+
         const projectId = ProjectId.make("web");
         const binding = { tracker: IssueTrackerKind.make("linear"), scope: "ENG" };
         const read = () => bindings.list(projectId).pipe(Effect.map((rows) => rows.get(projectId)));

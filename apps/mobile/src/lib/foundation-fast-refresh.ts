@@ -11,8 +11,8 @@ export function disposeOnFoundationReplace(
 
   hotModule.dispose(() => {
     try {
-      void Promise.resolve(dispose()).catch((error: unknown) => {
-        console.error("[fast-refresh] could not dispose replaced mobile foundation", error);
+      void Promise.resolve(dispose()).catch((cause: unknown) => {
+        console.error("[fast-refresh] could not dispose replaced mobile foundation", cause);
       });
     } catch (error) {
       console.error("[fast-refresh] could not dispose replaced mobile foundation", error);

@@ -12,8 +12,10 @@ describe("ProviderLatestVersions", () => {
       const latestVersions = yield* ProviderLatestVersions.make();
       const release = yield* Deferred.make<void>();
       let lookups = 0;
+
       const lookup = Effect.suspend(() => {
         lookups += 1;
+
         return Deferred.await(release).pipe(Effect.as("2.0.0"));
       });
 
@@ -22,6 +24,7 @@ describe("ProviderLatestVersions", () => {
           startImmediately: true,
         }),
       );
+
       yield* Deferred.succeed(release, undefined);
       expect(yield* Effect.forEach(callers, Fiber.join)).toEqual(["2.0.0", "2.0.0", "2.0.0"]);
       expect(lookups).toBe(1);
@@ -33,17 +36,21 @@ describe("ProviderLatestVersions", () => {
       const latestVersions = yield* ProviderLatestVersions.make();
       const release = yield* Deferred.make<void>();
       let lookups = 0;
+
       const lookup = Effect.suspend(() => {
         lookups += 1;
+
         return Deferred.await(release).pipe(Effect.as("2.0.0"));
       });
 
       const owner = yield* Effect.forkChild(latestVersions.cached("@example/cli", lookup), {
         startImmediately: true,
       });
+
       const waiter = yield* Effect.forkChild(latestVersions.cached("@example/cli", lookup), {
         startImmediately: true,
       });
+
       yield* Fiber.interrupt(owner);
       yield* Deferred.succeed(release, undefined);
       expect(yield* Fiber.join(waiter)).toBe("2.0.0");
@@ -56,15 +63,19 @@ describe("ProviderLatestVersions", () => {
     Effect.gen(function* () {
       const latestVersions = yield* ProviderLatestVersions.make();
       let lookups = 0;
+
       const lookup = Effect.sync(() => {
         lookups += 1;
+
         return "2.0.0";
       });
+
       // `cached` reads `fresh` in the same step that claims the key, so the
       // interrupt arrives after the claim and before the lookup starts.
       const interruptOnClaim = {
         get fresh() {
           Fiber.getCurrent()?.interruptUnsafe();
+
           return false;
         },
       };
@@ -73,6 +84,7 @@ describe("ProviderLatestVersions", () => {
         latestVersions.cached("@example/cli", lookup, interruptOnClaim),
         { startImmediately: true },
       );
+
       expect(Exit.hasInterrupts(yield* Fiber.await(owner))).toBe(true);
       expect(yield* latestVersions.cached("@example/cli", lookup)).toBe("2.0.0");
       expect(lookups).toBe(1);
@@ -82,6 +94,7 @@ describe("ProviderLatestVersions", () => {
     Effect.gen(function* () {
       const latestVersions = yield* ProviderLatestVersions.make();
       const release = yield* Deferred.make<void>();
+
       const owner = yield* Effect.forkChild(
         latestVersions.cached(
           "cli",
@@ -89,17 +102,21 @@ describe("ProviderLatestVersions", () => {
         ),
         { startImmediately: true },
       );
+
       let retries = 0;
+
       const waiter = yield* Effect.forkChild(
         latestVersions.cached(
           "cli",
           Effect.sync(() => {
             retries += 1;
+
             return "2.0.0";
           }),
         ),
         { startImmediately: true },
       );
+
       expect(retries).toBe(0);
       yield* Deferred.succeed(release, undefined);
       expect(yield* Effect.flip(Fiber.join(owner))).toBe("offline");
@@ -113,16 +130,21 @@ describe("ProviderLatestVersions", () => {
       const latestVersions = yield* ProviderLatestVersions.make();
       const release = yield* Deferred.make<void>();
       let lookups = 0;
+
       const lookup = Effect.suspend(() => {
         lookups += 1;
+
         return Deferred.await(release).pipe(Effect.as("2.0.0"));
       });
+
       const owner = yield* Effect.forkChild(latestVersions.cached("cli", lookup), {
         startImmediately: true,
       });
+
       const waiter = yield* Effect.forkChild(latestVersions.cached("cli", lookup), {
         startImmediately: true,
       });
+
       yield* Fiber.interrupt(waiter);
       yield* Deferred.succeed(release, undefined);
       expect(yield* Fiber.join(owner)).toBe("2.0.0");

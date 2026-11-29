@@ -17,11 +17,13 @@ import {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
+  let reject!: (cause: unknown) => void;
+
   const promise = new Promise<T>((resolvePromise, rejectPromise) => {
     resolve = resolvePromise;
     reject = rejectPromise;
   });
+
   return { promise, resolve, reject };
 }
 
@@ -61,6 +63,7 @@ function createHarness(
   let currentDraft: VoiceDraftSnapshot | null = initialDraft;
   const commits: Array<{ text: string; selection: { start: number; end: number } }> = [];
   const deleted: string[] = [];
+
   const dependencies: VoiceInputControllerDependencies = {
     recorder,
     getTranscriber: () => ({ prepare: async () => preparedTranscription() }),
@@ -73,6 +76,7 @@ function createHarness(
     onStateChange: vi.fn(),
     ...overrides,
   };
+
   return {
     controller: new VoiceInputController(dependencies),
     recorder,
@@ -92,10 +96,12 @@ describe("environment voice input", () => {
       .fn<PreparedVoiceTranscription["transcribe"]>()
       .mockRejectedValueOnce(new Error("inference failed"))
       .mockResolvedValueOnce("recovered text");
+
     const harness = createHarness({
       retryFailedRecording: true,
       getTranscriber: () => ({ prepare: async () => preparedTranscription(transcribe) }),
     });
+
     await harness.controller.start();
     await harness.controller.stop();
     expect(harness.controller.currentState.phase).toBe("error");
@@ -122,6 +128,7 @@ describe("environment voice input", () => {
           }),
       }),
     });
+
     await harness.controller.start();
     await harness.controller.stop();
     harness.controller.cancel();
@@ -130,15 +137,18 @@ describe("environment voice input", () => {
 
   it("flushes capture before finishing a stream and commits once without a file", async () => {
     const events: string[] = [];
+
     const harness = createHarness({
       getTranscriber: () => ({
         prepare: async () =>
           preparedStreamingTranscription(async () => {
             events.push("finish");
+
             return "new text";
           }),
       }),
     });
+
     harness.recorder.uri = null;
     harness.recorder.stop.mockImplementation(async () => {
       events.push("flush");
@@ -154,15 +164,18 @@ describe("environment voice input", () => {
   it("does not commit a late stream result after cancellation", async () => {
     const started = deferred<void>();
     const result = deferred<string>();
+
     const harness = createHarness({
       getTranscriber: () => ({
         prepare: async () =>
           preparedStreamingTranscription(() => {
             started.resolve();
+
             return result.promise;
           }),
       }),
     });
+
     harness.recorder.uri = null;
     await harness.controller.start();
     const pending = harness.controller.stop();
@@ -176,14 +189,17 @@ describe("environment voice input", () => {
 
   it("closes a prepared stream when the microphone cannot start", async () => {
     let signal: AbortSignal | undefined;
+
     const harness = createHarness({
       getTranscriber: () => ({
         prepare: async (options) => {
           signal = options.signal;
+
           return preparedStreamingTranscription(async () => "unused");
         },
       }),
     });
+
     harness.recorder.prepareToRecordAsync.mockRejectedValue(new Error("Microphone unavailable"));
     await harness.controller.start();
     expect(signal?.aborted).toBe(true);
@@ -193,12 +209,15 @@ describe("environment voice input", () => {
   it("commits the raw transcript once when cleanup is skipped", async () => {
     const started = deferred<void>();
     const processed = deferred<string>();
+
     const harness = createHarness({
       postProcess: async () => {
         started.resolve();
+
         return processed.promise;
       },
     });
+
     await harness.controller.start();
     const stopping = harness.controller.stop();
     await started.promise;
@@ -214,12 +233,14 @@ describe("environment voice input", () => {
 
   it("falls back to the raw transcript and reports a cleanup failure", async () => {
     const onPostProcessingError = vi.fn();
+
     const harness = createHarness({
       postProcess: async () => {
         throw new Error("provider failed");
       },
       onPostProcessingError,
     });
+
     await harness.controller.start();
     await harness.controller.stop();
     expect(harness.commits).toEqual([
@@ -269,6 +290,7 @@ describe("resolveTranscriptCommit", () => {
   it("replaces the recorded UTF-16 selection around emoji and composer tokens", () => {
     const text = "Fix 🧪 then $review please";
     const tokenStart = text.indexOf("$review");
+
     const captured = draft({
       text,
       selection: { start: tokenStart, end: tokenStart + "$review".length },
@@ -309,35 +331,41 @@ describe("resolveTranscriptCommit", () => {
     ],
   ])("keeps text inserted %s while recording", (_, selection, current, expected) => {
     const captured = draft({ text: "hello world", selection });
+
     const result = resolveTranscriptCommit(
       captured,
       draft({ text: current, selection: { start: 0, end: 0 } }),
       "new text",
       "en-US",
     );
+
     expect(result).toMatchObject({ kind: "commit", text: expected });
   });
 
   it("keeps every citation when several were inserted while recording", () => {
     const captured = draft({ text: "[todo", selection: { start: 0, end: 1 } });
     const current = "[A](t3-citation://v1/a)[todo[B](t3-citation://v1/b)";
+
     const result = resolveTranscriptCommit(
       captured,
       draft({ text: current, selection: { start: 0, end: 0 } }),
       "spoken",
       "en-US",
     );
+
     expect(result).toMatchObject({ kind: "commit", text: `${current} spoken` });
   });
 
   it("keeps surrogate pairs whole when an emoji changed while recording", () => {
     const captured = draft({ text: "🔔", selection: { start: 0, end: 0 } });
+
     const result = resolveTranscriptCommit(
       captured,
       draft({ text: "🤔", selection: { start: 0, end: 0 } }),
       "hello",
       "en-US",
     );
+
     expect(result).toMatchObject({ kind: "commit", text: "🤔hello" });
   });
 
@@ -365,7 +393,9 @@ describe("VoiceInputController", () => {
       code: "unavailable",
       message: "This device requires iOS 26 or later.",
     });
+
     const configureRecording = vi.fn(async () => undefined);
+
     const unavailable = createHarness({
       configureRecording,
       getTranscriber: () => ({
@@ -374,6 +404,7 @@ describe("VoiceInputController", () => {
         },
       }),
     });
+
     await unavailable.controller.start();
     expect(unavailable.controller.currentState.error).toBe(reason.message);
     // Environment and web transcribers gate capture on consent checked during preparation.
@@ -383,6 +414,7 @@ describe("VoiceInputController", () => {
     const denied = createHarness({
       requestPermission: async () => ({ granted: false, canAskAgain: false }),
     });
+
     await denied.controller.start();
     expect(denied.controller.currentState.errorAction).toBe("settings");
     expect(denied.recorder.record).not.toHaveBeenCalled();
@@ -403,6 +435,7 @@ describe("VoiceInputController", () => {
               }),
             },
       );
+
       await harness.controller.start();
       await harness.controller.stop();
       expect(harness.controller.currentState).toMatchObject({
@@ -432,36 +465,45 @@ describe("VoiceInputController", () => {
       const preparationEntered = deferred<void>();
       const preparationSignals: AbortSignal[] = [];
       const transcriptionSignals: AbortSignal[] = [];
+
       const transcriber = (text: string): VoiceTranscriber => ({
         prepare: async ({ signal }) => {
           preparationSignals.push(signal);
           preparationEntered.resolve(undefined);
           await preparation.promise;
+
           return preparedTranscription(async (_uri, { signal }) => {
             transcriptionSignals.push(signal);
+
             return text;
           });
         },
       });
+
       const first = transcriber("first choice");
       const second = transcriber("second choice");
       let selected = first;
+
       const harness = createHarness({
         getTranscriber: () => selected,
         requestPermission: () => {
           permissionEntered.resolve(undefined);
+
           return permission.promise;
         },
       });
 
       const starting = harness.controller.start();
       await permissionEntered.promise;
+
       if (changeDuring === "permission") selected = second;
       permission.resolve({ granted: true, canAskAgain: true });
       await preparationEntered.promise;
+
       if (changeDuring === "preparation") selected = second;
       preparation.resolve(undefined);
       await starting;
+
       if (changeDuring === "recording") selected = second;
       await harness.controller.stop();
 
@@ -518,30 +560,37 @@ describe("VoiceInputController", () => {
       const transcriptionEntered = deferred<AbortSignal>();
       const audioRelease = deferred<void>();
       const audioReleaseEntered = deferred<void>();
+
       const releaseRecording = vi
         .fn<() => Promise<void>>()
         .mockRejectedValueOnce(new Error("busy"))
         .mockImplementationOnce(() => {
           audioReleaseEntered.resolve(undefined);
+
           return audioRelease.promise;
         });
+
       const harness = createHarness({
         releaseRecording,
         getTranscriber: () => ({
           prepare: async () =>
             preparedTranscription((_uri, { signal }) => {
               transcriptionEntered.resolve(signal);
+
               return transcription.promise;
             }),
         }),
       });
+
       await harness.controller.start();
       const stopping = harness.controller.stop();
       const signal = await transcriptionEntered.promise;
       expect(signal.aborted).toBe(false);
+
       if (action === "ownerChanged") {
         harness.setDraft(draft({ ownerKey: "environment:other-thread" }));
       }
+
       harness.controller[action]();
       expect(signal.aborted).toBe(true);
 
@@ -576,6 +625,7 @@ describe("VoiceInputController", () => {
 
   it("releases the microphone before transcription starts", async () => {
     const events: string[] = [];
+
     const harness = createHarness({
       releaseRecording: async () => {
         events.push("released");
@@ -584,10 +634,12 @@ describe("VoiceInputController", () => {
         prepare: async () =>
           preparedTranscription(async () => {
             events.push("transcribed");
+
             return "done";
           }),
       }),
     });
+
     await harness.controller.start();
     await harness.controller.stop();
 
@@ -598,11 +650,13 @@ describe("VoiceInputController", () => {
     const transcript = deferred<string>();
     const start = vi.fn(() => transcript.promise);
     const transcribe = vi.fn(async () => "replayed audio");
+
     const harness = createHarness({
       getTranscriber: () => ({
         prepare: async () => ({ locale: "en-US", start, transcribe }),
       }),
     });
+
     await harness.controller.start();
     expect(start).toHaveBeenCalledWith("file:///voice.m4a", {
       signal: expect.any(AbortSignal),
@@ -622,18 +676,21 @@ describe("VoiceInputController", () => {
     const transcript = deferred<string>();
     const released = deferred<void>();
     let signal: AbortSignal | undefined;
+
     const harness = createHarness({
       getTranscriber: () => ({
         prepare: async () => ({
           ...preparedTranscription(),
           start: (_uri: string, options: { signal: AbortSignal }) => {
             signal = options.signal;
+
             return transcript.promise;
           },
         }),
       }),
       deleteRecording: () => released.resolve(undefined),
     });
+
     await harness.controller.start();
     expect(signal).toBeDefined();
     harness.controller.cancel();
@@ -653,12 +710,14 @@ describe("VoiceInputController", () => {
   it("stops recording after a live inference failure and preserves the draft for retry", async () => {
     const transcript = deferred<string>();
     const released = deferred<void>();
+
     const harness = createHarness({
       getTranscriber: () => ({
         prepare: async () => ({ ...preparedTranscription(), start: () => transcript.promise }),
       }),
       deleteRecording: () => released.resolve(undefined),
     });
+
     await harness.controller.start();
     transcript.reject(
       new VoiceTranscriptionError({
@@ -683,15 +742,18 @@ describe("VoiceInputController", () => {
   it("ignores a late transcript after the draft owner changes", async () => {
     const transcription = deferred<string>();
     const transcriptionEntered = deferred<void>();
+
     const harness = createHarness({
       getTranscriber: () => ({
         prepare: async () =>
           preparedTranscription(() => {
             transcriptionEntered.resolve(undefined);
+
             return transcription.promise;
           }),
       }),
     });
+
     await harness.controller.start();
     const stopping = harness.controller.stop();
     await transcriptionEntered.promise;
@@ -706,14 +768,17 @@ describe("VoiceInputController", () => {
   it("queues the next recording until canceled preparation settles", async () => {
     const preparation = deferred<PreparedVoiceTranscription>();
     const preparationEntered = deferred<AbortSignal>();
+
     const first = createHarness({
       getTranscriber: () => ({
         prepare: ({ signal }) => {
           preparationEntered.resolve(signal);
+
           return preparation.promise;
         },
       }),
     });
+
     const firstStart = first.controller.start();
     const signal = await preparationEntered.promise;
     first.controller.cancel();
@@ -765,14 +830,17 @@ describe("VoiceInputController", () => {
   it("does not start a canceled waiter or let it release another recording", async () => {
     const preparation = deferred<PreparedVoiceTranscription>();
     const preparationEntered = deferred<void>();
+
     const first = createHarness({
       getTranscriber: () => ({
         prepare: () => {
           preparationEntered.resolve(undefined);
+
           return preparation.promise;
         },
       }),
     });
+
     const firstStart = first.controller.start();
     await preparationEntered.promise;
     first.controller.dispose();
@@ -813,15 +881,18 @@ describe("VoiceInputController", () => {
   it("keeps the new abort controller when restarting the same composer after cancellation", async () => {
     const transcription = deferred<string>();
     const transcriptionEntered = deferred<void>();
+
     const prepare = vi
       .fn<VoiceTranscriber["prepare"]>()
       .mockResolvedValueOnce(
         preparedTranscription(() => {
           transcriptionEntered.resolve(undefined);
+
           return transcription.promise;
         }),
       )
       .mockResolvedValue(preparedTranscription());
+
     const harness = createHarness({ getTranscriber: () => ({ prepare }) });
     await harness.controller.start();
     const stopping = harness.controller.stop();
@@ -841,14 +912,17 @@ describe("VoiceInputController", () => {
   it("does not start the microphone for an owner that changed during preparation", async () => {
     const preparation = deferred<PreparedVoiceTranscription>();
     const preparationEntered = deferred<void>();
+
     const harness = createHarness({
       getTranscriber: () => ({
         prepare: () => {
           preparationEntered.resolve(undefined);
+
           return preparation.promise;
         },
       }),
     });
+
     const starting = harness.controller.start();
     await preparationEntered.promise;
     harness.setDraft(draft({ ownerKey: "environment:other-thread", text: "other draft" }));
@@ -862,14 +936,17 @@ describe("VoiceInputController", () => {
   it("discards recorder errors and audio interruptions without transcribing", async () => {
     const transcribe = vi.fn(async () => "ignored");
     const preparationEntered = deferred<AbortSignal>();
+
     const harness = createHarness({
       getTranscriber: () => ({
         prepare: async ({ signal }) => {
           preparationEntered.resolve(signal);
+
           return preparedTranscription(transcribe);
         },
       }),
     });
+
     await harness.controller.start();
     const signal = await preparationEntered.promise;
     harness.recorder.uri = "file:///reset-empty.m4a";
@@ -894,6 +971,7 @@ describe("VoiceInputController", () => {
     const harness = createHarness({ releaseRecording });
     harness.recorder.prepareToRecordAsync.mockImplementationOnce(() => {
       waiting.resolve();
+
       return opened.promise.then(() => undefined);
     });
     const starting = harness.controller.start();
@@ -912,14 +990,17 @@ describe("VoiceInputController", () => {
   it("cancels preparation when the app reaches the background", async () => {
     const preparation = deferred<PreparedVoiceTranscription>();
     const preparationEntered = deferred<AbortSignal>();
+
     const harness = createHarness({
       getTranscriber: () => ({
         prepare: ({ signal }) => {
           preparationEntered.resolve(signal);
+
           return preparation.promise;
         },
       }),
     });
+
     const starting = harness.controller.start();
     const signal = await preparationEntered.promise;
     harness.controller.appMovedToBackground();

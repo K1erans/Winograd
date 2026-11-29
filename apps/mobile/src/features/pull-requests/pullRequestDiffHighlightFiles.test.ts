@@ -17,6 +17,7 @@ import {
 vi.mock("react-native-nitro-modules", async () => {
   const { createWasmHighlightsModule } = await import("../../lib/highlights.testing");
   const highlights = createWasmHighlightsModule();
+
   return { NitroModules: { hasHybridObject: () => true, createHybridObject: () => highlights } };
 });
 
@@ -55,6 +56,7 @@ function setup() {
     notice: null,
     files: [file("selected", "renderer.ts", "old-renderer.ts"), file("unseen", "unseen.ts", null)],
   } satisfies ReviewParsedDiff;
+
   const files: NativeReviewDiffFile[] = parsed.files.map((file) => ({
     id: file.id,
     path: file.path,
@@ -62,23 +64,29 @@ function setup() {
     additions: 1,
     deletions: 1,
   }));
+
   return { parsed, files };
 }
 
 it("loads only the selected PR file using its remote target, commit, and rename paths", async () => {
   const { parsed, files } = setup();
+
   const contents = {
     oldContents: "/* Previous renderer\nconst removed = 1;\n*/",
     newContents: "const heading = `Current renderer\nWelcome to the workspace.\n`;",
   };
+
   const fetch = vi.fn(async () => AsyncResult.success(contents));
+
   const loaded = createPullRequestDiffHighlightFiles(
     { target, commit: "abc123" },
     parsed,
     files,
     fetch,
   );
+
   expect(fetch).not.toHaveBeenCalled();
+
   const rows = [
     {
       kind: "line" as const,
@@ -108,6 +116,7 @@ it("loads only the selected PR file using its remote target, commit, and rename 
       content: "export const unseen = true;",
     },
   ];
+
   const result = await highlightNativeReviewDiffVisibleRows({
     rows,
     files: loaded,
@@ -116,6 +125,7 @@ it("loads only the selected PR file using its remote target, commit, and rename 
     lastRowIndex: 1,
     overscanRows: 0,
   });
+
   expect(fetch.mock.calls).toEqual([
     [
       {
@@ -146,15 +156,19 @@ it.each([null, "Some file contents are unavailable"])(
   async (notice) => {
     const { parsed, files } = setup();
     const contents = { oldContents: "before", newContents: "after" };
+
     const fetch = vi.fn(async ({ input }: { input: { newPath: string } }) => {
       if (input.newPath === "unseen.ts") throw { reason: "unsupported" };
+
       return AsyncResult.success(contents);
     });
+
     const cache = createPullRequestDiffHighlightCache();
     const first = createPullRequestDiffHighlightFiles({ target }, parsed, files, fetch, cache);
     expect(await first[0]!.loadContents!()).toBe(contents);
     expect(await first[1]!.loadContents!()).toBeNull();
     const appended = file("appended", "appended.ts", null);
+
     const next = createPullRequestDiffHighlightFiles(
       { target },
       { ...parsed, files: [...parsed.files, appended], fileCount: 3, notice },
@@ -162,6 +176,7 @@ it.each([null, "Some file contents are unavailable"])(
       fetch,
       cache,
     );
+
     expect(await next[0]!.loadContents!()).toBe(contents);
     expect(await next[1]!.loadContents!()).toBeNull();
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -170,11 +185,14 @@ it.each([null, "Some file contents are unavailable"])(
 
 it("does not reuse source from another diff snapshot", async () => {
   const { parsed, files } = setup();
+
   const fetch = vi.fn(async () =>
     AsyncResult.success({ oldContents: "", newContents: "const current = true;" }),
   );
+
   const cache = createPullRequestDiffHighlightCache();
   const first = createPullRequestDiffHighlightFiles({ target }, parsed, files, fetch, cache);
+
   const second = createPullRequestDiffHighlightFiles(
     { target },
     { ...parsed, files: parsed.files.map((file) => ({ ...file })) },
@@ -182,6 +200,7 @@ it("does not reuse source from another diff snapshot", async () => {
     fetch,
     cache,
   );
+
   await first[0]!.loadContents!();
   await second[0]!.loadContents!();
   expect(fetch).toHaveBeenCalledTimes(2);
@@ -215,10 +234,12 @@ it.each([
   const cache = createPullRequestDiffHighlightCache();
   const previous = { oldContents: "", newContents: "previous" };
   const current = { oldContents: "", newContents: "current" };
+
   const fetch = vi
     .fn()
     .mockResolvedValueOnce(AsyncResult.success(previous))
     .mockResolvedValueOnce(AsyncResult.success(current));
+
   const first = createPullRequestDiffHighlightFiles(
     { target, commit: "abc" },
     parsed,
@@ -226,6 +247,7 @@ it.each([
     fetch,
     cache,
   );
+
   expect(await first[0]!.loadContents!()).toBe(previous);
   const second = createPullRequestDiffHighlightFiles(source, parsed, files, fetch, cache);
   expect(await second[0]!.loadContents!()).toBe(current);
@@ -238,12 +260,15 @@ it("does not reuse a replaced later-page file with the same ID", async () => {
   const cache = createPullRequestDiffHighlightCache();
   const previous = { oldContents: "", newContents: "previous" };
   const current = { oldContents: "", newContents: "current" };
+
   const fetch = vi
     .fn()
     .mockResolvedValueOnce(AsyncResult.success(previous))
     .mockResolvedValueOnce(AsyncResult.success(current));
+
   const first = createPullRequestDiffHighlightFiles({ target }, parsed, files, fetch, cache);
   expect(await first[1]!.loadContents!()).toBe(previous);
+
   const second = createPullRequestDiffHighlightFiles(
     { target },
     { ...parsed, files: [parsed.files[0]!, { ...parsed.files[1]! }] },
@@ -251,6 +276,7 @@ it("does not reuse a replaced later-page file with the same ID", async () => {
     fetch,
     cache,
   );
+
   expect(await second[1]!.loadContents!()).toBe(current);
   expect(fetch).toHaveBeenCalledTimes(2);
 });
@@ -264,14 +290,17 @@ it.each(["permanent", "transient"])(
     const fetch = vi.fn(async () => AsyncResult.success(contents));
     const error = failure === "permanent" ? { reason: "unsupported" } : new Error("Offline");
     fetch.mockRejectedValueOnce(error);
+
     if (failure === "transient") fetch.mockRejectedValueOnce(error);
     const first = createPullRequestDiffHighlightFiles({ target }, parsed, files, fetch, cache);
+
     if (failure === "transient") {
       await expect(first[1]!.loadContents!()).rejects.toThrow("Offline");
       await expect(first[1]!.loadContents!()).rejects.toThrow("Offline");
     } else {
       expect(await first[1]!.loadContents!()).toBeNull();
     }
+
     const second = createPullRequestDiffHighlightFiles(
       { target },
       { ...parsed, files: [parsed.files[0]!, { ...parsed.files[1]! }] },
@@ -279,6 +308,7 @@ it.each(["permanent", "transient"])(
       fetch,
       cache,
     );
+
     expect(await second[1]!.loadContents!()).toBe(contents);
     expect(await first[1]!.loadContents!()).toBe(failure === "permanent" ? null : contents);
     expect(fetch).toHaveBeenCalledTimes(failure === "permanent" ? 2 : 4);
@@ -294,6 +324,7 @@ it("does not reuse reconstructed source after an appended page makes completenes
   const fetch = vi.fn(async () => AsyncResult.success(authoritative));
   const first = createPullRequestDiffHighlightFiles({ target }, parsed, files, fetch, cache);
   expect(await first[0]!.loadContents!()).toBe(reconstructed);
+
   const next = createPullRequestDiffHighlightFiles(
     { target },
     { ...parsed, notice: "Some file contents are unavailable" },
@@ -301,6 +332,7 @@ it("does not reuse reconstructed source after an appended page makes completenes
     fetch,
     cache,
   );
+
   expect(await next[0]!.loadContents!()).toBe(authoritative);
   expect(fetch).toHaveBeenCalledOnce();
 });
@@ -318,6 +350,7 @@ it.each([
     const first = createPullRequestDiffHighlightFiles({ target }, parsed, files, fetch, cache);
     expect(await first[0]!.loadContents!()).toBe(contents);
     let next = first;
+
     for (let i = 1; i < count; i++) {
       const appended = file(`page-${i}`, `page-${i}.ts`, null);
       parsed.files.push(appended);
@@ -331,6 +364,7 @@ it.each([
       );
       expect(await next.at(-1)!.loadContents!()).toBe(contents);
     }
+
     expect(fetch).toHaveBeenCalledTimes(count);
     expect(await next[0]!.loadContents!()).toBe(contents);
     expect(fetch).toHaveBeenCalledTimes(count + 1);
@@ -348,7 +382,9 @@ function loadPatch(patch: string, truncated = false) {
     "complete-source",
     sourceControlClients.get("github").changeRequest,
   );
+
   if (parsed.kind !== "files") throw new Error("Expected parsed files");
+
   const files = parsed.files.map((file) => ({
     id: file.id,
     path: file.path,
@@ -356,9 +392,11 @@ function loadPatch(patch: string, truncated = false) {
     additions: file.additions,
     deletions: file.deletions,
   }));
+
   const authoritative = { oldContents: "provider old", newContents: "provider new" };
   const fetch = vi.fn(async () => AsyncResult.success(authoritative));
   const loaded = createPullRequestDiffHighlightFiles({ target }, parsed, files, fetch);
+
   return { loaded, fetch, authoritative };
 }
 
@@ -385,11 +423,14 @@ it.each([
 ])("preserves %s for complete additions and deletions", async (_name, body, source) => {
   for (const emptyStart of [0, 1]) {
     const added = addedPatch(body, `@@ -${emptyStart},0 +1,2 @@`);
+
     const deleted = added
       .replace("new file mode", "deleted file mode")
       .replace("--- /dev/null\n+++ b/file.c", "--- a/file.c\n+++ /dev/null")
       .replace(`@@ -${emptyStart},0 +1,2 @@`, `@@ -1,2 +${emptyStart},0 @@`);
+
     const deletionPatch = deleted.replace(body, body.replace(/\+/g, "-"));
+
     for (const [patch, expected] of [
       [added, { oldContents: "", newContents: source }],
       [deletionPatch, { oldContents: source, newContents: "" }],

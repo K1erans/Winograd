@@ -14,10 +14,12 @@ export const constantTimeEquals = Effect.fn("webhookVerification.constantTimeEqu
   b: string,
 ) {
   const digest = yield* Digest.Digest;
+
   const [left, right] = yield* Effect.all([
     digest.digest(Digest.sha256, utf8(a)),
     digest.digest(Digest.sha256, utf8(b)),
   ]);
+
   return Mac.timingSafeEqual(left, right);
 });
 
@@ -29,17 +31,22 @@ export const verifyWebhookSignature = Effect.fn("webhookVerification.verifyWebho
     readonly body: Uint8Array;
   }) {
     const received = input.headers[input.signature.header.toLowerCase()];
+
     if (received === undefined) return false;
     const value = received.trim();
     const prefix = input.signature.prefix;
+
     if (prefix !== "" && !value.toLowerCase().startsWith(prefix.toLowerCase())) return false;
     const candidate = value.slice(prefix.length);
+
     const tag =
       input.signature.encoding === "hex"
         ? Hex.decode(candidate.toLowerCase())
         : Base64.decode(candidate);
+
     if (Result.isFailure(tag)) return false;
     const mac = yield* Mac.Mac;
+
     return yield* Mac.key(Mac.hmacSha256, utf8(input.secret)).pipe(
       Effect.flatMap((key) => mac.verify(key, tag.success, input.body)),
       Effect.orElseSucceed(() => false),

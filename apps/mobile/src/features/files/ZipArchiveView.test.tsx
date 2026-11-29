@@ -7,8 +7,15 @@ import type { ServerConfig } from "@t3tools/contracts";
 import type { ZipTreeRow } from "./zipTree";
 
 const files = vi.hoisted(() => new Map<string, Uint8Array>());
-const navigation = vi.hoisted(() => ({ remove: null as (() => void) | null }));
+
+interface NavigationProbe {
+  remove: (() => void) | null;
+}
+
+const navigation = vi.hoisted((): NavigationProbe => ({ remove: null }));
+
 const server = vi.hoisted(() => ({
+  // SAFETY: the view reads only repositoryIdentity; the other capabilities are irrelevant here.
   capabilities: { repositoryIdentity: false } as ServerConfig["environment"]["capabilities"],
   refresh: vi.fn(async () => "file:///first.zip"),
 }));
@@ -16,6 +23,7 @@ const server = vi.hoisted(() => ({
 vi.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({ environment: { capabilities: server.capabilities } }),
 }));
+
 vi.mock("../../state/assets", () => ({
   useRefreshAssetUrl: () => server.refresh,
   useFreshAssetUrl: () => AsyncResult.success({ url: "file:///first.zip", authorizedAt: 0 }),
@@ -23,6 +31,7 @@ vi.mock("../../state/assets", () => ({
 
 vi.mock("react-native", () => {
   const Slot = (props: { readonly children?: ReactNode }) => <div>{props.children}</div>;
+
   return {
     View: Slot,
     Text: Slot,
@@ -57,6 +66,7 @@ vi.mock("react-native", () => {
     ),
   };
 });
+
 vi.mock("@legendapp/list/react-native", () => ({
   LegendList: (props: {
     readonly data: ZipTreeRow[];
@@ -74,6 +84,7 @@ vi.mock("@legendapp/list/react-native", () => ({
     </div>
   ),
 }));
+
 vi.mock("expo-file-system", () => ({
   Directory: class {
     create() {}
@@ -89,20 +100,27 @@ vi.mock("expo-file-system", () => ({
     }
     async arrayBuffer() {
       const bytes = files.get(this.uri);
+
       if (!bytes) throw new Error(`Missing ZIP fixture: ${this.uri}`);
+
       return Uint8Array.from(bytes).buffer;
     }
   },
 }));
+
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
+
 vi.mock("expo-crypto", () => ({ randomUUID: vi.fn() }));
+
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ canGoBack: () => false }),
   usePreventRemove: (enabled: boolean, remove: () => void) => {
     navigation.remove = enabled ? remove : null;
   },
 }));
+
 vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
+
 vi.mock("../../components/ui/AppBar", () => {
   interface Item {
     readonly id: string;
@@ -111,6 +129,7 @@ vi.mock("../../components/ui/AppBar", () => {
     readonly onPress?: () => void;
     readonly items?: ReadonlyArray<Item>;
   }
+
   const renderItems = (items: ReadonlyArray<Item>): ReactNode =>
     items.map((item) =>
       item.items ? (
@@ -121,29 +140,43 @@ vi.mock("../../components/ui/AppBar", () => {
         </button>
       ),
     );
+
   return {
     AppBar: (props: {
       readonly menus?: ReadonlyArray<{ readonly items: ReadonlyArray<Item> }>;
     }) => <div>{props.menus?.map((menu) => renderItems(menu.items))}</div>,
   };
 });
+
 vi.mock("../../components/ui/useBarInset", () => ({
   useContentTopInset: () => 0,
   useContentBottomInset: () => 0,
 }));
+
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+
 vi.mock("../../components/ui/Progress", () => ({ Progress: () => null }));
+
 vi.mock("../../components/PierreEntryIcon", () => ({ PierreEntryIcon: () => null }));
+
 vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
+
 vi.mock("../../lib/copyTextWithHaptic", () => ({}));
+
 vi.mock("./SourceFileSurface", () => ({
   SourceFileSurface: (props: { readonly contents: string }) => <pre>{props.contents}</pre>,
 }));
+
 vi.mock("./AudioFilePreview", () => ({ AudioFilePreview: () => null }));
+
 vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: () => null }));
+
 vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: () => null }));
+
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: () => null }));
+
 vi.mock("../threads/HtmlRenderWebView", () => ({ HtmlRenderWebView: () => null }));
+
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({
     appearance: { codeWordBreak: false },
@@ -183,6 +216,7 @@ function setup() {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
+
   const props: ComponentProps<typeof ZipArchiveView> = {
     name: "archive.zip",
     subtitle: "ZIP",
@@ -196,6 +230,7 @@ function setup() {
     onSave: () => {},
     onRemove: null,
   };
+
   return {
     container,
     root,
@@ -247,9 +282,11 @@ it("opens a ZIP chat attachment as a browsable archive on the attachment file sc
   await screen.settle(() =>
     expect(screen.container.querySelector("pre")?.textContent).toBe("First archive contents"),
   );
+
   const add = Array.from(screen.container.querySelectorAll("button")).find(
     (button) => button.textContent === "Add to chat",
   );
+
   expect(add?.disabled).toBe(false);
 });
 
@@ -259,9 +296,11 @@ it("keeps the ZIP filter and archive open when native Back closes a selected ent
   await screen.settle(() =>
     expect(screen.container.querySelector('[aria-label="first.txt"]')).not.toBeNull(),
   );
+
   const filter = screen.container.querySelector<HTMLInputElement>(
     '[aria-label="Filter files in ZIP"]',
   )!;
+
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
       filter,

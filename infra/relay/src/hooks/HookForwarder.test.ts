@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "node:crypto";
 import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
 import { RelayApi, RelayHookDeliveryProofPayload } from "@t3tools/contracts/relay";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -35,6 +36,7 @@ import { RELAY_HOOK_DELIVERY_TYP, verifyRelayJwt } from "@t3tools/shared/relayJw
 import * as HeldHooks from "./HeldHooks.ts";
 import * as HookInbox from "./HookInbox.ts";
 import type { HeldHook } from "./HookInboxStore.ts";
+import { Predicate } from "effect";
 
 const mintKeys = NodeCrypto.generateKeyPairSync("ed25519", {
   privateKeyEncoding: { format: "pem", type: "pkcs8" },
@@ -56,6 +58,7 @@ const settings: RelayConfiguration.RelayConfiguration["Service"] = {
 
 const environmentId = "env-hook";
 const endpointKey = "0123456789abcdef";
+
 const readyAllocation: ManagedEndpointAllocations.ManagedEndpointAllocation = {
   userId: "user_1",
   environmentId,
@@ -72,7 +75,7 @@ const readyAllocation: ManagedEndpointAllocations.ManagedEndpointAllocation = {
 
 const managedLink = {
   userId: "user_1",
-  environmentId: environmentId as never,
+  environmentId: EnvironmentId.make(environmentId),
   label: "Hook env",
   endpoint: {
     httpBaseUrl: "https://env.example.test/",
@@ -99,6 +102,7 @@ function makeHarness(options: Harness = {}) {
   const sent: Array<HttpClientRequest.HttpClientRequest> = [];
   const rateLimitKeys: Array<string> = [];
   const held: Array<HeldHook & { readonly baseUrl: string }> = [];
+
   const execute =
     options.execute ??
     ((request: HttpClientRequest.HttpClientRequest) =>
@@ -108,6 +112,7 @@ function makeHarness(options: Harness = {}) {
           new Response("ok", { status: 200, headers: { "content-type": "text/plain" } }),
         ),
       ));
+
   const layerForwarder = HookForwarder.layer.pipe(
     Layer.provideMerge(HeldHooks.layer),
     Layer.provide(CloudMintSigner.layer),
@@ -128,6 +133,7 @@ function makeHarness(options: Harness = {}) {
           getByTunnelName: (tunnelName) => {
             const allocation =
               options.allocation === undefined ? readyAllocation : options.allocation;
+
             return Effect.succeed(allocation?.tunnelName === tunnelName ? allocation : null);
           },
         }),
@@ -135,6 +141,7 @@ function makeHarness(options: Harness = {}) {
           HttpClient.HttpClient,
           HttpClient.make((request) => {
             sent.push(request);
+
             return execute(request);
           }),
         ),
@@ -143,6 +150,7 @@ function makeHarness(options: Harness = {}) {
             Effect.sync(() => {
               if (held.length >= (options.inboxCapacity ?? Infinity)) return false;
               held.push({ ...hook, baseUrl });
+
               return true;
             }),
         }),
@@ -151,6 +159,7 @@ function makeHarness(options: Harness = {}) {
           allowHook: (key) =>
             Effect.sync(() => {
               rateLimitKeys.push(key);
+
               return options.allow ? options.allow(key) : true;
             }),
           allowEndpoint: (key) =>
@@ -159,6 +168,7 @@ function makeHarness(options: Harness = {}) {
       ),
     ),
   );
+
   const httpEffect = HttpRouter.toHttpEffect(
     Layer.mergeAll(
       HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.hooks)).pipe(
@@ -169,6 +179,7 @@ function makeHarness(options: Harness = {}) {
       RelayHttpApi.layerCors,
     ),
   ).pipe(Effect.provideService(HttpRouter.RouterConfig, RELAY_HTTP_ROUTER_CONFIG));
+
   // Use the Workers request path so pre-response handlers apply.
   const send = (request: Request) =>
     Effect.gen(function* () {
@@ -182,8 +193,10 @@ function makeHarness(options: Harness = {}) {
           HttpServerRequest.fromWeb(request),
         ),
       );
+
       return yield* Deferred.await(sent);
     });
+
   return { sent, rateLimitKeys, held, send, httpEffect };
 }
 
@@ -194,17 +207,19 @@ const readBody = (response: HttpServerResponse.HttpServerResponse) =>
   Effect.promise(() => HttpServerResponse.toWeb(response).arrayBuffer()).pipe(
     Effect.map((buffer) => new Uint8Array(buffer)),
   );
+
 const readJson = (response: HttpServerResponse.HttpServerResponse) =>
   Effect.promise(() => HttpServerResponse.toWeb(response).json());
 
 const requestBytes = (request: HttpClientRequest.HttpClientRequest) =>
-  request.body._tag === "Uint8Array" ? request.body.body : new Uint8Array(0);
+  Predicate.isTagged(request.body, "Uint8Array") ? request.body.body : new Uint8Array(0);
 
 describe("HookForwarder", () => {
   it.effect("forwards the exact body bytes, query and filtered headers", () =>
     Effect.gen(function* () {
       const harness = makeHarness();
       const body = new Uint8Array([0, 255, 10, 13, 0x7b, 0x22, 0xc3, 0x28]);
+
       const response = yield* harness.send(
         new Request(hookUrl("hook-1/tok%2Fen", "?a=1&b=two%20words"), {
           method: "POST",
@@ -222,6 +237,7 @@ describe("HookForwarder", () => {
           body,
         }),
       );
+
       expect(response.status).toBe(200);
       expect(harness.sent).toHaveLength(1);
       const sent = harness.sent[0]!;
@@ -231,6 +247,7 @@ describe("HookForwarder", () => {
       expect(sent.headers.authorization).toBe("Bearer sender-secret");
       expect(sent.headers["x-hub-signature-256"]).toBe("sha256=abc");
       expect(sent.headers["content-type"]).toBe("application/octet-stream");
+
       for (const dropped of [
         "cookie",
         "cf-connecting-ip",
@@ -242,6 +259,7 @@ describe("HookForwarder", () => {
       ]) {
         expect(sent.headers[dropped]).toBeUndefined();
       }
+
       expect(sent.headers["content-length"]).toBe(String(body.length));
       expect(harness.rateLimitKeys).toHaveLength(1);
       expect(harness.rateLimitKeys[0]).toMatch(/^[0-9a-f]{64}$/);
@@ -259,6 +277,7 @@ describe("HookForwarder", () => {
         }),
       );
       const sent = harness.sent[0]!;
+
       const payload = yield* verifyRelayJwt(RelayHookDeliveryProofPayload, {
         publicKey: mintKeys.publicKey,
         token: sent.headers["x-t3-relay-delivery"]!,
@@ -266,6 +285,7 @@ describe("HookForwarder", () => {
         issuer: settings.relayIssuer,
         audience: `t3-env:${environmentId}`,
       }).pipe(Effect.provide(EffectNodeCrypto.layerSignature));
+
       expect(payload).toMatchObject({
         environmentId,
         hookId: "hook-1",
@@ -290,6 +310,7 @@ describe("HookForwarder", () => {
             ),
           ),
       });
+
       const response = yield* harness.send(new Request(hookUrl(), { method: "GET" }));
       expect(response.status).toBe(401);
       expect(response.headers["content-type"]).toBe("application/json");
@@ -305,6 +326,7 @@ describe("HookForwarder", () => {
   it.effect("rejects bodies over 1 MiB by content-length and while reading", () =>
     Effect.gen(function* () {
       const harness = makeHarness();
+
       const declared = yield* harness.send(
         new Request(hookUrl(), {
           method: "POST",
@@ -312,9 +334,11 @@ describe("HookForwarder", () => {
           body: "x",
         }),
       );
+
       expect(declared.status).toBe(413);
 
       const oversized = new Uint8Array(HookForwarder.RELAY_HOOK_MAX_BODY_BYTES + 1);
+
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(oversized.subarray(0, 600_000));
@@ -322,9 +346,12 @@ describe("HookForwarder", () => {
           controller.close();
         },
       });
+
+      // SAFETY: Node fetch requires duplex: "half" for ReadableStream request bodies.
       const streamed = yield* harness.send(
         new Request(hookUrl(), { method: "POST", body: stream, duplex: "half" } as RequestInit),
       );
+
       expect(streamed.status).toBe(413);
       expect(yield* readJson(streamed)).toEqual({ error: "payload_too_large" });
       expect(harness.sent).toHaveLength(0);
@@ -334,13 +361,16 @@ describe("HookForwarder", () => {
   it.effect("returns 404 for unknown endpoints and unready endpoints", () =>
     Effect.gen(function* () {
       const unknown = makeHarness();
+
       for (const key of ["fedcba9876543210", environmentId]) {
         const response = yield* unknown.send(
           new Request(`https://relay.test/v1/hooks/${key}/hook-1/token`, { method: "POST" }),
         );
+
         expect(response.status).toBe(404);
         expect(yield* readJson(response)).toEqual({ error: "hook_not_found" });
       }
+
       expect(unknown.sent).toHaveLength(0);
 
       const unready = makeHarness({ allocation: { ...readyAllocation, readyAt: null } });
@@ -358,6 +388,7 @@ describe("HookForwarder", () => {
         environmentPublicKey: "attacker-key",
         endpoint: { ...managedLink.endpoint, httpBaseUrl: "https://attacker.example.test/" },
       };
+
       const harness = makeHarness({ links: [intruder, managedLink] });
       const response = yield* harness.send(new Request(hookUrl(), { method: "POST", body: "{}" }));
       expect(response.status).toBe(200);
@@ -366,9 +397,11 @@ describe("HookForwarder", () => {
       ]);
 
       const orphaned = makeHarness({ links: [intruder] });
+
       const orphanedResponse = yield* orphaned.send(
         new Request(hookUrl(), { method: "POST", body: "{}" }),
       );
+
       expect(orphanedResponse.status).toBe(404);
       expect(orphaned.sent).toHaveLength(0);
     }),
@@ -380,6 +413,7 @@ describe("HookForwarder", () => {
         execute: (request) =>
           Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 530 }))),
       });
+
       const offlineResponse = yield* offline.send(new Request(hookUrl(), { method: "POST" }));
       expect(offlineResponse.status).toBe(503);
       expect(yield* readJson(offlineResponse)).toEqual({ error: "environment_unavailable" });
@@ -392,6 +426,7 @@ describe("HookForwarder", () => {
             }),
           ),
       });
+
       const networkResponse = yield* network.send(new Request(hookUrl(), { method: "POST" }));
       expect(networkResponse.status).toBe(503);
     }),
@@ -408,6 +443,7 @@ describe("HookForwarder", () => {
             ),
           ),
       });
+
       const response = yield* harness.send(new Request(hookUrl(), { method: "POST" }));
       expect(response.status).toBe(503);
       expect(yield* readJson(response)).toEqual({ error: "environment_unavailable" });
@@ -462,15 +498,19 @@ describe("HookForwarder", () => {
   it.effect("never records the token in the server span", () =>
     Effect.gen(function* () {
       const spans: Array<Tracer.NativeSpan> = [];
+
       const tracer = Tracer.make({
         span: (options) => {
           const span = new Tracer.NativeSpan(options);
           spans.push(span);
+
           return span;
         },
       });
+
       const harness = makeHarness();
       const handler = yield* harness.httpEffect;
+
       const response = yield* traceRelayHttpRequestWith(
         handler,
         Layer.succeed(Tracer.Tracer, tracer),
@@ -486,12 +526,15 @@ describe("HookForwarder", () => {
           ),
         ),
       );
+
       expect(response.status).toBe(200);
       expect(harness.sent[0]?.url).toContain("super-secret-token");
       yield* Effect.yieldNow;
+
       const serialized = spans
         .flatMap((span) => [span.name, ...Array.from(span.attributes.values(), String)])
         .join("\n");
+
       expect(serialized).not.toContain("super-secret-token");
       expect(serialized).not.toContain("also-secret");
       expect(serialized).not.toContain("header-secret");
@@ -499,6 +542,7 @@ describe("HookForwarder", () => {
       expect(server?.attributes.get("url.path")).toBe(`/v1/hooks/${endpointKey}/hook-1/redacted`);
 
       spans.length = 0;
+
       const failing = makeHarness({
         execute: (request) =>
           Effect.fail(
@@ -507,6 +551,7 @@ describe("HookForwarder", () => {
             }),
           ),
       });
+
       const unavailable = yield* traceRelayHttpRequestWith(
         yield* failing.httpEffect,
         Layer.succeed(Tracer.Tracer, tracer),
@@ -518,12 +563,15 @@ describe("HookForwarder", () => {
           ),
         ),
       );
+
       expect(unavailable.status).toBe(503);
+
       const failures = spans.flatMap((span) =>
-        span.status._tag === "Ended" && Exit.isFailure(span.status.exit)
+        Predicate.isTagged(span.status, "Ended") && Exit.isFailure(span.status.exit)
           ? [`${span.name}: ${Cause.pretty(span.status.exit.cause)}`]
           : [],
       );
+
       expect(failures.join("\n")).toContain("upstream.sendUpstream: ");
       expect(failures.join("\n")).not.toContain("super-secret-token");
     }),
@@ -545,9 +593,11 @@ describe("HookForwarder", () => {
             execute: (request) =>
               Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status }))),
           });
+
           const response = yield* harness.send(
             new Request(hookUrl(), { method: "POST", body: "{}" }),
           );
+
           expect(response.status).toBe(202);
           expect(harness.held).toHaveLength(1);
         }
@@ -557,9 +607,11 @@ describe("HookForwarder", () => {
     it.effect("stays a plain proxy when the environment has not opted in", () =>
       Effect.gen(function* () {
         const harness = makeHarness({ execute: offline });
+
         const response = yield* harness.send(
           new Request(hookUrl(), { method: "POST", body: "{}" }),
         );
+
         expect(response.status).toBe(503);
         expect(harness.held).toHaveLength(0);
       }),
@@ -571,7 +623,9 @@ describe("HookForwarder", () => {
           execute: offline,
           links: [{ ...managedLink, holdWebhooksWhileOffline: true }],
         });
+
         const body = new Uint8Array([0, 255, 10]);
+
         const response = yield* harness.send(
           new Request(hookUrl("%68ook-1/tok%2Fen", "?a=1"), {
             method: "POST",
@@ -579,6 +633,7 @@ describe("HookForwarder", () => {
             headers: { "x-t3-relay-delivery-id": "forged", "x-sig": "s" },
           }),
         );
+
         expect(response.status).toBe(202);
         const [hook] = harness.held;
         expect(hook?.baseUrl).toBe("https://env.example.test/");
@@ -599,9 +654,11 @@ describe("HookForwarder", () => {
           links: [{ ...managedLink, holdWebhooksWhileOffline: true }],
           inboxCapacity: 0,
         });
+
         const response = yield* harness.send(
           new Request(hookUrl(), { method: "POST", body: "{}" }),
         );
+
         expect(response.status).toBe(503);
         expect(yield* readJson(response)).toEqual({ error: "inbox_full" });
       }),

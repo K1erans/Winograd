@@ -27,8 +27,10 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { type DiskChange, diskChange, staleAfterSave } from "./WorkflowDefinitionEditor.logic";
 import { WorkflowsEmpty } from "./WorkflowRunsView";
+import { Predicate } from "effect";
 
 type DefinitionEditor = Editor<"file", undefined, undefined>;
+
 const createEditor: EditorFactory<undefined, undefined> = (editorType, options, editStateKey) =>
   new Editor(editorType, options, editStateKey);
 
@@ -115,12 +117,15 @@ function Surface({
 }) {
   const { resolvedTheme } = useTheme();
   const gt = useGT();
+
   const canSave = useAtomValue(
     serverEnvironment.saveWorkflowDefinition.permissionAtom(environmentId),
   );
+
   const save = useAtomCommand(serverEnvironment.saveWorkflowDefinition, {
     label: "workflow definition save",
   });
+
   // What the draft started from. The file on disk moving past it is someone else's edit.
   const [baseline, setBaseline] = useState(source);
   // The file as this editor last took note of it, so only a real change on disk is acted on: after
@@ -145,6 +150,7 @@ function Surface({
   const [seenRevision, setSeenRevision] = useState(revision);
   const editorRef = useRef<DefinitionEditor | null>(null);
   const dirty = edited !== null && edited !== baseline;
+
   const adopt = () => {
     setBaseline(source);
     setShown(fileOf(path, source, revision));
@@ -155,18 +161,23 @@ function Surface({
     setSavedOnce(false);
     setStaleAt(null);
   };
+
   if (source !== seen) {
     setSeen(source);
     // With nothing of the person's own in the editor, it follows the file.
     const change = diskChange({ source, baseline, dirty, saving: savingText });
+
     if (change === "stale") setStaleAt({ source });
     else if (change === "follow") adopt();
   }
+
   // Why a saved file did not run is old news once the server loads it cleanly.
   if (revision !== seenRevision) {
     setSeenRevision(revision);
+
     if (written && onDisk.length === 0) setProblems([]);
   }
+
   const { ready: editable, onPostRender } = useEditableAfterHighlight(shown);
 
   const saveNow = async () => {
@@ -178,36 +189,45 @@ function Surface({
     setFailure(null);
     const result = await save({ environmentId, input: { name, source: edited } });
     setSavingText(null);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       if (isAtomCommandInterrupted(result)) return;
       setProblems([]);
       setWritten(false);
       setFailure(String(squashAtomCommandFailure(result)));
+
       return;
     }
+
     setProblems(result.value.problems);
     setWritten(result.value.changed);
+
     if (!result.value.changed) return;
     setBaseline(edited);
     setStaleAt((now) => staleAfterSave(now, overwrote));
     setSavedOnce(true);
   };
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const mac = isMacPlatform(navigator.platform);
+
     if (event.key.toLowerCase() !== "s" || !(mac ? event.metaKey : event.ctrlKey)) return;
     event.preventDefault();
     void saveNow();
   };
+
   const deleteNow = async () => {
     if (onDelete === undefined || deleting || saving) return;
     // Busy from the dialog on, so a save cannot slip in while it asks.
     setDeleting(true);
     const gone = await onDelete();
     setDeleting(false);
+
     if (!gone) return;
     released.current = true;
     onClose();
   };
+
   // Leaving with an unsaved draft, by a link in the app or by closing the tab, asks first.
   useBlocker({
     shouldBlockFn: async () =>
@@ -236,6 +256,7 @@ function Surface({
       editorRef.current = null;
     },
   };
+
   const status = offline
     ? gt("Not connected")
     : saving
@@ -365,20 +386,25 @@ export default function WorkflowDefinitionEditor({
   const query = useEnvironmentQuery(
     serverEnvironment.workflowDefinition({ environmentId, input: {} }),
   );
+
   const canChange = useAtomValue(
     serverEnvironment.saveWorkflowDefinition.permissionAtom(environmentId),
   );
+
   const remove = useAtomCommand(serverEnvironment.deleteWorkflowDefinition, {
     label: "workflow definition delete",
   });
+
   const gt = useGT();
   const [naming, setNaming] = useState<string | null>(null);
+
   // What the last delete said, on the page it belongs to: the file, or the list once it is gone.
   const [refusal, setRefusal] = useState<{
     readonly at: string | null;
     readonly problems: ReadonlyArray<WorkflowDefinitionProblem>;
     readonly deleted: boolean;
   } | null>(null);
+
   // Data already read stays on screen through a failed refresh or a dropped connection.
   if (!query.data) {
     if (away !== null) {
@@ -391,36 +417,45 @@ export default function WorkflowDefinitionEditor({
         />
       );
     }
+
     if (query.error) {
       return (
         <WorkflowsEmpty title={gt("Could not read the workflow files")} description={query.error} />
       );
     }
+
     return (
       <p className="p-6 text-sm text-muted-foreground" role="status">
         <T>Loading the workflow files…</T>
       </p>
     );
   }
+
   const { directory, single, files, problems, revision } = query.data;
+
   const open = (next: string | null) => {
     setRefusal(null);
     onOpen(next);
   };
+
   const begin = () => {
     const wanted = (naming ?? "").trim();
+
     if (wanted === "") return;
     setNaming(null);
     open(/\.(ts|mts|js|mjs)$/.test(wanted) ? wanted : `${wanted}.ts`);
   };
+
   const removeFile = async (target: string) => {
     const confirmed = await (requestConfirmDialog(
       gt("Delete {file}? The workflows it defines can no longer be started.", { file: target }),
       { variant: "destructive" },
     ) ?? Promise.resolve(false));
+
     if (!confirmed) return false;
     const result = await remove({ environmentId, input: { name: target } });
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       if (!isAtomCommandInterrupted(result)) {
         setRefusal({
           at: target,
@@ -428,17 +463,22 @@ export default function WorkflowDefinitionEditor({
           deleted: false,
         });
       }
+
       return false;
     }
+
     const { changed } = result.value;
     setRefusal(
       result.value.problems.length === 0
         ? null
         : { at: changed ? null : target, problems: result.value.problems, deleted: changed },
     );
+
     return changed;
   };
+
   const refused = refusal !== null && refusal.at === file ? refusal : null;
+
   const between = (
     <>
       {away === null ? null : (
@@ -471,6 +511,7 @@ export default function WorkflowDefinitionEditor({
 
   if (file !== null) {
     const shown = files.find((candidate) => candidate.name === file) ?? null;
+
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         {between}

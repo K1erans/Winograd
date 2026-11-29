@@ -6,13 +6,15 @@ import {
   reviewerCandidateView,
 } from "./pullRequestReviewers.ts";
 
+interface ReviewerOptions {
+  isRequested?: boolean;
+  name?: string | null;
+  kind?: "user" | "team";
+}
+
 const reviewer = (
   login: string,
-  { isRequested = false, name = null, kind = "user" } = {} as {
-    isRequested?: boolean;
-    name?: string | null;
-    kind?: "user" | "team";
-  },
+  { isRequested = false, name = null, kind = "user" }: ReviewerOptions = {},
 ) => ({ login, name, avatarUrl: null, id: login, kind, isRequested });
 
 describe("mergeReviewerCandidates", () => {
@@ -22,6 +24,7 @@ describe("mergeReviewerCandidates", () => {
       reviewer("grace", { name: "Grace Hopper" }),
       reviewer("linus"),
     ];
+
     expect(mergeReviewerCandidates(loaded, [], "HOP").map((entry) => entry.login)).toEqual([
       "grace",
     ]);

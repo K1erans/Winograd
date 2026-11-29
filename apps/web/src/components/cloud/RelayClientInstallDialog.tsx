@@ -20,6 +20,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+
 const installSteps: ReadonlyArray<{
   readonly stage: RelayClientInstallProgressStage;
   readonly label: string;
@@ -39,14 +40,17 @@ export function RelayClientInstallDialog() {
     readRelayClientInstallDialogState,
     readRelayClientInstallDialogState,
   );
+
   const gt = useGT();
   const m = useMessages();
   const view = state.status === "closing" ? state.view : state;
   const isConfirming = view.status === "confirming";
   const isInstalling = view.status === "installing";
+
   const activeStepIndex = isInstalling
     ? installSteps.findIndex(({ stage }) => stage === view.stage)
     : -1;
+
   const activeStep = installSteps[activeStepIndex];
 
   return (

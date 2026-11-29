@@ -18,6 +18,7 @@ import { appAtomRegistry } from "./atom-registry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentSession, readEnvironmentScope } from "./session";
+import { Predicate } from "effect";
 
 export interface EnvironmentUsageStatus {
   readonly environmentId: EnvironmentId;
@@ -31,20 +32,24 @@ export interface EnvironmentUsageStatus {
 
 const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
+    // SAFETY: window keys are only built by JSON.stringify of a UsageSummaryInput (see useUsage).
     const input = JSON.parse(windowKey) as UsageSummaryInput;
     const presentations = get(environmentPresentations.presentationsAtom);
 
     const statuses: EnvironmentUsageStatus[] = [];
+
     for (const [environmentId, presentation] of presentations) {
       const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
+
       const access = resolveUsageAccess(
         {
           connectionPhase: presentation.connection.phase,
           session: AsyncResult.getOrElse(sessionResult, () => null),
-          hasSessionError: sessionResult._tag === "Failure",
+          hasSessionError: Predicate.isTagged(sessionResult, "Failure"),
         },
         keepMarked,
       );
+
       if (!access.canReadDiagnostics) {
         statuses.push({
           environmentId,
@@ -55,6 +60,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         });
         continue;
       }
+
       const result = get(
         serverEnvironment.usageSummary({
           environmentId,
@@ -64,6 +70,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           ),
         }),
       );
+
       const summary = AsyncResult.getOrElse(result, () => null);
       statuses.push({
         environmentId,
@@ -71,10 +78,13 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         isPending: result.waiting,
         isConnected: presentation.connection.phase === "connected",
         canReadDiagnostics: true,
-        error: result._tag === "Failure" ? msg("This environment could not report usage.") : null,
+        error: Predicate.isTagged(result, "Failure")
+          ? msg("This environment could not report usage.")
+          : null,
         summary,
       });
     }
+
     return statuses;
   }).pipe(Atom.withLabel(`mobile-usage:window:${windowKey}`)),
 );
@@ -128,10 +138,13 @@ export function useUsage(
       input.untilTime,
     ],
   );
+
   const messages = useMessages();
+
   const markedEnvironments = useAtomValue(
     load ? usageByWindowAtom(windowKey) : usageEnvironmentsAtom,
   );
+
   const environments = useMemo(
     () =>
       markedEnvironments.map((environment) =>
@@ -141,6 +154,7 @@ export function useUsage(
       ),
     [markedEnvironments, messages],
   );
+
   const selectedEnvironments = useMemo(
     () =>
       selectedEnvironmentIds === null
@@ -149,6 +163,7 @@ export function useUsage(
     [environments, selectedEnvironmentIds],
   );
 
+  // SAFETY: windowKey is JSON.stringify of a UsageSummaryInput, built just above.
   const refresh = useCallback(
     (nextInput?: UsageSummaryInput) =>
       refreshUsage({
@@ -180,12 +195,14 @@ export function useUsage(
             },
           ],
     );
+
     return mergeUsage(answered, USAGE_CONTRACT_VERSION);
   }, [selectedEnvironments]);
 
   const answeredCount = selectedEnvironments.filter(
     (environment) => environment.summary !== null,
   ).length;
+
   const stillReporting = selectedEnvironments.filter(
     (environment) => environment.summary === null && environment.error === null,
   ).length;

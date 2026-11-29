@@ -6,6 +6,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
+  IssueReactionContent,
   type IssueActor,
   type IssueCapabilities,
   type IssueComment,
@@ -13,7 +14,6 @@ import {
   type IssueExternalTemplate,
   type IssueLinkedPullRequest,
   type IssueReaction,
-  type IssueReactionContent,
   type IssueState,
   type IssueTemplate,
   type IssueViewerPermissions,
@@ -28,6 +28,7 @@ import {
 
 import { LINEAR_HOST, parseLinearIssueUrl } from "../shared/issueUrl.ts";
 import * as LinearApi from "./LinearApi.ts";
+import { Predicate, Match } from "effect";
 
 const DESCRIPTOR: StandaloneIssueTrackerDescriptor = {
   tracker: LinearApi.KIND,
@@ -70,6 +71,7 @@ const VIEWER_PERMISSIONS: IssueViewerPermissions = {
 
 const COMMENTS_PAGE = 50;
 const CLOSED_STATE_TYPES = ["completed", "canceled", "duplicate"];
+
 /** The order Linear lists a workflow in; within a type, its own `position` decides. */
 const STATE_TYPE_ORDER = [
   "triage",
@@ -102,6 +104,7 @@ const EMOJI_BY_CONTENT: Record<IssueReactionContent, string> = {
   rocket: "🚀",
   eyes: "👀",
 };
+
 /** Linear takes the emoji on a write and answers with its short name, so a read knows both. */
 const EMOJI_NAME_BY_CONTENT: Record<IssueReactionContent, string> = {
   "thumbs-up": "+1",
@@ -113,12 +116,12 @@ const EMOJI_NAME_BY_CONTENT: Record<IssueReactionContent, string> = {
   rocket: "rocket",
   eyes: "eyes",
 };
-const CONTENT_BY_EMOJI = new Map(
-  [EMOJI_BY_CONTENT, EMOJI_NAME_BY_CONTENT].flatMap((spellings) =>
-    Object.entries(spellings).map(
-      ([content, emoji]) => [emoji, content as IssueReactionContent] as const,
-    ),
-  ),
+
+const CONTENT_BY_EMOJI = new Map<string, IssueReactionContent>(
+  IssueReactionContent.literals.flatMap((content) => [
+    [EMOJI_BY_CONTENT[content], content] as const,
+    [EMOJI_NAME_BY_CONTENT[content], content] as const,
+  ]),
 );
 
 /** `ENG-123`, or null for anything that is not a Linear identifier. */
@@ -153,7 +156,9 @@ type LinearBot = NonNullable<LinearApi.LinearIssue["botActor"]>;
 function actorOf(user: LinearApi.LinearUser | null, bot: LinearBot | null): IssueActor | null {
   if (user !== null) return toActor(user);
   const name = bot?.userDisplayName ?? bot?.name;
+
   if (bot == null || !name) return null;
+
   return { isBot: true, login: bot.name ?? name, name, avatarUrl: bot.avatarUrl ?? null };
 }
 
@@ -185,8 +190,10 @@ function toReactions(
   viewerId: string | null,
 ): IssueReaction[] {
   const grouped = new Map<IssueReactionContent, IssueReaction>();
+
   for (const reaction of reactions) {
     const content = CONTENT_BY_EMOJI.get(reaction.emoji);
+
     if (content === undefined) continue;
     const mine = reaction.user !== null && reaction.user.id === viewerId;
     const existing = grouped.get(content);
@@ -203,6 +210,7 @@ function toReactions(
           },
     );
   }
+
   return [...grouped.values()];
 }
 
@@ -219,13 +227,17 @@ function toComment(comment: LinearApi.LinearComment, viewerId: string | null): I
 
 function toEvents(history: ReadonlyArray<LinearApi.LinearHistoryEntry>): IssueEvent[] {
   const events: IssueEvent[] = [];
+
   for (const entry of history) {
     const actor = actorOf(entry.actor, entry.botActor);
+
     const add = (kind: IssueEvent["kind"], detail: string | null, suffix: string) =>
       events.push({ id: `${entry.id}:${suffix}`, kind, actor, createdAt: entry.createdAt, detail });
+
     if (entry.toState !== null && entry.toState.id !== entry.fromState?.id) {
       const wasClosed =
         entry.fromState !== null && CLOSED_STATE_TYPES.includes(entry.fromState.type);
+
       const isClosed = CLOSED_STATE_TYPES.includes(entry.toState.type);
       add(
         isClosed && !wasClosed ? "closed" : wasClosed && !isClosed ? "reopened" : "state-changed",
@@ -233,16 +245,22 @@ function toEvents(history: ReadonlyArray<LinearApi.LinearHistoryEntry>): IssueEv
         "state",
       );
     }
+
     for (const label of entry.addedLabels ?? []) add("labeled", label.name, `label+${label.id}`);
+
     for (const label of entry.removedLabels ?? [])
       add("unlabeled", label.name, `label-${label.id}`);
+
     if (entry.fromAssignee !== null && entry.fromAssignee.id !== entry.toAssignee?.id)
       add("unassigned", userName(entry.fromAssignee), "unassigned");
+
     if (entry.toAssignee !== null && entry.toAssignee.id !== entry.fromAssignee?.id)
       add("assigned", userName(entry.toAssignee), "assigned");
+
     if (entry.toTitle !== null && entry.toTitle !== entry.fromTitle)
       add("renamed", entry.toTitle, "title");
   }
+
   return events;
 }
 
@@ -256,19 +274,26 @@ function toLinkedPullRequests(
   attachments: ReadonlyArray<LinearApi.LinearAttachment>,
 ): IssueLinkedPullRequest[] {
   const seen = new Set<string>();
+
   return attachments.flatMap((attachment) => {
     const match = PULL_REQUEST_URL.exec(attachment.url);
+
     if (match === null || seen.has(attachment.url)) return [];
     seen.add(attachment.url);
     const fields = isJsonObject(attachment.metadata) ? attachment.metadata : {};
     const status = fields["status"];
+
     return [
       {
         repository: match[1] ?? match[2]!,
         number: Number(match[3]),
         title: attachment.title.trim() || attachment.url,
         url: attachment.url,
-        state: status === "merged" ? "merged" : status === "closed" ? "closed" : "open",
+        state: Match.value(status).pipe(
+          Match.when("merged", () => "merged" as const),
+          Match.when("closed", () => "closed" as const),
+          Match.orElse(() => "open" as const),
+        ),
         isDraft: status === "draft" || fields["draft"] === true,
         closesIssue: false,
       } as const,
@@ -286,12 +311,15 @@ export function toTemplate(
   labelNames: ReadonlyMap<string, string>,
 ): { readonly template: IssueTemplate } | { readonly link: IssueExternalTemplate } {
   const data = template.templateData;
-  const body = template.content ?? (typeof data.description === "string" ? data.description : null);
+  const body = template.content ?? (Predicate.isString(data.description) ? data.description : null);
+
   if (template.hasFormFields || (body === null && data.descriptionData != null)) {
     const url = new URL(`https://linear.app/team/${encodeURIComponent(teamKey)}/new`);
     url.searchParams.set("template", template.id);
+
     return { link: { name: template.name, about: template.description ?? "", url: url.href } };
   }
+
   return {
     template: {
       key: template.id,
@@ -301,6 +329,7 @@ export function toTemplate(
       body: body ?? "",
       labels: (data.labelIds ?? []).flatMap((id) => {
         const name = labelNames.get(id);
+
         return name === undefined ? [] : [name];
       }),
       assignees: data.assigneeId ? [data.assigneeId] : [],
@@ -332,12 +361,15 @@ const notFound = (operation: string) =>
 const failed = (operation: string, detail: string) =>
   new IssueTrackerError({ tracker: LinearApi.KIND, operation, reason: "failed", detail });
 
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
 export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.LinearApi> =
   Effect.gen(function* () {
     const linear = yield* LinearApi.LinearApi;
 
     const requireIdentifier = (operation: string, key: string) => {
       const identifier = parseIdentifier(key);
+
       return identifier === null ? Effect.fail(notFound(operation)) : Effect.succeed(identifier);
     };
 
@@ -352,14 +384,17 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
       const identifier = yield* requireIdentifier(operation, input.key);
       // One comment, not none: Linear refuses a page of zero.
       const issue = yield* linear.getIssue(identifier, 1);
+
       if (issue === null) return yield* notFound(operation);
       const team = input.scope.trim().toUpperCase();
+
       if (issue.team.key !== team) {
         return yield* failed(
           operation,
           `${issue.identifier} belongs to Linear team ${issue.team.key}, not ${team}.`,
         );
       }
+
       return issue;
     });
 
@@ -381,6 +416,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
         const match = [...scope.team.labels.nodes, ...scope.workspaceLabels].find(
           (label) => label.name.toLowerCase() === name.trim().toLowerCase(),
         );
+
         return match === undefined
           ? Effect.fail(failed(operation, `Linear has no label named "${name}" for this team.`))
           : Effect.succeed(match.id);
@@ -393,15 +429,19 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
       assignees: ReadonlyArray<string>,
     ): Effect.Effect<string | null, IssueTrackerError> => {
       const [first, ...rest] = assignees;
+
       if (first === undefined) return Effect.succeed(null);
+
       if (rest.length > 0)
         return Effect.fail(failed(operation, "A Linear issue has one assignee at most."));
+
       const member = scope.team.members.nodes.find(
         (user) =>
           user.id === first ||
           user.email?.toLowerCase() === first.toLowerCase() ||
           user.displayName?.toLowerCase() === first.toLowerCase(),
       );
+
       return member === undefined
         ? Effect.fail(failed(operation, `"${first}" is not a member of this Linear team.`))
         : Effect.succeed(member.id);
@@ -432,15 +472,18 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
 
       listIssues: Effect.fn("LinearIssueTracker.listIssues")((input) => {
         const team = input.scope.trim().toUpperCase();
+
         // A qualified issue number applies only to its own team. Text can match anywhere.
         const reference =
           input.query === undefined
             ? null
             : /^(?:([A-Za-z][A-Za-z0-9]*)-|#)?(\d+)$/.exec(input.query.trim());
+
         const number =
           reference !== null && (reference[1] === undefined || reference[1].toUpperCase() === team)
             ? Number(reference[2])
             : undefined;
+
         // Each is its own clause: an assignee filter must narrow "assigned to me", not replace it.
         const clauses: LinearApi.IssueFilter[] = [
           ...(input.assignee === undefined
@@ -448,30 +491,31 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
             : [{ assignee: { displayName: { eq: input.assignee } } }]),
           ...(input.labels ?? []).map((name) => ({ labels: { some: { name: { eq: name } } } })),
         ];
-        const filter: LinearApi.IssueFilter = {
+
+        const filter: Mutable<LinearApi.IssueFilter> = {
           team: { key: { eq: team } },
           ...involvementFilter(input),
-          ...(input.state === "all"
-            ? {}
-            : {
-                state: {
-                  type:
-                    input.state === "closed"
-                      ? { in: CLOSED_STATE_TYPES }
-                      : { nin: CLOSED_STATE_TYPES },
-                },
-              }),
-          ...(clauses.length === 0 ? {} : { and: clauses }),
-          ...(input.query === undefined
-            ? {}
-            : {
-                or: [
-                  { title: { containsIgnoreCase: input.query } },
-                  { description: { containsIgnoreCase: input.query } },
-                  ...(number === undefined ? [] : [{ number: { eq: number } }]),
-                ],
-              }),
         };
+
+        if (input.state !== "all") {
+          filter.state = {
+            type:
+              input.state === "closed" ? { in: CLOSED_STATE_TYPES } : { nin: CLOSED_STATE_TYPES },
+          };
+        }
+
+        if (clauses.length > 0) {
+          filter.and = clauses;
+        }
+
+        if (input.query !== undefined) {
+          filter.or = [
+            { title: { containsIgnoreCase: input.query } },
+            { description: { containsIgnoreCase: input.query } },
+            ...(number === undefined ? [] : [{ number: { eq: number } }]),
+          ];
+        }
+
         return linear
           .listIssues({
             filter,
@@ -489,6 +533,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
 
       getIssue: Effect.fn("LinearIssueTracker.getIssue")(function* (input) {
         const identifier = yield* requireIdentifier("getIssue", input.key);
+
         // One read of the viewer: the id matches reactions, the handle is what the client sees.
         // A missing issue interrupts it rather than waiting for it.
         const [issue, me] = yield* Effect.all(
@@ -506,7 +551,9 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           ],
           { concurrency: 2 },
         );
+
         const viewer = me?.id ?? null;
+
         return {
           ...toSummary(issue, issue.comments.nodes.length),
           body: issue.description ?? "",
@@ -525,14 +572,17 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
 
       getComments: Effect.fn("LinearIssueTracker.getComments")(function* (input) {
         const identifier = yield* requireIdentifier("getComments", input.key);
+
         const page = yield* linear.getComments({
           identifier,
           first: COMMENTS_PAGE,
           after: input.cursor,
         });
+
         const viewer = page.nodes.some((comment) => comment.reactions.length > 0)
           ? yield* viewerId
           : null;
+
         return {
           comments: page.nodes.map((comment) => toComment(comment, viewer)),
           nextCursor: page.nextCursor,
@@ -543,13 +593,24 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
         const scope = yield* requireTeam("create", input.scope);
         const labels = yield* labelIds("create", scope, input.labels);
         const assignee = yield* assigneeId("create", scope, input.assignees);
-        const created = yield* linear.createIssue({
-          teamId: scope.team.id,
-          title: input.title,
-          description: input.body,
-          labelIds: labels,
-          ...(assignee === null ? {} : { assigneeId: assignee }),
-        });
+
+        const created = yield* linear.createIssue(
+          assignee === null
+            ? {
+                teamId: scope.team.id,
+                title: input.title,
+                description: input.body,
+                labelIds: labels,
+              }
+            : {
+                teamId: scope.team.id,
+                title: input.title,
+                description: input.body,
+                labelIds: labels,
+                assigneeId: assignee,
+              },
+        );
+
         return { key: created.identifier, displayKey: created.identifier, url: created.url };
       }),
 
@@ -560,26 +621,34 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
 
       update: Effect.fn("LinearIssueTracker.update")(function* (input) {
         const { identifier } = yield* requireTeamIssue("update", input);
+
         const scope =
           input.labels !== undefined || input.assignees !== undefined
             ? yield* requireTeam("update", input.scope)
             : null;
-        yield* linear.updateIssue(identifier, {
-          ...(input.title === undefined ? {} : { title: input.title }),
-          ...(input.body === undefined ? {} : { description: input.body }),
-          ...(scope === null || input.labels === undefined
-            ? {}
-            : { labelIds: yield* labelIds("update", scope, input.labels) }),
-          ...(scope === null || input.assignees === undefined
-            ? {}
-            : { assigneeId: yield* assigneeId("update", scope, input.assignees) }),
-        });
+
+        const patch: Mutable<LinearApi.IssueUpdateInput> = {};
+
+        if (input.title !== undefined) patch.title = input.title;
+
+        if (input.body !== undefined) patch.description = input.body;
+
+        if (scope !== null && input.labels !== undefined) {
+          patch.labelIds = yield* labelIds("update", scope, input.labels);
+        }
+
+        if (scope !== null && input.assignees !== undefined) {
+          patch.assigneeId = yield* assigneeId("update", scope, input.assignees);
+        }
+
+        yield* linear.updateIssue(identifier, patch);
       }),
 
       setState: Effect.fn("LinearIssueTracker.setState")(function* (input) {
         const { identifier } = yield* requireTeamIssue("setState", input);
         const scope = yield* requireTeam("setState", input.scope);
         const wanted = scope.team.states.nodes.find((state) => state.name === input.state);
+
         if (wanted === undefined)
           return yield* failed("setState", `This team's workflow has no "${input.state}" state.`);
         yield* linear.updateIssue(identifier, { stateId: wanted.id });
@@ -588,26 +657,34 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
       setReaction: Effect.fn("LinearIssueTracker.setReaction")(function* (input) {
         const issue = yield* requireTeamIssue("setReaction", input);
         const emoji = EMOJI_BY_CONTENT[input.content];
+
         const target =
           input.subjectId === undefined ? { issueId: issue.id } : { commentId: input.subjectId };
+
         // Comment ids are global: prove the comment belongs to this issue before writing.
         const subject =
           input.subjectId === undefined && input.reacted
             ? null
             : yield* linear.listReactions(target);
+
         if (subject !== null && subject.issueId !== issue.id) {
           return yield* failed("setReaction", "The comment does not belong to the selected issue.");
         }
+
         if (subject === null || input.reacted) {
           yield* linear.createReaction({ ...target, emoji });
+
           return;
         }
+
         const viewer = yield* viewerId;
         const { reactions } = subject;
+
         const own = reactions.find(
           (reaction) =>
             CONTENT_BY_EMOJI.get(reaction.emoji) === input.content && reaction.user?.id === viewer,
         );
+
         if (own !== undefined) yield* linear.deleteReaction(own.id);
       }),
 
@@ -620,14 +697,18 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
                 label.name,
               ]),
             );
+
             const templates: IssueTemplate[] = [];
             const externalTemplates: IssueExternalTemplate[] = [];
+
             for (const template of scope.team.templates.nodes) {
               if (template.type !== "issue") continue;
               const mapped = toTemplate(template, scope.team.key, labelNames);
+
               if ("template" in mapped) templates.push(mapped.template);
               else externalTemplates.push(mapped.link);
             }
+
             return { templates, externalTemplates, blankIssuesEnabled: true };
           }),
         ),
@@ -645,5 +726,6 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           })),
         ),
     };
+
     return api;
   });

@@ -1,6 +1,7 @@
-import type {
-  RelayAgentActivityState,
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
   RelayDeviceRegistrationRequest,
+  type RelayAgentActivityState,
 } from "@t3tools/contracts/relay";
 import type { SignedApnsDeliveryJob } from "./apnsDeliveryJobs.ts";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
@@ -9,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
 
 import * as Devices from "./Devices.ts";
@@ -28,18 +30,21 @@ const layerPublisher = AgentActivityPublisher.layer.pipe(
     }),
   ),
 );
+
 import * as ApnsDeliveries from "./ApnsDeliveries.ts";
 import * as ApnsClient from "./ApnsClient.ts";
 import * as ApnsProviderTokens from "./ApnsProviderTokens.ts";
 import * as ApnsDeliveryQueue from "./ApnsDeliveryQueue.ts";
 import * as MobileRegistrations from "./MobileRegistrations.ts";
 
-const device: RelayDeviceRegistrationRequest = {
-  deviceId: "device-1" as RelayDeviceRegistrationRequest["deviceId"],
+const decodeDeviceRegistration = Schema.decodeUnknownSync(RelayDeviceRegistrationRequest);
+
+const device: RelayDeviceRegistrationRequest = decodeDeviceRegistration({
+  deviceId: "device-1",
   label: "Julius's iPhone",
   platform: "ios",
   iosMajorVersion: 18,
-  appVersion: "1.0.0" as RelayDeviceRegistrationRequest["appVersion"],
+  appVersion: "1.0.0",
   preferences: {
     liveActivitiesEnabled: true,
     notificationsEnabled: true,
@@ -48,7 +53,7 @@ const device: RelayDeviceRegistrationRequest = {
     notifyOnCompletion: true,
     notifyOnFailure: true,
   },
-};
+});
 
 function makeDevices(
   overrides: Partial<Devices.Devices["Service"]> = {},
@@ -84,8 +89,8 @@ function makeAgentActivityRows(
     pruneTerminal: () => Effect.void,
     listForUser: () => {
       const activeState: RelayAgentActivityState = {
-        environmentId: "env-1" as RelayAgentActivityState["environmentId"],
-        threadId: "thread-1" as RelayAgentActivityState["threadId"],
+        environmentId: EnvironmentId.make("env-1"),
+        threadId: ThreadId.make("thread-1"),
         projectTitle: "Project",
         threadTitle: "Implement APNs",
         modelTitle: "gpt-5.4",
@@ -94,6 +99,7 @@ function makeAgentActivityRows(
         updatedAt: "1970-01-01T00:00:10.000Z",
         deepLink: "/env-1/thread-1",
       };
+
       return Effect.succeed([activeState]);
     },
     getForUserThread: () => Effect.succeed(null),
@@ -202,6 +208,7 @@ function makeAgentActivityPublisher(
 describe("MobileRegistrations", () => {
   it.effect("keeps device registration successful when activity replay fails", () => {
     const messages: unknown[] = [];
+
     const logger = Logger.make(({ message }) => {
       messages.push(message);
     });
@@ -209,6 +216,7 @@ describe("MobileRegistrations", () => {
     return Effect.gen(function* () {
       const result = yield* Effect.gen(function* () {
         const registrations = yield* MobileRegistrations.MobileRegistrations;
+
         return yield* registrations.registerDevice({ userId: "dev:julius", payload: device });
       }).pipe(
         Effect.provide(
@@ -249,12 +257,14 @@ describe("MobileRegistrations", () => {
     () => {
       const queuedJobs: Array<SignedApnsDeliveryJob> = [];
       const registeredDevices: Array<Parameters<Devices.Devices["Service"]["register"]>[0]> = [];
+
       const devices = makeDevices({
         register: (input) =>
           Effect.sync(() => {
             registeredDevices.push(input);
           }),
       });
+
       const liveActivities = makeLiveActivities({
         listTargets: () =>
           Effect.succeed([
@@ -281,6 +291,7 @@ describe("MobileRegistrations", () => {
 
       return Effect.gen(function* () {
         const registrations = yield* MobileRegistrations.MobileRegistrations;
+
         const result = yield* registrations.registerDevice({
           userId: "dev:julius",
           payload: {

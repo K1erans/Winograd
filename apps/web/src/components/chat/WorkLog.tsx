@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { cn } from "../../lib/utils";
+import { Match } from "effect";
 
 const GroupedRows = createContext(false);
 
@@ -90,6 +91,7 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
 
 function useRowClassName(interactive: boolean, focusable = interactive) {
   const grouped = use(GroupedRows);
+
   return cn(
     "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 text-left transition-colors",
     grouped ? "py-0" : "py-0.5",
@@ -106,6 +108,7 @@ export function WorkLogButton({
   ...buttonProps
 }: RowContent & Omit<ComponentProps<"button">, "className" | "style" | "children">) {
   const className = useRowClassName(true);
+
   return (
     <button {...buttonProps} type="button" className={className}>
       <WorkLogLine icon={icon} label={label} trailing={trailing} wrapLabel={wrapLabel} />
@@ -132,6 +135,7 @@ export function WorkLogRow({
 }: RowContent & RowProps) {
   const className = useRowClassName(rowProps.onClick !== undefined, false);
   const detailsId = useId();
+
   return (
     <div {...rowProps} className={className}>
       <WorkLogLine
@@ -164,10 +168,12 @@ export function WorkLogDetails({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the scroller's scrollTop to the bottom after each commit while following live output
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
+
     if (followLive && atLiveEdgeRef.current && scroller) {
       scroller.scrollTop = scroller.scrollHeight;
     }
   });
+
   return (
     <div
       ref={scrollerRef}
@@ -177,11 +183,14 @@ export function WorkLogDetails({
       }}
       className={cn(
         "cursor-auto",
-        kind === "text"
-          ? "ms-7 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text"
-          : kind === "panel"
-            ? "mt-0.5 mb-1.5 pb-2"
-            : "mt-1",
+        Match.value(kind).pipe(
+          Match.when(
+            "text",
+            () => "ms-7 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text",
+          ),
+          Match.when("panel", () => "mt-0.5 mb-1.5 pb-2"),
+          Match.orElse(() => "mt-1"),
+        ),
       )}
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}

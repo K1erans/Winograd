@@ -27,6 +27,7 @@ import { pullRequestTarget } from "./usePullRequestDiff";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useOpenWorkspaceDetail } from "../layout/useOpenWorkspaceDetail";
 import { m as resolveMessage } from "../../i18n/messages";
+import { Predicate, Match } from "effect";
 
 export function usePullRequestListActions(
   environmentIds: readonly EnvironmentId[],
@@ -41,16 +42,20 @@ export function usePullRequestListActions(
   const selectDetail = useSelectWorkspaceDetail();
   const openDetail = useOpenWorkspaceDetail();
   const permissionKey = JSON.stringify(environmentIds);
+
   const permissionAtom = (() => {
     const ids: readonly EnvironmentId[] = JSON.parse(permissionKey);
+
     return Atom.make(
       (get) => new Set(ids.filter((id) => get(composerPullRequests.runAction.permissionAtom(id)))),
     );
   })();
+
   const writableEnvironments = useAtomValue(permissionAtom);
   const run = useAtomCommand(composerPullRequests.runAction, { reportFailure: false });
   const pending = useRef(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+
   const params = (entry: EnvironmentPullRequestListEntry) => ({
     environmentId: String(entry.environmentId),
     projectId: String(entry.projectId),
@@ -59,24 +64,30 @@ export function usePullRequestListActions(
     number: entry.number,
     initialSummary: entry,
   });
+
   const perform = async (
     entry: EnvironmentPullRequestListEntry,
     action: PullRequestAction | "request-review",
   ) => {
     const { environmentId } = entry;
     const terminology = sourceControlClients.get(entry.provider).changeRequest;
+
     if (pending.current) return;
     pending.current = true;
     setBusyKey(scopedPullRequestListKey(entry));
+
     const result = await settlePromise(async () => {
       const target = pullRequestTarget(params(entry));
+
       // List rows do not subscribe to expensive detail reads.
       const response = await executeAtomQuery(registry, composerPullRequests.detail(target), {
         refresh: true,
         reportFailure: false,
       });
-      if (response._tag === "Failure") throw squashAtomCommandFailure(response);
+
+      if (Predicate.isTagged(response, "Failure")) throw squashAtomCommandFailure(response);
       const pr = response.value;
+
       if (action === "request-review") {
         if (
           !registry.get(composerPullRequests.requestReviewers.permissionAtom(environmentId)) ||
@@ -96,8 +107,10 @@ export function usePullRequestListActions(
           { name: "PullRequest", params: params(entry) },
           { name: "PullRequestReviewers", params: params(entry) },
         );
+
         return;
       }
+
       if (
         !registry.get(composerPullRequests.runAction.permissionAtom(environmentId)) ||
         !canPerformPullRequestAction(pr, action)
@@ -111,19 +124,23 @@ export function usePullRequestListActions(
           ),
         );
       const result = await run({ ...target, input: { ...target.input, action } });
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+
+      if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
+
       if (result.value !== undefined) return;
       onChanged(
         entry,
-        action === "close"
-          ? { state: "closed" }
-          : action === "reopen"
-            ? { state: "open" }
-            : { isDraft: action === "draft" },
+        Match.value(action).pipe(
+          Match.when("close", () => ({ state: "closed" as const })),
+          Match.when("reopen", () => ({ state: "open" as const })),
+          Match.orElse(() => ({ isDraft: action === "draft" })),
+        ),
       );
     });
+
     pending.current = false;
     setBusyKey(null);
+
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
@@ -137,36 +154,50 @@ export function usePullRequestListActions(
       );
     }
   };
+
   const select = (entry: EnvironmentPullRequestListEntry, action: string) => {
     if (action === "open") {
       selectDetail({ name: "PullRequest", params: params(entry) });
+
       return;
     }
+
     if (action === "request-review") {
       void perform(entry, action);
+
       return;
     }
+
     if (action === "copy") {
       copyPullRequestLink(entry);
+
       return;
     }
+
     if (action === "provider") {
       void tryOpenExternalUrl(entry.url, "pull-request");
+
       return;
     }
+
     if (action === "share") {
       sharePullRequestLink(entry);
+
       return;
     }
+
     const supported = (["close", "reopen", "ready", "draft"] as const).find(
       (value) => value === action,
     );
+
     if (!supported) return;
+
     const label = pullRequestActionLabel(
       supported,
       sourceControlClients.get(entry.provider).changeRequest,
       m,
     );
+
     Dialog.alert(gt("{action}?", { action: label }), `#${entry.number} · ${entry.title}`, [
       { text: gt("Cancel"), style: "cancel" },
       {
@@ -176,8 +207,10 @@ export function usePullRequestListActions(
       },
     ]);
   };
+
   const actions = (entry: EnvironmentPullRequestListEntry): MenuProps["actions"] => {
     const terminology = sourceControlClients.get(entry.provider).changeRequest;
+
     return [
       {
         id: "open",
@@ -228,5 +261,6 @@ export function usePullRequestListActions(
       },
     ];
   };
+
   return { actions, select, busyKey };
 }

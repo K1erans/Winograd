@@ -11,9 +11,11 @@ import { GNOME_CAPTURE_FILES, GNOME_CAPTURE_UUID } from "./gnomeCaptureBundle.ts
 let dataHome: string;
 const bundle = NodePath.resolve(import.meta.dirname, "../../gnome-extension");
 const installedPath = () => NodePath.join(dataHome, "gnome-shell/extensions", GNOME_CAPTURE_UUID);
+
 beforeEach(async () => {
   dataHome = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-gnome-setup-test-"));
 });
+
 afterEach(async () => {
   await NodeFSP.rm(dataHome, { recursive: true, force: true });
 });
@@ -28,26 +30,38 @@ function fixture(
     error?: string;
   } = {},
 ) {
-  const call = vi.fn(async (message: Message) => ({
-    body: [
-      message.member === "GetAll"
-        ? {
-            ShellVersion: { value: options.shell ?? "50.0" },
-            UserExtensionsEnabled: { value: options.enabled ?? true },
-          }
-        : message.member === "GetExtensionInfo"
-          ? {
-              ...(options.state === undefined ? {} : { state: { value: options.state } }),
-              ...(options.version === undefined ? {} : { version: { value: options.version } }),
-              error: { value: options.error ?? "" },
-            }
-          : (options.accepted ?? true),
-    ],
-  }));
+  const extensionInfo = () => {
+    const error = { value: options.error ?? "" };
+
+    const withVersion =
+      options.version === undefined ? { error } : { version: { value: options.version }, error };
+
+    return options.state === undefined
+      ? withVersion
+      : { state: { value: options.state }, ...withVersion };
+  };
+
+  const replyBody = (message: Message) => {
+    if (message.member === "GetAll") {
+      return {
+        ShellVersion: { value: options.shell ?? "50.0" },
+        UserExtensionsEnabled: { value: options.enabled ?? true },
+      };
+    }
+
+    if (message.member === "GetExtensionInfo") return extensionInfo();
+
+    return options.accepted ?? true;
+  };
+
+  const call = vi.fn(async (message: Message) => ({ body: [replyBody(message)] }));
+
   const disconnect = vi.fn();
   const bus = Object.assign(new NodeEvents.EventEmitter(), { call, disconnect });
+
   return {
-    setup: new GnomeCaptureSetup({ bundle, dataHome }, bus as unknown as MessageBus),
+    // SAFETY: GnomeCaptureSetup calls only the bus members this fake implements.
+    setup: new GnomeCaptureSetup({ bundle, dataHome }, bus as typeof bus & MessageBus),
     call,
     disconnect,
     bus,
@@ -60,11 +74,13 @@ it("installs exactly the bundled payload offline and leaves other extensions alo
   await NodeFSP.writeFile(NodePath.join(other, "keep.txt"), "keep");
   await installGnomeCaptureBundle({ bundle, dataHome });
   expect((await NodeFSP.readdir(installedPath())).sort()).toEqual([...GNOME_CAPTURE_FILES].sort());
+
   for (const file of GNOME_CAPTURE_FILES) {
     expect(await NodeFSP.readFile(NodePath.join(installedPath(), file))).toEqual(
       await NodeFSP.readFile(NodePath.join(bundle, file)),
     );
   }
+
   expect(await NodeFSP.readFile(NodePath.join(other, "keep.txt"), "utf8")).toBe("keep");
 });
 
@@ -129,11 +145,13 @@ it.each([
 
 it("requires login for local installs and updates until the new version is loaded", async () => {
   await installGnomeCaptureBundle({ bundle, dataHome });
+
   for (const options of [{}, { state: 1, version: 1 }]) {
     const { setup } = fixture(options);
     expect((await setup.state()).status).toBe("restart-required");
     setup.close();
   }
+
   const { setup } = fixture({ state: 2, version: 3 });
   expect((await setup.state()).status).toBe("disabled");
   setup.close();

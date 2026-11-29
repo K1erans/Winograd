@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+/** The private stream state Node's stdin keeps, as the mocked tty stream has it. */
+interface OpenStdinInternals {
+  _readableState: { reading: boolean };
+  _handle: { reading: boolean; readStop: () => void };
+}
+
+interface ClosedStdinInternals {
+  _handle: undefined;
+}
+
 const io = vi.hoisted(() => ({
   platform: vi.fn(() => "win32"),
   stat: vi.fn(() => ({ isCharacterDevice: (): boolean => true })),
@@ -9,8 +19,10 @@ const io = vi.hoisted(() => ({
 }));
 
 vi.mock("node:fs", () => ({ fstatSync: io.stat, openSync: io.open, closeSync: io.close }));
+
 vi.mock("node:tty", async () => {
   const { EventEmitter } = await import("node:events");
+
   return {
     isatty: io.isatty,
     ReadStream: class extends EventEmitter {
@@ -23,6 +35,7 @@ vi.mock("node:tty", async () => {
     },
   };
 });
+
 vi.mock("@t3tools/shared/HostProcess", () => ({ Platform: { defaultValue: io.platform } }));
 
 const originalStdin = Object.getOwnPropertyDescriptor(process, "stdin")!;
@@ -51,11 +64,10 @@ describe("attachConsoleStdin", () => {
   it("releases console reads when the picker pauses stdin before launching an agent", async () => {
     const { attachConsoleStdin, interactiveStdin } = await import("./consoleStdin.ts");
     attachConsoleStdin();
-    const stdin = process.stdin as unknown as {
-      emit(event: string): boolean;
-      _readableState: { reading: boolean };
-      _handle: { reading: boolean; readStop: () => void };
-    };
+
+    // SAFETY: the mocked tty stream carries the private fields Node's own stdin has.
+    const stdin = process.stdin as typeof process.stdin & OpenStdinInternals;
+
     stdin.emit("pause");
     expect(stdin._readableState.reading).toBe(false);
     expect(stdin._handle.reading).toBe(false);
@@ -66,10 +78,10 @@ describe("attachConsoleStdin", () => {
   it("can pause after the reopened stream's handle has been closed", async () => {
     const { attachConsoleStdin } = await import("./consoleStdin.ts");
     attachConsoleStdin();
-    const stdin = process.stdin as unknown as {
-      emit(event: string): boolean;
-      _handle: undefined;
-    };
+
+    // SAFETY: the mocked tty stream carries the private fields Node's own stdin has.
+    const stdin = process.stdin as typeof process.stdin & ClosedStdinInternals;
+
     stdin._handle = undefined;
     expect(() => stdin.emit("pause")).not.toThrow();
   });
@@ -97,8 +109,11 @@ describe("attachConsoleStdin", () => {
     "leaves %s alone",
     async (scenario) => {
       if (scenario === "console input") io.isatty.mockReturnValue(true);
+
       if (scenario === "redirected output") io.isatty.mockReturnValue(false);
+
       if (scenario === "unmarked process") delete process.env.T3CODE_DESKTOP_CLI_LAUNCHER;
+
       if (scenario === "non-Windows") io.platform.mockReturnValue("darwin");
       const { attachConsoleStdin, interactiveStdin } = await import("./consoleStdin.ts");
       expect(attachConsoleStdin()).toBeUndefined();

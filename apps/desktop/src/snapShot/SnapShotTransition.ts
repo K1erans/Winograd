@@ -34,6 +34,7 @@ function snapShotAnimationDurationMs(
     source.x + source.width / 2 - target.x - target.width / 2,
     source.y + source.height / 2 - target.y - target.height / 2,
   );
+
   return (
     MAX_DURATION_MS -
     (MAX_DURATION_MS - MIN_DURATION_MS) * Math.exp(-distance / DURATION_DISTANCE_SCALE)
@@ -73,6 +74,7 @@ function snapShotAnimationOverlayBounds(
   let top = first.y;
   let right = first.x + first.width;
   let bottom = first.y + first.height;
+
   for (const display of displays.slice(1)) {
     const bounds = display.bounds;
     left = Math.min(left, bounds.x);
@@ -80,6 +82,7 @@ function snapShotAnimationOverlayBounds(
     right = Math.max(right, bounds.x + bounds.width);
     bottom = Math.max(bottom, bounds.y + bounds.height);
   }
+
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
@@ -89,15 +92,17 @@ export function snapShotAnimationDisplayBounds(
   destination: Electron.Rectangle,
 ): Array<Electron.Rectangle> {
   const flight = snapShotAnimationOverlayBounds([{ bounds: source }, { bounds: destination }]);
-  return displays
-    .map((display) => display.bounds)
-    .filter(
-      (bounds) =>
-        bounds.x < flight.x + flight.width &&
-        bounds.x + bounds.width > flight.x &&
-        bounds.y < flight.y + flight.height &&
-        bounds.y + bounds.height > flight.y,
-    );
+
+  return displays.flatMap((display) => {
+    const bounds = display.bounds;
+
+    return bounds.x < flight.x + flight.width &&
+      bounds.x + bounds.width > flight.x &&
+      bounds.y < flight.y + flight.height &&
+      bounds.y + bounds.height > flight.y
+      ? [bounds]
+      : [];
+  });
 }
 
 function createWindow(
@@ -123,8 +128,10 @@ function createWindow(
       sandbox: true,
     },
   });
+
   if (alwaysOnTopLevel) window.setAlwaysOnTop(true, alwaysOnTopLevel);
   window.setIgnoreMouseEvents(true);
+
   return window;
 }
 
@@ -139,6 +146,7 @@ function transitionHtml(
     width: sourceBounds.width,
     height: sourceBounds.height,
   };
+
   return `<!doctype html><style>
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}
 #card{position:absolute;left:${source.x}px;top:${source.y}px;width:${source.width}px;height:${source.height}px;contain:strict;overflow:hidden;border-radius:12px;background:#fff;box-shadow:0 24px 70px rgba(0,0,0,.24);transform-origin:center;will-change:transform}
@@ -227,6 +235,7 @@ export class SnapShotTransition {
   ): Promise<void> {
     this.dispose();
     const sourceDisplay = Electron.screen.getDisplayMatching(source);
+
     const requestedBounds = this.boundOverlayToCaptureDisplays
       ? snapShotAnimationDisplayBounds(
           [
@@ -237,12 +246,14 @@ export class SnapShotTransition {
           destinationWindowBounds ?? source,
         )
       : [snapShotAnimationOverlayBounds(Electron.screen.getAllDisplays())];
+
     const active: ActiveTransition = {
       id,
       source,
       snapshotDataUrl,
       overlays: [],
     };
+
     active.timer = Effect.runFork(
       Effect.sleep(TIMEOUT_MS).pipe(
         Effect.andThen(
@@ -253,6 +264,7 @@ export class SnapShotTransition {
       ),
     );
     this.active = active;
+
     try {
       await this.showOverlays(active, requestedBounds, flash);
     } catch (error) {
@@ -267,6 +279,7 @@ export class SnapShotTransition {
     flash: boolean,
   ): Promise<void> {
     const overlays: ActiveTransition["overlays"] = [];
+
     try {
       for (const bounds of requestedBounds) {
         const window = createWindow(bounds, this.alwaysOnTopLevel);
@@ -274,12 +287,14 @@ export class SnapShotTransition {
         active.overlays.push(overlay);
         overlays.push(overlay);
       }
+
       await Promise.all(
         overlays.map(async (overlay) => {
           await overlay.window.loadURL(
             "data:text/html;charset=utf-8," +
               encodeURIComponent(transitionHtml(active.source, overlay.bounds, flash)),
           );
+
           if (this.active === active && !overlay.window.isDestroyed()) {
             await overlay.window.webContents.executeJavaScript(
               `window.setCaptureSnapshot(${JSON.stringify(active.snapshotDataUrl)})`,
@@ -287,11 +302,14 @@ export class SnapShotTransition {
           }
         }),
       );
+
       for (const overlay of overlays) {
         if (this.active !== active) return;
+
         if (overlay.window.isDestroyed()) continue;
         this.showWindow(overlay.window);
         const bounds = overlay.window.getBounds();
+
         if (
           bounds.x !== overlay.bounds.x ||
           bounds.y !== overlay.bounds.y ||
@@ -309,6 +327,7 @@ export class SnapShotTransition {
           );
         }
       }
+
       if (this.waitForCompositorFrame) {
         // Renderer frames alone can leave a transparent gap; composite the snapshot before revealing T3.
         await Promise.all(
@@ -318,7 +337,9 @@ export class SnapShotTransition {
           }),
         );
       }
+
       if (this.active !== active) return;
+
       if (flash) {
         await Promise.all(
           overlays.map(async (overlay) => {
@@ -333,14 +354,18 @@ export class SnapShotTransition {
       for (const overlay of overlays) {
         if (!overlay.window.isDestroyed()) overlay.window.destroy();
       }
+
       throw error;
     }
   }
 
   animateTo(id: string, destination: SnapShotAnimationDestination): void {
     const active = this.active;
+
     if (!active || active.id !== id) return;
+
     if (destination.details) active.details = destination.details;
+
     if (active.flight) {
       if (destination.details) {
         for (const overlay of active.overlays) {
@@ -352,8 +377,10 @@ export class SnapShotTransition {
             .catch(() => undefined);
         }
       }
+
       return;
     }
+
     active.flight = this.runFlight(active, destination).finally(() => {
       active.landed = true;
     });
@@ -364,6 +391,7 @@ export class SnapShotTransition {
     destination: SnapShotAnimationDestination,
   ): Promise<void> {
     if (this.active !== active) return;
+
     if (this.boundOverlayToCaptureDisplays) {
       const missingBounds = snapShotAnimationDisplayBounds(
         Electron.screen.getAllDisplays(),
@@ -380,12 +408,15 @@ export class SnapShotTransition {
               overlay.requestedBounds.height === bounds.height,
           ),
       );
+
       if (missingBounds.length > 0) {
         await this.showOverlays(active, missingBounds, false).catch(() => undefined);
       }
     }
+
     if (this.active !== active) return;
     const durationMs = snapShotAnimationDurationMs(active.source, destination.frame);
+
     const prepared = await Promise.allSettled(
       active.overlays.map(async (overlay) => {
         if (overlay.window.isDestroyed()) return;
@@ -405,20 +436,25 @@ export class SnapShotTransition {
             durationMs,
           })})`,
         );
+
         if (this.active !== active || overlay.window.isDestroyed()) return;
+
         if (this.waitForCompositorFrame) {
           // Read back one pixel to flush compositor work before starting any display's animation clock.
           await overlay.window.webContents.capturePage({ x: 0, y: 0, width: 1, height: 1 });
         }
+
         return overlay;
       }),
     );
+
     if (this.active !== active) return;
     await Promise.allSettled(
       prepared.map((result) => {
         if (result.status !== "fulfilled" || !result.value || result.value.window.isDestroyed()) {
           return;
         }
+
         return result.value.window.webContents.executeJavaScript("window.playCaptureTransition()");
       }),
     );
@@ -426,14 +462,17 @@ export class SnapShotTransition {
 
   async waitForLanding(id: string): Promise<void> {
     const active = this.active;
+
     if (!active || active.id !== id) return;
     await active.flight?.catch(() => undefined);
   }
 
   async complete(id: string): Promise<void> {
     const active = this.active;
+
     if (!active || active.id !== id) return;
     await this.waitForLanding(id);
+
     if (this.active === active) this.dispose();
   }
 
@@ -444,8 +483,10 @@ export class SnapShotTransition {
   dispose(): void {
     const active = this.active;
     this.active = undefined;
+
     if (!active) return;
     active.timer?.interruptUnsafe();
+
     for (const overlay of active.overlays) {
       if (!overlay.window.isDestroyed()) overlay.window.destroy();
     }

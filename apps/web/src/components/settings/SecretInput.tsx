@@ -17,6 +17,7 @@ export function SecretInput({
   ...props
 }: SecretInputProps) {
   const gt = useGT();
+
   const shared = {
     ...props,
     type: "password" as const,
@@ -26,6 +27,7 @@ export function SecretInput({
       ? gt("Stored secret, enter a new value to replace")
       : (placeholder ?? gt("Not set")),
   };
+
   if (onCommit) {
     return (
       <DraftInput
@@ -37,5 +39,6 @@ export function SecretInput({
       />
     );
   }
+
   return <Input {...shared} />;
 }

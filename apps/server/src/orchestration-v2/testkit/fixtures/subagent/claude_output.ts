@@ -66,10 +66,12 @@ export function assertClaudeSubagentOutput(
         subagent.result?.includes("ES2022"),
     ),
   );
+
   for (const subagent of projection.subagents) {
     const expectedProgress = subagent.prompt.includes("package.json")
       ? "Summarizing package.json"
       : "Reading tsconfig.json";
+
     assert.equal(subagent.origin, "provider_native");
     assert.equal(subagent.createdBy, "agent");
     assert.equal(subagent.driver, "claudeAgent");
@@ -79,6 +81,7 @@ export function assertClaudeSubagentOutput(
     assert.isNotNull(subagent.childThreadId);
     assert.isNotNull(subagent.nativeTaskRef);
     assert.isNotNull(subagent.completedAt);
+
     if (subagent.childThreadId === null) {
       throw new Error(`Subagent ${subagent.id} is missing its child thread`);
     }
@@ -113,10 +116,13 @@ export function assertClaudeSubagentOutput(
     const parentItem = projection.turnItems.find(
       (item) => item.type === "subagent" && item.subagentId === subagent.id,
     );
+
     assert.isDefined(parentItem);
+
     if (parentItem?.type !== "subagent") {
       throw new Error(`Missing parent lifecycle item for subagent ${subagent.id}`);
     }
+
     assert.equal(parentItem.progress, expectedProgress);
   }
 }

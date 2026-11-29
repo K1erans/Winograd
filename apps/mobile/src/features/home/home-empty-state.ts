@@ -16,6 +16,7 @@ export function deriveHomeEmptyState(
   resolve: MessageResolver = m,
 ): HomeEmptyState {
   const emptyState = deriveEmptyState(catalogState, projectCount, resolve);
+
   return {
     ...emptyState,
     showsAddEnvironment: !emptyState.loading && !catalogState.hasReadyEnvironment,

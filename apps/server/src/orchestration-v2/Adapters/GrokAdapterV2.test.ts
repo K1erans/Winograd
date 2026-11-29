@@ -28,6 +28,7 @@ import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
@@ -51,7 +52,8 @@ import {
   GROK_ACP_INITIALIZE_META,
 } from "@t3tools/provider-grok/testing";
 
-import { makeAcpReplayRuntime, type AcpReplayTranscript } from "./AcpAdapterV2.testkit.ts";
+import { createAcpReplayRuntime, type AcpReplayTranscript } from "./AcpAdapterV2.testkit.ts";
+import { Predicate } from "effect";
 
 const LAUNCH_TEST_GROK_SETTINGS = Schema.decodeSync(GrokSettings)({
   binaryPath: "grok-launch-test",
@@ -80,55 +82,69 @@ function runtimePolicy(input: {
   readonly approvalPolicy?: unknown;
   readonly sandboxPolicy?: unknown;
 }) {
-  return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  const policy: Types.Mutable<ProviderAdapter.ProviderAdapterV2RuntimePolicy> = {
     runtimeMode: input.runtimeMode,
     interactionMode: "default",
     cwd: "/workspace",
-    ...(input.approvalPolicy === undefined ? {} : { approvalPolicy: input.approvalPolicy }),
-    ...(input.sandboxPolicy === undefined ? {} : { sandboxPolicy: input.sandboxPolicy }),
-  });
+  };
+
+  if (input.approvalPolicy !== undefined) policy.approvalPolicy = input.approvalPolicy;
+
+  if (input.sandboxPolicy !== undefined) policy.sandboxPolicy = input.sandboxPolicy;
+
+  return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make(policy);
 }
+
+type GrokFlavorOptions = Parameters<typeof makeGrokAcpAdapterFlavor>[0];
+
+const stubGrokFlavorFields: Partial<GrokFlavorOptions> = {
+  makeRuntime: () => Effect.never,
+};
+
+// SAFETY: these tests only call pure flavor hooks, which never reach makeRuntime or other options.
+const stubGrokFlavorOptions = stubGrokFlavorFields as GrokFlavorOptions;
 
 describe("GrokAdapterV2 capabilities", () => {
   it("rejects invalid Grok context metadata and ignores aggregate turn usage", () => {
-    const flavor = makeGrokAcpAdapterFlavor(
-      {
-        makeRuntime: () => Effect.never,
-      } as unknown as Parameters<typeof makeGrokAcpAdapterFlavor>[0],
-      "/home/ada",
-    );
+    const flavor = makeGrokAcpAdapterFlavor(stubGrokFlavorOptions, "/home/ada");
+
     assert.isDefined(flavor.extractContextUsage);
+
     for (const totalTokens of [-1, 1.5, "42000", Number.MAX_SAFE_INTEGER + 1]) {
-      const notification = {
+      const notification: EffectAcpSchema.SessionNotification = {
         sessionId: "grok-context-session",
         update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" } },
         _meta: { totalTokens },
-      } as unknown as EffectAcpSchema.SessionNotification;
+      };
+
       assert.isUndefined(flavor.extractContextUsage(notification));
     }
-    const aggregateUsage = {
+
+    const aggregateUsage: EffectAcpSchema.SessionNotification = {
       sessionId: "grok-context-session",
       update: {
-        sessionUpdate: "turn_completed",
-        usage: { inputTokens: 90_000, outputTokens: 2_000, modelCalls: 12 },
+        sessionUpdate: "_t3_unknown",
+        originalSessionUpdate: "turn_completed",
+        raw: {
+          sessionUpdate: "turn_completed",
+          usage: { inputTokens: 90_000, outputTokens: 2_000, modelCalls: 12 },
+        },
       },
-    } as unknown as EffectAcpSchema.SessionNotification;
+    };
+
     assert.isUndefined(flavor.extractContextUsage(aggregateUsage));
   });
 
   it("preserves Grok's rate-limit stop and distinguishes other prompt failures", () => {
-    const flavor = makeGrokAcpAdapterFlavor(
-      {
-        makeRuntime: () => Effect.never,
-      } as unknown as Parameters<typeof makeGrokAcpAdapterFlavor>[0],
-      "/home/ada",
-    );
+    const flavor = makeGrokAcpAdapterFlavor(stubGrokFlavorOptions, "/home/ada");
+
     const limit = flavor.promptFailure?.(
       new EffectAcpErrors.AcpRequestError({
         code: xAiRateLimitedErrorCode,
         errorMessage: "Grok usage limit reached. Try again later.",
       }),
     );
+
     assert.equal(limit?.class, "usage_limit");
     assert.equal(limit?.code, String(xAiRateLimitedErrorCode));
     assert.equal(limit?.message, "Grok usage limit reached. Try again later.");
@@ -148,12 +164,8 @@ describe("GrokAdapterV2 capabilities", () => {
   });
 
   it("terminalizes only foreground tools under the actual Grok flavor", () => {
-    const flavor = makeGrokAcpAdapterFlavor(
-      {
-        makeRuntime: () => Effect.never,
-      } as unknown as Parameters<typeof makeGrokAcpAdapterFlavor>[0],
-      "/home/ada",
-    );
+    const flavor = makeGrokAcpAdapterFlavor(stubGrokFlavorOptions, "/home/ada");
+
     const foreground = {
       toolCallId: "foreground-1",
       title: "Terminal",
@@ -163,6 +175,7 @@ describe("GrokAdapterV2 capabilities", () => {
         rawOutput: { type: "Bash", exit_code: 0 },
       },
     };
+
     const monitor = {
       toolCallId: "monitor-1",
       title: "Monitor",
@@ -175,6 +188,7 @@ describe("GrokAdapterV2 capabilities", () => {
         },
       },
     };
+
     const subagent = {
       toolCallId: "subagent-1",
       title: "Task",
@@ -201,6 +215,7 @@ describe("ACP permission policy", () => {
       approvalPolicy: "never",
       sandboxPolicy: { type: "readOnly" },
     });
+
     assert.equal(acpPermissionDisposition(policy, permissionRequest("execute")), "deny");
     assert.equal(acpPermissionDisposition(policy, permissionRequest("edit")), "deny");
     assert.equal(acpPermissionDisposition(policy, permissionRequest("read")), "allow");
@@ -237,9 +252,7 @@ describe("ACP permission policy", () => {
 
 describe("Grok permission prompts", () => {
   const disposition = makeGrokAcpAdapterFlavor(
-    {
-      makeRuntime: () => Effect.never,
-    } as unknown as Parameters<typeof makeGrokAcpAdapterFlavor>[0],
+    stubGrokFlavorOptions,
     "/home/ada",
   ).permissionDisposition;
 
@@ -248,11 +261,13 @@ describe("Grok permission prompts", () => {
       disposition?.(runtimePolicy({ runtimeMode: "auto" }), permissionRequest("read")),
       "ask",
     );
+
     const readOnly = runtimePolicy({
       runtimeMode: "auto",
       approvalPolicy: "never",
       sandboxPolicy: { type: "readOnly" },
     });
+
     assert.equal(disposition?.(readOnly, permissionRequest("execute")), "deny");
     assert.equal(
       disposition?.(runtimePolicy({ runtimeMode: "approval-required" }), permissionRequest("edit")),
@@ -265,6 +280,7 @@ describe("Grok launch permission mode", () => {
   const layerHost = TestProviderHost.layer().pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+
   const layerTest = Layer.mergeAll(
     NodeServices.layer,
     NodeCrypto.layer,
@@ -276,17 +292,23 @@ describe("Grok launch permission mode", () => {
   const launchArgs = (runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy) =>
     Effect.gen(function* () {
       const launches: Array<ReadonlyArray<string>> = [];
+
       const childProcessSpawner = ChildProcessSpawner.make((command) => {
-        if (command._tag === "StandardCommand") launches.push(command.args.map(String));
+        if (Predicate.isTagged(command, "StandardCommand")) launches.push(command.args.map(String));
+
+        const notFound: PlatformError.SystemErrorTag = "NotFound";
+
         return Effect.fail(
           PlatformError.systemError({
-            _tag: "NotFound",
+            _tag: notFound,
             module: "grok-launch-test",
             method: "spawn",
           }),
         );
       });
+
       const instanceId = ProviderInstanceId.make("grok-launch-test");
+
       const adapter = yield* makeGrokAdapterV2({
         instanceId,
         settings: LAUNCH_TEST_GROK_SETTINGS,
@@ -294,6 +316,7 @@ describe("Grok launch permission mode", () => {
         hostPlatform: "darwin",
         selfInvocation: yield* resolveSelfInvocation(),
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner));
+
       yield* adapter
         .openSession({
           threadId: ThreadId.make("grok-launch-test"),
@@ -302,6 +325,7 @@ describe("Grok launch permission mode", () => {
           runtimePolicy,
         })
         .pipe(Effect.scoped, Effect.ignore);
+
       return launches;
     }).pipe(Effect.provideService(HostProcess.Platform, "darwin"), Effect.provide(layerTest));
 
@@ -337,8 +361,10 @@ describe("Grok launch permission mode", () => {
       const now = yield* DateTime.now;
       const threadId = ThreadId.make("grok-launch-test");
       const modelSelection = { instanceId, model: "grok-build" } as const;
+
       const resolved = yield* Effect.gen(function* () {
         const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
+
         return yield* runtimePolicy.resolve({
           thread: {
             createdBy: "user",
@@ -381,6 +407,7 @@ describe("Grok launch permission mode", () => {
             ),
             Layer.provide(
               Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+                // SAFETY: the launch path only reads the instance snapshot.
                 getInstance: () =>
                   Effect.succeed({
                     snapshot: { getSnapshot: Effect.succeed(snapshot) },
@@ -390,6 +417,7 @@ describe("Grok launch permission mode", () => {
           ),
         ),
       );
+
       assert.equal(resolved.runtimeMode, "approval-required");
       assert.deepEqual(yield* launchArgs(resolved), [
         ["--permission-mode", "default", "agent", "stdio"],
@@ -402,6 +430,7 @@ describe("Grok native questions", () => {
   const layerHost = TestProviderHost.layer().pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+
   const layerTest = Layer.mergeAll(
     NodeServices.layer,
     NodeCrypto.layer,
@@ -416,6 +445,7 @@ describe("Grok native questions", () => {
       const path = yield* Path.Path;
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "grok-context-" });
+
       const transcript: AcpReplayTranscript = {
         provider: GROK_PROVIDER,
         protocol: "acp.ndjson-jsonrpc",
@@ -498,19 +528,23 @@ describe("Grok native questions", () => {
           },
         ],
       };
+
       const statusPath = path.join(workspace, "status.json");
+
       const scriptPath = yield* path.fromFileUrl(
         new URL("../../../scripts/acp-replay-agent.ts", import.meta.url),
       );
+
       const instanceId = ProviderInstanceId.make("grok-context");
       const threadId = ThreadId.make("grok-context-thread");
+
       const adapter = yield* makeGrokAdapterV2({
         instanceId,
         settings: LAUNCH_TEST_GROK_SETTINGS,
         environment: {},
         hostPlatform: "darwin",
         selfInvocation: yield* resolveSelfInvocation(),
-        makeRuntime: makeAcpReplayRuntime({
+        makeRuntime: createAcpReplayRuntime({
           transcript,
           statusPath,
           scriptPath,
@@ -519,23 +553,28 @@ describe("Grok native questions", () => {
           initializeMeta: GROK_ACP_INITIALIZE_META,
         }),
       });
+
       const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "approval-required",
         interactionMode: "default",
         cwd: workspace,
       });
+
       const modelSelection = { instanceId, model: "grok-build" };
+
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("grok-context-provider-session"),
         modelSelection,
         runtimePolicy: policy,
       });
+
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy: policy,
       });
+
       const terminal = yield* Deferred.make<void>();
       let contextUsage: unknown;
       yield* runtime.events.pipe(
@@ -543,7 +582,9 @@ describe("Grok native questions", () => {
           if (event.type === "provider_thread.updated") {
             contextUsage = event.providerThread.contextUsage;
           }
+
           if (event.type === "turn.terminal") return Deferred.succeed(terminal, undefined);
+
           return Effect.void;
         }),
         Effect.forkScoped,
@@ -602,6 +643,7 @@ describe("Grok native questions", () => {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "grok-multi-select-" });
       const questionText = "Which changes should be included?";
+
       const transcript: AcpReplayTranscript = {
         provider: GROK_PROVIDER,
         protocol: "acp.ndjson-jsonrpc",
@@ -698,19 +740,23 @@ describe("Grok native questions", () => {
           },
         ],
       };
+
       const statusPath = path.join(workspace, "status.json");
+
       const scriptPath = yield* path.fromFileUrl(
         new URL("../../../scripts/acp-replay-agent.ts", import.meta.url),
       );
+
       const instanceId = ProviderInstanceId.make("grok-multi-select");
       const threadId = ThreadId.make("grok-multi-select-thread");
+
       const adapter = yield* makeGrokAdapterV2({
         instanceId,
         settings: LAUNCH_TEST_GROK_SETTINGS,
         environment: {},
         hostPlatform: "darwin",
         selfInvocation: yield* resolveSelfInvocation(),
-        makeRuntime: makeAcpReplayRuntime({
+        makeRuntime: createAcpReplayRuntime({
           transcript,
           statusPath,
           scriptPath,
@@ -719,23 +765,28 @@ describe("Grok native questions", () => {
           initializeMeta: GROK_ACP_INITIALIZE_META,
         }),
       });
+
       const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "approval-required",
         interactionMode: "default",
         cwd: workspace,
       });
+
       const modelSelection = { instanceId, model: "grok-build" };
+
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("grok-multi-select-session"),
         modelSelection,
         runtimePolicy: policy,
       });
+
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy: policy,
       });
+
       const question = yield* Deferred.make<OrchestrationV2UserInputQuestion>();
       const request = yield* Deferred.make<OrchestrationV2RuntimeRequest>();
       const terminal = yield* Deferred.make<void>();
@@ -747,9 +798,12 @@ describe("Grok native questions", () => {
             event.turnItem.questions[0]
           )
             return Deferred.succeed(question, event.turnItem.questions[0]);
+
           if (event.type === "runtime_request.updated")
             return Deferred.succeed(request, event.runtimeRequest);
+
           if (event.type === "turn.terminal") return Deferred.succeed(terminal, undefined);
+
           return Effect.void;
         }),
         Effect.forkScoped,

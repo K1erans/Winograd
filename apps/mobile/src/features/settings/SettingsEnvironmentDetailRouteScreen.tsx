@@ -63,16 +63,20 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const connections = useRemoteConnections();
+
   const environment = connections.connectedEnvironments.find(
     (entry) => entry.environmentId === environmentId,
   );
+
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const session = useAtomValue(environmentSession.sessionStateValueAtom(environmentId));
   const sessionResult = useAtomValue(environmentSession.sessionStateAtom(environmentId));
   const updateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
+
   const outdated =
     useAtomValue(environmentPresentations.presentationAtom(environmentId))?.entry
       .serverUpdateRequired === true;
+
   const updateServer = useAtomCommand(serverEnvironment.updateServer);
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders);
@@ -81,20 +85,26 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
   const [releaseCheck, checkRelease] = useAtom(environmentReleaseCheckAtom(environmentId), {
     mode: "promiseExit",
   });
+
   const release = releaseCheckValue(releaseCheck);
 
   const connected = environment?.isEnabled === true && environment.connectionState === "connected";
+
   const allowed =
     !AsyncResult.isFailure(sessionResult) && canMaintainEnvironment(session, connected);
+
   const running = updateState.status === "running";
+
   const providerBusy =
     config?.providers.some(
       (provider) =>
         provider.updateState?.status === "running" || provider.updateState?.status === "queued",
     ) ?? false;
+
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const busy = !connected || pending !== null || running || providerBusy;
@@ -116,6 +126,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
     const result = await settlePromise(action);
     pendingRef.current = false;
     setPending(null);
+
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       setError(
@@ -128,6 +139,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
 
   function requestServerUpdate() {
     const targetVersion = checkedRelease?.targetVersion;
+
     if (disabled || !targetVersion || !capabilities || !supportsEnvironmentUpdate(capabilities))
       return;
     Dialog.alert(
@@ -159,10 +171,12 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 )
               )
                 return;
+
               const result = await updateServer({
                 environmentId,
                 input: { targetVersion },
               });
+
               if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
               setNotice(gt("Updated to {version}.", { version: result.value.targetVersion }));
             }),
@@ -186,6 +200,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
           instanceId: provider.instanceId,
         },
       });
+
       if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
     });
   }
@@ -323,6 +338,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                         const fromVersion = config.environment.serverVersion;
                         void run("check", async () => {
                           const exit = await checkRelease(async () => fromVersion);
+
                           // `run` owns the error message, so a failed lookup rethrows to it.
                           if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
                         });
@@ -352,10 +368,12 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       void run("refresh", async () => {
                         if (!readEnvironmentScope(environmentId, AuthOrchestrationReadScope))
                           return;
+
                         const result = await refreshProviders({
                           environmentId,
                           input: { refreshModels: true, reloadSecrets: true },
                         });
+
                         if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
                         setNotice(gt("Provider status refreshed."));
                       });

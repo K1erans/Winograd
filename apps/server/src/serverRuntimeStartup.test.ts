@@ -47,6 +47,7 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
+import { Match } from "effect";
 
 it.effect.each([
   "disabled-codex",
@@ -57,10 +58,13 @@ it.effect.each([
 ] as const)("keeps bootstrap launch failures separate from project failures: %s", (scenario) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("bootstrap-project");
+
     const instanceId = ProviderInstanceId.make(
       scenario === "disabled-default" ? "custom" : "codex",
     );
+
     const events: ServerLifecycleStreamEvent[] = [];
+
     const recovery = {
       terminalizedRuns: 0,
       stoppedSessions: 0,
@@ -68,7 +72,9 @@ it.effect.each([
       retiredEffects: 0,
       requeuedEffects: 0,
     };
+
     const imports = { importedThreadCount: 0, importedMessageCount: 0 };
+
     const dependencies = Layer.mergeAll(
       NodeCrypto.layer,
       Path.layer,
@@ -125,6 +131,7 @@ it.effect.each([
           Effect.sync(() => {
             const published = { ...event, sequence: events.length + 1 };
             events.push(published);
+
             return published;
           }),
       }),
@@ -156,30 +163,32 @@ it.effect.each([
       Layer.mock(ProjectStore.ProjectStoreV2)({}),
       Layer.mock(ProjectService.ProjectService)({
         bootstrap: () =>
-          scenario === "project-failure"
-            ? Effect.die("project bootstrap failed")
-            : scenario === "project-refused"
-              ? Effect.fail(
-                  new ProjectService.ProjectInvalidError({ projectId, detail: "refused folder" }),
-                )
-              : Effect.succeed({
-                  created: true,
-                  project: {
-                    id: projectId,
-                    title: "Project",
-                    workspaceRoot: "/bootstrap-project",
-                    repositoryIdentity: null,
-                    faviconPath: null,
-                    scripts: [],
-                    createdAt: "2026-01-01T00:00:00Z",
-                    updatedAt: "2026-01-01T00:00:00Z",
-                    deletedAt: null,
-                    defaultModelSelection:
-                      scenario === "disabled-default"
-                        ? { instanceId, model: "custom-model" }
-                        : null,
-                  },
-                }),
+          Match.value(scenario).pipe(
+            Match.when("project-failure", () => Effect.die("project bootstrap failed")),
+            Match.when("project-refused", () =>
+              Effect.fail(
+                new ProjectService.ProjectInvalidError({ projectId, detail: "refused folder" }),
+              ),
+            ),
+            Match.orElse(() =>
+              Effect.succeed({
+                created: true,
+                project: {
+                  id: projectId,
+                  title: "Project",
+                  workspaceRoot: "/bootstrap-project",
+                  repositoryIdentity: null,
+                  faviconPath: null,
+                  scripts: [],
+                  createdAt: "2026-01-01T00:00:00Z",
+                  updatedAt: "2026-01-01T00:00:00Z",
+                  deletedAt: null,
+                  defaultModelSelection:
+                    scenario === "disabled-default" ? { instanceId, model: "custom-model" } : null,
+                },
+              }),
+            ),
+          ),
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
         countThreads: () => Effect.succeed(0),
@@ -188,6 +197,7 @@ it.effect.each([
       Layer.mock(ThreadLaunch.ThreadLaunchService)({
         launch: (input) => {
           assert.equal(input.modelSelection.instanceId, instanceId);
+
           return scenario === "launch-failure"
             ? Effect.fail(
                 new ThreadLaunch.ThreadLaunchError({
@@ -221,16 +231,19 @@ it.effect.each([
         address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
       }),
     );
+
     yield* Effect.gen(function* () {
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       yield* startup.markHttpListening;
       const ready = yield* Effect.exit(startup.awaitCommandReady);
       assert.equal(Exit.isSuccess(ready), scenario !== "project-failure");
       const welcome = events.find((event) => event.type === "welcome");
+
       if (scenario === "project-failure") {
         assert.isUndefined(welcome);
       } else {
         assert.isDefined(welcome);
+
         if (welcome?.type === "welcome") {
           assert.equal(
             welcome.payload.bootstrapProjectId,
@@ -269,6 +282,7 @@ it.effect("queues commands until startup signals readiness", () =>
   Effect.gen(function* () {
     const gate = yield* ServerRuntimeStartup.makeCommandGate;
     const count = yield* Ref.make(0);
+
     const queued = yield* gate
       .enqueueCommand(Ref.updateAndGet(count, (value) => value + 1))
       .pipe(Effect.forkScoped);
@@ -306,28 +320,37 @@ it.effect("enqueueCommand fails queued work when readiness fails", () =>
 it.effect("automatic pull only updates enabled, behind, clean default-branch checkouts", () =>
   Effect.gen(function* () {
     const pulled: string[] = [];
-    const git = {
+
+    const git = Layer.mock(GitVcsDriver.GitVcsDriver)({
       statusDetails: (cwd: string) =>
-        Effect.succeed({
-          isRepo: true,
-          isDefaultBranch: cwd !== "/feature",
-          hasUpstream: true,
-          hasWorkingTreeChanges: cwd === "/dirty",
-          aheadCount: cwd === "/ahead" ? 1 : 0,
-          behindCount: cwd === "/current" ? 0 : 1,
-        } as never),
+        Effect.succeed(
+          // SAFETY: autoPullProjects reads only these status fields when deciding whether to pull.
+          {
+            isRepo: true,
+            isDefaultBranch: cwd !== "/feature",
+            hasUpstream: true,
+            hasWorkingTreeChanges: cwd === "/dirty",
+            aheadCount: cwd === "/ahead" ? 1 : 0,
+            behindCount: cwd === "/current" ? 0 : 1,
+          } as never,
+        ),
       pullCurrentBranch: (cwd: string) =>
         Effect.sync(() => {
           pulled.push(cwd);
+
           return {
             status: "pulled" as const,
             refName: "main",
             upstreamRef: "origin/main",
           };
         }),
-    } as unknown as GitVcsDriver.GitVcsDriver["Service"];
-    const project = (workspaceRoot: string) =>
-      ({ id: ProjectId.make(workspaceRoot), workspaceRoot }) as never;
+    });
+
+    const project = (workspaceRoot: string) => ({
+      id: ProjectId.make(workspaceRoot),
+      workspaceRoot,
+    });
+
     const overrides = (entries: Record<string, boolean>) => ({
       ...DEFAULT_SERVER_SETTINGS,
       projectSettingsOverrides: Object.fromEntries(
@@ -355,7 +378,7 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         "/feature": true,
         "/disabled": false,
       }),
-    ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
+    ).pipe(Effect.provide(git));
 
     assert.deepStrictEqual(pulled, ["/clean"]);
 
@@ -363,7 +386,7 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     yield* ServerRuntimeStartup.autoPullProjects(
       [project("/inherited"), project("/opted-out"), project("/dirty")],
       { ...overrides({ "/opted-out": false }), defaultAutoPull: true },
-    ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
+    ).pipe(Effect.provide(git));
     assert.deepStrictEqual(pulled, ["/inherited"]);
   }),
 );

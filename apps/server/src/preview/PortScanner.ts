@@ -29,6 +29,7 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { Predicate } from "effect";
 
 export class PortDiscovery extends Context.Service<
   PortDiscovery,
@@ -97,6 +98,7 @@ const SOCKET_OWNER_ATTEMPTS = 3;
 const WINDOWS_LISTENER_TIMEOUT_MS = 5_000;
 const WEB_PROBE_TIMEOUT = Duration.seconds(1);
 const WEB_PROBE_CACHE_TTL_MS = Duration.toMillis(Duration.seconds(15));
+
 /** Bounds how long a cached Windows image name can outlive its process if Windows reuses the PID. */
 const WINDOWS_PROCESS_NAME_TTL_MS = Duration.toMillis(Duration.seconds(60));
 const WINDOWS_PROCESS_NAME_CONCURRENCY = 4;
@@ -169,8 +171,11 @@ const terminalOwnerKey = (owner: {
 const parseConfiguredUrl = (raw: string): URL | null => {
   try {
     const url = new URL(raw);
+
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+
     if (!isLoopbackHost(url.hostname)) return null;
+
     return url;
   } catch {
     return null;
@@ -186,6 +191,7 @@ const urlPort = (url: URL): number =>
 const webProbeCacheKey = (raw: string): string => {
   const url = new URL(raw);
   url.hash = "";
+
   return url.href;
 };
 
@@ -193,11 +199,13 @@ const normalizeConfiguredUrls = (urls: ReadonlyArray<string>): ReadonlyArray<str
   ...new Set(
     urls
       .slice(0, CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS)
+      .values()
       .filter((raw) => raw.length <= PREVIEW_URL_MAX_LENGTH)
-      .map(parseConfiguredUrl)
+      .map((raw) => parseConfiguredUrl(raw))
       .filter((url): url is URL => url !== null && url.href.length <= PREVIEW_URL_MAX_LENGTH)
       .map((url) => {
         if (url.hostname === "0.0.0.0") url.hostname = "localhost";
+
         return url.href;
       })
       .filter((url) => url.length <= PREVIEW_URL_MAX_LENGTH),
@@ -210,22 +218,29 @@ const projectWebProbeSnapshot = (
 ): ReadonlyArray<DiscoveredLocalServer> => {
   const visibleByServer = new Map<string, DiscoveredLocalServer>();
   const firstConfiguredByServer = new Map<string, string>();
+
   for (const raw of normalizeConfiguredUrls(configuredUrls)) {
     const url = new URL(raw);
     const port = urlPort(url);
     const serverKey = localServerKey(url.hostname, port);
+
     if (!firstConfiguredByServer.has(serverKey)) firstConfiguredByServer.set(serverKey, raw);
+
     if (visibleByServer.has(serverKey)) continue;
     const configured = snapshot.configured.get(webProbeCacheKey(raw));
+
     if (configured) visibleByServer.set(serverKey, { ...configured, url: raw });
   }
+
   // An owned listener whose configured check failed still opens at this caller's configured URL.
   for (const server of snapshot.discovered) {
     const key = localServerKey(server.host, server.port);
+
     if (visibleByServer.has(key)) continue;
     const configuredUrl = firstConfiguredByServer.get(key);
     visibleByServer.set(key, configuredUrl ? { ...server, url: configuredUrl } : server);
   }
+
   return [...visibleByServer.values()].toSorted((left, right) => left.port - right.port);
 };
 
@@ -241,27 +256,33 @@ const parseLsofOutput = (
     if (line.length === 0) continue;
     const tag = line.charAt(0);
     const value = line.slice(1);
+
     if (tag === "p") {
       const parsed = Number.parseInt(value, 10);
       pid = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
       processName = null;
       continue;
     }
+
     if (tag === "c") {
       processName = value.trim() || null;
       continue;
     }
+
     if (tag === "n") {
       const portMatch = parsePortFromLsofName(value);
+
       if (portMatch == null) continue;
       const url = `http://localhost:${portMatch}`;
       const key = `localhost:${portMatch}`;
       const owner = pid === null ? undefined : owners.get(pid);
       const existing = seen.get(key);
+
       if (existing) {
         if (owner === undefined) seen.set(key, { ...existing, ...UNOWNED });
         continue;
       }
+
       seen.set(key, {
         host: "localhost",
         port: portMatch,
@@ -278,14 +299,19 @@ const parseLsofOutput = (
 
 const parsePortFromLsofName = (name: string): number | null => {
   const trimmed = name.split(" ", 1)[0]?.trim() ?? "";
+
   if (trimmed.length === 0) return null;
   const lastColon = trimmed.lastIndexOf(":");
+
   if (lastColon < 0) return null;
   const hostPart = trimmed.slice(0, lastColon);
   const portPart = trimmed.slice(lastColon + 1);
+
   if (!LSOF_LOCAL_HOST_TOKENS.has(hostPart)) return null;
   const port = Number.parseInt(portPart, 10);
+
   if (!Number.isFinite(port) || port <= 0 || port >= 65536) return null;
+
   return port;
 };
 
@@ -295,8 +321,10 @@ const exitedWithError = (result: ProcessRunner.ProcessRunOutput): boolean =>
 const parseTasklistProcessName = (raw: string, pid: number): string | null => {
   for (const line of raw.split(/\r?\n/g)) {
     const match = /^"([^"]*)","(\d+)"/.exec(line.trim());
+
     if (match && Number(match[2]) === pid) return match[1]!.replace(/\.exe$/i, "") || null;
   }
+
   return null;
 };
 
@@ -305,13 +333,16 @@ const discoveredWindowsListeners = (
   owners: ReadonlyMap<number, ServerOwner>,
 ): ReadonlyArray<DiscoveredLocalServer> => {
   const seen = new Map<number, DiscoveredLocalServer>();
+
   for (const { port, pid } of listeners) {
     const owner = pid === null ? undefined : owners.get(pid);
     const existing = seen.get(port);
+
     if (existing) {
       if (owner === undefined) seen.set(port, { ...existing, ...UNOWNED });
       continue;
     }
+
     seen.set(port, {
       host: "localhost",
       port,
@@ -321,6 +352,7 @@ const discoveredWindowsListeners = (
       ...(owner ?? UNOWNED),
     });
   }
+
   return [...seen.values()].toSorted((left, right) => left.port - right.port);
 };
 
@@ -331,8 +363,11 @@ const procLocalAddress = (hex: string): boolean => {
   if (hex.length === 8) {
     return hex === "00000000" || hex === "0100007F";
   }
+
   if (hex.length !== 32) return false;
+
   if (hex === "0".repeat(32) || hex === `${"0".repeat(24)}01000000`) return true;
+
   return hex.startsWith(`${"0".repeat(16)}FFFF0000`) && procLocalAddress(hex.slice(24));
 };
 
@@ -340,16 +375,21 @@ const parseProcNetTcp = (
   raw: string,
 ): ReadonlyArray<{ readonly port: number; readonly inode: string }> => {
   const listeners: Array<{ port: number; inode: string }> = [];
+
   for (const line of raw.split("\n").slice(1)) {
     const fields = line.trim().split(/\s+/);
     const [address, portHex] = fields[1]?.split(":") ?? [];
+
     if (fields[3] !== PROC_TCP_LISTEN || !address || !portHex) continue;
+
     if (!procLocalAddress(address.toUpperCase())) continue;
     const port = Number.parseInt(portHex, 16);
     const inode = fields[9];
+
     if (!Number.isInteger(port) || port <= 0 || port >= 65536 || !inode) continue;
     listeners.push({ port, inode });
   }
+
   return listeners;
 };
 
@@ -357,6 +397,7 @@ const parseProcNetTcp = (
 const lsofProcessIds = (raw: string): ReadonlyArray<number> => {
   const pids = new Set<number>();
   let pid: number | null = null;
+
   for (const line of raw.split("\n")) {
     if (line.startsWith("p")) {
       const parsed = Number.parseInt(line.slice(1), 10);
@@ -369,6 +410,7 @@ const lsofProcessIds = (raw: string): ReadonlyArray<number> => {
       pids.add(pid);
     }
   }
+
   return [...pids];
 };
 
@@ -380,11 +422,13 @@ const DEVTOOLS_PORT_ARGUMENT = /(?:^|[\s\0])--remote-debugging-port=/;
 /** Reads `/proc/<pid>/environ`, whose entries are NUL-separated. */
 const parseProcEnvironThread = (raw: string): ThreadId | null => {
   const prefix = `${AGENT_THREAD_ENV}=`;
+
   const value = raw
     .split("\0")
     .find((entry) => entry.startsWith(prefix))
     ?.slice(prefix.length)
     .trim();
+
   return value ? ThreadId.make(value) : null;
 };
 
@@ -414,6 +458,7 @@ const parseProcStatParent = (raw: string): number | null => {
       .trim()
       .split(" ")[1],
   );
+
   return Number.isInteger(parent) ? parent : null;
 };
 
@@ -427,8 +472,10 @@ const parsePsEnvironmentThreads = (
   launcherPid?: number,
 ): ReadonlyMap<number, AgentListener | null> => {
   const threads = new Map<number, AgentListener | null>();
+
   for (const line of raw.split("\n")) {
     const match = /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line);
+
     if (!match) continue;
     const value = AGENT_THREAD_ASSIGNMENT.exec(match[3]!)?.[1];
     threads.set(
@@ -441,15 +488,19 @@ const parsePsEnvironmentThreads = (
         : null,
     );
   }
+
   return threads;
 };
 
 const parsePsCommandLines = (raw: string): ReadonlyMap<number, string> => {
   const lines = new Map<number, string>();
+
   for (const line of raw.split("\n")) {
     const match = /^\s*(\d+)\s(.*)$/.exec(line);
+
     if (match) lines.set(Number(match[1]), match[2]!);
   }
+
   return lines;
 };
 
@@ -460,12 +511,15 @@ const parseEnvironmentVariables = (
   names: ReadonlyArray<string>,
 ): ReadonlyMap<string, string> => {
   const variables = new Map<string, string>();
+
   for (const entry of raw.split(separator)) {
     const name = names.find((candidate) => entry.startsWith(`${candidate}=`));
+
     if (name !== undefined && !variables.has(name)) {
       variables.set(name, entry.slice(name.length + 1));
     }
   }
+
   return variables;
 };
 
@@ -481,22 +535,28 @@ export const agentCommandsInGroup = (
 ): ReadonlyMap<string, string> => {
   const commands = new Map<string, string>();
   const parent = variables.get(leader.ppid);
+
   // An unreadable parent cannot rule out an inherited name.
   if (parent === undefined) return commands;
+
   for (const [name, command] of variables.get(leader.pid) ?? []) {
     if (command !== "" && parent.get(name) !== command) commands.set(name, command);
   }
+
   return commands;
 };
 
 const parseProcessTable = (raw: string): ReadonlyMap<number, ProcessTableRow> => {
   const rows = new Map<number, ProcessTableRow>();
+
   for (const line of raw.split("\n")) {
     const [pid, ppid, pgid] = line.trim().split(/\s+/).map(Number);
+
     if (Number.isInteger(pid) && Number.isInteger(ppid) && Number.isInteger(pgid)) {
       rows.set(pid!, { pid: pid!, ppid: ppid!, pgid: pgid! });
     }
   }
+
   return rows;
 };
 
@@ -513,9 +573,12 @@ export const stoppableProcessGroup = (
   launcherPid?: number,
 ): number | null => {
   const group = table.get(pid)?.pgid;
+
   if (group === undefined || group <= 1) return null;
   const guarded = new Set([serverPid]);
+
   if (launcherPid !== undefined) guarded.add(launcherPid);
+
   for (
     let parent = table.get(serverPid)?.ppid;
     parent !== undefined && parent > 1 && !guarded.has(parent);
@@ -523,6 +586,7 @@ export const stoppableProcessGroup = (
   ) {
     guarded.add(parent);
   }
+
   for (const row of table.values()) {
     if (
       row.pgid === group &&
@@ -531,6 +595,7 @@ export const stoppableProcessGroup = (
       return null;
     }
   }
+
   return group;
 };
 
@@ -539,10 +604,13 @@ const serversEqual = (
   right: ReadonlyArray<DiscoveredLocalServer>,
 ): boolean => {
   if (left.length !== right.length) return false;
+
   for (let i = 0; i < left.length; i += 1) {
     const a = left[i];
     const b = right[i];
+
     if (!a || !b) return false;
+
     if (
       a.host !== b.host ||
       a.port !== b.port ||
@@ -556,14 +624,15 @@ const serversEqual = (
       return false;
     }
   }
+
   return true;
 };
 
 const isNoSuchProcess = (cause: unknown): boolean =>
-  typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ESRCH";
+  Predicate.isObjectOrArray(cause) && "code" in cause && cause.code === "ESRCH";
 
 const isCommandNotFound = (error: ProcessRunner.ProcessSpawnError): boolean =>
-  PlatformError.isPlatformError(error.cause) && error.cause.reason._tag === "NotFound";
+  PlatformError.isPlatformError(error.cause) && Predicate.isTagged(error.cause.reason, "NotFound");
 
 /** @public */
 export const make = Effect.gen(function* PortDiscoveryMake() {
@@ -574,20 +643,25 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.withScope);
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const processLauncher = yield* ProcessLauncher.ProcessLauncher;
+
   const stateRef = yield* Ref.make<ScannerState>({
     listeners: new Map(),
     terminalProcesses: new Map(),
     retainCount: 0,
   });
+
   const webProbeCacheRef = yield* Ref.make<ReadonlyMap<string, WebProbeCacheEntry>>(new Map());
   const scanSemaphore = yield* Semaphore.make(1);
   const lsofMissingRef = yield* Ref.make(false);
+
   const windowsProcessNamesRef = yield* Ref.make<
     ReadonlyMap<number, { readonly name: string | null; readonly expiresAtMillis: number }>
   >(new Map());
+
   const socketOwnersRef = yield* Ref.make<
     ReadonlyMap<string, { readonly pid: number; readonly processName: string | null }>
   >(new Map());
+
   const socketOwnerMissesRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
   // Each current listener pid's agent thread, or null without one. A process keeps its launch
   // environment, so a pid is read once while it listens. Cleared while no client retains the
@@ -605,26 +679,33 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const cached = yield* Ref.get(agentThreadsRef);
     const unread = pids.filter((pid) => !cached.has(pid));
     const launcherPid = unread.length === 0 ? undefined : yield* processLauncher.currentPid;
+
     const readProcListener = Effect.fnUntraced(function* (pid: number) {
       const threadId = yield* fileSystem.readFileString(`/proc/${pid}/environ`).pipe(
         Effect.map(parseProcEnvironThread),
         Effect.orElseSucceed(() => null),
       );
+
       if (threadId === null) return [pid, null] as const;
+
       const isDevTools = yield* fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(
         Effect.map((cmdline) => DEVTOOLS_PORT_ARGUMENT.test(cmdline)),
         Effect.orElseSucceed(() => false),
       );
+
       if (isDevTools) return [pid, null] as const;
+
       const parent = yield* fileSystem.readFileString(`/proc/${pid}/stat`).pipe(
         Effect.map(parseProcStatParent),
         Effect.orElseSucceed(() => null),
       );
+
       return [
         pid,
         { threadId, isAgentCli: isServerSpawnedChild(parent, process.pid, launcherPid) },
       ] as const;
     });
+
     const read: ReadonlyMap<number, AgentListener | null> =
       unread.length === 0
         ? new Map()
@@ -643,15 +724,21 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                 ),
                 Effect.orElseSucceed(() => {
                   agentScanPending = true;
+
                   return new Map();
                 }),
               );
+
     const next = new Map<number, AgentListener | null>();
+
     for (const pid of pids) {
       const listener = cached.has(pid) ? cached.get(pid) : read.get(pid);
+
       if (listener !== undefined) next.set(pid, listener);
     }
+
     yield* Ref.set(agentThreadsRef, next);
+
     return next;
   });
 
@@ -663,11 +750,13 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     agentScanPending = false;
     const threads = yield* readAgentThreads(pids.filter((pid) => !terminalOwners.has(pid)));
     const owners = new Map(terminalOwners);
+
     for (const [pid, listener] of threads) {
       if (listener !== null && !listener.isAgentCli) {
         owners.set(pid, { terminal: null, agent: { threadId: listener.threadId } });
       }
     }
+
     return owners;
   });
 
@@ -676,32 +765,43 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   ) {
     const owners = new Map<string, { pid: number; processName: string | null }>();
     const entries = yield* fileSystem.readDirectory("/proc").pipe(Effect.option);
+
     if (Option.isNone(entries)) return null;
     const pids = entries.value.filter((entry) => /^\d+$/.test(entry));
     let budget = PROC_FD_WALK_LIMIT;
+
     for (const pidText of pids) {
       if (owners.size === inodes.size || budget <= 0) break;
+
       const fds = yield* fileSystem
         .readDirectory(`/proc/${pidText}/fd`)
         .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+
       const walked = fds.slice(0, budget);
       budget -= walked.length;
+
       const links = yield* Effect.forEach(
         walked,
         (fd) =>
           fileSystem.readLink(`/proc/${pidText}/fd/${fd}`).pipe(Effect.orElseSucceed(() => "")),
         { concurrency: 16 },
       );
+
       const held = links.flatMap((link) => /^socket:\[(\d+)\]$/.exec(link)?.[1] ?? []);
       const matched = held.filter((inode) => inodes.has(inode) && !owners.has(inode));
+
       if (matched.length === 0) continue;
+
       const processName = yield* fileSystem.readFileString(`/proc/${pidText}/comm`).pipe(
         Effect.map((name) => name.trim() || null),
         Effect.orElseSucceed(() => null),
       );
+
       for (const inode of matched) owners.set(inode, { pid: Number(pidText), processName });
     }
+
     const lsofMissing = yield* Ref.get(lsofMissingRef);
+
     return budget <= 0 && owners.size < inodes.size && !lsofMissing ? null : owners;
   });
 
@@ -709,20 +809,21 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     resolveOwners: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, ServerOwner>>,
   ) {
     if (hostPlatform !== "linux") return null;
+
     const tables = yield* Effect.forEach(["/proc/net/tcp", "/proc/net/tcp6"], (path) =>
       fileSystem.readFileString(path).pipe(
         // Kernels without IPv6 omit tcp6; a denied table can hide listeners on a shared port.
-        Effect.catchIf(
-          (error) => error.reason._tag === "NotFound",
-          () => Effect.succeed(null),
-        ),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
         Effect.option,
       ),
     );
+
     if (tables.some(Option.isNone)) return null;
+
     const readable = tables.flatMap((table) =>
       Option.isSome(table) && table.value !== null ? [table.value] : [],
     );
+
     if (
       readable.length === 0 ||
       readable.some(
@@ -734,33 +835,43 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const known = yield* Ref.get(socketOwnersRef);
     const knownMisses = yield* Ref.get(socketOwnerMissesRef);
     const inodes = new Set(listeners.map((listener) => listener.inode));
+
     // Walk fds only for unowned sockets; stop after repeated misses for inaccessible or exited processes.
     const unseen = new Set(
       [...inodes].filter(
         (inode) => !known.has(inode) && (knownMisses.get(inode) ?? 0) < SOCKET_OWNER_ATTEMPTS,
       ),
     );
+
     const found = unseen.size === 0 ? new Map() : yield* findSocketOwners(unseen);
+
     if (found === null) return null;
     const owners = new Map([...known, ...found].filter(([inode]) => inodes.has(inode)));
     const misses = new Map([...knownMisses].filter(([inode]) => inodes.has(inode)));
+
     for (const inode of unseen) {
       if (!found.has(inode)) misses.set(inode, (misses.get(inode) ?? 0) + 1);
     }
+
     yield* Ref.set(socketOwnersRef, owners);
     yield* Ref.set(socketOwnerMissesRef, misses);
+
     const serverOwners = yield* resolveOwners([
       ...new Set([...owners.values()].map(({ pid }) => pid)),
     ]);
+
     const seen = new Map<number, DiscoveredLocalServer>();
+
     for (const { port, inode } of listeners) {
       const socketOwner = owners.get(inode) ?? null;
       const owner = socketOwner === null ? undefined : serverOwners.get(socketOwner.pid);
       const existing = seen.get(port);
+
       if (existing && (existing.pid !== null || socketOwner === null)) {
         if (owner === undefined) seen.set(port, { ...existing, ...UNOWNED });
         continue;
       }
+
       seen.set(port, {
         host: "localhost",
         port,
@@ -770,6 +881,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         ...(existing ? UNOWNED : (owner ?? UNOWNED)),
       });
     }
+
     return [...seen.values()].toSorted((left, right) => left.port - right.port);
   });
 
@@ -777,13 +889,18 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     httpClient.get(url).pipe(
       Effect.map((response) => {
         const location = response.headers.location?.trim();
+
         if (NAVIGATION_REDIRECT_STATUSES.has(response.status) && location) return url;
+
         if (response.status < 200 || response.status >= 300) return null;
+
         if (response.status === 204 || response.status === 205) return null;
+
         const contentType = response.headers["content-type"]
           ?.split(";", 1)[0]
           ?.trim()
           .toLowerCase();
+
         return contentType === "text/html" || contentType === "application/xhtml+xml" ? url : null;
       }),
       Effect.scoped,
@@ -801,6 +918,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const serversByKey = new Map(
       servers.map((server) => [localServerKey(server.host, server.port), server] as const),
     );
+
     const groups: WebProbeGroup[] = [];
     const configuredResources = new Set<string>();
 
@@ -809,6 +927,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       const port = urlPort(url);
       const key = localServerKey(url.hostname, port);
       const resourceKey = webProbeCacheKey(raw);
+
       if (configuredResources.has(resourceKey)) continue;
       configuredResources.add(resourceKey);
       groups.push({
@@ -839,11 +958,13 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const nowMillis = yield* Clock.currentTimeMillis;
     const cached = yield* Ref.get(webProbeCacheRef);
     const groups = makeWebProbeGroups(servers, configuredUrls);
+
     const probed = yield* Effect.forEach(
       groups,
       (group) => {
         const { pid } = group.server;
         const cachedProbe = cached.get(group.configuredKey);
+
         return cachedProbe?.pid === pid && cachedProbe.expiresAtMillis > nowMillis
           ? Effect.succeed({ group, probe: cachedProbe, fresh: false })
           : probeWebUrl(group.url).pipe(
@@ -856,19 +977,26 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       },
       { concurrency: WEB_PROBE_CONCURRENCY },
     );
+
     const completedAtMillis = yield* Clock.currentTimeMillis;
+
     const nextCache = new Map(
       [...cached].filter(([, probe]) => probe.expiresAtMillis > completedAtMillis),
     );
+
     const configured = new Map<string, DiscoveredLocalServer>();
+
     for (const { group, probe, fresh } of probed) {
       nextCache.set(
         group.configuredKey,
         fresh ? { ...probe, expiresAtMillis: completedAtMillis + WEB_PROBE_CACHE_TTL_MS } : probe,
       );
+
       if (probe.isWeb) configured.set(group.configuredKey, { ...group.server, url: group.url });
     }
+
     yield* Ref.set(webProbeCacheRef, nextCache);
+
     return { discovered: servers.filter(isOwned), configured } satisfies WebProbeSnapshot;
   });
 
@@ -879,12 +1007,15 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const servers = [...snapshot.discovered, ...snapshot.configured.values()];
     const pids = new Set(servers.flatMap((server) => (server.pid === null ? [] : [server.pid])));
     const nowMillis = yield* Clock.currentTimeMillis;
+
     const cached = [...(yield* Ref.get(windowsProcessNamesRef))].filter(
       ([pid, entry]) => pids.has(pid) && entry.expiresAtMillis > nowMillis,
     );
+
     const cachedPids = new Set(cached.map(([pid]) => pid));
     const expiresAtMillis = nowMillis + WINDOWS_PROCESS_NAME_TTL_MS;
     const tasklist = windowsSystem32Path(yield* HostProcess.Environment, "tasklist.exe");
+
     const fetched = yield* Effect.forEach(
       [...pids].filter((pid) => !cachedPids.has(pid)),
       (pid) =>
@@ -910,12 +1041,15 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           ),
       { concurrency: WINDOWS_PROCESS_NAME_CONCURRENCY },
     );
+
     const names = new Map([...cached, ...fetched.flat()]);
     yield* Ref.set(windowsProcessNamesRef, names);
+
     const withName = (server: DiscoveredLocalServer): DiscoveredLocalServer =>
       server.pid === null || server.processName !== null
         ? server
         : { ...server, processName: names.get(server.pid)?.name ?? null };
+
     return {
       discovered: snapshot.discovered.map(withName),
       configured: new Map([...snapshot.configured].map(([key, server]) => [key, withName(server)])),
@@ -935,11 +1069,13 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     if (!listenerDiscovery) return yield* probeWebServers([], configuredUrls);
     const state = yield* Ref.get(stateRef);
     const terminalOwners = new Map<number, ServerOwner>();
+
     for (const registration of state.terminalProcesses.values()) {
       for (const processId of registration.processIds) {
         terminalOwners.set(processId, { terminal: registration.owner, agent: null });
       }
     }
+
     // A server an agent started can outlive the agent, so listeners are read while the last scan
     // still found one.
     const agentsPossible =
@@ -947,13 +1083,17 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       (runningAgents > 0 ||
         agentScanPending ||
         [...(yield* Ref.get(agentThreadsRef)).values()].some((threadId) => threadId !== null));
+
     if (terminalOwners.size === 0 && configuredUrls.length === 0 && !agentsPossible) {
       return { discovered: [], configured: new Map() } satisfies WebProbeSnapshot;
     }
+
     const resolveOwners = (pids: ReadonlyArray<number>) =>
       agentsPossible ? withAgentOwners(terminalOwners, pids) : Effect.succeed(terminalOwners);
+
     if (hostPlatform === "win32") {
       const recoverWindowsProbeFailure = recoverProcessProbeFailure("windows-listeners");
+
       const listeners = yield* WindowsTcpListeners.queryWindowsTcpListeners(
         processRunner,
         "netstat.exe",
@@ -969,14 +1109,19 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           ProcessTimeoutError: recoverWindowsProbeFailure,
         }),
       );
+
       return yield* withWindowsProcessNames(
         yield* probeWebServers(listeners ?? [], configuredUrls),
       );
     }
+
     const fromProc = yield* scanProcListeners(resolveOwners);
+
     if (fromProc !== null) return yield* probeWebServers(fromProc, configuredUrls);
     const recoverLsofProbeFailure = recoverProcessProbeFailure("lsof");
+
     if (yield* Ref.get(lsofMissingRef)) return yield* probeWebServers([], configuredUrls);
+
     const lsofResult = yield* processRunner
       .run({
         command: "lsof",
@@ -1002,11 +1147,14 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           ProcessTimeoutError: recoverLsofProbeFailure,
         }),
       );
+
     if (lsofResult !== null) return yield* probeWebServers(lsofResult, configuredUrls);
+
     // A missing lsof makes a bounded, partial /proc owner walk the only available discovery.
     const withoutLsof = (yield* Ref.get(lsofMissingRef))
       ? yield* scanProcListeners(resolveOwners)
       : null;
+
     return yield* probeWebServers(withoutLsof ?? [], configuredUrls);
   });
 
@@ -1015,6 +1163,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
 
   const scanOnce: PortDiscovery["Service"]["scan"] = (configuredUrls = []) => {
     const normalized = normalizeConfiguredUrls(configuredUrls);
+
     return scanSnapshot(normalized).pipe(
       Effect.map((snapshot) => projectWebProbeSnapshot(snapshot, normalized)),
       Effect.withSpan("PortDiscovery.scan"),
@@ -1030,18 +1179,24 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           ),
         ),
       ];
+
       const snapshot = yield* scanSnapshot(configuredUrls);
+
       const notifications = yield* Ref.modify(stateRef, (state) => {
         const listeners = new Map(state.listeners);
         const changed: Array<readonly [Listener, ReadonlyArray<DiscoveredLocalServer>]> = [];
+
         for (const [listener, subscription] of listeners) {
           const next = projectWebProbeSnapshot(snapshot, subscription.configuredUrls);
+
           if (serversEqual(subscription.lastSnapshot, next)) continue;
           listeners.set(listener, { ...subscription, lastSnapshot: next });
           changed.push([listener, next]);
         }
+
         return [changed, { ...state, listeners }];
       });
+
       yield* Effect.forEach(notifications, ([listener, servers]) => listener(servers), {
         discard: true,
       });
@@ -1054,9 +1209,11 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const pollIfRetained = Ref.get(stateRef).pipe(
     Effect.flatMap((state) => (state.retainCount > 0 ? pollTick() : Effect.void)),
   );
+
   const scheduledPoll = backgroundPolicy.shouldRunOpportunisticWork.pipe(
     Effect.flatMap((foreground) => (foreground ? pollIfRetained : Effect.void)),
   );
+
   yield* Effect.forkScoped(scheduledPoll.pipe(Effect.repeat(Schedule.spaced(POLL_INTERVAL))));
 
   const acquireRetention = Effect.fn("PortDiscovery.retain")(function* () {
@@ -1064,6 +1221,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       state.retainCount === 0,
       { ...state, retainCount: state.retainCount + 1 },
     ]);
+
     if (wasIdle) {
       yield* pollTick();
     }
@@ -1072,14 +1230,17 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const releaseRetention = Effect.gen(function* () {
     const idle = yield* Ref.modify(stateRef, (state) => {
       const retainCount = Math.max(0, state.retainCount - 1);
+
       return [retainCount === 0, { ...state, retainCount }];
     });
+
     if (!idle) return;
     yield* scanSemaphore.withPermits(1)(
       Effect.gen(function* () {
         yield* Ref.set(socketOwnersRef, new Map());
         yield* Ref.set(socketOwnerMissesRef, new Map());
         const threads = yield* Ref.getAndSet(agentThreadsRef, new Map());
+
         if ([...threads.values()].some((threadId) => threadId !== null)) agentScanPending = true;
       }),
     );
@@ -1099,12 +1260,14 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
             configuredUrls: normalizeConfiguredUrls(input.configuredUrls),
             lastSnapshot: input.initialSnapshot,
           });
+
           return { ...state, listeners };
         }),
         () =>
           Ref.update(stateRef, (state) => {
             const listeners = new Map(state.listeners);
             listeners.delete(listener);
+
             return { ...state, listeners };
           }),
       ),
@@ -1116,17 +1279,21 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         threadId: ThreadId.make(input.threadId),
         terminalId: input.terminalId,
       };
+
       const processIds = new Set(
         input.processIds.filter((processId) => Number.isInteger(processId) && processId > 0),
       );
+
       yield* Ref.update(stateRef, (state) => {
         const terminalProcesses = new Map(state.terminalProcesses);
         const key = terminalOwnerKey(owner);
+
         if (processIds.size === 0) {
           terminalProcesses.delete(key);
         } else {
           terminalProcesses.set(key, { owner, processIds });
         }
+
         return { ...state, terminalProcesses };
       });
     });
@@ -1137,6 +1304,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     yield* Ref.update(stateRef, (state) => {
       const terminalProcesses = new Map(state.terminalProcesses);
       terminalProcesses.delete(terminalOwnerKey(input));
+
       return { ...state, terminalProcesses };
     });
   });
@@ -1144,6 +1312,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const trackAgent: PortDiscovery["Service"]["trackAgent"] = () => {
     runningAgents += 1;
     let released = false;
+
     return () => {
       if (released) return;
       released = true;
@@ -1172,8 +1341,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           Effect.option,
         ),
       );
+
       return new Map(read.flatMap(Option.toArray));
     }
+
     const readCommandLines = (withEnvironment: boolean) =>
       processRunner
         .run({
@@ -1193,19 +1364,24 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           Effect.map((result) => parsePsCommandLines(result.stdout)),
           Effect.orElseSucceed(() => new Map<number, string>()),
         );
+
     // `ps -E` prints the environment after the arguments, so the arguments alone are read
     // separately and only what follows them counts as environment.
     const [withEnvironment, argumentsOnly] = yield* Effect.all(
       [readCommandLines(true), readCommandLines(false)],
       { concurrency: 2 },
     );
+
     const variables = new Map<number, ReadonlyMap<string, string>>();
+
     for (const [pid, line] of withEnvironment) {
       const commandLine = argumentsOnly.get(pid);
+
       if (commandLine !== undefined && line.startsWith(commandLine)) {
         variables.set(pid, parseEnvironmentVariables(line.slice(commandLine.length), /\s+/, names));
       }
     }
+
     return variables;
   });
 
@@ -1213,14 +1389,18 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     leader: ProcessTableRow | undefined,
   ) {
     const watchers = [...agentCommandStopWatchers];
+
     if (leader === undefined || watchers.length === 0) return [];
     const names = [...new Set(watchers.map((watcher) => watcher.variable))];
+
     const commands = agentCommandsInGroup(
       yield* readEnvironmentVariables([leader.pid, leader.ppid], names),
       leader,
     );
+
     return watchers.flatMap((watcher) => {
       const command = commands.get(watcher.variable);
+
       return command === undefined ? [] : [{ watcher, command }];
     });
   });
@@ -1248,6 +1428,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     if (hostPlatform === "win32") {
       return yield* new PreviewStopLocalServerError({ reason: "unsupported" });
     }
+
     // A socket can outlive its cached owner. Wait for any in-flight scan before invalidating
     // that owner, so the /proc fallback confirms who holds it before a signal is sent.
     yield* scanSemaphore.withPermits(1)(
@@ -1261,28 +1442,36 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     yield* Ref.update(agentThreadsRef, (threads) => {
       const next = new Map(threads);
       next.delete(input.pid);
+
       return next;
     });
     agentScanPending = true;
+
     const listed = (yield* scanOnce()).some(
       (server) => server.pid === input.pid && server.port === input.port && isOwned(server),
     );
+
     if (!listed) return yield* new PreviewStopLocalServerError({ reason: "not-found" });
     const table = yield* readProcessTable;
+
     // It exited after the scan, so there is nothing left to stop.
     if (!table.has(input.pid)) return;
+
     const group = stoppableProcessGroup(
       table,
       input.pid,
       process.pid,
       yield* processLauncher.currentPid,
     );
+
     if (group === null) return yield* new PreviewStopLocalServerError({ reason: "shared-group" });
+
     // False when the whole group already exited.
     const signalGroup = (signal: "SIGTERM" | "SIGKILL") =>
       Effect.suspend(() => {
         try {
           signalProcessGroup(group, signal);
+
           return Effect.succeed(true);
         } catch (cause) {
           return isNoSuchProcess(cause)
@@ -1290,31 +1479,40 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
             : Effect.fail(new PreviewStopLocalServerError({ reason: "signal-failed", cause }));
         }
       });
+
     // Told before the signal, since the CLI can report the exit before a later step runs.
     const commandStops = yield* agentCommandStops(table.get(group));
     yield* Effect.forEach(commandStops, ({ watcher, command }) => watcher.onStop(command), {
       discard: true,
     });
+
     const abandonCommandStops = Effect.forEach(
       commandStops,
       ({ watcher, command }) => watcher.onStopAbandoned(command),
       { discard: true },
     );
+
     if (!(yield* signalGroup("SIGTERM").pipe(Effect.tapError(() => abandonCommandStops)))) {
       return yield* abandonCommandStops;
     }
+
     // While one of the group's original members is still in it, the group has not been reused,
     // so SIGKILL goes only to the job that ignored SIGTERM.
-    const members = [...table.values()].filter((row) => row.pgid === group).map((row) => row.pid);
+    const members = [...table.values()].flatMap((row) => (row.pgid === group ? [row.pid] : []));
+
     const jobRunning = readProcessTable.pipe(
       Effect.map((current) => members.some((pid) => current.get(pid)?.pgid === group)),
       Effect.orElseSucceed(() => false),
     );
+
     const deadline = (yield* Clock.currentTimeMillis) + STOP_GRACE_MS;
+
     while ((yield* Clock.currentTimeMillis) < deadline) {
       yield* Effect.sleep(STOP_POLL_INTERVAL);
+
       if (!(yield* jobRunning)) return;
     }
+
     yield* signalGroup("SIGKILL");
   });
 

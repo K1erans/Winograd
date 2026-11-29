@@ -26,7 +26,9 @@ import {
 } from "./keybindings";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
+
 export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";
+
 export type ComposerSubmissionIntent = "foreground" | "background" | "alternate";
 
 export interface ComposerTrigger {
@@ -77,34 +79,64 @@ export function composerSubmissionIntentForKey(input: {
   prompt?: string;
 }): ComposerSubmissionIntent | null {
   const { event } = input;
+
   if (event.isComposing || event.keyCode === 229 || event.repeat) return null;
+
   if (input.isSoftwareKeyboardOpen && event.key === "Enter" && !event.metaKey && !event.ctrlKey)
     return null;
-  const command = resolveShortcutCommand(event, input.keybindings, {
-    ...(input.platform === undefined ? {} : { platform: input.platform }),
-    context: {
-      ...input.context,
-      composerFocus: true,
-      draftThreadRoute: input.isDraftThread,
-      turnRunning: input.isRunning === true,
-      composerRequiresModifier: composerRequiresModifier(input.sendShortcut, input.prompt ?? ""),
-    },
-  });
+
+  const command = resolveShortcutCommand(
+    event,
+    input.keybindings,
+    input.platform === undefined
+      ? {
+          context: {
+            ...input.context,
+            composerFocus: true,
+            draftThreadRoute: input.isDraftThread,
+            turnRunning: input.isRunning === true,
+            composerRequiresModifier: composerRequiresModifier(
+              input.sendShortcut,
+              input.prompt ?? "",
+            ),
+          },
+        }
+      : {
+          platform: input.platform,
+          context: {
+            ...input.context,
+            composerFocus: true,
+            draftThreadRoute: input.isDraftThread,
+            turnRunning: input.isRunning === true,
+            composerRequiresModifier: composerRequiresModifier(
+              input.sendShortcut,
+              input.prompt ?? "",
+            ),
+          },
+        },
+  );
+
   if (command === "composer.sendAlternate" && input.isRunning) return "alternate";
+
   if (command === "composer.sendBackground" && input.isDraftThread) return "background";
+
   if (command === "composer.sendAndNewThread" && !input.isDraftThread) return "background";
+
   if (command !== null || event.key !== "Enter" || event.shiftKey || event.altKey) return null;
+
   if (
     composerRequiresModifier(input.sendShortcut, input.prompt ?? "") &&
     !event.metaKey &&
     !event.ctrlKey
   )
     return null;
+
   return "foreground";
 }
 
 function clampCursor(text: string, cursor: number): number {
   if (!Number.isFinite(cursor)) return text.length;
+
   return Math.max(0, Math.min(text.length, Math.floor(cursor)));
 }
 
@@ -114,9 +146,11 @@ function isWhitespace(char: string): boolean {
 
 function tokenStartForCursor(text: string, cursor: number): number {
   let index = cursor - 1;
+
   while (index >= 0 && !isWhitespace(text[index] ?? "")) {
     index -= 1;
   }
+
   return index + 1;
 }
 
@@ -128,6 +162,7 @@ export function expandCollapsedComposerCursor(
   if (literalText) return clampCursor(text, cursorInput);
   const collapsedCursor = clampCursor(text, cursorInput);
   const segments = splitPromptIntoComposerSegments(text);
+
   if (segments.length === 0) {
     return collapsedCursor;
   }
@@ -142,27 +177,34 @@ export function expandCollapsedComposerCursor(
       segment.type === "context-reference"
     ) {
       const expandedLength = segment.source.length;
+
       if (remaining <= 1) {
         return expandedCursor + (remaining === 0 ? 0 : expandedLength);
       }
+
       remaining -= 1;
       expandedCursor += expandedLength;
       continue;
     }
+
     if (segment.type === "skill" || segment.type === "model") {
       const expandedLength = segment.source.length;
+
       if (remaining <= 1) {
         return expandedCursor + (remaining === 0 ? 0 : expandedLength);
       }
+
       remaining -= 1;
       expandedCursor += expandedLength;
       continue;
     }
 
     const segmentLength = segment.text.length;
+
     if (remaining <= segmentLength) {
       return expandedCursor + remaining;
     }
+
     remaining -= segmentLength;
     expandedCursor += segmentLength;
   }
@@ -174,6 +216,7 @@ function collapsedSegmentLength(segment: ComposerPromptSegment): number {
   if (segment.type === "text") {
     return segment.text.length;
   }
+
   return 1;
 }
 
@@ -185,9 +228,11 @@ function clampCollapsedComposerCursorForSegments(
     (total, segment) => total + collapsedSegmentLength(segment),
     0,
   );
+
   if (!Number.isFinite(cursorInput)) {
     return collapsedLength;
   }
+
   return Math.max(0, Math.min(collapsedLength, Math.floor(cursorInput)));
 }
 
@@ -197,6 +242,7 @@ export function clampCollapsedComposerCursor(
   literalText = false,
 ): number {
   if (literalText) return clampCursor(text, cursorInput);
+
   return clampCollapsedComposerCursorForSegments(
     splitPromptIntoComposerSegments(text),
     cursorInput,
@@ -211,6 +257,7 @@ export function collapseExpandedComposerCursor(
   if (literalText) return clampCursor(text, cursorInput);
   const expandedCursor = clampCursor(text, cursorInput);
   const segments = splitPromptIntoComposerSegments(text);
+
   if (segments.length === 0) {
     return expandedCursor;
   }
@@ -225,33 +272,42 @@ export function collapseExpandedComposerCursor(
       segment.type === "context-reference"
     ) {
       const expandedLength = segment.source.length;
+
       if (remaining === 0) {
         return collapsedCursor;
       }
+
       if (remaining <= expandedLength) {
         return collapsedCursor + 1;
       }
+
       remaining -= expandedLength;
       collapsedCursor += 1;
       continue;
     }
+
     if (segment.type === "skill" || segment.type === "model") {
       const expandedLength = segment.source.length;
+
       if (remaining === 0) {
         return collapsedCursor;
       }
+
       if (remaining <= expandedLength) {
         return collapsedCursor + 1;
       }
+
       remaining -= expandedLength;
       collapsedCursor += 1;
       continue;
     }
 
     const segmentLength = segment.text.length;
+
     if (remaining <= segmentLength) {
       return collapsedCursor + remaining;
     }
+
     remaining -= segmentLength;
     collapsedCursor += segmentLength;
   }
@@ -263,8 +319,10 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
   const cursor = clampCursor(text, cursorInput);
   const tokenStart = tokenStartForCursor(text, cursor);
   const token = text.slice(tokenStart, cursor);
+
   if (token.startsWith("/")) {
     if (isPathWord(text, tokenStart, cursor, isWhitespace)) return null;
+
     return {
       kind: "slash-command",
       query: token.slice(1),
@@ -272,11 +330,15 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
       rangeEnd: cursor,
     };
   }
+
   const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
+
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillPrefix = /^\p{Sc}/u.exec(token);
+
   if (skillPrefix) {
     if (isCurrencyAmountQuery(token.slice(skillPrefix[0].length))) return null;
+
     return {
       kind: "skill",
       query: token.slice(skillPrefix[0].length),
@@ -284,6 +346,7 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
       rangeEnd: cursor,
     };
   }
+
   if (!token.startsWith("@")) {
     return null;
   }
@@ -302,18 +365,15 @@ export function pastedPathQueryLength(
   pathQueryActive = true,
 ): number {
   if (!pathQueryActive) return 0;
+
   if (detectComposerTrigger(lineBefore, lineBefore.length)?.kind !== "path") return 0;
+
   return /^\S*/.exec(pasted)![0].length;
 }
 
-export function composerStateAtPromptEnd(
-  text: string,
-  literalText = false,
-): {
-  cursor: number;
-  trigger: ComposerTrigger | null;
-} {
+export function composerStateAtPromptEnd(text: string, literalText = false) {
   const cursor = collapseExpandedComposerCursor(text, text.length, literalText);
+
   return {
     cursor,
     trigger: literalText
@@ -334,6 +394,7 @@ export function extendReplacementRangeForTrailingSpace(
   if (!replacement.endsWith(" ")) {
     return rangeEnd;
   }
+
   return text[rangeEnd] === " " ? rangeEnd + 1 : rangeEnd;
 }
 

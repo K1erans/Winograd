@@ -30,6 +30,7 @@ describe("EventLoopMonitor", () => {
       delayMaxNs: ms(600_000),
       activeMs: 900,
     };
+
     assert.isUndefined(EventLoopMonitor.stallMs(asleep));
     assert.strictEqual(EventLoopMonitor.stallMs({ ...asleep, activeMs: 600_000 }), 599_000);
   });

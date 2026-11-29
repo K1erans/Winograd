@@ -9,6 +9,7 @@ describe("extractToolActivityPresentation", () => {
       toolName: "js",
       input: { code: "await sky.get_app_state(app);" },
     };
+
     expect(extractToolActivityPresentation(item)).toEqual({
       toolSurface: "computer",
       toolSource: { key: "computer-use", name: "Computer Use", kind: "computer" },
@@ -23,6 +24,7 @@ describe("extractToolActivityPresentation", () => {
 
   it("replaces a failed Sky call's generic node REPL source", () => {
     const source = { key: "mcp:node_repl", name: "node repl", kind: "integration" };
+
     const item = {
       type: "dynamic_tool",
       toolName: "node_repl.js",
@@ -34,6 +36,7 @@ describe("extractToolActivityPresentation", () => {
         code: "await sky.type_text({app:'Winograd (Nightly)',text:'debug(ga.run)'});",
       },
     };
+
     expect(extractToolActivityPresentation(item)).toEqual({
       toolSurface: "computer",
       toolSource: { key: "computer-use", name: "Computer Use", kind: "computer" },
@@ -50,6 +53,7 @@ describe("extractToolActivityPresentation", () => {
     expect(
       extractToolActivityPresentation({ viewedImagePath: " /workspace/reference.webp " }),
     ).toEqual({ viewedImagePath: "/workspace/reference.webp" });
+
     for (const viewedImagePath of [
       "/workspace/README.md",
       "/workspace/a.png\nother",

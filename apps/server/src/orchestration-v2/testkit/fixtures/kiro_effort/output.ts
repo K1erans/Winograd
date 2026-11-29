@@ -14,6 +14,7 @@ interface ConfigOption {
   readonly id?: unknown;
   readonly currentValue?: unknown;
 }
+
 interface Frame {
   readonly kind?: unknown;
   readonly method?: unknown;
@@ -45,29 +46,35 @@ export function assertKiroEffortOutput(
   assertSemanticProjectionIntegrity(projection);
   assertUserMessagesInclude(projection, [KIRO_EFFORT_PROMPT]);
 
+  // SAFETY: recorded Kiro frames are JSON-RPC messages; Frame names only optional fields compared by value.
   const frames = transcript.entries.flatMap((entry) =>
     entry.type === "expect_outbound" || entry.type === "emit_inbound"
       ? [{ direction: entry.type, frame: entry.frame as Frame }]
       : [],
   );
+
   const isWrite = (frame: Frame, configId: string) =>
     frame.kind === "request" &&
     frame.method === "session/set_config_option" &&
     frame.params?.configId === configId;
+
   const modelWrite = frames.findIndex(
     ({ direction, frame }) =>
       direction === "expect_outbound" &&
       isWrite(frame, "model") &&
       frame.params?.value === KIRO_EFFORT_MODEL,
   );
+
   const effortWrites = frames.flatMap(({ direction, frame }, index) =>
     direction === "expect_outbound" && isWrite(frame, "effortLevel")
       ? [{ index, value: frame.params?.value }]
       : [],
   );
+
   const prompt = frames.findIndex(
     ({ direction, frame }) => direction === "expect_outbound" && frame.method === "session/prompt",
   );
+
   assert.isAtLeast(modelWrite, 0, "the thread's model must be written");
   assert.deepEqual(
     effortWrites.map((write) => write.value),
@@ -85,7 +92,9 @@ export function assertKiroEffortOutput(
         direction === "emit_inbound" &&
         effortOf(frame.result?.configOptions ?? frame.params?.update?.configOptions) !== undefined,
     );
+
   assert.isTrue(advertised, "effortLevel must be written only after Kiro advertises it");
+
   // And reported the chosen level back before the prompt.
   const reported = frames
     .slice(effortWrite, prompt)
@@ -95,6 +104,7 @@ export function assertKiroEffortOutput(
         : [],
     )
     .filter((value) => value !== undefined);
+
   assert.equal(reported.at(-1), KIRO_EFFORT_LEVEL);
   assert.equal(projection.runs[0]?.modelSelection.model, KIRO_EFFORT_MODEL);
 }

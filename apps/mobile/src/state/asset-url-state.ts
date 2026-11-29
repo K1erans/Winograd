@@ -1,5 +1,6 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { AssetUrlState as SharedAssetUrlState } from "@t3tools/client-runtime/state/assets";
+import { Data, Predicate } from "effect";
 
 export type AssetUrlFailureReason = "disconnected" | "failed" | "missing-file-access";
 
@@ -7,6 +8,8 @@ export type AssetUrlState =
   | { readonly _tag: "Loading" }
   | { readonly _tag: "Failure"; readonly reason: AssetUrlFailureReason }
   | Extract<SharedAssetUrlState, { readonly _tag: "Success" }>;
+
+const AssetUrlState = Data.taggedEnum<AssetUrlState>();
 
 export function deriveAssetUrlState(input: {
   readonly connectionPhase: EnvironmentConnectionPhase;
@@ -18,22 +21,24 @@ export function deriveAssetUrlState(input: {
     input.connectionPhase === "error" ||
     input.connectionPhase === "unsupported"
   ) {
-    return { _tag: "Failure", reason: "disconnected" };
+    return AssetUrlState.Failure({ reason: "disconnected" });
   }
-  if (input.shared._tag === "Success") {
+
+  if (Predicate.isTagged(input.shared, "Success")) {
     return input.shared;
   }
+
   switch (input.connectionPhase) {
     // available means idle before dialing. A query failure there means disconnected, not missing file.
     case "available":
-      return input.shared._tag === "Failure"
-        ? { _tag: "Failure", reason: "disconnected" }
-        : { _tag: "Loading" };
+      return Predicate.isTagged(input.shared, "Failure")
+        ? AssetUrlState.Failure({ reason: "disconnected" })
+        : AssetUrlState.Loading();
     case "connecting":
-      return { _tag: "Loading" };
+      return AssetUrlState.Loading();
     case "connected":
-      return input.shared._tag === "Failure"
-        ? { _tag: "Failure", reason: input.shared.reason ?? "failed" }
-        : { _tag: "Loading" };
+      return Predicate.isTagged(input.shared, "Failure")
+        ? AssetUrlState.Failure({ reason: input.shared.reason ?? "failed" })
+        : AssetUrlState.Loading();
   }
 }

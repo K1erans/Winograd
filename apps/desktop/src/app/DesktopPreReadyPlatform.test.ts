@@ -86,7 +86,9 @@ describe("DesktopPreReadyPlatform", () => {
     const commandLine = new Map<string, string>();
     readFileSyncMock.mockImplementation((path: string) => {
       const contents = files.get(path);
+
       if (contents === undefined) throw new Error("ENOENT");
+
       return contents;
     });
     writeFileSyncMock.mockImplementation((path: string, contents: string) => {
@@ -97,9 +99,11 @@ describe("DesktopPreReadyPlatform", () => {
     appendSwitchMock.mockImplementation((name: string, value: string) => {
       commandLine.set(name, value);
     });
+
     const launch = Effect.gen(function* () {
       const startup = Promise.resolve().then(() => commandLine.get("force-device-scale-factor"));
       yield* DesktopPreReadyPlatform.make;
+
       return yield* Effect.promise(() => startup);
     });
 
@@ -138,6 +142,7 @@ describe("DesktopPreReadyPlatform", () => {
     const iconBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
     readFileSyncMock.mockImplementation((path: string) => {
       if (path === iconSource) return iconBytes;
+
       return "{}";
     });
     setDesktopNameMock.mockImplementation((name: string) => {
@@ -145,6 +150,7 @@ describe("DesktopPreReadyPlatform", () => {
     });
     writeFileSyncMock.mockImplementation((path: string, contents: string | Buffer) => {
       if (path === "/xdg/applications/com.t3tools.T3Code.desktop") desktopEntry = String(contents);
+
       if (path === iconPath) iconInstalled = Buffer.compare(Buffer.from(contents), iconBytes) === 0;
     });
 
@@ -155,6 +161,7 @@ describe("DesktopPreReadyPlatform", () => {
           desktopEntry,
           iconInstalled,
         }));
+
         yield* Layer.build(
           DesktopPreReadyPlatform.layer.pipe(
             Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
@@ -239,15 +246,17 @@ describe("DesktopPreReadyPlatform", () => {
               DesktopConfig.layerTest({
                 XDG_DATA_HOME: "/xdg",
                 APPIMAGE: "/Applications/current.AppImage",
-                T3CODE_DESKTOP_LAUNCHER_PATH: " /opt/Winograd/t3code ",
+                T3CODE_DESKTOP_LAUNCHER_PATH: " /opt/Winograd Desktop/wino ",
               }),
             ),
           ),
         );
+
         const entry = writeFileSyncMock.mock.calls.find(
           ([path]) => path === "/xdg/applications/com.t3tools.T3Code.desktop",
         )?.[1];
-        assert.include(entry, 'Exec="/opt/Winograd/t3code" %U');
+
+        assert.include(entry, 'Exec="/opt/Winograd Desktop/wino" %U');
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });
@@ -256,8 +265,8 @@ describe("DesktopPreReadyPlatform", () => {
     "acquires a synchronous pre-ready layer before an asynchronous Clerk-shaped layer",
     () =>
       Effect.gen(function* () {
-        class ClerkShaped extends Context.Service<ClerkShaped, { readonly ready: true }>()(
-          "@t3tools/desktop/app/DesktopPreReadyPlatform.test/ClerkShaped",
+        class AsyncClerk extends Context.Service<AsyncClerk, { readonly ready: true }>()(
+          "@t3tools/desktop/app/DesktopPreReadyPlatform.test/AsyncClerk",
         ) {}
 
         const events: Array<string> = [];
@@ -269,23 +278,24 @@ describe("DesktopPreReadyPlatform", () => {
           Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
         );
 
-        const layerClerkShaped = Layer.effect(
-          ClerkShaped,
+        const layerAsyncClerk = Layer.effect(
+          AsyncClerk,
           Effect.promise(() => Promise.resolve()).pipe(
             Effect.map(() => {
               events.push("clerk");
+
               return { ready: true as const };
             }),
           ),
         );
 
-        const layerRuntime = layerClerkShaped.pipe(
+        const layerRuntime = layerAsyncClerk.pipe(
           Layer.flatMap((clerkContext) => Layer.succeedContext(clerkContext)),
           Layer.provideMerge(layerPreReady),
         );
 
         const result = yield* Effect.all({
-          clerk: ClerkShaped,
+          clerk: AsyncClerk,
           preReady: DesktopPreReadyPlatform.DesktopPreReadyElectronOptions,
         }).pipe(Effect.provide(layerRuntime));
 

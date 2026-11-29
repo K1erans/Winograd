@@ -64,40 +64,51 @@ export function useProactivePanels(input: {
     visiblePullRequestCount,
     onDiffPanelOpen,
   } = input;
+
   const proactivePanelObservationRef = useRef<ReturnType<
     typeof observeProactivePanelUserChoice
   > | null>(null);
+
   const threadKey = threadRef ? scopedThreadKey(threadRef) : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens proactive surfaces in the right panel store as runs and linked PRs change
   useEffect(() => {
     if (threadKey === null || threadRef === null) {
       proactivePanelObservationRef.current = null;
+
       return;
     }
+
     const panels = useRightPanelStore.getState();
+
     const observation = observeProactivePanelUserChoice(proactivePanelObservationRef.current, {
       threadKey: threadKey,
       runningTurnId: activeRunningTurnId,
       userActionRevision: panels.getUserActionRevision(threadRef),
     });
+
     proactivePanelObservationRef.current = observation;
+
     const {
       runningTurnId: previousRunningTurnId,
       targetKey: previousTargetKey,
       userActionRevision,
     } = observation;
+
     const openSurface = selectActiveRightPanelSurface(panels.byThreadKey, threadRef);
     const previousPullRequest = observedThreadPullRequests.get(threadKey) ?? null;
+
     // A missing link during loading must not erase the last observed one.
     if (linkedThreadPullRequest !== null || !threadDetailLoading) {
       observedThreadPullRequests.set(threadKey, linkedThreadPullRequest);
     }
+
     const followSelectedPullRequest = shouldRetargetThreadPullRequestPanel(
       previousPullRequest,
       linkedThreadPullRequest,
       openSurface,
     );
+
     // Following the selected linked PR does not open an unrelated panel, so it
     // remains available with proactive panels off. It still respects a later choice.
     if (followSelectedPullRequest && linkedThreadPullRequest !== null) {
@@ -108,17 +119,21 @@ export function useProactivePanels(input: {
         true,
       );
     }
+
     if (!clientSettingsHydrated) return;
 
     const proactivePanelsEnabled = proactivePanelsEnabledSetting;
+
     const eligibleLink =
       proactivePanelsEnabled &&
       shouldOpenProactivePullRequest(previousTargetKey, proactivePullRequestsKey);
+
     const shouldDeferLink = eligibleLink && !pullRequestsCapabilityKnown;
     proactivePanelObservationRef.current = {
       ...observation,
       targetKey: shouldDeferLink ? (previousTargetKey ?? null) : proactivePullRequestsKey,
     };
+
     if (eligibleLink && pullRequestsCapabilityKnown) {
       if (
         !followSelectedPullRequest &&
@@ -142,9 +157,11 @@ export function useProactivePanels(input: {
         );
       }
     }
+
     if (threadDetailLoading) return;
 
     const settledTurnId = latestRunSettled ? (activeLatestRun?.runId ?? null) : null;
+
     const newlyCompletedTurnId = shouldOpenProactiveTurnDiff({
       previousRunningTurnId,
       runningTurnId: activeRunningTurnId,
@@ -153,6 +170,7 @@ export function useProactivePanels(input: {
     })
       ? settledTurnId
       : null;
+
     const eligibleCompletion =
       proactivePanelsEnabled &&
       newlyCompletedTurnId !== null &&
@@ -160,22 +178,27 @@ export function useProactivePanels(input: {
         proactivePullRequestsKey !== null &&
         (!pullRequestsCapabilityKnown || supportsPullRequests || pullRequestsSurfaceAvailable)
       );
+
     const completedCheckpoint = eligibleCompletion
       ? turnDiffSummaries.find((checkpoint) => checkpoint.runId === newlyCompletedTurnId)
       : undefined;
+
     const diffAction = eligibleCompletion
       ? resolveProactiveTurnDiffAction({
           checkpoint: completedCheckpoint,
           isGitRepo,
         })
       : "ignore";
+
     proactivePanelObservationRef.current = {
       ...proactivePanelObservationRef.current,
       // Preserve first-entry eligibility while capabilities, checkpoint or repository load.
       runningTurnId:
         diffAction === "defer" || shouldDeferLink ? previousRunningTurnId : activeRunningTurnId,
     };
+
     if (diffAction !== "open" || newlyCompletedTurnId === null) return;
+
     if (
       !panels.openProactive(
         threadRef,
@@ -185,6 +208,7 @@ export function useProactivePanels(input: {
     ) {
       return;
     }
+
     useDiffPanelStore.getState().selectGitScope(threadRef, "branch");
     onDiffPanelOpen?.();
   }, [

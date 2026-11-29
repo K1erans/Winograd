@@ -14,6 +14,7 @@ it.effect("finds every thread linked to exactly one issue, newest activity first
     const sql = yield* SqlClient.SqlClient;
     const at = (day: number) => `2026-11-0${day}T00:00:00.000Z`;
     const issue = { tracker: "linear", host: "linear.app", scope: "eng", key: "ENG-7" };
+
     const fixtures = [
       { id: "older", day: 1, issues: [issue] },
       { id: "newer", day: 2, issues: [{ ...issue, key: "ENG-8" }, issue] },
@@ -26,6 +27,7 @@ it.effect("finds every thread linked to exactly one issue, newest activity first
       { id: "other-tracker", day: 5, issues: [{ ...issue, tracker: "github" }] },
       { id: "unlinked", day: 5, issues: [] },
     ];
+
     for (const fixture of fixtures) {
       const payload = yield* encodePayload({ ...fixture.payload, issues: fixture.issues });
       yield* sql`
@@ -46,6 +48,7 @@ it.effect("finds every thread linked to exactly one issue, newest activity first
       scope: "ENG",
       key: "ENG-7",
     });
+
     expect(result.threads.map((thread) => [thread.id, thread.settled, thread.archivedAt])).toEqual([
       ["archived", false, at(4)],
       ["settled", true, null],

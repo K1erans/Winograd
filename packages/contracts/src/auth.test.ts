@@ -69,6 +69,7 @@ describe("authorization grants", () => {
       scopes: ["orchestration:operate"],
       permissions: ["future:permission"],
     });
+
     expect(session.permissions).toEqual([]);
     expect(sessionGrantsScope(session, "orchestration:operate")).toBe(false);
     expect(sessionGrantsScope(session, "settings:write")).toBe(false);

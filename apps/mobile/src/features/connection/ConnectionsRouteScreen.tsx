@@ -16,6 +16,7 @@ import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
 
 export function ConnectionsRouteScreen() {
   const gt = useGT();
+
   const {
     connectedEnvironments,
     onReconnectEnvironment,
@@ -23,9 +24,11 @@ export function ConnectionsRouteScreen() {
     onSetEnvironmentEnabled,
     onUpdateEnvironment,
   } = useRemoteConnections();
+
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [expandedId, setExpandedId] = useState<EnvironmentId | null>(null);
+
   const handleToggle = (environmentId: EnvironmentId) => {
     setExpandedId((prev) => (prev === environmentId ? null : environmentId));
   };

@@ -8,8 +8,10 @@ import * as Effect from "effect/Effect";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { Predicate } from "effect";
 
 const SESSION_TITLE = "Native draft to delete";
+
 const ACP = `
 import { createInterface } from "node:readline";
 
@@ -59,11 +61,14 @@ test(
     const releaseSnapshot = Promise.withResolvers<void>();
     let present = true;
     let holdNextList = false;
+
     const state = NodeHttp.createServer((request, response) => {
       if (request.url === "/list") {
         const snapshot = JSON.stringify({ present, title: SESSION_TITLE });
+
         const reply = () =>
           response.writeHead(200, { "Content-Type": "application/json" }).end(snapshot);
+
         if (holdNextList) {
           holdNextList = false;
           snapshotTaken.resolve();
@@ -82,7 +87,8 @@ test(
     try {
       await new Promise<void>((resolve) => state.listen(0, "127.0.0.1", resolve));
       const address = state.address();
-      if (address === null || typeof address === "string") throw new Error("No fixture port");
+
+      if (address === null || Predicate.isString(address)) throw new Error("No fixture port");
       const project = await t3.project("demo", { "session-agent.mjs": ACP });
       await runPromise(
         Effect.gen(function* () {
@@ -119,10 +125,12 @@ test(
       await snapshotTaken.promise;
       const remove = screen.getByRole("button", "Delete", { exact: true });
       const loading = screen.getByRole("button", "Loading", { exact: true });
+
       if (!(await remove.isVisible()) || !(await remove.isEnabled())) {
         releaseSnapshot.resolve();
         await loading.waitFor({ state: "hidden" });
       }
+
       await remove.tap();
       const confirm = screen.getByRole("alertdialog");
       await confirm.getByRole("button", "Confirm", { exact: true }).tap();

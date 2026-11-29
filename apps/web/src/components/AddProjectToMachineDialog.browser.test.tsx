@@ -1,4 +1,9 @@
-import { EnvironmentId, ProjectId, type ProjectCloneSnapshot } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  type ProjectCloneSnapshot,
+  type ScopedProjectRef,
+} from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -12,6 +17,7 @@ vi.mock(import("../lib/addProjectToMachine"), async (original) => ({
   ...(await original()),
   addProjectToMachine: clone,
 }));
+
 vi.mock(import("../state/projectClones"), async (original) => ({
   ...(await original()),
   // Clones land on the target machine only.
@@ -19,22 +25,34 @@ vi.mock(import("../state/projectClones"), async (original) => ({
     environmentId === "environment-2" ? snapshots() : [],
 }));
 
+// The dialog reads only these project fields.
+type FakeProject = {
+  readonly environmentId: EnvironmentId;
+  readonly id: ProjectId;
+  readonly title: string;
+  readonly workspaceRoot: string;
+  readonly repositoryIdentity: null;
+};
+
 const project = vi.hoisted(() => {
-  let value: unknown = null;
+  let value: FakeProject | null = null;
   const listeners = new Set<() => void>();
+
   return {
     // Each test starts from no project and no listeners left by an earlier test.
-    setup: (initial: unknown) => {
+    setup: (initial: FakeProject) => {
       value = initial;
       listeners.clear();
     },
     get: () => value,
-    set: (next: unknown) => {
+    set: (next: FakeProject | null) => {
       value = next;
+
       for (const listener of listeners) listener();
     },
     subscribe: (listener: () => void) => {
       listeners.add(listener);
+
       return () => listeners.delete(listener);
     },
   };
@@ -42,14 +60,18 @@ const project = vi.hoisted(() => {
 
 vi.mock(import("../state/entities"), async (original) => {
   const { useSyncExternalStore } = await import("react");
+
+  // SAFETY: the dialog reads only the FakeProject fields of the project these fakes return.
   return {
     ...(await original()),
     readProject: (() => project.get()) as never,
-    subscribeProject: ((_ref: unknown, listener: (value: unknown) => void) =>
+    subscribeProject: ((_ref: ScopedProjectRef, listener: (value: FakeProject | null) => void) =>
       project.subscribe(() => listener(project.get()))) as never,
     useProject: (() => useSyncExternalStore(project.subscribe, project.get)) as never,
   };
 });
+
+// SAFETY: the dialog reads only the environment ids, platform, and capabilities given here.
 vi.mock(import("../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironments: (() => ({
@@ -67,21 +89,27 @@ vi.mock(import("../state/environments"), async (original) => ({
     ],
   })) as never,
 }));
+
 vi.mock(import("../state/projects"), async (original) => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const actual = await original();
+
   const listing = Atom.make(
     AsyncResult.success({ files: [{ path: ".env", byteLength: 12 }], truncated: true }),
   );
+
   return {
     ...actual,
     projectEnvironment: { ...actual.projectEnvironment, listIgnoredFiles: () => listing },
   };
 });
+
 vi.mock(import("../hooks/useHandleNewThread"), async (original) => ({
   ...(await original()),
+  // SAFETY: the dialog only calls the handler; the fake ignores its arguments.
   useNewThreadHandler: (() => () => undefined) as never,
 }));
+
 vi.mock(import("../hooks/useAddProjectTargets"), async (original) => ({
   ...(await original()),
   useAddProjectTargets: () => [
@@ -92,8 +120,10 @@ vi.mock(import("../hooks/useAddProjectTargets"), async (original) => ({
     },
   ],
 }));
+
 vi.mock(import("../hooks/useLogicalProjectEnvironments"), async (original) => ({
   ...(await original()),
+  // SAFETY: an empty environment list is a valid result of the real hook.
   useLogicalProjectEnvironments: (() => []) as never,
 }));
 
@@ -107,11 +137,13 @@ import { ToastProvider } from "./ui/toast";
 const environmentId = EnvironmentId.make("environment-1");
 const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));
 const nextProjectRef = scopeProjectRef(environmentId, ProjectId.make("project-2"));
+
 // Only environment-3 can list ignored files.
 const searchableProjectRef = scopeProjectRef(
   EnvironmentId.make("environment-3"),
   ProjectId.make("project-3"),
 );
+
 const PROJECT = {
   environmentId,
   id: projectRef.projectId,
@@ -136,6 +168,7 @@ describe("AddProjectToMachineDialog", () => {
     const requested = Promise.withResolvers<ProjectId>();
     clone.mockImplementationOnce(({ projectId }: { projectId: ProjectId }) => {
       requested.resolve(projectId);
+
       return reply.promise;
     });
     snapshots.mockReturnValue([]);
@@ -220,6 +253,7 @@ describe("AddProjectToMachineDialog", () => {
     const dialog = screen.getByRole("dialog", { name: "Add to another machine" });
     const search = screen.getByRole("searchbox", { name: "Search ignored files" });
     await search.fill("env");
+
     for (const composition of [
       { key: "Escape", isComposing: true, keyCode: 27 },
       { key: "Escape", isComposing: false, keyCode: 229 },

@@ -13,7 +13,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { stopChildProcessesBeforeExit, stopZygotesBeforeExit } from "./DesktopExitChildren.ts";
-import { makeComponentLogger } from "./DesktopObservability.ts";
+import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
@@ -64,28 +64,22 @@ export class DesktopLifecycle extends Context.Service<
 >()("@t3tools/desktop/app/DesktopLifecycle") {}
 
 const { logInfo: logLifecycleInfo, logError: logLifecycleError } =
-  makeComponentLogger("desktop-lifecycle");
+  DesktopObservability.makeComponentLogger("desktop-lifecycle");
 
 function addScopedListener<Args extends ReadonlyArray<unknown>>(
-  target: unknown,
+  target: NodeJS.EventEmitter,
   eventName: string,
   listener: (...args: Args) => void,
   options: { readonly prepend?: boolean } = {},
 ): Effect.Effect<void, never, Scope.Scope> {
-  const eventTarget = target as {
-    on: (eventName: string, listener: (...args: Array<unknown>) => void) => unknown;
-    prependListener: (eventName: string, listener: (...args: Array<unknown>) => void) => unknown;
-    removeListener: (eventName: string, listener: (...args: Array<unknown>) => void) => unknown;
-  };
-  const untypedListener = listener as unknown as (...args: Array<unknown>) => void;
   return Effect.acquireRelease(
     Effect.sync(() => {
-      if (options.prepend) eventTarget.prependListener(eventName, untypedListener);
-      else eventTarget.on(eventName, untypedListener);
+      if (options.prepend) target.prependListener(eventName, listener);
+      else target.on(eventName, listener);
     }),
     () =>
       Effect.sync(() => {
-        eventTarget.removeListener(eventName, untypedListener);
+        target.removeListener(eventName, listener);
       }),
   ).pipe(Effect.asVoid);
 }
@@ -130,10 +124,13 @@ const exitIfShutdownStalled = Effect.fn("desktop.lifecycle.exitIfShutdownStalled
   const pendingMs = Number(
     ((yield* Clock.monotonicTimeNanos) - quit.waitingSinceNanos) / 1_000_000n,
   );
+
   if (pendingMs < Duration.toMillis(SHUTDOWN_STALL_THRESHOLD)) {
     yield* logLifecycleInfo("quit already in progress", { source, pendingMs });
+
     return;
   }
+
   yield* logLifecycleError("desktop shutdown stalled; exiting without it", { source, pendingMs });
   const electronApp = yield* ElectronApp.ElectronApp;
   yield* electronApp.exit(0);
@@ -154,14 +151,18 @@ function handleBeforeQuit(
         yield* logLifecycleInfo("before-quit received");
       }).pipe(Effect.withSpan("desktop.lifecycle.beforeQuit")),
     );
+
     return;
   }
 
   event.preventDefault();
+
   if (quit.phase === "waiting") {
     void runEffect(exitIfShutdownStalled(quit, "before-quit"));
+
     return;
   }
+
   void runEffect(
     Effect.gen(function* () {
       const state = yield* DesktopState.DesktopState;
@@ -197,6 +198,7 @@ function quitFromSignal(
 ): void {
   if (quit.phase === "waiting") {
     void runEffect(exitIfShutdownStalled(quit, signal));
+
     return;
   }
 
@@ -230,10 +232,13 @@ export const make = DesktopLifecycle.of({
       yield* Effect.yieldNow;
       yield* state.beginQuit;
       yield* requestDesktopShutdownAndWait();
+
       if (environment.isDevelopment) {
         yield* electronApp.exit(75);
+
         return;
       }
+
       // Startup already acted on the app link that launched it; passing it on replays it.
       const appLinkPrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}:`;
       const args = yield* HostProcess.Arguments;
@@ -245,6 +250,7 @@ export const make = DesktopLifecycle.of({
     }).pipe(
       Effect.catchCause((cause) => {
         const error = new DesktopLifecycleRelaunchError({ reason, cause });
+
         return logLifecycleError(error.message, { error });
       }),
       Effect.forkDetach,
@@ -320,6 +326,7 @@ export const make = DesktopLifecycle.of({
         Effect.runSyncWith(context)(
           Effect.gen(function* () {
             const shutdown = yield* DesktopShutdown.DesktopShutdown;
+
             // "allowed" without a finished shutdown is the updater's quit; its relaunched app is a child.
             if (quit.phase === "allowed" || (yield* shutdown.isComplete)) return;
             const attributes = { exitCode, quitPhase: quit.phase };
@@ -328,6 +335,7 @@ export const make = DesktopLifecycle.of({
                 "desktop main process exiting before shutdown completed",
                 attributes,
               );
+
               if (environment.platform !== "linux") return;
               const killed = stopChildProcessesBeforeExit(process.pid);
               yield* Effect.annotateCurrentSpan({ killedChildPids: killed });

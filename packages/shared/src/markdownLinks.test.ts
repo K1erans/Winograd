@@ -389,6 +389,7 @@ describe("resolveMarkdownFileLinkTarget", () => {
     expect(resolveMarkdownFileLinkTarget("file://server/share/workspace-image.svg", cwd)).toBe(
       "\\\\server\\share\\workspace-image.svg",
     );
+
     // Opening these sent the Windows user's NTLM credentials to attacker.test.
     for (const href of ["file://attacker.test/s/x.ts", "\\\\attacker.test\\s\\x.ts"]) {
       expect(resolveMarkdownFileLinkTarget(href, cwd)).toBeNull();

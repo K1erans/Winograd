@@ -8,11 +8,13 @@ function Child({ value, onLayout }: { value: string; onLayout: (childValue: stri
   useLayoutEffect(() => {
     onLayout(value);
   }, [value, onLayout]);
+
   return null;
 }
 
 function Parent({ value, seen }: { value: string; seen: string[] }) {
   const read = useStableCallback((childValue: string) => seen.push(`${childValue}->${value}`));
+
   return <Child value={value} onLayout={read} />;
 }
 

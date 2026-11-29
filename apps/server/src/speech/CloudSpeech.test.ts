@@ -16,10 +16,12 @@ it.effect.each(["openai", "xai"] as const)("sends only to %s using its own saved
       provider: SecretProviderId.make("work"),
       reference: "op://Work/Voice/key",
     };
+
     let resolved: string | undefined;
     let cached: string | undefined;
     const read = vi.fn(() => Effect.sync(() => [(cached ??= resolved)]));
     const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
+
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
@@ -38,8 +40,10 @@ it.effect.each(["openai", "xai"] as const)("sends only to %s using its own saved
         ),
       ),
     );
+
     // A full dictionary plus a hint still stays within xAI's 100-term limit.
     const words = Array.from({ length: 99 }, (_, index) => `word${index}`);
+
     const transcribe = (pcm = new Uint8Array(new Float32Array([0, 0.5]).buffer)) =>
       service
         .transcribe(provider, pcm, {
@@ -49,6 +53,7 @@ it.effect.each(["openai", "xai"] as const)("sends only to %s using its own saved
           speechHints: ["Server"],
         })
         .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+
     yield* service.setKey(provider === "openai" ? "xai" : "openai", Redacted.make("other"));
     expect((yield* Effect.flip(transcribe()))._tag).toBe("CloudSpeechError");
     yield* service.setKey(provider, Redacted.make("chosen"));
@@ -65,6 +70,7 @@ it.effect.each(["openai", "xai"] as const)("sends only to %s using its own saved
     );
     expect(init?.redirect).toBe("error");
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer chosen");
+    // SAFETY: the OpenAI-compatible upload always sends a multipart FormData body.
     const form = init?.body as FormData;
     expect(form.get("model")).toBe(
       provider === "openai" ? "gpt-transcribe" : "grok-voice-transcribe-2.0",
@@ -76,6 +82,7 @@ it.effect.each(["openai", "xai"] as const)("sends only to %s using its own saved
     ]);
     expect(form.get(provider === "openai" ? "languages[]" : "language")).toBe("en");
     expect([...form.keys()].at(-1)).toBe("file");
+    // SAFETY: the "file" form field is the uploaded WAV blob.
     const wav = new DataView(yield* Effect.promise(() => (form.get("file") as Blob).arrayBuffer()));
     expect(wav.getUint32(24, true)).toBe(16_000);
     expect(wav.getInt16(46, true)).toBe(16384);
@@ -110,6 +117,7 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
         ? Response.json({ data: [{ id: "acme/transcribe-1" }, { id: "acme/transcribe-2" }] })
         : Response.json({ text: "hello" }),
     );
+
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
@@ -119,8 +127,10 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
         ),
       ),
     );
+
     const uploads = () =>
       upstream.mock.calls.filter(([url]) => String(url).endsWith("/audio/transcriptions"));
+
     const transcribe = (model: string | undefined) =>
       service
         .transcribe(
@@ -130,6 +140,7 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
           model,
         )
         .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+
     yield* service.setKey("openrouter", Redacted.make("router-key"));
     expect(yield* Effect.flip(transcribe(undefined))).toMatchObject({ provider: "openrouter" });
     upstream.mockResolvedValueOnce(new Response(null, { status: 503 }));
@@ -141,6 +152,7 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     });
     expect(uploads()).toEqual([]);
     expect(yield* transcribe("acme/transcribe-2")).toBe("hello");
+    // SAFETY: exactly one upload was made above, with fetch's (url, init) arguments.
     const [[url, init]] = uploads() as [[URL, RequestInit]];
     expect(new URL(String(upstream.mock.calls[0]![0])).searchParams.get("zdr")).toBe("true");
     expect(String(url)).toBe("https://openrouter.ai/api/v1/audio/transcriptions");
@@ -148,12 +160,15 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     const headers = new Headers(init.headers);
     expect(headers.get("authorization")).toBe("Bearer router-key");
     expect(headers.get("content-type")).toContain("application/json");
+
+    // SAFETY: the OpenRouter upload body is JSON the service builds with these fields.
     const body = JSON.parse(yield* Effect.promise(() => new Response(init.body).text())) as {
       model: string;
       models?: unknown;
       provider: { zdr: boolean };
       input_audio: { format: string; data: string };
     };
+
     expect(body).toMatchObject({
       model: "acme/transcribe-2",
       provider: { zdr: true },
@@ -177,18 +192,25 @@ it.effect("removing a key while a catalog read is pending prevents the upload", 
         ),
       ),
     );
+
     const catalogStarted = Promise.withResolvers<void>();
     const catalog = Promise.withResolvers<Response>();
     const uploads: string[] = [];
+
     const upstream: typeof fetch = async (input) => {
       if (new URL(String(input)).pathname.endsWith("/models")) {
         catalogStarted.resolve();
+
         return catalog.promise;
       }
+
       uploads.push(String(input));
+
       return Response.json({ text: "unexpected" });
     };
+
     yield* service.setKey("openrouter", Redacted.make("old-key"));
+
     const job = yield* service
       .transcribe(
         "openrouter",
@@ -197,6 +219,7 @@ it.effect("removing a key while a catalog read is pending prevents the upload", 
         "acme/voice",
       )
       .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.forkChild);
+
     yield* Effect.promise(() => catalogStarted.promise);
     yield* service.setKey("openrouter", null);
     catalog.resolve(Response.json({ data: [{ id: "acme/voice" }] }));

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { buildDiffFileTreeUpdates, diffFileTreeEntries } from "./diffFileTree.logic";
 
 function file(type: FileDiffMetadata["type"], name: string, prevName = name): FileDiffMetadata {
+  // SAFETY: the tree logic reads only type, name and prevName from file metadata.
   return { type, name, prevName } as FileDiffMetadata;
 }
 

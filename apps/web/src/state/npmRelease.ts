@@ -20,6 +20,7 @@ function unsupportedLookup(config: ServerConfig | null): ServerNpmReleaseError |
       reason: m(msg("Connect to this server to check releases.")),
     });
   }
+
   return config.environment.capabilities.npmReleaseLookup === true
     ? null
     : new ServerNpmReleaseError({
@@ -34,6 +35,7 @@ export function npmReleaseFailureMessage(
   resolve: MessageResolver = m,
 ): string {
   const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+
   return isServerNpmReleaseError(error)
     ? error.message
     : resolve(
@@ -46,20 +48,26 @@ export function npmReleaseFailureMessage(
 export const npmReleaseAtom = Atom.family((spec: string) =>
   Atom.make((get) => {
     const primary = get(primaryEnvironmentIdAtom);
+
     // With the desktop's local server turned off there is no primary, so a connected server answers.
     const candidates =
       primary === null ? get(environmentSummaries.connectedEnvironmentIdsAtom) : [primary];
+
     const environmentId =
       candidates.find(
         (id) => unsupportedLookup(get(serverEnvironment.configValueAtom(id))) === null,
       ) ?? candidates[0];
+
     if (environmentId === undefined) {
       return Effect.fail(
         new ServerNpmReleaseError({ reason: m(msg("Connect to a server to check releases.")) }),
       );
     }
+
     const unsupported = unsupportedLookup(get(serverEnvironment.configValueAtom(environmentId)));
+
     if (unsupported !== null) return Effect.fail(unsupported);
+
     return get
       .result(serverEnvironment.npmRelease({ environmentId, input: { spec } }))
       .pipe(

@@ -68,11 +68,13 @@ export function resolveBoundEndpoints(input: {
   readonly isolatedBridges?: ReadonlySet<string>;
 }): ReadonlyArray<ServerDirectEndpoint> {
   if (isLoopbackHost(input.host)) return [];
+
   const tailscaleAddresses = new Set(
     Object.entries(input.interfaces).flatMap(([name, entries = []]) =>
       isTailscaleInterface(name, entries) ? entries.map((entry) => entry.address) : [],
     ),
   );
+
   const addresses = isWildcardHost(input.host)
     ? Object.entries(input.interfaces)
         .flatMap(([name, entries]) =>
@@ -80,24 +82,29 @@ export function resolveBoundEndpoints(input: {
             ? []
             : (entries ?? []),
         )
-        .filter(
-          (entry) =>
-            !entry.internal &&
-            entry.family === "IPv4" &&
-            isAdvertisableAddress(entry.address) &&
-            !(input.platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)),
+        .flatMap((entry) =>
+          !entry.internal &&
+          entry.family === "IPv4" &&
+          isAdvertisableAddress(entry.address) &&
+          !(input.platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac))
+            ? [entry.address]
+            : [],
         )
-        .map((entry) => entry.address)
     : [input.host!].filter(
         (address) =>
           isAdvertisableAddress(address) || (NodeNet.isIPv6(address) && isTailnetHost(address)),
       );
-  return [...new Set(addresses)]
-    .filter((address) => !input.onCloudVm || tailscaleAddresses.has(address))
-    .map((address) => ({
-      kind: tailscaleAddresses.has(address) ? "tailnet" : "lan",
-      httpBaseUrl: `http://${formatHostForUrl(address)}:${input.port}/`,
-    }));
+
+  return [...new Set(addresses)].flatMap((address) =>
+    !input.onCloudVm || tailscaleAddresses.has(address)
+      ? [
+          {
+            kind: tailscaleAddresses.has(address) ? "tailnet" : "lan",
+            httpBaseUrl: `http://${formatHostForUrl(address)}:${input.port}/`,
+          },
+        ]
+      : [],
+  );
 }
 
 const SYSFS_NET = "/sys/class/net";
@@ -111,32 +118,43 @@ export const readIsolatedLinuxBridges = Effect.fn("DirectEndpoints.readIsolatedL
   function* (names: ReadonlyArray<string>, root = SYSFS_NET) {
     const fs = yield* FileSystem.FileSystem;
     const exists = (path: string) => fs.exists(path).pipe(Effect.orElseSucceed(() => false));
+
     const list = (path: string) =>
       fs.readDirectory(path).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+
     const reachesHardware: (name: string, depth: number) => Effect.Effect<boolean> =
       Effect.fnUntraced(function* (name: string, depth: number) {
         if (yield* exists(`${root}/${name}/device`)) return true;
+
         if (depth === 0) return false;
+
         const lowers = (yield* list(`${root}/${name}`)).flatMap((entry) =>
           entry.startsWith("lower_") ? [entry.slice("lower_".length)] : [],
         );
+
         for (const lower of lowers) {
           if (yield* reachesHardware(lower, depth - 1)) return true;
         }
+
         return false;
       });
+
     const isolated = new Set<string>();
+
     for (const name of names) {
       if (!(yield* exists(`${root}/${name}/bridge`))) continue;
       let uplinked = false;
+
       for (const port of yield* list(`${root}/${name}/brif`)) {
         if (yield* reachesHardware(port, 3)) {
           uplinked = true;
           break;
         }
       }
+
       if (!uplinked) isolated.add(name);
     }
+
     return isolated;
   },
 );
@@ -155,16 +173,20 @@ const probeCloudMetadata = Effect.callback<boolean>((resume) => {
     port: 80,
     timeout: CLOUD_METADATA_TIMEOUT_MS,
   });
+
   let settled = false;
+
   const settle = (found: boolean) => {
     if (settled) return;
     settled = true;
     socket.destroy();
     resume(Effect.succeed(found));
   };
+
   socket.once("connect", () => settle(true));
   socket.once("timeout", () => settle(false));
   socket.once("error", () => settle(false));
+
   return Effect.sync(() => socket.destroy());
 });
 
@@ -176,35 +198,53 @@ export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const fileSystem = yield* FileSystem.FileSystem;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+
   // Only the service default listens on every interface without being asked,
   // so only it checks once whether it runs in a cloud. The check starts now so
   // the first client does not wait for its timeout.
   const onCloudVm = config.privateNetworkOnly
     ? yield* Effect.cached(probeCloudMetadata)
     : Effect.succeed(false);
+
   yield* Effect.forkDetach(onCloudVm);
 
   const servedEndpoint = yield* Ref.make<Option.Option<string>>(Option.none());
+
   const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
     const interfaces = NodeOS.networkInterfaces();
+
     const isolatedBridges =
       platform === "linux" && isWildcardHost(config.host)
         ? yield* readIsolatedLinuxBridges(Object.keys(interfaces)).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem),
           )
         : undefined;
+
     const endpoints = [
-      ...resolveBoundEndpoints({
-        platform,
-        host: config.host,
-        port: config.port,
-        interfaces,
-        onCloudVm: yield* onCloudVm,
-        ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
-      }),
+      ...resolveBoundEndpoints(
+        isolatedBridges === undefined
+          ? {
+              platform,
+              host: config.host,
+              port: config.port,
+              interfaces,
+              onCloudVm: yield* onCloudVm,
+            }
+          : {
+              platform,
+              host: config.host,
+              port: config.port,
+              interfaces,
+              onCloudVm: yield* onCloudVm,
+              isolatedBridges,
+            },
+      ),
     ];
+
     const servedUrl = yield* Ref.get(servedEndpoint);
+
     if (Option.isSome(servedUrl)) endpoints.push({ kind: "tailnet", httpBaseUrl: servedUrl.value });
+
     return endpoints;
   });
 
@@ -215,10 +255,12 @@ export const make = Effect.gen(function* () {
         Effect.map((status) => status.magicDnsName),
         Effect.flatMap((magicDnsName) => {
           if (magicDnsName === null) return Effect.succeed(null);
+
           const httpBaseUrl = buildTailscaleHttpsBaseUrl({
             magicDnsName,
             servePort: config.tailscaleServePort,
           });
+
           return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
             Effect.map((reachable) => (reachable ? httpBaseUrl : null)),
           );
@@ -229,8 +271,10 @@ export const make = Effect.gen(function* () {
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(HttpClient.HttpClient, httpClient),
       );
+
       yield* Ref.set(servedEndpoint, servedUrl);
     }
+
     return yield* resolveAvailable();
   });
 

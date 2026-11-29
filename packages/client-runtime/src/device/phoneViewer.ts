@@ -29,7 +29,7 @@ import { createDeviceMotion } from "./deviceMotion.ts";
 import { createDeviceFraming } from "./deviceFraming.ts";
 import { nearestDeviceView } from "./deviceViewSnap.ts";
 import type { DeviceScreenSize } from "./stream.ts";
-import { IOS_PHONE_SHAPE, type DeviceShapeProfile } from "./shapeProfile.ts";
+import { IOS_PHONE_PROFILE, type DeviceShapeProfile } from "./shapeProfile.ts";
 
 export interface PhoneViewer {
   readonly setModel: (source: DeviceModelSource | null) => void;
@@ -70,15 +70,19 @@ export function createPhoneViewer(options: {
     antialias: true,
     powerPreference: "low-power",
   });
+
   renderer.outputColorSpace = SRGBColorSpace;
+
   const makeTexture = () => {
     const next = new CanvasTexture(options.source);
     next.colorSpace = SRGBColorSpace;
     next.minFilter = LinearFilter;
     next.magFilter = LinearFilter;
     next.generateMipmaps = false;
+
     return next;
   };
+
   let texture = makeTexture();
   let textureWidth = options.source.width;
   let textureHeight = options.source.height;
@@ -96,10 +100,12 @@ export function createPhoneViewer(options: {
 
   let screen: DeviceScreenSize | null = null;
   let layout = phoneDisplayLayout(screen, options.source.width, options.source.height);
-  let profile = options.profile ?? IOS_PHONE_SHAPE;
+  let profile = options.profile ?? IOS_PHONE_PROFILE;
   let foldAngle = options.foldAngle ?? null;
+
   let orientationAngle =
     foldAngle !== null && profile.id.startsWith("android") ? 0 : layout.rotation;
+
   let orientationTurn: { from: number; to: number; startedAt: number } | null = null;
   let imported: Awaited<ReturnType<typeof loadDeviceModel>> | null = null;
   let modelSource = options.model ?? null;
@@ -108,49 +114,63 @@ export function createPhoneViewer(options: {
   let foldTurn: { from: number; to: number; startedAt: number } | null = null;
   const rawAspect = () => options.source.width / options.source.height;
   let foldAspect = isFoldInnerAspect(rawAspect()) ? rawAspect() : DEFAULT_FOLD_INNER_ASPECT;
+
   const createFoldScene = (angle: number, displayLayout = layout) =>
     createAndroidFoldScene(texture, displayLayout, angle, foldAspect);
+
   const visibleFoldAngle = (fallback: number) => {
     if (!foldTurn) return fallback;
     const progress = Math.min(1, (performance.now() - foldTurn.startedAt) / ANDROID_FOLD_TURN_MS);
     const eased = progress * progress * (3 - 2 * progress);
+
     return foldTurn.from + (foldTurn.to - foldTurn.from) * eased;
   };
+
   let phone: ReturnType<typeof createPhoneScene> | ReturnType<typeof createAndroidFoldScene> =
     foldAngle !== null && profile.id.startsWith("android")
       ? createFoldScene(foldAngle)
       : createPhoneScene(texture, layout, profile);
+
   scene.add(phone.root);
   let disposed = false;
   const rest = new Quaternion();
+
   const motion = createDeviceMotion({
     choose: (rotation) =>
       nearestDeviceView(rotation, [{ rotation: new Quaternion(), yawLimit: Math.PI / 3 }])!
         .rotation,
   });
+
   motion.setPose(rest, performance.now(), true);
   const framing = createDeviceFraming();
+
   const reducedMotion = () =>
     globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+
   let viewport = { width: 0, height: 0, pixelRatio: 1 };
   let drawingBuffer = { width: 0, height: 0, pixelRatio: 0 };
 
   let framingAspect: number | null = null;
+
   const fit = (immediate = false) => {
     if (!viewport.width || !viewport.height) return;
     camera.aspect = viewport.width / viewport.height;
+
     const bounds = new Box3(
       new Vector3(-phone.width / 2, -phone.height / 2, 0),
       new Vector3(phone.width / 2, phone.height / 2, 0),
     );
+
     if (imported && accessoryBounds) bounds.union(accessoryBounds);
     bounds.applyMatrix4(new Matrix4().makeRotationZ(orientationAngle));
     const size = bounds.getSize(new Vector3());
     const aspect = size.x / size.y;
+
     if (aspect !== framingAspect) {
       framingAspect = aspect;
       options.onFramingAspect?.(aspect);
     }
+
     phone.root.updateMatrixWorld(true);
     framing.setBounds(
       new Box3().setFromObject(phone.root),
@@ -161,17 +181,21 @@ export function createPhoneViewer(options: {
     );
     applyCamera();
   };
+
   const applyCamera = () => {
     camera.position.set(framing.center.x, framing.center.y, framing.distance());
     camera.lookAt(framing.center.x, framing.center.y, 0);
     camera.updateProjectionMatrix();
   };
+
   const applyPose = () => {
     phone.root.quaternion.copy(motion.rotation);
     phone.orientation.rotation.z = orientationAngle;
   };
+
   const scheduler = createRenderScheduler(() => {
     if (disposed || !viewport.width || !viewport.height) return;
+
     try {
       if (
         drawingBuffer.width !== viewport.width ||
@@ -183,43 +207,55 @@ export function createPhoneViewer(options: {
         renderer.setDrawingBufferSize(viewport.width, viewport.height, viewport.pixelRatio);
         drawingBuffer = viewport;
       }
+
       const now = performance.now();
+
       if (motion.advance(now, reducedMotion())) {
         applyPose();
         fit(reducedMotion());
       }
+
       if (orientationTurn) {
         const progress = Math.min(
           1,
           (now - orientationTurn.startedAt) / ANDROID_ORIENTATION_TURN_MS,
         );
+
         const eased = progress * progress * (3 - 2 * progress);
         orientationAngle =
           orientationTurn.from + (orientationTurn.to - orientationTurn.from) * eased;
+
         if (progress === 1) orientationTurn = null;
         applyPose();
         fit(reducedMotion());
       }
+
       if (foldTurn && "setAngle" in phone) {
         const progress = Math.min(1, (now - foldTurn.startedAt) / ANDROID_FOLD_TURN_MS);
         const eased = progress * progress * (3 - 2 * progress);
         phone.setAngle(foldTurn.from + (foldTurn.to - foldTurn.from) * eased);
+
         if (progress === 1) foldTurn = null;
         fit(reducedMotion());
       }
+
       framing.advance(now, reducedMotion());
       applyCamera();
       renderer.render(scene, camera);
+
       if (motion.needsFrame() || framing.needsFrame() || orientationTurn || foldTurn)
         scheduler.invalidate();
     } catch {
       options.onUnavailable();
     }
   });
+
   const updateLayout = (nextProfile = profile) => {
     const next = phoneDisplayLayout(screen, options.source.width, options.source.height);
+
     const resized =
       textureWidth !== options.source.width || textureHeight !== options.source.height;
+
     if (
       resized ||
       nextProfile !== profile ||
@@ -235,9 +271,12 @@ export function createPhoneViewer(options: {
         phone.setDisplay(texture, next);
         previous.dispose();
       }
+
       const frameAspect = rawAspect();
       const innerChanged = isFoldInnerAspect(frameAspect) && frameAspect !== foldAspect;
+
       if (innerChanged) foldAspect = frameAspect;
+
       if (!imported && "setAngle" in phone && innerChanged) {
         const angle = visibleFoldAngle(foldAngle ?? 180);
         scene.remove(phone.root);
@@ -256,12 +295,14 @@ export function createPhoneViewer(options: {
       } else {
         phone.setDisplay(texture, next);
       }
+
       if (next.rotation !== layout.rotation) {
         if (nextProfile.id.startsWith("android") && !("setAngle" in phone) && !reducedMotion()) {
           const difference = Math.atan2(
             Math.sin(next.rotation - orientationAngle),
             Math.cos(next.rotation - orientationAngle),
           );
+
           orientationTurn = {
             from: orientationAngle,
             to: orientationAngle + difference,
@@ -272,13 +313,16 @@ export function createPhoneViewer(options: {
           orientationAngle = "setAngle" in phone ? 0 : next.rotation;
         }
       }
+
       layout = next;
       profile = nextProfile;
       applyPose();
       fit(!orientationTurn);
     }
+
     applyPose();
   };
+
   const modelSlot = createDeviceModelSlot({
     load: loadDeviceModel,
     onError: options.onModelError,
@@ -290,27 +334,33 @@ export function createPhoneViewer(options: {
           : foldAngle !== null && profile.id.startsWith("android")
             ? createFoldScene(foldAngle)
             : createPhoneScene(texture, layout, profile);
+
       foldTurn = null;
       scene.remove(phone.root);
       phone.dispose();
       imported = model;
+
       if (!next) return;
       phone = next;
       scene.add(phone.root);
+
       if (accessory) {
         if (imported) phone.orientation.add(accessory.asset);
         else accessory.asset.removeFromParent();
       }
+
       applyPose();
       fit(true);
       scheduler.invalidate();
     },
   });
+
   const accessorySlot = createDeviceModelSlot({
     load: loadDeviceModel,
     onError: options.onModelError,
     install(model) {
       const bounds = model ? new Box3().setFromObject(model.asset) : null;
+
       if (
         bounds &&
         (bounds.isEmpty() ||
@@ -320,23 +370,29 @@ export function createPhoneViewer(options: {
       accessory?.asset.removeFromParent();
       accessory = model;
       accessoryBounds = bounds;
+
       if (disposed) return;
+
       if (imported && accessory) phone.orientation.add(accessory.asset);
       fit(true);
       scheduler.invalidate();
     },
   });
+
   const setAccessory = (source: DeviceAccessorySource | null) => {
     accessorySlot.set(source?.modelId === modelSource?.id ? source : null);
   };
+
   const contextLost = (event: Event) => {
     event.preventDefault();
     options.onUnavailable();
   };
+
   options.canvas.addEventListener("webglcontextlost", contextLost);
   applyPose();
   modelSlot.set(options.model ?? null);
   setAccessory(options.accessory ?? null);
+
   return {
     setModel(source) {
       if (source?.id !== modelSource?.id || source?.url !== modelSource?.url)
@@ -349,7 +405,9 @@ export function createPhoneViewer(options: {
       if (disposed || next === foldAngle) return;
       const previous = foldAngle;
       foldAngle = next;
+
       if (imported) return;
+
       if (next === null || !("setAngle" in phone)) {
         scene.remove(phone.root);
         phone.dispose();
@@ -362,6 +420,7 @@ export function createPhoneViewer(options: {
         fit(true);
       } else {
         const from = visibleFoldAngle(previous ?? next);
+
         if (reducedMotion()) {
           foldTurn = null;
           phone.setAngle(next);
@@ -370,6 +429,7 @@ export function createPhoneViewer(options: {
           foldTurn = { from, to: next, startedAt: performance.now() };
         }
       }
+
       scheduler.invalidate();
     },
     frameUpdated() {
@@ -386,8 +446,10 @@ export function createPhoneViewer(options: {
     },
     resize(width, height, pixelRatio) {
       if (disposed) return;
+
       if (![width, height, pixelRatio].every(Number.isFinite) || width <= 0 || height <= 0) return;
       const ratio = Math.min(2, Math.max(1, pixelRatio));
+
       if (viewport.width === width && viewport.height === height && viewport.pixelRatio === ratio)
         return;
       viewport = { width, height, pixelRatio: ratio };
@@ -397,6 +459,7 @@ export function createPhoneViewer(options: {
     screenPoint(x, y, captured = false) {
       if (disposed) return null;
       applyPose();
+
       return phone.screenPoint(x, y, camera, captured);
     },
     orbit(deltaX, deltaY) {
@@ -407,11 +470,13 @@ export function createPhoneViewer(options: {
     setInteractionActive(active, mode) {
       if (disposed) return;
       const now = performance.now();
+
       if (mode === "orbit") motion.dragActive(active, now);
       else {
         motion.hold(active, now);
         framing.hold(active, now);
       }
+
       scheduler.invalidate();
     },
     resetPose() {
@@ -428,6 +493,7 @@ export function createPhoneViewer(options: {
       modelSlot.dispose();
       options.canvas.removeEventListener("webglcontextlost", contextLost);
       scene.remove(phone.root);
+
       if (!hadImported) phone.dispose();
       texture.dispose();
       renderer.dispose();

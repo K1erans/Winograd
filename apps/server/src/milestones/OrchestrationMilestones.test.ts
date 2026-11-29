@@ -34,6 +34,8 @@ import * as OrchestrationMilestones from "./OrchestrationMilestones.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
+
+// SAFETY: the milestone tests never open a provider session, so other adapter methods go unused.
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
@@ -41,7 +43,9 @@ const adapter = {
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("No provider process needed for milestones"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
+
 const layerDatabase = SqlitePersistence.layerMemory;
+
 const layerTest = OrchestrationMilestones.layer.pipe(
   Layer.provideMerge(MilestoneHub.layer),
   Layer.provideMerge(
@@ -108,8 +112,10 @@ it.effect("tells each thread transition once, with its lineage", () =>
       createdBy: "agent",
       creationSource: "mcp",
     });
+
     const childThreadId = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!
       .childThreadId!;
+
     const childRun = (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs[0]!;
     // A workflow run's agent step, which a filter on its run picks out.
     const stepThreadId = ThreadId.make("thread:milestone-workflow-step");
@@ -147,11 +153,13 @@ it.effect("tells each thread transition once, with its lineage", () =>
     const stepRun = (yield* projections.getThreadRecords(stepThreadId, ["runs"])).runs[0]!;
     const parent = yield* projections.getThread(parentThreadId);
     const now = yield* DateTime.now;
+
     const base = (id: string, threadId: ThreadId) => ({
       id: EventId.make(id),
       threadId,
       occurredAt: now,
     });
+
     const ended = (id: string, run: OrchestrationV2Run, status: OrchestrationV2Run["status"]) =>
       ({
         ...base(id, run.threadId),
@@ -159,6 +167,7 @@ it.effect("tells each thread transition once, with its lineage", () =>
         runId: run.id,
         payload: { ...run, status, startedAt: now, completedAt: now },
       }) satisfies OrchestrationV2DomainEvent;
+
     const request = (id: string, status: "pending" | "resolved") =>
       ({
         ...base(id, parentThreadId),
@@ -175,13 +184,16 @@ it.effect("tells each thread transition once, with its lineage", () =>
           resolvedAt: status === "pending" ? null : now,
         },
       }) satisfies OrchestrationV2DomainEvent;
+
     const shareId = GuestShareId.make("share:milestone");
+
     const guestMessage = (id: string, status: ThreadGuestMessage["status"]) => ({
       id: GuestMessageId.make(id),
       text: "Can you also check the docs?",
       status,
       submittedAt: DateTime.formatIso(now),
     });
+
     const shared = (
       id: string,
       messages: ReadonlyArray<ThreadGuestMessage> | null,
@@ -200,8 +212,10 @@ it.effect("tells each thread transition once, with its lineage", () =>
                 messages,
               },
       };
+
       return { ...base(id, parentThreadId), type: "thread.guest-share-updated", payload };
     };
+
     const wake = {
       ...base("event:wake", parentThreadId),
       type: "message.updated",

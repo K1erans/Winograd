@@ -63,6 +63,7 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
 
   it("reads a generated summary as a note and skips the folded full list", () => {
     const fixes = Array.from({ length: 9 }, (_, index) => `- Fix ${index + 1} (#${index + 1})`);
+
     const result = normalizeDesktopUpdateReleaseNotes(
       [
         "**v1.2.4** · 12 changes from 3 contributors",
@@ -101,6 +102,7 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
       "1.2.4",
       "latest",
     );
+
     expect(releaseNotes).toEqual([
       {
         version: "1.2.4",
@@ -114,6 +116,7 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
 
   it("does not count Markdown or HTML section headings as changes", () => {
     const changes = Array.from({ length: 8 }, (_, index) => `Change ${index + 1}`);
+
     const result = normalizeDesktopUpdateReleaseNotes(
       [
         { version: "1.2.4", note: ["### Features", ...changes].join("\n- ") },
@@ -247,6 +250,7 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
       "1.0.0",
       "latest",
     );
+
     expect(result).toEqual({
       releaseNotes: [
         {
@@ -262,6 +266,7 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
   it("ignores the Full Changelog paragraph that ends GitHub's generated notes", () => {
     const fullChangelog = (from: string, to: string) =>
       `<p><strong>Full Changelog</strong>: <a class="commit-link" href="https://github.com/pingdotgg/t3code/compare/v${from}...v${to}"><tt>v${from}...v${to}</tt></a></p>`;
+
     const result = normalizeDesktopUpdateReleaseNotes(
       [
         {

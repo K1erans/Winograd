@@ -14,6 +14,7 @@ import { resolveMarkdownLinkPresentation } from "./markdownLinks";
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { parseMarkdown } from "react-native-enriched-markdown/src/web/parseMarkdown";
+import { assetResource } from "./assetResource";
 
 describe("HTML in native Markdown", () => {
   it("preserves screenshot URLs and captions from GitHub HTML image embeds", () => {
@@ -32,6 +33,7 @@ describe("HTML in native Markdown", () => {
   it("decodes HTML attributes once and preserves entity-shaped query values through Markdown", () => {
     const markdown =
       '<img alt="&amp;lt;" src="https://example.com/shot.png?label=&amp;lt;&amp;sig=a%26b">';
+
     expect(markdownWithHtml(markdown)).toBe(
       "![\\&lt;](<https://example.com/shot.png?label=\\&lt;\\&sig=a%26b>)",
     );
@@ -40,6 +42,7 @@ describe("HTML in native Markdown", () => {
     ]);
     const paragraph = parseMarkdownDocument(markdown).children[0];
     expect(paragraph?.type).toBe("paragraph");
+
     if (paragraph?.type === "paragraph")
       expect(paragraph.children[0]).toMatchObject({ type: "image", alt: "&lt;" });
   });
@@ -47,6 +50,7 @@ describe("HTML in native Markdown", () => {
   it("ignores code delimiters in HTML attributes and comments when collecting screenshots", () => {
     const markdown =
       '<details data-example="`">\n<summary>Proof</summary>\n<img src="https://example.com/shot.png" alt="Screenshot">\n<!-- ` -->\n</details>';
+
     expect(markdownHtmlContent(markdown)).toContain(
       "![Screenshot](<https://example.com/shot.png>)",
     );
@@ -57,6 +61,7 @@ describe("HTML in native Markdown", () => {
   it("removes bot metadata and details wrappers while keeping the content", () => {
     const markdown =
       "<!-- generated bot metadata -->\n<details>\n<summary>Walkthrough</summary>\n\n## Changes\n\nText\n\n</details>";
+
     const result = markdownWithHtml(markdown);
     expect(result).not.toContain("<!--");
     expect(result).not.toContain("<details>");
@@ -70,6 +75,7 @@ describe("HTML in native Markdown", () => {
   it("collects HTML and Markdown screenshots while leaving inline and fenced code literal", () => {
     const markdown =
       '```html\n<img src="literal.png">\n```\n\nUse `<img src="inline.png">` here.\n\n<img src="one.png">\n\n![Two](two.png)\n\n<img src="one.png">';
+
     expect(markdownImageSources(markdown)).toEqual(["one.png", "two.png"]);
     const result = markdownWithHtml(markdown);
     expect(result).toContain('```html\n<img src="literal.png">\n```');
@@ -89,12 +95,14 @@ describe("HTML in native Markdown", () => {
   it("keeps <br> line breaks in a table cell without breaking the row", () => {
     const markdown =
       "| Status | Preview URL |\n| - | - |\n| Done | <a href='https://commit.example.com'>Commit</a><br><a href='https://branch.example.com'>Branch</a> |\n| • One<br/>• Two<BR />**Three** | `<br>` |";
+
     // md4c decodes the reference to a newline in the cell's text, as remark does.
     expect(markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX)).toContain(
       "| • One&#10;• Two&#10;**Three** | `<br>` |",
     );
     const table = parseMarkdownDocument(markdown).children[0];
     expect(table?.type).toBe("table");
+
     if (table?.type !== "table") return;
     expect(table.children).toHaveLength(3);
     expect(table.children.map((row) => row.children.length)).toEqual([2, 2, 2]);
@@ -121,9 +129,15 @@ describe("HTML in native Markdown", () => {
         ENRICHED_INLINE_FILE_LINK_REGEX,
       ),
     );
-    const text = (node: { content?: string; children?: unknown[] }): string =>
-      (node.content ?? "") +
-      (node.children ?? []).map((child) => text(child as typeof node)).join("");
+
+    interface TextNode {
+      content?: string;
+      children?: TextNode[];
+    }
+
+    const text = (node: TextNode): string =>
+      (node.content ?? "") + (node.children ?? []).map((child) => text(child)).join("");
+
     expect(native.children).toHaveLength(1);
     expect(native.children?.[0]?.children?.[1]?.children?.[0]?.children?.map(text)).toEqual([
       expect.stringMatching(/one\s*two/),
@@ -135,8 +149,10 @@ describe("HTML in native Markdown", () => {
     const document = parseMarkdownDocument(
       "| Preview | Logs |\n| - | - |\n| <a href='https://example.com/?a=1&#124;2'>Open</a> | done |",
     );
+
     const table = document.children[0];
     expect(table?.type).toBe("table");
+
     if (table?.type !== "table") return;
     expect(table.children[1]?.children).toMatchObject([
       { children: [{ type: "link", url: "https://example.com/?a=1%7C2" }] },
@@ -151,6 +167,7 @@ describe("HTML in native Markdown", () => {
   it("keeps anchor labels and escaped bangs intact across nested formatting and table cells", () => {
     const markdown =
       '> **!<a href="https://x.test">[one]</a>** and <span>tail</span>\n\n| A |\n| - |\n| !<a href="https://x.test">x[y]</a><br><img src="x.png"> |';
+
     expect(markdownWithHtml(markdown)).toBe(
       "> **\\![\\[one\\]](<https://x.test>)** and tail\n\n| A |\n| - |\n| \\![x\\[y\\]](<https://x.test>)&#10;![](<x.png>) |",
     );
@@ -164,14 +181,17 @@ describe("HTML in native Markdown", () => {
   it("converts separated HTML without changing code examples or an unfinished tag", () => {
     const literal = '`<br>`\n\n```html\n<img src="literal.png">\n```\n\n<broken';
     expect(markdownWithHtml(literal)).toBe(literal);
+
     const rows = Array.from(
       { length: 100 },
       (_, index) => `row ${index} <span>text</span><br>!<a href="https://x.test/${index}">go</a>`,
     );
+
     const expected = Array.from(
       { length: 100 },
       (_, index) => `row ${index} text  \n\\![go](<https://x.test/${index}>)`,
     );
+
     expect(markdownWithHtml(rows.join("\n\n") + "\n\n" + literal)).toBe(
       expected.join("\n\n") + "\n\n" + literal,
     );
@@ -184,13 +204,18 @@ describe("file embeds in native thread and file Markdown", () => {
     threadId: ThreadId.make("thread-1"),
     workspaceRoot: "/repo",
   };
+
   const assets = (markdown: string) => {
     const result: MarkdownNode[] = [];
+
     const visit = (node: MarkdownNode) => {
       if (node.type === "link" || node.type === "image") result.push(node);
+
       if ("children" in node) node.children.forEach(visit);
     };
+
     visit(parseMarkdownDocument(markdown));
+
     return result;
   };
 
@@ -210,6 +235,7 @@ describe("file embeds in native thread and file Markdown", () => {
     const converted = markdownWithFileEmbeds(source, (href, standalone) =>
       markdownFileEmbedLabel(href, input, standalone),
     );
+
     expect((await parseMarkdown(converted.markdown)).children).toMatchObject([
       {
         type: "Paragraph",
@@ -228,9 +254,11 @@ describe("file embeds in native thread and file Markdown", () => {
     "uses the first reference definition for %s",
     async (identifier) => {
       const source = `![sheet][${identifier}]\n\n[${identifier.toLowerCase()}]: ./report.csv\n[${identifier.toUpperCase()}]: ./report.xlsx`;
+
       const converted = markdownWithFileEmbeds(source, (href, standalone) =>
         markdownFileEmbedLabel(href, input, standalone),
       );
+
       expect(converted.fileHrefs).toEqual(new Set(["./report.csv"]));
       expect((await parseMarkdown(converted.markdown)).children).toMatchObject([
         {
@@ -273,6 +301,7 @@ describe("file embeds in native thread and file Markdown", () => {
       `https://cdn.example.com/${name}?signature=a%2fb`,
     ]) {
       if (name === "Containerfile" && href.startsWith("https:")) continue;
+
       for (const source of [
         `download: ![sheet](<${href}>)`,
         `- ![sheet](<${href}>)`,
@@ -283,7 +312,9 @@ describe("file embeds in native thread and file Markdown", () => {
         const converted = markdownWithFileEmbeds(markdownWithHtml(source), (url, standalone) =>
           markdownFileEmbedLabel(url, input, standalone),
         );
+
         const image = href.startsWith("https:") && /\.(unknown|tf|prisma|astro|zig)$/.test(name);
+
         if (image) expect(converted.markdown).toBe(markdownWithHtml(source));
         else
           expect(assets(converted.markdown)).toMatchObject([
@@ -291,6 +322,7 @@ describe("file embeds in native thread and file Markdown", () => {
           ]);
         expect(converted.fileHrefs.has(href)).toBe(!image);
         const preview = resolveMarkdownMediaPreview(href, { ...input, imageEmbed: true });
+
         if (
           !href.startsWith("https:") &&
           !name.endsWith(".pdf") &&
@@ -307,10 +339,13 @@ describe("file embeds in native thread and file Markdown", () => {
   it("gives each image on its own line its own native paragraph", async () => {
     const images =
       "![before](./before.png)\n![after light](./after-light.png) \\\n![after dark][dark]";
+
     const source = `Shots:\n\n${images}\n\n![a](./a.svg) ![b](./b.svg)\n![c](./c.svg)\n\nNext\n\n[dark]: ./after-dark.png`;
+
     const paragraphs = (
       await parseMarkdown(markdownForNativeRendering(source, ENRICHED_INLINE_FILE_LINK_REGEX))
     ).children?.map((block) => block.children?.map((child) => child.type).join(" "));
+
     expect(paragraphs).toEqual([
       "Text",
       "Image",
@@ -339,9 +374,11 @@ describe("file embeds in native thread and file Markdown", () => {
   it("retains standalone audio players and image/video embeds in threads", () => {
     const source =
       "![sound](./sound.mp3)\n\n![image](./image.png)\n\n![clip](./clip.mp4)\n\ninline ![photo](./photo.png)";
+
     const converted = markdownWithFileEmbeds(source, (href, standalone) =>
       markdownFileEmbedLabel(href, input, standalone),
     );
+
     expect(converted.markdown).toBe(source);
     expect(converted.fileHrefs.size).toBe(0);
     expect(resolveMarkdownMediaPreview("./sound.mp3", input)?.kind).toBe("audio");
@@ -349,23 +386,30 @@ describe("file embeds in native thread and file Markdown", () => {
 
   it("uses audio filenames in file previews and draft workspaces", () => {
     const draft = { ...input, threadId: undefined, workspaceRoot: "/repo/docs" };
+
     const converted = markdownWithFileEmbeds("![sound](./sound.mp3)", (href) =>
       markdownFileEmbedLabel(href, draft, false),
     );
+
     expect(assets(converted.markdown)).toMatchObject([
       { type: "link", url: "./sound.mp3", children: [{ value: "sound.mp3" }] },
     ]);
     expect(resolveMarkdownMediaPreview("./sound.mp3", draft)?.source).toMatchObject({
-      resource: { _tag: "draft-workspace-file", cwd: "/repo/docs", path: "/repo/docs/./sound.mp3" },
+      resource: assetResource["draft-workspace-file"]({
+        cwd: "/repo/docs",
+        path: "/repo/docs/./sound.mp3",
+      }),
     });
   });
 
   it("keeps captured images on the image path and documents on filename links", () => {
     const captured = { ...input, captured: true };
+
     const converted = markdownWithFileEmbeds(
       "![photo](./photo.png)\n\n![clip](./clip.mp4)\n\n![sheet](./report.csv)",
       (href, standalone) => markdownFileEmbedLabel(href, captured, standalone),
     );
+
     expect(assets(converted.markdown)).toMatchObject([
       { type: "image", url: "./photo.png" },
       { type: "image", url: "./clip.mp4" },
@@ -376,9 +420,11 @@ describe("file embeds in native thread and file Markdown", () => {
 
   it("preserves table structure and filename punctuation", () => {
     const source = "| file |\n| --- |\n| ![sheet](./report%5B1%5D%26%7C.csv) |";
+
     const converted = markdownWithFileEmbeds(source, (href, standalone) =>
       markdownFileEmbedLabel(href, input, standalone),
     );
+
     expect(parseMarkdownDocument(converted.markdown).children[0]?.type).toBe("table");
     expect(assets(converted.markdown)).toMatchObject([
       { type: "link", url: "./report%5B1%5D%26%7C.csv", children: [{ value: "report[1]&|.csv" }] },
@@ -388,9 +434,11 @@ describe("file embeds in native thread and file Markdown", () => {
   it("keeps authored positions, signed URLs, and code examples literal", () => {
     const href = "https://cdn.example.com/report%23one%2520.csv?name=&lt;&signature=a%2fb";
     const source = `![report](<${href.replaceAll("&", "\\&")}>)\n\n![source](./main.tf#L42C3)\n\n\`![sheet](./literal.csv)\`\n\n\`\`\`md\n![sheet](./fenced.csv)\n\`\`\``;
+
     const converted = markdownWithFileEmbeds(source, (url, standalone) =>
       markdownFileEmbedLabel(url, input, standalone),
     );
+
     expect(assets(converted.markdown)).toMatchObject([
       { type: "link", url: href, children: [{ value: "report#one%20.csv" }] },
       { type: "link", url: "./main.tf#L42C3", children: [{ value: "main.tf · L42:C3" }] },
@@ -406,6 +454,7 @@ describe("Windows paths in native Markdown", () => {
   it("keeps backslashes in Windows image and link destinations", async () => {
     const image = String.raw`C:\work\.t3\_build\shot.png`;
     const link = String.raw`\\server\share\.t3\notes.md`;
+
     const markdown = [
       `![shot](${image} "Shot")`,
       String.raw`![paren](C:\a\)b.png)`,
@@ -419,11 +468,19 @@ describe("Windows paths in native Markdown", () => {
     const native = await parseMarkdown(
       markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
     );
+
     const urls: string[] = [];
-    const collect = (node: { attributes?: { url?: string }; children?: unknown[] }) => {
+
+    interface LinkNode {
+      attributes?: { url?: string };
+      children?: LinkNode[];
+    }
+
+    const collect = (node: LinkNode) => {
       if (node.attributes?.url) urls.push(node.attributes.url);
-      node.children?.forEach((child) => collect(child as typeof node));
+      node.children?.forEach((child) => collect(child));
     };
+
     collect(native);
     const paren = String.raw`C:\a\)b.png`;
     const amp = String.raw`C:\R&D\.t3\a&b.png`;

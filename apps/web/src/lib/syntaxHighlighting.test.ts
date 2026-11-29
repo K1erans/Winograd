@@ -45,6 +45,7 @@ const SAMPLES = [
 it.each(SAMPLES)("highlights $name in $hint", async ({ code, hint }) => {
   const language = hint.includes("/") ? getFiletypeFromFileName(hint) : hint;
   const highlighter = await getSyntaxHighlighterPromise(language);
+
   for (const theme of Object.values(DIFF_THEME_NAMES)) {
     const { tokens } = highlighter.codeToTokens(code, { lang: language, theme });
     expect(tokens.map((line) => line.map((token) => token.content).join("")).join("\n")).toBe(code);

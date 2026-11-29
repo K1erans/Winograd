@@ -19,15 +19,19 @@ export const GUEST_SHARE_TTL_MS = 24 * 60 * 60 * 1000;
 export const GUEST_MESSAGE_MAX_LENGTH = 4_000;
 export const GUEST_NAME_MAX_LENGTH = 40;
 export const GUEST_PENDING_MESSAGE_LIMIT = 3;
+
 /** Resolved messages kept so the guest can see what happened to what they sent. */
 export const GUEST_RESOLVED_MESSAGE_LIMIT = 20;
+
 /** Files a guest can attach to one message, and their total size. */
 export const GUEST_MESSAGE_MAX_ATTACHMENTS = 4;
 export const GUEST_MESSAGE_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
 /** Total size of the files in a share's waiting messages, so a guest cannot fill the disk. */
 export const GUEST_PENDING_ATTACHMENT_BYTES_LIMIT = 20 * 1024 * 1024;
 
 export const ThreadGuestMessageStatus = Schema.Literals(["pending", "sent", "dismissed"]);
+
 export type ThreadGuestMessageStatus = typeof ThreadGuestMessageStatus.Type;
 
 export const ThreadGuestMessage = Schema.Struct({
@@ -38,6 +42,7 @@ export const ThreadGuestMessage = Schema.Struct({
   /** The thread's attachments, deleted if the message is dismissed. Absent on older messages. */
   attachments: Schema.optional(Schema.Array(ChatAttachment)),
 });
+
 export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
 
 export const ThreadGuestShare = Schema.Struct({
@@ -50,18 +55,21 @@ export const ThreadGuestShare = Schema.Struct({
   guestName: Schema.NullOr(TrimmedNonEmptyString),
   messages: Schema.Array(ThreadGuestMessage),
 });
+
 export type ThreadGuestShare = typeof ThreadGuestShare.Type;
 
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
 
 export const GuestShareCreateInput = Schema.Struct({ threadId: ThreadId });
+
 export type GuestShareCreateInput = typeof GuestShareCreateInput.Type;
 
 export const GuestShareCreateResult = Schema.Struct({
   url: TrimmedNonEmptyString,
   share: ThreadGuestShare,
 });
+
 export type GuestShareCreateResult = typeof GuestShareCreateResult.Type;
 
 const GUEST_SHARE_CREATE_MESSAGES = {
@@ -102,6 +110,7 @@ export const GuestRedeemRequest = Schema.Struct({
     }),
   ),
 });
+
 export type GuestRedeemRequest = typeof GuestRedeemRequest.Type;
 
 /**
@@ -114,9 +123,11 @@ export const GuestSubmitRequest = Schema.Struct({
   shareId: GuestShareId,
   text: TrimmedString.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH)),
 });
+
 export type GuestSubmitRequest = typeof GuestSubmitRequest.Type;
 
 export const GUEST_ROUTE_PREFIX = "/api/guest";
+
 /** The guest page and guest routes name the share they mean with this query parameter. */
 export const GUEST_SHARE_PARAM = "share";
 
@@ -125,22 +136,28 @@ export const GUEST_SHARE_PARAM = "share";
  * for one share never acts with another share's session.
  */
 export const guestSessionCookieName = (shareId: string) => `t3_guest_${shareId}`;
+
 /** Serves one HTML render in the shared thread: `?share=<share id>&item=<turn item id>`. */
 export const GUEST_RENDER_ROUTE = `${GUEST_ROUTE_PREFIX}/render`;
+
 /** One item of the shared thread, as an expanded row loads it: `?share=<share id>&item=<id>`. */
 export const GUEST_ITEM_ROUTE = `${GUEST_ROUTE_PREFIX}/item`;
+
 /**
  * Older turns of the shared thread, as the owner's "Load earlier turns" pages them:
  * `?share=<share id>&cursor=<history cursor>`.
  */
 export const GUEST_HISTORY_ROUTE = `${GUEST_ROUTE_PREFIX}/history`;
+
 /** Server-sent output frames of one command in the shared thread: `?share=<share id>&item=<id>`. */
 export const GUEST_COMMAND_OUTPUT_ROUTE = `${GUEST_ROUTE_PREFIX}/command-output`;
+
 /**
  * A file in the shared thread or a guest's waiting message: `?share=<share id>&id=<attachment id>`.
  * Images load inline; other files download.
  */
 export const GUEST_ATTACHMENT_ROUTE = `${GUEST_ROUTE_PREFIX}/attachment`;
+
 /**
  * An image file on the host that an agent message in the shared thread embeds:
  * `?share=<share id>&path=<absolute path>`.

@@ -74,6 +74,7 @@ const buttonVariants = cva(
 );
 
 type ButtonVariant = NonNullable<VariantProps<typeof buttonVariants>["variant"]>;
+
 type ButtonSize = NonNullable<VariantProps<typeof buttonVariants>["size"]>;
 
 interface ButtonProps extends useRender.ComponentProps<"button"> {
@@ -132,6 +133,7 @@ export function InlineButton({
     "data-slot": "inline-button",
     type: render ? undefined : ("button" as const),
   };
+
   return useRender({
     defaultTagName: "button",
     props: mergeProps<"button">(defaultProps, props),

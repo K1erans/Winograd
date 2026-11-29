@@ -14,6 +14,7 @@ const decodeSshHosts = Schema.decodeUnknownSync(SshDeviceHostConfigs);
 const decodeEas = Schema.decodeUnknownSync(EasDeviceHostConfigs);
 const encodeState = Schema.encodeSync(DeviceServiceState);
 const decodeState = Schema.decodeUnknownSync(DeviceServiceState);
+
 // The host summary as clients decoded it before Expo hosts existed.
 const decodeOlderState = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -61,6 +62,7 @@ describe("device state for clients from before Expo hosts", () => {
     hubInstalled: true,
     agentDeviceInstalled: true,
   };
+
   const state = {
     hosts: [
       { ...summary, id: "local", kind: "local" as const },
@@ -92,6 +94,7 @@ describe("device boot errors", () => {
       reason: "launch_failed",
       cause: null,
     }).message;
+
     expect(message).not.toContain("environment server");
     expect(message).toContain("Try again or open another device");
   });
@@ -104,6 +107,7 @@ describe("device boot errors", () => {
       diagnostics: "emulator: PANIC: Missing emulator engine program for 'x86_64' CPU.",
       cause: null,
     }).message;
+
     expect(message).toContain("PANIC: Missing emulator engine program");
     expect(message).not.toContain("Try again");
   });

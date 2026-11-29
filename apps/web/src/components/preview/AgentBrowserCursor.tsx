@@ -44,6 +44,7 @@ function AgentBrowserCursorEvent(props: {
 }) {
   const { event, content, zoomFactor, controller } = props;
   const scale = zoomFactor * (content?.scale ?? 1);
+
   return (
     <AgentCursorMark
       phase={event.phase}
@@ -69,6 +70,7 @@ export function AgentCursorMark(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- timer fades the agent cursor after each move or click
   useEffect(() => {
     const timeout = window.setTimeout(() => setInactiveSequence(sequence), CURSOR_ACTIVE_MS);
+
     return () => window.clearTimeout(timeout);
   }, [sequence]);
 

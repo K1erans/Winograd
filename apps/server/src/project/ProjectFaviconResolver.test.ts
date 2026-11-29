@@ -22,6 +22,7 @@ const layerTest = Layer.empty.pipe(
 
 const makeTempDir = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
+
   return yield* fileSystem.makeTempDirectoryScoped({
     prefix: "t3code-project-favicon-",
   });
@@ -87,11 +88,13 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
         const path = yield* Path.Path;
         const cwd = path.join(yield* makeTempDir, "deleted-project");
         let rootStats = 0;
+
         const resolver = yield* makeResolverWithFileSystem(
           FileSystem.FileSystem.of({
             ...fileSystem,
             stat: (filePath) => {
               if (filePath === cwd) rootStats += 1;
+
               return fileSystem.stat(filePath);
             },
           }),
@@ -444,6 +447,7 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
         const cwd = yield* makeTempDir;
         yield* writeTextFile(cwd, "favicon.svg", "<svg>root</svg>");
         const stuckPath = path.join(cwd, "favicon.ico");
+
         const resolver = yield* makeResolverWithFileSystem(
           FileSystem.FileSystem.of({
             ...fileSystem,

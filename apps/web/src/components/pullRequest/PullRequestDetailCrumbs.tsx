@@ -37,6 +37,7 @@ const ROW_CLASS_NAME =
 
 function BackButton({ onBack, focusable }: { onBack: () => void; focusable: boolean }) {
   const gt = useGT();
+
   return (
     <SharedTooltipTrigger
       render={
@@ -75,6 +76,7 @@ function NumberLink({
 }) {
   const gt = useGT();
   const openLink = useOpenLink(threadRef);
+
   return (
     <SharedTooltipTrigger
       render={
@@ -131,6 +133,7 @@ export function PullRequestDetailCrumbs({
   const gt = useGT();
   const openLink = useOpenLink(threadRef);
   const ready = detail !== null && toneClassName !== null;
+
   return (
     <div className="pl-4 grid h-7 min-w-0 items-center overflow-hidden">
       <div

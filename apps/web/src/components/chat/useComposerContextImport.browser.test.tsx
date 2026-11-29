@@ -29,33 +29,43 @@ import { environmentThreadDetails } from "../../state/threads";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { useComposerContextImport } from "./useComposerContextImport";
 
-vi.mock("~/state/use-atom-query-runner", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("~/state/use-atom-query-runner")>()),
-  useAtomQueryRunner: () => async () => ({ _tag: "Success", value: { relativeUrl: "/file" } }),
-}));
+vi.mock("~/state/use-atom-query-runner", async (importOriginal) => {
+  const { AsyncResult } = await import("effect/reactivity");
+
+  return {
+    ...(await importOriginal<typeof import("~/state/use-atom-query-runner")>()),
+    useAtomQueryRunner: () => async () => AsyncResult.success({ relativeUrl: "/file" }),
+  };
+});
+
 vi.mock("../../state/use-atom-command", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/use-atom-command")>()),
   useAtomCommand: () => () => {},
 }));
+
 vi.mock("~/state/session", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/session")>()),
   readPreparedConnection: () => ({ httpBaseUrl: "http://localhost" }),
 }));
 
 type ImportInput = Parameters<typeof useComposerContextImport>[0];
+
 type Importer = ReturnType<typeof useComposerContextImport>;
 
 function Harness({ input, ready }: { input: ImportInput; ready: (value: Importer) => void }) {
   const importer = useComposerContextImport(input);
   useEffect(() => ready(importer));
+
   return null;
 }
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
+
   const promise = new Promise<T>((fulfill) => {
     resolve = fulfill;
   });
+
   return { promise, resolve };
 }
 
@@ -78,11 +88,14 @@ it.each([
   { kind: "image", edit: "delete-annotation" },
 ] as const)("settles a delayed $kind import after $edit", async ({ kind, edit }) => {
   const isQuestion = edit.startsWith("question");
+
   const thread = scopeThreadRef(
     EnvironmentId.make("clipboard-target"),
     ThreadId.make(`clipboard-${kind}-${edit}`),
   );
+
   const requestId = RuntimeRequestId.make("request");
+
   const question = {
     id: "question",
     header: "Question",
@@ -90,6 +103,7 @@ it.each([
     options: [],
     multiSelect: false,
   };
+
   const request = {
     requestId,
     createdAt: "2026-01-01T00:00:00.000Z",
@@ -97,26 +111,33 @@ it.each([
     responseCapability: "live",
     dismissible: false,
   } satisfies PendingThreadRequests["userInputs"][number];
+
   const requests = Atom.make<PendingThreadRequests | null>({
     approvals: [],
     userInputs: [request],
   });
+
   const target = isQuestion
     ? questionAttachmentDraftId(thread.environmentId, thread.threadId, requestId, question.id)
     : DraftId.make(`clipboard-${kind}-${edit}`);
+
   using _requests = vi
     .spyOn(environmentThreadDetails, "pendingRequestsAtom")
     .mockImplementation((ref) => {
       expect(ref).toEqual(thread);
+
       return requests;
     });
+
   const store = useComposerDraftStore.getState();
+
   using _draft = {
     [Symbol.dispose]: () => {
       store.clearComposerContent(target);
       store.clearComposerContent(thread);
     },
   };
+
   const sourceEnvironmentId = EnvironmentId.make("clipboard-source");
   rememberCopiedComposerAttachments(
     sourceEnvironmentId,
@@ -131,12 +152,15 @@ it.each([
         ])
       : new Map(),
   );
+
   using _copy = {
     [Symbol.dispose]: () => rememberCopiedComposerAttachments(sourceEnvironmentId, new Map()),
   };
+
   const downloaded = deferred<Response>();
   const requested = deferred<void>();
   const settled = deferred<void>();
+
   const input = {
     environmentId: thread.environmentId,
     linkedEnvironments: new Map(),
@@ -153,7 +177,9 @@ it.each([
     addComposerFilesToDraft: (files: Parameters<typeof store.addFiles>[1]) =>
       store.addFiles(target, files, { appendReference: !isQuestion }),
   } satisfies ImportInput;
+
   let importer!: Importer;
+
   await using screen = await render(
     <Harness
       input={input}
@@ -162,28 +188,37 @@ it.each([
       }}
     />,
   );
+
   const end = pendingDraftWork.end.bind(pendingDraftWork);
+
   using _settled = vi.spyOn(pendingDraftWork, "end").mockImplementation((key) => {
     end(key);
     settled.resolve();
   });
+
   using _fetch = stubGlobal("fetch", () => {
     requested.resolve();
+
     return downloaded.promise;
   });
+
   const pauseSerialization =
     edit === "question-switch" || edit === "question-close-during-serialization";
+
   const serializing = deferred<void>();
   const resumeSerialization = deferred<void>();
   const readAsDataURL = FileReader.prototype.readAsDataURL;
   using reader = vi.spyOn(FileReader.prototype, "readAsDataURL");
+
   if (pauseSerialization) {
     reader.mockImplementation(function (this: FileReader, blob) {
       serializing.resolve();
       void resumeSerialization.promise.then(() => readAsDataURL.call(this, blob));
     });
   }
+
   const contextId = ComposerContextId.make(`${kind}_source`);
+
   const attachmentFields = {
     version: 1 as const,
     contextId,
@@ -193,6 +228,7 @@ it.each([
     mimeType: kind === "file" ? "text/plain" : "image/png",
     sizeBytes: 5,
   };
+
   const attachment = (
     kind === "file"
       ? { ...attachmentFields, kind: "file" as const }
@@ -208,6 +244,7 @@ it.each([
           },
         }
   ) satisfies ComposerContextRecord;
+
   const annotation = {
     version: 1,
     kind: "preview-annotation",
@@ -221,6 +258,7 @@ it.each([
     styleChanges: [],
     screenshotContextId: contextId,
   } satisfies ComposerContextRecord;
+
   const annotated = edit === "annotation" || edit === "delete-annotation";
   let pastedPrompt = "";
   await act(async () => {
@@ -228,54 +266,69 @@ it.each([
       annotated ? [attachment, annotation] : [attachment],
       sourceEnvironmentId,
     );
+
     pastedPrompt = formatInlineContextReference({
       kind: annotated ? "preview-annotation" : kind,
       contextId: remapped.get(annotated ? annotation.contextId : contextId)!,
       label: annotated ? "Page annotation" : "notes.txt",
     });
+
     if (isQuestion) pastedPrompt = "Question answer";
     store.setPrompt(target, pastedPrompt);
+
     if (edit !== "cached") await requested.promise;
   });
+
   if (edit !== "cached") expect(pendingDraftWork.has(target)).toBe(true);
   await act(() => {
     if (edit === "delete" || edit === "delete-annotation" || edit === "undo") {
       store.setPrompt(target, "Keep this edit");
     }
+
     if (edit === "undo") {
       store.setPrompt(target, pastedPrompt);
     }
   });
+
   if (edit === "switch" || edit === "reload" || pauseSerialization) {
     await screen.unmount();
   }
+
   const closeQuestion = () => {
     appAtomRegistry.set(requests, { approvals: [], userInputs: [] });
     const announce = makeThreadRequestsResolvedAnnouncer(thread.environmentId, thread.threadId);
     announce([{ id: requestId, status: "pending" }]);
     announce([{ id: requestId, status: "cancelled" }]);
   };
+
   if (edit === "question-close") closeQuestion();
   let slotsDuringSerialization: number | undefined;
   await act(async () => {
     downloaded.resolve(new Response("notes", { headers: { "Content-Type": attachment.mimeType } }));
+
     if (pauseSerialization) {
       await serializing.promise;
       slotsDuringSerialization = countQuestionAttachments([target]);
+
       if (edit === "question-close-during-serialization") closeQuestion();
       resumeSerialization.resolve();
     }
+
     await settled.promise;
   });
   expect(pendingDraftWork.has(target)).toBe(false);
+
   if (
     kind === "image" &&
     (edit === "delete" || edit === "delete-annotation" || edit === "question-close")
   ) {
     expect(reader).not.toHaveBeenCalled();
   }
+
   if (pauseSerialization) expect(slotsDuringSerialization).toBe(1);
+
   if (isQuestion) expect(useQuestionAttachmentPreparation.getState().counts[target] ?? 0).toBe(0);
+
   if (edit === "reload") {
     const inMemoryFile = store.getComposerDraft(target)?.images[0]?.file;
     await useComposerDraftStore.persist.rehydrate();
@@ -283,16 +336,20 @@ it.each([
     expect(restored).not.toBe(inMemoryFile);
     expect(await restored?.text()).toBe("notes");
   }
+
   if (edit === "question-close" || edit === "question-close-during-serialization") {
     expect(store.getComposerDraft(target)).toBeNull();
     expect(store.getComposerDraft(thread)?.images ?? []).toEqual([]);
+
     return;
   }
+
   const draft = store.getComposerDraft(target)!;
   expect(draft.prompt).toBe(
     edit === "delete" || edit === "delete-annotation" ? "Keep this edit" : pastedPrompt,
   );
   const attachments = kind === "file" ? draft.files : draft.images;
+
   if (kind === "image" && edit === "retain")
     expect(draft.images[0]?.source).toEqual(
       attachment.kind === "image" ? attachment.source : undefined,
@@ -319,18 +376,22 @@ it.each(["same", "other-environment"] as const)(
     using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
     const environmentId = EnvironmentId.make("thread-source");
     const otherEnvironmentId = EnvironmentId.make("other-thread-source");
+
     const first = threadContextRecord(
       { environmentId, threadId: ThreadId.make("same-id") },
       "First",
     );
+
     const pasted = otherEnvironment
       ? threadContextRecord(
           { environmentId: otherEnvironmentId, threadId: first.threadId },
           "Second",
         )
       : first;
+
     store.addThreadContexts(target, [first], { appendReference: false });
     let importer!: Importer;
+
     await using _screen = await render(
       <Harness
         input={{
@@ -353,6 +414,7 @@ it.each(["same", "other-environment"] as const)(
         }}
       />,
     );
+
     let importedId: string | undefined;
     await act(() => {
       importedId = importer

@@ -14,9 +14,11 @@ import { vi } from "vite-plus/test";
 
 import * as NodePtyAdapter from "./NodePtyAdapter.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+import { Predicate } from "effect";
 
 function makeNativeProcess(pid = 42) {
   const events = new NodeEvents.EventEmitter();
+
   return {
     pid,
     _socket: new NodeNet.Socket(),
@@ -26,6 +28,7 @@ function makeNativeProcess(pid = 42) {
     kill: vi.fn(),
     onData: vi.fn((callback: (data: string) => void) => {
       events.on("data", callback);
+
       return {
         dispose: () => {
           events.off("data", callback);
@@ -34,6 +37,7 @@ function makeNativeProcess(pid = 42) {
     }),
     onExit: vi.fn((callback: (event: { exitCode: number; signal?: number }) => void) => {
       events.on("exit", callback);
+
       return {
         dispose: () => {
           events.off("exit", callback);
@@ -53,12 +57,14 @@ function preparePendingProcess() {
     if (event === "ready_datapipe") queueMicrotask(() => subscribed.resolve());
   });
   spawn.mockReturnValueOnce(nativeProcess);
+
   return { nativeProcess, subscribed: Effect.promise(() => subscribed.promise) };
 }
 
 const spawnInput = { shell: "powershell.exe", cwd: ".", cols: 80, rows: 24, env: {} };
 
-const fakeNodePty = { spawn } as unknown as typeof import("node-pty");
+// SAFETY: the adapter only calls spawn on the node-pty module.
+const fakeNodePty: typeof import("node-pty") = { spawn } as never;
 
 const layerTestFor = (platform: NodeJS.Platform = "win32") =>
   NodePtyAdapter.layer.pipe(
@@ -79,6 +85,7 @@ it.effect("waits for the Windows PID without requiring output", () =>
     const { nativeProcess, subscribed } = preparePendingProcess();
     const adapter = yield* PtyAdapter.PtyAdapter;
     let completed = false;
+
     const fiber = yield* adapter.spawn(spawnInput).pipe(
       Effect.tap(() =>
         Effect.sync(() => {
@@ -87,6 +94,7 @@ it.effect("waits for the Windows PID without requiring output", () =>
       ),
       Effect.forkChild,
     );
+
     yield* subscribed;
     assert.isFalse(completed);
     nativeProcess.pid = 12345;
@@ -117,12 +125,15 @@ it.effect.each(["exit", "close", "error", "invalid-pid"] as const)(
       const adapter = yield* PtyAdapter.PtyAdapter;
       const fiber = yield* adapter.spawn(spawnInput).pipe(Effect.result, Effect.forkChild);
       yield* subscribed;
+
       if (failure === "exit") nativeProcess.events.emit("exit", { exitCode: 1 });
       else if (failure === "error") nativeProcess._socket.emit("error", new Error("pipe failed"));
       else nativeProcess._socket.emit(failure === "close" ? "close" : "ready_datapipe");
       const result = yield* Fiber.join(fiber);
       assert.equal(result._tag, "Failure");
-      if (result._tag === "Failure") assert.instanceOf(result.failure, PtyAdapter.PtySpawnError);
+
+      if (Predicate.isTagged(result, "Failure"))
+        assert.instanceOf(result.failure, PtyAdapter.PtySpawnError);
       assert.equal(nativeProcess._socket.listenerCount("ready_datapipe"), 0);
       assert.equal(nativeProcess._socket.listenerCount("error"), 0);
       assert.equal(nativeProcess._socket.listenerCount("close"), 0);
@@ -166,6 +177,7 @@ it.effect.each([2048, 8])(
       const { nativeProcess, subscribed } = preparePendingProcess();
       const adapter = yield* PtyAdapter.PtyAdapter;
       const exits: PtyAdapter.PtyExitEvent[] = [];
+
       const fiber = yield* Effect.gen(function* () {
         const process = yield* adapter.spawn(spawnInput);
         process.onExit((event) => exits.push(event));
@@ -174,6 +186,7 @@ it.effect.each([2048, 8])(
         Effect.provideService(Scheduler.PreventSchedulerYield, false),
         Effect.forkChild,
       );
+
       yield* subscribed;
       nativeProcess.pid = 12345;
       nativeProcess._socket.emit("ready_datapipe");
@@ -204,6 +217,7 @@ it.effect("retries the spawn-helper repair after a stalled check times out", () 
   Effect.gen(function* () {
     let stalled = true;
     const chmod = vi.fn();
+
     const fileSystem = Layer.effect(
       FileSystem.FileSystem,
       Effect.map(FileSystem.FileSystem, (fs) => ({
@@ -212,6 +226,7 @@ it.effect("retries the spawn-helper repair after a stalled check times out", () 
         chmod: (path: string) => Effect.sync(() => chmod(path)),
       })),
     ).pipe(Layer.provide(NodeServices.layer));
+
     const adapter = yield* PtyAdapter.PtyAdapter.pipe(
       Effect.provide(
         NodePtyAdapter.layer.pipe(
@@ -229,6 +244,7 @@ it.effect("retries the spawn-helper repair after a stalled check times out", () 
         ),
       ),
     );
+
     const input = { ...spawnInput, shell: "/bin/sh" };
 
     const first = yield* adapter.spawn(input).pipe(Effect.forkChild({ startImmediately: true }));

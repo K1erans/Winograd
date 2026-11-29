@@ -14,13 +14,32 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 const decodeState = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ binding: Schema.String, authenticated: Schema.Boolean })),
 );
+
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const hash = Effect.fn("AcpRegistryAuthenticationState.hash")(function* (value: unknown) {
+
+interface AcpRegistryAuthBindingPayload {
+  readonly source?: "local";
+  readonly commandArgs?: ReadonlyArray<string>;
+  readonly agentId: string;
+  readonly commandPath: string;
+  readonly distribution: AcpRegistrySettings["distribution"];
+  readonly authMethodId: string;
+  readonly environment: ProviderInstanceEnvironment;
+  readonly profiles: ReadonlyArray<string | null>;
+}
+
+type AcpRegistryAuthHashInput = string | AcpRegistryAuthBindingPayload;
+
+const hash = Effect.fn("AcpRegistryAuthenticationState.hash")(function* (
+  value: AcpRegistryAuthHashInput,
+) {
   const crypto = yield* Digest.Digest;
   const json = yield* encodeJson(value).pipe(Effect.orDie);
+
   const digest = yield* crypto
     .digest(Digest.sha256, new TextEncoder().encode(json))
     .pipe(Effect.orDie);
+
   return Hex.encode(digest);
 });
 
@@ -35,31 +54,52 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const filePath = path.join(input.cacheDir, `acp-auth-${yield* hash(input.instanceId)}.json`);
+
     // Cosmetic settings and model discovery do not change the account binding.
-    const binding = yield* hash({
-      ...(input.settings.source === "local"
-        ? { source: "local", commandArgs: input.settings.commandArgs }
-        : {}),
-      agentId: input.settings.agentId,
-      commandPath: input.settings.commandPath,
-      distribution: input.settings.distribution,
-      authMethodId: input.settings.authMethodId,
-      environment: [...input.environment].toSorted((a, b) => a.name.localeCompare(b.name)),
-      profiles: [
-        "HOME",
-        "XDG_CONFIG_HOME",
-        "XDG_DATA_HOME",
-        "XDG_STATE_HOME",
-        "APPDATA",
-        "LOCALAPPDATA",
-      ].map((name) => input.processEnvironment[name] ?? null),
-    });
+    const binding = yield* hash(
+      input.settings.source === "local"
+        ? {
+            source: "local",
+            commandArgs: input.settings.commandArgs,
+            agentId: input.settings.agentId,
+            commandPath: input.settings.commandPath,
+            distribution: input.settings.distribution,
+            authMethodId: input.settings.authMethodId,
+            environment: [...input.environment].toSorted((a, b) => a.name.localeCompare(b.name)),
+            profiles: [
+              "HOME",
+              "XDG_CONFIG_HOME",
+              "XDG_DATA_HOME",
+              "XDG_STATE_HOME",
+              "APPDATA",
+              "LOCALAPPDATA",
+            ].map((name) => input.processEnvironment[name] ?? null),
+          }
+        : {
+            agentId: input.settings.agentId,
+            commandPath: input.settings.commandPath,
+            distribution: input.settings.distribution,
+            authMethodId: input.settings.authMethodId,
+            environment: [...input.environment].toSorted((a, b) => a.name.localeCompare(b.name)),
+            profiles: [
+              "HOME",
+              "XDG_CONFIG_HOME",
+              "XDG_DATA_HOME",
+              "XDG_STATE_HOME",
+              "APPDATA",
+              "LOCALAPPDATA",
+            ].map((name) => input.processEnvironment[name] ?? null),
+          },
+    );
+
     const saved = yield* fs.readFileString(filePath).pipe(
       Effect.flatMap(decodeState),
       Effect.orElseSucceed(() => undefined),
     );
+
     const confirmed = yield* Ref.make(saved?.binding === binding && saved.authenticated);
     const lock = yield* Semaphore.make(1);
+
     const persist = (authenticated: boolean) =>
       writeFileStringAtomically({
         filePath,
@@ -70,7 +110,9 @@ export const makeAcpRegistryAuthenticationState = Effect.fn("makeAcpRegistryAuth
         Effect.tapError(() => Effect.logWarning("Could not save ACP sign-in confirmation.")),
         Effect.ignore,
       );
+
     if (saved && saved.binding !== binding) yield* persist(false);
+
     return {
       get: Ref.get(confirmed),
       set: (authenticated: boolean) =>

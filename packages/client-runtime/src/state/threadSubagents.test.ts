@@ -17,6 +17,7 @@ function subagent(
   overrides: Omit<Partial<OrchestrationV2Subagent>, "id"> & { readonly id: string },
 ): OrchestrationV2Subagent {
   const { id, ...rest } = overrides;
+
   return {
     id: NodeId.make(id),
     threadId: ThreadId.make("thread-1"),
@@ -41,6 +42,7 @@ function subagent(
   };
 }
 
+// SAFETY: partial run with only the fields the subagent summaries read.
 const run = (
   id: string,
   status: "queued" | "running" | "completed" | "cancelled" | "rolled_back",
@@ -52,6 +54,7 @@ const run = (
     ordinal: overrides.ordinal ?? Number(id.slice("run-".length)),
     startedAt: overrides.started === false ? null : at("2026-06-20T00:00:00.000Z"),
   }) as never;
+
 const activeRun = run("run-1", "running");
 const finishedRun = run("run-1", "completed");
 
@@ -82,6 +85,7 @@ describe("deriveThreadTurnSubagents", () => {
         status: "completed",
         workflow: { phases: [], agents: [] },
       });
+
       const turn = deriveThreadTurnSubagents({
         runs: [finishedRun, run("run-2", status)],
         subagents: [

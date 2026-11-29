@@ -7,9 +7,12 @@ import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { readPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { moveDraftToProject } from "./moveDraftToProject";
 
-const destinationWorkspace = vi.hoisted(() => ({
-  read: null as Promise<{ envMode?: "local" | "worktree" }> | null,
-}));
+interface DestinationWorkspace {
+  read: Promise<{ envMode?: "local" | "worktree" }> | null;
+}
+
+const destinationWorkspace = vi.hoisted((): DestinationWorkspace => ({ read: null }));
+
 vi.mock("./retargetDraftWorkspace", () => ({
   retargetDraftWorkspace: () => destinationWorkspace.read ?? Promise.resolve({}),
 }));

@@ -51,12 +51,14 @@ export function assertGrokBackgroundSubagentOutput(
       event.payload.type === "subagent" &&
       event.payload.status === "completed",
   );
+
   const rootCompletedAt = result.domainEvents.findIndex(
     (event) =>
       event.type === "run.updated" &&
       event.payload.id === rootRun?.id &&
       event.payload.status === "completed",
   );
+
   assert.isAtLeast(subagentCompletedAt, 0);
   assert.isAbove(rootCompletedAt, subagentCompletedAt, "run 1 completed before the subagent");
   assert.include(runAssistantTexts(projection, rootRun?.id), "ROOT_DONE");
@@ -69,6 +71,7 @@ export function assertGrokBackgroundSubagentOutput(
       event.payload.text.trim() === "ROOT_DONE" &&
       event.payload.status === "completed",
   );
+
   assert.isAtLeast(rootDoneCompletedAt, 0);
   assert.isBelow(
     rootDoneCompletedAt,
@@ -79,6 +82,7 @@ export function assertGrokBackgroundSubagentOutput(
   if (subagent?.childThreadId == null) {
     throw new Error("The background subagent is missing its child thread.");
   }
+
   const child = result.projections.get(subagent.childThreadId);
   assert.isDefined(child);
   assert.isTrue(

@@ -9,9 +9,11 @@ import { DraftInput } from "../components/ui/draft-input";
 describe("settings draft commits", () => {
   it("preserves an external update when an untouched field loses focus", async () => {
     let saved = "~/";
+
     const commit = (next: string) => {
       saved = next;
     };
+
     await using screen = await render(<DraftInput value={saved} onCommit={commit} />);
     const input = screen.getByRole("textbox");
     await input.click();
@@ -25,9 +27,11 @@ describe("settings draft commits", () => {
 
   it("preserves a saved edit when refocused before its server snapshot arrives", async () => {
     let saved = "~/";
+
     const commit = (next: string) => {
       saved = next;
     };
+
     await using screen = await render(<DraftInput value="~/" onCommit={commit} />);
     const input = screen.getByRole("textbox");
     await input.fill("/projects");
@@ -43,12 +47,15 @@ describe("settings draft commits", () => {
 
   it("normalizes each change against the draft before it", async () => {
     let saved = "/mnt/old/";
+
     const commit = (next: string) => {
       saved = next;
     };
+
     await using screen = await render(
       <DraftInput value={saved} onCommit={commit} normalizeDraft={resolvePastedPath} />,
     );
+
     const input = screen.getByRole("textbox");
     await input.fill("/mnt/old//mnt/new");
     await userEvent.tab();

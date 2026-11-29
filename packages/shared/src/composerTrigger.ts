@@ -1,6 +1,8 @@
 import { parseMarkdownFileLink } from "./markdownLinks.ts";
+import { Match } from "effect";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
+
 export type ComposerSlashCommand = "model" | "plan" | "default";
 
 export interface ComposerTrigger {
@@ -12,13 +14,18 @@ export interface ComposerTrigger {
 
 function composerFileLinkBasename(path: string): string {
   const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+
   return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
 }
 
 // Numeric bracket entities avoid TeX `\[…\]` math delimiters; emphasis and tildes stay escaped.
 function escapeMarkdownLinkLabel(label: string): string {
   return label.replace(/[\\[\]*_~&]/g, (char) =>
-    char === "[" ? "&#91;" : char === "]" ? "&#93;" : `\\${char}`,
+    Match.value(char).pipe(
+      Match.when("[", () => "&#91;"),
+      Match.when("]", () => "&#93;"),
+      Match.orElse(() => `\\${char}`),
+    ),
   );
 }
 
@@ -48,6 +55,7 @@ function needsDotSlashPrefix(path: string): boolean {
 export function serializeComposerFileLink(path: string): string {
   const label = escapeMarkdownLinkLabel(composerFileLinkBasename(path));
   const destination = encodeMarkdownLinkDestination(path);
+
   return `[${label}](${needsDotSlashPrefix(path) ? `./${destination}` : destination})`;
 }
 
@@ -55,6 +63,7 @@ export function serializeComposerFileLink(path: string): string {
 export function composerFileLinkPath(encodedDestination: string, decodedPath: string): string {
   if (!encodedDestination.startsWith("./")) return decodedPath;
   const bare = decodedPath.slice(2);
+
   return needsDotSlashPrefix(bare) &&
     encodeMarkdownLinkDestination(bare) === encodedDestination.slice(2)
     ? bare
@@ -63,6 +72,7 @@ export function composerFileLinkPath(encodedDestination: string, decodedPath: st
 
 function clampCursor(text: string, cursor: number): number {
   if (!Number.isFinite(cursor)) return text.length;
+
   return Math.max(0, Math.min(text.length, Math.floor(cursor)));
 }
 
@@ -78,9 +88,11 @@ export function isPathWord(
   isWhitespaceChar: (char: string) => boolean,
 ): boolean {
   let wordEnd = cursor;
+
   while (wordEnd < text.length && !isWhitespaceChar(text[wordEnd] ?? "")) {
     wordEnd += 1;
   }
+
   return /[/\\]/.test(text.slice(wordStart + 1, wordEnd));
 }
 
@@ -96,8 +108,10 @@ export function isCurrencyAmountQuery(query: string): boolean {
 export function detectComposerPullRequestTrigger(token: string, cursor: number) {
   if (/^[@\p{Sc}]/u.test(token)) return null;
   const match = /(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{N}_-]*)?$/u.exec(token);
+
   if (!match) return null;
   const query = match[1] ?? "";
+
   return {
     kind: "pull-request" as const,
     query,
@@ -114,14 +128,18 @@ export function detectComposerTrigger(
   const cursor = clampCursor(text, cursorInput);
   const wsCheck = isWhitespaceChar ?? isWhitespace;
   let tokenIdx = cursor - 1;
+
   while (tokenIdx >= 0 && !wsCheck(text[tokenIdx] ?? "")) {
     tokenIdx -= 1;
   }
+
   const tokenStart = tokenIdx + 1;
 
   const token = text.slice(tokenStart, cursor);
+
   if (token.startsWith("/")) {
     if (isPathWord(text, tokenStart, cursor, wsCheck)) return null;
+
     return {
       kind: "slash-command",
       query: token.slice(1),
@@ -129,11 +147,15 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
+
   const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
+
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillPrefix = /^\p{Sc}/u.exec(token);
+
   if (skillPrefix) {
     if (isCurrencyAmountQuery(token.slice(skillPrefix[0].length))) return null;
+
     return {
       kind: "skill",
       query: token.slice(skillPrefix[0].length),
@@ -141,6 +163,7 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
+
   if (!token.startsWith("@")) {
     return null;
   }
@@ -158,10 +181,11 @@ export function replaceTextRange(
   rangeStart: number,
   rangeEnd: number,
   replacement: string,
-): { text: string; cursor: number } {
+) {
   const safeStart = Math.max(0, Math.min(text.length, rangeStart));
   const safeEnd = Math.max(safeStart, Math.min(text.length, rangeEnd));
   const nextText = `${text.slice(0, safeStart)}${replacement}${text.slice(safeEnd)}`;
+
   return { text: nextText, cursor: safeStart + replacement.length };
 }
 
@@ -181,5 +205,6 @@ export function isClearComposerCommand(text: string): boolean {
 /** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. */
 export function parseSideChatCommand(text: string): { prompt: string } | null {
   const match = /^\/(?:side|btw)(?:\s+([\s\S]*))?$/i.exec(text.trim());
+
   return match ? { prompt: match[1]?.trim() ?? "" } : null;
 }

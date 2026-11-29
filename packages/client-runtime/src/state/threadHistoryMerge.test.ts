@@ -13,7 +13,9 @@ import { derivePendingThreadRequests } from "./threadRequests.ts";
 const NOW = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 
 function row(index: number): OrchestrationV2ProjectedTurnItem {
+  // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
   const id = `item-${index}` as never;
+
   return {
     position: index,
     visibility: "local",
@@ -48,6 +50,7 @@ describe("threadHistoryMerge", () => {
     const preview = [row(1), row(3)];
     const partial = mergeOlderHistoryIntoProjection(initial, preview);
     const updated = { ...row(1), item: { ...row(1).item, title: "newer live title" } };
+
     const live = {
       ...partial,
       visibleTurnItems: partial.visibleTurnItems.map((entry) =>
@@ -57,6 +60,7 @@ describe("threadHistoryMerge", () => {
         item.id === updated.item.id ? updated.item : item,
       ),
     };
+
     const complete = mergeOlderHistoryIntoProjection(live, [row(0), row(1), row(2), row(3)]);
     expect(complete.visibleTurnItems.map((entry) => entry.sourceItemId)).toEqual([
       "item-0",
@@ -68,10 +72,12 @@ describe("threadHistoryMerge", () => {
     expect(complete.visibleTurnItems[1]?.item).toBe(updated.item);
     expect(complete.visibleTurnItems.map((entry) => entry.position)).toEqual([0, 1, 2, 3, 4]);
     expect(new Set(complete.turnItems.map((item) => item.id)).size).toBe(5);
+
     const anchorItem = {
       ...updated.item,
       deferredWork: { cursor: "work", itemCount: 4, lastOrdinal: 5 },
     };
+
     const deferred = {
       ...live,
       turnItems: live.turnItems.map((item) => (item.id === anchorItem.id ? anchorItem : item)),
@@ -79,10 +85,12 @@ describe("threadHistoryMerge", () => {
         entry.item.id === anchorItem.id ? { ...entry, item: anchorItem } : entry,
       ),
     };
+
     const loadedWork = mergeOlderHistoryIntoProjection(deferred, [row(1), row(2), row(3)], {
       anchorId: anchorItem.id,
       nextCursor: null,
     });
+
     expect(loadedWork.visibleTurnItems.map((entry) => entry.sourceItemId)).toEqual([
       "item-1",
       "item-2",
@@ -91,18 +99,21 @@ describe("threadHistoryMerge", () => {
     ]);
     expect(loadedWork.visibleTurnItems[0]?.item.title).toBe("newer live title");
     expect(loadedWork.visibleTurnItems[0]?.item.deferredWork).toBeUndefined();
+
     const hidden = {
       ...partial,
       visibleTurnItems: partial.visibleTurnItems.filter(
         (entry) => entry.sourceItemId !== preview[0]!.sourceItemId,
       ),
     };
+
     const hiddenComplete = mergeOlderHistoryIntoProjection(hidden, [
       row(0),
       row(1),
       row(2),
       row(3),
     ]);
+
     expect(hiddenComplete.visibleTurnItems.map((entry) => entry.sourceItemId)).toEqual([
       "item-0",
       "item-2",
@@ -113,11 +124,13 @@ describe("threadHistoryMerge", () => {
 
   it("prepends older rows and dedupes by source identity", () => {
     const recent = [row(2), row(3)];
+
     const projection = {
       ...v2Projection,
       turnItems: recent.map((entry) => entry.item),
       visibleTurnItems: recent.map((entry, position) => ({ ...entry, position })),
     };
+
     const older = [row(0), row(1), row(2)];
     const merged = mergeOlderHistoryIntoProjection(projection, older);
     expect(merged.visibleTurnItems.map((entry) => entry.sourceItemId)).toEqual([
@@ -137,13 +150,17 @@ describe("threadHistoryMerge", () => {
 
   it("adds older subagent records and keeps the newer record of one already held", () => {
     const subagent = (id: string, model: string) =>
-      ({ id, model, status: "completed" }) as unknown as OrchestrationV2Subagent;
+      // SAFETY: partial fixture with only the fields the projection merge reads; ids are plain strings.
+      ({ id, model, status: "completed" }) as OrchestrationV2Subagent;
+
     const live = subagent("agent-live", "claude-sonnet-live");
     const projection = { ...v2Projection, subagents: [live] };
+
     const merged = mergeOlderSubagentsIntoProjection(projection, [
       subagent("agent-old", "claude-haiku-4-5-20251001"),
       subagent("agent-live", "claude-sonnet-stale"),
     ]);
+
     expect(merged.subagents.map((agent) => [agent.id, agent.model])).toEqual([
       ["agent-old", "claude-haiku-4-5-20251001"],
       ["agent-live", "claude-sonnet-live"],
@@ -155,15 +172,19 @@ describe("threadHistoryMerge", () => {
     const inherited = (index: number) => ({
       ...row(index),
       visibility: "inherited" as const,
+      // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
       sourceThreadId: "fork-source" as never,
     });
+
     const local = row(1);
     const preview = { ...inherited(1), item: { ...row(1).item, title: "newer inherited title" } };
+
     const projection = {
       ...v2Projection,
       turnItems: [local.item],
       visibleTurnItems: [preview, local],
     };
+
     const merged = mergeOlderHistoryIntoProjection(projection, [inherited(0), inherited(1)]);
     expect(
       merged.visibleTurnItems.map((entry) => [entry.sourceThreadId, entry.sourceItemId]),
@@ -179,11 +200,13 @@ describe("threadHistoryMerge", () => {
 
   it("retains live rows that arrived after the older page was fetched", () => {
     const live = [row(5), row(6)];
+
     const projection = {
       ...v2Projection,
       turnItems: live.map((entry) => entry.item),
       visibleTurnItems: live.map((entry, position) => ({ ...entry, position })),
     };
+
     const older = [row(3), row(4)];
     const merged = mergeOlderHistoryIntoProjection(projection, older);
     expect(merged.visibleTurnItems.map((entry) => entry.sourceItemId)).toEqual([
@@ -203,23 +226,28 @@ describe("threadHistoryMerge", () => {
       row(4),
       row(5),
     ];
+
     const window = [row(6), row(7)];
+
     const projection = {
       ...v2Projection,
       turnItems: window.map((entry) => entry.item),
       visibleTurnItems: window.map((entry, position) => ({ ...entry, position })),
     };
+
     const conversation = mergeOlderHistoryIntoProjection(projection, [
       question,
       olderAnswer,
       newerAnswer,
     ]);
+
     const full = mergeOlderHistoryIntoProjection(conversation, [
       reasoningA,
       reasoningB,
       reasoningC,
       newerAnswer,
     ]);
+
     expect(full.visibleTurnItems.map((entry) => entry.sourceItemId)).toEqual([
       "item-0",
       "item-1",
@@ -234,11 +262,13 @@ describe("threadHistoryMerge", () => {
 
   it("does not resurrect a local item hidden while an older page was in flight", () => {
     const stalePageRow = row(1);
+
     const currentItem = {
       ...stalePageRow.item,
       output: "newer live output",
       updatedAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
     };
+
     const projection = {
       ...v2Projection,
       turnItems: [currentItem],
@@ -254,23 +284,30 @@ describe("threadHistoryMerge", () => {
 
   it("retains merged older rows when a live turn-item update arrives", () => {
     const recent = [row(2), row(3)];
+
     const projection = {
       ...v2Projection,
       turnItems: recent.map((entry) => entry.item),
       visibleTurnItems: recent.map((entry, position) => ({ ...entry, position })),
     };
+
     const merged = mergeOlderHistoryIntoProjection(projection, [row(0), row(1)]);
+
     const liveItem = {
       ...row(3).item,
       output: "streamed",
     };
+
+    // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
     const next = applyOrchestrationV2ProjectionEvent(merged, {
+      // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
       id: "event-live-item" as never,
       type: "turn-item.updated",
       threadId: v2ThreadId,
       occurredAt: NOW,
       payload: liveItem,
     } as never);
+
     expect(next?.visibleTurnItems.map((entry) => entry.sourceItemId)).toEqual([
       "item-0",
       "item-1",
@@ -285,9 +322,13 @@ describe("threadHistoryMerge", () => {
     "keeps a pending question actionable when paging a %s run",
     (status) => {
       const recent = row(5);
+      // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
       const runId = "question-run" as never;
+      // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
       const nodeId = "question-node" as never;
+
       const card = {
+        // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
         id: "item-question" as never,
         type: "user_input_request" as const,
         threadId: v2ThreadId,
@@ -300,6 +341,7 @@ describe("threadHistoryMerge", () => {
         ordinal: 1,
         status: "running" as const,
         title: null,
+        // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
         requestId: "request-question" as never,
         responseMode: "message" as const,
         questions: [{ id: "scope", header: "Scope", question: "Which scope?", options: [] }],
@@ -307,6 +349,7 @@ describe("threadHistoryMerge", () => {
         completedAt: null,
         updatedAt: NOW,
       };
+
       const coldOpen = {
         ...v2Projection,
         runs: [
@@ -317,6 +360,7 @@ describe("threadHistoryMerge", () => {
             providerInstanceId: v2Projection.thread.providerInstanceId,
             modelSelection: v2Projection.thread.modelSelection,
             providerThreadId: null,
+            // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
             userMessageId: "question-message" as never,
             rootNodeId: nodeId,
             activeAttemptId: null,
@@ -347,6 +391,7 @@ describe("threadHistoryMerge", () => {
 
       // A row of the run that was never in the window, such as one paged in after a rollback.
       const ran = { ...row(1), item: { ...row(1).item, runId } };
+
       const merged = mergeOlderHistoryIntoProjection(coldOpen, [
         { ...row(0), position: 0 },
         ran,
@@ -377,10 +422,14 @@ describe("threadHistoryMerge", () => {
   );
 
   it("keeps a history-page interrupt result visible when its request was retained at cold open", () => {
+    // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
     const runId = "run-interrupt-cold" as never;
+    // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
     const nodeId = "node-interrupt-cold" as never;
     const recent = row(5);
+
     const requestItem = {
+      // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
       id: "item-interrupt-request" as never,
       type: "run_interrupt_request" as const,
       threadId: v2ThreadId,
@@ -398,7 +447,9 @@ describe("threadHistoryMerge", () => {
       completedAt: NOW,
       updatedAt: NOW,
     };
+
     const resultItem = {
+      // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
       id: "item-interrupt-result" as never,
       type: "run_interrupt_result" as const,
       threadId: v2ThreadId,
@@ -416,6 +467,7 @@ describe("threadHistoryMerge", () => {
       completedAt: NOW,
       updatedAt: NOW,
     };
+
     const resultRow = {
       position: 0,
       visibility: "local" as const,
@@ -423,6 +475,7 @@ describe("threadHistoryMerge", () => {
       sourceItemId: resultItem.id,
       item: resultItem,
     };
+
     const coldOpen = {
       ...v2Projection,
       runs: [
@@ -430,9 +483,12 @@ describe("threadHistoryMerge", () => {
           id: runId,
           threadId: v2ThreadId,
           ordinal: 1,
+          // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
           providerInstanceId: "codex" as never,
+          // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
           modelSelection: { instanceId: "codex" as never, model: "gpt-5" },
           providerThreadId: null,
+          // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
           userMessageId: "message-1" as never,
           rootNodeId: nodeId,
           activeAttemptId: null,
@@ -446,11 +502,14 @@ describe("threadHistoryMerge", () => {
       ],
       attempts: [
         {
+          // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
           id: "attempt-1" as never,
           runId,
           attemptOrdinal: 1,
           rootNodeId: nodeId,
+          // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
           providerInstanceId: "codex" as never,
+          // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
           providerThreadId: "provider-thread-1" as never,
           providerTurnId: null,
           reason: "initial" as const,
@@ -472,6 +531,7 @@ describe("threadHistoryMerge", () => {
         item: requestItem,
       },
     ]);
+
     expect(requestMerged.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual([
       "item-interrupt-request",
       "item-5",
@@ -496,6 +556,7 @@ describe("threadHistoryMerge", () => {
         },
       ],
     );
+
     expect(
       rolledBackRequestMerged.visibleTurnItems.map((entry) => String(entry.sourceItemId)),
     ).toEqual(["item-5"]);
@@ -510,18 +571,23 @@ describe("threadHistoryMerge", () => {
 
     const attemptSuperseded = applyOrchestrationV2ProjectionEvent(
       merged,
+      // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
       {
+        // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
         id: "event-attempt-superseded" as never,
         type: "run-attempt.updated",
         threadId: v2ThreadId,
         runId,
         occurredAt: NOW,
         payload: {
+          // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
           id: "attempt-1" as never,
           runId,
           attemptOrdinal: 1,
           rootNodeId: nodeId,
+          // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
           providerInstanceId: "codex" as never,
+          // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
           providerThreadId: "provider-thread-1" as never,
           providerTurnId: null,
           reason: "initial",
@@ -542,20 +608,26 @@ describe("threadHistoryMerge", () => {
       ...merged,
       turnItems: merged.turnItems.filter((item) => item.type !== "run_interrupt_request"),
     };
+
     const hidden = applyOrchestrationV2ProjectionEvent(
       withoutRequest,
+      // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
       {
+        // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
         id: "event-attempt-superseded-missing" as never,
         type: "run-attempt.updated",
         threadId: v2ThreadId,
         runId,
         occurredAt: NOW,
         payload: {
+          // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
           id: "attempt-1" as never,
           runId,
           attemptOrdinal: 1,
           rootNodeId: nodeId,
+          // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
           providerInstanceId: "codex" as never,
+          // SAFETY: fixture ids are plain strings; the merge code only compares them, never their brands.
           providerThreadId: "provider-thread-1" as never,
           providerTurnId: null,
           reason: "initial",
@@ -566,6 +638,7 @@ describe("threadHistoryMerge", () => {
       } as never,
       { partialTimeline: true },
     );
+
     expect(hidden?.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual(["item-5"]);
   });
 });

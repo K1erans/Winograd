@@ -47,12 +47,14 @@ const listeners = new Set<() => void>();
 
 function setPresented(next: PresentedDialog | null) {
   presented = next;
+
   for (const listener of listeners) listener();
 }
 
 function submitRequest(dialog: DialogRequest) {
   const replaced = presented;
   setPresented({ ...dialog, id: ++nextPresentationId });
+
   // A replaced dialog closed without an answer, which its owner hears as a dismissal.
   if (replaced) closeUnanswered(replaced);
 }
@@ -66,11 +68,13 @@ function closeUnanswered(dialog: DialogRequest) {
 function dismiss(id: number) {
   if (presented?.id !== id) return false;
   setPresented(null);
+
   return true;
 }
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
+
   return () => {
     listeners.delete(listener);
   };
@@ -82,9 +86,11 @@ function getPresented() {
 
 export function alert(...[title, message, buttons, options]: Parameters<typeof Alert.alert>): void {
   const actions = buttons?.length ? buttons.slice(0, 3) : [{ text: m(msg("OK")) }];
+
   const normalized = actions.map((action, index) =>
     index === actions.length - 1 ? { ...action, text: action.text || m(msg("OK")) } : action,
   );
+
   submitRequest({
     kind: "alert",
     request: { title, message, buttons: normalized, options },
@@ -110,6 +116,7 @@ export function Host() {
 
   const handleConfirm = (nativeInputValue?: string) => {
     if (!presented || !dismiss(presented.id)) return;
+
     if (presented.kind === "confirm") {
       presented.request.onConfirm();
     } else if (presented.kind === "text-input") {
@@ -160,10 +167,12 @@ function DialogPresentation(props: DialogPresentationProps) {
   const inputTypography = useScaledTextRole("body");
   const inputState = useNativeState(props.inputInitialValue ?? "");
   const inputSelection = useNativeState({ start: 0, end: props.inputInitialValue?.length ?? 0 });
+
   const confirm = () => {
     const value = props.inputInitialValue === undefined ? undefined : inputState.get();
     props.onConfirm(value);
   };
+
   const actions = props.alertActions ?? [
     { text: props.request.cancelText ?? gt("Cancel"), onPress: props.onCancel },
     {
@@ -172,13 +181,16 @@ function DialogPresentation(props: DialogPresentationProps) {
       onPress: confirm,
     },
   ];
+
   const destructive = actions.some((action) => action.style === "destructive");
   // Error text colors can be pastel in dark themes. Filled actions need a white-label contrast pair.
   const destructiveFill = themeColorWithContrast(colors["--color-danger-foreground"], "#ffffff");
+
   const renderAction = (action: AlertButton, index: number) => {
     const isDestructive = action.style === "destructive";
     const isPrimary = isDestructive || index === actions.length - 1;
     const Component = isPrimary ? Button : OutlinedButton;
+
     return (
       <Component
         key={index}
@@ -200,6 +212,7 @@ function DialogPresentation(props: DialogPresentationProps) {
       </Component>
     );
   };
+
   return (
     <NativeThemeHost ignoreSafeAreaKeyboardInsets style={{ height: 0, width: 0 }}>
       <AlertDialog

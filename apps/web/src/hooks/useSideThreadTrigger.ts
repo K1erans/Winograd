@@ -24,9 +24,11 @@ export const SideThreadsOpenContext = createContext(true);
 export function useSideThreadTrigger() {
   const gt = useGT();
   const canOpen = use(SideThreadsOpenContext);
+
   return (open: (intent: SideThreadOpenIntent) => void, options?: { readonly panel?: boolean }) => {
     if (!canOpen) return {};
     const mac = isMacPlatform(navigator.platform);
+
     return {
       onClick: (event: MouseEvent) => open(sideThreadOpenIntentOf(event, mac)),
       // Middle button: keeps the browser's autoscroll from starting under the click.
@@ -45,15 +47,18 @@ export function useSideThreadTrigger() {
       },
       onContextMenu: (event: MouseEvent) => {
         const api = readLocalApi();
+
         if (!api) return;
         event.preventDefault();
         event.stopPropagation();
+
         const items = [
           ...(options?.panel === false
             ? []
             : ([{ id: "panel", label: gt("Open in side panel") }] as const)),
           { id: "main", label: gt("Open in main view") },
         ] as const;
+
         void api.contextMenu
           .show(items, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event))
           .then((clicked) => {

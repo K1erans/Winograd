@@ -43,6 +43,7 @@ import { Input } from "../ui/input";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
 import { WorkLogRow } from "./WorkLog";
+import { Predicate } from "effect";
 
 /** Whether the agent left the machine for the user to pick. */
 const picksMachine = (item: LinkRequestItem) =>
@@ -60,12 +61,14 @@ export function LinkRequestCard(props: {
 }) {
   const { item } = props;
   const messages = useMessages();
+
   const display = linkRequestDisplay(
     item,
     props.visibility,
     (access: AuthMcpClientAccess) => messages(accessConfig[access].label),
     messages,
   );
+
   if (display.kind === "answered" || display.kind === "pending-elsewhere") {
     const Icon =
       display.kind === "pending-elsewhere"
@@ -75,6 +78,7 @@ export function LinkRequestCard(props: {
           : display.outcome === "failed"
             ? XIcon
             : MinusIcon;
+
     return (
       <WorkLogRow
         data-v2-item-type={item.type}
@@ -83,6 +87,7 @@ export function LinkRequestCard(props: {
       />
     );
   }
+
   return <PendingLinkRequest environmentId={props.environmentId} item={item} />;
 }
 
@@ -96,25 +101,31 @@ function PendingLinkRequest(props: {
   const [open, setOpen] = useState(false);
   const [declining, setDeclining] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
   const answer = useAtomCommand(peerLinkEnvironment.answerRequest, {
     label: "decline link request",
     reportFailure: false,
     reportDefect: false,
   });
+
   const canAnswer = useAtomValue(
     peerLinkEnvironment.answerRequest.permissionAtom(props.environmentId),
   );
+
   const target = linkRequestTargetName(item, messages);
 
   const decline = async () => {
     const input = linkRequestAnswerInput(item, { type: "decline" });
+
     if (input === null) return;
     setDeclining(true);
     setError(null);
+
     const result = await answer({ environmentId: props.environmentId, input }).finally(() =>
       setDeclining(false),
     );
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       pipe(
         squashAtomCommandFailure(result),
         (failure) => linkRequestFailureMessage(failure, messages),
@@ -199,16 +210,20 @@ function LinkRequestDialog(props: {
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   // Enter then a click can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
+
   const answer = useAtomCommand(peerLinkEnvironment.answerRequest, {
     label: "answer link request",
     // The failure cause holds the request, and with it the code; keep it out of the console.
     reportFailure: false,
     reportDefect: false,
   });
+
   const selected = choice ?? linkRequestInitialMachine(item, machines);
   const target = linkRequestTarget(item, machines, selected, messages);
+
   const targetName =
     target.kind === "machine" ? target.label : linkRequestTargetName(item, messages);
+
   // Without a catalog entry or an address, the name is the generic "a machine".
   const unnamed =
     item.url === undefined &&
@@ -216,11 +231,14 @@ function LinkRequestDialog(props: {
       target.kind === "machine" &&
       machines.some((machine) => machine.environmentId === target.environmentId)
     );
+
   const targetId = target.kind === "machine" ? target.environmentId : null;
   const connected = usePreparedConnection(targetId);
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
+
   const needsAddress =
     target.kind === "address" || (target.kind === "machine" && target.urls.length === 0);
+
   // This client mints a code there when it is connected with a session that may
   // create pairing links, and only for its own addresses: anything can answer
   // as that machine at one typed in, so that one gets a code the user fetched.
@@ -230,15 +248,20 @@ function LinkRequestDialog(props: {
     Option.isSome(connected) &&
     mayMint &&
     !mintFailed.has(targetId);
+
   // An address the agent gave is already filled in; only one the user must type is asked for.
   const asksAddress = needsAddress && item.url === undefined;
   const useExisting = target.kind === "machine" && target.linked;
+
   // A named machine with an address it answers at has nothing to choose before access.
   const steps: ReadonlyArray<LinkStep> =
     pickMachine || asksAddress ? ["machine", "access"] : ["access"];
+
   const current: LinkStep = steps.includes(step) ? step : "access";
+
   const machineReady =
     target.kind !== "none" && (useExisting || !needsAddress || address.trim().length > 0);
+
   const ready = machineReady && (useExisting || canMint || pairingCode.trim().length > 0);
 
   const reset = () => {
@@ -259,22 +282,29 @@ function LinkRequestDialog(props: {
   // Settles to the answer to send, an error to show, or nothing to do.
   const prepareAnswer = async () => {
     if (target.kind === "none") return null;
+
     if (target.kind === "machine" && target.linked) {
       return linkRequestAnswerInput(item, {
         type: "use-existing",
         environmentId: target.environmentId,
       });
     }
+
     let code = pairingCode;
+
     if (canMint && targetId !== null) {
       const minted = await mintPairingCodeOn(targetId, access);
+
       if (Result.isFailure(minted)) {
         setMintFailed((failed) => new Set(failed).add(targetId));
         setError(linkRequestFailureMessage(minted.failure, messages));
+
         return null;
       }
+
       code = minted.success;
     }
+
     return linkRequestAnswerInput(item, {
       type: "link",
       target: target.kind === "machine" && target.urls.length > 0 ? target : { url: address },
@@ -289,12 +319,16 @@ function LinkRequestDialog(props: {
     setBusy(true);
     setError(null);
     const input = await prepareAnswer();
+
     const result =
       input === null ? null : await answer({ environmentId: props.environmentId, input });
+
     inFlight.current = false;
     setBusy(false);
+
     if (result === null) return;
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       // The card switches to its answered row once the item updates.
       close();
     } else if (!isAtomCommandInterrupted(result)) {
@@ -315,6 +349,7 @@ function LinkRequestDialog(props: {
       onOpenChange={(next) => {
         // An answer that lands after a close would still link, and would close a reopened dialog.
         if (!next && busy) return;
+
         if (next) props.onOpenChange(true);
         else close();
       }}
@@ -340,6 +375,7 @@ function LinkRequestDialog(props: {
               isStepDisabled={(index) => busy || (index === 1 && !machineReady)}
               onStepChange={(index) => {
                 const next = steps[index];
+
                 if (next !== undefined) setStep(next);
               }}
             />
@@ -352,6 +388,7 @@ function LinkRequestDialog(props: {
             autoComplete="off"
             onSubmit={(event) => {
               event.preventDefault();
+
               if (finishesHere) void submit();
               else if (machineReady) setStep("access");
             }}
@@ -503,6 +540,7 @@ function MachinePicker(props: {
 }) {
   const gt = useGT();
   const labelId = useId();
+
   return (
     <div className="space-y-2">
       <span id={labelId} className="block text-xs font-medium">
@@ -512,7 +550,10 @@ function MachinePicker(props: {
         aria-labelledby={labelId}
         value={props.value}
         disabled={props.disabled}
-        onValueChange={(next) => props.onChange(next as string)}
+        onValueChange={(next) => {
+          // SAFETY: every radio below uses a machine id string as its value.
+          props.onChange(next as string);
+        }}
       >
         {props.machines.map((machine) => (
           <label

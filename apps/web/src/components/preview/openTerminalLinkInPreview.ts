@@ -9,6 +9,7 @@ import { isPreviewAvailableFor, previewRuntimeFor } from "~/browser/previewRunti
 import { recordVisitForThread } from "~/browserHistoryStore";
 import { applyPreviewServerSnapshot } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { Predicate } from "effect";
 
 const terminalLinkErrorContext = {
   environmentId: Schema.String,
@@ -46,6 +47,7 @@ export async function openTerminalLinkInPreview<E>(
 
   if (!supportsPreview) {
     input.fallbackToBrowser();
+
     return;
   }
 
@@ -57,22 +59,33 @@ export async function openTerminalLinkInPreview<E>(
 
   const defaults = await resolveBrowserDefaults();
   const runtime = previewRuntimeFor(input.threadRef.environmentId);
+
   const result = await input.openPreview({
     environmentId: input.threadRef.environmentId,
-    input: {
-      threadId: input.threadRef.threadId,
-      url: input.url,
-      viewport: defaults.viewport,
-      profileId: defaults.profileId,
-      ...(runtime === undefined
-        ? {}
-        : { runtime, zoomFactor: defaults.zoomFactor, colorScheme: defaults.appearance }),
-    },
+    input:
+      runtime === undefined
+        ? {
+            threadId: input.threadRef.threadId,
+            url: input.url,
+            viewport: defaults.viewport,
+            profileId: defaults.profileId,
+          }
+        : {
+            threadId: input.threadRef.threadId,
+            url: input.url,
+            viewport: defaults.viewport,
+            profileId: defaults.profileId,
+            runtime,
+            zoomFactor: defaults.zoomFactor,
+            colorScheme: defaults.appearance,
+          },
   });
-  if (result._tag === "Failure") {
+
+  if (Predicate.isTagged(result, "Failure")) {
     if (isAtomCommandInterrupted(result)) {
       return;
     }
+
     console.error(
       new TerminalLinkPreviewOpenError({
         ...errorContext,
@@ -80,8 +93,10 @@ export async function openTerminalLinkInPreview<E>(
       }),
     );
     input.fallbackToBrowser();
+
     return;
   }
+
   recordVisitForThread(input.threadRef, input.url);
   applyPreviewServerSnapshot(input.threadRef, result.value);
   useRightPanelStore.getState().openBrowser(input.threadRef, result.value.tabId);

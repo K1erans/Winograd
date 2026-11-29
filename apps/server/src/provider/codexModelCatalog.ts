@@ -12,6 +12,7 @@ const CODEX_MATCHING: ModelCatalog.CatalogMatching = { family: codexModelFamily 
 const CodexModelAdapter = Schema.Struct({
   codex: Schema.optional(Schema.Struct({ minVersion: Schema.optional(TrimmedNonEmptyString) })),
 });
+
 const decodeCodexModelAdapter = Schema.decodeUnknownOption(CodexModelAdapter);
 
 /** Codex catalogs omit models released after the installed CLI. */
@@ -20,21 +21,24 @@ function codexUpdateRequiredModels(
   draft: ServerProviderDraft,
 ): ReadonlyArray<ServerProviderUpdateRequiredModel> {
   const version = draft.version?.replace(/^v/, "");
+
   if (!catalog || !version || parseSemver(version) === null) return [];
   const discovered = new Set(draft.models.map((model) => codexModelFamily(model.slug)));
+
   return catalog.models.flatMap((entry) => {
     if (entry.status !== "current" || discovered.has(codexModelFamily(entry.slug))) return [];
+
     const minVersion = Option.getOrUndefined(decodeCodexModelAdapter(entry.adapter ?? {}))?.codex
       ?.minVersion;
+
     if (!minVersion || parseSemver(minVersion) === null) return [];
+
     if (compareSemverVersions(version, minVersion) >= 0) return [];
+
     return [
-      {
-        slug: entry.slug,
-        name: entry.name,
-        ...(entry.badge ? { badge: entry.badge } : {}),
-        minVersion,
-      },
+      entry.badge
+        ? { slug: entry.slug, name: entry.name, badge: entry.badge, minVersion }
+        : { slug: entry.slug, name: entry.name, minVersion },
     ];
   });
 }
@@ -44,8 +48,8 @@ export function applyCodexModelCatalog(
   catalog: ModelCatalog.ProviderCatalog | undefined,
 ): ServerProviderDraft {
   const updateRequiredModels = codexUpdateRequiredModels(catalog, draft);
-  return {
-    ...ModelCatalog.applyModelCatalog(draft, catalog, CODEX_MATCHING),
-    ...(updateRequiredModels.length > 0 ? { updateRequiredModels } : {}),
-  };
+
+  return updateRequiredModels.length > 0
+    ? { ...ModelCatalog.applyModelCatalog(draft, catalog, CODEX_MATCHING), updateRequiredModels }
+    : { ...ModelCatalog.applyModelCatalog(draft, catalog, CODEX_MATCHING) };
 }

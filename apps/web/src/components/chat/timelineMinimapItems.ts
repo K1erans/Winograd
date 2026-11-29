@@ -24,8 +24,10 @@ export function deriveTimelineMinimapItems(
   rows: ReadonlyArray<MessagesTimelineRow>,
 ): TimelineMinimapItem[] {
   const items: TimelineMinimapItem[] = [];
+
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
+
     if (row?.kind !== "message" || row.message.role !== "user") {
       continue;
     }
@@ -37,6 +39,7 @@ export function deriveTimelineMinimapItems(
       assistantText: resolveFinalAssistantTextForTurn(rows, index),
     });
   }
+
   return items;
 }
 
@@ -45,18 +48,23 @@ function resolveFinalAssistantTextForTurn(
   userRowIndex: number,
 ) {
   let finalAssistantText: string | null = null;
+
   for (let index = userRowIndex + 1; index < rows.length; index += 1) {
     const row = rows[index];
+
     if (row?.kind !== "message") {
       continue;
     }
+
     if (row.message.role === "user") {
       break;
     }
+
     if (row.message.role === "assistant") {
       finalAssistantText = row.message.text ?? null;
     }
   }
+
   return finalAssistantText;
 }
 
@@ -85,9 +93,13 @@ const INLINE_PARENTS = new Set([
 
 function markdownNodeText(node: Nodes): string {
   if (node.type === "text") return node.value;
+
   if (node.type === "element" && node.tagName === "br") return " ";
+
   if (node.type === "element" && node.tagName === "img") return String(node.properties.alt ?? "");
+
   if (node.type !== "element" && node.type !== "root") return "";
+
   // Footnote markers and the footnote list are not part of the message's prose.
   if (
     node.type === "element" &&
@@ -96,6 +108,7 @@ function markdownNodeText(node: Nodes): string {
     return "";
   const separator = node.type === "element" && INLINE_PARENTS.has(node.tagName) ? "" : " ";
   const text = node.children.map(markdownNodeText).join(separator);
+
   // A thread autolink's only text is its URL.
   return node.type === "element" && node.tagName === "a" && parseThreadLinkHref(text) !== null
     ? "a thread"
@@ -110,9 +123,11 @@ export function markdownPlainText(markdown: string): string {
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.
 function markdownMinimapPreview(markdown: string | null) {
   if (markdown === null) return null;
+
   const compact = markdownPlainText(
     markdown.slice(0, splitsSurrogatePair(markdown, 1_500) ? 1_499 : 1_500),
   );
+
   return compact.length > 0 ? compact : null;
 }
 

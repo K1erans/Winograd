@@ -10,6 +10,7 @@ describe("context strip labels and resting composer controls", () => {
   const stripWidth = 724;
   const labelWidth = 327;
   const chromeWidth = 125;
+
   const measurement = {
     gap: 4,
     naturalFixedWidth: 96.3828125 + 5 + 4,
@@ -17,6 +18,7 @@ describe("context strip labels and resting composer controls", () => {
     blockWidths: [130.6953125, 119.671875],
     overflowWidth: 28,
   };
+
   const naturalWidth = resolveRestingComposerControlsNaturalWidth(measurement);
 
   function hostWidth(compact: boolean): number {
@@ -28,6 +30,7 @@ describe("context strip labels and resting composer controls", () => {
       ...measurement,
       hostWidth: hostWidth(true),
     });
+
     expect(layout).toEqual({ hiddenCount: 0, visible: true });
 
     const compact = resolveContextStripLabelsCompact({
@@ -35,6 +38,7 @@ describe("context strip labels and resting composer controls", () => {
       neededWidth: chromeWidth + labelWidth + naturalWidth,
       availableWidth: stripWidth,
     });
+
     expect(compact).toBe(true);
 
     expect(
@@ -55,6 +59,7 @@ describe("resolveRestingComposerControlsLayout hysteresis", () => {
   it("settles when the measured picker width jitters below a pixel", () => {
     let layout = { hiddenCount: 0, visible: true };
     const settled: string[] = [];
+
     for (let index = 0; index < 10; index += 1) {
       layout = resolveRestingComposerControlsLayout({
         ...base,
@@ -62,8 +67,10 @@ describe("resolveRestingComposerControlsLayout hysteresis", () => {
         hostWidth: 357,
         previous: layout,
       });
+
       if (index >= 2) settled.push(`${layout.hiddenCount}:${layout.visible}`);
     }
+
     expect(new Set(settled).size).toBe(1);
   });
 });
@@ -81,6 +88,7 @@ describe("progressive composer controls", () => {
   it("settles through fractional label-width changes at each threshold", () => {
     for (const hostWidth of [368, 288, 248]) {
       let previous = resolveRestingComposerControlsLayout({ ...measurement, hostWidth });
+
       for (let index = 0; index < 10; index += 1) {
         const next = resolveRestingComposerControlsLayout({
           ...measurement,
@@ -88,6 +96,7 @@ describe("progressive composer controls", () => {
           previous,
           naturalFixedWidth: 140 + (index % 2) * 0.5,
         });
+
         if (index > 1) expect(next).toEqual(previous);
         previous = next;
       }

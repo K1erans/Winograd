@@ -1,8 +1,11 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { AssetResource, type EnvironmentId } from "@t3tools/contracts";
 import { type ReactNode, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { observeIntersection } from "~/lib/observeIntersection";
+import { Predicate } from "effect";
+
+const DraftWorkspaceFileResource = AssetResource.members[2];
 
 export function ProjectFaviconThumbnail(props: {
   readonly cwd: string;
@@ -16,9 +19,16 @@ export function ProjectFaviconThumbnail(props: {
 
   const state = useAssetUrlState(
     props.environmentId,
-    inView ? { _tag: "draft-workspace-file", cwd: props.cwd, path: props.path } : null,
+    inView
+      ? // The server validates paths; skipping checks keeps a bad path a failed request, not a throw.
+        DraftWorkspaceFileResource.make(
+          { cwd: props.cwd, path: props.path },
+          { disableChecks: true },
+        )
+      : null,
   );
-  const url = state._tag === "Success" ? state.url : null;
+
+  const url = Predicate.isTagged(state, "Success") ? state.url : null;
 
   const showImage = url !== null && failedUrl !== url;
   const imageLoaded = showImage && loadedUrl === url;
@@ -31,6 +41,7 @@ export function ProjectFaviconThumbnail(props: {
           ? undefined
           : (node) => {
               if (!node) return;
+
               return observeIntersection(node, (entry) => {
                 if (entry.isIntersecting) setInView(true);
               });

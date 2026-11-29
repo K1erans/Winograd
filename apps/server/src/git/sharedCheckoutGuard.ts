@@ -31,10 +31,12 @@ export function busyThreadsInCheckout<T extends CheckoutThread>(input: {
 
 function describeBusyCheckout(titles: ReadonlyArray<string>): string {
   const quoted = titles.map((title) => `'${title}'`);
+
   const names =
     quoted.length <= 2
       ? quoted.join(" and ")
       : `${quoted.slice(0, 2).join(", ")} and ${quoted.length - 2} more`;
+
   return `${names} ${quoted.length === 1 ? "is" : "are"} still working in this checkout. Wait for ${quoted.length === 1 ? "it" : "them"} to finish, or use a worktree for a separate branch.`;
 }
 
@@ -49,10 +51,12 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   // `git checkout` from a subdirectory moves the whole checkout; records may hold either spelling.
   const root = yield* gitWorkflow.repositoryRoot(cwd).pipe(Effect.orElseSucceed(() => null));
   const checkoutPaths = [...new Set([cwd, ...(root === null ? [] : [root])])];
+
   const projects = yield* projectService.snapshot.pipe(
     Effect.map((snapshot) => snapshot.projects),
     Effect.orElseSucceed(() => []),
   );
+
   // A project rooted inside the checkout shares it, as in a monorepo package, unless it is its
   // own repository nested there.
   const nested = yield* Effect.forEach(
@@ -69,12 +73,14 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
       ),
     { concurrency: "unbounded" },
   );
+
   const projectIds = new Set(
     [
       ...projects.filter(({ workspaceRoot }) => checkoutPaths.includes(workspaceRoot)),
       ...nested.flat(),
     ].map(({ id }) => id),
   );
+
   // Archiving does not stop a run, so archived threads can still be working. Each lookup fails
   // open on its own, so one failure keeps what the others found.
   const snapshots = yield* Effect.forEach(
@@ -85,13 +91,17 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
     (snapshot) => snapshot.pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] }))),
     { concurrency: "unbounded" },
   );
+
   const busy = busyThreadsInCheckout({
     checkoutPaths,
     projectIds,
     threads: snapshots.flatMap((snapshot) => [...snapshot.threads, ...snapshot.archivedThreads]),
   });
+
   const titles = [...new Map(busy.map((thread) => [thread.id, thread.title])).values()];
+
   if (titles.length === 0) return;
+
   return yield* new GitCommandError({
     operation,
     command: "git checkout",

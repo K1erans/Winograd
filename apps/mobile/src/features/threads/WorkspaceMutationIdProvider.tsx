@@ -17,6 +17,7 @@ export function WorkspaceMutationIdProvider(props: {
       ? NO_WORKSPACE_MUTATION_ID_ATOM
       : environmentThreadDetails.workspaceMutationIdAtom(props.threadRef),
   );
+
   return (
     <WorkspaceMutationIdContext value={workspaceMutationId}>
       {props.children}

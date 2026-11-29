@@ -6,6 +6,7 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
 import { issueListPreferences, IssueListPreferencesSchema } from "./issueListPreferences";
 import { issueViewMatches } from "./issueSavedViews";
+import { Predicate } from "effect";
 
 const decodePreferences = Schema.decodeOption(IssueListPreferencesSchema);
 
@@ -22,6 +23,7 @@ const preferences = {
   assignee: "octocat",
   order: "created",
 } as const;
+
 const view = { id: "mine", name: "Issues Assigned to Me", preferences };
 
 describe("saved issue views", () => {
@@ -45,8 +47,11 @@ describe("saved issue views", () => {
       { length: 1_001 },
       (_, index) => [EnvironmentId.make("env-1"), ProjectId.make(`project-${index}`)] as const,
     );
+
     const stored = issueListPreferences({ ...preferences, hideProjects: many });
     const restored = decodePreferences(stored);
-    expect(restored._tag === "Some" && restored.value.hideProjects).toEqual(many.slice(0, 1_000));
+    expect(Predicate.isTagged(restored, "Some") && restored.value.hideProjects).toEqual(
+      many.slice(0, 1_000),
+    );
   });
 });

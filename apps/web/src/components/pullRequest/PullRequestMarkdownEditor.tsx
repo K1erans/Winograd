@@ -49,10 +49,12 @@ export function PullRequestMarkdownEditor({
   const [draft, setDraft] = useState(value);
   const [preview, setPreview] = useState(false);
   const [seed, setSeed] = useState(value);
+
   if (seed !== value) {
     setSeed(value);
     setDraft(value);
   }
+
   const empty = draft.trim().length === 0;
   const saveDisabled = !canWriteSourceControl || saving || (empty && !allowEmpty);
 
@@ -61,6 +63,7 @@ export function PullRequestMarkdownEditor({
       className={cn("space-y-2", className)}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
         if (
           event.key === "Enter" &&
           (event.metaKey || event.ctrlKey) &&
@@ -69,14 +72,17 @@ export function PullRequestMarkdownEditor({
         ) {
           event.preventDefault();
           event.stopPropagation();
+
           if (
             !saveDisabled &&
             !event.repeat &&
             readEnvironmentScope(environmentId, AuthSourceControlWriteScope)
           )
             onSave(draft);
+
           return;
         }
+
         if (event.key !== "Escape" || saving) return;
         event.preventDefault();
         event.stopPropagation();
@@ -90,6 +96,7 @@ export function PullRequestMarkdownEditor({
         disabled={saving}
         onValueChange={(next) => {
           const mode = next[0];
+
           if (mode === "write" || mode === "preview") setPreview(mode === "preview");
         }}
       >

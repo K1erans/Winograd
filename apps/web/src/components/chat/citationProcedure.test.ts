@@ -1,7 +1,10 @@
 import { MessageId, RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import type { TimelineEntry } from "../../session-logic";
+import { Data } from "effect";
 import {
+  CitationPhase,
+  CitedHistoryOutcome,
   type CitedThreadSnapshot,
   citedThreadSnapshot,
   loadCitedHistory,
@@ -9,10 +12,18 @@ import {
 } from "./citationProcedure";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
+type HistoryPageResult = Awaited<ReturnType<Parameters<typeof loadCitedHistory>[0]["loadThrough"]>>;
+
+const HistoryPageResult = Data.taggedEnum<HistoryPageResult>();
+
+const failedWith = (title: string) =>
+  CitedHistoryOutcome.failed({ title, description: expect.any(String) });
+
 function scriptedHistory(snapshots: ReadonlyArray<CitedThreadSnapshot | null>) {
   const controller = new AbortController();
   let reads = 0;
   let loads = 0;
+
   return {
     controller,
     get loads() {
@@ -24,7 +35,10 @@ function scriptedHistory(snapshots: ReadonlyArray<CitedThreadSnapshot | null>) {
         readThread: async () => snapshots[Math.min(reads++, snapshots.length - 1)] ?? null,
         loadThrough: async () => {
           const result = results[loads++] ?? "loaded";
-          return result === "error" ? { _tag: "error", message: "offline" } : { _tag: result };
+
+          return result === "error"
+            ? HistoryPageResult.error({ message: "offline" })
+            : HistoryPageResult[result]();
         },
       }),
   };
@@ -35,7 +49,7 @@ const notLoaded = { message: null, hasMoreHistory: true } satisfies CitedThreadS
 describe("loadCitedHistory", () => {
   it("finds a cited response that is already loaded without paging", async () => {
     const history = scriptedHistory([{ message: "assistant", hasMoreHistory: true }]);
-    await expect(history.run()).resolves.toEqual({ _tag: "found" });
+    await expect(history.run()).resolves.toEqual(CitedHistoryOutcome.found());
     expect(history.loads).toBe(0);
   });
 
@@ -45,50 +59,46 @@ describe("loadCitedHistory", () => {
       notLoaded,
       { message: "assistant", hasMoreHistory: true },
     ]);
-    await expect(history.run()).resolves.toEqual({ _tag: "found" });
+
+    await expect(history.run()).resolves.toEqual(CitedHistoryOutcome.found());
     expect(history.loads).toBe(2);
   });
 
   it("reports an unavailable response once the thread has no more history", async () => {
     const history = scriptedHistory([notLoaded, { message: null, hasMoreHistory: false }]);
-    await expect(history.run()).resolves.toMatchObject({
-      _tag: "failed",
-      title: "The cited response is unavailable",
-    });
+    await expect(history.run()).resolves.toMatchObject(
+      failedWith("The cited response is unavailable"),
+    );
   });
 
   it("rejects a citation that names a user message", async () => {
     const history = scriptedHistory([{ message: "other", hasMoreHistory: false }]);
-    await expect(history.run()).resolves.toMatchObject({
-      _tag: "failed",
-      title: "The citation does not refer to an assistant response",
-    });
+    await expect(history.run()).resolves.toMatchObject(
+      failedWith("The citation does not refer to an assistant response"),
+    );
   });
 
   it("stops on a failed page", async () => {
     const history = scriptedHistory([notLoaded]);
-    await expect(history.run(["error"])).resolves.toMatchObject({
-      _tag: "failed",
-      title: "Could not load the cited response",
-    });
+    await expect(history.run(["error"])).resolves.toMatchObject(
+      failedWith("Could not load the cited response"),
+    );
     expect(history.loads).toBe(1);
   });
 
   it("reports an unavailable response when the store has nothing older to page", async () => {
     const history = scriptedHistory([notLoaded]);
-    await expect(history.run(["noop"])).resolves.toMatchObject({
-      _tag: "failed",
-      title: "The cited response is unavailable",
-    });
+    await expect(history.run(["noop"])).resolves.toMatchObject(
+      failedWith("The cited response is unavailable"),
+    );
     expect(history.loads).toBe(1);
   });
 
   it("gives up after a bounded number of pages that never reach the response", async () => {
     const history = scriptedHistory([notLoaded]);
-    await expect(history.run()).resolves.toMatchObject({
-      _tag: "failed",
-      title: "Could not load the cited response",
-    });
+    await expect(history.run()).resolves.toMatchObject(
+      failedWith("Could not load the cited response"),
+    );
     expect(history.loads).toBe(20);
   });
 
@@ -96,7 +106,7 @@ describe("loadCitedHistory", () => {
     const history = scriptedHistory([notLoaded]);
     const outcome = history.run();
     history.controller.abort();
-    await expect(outcome).resolves.toEqual({ _tag: "aborted" });
+    await expect(outcome).resolves.toEqual(CitedHistoryOutcome.aborted());
   });
 });
 
@@ -109,6 +119,7 @@ describe("citedThreadSnapshot", () => {
     expanded: false,
     latestLocalTurnOrdinal: null,
   };
+
   const unloaded = {
     thread: null,
     history: settledHistory,
@@ -124,10 +135,9 @@ describe("citedThreadSnapshot", () => {
   it("fails the citation when the thread could not load at all", async () => {
     const snapshot = citedThreadSnapshot({ ...unloaded, error: "Thread not found." });
     expect(snapshot).not.toBeNull();
-    await expect(scriptedHistory([snapshot]).run()).resolves.toMatchObject({
-      _tag: "failed",
-      title: "Could not load the cited response",
-    });
+    await expect(scriptedHistory([snapshot]).run()).resolves.toMatchObject(
+      failedWith("Could not load the cited response"),
+    );
   });
 });
 
@@ -135,6 +145,7 @@ describe("resolveCitationPhase", () => {
   const at = "2026-01-01T00:00:00Z";
   const messageId = MessageId.make("cited");
   const runId = RunId.make("run-1");
+
   const entry: TimelineEntry = {
     kind: "message",
     id: "cited-entry",
@@ -149,11 +160,14 @@ describe("resolveCitationPhase", () => {
       updatedAt: at,
     },
   };
+
+  // SAFETY: resolveCitationPhase reads only a row's kind, id, and message id.
   const row = {
     kind: "message",
     id: "cited-row",
     message: entry.message,
   } as MessagesTimelineRow;
+
   const phase = (input: {
     history?: "loading" | "found" | "failed";
     entries?: ReadonlyArray<TimelineEntry>;
@@ -167,18 +181,17 @@ describe("resolveCitationPhase", () => {
     });
 
   it("waits while the cited response is not in the timeline yet", () => {
-    expect(phase({ history: "found" })).toEqual({ _tag: "loading" });
+    expect(phase({ history: "found" })).toEqual(CitationPhase.loading());
   });
 
   it("expands the turn that folds the cited response", () => {
-    expect(phase({ entries: [entry] })).toEqual({ _tag: "expanding" });
+    expect(phase({ entries: [entry] })).toEqual(CitationPhase.expanding());
   });
 
   it("is ready once the cited response has a row, even before paging settles", () => {
-    expect(phase({ entries: [entry], rows: [row] })).toEqual({
-      _tag: "ready",
-      rowId: "cited-row",
-    });
+    expect(phase({ entries: [entry], rows: [row] })).toEqual(
+      CitationPhase.ready({ rowId: "cited-row" }),
+    );
   });
 
   it("finds text an agent sent with send_to_user by its item id", () => {
@@ -189,26 +202,29 @@ describe("resolveCitationPhase", () => {
       runId,
       text: "Draft",
     };
-    expect(phase({ entries: [sent] })).toEqual({ _tag: "expanding" });
+
+    expect(phase({ entries: [sent] })).toEqual(CitationPhase.expanding());
     expect(
       phase({
         entries: [sent],
         rows: [{ kind: "sent-message", id: messageId, createdAt: at, text: "Draft" }],
       }),
-    ).toEqual({ _tag: "ready", rowId: messageId });
+    ).toEqual(CitationPhase.ready({ rowId: messageId }));
   });
 
   it("fails for a citation that names a user message", () => {
+    // SAFETY: only the role differs from `entry`, which is a valid message entry.
     const userEntry: TimelineEntry = {
       ...entry,
       message: { ...entry.message, role: "user" },
     } as TimelineEntry;
-    expect(phase({ entries: [userEntry] })).toEqual({ _tag: "failed" });
+
+    expect(phase({ entries: [userEntry] })).toEqual(CitationPhase.failed());
   });
 
   it("fails when the history procedure failed", () => {
-    expect(phase({ history: "failed", entries: [entry], rows: [row] })).toEqual({
-      _tag: "failed",
-    });
+    expect(phase({ history: "failed", entries: [entry], rows: [row] })).toEqual(
+      CitationPhase.failed(),
+    );
   });
 });

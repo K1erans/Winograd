@@ -36,22 +36,28 @@ export function splitMarkdownDetails(
   const [bom] = splitLeadingBom(markdown);
   const folds: Array<OpenFold & { end: number; closeTagLength: number }> = [];
   let depth = 0;
-  // Asserted so the scan closure's writes are not narrowed away after the loop.
+  // SAFETY: widening null to the declared type keeps the scan closure's writes from being narrowed away after the loop.
   let current = null as OpenFold | null;
+
   // A fold opens only at block level; once open, a tag inside a paragraph can close it.
   const scan = (node: RootContent, inline: boolean) => {
     if (node.type !== "html") {
       if (depth > 0 && "children" in node) {
         for (const child of node.children) scan(child, true);
       }
+
       return;
     }
+
     if (node.position?.start.offset === undefined) return;
     const nodeStart = bom.length + node.position.start.offset;
+
     for (const tag of markdownHtmlTags(node.value)) {
       const details = DETAILS_TAG.exec(tag[0]);
+
       if (!details || (inline && depth === 0)) continue;
       const start = nodeStart + tag.index;
+
       if (details[1] !== "/") {
         if (depth === 0) {
           // Quoted values are blanked so `title="is open"` does not count as the attribute.
@@ -62,9 +68,11 @@ export function splitMarkdownDetails(
             open: /\sopen\b/i.test(attributes),
           };
         }
+
         depth += 1;
       } else if (depth > 0) {
         depth -= 1;
+
         if (depth === 0 && current) {
           folds.push({ ...current, end: start + tag[0].length, closeTagLength: tag[0].length });
           current = null;
@@ -72,12 +80,16 @@ export function splitMarkdownDetails(
       }
     }
   };
+
   for (const node of parser.parse(markdown).children) scan(node, false);
+
   if (current) folds.push({ ...current, end: markdown.length, closeTagLength: 0 });
+
   if (folds.length === 0) return [{ kind: "markdown", markdown, sourceOffset: 0 }];
 
   const segments: MarkdownDetailsSegment[] = [];
   let cursor = 0;
+
   for (const fold of folds) {
     if (fold.start > cursor) {
       segments.push({
@@ -86,8 +98,10 @@ export function splitMarkdownDetails(
         sourceOffset: cursor,
       });
     }
+
     let body = markdown.slice(fold.openTagEnd, fold.end - fold.closeTagLength);
     const summary = SUMMARY.exec(body);
+
     if (summary) body = body.slice(summary[0].length);
     const label = summary ? decodeHtmlEntities(summary[1]!.replace(/<[^>]*>/g, "")).trim() : "";
     segments.push({
@@ -100,8 +114,10 @@ export function splitMarkdownDetails(
     });
     cursor = fold.end;
   }
+
   if (cursor < markdown.length) {
     segments.push({ kind: "markdown", markdown: markdown.slice(cursor), sourceOffset: cursor });
   }
+
   return segments;
 }

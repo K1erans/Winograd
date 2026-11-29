@@ -7,8 +7,10 @@ import { unlockOpenDocument } from "./openDocumentEncryption";
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
 const V = 'xmlns:v="urn:schemas-microsoft-com:vml"';
 const R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+
 const relationship = (type: string, target: string) =>
   `<Relationship Id="${type}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`;
+
 const paragraph = (text: string, properties = "") =>
   `<w:p>${properties}<w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
 
@@ -36,18 +38,22 @@ async function wordFile(
       .map((part) => relationship(part, `${part}.xml`))
       .join("")}${extraRels}</Relationships>`,
   );
+
   for (const [part, xml] of Object.entries(parts)) zip.file(`word/${part}.xml`, xml);
+
   for (const [path, data] of Object.entries(media)) zip.file(path, data);
   zip.file(
     "word/document.xml",
     `<w:document ${W} ${V} ${R}><w:body>${body}<w:sectPr>${section}<w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`,
   );
+
   return zip.generateAsync({ type: "arraybuffer" });
 }
 
 async function prepared(bytes: ArrayBuffer) {
   const result = await prepareOffice(bytes, "docx");
   const zip = await JSZip.loadAsync(result.bytes);
+
   return { truncated: result.truncated, part: (path: string) => zip.file(path)?.async("string") };
 }
 
@@ -59,9 +65,11 @@ describe("Word preview limits", () => {
       (_, row) =>
         `<w:tr>${Array.from({ length: 5 }, (_, cell) => `<w:tc>${paragraph(`r${row}c${cell}`)}</w:tc>`).join("")}</w:tr>`,
     ).join("");
+
     const result = await prepared(
       await wordFile(`<w:tbl>${rows}</w:tbl>${paragraph("After the table")}`),
     );
+
     expect(result.truncated).toBe(false);
     expect(await result.part("word/document.xml")).toContain("After the table");
   });
@@ -72,12 +80,15 @@ describe("Word preview limits", () => {
       (_, level) =>
         `<w:lvl w:ilvl="${level}"><w:numFmt w:val="decimal"/><w:lvlText w:val="%${level + 1}."/></w:lvl>`,
     ).join("");
+
     const numbering = `<w:numbering ${W}>${Array.from({ length: 60 }, (_, list) => `<w:abstractNum w:abstractNumId="${list}">${levels}</w:abstractNum>`).join("")}${Array.from({ length: 60 }, (_, list) => `<w:num w:numId="${list + 1}"><w:abstractNumId w:val="${list}"/></w:num>`).join("")}</w:numbering>`;
+
     const styles = `<w:styles ${W}>${Array.from(
       { length: 1_500 },
       (_, style) =>
         `<w:style w:type="paragraph" w:styleId="S${style}">${style % 10 ? `<w:basedOn w:val="S${style - 1}"/>` : ""}<w:pPr><w:spacing w:after="${style}"/></w:pPr><w:rPr><w:sz w:val="22"/></w:rPr></w:style>`,
     ).join("")}</w:styles>`;
+
     const result = await prepared(
       await wordFile(
         Array.from({ length: 6_000 }, (_, index) =>
@@ -89,6 +100,7 @@ describe("Word preview limits", () => {
         { styles, numbering },
       ),
     );
+
     expect(result.truncated).toBe(false);
     expect(await result.part("word/numbering.xml")).toBe(numbering);
     expect(await result.part("word/styles.xml")).toBe(styles);
@@ -100,11 +112,13 @@ describe("Word preview limits", () => {
     const pictured = `<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="\uf0b7"/><w:lvlPicBulletId w:val="0"/></w:lvl></w:abstractNum>`;
     const numbered = `<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>`;
     const lists = `<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>`;
+
     const result = await prepared(
       await wordFile(paragraph("Item", `<w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr>`), {
         numbering: `<w:numbering ${W} ${V} ${R}>${picture}${pictured}${numbered}${lists}</w:numbering>`,
       }),
     );
+
     expect(await result.part("word/numbering.xml")).toBe(
       `<w:numbering ${W} ${V} ${R}>${pictured.replace('<w:lvlPicBulletId w:val="0"/>', "")}${numbered}${lists}</w:numbering>`,
     );
@@ -122,6 +136,7 @@ describe("Word preview limits", () => {
     const result = await prepared(
       await wordFile(paragraph("Kept") + long + paragraph("Not reached")),
     );
+
     expect(result.truncated).toBe(true);
     const document = await result.part("word/document.xml");
     expect(document).toContain("Kept");
@@ -139,6 +154,7 @@ describe("Word preview limits", () => {
     const header = `<w:hdr ${W}>${Array.from({ length: 3_000 }, (_, line) => paragraph(`Header line ${line}`)).join("")}</w:hdr>`;
     const footer = `<w:ftr ${W}>${paragraph("Footer")}</w:ftr>`;
     const footnotes = `<w:footnotes ${W}><w:footnote w:id="1">${paragraph("Note")}</w:footnote></w:footnotes>`;
+
     const result = await prepared(
       await wordFile(
         `<w:p><w:r><w:t>Body</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>`,
@@ -146,6 +162,7 @@ describe("Word preview limits", () => {
         `<w:headerReference w:type="default" r:id="header"/><w:footerReference w:type="default" r:id="footer"/>`,
       ),
     );
+
     expect(result.truncated).toBe(false);
     expect(await result.part("word/header.xml")).toBe(header);
     expect(await result.part("word/footer.xml")).toBe(footer);
@@ -162,6 +179,7 @@ describe("Word preview limits", () => {
         `<Relationship Id="badLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="http://[placeholder]/" TargetMode="External"/>`,
       ),
     );
+
     expect(result.truncated).toBe(false);
     expect(await result.part("word/document.xml")).toContain("Body text");
     expect(await result.part("word/_rels/document.xml.rels")).not.toContain("badLink");
@@ -170,11 +188,13 @@ describe("Word preview limits", () => {
   it("keeps a document with an embedded SVG image", async () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>';
     const body = `${paragraph("Before")}<w:p><w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:embed="image"/></w:drawing></w:r></w:p>`;
+
     const result = await prepared(
       await wordFile(body, {}, "", relationship("image", "media/image1.svg"), {
         "word/media/image1.svg": svg,
       }),
     );
+
     expect(result.truncated).toBe(false);
     expect(await result.part("word/document.xml")).toContain("Before");
     expect(await result.part("word/media/image1.svg")).toBe(svg);
@@ -183,11 +203,13 @@ describe("Word preview limits", () => {
   it("keeps a VML picture whose imagedata carries a shape id before r:id", async () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>';
     const body = `<w:p><w:r><w:pict><v:shape><v:imagedata id="_x0000_i1025" r:id="image"/></v:shape></w:pict></w:r></w:p>`;
+
     const result = await prepared(
       await wordFile(body, {}, "", relationship("image", "media/image1.svg"), {
         "word/media/image1.svg": svg,
       }),
     );
+
     expect(await result.part("word/media/image1.svg")).toBe(svg);
   });
 });
@@ -220,6 +242,7 @@ async function workbookFile(
     sheetPath,
     `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetData}</sheetData></worksheet>`,
   );
+
   return zip.generateAsync({ type: "arraybuffer" });
 }
 
@@ -231,6 +254,7 @@ describe("Workbook relationship targets", () => {
         await workbookFile(`worksheets/${name}`, `xl/worksheets/${name}`),
         "xlsx",
       );
+
       const zip = await JSZip.loadAsync(result.bytes);
       expect(result.truncated).toBe(false);
       expect(await zip.file(`xl/worksheets/${name}`)?.async("string")).toContain("42");
@@ -255,6 +279,7 @@ describe("Workbook relationship targets", () => {
       ),
       "xlsx",
     );
+
     const zip = await JSZip.loadAsync(result.bytes);
     expect(result.truncated).toBe(false);
     expect(await zip.file("xl/worksheets/sheet1.xml")?.async("string")).toContain("42");
@@ -264,6 +289,7 @@ describe("Workbook relationship targets", () => {
 describe("Workbook preview limits", () => {
   it("does not split a surrogate pair when truncating cell text", async () => {
     const prefix = "a".repeat(4095);
+
     const result = await prepareOffice(
       await workbookFile(
         "worksheets/sheet1.xml",
@@ -274,6 +300,7 @@ describe("Workbook preview limits", () => {
       ),
       "xlsx",
     );
+
     const zip = await JSZip.loadAsync(result.bytes);
     const sheet = await zip.file("xl/worksheets/sheet1.xml")?.async("string");
     expect(result.truncated).toBe(true);
@@ -294,6 +321,7 @@ describe("Case-insensitive XML size limits", () => {
 
   it("rejects uppercase .XML entries exceeding 8 MiB in encrypted OpenDocument manifests", async () => {
     const zip = new JSZip();
+
     const manifestXml =
       `<?xml version="1.0" encoding="UTF-8"?>` +
       `<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">` +
@@ -304,6 +332,7 @@ describe("Case-insensitive XML size limits", () => {
       `</manifest:encryption-data>` +
       `</manifest:file-entry>` +
       `</manifest:manifest>`;
+
     zip.file("META-INF/manifest.xml", manifestXml);
     await expect(unlockOpenDocument(zip, "open me")).rejects.toMatchObject({
       code: "office-too-large-expanded",

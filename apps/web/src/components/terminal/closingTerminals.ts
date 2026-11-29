@@ -18,12 +18,15 @@ export async function holdTerminalIdWhileClosing<A>(
   const closing = closingIdsByThread.get(key) ?? new Map<string, number>();
   closingIdsByThread.set(key, closing);
   closing.set(terminalId, (closing.get(terminalId) ?? 0) + 1);
+
   try {
     return await close();
   } finally {
     const remaining = (closing.get(terminalId) ?? 1) - 1;
+
     if (remaining > 0) closing.set(terminalId, remaining);
     else closing.delete(terminalId);
+
     if (closing.size === 0) closingIdsByThread.delete(key);
   }
 }

@@ -98,6 +98,7 @@ describe("git action copy", () => {
       hasUpstream,
       aheadCount: 1,
     });
+
     expect(resolveQuickAction(cleanDefaultBranch, false, true)).toMatchObject({
       disabled: false,
       kind: "run_action",

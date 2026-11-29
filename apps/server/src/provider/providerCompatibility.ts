@@ -11,20 +11,24 @@ import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility
 import { satisfiesSemverRange } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
 import packageJson from "../../package.json" with { type: "json" };
+import { Match } from "effect";
 
 const StableVersion = TrimmedNonEmptyString.pipe(
   Schema.check(Schema.makeFilter((value) => /^\d+\.\d+\.\d+$/.test(value))),
 );
+
 const VersionRange = TrimmedNonEmptyString.pipe(
   Schema.check(
     Schema.makeFilter((value) =>
       value.split("||").every((group) => {
         const tokens = group.trim().split(/\s+/);
+
         return tokens.every((token) => /^(?:\^|>=|>|<=|<|=)?v?\d+(?:\.\d+){0,2}$/.test(token));
       }),
     ),
   ),
 );
+
 const compilePattern = (pattern: string) => {
   try {
     return new RegExp(pattern, "u");
@@ -32,6 +36,7 @@ const compilePattern = (pattern: string) => {
     return undefined;
   }
 };
+
 const Policy = Schema.Struct({
   driver: TrimmedNonEmptyString,
   t3CodeRange: VersionRange,
@@ -56,7 +61,9 @@ export const ProviderCompatibilityPolicy = Policy.pipe(
     Schema.makeFilter(
       (policy) => {
         const version = policy.recommendedVersion;
+
         if (version === undefined) return true;
+
         return (
           (policy.recommendedRange === undefined ||
             satisfiesSemverRange(version, policy.recommendedRange)) &&
@@ -68,6 +75,7 @@ export const ProviderCompatibilityPolicy = Policy.pipe(
     ),
   ),
 );
+
 export type ProviderCompatibilityPolicy = typeof ProviderCompatibilityPolicy.Type;
 
 export function resolveProviderCompatibility(
@@ -79,27 +87,39 @@ export function resolveProviderCompatibility(
   const policy = policies?.find(
     (entry) => entry.driver === driver && satisfiesSemverRange(t3CodeVersion, entry.t3CodeRange),
   );
+
   if (!policy) return undefined;
   const unprefixed = version?.replace(/^v/, "");
   // Without a pattern, build hashes, revisions and prereleases stay unknown.
   const pattern = policy.versionPattern ? compilePattern(policy.versionPattern) : undefined;
   const stable = (pattern && unprefixed?.match(pattern)?.[1]) || unprefixed;
+
   const status =
     stable && /^\d+\.\d+\.\d+$/.test(stable)
       ? (policy.ranges.find((entry) => satisfiesSemverRange(stable, entry.range))?.status ??
         "unknown")
       : "unknown";
-  const message =
-    status === "broken"
-      ? "This provider version is known to be incompatible with this Winograd release."
-      : status === "unsupported"
-        ? "This provider version is outside the supported range for this Winograd release."
-        : status === "graceful"
-          ? "This provider version has limited compatibility with this Winograd release."
-          : null;
+
+  const message = Match.value(status).pipe(
+    Match.when(
+      "broken",
+      () => "This provider version is known to be incompatible with this Winograd release.",
+    ),
+    Match.when(
+      "unsupported",
+      () => "This provider version is outside the supported range for this Winograd release.",
+    ),
+    Match.when(
+      "graceful",
+      () => "This provider version has limited compatibility with this Winograd release.",
+    ),
+    Match.orElse(() => null),
+  );
+
   const recommendedVersion = policy.recommendedVersion ?? null;
   const recommendedRange = policy.recommendedRange ?? null;
   const recommendation = recommendedVersion ?? recommendedRange;
+
   return {
     status,
     message: message && recommendation ? `${message} Use ${recommendation}.` : message,
@@ -117,6 +137,7 @@ export function brokenRuntimeError(input: {
   readonly action?: string;
 }): ProviderSetupError | undefined {
   const detail = brokenVersionDetail(input);
+
   return detail === undefined
     ? undefined
     : new ProviderSetupError({ instanceId: input.instanceId, operation: "runtime", detail });
@@ -128,29 +149,41 @@ export function applyProviderCompatibility(
   fallback: ReadonlyArray<ProviderCompatibilityPolicy> | undefined,
 ): ServerProvider {
   const { compatibilityAdvisory: _previous, ...base } = snapshot;
+
   if (!snapshot.enabled || !snapshot.installed) return base;
+
   const resolve = (version: string | null) =>
     resolveProviderCompatibility(policies, snapshot.driver, version) ??
     resolveProviderCompatibility(fallback, snapshot.driver, version);
+
   const advisory = resolve(snapshot.version);
   const latestVersion = snapshot.versionAdvisory?.latestVersion;
   const latestAdvisory = latestVersion ? resolve(latestVersion) : undefined;
   const updateCommand = snapshot.versionAdvisory?.updateCommand;
+
   // The maintenance resolver emits this command only for confirmed Homebrew installs.
   const needsHomebrewRefresh =
     updateCommand?.startsWith("brew upgrade ") &&
     (advisory?.status === "unsupported" || advisory?.status === "broken") &&
     (latestAdvisory?.status === "unsupported" || latestAdvisory?.status === "broken");
+
   return advisory
     ? {
         ...base,
-        compatibilityAdvisory: {
-          ...advisory,
-          message: needsHomebrewRefresh
-            ? `${advisory.message} Homebrew's local package metadata may be stale. Run brew update && ${updateCommand} on this environment's host, then refresh provider status.`
-            : advisory.message,
-          ...(latestAdvisory ? { latestVersionStatus: latestAdvisory.status } : {}),
-        },
+        compatibilityAdvisory: latestAdvisory
+          ? {
+              ...advisory,
+              message: needsHomebrewRefresh
+                ? `${advisory.message} Homebrew's local package metadata may be stale. Run brew update && ${updateCommand} on this environment's host, then refresh provider status.`
+                : advisory.message,
+              latestVersionStatus: latestAdvisory.status,
+            }
+          : {
+              ...advisory,
+              message: needsHomebrewRefresh
+                ? `${advisory.message} Homebrew's local package metadata may be stale. Run brew update && ${updateCommand} on this environment's host, then refresh provider status.`
+                : advisory.message,
+            },
       }
     : base;
 }

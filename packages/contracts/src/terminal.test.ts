@@ -39,22 +39,20 @@ describe("terminal snapshot replay after an omitted DCS", () => {
   });
 });
 
-function decodeSync<S extends Schema.Top>(schema: S, input: unknown): Schema.Schema.Type<S> {
-  return Schema.decodeUnknownSync(schema as never)(input) as Schema.Schema.Type<S>;
-}
-
 describe("TerminalProviderEnvironmentError", () => {
   it("round-trips its required cause without exposing it in the message", () => {
     const cause = { operation: "read-secret", detail: "secret backend unavailable" };
+
     const error = new TerminalProviderEnvironmentError({
       providerInstanceId: ProviderInstanceId.make("codex_work"),
       cause,
     });
+
     const encoded = encodeTerminalError(error);
     const decoded = decodeTerminalError(encoded);
 
+    expect(decoded).toBeInstanceOf(TerminalProviderEnvironmentError);
     expect(decoded).toMatchObject({
-      _tag: "TerminalProviderEnvironmentError",
       providerInstanceId: "codex_work",
       cause,
     });
@@ -65,14 +63,17 @@ describe("TerminalProviderEnvironmentError", () => {
   });
 });
 
+const decodeTerminalOpenInput = Schema.decodeSync(TerminalOpenInput);
+
 describe("TerminalOpenInput", () => {
   it("drops invalid env keys while retaining valid overrides", () => {
-    const parsed = decodeSync(TerminalOpenInput, {
+    const parsed = decodeTerminalOpenInput({
       threadId: "thread-1",
       terminalId: DEFAULT_TERMINAL_ID,
       cwd: "/tmp/project",
       env: { "bad-key": "1", GOOD_KEY: "2" },
     });
+
     expect(parsed.env).toEqual({ GOOD_KEY: "2" });
   });
 });

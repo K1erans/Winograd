@@ -20,23 +20,30 @@ export function usePullRequestLiveChecks(
 ): PullRequestDetail | null {
   const target = pullRequestTarget(params);
   const connected = usePullRequestConnected(target.environmentId);
+
   const supported =
     useEnvironmentServerConfig(target.environmentId)?.environment.capabilities.pullRequestChecks ===
     true;
+
   const checks = useEnvironmentQuery(
     supported && detail !== null ? composerPullRequests.checks(target) : null,
   );
+
   // Both reads carry the server's observedAt; without it the poll is the fresher stream.
   const live = resolvePullRequestDetailChecks(detail, checks.data, true);
+
   // A failed read keeps polling; only a host that answers "no checks" (null) stops it.
   const enabled =
     connected && supported && live?.state === "open" && !(checks.isSuccess && checks.data === null);
+
   const intervalMs = pullRequestChecksRefreshIntervalMs(live?.checks ?? []);
   const { refresh } = checks;
   useFocusEffect(() => {
     if (!enabled) return;
     const timer = setInterval(refresh, intervalMs);
+
     return () => clearInterval(timer);
   });
+
   return live;
 }

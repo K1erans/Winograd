@@ -10,14 +10,18 @@ function fixture() {
     resolve: (model: { dispose: () => void }) => void;
     reject: (error: Error) => void;
   }[] = [];
+
   const install = vi.fn();
+
   const load = vi.fn(
     (_source: DeviceModelSource, signal: AbortSignal) =>
       new Promise<{ dispose: () => void }>((resolve, reject) =>
         pending.push({ signal, resolve, reject }),
       ),
   );
+
   const slot = createDeviceModelSlot({ load, install });
+
   return { slot, pending, install, load };
 }
 

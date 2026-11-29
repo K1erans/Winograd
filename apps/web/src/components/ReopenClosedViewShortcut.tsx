@@ -74,6 +74,7 @@ const PREVIEW_FORWARDED_COMMANDS = [
 
 const isGlobalPullRequests = (ref: ScopedThreadRef) =>
   scopedThreadKey(ref) === scopedThreadKey(PULL_REQUESTS_PANEL_REF);
+
 const isGlobalIssues = (ref: ScopedThreadRef) =>
   scopedThreadKey(ref) === scopedThreadKey(ISSUES_PANEL_REF);
 
@@ -83,36 +84,45 @@ export function ReopenClosedViewShortcut() {
   const router = useRouter();
   const params = useParams({ strict: false });
   const target = resolveThreadRouteTarget(params);
+
   const draft = useComposerDraftStore((state) =>
     target?.kind === "draft" ? state.getDraftSession(target.draftId) : null,
   );
+
   const threadRef =
     target?.kind === "server"
       ? target.threadRef
       : draft
         ? (draft.promotedTo ?? scopeThreadRef(draft.environmentId, draft.threadId))
         : null;
+
   const terminalOpen = useTerminalUiStateStore(
     (state) =>
       selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef).terminalOpen,
   );
+
   const previewOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "preview",
   );
+
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hasHistory = useClosedViewStore((state) => state.entries.length > 0);
   const openPreview = useAtomCommand(previewEnvironment.open);
   const pending = useRef(Promise.resolve());
+
   type ReopenNavigation = { location: typeof router.history.location };
+
   const reopenNavigation = useRef<ReopenNavigation | null>(null);
 
   const reopenNext = useEffectEvent(async (request: ReopenNavigation) => {
     const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
     const drafts = useComposerDraftStore.getState();
     const panelsByThread = useRightPanelStore.getState().byThreadKey;
+
     const { drop, restore } = planNextReopen(useClosedViewStore.getState().entries, (entry) => {
       const ref = entry.threadRef;
       const panel = selectThreadRightPanelState(panelsByThread, ref);
+
       if (isGlobalPullRequests(ref) || isGlobalIssues(ref)) {
         return {
           environmentKnown: true,
@@ -123,6 +133,7 @@ export function ReopenClosedViewShortcut() {
           panel,
         };
       }
+
       return {
         environmentKnown: catalog.entries.has(ref.environmentId),
         catalogReady: catalog.isReady,
@@ -139,7 +150,9 @@ export function ReopenClosedViewShortcut() {
         panel,
       };
     });
+
     for (const entry of drop) useClosedViewStore.getState().remove(entry.id);
+
     if (!restore) return;
 
     const ref = restore.threadRef;
@@ -148,19 +161,25 @@ export function ReopenClosedViewShortcut() {
     const thread = globalPullRequests || globalIssues ? null : readThreadShell(ref);
     const owner = thread ?? drafts.getDraftThreadByRef(ref);
     const project = owner ? readProject(scopeProjectRef(ref.environmentId, owner.projectId)) : null;
+
     if (!(await reopenClosedView(restore, { openPreview, workspaceAvailable: project !== null }))) {
       useClosedViewStore.getState().defer(restore.id);
+
       return;
     }
+
     useClosedViewStore.getState().remove(restore.id);
+
     if (router.history.location !== request.location) return;
 
     let destination;
+
     if (globalPullRequests || globalIssues) {
       const selected = selectSelectedRightPanelSurface(
         useRightPanelStore.getState().byThreadKey,
         ref,
       );
+
       destination = globalPullRequests
         ? linkOptions({
             to: "/pull-requests",
@@ -179,9 +198,11 @@ export function ReopenClosedViewShortcut() {
     }
 
     const { history } = router;
+
     if (router.buildLocation(destination).publicHref === history.location.href) {
       const { reopenedViewId } = history.location.state;
       await navigate({ ...destination, state: reopenedViewId ? { reopenedViewId } : {} });
+
       return;
     }
 
@@ -189,16 +210,19 @@ export function ReopenClosedViewShortcut() {
     const unsubscribe = history.subscribe(({ location, action }) => {
       if (location === request.location) return;
       unsubscribe();
+
       if (action.type === "PUSH" && location.state.reopenedViewId === restore.id) {
         request.location = location;
       }
     });
+
     try {
       await navigate({ ...destination, state: { reopenedViewId: restore.id } });
     } catch (error) {
       unsubscribe();
       throw error;
     }
+
     unsubscribe();
   });
 
@@ -209,11 +233,11 @@ export function ReopenClosedViewShortcut() {
     reopenNavigation.current = request;
     pending.current = pending.current
       .then(() => reopenNext(request))
-      .catch((error: unknown) => {
+      .catch((cause: unknown) => {
         toastManager.add({
           type: "error",
           title: gt("Could not reopen view"),
-          description: thrownErrorMessage(error, m) ?? String(error),
+          description: thrownErrorMessage(cause, m) ?? String(cause),
         });
       });
   });
@@ -228,6 +252,7 @@ export function ReopenClosedViewShortcut() {
         (event.target instanceof HTMLElement && event.target.closest("[data-keybinding-capture]"))
       )
         return;
+
       const command = resolveShortcutCommand(event, keybindings, {
         context: {
           terminalFocus: isTerminalFocused(),
@@ -238,15 +263,20 @@ export function ReopenClosedViewShortcut() {
           modelPickerOpen: isModelPickerOpen(),
         },
       });
+
       if (command !== "view.reopenClosed") return;
       event.preventDefault();
       event.stopPropagation();
+
       if (!event.repeat) enqueueReopen();
     };
+
     window.addEventListener("keydown", onKeyDown, true);
+
     const unsubscribe = window.desktopBridge?.onMenuAction((action) => {
       if (action === "view.reopenClosed" && !isCommandPaletteOpen()) enqueueReopen();
     });
+
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
@@ -256,7 +286,9 @@ export function ReopenClosedViewShortcut() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers forwarded shortcut chords with the desktop preview bridge and clears them on cleanup
   useEffect(() => {
     const preview = window.desktopBridge?.preview;
+
     if (!preview) return;
+
     const options = {
       context: {
         previewFocus: true,
@@ -270,11 +302,13 @@ export function ReopenClosedViewShortcut() {
         isWeb: false,
       },
     };
+
     // Guest browser processes miss app keydown listeners; desktop forwards the chords as menu actions.
     const commands = [
       ...(hasHistory ? (["view.reopenClosed"] as const) : []),
       ...PREVIEW_FORWARDED_COMMANDS,
     ];
+
     void preview
       .setForwardedShortcuts(
         commands.flatMap((command) =>
@@ -285,6 +319,7 @@ export function ReopenClosedViewShortcut() {
         ),
       )
       .catch(() => undefined);
+
     return () => {
       void preview.setForwardedShortcuts([]).catch(() => undefined);
     };

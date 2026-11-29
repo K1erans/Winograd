@@ -38,10 +38,12 @@ it.effect("rejects different targets, credentials, fragments, and duplicate OAut
       "http://127.0.0.1:51234/?state=owned-state&code=x&iss=https%3A%2F%2Fexample.com",
       "http://127.0.0.1:51234/?state=owned-state&code=x&iss=https%3A%2F%2Faccounts.google.com&iss=https%3A%2F%2Faccounts.google.com",
     ];
+
     for (const callback of callbacks) {
       const result = yield* validateAntigravityCallbackUrl(instanceId, pending, callback).pipe(
         Effect.exit,
       );
+
       assert.isTrue(Exit.isFailure(result), callback);
     }
   }),

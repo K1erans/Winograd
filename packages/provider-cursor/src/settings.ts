@@ -24,4 +24,5 @@ export const CursorSettings = makeProviderSettingsSchema(
     order: [],
   },
 );
+
 export type CursorSettings = typeof CursorSettings.Type;

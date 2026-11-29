@@ -26,6 +26,7 @@ import { assetResponseHeaders } from "../http.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import { requestUrl } from "../requestUrl.ts";
+import { Predicate } from "effect";
 
 const PREVIEW_STREAM_ROUTE_PREFIX = "/api/preview-stream";
 const TAB_GONE_CODE = 4404;
@@ -36,17 +37,18 @@ const textDecoder = new TextDecoder();
 
 const intParam = (params: URLSearchParams, name: string, fallback: number, max: number) => {
   const value = Number(params.get(name));
+
   return Number.isFinite(value) && value > 0 ? Math.min(Math.round(value), max) : fallback;
 };
 
 type Frame = Extract<ServerBrowser.ServerBrowserViewerOutput, { readonly _tag: "frame" }>;
 
-const isAck = (message: unknown) =>
-  typeof message === "object" && message !== null && "type" in message && message.type === "ack";
+const isAck = (message: Schema.Json) =>
+  Predicate.isObjectOrArray(message) && "type" in message && message.type === "ack";
 
-const parseMessage = (chunk: Uint8Array | string): unknown => {
+const parseMessage = (chunk: Uint8Array | string): Schema.Json => {
   try {
-    return JSON.parse(typeof chunk === "string" ? chunk : textDecoder.decode(chunk));
+    return JSON.parse(Predicate.isString(chunk) ? chunk : textDecoder.decode(chunk));
   } catch {
     return null;
   }
@@ -56,31 +58,41 @@ const parseMessage = (chunk: Uint8Array | string): unknown => {
 const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBrowser["Service"]) {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const url = requestUrl(request);
+
   if (Option.isNone(url)) return HttpServerResponse.text("Bad Request", { status: 400 });
+
   if (url.value.pathname === `${PREVIEW_STREAM_ROUTE_PREFIX}/download`) {
     return yield* serveDownload(browser, url.value.searchParams);
   }
+
   if (url.value.pathname === `${PREVIEW_STREAM_ROUTE_PREFIX}/upload`) {
     return request.method === "POST"
       ? yield* receiveUpload(browser, url.value.searchParams)
       : HttpServerResponse.text("Method Not Allowed", { status: 405 });
   }
+
   if (
     url.value.pathname !== `${PREVIEW_STREAM_ROUTE_PREFIX}/ws` ||
     request.headers.upgrade?.toLowerCase() !== "websocket"
   ) {
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
+
   const session = yield* authenticateMediaRequest(AuthOrchestrationReadScope);
   const params = url.value.searchParams;
+
   const canOperate =
     session.scopes.includes(AuthPreviewOperateScope) && params.get("interactive") !== "false";
+
   const threadId = params.get("threadId") ?? "";
   const tabId = params.get("tabId") ?? "";
+
   if (threadId.length === 0 || tabId.length === 0) {
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
+
   const sessions = yield* SessionStore.SessionStore;
+
   const stream = Effect.scoped(
     Effect.gen(function* () {
       const attached = yield* browser
@@ -98,12 +110,14 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             ServerBrowserTabNotFoundError: () => Effect.succeed({ _tag: "gone" as const }),
             ServerBrowserLaunchError: (error) => {
               const setup = hostSetup(error.cause);
+
               return setup === undefined
                 ? Effect.fail(error)
                 : Effect.succeed({ _tag: "hostSetup" as const, reason: encodeHostSetup(setup) });
             },
           }),
         );
+
       const incoming = NodeHttpServerRequest.toIncomingMessage(request);
       // JPEGs are already compressed. Disabling deflate also keeps all
       // pending writes in the socket buffer we bound below, not a zlib queue.
@@ -115,16 +129,21 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       // A refused upgrade reads as an auth failure to ticket clients, so a
       // missing tab is a close code they stop on.
       const gone = writer.write(new Socket.CloseEvent(TAB_GONE_CODE, "tab closed"));
-      if (attached._tag === "gone") {
+
+      if (Predicate.isTagged(attached, "gone")) {
         yield* gone;
+
         return HttpServerResponse.empty();
       }
-      if (attached._tag === "hostSetup") {
+
+      if (Predicate.isTagged(attached, "hostSetup")) {
         yield* writer.write(
           new Socket.CloseEvent(PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE, attached.reason),
         );
+
         return HttpServerResponse.empty();
       }
+
       const viewer = attached.viewer;
       // `write` returns once the frame is queued, so Chromium's ack for each
       // frame waits for the viewer's `ack` message instead. Only one frame
@@ -132,57 +151,56 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       // queue behind stale images on a slow link.
       let inFlight: Effect.Effect<void> | null = null;
       let pending: Frame | null = null;
+
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
         Effect.andThen(Effect.interrupt),
       );
+
       const write = (data: Uint8Array | string) =>
         Effect.suspend(() => {
-          const bytes = typeof data === "string" ? Buffer.byteLength(data) : data.byteLength;
+          const bytes = Predicate.isString(data) ? Buffer.byteLength(data) : data.byteLength;
+
           if (transport.writableLength + bytes + 14 > MAX_SOCKET_BUFFER_BYTES) {
             return disconnectSlowViewer;
           }
+
           return writer.write(data);
         });
+
       const sendFrame = (frame: Frame) => {
         inFlight = frame.ack;
+
         return write(frame.data);
       };
+
       const sendOutput = Queue.take(viewer.output).pipe(
         Effect.flatMap((output) => {
-          switch (output._tag) {
-            case "frame": {
-              if (inFlight === null) return sendFrame(output);
-              const superseded = pending;
-              pending = output;
-              // Never sent, but Chromium still waits for its ack.
-              return superseded ? Effect.forkScoped(superseded.ack) : Effect.void;
-            }
-            case "viewport":
-            case "control":
-            case "clipboard":
-            case "download":
-            case "fileChooser":
-            case "fileChooserClosed":
-            case "selectMenu":
-            case "selectMenuClosed":
-            case "popup":
-            case "pointer":
-            case "probe": {
-              const { _tag: type, ...data } = output;
-              return write(JSON.stringify({ type, ...data }));
-            }
-            case "gone":
-              return gone.pipe(Effect.andThen(Effect.interrupt));
-            case "reconnect":
-              return writer
-                .write(new Socket.CloseEvent(1012, "reconnect"))
-                .pipe(Effect.andThen(Effect.interrupt));
+          if (Predicate.isTagged(output, "frame")) {
+            if (inFlight === null) return sendFrame(output);
+            const superseded = pending;
+            pending = output;
+
+            // Never sent, but Chromium still waits for its ack.
+            return superseded ? Effect.forkScoped(superseded.ack) : Effect.void;
           }
+
+          if (Predicate.isTagged(output, "gone"))
+            return gone.pipe(Effect.andThen(Effect.interrupt));
+
+          if (Predicate.isTagged(output, "reconnect"))
+            return writer
+              .write(new Socket.CloseEvent(1012, "reconnect"))
+              .pipe(Effect.andThen(Effect.interrupt));
+          const { _tag: type, ...data } = output;
+
+          return write(JSON.stringify({ type, ...data }));
         }),
       );
+
       // Incoming messages share the session span; frame acknowledgements are frequent.
       const receive = Effect.fnUntraced(function* (chunk: Uint8Array | string) {
         const message = parseMessage(chunk);
+
         // Ownership serializes actions in the service. Keep reading so dialog
         // replies and takeover can unblock an action already waiting on the page.
         if (!isAck(message))
@@ -193,15 +211,18 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         const next = pending;
         inFlight = null;
         pending = null;
+
         // Forked: Chromium acks are paced and must not hold up input.
         return yield* Effect.andThen(
           ack ? Effect.forkScoped(ack) : Effect.void,
           next ? sendFrame(next) : Effect.void,
         );
       });
+
       const receiveInput = reader.pull.pipe(
         Effect.flatMap((chunks) => Effect.forEach(chunks, receive, { discard: true })),
       );
+
       return yield* Effect.raceFirst(Effect.forever(sendOutput), Effect.forever(receiveInput)).pipe(
         Effect.onInterrupt(() => Effect.sync(() => transport.destroy())),
       );
@@ -215,6 +236,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
     }),
     Effect.orElseSucceed(() => HttpServerResponse.empty()),
   );
+
   return yield* Effect.raceFirst(
     stream,
     sessions.awaitInvalidation(session.sessionId).pipe(
@@ -233,6 +255,7 @@ const hostSetup = (cause: unknown): PreviewStreamHostSetup | undefined =>
     : isLibrariesError(cause)
       ? { need: "libraries", command: cause.setupCommand }
       : undefined;
+
 const isSandboxError = Schema.is(PreviewBrowserHost.PreviewBrowserSandboxError);
 const isLibrariesError = Schema.is(PreviewBrowserHost.PreviewBrowserLibrariesError);
 const encodeHostSetup = Schema.encodeSync(Schema.fromJsonString(PreviewStreamHostSetup));
@@ -243,12 +266,15 @@ const serveDownload = Effect.fnUntraced(function* (
   params: URLSearchParams,
 ) {
   yield* authenticateMediaRequest(AuthOrchestrationReadScope);
+
   const download = yield* browser.openDownload({
     threadId: params.get("threadId") ?? "",
     tabId: params.get("tabId") ?? "",
     downloadId: params.get("id") ?? "",
   });
+
   if (Option.isNone(download)) return HttpServerResponse.text("Not Found", { status: 404 });
+
   return yield* HttpServerResponse.file(download.value.path, {
     headers: assetResponseHeaders(download.value.path, {
       download: true,
@@ -266,6 +292,7 @@ const receiveUpload = Effect.fnUntraced(
     yield* authenticateMediaRequest(AuthPreviewOperateScope);
     const request = yield* HttpServerRequest.HttpServerRequest;
     const fs = yield* FileSystem.FileSystem;
+
     const parts = yield* request.multipart.pipe(
       Effect.provideContext(
         Multipart.limitsServices({
@@ -275,6 +302,7 @@ const receiveUpload = Effect.fnUntraced(
         }),
       ),
     );
+
     const files = yield* Effect.forEach(
       Object.values(parts).flatMap((value) =>
         Array.isArray(value) ? value.filter(Multipart.isPersistedFile) : [],
@@ -288,12 +316,14 @@ const receiveUpload = Effect.fnUntraced(
           })),
         ),
     );
+
     const answered = yield* browser.answerFileChooser({
       threadId: params.get("threadId") ?? "",
       tabId: params.get("tabId") ?? "",
       chooserId: params.get("chooser") ?? "",
       files,
     });
+
     return answered
       ? HttpServerResponse.empty({ status: 204 })
       : HttpServerResponse.text("The page's file picker is no longer open.", { status: 409 });
@@ -304,9 +334,11 @@ const receiveUpload = Effect.fnUntraced(
 export const routeLayer = HttpRouter.use((router) =>
   Effect.gen(function* () {
     const browser = yield* ServerBrowser.ServerBrowser;
+
     const platform = yield* Effect.context<
       HttpPlatform.HttpPlatform | FileSystem.FileSystem | Path.Path
     >();
+
     const handler = makeHandler(browser).pipe(Effect.provideContext(platform));
     yield* router.add("GET", `${PREVIEW_STREAM_ROUTE_PREFIX}/*`, handler);
     yield* router.add("POST", `${PREVIEW_STREAM_ROUTE_PREFIX}/upload`, handler);

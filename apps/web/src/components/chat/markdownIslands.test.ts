@@ -32,6 +32,7 @@ describe("renderHastWithIslands", () => {
         },
       ],
     };
+
     const html = renderToStaticMarkup(
       createElement(
         Fragment,
@@ -44,6 +45,7 @@ describe("renderHastWithIslands", () => {
         }),
       ),
     );
+
     expect(html).toContain('<text font-size="700" stroke-width="2">x</text>');
     expect(html).toContain('viewBox="0 0 1 1"');
   });

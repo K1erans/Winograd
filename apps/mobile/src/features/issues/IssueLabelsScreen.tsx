@@ -35,10 +35,12 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
   const [query, setQuery] = useState("");
   // The atom carries a closed sheet's picks to the next one; this sheet's own live here.
   const [stored, setStored] = useAtom(issueLabelPicksFamily(issueParamsKey(route.params)));
+
   // Picks against an older read are dropped once, when the sheet opens.
   const [picks, setPicks] = useState(() =>
     detail ? issuePicksFor(stored, detail, false) : noIssuePicks<IssueLabelCandidate>(),
   );
+
   const own = detail ? issuePicksFor(picks, detail, true) : noIssuePicks<IssueLabelCandidate>();
   // What was last sent is read from the atom, so a write that fails while this sheet is open is
   // sent again when it closes.
@@ -47,25 +49,30 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
   const allowed = access?.labels === true;
   const applied = new Set(detail?.labels.map((label) => label.name));
   const needle = query.trim().toLowerCase();
+
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
   const candidates = (result.data?.labels ?? []).filter((label) =>
     `${label.name} ${label.description ?? ""}`.toLowerCase().includes(needle),
   );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
     () =>
       navigation.addListener("beforeRemove", () => {
         if (!detail) return;
+
         const labels = issueWriteAfterPicks(
           issueLabelsAfterPicks(detail, draft),
           detail.labels.map((label) => label.name),
           current.written,
         );
+
         if (labels === null) return;
         const sent = { ...current, written: labels };
         setStored(sent);
         void update({ ...target, input: { ...target.input, labels } }).then((response) => {
           const failure = issueCommandError(response);
+
           if (failure === null) return refreshIssueLists(target.environmentId);
           // Picks made after this write was sent are kept.
           setStored((latest) => issuePicksAfterFailedWrite(latest, sent));
@@ -74,20 +81,24 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
       }),
     [navigation, detail, draft, current, setStored, update, target],
   );
+
   return (
     <IssueCandidatesSheet
       title={gt("Labels")}
       noun="labels"
       query={query}
       onQueryChange={setQuery}
-      candidates={candidates.map((label) => ({
-        key: label.name,
-        title: label.name,
-        ...(label.description ? { subtitle: label.description } : {}),
-        leading: <PullRequestLabelDot color={pullRequestLabelColor(label.color)} />,
-        // Sent when the sheet closes; a failure puts the tracker's answer back.
-        selected: isSelected(draft, label.name, applied.has(label.name)),
-      }))}
+      candidates={candidates.map((label) => {
+        const row = {
+          key: label.name,
+          title: label.name,
+          leading: <PullRequestLabelDot color={pullRequestLabelColor(label.color)} />,
+          // Sent when the sheet closes; a failure puts the tracker's answer back.
+          selected: isSelected(draft, label.name, applied.has(label.name)),
+        };
+
+        return label.description ? { ...row, subtitle: label.description } : row;
+      })}
       allowed={allowed}
       notice={
         detail && !allowed
@@ -100,6 +111,7 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
       truncated={result.data?.truncated === true}
       onToggle={(name) => {
         const label = candidates.find((entry) => entry.name === name);
+
         if (label) {
           setPicks({ ...current, draft: toggleSelection(draft, name, label, applied.has(name)) });
         }

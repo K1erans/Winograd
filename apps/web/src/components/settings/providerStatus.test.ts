@@ -123,6 +123,7 @@ describe("Antigravity with unchecked sign-in", () => {
         status: "disabled",
       },
     ] as const;
+
     for (const { name, change, headline, status } of cases) {
       const candidate = { ...unchecked, ...change };
       expect.soft(getProviderSummary(candidate).headline, name).toBe(headline);
@@ -141,6 +142,7 @@ it("does not suggest copying a command that installs an incompatible latest vers
     checkedAt: provider.checkedAt,
     message: null,
   };
+
   const compatibility = {
     status: "supported" as const,
     latestVersionStatus: "broken" as const,
@@ -148,6 +150,7 @@ it("does not suggest copying a command that installs an incompatible latest vers
     recommendedRange: null,
     recommendedVersion: null,
   };
+
   expect(getProviderVersionAdvisoryPresentation(advisory, compatibility)).toBeNull();
   expect(
     getProviderVersionAdvisoryPresentation(advisory, { ...compatibility, status: "broken" }, false),
@@ -171,6 +174,7 @@ it("does not offer an update that cannot change a limited-support version", () =
     checkedAt: provider.checkedAt,
     message: null,
   };
+
   const compatibility = {
     status: "graceful" as const,
     latestVersionStatus: "graceful" as const,
@@ -178,6 +182,7 @@ it("does not offer an update that cannot change a limited-support version", () =
     recommendedRange: ">=2.0.18",
     recommendedVersion: null,
   };
+
   expect(getProviderVersionAdvisoryPresentation(advisory, compatibility)).toEqual({
     title: "Limited support",
     detail: "Use >=2.0.18 for full support.",
@@ -203,6 +208,7 @@ it("shows compatibility in the version popover even when the installed version i
     checkedAt: provider.checkedAt,
     message: null,
   };
+
   const compatibility = {
     status: "broken" as const,
     latestVersionStatus: "broken" as const,
@@ -210,6 +216,7 @@ it("shows compatibility in the version popover even when the installed version i
     recommendedRange: null,
     recommendedVersion: "1.9.0",
   };
+
   expect(getProviderVersionAdvisoryPresentation(advisory, compatibility)).toEqual({
     title: "Known broken version",
     detail: compatibility.message,

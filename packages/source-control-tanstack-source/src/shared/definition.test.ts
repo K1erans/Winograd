@@ -11,6 +11,7 @@ describe("TanStack Source definition", () => {
         ),
       ),
     ).toMatchObject({ repository: "tanstack/router" });
+
     for (const url of [
       "https://github.com/TanStack/router/pull/1",
       "https://source.tanstack.com.evil.test/@TanStack/router/pull/1",
@@ -31,6 +32,7 @@ describe("TanStack Source definition", () => {
         number: 7,
       }),
     ).toBe("https://source.tanstack.com/@TanStack/router/pull/7");
+
     // A stored link or an older client may name the repository as the web spells it.
     for (const repository of ["@TanStack/router", "%40TanStack/router"])
       expect(

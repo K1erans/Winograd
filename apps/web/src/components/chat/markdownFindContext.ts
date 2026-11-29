@@ -8,6 +8,7 @@ export function findRevealRef(onReveal: () => void) {
   return (element: HTMLElement | null) => {
     if (!element) return;
     element.addEventListener("beforematch", onReveal);
+
     return () => element.removeEventListener("beforematch", onReveal);
   };
 }

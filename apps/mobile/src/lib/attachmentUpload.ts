@@ -5,6 +5,7 @@ import {
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { UploadOptions } from "expo-file-system";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
 import type {
@@ -38,6 +39,7 @@ import {
   attachmentUploadError,
   type AttachmentUploadError,
 } from "@t3tools/client-runtime/state/attachment-uploads";
+import { Predicate } from "effect";
 
 export type UploadedMobileAttachment =
   | UploadChatImageAttachment
@@ -53,6 +55,7 @@ export function withUploadedMobileAttachmentReferences(input: {
     const uploaded = input.uploadedAttachments[index];
     // Files-picked images upload as images; compare wire types to retain uploaded ids and avoid re-uploading.
     const uploadedAs = isComposerImageAttachment(attachment) ? "image" : attachment.type;
+
     if (
       !uploaded ||
       !("id" in uploaded) ||
@@ -62,6 +65,7 @@ export function withUploadedMobileAttachmentReferences(input: {
     ) {
       return attachment;
     }
+
     return {
       ...attachment,
       uploadedAttachmentId: uploaded.id,
@@ -78,24 +82,28 @@ export async function releasePendingAttachmentUploads(
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       throw new Error("This connection cannot delete pending attachments.");
     }
+
     const result = await runAtomCommand(
       appAtomRegistry,
       attachmentEnvironment.remove,
       { environmentId, input: { attachmentId } },
       { reportFailure: false, reportDefect: false },
     );
+
     return (
-      result._tag === "Success" ||
+      Predicate.isTagged(result, "Success") ||
       isAssetAttachmentNotFoundFailure(squashAtomCommandFailure(result))
     );
   };
 
   const failedAttachmentIds: string[] = [];
+
   for (const attachmentId of attachmentIds) {
     if (!(await deleteOnce(attachmentId)) && !(await deleteOnce(attachmentId))) {
       failedAttachmentIds.push(attachmentId);
     }
   }
+
   if (failedAttachmentIds.length > 0) {
     throw new Error(
       `Could not delete ${failedAttachmentIds.length} pending attachment upload(s): ${failedAttachmentIds.join(", ")}.`,
@@ -128,6 +136,7 @@ export type PrepareTurnAttachmentsResult =
 /** Promote Files-picked images consistently in headers, payloads and references or ChatImageAttachment rejects them. */
 function composerAttachmentWireMimeType(attachment: DraftComposerAttachment): string {
   if (!isComposerImageAttachment(attachment)) return attachment.mimeType;
+
   return supportedImageWireMimeType(attachment);
 }
 
@@ -135,12 +144,15 @@ function supportedImageWireMimeType(
   attachment: DraftComposerAttachment,
 ): (typeof PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES)[number] {
   const inferred = imageMimeType(attachment);
+
   const mimeType = PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES.find(
     (type) => type === attachment.mimeType.toLowerCase() || type === inferred,
   );
+
   if (!mimeType) {
     throw new Error(m(msg("Unsupported image type for ''{name}''.", { name: attachment.name })));
   }
+
   return mimeType;
 }
 
@@ -154,17 +166,17 @@ function uploadedReference(
     mimeType: composerAttachmentWireMimeType(attachment),
     sizeBytes: attachment.sizeBytes,
   };
+
   return isComposerImageAttachment(attachment)
     ? { type: "image", ...fields }
-    : {
-        type: "file",
-        ...fields,
-        ...(attachment.source ? { source: attachment.source } : {}),
-      };
+    : attachment.source
+      ? { type: "file", ...fields, source: attachment.source }
+      : { type: "file", ...fields };
 }
 
 function attachmentUploadInput(attachment: DraftComposerAttachment) {
   const fields = { name: attachment.name, sizeBytes: attachment.sizeBytes };
+
   return isComposerImageAttachment(attachment)
     ? { ...fields, mimeType: supportedImageWireMimeType(attachment) }
     : { type: "file" as const, ...fields, mimeType: attachment.mimeType };
@@ -190,16 +202,22 @@ async function composerImageAttachmentDataUrl(
   if (attachment.dataUrl !== undefined) {
     return attachment.dataUrl;
   }
+
   if (!isFileBackedComposerAttachment(attachment)) {
     throw new Error(`'${attachment.name}' is no longer available. Attach the image again.`);
   }
+
   const release = retainComposerAttachmentFileForPreview(attachment);
+
   try {
     const { File, Paths } = await import("expo-file-system");
+
     const uri =
       resolveOwnedComposerAttachmentFileUri(attachment.fileUri, Paths.document.uri) ??
       attachment.fileUri;
+
     const base64 = await new File(uri).base64();
+
     return `data:${attachment.mimeType};base64,${base64}`;
   } finally {
     release();
@@ -214,19 +232,25 @@ async function uploadFileBytes(
   onProgress?: (progress: number) => void,
 ): Promise<void> {
   const { File, Paths, UploadType } = await import("expo-file-system");
+
   if (signal.aborted) throw new Error("Upload cancelled.");
+
   if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
     throw new Error(m(msg("This connection cannot upload attachments.")));
   }
+
   const fileUri = attachment.fileUri;
   const inlineDataUrl = attachment.type === "image" ? attachment.dataUrl : undefined;
+
   if (fileUri === undefined && inlineDataUrl === undefined) {
     throw new Error(`'${attachment.name}' is no longer available. Attach the image again.`);
   }
+
   const file =
     fileUri === undefined
       ? new File(Paths.cache, `t3-upload-${uuidv4()}`)
       : new File(resolveOwnedComposerAttachmentFileUri(fileUri, Paths.document.uri) ?? fileUri);
+
   try {
     if (fileUri === undefined && inlineDataUrl !== undefined) {
       file.create();
@@ -234,21 +258,25 @@ async function uploadFileBytes(
         encoding: "base64",
       });
     }
-    const result = await file.upload(url, {
+
+    const uploadOptions: UploadOptions = {
       httpMethod: "POST",
       uploadType: UploadType.BINARY_CONTENT,
       headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
       signal,
-      ...(onProgress
-        ? {
-            // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
-            onProgress: ({ bytesSent, totalBytes }) => {
-              const total = Number(totalBytes);
-              if (total > 0) onProgress(Number(bytesSent) / total);
-            },
-          }
-        : {}),
-    });
+    };
+
+    if (onProgress) {
+      // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
+      uploadOptions.onProgress = ({ bytesSent, totalBytes }) => {
+        const total = Number(totalBytes);
+
+        if (total > 0) onProgress(Number(bytesSent) / total);
+      };
+    }
+
+    const result = await file.upload(url, uploadOptions);
+
     if (result.status < 200 || result.status >= 300) {
       throw new Error(
         m(
@@ -284,6 +312,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
     try: () => requireUploadAccess(environmentId),
     catch: attachmentUploadError,
   });
+
   if (
     attachment.uploadEnvironmentId === environmentId &&
     attachment.uploadedAttachmentId !== undefined
@@ -294,15 +323,19 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
       environmentId,
       attachmentId: attachment.uploadedAttachmentId,
     });
+
     if (verification.status === "failed") {
       return yield* attachmentUploadError(verification.error);
     }
+
     if (verification.status === "verified") return attachment.uploadedAttachmentId;
   }
+
   yield* Effect.try({
     try: () => requireUploadAccess(environmentId),
     catch: attachmentUploadError,
   });
+
   if (
     Option.isNone(
       appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
@@ -310,6 +343,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
   ) {
     return yield* attachmentUploadError(new Error(m(msg("The environment is not connected."))));
   }
+
   const result = yield* runAttachmentUploadCycle({
     registry: appAtomRegistry,
     createUploadUrl: attachmentEnvironment.createUploadUrl,
@@ -319,9 +353,11 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
     // Resolve at transfer time; reconnects may change the base URL.
     resolveUploadUrl: (relativeUrl) => {
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return null;
+
       const connection = appAtomRegistry.get(
         environmentSession.preparedConnectionValueAtom(environmentId),
       );
+
       return Option.isNone(connection)
         ? null
         : resolveAssetUrl(connection.value.httpBaseUrl, relativeUrl);
@@ -332,12 +368,15 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
         catch: attachmentUploadError,
       }),
   });
+
   if (result.status === "uploaded") return result.attachmentId;
+
   if (result.attachmentId !== null) {
     yield* Effect.promise(() =>
       releaseCreatedUploadsQuietly(environmentId, [result.attachmentId!]),
     );
   }
+
   return yield* attachmentUploadError(
     result.step === "resolve-url" &&
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
@@ -366,6 +405,7 @@ export const prepareTurnAttachments = Effect.fn("prepareTurnAttachments")(functi
   ) => Effect.Effect<"persisted" | "abandon">;
 }) {
   const { environmentId } = input;
+
   const inlineImages = (attachments: ReadonlyArray<DraftComposerAttachment>) =>
     Effect.tryPromise({
       try: () =>
@@ -376,15 +416,20 @@ export const prepareTurnAttachments = Effect.fn("prepareTurnAttachments")(functi
         ),
       catch: attachmentUploadError,
     });
+
   const files = input.attachments.filter((attachment) => attachment.type === "file");
+
   if (input.attachments.length === 0 || (files.length === 0 && !input.supportsImageUploads)) {
     const imageAttachments = yield* inlineImages(input.attachments);
-    return {
+
+    const inlined: PrepareTurnAttachmentsResult = {
       status: "ready",
       attachments: imageAttachments,
       draftAttachments: input.attachments,
       pendingAttachmentIds: [],
-    } satisfies PreparedTurnAttachments as PrepareTurnAttachmentsResult;
+    };
+
+    return inlined;
   }
 
   yield* Effect.try({
@@ -393,11 +438,13 @@ export const prepareTurnAttachments = Effect.fn("prepareTurnAttachments")(functi
   });
   const uploadedAttachments: UploadedMobileAttachment[] = [];
   const pendingAttachmentIds: string[] = [];
+
   for (const attachment of input.attachments) {
     if (attachment.type === "image" && !input.supportsImageUploads) {
       uploadedAttachments.push(...(yield* inlineImages([attachment])));
       continue;
     }
+
     const uploadedId = yield* input.uploadAttachment(attachment);
     pendingAttachmentIds.push(uploadedId);
     uploadedAttachments.push(uploadedReference(attachment, uploadedId));
@@ -408,20 +455,27 @@ export const prepareTurnAttachments = Effect.fn("prepareTurnAttachments")(functi
     attachments: input.attachments,
     uploadedAttachments,
   });
+
   const referencesChanged = draftAttachments.some(
     (attachment, index) => attachment !== input.attachments[index],
   );
+
   if (
     referencesChanged &&
     input.persistUploadedReferences &&
     (yield* input.persistUploadedReferences(draftAttachments)) === "abandon"
   ) {
-    return { status: "abandoned" } as PrepareTurnAttachmentsResult;
+    const abandoned: PrepareTurnAttachmentsResult = { status: "abandoned" };
+
+    return abandoned;
   }
-  return {
+
+  const uploaded: PrepareTurnAttachmentsResult = {
     status: "ready",
     attachments: uploadedAttachments,
     draftAttachments,
     pendingAttachmentIds,
-  } satisfies PreparedTurnAttachments as PrepareTurnAttachmentsResult;
+  };
+
+  return uploaded;
 });

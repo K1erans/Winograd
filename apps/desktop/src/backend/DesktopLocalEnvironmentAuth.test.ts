@@ -18,10 +18,13 @@ import {
 } from "@t3tools/shared/desktopBootstrapToken";
 import * as TestClock from "effect/testing/TestClock";
 
+import type * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "./DesktopLocalEnvironmentAuth.ts";
+import { Predicate } from "effect";
+import { partialFake } from "../testing/partialFake.ts";
 
-const config = {
+const config = partialFake<DesktopBackendManager.DesktopBackendStartConfig>({
   executablePath: "/electron",
   entryPath: "/server/bin.mjs",
   cwd: "/server",
@@ -38,7 +41,7 @@ const config = {
   },
   httpBaseUrl: new URL("http://127.0.0.1:3773"),
   captureOutput: true,
-};
+});
 
 describe("DesktopLocalEnvironmentAuth", () => {
   it.effect("exchanges the desktop bootstrap credential only once", () =>
@@ -46,6 +49,7 @@ describe("DesktopLocalEnvironmentAuth", () => {
       const requestCount = yield* Ref.make(0);
       const waiting = yield* Deferred.make<void>();
       const ready = yield* Deferred.make<boolean>();
+
       const layerHttpClient = Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make((request) =>
@@ -68,33 +72,42 @@ describe("DesktopLocalEnvironmentAuth", () => {
           ),
         ),
       );
-      const layerPool = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
-        list: Effect.succeed([
-          {
-            id: PRIMARY_LOCAL_ENVIRONMENT_ID,
-            label: Effect.succeed("Windows"),
-            currentConfig: Effect.succeedSome(config),
-            waitForReady: (timeout: Duration.Duration) =>
-              Deferred.succeed(waiting, undefined).pipe(
-                Effect.andThen(Deferred.await(ready)),
-                Effect.timeout(timeout),
-              ),
-          },
-        ]),
-      } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]);
+
+      const layerPool = Layer.succeed(
+        DesktopBackendPool.DesktopBackendPool,
+        partialFake<DesktopBackendPool.DesktopBackendPool["Service"]>({
+          list: Effect.succeed([
+            partialFake<DesktopBackendManager.DesktopBackendInstance>({
+              id: DesktopBackendPool.BackendInstanceId(PRIMARY_LOCAL_ENVIRONMENT_ID),
+              label: Effect.succeed("Windows"),
+              currentConfig: Effect.succeedSome(config),
+              waitForReady: (timeout: Duration.Duration) =>
+                Deferred.succeed(waiting, undefined).pipe(
+                  Effect.andThen(Deferred.await(ready)),
+                  Effect.timeout(timeout),
+                  Effect.orDie,
+                ),
+            }),
+          ]),
+        }),
+      );
+
       const layerTest = DesktopLocalEnvironmentAuth.layer.pipe(
         Layer.provide(Layer.mergeAll(layerPool, layerHttpClient, NodeCrypto.layerMac)),
       );
 
       const [first, second] = yield* Effect.gen(function* () {
         const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
+
         const tokens = yield* Effect.all([auth.getBearerToken, auth.getBearerToken]).pipe(
           Effect.forkChild,
         );
+
         yield* Deferred.await(waiting);
         yield* TestClock.adjust(Duration.seconds(16));
         assert.strictEqual(yield* Ref.get(requestCount), 0);
         yield* Deferred.succeed(ready, true);
+
         return yield* Fiber.join(tokens);
       }).pipe(Effect.provide(layerTest));
 
@@ -109,11 +122,14 @@ describe("DesktopLocalEnvironmentAuth", () => {
     () =>
       Effect.gen(function* () {
         const presented = yield* Ref.make<string | null>(null);
+
         const httpClientLayer = Layer.succeed(
           HttpClient.HttpClient,
           HttpClient.make((request) => {
-            const body =
-              request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
+            const body = Predicate.isTagged(request.body, "Uint8Array")
+              ? new TextDecoder().decode(request.body.body)
+              : "";
+
             return Ref.set(presented, new URLSearchParams(body).get("subject_token")).pipe(
               Effect.as(
                 HttpClientResponse.fromWeb(
@@ -133,23 +149,28 @@ describe("DesktopLocalEnvironmentAuth", () => {
             );
           }),
         );
-        const poolLayer = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
-          list: Effect.succeed([
-            {
-              id: PRIMARY_LOCAL_ENVIRONMENT_ID,
-              label: Effect.succeed("Windows"),
-              waitForReady: () => Effect.succeed(true),
-              currentConfig: Effect.succeedSome({
-                ...config,
-                bootstrap: { ...config.bootstrap, desktopBootstrapSecret: "desktop-secret" },
+
+        const poolLayer = Layer.succeed(
+          DesktopBackendPool.DesktopBackendPool,
+          partialFake<DesktopBackendPool.DesktopBackendPool["Service"]>({
+            list: Effect.succeed([
+              partialFake<DesktopBackendManager.DesktopBackendInstance>({
+                id: DesktopBackendPool.BackendInstanceId(PRIMARY_LOCAL_ENVIRONMENT_ID),
+                label: Effect.succeed("Windows"),
+                waitForReady: () => Effect.succeed(true),
+                currentConfig: Effect.succeedSome({
+                  ...config,
+                  bootstrap: { ...config.bootstrap, desktopBootstrapSecret: "desktop-secret" },
+                }),
               }),
-            },
-          ]),
-        } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]);
+            ]),
+          }),
+        );
 
         yield* TestClock.setTime(DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS * 2 + 1);
         yield* Effect.gen(function* () {
           const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
+
           return yield* auth.getBearerToken;
         }).pipe(
           Effect.provide(
@@ -183,19 +204,25 @@ describe("DesktopLocalEnvironmentAuth", () => {
         { status: 200, headers: { "content-type": "application/json" } },
       ),
     );
-  const layerPool = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
-    list: Effect.succeed([
-      {
-        id: PRIMARY_LOCAL_ENVIRONMENT_ID,
-        label: Effect.succeed("Windows"),
-        currentConfig: Effect.succeedSome(config),
-        waitForReady: () => Effect.succeed(true),
-      },
-    ]),
-  } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]);
+
+  const layerPool = Layer.succeed(
+    DesktopBackendPool.DesktopBackendPool,
+    partialFake<DesktopBackendPool.DesktopBackendPool["Service"]>({
+      list: Effect.succeed([
+        partialFake<DesktopBackendManager.DesktopBackendInstance>({
+          id: DesktopBackendPool.BackendInstanceId(PRIMARY_LOCAL_ENVIRONMENT_ID),
+          label: Effect.succeed("Windows"),
+          currentConfig: Effect.succeedSome(config),
+          waitForReady: () => Effect.succeed(true),
+        }),
+      ]),
+    }),
+  );
+
   const makeExchange = (failures: number, failure: () => Response) =>
     Effect.gen(function* () {
       const requestCount = yield* Ref.make(0);
+
       const layerHttpClient = Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make((request) =>
@@ -208,6 +235,7 @@ describe("DesktopLocalEnvironmentAuth", () => {
           ),
         ),
       );
+
       const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth.pipe(
         Effect.provide(
           DesktopLocalEnvironmentAuth.layer.pipe(
@@ -215,6 +243,7 @@ describe("DesktopLocalEnvironmentAuth", () => {
           ),
         ),
       );
+
       return { auth, requestCount };
     });
 
@@ -223,6 +252,7 @@ describe("DesktopLocalEnvironmentAuth", () => {
       const stopped = yield* Ref.make(false);
       const readyAgain = yield* Deferred.make<void>();
       const requestCount = yield* Ref.make(0);
+
       const layerHttpClient = Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make((request) =>
@@ -236,22 +266,27 @@ describe("DesktopLocalEnvironmentAuth", () => {
           ),
         ),
       );
-      const layerRestartingPool = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
-        list: Effect.succeed([
-          {
-            id: PRIMARY_LOCAL_ENVIRONMENT_ID,
-            label: Effect.succeed("Windows"),
-            currentConfig: Effect.succeedSome(config),
-            waitForReady: () =>
-              Ref.get(stopped).pipe(
-                Effect.flatMap((isStopped) =>
-                  isStopped ? Deferred.await(readyAgain) : Effect.void,
+
+      const layerRestartingPool = Layer.succeed(
+        DesktopBackendPool.DesktopBackendPool,
+        partialFake<DesktopBackendPool.DesktopBackendPool["Service"]>({
+          list: Effect.succeed([
+            partialFake<DesktopBackendManager.DesktopBackendInstance>({
+              id: DesktopBackendPool.BackendInstanceId(PRIMARY_LOCAL_ENVIRONMENT_ID),
+              label: Effect.succeed("Windows"),
+              currentConfig: Effect.succeedSome(config),
+              waitForReady: () =>
+                Ref.get(stopped).pipe(
+                  Effect.flatMap((isStopped) =>
+                    isStopped ? Deferred.await(readyAgain) : Effect.void,
+                  ),
+                  Effect.as(true),
                 ),
-                Effect.as(true),
-              ),
-          },
-        ]),
-      } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]);
+            }),
+          ]),
+        }),
+      );
+
       const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth.pipe(
         Effect.provide(
           DesktopLocalEnvironmentAuth.layer.pipe(
@@ -299,16 +334,19 @@ describe("DesktopLocalEnvironmentAuth", () => {
   it.effect("waits through a backend that stalls for 30 seconds after it is ready", () =>
     Effect.gen(function* () {
       const requestCount = yield* Ref.make(0);
+
       const layerHttpClient = Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make((request) =>
           Effect.gen(function* () {
             yield* Ref.update(requestCount, (count) => count + 1);
             const now = yield* Clock.currentTimeMillis;
+
             return now < 30_000 ? yield* Effect.never : tokenResponse(request);
           }),
         ),
       );
+
       const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth.pipe(
         Effect.provide(
           DesktopLocalEnvironmentAuth.layer.pipe(

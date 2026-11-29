@@ -51,6 +51,7 @@ export const layer = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const config = yield* ServerConfig.ServerConfig;
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+
     return {
       cleanupScheduledTasks: Effect.fn("ResourceCleanupService.cleanupScheduledTasks")(function (
         threadId: ThreadId,
@@ -91,13 +92,16 @@ export const layer = Layer.effect(
       ) {
         // One close per session, so a reconnecting host does not keep the other hosts' claims.
         const sessions = yield* devices.sessionsForThread(threadId);
+
         const [, failures] = yield* Effect.partition(
           sessions,
           (session) =>
             devices.close({ threadId, hostId: session.hostId, deviceId: session.deviceId }),
           { concurrency: 1 },
         );
+
         const [failure] = failures;
+
         if (failure !== undefined)
           return yield* new ResourceCleanupError({ operation: "device", threadId, cause: failure });
       }),
@@ -108,6 +112,7 @@ export const layer = Layer.effect(
           attachmentIds,
           (attachmentId) => {
             const extension = parseAttachmentFileExtension(attachmentId);
+
             const path =
               resolveAttachmentPathById({
                 attachmentsDir: config.attachmentsDir,
@@ -119,6 +124,7 @@ export const layer = Layer.effect(
                     relativePath: `${attachmentId}.${extension}`,
                   })
                 : null);
+
             return path === null
               ? Effect.void
               : fileSystem.remove(path, { force: true }).pipe(

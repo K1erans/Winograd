@@ -11,6 +11,7 @@ import {
   type UsageRecord,
 } from "@t3tools/provider-core/server/usage";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { Predicate, type Types } from "effect";
 
 // Claude Code uses this model for local placeholders that never reached the API.
 export const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
@@ -22,99 +23,170 @@ export const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
  */
 export function parseClaudeLine(line: string): readonly UsageRecord[] {
   let parsed: unknown;
+
   try {
     parsed = JSON.parse(line);
   } catch {
     return [];
   }
+
   return parseClaudeRecord(parsed);
 }
 
-function cacheCreation1h(usage: Record<string, unknown>): { cacheCreation1hTokens?: number } {
-  const split = usage["cache_creation"];
-  if (typeof split !== "object" || split === null) return {};
-  const tokens = tokenCount((split as Record<string, unknown>)["ephemeral_1h_input_tokens"]);
-  return tokens > 0 ? { cacheCreation1hTokens: tokens } : {};
+// Transcript lines are untrusted JSON: every field stays `unknown` until it is read and checked.
+interface ClaudeTranscriptLine {
+  readonly type?: unknown;
+  readonly message?: unknown;
+  readonly timestamp?: unknown;
+  readonly requestId?: unknown;
+  readonly sessionId?: unknown;
+  readonly costUSD?: unknown;
 }
 
-function parseClaudeRecord(parsed: unknown): readonly UsageRecord[] {
-  if (typeof parsed !== "object" || parsed === null) return [];
+interface ClaudeTranscriptMessage {
+  readonly id?: unknown;
+  readonly model?: unknown;
+  readonly usage?: unknown;
+}
 
-  const record = parsed as Record<string, unknown>;
-  if (record["type"] !== "assistant") return [];
+/** Top-level `usage` and each `iterations` entry share these counters. */
+interface ClaudeTranscriptUsage {
+  readonly type?: unknown;
+  readonly model?: unknown;
+  readonly input_tokens?: unknown;
+  readonly cache_read_input_tokens?: unknown;
+  readonly cache_creation_input_tokens?: unknown;
+  readonly output_tokens?: unknown;
+  readonly cache_creation?: unknown;
+  readonly speed?: unknown;
+  readonly iterations?: unknown;
+}
 
-  const message = record["message"];
-  if (typeof message !== "object" || message === null) return [];
-  const messageRecord = message as Record<string, unknown>;
+interface ClaudeCacheCreationSplit {
+  readonly ephemeral_1h_input_tokens?: unknown;
+}
 
-  const usage = messageRecord["usage"];
-  if (typeof usage !== "object" || usage === null) return [];
-  const usageRecord = usage as Record<string, unknown>;
+function isClaudeTranscriptLine<Value>(value: Value): value is Value & ClaudeTranscriptLine {
+  return Predicate.isObjectOrArray(value);
+}
 
-  const timestampMs = parseTimestampMs(record["timestamp"]);
+function isClaudeTranscriptMessage(value: unknown): value is ClaudeTranscriptMessage {
+  return Predicate.isObjectOrArray(value);
+}
+
+function isClaudeTranscriptUsage(value: unknown): value is ClaudeTranscriptUsage {
+  return Predicate.isObjectOrArray(value);
+}
+
+function isClaudeCacheCreationSplit(value: unknown): value is ClaudeCacheCreationSplit {
+  return Predicate.isObjectOrArray(value);
+}
+
+function cacheCreation1hTokens(usage: ClaudeTranscriptUsage): number | undefined {
+  const split = usage.cache_creation;
+
+  if (!isClaudeCacheCreationSplit(split)) return undefined;
+  const tokens = tokenCount(split.ephemeral_1h_input_tokens);
+
+  return tokens > 0 ? tokens : undefined;
+}
+
+function parseClaudeRecord<Parsed>(parsed: Parsed): readonly UsageRecord[] {
+  if (!isClaudeTranscriptLine(parsed)) return [];
+
+  const record: ClaudeTranscriptLine = parsed;
+
+  if (record.type !== "assistant") return [];
+
+  const message = record.message;
+
+  if (!isClaudeTranscriptMessage(message)) return [];
+
+  const usage = message.usage;
+
+  if (!isClaudeTranscriptUsage(usage)) return [];
+
+  const timestampMs = parseTimestampMs(record.timestamp);
+
   if (timestampMs === null) return [];
 
-  const model = typeof messageRecord["model"] === "string" ? messageRecord["model"] : "";
+  const model = Predicate.isString(message.model) ? message.model : "";
+
   if (model.length === 0 || model === CLAUDE_SYNTHETIC_MODEL) return [];
 
-  const messageId = typeof messageRecord["id"] === "string" ? messageRecord["id"] : null;
-  const requestId = typeof record["requestId"] === "string" ? record["requestId"] : null;
+  const messageId = Predicate.isString(message.id) ? message.id : null;
+  const requestId = Predicate.isString(record.requestId) ? record.requestId : null;
+
   const dedupeKey =
     messageId === null && requestId === null ? null : `${messageId ?? ""}:${requestId ?? ""}`;
 
-  const cost = record["costUSD"];
+  const cost = record.costUSD;
 
-  const executor: UsageRecord = {
+  const executor: Types.Mutable<UsageRecord> = {
     provider: "claude",
     timestampMs,
     model,
-    sessionId: typeof record["sessionId"] === "string" ? record["sessionId"] : "",
+    sessionId: Predicate.isString(record.sessionId) ? record.sessionId : "",
     totals: {
-      uncachedInputTokens: tokenCount(usageRecord["input_tokens"]),
-      cachedInputTokens: tokenCount(usageRecord["cache_read_input_tokens"]),
-      cacheCreationTokens: tokenCount(usageRecord["cache_creation_input_tokens"]),
-      outputTokens: tokenCount(usageRecord["output_tokens"]),
+      uncachedInputTokens: tokenCount(usage.input_tokens),
+      cachedInputTokens: tokenCount(usage.cache_read_input_tokens),
+      cacheCreationTokens: tokenCount(usage.cache_creation_input_tokens),
+      outputTokens: tokenCount(usage.output_tokens),
       // Anthropic folds thinking tokens into output and does not break them out.
       reasoningTokens: 0,
     },
-    ...cacheCreation1h(usageRecord),
-    reportedCostUsd: typeof cost === "number" && Number.isFinite(cost) ? cost : null,
-    speed: usageRecord["speed"] === "fast" ? "fast" : "standard",
+    reportedCostUsd: Predicate.isNumber(cost) && Number.isFinite(cost) ? cost : null,
+    speed: usage.speed === "fast" ? "fast" : "standard",
     dedupeKey,
   };
 
+  const executorCacheCreation1h = cacheCreation1hTokens(usage);
+
+  if (executorCacheCreation1h !== undefined) {
+    executor.cacheCreation1hTokens = executorCacheCreation1h;
+  }
+
   // Top-level `usage` is the executor's alone. Advisor calls run on another model at its own rates
   // and appear only in `iterations`, so each one is its own record under that model.
-  const records = [executor];
-  const iterations: readonly unknown[] = Array.isArray(usageRecord["iterations"])
-    ? usageRecord["iterations"]
-    : [];
-  for (const [index, iteration] of iterations.entries()) {
-    if (typeof iteration !== "object" || iteration === null) continue;
-    const advisor = iteration as Record<string, unknown>;
-    if (advisor["type"] !== "advisor_message") continue;
+  const records: UsageRecord[] = [executor];
 
-    const advisorModel = typeof advisor["model"] === "string" ? advisor["model"] : "";
+  const iterations: readonly unknown[] = Array.isArray(usage.iterations) ? usage.iterations : [];
+
+  for (const [index, advisor] of iterations.entries()) {
+    if (!isClaudeTranscriptUsage(advisor)) continue;
+
+    if (advisor.type !== "advisor_message") continue;
+
+    const advisorModel = Predicate.isString(advisor.model) ? advisor.model : "";
+
     if (advisorModel.length === 0 || advisorModel === CLAUDE_SYNTHETIC_MODEL) continue;
 
-    records.push({
+    const advisorRecord: Types.Mutable<UsageRecord> = {
       provider: "claude",
       timestampMs,
       model: advisorModel,
       sessionId: executor.sessionId,
       totals: {
-        uncachedInputTokens: tokenCount(advisor["input_tokens"]),
-        cachedInputTokens: tokenCount(advisor["cache_read_input_tokens"]),
-        cacheCreationTokens: tokenCount(advisor["cache_creation_input_tokens"]),
-        outputTokens: tokenCount(advisor["output_tokens"]),
+        uncachedInputTokens: tokenCount(advisor.input_tokens),
+        cachedInputTokens: tokenCount(advisor.cache_read_input_tokens),
+        cacheCreationTokens: tokenCount(advisor.cache_creation_input_tokens),
+        outputTokens: tokenCount(advisor.output_tokens),
         reasoningTokens: 0,
       },
-      ...cacheCreation1h(advisor),
       reportedCostUsd: null,
       speed: executor.speed,
       dedupeKey: dedupeKey === null ? null : `${dedupeKey}:advisor:${index}`,
-    });
+    };
+
+    const advisorCacheCreation1h = cacheCreation1hTokens(advisor);
+
+    if (advisorCacheCreation1h !== undefined) {
+      advisorRecord.cacheCreation1hTokens = advisorCacheCreation1h;
+    }
+
+    records.push(advisorRecord);
   }
+
   return records;
 }
 
@@ -141,9 +213,11 @@ export const claudeUsageReader: ProviderUsageReader<ClaudeSettings, Path.Path> =
     const path = yield* Path.Path;
     const homeDirectory = yield* HostProcess.HomeDirectory;
     const configured = config.homePath.trim();
+
     const home = configured
       ? expandHomePath(configured, homeDirectory)
       : environment.CLAUDE_CONFIG_DIR?.trim() || path.join(homeDirectory, ".claude");
+
     return [{ dir: path.resolve(home, "projects") }];
   }),
 };

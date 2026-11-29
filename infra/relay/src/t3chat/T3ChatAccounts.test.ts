@@ -10,10 +10,23 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as RelayConfiguration from "../Config.ts";
 import * as T3ChatAccounts from "./T3ChatAccounts.ts";
+import { Predicate } from "effect";
+
+interface ClerkMockUser {
+  readonly primaryEmailAddress: { readonly emailAddress: string };
+}
+
+type FakeT3ChatResponseBody =
+  | { readonly link: { readonly email: string; readonly plan: string; readonly linkedAt: number } }
+  | { readonly error: string }
+  | Readonly<Record<string, never>>;
 
 const clerk = vi.hoisted(() => ({
-  getUser: async (): Promise<unknown> => ({ primaryEmailAddress: { emailAddress: "a@b.co" } }),
+  getUser: async (): Promise<ClerkMockUser> => ({
+    primaryEmailAddress: { emailAddress: "a@b.co" },
+  }),
 }));
+
 vi.mock("@clerk/backend", () => ({
   createClerkClient: () => ({ users: { getUser: () => clerk.getUser() } }),
 }));
@@ -22,32 +35,36 @@ const SECRET = "shared-link-secret";
 
 const relaySettings = (
   t3Chat: RelayConfiguration.T3ChatSettings | null,
-): RelayConfiguration.RelayConfiguration["Service"] => ({
-  relayIssuer: "https://relay.example.test",
-  apns: null,
-  clerkSecretKey: Redacted.make("clerk-secret-key"),
-  clerkPublishableKey: "pk_test_test",
-  clerkJwtAudience: "t3-code-relay",
-  apnsDeliveryJobSigningSecret: Redacted.make("apns-delivery-secret"),
-  cloudMintPrivateKey: Redacted.make("cloud-mint-private-key"),
-  cloudMintPublicKey: "cloud-mint-public-key",
-  managedEndpointBaseDomain: undefined,
-  managedEndpointNamespace: undefined,
-  ...(t3Chat ? { t3Chat } : {}),
-});
+): RelayConfiguration.RelayConfiguration["Service"] => {
+  const base = {
+    relayIssuer: "https://relay.example.test",
+    apns: null,
+    clerkSecretKey: Redacted.make("clerk-secret-key"),
+    clerkPublishableKey: "pk_test_test",
+    clerkJwtAudience: "t3-code-relay",
+    apnsDeliveryJobSigningSecret: Redacted.make("apns-delivery-secret"),
+    cloudMintPrivateKey: Redacted.make("cloud-mint-private-key"),
+    cloudMintPublicKey: "cloud-mint-public-key",
+    managedEndpointBaseDomain: undefined,
+    managedEndpointNamespace: undefined,
+  };
 
-const fakeT3Chat = (body: unknown, status = 200) => {
+  return t3Chat ? { ...base, t3Chat } : base;
+};
+
+const fakeT3Chat = (body: FakeT3ChatResponseBody, status = 200) => {
   const requests: Array<{ url: string; authorization: string | undefined; body: unknown }> = [];
+
   const client = HttpClient.make((request) =>
-    Effect.gen(function* () {
+    Effect.sync(() => {
       requests.push({
         url: request.url,
         authorization: request.headers["authorization"],
-        body:
-          request.body._tag === "Uint8Array"
-            ? JSON.parse(new TextDecoder().decode(request.body.body))
-            : null,
+        body: Predicate.isTagged(request.body, "Uint8Array")
+          ? JSON.parse(new TextDecoder().decode(request.body.body))
+          : null,
       });
+
       return HttpClientResponse.fromWeb(
         request,
         new Response(JSON.stringify(body), {
@@ -57,6 +74,7 @@ const fakeT3Chat = (body: unknown, status = 200) => {
       );
     }),
   );
+
   return { client, requests };
 };
 
@@ -82,9 +100,11 @@ describe("T3ChatAccounts", () => {
       expect(`${url.origin}${url.pathname}`).toBe("https://chat.example.test/link/t3code");
 
       const [payload = "", signature = ""] = (url.searchParams.get("token") ?? "").split(".");
+
       // Verify with Web Crypto, as T3 Chat does, rather than the signing library.
       const verified = yield* Effect.promise(async () => {
         const encoder = new TextEncoder();
+
         const key = await crypto.subtle.importKey(
           "raw",
           encoder.encode(SECRET),
@@ -92,6 +112,7 @@ describe("T3ChatAccounts", () => {
           false,
           ["verify"],
         );
+
         return crypto.subtle.verify(
           "HMAC",
           key,
@@ -99,6 +120,7 @@ describe("T3ChatAccounts", () => {
           encoder.encode(payload),
         );
       });
+
       expect(verified).toBe(true);
       expect(JSON.parse(Buffer.from(payload, "base64url").toString("utf8"))).toEqual({
         v: 1,
@@ -111,6 +133,7 @@ describe("T3ChatAccounts", () => {
 
   it.effect("asks T3 Chat for the link with the shared secret", () => {
     const t3Chat = fakeT3Chat({ link: { email: "theo@t3.chat", plan: "premier", linkedAt: 1 } });
+
     return Effect.gen(function* () {
       const accounts = yield* T3ChatAccounts.T3ChatAccounts;
       const link = yield* accounts.getLink({ userId: "user_1" });
@@ -142,6 +165,7 @@ describe("T3ChatAccounts", () => {
         ),
       ),
     );
+
     return Effect.gen(function* () {
       const accounts = yield* T3ChatAccounts.T3ChatAccounts;
       const fiber = yield* Effect.forkChild(Effect.flip(accounts.getLink({ userId: "user_1" })));
@@ -158,9 +182,11 @@ describe("T3ChatAccounts", () => {
       const accounts = yield* T3ChatAccounts.T3ChatAccounts;
       const fiber = yield* Effect.forkChild(Effect.flip(accounts.createLinkUrl({ userId: "u" })));
       yield* TestClock.adjust("5 seconds");
+
       const error = yield* Fiber.join(fiber).pipe(
         Effect.ensuring(Effect.sync(() => (clerk.getUser = getUser))),
       );
+
       expect(error._tag).toBe("ClerkUserLookupFailed");
     }).pipe(provide(fakeT3Chat({}).client)),
   );

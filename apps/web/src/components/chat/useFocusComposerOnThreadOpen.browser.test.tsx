@@ -16,6 +16,7 @@ function ThreadProbe(props: { threadId: string }) {
     false,
     () => composerRef.current?.focus(),
   );
+
   return (
     <div ref={setRoot}>
       <div data-sidebar-row="thread:beta">
@@ -30,10 +31,12 @@ function ThreadProbe(props: { threadId: string }) {
 it("keeps the sidebar rename input when a double-click opens another thread", async () => {
   // The first render schedules the frame.
   using _frames = fakeTimers();
+
   await using screen = await render(<ThreadProbe threadId="alpha" />, {
     // A bare hook probe; nothing here navigates.
     router: false,
   });
+
   await act(() => vi.advanceTimersToNextFrame());
   await expect.element(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
 

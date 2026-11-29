@@ -27,6 +27,7 @@ describe("ScheduledTaskSchedule", () => {
     for (const runAt of ["2026-11-03T09:00Z", "2026-11-03T09:00:00.000-08:00"]) {
       expect(decodeUpsertSchedule({ type: "once", runAt })).toEqual({ type: "once", runAt });
     }
+
     for (const runAt of [
       "2026-11-03T09:00",
       "2026-13-03T09:00Z",
@@ -49,10 +50,18 @@ it.each(["literal", " ", "\t\n", "{{body.bad", "{{unknown.field}}"])(
     ).toThrow();
   },
 );
+
 describe("webhook filters", () => {
-  const accepts = (filters: unknown) => {
+  interface TestWebhookFilter {
+    readonly path: string;
+    readonly op: string;
+    readonly value?: string | ReadonlyArray<string>;
+  }
+
+  const accepts = (filters: ReadonlyArray<TestWebhookFilter>) => {
     try {
       decodeUpsertSchedule({ type: "webhook", filters });
+
       return true;
     } catch {
       return false;
@@ -66,9 +75,11 @@ describe("webhook filters", () => {
     expect(accepts([{ path: "header.x-github-event", op: "exists" }])).toBe(false);
     expect(accepts([{ path: "body.action", op: "in", value: "opened" }])).toBe(false);
     expect(accepts([{ path: "body.action", op: "in", value: [] }])).toBe(false);
+
     for (const value of ["", " opened", "opened ", "a,b"]) {
       expect(accepts([{ path: "body.action", op: "in", value: [value] }])).toBe(false);
     }
+
     expect(accepts([{ path: "body.label.name", op: "in", value: ["needs review"] }])).toBe(true);
     expect(accepts([{ path: "body.action", op: "equals" }])).toBe(false);
     expect(accepts([{ path: "body.action", op: "matches", value: "^opened$" }])).toBe(false);

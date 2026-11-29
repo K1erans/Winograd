@@ -38,20 +38,25 @@ import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { findEasProjectId } from "./easProjectId.ts";
-import { type ExpoApi, makeExpoApi, resolveExpoCredential } from "./ExpoApi.ts";
+import { type ExpoApi, createExpoApi, resolveExpoCredential } from "./ExpoApi.ts";
 
 const POLL_INTERVAL = Duration.seconds(5);
+
 // How stale a running session's status may get before listing rechecks it.
 const STATUS_TTL_MS = 15_000;
+
 // Expo's own CLI waits this long once a worker picks the session up.
 const START_TIMEOUT = Duration.minutes(15);
 const PREVIEW_TIMEOUT = Duration.seconds(20);
+
 const decodeServeSimApi = Schema.decodeUnknownEffect(
   Schema.Struct({ device: Schema.NonEmptyString }),
 );
+
 const decodeServeEmuApi = Schema.decodeUnknownEffect(
   Schema.Struct({ serial: Schema.NonEmptyString }),
 );
+
 /**
  * Each session's preview host serves serve-sim at its root and serve-emu under
  * its vendor prefix, and names its device by an id of its own that agent-device
@@ -63,16 +68,24 @@ const PLATFORMS = {
     hubPrefix: "/vendor/serve-sim",
     previewPrefix: "",
     protocol: "serve-sim",
-    remoteDeviceId: (api: unknown) => decodeServeSimApi(api).pipe(Effect.map((api) => api.device)),
+    remoteDeviceId: (api: Schema.Json) =>
+      decodeServeSimApi(api).pipe(Effect.map((api) => api.device)),
   },
   android: {
     name: "Android (Expo Simulator)",
     hubPrefix: "/vendor/serve-emu",
     previewPrefix: "/vendor/serve-emu",
     protocol: "serve-emu",
-    remoteDeviceId: (api: unknown) => decodeServeEmuApi(api).pipe(Effect.map((api) => api.serial)),
+    remoteDeviceId: (api: Schema.Json) =>
+      decodeServeEmuApi(api).pipe(Effect.map((api) => api.serial)),
   },
 } as const;
+
+interface RecordedSessionScan {
+  readonly found: ReadonlySet<string>;
+  /** The apps whose listing succeeded; a failed one rules nothing out. */
+  readonly listed: ReadonlySet<string>;
+}
 
 /** Expo picks the simulator model; one entry starts a session. */
 const CATALOG: ReadonlyArray<DeviceHost.HostDevice> = [
@@ -94,16 +107,31 @@ const CATALOG: ReadonlyArray<DeviceHost.HostDevice> = [
   },
 ];
 
-interface RunningSession {
+interface TrackedSessionFields {
   readonly sessionId: string;
   readonly name: string;
   readonly platform: DevicePlatform;
   readonly remoteDeviceId: string;
   readonly preview: { readonly origin: string; readonly token: Redacted.Redacted<string> };
   readonly agent: DeviceHost.AgentDaemonEndpoint;
-  /** Set once a stop has been asked for but Expo has not confirmed it. */
-  stopping: boolean;
 }
+
+type EasSessionState =
+  | { readonly phase: "Starting"; readonly name: string }
+  | {
+      readonly phase: "Uncertain";
+      readonly name: string;
+      readonly entry: LedgerEntry;
+      readonly until: number;
+    }
+  | { readonly phase: "Unresolved"; readonly name: string; readonly sessionId: string }
+  | (TrackedSessionFields & { readonly phase: "Running"; readonly checkedAt: number })
+  | (TrackedSessionFields & { readonly phase: "Stopping" });
+
+type TrackedSession = Extract<EasSessionState, { readonly phase: "Running" | "Stopping" }>;
+
+const isTrackedSession = (state: EasSessionState): state is TrackedSession =>
+  state.phase === "Running" || state.phase === "Stopping";
 
 /**
  * Every session this host may have started, recorded by its unique name before
@@ -117,20 +145,26 @@ const LedgerEntry = Schema.Struct({
   /** Expo refused the create: nothing should run, but the reaper still looks. */
   refused: Schema.optional(Schema.Boolean),
 });
+
 type LedgerEntry = typeof LedgerEntry.Type;
+
 const Ledger = Schema.fromJsonString(Schema.Array(LedgerEntry));
 const decodeLedger = Schema.decodeUnknownEffect(Ledger);
 const encodeLedger = Schema.encodeSync(Ledger);
+
 // How often listing looks for recorded sessions this host no longer tracks.
 const REAP_INTERVAL_MS = 60_000;
+
 // Expo's ready queue is unbounded despite its 115-minute session limit and five-minute cleanup.
 // Unlisted sessions stop counting after this lifetime; forget their records only once
 // confirmed not running or after a day unconfirmed.
 const RECORD_LIFETIME_MS = 180 * 60_000;
 const RECORD_MAX_AGE_MS = 24 * 60 * 60_000;
+
 // Expo lists a session it made within seconds; a create with an unknown
 // outcome stops counting against the limit once it has had this long.
 const UNCERTAIN_CREATE_MS = 5 * 60_000;
+
 // One failed request to Expo during a minutes-long start does not end the start.
 const TRANSIENT_RETRY = { times: 3, schedule: Schedule.spaced("2 seconds") } as const;
 
@@ -158,15 +192,16 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
   const path = yield* Path.Path;
   const server = yield* ServerConfig.ServerConfig;
   const secrets = yield* SecretResolver.SecretResolver;
+
   const services = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | Effect.Services<ReturnType<typeof findEasProjectId>>
   >();
+
   const hostId = config.id;
   const ledgerPath = path.join(server.stateDir, "device", "eas", `${hostId}.json`);
-  // Keyed by Expo's session id, which is also the device id: every Expo
-  // simulator reports the same remote device id, so that id cannot tell sessions apart.
-  const sessions = new Map<string, RunningSession>();
-  const checkedAt = new Map<string, number>();
+  // Keyed by unique session name across its full lifecycle. Running and Stopping entries carry
+  // Expo's session id, which is also the device id exposed to clients.
+  const sessionStates = new Map<string, EasSessionState>();
   const startLock = yield* Semaphore.make(1);
   const ledgerLock = yield* Semaphore.make(1);
   // One sweep at a time: two would stop the same session twice.
@@ -177,22 +212,75 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
   const starts = yield* FiberSet.make<string, unknown>();
   // The startup sweep for recorded leftovers.
   const background = yield* FiberSet.make<void, never>();
-  // Sessions this host owns that `sessions` does not hold: starts in progress,
-  // and sessions whose stop after a failed start failed too. The reaper leaves
-  // them alone and they count against the limit.
-  const starting = new Set<string>();
-  const unresolved = new Map<string, { readonly sessionId: string }>();
-  // Creates whose outcome is unknown (no answer, or a server error), and
-  // fresh records a previous server left: Expo may have made the session.
-  // Each listing looks for it, and it counts against the limit until found
-  // or until Expo would have listed it by now. The reaper handles these.
-  const uncertain = new Map<string, { readonly entry: LedgerEntry; readonly until: number }>();
-  const ownedNames = () =>
-    new Set([
-      ...[...sessions.values()].map((session) => session.name),
-      ...starting,
-      ...unresolved.keys(),
-    ]);
+
+  const trackedSessions = (): Array<TrackedSession> => {
+    const result: Array<TrackedSession> = [];
+
+    for (const state of sessionStates.values()) {
+      if (isTrackedSession(state)) result.push(state);
+    }
+
+    return result;
+  };
+
+  const unresolvedSessions = (): Array<
+    Extract<EasSessionState, { readonly phase: "Unresolved" }>
+  > => {
+    const result: Array<Extract<EasSessionState, { readonly phase: "Unresolved" }>> = [];
+
+    for (const state of sessionStates.values()) {
+      if (state.phase === "Unresolved") result.push(state);
+    }
+
+    return result;
+  };
+
+  const uncertainSessions = (): Array<
+    Extract<EasSessionState, { readonly phase: "Uncertain" }>
+  > => {
+    const result: Array<Extract<EasSessionState, { readonly phase: "Uncertain" }>> = [];
+
+    for (const state of sessionStates.values()) {
+      if (state.phase === "Uncertain") result.push(state);
+    }
+
+    return result;
+  };
+
+  const ownedNames = () => {
+    const names = new Set<string>();
+
+    for (const [name, state] of sessionStates) {
+      if (state.phase !== "Uncertain") names.add(name);
+    }
+
+    return names;
+  };
+
+  const setUnresolved = (name: string, sessionId: string) => {
+    sessionStates.set(name, { phase: "Unresolved", name, sessionId });
+  };
+
+  const setUncertain = (name: string, entry: LedgerEntry, until: number) => {
+    sessionStates.set(name, { phase: "Uncertain", name, entry, until });
+  };
+
+  const deleteUncertain = (name: string) => {
+    if (sessionStates.get(name)?.phase === "Uncertain") sessionStates.delete(name);
+  };
+
+  const deleteUnresolved = (name: string, sessionId: string) => {
+    const current = sessionStates.get(name);
+
+    if (current?.phase === "Unresolved" && current.sessionId === sessionId) {
+      sessionStates.delete(name);
+    }
+  };
+
+  const releaseStarting = (name: string) => {
+    if (sessionStates.get(name)?.phase === "Starting") sessionStates.delete(name);
+  };
+
   // Bumped whenever the host stops its sessions, so a start that finishes
   // afterwards stops its own session instead of leaving it untracked.
   let epoch = 0;
@@ -204,19 +292,19 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
   let ready: DeviceHost.DeviceHostReady | null = null;
 
   const unavailable = (reason: string, cause?: unknown) =>
-    new DeviceHostUnavailableError({
-      hostId,
-      hostLabel: config.label,
-      reason,
-      ...(cause === undefined ? {} : { cause }),
-    });
+    new DeviceHostUnavailableError(
+      cause === undefined
+        ? { hostId, hostLabel: config.label, reason }
+        : { hostId, hostLabel: config.label, reason, cause },
+    );
 
   let lastApi: ExpoApi | undefined;
+
   const api: Effect.Effect<ExpoApi, DeviceHostUnavailableError> = resolveSavedExpoCredential(
     secrets,
     config.accessToken,
   ).pipe(
-    Effect.map((credential) => makeExpoApi(http, credential)),
+    Effect.map((credential) => createExpoApi(http, credential)),
     Effect.tap((expo) =>
       Effect.sync(() => {
         lastApi = expo;
@@ -225,6 +313,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
     Effect.provide(services),
     Effect.mapError((error) => unavailable(error.message, error)),
   );
+
   /** Stopping a billed session must not depend on the secret still being readable; starting one must. */
   const apiForStop = api.pipe(
     Effect.catch((error) => (lastApi === undefined ? Effect.fail(error) : Effect.succeed(lastApi))),
@@ -232,10 +321,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
 
   /** A missing ledger is empty; an unreadable one is an error, never an empty list. */
   const readLedger = fs.readFileString(ledgerPath).pipe(
-    Effect.catchIf(
-      (error) => error.reason._tag === "NotFound",
-      () => Effect.succeed("[]"),
-    ),
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("[]")),
     Effect.flatMap(decodeLedger),
     Effect.mapError((cause) =>
       unavailable(
@@ -244,6 +330,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
       ),
     ),
   );
+
   const writeLedger = Effect.fn("EasDeviceHost.writeLedger")(function* (
     update: (entries: ReadonlyArray<LedgerEntry>) => ReadonlyArray<LedgerEntry>,
   ) {
@@ -262,6 +349,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
       ),
     );
   }, ledgerLock.withPermit);
+
   const markRefused = (name: string) =>
     writeLedger((entries) =>
       entries.map((entry) => (entry.name === name ? { ...entry, refused: true } : entry)),
@@ -270,6 +358,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
         Effect.logWarning("Could not update the Expo Simulators session record", { name, cause }),
       ),
     );
+
   const forgetEntry = (name: string) =>
     writeLedger((entries) => entries.filter((entry) => entry.name !== name)).pipe(
       Effect.catch((cause) =>
@@ -290,6 +379,8 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
   const stopRecorded = (expo: ExpoApi, entries: ReadonlyArray<LedgerEntry>) => {
     const found = new Set<string>();
     const listed = new Set<string>();
+    const scan: RecordedSessionScan = { found, listed };
+
     return Effect.forEach(
       [...new Set(entries.map((entry) => entry.appId))],
       (appId) =>
@@ -300,17 +391,19 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
               (entry) =>
                 Effect.gen(function* () {
                   const running = active.filter((session) => session.name === entry.name);
+
                   if (running.length > 0) {
                     found.add(entry.name);
+
                     return yield* Effect.forEach(
                       running,
                       (session) =>
                         stopSession(expo, session.id, entry.name).pipe(
                           // Still running and billed: owned, counted, and retried by listing.
                           Effect.catch(() =>
-                            Effect.sync(
-                              () => void unresolved.set(entry.name, { sessionId: session.id }),
-                            ),
+                            Effect.sync(() => {
+                              setUnresolved(entry.name, session.id);
+                            }),
                           ),
                         ),
                       { discard: true },
@@ -324,13 +417,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
           Effect.ignore,
         ),
       { discard: true, concurrency: 4 },
-    ).pipe(
-      Effect.as({ found, listed } as {
-        readonly found: ReadonlySet<string>;
-        /** The apps whose listing succeeded; a failed one rules nothing out. */
-        readonly listed: ReadonlySet<string>;
-      }),
-    );
+    ).pipe(Effect.as(scan));
   };
 
   /**
@@ -350,7 +437,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
             ),
           ),
       ),
-      Effect.andThen(Effect.sync(() => void unresolved.delete(name))),
+      Effect.andThen(Effect.sync(() => deleteUnresolved(name, sessionId))),
       Effect.ignore,
     );
 
@@ -362,10 +449,12 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
   const adoptRecorded = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const owned = ownedNames();
+
     for (const entry of yield* readLedger) {
       const until = Math.max(entry.recordedAt + UNCERTAIN_CREATE_MS, now);
+
       // A refused create made nothing: its record is for the reaper only.
-      if (!owned.has(entry.name) && !entry.refused) uncertain.set(entry.name, { entry, until });
+      if (!owned.has(entry.name) && !entry.refused) setUncertain(entry.name, entry, until);
     }
   }).pipe(Effect.ignore);
 
@@ -383,19 +472,24 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
       const owned = ownedNames();
       const leftovers = entries.filter((entry) => !owned.has(entry.name));
       const { found, listed } = yield* stopRecorded(expo, leftovers);
-      for (const [name, { entry, until }] of uncertain) {
+
+      for (const { name, entry, until } of uncertainSessions()) {
         if (found.has(name) || (reapedAt >= until && listed.has(entry.appId))) {
-          uncertain.delete(name);
+          deleteUncertain(name);
         }
       }
+
       // Expo has ended these by now unless they waited in its queue: the slot
       // goes whatever the listing says (the app may be gone, or belong to
       // another account); the record goes once a listing confirms Expo does
       // not run it, or once no queue could have held it.
       for (const entry of leftovers) {
         const age = reapedAt - entry.recordedAt;
-        if (age > RECORD_LIFETIME_MS) uncertain.delete(entry.name);
+
+        if (age > RECORD_LIFETIME_MS) deleteUncertain(entry.name);
+
         if (found.has(entry.name)) continue;
+
         if ((age > RECORD_LIFETIME_MS && listed.has(entry.appId)) || age > RECORD_MAX_AGE_MS) {
           yield* forgetEntry(entry.name);
         }
@@ -434,6 +528,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
           Effect.retry(TRANSIENT_RETRY),
           Effect.mapError((error) => unavailable(error.message, error)),
         );
+
         if (session.status === "STOPPED" || session.status === "ERRORED") {
           return yield* new DeviceBootError({
             hostId,
@@ -444,6 +539,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
             ),
           });
         }
+
         if (session.status === "IN_PROGRESS" && session.endpoints) return session.endpoints;
         yield* Effect.sleep(POLL_INTERVAL);
       }
@@ -468,9 +564,11 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
   const reserveSlot = (name: string) =>
     startLock.withPermit(
       Effect.suspend(() => {
-        const pending = unresolved.size + uncertain.size;
-        if (sessions.size + starting.size + pending >= config.maxConcurrentSessions) {
+        const pending = unresolvedSessions().length + uncertainSessions().length;
+
+        if (sessionStates.size >= config.maxConcurrentSessions) {
           const limit = `${config.label} is limited to ${config.maxConcurrentSessions} running ${config.maxConcurrentSessions === 1 ? "session" : "sessions"}.`;
+
           return Effect.fail(
             unavailable(
               pending > 0
@@ -479,7 +577,9 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
             ),
           );
         }
-        starting.add(name);
+
+        sessionStates.set(name, { phase: "Starting", name });
+
         return Effect.void;
       }),
     );
@@ -493,6 +593,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
     // The credential comes first: without one, the answer is how to sign in,
     // not that the limit is reached.
     const expo = yield* api;
+
     return yield* Effect.acquireUseRelease(
       reserveSlot(name),
       () =>
@@ -504,18 +605,23 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
                 ? yield* findEasProjectId(context.workspaceRoot).pipe(Effect.provide(services))
                 : Option.none<string>(),
             );
+
           if (!appId) {
             return yield* unavailable(
               "No Expo project to run the session under. Choose one for this host in Settings, or open the device from a thread whose project names extra.eas.projectId in app.json or its app config.",
             );
           }
+
           const entry = { name, appId, recordedAt: yield* Clock.currentTimeMillis };
           // Recorded first: a session the ledger cannot hold is never started.
           yield* writeLedger((entries) => [...entries, entry]);
+
           if (epoch !== startedIn) {
             yield* forgetEntry(name);
+
             return yield* unavailable(`${config.label} was stopped while the session started.`);
           }
+
           // Create runs uninterrupted (Expo's API answers within 30 seconds) and
           // the stop below is in place before anything can interrupt the start,
           // so a session Expo made is always either tracked or stopped.
@@ -546,30 +652,28 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
                             found.has(name)
                               ? Effect.void
                               : Effect.map(Clock.currentTimeMillis, (now) => {
-                                  uncertain.set(name, {
-                                    entry,
-                                    until: now + UNCERTAIN_CREATE_MS,
-                                  });
+                                  setUncertain(name, entry, now + UNCERTAIN_CREATE_MS);
                                 }),
                           ),
                         ),
                   ),
                   Effect.mapError((error) => unavailable(error.message, error)),
                 );
+
               return yield* restore(
                 trackSession(expo, sessionId, name, device.platform, startedIn),
               ).pipe(
                 Effect.onError(() =>
                   stopSession(expo, sessionId, name).pipe(
                     // Still running and billed: owned, counted, and retried by listing.
-                    Effect.catch(() => Effect.sync(() => void unresolved.set(name, { sessionId }))),
+                    Effect.catch(() => Effect.sync(() => setUnresolved(name, sessionId))),
                   ),
                 ),
               );
             }),
           );
         }),
-      () => Effect.sync(() => void starting.delete(name)),
+      () => Effect.sync(() => releaseStarting(name)),
     );
   });
 
@@ -582,6 +686,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
     startedIn: number,
   ) {
     const endpoints = yield* awaitRunning(expo, sessionId);
+
     if (!endpoints.preview) {
       return yield* new DeviceBootError({
         hostId,
@@ -590,7 +695,9 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
         cause: new Error("Expo Simulators returned no preview endpoint"),
       });
     }
+
     const origin = new URL(endpoints.preview.url).origin;
+
     const remoteDeviceId = yield* previewDevice(origin, endpoints.preview.token, platform).pipe(
       Effect.mapError(
         (cause) =>
@@ -602,10 +709,13 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
           }),
       ),
     );
+
     if (epoch !== startedIn) {
       return yield* unavailable(`${config.label} was stopped while the session started.`);
     }
-    sessions.set(sessionId, {
+
+    sessionStates.set(name, {
+      phase: "Running",
       sessionId,
       name,
       platform,
@@ -615,17 +725,22 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
         baseUrl: endpoints.agentDevice.url,
         token: Redacted.value(endpoints.agentDevice.token),
       },
-      stopping: false,
+      checkedAt: 0,
     });
+
     return sessionId;
   });
 
-  const sessionFor = (deviceId: string) => Option.fromNullishOr(sessions.get(deviceId));
+  const sessionFor = (deviceId: string) =>
+    Option.fromNullishOr(trackedSessions().find((session) => session.sessionId === deviceId));
 
-  const forget = (session: RunningSession) =>
+  const forget = (session: TrackedSession) =>
     Effect.sync(() => {
-      sessions.delete(session.sessionId);
-      checkedAt.delete(session.sessionId);
+      const current = sessionStates.get(session.name);
+
+      if (current && isTrackedSession(current) && current.sessionId === session.sessionId) {
+        sessionStates.delete(session.name);
+      }
     });
 
   /**
@@ -636,32 +751,41 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
   const dropEnded = Effect.gen(function* () {
     if (closed) return;
     const now = yield* Clock.currentTimeMillis;
-    const stale = [...sessions.values()].filter(
-      (session) =>
-        session.stopping || now - (checkedAt.get(session.sessionId) ?? 0) > STATUS_TTL_MS,
+
+    const stale = trackedSessions().filter(
+      (session) => session.phase === "Stopping" || now - session.checkedAt > STATUS_TTL_MS,
     );
+
+    const unresolved = unresolvedSessions();
+    const uncertain = uncertainSessions();
     const reapDue = now - reapedAt > REAP_INTERVAL_MS;
-    if (stale.length === 0 && unresolved.size === 0 && uncertain.size === 0 && !reapDue) return;
-    const reap = reapDue || uncertain.size > 0;
+
+    if (stale.length === 0 && unresolved.length === 0 && uncertain.length === 0 && !reapDue) return;
+    const reap = reapDue || uncertain.length > 0;
+
     if (reap) reapedAt = now;
+
     const expo = yield* apiForStop.pipe(
       // Without a credential no sweep can look; a record Expo would have
       // listed by now still stops counting, so the limit is not held forever.
       Effect.tapError(() =>
         Effect.sync(() => {
-          for (const [name, { until }] of uncertain) if (now >= until) uncertain.delete(name);
+          for (const { name, until } of uncertainSessions()) {
+            if (now >= until) deleteUncertain(name);
+          }
         }),
       ),
     );
+
     yield* Effect.forEach(
-      [...unresolved],
-      ([name, { sessionId }]) => retryUnresolved(expo, name, sessionId),
+      unresolvedSessions(),
+      ({ name, sessionId }) => retryUnresolved(expo, name, sessionId),
       { discard: true, concurrency: 4 },
     );
     yield* Effect.forEach(
       stale,
       (session) =>
-        (session.stopping
+        (session.phase === "Stopping"
           ? stopSession(expo, session.sessionId, session.name).pipe(
               Effect.andThen(forget(session)),
               // A session Expo already ended is let go even if stopping it keeps failing.
@@ -677,18 +801,23 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
                   ),
               ),
             )
-          : expo
-              .session(session.sessionId)
-              .pipe(
-                Effect.flatMap((current) =>
-                  current.status === "STOPPED" || current.status === "ERRORED"
-                    ? forget(session).pipe(Effect.andThen(forgetEntry(session.name)))
-                    : Effect.sync(() => void checkedAt.set(session.sessionId, now)),
-                ),
-              )
+          : expo.session(session.sessionId).pipe(
+              Effect.flatMap((current) =>
+                current.status === "STOPPED" || current.status === "ERRORED"
+                  ? forget(session).pipe(Effect.andThen(forgetEntry(session.name)))
+                  : Effect.sync(() => {
+                      const latest = sessionStates.get(session.name);
+
+                      if (latest?.phase === "Running" && latest.sessionId === session.sessionId) {
+                        sessionStates.set(session.name, { ...latest, checkedAt: now });
+                      }
+                    }),
+              ),
+            )
         ).pipe(Effect.ignore),
       { discard: true, concurrency: 4 },
     );
+
     if (reap) yield* reapLeftovers(expo);
   }).pipe(Effect.ignore);
 
@@ -696,9 +825,15 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
    * Stops a tracked session. Until Expo confirms, it stays tracked: listed,
    * counted against the limit, and retried by the next listing.
    */
-  const stopTracked = (expo: ExpoApi, session: RunningSession) =>
+  const stopTracked = (expo: ExpoApi, session: TrackedSession) =>
     Effect.suspend(() => {
-      session.stopping = true;
+      const current = sessionStates.get(session.name);
+
+      if (current?.phase === "Running" && current.sessionId === session.sessionId) {
+        const { checkedAt: _checkedAt, ...fields } = current;
+        sessionStates.set(session.name, { ...fields, phase: "Stopping" });
+      }
+
       return stopSession(expo, session.sessionId, session.name);
     }).pipe(Effect.andThen(forget(session)));
 
@@ -708,7 +843,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
         Effect.sync(() => ({
           devices: [
             ...CATALOG,
-            ...[...sessions.values()].map((session): DeviceHost.HostDevice => ({
+            ...trackedSessions().map((session): DeviceHost.HostDevice => ({
               id: session.sessionId,
               platform: session.platform,
               name: PLATFORMS[session.platform].name,
@@ -722,10 +857,11 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
       ),
     ),
     boot: (device, context) => {
-      if (sessions.has(device.id)) return Effect.succeed(device.id);
+      if (Option.isSome(sessionFor(device.id))) return Effect.succeed(device.id);
       // Read before anything yields, so a stop that lands while the start
       // reads settings or files is seen.
       const startedIn = epoch;
+
       return startSession(device, context, startedIn).pipe(
         FiberSet.run(starts),
         Effect.flatMap(Fiber.await),
@@ -806,25 +942,35 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
       const platform = (["ios", "android"] as const).find((candidate) =>
         hubPath.startsWith(`${PLATFORMS[candidate].hubPrefix}/`),
       );
+
       if (!platform) return null;
       const helper = /^\/vendor\/serve-sim\/helper\/([^/]+)\//.exec(hubPath);
       const deviceId = helper ? decodePathSegment(helper[1]!) : search.get("device");
+
       if (helper && deviceId === null) return null;
+
+      const tracked = trackedSessions();
+
       const session =
         deviceId !== null
-          ? sessions.get(deviceId)
-          : sessions.size === 1
-            ? [...sessions.values()][0]
+          ? tracked.find((candidate) => candidate.sessionId === deviceId)
+          : tracked.length === 1
+            ? tracked[0]
             : undefined;
+
       if (session?.platform !== platform) return null;
       const { hubPrefix, previewPrefix, protocol } = PLATFORMS[platform];
+
       const path = helper
         ? `/helper/${encodeURIComponent(session.remoteDeviceId)}${hubPath.slice(helper[0].length - 1)}`
         : `${previewPrefix}${hubPath.slice(hubPrefix.length)}`;
+
       const params = new URLSearchParams(search);
+
       if (params.has("device")) params.set("device", session.remoteDeviceId);
       const query = params.size > 0 ? `?${params.toString()}` : "";
       const token = Redacted.value(session.preview.token);
+
       return {
         url: `${session.preview.origin}${path}${query}`,
         headers: { authorization: `Bearer ${token}` },
@@ -833,6 +979,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
     });
 
   const nodePath = yield* HostProcess.ExecutablePath;
+
   const ensureReady: DeviceHost.DeviceHost["Service"]["ensureReady"] = Effect.fn(
     "EasDeviceHost.ensureReady",
   )(function* () {
@@ -861,6 +1008,7 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
         }),
       helpers: { serveSimAxSettings: null, serveSimCli: null },
     };
+
     return ready;
   });
 
@@ -873,18 +1021,19 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
     yield* FiberSet.clear(background);
     const expo = yield* apiForStop;
     yield* Effect.forEach(
-      [...sessions.values()],
+      trackedSessions(),
       (session) => stopTracked(expo, session).pipe(Effect.ignore),
       { discard: true, concurrency: 4 },
     );
     yield* Effect.forEach(
-      [...unresolved],
-      ([name, { sessionId }]) => retryUnresolved(expo, name, sessionId),
+      unresolvedSessions(),
+      ({ name, sessionId }) => retryUnresolved(expo, name, sessionId),
       { discard: true, concurrency: 4 },
     );
     // Also stop a recorded session a create with an unknown outcome made after all.
     yield* reapLeftovers(expo);
   }).pipe(Effect.ignore);
+
   yield* Effect.addFinalizer(() =>
     stopAll.pipe(
       // Under the ledger lock, so a write still in flight lands before a

@@ -4,16 +4,20 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render, type Screen } from "../../../test/render";
+import type { AssetUrlState } from "~/assets/assetUrls";
 
 const assetUrl = vi.hoisted(() => ({ current: "about:blank" }));
 
-vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
-  useLongLivedAssetUrl: () => ({
-    _tag: "Success",
-    url: assetUrl.current,
-    expiresAt: Date.now() + 60 * 60_000,
-  }),
-}));
+vi.mock(import("~/assets/longLivedAssetUrls"), async () => {
+  const { Data } = await import("effect");
+  const AssetUrlState = Data.taggedEnum<AssetUrlState>();
+
+  return {
+    useLongLivedAssetUrl: () =>
+      AssetUrlState.Success({ url: assetUrl.current, expiresAt: Date.now() + 60 * 60_000 }),
+  };
+});
+
 vi.mock(import("~/assets/assetUrls"), async (importOriginal) => ({
   ...(await importOriginal()),
   useAssetUrlRefresh: () => async () => "about:blank",
@@ -35,6 +39,7 @@ describe("HtmlRenderFrame", () => {
   it("reports leaving full screen when it unmounts while expanded", async () => {
     setup();
     const onFullscreenChange = vi.fn();
+
     await using screen = await render(
       <HtmlRenderFrame
         environmentId={EnvironmentId.make("environment")}
@@ -54,11 +59,14 @@ describe("HtmlRenderFrame", () => {
 
   it("reopens at the page height it last measured", async () => {
     setup();
+
     using page = (() => {
       const html = `<script>parent.postMessage(${JSON.stringify(sizeChanged(1500))}, "*");</script>`;
       const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+
       return { url, [Symbol.dispose]: () => URL.revokeObjectURL(url) };
     })();
+
     const frame = () => (
       <HtmlRenderFrame
         environmentId={EnvironmentId.make("environment")}
@@ -66,6 +74,7 @@ describe("HtmlRenderFrame", () => {
         threadRef={undefined}
       />
     );
+
     const frameHeight = (screen: Screen) =>
       screen.getByTitle("Mockup").element().parentElement?.style.height;
 

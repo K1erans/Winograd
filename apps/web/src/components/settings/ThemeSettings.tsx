@@ -54,6 +54,7 @@ import {
 } from "./ThemePreviewCircles";
 import { ThemeWireframe } from "./ThemeWireframe";
 import { T, useGT } from "gt-react";
+import { Match } from "effect";
 
 const MAINTAINER_THEMES: ReadonlyArray<ThemeDefinition> = [
   T3_CHAT_THEME,
@@ -67,13 +68,16 @@ function collectionVariantLabels(themes: ReadonlyArray<ThemeDefinition>): Readon
   if (themes.length === 0) return [];
   const words = themes.map((theme) => theme.label.trim().split(/\s+/));
   const firstWords = words[0]!;
+
   const sharedWordCount = firstWords.findIndex((word, index) =>
     words.some((labelWords) => labelWords[index]?.toLocaleLowerCase() !== word.toLocaleLowerCase()),
   );
+
   const prefixLength = sharedWordCount === -1 ? firstWords.length - 1 : sharedWordCount;
 
   return themes.map((theme, index) => {
     const shortLabel = words[index]?.slice(Math.max(0, prefixLength)).join(" ").trim();
+
     return shortLabel || theme.label;
   });
 }
@@ -127,18 +131,22 @@ function ThemeLibraryCard({
   const gt = useGT();
   const cardModes = theme.previews.map((preview) => preview.mode);
   const [radialModeOpen, setRadialModeOpen] = useState<ThemeAppearance | null>(null);
+
   const radialModeGroups = (["light", "dark"] as const).map((mode) => {
     const options =
       variantNavigation?.options.flatMap((option) => {
         const preview = option.preview;
+
         return preview.mode === mode ? [{ option, preview }] : [];
       }) ?? [];
+
     return {
       mode,
       options,
       selected: options.find(({ option }) => option.activeModes.includes(mode)) ?? options[0],
     };
   });
+
   return (
     <SharedTooltipTrigger
       render={
@@ -159,6 +167,7 @@ function ThemeLibraryCard({
                 role="group"
                 onBlurCapture={(event) => {
                   const nextTarget = event.relatedTarget;
+
                   if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
                     setRadialModeOpen(null);
                   }
@@ -174,6 +183,7 @@ function ThemeLibraryCard({
                   const isOpen = radialModeOpen === mode;
                   const isActive = selected.option.activeModes.includes(mode);
                   const modeLabel = mode === "light" ? gt("Light") : gt("Dark");
+
                   return (
                     <div className="contents" key={mode}>
                       <ThemeVariantTooltip label={`${modeLabel}: ${selected.option.label}`}>
@@ -248,6 +258,7 @@ function ThemeLibraryCard({
                             const childOffsetX = rootOffsetX + progress * 68;
                             const childOffsetY = Math.abs(progress) * 10;
                             const optionIsActive = option.activeModes.includes(mode);
+
                             return (
                               <ThemeVariantTooltip
                                 key={option.label}
@@ -480,8 +491,10 @@ function CustomThemeCollectionCard({
 }) {
   const [variantIndex, setVariantIndex] = useState(() => {
     const activeIndex = themes.findIndex((theme) => activeModesFor(theme.id).length > 0);
+
     return activeIndex < 0 ? 0 : activeIndex;
   });
+
   const safeIndex = Math.min(variantIndex, themes.length - 1);
   const theme = themes[safeIndex];
 
@@ -492,12 +505,16 @@ function CustomThemeCollectionCard({
   const variantLabels = collectionVariantLabels(themes);
   const defaultLightTheme = themes.find((candidate) => getThemeModes(candidate).includes("light"));
   const defaultDarkTheme = themes.find((candidate) => getThemeModes(candidate).includes("dark"));
+
   const selectCollectionDefaults = () => {
     if (themes.length === 1) {
       onUse(theme);
+
       return;
     }
+
     if (defaultLightTheme) onUseMode(defaultLightTheme, "light");
+
     if (defaultDarkTheme) onUseMode(defaultDarkTheme, "dark");
     setVariantIndex(0);
   };
@@ -527,6 +544,7 @@ function CustomThemeCollectionCard({
               ),
               onSelectAndUse: (themeIndex, mode) => {
                 const selectedTheme = themes[themeIndex];
+
                 if (!selectedTheme) return;
                 setVariantIndex(themeIndex);
                 onUseMode(selectedTheme, mode);
@@ -567,16 +585,19 @@ export function ThemeLibrary({
   const gt = useGT();
   const openThemeEditor = useThemeEditorStore((store) => store.openThemeEditor);
   const environmentThemes = useEnvironmentThemeDefinitions();
+
   const [themeRemovalTarget, setThemeRemovalTarget] = useState<{
     theme: ThemeDefinition;
     collectionThemes: ReadonlyArray<ThemeDefinition>;
   } | null>(null);
+
   const [isThemeRemovalOpen, setIsThemeRemovalOpen] = useState(false);
   const [themeIdsToRemove, setThemeIdsToRemove] = useState<ReadonlyArray<string>>([]);
   const themeIdsToRemoveSet = new Set(themeIdsToRemove);
   const removeDialogTheme = themeRemovalTarget?.theme;
   const removeDialogCollectionThemes = themeRemovalTarget?.collectionThemes ?? [];
   const canRemoveCollection = removeDialogCollectionThemes.length > 1;
+
   const removeDialogCollectionLabel =
     removeDialogTheme?.collection?.label ?? removeDialogTheme?.label;
 
@@ -602,7 +623,9 @@ export function ThemeLibrary({
 
   const persistTheme = (nextTheme: string) => {
     const didSave = setTheme(nextTheme);
+
     if (!didSave) notifyThemeSaveFailure();
+
     return didSave;
   };
 
@@ -618,29 +641,38 @@ export function ThemeLibrary({
   const handleConfirmRemoveTheme = () => {
     if (!themeRemovalTarget) return;
     const removedIds = new Set(themeIdsToRemove);
+
     if (removedIds.size === 0) return;
     const removesBase = removedIds.has(getThemeDefinition(theme)?.id ?? "");
     // Read raw halves before persistTheme clears them; themeHalves omits published themes not yet streamed
     // in.
     const storedHalves = readThemeHalvesRaw();
+
     if (removesBase && !persistTheme(appearanceMode === "system" ? "system" : appearanceMode)) {
       return;
     }
+
     for (const appearance of ["light", "dark"] as const) {
       const half = storedHalves[appearance];
+
       if (half === undefined) continue;
       const next = half && removedIds.has(half) ? null : removesBase ? half : undefined;
+
       if (next !== undefined && !setThemeHalf(appearance, next)) {
         notifyThemeRemovalFailure();
+
         return;
       }
     }
+
     try {
       removeCustomThemes([...removedIds]);
     } catch {
       notifyThemeRemovalFailure();
+
       return;
     }
+
     setIsThemeRemovalOpen(false);
   };
 
@@ -650,18 +682,23 @@ export function ThemeLibrary({
 
   const assignHalf = (appearance: ThemeAppearance, cardId: string | null) => {
     const otherAppearance = appearance === "light" ? "dark" : "light";
+
     // To restore one default appearance, move the themed base to the opposite explicit half.
     if (cardId === null && baseCardId !== null) {
       // Read raw before persistTheme clears the mix; unstreamed published halves must not fall back to the
       // base.
       const otherOwner = readThemeHalvesRaw()[otherAppearance] ?? baseCardId;
+
       if (!persistTheme(appearanceMode === "system" ? "system" : appearanceMode)) return;
+
       if (!setThemeHalf(otherAppearance, otherOwner)) {
         setTheme(theme);
         notifyThemeSaveFailure();
       }
+
       return;
     }
+
     if (!setThemeHalf(appearance, cardId)) {
       notifyThemeSaveFailure();
     }
@@ -673,11 +710,13 @@ export function ThemeLibrary({
   const cardDefById = (id: string | null): ThemeCardDefinition => {
     if (id === null) return STANDARD_THEME_CARDS[0]!;
     const definition = getThemeDefinition(id);
+
     return definition ? getThemeCardDefinition(definition) : STANDARD_THEME_CARDS[0]!;
   };
 
   const pickColors = (id: string | null, appearance: ThemeAppearance) => {
     const card = cardDefById(id);
+
     return previewColorsOf(card, appearance) ?? card.previews[0]!.colors;
   };
 
@@ -692,8 +731,11 @@ export function ThemeLibrary({
 
   const pickedModesFor = (cardId: string | null): ThemeMode[] => {
     const rings: ThemeMode[] = [];
+
     if (lightOwner === cardId) rings.push("light");
+
     if (darkOwner === cardId) rings.push("dark");
+
     return rings;
   };
 
@@ -718,15 +760,14 @@ export function ThemeLibrary({
     <div aria-label={gt("Appearance mode")} className="grid w-full grid-cols-3 gap-3" role="group">
       {(["system", "light", "dark"] as const).map((mode) => {
         const isActive = appearanceMode === mode;
+
         return (
           <button
-            aria-label={
-              mode === "system"
-                ? gt("Follow the system appearance")
-                : mode === "light"
-                  ? gt("Use light mode")
-                  : gt("Use dark mode")
-            }
+            aria-label={Match.value(mode).pipe(
+              Match.when("system", () => gt("Follow the system appearance")),
+              Match.when("light", () => gt("Use light mode")),
+              Match.orElse(() => gt("Use dark mode")),
+            )}
             aria-pressed={isActive}
             className={cn(
               // The accent ring marks the picked tile; focus is a neutral ring set inside it with a gap.
@@ -746,7 +787,11 @@ export function ThemeLibrary({
                 isActive ? "text-foreground" : "text-muted-foreground",
               )}
             >
-              {mode === "system" ? gt("System") : mode === "light" ? gt("Light") : gt("Dark")}
+              {Match.value(mode).pipe(
+                Match.when("system", () => gt("System")),
+                Match.when("light", () => gt("Light")),
+                Match.orElse(() => gt("Dark")),
+              )}
             </span>
           </button>
         );
@@ -760,9 +805,12 @@ export function ThemeLibrary({
         const groupId = customTheme.collection
           ? `collection:${customTheme.collection.id}`
           : `theme:${customTheme.id}`;
+
         const group = groups.get(groupId);
+
         if (group) group.push(customTheme);
         else groups.set(groupId, [customTheme]);
+
         return groups;
       }, new Map<string, ThemeDefinition[]>())
       .entries(),
@@ -793,6 +841,7 @@ export function ThemeLibrary({
       ))}
       {MAINTAINER_THEMES.map((maintainerTheme) => {
         const card = getThemeCardDefinition(maintainerTheme);
+
         return (
           <ThemeLibraryCard
             activeModes={pickedModesFor(maintainerTheme.id)}
@@ -832,6 +881,7 @@ export function ThemeLibrary({
             }
             onUse={() => {
               const half = singleAppearanceOf(environmentTheme);
+
               if (half === null) persistTheme(environmentTheme.id);
               else assignHalf(half, environmentTheme.id);
             }}
@@ -865,6 +915,7 @@ export function ThemeLibrary({
           onRemove={(customTheme) => handleRemoveTheme(customTheme, themes)}
           onUse={(customTheme) => {
             const modes = getThemeModes(customTheme);
+
             if (modes.length === 1) assignHalf(modes[0]!, customTheme.id);
             else persistTheme(customTheme.id);
           }}
@@ -909,6 +960,7 @@ export function ThemeLibrary({
       <ThemeImportDialog
         onImportedMany={(importedThemes, { updated }) => {
           if (updated) refreshTheme();
+
           const title = updated
             ? gt("{count, plural, =1 {{label} updated} other {{count} themes updated}}", {
                 count: importedThemes.length,
@@ -918,6 +970,7 @@ export function ThemeLibrary({
                 count: importedThemes.length,
                 label: importedThemes[0]!.label,
               });
+
           toastManager.add(
             stackedThreadToast({
               type: "success",
@@ -928,6 +981,7 @@ export function ThemeLibrary({
         }}
         onImported={(importedTheme) => {
           const modes = getThemeModes(importedTheme);
+
           if (modes.length === 1) {
             assignHalf(modes[0]!, importedTheme.id);
             toastManager.add(
@@ -940,8 +994,10 @@ export function ThemeLibrary({
                     : gt("It’s now your dark theme."),
               }),
             );
+
             return true;
           }
+
           if (!persistTheme(importedTheme.id)) return false;
           toastManager.add(
             stackedThreadToast({
@@ -950,6 +1006,7 @@ export function ThemeLibrary({
               description: gt("It’s now active."),
             }),
           );
+
           return true;
         }}
         onOpenChange={onImportOpenChange}
@@ -979,6 +1036,7 @@ export function ThemeLibrary({
                 const checked = themeIdsToRemoveSet.has(customTheme.id);
                 const card = getThemeCardDefinition(customTheme);
                 const checkboxId = `remove-theme-${customTheme.id}`;
+
                 return (
                   <label
                     className="group relative flex min-h-28 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-border/70 bg-muted/25 p-3 has-checked:border-ring has-checked:bg-accent/20 hover:bg-muted/40"

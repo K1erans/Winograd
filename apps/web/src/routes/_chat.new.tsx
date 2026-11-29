@@ -10,6 +10,7 @@ function NewThreadLinkRoute() {
   const search = useLocation({ select: (location) => location.searchStr });
   const resolve = useMessages();
   const parsed = parseNewThreadLink(search, resolve);
+
   if (!parsed.ok) {
     return (
       <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -24,6 +25,7 @@ function NewThreadLinkRoute() {
       </SidebarInset>
     );
   }
+
   return <NewThreadLinkView key={search} link={parsed.value} />;
 }
 

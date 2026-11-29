@@ -10,10 +10,12 @@ export function resolveSelectionActionPosition(options: {
   viewport: { width: number; height: number };
 }): SelectionActionPoint {
   const { bounds, selectionRect, pointer, viewport } = options;
+
   const preferred = pointer ?? {
     x: selectionRect?.right ?? bounds.left + bounds.width - 140,
     y: selectionRect ? selectionRect.bottom + 4 : bounds.top + 12,
   };
+
   return {
     x: Math.max(
       8,
@@ -30,12 +32,14 @@ type SelectionRect = { left: number; top: number; right: number; bottom: number 
 
 export function isSelectionRectVisible(rect: SelectionRect, clips: readonly SelectionRect[]) {
   let { left, top, right, bottom } = rect;
+
   for (const clip of clips) {
     left = Math.max(left, clip.left);
     top = Math.max(top, clip.top);
     right = Math.min(right, clip.right);
     bottom = Math.min(bottom, clip.bottom);
   }
+
   return right > left && bottom > top;
 }
 
@@ -73,14 +77,17 @@ export function observeSelectionActions({
   let timer: number | null = null;
   let frame: number | null = null;
 
+  // SAFETY: pointer events are only dispatched to Nodes.
   const isActionTarget = (target: EventTarget | null) =>
     target !== null && (getActionElement?.()?.contains(target as Node) ?? false);
 
   const cancelPending = () => {
     if (timer !== null) view.clearTimeout(timer);
+
     if (frame !== null) view.cancelAnimationFrame(frame);
     timer = frame = null;
   };
+
   const cancel = () => {
     cancelPending();
     pointerDown = gestureActive = false;
@@ -88,14 +95,17 @@ export function observeSelectionActions({
     dismissed = true;
     restorable = false;
   };
+
   const dismiss = () => {
     cancel();
     onDismiss("cancel");
   };
+
   const onContextMenu = () => {
     cancel();
     onDismiss("interaction");
   };
+
   const schedule = (delay: number) => {
     restorable = true;
     cancelPending();
@@ -107,44 +117,58 @@ export function observeSelectionActions({
       });
     }, delay);
   };
+
   const onPointerDown = (event: PointerEvent) => {
     if (!event.isPrimary) return;
+
     if (isActionTarget(event.target)) {
       cancel();
+
       return;
     }
+
     cancelPending();
     pointerDown = event.button === 0;
+    // SAFETY: pointer events are only dispatched to Nodes.
     const inside = element.contains(event.target as Node);
     gestureActive = false;
     dismissed = true;
     restorable = false;
     pointer = null;
+
     if (inside) onDismiss("interaction");
     else if (getActionElement?.()) onDismiss("cancel");
   };
+
   const onSelectionStart = (event: PointerEvent) => {
     if (!event.isPrimary) return;
+    // SAFETY: pointerdown targets are Elements (text nodes never receive pointer events).
     const target = event.target as Element | null;
+
     if (target?.closest("button, [role=button]")) return;
     gestureActive = event.button === 0 && !event.defaultPrevented;
     dismissed = !gestureActive;
   };
+
   const onPointerUp = (event: PointerEvent) => {
     // Preventing pointerdown (for example on a toolbar) can suppress mouseup.
     if (event.isPrimary && event.button === 0) pointerDown = false;
   };
+
   const onMouseUp = (event: MouseEvent) => {
     if (event.button !== 0) return;
     pointerDown = false;
+
     if (!gestureActive) return;
     gestureActive = false;
     const multiClick = event.detail >= 2;
     pointer = multiClick && immediateMultiClick ? null : { x: event.clientX, y: event.clientY };
     schedule(multiClick && !immediateMultiClick ? SELECTION_MULTI_CLICK_INTERVAL_MS : 0);
   };
+
   const onKeyDown = (event: KeyboardEvent) => {
     if (isActionTarget(event.target) && event.key !== "Escape") return;
+
     if (event.key === "Escape") {
       dismiss();
     } else if (!pointerDown) {
@@ -154,18 +178,23 @@ export function observeSelectionActions({
       dismissed = false;
     }
   };
+
   const onFocusIn = (event: FocusEvent) => {
     if (isActionTarget(event.target)) cancel();
     else if (!pointerDown && getActionElement?.()) dismiss();
   };
+
   const onScroll = () => {
     cancelPending();
+
     // Autoscroll during a drag must not cancel that gesture's eventual release.
     if (!pointerDown) {
       pointer = null;
+
       if (restoreAfterScroll && !dismissed && restorable) schedule(SELECTION_SCROLL_SETTLE_MS);
       else dismissed = true;
     }
+
     onDismiss("cancel");
   };
 
@@ -188,6 +217,7 @@ export function observeSelectionActions({
     cancel,
     selectionChanged() {
       if (isActionTarget(document.activeElement)) return;
+
       if (pointerDown || gestureActive) {
         onDismiss("cancel");
       } else if (!dismissed && timer === null && frame === null) {

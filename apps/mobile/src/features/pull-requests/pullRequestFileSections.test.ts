@@ -12,6 +12,7 @@ describe("groupByDirectory", () => {
       ["src/a.ts", "src/lib/b.ts", "src/z.ts"].map(patch).join("\n"),
       "pr",
     );
+
     if (parsed.kind !== "files") throw new Error("Expected files");
     const items = groupByDirectory(parsed.files, new Set());
     expect(

@@ -1,5 +1,6 @@
 import { type EnvironmentId, SourceControlProviderKind } from "@t3tools/contracts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 import { StarIcon } from "lucide-react";
@@ -17,6 +18,7 @@ const DISMISSED_KEY = "t3code:github-star-prompt:dismissed";
 const REPOSITORY = "pingdotgg/t3code";
 const PROMPTS_BEFORE_ASKING = 5;
 const IDLE_MS = 30_000;
+
 // User-driven actions (send, navigate, type, scroll) start with one of these; touch fires pointerdown.
 const ACTIVITY_EVENTS = ["pointerdown", "keydown", "wheel", "focus"] as const;
 
@@ -31,14 +33,17 @@ function dismiss() {
 // Every close path, including both buttons, runs `onClose`, which saves the dismissal.
 function showStarPrompt(environmentId: EnvironmentId) {
   const close = () => toastManager.close(id);
+
   const openInBrowser = () => {
     close();
     void readLocalApi()
       ?.shell.openExternal(`https://github.com/${REPOSITORY}`)
       .catch(() => undefined);
   };
+
   const starInPlace = async () => {
     toastManager.update(id, { actionProps: { children: m(msg("Starring…")), disabled: true } });
+
     if (await starRepository(environmentId)) {
       // Thank them in place: a closing and opening toast would slide under the confetti.
       dismiss();
@@ -51,8 +56,10 @@ function showStarPrompt(environmentId: EnvironmentId) {
         data: {},
       });
       celebrate();
+
       return;
     }
+
     // Browsers block new tabs once the click's activation expires; desktop opens through its bridge.
     if (window.desktopBridge || navigator.userActivation?.isActive !== false)
       return openInBrowser();
@@ -60,6 +67,7 @@ function showStarPrompt(environmentId: EnvironmentId) {
       actionProps: { children: m(msg("Open GitHub")), onClick: openInBrowser },
     });
   };
+
   const id = toastManager.add({
     title: m(msg("Enjoying Winograd?")),
     description: m(msg("Give us a star on GitHub to let us know!")),
@@ -96,18 +104,22 @@ function celebrate() {
 function waitForIdle() {
   return new Promise<void>((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+
     const restart = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
         // Input inside another app or an embedded frame never reaches us; the next focus restarts.
         if (!document.hasFocus() || document.activeElement?.matches("iframe, webview")) return;
+
         for (const type of ACTIVITY_EVENTS) window.removeEventListener(type, restart, true);
         resolve();
       }, IDLE_MS);
     };
+
     for (const type of ACTIVITY_EVENTS) {
       window.addEventListener(type, restart, { capture: true, passive: true });
     }
+
     restart();
   });
 }
@@ -129,7 +141,8 @@ async function alreadyStarred(environmentId: EnvironmentId) {
     starInput(environmentId),
     { label: "check GitHub star", reportFailure: false, reportDefect: false },
   );
-  return result._tag === "Success" ? result.value : undefined;
+
+  return Predicate.isTagged(result, "Success") ? result.value : undefined;
 }
 
 async function starRepository(environmentId: EnvironmentId) {
@@ -139,7 +152,8 @@ async function starRepository(environmentId: EnvironmentId) {
     starInput(environmentId),
     { label: "star on GitHub", reportFailure: false, reportDefect: false },
   );
-  return result._tag === "Success" && result.value;
+
+  return Predicate.isTagged(result, "Success") && result.value;
 }
 
 /**
@@ -148,25 +162,32 @@ async function starRepository(environmentId: EnvironmentId) {
  */
 export async function recordPromptSent(environmentId: EnvironmentId): Promise<void> {
   if (shownThisSession) return;
+
   try {
     if (getLocalStorageItem(DISMISSED_KEY, Schema.Boolean)) return;
     const sent = (getLocalStorageItem(SENT_KEY, Schema.Number) ?? 0) + 1;
     setLocalStorageItem(SENT_KEY, sent, Schema.Number);
+
     if (sent <= PROMPTS_BEFORE_ASKING) return;
   } catch {
     // Storage that cannot be read or written could not keep a dismissal, so never ask.
     return;
   }
+
   shownThisSession = true;
   const starred = await alreadyStarred(environmentId);
+
   if (starred === undefined) return;
+
   if (starred) return dismiss();
   await waitForIdle();
+
   try {
     // Another tab can dismiss while the check or the idle wait runs.
     if (getLocalStorageItem(DISMISSED_KEY, Schema.Boolean)) return;
   } catch {
     return;
   }
+
   showStarPrompt(environmentId);
 }

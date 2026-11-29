@@ -1,4 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
+import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
@@ -26,6 +27,7 @@ import { ConfirmDialogHost } from "../ConfirmDialogHost";
 
 const environmentId = EnvironmentId.make("laptop");
 const projectId = ProjectId.make("project");
+
 const task: ScheduledTask = {
   id: ScheduledTaskId.make("nightly"),
   title: "Review issues",
@@ -61,26 +63,38 @@ const threadFamilyRead = {
   ],
 };
 
-const state = vi.hoisted(() => ({
-  connected: true,
-  tasksLoaded: true,
-  remove: vi.fn(),
-  tasks: [] as ScheduledTask[],
-  secondary: false,
-  providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
-  settings: null as unknown as UnifiedSettings,
-  upsert: vi.fn(),
-}));
+const state = vi.hoisted(() => {
+  // SAFETY: setup() assigns providers and settings before any render reads them.
+  const assignedInSetup = <T,>(): T => null as never;
+  const tasks: ScheduledTask[] = [];
+
+  return {
+    connected: true,
+    tasksLoaded: true,
+    remove: vi.fn(),
+    tasks,
+    secondary: false,
+    providers: assignedInSetup<Atom.Writable<ReadonlyArray<ServerProvider>>>(),
+    settings: assignedInSetup<UnifiedSettings>(),
+    upsert: vi.fn(),
+  };
+});
+
 const secondaryId = EnvironmentId.make("secondary");
 const permissions = new Map<string, Atom.Writable<boolean>>();
+
 type TaskList = { readonly tasks: ReadonlyArray<ScheduledTask>; readonly timeZone: string };
+
 // The list each machine streams when several are in scope; unset machines are still loading.
 const taskLists = new Map<string, Atom.Writable<AsyncResult.AsyncResult<TaskList>>>();
+
 function taskList(id: string) {
   const existing = taskLists.get(id);
+
   if (existing) return existing;
   const created = Atom.make<AsyncResult.AsyncResult<TaskList>>(AsyncResult.initial());
   taskLists.set(id, created);
+
   return created;
 }
 
@@ -115,7 +129,14 @@ function environment() {
   return {
     environmentId,
     label: "Laptop",
-    entry: { target: { _tag: "PrimaryConnectionTarget" } },
+    entry: {
+      target: new PrimaryConnectionTarget({
+        environmentId,
+        label: "Laptop",
+        httpBaseUrl: "http://laptop.test",
+        wsBaseUrl: "ws://laptop.test",
+      }),
+    },
     connection: { phase: state.connected ? "connected" : "disconnected" },
     serverConfig: state.connected
       ? { environment: { platform: "linux", capabilities: { oneTimeSchedules: true } } }
@@ -126,6 +147,7 @@ function environment() {
 vi.mock(import("./SettingsScopeContext"), async (original) => {
   const scope = () => {
     const entry = environment();
+
     return {
       scope: { kind: "all", label: "All", members: [], environmentIds: [environmentId] },
       environments: state.secondary ? [entry, secondaryEnvironment()] : [entry],
@@ -139,14 +161,18 @@ vi.mock(import("./SettingsScopeContext"), async (original) => {
       targets: [],
     };
   };
+
+  // SAFETY: the settings read only these scope and environment fields.
   return {
     ...(await original()),
     useSettingsScope: scope as never,
   };
 });
+
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
 
+  // SAFETY: each fake returns what the matching atom yields for these fixtures.
   return {
     ...actual,
     serverEnvironment: {
@@ -166,17 +192,22 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
 });
+
 vi.mock(import("../../state/threads"), async (original) => {
   const actual = await original();
+
+  // SAFETY: the family atom is only passed to the mocked useEnvironmentQuery below.
   return {
     ...actual,
     threadFamilies: { ...actual.threadFamilies, familyAtom: (() => threadFamilyRead) as never },
   };
 });
+
 // Mirrors the real query: a null request (disconnected environment) has no data.
+// SAFETY: the fake returns the query result fields the settings read.
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: ((request: unknown) => ({
+  useEnvironmentQuery: (<R,>(request: R) => ({
     data:
       request === null || request === threadFamilyRead
         ? request
@@ -186,15 +217,21 @@ vi.mock(import("../../state/query"), async (original) => ({
     refresh: vi.fn(),
   })) as never,
 }));
+
+// SAFETY: the fakes carry the environment fields the settings read.
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironment: ((id: EnvironmentId) =>
     id === secondaryId ? secondaryEnvironment() : environment()) as never,
 }));
+
+// SAFETY: the settings read only id, environmentId, and title from projects.
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => [{ id: projectId, environmentId, title: "Project" }]) as never,
 }));
+
+// SAFETY: setup() assigns full UnifiedSettings to state.settings.
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useEnvironmentSettings: (() => state.settings) as never,
@@ -202,10 +239,12 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
 
 function setupEffortTask() {
   setup();
+
   const selection = {
     ...task.modelSelection,
     options: [{ id: "reasoningEffort", value: "high" }],
   };
+
   state.tasks = [{ ...task, threadId: null, modelSelection: selection }];
   state.settings = { ...DEFAULT_UNIFIED_SETTINGS, defaultModelSelection: selection };
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([
@@ -245,6 +284,7 @@ function setupEffortTask() {
       slashCommands: [],
     },
   ]);
+
   return selection;
 }
 
@@ -256,12 +296,14 @@ async function fillTitleAndPrompt() {
 describe("ScheduledTasksSettings", () => {
   it("only deletes a scheduled task after confirmation, including after cancelling", async () => {
     setup();
+
     await using screen = await render(
       <>
         <ScheduledTasksSettings />
         <ConfirmDialogHost />
       </>,
     );
+
     await userEvent.click(screen.getByRole("button", { name: "Actions for Review issues" }));
     await userEvent.click(page.getByRole("menuitem", { name: "Delete", exact: true }));
     await expect.element(page.getByRole("alertdialog")).toBeVisible();
@@ -286,14 +328,17 @@ describe("ScheduledTasksSettings", () => {
     "keeps model options when the same model is reselected (existing task: %s)",
     async (editing) => {
       const selection = setupEffortTask();
+
       await using screen = await render(
         <ScheduledTasksSettings {...(editing ? { taskId: task.id } : {})} />,
       );
+
       if (!editing) {
         await screen.getByRole("button", { name: "New task" }).click();
         await page.getByRole("combobox", { name: "Workspace" }).click();
         await page.getByRole("option", { name: "Use the project checkout" }).click();
       }
+
       await fillTitleAndPrompt();
       await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
       await page.getByRole("option", { name: /GPT-5.4/ }).click();
@@ -349,11 +394,13 @@ describe("ScheduledTasksSettings", () => {
     const registry = AtomRegistry.make();
     using _registry = { [Symbol.dispose]: () => registry.dispose() };
     registry.set(permissions.get(environmentId)!, false);
+
     await using screen = await render(
       <RegistryContext.Provider value={registry}>
         <ScheduledTasksSettings />
       </RegistryContext.Provider>,
     );
+
     const create = screen.getByRole("button", { name: "New task" });
     await expect.element(create).toBeEnabled();
     await act(() => registry.set(permissions.get(secondaryId)!, false));
@@ -370,11 +417,13 @@ describe("ScheduledTasksSettings", () => {
     const registry = AtomRegistry.make();
     using _registry = { [Symbol.dispose]: () => registry.dispose() };
     registry.set(taskList(secondaryId), AsyncResult.success({ tasks: [], timeZone: "UTC" }));
+
     await using screen = await render(
       <RegistryContext.Provider value={registry}>
         <ScheduledTasksSettings />
       </RegistryContext.Provider>,
     );
+
     await expect
       .element(screen.getByRole("status", { name: "Loading scheduled tasks…" }))
       .toBeVisible();
@@ -431,9 +480,11 @@ describe("ScheduledTasksSettings", () => {
     state.tasks = [{ ...state.tasks[0]!, threadId: task.threadId }];
     await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
     await expect.element(page.getByRole("dialog").getByText("Fix login bug")).toBeVisible();
+
     const enabledPicker = document.querySelector(
       '[role="dialog"] [data-chat-provider-model-picker]:not(:disabled)',
     );
+
     expect(enabledPicker).toBeNull();
     expect(page.getByRole("button", { name: "High", exact: true }).query()).toBeNull();
     await expect
@@ -465,12 +516,15 @@ describe("ScheduledTasksSettings", () => {
     async ({ locale, one, other }) => {
       setup();
       const translations = await getTranslationsSnapshot(locale);
+
       await using _screen = await render(
         <GTProvider locale={locale} translations={translations}>
           <ScheduledTasksSettings taskId={task.id} />
         </GTProvider>,
       );
+
       const interval = page.elementLocator(document.getElementById("scheduled-task-interval")!);
+
       const unit = () =>
         document.getElementById("scheduled-task-interval")?.parentElement?.nextElementSibling;
 
@@ -486,11 +540,13 @@ describe("ScheduledTasksSettings", () => {
   it("names the Delete action in the UI language", async () => {
     setup();
     const translations = await getTranslationsSnapshot("de");
+
     await using screen = await render(
       <GTProvider locale="de" translations={translations}>
         <ScheduledTasksSettings />
       </GTProvider>,
     );
+
     await userEvent.click(screen.getByRole("button", { name: "Aktionen für Review issues" }));
 
     await expect

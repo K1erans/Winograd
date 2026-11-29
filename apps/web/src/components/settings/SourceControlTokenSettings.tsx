@@ -20,9 +20,10 @@ import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
+import { Predicate } from "effect";
 
 const hasToken = (token: SettingsSecretValue | undefined) =>
-  typeof token === "string" ? token.length > 0 : token !== undefined;
+  Predicate.isString(token) ? token.length > 0 : token !== undefined;
 
 export function SourceControlTokenSettings({
   environmentId,
@@ -36,38 +37,49 @@ export function SourceControlTokenSettings({
   readonly onSaved: () => void;
 }) {
   const gt = useGT();
+
   // Translates the GitHub definition's English `tokenAccess`.
   const tokenAccess =
     definition.kind === "github"
       ? gt("read and write access to pull requests and contents")
       : credentials.tokenAccess;
+
   const { tokens } = useEnvironmentSettings(environmentId, (settings) =>
     readHostCredentialSettings(settings, definition.kind),
   );
+
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: `save ${definition.label} token`,
   });
+
   const defaultHost = definition.publicHost ?? "";
   const [host, setHost] = useState(defaultHost);
   const secretSources = useSecretSources(environmentId);
+
   const [pending, setPending] = useState<{
     readonly key: string;
     readonly draft: string | SecretReference;
   } | null>(null);
+
   const [saving, setSaving] = useState(false);
   const normalizedHost = host.trim().toLowerCase();
   const savedToken = tokens[normalizedHost];
   const isSaved = hasToken(savedToken);
+
   const savedHosts = Object.entries(tokens)
     .filter(([, value]) => hasToken(value))
     .map(([saved]) => saved);
+
   const sourceKey = JSON.stringify([normalizedHost, savedToken ?? ""]);
+
   const draft =
     pending?.key === sourceKey ? pending.draft : isSecretReference(savedToken) ? savedToken : "";
-  const submission = typeof draft === "string" ? draft.trim() : draft;
+
+  const submission = Predicate.isString(draft) ? draft.trim() : draft;
 
   const save = async (target: string, token: SettingsSecretValue) => {
     setSaving(true);
+
     const result = await updateSettings({
       environmentId,
       // Send the whole map; other tokens' redaction markers preserve their values.
@@ -77,8 +89,10 @@ export function SourceControlTokenSettings({
         },
       },
     });
+
     setSaving(false);
-    if (result._tag === "Success") {
+
+    if (Predicate.isTagged(result, "Success")) {
       setPending(null);
       onSaved();
     }
@@ -89,6 +103,7 @@ export function SourceControlTokenSettings({
       className="grid gap-3"
       onSubmit={(event) => {
         event.preventDefault();
+
         if (normalizedHost && submission !== "") void save(normalizedHost, submission);
       }}
     >

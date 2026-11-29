@@ -1,11 +1,5 @@
-import type {
-  EnvironmentId,
-  IssueListEntry,
-  IssueListResult,
-  IssueTrackerKind,
-  IssueTrackerSummary,
-  ProjectId,
-} from "@t3tools/contracts";
+import { EnvironmentId, IssueTrackerKind, ProjectId } from "@t3tools/contracts";
+import type { IssueListEntry, IssueListResult, IssueTrackerSummary } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -16,12 +10,12 @@ import {
   issueFilterScopes,
 } from "./issueList.ts";
 
-const environmentId = "env-1" as EnvironmentId;
-const api = "api" as ProjectId;
+const environmentId = EnvironmentId.make("env-1");
+const api = ProjectId.make("api");
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
   return {
-    tracker: "github" as IssueTrackerKind,
+    tracker: IssueTrackerKind.make("github"),
     host: "github.com",
     scope: "acme/api",
     displayKey: `#${overrides.key}`,
@@ -51,16 +45,24 @@ function hold(first: IssueListResult) {
 
 describe("continueIssuePage", () => {
   const failure = { projectId: api, projectTitle: "api", message: "rate limited" };
-  const firstPageFailure = { projectId: "web" as ProjectId, projectTitle: "web", message: "boom" };
+
+  const firstPageFailure = {
+    projectId: ProjectId.make("web"),
+    projectTitle: "web",
+    message: "boom",
+  };
+
   const cursors = { "github.com acme/api": "c1", "linear.app ENG": "l1" };
 
   it("drops a continuation's error once a retry of the same cursors works", () => {
     const first = hold(answer({ errors: [firstPageFailure], nextCursors: cursors }));
+
     const failed = continueIssuePage(
       first,
       answer({ errors: [failure], nextCursors: cursors }),
       cursors,
     );
+
     expect(failed.errors.map((error) => error.message)).toEqual(["boom", "rate limited"]);
     const retried = continueIssuePage(failed, answer({ entries: [entry({ key: "2" })] }), cursors);
     // The first page's failure has no cursor, so no continuation retried it.
@@ -71,29 +73,36 @@ describe("continueIssuePage", () => {
     const first = hold(answer({ nextCursors: cursors }));
     const linear = issueCursorsForHost(cursors, "linear.app");
     expect(linear).toEqual({ "linear.app ENG": "l1" });
+
     const linearFailed = continueIssuePage(
       first,
       answer({ errors: [failure], nextCursors: linear }),
       linear,
     );
+
     const github = issueCursorsForHost(linearFailed.nextCursors, "github.com");
+
     const next = continueIssuePage(
       linearFailed,
       answer({ entries: [entry({ key: "2" })], nextCursors: { "github.com acme/api": "c2" } }),
       github,
     );
+
     expect(next.nextCursors).toEqual({ "github.com acme/api": "c2", "linear.app ENG": "l1" });
     expect(next.errors).toEqual([failure]);
+
     const done = continueIssuePage(
       next,
       answer({}),
       issueCursorsForHost(next.nextCursors, "github.com"),
     );
+
     expect(done.nextCursors).toEqual({ "linear.app ENG": "l1" });
   });
 });
 
 describe("issueFilterScopes", () => {
+  // SAFETY: fixtures set only the summary fields the filter scopes read.
   const tracker = (overrides: Partial<IssueTrackerSummary>): IssueTrackerSummary =>
     ({
       tracker: "linear",
@@ -104,9 +113,10 @@ describe("issueFilterScopes", () => {
       detail: null,
       ...overrides,
     }) as IssueTrackerSummary;
+
   const linearRow = entry({
     key: "ENG-1",
-    tracker: "linear" as IssueTrackerKind,
+    tracker: IssueTrackerKind.make("linear"),
     host: "linear.app",
     scope: "ENG",
   });
@@ -123,6 +133,7 @@ describe("issueFilterScopes", () => {
         ),
       ],
     ]);
+
     expect(issueFilterScopes(held, [])).toEqual([
       {
         environmentId,
@@ -134,41 +145,51 @@ describe("issueFilterScopes", () => {
   it("offers a bound tracker's scope the answer names when a search matches nothing", () => {
     const scope = {
       projectId: api,
-      tracker: "linear" as IssueTrackerKind,
+      tracker: IssueTrackerKind.make("linear"),
       host: "linear.app",
       scope: "ENG",
     };
+
     const held = new Map([
       [environmentId, hold(answer({ trackers: [tracker({})], entries: [], scopes: [scope] }))],
     ]);
+
     expect(issueFilterScopes(held, [])).toEqual([{ environmentId, input: scope }]);
   });
 
   it("offers the same team key of two Linear accounts as two scopes", () => {
     const first = {
       projectId: api,
-      tracker: "linear" as IssueTrackerKind,
+      tracker: IssueTrackerKind.make("linear"),
       host: "linear.app",
       scope: "ENG",
     };
+
     const second = hold(
       answer({
         trackers: [tracker({})],
-        scopes: [first, { ...first, projectId: "home" as ProjectId }],
+        scopes: [first, { ...first, projectId: ProjectId.make("home") }],
       }),
     );
+
     const other = hold(
-      answer({ trackers: [tracker({})], scopes: [{ ...first, projectId: "o" as ProjectId }] }),
+      answer({
+        trackers: [tracker({})],
+        scopes: [{ ...first, projectId: ProjectId.make("o") }],
+      }),
     );
+
     // Older servers name no scopes; their rows stand in, once per team on that server.
     const older = hold(
       answer({ trackers: [tracker({})], entries: [linearRow, { ...linearRow, key: "ENG-2" }] }),
     );
+
     const count = (...pages: ReadonlyArray<ReturnType<typeof hold>>) =>
       issueFilterScopes(
-        new Map(pages.map((page, index) => [`env-${index}` as EnvironmentId, page])),
+        new Map(pages.map((page, index) => [EnvironmentId.make(`env-${index}`), page])),
         [],
       ).length;
+
     expect([count(second), count(second, other), count(other, second)]).toEqual([2, 3, 3]);
     expect([count(older), count(older, second), count(second, older)]).toEqual([1, 3, 3]);
   });
@@ -180,12 +201,14 @@ describe("issueFilterScopes", () => {
         hold(answer({ trackers: [tracker({ configured: false })], entries: [linearRow] })),
       ],
     ]);
+
     expect(issueFilterScopes(held, [])).toEqual([]);
   });
 });
 
 describe("groupIssues", () => {
   it("lists an issue once when two environments hold the same repository", () => {
+    // SAFETY: fixtures set only the summary fields grouping reads.
     const github = {
       tracker: "github",
       host: "github.com",
@@ -194,28 +217,35 @@ describe("groupIssues", () => {
       configured: true,
       detail: null,
     } as IssueTrackerSummary;
+
     const page = answer({
       trackers: [github],
       entries: [entry({ key: "1" }), entry({ key: "2" })],
     });
+
     const held = holdIssuePages(
       [
         [environmentId, page],
         [
-          "env-2" as EnvironmentId,
+          EnvironmentId.make("env-2"),
           answer({
             ...page,
-            entries: page.entries.map((row) => ({ ...row, projectId: "other" as ProjectId })),
+            entries: page.entries.map((row) => ({
+              ...row,
+              projectId: ProjectId.make("other"),
+            })),
           }),
         ],
       ],
       new Map(),
     );
+
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
   });
 
   it("keeps same-keyed issues from two Linear workspaces apart", () => {
+    // SAFETY: fixtures set only the summary fields grouping reads.
     const linear = {
       tracker: "linear",
       host: "linear.app",
@@ -224,12 +254,13 @@ describe("groupIssues", () => {
       configured: true,
       detail: null,
     } as IssueTrackerSummary;
+
     const inWorkspace = (workspace: string) =>
       answer({
         trackers: [linear],
         entries: [
           entry({
-            tracker: "linear" as IssueTrackerKind,
+            tracker: IssueTrackerKind.make("linear"),
             host: "linear.app",
             scope: "ENG",
             key: "ENG-1",
@@ -237,13 +268,15 @@ describe("groupIssues", () => {
           }),
         ],
       });
+
     const held = holdIssuePages(
       [
         [environmentId, inWorkspace("acme")],
-        ["env-2" as EnvironmentId, inWorkspace("globex")],
+        [EnvironmentId.make("env-2"), inWorkspace("globex")],
       ],
       new Map(),
     );
+
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.url)).toEqual([
       "https://linear.app/acme/issue/ENG-1",

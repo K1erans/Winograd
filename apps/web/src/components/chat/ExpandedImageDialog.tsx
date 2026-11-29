@@ -27,6 +27,7 @@ import { registerThreadOverlay } from "./threadOverlayRetention";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import { mediaMimeType, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate } from "effect";
 
 interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
@@ -48,9 +49,11 @@ function itemMimeType(item: ExpandedImageItem): string | undefined {
   if (item.mimeType) return item.mimeType;
   const reference = item.actionsSource?.reference;
   const fileName = reference && mediaReferenceFileName(reference);
+
   if (fileName) {
     return mediaMimeTypeFromExtension(fileName.slice(fileName.lastIndexOf("."))) ?? undefined;
   }
+
   return mediaMimeType(item.src ?? "") ?? undefined;
 }
 
@@ -58,16 +61,18 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
   const asset = item.actionsSource?.asset;
   const assetUrl = useAssetUrlState(asset?.environmentId ?? null, asset?.resource ?? null);
   const refreshAssetUrl = useAssetUrlRefresh(asset?.environmentId ?? null, asset?.resource ?? null);
+
   const src = asset
-    ? assetUrl._tag === "Success"
+    ? Predicate.isTagged(assetUrl, "Success")
       ? assetUrl.url + (item.srcFragment ?? "")
       : null
     : item.src;
+
   return (
     <MediaVideoPlayer
       src={src}
       label={item.name}
-      sourceFailed={assetUrl._tag === "Failure"}
+      sourceFailed={Predicate.isTagged(assetUrl, "Failure")}
       originalUrl={item.originalUrl}
       preload="metadata"
       autoPlay={item.autoPlay ?? true}
@@ -88,29 +93,39 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
   const [accessibilityDetailsSrc, setAccessibilityDetailsSrc] = useState<string | null>(null);
   const zoomableImageRef = useRef<ZoomableImageHandle>(null);
+
   const [returnFocus] = useState(() => {
     const target = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
     return { target, focusVisible: target?.matches(":focus-visible") ?? false };
   });
+
   // The host unmounts the dialog outright, so Base UI never runs finalFocus. Without
   // this, focus stays on the removed dialog, and the composer that owned the opener
   // reads that as a blur and rests. Preserve mouse focus when Escape closes it.
   const close = () => {
     flushSync(onClose);
     const { target, focusVisible } = returnFocus;
+
     if (target?.isConnected) target.focus({ preventScroll: true, focusVisible });
   };
+
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const imageCount = preview.images.length;
+
   const index =
     imageCount > 0 ? (((preview.index + imageOffset) % imageCount) + imageCount) % imageCount : 0;
+
   const item = preview.images[index];
+
   const source: MediaActionSource = item?.actionsSource ?? {
     kind: item?.type === "video" ? "video" : "image",
     name: item?.name ?? gt("Media"),
     src: item?.src ?? null,
   };
+
   const openFile = source.onOpenFile;
+
   const actionsSource: MediaActionSource = openFile
     ? {
         ...source,
@@ -128,18 +143,24 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || isContextMenuOpen() || event.target instanceof HTMLVideoElement)
       return;
+
     if (zoomableImageRef.current?.pan(event.key)) {
       event.preventDefault();
       event.stopPropagation();
+
       return;
     }
+
     if (preview.images.length <= 1) return;
+
     if (event.key === "ArrowLeft") {
       event.preventDefault();
       event.stopPropagation();
       navigateImage(-1);
+
       return;
     }
+
     if (event.key !== "ArrowRight") return;
     event.preventDefault();
     event.stopPropagation();
@@ -148,13 +169,17 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
 
   if (!item) return null;
   const isVideo = item.type === "video";
+
   const openOriginalLink =
     item.originalUrl && resolveExternalWebLinkHost(item.originalUrl) !== null ? (
       <OpenMediaLink originalUrl={item.originalUrl} />
     ) : null;
+
   const accessibilityDetails = item.source ? snapShotAccessibilityDetails(item.source) : undefined;
+
   const showingAccessibilityDetails =
     Boolean(accessibilityDetails) && accessibilityDetailsSrc === item.src;
+
   const contentsLabel = showingAccessibilityDetails
     ? gt("Show screenshot")
     : accessibilityDetails?.format === "json"
@@ -166,11 +191,14 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
       open
       onOpenChange={(open, eventDetails) => {
         if (open) return;
+
         // Escape belongs to an open context menu first.
         if (eventDetails.reason === "escape-key" && isContextMenuOpen()) {
           eventDetails.cancel();
+
           return;
         }
+
         close();
       }}
     >
@@ -311,6 +339,7 @@ const expandedImagePreviewAtom = Atom.make<ExpandedImagePreviewState>(null).pipe
 
 function ownedSrc(state: ExpandedImagePreviewState): string | null {
   const item = state?.preview.images[state.preview.index];
+
   return item?.ownsSrc === true ? item.src : null;
 }
 
@@ -318,6 +347,7 @@ function ownedSrc(state: ExpandedImagePreviewState): string | null {
 function setExpandedImagePreview(next: ExpandedImagePreviewState): void {
   const previous = ownedSrc(appAtomRegistry.get(expandedImagePreviewAtom));
   appAtomRegistry.set(expandedImagePreviewAtom, next);
+
   if (previous !== null && previous !== ownedSrc(next)) URL.revokeObjectURL(previous);
 }
 
@@ -332,13 +362,16 @@ function closeExpandedImagePreview(): void {
 // Leaving the thread's route (or the chat view) drops its preview.
 registerThreadOverlay((threadKey) => {
   const current = appAtomRegistry.get(expandedImagePreviewAtom);
+
   if (current !== null && current.threadKey !== threadKey) closeExpandedImagePreview();
 });
 
 export function ExpandedImageDialogHost({ threadKey }: { readonly threadKey: string }) {
   const state = useAtomValue(expandedImagePreviewAtom);
   const preview = state?.threadKey === threadKey ? state.preview : null;
+
   if (preview === null) return null;
+
   return (
     <ExpandedImageDialog
       key={expandedImageKey(preview)}

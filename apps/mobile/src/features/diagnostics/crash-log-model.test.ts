@@ -4,6 +4,7 @@ import { parseStartupCrashRecords } from "./crash-log-model";
 
 const BUNDLE =
   "/Users/expo/workingdir/build/apps/mobile/ios/build/Build/Intermediates.noindex/ArchiveIntermediates/T3Code/BuildProductsPath/Release-iphoneos/main.jsbundle";
+
 const FATAL = {
   timestamp: 1789277752000,
   level: "error",
@@ -42,6 +43,7 @@ describe("parseStartupCrashRecords", () => {
       { timestamp: 5, level: "error", code: "UpdateFailedToLoad", message: "nope" },
       { ...FATAL, timestamp: 20 },
     ]);
+
     expect(records.map((record) => record.timestamp)).toEqual([20, 10]);
   });
 });

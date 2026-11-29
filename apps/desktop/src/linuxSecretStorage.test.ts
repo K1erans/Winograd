@@ -41,6 +41,7 @@ describe("linuxSecretStorage", () => {
 
   it("overrides KDE sessions identified only by legacy variables", () => {
     expect(autoSwitch({ XDG_CURRENT_DESKTOP: "plasma" })).toBe("gnome-libsecret");
+
     for (const session of [
       "kde",
       "kde-plasma",
@@ -55,6 +56,7 @@ describe("linuxSecretStorage", () => {
       expect(autoSwitch({ XDG_SESSION_DESKTOP: session })).toBe("gnome-libsecret");
       expect(autoSwitch({ GDMSESSION: session })).toBe("gnome-libsecret");
     }
+
     expect(autoSwitch({ DESKTOP_SESSION: "kde", KDE_SESSION_VERSION: "6" })).toBe(
       "gnome-libsecret",
     );

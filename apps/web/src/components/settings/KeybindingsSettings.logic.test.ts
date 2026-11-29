@@ -33,6 +33,7 @@ describe("KeybindingsSettings.logic", () => {
       ]),
       "Linux x86_64",
     );
+
     expect(
       filterKeybindingRows(rows, "Ctrl+K", undefined, "Linux x86_64").map((row) => row.command),
     ).toEqual(["commandPalette.toggle"]);
@@ -53,6 +54,7 @@ describe("KeybindingsSettings.logic", () => {
         "MacIntel",
       ),
     );
+
     expect(groups.map((group) => group.id)).toEqual(["navigation"]);
   });
 
@@ -62,7 +64,9 @@ describe("KeybindingsSettings.logic", () => {
       { command: "terminal.toggle", key: "mod+j" },
       { command: "terminal.toggle", key: "mod+k", when: "terminalFocus" },
     ]);
+
     const before = buildKeybindingRows(bindings);
+
     const after = buildKeybindingRows([
       ...bindings.slice(1),
       ...compileResolvedKeybindingsConfig([{ command: "chat.new", key: "mod+shift+n" }]),
@@ -85,6 +89,7 @@ describe("KeybindingsSettings.logic", () => {
         ]),
       ),
     );
+
     expect(
       rows
         .filter((row) => row.command === "chat.new")
@@ -93,6 +98,7 @@ describe("KeybindingsSettings.logic", () => {
       { key: "f8", defaultKey: "mod+shift+o" },
       { key: "mod+n", defaultKey: "mod+n" },
     ]);
+
     const unassigned = buildKeybindingRows(
       mergeWithDefaultKeybindings(
         compileResolvedKeybindingsConfig([
@@ -102,11 +108,13 @@ describe("KeybindingsSettings.logic", () => {
         ]),
       ),
     );
+
     expect(unassigned.find((row) => row.key === "f8")?.defaultKey).toBe("mod+n");
   });
 
   it("gives every built-in command a translatable label", () => {
-    const translated = (() => "translated") as unknown as MessageResolver;
+    // SAFETY: a resolver that ignores its message still returns a string for every call.
+    const translated = (() => "translated") as MessageResolver;
     expect(
       STATIC_KEYBINDING_COMMANDS.filter(
         (command) => commandLabel(command, translated) !== "translated",
@@ -122,6 +130,7 @@ describe("KeybindingsSettings.logic", () => {
       { command: "terminal.toggle", key: "mod+j", when: "terminalFocus" },
       { command: "chat.new", key: "mod+esc", when: "terminalFocus" },
     ]);
+
     const rows = buildKeybindingRows(bindings);
     expect(rows.map(({ command, key, when }) => ({ command, key, when }))).toEqual([
       { command: "chat.new", key: "mod+esc", when: "terminalFocus" },
@@ -149,6 +158,7 @@ describe("KeybindingsSettings.logic", () => {
       { command: "chat.new", key: "mod+l", when: "terminalFocus" },
       { command: "terminal.toggle", key: "mod+l" },
     ]);
+
     const rows = buildKeybindingRows(bindings, "MacIntel");
     expect(rows.filter((row) => row.previewLabels.length === 0).map((row) => row.binding)).toEqual([
       bindings[8],
@@ -156,10 +166,12 @@ describe("KeybindingsSettings.logic", () => {
       bindings[0],
     ]);
     expect(rows.filter((row) => row.previewLabels.length > 0)).toHaveLength(7);
+
     const sendBindings = compileResolvedKeybindingsConfig([
       { command: "composer.sendAlternate", key: "mod+enter" },
       { command: "chat.new", key: "mod+enter" },
     ]);
+
     for (const sendShortcut of ["enter", "mod-enter", "mod-enter-multiline"] as const) {
       expect(
         buildKeybindingRows(sendBindings, "MacIntel", sendShortcut).find(
@@ -167,18 +179,23 @@ describe("KeybindingsSettings.logic", () => {
         )?.previewLabels.length === 0,
       ).toBe(sendShortcut === "enter");
     }
+
     for (const command of ["composer.sendAlternate", "composer.sendBackground"] as const) {
       const binding = compileResolvedKeybindingsConfig([{ command, key: "mod+enter" }]);
+
       const labels = (mode: "enter" | "mod-enter" | "mod-enter-multiline") =>
         buildKeybindingRows(binding, "Win32", mode)[0]?.previewLabels;
+
       expect(labels("enter")).toEqual(["Ctrl+Enter"]);
       expect(labels("mod-enter")).toEqual(["Ctrl+Shift+Enter"]);
       expect(labels("mod-enter-multiline")).toEqual(["Ctrl+Enter", "Ctrl+Shift+Enter"]);
     }
+
     const shiftedBindings = compileResolvedKeybindingsConfig([
       { command: "chat.new", key: "mod+shift+enter" },
       { command: "composer.sendAlternate", key: "mod+enter" },
     ]);
+
     for (const sendShortcut of ["enter", "mod-enter", "mod-enter-multiline"] as const) {
       expect(
         buildKeybindingRows(shiftedBindings, "MacIntel", sendShortcut).find(
@@ -186,6 +203,7 @@ describe("KeybindingsSettings.logic", () => {
         )?.previewLabels.length === 0,
       ).toBe(sendShortcut === "mod-enter");
     }
+
     expect(
       buildKeybindingRows(bindings, "Win32").find((row) => row.command === "sidebar.toggle")
         ?.previewLabels.length === 0,
@@ -295,6 +313,7 @@ describe("KeybindingsSettings.logic", () => {
         altKey,
         shiftKey,
       };
+
       expect(keybindingFromKeyboardEvent(pressed, "MacIntel")).toBe(defaultInput);
       const input = keybindingFromKeyboardEvent(pressed, "MacIntel", { layoutCharacter: true });
       expect(input).toBe(expected);
@@ -332,11 +351,13 @@ describe("KeybindingsSettings.logic", () => {
         "Linux x86_64",
         { layoutCharacter: true },
       );
+
     expect(record("л", "KeyK")).toBe("mod+k");
     expect(record("Л", "KeyK")).toBe("mod+k");
     expect(record("ν", "KeyN")).toBe("mod+n");
     expect(record("ö", "Semicolon")).toBe("mod+ö");
     const shortcut = parseKeybindingShortcut(record("л", "KeyK")!)!;
+
     const russianCtrlK = {
       key: "л",
       code: "KeyK",
@@ -345,6 +366,7 @@ describe("KeybindingsSettings.logic", () => {
       altKey: false,
       shiftKey: false,
     };
+
     expect(
       resolveShortcutCommand(russianCtrlK, [{ command: "chat.new", shortcut }], {
         platform: "Linux x86_64",
@@ -399,6 +421,7 @@ describe("KeybindingsSettings.logic", () => {
         },
       },
     });
+
     for (const [expression, condition] of [
       ["previewOpen && !previewFocus", "previewOpen"],
       ["composerFocus && turnRunning && composerEmpty", "composerEmpty"],
@@ -408,6 +431,7 @@ describe("KeybindingsSettings.logic", () => {
       expect(unknownWhenVariables(draft.value)).toEqual([]);
       expect(buildWhenVariableOptions()).toContain(condition);
     }
+
     expect(parseWhenExpressionDraft("editorFocus &&")).toEqual({
       ok: false,
       message: "Use variables with !, &&, ||, and parentheses.",
@@ -461,10 +485,12 @@ describe("KeybindingsSettings.logic", () => {
     ] satisfies ResolvedKeybindingsConfig);
 
     expect(rows[0]?.conflicts).toEqual(["Chat: New Local"]);
+
     const disabledRows = buildKeybindingRows([
       rows[0]!.binding,
       { ...rows[1]!.binding, whenAst: { type: "identifier", name: "false" } },
     ]);
+
     expect(disabledRows.find((row) => row.when === "false")?.previewLabels).toEqual([]);
     expect(disabledRows.map((row) => row.conflicts)).toEqual([[], []]);
 
@@ -490,6 +516,7 @@ describe("KeybindingsSettings.logic", () => {
       ]),
       expected.platform,
     );
+
     const conflictsFor = (key: string) => rows.find((row) => row.key === key)?.conflicts;
 
     expect(conflictsFor("ctrl+k")).toEqual(expected.ctrl);

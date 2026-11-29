@@ -50,6 +50,7 @@ describe("appendTrackedFolders", () => {
       path: `/work/${index}`,
       name: `${index}`,
     }));
+
     expect(appendTrackedFolders(tracked, [{ path: "/work/0", name: "0" }])).toEqual(tracked);
     expect(appendTrackedFolders(tracked, [{ path: "/work/extra", name: "extra" }])).toBeNull();
   });

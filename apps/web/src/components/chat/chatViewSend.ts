@@ -50,6 +50,7 @@ import {
 } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
+import { Predicate } from "effect";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
@@ -62,6 +63,7 @@ export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
 export const draftSendInFlightAtom = Atom.family((_routeKey: string) =>
   Atom.make(false).pipe(Atom.keepAlive),
 );
+
 const draftSendStateByRouteKey = new Map<
   string,
   {
@@ -69,8 +71,10 @@ const draftSendStateByRouteKey = new Map<
     readonly uncertainSubmissions: { current: Map<string, ThreadId> };
   }
 >();
+
 export function draftSendState(routeKey: string) {
   let state = draftSendStateByRouteKey.get(routeKey);
+
   if (!state) {
     const sendInFlightAtom = draftSendInFlightAtom(routeKey);
     state = {
@@ -86,6 +90,7 @@ export function draftSendState(routeKey: string) {
     };
     draftSendStateByRouteKey.set(routeKey, state);
   }
+
   return state;
 }
 
@@ -106,6 +111,7 @@ export async function startFanoutThread(input: {
   const uncertainThreadId = uncertainSubmissions.get(retryKey);
   const targetThreadId = uncertainThreadId ?? newThreadId();
   let requestMayHaveStarted = false;
+
   try {
     if (uncertainThreadId) {
       throw new Error(
@@ -116,28 +122,36 @@ export async function startFanoutThread(input: {
         ),
       );
     }
+
     requestMayHaveStarted = true;
     const result = await input.start(targetThreadId);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       const error = squashAtomCommandFailure(result);
+
       if (wasBootstrapThreadDeleted(error) || wasBootstrapThreadNotCreated(error)) {
         requestMayHaveStarted = false;
       }
+
       throw error;
     }
+
     return true;
   } catch (error) {
     if (requestMayHaveStarted && !uncertainSubmissions.has(retryKey)) {
       uncertainSubmissions.set(retryKey, targetThreadId);
     }
+
     const retainedThreadId = uncertainSubmissions.get(retryKey);
+
     const failureToastId = toastManager.add(
-      stackedThreadToast({
-        type: "error",
-        title: m(msg("Could not start {model}", { model: input.model })),
-        description: error instanceof Error ? error.message : m(msg("Failed to send message.")),
-        ...(retainedThreadId
+      stackedThreadToast(
+        retainedThreadId
           ? {
+              type: "error",
+              title: m(msg("Could not start {model}", { model: input.model })),
+              description:
+                error instanceof Error ? error.message : m(msg("Failed to send message.")),
               timeout: 0,
               data: {
                 secondaryActionProps: {
@@ -171,9 +185,15 @@ export async function startFanoutThread(input: {
                 onClick: () => input.openThread(retainedThreadId),
               },
             }
-          : {}),
-      }),
+          : {
+              type: "error",
+              title: m(msg("Could not start {model}", { model: input.model })),
+              description:
+                error instanceof Error ? error.message : m(msg("Failed to send message.")),
+            },
+      ),
     );
+
     return false;
   }
 }
@@ -212,20 +232,26 @@ export async function rewindToMessage(input: {
   | { readonly error: null; readonly prompt: string }
 > {
   const { message, environmentId, draftTarget } = input;
+
   try {
     if (input.composerHasPendingAttachments) {
       throw new Error(m(msg("Wait for attachments to finish preparing before rewinding.")));
     }
+
     const connection = readPreparedConnection(environmentId);
+
     if (!connection) throw new Error(m(msg("The environment is not connected.")));
+
     const files = await prepareRevertedMessageAttachments({
       message,
       environmentId,
       httpBaseUrl: connection.httpBaseUrl,
       createAssetUrl: input.createAssetUrl,
     });
+
     const store = useComposerDraftStore.getState();
     const draft = store.getComposerDraft(draftTarget);
+
     if (
       (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + files.length >
       PROVIDER_SEND_TURN_MAX_ATTACHMENTS
@@ -234,7 +260,9 @@ export async function rewindToMessage(input: {
         m(msg("Make room for this message's attachments in the composer before rewinding.")),
       );
     }
+
     const commandId = CommandId.make(randomUUID());
+
     const unrestored = await waitForRevertedMessage(
       input.routeThreadRef,
       input.turnCount,
@@ -242,19 +270,28 @@ export async function rewindToMessage(input: {
       async () => {
         const result = await input.revertThreadCheckpoint({
           environmentId,
-          input: {
-            commandId,
-            threadId: input.threadId,
-            turnCount: input.turnCount,
-            restoreFiles: input.restoreFiles,
-            ...(input.checkpoint === undefined
-              ? {}
-              : { checkpointId: input.checkpoint.id, scopeId: input.checkpoint.scopeId }),
-          },
+          input:
+            input.checkpoint === undefined
+              ? {
+                  commandId,
+                  threadId: input.threadId,
+                  turnCount: input.turnCount,
+                  restoreFiles: input.restoreFiles,
+                }
+              : {
+                  commandId,
+                  threadId: input.threadId,
+                  turnCount: input.turnCount,
+                  restoreFiles: input.restoreFiles,
+                  checkpointId: input.checkpoint.id,
+                  scopeId: input.checkpoint.scopeId,
+                },
         });
-        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+
+        if (Predicate.isTagged(result, "Failure")) throw squashAtomCommandFailure(result);
       },
     );
+
     if (unrestored.length > 0) {
       toastManager.add({
         type: "warning",
@@ -267,14 +304,17 @@ export async function rewindToMessage(input: {
         ),
       });
     }
+
     const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
     const { prompt: restoredPrompt, mentions } = recallComposerMessage(message);
+
     const nextPrompt =
       restoredPrompt.length === 0
         ? currentPrompt
         : currentPrompt.length > 0
           ? `${currentPrompt}\n\n${restoredPrompt}`
           : restoredPrompt;
+
     store.setPrompt(draftTarget, nextPrompt);
     // The restored prompt already carries the chips; these add only their records.
     store.addThreadContexts(draftTarget, mentions.threadContexts, { appendReference: false });
@@ -291,6 +331,7 @@ export async function rewindToMessage(input: {
         sizeBytes: file.size,
         file,
       };
+
       if (message.attachments?.[index]?.type === "image") {
         images.push({ ...attachment, type: "image", previewUrl: URL.createObjectURL(file) });
       } else {
@@ -299,6 +340,7 @@ export async function rewindToMessage(input: {
     });
     store.addImages(draftTarget, images, { allowDuplicates: true });
     store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
+
     return { error: null, prompt: nextPrompt };
   } catch (error) {
     return {
@@ -313,6 +355,7 @@ function withRestored<T>(
   key: (item: T) => string,
 ): T[] {
   const kept = existing ?? [];
+
   return [...kept, ...restored.filter((item) => !kept.some((other) => key(other) === key(item)))];
 }
 
@@ -359,6 +402,7 @@ export function restoreComposerDraft(
       (record) => record.contextId,
     ),
   );
+
   return images;
 }
 
@@ -377,15 +421,20 @@ export function resolveMultipleModelTargets(input: {
   readonly messageText: string;
 }): Array<MultipleModelTarget | { readonly error: string }> {
   const { messageText } = input;
+
   return input.selections.map((selection) => {
     const provider = input.providerInstanceEntries.find(
       (entry) => entry.instanceId === selection.instanceId,
     );
+
     if (!provider?.enabled || !provider.isAvailable || provider.status !== "ready") {
       return { error: m(msg("Provider for {model} is unavailable.", { model: selection.model })) };
     }
+
     const providerBlockReason = getAntigravitySendBlockReason(provider.snapshot, selection.model);
+
     if (providerBlockReason) return { error: providerBlockReason };
+
     const providerState = getComposerProviderState({
       provider: provider.driverKind,
       model: selection.model,
@@ -393,6 +442,7 @@ export function resolveMultipleModelTargets(input: {
       modelOptions: selection.options,
       promptInjectionState: getComposerPromptInjectionState(messageText),
     });
+
     return {
       selection: createModelSelection(
         selection.instanceId,
@@ -421,6 +471,7 @@ export function prepareTurnAttachments(input: {
   readonly draftTarget: ComposerThreadTarget;
 }) {
   const { environmentId, usesAttachmentUploads, draftTarget } = input;
+
   return Promise.all(
     input.attachments.map(async (attachment) => {
       if (usesAttachmentUploads) {
@@ -430,25 +481,38 @@ export function prepareTurnAttachments(input: {
           draftTarget,
         });
         const uploaded = getUploadedAttachments({ environmentId, images: [attachment] })?.[0];
+
         if (!uploaded) {
           throw new Error(
             m(msg("Attachment ''{name}'' failed to upload.", { name: attachment.name })),
           );
         }
+
         return uploaded;
       }
+
       if (attachment.type !== "image") {
         throw new Error(m(msg("This server does not support file attachments.")));
       }
-      return {
-        type: "image" as const,
-        id: attachment.id,
-        name: attachment.name,
-        mimeType: attachment.mimeType,
-        sizeBytes: attachment.sizeBytes,
-        dataUrl: await readFileAsDataUrl(attachment.file),
-        ...(attachment.source ? { source: attachment.source } : {}),
-      };
+
+      return attachment.source
+        ? {
+            type: "image" as const,
+            id: attachment.id,
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.sizeBytes,
+            dataUrl: await readFileAsDataUrl(attachment.file),
+            source: attachment.source,
+          }
+        : {
+            type: "image" as const,
+            id: attachment.id,
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.sizeBytes,
+            dataUrl: await readFileAsDataUrl(attachment.file),
+          };
     }),
   );
 }

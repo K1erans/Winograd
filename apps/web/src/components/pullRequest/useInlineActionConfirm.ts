@@ -11,6 +11,7 @@ interface ArmedAction {
 
 export function useInlineActionConfirm(scopeKey: string) {
   const [armed, setArmed] = useState<ArmedAction | null>(null);
+
   if (armed !== null && armed.scopeKey !== scopeKey) setArmed(null);
   const active = armed?.scopeKey === scopeKey ? armed : null;
 
@@ -43,6 +44,7 @@ export function useInlineActionConfirm(scopeKey: string) {
         );
         window.addEventListener("blur", release, { signal });
         const timeout = window.setTimeout(release, 3000);
+
         return () => {
           controller.abort();
           window.clearTimeout(timeout);
@@ -50,6 +52,7 @@ export function useInlineActionConfirm(scopeKey: string) {
         };
       },
     };
+
     setArmed(entry);
   };
 

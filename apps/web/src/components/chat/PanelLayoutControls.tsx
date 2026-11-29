@@ -59,6 +59,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   onToggleRightPanel,
 }: PanelLayoutControlsProps) {
   const gt = useGT();
+
   const threadPanelToggle = (
     <Toggle
       className="relative shrink-0 [-webkit-app-region:no-drag]"
@@ -71,6 +72,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       <SquareMenuIcon className="size-4" />
     </Toggle>
   );
+
   const threadPanelControl = (
     <SharedTooltipTrigger
       render={<span className="flex shrink-0" data-thread-panel-toggle />}
@@ -159,6 +161,7 @@ export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl
 }) {
   const gt = useGT();
   const label = maximized ? gt("Restore panel size") : gt("Maximize panel");
+
   return (
     <SharedTooltipTrigger
       render={
@@ -182,6 +185,7 @@ export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl
 /** The thread panel toggle on a header whose right side the inline right panel covers. */
 export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
+
   return (
     <div
       className={cn(
@@ -211,22 +215,27 @@ export function WorkspaceTitlebarControls(props: {
   useLayoutEffect(() => {
     const { rightPanelOpen: wasOpen, maximized: wasMaximized } = previous.current;
     previous.current = { rightPanelOpen, maximized };
+
     if (!wasOpen || rightPanelOpen || wasMaximized) return;
     const toggle = controlsRef.current?.querySelector("[data-thread-panel-toggle]");
     const panel = toggle?.ownerDocument.querySelector("[data-preview-panel-mode='inline']");
     const timing = panel?.getAnimations()[0]?.effect?.getTiming();
+
     if (!toggle || !panel || !timing) return;
     // The header's toggle was just removed, so slide this one in from where it sat.
     const headerRight = panel.getBoundingClientRect().left - THREAD_PANEL_HEADER_INSET_PX;
     const offset = headerRight - toggle.getBoundingClientRect().right;
+
     const animation = toggle.animate(
       [{ transform: `translateX(${offset}px)` }, { transform: "none" }],
       { ...timing, easing: getComputedStyle(panel).transitionTimingFunction },
     );
+
     return () => animation.cancel();
   }, [rightPanelOpen, maximized]);
 
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
+
   return (
     <div
       ref={controlsRef}

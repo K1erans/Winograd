@@ -8,24 +8,30 @@ function stubHangingFetch() {
   const { promise: called, resolve } = Promise.withResolvers<AbortSignal>();
   vi.stubGlobal("fetch", (_url: string, init: { signal: AbortSignal }) => {
     resolve(init.signal);
+
     return new Promise((_resolve, reject) => {
       init.signal.addEventListener("abort", () => reject(init.signal.reason));
     });
   });
+
   return { called, [Symbol.dispose]: () => vi.unstubAllGlobals() };
 }
 
 function makeRegistry() {
   const tasks: Array<() => void> = [];
+
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
       tasks.push(task);
+
       return () => undefined;
     },
   });
+
   const flush = () => {
     for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) task();
   };
+
   return { registry, flush };
 }
 

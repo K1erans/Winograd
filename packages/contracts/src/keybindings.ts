@@ -18,6 +18,7 @@ export const THREAD_JUMP_KEYBINDING_COMMANDS = [
   "thread.jump.8",
   "thread.jump.9",
 ] as const;
+
 export type ThreadJumpKeybindingCommand = (typeof THREAD_JUMP_KEYBINDING_COMMANDS)[number];
 
 export const MODEL_PICKER_JUMP_KEYBINDING_COMMANDS = [
@@ -31,6 +32,7 @@ export const MODEL_PICKER_JUMP_KEYBINDING_COMMANDS = [
   "modelPicker.jump.8",
   "modelPicker.jump.9",
 ] as const;
+
 export type ModelPickerJumpKeybindingCommand =
   (typeof MODEL_PICKER_JUMP_KEYBINDING_COMMANDS)[number];
 
@@ -133,6 +135,7 @@ export const KeybindingCommand = Schema.Union([
   Schema.Literals(STATIC_KEYBINDING_COMMANDS),
   SCRIPT_RUN_COMMAND_PATTERN,
 ]);
+
 export type KeybindingCommand = typeof KeybindingCommand.Type;
 
 export const KeybindingValue = TrimmedString.check(
@@ -144,16 +147,19 @@ export const KeybindingWhen = TrimmedString.check(
   Schema.isMinLength(1),
   Schema.isMaxLength(MAX_KEYBINDING_WHEN_LENGTH),
 );
+
 export const KeybindingRule = Schema.Struct({
   key: KeybindingValue,
   command: KeybindingCommand,
   when: Schema.optional(KeybindingWhen),
 });
+
 export type KeybindingRule = typeof KeybindingRule.Type;
 
 export const KeybindingsConfig = Schema.Array(KeybindingRule).check(
   Schema.isMaxLength(MAX_KEYBINDINGS_COUNT),
 );
+
 export type KeybindingsConfig = typeof KeybindingsConfig.Type;
 
 // Untrimmed: the `space` token resolves to the key " ".
@@ -170,17 +176,20 @@ export const KeybindingShortcut = Schema.Struct({
   altKey: Schema.Boolean,
   modKey: Schema.Boolean,
 });
+
 export type KeybindingShortcut = typeof KeybindingShortcut.Type;
 
 export const PreviewForwardedShortcut = Schema.Struct({
   command: KeybindingCommand,
   shortcut: KeybindingShortcut,
 });
+
 export type PreviewForwardedShortcut = typeof PreviewForwardedShortcut.Type;
 
 const KeybindingWhenNodeRef = Schema.suspend(
   (): Schema.Codec<KeybindingWhenNode> => KeybindingWhenNode,
 );
+
 export const KeybindingWhenNode = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("identifier"),
@@ -201,6 +210,7 @@ export const KeybindingWhenNode = Schema.Union([
     right: KeybindingWhenNodeRef,
   }),
 ]);
+
 export type KeybindingWhenNode =
   | { type: "identifier"; name: string }
   | { type: "not"; node: KeybindingWhenNode }
@@ -212,12 +222,14 @@ export const ResolvedKeybindingRule = Schema.Struct({
   shortcut: KeybindingShortcut,
   whenAst: Schema.optional(KeybindingWhenNode),
 }).annotate({ parseOptions: { onExcessProperty: "ignore" } });
+
 export type ResolvedKeybindingRule = typeof ResolvedKeybindingRule.Type;
 
 /** Drops undecodable rules without failing the connection. */
 export const ResolvedKeybindingsConfig = ForwardCompatibleArray(ResolvedKeybindingRule).check(
   Schema.isMaxLength(MAX_KEYBINDINGS_COUNT),
 );
+
 export type ResolvedKeybindingsConfig = typeof ResolvedKeybindingsConfig.Type;
 
 export class KeybindingsConfigError extends Schema.TaggedError<KeybindingsConfigError>()(

@@ -41,7 +41,9 @@ function externalLinkContextMenuItems(options: {
       ? EXTERNAL_LINK_CONTEXT_MENU_ITEMS
       : EXTERNAL_LINK_CONTEXT_MENU_ITEMS.filter((item) => item.id !== "open-in-preview")
   ).map((item) => ({ id: item.id, label: m(item.label) }));
+
   if (options.threadLinkAction === undefined) return items;
+
   return [
     {
       id: options.threadLinkAction,
@@ -65,7 +67,7 @@ interface ShowExternalLinkContextMenuOptions {
   ) => Promise<ExternalLinkContextMenuAction | null>;
   readonly openInPreview: (href: string) => Promise<void>;
   readonly openExternal: (href: string) => Promise<void>;
-  readonly copyLink: (href: string) => Promise<unknown>;
+  readonly copyLink: (href: string) => Promise<boolean>;
   readonly updateThreadLink?: (href: string, linked: boolean) => Promise<void>;
   readonly reportFailure: (
     operation: ExternalLinkContextMenuFailureOperation,
@@ -75,9 +77,12 @@ interface ShowExternalLinkContextMenuOptions {
 
 function resolveExternalWebLink(href: string | null | undefined): URL | null {
   if (!href) return null;
+
   try {
     const url = new URL(href.startsWith("//") ? `https:${href}` : href);
+
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+
     return url;
   } catch {
     return null;
@@ -105,6 +110,7 @@ export async function showExternalLinkContextMenu({
   reportFailure,
 }: ShowExternalLinkContextMenuOptions): Promise<void> {
   let action: ExternalLinkContextMenuAction | null;
+
   try {
     action = await showContextMenu(
       externalLinkContextMenuItems({ canOpenInPreview, threadLinkAction }),
@@ -112,6 +118,7 @@ export async function showExternalLinkContextMenu({
     );
   } catch (cause) {
     reportFailure("show-link-context-menu", cause);
+
     return;
   }
 

@@ -14,11 +14,14 @@ const savedSecret = {
 describe("ProviderEnvironmentSection saved secrets", () => {
   it("requires a replacement before renaming or unlocking a stored secret", async () => {
     const onChange = vi.fn();
+
     await using screen = await render(
       <ProviderEnvironmentSection environment={[savedSecret]} onChange={onChange} />,
     );
+
     const name = screen.getByRole("textbox", { name: "Environment variable name 1" });
     const value = screen.getByLabelText("Environment variable value 1");
+
     const lock = screen.getByRole("button", {
       name: "Mark environment variable FAKE_API_KEY as sensitive",
     });
@@ -57,6 +60,7 @@ describe("ProviderEnvironmentSection saved secrets", () => {
 describe("ProviderEnvironmentSection external settings writes", () => {
   it("keeps a typed unpublished row when an external write redelivers the environment", async () => {
     const onChange = vi.fn();
+
     await using screen = await render(
       <ProviderEnvironmentSection environment={[]} onChange={onChange} />,
     );
@@ -83,6 +87,7 @@ describe("ProviderEnvironmentSection external settings writes", () => {
 
   it("does not duplicate a redacted published row on the sibling reseed", async () => {
     const onChange = vi.fn();
+
     await using screen = await render(
       <ProviderEnvironmentSection environment={[]} onChange={onChange} />,
     );
@@ -122,6 +127,7 @@ describe("ProviderEnvironmentSection external settings writes", () => {
 
   it("keeps a committed but unpublishable row across an external write", async () => {
     const onChange = vi.fn();
+
     await using screen = await render(
       <ProviderEnvironmentSection environment={[]} onChange={onChange} />,
     );
@@ -147,6 +153,7 @@ describe("ProviderEnvironmentSection external settings writes", () => {
 
   it("drops an acknowledged row when an external write removes it", async () => {
     const onChange = vi.fn();
+
     await using screen = await render(
       <ProviderEnvironmentSection environment={[]} onChange={onChange} />,
     );

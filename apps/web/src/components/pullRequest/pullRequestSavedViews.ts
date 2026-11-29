@@ -16,11 +16,13 @@ export function pullRequestViewMatches(
 ): boolean {
   const key = (value: PullRequestListPreferences) => {
     const normalized = pullRequestListPreferences(value);
+
     return JSON.stringify({
       ...normalized,
       labels: normalized.labels?.toSorted(),
     });
   };
+
   return key(pullRequestListPreferences(view.preferences)) === key(preferences);
 }
 

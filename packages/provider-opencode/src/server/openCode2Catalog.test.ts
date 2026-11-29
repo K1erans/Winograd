@@ -3,6 +3,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { describe } from "vite-plus/test";
@@ -29,17 +30,21 @@ const layerServerReplying = (
     HttpClient.make((request) =>
       Effect.gen(function* () {
         const path = new URL(request.url).pathname;
+
         if (hanging.includes(path)) {
           return yield* Effect.never;
         }
+
         const recorded = bodies[path];
         const reply = Effect.isEffect(recorded) ? yield* recorded : recorded;
+
         const { status, body } =
           reply === undefined
             ? { status: 404, body: '{"_tag":"NotFoundError","message":"not recorded"}' }
-            : typeof reply === "string"
+            : Predicate.isString(reply)
               ? { status: 200, body: reply }
               : reply;
+
         return HttpClientResponse.fromWeb(
           request,
           new Response(body, { status, headers: { "content-type": "application/json" } }),
@@ -54,10 +59,12 @@ const readCatalog = (
 ) =>
   Effect.gen(function* () {
     const opencode = yield* OpenCode2Client.OpenCode2Client;
+
     const { client } = yield* opencode.connect({
       baseUrl: "http://127.0.0.1:4096",
       password: "secret",
     });
+
     return yield* loadOpenCode2Catalog(client, "/project");
   }).pipe(
     Effect.provide(OpenCode2Client.layer.pipe(Layer.provide(layerServerReplying(bodies, hanging)))),
@@ -112,17 +119,22 @@ describe("loadOpenCode2Catalog", () => {
   it.effect("lists models once OpenCode 2 finishes activating its plugins", () =>
     Effect.gen(function* () {
       const activatedAt = (yield* Clock.currentTimeMillis) + 60_000;
+
       // Timings measured from OpenCode 2.2.7 on a CPU-throttled cold start.
       const listModels = Effect.gen(function* () {
         if ((yield* Clock.currentTimeMillis) >= activatedAt) {
           return yield* Effect.as(Effect.sleep("9 seconds"), MODELS_BODY);
         }
+
         yield* Effect.sleep("14 seconds");
+
         return { status: 503, body: PLUGINS_ACTIVATING_BODY };
       });
+
       const load = yield* makeOpenCode2ModelLoader(
         readCatalog({ "/api/model": listModels, "/api/provider": PROVIDERS_BODY }),
       );
+
       const fiber = yield* Effect.forkChild(load);
       yield* TestClock.adjust("2 minutes");
 
@@ -135,6 +147,7 @@ describe("loadOpenCode2Catalog", () => {
       const load = yield* makeOpenCode2ModelLoader(
         readCatalog({ "/api/provider": PROVIDERS_BODY }, ["/api/model"]),
       );
+
       const fiber = yield* Effect.forkChild(load);
       yield* TestClock.adjust("2 minutes");
 

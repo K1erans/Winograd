@@ -16,6 +16,8 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import type {
   CodeViewItem,
   DiffLineAnnotation,
+  File,
+  FileDiff,
   FileDiffMetadata,
   SelectedLineRange,
 } from "@pierre/diffs";
@@ -160,6 +162,7 @@ import {
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate, Match, type Types } from "effect";
 
 interface ReviewAnnotationGroup {
   readonly threads: ReadonlyArray<PullRequestReviewThread>;
@@ -175,11 +178,13 @@ type PullRequestDiffTarget = Parameters<typeof pullRequestEnvironment.diff>[0];
 
 // One read per withheld file the reader asked for, so only that file's diff crosses the wire.
 const withheldFileDiffsAtom = Atom.family((key: string) => {
+  // SAFETY: every key is the JSON.stringify of this record, built where the atom is read below.
   const { environmentId, input, paths } = JSON.parse(key) as {
     readonly environmentId: PullRequestDiffTarget["environmentId"];
     readonly input: PullRequestDiffTarget["input"];
     readonly paths: ReadonlyArray<string>;
   };
+
   return Atom.make((get) =>
     paths.map((path) =>
       get(pullRequestEnvironment.diff({ environmentId, input: { ...input, path } })),
@@ -216,23 +221,30 @@ const NO_SLICES: ReadonlyArray<DiffSlice> = [];
 // Query results outlive the panel's slices, so their parses survive closing and reopening
 // without retaining anything beyond the query cache's lifetime.
 const sliceParses = new WeakMap<PullRequestDiffResult, Map<string, RenderablePatch | null>>();
+
 // Cached parses keep a raw patch's reason untranslated; the view resolves it in the UI language.
+// SAFETY: the resolver's overloads all take a message and return its text; identity returns it untranslated.
 const keepMessage = ((message: string) => message) as MessageResolver;
 
 function parseSlice(slice: DiffSlice, cacheKey: string, ignoreWhitespace: boolean) {
   let parses = sliceParses.get(slice.source);
+
   if (parses === undefined) {
     parses = new Map();
     sliceParses.set(slice.source, parses);
   }
+
   if (parses.has(cacheKey)) return parses.get(cacheKey) ?? null;
+
   const parsed = getRenderablePatch(
     slice.patch,
     cacheKey,
     { compactPartialHunkOffsets: true, ignoreWhitespace },
     keepMessage,
   );
+
   parses.set(cacheKey, parsed);
+
   return parsed;
 }
 
@@ -241,6 +253,7 @@ type DiffModel = {
   readonly loadedFiles: ReadonlyArray<Extract<RenderablePatch, { kind: "files" }>["files"][number]>;
   readonly sourceFileStats: ReadonlyMap<string, ReturnType<typeof getDiffLineStat>>;
 };
+
 const diffModels = new WeakMap<ReadonlyArray<DiffSlice>, Map<string, DiffModel>>();
 const patchHashes = new WeakMap<DiffSlice, number>();
 
@@ -252,16 +265,22 @@ function diffModel(
   ignoreWhitespace: boolean,
 ): DiffModel {
   let models = diffModels.get(slices);
+
   if (models === undefined) diffModels.set(slices, (models = new Map()));
   const cached = models.get(keyPrefix);
+
   if (cached !== undefined) return cached;
+
   const parsedSlices = slices.map((slice) => {
     let hash = patchHashes.get(slice);
+
     if (hash === undefined) patchHashes.set(slice, (hash = fnv1a32(slice.patch)));
+
     // The cache key carries the theme, which the tokenizer caches against, and the patch's
     // hash: a refreshed page reuses its cursor, so position alone would return a stale parse.
     return parseSlice(slice, `${keyPrefix}:${slice.cursor ?? "first"}:${hash}`, ignoreWhitespace);
   });
+
   const model: DiffModel = {
     parsedSlices,
     loadedFiles: orderDiffFilesForReview(
@@ -282,7 +301,9 @@ function diffModel(
       ),
     ),
   };
+
   models.set(keyPrefix, model);
+
   return model;
 }
 
@@ -293,15 +314,20 @@ const threadsByPathCache = new WeakMap<
 
 function reviewThreadsByPath(threads: ReadonlyArray<PullRequestReviewThread>) {
   let byPath = threadsByPathCache.get(threads);
+
   if (byPath === undefined) {
     const grouped = new Map<string, PullRequestReviewThread[]>();
+
     for (const thread of threads) {
       const list = grouped.get(thread.path);
+
       if (list) list.push(thread);
       else grouped.set(thread.path, [thread]);
     }
+
     threadsByPathCache.set(threads, (byPath = grouped));
   }
+
   return byPath;
 }
 
@@ -326,9 +352,11 @@ function FileViewedToggle({
 }) {
   const gt = useGT();
   const viewedFiles = use(FileViewedToggleContext);
+
   if (viewedFiles === null || !viewedFiles.enabled) return stat;
   const viewed = viewedFiles.isViewed(path);
   const stale = viewedFiles.isStale(path);
+
   return (
     <span className="flex items-center gap-3">
       {stat}
@@ -403,6 +431,7 @@ function PullRequestDraftCommentAnnotation({
   readonly draft: DraftAnchor;
 }) {
   const [text, setText] = useState(() => draftCommentTexts.get(draft) ?? "");
+
   return (
     <DiffCommentAnnotation
       {...props}
@@ -430,10 +459,12 @@ function buildFileDiffFoldKey(fileDiff: FileDiffMetadata): string {
 function isRemovedLine(fileDiff: FileDiffMetadata, oldLine: number): boolean {
   return fileDiff.hunks.some((hunk) => {
     let next = hunk.deletionStart;
+
     return hunk.hunkContent.some((content) => {
       const count = content.type === "context" ? content.lines : content.deletions;
       const removed = content.type === "change" && oldLine >= next && oldLine < next + count;
       next += count;
+
       return removed;
     });
   });
@@ -486,42 +517,53 @@ function PullRequestCodeTab({
   const resolvedTheme = useRenderedAppearance();
   // Initialize the shared tokenizer and workers while the diff request is still pending.
   const workerPoolReady = useDiffWorkerPoolReady(useDiffWorkerPool());
+
   const settings = useClientSettings((settings) => ({
     diffFilesCollapsed: settings.diffFilesCollapsed,
     diffIgnoreWhitespace: settings.diffIgnoreWhitespace,
     diffLayout: settings.diffLayout,
     wordWrap: settings.wordWrap,
   }));
+
   const [folds, setFolds] = useState(EMPTY_PULL_REQUEST_DIFF_FOLDS);
+
   const foldGroup = (path: string) => {
     const group = isTestChangedFile(path) ? folds.test : folds.source;
+
     return group.override === null && settings.diffFilesCollapsed
       ? { ...group, override: "folded" as const }
       : group;
   };
+
   const setFoldChoices = (
     path: string,
     update: (choices: FileDiffFoldChoices) => FileDiffFoldChoices,
   ) => setFolds((current) => withPullRequestDiffFold(current, isTestChangedFile(path), update));
+
   const [lastViewedFileKey, setLastViewedFileKey] = useState<string | null>(null);
   const [visibleCommitCount, setVisibleCommitCount] = useState(COMMIT_PAGE_SIZE);
   const diffLayout = settings.diffLayout;
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
   const wordWrap = wordWrapOverride ?? settings.wordWrap;
   const [ignoreWhitespace, setIgnoreWhitespace] = useState(settings.diffIgnoreWhitespace);
+
   const [fileTreeOpen, setFileTreeOpen] = useLocalStorage(
     PULL_REQUEST_FILE_TREE_STORAGE_KEY,
     false,
     Schema.Boolean,
   );
+
   const [hideTestFiles, setHideTestFiles] = useHideTestFiles();
+
   const [selectedLines, setSelectedLines] = useState<{
     id: string;
     range: SelectedLineRange;
   } | null>(null);
+
   const [draft, setDraft] = useState<DraftAnchor | null>(null);
   const [threadPending, setThreadPending] = useState(false);
   const [orphansOpen, setOrphansOpen] = useState(false);
+
   // Scope slices before reset to prevent using a previous pull request's data or cursor.
   const [sliceState, setSliceState] = useState<{
     readonly key: string;
@@ -538,6 +580,7 @@ function PullRequestCodeTab({
   // The panel keeps this mounted across pull requests, so an open composer would otherwise
   // survive the switch and attach its comment to whichever one is on screen when it is sent.
   const [stateScopeKey, setStateScopeKey] = useState(scopeKey);
+
   if (stateScopeKey !== scopeKey) {
     setStateScopeKey(scopeKey);
     setLastViewedFileKey(null);
@@ -551,23 +594,29 @@ function PullRequestCodeTab({
 
   const loadedSlices = sliceState.key === scopeKey ? sliceState.slices : NO_SLICES;
   const cursor = sliceState.key === scopeKey ? sliceState.cursor : null;
+
+  const diffInput: Types.Mutable<PullRequestDiffTarget["input"]> = { ...reference };
+
+  if (cursor !== null) diffInput.cursor = cursor;
+
+  if (commit !== null) diffInput.commit = commit;
+
   const diffQuery = useEnvironmentQuery(
     pullRequestEnvironment.diff({
       environmentId,
-      input: {
-        ...reference,
-        ...(cursor === null ? {} : { cursor }),
-        ...(commit === null ? {} : { commit }),
-      },
+      input: diffInput,
     }),
     messages,
   );
+
   const [appliedPage, setAppliedPage] = useState<{
     readonly data: typeof diffQuery.data;
     readonly cursor: string | null;
     readonly scopeKey: string;
   } | null>(null);
+
   const data = diffQuery.data;
+
   if (
     data !== null &&
     (appliedPage?.data !== data ||
@@ -577,6 +626,7 @@ function PullRequestCodeTab({
     setAppliedPage({ data, cursor, scopeKey });
     setSliceState((previous) => {
       const slices = previous.key === scopeKey ? previous.slices : NO_SLICES;
+
       const next = {
         source: data,
         cursor,
@@ -585,11 +635,15 @@ function PullRequestCodeTab({
         nextCursor: data.nextCursor,
         omittedFileStats: data.omittedFileStats ?? [],
       };
+
       const index = slices.findIndex((slice) => slice.cursor === cursor);
+
       if (index === -1) {
         return { key: scopeKey, cursor, slices: [...slices, next] };
       }
+
       const existing = slices[index];
+
       if (
         existing !== undefined &&
         existing.patch === next.patch &&
@@ -599,6 +653,7 @@ function PullRequestCodeTab({
         existing.omittedFileStats.length === next.omittedFileStats.length &&
         existing.omittedFileStats.every((file, index) => {
           const refreshed = next.omittedFileStats[index];
+
           return (
             refreshed !== undefined &&
             refreshed.path === file.path &&
@@ -609,40 +664,50 @@ function PullRequestCodeTab({
       ) {
         return previous;
       }
+
       // Drop later slices when replacing a changed page; their cursors target the old diff.
       return { key: scopeKey, cursor, slices: [...slices.slice(0, index), next] };
     });
   }
+
   const refreshFirstDiffPage = useAtomRefresh(
     pullRequestEnvironment.diff({
       environmentId,
-      input: { ...reference, ...(commit === null ? {} : { commit }) },
+      input: commit === null ? { ...reference } : { ...reference, commit },
     }),
   );
+
   const reviewKey = referenceKey;
   const pendingComments = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
   const removeComment = usePullRequestReviewStore((store) => store.removeComment);
+
   const replyToThread = useAtomCommand(pullRequestEnvironment.replyToThread, {
     reportFailure: false,
   });
+
   const setThreadResolution = useAtomCommand(pullRequestEnvironment.setThreadResolution, {
     reportFailure: false,
   });
+
   const updateComment = useAtomCommand(pullRequestEnvironment.updateComment, {
     reportFailure: false,
   });
+
   const loadThreadComments = useAtomCommand(pullRequestEnvironment.threadComments, {
     reportFailure: false,
   });
+
   const getDiffFileContents = useAtomCommand(pullRequestEnvironment.diffFileContents);
 
   const viewedFilesStore = detail.capabilities.viewedFiles;
+
   const filesViewed = usePullRequestFilesViewed({
     environmentId,
     reference,
     enabled: viewedFilesStore !== undefined,
   });
+
   const {
     setViewed,
     refresh: refreshFilesViewed,
@@ -650,20 +715,25 @@ function PullRequestCodeTab({
     isViewed: isFileViewed,
     isStale: isFileViewedStale,
   } = filesViewed;
+
   const [withheldLoads, setWithheldLoads] = useState<{
     readonly scope: string;
     readonly paths: ReadonlyArray<string>;
     /** The render key each loaded file was last shown under; a changed patch gets a new one. */
     readonly shownKeys: ReadonlyMap<string, string>;
   }>({ scope: "", paths: NO_PATHS, shownKeys: new Map() });
+
   const withheldPaths = withheldLoads.scope === scopeKey ? withheldLoads.paths : NO_PATHS;
-  const withheldInput = { ...reference, ...(commit === null ? {} : { commit }) };
+  const withheldInput = commit === null ? { ...reference } : { ...reference, commit };
   const atomRegistry = useContext(RegistryContext);
+
   const withheldFileDiff = (path: string) =>
     pullRequestEnvironment.diff({ environmentId, input: { ...withheldInput, path } });
+
   const refreshWithheldFiles = useEffectEvent(() => {
     for (const path of withheldPaths) atomRegistry.refresh(withheldFileDiff(path));
   });
+
   const appliedRefreshToken = useRef(refreshToken);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new refresh token clears loaded slices and refetches the first diff page and viewed files
   useEffect(() => {
@@ -698,28 +768,35 @@ function PullRequestCodeTab({
     commit,
     cacheKey: `pull-request:${referenceKey}:${detail.updatedAt}:${commit ?? "all"}`,
   });
+
   const completionScope = pullRequestCompletionScope(detail, environmentId, reference);
   const hostReview = detail.capabilities.review;
+
   const review = {
     inlineComment: hostReview.inlineComment && detail.viewerPermissions.comment,
     reply: hostReview.reply && detail.viewerPermissions.comment,
     resolve: hostReview.resolve && detail.viewerPermissions.resolve,
   };
+
   const canCommentOnLines = review.inlineComment && commit === null;
   const rangeComments = hostReview.rangeComment === true;
+
   // Agent context is local, so it does not require host comment permission.
   const canSelectLines =
     commit === null && (review.inlineComment || onAddToAgentSelection !== undefined);
+
   const {
     parsedSlices,
     loadedFiles: pagedFiles,
     sourceFileStats,
   } = diffModel(loadedSlices, `pull-request:${scopeKey}:${ignoreWhitespace}`, ignoreWhitespace);
+
   const withheldResults = useAtomValue(
     withheldFileDiffsAtom(
       JSON.stringify({ environmentId, input: withheldInput, paths: withheldPaths }),
     ),
   );
+
   // A refetch keeps showing the last patch, whose lines may not exist at the new head.
   const withheldRefetching = withheldResults.some((result) => result.waiting);
   const withheldStatuses = new Map<string, WithheldFileStatus>();
@@ -727,13 +804,20 @@ function PullRequestCodeTab({
   const cutFiles = new Set<unknown>();
   withheldPaths.forEach((path, index) => {
     const result = withheldResults[index];
+
     if (result === undefined) return;
+
     // A failed refresh still carries the earlier patch; show the failure instead of stale code.
-    const data = result._tag === "Failure" ? null : AsyncResult.getOrElse(result, () => null);
+    const data = Predicate.isTagged(result, "Failure")
+      ? null
+      : AsyncResult.getOrElse(result, () => null);
+
     if (data === null) {
-      withheldStatuses.set(path, result._tag === "Failure" ? "error" : "loading");
+      withheldStatuses.set(path, Predicate.isTagged(result, "Failure") ? "error" : "loading");
+
       return;
     }
+
     const parsed = parseSlice(
       {
         source: data,
@@ -747,30 +831,39 @@ function PullRequestCodeTab({
       // Cut lines can match up to the cut and differ after it; hiding them would drop changes.
       false,
     );
+
     const file = parsed?.kind === "files" ? parsed.files[0] : undefined;
+
     if (file !== undefined && file.hunks.length > 0) {
       withheldFiles.set(path, file);
+
       if (hasCutLines(data.patch)) cutFiles.add(file);
     } else withheldStatuses.set(path, "empty");
   });
+
   // A withheld patch opens on first load and keeps its choice when its fold key changes.
   const rekeyed = [...withheldFiles].flatMap(([path, file]) => {
     const key = buildFileDiffFoldKey(file);
+
     return withheldLoads.shownKeys.get(path) === key ? [] : [[path, key] as const];
   });
+
   if (withheldLoads.scope === scopeKey && rekeyed.length > 0) {
     setWithheldLoads({
       ...withheldLoads,
       shownKeys: new Map([...withheldLoads.shownKeys, ...rekeyed]),
     });
+
     for (const [path, key] of rekeyed) {
       const shown = withheldLoads.shownKeys.get(path);
       setFoldChoices(path, (current) => {
         const collapsed = shown === undefined ? (current.get(key) ?? false) : current.get(shown);
+
         return collapsed === undefined ? current : withFileDiffFold(current, key, collapsed);
       });
     }
   }
+
   const loadedFiles =
     withheldFiles.size === 0
       ? pagedFiles
@@ -778,9 +871,11 @@ function PullRequestCodeTab({
         pagedFiles.map((file) =>
           file.hunks.length === 0 ? (withheldFiles.get(resolveFileDiffPath(file)) ?? file) : file,
         );
+
   const loadWithheldFile = (path: string) => {
     // The read is keyed without the head, so even a first load must not reuse an older one.
     atomRegistry.refresh(withheldFileDiff(path));
+
     if (withheldPaths.includes(path)) return;
     setWithheldLoads({
       scope: scopeKey,
@@ -788,40 +883,52 @@ function PullRequestCodeTab({
       shownKeys: withheldLoads.scope === scopeKey ? withheldLoads.shownKeys : new Map(),
     });
   };
+
   const linkAnchor = parsePullRequestAnchor(revealUrl);
+
   const linkFile =
     linkAnchor?.kind === "diff"
       ? loadedFiles.find((file) =>
           pullRequestDiffPathMatches(linkAnchor.digest, resolveFileDiffPath(file)),
         )
       : undefined;
+
   const pendingLinkPath = linkFile ? resolveFileDiffPath(linkFile) : null;
+
   // The linked file stays shown past the test-file filter after the link settles.
   const [revealedLink, setRevealedLink] = useState<{
     readonly scope: string;
     readonly path: string;
   } | null>(null);
+
   const linkPath = pendingLinkPath ?? (revealedLink?.scope === scopeKey ? revealedLink.path : null);
+
   const testFileCount = loadedFiles.filter((file) =>
     isTestChangedFile(resolveFileDiffPath(file)),
   ).length;
+
   // A requested file stays visible so a jump to a hidden test still lands.
   const files = hideTestFiles
     ? loadedFiles.filter((file) => {
         const path = resolveFileDiffPath(file);
+
         return path === revealRequest?.path || path === linkPath || !isTestChangedFile(path);
       })
     : loadedFiles;
+
   const hiddenTestFileCount = loadedFiles.length - files.length;
   const nextCursor = loadedSlices.at(-1)?.nextCursor ?? null;
+
   const draftFile =
     draft === null
       ? undefined
       : loadedFiles.find((file) => buildFileDiffIdentityKey(file) === draft.identityKey);
+
   const draftFileKey =
     draftFile !== undefined && buildFileDiffContentVersion(draftFile) === draft?.fileVersion
       ? buildFileDiffRenderKey(draftFile)
       : null;
+
   if (draft !== null && draftFileKey === null) {
     // Never attach the draft to lines of a changed file; one missing mid-refresh may come back.
     if (draftFile !== undefined || (loadedSlices.length > 0 && nextCursor === null)) {
@@ -829,19 +936,25 @@ function PullRequestCodeTab({
       setSelectedLines(null);
     }
   }
+
   const filePaths = files.map((file) => resolveFileDiffPath(file));
+
   const omittedFileStats = new Map(
     loadedSlices.flatMap((slice) =>
       slice.omittedFileStats.map((file) => [file.path, file] as const),
     ),
   );
+
   const fileTreeEntries = diffFileTreeEntries(files);
   const threadsByPath = reviewThreadsByPath(detail.reviewThreads);
+
   // File membership does not guarantee a rendered hunk for the thread.
   const placedThreadIds = (() => {
     const placed = new Set<string>();
+
     // Commit diffs use different line coordinates; list conversations separately.
     if (commit !== null) return placed;
+
     for (const file of files) {
       for (const thread of threadsByPath.get(resolveFileDiffPath(file)) ?? []) {
         if (thread.line !== null && isLineInFileDiff(file, thread.side, thread.line)) {
@@ -849,12 +962,14 @@ function PullRequestCodeTab({
         }
       }
     }
+
     return placed;
   })();
 
   const imageRevision = commit ?? detail.headSha;
   const rawFileUrl = sourceControlClients.find(detail.provider)?.rawFileUrl;
   const repositoryUrl = sourceControlClients.parseChangeRequestUrl(detail.url)?.link.repositoryUrl;
+
   // Hosts send no patch for an image, so its expanded row shows the file at this revision.
   const imagePreviewUrl = (fileDiff: FileDiffMetadata, path: string) =>
     fileDiff.hunks.length === 0 &&
@@ -872,6 +987,7 @@ function PullRequestCodeTab({
     const groups = new Map<string, MutableAnnotationGroup>();
     // Stacked view draws a context row once, so its old side shares the new side's annotation.
     const contextNewLines = new Map<number, number>();
+
     const groupAt = (anchorSide: PullRequestDiffSide, anchorLine: number) => {
       if (anchorSide === "left" && diffLayout !== "split" && contextNewLines.size === 0) {
         for (const row of fileDiffRows(fileDiff)) {
@@ -880,12 +996,15 @@ function PullRequestCodeTab({
           }
         }
       }
+
       const contextLine = anchorSide === "left" ? contextNewLines.get(anchorLine) : undefined;
       const side = contextLine === undefined ? anchorSide : "right";
       const line = contextLine ?? anchorLine;
       const key = `${side}:${line}`;
       const existing = groups.get(key);
+
       if (existing) return existing;
+
       const created: MutableAnnotationGroup = {
         side,
         line,
@@ -893,7 +1012,9 @@ function PullRequestCodeTab({
         pending: [],
         draft: false,
       };
+
       groups.set(key, created);
+
       return created;
     };
 
@@ -901,6 +1022,7 @@ function PullRequestCodeTab({
       if (thread.line === null || !placedThreadIds.has(thread.id)) continue;
       groupAt(thread.side, thread.line).threads.push(thread);
     }
+
     if (commit === null) {
       for (const comment of pendingComments) {
         if (comment.path !== path) continue;
@@ -908,6 +1030,7 @@ function PullRequestCodeTab({
         groupAt(anchor.side, anchor.line).pending.push(comment);
       }
     }
+
     if (draft !== null && draftFileKey === fileKey) {
       const anchor = getReviewPositionAnchor(draft.position);
       groupAt(anchor.side, anchor.line).draft = true;
@@ -918,7 +1041,9 @@ function PullRequestCodeTab({
       lineNumber: group.line,
       metadata: { threads: group.threads, pending: group.pending, draft: group.draft },
     }));
+
     const imageUrl = imagePreviewUrl(fileDiff, path);
+
     if (imageUrl !== null) {
       annotations.push({
         side: "additions",
@@ -937,6 +1062,7 @@ function PullRequestCodeTab({
         },
       });
     }
+
     return {
       fileKey,
       foldKey: buildFileDiffFoldKey(fileDiff),
@@ -974,14 +1100,17 @@ function PullRequestCodeTab({
   });
 
   const withheldFilesReadable = loadedSlices[0]?.source.withheldFilesReadable === true;
+
   const withheldContent =
     loadedSlices.some((slice) => slice.truncated) ||
     parsedSlices.some((parsed) => parsed?.kind === "raw");
+
   // Keep the sentinel until all pages load; returning raw slices early would stop pagination.
   const rawSlices =
     nextCursor === null
       ? parsedSlices.flatMap((parsed) => (parsed?.kind === "raw" ? [parsed] : []))
       : [];
+
   const rawSlicesView =
     files.length === 0 && rawSlices.length > 0 ? (
       <div className="space-y-4 px-4 py-5">
@@ -993,6 +1122,7 @@ function PullRequestCodeTab({
         ))}
       </div>
     ) : null;
+
   const unstructured =
     rawSlices.length === 0 ? null : (
       <div className="space-y-4 border-t border-border/60 px-4 py-5">
@@ -1007,18 +1137,22 @@ function PullRequestCodeTab({
 
   const foldsAsViewed = (path: string) =>
     filesViewedEnabled && isFileViewed(path) && !isFileViewedStale(path);
+
   const items: CodeViewDiffItem<ReviewAnnotationGroup>[] = annotatedFiles.map(
     ({ fileKey, foldKey, path, fileDiff, annotations, annotationsVersion }) => {
       const group = foldGroup(path);
+
       const collapsed = isFileDiffCollapsed(
         foldKey,
         group.override,
         group.choices,
         foldsAsViewed(path),
       );
+
       const viewedMark = filesViewedEnabled
         ? `e${isFileViewed(path) ? "v" : ""}${isFileViewedStale(path) ? "s" : ""}`
         : "";
+
       return {
         id: fileKey,
         type: "diff" as const,
@@ -1029,10 +1163,13 @@ function PullRequestCodeTab({
       };
     },
   );
+
   const fileKeys = items.map((item) => item.id);
+
   const collapsedFileKeys = new Set(
-    items.filter((item) => item.collapsed === true).map((item) => item.id),
+    items.flatMap((item) => (item.collapsed === true ? [item.id] : [])),
   );
+
   const allFilesCollapsed = areAllDiffFilesCollapsed(fileKeys, collapsedFileKeys);
 
   // Do not re-arm the visible sentinel after failure; it would retry indefinitely.
@@ -1041,12 +1178,15 @@ function PullRequestCodeTab({
     nextCursor !== cursor &&
     !diffQuery.isPending &&
     diffQuery.error === null;
+
   const loadNextSlice = () => {
     if (nextCursor === null) return;
     setSliceState((previous) => ({ ...previous, cursor: nextCursor }));
   };
+
   const sentinelRef = (node: HTMLDivElement | null) => {
     if (node === null || !canLoadNextSlice) return;
+
     return observeIntersection(
       node,
       (entry) => {
@@ -1058,6 +1198,7 @@ function PullRequestCodeTab({
 
   const toggleFile = (fileKey: string) => {
     const file = annotatedFiles.find((file) => file.fileKey === fileKey);
+
     if (file === undefined) return;
     const { path, foldKey } = file;
     const { override } = foldGroup(path);
@@ -1073,16 +1214,20 @@ function PullRequestCodeTab({
       fileKey,
       extendRange ? lastViewedFileKey : null,
     );
+
     setLastViewedFileKey(fileKey);
+
     for (const file of range) {
       // A commit's diff names that commit's version of the file, not the head's.
       setViewed(file.path, viewed, commit === null ? file.fileDiff.newObjectId : undefined);
     }
+
     for (const file of range) {
       const collapsed = foldGroup(file.path).override === null ? undefined : viewed;
       setFoldChoices(file.path, (current) => withFileDiffFold(current, file.foldKey, collapsed));
     }
   };
+
   const fileViewedToggle = {
     enabled: filesViewedEnabled,
     isViewed: isFileViewed,
@@ -1092,11 +1237,13 @@ function PullRequestCodeTab({
 
   const revealFile = (path: string, range?: SelectedLineRange) => {
     const item = items.find((candidate) => resolveFileDiffPath(candidate.fileDiff) === path);
+
     if (item === undefined) return;
     // Record the unfold even when already open, so a Viewed mark that loads later cannot fold it.
     setFoldChoices(path, (current) =>
       withFileDiffFold(current, buildFileDiffFoldKey(item.fileDiff), false),
     );
+
     if (range) setSelectedLines({ id: item.id, range });
     codeViewReveal.request(item.id, range);
   };
@@ -1105,6 +1252,7 @@ function PullRequestCodeTab({
     const shownTestKeys = annotatedFiles.flatMap((file) =>
       isTestChangedFile(file.path) ? [file.foldKey] : [],
     );
+
     setFolds((current) =>
       foldAllPullRequestDiffs(
         current,
@@ -1125,19 +1273,24 @@ function PullRequestCodeTab({
   ) => {
     if (!range || !canSelectLines || withheldRefetching) return;
     const item = context.item;
+
     if (item.type !== "diff") return;
     const file = files.find((candidate) => buildFileDiffRenderKey(candidate) === item.id);
+
     if (!file) return;
     // On a host without ranged comments a range collapses to its last line: one that silently
     // lost its first line there would be worse than one line.
     const path = resolveFileDiffPath(file);
     const previousPath = resolveFileDiffPreviousPath(file);
+
     const sourceFile = parsedSlices
       .flatMap((slice) => (slice?.kind === "files" ? slice.sourceFiles : []))
       .find((candidate) => resolveFileDiffPath(candidate) === path);
+
     const anchor =
       (sourceFile && resolveDiffReviewAnchor(sourceFile, range, rangeComments)) ??
       resolveDiffReviewAnchor(file, range, rangeComments);
+
     if (anchor === null) return;
     setDraft({
       identityKey: buildFileDiffIdentityKey(file),
@@ -1167,8 +1320,10 @@ function PullRequestCodeTab({
             range: anchor.range,
             text,
           });
+
     setDraft(null);
     setSelectedLines(null);
+
     if (comment !== null) onFinish(comment);
   };
 
@@ -1196,6 +1351,7 @@ function PullRequestCodeTab({
 
   const renderHeaderPrefix = (item: CodeViewItem<ReviewAnnotationGroup>) => {
     const collapsed = item.collapsed === true;
+
     return (
       <Button
         size="icon-micro"
@@ -1221,10 +1377,13 @@ function PullRequestCodeTab({
     if (item.type !== "diff") return null;
     let { additions, deletions } = sourceFileStats.get(item.id) ?? getDiffLineStat([item.fileDiff]);
     const path = resolveFileDiffPath(item.fileDiff);
+
     if (additions === 0 && deletions === 0) {
       const withheld = omittedFileStats.get(path);
+
       if (withheld) ({ additions, deletions } = withheld);
     }
+
     return (
       <FileViewedToggle
         fileKey={item.id}
@@ -1259,13 +1418,17 @@ function PullRequestCodeTab({
     enableLineSelection: canSelectLines && draft === null && !withheldRefetching,
     onGutterUtilityClick: beginComment,
     onLineSelectionEnd: beginComment,
-    onPostRender: (fileContainer: HTMLElement, instance: object) => {
+    onPostRender: (
+      fileContainer: HTMLElement,
+      instance: File<ReviewAnnotationGroup> | FileDiff<ReviewAnnotationGroup>,
+    ) => {
       codeViewReveal.flush();
       // Containers are reused across files, so the flag is set or cleared on every render.
       fileContainer.toggleAttribute(
         "data-cut-lines",
         "fileDiff" in instance && cutFiles.has(instance.fileDiff),
       );
+
       if (withheldFiles.size > 0) markCutLineNotes(fileContainer);
     },
     onItemCollapsedChange: (
@@ -1291,11 +1454,15 @@ function PullRequestCodeTab({
     setThreadPending(true);
     const result = await run();
     setThreadPending(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       toastManager.add({ type: "error", title: label });
+
       return false;
     }
+
     onRefresh();
+
     return true;
   };
 
@@ -1323,13 +1490,16 @@ function PullRequestCodeTab({
           environmentId,
           input: { ...reference, threadId: thread.id, cursor },
         });
-        if (result._tag === "Failure") {
+
+        if (Predicate.isTagged(result, "Failure")) {
           toastManager.add({
             type: "error",
             title: m(msg("More comments could not be loaded")),
           });
+
           return null;
         }
+
         return result.value;
       }}
       onReply={(body) =>
@@ -1431,16 +1601,21 @@ function PullRequestCodeTab({
                   onAddToAgentSelection({ comment, request: body }),
                 );
               }
+
               return;
             }
-            addComment(reviewKey, {
+
+            const comment: Types.Mutable<PendingReviewComment> = {
               id: nextPendingReviewCommentId(),
               path: draft.path,
-              ...(draft.oldPath === null ? {} : { oldPath: draft.oldPath }),
-              ...(draft.startPosition === undefined ? {} : { startPosition: draft.startPosition }),
               position: draft.position,
               body,
-            });
+            };
+
+            if (draft.oldPath !== null) comment.oldPath = draft.oldPath;
+
+            if (draft.startPosition !== undefined) comment.startPosition = draft.startPosition;
+            addComment(reviewKey, comment);
             setDraft(null);
             setSelectedLines(null);
           }}
@@ -1453,33 +1628,40 @@ function PullRequestCodeTab({
   const reportedFileCount = selectedCommit ? selectedCommit.changedFiles : detail.changedFiles;
   const scopeFileCount = hideTestFiles ? 0 : (reportedFileCount ?? 0);
   const fileCount = Math.max(scopeFileCount, files.length);
+
   const fileCountSuffix =
     nextCursor !== null && (scopeFileCount === 0 || scopeFileCount < fileCount) ? "+" : "";
+
   const usePullRequestViewedCount =
     viewedFilesStore === "host" &&
     commit === null &&
     !hideTestFiles &&
     filesViewed.viewedCount <= fileCount;
+
   const viewedCount = usePullRequestViewedCount
     ? filesViewed.viewedCount
     : filePaths.filter(isFileViewed).length;
+
   const viewedCountSuffix =
     !usePullRequestViewedCount &&
     (nextCursor !== null || files.length < fileCount) &&
     viewedCount < filesViewed.viewedCount
       ? "+"
       : "";
+
   const hiddenTestFilesLabel =
     hiddenTestFileCount > 0
       ? gt("{count, plural, one {{count} test file hidden} other {{count} test files hidden}}", {
           count: hiddenTestFileCount,
         })
       : null;
+
   const changeIgnoreWhitespace = (next: boolean) => {
     setIgnoreWhitespace(next);
     setDraft(null);
     setSelectedLines(null);
   };
+
   const toolbar = (
     <div className="@container flex h-10 min-h-10 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-4 text-xs text-muted-foreground">
       <div className="flex min-w-0 flex-1 items-center gap-3 overflow-x-clip">
@@ -1749,6 +1931,7 @@ function PullRequestCodeTab({
             value={[diffLayout]}
             onValueChange={(value) => {
               const next = value[0];
+
               if (next === "stacked" || next === "split") {
                 updateClientSettings({ diffLayout: next });
               }
@@ -1835,17 +2018,22 @@ function PullRequestCodeTab({
       </div>
     </div>
   );
+
   // A file not loaded yet pages forward each time a slice arrives; once loaded, the viewer
   // positions it when it renders it.
   const answerReveal = useEffectEvent(() => {
     if (revealRequest === null || answeredRevealNonce.current === revealRequest.nonce) return;
+
     if (!items.some((item) => resolveFileDiffPath(item.fileDiff) === revealRequest.path)) {
       if (canLoadNextSlice) loadNextSlice();
+
       return;
     }
+
     answeredRevealNonce.current = revealRequest.nonce;
     revealFile(revealRequest.path);
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the code view to a requested file once loaded, or pages forward until it arrives
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- A reveal for a file not loaded yet pages forward, which sets the slice cursor.
@@ -1854,17 +2042,23 @@ function PullRequestCodeTab({
   }, [canLoadNextSlice, items, revealRequest]);
   // The store clears a settled link after this render, so one link must not reveal twice.
   const answeredLink = useRef<string | null>(null);
+
   const revealLink = useEffectEvent(() => {
     if (revealUrl === undefined) answeredLink.current = null;
+
     if (revealUrl === undefined || linkAnchor?.kind !== "diff") return;
     // The panel selects the link's commit after this tab's effects run, so the files on screen
     // can still be another commit's.
     const linkCommit = pullRequestLinkCommit(revealUrl);
+
     if ((detail.commits.some((entry) => entry.oid === linkCommit) ? linkCommit : null) !== commit) {
       return;
     }
+
     const key = `${scopeKey}:${revealUrl}`;
+
     if (answeredLink.current === key) return;
+
     if (
       !pendingLinkPath ||
       !items.some((item) => resolveFileDiffPath(item.fileDiff) === pendingLinkPath)
@@ -1875,17 +2069,21 @@ function PullRequestCodeTab({
         answeredLink.current = key;
         onRevealSettled?.(revealUrl);
       }
+
       return;
     }
+
     answeredLink.current = key;
     setRevealedLink({ scope: scopeKey, path: pendingLinkPath });
     onRevealSettled?.(revealUrl);
+
     const range =
       linkAnchor.range &&
       resolvePullRequestAnchorRange(
         linkAnchor.range,
         (line) => linkFile !== undefined && isRemovedLine(linkFile, line),
       );
+
     revealFile(
       pendingLinkPath,
       range
@@ -1898,12 +2096,14 @@ function PullRequestCodeTab({
         : undefined,
     );
   });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pages and scrolls the virtual diff to a clicked file or line range
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- revealing unfolds the target and may request the next diff page
     revealLink();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- retries the reveal as diff pages and viewer items arrive
   }, [revealUrl, pendingLinkPath, canLoadNextSlice, items]);
+
   const withToolbar = (body: ReactNode) => (
     <div className="flex h-full min-h-0 flex-col">
       {toolbar}
@@ -1921,6 +2121,7 @@ function PullRequestCodeTab({
   );
 
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
+
   const diffLoading = (
     <DiffPanelLoadingState
       label={gt(
@@ -1929,6 +2130,7 @@ function PullRequestCodeTab({
       )}
     />
   );
+
   if (diffQuery.isPending && loadedSlices.length === 0) {
     return withToolbar(diffLoading);
   }
@@ -1960,6 +2162,7 @@ function PullRequestCodeTab({
         </div>,
       );
     }
+
     return withToolbar(
       <p className="px-4 py-5 text-sm text-muted-foreground">
         {commit === null
@@ -1979,8 +2182,10 @@ function PullRequestCodeTab({
 
   const orphanThreads = detail.reviewThreads.filter((thread) => !placedThreadIds.has(thread.id));
   const orphanFiles = new Map<string, PullRequestReviewThread[]>();
+
   for (const thread of orphanThreads) {
     const existing = orphanFiles.get(thread.path);
+
     if (existing) existing.push(thread);
     else orphanFiles.set(thread.path, [thread]);
   }
@@ -2051,19 +2256,27 @@ function PullRequestCodeTab({
           // Headers live in shadow DOM; composedPath crosses that boundary.
           onClickCapture={(event) => {
             const composedPath = event.nativeEvent.composedPath?.() ?? [];
+
             for (const node of composedPath) {
               if (!(node instanceof HTMLElement)) continue;
+
               if (node instanceof HTMLButtonElement || node instanceof HTMLAnchorElement) {
                 return;
               }
+
               if (node.hasAttribute("data-viewed-toggle")) return;
+
               if (node.hasAttribute("data-diffs-header")) {
                 const filePath = node.querySelector("[data-title]")?.textContent?.trim();
+
                 if (filePath === undefined || filePath === "") return;
+
                 const item = items.find(
                   (candidate) => resolveFileDiffPath(candidate.fileDiff) === filePath,
                 );
+
                 if (item !== undefined) toggleFile(item.id);
+
                 return;
               }
             }
@@ -2149,15 +2362,16 @@ function WithheldFileNotice({
   readonly onLoad: ((path: string) => void) | undefined;
 }) {
   const gt = useGT();
+
   return (
     <div className="flex items-center gap-2 bg-warning/8 px-3 py-2 text-xs text-warning-foreground">
       <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
       <span>
-        {status === "error"
-          ? gt("Couldn't load this diff.")
-          : status === "empty"
-            ? gt("No text diff for this file.")
-            : gt("Diff too large to display.")}
+        {Match.value(status).pipe(
+          Match.when("error", () => gt("Couldn't load this diff.")),
+          Match.when("empty", () => gt("No text diff for this file.")),
+          Match.orElse(() => gt("Diff too large to display.")),
+        )}
       </span>
       {onLoad === undefined || status === "empty" ? null : (
         <Button
@@ -2166,11 +2380,11 @@ function WithheldFileNotice({
           disabled={status === "loading"}
           onClick={() => onLoad(path)}
         >
-          {status === "loading"
-            ? gt("Loading...")
-            : status === "error"
-              ? gt("Retry")
-              : gt("Load diff")}
+          {Match.value(status).pipe(
+            Match.when("loading", () => gt("Loading...")),
+            Match.when("error", () => gt("Retry")),
+            Match.orElse(() => gt("Load diff")),
+          )}
         </Button>
       )}
     </div>

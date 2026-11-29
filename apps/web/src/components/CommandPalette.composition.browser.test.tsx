@@ -2,40 +2,51 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { act, render, stubGlobal } from "../../test/render";
 import { CommandPalette } from "./CommandPalette";
 import { openCommandPalette } from "../commandPaletteBus";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
+import { Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
-const createdProject = {
-  _tag: "Success",
-  value: { projectId: "project-created", workspaceRoot: "/workspace/new-project" },
-} as const;
+const createdProject = AsyncResult.success({
+  projectId: "project-created",
+  workspaceRoot: "/workspace/new-project",
+});
 
+// SAFETY: each cast only widens an initial `undefined` to the values setup() later assigns.
 const scopes = vi.hoisted(() => ({
   denied: undefined as string | undefined,
-  sourceControl: undefined as unknown,
+  sourceControl: undefined as typeof githubAvailable | undefined,
   isBrowsePending: false,
   lookupRepository: vi.fn(),
   createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
   openDraft: vi.fn<() => Promise<void>>(),
-  addProject: vi.fn<() => Promise<{ _tag: "Success"; value: { projectId: string } }>>(),
+  addProject: vi.fn<() => Promise<AsyncResult.Success<{ projectId: string }, never>>>(),
 }));
-const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = false) => {
+
+const setup = (
+  deniedScope?: string,
+  sourceControl?: typeof githubAvailable,
+  isBrowsePending = false,
+) => {
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
   scopes.createNewProject.mockReset().mockResolvedValue(createdProject);
   scopes.openDraft.mockReset().mockResolvedValue(undefined);
-  scopes.addProject.mockReset().mockResolvedValue({
-    _tag: "Success",
-    value: { projectId: "project-cloned" },
-  });
+  scopes.addProject
+    .mockReset()
+    .mockResolvedValue(AsyncResult.success({ projectId: "project-cloned" }));
   scopes.isBrowsePending = isBrowsePending;
 };
+
 const githubAvailable = {
   versionControlSystems: [],
   sourceControlProviders: [
@@ -43,14 +54,14 @@ const githubAvailable = {
       kind: "github",
       label: "GitHub",
       status: "available",
-      version: { _tag: "None" },
+      version: Option.none(),
       installHint: "Install GitHub CLI",
-      detail: { _tag: "None" },
+      detail: Option.none(),
       auth: {
         status: "authenticated",
-        account: { _tag: "Some", value: "demo" },
-        host: { _tag: "None" },
-        detail: { _tag: "None" },
+        account: Option.some("demo"),
+        host: Option.none(),
+        detail: Option.none(),
       },
     },
   ],
@@ -58,23 +69,29 @@ const githubAvailable = {
 
 vi.mock("@effect/atom-react", async (original) => ({
   ...(await original<typeof import("@effect/atom-react")>()),
-  useAtomValue: (atom: unknown) =>
+  useAtomValue: <TAtom,>(atom: TAtom) =>
     atom === primaryServerKeybindingsAtom ? DEFAULT_RESOLVED_KEYBINDINGS : [],
 }));
+
 vi.mock("../hooks/useTheme", () => ({
   useRenderedAppearance: () => "light",
   useTheme: () => ({ theme: "t3-chat", resolvedTheme: "light", appearanceMode: "light" }),
 }));
+
 vi.mock("../hooks/useCustomThemes", () => ({ useCustomThemes: () => [] }));
+
 vi.mock("../hooks/useEnvironmentTheme", () => ({ useEnvironmentThemeDefinitions: () => [] }));
+
 vi.mock("../hooks/useSettings", async (original) => ({
   ...(await original<typeof import("../hooks/useSettings")>()),
   useClientSettings: () => DEFAULT_CLIENT_SETTINGS,
   useUpdateEnvironmentSettings: () => () => undefined,
 }));
+
 vi.mock("../hooks/useScratchProject", () => ({
   useScratchProject: () => ({ scratchEnvironmentId: () => null }),
 }));
+
 vi.mock("../hooks/useHandleNewThread", () => ({
   useHandleNewThread: () => ({
     activeDraftThread: null,
@@ -84,44 +101,65 @@ vi.mock("../hooks/useHandleNewThread", () => ({
   }),
   useNewThreadHandler: () => async () => undefined,
 }));
+
 vi.mock("../hooks/useOpenPanelPullRequestUrl", () => ({ useOpenPanelPullRequestUrl: () => null }));
+
 vi.mock("../connection/useDesktopLocalBootstraps", () => ({ useDesktopLocalBootstraps: () => [] }));
+
 vi.mock("../state/use-atom-command", () => ({
   // The add-project destination step starts a clone and follows its project id.
-  useAtomCommand: (command: unknown) =>
+  useAtomCommand: <TCommand,>(command: TCommand) =>
     command === projectEnvironment.createNew
       ? scopes.createNewProject
       : command === projectEnvironment.create
         ? scopes.addProject
-        : async () => ({ _tag: "Success", value: { projectId: "project-cloned" } }),
+        : async () => AsyncResult.success({ projectId: "project-cloned" }),
 }));
+
 vi.mock("../state/use-atom-query-runner", () => ({
   // Doubles as the add-project folder scan, which finds nothing to track.
-  useAtomQueryRunner: (family: unknown) =>
+  useAtomQueryRunner: <TFamily,>(family: TFamily) =>
     family === sourceControlEnvironment.repository
       ? scopes.lookupRepository
-      : async () => ({ _tag: "Success", value: { folders: [] } }),
+      : async () => AsyncResult.success({ folders: [] }),
 }));
-vi.mock("../state/environments", async (original) => ({
-  ...(await original<typeof import("../state/environments")>()),
-  useEnvironments: () => ({
-    environments: [
-      {
-        environmentId: "local",
-        label: "Local",
-        connection: { phase: "connected" },
-        entry: { target: { _tag: "PrimaryConnectionTarget" } },
-        serverConfig: {
-          environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
-          settings: { addProjectBaseDirectory: "/workspace/" },
-          newProjectsRoot: "/workspace/",
+
+vi.mock("../state/environments", async (original) => {
+  const { PrimaryConnectionTarget } = await import("@t3tools/client-runtime/connection");
+  const { EnvironmentId } = await import("@t3tools/contracts");
+
+  return {
+    ...(await original<typeof import("../state/environments")>()),
+    useEnvironments: () => ({
+      environments: [
+        {
+          environmentId: "local",
+          label: "Local",
+          connection: { phase: "connected" },
+          entry: {
+            target: new PrimaryConnectionTarget({
+              environmentId: EnvironmentId.make("local"),
+              label: "Local",
+              httpBaseUrl: "http://localhost:1",
+              wsBaseUrl: "ws://localhost:1",
+            }),
+          },
+          serverConfig: {
+            environment: {
+              platform: { os: "linux" },
+              capabilities: { projectCloneTracking: true },
+            },
+            settings: { addProjectBaseDirectory: "/workspace/" },
+            newProjectsRoot: "/workspace/",
+          },
         },
-      },
-    ],
-  }),
-  usePrimaryEnvironmentId: () => "local",
-  useEnvironmentProviders: () => new Map(),
-}));
+      ],
+    }),
+    usePrimaryEnvironmentId: () => "local",
+    useEnvironmentProviders: () => new Map(),
+  };
+});
+
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => [],
@@ -133,23 +171,28 @@ vi.mock("../state/entities", async (original) => ({
   useServerConfigs: () => new Map(),
   waitForProject: async () => undefined,
 }));
+
 vi.mock("../state/queries", async (original) => ({
   ...(await original<typeof import("../state/queries")>()),
-  useThreadSearch: (_environmentIds: unknown, query: string) => ({
+  useThreadSearch: (_environmentIds: ReadonlyArray<EnvironmentId>, query: string) => ({
     matches: [],
     query,
     isPending: false,
   }),
 }));
+
 vi.mock("../state/session", async (original) => ({
   ...(await original<typeof import("../state/session")>()),
-  useEnvironmentScope: (_environmentId: unknown, scope: string) => scope !== scopes.denied,
+  useEnvironmentScope: (_environmentId: EnvironmentId | null, scope: string) =>
+    scope !== scopes.denied,
   readEnvironmentScope: () => true,
 }));
+
 vi.mock("../state/filesystem", async (original) => ({
   ...(await original<typeof import("../state/filesystem")>()),
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
 }));
+
 vi.mock("../state/query", async (original) => ({
   ...(await original<typeof import("../state/query")>()),
   useEnvironmentQuery: () => ({
@@ -158,6 +201,7 @@ vi.mock("../state/query", async (original) => ({
     isPending: scopes.isBrowsePending,
   }),
 }));
+
 vi.mock("./settings/useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => [],
 }));
@@ -173,21 +217,26 @@ describe.each(["repository", "folder", "destination"] as const)("add-project %s"
     await act(() => openCommandPalette({ open: "add-project" }));
     await page.getByText(step === "folder" ? "Local folder" : "Git URL", { exact: true }).click();
     const input = () => page.getByRole("combobox");
+
     if (step === "destination") {
       await input().fill("https://example.com/team/project.git");
       await userEvent.keyboard("{Enter}");
     }
+
     const value = step === "repository" ? "https://example.com/team/計画.git" : "/workspace/計画";
     await input().fill(value);
+
     const event = new KeyboardEvent("keydown", {
       key: "Enter",
       bubbles: true,
       cancelable: true,
       ...composition,
     });
+
     await act(() => input().element().dispatchEvent(event));
     expect(event.defaultPrevented).toBe(false);
     await expect.element(input()).toHaveValue(value);
+
     if (step === "repository") {
       await userEvent.keyboard("{Enter}");
       await expect.element(input()).toHaveValue("/workspace/計画");
@@ -211,6 +260,7 @@ it.each([
     const input = page.getByRole("combobox");
     await input.fill("/workspace/zzz");
     await userEvent.keyboard("{Tab}");
+
     if (leavesInput) {
       await expect.element(input).not.toHaveFocus();
       expect(page.getByRole("dialog").element().contains(document.activeElement)).toBe(true);
@@ -250,6 +300,7 @@ it.each([
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
     await act(() => openCommandPalette({ open: "add-project" }));
     await page.getByText(source, { exact: true }).click();
+
     if (keys) await userEvent.keyboard(keys);
     await expect.element(page.getByRole("combobox")).toHaveAccessibleDescription(description);
   },
@@ -305,13 +356,15 @@ async function startLateProjectAdd(source: string, input: string) {
   scopes.openDraft.mockReturnValue(finished.promise);
   scopes.addProject.mockImplementation(async () => {
     await finished.promise;
-    return { _tag: "Success", value: { projectId: "project-added" } };
+
+    return AsyncResult.success({ projectId: "project-added" });
   });
   await act(() => openCommandPalette({ open: "add-project" }));
   await page.getByText(source, { exact: true }).click();
   const search = page.getByRole("combobox");
   await search.fill(input);
   await userEvent.keyboard("{Enter}");
+
   return async () => {
     await act(async () => {
       created.resolve(createdProject);
@@ -356,10 +409,12 @@ it("keeps a reopened palette open after a late folder pick", async () => {
   setup();
   const picked = Promise.withResolvers<string>();
   const pickFolder = vi.fn(() => picked.promise);
+
   using _bridge = stubGlobal("desktopBridge", {
     getWslState: async () => null,
     pickFolder,
   });
+
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
   await act(() => openCommandPalette({ open: "add-project" }));
   await page.getByText("Local folder", { exact: true }).click();
@@ -386,12 +441,14 @@ it("keeps a reopened palette open after a late folder pick", async () => {
 
 it("keeps the source list visible after a dismissed repository lookup succeeds", async () => {
   setup(undefined, githubAvailable);
+
   const repository = AsyncResult.success({
     provider: "github",
     nameWithOwner: "example/slow",
     url: "https://github.com/example/slow",
     sshUrl: "git@github.com:example/slow.git",
   });
+
   const lookup = Promise.withResolvers<typeof repository>();
   scopes.lookupRepository.mockReset().mockReturnValue(lookup.promise);
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);

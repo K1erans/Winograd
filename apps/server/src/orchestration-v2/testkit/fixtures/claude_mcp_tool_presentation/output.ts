@@ -1,5 +1,5 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts";
+import { type ProviderReplayTranscript, ToolActivityIcon } from "@t3tools/contracts";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -10,6 +10,8 @@ import {
   projectionFor,
 } from "../shared.ts";
 import { CLAUDE_MCP_TOOL_PRESENTATION_PROMPT } from "./input.ts";
+
+const ThemedLogoIcon = ToolActivityIcon.members[2];
 
 export function assertClaudeMcpToolPresentationOutput(
   result: OrchestratorV2ScenarioResult,
@@ -24,6 +26,7 @@ export function assertClaudeMcpToolPresentationOutput(
   const tools = projection.turnItems.flatMap((item) =>
     item.type === "dynamic_tool" ? [item] : [],
   );
+
   assert.deepEqual(
     tools.map((item) => item.toolName),
     ["mcp__claude_ai_Firecrawl__firecrawl_scrape", "mcp__claude_ai_Firecrawl__firecrawl_map"],
@@ -37,10 +40,9 @@ export function assertClaudeMcpToolPresentationOutput(
     key: "mcp:firecrawl",
     name: "Firecrawl",
     kind: "integration",
-    icon: {
-      _tag: "themed-logo",
+    icon: ThemedLogoIcon.make({
       logoUrl: "https://www.google.com/s2/favicons?domain=firecrawl.dev&sz=64",
-    },
+    }),
   });
 
   assert.equal(map?.status, "completed");

@@ -38,17 +38,27 @@ import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { createEnvironmentThreadStateAtoms, type EnvironmentThreadState } from "./threads.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 
+type FakeRpcMethods = {
+  readonly [Method in keyof WsRpcProtocolClient]?: (...args: never) => object;
+};
+
+// SAFETY: each test stubs only the RPC methods the code under test calls on this client.
+const fakeRpcClient = (methods: FakeRpcMethods) => methods as WsRpcProtocolClient;
+
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
   label: "Test environment",
   httpBaseUrl: "https://environment.example.test",
   wsBaseUrl: "wss://environment.example.test",
 });
+
 const THREAD_ID = v2ThreadId;
+
 const THREAD: OrchestrationV2ThreadProjection = {
   ...v2Projection,
   thread: { ...v2Projection.thread, title: "Cached thread" },
 };
+
 const SNAPSHOT: OrchestrationV2ThreadDetailSnapshot = { snapshotSequence: 7, projection: THREAD };
 
 const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?: {
@@ -60,17 +70,20 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     readonly events: Queue.Queue<OrchestrationV2ThreadStreamItem>;
     readonly closed: Deferred.Deferred<void>;
   }>();
+
   const olderLoads = yield* Queue.unbounded<{
     readonly cursor: string | null;
     readonly response: Deferred.Deferred<OrchestrationV2ThreadHistoryPage>;
     readonly closed: Deferred.Deferred<void>;
   }>();
+
   const snapshot = options?.snapshot ?? SNAPSHOT;
   let httpLoads = 0;
   let diskLoads = 0;
   let opened = 0;
   let active = 0;
-  const client = {
+
+  const client = fakeRpcClient({
     [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly afterSequence?: number }) =>
       Stream.unwrap(
         Effect.gen(function* () {
@@ -87,16 +100,20 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
               }).pipe(Effect.andThen(Deferred.succeed(closed, undefined))),
           );
           yield* Queue.offer(subscriptions, { afterSequence: input.afterSequence, events, closed });
+
           // Like a paging server, a fresh subscribe opens with the bounded snapshot.
           if (input.afterSequence === undefined && options?.socketSnapshot !== false) {
             yield* Queue.offer(events, { kind: "snapshot", ...snapshot });
           }
+
           return Stream.fromQueue(events);
         }),
       ),
-  } as unknown as WsRpcProtocolClient;
+  });
+
   const session: RpcSession = {
     client,
+    // SAFETY: the code under test reads only the config fields set here.
     initialConfig: Effect.succeed({
       threadResumeCompletionMarker: true,
       threadSnapshotPagination: true,
@@ -107,6 +124,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     inboundFrames: Effect.succeed(0),
     closed: Effect.never,
   };
+
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
     state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
@@ -125,6 +143,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     disconnect: Effect.void,
     retryNow: Effect.void,
   });
+
   const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
     entries: yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
       new Map(),
@@ -150,9 +169,11 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     followStream: (_environmentId, stream) =>
       Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
   });
+
   const historyController = yield* Effect.service(
     ThreadHistoryController.ThreadHistoryController,
   ).pipe(Effect.provide(ThreadHistoryController.layer));
+
   const historyHttpClient = HttpClient.make((request, url) =>
     Effect.gen(function* () {
       const response = yield* Deferred.make<OrchestrationV2ThreadHistoryPage>();
@@ -160,9 +181,11 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
       yield* Effect.addFinalizer(() => Deferred.succeed(closed, undefined));
       yield* Queue.offer(olderLoads, { cursor: url.searchParams.get("cursor"), response, closed });
       const page = yield* Deferred.await(response);
+
       return HttpClientResponse.fromWeb(request, Response.json(page));
     }).pipe(Effect.scoped),
   );
+
   const runtime = Atom.runtime(
     Layer.mergeAll(
       Layer.succeed(ThreadHistoryController.ThreadHistoryController, historyController),
@@ -176,6 +199,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
           loadThread: () =>
             Effect.sync(() => {
               diskLoads += 1;
+
               return Option.none();
             }),
           saveThread: () => Effect.void,
@@ -195,32 +219,34 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
           load: () =>
             Effect.sync(() => {
               httpLoads += 1;
-              return {
-                _tag: "present" as const,
-                snapshot,
-                ...(snapshot.historyCursor === undefined
-                  ? {}
-                  : {
-                      history: {
-                        historyCursor: snapshot.historyCursor,
-                        hasMoreHistory: snapshot.hasMoreHistory ?? false,
-                        latestLocalTurnOrdinal: snapshot.latestLocalTurnOrdinal ?? null,
-                      },
-                    }),
-              };
+
+              return snapshot.historyCursor === undefined
+                ? { _tag: "present" as const, snapshot }
+                : {
+                    _tag: "present" as const,
+                    snapshot,
+                    history: {
+                      historyCursor: snapshot.historyCursor,
+                      hasMoreHistory: snapshot.hasMoreHistory ?? false,
+                      latestLocalTurnOrdinal: snapshot.latestLocalTurnOrdinal ?? null,
+                    },
+                  };
             }),
         }),
       ),
     ),
   );
+
   const raw = createEnvironmentThreadStateAtoms(runtime);
   const details = createEnvironmentThreadDetailAtoms(raw.stateAtom);
   const ref = { environmentId: TARGET.environmentId, threadId: THREAD_ID };
   const stateAtom = details.stateAtom(ref);
+
   const makeRegistry = Effect.acquireRelease(
     Effect.sync(() => AtomRegistry.make({ defaultIdleTTL: 60_000, timeoutResolution: 1 })),
     (registry) => Effect.sync(() => registry.dispose()),
   );
+
   const registry = yield* makeRegistry;
 
   return {
@@ -302,6 +328,7 @@ describe("createEnvironmentThreadStateAtoms", () => {
           hasMoreHistory: true,
         },
       });
+
       const unmount = h.registry.mount(h.stateAtom);
       const first = yield* Queue.take(h.subscriptions);
       yield* Queue.offer(first.events, { kind: "synchronized" });
@@ -352,6 +379,7 @@ describe("createEnvironmentThreadStateAtoms", () => {
       const loading = yield* h.loadEarlier().pipe(Effect.forkScoped);
       const request = yield* Queue.take(h.olderLoads);
       expect(request.cursor).toBe("socket-older-1");
+
       const olderItem = {
         id: TurnItemId.make("socket-fallback-older-item"),
         type: "command_execution" as const,
@@ -372,6 +400,7 @@ describe("createEnvironmentThreadStateAtoms", () => {
         completedAt: THREAD.thread.createdAt,
         updatedAt: THREAD.thread.createdAt,
       };
+
       yield* Deferred.succeed(request.response, {
         snapshotSequence: 12,
         items: [
@@ -386,7 +415,9 @@ describe("createEnvironmentThreadStateAtoms", () => {
         nextCursor: null,
         hasMoreHistory: false,
       });
-      expect(yield* Fiber.join(loading)).toEqual({ _tag: "loaded" });
+      expect(yield* Fiber.join(loading)).toEqual(
+        ThreadHistoryController.ThreadHistoryLoadEarlierResult.loaded(),
+      );
 
       const state = h.registry.get(h.stateAtom);
       expect(Option.getOrThrow(state.data).visibleTurnItems.map((row) => row.sourceItemId)).toEqual(
@@ -413,6 +444,7 @@ it.effect("keeps snapshot boundaries and completion markers ordered inside a rep
     const h = yield* makeHarness();
     const unmount = h.registry.mount(h.stateAtom);
     const first = yield* Queue.take(h.subscriptions);
+
     const title = (sequence: number, value: string): OrchestrationV2ThreadStreamItem => ({
       kind: "event",
       sequence,
@@ -424,6 +456,7 @@ it.effect("keeps snapshot boundaries and completion markers ordered inside a rep
         payload: { ...THREAD.thread, title: value },
       },
     });
+
     yield* Queue.offerAll(first.events, [
       title(8, "Before snapshot"),
       {

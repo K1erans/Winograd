@@ -40,6 +40,7 @@ describe("provider auth state", () => {
       expiresAt: null,
       message: null,
     };
+
     const script = "javascript:alert(document.domain)";
     expect(
       decodeState({

@@ -9,6 +9,7 @@ import {
 import type { UsagePriceTarget } from "./usagePriceTargets";
 
 const price = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
+
 const target = (
   name: string,
   prices: UsagePriceTarget["prices"],
@@ -20,6 +21,7 @@ const target = (
   aliases,
   unavailable: null,
 });
+
 const draft = (values: UsagePriceDraft["values"]): UsagePriceDraft => ({
   id: "model:example",
   model: "example",
@@ -36,6 +38,7 @@ describe("price table edits", () => {
         value: "",
         placeholder: "Automatic",
       });
+
       const result = usagePriceTableChanges(environment, [
         {
           ...draft({ inputCostPerMillionTokens: "2", outputCostPerMillionTokens: "8" }),
@@ -43,6 +46,7 @@ describe("price table edits", () => {
           isNew: true,
         },
       ]);
+
       expect(result.changes).toEqual([{ model, price }]);
       expect(
         usagePriceCell([target("a", { [model]: price })], model, "inputCostPerMillionTokens").value,
@@ -52,14 +56,17 @@ describe("price table edits", () => {
 
   it("changes only edited columns while preserving each environment's other prices and models", () => {
     const edits = [draft({ inputCostPerMillionTokens: "3" })];
+
     const a = usagePriceTableChanges(
       target("a", { example: { ...price, cacheReadCostPerMillionTokens: 0 }, untouched: price }),
       edits,
     );
+
     const b = usagePriceTableChanges(
       target("b", { example: { ...price, outputCostPerMillionTokens: 10 } }),
       edits,
     );
+
     expect(a.changes).toEqual([
       {
         model: "example",
@@ -86,6 +93,7 @@ describe("price table edits", () => {
         },
       },
     ]);
+
     expect(plan.errors.size).toBe(0);
     expect(plan.changes).toEqual([
       { model: "example", price: null },
@@ -171,6 +179,7 @@ describe("model mapping validation", () => {
     const environment = target("local", {}, { constructor: "__proto__" });
     const clear = mapping("constructor", "");
     const reverse = mapping("__proto__", "constructor");
+
     for (const edits of [
       [reverse, clear],
       [clear, reverse],

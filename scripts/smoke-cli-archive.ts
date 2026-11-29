@@ -43,6 +43,7 @@ const runExecutable = Effect.fn("runExecutable")(function* (
   cwd: string,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   const child = yield* spawner.spawn(
     ChildProcess.make(executable, args, {
       cwd,
@@ -51,10 +52,12 @@ const runExecutable = Effect.fn("runExecutable")(function* (
       extendEnv: false,
     }),
   );
+
   const [stdout, stderr, exitCode] = yield* Effect.all(
     [collect(child.stdout), collect(child.stderr), child.exitCode.pipe(Effect.map(Number))],
     { concurrency: "unbounded" },
   );
+
   return { stdout, stderr, exitCode };
 });
 
@@ -79,25 +82,31 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
 
   // Windows bsdtar reads zip; Git Bash's GNU tar does not.
   const tar = platform === "win32" ? windowsSystemTar() : "tar";
+
   const extract = yield* spawner
     .spawn(ChildProcess.make(tar, ["-xf", input.archive, "-C", scratch]))
     .pipe(Effect.flatMap((child) => child.exitCode));
+
   if (Number(extract) !== 0) {
     return yield* new CliArchiveSmokeError({
       step: "extracting the archive",
       detail: `tar exited with ${String(extract)}`,
     });
   }
+
   const [root] = yield* fs.readDirectory(scratch);
+
   if (root === undefined) {
     return yield* new CliArchiveSmokeError({
       step: "extracting the archive",
       detail: "the archive was empty",
     });
   }
+
   const contentDir = path.join(scratch, root);
   const executable = path.join(contentDir, platform === "win32" ? "wino.exe" : "wino");
   const bundledLibatomic = path.join(contentDir, "lib/libatomic.so.1");
+
   for (const required of [
     executable,
     path.join(contentDir, "client/index.html"),
@@ -117,6 +126,7 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     const ldd = yield* spawner.string(ChildProcess.make("ldd", [executable]));
     // Older glibc prints the path as given, newer prints it resolved; compare both resolved.
     const loaded = /libatomic\.so\.1 => (\/.*) \(0x[0-9a-f]+\)/.exec(ldd)?.[1];
+
     if (
       loaded === undefined ||
       (yield* fs.realPath(loaded)) !== (yield* fs.realPath(bundledLibatomic))
@@ -129,6 +139,7 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   }
 
   const version = yield* runExecutable(executable, ["--version"], contentDir);
+
   if (version.exitCode !== 0 || !version.stdout.includes(input.expectVersion)) {
     return yield* new CliArchiveSmokeError({
       step: "running --version",
@@ -138,6 +149,7 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
 
   // The service launcher loads outside the embedded CLI; without T3CODE_HOME it exits right away.
   const launcher = yield* runExecutable(executable, ["__service-launcher"], contentDir);
+
   if (launcher.exitCode !== 1 || !launcher.stderr.includes("T3CODE_HOME is required")) {
     return yield* new CliArchiveSmokeError({
       step: "running __service-launcher",
@@ -148,6 +160,7 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   const net = yield* NetService.NetService;
   const port = yield* net.findAvailablePort(47700);
   const home = path.join(scratch, "home");
+
   const server = yield* spawner.spawn(
     ChildProcess.make(
       executable,
@@ -169,38 +182,48 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
       },
     ),
   );
+
   const output = yield* Effect.forkScoped(
     Effect.all([collect(server.stdout), collect(server.stderr)]),
   );
+
   const httpClient = yield* HttpClient.HttpClient;
+
   // Probes can hang during server initialization; bound each request as SSH readiness does.
   const probe = httpClient.execute(HttpClientRequest.get(`http://127.0.0.1:${String(port)}/`)).pipe(
     Effect.map((response) => response.status === 200),
     Effect.timeout(Duration.seconds(2)),
     Effect.orElseSucceed(() => false),
   );
+
   const pollUntilReady = Effect.gen(function* () {
     while (!(yield* probe)) {
       yield* Effect.sleep(Duration.millis(250));
     }
+
     return true;
   });
+
   const ready = yield* pollUntilReady.pipe(
     Effect.timeout(Duration.seconds(30)),
     Effect.orElseSucceed(() => false),
   );
+
   yield* server.kill({ killSignal: "SIGTERM" }).pipe(Effect.ignore);
   yield* server.exitCode.pipe(Effect.timeout(Duration.seconds(10)), Effect.ignore);
+
   const [stdout, stderr] = yield* Fiber.join(output).pipe(
     Effect.timeout(Duration.seconds(5)),
     Effect.orElseSucceed(() => ["", ""] as const),
   );
+
   if (!ready) {
     return yield* new CliArchiveSmokeError({
       step: "serving from the extracted archive",
       detail: `no 200 from / within 30s\n${stdout}${stderr}`,
     });
   }
+
   yield* Effect.log(
     `[cli-smoke] ${root}: --version and __service-launcher passed, and serve answered on ${String(port)}.`,
   );

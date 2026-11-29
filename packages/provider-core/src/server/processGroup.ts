@@ -5,5 +5,6 @@ export function signalProcessGroup(pid: number, signal: NodeJS.Signals | 0): voi
       code: "ESRCH",
     });
   }
+
   process.kill(-pid, signal);
 }

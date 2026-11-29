@@ -19,6 +19,7 @@ export function sheetFonts() {
     if (existing) return existing;
 
     const face = sheetFace(family, bold, italic);
+
     const loading =
       face && fonts
         ? loadFace(face)

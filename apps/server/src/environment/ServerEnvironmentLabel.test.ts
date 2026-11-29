@@ -46,6 +46,7 @@ it.effect("falls back to the hostname when hostnamectl never answers", () =>
       ),
       Effect.forkChild,
     );
+
     yield* TestClock.adjust("5 seconds");
     assert.equal(yield* Fiber.join(label), "devbox");
   }),
@@ -80,11 +81,13 @@ it.effect("qualifies the inherited Windows hostname only inside WSL", () =>
         expected: "Work WSL",
       },
     ];
+
     for (const { kernel, machineInfo, expected } of cases) {
-      const files: Record<string, string | null> = {
-        "/proc/sys/kernel/osrelease": `${kernel}\n`,
-        "/etc/machine-info": machineInfo,
-      };
+      const files = new Map<string, string | null>([
+        ["/proc/sys/kernel/osrelease", `${kernel}\n`],
+        ["/etc/machine-info", machineInfo],
+      ]);
+
       const label = yield* resolveServerEnvironmentLabel({ cwdBaseName: "project" }).pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HostProcess.Hostname, "DESKTOP-PC"),
@@ -92,11 +95,12 @@ it.effect("qualifies the inherited Windows hostname only inside WSL", () =>
         Effect.provideService(ProcessRunner.ProcessRunner, exitsWithFailure),
         Effect.provide(
           FileSystem.layerNoop({
-            exists: (path) => Effect.succeed(files[path] != null),
-            readFileString: (path) => Effect.succeed(files[path] ?? ""),
+            exists: (path) => Effect.succeed(files.get(path) != null),
+            readFileString: (path) => Effect.succeed(files.get(path) ?? ""),
           }),
         ),
       );
+
       assert.equal(label, expected, kernel);
     }
   }),

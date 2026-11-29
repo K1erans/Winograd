@@ -34,6 +34,7 @@ export default function ReadOnlySourcePreview(props: {
   const { text, onPostRender } = props;
   const wrapper = useRef<HTMLDivElement>(null);
   const [selection] = useState(() => new SourceSelection());
+
   // CodeView only re-renders a reused item when its version changes; bump it as streaming or
   // refreshed files update text without remounting and losing scroll position.
   const [sourceRevision, setSourceRevision] = useState({
@@ -41,6 +42,7 @@ export default function ReadOnlySourcePreview(props: {
     cacheKey: props.cacheKey,
     version: 0,
   });
+
   if (sourceRevision.text !== props.text || sourceRevision.cacheKey !== props.cacheKey) {
     setSourceRevision({
       text: props.text,
@@ -48,57 +50,69 @@ export default function ReadOnlySourcePreview(props: {
       version: sourceRevision.version + 1,
     });
   }
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the document's selection, which only it reports
   useEffect(() => {
     const root = () => wrapper.current?.querySelector("diffs-container")?.shadowRoot;
+
     const sync = () => {
       const shadowRoot = root();
+
       if (shadowRoot) selection.sync(shadowRoot, text);
     };
+
     // A drag that autoscrolls is usually released outside the preview.
     const release = () => {
       const shadowRoot = root();
+
       if (shadowRoot) selection.release(shadowRoot, text);
     };
+
     document.addEventListener("selectionchange", sync);
     window.addEventListener("pointerup", release, true);
     window.addEventListener("pointercancel", release, true);
+
     return () => {
       document.removeEventListener("selectionchange", sync);
       window.removeEventListener("pointerup", release, true);
       window.removeEventListener("pointercancel", release, true);
     };
   }, [selection, text]);
+
   const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {
     const root =
       event.target instanceof Element
         ? event.target.closest("diffs-container")?.shadowRoot
         : undefined;
+
     const copied = root ? selection.copy(root, text) : undefined;
+
     if (copied === undefined) return;
     event.clipboardData.setData("text/plain", copied);
     event.preventDefault();
   };
+
   const drawSelection = (
     node: HTMLElement,
     instance: FileInstance<unknown, undefined> | FileDiff<unknown, undefined>,
     phase: PostRenderPhase,
   ) => {
     if (phase !== "unmount" && node.shadowRoot) selection.render(node.shadowRoot, text);
+
     if (onPostRender && "file" in instance) return onPostRender(node, instance, phase);
   };
+
   const items: CodeViewItem<unknown>[] = [
     {
       id: "source",
       type: "file",
       version: sourceRevision.version,
-      file: {
-        name: props.name,
-        contents: props.text,
-        ...(props.cacheKey ? { cacheKey: props.cacheKey } : {}),
-      },
+      file: props.cacheKey
+        ? { name: props.name, contents: props.text, cacheKey: props.cacheKey }
+        : { name: props.name, contents: props.text },
     },
   ];
+
   return (
     <div
       ref={wrapper}
@@ -111,6 +125,7 @@ export default function ReadOnlySourcePreview(props: {
       // Scrolling unmounts rows, and a selection made in the same task has not been reported yet.
       onScrollCapture={(event) => {
         const root = event.currentTarget.querySelector("diffs-container")?.shadowRoot;
+
         if (root) selection.sync(root, text);
       }}
     >
@@ -120,17 +135,26 @@ export default function ReadOnlySourcePreview(props: {
         className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
         items={items}
         unsafeCSSExtra={READ_ONLY_SOURCE_UNSAFE_CSS}
-        options={{
-          disableFileHeader: true,
-          overflow: wordWrap ? "wrap" : "scroll",
-          theme: resolveDiffThemeName(resolvedTheme),
-          preferredHighlighter: PREFERRED_HIGHLIGHTER,
-          ...(props.tokenizeMaxLength === undefined
-            ? {}
-            : { tokenizeMaxLength: props.tokenizeMaxLength }),
-          themeType: resolvedTheme,
-          onPostRender: drawSelection,
-        }}
+        options={
+          props.tokenizeMaxLength === undefined
+            ? {
+                disableFileHeader: true,
+                overflow: wordWrap ? "wrap" : "scroll",
+                theme: resolveDiffThemeName(resolvedTheme),
+                preferredHighlighter: PREFERRED_HIGHLIGHTER,
+                themeType: resolvedTheme,
+                onPostRender: drawSelection,
+              }
+            : {
+                disableFileHeader: true,
+                overflow: wordWrap ? "wrap" : "scroll",
+                theme: resolveDiffThemeName(resolvedTheme),
+                preferredHighlighter: PREFERRED_HIGHLIGHTER,
+                tokenizeMaxLength: props.tokenizeMaxLength,
+                themeType: resolvedTheme,
+                onPostRender: drawSelection,
+              }
+        }
       />
     </div>
   );

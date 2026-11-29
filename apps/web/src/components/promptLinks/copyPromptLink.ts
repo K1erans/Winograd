@@ -35,7 +35,9 @@ export function promptLinkFor(
   },
 ): string | null {
   const trimmed = isAttachmentOnlyBootstrapPrompt(prompt) ? "" : prompt.trim();
+
   if (trimmed.length === 0 || trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return null;
+
   return buildNewThreadLink({ prompt: trimmed, ...context, origin: configuredHostedAppUrl() });
 }
 
@@ -43,8 +45,10 @@ export function promptLinkRepositoryOf(
   project: Pick<EnvironmentProject, "repositoryIdentity"> | undefined,
 ): PromptLinkRepository | null {
   const identity = project?.repositoryIdentity;
+
   if (identity == null) return null;
   const key = repositoryGroupingKeyOf(identity);
+
   return key.startsWith("github.com/")
     ? parsePromptLinkRepository(key.slice("github.com/".length))
     : null;
@@ -59,18 +63,23 @@ export function composerPromptLink(input: {
   readonly withContext: boolean;
 }): string | null {
   const draft = useComposerDraftStore.getState().getComposerDraft(input.target);
+
   if (!draft) return null;
   // A link carries plain text, so context chips become their labels, as on a sent message.
   const prompt = replaceComposerContextReferences(draft.prompt, (reference) => reference.label);
+
   if (!input.withContext) return promptLinkFor(prompt);
+
   const selection =
     (draft.activeProvider && draftModelSelectionApplies(draft, input.threadStarted)
       ? draft.modelSelectionByProvider[draft.activeProvider]
       : undefined) ?? input.threadModelSelection;
+
   const provider = selection
     ? (input.providers.find((candidate) => candidate.instanceId === selection.instanceId)?.driver ??
       null)
     : null;
+
   return promptLinkFor(prompt, {
     repository: promptLinkRepositoryOf(input.project),
     provider,

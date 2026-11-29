@@ -65,6 +65,7 @@ describe("ACP Registry wizard", () => {
       label: "Work",
       instanceIdOverride: "codex_work",
     });
+
     expect(getProviderIdentityDraft(drafts, "acpRegistry")).toMatchObject({
       label: "Gemini CLI",
       instanceIdOverride: "acpRegistry_gemini_cli",

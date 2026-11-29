@@ -52,12 +52,14 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
+
 const runCli = (args: ReadonlyArray<string>) =>
   Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layerCliRuntime));
 
 const makeConfig = (baseDir: string) =>
   Effect.gen(function* () {
     const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
+
     return {
       logLevel: "Info",
       traceMinLevel: "Info",
@@ -97,6 +99,7 @@ const withProjectService = <A, E>(
 ) =>
   Effect.gen(function* () {
     const config = yield* makeConfig(baseDir);
+
     const layer = RuntimeLayer.layerProjectService.pipe(
       Layer.provideMerge(ProjectEnrichmentService.layer),
       Layer.provideMerge(RepositoryIdentityResolver.layer),
@@ -113,6 +116,7 @@ const withProjectService = <A, E>(
       Layer.provide(ServerConfig.layer(config)),
       Layer.provide(Layer.succeed(References.MinimumLogLevel, config.logLevel)),
     );
+
     return yield* ProjectService.ProjectService.pipe(Effect.flatMap(use), Effect.provide(layer));
   });
 
@@ -131,11 +135,13 @@ it.live("uses the literal folder when a relative project path starts with a spac
 
     const runProject = Effect.fn("test.runProject")(function* (args: ReadonlyArray<string>) {
       const entrypoint = NodePath.join(import.meta.dirname, "../bin.ts");
+
       const command = ChildProcess.make(
         process.execPath,
         [entrypoint, "project", ...args, "--base-dir", baseDir],
         { cwd },
       );
+
       assert.equal(Number(yield* spawner.exitCode(command)), 0, args.join(" "));
     });
 
@@ -156,6 +162,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-cli-"));
+
       const workspaceRoot = NodeFS.mkdtempSync(
         NodePath.join(NodeOS.tmpdir(), "t3-v2-project-workspace-"),
       );
@@ -181,6 +188,7 @@ it.effect(
       const straddling = NodePath.join(named, `${"a".repeat(127)}🚀`);
       const fitting = NodePath.join(named, `${"b".repeat(126)}🚀`);
       const padded = NodePath.join(named, `${" ".repeat(127)}🚀`);
+
       for (const folder of [straddling, fitting, padded]) NodeFS.mkdirSync(folder);
       yield* runCli([
         "project",
@@ -231,14 +239,18 @@ it.effect.each(["snapshot", "mutation"] as const)(
       const releaseResponse = Promise.withResolvers<void>();
       let snapshotRequests = 0;
       let mutations = 0;
+
       const fetch: typeof globalThis.fetch = async (_input, init) => {
         const isMutation = init?.method === "POST";
+
         if (isMutation) mutations++;
         else snapshotRequests++;
+
         if (slowRequest === "mutation" ? isMutation : !isMutation) {
           requestReceived.resolve();
           await releaseResponse.promise;
         }
+
         return Response.json(
           isMutation
             ? {
@@ -259,6 +271,7 @@ it.effect.each(["snapshot", "mutation"] as const)(
         Effect.provideService(FetchHttpClient.Fetch, fetch),
         Effect.forkChild,
       );
+
       yield* Effect.promise(() => requestReceived.promise);
       yield* TestClock.adjust("2 seconds");
       releaseResponse.resolve();
@@ -277,18 +290,22 @@ it.effect("does not send a token to whatever took over a dead server's port", ()
     const baseDir = NodePath.join(root, "state");
     const workspaceRoot = NodePath.join(root, "workspace");
     yield* fs.makeDirectory(workspaceRoot);
+
     const state = yield* makePersistedServerRuntimeState({
       config: { host: "127.0.0.1", devUrl: undefined },
       port: 3_773,
     });
+
     yield* persistServerRuntimeState({
       path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
       // Above Linux's PID ceiling, as in pair.test.ts: no process can hold it.
       state: { ...state, pid: 4_194_305 },
     });
     let requests = 0;
+
     const fetch: typeof globalThis.fetch = async () => {
       requests++;
+
       return Response.json({ projects: [], updatedAt: "2026-01-01T00:00:00.000Z" });
     };
 
@@ -310,6 +327,7 @@ const makeProjectLookupFixture = Effect.fn("ProjectCliTest.makeProjectLookupFixt
   yield* runCli(["project", "add", workspaceRoot, "--base-dir", baseDir]);
   const project = (yield* readProjects(baseDir)).projects[0];
   assert.isDefined(project);
+
   return { baseDir, workspaceRoot, project: project! };
 });
 
@@ -374,6 +392,7 @@ it.effect.each([
 const makeThreadPersistenceLayer = Effect.fn("ProjectCliTest.makeThreadPersistenceLayer")(
   function* (baseDir: string) {
     const config = yield* makeConfig(baseDir);
+
     return Layer.mergeAll(
       RuntimeLayer.layerEventSink,
       ProjectionStore.layer,
@@ -426,6 +445,7 @@ const seedNativeThreads = Effect.fn("ProjectCliTest.seedNativeThreads")(function
           lastVisitedAt: null,
           deletedAt: null,
         };
+
         return {
           id: EventId.make(`project-cli-create-${id}`),
           type: "thread.created" as const,
@@ -444,9 +464,11 @@ const readNativeThreadState = Effect.fn("ProjectCliTest.readNativeThreadState")(
   threadId: ThreadId,
 ) {
   const layer = yield* makeThreadPersistenceLayer(baseDir);
+
   return yield* Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const events = yield* EventStore.EventStoreV2;
+
     return {
       thread: yield* projections.getThread(threadId),
       events: yield* events.read({ threadId }).pipe(Stream.runCollect),
@@ -471,6 +493,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const threadId = ThreadId.make("project-cli-preserved-thread");
         yield* seedNativeThreads(baseDir, [{ id: threadId, projectId: project.id, archived }]);
         const before = yield* readNativeThreadState(baseDir, threadId);
+
         if (missing) yield* fs.rename(workspaceRoot, `${workspaceRoot}-removed`);
 
         const error = yield* runCli([
@@ -505,9 +528,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           const otherWorkspace = `${workspaceRoot}-other`;
           yield* fs.makeDirectory(otherWorkspace);
           yield* runCli(["project", "add", otherWorkspace, "--base-dir", baseDir]);
+
           const otherProject = (yield* readProjects(baseDir)).projects.find(
             (entry) => entry.workspaceRoot === otherWorkspace,
           );
+
           assert.isDefined(otherProject);
           const activeId = ThreadId.make("project-cli-deleted-active");
           const archivedId = ThreadId.make("project-cli-deleted-archived");
@@ -518,6 +543,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             { id: unrelatedId, projectId: otherProject!.id, archived: false },
           ]);
           const unrelatedBefore = yield* readNativeThreadState(baseDir, unrelatedId);
+
           if (workspace === "missing") {
             yield* fs.rename(workspaceRoot, `${workspaceRoot}-removed`);
           }
@@ -535,6 +561,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             (yield* readProjects(baseDir)).projects.map((entry) => entry.id),
             [otherProject!.id],
           );
+
           for (const threadId of [activeId, archivedId]) {
             const state = yield* readNativeThreadState(baseDir, threadId);
             assert.isNotNull(state.thread.deletedAt);
@@ -543,6 +570,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
               1,
             );
           }
+
           assert.deepEqual(yield* readNativeThreadState(baseDir, unrelatedId), unrelatedBefore);
           assert.equal(yield* fs.exists(workspaceRoot), workspace === "present");
           assert.isTrue(yield* fs.exists(otherWorkspace));
@@ -564,12 +592,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const fs = yield* FileSystem.FileSystem;
         const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
         yield* fs.rename(workspaceRoot, `${workspaceRoot}-removed`);
+
         const target = {
           id: project.id,
           "stored path": workspaceRoot,
           "relative path": NodePath.relative(process.cwd(), workspaceRoot),
           "path with a trailing separator": `${workspaceRoot}${NodePath.sep}`,
         }[identifier];
+
         yield* runCli(["project", "remove", target, "--base-dir", baseDir]);
         assert.deepEqual((yield* readProjects(baseDir)).projects, []);
         assert.isFalse(yield* fs.exists(workspaceRoot));
@@ -581,9 +611,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const fs = yield* FileSystem.FileSystem;
         const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
         yield* fs.rename(workspaceRoot, `${workspaceRoot}-removed`);
+
         const replacementDir = yield* fs.makeTempDirectoryScoped({
           prefix: "t3-v2-project-empty-",
         });
+
         const error = yield* runCli([
           "project",
           "remove",
@@ -592,6 +624,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           "--base-dir",
           replacementDir,
         ]).pipe(Effect.flip);
+
         assert.include(error.message, "No active project found");
         assert.deepEqual(
           (yield* readProjects(baseDir)).projects.map((entry) => entry.id),
@@ -615,6 +648,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.equal((yield* readProjects(baseDir)).projects[0]?.title, "Normalized");
         const aliasPath = `${workspaceRoot}-alias`;
         NodeFS.symlinkSync(workspaceRoot, aliasPath, "junction");
+
         const unknownAlias = yield* runCli([
           "project",
           "remove",
@@ -622,6 +656,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           "--base-dir",
           baseDir,
         ]).pipe(Effect.flip);
+
         assert.include(unknownAlias.message, "No active project found");
         yield* runCli(["project", "add", aliasPath, "--base-dir", baseDir]);
         const added = (yield* readProjects(baseDir)).projects;

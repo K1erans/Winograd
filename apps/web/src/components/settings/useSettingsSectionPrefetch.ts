@@ -19,12 +19,15 @@ export function useSettingsSectionPrefetch() {
   const scope = useOptionalSettingsScope();
   const environment = scope?.environment ?? null;
   const peerLinkHosts = usePeerLinkHosts();
+
   return (to: SettingsPath) => {
     void router.preloadRoute({ to });
+
     if (to === "/settings/source-control" && environment?.connection.phase === "connected") {
       const input = { environmentId: environment.environmentId, input: {} };
       registry.mount(sourceControlEnvironment.discovery(input))();
     }
+
     if (to === "/settings/scheduled-tasks") {
       for (const entry of scope?.environments ?? []) {
         if (entry.connection.phase !== "connected" || entry.serverConfig === null) continue;
@@ -32,6 +35,7 @@ export function useSettingsSectionPrefetch() {
         registry.mount(serverEnvironment.scheduledTasksLive(input))();
       }
     }
+
     if (to === "/settings/connections") {
       for (const host of peerLinkHosts) {
         const input = { environmentId: host.environmentId, input: {} };

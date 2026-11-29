@@ -3,9 +3,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { findErrorTraceId } from "./errorTrace.ts";
 
+interface CyclicError {
+  cause?: CyclicError;
+}
+
 describe("findErrorTraceId", () => {
   it("terminates for cyclic causes", () => {
-    const error: { cause?: unknown } = {};
+    const error: CyclicError = {};
     error.cause = error;
 
     expect(findErrorTraceId(error)).toBeNull();

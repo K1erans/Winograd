@@ -17,6 +17,7 @@ import type { PreparedConnection } from "../connection/model.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import { type RemoteEnvironmentRequestError } from "../rpc/http.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
+import { Predicate } from "effect";
 
 const DEFAULT_PULL_REQUEST_DIFF_TIMEOUT_MS = 60_000;
 
@@ -66,7 +67,8 @@ export const fetchEnvironmentPullRequestDiff = Effect.fn(
     request: ({ client, headers }) => client.diff({ payload: input.diff, headers }),
   }).pipe(
     Effect.mapError((error) =>
-      error._tag === "EnvironmentAuthInvalidError" && error.reason === "invalid_credential"
+      Predicate.isTagged(error, "EnvironmentAuthInvalidError") &&
+      error.reason === "invalid_credential"
         ? new PullRequestDiffCredentialRejectedError({
             repository: input.diff.repository,
             number: input.diff.number,
@@ -93,9 +95,11 @@ export const layer: Layer.Layer<PullRequestDiffLoader, never, HttpClient.HttpCli
   Effect.gen(function* () {
     const httpClient = yield* HttpClient.HttpClient;
     const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+
     const remoteAuthorization = yield* Effect.serviceOption(
       RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
     );
+
     // The HTTP fetch owns the load span.
     return PullRequestDiffLoader.of({
       load: Effect.fnUntraced(

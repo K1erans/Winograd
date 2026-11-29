@@ -24,6 +24,7 @@ describe("parseElicitationForm", () => {
           },
           "Choose",
         );
+
         assert(form !== undefined);
         const question = form.questions[0];
         assert(question !== undefined);
@@ -37,6 +38,7 @@ describe("parseElicitationForm", () => {
         );
         assert.strictEqual(question.allowCustomAnswer, false);
         assert.strictEqual(question.multiSelect, type === "array" ? true : undefined);
+
         for (const value of values) {
           const answer = type === "array" ? [value] : value;
           assert.deepStrictEqual(form.content({ answer }), { answer });
@@ -56,6 +58,7 @@ describe("parseElicitationForm", () => {
         { const: "No", title: "No" },
       ],
     });
+
     const form = parseElicitationForm(
       {
         type: "object",
@@ -68,6 +71,7 @@ describe("parseElicitationForm", () => {
       },
       "Answer 2 questions",
     );
+
     assert(form !== undefined);
     assert.deepStrictEqual(
       form.questions.map((question) =>
@@ -91,6 +95,7 @@ describe("parseElicitationForm", () => {
       },
       "Answer 1 question",
     );
+
     assert(singleUnderscore !== undefined);
     assert.deepStrictEqual(
       singleUnderscore.questions.map((question) => question.id),
@@ -111,6 +116,7 @@ describe("parseElicitationForm", () => {
       },
       "Databases?",
     );
+
     assert(multi !== undefined);
     assert.deepStrictEqual(
       multi.questions.map((question) => [question.id, question.required]),
@@ -127,6 +133,7 @@ describe("parseElicitationForm", () => {
 
   it("requires a multi-select only for a required minimum and accepts none otherwise", () => {
     const items = { type: "string", enum: ["web", "mobile"] };
+
     const form = parseElicitationForm(
       {
         type: "object",
@@ -139,6 +146,7 @@ describe("parseElicitationForm", () => {
       },
       "Choose",
     );
+
     assert(form !== undefined);
     assert.deepStrictEqual(
       form.questions.map((question) => [question.id, question.required]),
@@ -168,6 +176,7 @@ describe("parseElicitationForm", () => {
       },
       "Configure limits",
     );
+
     assert(form !== undefined);
     assert.deepStrictEqual(
       form.questions.map((question) => [question.id, question.required]),
@@ -199,6 +208,7 @@ describe("parseElicitationForm", () => {
       },
       "Configure run",
     );
+
     assert(form !== undefined);
     assert.deepStrictEqual(
       form.questions.map((question) => [question.id, question.required]),
@@ -228,6 +238,7 @@ describe("withOptionalChoices", () => {
     question: id,
     options: [{ label: "Fast", description: "Fast", value: "fast" }],
   });
+
   const form = withOptionalChoices(
     {
       questions: [

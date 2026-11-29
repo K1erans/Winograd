@@ -5,6 +5,7 @@ import { createOxlintRuleHarness } from "../test/utils.ts";
 const guardedMobileFile = createOxlintRuleHarness("t3code/no-mobile-uniwind-theme-escape-hatches", {
   filename: "apps/mobile/src/features/settings/NewThemeSurface.tsx",
 });
+
 const reviewedInteropFile = createOxlintRuleHarness(
   "t3code/no-mobile-uniwind-theme-escape-hatches",
   {

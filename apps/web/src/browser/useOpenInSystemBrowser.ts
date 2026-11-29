@@ -23,8 +23,11 @@ import {
 export function loopbackWebPort(url: string): number | null {
   try {
     const parsed = new URL(url);
+
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+
     if (!isLoopbackHost(parsed.hostname)) return null;
+
     return Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
   } catch {
     return null;
@@ -40,19 +43,26 @@ export function useOpenInSystemBrowser(
   environmentId: EnvironmentId | null,
 ): (url: string) => Promise<void> {
   const environment = useEnvironment(environmentId);
+
   const forwardable =
     useEnvironmentScope(environmentId, AuthTerminalOperateScope) &&
     environment?.connection.phase === "connected" &&
     canForwardPorts(environment);
+
   const locality = useForwardLocality(forwardable ? environmentId : null);
+
   return async (url) => {
     const api = readLocalApi();
+
     if (!api) throw new Error(m(msg("Link opening is unavailable.")));
     const port = loopbackWebPort(url);
+
     if (environmentId === null || port === null) {
       await api.shell.openExternal(url);
+
       return;
     }
+
     const unreachable = () =>
       new Error(
         m(
@@ -62,21 +72,28 @@ export function useOpenInSystemBrowser(
           ),
         ),
       );
+
     if (!isElectron) {
       // No forward on the web: use the environment's own private address, or refuse.
       let reachable: string;
+
       try {
         reachable = resolveReachableExternalServerUrl(environmentId, url);
       } catch {
         throw unreachable();
       }
+
       await api.shell.openExternal(reachable);
+
       return;
     }
+
     if (locality === "local" || !tunnelsEnvironmentLoopback(environment?.entry.target)) {
       await api.shell.openExternal(url);
+
       return;
     }
+
     if (!forwardable) throw unreachable();
     // Starting a forward runs the probe; only a confirmed local environment opens directly.
     const forward = await forwardPort(environmentId, port);

@@ -128,8 +128,10 @@ export function sessionPermissionsUnavailableMessage(
 ): string {
   if (!input.connected)
     return resolve(msg("Connect to this environment to view this session’s permissions."));
+
   if (input.rejected)
     return resolve(msg("This environment did not accept your session. Reconnect to try again."));
+
   return input.failed
     ? resolve(msg("Could not verify your permissions. Retrying automatically."))
     : resolve(msg("Checking permissions…"));

@@ -19,12 +19,15 @@ export function ThreadListFilters(props: {
   readonly gutter: number;
 }) {
   const gt = useGT();
+
   const selectedEnvironment = props.environments.find(
     (environment) => environment.environmentId === props.selectedEnvironmentId,
   );
+
   const selectedProject = props.projects.find(
     (project) => project.key === props.selectedProjectKey,
   );
+
   return (
     <ScrollView
       horizontal
@@ -57,6 +60,7 @@ export function ThreadListFilters(props: {
             const environment = props.environments.find(
               (candidate) => JSON.stringify(candidate.environmentId) === id,
             );
+
             if (environment) props.onEnvironmentChange(environment.environmentId);
           }
         }}
@@ -83,6 +87,7 @@ export function ThreadListFilters(props: {
             const project = props.projects.find(
               (candidate) => JSON.stringify(candidate.key) === id,
             );
+
             if (project) props.onProjectChange(project.key);
           }
         }}

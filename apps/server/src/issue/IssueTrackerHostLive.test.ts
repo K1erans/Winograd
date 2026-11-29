@@ -19,6 +19,7 @@ describe("issue tracker credential storage", () => {
       token: "tok",
       fields: { site: "acme.atlassian.net", email: "julius@acme.test" },
     };
+
     expect(decodeIssueTrackerCredential(encodeIssueTrackerCredential(credential))).toEqual(
       credential,
     );

@@ -32,6 +32,7 @@ const portForwardsAtom = Atom.make(
   Stream.callback<ReadonlyArray<DesktopPortForward>>((queue) =>
     Effect.gen(function* () {
       const bridge = previewBridge();
+
       if (!bridge) return yield* Effect.never;
       let changed = false;
       yield* Effect.acquireRelease(
@@ -44,7 +45,9 @@ const portForwardsAtom = Atom.make(
         (unsubscribe) => Effect.sync(unsubscribe),
       );
       const initial = yield* Effect.promise(() => bridge.listPortForwards());
+
       if (!changed) Queue.offerUnsafe(queue, initial);
+
       return yield* Effect.never;
     }),
   ),
@@ -94,8 +97,11 @@ const localityResultAtom = Atom.family((environmentId: EnvironmentId) =>
       get(environmentSession.transportSessionAtom(environmentId)),
       () => Option.none(),
     );
+
     const bridge = previewBridge();
+
     if (Option.isNone(connection) || bridge === undefined) return Effect.never;
+
     return Effect.tryPromise({
       try: () => bridge.sharesLoopback(environmentId),
       catch: (cause) => new PortForwardLocalityError({ environmentId, cause }),
@@ -112,7 +118,9 @@ const localityResultAtom = Atom.family((environmentId: EnvironmentId) =>
 const localityAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): ForwardLocality => {
     const result = get(localityResultAtom(environmentId));
+
     if (AsyncResult.isSuccess(result)) return result.value;
+
     return AsyncResult.isFailure(result) ? "unknown" : "pending";
   }).pipe(Atom.withLabel(`desktop:port-forward-locality:${environmentId}`)),
 );
@@ -142,10 +150,12 @@ export const findPortForward = (
 
 export function forwardPort(environmentId: EnvironmentId, remotePort: number) {
   const bridge = previewBridge();
+
   if (!bridge) return Promise.reject(new Error(m(msg("Port forwarding needs the desktop app."))));
-  return bridge.forwardPort(environmentId, remotePort).catch((error: unknown) => {
+
+  return bridge.forwardPort(environmentId, remotePort).catch((cause: unknown) => {
     // Electron flattens main-process errors into "Error invoking remote method '…': Tag: text".
-    const raw = error instanceof Error ? error.message : String(error);
+    const raw = cause instanceof Error ? cause.message : String(cause);
     throw new Error(
       raw.includes("LoopbackTunnelSameMachineError")
         ? m(
@@ -156,7 +166,7 @@ export function forwardPort(environmentId: EnvironmentId, remotePort: number) {
         : raw.includes("LoopbackTunnelUnavailableError")
           ? m(msg("This environment can't be reached right now. Try again once it reconnects."))
           : raw.replace(/^Error invoking remote method '[^']*':\s*(\w+Error:\s*)?/u, ""),
-      { cause: error },
+      { cause },
     );
   });
 }
@@ -170,5 +180,6 @@ export function forwardedUrl(forward: DesktopPortForward, url?: string): string 
   const local = new URL(url ?? "http://localhost/");
   local.hostname = "localhost";
   local.port = String(forward.localPort);
+
   return local.toString();
 }

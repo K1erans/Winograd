@@ -15,6 +15,7 @@ import * as Stream from "effect/Stream";
 
 import * as LocalDeviceHost from "./LocalDeviceHost.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { CommandOptions } from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as NetService from "@t3tools/shared/Net";
@@ -25,6 +26,9 @@ import {
   DEVICE_HUB_VERSION,
   agentDeviceStateDir,
 } from "./DeviceToolchain.ts";
+import { Predicate } from "effect";
+
+const NOT_FOUND: PlatformError.SystemErrorTag = "NotFound";
 
 const processOutput = (code: number, stdout = "", stderr = "", timedOut = false) => ({
   code: ChildProcessSpawner.ExitCode(code),
@@ -48,19 +52,23 @@ const agentFixture = Effect.fn("agentFixture")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-agent-start-" });
+
+  // SAFETY: the assertions only give the empty capture arrays their element types.
   const hub = {
     running: true,
     spawnFails: false,
     cleanup: Effect.void,
     cameraHelp: "",
     cameraProbes: 0,
-    spawnedEnvironments: [] as Array<NodeJS.ProcessEnv | undefined>,
+    spawnedEnvironments: [] as Array<CommandOptions["env"]>,
     spawnedArgs: [] as Array<ReadonlyArray<unknown>>,
   };
+
   const daemonStopRequested = yield* Deferred.make<ReadonlyArray<string>>();
   const stateDir = agentDeviceStateDir(path, path.join(baseDir, "userdata"));
   const daemonHealthy = yield* Ref.make(true);
   const runs: Array<ProcessRunner.ProcessRunInput> = [];
+
   for (const [name, version, entry] of [
     ["expo-device-hub", DEVICE_HUB_VERSION, "dist/server/cli.mjs"],
     ["agent-device", AGENT_DEVICE_VERSION, "bin/agent-device.mjs"],
@@ -71,10 +79,12 @@ const agentFixture = Effect.fn("agentFixture")(function* (
     yield* fs.writeFileString(entryPath, "");
     yield* fs.writeFileString(path.join(installDir, ".install-complete"), version!);
   }
+
   if (previousDaemon) {
     yield* fs.makeDirectory(stateDir, { recursive: true });
     yield* fs.writeFileString(path.join(stateDir, "daemon.json"), JSON.stringify(previousDaemon));
   }
+
   const host = yield* LocalDeviceHost.make().pipe(
     Effect.provide(Layer.mergeAll(ServerConfig.layerTest(baseDir, baseDir), NetService.layer)),
     Effect.provideService(HostProcess.Environment, environment ?? { HOME: baseDir, PATH: "" }),
@@ -86,7 +96,7 @@ const agentFixture = Effect.fn("agentFixture")(function* (
         hub.spawnFails
           ? Effect.fail(
               PlatformError.systemError({
-                _tag: "NotFound",
+                _tag: NOT_FOUND,
                 module: "ChildProcess",
                 method: "spawn",
                 description: "Hub entry missing",
@@ -95,13 +105,11 @@ const agentFixture = Effect.fn("agentFixture")(function* (
           : Effect.addFinalizer(() => hub.cleanup).pipe(
               Effect.tap(() =>
                 Effect.sync(() => {
-                  if (command._tag === "StandardCommand") hub.spawnedArgs.push(command.args);
+                  if (Predicate.isTagged(command, "StandardCommand"))
+                    hub.spawnedArgs.push(command.args);
+
                   return hub.spawnedEnvironments.push(
-                    (
-                      command as unknown as {
-                        readonly options: { readonly env?: NodeJS.ProcessEnv };
-                      }
-                    ).options.env,
+                    "env" in command.options ? command.options.env : undefined,
                   );
                 }),
               ),
@@ -128,6 +136,7 @@ const agentFixture = Effect.fn("agentFixture")(function* (
     Effect.provideService(ProcessRunner.ProcessRunner, {
       run: (input) => {
         runs.push(input);
+
         return input.args.includes("devices")
           ? startup(stateDir)
           : input.args.includes("daemon")
@@ -157,7 +166,9 @@ const agentFixture = Effect.fn("agentFixture")(function* (
       ),
     ),
   );
+
   yield* host.ensureReady(() => Effect.void);
+
   return { host, fs, baseDir, stateDir, hub, daemonHealthy, daemonStopRequested, runs };
 });
 
@@ -166,6 +177,7 @@ describe("AgentDevice startup", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       let attempts = 0;
+
       const { host, daemonHealthy } = yield* agentFixture((stateDir) =>
         Effect.gen(function* () {
           attempts++;
@@ -175,9 +187,11 @@ describe("AgentDevice startup", () => {
               JSON.stringify({ httpPort: 12345 + attempts, token: `token-${attempts}` }),
             )
             .pipe(Effect.orDie);
+
           return processOutput(0);
         }),
       );
+
       const first = yield* host.ensureAgentReady(() => Effect.void);
       expect((yield* host.ensureAgentReady(() => Effect.void)).agentDevice).toEqual(
         first.agentDevice,
@@ -199,6 +213,7 @@ describe("AgentDevice startup", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const previous = { httpPort: 12345, token: "previous-token", version: "0.21.36" };
+
       const { host, runs } = yield* agentFixture(
         (stateDir) =>
           fs
@@ -214,6 +229,7 @@ describe("AgentDevice startup", () => {
         processOutput(0),
         previous,
       );
+
       const ready = yield* host.ensureAgentReady(() => Effect.void);
       expect(runs.filter((run) => run.args.includes("devices"))).toHaveLength(1);
       expect(ready.agentDevice).toMatchObject({
@@ -226,11 +242,13 @@ describe("AgentDevice startup", () => {
   it.effect("keeps a busy daemon from another version that the pinned client leaves running", () =>
     Effect.gen(function* () {
       const previous = { httpPort: 12345, token: "previous-token", version: "0.21.36" };
+
       const { host, runs } = yield* agentFixture(
         () => Effect.succeed(processOutput(1)),
         processOutput(0),
         previous,
       );
+
       const ready = yield* host.ensureAgentReady(() => Effect.void);
       expect(runs.filter((run) => run.args.includes("devices"))).toHaveLength(1);
       expect(ready.agentDevice).toMatchObject({
@@ -245,22 +263,25 @@ describe("AgentDevice startup", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       let health: Ref.Ref<boolean> | undefined;
+
       const previous = {
         httpPort: 12345,
         token: "previous-token",
         pid: process.pid,
         version: "0.21.36",
       };
+
       const { host, stateDir, runs, daemonHealthy } = yield* agentFixture(
         () => (health ? Ref.set(health, false) : Effect.void).pipe(Effect.as(processOutput(1))),
         processOutput(0),
         previous,
       );
+
       health = daemonHealthy;
       const error = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
       expect(runs.filter((run) => run.args.includes("devices"))).toHaveLength(1);
+      expect(error._tag).toBe("AgentDeviceStartError");
       expect(error).toMatchObject({
-        _tag: "AgentDeviceStartError",
         reason: "command_failed",
         exitCode: 1,
       });
@@ -276,13 +297,16 @@ describe("AgentDevice startup", () => {
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-sdk-" });
       const standard = `${home}/Library/Android/sdk`;
       const profile = `${home}/profile-sdk`;
+
       for (const root of [standard, profile]) {
         for (const tool of ["platform-tools/adb", "emulator/emulator"]) {
           yield* fs.makeDirectory(`${root}/${tool.split("/")[0]}`, { recursive: true });
           yield* fs.writeFileString(`${root}/${tool}`, "");
         }
       }
+
       const environment: NodeJS.ProcessEnv = { HOME: home, PATH: "" };
+
       const { host, hub, runs } = yield* agentFixture(
         (stateDir) =>
           fs
@@ -295,6 +319,7 @@ describe("AgentDevice startup", () => {
         undefined,
         environment,
       );
+
       // The desktop shell snapshot updates the server's environment after the host exists.
       environment.ANDROID_HOME = profile;
       hub.running = false;
@@ -303,9 +328,11 @@ describe("AgentDevice startup", () => {
       yield* ready.run("emulator", ["-list-avds"]);
 
       const emulator = `${profile}/emulator/emulator`;
+
       const sdkRuns = runs.filter(
         (run) => run.command === emulator || run.args.includes("devices"),
       );
+
       // Two hub camera probes, the agent-device launch, and the emulator command.
       expect(sdkRuns.map((run) => run.args[0])).toEqual([
         "-help-camera-front",
@@ -313,6 +340,7 @@ describe("AgentDevice startup", () => {
         expect.stringContaining("agent-device"),
         "-list-avds",
       ]);
+
       for (const run of sdkRuns) {
         expect(run.env?.ANDROID_HOME).toBe(profile);
         expect(run.env?.PATH?.split(":")[0]).toBe(`${profile}/platform-tools`);
@@ -326,17 +354,21 @@ describe("AgentDevice startup", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const sdk = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-camera-sdk-" });
+
         for (const tool of ["platform-tools/adb", "emulator/emulator"]) {
           yield* fs.makeDirectory(`${sdk}/${tool.split("/")[0]}`, { recursive: true });
           yield* fs.writeFileString(`${sdk}/${tool}`, "");
         }
+
         const environment: NodeJS.ProcessEnv = { HOME: sdk, PATH: "", ANDROID_HOME: sdk };
+
         const { host, hub } = yield* agentFixture(
           () => Effect.succeed(processOutput(0)),
           processOutput(0),
           undefined,
           environment,
         );
+
         // ensureReady is the hub's first start; the probe ran with the fixture's empty help.
         hub.cameraHelp = "emulated none";
         hub.running = false;
@@ -374,13 +406,14 @@ describe("AgentDevice startup", () => {
           },
         }),
       );
+
       const { host, fs, stateDir } = yield* agentFixture(() => Effect.succeed(result));
       const lock = `${stateDir}/daemon.lock`;
       const legacyOwner = JSON.stringify({ pid: 85669, processStartTime: "old start time" });
       yield* fs.writeFileString(lock, legacyOwner);
       const error = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
+      expect(error._tag).toBe("AgentDeviceStartError");
       expect(error).toMatchObject({
-        _tag: "AgentDeviceStartError",
         reason: "daemon_lock_not_directory",
         exitCode: 1,
         cause: result,
@@ -400,8 +433,8 @@ describe("AgentDevice startup", () => {
       const result = processOutput(2, "invalid JSON", "private credentials");
       const { host, stateDir } = yield* agentFixture(() => Effect.succeed(result));
       const error = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
+      expect(error._tag).toBe("AgentDeviceStartError");
       expect(error).toMatchObject({
-        _tag: "AgentDeviceStartError",
         reason: "command_failed",
         exitCode: 2,
         cause: result,
@@ -419,10 +452,11 @@ describe("AgentDevice startup", () => {
         argumentCount: 3,
         cause: new Error("missing executable"),
       });
+
       const { host } = yield* agentFixture(() => Effect.fail(cause));
       const error = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
+      expect(error._tag).toBe("DeviceHostError");
       expect(error).toMatchObject({
-        _tag: "DeviceHostError",
         step: "starting agent tools",
         cause,
       });
@@ -432,13 +466,16 @@ describe("AgentDevice startup", () => {
   it.effect("uses a registered daemon when reading startup command output fails", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+
       const cause = new ProcessRunner.ProcessReadError({
         command: process.execPath,
         argumentCount: 3,
         stream: "stdout",
         cause: new Error("output read failed after registration"),
       });
+
       let attempts = 0;
+
       const { host } = yield* agentFixture((stateDir) =>
         Effect.gen(function* () {
           attempts++;
@@ -448,9 +485,11 @@ describe("AgentDevice startup", () => {
               JSON.stringify({ httpPort: 12345, token: "test-token" }),
             )
             .pipe(Effect.orDie);
+
           return yield* cause;
         }),
       );
+
       const ready = yield* host.ensureAgentReady(() => Effect.void);
       expect(ready.agentDevice).toMatchObject({
         baseUrl: "http://127.0.0.1:12345",
@@ -479,6 +518,7 @@ describe("AgentDevice startup", () => {
   it.effect("keeps releasing agent sessions while a dead hub fails to restart and after", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+
       const { host, hub } = yield* agentFixture((stateDir) =>
         fs
           .writeFileString(
@@ -487,6 +527,7 @@ describe("AgentDevice startup", () => {
           )
           .pipe(Effect.orDie, Effect.as(processOutput(0))),
       );
+
       yield* host.ensureAgentReady(() => Effect.void);
       hub.running = false;
       hub.spawnFails = true;
@@ -501,12 +542,15 @@ describe("AgentDevice startup", () => {
   it.effect("stops a previous server's daemon with the agent-device version it recorded", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
+
       const { host, fs, baseDir, runs } = yield* agentFixture(
         () => Effect.die("A session that never readies agent tools must not start the daemon"),
         processOutput(0),
         { httpPort: 12345, token: "previous-token", pid: process.pid, version: "0.0.1" },
       );
+
       const olderInstall = path.join(baseDir, "tools", "agent-device", "0.0.1");
+
       const olderEntry = path.join(
         olderInstall,
         "node_modules",
@@ -514,6 +558,7 @@ describe("AgentDevice startup", () => {
         "bin",
         "agent-device.mjs",
       );
+
       yield* fs.makeDirectory(path.dirname(olderEntry), { recursive: true });
       yield* fs.writeFileString(olderEntry, "");
       yield* fs.writeFileString(path.join(olderInstall, ".install-complete"), "0.0.1");
@@ -526,11 +571,13 @@ describe("AgentDevice startup", () => {
   it.effect("stops a previous server's daemon with the current pin when its version is gone", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
+
       const { host, baseDir, stateDir, runs } = yield* agentFixture(
         () => Effect.die("A session that never readies agent tools must not start the daemon"),
         processOutput(0),
         { httpPort: 12345, token: "previous-token", pid: process.pid, version: "0.0.1" },
       );
+
       yield* host.stop;
       expect(runs.find((run) => run.args.includes("daemon"))?.args).toEqual([
         path.join(
@@ -556,11 +603,13 @@ describe("AgentDevice startup", () => {
       // Above the Linux and macOS PID limits, so never a live process.
       const deadPid = 4_194_305;
       const path = yield* Path.Path;
+
       const { host, fs, stateDir, runs } = yield* agentFixture(
         () => Effect.die("A session that never readies agent tools must not start the daemon"),
         processOutput(0),
         { httpPort: 12345, token: "previous-token", pid: deadPid, version: AGENT_DEVICE_VERSION },
       );
+
       yield* host.stop;
       expect(runs.filter((run) => run.args.includes("daemon"))).toEqual([]);
       expect(yield* fs.exists(path.join(stateDir, "daemon.json"))).toBe(false);
@@ -570,6 +619,7 @@ describe("AgentDevice startup", () => {
   it.effect("stops the agent daemon while the hub is still shutting down", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+
       const { host, hub, stateDir, daemonStopRequested } = yield* agentFixture((stateDir) =>
         fs
           .writeFileString(
@@ -578,6 +628,7 @@ describe("AgentDevice startup", () => {
           )
           .pipe(Effect.orDie, Effect.as(processOutput(0))),
       );
+
       yield* host.ensureAgentReady(() => Effect.void);
       const hubExited = yield* Deferred.make<void>();
       hub.cleanup = Deferred.await(hubExited);
@@ -617,6 +668,7 @@ describe("Android SDK availability", () => {
     Effect.gen(function* () {
       const root = "C:\\Users\\test\\AppData\\Local\\Android\\Sdk";
       const probes: string[] = [];
+
       const sdk = yield* LocalDeviceHost.__testing.androidSdk.pipe(
         Effect.provideService(HostProcess.Environment, {
           USERPROFILE: "C:\\Users\\test",
@@ -630,6 +682,7 @@ describe("Android SDK availability", () => {
             exists: (file) =>
               Effect.sync(() => {
                 probes.push(file);
+
                 return file === `${root}\\platform-tools\\adb.exe`;
               }),
             realPath: () => Effect.die("Standard SDK must not resolve PATH executables"),
@@ -637,6 +690,7 @@ describe("Android SDK availability", () => {
         ),
         Effect.provide(NodePath.layerWin32),
       );
+
       expect(sdk).toMatchObject({ root, adb: true });
       expect(probes.filter((file) => !file.startsWith("C:\\Users\\test\\"))).toEqual([]);
     }),
@@ -646,6 +700,7 @@ describe("Android SDK availability", () => {
     Effect.gen(function* () {
       const root = "D:\\Android\\Sdk";
       const resolved: string[] = [];
+
       const sdk = yield* LocalDeviceHost.__testing.androidSdk.pipe(
         Effect.provideService(HostProcess.Environment, {
           USERPROFILE: "C:\\Users\\test",
@@ -662,12 +717,14 @@ describe("Android SDK availability", () => {
             realPath: (file) =>
               Effect.sync(() => {
                 resolved.push(file);
+
                 return `${root}\\platform-tools\\adb.exe`;
               }),
           }),
         ),
         Effect.provide(NodePath.layerWin32),
       );
+
       expect(sdk).toMatchObject({ root, adb: true });
       expect(resolved).toEqual(["C:\\shims\\adb.exe"]);
     }),
@@ -691,6 +748,7 @@ describe("Android SDK availability", () => {
         "/parent/sdk/emulator/emulator",
         "/parent/sdk/cmdline-tools/latest/bin/avdmanager",
       ];
+
       for (const environment of [
         { ANDROID_HOME: "/parent", ANDROID_SDK_ROOT: "/parent/sdk" },
         { ANDROID_HOME: "/parent", PATH: "/parent/sdk/platform-tools" },
@@ -703,6 +761,7 @@ describe("Android SDK availability", () => {
   it.effect("discovers the standard macOS SDK without ANDROID_HOME", () =>
     Effect.gen(function* () {
       const root = "/test/home/Library/Android/sdk";
+
       const reason = yield* diagnose(
         [
           `${root}/platform-tools/adb`,
@@ -711,6 +770,7 @@ describe("Android SDK availability", () => {
         ],
         { HOME: "/test/home" },
       );
+
       expect(reason).toBeNull();
     }),
   );
@@ -723,6 +783,7 @@ it.effect(
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped();
       const stat = yield* fs.stat(directory);
+
       for (const [platform, uid, runtimeDir, type, owner, expected] of [
         ["linux", 1000, undefined, "Directory", 1000, "/run/user/1000"],
         ["linux", 1000, "/custom/runtime", "Directory", 1000, "/custom/runtime"],
@@ -734,6 +795,7 @@ it.effect(
         ["win32", 1000, undefined, "Directory", 1000, undefined],
       ] as const) {
         const environment = { PATH: "/usr/bin", XDG_RUNTIME_DIR: runtimeDir };
+
         const result = yield* LocalDeviceHost.__testing.hubEnvironment(environment).pipe(
           Effect.provideService(HostProcess.Platform, platform),
           Effect.provideService(HostProcess.UserId, uid),
@@ -742,17 +804,20 @@ it.effect(
             FileSystem.makeNoop({
               stat: (path) => {
                 expect(path).toBe("/run/user/1000");
+
                 return Effect.succeed({ ...stat, type, uid: Option.some(owner) });
               },
             }),
           ),
         );
+
         expect(result.XDG_RUNTIME_DIR).toBe(expected);
         expect(result.PATH).toBe("/usr/bin");
         expect(result.FORCE_COLOR).toBe("0");
         expect(result.NO_COLOR).toBe("1");
         expect(environment.XDG_RUNTIME_DIR).toBe(runtimeDir);
       }
+
       const missing = yield* LocalDeviceHost.__testing
         .hubEnvironment({})
         .pipe(
@@ -760,6 +825,7 @@ it.effect(
           Effect.provideService(HostProcess.UserId, 1000),
           Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})),
         );
+
       expect(missing.XDG_RUNTIME_DIR).toBeUndefined();
     }).pipe(
       Effect.scoped,
@@ -819,6 +885,7 @@ it.effect.each([
           run: (input) => {
             expect(input.command).toBe("/sdk/emulator/emulator");
             expect(input.args[0]).toMatch(/^-help-camera-(front|back)$/);
+
             return Effect.succeed(
               processOutput(code, input.args[0] === "-help-camera-front" ? front : back),
             );
@@ -826,6 +893,7 @@ it.effect.each([
         }),
         Effect.provide(NodeServices.layer),
       );
+
     expect(result.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS).toBe(expected);
   }),
 );
@@ -837,6 +905,7 @@ it.effect("keeps local Android and iOS available without ffmpeg", () =>
     yield* fs.makeDirectory(`${baseDir}/bin`);
     yield* fs.writeFileString(`${baseDir}/bin/xcrun`, "#!/bin/sh\nexit 0\n");
     yield* fs.chmod(`${baseDir}/bin/xcrun`, 0o755);
+
     for (const [directory, tool] of [
       ["platform-tools", "adb"],
       ["emulator", "emulator"],
@@ -845,6 +914,7 @@ it.effect("keeps local Android and iOS available without ffmpeg", () =>
       yield* fs.makeDirectory(`${baseDir}/sdk/${directory}`, { recursive: true });
       yield* fs.writeFileString(`${baseDir}/sdk/${directory}/${tool}`, "");
     }
+
     const onTestHost = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       effect.pipe(
         Effect.provideService(HostProcess.Environment, {
@@ -854,6 +924,7 @@ it.effect("keeps local Android and iOS available without ffmpeg", () =>
         }),
         Effect.provideService(HostProcess.Platform, "darwin"),
       );
+
     const host = yield* LocalDeviceHost.make().pipe(
       Effect.provide(Layer.mergeAll(ServerConfig.layerTest(baseDir, baseDir), NetService.layer)),
       onTestHost,
@@ -865,6 +936,7 @@ it.effect("keeps local Android and iOS available without ffmpeg", () =>
         run: () => Effect.die("Platform availability must not probe emulator video"),
       }),
     );
+
     expect((yield* onTestHost(host.summary)).platforms).toEqual([
       { platform: "ios", available: true },
       { platform: "android", available: true },
@@ -886,6 +958,7 @@ it.effect(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-consent-" });
+
       const host = yield* LocalDeviceHost.make().pipe(
         Effect.provide(Layer.mergeAll(ServerConfig.layerTest(baseDir, baseDir), NetService.layer)),
         Effect.provideService(HostProcess.Environment, { HOME: baseDir, PATH: "" }),
@@ -906,10 +979,13 @@ it.effect(
           ),
         ),
       );
+
       expect(yield* host.current).toBeNull();
+
       const error = yield* host
         .ensureReady(() => Effect.die("Must not install without Node"))
         .pipe(Effect.flip, Effect.provideService(HostProcess.IsExecutable, true));
+
       expect(error.message).toContain("Local device support requires Node.js");
       expect(error.message).toContain("Install Node.js");
       yield* host.stop;

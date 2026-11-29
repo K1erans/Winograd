@@ -48,6 +48,7 @@ const make = Effect.gen(function* () {
         WHERE host = ${host} AND repository = ${repository} AND number = ${number}
       `,
   });
+
   const encodeGuide = Schema.encodeEffect(Schema.fromJsonString(PullRequestReviewGuide));
 
   return PullRequestReviewGuideRepository.of({

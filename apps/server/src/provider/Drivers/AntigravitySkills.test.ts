@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 
 import { discoverAntigravitySkills } from "./AntigravitySkills.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -13,15 +14,18 @@ const writeSkill = Effect.fn("writeSkill")(function* (directory: string, content
   yield* fileSystem.makeDirectory(directory, { recursive: true });
   const skillPath = path.join(directory, "SKILL.md");
   yield* fileSystem.writeFileString(skillPath, contents);
+
   return skillPath;
 });
 
 const makeWorkspace = Effect.fn("makeWorkspace")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const temporaryDirectory = yield* fileSystem.makeTempDirectoryScoped({
     prefix: "t3-antigravity-skills-",
   });
+
   return {
     cwd: path.join(temporaryDirectory, "workspace"),
     userHome: path.join(temporaryDirectory, "home"),
@@ -35,10 +39,12 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       const path = yield* Path.Path;
       const input = yield* makeWorkspace();
       const nested = { ...input, cwd: path.join(input.userHome, "AI", "Projects", "Something") };
+
       const skillPath = yield* writeSkill(
         path.join(input.userHome, ".gemini", "config", "skills", "review"),
         "---\nname: review\ndescription: Review changes.\n---\n",
       );
+
       yield* writeSkill(
         path.join(input.userHome, ".agents", "skills", "ignored"),
         "---\nname: ignored\n---\n",
@@ -70,6 +76,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const input = yield* makeWorkspace();
+
       const roots = [
         { directory: path.join(input.userHome, ".gemini", "config", "skills"), scope: "user" },
         { directory: path.join(input.cwd, ".gemini", "skills"), scope: "project" },
@@ -79,14 +86,18 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         },
         { directory: path.join(input.cwd, ".agents", "skills"), scope: "project" },
       ];
+
       const expected = [];
+
       for (const [index, root] of roots.entries()) {
         const name = index === 0 ? "2026" : `review-${index}`;
         const description = index === 1 ? "1.0" : `Review changes in root ${index}.`;
+
         const skillPath = yield* writeSkill(
           path.join(root.directory, name),
           `---\nname: ${name}\ndescription: ${description}\n---\n# Review\n`,
         );
+
         expected.push({ name, description, path: skillPath, scope: root.scope, enabled: true });
       }
 
@@ -102,12 +113,14 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       const profileDirectory = path.join(workspace.userHome, "t3", "providers", "antigravity", "p");
       const plugins = path.join(profileDirectory, "config", "plugins");
       const skill = (name: string) => `---\nname: ${name}\ndescription: From ${name}.\n---\n`;
+
       for (const plugin of ["demo", "off", "solo"]) {
         yield* writeSkill(
           path.join(plugins, plugin, "skills", `${plugin}-skill`),
           skill(`${plugin}-skill`),
         );
       }
+
       // agy adds the manifest's skill paths to skills/: a collection, a skill folder at any
       // depth, or a SKILL.md file. The .antigravity-plugin manifest wins over plugin.json.
       yield* fileSystem.makeDirectory(path.join(plugins, "demo", ".antigravity-plugin"));
@@ -122,6 +135,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         path.join(plugins, "demo", "plugin.json"),
         JSON.stringify({ name: "demo", skills: ["./shadowed"] }),
       );
+
       for (const [folder, name] of [
         ["engineering/collected", "demo-collected"],
         ["skills/cat/listed", "demo-listed"],
@@ -131,6 +145,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       ] as const) {
         yield* writeSkill(path.join(plugins, "demo", folder), skill(name));
       }
+
       yield* fileSystem.writeFileString(path.join(plugins, "off", "plugin.json"), "{}");
       // agy accepts a single path string and a manifest that starts with a byte order mark.
       yield* fileSystem.writeFileString(
@@ -165,12 +180,14 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       const path = yield* Path.Path;
       const workspace = yield* makeWorkspace();
       const plugins = path.join(workspace.profileDirectory, "config", "plugins");
+
       for (const plugin of ["bare", "broken", "spec"]) {
         yield* writeSkill(
           path.join(plugins, plugin, "skills", `${plugin}-skill`),
           `---\nname: ${plugin}-skill\n---\n`,
         );
       }
+
       // An unparseable .antigravity-plugin manifest is not replaced by a valid plugin.json.
       yield* fileSystem.makeDirectory(path.join(plugins, "broken", ".antigravity-plugin"));
       yield* fileSystem.writeFileString(
@@ -203,6 +220,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const input = yield* makeWorkspace();
+
       const roots = [
         path.join(input.userHome, ".gemini", "config", "skills"),
         path.join(input.cwd, ".gemini", "skills"),
@@ -210,6 +228,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         path.join(input.cwd, ".agents", "skills"),
         path.join(input.cwd, ".agent", "skills"),
       ];
+
       for (const [index, root] of roots.entries()) {
         yield* writeSkill(
           path.join(root, `copy-${index}`),
@@ -234,10 +253,12 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       const legacyRoot = path.join(input.cwd, ".agent", "skills");
       yield* writeSkill(agentsRoot, "---\nname: root-skill\n---\n");
       yield* writeSkill(legacyRoot, "---\nname: legacy-root-skill\n---\n");
+
       const child = yield* writeSkill(
         path.join(agentsRoot, "child"),
         "---\nname: child-skill\n---\n",
       );
+
       const legacyChild = yield* writeSkill(
         path.join(legacyRoot, "child"),
         "---\nname: legacy-child-skill\n---\n",
@@ -255,6 +276,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const input = yield* makeWorkspace();
+
       const skillPath = yield* writeSkill(
         path.join(input.cwd, ".agents", "skills", "not-the-name"),
         "---\n---\n# Skill body\n",
@@ -279,6 +301,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const input = yield* makeWorkspace();
+
       const skillPath = yield* writeSkill(
         path.join(input.cwd, ".agents", "skills", "review"),
         "Leading text.---\nname: review\ndescription: null\n---Skill body.",
@@ -296,6 +319,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       const path = yield* Path.Path;
       const input = yield* makeWorkspace();
       const root = path.join(input.cwd, ".agents", "skills");
+
       const invalidSkills = [
         ["plain", "# Missing frontmatter\n"],
         ["broken", "---\nname: [unclosed\n---\n"],
@@ -303,9 +327,11 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         ["wrong-type", "---\nname: invalid\ndescription: {}\n---\n"],
         ["blank-name", '---\nname: " "\n---\n'],
       ] as const;
+
       for (const [name, contents] of invalidSkills) {
         yield* writeSkill(path.join(root, name), contents);
       }
+
       yield* writeSkill(path.join(root, "nested", "deep"), "---\nname: too-deep\n---\n");
       yield* writeSkill(
         path.join(input.cwd, ".claude", "skills", "wrong-provider"),
@@ -314,6 +340,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       yield* fileSystem.makeDirectory(path.join(root, ".not-a-skill"));
       yield* fileSystem.writeFileString(path.join(root, "README.md"), "Not a skill.");
       yield* fileSystem.writeFileString(path.join(root, "SKILL.MD"), "---\nname: uppercase\n---\n");
+
       const skillPath = yield* writeSkill(
         path.join(root, ".native-hidden-skill"),
         "---\nname: native-name\ndescription: >\n  Review the code\n  and run tests.\n---\n",
@@ -342,6 +369,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         "---\nname: [invalid\n---\n",
       );
       const nativeOrder = [" space-copy", "!-copy", "ø-copy", "a-copy"];
+
       for (const name of nativeOrder) {
         yield* writeSkill(path.join(root, name), "---\nname: review\n---\n");
       }
@@ -391,13 +419,16 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       const input = yield* makeWorkspace();
       const root = path.join(input.userHome, ".gemini", "config", "skills");
       const expected = [];
+
       for (let index = 0; index < 9; index += 1) {
         const name = `large-${index}`;
         const description = `Large skill ${index}. ${"y".repeat(2_000)}`;
+
         const skillPath = yield* writeSkill(
           path.join(root, name),
           `---\nname: ${name}\ndescription: ${description}\n---\n${"x".repeat(950_000)}`,
         );
+
         expected.push({ name, description, path: skillPath, scope: "user", enabled: true });
       }
 
@@ -410,10 +441,12 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       const path = yield* Path.Path;
       const input = yield* makeWorkspace();
       const root = path.join(input.cwd, ".agents", "skills");
+
       const largeBodyPath = yield* writeSkill(
         path.join(root, "large-body"),
         `---\nname: large-body\n---\n${"x".repeat(2_000_000)}`,
       );
+
       assert.deepEqual(yield* discoverAntigravitySkills(input), [
         { name: "large-body", path: largeBodyPath, scope: "project", enabled: true },
       ]);
@@ -422,9 +455,11 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         path.join(root, "oversized"),
         `---\nname: oversized\ndescription: ${"x".repeat(1_000_000)}\n---\n`,
       );
+
       const result = yield* discoverAntigravitySkills(input).pipe(Effect.result);
       assert.equal(result._tag, "Failure");
-      if (result._tag === "Failure") {
+
+      if (Result.isFailure(result)) {
         assert.equal(result.failure.reason, "scan-budget-exhausted");
         assert.equal(result.failure.path, skillPath);
       }
@@ -436,6 +471,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       const path = yield* Path.Path;
       const input = yield* makeWorkspace();
       const root = path.join(input.cwd, ".agents", "skills");
+
       for (let index = 0; index < 9; index += 1) {
         yield* writeSkill(
           path.join(root, `large-${index}`),
@@ -445,7 +481,8 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
 
       const result = yield* discoverAntigravitySkills(input).pipe(Effect.result);
       assert.equal(result._tag, "Failure");
-      if (result._tag === "Failure") {
+
+      if (Result.isFailure(result)) {
         assert.equal(result.failure.reason, "scan-budget-exhausted");
         assert.equal(result.failure.path, path.join(root, "large-8", "SKILL.md"));
       }
@@ -461,33 +498,41 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         const input = yield* makeWorkspace();
 
         const sharedSkills = path.join(input.userHome, ".agents", "skills");
+
         const keptPath = yield* writeSkill(
           path.join(sharedSkills, "yagni"),
           "---\nname: yagni\ndescription: Keep it simple.\n---\n",
         );
+
         const experimentalPath = yield* writeSkill(
           path.join(sharedSkills, "experimental-draft"),
           "---\nname: experimental-draft\n---\n",
         );
 
         const inheritedSkills = path.join(input.userHome, "inherited-skills");
+
         const inheritedPath = yield* writeSkill(
           path.join(inheritedSkills, "linter"),
           "---\nname: linter\n---\n",
         );
+
         yield* writeSkill(path.join(inheritedSkills, "skipped"), "---\nname: skipped\n---\n");
         yield* writeSkill(path.join(inheritedSkills, "lint-draft"), "---\nname: lint-draft\n---\n");
 
         const projectSkills = path.join(input.cwd, "tools", "skills");
+
         const projectPath = yield* writeSkill(
           path.join(projectSkills, "deploy"),
           "---\nname: deploy\n---\n",
         );
+
         yield* writeSkill(path.join(projectSkills, "internal"), "---\nname: internal\n---\n");
+
         const releasePath = yield* writeSkill(
           path.join(projectSkills, "public"),
           "---\nname: release\n---\n",
         );
+
         yield* writeSkill(path.join(projectSkills, "excluded"), "---\nname: excluded-root\n---\n");
         const explicitRoot = path.join(projectSkills, "explicit");
         yield* writeSkill(path.join(explicitRoot, "child"), "---\nname: not-discovered\n---\n");

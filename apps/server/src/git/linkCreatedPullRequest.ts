@@ -26,16 +26,22 @@ export function createdPullRequestKey(
   identity: RepositoryIdentity | null | undefined,
 ): CreatedPullRequestKey | null {
   const { status, number, url } = result.pr;
+
   if ((status !== "created" && status !== "opened_existing") || number === undefined || !url) {
     return null;
   }
+
   const parsed = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
+
   if (parsed !== undefined) {
     return { host: parsed.host, repository: parsed.repository, number: parsed.number, url };
   }
+
   const kind = identity?.provider;
   const repository = sourceControlDefinitions.repositorySelector(identity);
+
   if (!identity || kind === undefined || repository === null) return null;
+
   return {
     host: sourceControlDefinitions.changeRequestHost(identity, kind),
     repository: repository.toLowerCase(),
@@ -70,15 +76,19 @@ export const linkCreatedPullRequest: <E>(input: {
     const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
     const engine = yield* Orchestrator.OrchestratorV2;
     const projects = yield* ProjectService.ProjectService;
+
     const thread = yield* engine
       .getThreadShell(input.threadId)
       .pipe(Effect.map(Option.fromNullishOr));
+
     if (Option.isNone(thread)) return;
     const project = Option.getOrUndefined(yield* projects.getShell(thread.value.projectId));
+
     const key = createdPullRequestKey(
       input.result,
       (yield* identities.resolve(input.cwd)) ?? project?.repositoryIdentity,
     );
+
     if (key === null) return;
     const commandId = yield* input.commandId;
     yield* engine
@@ -95,7 +105,8 @@ export const linkCreatedPullRequest: <E>(input: {
     effect.pipe(
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
-          ? Effect.failCause(cause as Cause.Cause<never>)
+          ? // SAFETY: an interrupt-only cause holds no typed failures, so its error type is empty.
+            Effect.failCause(cause as Cause.Cause<never>)
           : Effect.logWarning("failed to link created pull request to thread", {
               threadId: input.threadId,
             }),

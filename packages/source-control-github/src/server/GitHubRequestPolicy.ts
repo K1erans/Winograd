@@ -3,6 +3,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -17,8 +18,10 @@ import * as Result from "effect/Result";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
+import { Predicate } from "effect";
 
 const DEFAULT_TIMEOUT = Duration.seconds(30);
+
 /** GitHub's secondary limits penalize concurrent bursts. */
 const CONCURRENCY = 8;
 const REQUEST_HEADERS = { "x-github-api-version": "2022-11-28", "user-agent": "t3code" };
@@ -77,6 +80,7 @@ export class GitHubApiNotFoundError extends Schema.TaggedError<GitHubApiNotFound
   override get message(): string {
     const missing =
       "GitHub could not find the requested resource, or the credential cannot see it.";
+
     return this.githubErrors !== undefined && this.githubErrors.length > 0
       ? `${missing} GitHub said: ${this.githubErrors.join("; ")}`
       : missing;
@@ -110,35 +114,65 @@ export type GitHubApiError =
   | GitHubApiResponseError
   | SourceControlRateLimit.SourceControlRateLimitPausedError;
 
-export function gitHubApiUrls(host: string): { readonly rest: string; readonly graphql: string } {
+export interface GitHubApiUrls {
+  readonly rest: string;
+  readonly graphql: string;
+}
+
+export function gitHubApiUrls(host: string): GitHubApiUrls {
   const normalized = normalizeHost(host);
+
   if (normalized === "github.com") {
     return { rest: "https://api.github.com", graphql: "https://api.github.com/graphql" };
   }
+
   if (normalized.endsWith(".ghe.com")) {
     return {
       rest: `https://api.${normalized}`,
       graphql: `https://api.${normalized}/graphql`,
     };
   }
+
   return { rest: `https://${normalized}/api/v3`, graphql: `https://${normalized}/api/graphql` };
+}
+
+interface RateLimitSpanAttributes {
+  "github.ratelimit.limit"?: number;
+  "github.ratelimit.remaining"?: number;
+  "github.ratelimit.used"?: number;
+  "github.ratelimit.reset"?: number;
+  "github.ratelimit.resource"?: string;
 }
 
 function rateLimitAttributes(
   headers: Readonly<Record<string, string | undefined>>,
-): Record<string, number | string> {
-  const attributes: Record<string, number | string> = {};
-  for (const [header, name] of [
-    ["x-ratelimit-limit", "github.ratelimit.limit"],
-    ["x-ratelimit-remaining", "github.ratelimit.remaining"],
-    ["x-ratelimit-used", "github.ratelimit.used"],
-    ["x-ratelimit-reset", "github.ratelimit.reset"],
-  ] as const) {
-    const value = Number(headers[header]);
-    if (headers[header] !== undefined && Number.isFinite(value)) attributes[name] = value;
-  }
+): RateLimitSpanAttributes {
+  const attributes: RateLimitSpanAttributes = {};
+
+  const numericHeader = (name: string) => {
+    const raw = headers[name];
+    const value = Number(raw);
+
+    return raw !== undefined && Number.isFinite(value) ? value : undefined;
+  };
+
+  const limit = numericHeader("x-ratelimit-limit");
+
+  if (limit !== undefined) attributes["github.ratelimit.limit"] = limit;
+  const remaining = numericHeader("x-ratelimit-remaining");
+
+  if (remaining !== undefined) attributes["github.ratelimit.remaining"] = remaining;
+  const used = numericHeader("x-ratelimit-used");
+
+  if (used !== undefined) attributes["github.ratelimit.used"] = used;
+  const reset = numericHeader("x-ratelimit-reset");
+
+  if (reset !== undefined) attributes["github.ratelimit.reset"] = reset;
+
   const resource = headers["x-ratelimit-resource"];
+
   if (resource !== undefined) attributes["github.ratelimit.resource"] = resource;
+
   return attributes;
 }
 
@@ -147,8 +181,10 @@ function retryAtFrom(
   now: number,
 ): number | undefined {
   const fromRetryAfter = SourceControlRateLimit.retryAtFromHeader(headers["retry-after"], now);
+
   if (fromRetryAfter !== undefined) return fromRetryAfter;
   const reset = Number(headers["x-ratelimit-reset"]) * 1_000;
+
   return Number.isFinite(reset) && reset > now ? reset : undefined;
 }
 
@@ -160,10 +196,14 @@ function retryAtFrom(
 export function isRateLimited(input: {
   readonly status: number;
   readonly headers: Readonly<Record<string, string | undefined>>;
-  readonly graphqlErrors?: ReadonlyArray<{ readonly type?: unknown; readonly message?: unknown }>;
+  readonly graphqlErrors?: ReadonlyArray<{
+    readonly type?: unknown;
+    readonly message?: string | undefined;
+  }>;
   readonly body?: string;
 }): boolean {
   const { status, headers, graphqlErrors: errors } = input;
+
   return (
     status === 429 ||
     (errors !== undefined &&
@@ -171,7 +211,7 @@ export function isRateLimited(input: {
         errors.some(
           (error) =>
             error.type === "RATE_LIMITED" ||
-            (typeof error.message === "string" &&
+            (Predicate.isString(error.message) &&
               /rate limit (already )?exceeded/i.test(error.message)),
         ))) ||
     (status === 403 &&
@@ -181,23 +221,42 @@ export function isRateLimited(input: {
   );
 }
 
-function namesLimit(text: unknown): boolean {
-  return typeof text === "string" && /rate limit|abuse detection mechanism/i.test(text);
+function namesLimit(text: string | undefined): boolean {
+  return text !== undefined && /rate limit|abuse detection mechanism/i.test(text);
 }
 
-export type GitHubAnswer<A> = {
-  readonly status: number | undefined;
-  readonly headers: Readonly<Record<string, string | undefined>>;
-} & (
-  | {
-      readonly _tag: "Ok";
-      readonly value: A;
-      /** GitHub left part of the answer out as not found or forbidden for this credential. */
-      readonly withheld?: boolean;
-    }
-  | { readonly _tag: "RateLimited" | "Unauthorized" | "NotFound" }
-  | { readonly _tag: "Failed"; readonly messages?: ReadonlyArray<string> | undefined }
-);
+export type GitHubAnswer<A> = Data.TaggedEnum<{
+  readonly Ok: {
+    readonly status: number | undefined;
+    readonly headers: Readonly<Record<string, string | undefined>>;
+    readonly value: A;
+    /** GitHub left part of the answer out as not found or forbidden for this credential. */
+    readonly withheld?: boolean;
+  };
+  readonly RateLimited: {
+    readonly status: number | undefined;
+    readonly headers: Readonly<Record<string, string | undefined>>;
+  };
+  readonly Unauthorized: {
+    readonly status: number | undefined;
+    readonly headers: Readonly<Record<string, string | undefined>>;
+  };
+  readonly NotFound: {
+    readonly status: number | undefined;
+    readonly headers: Readonly<Record<string, string | undefined>>;
+  };
+  readonly Failed: {
+    readonly status: number | undefined;
+    readonly headers: Readonly<Record<string, string | undefined>>;
+    readonly messages?: ReadonlyArray<string> | undefined;
+  };
+}>;
+
+interface GitHubAnswerDefinition extends Data.TaggedEnum.WithGenerics<1> {
+  readonly taggedEnum: GitHubAnswer<this["A"]>;
+}
+
+export const GitHubAnswer = Data.taggedEnum<GitHubAnswerDefinition>();
 
 export interface GitHubRequest {
   readonly host: string;
@@ -249,24 +308,31 @@ interface ChosenCredential extends GitHubHeldCredential {
   readonly fromApp: boolean;
 }
 
+type AttemptOutcome<A> = Data.TaggedEnum<{
+  readonly Retry: { readonly with: ChosenCredential };
+  readonly Done: { readonly value: A };
+}>;
+
+interface AttemptOutcomeDefinition extends Data.TaggedEnum.WithGenerics<1> {
+  readonly taggedEnum: AttemptOutcome<this["A"]>;
+}
+
+const AttemptOutcome = Data.taggedEnum<AttemptOutcomeDefinition>();
+
 /**
  * The app reaches only repositories where it is installed. A not-found or "not accessible by
  * integration" answer to its token is worth one more try with the user's own credential.
  */
 function refusedToApp<A>(answer: GitHubAnswer<A>): boolean {
-  switch (answer._tag) {
-    case "NotFound":
-      return true;
-    case "Ok":
-      return answer.withheld === true;
-    case "Failed":
-      return (
-        answer.status === 403 &&
-        (answer.messages ?? []).some((message) => /not accessible by integration/i.test(message))
-      );
-    default:
-      return false;
-  }
+  return GitHubAnswer.$match(answer, {
+    NotFound: () => true,
+    Ok: (ok) => ok.withheld === true,
+    Failed: (failed) =>
+      failed.status === 403 &&
+      (failed.messages ?? []).some((message) => /not accessible by integration/i.test(message)),
+    RateLimited: () => false,
+    Unauthorized: () => false,
+  });
 }
 
 /** @public */
@@ -291,7 +357,9 @@ export const make = Effect.gen(function* () {
     "GitHubRest.appCredential",
   )(function* (host) {
     const token = yield* appSignIn.token(normalizeHost(host));
+
     if (Option.isNone(token)) return Option.none();
+
     return Option.some({
       source: "app" as const,
       token: Redacted.make(token.value),
@@ -301,18 +369,26 @@ export const make = Effect.gen(function* () {
 
   const choose = Effect.fn("GitHubRest.credential")(function* (host: string, personal: boolean) {
     const pinned = yield* PinnedGitHubCredential;
+
     if (pinned !== null) {
       if (pinned.host !== host) {
         return yield* new GitHubApiAuthenticationError({ host, operation: "credential" });
       }
-      return {
-        token: pinned.token,
-        fingerprint: pinned.credentialFingerprint,
-        ...(pinned.source === undefined ? {} : { source: pinned.source }),
-        fromApp: false,
-      } satisfies ChosenCredential;
+
+      return (
+        pinned.source === undefined
+          ? { token: pinned.token, fingerprint: pinned.credentialFingerprint, fromApp: false }
+          : {
+              token: pinned.token,
+              fingerprint: pinned.credentialFingerprint,
+              source: pinned.source,
+              fromApp: false,
+            }
+      ) satisfies ChosenCredential;
     }
+
     const saved = yield* credentials.saved(host);
+
     if (Option.isSome(saved)) {
       return {
         token: saved.value.token,
@@ -321,23 +397,25 @@ export const make = Effect.gen(function* () {
         fromApp: false,
       };
     }
+
     if (personal) return yield* personalCredential(host);
     const app = yield* Effect.result(appCredential(host));
+
     // An app session that cannot refresh right now steps aside for the user's own credential.
     if (Result.isFailure(app)) {
       return yield* personalCredential(host).pipe(Effect.mapError(() => app.failure));
     }
+
     if (Option.isNone(app.success)) return yield* personalCredential(host);
+
     return { ...app.success.value, fromApp: true } satisfies ChosenCredential;
   });
 
   const credential: GitHubRequestPolicy["Service"]["credential"] = (host, options) =>
     choose(normalizeHost(host), options?.personal === true).pipe(
-      Effect.map(({ token, fingerprint, source }) => ({
-        token,
-        fingerprint,
-        ...(source === undefined ? {} : { source }),
-      })),
+      Effect.map(({ token, fingerprint, source }) =>
+        source === undefined ? { token, fingerprint } : { token, fingerprint, source },
+      ),
     );
 
   // The REST/GraphQL transport span owns request and quota metadata.
@@ -366,43 +444,49 @@ export const make = Effect.gen(function* () {
       held: ChosenCredential,
     ) {
       yield* quota.observe(host, answer.headers);
-      yield* Effect.annotateCurrentSpan({
-        ...(answer.status === undefined ? {} : { "http.response.status_code": answer.status }),
-        ...rateLimitAttributes(answer.headers),
-      });
-      switch (answer._tag) {
-        case "Ok":
-          yield* limits.recordSuccess({ ...key, lease });
-          return answer.value;
-        case "RateLimited": {
-          const retryAt = retryAtFrom(answer.headers, yield* Clock.currentTimeMillis);
+      yield* Effect.annotateCurrentSpan(
+        answer.status === undefined
+          ? { ...rateLimitAttributes(answer.headers) }
+          : { "http.response.status_code": answer.status, ...rateLimitAttributes(answer.headers) },
+      );
+
+      return yield* GitHubAnswer.$match(answer, {
+        Ok: (ok) => limits.recordSuccess({ ...key, lease }).pipe(Effect.as(ok.value)),
+        RateLimited: Effect.fnUntraced(function* (rateLimited) {
+          const retryAt = retryAtFrom(rateLimited.headers, yield* Clock.currentTimeMillis);
           yield* limits.recordRateLimit({ ...key, lease, retryAt });
-          yield* Effect.annotateCurrentSpan({
-            "github.rate_limited": true,
-            ...(retryAt === undefined ? {} : { "github.retry_at": retryAt }),
-          });
-          return yield* new GitHubApiRateLimitError({
-            ...context,
-            ...(retryAt === undefined ? {} : { retryAt }),
-          });
-        }
-        case "Unauthorized":
+          yield* Effect.annotateCurrentSpan(
+            retryAt === undefined
+              ? { "github.rate_limited": true }
+              : { "github.rate_limited": true, "github.retry_at": retryAt },
+          );
+
+          return yield* new GitHubApiRateLimitError(
+            retryAt === undefined ? { ...context } : { ...context, retryAt },
+          );
+        }),
+        Unauthorized: Effect.fnUntraced(function* () {
           // The source may hold a newer token than the one that was refused.
           yield* appSignIn.invalidate(host, Redacted.value(held.token));
           yield* credentials.invalidate(host);
+
           return yield* new GitHubApiAuthenticationError(context);
-        case "NotFound":
-          return yield* new GitHubApiNotFoundError({
-            ...context,
-            ...(held.source === undefined ? {} : { credential: held.source }),
-          });
-        case "Failed":
-          return yield* new GitHubApiResponseError({
-            ...context,
-            status: answer.status ?? 200,
-            ...(answer.messages === undefined ? {} : { githubErrors: answer.messages }),
-          });
-      }
+        }),
+        NotFound: () =>
+          Effect.fail(
+            new GitHubApiNotFoundError(
+              held.source === undefined ? { ...context } : { ...context, credential: held.source },
+            ),
+          ),
+        Failed: (failed) =>
+          Effect.fail(
+            new GitHubApiResponseError(
+              failed.messages === undefined
+                ? { ...context, status: failed.status ?? 200 }
+                : { ...context, status: failed.status ?? 200, githubErrors: failed.messages },
+            ),
+          ),
+      });
     });
 
     /** One send under `held`; `Retry` hands an app-refused request to the user's credential. */
@@ -423,6 +507,7 @@ export const make = Effect.gen(function* () {
                   }),
                 ),
               );
+
             // One deadline covers the headers and the body: a host that answers headers and then
             // stalls must not hold a shared slot for undici's own five-minute body timeout.
             const answer = yield* send(
@@ -437,16 +522,20 @@ export const make = Effect.gen(function* () {
                   ),
               }),
             );
+
             if (held.fromApp && refusedToApp(answer)) {
               const personal = yield* Effect.option(personalCredential(host));
+
               if (Option.isSome(personal)) {
                 yield* quota.observe(host, answer.headers);
                 yield* limits.recordSuccess({ ...key, lease });
                 yield* Effect.annotateCurrentSpan({ "github.app_refused": true });
-                return { _tag: "Retry", with: personal.value } as const;
+
+                return AttemptOutcome.Retry<A>({ with: personal.value });
               }
             }
-            return { _tag: "Done", value: yield* settle(lease, answer, held) } as const;
+
+            return AttemptOutcome.Done<A>({ value: yield* settle(lease, answer, held) });
           }),
         )
         // The rate-limit scope follows the credential, so a pause on one account never blocks another.
@@ -456,9 +545,11 @@ export const make = Effect.gen(function* () {
 
     // Only an app credential is handed on, so this runs at most twice.
     let held = yield* choose(host, false);
+
     while (true) {
       const outcome = yield* attempt(held);
-      if (outcome._tag === "Done") return outcome.value;
+
+      if (AttemptOutcome.$is("Done")(outcome)) return outcome.value;
       held = outcome.with;
     }
   });

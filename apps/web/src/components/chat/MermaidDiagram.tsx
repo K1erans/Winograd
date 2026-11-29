@@ -7,9 +7,11 @@ import { serializeCodeBlockToMarkdown } from "../../markdown-clipboard";
 import { Button } from "../ui/button";
 
 type Pele = typeof import("pele/lazy");
+
 type PeleLoad = { readonly status: "loaded"; readonly pele: Pele } | { readonly status: "failed" };
 
 let coreLoad: Promise<PeleLoad> | null = null;
+
 // Each diagram type is its own chunk, so a chat with one flowchart loads only
 // the flowchart parser and layout.
 const diagramLoads = new Map<DiagramType, Promise<PeleLoad>>();
@@ -19,11 +21,13 @@ function loadCore(): Promise<PeleLoad> {
     (pele): PeleLoad => ({ status: "loaded", pele }),
     (): PeleLoad => ({ status: "failed" }),
   );
+
   return coreLoad;
 }
 
 function loadDiagramType(pele: Pele, type: DiagramType): Promise<PeleLoad> {
   let load = diagramLoads.get(type);
+
   if (!load) {
     load = pele.load(type).then(
       (): PeleLoad => ({ status: "loaded", pele }),
@@ -31,6 +35,7 @@ function loadDiagramType(pele: Pele, type: DiagramType): Promise<PeleLoad> {
     );
     diagramLoads.set(type, load);
   }
+
   return load;
 }
 
@@ -51,11 +56,14 @@ function loadMath(): Promise<MathResolver | null> {
     ({ default: katex }) => {
       const typeset = new Map<string, ReturnType<MathResolver>>();
       let probe: HTMLDivElement | null = null;
+
       // Pele calls this on every layout, including resizes.
       return (tex, size) => {
         const key = `${size}:${tex}`;
+
         if (typeset.has(key)) return typeset.get(key);
         let markup: ReturnType<MathResolver> = null;
+
         try {
           if (!probe) {
             probe = document.createElement("div");
@@ -63,6 +71,7 @@ function loadMath(): Promise<MathResolver | null> {
               "position:absolute;left:-9999px;visibility:hidden;display:inline-block;white-space:nowrap";
             document.body.append(probe);
           }
+
           probe.style.fontSize = `${size}px`;
           probe.innerHTML = katex.renderToString(tex, {
             displayMode: true,
@@ -77,6 +86,7 @@ function loadMath(): Promise<MathResolver | null> {
           const expression = probe.querySelector("math");
           // The annotation repeats the TeX source; the sanitizer would keep its text.
           expression?.querySelector("annotation")?.remove();
+
           if (expression) {
             const { width, height } = expression.getBoundingClientRect();
             markup = { html: expression.outerHTML, width, height };
@@ -84,12 +94,15 @@ function loadMath(): Promise<MathResolver | null> {
         } catch {
           // Unsupported TeX stays readable as its source.
         }
+
         typeset.set(key, markup);
+
         return markup;
       };
     },
     () => null,
   );
+
   return mathLoad;
 }
 
@@ -121,6 +134,7 @@ const KATEX_MATHML_TAGS = new Set([
   "munder",
   "munderover",
 ]);
+
 // Presentation attributes KaTeX sets on those elements. The profiles already
 // cover class, style, width, height, display, and xmlns.
 const KATEX_MATHML_ATTRIBUTES = new Set([
@@ -159,6 +173,7 @@ let purifier: ReturnType<typeof DOMPurify> | null = null;
 // could navigate, run script, or fetch remote content.
 function sanitizeDiagramSvg(svg: string): Node {
   purifier ??= DOMPurify(window);
+
   return purifier.sanitize(svg, {
     FORBID_ATTR: ["href", "xlink:href", "src", "srcset"],
     FORBID_TAGS: ["a", "image", "foreignObject", "style"],
@@ -170,6 +185,7 @@ function sanitizeDiagramSvg(svg: string): Node {
 // Pele puts MathML labels in a <foreignObject> with an HTML <div> around them.
 function sanitizeMathDiagramSvg(svg: string): Node {
   purifier ??= DOMPurify(window);
+
   return purifier.sanitize(svg, {
     // DOMPurify still only accepts <math> under an HTML parent and checks every
     // MathML child's namespace.
@@ -205,18 +221,24 @@ let expandedImageUrl: string | null = null;
  * save and copy actions fetch through.
  */
 function diagramImageUrl(svg: SVGSVGElement): string {
+  // SAFETY: a deep clone of an SVGSVGElement is an SVGSVGElement.
   const element = svg.cloneNode(true) as SVGSVGElement;
   const computed = getComputedStyle(svg);
+
   for (const name of PELE_COLOR_VARIABLES) {
     const value = computed.getPropertyValue(name).trim();
+
     if (value) element.style.setProperty(name, value);
   }
+
   element.style.maxWidth = "none";
   element.style.backgroundColor = getComputedStyle(document.body).backgroundColor;
+
   if (expandedImageUrl) URL.revokeObjectURL(expandedImageUrl);
   expandedImageUrl = URL.createObjectURL(
     new Blob([new XMLSerializer().serializeToString(element)], { type: "image/svg+xml" }),
   );
+
   return expandedImageUrl;
 }
 
@@ -239,6 +261,7 @@ export function MermaidDiagram({
   // Re-created, and so remounted, whenever the renderer, math support or source changes.
   const mountDiagram = (container: HTMLSpanElement) => {
     if (load.status !== "loaded") return;
+
     const mounted = load.pele.mount(container, trimmedSource, {
       links: false,
       images: false,
@@ -252,6 +275,7 @@ export function MermaidDiagram({
           error instanceof Error ? error.message : gt("The diagram could not be rendered."),
         ),
     });
+
     return () => mounted.destroy();
   };
 
@@ -262,6 +286,7 @@ export function MermaidDiagram({
         source={source}
         onRetry={() => {
           if (core.status === "failed") coreLoad = null;
+
           if (type) diagramLoads.delete(type);
           setAttempt((attempt) => attempt + 1);
         }}
@@ -283,6 +308,7 @@ export function MermaidDiagram({
         className="block w-full cursor-zoom-in rounded-md focus-visible:outline-2 focus-visible:outline-ring"
         onClick={(event) => {
           const svg = event.currentTarget.querySelector("svg");
+
           if (svg) onExpand(diagramImageUrl(svg));
         }}
       >

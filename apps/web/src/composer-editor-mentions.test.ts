@@ -14,6 +14,7 @@ const terminalReference = formatTerminalContextReference({
   lineStart: 3,
   lineEnd: 4,
 });
+
 const terminalSegment = {
   type: "context-reference" as const,
   kind: "terminal",
@@ -87,11 +88,13 @@ describe("splitPromptIntoComposerSegments", () => {
 
   it("keeps multiple assistant citations atomic next to punctuation and Unicode", () => {
     const source = serializeAssistantCitation(citation);
+
     const otherCitation = {
       ...citation,
       messageId: MessageId.make("message-2"),
       text: "A second quote",
     };
+
     const otherSource = serializeAssistantCitation(otherCitation);
 
     expect(splitPromptIntoComposerSegments(`前(${source}),${otherSource}後`)).toEqual([
@@ -126,6 +129,7 @@ describe("splitPromptIntoComposerSegments", () => {
 
   it("parses citations alongside file mentions, skills, and context references", () => {
     const source = serializeAssistantCitation(citation);
+
     const reference = formatTerminalContextReference({
       id: "ctx-1",
       terminalLabel: "Terminal 1",

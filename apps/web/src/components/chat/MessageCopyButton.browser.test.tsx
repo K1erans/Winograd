@@ -11,10 +11,12 @@ it("explains a denied clipboard write and lets the same message be copied again"
       <MessageCopyButton text="A message to copy" />
     </AnchoredToastProvider>,
   );
+
   using _write = vi
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValueOnce(new DOMException("Clipboard access denied", "NotAllowedError"))
     .mockResolvedValue(undefined);
+
   using _console = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
   const copy = screen.getByRole("button", { name: "Copy message" });

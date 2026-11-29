@@ -22,6 +22,7 @@ const D2_SVG =
 
 function ImagePreviewOpener() {
   const [open, setOpen] = useState(false);
+
   return (
     <>
       <button type="button" onClick={() => setOpen(true)}>
@@ -46,13 +47,16 @@ describe("ExpandedImageDialog", () => {
       // The opener renders no links and reads no route.
       router: false,
     });
+
     const opener = screen.getByRole("button", { name: "Open preview" });
+
     if (c.opener === "mouse") {
       await userEvent.click(opener);
     } else {
       await userEvent.keyboard("{Tab}");
       await userEvent.keyboard("{Enter}");
     }
+
     await expect.element(page.getByRole("button", { name: "Close image preview" })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     await expect.element(opener).toHaveFocus();
@@ -64,6 +68,7 @@ describe("ExpandedImageDialog", () => {
     async (path) => {
       const src = URL.createObjectURL(new Blob([D2_SVG], { type: "image/svg+xml" }));
       using _src = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+
       await using screen = await render(
         <ExpandedImageDialog
           preview={{
@@ -97,6 +102,7 @@ describe("ExpandedImageDialog", () => {
 
   it("Escape closes a popup opened inside the dialog before the dialog", async () => {
     const onClose = vi.fn();
+
     await using screen = await render(
       <ExpandedImageDialog
         preview={{ images: [{ src: PIXEL, name: "shot.png", source: snapShotSource }], index: 0 }}
@@ -114,6 +120,7 @@ describe("ExpandedImageDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
 
     // Focus returns to the popup's trigger and opens its tooltip; leave it for a plain control.
+    // SAFETY: getByRole("button") resolves to an HTML button element.
     (screen.getByRole("button", { name: "Close image preview" }).element() as HTMLElement).focus();
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
@@ -123,6 +130,7 @@ describe("ExpandedImageDialog", () => {
     const canvas = document.createElement("canvas");
     canvas.width = 1600;
     canvas.height = 1200;
+
     await using screen = await render(
       <ExpandedImageDialog
         preview={{ images: [{ src: canvas.toDataURL(), name: "large.png" }], index: 0 }}
@@ -131,27 +139,36 @@ describe("ExpandedImageDialog", () => {
       // The dialog renders no links and reads no route.
       { router: false },
     );
+
     const viewportLocator = screen.getByRole("region", { name: "large.png, zoomable image" });
+    // SAFETY: role locators resolve to rendered HTML elements.
     const viewport = viewportLocator.element() as HTMLElement;
+    // SAFETY: role locators resolve to rendered HTML elements.
     const image = screen.getByRole("img", { name: "large.png" }).element() as HTMLElement;
     await vi.waitFor(() => expect(image.style.width).not.toBe(""));
     const fitWidth = image.getBoundingClientRect().width;
     const wheels: { ctrlKey: boolean; canceled: boolean }[] = [];
+
     const recordWheel = (event: WheelEvent) =>
       wheels.push({ ctrlKey: event.ctrlKey, canceled: event.defaultPrevented });
+
     document.addEventListener("wheel", recordWheel);
+
     using _wheelListener = {
       [Symbol.dispose]: () => document.removeEventListener("wheel", recordWheel),
     };
+
     // Wheels land on the viewport's center; this is the image fraction under it.
     const pointerFraction = () => {
       const viewportBounds = viewport.getBoundingClientRect();
       const imageBounds = image.getBoundingClientRect();
+
       return {
         x: (viewportBounds.left + viewportBounds.width / 2 - imageBounds.left) / imageBounds.width,
         y: (viewportBounds.top + viewportBounds.height / 2 - imageBounds.top) / imageBounds.height,
       };
     };
+
     const ctrlWheel = async (deltaY: number) => {
       await userEvent.keyboard("{Control>}");
       await userEvent.wheel(viewportLocator, { delta: { y: deltaY } });
@@ -175,6 +192,7 @@ describe("ExpandedImageDialog", () => {
         expect(Math.sign(viewport.scrollTop - scrollTop)).toBe(Math.sign(delta.y));
       });
     };
+
     await pan({ x: 60, y: 0 });
     await pan({ x: 0, y: 60 });
     await pan({ x: -40, y: -40 });

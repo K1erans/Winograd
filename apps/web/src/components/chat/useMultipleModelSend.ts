@@ -32,7 +32,6 @@ import {
   boundAttachmentIds,
   type ComposerSendSnapshot,
   deriveComposerSendTitle,
-  type makeThreadErrorSetter,
   withMessageContext,
 } from "../ChatView.logic";
 import {
@@ -44,6 +43,12 @@ import {
   startFanoutThread,
 } from "./chatViewSend";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
+import { Predicate, type Types } from "effect";
+import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
+
+type PrepareWorktreeInput = NonNullable<
+  NonNullable<StartThreadTurnInput["bootstrap"]>["prepareWorktree"]
+>;
 
 interface MultipleModelSendInput {
   readonly environmentId: EnvironmentId;
@@ -57,7 +62,7 @@ interface MultipleModelSendInput {
   readonly startFromOrigin: boolean;
   readonly worktreeRepositories: ReadonlyArray<{ readonly path: string }> | undefined;
   readonly resetLocalDispatch: ReturnType<typeof useLocalDispatchState>["resetLocalDispatch"];
-  readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
+  readonly setThreadError: (threadId: ThreadId | null, error: string | null) => void;
 }
 
 /**
@@ -80,12 +85,16 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     resetLocalDispatch,
     setThreadError,
   } = input;
+
   const navigate = useNavigate();
+
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
+
   const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
+
   const { sendInFlight: sendInFlightRef, uncertainSubmissions: uncertainSubmissionsRef } =
     draftSendState(routeThreadKey);
 
@@ -127,29 +136,38 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     let releasedComposer = false;
     let canRestoreDraft = () => false;
     let startedCount = 0;
+
     // Anything thrown here (an attachment the server can no longer take)
     // fails every selection; the draft restore below still runs.
     const sendResult = await settlePromise(async () => {
       const attachments = await attachmentsPromise;
+
       if (draftChangedDuringPreparation())
         throw new Error(
           m(msg("Draft changed while preparing this message. Review it and send again.")),
         );
       const fileBlockReason = readFileBlockReason();
+
       if (fileBlockReason !== null) throw new Error(fileBlockReason);
+
       const context = buildOutgoingMessageContext(
         boundAttachmentIds(attachments, attachmentsSnapshot),
       );
+
       const title = deriveComposerSendTitle(sendSnapshot);
       clearComposerDraftContent(composerDraftTarget);
+
       if (currentRouteThreadKeyRef.current === routeThreadKey) {
         promptRef.current = "";
         composerRef.current?.resetCursorState();
       }
+
       clearedDraft = true;
+
       const clearedDraftSnapshot = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
+
       const submittedSelections = appAtomRegistry.get(fanoutSelectionsAtom);
       canRestoreDraft = () =>
         currentRouteThreadKeyRef.current === routeThreadKey &&
@@ -158,6 +176,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
           clearedDraftSnapshot &&
         appAtomRegistry.get(fanoutSelectionsAtom) === submittedSelections;
       setThreadError(threadId, null);
+
       const starts = Promise.all(
         targets.map(async (target) => {
           const started = await startFanoutThread({
@@ -172,6 +191,16 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
             model: target.selection.model,
             uncertainSubmissions: uncertainSubmissionsRef.current,
             start: (targetThreadId) => {
+              const prepareWorktree: Types.Mutable<PrepareWorktreeInput> = {
+                projectCwd: project.workspaceRoot,
+                baseBranch: branch,
+                requireWorktree: true,
+              };
+
+              if (startFromOrigin) prepareWorktree.startFromOrigin = true;
+
+              if (worktreeRepositories) prepareWorktree.repositories = worktreeRepositories;
+
               return startThreadTurn({
                 environmentId,
                 input: {
@@ -200,13 +229,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                       worktreePath: null,
                       createdAt: createdAt,
                     },
-                    prepareWorktree: {
-                      projectCwd: project.workspaceRoot,
-                      baseBranch: branch,
-                      requireWorktree: true,
-                      ...(startFromOrigin ? { startFromOrigin: true } : {}),
-                      ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
-                    },
+                    prepareWorktree,
                     runSetupScript: true,
                   },
                   createdAt: createdAt,
@@ -219,14 +242,17 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                 params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
               }),
           });
+
           if (started) startedCount += 1;
           else failedSelections.push(target.selection);
         }),
       );
+
       sendInFlightRef.current = false;
       resetLocalDispatch();
       releasedComposer = true;
       await starts;
+
       if (startedCount > 0) {
         toastManager.add(
           stackedThreadToast({
@@ -240,19 +266,24 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
           }),
         );
       }
+
       if (failedSelections.length === 0 && usesAttachmentUploads) {
         releaseDraftAttachments(attachmentsSnapshot);
       }
     });
-    if (sendResult._tag === "Failure") {
+
+    if (Predicate.isTagged(sendResult, "Failure")) {
       const error = squashAtomCommandFailure(sendResult);
       failedSelections.push(...selections);
       setThreadError(threadId, thrownErrorMessage(error, m) ?? m(msg("Failed to send messages.")));
     }
+
     const restoreFailedDraft = () => {
       appAtomRegistry.set(fanoutSelectionsAtom, failedSelections);
+
       if (clearedDraft) {
         restoreComposerDraft(composerDraftTarget, sendSnapshot);
+
         if (composerRef.current && currentRouteThreadKeyRef.current === routeThreadKey) {
           promptRef.current = sendSnapshot.draftText;
           composerRef.current.resetCursorState({
@@ -266,6 +297,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         }
       }
     };
+
     if (failedSelections.length > 0) {
       if (canRestoreDraft() && composerRef.current) {
         restoreFailedDraft();
@@ -298,8 +330,10 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                       ),
                     ),
                   });
+
                   return;
                 }
+
                 restoreFailedDraft();
                 void navigate({ to: "/draft/$draftId", params: { draftId } });
                 toastManager.close(recoveryToastId);
@@ -309,6 +343,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         );
       }
     }
+
     if (!releasedComposer) {
       sendInFlightRef.current = false;
       resetLocalDispatch();

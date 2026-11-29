@@ -19,11 +19,16 @@ import {
 
 const MAX_HISTORY_WINDOW_MS = 60 * 60_000;
 
-export function normalizeResourceTelemetryHistoryInput(input: {
+interface ResourceTelemetryHistoryWindow {
   readonly windowMs: number;
   readonly bucketMs: number;
-}): { readonly windowMs: number; readonly bucketMs: number } {
+}
+
+export function normalizeResourceTelemetryHistoryInput(
+  input: ResourceTelemetryHistoryWindow,
+): ResourceTelemetryHistoryWindow {
   const windowMs = Math.max(1_000, Math.min(MAX_HISTORY_WINDOW_MS, input.windowMs));
+
   return {
     windowMs,
     bucketMs: Math.max(1_000, Math.min(windowMs, input.bucketMs)),
@@ -67,11 +72,13 @@ function summarizeProcesses(
   samples: ReadonlyArray<ProcessSample>,
 ): ReadonlyArray<ResourceTelemetryProcessSummary> {
   const groups = new Map<string, ProcessSample[]>();
+
   for (const sample of samples) {
     const identityKey = processIdentityKey(
       sample.process.identity.pid,
       sample.process.identity.startTimeMs,
     );
+
     const current = groups.get(identityKey) ?? [];
     current.push(sample);
     groups.set(identityKey, current);
@@ -83,6 +90,7 @@ function summarizeProcesses(
       const first = sorted[0]!;
       const latest = sorted[sorted.length - 1]!;
       const cpuTotal = sorted.reduce((total, sample) => total + sample.process.cpuPercent, 0);
+
       return {
         identity: latest.process.identity,
         ppid: latest.process.ppid,
@@ -119,12 +127,15 @@ function buildBuckets(input: {
   const buckets: ResourceTelemetryHistoryBucket[] = [];
   // Samples arrive sorted by sampledAtMs, so one cursor walks them across all buckets.
   let index = 0;
+
   for (let startedAtMs = windowStartMs; startedAtMs < input.nowMs; startedAtMs += input.bucketMs) {
     const endedAtMs = Math.min(input.nowMs, startedAtMs + input.bucketMs);
     const isLastBucket = endedAtMs === input.nowMs;
+
     while (index < input.samples.length && input.samples[index]!.sampledAtMs < startedAtMs) {
       index += 1;
     }
+
     let count = 0;
     let cpuTotal = 0;
     let maxCpuPercent = -Infinity;
@@ -132,11 +143,14 @@ function buildBuckets(input: {
     let maxProcessCount = -Infinity;
     let ioReadBytes = 0;
     let ioWriteBytes = 0;
+
     while (index < input.samples.length) {
       const sample = input.samples[index]!;
+
       if (isLastBucket ? sample.sampledAtMs > endedAtMs : sample.sampledAtMs >= endedAtMs) {
         break;
       }
+
       count += 1;
       cpuTotal += sample.cpuPercent;
       maxCpuPercent = Math.max(maxCpuPercent, sample.cpuPercent);
@@ -146,6 +160,7 @@ function buildBuckets(input: {
       ioWriteBytes += sample.ioWriteBytes;
       index += 1;
     }
+
     buckets.push({
       startedAt: DateTime.makeUnsafe(startedAtMs),
       endedAt: DateTime.makeUnsafe(endedAtMs),
@@ -157,6 +172,7 @@ function buildBuckets(input: {
       maxProcessCount: count === 0 ? 0 : maxProcessCount,
     });
   }
+
   return buckets;
 }
 
@@ -168,18 +184,23 @@ export function buildResourceTelemetryHistory(
   const readAtMs = DateTime.toEpochMillis(input.readAt);
   const { windowMs, bucketMs } = normalizeResourceTelemetryHistoryInput(input);
   const windowStartMs = readAtMs - windowMs;
+
   const eligibleSnapshots = input.snapshots
     .filter((snapshot) => snapshot.sampledAtUnixMs <= readAtMs)
     .toSorted((left, right) => left.sampledAtUnixMs - right.sampledAtUnixMs);
+
   const snapshotsInWindow = eligibleSnapshots.filter(
     (snapshot) => snapshot.sampledAtUnixMs >= windowStartMs,
   );
+
   const precedingSnapshot = eligibleSnapshots.findLast(
     (snapshot) => snapshot.sampledAtUnixMs < windowStartMs,
   );
+
   const snapshots = precedingSnapshot
     ? [precedingSnapshot, ...snapshotsInWindow]
     : snapshotsInWindow;
+
   const aggregateSamples: AggregateSample[] = [];
   const legacyBackendAggregateSamples: AggregateSample[] = [];
   const processSamples: ProcessSample[] = [];
@@ -201,7 +222,9 @@ export function buildResourceTelemetryHistory(
             ),
           )
         : 1;
+
     previousSnapshotAtMs = snapshot.sampledAtUnixMs;
+
     const recordedExternalProcesses =
       snapshot.externalProcesses ??
       Option.match(input.desktopSnapshot, {
@@ -215,12 +238,15 @@ export function buildResourceTelemetryHistory(
           },
         ],
       });
+
     const electronRootPids = new Set(recordedExternalProcesses.map((process) => process.pid));
+
     const electronRootStartTimes = new Map(
       recordedExternalProcesses.flatMap((process) =>
         process.startTimeMs === undefined ? [] : [[process.pid, process.startTimeMs] as const],
       ),
     );
+
     const merged = mergeProcesses({
       serverPid: input.serverPid,
       sidecarPid: input.sidecarPid,
@@ -234,13 +260,16 @@ export function buildResourceTelemetryHistory(
       updatePrevious: true,
       accumulateCounters: false,
     });
+
     // Keep absent identities' baselines without copying every exited process on each sample.
     for (const [identityKey, state] of merged.previous) {
       previous.set(identityKey, state);
     }
+
     if (snapshot.sampledAtUnixMs < windowStartMs) {
       continue;
     }
+
     const deltas =
       deltaWindowFraction === 1
         ? merged.deltas
@@ -250,9 +279,11 @@ export function buildResourceTelemetryHistory(
             ioReadBytes: Math.round(delta.ioReadBytes * deltaWindowFraction),
             ioWriteBytes: Math.round(delta.ioWriteBytes * deltaWindowFraction),
           }));
+
     const deltasByIdentity = new Map(
       deltas.map((processDelta) => [processDelta.identityKey, processDelta]),
     );
+
     aggregateSamples.push({
       sampledAtMs: snapshot.sampledAtUnixMs,
       cpuPercent: merged.groups.allT3.currentCpuPercent,
@@ -261,6 +292,7 @@ export function buildResourceTelemetryHistory(
       ioReadBytes: deltas.reduce((total, process) => total + process.ioReadBytes, 0),
       ioWriteBytes: deltas.reduce((total, process) => total + process.ioWriteBytes, 0),
     });
+
     const backendDeltas = deltas.filter(
       (processDelta) =>
         processDelta.category === "server" ||
@@ -268,6 +300,7 @@ export function buildResourceTelemetryHistory(
         processDelta.category === "provider-root" ||
         processDelta.category === "terminal-root",
     );
+
     legacyBackendAggregateSamples.push({
       sampledAtMs: snapshot.sampledAtUnixMs,
       cpuPercent: merged.groups.backend.currentCpuPercent,
@@ -276,10 +309,12 @@ export function buildResourceTelemetryHistory(
       ioReadBytes: backendDeltas.reduce((total, process) => total + process.ioReadBytes, 0),
       ioWriteBytes: backendDeltas.reduce((total, process) => total + process.ioWriteBytes, 0),
     });
+
     for (const process of merged.processes) {
       const processDelta = deltasByIdentity.get(
         processIdentityKey(process.identity.pid, process.identity.startTimeMs),
       );
+
       processSamples.push({
         sampledAtMs: snapshot.sampledAtUnixMs,
         process,

@@ -1,12 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 
 import { guestThreadModel } from "./guestView.ts";
 
 describe("guestThreadModel", () => {
   const providers = [
     {
-      instanceId: "claude-work",
-      driver: "claudeAgent",
+      instanceId: ProviderInstanceId.make("claude-work"),
+      driver: ProviderDriverKind.make("claudeAgent"),
       models: [
         {
           slug: "claude-opus",
@@ -17,11 +18,13 @@ describe("guestThreadModel", () => {
         },
       ],
     },
-  ] as unknown as Parameters<typeof guestThreadModel>[1];
+  ] satisfies Parameters<typeof guestThreadModel>[1];
 
   it("names the model as the owner's picker does, or by its id when it is not listed", () => {
     const selection = (instanceId: string, model: string) =>
+      // SAFETY: guestThreadModel reads only the selection's instance id and model.
       ({ instanceId, model }) as Parameters<typeof guestThreadModel>[0];
+
     expect(guestThreadModel(selection("claude-work", "claude-opus"), providers)).toEqual({
       driver: "claudeAgent",
       name: "Claude Opus",

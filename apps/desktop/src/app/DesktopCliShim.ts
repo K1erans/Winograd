@@ -5,16 +5,17 @@ import * as Option from "effect/Option";
 import * as Random from "effect/Random";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
-import { makeComponentLogger } from "./DesktopObservability.ts";
+import * as DesktopObservability from "./DesktopObservability.ts";
 
 // AppImage mounts change each run; the launcher must mount the image itself.
-const { logInfo, logWarning } = makeComponentLogger("desktop-cli-shim");
+const { logInfo, logWarning } = DesktopObservability.makeComponentLogger("desktop-cli-shim");
 
 export const MARKER = "Written by Winograd: runs the desktop app's bundled wino CLI.";
 
 const SERVER_ENTRY = "apps/server/dist/bin.mjs";
 
 const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
+
 /** cmd.exe expands `%` even inside quotes; Windows paths cannot contain `"`. */
 const cmdText = (value: string) => value.replaceAll("%", "%%");
 const cmdWord = (value: string) => `"${cmdText(value)}"`;
@@ -33,11 +34,14 @@ export const renderCliShim = (input: {
   readonly t3Home: string;
 }) => {
   const { target } = input;
+
   if (target.kind === "windows") {
     const utf8 = [target.executable, target.entry, input.shimPath, input.t3Home].some((value) =>
       [...value].some((character) => character.codePointAt(0)! > 0x7f),
     );
+
     const restore = utf8 ? ["chcp %t3_codepage% >nul"] : [];
+
     return [
       "@echo off",
       `rem ${MARKER}`,
@@ -68,6 +72,7 @@ export const renderCliShim = (input: {
       "",
     ].join("\r\n");
   }
+
   const header = [
     "#!/bin/sh",
     `# ${MARKER}`,
@@ -81,11 +86,14 @@ export const renderCliShim = (input: {
     "  exit 127",
     "fi",
   ];
+
   if (target.kind === "direct") {
     return [...header, `exec "$app" ${shellWord(target.entry)} "$@"`, ""].join("\n");
   }
+
   const run = (root: string) =>
     `"${root}/${target.executableName}" "${root}/resources/app.asar/${SERVER_ENTRY}" "$@"`;
+
   return [
     ...header,
     // Extract-and-run would make the runtime start the app instead of mounting it.
@@ -149,12 +157,14 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
 
 export const install = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
+
   if (!environment.isPackaged) return Option.none<string>();
   const fs = yield* FileSystem.FileSystem;
   const path = environment.path;
   const windows = environment.platform === "win32";
   const shimPath = launcherPath(environment);
   const entry = path.join(environment.serverRoot, SERVER_ENTRY);
+
   const target: CliShimTarget = windows
     ? { kind: "windows", executable: process.execPath, entry }
     : Option.match(environment.appImagePath, {
@@ -165,14 +175,18 @@ export const install = Effect.gen(function* () {
         }),
         onNone: () => ({ kind: "direct" as const, executable: process.execPath, entry }),
       });
+
   const content = renderCliShim({ target, shimPath, t3Home: environment.baseDir });
 
   return yield* Effect.gen(function* () {
     const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
+
     if (Option.isSome(existing) && !existing.value.includes(MARKER)) {
       yield* logWarning("leaving a t3 launcher the app did not write", { shimPath });
+
       return Option.none<string>();
     }
+
     if (Option.getOrUndefined(existing) !== content) {
       yield* fs.makeDirectory(path.dirname(shimPath), { recursive: true });
       // Unique per call: backend startup and the first-launch command install can race here.
@@ -181,6 +195,7 @@ export const install = Effect.gen(function* () {
       yield* fs.rename(staging, shimPath);
       yield* logInfo("installed t3 launcher", { shimPath });
     }
+
     return Option.some(shimPath);
   }).pipe(
     Effect.catchCause((cause) =>

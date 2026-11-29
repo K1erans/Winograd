@@ -6,12 +6,14 @@ export function snoozeDateToPickerDate(date: Date): string {
 export function applySnoozePickerDate(date: Date, selected: Date): Date {
   const next = new Date(date);
   next.setFullYear(selected.getUTCFullYear(), selected.getUTCMonth(), selected.getUTCDate());
+
   return next;
 }
 
 export function applySnoozePickerTime(date: Date, selected: Date): Date {
   const next = new Date(date);
   next.setHours(selected.getHours(), selected.getMinutes(), 0, 0);
+
   return next;
 }
 

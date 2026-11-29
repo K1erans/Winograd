@@ -46,21 +46,25 @@ export function assertOpenCode2BackgroundOutput(
 
   const indexOf = (predicate: (event: (typeof result.domainEvents)[number]) => boolean) =>
     result.domainEvents.findIndex(predicate);
+
   const rootWaiting = indexOf(
     (event) =>
       event.type === "run.updated" &&
       event.payload.id === rootRun?.id &&
       event.payload.status === "completed",
   );
+
   const subagentDone = indexOf(
     (event) =>
       event.type === "turn-item.updated" &&
       event.payload.type === "subagent" &&
       event.payload.status === "completed",
   );
+
   const wakeStarted = indexOf(
     (event) => event.type === "run.updated" && event.payload.id === wakeRun?.id,
   );
+
   assert.isAtLeast(rootWaiting, 0);
   assert.isAbove(subagentDone, rootWaiting, "run 1 ends its turn before its subagent ends");
   assert.isAbove(wakeStarted, subagentDone, "the wake follows the subagent's end");

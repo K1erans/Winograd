@@ -62,6 +62,7 @@ export function UsageProviderSettings({
           entries.map(([id, source]) => {
             const kindLabel = source.kind === "http" ? gt("HTTP quota source") : CLI_PROXY_NAME;
             const label = source.label?.trim() || source.url;
+
             return (
               <SettingsRow
                 key={id}
@@ -109,6 +110,7 @@ function RemoveUsageProviderButton({
   readonly onConfirm: () => void;
 }) {
   const [open, setOpen] = useState(false);
+
   return (
     <>
       <Button size="xs" variant="ghost" onClick={() => setOpen(true)}>

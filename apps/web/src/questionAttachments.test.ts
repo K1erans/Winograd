@@ -24,22 +24,27 @@ import {
 } from "./questionAttachments";
 
 const release = vi.hoisted(() => vi.fn());
+
 vi.mock("./lib/attachmentUploadQueue", () => ({ releaseDraftAttachments: release }));
+
 const environmentId = EnvironmentId.make("environment-1");
 const threadId = ThreadId.make("thread-1");
 const requestId = ApprovalRequestId.make("request-1");
+
 beforeEach(() => {
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   useQuestionAttachmentPreparation.setState({ counts: {} });
   usePendingUserInputAnswers.setState({}, true);
   release.mockClear();
 });
+
 it("keeps question files separate from the normal draft and other questions", () => {
   const revoke = vi.spyOn(URL, "revokeObjectURL");
   const store = useComposerDraftStore.getState();
   const first = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
   const second = questionAttachmentDraftId(environmentId, threadId, requestId, "second");
   store.setPrompt({ environmentId, threadId }, "Unsent prompt");
+
   const image = {
     type: "image" as const,
     id: "image-1",
@@ -49,6 +54,7 @@ it("keeps question files separate from the normal draft and other questions", ()
     previewUrl: "blob:question-image",
     file: new File(["image"], "image.png", { type: "image/png" }),
   };
+
   store.addImages(first, [image]);
   store.addFiles(second, [
     {
@@ -72,19 +78,23 @@ it("keeps question files separate from the normal draft and other questions", ()
   expect(revoke).toHaveBeenCalledWith(image.previewUrl);
   revoke.mockRestore();
 });
+
 it("does not clear another environment whose id contains a question prefix", () => {
   const otherEnvironment = EnvironmentId.make(
     `${environmentId}:question-${encodeURIComponent(JSON.stringify(threadId))}-nested`,
   );
+
   const otherKey = questionAttachmentDraftId(otherEnvironment, threadId, requestId, "q");
   const ownKey = questionAttachmentDraftId(environmentId, threadId, requestId, "q");
   const store = useComposerDraftStore.getState();
   store.setPrompt(otherKey, "Keep this answer");
   store.setPrompt(ownKey, "Discard this answer");
   const prefix = questionAttachmentDraftPrefix(environmentId, threadId);
+
   for (const key of [ownKey, otherKey]) {
     if (key.startsWith(prefix)) clearQuestionAttachmentDraft(key);
   }
+
   expect(store.getComposerDraft(ownKey)).toBeNull();
   expect(store.getComposerDraft(otherKey)?.prompt).toBe("Keep this answer");
 });
@@ -92,12 +102,14 @@ it("does not clear another environment whose id contains a question prefix", () 
 it("counts files, images, and pending preparation across the shared question budget", () => {
   const first = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
   const second = questionAttachmentDraftId(environmentId, threadId, requestId, "second");
+
   const other = questionAttachmentDraftId(
     EnvironmentId.make("other"),
     threadId,
     requestId,
     "first",
   );
+
   const store = useComposerDraftStore.getState();
   store.addFiles(
     second,
@@ -137,6 +149,7 @@ it("clears attachment drafts for requests the thread resolved, wherever they wer
   const keep = questionAttachmentDraftId(environmentId, threadId, pending, "first");
   const drop = questionAttachmentDraftId(environmentId, threadId, resolved, "first");
   const elsewhere = questionAttachmentDraftId(environmentId, otherThread, resolved, "first");
+
   for (const key of [keep, drop, elsewhere]) store.setPrompt(key, "Answer context");
   changeQuestionAttachmentPreparation(drop, 1);
   usePendingUserInputAnswers.setState({
@@ -168,10 +181,12 @@ it.each(["cancelled", "expired"] as const)(
   (status) => {
     const store = useComposerDraftStore.getState();
     const request = RuntimeRequestId.make("stopped");
+
     const reference = threadContextRecord(
       { environmentId, threadId: ThreadId.make("reference-thread") },
       "Reference work",
     );
+
     const answer = `Purple, like ${formatInlineContextReference(threadContextReference(reference))}`;
     store.setPrompt({ environmentId, threadId }, "Earlier draft");
     const questionDraft = questionAttachmentDraftId(environmentId, threadId, request, "first");
@@ -186,6 +201,7 @@ it.each(["cancelled", "expired"] as const)(
         file: new File(["notes"], "notes.txt", { type: "text/plain" }),
       },
     ]);
+
     const photo = {
       type: "image" as const,
       id: "photo",
@@ -195,7 +211,9 @@ it.each(["cancelled", "expired"] as const)(
       previewUrl: "blob:photo",
       file: new File(["photo"], "photo.png", { type: "image/png" }),
     };
+
     store.addImages(questionDraft, [photo]);
+
     const savedPhoto = {
       id: "photo",
       name: "photo.png",
@@ -203,6 +221,7 @@ it.each(["cancelled", "expired"] as const)(
       sizeBytes: 5,
       dataUrl: "data:image/png;base64,cGhvdG8=",
     };
+
     void store.syncPersistedAttachments(questionDraft, [savedPhoto]);
     usePendingUserInputAnswers.setState({
       [userInputDraftKey(environmentId, threadId, request)]: {
@@ -231,20 +250,24 @@ it.each(["cancelled", "expired"] as const)(
     const unanswered = RuntimeRequestId.make("request");
     const answered = RuntimeRequestId.make("request-other");
     const target = composerTargetKey({ environmentId, threadId });
+
     const preparing = [
       [threadId, unanswered, "first", "move-first"],
       [threadId, unanswered, "second", "move-second"],
       [threadId, answered, "first", "discard"],
       [ThreadId.make("other-thread"), unanswered, "first", "stay"],
     ] as const;
+
     const keys = preparing.map(([thread, request, question, id]) => {
       const key = questionAttachmentDraftId(environmentId, thread, request, question);
       addPreparingComposerImages(key, [
         { id, name: "screenshot.png", file: new File(["image"], "screenshot.png"), hidden: false },
       ]);
       changeQuestionAttachmentPreparation(key, 1);
+
       return key;
     });
+
     using _cleanup = {
       [Symbol.dispose]: () => {
         for (const key of [...keys, target]) cancelPreparingComposerImages(key);

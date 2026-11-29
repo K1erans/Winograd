@@ -11,21 +11,29 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Latch from "effect/Latch";
 import * as Stream from "effect/Stream";
-import type { RpcServer } from "effect/rpc";
+import * as Data from "effect/Data";
+import type { RpcMessage, RpcServer } from "effect/rpc";
+import { Predicate } from "effect";
+
+const ClientMessage = Data.taggedEnum<RpcMessage.AckEncoded>();
 
 const MAX_PENDING_CHUNKS = 8;
 const MAX_PENDING_BYTES = 64 * 1024;
+
 // Charge an envelope so tiny events cannot bypass the byte budget.
 const EVENT_OVERHEAD = 128;
+
 const isFull = (sizes: number[]) =>
   sizes.length >= MAX_PENDING_CHUNKS ||
   sizes.reduce((total, size) => total + size, 0) >= MAX_PENDING_BYTES;
+
 // Terminal output is small chunks, so its window also caps bytes. The other streams
 // window by count only: sizing a multi-MB thread snapshot would serialize it twice.
 const BYTE_WINDOWED_STREAMS: ReadonlySet<string> = new Set([
   WS_METHODS.terminalAttach,
   WS_METHODS.terminalObserve,
 ]);
+
 // One ACK round trip per chunk stalls sync on high-latency links.
 const COUNT_WINDOWED_STREAMS: ReadonlySet<string> = new Set([
   WS_METHODS.subscribeServerConfig,
@@ -33,7 +41,8 @@ const COUNT_WINDOWED_STREAMS: ReadonlySet<string> = new Set([
   ORCHESTRATION_V2_WS_METHODS.subscribeThread,
 ]);
 
-const byteLengthOf = (value: unknown) => (typeof value === "string" ? Buffer.byteLength(value) : 0);
+const byteLengthOf = (value: string | null | undefined) =>
+  Predicate.isString(value) ? Buffer.byteLength(value) : 0;
 
 // Charges every variable-size field a terminal event can carry, so the byte
 // budgets below cannot be bypassed by a large payload in an uncharged field.
@@ -61,6 +70,7 @@ const queuedSize = (event: TerminalEvent | TerminalAttachStreamEvent) =>
 // event itself, so charge it like the output queue does instead of serializing twice.
 const chunkSize = (values: ReadonlyArray<unknown>) =>
   values.reduce<number>(
+    // SAFETY: only byte-windowed streams reach here, and they carry TerminalAttachStreamEvent values.
     (total, value) => total + queuedSize(value as TerminalAttachStreamEvent),
     EVENT_OVERHEAD,
   );
@@ -78,38 +88,48 @@ export function withOutputWindow(
   const clients = new Map<number, Map<string, Window>>();
   let receive: Parameters<RpcServer.Protocol["Service"]["run"]>[0];
   const windowFor = (clientId: number, requestId: string) => clients.get(clientId)?.get(requestId);
+
   const openWindow = Effect.fnUntraced(function* (
     clientId: number,
     requestId: string,
     bytes: boolean,
   ) {
     const connected = yield* protocol.clientIds;
+
     for (const id of clients.keys()) if (!connected.has(id)) clients.delete(id);
     let windows = clients.get(clientId);
+
     if (!windows) clients.set(clientId, (windows = new Map()));
+
     if (!windows.has(requestId)) windows.set(requestId, { bytes, sizes: [] });
   });
+
   return {
     ...protocol,
     run: (write) => {
       receive = write;
+
       return protocol.run((clientId, message) =>
         Effect.suspend(() => {
-          if (message._tag === "Request") {
+          if (Predicate.isTagged(message, "Request")) {
             const bytes = BYTE_WINDOWED_STREAMS.has(message.tag);
+
             if (bytes || COUNT_WINDOWED_STREAMS.has(message.tag)) {
               return openWindow(clientId, String(message.id), bytes).pipe(
                 Effect.andThen(write(clientId, message)),
               );
             }
-          } else if (message._tag === "Ack") {
+          } else if (Predicate.isTagged(message, "Ack")) {
             const window = windowFor(clientId, String(message.requestId));
+
             if (window) {
               const wasFull = isFull(window.sizes);
               window.sizes.shift();
+
               if (!wasFull || isFull(window.sizes)) return Effect.void;
             }
           }
+
           return write(clientId, message);
         }),
       );
@@ -117,35 +137,38 @@ export function withOutputWindow(
     send: (clientId, response, transferables) =>
       Effect.suspend(() => {
         const send = protocol.send(clientId, response, transferables);
-        if (response._tag === "Exit") {
+
+        if (Predicate.isTagged(response, "Exit")) {
           clients.get(clientId)?.delete(String(response.requestId));
-        } else if (response._tag === "Chunk") {
+        } else if (Predicate.isTagged(response, "Chunk")) {
           const window = windowFor(clientId, String(response.requestId));
+
           if (window) {
             window.sizes.push(window.bytes ? chunkSize(response.values) : 0);
+
             if (!isFull(window.sizes)) {
               return send.pipe(
                 Effect.andThen(() =>
-                  receive(clientId, {
-                    _tag: "Ack",
-                    requestId: response.requestId,
-                  }),
+                  receive(clientId, ClientMessage.Ack({ requestId: response.requestId })),
                 ),
               );
             }
           }
         }
+
         return send;
       }),
   };
 }
 
 const MAX_QUEUED_OUTPUT = 8 * 1024 * 1024;
+
 // Output that follows an emission this closely waits and rides along in one batch,
 // so a PTY that delivers one line per callback (ConPTY) is not sent one frame per line.
 const OUTPUT_WINDOW_NANOS = 2_000_000n;
 
 type Listener<A> = (event: A) => Effect.Effect<void>;
+
 // Acquisition must register cleanup synchronously with installing the listener.
 type Subscribe<A, E> = (
   listener: Listener<A>,
@@ -171,6 +194,7 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
       let overflowed = false;
       let subscription = 0;
       let unsubscribe: (() => void) | null = null;
+
       const release = () => {
         subscription += 1;
         unsubscribe?.();
@@ -181,12 +205,14 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
         queued = 0;
         lifecycle = 0;
       };
+
       const urgent = () => lifecycle > 0 || queued >= MAX_PENDING_BYTES;
       yield* Effect.addFinalizer(() => Effect.sync(release));
 
       const listen = (from: Subscribe<A, E>) =>
         Effect.suspend(() => {
           const id = ++subscription;
+
           return from(
             (event) =>
               Effect.sync(() => {
@@ -196,12 +222,15 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
                 pending.push(event);
                 sizes.push(size);
                 queued += size;
+
                 if (event.type !== "output") lifecycle += 1;
+
                 // A single snapshot must fit even when history fills the budget.
                 if (queued - sizes[head]! > maxQueued) {
                   release();
                   overflowed = true;
                 }
+
                 // The current or next pull handles the pending output deadline.
                 if (wasEmpty || overflowed || urgent()) ready.openUnsafe();
               }),
@@ -220,22 +249,29 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
         const event = pending[head]!;
         pending[head] = undefined;
         head += 1;
+
         if (event.type !== "output") lifecycle -= 1;
+
         return event;
       };
+
       const takeBatch = (): Arr.NonEmptyReadonlyArray<A> => {
         let bytes = sizes[head]!;
         const batch: [A, ...A[]] = [take()];
+
         while (head < pending.length && bytes + sizes[head]! <= MAX_PENDING_BYTES) {
           bytes += sizes[head]!;
           batch.push(take());
         }
+
         queued -= bytes;
+
         if (head * 2 >= pending.length) {
           pending = pending.slice(head);
           sizes = sizes.slice(head);
           head = 0;
         }
+
         return batch;
       };
 
@@ -243,15 +279,21 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
         () => {
           if (overflowed) {
             overflowed = false;
+
             return resync ? listen(resync).pipe(Effect.andThen(pull)) : Cause.done();
           }
+
           ready.closeUnsafe();
+
           if (head === pending.length) return ready.await.pipe(Effect.andThen(pull));
           const now = clock.monotonicTimeNanosUnsafe();
+
           if (now >= deadline || urgent()) {
             deadline = now + OUTPUT_WINDOW_NANOS;
+
             return Effect.succeed(takeBatch());
           }
+
           return Effect.raceFirst(ready.await, Effect.sleep(Duration.nanos(deadline - now))).pipe(
             Effect.andThen(pull),
           );
@@ -259,6 +301,7 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
       );
 
       yield* listen(subscribe);
+
       return Stream.fromPull(Effect.succeed(pull));
     }),
   );

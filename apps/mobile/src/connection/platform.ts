@@ -31,9 +31,11 @@ function networkStatus(state: Network.NetworkState): "unknown" | "offline" | "on
   if (state.isConnected === false) {
     return "offline";
   }
+
   if (state.isConnected === true) {
     return "online";
   }
+
   return "unknown";
 }
 
@@ -51,13 +53,16 @@ const layerConnectivity = Connectivity.layer({
     Effect.acquireRelease(
       Effect.sync(() => {
         let active = true;
+
         const networkSubscription = Network.addNetworkStateListener((state) => {
           Queue.offerUnsafe(queue, networkStatus(state));
         });
+
         const appStateSubscription = AppState.addEventListener("change", (state) => {
           if (state !== "active") {
             return;
           }
+
           void Network.getNetworkStateAsync()
             .then((current) => {
               if (active) {
@@ -66,6 +71,7 @@ const layerConnectivity = Connectivity.layer({
             })
             .catch(() => undefined);
         });
+
         return {
           close: () => {
             active = false;
@@ -85,13 +91,17 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
     Effect.sync(() => {
       let active = true;
       let previous: Network.NetworkStateType | undefined;
+
       const record = (state: Network.NetworkState) => {
         const type = state.isConnected === true ? state.type : undefined;
+
         if (previous !== undefined && type !== undefined && type !== previous) {
           Queue.offerUnsafe(queue, "network-changed");
         }
+
         previous = type ?? previous;
       };
+
       // Seed the current type: the listener reports only changes and would miss the first move.
       void Network.getNetworkStateAsync()
         .then((state) => {
@@ -101,6 +111,7 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
         })
         .catch(() => undefined);
       const subscription = Network.addNetworkStateListener(record);
+
       return {
         remove: () => {
           active = false;
@@ -120,13 +131,17 @@ const layerWakeups = Wakeups.layer({
           Effect.gen(function* () {
             const nowMs = yield* Clock.currentTimeMillis;
             let backgroundedAtMs = AppState.currentState === "background" ? nowMs : null;
+
             return AppState.addEventListener("change", (state) => {
               if (state === "background") {
                 backgroundedAtMs = Date.now();
+
                 return;
               }
+
               if (state === "active") {
                 const wakeup = mobileApplicationActiveWakeup(backgroundedAtMs, Date.now());
+
                 if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
                 backgroundedAtMs = null;
               }
@@ -147,6 +162,7 @@ const layerWakeups = Wakeups.layer({
 const layerCapabilities = Layer.effectContext(
   Effect.gen(function* () {
     const storage = yield* MobileStorage.MobileStorage;
+
     return Context.make(
       ClientCapabilities.CloudSession,
       ClientCapabilities.CloudSession.of({
@@ -155,6 +171,7 @@ const layerCapabilities = Layer.effectContext(
         ),
         clerkToken: Effect.gen(function* () {
           const session = appAtomRegistry.get(managedRelaySessionAtom);
+
           if (session === null) {
             return yield* new ConnectionBlockedError({
               reason: "authentication",
@@ -163,6 +180,7 @@ const layerCapabilities = Layer.effectContext(
               ),
             });
           }
+
           const token = yield* session.readClerkToken().pipe(
             Effect.mapError(
               (error) =>
@@ -172,12 +190,14 @@ const layerCapabilities = Layer.effectContext(
                 }),
             ),
           );
+
           if (token === null) {
             return yield* new ConnectionBlockedError({
               reason: "authentication",
               detail: m(msg("The {product} session is unavailable.", { product: "T3 Connect" })),
             });
           }
+
           return token;
         }),
       }),

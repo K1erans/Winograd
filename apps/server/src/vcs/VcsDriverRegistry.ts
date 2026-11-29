@@ -14,6 +14,7 @@ import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 
 const DETECTION_CACHE_CAPACITY = 2_048;
+
 // Detection costs three git processes per cwd; cached hits still stat disk, so TTL bounds only undetectable changes.
 const DETECTION_CACHE_TTL = Duration.minutes(5);
 
@@ -46,12 +47,16 @@ function detectionCacheKey(input: {
   return `${input.requestedKind}\0${input.cwd}`;
 }
 
-function parseDetectionCacheKey(key: string): {
+interface DetectionCacheEntry {
   readonly cwd: string;
   readonly requestedKind: VcsDriverKind | "auto";
-} {
+}
+
+function parseDetectionCacheKey(key: string): DetectionCacheEntry {
   const separatorIndex = key.indexOf("\0");
+
   return {
+    // SAFETY: keys come only from detectionCacheKey, which writes a requested kind before the NUL.
     requestedKind: key.slice(0, separatorIndex) as VcsDriverKind | "auto",
     cwd: key.slice(separatorIndex + 1),
   };
@@ -62,12 +67,14 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const projectConfig = yield* VcsProjectConfig.VcsProjectConfig;
   const git = yield* GitVcsDriver.makeVcsDriver;
+
   const drivers: Partial<Record<VcsDriverKind, VcsDriver.VcsDriver["Service"]>> = {
     git,
   };
 
   const get: VcsDriverRegistry["Service"]["get"] = (kind) => {
     const driver = drivers[kind];
+
     if (!driver) {
       return Effect.fail(
         new VcsUnsupportedOperationError({
@@ -77,6 +84,7 @@ export const make = Effect.gen(function* () {
         }),
       );
     }
+
     return Effect.succeed(driver);
   };
 
@@ -95,9 +103,11 @@ export const make = Effect.gen(function* () {
             : Effect.fail(error),
       }),
     );
+
     if (!repository) {
       return null;
     }
+
     return {
       kind,
       repository,
@@ -113,6 +123,7 @@ export const make = Effect.gen(function* () {
 
     if (requestedKind !== "auto" && requestedKind !== "unknown") {
       const driver = yield* get(requestedKind);
+
       return yield* detectWithDriver(requestedKind, driver, input.cwd);
     }
 
@@ -122,9 +133,11 @@ export const make = Effect.gen(function* () {
   // Symlinks can put cwd outside root; then inspect cwd alone.
   const foldersBelowRoot = (cwd: string, rootPath: string) => {
     const relative = path.relative(path.resolve(rootPath), path.resolve(cwd));
+
     if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
       return [cwd];
     }
+
     return Array.from({ length: relative.split(path.sep).length }, (_, levelsUp) =>
       path.resolve(cwd, ...Array<string>(levelsUp).fill("..")),
     );
@@ -152,8 +165,10 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const input = parseDetectionCacheKey(key);
         const handle = yield* detectResolvedKind(input);
+
         if (handle === null) return null;
         const disk = yield* readDiskState(input.cwd, handle.repository);
+
         return { handle, gitEntries: disk?.gitEntries ?? [] };
       }),
     {
@@ -170,8 +185,10 @@ export const make = Effect.gen(function* () {
       const requestedKind = yield* projectConfig.resolveKind(input);
       const key = detectionCacheKey({ cwd: input.cwd, requestedKind });
       const cached = yield* Cache.get(detectionCache, key);
+
       if (cached === null) return null;
       const disk = yield* readDiskState(input.cwd, cached.handle.repository);
+
       if (
         disk?.repositoryOnDisk &&
         disk.gitEntries.length === cached.gitEntries.length &&
@@ -179,7 +196,9 @@ export const make = Effect.gen(function* () {
       ) {
         return cached.handle;
       }
+
       yield* Cache.invalidate(detectionCache, key);
+
       return (yield* Cache.get(detectionCache, key))?.handle ?? null;
     },
   );
@@ -187,11 +206,13 @@ export const make = Effect.gen(function* () {
   const resolve: VcsDriverRegistry["Service"]["resolve"] = Effect.fn("VcsDriverRegistry.resolve")(
     function* (input) {
       const detected = yield* detect(input);
+
       if (detected) {
         return detected;
       }
 
       const requestedKind = input.requestedKind ?? "auto";
+
       return yield* new VcsUnsupportedOperationError({
         operation: "VcsDriverRegistry.resolve",
         kind: requestedKind === "auto" ? "unknown" : requestedKind,

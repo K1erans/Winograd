@@ -5,12 +5,15 @@ const listeners = new Set<() => void>();
 function setMountedModelPickers(next: number) {
   const wasOpen = mountedModelPickers > 0;
   mountedModelPickers = next;
+
   if (wasOpen === mountedModelPickers > 0) return;
+
   for (const listener of listeners) listener();
 }
 
 export function registerModelPickerContent(): () => void {
   setMountedModelPickers(mountedModelPickers + 1);
+
   return () => {
     setMountedModelPickers(mountedModelPickers - 1);
   };
@@ -22,6 +25,7 @@ export function isModelPickerOpen(): boolean {
 
 export function subscribeToModelPickerVisibility(listener: () => void): () => void {
   listeners.add(listener);
+
   return () => {
     listeners.delete(listener);
   };

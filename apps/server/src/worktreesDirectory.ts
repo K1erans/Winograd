@@ -17,8 +17,10 @@ export function resolveWorktreesDirectory(
 ): string | null {
   if (setting === "") return defaultDir;
   const expanded = expandHomePath(setting, home);
+
   if (!path.isAbsolute(expanded)) return null;
   const resolved = path.resolve(expanded);
+
   return isFilesystemRoot(resolved, path) ? null : resolved;
 }
 
@@ -37,10 +39,13 @@ export function managedWorktreesDirectories(
   home: string,
 ): ReadonlyArray<string> {
   const directories = new Set([defaultDir]);
+
   for (const setting of [settings.worktreesDirectory, ...settings.previousWorktreesDirectories]) {
     const directory = resolveWorktreesDirectory(setting, defaultDir, path, home);
+
     if (directory !== null) directories.add(directory);
   }
+
   return [...directories];
 }
 
@@ -56,6 +61,7 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
     fileSystem.realPath(target).pipe(
       Effect.catch(() => {
         const parent = path.dirname(target);
+
         return parent === target
           ? Effect.succeed(target)
           : Effect.map(realLocation(parent), (real) => path.join(real, path.basename(target)));
@@ -65,14 +71,17 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
   return Effect.fn("worktreesDirectory.isManagedWorktreePath")(function* (worktreePath: string) {
     // git resolves a relative path against the project, not the server cwd.
     if (!path.isAbsolute(worktreePath)) return false;
+
     // Require normalized paths; Git and realPath disagree on .. after symlink traversal.
     if (path.resolve(worktreePath) !== worktreePath) return false;
+
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.orElseSucceed(() => ({
         worktreesDirectory: "",
         previousWorktreesDirectories: [],
       })),
     );
+
     const roots = yield* Effect.forEach(
       managedWorktreesDirectories(
         settings,
@@ -82,11 +91,14 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
       ),
       realLocation,
     );
+
     const candidate = yield* realLocation(worktreePath);
+
     return roots.some((root) => {
       if (isFilesystemRoot(root, path)) return false;
       const relative = path.relative(root, candidate);
       const segments = relative.split(path.sep);
+
       return (
         !path.isAbsolute(relative) &&
         segments.length === 2 &&

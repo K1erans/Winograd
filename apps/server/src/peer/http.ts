@@ -29,17 +29,20 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const issuer = yield* PeerClientPairing.PeerClientPairingIssuer;
+
     return handlers.handle(
       "clientPairing",
       Effect.fn("environment.peerLink.clientPairing")(function* (args) {
         const request = yield* HttpServerRequest.HttpServerRequest;
         yield* noStore;
+
         // A browser never holds a link's token; refuse one before reading credentials, as `/mcp` does.
         if (request.headers.origin !== undefined) {
           return yield* new EnvironmentHttpForbiddenError({
             message: "This route does not accept browser requests.",
           });
         }
+
         const caller = yield* auth.authenticateMcpClient(request).pipe(
           Effect.mapError((error) =>
             EnvironmentAuth.isServerAuthCredentialError(error)
@@ -51,6 +54,7 @@ export const layer = HttpApiBuilder.group(
                 }),
           ),
         );
+
         return yield* issuer.issue(caller, args.payload).pipe(
           Effect.catchTags({
             PeerClientPairingRefused: (error) =>

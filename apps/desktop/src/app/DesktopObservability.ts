@@ -35,6 +35,7 @@ import { OtlpExporter, OtlpLogger, OtlpTracer } from "effect/observability";
 import desktopPackageJson from "../../package.json" with { type: "json" };
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import { Predicate } from "effect";
 
 const DESKTOP_LOG_FILE_MAX_BYTES = 10 * 1024 * 1024;
 const DESKTOP_LOG_FILE_MAX_FILES = 10;
@@ -48,7 +49,7 @@ export interface RotatingLogFileWriter {
   readonly writeText: (chunk: string) => Effect.Effect<void>;
 }
 
-export interface DesktopBackendOutputLogShape {
+export interface DesktopBackendOutputLog {
   readonly beginSession: (input: { readonly details: string }) => Effect.Effect<void>;
   readonly writeOutputChunk: (
     streamName: "stdout" | "stderr",
@@ -62,7 +63,7 @@ export interface DesktopBackendOutputLogShape {
 export class DesktopBackendOutputLogFactory extends Context.Service<
   DesktopBackendOutputLogFactory,
   {
-    readonly forInstance: (id: string) => Effect.Effect<DesktopBackendOutputLogShape>;
+    readonly forInstance: (id: string) => Effect.Effect<DesktopBackendOutputLog>;
   }
 >()("@t3tools/desktop/app/DesktopObservability/DesktopBackendOutputLogFactory") {}
 
@@ -134,7 +135,7 @@ const encodeDesktopBackendChildLogRecord = Schema.encodeEffect(
   Schema.fromJsonString(DesktopBackendChildLogRecord),
 );
 
-const DesktopBackendOutputLogNoop: DesktopBackendOutputLogShape = {
+const DesktopBackendOutputLogNoop: DesktopBackendOutputLog = {
   beginSession: () => Effect.void,
   writeOutputChunk: () => Effect.void,
   persistFailureSnapshot: () => Effect.void,
@@ -168,6 +169,7 @@ function appendBoundedOutputChunk(
     chunk.byteLength > DESKTOP_BACKEND_OUTPUT_BUFFER_MAX_BYTES
       ? chunk.slice(chunk.byteLength - DESKTOP_BACKEND_OUTPUT_BUFFER_MAX_BYTES)
       : chunk.slice();
+
   const chunks = [...session.chunks, { streamName, chunk: retainedChunk, offset: 0 }];
   let byteLength = session.byteLength + retainedChunk.byteLength;
   let overflow = Math.max(0, byteLength - DESKTOP_BACKEND_OUTPUT_BUFFER_MAX_BYTES);
@@ -175,8 +177,10 @@ function appendBoundedOutputChunk(
 
   while (overflow > 0) {
     const first = chunks[firstRetainedIndex];
+
     if (!first) break;
     const retainedByteLength = first.chunk.byteLength - first.offset;
+
     if (retainedByteLength <= overflow) {
       overflow -= retainedByteLength;
       byteLength -= retainedByteLength;
@@ -196,10 +200,12 @@ function appendBoundedOutputChunk(
     0,
     chunks.length - firstRetainedIndex - DESKTOP_BACKEND_OUTPUT_BUFFER_MAX_CHUNKS,
   );
+
   for (let index = firstRetainedIndex; index < firstRetainedIndex + excessChunks; index += 1) {
     const chunk = chunks[index];
     byteLength -= chunk ? chunk.chunk.byteLength - chunk.offset : 0;
   }
+
   firstRetainedIndex += excessChunks;
 
   return {
@@ -212,7 +218,8 @@ function appendBoundedOutputChunk(
 const currentDesktopRunId = Effect.gen(function* () {
   const annotations = yield* References.CurrentLogAnnotations;
   const runId = annotations.runId;
-  return typeof runId === "string" && runId.length > 0 ? runId : "unknown";
+
+  return Predicate.isString(runId) && runId.length > 0 ? runId : "unknown";
 });
 
 const refreshFileSize = (
@@ -246,6 +253,7 @@ export const makeRotatingLogFileWriter = Effect.fn("makeRotatingLogFileWriter")(
       value: maxBytes,
     });
   }
+
   if (maxFiles < 1) {
     return yield* new DesktopLogFileWriterConfigurationError({
       option: "maxFiles",
@@ -261,10 +269,12 @@ export const makeRotatingLogFileWriter = Effect.fn("makeRotatingLogFileWriter")(
 
   const pruneOverflowBackups = Effect.gen(function* () {
     const entries = yield* fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed(() => []));
+
     for (const entry of entries) {
       if (!entry.startsWith(`${baseName}.`)) continue;
       const suffixText = entry.slice(baseName.length + 1);
       const suffix = Number(suffixText);
+
       if (!Number.isInteger(suffix) || String(suffix) !== suffixText || suffix <= maxFiles)
         continue;
       yield* fileSystem.remove(path.join(directory, entry), { force: true }).pipe(Effect.ignore);
@@ -273,19 +283,24 @@ export const makeRotatingLogFileWriter = Effect.fn("makeRotatingLogFileWriter")(
 
   const rotate = Effect.gen(function* () {
     yield* fileSystem.remove(withSuffix(maxFiles), { force: true }).pipe(Effect.ignore);
+
     for (let index = maxFiles - 1; index >= 1; index -= 1) {
       const source = withSuffix(index);
       const sourceExists = yield* fileSystem.exists(source).pipe(Effect.orElseSucceed(() => false));
+
       if (sourceExists) {
         yield* fileSystem.rename(source, withSuffix(index + 1));
       }
     }
+
     const currentExists = yield* fileSystem
       .exists(input.filePath)
       .pipe(Effect.orElseSucceed(() => false));
+
     if (currentExists) {
       yield* fileSystem.rename(input.filePath, withSuffix(1));
     }
+
     yield* Ref.set(currentSize, 0);
   }).pipe(
     Effect.catch(() =>
@@ -301,6 +316,7 @@ export const makeRotatingLogFileWriter = Effect.fn("makeRotatingLogFileWriter")(
     return mutex.withPermits(1)(
       Effect.gen(function* () {
         const beforeSize = yield* Ref.get(currentSize);
+
         if (beforeSize > 0 && beforeSize + chunk.byteLength > maxBytes) {
           yield* rotate;
         }
@@ -344,6 +360,7 @@ const readPersistedObservabilitySettings: Effect.Effect<
   const fileSystem = yield* FileSystem.FileSystem;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const raw = yield* fileSystem.readFileString(environment.serverSettingsPath).pipe(Effect.option);
+
   return Option.isNone(raw)
     ? noPersistedObservabilitySettings
     : parsePersistedServerObservabilitySettings(raw.value);
@@ -351,6 +368,7 @@ const readPersistedObservabilitySettings: Effect.Effect<
 
 const resolveOtlpEndpoints = Effect.gen(function* () {
   const otel = yield* OtelEnvironment.load;
+
   if (otel.disabled) {
     return {
       traces: undefined,
@@ -363,11 +381,13 @@ const resolveOtlpEndpoints = Effect.gen(function* () {
 
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const persisted = yield* readPersistedObservabilitySettings;
+
   const signalExport: SignalExport = {
     protocol: environment.otlpProtocol,
     headers: Option.getOrUndefined(environment.otlpHeaders),
     exportIntervalMs: environment.otlpExportIntervalMs,
   };
+
   return {
     traces: OtelEnvironment.resolveSignalEndpoint(
       otel,
@@ -412,6 +432,7 @@ const writeBackendChildLogRecord = Effect.fn("desktop.observability.writeBackend
   ): Effect.fn.Return<void> {
     return yield* Effect.gen(function* () {
       const timestamp = DateTime.formatIso(yield* DateTime.now);
+
       const encoded = yield* encodeDesktopBackendChildLogRecord({
         message: input.message,
         level: input.level,
@@ -420,6 +441,7 @@ const writeBackendChildLogRecord = Effect.fn("desktop.observability.writeBackend
         spans: {},
         fiberId: DESKTOP_BACKEND_CHILD_LOG_FIBER_ID,
       });
+
       yield* logFile.writeText(`${encoded}\n`);
     }).pipe(Effect.ignore({ log: true }));
   },
@@ -437,7 +459,9 @@ const backendLogFilePathForInstance = (
   if (id === PRIMARY_BACKEND_LOG_INSTANCE_ID) {
     return environment.path.join(environment.logDir, "server-child.log");
   }
+
   const sanitized = sanitizeInstanceIdForFileName(id);
+
   return environment.path.join(environment.logDir, `server-child-${sanitized}.log`);
 };
 
@@ -454,16 +478,17 @@ const makeBackendOutputSinkForInstance = (
     filePath: backendLogFilePathForInstance(environment, id),
   }).pipe(Effect.option);
 
-const makeBackendOutputLogShape = (
+const makeBackendOutputLog = (
   environment: DesktopEnvironment.DesktopEnvironment["Service"],
   id: string,
   sink: Option.Option<RotatingLogFileWriter>,
-): Effect.Effect<DesktopBackendOutputLogShape> =>
+): Effect.Effect<DesktopBackendOutputLog> =>
   Option.match(sink, {
     onNone: () => Effect.succeed(DesktopBackendOutputLogNoop),
     // The enclosing operation owns the span for this inline handler.
     onSome: Effect.fnUntraced(function* (logFile) {
       const sessionRef = yield* Ref.make(Option.none<BackendOutputSession>());
+
       const writeFailure = Effect.fn("desktop.observability.backendOutput.writeFailure")(function* (
         session: BackendOutputSession,
         details: string,
@@ -479,6 +504,7 @@ const makeBackendOutputLogShape = (
             details: session.startDetails,
           },
         });
+
         for (const output of session.chunks) {
           yield* writeBackendChildLogRecord(logFile, {
             message: "backend child process output",
@@ -492,6 +518,7 @@ const makeBackendOutputLogShape = (
             },
           });
         }
+
         yield* writeBackendChildLogRecord(logFile, {
           message: "backend child process failure output end",
           level: "ERROR",
@@ -504,6 +531,7 @@ const makeBackendOutputLogShape = (
           },
         });
       });
+
       return {
         beginSession: Effect.fn("desktop.observability.backendOutput.beginSession")(function* ({
           details,
@@ -523,6 +551,7 @@ const makeBackendOutputLogShape = (
           if (environment.isDevelopment) {
             yield* writeDevelopmentConsoleOutput(streamName, chunk);
           }
+
           yield* Ref.update(
             sessionRef,
             Option.map((session) => appendBoundedOutputChunk(session, streamName, chunk)),
@@ -532,6 +561,7 @@ const makeBackendOutputLogShape = (
           "desktop.observability.backendOutput.persistFailureSnapshot",
         )(function* ({ details }) {
           const session = yield* Ref.get(sessionRef);
+
           if (Option.isSome(session)) {
             yield* writeFailure(session.value, details);
           }
@@ -540,11 +570,12 @@ const makeBackendOutputLogShape = (
           details,
         }) {
           const session = yield* Ref.modify(sessionRef, (current) => [current, Option.none()]);
+
           if (Option.isNone(session)) return;
           yield* writeFailure(session.value, details);
         }),
         discardSession: Ref.set(sessionRef, Option.none()),
-      } satisfies DesktopBackendOutputLogShape;
+      } satisfies DesktopBackendOutputLog;
     }),
   });
 
@@ -555,19 +586,22 @@ const layerBackendOutputLogFactory = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const factoryScope = yield* Scope.Scope;
+
     const cacheRef = yield* SynchronizedRef.make<
       ReadonlyMap<string, Option.Option<RotatingLogFileWriter>>
     >(new Map());
 
-    const makeForId = (id: string): Effect.Effect<DesktopBackendOutputLogShape> =>
+    const makeForId = (id: string): Effect.Effect<DesktopBackendOutputLog> =>
       SynchronizedRef.modifyEffect(cacheRef, (cache) => {
         const cacheKey = backendLogFilePathForInstance(environment, id);
         const cached = cache.get(cacheKey);
+
         if (cached !== undefined) {
-          return makeBackendOutputLogShape(environment, id, cached).pipe(
+          return makeBackendOutputLog(environment, id, cached).pipe(
             Effect.map((outputLog) => [outputLog, cache] as const),
           );
         }
+
         return makeBackendOutputSinkForInstance(environment, id).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
@@ -575,14 +609,16 @@ const layerBackendOutputLogFactory = Layer.effect(
           Effect.map((sink) => {
             const next = new Map(cache);
             next.set(cacheKey, sink);
+
             return { sink, next };
           }),
           Effect.flatMap(({ sink, next }) =>
-            makeBackendOutputLogShape(environment, id, sink).pipe(
+            makeBackendOutputLog(environment, id, sink).pipe(
               Effect.map(
                 (outputLog) =>
                   [
                     outputLog,
+                    // SAFETY: widening a freshly built Map to its read-only view.
                     next as ReadonlyMap<string, Option.Option<RotatingLogFileWriter>>,
                   ] as const,
               ),
@@ -603,10 +639,12 @@ const layerTelemetry = Layer.unwrap(
   Effect.gen(function* () {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const endpoints = yield* resolveOtlpEndpoints;
+
     // Unpackaged runs launch a script, so Electron reports its own version.
     const serviceVersion = environment.isPackaged
       ? environment.appVersion
       : desktopPackageJson.version;
+
     const resource = {
       serviceName: "t3code-desktop",
       serviceVersion,
@@ -650,14 +688,17 @@ const layerTelemetry = Layer.unwrap(
     const layerTracer = Layer.unwrap(
       Effect.gen(function* () {
         const tracePath = environment.path.join(environment.logDir, "desktop.trace.ndjson");
+
         const sink = yield* makeTraceSink({
           filePath: tracePath,
           maxBytes: DESKTOP_LOG_FILE_MAX_BYTES,
           maxFiles: DESKTOP_LOG_FILE_MAX_FILES,
           batchWindowMs: DESKTOP_TRACE_BATCH_WINDOW_MS,
         });
+
         // Unscoped: Electron can exit without closing the app scope, e.g. when the display drops.
         process.once("exit", sink.flushSync);
+
         const delegate =
           endpoints.traces === undefined
             ? undefined
@@ -671,14 +712,25 @@ const layerTelemetry = Layer.unwrap(
                   SharedObservability.layerOtlpSerialization(endpoints.traces.export.protocol),
                 ),
               );
-        const tracer = yield* makeLocalFileTracer({
-          filePath: tracePath,
-          maxBytes: DESKTOP_LOG_FILE_MAX_BYTES,
-          maxFiles: DESKTOP_LOG_FILE_MAX_FILES,
-          batchWindowMs: DESKTOP_TRACE_BATCH_WINDOW_MS,
-          sink,
-          ...(delegate ? { delegate } : {}),
-        });
+
+        const tracer = yield* makeLocalFileTracer(
+          delegate
+            ? {
+                filePath: tracePath,
+                maxBytes: DESKTOP_LOG_FILE_MAX_BYTES,
+                maxFiles: DESKTOP_LOG_FILE_MAX_FILES,
+                batchWindowMs: DESKTOP_TRACE_BATCH_WINDOW_MS,
+                sink,
+                delegate,
+              }
+            : {
+                filePath: tracePath,
+                maxBytes: DESKTOP_LOG_FILE_MAX_BYTES,
+                maxFiles: DESKTOP_LOG_FILE_MAX_FILES,
+                batchWindowMs: DESKTOP_TRACE_BATCH_WINDOW_MS,
+                sink,
+              },
+        );
 
         return Layer.succeed(Tracer.Tracer, tracer);
       }),

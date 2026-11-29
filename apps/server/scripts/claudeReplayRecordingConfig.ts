@@ -21,6 +21,7 @@ export function validateClaudeReplayRecordingSelection(input: {
       `Claude replay fixture '${input.scenario}' uses query mode '${input.configuredQueryMode}', not '${input.selectedQueryMode}'. Select a scenario configured for the requested query mode.`,
     );
   }
+
   if (input.selectedPromptCount !== input.configuredPromptCount) {
     throw new Error(
       `Claude replay fixture '${input.scenario}' requires exactly ${input.configuredPromptCount} prompt(s) for query mode '${input.configuredQueryMode}', but received ${input.selectedPromptCount}.`,

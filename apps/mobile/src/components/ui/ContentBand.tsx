@@ -4,6 +4,7 @@ import { cn } from "../../lib/cn";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { AppText as Text } from "./AppText";
 import type { ContentBandProps, ContentStatusProps } from "./ContentBand.types";
+
 export type { ContentBandProps, ContentStatusProps } from "./ContentBand.types";
 
 /** A full-width band above or in place of content, ruled off from what follows. */
@@ -30,6 +31,7 @@ export function ContentStatus(props: ContentStatusProps) {
       </View>
     );
   }
+
   return (
     <View className="border-b border-border bg-card px-4 py-5">
       {props.title ? (

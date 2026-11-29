@@ -14,62 +14,85 @@ import { AsyncResult, type Atom } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { threadOutboxRetryDelayMs, type QueuedThreadMessage } from "./thread-outbox-model";
 
-const state = vi.hoisted(() => ({
-  draftText: "Keep this draft separate",
-  cleanups: [] as Array<() => void>,
-  delivery: null as {
-    readonly drain: () => void;
-    readonly dispose: () => void;
-  } | null,
-  start: vi.fn(),
-  metadata: vi.fn(),
-  runtime: vi.fn(),
-  interaction: vi.fn(),
-  prepare: vi.fn(),
-  checkout: vi.fn(),
-  // Delivery runs commands as Effects; tests steer them with the settled results the mocks return.
-  command: (Effect: typeof import("effect/Effect"), settle: (input: unknown) => unknown) => ({
-    label: "command",
-    run: (_registry: unknown, input: unknown) =>
-      Effect.promise(
-        async () =>
-          (await settle(input)) as
-            | import("effect/reactivity").AsyncResult.Success<unknown>
-            | import("effect/reactivity").AsyncResult.Failure<unknown, Error>,
-      ).pipe(
-        Effect.flatMap((result) =>
-          result._tag === "Failure" ? Effect.failCause(result.cause) : Effect.succeed(result.value),
+const state = vi.hoisted(() => {
+  // SAFETY: these fields are assigned in setup before any test reads them.
+  const assignedInSetup = <Value>(): Value => null as never;
+
+  return {
+    draftText: "Keep this draft separate",
+    // SAFETY: widens an initial value to the type later writes use, which is always sound.
+    cleanups: [] as Array<() => void>,
+    // SAFETY: widens an initial value to the type later writes use, which is always sound.
+    delivery: null as {
+      readonly drain: () => void;
+      readonly dispose: () => void;
+    } | null,
+    start: vi.fn(),
+    metadata: vi.fn(),
+    runtime: vi.fn(),
+    interaction: vi.fn(),
+    prepare: vi.fn(),
+    checkout: vi.fn(),
+    // Delivery runs commands as Effects; tests steer them with the settled results the mocks return.
+    command: <Input>(
+      Effect: typeof import("effect/Effect"),
+      settle: (
+        input: Input,
+      ) => Promise<
+        | import("effect/reactivity").AsyncResult.Success<object | undefined>
+        | import("effect/reactivity").AsyncResult.Failure<object | undefined, Error>
+      >,
+    ) => ({
+      label: "command",
+      run: (_registry: import("effect/reactivity").AtomRegistry.AtomRegistry, input: Input) =>
+        Effect.promise(async () => await settle(input)).pipe(
+          Effect.flatMap((result) =>
+            Predicate.isTagged(result, "Failure")
+              ? Effect.failCause(result.cause)
+              : Effect.succeed(result.value),
+          ),
         ),
-      ),
-  }),
-  modelUnavailable: vi.fn(() => false),
-  familyMount: vi.fn(() => () => {}),
-  threadShells: null as unknown as Atom.Writable<ReadonlyArray<unknown>>,
-  manager: null as unknown as ReturnType<
-    typeof import("./thread-outbox-manager").createThreadOutboxManager
-  >,
-  thread: {
-    environmentId: "secondary",
-    id: "thread",
-    modelSelection: { instanceId: "codex", model: "gpt-5.4" },
-    runtimeMode: "full-access",
-    interactionMode: "default",
-    session: null,
-  },
-  config: {
-    shellThreadFamilies: false,
-    providers: [{ instanceId: "codex", driver: "codex", models: [] }],
-    environment: { capabilities: {} },
-  },
-}));
+    }),
+    modelUnavailable: vi.fn(() => false),
+    familyMount: vi.fn(() => () => {}),
+    sessionStateAtom: assignedInSetup<(environmentId: string) => Atom.Writable<boolean>>(),
+    environmentsAtom:
+      assignedInSetup<
+        Atom.Writable<ReadonlyArray<{ environmentId: string; connectionState: string }>>
+      >(),
+    threadShells: assignedInSetup<Atom.Writable<ReadonlyArray<unknown>>>(),
+    manager:
+      assignedInSetup<
+        ReturnType<typeof import("./thread-outbox-manager").createThreadOutboxManager>
+      >(),
+    thread: {
+      environmentId: "secondary",
+      id: "thread",
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      session: null,
+    },
+    config: {
+      shellThreadFamilies: false,
+      providers: [{ instanceId: "codex", driver: "codex", models: [] }],
+      environment: { capabilities: {} },
+    },
+  };
+});
+
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+
 vi.mock("./session", async () => {
   const { Atom } = await import("effect/reactivity");
   const { appAtomRegistry } = await import("./atom-registry");
   // A session's state is reduced to whether it grants the operate scope.
   const sessionStateAtom = Atom.family((_id: string) => Atom.make(false).pipe(Atom.keepAlive));
+  state.sessionStateAtom = sessionStateAtom;
+
   const sessionHasScope = (granted: boolean, scope: string) =>
     granted && scope === AuthOrchestrationOperateScope;
+
   return {
     environmentSession: { sessionStateAtom },
     sessionHasScope,
@@ -77,29 +100,39 @@ vi.mock("./session", async () => {
       sessionHasScope(appAtomRegistry.get(sessionStateAtom(environmentId)), scope),
   };
 });
+
 vi.mock("./projects", async () => {
   const { Atom } = await import("effect/reactivity");
+
   return { environmentProjects: { projectsAtom: Atom.make([]) } };
 });
+
 vi.mock("./workspace", async () => {
   const { Atom } = await import("effect/reactivity");
-  return {
-    workspaceConnections: {
-      environmentsAtom: Atom.make([{ environmentId: "secondary", connectionState: "connected" }]),
-    },
-  };
+
+  const environmentsAtom = Atom.make<
+    ReadonlyArray<{ environmentId: string; connectionState: string }>
+  >([{ environmentId: "secondary", connectionState: "connected" }]);
+
+  state.environmentsAtom = environmentsAtom;
+
+  return { workspaceConnections: { environmentsAtom } };
 });
+
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
+
   return {
     serverEnvironment: { configValueAtom: Atom.family((_id: string) => Atom.make(state.config)) },
     environmentServerConfigsAtom: Atom.make(new Map([["secondary", state.config]])),
   };
 });
+
 vi.mock("./threads", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
   const Effect = await import("effect/Effect");
   state.threadShells = Atom.make<ReadonlyArray<unknown>>([state.thread]).pipe(Atom.keepAlive);
+
   return {
     threadEnvironment: {
       startTurn: state.command(Effect, state.start),
@@ -116,15 +149,21 @@ vi.mock("./threads", async () => {
     environmentThreadDetails: { stateAtom: () => Atom.make(null) },
   };
 });
+
 vi.mock("./git", async () => ({
   gitEnvironment: {
     preparePullRequestThread: state.command(await import("effect/Effect"), state.checkout),
   },
 }));
+
 vi.mock("../lib/modelOptions", () => ({ isModelSelectionUnavailable: state.modelUnavailable }));
+
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid", randomHex: () => "abcd" }));
+
 vi.mock("../lib/attachmentUpload", () => ({ prepareTurnAttachments: state.prepare }));
+
 vi.mock("./composer-attachment-uploads", () => ({ uploadComposerAttachmentShared: vi.fn() }));
+
 vi.mock("./thread-outbox", async () => {
   const { createThreadOutboxManager } = await import("./thread-outbox-manager");
   const { appAtomRegistry } = await import("./atom-registry");
@@ -136,6 +175,7 @@ vi.mock("./thread-outbox", async () => {
       remove: async () => {},
     },
   });
+
   return {
     threadOutboxManager: state.manager,
     threadOutboxRevision: (id: MessageId) => state.manager.revisionOf(id),
@@ -145,12 +185,15 @@ vi.mock("./thread-outbox", async () => {
       state.manager.update(message, revision),
   };
 });
+
 vi.mock("./thread-outbox-removal", () => ({
   removeThreadOutboxMessage: (message: QueuedThreadMessage, revision?: number) =>
     state.manager.remove(message, revision),
 }));
+
 vi.mock("./use-thread-outbox", async () => {
   const { Atom } = await import("effect/reactivity");
+
   return {
     editingQueuedMessageIdsAtom: Atom.make({}).pipe(Atom.keepAlive),
     dispatchingQueuedMessageIdsAtom: Atom.make<Readonly<Record<MessageId, true>>>({}).pipe(
@@ -160,8 +203,10 @@ vi.mock("./use-thread-outbox", async () => {
     threadOutboxShellStatusesAtom: Atom.make(new Map([["secondary", "live"]])),
   };
 });
+
 vi.mock("./use-composer-drafts", async () => {
   const { Atom } = await import("effect/reactivity");
+
   return {
     composerDraftsAtom: Atom.make({}),
     removeDeliveredCloudQueuedMessage: async () => {},
@@ -180,12 +225,12 @@ vi.mock("./use-composer-drafts", async () => {
 });
 
 import { appAtomRegistry } from "./atom-registry";
-import { environmentSession } from "./session";
 import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 
 const sendingMessageIds = () => Object.keys(appAtomRegistry.get(dispatchingQueuedMessageIdsAtom));
+
 import { createThreadOutboxDelivery } from "./threadOutboxDelivery";
-import { workspaceConnections } from "./workspace";
+import { Predicate } from "effect";
 
 const message = (overrides: Partial<QueuedThreadMessage> = {}): QueuedThreadMessage => ({
   environmentId: EnvironmentId.make("secondary"),
@@ -197,21 +242,24 @@ const message = (overrides: Partial<QueuedThreadMessage> = {}): QueuedThreadMess
   createdAt: "2026-09-05T00:00:00.000Z",
   ...overrides,
 });
+
 const remaining = () =>
   Object.values(appAtomRegistry.get(state.manager.queuedMessagesByThreadKeyAtom)).flat();
 
 function setOperateGrant(environmentId: string, granted: boolean): void {
   // The mocked session atom holds the grant itself (see the ./session mock).
-  const sessionAtom = environmentSession.sessionStateAtom(EnvironmentId.make(environmentId));
-  appAtomRegistry.set(sessionAtom as unknown as Atom.Writable<boolean>, granted);
+  appAtomRegistry.set(state.sessionStateAtom(EnvironmentId.make(environmentId)), granted);
 }
 
 function runDrain() {
   const settled = Promise.withResolvers<void>();
+
   const release = appAtomRegistry.subscribe(dispatchingQueuedMessageIdsAtom, (ids) => {
     if (Object.keys(ids).length === 0) settled.resolve();
   });
+
   startDelivery();
+
   return settled.promise.finally(release);
 }
 
@@ -219,8 +267,10 @@ function runDrain() {
 function startDelivery(): void {
   if (state.delivery !== null) {
     state.delivery.drain();
+
     return;
   }
+
   const delivery = createThreadOutboxDelivery();
   state.delivery = delivery;
   state.cleanups.push(() => {
@@ -240,6 +290,7 @@ beforeEach(() => {
   appAtomRegistry.set(state.manager.queuedMessagesByThreadKeyAtom, {});
   appAtomRegistry.set(dispatchingQueuedMessageIdsAtom, {});
   appAtomRegistry.set(editingQueuedMessageIdsAtom, {});
+
   for (const command of [
     state.start,
     state.metadata,
@@ -249,6 +300,7 @@ beforeEach(() => {
   ]) {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
+
   state.start.mockResolvedValue(AsyncResult.success({}));
   state.prepare.mockReset().mockImplementation(({ attachments }) =>
     Effect.succeed({
@@ -274,6 +326,7 @@ describe("queued PR checkout", () => {
         pullRequestReference: "https://github.com/acme/repo/pull/123",
       },
     });
+
   const preparedCheckout = {
     branch: "pr-123",
     worktreePath: "/repo/.t3/worktrees/pr-123",
@@ -284,10 +337,13 @@ describe("queued PR checkout", () => {
     setOperateGrant("secondary", true);
     await state.manager.enqueue(queuedPullRequest());
     const started = Promise.withResolvers<void>();
+
     const checkout =
       Promise.withResolvers<AsyncResult.AsyncResult<typeof preparedCheckout, Error>>();
+
     state.checkout.mockImplementationOnce(() => {
       started.resolve();
+
       return checkout.promise;
     });
     const drained = runDrain();
@@ -327,6 +383,7 @@ describe("queued PR checkout", () => {
     await state.manager.enqueue(queued);
     state.checkout.mockImplementationOnce(async () => {
       setOperateGrant("secondary", false);
+
       return AsyncResult.success(preparedCheckout);
     });
     await runDrain();
@@ -341,6 +398,7 @@ describe("queued PR checkout", () => {
     const edited = { ...queued, text: "Updated instructions" };
     state.checkout.mockImplementationOnce(async () => {
       await state.manager.update(edited);
+
       return AsyncResult.success(preparedCheckout);
     });
     await runDrain();
@@ -348,6 +406,7 @@ describe("queued PR checkout", () => {
     expect(remaining()).toEqual([edited]);
   });
 });
+
 afterEach(() => {
   state.cleanups.splice(0).forEach((cleanup) => cleanup());
 });
@@ -390,6 +449,7 @@ describe("queued task operation access", () => {
     // A cached family merges its rows into the shell list as soon as it is mounted.
     state.familyMount.mockImplementationOnce(() => {
       appAtomRegistry.set(state.threadShells, [state.thread, subAgentThread]);
+
       return () => {};
     });
     const queued = message({ threadId: ThreadId.make("sub-agent") });
@@ -397,9 +457,11 @@ describe("queued task operation access", () => {
     appAtomRegistry.set(editingQueuedMessageIdsAtom, { [queued.messageId]: true });
     await state.manager.enqueue(queued);
     const delivered = Promise.withResolvers<void>();
+
     const release = appAtomRegistry.subscribe(dispatchingQueuedMessageIdsAtom, (ids) => {
       if (Object.keys(ids).length === 0) delivered.resolve();
     });
+
     // Ending the edit wakes the thread through a registry notification, the path on which the
     // mount's synchronous row change wakes it again while it is deciding.
     appAtomRegistry.set(editingQueuedMessageIdsAtom, {});
@@ -413,14 +475,17 @@ describe("queued task operation access", () => {
 
   it("stops the remaining settings and turn commands when an earlier update loses access", async () => {
     setOperateGrant("secondary", true);
+
     const queued = message({
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "different-model" },
       runtimeMode: "approval-required",
       interactionMode: "plan",
     });
+
     await state.manager.enqueue(queued);
     state.runtime.mockImplementationOnce(async () => {
       setOperateGrant("secondary", false);
+
       return AsyncResult.success(undefined);
     });
     await runDrain();
@@ -438,6 +503,7 @@ describe("queued task operation access", () => {
     "preserves a rejected queue but removes an accepted turn after access loss (new task: $isCreation, accepted: $accepted)",
     async ({ isCreation, accepted }) => {
       setOperateGrant("secondary", true);
+
       const queued = message(
         isCreation
           ? {
@@ -453,12 +519,16 @@ describe("queued task operation access", () => {
             }
           : {},
       );
+
       await state.manager.enqueue(queued);
       const started = Promise.withResolvers<void>();
+
       const delivery =
         Promise.withResolvers<AsyncResult.AsyncResult<{ readonly sequence?: number }, Error>>();
+
       state.start.mockImplementationOnce(() => {
         started.resolve();
+
         return delivery.promise;
       });
       const drained = runDrain();
@@ -473,6 +543,7 @@ describe("queued task operation access", () => {
 
       expect(remaining()).toEqual(accepted ? [] : [queued]);
       expect(state.draftText).toBe("Keep this draft separate");
+
       if (!accepted) {
         setOperateGrant("secondary", true);
         await runDrain();
@@ -492,6 +563,7 @@ describe("queued task operation access", () => {
     "keeps the message queued after upload revocation (new task: $isCreation, upload fails: $uploadFails)",
     async ({ isCreation, uploadFails }) => {
       setOperateGrant("secondary", true);
+
       const queued = message(
         isCreation
           ? {
@@ -507,10 +579,12 @@ describe("queued task operation access", () => {
             }
           : {},
       );
+
       await state.manager.enqueue(queued);
       state.prepare.mockImplementationOnce(({ attachments }) =>
         Effect.suspend(() => {
           setOperateGrant("secondary", false);
+
           return uploadFails
             ? Effect.fail(
                 attachmentUploadError(new Error("This connection cannot upload attachments.")),
@@ -555,6 +629,7 @@ describe("queued task whose launch reply is lost", () => {
     await state.manager.enqueue(queued);
     state.start.mockImplementationOnce(async () => {
       if (edit !== undefined) await state.manager.update({ ...queued, text: edit });
+
       return AsyncResult.failure(Cause.fail(new Error("Socket is not connected")));
     });
     await runDrain();
@@ -564,9 +639,11 @@ describe("queued task whose launch reply is lost", () => {
 
   async function fireRetry(): Promise<void> {
     const settled = Promise.withResolvers<void>();
+
     const release = appAtomRegistry.subscribe(dispatchingQueuedMessageIdsAtom, (ids) => {
       if (Object.keys(ids).length === 0) settled.resolve();
     });
+
     vi.advanceTimersByTime(threadOutboxRetryDelayMs(1));
     await settled.promise.finally(release);
   }
@@ -687,10 +764,12 @@ describe("queued delivery timing", () => {
   async function deliveryAfter(change: () => void): Promise<void> {
     const started = Promise.withResolvers<void>();
     const settled = Promise.withResolvers<void>();
+
     const release = appAtomRegistry.subscribe(dispatchingQueuedMessageIdsAtom, (ids) => {
       if (Object.keys(ids).length > 0) started.resolve();
       else settled.resolve();
     });
+
     change();
     await started.promise;
     await settled.promise.finally(release);
@@ -702,6 +781,7 @@ describe("queued delivery timing", () => {
     const finishFirst = Promise.withResolvers<AsyncResult.AsyncResult<object, never>>();
     state.start.mockImplementationOnce(async () => {
       firstStarted.resolve();
+
       return finishFirst.promise;
     });
     const first = message();
@@ -711,9 +791,11 @@ describe("queued delivery timing", () => {
     // The queue empties under the running send, then the thread gets its next message.
     await state.manager.remove(first);
     const allDelivered = Promise.withResolvers<void>();
+
     const release = appAtomRegistry.subscribe(state.manager.queuedMessagesByThreadKeyAtom, () => {
       if (remaining().length === 0) allDelivered.resolve();
     });
+
     await state.manager.enqueue(
       message({ messageId: MessageId.make("next"), commandId: CommandId.make("next-command") }),
     );
@@ -734,11 +816,14 @@ describe("queued delivery timing", () => {
     state.start.mockImplementation(async ({ input }: { input: { threadId: string } }) => {
       if (input.threadId !== "thread") return AsyncResult.success({});
       slowStarted.resolve();
+
       return finishSlow.promise;
     });
+
     /** Resolves once only these message ids are still queued. */
     const queuedBecomes = (ids: ReadonlyArray<string>) => {
       const reached = Promise.withResolvers<void>();
+
       const release = appAtomRegistry.subscribe(state.manager.queuedMessagesByThreadKeyAtom, () => {
         if (
           remaining()
@@ -748,8 +833,10 @@ describe("queued delivery timing", () => {
           reached.resolve();
         }
       });
+
       return reached.promise.finally(release);
     };
+
     await state.manager.enqueue(message());
     startDelivery();
     await slowStarted.promise;
@@ -772,9 +859,9 @@ describe("queued delivery timing", () => {
     setOperateGrant("secondary", true);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     state.cleanups.push(() => vi.useRealTimers());
-    const environments = workspaceConnections.environmentsAtom as unknown as Atom.Writable<
-      ReadonlyArray<{ environmentId: string; connectionState: string }>
-    >;
+
+    const environments = state.environmentsAtom;
+
     const connected = [{ environmentId: "secondary", connectionState: "connected" }];
     state.cleanups.push(() => appAtomRegistry.set(environments, connected));
     await state.manager.enqueue(message());

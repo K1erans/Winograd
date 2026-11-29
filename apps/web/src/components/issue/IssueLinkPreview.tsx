@@ -67,6 +67,7 @@ export function IssueLinkPreviewFallback({
   target: IssueLinkPreviewTarget;
 }) {
   const detail = useEnvironmentQuery(issueEnvironment.detail(target)).data;
+
   return detail === null ? (
     <p className="break-all text-xs text-muted-foreground">{originalUrl}</p>
   ) : (
@@ -78,12 +79,14 @@ function IssuePreviewCardBody({ detail }: { detail: IssueDetail }) {
   const state = issueStatePresentation(detail.state);
   const createdAt = <RelativeTime timestamp={detail.createdAt} />;
   const author = detail.author;
+
   const authorLabel =
     author === null
       ? "ghost"
       : author.name && author.name !== author.login
         ? `${author.name} (@${author.login})`
         : author.login;
+
   return (
     <div className="min-w-0">
       <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">

@@ -1,4 +1,4 @@
-import type { LiveActivityLayout } from "expo-widgets";
+import type { LiveActivityComponent } from "expo-widgets";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("@expo/ui/swift-ui", () => ({
@@ -11,7 +11,8 @@ vi.mock("@expo/ui/swift-ui", () => ({
 }));
 
 vi.mock("@expo/ui/swift-ui/modifiers", () => {
-  const modifier = (value: unknown) => value;
+  const modifier = <Value>(value: Value) => value;
+
   return {
     accessibilityElement: modifier,
     accessibilityLabel: modifier,
@@ -30,7 +31,7 @@ vi.mock("@expo/ui/swift-ui/modifiers", () => {
 
 // Hand back the layout function so the test can render it with a chosen environment.
 vi.mock("expo-widgets", () => ({
-  createLiveActivity: (_name: string, layout: unknown) => layout,
+  createLiveActivity: <Layout>(_name: string, layout: Layout) => layout,
 }));
 
 import AgentActivity, {
@@ -38,10 +39,8 @@ import AgentActivity, {
   type AgentActivityRowProps,
 } from "./AgentActivity";
 
-const render = AgentActivity as unknown as (
-  props: AgentActivityProps,
-  environment: unknown,
-) => LiveActivityLayout;
+// SAFETY: the expo-widgets mock above makes createLiveActivity return the layout function itself.
+const render = AgentActivity as unknown as LiveActivityComponent<AgentActivityProps>;
 
 function row(overrides: Partial<AgentActivityRowProps>): AgentActivityRowProps {
   return {
@@ -76,6 +75,7 @@ describe("AgentActivity", () => {
         widgetRenderingMode: "fullColor",
       },
     );
+
     const expandedLeading = JSON.stringify(layout.expandedLeading);
     expect(expandedLeading).not.toContain('"children":"2"');
     expect(expandedLeading).toContain('"children":"Out of date"');

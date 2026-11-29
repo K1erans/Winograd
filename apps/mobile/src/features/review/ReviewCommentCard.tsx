@@ -55,45 +55,56 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
   const appTheme = useUniwindTheme();
   const [NativeReviewDiffView] = useState(() => resolveNativeReviewDiffView());
   const patch = useMemo(() => buildReviewCommentPatch(props.comment), [props.comment]);
+
   const parsedDiff = useMemo(
     () => buildReviewParsedDiff(patch, `thread-review-comment:${props.comment.id}`, messages),
     [patch, props.comment.id, messages],
   );
+
   const nativeReviewDiffData = useMemo(() => buildNativeReviewDiffData(parsedDiff), [parsedDiff]);
+
   const compactNativeRows = useMemo(() => {
     const rows = nativeReviewDiffData.rows.filter((row) => row.kind !== "file");
+
     return rows.length > 0 ? rows : buildNativeReviewSnippetRows(props.comment);
   }, [nativeReviewDiffData.rows, props.comment]);
+
   const language =
     props.comment.fenceLanguage && props.comment.fenceLanguage !== "diff"
       ? props.comment.fenceLanguage
       : getFiletypeFromFileName(props.comment.filePath);
+
   const addedRows = useMemo(
     () => compactNativeRows.filter((row) => row.kind === "line" && row.change !== "delete"),
     [compactNativeRows],
   );
+
   const deletedRows = useMemo(
     () => compactNativeRows.filter((row) => row.kind === "line" && row.change === "delete"),
     [compactNativeRows],
   );
+
   const addedTokens = useMarkdownCodeHighlight({
     code: addedRows.map((row) => row.content ?? "").join("\n"),
     language,
     enabled: addedRows.length > 0,
     theme: appearanceScheme,
   });
+
   const deletedTokens = useMarkdownCodeHighlight({
     code: deletedRows.map((row) => row.content ?? "").join("\n"),
     language,
     enabled: deletedRows.length > 0,
     theme: appearanceScheme,
   });
+
   const snippetTokens = useMarkdownCodeHighlight({
     code: reviewCommentDiffText(props.comment.diff),
     language: props.comment.fenceLanguage ?? language,
     enabled: compactNativeRows.length === 0,
     theme: appearanceScheme,
   });
+
   const nativeTokensJson = useMemo(
     () =>
       JSON.stringify(
@@ -104,16 +115,21 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
       ),
     [addedRows, deletedRows, addedTokens, deletedTokens],
   );
+
   const nativeReviewDiffTheme = useMemo(
     () => createNativeReviewDiffTheme(appearanceScheme, themeId, appTheme),
     [appearanceScheme, appTheme, themeId],
   );
+
   const nativeRowsJson = useMemo(() => JSON.stringify(compactNativeRows), [compactNativeRows]);
+
   const nativeThemeJson = useMemo(
     () => JSON.stringify(nativeReviewDiffTheme),
     [nativeReviewDiffTheme],
   );
+
   const nativeStyleJson = JSON.stringify({ ...nativeReviewDiffStyle, wordWrap: false });
+
   const nativeDiffHeight = useMemo(
     () =>
       Math.min(
@@ -126,6 +142,7 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
       ),
     [compactNativeRows.length, nativeReviewDiffStyle],
   );
+
   const shouldRenderNativeDiff = NativeReviewDiffView != null && compactNativeRows.length > 0;
 
   return (

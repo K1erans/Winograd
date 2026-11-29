@@ -17,10 +17,12 @@ function timestampParts(value: string) {
   const datePart = value.split(/[Tt]/, 1)[0] ?? "";
   const date = DateTime.make(`${datePart}T00:00:00Z`);
   const parts = Option.isSome(date) ? DateTime.toPartsUtc(date.value) : null;
+
   const validDate =
     parts !== null &&
     parts.month === Number(datePart.slice(-5, -3)) &&
     parts.day === Number(datePart.slice(-2));
+
   return {
     time: validDate ? Date.parse(fraction ? value.replace(fraction[0], "") : value) : Number.NaN,
     fraction: fraction?.[1] ?? "",
@@ -29,12 +31,16 @@ function timestampParts(value: string) {
 
 function isAtLeastAsNew(candidate: string | null, kept: string | null): boolean {
   if (candidate === null) return kept === null;
+
   if (kept === null) return true;
   const candidateParts = timestampParts(candidate);
   const keptParts = timestampParts(kept);
+
   if (Number.isNaN(candidateParts.time) || Number.isNaN(keptParts.time)) return candidate >= kept;
+
   if (candidateParts.time !== keptParts.time) return candidateParts.time > keptParts.time;
   const precision = Math.max(candidateParts.fraction.length, keptParts.fraction.length);
+
   return (
     candidateParts.fraction.padEnd(precision, "0") >= keptParts.fraction.padEnd(precision, "0")
   );
@@ -44,8 +50,11 @@ export function rollupCheckStatuses(
   statuses: ReadonlyArray<PullRequestCheckStatus>,
 ): PullRequestChecksState | null {
   if (statuses.length === 0) return null;
+
   if (statuses.includes("failure") || statuses.includes("cancelled")) return "failing";
+
   if (statuses.includes("pending") || statuses.includes("action-required")) return "pending";
+
   return statuses.includes("success") ? "passing" : null;
 }
 
@@ -73,11 +82,14 @@ export function dedupeChecks(
   }>,
 ): ReadonlyArray<PullRequestCheck> {
   const newestByCheck = new Map<string, (typeof entries)[number]>();
+
   for (const entry of entries) {
     const key = JSON.stringify([entry.workflowName ?? "", entry.check.name]);
     const kept = newestByCheck.get(key);
+
     if (kept !== undefined) {
       if (!isAtLeastAsNew(entry.at, kept.at)) continue;
+
       if (
         entry.sequence !== undefined &&
         kept.sequence !== undefined &&
@@ -86,16 +98,21 @@ export function dedupeChecks(
       )
         continue;
     }
+
     newestByCheck.set(key, entry);
   }
+
   const survivors = [...newestByCheck.values()];
   const countsByName = new Map<string, number>();
+
   for (const entry of survivors) {
     countsByName.set(entry.check.name, (countsByName.get(entry.check.name) ?? 0) + 1);
   }
+
   return sortChecks(
     survivors.map((entry) => {
       const workflowName = entry.workflowName ?? "";
+
       return workflowName.length > 0 && (countsByName.get(entry.check.name) ?? 0) > 1
         ? { ...entry.check, name: `${workflowName} / ${entry.check.name}` }
         : entry.check;

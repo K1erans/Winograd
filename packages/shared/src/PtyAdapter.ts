@@ -10,10 +10,12 @@ export class PtySpawnError extends Schema.TaggedError<PtySpawnError>()("PtySpawn
 }) {
   override get message(): string {
     const shell = this.shell === undefined ? "" : ` '${this.shell}'`;
+
     const attemptedShells =
       this.attemptedShells === undefined || this.attemptedShells.length === 0
         ? ""
         : ` Tried shells: ${this.attemptedShells.join(", ")}.`;
+
     return `Failed to spawn PTY process${shell} with ${this.adapter}.${attemptedShells}`;
   }
 }

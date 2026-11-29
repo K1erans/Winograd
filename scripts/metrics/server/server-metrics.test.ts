@@ -30,6 +30,7 @@ type Quiet = {
   loopDelayMaxMs?: number;
   gcPauseMs?: number;
 };
+
 const loopAtRest = {
   loopDelayP50Ms: 0.1,
   loopDelayP99Ms: 1.5,
@@ -37,7 +38,9 @@ const loopAtRest = {
   gcCount: 12,
   gcPauseMs: 6,
 };
+
 const meta = { commit: "abc", platform: "linux-x64", noAgentScope: true };
+
 const quietRuns = (...runs: Quiet[]) =>
   ({
     meta,
@@ -45,7 +48,9 @@ const quietRuns = (...runs: Quiet[]) =>
       quiet: { ...loopAtRest, ...quiet, rssMB: 500, heapAfterGcMB: 200 },
     })),
   }) satisfies ServerMetrics;
+
 const base: Quiet = { cpuPct: 0.3, wakeupsPerSec: 7, rssPeakMB: 500 };
+
 const cpuRuns = (...values: number[]) =>
   quietRuns(...values.map((cpuPct) => ({ ...base, cpuPct })));
 
@@ -83,6 +88,7 @@ describe("compareMetrics", () => {
       10,
       gatedRules,
     );
+
     expect(result.regressed).toEqual(regressed);
     expect(result.improved).toEqual(improved);
   });
@@ -123,6 +129,7 @@ describe("compareMetrics", () => {
         },
       ],
     });
+
     const result = compareMetrics(older, quietRuns(base));
     expect(result.compared).toBe(5);
     expect(result.table).toContain("| quiet.loopDelayP99Ms | – | 1.5 | n/a | | |");
@@ -130,13 +137,16 @@ describe("compareMetrics", () => {
 
   it("does not compare wakeups counted with and without the delay sampler", () => {
     const sampled = quietRuns({ ...base, wakeupsPerSec: 160 });
+
     const withSamples: ServerMetrics = {
       meta,
       runs: sampled.runs.map((run) => ({ quiet: { ...run.quiet, loopSamples: 2_900 } })),
     };
+
     const result = compareMetrics(quietRuns(base), withSamples);
     expect(result.regressed).toEqual([]);
     expect(result.table).toContain("| quiet.wakeupsPerSec | 7 | 160 | not comparable | | |");
+
     // The per-thread fit comes from the quiet windows, so it follows their method.
     const scaling = (wakeupsPerThread: number) => ({
       heapMBPerThread: 1,
@@ -145,10 +155,12 @@ describe("compareMetrics", () => {
       wakeupsPerThread,
       points: [],
     });
+
     const fitted = (metrics: ServerMetrics, wakeupsPerThread: number): ServerMetrics => ({
       meta,
       runs: metrics.runs.map((run) => ({ ...run, scaling: scaling(wakeupsPerThread) })),
     });
+
     const fit = compareMetrics(fitted(quietRuns(base), 0.5), fitted(withSamples, 6));
     expect(fit.regressed).toEqual([]);
     expect(fit.table).toContain("| scaling.wakeupsPerThread | 0.5 | 6 | not comparable | | |");
@@ -168,6 +180,7 @@ describe("compareMetrics with noise rules", () => {
     { pattern: /loopDelayMaxMs$/, floor: 20, gate: false },
     { pattern: /./, floor: 1_000, gate: true },
   ];
+
   it.each([
     ["a gated metric past its floor", { cpuPct: 5 }, ["quiet.cpuPct"], []],
     ["an ungated metric far past its floor", { loopDelayMaxMs: 300 }, [], ["quiet.loopDelayMaxMs"]],
@@ -194,11 +207,13 @@ describe("compareMetrics on each platform's noise floors", () => {
       cpuPctPerThread: 0,
       loopDelayP99MsPerThread: 0,
     };
+
     return {
       meta: { ...meta, platform },
       runs: [{ working }, { working }],
     } satisfies ServerMetrics;
   };
+
   const regressed = (before: ServerMetrics, after: ServerMetrics) =>
     compareMetrics(before, after, 10).regressed;
 
@@ -225,9 +240,11 @@ describe("compareMetrics on each platform's noise floors", () => {
 
   it("marks the noise report against the platform's floor", () => {
     const pair = (platform: string) => [onPlatform(platform, 1), onPlatform(platform, 1)] as const;
+
     const floor = (platform: string) =>
       noiseReport([pair(platform)]).rows.find(({ metric }) => metric === "working.rssMBPerThread")
         ?.floor;
+
     expect(floor("linux-x64")).toBe(0.2);
     expect(floor("win32-x64")).toBe(0.6);
   });
@@ -262,6 +279,7 @@ describe("loadWarnings", () => {
         machine: { load1, otherCpuCores, minutes: 10 },
       })),
     }) satisfies ServerMetrics;
+
   it.each([
     ["a quiet machine", loaded(16, [4, 1], [5, 2]), 0],
     ["load past 0.75 per CPU with other processes unknown", loaded(16, [4, null], [12.5, null]), 1],
@@ -302,6 +320,7 @@ describe("noiseReport", () => {
         quiet: { ...run.quiet, loopSamples: 2_900 },
       })),
     };
+
     const metrics = noiseReport([[quietRuns(base), sampled]]).rows.map(({ metric }) => metric);
     expect(metrics).not.toContain("quiet.wakeupsPerSec");
     expect(metrics).toContain("quiet.cpuPct");
@@ -323,6 +342,7 @@ describe("noiseReport", () => {
         machine: { load1: 3, otherCpuCores: 1, minutes: 9 },
       })),
     });
+
     const rows = noiseReport([[withMachine(cpuRuns(1)), withMachine(cpuRuns(1))]]).rows;
     expect(rows.some(({ metric }) => metric.startsWith("machine."))).toBe(false);
   });
@@ -357,6 +377,7 @@ describe("compareMetrics on working throughput", () => {
         },
       ],
     }) satisfies ServerMetrics;
+
   const rules = [{ pattern: /turnsPerMin$/, floor: 2, gate: true }];
   it.each([
     ["fewer turns a minute", 20, ["working.active.20.turnsPerMin"], []],
@@ -371,6 +392,7 @@ describe("compareMetrics on working throughput", () => {
 
 describe("compareMetrics on the busy shell snapshot", () => {
   const window = { cpuPct: 1, wakeupsPerSec: 10, rssPeakMB: 500, rssMB: 500, heapAfterGcMB: 200 };
+
   const busyRun = (shellMs: number, shellKB: number) =>
     ({
       meta,
@@ -388,6 +410,7 @@ describe("compareMetrics on the busy shell snapshot", () => {
         },
       ],
     }) satisfies ServerMetrics;
+
   it.each([
     ["40 ms slower, under the 50 ms floor", busyRun(230, 100), []],
     ["150 ms slower, past it", busyRun(340, 100), ["busy.shellMs.median", "busy.shellMs.p90"]],
@@ -403,6 +426,7 @@ describe("profileMismatch", () => {
     meta: profile === undefined ? meta : { ...meta, profile },
     runs: [],
   });
+
   it.each([
     ["two full runs", withProfile("full"), withProfile("full"), false],
     ["a file from before profiles, against a full run", withProfile(), withProfile("full"), false],
@@ -420,12 +444,14 @@ describe("heapGrowth", () => {
       ["Flat", { count: 3, bytes: 1_000 }],
       ["Grew", { count: 1, bytes: 1_000 }],
     ]);
+
     const after = new Map([
       ["Shrank", { count: 5, bytes: 1_000_000 }],
       ["Flat", { count: 3, bytes: 1_000 }],
       ["Grew", { count: 2, bytes: 1_500 }],
       ["New", { count: 4, bytes: 3_000_000 }],
     ]);
+
     expect(heapGrowth(before, after)).toEqual([
       { constructor: "New", count: 4, MB: 3 },
       { constructor: "Grew", count: 1, MB: 0 },
@@ -443,6 +469,7 @@ describe("heapRetainers", () => {
       size,
       edges,
     ];
+
     const retainers = heapRetainers(
       {
         snapshot: {
@@ -466,6 +493,7 @@ describe("heapRetainers", () => {
       0,
       0,
     );
+
     expect(retainers.get(5)).toEqual({
       retained: 1_550,
       dominator: 3,
@@ -484,12 +512,14 @@ describe("retainerGrowth", () => {
         { retained, dominator: Number(id) === 3 ? undefined : 3, path: `node ${id}` },
       ]),
     );
+
   it("reports the deepest object holding the growth, and only growth at every snapshot", () => {
     const growth = retainerGrowth([
       at({ 3: 1_000_000, 5: 900_000, 7: 2_000_000 }),
       at({ 3: 3_000_000, 5: 2_900_000, 7: 4_000_000 }),
       at({ 3: 5_000_000, 5: 4_900_000, 7: 3_500_000 }),
     ]);
+
     expect(growth).toEqual([{ path: "node 5", MB: 4, retainedMB: 4.9 }]);
   });
   it("keeps an ancestor its reported descendant does not account for", () => {
@@ -506,6 +536,7 @@ describe("retainerGrowth", () => {
           { retained: (10 + mb! * scale) * 1e6, dominator, path: `node ${id}` },
         ]),
       );
+
     expect(retainerGrowth([chain(0), chain(0.5), chain(1)]).map(({ path }) => path)).toEqual([
       "node 1",
       "node 3",
@@ -522,6 +553,7 @@ describe("slope", () => {
       [10, 185],
       [20, 195],
     ];
+
     expect(slope(points)).toBeCloseTo(1);
   });
 });
@@ -616,6 +648,7 @@ describe("pathSpellings", () => {
 describe("pathRewrites", () => {
   const rewrite = (text: string, from: string, to: string) =>
     pathRewrites(from, to).reduce((value, [a, b]) => value.replaceAll(a, b), text);
+
   it.each([
     [
       "a POSIX path in JSON",

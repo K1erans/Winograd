@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import {
   ANOTHER_ADDRESS,
   type LinkableMachine,
@@ -42,6 +43,7 @@ import { SettingsSection } from "../settings/components/SettingsSection";
 import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
 import { RUNTIME_MODE_CHOICES } from "./thread-settings-options";
+import { Predicate } from "effect";
 
 /** The same five levels as web's access picker: read-only, then the runtime modes. */
 export const LINK_ACCESS_CHOICES: ReadonlyArray<{
@@ -56,8 +58,10 @@ export const LINK_ACCESS_CHOICES: ReadonlyArray<{
   },
   ...RUNTIME_MODE_CHOICES.map((choice) => ({ ...choice, access: choice.mode })),
 ];
+
 const accessLabel = (access: AuthMcpClientAccess, resolve: MessageResolver) => {
   const label = LINK_ACCESS_CHOICES.find((choice) => choice.access === access)?.label;
+
   return label === undefined ? access : resolve(label);
 };
 
@@ -79,11 +83,14 @@ export function LinkRequestCard(props: {
 }) {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;
+
   if (item.type !== "link_request") return null;
   const display = linkRequestDisplay(item, visibility, (access) => accessLabel(access, m), m);
+
   if (display.kind === "pending") {
     return <PendingLinkRequest environmentId={props.environmentId} item={item} />;
   }
+
   const icon: AppSymbolName =
     display.kind === "pending-elsewhere"
       ? LINK_SYMBOL
@@ -92,6 +99,7 @@ export function LinkRequestCard(props: {
         : display.outcome === "failed"
           ? "xmark"
           : "minus";
+
   return (
     <View className="mb-3 min-h-9 flex-row items-center gap-2 px-1">
       <SymbolView name={icon} size={13} tintColor={props.iconColor} type="monochrome" />
@@ -112,23 +120,29 @@ function PendingLinkRequest(props: {
   const [open, setOpen] = useState(false);
   const [declining, setDeclining] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
   const answer = useAtomCommand(peerLinkEnvironment.answerRequest, {
     label: "decline link request",
     reportFailure: false,
     reportDefect: false,
   });
+
   const canAnswer = useAtomValue(
     peerLinkEnvironment.answerRequest.permissionAtom(props.environmentId),
   );
+
   const decline = async () => {
     const input = linkRequestAnswerInput(item, { type: "decline" });
+
     if (input === null) return;
     setDeclining(true);
     setError(null);
+
     const result = await answer({ environmentId: props.environmentId, input }).finally(() =>
       setDeclining(false),
     );
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+    if (Predicate.isTagged(result, "Failure") && !isAtomCommandInterrupted(result)) {
       setError(linkRequestFailureMessage(squashAtomCommandFailure(result), m));
     }
   };
@@ -215,25 +229,31 @@ function LinkRequestSheet(props: {
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
+
   const answer = useAtomCommand(peerLinkEnvironment.answerRequest, {
     label: "answer link request",
     // The failure cause holds the request, and with it the code; keep it out of the console.
     reportFailure: false,
     reportDefect: false,
   });
+
   const selected = choice ?? linkRequestInitialMachine(item, machines);
   const target = linkRequestTarget(item, machines, selected, m);
+
   const targetName =
     target.kind === "machine"
       ? target.label
       : item.url === undefined
         ? null
         : linkDestination(item.url);
+
   const targetId = target.kind === "machine" ? target.environmentId : null;
   const connected = usePreparedConnection(targetId);
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
+
   const needsAddress =
     target.kind === "address" || (target.kind === "machine" && target.urls.length === 0);
+
   // This phone mints a code there when it is connected with a session that may
   // create pairing links, and only for its own addresses: anything can answer
   // as that machine at one typed in, so that one gets a code the user fetched.
@@ -243,7 +263,9 @@ function LinkRequestSheet(props: {
     Option.isSome(connected) &&
     mayMint &&
     !mintFailed.has(targetId);
+
   const useExisting = target.kind === "machine" && target.linked;
+
   const ready =
     target.kind !== "none" &&
     (useExisting ||
@@ -251,22 +273,29 @@ function LinkRequestSheet(props: {
 
   const prepareAnswer = async () => {
     if (target.kind === "none") return null;
+
     if (target.kind === "machine" && target.linked) {
       return linkRequestAnswerInput(item, {
         type: "use-existing",
         environmentId: target.environmentId,
       });
     }
+
     let code = pairingCode;
+
     if (canMint && targetId !== null) {
       const minted = await mintPairingCodeOn(targetId, access);
+
       if (Result.isFailure(minted)) {
         setMintFailed((failed) => new Set(failed).add(targetId));
         setError(linkRequestFailureMessage(minted.failure, m));
+
         return null;
       }
+
       code = minted.success;
     }
+
     return linkRequestAnswerInput(item, {
       type: "link",
       target: target.kind === "machine" && target.urls.length > 0 ? target : { url: address },
@@ -281,12 +310,16 @@ function LinkRequestSheet(props: {
     setBusy(true);
     setError(null);
     const input = await prepareAnswer();
+
     const result =
       input === null ? null : await answer({ environmentId: props.environmentId, input });
+
     inFlight.current = false;
     setBusy(false);
+
     if (result === null) return;
-    if (result._tag === "Success") {
+
+    if (AsyncResult.isSuccess(result)) {
       setPairingCode("");
       props.onClose();
     } else if (!isAtomCommandInterrupted(result)) {
@@ -501,6 +534,7 @@ function MachineRow(props: {
 }) {
   const gt = useGT();
   const { machine } = props;
+
   const status = machine.linked
     ? gt("Linked")
     : machine.connected
@@ -508,6 +542,7 @@ function MachineRow(props: {
       : machine.connectOnly
         ? "T3 Connect"
         : gt("Not connected");
+
   return (
     <Pressable
       accessibilityRole="radio"

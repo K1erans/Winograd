@@ -1,22 +1,24 @@
 import { defineRule } from "@oxlint/plugins";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import { getPropertyName } from "../utils.ts";
 
-const readOptions = (options: ReadonlyArray<unknown>) => {
-  const [first] = options;
-  return {
-    allowRawClientAccess:
-      typeof first === "object" &&
-      first !== null &&
-      "allowRawClientAccess" in first &&
-      first.allowRawClientAccess === true,
-    allowGuardInstallation:
-      typeof first === "object" &&
-      first !== null &&
-      "allowGuardInstallation" in first &&
-      first.allowGuardInstallation === true,
-  };
-};
+const RuleOptions = Schema.Struct({
+  allowRawClientAccess: Schema.optional(Schema.Boolean),
+  allowGuardInstallation: Schema.optional(Schema.Boolean),
+});
+
+const decodeRuleOptions = Schema.decodeUnknownOption(RuleOptions);
+
+const readOptions = (options: ReadonlyArray<unknown>) =>
+  Option.match(decodeRuleOptions(options[0]), {
+    onNone: () => ({ allowRawClientAccess: false, allowGuardInstallation: false }),
+    onSome: (parsed) => ({
+      allowRawClientAccess: parsed.allowRawClientAccess === true,
+      allowGuardInstallation: parsed.allowGuardInstallation === true,
+    }),
+  });
 
 export default defineRule({
   meta: {
@@ -45,18 +47,22 @@ export default defineRule({
   },
   create(context) {
     const { allowRawClientAccess, allowGuardInstallation } = readOptions(context.options);
+
     const report = (node: NonNullable<Parameters<typeof context.report>[0]["node"]>) =>
       context.report({
         node,
         message:
           "Use permission-aware environment commands. Raw RPC access and RpcPermissionGuard belong in the shared RPC/command boundary.",
       });
+
     return {
       ImportDeclaration(node) {
-        if (typeof node.source.value !== "string") return;
+        if (!Predicate.isString(node.source.value)) return;
         const source = node.source.value;
+
         if (/(?:^|\/)rpc\/protocol(?:\.ts)?$/.test(source) && node.importKind !== "type")
           report(node);
+
         if (
           !allowGuardInstallation &&
           /(?:^|\/)rpc(?:\/(?:client|index)(?:\.ts)?)?$/.test(source)
@@ -72,6 +78,7 @@ export default defineRule({
       },
       VariableDeclarator(node) {
         if (allowRawClientAccess || node.id.type !== "ObjectPattern") return;
+
         for (const property of node.id.properties) {
           if (
             property.type === "Property" &&
@@ -82,7 +89,9 @@ export default defineRule({
       },
       MemberExpression(node) {
         const property = Option.getOrNull(getPropertyName(node.property));
+
         if (!allowGuardInstallation && property === "RpcPermissionGuard") report(node);
+
         if (!allowRawClientAccess && property === "client") report(node);
       },
     };

@@ -21,6 +21,7 @@ export function ComposerAttachmentButton(props: {
   const gt = useGT();
   const m = useMessages();
   const { scale } = useAndroidControlSizing();
+
   const button = (
     <Pressable
       accessibilityLabel={gt("Add attachment")}

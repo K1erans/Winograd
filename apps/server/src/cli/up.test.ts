@@ -124,6 +124,7 @@ const asTerminal = Effect.acquireRelease(
     [process.stdin, process.stdout].map((stream) => {
       const descriptor = Object.getOwnPropertyDescriptor(stream, "isTTY");
       Object.defineProperty(stream, "isTTY", { configurable: true, value: true });
+
       return { stream, descriptor };
     }),
   ),
@@ -147,6 +148,7 @@ const answering = (text: string) =>
         input: Option.some(text),
         key: { name: text, ctrl: false, meta: false, shift: false },
       });
+
       return input;
     }),
     readLine: Effect.succeed(text),
@@ -208,7 +210,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       },
       {
         label: "a route turns off with no service to run",
-        prints: ["Run `t3 --base-dir <baseDir>` to use Winograd here."],
+        prints: ["Run `wino --base-dir <baseDir>` to use Winograd here."],
         installed: false,
         env: "T3CODE_LAN=true\n",
         args: ["--no-lan"],
@@ -339,12 +341,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         yield* fs.writeFileString(`${baseDir}/service.env`, input.env);
         let installs = 0;
         let restarts = 0;
+
         const status = {
           ...SERVICE,
           installed: input.installed,
           current: input.installed,
           ...input.status,
         };
+
         vi.spyOn(BootService, "layer").mockReturnValue(
           Layer.succeed(
             BootService.BootService,
@@ -374,6 +378,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
                       )
                     : Effect.sync(() => {
                         installs++;
+
                         return {
                           program: ["t3"],
                           baseDir,
@@ -387,9 +392,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         );
 
         if (input.answer !== undefined) yield* asTerminal;
+
         const run = input.reportStatus
           ? Command.runWith(statusCommand, { version: packageJson.version })
           : Command.runWith(upCommand, { version: packageJson.version });
+
         const { exit, lines } = yield* run(["--base-dir", baseDir, ...input.args]).pipe(
           Effect.provideService(HostProcess.Environment, {}),
           input.answer === undefined
@@ -406,15 +413,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             ),
           ),
         );
+
         for (const line of input.prints ?? []) {
           expect(lines.join("\n")).toContain(line.replace("<baseDir>", baseDir));
         }
+
         if (input.omits !== undefined) {
           expect(lines.join("\n")).not.toContain(input.omits);
         }
+
         if (input.json !== undefined) {
           expect(JSON.parse(lines.join("\n"))).toMatchObject(input.json);
         }
+
         expect(exit._tag).toBe(
           input.restartFails === true || input.fails === true ? "Failure" : "Success",
         );

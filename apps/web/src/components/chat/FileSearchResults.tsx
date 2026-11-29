@@ -13,6 +13,7 @@ const MAX_HIGHLIGHTED_LINE_CHARS = 1_000;
 // about 8·n² steps; other patterns could hang rendering, so they go unhighlighted.
 function backtracksSafely(pattern: string) {
   const unescaped = pattern.replace(/\\./g, "");
+
   return (
     (unescaped.match(/[*+?{]/g) ?? []).length <= 1 &&
     (unescaped.match(/\|/g) ?? []).length <= 3 &&
@@ -25,6 +26,7 @@ function backtracksSafely(pattern: string) {
 // was case-insensitive. A pattern JavaScript can't parse just goes unhighlighted.
 function patternMatchers(pattern: string | undefined): ReadonlyArray<RegExp> {
   if (!pattern?.trim() || !backtracksSafely(pattern)) return [];
+
   try {
     return [new RegExp(pattern, "g"), new RegExp(pattern, "gi")];
   } catch {
@@ -34,21 +36,28 @@ function patternMatchers(pattern: string | undefined): ReadonlyArray<RegExp> {
 
 function matchRanges(text: string, matchers: ReadonlyArray<RegExp>): ReadonlyArray<SearchRange> {
   if (text.length > MAX_HIGHLIGHTED_LINE_CHARS) return [];
+
   for (const matcher of matchers) {
     const ranges: SearchRange[] = [];
+
     for (const match of text.matchAll(matcher)) {
       if (match[0].length === 0) continue;
       ranges.push({ start: match.index, end: match.index + match[0].length });
+
       if (ranges.length === MAX_HIGHLIGHTS_PER_LINE) break;
     }
+
     if (ranges.length > 0) return ranges;
   }
+
   return [];
 }
 
 function MatchedLine(props: { readonly text: string; readonly matchers: ReadonlyArray<RegExp> }) {
   const ranges = matchRanges(props.text, props.matchers);
+
   if (ranges.length === 0) return props.text;
+
   return splitSearchText(props.text, ranges).map((part) =>
     part.highlighted ? (
       <mark key={part.start} className="rounded-xs bg-warning/20 text-foreground">
@@ -62,6 +71,7 @@ function MatchedLine(props: { readonly text: string; readonly matchers: Readonly
 
 function FilePath(props: { readonly path: string }) {
   const slash = props.path.lastIndexOf("/");
+
   return (
     <span className="min-w-0 truncate">
       {slash >= 0 ? (
@@ -79,19 +89,24 @@ export function FileSearchResults(props: {
 }) {
   const gt = useGT();
   const matchers = patternMatchers(props.pattern);
+
   return (
     <div className="max-h-96 divide-y divide-border/60 overflow-y-auto rounded-md border border-border/70 bg-muted/45 font-mono text-(length:--font-size-code,var(--text-2xs)) leading-relaxed select-text">
       {groupFileSearchResults(props.results).map((group) => {
         const lines = group.results.filter((result) => result.line !== undefined);
+
         const notes = group.results.flatMap((result) =>
           result.line === undefined && result.preview?.trim() ? [result.preview.trimEnd()] : [],
         );
+
         const [firstNote] = notes;
+
         const inlineNote =
           lines.length === 0 &&
           notes.length === 1 &&
           firstNote !== undefined &&
           !firstNote.includes("\n");
+
         return (
           <section key={group.fileName} className="min-w-0 px-2.5 py-1.5">
             <div className="flex min-w-0 items-baseline gap-2">

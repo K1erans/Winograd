@@ -13,7 +13,9 @@ async function openWorker(text: string) {
     Object.assign(worker, {
       postMessage: (result: TextPreviewResult) => {
         if (result.type === "error") throw new Error(result.code);
+
         if (result.type === "meta" && result.complete) loaded.resolve();
+
         if (result.type === "page" && result.index === pageIndex) resolvePage(result.rows);
       },
     }),
@@ -24,6 +26,7 @@ async function openWorker(text: string) {
     new MessageEvent("message", { data: { type: "open", text, delimiter: "\t" } }),
   );
   await loaded.promise;
+
   return (index: number) =>
     new Promise<string[][]>((resolve) => {
       pageIndex = index;

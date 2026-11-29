@@ -15,6 +15,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { Predicate } from "effect";
 
 /**
  * Resolves or unresolves a thread from the conversation, so threads without a diff line (such as
@@ -35,24 +36,31 @@ export function PullRequestResolveThreadButton({
 }) {
   const gt = useGT();
   const [pending, setPending] = useState(false);
+
   const setThreadResolution = useAtomCommand(pullRequestEnvironment.setThreadResolution, {
     reportFailure: false,
   });
+
   if (!detail.capabilities.review.resolve || !canResolvePullRequestThread(detail, thread)) {
     return null;
   }
 
   const toggle = async () => {
     setPending(true);
+
     const result = await setThreadResolution({
       environmentId,
       input: { ...reference, threadId: thread.id, resolved: !thread.isResolved },
     });
+
     setPending(false);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       toastManager.add({ type: "error", title: m(msg("The conversation could not be updated")) });
+
       return;
     }
+
     onRefresh();
   };
 

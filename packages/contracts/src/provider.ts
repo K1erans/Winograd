@@ -25,17 +25,20 @@ export const ProviderSendTurnInput = Schema.Struct({
   modelSelection: Schema.optional(ModelSelection),
   interactionMode: Schema.optional(ProviderInteractionMode),
 });
+
 export type ProviderSendTurnInput = typeof ProviderSendTurnInput.Type;
 
 export const ProviderUploadFeedbackInput = Schema.Struct({
   threadId: ThreadId,
   reason: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type ProviderUploadFeedbackInput = typeof ProviderUploadFeedbackInput.Type;
 
 export const ProviderUploadFeedbackResult = Schema.Struct({
   feedbackId: TrimmedNonEmptyString,
 });
+
 export type ProviderUploadFeedbackResult = typeof ProviderUploadFeedbackResult.Type;
 
 const McpServerName = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
@@ -46,6 +49,7 @@ export const ProviderMcpSignInStartInput = Schema.Struct({
   providerThreadId: ProviderThreadId,
   server: McpServerName,
 });
+
 export type ProviderMcpSignInStartInput = typeof ProviderMcpSignInStartInput.Type;
 
 export const ProviderMcpSignInStartResult = Schema.Struct({
@@ -54,6 +58,7 @@ export const ProviderMcpSignInStartResult = Schema.Struct({
   /** The environment's time when it found the server already signed in. */
   signedInAt: Schema.NullOr(IsoDateTime),
 });
+
 export type ProviderMcpSignInStartResult = typeof ProviderMcpSignInStartResult.Type;
 
 export const ProviderMcpSignInCompleteInput = Schema.Struct({
@@ -61,12 +66,14 @@ export const ProviderMcpSignInCompleteInput = Schema.Struct({
   /** The address the browser was sent to after approving, usually a localhost page. */
   callbackUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
 });
+
 export type ProviderMcpSignInCompleteInput = typeof ProviderMcpSignInCompleteInput.Type;
 
 export const ProviderMcpSignInCompleteResult = Schema.Struct({
   /** The environment's time, so a later notice that needs a sign-in again offers one. */
   signedInAt: IsoDateTime,
 });
+
 export type ProviderMcpSignInCompleteResult = typeof ProviderMcpSignInCompleteResult.Type;
 
 /** Safe to show: never carries the callback URL, codes or tokens. */

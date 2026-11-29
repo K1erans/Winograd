@@ -5,23 +5,24 @@ import type {
 } from "@cursor/sdk";
 import type { ModelSelection, ServerProviderModel } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
+import { Predicate } from "effect";
 
-const CURSOR_SDK_PARAMETER_TO_PROVIDER_OPTION: Readonly<Record<string, string>> = {
-  context: "contextWindow",
-  fast: "fastMode",
-};
+const CURSOR_SDK_PARAMETER_TO_PROVIDER_OPTION = new Map<string, string>([
+  ["context", "contextWindow"],
+  ["fast", "fastMode"],
+]);
 
-const PROVIDER_OPTION_TO_CURSOR_SDK_PARAMETER: Readonly<Record<string, string>> = {
-  contextWindow: "context",
-  fastMode: "fast",
-};
+const PROVIDER_OPTION_TO_CURSOR_SDK_PARAMETER = new Map<string, string>([
+  ["contextWindow", "context"],
+  ["fastMode", "fast"],
+]);
 
 export function cursorSdkProviderOptionId(parameterId: string): string {
-  return CURSOR_SDK_PARAMETER_TO_PROVIDER_OPTION[parameterId] ?? parameterId;
+  return CURSOR_SDK_PARAMETER_TO_PROVIDER_OPTION.get(parameterId) ?? parameterId;
 }
 
 function cursorSdkParameterId(providerOptionId: string): string {
-  return PROVIDER_OPTION_TO_CURSOR_SDK_PARAMETER[providerOptionId] ?? providerOptionId;
+  return PROVIDER_OPTION_TO_CURSOR_SDK_PARAMETER.get(providerOptionId) ?? providerOptionId;
 }
 
 export function cursorSdkParameterPriority(parameterId: string): number {
@@ -47,15 +48,20 @@ export function cursorContextWindowTokens(
   // The SDK forwards explicit values even when the catalog does not list them.
   const explicit = modelSelection.options?.find((option) => option.id === "contextWindow");
   let value = explicit?.value;
+
   if (explicit === undefined) {
     const descriptor = models
       .find((model) => model.slug === modelSelection.model)
       ?.capabilities?.optionDescriptors?.find((option) => option.id === "contextWindow");
+
     value = getProviderOptionCurrentValue(descriptor);
   }
-  const match = /^(\d+)([km])$/i.exec(typeof value === "string" ? value.trim() : "");
+
+  const match = /^(\d+)([km])$/i.exec(Predicate.isString(value) ? value.trim() : "");
+
   if (match === null) return undefined;
   const tokens = Number(match[1]) * (match[2]?.toLowerCase() === "m" ? 1_000_000 : 1_000);
+
   return Number.isSafeInteger(tokens) && tokens > 0 ? tokens : undefined;
 }
 
@@ -65,6 +71,7 @@ function cursorSdkMaxMode(
   params: ReadonlyArray<ModelParameterValue>,
 ): boolean {
   if (params.length === 0) return false;
+
   const variants = (sdkModel?.variants ?? []).filter((variant) =>
     params.every((param) =>
       variant.params.some(
@@ -73,7 +80,14 @@ function cursorSdkMaxMode(
       ),
     ),
   );
+
   return variants.length > 0 && variants.every((variant) => variant.isMaxMode === true);
+}
+
+interface MutableCursorSdkModelSelection {
+  id: string;
+  params?: ModelParameterValue[];
+  maxMode?: boolean;
 }
 
 export function cursorSdkModelSelection(
@@ -82,25 +96,35 @@ export function cursorSdkModelSelection(
   sdkModels: ReadonlyArray<SDKModel> = [],
 ): CursorSdkModelSelection {
   const explicit = modelSelection.options ?? [];
+
   const descriptors =
     models.find((model) => model.slug === modelSelection.model)?.capabilities?.optionDescriptors ??
     [];
+
   // Some Cursor plans reject runs that leave a catalog parameter unset; T3 keeps Fast off until picked.
   const defaults = descriptors.flatMap((descriptor) => {
     if (explicit.some((option) => option.id === descriptor.id)) return [];
     const value = descriptor.id === "fastMode" ? false : getProviderOptionCurrentValue(descriptor);
+
     return value === undefined ? [] : [{ id: descriptor.id, value }];
   });
+
   const params = [...explicit, ...defaults].map((option): ModelParameterValue => ({
     id: cursorSdkParameterId(option.id),
     value: String(option.value),
   }));
+
   const sdkModel = sdkModels.find(
     (model) => model.id === modelSelection.model || model.aliases?.includes(modelSelection.model),
   );
-  return {
+
+  const selection: MutableCursorSdkModelSelection = {
     id: modelSelection.model === "auto" ? "default" : modelSelection.model,
-    ...(params.length === 0 ? {} : { params }),
-    ...(cursorSdkMaxMode(sdkModel, params) ? { maxMode: true } : {}),
   };
+
+  if (params.length > 0) selection.params = params;
+
+  if (cursorSdkMaxMode(sdkModel, params)) selection.maxMode = true;
+
+  return selection;
 }

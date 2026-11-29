@@ -38,6 +38,7 @@ describe("ConnectionDriver", () => {
   it.effect("reports preparing before each route it prepares", () =>
     Effect.gen(function* () {
       const stages = yield* Ref.make<ReadonlyArray<string>>([]);
+
       const driver = yield* ConnectionDriver.make.pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -86,7 +87,9 @@ describe("ConnectionDriver", () => {
         hop: "server",
         detail: "Session token revoked.",
       });
+
       const attempted: Array<string> = [];
+
       const error = yield* ConnectionDriver.connectOverRoutes(
         ENTRY,
         (route) =>
@@ -95,6 +98,7 @@ describe("ConnectionDriver", () => {
           ),
         (route) => {
           attempted.push(route.target.label);
+
           return route.target === ENTRY.target
             ? Effect.fail(refused)
             : Effect.fail(
@@ -111,6 +115,7 @@ describe("ConnectionDriver", () => {
 
   describe("publish-only relay", () => {
     const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
+
     const relay = {
       target: new RelayConnectionTarget(environment),
       profile: Option.none(),
@@ -121,6 +126,7 @@ describe("ConnectionDriver", () => {
         detail: "The host only publishes activity.",
       }),
     };
+
     const unlinkedRelay = {
       ...relay,
       failure: new ConnectionBlockedError({
@@ -130,6 +136,7 @@ describe("ConnectionDriver", () => {
         detail: "The host is not linked to T3 Connect.",
       }),
     };
+
     const unreachable = {
       target: new BearerConnectionTarget({ ...environment, connectionId: "unreachable" }),
       profile: Option.none(),
@@ -138,6 +145,7 @@ describe("ConnectionDriver", () => {
         detail: "The host is restarting.",
       }),
     };
+
     const refused = {
       target: new BearerConnectionTarget({ ...environment, connectionId: "refused" }),
       profile: Option.none(),
@@ -176,6 +184,7 @@ describe("ConnectionDriver", () => {
     ])("$name", ({ primary, alternates, expected }) =>
       Effect.gen(function* () {
         const routes = [primary, ...alternates];
+
         const error = yield* ConnectionDriver.connectOverRoutes(
           {
             target: primary.target,
@@ -197,10 +206,13 @@ describe("ConnectionDriver", () => {
     it.effect("still tries a later silent direct route after the first one fails", () =>
       Effect.gen(function* () {
         const usable = new BearerConnectionTarget({ ...environment, connectionId: "usable" });
+
+        // SAFETY: the driver only compares these by identity and reads prepared.target.
         const connection = {
           prepared: { target: usable } as PreparedConnection,
           session: {} as RpcSession.RpcSession,
         };
+
         const lease = yield* ConnectionDriver.connectOverRoutes(
           {
             target: unreachable.target,

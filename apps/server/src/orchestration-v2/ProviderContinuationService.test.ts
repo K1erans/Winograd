@@ -27,30 +27,32 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import type { DeepPartial } from "@t3tools/shared/Struct";
+
+// SAFETY: fixtures fill only the fields the code under test reads.
+const fixture = <T>(value: DeepPartial<T>) => value as T;
 
 const threadId = ThreadId.make("thread-provider-continuation");
 const providerThreadId = ProviderThreadId.make("provider-thread-continuation");
 const driver = ProviderDriverKind.make("continuation-test");
 const parentRunId = RunId.make("run-provider-continuation-parent");
 const delegatedMessageId = MessageId.make("message-provider-continuation-delegated");
-const projection = {
+
+const projection = fixture<OrchestrationV2ThreadProjection>({
   thread: { archivedAt: null, deletedAt: null },
   messages: [],
-} as unknown as OrchestrationV2ThreadProjection;
+});
 
 const request = (
   dispatchIfCurrent?: ProviderContinuationRequests.ProviderContinuationRequest["dispatchIfCurrent"],
   detail: string | null = null,
-): ProviderContinuationRequests.ProviderContinuationRequest => ({
-  threadId,
-  providerThreadId,
-  driver,
-  detail,
-  ...(dispatchIfCurrent === undefined ? {} : { dispatchIfCurrent }),
-});
+): ProviderContinuationRequests.ProviderContinuationRequest =>
+  dispatchIfCurrent === undefined
+    ? { threadId, providerThreadId, driver, detail }
+    : { threadId, providerThreadId, driver, detail, dispatchIfCurrent };
 
 const delegatedProjection = (disposition: "open" | "stopped" | "disposed" = "open") =>
-  ({
+  fixture<OrchestrationV2ThreadProjection>({
     ...projection,
     runs: [
       {
@@ -66,18 +68,21 @@ const delegatedProjection = (disposition: "open" | "stopped" | "disposed" = "ope
         },
       },
     ],
-  }) as unknown as OrchestrationV2ThreadProjection;
+  });
 
 const makeGuard = Effect.fnUntraced(function* (completed?: Deferred.Deferred<void>) {
   const generation = yield* Ref.make(0);
   const permit = yield* Semaphore.make(1);
+
   const capture = Effect.gen(function* () {
     const captured = yield* Ref.updateAndGet(generation, (value) => value + 1);
+
     return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       permit
         .withPermit(
           Effect.gen(function* () {
             if ((yield* Ref.get(generation)) !== captured) return Option.none();
+
             return Option.some(yield* effect);
           }),
         )
@@ -87,6 +92,7 @@ const makeGuard = Effect.fnUntraced(function* (completed?: Deferred.Deferred<voi
             : Effect.ensuring(Deferred.succeed(completed, undefined)),
         );
   });
+
   return {
     capture,
     invalidate: permit.withPermit(Ref.update(generation, (value) => value + 1)),
@@ -98,6 +104,7 @@ function layerTest(input: {
   readonly getThreadRecords: () => Effect.Effect<OrchestrationV2ThreadProjection>;
   readonly beforeDispatch?: (threadId: ThreadId) => Effect.Effect<void>;
 }) {
+  // SAFETY: stub for a mocked dependency; the code under test reads only the fields supplied here.
   const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
     getThreadRecords: input.getThreadRecords,
     dispatch: (command) =>
@@ -106,11 +113,13 @@ function layerTest(input: {
         Effect.void
       ).pipe(Effect.andThen(Queue.offer(input.dispatched, command)), Effect.as({} as never)),
   });
+
   const layerWorker = ProviderContinuationService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
     ),
   );
+
   return Layer.merge(ProviderContinuationRequests.layer, layerWorker);
 }
 
@@ -120,7 +129,8 @@ describe("ProviderContinuationService", () => {
       const dispatched = yield* Queue.unbounded<unknown>();
       const original = delegatedProjection();
       const interruptedRunId = RunId.make("interrupted-mailbox-run");
-      const recovered = {
+
+      const recovered = fixture<OrchestrationV2ThreadProjection>({
         ...original,
         runs: [
           ...original.runs,
@@ -137,7 +147,8 @@ describe("ProviderContinuationService", () => {
             delegatedCompletion: { parentRunId, generation: 1, taskIds: [] },
           },
         ],
-      } as unknown as OrchestrationV2ThreadProjection;
+      });
+
       yield* Effect.gen(function* () {
         const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
         yield* requests.offer({
@@ -148,10 +159,13 @@ describe("ProviderContinuationService", () => {
           delivery: "message_text",
           delegatedCompletion: { parentRunId, generation: 1, messageId: delegatedMessageId },
         });
+
+        // SAFETY: the dispatched queue only receives the thread-management commands the mocked service offers, which have this shape.
         const command = (yield* Queue.take(dispatched)) as {
           messageId: MessageId;
           delegatedCompletion: { generation: number; taskIds: readonly string[] };
         };
+
         assert.equal(command.messageId, delegatedMessageId);
         assert.equal(command.delegatedCompletion.generation, 1);
         assert.equal(command.delegatedCompletion.taskIds.length, 2);
@@ -181,11 +195,14 @@ describe("ProviderContinuationService", () => {
           },
           delivery: "message_text",
         });
+
+        // SAFETY: the dispatched queue only receives the thread-management commands the mocked service offers, which have this shape.
         const command = (yield* Queue.take(dispatched)) as {
           readonly creationSource: string;
           readonly text: string;
           readonly notification: OrchestrationV2Notification;
         };
+
         assert.notEqual(command.creationSource, "provider");
         assert.equal(command.creationSource, "server");
         assert.equal(command.text, "Delegated task completed.");
@@ -220,6 +237,8 @@ describe("ProviderContinuationService", () => {
             messageId: delegatedMessageId,
           },
         });
+
+        // SAFETY: the dispatched queue only receives the thread-management commands the mocked service offers, which have this shape.
         const command = (yield* Queue.take(dispatched)) as {
           readonly createdBy: string;
           readonly creationSource: string;
@@ -232,6 +251,7 @@ describe("ProviderContinuationService", () => {
           readonly messageId: MessageId;
           readonly text: string;
         };
+
         assert.equal(command.createdBy, "agent");
         assert.equal(command.creationSource, "server");
         assert.deepEqual(command.dispatchMode, { type: "queue_after_active" });
@@ -262,10 +282,13 @@ describe("ProviderContinuationService", () => {
         const attempts = yield* Ref.make(0);
         const cleared = yield* Ref.make(false);
         const disposed = yield* Queue.unbounded<unknown>();
+
         const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: () => Effect.succeed(delegatedProjection()),
           dispatch: (command) => {
+            // SAFETY: the dispatched queue only receives the thread-management commands the mocked service offers, which have this shape.
             if ((command as { type: string }).type === "message.dispatch") {
+              // SAFETY: stub for a mocked dependency; the code under test reads only the fields supplied here.
               return Ref.update(attempts, (count) => count + 1).pipe(
                 Effect.andThen(
                   Effect.fail(
@@ -279,9 +302,12 @@ describe("ProviderContinuationService", () => {
                 ),
               );
             }
+
+            // SAFETY: stub for a mocked dependency; the code under test reads only the fields supplied here.
             return Queue.offer(disposed, command).pipe(Effect.as({} as never));
           },
         });
+
         const layerWorker = ProviderContinuationService.layer.pipe(
           Layer.provide(
             Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
@@ -307,14 +333,17 @@ describe("ProviderContinuationService", () => {
           assert.equal(yield* Ref.get(attempts), 1);
           assert.isTrue(yield* Ref.get(cleared));
 
+          // SAFETY: the disposed queue only receives the dispositions the mocked dispatch offers, which have this shape.
           const dispositions = (yield* Queue.takeAll(disposed)) as ReadonlyArray<{
             type: string;
             taskId: string;
           }>;
+
           assert.deepEqual(
             dispositions.map((command) => command.taskId),
             ["node-provider-continuation-first", "node-provider-continuation-second"],
           );
+
           for (const command of dispositions) {
             assert.equal(command.type, "delegated_task.completion-delivery.dispose");
           }
@@ -336,6 +365,8 @@ describe("ProviderContinuationService", () => {
     () => {
       return Effect.gen(function* () {
         const requested = yield* Ref.make(true);
+
+        // SAFETY: stub for a mocked dependency; the code under test reads only the fields supplied here.
         const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: () => Effect.succeed(projection),
           dispatch: () =>
@@ -346,6 +377,7 @@ describe("ProviderContinuationService", () => {
               }) as never,
             ),
         });
+
         const layerWorker = ProviderContinuationService.layer.pipe(
           Layer.provide(
             Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
@@ -356,10 +388,13 @@ describe("ProviderContinuationService", () => {
         const dispatchIfCurrent = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
           Effect.gen(function* () {
             const exit = yield* Effect.exit(effect);
+
             if (Exit.isFailure(exit)) {
               yield* Ref.set(requested, false);
+
               return yield* Effect.failCause(exit.cause);
             }
+
             return Option.some(exit.value);
           });
 
@@ -385,6 +420,8 @@ describe("ProviderContinuationService", () => {
     () => {
       return Effect.gen(function* () {
         const wakeHeld = yield* Ref.make(true);
+
+        // SAFETY: stub for a mocked dependency; the code under test reads only the fields supplied here.
         const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: () => Effect.succeed(projection),
           dispatch: () =>
@@ -395,6 +432,7 @@ describe("ProviderContinuationService", () => {
               }) as never,
             ),
         });
+
         const layerWorker = ProviderContinuationService.layer.pipe(
           Layer.provide(
             Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
@@ -431,6 +469,7 @@ describe("ProviderContinuationService", () => {
     () => {
       return Effect.gen(function* () {
         const cleared = yield* Deferred.make<void>();
+
         const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: () => Effect.succeed(projection),
           dispatch: (command) =>
@@ -442,6 +481,7 @@ describe("ProviderContinuationService", () => {
               }),
             ),
         });
+
         const layerWorker = ProviderContinuationService.layer.pipe(
           Layer.provide(
             Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
@@ -525,10 +565,12 @@ describe("ProviderContinuationService", () => {
           layerTest({
             dispatched,
             getThreadRecords: () =>
-              Effect.succeed({
-                ...delegatedProjection(),
-                messages: [{ id: delegatedMessageId }],
-              } as unknown as OrchestrationV2ThreadProjection),
+              Effect.succeed(
+                fixture<OrchestrationV2ThreadProjection>({
+                  ...delegatedProjection(),
+                  messages: [{ id: delegatedMessageId }],
+                }),
+              ),
           }),
         ),
         Effect.scoped,
@@ -602,6 +644,7 @@ describe("ProviderContinuationService", () => {
         yield* requests.offer(request(second, "B"));
         yield* Deferred.succeed(releaseFirstProjection, undefined);
         const command = yield* Queue.take(dispatched);
+        // SAFETY: the dispatched queue only receives the thread-management commands the mocked service offers, which have this shape.
         assert.equal((command as { readonly text?: unknown }).text, "B");
         yield* Effect.yieldNow;
         assert.isTrue(Option.isNone(yield* Queue.poll(dispatched)));
@@ -611,6 +654,7 @@ describe("ProviderContinuationService", () => {
             dispatched,
             getThreadRecords: () => {
               projectionCalls += 1;
+
               return projectionCalls === 1
                 ? Deferred.succeed(firstProjectionEntered, undefined).pipe(
                     Effect.andThen(Deferred.await(releaseFirstProjection)),

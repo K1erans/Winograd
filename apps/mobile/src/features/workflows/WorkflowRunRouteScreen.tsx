@@ -16,6 +16,7 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import { T, Var, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
+import * as Match from "effect/Match";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
@@ -61,35 +62,43 @@ function QuestionCard(props: {
   const view = readWorkflowQuestion(question);
   const gt = useGT();
   const [busy, setBusy] = useState<string | null>(null);
+
   // Opened by a choice the server refuses without a reason; it goes with the answer sent next.
   const [reason, setReason] = useState<{ readonly for: string; readonly text: string } | null>(
     null,
   );
+
   const answer = useAtomCommand(serverEnvironment.answerWorkflowQuestion, {
     label: "workflow answer",
     reportFailure: false,
   });
+
   const choose = async ({ value: choice, requireReason }: WorkflowQuestionChoice) => {
     if (busy !== null) return;
     const given = reason?.text.trim() ?? "";
+
     if (requireReason && given === "") {
       setReason({ for: choice, text: reason?.text ?? "" });
+
       return;
     }
+
     setBusy(choice);
+
     const result = await answer({
       environmentId: props.environmentId,
-      input: {
-        runId: question.runId,
-        name: question.name,
-        choice,
-        ...(given === "" ? {} : { reason: given }),
-      },
+      input:
+        given === ""
+          ? { runId: question.runId, name: question.name, choice }
+          : { runId: question.runId, name: question.name, choice, reason: given },
     });
+
     setBusy(null);
     reportFailure(gt("Could not send the answer"), result);
   };
+
   const thread = question.thread;
+
   return (
     <Card tone="input">
       {props.inline === true ? null : (
@@ -180,25 +189,31 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
   const m = useMessages();
   const sessionId = useEnvironmentSessionId(environmentId);
   const subjectOpener = useWorkflowSubjectOpener(environmentId);
+
   const detail = useEnvironmentQuery(
     serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }),
   );
+
   const canOperate = useAtomValue(
     serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId),
   );
+
   const resume = useAtomCommand(serverEnvironment.resumeWorkflowRun, {
     label: "workflow resume",
     reportFailure: false,
   });
+
   const cancel = useAtomCommand(serverEnvironment.cancelWorkflowRun, {
     label: "workflow cancel",
     reportFailure: false,
   });
+
   const [busy, setBusy] = useState(false);
   // Steps already there when the run opens are simply shown; later ones arrive with a fade.
   const [openedAtMs] = useState(() => Date.now());
   // Taken in the handler itself: a second tap can land before the busy state renders.
   const acting = useRef(false);
+
   const act = async (work: () => Promise<void>) => {
     if (acting.current) return;
     acting.current = true;
@@ -207,9 +222,12 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     acting.current = false;
     setBusy(false);
   };
+
   const target = { environmentId, input: { runId: run.runId } };
+
   const resumeRun = () =>
     act(async () => reportFailure(gt("Could not resume the run"), await resume(target)));
+
   const cancelRun = () =>
     act(
       () =>
@@ -234,10 +252,13 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
           ),
         ),
     );
+
   const openSubject = run.subject === undefined ? null : subjectOpener(run.subject);
+
   const threadOpener = useWorkflowThreadOpener(environmentId, (thread) =>
     navigation.dispatch(StackActions.push("Thread", thread)),
   );
+
   const openStep = (step: string) =>
     navigation.dispatch(
       StackActions.push("WorkflowStep", { environmentId, runId: run.runId, step }),
@@ -246,16 +267,24 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
   const state = workflowRunState(node, m);
   const steps = detail.data?.steps;
   const feed = steps === undefined ? null : workflowRunFeedOf(node, steps);
+
   const beats = (feed ?? []).flatMap((row) =>
-    row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row],
+    Match.value(row).pipe(
+      Match.when({ kind: "quick" }, () => []),
+      Match.when({ kind: "together" }, (together) => together.beats),
+      Match.orElse((beat) => [beat]),
+    ),
   );
+
   const questionOf = (beat: WorkflowBeat) =>
     beat.kind === "ask" && beat.status === "running"
       ? (node.questions.find((question) => question.name === beat.name) ?? null)
       : null;
+
   const loose = node.questions.filter(
     (question) => !beats.some((beat) => questionOf(beat) === question),
   );
+
   const question = (asked: WorkflowQuestion, inline = false) => (
     <QuestionCard
       inline={inline}
@@ -266,7 +295,9 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
       onOpenThread={asked.thread === null ? null : threadOpener(asked.thread)}
     />
   );
+
   const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status);
+
   const pause = (
     <Card tone="failed">
       <Text className="font-t3-medium text-sm text-danger-foreground">
@@ -289,11 +320,13 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
       />
     </Card>
   );
+
   const ended = run.endedAt !== null;
   const resultLines = workflowResultLines(run.result);
   // A result worth showing says more than the last answer it may only repeat.
   const lastAnswer = beats.findLast((beat) => beat.kind === "ask" && beat.status === "completed");
   const answered = lastAnswer === undefined ? null : workflowAnswer(lastAnswer.result);
+
   const resultSaysMore =
     resultLines.length > 0 &&
     !(resultLines.length === 1 && answered !== null && resultLines[0]?.value === answered.choice);
@@ -406,14 +439,17 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
   const snapshot = live.data;
   const gt = useGT();
   const navigation = useNavigation();
+
   const groups =
     snapshot === null
       ? null
       : groupWorkflowRuns(snapshot.workflows, snapshot.runs, snapshot.questions);
+
   const node =
     groups === null
       ? undefined
       : allWorkflowRunNodes(groups).find((candidate) => candidate.run.runId === route.params.runId);
+
   return (
     <View className="flex-1 bg-screen">
       <AppBar

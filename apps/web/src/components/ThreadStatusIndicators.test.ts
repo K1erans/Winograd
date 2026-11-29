@@ -79,12 +79,14 @@ describe("shared pull request state", () => {
 describe("resolveDisplayedThreadPr", () => {
   const featureBranch = "feature/current";
   const mergedPr = mergedFeaturePr();
+
   const linkedPullRequest = {
     projectId: ProjectId.make("project-1"),
     repository: "pingdotgg/t3code",
     number: 42,
     url: "https://github.com/pingdotgg/t3code/pull/42",
   };
+
   const provider = {
     kind: SourceControlProviderKind.make("github"),
     name: "GitHub",
@@ -107,6 +109,7 @@ describe("resolveDisplayedThreadPr", () => {
     "only shows an unlinked branch PR while open (state=%s)",
     (state) => {
       const branchPr = { ...mergedPr, state };
+
       const input = {
         threadBranch: featureBranch,
         gitStatus: status({ pr: branchPr, sourceControlProvider: provider }),
@@ -128,6 +131,7 @@ describe("resolveDisplayedThreadPr", () => {
       headRef: "main",
       state: "merged" as const,
     };
+
     expect(
       resolveDisplayedThreadPr({
         threadBranch: featureBranch,

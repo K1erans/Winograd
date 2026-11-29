@@ -29,6 +29,7 @@ import {
 } from "../serverRuntimeState.ts";
 import { acquireRelayClientForLink } from "./connect.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
+import { Predicate } from "effect";
 
 const managedExecutable = {
   status: "available",
@@ -40,6 +41,7 @@ const managedExecutable = {
 it.effect("does not install the relay client when the user declines the managed download", () =>
   Effect.gen(function* () {
     let installCalls = 0;
+
     const result = yield* acquireRelayClientForLink(
       {
         resolve: Effect.succeed({
@@ -48,11 +50,13 @@ it.effect("does not install the relay client when the user declines the managed 
         }),
         install: Effect.sync(() => {
           installCalls += 1;
+
           return managedExecutable;
         }),
         installWithProgress: () =>
           Effect.sync(() => {
             installCalls += 1;
+
             return managedExecutable;
           }),
         pruneManagedVersions: Effect.void,
@@ -116,6 +120,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       Effect.gen(function* () {
         const requests: Array<string> = [];
         const warnings: Array<string> = [];
+
         const server = yield* Effect.acquireRelease(
           Effect.callback<NodeHttp.Server>((resume) => {
             const listening = NodeHttp.createServer((request, response) => {
@@ -123,14 +128,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
               response.writeHead(200, { "content-type": "application/json" });
               response.end(JSON.stringify({ ok: true, endpointRuntimeStatus: null }));
             });
+
             listening.listen(0, "127.0.0.1", () => resume(Effect.succeed(listening)));
           }),
           (listening) => Effect.sync(() => listening.close()),
         );
+
         const address = server.address();
-        if (address === null || typeof address === "string") {
+
+        if (address === null || Predicate.isString(address)) {
           return yield* Effect.die(new Error("Expected a TCP address"));
         }
+
         if (options?.portFreed) {
           yield* Effect.callback<void>((resume) => {
             server.close(() => resume(Effect.void));
@@ -139,14 +148,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-unlink-test-" });
+
         const state = yield* makePersistedServerRuntimeState({
           config: { host: "127.0.0.1", devUrl: undefined },
           port: address.port,
         });
+
         yield* persistServerRuntimeState({
           path: `${baseDir}/userdata/server-runtime.json`,
           state: { ...state, pid: recordedPid },
         });
+
         if (options?.command === "status") {
           // Status asks the server for reachability only for a managed link.
           yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
@@ -303,10 +315,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             identity: "user@example.com",
           }),
         );
+
         const state = yield* makePersistedServerRuntimeState({
           config: { host: "127.0.0.1", devUrl: undefined },
           port: 3773,
         });
+
         yield* persistServerRuntimeState({
           path: `${baseDir}/userdata/server-runtime.json`,
           state: { ...state, pid: process.pid },

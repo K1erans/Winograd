@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 const SSE_EVENT_SEPARATOR = /(?:\r\n|\r(?!\n)|\n){2}/u;
+
 // A separator is at most four characters, so one that a new chunk completes starts within the
 // last three characters already read. Scanning only those plus the chunk keeps parsing linear.
 const SEPARATOR_OVERLAP = 3;
@@ -21,19 +22,24 @@ async function* sseDataLines(
   const decoder = new TextDecoder();
   let eventParts: string[] = [];
   let unscanned = "";
+
   while (true) {
     const { done, value } = await reader.read();
+
     if (done) return;
     let text = unscanned + decoder.decode(value, { stream: true });
     let separator = SSE_EVENT_SEPARATOR.exec(text);
+
     while (separator !== null) {
       eventParts.push(text.slice(0, separator.index));
       const data = sseEventData(eventParts.join(""));
       eventParts = [];
       text = text.slice(separator.index + separator[0].length);
+
       if (data.length > 0) yield data;
       separator = SSE_EVENT_SEPARATOR.exec(text);
     }
+
     const scannedLength = Math.max(0, text.length - SEPARATOR_OVERLAP);
     eventParts.push(text.slice(0, scannedLength));
     unscanned = text.slice(scannedLength);
@@ -43,8 +49,10 @@ async function* sseDataLines(
 async function readText(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
   const decoder = new TextDecoder();
   let text = "";
+
   while (true) {
     const { done, value } = await reader.read();
+
     if (done) return text + decoder.decode();
     text += decoder.decode(value, { stream: true });
   }
@@ -74,9 +82,12 @@ export function responsePayloads<E>(
   if (response.status === 202 || response.status === 204) {
     return Stream.unwrap(discardResponseBody(response).pipe(Effect.as(Stream.empty)));
   }
+
   const body = response.body;
+
   if (body === null) return Stream.empty;
   const mediaType = (response.headers.get("content-type") ?? "").split(";", 1)[0]!.trim();
+
   if (mediaType.toLowerCase() === "text/event-stream") {
     return Stream.unwrap(
       scopedReader(body).pipe(
@@ -84,6 +95,7 @@ export function responsePayloads<E>(
       ),
     ).pipe(Stream.mapEffect((data) => Effect.try({ try: () => JSON.parse(data), catch: onError })));
   }
+
   return Stream.unwrap(
     scopedReader(body).pipe(
       Effect.flatMap((reader) =>
@@ -92,7 +104,7 @@ export function responsePayloads<E>(
       Effect.flatMap((text) =>
         text.trim().length === 0
           ? Effect.succeed(Stream.empty)
-          : Effect.try({ try: () => JSON.parse(text) as unknown, catch: onError }).pipe(
+          : Effect.try({ try: () => JSON.parse(text), catch: onError }).pipe(
               Effect.map((payload) => Stream.fromIterable([payload])),
             ),
       ),

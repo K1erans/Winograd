@@ -59,6 +59,7 @@ import {
   reduceDesktopUpdateStateOnUpdateAvailable,
   resolveNotAppliedInstallVersion,
 } from "./updateMachine.ts";
+import { Predicate } from "effect";
 
 const CHANNEL_CHANGE_RETRY_DELAY = Duration.seconds(1);
 const CHANNEL_CHANGE_RETRIES = 30;
@@ -73,6 +74,7 @@ interface DesktopPreparedUpdateInstallResult extends DesktopUpdateActionResult {
 }
 
 const AppUpdateYmlConfig = Schema.Record(Schema.String, Schema.String);
+
 type AppUpdateYmlConfig = typeof AppUpdateYmlConfig.Type;
 
 const UpdateInfo = Schema.Struct({
@@ -87,10 +89,13 @@ const UpdateInfo = Schema.Struct({
 const DownloadProgressInfo = Schema.Struct({
   percent: Schema.Number,
 });
+
 export const DESKTOP_UPDATE_INSTALL_RECORD_FILE = "desktop-update-install.json";
+
 const DesktopUpdateInstallRecord = Schema.fromJsonString(
   Schema.Struct({ fromVersion: Schema.String, targetVersion: Schema.String }),
 );
+
 const decodeInstallRecord = Schema.decodeUnknownEffect(DesktopUpdateInstallRecord);
 const encodeInstallRecord = Schema.encodeEffect(DesktopUpdateInstallRecord);
 
@@ -189,6 +194,7 @@ export const DesktopUpdateSetChannelError = Schema.Union([
   DesktopUpdateChannelPersistenceError,
   DesktopUpdateChannelManagedError,
 ]);
+
 export type DesktopUpdateSetChannelError = typeof DesktopUpdateSetChannelError.Type;
 
 export class DesktopUpdates extends Context.Service<
@@ -250,33 +256,41 @@ function redactMessage(message: string): string {
 
 function summarizeCause(cause: unknown, depth: number): string {
   if (depth >= 3) return "[truncated cause]";
+
   if (Cause.isCause(cause)) {
     return cause.reasons
       .slice(0, 3)
       .map((reason) =>
-        reason._tag === "Fail"
+        Predicate.isTagged(reason, "Fail")
           ? summarizeCause(reason.error, depth + 1)
-          : reason._tag === "Die"
+          : Predicate.isTagged(reason, "Die")
             ? summarizeCause(reason.defect, depth + 1)
             : "Interrupted",
       )
       .join("; ");
   }
-  if (typeof cause === "string") return redactMessage(cause);
-  if (typeof cause !== "object" || cause === null) return errorTag(cause);
 
+  if (Predicate.isString(cause)) return redactMessage(cause);
+
+  if (!Predicate.isObjectOrArray(cause)) return errorTag(cause);
+
+  // SAFETY: every field stays optional and unknown until checked below.
   const error = cause as {
     readonly message?: unknown;
     readonly code?: unknown;
     readonly cause?: unknown;
   };
+
   const code =
-    typeof error.code === "string" && /^[A-Z][A-Z0-9_]{0,127}$/.test(error.code)
+    Predicate.isString(error.code) && /^[A-Z][A-Z0-9_]{0,127}$/.test(error.code)
       ? ` [${error.code}]`
       : "";
-  const message = typeof error.message === "string" ? `: ${redactMessage(error.message)}` : "";
+
+  const message = Predicate.isString(error.message) ? `: ${redactMessage(error.message)}` : "";
+
   const nested =
     error.cause === undefined ? "" : `; caused by ${summarizeCause(error.cause, depth + 1)}`;
+
   return `${errorTag(cause)}${code}${message}${nested}`;
 }
 
@@ -292,8 +306,10 @@ export function describeUpdateErrorCause(cause: unknown): string {
 
 function parseAppUpdateYml(raw: string): Effect.Effect<Option.Option<AppUpdateYmlConfig>> {
   const entries: Record<string, string> = {};
+
   for (const line of raw.split("\n")) {
     const match = line.match(/^(\w+):\s*(.+)$/);
+
     if (match?.[1] && match[2]) {
       entries[match[1]] = match[2].trim();
     }
@@ -311,6 +327,7 @@ function createBaseUpdateState(
   environment: DesktopEnvironment.DesktopEnvironment["Service"],
 ): DesktopUpdateState {
   const enabled = Option.isNone(disabledReason);
+
   return {
     ...createInitialDesktopUpdateState(environment.appVersion, environment.runtimeInfo, channel),
     enabled,
@@ -332,12 +349,14 @@ function shouldBroadcastDownloadProgress(
   nextPercent: number,
 ): boolean {
   const currentPercent = currentState.downloadPercent;
+
   if (currentPercent === null) {
     return true;
   }
 
   const previousStep = Math.floor(currentPercent / 10);
   const nextStep = Math.floor(nextPercent / 10);
+
   return nextStep !== previousStep || nextPercent === 100;
 }
 
@@ -354,18 +373,23 @@ function getAutoUpdateDisabledReason(args: {
   if (args.policy.mode === "off") {
     return args.policy.message ?? "Updates are turned off on this machine.";
   }
+
   if (!args.hasUpdateFeedConfig) {
     return "Automatic updates are not available because no update feed is configured.";
   }
+
   if (args.isDevelopment || !args.isPackaged) {
     return "Automatic updates are only available in packaged production builds.";
   }
+
   if (args.disabledByEnv) {
     return "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
   }
+
   if (args.platform === "linux" && !args.appImage && !args.isDebPackage) {
     return "Automatic updates on Linux require the AppImage or the .deb package.";
   }
+
   return null;
 }
 
@@ -397,9 +421,11 @@ export const make = Effect.gen(function* () {
 
   const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
+
   const installRunningBackendsRef = yield* Ref.make<
     ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>
   >([]);
+
   const finishedUpdateActions = yield* PubSub.unbounded<UpdateAction>();
   const updaterConfiguredRef = yield* Ref.make(false);
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
@@ -409,6 +435,7 @@ export const make = Effect.gen(function* () {
   // through such a switch, and never below that release: version order alone cannot tell whether
   // a Stable knows a Nightly's migrations.
   const releaseFloorRef = yield* Ref.make(Option.none<string>());
+
   const offerable = (version: string, state: DesktopUpdateState) =>
     Ref.get(releaseFloorRef).pipe(
       Effect.map(
@@ -419,6 +446,7 @@ export const make = Effect.gen(function* () {
             : desktopUpdateChannelOf(environment.appVersion) === state.channel),
       ),
     );
+
   const updateStateRef = yield* Ref.make<DesktopUpdateState>(
     createInitialDesktopUpdateState(
       environment.appVersion,
@@ -448,6 +476,7 @@ export const make = Effect.gen(function* () {
     Ref.get(updateStateRef).pipe(
       Effect.flatMap((state) => {
         const nextState = f(state);
+
         return setState(nextState).pipe(Effect.as(nextState));
       }),
     );
@@ -482,6 +511,7 @@ export const make = Effect.gen(function* () {
 
   const resolveDisabledReason = Effect.gen(function* () {
     const hasFeedConfig = yield* hasUpdateFeedConfig;
+
     return Option.fromNullishOr(
       getAutoUpdateDisabledReason({
         policy,
@@ -510,13 +540,17 @@ export const make = Effect.gen(function* () {
   const noOfferState = (state: DesktopUpdateState, checkedAt: string) =>
     Effect.map(Ref.get(releaseFloorRef), (floor) => {
       const buildChannel = desktopUpdateChannelOf(environment.appVersion);
+
       if (Option.isSome(floor) || buildChannel === state.channel) {
         return reduceDesktopUpdateStateOnNoUpdate(state, checkedAt);
       }
+
       const blocked = channelBlockedReason(buildChannel);
+
       if (Option.isSome(blocked)) {
         return reduceDesktopUpdateStateOnCheckFailure(state, blocked.value, checkedAt);
       }
+
       return reduceDesktopUpdateStateOnCheckFailure(
         state,
         trackMismatchMessage(buildChannel, state.channel),
@@ -544,6 +578,7 @@ export const make = Effect.gen(function* () {
   const finishUpdateAction = (action: UpdateAction): Effect.Effect<void> =>
     Ref.modify(activeUpdateActionRef, (activeAction) => {
       const finished = Option.isSome(activeAction) && activeAction.value === action;
+
       return [finished, finished ? Option.none() : activeAction] as const;
     }).pipe(
       Effect.flatMap((finished) =>
@@ -557,14 +592,17 @@ export const make = Effect.gen(function* () {
   ) {
     const actionCompletions = yield* PubSub.subscribe(finishedUpdateActions);
     let admission = yield* stateMutex.withPermits(1)(admit);
+
     while (admission === "wait-for-check") {
       const finishedAction = yield* PubSub.take(actionCompletions).pipe(
         Effect.timeoutOption(UPDATE_CHECK_WAIT),
       );
+
       admission = Option.isNone(finishedAction)
         ? "refused"
         : yield* stateMutex.withPermits(1)(admit);
     }
+
     return admission;
   });
 
@@ -591,7 +629,9 @@ export const make = Effect.gen(function* () {
     allowDowngrade: boolean,
   ) {
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
+
     if (allowDowngrade) yield* electronUpdater.setAllowDowngrade(true);
+
     return yield* electronUpdater.checkForUpdates.pipe(
       Effect.ensuring(electronUpdater.setAllowDowngrade(restoreDowngrade).pipe(Effect.ignore)),
     );
@@ -609,13 +649,16 @@ export const make = Effect.gen(function* () {
     if (!(yield* Ref.get(updaterConfiguredRef))) return false;
 
     const state = yield* Ref.get(updateStateRef);
+
     // A configured updater is disabled only by a channel the managed policy blocks.
     if (state.status === "disabled") return false;
+
     if (state.status === "downloading") {
       yield* logUpdaterInfo("skipping update check while update is active", {
         reason,
         status: state.status,
       });
+
       return false;
     }
 
@@ -626,6 +669,7 @@ export const make = Effect.gen(function* () {
       if (!isOffered(state)) {
         yield* setState(reduceDesktopUpdateStateOnCheckStart(state, yield* currentIsoTimestamp));
       }
+
       yield* logUpdaterInfo("checking for updates", { reason });
 
       return yield* runUpdaterCheck(allowDowngrade).pipe(
@@ -643,6 +687,7 @@ export const make = Effect.gen(function* () {
               cause: describeUpdateErrorCause(error.cause),
               channel: error.channel,
             });
+
             return true;
           }),
         }),
@@ -665,27 +710,33 @@ export const make = Effect.gen(function* () {
       admitAfterCheck(
         Effect.gen(function* () {
           const state = yield* Ref.get(updateStateRef);
+
           if (!(yield* Ref.get(updaterConfiguredRef)) || state.status !== "available") {
             return "refused" as const;
           }
+
           const activeAction = yield* Ref.get(activeUpdateActionRef);
+
           if (Option.isSome(activeAction)) {
             return activeAction.value === "check"
               ? ("wait-for-check" as const)
               : ("refused" as const);
           }
+
           return (yield* tryStartUpdateAction("download"))
             ? ("admitted" as const)
             : ("refused" as const);
         }),
       ),
     );
+
     if (admission === "refused") {
       return { accepted: false, completed: false };
     }
 
     const offered = yield* Ref.get(updateStateRef);
     let state = offered;
+
     return yield* Effect.gen(function* () {
       if (refresh) {
         // electron-updater downloads what its last check found, which can be hours old.
@@ -703,16 +754,20 @@ export const make = Effect.gen(function* () {
           }),
         );
       }
+
       state = yield* Ref.get(updateStateRef);
+
       if (state.status !== "available") {
         return { accepted: true, completed: false };
       }
+
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
       yield* electronUpdater.setDisableDifferentialDownload(
         isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );
       yield* logUpdaterInfo("downloading update");
       yield* electronUpdater.downloadUpdate;
+
       return { accepted: true, completed: true };
     }).pipe(
       Effect.catchTags({
@@ -727,6 +782,7 @@ export const make = Effect.gen(function* () {
               cause,
               channel: error.channel,
             });
+
             return { accepted: true, completed: false };
           },
         ),
@@ -740,7 +796,9 @@ export const make = Effect.gen(function* () {
         if (Cause.hasInterruptsOnly(cause)) {
           return Effect.failCause(cause);
         }
+
         const error = new DesktopUpdateUnexpectedActionError({ action: "download", cause });
+
         return Effect.gen(function* () {
           yield* updateState((current) =>
             reduceDesktopUpdateStateOnDownloadFailure(current, error.message),
@@ -750,6 +808,7 @@ export const make = Effect.gen(function* () {
             cause: describeUpdateErrorCause(error.cause),
             action: error.action,
           });
+
           return { accepted: true, completed: false };
         });
       }),
@@ -758,10 +817,12 @@ export const make = Effect.gen(function* () {
   });
 
   const updateRestartMarkerDir = environment.path.join(environment.baseDir, "runtime");
+
   const updateRestartMarkerPath = environment.path.join(
     updateRestartMarkerDir,
     DESKTOP_UPDATE_RESTART_MARKER_FILE,
   );
+
   const writeUpdateRestartMarker = fileSystem
     .makeDirectory(updateRestartMarkerDir, { recursive: true })
     .pipe(
@@ -775,16 +836,21 @@ export const make = Effect.gen(function* () {
     updateRestartMarkerDir,
     DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   );
+
   const encodeUpdateMarker = Schema.encodeEffect(
     Schema.fromJsonString(Schema.Struct({ startedAt: Schema.Number, expiresAt: Schema.Number })),
   );
+
   const updateInProgressTempPath = `${updateInProgressMarkerPath}.tmp`;
+
   const writeUpdateInProgressMarker = Effect.gen(function* () {
     const startedAt = DateTime.toEpochMillis(yield* DateTime.now);
+
     const contents = yield* encodeUpdateMarker({
       startedAt,
       expiresAt: startedAt + DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
     });
+
     yield* fileSystem.writeFileString(updateInProgressTempPath, contents);
     yield* fileSystem.rename(updateInProgressTempPath, updateInProgressMarkerPath);
   }).pipe(
@@ -795,6 +861,7 @@ export const make = Effect.gen(function* () {
       logUpdaterWarning("Could not write the update-in-progress marker.", { errorTag: error._tag }),
     ),
   );
+
   const removeUpdateInProgressMarker = fileSystem
     .remove(updateInProgressMarkerPath, { force: true })
     .pipe(Effect.ignore);
@@ -808,6 +875,7 @@ export const make = Effect.gen(function* () {
     updateRestartMarkerDir,
     DESKTOP_UPDATE_INSTALL_RECORD_FILE,
   );
+
   const writeInstallRecord = (targetVersion: string) =>
     encodeInstallRecord({ fromVersion: environment.appVersion, targetVersion }).pipe(
       Effect.flatMap((text) => fileSystem.writeFileString(installRecordPath, text)),
@@ -815,6 +883,7 @@ export const make = Effect.gen(function* () {
         logUpdaterWarning("Could not record the update install.", { errorTag: error._tag }),
       ),
     );
+
   const removeInstallRecord = fileSystem
     .remove(installRecordPath, { force: true })
     .pipe(Effect.ignore);
@@ -834,18 +903,25 @@ export const make = Effect.gen(function* () {
 
   const baseUpdateState = (channel: DesktopUpdateChannel, disabledReason: Option.Option<string>) =>
     Ref.get(notAppliedVersionRef).pipe(
-      Effect.map((notAppliedVersion) => ({
-        ...createBaseUpdateState(channel, disabledReason, environment),
+      Effect.map((notAppliedVersion) => {
+        const state: DesktopUpdateState = createBaseUpdateState(
+          channel,
+          disabledReason,
+          environment,
+        );
+
         // Callers fall back to the channel's reason only when nothing else turns updates off.
-        ...(Option.isSome(disabledReason) &&
-        disabledReason.value === Option.getOrUndefined(channelBlockedReason(channel))
-          ? { channelBlockedByPolicy: true as const }
-          : {}),
-        ...Option.match(notAppliedVersion, {
-          onNone: () => ({}),
-          onSome: (version) => ({ notAppliedVersion: version }),
-        }),
-      })),
+        if (
+          Option.isSome(disabledReason) &&
+          disabledReason.value === Option.getOrUndefined(channelBlockedReason(channel))
+        ) {
+          state.channelBlockedByPolicy = true;
+        }
+
+        if (Option.isSome(notAppliedVersion)) state.notAppliedVersion = notAppliedVersion.value;
+
+        return state;
+      }),
     );
 
   const resetInstallAction = Effect.all(
@@ -868,6 +944,7 @@ export const make = Effect.gen(function* () {
         ? ([true, Option.some<UpdateAction>("install-recovery")] as const)
         : ([false, activeAction] as const),
     );
+
     if (!ownsRecovery) return;
 
     const stillInstalling = yield* desktopState.endUpdateInstall;
@@ -886,7 +963,9 @@ export const make = Effect.gen(function* () {
         concurrency: "unbounded",
         discard: true,
       }).pipe(Effect.exit);
+
       yield* updateState((current) => reduceDesktopUpdateStateOnInstallFailure(current, message));
+
       if (Exit.isFailure(restartExit)) {
         yield* logUpdaterError("Desktop update install recovery could not restart every backend.");
       }
@@ -905,9 +984,11 @@ export const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const state = yield* Ref.get(updateStateRef);
             const activeAction = yield* Ref.get(activeUpdateActionRef);
+
             const hasExpectedDownload =
               state.downloadedVersion !== null &&
               (expectedVersion === undefined || state.downloadedVersion === expectedVersion);
+
             if (
               (yield* desktopState.isQuitting) ||
               !(yield* Ref.get(updaterConfiguredRef)) ||
@@ -915,21 +996,26 @@ export const make = Effect.gen(function* () {
             ) {
               return "refused" as const;
             }
+
             if (Option.isSome(activeAction)) {
               return activeAction.value === "check"
                 ? ("wait-for-check" as const)
                 : ("refused" as const);
             }
+
             const hasInstallableDownload =
               state.status === "downloaded" ||
               (state.status === "error" &&
                 (state.errorContext === null || state.errorContext === "install"));
+
             if (!hasInstallableDownload) return "refused" as const;
+
             return (yield* tryStartUpdateAction("install"))
               ? ("admitted" as const)
               : ("refused" as const);
           }),
         );
+
         if (admission === "refused") {
           return { accepted: false, completed: false, failed: false };
         }
@@ -946,13 +1032,16 @@ export const make = Effect.gen(function* () {
           yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
           const { downloadedVersion } = yield* Ref.get(updateStateRef);
+
           if (downloadedVersion !== null) yield* writeInstallRecord(downloadedVersion);
           // Stop pooled backends and SSH tunnels before quitAndInstall can outrun their scope finalizers.
           const instances = yield* pool.list;
+
           // stop clears desiredRunning, so retain the recovery set beforehand.
           const runningInstances = yield* Effect.filter(instances, (instance) =>
             instance.snapshot.pipe(Effect.map((snapshot) => snapshot.desiredRunning)),
           );
+
           yield* Ref.set(installRunningBackendsRef, runningInstances);
           yield* Effect.all(
             [
@@ -970,6 +1059,7 @@ export const make = Effect.gen(function* () {
             isSilent: true,
             isForceRunAfter: true,
           });
+
           return { accepted: true, completed: false, failed: false };
         }).pipe(
           Effect.catchTags({
@@ -983,6 +1073,7 @@ export const make = Effect.gen(function* () {
                   isSilent: error.isSilent,
                   isForceRunAfter: error.isForceRunAfter,
                 });
+
                 return { accepted: true, completed: false, failed: true };
               },
             ),
@@ -993,6 +1084,7 @@ export const make = Effect.gen(function* () {
               if (Cause.hasInterruptsOnly(cause)) {
                 return yield* Effect.failCause(cause);
               }
+
               const error = new DesktopUpdateUnexpectedActionError({ action: "install", cause });
               yield* recoverFailedInstall(error.message);
               yield* logUpdaterError(error.message, {
@@ -1000,6 +1092,7 @@ export const make = Effect.gen(function* () {
                 cause: describeUpdateErrorCause(error.cause),
                 action: error.action,
               });
+
               return { accepted: true, completed: false, failed: true };
             }),
           ),
@@ -1031,12 +1124,15 @@ export const make = Effect.gen(function* () {
         state: yield* Ref.get(updateStateRef),
       };
     }
+
     let installVersion = expectedVersion;
     const retained = yield* Ref.get(updateStateRef);
     const retainedVersion = retained.downloadedVersion;
+
     const retainsExpectedDownload =
       retainedVersion !== null &&
       (expectedVersion === undefined || retainedVersion === expectedVersion);
+
     // A cache cleaner can delete the archive; Squirrel.Mac would then fail every install attempt.
     if (retainsExpectedDownload && (yield* downloadedFileMissing)) {
       yield* logUpdaterWarning("the downloaded update file is gone; downloading it again", {
@@ -1044,6 +1140,7 @@ export const make = Effect.gen(function* () {
       });
       yield* updateState(reduceDesktopUpdateStateOnDownloadLost);
       const download = yield* downloadAvailableUpdate(true);
+
       if (!download.completed) {
         return {
           accepted: download.accepted,
@@ -1052,6 +1149,7 @@ export const make = Effect.gen(function* () {
           state: yield* Ref.get(updateStateRef),
         };
       }
+
       if (expectedVersion !== undefined) {
         installVersion = (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
       }
@@ -1066,6 +1164,7 @@ export const make = Effect.gen(function* () {
       (yield* Ref.get(updateStateRef)).status === "available"
     ) {
       const refreshed = yield* Ref.get(updateStateRef);
+
       // electron-updater compares a stale feed with the running build, not the retained download.
       if (
         refreshed.availableVersion === null ||
@@ -1074,6 +1173,7 @@ export const make = Effect.gen(function* () {
         yield* setState(retained);
       } else {
         const download = yield* downloadAvailableUpdate(false);
+
         if (!download.completed) {
           return {
             accepted: download.accepted,
@@ -1082,12 +1182,15 @@ export const make = Effect.gen(function* () {
             state: yield* Ref.get(updateStateRef),
           };
         }
+
         if (expectedVersion !== undefined) {
           installVersion = (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
         }
       }
     }
+
     const result = yield* installDownloadedUpdate(installVersion);
+
     return {
       accepted: result.accepted,
       completed: result.completed,
@@ -1103,7 +1206,9 @@ export const make = Effect.gen(function* () {
         if (Cause.hasInterruptsOnly(cause)) {
           return Effect.void;
         }
+
         const error = new DesktopUpdatePollerError({ poller: "startup", cause });
+
         return logUpdaterError(error.message, {
           errorTag: error._tag,
           cause: describeUpdateErrorCause(error.cause),
@@ -1119,7 +1224,9 @@ export const make = Effect.gen(function* () {
         if (Cause.hasInterruptsOnly(cause)) {
           return Effect.void;
         }
+
         const error = new DesktopUpdatePollerError({ poller: "poll", cause });
+
         return logUpdaterError(error.message, {
           errorTag: error._tag,
           cause: describeUpdateErrorCause(error.cause),
@@ -1137,6 +1244,7 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fn("desktop.updates.applyUpdateAvailable")(function* (info) {
           const state = yield* Ref.get(updateStateRef);
+
           if (!(yield* offerable(info.version, state))) {
             yield* logUpdaterInfo("ignoring update outside the selected channel or its floor", {
               version: info.version,
@@ -1145,17 +1253,21 @@ export const make = Effect.gen(function* () {
             const checkedAt = yield* currentIsoTimestamp;
             yield* setState(yield* noOfferState(state, checkedAt));
             yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
+
             return;
           }
+
           if (isOffered(state) && state.availableVersion === info.version) return;
 
           const checkedAt = yield* currentIsoTimestamp;
+
           const { releaseNotes, omittedReleaseCount } = normalizeDesktopUpdateReleaseNotes(
             releaseNotesOfOfferedVersion(info),
             info.version,
             state.channel,
             info.releaseDate,
           );
+
           yield* setState(
             reduceDesktopUpdateStateOnUpdateAvailable(
               state,
@@ -1177,7 +1289,9 @@ export const make = Effect.gen(function* () {
         if (Cause.hasInterruptsOnly(cause)) {
           return Effect.void;
         }
+
         const error = new DesktopUpdateEventHandlingError({ event: "update-available", cause });
+
         return logUpdaterWarning(error.message, {
           errorTag: error._tag,
           cause: describeUpdateErrorCause(error.cause),
@@ -1199,6 +1313,7 @@ export const make = Effect.gen(function* () {
     cause: unknown,
   ) {
     const activeAction = yield* activeUpdateAction;
+
     const error = new DesktopUpdaterReportedError({
       operation: Option.match(activeAction, {
         onNone: () => "background" as const,
@@ -1206,6 +1321,7 @@ export const make = Effect.gen(function* () {
       }),
       cause,
     });
+
     if (Option.isSome(activeAction) && activeAction.value === "install") {
       yield* recoverFailedInstall(error.message);
       yield* logUpdaterError(error.message, {
@@ -1213,6 +1329,7 @@ export const make = Effect.gen(function* () {
         cause: describeUpdateErrorCause(error.cause),
         operation: error.operation,
       });
+
       return;
     }
 
@@ -1248,11 +1365,14 @@ export const make = Effect.gen(function* () {
           // from) keeps reporting; only update-downloaded may change the state it left behind.
           if (state.status !== "downloading") return;
           const percent = Math.floor(progress.percent);
+
           if (shouldBroadcastDownloadProgress(state, progress.percent) || state.message !== null) {
             yield* setState(reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent));
           }
+
           const milestone = percent - (percent % 10);
           const lastLoggedMilestone = yield* Ref.get(lastLoggedDownloadMilestoneRef);
+
           if (milestone > lastLoggedMilestone) {
             yield* Ref.set(lastLoggedDownloadMilestoneRef, milestone);
             yield* logUpdaterInfo("download progress", { percent });
@@ -1263,7 +1383,9 @@ export const make = Effect.gen(function* () {
         if (Cause.hasInterruptsOnly(cause)) {
           return Effect.void;
         }
+
         const error = new DesktopUpdateEventHandlingError({ event: "download-progress", cause });
+
         return logUpdaterWarning(error.message, {
           errorTag: error._tag,
           cause: describeUpdateErrorCause(error.cause),
@@ -1280,20 +1402,24 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fn("desktop.updates.applyUpdateDownloaded")(function* (info) {
           const state = yield* Ref.get(updateStateRef);
+
           // A download can finish after its track switch moved on; never offer that build.
           if (!(yield* offerable(info.version, state))) {
             yield* logUpdaterInfo("ignoring download outside the selected channel or its floor", {
               version: info.version,
               channel: state.channel,
             });
+
             // Its progress events left the updater "downloading", which would block every check.
             if (state.status === "downloading") {
               yield* setState(
                 reduceDesktopUpdateStateOnNoUpdate(state, yield* currentIsoTimestamp),
               );
             }
+
             return;
           }
+
           yield* Ref.set(downloadedFileRef, Option.fromNullishOr(info.downloadedFile));
           yield* setState(reduceDesktopUpdateStateOnDownloadComplete(state, info.version));
           yield* logUpdaterInfo("update downloaded", { version: info.version });
@@ -1303,7 +1429,9 @@ export const make = Effect.gen(function* () {
         if (Cause.hasInterruptsOnly(cause)) {
           return Effect.void;
         }
+
         const error = new DesktopUpdateEventHandlingError({ event: "update-downloaded", cause });
+
         return logUpdaterWarning(error.message, {
           errorTag: error._tag,
           cause: describeUpdateErrorCause(error.cause),
@@ -1323,6 +1451,7 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(stateChanges);
         const latest = yield* Ref.get(updateStateRef);
+
         return { latest, changes: Stream.fromSubscription(subscription) };
       }),
     ),
@@ -1332,6 +1461,7 @@ export const make = Effect.gen(function* () {
     ),
     configure: Effect.gen(function* () {
       const context = yield* Effect.context<never>();
+
       // Runs synchronously up to the first await, so a check's outcome is applied before the
       // check's promise resolves and wakes the actions waiting on it.
       const runEffect = (effect: Effect.Effect<void>) => {
@@ -1343,6 +1473,7 @@ export const make = Effect.gen(function* () {
 
       const notAppliedVersion = yield* readNotAppliedInstallVersion;
       yield* Ref.set(notAppliedVersionRef, notAppliedVersion);
+
       if (Option.isSome(notAppliedVersion)) {
         yield* logUpdaterWarning("the last update install did not apply", {
           version: environment.appVersion,
@@ -1354,13 +1485,13 @@ export const make = Effect.gen(function* () {
         yield* electronUpdater.setFeedURL({
           provider: "generic",
           url: `http://localhost:${config.mockUpdateServerPort}`,
-        } as ElectronUpdater.ElectronUpdaterFeedUrl);
+        });
       } else if (policy.feedUrl !== undefined) {
         // The administrator's mirror replaces the GitHub feed baked into app-update.yml.
         yield* electronUpdater.setFeedURL({
           provider: "generic",
           url: policy.feedUrl,
-        } as ElectronUpdater.ElectronUpdaterFeedUrl);
+        });
       }
 
       const settings = yield* desktopSettings.get;
@@ -1373,9 +1504,11 @@ export const make = Effect.gen(function* () {
           Option.orElse(disabledReason, () => channelBlockedReason(settings.updateChannel)),
         ),
       );
+
       if (Option.isSome(disabledReason)) {
         return;
       }
+
       yield* Ref.set(updaterConfiguredRef, true);
 
       yield* electronUpdater.setAutoDownload(false);
@@ -1421,12 +1554,14 @@ export const make = Effect.gen(function* () {
       options?: { readonly minimumVersion?: string | undefined },
     ) {
       yield* Effect.annotateCurrentSpan({ channel: nextChannel });
+
       if (Option.isSome(channelBlockedReason(nextChannel))) {
         return yield* new DesktopUpdateChannelManagedError({
           channel: nextChannel,
           policyMessage: policy.message ?? "Your administrator manages Winograd updates.",
         });
       }
+
       // A background check holds the updater only briefly, so wait it out instead of refusing.
       const activeAction = yield* tryStartChannelChange.pipe(
         Effect.repeat({
@@ -1435,6 +1570,7 @@ export const make = Effect.gen(function* () {
           times: CHANNEL_CHANGE_RETRIES,
         }),
       );
+
       if (Option.isSome(activeAction)) {
         return yield* new DesktopUpdateActionInProgressError({
           action: activeAction.value === "install-recovery" ? "install" : activeAction.value,
@@ -1447,8 +1583,10 @@ export const make = Effect.gen(function* () {
           releaseFloorRef,
           Option.fromNullishOr(options?.minimumVersion),
         );
+
         const state = yield* Ref.get(updateStateRef);
         const retained = state.downloadedVersion ?? state.availableVersion;
+
         // A build from another track re-checks, so retrying a track switch finds an older release.
         // So does a retained offer below the new floor, which must not install.
         if (
@@ -1480,6 +1618,7 @@ export const make = Effect.gen(function* () {
           "held",
           nextChannel !== desktopUpdateChannelOf(environment.appVersion),
         );
+
         return yield* Ref.get(updateStateRef);
       }).pipe(Effect.ensuring(finishUpdateAction("channel")));
     }),
@@ -1488,13 +1627,16 @@ export const make = Effect.gen(function* () {
       options?: { readonly allowDowngrade?: boolean },
     ) {
       yield* Effect.annotateCurrentSpan({ reason });
+
       if (!(yield* Ref.get(updaterConfiguredRef))) {
         return {
           checked: false,
           state: yield* Ref.get(updateStateRef),
         };
       }
+
       const checked = yield* checkForUpdates(reason, "acquire", options?.allowDowngrade === true);
+
       return {
         checked,
         state: yield* Ref.get(updateStateRef),
@@ -1502,6 +1644,7 @@ export const make = Effect.gen(function* () {
     }),
     download: Effect.gen(function* () {
       const result = yield* downloadAvailableUpdate(true);
+
       return {
         accepted: result.accepted,
         completed: result.completed,

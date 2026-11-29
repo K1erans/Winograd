@@ -10,6 +10,7 @@ describe("observeTimelineRun", () => {
     queued: false,
     messageId: MessageId.make("existing-message"),
   };
+
   const next = {
     ...existing,
     runId: RunId.make("new-run"),
@@ -51,11 +52,13 @@ describe("observeTimelineRun", () => {
 
   it("does not reset the baseline during a temporary loss of projection data", () => {
     const opened = observeTimelineRun(null, existing);
+
     const reconnecting = observeTimelineRun(opened.observation, {
       ...existing,
       hydrated: false,
       runId: null,
     });
+
     expect(observeTimelineRun(reconnecting.observation, existing).anchorMessageId).toBeNull();
   });
 

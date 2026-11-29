@@ -12,6 +12,7 @@ describe("droppedThreadContextRecord", () => {
         threadId: ThreadId.make("search-result"),
         title: "Search result",
       };
+
       expect(droppedThreadContextRecord(ref, shell)).toEqual(threadContextRecord(ref, ref.title));
     },
   );
@@ -21,6 +22,7 @@ describe("droppedThreadContextRecord", () => {
       environmentId: EnvironmentId.make("local"),
       threadId: ThreadId.make("sidebar-thread"),
     };
+
     expect(droppedThreadContextRecord(ref, { title: "Sidebar thread" })).toEqual(
       threadContextRecord(ref, "Sidebar thread"),
     );

@@ -3,6 +3,7 @@ import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const branding = vi.hoisted(() => ({ APP_VERSION: "0.0.34" }));
+
 vi.mock("./branding", () => branding);
 
 import { APP_VERSION } from "./branding";
@@ -54,6 +55,7 @@ describe("versionSkew", () => {
       targetVersion: "0.0.34",
       message: "Download failed.",
     } as const satisfies ServerUpdateState;
+
     const retryFailure = { ...failure };
     const otherEnvironmentFailure = { ...failure };
 
@@ -128,6 +130,7 @@ describe("versionSkew", () => {
 
   it("keys dismissals by environment, client version, and server version", () => {
     const environmentId = EnvironmentId.make("environment-dismissal");
+
     const key = buildVersionMismatchDismissalKey(environmentId, {
       clientVersion: APP_VERSION,
       serverVersion: "9.9.9",

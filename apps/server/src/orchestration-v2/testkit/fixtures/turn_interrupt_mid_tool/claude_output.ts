@@ -10,42 +10,31 @@ import {
   assertVisibleTurnItemsMirrorLocalTurnItems,
   projectionFor,
   TURN_INTERRUPT_MID_TOOL_PROMPT,
+  field,
+  replayFrame,
+  type ReplayFrame,
 } from "../shared.ts";
 
-function frameType(frame: unknown): string | undefined {
-  return typeof frame === "object" && frame !== null && "type" in frame
-    ? (frame as { readonly type?: string }).type
-    : undefined;
-}
-
-function assistantHasToolUse(frame: unknown): boolean {
-  if (frameType(frame) !== "assistant") {
+function assistantHasToolUse(frame: ReplayFrame): boolean {
+  if (field(frame, "type") !== "assistant") {
     return false;
   }
-  const message = (frame as { readonly message?: unknown }).message;
-  const content =
-    typeof message === "object" && message !== null && "content" in message
-      ? (message as { readonly content?: unknown }).content
-      : undefined;
-  return (
-    Array.isArray(content) &&
-    content.some(
-      (part) =>
-        typeof part === "object" &&
-        part !== null &&
-        "type" in part &&
-        (part as { readonly type?: string }).type === "tool_use",
-    )
-  );
+
+  const content = field(field(frame, "message"), "content");
+
+  return Array.isArray(content) && content.some((part) => field(part, "type") === "tool_use");
 }
 
 function assertClaudeInterruptAfterToolUse(transcript: ProviderReplayTranscript) {
   const toolUseIndex = transcript.entries.findIndex(
-    (entry) => entry.type === "emit_inbound" && assistantHasToolUse(entry.frame),
+    (entry) => entry.type === "emit_inbound" && assistantHasToolUse(replayFrame(entry)),
   );
+
   const interruptIndex = transcript.entries.findIndex(
-    (entry) => entry.type === "expect_outbound" && frameType(entry.frame) === "query.interrupt",
+    (entry) =>
+      entry.type === "expect_outbound" && field(replayFrame(entry), "type") === "query.interrupt",
   );
+
   assert.isAtLeast(toolUseIndex, 0, "Claude interrupt fixture must record a started tool use");
   assert.isAbove(
     interruptIndex,
@@ -74,9 +63,11 @@ export function assertTurnInterruptMidToolClaudeOutput(
   assertUserMessagesInclude(projection, [TURN_INTERRUPT_MID_TOOL_PROMPT]);
 
   const commandItem = projection.turnItems.find((item) => item.type === "command_execution");
+
   const interruptRequest = projection.turnItems.find(
     (item) => item.type === "run_interrupt_request",
   );
+
   const interruptResult = projection.turnItems.find((item) => item.type === "run_interrupt_result");
   assert.isDefined(commandItem);
   assert.isDefined(interruptRequest);

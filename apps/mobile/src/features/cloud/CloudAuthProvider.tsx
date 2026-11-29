@@ -6,6 +6,7 @@ import { cloudAccountService, deactivateCloudRelayAccount } from "./cloudAccount
 import { resolveCloudPublicConfig } from "./publicConfig";
 
 const cloudConfig = resolveCloudPublicConfig();
+
 // Build-time constant: null when this build has no cloud config.
 const publishableKey = cloudConfig.relay.url ? cloudConfig.clerk.publishableKey : null;
 

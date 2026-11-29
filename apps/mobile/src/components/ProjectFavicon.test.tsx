@@ -8,17 +8,23 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({ View: harness.Passthrough }));
+
 vi.mock("expo-image", () => ({ Image: () => <img alt="" /> }));
+
 vi.mock("./ui/AppSymbol", () => ({ SymbolView: () => null }));
+
 vi.mock("./ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
+
 vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "light" }),
 }));
+
 vi.mock("../state/assets", async () => {
   const { Atom } = await import("effect/reactivity");
   const url = Atom.make<string | null>("https://example.test/favicon.png");
+
   return { projectFaviconUrlAtom: () => url };
 });
 
@@ -27,10 +33,11 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { ProjectFavicon } from "./ProjectFavicon";
 
 it("mounts the favicon image in the first commit", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const container = document.createElement("div");
   const root = createRoot(container);
   const commits: string[] = [];
+
   try {
     await act(async () =>
       root.render(

@@ -39,26 +39,37 @@ interface PasteGate {
   readonly release: () => void;
 }
 
+declare global {
+  interface Window {
+    pasteGate: PasteGate;
+  }
+}
+
 test(
   "A second connection cannot insert input inside a web terminal paste",
   WEB,
   async ({ t3, app, browser, screen }) => {
     const cwd = await t3.project("demo", { "paste-probe.mjs": PROBE });
+
     const thread = await t3.thread({
       project: cwd,
       title: "Shared terminal paste",
       messages: ["hello"],
     });
+
     const threadId = ThreadId.make(thread.threadId);
     const terminalId = DEFAULT_TERMINAL_ID;
     const origin = app.baseUrl ?? "";
+
     const read = (name: string) =>
       runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
+
           return yield* fs.readFileString(`${cwd}/${name}`);
         }).pipe(Effect.orElseSucceed(() => "")),
       );
+
     await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(T3_HOME, origin);
@@ -72,15 +83,19 @@ test(
       const nativeSend = WebSocket.prototype.send;
       WebSocket.prototype.send = function (data: Parameters<WebSocket["send"]>[0]) {
         if (typeof data === "string" && data.includes('"tag":"terminal.write"')) {
-          const request = JSON.parse(data) as { payload?: { data?: string } };
+          const request: { payload?: { data?: string } } = JSON.parse(data);
+
           if (request.payload?.data?.endsWith(tail + "\x1b[201~")) {
             release = () => nativeSend.call(this, data);
+
             return;
           }
         }
+
         nativeSend.call(this, data);
       };
-      (window as unknown as { pasteGate: PasteGate }).pasteGate = {
+
+      window.pasteGate = {
         waiting: () => release !== undefined,
         release: () => release?.(),
       };
@@ -96,6 +111,7 @@ test(
           await terminal.focus();
           await browser.keyboard.type(`echo ready > '${cwd}/shell-ready'`);
           await browser.keyboard.press("Enter");
+
           return read("shell-ready");
         },
         { timeout: 30_000 },
@@ -109,36 +125,40 @@ test(
 
     await browser.evaluate((text) => {
       const input = document.querySelector('[aria-label="Terminal input"]');
+
       if (!input) throw new Error("no terminal input");
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", text);
       input.dispatchEvent(
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );
+
       return null;
     }, PASTE);
     await expect
       .poll(async () => {
         if (await read("result")) return true;
-        return browser.evaluate(() =>
-          (window as unknown as { pasteGate: PasteGate }).pasteGate.waiting(),
-        );
+
+        return browser.evaluate(() => window.pasteGate.waiting());
       })
       .toBe(true);
 
     await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(T3_HOME, origin);
+
         const write = yield* client["terminal.write"]({
           threadId,
           terminalId,
           data: OTHER_INPUT,
         }).pipe(Effect.forkScoped);
+
         // A server that defers the second client's write may acknowledge it after the paste.
         yield* Fiber.join(write).pipe(Effect.timeoutOption("3 seconds"));
         yield* Effect.promise(() =>
           browser.evaluate(() => {
-            (window as unknown as { pasteGate: PasteGate }).pasteGate.release();
+            window.pasteGate.release();
+
             return null;
           }),
         );

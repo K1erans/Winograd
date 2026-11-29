@@ -46,14 +46,16 @@ class PreviewResolutionError extends Schema.TaggedError<PreviewResolutionError>(
 const isPreviewResolutionError = Schema.is(PreviewResolutionError);
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
-function remotePreviewFailureMessage(error: unknown): string {
-  if (!isAssetNotFoundError(error)) {
+function remotePreviewFailureMessage(cause: unknown): string {
+  if (!isAssetNotFoundError(cause)) {
     return m(
       msg("Reconnect to this environment and try again. The file may have been moved or deleted."),
     );
   }
-  const path = error.checkedPath ?? ("path" in error.resource ? error.resource.path : undefined);
-  return path ? m(msg("The file was not found at {path}.", { path })) : error.message;
+
+  const path = cause.checkedPath ?? ("path" in cause.resource ? cause.resource.path : undefined);
+
+  return path ? m(msg("The file was not found at {path}.", { path })) : cause.message;
 }
 
 interface ResolvedPreviewUri {
@@ -66,38 +68,47 @@ async function resolvePreviewUri(
   signal: AbortSignal,
 ): Promise<ResolvedPreviewUri | null> {
   if ("uri" in item) return { uri: item.uri };
+
   if ("attachment" in item) {
-    return loadLocalAttachmentPreview(item.attachment, signal).catch((error: unknown) => {
+    return loadLocalAttachmentPreview(item.attachment, signal).catch((cause: unknown) => {
       throw new PreviewResolutionError({
-        cause: error,
+        cause,
         fallbackMessage: m(msg("Attach the file again and retry.")),
       });
     });
   }
+
   // Refresh expired URLs before handing them to Quick Look or ACTION_VIEW, which retain them.
   const url = await refreshAssetUrl(item.environmentId, item.resource, signal)
     .then((value) => {
       if (!value) throw new Error(m(msg("Reconnect to this environment and try again.")));
+
       return value;
     })
-    .catch((error: unknown) => {
+    .catch((cause: unknown) => {
       throw new PreviewResolutionError({
-        cause: error,
-        fallbackMessage: remotePreviewFailureMessage(error),
+        cause,
+        fallbackMessage: remotePreviewFailureMessage(cause),
       });
     });
+
   return { uri: url + (item.srcFragment ?? "") };
 }
 
 // Shares from the unresolved item so remote URLs refresh and draft files take their own lease.
 function pdfActionsSource(item: FilePreviewItem): MediaActionsSource {
-  const metadata = {
-    name: filePreviewName(item),
-    mimeType: item.mimeType ?? "application/pdf",
-    ...(item.sourceIdentifier ? { sourceIdentifier: item.sourceIdentifier } : {}),
-  };
+  const metadata = item.sourceIdentifier
+    ? {
+        name: filePreviewName(item),
+        mimeType: item.mimeType ?? "application/pdf",
+        sourceIdentifier: item.sourceIdentifier,
+      }
+    : { name: filePreviewName(item), mimeType: item.mimeType ?? "application/pdf" };
+
   if ("uri" in item) return { ...metadata, uri: item.uri };
+
   if ("attachment" in item) return { ...metadata, attachment: item.attachment };
+
   return { ...metadata, environmentId: item.environmentId, resource: item.resource };
 }
 
@@ -105,7 +116,7 @@ function ResolvedFilePreview(
   props: FilePreviewSessionOptions & {
     readonly source: FilePreviewSource;
     readonly onRequestClose: () => void;
-    readonly onOpenError?: (error: unknown) => void;
+    readonly onOpenError?: (cause: unknown) => void;
     readonly onPresent: (isFinished: () => boolean) => void;
   },
 ) {
@@ -115,53 +126,65 @@ function ResolvedFilePreview(
   const [items] = useState(() => filePreviewGallery(props.source, []));
   const selectedKey = filePreviewKey(props.source);
   const selectedIndex = items.findIndex((item) => filePreviewKey(item) === selectedKey);
+
   // Undefined while resolving, null once it cannot be.
   const [uris, setUris] = useState<readonly (string | null | undefined)[]>(() =>
     items.map((item) => ("uri" in item ? item.uri : undefined)),
   );
+
   const onResolutionError = useEffectEvent((error: PreviewResolutionError) => {
     if (props.onOpenError) props.onOpenError(error.cause);
     else Dialog.alert(gt("Could not open preview"), error.fallbackMessage);
     props.onRequestClose();
   });
+
   // Resolves once per presentation and holds local file leases until it closes.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves preview files and holds their local file leases until the preview closes
   useEffect(() => {
     const controller = new AbortController();
     const leases: (() => void)[] = [];
+
     const settle = (index: number, uri: string | null) =>
       setUris((current) => current.map((value, at) => (at === index ? uri : value)));
+
     items.forEach((item, index) => {
       if ("uri" in item) return;
       void resolvePreviewUri(item, controller.signal).then(
         (resolved) => {
           if (controller.signal.aborted) return resolved?.dispose?.();
+
           if (resolved?.dispose) leases.push(resolved.dispose);
           settle(index, resolved?.uri ?? null);
         },
-        (error: unknown) => {
+        (cause: unknown) => {
           if (controller.signal.aborted) return;
+
           if (index !== selectedIndex) return settle(index, null);
           controller.abort();
           onResolutionError(
-            isPreviewResolutionError(error)
-              ? error
-              : new PreviewResolutionError({ cause: error, fallbackMessage: m(msg("Try again.")) }),
+            isPreviewResolutionError(cause)
+              ? cause
+              : new PreviewResolutionError({ cause, fallbackMessage: m(msg("Try again.")) }),
           );
         },
       );
     });
+
     return () => {
       controller.abort();
+
       for (const dispose of leases) dispose();
     };
   }, [items, selectedIndex]);
   const selected = { ...items[selectedIndex]!, name: filePreviewName(items[selectedIndex]!) };
+
   if (selected.kind === "image") {
     // A viewer that resets image gestures when its sources change waits for every image.
     if (!progressiveGallery && uris.some((uri) => uri === undefined)) return null;
+
     const images = items.map((item, index) => {
       const uri = uris[index];
+
       return {
         ...item,
         name: filePreviewName(item),
@@ -169,6 +192,7 @@ function ResolvedFilePreview(
         ...(uri ? { uri } : uri === null ? { failed: true } : {}),
       };
     });
+
     return (
       <Viewer
         source={{ kind: "image", images, selectedIndex }}
@@ -178,11 +202,14 @@ function ResolvedFilePreview(
       />
     );
   }
+
   const uri = uris[selectedIndex];
+
   if (!uri) return null;
-  const onOpenError = (error: unknown) => {
-    if (props.onOpenError) return props.onOpenError(error);
-    Dialog.alert(gt("Could not open preview"), nativeViewerErrorMessage(error), [
+
+  const onOpenError = (cause: unknown) => {
+    if (props.onOpenError) return props.onOpenError(cause);
+    Dialog.alert(gt("Could not open preview"), nativeViewerErrorMessage(cause), [
       { text: gt("Cancel"), style: "cancel" },
       ...(selected.kind === "document"
         ? [
@@ -196,9 +223,11 @@ function ResolvedFilePreview(
                   },
                   signal: new AbortController().signal,
                 };
+
                 const sharing = /^(file|content):/.test(uri)
                   ? shareLocalAttachment({ ...input, uri })
                   : downloadAndShareAttachment({ ...input, url: uri });
+
                 void sharing.catch(() =>
                   Dialog.alert(gt("Could not share file"), gt("Please try again.")),
                 );
@@ -208,16 +237,17 @@ function ResolvedFilePreview(
         : []),
     ]);
   };
+
   const actionsSource =
     selected.kind === "pdf" ? (selected.actionsSource ?? pdfActionsSource(selected)) : undefined;
+
   return (
     <Viewer
-      source={{
-        ...selected,
-        kind: selected.kind,
-        uri,
-        ...(actionsSource ? { actionsSource } : {}),
-      }}
+      source={
+        actionsSource
+          ? { ...selected, kind: selected.kind, uri, actionsSource }
+          : { ...selected, kind: selected.kind, uri }
+      }
       onRequestClose={props.onRequestClose}
       onOpenError={onOpenError}
       onPresent={props.onPresent}
@@ -231,11 +261,14 @@ function ResolvedFilePreview(
  */
 export function FilePreviewSession(props: FilePreviewModalProps & FilePreviewSessionOptions) {
   const group = useContext(FilePreviewGallery);
+
   const source =
     props.source === null
       ? null
       : { ...props.source, gallery: filePreviewGallery(props.source, group) };
+
   usePreviewPresentation(source && filePreviewKey(source), props.onRequestClose);
+
   // A tap can land after the native viewer closed but before its close reached the caller, which
   // still holds the same item; that tap only opens a new viewer under a new key.
   // Only a viewer that presented and has since closed reopens; one still resolving never does.
@@ -244,11 +277,13 @@ export function FilePreviewSession(props: FilePreviewModalProps & FilePreviewSes
     readonly count: number;
     readonly presented: { readonly isFinished: () => boolean } | null;
   }>({ source: props.source, count: 0, presented: null });
+
   if (opening.source !== props.source) {
     const sameItem =
       opening.source !== null &&
       props.source !== null &&
       filePreviewKey(opening.source) === filePreviewKey(props.source);
+
     const reopened = sameItem && opening.presented?.isFinished() === true;
     setOpening({
       source: props.source,
@@ -256,7 +291,9 @@ export function FilePreviewSession(props: FilePreviewModalProps & FilePreviewSes
       presented: sameItem && !reopened ? opening.presented : null,
     });
   }
+
   const { count } = opening;
+
   const onPresent = (isFinished: () => boolean) =>
     setOpening((current) =>
       current.count === count && current.presented === null
@@ -265,6 +302,7 @@ export function FilePreviewSession(props: FilePreviewModalProps & FilePreviewSes
     );
 
   if (!source) return null;
+
   return (
     <ResolvedFilePreview
       key={`${opening.count}:${filePreviewKey(source)}`}

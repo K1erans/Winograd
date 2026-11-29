@@ -45,7 +45,9 @@ export const setLiveActivityUpdatesEnabled = Effect.fn("setLiveActivityUpdatesEn
     const result = input.canUpdateEnvironment(connection.environmentId)
       ? yield* input.updateEnvironment(connection.environmentId, enabled)
       : "unlinked";
+
     if (result === "updated" || result === "disconnected") return result;
+
     if (!enabled || !clerkToken || !input.canConfigureEnvironment(connection.environmentId)) {
       return result;
     }
@@ -54,6 +56,7 @@ export const setLiveActivityUpdatesEnabled = Effect.fn("setLiveActivityUpdatesEn
       clerkToken,
       liveActivitiesEnabled: enabled,
     });
+
     return "updated" as const;
   });
 
@@ -63,6 +66,7 @@ export const setLiveActivityUpdatesEnabled = Effect.fn("setLiveActivityUpdatesEn
     });
 
     const clerkToken = input.clerkToken;
+
     if (!clerkToken) return false;
 
     const results = yield* Effect.forEach(
@@ -74,20 +78,26 @@ export const setLiveActivityUpdatesEnabled = Effect.fn("setLiveActivityUpdatesEn
         ),
       { concurrency: "unbounded" },
     );
+
     const failure = results.find(({ result }) => Result.isFailure(result));
+
     if (failure && Result.isFailure(failure.result)) {
       const updatedEnvironments = results.flatMap(({ connection, result }) => {
         const changed = Result.isSuccess(result)
           ? result.success === "updated"
           : result.failure.relayLinkCommitted === true;
+
         return changed ? [connection.environmentLabel] : [];
       });
+
       if (updatedEnvironments.length === 0) return yield* failure.result.failure;
+
       return yield* new LiveActivityEnvironmentUpdateError({
         updatedEnvironments,
         cause: failure.result.failure,
       });
     }
+
     return results.some(
       ({ result }) => Result.isSuccess(result) && result.success === "unsupported",
     );

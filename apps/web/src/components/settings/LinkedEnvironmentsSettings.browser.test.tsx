@@ -10,6 +10,7 @@ import { render } from "../../../test/render";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 
 const hostId = EnvironmentId.make("mac");
+
 const vmLink: PeerLinkSummary = {
   environmentId: EnvironmentId.make("vm"),
   label: "boat-task",
@@ -24,6 +25,7 @@ const vmLink: PeerLinkSummary = {
 
 // What the host's `peerLinks.list` answers. The CLI and agents link machines without this client.
 const server = vi.hoisted(() => ({
+  // SAFETY: widens the empty initial value to the type the test assigns later.
   links: [] as Array<PeerLinkSummary>,
   started: 0,
   interrupted: 0,
@@ -41,11 +43,13 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
   const actual = await original();
   const { Atom: AtomModule } = await import("effect/reactivity");
   const EffectModule = await import("effect/Effect");
+
   // The real list query's options: stale-while-revalidate, revalidating only when it is built.
   const list = AtomModule.make(
     EffectModule.gen(function* () {
       server.started += 1;
       yield* EffectModule.promise(() => server.answer);
+
       return { links: [...server.links] };
     }).pipe(
       EffectModule.onInterrupt(() =>
@@ -55,11 +59,14 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
       ),
     ),
   ).pipe(AtomModule.swr({ staleTime: 10_000, revalidateOnMount: true }));
+
   const denied = AtomModule.make(false);
+
   return {
     ...actual,
     peerLinkEnvironment: {
       ...actual.peerLinkEnvironment,
+      // SAFETY: test double; the code under test only calls what this stub implements.
       list: (() => list) as never,
       link: { ...actual.peerLinkEnvironment.link, permissionAtom: () => denied },
       unlink: { ...actual.peerLinkEnvironment.unlink, permissionAtom: () => denied },
@@ -70,6 +77,7 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
 /** Stands in for the chat composer, which reads the same list while a thread is open. */
 function ComposerReader() {
   const result = useAtomValue(peerLinkEnvironment.list({ environmentId: hostId, input: {} }));
+
   return AsyncResult.isSuccess(result) ? <p>Composer loaded</p> : null;
 }
 
@@ -78,14 +86,17 @@ describe("LinkedEnvironmentsSettings", () => {
     setup();
     const registry = AtomRegistry.make();
     using _registry = { [Symbol.dispose]: () => registry.dispose() };
+
     await using composer = await render(
       <RegistryContext.Provider value={registry}>
         <ComposerReader />
       </RegistryContext.Provider>,
     );
+
     await expect.element(composer.getByText("Composer loaded")).toBeVisible();
 
     server.links = [vmLink];
+
     await using screen = await render(
       <RegistryContext.Provider value={registry}>
         <LinkedEnvironmentsSettings
@@ -104,12 +115,14 @@ describe("LinkedEnvironmentsSettings", () => {
     // useLiveRefresh remembers each view's last read across mounts, so this view gets its own host.
     const loadingHostId = EnvironmentId.make("mac-loading");
     let answer = () => {};
+
     server.answer = new Promise((resolve) => {
       answer = resolve;
     });
     server.links = [vmLink];
     const registry = AtomRegistry.make();
     using _registry = { [Symbol.dispose]: () => registry.dispose() };
+
     await using screen = await render(
       <RegistryContext.Provider value={registry}>
         <LinkedEnvironmentsSettings
@@ -119,6 +132,7 @@ describe("LinkedEnvironmentsSettings", () => {
         />
       </RegistryContext.Provider>,
     );
+
     await expect.element(screen.getByRole("status")).toBeVisible();
 
     answer();

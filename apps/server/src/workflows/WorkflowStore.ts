@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import { Predicate } from "effect";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
 
@@ -68,9 +69,11 @@ export interface RunSummaryRow {
   readonly updated_at: string;
   readonly ended_at: string | null;
 }
+
 export interface RunRow extends RunSummaryRow {
   readonly input_json: string | null;
 }
+
 export interface StepRow {
   readonly name: string;
   readonly kind: WorkflowStep["kind"];
@@ -86,6 +89,7 @@ export interface StepRow {
   /** For a step queued for a place, how many asked for one in its pool before it. */
   readonly ahead: number | bigint | null;
 }
+
 export interface WaitRow {
   readonly run_id: string;
   readonly name: string;
@@ -109,6 +113,7 @@ export interface ReferenceInput {
   readonly url?: string | null | undefined;
   readonly state?: string | null | undefined;
 }
+
 interface ReferenceRow {
   readonly kind: string;
   readonly key: string;
@@ -122,13 +127,20 @@ interface ReferenceRow {
 
 // Rows keep JSON as text. Everything stored was a JSON value when it was written.
 export const jsonText = (value: Schema.Json): string => JSON.stringify(value);
+
+// SAFETY: every JSON column holds text produced by jsonText from a Schema.Json value.
 export const jsonValue = (text: string): Schema.Json => JSON.parse(text) as Schema.Json;
+
 /** A `subject_json` as this store wrote it. */
+// SAFETY: subject_json is only written by this store from a WorkflowRunSubject.
 export const subjectOf = (text: string) => JSON.parse(text) as WorkflowRunSubject;
 
 const now = Effect.map(DateTime.now, DateTime.formatIso);
 
+type RunningThread = { threadId: string; environment?: string; turnId?: string };
+
 type WorkflowMilestone = Extract<MilestoneEvent, { readonly workflowRunId: string }>;
+
 /** What a workflow milestone says beyond its envelope and its run. */
 type WorkflowMilestoneNews = WorkflowMilestone extends infer Event
   ? Event extends WorkflowMilestone
@@ -148,40 +160,55 @@ type WorkflowMilestoneNews = WorkflowMilestone extends infer Event
       >
     : never
   : never;
+
 // A wake is one write away from its claim. A claim this old without its run moving had none.
 const WAKE_REDONE_AFTER = Duration.seconds(30);
+
 // Long enough for a sender's retries, short enough that the table stays small.
 // Enough to read what a step said; the page that shows it is not a place for a whole report.
 const STEP_RESULT_KEPT = 8_000;
+
 const stepResultCut = (text: string) => {
   const end = splitsSurrogatePair(text, STEP_RESULT_KEPT) ? STEP_RESULT_KEPT - 1 : STEP_RESULT_KEPT;
+
   return `${text.slice(0, end)}…`;
 };
+
 const DETAIL_KEPT = 2_000;
+
 export const detailCut = (text: string) =>
   text.length <= DETAIL_KEPT
     ? text
     : text.slice(0, splitsSurrogatePair(text, DETAIL_KEPT) ? DETAIL_KEPT - 1 : DETAIL_KEPT);
+
 const SIGNAL_IDS_KEPT = Duration.days(7);
 const REFERENCE_TITLE_KEPT = 300;
 const SUBJECT_TITLE_KEPT = 200;
+
 const subjectTitle = (title: string) =>
   title.slice(
     0,
     splitsSurrogatePair(title, SUBJECT_TITLE_KEPT) ? SUBJECT_TITLE_KEPT - 1 : SUBJECT_TITLE_KEPT,
   );
+
 const idsKeptUntil = Effect.map(DateTime.now, (at) =>
   DateTime.formatIso(DateTime.addDuration(at, SIGNAL_IDS_KEPT)),
 );
-const senderText = (sender: SignalSender) =>
-  jsonText({
-    ...(sender.answeredBy === undefined ? {} : { answeredBy: sender.answeredBy }),
-    ...(sender.answeredBySession === undefined
-      ? {}
-      : { answeredBySession: sender.answeredBySession }),
-    answeredAt: sender.answeredAt,
-  });
-const senderOf = (text: string) => jsonValue(text) as unknown as SignalSender;
+
+const senderText = (sender: SignalSender) => {
+  const fields: Record<string, string> = {};
+
+  if (sender.answeredBy !== undefined) fields.answeredBy = sender.answeredBy;
+
+  if (sender.answeredBySession !== undefined) fields.answeredBySession = sender.answeredBySession;
+  fields.answeredAt = sender.answeredAt;
+
+  return jsonText(fields);
+};
+
+// SAFETY: sender_json is only ever written by senderText, which stores a SignalSender.
+const senderOf = (text: string) => JSON.parse(text) as SignalSender;
+
 // A tuple, so no name or key can be read as part of the other.
 const mailAddress = (address: SignalAddress) =>
   JSON.stringify(
@@ -189,19 +216,25 @@ const mailAddress = (address: SignalAddress) =>
       ? ["run", address.runId, address.wait]
       : ["key", address.workflow, address.channel],
   );
+
 // Smallest string above every key starting with `prefix` in SQLite's UTF-8 byte order, or null when none exists.
 const prefixUpperBound = (prefix: string): string | null => {
   const normalized = prefix.toWellFormed();
+
   for (let i = normalized.length; i > 0;) {
     const prev = normalized.charCodeAt(i - 1);
     const start = prev >= 0xdc00 && prev <= 0xdfff ? i - 2 : i - 1;
     const codePoint = normalized.codePointAt(start);
+
     if (codePoint !== undefined && codePoint < 0x10ffff) {
       const next = codePoint === 0xd7ff ? 0xe000 : codePoint + 1;
+
       return `${normalized.slice(0, start)}${String.fromCodePoint(next)}`;
     }
+
     i = start;
   }
+
   return null;
 };
 
@@ -494,10 +527,12 @@ export interface PlaceRow {
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const changes = yield* PubSub.unbounded<string>();
+
   // A write here is bookkeeping for a run the engine already journaled: failing it would park a
   // healthy run, so a database that cannot take it is a defect of the process instead.
   const write = <A, E>(runId: string, effect: Effect.Effect<A, E>) =>
     effect.pipe(Effect.orDie, Effect.andThen(PubSub.publish(changes, runId)), Effect.asVoid);
+
   const waitColumns = sql`run_id, name, token, schema_json, request_json, watch_json, deadline, opened_at, woke_json`;
   const summaryColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, result_json, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, started_at, updated_at, ended_at`;
 
@@ -516,14 +551,18 @@ export const make = Effect.gen(function* () {
       WHERE run_id = ${runId} AND subject_kind = ${reference.kind}
         AND subject_key = ${reference.key}
     `;
+
     const row = rows[0];
+
     if (row === undefined) return;
     const held = subjectOf(row.subject_json);
+
     const next = {
       ...held,
       title: title === "" ? held.title : subjectTitle(title),
       url: held.url ?? url,
     };
+
     if (next.title === held.title && next.url === held.url) return;
     yield* sql`
       UPDATE workflow_runs SET subject_url = ${next.url}, subject_json = ${jsonText(next)}
@@ -532,6 +571,7 @@ export const make = Effect.gen(function* () {
   });
 
   const hub = yield* Effect.serviceOption(MilestoneHub.MilestoneHub);
+
   /** Tells the milestone hub of a transition this store just wrote, under an id stable for it. */
   const tell = Effect.fn("WorkflowStore.tell")(function* (
     runId: string,
@@ -540,10 +580,13 @@ export const make = Effect.gen(function* () {
     news: WorkflowMilestoneNews,
   ) {
     if (Option.isNone(hub)) return;
+
     const [run] = yield* sql<Pick<RunRow, "workflow" | "title" | "parent_run_id">>`
       SELECT workflow, title, parent_run_id FROM workflow_runs WHERE run_id = ${runId}
     `.pipe(Effect.orDie);
+
     if (run === undefined) return;
+    // SAFETY: news is one WorkflowMilestone minus these shared fields; spreading the union loses which.
     yield* hub.value.publish({
       id: MilestoneId.make(`${news.type}:${key}`),
       occurredAt: at,
@@ -559,14 +602,18 @@ export const make = Effect.gen(function* () {
       ...news,
     } as WorkflowMilestone);
   });
+
   const questionTitle = (wait: Pick<WaitRow, "name" | "request_json">) => {
     const request = wait.request_json === null ? null : jsonValue(wait.request_json);
+
     const title =
-      request !== null && typeof request === "object" && !Array.isArray(request)
-        ? (request as { readonly title?: unknown }).title
+      Predicate.isObject(request) && Predicate.hasProperty(request, "title")
+        ? request.title
         : undefined;
-    return typeof title === "string" && title.trim() !== "" ? title : wait.name;
+
+    return Predicate.isString(title) && title.trim() !== "" ? title : wait.name;
   };
+
   /** A question claimed by an answer or its timeout is resolved, whichever claimed it. */
   const questionClaimed = Effect.fn("WorkflowStore.questionClaimed")(function* (
     runId: string,
@@ -575,14 +622,18 @@ export const make = Effect.gen(function* () {
     at: string,
   ) {
     if (Option.isNone(hub)) return;
+
     const [wait] = yield* sql<Pick<WaitRow, "request_json" | "opened_at">>`
       SELECT request_json, opened_at FROM workflow_waits WHERE run_id = ${runId} AND name = ${name}
     `.pipe(Effect.orDie);
+
     if (wait === undefined || wait.request_json === null) return;
-    const claim =
-      woke !== null && typeof woke === "object"
-        ? (woke as { readonly expired?: unknown; readonly withdrawn?: unknown })
-        : {};
+
+    const claim = {
+      expired: Predicate.hasProperty(woke, "expired") ? woke.expired : undefined,
+      withdrawn: Predicate.hasProperty(woke, "withdrawn") ? woke.withdrawn : undefined,
+    };
+
     yield* tell(runId, `${runId}:${name}:${wait.opened_at}`, at, {
       type: "workflow.input_resolved",
       step: name,
@@ -611,24 +662,33 @@ export const make = Effect.gen(function* () {
       FROM workflow_pool_places p JOIN workflow_runs r ON r.run_id = p.run_id
       WHERE p.state != 'away' ORDER BY p.seq
     `;
+
     /** Per pool, how many places are held and the smallest limit among them. */
     const inside = new Map<string, { n: number; limit: number }>();
+
     const room = (pool: string, n: number, limit: number) => {
       const now = inside.get(pool);
+
       return (now?.n ?? 0) + n <= Math.min(now?.limit ?? Infinity, limit);
     };
+
     const enter = (pool: string, n: number, limit: number) => {
       const now = inside.get(pool);
       inside.set(pool, { n: (now?.n ?? 0) + n, limit: Math.min(now?.limit ?? Infinity, limit) });
     };
+
     /** The places each resumed run waits to take back, runs in the order they first asked. */
     const returning = new Map<string, Array<(typeof places)[number]>>();
+
     for (const place of places) {
       if (place.state === "held") enter(place.pool, 1, Number(place.size));
+
       if (place.state !== "returning" || Number(place.paused) === 1) continue;
       returning.set(place.run_id, [...(returning.get(place.run_id) ?? []), place]);
     }
+
     const given: Array<PlaceRow> = [];
+
     const take = (place: (typeof places)[number], state: PlaceRow["state"]) =>
       given.push({
         seq: place.seq,
@@ -637,10 +697,13 @@ export const make = Effect.gen(function* () {
         name: place.name,
         state,
       });
+
     /** Pools without room for a resumed run or a queued request, which let nobody behind in. */
     const closed = new Set<string>();
+
     for (const [runId, back] of returning) {
       const wants = new Map<string, { n: number; limit: number }>();
+
       for (const place of back) {
         const want = wants.get(place.pool);
         wants.set(place.pool, {
@@ -648,29 +711,39 @@ export const make = Effect.gen(function* () {
           limit: Math.min(want?.limit ?? Infinity, Number(place.size)),
         });
       }
+
       const short = [...wants].filter(([pool, want]) => !room(pool, want.n, want.limit));
+
       if (short.length === 0 && [...wants.keys()].every((pool) => !closed.has(pool))) {
         for (const [pool, want] of wants) enter(pool, want.n, want.limit);
+
         for (const place of back) take(place, "returning");
         returning.delete(runId);
         continue;
       }
+
       for (const [pool] of short) closed.add(pool);
     }
+
     for (const place of places) {
       if (place.state !== "queued" || Number(place.paused) === 1) continue;
+
       // Its run waits to come back, and would hold this place without going on.
       if (returning.has(place.run_id) || closed.has(place.pool)) continue;
+
       if (!room(place.pool, 1, Number(place.size))) {
         closed.add(place.pool);
         continue;
       }
+
       enter(place.pool, 1, Number(place.size));
       take(place, "queued");
     }
+
     for (const place of given) {
       yield* sql`UPDATE workflow_pool_places SET state = 'held' WHERE seq = ${place.seq}`;
     }
+
     return given;
   });
 
@@ -686,11 +759,13 @@ export const make = Effect.gen(function* () {
               ON CONFLICT (run_id, name) DO NOTHING
             `;
             const given = yield* give;
+
             // Read back, so asking again after a crash knows a place it was already given.
             const [own] = yield* sql<{ readonly state: string }>`
               SELECT state FROM workflow_pool_places
               WHERE run_id = ${place.runId} AND name = ${place.name}
             `;
+
             return {
               held: own?.state === "held",
               given: given.filter(
@@ -700,7 +775,9 @@ export const make = Effect.gen(function* () {
           }),
         )
         .pipe(Effect.orDie);
+
       yield* PubSub.publish(changes, place.runId);
+
       return asked;
     }),
     placeLeft: Effect.fn("WorkflowStore.placeLeft")(function* (runId, name) {
@@ -711,6 +788,7 @@ export const make = Effect.gen(function* () {
     }),
     placesBack: Effect.fn("WorkflowStore.placesBack")(function* (runId) {
       const at = yield* now;
+
       const back = yield* sql
         .withTransaction(
           Effect.gen(function* () {
@@ -719,29 +797,37 @@ export const make = Effect.gen(function* () {
               WHERE run_id = ${runId} AND state = 'away'
               RETURNING pool
             `;
+
             const first = rows[0];
+
             if (first === undefined) return false;
             yield* sql`
               UPDATE workflow_runs
               SET status = 'waiting', detail = ${`queue ${first.pool}`}, updated_at = ${at}
               WHERE run_id = ${runId} AND ended_at IS NULL AND status != 'paused'
             `;
+
             return true;
           }),
         )
         .pipe(Effect.orDie);
+
       yield* PubSub.publish(changes, runId);
+
       return back;
     }),
     placesReturning: Effect.fn("WorkflowStore.placesReturning")(function* (runId) {
       const rows = yield* sql`
         SELECT 1 FROM workflow_pool_places WHERE run_id = ${runId} AND state = 'returning' LIMIT 1
       `.pipe(Effect.orDie);
+
       return rows.length > 0;
     }),
     placesGiven: Effect.gen(function* () {
       const given = yield* sql.withTransaction(give).pipe(Effect.orDie);
+
       for (const place of given) yield* PubSub.publish(changes, place.run_id);
+
       return given;
     }),
     placesUnwoken: sql<PlaceRow>`
@@ -753,6 +839,7 @@ export const make = Effect.gen(function* () {
     changes,
     runStarted: Effect.fn("WorkflowStore.runStarted")(function* (run) {
       const at = yield* now;
+
       // A start under a key that already has its run changes nothing, and tells nobody.
       const inserted = yield* sql`
           INSERT INTO workflow_runs (
@@ -767,6 +854,7 @@ export const make = Effect.gen(function* () {
           ON CONFLICT DO NOTHING
           RETURNING run_id
         `.pipe(Effect.orDie);
+
       if (inserted.length === 0) return;
       yield* PubSub.publish(changes, run.runId);
       yield* tell(run.runId, run.runId, at, { type: "workflow.run_started" });
@@ -809,6 +897,7 @@ export const make = Effect.gen(function* () {
     runPaused: Effect.fn("WorkflowStore.runPaused")(function* (runId, detail, held) {
       const at = yield* now;
       const reason = detailCut(detail);
+
       const paused = yield* sql
         .withTransaction(
           Effect.gen(function* () {
@@ -819,6 +908,7 @@ export const make = Effect.gen(function* () {
               WHERE run_id = ${runId} AND ended_at IS NULL AND status != 'paused'
               RETURNING run_id
             `;
+
             // Nothing of a paused run goes on, so the places it holds go to the next in line.
             if (rows.length > 0) {
               yield* sql`
@@ -826,17 +916,21 @@ export const make = Effect.gen(function* () {
                 WHERE run_id = ${runId} AND state = 'held'
               `;
             }
+
             return rows;
           }),
         )
         .pipe(Effect.orDie);
+
       yield* PubSub.publish(changes, runId);
+
       if (paused.length > 0) {
         yield* tell(runId, `${runId}:${at}`, at, { type: "workflow.run_paused", reason });
       }
     }),
     runUnpaused: Effect.fn("WorkflowStore.runUnpaused")(function* (runId, current) {
       const at = yield* now;
+
       const rows = yield* sql`
         UPDATE workflow_runs SET status = 'running', detail = NULL, updated_at = ${at}
         WHERE run_id = ${runId} AND ended_at IS NULL AND status = 'paused'
@@ -844,9 +938,12 @@ export const make = Effect.gen(function* () {
             OR (pauses = ${current?.pauses ?? 0} AND updated_at = ${current?.updatedAt ?? ""}))
         RETURNING run_id
       `.pipe(Effect.orDie);
+
       yield* PubSub.publish(changes, runId);
+
       if (rows.length === 0) return false;
       yield* tell(runId, `${runId}:${at}`, at, { type: "workflow.run_resumed" });
+
       return true;
     }),
     runUnheld: Effect.fn("WorkflowStore.runUnheld")(function* (runId) {
@@ -859,6 +956,7 @@ export const make = Effect.gen(function* () {
     runEnded: Effect.fn("WorkflowStore.runEnded")(function* (runId, status, detail, result) {
       const at = yield* now;
       const resultJson = jsonText(result);
+
       // False when another outcome was recorded first: the run ended some other way.
       const ended = yield* sql
         .withTransaction(
@@ -875,19 +973,25 @@ export const make = Effect.gen(function* () {
               WHERE run_id = ${runId} AND ended_at IS NULL
               RETURNING run_id
             `;
+
             const closed = yield* sql<Pick<WaitRow, "name" | "request_json" | "opened_at">>`
               DELETE FROM workflow_waits WHERE run_id = ${runId}
               RETURNING name, request_json, opened_at
             `;
+
             if (rows.length > 0) {
               yield* sql`DELETE FROM workflow_pool_places WHERE run_id = ${runId}`;
             }
+
             return { ended: rows.length > 0, closed };
           }),
         )
         .pipe(Effect.orDie);
+
       yield* PubSub.publish(changes, runId);
+
       if (!ended.ended) return false;
+
       for (const wait of ended.closed) {
         if (wait.request_json === null) continue;
         yield* tell(runId, `${runId}:${wait.name}:${wait.opened_at}`, at, {
@@ -896,7 +1000,9 @@ export const make = Effect.gen(function* () {
           resolution: "cancelled",
         });
       }
+
       yield* tell(runId, runId, at, { type: "workflow.run_ended", outcome: status, detail });
+
       return true;
     }),
     runTitle: Effect.fn("WorkflowStore.runTitle")(function* (runId, title) {
@@ -915,6 +1021,7 @@ export const make = Effect.gen(function* () {
         SELECT title, url FROM workflow_run_references
         WHERE run_id = ${runId} AND kind = ${subject.kind} AND key = ${subject.key}
       `.pipe(Effect.orDie))[0];
+
       const kept = {
         kind: subject.kind,
         key: subject.key,
@@ -922,6 +1029,7 @@ export const make = Effect.gen(function* () {
         title: subjectTitle(subject.title === "" ? (known?.title ?? "") : subject.title),
         url: subject.url ?? known?.url ?? null,
       } satisfies WorkflowRunSubject;
+
       yield* write(
         runId,
         sql`
@@ -934,6 +1042,7 @@ export const make = Effect.gen(function* () {
     }),
     stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind) {
       const at = yield* now;
+
       const rows = yield* sql<{ attempts: number | bigint }>`
         INSERT INTO workflow_steps (run_id, name, kind, status, attempts, started_at)
         VALUES (${runId}, ${name}, ${kind}, 'running', 1, ${at})
@@ -942,7 +1051,9 @@ export const make = Effect.gen(function* () {
             started_at = excluded.started_at
         RETURNING attempts
       `.pipe(Effect.orDie);
+
       yield* PubSub.publish(changes, runId);
+
       return Number(rows[0]?.attempts ?? 1);
     }),
     stepEnded: Effect.fn("WorkflowStore.stepEnded")(function* (runId, name, status, detail) {
@@ -970,6 +1081,7 @@ export const make = Effect.gen(function* () {
     }),
     waitOpened: Effect.fn("WorkflowStore.waitOpened")(function* (wait) {
       const at = yield* now;
+
       const opened = yield* sql`
         INSERT INTO workflow_waits (
           run_id, name, workflow, token, key, schema_json, request_json, watch_json, deadline,
@@ -981,8 +1093,10 @@ export const make = Effect.gen(function* () {
         ON CONFLICT (run_id, name) DO NOTHING
         RETURNING name
       `.pipe(Effect.orDie);
+
       if (opened.length === 0) return;
       yield* PubSub.publish(changes, wait.runId);
+
       if (wait.requestJson === null) return;
       yield* tell(wait.runId, `${wait.runId}:${wait.name}:${at}`, at, {
         type: "workflow.needs_input",
@@ -1008,11 +1122,13 @@ export const make = Effect.gen(function* () {
     waitSignalled: Effect.fn("WorkflowStore.waitSignalled")(
       function* (runId, name, woke, signalId) {
         const at = yield* now;
+
         const taken = yield* sql`
           UPDATE workflow_waits SET signalled_at = ${at}, woke_json = ${jsonText(woke)}
           WHERE run_id = ${runId} AND name = ${name} AND signalled_at IS NULL
           RETURNING name
         `;
+
         if (taken.length > 0 && signalId !== undefined) {
           const receipt = yield* sql`
             INSERT INTO workflow_signals (signal_id, kept_until)
@@ -1022,9 +1138,11 @@ export const make = Effect.gen(function* () {
             ON CONFLICT (signal_id) DO NOTHING
             RETURNING signal_id
           `;
+
           // The id already woke a wait, so this one is not claimed: the transaction undoes it.
           if (receipt.length === 0) return yield* Effect.fail("seen" as const);
         }
+
         return taken.length > 0;
       },
       (effect, runId, name, woke) =>
@@ -1047,6 +1165,7 @@ export const make = Effect.gen(function* () {
       const before = DateTime.formatIso(
         DateTime.subtractDuration(yield* DateTime.now, WAKE_REDONE_AFTER),
       );
+
       return yield* sql<WaitRow>`
         SELECT ${waitColumns} FROM workflow_waits
         WHERE woke_json IS NOT NULL AND signalled_at <= ${before}
@@ -1060,6 +1179,7 @@ export const make = Effect.gen(function* () {
     }),
     mailDeliver: Effect.fn("WorkflowStore.mailDeliver")(function* (signalId, runId, name, woke) {
       let at = "";
+
       const outcome = yield* sql
         .withTransaction(
           Effect.gen(function* () {
@@ -1067,32 +1187,42 @@ export const make = Effect.gen(function* () {
             // A kept copy of an id that already woke a wait straight is spent: it is dropped, so
             // it wakes no second wait and is not offered again.
             const seen = yield* sql`SELECT 1 FROM workflow_signals WHERE signal_id = ${signalId}`;
+
             if (seen.length > 0) {
               yield* sql`DELETE FROM workflow_mail WHERE signal_id = ${signalId}`;
+
               return "gone" as const;
             }
+
             const claimed = yield* sql`
               UPDATE workflow_waits SET signalled_at = ${at}, woke_json = ${jsonText(woke)}
               WHERE run_id = ${runId} AND name = ${name} AND signalled_at IS NULL
               RETURNING name
             `;
+
             if (claimed.length === 0) return "claimed" as const;
+
             const taken = yield* sql<{ expires_at: string }>`
               DELETE FROM workflow_mail
               WHERE signal_id = ${signalId} AND expires_at > ${at} RETURNING expires_at
             `;
+
             // Failing undoes the claim: the wait stays open for a signal that is still there.
             const copy = taken[0];
+
             if (copy === undefined) return yield* Effect.fail("gone" as const);
             const keep = yield* idsKeptUntil;
+
             const receipt = yield* sql`
               INSERT INTO workflow_signals (signal_id, kept_until)
               VALUES (${signalId}, ${copy.expires_at > keep ? copy.expires_at : keep})
               ON CONFLICT (signal_id) DO NOTHING
               RETURNING signal_id
             `;
+
             // Delivered straight in the meantime: undone, and the next look drops the copy above.
             if (receipt.length === 0) return yield* Effect.fail("gone" as const);
+
             return "delivered" as const;
           }),
         )
@@ -1103,10 +1233,12 @@ export const make = Effect.gen(function* () {
           ),
           Effect.orDie,
         );
+
       if (outcome === "delivered") {
         yield* questionClaimed(runId, name, woke, at);
         yield* PubSub.publish(changes, runId);
       }
+
       return outcome;
     }),
     prunable: Effect.fn("WorkflowStore.prunable")(function* (before, limit) {
@@ -1131,12 +1263,15 @@ export const make = Effect.gen(function* () {
         SELECT DISTINCT workflow FROM workflow_runs INDEXED BY workflow_runs_skipped
         WHERE status = 'skipped' AND parent_run_id IS NULL
       `;
+
       let deleted = 0;
       let last: string | undefined;
+
       // Each batch commits on its own, so a later failure must not hide the earlier deletions.
       return yield* Effect.gen(function* () {
         for (const { workflow } of workflows) {
           if (deleted >= limit) break;
+
           // rowid breaks ties: a burst of runs can share one started_at across the boundary.
           const [newest] =
             kept === 0
@@ -1147,7 +1282,9 @@ export const make = Effect.gen(function* () {
                   WHERE workflow = ${workflow} AND status = 'skipped' AND parent_run_id IS NULL
                   ORDER BY started_at DESC, rowid DESC LIMIT 1 OFFSET ${kept - 1}
                 `;
+
           if (newest === undefined) continue;
+
           const ids = (yield* sql<{ run_id: string }>`
             SELECT run_id FROM workflow_runs r INDEXED BY workflow_runs_skipped
             WHERE workflow = ${workflow} AND status = 'skipped' AND parent_run_id IS NULL
@@ -1156,6 +1293,7 @@ export const make = Effect.gen(function* () {
               AND NOT EXISTS (SELECT 1 FROM workflow_runs c WHERE c.parent_run_id = r.run_id)
             ORDER BY started_at, rowid LIMIT ${limit - deleted}
           `).map((row) => row.run_id);
+
           if (ids.length === 0) continue;
           yield* sql.withTransaction(
             Effect.gen(function* () {
@@ -1168,6 +1306,7 @@ export const make = Effect.gen(function* () {
           deleted += ids.length;
           last = ids.at(-1);
         }
+
         return deleted;
       }).pipe(
         Effect.ensuring(
@@ -1197,6 +1336,7 @@ export const make = Effect.gen(function* () {
       const rows = yield* sql`
         SELECT 1 FROM workflow_signals WHERE signal_id = ${signalId}
       `.pipe(Effect.orDie);
+
       return rows.length > 0;
     }),
     mark: Effect.fn("WorkflowStore.mark")(function* (runId, name) {
@@ -1205,6 +1345,7 @@ export const make = Effect.gen(function* () {
         ON CONFLICT (run_id, name) DO UPDATE SET count = count + 1
         RETURNING count
       `.pipe(Effect.orDie);
+
       return Number(rows[0]?.count ?? 1);
     }),
     children: Effect.fn("WorkflowStore.children")(function* (runId) {
@@ -1269,11 +1410,18 @@ export const make = Effect.gen(function* () {
         SELECT thread_id, environment_id, turn_id FROM workflow_steps
         WHERE run_id = ${runId} AND status = 'running' AND thread_id IS NOT NULL
       `.pipe(Effect.orDie);
-      return rows.map((row) => ({
-        threadId: row.thread_id,
-        ...(row.environment_id === null ? {} : { environment: row.environment_id }),
-        ...(row.turn_id === null ? {} : { turnId: row.turn_id }),
-      }));
+
+      return rows.map((row) => {
+        const thread: RunningThread = {
+          threadId: row.thread_id,
+        };
+
+        if (row.environment_id !== null) thread.environment = row.environment_id;
+
+        if (row.turn_id !== null) thread.turnId = row.turn_id;
+
+        return thread;
+      });
     }),
     waitAt: Effect.fn("WorkflowStore.waitAt")(function* (address) {
       const rows = yield* (
@@ -1288,6 +1436,7 @@ export const make = Effect.gen(function* () {
               ORDER BY opened_at LIMIT 1
             `
       ).pipe(Effect.orDie);
+
       return rows[0];
     }),
     waitsOn: Effect.fn("WorkflowStore.waitsOn")(function* (key, workflow) {
@@ -1310,7 +1459,9 @@ export const make = Effect.gen(function* () {
         WHERE run_id = ${runId} AND thread_id IS NOT NULL
         ORDER BY started_at DESC, rowid DESC LIMIT 1
       `.pipe(Effect.orDie);
+
       const row = rows[0];
+
       return row === undefined
         ? null
         : { threadId: row.thread_id, environmentId: row.environment_id };
@@ -1334,8 +1485,10 @@ export const make = Effect.gen(function* () {
       const full = jsonText(value);
       const kept = full.length <= STEP_RESULT_KEPT ? full : jsonText(stepResultCut(full));
       const words = said?.trim() ?? "";
+
       const keptSaid =
         words === "" ? null : words.length <= STEP_RESULT_KEPT ? words : stepResultCut(words);
+
       yield* sql`
         UPDATE workflow_steps SET result_json = ${kept}, said = ${keptSaid}
         WHERE run_id = ${runId} AND name = ${name}
@@ -1378,6 +1531,7 @@ export const make = Effect.gen(function* () {
     }),
     mailNext: Effect.fn("WorkflowStore.mailNext")(function* (addresses, passed = new Set()) {
       const at = yield* now;
+
       for (const address of addresses) {
         const rows = yield* sql<{
           signal_id: string;
@@ -1387,7 +1541,9 @@ export const make = Effect.gen(function* () {
           SELECT signal_id, value_json, sender_json FROM workflow_mail
           WHERE address = ${mailAddress(address)} AND expires_at > ${at} ORDER BY rowid
         `.pipe(Effect.orDie);
+
         const mail = rows.find((row) => !passed.has(row.signal_id));
+
         if (mail !== undefined) {
           return {
             signalId: mail.signal_id,
@@ -1397,13 +1553,16 @@ export const make = Effect.gen(function* () {
           };
         }
       }
+
       return undefined;
     }),
     mailSender: Effect.fn("WorkflowStore.mailSender")(function* (signalId) {
       const rows = yield* sql<{ sender_json: string | null }>`
         SELECT sender_json FROM workflow_mail WHERE signal_id = ${signalId}
       `.pipe(Effect.orDie);
+
       const kept = rows[0]?.sender_json;
+
       return kept === undefined || kept === null ? undefined : senderOf(kept);
     }),
     mailDelete: Effect.fn("WorkflowStore.mailDelete")(function* (signalId) {
@@ -1418,6 +1577,7 @@ export const make = Effect.gen(function* () {
       const rows = yield* sql<RunRow>`SELECT * FROM workflow_runs WHERE run_id = ${runId}`.pipe(
         Effect.orDie,
       );
+
       return rows[0];
     }),
     runByKey: Effect.fn("WorkflowStore.runByKey")(function* (workflow, key) {
@@ -1425,11 +1585,13 @@ export const make = Effect.gen(function* () {
         SELECT * FROM workflow_runs WHERE workflow = ${workflow} AND idempotency_key = ${key}
         ORDER BY started_at LIMIT 1
       `.pipe(Effect.orDie);
+
       return rows[0];
     }),
     runsWhere: Effect.fn("WorkflowStore.runsWhere")(function* (filter) {
       const prefix = filter.keyPrefix ?? null;
       const prefixEnd = prefix === null ? null : prefixUpperBound(prefix);
+
       // Only the filters given, so SQLite can use an index for them.
       const where = sql.and([
         ...(filter.workflow === undefined ? [] : [sql`workflow = ${filter.workflow}`]),
@@ -1449,7 +1611,7 @@ export const make = Effect.gen(function* () {
             ]),
         ...(filter.subject === undefined
           ? []
-          : typeof filter.subject === "string"
+          : Predicate.isString(filter.subject)
             ? [sql`(subject_url = ${filter.subject} OR subject_key = ${filter.subject})`]
             : [sql`subject_kind = ${filter.subject.kind} AND subject_key = ${filter.subject.key}`]),
         ...(filter.kind === undefined
@@ -1462,6 +1624,7 @@ export const make = Effect.gen(function* () {
               )`,
             ]),
       ]);
+
       return yield* sql<RunSummaryRow>`
         SELECT ${summaryColumns} FROM workflow_runs r
         WHERE ${where}
@@ -1505,6 +1668,7 @@ export const make = Effect.gen(function* () {
       const rows = yield* sql<{ next_at: string }>`
         SELECT next_at FROM workflow_triggers WHERE trigger_id = ${triggerId}
       `.pipe(Effect.orDie);
+
       return rows[0]?.next_at;
     }),
     triggerSet: Effect.fn("WorkflowStore.triggerSet")(function* (triggerId, nextAt) {
@@ -1520,6 +1684,7 @@ export const make = Effect.gen(function* () {
     ),
     triggersKeep: Effect.fn("WorkflowStore.triggersKeep")(function* (triggerIds) {
       const kept = yield* sql<{ trigger_id: string }>`SELECT trigger_id FROM workflow_triggers`;
+
       for (const { trigger_id } of kept) {
         if (triggerIds.includes(trigger_id)) continue;
         yield* sql`DELETE FROM workflow_triggers WHERE trigger_id = ${trigger_id}`;
@@ -1530,15 +1695,18 @@ export const make = Effect.gen(function* () {
         INSERT INTO workflow_hooks (hook_id, token) VALUES (${hookId}, ${fresh})
         ON CONFLICT (hook_id) DO NOTHING
       `;
+
       const rows = yield* sql<{ token: string }>`
         SELECT token FROM workflow_hooks WHERE hook_id = ${hookId}
       `;
+
       return rows[0]?.token ?? fresh;
     }, Effect.orDie),
     queuesForPlace: Effect.fn("WorkflowStore.queuesForPlace")(function* (runId, name) {
       const rows = yield* sql`
         SELECT 1 FROM workflow_steps WHERE run_id = ${runId} AND name = ${name} AND kind = 'queue'
       `.pipe(Effect.orDie);
+
       return rows.length > 0;
     }),
     steps: Effect.fn("WorkflowStore.steps")(function* (runId) {
@@ -1569,12 +1737,14 @@ export const make = Effect.gen(function* () {
     referenceNoted: Effect.fn("WorkflowStore.referenceNoted")(function* (runId, step, reference) {
       const at = yield* now;
       const addressJson = jsonText(reference.address);
+
       const title = reference.title.slice(
         0,
         splitsSurrogatePair(reference.title, REFERENCE_TITLE_KEPT)
           ? REFERENCE_TITLE_KEPT - 1
           : REFERENCE_TITLE_KEPT,
       );
+
       const changed = yield* sql
         .withTransaction(
           Effect.gen(function* () {
@@ -1583,7 +1753,9 @@ export const make = Effect.gen(function* () {
               FROM workflow_run_references
               WHERE run_id = ${runId} AND kind = ${reference.kind} AND key = ${reference.key}
             `;
+
             const row = rows[0];
+
             if (row === undefined) {
               yield* sql`
                 INSERT INTO workflow_run_references (
@@ -1596,9 +1768,13 @@ export const make = Effect.gen(function* () {
                 )
               `;
               yield* subjectLearned(runId, reference, title, reference.url ?? null);
+
               return true;
             }
+
+            // SAFETY: steps_json is only written by this store from an array of step names.
             const steps = jsonValue(row.steps_json) as ReadonlyArray<string>;
+
             const next = {
               address_json: addressJson,
               title: title === "" ? row.title : title,
@@ -1607,6 +1783,7 @@ export const make = Effect.gen(function* () {
               steps_json:
                 step === null || steps.includes(step) ? row.steps_json : jsonText([...steps, step]),
             };
+
             // A touch that says nothing new is no change, so a look every minute costs no list.
             if (
               next.address_json === row.address_json &&
@@ -1617,6 +1794,7 @@ export const make = Effect.gen(function* () {
             ) {
               return false;
             }
+
             yield* sql`
               UPDATE workflow_run_references
               SET address_json = ${next.address_json}, title = ${next.title}, url = ${next.url},
@@ -1624,10 +1802,12 @@ export const make = Effect.gen(function* () {
               WHERE run_id = ${runId} AND kind = ${reference.kind} AND key = ${reference.key}
             `;
             yield* subjectLearned(runId, reference, next.title, next.url);
+
             return true;
           }),
         )
         .pipe(Effect.orDie);
+
       if (changed) yield* PubSub.publish(changes, runId);
     }),
     references: Effect.fn("WorkflowStore.references")(function* (runId) {
@@ -1635,6 +1815,7 @@ export const make = Effect.gen(function* () {
         SELECT kind, key, address_json, title, url, state, steps_json, origin
         FROM workflow_run_references WHERE run_id = ${runId} ORDER BY rowid
       `.pipe(Effect.orDie);
+
       return rows.map((row) => ({
         kind: row.kind,
         key: row.key,
@@ -1642,6 +1823,7 @@ export const make = Effect.gen(function* () {
         title: row.title,
         url: row.url,
         state: row.state,
+        // SAFETY: steps_json is only written by this store from an array of step names.
         steps: jsonValue(row.steps_json) as ReadonlyArray<string>,
         origin: row.origin,
       }));

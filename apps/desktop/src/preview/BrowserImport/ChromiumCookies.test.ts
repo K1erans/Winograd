@@ -23,6 +23,7 @@ const encryptChromium = (
   key: Buffer,
 ): Uint8Array => {
   const cipher = NodeCrypto.createCipheriv("aes-128-cbc", key, Buffer.alloc(16, 0x20));
+
   return Buffer.concat([Buffer.from(prefix), cipher.update(value), cipher.final()]);
 };
 
@@ -33,6 +34,7 @@ const encryptWindowsV10 = (value: string | Buffer, key: Buffer): Uint8Array => {
   const nonce = Buffer.from("0123456789ab");
   const cipher = NodeCrypto.createCipheriv("aes-256-gcm", key, nonce);
   const encrypted = Buffer.concat([cipher.update(value), cipher.final()]);
+
   return Buffer.concat([Buffer.from("v10"), nonce, encrypted, cipher.getAuthTag()]);
 };
 
@@ -60,6 +62,7 @@ describe("readChromiumCookieDatabase", () => {
   it("decrypts Windows v10 AES-GCM records and rejects app-bound v20 records", () => {
     const key = Buffer.from("0123456789abcdef0123456789abcdef");
     const host = ".example.test";
+
     const bound = Buffer.concat([
       NodeCrypto.createHash("sha256").update(host).digest(),
       Buffer.from("windows value"),
@@ -87,9 +90,11 @@ describe("readChromiumCookieDatabase", () => {
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
+
         const directory = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3code-missing-key-",
         });
+
         const filename = `${directory}/Cookies`;
         const key = Buffer.from("0123456789abcdef");
         yield* Effect.gen(function* () {
@@ -112,16 +117,19 @@ describe("readChromiumCookieDatabase", () => {
           keychainService: undefined,
           keychainAccount: undefined,
         }).pipe(Effect.provideService(LinuxBrowserSecretPath, undefined), Effect.flip);
+
         expect(error.reason).toBe("keychainUnavailable");
 
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           yield* sql`insert into cookies values ('v10.example', 'readable', '', ${encryptV10("kept", key)}, '/', 0, 1, 1, 1, '')`;
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename })));
+
         const keys = {
           cbcV10: key,
           cbcV11Error: new ChromiumKeyError({ reason: "keychainUnavailable" }),
         };
+
         const partial = yield* readChromiumCookieDatabase(filename, keys, "linux");
         expect(partial.cookies.map((cookie) => cookie.value)).toEqual(["kept"]);
         expect(partial.undecryptable).toBe(1);
@@ -140,9 +148,11 @@ describe("readChromiumCookieDatabase", () => {
   it.effect("reads plaintext, encrypted, and genuinely empty cookie values", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3code-chromium-cookies-",
       });
+
       const filename = `${directory}/Cookies`;
       const key = Buffer.from("0123456789abcdef");
 
@@ -192,11 +202,14 @@ describe("readChromiumCookieDatabase", () => {
   it.effect("enforces domain binding only for schema 24 and newer", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3code-chromium-cookies-",
       });
+
       const filename = `${directory}/Cookies`;
       const key = Buffer.from("0123456789abcdef");
+
       const boundValue = (host: string, value: string) =>
         Buffer.concat([NodeCrypto.createHash("sha256").update(host).digest(), Buffer.from(value)]);
 
@@ -233,12 +246,15 @@ describe("readChromiumCookieDatabase", () => {
   it.effect("decrypts mixed v10 and v11 cookies with their respective keys", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3code-chromium-cookies-",
       });
+
       const filename = `${directory}/Cookies`;
       const cbcV10 = Buffer.from("0123456789abcdef");
       const cbcV11 = Buffer.from("fedcba9876543210");
+
       const boundValue = (host: string, value: string) =>
         Buffer.concat([NodeCrypto.createHash("sha256").update(host).digest(), Buffer.from(value)]);
 
@@ -279,9 +295,11 @@ describe("readChromiumCookieDatabase", () => {
   it.effect("recovers records written with the empty-passphrase key", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3code-chromium-cookies-",
       });
+
       const filename = `${directory}/Cookies`;
       const cbcV10 = Buffer.from("0123456789abcdef");
       const cbcV11 = Buffer.from("fedcba9876543210");
@@ -311,6 +329,7 @@ describe("readChromiumCookieDatabase", () => {
         { cbcV10, cbcV11, cbcEmpty },
         "linux",
       );
+
       expect(recovered.cookies.map(({ name, value }) => ({ name, value }))).toEqual([
         { name: "empty-v10", value: "empty v10 value" },
         { name: "empty-v11", value: "empty v11 value" },
@@ -326,9 +345,11 @@ describe("readChromiumCookieDatabase", () => {
   it.effect("treats unversioned encrypted values as legacy plaintext on macOS and Linux", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3code-chromium-cookies-",
       });
+
       const filename = `${directory}/Cookies`;
       const key = Buffer.from("0123456789abcdef");
 
@@ -361,9 +382,11 @@ describe("readChromiumCookieDatabase", () => {
   it.effect("reads a cookie database the browser has emptied as having no cookies", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3code-chromium-cookies-",
       });
+
       const filename = `${directory}/Cookies`;
       yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -384,9 +407,11 @@ describe("readChromiumCookieDatabase", () => {
   it.effect("skips partitioned cookies without breaking pre-CHIPS schemas", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3code-chromium-cookies-",
       });
+
       const legacyFilename = `${directory}/LegacyCookies`;
       const chipsFilename = `${directory}/ChipsCookies`;
       const key = Buffer.from("0123456789abcdef");

@@ -34,7 +34,9 @@ interface WorktreeSetupCardProps {
 function elapsedMs(startedAt: string | null, endMs: number): number | null {
   if (!startedAt) return null;
   const start = Date.parse(startedAt);
+
   if (!Number.isFinite(start) || !Number.isFinite(endMs)) return null;
+
   return Math.max(0, endMs - start);
 }
 
@@ -42,6 +44,7 @@ function elapsedMs(startedAt: string | null, endMs: number): number | null {
 function LiveElapsed({ startedAt }: { startedAt: string }) {
   const m = useMessages();
   const elapsed = elapsedMs(startedAt, useNowSecond());
+
   return elapsed === null ? null : <>{formatDuration(elapsed, m)}</>;
 }
 
@@ -56,16 +59,21 @@ function Elapsed({
   live: boolean;
 }) {
   const m = useMessages();
+
   if (!startedAt) return null;
+
   if (endedAt) {
     const elapsed = elapsedMs(startedAt, Date.parse(endedAt));
+
     return elapsed === null ? null : <>{formatDuration(elapsed, m)}</>;
   }
+
   return live ? <LiveElapsed startedAt={startedAt} /> : null;
 }
 
 function StageIcon({ status }: { status: WorktreeSetupStage["status"] }) {
   const className = "size-4 shrink-0 stroke-2";
+
   switch (status) {
     case "done":
       return <CheckIcon aria-hidden className={className} />;
@@ -129,14 +137,18 @@ function SetupHeaderRow({ snapshot }: { snapshot: WorktreeSetupSnapshot }) {
   const m = useMessages();
   const running = snapshot.phase === "running";
   const failed = snapshot.phase === "failed";
+
   const finishedWithFailedStage =
     snapshot.phase === "done" && snapshot.stages.some((stage) => stage.status === "failed");
+
   const text = headerLabel(snapshot, m);
+
   const tone = failed
     ? "text-destructive-foreground"
     : finishedWithFailedStage
       ? "text-warning-foreground"
       : "text-muted-foreground";
+
   return (
     <div className="border-b border-border/60 pb-2 pt-1">
       <div
@@ -173,9 +185,12 @@ function StageRow({
 }) {
   const gt = useGT();
   const m = useMessages();
+
   const label =
     stage.id === "setup-script" && scriptName ? scriptName : worktreeSetupStageLabel(stage.id, m);
+
   const running = stage.status === "running";
+
   const trailing =
     stage.status === "pending"
       ? null
@@ -184,6 +199,7 @@ function StageRow({
         : stage.id === "checkout" && running && stage.percent !== null
           ? `${stage.percent}%`
           : stage.detail;
+
   return (
     <WorkLogRow
       data-worktree-setup-stage={stage.id}
@@ -233,6 +249,7 @@ function OutputTail({ lines, failed }: { lines: ReadonlyArray<string>; failed: b
     slot,
     line: lines[lines.length - OUTPUT_TAIL_LINES + slot] ?? "",
   }));
+
   return (
     <pre
       className={cn(
@@ -298,13 +315,16 @@ function SetupDetails({ snapshot }: { snapshot: WorktreeSetupSnapshot }) {
 
 function CollapsedSummaryRow({ snapshot }: { snapshot: WorktreeSetupSnapshot }) {
   const m = useMessages();
+
   const status: WorktreeSetupStage["status"] =
     snapshot.phase === "failed" || snapshot.phase === "cancelled"
       ? "failed"
       : snapshot.stages.some((stage) => stage.id === "setup-script" && stage.status === "failed")
         ? "failed"
         : "done";
+
   const label = headerLabel(snapshot, m);
+
   return (
     <WorkLogRow
       data-worktree-setup-stage="summary"
@@ -340,6 +360,7 @@ export function WorktreeSetupCard({
   const showTerminal = onOpenTerminal && setupStage && setupStage.status !== "pending";
   const collapsed = embedded && !running;
   const showHeader = !embedded && !running && snapshot.phase !== "done";
+
   const showTail =
     setupStage !== undefined &&
     (setupStage.status === "failed" ||

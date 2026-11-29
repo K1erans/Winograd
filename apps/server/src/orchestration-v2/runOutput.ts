@@ -8,10 +8,10 @@ import * as SchemaRepresentation from "effect/SchemaRepresentation";
 
 type OutputSchema = Readonly<Record<string, Schema.Json>>;
 
-// A schema built from JSON Schema needs no services, which its `Schema.Top` type cannot say.
 const compile = (schema: OutputSchema) =>
   Result.try(
     () =>
+      // SAFETY: a schema built from JSON Schema needs no services, which its `Schema.Top` type cannot say.
       SchemaRepresentation.fromJsonSchemaDocument(
         JsonSchema.fromSchemaDraft2020_12(schema),
       ) as Schema.Codec<unknown>,
@@ -65,6 +65,7 @@ export interface OutputRejection {
 export const rejectionText = (rejection: OutputRejection): string => {
   if (!(rejection.cause instanceof Error)) return rejection.problem;
   const { message } = rejection.cause;
+
   return `${rejection.problem}\n${message.slice(0, splitsSurrogatePair(message, 2000) ? 1999 : 2000)}`;
 };
 
@@ -77,21 +78,28 @@ export const checkOutput = Effect.fn("runOutput.checkOutput")(function* (
   schema: OutputSchema,
   json: string,
 ) {
+  // SAFETY: JSON.parse only ever yields JSON values.
   const parsed = Result.try(() => JSON.parse(json) as Schema.Json);
+
   if (Result.isFailure(parsed)) {
     return Result.fail<OutputRejection>({ problem: "`json` is not valid JSON text." });
   }
+
   const compiled = compile(schema);
+
   if (Result.isFailure(compiled)) {
     return Result.fail<OutputRejection>({
       problem: "The output schema is not a usable JSON Schema.",
     });
   }
+
   const outputSchema = compiled.success;
+
   const decoded = yield* Schema.decodeEffect(outputSchema)(parsed.success, {
     errors: "all",
     onExcessProperty: "error",
   }).pipe(Effect.result);
+
   return Result.isFailure(decoded)
     ? Result.fail<OutputRejection>({
         problem: "The result does not match the schema.",

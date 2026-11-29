@@ -26,9 +26,11 @@ import { codexAppServerArgs } from "./codexLaunchArgs.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeSettings = Schema.decodeSync(CodexSettings);
+
 const decodeCommand = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Array(Schema.String)])),
 );
+
 it.live.each(
   (["managed", "local"] as const).flatMap((source) =>
     (["primary", "additional"] as const).map((account) => ({ source, account })),
@@ -40,6 +42,7 @@ it.live.each(
       const instanceId = ProviderInstanceId.make(
         account === "primary" ? "codex" : "codex-personal",
       );
+
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const sharedHome = yield* fs.makeTempDirectoryScoped({ prefix: "codex-shared-home-" });
@@ -47,6 +50,7 @@ it.live.each(
       yield* fs.writeFileString(path.join(sharedHome, "config.toml"), "# shared config\n");
       const data = new Map<string, Uint8Array>();
       let renewals = 0;
+
       const secrets = ServerSecretStore.ServerSecretStore.of({
         get: (key) => Effect.sync(() => Option.fromUndefinedOr(data.get(key))),
         set: (key, value) =>
@@ -60,7 +64,9 @@ it.live.each(
         create: () => Effect.die("unused"),
         getOrCreateRandom: () => Effect.die("unused"),
       });
+
       let leases = 0;
+
       const executable = {
         executablePath:
           source === "managed" ? "/isolated/tools/codex/0.156.1/bin/codex" : "/user/bin/codex",
@@ -68,6 +74,7 @@ it.live.each(
         source,
         version: "0.156.1",
       };
+
       const layerInstaller = Layer.mock(CodexInstallation.CodexInstallation)({
         managedDirectory: "/isolated/tools/codex",
         resolve: () => Effect.succeed(executable),
@@ -79,11 +86,14 @@ it.live.each(
                 leases--;
               }),
             );
+
             return executable;
           }),
       });
+
       yield* Effect.gen(function* () {
         const store = yield* ProviderCredentialStore.make("codex-chatgpt", instanceId);
+
         const json = yield* encodeJson({
           clientId: "oaiapp_test",
           accessToken: "dummy-owned-access",
@@ -94,8 +104,10 @@ it.live.each(
           subject: "test-user",
           email: null,
         });
+
         yield* store.set(new TextEncoder().encode(json));
         const hostEnv = yield* HostProcess.Environment;
+
         const ambient = {
           CODEX_HOME: "/user/.codex",
           ACCESS_TOKEN: "ambient-bearer",
@@ -106,18 +118,21 @@ it.live.each(
           PATH: hostEnv.PATH,
           SystemRoot: hostEnv.SystemRoot,
         };
+
         const runtime = yield* makeCodexManagedRuntime({
           instanceId,
           enabled: true,
           config: decodeSettings({ setupMode: "managed", homePath: sharedHome }),
           environment: ambient,
         });
+
         yield* Effect.gen(function* () {
           const effective = yield* runtime.resolve;
           assert.strictEqual(leases, 1);
           assert.strictEqual(effective.config.binaryPath, executable.executablePath);
           assert.notStrictEqual(effective.config.homePath, ambient.CODEX_HOME);
           assert.equal(runtime.homeLayout.sharedHomePath, sharedHome);
+
           if (account === "primary") {
             assert.equal(effective.config.homePath, sharedHome);
             assert.equal(runtime.homeLayout.mode, "direct");
@@ -135,28 +150,35 @@ it.live.each(
             );
             assert.isFalse(yield* fs.exists(path.join(effective.config.homePath, "auth.json")));
           }
+
           assert.isUndefined(effective.environment.ACCESS_TOKEN);
           assert.isUndefined(effective.environment.OPENAI_API_KEY);
           assert.isUndefined(effective.environment.OPENAI_BASE_URL);
           assert.isUndefined(effective.environment.T3CODE_CODEX_LAUNCH_ARGS);
           const args = codexAppServerArgs(effective.config.launchArgs);
           assert.include(args, 'model_provider="openai_token_sharing"');
+
           const provider = args.find((arg) =>
             arg.startsWith("model_providers.openai_token_sharing="),
           )!;
+
           assert.include(provider, 'base_url="https://api.openai.com/v1"');
           assert.include(provider, 'model_catalog_url="https://api.openai.com/v1/models"');
           assert.notInclude(provider, "env_key");
           assert.include(provider, "refresh_interval_ms=0");
+
           // regression: #16132 Codex fetches each token through this helper, so a running
           // session picks up renewals instead of keeping the token it launched with.
           if (source === "managed" && account === "primary") {
             const commandMatch = /auth=\{command=(.*),args=(\[.*\]),timeout_ms=/u.exec(provider);
             assert.isNotNull(commandMatch);
+
             const [command, helperArgs] = decodeCommand(
               `[${commandMatch![1]},${commandMatch![2]}]`,
             );
+
             const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
             const runHelper = Effect.gen(function* () {
               const child = yield* spawner.spawn(
                 ChildProcess.make(command, helperArgs, {
@@ -164,6 +186,7 @@ it.live.each(
                   env: effective.environment,
                 }),
               );
+
               const [stdout, stderr, code] = yield* Effect.all(
                 [
                   child.stdout.pipe(Stream.decodeText(), Stream.mkString),
@@ -172,8 +195,10 @@ it.live.each(
                 ],
                 { concurrency: "unbounded" },
               );
+
               return { stdout, stderr, code: Number(code) };
             }).pipe(Effect.scoped);
+
             assert.deepEqual(yield* runHelper, {
               stdout: "dummy-owned-access",
               stderr: "",
@@ -196,6 +221,7 @@ it.live.each(
             assert.equal(refused.stdout, "");
             assert.isFalse(yield* fs.exists(ambient.T3CODE_HOME));
           }
+
           assert.include(args, "features.api_key_model_discovery=true");
           assert.include(args, "features.multi_agent=false");
           assert.include(args, "features.multi_agent_v2=false");
@@ -204,10 +230,12 @@ it.live.each(
           assert.notInclude(effective.config.launchArgs, "x-openai-chatpass-test");
           assert.include(provider, "supports_websockets=false");
           assert.include(provider, "requires_openai_auth=false");
+
           for (const secret of ["dummy-owned-access", "dummy-refresh", "ambient-bearer"]) {
             assert.notInclude(effective.config.launchArgs, secret);
             assert.notInclude(JSON.stringify(effective.environment), secret);
           }
+
           assert.strictEqual(ambient.CODEX_HOME, "/user/.codex");
         }).pipe(Effect.scoped);
         assert.strictEqual(leases, 0);
@@ -240,8 +268,10 @@ it.live.each(
                   "https://auth.openai.com/api/accounts/oauth/token",
                 ].includes(request.url),
               );
+
               if (request.url.endsWith("/token")) {
                 renewals++;
+
                 return HttpClientResponse.fromWeb(
                   request,
                   Response.json({
@@ -253,6 +283,7 @@ it.live.each(
                   }),
                 );
               }
+
               return HttpClientResponse.fromWeb(
                 request,
                 request.url.endsWith("/revoke")

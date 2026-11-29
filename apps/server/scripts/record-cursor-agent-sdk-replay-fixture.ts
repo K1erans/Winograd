@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import type * as Types from "effect/Types";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -103,12 +104,14 @@ const RECORDINGS = {
 } as const;
 
 type RecordingName = keyof typeof RECORDINGS;
+
 const RECORDING_NAMES = Struct.keys(RECORDINGS);
 
 const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 function encodeTranscriptNdjson(transcript: CursorAgentSdkReplayTranscript): string {
   const { entries, ...metadata } = transcript;
+
   return [
     encodeUnknownJsonString({ type: "transcript_start", ...metadata }),
     ...entries.map((entry) => encodeUnknownJsonString(entry)),
@@ -146,24 +149,30 @@ const recordScenario = Effect.fn("recordScenario")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const apiKey = yield* Config.Redacted("CURSOR_API_KEY");
+
   const model = yield* Config.NonEmptyString("T3_CURSOR_REPLAY_MODEL").pipe(
     Config.withDefault(CURSOR_MODEL_SELECTION.model),
   );
+
   const configuredCwd = yield* Config.NonEmptyString("T3_CURSOR_REPLAY_CWD").pipe(Config.option);
   const recording = RECORDINGS[scenario];
 
   const owned = Option.isNone(configuredCwd);
+
   const cwd = Option.isSome(configuredCwd)
     ? configuredCwd.value
     : yield* checkpointWorkspace(
         `cursor-agent-sdk-record-${scenario}`,
         "workspaceFiles" in recording ? recording.workspaceFiles : undefined,
       );
+
   if (shouldSeedCursorReplayWorkspace({ scenario, owned })) {
     yield* writeFixtureFiles(cwd);
   }
+
   const transcriptCwd = cursorReplayTranscriptCwd(scenario);
-  const transcript = yield* recordCursorAgentSdkReplayTranscript({
+
+  const recordInput: Types.Mutable<Parameters<typeof recordCursorAgentSdkReplayTranscript>[0]> = {
     scenario,
     prompts: cursorReplayPromptsForWorkspace({
       scenario,
@@ -171,25 +180,34 @@ const recordScenario = Effect.fn("recordScenario")(function* (
       packageJsonPath: path.join(cwd, "package.json"),
       tsconfigPath: path.join(cwd, "tsconfig.json"),
     }),
-    ...(scenario === "tool_call_read_only" ? { transcriptPrompts: recording.prompts } : {}),
     modelSelection: { ...CURSOR_MODEL_SELECTION, model },
     cwd,
-    ...(transcriptCwd === undefined ? {} : { transcriptCwd }),
     apiKey: Redacted.value(apiKey),
-    ...("interactionMode" in recording ? { interactionMode: recording.interactionMode } : {}),
-    ...("runtimePolicyOverride" in recording
-      ? { runtimePolicyOverride: recording.runtimePolicyOverride }
-      : {}),
-    ...("interruptAfterToolStart" in recording
-      ? { interruptAfterToolStart: recording.interruptAfterToolStart }
-      : {}),
-    ...("steerAfterRunStartPromptIndex" in recording
-      ? { steerAfterRunStartPromptIndex: recording.steerAfterRunStartPromptIndex }
-      : {}),
-    ...("restartBeforePromptIndex" in recording
-      ? { restartBeforePromptIndex: recording.restartBeforePromptIndex }
-      : {}),
-  });
+  };
+
+  if (scenario === "tool_call_read_only") recordInput.transcriptPrompts = recording.prompts;
+
+  if (transcriptCwd !== undefined) recordInput.transcriptCwd = transcriptCwd;
+
+  if ("interactionMode" in recording) recordInput.interactionMode = recording.interactionMode;
+
+  if ("runtimePolicyOverride" in recording) {
+    recordInput.runtimePolicyOverride = recording.runtimePolicyOverride;
+  }
+
+  if ("interruptAfterToolStart" in recording) {
+    recordInput.interruptAfterToolStart = recording.interruptAfterToolStart;
+  }
+
+  if ("steerAfterRunStartPromptIndex" in recording) {
+    recordInput.steerAfterRunStartPromptIndex = recording.steerAfterRunStartPromptIndex;
+  }
+
+  if ("restartBeforePromptIndex" in recording) {
+    recordInput.restartBeforePromptIndex = recording.restartBeforePromptIndex;
+  }
+
+  const transcript = yield* recordCursorAgentSdkReplayTranscript(recordInput);
 
   const outputPath = out ?? (yield* path.fromFileUrl(new URL(recording.output, import.meta.url)));
   yield* fs.makeDirectory(path.dirname(outputPath), { recursive: true });

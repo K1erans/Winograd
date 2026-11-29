@@ -11,17 +11,28 @@ describe("buildTraitsTriggerDisplay", () => {
     { currentValue: "max", defaultValue: "high", value: "max", label: "Max" },
     { id: "effort", currentValue: undefined, defaultValue: undefined, value: null, label: "" },
   ])("labels Pi thinking without inventing a selection: $label ($value)", (input) => {
-    const descriptor: Extract<ProviderOptionDescriptor, { type: "select" }> = {
-      id: input.id ?? "thinking",
-      label: "Thinking",
-      type: "select",
-      options: ["low", "high", "max"].map((id) => ({
-        id,
-        label: id[0]!.toUpperCase() + id.slice(1),
-        ...(id === input.defaultValue ? { isDefault: true } : {}),
-      })),
-      ...(input.currentValue ? { currentValue: input.currentValue } : {}),
-    };
+    const descriptor: Extract<ProviderOptionDescriptor, { type: "select" }> = input.currentValue
+      ? {
+          id: input.id ?? "thinking",
+          label: "Thinking",
+          type: "select",
+          options: ["low", "high", "max"].map((id) =>
+            id === input.defaultValue
+              ? { id, label: id[0]!.toUpperCase() + id.slice(1), isDefault: true }
+              : { id, label: id[0]!.toUpperCase() + id.slice(1) },
+          ),
+          currentValue: input.currentValue,
+        }
+      : {
+          id: input.id ?? "thinking",
+          label: "Thinking",
+          type: "select",
+          options: ["low", "high", "max"].map((id) =>
+            id === input.defaultValue
+              ? { id, label: id[0]!.toUpperCase() + id.slice(1), isDefault: true }
+              : { id, label: id[0]!.toUpperCase() + id.slice(1) },
+          ),
+        };
 
     expect(
       buildTraitsTriggerDisplay({

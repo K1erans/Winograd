@@ -42,29 +42,36 @@ export default function WorkflowPane({
   readonly onChange: (next: WorkflowPaneState) => void;
 }) {
   const gt = useGT();
+
   const detail = useEnvironmentQuery(
     runId === null ? null : serverEnvironment.workflowRun({ environmentId, input: { runId } }),
   );
+
   const openThreadPage = useOpenThreadPage();
   const openReferencePage = useOpenReferencePage(environmentId);
   const tabs = state.pane ?? [];
   const activeIndex = activeWorkflowPaneIndex(state);
   const active = tabs[activeIndex];
+
   const threadOf = (tab: Extract<WorkflowPaneTab, { thread: string }>) =>
     scopeThreadRef(
       tab.env === undefined ? environmentId : EnvironmentId.make(tab.env),
       ThreadId.make(tab.thread),
     );
+
   const referenceOf = (tab: Extract<WorkflowPaneTab, { kind: string }>) =>
     detail.data?.references.find(
       (reference) => reference.kind === tab.kind && reference.key === tab.key,
     ) ?? null;
+
   const activeReference = active === undefined || "thread" in active ? null : referenceOf(active);
   const activeThread = active !== undefined && "thread" in active ? threadOf(active) : null;
+
   const activeThreadOpen = useWorkflowThreadOpen(
     environmentId,
     activeThread?.environmentId ?? environmentId,
   ).open;
+
   const openFull =
     active === undefined
       ? null
@@ -184,6 +191,7 @@ function ReferenceTabLabel({
   readonly fallback: string;
 }) {
   if (reference === null) return <span className="truncate">{fallback}</span>;
+
   return (
     <>
       <WorkflowReferenceMark reference={reference} />

@@ -73,6 +73,7 @@ describe("getProviderSkillsForSlashMenu", () => {
       path: "/Users/matt/.agents/skills/babysit-pr/SKILL.md",
       enabled: true,
     };
+
     const skills = [
       {
         name: "babysit-pr",
@@ -119,6 +120,7 @@ describe("workspace provider snapshots", () => {
         slashCommandsPending: true,
       })),
     } satisfies ServerProvider;
+
     expect(resolveProviderSkillsForCwd(partial, "/workspace/project-a")).toEqual(
       provider.workspaceSnapshots[0]?.skills,
     );
@@ -139,6 +141,7 @@ describe("workspace provider snapshots", () => {
       isCustom: false,
       capabilities: null,
     } satisfies ServerProvider["models"][number];
+
     const withProjectModels = {
       ...provider,
       workspaceSnapshots: provider.workspaceSnapshots.map((snapshot) => ({
@@ -146,6 +149,7 @@ describe("workspace provider snapshots", () => {
         models: [projectModel],
       })),
     } satisfies ServerProvider;
+
     const providers = [provider, withProjectModels];
 
     expect(resolveProvidersForCwd(providers, "/workspace/project-a").map((p) => p.models)).toEqual([
@@ -164,6 +168,7 @@ describe("provider workspace snapshot refresh atom", () => {
 
   const cwd = "/workspace/project-a";
   const environmentId = EnvironmentId.make("env");
+
   const withSnapshot = (
     checkedAt: string,
     slashCommandsPending?: boolean,
@@ -171,14 +176,13 @@ describe("provider workspace snapshot refresh atom", () => {
     {
       ...provider,
       workspaceSnapshots: [
-        {
-          ...provider.workspaceSnapshots[0]!,
-          checkedAt,
-          ...(slashCommandsPending ? { slashCommandsPending } : {}),
-        },
+        slashCommandsPending
+          ? { ...provider.workspaceSnapshots[0]!, checkedAt, slashCommandsPending }
+          : { ...provider.workspaceSnapshots[0]!, checkedAt },
       ],
     },
   ];
+
   const noSnapshot: ReadonlyArray<ServerProvider> = [{ ...provider, workspaceSnapshots: [] }];
 
   type Response = () =>
@@ -195,23 +199,29 @@ describe("provider workspace snapshot refresh atom", () => {
     let droppedReplies = options?.droppedReplies ?? 0;
     const providersAtom = Atom.make<ReadonlyArray<ServerProvider> | null>(initialProviders);
     const responses: Response[] = [...(initialResponses ?? [])];
+
     const run = vi.fn(() =>
       Effect.promise(async () => (responses.shift() ?? (() => null))()).pipe(
         Effect.flatMap((providers) => {
           if (providers === null) return Effect.fail("offline");
+
           if (droppedReplies > 0) droppedReplies -= 1;
           else registry.set(providersAtom, providers);
+
           return Effect.succeed({ providers });
         }),
       ),
     );
+
     const family = createProviderWorkspaceSnapshotRefreshAtomFamily({
       providers: () => providersAtom,
       refreshProviders: { label: "refresh", run },
     });
+
     const registry = AtomRegistry.make();
     const atom = family({ environmentId, instanceId: provider.instanceId, cwd });
     const unmount = registry.mount(atom);
+
     return { registry, atom, family, providersAtom, responses, run, unmount };
   }
 
@@ -238,6 +248,7 @@ describe("provider workspace snapshot refresh atom", () => {
       const start = Date.parse("2026-01-01T00:05:00.000Z");
       vi.useFakeTimers({ now: expiry === "expires during discovery" ? start - 1 : start });
       const stale = withSnapshot("2026-01-01T00:00:00.000Z");
+
       const { registry, atom, responses, run, unmount } = setup(
         expiry === "expires during discovery"
           ? withSnapshot("2026-01-01T00:00:00.000Z", true)
@@ -245,10 +256,12 @@ describe("provider workspace snapshot refresh atom", () => {
         [
           () => {
             if (expiry === "expires during discovery") vi.setSystemTime(start + 1);
+
             return stale;
           },
         ],
       );
+
       await vi.advanceTimersByTimeAsync(0);
       await vi.advanceTimersByTimeAsync(9_999);
       registry.refresh(atom);
@@ -264,9 +277,11 @@ describe("provider workspace snapshot refresh atom", () => {
   it("asks again at once when the client dropped a complete reply", async () => {
     vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
     const scanned = withSnapshot("2026-01-01T00:00:00.000Z");
+
     const { registry, atom, run, unmount } = setup(noSnapshot, [() => scanned, () => scanned], {
       droppedReplies: 1,
     });
+
     await vi.advanceTimersByTimeAsync(0);
     expect(run).toHaveBeenCalledTimes(2);
     expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(false);
@@ -277,9 +292,11 @@ describe("provider workspace snapshot refresh atom", () => {
 
   it("keeps the TTL guard for a newly scanned catalog when the client clock is ahead", async () => {
     vi.useFakeTimers({ now: Date.parse("2026-01-01T01:00:00.000Z") });
+
     const { registry, atom, run, unmount } = setup(withSnapshot("2026-01-01T00:00:00.000Z"), [
       () => withSnapshot("2026-01-01T00:01:00.000Z"),
     ]);
+
     await vi.advanceTimersByTimeAsync(10_000);
     registry.refresh(atom);
     expect(run).toHaveBeenCalledTimes(1);
@@ -333,6 +350,7 @@ describe("provider workspace snapshot refresh atom", () => {
   it("rescans a current snapshot whose commands are complete but models are pending", () => {
     vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
     const [current] = withSnapshot("2026-01-01T00:00:00.000Z");
+
     const { run, unmount } = setup([
       {
         ...current!,
@@ -342,6 +360,7 @@ describe("provider workspace snapshot refresh atom", () => {
         })),
       },
     ]);
+
     expect(run).toHaveBeenCalledTimes(1);
     unmount();
   });
@@ -433,15 +452,19 @@ describe("provider workspace snapshot refresh atom", () => {
   it("does not scan again when a scan fails after the last subscriber left", async () => {
     vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
     let release = () => {};
+
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
+
     const { run, unmount } = setup(withSnapshot("2026-01-01T00:00:00.000Z", true), [
       async () => {
         await gate;
+
         return null;
       },
     ]);
+
     expect(run).toHaveBeenCalledTimes(1);
     unmount();
     await vi.advanceTimersByTimeAsync(0);
@@ -453,9 +476,11 @@ describe("provider workspace snapshot refresh atom", () => {
 
   it("ignores provider updates that leave the snapshot status unchanged", () => {
     vi.useFakeTimers({ now: Date.parse("2026-01-01T00:01:00.000Z") });
+
     const { registry, providersAtom, run, unmount } = setup(
       withSnapshot("2026-01-01T00:00:00.000Z"),
     );
+
     vi.setSystemTime(Date.parse("2026-01-01T00:06:00.000Z"));
     registry.set(providersAtom, withSnapshot("2026-01-01T00:00:00.000Z"));
     expect(run).not.toHaveBeenCalled();

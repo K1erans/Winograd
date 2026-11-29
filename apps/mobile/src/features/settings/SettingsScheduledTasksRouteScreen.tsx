@@ -101,6 +101,8 @@ import {
   formatNextScheduledTaskRun,
   formatScheduledTaskInterval,
 } from "./scheduledTaskPresentation";
+import { Match, Option, type Types } from "effect";
+import { AsyncResult } from "effect/reactivity";
 
 type ScheduledTaskRoutes = {
   SettingsScheduledTaskNew: undefined;
@@ -132,19 +134,25 @@ function describeSchedule(
   locale: string,
 ): string {
   if (task.schedule.type === "webhook") return resolve(msg("On webhook"));
+
   if (task.schedule.type === "once") {
     const runAt = new Date(task.schedule.runAt);
+
     return resolve(
       msg("Once, {date} at {time}", { date: formatRunAtDate(runAt), time: formatRunAtTime(runAt) }),
     );
   }
+
   if (task.schedule.type === "interval")
     return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
+
   const days = task.schedule.weekdays?.length
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));
+
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
   const time = formatTime(task.schedule.timeOfDay);
+
   return zone === undefined
     ? resolve(msg("{days} at {time}", { days, time }))
     : resolve(msg("{days} at {time} {zone}", { days, time, zone }));
@@ -153,7 +161,9 @@ function describeSchedule(
 // A stored wall time names no date or zone, so format it in UTC where nothing can shift it.
 function formatTime(value: string): string {
   const [hours, minutes] = value.split(":").map(Number);
+
   if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return value;
+
   return new Date(Date.UTC(2000, 0, 1, hours ?? 9, minutes ?? 0)).toLocaleTimeString([], {
     hour: "numeric",
     minute: "2-digit",
@@ -179,11 +189,13 @@ function timePickerValue(value: string): Date {
     0,
     0,
   );
+
   return time;
 }
 
 function isWeekdays(weekdays: ReadonlyArray<number>): boolean {
   const days = new Set(weekdays);
+
   return days.size === 5 && [1, 2, 3, 4, 5].every((day) => days.has(day));
 }
 
@@ -193,12 +205,15 @@ function repeatLabel(
   locale: string,
 ): string {
   const days = new Set(weekdays);
+
   if (days.size === 7) return resolve(msg("Every day"));
+
   if (isWeekdays(weekdays)) return resolve(msg("Weekdays"));
+
   return (
-    DAYS.filter((day) => days.has(day.index))
-      .map((day) => weekdayLabel(day.index, locale))
-      .join(", ") || resolve(msg("Choose days"))
+    DAYS.flatMap((day) => (days.has(day.index) ? [weekdayLabel(day.index, locale)] : [])).join(
+      ", ",
+    ) || resolve(msg("Choose days"))
   );
 }
 
@@ -242,6 +257,7 @@ function SelectRow(props: {
   readonly borderTop?: boolean;
 }) {
   const gt = useGT();
+
   const value = (
     <View className="min-w-0 flex-1 flex-row items-center justify-end gap-2">
       {props.valueIcon}
@@ -254,6 +270,7 @@ function SelectRow(props: {
       </Text>
     </View>
   );
+
   if (props.actions.length === 0) {
     return (
       <View
@@ -270,6 +287,7 @@ function SelectRow(props: {
       </View>
     );
   }
+
   return (
     <Menu
       actions={props.actions}
@@ -308,10 +326,12 @@ function WebhookFilterRows(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+
   const update = (id: WebhookFilterDraft["id"], patch: Partial<WebhookFilterDraft>) =>
     props.onChange((filters) =>
       filters.map((filter) => (filter.id === id ? { ...filter, ...patch } : filter)),
     );
+
   return (
     <>
       {props.filters.map((filter, index) => (
@@ -352,6 +372,7 @@ function WebhookFilterRows(props: {
             }))}
             onSelect={(id) => {
               const known = WEBHOOK_FILTER_OPS.find((option) => option.op === id);
+
               if (known) update(filter.id, { op: known.op });
             }}
           />
@@ -406,6 +427,7 @@ function PickerRow(props: {
   readonly borderTop?: boolean;
 }) {
   const gt = useGT();
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -446,25 +468,32 @@ export function SettingsScheduledTasksRouteScreen() {
     const updateNow = () => setNow(Date.now());
     updateNow();
     const timer = setInterval(updateNow, 60_000);
+
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") updateNow();
     });
+
     return () => {
       clearInterval(timer);
       subscription.remove();
     };
   });
+
   const { availableTargets, selectedTargets, selectedProjectKey, projectGroups } =
     useSettingsEnvironmentFilter();
+
   const selectedGroup = projectGroups.find((group) => group.key === selectedProjectKey);
+
   const visibleEnvironments = settingsTargetsForProject(
     selectedTargets,
     selectedProjectKey === null ? null : selectedGroup,
   );
+
   const { startEditor, resetEditor } = useScheduledTaskEditor();
   const navigation = useNavigation<NativeStackNavigationProp<ScheduledTaskRoutes>>();
   const insets = useSafeAreaInsets();
   const environmentMenu = useSettingsEnvironmentMenu();
+
   const newTask = () => {
     if (visibleEnvironments.length === 0) return;
     resetEditor();
@@ -502,11 +531,11 @@ export function SettingsScheduledTasksRouteScreen() {
               projectIds={
                 selectedProjectKey === null
                   ? null
-                  : (selectedGroup?.members
-                      .filter(
-                        (member) => member.project.environmentId === environment.environmentId,
-                      )
-                      .map((member) => member.project.id) ?? [])
+                  : (selectedGroup?.members.flatMap((member) =>
+                      member.project.environmentId === environment.environmentId
+                        ? [member.project.id]
+                        : [],
+                    ) ?? [])
               }
               onEdit={(task) => {
                 startEditor({
@@ -534,16 +563,19 @@ export function SettingsScheduledTasksRouteScreen() {
 // this screen opens, so it starts from the default target.
 export function SettingsScheduledTaskNewRouteScreen() {
   const gt = useGT();
+
   return <SettingsScheduledTaskEditorScreen title={gt("New scheduled task")} />;
 }
 
 export function SettingsScheduledTaskEditRouteScreen() {
   const gt = useGT();
+
   return <SettingsScheduledTaskEditorScreen title={gt("Edit scheduled task")} />;
 }
 
 function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }) {
   const gt = useGT();
+
   const {
     editor,
     voiceOwnerKey,
@@ -554,6 +586,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
     setSaving,
     draftForEnvironment,
   } = useScheduledTaskEditor();
+
   const { availableTargets } = useSettingsEnvironmentFilter();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
@@ -561,16 +594,20 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
   const saved = useRef(false);
   const ownerKey = editor ? `${voiceOwnerKey}:${editor.environmentId}` : null;
   const prompt = editor?.draft.prompt ?? "";
+
   const [selectionState, setSelectionState] = useState<{
     readonly ownerKey: string | null;
     readonly selection: ComposerEditorSelection;
   } | null>(null);
+
   const selection =
     selectionState?.ownerKey === ownerKey
       ? selectionState.selection
       : { start: prompt.length, end: prompt.length };
+
   const setSelection = (next: ComposerEditorSelection) =>
     setSelectionState({ ownerKey, selection: next });
+
   const setPrompt = (next: string) =>
     setEditor((current) =>
       current
@@ -580,13 +617,16 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
           }
         : current,
     );
+
   const voiceInput = useVoiceInputController({
     ownerKey,
     label: editor?.draft.title.trim() || title,
     selection,
     readDraftMessage: () => {
       const current = readEditor();
+
       if (current?.environmentId !== editor?.environmentId) return null;
+
       return current?.draft.prompt ?? null;
     },
     onChangeSelection: setSelection,
@@ -595,16 +635,21 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
     },
     disabled: saving,
   });
+
   const preventRemove = hasChanges || saving;
   usePreventRemove(preventRemove, ({ data }) => {
     if (saved.current) {
       navigation.dispatch(data.action);
+
       return;
     }
+
     if (saving) {
       Dialog.alert(gt("Saving task"), gt("Wait for the task to finish saving before leaving."));
+
       return;
     }
+
     Dialog.alert(gt("Discard changes?"), gt("Your unsaved changes will be lost."), [
       { text: gt("Keep editing"), style: "cancel" },
       {
@@ -618,6 +663,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
       },
     ]);
   });
+
   return (
     <SettingsScreen
       title={title}
@@ -673,6 +719,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
             onSaved={() => {
               saved.current = true;
               markScheduledTaskEditorSaved();
+
               if (navigation.isFocused()) navigation.goBack();
             }}
             onChangeEnvironment={(target) => {
@@ -739,9 +786,11 @@ function TaskForm({
   const locale = useLocale();
   const { readEditor } = useScheduledTaskEditor();
   const navigation = useNavigation<NativeStackNavigationProp<ScheduledTaskRoutes>>();
+
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
+
   // Pinned first. The chosen project stays listed after it is archived.
   const projects = useProjects()
     .filter(
@@ -752,51 +801,65 @@ function TaskForm({
           project.id === draft.task?.projectId),
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
+
   const automaticBaseRef = draft.workspace === "worktree" && !trimAsciiWhitespace(draft.baseRef);
+
   const automaticBaseRefCwd = automaticBaseRef
     ? (projects.find((project) => project.id === draft.projectId)?.workspaceRoot ?? null)
     : null;
+
   const automaticBaseRefs = usePaginatedBranches({
     environmentId,
     cwd: automaticBaseRefCwd,
     query: "",
   });
+
   const worktreeBaseRef = scheduledTaskWorktreeBaseRef(draft.baseRef, automaticBaseRefs.refs);
+
   // Until the project's refs load, the automatic base would save as `main`. A failed lookup falls back to it.
   const automaticBaseRefLoading =
     automaticBaseRefCwd !== null &&
     automaticBaseRefs.data === null &&
     automaticBaseRefs.error === null;
+
   const config = useEnvironmentServerConfig(environmentId);
   const destinationLabel = useScheduledTaskDestinationLabel(environmentId, draft.threadId);
   const boundThread = useScheduledTaskThread(environmentId, draft.threadId);
+
   // Bound runs use the thread's current model, so the locked row shows that one.
   const shownSelection =
     draft.threadId === null ? draft.modelSelection : (boundThread?.modelSelection ?? null);
+
   const modelOptions = buildModelOptions(config, null, undefined, draft.projectId);
   // Existing webhook tasks keep the option so they can still switch to a timer.
   const webhookDenial = managedCapabilityDenial(config?.managedPolicy, "webhookTasks", m);
+
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
+
   const upsert = useAtomCommand(serverEnvironment.upsertScheduledTask, {
     label: "scheduled task upsert",
     reportFailure: false,
   });
+
   const submissionPending = useRef(false);
   const [timePickerOpen, setTimePickerOpen] = useState(false);
   const [runAtPicker, setRunAtPicker] = useState<"date" | "time" | null>(null);
+
   const taskMissing =
     draft.task !== null &&
     tasks.data !== null &&
     !tasks.data.tasks.some((task) => task.id === draft.task?.id);
+
   const runAtZone = scheduleTimeZoneLabel(tasks.data?.timeZone);
+
   const environmentUnavailable = !availableTargets.some(
     (target) => target.environmentId === environmentId,
   );
 
   const failure = (title: string, result: AtomCommandResult<unknown, unknown>) => {
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    if (AsyncResult.isFailure(result) && !isAtomCommandInterrupted(result)) {
       Dialog.alert(title, String(squashAtomCommandFailure(result)));
     }
   };
@@ -804,11 +867,15 @@ function TaskForm({
   const offersOnce =
     config?.environment.capabilities.oneTimeSchedules === true ||
     draft.task?.schedule.type === "once";
+
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
+
   const save = async () => {
     const current = readEditor();
+
     if (!current || current.environmentId !== environmentId) return;
     const draft = current.draft;
+
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       submissionPending.current ||
@@ -821,11 +888,13 @@ function TaskForm({
       return;
     // Preserve signatures edited on other clients by sending the task's current value.
     const liveTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
+
     const schedule = scheduleFromDraft(
       draft.schedule.mode === "webhook" && liveTask?.schedule.type === "webhook"
         ? { ...draft.schedule, signature: liveTask.schedule.signature }
         : draft.schedule,
     );
+
     if (
       draft.schedule.mode === "webhook" &&
       parseMaxDeliveryAge(draft.schedule.maxDeliveryAgeMinutes) === undefined
@@ -836,8 +905,10 @@ function TaskForm({
           max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
         }),
       );
+
       return;
     }
+
     if (draft.schedule.mode === "once" && !offersOnce) {
       Dialog.alert(
         gt("Once is not available here"),
@@ -846,13 +917,18 @@ function TaskForm({
           { product: "Winograd" },
         ),
       );
+
       return;
     }
+
     const parsedFilters = parseWebhookFilterDrafts(draft.schedule.filters, m);
+
     if (draft.schedule.mode === "webhook" && "error" in parsedFilters) {
       Dialog.alert(gt("Invalid filter"), parsedFilters.error);
+
       return;
     }
+
     if (draft.schedule.mode === "webhook" && schedule === null) {
       Dialog.alert(
         gt("Invalid webhook settings"),
@@ -860,8 +936,10 @@ function TaskForm({
           "Each dedupe key must contain a valid request placeholder. The coalesce window must be whole seconds from 10 to 3600, or blank.",
         ),
       );
+
       return;
     }
+
     if (
       !draft.title.trim() ||
       !draft.prompt.trim() ||
@@ -874,14 +952,17 @@ function TaskForm({
         gt("Incomplete task"),
         gt("Add a name, prompt, project, model, valid schedule, and checkout path if needed."),
       );
+
       return;
     }
+
     if (!projects.some((project) => project.id === draft.projectId)) {
       Dialog.alert(gt("Project unavailable"), gt("Choose a project in this environment."));
+
       return;
     }
-    const input: ScheduledTaskUpsertInput = {
-      ...(draft.task ? { id: draft.task.id, requireExisting: true } : {}),
+
+    const input: Types.Mutable<ScheduledTaskUpsertInput> = {
       title: draft.title.trim(),
       prompt: draft.prompt.trim(),
       projectId: draft.projectId,
@@ -889,33 +970,46 @@ function TaskForm({
       schedule,
       enabled: draft.enabled,
       threadId: draft.threadId,
-      ...(draft.threadId === null && draft.task?.threadId != null ? { unbindThread: true } : {}),
-      ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
-      workspaceStrategy:
-        draft.workspace === "root"
-          ? { type: "root" }
-          : draft.workspace === "existing_worktree"
-            ? { type: "existing_worktree", worktreePath: draft.checkoutPath.trim() }
-            : {
-                type: "worktree",
-                baseRef: worktreeBaseRef,
-                startFromOrigin: draft.startFromOrigin,
-              },
+      workspaceStrategy: Match.value(draft.workspace).pipe(
+        Match.when("root", () => ({ type: "root" as const })),
+        Match.when("existing_worktree", () => ({
+          type: "existing_worktree" as const,
+          worktreePath: draft.checkoutPath.trim(),
+        })),
+        Match.orElse(() => ({
+          type: "worktree" as const,
+          baseRef: worktreeBaseRef,
+          startFromOrigin: draft.startFromOrigin,
+        })),
+      ),
       // Tasks have no mode picker; a mode above the administrator's ceiling is refused.
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,
       interactionMode: draft.task?.interactionMode ?? "default",
       creationSource: draft.task?.creationSource ?? "mobile",
     };
+
+    if (draft.task) {
+      input.id = draft.task.id;
+      input.requireExisting = true;
+    }
+
+    if (draft.threadId === null && draft.task?.threadId != null) input.unbindThread = true;
+
+    if (offersThreadModes) input.threadMode = draft.threadMode;
+
     submissionPending.current = true;
     setSaving(true);
     const result = await upsert({ environmentId, input });
     setSaving(false);
-    if (result._tag === "Failure") {
+
+    if (AsyncResult.isFailure(result)) {
       submissionPending.current = false;
       failure(gt("Could not save task"), result);
+
       return;
     }
+
     onSaved();
   };
 
@@ -964,6 +1058,7 @@ function TaskForm({
             }
             onSelect={(id) => {
               const target = availableTargets.find((entry) => entry.environmentId === id);
+
               if (target) onChangeEnvironment(target);
             }}
           />
@@ -993,6 +1088,7 @@ function TaskForm({
             }))}
             onSelect={(id) => {
               const project = projects.find((item) => item.id === id);
+
               if (!project) return;
               setEnvironmentDraft((current) => {
                 const keepsExplicitModel =
@@ -1004,6 +1100,7 @@ function TaskForm({
                       project.id,
                       current.modelSelection.instanceId,
                     ));
+
                 return {
                   ...changeDraftProject(current, project.id),
                   modelSelection: keepsExplicitModel
@@ -1058,6 +1155,7 @@ function TaskForm({
             <SelectRow
               label={gt("Runs go to")}
               value={m(THREAD_MODE_LABELS[draft.threadMode])}
+              // SAFETY: THREAD_MODE_LABELS is keyed by exactly the ScheduledTaskThreadMode values.
               actions={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
                 (mode) => ({
                   id: mode,
@@ -1091,13 +1189,11 @@ function TaskForm({
         <SettingsSection title={gt("Workspace")}>
           <SelectRow
             label={gt("Run in")}
-            value={
-              draft.workspace === "worktree"
-                ? gt("New worktree")
-                : draft.workspace === "root"
-                  ? gt("Project checkout")
-                  : gt("Specific checkout")
-            }
+            value={Match.value(draft.workspace).pipe(
+              Match.when("worktree", () => gt("New worktree")),
+              Match.when("root", () => gt("Project checkout")),
+              Match.orElse(() => gt("Specific checkout")),
+            )}
             actions={[
               {
                 id: "worktree",
@@ -1268,18 +1364,20 @@ function TaskForm({
                 ]}
                 onSelect={(id) => {
                   setDraft((current) => {
-                    const weekdays =
-                      id === "every_day"
-                        ? DAYS.map((day) => day.index)
-                        : id === "weekdays"
-                          ? [1, 2, 3, 4, 5]
-                          : (() => {
-                              const day = DAYS.find((item) => String(item.index) === id);
-                              if (!day) return current.schedule.weekdays;
-                              return current.schedule.weekdays.includes(day.index)
-                                ? current.schedule.weekdays.filter((index) => index !== day.index)
-                                : [...current.schedule.weekdays, day.index];
-                            })();
+                    const weekdays = Match.value(id).pipe(
+                      Match.when("every_day", () => DAYS.map((day) => day.index)),
+                      Match.when("weekdays", () => [1, 2, 3, 4, 5]),
+                      Match.orElse(() => {
+                        const day = DAYS.find((item) => String(item.index) === id);
+
+                        if (!day) return current.schedule.weekdays;
+
+                        return current.schedule.weekdays.includes(day.index)
+                          ? current.schedule.weekdays.filter((index) => index !== day.index)
+                          : [...current.schedule.weekdays, day.index];
+                      }),
+                    );
+
                     return { ...current, schedule: { ...current.schedule, weekdays } };
                   });
                 }}
@@ -1295,6 +1393,7 @@ function TaskForm({
             (["date", "time"] as const).map((field) => {
               const runAt = new Date(draft.schedule.runAt);
               const label = field === "date" ? formatRunAtDate(runAt) : formatRunAtTime(runAt);
+
               return (
                 <View key={field}>
                   <Pressable
@@ -1510,15 +1609,21 @@ function WebhookScheduleDetails({
   const gt = useGT();
   const m = useMessages();
   const [rotating, setRotating] = useState(false);
+
   const rotate = useAtomCommand(serverEnvironment.rotateScheduledTaskWebhookToken, {
     label: "scheduled task rotate webhook token",
     reportFailure: false,
   });
+
   const preparedConnection = usePreparedConnection(environmentId);
-  const httpBaseUrl =
-    preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null;
+
+  const httpBaseUrl = Option.isSome(preparedConnection)
+    ? preparedConnection.value.httpBaseUrl
+    : null;
+
   const webhook = task?.schedule.type === "webhook" ? task.webhook : undefined;
   const resolved = webhook ? webhookAddress(webhook, httpBaseUrl, m) : null;
+
   return (
     <View className="gap-2 border-t border-border-subtle px-4 py-3">
       <Text className="text-sm text-foreground-muted">
@@ -1571,7 +1676,8 @@ function WebhookScheduleDetails({
                     setRotating(true);
                     void rotate({ environmentId, input: { id: task.id } }).then((result) => {
                       setRotating(false);
-                      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+
+                      if (AsyncResult.isFailure(result) && !isAtomCommandInterrupted(result)) {
                         Dialog.alert(
                           gt("Could not rotate URL"),
                           String(squashAtomCommandFailure(result)),
@@ -1610,48 +1716,59 @@ function EnvironmentTasks({
   const m = useMessages();
   const locale = useLocale();
   const environmentId = environment.environmentId;
+
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
+
   const visibleTasks = tasks.data?.tasks.filter(
     (task) => projectIds === null || projectIds.includes(task.projectId),
   );
+
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
+
   const setEnabled = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "scheduled task enabled",
     reportFailure: false,
   });
+
   const runNow = useAtomCommand(serverEnvironment.runScheduledTaskNow, {
     label: "scheduled task run",
     reportFailure: false,
   });
+
   const remove = useAtomCommand(serverEnvironment.deleteScheduledTask, {
     label: "scheduled task delete",
     reportFailure: false,
   });
+
   const selectDetail = useSelectWorkspaceDetail();
+
   const failure = (title: string, result: AtomCommandResult<unknown, unknown>) => {
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    if (AsyncResult.isFailure(result) && !isAtomCommandInterrupted(result)) {
       Dialog.alert(title, String(squashAtomCommandFailure(result)));
     }
   };
 
   const act = async (task: ScheduledTask, action: "run" | "toggle" | "delete") => {
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
-    const result =
-      action === "run"
-        ? await runNow({ environmentId, input: { id: task.id } })
-        : action === "toggle"
-          ? await setEnabled({ environmentId, input: { id: task.id, enabled: !task.enabled } })
-          : await remove({ environmentId, input: { id: task.id } });
+
+    const result = await Match.value(action).pipe(
+      Match.when("run", () => runNow({ environmentId, input: { id: task.id } })),
+      Match.when("toggle", () =>
+        setEnabled({ environmentId, input: { id: task.id, enabled: !task.enabled } }),
+      ),
+      Match.orElse(() => remove({ environmentId, input: { id: task.id } })),
+    );
+
     failure(
-      action === "run"
-        ? gt("Could not run task")
-        : action === "toggle"
-          ? gt("Could not update task")
-          : gt("Could not delete task"),
+      Match.value(action).pipe(
+        Match.when("run", () => gt("Could not run task")),
+        Match.when("toggle", () => gt("Could not update task")),
+        Match.orElse(() => gt("Could not delete task")),
+      ),
       result,
     );
   };
@@ -1747,6 +1864,7 @@ function EnvironmentTasks({
               ]}
               onPressAction={({ nativeEvent }) => {
                 const action = nativeEvent.event;
+
                 if (action === "edit") {
                   onEdit(task);
                 } else if (action === "thread" && task.threadId !== null) {

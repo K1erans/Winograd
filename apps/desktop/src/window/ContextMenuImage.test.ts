@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import type * as Electron from "electron";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
+import { partialFake } from "../testing/partialFake.ts";
 
 const native = vi.hoisted(() => ({
   fetch: vi.fn(),
@@ -23,18 +24,21 @@ vi.mock("electron", () => ({
 
 const mainFrame = { isDestroyed: vi.fn(() => false) };
 const frame = { isDestroyed: vi.fn(() => false) };
+
 const contents = {
   isDestroyed: vi.fn(() => false),
   copyImageAt: vi.fn(),
   executeJavaScriptInIsolatedWorld: vi.fn(),
-  mainFrame,
+  mainFrame: partialFake<Electron.WebFrameMain>(mainFrame),
 };
+
 const params = {
   x: 12,
   y: 34,
   srcURL: "https://example.com/image.png",
-  frame,
+  frame: partialFake<Electron.WebFrameMain>(frame),
 };
+
 const sourcePng = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAFklEQVR4nGP4TyFgGDVg1IBRA4aLAQBdePwur/3haQAAAABJRU5ErkJggg==",
   "base64",
@@ -42,8 +46,8 @@ const sourcePng = Buffer.from(
 
 const copyImage = (overrides: Partial<typeof params> = {}) =>
   copyContextMenuImage(
-    contents as unknown as Electron.WebContents,
-    { ...params, ...overrides } as unknown as Electron.ContextMenuParams,
+    partialFake<Electron.WebContents>(contents),
+    partialFake<Electron.ContextMenuParams>({ ...params, ...overrides }),
   );
 
 beforeEach(() => {
@@ -63,6 +67,7 @@ it.each(["https://example.com/image.png", `data:image/png;base64,${sourcePng.toS
   "copies an iframe image from %s",
   async (srcURL) => {
     await copyImage({ srcURL });
+
     if (srcURL.startsWith("https:")) {
       expect(native.fetch).toHaveBeenCalledWith(srcURL, {
         credentials: "omit",
@@ -72,8 +77,10 @@ it.each(["https://example.com/image.png", `data:image/png;base64,${sourcePng.toS
     } else {
       expect(native.fetch).not.toHaveBeenCalled();
     }
+
     expect(contents.copyImageAt).not.toHaveBeenCalled();
     expect(native.createFromBuffer).toHaveBeenCalledWith(sourcePng);
+    // SAFETY: the code under test only touches the Blob members this fake provides.
     const blob = native.write.mock.calls[0]?.[0][0].blobs["image/png"] as Blob;
     expect(blob.type).toBe("image/png");
     expect(Buffer.from(await blob.arrayBuffer())).toEqual(Buffer.from("png"));
@@ -88,6 +95,7 @@ it.each([
   native.image.isEmpty.mockReturnValue(true);
   contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
   await copyImage();
+  // SAFETY: the code under test only touches the Blob members this fake provides.
   const blob = native.write.mock.calls[0]?.[0][0].blobs["image/png"] as Blob;
   expect(Buffer.from(await blob.arrayBuffer())).toEqual(sourcePng);
   expect(native.image.toPNG).not.toHaveBeenCalled();
@@ -97,6 +105,7 @@ it("preserves the clipboard if the source frame closes during Chromium decoding"
   native.image.isEmpty.mockReturnValue(true);
   contents.executeJavaScriptInIsolatedWorld.mockImplementation(() => {
     frame.isDestroyed.mockReturnValue(true);
+
     return Promise.resolve(Uint8Array.from(sourcePng).buffer);
   });
   await copyImage();
@@ -111,6 +120,7 @@ it("copies a GIF larger than the favicon pixel limit", async () => {
   native.image.isEmpty.mockReturnValue(true);
   contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
   await copyImage();
+  // SAFETY: the code under test only touches the Blob members this fake provides.
   const blob = native.write.mock.calls[0]?.[0][0].blobs["image/png"] as Blob;
   expect(Buffer.from(await blob.arrayBuffer())).toEqual(sourcePng);
 });
@@ -181,6 +191,7 @@ it("preserves the clipboard when the encoded PNG exceeds the limit", async () =>
 it("does not copy after the source frame closes during the request", async () => {
   native.fetch.mockImplementation(() => {
     frame.isDestroyed.mockReturnValue(true);
+
     return Promise.resolve(new Response(Uint8Array.from(sourcePng)));
   });
   await copyImage();

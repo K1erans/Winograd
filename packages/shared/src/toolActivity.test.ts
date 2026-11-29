@@ -7,9 +7,11 @@ describe("toolActivity", () => {
     expect(classifyToolActivity({ data: { kind: "read" } })).toBe("read");
     expect(classifyToolActivity({ data: { toolName: "Grep" } })).toBe("search");
     expect(classifyToolActivity({ data: { toolName: "Read" } })).toBe("read");
+
     for (const toolName of ["github.read_file", "mongodb.find", "mcp__github__read_file"]) {
       expect(classifyToolActivity({ data: { toolName } })).toBe("other");
     }
+
     expect(classifyToolActivity({ title: "Find", data: {} })).toBe("other");
   });
 
@@ -17,6 +19,7 @@ describe("toolActivity", () => {
     for (const toolName of ["Glob", "Grep", "LS"]) {
       expect(classifyToolActivity({ requestKind: "file-read", data: { toolName } })).toBe("search");
     }
+
     expect(classifyToolActivity({ requestKind: "file-read", data: { toolName: "Read" } })).toBe(
       "read",
     );
@@ -36,6 +39,7 @@ describe("toolActivity", () => {
 
   it("recognizes computer-use REPL calls before result metadata exists", () => {
     expect(dynamicToolSurface("cua_repl.js", {})).toBe("computer");
+
     for (const name of ["node_repl.js", "js"]) {
       expect(dynamicToolSurface(name, { code: "await sky.get_app_state(app);" })).toBe("computer");
       expect(dynamicToolSurface(name, { code: "const sky = await import('@oai/sky');" })).toBe(
@@ -43,6 +47,7 @@ describe("toolActivity", () => {
       );
       expect(dynamicToolSurface(name, { code: "await fs.readFile(path);" })).toBeUndefined();
     }
+
     expect(dynamicToolSurface("github.js", { code: "await sky.click(app);" })).toBeUndefined();
   });
 });

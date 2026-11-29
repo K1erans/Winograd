@@ -29,12 +29,15 @@ export function ThreadLinkPicker({
   const [query, setQuery] = useState("");
   // Mounts older settled threads matching the query, which shells may leave out.
   useThreadSearch([environmentId], query, { titlesOnly: true });
+
   const projectNames = new Map(
     projects
       .filter((project) => project.environmentId === environmentId)
       .map((project) => [project.id, project.title]),
   );
+
   const matches = threadLinkMatcher(query);
+
   const candidates = threads
     .filter(
       (thread) =>
@@ -43,6 +46,7 @@ export function ThreadLinkPicker({
         matches(`${thread.title} ${projectNames.get(thread.projectId) ?? ""}`),
     )
     .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
   return (
     <Command mode="none" value={query} onValueChange={setQuery} aria-label={gt("Choose a thread")}>
       <CommandInput placeholder={gt("Search threads or projects...")} disabled={pending} />
@@ -54,6 +58,7 @@ export function ThreadLinkPicker({
         ) : (
           candidates.map((thread) => {
             const linked = isLinked(thread);
+
             return (
               <CommandItem
                 key={thread.id}

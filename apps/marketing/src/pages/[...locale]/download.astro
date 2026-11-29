@@ -199,9 +199,10 @@ const imageProps = {
 
   const page = document.getElementById("download-page")!;
   const versionLabel = document.getElementById("version-label")!;
-  const changelogLink = document.getElementById("changelog-link") as HTMLAnchorElement;
-  const releasesPageLink = document.getElementById("releases-page-link") as HTMLAnchorElement;
+  const changelogLink = document.querySelector<HTMLAnchorElement>("#changelog-link")!;
+  const releasesPageLink = document.querySelector<HTMLAnchorElement>("#releases-page-link")!;
   const tabs = page.querySelectorAll<HTMLButtonElement>(".channel-toggle button");
+
   // Only release-asset links; mobile store cards have no data-asset and keep their href.
   const cards = page.querySelectorAll<HTMLAnchorElement>("a[data-asset]");
 
@@ -213,9 +214,12 @@ const imageProps = {
 
   function relativeAge(iso: string): string {
     const minutes = Math.max(1, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+
     if (minutes < 60) return relativeTime.format(-minutes, "minute");
     const hours = Math.round(minutes / 60);
+
     if (hours < 48) return relativeTime.format(-hours, "hour");
+
     return relativeTime.format(-Math.round(hours / 24), "day");
   }
 
@@ -232,6 +236,7 @@ const imageProps = {
 
     try {
       const release = await fetchLatestRelease(channel);
+
       // A toggle click while the fetch was in flight wins; drop the stale result.
       if (page.dataset.channel !== channel) return;
 
@@ -239,6 +244,7 @@ const imageProps = {
         channel === "nightly"
           ? page.dataset.builtAgo!.replace("{age}", relativeAge(release.published_at))
           : release.tag_name;
+
       if (release.html_url) changelogLink.href = release.html_url;
       cards.forEach((card) => {
         const match = (release.assets ?? []).find((a) => a.name.endsWith(`-${card.dataset.asset}`));
@@ -251,8 +257,9 @@ const imageProps = {
 
   tabs.forEach((tab) => {
     tab.addEventListener("click", () => {
-      const channel = tab.dataset.channel as ReleaseChannel;
+      const channel: ReleaseChannel = tab.dataset.channel === "nightly" ? "nightly" : "stable";
       const url = new URL(location.href);
+
       if (channel === "nightly") url.searchParams.set("channel", "nightly");
       else url.searchParams.delete("channel");
       history.replaceState(null, "", url);

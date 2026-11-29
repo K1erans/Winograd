@@ -27,6 +27,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 
 const projectId = ProjectId.make("project:runtime-policy");
 const providerInstanceId = ProviderInstanceId.make("codex");
+
 const modelSelection = {
   instanceId: providerInstanceId,
   model: "gpt-5.5",
@@ -38,6 +39,7 @@ function makeThread(input: {
   readonly runtimeMode?: RuntimeMode;
 }): OrchestrationV2AppThread {
   const threadId = ThreadId.make("thread:runtime-policy");
+
   return {
     createdBy: "user",
     creationSource: "web",
@@ -69,10 +71,13 @@ function makeThread(input: {
 
 const grokInstanceId = ProviderInstanceId.make("grok");
 const antigravityInstanceId = ProviderInstanceId.make("antigravity");
+
 const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArray<RuntimeMode>>([
   [grokInstanceId, ["approval-required", "auto", "full-access"]],
   [antigravityInstanceId, ["approval-required", "auto-accept-edits", "full-access"]],
 ]);
+
+// SAFETY: RuntimePolicy reads only snapshot.getSnapshot().supportedRuntimeModes from an instance.
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
     snapshot: {
@@ -83,6 +88,7 @@ const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   }) as ProviderInstance;
 
 const noWorkspace = { folders: [], extraRoots: [] };
+
 const trackedWorkspace = {
   folders: [
     { name: "api", path: "/project-root/api", isGitRepository: true },
@@ -144,6 +150,7 @@ const layerTaskFolderStore = TaskFolderStore.layer.pipe(
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(NodeServices.layer),
 );
+
 const layerTaskFolderPolicy = layerWithPolicy(
   undefined,
   WorkspaceFolders.layer.pipe(
@@ -152,6 +159,7 @@ const layerTaskFolderPolicy = layerWithPolicy(
         layerTaskFolderStore,
         Layer.mock(ProjectStore.ProjectStoreV2)({
           get: () =>
+            // SAFETY: Workspace folder resolution reads only these project fields.
             Effect.succeedSome({
               projectId,
               workspaceRoot: "/project-root",
@@ -170,16 +178,19 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;
       const now = yield* DateTime.now;
+
       const resolve = (runtimeMode: RuntimeMode) =>
         policy.resolve({
           thread: makeThread({ now, worktreePath: null, runtimeMode }),
           modelSelection: { instanceId: antigravityInstanceId, model: "test-model" },
         });
+
       const request = {
         sessionId: "session-1",
         toolCall: { toolCallId: "command-1", title: "Run command", kind: "execute" as const },
         options: [{ optionId: "allow", name: "Allow", kind: "allow_once" as const }],
       };
+
       const auto = yield* resolve("auto");
       assert.equal(auto.runtimeMode, "approval-required");
       assert.equal(acpPermissionDisposition(auto, request), "ask");
@@ -192,6 +203,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;
       const now = yield* DateTime.now;
+
       const modeFor = (instanceId: ProviderInstanceId, runtimeMode: RuntimeMode) =>
         policy
           .resolve({
@@ -211,6 +223,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;
       const now = yield* DateTime.now;
+
       const resolve = (worktreePath: string | null) =>
         policy.resolve({ thread: makeThread({ now, worktreePath }), modelSelection });
 
@@ -266,6 +279,7 @@ it.layer(
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;
       const now = yield* DateTime.now;
+
       const resolve = (runtimeMode: RuntimeMode) =>
         policy.resolve({
           thread: makeThread({ now, worktreePath: "/work", runtimeMode }),

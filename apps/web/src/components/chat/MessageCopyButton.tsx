@@ -29,11 +29,19 @@ export const MessageCopyButton = memo(function MessageCopyButton({
   const gt = useGT();
   const label = labelProp ?? gt("Copy message");
   const ref = useRef<HTMLButtonElement>(null);
-  const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
-    onError: (error: Error) => showAnchoredCopyErrorToast(ref, error),
-    timeout: ANCHORED_COPY_TOAST_TIMEOUT_MS,
-    ...(extraFlavors ? { extraFlavors } : {}),
-  });
+
+  const { copyToClipboard, isCopied } = useCopyToClipboard<void>(
+    extraFlavors
+      ? {
+          onError: (error: Error) => showAnchoredCopyErrorToast(ref, error),
+          timeout: ANCHORED_COPY_TOAST_TIMEOUT_MS,
+          extraFlavors,
+        }
+      : {
+          onError: (error: Error) => showAnchoredCopyErrorToast(ref, error),
+          timeout: ANCHORED_COPY_TOAST_TIMEOUT_MS,
+        },
+  );
 
   return (
     <SharedTooltipTrigger

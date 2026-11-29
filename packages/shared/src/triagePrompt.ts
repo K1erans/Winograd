@@ -8,6 +8,7 @@ export const isTriagePrompt = (prompt: string) => prompt.includes(PLAYBOOK_LINK_
 // `serializeComposerFileLink` encodes `)` and whitespace, so the first `)` closes the link.
 const playbookLinkEnd = (text: string, start: number) => {
   const close = text.indexOf(")", start + PLAYBOOK_LINK_START.length);
+
   return close === -1 ? null : close + 1;
 };
 
@@ -19,13 +20,16 @@ const playbookLinkEnd = (text: string, start: number) => {
 export function replaceTriagePlaybookLink(prompt: string, preparedPrompt: string): string {
   const preparedStart = preparedPrompt.indexOf(PLAYBOOK_LINK_START);
   const preparedEnd = preparedStart === -1 ? null : playbookLinkEnd(preparedPrompt, preparedStart);
+
   if (preparedEnd === null) return prompt;
   const link = preparedPrompt.slice(preparedStart, preparedEnd);
   let next = "";
   let cursor = 0;
+
   while (true) {
     const start = prompt.indexOf(PLAYBOOK_LINK_START, cursor);
     const end = start === -1 ? null : playbookLinkEnd(prompt, start);
+
     if (end === null) return next + prompt.slice(cursor);
     next += prompt.slice(cursor, start) + link;
     cursor = end;

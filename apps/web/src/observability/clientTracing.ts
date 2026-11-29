@@ -13,8 +13,10 @@ import * as ClientTracer from "./clientTracer";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 import { isElectron } from "../env";
 import { APP_VERSION } from "~/branding";
+import { Predicate } from "effect";
 
 const DEFAULT_EXPORT_INTERVAL_MS = 1_000;
+
 interface NavigatorUserAgentData {
   readonly platform: string;
   readonly mobile: boolean;
@@ -26,10 +28,21 @@ interface NavigatorUserAgentData {
  * resource detector reports. `userAgentData` exists only in Chromium, which
  * includes the desktop app.
  */
-const browserResourceAttributes = (): Record<string, unknown> => {
+type BrowserResourceAttributes = {
+  readonly "user_agent.original"?: string;
+  readonly "browser.language"?: string;
+  readonly "browser.platform"?: string;
+  readonly "browser.mobile"?: boolean;
+  readonly "browser.brands"?: ReadonlyArray<string>;
+};
+
+const browserResourceAttributes = (): BrowserResourceAttributes => {
   if (typeof navigator === "undefined") return {};
+
+  // SAFETY: `userAgentData` is a Chromium-only API absent from lib.dom; it stays optional here.
   const userAgentData = (navigator as Navigator & { userAgentData?: NavigatorUserAgentData })
     .userAgentData;
+
   return {
     "user_agent.original": navigator.userAgent,
     "browser.language": navigator.language,
@@ -48,6 +61,7 @@ const RELEASE_CHANNEL =
     : import.meta.env.VITE_RELEASE_CHANNEL === "preview"
       ? "preview"
       : releaseChannelOf(APP_VERSION);
+
 const CLIENT_TRACING_RESOURCE = {
   serviceName: "t3code-web",
   attributes: {
@@ -77,7 +91,9 @@ export function configureClientTracing(): Promise<void> {
   if (activeConfigKey !== null) {
     return pendingConfiguration;
   }
+
   pendingConfiguration = pendingConfiguration.finally(() => applyClientTracingConfig());
+
   return pendingConfiguration;
 }
 
@@ -115,7 +131,8 @@ async function applyClientTracingConfig(): Promise<void> {
       ),
     ),
   );
-  if (delegateResult._tag === "Failure") {
+
+  if (Predicate.isTagged(delegateResult, "Failure")) {
     await disposeTracerRuntime(runtime, scope);
 
     const error = squashAtomCommandFailure(delegateResult);
@@ -127,6 +144,7 @@ async function applyClientTracingConfig(): Promise<void> {
       exportIntervalMs,
       ...safeErrorLogAttributes(error),
     });
+
     return;
   }
 

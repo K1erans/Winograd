@@ -18,6 +18,7 @@ import {
   readThreadUndoNotice,
   useThreadUndoNotice,
 } from "./thread-undo-notice";
+import { Match } from "effect";
 
 export function ThreadUndoNotice(props: { readonly visible: boolean }) {
   const gt = useGT();
@@ -29,12 +30,14 @@ export function ThreadUndoNotice(props: { readonly visible: boolean }) {
   const workspace = useWorkspaceTabs();
   const deviceType = useDeviceType();
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
+
   const horizontalInsets =
     Platform.OS === "ios"
       ? deviceType === "phone"
         ? { left: 29, right: 23 }
         : { left: 20, right: 20 }
       : { left: 12, right: 12 };
+
   // The Duo's native tab pill extends above the 48-point toolbar reservation.
   const workspacePadding =
     useDuoBottomBarInset() === undefined
@@ -42,14 +45,19 @@ export function ThreadUndoNotice(props: { readonly visible: boolean }) {
         ? 32
         : 16
       : 8;
+
   // Replacing a notice must also cancel the native gesture tracking the old one.
   const [instance, setInstance] = useState({ notice, key: 0 });
+
   if (instance.notice !== notice) setInstance({ notice, key: instance.key + 1 });
+
   if (!props.visible || notice === null) return null;
+
   const foldedResting =
     rootMetrics?.hasHinge &&
     rootMetrics.horizontalSizeClass === "compact" &&
     workspace?.state.tabs.threads.searchMode === "resting";
+
   const bottom =
     Platform.OS === "ios"
       ? foldedResting
@@ -75,6 +83,7 @@ export function ThreadUndoNotice(props: { readonly visible: boolean }) {
       : floatingTabsEnabled && keyboardHeight === 0
         ? Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
         : insets.bottom + 12;
+
   return (
     <View
       key={instance.key}
@@ -84,13 +93,11 @@ export function ThreadUndoNotice(props: { readonly visible: boolean }) {
       pointerEvents="box-none"
     >
       <Toast
-        message={
-          notice.action === "Settled"
-            ? gt("Settled thread")
-            : notice.action === "Snoozed"
-              ? gt("Snoozed thread")
-              : gt("Unpinned thread")
-        }
+        message={Match.value(notice.action).pipe(
+          Match.when("Settled", () => gt("Settled thread")),
+          Match.when("Snoozed", () => gt("Snoozed thread")),
+          Match.orElse(() => gt("Unpinned thread")),
+        )}
         action={{
           label: gt("Undo"),
           onPress: () => {

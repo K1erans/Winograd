@@ -9,6 +9,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
 import { formatTraceSummary, makeTraceSpanSummary, traceCommand } from "./trace.ts";
+import type * as Schema from "effect/Schema";
 
 const MINUTE_MS = 60_000;
 
@@ -27,7 +28,7 @@ function span(name: string, durationMs: number, endMs: number, exitTag = "Succes
 function browserSpan(
   name: string,
   status: { code: string; message?: string },
-  attributes: Record<string, unknown> = {},
+  attributes: Record<string, Schema.Json> = {},
 ) {
   return JSON.stringify({
     type: "otlp-span",
@@ -60,6 +61,7 @@ const traceSummaryFixture = Effect.gen(function* () {
       ),
     ),
   );
+
   return { fs, traceFilePath, rotatedPath, run };
 });
 
@@ -134,6 +136,7 @@ it("prints durations that round up to a second in seconds", () => {
   const row = formatTraceSummary(summarizer.finish(), 25)
     .split("\n")
     .find((line) => line.startsWith("rpc"));
+
   assert.deepStrictEqual(row?.trim().split(/\s+/).slice(3, 6), ["999ms", "1s", "1s"]);
 });
 
@@ -142,6 +145,7 @@ it("keeps sub-millisecond windows and rates without rounding printed dates", () 
     nowMs: 1_795_478_400_000,
     duration: Duration.millis(1.75),
   });
+
   ["1795478399998000000", "1795478399998999950", "1795478399999999999"]
     .map((endTimeUnixNano) => JSON.stringify({ name: "rpc", durationMs: 1, endTimeUnixNano }))
     .forEach(summarizer.addLine);
@@ -165,6 +169,7 @@ it("includes an end time in scientific notation at the window boundary", () => {
 
 it("formats large summaries without overflowing the call stack", () => {
   const rowCount = 150_000;
+
   const entry = {
     name: "long-span-name",
     count: 1,
@@ -175,6 +180,7 @@ it("formats large summaries without overflowing the call stack", () => {
     interrupted: 0,
     failures: 0,
   };
+
   const spans = Array.from({ length: rowCount }, () => entry);
 
   const lines = formatTraceSummary(
@@ -201,8 +207,10 @@ it("uses singular nouns only for counts of one", () => {
   const summarize = (lines: ReadonlyArray<string>) => {
     const summarizer = makeTraceSpanSummary();
     lines.forEach(summarizer.addLine);
+
     return formatTraceSummary(summarizer.finish(), 0).split("\n");
   };
+
   const one = summarize([span("a", 1, MINUTE_MS), "{not json"]);
   const two = summarize([span("a", 1, MINUTE_MS), span("b", 1, MINUTE_MS), "x", "y"]);
 

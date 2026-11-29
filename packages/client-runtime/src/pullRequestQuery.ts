@@ -1,20 +1,23 @@
 import type { PullRequestListFilters } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import * as Predicate from "effect/Predicate";
+import type * as Types from "effect/Types";
 
-const REVIEW_VALUES: Record<string, PullRequestListFilters["review"]> = {
-  approved: "approved",
-  changes_requested: "changes-requested",
-  "changes-requested": "changes-requested",
-  required: "review-required",
-  "review-required": "review-required",
-  none: "none",
-};
-const CHECKS_VALUES: Record<string, PullRequestListFilters["checks"]> = {
-  success: "passing",
-  passing: "passing",
-  failure: "failing",
-  failing: "failing",
-};
+const REVIEW_VALUES = new Map<string, PullRequestListFilters["review"]>([
+  ["approved", "approved"],
+  ["changes_requested", "changes-requested"],
+  ["changes-requested", "changes-requested"],
+  ["required", "review-required"],
+  ["review-required", "review-required"],
+  ["none", "none"],
+]);
+
+const CHECKS_VALUES = new Map<string, PullRequestListFilters["checks"]>([
+  ["success", "passing"],
+  ["passing", "passing"],
+  ["failure", "failing"],
+  ["failing", "failing"],
+]);
 
 const QUERY_TOKEN = /(?:[^\s"]|"[^"]*")+/g;
 const MAX_QUALIFIER_VALUES = 10;
@@ -41,16 +44,19 @@ function authorKey(login: string): string {
 }
 
 function boundedNames(names: ReadonlyArray<string>): string[] {
-  return names
-    .slice(0, MAX_QUALIFIER_VALUES)
-    .map((name) => boundedText(name, MAX_QUALIFIER_LENGTH))
-    .filter((name) => name.length > 0);
+  return names.slice(0, MAX_QUALIFIER_VALUES).flatMap((name) => {
+    const bounded = boundedText(name, MAX_QUALIFIER_LENGTH);
+
+    return bounded.length > 0 ? [bounded] : [];
+  });
 }
 
-export function parsePullRequestQuery(raw: string): {
+interface ParsedPullRequestQuery {
   readonly text: string;
   readonly filters: PullRequestListFilters;
-} {
+}
+
+export function parsePullRequestQuery(raw: string): ParsedPullRequestQuery {
   const text: string[] = [];
   const labels: string[][] = [];
   const excludedLabels: string[] = [];
@@ -59,47 +65,58 @@ export function parsePullRequestQuery(raw: string): {
   let draft: PullRequestListFilters["draft"];
   let review: PullRequestListFilters["review"];
   let checks: PullRequestListFilters["checks"];
+
   for (const [token] of raw.matchAll(QUERY_TOKEN)) {
     const qualifier = /^(-?)([A-Za-z][A-Za-z0-9_-]*):(.*)$/.exec(token);
     const value = qualifier === null ? "" : qualifierValue(qualifier[3] ?? "");
     const negated = qualifier?.[1] === "-";
     const qualifierKey = value.length === 0 ? "" : (qualifier?.[2]?.toLowerCase() ?? "");
+
     switch (qualifierKey) {
       case "label": {
         const names = boundedNames(splitQualifierList(qualifier?.[3] ?? ""));
+
         if (names.length === 0) break;
+
         if (negated) excludedLabels.push(...names);
         else labels.push(names);
         continue;
       }
+
       case "author": {
         if (negated) break;
         const login = boundedText(value, MAX_QUALIFIER_LENGTH);
+
         if (author === undefined) author = login;
         else if (author === null || authorKey(author) !== authorKey(login)) author = null;
         continue;
       }
+
       case "draft":
         if (value.toLowerCase() !== "true" && value.toLowerCase() !== "false") break;
         draft = (value.toLowerCase() === "true") !== negated ? "only" : "hide";
         continue;
       case "review": {
         const key = value.toLowerCase();
-        const decision =
-          !negated && Object.hasOwn(REVIEW_VALUES, key) ? REVIEW_VALUES[key] : undefined;
+
+        const decision = negated ? undefined : REVIEW_VALUES.get(key);
+
         if (decision === undefined) break;
         review = decision;
         continue;
       }
+
       case "status":
       case "checks": {
         const key = value.toLowerCase();
-        const state =
-          !negated && Object.hasOwn(CHECKS_VALUES, key) ? CHECKS_VALUES[key] : undefined;
+
+        const state = negated ? undefined : CHECKS_VALUES.get(key);
+
         if (state === undefined) break;
         checks = state;
         continue;
       }
+
       // GitHub's own search qualifiers, not labels: the list sets scope and order itself.
       case "is":
       case "archived":
@@ -114,8 +131,10 @@ export function parsePullRequestQuery(raw: string): {
       default:
         // GitHub also scopes PR searches with `type:pr`; keep other `type:*` tokens as labels.
         if (!negated && qualifierKey === "type" && value.toLowerCase() === "pr") continue;
+
         if (!value.startsWith("/")) {
           const namespace = `${qualifier?.[2] ?? ""}:`;
+
           const names = boundedNames(
             splitQualifierList(`${namespace}${qualifier?.[3] ?? ""}`)
               .map((name, index) =>
@@ -123,31 +142,40 @@ export function parsePullRequestQuery(raw: string): {
               )
               .filter((name, index) => index > 0 || name !== namespace),
           );
+
           if (names.length === 0) break;
+
           if (negated) excludedLabels.push(...names);
           else labels.push(names);
           continue;
         }
     }
+
     text.push(token);
   }
-  return {
-    text: boundedText(text.join(" "), MAX_TEXT_LENGTH),
-    filters: {
-      ...(labels.length === 0 ? {} : { labels: labels.slice(0, MAX_QUALIFIER_VALUES) }),
-      ...(excludedLabels.length === 0
-        ? {}
-        : { excludedLabels: excludedLabels.slice(0, MAX_QUALIFIER_VALUES) }),
-      ...(typeof author === "string" ? { author } : {}),
-      ...(draft === undefined ? {} : { draft }),
-      ...(review === undefined ? {} : { review }),
-      ...(checks === undefined ? {} : { checks }),
-    },
-  };
+
+  const filters: Types.Mutable<PullRequestListFilters> = {};
+
+  if (labels.length > 0) filters.labels = labels.slice(0, MAX_QUALIFIER_VALUES);
+
+  if (excludedLabels.length > 0) {
+    filters.excludedLabels = excludedLabels.slice(0, MAX_QUALIFIER_VALUES);
+  }
+
+  if (Predicate.isString(author)) filters.author = author;
+
+  if (draft !== undefined) filters.draft = draft;
+
+  if (review !== undefined) filters.review = review;
+
+  if (checks !== undefined) filters.checks = checks;
+
+  return { text: boundedText(text.join(" "), MAX_TEXT_LENGTH), filters };
 }
 
 /** The Filters menu's radio qualifiers: it shows a typed one in place of its own value. */
 const MENU_QUALIFIERS = ["draft", "review", "checks"] as const;
+
 type MenuQualifier = (typeof MENU_QUALIFIERS)[number];
 
 export function pullRequestMenuFilters(
@@ -174,10 +202,13 @@ export function applyPullRequestFilterChange(
   const typed = parsePullRequestQuery(query).filters;
   const changed = (key: MenuQualifier) => next[key] !== (typed[key] ?? menuFilters[key]);
   const replaced = MENU_QUALIFIERS.filter((key) => typed[key] !== undefined && changed(key));
+
   const removes = (token: string) => {
     const filters = parsePullRequestQuery(token).filters;
+
     return replaced.some((key) => filters[key] !== undefined);
   };
+
   return {
     // Cut by source span so text the tokenizer skips, like an unclosed quote, stays as typed.
     query:

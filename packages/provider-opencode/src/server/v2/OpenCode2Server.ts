@@ -45,6 +45,7 @@ export class OpenCode2Server extends Context.Service<
 const generatePassword = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const bytes = yield* random.randomBytes(32);
+
   return Redacted.make(Base64Url.encode(bytes), { label: "OPENCODE_PASSWORD" });
 });
 
@@ -54,11 +55,13 @@ export const serverEnvironment = (
   password: Redacted.Redacted,
 ): NodeJS.ProcessEnv => {
   const { OPENCODE_SERVER_PASSWORD: _inherited, ...rest } = environment;
+
   return { ...rest, OPENCODE_PASSWORD: Redacted.value(password) };
 };
 
 export const httpFailureOf = (cause: unknown): HttpClientError.HttpClientError | undefined => {
   if (HttpClientError.isHttpClientError(cause)) return cause;
+
   if (
     P.isTagged(cause, "ClientError") &&
     P.hasProperty(cause, "cause") &&
@@ -66,20 +69,26 @@ export const httpFailureOf = (cause: unknown): HttpClientError.HttpClientError |
   ) {
     return cause.cause;
   }
+
   return undefined;
 };
 
 // Empty 401s still reject passwords; undecodable 2xx may be 1.x HTML, not OpenCode 2.
 const describeInfoFailure = (cause: unknown) => {
   const failure = httpFailureOf(cause);
+
   if (failure?.reason._tag === "TransportError") {
     return "Could not reach the OpenCode server.";
   }
+
   const status = failure?.response?.status;
+
   if (status === 401) return "The OpenCode server rejected the server password.";
+
   if (status !== undefined && (status < 200 || status >= 300)) {
     return `The OpenCode server returned HTTP ${status}.`;
   }
+
   return "The server is not an OpenCode 2 server.";
 };
 
@@ -126,6 +135,7 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   readonly environment: NodeJS.ProcessEnv;
 }) {
   const opencode = yield* OpenCode2Client.OpenCode2Client;
+
   const connectTo = Effect.fn("OpenCode2Server.connectTo")(function* (
     url: string,
     password: Redacted.Redacted,
@@ -133,25 +143,33 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   ) {
     const api = yield* opencode.connect({ baseUrl: url, password });
     const version = yield* verifyServer(api.client, input.environment);
+
     return { ...api, url, version, external } satisfies OpenCode2Connection;
   });
+
   let latest: OpenCode2Connection | undefined;
+
   const verified = yield* Effect.acquireRelease(
     PubSub.unbounded<OpenCode2Connection>(),
     PubSub.shutdown,
   );
+
   const connections = Stream.fromPubSub(verified);
+
   const remember = (connection: OpenCode2Connection) =>
     Effect.suspend(() => {
       latest = connection;
+
       return PubSub.publish(verified, connection);
     }).pipe(Effect.as(connection.version));
 
   const serverUrl = input.serverUrl.trim();
+
   if (serverUrl.length > 0) {
     const connect = connectTo(serverUrl, Redacted.make(input.serverPassword), true).pipe(
       Effect.tap(remember),
     );
+
     return OpenCode2Server.of({
       withConnection: Effect.fn("OpenCode2Server.withConnection")(function (use) {
         return Effect.suspend(() => (latest === undefined ? connect : Effect.succeed(latest))).pipe(
@@ -166,12 +184,14 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   }
 
   const password = yield* generatePassword;
+
   const owner = yield* OpenCodeServerOwner.make({
     binaryPath: input.binaryPath,
     directory: input.directory,
     environment: serverEnvironment(input.environment, password),
     verify: (url) => connectTo(url, password, false).pipe(Effect.flatMap(remember)),
   });
+
   return OpenCode2Server.of({
     withConnection: Effect.fn("OpenCode2Server.withConnection")(function (use) {
       return owner.withServer((server) =>

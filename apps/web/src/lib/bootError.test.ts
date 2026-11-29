@@ -8,8 +8,9 @@ import {
   updateActionFor,
 } from "./bootError";
 
+// SAFETY: resolveTriageCommand only reads `cliCommand.getState` from the bridge.
 const desktopWith = (getState: () => Promise<DesktopCliCommandState>) =>
-  ({ cliCommand: { getState } }) as unknown as DesktopBridge;
+  ({ cliCommand: { getState } }) as DesktopBridge;
 
 const notOnPath = (launcherPath: string | null): DesktopCliCommandState => ({
   supported: launcherPath !== null,
@@ -46,6 +47,7 @@ describe("resolveTriageCommand", () => {
   it("falls back to npx without a usable desktop launcher", async () => {
     using _warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await expect(resolveTriageCommand(undefined)).resolves.toBe("npx wino triage");
+    // SAFETY: a bridge without `cliCommand` is the older desktop build this case covers.
     await expect(resolveTriageCommand({} as DesktopBridge)).resolves.toBe("npx wino triage");
     await expect(resolveTriageCommand(desktopWith(async () => notOnPath(null)))).resolves.toBe(
       "npx wino triage",
@@ -79,6 +81,7 @@ describe("buildErrorReport", () => {
         ),
       },
     );
+
     error.stack = `TypeError: ${error.message}\n    at http://studio.tail1234.ts.net:3773/src/main.tsx?t=1:10:5`;
     const report = buildErrorReport(error, environment);
     expect(report).not.toContain("SECRET");
@@ -122,17 +125,21 @@ describe("buildErrorReport", () => {
 
 describe("updateActionFor", () => {
   it("offers an action only when a newer build exists", () => {
+    // SAFETY: updateActionFor reads only `status` and `downloadPercent`.
     const state = (status: DesktopUpdateState["status"], downloadPercent: number | null = null) =>
       ({ status, downloadPercent }) as DesktopUpdateState;
+
     expect(updateActionFor(state("available"))).toEqual({ kind: "download" });
     expect(updateActionFor(state("downloading", 41.6))).toEqual({
       kind: "downloading",
       percent: 42,
     });
     expect(updateActionFor(state("downloaded"))).toEqual({ kind: "install" });
+
     for (const status of ["disabled", "idle", "checking", "up-to-date", "error"] as const) {
       expect(updateActionFor(state(status))).toBeNull();
     }
+
     expect(updateActionFor(undefined)).toBeNull();
   });
 });

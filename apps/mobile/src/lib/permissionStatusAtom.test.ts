@@ -10,6 +10,7 @@ vi.mock("react-native", () => ({
     currentState: "active",
     addEventListener: (_event: string, listener: (state: string) => void) => {
       native.listeners.add(listener);
+
       return { remove: () => native.listeners.delete(listener) };
     },
   },
@@ -20,6 +21,7 @@ import { makePermissionStatusAtom } from "./permissionStatusAtom";
 
 function deferredReads() {
   const pending: Array<(status: string) => void> = [];
+
   return {
     read: () => new Promise<string>((resolve) => pending.push(resolve)),
     resolveNext: async (status: string) => {
@@ -38,15 +40,19 @@ function deferredReads() {
 
 function makeRegistry() {
   const tasks: Array<() => void> = [];
+
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
       tasks.push(task);
+
       return () => undefined;
     },
   });
+
   const flush = () => {
     for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) task();
   };
+
   return { registry, flush };
 }
 
@@ -63,6 +69,7 @@ describe("makePermissionStatusAtom", () => {
 
     for (const listener of native.listeners) listener("background");
     expect(reads.count).toBe(0);
+
     for (const listener of native.listeners) listener("active");
     await reads.resolveNext("granted");
     expect(registry.get(atom)).toBe("granted");

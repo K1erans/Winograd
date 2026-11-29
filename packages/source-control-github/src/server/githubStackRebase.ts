@@ -50,7 +50,9 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
   // A push takes one credential up front, so it must be one that reaches the repository.
   const { token } = yield* appAccess.credentialFor(input.host, input.repository);
   const first = input.layers[0];
+
   if (first === undefined) return 0;
+
   const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-stack-rebase-" }).pipe(
     Effect.mapError(
       (cause) =>
@@ -62,9 +64,11 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
         }),
     ),
   );
+
   // Keep the token in this process's header, outside URLs, argv and git config.
   const remote = input.remote ?? remoteUrl(input.host, input.repository);
   const authorization = `AUTHORIZATION: basic ${Base64.encode(`x-access-token:${Redacted.value(token)}`)}`;
+
   const env = {
     GIT_TERMINAL_PROMPT: "0",
     GIT_CONFIG_COUNT: "3",
@@ -75,16 +79,29 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
     GIT_CONFIG_KEY_2: "user.email",
     GIT_CONFIG_VALUE_2: "noreply@t3.codes",
   };
+
   const git = (args: ReadonlyArray<string>, allowNonZeroExit = false) =>
-    process.run({
-      operation: "cascadeRebaseStack",
-      command: "git",
-      args,
-      cwd: directory,
-      env,
-      timeoutMs: 120_000,
-      ...(allowNonZeroExit ? { allowNonZeroExit: true } : {}),
-    });
+    process.run(
+      allowNonZeroExit
+        ? {
+            operation: "cascadeRebaseStack",
+            command: "git",
+            args,
+            cwd: directory,
+            env,
+            timeoutMs: 120_000,
+            allowNonZeroExit: true,
+          }
+        : {
+            operation: "cascadeRebaseStack",
+            command: "git",
+            args,
+            cwd: directory,
+            env,
+            timeoutMs: 120_000,
+          },
+    );
+
   const failed = (step: string, number: number, completed: number) => (cause: unknown) =>
     new GitHubStackRebaseGitError({ step, number, completed, cause });
 
@@ -105,6 +122,7 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
 
   let parentOld = `origin/${input.base}`;
   let parentNew = `origin/${input.base}`;
+
   // A squash or rebase merge leaves the merged layer's commits outside the base's history.
   const mergedParent =
     input.mergedHeadSha !== undefined &&
@@ -113,6 +131,7 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
     )).exitCode === 0
       ? input.mergedHeadSha
       : undefined;
+
   for (const [index, layer] of input.layers.entries()) {
     // Exclude old parents: the merged layer or fork point for the bottom, the reviewed head above.
     const upstream =
@@ -122,19 +141,25 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
             Effect.mapError(failed("reading the fork point", layer.number, index)),
           )).stdout.trim())
         : parentOld;
+
     yield* git(["checkout", "--quiet", "--detach", layer.headSha]).pipe(
       Effect.mapError(failed("checking out", layer.number, index)),
     );
+
     const rebase = yield* git(["rebase", "--quiet", "--onto", parentNew, upstream], true).pipe(
       Effect.mapError(failed("rebasing", layer.number, index)),
     );
+
     if (rebase.exitCode !== 0) {
       yield* git(["rebase", "--abort"], true).pipe(Effect.ignore);
+
       return yield* new GitHubStackRebaseConflictError({ number: layer.number, completed: index });
     }
+
     const rebased = (yield* git(["rev-parse", "HEAD"]).pipe(
       Effect.mapError(failed("rebasing", layer.number, index)),
     )).stdout.trim();
+
     if (rebased !== layer.headSha) {
       yield* git([
         "push",
@@ -144,8 +169,10 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
         `${rebased}:refs/heads/${layer.headBranch}`,
       ]).pipe(Effect.mapError(failed("pushing", layer.number, index)));
     }
+
     parentOld = layer.headSha;
     parentNew = rebased;
   }
+
   return input.layers.length;
 }, Effect.scoped);

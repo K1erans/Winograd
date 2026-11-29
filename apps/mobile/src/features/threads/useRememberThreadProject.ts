@@ -13,6 +13,7 @@ export function useRememberThreadProject(project: EnvironmentProject | null) {
   const serverConfig = useEnvironmentServerConfig(project?.environmentId ?? null);
   const environmentId = project?.environmentId;
   const projectId = project?.id;
+
   const remember =
     project !== null &&
     serverConfig !== null &&
@@ -22,8 +23,10 @@ export function useRememberThreadProject(project: EnvironmentProject | null) {
     useCallback(() => {
       if (!remember || !environmentId || !projectId) return;
       const preferences = appAtomRegistry.get(mobilePreferencesAtom);
+
       if (!AsyncResult.isSuccess(preferences)) return;
       const last = preferences.value.lastThreadProject;
+
       if (last?.environmentId === environmentId && last.projectId === projectId) return;
       void runAtomCommand(appAtomRegistry, saveMobilePreferences, {
         lastThreadProject: { environmentId, projectId },

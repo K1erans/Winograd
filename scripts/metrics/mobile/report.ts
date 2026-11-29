@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 
 import { frameStats } from "../../mobile-behavior/grade.ts";
 import { MachineState, median, percentile, round, slope, topCounts } from "../core/report.ts";
+import { Predicate } from "effect";
 
 /** One perf window as the probe's `perfStop` returns it (see behavior-probe.ts). */
 export interface PerfWindow {
@@ -28,6 +29,7 @@ export interface PerfWindow {
 }
 
 const Count = Schema.Struct({ name: Schema.String, count: Schema.Number });
+
 const Renders = Schema.Struct({
   commits: Schema.Number,
   renders: Schema.Number,
@@ -57,6 +59,7 @@ const Step = Schema.Struct({
   keyP90Ms: Schema.NullOr(Schema.Number),
   renders: Schema.optional(Renders),
 });
+
 export type Step = typeof Step.Type;
 
 const Memory = Schema.Struct({
@@ -66,6 +69,7 @@ const Memory = Schema.Struct({
   /** The app process's footprint from agent-device (`perf memory sample`). */
   processMB: Schema.NullOr(Schema.Number),
 });
+
 export type Memory = typeof Memory.Type;
 
 /** Memory after each repeat of the switch cases (`--soak`). */
@@ -76,6 +80,7 @@ const SoakSample = Schema.Struct({
   heapMB: Schema.NullOr(Schema.Number),
   processMB: Schema.NullOr(Schema.Number),
 });
+
 export type SoakSample = typeof SoakSample.Type;
 
 const Run = Schema.Struct({
@@ -87,6 +92,7 @@ const Run = Schema.Struct({
   ),
   machine: Schema.optional(MachineState),
 });
+
 export type Run = typeof Run.Type;
 
 export const MobileMetrics = Schema.Struct({
@@ -96,10 +102,12 @@ export const MobileMetrics = Schema.Struct({
   ),
   runs: Schema.Array(Run),
 });
+
 export type MobileMetrics = typeof MobileMetrics.Type;
 
 /** Settings that change what shared metrics measure. */
 export const WORKLOAD_KEYS = ["cases", "rounds", "longTurns", "device", "build"] as const;
+
 /** Settings that change timing without changing the workload. */
 export const PROBE_KEYS = ["renders"] as const;
 
@@ -111,6 +119,7 @@ export function inputAt(window: Pick<PerfWindow, "inputs">) {
   const end = window.inputs.find(
     (input) => input.kind === "touch-end" || input.kind === "menu-action",
   );
+
   return (end ?? window.inputs.find((input) => input.kind === "touch-start"))?.at ?? null;
 }
 
@@ -127,58 +136,76 @@ export function stepOf(
   const from = keyed ? window.inputs.find((input) => input.kind === "key")?.at : inputAt(window);
   const start = from ?? window.startedAt;
   const commits = window.commits.filter((commit) => commit.at >= start);
+
   const shown = thread
     ? window.content.find((entry) => entry.thread.endsWith(thread) && entry.at >= start)
     : undefined;
+
   const since = (at: number | null | undefined) =>
     from === undefined || from === null || at === null || at === undefined
       ? null
       : round(Math.max(0, at - from), 0);
+
   const frames = (timestamps: ReadonlyArray<number>, prefix: "js" | "ui") => {
     const stats = frameStats(
       timestamps.filter((at) => at >= start),
       prefix,
     );
+
     const dropped = stats[`${prefix}DroppedPct`];
     const max = stats[`${prefix}MaxMs`];
+
     return {
-      dropped: typeof dropped === "number" ? dropped : null,
-      max: typeof max === "number" ? max : null,
+      dropped: Predicate.isNumber(dropped) ? dropped : null,
+      max: Predicate.isNumber(max) ? max : null,
     };
   };
+
   const js = frames(window.js, "js");
   const ui = frames(window.ui, "ui");
   const keys = window.keys.toSorted((a, b) => a - b);
-  return {
-    ...step,
-    contentMs: since(shown?.frameAt),
-    settledMs: since(commits.at(-1)?.at),
-    commits: commits.length,
-    commitMs: round(
-      commits.reduce((sum, commit) => sum + commit.ms, 0),
-      0,
-    ),
-    jsDroppedPct: js.dropped,
-    jsMaxFrameMs: js.max,
-    uiDroppedPct: ui.dropped,
-    uiMaxFrameMs: ui.max,
-    keyP50Ms: keys.length ? round(median(keys)!, 1) : null,
-    keyP90Ms: keys.length ? round(percentile(keys, 90)!, 1) : null,
-    ...(window.renders
-      ? {
-          renders: {
-            commits: window.renders.commits,
-            renders: window.renders.totalRenders,
-            top: window.renders.components
-              .slice(0, 8)
-              .map(({ key, count }) => ({ name: key, count })),
-            causes: window.renders.causes
-              .slice(0, 8)
-              .map(({ key, count }) => ({ name: key, count })),
-          },
-        }
-      : {}),
-  };
+
+  return window.renders
+    ? {
+        ...step,
+        contentMs: since(shown?.frameAt),
+        settledMs: since(commits.at(-1)?.at),
+        commits: commits.length,
+        commitMs: round(
+          commits.reduce((sum, commit) => sum + commit.ms, 0),
+          0,
+        ),
+        jsDroppedPct: js.dropped,
+        jsMaxFrameMs: js.max,
+        uiDroppedPct: ui.dropped,
+        uiMaxFrameMs: ui.max,
+        keyP50Ms: keys.length ? round(median(keys)!, 1) : null,
+        keyP90Ms: keys.length ? round(percentile(keys, 90)!, 1) : null,
+        renders: {
+          commits: window.renders.commits,
+          renders: window.renders.totalRenders,
+          top: window.renders.components
+            .slice(0, 8)
+            .map(({ key, count }) => ({ name: key, count })),
+          causes: window.renders.causes.slice(0, 8).map(({ key, count }) => ({ name: key, count })),
+        },
+      }
+    : {
+        ...step,
+        contentMs: since(shown?.frameAt),
+        settledMs: since(commits.at(-1)?.at),
+        commits: commits.length,
+        commitMs: round(
+          commits.reduce((sum, commit) => sum + commit.ms, 0),
+          0,
+        ),
+        jsDroppedPct: js.dropped,
+        jsMaxFrameMs: js.max,
+        uiDroppedPct: ui.dropped,
+        uiMaxFrameMs: ui.max,
+        keyP50Ms: keys.length ? round(median(keys)!, 1) : null,
+        keyP90Ms: keys.length ? round(percentile(keys, 90)!, 1) : null,
+      };
 }
 
 const NUMERIC = [
@@ -197,29 +224,37 @@ const NUMERIC = [
 /** Every compared metric, one value per run: the median of the run's samples of it. */
 export function flatten(metrics: MobileMetrics): Map<string, number[]> {
   const values = new Map<string, number[]>();
+
   for (const run of metrics.runs) {
     const inRun = new Map<string, number[]>();
+
     const add = (key: string, value: number | null | undefined) => {
       if (value === null || value === undefined || !Number.isFinite(value)) return;
       inRun.set(key, [...(inRun.get(key) ?? []), value]);
     };
+
     for (const entry of run.steps) {
       const key = `${entry.case}.${entry.step}${entry.visit === "step" ? "" : `.${entry.visit}`}`;
+
       for (const field of NUMERIC) add(`${key}.${field}`, entry[field]);
       add(`${key}.renders`, entry.renders?.renders);
     }
+
     for (const entry of run.memory) {
       add(`memory.${entry.label}.heapMB`, entry.heapMB);
       add(`memory.${entry.label}.processMB`, entry.processMB);
     }
+
     if (run.soak && run.soak.length > 2) {
       const growth = soakGrowth(run.soak);
       add("soak.heapMBPerIteration", growth.heapMB);
       add("soak.processMBPerIteration", growth.processMB);
     }
+
     for (const [key, samples] of inRun)
       values.set(key, [...(values.get(key) ?? []), median(samples)!]);
   }
+
   return values;
 }
 
@@ -229,13 +264,16 @@ export function soakGrowth(samples: ReadonlyArray<SoakSample>) {
     slope(
       rows.flatMap((sample) => {
         const value = pick(sample);
+
         return value === null ? [] : [[sample.iteration, value] as const];
       }),
     );
+
   // One point per iteration: the sample after its last case.
   const perIteration = [...new Map(samples.map((sample) => [sample.iteration, sample])).values()];
   const settled = perIteration.slice(1);
   const late = perIteration.slice(Math.floor(perIteration.length / 2));
+
   return {
     heapMB: fit(settled, (sample) => sample.heapMB),
     processMB: fit(settled, (sample) => sample.processMB),
@@ -247,13 +285,16 @@ export function soakGrowth(samples: ReadonlyArray<SoakSample>) {
 /** Mean Hermes heap change across each case's runs in a soak: which steps grow it. */
 export function soakCaseDeltas(samples: ReadonlyArray<SoakSample>) {
   const deltas = new Map<string, number[]>();
+
   for (let index = 1; index < samples.length; index++) {
     const before = samples[index - 1]!.heapMB;
     const after = samples[index]!.heapMB;
+
     if (before === null || after === null) continue;
     const name = samples[index]!.case;
     deltas.set(name, [...(deltas.get(name) ?? []), after - before]);
   }
+
   return [...deltas].map(([name, values]) => ({
     case: name,
     meanMB: values.reduce((sum, value) => sum + value, 0) / values.length,
@@ -269,62 +310,78 @@ export function workloadDifferences(
 ) {
   const differ: string[] = [];
   const unrecorded: string[] = [];
+
   for (const key of keys) {
     const a = before.meta[key];
     const b = after.meta[key];
+
     if (a === undefined || b === undefined) {
       if (a !== b) unrecorded.push(key);
     } else if (a !== b) differ.push(`${key} ${a} vs ${b}`);
   }
+
   return { differ, unrecorded };
 }
 
 const cell = (value: number | null | undefined, digits = 0) =>
   value === null || value === undefined ? "–" : `${round(value, digits)}`;
+
 const present = (values: ReadonlyArray<number | null>) =>
   values.filter((value): value is number => value !== null);
+
 const listOf = (entries: ReadonlyArray<{ readonly name: string; readonly count: number }>) =>
   entries.map((entry) => `${entry.name} ${entry.count}`).join(", ") || "–";
 
 /** The run's markdown: per step latency and frames, renders, memory. */
 export function summaryTable(metrics: MobileMetrics) {
   const steps = metrics.runs.flatMap((run) => run.steps);
+
   const lines = [
     "### Mobile metrics (ms, lower is better)",
     "",
     `\`${metrics.meta.commit}\`, ${metrics.runs.length} run(s), ${metrics.meta.device}, ${metrics.meta.build} build`,
   ];
+
   const keys = [
     ...new Set(steps.map((entry) => `${entry.case}\u0000${entry.step}\u0000${entry.visit}`)),
   ];
+
   if (keys.length > 0) {
     lines.push(
       "",
       "| case | step | visit | n | content p50 | content p90 | settled p50 | settled p90 | commits p50 | commit ms p50 | JS dropped % p50 | JS max frame p50 | UI dropped % p50 | key p50 |",
       "| :-- | :-- | :-- | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: |",
     );
+
     for (const key of keys) {
+      // SAFETY: every key is three fields joined by NUL, and none of them contains NUL.
       const [name, step, visit] = key.split("\u0000") as [string, string, string];
+
       const rows = steps.filter(
         (entry) => entry.case === name && entry.step === step && entry.visit === visit,
       );
+
       const pick = (field: (typeof NUMERIC)[number]) => present(rows.map((entry) => entry[field]));
       lines.push(
         `| ${name} | ${step} | ${visit === "step" ? "" : visit} | ${rows.length} | ${cell(median(pick("contentMs")))} | ${cell(percentile(pick("contentMs"), 90))} | ${cell(median(pick("settledMs")))} | ${cell(percentile(pick("settledMs"), 90))} | ${cell(median(pick("commits")))} | ${cell(median(pick("commitMs")))} | ${cell(median(pick("jsDroppedPct")), 1)} | ${cell(median(pick("jsMaxFrameMs")))} | ${cell(median(pick("uiDroppedPct")), 1)} | ${cell(median(pick("keyP50Ms")), 1)} |`,
       );
     }
   }
+
   const rendered = steps.filter((entry) => entry.renders !== undefined);
+
   if (rendered.length > 0) {
     lines.push(
       "",
       "| renders per step | n | renders p50 | top components (mean per step) | top causes |",
       "| :-- | --: | --: | :-- | :-- |",
     );
+
     for (const key of new Set(rendered.map((entry) => `${entry.case}: ${entry.step}`))) {
       const rows = rendered
         .filter((entry) => `${entry.case}: ${entry.step}` === key)
         .map((entry) => entry.renders!);
+
       lines.push(
         `| ${key} | ${rows.length} | ${cell(median(rows.map((entry) => entry.renders)))} | ${listOf(topCounts(rows.map((entry) => entry.top)))} | ${listOf(
           topCounts(
@@ -335,9 +392,12 @@ export function summaryTable(metrics: MobileMetrics) {
       );
     }
   }
+
   const memory = metrics.runs.flatMap((run) => run.memory);
+
   if (memory.length > 0) {
     lines.push("", "| memory | Hermes heap MB | process MB |", "| :-- | --: | --: |");
+
     for (const label of new Set(memory.map((entry) => entry.label))) {
       const rows = memory.filter((entry) => entry.label === label);
       lines.push(
@@ -345,6 +405,7 @@ export function summaryTable(metrics: MobileMetrics) {
       );
     }
   }
+
   metrics.runs.forEach((run, index) => {
     if (!run.soak || run.soak.length < 3) return;
     const growth = soakGrowth(run.soak);
@@ -366,7 +427,9 @@ export function summaryTable(metrics: MobileMetrics) {
       ),
     );
   });
+
   for (const entry of metrics.runs.flatMap((run) => run.skipped ?? []))
     lines.push("", `Not measured in a round, ${entry.case}: ${entry.reason}`);
+
   return lines.join("\n");
 }

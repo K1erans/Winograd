@@ -7,12 +7,15 @@ vi.mock("../../state/queries", () => ({
   useComposerPathSearch: () => ({ entries: [], isPending: false }),
   useComposerPullRequestSearch: () => ({ entries: [], isPending: false, error: null }),
 }));
+
 vi.mock("../../state/use-composer-drafts", () => ({
   getComposerDraftSnapshot: vi.fn(),
   setComposerDraftContext: vi.fn(),
   useComposerDraftSelection: vi.fn(),
 }));
+
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
+
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
     providersValueAtom: vi.fn(),
@@ -78,6 +81,7 @@ describe("mobile slash commands", () => {
     expect(items).toHaveLength(1);
     expect(items[0]?.type).toBe("provider-slash-command");
     const item = items[0];
+
     if (!item) throw new Error("Expected the native plan command");
     expect(
       resolveComposerCommandSelection({
@@ -93,6 +97,7 @@ describe("mobile slash commands", () => {
       driver: ProviderDriverKind.make("claudeAgent"),
       slashCommands: [{ name: "clear", description: "Clear conversation history" }],
     };
+
     const build = (offersFreshSession: boolean, atMessageStart = true) =>
       buildComposerSlashCommandItems({
         query: "cle",
@@ -101,6 +106,7 @@ describe("mobile slash commands", () => {
         offersFreshSession,
         selectedProviderStatus: claude,
       }).map((item) => item.id);
+
     expect(build(true)).toEqual(["cmd:clear"]);
     expect(build(false)).toEqual(["pcmd:clear"]);
     expect(build(true, false)).toEqual([]);
@@ -125,8 +131,10 @@ describe("mobile model mentions", () => {
     skills: [],
     ...overrides,
   });
+
   const option = (key: string, overrides: Partial<ModelOption> = {}): ModelOption => {
     const [instanceId = "", model = ""] = key.split(":");
+
     return {
       key,
       label: "GPT-6.1",
@@ -158,6 +166,7 @@ describe("mobile model mentions", () => {
       "gpt",
       ["traex", "opencode", "hidden", "gone", "old"].map((id) => provider(id)),
     );
+
     expect(items.map((item) => [item.id, item.description]).toSorted()).toEqual([
       ["model:opencode:traex/gpt-6.1", "OpenCode · Traex"],
       ["model:traex:gpt-6.1", "Traex"],

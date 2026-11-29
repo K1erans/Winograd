@@ -2,6 +2,7 @@ import { View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "./AppText";
 import type { FormFieldProps, FormSectionProps } from "./FormSection.types";
+
 export type { FormFieldProps, FormSectionProps } from "./FormSection.types";
 
 export function FormSection(props: FormSectionProps) {

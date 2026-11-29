@@ -15,13 +15,15 @@ import type * as Schema from "effect/Schema";
 
 import * as RelayConfiguration from "../Config.ts";
 
+export type RelayJwtPayload = Readonly<Record<string, Schema.Json | undefined>>;
+
 /** Signs and verifies relay-issued tokens with the cloud mint key pair. */
 export class CloudMintSigner extends Context.Service<
   CloudMintSigner,
   {
     readonly sign: (input: {
       readonly typ: string;
-      readonly payload: Readonly<Record<string, unknown>>;
+      readonly payload: RelayJwtPayload;
     }) => Effect.Effect<string, RelayJwtError>;
     readonly verify: <A>(
       schema: Schema.ConstraintDecoder<A>,
@@ -39,6 +41,7 @@ export class CloudMintSigner extends Context.Service<
 // Parsed on first use and kept; a failed parse is retried so a bad key fails requests, not boot.
 const cacheSuccess = <A, E>(load: Effect.Effect<A, E>) => {
   let value: A | undefined;
+
   return Effect.suspend(() =>
     value !== undefined
       ? Effect.succeed(value)
@@ -55,9 +58,11 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const config = yield* RelayConfiguration.RelayConfiguration;
     const signature = yield* Signature.Signature;
+
     const privateKey = cacheSuccess(
       importRelayPrivateKey(Redacted.value(config.cloudMintPrivateKey)),
     );
+
     const publicKey = cacheSuccess(importRelayPublicKey(config.cloudMintPublicKey));
 
     return CloudMintSigner.of({
@@ -67,6 +72,7 @@ export const layer = Layer.effect(
             (cause) => new RelayJwtError({ operation: "sign", typ: input.typ, cause }),
           ),
         );
+
         return yield* signRelayJwt({ ...input, privateKey: key }).pipe(
           Effect.provideService(Signature.Signature, signature),
         );

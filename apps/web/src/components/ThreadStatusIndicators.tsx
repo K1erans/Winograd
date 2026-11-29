@@ -101,8 +101,10 @@ export function useLinkedThreadPullRequest(
   const supportsLinks = useSupportsMultiplePullRequests(environmentId);
   const current = supportsLinks ? resolveThreadCurrentPullRequestLink(pullRequests ?? []) : null;
   const currentStatus = current === null ? null : linkedPullRequestSnapshotStatus(current);
+
   const fallback =
     current === null ? ((!supportsLinks ? linkedPullRequest : null) ?? branchPullRequest) : null;
+
   // Preserve reference identity so sidebar renders do not touch the summary cache.
   const reference = fallback == null ? null : linkedPullRequestReference(fallback);
   // Mounted for its answers, which land in the shared summary read below.
@@ -114,6 +116,7 @@ export function useLinkedThreadPullRequest(
   const detail = useSharedPullRequestSummary(environmentId, reference);
 
   if (current !== null) return currentStatus;
+
   return detail === null
     ? null
     : {
@@ -138,6 +141,7 @@ export function useThreadDisplayedPullRequest(
 ) {
   const m = useMessages();
   const supportsLinks = useSupportsMultiplePullRequests(environmentId);
+
   const linkedStatus = useLinkedThreadPullRequest(
     environmentId,
     thread?.linkedPullRequest,
@@ -145,10 +149,13 @@ export function useThreadDisplayedPullRequest(
     thread?.pullRequests,
     thread?.branchPullRequest,
   );
+
   const currentLink = supportsLinks
     ? resolveThreadCurrentPullRequestLink(thread?.pullRequests ?? [])
     : null;
+
   const pr = linkedStatus?.pr ?? (currentLink === null ? branchPr : null);
+
   return {
     currentLink,
     badge: supportsLinks ? resolveThreadPullRequestBadge(thread?.pullRequests) : null,
@@ -165,11 +172,13 @@ export function useThreadDisplayedPullRequest(
 
 function linkedPullRequestReference(fallback: ThreadLinkedPullRequest) {
   const host = sourceControlClients.parseChangeRequestUrl(fallback.url)?.link.host;
-  return { ...fallback, ...(host === undefined ? {} : { host }) };
+
+  return host === undefined ? { ...fallback } : { ...fallback, host };
 }
 
 function changeRequestTerminologyForUrl(url: string | undefined) {
   const host = url === undefined ? null : sourceControlClients.findByChangeRequestUrl(url);
+
   return (host ?? sourceControlClients.get(undefined)).changeRequest;
 }
 
@@ -177,21 +186,35 @@ export function linkedPullRequestSnapshotStatus(
   link: ThreadPullRequestLink,
 ): LinkedThreadPullRequestStatus | null {
   const snapshot = link.snapshot;
+
   if (snapshot === null) return null;
+
   const kind = (
     sourceControlClients.findByChangeRequestUrl(link.url) ?? sourceControlClients.get(undefined)
   ).kind;
+
   return {
-    pr: {
-      number: link.number,
-      url: link.url,
-      title: snapshot.title,
-      state: snapshot.state,
-      isDraft: snapshot.isDraft,
-      headRef: snapshot.headBranch,
-      baseRef: snapshot.baseBranch,
-      ...(snapshot.updatedAt === null ? {} : { updatedAt: snapshot.updatedAt }),
-    },
+    pr:
+      snapshot.updatedAt === null
+        ? {
+            number: link.number,
+            url: link.url,
+            title: snapshot.title,
+            state: snapshot.state,
+            isDraft: snapshot.isDraft,
+            headRef: snapshot.headBranch,
+            baseRef: snapshot.baseBranch,
+          }
+        : {
+            number: link.number,
+            url: link.url,
+            title: snapshot.title,
+            state: snapshot.state,
+            isDraft: snapshot.isDraft,
+            headRef: snapshot.headBranch,
+            baseRef: snapshot.baseBranch,
+            updatedAt: snapshot.updatedAt,
+          },
     sourceControlProvider: { kind, name: kind, baseUrl: "" },
   };
 }
@@ -286,12 +309,14 @@ function moreLinkedBadgeLabel(
   }
 }
 
+type PrStatusLabels = { readonly label: string; readonly tooltipLead: string };
+
 function prStatusLabels(
   state: PullRequestBadgeState,
   term: ChangeRequestTermKind,
   number: number,
   resolve: MessageResolver,
-): { readonly label: string; readonly tooltipLead: string } {
+): PrStatusLabels {
   switch (state) {
     case "open":
       return {
@@ -359,8 +384,10 @@ function resolveThreadPullRequestBadgePresentation(
   resolve: MessageResolver = m,
 ): ThreadPullRequestBadgePresentation | null {
   const terminology = changeRequestTerminologyForUrl(url);
+
   if (badge?.kind === "stack") {
     const aggregate = PULL_REQUEST_STATE_PRESENTATION[badge.state];
+
     return {
       Icon: PullRequestGlyph.stack,
       toneClassName: aggregate.toneClassName,
@@ -373,6 +400,7 @@ function resolveThreadPullRequestBadgePresentation(
       text: badge.layers,
     };
   }
+
   if (number === undefined || url === undefined) return null;
 
   const tooltip =
@@ -383,8 +411,10 @@ function resolveThreadPullRequestBadgePresentation(
         number,
       }),
     );
+
   if (badge?.kind === "pull-request" && badge.others > 0) {
     const aggregate = PULL_REQUEST_STATE_PRESENTATION[badge.state];
+
     return {
       Icon: aggregate.Icon,
       toneClassName: aggregate.toneClassName,
@@ -392,6 +422,7 @@ function resolveThreadPullRequestBadgePresentation(
       text: `+${badge.others + 1}`,
     };
   }
+
   return {
     Icon: status?.Icon ?? PullRequestGlyph.pullRequest,
     toneClassName: status?.colorClass ?? "text-muted-foreground",
@@ -423,7 +454,9 @@ export function ThreadPullRequestBadgeControl({
 }) {
   const m = useMessages();
   const presentation = resolveThreadPullRequestBadgePresentation({ badge, number, url, status }, m);
+
   if (presentation === null) return null;
+
   return (
     <PullRequestBadge
       render={render}
@@ -470,11 +503,13 @@ function PullRequestBadge({
         onOpenList();
       }
     : onOpenPullRequest;
+
   const element = opensList ? (
     <button type="button" />
   ) : (
     <a href={url} target="_blank" rel="noopener noreferrer" />
   );
+
   const control = useRender({
     render,
     props: {
@@ -484,6 +519,7 @@ function PullRequestBadge({
       onClick,
     },
   });
+
   return (
     <ThreadLinkBadge
       key={opensList ? "list" : "link"}
@@ -566,6 +602,7 @@ export function LinkedItemsOverflow({
   onShowAll?: (() => void) | undefined;
 }) {
   if (hidden <= 0) return null;
+
   if (!onShowAll) {
     return (
       <div className="px-1 pt-1 text-muted-foreground">
@@ -575,6 +612,7 @@ export function LinkedItemsOverflow({
       </div>
     );
   }
+
   return (
     <Button
       variant="ghost-muted"
@@ -608,16 +646,20 @@ export function ThreadPullRequestsMiniList({
     resolveThreadPullRequestChains,
     pullRequestListLines,
   );
+
   if (lines.length === 0) return null;
+
   return (
     <>
       <ul className="flex flex-col gap-1">
         {lines.slice(0, LINKED_ITEMS_PREVIEW_LIMIT).map((line) => {
           const snapshot = line.link.snapshot;
+
           const presentation =
             snapshot === null
               ? null
               : resolvePullRequestState({ state: snapshot.state, isDraft: snapshot.isDraft });
+
           return (
             <ThreadPullRequestMiniListItem
               key={`${line.link.host}/${line.link.repository}#${line.link.number}`}
@@ -668,6 +710,7 @@ function ThreadPullRequestMiniListItem({
   children?: ReactNode;
 }) {
   const Icon = presentation?.Icon ?? PullRequestGlyph.pullRequest;
+
   const content = (
     <>
       <Icon
@@ -679,6 +722,7 @@ function ThreadPullRequestMiniListItem({
       {children}
     </>
   );
+
   return (
     <li style={{ paddingLeft: `${Math.min(depth, 3) * 0.75}rem` }}>
       {onOpenPullRequest ? (
@@ -707,12 +751,14 @@ export function prStatusIndicator(
   if (!pr) return null;
   const term = changeRequestTermKind(sourceControlClients.get(provider?.kind).changeRequest);
   const state = resolvePullRequestState({ state: pr.state, isDraft: pr.isDraft === true }, resolve);
+
   const { label, tooltipLead } = prStatusLabels(
     pr.state === "open" && pr.isDraft === true ? "draft" : pr.state,
     term,
     pr.number,
     resolve,
   );
+
   return {
     label,
     colorClass: state.toneClassName,
@@ -733,6 +779,7 @@ export function ChangeRequestStatusIcon({
   readonly className?: string | undefined;
 }) {
   const presentation = resolvePullRequestState({ state, isDraft });
+
   return <presentation.Icon className={className} />;
 }
 
@@ -753,9 +800,11 @@ export function resolveDisplayedThreadPr(input: {
   linkedPullRequestStatus?: LinkedThreadPullRequestStatus | null | undefined;
 }): ThreadPr | null {
   const { threadBranch, gitStatus, linkedPullRequest, linkedPullRequestStatus } = input;
+
   if (linkedPullRequest != null) {
     return linkedPullRequestStatus?.pr ?? null;
   }
+
   if (
     threadBranch !== null &&
     gitStatus !== null &&
@@ -775,9 +824,11 @@ export function resolveDisplayedThreadPrProvider(input: {
   linkedPullRequestStatus?: LinkedThreadPullRequestStatus | null | undefined;
 }): VcsStatusResult["sourceControlProvider"] | undefined {
   const { gitStatus, linkedPullRequest, linkedPullRequestStatus } = input;
+
   if (linkedPullRequest != null) {
     return linkedPullRequestStatus?.sourceControlProvider;
   }
+
   if (resolveDisplayedThreadPr(input) !== null) {
     return gitStatus?.sourceControlProvider;
   }
@@ -792,6 +843,7 @@ export function terminalStatusFromRunningIds(
   if (runningTerminalIds.length === 0) {
     return null;
   }
+
   return {
     label: resolve(msg("Terminal process running")),
     colorClass: "text-teal-600 dark:text-teal-300/90",
@@ -821,12 +873,15 @@ export function ThreadTerminalStatusButton({
   const gt = useGT();
   const messages = useMessages();
   const terminalId = terminalIds[0];
+
   if (terminalId === undefined) return null;
   const status = terminalStatusFromRunningIds(terminalIds, messages);
+
   const label = gt(
     "{count, plural, one {{count} terminal process running. Open terminal} other {{count} terminal processes running. Open terminal}}",
     { count: terminalIds.length },
   );
+
   return (
     <SharedTooltipTrigger
       render={
@@ -867,6 +922,7 @@ function ThreadStatusLabel({
 }) {
   const m = useMessages();
   const label = m(status.label);
+
   if (compact) {
     return (
       <SharedTooltipTrigger
@@ -913,18 +969,23 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
   const gt = useGT();
   const m = useMessages();
   const { leaseLiveStatus, rowRef } = useSidebarRowSubscriptionLease(false);
+
   // A new ref callback would detach and reattach the row, and each reattach sets lease state.
   const statusRef = useStableCallback((node: HTMLSpanElement | null) =>
     rowRef(node?.parentElement ?? null),
   );
+
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+
   const localLastVisitedAt = useUiStateStore(
     (state) => state.threadLastVisitedAtById[scopedThreadKey(threadRef)],
   );
+
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
   const threadProject = useProject(scopeProjectRef(thread.environmentId, thread.projectId));
   const threadProjectCwd = threadProject?.workspaceRoot ?? null;
   const gitCwd = thread.worktreePath ?? threadProjectCwd;
+
   const linkedPullRequest = useLinkedThreadPullRequest(
     thread.environmentId,
     thread.linkedPullRequest,
@@ -932,6 +993,7 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     thread.pullRequests,
     thread.branchPullRequest,
   );
+
   const gitStatus = useEnvironmentQuery(
     leaseLiveStatus &&
       thread.linkedPullRequest == null &&
@@ -943,22 +1005,27 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
         })
       : null,
   );
+
   const visibleGitStatus = useRetainedValue(
     JSON.stringify([thread.environmentId, gitCwd]),
     gitStatus.data,
   );
+
   const displayedPrInput = {
     threadBranch: thread.branch,
     gitStatus: visibleGitStatus,
     linkedPullRequest: thread.linkedPullRequest,
     linkedPullRequestStatus: linkedPullRequest,
   };
+
   const pr = linkedPullRequest?.pr ?? resolveDisplayedThreadPr(displayedPrInput);
+
   const prStatus = prStatusIndicator(
     pr,
     linkedPullRequest?.sourceControlProvider ?? resolveDisplayedThreadPrProvider(displayedPrInput),
     m,
   );
+
   const threadStatus = resolveThreadStatusPill({
     thread: {
       ...thread,
@@ -967,6 +1034,7 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
   });
 
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
+
   const pendingLink =
     pr === null && supportsMultiplePullRequests
       ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
@@ -1016,17 +1084,21 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
 export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSummary }) {
   const gt = useGT();
   const m = useMessages();
+
   const runningTerminalIds = useThreadRunningTerminalIds({
     environmentId: thread.environmentId,
     threadId: thread.id,
   });
+
   const environment = useEnvironment(thread.environmentId);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const isRemoteThread = thread.environmentId !== primaryEnvironmentId;
   const remoteEnvLabel = environment?.label ?? null;
+
   const threadEnvironmentLabel = isRemoteThread
     ? (remoteEnvLabel ?? gt("Remote", { $context: "machine location" }))
     : null;
+
   const remoteMachine = resolveEnvironmentMachineKind(environment?.serverConfig ?? null);
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, m);
 
@@ -1100,6 +1172,7 @@ export function ThreadSearchPullRequestNumber({
 }) {
   const matched = pullRequestMatchesSearchQuery(thread, query);
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
+
   const linked = useLinkedThreadPullRequest(
     thread.environmentId,
     thread.linkedPullRequest,
@@ -1107,15 +1180,21 @@ export function ThreadSearchPullRequestNumber({
     thread.pullRequests,
     thread.branchPullRequest,
   );
+
   const m = useMessages();
+
   if (!matched) return null;
+
   const badge = supportsMultiplePullRequests
     ? resolveThreadPullRequestBadge(thread.pullRequests)
     : null;
+
   const current = supportsMultiplePullRequests
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
+
   const pr = linked?.pr ?? null;
+
   // Stored references already carry a number, so the badge shows before PR details load.
   const stored =
     current ??
@@ -1123,6 +1202,7 @@ export function ThreadSearchPullRequestNumber({
       (reference) =>
         reference != null && pullRequestMatchesSearchQuery({ linkedPullRequest: reference }, query),
     );
+
   const presentation = resolveThreadPullRequestBadgePresentation(
     {
       badge,
@@ -1132,8 +1212,10 @@ export function ThreadSearchPullRequestNumber({
     },
     m,
   );
+
   if (presentation === null) return null;
   const aggregate = badge !== null && (badge.kind === "stack" || badge.others > 0);
+
   const state = aggregate
     ? badge.state
     : pr === null
@@ -1141,6 +1223,7 @@ export function ThreadSearchPullRequestNumber({
       : pr.state === "open" && pr.isDraft
         ? "draft"
         : pr.state;
+
   return (
     <span
       aria-label={presentation.label}

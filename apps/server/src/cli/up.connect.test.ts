@@ -18,11 +18,15 @@ import { upCommand } from "./up.ts";
 // T3 Connect's flows run only in builds with its public config, and they call
 // the relay; this file swaps in the link and unlink steps.
 const events = vi.hoisted((): Array<string> => []);
+
 // The CLI link marker, kept in memory instead of the secret store.
-const link = vi.hoisted(() => ({
-  desired: false,
-  mode: "managed" as "managed" | "publish_only",
-}));
+interface CliLinkMarker {
+  desired: boolean;
+  mode: "managed" | "publish_only";
+}
+
+const link = vi.hoisted((): CliLinkMarker => ({ desired: false, mode: "managed" }));
+
 vi.mock("../cloud/CliState.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../cloud/CliState.ts")>()),
   readCliDesiredCloudLink: Effect.sync(() => link.desired),
@@ -33,12 +37,15 @@ vi.mock("../cloud/CliState.ts", async (importOriginal) => ({
       link.mode = mode;
     }),
 }));
+
 vi.mock("../cloud/publicConfig.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../cloud/publicConfig.ts")>()),
   hasCloudPublicConfig: true,
 }));
+
 vi.mock("./connect.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./connect.ts")>();
+
   return {
     ...actual,
     linkEnvironmentForConnect: () =>
@@ -46,12 +53,14 @@ vi.mock("./connect.ts", async (importOriginal) => {
         events.push("link");
         link.desired = true;
         link.mode = "managed";
+
         return { identity: "me@example.com" } as const;
       }),
     disconnectCloud: () =>
       Effect.sync(() => {
         events.push("unlink");
         link.desired = false;
+
         return { status: "succeeded" } as const;
       }),
   };
@@ -76,6 +85,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-up-connect-test-" });
         yield* fs.writeFileString(`${baseDir}/service.env`, "T3CODE_LAN=false\n");
+
         const status = {
           supported: true,
           installed: true,
@@ -83,6 +93,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           unitPath: "/home/me/.config/systemd/user/t3code.service",
           logPath: "/home/me/.t3/userdata/logs/boot-service.log",
         };
+
         vi.spyOn(BootService, "layer").mockReturnValue(
           Layer.succeed(
             BootService.BootService,
@@ -171,7 +182,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           Effect.flip,
         );
 
-        expect(error).toMatchObject({ _tag: "BootServiceOtherBaseDirError" });
+        expect(error).toHaveProperty("_tag", "BootServiceOtherBaseDirError");
         expect(events).toEqual([]);
         expect(link).toEqual({ desired: false, mode: "managed" });
       }),

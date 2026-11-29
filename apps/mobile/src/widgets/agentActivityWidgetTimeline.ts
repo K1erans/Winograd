@@ -4,6 +4,7 @@ import { msg } from "gt-react-native";
 import { m, type MessageResolver } from "../i18n/messages";
 
 import type { AgentActivityProps, AgentActivityText } from "./AgentActivity";
+import { Match } from "effect";
 
 // The widget only refreshes while the app is open, so after this long it stops
 // claiming an agent is still working. Matches the Live Activity's stale date.
@@ -70,26 +71,31 @@ export function agentActivityWidgetTimeline(
   resolve: MessageResolver = m,
 ) {
   const updatedAt = new Date(now).toISOString();
+
   if (source.kind !== "snapshot" || !source.aggregate) {
     const props: AgentActivityProps = {
       text: agentActivityText(0, resolve),
       title: "Winograd",
-      subtitle:
-        source.kind === "signed-out"
-          ? resolve(msg("Sign in to {product} to see agents", { product: "T3 Connect" }))
-          : source.kind === "unavailable"
-            ? resolve(msg("Couldn't reach {product}", { product: "T3 Connect" }))
-            : source.kind === "loading"
-              ? resolve(msg("Loading agents…"))
-              : resolve(msg("No active agents")),
+      subtitle: Match.value(source.kind).pipe(
+        Match.when("signed-out", () =>
+          resolve(msg("Sign in to {product} to see agents", { product: "T3 Connect" })),
+        ),
+        Match.when("unavailable", () =>
+          resolve(msg("Couldn't reach {product}", { product: "T3 Connect" })),
+        ),
+        Match.when("loading", () => resolve(msg("Loading agents…"))),
+        Match.orElse(() => resolve(msg("No active agents"))),
+      ),
       activeCount: 0,
       updatedAt,
       activities: [],
     };
+
     return [{ date: new Date(now), props }];
   }
 
   const { aggregate } = source;
+
   const props: AgentActivityProps = {
     text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), resolve),
     title: aggregate.title,
@@ -98,12 +104,15 @@ export function agentActivityWidgetTimeline(
     updatedAt: aggregate.updatedAt,
     activities: aggregate.activities,
   };
+
   const hasInFlightRows = props.activities.some(
     (row) => row.phase !== "completed" && row.phase !== "failed",
   );
+
   if (!hasInFlightRows) {
     return [{ date: new Date(now), props }];
   }
+
   const staleProps: AgentActivityProps = {
     ...props,
     activities: props.activities.map((row) =>
@@ -112,6 +121,7 @@ export function agentActivityWidgetTimeline(
         : { ...row, phase: "stale", status: resolve(msg("Out of date")) },
     ),
   };
+
   return [
     { date: new Date(now), props },
     { date: new Date(now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS), props: staleProps },

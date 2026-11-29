@@ -22,6 +22,7 @@ export const receiveProviderAuthCallback = DesktopIpc.makeIpcMethod({
     const windows = yield* ElectronWindow.ElectronWindow;
     const context = yield* Effect.context<ElectronShell.ElectronShell>();
     const runPromise = Effect.runPromiseWith(context);
+
     const callbackUrl = yield* Effect.tryPromise({
       try: (signal) =>
         receiveCodexAuthCallback(
@@ -36,8 +37,11 @@ export const receiveProviderAuthCallback = DesktopIpc.makeIpcMethod({
             "Could not receive ChatGPT sign-in on this computer. Try again or paste the redirect URL.",
         }),
     });
+
     const window = yield* windows.currentMainOrFirst;
+
     if (Option.isSome(window)) yield* windows.reveal(window.value);
+
     return callbackUrl;
   }),
 });

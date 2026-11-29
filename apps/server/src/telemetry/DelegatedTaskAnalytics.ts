@@ -17,6 +17,18 @@ import { crossProvider, providerDimensions } from "./ProviderDimensions.ts";
 
 type SubagentEvent = Extract<OrchestrationV2DomainEvent, { readonly type: "subagent.updated" }>;
 
+// A type alias, not an interface, so it stays assignable to the analytics property bag.
+type DelegatedTaskFinishedProperties = {
+  status: SubagentEvent["payload"]["status"];
+  callerProvider: string;
+  callerModel?: string;
+  targetProvider: string;
+  targetModel?: string;
+  crossProvider?: boolean;
+  completionWake?: NonNullable<SubagentEvent["payload"]["completionWake"]>;
+  durationSeconds?: number;
+};
+
 const FINAL_STATUSES: ReadonlySet<string> = new Set([
   "completed",
   "failed",
@@ -35,19 +47,25 @@ const make = Effect.gen(function* () {
   const onSubagent = Effect.fnUntraced(
     function* (event: SubagentEvent) {
       const task = event.payload;
+
       if (task.origin !== "app_owned" || !FINAL_STATUSES.has(task.status)) return;
+
       if (reported.has(task.id)) return;
       const parent = yield* orchestrator.getThreadShell(task.threadId);
       const providers = yield* registry.getProviders;
+
       const parentDimensions =
         parent === null
           ? { provider: "unknown" }
           : providerDimensions(providers, parent.modelSelection);
+
       const child = providerDimensions(providers, {
         instanceId: task.providerInstanceId,
         model: task.model ?? "",
       });
+
       const cross = crossProvider(parentDimensions.provider, child.provider);
+
       const durationSeconds =
         task.startedAt !== null && task.completedAt !== null
           ? Math.max(
@@ -59,16 +77,24 @@ const make = Effect.gen(function* () {
               ),
             )
           : undefined;
-      yield* analytics.record("mcp.delegated_task.finished", {
+
+      const properties: DelegatedTaskFinishedProperties = {
         status: task.status,
         callerProvider: parentDimensions.provider,
-        ...(parentDimensions.model === undefined ? {} : { callerModel: parentDimensions.model }),
         targetProvider: child.provider,
-        ...(child.model === undefined ? {} : { targetModel: child.model }),
-        ...(cross === undefined ? {} : { crossProvider: cross }),
-        ...(task.completionWake === undefined ? {} : { completionWake: task.completionWake }),
-        ...(durationSeconds === undefined ? {} : { durationSeconds }),
-      });
+      };
+
+      if (parentDimensions.model !== undefined) properties.callerModel = parentDimensions.model;
+
+      if (child.model !== undefined) properties.targetModel = child.model;
+
+      if (cross !== undefined) properties.crossProvider = cross;
+
+      if (task.completionWake !== undefined) properties.completionWake = task.completionWake;
+
+      if (durationSeconds !== undefined) properties.durationSeconds = durationSeconds;
+
+      yield* analytics.record("mcp.delegated_task.finished", properties);
       // Only after recording: a failed lookup leaves the next final update to report it.
       reported.add(task.id);
     },

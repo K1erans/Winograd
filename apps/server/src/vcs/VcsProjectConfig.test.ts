@@ -5,6 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 
 import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 
@@ -19,9 +20,11 @@ describe("VcsProjectConfig", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const root = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-vcs-config-test-",
         });
+
         const configDir = path.join(root, ".t3code");
         const nested = path.join(root, "packages", "app");
         yield* fileSystem.makeDirectory(configDir, { recursive: true });
@@ -42,6 +45,7 @@ describe("VcsProjectConfig", () => {
   it.layer(layerTest)("continues to parent configs after a candidate inspect failure", (it) => {
     it.effect("logs the failed candidate and returns the parent config", () => {
       const messages: unknown[] = [];
+
       const logger = Logger.make<unknown, void>(({ message }) => {
         messages.push(message);
       });
@@ -49,9 +53,11 @@ describe("VcsProjectConfig", () => {
       return Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const root = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-vcs-config-test-",
         });
+
         const configDir = path.join(root, ".t3code");
         const cwd = path.join(root, "invalid\0child");
         yield* fileSystem.makeDirectory(configDir, { recursive: true });
@@ -65,6 +71,7 @@ describe("VcsProjectConfig", () => {
 
         assert.equal(kind, "jj");
         const failedCandidate = path.join(cwd, ".t3code", "vcs.json");
+        // SAFETY: the logger records each call's message arguments as an array.
         const [error] = messages[0] as ReadonlyArray<unknown>;
         assert.instanceOf(error, VcsProjectConfig.VcsProjectConfigError);
         assert.equal(
@@ -75,7 +82,6 @@ describe("VcsProjectConfig", () => {
           operation: "inspect",
           cwd,
           configPath: failedCandidate,
-          _tag: "VcsProjectConfigError",
         });
       }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
     });
@@ -84,6 +90,7 @@ describe("VcsProjectConfig", () => {
   it.layer(layerTest)("falls back to auto when config JSON is malformed", (it) => {
     it.effect("returns auto and logs the failed operation and path", () => {
       const messages: unknown[] = [];
+
       const logger = Logger.make<unknown, void>(({ message }) => {
         messages.push(message);
       });
@@ -91,9 +98,11 @@ describe("VcsProjectConfig", () => {
       return Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const root = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-vcs-config-test-",
         });
+
         const configDir = path.join(root, ".t3code");
         yield* fileSystem.makeDirectory(configDir, { recursive: true });
         yield* fileSystem.writeFileString(path.join(configDir, "vcs.json"), "{not json");
@@ -102,18 +111,18 @@ describe("VcsProjectConfig", () => {
         const kind = yield* config.resolveKind({ cwd: root });
 
         assert.equal(kind, "auto");
+        // SAFETY: the logger records each call's message arguments as an array.
         const [error] = messages[0] as ReadonlyArray<unknown>;
         assert.instanceOf(error, VcsProjectConfig.VcsProjectConfigError);
         assert.equal(
           error.message,
           "Failed to decode VCS project config at " + path.join(configDir, "vcs.json") + ".",
         );
-        assert.deepInclude(error.cause, { _tag: "SchemaError" });
+        assert(Predicate.isTagged(error.cause, "SchemaError"));
         assert.deepInclude(error, {
           operation: "decode",
           cwd: root,
           configPath: path.join(configDir, "vcs.json"),
-          _tag: "VcsProjectConfigError",
         });
       }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
     });

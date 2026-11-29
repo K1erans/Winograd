@@ -47,9 +47,25 @@ const ModelCatalogEntry = Schema.Struct({
     ),
   ),
 });
+
 const decodeModelList = Schema.decodeUnknownEffect(
   Schema.Struct({ providerId: Schema.String, models: Schema.Array(ModelCatalogEntry) }),
 );
+
+interface MutableModelOptionItem {
+  id: MuseReasoningEffort;
+  label: string;
+  isDefault?: true;
+  description?: string;
+}
+
+interface MutableDiscoverHostOptions {
+  binaryPath: string;
+  environment?: NodeJS.ProcessEnv;
+  cwd?: string;
+  readOnly: boolean;
+  startupTimeoutMs: number;
+}
 
 export function museModelCapabilities(
   model?: Pick<
@@ -61,7 +77,9 @@ export function museModelCapabilities(
   const efforts = (reported ? model.variants : FALLBACK_EFFORTS).filter(isMuseReasoningEffort);
   const preferredDefault = reported ? model?.defaultReasoningEffort : FALLBACK_DEFAULT_EFFORT;
   const defaultValue = efforts.find((tier) => tier === preferredDefault) ?? efforts[0];
+
   if (!defaultValue) return createModelCapabilities({ optionDescriptors: [] });
+
   return createModelCapabilities({
     optionDescriptors: [
       {
@@ -73,12 +91,17 @@ export function museModelCapabilities(
           const description = model?.reasoningEffortVariants?.find(
             (variant) => variant.tier === id,
           )?.description;
-          return {
+
+          const option: MutableModelOptionItem = {
             id,
             label: REASONING_EFFORT_LABELS[id],
-            ...(id === defaultValue ? { isDefault: true } : {}),
-            ...(description ? { description } : {}),
           };
+
+          if (id === defaultValue) option.isDefault = true;
+
+          if (description) option.description = description;
+
+          return option;
         }),
       },
     ],
@@ -90,11 +113,14 @@ export function resolveMuseReasoningEffort(
   effort: string | undefined,
 ): string | undefined {
   if (!capabilities) return effort;
+
   const descriptor = getProviderOptionDescriptors({
     caps: capabilities,
     selections: effort ? [{ id: "reasoningEffort", value: effort }] : undefined,
   }).find((descriptor) => descriptor.id === "reasoningEffort");
+
   if (descriptor?.type !== "select") return undefined;
+
   return descriptor.options.find((option) => option.id === descriptor.currentValue)?.id;
 }
 
@@ -108,37 +134,45 @@ export const discoverMuseModels = Effect.fn("discoverMuseModels")(function* (
   cwd?: string,
   createHost: typeof createMuseSdkHost = createMuseSdkHost,
 ) {
+  const hostOptions: MutableDiscoverHostOptions = {
+    binaryPath: settings.binaryPath,
+    readOnly: true,
+    startupTimeoutMs: resolveMuseStartupTimeoutMs(environment),
+  };
+
+  if (environment) hostOptions.environment = environment;
+
+  if (cwd) hostOptions.cwd = cwd;
+
   const host = yield* Effect.acquireRelease(
-    createMuseSdkHostEffect(
-      {
-        binaryPath: settings.binaryPath,
-        ...(environment ? { environment } : {}),
-        ...(cwd ? { cwd } : {}),
-        readOnly: true,
-        startupTimeoutMs: resolveMuseStartupTimeoutMs(environment),
-      },
-      createHost,
-    ),
+    createMuseSdkHostEffect(hostOptions, createHost),
     (host: MuseSdkHost) => Effect.promise(() => host.close()),
     { interruptible: true },
   );
+
   const result = yield* Effect.tryPromise({
     try: () => host.connection.request("model/list", {}),
     catch: (cause) => new MuseSdkError({ operation: "model/list", cause }),
   });
+
   const catalog = yield* decodeModelList(result);
+
   if (catalog.providerId !== "meta") {
     return yield* new MuseCatalogError({ detail: "Muse returned a catalog for another provider." });
   }
+
   const seen = new Set<string>();
+
   return catalog.models.flatMap((model): ServerProviderModel[] => {
     if (model.providerId !== "meta" || seen.has(model.modelId)) return [];
     seen.add(model.modelId);
     const label = model.displayLabel.trim() || model.modelId;
+
     const name =
       label === model.modelId && label.startsWith("muse-")
         ? label.replaceAll("-", " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase())
         : label;
+
     return [
       {
         slug: model.modelId,

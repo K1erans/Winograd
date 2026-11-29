@@ -23,7 +23,7 @@ export interface DeviceShapeProfile {
   };
 }
 
-export const IOS_PHONE_SHAPE: DeviceShapeProfile = {
+export const IOS_PHONE_PROFILE: DeviceShapeProfile = {
   id: "ios-phone",
   bezel: 0.055,
   bodyRadius: 0.15,
@@ -49,7 +49,7 @@ export const IOS_PHONE_SHAPE: DeviceShapeProfile = {
   },
 };
 
-export const IOS_TABLET_SHAPE: DeviceShapeProfile = {
+export const IOS_TABLET_PROFILE: DeviceShapeProfile = {
   id: "ios-tablet",
   bezel: 0.065,
   bodyRadius: 0.105,
@@ -72,7 +72,7 @@ export const IOS_TABLET_SHAPE: DeviceShapeProfile = {
   },
 };
 
-export const ANDROID_PHONE_SHAPE: DeviceShapeProfile = {
+export const ANDROID_PHONE_PROFILE: DeviceShapeProfile = {
   id: "android-phone",
   bezel: 0.035,
   bodyRadius: 0.115,
@@ -97,8 +97,8 @@ export const ANDROID_PHONE_SHAPE: DeviceShapeProfile = {
   },
 };
 
-const ANDROID_TABLET_SHAPE: DeviceShapeProfile = {
-  ...IOS_TABLET_SHAPE,
+const ANDROID_TABLET_PROFILE: DeviceShapeProfile = {
+  ...IOS_TABLET_PROFILE,
   id: "android-tablet",
   backColor: 0x697b80,
 };
@@ -112,11 +112,12 @@ export function resolveDeviceShape(options: {
   const namedTablet = /\b(ipad|tablet)\b/i.test(name);
   const namedPhone = /\b(iphone|phone)\b/i.test(name);
   const tablet = namedTablet || (!namedPhone && options.portraitAspect >= 0.6);
+
   return options.platform === "ios"
     ? tablet
-      ? IOS_TABLET_SHAPE
-      : IOS_PHONE_SHAPE
+      ? IOS_TABLET_PROFILE
+      : IOS_PHONE_PROFILE
     : tablet
-      ? ANDROID_TABLET_SHAPE
-      : ANDROID_PHONE_SHAPE;
+      ? ANDROID_TABLET_PROFILE
+      : ANDROID_PHONE_PROFILE;
 }

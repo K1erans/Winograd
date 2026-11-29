@@ -50,8 +50,10 @@ export function assertClaudeBackgroundTaskWakeOutput(
 
   const creators = projection.runs.map((run) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+
     return `${message?.createdBy}:${message?.creationSource}`;
   });
+
   assert.deepEqual(creators, ["user:web", "agent:provider", "user:web"]);
   const wakeMessage = projection.messages.find((message) => message.id === wakeRun?.userMessageId);
   assert.equal(wakeMessage?.text, WAKE_SUMMARY);
@@ -61,12 +63,14 @@ export function assertClaudeBackgroundTaskWakeOutput(
       event.type === "provider-thread.updated" &&
       event.payload.pendingBackgroundTasks?.some((task) => task.taskId === BACKGROUND_TASK_ID),
   );
+
   const clearedIndex = result.domainEvents.findIndex(
     (event, index) =>
       index > rosterIndex &&
       event.type === "provider-thread.updated" &&
       (event.payload.pendingBackgroundTasks?.length ?? 0) === 0,
   );
+
   assert.isAtLeast(rosterIndex, 0, "the running background task must reach the roster");
   assert.isAbove(clearedIndex, rosterIndex, "the completed task must leave the roster");
   assert.deepEqual(projection.providerThreads[0]?.pendingBackgroundTasks ?? [], []);
@@ -76,6 +80,7 @@ export function assertClaudeBackgroundTaskWakeOutput(
       event.type === "provider-thread.updated" ? (event.payload.pendingBackgroundTasks ?? []) : [],
     )
     .find((task) => task.taskId === BACKGROUND_TASK_ID);
+
   assert.deepEqual(rosterTask, {
     taskId: BACKGROUND_TASK_ID,
     description: "Background sleep test",

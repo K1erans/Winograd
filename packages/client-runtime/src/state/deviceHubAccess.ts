@@ -25,9 +25,11 @@ export const mintMediaTicket = Effect.fn("clientRuntime.state.mintMediaTicket")(
   prepared: PreparedConnection,
 ) {
   const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+
   const remoteAuthorization = yield* Effect.serviceOption(
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
   );
+
   return yield* executeAuthenticatedEnvironmentHttpRequest({
     prepared,
     signer,
@@ -48,10 +50,13 @@ export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDevi
   }): Effect.fn.Return<DeviceHubAccess, RemoteEnvironmentRequestError, HttpClient.HttpClient> {
     const httpBase = environmentEndpointUrl(input.prepared.httpBaseUrl, input.hubBasePath);
     const wsBase = httpBase.replace(/^http/, "ws");
+
     if (input.prepared.httpAuthorization === null) {
       return { httpBase, wsBase, query: {}, credentials: true };
     }
+
     const ticket = yield* mintMediaTicket(input.prepared);
+
     return {
       httpBase,
       wsBase,

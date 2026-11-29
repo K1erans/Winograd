@@ -17,7 +17,9 @@ export function brokenVersionDetail(input: {
   readonly action?: string;
 }): string | undefined {
   if (input.advisory?.status !== "broken") return undefined;
+
   const target =
     input.advisory.recommendedVersion ?? input.advisory.recommendedRange ?? "a newer version";
+
   return `${input.name} ${input.version} does not work with this Winograd release. ${input.action ?? `Update ${input.name}`} to ${target}, then retry.`;
 }

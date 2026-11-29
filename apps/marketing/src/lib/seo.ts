@@ -13,15 +13,13 @@ export const OFFICIAL_PROFILES = [
   "https://discord.gg/jn4EGJjrvv",
 ] as const;
 
-export type JsonLd = Record<string, unknown>;
-
 const ORGANIZATION_ID = `${SITE_ORIGIN}/#organization`;
 const WEBSITE_ID = `${SITE_ORIGIN}/#website`;
 const SOFTWARE_ID = `${SITE_ORIGIN}/#software`;
 
 export const absoluteUrl = (pathname: string): string => new URL(pathname, SITE_ORIGIN).href;
 
-export const organizationJsonLd = (): JsonLd => ({
+export const organizationJsonLd = () => ({
   "@type": "Organization",
   "@id": ORGANIZATION_ID,
   name: "T3 Tools Inc",
@@ -30,7 +28,7 @@ export const organizationJsonLd = (): JsonLd => ({
   sameAs: ["https://github.com/pingdotgg"],
 });
 
-export const websiteJsonLd = (): JsonLd => ({
+export const websiteJsonLd = () => ({
   "@type": "WebSite",
   "@id": WEBSITE_ID,
   name: SITE_NAME,
@@ -38,7 +36,7 @@ export const websiteJsonLd = (): JsonLd => ({
   publisher: { "@id": ORGANIZATION_ID },
 });
 
-export const softwareJsonLd = (description: string): JsonLd => ({
+export const softwareJsonLd = (description: string) => ({
   "@type": "SoftwareApplication",
   "@id": SOFTWARE_ID,
   name: SITE_NAME,
@@ -54,7 +52,7 @@ export const softwareJsonLd = (description: string): JsonLd => ({
   sameAs: [...OFFICIAL_PROFILES],
 });
 
-export const breadcrumbJsonLd = (items: ReadonlyArray<{ name: string; path: string }>): JsonLd => ({
+export const breadcrumbJsonLd = (items: ReadonlyArray<{ name: string; path: string }>) => ({
   "@type": "BreadcrumbList",
   itemListElement: items.map((item, index) => ({
     "@type": "ListItem",
@@ -63,6 +61,12 @@ export const breadcrumbJsonLd = (items: ReadonlyArray<{ name: string; path: stri
     item: absoluteUrl(item.path),
   })),
 });
+
+export type JsonLd =
+  | ReturnType<typeof organizationJsonLd>
+  | ReturnType<typeof websiteJsonLd>
+  | ReturnType<typeof softwareJsonLd>
+  | ReturnType<typeof breadcrumbJsonLd>;
 
 export const jsonLdGraph = (nodes: ReadonlyArray<JsonLd>): string =>
   // `<` is escaped so page text inside the graph can never close the script tag.

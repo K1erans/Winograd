@@ -2,10 +2,12 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 const Label = Schema.String.check(Schema.isMaxLength(256));
+
 const Count = Schema.Number.check(
   Schema.isInt(),
   Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
 );
+
 export const Summary = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
   recordedAt: Count,

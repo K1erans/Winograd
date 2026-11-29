@@ -11,6 +11,7 @@ function setup() {
   const onSubmit = vi.fn();
   const preparations: Array<(success: boolean) => void> = [];
   const onPasteImages = () => new Promise<boolean>((resolve) => preparations.push(resolve));
+
   function Probe() {
     const current = useSubmitAfterNativeImages({
       draftKey: "draft",
@@ -21,13 +22,17 @@ function setup() {
         if (!blocked) onSubmit(action);
       },
     });
+
     useLayoutEffect(() => {
       queue = current;
     });
+
     return null;
   }
+
   const render = () => act(() => root.render(<Probe />));
   render();
+
   return {
     get queue() {
       return queue!;

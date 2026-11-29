@@ -29,6 +29,7 @@ const thread: PullRequestReviewThread = {
 
 it("leaves IME keys in a review reply to the composition", async () => {
   const onReply = vi.fn(async () => true);
+
   await using screen = await render(
     <ReviewThreadCard
       thread={thread}
@@ -48,13 +49,16 @@ it("leaves IME keys in a review reply to the composition", async () => {
       onReacted={() => {}}
     />,
   );
+
   const heard: Array<{ key: string; consumed: boolean }> = [];
+
   using _observer = {
     [Symbol.dispose]: registerCommands(
       {},
       { observe: (event, consumed) => heard.push({ key: event.key, consumed }) },
     ),
   };
+
   const reply = () => screen.getByRole("textbox", { name: "Reply to this conversation" });
   await screen.getByRole("button", { name: "Reply", exact: true }).click();
   await reply().fill("Draft");
@@ -66,12 +70,14 @@ it("leaves IME keys in a review reply to the composition", async () => {
       { key: "Enter", metaKey: true },
     ]) {
       const label = JSON.stringify({ ...keys, ...composing });
+
       const event = new KeyboardEvent("keydown", {
         ...keys,
         ...composing,
         bubbles: true,
         cancelable: true,
       });
+
       await act(() => reply().element().dispatchEvent(event));
       expect(event.defaultPrevented, label).toBe(false);
       // The pull requests page leaves on an Escape nothing consumed.
@@ -79,6 +85,7 @@ it("leaves IME keys in a review reply to the composition", async () => {
       await expect.element(reply()).toHaveValue("Draft");
     }
   }
+
   expect(onReply).not.toHaveBeenCalled();
 
   await userEvent.keyboard("{Escape}");
@@ -93,6 +100,7 @@ it("leaves IME keys in a review reply to the composition", async () => {
 
 it("Escape cancels a review reply without closing the right panel sheet", async () => {
   const onCloseSheet = vi.fn();
+
   await using _screen = await render(
     <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
       <ReviewThreadCard
@@ -114,6 +122,8 @@ it("Escape cancels a review reply without closing the right panel sheet", async 
       />
     </RightPanelSheet>,
   );
+
+  // SAFETY: the locator matched a button by role, which is an HTML element.
   await act(() =>
     (page.getByRole("button", { name: "Reply", exact: true }).element() as HTMLElement).focus(),
   );
@@ -131,12 +141,14 @@ it("Escape cancels a review reply without closing the right panel sheet", async 
 
 it("renders the outdated label in the UI language", async () => {
   const translations = await getTranslationsSnapshot("de");
+
   using _locale = {
     [Symbol.dispose]() {
       // GTProvider leaves its locale in a cookie; this sets it back to English.
       initializeI18n(() => {});
     },
   };
+
   await using screen = await render(
     <GTProvider locale="de" translations={translations}>
       <ReviewThreadCard

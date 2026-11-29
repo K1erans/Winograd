@@ -153,6 +153,7 @@ describe("typing immediately before an intercepted paste", () => {
       { eventCount: 1, value: "typed", selection: { start: 5, end: 5 } },
       { eventCount: 2, value: "typed", selection: { start: 0, end: 5 } },
     ];
+
     expect(resolveComposerControlledEventCount("typed", { start: 5, end: 5 }, 2, snapshots)).toBe(
       1,
     );

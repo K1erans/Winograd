@@ -19,11 +19,13 @@ const resolved = await Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
   const scripts = yield* path.fromFileUrl(new URL(".", import.meta.url));
   const home = path.resolve(scripts, "../.t3/scenarios");
+
   // A pooled device reaches this machine over the tailnet, not localhost.
   const host = yield* run("tailscale", ["ip", "-4"]).pipe(
     Effect.map((result) => result.stdout.trim().split("\n")[0] ?? ""),
     Effect.orElseSucceed(() => ""),
   );
+
   return {
     node: yield* HostProcess.ExecutablePath,
     scripts,
@@ -47,11 +49,13 @@ const resolved = await Effect.gen(function* () {
 }).pipe(Effect.provide(NodeServices.layer), Effect.runPromise);
 
 export const APP_DIR = resolved.appDir;
+
 /** T3 homes only scenarios use, recreated on every run. `.t3` is gitignored. */
 export const T3_HOME = resolved.home;
 export const MOBILE_T3_HOME = `${T3_HOME}-mobile`;
 export const MOBILE = resolved.mobile;
 const startApp = resolved.startApp;
+
 /**
  * The one address e2e opens the web app at and the app is told to bind. Never `localhost`: the
  * runner and the app can resolve that name to different addresses.
@@ -68,18 +72,22 @@ const simlock = (device: string): DeviceProvider => {
   ) {
     const daemonBaseUrl = env.SIMLOCK_AGENT_DEVICE_URL;
     const daemonAuthToken = env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
+
     if (daemonBaseUrl === undefined || daemonAuthToken === undefined) {
       return yield* new ScenarioError({
         message: "SIMLOCK_AGENT_DEVICE_URL and AGENT_DEVICE_DAEMON_AUTH_TOKEN are not set.",
       });
     }
+
     return { daemonBaseUrl, daemonAuthToken };
   });
+
   const call = <A>(description: string, request: () => Promise<A>) =>
     Effect.tryPromise({
       try: request,
       catch: (cause) => new ScenarioError({ message: `${description}: ${String(cause)}` }),
     });
+
   const acquire = Effect.fn("simlock.acquire")(function* (
     request: Parameters<DeviceProvider["acquire"]>[0],
   ) {
@@ -98,6 +106,7 @@ const simlock = (device: string): DeviceProvider => {
     const scope = { tenant: "t3-scenarios", runId: `${request.runId}-${request.slot}` };
     // Simlock takes the lease id from the caller: 32 hex characters.
     const leaseId = (yield* (yield* SecureRandom.SecureRandom).uuidV4()).replaceAll("-", "");
+
     const lease = yield* call(`The pool leased no ${device}`, () =>
       client.leases.allocate({ ...scope, platform, device, retainOnClose: true, leaseId }),
     ).pipe(
@@ -105,7 +114,9 @@ const simlock = (device: string): DeviceProvider => {
       Effect.tapError(() => Effect.sync(() => request.log("the pool is busy; asking again"))),
       Effect.retry({ schedule: Schedule.spaced("10 seconds"), times: 12 }),
     );
+
     const leaseScope = { ...scope, leaseId: lease.leaseId, leaseBackend: lease.backend };
+
     // The pool answers `boot` with the leased device; a worker hosts several, so name ours.
     const leased = yield* call("The pool did not name the leased device", () =>
       createAgentDeviceClient({ ...daemon, ...leaseScope }).devices.boot({ platform }),
@@ -117,16 +128,18 @@ const simlock = (device: string): DeviceProvider => {
         ),
       ),
     );
+
     return {
       id: lease.leaseId,
       daemon: { baseUrl: daemon.daemonBaseUrl, authToken: daemon.daemonAuthToken },
       deviceId: leased.id,
-      client: {
-        ...leaseScope,
-        ...(lease.leaseProvider === undefined ? {} : { leaseProvider: lease.leaseProvider }),
-      },
+      client:
+        lease.leaseProvider === undefined
+          ? { ...leaseScope }
+          : { ...leaseScope, leaseProvider: lease.leaseProvider },
     };
   });
+
   return {
     name: "simlock",
     acquire: (request) =>

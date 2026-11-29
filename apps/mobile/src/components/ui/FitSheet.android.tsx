@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { fitSheetBottomInset, type FitSheetProps } from "./FitSheet.types";
 import { ScreenContent } from "./ScreenContent";
+
 export type { FitSheetProps } from "./FitSheet.types";
 
 /** The route sizes the sheet to this content, so the column shrinks to fit and stops short of the top. */
@@ -18,6 +19,7 @@ export function FitSheet({
   ...scrollProps
 }: FitSheetProps) {
   const insets = useSafeAreaInsets();
+
   return (
     // Material sheet drags follow the first nested-scrolling native view, and a header's
     // Compose button is one, so the content renders first in a reversed column.
@@ -56,6 +58,7 @@ function SheetContainer(props: {
 }) {
   const { height } = useWindowDimensions();
   const style = { maxHeight: height * 0.92 };
+
   return props.avoidsKeyboard ? (
     <KeyboardAvoidingView
       automaticOffset

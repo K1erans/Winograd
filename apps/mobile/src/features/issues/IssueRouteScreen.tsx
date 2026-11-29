@@ -80,7 +80,9 @@ function IssueReactions(props: {
 }) {
   const target = issueTarget(props.params);
   const react = useAtomCommand(issueEnvironment.react, { reportFailure: false });
+
   if (props.reactions.length === 0 && !props.canReact) return null;
+
   return (
     <View className="flex-row flex-wrap items-center gap-1.5">
       <ReactionPills
@@ -90,12 +92,10 @@ function IssueReactions(props: {
           !AsyncResult.isFailure(
             await react({
               ...target,
-              input: {
-                ...target.input,
-                ...(props.subjectId === undefined ? {} : { subjectId: props.subjectId }),
-                content,
-                reacted,
-              },
+              input:
+                props.subjectId === undefined
+                  ? { ...target.input, content, reacted }
+                  : { ...target.input, subjectId: props.subjectId, content, reacted },
             }),
           )
         }
@@ -113,6 +113,7 @@ function IssueStateControl(props: {
   const gt = useGT();
   const status = issueStatus(props.state);
   const moves = props.states;
+
   const trigger = (
     <Pressable
       accessibilityRole={moves.length ? "button" : undefined}
@@ -127,7 +128,9 @@ function IssueStateControl(props: {
       ) : null}
     </Pressable>
   );
+
   if (!moves.length) return trigger;
+
   return (
     // As wide as the trigger: iOS anchors the menu to this view, not to the text inside it.
     <View className="self-start">
@@ -158,6 +161,7 @@ function IssueIdentity(props: {
   const { issue, access } = props;
   const canLabel = access?.labels === true;
   const canAssign = access?.assignees === true;
+
   return (
     <View className="gap-3">
       <IssueStateControl
@@ -255,6 +259,7 @@ function LinkedPullRequests(props: {
   const navigation = useNavigation();
   // Only a git host's tracker shares its host with the change request it links.
   const sameHost = sourceControlClients.find(props.params.tracker) !== undefined;
+
   return (
     <View className="gap-2">
       <PullRequestSectionHeading>
@@ -262,6 +267,7 @@ function LinkedPullRequests(props: {
       </PullRequestSectionHeading>
       {props.links.map((link) => {
         const status = pullRequestStatus(link);
+
         return (
           <Pressable
             key={`${link.repository}#${link.number}`}
@@ -274,13 +280,23 @@ function LinkedPullRequests(props: {
             onPress={() =>
               sameHost
                 ? navigation.dispatch(
-                    StackActions.push("PullRequest", {
-                      environmentId: props.params.environmentId,
-                      projectId: props.params.projectId,
-                      repository: link.repository,
-                      number: link.number,
-                      ...(props.params.host ? { host: props.params.host } : {}),
-                    }),
+                    StackActions.push(
+                      "PullRequest",
+                      props.params.host
+                        ? {
+                            environmentId: props.params.environmentId,
+                            projectId: props.params.projectId,
+                            repository: link.repository,
+                            number: link.number,
+                            host: props.params.host,
+                          }
+                        : {
+                            environmentId: props.params.environmentId,
+                            projectId: props.params.projectId,
+                            repository: link.repository,
+                            number: link.number,
+                          },
+                    ),
                   )
                 : void tryOpenExternalUrl(link.url)
             }
@@ -311,8 +327,10 @@ function LinkedThreads(props: { readonly params: IssueParams; readonly host: str
   const gt = useGT();
   const navigation = useNavigation();
   const { environmentId, input } = issueTarget(props.params);
+
   const listsThreads =
     useEnvironmentServerConfig(environmentId)?.environment.capabilities.issueLinkedThreads === true;
+
   const relations = useEnvironmentQuery(
     listsThreads
       ? issueEnvironment.linkedThreads({
@@ -321,11 +339,14 @@ function LinkedThreads(props: { readonly params: IssueParams; readonly host: str
         })
       : null,
   );
+
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const hidingAnywhere = useAtomValue(environmentThreadShells.anyEnvironmentHidingAtom);
+
   const loadedThreadRefs = useAtomValue(
     environmentThreadShells.environmentThreadRefsAtom(environmentId),
   );
+
   const threads = visibleLinkedThreads(
     relations.data?.threads ?? [],
     environmentId,
@@ -333,7 +354,9 @@ function LinkedThreads(props: { readonly params: IssueParams; readonly host: str
     hiddenKeys,
     hidingAnywhere,
   );
+
   if (threads.length === 0) return null;
+
   return (
     <View className="gap-2">
       <PullRequestSectionHeading>
@@ -341,6 +364,7 @@ function LinkedThreads(props: { readonly params: IssueParams; readonly host: str
       </PullRequestSectionHeading>
       {threads.map((thread) => {
         const title = thread.title || gt("Untitled thread");
+
         return (
           <Pressable
             key={thread.id}
@@ -383,6 +407,7 @@ function IssueCommentCard(props: {
   const gt = useGT();
   const messages = useMessages();
   const { comment } = props;
+
   return (
     <View
       className={
@@ -433,8 +458,10 @@ function IssueEventRow({
   const at = event.detail === null ? -1 : sentence.indexOf(event.detail);
   // Only a git host's tracker shares its host with the change request it links.
   const sameHost = sourceControlClients.find(params.tracker) !== undefined;
+
   const openSource = (target: IssueEventReference) => {
     const host = params.host ? { host: params.host } : {};
+
     if (target.kind === "issue") {
       navigation.dispatch(
         StackActions.push("Issue", {
@@ -460,6 +487,7 @@ function IssueEventRow({
       void tryOpenExternalUrl(target.url);
     }
   };
+
   return (
     <View className="flex-row items-center gap-2 px-1">
       <PullRequestAvatar actor={event.actor} size={18} />
@@ -492,6 +520,7 @@ function IssueEventRow({
 
 function IssueLoadingBody() {
   const gt = useGT();
+
   return (
     <View
       className="gap-5"
@@ -537,9 +566,11 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const [screenMetrics, setScreenMetrics] = useState<NativeLayoutMetrics | null>(null);
   const columnMetrics = useNativeColumnLayoutMetrics();
+
   const controlInsets = deriveBottomControlInsets(
     usesNativeWorkspaceColumns ? columnMetrics : screenMetrics,
   );
+
   const [composerFocused, setComposerFocused] = useState(false);
   const connected = usePullRequestConnected(params.environmentId);
   const detailAtom = issueEnvironment.detail(target);
@@ -587,35 +618,47 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
     const failure = issueCommandError(await command());
     setBusy(null);
     setMutationError(failure);
+
     // The list beside this issue shows its state and comment count, and reads only when asked.
     if (failure === null) refreshIssueLists(target.environmentId);
+
     return failure === null;
   };
+
   const loadOlder = async () => {
     if (busy !== null) return;
+
     const failure = await pager.loadOlder(registry, (cursor) => {
       setOlderCommentsError(null);
+
       return loadComments({ ...target, input: { ...target.input, cursor } });
     });
+
     if (failure) setOlderCommentsError(gt("Older comments could not be read."));
   };
+
   const submitComment = (body: string, audience?: IssueCommentAudience) =>
     access?.comment === true
       ? run("comment", () => postComment({ ...target, input: { ...target.input, body, audience } }))
       : Promise.resolve(false);
+
   const moveTo = (state: string) =>
     void run("state", () => setState({ ...target, input: { ...target.input, state } }));
 
   const showComposer = detail?.capabilities.comment === true;
+
   const commentBlocked =
     access?.comment === true ? null : (access?.blocked ?? gt("You cannot comment here."));
+
   const contentMaxWidth =
     Platform.OS === "android"
       ? ANDROID_READING_MAX_WIDTH
       : layout.usesSplitView
         ? CHAT_CONTENT_MAX_WIDTH
         : undefined;
+
   const url = issue?.url;
+
   return (
     <PullRequestMarkdownRepository
       params={{

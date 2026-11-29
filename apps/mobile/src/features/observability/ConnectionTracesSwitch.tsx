@@ -16,19 +16,25 @@ export const connectionTracesAvailable = resolveTracingConfig() !== null;
 let latestChange = 0;
 
 /** Sending stops before the save and starts only after it, unless a newer change came since. */
-async function applyConnectionTracesChange(
+async function applyConnectionTracesChange<A, E>(
   value: boolean,
-  save: () => Promise<{ readonly _tag: string; readonly cause?: unknown }>,
+  save: () => Promise<AsyncResult.AsyncResult<A, E>>,
 ) {
   const sequence = ++latestChange;
+
   if (!value) setConnectionTracesEnabled(false);
   const result = await save();
+
   if (sequence !== latestChange) return;
-  if (result._tag === "Failure") {
+
+  if (AsyncResult.isFailure(result)) {
     console.warn("[diagnostics] could not save the connection traces setting", result.cause);
+
     if (!value) setConnectionTracesEnabled(true);
+
     return;
   }
+
   if (value) setConnectionTracesEnabled(true);
 }
 
@@ -40,6 +46,7 @@ export function ConnectionTracesSwitch() {
   const [saving, setSaving] = useState(false);
   const gt = useGT();
   const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
+
   const enabled = AsyncResult.isSuccess(preferences)
     ? preferences.value.connectionTracesEnabled !== false
     : true;

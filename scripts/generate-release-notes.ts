@@ -53,6 +53,7 @@ const PullRequest = Schema.Struct({
     }),
   ),
 });
+
 export type PullRequest = typeof PullRequest.Type;
 
 const PullRequestQueryResponse = Schema.Struct({
@@ -87,6 +88,7 @@ const ReleaseHighlights = Schema.Struct({
     }),
   ),
 });
+
 const decodeHighlights = Schema.decodeUnknownOption(Schema.fromJsonString(ReleaseHighlights));
 
 export function formatReleaseSummary(
@@ -95,24 +97,33 @@ export function formatReleaseSummary(
 ): Option.Option<string> {
   const highlights = selected.slice(0, 7);
   const covered = new Set(highlights.flatMap((highlight) => highlight.commits));
+
   for (const id of covered) {
     const commit = commits[id - 1];
+
     if (!commit || !isReleaseNoteCommit(commit)) return Option.none();
   }
+
   const bullets = highlights.map(
     ({ label, detail }) => `- **${label.replace(/\.$/, "")}.** ${detail}`,
   );
+
   const remaining = commits.flatMap(({ subject }, index) => {
     if (covered.has(index + 1)) return [];
+
     return /^(fix|perf)(?:\([^)]*\))?!?:/i.exec(subject)?.[1]?.toLowerCase() ?? [];
   });
+
   if (remaining.length === 0) return Option.some(bullets.join("\n"));
 
   const count = remaining.length;
   let kind = "bug fixes and performance improvements";
+
   if (!remaining.includes("perf")) kind = count === 1 ? "bug fix" : "bug fixes";
+
   if (!remaining.includes("fix"))
     kind = count === 1 ? "performance improvement" : "performance improvements";
+
   // Older popovers skip headings. A footer paragraph would hide the bullets on those clients.
   return Option.some(
     bullets.length
@@ -123,24 +134,28 @@ export function formatReleaseSummary(
 
 const pullRequestNumber = (subject: string) => {
   const match = PULL_REQUEST_NUMBER.exec(subject);
+
   return match ? Number(match[1]) : undefined;
 };
 
 /** Drops a commit only when every scope is mobile, so `fix(web,mobile)` stays. */
 export function isReleaseNoteCommit(commit: ReleaseCommit): boolean {
   const scopes = COMMIT_SCOPES.exec(commit.subject)?.[1]?.split(",");
+
   return !scopes?.every((scope) => MOBILE_SCOPES.has(scope.trim().toLowerCase()));
 }
 
 /** Keeps the prose of a PR body: no images, tables, headings, HTML, or verification sections. */
 function trimPullRequestBody(body: string, limit = PULL_REQUEST_BODY_LIMIT): string {
   const [prose = ""] = body.split(/\n#+\s*(?:Verification|Council|Test|Testing|Screenshots)\b/i);
+
   const text = prose
     .split("\n")
     .filter((line) => line.trim() !== "" && !/^\s*[!|#<]/.test(line))
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
+
   return text.length > limit ? `${text.slice(0, limit)}...` : text;
 }
 
@@ -155,9 +170,11 @@ function buildSummaryInput(
       const source = `[${index + 1}] ${subject}`;
       const number = pullRequestNumber(subject);
       const pullRequest = number === undefined ? undefined : pullRequests.get(number);
+
       if (!pullRequest) return [source];
       const line = `${source} [+${pullRequest.additions} -${pullRequest.deletions}, ${pullRequest.changedFiles} files]`;
       const body = trimPullRequestBody(pullRequest.body);
+
       return body ? [line, `  > ${body}`] : [line];
     })
     .join("\n");
@@ -172,33 +189,41 @@ export function countContributors(
   // A PR's squash commit carries its author's git name, which may differ from the profile name.
   const prAuthorNames = new Set<string>();
   const directAuthors: string[] = [];
+
   for (const commit of commits) {
     const number = pullRequestNumber(commit.subject);
     const author = number === undefined ? undefined : pullRequests.get(number)?.author;
+
     if (!author) {
       directAuthors.push(commit.authorName);
       continue;
     }
+
     if (author.__typename === "Bot" || author.login.endsWith("[bot]")) continue;
     people.add(author.login);
     prAuthorNames.add(commit.authorName);
+
     if (author.name) prAuthorNames.add(author.name);
   }
+
   for (const name of directAuthors) {
     if (!name.endsWith("[bot]") && !prAuthorNames.has(name)) people.add(name);
   }
+
   return people.size;
 }
 
 /** No date here: the app shows how long ago a release shipped, and GitHub shows the date. */
 function buildReleaseHeader(version: string, changes: number, contributors: number): string {
   const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
   return `**v${version.replace(/^v/, "")}** · ${plural(changes, "change")} from ${plural(contributors, "contributor")}`;
 }
 
 /** The summary leads; GitHub's full list folds under it. Clients cut the body at `<details>`. */
 function assembleReleaseNotes(header: string, summary: string, fullChangelog: string): string {
   const folded = `<details>\n<summary>Full changelog</summary>\n\n${fullChangelog.trim()}\n\n</details>\n`;
+
   return [header, summary, folded].filter(Boolean).join("\n\n");
 }
 
@@ -207,6 +232,7 @@ const run = Effect.fn("generateReleaseNotes.run")(function* (
   args: ReadonlyArray<string>,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   return yield* spawner.string(ChildProcess.make(command, args));
 });
 
@@ -223,11 +249,13 @@ const readCommits = Effect.fn("generateReleaseNotes.readCommits")(function* (
     "--format=%s%x1f%an",
     `${previousTag}..${ref}`,
   ]);
+
   return log
     .split("\n")
     .filter((line) => line !== "")
     .map((line): ReleaseCommit => {
       const [subject = "", authorName = ""] = line.split("\x1f");
+
       return { subject, authorName };
     });
 });
@@ -238,6 +266,7 @@ const readPullRequests = Effect.fn("generateReleaseNotes.readPullRequests")(func
 ) {
   const [owner, name] = repository.split("/");
   const pullRequests = new Map<number, PullRequest>();
+
   for (let start = 0; start < numbers.length; start += 100) {
     const fields = numbers
       .slice(start, start + 100)
@@ -246,7 +275,9 @@ const readPullRequests = Effect.fn("generateReleaseNotes.readPullRequests")(func
           `pr${number}: pullRequest(number: ${number}) { body additions deletions changedFiles author { __typename login ... on User { name } } }`,
       )
       .join("\n");
+
     const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`;
+
     const response = yield* decodeJson(PullRequestQueryResponse)(
       yield* run("gh", [
         "api",
@@ -259,10 +290,12 @@ const readPullRequests = Effect.fn("generateReleaseNotes.readPullRequests")(func
         `name=${name}`,
       ]),
     );
+
     for (const [alias, pullRequest] of Object.entries(response.data.repository)) {
       if (pullRequest) pullRequests.set(Number(alias.slice(2)), pullRequest);
     }
   }
+
   return pullRequests;
 });
 
@@ -282,23 +315,27 @@ const readFullChangelog = Effect.fn("generateReleaseNotes.readFullChangelog")(fu
     "-f",
     `previous_tag_name=${options.previousTag}`,
   ]);
+
   return (yield* decodeJson(GeneratedNotes)(response)).body;
 });
 
 export function readReleaseHighlights(response: typeof SummaryResponse.Type) {
   // An incomplete response can carry partial text; publishing it would cut the notes short.
   if (response.status !== "completed") return Option.none();
+
   const text = response.output
     .flatMap((item) => item.content ?? [])
     .flatMap((part) => (part.type === "output_text" && part.text ? [part.text] : []))
     .join("")
     .trim();
+
   return Option.map(decodeHighlights(text), ({ highlights }) => highlights);
 }
 
 const summarize = Effect.fn("generateReleaseNotes.summarize")(function* (input: string) {
   const apiKey = yield* Config.Redacted("OPENAI_API_KEY");
   const httpClient = yield* HttpClient.HttpClient;
+
   const response = yield* HttpClientRequest.post("https://api.openai.com/v1/responses").pipe(
     HttpClientRequest.bearerToken(apiKey),
     HttpClientRequest.bodyJson({
@@ -314,6 +351,7 @@ const summarize = Effect.fn("generateReleaseNotes.summarize")(function* (input: 
     Effect.flatMap(Schema.decodeUnknownEffect(SummaryResponse)),
     Effect.timeout("3 minutes"),
   );
+
   yield* Effect.logInfo("release summary generated").pipe(
     Effect.annotateLogs({
       model: SUMMARY_MODEL,
@@ -321,6 +359,7 @@ const summarize = Effect.fn("generateReleaseNotes.summarize")(function* (input: 
       outputTokens: response.usage?.output_tokens,
     }),
   );
+
   return readReleaseHighlights(response);
 });
 
@@ -337,13 +376,16 @@ const command = Command.make(
   ({ repository, tag, ref, previousTag, version, output }) =>
     Effect.gen(function* () {
       const allCommits = yield* readCommits(previousTag, ref);
+
       // The spawner ignores exit codes, so a failed git log shows up as an empty range.
       if (allCommits.length === 0) {
         return yield* new EmptyReleaseRangeError({ range: `${previousTag}..${ref}` });
       }
+
       const numbers = [
         ...new Set(allCommits.flatMap(({ subject }) => pullRequestNumber(subject) ?? [])),
       ];
+
       const [pullRequests, fullChangelog] = yield* Effect.all(
         [
           readPullRequests(repository, numbers),
@@ -351,19 +393,24 @@ const command = Command.make(
         ],
         { concurrency: "unbounded" },
       );
+
       const header = buildReleaseHeader(
         version,
         allCommits.length,
         countContributors(allCommits, pullRequests),
       );
+
       const input = buildSummaryInput(allCommits, pullRequests);
       const selected = input === "" ? Option.some([]) : yield* summarize(input);
+
       const summary = Option.flatMap(selected, (highlights) =>
         formatReleaseSummary(allCommits, highlights),
       );
+
       if (Option.isNone(summary)) {
         return yield* Effect.logWarning("no release summary, leaving GitHub's notes in place");
       }
+
       const fs = yield* FileSystem.FileSystem;
       // Publish uses the file when it exists, so a partial write must never land at `output`.
       yield* fs.writeFileString(

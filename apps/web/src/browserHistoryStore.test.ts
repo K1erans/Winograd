@@ -6,24 +6,42 @@ import {
   EnvironmentId,
   INCOGNITO_BROWSER_PROFILE_ID,
   type PreviewSessionSnapshot,
+  PreviewNavStatus,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
 
-const { readPreparedConnection, entities, settingsHydration } = vi.hoisted(() => ({
-  readPreparedConnection: vi.fn<() => { httpBaseUrl: string } | null>(() => null),
-  entities: {
-    projects: [] as Array<Record<string, unknown>>,
-    shellProjectId: null as string | null,
-  },
-  settingsHydration: {
-    hydrated: true,
-    finish: () => {},
-    promise: Promise.resolve(),
-  },
-}));
+const [, , NavSuccess] = PreviewNavStatus.members;
+
+interface MockProject {
+  environmentId: string;
+  id: string;
+  workspaceRoot: string;
+  repositoryIdentity: null;
+  isScratch: boolean;
+}
+
+interface MockEntities {
+  projects: MockProject[];
+  shellProjectId: string | null;
+}
+
+const { readPreparedConnection, entities, settingsHydration } = vi.hoisted(() => {
+  const entities: MockEntities = { projects: [], shellProjectId: null };
+
+  return {
+    readPreparedConnection: vi.fn<() => { httpBaseUrl: string } | null>(() => null),
+    entities,
+    settingsHydration: {
+      hydrated: true,
+      finish: () => {},
+      promise: Promise.resolve(),
+    },
+  };
+});
 
 vi.mock("~/state/session", () => ({ readPreparedConnection }));
+
 vi.mock("~/state/entities", () => ({
   readThreadShell: () => (entities.shellProjectId ? { projectId: entities.shellProjectId } : null),
   readProject: (ref: { environmentId: string; projectId: string }) =>
@@ -34,8 +52,10 @@ vi.mock("~/state/entities", () => ({
   useProjects: () => entities.projects,
   useQuietThreadShell: () => null,
 }));
+
 vi.mock("./hooks/useSettings", async () => {
   const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
+
   return {
     getClientSettings: () => DEFAULT_CLIENT_SETTINGS,
     useClientSettings: () => DEFAULT_CLIENT_SETTINGS,
@@ -43,6 +63,7 @@ vi.mock("./hooks/useSettings", async () => {
     ensureClientSettingsHydrated: () => settingsHydration.promise,
   };
 });
+
 vi.mock("~/state/environments", () => ({
   readPrimaryEnvironmentId: () => null,
   usePrimaryEnvironmentId: () => null,
@@ -75,6 +96,7 @@ beforeEach(() => {
   settingsHydration.promise = Promise.resolve();
   useComposerDraftStore.setState({ draftThreadsByThreadKey: {} });
 });
+
 afterEach(() => vi.restoreAllMocks());
 
 describe("normalizeHistoryUrl", () => {
@@ -110,6 +132,7 @@ describe("migratePersistedBrowserHistoryState", () => {
   it("drops malformed state and invalid entries", () => {
     expect(migratePersistedBrowserHistoryState(null)).toEqual({ byProjectKey: {} });
     expect(migratePersistedBrowserHistoryState({ byProjectKey: 42 })).toEqual({ byProjectKey: {} });
+
     const migrated = migratePersistedBrowserHistoryState({
       byProjectKey: {
         good: [
@@ -122,6 +145,7 @@ describe("migratePersistedBrowserHistoryState", () => {
         bad: "junk",
       },
     });
+
     expect(migrated.byProjectKey["good"]).toEqual([
       { url: "http://a.test/", lastVisitedAt: 100, title: "A" },
     ]);
@@ -135,6 +159,7 @@ describe("migratePersistedBrowserHistoryState", () => {
         [{ url: `http://project-${index}.test/`, lastVisitedAt: index }],
       ]),
     );
+
     byProjectKey["project-1"] = [
       { url: "a.test/", lastVisitedAt: 1 },
       { url: "http://newer.test/", lastVisitedAt: 3 },
@@ -167,21 +192,33 @@ function settle(
   profileId?: BrowserProfileId,
 ): void {
   settledAt += 1;
-  const snapshot: PreviewSessionSnapshot = {
-    threadId: ref.threadId,
-    tabId,
-    navStatus: { _tag: "Success", url, title },
-    canGoBack: false,
-    canGoForward: false,
-    updatedAt: new Date(settledAt).toISOString(),
-    ...(profileId ? { profileId } : {}),
-  };
+
+  const snapshot: PreviewSessionSnapshot = profileId
+    ? {
+        threadId: ref.threadId,
+        tabId,
+        navStatus: NavSuccess.make({ url, title }),
+        canGoBack: false,
+        canGoForward: false,
+        updatedAt: new Date(settledAt).toISOString(),
+        profileId,
+      }
+    : {
+        threadId: ref.threadId,
+        tabId,
+        navStatus: NavSuccess.make({ url, title }),
+        canGoBack: false,
+        canGoForward: false,
+        updatedAt: new Date(settledAt).toISOString(),
+      };
+
   applyPreviewServerSnapshot(ref, snapshot);
 }
 
 function resetStores(): () => void {
   resetBrowserHistoryForTests();
   resetPreviewStateForTests();
+
   return startPreviewTitleRecording();
 }
 
@@ -427,6 +464,7 @@ describe("pendingVisitsByThreadKey", () => {
       environmentId: EnvironmentId.make("env-1"),
       threadId: ThreadId.make("thread-2"),
     };
+
     useBrowserHistoryStore.getState().registerThreadProject(otherThreadRef, "proj-a");
     recordVisitForThread(otherThreadRef, "http://newer.test/", 2000);
     recordVisitForThread(threadRef, "http://older.test/", 1000);
@@ -469,6 +507,7 @@ describe("titles before registration", () => {
 describe("mergeBrowserHistoryState", () => {
   it("sanitizes same-version corrupt persisted data and preserves actions", () => {
     const current = useBrowserHistoryStore.getState();
+
     const merged = mergeBrowserHistoryState(
       {
         byProjectKey: {
@@ -479,10 +518,11 @@ describe("mergeBrowserHistoryState", () => {
       },
       current,
     );
+
     expect(merged.byProjectKey).toEqual({
       b: [{ url: "http://ok.test/", lastVisitedAt: 5 }],
     });
-    expect(typeof merged.recordVisit).toBe("function");
+    expect(merged.recordVisit).toBeTypeOf("function");
     expect(merged.projectKeyByThreadKey).toEqual({ good: "b" });
     expect(merged.pendingVisitsByThreadKey).toEqual({});
   });

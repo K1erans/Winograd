@@ -20,6 +20,7 @@ test(
       </office:document-content>`,
       )
       .generateAsync({ type: "uint8array" });
+
     const project = await t3.project("demo", { "steps.odt": odt });
     const thread = await t3.thread({ project, title: "Review steps", messages: ["Start"] });
     await t3.open(thread);
@@ -33,9 +34,11 @@ test(
     const firstItem = preview.getByRole("listitem").first();
     await firstItem.waitFor({ state: "visible", timeout: 120_000 });
     await app.screenshot("numbered-list");
+
     const start =
       (await firstItem.getAttribute("value")) ??
       (await preview.locator("ol").first().getAttribute("start"));
+
     expect(Number(start ?? 1)).toBe(4);
   },
 );

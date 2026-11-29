@@ -1,4 +1,8 @@
-import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  PreviewNavStatus,
+  type ResolvedKeybindingsConfig,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import {
   createMemoryHistory,
@@ -14,6 +18,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
 
+// SAFETY: the empty fixtures are valid values of the types tests fill in later.
 const state = vi.hoisted(() => ({
   keybindings: [] as ResolvedKeybindingsConfig,
   params: {} as Record<string, string>,
@@ -28,57 +33,76 @@ vi.mock(import("./preview/openPreviewSession"), async (original) => ({
   ...(await original()),
   openPreviewSession: state.openPreview,
 }));
+
 vi.mock(import("@effect/atom-react"), async (original) => ({
   ...(await original()),
+  // SAFETY: the shortcut reads only the keybindings atom through useAtomValue.
   useAtomValue: (() => state.keybindings) as never,
 }));
+
+// SAFETY: the shortcut calls navigate and reads route params, which these fakes provide.
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
   useNavigate: (() => state.navigate) as never,
   useParams: (() => state.params) as never,
 }));
+
 vi.mock(import("../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: ((command: unknown) => command) as never,
+  // SAFETY: the commands under test are vi.fn fakes, so the command itself is the runner.
+  useAtomCommand: (<C,>(command: C) => command) as never,
 }));
+
 vi.mock(import("../state/preview"), async (original) => {
   const actual = await original();
+
   return {
     ...actual,
+    // SAFETY: openPreview is a vi.fn standing in for the preview open command.
     previewEnvironment: { ...actual.previewEnvironment, open: state.openPreview as never },
   };
 });
+
 vi.mock(import("../connection/catalog"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
+
   return {
     ...actual,
     environmentCatalog: {
       ...actual.environmentCatalog,
+      // SAFETY: the shortcut reads only isReady and whether an environment has an entry.
       catalogValueAtom: Atom.make({
         isReady: true,
-        entries: new Map([["remote", { target: { _tag: "DirectConnectionTarget" } }]]),
+        entries: new Map([["remote", {}]]),
       }) as never,
     },
   };
 });
+
 vi.mock(import("../state/shell"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const live = Atom.make({ status: "live" });
+
   return {
     ...actual,
+    // SAFETY: the shortcut reads only the shell status.
     environmentShell: { ...actual.environmentShell, stateValueAtom: (() => live) as never },
   };
 });
+
+// SAFETY: the shortcut reads only these thread and project fields.
 vi.mock(import("../state/entities"), async (original) => ({
   ...(await original()),
   readThreadShell: (() => ({ projectId: "project-1", worktreePath: null })) as never,
   readProject: (() =>
     state.workspaceAvailable ? { workspaceRoot: "/work/project" } : null) as never,
 }));
+
 vi.mock(import("./ui/toast"), async (original) => {
   const actual = await original();
+
   return { ...actual, toastManager: { ...actual.toastManager, add: state.toast } };
 });
 
@@ -92,16 +116,20 @@ import {
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { writePullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { ReopenClosedViewShortcut } from "./ReopenClosedViewShortcut";
+import { Match } from "effect";
 
+// SAFETY: the branded ids are plain strings at runtime.
 const ref = { environmentId: "remote", threadId: "thread-1" } as ScopedThreadRef;
+
 const snapshot = {
   threadId: ref.threadId,
   tabId: "closed-tab",
-  navStatus: { _tag: "Success", url: "https://example.com", title: "Example" },
+  navStatus: PreviewNavStatus.members[2].make({ url: "https://example.com", title: "Example" }),
   canGoBack: false,
   canGoForward: false,
   updatedAt: "2026-09-22T12:00:00.000Z",
 } as const;
+
 let menuAction: ((action: string) => void) | undefined;
 
 function setup() {
@@ -124,26 +152,30 @@ function setup() {
 async function renderShortcut() {
   await using stack = new AsyncDisposableStack();
   stack.use(vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64"));
+  // SAFETY: the shortcut uses only these desktop bridge members.
   window.desktopBridge = {
     preview: { setForwardedShortcuts: state.setShortcuts },
     onMenuAction: (listener: (action: string) => void) => {
       menuAction = listener;
+
       return () => {
         menuAction = undefined;
       };
     },
-  } as unknown as NonNullable<typeof window.desktopBridge>;
+  } as never;
   stack.defer(() => {
     delete window.desktopBridge;
   });
   const screen = stack.use(await render(<ReopenClosedViewShortcut />));
   const environment = stack.move();
+
   return {
     router: screen.router!,
     /** Attaches an element to the document until the test ends. */
     append(element: HTMLElement) {
       document.body.append(element);
       environment.defer(() => element.remove());
+
       return element;
     },
     [Symbol.asyncDispose]: () => environment.disposeAsync(),
@@ -158,7 +190,9 @@ function press(target: Element = document.body) {
     bubbles: true,
     cancelable: true,
   });
+
   target.dispatchEvent(event);
+
   return event;
 }
 
@@ -187,6 +221,7 @@ describe("root reopen shortcut", () => {
       });
       await act(() => {
         history.push("/newer");
+
         if (goBack) history.back();
       });
       await act(() => result.resolve(AsyncResult.success({ tabId: "new-tab" })));
@@ -228,6 +263,7 @@ describe("root reopen shortcut", () => {
 
   it("follows both queued restores from a page with an allowing navigation blocker", async () => {
     setup();
+    // SAFETY: the branded thread id is a plain string at runtime.
     const olderRef = { ...ref, threadId: "thread-2" } as ScopedThreadRef;
     const store = useClosedViewStore.getState();
     store.remember({
@@ -240,6 +276,7 @@ describe("root reopen shortcut", () => {
     state.openPreview.mockReturnValue(opened.promise);
 
     const history = createMemoryHistory({ initialEntries: ["/welcome"] });
+
     const root = createRootRoute({
       component: () => (
         <>
@@ -248,6 +285,7 @@ describe("root reopen shortcut", () => {
         </>
       ),
     });
+
     const router = createRouter({
       history,
       routeTree: root.addChildren([
@@ -255,10 +293,12 @@ describe("root reopen shortcut", () => {
         createRoute({ getParentRoute: () => root, path: "$environmentId/$threadId" }),
       ]),
     });
+
     state.navigate.mockImplementation(router.navigate);
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     // The test supplies its own routes and history.
     await using _view = await render(<RouterProvider router={router} />, { router: false });
+
     using _blocker = {
       [Symbol.dispose]: history.block({ blockerFn: () => false, enableBeforeUnload: false }),
     };
@@ -276,11 +316,13 @@ describe("root reopen shortcut", () => {
   it("does not create a second browser when navigation fails after restoring it", async () => {
     setup();
     const store = useClosedViewStore.getState();
+
     const older = store.remember({
       kind: "panel-tab",
       threadRef: ref,
       surface: { kind: "diff", id: "diff" },
     });
+
     store.remember({ kind: "browser", threadRef: ref, snapshot });
     state.openPreview.mockResolvedValue(AsyncResult.success({ tabId: "new-tab" }));
     state.navigate.mockRejectedValueOnce(new Error("navigation failed"));
@@ -310,11 +352,13 @@ describe("root reopen shortcut", () => {
     async (kind) => {
       setup();
       const store = useClosedViewStore.getState();
+
       const older = store.remember({
         kind: "panel-tab",
         threadRef: ref,
         surface: { kind: "diff", id: "diff" },
       });
+
       const failed = store.remember(
         kind === "browser"
           ? { kind: "browser", threadRef: ref, snapshot }
@@ -333,6 +377,7 @@ describe("root reopen shortcut", () => {
                     },
             },
       );
+
       state.workspaceAvailable = false;
       state.openPreview.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("offline"))));
       await using _view = await renderShortcut();
@@ -359,13 +404,18 @@ describe("root reopen shortcut", () => {
       expect(
         selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).activeSurfaceId,
       ).toBe(
-        kind === "browser" ? "browser:new-tab" : kind === "file" ? "file:src/app.ts" : "files",
+        Match.value(kind).pipe(
+          Match.when("browser", () => "browser:new-tab"),
+          Match.when("file", () => "file:src/app.ts"),
+          Match.orElse(() => "files"),
+        ),
       );
       expect(useClosedViewStore.getState().entries).toEqual([]);
     },
   );
   it("includes the reopened issue selection in the /issues URL", async () => {
     setup();
+
     const issueSurface = {
       id: "issue:remote:project-1:github:github.com:pingdotgg/t3code:42" as const,
       kind: "issue" as const,
@@ -376,6 +426,7 @@ describe("root reopen shortcut", () => {
       scope: "pingdotgg/t3code",
       key: "42",
     };
+
     useClosedViewStore.getState().remember({
       kind: "panel-tab",
       threadRef: ISSUES_PANEL_REF,
@@ -405,9 +456,11 @@ describe("root reopen shortcut", () => {
   it("reopens a closed pull request tab from another route with saved list preferences and no foreign search params", async () => {
     setup();
     window.localStorage.removeItem("t3.pullRequests.preferences");
+
     using _cleanup = {
       [Symbol.dispose]: () => window.localStorage.removeItem("t3.pullRequests.preferences"),
     };
+
     writePullRequestListPreferences({ involvement: "reviewing", state: "merged" });
     useClosedViewStore.getState().remember({
       kind: "panel-tab",
@@ -428,6 +481,7 @@ describe("root reopen shortcut", () => {
         "/issues?who=assigned&status=closed&q=login&host=linear.app&tracker=linear&scope=ENG&key=ENG-12",
       ],
     });
+
     const root = createRootRoute({
       component: () => (
         <>
@@ -436,6 +490,7 @@ describe("root reopen shortcut", () => {
         </>
       ),
     });
+
     const router = createRouter({
       history,
       routeTree: root.addChildren([
@@ -443,6 +498,7 @@ describe("root reopen shortcut", () => {
         createRoute({ getParentRoute: () => root, path: "pull-requests" }),
       ]),
     });
+
     state.navigate.mockImplementation(router.navigate);
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     await using _view = await render(<RouterProvider router={router} />, { router: false });

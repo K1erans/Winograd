@@ -53,6 +53,7 @@ export function ActOnEnvironmentPicker({
       <MenuSeparator />
       <MenuRadioGroup
         value={value}
+        // SAFETY: the radio items are keyed by the offered environments' ids.
         onValueChange={(environmentId) => onChange(environmentId as EnvironmentId)}
       >
         {environments.map((environment) => (
@@ -97,6 +98,7 @@ export function PullRequestCheckoutMenu({
   term: ChangeRequestTermKind;
 }) {
   const gt = useGT();
+
   return (
     <Menu>
       <SharedTooltipTrigger
@@ -177,6 +179,7 @@ export function PullRequestResolveConflictsButton({
   onResolve: () => void;
 }) {
   const gt = useGT();
+
   return (
     <SharedTooltipTrigger
       render={
@@ -231,6 +234,7 @@ export function PullRequestPrimaryAction({
   const gt = useGT();
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const actionPending = pendingAction !== null;
+
   return (
     <>
       {autoMergeArmed && primaryAction !== "auto-merge-armed" ? (
@@ -416,6 +420,7 @@ export function PullRequestApproveWorkflowsButton({
   const gt = useGT();
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const actionPending = pendingAction !== null;
+
   return (
     <SharedTooltipTrigger
       render={

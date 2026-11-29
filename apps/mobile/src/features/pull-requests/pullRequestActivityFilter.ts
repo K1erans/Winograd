@@ -26,14 +26,17 @@ function isBot(actor: PullRequestActor | null) {
 // A bot's approval or change request is a verdict, not chatter.
 function isVerdict(reviewState: string | null) {
   const state = reviewState?.trim().toUpperCase().replaceAll("-", "_");
+
   return state === "APPROVED" || state === "CHANGES_REQUESTED";
 }
 
 function eventCount(activity: PullRequestActivity) {
   const threads = pullRequestConversationThreads(activity);
+
   const discussionIds = new Set(
     threads.flatMap((thread) => thread.comments.map((comment) => comment.id)),
   );
+
   return (
     activity.comments.filter((comment) => !discussionIds.has(comment.id)).length +
     threads.length +
@@ -49,13 +52,16 @@ export function filterPullRequestActivity(activity: PullRequestActivity, filter:
       (thread.commentCount ?? 0) > thread.comments.length ||
       thread.nextCommentsCursor != null ||
       thread.comments.some((comment) => !isBot(comment.author)));
+
   const reviewThreads = activity.reviewThreads.filter(shown);
   const overviewThreads = activity.overviewThreads?.filter(shown);
+
   const allDiscussionIds = new Set(
     pullRequestConversationThreads(activity).flatMap((thread) =>
       thread.comments.map((comment) => comment.id),
     ),
   );
+
   const comments =
     filter.kind === "commits"
       ? []
@@ -65,14 +71,26 @@ export function filterPullRequestActivity(activity: PullRequestActivity, filter:
             (filter.bots || !isBot(comment.author) || isVerdict(comment.reviewState)) &&
             (filter.resolved || comment.reviewState?.trim().toLowerCase() !== "dismissed"),
         );
-  const filtered = {
-    ...activity,
-    comments,
-    reviewThreads,
-    ...(overviewThreads === undefined ? {} : { overviewThreads }),
-    commits: filter.kind === "comments" ? [] : activity.commits,
-    commentsTruncated: filter.kind !== "commits" && activity.commentsTruncated,
-    reviewThreadsTruncated: filter.kind !== "commits" && activity.reviewThreadsTruncated,
-  };
+
+  const filtered =
+    overviewThreads === undefined
+      ? {
+          ...activity,
+          comments,
+          reviewThreads,
+          commits: filter.kind === "comments" ? [] : activity.commits,
+          commentsTruncated: filter.kind !== "commits" && activity.commentsTruncated,
+          reviewThreadsTruncated: filter.kind !== "commits" && activity.reviewThreadsTruncated,
+        }
+      : {
+          ...activity,
+          comments,
+          reviewThreads,
+          overviewThreads,
+          commits: filter.kind === "comments" ? [] : activity.commits,
+          commentsTruncated: filter.kind !== "commits" && activity.commentsTruncated,
+          reviewThreadsTruncated: filter.kind !== "commits" && activity.reviewThreadsTruncated,
+        };
+
   return { activity: filtered, hiddenCount: eventCount(activity) - eventCount(filtered) };
 }

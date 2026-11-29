@@ -34,10 +34,13 @@ import {
   CLAUDE_MODEL_SELECTION,
   CODEX_MODEL_SELECTION,
   CURSOR_MODEL_SELECTION,
+  field,
   materializeFixtureInput,
   type MaterializedOrchestratorFixtureInput,
   PROVIDER_THREAD_RESUME_FIRST_PROMPT,
   PROVIDER_THREAD_RESUME_SECOND_PROMPT,
+  type ReplayFrame,
+  replayFrame,
 } from "./fixtures/shared.ts";
 import {
   assertAssistantTextIncludes,
@@ -63,6 +66,7 @@ import {
   materializeReplayTranscriptWorkspace,
   readProviderReplayTranscript,
 } from "@t3tools/provider-testing/replayTranscript";
+import { Predicate } from "effect";
 
 const FIRST_FINAL = "provider thread resume fixture first turn complete";
 const SECOND_FINAL = "provider thread resume fixture second turn complete";
@@ -70,16 +74,21 @@ const SECOND_FINAL = "provider thread resume fixture second turn complete";
 const decodeCodexTranscript = Schema.decodeUnknownEffect(
   CodexReplay.CodexAppServerReplayTranscript,
 );
+
 const readRawTranscript = Effect.fn("readRecoveryTranscript")(function* (file: URL) {
   return yield* readProviderReplayTranscript(file);
 });
+
 const readCodexTranscript = Effect.fn("readCodexRecoveryTranscript")(function* (workspace: string) {
   const transcript = yield* readRawTranscript(
     new URL("./fixtures/provider_thread_resume/codex_transcript.ndjson", import.meta.url),
   );
+
   return yield* decodeCodexTranscript(materializeReplayTranscriptWorkspace(transcript, workspace));
 });
+
 const decodePromptPair = Schema.decodeUnknownEffect(Schema.Tuple([Schema.String, Schema.String]));
+
 const readClaudeSubagentResumeTranscript = Effect.fn("readClaudeSubagentResumeTranscript")(
   function* () {
     return yield* ClaudeOrchestratorReplayHarness.decodeTranscript(
@@ -92,6 +101,7 @@ const readClaudeSubagentResumeTranscript = Effect.fn("readClaudeSubagentResumeTr
     );
   },
 );
+
 /** Remove the subagent's first run so restart cancels it after root settlement; resume carries the restart note. */
 const readClaudeCancelledSubagentResumeTranscript = Effect.fn(
   "readClaudeCancelledSubagentResumeTranscript",
@@ -102,23 +112,29 @@ const readClaudeCancelledSubagentResumeTranscript = Effect.fn(
       import.meta.url,
     ),
   );
-  const frameField = (index: number, key: string): unknown => {
+
+  const frameField = (index: number, key: string): ReplayFrame => {
     const entry = recorded.entries[index];
-    return entry?.type === "emit_inbound" && typeof entry.frame === "object" && entry.frame !== null
-      ? Reflect.get(entry.frame, key)
-      : undefined;
+
+    return entry?.type === "emit_inbound" ? field(replayFrame(entry), key) : undefined;
   };
+
   const indices = recorded.entries.map((_, index) => index);
-  const firstSubagentFrame = indices.find(
-    (index) => typeof frameField(index, "parent_tool_use_id") === "string",
+
+  const firstSubagentFrame = indices.find((index) =>
+    Predicate.isString(frameField(index, "parent_tool_use_id")),
   );
+
   const firstOutcome = indices.find(
     (index) => frameField(index, "subtype") === "task_notification",
   );
+
   const firstExit = recorded.entries.findIndex((entry) => entry.type === "runtime_exit");
+
   if (firstSubagentFrame === undefined || firstOutcome === undefined || firstExit < 0) {
     throw new Error("Expected the recorded subagent's first run.");
   }
+
   const entries = recorded.entries
     // A CLI exit settles the task; hold at query.open:2 until the crash snapshot instead.
     .filter(
@@ -126,35 +142,50 @@ const readClaudeCancelledSubagentResumeTranscript = Effect.fn(
     )
     .map((entry) => {
       if (entry.type !== "expect_outbound" || entry.label !== "prompt.offer:2") return entry;
-      const frame = entry.frame as {
-        readonly message: { readonly message: { readonly content: string } };
-      };
+
+      const frame = replayFrame(entry);
+      const outerMessage = field(frame, "message");
+      const innerMessage = field(outerMessage, "message");
+      const content = field(innerMessage, "content");
+
+      if (
+        !isJsonObject(frame) ||
+        !isJsonObject(outerMessage) ||
+        !isJsonObject(innerMessage) ||
+        !Predicate.isString(content)
+      ) {
+        throw new Error("Expected prompt.offer:2 to carry a text user message.");
+      }
+
       return {
         ...entry,
         frame: {
           ...frame,
           message: {
-            ...frame.message,
+            ...outerMessage,
             message: {
-              ...frame.message.message,
+              ...innerMessage,
               content: [
                 "Note: the T3 server restarted, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:",
                 "- subagent: Audit src/math.ts (id a44c0ed810da9e4f3; resume it with SendMessage to 'a44c0ed810da9e4f3')",
                 "",
                 "User message:",
-                frame.message.message.content,
+                content,
               ].join("\n"),
             },
           },
         },
       };
     });
+
   return yield* ClaudeOrchestratorReplayHarness.decodeTranscript({ ...recorded, entries });
 });
+
 const readCursorTranscript = Effect.fn("readCursorRecoveryTranscript")(function* () {
   const transcript = yield* readRawTranscript(
     new URL("./fixtures/provider_thread_resume/cursor_transcript.ndjson", import.meta.url),
   );
+
   return yield* CursorOrchestratorReplayHarness.decodeTranscript(
     materializeReplayTranscriptRuntimeInstructions(transcript, {
       driver: ProviderDriverKind.make("cursor"),
@@ -165,12 +196,14 @@ const readCursorTranscript = Effect.fn("readCursorRecoveryTranscript")(function*
 
 function splitAfterFirstIdle(materialized: MaterializedOrchestratorFixtureInput) {
   const splitIndex = materialized.steps.findIndex((step) => step.type === "await_thread_idle");
+
   if (splitIndex < 0) {
     throw new Error("Expected fixture to contain await_thread_idle after the first turn.");
   }
 
   const phase1Steps = materialized.steps.slice(0, splitIndex + 1);
   const phase2Steps = materialized.steps.slice(splitIndex + 1);
+
   return {
     phase1Steps,
     phase2Steps,
@@ -185,14 +218,17 @@ const runCursorRecovery = Effect.fn("runCursorRecovery")(function* (input: {
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const tempDir = yield* Effect.acquireRelease(
     fs.makeTempDirectory({
       prefix: "t3-orchestration-v2-cursor-recovery-",
     }),
     (directory) => fs.remove(directory, { recursive: true, force: true }).pipe(Effect.orDie),
   );
+
   yield* fs.makeDirectory(tempDir, { recursive: true });
   const dbPath = path.join(tempDir, "state.sqlite");
+
   const materialized = yield* materializeFixtureInput({
     scenario: "provider_thread_resume",
     fixtureInput: {
@@ -204,13 +240,16 @@ const runCursorRecovery = Effect.fn("runCursorRecovery")(function* (input: {
     driver: ProviderDriverKind.make("cursor"),
     modelSelection: CURSOR_MODEL_SELECTION,
   });
+
   const { phase1Commands, phase1Steps, phase2Commands, phase2Steps } =
     splitAfterFirstIdle(materialized);
+
   const options = {
     databaseLayer: SqlitePersistence.layerFromPath(dbPath).pipe(
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     ),
   };
+
   const harness = {
     ...CursorOrchestratorReplayHarness,
     makeProviderAdapterRegistryLayer: () =>
@@ -281,15 +320,18 @@ describe("orchestrator replay recovery", () => {
         const transcript = yield* readCodexTranscript(workspace);
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const tempDir = yield* Effect.acquireRelease(
           fs.makeTempDirectory({
             prefix: "t3-orchestration-v2-recovery-",
           }),
           (directory) => fs.remove(directory, { recursive: true, force: true }).pipe(Effect.orDie),
         );
+
         yield* fs.makeDirectory(tempDir, { recursive: true });
         const dbPath = path.join(tempDir, "state.sqlite");
         const driver = yield* CodexReplay.makeReplayDriver(transcript);
+
         const materialized = yield* materializeFixtureInput({
           scenario: "provider_thread_resume",
           fixtureInput: {
@@ -301,6 +343,7 @@ describe("orchestrator replay recovery", () => {
           driver: ProviderDriverKind.make("codex"),
           modelSelection: CODEX_MODEL_SELECTION,
         });
+
         const { phase1Commands, phase1Steps, phase2Commands, phase2Steps } =
           splitAfterFirstIdle(materialized);
 
@@ -309,6 +352,7 @@ describe("orchestrator replay recovery", () => {
           makeProviderAdapterRegistryLayer: () =>
             CodexAdapterV2Testkit.layer({ transcript, driver }),
         };
+
         const options = {
           databaseLayer: SqlitePersistence.layerFromPath(dbPath).pipe(
             Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -389,10 +433,12 @@ describe("orchestrator replay recovery", () => {
       const workspace = yield* checkpointWorkspace(transcript.scenario);
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const tempDir = yield* Effect.acquireRelease(
         fs.makeTempDirectory({ prefix: "t3-orchestration-v2-claude-recovery-" }),
         (directory) => fs.remove(directory, { recursive: true, force: true }).pipe(Effect.orDie),
       );
+
       const materialized = yield* materializeFixtureInput({
         scenario: transcript.scenario,
         fixtureInput: {
@@ -404,9 +450,12 @@ describe("orchestrator replay recovery", () => {
         driver: ProviderDriverKind.make("claudeAgent"),
         modelSelection: CLAUDE_MODEL_SELECTION,
       });
+
       const { phase1Commands, phase1Steps, phase2Commands, phase2Steps } =
         splitAfterFirstIdle(materialized);
+
       const { harness, assertComplete } = makeClaudeRestartReplayHarness(transcript);
+
       const options = {
         databaseLayer: SqlitePersistence.layerFromPath(path.join(tempDir, "state.sqlite")).pipe(
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -427,6 +476,7 @@ describe("orchestrator replay recovery", () => {
           options,
         ),
       );
+
       const result = yield* Effect.scoped(
         runOrchestratorV2ProviderReplayScenario(
           {
@@ -441,6 +491,7 @@ describe("orchestrator replay recovery", () => {
           { ...options, recoverOnStartup: true },
         ),
       );
+
       yield* assertComplete;
 
       const projection = projectionFor(result, transcript.scenario);
@@ -448,9 +499,11 @@ describe("orchestrator replay recovery", () => {
       assert.lengthOf(projection.subagents, 1);
       const subagent = projection.subagents[0];
       assert.equal(subagent?.status, "completed");
+
       const childThreads = [...result.projections.values()].filter(
         (candidate) => candidate.thread.lineage.parentThreadId === projection.thread.id,
       );
+
       assert.lengthOf(childThreads, 1);
       const child = childThreads[0];
       assert.equal(child?.thread.id, subagent?.childThreadId);
@@ -466,6 +519,7 @@ describe("orchestrator replay recovery", () => {
             ? [`${item.type === "user_message" ? "user" : "assistant"}:${item.text}`]
             : [],
         );
+
       const launchTask = conversation[0];
       assert.deepEqual(
         conversation.map((entry) => entry.slice(0, entry.indexOf(":"))),
@@ -475,9 +529,11 @@ describe("orchestrator replay recovery", () => {
       assert.include(conversation[1], "is 1 line long");
       assert.include(conversation[2], "Look again at");
       assert.include(conversation[3], "Bug/edge case found and fixed");
+
       const childCommands = (child?.turnItems ?? []).filter(
         (item) => item.type === "command_execution",
       );
+
       assert.lengthOf(childCommands, 3);
       assert.isFalse(
         projection.turnItems.some(
@@ -499,10 +555,12 @@ describe("orchestrator replay recovery", () => {
       const workspace = yield* checkpointWorkspace(transcript.scenario);
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const tempDir = yield* Effect.acquireRelease(
         fs.makeTempDirectory({ prefix: "t3-orchestration-v2-claude-recovery-" }),
         (directory) => fs.remove(directory, { recursive: true, force: true }).pipe(Effect.orDie),
       );
+
       const materialized = yield* materializeFixtureInput({
         scenario: transcript.scenario,
         fixtureInput: {
@@ -514,22 +572,28 @@ describe("orchestrator replay recovery", () => {
         driver: ProviderDriverKind.make("claudeAgent"),
         modelSelection: CLAUDE_MODEL_SELECTION,
       });
+
       const { phase1Commands, phase1Steps, phase2Commands, phase2Steps } =
         splitAfterFirstIdle(materialized);
+
       const { harness, assertComplete } = makeClaudeRestartReplayHarness(transcript);
+
       const options = {
         databaseLayer: SqlitePersistence.layerFromPath(path.join(tempDir, "state.sqlite")).pipe(
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       };
+
       const childThreadOf = (result: OrchestratorV2ScenarioResult, parentThreadId: ThreadId) =>
         [...result.projections.values()].find(
           (candidate) => candidate.thread.lineage.parentThreadId === parentThreadId,
         );
+
       const childRootStatus = (child: OrchestrationV2ThreadProjection | undefined) =>
         child?.nodes.find((node) => node.kind === "root_turn" && node.runId === null)?.status;
 
       const snapshotPath = path.join(tempDir, "restart-state.sqlite");
+
       const beforeScenario = {
         name: `${transcript.scenario}:cancelled-first-runtime`,
         transcript,
@@ -538,6 +602,7 @@ describe("orchestrator replay recovery", () => {
         projectionThreadIds: materialized.projectionThreadIds,
         runtimePolicyOverride: { cwd: workspace },
       };
+
       const before = yield* Effect.scoped(
         Effect.gen(function* () {
           const result = yield* runOrchestratorV2Scenario(beforeScenario);
@@ -546,6 +611,7 @@ describe("orchestrator replay recovery", () => {
           // Preserve the orphan before scoped teardown settles its provider work.
           const sql = yield* SqlClient.SqlClient;
           yield* sql`VACUUM INTO ${snapshotPath}`;
+
           return result;
         }).pipe(
           Effect.provide(
@@ -556,6 +622,7 @@ describe("orchestrator replay recovery", () => {
           ),
         ),
       );
+
       const settled = projectionFor(before, transcript.scenario);
       assert.equal(settled.subagents[0]?.status, "running");
       assert.equal(childRootStatus(childThreadOf(before, settled.thread.id)), "running");
@@ -580,6 +647,7 @@ describe("orchestrator replay recovery", () => {
           },
         ),
       );
+
       yield* assertComplete;
 
       const projection = projectionFor(result, transcript.scenario);
@@ -588,6 +656,7 @@ describe("orchestrator replay recovery", () => {
       const child = childThreadOf(result, projection.thread.id);
       assert.equal(child?.thread.id, projection.subagents[0]?.childThreadId);
       assert.equal(childRootStatus(child), "completed");
+
       const conversation = (child?.turnItems ?? [])
         .toSorted((left, right) => left.ordinal - right.ordinal)
         .flatMap((item) =>
@@ -595,6 +664,7 @@ describe("orchestrator replay recovery", () => {
             ? [`${item.type === "user_message" ? "user" : "assistant"}:${item.text}`]
             : [],
         );
+
       assert.deepEqual(
         conversation.map((entry) => entry.slice(0, entry.indexOf(":"))),
         ["user", "user", "assistant"],
@@ -614,3 +684,7 @@ describe("orchestrator replay recovery", () => {
     ),
   );
 });
+
+function isJsonObject(value: ReplayFrame): value is Schema.JsonObject {
+  return Predicate.isObject(value);
+}

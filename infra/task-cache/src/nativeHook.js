@@ -1,4 +1,5 @@
 const end = "\t\targs: rustCliArgs\n\t});";
+
 // The hook is installed once per machine, so it must patch every Vite+ entrypoint still in use.
 // Vite+ 1.8 returns `{ exitCode, devCommand }` from `run` instead of the exit code.
 const entrypoints = [
@@ -14,9 +15,11 @@ const entrypoints = [
 export function patchNativeCli(source) {
   if (source.includes('import { startRunHook } from "./run-hook.js";')) return source;
   const entrypoint = entrypoints.find(({ start }) => source.split(start).length === 2);
+
   if (!entrypoint || source.split(end).length !== 2)
     throw new Error("Unsupported Vite+ entrypoint; no files were changed.");
   const close = entrypoint.assign.startsWith("(") ? "\t}));" : "\t});";
+
   return (
     'import { startRunHook } from "./run-hook.js";\n' +
     source

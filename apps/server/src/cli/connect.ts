@@ -58,6 +58,7 @@ import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as RunningServer from "./runningServer.ts";
 import { resolveHostCliHint } from "./invocation.ts";
 import * as CliService from "./service.ts";
+import { Predicate, Match } from "effect";
 
 const jsonFlag = Flag.Boolean("json").pipe(
   Flag.withDescription("Emit JSON instead of human-readable output."),
@@ -92,6 +93,7 @@ function formatDeviceAuthorizationPrompt(
   prompt: CliTokenManager.DeviceAuthorizationPrompt,
 ): string {
   const minutes = Math.max(1, Math.round(Duration.toMinutes(prompt.expiresIn)));
+
   return [
     "Sign in to T3 Connect. Open on any device:",
     `  ${prompt.verificationUriComplete ?? prompt.verificationUri}`,
@@ -104,26 +106,32 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
   readonly headless: boolean;
 }) {
   const tokens = yield* CliTokenManager.CloudCliTokenManager;
+
   // Without a terminal, no key press can open a browser, so sign in with a code.
   const useOutOfBandOAuth =
     options.headless ||
     (yield* headlessSessionConfig) ||
     !(process.stdin.isTTY && process.stdout.isTTY);
+
   if (!useOutOfBandOAuth) {
     const authorization = yield* tokens.get;
-    if (authorization._tag === "Authorized") {
+
+    if (Predicate.isTagged(authorization, "Authorized")) {
       return authorization.token.identity ?? null;
     }
   }
+
   const existing = yield* tokens.getExisting.pipe(
     Effect.catchTags({
       CloudCliCredentialRefreshError: () =>
         Console.log("T3 Connect sign-in expired. Sign in again.").pipe(Effect.as(Option.none())),
     }),
   );
+
   if (Option.isSome(existing)) {
     return existing.value.identity ?? null;
   }
+
   const { token, identity } = yield* CliTokenManager.deviceAuthorizationLogin(
     showDeviceAuthorizationPrompt,
   ).pipe(
@@ -133,7 +141,9 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
         : new CliTokenManager.CloudCliAuthorizationError({ cause }),
     ),
   );
+
   yield* tokens.store(token);
+
   return identity;
 });
 
@@ -162,18 +172,19 @@ interface CloudCliStatus {
 function formatRelayClientStatus(executable: RelayClient.RelayClientStatus): ReadonlyArray<string> {
   switch (executable.status) {
     case "available": {
-      const source =
-        executable.source === "path"
-          ? "PATH"
-          : executable.source === "managed"
-            ? "managed install"
-            : "configured override";
+      const source = Match.value(executable.source).pipe(
+        Match.when("path", () => "PATH"),
+        Match.when("managed", () => "managed install"),
+        Match.orElse(() => "configured override"),
+      );
+
       return [
         `  Relay client: available via ${source}`,
         `    Path: ${executable.executablePath}`,
         `    Version: ${executable.version}`,
       ];
     }
+
     case "missing":
       return ["  Relay client: not installed"];
     case "unsupported":
@@ -200,7 +211,9 @@ function formatCloudStatus(
       : status.desired && status.authenticated
         ? "pending server startup"
         : "not provisioned";
+
   const publishOnly = status.desired && status.linkMode === "publish_only";
+
   // An app-made link needs no CLI credential once provisioned.
   const nextStep =
     status.desired && status.linked && !status.revoked
@@ -286,15 +299,19 @@ export const acquireRelayClientForLink = Effect.fn("cloud.cli.acquire_relay_clie
     reportProgress: (event: RelayClientInstallProgressEvent) => Effect.Effect<void>,
   ) {
     const executable = yield* relayClient.resolve;
+
     if (executable.status === "available") {
       return Option.some(executable);
     }
+
     if (executable.status === "unsupported") {
       return Option.some(yield* relayClient.installWithProgress(reportProgress));
     }
+
     if (!(yield* confirmInstall(executable.version))) {
       return Option.none();
     }
+
     return Option.some(yield* relayClient.installWithProgress(reportProgress));
   },
 );
@@ -308,9 +325,11 @@ type LiveCloudActionResult =
 const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const runtimeState = yield* readPersistedServerRuntimeState(config.serverRuntimeStatePath);
+
   if (Option.isNone(runtimeState)) {
     return { status: "not-running" } satisfies LiveCloudActionResult;
   }
+
   // A killed server leaves its record behind, and another process may own its port by now.
   if (!isProcessAlive(runtimeState.value.pid)) {
     return { status: "server-gone" } satisfies LiveCloudActionResult;
@@ -323,6 +342,7 @@ const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* () {
       Effect.scoped,
     ),
   );
+
   return Exit.isSuccess(result)
     ? ({ status: "succeeded" } satisfies LiveCloudActionResult)
     : ({ status: "failed", cause: result.cause } satisfies LiveCloudActionResult);
@@ -337,7 +357,9 @@ const CLOUD_CLI_REACHABILITY_RETRY = Duration.seconds(5);
 const checkLiveReachability = Effect.fn("cloud.cli.check_live_reachability")(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+
   if (Option.isNone(runtimeState)) return null;
+
   return yield* RunningServer.serverClient(runtimeState.value.origin, [AuthRelayReadScope]).pipe(
     Effect.flatMap((client) => client.connect.checkReachability({ headers: {} })),
     Effect.timeout(CLOUD_CLI_REACHABILITY_TIMEOUT),
@@ -351,6 +373,7 @@ function formatAlertBox(text: string): string {
   const width = Math.max(...lines.map((line) => line.length));
   const color = process.stdout.isTTY === true && !process.env.NO_COLOR;
   const red = (line: string) => (color ? `\x1b[1;31m${line}\x1b[0m` : line);
+
   return [
     `┌${"─".repeat(width + 2)}┐`,
     ...lines.map((line) => `│ ${line.padEnd(width)} │`),
@@ -366,18 +389,25 @@ function formatAlertBox(text: string): string {
  */
 export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(function* () {
   yield* Console.log("Checking T3 Connect...");
+
   const deadline =
     (yield* Clock.currentTimeMillis) + Duration.toMillis(CLOUD_CLI_REACHABILITY_WAIT);
+
   let last: EnvironmentConnectReachability | null = null;
+
   while (true) {
     last = (yield* checkLiveReachability()) ?? last;
+
     if (last?.status === "reachable") {
       yield* Console.log("✓ T3 Connect is reachable.");
+
       return;
     }
+
     if ((yield* Clock.currentTimeMillis) >= deadline) break;
     yield* Effect.sleep(CLOUD_CLI_REACHABILITY_RETRY);
   }
+
   yield* Console.error(
     formatAlertBox(
       last === null
@@ -413,6 +443,7 @@ const logCloudDisconnectFailure = (
 const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(function* () {
   const tokens = yield* CliTokenManager.CloudCliTokenManager;
   const token = yield* tokens.getExisting;
+
   if (Option.isNone(token)) {
     return { status: "not-authenticated" } satisfies RelayUnlinkResult;
   }
@@ -421,6 +452,7 @@ const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(f
   const environmentId = yield* environment.getEnvironmentId;
   const relayUrl = yield* relayUrlConfig;
   const httpClient = yield* HttpClient.HttpClient;
+
   const response = yield* HttpClientRequest.delete(
     `${relayUrl}/v1/client/environment-links/${encodeURIComponent(environmentId)}`,
   ).pipe(
@@ -430,6 +462,7 @@ const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(f
     Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayOkResponse)),
     withRelayClientTracing,
   );
+
   return response.ok
     ? ({ status: "revoked" } satisfies RelayUnlinkResult)
     : ({ status: "not-linked" } satisfies RelayUnlinkResult);
@@ -457,6 +490,7 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
       );
     } else {
       yield* Console.log("T3 Connect is disabled locally.");
+
       // A killed server cannot stop the connector it started, and nothing adopts it on restart.
       if (input.liveResult.status === "server-gone") {
         yield* Console.warn(
@@ -510,6 +544,7 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
       "Signed out of T3 Connect locally.\nThe background service is managed separately with `wino service`.",
     );
   }
+
   return liveResult;
 });
 
@@ -539,6 +574,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, options);
   const minimumLogLevel = options?.quietLogs ? "Error" : config.logLevel;
+
   const layerRuntime = Layer.mergeAll(
     ServerSecretStore.layer,
     CliTokenManager.layer.pipe(
@@ -554,12 +590,14 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     Layer.provideMerge(ServerConfig.layer(config)),
     Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
   );
+
   return yield* run.pipe(Effect.provide(layerRuntime));
 });
 
 /** Status, unlink, and logout stay available so a machine can leave Connect the policy turned off. */
 export const requireConnectAllowed = Effect.gen(function* () {
   const policy = yield* ManagedPolicy.ManagedPolicy;
+
   if (!ManagedLimits.allowsConnect(policy)) {
     return yield* ManagedLimits.refuseConnect(policy);
   }
@@ -578,8 +616,10 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
   readonly installRelayClient?: boolean;
 }) {
   const publishOnly = options.publishOnly ?? false;
+
   if (!publishOnly) {
     const relayClient = yield* RelayClient.RelayClient;
+
     const installed = yield* acquireRelayClientForLink(
       relayClient,
       options.installRelayClient === true ? () => Effect.succeed(true) : confirmRelayClientInstall,
@@ -590,10 +630,13 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
               : Effect.void
         : reportRelayClientInstallProgress,
     );
+
     if (Option.isNone(installed)) {
       yield* Console.log("T3 Connect setup cancelled. The relay client was not installed.");
+
       return null;
     }
+
     if (options.installRelayClient !== true) {
       yield* Console.log(formatRelayClientReady(installed.value.version));
     }
@@ -601,15 +644,19 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
 
   const identity = yield* authorizeCli(options);
   yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
+
   if (yield* CliState.dropRevokedCloudLink) {
     yield* Console.log("Replacing the link T3 Connect revoked.");
   }
+
   if (publishOnly) {
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("true"));
   }
+
   return { identity } as const;
 });
+
 export { linkEnvironmentForConnect };
 
 const connectLoginCommand = Command.make("login", {
@@ -648,17 +695,21 @@ const connectLinkCommand = Command.make("link", {
         yield* requireConnectAllowed;
         yield* Console.log("T3 Connect\n");
         const linked = yield* linkEnvironmentForConnect(flags);
+
         if (linked) {
           const config = yield* ServerConfig.ServerConfig;
           const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+
           const purpose = flags.publishOnly
             ? "publish agent activity (no managed tunnel)"
             : "make this machine reachable";
+
           const next = Option.isSome(running)
             ? `A Winograd server is already running. Restart it to ${purpose}: run \`${yield* resolveHostCliHint("service restart", flags.baseDir)}\` for the background service, or stop the server and start it again.`
             : flags.publishOnly
               ? `Start T3 to ${purpose}.`
               : `Start the server with \`${yield* resolveHostCliHint("serve", flags.baseDir)}\` to ${purpose}.`;
+
           yield* Console.log(`✓ Authorized${connectedAs(linked.identity)}\n\nNext\n  ${next}`);
         }
       }),
@@ -680,6 +731,7 @@ const connectStatusCommand = Command.make("status", {
         const secrets = yield* ServerSecretStore.ServerSecretStore;
         const relayClient = yield* RelayClient.RelayClient;
         const tokens = yield* CliTokenManager.CloudCliTokenManager;
+
         const [
           cliDesired,
           managedTunnel,
@@ -706,13 +758,16 @@ const connectStatusCommand = Command.make("status", {
           ],
           { concurrency: "unbounded" },
         );
+
         // A link made in the desktop, web, or mobile app saves the tunnel config but no CLI marker.
         const desired = cliDesired || Option.isSome(managedTunnel);
         // Such a link authorizes the environment with its relay credential, not a CLI sign-in.
         const authenticated = cliAuthenticated || Option.isSome(relayCredential);
+
         // A publish-only link has no tunnel for other devices to reach.
         const reachability =
           desired && linkMode === "managed" ? yield* checkLiveReachability() : null;
+
         const status: CloudCliStatus = {
           desired,
           authenticated,
@@ -727,10 +782,12 @@ const connectStatusCommand = Command.make("status", {
           linkMode,
           reachability,
         };
+
         const commands = {
           link: yield* resolveHostCliHint("connect link", flags.baseDir),
           serviceStatus: yield* resolveHostCliHint("service status", flags.baseDir),
         };
+
         yield* Console.log(formatCloudStatus(status, commands, { json: flags.json }));
       }),
       {
@@ -757,25 +814,31 @@ const connectPublishCommand = Command.make("publish", {
         const secrets = yield* ServerSecretStore.ServerSecretStore;
         const tokens = yield* CliTokenManager.CloudCliTokenManager;
         const enabled = !flags.disable;
+
         if (enabled) yield* requireConnectAllowed;
         yield* secrets.set(
           PUBLISH_AGENT_ACTIVITY_SECRET,
           stringToBytes(enabled ? "true" : "false"),
         );
+
         if (!enabled) {
           // Cancel unprovisioned publish-only links too, or the next start will recreate them.
           // Managed links also serve the tunnel and must survive.
           const linkedNow = Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID));
+
           if (!linkedNow && (yield* CliState.readCliDesiredLinkMode) === "publish_only") {
             yield* CliState.setCliDesiredCloudLink(false);
             yield* Console.log("Cancelled the pending publish-only T3 Connect link.");
           }
+
           yield* Console.log("Publishing agent activity disabled.");
+
           return;
         }
 
         yield* Console.log("Publishing agent activity enabled.");
         const linked = Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID));
+
         if (linked) {
           return;
         }
@@ -785,15 +848,19 @@ const connectPublishCommand = Command.make("publish", {
           yield* Console.log(
             `Run \`${loginCommand}\` first so this environment can be authorized to publish.`,
           );
+
           return;
         }
+
         // A desired managed link already covers publishing and must not be downgraded.
         if (yield* CliState.readCliDesiredCloudLink) {
           yield* Console.log(
             "A T3 Connect link is already pending. Start T3 to finish provisioning it; publishing starts once it links.",
           );
+
           return;
         }
+
         yield* CliState.setCliDesiredCloudLink(true, "publish_only");
         yield* Console.log(
           "Restart T3 to finish authorizing this environment to publish (no managed tunnel is created).",

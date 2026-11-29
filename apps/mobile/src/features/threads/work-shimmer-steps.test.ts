@@ -12,8 +12,10 @@ it("steps the sweep, stays quiet through the pause, and stops on cleanup", () =>
   vi.useFakeTimers();
   const values: number[] = [];
   const stop = startShimmerSteps({ setValue: (value) => values.push(value) });
+
   const valuesDuring = (ms: number) => {
     vi.advanceTimersByTime(ms);
+
     return values.splice(0);
   };
 

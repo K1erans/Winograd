@@ -11,6 +11,7 @@ import { refreshTheme } from "./hooks/useTheme";
 
 const request = epubPreviewRequest(new URL(location.href));
 const root = document.getElementById("t3-epub-preview");
+
 if (root) {
   refreshTheme();
   startI18n();

@@ -32,10 +32,12 @@ describe("managed relay authentication", () => {
   it("clears all token access synchronously before account cleanup can fail", async () => {
     activateManagedRelayAuthentication("account-1", async () => "account-1-token");
     expect(appAtomRegistry.get(managedRelaySessionAtom)?.accountId).toBe("account-1");
+
     const token = await Effect.fromNullishOr(appAtomRegistry.get(managedRelaySessionAtom)).pipe(
       Effect.flatMap((session) => session.readClerkToken()),
       Effect.runPromise,
     );
+
     expect(token).toBe("account-1-token");
 
     deactivateManagedRelayAuthentication();

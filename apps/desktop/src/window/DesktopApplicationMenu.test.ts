@@ -23,6 +23,8 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import { createInitialDesktopUpdateState } from "../updates/updateMachine.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
+import { Predicate } from "effect";
+import { partialFake } from "../testing/partialFake.ts";
 
 const environmentInput = {
   dirname: "/repo/apps/desktop/dist-electron",
@@ -163,6 +165,7 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
   Effect.gen(function* () {
     const applicationMenuTemplate =
       yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+
     const shownMessageBox = yield* Deferred.make<Electron.MessageBoxOptions>();
     yield* configureMenu(
       yield* Deferred.make<string>(),
@@ -186,47 +189,59 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
     );
 
     const appMenu = (yield* Deferred.await(applicationMenuTemplate))[0];
+
     if (!Array.isArray(appMenu?.submenu)) {
       throw new Error("Expected the macOS app menu submenu to be an array.");
     }
+
     const checkForUpdates = appMenu.submenu.find((item) => item.label === "Check for Updates...");
-    if (typeof checkForUpdates?.click !== "function") {
+
+    if (!Predicate.isFunction(checkForUpdates?.click)) {
       throw new Error("Expected Check for Updates... menu item to have a click handler.");
     }
 
     // Every stub completes synchronously, so the menu action has finished when click returns.
     checkForUpdates.click(
+      // SAFETY: the code under test only touches the MenuItem members this fake provides.
       {} as Electron.MenuItem,
+      // SAFETY: the code under test only touches the BrowserWindow members this fake provides.
       {} as Electron.BrowserWindow,
+      // SAFETY: the code under test only touches the KeyboardEvent members this fake provides.
       {} as KeyboardEvent,
     );
     const dialog = yield* Deferred.poll(shownMessageBox);
+
     if (Option.isNone(dialog)) {
       throw new Error("Check for Updates... finished without showing any dialog.");
     }
+
     return yield* dialog.value;
   });
 
 const pressPasteAsText = (
   template: readonly Electron.MenuItemConstructorOptions[],
-): ((focused: object) => void) => {
+): ((focused: Partial<Electron.WebContents>) => void) => {
   const editMenu = template.find((item) => item.label === "Edit");
+
   if (!Array.isArray(editMenu?.submenu)) {
     throw new Error("Expected Edit menu submenu to be an array.");
   }
+
   const pasteAsTextItem = editMenu.submenu.find((item) => item.label === "Paste as Text");
   assert.equal(pasteAsTextItem?.accelerator, "CmdOrCtrl+Shift+V");
   const click = pasteAsTextItem?.click;
-  if (typeof click !== "function") {
+
+  if (!Predicate.isFunction(click)) {
     throw new Error("Expected Paste as Text menu item to have a click handler.");
   }
+
   return (focused) => {
     using _focused = vi
       .spyOn(Electron.webContents, "getFocusedWebContents")
-      .mockReturnValue(focused as Electron.WebContents);
-    click({} as Electron.MenuItem, undefined, {
-      triggeredByAccelerator: true,
-    } as unknown as KeyboardEvent);
+      .mockReturnValue(partialFake<Electron.WebContents>(focused));
+
+    // SAFETY: the code under test only touches the MenuItem members this fake provides.
+    click({} as Electron.MenuItem, undefined, { triggeredByAccelerator: true });
   };
 };
 
@@ -236,6 +251,7 @@ describe("DesktopApplicationMenu", () => {
     (platform) =>
       Effect.gen(function* () {
         const selectedAction = yield* Deferred.make<string>();
+
         const applicationMenuTemplate =
           yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
 
@@ -251,6 +267,7 @@ describe("DesktopApplicationMenu", () => {
   it.effect("pastes natively and synchronously for the macOS accelerator", () =>
     Effect.gen(function* () {
       const selectedAction = yield* Deferred.make<string>();
+
       const applicationMenuTemplate =
         yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
 
@@ -265,8 +282,9 @@ describe("DesktopApplicationMenu", () => {
       const guest = {
         isDestroyed: () => false,
         pasteAndMatchStyle: vi.fn(),
-        hostWebContents: host,
+        hostWebContents: partialFake<Electron.WebContents>(host),
       };
+
       press(guest);
       assert.equal(host.pasteAndMatchStyle.mock.calls.length, 2);
       assert.equal(guest.pasteAndMatchStyle.mock.calls.length, 0);
@@ -277,6 +295,7 @@ describe("DesktopApplicationMenu", () => {
   it.effect("registers macOS command-plus once and routes it through main-window zoom", () =>
     Effect.gen(function* () {
       const selectedAction = yield* Deferred.make<string>();
+
       const applicationMenuTemplate =
         yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
 
@@ -285,6 +304,7 @@ describe("DesktopApplicationMenu", () => {
       const template = yield* Deferred.await(applicationMenuTemplate);
       const viewMenu = template.find((item) => item.label === "View");
       assert.isDefined(viewMenu);
+
       if (!Array.isArray(viewMenu.submenu)) {
         throw new Error("Expected View menu submenu to be an array.");
       }
@@ -298,6 +318,7 @@ describe("DesktopApplicationMenu", () => {
       const shiftedEqual = viewMenu.submenu.filter(
         (item) => item.accelerator === "CmdOrCtrl+Shift+=",
       );
+
       assert.lengthOf(shiftedEqual, 1);
       assert.lengthOf(
         viewMenu.submenu.filter((item) => item.accelerator === "CmdOrCtrl+numadd"),
@@ -306,10 +327,12 @@ describe("DesktopApplicationMenu", () => {
       const zoomIn = shiftedEqual[0];
       assert.isDefined(zoomIn);
       assert.isFalse(zoomIn.visible);
-      if (typeof zoomIn.click !== "function") {
+
+      if (!Predicate.isFunction(zoomIn.click)) {
         throw new Error("Expected Zoom In menu item to have a click handler.");
       }
 
+      // SAFETY: the code under test only touches the KeyboardEvent members this fake provides.
       zoomIn.click({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as KeyboardEvent);
       assert.equal(yield* Deferred.await(selectedAction), "zoom-in");
     }),
@@ -320,17 +343,21 @@ describe("DesktopApplicationMenu", () => {
       for (const platform of ["darwin", "linux", "win32"] as const) {
         const applicationMenuTemplate =
           yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+
         yield* configureMenu(yield* Deferred.make<string>(), applicationMenuTemplate, {
           platform,
         });
 
         const items: Electron.MenuItemConstructorOptions[] = [];
+
         const collect = (template: readonly Electron.MenuItemConstructorOptions[]) => {
           for (const item of template) {
             items.push(item);
+
             if (Array.isArray(item.submenu)) collect(item.submenu);
           }
         };
+
         collect(yield* Deferred.await(applicationMenuTemplate));
 
         assert.isUndefined(
@@ -345,27 +372,33 @@ describe("DesktopApplicationMenu", () => {
         const closeTools = items.find((item) => item.accelerator === "CmdOrCtrl+W");
         assert.equal(closeTools?.label, "Close Developer Tools", platform);
         assert.isFunction(closeTools?.click);
+
         const appContents = {
           isDestroyed: () => false,
           isDevToolsFocused: () => false,
           closeDevTools: vi.fn(),
         };
+
         const inspectedContents = {
           ...appContents,
           isDevToolsFocused: () => true,
           closeDevTools: vi.fn(),
         };
+
         using allContents = vi
           .spyOn(Electron.webContents, "getAllWebContents")
           .mockReturnValue([
-            appContents as unknown as Electron.WebContents,
-            inspectedContents as unknown as Electron.WebContents,
+            partialFake<Electron.WebContents>(appContents),
+            partialFake<Electron.WebContents>(inspectedContents),
           ]);
+
+        // SAFETY: the code under test only touches the KeyboardEvent members this fake provides.
         closeTools?.click?.({} as Electron.MenuItem, undefined, {} as KeyboardEvent);
         assert.equal(inspectedContents.closeDevTools.mock.calls.length, 1);
         assert.equal(appContents.closeDevTools.mock.calls.length, 0);
 
-        allContents.mockReturnValue([appContents as unknown as Electron.WebContents]);
+        allContents.mockReturnValue([partialFake<Electron.WebContents>(appContents)]);
+        // SAFETY: the code under test only touches the KeyboardEvent members this fake provides.
         closeTools?.click?.({} as Electron.MenuItem, undefined, {} as KeyboardEvent);
         assert.equal(appContents.closeDevTools.mock.calls.length, 0);
       }
@@ -375,6 +408,7 @@ describe("DesktopApplicationMenu", () => {
   it.effect("reloads the main window even while a browser page has focus", () =>
     Effect.gen(function* () {
       const selectedAction = yield* Deferred.make<string>();
+
       const applicationMenuTemplate =
         yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
 
@@ -382,15 +416,19 @@ describe("DesktopApplicationMenu", () => {
 
       const template = yield* Deferred.await(applicationMenuTemplate);
       const viewMenu = template.find((item) => item.label === "View");
+
       if (!Array.isArray(viewMenu?.submenu)) {
         throw new Error("Expected View menu submenu to be an array.");
       }
+
       const reload = viewMenu.submenu.find((item) => item.label === "Reload");
       assert.equal(reload?.accelerator, "CmdOrCtrl+R");
-      if (typeof reload?.click !== "function") {
+
+      if (!Predicate.isFunction(reload?.click)) {
         throw new Error("Expected Reload menu item to have a click handler.");
       }
 
+      // SAFETY: the code under test only touches the KeyboardEvent members this fake provides.
       reload.click({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as KeyboardEvent);
       assert.equal(yield* Deferred.await(selectedAction), "main-reload");
     }),
@@ -401,6 +439,7 @@ describe("DesktopApplicationMenu", () => {
         status: "available",
         availableVersion: "0.1.7",
       });
+
       assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
     }),
   );
@@ -413,6 +452,7 @@ describe("DesktopApplicationMenu", () => {
         downloadedVersion: "0.1.7",
         downloadPercent: 100,
       });
+
       assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
     }),
   );
@@ -423,19 +463,23 @@ describe("DesktopApplicationMenu", () => {
       for (const platform of ["darwin", "linux", "win32"] as const) {
         const applicationMenuTemplate =
           yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+
         yield* configureMenu(yield* Deferred.make<string>(), applicationMenuTemplate, {
           platform,
         });
 
         const unlabeled: string[] = [];
+
         const collect = (template: readonly Electron.MenuItemConstructorOptions[]) => {
           for (const item of template) {
-            if (item.role !== undefined && typeof item.label !== "string") {
+            if (item.role !== undefined && !Predicate.isString(item.label)) {
               unlabeled.push(item.role);
             }
+
             if (Array.isArray(item.submenu)) collect(item.submenu);
           }
         };
+
         collect(yield* Deferred.await(applicationMenuTemplate));
         assert.deepStrictEqual(unlabeled, [], platform);
       }

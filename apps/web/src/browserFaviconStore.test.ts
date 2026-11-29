@@ -2,20 +2,27 @@ import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/enviro
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const metadata = vi.hoisted(() => ({
-  projectId: null as string | null,
-  httpBaseUrl: null as string | null,
-}));
+interface MockMetadata {
+  projectId: string | null;
+  httpBaseUrl: string | null;
+}
+
+const metadata = vi.hoisted<MockMetadata>(() => ({ projectId: null, httpBaseUrl: null }));
 
 vi.mock("~/state/entities", () => ({
   useQuietThreadShell: () => null,
   readThreadShell: () => (metadata.projectId ? { projectId: metadata.projectId } : null),
 }));
-vi.mock("~/state/session", () => ({
-  usePreparedConnection: () => ({ _tag: "None" }),
-  readPreparedConnection: () =>
-    metadata.httpBaseUrl ? { httpBaseUrl: metadata.httpBaseUrl } : null,
-}));
+
+vi.mock("~/state/session", async () => {
+  const { Option } = await import("effect");
+
+  return {
+    usePreparedConnection: () => Option.none(),
+    readPreparedConnection: () =>
+      metadata.httpBaseUrl ? { httpBaseUrl: metadata.httpBaseUrl } : null,
+  };
+});
 
 import { DraftId, useComposerDraftStore } from "./composerDraftStore";
 import {
@@ -32,6 +39,7 @@ const environmentId = EnvironmentId.make("env-1");
 const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));
 const threadRef = { environmentId, threadId: ThreadId.make("thread-1") };
 const PNG = "data:image/png;base64,AAAA";
+
 const favicon = (pageUrl: string, capturedAt: number, dataUrl = PNG) => ({
   pageUrl,
   capturedAt,
@@ -55,6 +63,7 @@ describe("browser favicon store", () => {
       EnvironmentId.make("env-2"),
       ProjectId.make("project-1"),
     );
+
     const otherProject = scopeProjectRef(environmentId, ProjectId.make("project-2"));
     recordFaviconForProject(projectRef, favicon("http://localhost:3000/", 1), null);
     recordFaviconForProject(otherEnvironment, favicon("http://localhost:3000/", 2), null);

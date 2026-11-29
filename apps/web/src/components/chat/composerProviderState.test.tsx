@@ -1,3 +1,4 @@
+import type { Types } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 import {
   ProviderDriverKind,
@@ -8,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { getComposerProviderState, getComposerReasoningStep } from "./composerProviderState";
 import { readPromptUltrathink } from "./TraitsPicker";
+import { Predicate } from "effect";
 
 const PROVIDER: ProviderDriverKind = ProviderDriverKind.make("codex");
 const MODEL = "test-model";
@@ -18,28 +20,30 @@ function selectDescriptor(
   promptInjectedValues?: ReadonlyArray<string>,
 ): Extract<ProviderOptionDescriptor, { type: "select" }> {
   const defaultId = options.find((option) => option.isDefault)?.id;
-  return {
+
+  const descriptor: Types.Mutable<Extract<ProviderOptionDescriptor, { type: "select" }>> = {
     id,
     label: id,
     type: "select",
     options: [...options],
-    ...(defaultId ? { currentValue: defaultId } : {}),
-    ...(promptInjectedValues && promptInjectedValues.length > 0
-      ? { promptInjectedValues: [...promptInjectedValues] }
-      : {}),
   };
+
+  if (defaultId) descriptor.currentValue = defaultId;
+
+  if (promptInjectedValues && promptInjectedValues.length > 0) {
+    descriptor.promptInjectedValues = [...promptInjectedValues];
+  }
+
+  return descriptor;
 }
 
 function booleanDescriptor(
   id: string,
   currentValue?: boolean,
 ): Extract<ProviderOptionDescriptor, { type: "boolean" }> {
-  return {
-    id,
-    label: id,
-    type: "boolean",
-    ...(typeof currentValue === "boolean" ? { currentValue } : {}),
-  };
+  return Predicate.isBoolean(currentValue)
+    ? { id, label: id, type: "boolean", currentValue }
+    : { id, label: id, type: "boolean" };
 }
 
 function modelWith(
@@ -233,7 +237,9 @@ describe("getComposerReasoningStep", () => {
     { id: "medium", label: "Medium", isDefault: true },
     { id: "high", label: "High" },
   ];
+
   const INSTANCE = ProviderInstanceId.make("codex");
+
   const CLAUDE = {
     provider: ProviderDriverKind.make("claudeAgent"),
     instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -272,6 +278,7 @@ describe("getComposerReasoningStep", () => {
       ]),
       selectDescriptor("reasoningEffort", LEVELS),
     ]);
+
     for (const [from, direction, to] of [
       ["low", -1, "high"],
       ["low", 1, "medium"],
@@ -309,6 +316,7 @@ describe("getComposerReasoningStep", () => {
       modelOptions: selections(["effort", "medium"]),
     });
     const prompt = "Ultrathink:\n  Fix the bug";
+
     // A typed Ultrathink sits above the pickable levels, so up wraps and down lands on the top level.
     for (const [direction, to] of [
       [-1, "high"],
@@ -321,12 +329,14 @@ describe("getComposerReasoningStep", () => {
         modelOptions: selections(["effort", "medium"]),
         direction,
       });
+
       expect(result, `by ${direction}`).toStrictEqual({
         prompt: "Fix the bug",
         cursor: 8,
         modelOptions: selections(["effort", to]),
       });
     }
+
     for (const [prompt, direction] of [
       ["Please ultrathink harder", 1],
       ["Ultrathink:\nPlease ultrathink harder", -1],
@@ -362,6 +372,7 @@ describe("getComposerReasoningStep", () => {
       model: MODEL,
       options: selections(["reasoningEffort", "high"]),
     };
+
     for (const { label, modelOptions, reportedModelSelection, to } of [
       { label: "reported", modelOptions: undefined, reportedModelSelection: reported, to: "low" },
       {

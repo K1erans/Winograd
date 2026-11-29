@@ -12,6 +12,7 @@ export function projectStackPresentation(
   isOverlay: (route: Route) => boolean,
 ) {
   const firstOverlay = state.routes.findIndex(isOverlay);
+
   return {
     workspace: state.routes.slice(0, firstOverlay < 0 ? undefined : firstOverlay),
     overlays: firstOverlay < 0 ? [] : state.routes.slice(firstOverlay),
@@ -25,10 +26,12 @@ export function projectWorkspaceStack(
 ) {
   const { workspace: workspaceRoutes, overlays } = projectStackPresentation(state, isOverlay);
   const primary = workspaceRoutes.find((route) => route.name === "Home");
+
   // The Settings tab's route only selects what Home shows; its pages are the detail.
   const detail = workspaceRoutes.filter(
     (route) => route.name !== "Home" && route.name !== "Settings",
   );
+
   return { primary, detail, overlays };
 }
 
@@ -38,6 +41,7 @@ export function nativeWorkspacePopCount(
   dismissedKey: string,
 ): number {
   const index = state.routes.findIndex((route) => route.key === dismissedKey);
+
   return index <= 0 || index > state.index ? 0 : state.index - index + 1;
 }
 
@@ -47,6 +51,7 @@ export function nativeWorkspacePopAction(
   dismissedKey: string,
 ) {
   const count = nativeWorkspacePopCount(state, dismissedKey);
+
   return count
     ? {
         type: "POP" as const,
@@ -64,13 +69,16 @@ export function nativeStackPopAction(
   destinationKey?: string,
 ) {
   const sourceIndex = state.routes.findIndex((route) => route.key === dismissedKey);
+
   let destinationIndex =
     destinationKey === undefined
       ? sourceIndex - 1
       : state.routes.findIndex((route) => route.key === destinationKey);
+
   // Home's screen draws the Settings list, so going back to it from a Settings page stops there.
   if (destinationIndex >= 0 && state.routes[destinationIndex + 1]?.name === "Settings")
     destinationIndex += 1;
+
   if (
     sourceIndex <= 0 ||
     sourceIndex > state.index ||
@@ -79,6 +87,7 @@ export function nativeStackPopAction(
   ) {
     return null;
   }
+
   return {
     type: "POP" as const,
     payload: { count: sourceIndex - destinationIndex },
@@ -95,6 +104,11 @@ export interface CollapsedSplitColumn {
   readonly revealed?: boolean;
 }
 
+export interface CollapsedSplitTransition {
+  readonly column: CollapsedSplitColumn;
+  readonly pop: ReturnType<typeof nativeStackPopAction>;
+}
+
 /**
  * A collapsed split nests the detail column's navigation controller in the list column's. Back
  * from the detail root pops that controller whole, so no screen leaves its own stack or reports a
@@ -108,10 +122,7 @@ export function collapsedSplitTransition(
   },
   state: Pick<NavigationState, "key" | "index" | "routes">,
   primaryKey: string,
-): {
-  readonly column: CollapsedSplitColumn;
-  readonly pop: ReturnType<typeof nativeStackPopAction>;
-} {
+): CollapsedSplitTransition {
   switch (event.type) {
     case "willDisappear":
       // JS pushes, pops, and presentations have already moved the router past this screen.
@@ -125,6 +136,7 @@ export function collapsedSplitTransition(
     case "willAppear":
       // A cancelled swipe, or an expansion that keeps the detail on screen.
       if (column.leaving === event.key) return { column: { ...column, leaving: null }, pop: null };
+
       return { column: column.leaving ? { ...column, revealed: true } : column, pop: null };
     case "didDisappear":
       return {
@@ -148,10 +160,12 @@ export function partitionStackPresentations<T>(
   isModal: (route: T) => boolean,
 ): T[][] {
   const groups: T[][] = [];
+
   for (const route of routes) {
     if (groups.length === 0 || isModal(route)) groups.push([]);
     groups.at(-1)!.push(route);
   }
+
   return groups;
 }
 
@@ -168,11 +182,13 @@ export function reconcileStackScreens<T extends { readonly key: string }>(
       screens.splice(Math.min(index, screens.length), 0, route);
     }
   });
+
   return screens;
 }
 
 /** Whether a route is presented over the stack (a sheet or modal) rather than pushed. */
 export function isPresentedRoute(options: { readonly presentation?: string } | undefined) {
   const presentation = options?.presentation;
+
   return presentation !== undefined && presentation !== "card";
 }

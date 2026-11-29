@@ -3,6 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 const OLD_LINES = Array.from({ length: 60 }, (_, index) => `line ${index + 1}`);
 const NEW_LINES = OLD_LINES.with(0, "changed 1").with(59, "changed 60");
+
 const PATCH = `diff --git a/notes.txt b/notes.txt
 --- a/notes.txt
 +++ b/notes.txt
@@ -31,6 +32,7 @@ it("expands hidden context after the host re-supplies an unchanged partial diff"
   const root = document.createElement("div");
   root.style.cssText = "width: 800px; height: 600px; overflow: auto;";
   document.body.append(root);
+
   const view = new CodeView<undefined>({
     diffStyle: "unified",
     loadDiffFiles: async () => ({
@@ -38,14 +40,17 @@ it("expands hidden context after the host re-supplies an unchanged partial diff"
       newFile: { name: "notes.txt", contents: `${NEW_LINES.join("\n")}\n` },
     }),
   });
+
   using _view = {
     [Symbol.dispose]: () => {
       view.cleanUp();
       root.remove();
     },
   };
+
   view.setup(root);
   const shadowRoot = () => root.querySelector("diffs-container")?.shadowRoot;
+
   const lines = () =>
     Array.from(shadowRoot()?.querySelectorAll("[data-line]") ?? [], (line) => line.textContent);
 

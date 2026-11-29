@@ -8,6 +8,7 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     await t3.project("demo");
+
     // The download stream reports received bytes before the file sink finishes writing them.
     const model = {
       id: "scenario-speech",
@@ -25,6 +26,7 @@ test(
       active: false,
       state: "downloading",
     } satisfies EnvironmentSpeechModel;
+
     const status = {
       supported: true,
       state: "missing-model",
@@ -38,6 +40,7 @@ test(
       modelUnloadTimeout: "never",
       gpuDevices: [],
     } satisfies EnvironmentSpeechStatus;
+
     await browser.route(/\/api\/voice\/status$/, (route) => route.fulfill({ json: status }));
     await browser.route(/\/api\/voice\/models(?:\?|$)/, (route) =>
       route.fulfill({ json: { models: [model] } }),

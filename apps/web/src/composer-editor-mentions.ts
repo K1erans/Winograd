@@ -50,10 +50,13 @@ function rangeIncludesIndex(start: number, end: number, index: number): boolean 
 function pushTextSegment(segments: ComposerPromptSegment[], text: string): void {
   if (!text) return;
   const last = segments[segments.length - 1];
+
   if (last && last.type === "text") {
     last.text += text;
+
     return;
   }
+
   segments.push({ type: "text", text });
 }
 
@@ -76,10 +79,12 @@ function forEachMentionMatch(
       if (match.type !== "mention") {
         continue;
       }
+
       if (visitor(match, promptOffset) === true) {
         return true;
       }
     }
+
     return false;
   });
 }
@@ -89,8 +94,10 @@ function collectModelTokens(text: string, inlineTokens: ReadonlyArray<ComposerIn
   const mentions = collectComposerModelMentions(text).filter((mention) =>
     /\s/.test(text[mention.end] ?? ""),
   );
+
   if (mentions.length === 0) return [];
   const taken = [...inlineTokens, ...composerMathRanges(text, markdownMathRanges)];
+
   return mentions
     .filter(
       (mention) => !taken.some((range) => mention.start < range.end && mention.end > range.start),
@@ -101,12 +108,15 @@ function collectModelTokens(text: string, inlineTokens: ReadonlyArray<ComposerIn
 export function collectComposerPromptInlineTokens(text: string) {
   const inlineTokens = collectComposerInlineTokens(text, { findMath: markdownMathRanges });
   const models = collectModelTokens(text, inlineTokens);
+
   const tokens =
     models.length === 0
       ? inlineTokens
       : [...inlineTokens, ...models].sort((left, right) => left.start - right.start);
+
   const citations = collectAssistantCitations(text);
   const references = collectComposerContextReferences(text);
+
   if (citations.length === 0 && references.length === 0) return tokens;
 
   // An unfinished @ mention can otherwise consume the start of a link label.
@@ -114,6 +124,7 @@ export function collectComposerPromptInlineTokens(text: string) {
     ...citations.map((match) => ({ ...match, type: "citation" as const })),
     ...references.map((match) => ({ ...match, type: "context-reference" as const })),
   ];
+
   return [
     ...tokens.filter(
       (token) => !links.some((link) => token.start < link.end && token.end > link.start),
@@ -124,12 +135,14 @@ export function collectComposerPromptInlineTokens(text: string) {
 
 function splitPromptTextIntoComposerSegments(text: string): ComposerPromptSegment[] {
   const segments: ComposerPromptSegment[] = [];
+
   if (!text) {
     return segments;
   }
 
   const tokenMatches = collectComposerPromptInlineTokens(text);
   let cursor = 0;
+
   for (const match of tokenMatches) {
     if (match.start < cursor) {
       continue;
@@ -206,6 +219,7 @@ export function selectionTouchesMentionBoundary(
     ) {
       return true;
     }
+
     return false;
   });
 }

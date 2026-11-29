@@ -42,11 +42,13 @@ export function AppRouteModal({
   // On close, return focus to the opener only after a keyboard close; after a pointer close it
   // would paint a focus ring.
   const popupRef = useRef<HTMLDivElement>(null);
+
   const [opener] = useState(
     () =>
       getCommandPaletteOpener() ??
       (document.activeElement instanceof HTMLElement ? document.activeElement : null),
   );
+
   // Clear the native window controls (macOS traffic lights, the Windows and Linux caption
   // buttons). Below sm the modal fills the window and leaves that strip empty; up to lg its
   // 1.5rem inset is shorter than the strip.
@@ -61,6 +63,7 @@ export function AppRouteModal({
     () =>
       router.subscribe("onBeforeLoad", ({ pathChanged }) => {
         const focused = document.activeElement;
+
         if (pathChanged && focused?.matches("input, textarea, [contenteditable]")) {
           blurFocusedWithin(popupRef.current);
         }
@@ -76,12 +79,15 @@ export function AppRouteModal({
       disablePointerDismissal
       onOpenChange={(nextOpen, eventDetails) => {
         if (nextOpen) return;
+
         // Base UI's dismiss handler fires on held Esc repeats after a nested popup closes.
         if (eventDetails.reason === "escape-key" && eventDetails.event.repeat) {
           return eventDetails.cancel();
         }
+
         // Esc from a layer outside Base UI (Clerk's modals) is that layer's to handle.
         const target = eventDetails.event.target;
+
         if (
           eventDetails.reason === "escape-key" &&
           target !== document.body &&
@@ -90,6 +96,7 @@ export function AppRouteModal({
         ) {
           return eventDetails.cancel();
         }
+
         // Closing unmounts a focused field without a blur, so commit-on-blur rows would
         // drop what was typed. Blur first so they commit.
         blurFocusedWithin(popupRef.current);
@@ -102,6 +109,7 @@ export function AppRouteModal({
       <DialogPrimitive.Portal>
         <DialogBackdrop />
         <DialogPrimitive.Viewport
+          // SAFETY: the style holds only CSS custom properties, which CSSProperties does not list.
           style={
             {
               "--app-modal-titlebar-height": `${nativeTitlebarHeight}px`,
@@ -125,12 +133,15 @@ export function AppRouteModal({
             initialFocus={popupRef}
             finalFocus={(closeType) => {
               if (closeType !== "keyboard" || !opener?.isConnected) return false;
+
               if (!opener.closest("[inert]")) return opener;
               // The thread behind the modal stays inert until the route closes, so its area
               // takes focus once it is usable again.
               const area = opener.closest<HTMLElement>("[data-workspace-area]");
+
               if (area?.dataset.workspaceArea)
                 requestWorkspaceFocus({ area: area.dataset.workspaceArea });
+
               return false;
             }}
             aria-label={label}
@@ -154,11 +165,13 @@ export function AppRouteModal({
 
 function blurFocusedWithin(container: HTMLElement | null) {
   const focused = document.activeElement;
+
   if (focused instanceof HTMLElement && container?.contains(focused)) focused.blur();
 }
 
 export function AppRouteModalClose() {
   const gt = useGT();
+
   return (
     <SharedTooltipTrigger
       render={

@@ -28,24 +28,28 @@ async function getDirectory() {
   const { Directory, Paths } = await import("expo-file-system");
   const directory = new Directory(Paths.document, INCOMING_SHARE_DIRECTORY);
   directory.create({ idempotent: true, intermediates: true });
+
   return directory;
 }
 
 async function getFile(shareId: string, suffix = "") {
   const { File } = await import("expo-file-system");
+
   return new File(await getDirectory(), `${fileName(shareId)}${suffix}`);
 }
 
 async function readSavedDraft(file: File) {
   try {
-    return { file, draft: decodeIncomingShareDraft(JSON.parse(await file.text()) as unknown) };
+    return { file, draft: decodeIncomingShareDraft(JSON.parse(await file.text())) };
   } catch (cause) {
     const { File } = await import("expo-file-system");
     const backup = new File(file.parentDirectory, `${file.name}.bak`);
+
     if (!backup.exists) throw cause;
+
     return {
       file: backup,
-      draft: decodeIncomingShareDraft(JSON.parse(await backup.text()) as unknown),
+      draft: decodeIncomingShareDraft(JSON.parse(await backup.text())),
     };
   }
 }
@@ -56,28 +60,35 @@ export async function loadIncomingShareDrafts(options?: {
   try {
     const { File } = await import("expo-file-system");
     const drafts: IncomingShareDraft[] = [];
+
     for (const entry of (await getDirectory()).list()) {
       if (!(entry instanceof File)) continue;
+
       if (entry.name.endsWith(".json.bak")) {
         if (new File(entry.parentDirectory, entry.name.slice(0, -4)).exists) continue;
       } else if (!entry.name.endsWith(".json")) {
         continue;
       }
+
       try {
         drafts.push((await readSavedDraft(entry)).draft);
       } catch (cause) {
         const error = new IncomingShareStorageError({ operation: "load", shareId: null, cause });
+
         if (options?.strict) {
           throw error;
         }
+
         console.warn("[incoming-share] ignored invalid persisted share", error);
       }
     }
+
     return drafts.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   } catch (cause) {
     if (isIncomingShareStorageError(cause)) {
       throw cause;
     }
+
     throw new IncomingShareStorageError({ operation: "load", shareId: null, cause });
   }
 }
@@ -90,12 +101,16 @@ export async function writeIncomingShareDraft(draft: IncomingShareDraft): Promis
     // Inbox mutations are serialized, so each share can reuse its staging path.
     temp.create({ intermediates: true, overwrite: true });
     await temp.write(JSON.stringify(draft));
+
     // Expo can remove or partially copy the destination before a move fails.
     if (file.exists) {
       const saved = await readSavedDraft(file).catch(() => undefined);
+
       if (!saved || saved.file === file) file.copySync(backup, { overwrite: true });
     }
+
     temp.moveSync(file, { overwrite: true });
+
     try {
       if (backup.exists) backup.delete();
     } catch {
@@ -111,6 +126,7 @@ export async function removeIncomingShareDraft(shareId: string): Promise<void> {
     // Delete the backup first so a failed removal cannot resurrect a consumed share.
     for (const suffix of [".tmp", ".bak", ""]) {
       const file = await getFile(shareId, suffix);
+
       if (file.exists) file.delete();
     }
   } catch (cause) {

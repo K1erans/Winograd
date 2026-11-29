@@ -35,6 +35,7 @@ export const resolveLinuxDesktopEntryName = (isDevelopment: boolean): string =>
 
 const trimNonEmpty = (value: string | undefined): string | null => {
   const trimmed = value?.trim();
+
   return trimmed && trimmed.length > 0 ? trimmed : null;
 };
 
@@ -43,6 +44,7 @@ const EarlyDesktopSettingsJson = fromLenientJson(
     linuxPasswordStore: Schema.optionalKey(Schema.Unknown),
   }),
 );
+
 const decodeEarlyDesktopSettingsJson = Schema.decodeSync(EarlyDesktopSettingsJson);
 
 const isDevelopmentEnvironment = (env: NodeJS.ProcessEnv): boolean =>
@@ -54,17 +56,20 @@ function resolveEarlyDesktopSettingsPath(input: {
   readonly joinPath: JoinPath;
 }): string {
   const t3Home = Option.fromUndefinedOr(input.env.T3CODE_HOME);
+
   const baseDir = resolveDesktopBaseDir({
     homeDirectory: input.homeDirectory,
     joinPath: input.joinPath,
     t3Home,
   });
+
   const stateDir = resolveDesktopStateDir({
     baseDir,
     isDevelopment: isDevelopmentEnvironment(input.env),
     joinPath: input.joinPath,
     t3Home,
   });
+
   return input.joinPath(stateDir, "desktop-settings.json");
 }
 
@@ -72,8 +77,10 @@ export function resolveEarlyLinuxPasswordStorePreference(
   input: EarlyDesktopSettingsInput,
 ): LinuxPasswordStorePreference {
   const settingsPath = resolveEarlyDesktopSettingsPath(input);
+
   try {
     const parsed = decodeEarlyDesktopSettingsJson(input.readFileString(settingsPath));
+
     return normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore);
   } catch {
     return DEFAULT_LINUX_PASSWORD_STORE;
@@ -99,6 +106,7 @@ const HyprctlVersionJson = fromLenientJson(
     dirty: Schema.Boolean,
   }),
 );
+
 const decodeHyprctlVersionJson = Schema.decodeSync(HyprctlVersionJson);
 
 // Hyprland 0.48.0 rejects advertised set_primaries (hyprwm/Hyprland#9444); 0.51.0 accepts it (hyprwm/Hyprland#11499).
@@ -114,6 +122,7 @@ const AFFECTED_HYPRLAND_RELEASE_COMMITS: ReadonlyMap<string, string> = new Map([
 const hasBrokenColorManager = (readHyprctlVersionJson: () => string): boolean => {
   try {
     const { version, tag, commit, dirty } = decodeHyprctlVersionJson(readHyprctlVersionJson());
+
     return (
       AFFECTED_HYPRLAND_RELEASE_COMMITS.get(version) === commit && tag === `v${version}` && !dirty
     );
@@ -130,9 +139,13 @@ export function resolveLinuxDisableFeaturesSwitch(input: {
   readonly readHyprctlVersionJson: () => string;
 }): string | null {
   if (input.ozonePlatform !== "wayland" || !isHyprlandSession(input.env)) return null;
+
   if (featureListNames(input.enableFeatures).includes(WAYLAND_COLOR_MANAGER_FEATURE)) return null;
+
   if (featureListNames(input.disableFeatures).includes(WAYLAND_COLOR_MANAGER_FEATURE)) return null;
+
   if (!hasBrokenColorManager(input.readHyprctlVersionJson)) return null;
+
   return input.disableFeatures === null
     ? WAYLAND_COLOR_MANAGER_FEATURE
     : `${input.disableFeatures},${WAYLAND_COLOR_MANAGER_FEATURE}`;
@@ -143,6 +156,7 @@ export function resolveEarlyLinuxElectronOptions(
 ): EarlyLinuxElectronOptions {
   const preference = resolveEarlyLinuxPasswordStorePreference(input);
   const isDevelopment = isDevelopmentEnvironment(input.env);
+
   return {
     isDevelopment,
     linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
@@ -171,11 +185,15 @@ export function restoreEarlyLinuxDeviceScaleFactor(
     "..",
     "linux-device-scale-factor",
   );
+
   const switchName = "force-device-scale-factor";
+
   const isValid = (value: string) =>
     value.trim().length > 0 && Number.isFinite(Number(value)) && Number(value) > 0;
+
   if (input.commandLine.hasSwitch(switchName)) {
     const value = input.commandLine.getSwitchValue(switchName);
+
     if (isValid(value)) {
       try {
         input.writeFileString(path, value);
@@ -183,10 +201,13 @@ export function restoreEarlyLinuxDeviceScaleFactor(
         // A read-only state directory must not prevent startup with the explicit switch.
       }
     }
+
     return;
   }
+
   try {
     const value = input.readFileString(path).trim();
+
     if (isValid(value)) input.commandLine.appendSwitch(switchName, value);
   } catch {
     // First launch, missing state, or unreadable state: keep Chromium's default.

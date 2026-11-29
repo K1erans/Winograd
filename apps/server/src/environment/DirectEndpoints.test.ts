@@ -131,6 +131,7 @@ describe("resolveBoundEndpoints", () => {
       vmbr0: virtualInterface("192.168.1.20"),
       fhciowner: virtualInterface("10.221.0.1"),
     };
+
     expect(
       resolveBoundEndpoints({
         platform: "linux",
@@ -154,6 +155,7 @@ describe("resolveBoundEndpoints", () => {
       "vb-jellyfin": virtualInterface("192.168.100.1"),
       "vz-machine": virtualInterface("192.168.101.1"),
     };
+
     expect(
       resolveBoundEndpoints({ platform: "linux", host: "0.0.0.0", port: 3773, interfaces }),
     ).toEqual([
@@ -167,6 +169,7 @@ describe("resolveBoundEndpoints", () => {
       ...INTERFACES,
       "ve-office": virtualInterface("192.168.1.30"),
     };
+
     expect(
       resolveBoundEndpoints({ platform: "win32", host: "0.0.0.0", port: 3773, interfaces }),
     ).toEqual([
@@ -187,7 +190,9 @@ describe("resolveBoundEndpoints", () => {
       guest3: virtualInterface("192.168.1.32", "00:0c:29:4f:8e:35"),
       guest4: virtualInterface("192.168.1.33", "00:50:56:80:8c:01"),
     };
+
     const input = { host: "0.0.0.0", port: 3773, interfaces };
+
     const retained = [
       { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
       { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
@@ -196,10 +201,13 @@ describe("resolveBoundEndpoints", () => {
         httpBaseUrl: `http://192.168.1.${last}:3773/`,
       })),
     ];
+
     expect(resolveBoundEndpoints({ ...input, platform: "win32" })).toEqual(retained);
+
     for (const platform of ["linux", "darwin"] as const) {
       expect(resolveBoundEndpoints({ ...input, platform })).toHaveLength(retained.length + 3);
     }
+
     for (const host of ["192.168.56.1", "192.168.150.1", "192.168.151.1"]) {
       expect(resolveBoundEndpoints({ ...input, platform: "win32", host })).toEqual([
         { kind: "lan", httpBaseUrl: `http://${host}:3773/` },
@@ -214,6 +222,7 @@ describe("resolveBoundEndpoints", () => {
       CloudflareWARP: vpnInterface("100.96.0.1"),
       utun7: vpnInterface("100.85.0.1"),
     };
+
     expect(
       resolveBoundEndpoints({ platform: "linux", host: "0.0.0.0", port: 3773, interfaces }),
     ).toEqual([
@@ -283,6 +292,7 @@ describe("readIsolatedLinuxBridges", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sysfs-" });
+
       const dirs = [
         "eth0/device",
         "eth1/device",
@@ -296,6 +306,7 @@ describe("readIsolatedLinuxBridges", () => {
         "fhciowner/brif/veth1",
         "virbr0/bridge",
       ];
+
       for (const dir of dirs) yield* fs.makeDirectory(`${root}/${dir}`, { recursive: true });
       const names = ["eth0", "bond0", "veth1", "br0", "vmbr0", "fhciowner", "virbr0"];
       expect([...(yield* readIsolatedLinuxBridges(names, root))].toSorted()).toEqual([
@@ -406,6 +417,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
         const probeStarted = yield* Deferred.make<void>();
         const revalidationStarted = yield* Deferred.make<void>();
         const finishRevalidation = yield* Deferred.make<void>();
+
         const service = yield* DirectEndpoints.make.pipe(
           Effect.provide(
             Layer.mergeAll(
@@ -432,6 +444,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
             ),
           ),
         );
+
         const resolving = yield* Effect.forkScoped(service.resolve());
         yield* Deferred.await(probeStarted);
         const bound = { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" };

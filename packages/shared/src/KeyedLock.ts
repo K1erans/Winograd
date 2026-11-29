@@ -29,6 +29,7 @@ export const make = Effect.fn("KeyedLock.make")(function* <Key>(): Effect.fn.Ret
         const semaphore = existing?.semaphore ?? candidate;
         const next = new Map(current);
         next.set(key, { semaphore, users: (existing?.users ?? 0) + 1 });
+
         return [semaphore, next] as const;
       }),
     );
@@ -36,13 +37,16 @@ export const make = Effect.fn("KeyedLock.make")(function* <Key>(): Effect.fn.Ret
   const release = (key: Key) =>
     Ref.update(locks, (current) => {
       const existing = current.get(key);
+
       if (existing === undefined) return current;
       const next = new Map(current);
+
       if (existing.users === 1) {
         next.delete(key);
       } else {
         next.set(key, { ...existing, users: existing.users - 1 });
       }
+
       return next;
     });
 
@@ -77,6 +81,7 @@ export const makeRunner = Effect.fn("KeyedLock.makeRunner")(function* <Key>(): E
 > {
   const lock = yield* make<Key>();
   const fibers = yield* FiberSet.make<void, never>();
+
   return {
     run: (key, effect) =>
       FiberSet.run(fibers, lock.withLock(key, effect), { startImmediately: true }).pipe(

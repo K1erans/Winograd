@@ -9,18 +9,22 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeEvents from "node:events";
 
+import type { CdpParams, CdpValue } from "./CdpRelay.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(DesktopBrowserEvent));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
 const decodeCdpReply = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ id: Schema.Number })),
 );
+
 const decodeCdpError = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({ error: Schema.optional(Schema.Struct({ message: Schema.String })) }),
   ),
 );
+
 const decodeCdpMessage = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -30,12 +34,14 @@ const decodeCdpMessage = Schema.decodeUnknownSync(
     }),
   ),
 );
+
 const key = { threadId: "thread-1", tabId: "tab-1" };
 
 /** A host whose client already draws `key` at full detail, so its screenshots go out at once. */
 const makeDrawnHost = Effect.tap(DesktopBrowserHost.make, (host) =>
   Effect.sync(() => host.setCaptureDrawn(key, true)),
 );
+
 /** Sends a page command whose id the fake debugger records as it receives it. */
 const command = (
   host: DesktopBrowserHost.DesktopBrowserHost["Service"],
@@ -61,7 +67,7 @@ const makeDebuggee = (
     readonly capturesStall?: () => boolean;
     readonly refuse?: (method: string, sessionId: string | undefined) => boolean;
     /** Answers a command at once with this value, unless it returns undefined. */
-    readonly answer?: (method: string, sessionId: string | undefined) => unknown;
+    readonly answer?: (method: string, sessionId: string | undefined) => CdpValue | undefined;
   } = {},
 ) => {
   const emitter = new NodeEvents.EventEmitter();
@@ -73,6 +79,7 @@ const makeDebuggee = (
   const rejects: Array<() => void> = [];
   const sendWaiters: Array<() => void> = [];
   const focusEmulation: Array<boolean> = [];
+
   const debuggee = Object.assign(emitter, {
     sendCommand: (
       method: string,
@@ -82,23 +89,33 @@ const makeDebuggee = (
       new Promise((resolve, reject) => {
         if (options.refuse?.(method, sessionId)) {
           reject(new Error("Refused"));
+
           return;
         }
+
         if (method === "Target.getTargetInfo") {
           resolve({ targetInfo: { targetId: "GUEST" } });
+
           return;
         }
+
         if (method === "Emulation.setFocusEmulationEnabled") {
           focusEmulation.push(params?.enabled === true);
+
           if (options.deferFocus) focusChanges.push(() => resolve({}));
           else resolve({});
+
           return;
         }
+
         const answer = options.answer?.(method, sessionId);
+
         if (answer !== undefined) {
           resolve(answer);
+
           return;
         }
+
         sent.push(params?.id);
         methods.push(method);
         sessionIds.push(sessionId);
@@ -107,13 +124,18 @@ const makeDebuggee = (
         sendWaiters.shift()?.();
       }),
   });
+
   let destroyed = false;
   let nativeCaptures = 0;
+
   const webContents = Object.assign(new NodeEvents.EventEmitter(), {
     capturePage: () => {
       nativeCaptures += 1;
+
       if (options.capturesStall?.()) return new Promise(() => {});
+
       if (options.drawsOnlyWhenCaptured?.()) pending.splice(0).forEach((resolve) => resolve());
+
       return Promise.resolve({});
     },
     getURL: () => "http://localhost/",
@@ -122,12 +144,16 @@ const makeDebuggee = (
     isLoadingMainFrame: () => options.loading === true,
     isDestroyed: () => destroyed,
   });
+
+  // SAFETY: the host uses only the WebContents and Debugger members these fakes define.
+  const tab = {
+    webContents: webContents as typeof webContents & Electron.WebContents,
+    debugger: debuggee as typeof debuggee & Electron.Debugger,
+  };
+
   return {
-    tab: {
-      webContents: webContents as unknown as Electron.WebContents,
-      debugger: debuggee as unknown as Electron.Debugger,
-    },
-    emit: (method: string, params: unknown) => emitter.emit("message", {}, method, params, ""),
+    tab,
+    emit: (method: string, params: CdpParams) => emitter.emit("message", {}, method, params, ""),
     navigate: () => webContents.emit("did-navigate"),
     domReady: () => webContents.emit("dom-ready"),
     destroy: () => {
@@ -180,13 +206,17 @@ const watchReplies = (
       Stream.runForEach((event) => {
         if (event.type !== "cdp") return Effect.void;
         const { id, method, sessionId } = decodeCdpMessage(event.message);
+
         if (id !== undefined) return Queue.offer(replies, id);
+
         if (method === "Page.screencastFrame") frames.push(sessionId);
+
         return Effect.void;
       }),
       Effect.forkScoped,
     );
     yield* Effect.yieldNow;
+
     return replies;
   });
 
@@ -199,6 +229,7 @@ const watchPainting = (host: DesktopBrowserHost.DesktopBrowserHost["Service"]) =
       Effect.forkScoped,
     );
     yield* Effect.yieldNow;
+
     return painting;
   });
 
@@ -324,6 +355,7 @@ describe("DesktopBrowserHost", () => {
       const reader = yield* takeEvents(host, 2).pipe(Effect.forkScoped);
 
       yield* Effect.yieldNow;
+
       const command = (id: number, method: string) =>
         host.handleCommandLine(
           encodeJson({
@@ -332,6 +364,7 @@ describe("DesktopBrowserHost", () => {
             message: encodeJson({ id, method, sessionId: "t3-preview-page" }),
           }),
         );
+
       yield* command(1, "Page.captureScreenshot");
       yield* host.handleCommandLine(encodeJson({ type: "release", ...key }));
       yield* command(2, "DOM.enable");
@@ -340,6 +373,7 @@ describe("DesktopBrowserHost", () => {
       const [, reply] = yield* Fiber.join(reader);
 
       expect(reply).toMatchObject({ type: "cdp" });
+      // SAFETY: the reply was just checked to be a cdp event, which carries a message.
       expect(decodeCdpReply((reply as { message: string }).message).id).toBe(2);
     }),
   );
@@ -397,10 +431,12 @@ describe("DesktopBrowserHost", () => {
       let drawsWhenCaptured = true;
       let capturesStall = false;
       const host = yield* makeDrawnHost;
+
       const debuggee = makeDebuggee({
         drawsOnlyWhenCaptured: () => drawsWhenCaptured,
         capturesStall: () => capturesStall,
       });
+
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
       const painting = yield* watchPainting(host);
@@ -424,6 +460,7 @@ describe("DesktopBrowserHost", () => {
       drawsWhenCaptured = false;
       yield* command(host, 4, "Page.captureScreenshot");
       yield* settle;
+
       for (const [wait, prods] of [
         ["250 millis", 2],
         ["500 millis", 3],
@@ -434,6 +471,7 @@ describe("DesktopBrowserHost", () => {
         yield* TestClock.adjust(wait);
         expect(debuggee.nativeCaptures()).toBe(prods);
       }
+
       debuggee.releaseFirst();
       expect(yield* Queue.take(replies)).toBe(4);
       yield* TestClock.adjust("10 seconds");
@@ -634,6 +672,7 @@ describe("DesktopBrowserHost", () => {
       const host = yield* makeDrawnHost;
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
+
       const turn = (active: boolean) =>
         host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
 
@@ -685,6 +724,7 @@ describe("DesktopBrowserHost", () => {
       const host = yield* makeDrawnHost;
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
+
       const turn = (active: boolean) =>
         host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
 
@@ -735,8 +775,10 @@ describe("DesktopBrowserHost", () => {
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+
       const turn = (active: boolean) =>
         host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
 
@@ -769,7 +811,8 @@ describe("DesktopBrowserHost", () => {
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
       const painting = yield* watchPainting(host);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
 
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
@@ -807,8 +850,10 @@ describe("DesktopBrowserHost", () => {
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
       const painting = yield* watchPainting(host);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+
       const turn = (active: boolean) =>
         host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
 
@@ -845,7 +890,8 @@ describe("DesktopBrowserHost", () => {
       const debuggee = makeDebuggee({ deferFocus: true });
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
 
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
@@ -869,6 +915,7 @@ describe("DesktopBrowserHost", () => {
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
       const painting = yield* watchPainting(host);
+
       const turn = (active: boolean) =>
         host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
 
@@ -900,7 +947,8 @@ describe("DesktopBrowserHost", () => {
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
       const painting = yield* watchPainting(host);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
 
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
@@ -920,7 +968,8 @@ describe("DesktopBrowserHost", () => {
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
 
       yield* host.handleCommandLine(
@@ -946,12 +995,15 @@ describe("DesktopBrowserHost", () => {
   it.effect("keeps a page's screencast when a child session's screencast is refused", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
+
       const debuggee = makeDebuggee({
         refuse: (method, sessionId) => method === "Page.startScreencast" && sessionId !== undefined,
       });
+
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
 
       yield* command(host, 1, "Page.startScreencast");
@@ -971,7 +1023,8 @@ describe("DesktopBrowserHost", () => {
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
 
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
@@ -997,7 +1050,8 @@ describe("DesktopBrowserHost", () => {
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
 
       // A viewer's own CDP session, closed while its still of a hidden guest is pending.
@@ -1024,7 +1078,8 @@ describe("DesktopBrowserHost", () => {
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
 
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
@@ -1084,7 +1139,8 @@ describe("DesktopBrowserHost", () => {
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
 
       // Two viewers, or a viewer and a recording, each on its own session.
@@ -1115,6 +1171,7 @@ describe("DesktopBrowserHost", () => {
       const host = yield* makeDrawnHost;
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
+
       const move = (id: number) =>
         host.handleCommandLine(
           encodeJson({
@@ -1170,6 +1227,7 @@ describe("DesktopBrowserHost", () => {
   it.effect("types into the cross-site frame holding an unfocused guest's focus", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
+
       // The page's focus is an iframe whose document it cannot read; that frame focuses a field.
       const debuggee = makeDebuggee({
         answer: (method, sessionId) => {
@@ -1178,11 +1236,15 @@ describe("DesktopBrowserHost", () => {
               ? { result: { type: "object", value: false, objectId: "FOCUSED-IFRAME" } }
               : { result: { type: "undefined" } };
           }
+
           if (method === "DOM.describeNode") return { node: { frameId: "FRAME" } };
+
           if (method === "Runtime.releaseObject") return {};
+
           return undefined;
         },
       });
+
       host.attach(key, debuggee.tab);
       const errors: Array<string> = [];
       yield* host.events.pipe(
@@ -1191,6 +1253,7 @@ describe("DesktopBrowserHost", () => {
           Effect.sync(() => {
             if (event.type !== "cdp") return;
             const { error } = decodeCdpError(event.message);
+
             if (error) errors.push(error.message);
           }),
         ),
@@ -1218,13 +1281,15 @@ describe("DesktopBrowserHost", () => {
   it.effect("fails mouse input whose frame detaches before taking it, then moves on", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
-      const lookup: Record<string, unknown> = {
-        "Page.getLayoutMetrics": { cssLayoutViewport: { pageX: 0, pageY: 0 } },
-        "DOM.getNodeForLocation": { backendNodeId: 1 },
-        "DOM.describeNode": { node: { frameId: "FRAME" } },
-        "DOM.getBoxModel": { model: { content: [0, 0, 100, 0, 100, 100, 0, 100] } },
-      };
-      const debuggee = makeDebuggee({ answer: (method) => lookup[method] });
+
+      const lookup = new Map<string, CdpValue>([
+        ["Page.getLayoutMetrics", { cssLayoutViewport: { pageX: 0, pageY: 0 } }],
+        ["DOM.getNodeForLocation", { backendNodeId: 1 }],
+        ["DOM.describeNode", { node: { frameId: "FRAME" } }],
+        ["DOM.getBoxModel", { model: { content: [0, 0, 100, 0, 100, 100, 0, 100] } }],
+      ]);
+
+      const debuggee = makeDebuggee({ answer: (method) => lookup.get(method) });
       host.attach(key, debuggee.tab);
       const errors: Array<string> = [];
       yield* host.events.pipe(
@@ -1233,12 +1298,14 @@ describe("DesktopBrowserHost", () => {
           Effect.sync(() => {
             if (event.type !== "cdp") return;
             const { error } = decodeCdpError(event.message);
+
             if (error) errors.push(error.message);
           }),
         ),
         Effect.forkScoped,
       );
       yield* Effect.yieldNow;
+
       const mouse = (id: number, type: string) =>
         host.handleCommandLine(
           encodeJson({
@@ -1303,6 +1370,7 @@ describe("DesktopBrowserHost", () => {
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
       const painting = yield* watchPainting(host);
+
       const turn = (active: boolean) =>
         host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
 
@@ -1349,7 +1417,8 @@ describe("DesktopBrowserHost", () => {
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
       const painting = yield* watchPainting(host);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
 
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
@@ -1380,8 +1449,10 @@ describe("DesktopBrowserHost", () => {
       host.attach(key, debuggee.tab);
       const frames: Array<string | undefined> = [];
       const replies = yield* watchReplies(host, frames);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+
       const nativeStops = () =>
         debuggee.methods.filter((method) => method === "Page.stopScreencast").length;
 
@@ -1417,7 +1488,8 @@ describe("DesktopBrowserHost", () => {
       host.attach(key, debuggee.tab);
       const frames: Array<string | undefined> = [];
       const replies = yield* watchReplies(host, frames);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
 
       yield* raw({ id: 0, method: "Target.setAutoAttach", params: { autoAttach: true } });
@@ -1486,8 +1558,10 @@ describe("DesktopBrowserHost", () => {
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+
       const nativeStops = () =>
         debuggee.methods.filter((method) => method === "Page.stopScreencast").length;
 
@@ -1512,6 +1586,7 @@ describe("DesktopBrowserHost", () => {
         params: { sessionId: "t3-preview-page-2" },
       });
       const answered = [];
+
       for (let reply = 0; reply < 4; reply++) answered.push(yield* Queue.take(replies));
       expect(answered.toSorted()).toEqual([3, 4, 5, 6]);
       yield* settle;
@@ -1525,7 +1600,8 @@ describe("DesktopBrowserHost", () => {
       const debuggee = makeDebuggee({ deferFocus: true });
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
 
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
@@ -1556,9 +1632,11 @@ describe("DesktopBrowserHost", () => {
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
       const paths: Array<string> = [];
+
+      // SAFETY: placeDownload only names the item's save path.
       const item = {
         setSavePath: (path: string) => void paths.push(path),
-      } as unknown as Electron.DownloadItem;
+      } satisfies Partial<Electron.DownloadItem> as Electron.DownloadItem;
 
       expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
       const sent = debuggee.nextSend();
@@ -1619,10 +1697,13 @@ describe("DesktopBrowserHost", () => {
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+
       const viewer = (id: number, method: string, type: string) =>
         raw({ id, method, params: { type }, sessionId: "t3-preview-page-1" });
+
       const led = () => host.agentLedPage(debuggee.tab.webContents);
 
       yield* command(host, 1, "DOM.getDocument");
@@ -1662,14 +1743,17 @@ describe("DesktopBrowserHost", () => {
             if (event.type !== "cdp") return;
             const { id } = decodeCdpMessage(event.message);
             const { error } = decodeCdpError(event.message);
+
             if (id !== undefined && error?.message.includes("annotat")) refusals.push(id);
           }),
         ),
         Effect.forkScoped,
       );
       yield* Effect.yieldNow;
-      const raw = (message: Record<string, unknown>) =>
+
+      const raw = (message: CdpParams) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       yield* settle;
 
@@ -1712,6 +1796,7 @@ describe("DesktopBrowserHost", () => {
             if (event.type !== "cdp") return;
             const { id } = decodeCdpMessage(event.message);
             const { error } = decodeCdpError(event.message);
+
             if (id !== undefined && error?.message.includes("annotat")) refusals.push(id);
           }),
         ),
@@ -1756,6 +1841,7 @@ describe("DesktopBrowserHost", () => {
         ),
         Effect.forkScoped,
       );
+
       for (const [index, tabKey] of keys.entries()) {
         host.attach(tabKey, tabs[index]!.tab);
         expect(yield* Queue.take(events)).toEqual({ type: "attached", ...tabKey });
@@ -1806,6 +1892,7 @@ describe("DesktopBrowserHost", () => {
       expect(send).toHaveBeenCalledWith("Page.stopScreencast");
       expect(tabs[0]!.focusEmulation).toEqual([true, false]);
       expect(next).toMatchObject({ type: "cdp", ...keys[1] });
+      // SAFETY: `next` was just checked to be a cdp event, which carries a message.
       expect(JSON.parse((next as { message: string }).message)).toMatchObject({
         method: "Page.loadEventFired",
       });

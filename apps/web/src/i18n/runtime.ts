@@ -20,11 +20,13 @@ export interface I18nSnapshot {
 const loadedTranslations: LocaleTranslations = { [DEFAULT_LOCALE]: {} };
 const pendingLoads = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
+
 let snapshot: I18nSnapshot = {
   locale: DEFAULT_LOCALE,
   formattingLocale: undefined,
   translations: { ...loadedTranslations },
 };
+
 let requestedLocale: ReturnType<typeof resolveWebLocaleSelection> = {
   catalogLocale: DEFAULT_LOCALE,
   formattingLocale: undefined,
@@ -33,24 +35,28 @@ let requestedLocale: ReturnType<typeof resolveWebLocaleSelection> = {
 function loadLocale(locale: string): Promise<void> {
   if (locale in loadedTranslations) return Promise.resolve();
   let load = pendingLoads.get(locale);
+
   if (!load) {
     // GT resolves a failed load to an empty catalog. Leave it uncached: English renders now
     // and the next request retries.
     load = getTranslationsSnapshot(locale).then((loaded) => {
       pendingLoads.delete(locale);
       const translations = loaded[locale];
+
       if (translations && Object.keys(translations).length > 0) {
         loadedTranslations[locale] = translations;
       }
     });
     pendingLoads.set(locale, load);
   }
+
   return load;
 }
 
 function activateLocale(locale: string): void {
   if (requestedLocale.catalogLocale !== locale) return;
   const { formattingLocale } = requestedLocale;
+
   if (
     snapshot.locale === locale &&
     snapshot.formattingLocale === formattingLocale &&
@@ -58,9 +64,11 @@ function activateLocale(locale: string): void {
   ) {
     return;
   }
+
   snapshot = { locale, formattingLocale, translations: { ...loadedTranslations } };
   setActiveLocale(locale);
   document.documentElement.lang = locale;
+
   for (const listener of listeners) listener();
 }
 
@@ -84,11 +92,13 @@ export function startI18n(): void {
 /** Resolves once the requested locale's translations are ready; immediate for English. */
 export function whenLocaleReady(): Promise<void> {
   const locale = requestedLocale.catalogLocale;
+
   return loadLocale(locale).then(() => activateLocale(locale));
 }
 
 export function subscribeI18n(listener: () => void): () => void {
   listeners.add(listener);
+
   return () => {
     listeners.delete(listener);
   };

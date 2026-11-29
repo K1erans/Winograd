@@ -53,6 +53,7 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         },
       ],
     });
+
     const fallbackCodex = makeProvider(CODEX_DRIVER, {
       models: [
         {
@@ -100,6 +101,7 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       isCustom: false,
       capabilities: emptyCapabilities,
     } as const;
+
     const cachedCodex = makeProvider(CODEX_DRIVER, {
       models: [
         builtIn,
@@ -111,6 +113,7 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         },
       ],
     });
+
     const fallbackCodex = makeProvider(CODEX_DRIVER, { models: [builtIn] });
 
     assert.deepStrictEqual(
@@ -127,6 +130,7 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       checkedAt: "2026-04-10T12:00:00.000Z",
       message: "Cached ready status",
     });
+
     const disabledFallback = makeProvider(CODEX_DRIVER, {
       enabled: false,
       installed: false,
@@ -156,25 +160,31 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         },
       ],
     });
-    const legacyCachedCodex = {
-      provider: ProviderDriverKind.make("codex"),
-      enabled: true,
-      installed: true,
-      version: "1.0.0",
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: "2026-04-10T12:00:00.000Z",
-      models: [
-        {
-          slug: "cached-legacy-model",
-          name: "Cached Legacy Model",
-          isCustom: false,
-          capabilities: emptyCapabilities,
-        },
-      ],
-      slashCommands: [],
-      skills: [],
-    } as unknown as ServerProvider;
+
+    const legacyCachedRecord: Partial<ServerProvider> & { readonly provider: ProviderDriverKind } =
+      {
+        provider: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-04-10T12:00:00.000Z",
+        models: [
+          {
+            slug: "cached-legacy-model",
+            name: "Cached Legacy Model",
+            isCustom: false,
+            capabilities: emptyCapabilities,
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      };
+
+    // SAFETY: deliberately models a cached snapshot written before providers carried a driver/instance id.
+    const legacyCachedCodex = legacyCachedRecord as ServerProvider;
+
     const mismatchedCachedCodex = makeProvider(CODEX_DRIVER, {
       instanceId: ProviderInstanceId.make("codex_personal"),
     });

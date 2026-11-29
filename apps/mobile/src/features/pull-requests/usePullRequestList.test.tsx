@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({ failPage: false }));
 
 vi.mock("../../connection/catalog", async () => {
   const { Atom } = await import("effect/reactivity");
+
   return {
     environmentCatalog: {
       sessionGenerationAtom: Atom.family((_environmentId: string) => Atom.make(0)),
@@ -24,10 +25,12 @@ vi.mock("../../state/pull-requests", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const Effect = await import("effect/Effect");
   const Schema = await import("effect/Schema");
+
   class PullRequestListTestError extends Schema.TaggedError<PullRequestListTestError>()(
     "PullRequestListTestError",
     { message: Schema.String },
   ) {}
+
   const page = (nextCursors: PullRequestListResult["nextCursors"]): PullRequestListResult => ({
     entries: [],
     nextCursors,
@@ -36,31 +39,38 @@ vi.mock("../../state/pull-requests", async () => {
     providers: [],
     errors: [],
   });
+
   const list = Atom.family((key: string) => {
     const target: { environmentId: string; input: PullRequestListInput } = JSON.parse(key);
     const response = page(target.input.cursors ? {} : { "github.com org/repo": "next" });
+
     return Atom.make(
       Effect.suspend(() => {
         if (target.environmentId === "offline")
           return Effect.fail(
             new PullRequestListTestError({ message: "Environment is not connected." }),
           );
+
         if (target.input.cursors && mocks.failPage)
           return Effect.fail(new PullRequestListTestError({ message: "Page failed." }));
+
         return Effect.succeed(response);
       }),
     );
   });
+
   const { pullRequestListHead } = await import("./pullRequestList");
+
   const pages = Atom.family((_key: string) =>
     Atom.make<ReturnType<typeof pullRequestListHead> | null>(null),
   );
+
   return {
-    pullRequestListPagesKey: (target: unknown) => JSON.stringify(target),
+    pullRequestListPagesKey: <Target,>(target: Target) => JSON.stringify(target),
     pullRequestListPagesFamily: pages,
     pullRequestListStatsFamily: Atom.family((_key: string) => Atom.make(new Map())),
     composerPullRequests: {
-      list: (target: unknown) => list(JSON.stringify(target)),
+      list: <Target,>(target: Target) => list(JSON.stringify(target)),
       listStats: Atom.family(() => Atom.make(AsyncResult.success({ stats: [] }))),
       invalidate: {
         run: async () => AsyncResult.success({}),
@@ -73,20 +83,26 @@ import { usePullRequestList } from "./usePullRequestList";
 
 function setup(ids: readonly string[]) {
   mocks.failPage = false;
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const registry = AtomRegistry.make();
+
   const targets = ids.map((id) => ({
     environmentId: EnvironmentId.make(id),
     input: { state: "open" as const },
   }));
+
   let latest: ReturnType<typeof usePullRequestList>;
+
   function Probe() {
     const result = usePullRequestList(targets);
     useLayoutEffect(() => {
       latest = result;
     });
+
     return null;
   }
+
   const root = createRoot(document.createElement("div"));
   act(() => {
     root.render(
@@ -95,6 +111,7 @@ function setup(ids: readonly string[]) {
       </RegistryContext.Provider>,
     );
   });
+
   return {
     get latest() {
       return latest;

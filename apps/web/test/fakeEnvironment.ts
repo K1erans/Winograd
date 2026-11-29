@@ -50,6 +50,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
+import type * as Types from "effect/Types";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { RpcSchema } from "effect/rpc";
@@ -74,6 +75,7 @@ const descriptor = {
     fileAttachments: { maxUploadBytes: 10_000_000 },
   },
 };
+
 const auth = {
   policy: "loopback-browser",
   bootstrapMethods: ["one-time-token"],
@@ -96,10 +98,12 @@ const readyProvider = (
   checkedAt: "2026-03-17T19:12:28.000Z",
   models: models.map((model) => ({ ...model, isCustom: false, capabilities: null })),
 });
+
 export const CODEX_PROVIDER = readyProvider(CODEX, "codex", [
   { slug: "gpt-5.4", name: "GPT-5.4" },
   { slug: "gpt-5.5", name: "GPT-5.5" },
 ]);
+
 export const CLAUDE_PROVIDER = {
   ...readyProvider("claudeAgent", "claudeAgent", [
     { slug: "claude-opus-4-6", name: "Claude Opus 4.6" },
@@ -108,6 +112,7 @@ export const CLAUDE_PROVIDER = {
 };
 
 const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
+
 const makeServerConfig = (
   providers: ReadonlyArray<unknown>,
   supportsIssues = false,
@@ -137,7 +142,9 @@ const makeServerConfig = (
   }),
   keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
 });
+
 let baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
+
 // A server only leaves threads out of the shell when it serves their families.
 const serverConfig = (): ServerConfig =>
   threads.some((thread) => thread.olderSettled)
@@ -193,14 +200,25 @@ export function assistantItem(
   text: string,
   streaming = false,
 ) {
-  return {
-    ...base(threadId, runId, id, ordinal),
-    type: "assistant_message",
-    messageId: MessageId.make(id),
-    text,
-    streaming,
-    ...(streaming ? { status: "running" as const, completedAt: null } : {}),
-  } satisfies OrchestrationV2TurnItem;
+  return (
+    streaming
+      ? {
+          ...base(threadId, runId, id, ordinal),
+          type: "assistant_message",
+          messageId: MessageId.make(id),
+          text,
+          streaming,
+          status: "running" as const,
+          completedAt: null,
+        }
+      : {
+          ...base(threadId, runId, id, ordinal),
+          type: "assistant_message",
+          messageId: MessageId.make(id),
+          text,
+          streaming,
+        }
+  ) satisfies OrchestrationV2TurnItem;
 }
 
 function run(
@@ -258,6 +276,7 @@ export function threadWithHistory(
   const id = ThreadId.make(name);
   const runs: OrchestrationV2Run[] = [];
   const items: OrchestrationV2TurnItem[] = [];
+
   for (let turn = 0; turn < turns; turn++) {
     const runId = RunId.make(`${name}-run-${turn}`);
     runs.push(run(id, runId, turn + 1, `${name}-user-${turn}`, modelSelection));
@@ -273,6 +292,7 @@ export function threadWithHistory(
       ),
     );
   }
+
   return { id, title: `Thread ${name}`, modelSelection, runs, items };
 }
 
@@ -280,6 +300,7 @@ export function threadWithHistory(
 export function threadWithQuestion(name: string, question: string): FakeThread {
   const thread = threadWithHistory(name, 1);
   const requestId = RuntimeRequestId.make(`${name}-request`);
+
   return {
     ...thread,
     items: [
@@ -322,7 +343,8 @@ const parentOf = (thread: FakeThread) => thread.sideChatOf ?? thread.providerSub
 function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const latest = thread.runs.at(-1);
   const modelSelection = thread.modelSelection ?? MODEL;
-  return {
+
+  const shell: Types.Mutable<OrchestrationV2ThreadShell> = {
     id: thread.id,
     projectId: PROJECT_ID,
     title: thread.title,
@@ -333,14 +355,18 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     branch: "main",
     worktreePath: null,
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
-    ...(thread.issues === undefined ? {} : { issues: thread.issues }),
-    ...(thread.pullRequests === undefined ? {} : { pullRequests: thread.pullRequests }),
-    lineage: {
-      rootThreadId: parentOf(thread) ?? thread.id,
-      parentThreadId: parentOf(thread) ?? null,
-      relationshipToParent: thread.providerSubagentOf ? "subagent" : null,
-      ...(thread.sideChatOf ? { sideChat: true } : {}),
-    },
+    lineage: thread.sideChatOf
+      ? {
+          rootThreadId: parentOf(thread) ?? thread.id,
+          parentThreadId: parentOf(thread) ?? null,
+          relationshipToParent: thread.providerSubagentOf ? "subagent" : null,
+          sideChat: true,
+        }
+      : {
+          rootThreadId: parentOf(thread) ?? thread.id,
+          parentThreadId: parentOf(thread) ?? null,
+          relationshipToParent: thread.providerSubagentOf ? "subagent" : null,
+        },
     forkedFrom: null,
     createdBy: thread.providerSubagentOf ? "agent" : "user",
     creationSource: thread.providerSubagentOf ? "provider" : "web",
@@ -362,10 +388,17 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     lastVisitedAt: AT,
     deletedAt: null,
   };
+
+  if (thread.issues !== undefined) shell.issues = thread.issues;
+
+  if (thread.pullRequests !== undefined) shell.pullRequests = thread.pullRequests;
+
+  return shell;
 }
 
 function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
   const shell = shellOf(thread);
+
   const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = thread.items.map(
     (item, position) => ({
       position,
@@ -375,6 +408,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       item,
     }),
   );
+
   return {
     thread: {
       id: shell.id,
@@ -419,7 +453,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
   };
 }
 
-const json = (body: unknown, status = 200) =>
+const json = <T>(body: T, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 // Keyed by thread id: a live thread subscription's queue, for pushing events to it.
@@ -431,10 +465,12 @@ let dispatched: OrchestrationV2Command[] = [];
 let acceptCommands = false;
 let projects: ReadonlyArray<OrchestrationProjectShell> = [project];
 let holdCommand: (command: OrchestrationV2Command) => boolean = () => false;
+
 let pendingDispatches: Array<{
   readonly command: OrchestrationV2Command;
   readonly reply: Deferred.Deferred<never, OrchestrationV2DispatchCommandError>;
 }> = [];
+
 let pendingAssetUrls: Array<Deferred.Deferred<AssetCreateUrlResult>> = [];
 let sequence = 1;
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
@@ -444,23 +480,36 @@ const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>
     Effect.gen(function* () {
       const queue = yield* Queue.unbounded<A>();
       yield* Queue.offerAll(queue, first);
+
       if (register) {
         const unregister = register(queue);
         yield* Effect.addFinalizer(() => Effect.sync(unregister));
       }
+
       return Stream.fromQueue(queue);
     }),
   );
 
-const handlers: Record<string, (input: never) => unknown> = {
+type FakeRpcHandler = (
+  input: never,
+) => Effect.Effect<unknown, unknown> | Stream.Stream<unknown, unknown>;
+
+/** Fake RPC handlers keyed by method name. */
+interface FakeRpcHandlers {
+  [method: string]: FakeRpcHandler;
+}
+
+const handlers: FakeRpcHandlers = {
   // Recorded, and accepted only when the scenario asks, since a pending command holds every
   // later command on its thread. Accepted commands' events never arrive.
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
     Effect.suspend(() => {
       dispatched.push(command);
+
       if (acceptCommands && !holdCommand(command)) {
         if (command.type !== "thread.fork" || !command.sideChat || shellSubscriber === null)
           return Effect.succeed({ sequence: sequence + 1 });
+
         const fork: FakeThread = {
           id: command.targetThreadId,
           title: command.title ?? "Side chat",
@@ -468,8 +517,10 @@ const handlers: Record<string, (input: never) => unknown> = {
           runs: [],
           items: [],
         };
+
         threads = [...threads, fork];
         sequence += 1;
+
         return Queue.offer(shellSubscriber, {
           kind: "thread.updated",
           sequence,
@@ -477,8 +528,10 @@ const handlers: Record<string, (input: never) => unknown> = {
           thread: shellOf(fork),
         }).pipe(Effect.as({ sequence }));
       }
+
       const reply = Deferred.makeUnsafe<never, OrchestrationV2DispatchCommandError>();
       pendingDispatches.push({ command, reply });
+
       return Deferred.await(reply);
     }),
   // Held like any other unanswered call, until `answerAssetUrls`.
@@ -486,11 +539,13 @@ const handlers: Record<string, (input: never) => unknown> = {
     Effect.suspend(() => {
       const reply = Deferred.makeUnsafe<AssetCreateUrlResult>();
       pendingAssetUrls.push(reply);
+
       return Deferred.await(reply);
     }),
   [WS_METHODS.subscribeTerminalMetadata]: () =>
     subscribe<TerminalMetadataStreamEvent>([{ type: "snapshot", terminals: [] }], (queue) => {
       terminalMetadataSubscriber = queue;
+
       return () => {
         if (terminalMetadataSubscriber === queue) terminalMetadataSubscriber = null;
       };
@@ -512,6 +567,7 @@ const handlers: Record<string, (input: never) => unknown> = {
       ],
       (queue) => {
         shellSubscriber = queue;
+
         return () => {
           if (shellSubscriber === queue) shellSubscriber = null;
         };
@@ -519,7 +575,9 @@ const handlers: Record<string, (input: never) => unknown> = {
     ),
   [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) => {
     const thread = threads.find((candidate) => candidate.id === input.threadId);
+
     if (!thread) return Stream.never;
+
     return subscribe<OrchestrationV2ThreadStreamItem>(
       [
         { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
@@ -538,6 +596,7 @@ const handlers: Record<string, (input: never) => unknown> = {
   [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { readonly threadId: ThreadId }) => {
     const rootOf = (thread: FakeThread) => parentOf(thread) ?? thread.id;
     const requested = threads.find((candidate) => candidate.id === input.threadId);
+
     return Effect.succeed({
       snapshotSequence: sequence,
       threads: requested
@@ -548,6 +607,7 @@ const handlers: Record<string, (input: never) => unknown> = {
   [WS_METHODS.subscribeVcsStatus]: () =>
     subscribe<VcsStatusStreamEvent>([], (queue) => {
       vcsStatusSubscriber = queue;
+
       return () => {
         if (vcsStatusSubscriber === queue) vcsStatusSubscriber = null;
       };
@@ -562,12 +622,14 @@ const client = new Proxy(handlers, {
     target[method] ??
     (() => {
       const rpc = WsRpcGroup.requests.get(method);
+
       return rpc && RpcSchema.isStreamSchema(rpc.successSchema) ? Stream.never : Effect.never;
     }),
 });
 
 const session: EnvironmentConnectionLease["session"] = {
-  client: client as unknown as WsRpcProtocolClient,
+  // SAFETY: the proxy answers every protocol method, from a handler or with a never-settling call.
+  client: client as WsRpcProtocolClient,
   initialConfig: Effect.sync(serverConfig),
   subscribeServerConfig: () =>
     subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig() }]),
@@ -597,9 +659,11 @@ export const fakeDriver = {
   preflight: () => Effect.succeed(true),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),
 };
+
 export type FakeDriver = typeof fakeDriver;
 
 const realFetch = globalThis.fetch;
+
 const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
   Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor)(descriptor),
 );
@@ -637,8 +701,11 @@ export function installFakeEnvironment(
   holdCommand = options?.holdCommand ?? (() => false);
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+
     if (url.origin !== window.location.origin) return realFetch(input, init);
+
     if (url.pathname === "/.well-known/t3/environment") return json(encodedDescriptor);
+
     if (url.pathname === "/api/auth/session") {
       return json({
         authenticated: true,
@@ -648,10 +715,13 @@ export function installFakeEnvironment(
         expiresAt: "2099-01-01T00:00:00.000Z",
       });
     }
+
     // Snapshot endpoints fall back to the socket, which serves the same fixtures.
     if (/^\/(api|oauth|\.well-known)\//.test(url.pathname)) return json({}, 404);
+
     return realFetch(input, init);
   };
+
   return {
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
@@ -670,6 +740,7 @@ export function installFakeEnvironment(
 /** Answers the oldest unanswered command with the server's rejection. */
 export async function rejectPendingCommand(message: string): Promise<void> {
   const pending = pendingDispatches.shift();
+
   if (!pending) throw new Error("No pending command");
   await Effect.runPromise(
     Deferred.fail(
@@ -691,6 +762,7 @@ export function hasPendingAssetUrl(): boolean {
 export async function answerAssetUrls(): Promise<void> {
   const replies = pendingAssetUrls;
   pendingAssetUrls = [];
+
   for (const reply of replies) {
     await Effect.runPromise(
       Deferred.succeed(reply, { relativeUrl: "/api/assets/fake", expiresAt: 4_102_444_800_000 }),
@@ -706,9 +778,10 @@ export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
 type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
 
 /** Answers one RPC method with `handler` until disposed. */
-export function answerRpc(method: string, handler: (input: never) => unknown): Disposable {
+export function answerRpc(method: string, handler: FakeRpcHandler): Disposable {
   const previous = handlers[method];
   handlers[method] = handler;
+
   return {
     [Symbol.dispose]: () => {
       if (previous) handlers[method] = previous;
@@ -723,9 +796,11 @@ export async function emitThreadEvent(
   event: Pick<ThreadEvent, "type" | "payload">,
 ): Promise<void> {
   const queue = threadSubscribers.get(threadId);
+
   if (!queue) throw new Error(`No live subscription for ${threadId}`);
   sequence += 1;
   await Effect.runPromise(
+    // SAFETY: the caller's type and payload plus the id, thread, and time added here form a ThreadEvent.
     Queue.offer(queue, {
       kind: "event",
       sequence,

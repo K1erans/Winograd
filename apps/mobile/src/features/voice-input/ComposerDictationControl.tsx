@@ -26,11 +26,13 @@ const DICTATION_TIMING = {
   easing: Easing.out(Easing.cubic),
   reduceMotion: ReduceMotion.System,
 } as const;
+
 const TOOLBAR_FLIP_TIMING = {
   duration: 260,
   easing: Easing.inOut(Easing.cubic),
   reduceMotion: ReduceMotion.System,
 } as const;
+
 const TOOLBAR_HALF_HEIGHT = 22;
 const TOOLBAR_PERSPECTIVE = 600;
 
@@ -41,6 +43,7 @@ function toolbarFlip(fromDegrees: number, toDegrees: number): EntryExitAnimation
     const toRadians = (toDegrees * Math.PI) / 180;
     const fromSine = Math.sin(fromRadians);
     const toSine = Math.sin(toRadians);
+
     return {
       initialValues: {
         opacity: fromDegrees === 0 ? 1 : 0,
@@ -60,6 +63,7 @@ function toolbarFlip(fromDegrees: number, toDegrees: number): EntryExitAnimation
               easing: (time) => {
                 const angle =
                   fromRadians + (toRadians - fromRadians) * TOOLBAR_FLIP_TIMING.easing(time);
+
                 return (Math.sin(angle) - fromSine) / (toSine - fromSine);
               },
             }),
@@ -78,6 +82,7 @@ const DICTATION_TOOLBAR_EXITING = toolbarFlip(0, -90);
 const WAVEFORM_BAR_HEIGHT = 32;
 const WAVEFORM_MIN_BAR_HEIGHT = 2;
 const WAVEFORM_BAR_SPACING = 5;
+
 const WAVEFORM_TIMING = {
   duration: 100,
   easing: Easing.out(Easing.quad),
@@ -93,6 +98,7 @@ export function ComposerDictationDraftContent(props: {
   const hidden = props.hidden;
   const rotation = useDerivedValue(() => withTiming(hidden ? 1 : 0, TOOLBAR_FLIP_TIMING));
   const compact = props.compact;
+
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: compact ? 1 - rotation.value : 1,
     transform: compact
@@ -152,8 +158,10 @@ const WaveformBar = memo(function WaveformBar(props: {
 }) {
   const { audioLevels, sampleIndex } = props;
   const height = props.height ?? WAVEFORM_BAR_HEIGHT;
+
   const animatedStyle = useAnimatedStyle(() => {
     const level = audioLevels.value[sampleIndex] ?? 0;
+
     return {
       opacity: withTiming(0.22 + level * 0.78, WAVEFORM_TIMING),
       transform: [
@@ -204,6 +212,7 @@ const VoiceWaveform = memo(function VoiceWaveform(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
 }) {
   const [barCount, setBarCount] = useState(0);
+
   const handleLayout = (event: LayoutChangeEvent) => {
     setBarCount(
       Math.max(
@@ -265,9 +274,11 @@ function VoiceActionButton(props: {
   const loading = props.loading === true;
   const large = props.size === "large";
   const circleSize = Math.round((large ? 44 : 30) * scale);
+
   const iconSize = Math.round(
     (variant === "primary" ? (large ? 20 : 16) : large ? 24 : 20) * scale,
   );
+
   const primaryStyle = useAnimatedStyle(() => ({
     opacity: withTiming(loading ? 0 : 1, DICTATION_TIMING),
   }));
@@ -325,7 +336,9 @@ export function ComposerDictationError(props: {
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
+
   if (!props.error) return null;
+
   return (
     <View className="min-w-0 flex-row items-center gap-2 px-4 py-3">
       <Text accessibilityRole="alert" className="min-w-0 flex-1 text-sm text-danger-foreground">
@@ -356,14 +369,17 @@ export function ComposerDictationStatus(props: {
   readonly presentation: VoiceComposerPresentation;
 }) {
   const recording = props.phase === "recording";
+
   const waveformStyle = useAnimatedStyle(() => ({
     opacity: withTiming(recording ? 1 : 0, DICTATION_TIMING),
   }));
+
   const labelStyle = useAnimatedStyle(() => ({
     opacity: withTiming(recording ? 0 : 1, DICTATION_TIMING),
   }));
 
   if (!props.presentation.statusLabel || props.presentation.statusKind === "error") return null;
+
   return (
     <View className="relative h-11 min-w-0 flex-1 justify-center">
       <View
@@ -395,7 +411,9 @@ export function ComposerDictationCancelAction(props: {
   readonly onCancel: () => void;
 }) {
   const gt = useGT();
+
   if (props.presentation.leadingAction !== "cancel") return null;
+
   return (
     <VoiceActionButton
       size={props.size}
@@ -417,6 +435,7 @@ export function ComposerDictationPrimaryAction(props: {
   readonly onCancel: () => void;
 }) {
   const gt = useGT();
+
   if (props.presentation.trailingAction === "confirm") {
     return (
       <VoiceActionButton
@@ -447,8 +466,10 @@ export function ComposerDictationStartAction(props: {
   readonly onCancel: () => void;
 }) {
   const gt = useGT();
+
   if (!props.isAvailable) return null;
   const openSettings = props.state.phase === "error" && props.state.errorAction === "settings";
+
   return (
     <VoiceActionButton
       size={props.size}

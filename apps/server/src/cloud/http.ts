@@ -40,6 +40,7 @@ const internalServerError = (error: { readonly message: string }, cause: unknown
 
 const relayFailure = (error: RelayRequestError) => {
   const message = error.message;
+
   switch (error.rejection) {
     case "unauthorized":
       return Effect.fail(new EnvironmentHttpUnauthorizedError({ message }));
@@ -54,8 +55,10 @@ const relayFailure = (error: RelayRequestError) => {
 
 const badRequest = (error: { readonly message: string }) =>
   Effect.fail(new EnvironmentHttpBadRequestError({ message: error.message }));
+
 const unauthorized = (error: { readonly message: string }) =>
   Effect.fail(new EnvironmentHttpUnauthorizedError({ message: error.message }));
+
 const conflict = (error: { readonly message: string }) =>
   Effect.fail(new EnvironmentHttpConflictError({ message: error.message }));
 
@@ -114,18 +117,21 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const cloudLink = yield* CloudLink.CloudLink;
     const reachability = yield* ConnectReachability.ConnectReachability;
+
     return handlers
       .handle("linkProof", ({ payload }) =>
         Effect.gen(function* () {
           yield* requireEnvironmentScope(AuthRelayConfigureScope);
           const proof = yield* toHttpError(cloudLink.linkProof(payload));
           yield* appendCloudCredentialResponseHeaders;
+
           return proof;
         }),
       )
       .handle("relayConfig", ({ payload }) =>
         Effect.gen(function* () {
           yield* requireEnvironmentScope(AuthRelayConfigureScope);
+
           return yield* toHttpErrorOrUnavailable(cloudLink.applyRelayConfig(payload));
         }),
       )
@@ -133,10 +139,12 @@ export const layer = HttpApiBuilder.group(
         Effect.gen(function* () {
           const principal = yield* requireEnvironmentScope(AuthRelayReadScope);
           const state = yield* toHttpError(cloudLink.linkState());
+
           // Linking also writes relay preferences, so configure alone cannot finish it.
           const linkableHere =
             principal.scopes.has(AuthRelayConfigureScope) &&
             principal.scopes.has(AuthRelayWriteScope);
+
           return { ...state, linkableHere };
         }),
       )

@@ -37,6 +37,7 @@ export function LinkAddressWarning({ address }: { readonly address: string }) {
 /** Whether a machine is linked already, or how this app knows it when not connected to it. */
 export function LinkMachineBadge({ machine }: { readonly machine: LinkableMachine }) {
   const gt = useGT();
+
   if (machine.linked) {
     return (
       <Badge variant="success" size="sm">
@@ -44,7 +45,9 @@ export function LinkMachineBadge({ machine }: { readonly machine: LinkableMachin
       </Badge>
     );
   }
+
   if (machine.connected) return null;
+
   return (
     <Badge variant="outline" size="sm">
       {machine.connectOnly ? T3_CONNECT_NAME : gt("Not connected")}
@@ -75,6 +78,7 @@ export function LinkMachineSelect({
 }) {
   const gt = useGT();
   const labelId = useId();
+
   return (
     <div className="space-y-1.5">
       <span id={labelId} className="block text-xs font-medium text-foreground">
@@ -84,7 +88,9 @@ export function LinkMachineSelect({
         value={value}
         disabled={disabled}
         onValueChange={(next) => {
-          if (next !== null) onChange(next as string);
+          if (next === null) return;
+          // SAFETY: every SelectItem here is valued with a machine's string id.
+          onChange(next as string);
         }}
       >
         <SelectTrigger aria-labelledby={labelId}>
@@ -92,6 +98,7 @@ export function LinkMachineSelect({
             {(selected: string | null) => {
               if (selected === ANOTHER_ADDRESS) return gt("Another address…");
               const machine = machines.find((candidate) => candidate.environmentId === selected);
+
               return machine === undefined ? (
                 gt("Choose a machine")
               ) : (

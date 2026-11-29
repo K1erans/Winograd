@@ -14,10 +14,12 @@ export const withWorkspaceLease = <A, E, R>(
     const lease = leases.get(cwd) ?? { semaphore: Semaphore.makeUnsafe(1), users: 0 };
     leases.set(cwd, lease);
     lease.users++;
+
     return lease.semaphore.withPermit(effect).pipe(
       Effect.ensuring(
         Effect.sync(() => {
           lease.users--;
+
           if (lease.users === 0) leases.delete(cwd);
         }),
       ),
@@ -40,6 +42,7 @@ let reservationReleased = Deferred.makeUnsafe<void>();
 // part of a name, unlike a raw prefix check.
 const contains = (path: Path.Path, parent: string, child: string) => {
   const relative = path.relative(parent, child);
+
   return (
     relative === "" ||
     (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
@@ -57,7 +60,9 @@ const reserve = (path: Path.Path, reservation: Reservation): Effect.Effect<void>
         return Deferred.await(reservationReleased).pipe(Effect.andThen(reserve(path, reservation)));
       }
     }
+
     reservations.add(reservation);
+
     return Effect.void;
   });
 
@@ -80,6 +85,7 @@ const canonicalize = (
   fileSystem.realPath(target).pipe(
     Effect.catchReason("PlatformError", "NotFound", () => {
       const parent = path.dirname(target);
+
       return parent === target
         ? Effect.succeed(target)
         : canonicalize(fileSystem, path, parent).pipe(
@@ -100,6 +106,7 @@ const withReservation =
     canonicalize(fileSystem, path, cwd).pipe(
       Effect.flatMap((canonical) => {
         const reservation: Reservation = { cwd: canonical, kind };
+
         return reserve(path, reservation).pipe(
           Effect.andThen(effect),
           Effect.ensuring(release(reservation)),

@@ -7,6 +7,7 @@ import {
   SecretProviderId,
   SecretProviderKind,
   type SecretReference,
+  SecretSourceCheckResult,
   SettingsSecretValue,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -31,7 +32,9 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ProviderInstanceRegistryMutator from "../provider/ProviderInstanceRegistryMutator.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as SecretCheck from "./SecretCheck.ts";
+import { Predicate } from "effect";
 
+const [Resolved] = SecretSourceCheckResult.members;
 const FAKE_KIND = SecretProviderKind.make("fake");
 const secretProvider = SecretProviderId.make("personal");
 const wanted: SecretReference = { provider: secretProvider, reference: "fake://wanted" };
@@ -64,7 +67,7 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
   vault: Map<string, Array<string | undefined>>,
   dependentReads: ReadonlyArray<SecretReference> = [wanted],
   options: {
-    readonly dependentConfig?: unknown;
+    readonly dependentConfig?: Schema.Json;
     readonly beforeRead?: (reference: string) => Effect.Effect<void>;
   } = {},
 ) {
@@ -90,6 +93,7 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
             Effect.sync(() => {
               reads.push(reference);
               const answers = vault.get(reference) ?? [];
+
               return answers.length > 1 ? answers.shift() : answers[0];
             }),
           ),
@@ -114,6 +118,7 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
         });
         createdConfigs.push(input.config);
         const snapshot = providerSnapshot(input.instanceId);
+
         return {
           instanceId: input.instanceId,
           driverKind,
@@ -131,17 +136,21 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
             getSnapshot: Effect.succeed(snapshot),
             refresh: Effect.sync(() => {
               refreshed.push(input.instanceId);
+
               return snapshot;
             }),
             streamChanges: Stream.empty,
             applyUsageLimits: () => Effect.void,
           },
+          // SAFETY: a secret check only refreshes the snapshot; it never runs turns or text generation.
           orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+          // SAFETY: a secret check only refreshes the snapshot; it never runs turns or text generation.
           textGeneration: {} as ProviderInstance["textGeneration"],
         } satisfies ProviderInstance;
       }),
   };
-  const instanceConfig = (secrets: ReadonlyArray<SecretReference>, config: unknown = {}) => ({
+
+  const instanceConfig = (secrets: ReadonlyArray<SecretReference>, config: Schema.Json = {}) => ({
     driver: driverKind,
     config,
     environment: secrets.map((secret, index) => ({
@@ -159,6 +168,7 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
       }),
     }),
   );
+
   const { registry, mutator } = yield* ProviderInstanceRegistry.makeProviderInstanceRegistry({
     drivers: [driver],
     configMap: {
@@ -166,6 +176,7 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
       [unrelated]: instanceConfig([other]),
     },
   }).pipe(Effect.provide(resolverContext));
+
   // Secrets are read after startup, so wait for the change that applies them.
   const changes = yield* registry.subscribeChanges;
   yield* PubSub.take(changes);
@@ -182,8 +193,10 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
       ),
     ),
   );
+
   const secretCheck = yield* SecretCheck.SecretCheck.pipe(Effect.provide(services));
   const resolver = yield* SecretResolver.SecretResolver.pipe(Effect.provide(resolverContext));
+
   return { secretCheck, registry, mutator, resolver, reads, created, createdConfigs, refreshed };
 });
 
@@ -208,6 +221,7 @@ it.layer(layerTest)("SecretCheck", (it) => {
           [wanted.reference, [undefined]],
           [other.reference, ["other-key"]],
         ]);
+
         const server = yield* setup(vault);
         assert.deepStrictEqual(
           (yield* server.registry.listUnavailable).map((entry) => entry.instanceId),
@@ -220,7 +234,7 @@ it.layer(layerTest)("SecretCheck", (it) => {
         vault.set(wanted.reference, ["wanted-key", undefined]);
         const result = yield* server.secretCheck.check(wanted);
 
-        assert.deepStrictEqual(result, { _tag: "Resolved" });
+        assert.deepStrictEqual(result, Resolved.make({}));
         assert.notInclude(JSON.stringify(result), "wanted-key");
         assert.deepStrictEqual(server.reads.slice(readsBefore), [wanted.reference]);
         assert.deepStrictEqual(server.created.slice(createdBefore), [
@@ -237,13 +251,15 @@ it.layer(layerTest)("SecretCheck", (it) => {
         [wanted.reference, [undefined]],
         [other.reference, ["other-key"]],
       ]);
+
       const server = yield* setup(vault);
       const createdBefore = server.created.length;
 
       const result = yield* server.secretCheck.check(wanted);
 
       assert.strictEqual(result._tag, "Failed");
-      if (result._tag === "Failed") assert.include(result.detail, "Personal");
+
+      if (Predicate.isTagged(result, "Failed")) assert.include(result.detail, "Personal");
       assert.deepStrictEqual(server.created.slice(createdBefore), []);
       assert.deepStrictEqual(server.refreshed, []);
       assert.deepStrictEqual(
@@ -260,6 +276,7 @@ it.layer(layerTest)("SecretCheck", (it) => {
         [locked.reference, ["locked-key", undefined]],
         [other.reference, ["other-key"]],
       ]);
+
       const server = yield* setup(vault, [wanted, locked]);
       const readsBefore = server.reads.length;
 
@@ -277,12 +294,13 @@ it.layer(layerTest)("SecretCheck", (it) => {
         [locked.reference, ["locked-key", undefined]],
         [other.reference, ["other-key"]],
       ]);
+
       const server = yield* setup(vault, [wanted, locked]);
       // A Settings refresh while the vault is locked keeps the live instance and caches the failure.
       yield* server.mutator.reloadSecrets(dependent);
       vault.set(wanted.reference, ["wanted-new"]);
 
-      assert.deepStrictEqual(yield* server.secretCheck.check(wanted), { _tag: "Resolved" });
+      assert.deepStrictEqual(yield* server.secretCheck.check(wanted), Resolved.make({}));
 
       assert.deepStrictEqual(server.created.at(-1), {
         instanceId: dependent,
@@ -302,16 +320,20 @@ it.layer(layerTest)("SecretCheck", (it) => {
             [wanted.reference, [initial]],
             [other.reference, ["other-key"]],
           ]);
+
           const readStarted = yield* Deferred.make<void>();
           const release = yield* Deferred.make<void>();
           let gate: Effect.Effect<void> = Effect.void;
+
           const server = yield* setup(vault, [wanted], {
             beforeRead: () => {
               const current = gate;
               gate = Effect.void;
+
               return current;
             },
           });
+
           // The check reads the rotated value; the refresh's read after it finds the vault locked.
           vault.set(wanted.reference, ["wanted-new", undefined]);
           gate = Deferred.succeed(readStarted, undefined).pipe(
@@ -321,14 +343,17 @@ it.layer(layerTest)("SecretCheck", (it) => {
           const check = yield* server.secretCheck
             .check(wanted)
             .pipe(Effect.forkChild({ startImmediately: true }));
+
           yield* Deferred.await(readStarted);
+
           // The refresh takes the registry lock, then waits on the resolver for the check's read.
           const refresh = yield* server.mutator
             .reloadSecrets(dependent)
             .pipe(Effect.forkChild({ startImmediately: true }));
+
           yield* Deferred.succeed(release, undefined);
 
-          assert.deepStrictEqual(yield* Fiber.join(check), { _tag: "Resolved" });
+          assert.deepStrictEqual(yield* Fiber.join(check), Resolved.make({}));
           yield* Fiber.join(refresh);
           assert.deepStrictEqual(server.created.at(-1), {
             instanceId: dependent,
@@ -347,12 +372,14 @@ it.layer(layerTest)("SecretCheck", (it) => {
         [locked.reference, ["locked-key"]],
         [other.reference, ["other-key"]],
       ]);
+
       const server = yield* setup(vault, [], {
         dependentConfig: { keys: { a: wanted, b: locked } },
       });
+
       vault.set(wanted.reference, ["wanted-new"]);
 
-      assert.deepStrictEqual(yield* server.secretCheck.check(wanted), { _tag: "Resolved" });
+      assert.deepStrictEqual(yield* server.secretCheck.check(wanted), Resolved.make({}));
 
       assert.deepStrictEqual(server.created.at(-1), { instanceId: dependent, secrets: [] });
       assert.deepStrictEqual(server.createdConfigs.at(-1), {

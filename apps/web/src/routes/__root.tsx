@@ -63,6 +63,7 @@ import { readProject } from "../state/entities";
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
+import { Predicate } from "effect";
 
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
@@ -93,10 +94,12 @@ export const Route = createRootRoute({
     }
 
     const authGateState = await resolveInitialServerAuthGateState();
+
     if (authGateState.status === "authenticated") {
       // Idempotent, so every navigation can ask for it.
       void configureClientTracing();
     }
+
     if (
       authGateState.status === "authenticated" &&
       getDesktopSnapShotBridge() &&
@@ -105,6 +108,7 @@ export const Route = createRootRoute({
     ) {
       throw redirect({ to: "/settings/snap-shot", replace: true });
     }
+
     return {
       authGateState,
     };
@@ -162,7 +166,9 @@ function RootRouteBranch() {
   const [localEnvironmentDisabled] = useState(isLocalEnvironmentDisabled);
   // Once true, stays true: a visit to /welcome means the bootstrap already chose a route.
   const [returningFromWelcome, setReturningFromWelcome] = useState(pathname === "/welcome");
+
   if (pathname === "/welcome" && !returningFromWelcome) setReturningFromWelcome(true);
+
   const hostedPromptLinkLanding = useHostedPromptLinkLanding(
     authGateState.status === "hosted-static",
   );
@@ -184,6 +190,7 @@ function RootRouteBranch() {
   }
 
   const isWelcome = pathname === "/welcome";
+
   if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
     return <Outlet />;
   }
@@ -215,6 +222,7 @@ function RootRouteBranch() {
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>
   );
+
   const appShell = (
     <CommandPalette>
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
@@ -297,6 +305,7 @@ function CopyErrorButton({ report }: { report: string }) {
       failureMessage: msg("Failed to copy error-report to the clipboard."),
     },
   });
+
   const gt = useGT();
 
   return (
@@ -307,29 +316,29 @@ function CopyErrorButton({ report }: { report: string }) {
   );
 }
 
-function errorMessage(error: unknown): string | null {
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message;
+function errorMessage(cause: unknown): string | null {
+  if (cause instanceof Error && cause.message.trim().length > 0) {
+    return cause.message;
   }
 
-  if (typeof error === "string" && error.trim().length > 0) {
-    return error;
+  if (Predicate.isString(cause) && cause.trim().length > 0) {
+    return cause;
   }
 
   return null;
 }
 
-function errorDetails(error: unknown): string {
-  if (error instanceof Error) {
-    return error.stack ?? error.message;
+function errorDetails(cause: unknown): string {
+  if (cause instanceof Error) {
+    return cause.stack ?? cause.message;
   }
 
-  if (typeof error === "string") {
-    return error;
+  if (Predicate.isString(cause)) {
+    return cause;
   }
 
   try {
-    return JSON.stringify(error, null, 2);
+    return JSON.stringify(cause, null, 2);
   } catch {
     // oxlint-disable-next-line t3code/no-untranslated-copy -- error report pasted into bug reports
     return "No additional error details are available.";
@@ -339,19 +348,22 @@ function errorDetails(error: unknown): string {
 const MAX_ERROR_CAUSE_DEPTH = 5;
 
 // Use only pathname to keep query tokens off the clipboard.
-function errorReport(error: unknown, pathname: string): string {
+function errorReport(cause: unknown, pathname: string): string {
   const lines = [
     `${APP_DISPLAY_NAME} ${APP_VERSION}`,
     `Path: ${pathname}`,
     `Time: ${new Date().toISOString()}`,
     "",
-    errorDetails(error),
+    errorDetails(cause),
   ];
-  let cause = error instanceof Error ? error.cause : undefined;
-  for (let depth = 0; cause !== undefined && depth < MAX_ERROR_CAUSE_DEPTH; depth += 1) {
-    lines.push("", "Caused by:", errorDetails(cause));
-    cause = cause instanceof Error ? cause.cause : undefined;
+
+  let nested = cause instanceof Error ? cause.cause : undefined;
+
+  for (let depth = 0; nested !== undefined && depth < MAX_ERROR_CAUSE_DEPTH; depth += 1) {
+    lines.push("", "Caused by:", errorDetails(nested));
+    nested = nested instanceof Error ? nested.cause : undefined;
   }
+
   return lines.join("\n");
 }
 
@@ -376,9 +388,11 @@ function EventRouter({
       if (!payload.bootstrapProjectId || !payload.bootstrapThreadId) {
         return;
       }
+
       const bootstrapProject = readProject(
         scopeProjectRef(payload.environment.environmentId, payload.bootstrapProjectId),
       );
+
       const bootstrapProjectKey =
         (bootstrapProject
           ? deriveLogicalProjectKeyFromSettings(bootstrapProject, projectGroupingSettings)
@@ -389,19 +403,24 @@ function EventRouter({
         scopedProjectKey(
           scopeProjectRef(payload.environment.environmentId, payload.bootstrapProjectId),
         );
+
       useUiStateStore.getState().setProjectExpanded(bootstrapProjectKey, true);
 
       if (readPathname() !== "/") {
         return;
       }
+
       if (skipInitialBootstrapNavigationRef.current) {
         skipInitialBootstrapNavigationRef.current = false;
         handledBootstrapThreadIdRef.current = payload.bootstrapThreadId;
+
         return;
       }
+
       if (handledBootstrapThreadIdRef.current === payload.bootstrapThreadId) {
         return;
       }
+
       await navigate({
         to: "/$environmentId/$threadId",
         params: {

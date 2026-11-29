@@ -13,11 +13,13 @@ import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
 
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
+
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);
 
 const router = startAppServices();
 
-const clerkPublishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined;
+// Unset Vite env vars are undefined at runtime despite the `string` declaration.
+const clerkPublishableKey: string | undefined = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
 
 const app = <AppRoot router={router} />;
 
@@ -37,6 +39,7 @@ export const startup = Promise.all([
   .then(([ManagedAuthShell]) => {
     // Route chunk failures resolve router.load() and surface later through the error boundary.
     if (chunkLoadState.reloadScheduled) return;
+    // SAFETY: index.html always ships the `#root` mount element.
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>
         {ManagedAuthShell && clerkPublishableKey ? (
@@ -47,7 +50,7 @@ export const startup = Promise.all([
       </React.StrictMode>,
     );
   })
-  .catch((error: unknown) => {
+  .catch((cause: unknown) => {
     if (chunkLoadState.reloadScheduled) return;
-    throw error;
+    throw cause;
   });

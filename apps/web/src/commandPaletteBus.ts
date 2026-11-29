@@ -1,6 +1,7 @@
 import type { EnvironmentId, PullRequestLinkedThreadsResult } from "@t3tools/contracts";
 
 import type { DraftId } from "./composerDraftStore";
+import { CommandPaletteUiAction } from "./components/CommandPalette.logic";
 import { dispatchCommandPalette, isCommandPaletteMounted } from "./commandPaletteStore";
 
 export interface CommandPaletteLinkedThreads {
@@ -20,21 +21,26 @@ export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void 
   // With no palette on screen (e.g. /pair) the request is dropped; kept in the
   // store, it would pop a stale palette once the app shell mounts.
   if (!isCommandPaletteMounted()) return;
+
   if (detail.open === "new-thread-in") {
-    dispatchCommandPalette({ _tag: "OpenNewThreadIn" });
+    dispatchCommandPalette(CommandPaletteUiAction.OpenNewThreadIn());
   } else if (detail.open === "add-project") {
-    dispatchCommandPalette({
-      _tag: "OpenAddProject",
-      ...(detail.draftId ? { draftId: detail.draftId } : {}),
-    });
+    dispatchCommandPalette(
+      detail.draftId
+        ? CommandPaletteUiAction.OpenAddProject({ draftId: detail.draftId })
+        : CommandPaletteUiAction.OpenAddProject({}),
+    );
   } else if (detail.query !== undefined) {
-    dispatchCommandPalette({
-      _tag: "OpenSearch",
-      query: detail.query,
-      ...(detail.linkedThreads ? { linkedThreads: detail.linkedThreads } : {}),
-    });
+    dispatchCommandPalette(
+      detail.linkedThreads
+        ? CommandPaletteUiAction.OpenSearch({
+            query: detail.query,
+            linkedThreads: detail.linkedThreads,
+          })
+        : CommandPaletteUiAction.OpenSearch({ query: detail.query }),
+    );
   } else {
-    dispatchCommandPalette({ _tag: "SetOpen", open: true });
+    dispatchCommandPalette(CommandPaletteUiAction.SetOpen({ open: true }));
   }
 }
 

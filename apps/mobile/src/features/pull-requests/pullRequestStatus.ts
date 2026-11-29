@@ -51,6 +51,7 @@ export function pullRequestStatus(
   resolve: MessageResolver = m,
 ) {
   const status = STATES[pr.isDraft && pr.state === "open" ? "draft" : pr.state];
+
   return { ...status, label: resolve(status.label) };
 }
 
@@ -64,6 +65,7 @@ export function pullRequestConflict(
   resolve: MessageResolver = m,
 ) {
   if (pr.state !== "open" || pr.isDraft || pr.mergeability !== "conflicting") return null;
+
   return {
     label: pr.baseBranch
       ? resolve(msg("Conflicts with {branch}", { branch: pr.baseBranch }))
@@ -132,12 +134,14 @@ export function pullRequestChecksSummary(
   const passed = pr.checks.filter((check) => check.status === "success").length;
   const total = pr.checks.length;
   const count = total ? resolve(msg("{passed} of {total}", { passed, total })) : undefined;
+
   if (failed) {
     const failing = resolve(
       msg("{count, plural, one {{count} check failing} other {{count} checks failing}}", {
         count: failed,
       }),
     );
+
     return {
       label: failing,
       title: failing,
@@ -146,6 +150,7 @@ export function pullRequestChecksSummary(
       tint: "accent-danger-foreground",
     } as const;
   }
+
   if (required)
     return {
       label: resolve(
@@ -162,6 +167,7 @@ export function pullRequestChecksSummary(
       icon: "exclamationmark.circle",
       tint: "accent-warning-foreground",
     } as const;
+
   if (pending)
     return {
       label: resolve(
@@ -174,6 +180,7 @@ export function pullRequestChecksSummary(
       icon: "clock",
       tint: "accent-warning-foreground",
     } as const;
+
   if (passed)
     return {
       label: resolve(msg("{passed} of {total} passed", { passed, total })),
@@ -183,6 +190,7 @@ export function pullRequestChecksSummary(
       icon: "checkmark.circle",
       tint: "accent-adaptive-emerald-600-400",
     } as const;
+
   return {
     label: total
       ? resolve(
@@ -210,36 +218,47 @@ export function pullRequestReviewSummary(
 ) {
   const latest = new Map<string, PullRequestActivity["comments"][number]>();
   const comments = new Map<string, PullRequestActivity["comments"][number]>();
+
   for (const review of activity?.comments ?? []) {
     const state = normalizedReviewState(review.reviewState);
+
     if (review.kind !== "review" || !state) continue;
     const key = review.author?.login ?? review.id;
+
     if (state === "COMMENTED") {
       const previous = comments.get(key);
+
       if (!previous || Date.parse(review.createdAt) >= Date.parse(previous.createdAt))
         comments.set(key, { ...review, reviewState: state });
       continue;
     }
+
     if (!["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(state)) continue;
     const previous = latest.get(key);
+
     if (!previous || Date.parse(review.createdAt) >= Date.parse(previous.createdAt))
       latest.set(key, { ...review, reviewState: state });
   }
+
   const newestCommit = Math.max(
     0,
     ...(activity?.commits.map((commit) => Date.parse(commit.committedDate)) ?? []),
   );
+
   const reviews = [
     ...[...latest.values()].filter((review) => review.reviewState !== "DISMISSED"),
-    ...[...comments.entries()].filter(([key]) => !latest.has(key)).map(([, review]) => review),
+    ...[...comments.entries()].flatMap(([key, review]) => (latest.has(key) ? [] : [review])),
   ].map((review) => ({
     ...review,
     outdated: review.reviewState === "APPROVED" && Date.parse(review.createdAt) < newestCommit,
   }));
+
   const requested = reviews.filter((review) => review.reviewState === "CHANGES_REQUESTED");
+
   const approved = reviews.filter(
     (review) => review.reviewState === "APPROVED" && !review.outdated,
   );
+
   if (requested.length)
     return {
       title: resolve(msg("Changes requested")),
@@ -252,6 +271,7 @@ export function pullRequestReviewSummary(
       tint: "accent-danger-foreground",
       reviews,
     } as const;
+
   if (approved.length)
     return {
       title:
@@ -268,6 +288,7 @@ export function pullRequestReviewSummary(
       reviews,
     } as const;
   const commented = reviews.filter((review) => review.reviewState === "COMMENTED");
+
   if (commented.length && !pr.reviewers.length)
     return {
       title: resolve(msg("Reviews")),
@@ -280,6 +301,7 @@ export function pullRequestReviewSummary(
       tint: "accent-icon-muted",
       reviews,
     } as const;
+
   return {
     title: pr.reviewers.length ? resolve(msg("Awaiting review")) : resolve(msg("Request a review")),
     count: pr.reviewers.length
@@ -300,6 +322,7 @@ export function pullRequestBranchSummary(
   resolve: MessageResolver = m,
 ) {
   if (pr.mergeability === "conflicting") return resolve(msg("Has conflicts"));
+
   if (pr.baseComparison === "behind")
     return pr.behindBy == null
       ? resolve(msg("behind {branch}", { branch: pr.baseBranch }))
@@ -309,7 +332,9 @@ export function pullRequestBranchSummary(
             branch: pr.baseBranch,
           }),
         );
+
   if (pr.baseComparison === "up-to-date") return resolve(msg("Up to date"));
+
   return pr.mergeability === "mergeable"
     ? resolve(msg("No conflicts"))
     : resolve(msg("Not reported"));
@@ -318,7 +343,9 @@ export function pullRequestBranchSummary(
 export function pullRequestChecksStatus(state: PullRequestChecksState) {
   if (state === "passing")
     return { icon: "checkmark.circle", tint: "accent-adaptive-emerald-600-400" } as const;
+
   if (state === "failing")
     return { icon: "xmark.circle.fill", tint: "accent-danger-foreground" } as const;
+
   return { icon: "clock", tint: "accent-warning-foreground" } as const;
 }

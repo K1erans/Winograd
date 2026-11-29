@@ -29,6 +29,7 @@ export function fromTrackers(
   trackers: ReadonlyArray<IssueTrackerApi>,
 ): IssueTrackerRegistry["Service"] {
   const byKind = new Map(trackers.map((tracker) => [tracker.kind, tracker]));
+
   return {
     get: (kind) => byKind.get(kind) ?? null,
     kinds: trackers.map((tracker) => tracker.kind),
@@ -42,6 +43,7 @@ const STANDALONE_TRACKERS = [LinearDriver.make, JiraDriver.make];
 const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
   const standalone = yield* Effect.all(STANDALONE_TRACKERS);
+
   return fromTrackers([...drivers.flatMap(({ instance }) => instance.issues ?? []), ...standalone]);
 });
 

@@ -21,6 +21,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
+import { Predicate } from "effect";
 
 type SignIn =
   | { readonly phase: "starting" }
@@ -51,9 +52,11 @@ export function McpSignInAction({
   const gt = useGT();
   const formId = useId();
   const allowed = useAtomValue(threadEnvironment.mcpSignInStart.permissionAtom(environmentId));
+
   const signedIn = useAtomValue(
     threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
   );
+
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
   const { copyToClipboard, isCopied } = useCopyToClipboard();
@@ -61,24 +64,30 @@ export function McpSignInAction({
   const [callbackUrl, setCallbackUrl] = useState("");
   // Counts attempts, so a result that lands after a close or a restart changes nothing.
   const attempt = useRef(0);
+
   if (!allowed) return null;
 
   const input = { threadId, providerThreadId, server };
+
   const close = () => {
     attempt.current += 1;
     setSignIn(null);
   };
+
   const done = () => {
     close();
     toastManager.add({ type: "success", title: gt("Signed in to {server}", { server }) });
   };
+
   const begin = async () => {
     const current = ++attempt.current;
     setSignIn({ phase: "starting" });
     setCallbackUrl("");
     const result = await start({ environmentId, input });
+
     if (current !== attempt.current) return;
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       setSignIn({ phase: "failed", url: null, message: formatEnvironmentQueryError(result.cause) });
     } else if (result.value.authorizationUrl === null) {
       done();
@@ -86,21 +95,26 @@ export function McpSignInAction({
       setSignIn({ phase: "ready", url: result.value.authorizationUrl });
     }
   };
+
   const finish = async (url: string) => {
     if (callbackUrl.trim().length === 0) return;
     const current = attempt.current;
     setSignIn({ phase: "finishing", url });
+
     const result = await complete({
       environmentId,
       input: { ...input, callbackUrl: callbackUrl.trim() },
     });
+
     if (current !== attempt.current) return;
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       setSignIn({ phase: "failed", url, message: formatEnvironmentQueryError(result.cause) });
     } else {
       done();
     }
   };
+
   const url = signIn !== null && signIn.phase !== "starting" ? signIn.url : null;
 
   return (

@@ -10,6 +10,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironmentPresentation } from "../../state/environments";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
+import { Predicate } from "effect";
 
 const storageKey = "t3code.permission-update.v1";
 
@@ -17,7 +18,8 @@ const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
   [...get(environmentPresentations.presentationsAtom).entries()].flatMap(
     ([environmentId, presentation]) => {
       const session = get(environmentSession.sessionStateAtom(environmentId));
-      return session._tag === "Success" &&
+
+      return Predicate.isTagged(session, "Success") &&
         !session.waiting &&
         sessionHasLegacyPermissions(session.value)
         ? [projectEnvironmentPresentation(environmentId, presentation)]
@@ -31,8 +33,9 @@ async function loadDismissedEnvironmentIds(): Promise<Set<string>> {
     await whenProtectedDataAvailable();
     const raw = await SecureStore.getItemAsync(storageKey);
     const value: unknown = raw === null ? [] : JSON.parse(raw);
+
     return new Set(
-      Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [],
+      Array.isArray(value) ? value.filter((id): id is string => Predicate.isString(id)) : [],
     );
   } catch {
     return new Set();
@@ -52,20 +55,24 @@ export function installPermissionUpdateNotice(): () => void {
   const presentNext = () => {
     if (disposed || dismissed === null || showing) return;
     const known = dismissed;
+
     const environment = appAtomRegistry
       .get(legacyPermissionEnvironmentsAtom)
       .find(
         ({ environmentId }) => !known.has(environmentId) && !shownThisLaunch.has(environmentId),
       );
+
     if (!environment) return;
     showing = true;
     shownThisLaunch.add(environment.environmentId);
+
     const dismiss = () => {
       known.add(environment.environmentId);
       showing = false;
       void SecureStore.setItemAsync(storageKey, JSON.stringify([...known])).catch(() => {});
       presentNext();
     };
+
     Dialog.alert(
       m(msg("Permissions have changed for {environment}", { environment: environment.label })),
       m(
@@ -81,10 +88,12 @@ export function installPermissionUpdateNotice(): () => void {
   const unsubscribe = appAtomRegistry.subscribe(legacyPermissionEnvironmentsAtom, presentNext, {
     immediate: true,
   });
+
   void loadDismissedEnvironmentIds().then((ids) => {
     dismissed = ids;
     presentNext();
   });
+
   return () => {
     disposed = true;
     unsubscribe();

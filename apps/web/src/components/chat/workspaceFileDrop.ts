@@ -27,30 +27,37 @@ function isFileDrag(event: WorkspaceFileDragEvent): boolean {
 }
 
 function movedWithinDropTarget(event: WorkspaceFileDragEvent): boolean {
+  // SAFETY: a drag event's related target is the DOM node the pointer moved from or to.
   return event.relatedTarget !== null && event.currentTarget.contains(event.relatedTarget as Node);
+}
+
+interface TransferredFiles {
+  files: File[];
+  folders: File[];
 }
 
 export function splitTransferredFiles(
   dataTransfer: Pick<WorkspaceFileDragEvent["dataTransfer"], "files" | "items">,
-): {
-  files: File[];
-  folders: File[];
-} {
+): TransferredFiles {
   if (dataTransfer.items === undefined)
     return { files: Array.from(dataTransfer.files), folders: [] };
 
   const files: File[] = [];
   const folders: File[] = [];
+
   for (const item of dataTransfer.items) {
     if (item.kind !== "file") continue;
     const file = item.getAsFile();
+
     if (file === null) continue;
+
     if (item.webkitGetAsEntry()?.isDirectory === true) {
       folders.push(file);
     } else {
       files.push(file);
     }
   }
+
   return { files, folders };
 }
 
@@ -59,6 +66,7 @@ export function makeWorkspaceFileDropHandlers(host: WorkspaceFileDropHost) {
     onDragEnter(event: WorkspaceFileDragEvent) {
       if (!isFileDrag(event)) return;
       event.preventDefault();
+
       if (movedWithinDropTarget(event)) return;
       host.setDragActive(true);
     },
@@ -71,6 +79,7 @@ export function makeWorkspaceFileDropHandlers(host: WorkspaceFileDropHost) {
     onDragLeave(event: WorkspaceFileDragEvent) {
       if (!isFileDrag(event)) return;
       event.preventDefault();
+
       if (movedWithinDropTarget(event)) return;
       host.setDragActive(false);
     },
@@ -79,7 +88,9 @@ export function makeWorkspaceFileDropHandlers(host: WorkspaceFileDropHost) {
       event.preventDefault();
       host.setDragActive(false);
       const { files, folders } = splitTransferredFiles(event.dataTransfer);
+
       if (files.length > 0) host.addFiles(files);
+
       if (folders.length > 0) host.addFolders(folders);
     },
   };

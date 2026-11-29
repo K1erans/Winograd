@@ -32,6 +32,7 @@ import type { RpcSession } from "../rpc/session.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
+import { Predicate } from "effect";
 
 /** @public Required to name the error in consumers' inferred session results. */
 export class SessionHttpClientUnavailable extends Schema.TaggedError<SessionHttpClientUnavailable>()(
@@ -65,6 +66,7 @@ const isSessionRejectionError = Schema.is(
     EnvironmentOperationForbiddenError,
   ]),
 );
+
 const isSessionResponse = Schema.is(AuthSessionState);
 const isUndeclaredStatusError = Schema.is(RemoteEnvironmentAuthUndeclaredStatusError);
 const isAuthFetchError = Schema.is(RemoteEnvironmentAuthFetchError);
@@ -77,17 +79,21 @@ export function sessionDeniesScope(
   result: AsyncResult.AsyncResult<AuthSessionState, unknown>,
   scope: AuthEnvironmentScope,
 ): boolean {
-  if (result._tag === "Success") return !sessionGrantsScope(result.value, scope);
-  return result._tag === "Failure" && isSessionRejection(result.cause);
+  if (Predicate.isTagged(result, "Success")) return !sessionGrantsScope(result.value, scope);
+
+  return Predicate.isTagged(result, "Failure") && isSessionRejection(result.cause);
 }
 
 function isSessionRejection(cause: Cause.Cause<unknown>): boolean {
   const error = Option.getOrNull(Cause.findErrorOption(cause));
+
   if (isUndeclaredStatusError(error)) {
     return error.status === 401 || error.status === 403;
   }
+
   // A twice-rejected relay credential arrives wrapping the `authenticated: false` response.
   if (isAuthFetchError(error)) return isSessionResponse(error.cause);
+
   return isSessionRejectionError(error);
 }
 
@@ -118,10 +124,12 @@ export const fetchEnvironmentSessionState = Effect.fn(
       Effect.catchTags({
         RemoteEnvironmentAuthTimeoutError: (error) => {
           const nextTimeoutMs = Math.min(timeoutMs * 2, MAX_SESSION_STATE_TIMEOUT_MS);
+
           return nextTimeoutMs > timeoutMs ? request(nextTimeoutMs) : Effect.fail(error);
         },
       }),
     );
+
   return yield* request(input.timeoutMs ?? DEFAULT_SESSION_STATE_TIMEOUT_MS);
 });
 
@@ -204,28 +212,37 @@ function makeEnvironmentSessionAtoms<R, E>(
   const sessionStateAtom = Atom.family((environmentId: EnvironmentId) => {
     let consecutiveFailures = 0;
     let backoffConnection: RpcSession | null = null;
+
     return runtime
       .atom((get) => {
         const prepared = Option.getOrNull(get(preparedConnectionValueAtom(environmentId)));
+
         // Each established connection fetches anew, and a failure retries while it stays up,
         // so a fetch that failed mid-reconnect cannot outlive the socket that recovered.
         const connection = AsyncResult.getOrElse(get(transportSessionAtom(environmentId)), () =>
           Option.none(),
         );
+
         if (prepared === null || Option.isNone(connection)) {
           return Effect.never;
         }
+
         if (connection.value !== backoffConnection) {
           backoffConnection = connection.value;
           consecutiveFailures = 0;
         }
+
         return Effect.gen(function* () {
           const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+
           const remoteAuthorization = yield* Effect.serviceOption(
             RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
           );
+
           const client = yield* Effect.serviceOption(HttpClient.HttpClient);
+
           if (Option.isNone(client)) return yield* new SessionHttpClientUnavailable();
+
           return yield* fetchEnvironmentSessionState({
             prepared,
             signer,
@@ -242,7 +259,9 @@ function makeEnvironmentSessionAtoms<R, E>(
               SESSION_STATE_RETRY_BASE_MS * 2 ** consecutiveFailures,
               SESSION_STATE_RETRY_MAX_MS,
             );
+
             consecutiveFailures += 1;
+
             return Effect.sleep(delayMs).pipe(
               Effect.andThen(Effect.sync(() => get.refreshSelf())),
               Effect.forkScoped,
@@ -281,8 +300,15 @@ export function createEnvironmentSessionAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,
 ): ReturnType<typeof makeEnvironmentSessionAtoms<R, E>> {
   const existing = sessionAtomsByRuntime.get(runtime);
-  if (existing) return existing as ReturnType<typeof makeEnvironmentSessionAtoms<R, E>>;
+
+  if (existing) {
+    // SAFETY: entries are keyed by runtime and built by makeEnvironmentSessionAtoms(runtime), so
+    // the entry for this runtime has this runtime's R and E.
+    return existing as ReturnType<typeof makeEnvironmentSessionAtoms<R, E>>;
+  }
+
   const atoms = makeEnvironmentSessionAtoms(runtime);
   sessionAtomsByRuntime.set(runtime, atoms);
+
   return atoms;
 }

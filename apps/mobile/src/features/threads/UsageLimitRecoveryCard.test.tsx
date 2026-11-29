@@ -1,5 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
@@ -21,11 +21,15 @@ vi.mock("react-native", () => ({
   ),
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
+
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
+
 vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
+
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
+
 vi.mock("../../components/ui/Button", () => ({
   Button: ({ label, disabled, onPress }: ButtonProps) => (
     <button type="button" disabled={disabled} onClick={onPress}>
@@ -33,7 +37,9 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
+
 vi.mock("../../state/threads", () => ({ threadEnvironment: { updateMetadata: {} } }));
+
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
@@ -45,6 +51,7 @@ function failedThread(
   lastErrorCode?: string,
   lastErrorClass = "usage_limit",
 ): EnvironmentThreadShell {
+  // SAFETY: the card reads only these shell fields; the rest of the shell is irrelevant here.
   return {
     id: "thread-1",
     updatedAt: new Date(0).toISOString(),
@@ -52,7 +59,7 @@ function failedThread(
     latestRun: { runId: "run-1", completedAt: new Date(0).toISOString() },
     limitRecovery: null,
     runtime: { status: "failed", lastErrorClass, lastErrorCode, usageLimitResetAt: resetAt },
-  } as unknown as EnvironmentThreadShell;
+  } as never;
 }
 
 describe("UsageLimitRecoveryCard", () => {
@@ -77,7 +84,7 @@ describe("UsageLimitRecoveryCard", () => {
       root.render(
         <UsageLimitRecoveryCard
           thread={failedThread(resetAt, code, errorClass)}
-          environmentId={"env-1" as EnvironmentId}
+          environmentId={EnvironmentId.make("env-1")}
         />,
       ),
     );
@@ -99,7 +106,7 @@ describe("UsageLimitRecoveryCard", () => {
       root.render(
         <UsageLimitRecoveryCard
           thread={failedThread(null, CHATGPT_WORKSPACE_USAGE_LIMIT_CODE)}
-          environmentId={"env-1" as EnvironmentId}
+          environmentId={EnvironmentId.make("env-1")}
         />,
       ),
     );
@@ -121,7 +128,7 @@ describe("UsageLimitRecoveryCard", () => {
       root.render(
         <UsageLimitRecoveryCard
           thread={failedThread(null, CHATGPT_WORKSPACE_USAGE_LIMIT_CODE)}
-          environmentId={"env-1" as EnvironmentId}
+          environmentId={EnvironmentId.make("env-1")}
         />,
       ),
     );
@@ -143,14 +150,16 @@ describe("UsageLimitRecoveryCard", () => {
       root.render(
         <UsageLimitRecoveryCard
           thread={failedThread(new Date(30 * DAY_MS).toISOString())}
-          environmentId={"env-1" as EnvironmentId}
+          environmentId={EnvironmentId.make("env-1")}
         />,
       ),
     );
+
     const snooze = () =>
       [...container.querySelectorAll("button")].find(
         (button) => button.textContent === "Snooze until reset",
       );
+
     expect(snooze()?.disabled).toBe(false);
     expect(container.textContent).toContain("Usage limit reached. Resets ");
     expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toEqual([

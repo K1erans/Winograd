@@ -29,11 +29,13 @@ const runStep = Effect.fn("browserSetup.runStep")(function* (
   args: ReadonlyArray<string>,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   const exitCode = yield* spawner
     .exitCode(
       ChildProcess.make(command, args, { stdin: "inherit", stdout: "inherit", stderr: "inherit" }),
     )
     .pipe(Effect.mapError((cause) => new BrowserSetupStepError({ step, detail: String(cause) })));
+
   if (exitCode !== 0) {
     return yield* new BrowserSetupStepError({ step, detail: `${command} exited with ${exitCode}` });
   }
@@ -43,24 +45,31 @@ const runStep = Effect.fn("browserSetup.runStep")(function* (
 const setupBaseDir = Effect.fn("browserSetup.baseDir")(function* (explicit: Option.Option<string>) {
   const env = yield* HostProcess.Environment;
   const raw = Option.getOrUndefined(explicit) ?? env.T3CODE_HOME;
+
   if (raw !== undefined || env.SUDO_USER === undefined) return yield* resolveBaseDir(raw);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   const entry = yield* spawner
     .string(
       ChildProcess.make("getent", ["passwd", env.SUDO_USER], { stdin: "ignore", stderr: "ignore" }),
     )
     .pipe(Effect.orElseSucceed(() => ""));
+
   const home = entry.trim().split(":")[5];
   const path = yield* Path.Path;
+
   return home ? path.join(home, ".t3") : yield* resolveBaseDir(undefined);
 });
 
 const aptOffers = Effect.fn("browserSetup.aptOffers")(function* (name: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   const policy = yield* spawner
     .string(ChildProcess.make("apt-cache", ["policy", name], { stdin: "ignore", stderr: "ignore" }))
     .pipe(Effect.orElseSucceed(() => ""));
+
   const candidate = /Candidate:\s*(\S+)/.exec(policy)?.[1];
+
   return candidate !== undefined && candidate !== "(none)";
 });
 
@@ -68,16 +77,19 @@ const installedBrowser = Effect.fn("browserSetup.installedBrowser")(function* (b
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = path.join(baseDir, "tools", "chrome-headless-shell");
+
   for (const platform of yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []))) {
     for (const version of yield* fs
       .readDirectory(path.join(root, platform))
       .pipe(Effect.orElseSucceed(() => []))) {
       const executable = path.join(root, platform, version, "chrome-headless-shell");
+
       if (yield* fs.exists(executable).pipe(Effect.orElseSucceed(() => false))) {
         return Option.some(executable);
       }
     }
   }
+
   return Option.none<string>();
 });
 
@@ -87,6 +99,7 @@ const installedBrowser = Effect.fn("browserSetup.installedBrowser")(function* (b
  */
 const fontAvailable = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
   const font = yield* spawner
     .string(
       ChildProcess.make("fc-match", ["--format=%{file}", "sans-serif"], {
@@ -98,6 +111,7 @@ const fontAvailable = Effect.gen(function* () {
       Effect.timeout("5 seconds"),
       Effect.orElseSucceed(() => ""),
     );
+
   return font.trim() !== "";
 }).pipe(Effect.withSpan("browserSetup.fontAvailable"));
 
@@ -112,15 +126,18 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
       if ((yield* HostProcess.Platform) !== "linux") {
         return yield* Console.log("Nothing to set up: T3's browser runs as is on this system.");
       }
+
       const fs = yield* FileSystem.FileSystem;
       const isRoot = (yield* HostProcess.UserId) === 0;
       const env = yield* HostProcess.Environment;
       const baseDirPath = yield* setupBaseDir(baseDir);
+
       // sudo resets the environment, so a chosen home has to be on the command line.
       const setupCommand = yield* resolveRootCliCommand(
         PreviewBrowserHost.SETUP_SUBCOMMAND,
         Option.isSome(baseDir) || env.T3CODE_HOME !== undefined ? ["--base-dir", baseDirPath] : [],
       );
+
       // Root, unless sudo came from another user, is likely the server's own account.
       const rootWarning =
         isRoot && (env.SUDO_USER ?? "root") === "root" && !PreviewBrowserHost.sandboxDisabled(env)
@@ -131,14 +148,18 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
       // The kernel can lack a profile that is on disk, as on a host restored from an image,
       // and only root can read the loaded list, so root reloads it on every run.
       const needsProfile = isRoot ? restricted : yield* PreviewBrowserHost.sandboxBlocked;
+
       const reloadHint =
         restricted && !isRoot
           ? `\nIf the browser still reports a blocked sandbox, the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} is not loaded. To load it, run:\n\n  ${setupCommand}\n`
           : "";
+
       const browser = yield* installedBrowser(baseDirPath);
+
       const missing = Option.isSome(browser)
         ? yield* PreviewBrowserHost.missingLibraries(browser.value)
         : [];
+
       const needsFonts = !(yield* fontAvailable);
       const hasApt = yield* fs.exists("/usr/bin/apt-get").pipe(Effect.orElseSucceed(() => false));
 
@@ -158,14 +179,17 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
             `This host blocks the sandbox T3's browser runs in. Setup installs an AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} that allows it.`,
           );
         }
+
         if (missing.length > 0) {
           yield* Console.log(`T3's browser is missing ${missing.join(", ")}; setup installs them.`);
         }
+
         if (needsFonts) {
           yield* Console.log(
             "T3's browser needs fontconfig and system fonts; setup installs them.",
           );
         }
+
         return yield* Console.log(`\nThis needs root. Run:\n\n  ${setupCommand}\n`);
       }
 
@@ -174,6 +198,7 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
         const profileOnDisk = yield* fs
           .exists(PreviewBrowserHost.APPARMOR_PROFILE_PATH)
           .pipe(Effect.orElseSucceed(() => false));
+
         if (!profileOnDisk) {
           yield* fs
             .writeFileString(
@@ -190,6 +215,7 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
               ),
             );
         }
+
         yield* runStep("load the AppArmor profile", "apparmor_parser", [
           "-r",
           PreviewBrowserHost.APPARMOR_PROFILE_PATH,
@@ -207,13 +233,16 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
             `T3's browser is missing ${missing.join(", ")}. Install them with your package manager, then run this again.`,
           );
         }
+
         if (needsFonts) {
           yield* Console.log(
             "T3's browser needs fontconfig and system fonts. Install them with your package manager, then run this again.",
           );
         }
+
         return;
       }
+
       if (missing.length > 0 || needsFonts) {
         yield* runStep("refresh the package lists", "apt-get", ["update"]);
       }
@@ -222,6 +251,7 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
         const packages = yield* Effect.forEach(PreviewBrowserHost.DEBIAN_PACKAGES, (names) =>
           Effect.findFirst(names, aptOffers).pipe(Effect.map(Option.getOrElse(() => names[0]!))),
         );
+
         yield* runStep("install the browser's libraries", "apt-get", [
           "install",
           "-y",
@@ -238,11 +268,13 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
           "--no-install-recommends",
           ...FONT_PACKAGES,
         ]);
+
         if (!(yield* fontAvailable)) {
           return yield* Console.log(
             "Font packages are installed, but Fontconfig still finds no system font. Check its configuration and run setup again.",
           );
         }
+
         yield* Console.log(
           "Installed the browser's fonts. Restart the T3 server if browser tabs were already open.",
         );

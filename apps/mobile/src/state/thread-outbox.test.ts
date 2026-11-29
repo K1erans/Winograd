@@ -51,6 +51,7 @@ vi.mock("expo-file-system", () => {
 
     moveSync(file: File) {
       const contents = outboxFiles.get(this.name);
+
       if (contents === undefined) throw new Error("Missing file");
       outboxFiles.set(file.name, contents);
       outboxFiles.delete(this.name);
@@ -62,8 +63,11 @@ vi.mock("expo-file-system", () => {
 
     async text(): Promise<string> {
       const contents = outboxFiles.get(this.name);
+
       if (contents instanceof Error) throw contents;
+
       if (contents === undefined) throw new Error("Missing file");
+
       return contents;
     }
   }
@@ -93,6 +97,7 @@ import {
   type ThreadOutboxLoadResult,
   type ThreadOutboxStorage,
 } from "./thread-outbox-storage";
+import { Predicate, Match } from "effect";
 
 function queuedMessage(input: {
   readonly environmentId?: string;
@@ -133,6 +138,7 @@ describe("thread outbox", () => {
         ],
       },
     };
+
     expect(
       decodeQueuedThreadMessage(JSON.parse(JSON.stringify(encodeQueuedThreadMessage(message)))),
     ).toEqual(message);
@@ -141,22 +147,25 @@ describe("thread outbox", () => {
     "recovers usable messages without permitting cleanup after a record %s failure",
     async (failure) => {
       onTestFinished(() => outboxFiles.clear());
+
       const first = queuedMessage({
         messageId: "message-1",
         createdAt: "2026-06-08T10:00:01.000Z",
       });
+
       const second = queuedMessage({
         environmentId: "environment-2",
         messageId: "message-2",
         createdAt: "2026-06-08T10:00:02.000Z",
       });
+
       outboxFiles.set(
         "message-2.json",
-        failure === "read"
-          ? new Error("storage unavailable")
-          : failure === "json"
-            ? "{"
-            : JSON.stringify({ ...second, schemaVersion: 999 }),
+        Match.value(failure).pipe(
+          Match.when("read", () => new Error("storage unavailable")),
+          Match.when("json", () => "{"),
+          Match.orElse(() => JSON.stringify({ ...second, schemaVersion: 999 })),
+        ),
       );
       outboxFiles.set("message-1.json", JSON.stringify(encodeQueuedThreadMessage(first)));
       const unreadable = outboxFiles.get("message-2.json");
@@ -168,15 +177,19 @@ describe("thread outbox", () => {
 
       const registry = AtomRegistry.make();
       onTestFinished(() => registry.dispose());
+
       const manager = createThreadOutboxManager({
         registry,
         storage: expoThreadOutboxStorage,
         warn: () => {},
       });
+
       await expect(manager.load()).resolves.toBe(false);
+
       const recovered = registry.get(manager.queuedMessagesByThreadKeyAtom)[
         "environment-1:thread-1"
       ]![0]!;
+
       expect(recovered).toEqual(first);
       await expect(manager.confirmQueued(recovered)).resolves.toBe(true);
       const edited = { ...recovered, text: "Edited after recovery" };
@@ -208,11 +221,14 @@ describe("thread outbox", () => {
   it("preserves queued messages when environment cleanup cannot read the outbox", async () => {
     const registry = AtomRegistry.make();
     onTestFinished(() => registry.dispose());
+
     const message = queuedMessage({
       messageId: "message-1",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
+
     const stored = new Map<MessageId, QueuedThreadMessage>();
+
     const manager = createThreadOutboxManager({
       registry,
       warn: () => {},
@@ -228,6 +244,7 @@ describe("thread outbox", () => {
         },
       },
     });
+
     await manager.enqueue(message);
 
     await expect(manager.clearEnvironment(message.environmentId)).rejects.toMatchObject({
@@ -242,25 +259,32 @@ describe("thread outbox", () => {
   it("keeps in-session edits and removals when an incomplete load is retried", async () => {
     const registry = AtomRegistry.make();
     onTestFinished(() => registry.dispose());
+
     const message = queuedMessage({
       messageId: "message-retried",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
+
     const started = Promise.withResolvers<void>();
     const response = Promise.withResolvers<ThreadOutboxLoadResult>();
+
     const load = vi.fn<ThreadOutboxStorage["load"]>(async () => ({
       messages: [message],
       errors: [],
     }));
+
     load.mockImplementationOnce(() => {
       started.resolve();
+
       return response.promise;
     });
+
     const manager = createThreadOutboxManager({
       registry,
       storage: { load, write: async () => {}, remove: async () => {} },
       warn: () => {},
     });
+
     const loading = manager.load();
     await started.promise;
     const edited = { ...message, text: "Accepted while storage was being read" };
@@ -320,6 +344,7 @@ describe("thread outbox", () => {
       messageId: "message-1",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
+
     const selectedMessage = {
       ...legacyMessage,
       modelSelection: {
@@ -351,15 +376,18 @@ describe("thread outbox", () => {
 
   it("normalizes queued plan mode against the queued provider, not the current thread", () => {
     const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.6-sol" };
+
     const antigravity = {
       instanceId: ProviderInstanceId.make("google-personal"),
       model: "gemini-test-thinking",
       options: [{ id: "native-option", value: "keep-this-choice" }],
     };
+
     const providers = [
       { instanceId: codex.instanceId, showInteractionModeToggle: true, models: [] },
       { instanceId: antigravity.instanceId, showInteractionModeToggle: false, models: [] },
     ];
+
     const message = {
       ...queuedMessage({ messageId: "queued-plan", createdAt: "2026-09-02T10:00:00.000Z" }),
       text: "/plan inspect the project",
@@ -394,6 +422,7 @@ describe("thread outbox", () => {
   // regression: #29729 Cursor runs its own Fast default when the turn carries no fastMode
   it("sends the Fast off the picker shows for a model without a Fast selection", () => {
     const cursor = { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2.5" };
+
     const providers = [
       {
         instanceId: cursor.instanceId,
@@ -410,11 +439,13 @@ describe("thread outbox", () => {
         ],
       },
     ];
+
     const thread = {
       modelSelection: cursor,
       runtimeMode: "full-access",
       interactionMode: "default",
     } as const;
+
     const message = queuedMessage({ messageId: "fast", createdAt: "2026-11-03T10:00:00.000Z" });
     const fastOn = { ...cursor, options: [{ id: "fastMode", value: true }] };
 
@@ -429,23 +460,29 @@ describe("thread outbox", () => {
 
   it("holds the mutation queue while persisted messages are loading", async () => {
     const registry = AtomRegistry.make();
+
     const message = queuedMessage({
       messageId: "message-1",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
+
     const stored = new Map([[message.messageId, message]]);
     let loadCalls = 0;
     let removeCalls = 0;
     let releaseInitialLoad!: () => void;
+
     const initialLoadBlocked = new Promise<void>((resolve) => {
       releaseInitialLoad = resolve;
     });
+
     const storage: ThreadOutboxStorage = {
       load: async () => {
         loadCalls += 1;
+
         if (loadCalls === 1) {
           await initialLoadBlocked;
         }
+
         return { messages: [...stored.values()], errors: [] };
       },
       write: async () => undefined,
@@ -454,6 +491,7 @@ describe("thread outbox", () => {
         stored.delete(candidate.messageId);
       },
     };
+
     const manager = createThreadOutboxManager({ registry, storage });
 
     const loading = manager.load();
@@ -476,12 +514,15 @@ describe("thread outbox", () => {
     const loadCause = new Error("storage unavailable");
     const warnings: Array<{ message: string; error: unknown }> = [];
     let loadCalls = 0;
+
     const manager = createThreadOutboxManager({
       registry,
       storage: {
         load: async () => {
           loadCalls += 1;
+
           if (loadCalls === 1) throw loadCause;
+
           return { messages: [], errors: [] };
         },
         write: async () => undefined,
@@ -514,6 +555,7 @@ describe("thread outbox", () => {
     const stored = new Map<MessageId, QueuedThreadMessage>();
     const removalCause = new Error("remove failed");
     let failRemoval = true;
+
     const storage: ThreadOutboxStorage = {
       load: async () => ({ messages: [...stored.values()], errors: [] }),
       write: async (message) => {
@@ -523,10 +565,13 @@ describe("thread outbox", () => {
         if (failRemoval) {
           throw removalCause;
         }
+
         stored.delete(message.messageId);
       },
     };
+
     const manager = createThreadOutboxManager({ registry, storage });
+
     const message = queuedMessage({
       messageId: "message-1",
       createdAt: "2026-06-08T10:00:01.000Z",
@@ -559,9 +604,11 @@ describe("thread outbox", () => {
   it("publishes an enqueued message before the durable write resolves", async () => {
     const registry = AtomRegistry.make();
     let releaseWrite!: () => void;
+
     const writeBlocked = new Promise<void>((resolve) => {
       releaseWrite = resolve;
     });
+
     const manager = createThreadOutboxManager({
       registry,
       storage: {
@@ -570,6 +617,7 @@ describe("thread outbox", () => {
         remove: async () => undefined,
       },
     });
+
     const message = queuedMessage({
       messageId: "message-1",
       createdAt: "2026-06-08T10:00:01.000Z",
@@ -591,6 +639,7 @@ describe("thread outbox", () => {
   it("rolls an enqueued message back out when the durable write fails", async () => {
     const registry = AtomRegistry.make();
     const writeCause = new Error("disk full");
+
     const manager = createThreadOutboxManager({
       registry,
       storage: {
@@ -601,6 +650,7 @@ describe("thread outbox", () => {
         remove: async () => undefined,
       },
     });
+
     const message = queuedMessage({
       messageId: "message-1",
       createdAt: "2026-06-08T10:00:01.000Z",
@@ -622,6 +672,7 @@ describe("thread outbox", () => {
   it("drops the disk entry when a failed enqueue leaves no queued message behind", async () => {
     const registry = AtomRegistry.make();
     const removed: string[] = [];
+
     const manager = createThreadOutboxManager({
       registry,
       storage: {
@@ -634,6 +685,7 @@ describe("thread outbox", () => {
         },
       },
     });
+
     const message = queuedMessage({
       messageId: "message-1",
       createdAt: "2026-06-08T10:00:01.000Z",
@@ -648,9 +700,11 @@ describe("thread outbox", () => {
     const registry = AtomRegistry.make();
     let failNextWrite = true;
     let releaseFirstWrite!: () => void;
+
     const firstWriteBlocked = new Promise<void>((resolve) => {
       releaseFirstWrite = resolve;
     });
+
     const manager = createThreadOutboxManager({
       registry,
       storage: {
@@ -665,10 +719,12 @@ describe("thread outbox", () => {
         remove: async () => undefined,
       },
     });
+
     const message = queuedMessage({
       messageId: "message-1",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
+
     const retried = { ...message, text: "retried" };
 
     const first = manager.enqueue(message);
@@ -688,6 +744,7 @@ describe("thread outbox", () => {
   it("updates a queued message in place but never resurrects a removed one", async () => {
     const registry = AtomRegistry.make();
     const stored = new Map<MessageId, QueuedThreadMessage>();
+
     const storage: ThreadOutboxStorage = {
       load: async () => ({ messages: [...stored.values()], errors: [] }),
       write: async (message) => {
@@ -697,7 +754,9 @@ describe("thread outbox", () => {
         stored.delete(message.messageId);
       },
     };
+
     const manager = createThreadOutboxManager({ registry, storage });
+
     const message = queuedMessage({
       messageId: "message-1",
       createdAt: "2026-06-08T10:00:01.000Z",
@@ -721,6 +780,7 @@ describe("thread outbox", () => {
   it("composes concurrent modifications of one message instead of rejecting the later one", async () => {
     const registry = AtomRegistry.make();
     const stored = new Map<MessageId, QueuedThreadMessage>();
+
     const manager = createThreadOutboxManager({
       registry,
       storage: {
@@ -731,10 +791,12 @@ describe("thread outbox", () => {
         remove: async () => undefined,
       },
     });
+
     const message = queuedMessage({
       messageId: "message-two-uploads",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
+
     await manager.enqueue(message);
 
     // Two attachments finishing together each record their upload on the same message.
@@ -757,6 +819,7 @@ describe("thread outbox", () => {
   it("rejects a stale revision before its payload reaches durable storage", async () => {
     const registry = AtomRegistry.make();
     const writes: string[] = [];
+
     const manager = createThreadOutboxManager({
       registry,
       storage: {
@@ -767,10 +830,12 @@ describe("thread outbox", () => {
         remove: async () => undefined,
       },
     });
+
     const original = queuedMessage({
       messageId: "message-edit-race",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
+
     const edited = { ...original, text: "keep my changes" };
 
     await manager.enqueue(original);
@@ -792,18 +857,22 @@ describe("thread outbox", () => {
     const writes: string[] = [];
     let resumeWrite: () => void = () => {};
     let signalWriteStarted: () => void = () => {};
+
     const writeStarted = new Promise<void>((resolve) => {
       signalWriteStarted = resolve;
     });
+
     const writeBarrier = new Promise<void>((resolve) => {
       resumeWrite = resolve;
     });
+
     const manager = createThreadOutboxManager({
       registry,
       storage: {
         load: async () => ({ messages: [], errors: [] }),
         write: async (message) => {
           writes.push(message.text);
+
           if (message.text === "stale upload") {
             signalWriteStarted();
             await writeBarrier;
@@ -812,17 +881,21 @@ describe("thread outbox", () => {
         remove: async () => undefined,
       },
     });
+
     const original = queuedMessage({
       messageId: "message-write-race",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
+
     const replacement = { ...original, text: "newer edit" };
 
     await manager.enqueue(original);
+
     const update = manager.update(
       { ...original, text: "stale upload" },
       manager.revisionOf(original.messageId),
     );
+
     await writeStarted;
     const enqueue = manager.enqueue(replacement);
     resumeWrite();
@@ -839,6 +912,7 @@ describe("thread outbox", () => {
   it("refuses to remove a message that was rewritten after the removal decision", async () => {
     const registry = AtomRegistry.make();
     const stored = new Map<MessageId, QueuedThreadMessage>();
+
     const manager = createThreadOutboxManager({
       registry,
       storage: {
@@ -851,10 +925,12 @@ describe("thread outbox", () => {
         },
       },
     });
+
     const original = queuedMessage({
       messageId: "message-remove-race",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
+
     const edited = { ...original, text: "edited while restoring" };
 
     await manager.enqueue(original);
@@ -881,11 +957,14 @@ describe("thread outbox", () => {
     const removeBarrier = Promise.withResolvers<void>();
     const replacementWriteStarted = Promise.withResolvers<void>();
     const replacementWriteBarrier = Promise.withResolvers<void>();
+
     const original = queuedMessage({
       messageId: "message-remove-enqueue-race",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
+
     const retried = { ...original, text: "retried" };
+
     const manager = createThreadOutboxManager({
       registry,
       storage: {
@@ -895,6 +974,7 @@ describe("thread outbox", () => {
             replacementWriteStarted.resolve();
             await replacementWriteBarrier.promise;
           }
+
           stored.set(message.messageId, message);
         },
         remove: async (message) => {
@@ -933,6 +1013,7 @@ describe("thread outbox", () => {
     const stored = new Map<MessageId, QueuedThreadMessage>();
     const removeStarted = Promise.withResolvers<void>();
     const removeBarrier = Promise.withResolvers<void>();
+
     const manager = createThreadOutboxManager({
       registry,
       storage: {
@@ -947,10 +1028,12 @@ describe("thread outbox", () => {
         },
       },
     });
+
     const message = queuedMessage({
       messageId: "message-remove-predicate-race",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
+
     let canRemove = true;
 
     await manager.enqueue(message);
@@ -972,6 +1055,7 @@ describe("thread outbox", () => {
     const stored = new Map<MessageId, QueuedThreadMessage>();
     const removeStarted = Promise.withResolvers<void>();
     const removeBarrier = Promise.withResolvers<void>();
+
     const manager = createThreadOutboxManager({
       registry,
       storage: {
@@ -984,26 +1068,32 @@ describe("thread outbox", () => {
             removeStarted.resolve();
             await removeBarrier.promise;
           }
+
           stored.delete(message.messageId);
         },
       },
     });
+
     const replaced = queuedMessage({
       environmentId: "environment-clear",
       messageId: "message-replaced-during-clear",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
+
     const removed = queuedMessage({
       environmentId: "environment-clear",
       messageId: "message-removed-by-clear",
       createdAt: "2026-06-08T10:00:02.000Z",
     });
+
     const kept = queuedMessage({
       environmentId: "environment-keep",
       messageId: "message-other-environment",
       createdAt: "2026-06-08T10:00:03.000Z",
     });
+
     const replacement = { ...replaced, text: "replacement" };
+
     const added = queuedMessage({
       environmentId: "environment-clear",
       messageId: "message-added-during-clear",
@@ -1036,6 +1126,7 @@ describe("thread outbox", () => {
     const removeStarted = Promise.withResolvers<void>();
     const removeBarrier = Promise.withResolvers<void>();
     let removeCalls = 0;
+
     const manager = createThreadOutboxManager({
       registry,
       storage: {
@@ -1045,14 +1136,17 @@ describe("thread outbox", () => {
         },
         remove: async (message) => {
           removeCalls += 1;
+
           if (removeCalls === 1) {
             removeStarted.resolve();
             await removeBarrier.promise;
           }
+
           stored.delete(message.messageId);
         },
       },
     });
+
     const message = queuedMessage({
       environmentId: "environment-clear",
       messageId: "message-removed-before-clear",
@@ -1079,6 +1173,7 @@ describe("thread outbox", () => {
     const mutationStarted = Promise.withResolvers<void>();
     const mutationBarrier = Promise.withResolvers<void>();
     let removeCalls = 0;
+
     const manager = createThreadOutboxManager({
       registry,
       storage: {
@@ -1091,17 +1186,21 @@ describe("thread outbox", () => {
         },
       },
     });
+
     const blocker = manager.serialize(async () => {
       mutationStarted.resolve();
       await mutationBarrier.promise;
     });
+
     await mutationStarted.promise;
     const clearing = manager.clearEnvironment(EnvironmentId.make("environment-clear"));
+
     const added = queuedMessage({
       environmentId: "environment-clear",
       messageId: "message-enqueued-before-clear-start",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
+
     const enqueue = manager.enqueue(added);
     mutationBarrier.resolve();
 
@@ -1202,6 +1301,7 @@ describe("thread outbox", () => {
       shellStatus: "live",
       environmentConnected: true,
     } as const;
+
     expect(resolveThreadOutboxDeliveryAction({ ...missing, familyRead: "pending" })).toBe("wait");
     expect(resolveThreadOutboxDeliveryAction({ ...missing, familyRead: "failed" })).toBe("wait");
     expect(resolveThreadOutboxDeliveryAction({ ...missing, familyRead: "settled" })).toBe("remove");
@@ -1266,6 +1366,7 @@ describe("thread outbox", () => {
       messageId: "message-1",
       createdAt: "2026-06-08T10:00:01.000Z",
     });
+
     const creationMessage = {
       ...base,
       modelSelection: {
@@ -1298,6 +1399,7 @@ describe("thread outbox", () => {
         creation: { ...creationMessage.creation, branch: "" },
       }),
     ).toBe(false);
+
     const plainFolderCreation = {
       ...creationMessage,
       creation: {
@@ -1307,6 +1409,7 @@ describe("thread outbox", () => {
         startsFromRepositoryDefaults: true,
       },
     } satisfies QueuedThreadMessage;
+
     expect(decodeQueuedThreadMessage(encodeQueuedThreadMessage(plainFolderCreation))).toEqual(
       plainFolderCreation,
     );
@@ -1368,13 +1471,16 @@ describe("thread outbox", () => {
       new Socket.SocketCloseError({ code: 1006 }),
       new Socket.SocketOpenError({ kind: "Timeout", cause: new Error("timeout") }),
     ];
+
     for (const reason of socketReasons) {
       const error = new RpcClientError.RpcClientError({ reason });
       expect(isTransportConnectionErrorMessage(error.message)).toBe(
-        reason._tag === "SocketCloseError" || reason._tag === "SocketOpenError",
+        Predicate.isTagged(reason, "SocketCloseError") ||
+          Predicate.isTagged(reason, "SocketOpenError"),
       );
       expect(shouldRetryThreadOutboxDelivery(error)).toBe(true);
     }
+
     expect(
       shouldRetryThreadOutboxDelivery(
         new RpcClientError.RpcClientError({

@@ -15,6 +15,7 @@ const TERMINAL_NOTIFICATION_FRESHNESS_MS = 2 * 60 * 1_000;
 
 function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean {
   const timestamp = Option.getOrNull(DateTime.make(updatedAt));
+
   return (
     timestamp !== null && nowMs - timestamp.epochMilliseconds <= TERMINAL_NOTIFICATION_FRESHNESS_MS
   );
@@ -35,9 +36,11 @@ export function rowPhasesChanged(
   nextAggregate: RelayAgentActivityAggregateState,
 ): boolean {
   if (previousAggregate.activities.length !== nextAggregate.activities.length) return true;
+
   const previousPhases = new Map(
     previousAggregate.activities.map((row) => [rowKey(row), row.phase]),
   );
+
   return nextAggregate.activities.some((row) => previousPhases.get(rowKey(row)) !== row.phase);
 }
 
@@ -50,6 +53,7 @@ function alertAllowedForPhase(
   phase: string,
 ): boolean {
   if (preferences === null) return true;
+
   switch (phase) {
     case "waiting_for_approval":
       return preferences.notifyOnApproval;
@@ -67,9 +71,11 @@ function alertAllowedForPhase(
 // A missing baseline is a replay, not a transition that should buzz the phone.
 export function attentionTransitionRows(input: TransitionInput) {
   if (input.previousAggregate === null) return [];
+
   const previouslyAttention = new Set(
     input.previousAggregate.activities.filter((row) => isAttentionPhase(row.phase)).map(rowKey),
   );
+
   return input.nextAggregate.activities.filter(
     (row) =>
       isAttentionPhase(row.phase) &&
@@ -84,12 +90,15 @@ function newlyTerminalRows(
   includeUnobserved = false,
 ): ReadonlyArray<RelayAgentActivityAggregateRow> {
   if (previousAggregate === null) return [];
+
   const previousPhases = new Map(
     previousAggregate.activities.map((row) => [rowKey(row), row.phase]),
   );
+
   return nextAggregate.activities.filter((row) => {
     if (row.phase !== "completed" && row.phase !== "failed") return false;
     const previousPhase = previousPhases.get(rowKey(row));
+
     return (
       (includeUnobserved || previousPhase !== undefined) &&
       previousPhase !== "completed" &&
@@ -117,10 +126,13 @@ export function alertForActivityRows(
   rows: ReadonlyArray<RelayAgentActivityAggregateRow>,
 ): AgentActivityAlert | null {
   const first = rows[0];
+
   if (!first) return null;
+
   if (rows.length === 1) {
     return { title: first.threadTitle, body: `${first.status}: ${first.projectTitle}` };
   }
+
   return {
     title: `${rows.length} agents ${isAttentionPhase(first.phase) ? "need attention" : "finished"}`,
     body: rows.map((row) => row.threadTitle).join(", "),
@@ -142,7 +154,9 @@ export function alertForTerminalAggregate(input: {
   readonly preferences: RelayAgentAwarenessPreferences | null;
 }): AgentActivityAlert | null {
   const row = input.aggregate?.activities[0];
+
   if (!row || (row.phase !== "completed" && row.phase !== "failed")) return null;
+
   return alertAllowedForPhase(input.preferences, row.phase) ? alertForActivityRows([row]) : null;
 }
 

@@ -34,6 +34,7 @@ describe("resolveComposerControlsOwnership", () => {
       matchesDefault: false,
       measuredHiddenBlockCount: 1,
     });
+
     expect(result.hiddenBlockIds).toEqual(["mode"]);
     expect(result.overflowShowsPermissions).toBe(true);
     expect(result.pickerOwnsModeShortcut).toBe(false);
@@ -45,6 +46,7 @@ describe("resolveComposerControlsOwnership", () => {
       matchesDefault: false,
       collapsed: true,
     });
+
     expect(result.accessDisplay).toBe("icon");
   });
 });

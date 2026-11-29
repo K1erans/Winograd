@@ -102,22 +102,28 @@ function storedPreferencesOf<E>(result: AsyncResult.AsyncResult<Preferences, E>)
  */
 const systemColorPalettesAtom = Atom.make((get): MaterialYouPalettes | null => {
   const initial = readSystemColorPalettes();
+
   if (!isSystemColorsAvailable) return initial;
   let current = initial;
+
   const refresh = () => {
     const next = readSystemColorPalettes();
+
     if (JSON.stringify(current) === JSON.stringify(next)) return;
     current = next;
     get.setSelf(next);
   };
+
   const subscription = AppState.addEventListener("change", (state) => {
     if (state === "active") refresh();
   });
+
   const focusSubscription = AppState.addEventListener("focus", refresh);
   get.addFinalizer(() => {
     subscription.remove();
     focusSubscription.remove();
   });
+
   return initial;
 }).pipe(Atom.withLabel("mobile:system-color-palettes"));
 
@@ -127,17 +133,21 @@ function resolveThemeVariablesByAppearance(
 ): Readonly<Record<MobileThemeAppearance, MobileThemeVariables>> {
   const resolve = (appearance: MobileThemeAppearance) => {
     const base = getMobileThemeRuntimeVariables(themeIds[appearance], appearance, Platform.OS);
+
     return themeIds[appearance] === "material-you" && palettes
       ? materialYouPaletteToMobileThemeVariables(palettes[appearance], appearance, base)
       : base;
   };
+
   return { light: resolve("light"), dark: resolve("dark") };
 }
 
 /** The appearance whose theme is on screen, read from the native scheme. */
 export function resolveThemeAppearance(stored: Preferences | null): MobileThemeAppearance {
   const themeMode = normalizeMobileThemeMode(stored?.themeMode);
+
   if (themeMode !== "system") return themeMode;
+
   return Appearance.getColorScheme() === "dark" ? "dark" : "light";
 }
 
@@ -176,12 +186,14 @@ function applyThemeRuntime(next: MobileThemeRuntimeState) {
       Uniwind.updateCSSVariables(operation.themeName, operation.variables);
       continue;
     }
+
     if (operation.kind === "set-appearance-mode") {
       Appearance.setColorScheme(
         operation.themeMode === "system" ? "unspecified" : operation.appearance,
       );
     }
   }
+
   appliedRuntimeState = next;
 }
 
@@ -198,7 +210,9 @@ export function installAppearanceRuntime(): () => void {
   const unsubscribeRuntime = appAtomRegistry.subscribe(themeRuntimeStateAtom, applyThemeRuntime, {
     immediate: true,
   });
+
   const releasePalettes = appAtomRegistry.mount(systemColorPalettesAtom);
+
   return () => {
     unsubscribeRuntime();
     releasePalettes();
@@ -209,40 +223,51 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const systemColorScheme = useColorScheme() === "dark" ? "dark" : "light";
+
   const storedPreferences = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value
     : null;
+
   const preferences = useMemo(
     () => resolveAppearancePreferences(storedPreferences),
     [storedPreferences],
   );
+
   const androidNavigationStyle = resolveAndroidNavigationStyle(
     storedPreferences?.androidNavigationStyle,
     manufacturer,
     process.env.EXPO_PUBLIC_T3_FLOATING_TABS === "1",
   );
+
   const themeMode = normalizeMobileThemeMode(storedPreferences?.themeMode);
   const themeAppearance = themeMode === "system" ? systemColorScheme : themeMode;
   const resolvedThemeIds = resolveMobileThemeIds(storedPreferences ?? {});
+
   const themeIds = useMemo<MobileThemeIds>(
     () => ({ light: resolvedThemeIds.light, dark: resolvedThemeIds.dark }),
     [resolvedThemeIds.dark, resolvedThemeIds.light],
   );
+
   const themeId = themeIds[themeAppearance];
   const systemColorsActive = themeId === "material-you" && isSystemColorsAvailable;
   const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
+
   const themeVariablesByAppearance = resolveThemeVariablesByAppearance(
     themeIds,
     systemColorPalettes,
   );
+
   const themeVariables = themeVariablesByAppearance[themeAppearance];
   const activeThemeName = getMobileUniwindThemeName(themeId, themeAppearance);
   const { baseFontSize, codeFontSize, codeWordBreak, terminalFontSize } = preferences;
+
   const appearance = useMemo(
     () => resolveAppearance({ baseFontSize, codeFontSize, codeWordBreak, terminalFontSize }),
     [baseFontSize, codeFontSize, codeWordBreak, terminalFontSize],
   );
+
   const isReady = AsyncResult.isSuccess(preferencesResult);
+
   const updatePreferences = (patch: Partial<Preferences>) => {
     startTransition(() => {
       void savePreferences(patch);
@@ -259,6 +284,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     const selected = resolveMobileThemeIds(
       storedPreferencesOf(appAtomRegistry.get(mobilePreferencesAtom)) ?? {},
     );
+
     updateThemePreferences(
       createMobileThemeSelectionPatch(selected, themeAppearance, appearance, value),
     );
@@ -275,8 +301,10 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     if (value === "system") {
       Appearance.setColorScheme("unspecified");
     }
+
     const nextAppearance =
       value === "system" ? (Appearance.getColorScheme() === "dark" ? "dark" : "light") : value;
+
     const next = {
       ...current,
       themeAppearance: nextAppearance,
@@ -288,6 +316,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     } else {
       applyThemeRuntime(next);
     }
+
     updateThemePreferences({ themeMode: value });
   };
 
@@ -300,12 +329,14 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   };
 
   const fontId = resolveMobileFontId(storedPreferences?.fontId);
+
   const setFontId = (value: MobileFontId) => {
     applyThemeRuntime({ ...currentRuntimeState(), fontId: value });
     updatePreferences({ fontId: value });
   };
 
   const monoFontId = resolveMobileMonoFontId(storedPreferences?.monoFontId);
+
   const setMonoFontId = (value: MobileMonoFontId) => {
     applyThemeRuntime({ ...currentRuntimeState(), monoFontId: value });
     updatePreferences({ monoFontId: value });
@@ -324,6 +355,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   };
 
   const mathRenderingEnabled = storedPreferences?.mathRenderingEnabled === true;
+
   const setMathRenderingEnabled = (value: boolean) =>
     updatePreferences({ mathRenderingEnabled: value });
 
@@ -398,13 +430,16 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
 
 export function useAppearancePreferences(): AppearancePreferencesContextValue {
   const context = use(AppearancePreferencesContext);
+
   if (!context) {
     throw new Error("useAppearancePreferences must be used within AppearancePreferencesProvider");
   }
+
   return context;
 }
 
 export function useAndroidFloatingTabs() {
   const { androidNavigationStyle } = useAppearancePreferences();
+
   return Platform.OS === "android" && androidNavigationStyle === "one-ui";
 }

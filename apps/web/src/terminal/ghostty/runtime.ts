@@ -1,5 +1,6 @@
 import ghosttyWasmUrl from "./vendor/ghostty-vt.wasm?url";
 import ghosttyWritePtyWasmUrl from "./vendor/ghostty-write-pty.wasm?url&no-inline";
+import { Predicate } from "effect";
 
 type WasmFunction = (...args: Array<number | bigint>) => number;
 
@@ -32,40 +33,50 @@ export class GhosttyRuntime {
   private constructor(instance: WebAssembly.Instance) {
     this.exports = instance.exports;
     const memory = instance.exports.memory;
+
     if (!(memory instanceof WebAssembly.Memory)) {
       throw new Error("libghostty-vt did not export WebAssembly memory");
     }
+
     this.memory = memory;
     this.memoryView = new DataView(memory.buffer);
     this.memoryU8 = new Uint8Array(memory.buffer);
     const jsonPointer = this.call("ghostty_type_json");
     const bytes = new Uint8Array(memory.buffer);
     let end = jsonPointer;
+
     while (end < bytes.length && bytes[end] !== 0) end += 1;
+    // SAFETY: libghostty-vt's ghostty_type_json emits the TypeLayouts JSON for the vendored build.
     this.layouts = JSON.parse(textDecoder.decode(bytes.subarray(jsonPointer, end))) as TypeLayouts;
   }
 
   static async load(): Promise<GhosttyRuntime> {
     const response = await fetch(ghosttyWasmUrl);
+
     if (!response.ok) {
       throw new Error(`Unable to load libghostty-vt (${response.status})`);
     }
+
     let instance: WebAssembly.Instance | undefined;
+
     const imports = {
       env: {
         log: (pointer: number, length: number) => {
           if (!instance) return;
           const memory = instance.exports.memory;
+
           if (!(memory instanceof WebAssembly.Memory)) return;
           const message = textDecoder.decode(new Uint8Array(memory.buffer, pointer, length));
           console.debug("[libghostty-vt]", message);
         },
       },
     };
+
     const result = await WebAssembly.instantiate(await response.arrayBuffer(), imports);
     instance = result.instance;
     const runtime = new GhosttyRuntime(result.instance);
     await runtime.installWritePtyTrampoline();
+
     return runtime;
   }
 
@@ -75,22 +86,29 @@ export class GhosttyRuntime {
 
   fn(name: string): WasmFunction {
     const fn = this.exports[name];
-    if (typeof fn !== "function") {
+
+    if (!Predicate.isFunction(fn)) {
       throw new Error(`libghostty-vt export is unavailable: ${name}`);
     }
+
+    // SAFETY: Predicate.isFunction checked above; libghostty-vt exports take and return i32 values.
     return fn as WasmFunction;
   }
 
   layout(name: string): TypeLayout {
     const layout = this.layouts[name];
+
     if (!layout) throw new Error(`libghostty-vt type layout is unavailable: ${name}`);
+
     return layout;
   }
 
   alloc(size: number): number {
     const pointer = this.call("ghostty_wasm_alloc_u8_array", size);
+
     if (pointer === 0) throw new Error(`libghostty-vt failed to allocate ${size} bytes`);
     new Uint8Array(this.memory.buffer, pointer, size).fill(0);
+
     return pointer;
   }
 
@@ -100,9 +118,11 @@ export class GhosttyRuntime {
 
   allocOpaque(): number {
     const pointer = this.call("ghostty_wasm_alloc_opaque");
+
     if (pointer === 0) throw new Error("libghostty-vt failed to allocate an opaque pointer");
     // Zero before *_new so partial-initialization cleanup cannot free a garbage pointer.
     new DataView(this.memory.buffer).setUint32(pointer, 0, true);
+
     return pointer;
   }
 
@@ -118,10 +138,12 @@ export class GhosttyRuntime {
     if (this.writePtyFunctionIndex === 0) {
       throw new Error("libghostty-vt PTY callback trampoline is unavailable");
     }
+
     const id = this.nextPtyWriterId++;
     this.ptyWriters.set(id, writer);
     this.call("ghostty_terminal_set", terminal, 0, id);
     this.call("ghostty_terminal_set", terminal, 1, this.writePtyFunctionIndex);
+
     return id;
   }
 
@@ -141,11 +163,13 @@ export class GhosttyRuntime {
 
   memoryDataView(): DataView {
     this.refreshMemoryViews();
+
     return this.memoryView;
   }
 
   memoryBytes(): Uint8Array {
     this.refreshMemoryViews();
+
     return this.memoryU8;
   }
 
@@ -159,26 +183,33 @@ export class GhosttyRuntime {
 
   setField(pointer: number, structName: string, fieldName: string, value: number): void {
     const field = this.layout(structName).fields[fieldName];
+
     if (!field) throw new Error(`libghostty-vt field is unavailable: ${structName}.${fieldName}`);
     const view = this.memoryDataView();
     const offset = pointer + field.offset;
+
     switch (field.type) {
       case "bool":
       case "u8":
         view.setUint8(offset, value);
+
         return;
       case "u16":
         view.setUint16(offset, value, true);
+
         return;
       case "i32":
         view.setInt32(offset, value, true);
+
         return;
       case "u32":
       case "enum":
         view.setUint32(offset, value, true);
+
         return;
       case "u64":
         view.setBigUint64(offset, BigInt(value), true);
+
         return;
       default:
         throw new Error(`Unsupported libghostty-vt field type: ${field.type}`);
@@ -187,9 +218,11 @@ export class GhosttyRuntime {
 
   readField(pointer: number, structName: string, fieldName: string): number {
     const field = this.layout(structName).fields[fieldName];
+
     if (!field) throw new Error(`libghostty-vt field is unavailable: ${structName}.${fieldName}`);
     const view = this.memoryDataView();
     const offset = pointer + field.offset;
+
     switch (field.type) {
       case "bool":
       case "u8":
@@ -210,23 +243,29 @@ export class GhosttyRuntime {
 
   private async installWritePtyTrampoline(): Promise<void> {
     const response = await fetch(ghosttyWritePtyWasmUrl);
+
     if (!response.ok) {
       throw new Error(`Unable to load the libghostty-vt PTY trampoline (${response.status})`);
     }
+
     const result = await WebAssembly.instantiate(await response.arrayBuffer(), {
       env: {
         t3_write_pty: (_terminal: number, userdata: number, pointer: number, length: number) => {
           const writer = this.ptyWriters.get(userdata);
+
           if (!writer || length === 0) return;
           writer(textDecoder.decode(new Uint8Array(this.memory.buffer, pointer, length)));
         },
       },
     });
+
     const trampoline = result.instance.exports.ghostty_write_pty;
     const table = this.exports.__indirect_function_table;
-    if (typeof trampoline !== "function" || !(table instanceof WebAssembly.Table)) {
+
+    if (!Predicate.isFunction(trampoline) || !(table instanceof WebAssembly.Table)) {
       throw new Error("libghostty-vt did not expose its callback table");
     }
+
     const index = table.length;
     // WebKit grow(1, fn) stores broken type info and traps on call_indirect; table.set canonicalizes it.
     table.grow(1);
@@ -242,5 +281,6 @@ export function loadGhosttyRuntime(): Promise<GhosttyRuntime> {
     runtimePromise = null;
     throw error;
   });
+
   return runtimePromise;
 }

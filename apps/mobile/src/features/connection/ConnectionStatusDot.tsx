@@ -6,14 +6,16 @@ import { themeColorWithAlpha, type MobileThemeVariables } from "../../lib/mobile
 
 export type ConnectionStatusDotState = RemoteClientConnectionState;
 
+interface StatusDotTone {
+  readonly dotColor: string;
+  readonly haloColor: string;
+}
+
 function statusDotTone(
   state: ConnectionStatusDotState,
   theme: MobileThemeVariables,
   dark: boolean,
-): {
-  readonly dotColor: string;
-  readonly haloColor: string;
-} {
+): StatusDotTone {
   switch (state) {
     case "available":
     case "unsupported":

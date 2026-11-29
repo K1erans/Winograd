@@ -15,6 +15,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import type * as Types from "effect/Types";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -122,6 +123,7 @@ export const ProjectSetupScriptRunnerError = Schema.Union([
   ProjectSetupScriptProjectNotFoundError,
   ProjectSetupScriptUnsupportedShellError,
 ]);
+
 export type ProjectSetupScriptRunnerError = typeof ProjectSetupScriptRunnerError.Type;
 
 export class ProjectSetupScriptRunner extends Context.Service<
@@ -157,12 +159,14 @@ function stripTerminalControl(text: string): string {
 // Line editors (zsh, fish, nu, bash 5.1+) enable bracketed paste when they start reading a command.
 const BRACKETED_PASTE_ON = "\x1b[?2004h";
 const BRACKETED_PASTE_OFF = "\x1b[?2004l";
+
 // Longer than one subprocess poll plus its ps timeout, so a startup prompt is seen as busy first.
 const SHELL_QUIET_FALLBACK = "3 seconds";
 
 function lineEditorReading(text: string, previous: boolean): boolean {
   const on = text.lastIndexOf(BRACKETED_PASTE_ON);
   const off = text.lastIndexOf(BRACKETED_PASTE_OFF);
+
   return on === off ? previous : on > off;
 }
 
@@ -170,22 +174,30 @@ type CompletionShell = "posix" | "fish" | "nushell" | "powershell";
 
 function resolveCompletionShell(shell: string): CompletionShell | null {
   const name = (shell.split(/[/\\]/).at(-1) ?? shell).toLowerCase().replace(/\.exe$/, "");
+
   if (name === "cmd") return null;
+
   if (name === "fish") return "fish";
+
   if (name === "nu") return "nushell";
+
   if (name === "pwsh" || name === "powershell") return "powershell";
+
   return "posix";
 }
 
 const utf8 = new TextEncoder();
+
 // Canonical TTY input (before a line editor starts reading) caps a line below 1 KiB on Linux.
 const POSIX_MAX_LINE_BYTES = 1_023;
 const POSIX_APPEND = '__t3_command="$__t3_command"';
 
 function encodePosixScript(text: string): string {
   let encoded = "";
+
   for (const character of text) {
     const code = character.charCodeAt(0);
+
     if (character === "'") {
       encoded += "'\\''";
     } else if (character === "\\" || code <= 0x1f || code === 0x7f) {
@@ -194,16 +206,20 @@ function encodePosixScript(text: string): string {
       encoded += character;
     }
   }
+
   return encoded;
 }
 
 // Line editors run each submitted line on its own, so every line must be a complete command.
 function wrapPosixCommand(command: string, sentinel: string): string {
   const normalized = command.replace(/\r\n/g, "\n");
+
   // The `_` suffix keeps trailing newlines; the subshell contains exits and syntax errors.
   const evaluate = (payload: string) =>
     `( __t3_command=$(printf '%b_' ${payload}); eval "\${__t3_command%_}" ); printf '\\n${sentinel}%s\\n' "$?"`;
+
   const inline = evaluate(`'${encodePosixScript(normalized)}'`);
+
   if (utf8.encode(` ${inline}\r`).byteLength <= POSIX_MAX_LINE_BYTES) return inline;
 
   const maxChunkBytes = POSIX_MAX_LINE_BYTES - utf8.encode(` ${POSIX_APPEND}''\r`).byteLength;
@@ -211,19 +227,24 @@ function wrapPosixCommand(command: string, sentinel: string): string {
   let prefix = "__t3_command=";
   let chunk = "";
   let chunkBytes = 0;
+
   for (const character of normalized) {
     const encoded = encodePosixScript(character);
     const bytes = utf8.encode(encoded).byteLength;
+
     if (chunkBytes + bytes > maxChunkBytes) {
       lines.push(`${prefix}'${chunk}'`);
       prefix = POSIX_APPEND;
       chunk = "";
       chunkBytes = 0;
     }
+
     chunk += encoded;
     chunkBytes += bytes;
   }
+
   lines.push(`${prefix}'${chunk}'`, `${evaluate('"$__t3_command"')}; unset __t3_command`);
+
   // The leading space gives every line the history suppression a short command gets.
   return lines.join("\r ");
 }
@@ -234,6 +255,7 @@ function wrapCommandForCompletion(
   sentinel: string,
 ): string {
   const body = command.replace(/\r?\n/g, "\r");
+
   switch (shell) {
     case "powershell":
       return `$global:LASTEXITCODE = $null; & {\r${body}\r}; if ($null -ne $LASTEXITCODE) { $__t3c = $LASTEXITCODE } elseif ($?) { $__t3c = 0 } else { $__t3c = 1 }; Write-Host "${sentinel}$__t3c"`;
@@ -243,6 +265,7 @@ function wrapCommandForCompletion(
       const escaped = command.replace(/["\\\x00-\x1f]/g, (char) =>
         char === '"' || char === "\\" ? `\\${char}` : `\\u{${char.charCodeAt(0).toString(16)}}`,
       );
+
       // Nu resolves imports before running cd; source a file rooted in the worktree.
       return [
         "$env.LAST_EXIT_CODE = 0",
@@ -253,6 +276,7 @@ function wrapCommandForCompletion(
         `print $"\\n${sentinel}($__t3c)"`,
       ].join("; ");
     }
+
     case "posix":
       return wrapPosixCommand(command, sentinel);
   }
@@ -288,6 +312,7 @@ export const make = Effect.gen(function* () {
         Effect.suspend(() => {
           if (settled) return Effect.void;
           settled = true;
+
           return Clock.currentTimeMillis.pipe(
             Effect.flatMap((nowMs) =>
               Deferred.succeed(done, { exitCode, durationMs: nowMs - startedAtMs }),
@@ -299,11 +324,15 @@ export const make = Effect.gen(function* () {
       const handleLine = (rawLine: string) =>
         Effect.suspend(() => {
           const sentinel = input.sentinelPattern.exec(rawLine);
+
           if (sentinel) {
             const parsed = Number(sentinel[1]);
+
             return settle(Number.isFinite(parsed) ? parsed : null);
           }
+
           const cleaned = stripTerminalControl(rawLine).trimEnd();
+
           if (
             cleaned.length === 0 ||
             cleaned.includes(input.sentinel) ||
@@ -312,6 +341,7 @@ export const make = Effect.gen(function* () {
           ) {
             return Effect.void;
           }
+
           return input.onOutputLine(
             cleaned.slice(
               0,
@@ -326,11 +356,13 @@ export const make = Effect.gen(function* () {
         if (event.threadId !== input.threadId || event.terminalId !== input.terminalId) {
           return Effect.void;
         }
+
         if (event.type === "output") {
           lineBuffer += event.data;
           // Bare CR redraws progress in place; split redraws instead of growing one line.
           const lines = lineBuffer.split(/\r\n|\r|\n/);
           lineBuffer = lines.pop() ?? "";
+
           // Bound newline-free output; the sentinel has its own line, so retaining the tail is safe.
           if (lineBuffer.length > PARTIAL_LINE_MAX_LENGTH) {
             const start = lineBuffer.length - PARTIAL_LINE_MAX_LENGTH;
@@ -338,6 +370,7 @@ export const make = Effect.gen(function* () {
               splitsSurrogatePair(lineBuffer, start) ? start + 1 : start,
             );
           }
+
           return Effect.forEach(lines, handleLine, { discard: true }).pipe(
             Effect.andThen(
               Effect.suspend(() =>
@@ -348,9 +381,11 @@ export const make = Effect.gen(function* () {
             ),
           );
         }
+
         if (event.type === "exited" || event.type === "closed") {
           return settle(null).pipe(Effect.andThen(Deferred.succeed(promptReturned, undefined)));
         }
+
         return Effect.void;
       });
 
@@ -359,15 +394,19 @@ export const make = Effect.gen(function* () {
         Effect.tap(() => Deferred.await(promptReturned).pipe(Effect.timeoutOption("1 second"))),
         Effect.ensuring(Effect.sync(() => unsubscribe())),
       );
+
       // A startup prompt waits for input on a line that has no newline yet.
       const flushPartialLine = Effect.suspend(() => {
         const partial = lineBuffer;
         lineBuffer = "";
+
         return handleLine(partial);
       });
+
       const abandon = settle(null).pipe(
         Effect.andThen(Deferred.succeed(promptReturned, undefined)),
       );
+
       return { completion, unsubscribe, flushPartialLine, abandon };
     },
   );
@@ -385,40 +424,52 @@ export const make = Effect.gen(function* () {
       let carry = "";
       let busy = false;
       let activity = 0;
+
       const unsubscribe = yield* terminalManager.subscribe((event) => {
         if (event.threadId !== input.threadId || event.terminalId !== input.terminalId) {
           return Effect.void;
         }
+
         activity += 1;
+
         // A new shell process starts idle; the manager resets its subprocess state without an event.
         if (event.type === "started" || event.type === "restarted") {
           busy = false;
           reading = false;
           carry = "";
         }
+
         if (event.type === "activity") busy = event.hasRunningSubprocess;
+
         if (event.type === "output") {
           const text = carry + event.data;
           carry = text.slice(-(BRACKETED_PASTE_ON.length - 1));
           reading = lineEditorReading(text, reading);
         }
+
         if (event.type === "exited" || event.type === "closed") {
           return Deferred.succeed(outcome, "exited").pipe(Effect.asVoid);
         }
+
         return reading ? Deferred.succeed(outcome, "ready").pipe(Effect.asVoid) : Effect.void;
       });
+
       // A startup prompt runs as a child process, so a busy shell keeps waiting for the user.
       const quiet = Effect.gen(function* () {
         while (true) {
           const seen = activity;
           yield* Effect.sleep(SHELL_QUIET_FALLBACK);
+
           if (activity !== seen) continue;
+
           if (!busy) return "quiet" as const;
           yield* input.onStartupPrompt;
         }
       });
+
       // Restored history can hold a previous shell's line editor state, so only live output counts.
       const wait = Deferred.await(outcome).pipe(Effect.raceFirst(quiet));
+
       return { wait, unsubscribe };
     },
   );
@@ -426,12 +477,14 @@ export const make = Effect.gen(function* () {
   const runForThread: ProjectSetupScriptRunner["Service"]["runForThread"] = Effect.fn(
     "ProjectSetupScriptRunner.runForThread",
   )(function* (input) {
-    const errorContext = {
-      threadId: input.threadId,
-      worktreePath: input.worktreePath,
-      ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
-      ...(input.projectCwd === undefined ? {} : { projectCwd: input.projectCwd }),
-    };
+    const errorContext: Types.Mutable<
+      Pick<ProjectSetupScriptRunnerInput, "threadId" | "worktreePath" | "projectId" | "projectCwd">
+    > = { threadId: input.threadId, worktreePath: input.worktreePath };
+
+    if (input.projectId !== undefined) errorContext.projectId = input.projectId;
+
+    if (input.projectCwd !== undefined) errorContext.projectCwd = input.projectCwd;
+
     // A thread whose origin cannot be read might be a link's: run nothing.
     const thread = yield* threads.getThreadShell(ThreadId.make(input.threadId)).pipe(
       Effect.mapError(
@@ -443,9 +496,11 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
+
     if (thread?.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin))
       return { status: "skipped-for-link" } as const;
     const suppliedProject = input.project;
+
     const projectById =
       suppliedProject ??
       (input.projectId
@@ -461,6 +516,7 @@ export const make = Effect.gen(function* () {
             ),
           )
         : null);
+
     const project =
       suppliedProject ??
       projectById ??
@@ -492,10 +548,13 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
+
     const trigger = input.trigger ?? "setup";
     const scripts = resolveProjectScripts(settings, project);
+
     const script =
       trigger === "settle" ? settleProjectScript(scripts) : setupProjectScript(scripts);
+
     if (!script) {
       return {
         status: "no-script",
@@ -507,6 +566,7 @@ export const make = Effect.gen(function* () {
       trigger === "settle"
         ? `settle-${script.id}-${(yield* random.uuidV4()).slice(0, 8)}`
         : `setup-${script.id}`;
+
     // A surviving setup shell may still hold a deleted worktree directory.
     if (trigger === "setup") {
       yield* terminalManager.close({ threadId: input.threadId, terminalId }).pipe(
@@ -520,7 +580,9 @@ export const make = Effect.gen(function* () {
         ),
       );
     }
+
     const cwd = input.worktreePath;
+
     const env = {
       ...projectScriptRuntimeEnv({
         project: { cwd: project.workspaceRoot },
@@ -531,9 +593,11 @@ export const make = Effect.gen(function* () {
       // Project scripts keep the default shell; the preference is for interactive terminals only.
       T3CODE_TERMINAL_SHELL: "",
     };
+
     const observe = input.observeCompletion;
     const completionToken = observe ? (yield* random.uuidV4()).replaceAll("-", "") : null;
     const echoedWrapperLines: string[] = [];
+
     // Subscribe before opening so neither startup activity nor the sentinel can race the listeners.
     const observed =
       observe && completionToken
@@ -546,11 +610,13 @@ export const make = Effect.gen(function* () {
             onOutputLine: observe.onOutputLine,
           })
         : undefined;
+
     const readiness = yield* watchShellReadiness({
       threadId: input.threadId,
       terminalId,
       onStartupPrompt: observed?.flushPartialLine ?? Effect.void,
     });
+
     const { completionShell, commandLine } = yield* Effect.gen(function* () {
       const shell = yield* terminalManager
         .open({
@@ -576,24 +642,32 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
+
       if (shell === null) {
         yield* observed?.abandon ?? Effect.void;
+
         return { completionShell: null, commandLine: null };
       }
+
       const completionShell = resolveCompletionShell(shell);
       let commandLine = script.command;
+
       if (observe && completionToken) {
         if (completionShell === null) {
           yield* terminalManager.closeIdle({ threadId: input.threadId, terminalId });
+
           return yield* new ProjectSetupScriptUnsupportedShellError({ shell });
         }
+
         commandLine = wrapCommandForCompletion(
           script.command,
           completionShell,
           completionSentinel(completionToken),
         );
       }
+
       echoedWrapperLines.push(...commandLine.split("\r").filter((line) => line.length > 0));
+
       return { completionShell, commandLine };
     }).pipe(
       Effect.onError(() =>
@@ -646,6 +720,7 @@ export const make = Effect.gen(function* () {
       ),
       Effect.tap(({ exitCode }) => {
         if (exitCode !== 0) return Effect.void;
+
         // Nothing closes a settle shell later, so a prompt hook still running (a git prompt)
         // must not fail an idle check and leave it holding the settled worktree.
         if (trigger === "settle") {
@@ -659,11 +734,12 @@ export const make = Effect.gen(function* () {
             ),
           );
         }
+
         return terminalManager.closeIdle({ threadId: input.threadId, terminalId });
       }),
     );
 
-    return {
+    const started = {
       status: "started",
       scriptId: script.id,
       scriptName: script.name,
@@ -671,8 +747,9 @@ export const make = Effect.gen(function* () {
       terminalId,
       cwd,
       async: script.async !== false,
-      ...(completion ? { completion } : {}),
     } as const;
+
+    return completion ? { ...started, completion } : started;
   });
 
   return ProjectSetupScriptRunner.of({ runForThread });

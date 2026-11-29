@@ -6,10 +6,13 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 export const ApnsEnvironment = Schema.Literals(["sandbox", "production"]);
+
 export type ApnsEnvironment = typeof ApnsEnvironment.Type;
 
 export const ManagedEndpointCleanupMode = Schema.Literals(["off", "dry-run", "enabled"]);
+
 export type ManagedEndpointCleanupMode = typeof ManagedEndpointCleanupMode.Type;
+
 const decodeManagedEndpointCleanupMode = Schema.decodeUnknownEffect(ManagedEndpointCleanupMode);
 
 const RELAY_TUNNEL_CLEANUP_MODE = "RELAY_TUNNEL_CLEANUP_MODE";
@@ -27,6 +30,7 @@ const cleanupModeConfig = (name: string) =>
   );
 
 export const managedEndpointCleanupModeConfig = cleanupModeConfig(RELAY_TUNNEL_CLEANUP_MODE);
+
 export const legacyManagedEndpointCleanupModeConfig = cleanupModeConfig(
   RELAY_LEGACY_TUNNEL_CLEANUP_MODE,
 );

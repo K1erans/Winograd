@@ -10,13 +10,12 @@ import {
   MeshStandardMaterial,
   PlaneGeometry,
   Raycaster,
-  Shape,
-  ShapeGeometry,
   Vector2,
   Vector3,
   type Camera,
   type Texture,
 } from "three";
+import * as Three from "three";
 import type { PhoneDisplayLayout } from "./phoneScene.ts";
 
 const HEIGHT = 2.2;
@@ -27,6 +26,7 @@ const BEVEL = 0.008;
 const PIVOT_Z = DEPTH / 2 + 0.005;
 const SPINE_RADIUS = PIVOT_Z + DEPTH / 2 - 0.002;
 export const DEFAULT_FOLD_INNER_ASPECT = 2076 / 2152;
+
 export const isFoldInnerAspect = (aspect: number) =>
   Number.isFinite(aspect) && aspect > 0.75 && aspect < 1.5;
 
@@ -41,7 +41,8 @@ function panelPath(
   const right = side === "left" ? -CREASE / 2 - hingeInset : halfWidth - inset;
   const bottom = -HEIGHT / 2 + inset;
   const top = HEIGHT / 2 - inset;
-  const path = new Shape();
+  const path = new Three.Shape();
+
   if (side === "left") {
     path.moveTo(left + radius, bottom);
     path.lineTo(right, bottom);
@@ -58,12 +59,14 @@ function panelPath(
     path.quadraticCurveTo(right, top, right - radius, top);
     path.lineTo(left, top);
   }
+
   path.closePath();
+
   return path;
 }
 
 function roundedRectPath(width: number, height: number, radius: number) {
-  const path = new Shape();
+  const path = new Three.Shape();
   path.moveTo(-width / 2 + radius, -height / 2);
   path.lineTo(width / 2 - radius, -height / 2);
   path.quadraticCurveTo(width / 2, -height / 2, width / 2, -height / 2 + radius);
@@ -74,6 +77,7 @@ function roundedRectPath(width: number, height: number, radius: number) {
   path.lineTo(-width / 2, -height / 2 + radius);
   path.quadraticCurveTo(-width / 2, -height / 2, -width / 2 + radius, -height / 2);
   path.closePath();
+
   return path;
 }
 
@@ -95,22 +99,26 @@ export function createAndroidFoldScene(
   const left = new Group();
   const right = new Group();
   orientation.add(left, right);
+
   const frameMetal = new MeshStandardMaterial({
     color: 0xa3abb2,
     metalness: 0.9,
     roughness: 0.28,
   });
+
   const polishedMetal = new MeshStandardMaterial({
     color: 0xc4cad0,
     metalness: 0.95,
     roughness: 0.16,
   });
+
   const bezel = new MeshPhysicalMaterial({
     color: 0x0b0d10,
     metalness: 0.1,
     roughness: 0.2,
     clearcoat: 1,
   });
+
   const backGlass = new MeshPhysicalMaterial({
     color: 0x2c3237,
     metalness: 0.35,
@@ -118,22 +126,26 @@ export function createAndroidFoldScene(
     clearcoat: 0.4,
     clearcoatRoughness: 0.6,
   });
+
   const island = new MeshPhysicalMaterial({
     color: 0x1a1e22,
     metalness: 0.55,
     roughness: 0.3,
     clearcoat: 1,
   });
+
   const lensMaterial = new MeshPhysicalMaterial({
     color: 0x061022,
     metalness: 0.6,
     roughness: 0.1,
     clearcoat: 1,
   });
+
   const flashMaterial = new MeshBasicMaterial({ color: 0xf2ead6 });
   const displayMaterial = new MeshBasicMaterial({ map: texture, toneMapped: false });
   const hitMaterial = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
   const coverMaterial = new MeshBasicMaterial({ map: texture, toneMapped: false });
+
   const materials = [
     frameMetal,
     polishedMetal,
@@ -164,31 +176,37 @@ export function createAndroidFoldScene(
       }),
       frameMetal,
     );
+
     body.position.z = -DEPTH / 2 + BEVEL;
     group.add(body);
+
     const frame = new Mesh(
-      new ShapeGeometry(panelPath(halfWidth, side, 0.01, 0.095, 0.002), 12),
+      new Three.ShapeGeometry(panelPath(halfWidth, side, 0.01, 0.095, 0.002), 12),
       bezel,
     );
+
     frame.position.z = DEPTH / 2 + 0.001;
     group.add(frame);
+
     const rear = new Mesh(
-      new ShapeGeometry(
+      new Three.ShapeGeometry(
         panelPath(halfWidth, side === "left" ? "right" : "left", 0.01, 0.095, 0.002),
         12,
       ),
       back,
     );
+
     rear.name = `${side}-back`;
     rear.rotation.y = Math.PI;
     rear.position.set(0, 0, -DEPTH / 2 - 0.001);
     group.add(rear);
-    const geometry = new ShapeGeometry(panelPath(halfWidth, side, INSET, 0.076));
+    const geometry = new Three.ShapeGeometry(panelPath(halfWidth, side, INSET, 0.076));
     geometry.computeBoundingBox();
     const display = new Mesh(geometry, hitMaterial);
     display.name = `${side}-inner-screen`;
     display.position.z = DEPTH / 2 + 0.003;
     group.add(display);
+
     return display;
   }
 
@@ -199,6 +217,7 @@ export function createAndroidFoldScene(
   const screenPositions = screenGeometry.getAttribute("position");
   const screenUvs = screenGeometry.getAttribute("uv");
   const baseX = new Float32Array(screenPositions.count);
+
   for (let i = 0; i < screenPositions.count; i++) {
     const y = screenPositions.getY(i);
     const outerX = screenWidth / 2;
@@ -210,11 +229,13 @@ export function createAndroidFoldScene(
     baseX[i] = x;
     screenUvs.setXY(i, x / screenWidth + 0.5, y / screenHeight + 0.5);
   }
+
   screenUvs.needsUpdate = true;
   const innerSurface = new Mesh(screenGeometry, displayMaterial);
   innerSurface.name = "continuous-inner-screen";
   orientation.add(innerSurface);
   const spineSlack = 0.15;
+
   const spine = new Mesh(
     new CylinderGeometry(
       SPINE_RADIUS,
@@ -228,11 +249,12 @@ export function createAndroidFoldScene(
     ),
     polishedMetal,
   );
+
   spine.name = "hinge-spine";
   spine.position.z = PIVOT_Z;
   orientation.add(spine);
 
-  const cover = new Mesh(new ShapeGeometry(coverPath(halfWidth)), coverMaterial);
+  const cover = new Mesh(new Three.ShapeGeometry(coverPath(halfWidth)), coverMaterial);
   cover.name = "cover-screen";
   cover.position.set(-halfWidth / 2, 0, -DEPTH / 2 - 0.003);
   cover.rotation.y = Math.PI;
@@ -250,6 +272,7 @@ export function createAndroidFoldScene(
   rearCamera.rotation.y = Math.PI;
   right.add(rearCamera);
   const plateDepth = 0.02;
+
   const plate = new Mesh(
     new ExtrudeGeometry(roundedRectPath(islandWidth, islandHeight, 0.07), {
       depth: plateDepth,
@@ -261,9 +284,11 @@ export function createAndroidFoldScene(
     }),
     island,
   );
+
   plate.name = "camera-plate";
   rearCamera.add(plate);
   const plateFront = plateDepth + 0.006;
+
   for (const [x, radius] of [
     [-0.14, 0.05],
     [-0.01, 0.05],
@@ -273,6 +298,7 @@ export function createAndroidFoldScene(
       new CylinderGeometry(radius + 0.012, radius + 0.012, 0.012, 32),
       frameMetal,
     );
+
     ring.rotation.x = Math.PI / 2;
     ring.position.set(x, 0, plateFront + 0.004);
     rearCamera.add(ring);
@@ -281,6 +307,7 @@ export function createAndroidFoldScene(
     lens.position.set(x, 0, plateFront + 0.0105);
     rearCamera.add(lens);
   }
+
   const flash = new Mesh(new CircleGeometry(0.018, 20), flashMaterial);
   flash.position.set(0.185, 0.045, plateFront + 0.0005);
   rearCamera.add(flash);
@@ -300,6 +327,7 @@ export function createAndroidFoldScene(
   let capturedDisplay: Mesh | null = null;
   let activeLayout = layout;
   let angle = initialAngle;
+
   const updateVisibleScreen = () => {
     const innerActive = angle >= 90;
     innerSurface.visible = innerActive;
@@ -307,6 +335,7 @@ export function createAndroidFoldScene(
     innerRight.visible = innerActive;
     cover.visible = !innerActive;
   };
+
   const setAngle = (next: number) => {
     angle = Math.max(0, Math.min(180, next));
     left.rotation.y = Math.PI * (1 - angle / 180);
@@ -315,8 +344,10 @@ export function createAndroidFoldScene(
     const cosine = Math.cos(radians);
     const sine = Math.sin(radians);
     const frontZ = DEPTH / 2 + 0.004 - PIVOT_Z;
+
     for (let i = 0; i < screenPositions.count; i++) {
       const x = baseX[i]!;
+
       if (x < 0) {
         screenPositions.setXYZ(
           i,
@@ -328,11 +359,13 @@ export function createAndroidFoldScene(
         screenPositions.setXYZ(i, x, screenPositions.getY(i), frontZ + PIVOT_Z);
       }
     }
+
     screenPositions.needsUpdate = true;
     screenGeometry.computeBoundingBox();
     screenGeometry.computeBoundingSphere();
     updateVisibleScreen();
   };
+
   const setDisplay = (nextTexture: Texture, nextLayout: PhoneDisplayLayout) => {
     activeLayout = nextLayout;
     displayMaterial.map = nextTexture;
@@ -341,14 +374,17 @@ export function createAndroidFoldScene(
     const bounds = cover.geometry.boundingBox!;
     const uv = cover.geometry.getAttribute("uv");
     const position = cover.geometry.getAttribute("position");
+
     for (let i = 0; i < uv.count; i++) {
       const u = (position.getX(i) - bounds.min.x) / (bounds.max.x - bounds.min.x);
       const v = (position.getY(i) - bounds.min.y) / (bounds.max.y - bounds.min.y);
       uv.setXY(i, u, v);
     }
+
     uv.needsUpdate = true;
     updateVisibleScreen();
   };
+
   setAngle(initialAngle);
   setDisplay(texture, layout);
 
@@ -367,35 +403,47 @@ export function createAndroidFoldScene(
       raycaster.setFromCamera(pointer, camera);
       const screens = cover.visible ? [cover] : [innerLeft, innerRight];
       const hit = raycaster.intersectObjects(screens, false)[0];
+
       if (!hit && !captured) {
         capturedDisplay = null;
+
         return null;
       }
+
+      // SAFETY: intersectObjects ran non-recursively over `screens`, so a hit object is one of those meshes.
       const display =
         (hit?.object as Mesh | undefined) ??
         (capturedDisplay?.visible ? capturedDisplay : screens[0]);
+
       if (!display) return null;
+
       if (hit) capturedDisplay = display;
+
       if (hit) local.copy(hit.point);
       else {
         const plane = new Vector3(0, 0, 1).transformDirection(display.matrixWorld);
         const point = new Vector3().setFromMatrixPosition(display.matrixWorld);
+
         const distance =
           plane.dot(point.clone().sub(raycaster.ray.origin)) / plane.dot(raycaster.ray.direction);
+
         if (!Number.isFinite(distance)) return null;
         local.copy(raycaster.ray.direction).multiplyScalar(distance).add(raycaster.ray.origin);
       }
+
       display.worldToLocal(local);
       const bounds = display.geometry.boundingBox!;
       const u = Math.max(0, Math.min(1, (local.x - bounds.min.x) / (bounds.max.x - bounds.min.x)));
       const v = Math.max(0, Math.min(1, (bounds.max.y - local.y) / (bounds.max.y - bounds.min.y)));
       const across = display === cover ? u : (display === innerLeft ? u : 1 + u) / 2;
+
       return activeLayout.rotation === Math.PI ? { x: 1 - across, y: 1 - v } : { x: across, y: v };
     },
     dispose() {
       root.traverse((object) => {
         if (object instanceof Mesh) object.geometry.dispose();
       });
+
       for (const material of materials) material.dispose();
     },
   };

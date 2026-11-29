@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import type * as Types from "effect/Types";
 import * as Option from "effect/Option";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -19,10 +20,12 @@ import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopNetworkInterfaces from "./DesktopNetworkInterfaces.ts";
 import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import { Predicate } from "effect";
 
 const encoder = new TextEncoder();
 
 const emptyNetworkInterfaces: DesktopNetworkInterfaces.NetworkInterfaces = {};
+
 const lanNetworkInterfaces: DesktopNetworkInterfaces.NetworkInterfaces = {
   en0: [
     {
@@ -49,6 +52,7 @@ function layerMockSpawner(statusJson: string | (() => string) = "{}", onSpawn?: 
     ChildProcessSpawner.make(() =>
       Effect.sync(() => {
         onSpawn?.();
+
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
@@ -57,7 +61,7 @@ function layerMockSpawner(statusJson: string | (() => string) = "{}", onSpawn?: 
           unref: Effect.succeed(Effect.void),
           stdin: Sink.drain,
           stdout: Stream.make(
-            encoder.encode(typeof statusJson === "string" ? statusJson : statusJson()),
+            encoder.encode(Predicate.isString(statusJson) ? statusJson : statusJson()),
           ),
           stderr: Stream.empty,
           all: Stream.empty,
@@ -95,12 +99,13 @@ function layer(input: {
   readonly baseDir: string;
   readonly networkInterfaces?: DesktopNetworkInterfaces.NetworkInterfaces;
   readonly env?: Record<string, string | undefined>;
-  readonly spawnerLayer?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>;
-  readonly desktopSettingsLayer?: Layer.Layer<DesktopAppSettings.DesktopAppSettings>;
-  readonly managedPolicyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy>;
+  readonly spawnerLayer?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner> | undefined;
+  readonly desktopSettingsLayer?: Layer.Layer<DesktopAppSettings.DesktopAppSettings> | undefined;
+  readonly managedPolicyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy> | undefined;
 }) {
   const env = { T3CODE_HOME: input.baseDir, ...input.env };
   const layerEnvironment = layerEnvironmentFor(input.baseDir, env);
+
   const layerNetwork = Layer.succeed(DesktopNetworkInterfaces.DesktopNetworkInterfaces, {
     read: Effect.succeed(input.networkInterfaces ?? emptyNetworkInterfaces),
   });
@@ -135,18 +140,20 @@ const withHarness = <A, E, R>(
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
+
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-desktop-server-exposure-test-",
     });
+
     return yield* effect.pipe(
       Effect.provide(
         layer({
           baseDir,
           networkInterfaces,
           env,
-          ...(spawnerLayer ? { spawnerLayer } : {}),
-          ...(desktopSettingsLayer ? { desktopSettingsLayer } : {}),
-          ...(managedPolicyLayer ? { managedPolicyLayer } : {}),
+          spawnerLayer,
+          desktopSettingsLayer,
+          managedPolicyLayer,
         }),
       ),
     );
@@ -155,6 +162,7 @@ const withHarness = <A, E, R>(
 describe("DesktopServerExposure", () => {
   it.effect("uses cached Tailscale identity to exclude another VPN's pairing address", () => {
     let statusReads = 0;
+
     return withHarness(
       {
         ...lanNetworkInterfaces,
@@ -285,10 +293,9 @@ describe("DesktopServerExposure", () => {
   );
 
   it.effect("advertises the current LAN address after the network changes", () => {
-    const networkInterfaces: Record<
-      string,
-      readonly DesktopNetworkInterfaces.DesktopNetworkInterfaceInfo[] | undefined
-    > = { ...lanNetworkInterfaces };
+    const networkInterfaces: Types.Mutable<DesktopNetworkInterfaces.NetworkInterfaces> = {
+      ...lanNetworkInterfaces,
+    };
 
     return withHarness(
       networkInterfaces,
@@ -326,6 +333,7 @@ describe("DesktopServerExposure", () => {
           enabled: true,
           port: 8443,
         });
+
         assert.equal(changed.requiresRelaunch, true);
         assert.equal(changed.state.tailscaleServeEnabled, true);
         assert.equal(changed.state.tailscaleServePort, 8443);
@@ -334,6 +342,7 @@ describe("DesktopServerExposure", () => {
           enabled: true,
           port: 8443,
         });
+
         assert.equal(unchanged.requiresRelaunch, false);
 
         const persisted = yield* settings.get;
@@ -347,10 +356,12 @@ describe("DesktopServerExposure", () => {
     Effect.gen(function* () {
       const modeWriteStarted = yield* Deferred.make<void>();
       const releaseModeWrite = yield* Deferred.make<void>();
+
       const settingsLayer = Layer.effect(
         DesktopAppSettings.DesktopAppSettings,
         Effect.gen(function* () {
           const settings = yield* DesktopAppSettings.DesktopAppSettings;
+
           return DesktopAppSettings.DesktopAppSettings.of({
             ...settings,
             setServerExposureMode: (mode) =>
@@ -371,10 +382,13 @@ describe("DesktopServerExposure", () => {
           const modeChange = yield* serverExposure
             .setMode("network-accessible")
             .pipe(Effect.forkChild({ startImmediately: true }));
+
           yield* Deferred.await(modeWriteStarted);
+
           const tailscaleChange = yield* serverExposure
             .setTailscaleServeEnabled({ enabled: true, port: 8443 })
             .pipe(Effect.forkChild({ startImmediately: true }));
+
           yield* Deferred.succeed(releaseModeWrite, undefined);
           yield* Fiber.join(modeChange);
           yield* Fiber.join(tailscaleChange);
@@ -437,10 +451,10 @@ describe("DesktopServerExposure", () => {
   it.effect(
     "refreshes Tailscale status when addresses change and caches unchanged addresses",
     () => {
-      const networkInterfaces: Record<
-        string,
-        readonly DesktopNetworkInterfaces.DesktopNetworkInterfaceInfo[] | undefined
-      > = { ...lanNetworkInterfaces };
+      const networkInterfaces: Types.Mutable<DesktopNetworkInterfaces.NetworkInterfaces> = {
+        ...lanNetworkInterfaces,
+      };
+
       let statusJson = "{}";
       let statusReads = 0;
 

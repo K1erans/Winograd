@@ -69,6 +69,7 @@ export class ThreadSearchError extends Schema.TaggedError<ThreadSearchError>()(
 
 // Token lists bind as JSON arrays, so any number of them is one parameter.
 const TokenList = Schema.fromJsonString(Schema.Array(Schema.String));
+
 const SearchRequest = Schema.Struct({
   /** The FTS5 query, or null to scan messages instead. */
   match: Schema.NullOr(Schema.String),
@@ -84,6 +85,7 @@ const SearchRequest = Schema.Struct({
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
 });
+
 const SearchRow = Schema.Struct({
   messageRowid: Schema.Number,
   messageId: MessageId,
@@ -99,17 +101,21 @@ const ThreadOpensRow = Schema.Struct({
   opens: Schema.NullOr(Schema.String),
   latestUserMessageAt: Schema.NullOr(IsoDateTime),
 });
+
 const decodeThreadOpens = Schema.decodeUnknownOption(
   Schema.fromJsonString(OrchestrationV2ThreadOpens),
 );
 
 const SNIPPET_LENGTH = 240;
+
 // The newest hits read per query. A common word stops here instead of reading
 // every message, so time stays flat as history grows.
 const MESSAGE_HIT_LIMIT = 2000;
+
 // How many of the newest index hits the filters may pass over to fill that
 // limit: a rare short word or hidden threads would otherwise read every hit.
 const MESSAGE_CANDIDATE_LIMIT = 10_000;
+
 // Without the index, how many of the newest messages a search scans.
 const MESSAGE_SCAN_LIMIT = 20_000;
 const NON_ASCII = /[\u0080-\uffff]/;
@@ -118,12 +124,15 @@ const NON_ASCII = /[\u0080-\uffff]/;
 function shortTokenSpellings(token: string): ReadonlyArray<string> {
   const forms = (char: string) => {
     const plain = char.normalize("NFD").replace(/\p{M}/gu, "");
+
     return [char, char.toUpperCase(), plain, plain.toUpperCase()];
   };
+
   const spellings = Array.from(token).reduce<ReadonlyArray<string>>(
     (prefixes, char) => prefixes.flatMap((prefix) => forms(char).map((form) => prefix + form)),
     [""],
   );
+
   return [...new Set(spellings)];
 }
 
@@ -136,6 +145,7 @@ const accentedForms = Map.groupBy(
   ].filter((char) => /^[a-z]$/.test(foldSearchQuery(char))),
   (char) => foldSearchQuery(char),
 );
+
 // Only text that may hold one of those letters (by UTF-8 lead byte) needs the GLOB:
 // lower() already folds ASCII case.
 const MESSAGE_HOLDS_ACCENTED_LATIN = [
@@ -150,11 +160,14 @@ const MESSAGE_HOLDS_ACCENTED_LATIN = [
 function accentInsensitiveGlob(token: string): string {
   const pattern = Array.from(token, (char) => {
     const letter = foldSearchQuery(char);
+
     if (/^[a-z]$/.test(letter)) {
       return `[${letter}${letter.toUpperCase()}${accentedForms.get(letter)?.join("") ?? ""}]`;
     }
+
     return /[*?[]/.test(char) ? `[${char}]` : char;
   });
+
   return `*${pattern.join("")}*`;
 }
 
@@ -169,17 +182,20 @@ function buildMessageSearch(
   hasIndex: boolean,
 ): Omit<typeof SearchRequest.Type, "projectId" | "excludedThreadIds"> | null {
   const { long, short, words, exact } = messageSearchTokens(query);
+
   if (long.length === 0) return null;
   // Two-character CJK words are too short for trigrams.
   const indexed = hasIndex && long.every((token) => Array.from(token).length >= 3);
   const narrowing = short.filter((token) => !NON_ASCII.test(token));
   const phrases = long.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
+
   // An exact query's words sit together, so the index reads only hits that hold them that
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
   const near =
     exact && long.length > 1
       ? words.join(" ").length + (words.length - 1) * EXACT_PHRASE_GAP
       : null;
+
   return {
     match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
     // The matcher drops most hits that hold a phrase's words but not together, so a
@@ -210,21 +226,28 @@ const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 export function buildSearchSnippet(text: string, matchStart: number): string {
   let start = Math.max(0, matchStart - SNIPPET_LEAD);
   const wordStart = text.slice(start, matchStart).search(/\s/);
+
   if (start > 0 && wordStart !== -1) start += wordStart + 1;
+
   // Cut between characters, not inside an emoji's surrogate pair.
   if (isLowSurrogate(text.charCodeAt(start))) start++;
   // Collapsing whitespace shortens the text, so read more of it.
   let rawEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
+
   if (isLowSurrogate(text.charCodeAt(rawEnd))) rawEnd++;
+
   // Emphasis and code marks do not show in a thread either.
   const shown = text
     .slice(start, rawEnd)
     .replace(/\*\*|`+/g, "")
     .replace(/\s+/g, " ")
     .trim();
+
   let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
+
   if (isLowSurrogate(shown.charCodeAt(end))) end--;
   const cut = end < shown.length || rawEnd < text.length;
+
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
 }
 
@@ -549,18 +572,23 @@ export const make = Effect.gen(function* () {
       readonly quality: number;
       readonly offset: number;
     };
+
     const newer = (left: Hit, right: Hit) =>
       (right.row.messageCreatedAt ?? "").localeCompare(left.row.messageCreatedAt ?? "");
+
     const compareHits = (left: Hit, right: Hit) =>
       right.quality - left.quality ||
       Number(left.row.source !== "user") - Number(right.row.source !== "user") ||
       newer(left, right);
+
     const rows = yield* read(
       Effect.gen(function* () {
         const index = yield* sql`
           SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
         `;
+
         const messageSearch = buildMessageSearch(input.query, index.length > 0);
+
         return messageSearch === null
           ? []
           : yield* searchRows({
@@ -570,6 +598,7 @@ export const make = Effect.gen(function* () {
             });
       }),
     );
+
     const best = new Map<ThreadId, Hit>();
     // Matching messages per thread at its best quality: a thread that keeps
     // using the word ranks above a passing mention, and weaker hits ("Trust"
@@ -577,24 +606,30 @@ export const make = Effect.gen(function* () {
     const hitCounts = new Map<ThreadId, number>();
     const hitCount = (threadId: ThreadId) => hitCounts.get(threadId) ?? 1;
     const matchMessage = messageMatcher(input.query);
+
     for (const row of rows) {
       // Webhook URL tokens are withheld before matching, so a snippet cut inside the URL has none.
       const text = withoutWebhookUrlToken(row.text.replace(MARKDOWN_LINK, "$1"));
       const match = matchMessage(text);
+
       if (match === null) continue;
       const hit = { row, text, ...match };
       const current = best.get(row.threadId);
+
       if (current === undefined || hit.quality > current.quality) {
         hitCounts.set(row.threadId, 1);
       } else if (hit.quality === current.quality) {
         hitCounts.set(row.threadId, hitCount(row.threadId) + 1);
       }
+
       if (current === undefined || compareHits(hit, current) < 0) best.set(row.threadId, hit);
     }
+
     // Ranked as clients rank them, with picks and use, before the limit cuts:
     // a thread picked for this query must come back even when it only
     // matches in a few old messages.
     const opens = best.size === 0 ? [] : yield* read(threadOpens({ threadIds: [...best.keys()] }));
+
     const subjectById = new Map(
       opens.map((row) => [
         row.threadId,
@@ -605,7 +640,9 @@ export const make = Effect.gen(function* () {
         },
       ]),
     );
+
     const now = DateTime.toEpochMillis(yield* DateTime.now);
+
     const ranked = rankMessageMatches(
       [...best.values()].map((hit) => ({
         ...hit,
@@ -617,6 +654,7 @@ export const make = Effect.gen(function* () {
       now,
       { picks: input.picks ?? true },
     );
+
     return {
       matches: ranked.slice(0, input.limit ?? 50).map(({ row, text, quality, offset }) => ({
         hits: hitCount(row.threadId),
@@ -643,6 +681,7 @@ export const make = Effect.gen(function* () {
     // Agents call this rarely, and a project has hundreds of threads, not
     // millions, so ranking every active thread in memory stays cheap.
     const candidates = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
+
     const subjectById = new Map(
       candidates.map((row): [ThreadId, ThreadSearchSubject] => [
         row.thread.id,
@@ -660,6 +699,7 @@ export const make = Effect.gen(function* () {
         },
       ]),
     );
+
     const titleRanked = rankSearchItems(candidates, (row, options) =>
       // An agent's search has no use for the user's palette picks.
       scoreThreadSearch(normalizedQuery, subjectById.get(row.thread.id)!, now, {
@@ -667,15 +707,18 @@ export const make = Effect.gen(function* () {
         picks: false,
       }),
     );
+
     const titleHits: ThreadSearchHit[] = titleRanked.slice(0, limit).map(({ item }) => ({
       threadId: item.thread.id,
       projectId: item.thread.projectId,
       title: item.thread.title,
       source: "title",
     }));
+
     // The message slots are for threads the titles miss: a weaker title match
     // found again by its messages would push out a better one.
     const shown = new Set(titleRanked.map(({ item }) => item.thread.id));
+
     const { matches } = yield* searchMessages({
       query: input.query,
       limit: 50,
@@ -683,15 +726,18 @@ export const make = Effect.gen(function* () {
       excludedThreadIds: shown,
       picks: false,
     });
+
     const messageHits = matches
       .filter((match) => subjectById.has(match.threadId))
       .map(({ quality: _quality, hits: _hits, messageId: _messageId, ...match }) => ({
         ...match,
         title: subjectById.get(match.threadId)!.title,
       }));
+
     // Titles come first, but a fifth of the slots stay for message matches,
     // as the palette keeps its "In messages" section.
     const messageSlots = Math.min(messageHits.length, Math.floor(limit / 5));
+
     return {
       matches: [...titleHits.slice(0, limit - messageSlots), ...messageHits].slice(0, limit),
     };
@@ -702,9 +748,11 @@ export const make = Effect.gen(function* () {
   )(function* ({ query, before, projectIds, environmentLabel, messageThreadIds }) {
     const normalizedQuery = foldSearchQuery(query);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
+
     const candidates = yield* read(
       olderSettledTitleCandidates({ before, projectIds: projectIds ?? null }),
     );
+
     const subjectOf = (row: typeof OlderSettledTitleRow.Type): ThreadSearchSubject => ({
       id: row.id,
       title: row.title,
@@ -720,14 +768,17 @@ export const make = Effect.gen(function* () {
       activityAt: Date.parse(row.latestUserMessageAt ?? row.createdAt),
       opens: Option.getOrNull(decodeThreadOpens(row.opens)),
     });
+
     // Picks on, as in the command palette: a thread picked for this query must make the cut.
     const titleIds = rankSearchItems(candidates, (row, options) =>
       scoreThreadSearch(normalizedQuery, subjectOf(row), now, { ...options, picks: true }),
     )
       .slice(0, OLDER_SETTLED_TITLE_ROWS)
       .map(({ item }) => item.id);
+
     const shown = new Set(titleIds);
     const messageCandidates = [...new Set(messageThreadIds)].filter((id) => !shown.has(id));
+
     const older =
       messageCandidates.length === 0
         ? new Set<ThreadId>()
@@ -740,6 +791,7 @@ export const make = Effect.gen(function* () {
               }),
             )).map((row) => row.id),
           );
+
     return [
       ...titleIds,
       ...messageCandidates.filter((id) => older.has(id)).slice(0, OLDER_SETTLED_MESSAGE_ROWS),
@@ -773,9 +825,12 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
 }) {
   const { olderSettledBefore, projectIds, environmentLabel, titlesOnly, ...request } =
     input.request;
+
   const messages: OrchestrationV2SearchThreadsResult =
     titlesOnly === true ? { matches: [] } : yield* input.search(request);
+
   if (olderSettledBefore === undefined) return messages;
+
   // Ranked before the rows' transaction, so scoring never holds the shared reader.
   const threadIds = yield* input.searchOlderSettled({
     query: request.query,
@@ -784,11 +839,13 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
     environmentLabel,
     messageThreadIds: messages.matches.map((match) => match.threadId),
   });
+
   const older = yield* loadOlderSettledThreadsPage({
     sql: input.sql,
     listThreads: Effect.succeed({ threadIds, counts: [] }),
     readThreads: input.readThreads,
     latestSequence: input.latestSequence,
   });
+
   return { ...messages, snapshotSequence: older.snapshotSequence, threads: older.threads };
 });

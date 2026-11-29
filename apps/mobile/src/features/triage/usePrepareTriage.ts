@@ -11,6 +11,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
  */
 export function usePrepareTriage() {
   const prepare = useAtomCommand(serverEnvironment.prepareTriage, { reportFailure: false });
+
   return (environmentId: EnvironmentId) =>
     prepare({
       environmentId,

@@ -22,25 +22,34 @@ import {
   bundleSourceMapKey,
   collectJsExceptions,
   markJsFatalCrashes,
+  type MutableJsonValue,
   type SourceMapMiss,
 } from "./otlpLogs.ts";
 import { decodeSourceMap, type CompactSourceMap } from "./sourceMap.ts";
+import { Predicate } from "effect";
 
 /** Observe splits batches the endpoint answers 413 for, so this only bounds one request. */
 export const MOBILE_TELEMETRY_MAX_BODY_BYTES = 2 * 1024 * 1024;
+
 /** Per client IP. An app flushes a few batches per launch and background. */
 export const MOBILE_TELEMETRY_RATE_LIMIT = { limit: 120, periodSeconds: 60 } as const;
+
 /** Inside the relay's 9 s request deadline, so a slow Axiom answers as `upstream_timeout`. */
 const UPSTREAM_TIMEOUT = Duration.seconds(7);
 const MAX_UPSTREAM_RESPONSE_BYTES = 64 * 1024;
+
 /** A decoded production map is about 20 MB; two fit an isolate and cover iOS and Android. */
 const SOURCE_MAP_CACHE_CAPACITY = 2;
+
 /** Our iOS map is about 12 MB once uploads drop what the relay never reads; larger is skipped unread. */
 const MAX_SOURCE_MAP_BYTES = 16 * 1024 * 1024;
+
 /** A request can carry thousands of frames, each rewritten to a longer source path. */
 const MAX_SYMBOLICATION_GROWTH = 1024 * 1024;
+
 /** One app names one bundle, or two across an OTA update; more would evict cached maps. */
 const MAX_SOURCE_MAPS_PER_REQUEST = 2;
+
 /** A map can land in R2 a moment after its update ships, so a miss is retried. */
 const MISSING_SOURCE_MAP_TTL = Duration.minutes(5);
 const FAILED_SOURCE_MAP_TTL = Duration.seconds(30);
@@ -48,7 +57,21 @@ const FAILED_SOURCE_MAP_TTL = Duration.seconds(30);
 const UnknownFromJsonString = Schema.fromJsonString(Schema.Unknown);
 const decodeJson = Schema.decodeUnknownOption(UnknownFromJsonString);
 const encodeJson = Schema.encodeSync(UnknownFromJsonString);
-const parseJson = (text: string): unknown => Option.getOrUndefined(decodeJson(text));
+
+const parseJson = (text: string): MutableJsonValue | undefined => {
+  const decoded = decodeJson(text);
+
+  if (Option.isNone(decoded)) return undefined;
+
+  // SAFETY: JSON.parse only produces valid JSON values.
+  return decoded.value as MutableJsonValue;
+};
+
+interface UpstreamResponseOptions {
+  status: number;
+  headers?: { readonly "retry-after": string };
+  contentType?: string;
+}
 
 interface AxiomDestination {
   /** Axiom's OTLP/HTTP endpoint for the signal, such as `.../v1/logs`. */
@@ -103,21 +126,28 @@ const makeSourceMaps = Effect.gen(function* () {
   const objects = yield* SourceMapObjects;
   // The cache only joins lookups of one key; a decode holds ~40 MB, so different keys take turns.
   const decoding = yield* Semaphore.make(1);
+
   const cache = yield* Cache.makeWith(
     (key: string) =>
       Effect.gen(function* () {
         const stored = yield* objects.get(key);
+
         if (stored === undefined) return "source_map_missing" as const;
+
         if (stored.size > MAX_SOURCE_MAP_BYTES) {
           yield* Effect.logWarning("Stored mobile source map is too large", {
             key,
             size: stored.size,
           });
+
           return "source_map_too_large" as const;
         }
+
         const map = decodeSourceMap(parseJson(yield* stored.text));
-        if (typeof map !== "string") return { key, map } satisfies FoundSourceMap;
+
+        if (!Predicate.isString(map)) return { key, map } satisfies FoundSourceMap;
         yield* Effect.logWarning("Stored mobile source map could not be decoded", { key, map });
+
         return map === "too_large"
           ? ("source_map_too_large" as const)
           : ("source_map_invalid" as const);
@@ -127,11 +157,12 @@ const makeSourceMaps = Effect.gen(function* () {
       timeToLive: (exit) =>
         Exit.isFailure(exit)
           ? FAILED_SOURCE_MAP_TTL
-          : typeof exit.value === "string"
+          : Predicate.isString(exit.value)
             ? MISSING_SOURCE_MAP_TTL
             : Duration.infinity,
     },
   );
+
   return SourceMaps.of({
     find: Effect.fn("MobileTelemetry.findSourceMap")(function* (key: string) {
       return yield* Cache.get(cache, key).pipe(
@@ -161,26 +192,31 @@ export class MobileTelemetry extends Context.Service<
 class BodyTooLarge extends Schema.TaggedError<BodyTooLarge>()("BodyTooLarge", {}) {}
 
 const errorResponse = (status: number, error: string, headers?: Record<string, string>) =>
-  HttpServerResponse.jsonUnsafe({ error }, { status, ...(headers ? { headers } : {}) });
+  HttpServerResponse.jsonUnsafe({ error }, headers ? { status, headers } : { status });
 
 const readCapped = <E>(stream: Stream.Stream<Uint8Array, E>, maxBytes: number) =>
   Effect.suspend(() => {
     const chunks: Array<Uint8Array> = [];
     let total = 0;
+
     return stream.pipe(
       Stream.runForEach((chunk) => {
         total += chunk.length;
+
         if (total > maxBytes) return Effect.fail(new BodyTooLarge());
         chunks.push(chunk);
+
         return Effect.void;
       }),
       Effect.map(() => {
         const body = new Uint8Array(total);
         let offset = 0;
+
         for (const chunk of chunks) {
           body.set(chunk, offset);
           offset += chunk.length;
         }
+
         return body;
       }),
     );
@@ -201,13 +237,17 @@ const make = Effect.gen(function* () {
     const payload = parseJson(new TextDecoder().decode(body));
     const exceptions = collectJsExceptions(payload);
     const jsFatalCrashes = markJsFatalCrashes(payload);
+
     if (exceptions.length === 0 && jsFatalCrashes === 0) return undefined;
     let symbolicated = 0;
     let growthLeft = MAX_SYMBOLICATION_GROWTH;
     const keys = new Set<string>();
+
     for (const exception of exceptions) {
       const key = bundleSourceMapKey(exception.identity);
+
       if (key !== undefined && keys.size < MAX_SOURCE_MAPS_PER_REQUEST) keys.add(key);
+
       const outcome = applySymbolication(
         exception,
         key === undefined
@@ -217,14 +257,18 @@ const make = Effect.gen(function* () {
             : "source_map_limit",
         growthLeft,
       );
+
       growthLeft -= outcome.growth;
+
       if (outcome.symbolicated) symbolicated += 1;
     }
+
     yield* Effect.annotateCurrentSpan({
       "relay.mobile_telemetry.exceptions": exceptions.length,
       "relay.mobile_telemetry.symbolicated": symbolicated,
       "relay.mobile_telemetry.js_fatal_crashes": jsFatalCrashes,
     });
+
     return new TextEncoder().encode(encodeJson(payload));
   });
 
@@ -240,12 +284,13 @@ const make = Effect.gen(function* () {
         },
       }).pipe(HttpClientRequest.bodyUint8Array(body, "application/json")),
     );
+
     const responseBody = yield* readCapped(response.stream, MAX_UPSTREAM_RESPONSE_BYTES).pipe(
-      Effect.catchIf(
-        (error) => error._tag === "HttpClientError" && error.reason._tag === "EmptyBodyError",
-        () => Effect.succeed(new Uint8Array(0)),
+      Effect.catchReason("HttpClientError", "EmptyBodyError", () =>
+        Effect.succeed(new Uint8Array(0)),
       ),
     );
+
     return { response, body: responseBody };
   }, Effect.timeoutOption(UPSTREAM_TIMEOUT));
 
@@ -258,14 +303,17 @@ const make = Effect.gen(function* () {
   ) {
     const outcome = (value: string) =>
       Effect.annotateCurrentSpan({ "relay.mobile_telemetry.outcome": value });
+
     yield* Effect.annotateCurrentSpan({
       "relay.mobile_telemetry.project_id": projectId,
       "relay.mobile_telemetry.signal": signal,
     });
 
     const clientIp = request.headers["cf-connecting-ip"] ?? "unknown";
+
     if (!(yield* rateLimiter.allow(clientIp))) {
       yield* outcome("rate_limited");
+
       return errorResponse(429, "rate_limited", {
         "retry-after": String(MOBILE_TELEMETRY_RATE_LIMIT.periodSeconds),
       });
@@ -276,11 +324,14 @@ const make = Effect.gen(function* () {
         ? Effect.succeed(new Uint8Array(0))
         : readCapped(request.stream, MOBILE_TELEMETRY_MAX_BODY_BYTES)
     ).pipe(Effect.result);
+
     if (Result.isFailure(read)) {
-      const tooLarge = read.failure._tag === "BodyTooLarge";
+      const tooLarge = Predicate.isTagged(read.failure, "BodyTooLarge");
       yield* outcome(tooLarge ? "body_too_large" : "body_unreadable");
+
       return errorResponse(tooLarge ? 413 : 400, tooLarge ? "body_too_large" : "invalid_body");
     }
+
     yield* Effect.annotateCurrentSpan({ "relay.mobile_telemetry.bytes": read.success.length });
 
     // Forwarding matters more than symbolication: on any defect the payload goes through as sent.
@@ -296,14 +347,19 @@ const make = Effect.gen(function* () {
         : read.success;
 
     const upstream = yield* forward(settings.destinations[signal], body).pipe(Effect.result);
+
     if (Result.isFailure(upstream)) {
       yield* outcome("upstream_unavailable");
+
       return errorResponse(502, "upstream_unavailable");
     }
+
     if (Option.isNone(upstream.success)) {
       yield* outcome("upstream_timeout");
+
       return errorResponse(504, "upstream_timeout");
     }
+
     const { response, body: responseBody } = upstream.success.value;
     yield* outcome("forwarded");
     yield* Effect.annotateCurrentSpan({
@@ -313,14 +369,24 @@ const make = Effect.gen(function* () {
     const contentType = response.headers["content-type"];
     const retryAfter = response.headers["retry-after"];
     const headers = retryAfter === undefined ? undefined : { "retry-after": retryAfter };
+
     if (responseBody.length === 0) {
-      return HttpServerResponse.empty({ status: response.status, ...(headers ? { headers } : {}) });
+      return HttpServerResponse.empty(
+        headers ? { status: response.status, headers } : { status: response.status },
+      );
     }
-    return HttpServerResponse.uint8Array(responseBody, {
-      status: response.status,
-      ...(headers ? { headers } : {}),
-      ...(contentType ? { contentType } : {}),
-    });
+
+    const options: UpstreamResponseOptions = { status: response.status };
+
+    if (headers) {
+      options.headers = headers;
+    }
+
+    if (contentType) {
+      options.contentType = contentType;
+    }
+
+    return HttpServerResponse.uint8Array(responseBody, options);
   });
 
   return MobileTelemetry.of({ handle });
@@ -334,6 +400,7 @@ export const layerApi = HttpApiBuilder.group(
   "mobileTelemetry",
   Effect.fnUntraced(function* (handlers) {
     const telemetry = yield* MobileTelemetry;
+
     return handlers.handleRaw("ingest", ({ request, params }) => telemetry.handle(request, params));
   }),
 );

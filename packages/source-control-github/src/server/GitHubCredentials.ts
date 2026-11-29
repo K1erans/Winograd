@@ -7,8 +7,10 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
@@ -23,7 +25,7 @@ import {
 } from "@t3tools/contracts";
 
 import * as GitHubClient from "../shared/definition.ts";
-import { makeGhProcess } from "./gitHubCliProcess.ts";
+import { createGhProcess } from "./gitHubCliProcess.ts";
 
 /**
  * Every gh run on the server shares this. A burst of them (a status poll across many checkouts)
@@ -35,6 +37,7 @@ const TOKEN_TTL = Duration.minutes(5);
 const MISSING_TTL = Duration.seconds(10);
 
 export const GitHubCredentialSource = Schema.Literals(["settings", "app", "env", "gh"]);
+
 export type GitHubCredentialSource = typeof GitHubCredentialSource.Type;
 
 export interface GitHubCredential {
@@ -135,22 +138,26 @@ export function environmentToken(
   env: Readonly<Record<string, string | undefined>>,
 ): string | null {
   if (!isGitHubHost(host)) return null;
+
   const names = isGitHubDotCom(host)
     ? ["GH_TOKEN", "GITHUB_TOKEN"]
     : env.GH_HOST?.trim().toLowerCase() === host
       ? ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]
       : [];
+
   for (const name of names) {
     const value = env[name]?.trim();
+
     if (value) return value;
   }
+
   return null;
 }
 
 /** @public */
 export const make = Effect.gen(function* () {
   const sourceControlHost = yield* SourceControlHost.SourceControlHost;
-  const process = yield* makeGhProcess;
+  const process = yield* createGhProcess;
   const crypto = yield* Digest.Digest;
   const environment = yield* HostProcess.Environment;
   const workingDirectory = yield* HostProcess.WorkingDirectory;
@@ -187,21 +194,35 @@ export const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.mapError((error) =>
-          error._tag === "VcsProcessSpawnError" &&
-          error.cause instanceof PlatformError.PlatformError &&
-          error.cause.reason._tag === "NotFound"
-            ? new GitHubCliMissingError({ host })
-            : // gh exits non-zero with "no oauth token" when it has no login for the host.
-              error._tag === "VcsProcessExitError"
-              ? new GitHubNotSignedInError({ host, ...(account === undefined ? {} : { account }) })
-              : error._tag === "VcsProcessTimeoutError"
-                ? new GitHubCliTimeoutError({ host, timeoutMs: error.timeoutMs, cause: error })
-                : new GitHubCliFailedError({ host, cause: error }),
+          Match.value(error).pipe(
+            Match.tag("VcsProcessSpawnError", (spawnError) =>
+              spawnError.cause instanceof PlatformError.PlatformError &&
+              Predicate.isTagged(spawnError.cause.reason, "NotFound")
+                ? new GitHubCliMissingError({ host })
+                : new GitHubCliFailedError({ host, cause: spawnError }),
+            ),
+            // gh exits non-zero with "no oauth token" when it has no login for the host.
+            Match.tag(
+              "VcsProcessExitError",
+              () =>
+                new GitHubNotSignedInError(account === undefined ? { host } : { host, account }),
+            ),
+            Match.tag(
+              "VcsProcessTimeoutError",
+              (timeoutError) =>
+                new GitHubCliTimeoutError({
+                  host,
+                  timeoutMs: timeoutError.timeoutMs,
+                  cause: timeoutError,
+                }),
+            ),
+            Match.orElse((otherError) => new GitHubCliFailedError({ host, cause: otherError })),
+          ),
         ),
         Effect.map((output) => output.stdout.trim()),
         Effect.filterOrFail(
           (token) => token !== "",
-          () => new GitHubNotSignedInError({ host, ...(account === undefined ? {} : { account }) }),
+          () => new GitHubNotSignedInError(account === undefined ? { host } : { host, account }),
         ),
       );
 
@@ -236,6 +257,7 @@ export const make = Effect.gen(function* () {
   const lookup = Effect.fn("GitHubCredentials.lookup")(function* (key: string) {
     const [host = key, choice] = key.split("\u0000");
     const fromEnv = environmentToken(host, environment);
+
     const token =
       fromEnv ??
       (yield* fromGh(host, choice).pipe(
@@ -244,6 +266,7 @@ export const make = Effect.gen(function* () {
             choice === undefined ? Effect.fail(error) : fromGh(host, undefined),
         }),
       ));
+
     return {
       host,
       token: Redacted.make(token),
@@ -260,7 +283,8 @@ export const make = Effect.gen(function* () {
         : Exit.findErrorOption(exit).pipe(
               Option.exists(
                 (error) =>
-                  error._tag === "GitHubCliFailedError" || error._tag === "GitHubCliTimeoutError",
+                  Predicate.isTagged(error, "GitHubCliFailedError") ||
+                  Predicate.isTagged(error, "GitHubCliTimeoutError"),
               ),
             )
           ? Duration.zero
@@ -269,12 +293,17 @@ export const make = Effect.gen(function* () {
 
   const saved = Effect.fn("GitHubCredentials.saved")(function* (rawHost: string) {
     const host = normalizeHost(rawHost);
+
     if (!isGitHubHost(host)) return yield* new GitHubNotSignedInError({ host });
+
     if ((yield* hostChoice(host))?.enabled === false) {
       return yield* new GitHubHostDisabledError({ host });
     }
+
     const token = yield* savedToken(host);
+
     if (token === null) return Option.none<GitHubCredential>();
+
     return Option.some<GitHubCredential>({
       host,
       token: Redacted.make(token),
@@ -287,13 +316,16 @@ export const make = Effect.gen(function* () {
     get: Effect.fn("GitHubCredentials.get")(function* (rawHost) {
       const host = normalizeHost(rawHost);
       const fromSettings = yield* saved(host);
+
       if (Option.isSome(fromSettings)) return fromSettings.value;
+
       return yield* Cache.get(cache, cacheKey(host, (yield* hostChoice(host))?.account));
     }),
     saved,
     fingerprint: fingerprintOf,
     invalidate: Effect.fn("GitHubCredentials.invalidate")(function (rawHost) {
       const host = normalizeHost(rawHost);
+
       return hostChoice(host).pipe(
         Effect.flatMap((choice) => Cache.invalidate(cache, cacheKey(host, choice?.account))),
       );

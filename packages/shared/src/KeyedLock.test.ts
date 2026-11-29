@@ -28,6 +28,7 @@ describe("KeyedLock", () => {
           ),
         )
         .pipe(Effect.forkChild);
+
       yield* Deferred.await(firstEntered);
       const second = yield* lock.withLock("key", record("second")).pipe(Effect.forkChild);
       const third = yield* lock.withLock("key", record("third")).pipe(Effect.forkChild);
@@ -50,12 +51,14 @@ describe("KeyedLock", () => {
       const lock = yield* KeyedLock.make<string>();
       const entered = yield* Queue.unbounded<string>();
       const release = yield* Deferred.make<void>();
+
       const hold = (key: string) =>
         lock.withLock(key, Queue.offer(entered, key).pipe(Effect.andThen(Deferred.await(release))));
 
       const holders = yield* Effect.forEach(["a", "b"], hold, { concurrency: "unbounded" }).pipe(
         Effect.forkChild,
       );
+
       const both = new Set([yield* Queue.take(entered), yield* Queue.take(entered)]);
       assert.deepStrictEqual(both, new Set(["a", "b"]));
       yield* Deferred.succeed(release, undefined);
@@ -75,6 +78,7 @@ describe("KeyedLock", () => {
           Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
         )
         .pipe(Effect.forkChild);
+
       yield* Deferred.await(entered);
       const abandoned = yield* lock.withLock("key", Effect.void).pipe(Effect.forkChild);
       const waiting = yield* lock.withLock("key", Effect.void).pipe(Effect.forkChild);

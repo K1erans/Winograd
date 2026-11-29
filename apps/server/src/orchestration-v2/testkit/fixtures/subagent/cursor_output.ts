@@ -40,6 +40,7 @@ export function assertCursorSubagentOutput(
     (item) =>
       item.type === "reasoning" || item.type === "assistant_message" || item.type === "subagent",
   );
+
   assert.deepEqual(
     lifecycleItems.map((item) => item.type),
     ["reasoning", "assistant_message", "subagent", "subagent", "reasoning", "assistant_message"],
@@ -69,6 +70,7 @@ export function assertCursorSubagentOutput(
     assert.isNotNull(subagent.nativeTaskRef);
     assert.isNotNull(subagent.completedAt);
     assert.isNotNull(subagent.result);
+
     if (subagent.childThreadId === null) {
       throw new Error(`Subagent ${subagent.id} is missing its child thread`);
     }

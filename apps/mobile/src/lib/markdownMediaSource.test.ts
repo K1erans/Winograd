@@ -1,6 +1,7 @@
 import { ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { resolveMobileMarkdownMediaSource } from "./markdownMediaSource";
+import { assetResource } from "./assetResource";
 
 describe("mobile Markdown draft media", () => {
   it("authorizes relative images and videos against the draft directory", () => {
@@ -13,11 +14,10 @@ describe("mobile Markdown draft media", () => {
         }),
       ).toMatchObject({
         access: "environment",
-        resource: {
-          _tag: "draft-workspace-file",
+        resource: assetResource["draft-workspace-file"]({
           cwd: "/project/docs",
           path: `/project/docs/./${name}`,
-        },
+        }),
       });
     }
   });
@@ -26,7 +26,9 @@ describe("mobile Markdown draft media", () => {
     const threadId = ThreadId.make("markdown-thread");
     expect(
       resolveMobileMarkdownMediaSource("image.png", { threadId, workspaceRoot: "/project" }),
-    ).toMatchObject({ resource: { _tag: "media-file", threadId, path: "/project/image.png" } });
+    ).toMatchObject({
+      resource: assetResource["media-file"]({ threadId, path: "/project/image.png" }),
+    });
   });
 
   it("keeps direct URLs direct and rejects unresolvable or blocked references", () => {

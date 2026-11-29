@@ -34,7 +34,9 @@ export function PullRequestCompactFilterMenu<Value extends string>({
 }) {
   const gt = useGT();
   const current = options.find((option) => option.value === value) ?? options[0];
+
   if (!current) return null;
+
   return (
     <Menu>
       <MenuTrigger
@@ -66,7 +68,11 @@ export function PullRequestCompactFilterMenu<Value extends string>({
         )}
       </MenuTrigger>
       <MenuPopup align="start" side="bottom">
-        <MenuRadioGroup value={value} onValueChange={(next) => onChange(next as Value)}>
+        <MenuRadioGroup
+          value={value}
+          // SAFETY: the radio items are built from `options`, so every selected value is one of them.
+          onValueChange={(next) => onChange(next as Value)}
+        >
           {options.map((option) => {
             const item = (
               <MenuRadioItem
@@ -81,6 +87,7 @@ export function PullRequestCompactFilterMenu<Value extends string>({
                 </span>
               </MenuRadioItem>
             );
+
             return option.unavailable === undefined ? (
               item
             ) : (

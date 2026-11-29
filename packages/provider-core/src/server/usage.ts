@@ -8,6 +8,7 @@ import type {
 } from "@t3tools/contracts";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
+import { Predicate } from "effect";
 
 export type UsageSpeed = "standard" | "fast" | "ultrafast";
 
@@ -46,13 +47,14 @@ export function totalTokens(totals: UsageTokenTotals): number {
   );
 }
 
-export function tokenCount(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
+export function tokenCount<Value>(value: Value): number {
+  return Predicate.isNumber(value) && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
 }
 
-export function parseTimestampMs(value: unknown): number | null {
-  if (typeof value !== "string") return null;
+export function parseTimestampMs<Value>(value: Value): number | null {
+  if (!Predicate.isString(value)) return null;
   const parsed = Date.parse(value);
+
   return Number.isNaN(parsed) ? null : parsed;
 }
 
@@ -63,7 +65,7 @@ export interface TranscriptUsageFormat<State> {
   /** ASCII markers must match every relevant line, including state-only updates. */
   readonly usageMarkers: readonly [string, ...string[]];
   parseLine(line: string, state: State): readonly UsageRecord[];
-  parseProjected(projected: unknown, state: State): readonly UsageRecord[];
+  parseProjected<Projected>(projected: Projected, state: State): readonly UsageRecord[];
   /** Timestamps of malformed or inconsistent usage records, including skipped records. */
   readMalformedRecords?(state: State): readonly number[];
   /**

@@ -11,23 +11,34 @@ export async function serializeComposerImages(
   const existingPersistedById = new Map(
     persistedAttachments.map((attachment) => [attachment.id, attachment]),
   );
+
   const staged = await Promise.all(
     images.map(async (image) => {
       try {
         const dataUrl =
           existingPersistedById.get(image.id)?.dataUrl ?? (await readFileAsDataUrl(image.file));
-        return {
-          id: image.id,
-          name: image.name,
-          mimeType: image.mimeType,
-          sizeBytes: image.sizeBytes,
-          dataUrl,
-          ...(image.source ? { source: image.source } : {}),
-        };
+
+        return image.source
+          ? {
+              id: image.id,
+              name: image.name,
+              mimeType: image.mimeType,
+              sizeBytes: image.sizeBytes,
+              dataUrl,
+              source: image.source,
+            }
+          : {
+              id: image.id,
+              name: image.name,
+              mimeType: image.mimeType,
+              sizeBytes: image.sizeBytes,
+              dataUrl,
+            };
       } catch {
         return existingPersistedById.get(image.id);
       }
     }),
   );
+
   return staged.filter((attachment) => attachment !== undefined);
 }

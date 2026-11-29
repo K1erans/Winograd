@@ -22,7 +22,18 @@ import {
   decodePipelineStageChecksJson,
 } from "./gitLabMergeRequestJson.ts";
 
-function listJson(entries: ReadonlyArray<Record<string, unknown>>): string {
+type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | ReadonlyArray<JsonValue>
+  | { readonly [key: string]: JsonValue };
+
+type JsonObject = Readonly<Record<string, JsonValue>>;
+
+function listJson(entries: ReadonlyArray<JsonObject>): string {
   return JSON.stringify(
     entries.map((entry) => ({
       iid: 1,
@@ -37,7 +48,7 @@ function listJson(entries: ReadonlyArray<Record<string, unknown>>): string {
   );
 }
 
-function detailJson(entry: Record<string, unknown>): string {
+function detailJson(entry: JsonObject): string {
   return JSON.stringify({
     iid: 1,
     title: "Add the merge requests page",
@@ -52,7 +63,9 @@ function detailJson(entry: Record<string, unknown>): string {
 
 function expectSuccess<A>(result: Result.Result<A, unknown>): A {
   expect(Result.isSuccess(result)).toBe(true);
+
   if (!Result.isSuccess(result)) throw new Error("expected a successful decode");
+
   return result.success;
 }
 
@@ -148,6 +161,7 @@ describe("decodeMergeRequestDetailJson", () => {
           }),
         ),
       );
+
       expect(detail.rebaseRequired).toBe(true);
       expect(detail.mergeability).toBe("mergeable");
     }
@@ -159,6 +173,7 @@ describe("decodeMergeRequestDetailJson", () => {
         decodeMergeRequestDetailJson(detailJson({ detailed_merge_status: "mergeable" })),
       ).rebaseRequired,
     ).toBe(false);
+
     for (const detailed_merge_status of [undefined, "checking", "ci_still_running"]) {
       expect(
         expectSuccess(decodeMergeRequestDetailJson(detailJson({ detailed_merge_status })))
@@ -213,8 +228,9 @@ describe("decodeMergeRequestDetailJson", () => {
   });
 
   it("reads the head commit, and says nothing where GitLab omitted it", () => {
-    const headSha = (entry: Record<string, unknown>) =>
+    const headSha = (entry: JsonObject) =>
       expectSuccess(decodeMergeRequestDetailJson(detailJson(entry))).headSha;
+
     const sha = "afce4da4d5fe7d2fd0647b5b864526ea0a2827cb";
 
     expect(headSha({ sha })).toBe(sha);
@@ -226,7 +242,7 @@ describe("decodeMergeRequestDetailJson", () => {
   });
 
   it("reads the diff refs threads are placed against", () => {
-    const diffRefs = (entry: Record<string, unknown>) =>
+    const diffRefs = (entry: JsonObject) =>
       expectSuccess(decodeMergeRequestDetailJson(detailJson(entry))).diffRefs;
 
     expect(diffRefs({ diff_refs: { base_sha: "b", start_sha: "s", head_sha: "h" } })).toEqual({
@@ -241,7 +257,7 @@ describe("decodeMergeRequestDetailJson", () => {
   });
 
   it("reads either auto-merge field, and says nothing where GitLab named neither", () => {
-    const armed = (entry: Record<string, unknown>) =>
+    const armed = (entry: JsonObject) =>
       expectSuccess(decodeMergeRequestDetailJson(detailJson(entry))).autoMergeEnabled;
 
     expect(armed({ merge_when_pipeline_succeeds: true })).toBe(true);
@@ -273,7 +289,7 @@ describe("decodeMergeRequestDetailJson", () => {
   });
 
   it("keeps a divergence GitLab did not count apart from a divergence of none", () => {
-    const behind = (entry: Record<string, unknown>) =>
+    const behind = (entry: JsonObject) =>
       expectSuccess(decodeMergeRequestDetailJson(detailJson(entry))).divergedCommits;
 
     expect(behind({ diverged_commits_count: 3 })).toBe(3);
@@ -301,7 +317,7 @@ describe("decodeMergeRequestDetailJson", () => {
 
 describe("decodePipelineStageChecksJson", () => {
   function stagesJson(
-    stages: ReadonlyArray<Record<string, unknown> | null> | null,
+    stages: ReadonlyArray<JsonObject | null> | null,
     hasNextPage = false,
   ): string {
     return JSON.stringify({
@@ -405,12 +421,18 @@ describe("decodePipelineStageChecksJson", () => {
       expectSuccess(
         decodePipelineStageChecksJson(
           stagesJson([
-            {
-              name: "test",
-              status: "failed",
-              detailedStatus: { label: "failed", detailsPath: "/fork/web/-/pipelines/9#test" },
-              ...(jobs === undefined ? {} : { jobs }),
-            },
+            jobs === undefined
+              ? {
+                  name: "test",
+                  status: "failed",
+                  detailedStatus: { label: "failed", detailsPath: "/fork/web/-/pipelines/9#test" },
+                }
+              : {
+                  name: "test",
+                  status: "failed",
+                  detailedStatus: { label: "failed", detailsPath: "/fork/web/-/pipelines/9#test" },
+                  jobs,
+                },
           ]),
           "https://gitlab.com",
         ),
@@ -878,7 +900,9 @@ describe("decodeRepositoryBlobsJson", () => {
   function expectBlobs(result: Result.Result<ReadonlyMap<string, string> | null, unknown>) {
     const blobs = expectSuccess(result);
     expect(blobs).not.toBe(null);
+
     if (blobs === null) throw new Error("expected an answered blobs query");
+
     return blobs;
   }
 
@@ -967,9 +991,11 @@ describe("decodeListStatesJson", () => {
         }),
       ),
     );
+
   const approvedBy = (...usernames: ReadonlyArray<string>) => ({
     nodes: usernames.map((username) => ({ username })),
   });
+
   const reviewers = (...reviewStates: ReadonlyArray<string>) => ({
     nodes: reviewStates.map((reviewState) => ({ mergeRequestInteraction: { reviewState } })),
   });
@@ -1104,6 +1130,7 @@ describe("decodeReferenceCandidatesJson", () => {
       { iid: 7, title: "Locked", state: "locked" },
       { title: "No iid", state: "opened" },
     ]);
+
     const decoded = decodeReferenceCandidatesJson(raw, "change-request");
     expect(Result.isSuccess(decoded) && decoded.success).toEqual({
       items: [
@@ -1343,12 +1370,14 @@ describe("decodeMergeRequestWatchFingerprintJson", () => {
       ],
     },
   });
+
   const edit = (at: string, resolved = false) => ({
     lastEditedAt: at,
     lastEditedBy: { username: "reviewer" },
     resolved,
   });
-  const read = (overrides: Record<string, unknown>) =>
+
+  const read = (overrides: JsonObject) =>
     expectSuccess(
       decodeMergeRequestWatchFingerprintJson(
         JSON.stringify({
@@ -1385,6 +1414,7 @@ describe("decodeMergeRequestWatchFingerprintJson", () => {
     const downstreamPassed = read({ headPipeline: pipeline("SUCCESS", "SUCCESS") });
     const jobFailed = read({ headPipeline: pipeline("RUNNING", "RUNNING", 1) });
     const edited = read({ notes: { nodes: [edit("2026-07-03T00:00:00Z")] } });
+
     // Resolving a thread restamps its notes without an edit, so it must not reread comments.
     const resolved = read({
       notes: { nodes: [edit("2026-07-02T00:00:00Z"), edit("2026-07-03T00:00:00Z", true)] },

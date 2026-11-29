@@ -6,6 +6,7 @@ import type * as Scope from "effect/Scope";
 import * as Tracer from "effect/Tracer";
 
 const MB = 1024 * 1024;
+
 // Smaller growth is noise from concurrent fibers; an attribute on every span would bloat exports.
 const SPAN_GROWTH_ATTRIBUTE_BYTES = 8 * MB;
 const SPIKE_GROWTH_BYTES = 128 * MB;
@@ -31,56 +32,94 @@ export const make = (tracer: Tracer.Tracer, heapUsed: () => number = readHeapUse
       Tracer.Span,
       { readonly name: string; readonly startHeap: number; readonly startTick: number }
     >();
+
     const recent: Array<Growth & { readonly endTick: number }> = [];
     const samples: Array<number> = [];
     let cooldown = 0;
     let tick = 0;
 
-    const wrapped = Tracer.make({
-      ...(tracer.context === undefined ? {} : { context: tracer.context }),
-      span(options) {
-        const span = tracer.span(options);
-        const startHeap = heapUsed();
-        open.set(span, { name: options.name, startHeap, startTick: tick });
-        const end = span.end.bind(span);
-        span.end = (endTime, exit) => {
-          open.delete(span);
-          const growthBytes = heapUsed() - startHeap;
-          if (growthBytes >= SPAN_GROWTH_ATTRIBUTE_BYTES) {
-            span.attribute("memory.heap_growth_bytes", growthBytes);
-            recent.push({ name: options.name, growthBytes, endTick: tick });
-            if (recent.length > RECENT_SPANS) recent.shift();
+    const wrapped = Tracer.make(
+      tracer.context === undefined
+        ? {
+            span(options) {
+              const span = tracer.span(options);
+              const startHeap = heapUsed();
+              open.set(span, { name: options.name, startHeap, startTick: tick });
+              const end = span.end.bind(span);
+              span.end = (endTime, exit) => {
+                open.delete(span);
+                const growthBytes = heapUsed() - startHeap;
+
+                if (growthBytes >= SPAN_GROWTH_ATTRIBUTE_BYTES) {
+                  span.attribute("memory.heap_growth_bytes", growthBytes);
+                  recent.push({ name: options.name, growthBytes, endTick: tick });
+
+                  if (recent.length > RECENT_SPANS) recent.shift();
+                }
+
+                end(endTime, exit);
+              };
+
+              return span;
+            },
           }
-          end(endTime, exit);
-        };
-        return span;
-      },
-    });
+        : {
+            context: tracer.context,
+            span(options) {
+              const span = tracer.span(options);
+              const startHeap = heapUsed();
+              open.set(span, { name: options.name, startHeap, startTick: tick });
+              const end = span.end.bind(span);
+              span.end = (endTime, exit) => {
+                open.delete(span);
+                const growthBytes = heapUsed() - startHeap;
+
+                if (growthBytes >= SPAN_GROWTH_ATTRIBUTE_BYTES) {
+                  span.attribute("memory.heap_growth_bytes", growthBytes);
+                  recent.push({ name: options.name, growthBytes, endTick: tick });
+
+                  if (recent.length > RECENT_SPANS) recent.shift();
+                }
+
+                end(endTime, exit);
+              };
+
+              return span;
+            },
+          },
+    );
 
     // Untraced: it runs every second and only emits a span when the heap spikes.
     const sample = Effect.fnUntraced(function* () {
       const heap = heapUsed();
       tick++;
       samples.push(heap);
+
       if (samples.length > SPIKE_WINDOW_SAMPLES) samples.shift();
+
       if (cooldown > 0) {
         cooldown--;
+
         return;
       }
+
       const growthBytes = heap - Math.min(...samples);
+
       if (growthBytes < SPIKE_GROWTH_BYTES) return;
       cooldown = SPIKE_COOLDOWN_SAMPLES;
+
       const suspects = [
         // Spans open since before the window, such as subscriptions, would claim all of its growth.
-        ...[...open.values()]
-          .filter(({ startTick }) => tick - startTick <= samples.length)
-          .map(({ name, startHeap }) => ({ name, growthBytes: heap - startHeap })),
+        ...[...open.values()].flatMap(({ name, startHeap, startTick }) =>
+          tick - startTick <= samples.length ? [{ name, growthBytes: heap - startHeap }] : [],
+        ),
         ...recent.filter(({ endTick }) => tick - endTick <= samples.length),
       ]
         .filter((suspect) => suspect.growthBytes >= SPAN_GROWTH_ATTRIBUTE_BYTES)
         .toSorted((left, right) => right.growthBytes - left.growthBytes)
         .slice(0, REPORTED_SPANS)
         .map(({ name, growthBytes }) => `${name} +${Math.round(growthBytes / MB)} MB`);
+
       recent.length = 0;
       // A span, not a log: this fiber starts before the server logger is provided.
       yield* Effect.void.pipe(

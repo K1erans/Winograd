@@ -7,6 +7,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
+import { Predicate } from "effect";
 
 export interface NormalizedGitLabMergeRequestRecord {
   readonly number: number;
@@ -64,12 +65,15 @@ function normalizeGitLabMergeRequestState(
   state: string | null | undefined,
 ): "open" | "closed" | "merged" {
   const normalized = state?.trim().toLowerCase();
+
   if (normalized === "merged") {
     return "merged";
   }
+
   if (normalized === "closed") {
     return "closed";
   }
+
   return "open";
 }
 
@@ -79,6 +83,7 @@ function projectPathWithNamespace(
   const explicit =
     trimOptionalString(project?.path_with_namespace) ??
     trimOptionalString(project?.pathWithNamespace);
+
   if (explicit) {
     return explicit;
   }
@@ -87,49 +92,67 @@ function projectPathWithNamespace(
     trimOptionalString(project?.namespace?.full_path) ??
     trimOptionalString(project?.namespace?.fullPath) ??
     trimOptionalString(project?.namespace?.path);
+
   return namespacePath;
 }
 
 function ownerLoginFromPathWithNamespace(pathWithNamespace: string | null): string | null {
   const [owner] = pathWithNamespace?.split("/") ?? [];
+
   return trimOptionalString(owner);
 }
+
+type MutableMergeRequestRecord = {
+  -readonly [K in keyof NormalizedGitLabMergeRequestRecord]: NormalizedGitLabMergeRequestRecord[K];
+};
 
 function normalizeGitLabMergeRequestRecord(
   raw: Schema.Schema.Type<typeof GitLabMergeRequestSchema>,
 ): NormalizedGitLabMergeRequestRecord {
   const sourceProjectPath = projectPathWithNamespace(raw.source_project);
   const targetProjectPath = projectPathWithNamespace(raw.target_project);
+
   const isCrossRepository =
-    typeof raw.source_project_id === "number" && typeof raw.target_project_id === "number"
+    Predicate.isNumber(raw.source_project_id) && Predicate.isNumber(raw.target_project_id)
       ? raw.source_project_id !== raw.target_project_id
       : sourceProjectPath !== null && targetProjectPath !== null
         ? sourceProjectPath.toLowerCase() !== targetProjectPath.toLowerCase()
         : undefined;
+
   const headRepositoryOwnerLogin = ownerLoginFromPathWithNamespace(sourceProjectPath);
   const headSha = trimOptionalString(raw.sha);
 
-  return {
+  const record: MutableMergeRequestRecord = {
     number: raw.iid,
     title: raw.title,
     url: raw.web_url,
     baseRefName: raw.target_branch,
     headRefName: raw.source_branch,
-    ...(headSha ? { headSha } : {}),
     state: normalizeGitLabMergeRequestState(raw.state),
-    ...(raw.draft === true || raw.work_in_progress === true ? { isDraft: true } : {}),
     closedAt: raw.closed_at ?? null,
     mergedAt: raw.merged_at ?? null,
     updatedAt: raw.updated_at ?? Option.none(),
-    ...(typeof isCrossRepository === "boolean" ? { isCrossRepository } : {}),
-    ...(sourceProjectPath ? { headRepositoryNameWithOwner: sourceProjectPath } : {}),
-    ...(headRepositoryOwnerLogin ? { headRepositoryOwnerLogin } : {}),
-    ...(isCrossRepository === true &&
-    !sourceProjectPath &&
-    typeof raw.source_project_id === "number"
-      ? { unresolvedSourceProjectId: raw.source_project_id }
-      : {}),
   };
+
+  if (headSha) record.headSha = headSha;
+
+  if (raw.draft === true || raw.work_in_progress === true) record.isDraft = true;
+
+  if (Predicate.isBoolean(isCrossRepository)) record.isCrossRepository = isCrossRepository;
+
+  if (sourceProjectPath) record.headRepositoryNameWithOwner = sourceProjectPath;
+
+  if (headRepositoryOwnerLogin) record.headRepositoryOwnerLogin = headRepositoryOwnerLogin;
+
+  if (
+    isCrossRepository === true &&
+    !sourceProjectPath &&
+    Predicate.isNumber(raw.source_project_id)
+  ) {
+    record.unresolvedSourceProjectId = raw.source_project_id;
+  }
+
+  return record;
 }
 
 export function withSourceProjectPath(
@@ -138,11 +161,13 @@ export function withSourceProjectPath(
 ): NormalizedGitLabMergeRequestRecord {
   const { unresolvedSourceProjectId: _, ...resolved } = record;
   const headRepositoryOwnerLogin = ownerLoginFromPathWithNamespace(sourceProjectPath);
-  return {
-    ...resolved,
-    ...(sourceProjectPath ? { headRepositoryNameWithOwner: sourceProjectPath } : {}),
-    ...(headRepositoryOwnerLogin ? { headRepositoryOwnerLogin } : {}),
-  };
+  const updated: MutableMergeRequestRecord = { ...resolved };
+
+  if (sourceProjectPath) updated.headRepositoryNameWithOwner = sourceProjectPath;
+
+  if (headRepositoryOwnerLogin) updated.headRepositoryOwnerLogin = headRepositoryOwnerLogin;
+
+  return updated;
 }
 
 const decodeGitLabMergeRequestList = decodeJsonResult(Schema.Array(Schema.Unknown));
@@ -156,17 +181,23 @@ export function decodeGitLabMergeRequestListJson(
   Cause.Cause<Schema.SchemaError>
 > {
   const result = decodeGitLabMergeRequestList(raw);
+
   if (Result.isSuccess(result)) {
     const mergeRequests: NormalizedGitLabMergeRequestRecord[] = [];
+
     for (const entry of result.success) {
       const decodedEntry = decodeGitLabMergeRequestEntry(entry);
+
       if (Exit.isFailure(decodedEntry)) {
         continue;
       }
+
       mergeRequests.push(normalizeGitLabMergeRequestRecord(decodedEntry.value));
     }
+
     return Result.succeed(mergeRequests);
   }
+
   return Result.fail(result.failure);
 }
 
@@ -174,8 +205,10 @@ export function decodeGitLabMergeRequestJson(
   raw: string,
 ): Result.Result<NormalizedGitLabMergeRequestRecord, Cause.Cause<Schema.SchemaError>> {
   const result = decodeGitLabMergeRequest(raw);
+
   if (Result.isSuccess(result)) {
     return Result.succeed(normalizeGitLabMergeRequestRecord(result.success));
   }
+
   return Result.fail(result.failure);
 }

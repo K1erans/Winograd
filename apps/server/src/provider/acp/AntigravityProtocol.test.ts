@@ -29,6 +29,7 @@ const isSessionNotification = Schema.is(AcpWireSchema.SessionNotification);
 describe("native Antigravity subagent tools", () => {
   it("recognizes only native invocation titles and excludes MCP tools", () => {
     const toolCall = { toolCallId: "trajectory:4", kind: "other", data: {} };
+
     for (const title of [
       "Running start_subagent",
       "Run start_subagent?",
@@ -43,6 +44,7 @@ describe("native Antigravity subagent tools", () => {
         ),
       ).toBe("mcp");
     }
+
     for (const title of [
       "Running subagent",
       "start_subagent",
@@ -51,6 +53,7 @@ describe("native Antigravity subagent tools", () => {
     ]) {
       expect(classifyAntigravitySubagentToolCall({ ...toolCall, title }, {})).toBeUndefined();
     }
+
     expect(
       classifyAntigravitySubagentToolCall(
         { ...toolCall, title: "Running start_subagent", kind: "execute" },
@@ -66,10 +69,12 @@ describe("native Antigravity subagent tools", () => {
         data: { rawOutput: "  Finished review.  " },
       }),
     ).toBe("Finished review.");
+
     const result = antigravitySubagentOutput({
       toolCallId: "trajectory:4",
       data: { rawOutput: `${"x".repeat(16_000)}The result.` },
     });
+
     expect(result?.length).toBeLessThan(8_100);
     expect(result?.endsWith("The result.")).toBe(true);
     expect(
@@ -88,6 +93,7 @@ describe("native Antigravity subagent tools", () => {
         rawOutput: { status: "added", name: "parser", conversation_id: "child-1" },
       },
     });
+
     expect(addCall.title).toBe("Add swarm worker @parser");
     expect(classifyAntigravitySubagentToolCall(addCall, {})).toBe("subagent");
     expect(
@@ -108,6 +114,7 @@ describe("native Antigravity subagent tools", () => {
       kind: "other",
       data: { rawInput: { action: "kill", name: "parser" } },
     });
+
     expect(killCall.title).toBe("Stop swarm worker @parser");
     expect(classifyAntigravitySubagentToolCall(killCall, {})).toBeUndefined();
 
@@ -117,6 +124,7 @@ describe("native Antigravity subagent tools", () => {
       kind: "other",
       data: { rawInput: { channel: "backend", text: "@coordinator done" } },
     });
+
     expect(postCall.title).toBe("Post to #backend");
     expect(classifyAntigravitySubagentToolCall(postCall, {})).toBeUndefined();
 
@@ -126,6 +134,7 @@ describe("native Antigravity subagent tools", () => {
       kind: "other",
       data: { rawInput: { since: 1 } },
     });
+
     expect(readCall.title).toBe("Read swarm board");
     expect(readCall.kind).toBe("other");
 
@@ -135,6 +144,7 @@ describe("native Antigravity subagent tools", () => {
       kind: "other",
       data: { rawInput: { since: 2, wake_on: "mentions" } },
     });
+
     expect(waitCall.title).toBe("Wait for swarm board");
     expect(waitCall.kind).toBe("think");
   });
@@ -186,9 +196,11 @@ const commandCompleted = {
 function parseToolUpdate(notification: EffectAcpSchema.SessionNotification) {
   const result = parseSessionUpdateEvent(normalizeAntigravitySessionUpdate(notification));
   const event = result.events[0];
+
   if (event?._tag !== "ToolCallUpdated") {
     throw new Error("Expected a tool update.");
   }
+
   return event;
 }
 
@@ -224,6 +236,7 @@ describe("Antigravity permissions and questions", () => {
         { optionId: "stop-this-command", name: "Deny", kind: "reject_once" },
       ],
     } satisfies EffectAcpSchema.RequestPermissionRequest;
+
     expect(antigravityApprovalOptions(risky)).toEqual([
       { decision: "accept", label: "Allow once" },
       {
@@ -259,10 +272,12 @@ describe("Antigravity permissions and questions", () => {
         makeAntigravityUserInputResponse(questionRequest, { interaction_9960062f: answer }),
       ).toEqual({ outcome: { outcome: "selected", optionId: "1" } });
     }
+
     const request = {
       ...questionRequest,
       options: [{ optionId: " choice: opaque ", name: "Keep", kind: "allow_once" as const }],
     };
+
     expect(
       makeAntigravityUserInputResponse(request, { interaction_9960062f: " choice: opaque " }),
     ).toEqual({ outcome: { outcome: "selected", optionId: " choice: opaque " } });
@@ -273,6 +288,7 @@ describe("Antigravity permissions and questions", () => {
       ...questionRequest,
       options: [{ optionId: "deny", name: "Do not trust", kind: "reject_once" as const }],
     };
+
     expect(makeAntigravityUserInputResponse(request, { interaction_9960062f: "deny" })).toEqual({
       outcome: { outcome: "selected", optionId: "deny" },
     });
@@ -283,6 +299,7 @@ describe("Antigravity permissions and questions", () => {
       ...questionRequest,
       options: questionRequest.options.map((option) => ({ ...option, name: "Same label" })),
     };
+
     expect(
       extractAntigravityUserInputQuestion(request)?.options.map((option) => option.value),
     ).toEqual(["1", "2"]);
@@ -309,6 +326,7 @@ describe("Antigravity permissions and questions", () => {
         ...questionRequest,
         options: [questionRequest.options[0]!, { ...questionRequest.options[1]!, optionId }],
       };
+
       expect(extractAntigravityUserInputQuestion(request)).toBeUndefined();
       expect(
         makeAntigravityUserInputResponse(request, { interaction_9960062f: "1" }),
@@ -319,6 +337,7 @@ describe("Antigravity permissions and questions", () => {
   it("bounds question text without changing choice IDs", () => {
     const title = "Q".repeat(7_994) + "🧪";
     const label = "O".repeat(506) + "🧪";
+
     const request = {
       ...questionRequest,
       toolCall: { ...questionRequest.toolCall, title: title + "🚀 continued" },
@@ -326,6 +345,7 @@ describe("Antigravity permissions and questions", () => {
         { optionId: "stable-choice", name: label + "🚀 continued", kind: "allow_once" as const },
       ],
     };
+
     const question = extractAntigravityUserInputQuestion(request);
     expect(question?.question).toBe(title + "...");
     expect(question?.options).toEqual([
@@ -365,12 +385,14 @@ describe("Antigravity tool results", () => {
 
   it("keeps the captured edit location through approval and completion", () => {
     const path = "/workspace/app.ts";
+
     const replace = {
       TargetContent: "const target = 10;",
       ReplacementContent: "const target = 100;",
       TargetFile: path,
     };
-    const frame = (rawInput: Record<string, unknown>, line?: number) =>
+
+    const frame = (rawInput: Schema.JsonObject, line?: number) =>
       ({
         sessionId: "session-1",
         update: {
@@ -391,6 +413,7 @@ describe("Antigravity tool results", () => {
           rawInput,
         },
       }) satisfies EffectAcpSchema.SessionNotification;
+
     const running = parseToolUpdate({
       sessionId: "session-1",
       update: {
@@ -403,6 +426,7 @@ describe("Antigravity tool results", () => {
         rawInput: { file_path: path },
       },
     }).toolCall;
+
     const completed = parseToolUpdate({
       sessionId: "session-1",
       update: {
@@ -412,23 +436,29 @@ describe("Antigravity tool results", () => {
         rawOutput: "Tool execution",
       },
     }).toolCall;
+
     const preEdit = Array.from({ length: 12 }, (_, i) =>
       i === 9 ? replace.TargetContent : `line ${i + 1}`,
     ).join("\n");
+
     const postEdit = preEdit.replace(replace.TargetContent, replace.ReplacementContent);
+
     for (const [pending, readFile] of [
       [frame({ ...replace, StartLine: 5, EndLine: 12 }, 5), () => preEdit],
       [frame(replace), () => preEdit],
     ] as const) {
       let toolCall = normalizeAntigravityToolCall(parseToolUpdate(pending).toolCall, readFile);
+
       for (const next of [running, completed]) {
         toolCall = normalizeAntigravityToolCall(mergeToolCallState(toolCall, next), () => postEdit);
       }
+
       expect(toolCall.status).toBe("completed");
       expect(acpToolCallDiffPatch(toolCall.data.content)).toBe(
         `--- ${path}\n+++ ${path}\n@@ -10,1 +10,1 @@\n-const target = 10;\n+const target = 100;\n`,
       );
     }
+
     // Full-access edits arrive path-only; no hunk is offered instead of the tool's status text.
     let pathOnly = normalizeAntigravityToolCall(
       parseToolUpdate({
@@ -444,9 +474,11 @@ describe("Antigravity tool results", () => {
         },
       }).toolCall,
     );
+
     pathOnly = normalizeAntigravityToolCall(mergeToolCallState(pathOnly, completed));
     expect(pathOnly.data.content).toEqual([{ type: "diff", patch: { format: "omitted" } }]);
     expect(acpToolCallDiffPatch(pathOnly.data.content)).toBeUndefined();
+
     // A captured patch that a later update's shared text budget cut or dropped is omitted.
     for (const patch of [{ text: "[Earlier output truncated]\n\n@@ -80,1 +80,1 @@" }, {}]) {
       const kept = normalizeAntigravityToolCall({
@@ -455,8 +487,10 @@ describe("Antigravity tool results", () => {
         status: "completed",
         data: { content: [{ type: "diff", path, patch }] },
       });
+
       expect(kept.data.content).toEqual([{ type: "diff", path, patch: { format: "omitted" } }]);
     }
+
     // A whole-file write whose old text was cut to its tail must not show the cut as deletions.
     const overwrite = normalizeAntigravityToolCall({
       toolCallId: "edit-overwrite",
@@ -474,19 +508,24 @@ describe("Antigravity tool results", () => {
         ],
       },
     });
+
     expect(acpToolCallDiffPatch(overwrite.data.content)).toBeUndefined();
+
     // A patch too long to keep, or input cut to its tail, must not fall back to line-1 snippets.
     for (const width of [60, 120]) {
       const block = (value: string) =>
         Array.from({ length: 120 }, (_, i) => `${value} ${i} `.padEnd(width, "x")).join("\n");
+
       const long = {
         TargetContent: block("old"),
         ReplacementContent: block("new"),
         TargetFile: path,
       };
+
       const toolCall = normalizeAntigravityToolCall(
         parseToolUpdate(frame({ ...long, StartLine: 80, EndLine: 199 }, 80)).toolCall,
       );
+
       expect(toolCall.data.content).toMatchObject([{ patch: { format: "omitted" } }]);
       expect(acpToolCallDiffPatch(toolCall.data.content)).toBeUndefined();
     }
@@ -503,6 +542,7 @@ describe("Antigravity tool results", () => {
       ...commandStarted,
       update: { ...commandStarted.update, rawInput },
     });
+
     expect(normalizeAntigravityToolCall(event.toolCall)).toMatchObject({
       command: "pwd",
       detail: "pwd",
@@ -523,6 +563,7 @@ describe("Antigravity tool results", () => {
         },
       },
     });
+
     expect(normalizeAntigravityToolCall(event.toolCall)).toMatchObject({
       kind: "execute",
       status: "completed",
@@ -540,6 +581,7 @@ describe("Antigravity tool results", () => {
     const output = `${"output line\n".repeat(20_000)}${boundary}${tail}`;
     const expected = `[Earlier output truncated]\n\n${kept}${tail}`;
     const { combinedOutput: _combinedOutput, ...rawOutput } = commandCompleted.update.rawOutput;
+
     const event = parseToolUpdate({
       ...commandCompleted,
       update: {
@@ -551,6 +593,7 @@ describe("Antigravity tool results", () => {
         },
       },
     });
+
     const toolCall = normalizeAntigravityToolCall(event.toolCall);
     expect(toolCall.data).toMatchObject({
       item: { aggregatedOutput: expected },
@@ -608,14 +651,17 @@ describe("Antigravity tool results", () => {
   it("keeps the start of a long command line, where the program and target are", () => {
     const head = "cat > notes.md <<'EOF'";
     const commandLine = `${head}\n${"note line\n".repeat(1_000)}EOF`;
+
     const toolCall = normalizeAntigravityToolCall(
       parseToolUpdate({
         ...commandStarted,
         update: { ...commandStarted.update, rawInput: { CommandLine: commandLine } },
       }).toolCall,
     );
+
     expect(toolCall.command?.startsWith(head)).toBe(true);
     expect(toolCall.command).not.toContain("[Earlier output truncated]");
+    // SAFETY: the command update above sent rawInput as an object with a string CommandLine.
     expect((toolCall.data.rawInput as { CommandLine: string }).CommandLine.startsWith(head)).toBe(
       true,
     );
@@ -627,6 +673,7 @@ describe("Antigravity tool results", () => {
     const expected = `[Earlier output truncated]\n\n${tail}`;
     const head = "x".repeat(7_999);
     const expectedCommand = `${head}\n\n[Command truncated]`;
+
     const toolCall = normalizeAntigravityToolCall(
       parseToolUpdate({
         ...commandCompleted,
@@ -638,6 +685,7 @@ describe("Antigravity tool results", () => {
         },
       }).toolCall,
     );
+
     expect(toolCall.command).toBe(expectedCommand);
     expect(toolCall.data).toMatchObject({
       rawInput: { CommandLine: expectedCommand },
@@ -648,6 +696,7 @@ describe("Antigravity tool results", () => {
 
   it("removes inline images while preserving valid tool content and the local image path", () => {
     const inlineImage = "inline-image-bytes".repeat(50_000);
+
     const notification = {
       sessionId: "session-1",
       update: {
@@ -662,6 +711,7 @@ describe("Antigravity tool results", () => {
         ],
       },
     } satisfies EffectAcpSchema.SessionNotification;
+
     const normalized = normalizeAntigravitySessionUpdate(notification);
     expect(isSessionNotification(normalized)).toBe(true);
     expect(JSON.stringify(normalized)).not.toContain("inline-image-bytes");
@@ -679,7 +729,9 @@ describe("Antigravity tool results", () => {
   it("keeps bounded screenshot bytes from T3 MCP tool results", () => {
     const png =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+
     const tooLarge = "A".repeat(MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH + 4);
+
     const notification = {
       sessionId: "session-1",
       update: {
@@ -698,6 +750,7 @@ describe("Antigravity tool results", () => {
         ],
       },
     } satisfies EffectAcpSchema.SessionNotification;
+
     const normalized = normalizeAntigravitySessionUpdate(notification);
     expect(isSessionNotification(normalized)).toBe(true);
     const update = parseToolUpdate(normalized).toolCall.data;
@@ -748,6 +801,7 @@ describe("Antigravity tool results", () => {
       update: { rawInput: { path: `/elsewhere/${"d".repeat(9_000)}/b.ts` } },
     },
   ];
+
   it.each(changesBeyondSizeLimits)(
     "keeps every path a file change names, or none: $part",
     ({ update }) => {
@@ -762,13 +816,17 @@ describe("Antigravity tool results", () => {
           ...update,
         },
       };
+
       const sent = acpChangedPathsOfToolCall(update);
       const normalized = normalizeAntigravitySessionUpdate(notification).update;
+
       if (normalized.sessionUpdate !== "tool_call_update") {
         return expect.unreachable("a tool call update stays one");
       }
+
       const kept = acpChangedPathsOfToolCall(normalized);
       expect(sent).not.toBe("unknown");
+
       if (kept !== "unknown") expect(kept).toEqual(sent);
     },
   );
@@ -785,6 +843,7 @@ describe("Antigravity tool results", () => {
       toolCallId: "image-1",
       data: { rawOutput: { imagePath } },
     });
+
     expect(toolCall.data.imagePath).toBe(expected);
   });
 
@@ -797,6 +856,7 @@ describe("Antigravity tool results", () => {
         uri: "data:image/png;base64,inline-data-url",
       },
     });
+
     const serialized = JSON.stringify(payload);
     expect(serialized.length).toBeLessThan(9_000);
     expect(serialized).not.toContain("image-blob");
@@ -807,6 +867,7 @@ describe("Antigravity tool results", () => {
     const padding = Object.fromEntries(
       Array.from({ length: 7 }, (_, index) => [index, "x".repeat(8_000)]),
     );
+
     expect(
       sanitizeAntigravityToolPayload({
         rawOutput: { ...padding, tail: "x".repeat(7_997) },
@@ -831,6 +892,7 @@ describe("Antigravity served reads", () => {
   it("credits a read T3 served before the agent announced it", () => {
     const reads = makeAntigravityReadRepair();
     reads.attempted("/repo/a.ts", true);
+
     const announced = reads.repair({
       sessionId: "session-1",
       update: {
@@ -842,6 +904,7 @@ describe("Antigravity served reads", () => {
         locations: [{ path: "/repo/a.ts" }],
       },
     });
+
     expect(announced.update).toMatchObject({ status: "completed" });
     expect(flush(reads, "call_late")).toEqual({
       sessionUpdate: "tool_call_update",
@@ -871,6 +934,7 @@ describe("Antigravity served reads", () => {
 
   it("drops an earlier turn's unanswered read so a new turn's served read gets the credit", () => {
     const reads = makeAntigravityReadRepair();
+
     const announce = (toolCallId: string) =>
       reads.repair({
         sessionId: "session-1",
@@ -883,6 +947,7 @@ describe("Antigravity served reads", () => {
           locations: [{ path: "/repo/a.ts" }],
         },
       });
+
     announce("call_abandoned");
     reads.reset();
     announce("call_current");
@@ -910,6 +975,7 @@ describe("Antigravity served reads", () => {
         }),
       ).toolCall,
     );
+
     expect(t3Call.data.rawInput).toEqual({ message: "Hello" });
 
     const proxiedT3Call = normalizeAntigravityToolCall(
@@ -931,6 +997,7 @@ describe("Antigravity served reads", () => {
         }),
       ).toolCall,
     );
+
     expect(proxiedT3Call.data.rawInput).toEqual({
       name: "send_to_user",
       arguments: { message: "Hello" },
@@ -959,6 +1026,7 @@ describe("Antigravity served reads", () => {
         }),
       ).toolCall,
     );
+
     expect(callMcpProxiedT3Call.data.rawInput).toEqual({
       ServerName: "t3-code",
       ToolName: "tool_call",
@@ -981,6 +1049,7 @@ describe("Antigravity served reads", () => {
         },
       }).toolCall,
     );
+
     expect(foreignCall.data.rawInput).toEqual({ message: "Hello", toolSummary: "Send greeting" });
   });
 });

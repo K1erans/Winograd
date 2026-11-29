@@ -25,8 +25,10 @@ export function SegmentedControl<Value extends string | number>(
   props: SegmentedControlProps<Value>,
 ) {
   const { colors, colorScheme, themeId } = useControlTheme();
+
   // UIKit adds a gray fill over the sunken card track.
   if (props.variant === "card") return <FlatSegmentedControl {...props} />;
+
   const { trackColor, selectedColor, selectedTextColor, mutedColor } = segmentedControlColors(
     colors,
     colorScheme,
@@ -34,6 +36,7 @@ export function SegmentedControl<Value extends string | number>(
     "ios",
     themeId,
   );
+
   return (
     <View className={props.className}>
       <NativeSegmentedControl
@@ -46,6 +49,7 @@ export function SegmentedControl<Value extends string | number>(
         appearance={colorScheme}
         onSelectionChange={({ nativeEvent }) => {
           const option = props.options[nativeEvent.index];
+
           if (option) props.onSelect(option.value);
         }}
         style={{ height: props.size === "compact" ? 32 : 36 }}

@@ -11,6 +11,7 @@ export function reconcileSnoozeDraft<T>(
   saved: T,
 ): { readonly adopt: true } | { readonly adopt: false; readonly pending: ReadonlyArray<T> } {
   const acknowledged = pending.findIndex((snapshot) => Equal.equals(snapshot, saved));
+
   return acknowledged === -1
     ? { adopt: true }
     : { adopt: false, pending: pending.slice(acknowledged + 1) };
@@ -20,11 +21,16 @@ export function reconcileSnoozeDraft<T>(
  * Orders editor rows the way the menu lists them: soonest wake first, with options that
  * have no wake right now (a passed "Today") last. Ties keep their current order.
  */
+interface SnoozeRows<K> {
+  readonly presets: ReadonlyArray<SnoozePresetSetting>;
+  readonly keys: ReadonlyArray<K>;
+}
+
 export function sortSnoozeRows<K>(
   presets: ReadonlyArray<SnoozePresetSetting>,
   keys: ReadonlyArray<K>,
   now: Date,
-): { readonly presets: ReadonlyArray<SnoozePresetSetting>; readonly keys: ReadonlyArray<K> } {
+): SnoozeRows<K> {
   const order = presets
     .map((preset, index) => ({
       index,
@@ -33,6 +39,7 @@ export function sortSnoozeRows<K>(
     .toSorted((a, b) =>
       a.wake === b.wake ? 0 : a.wake === null ? 1 : b.wake === null ? -1 : a.wake < b.wake ? -1 : 1,
     );
+
   return {
     presets: order.map(({ index }) => presets[index]!),
     keys: order.map(({ index }) => keys[index]!),

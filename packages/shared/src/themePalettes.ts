@@ -24,7 +24,9 @@ export const UNPUBLISHABLE_THEME_IDS: ReadonlySet<string> = new Set([
 ]);
 
 export type BuiltInThemeId = (typeof BUILT_IN_THEME_IDS)[number];
+
 export type MobileThemeId = (typeof MOBILE_THEME_IDS)[number];
+
 export type ThemeAppearance = "light" | "dark";
 
 export const THEME_COLOR_ROLES = [
@@ -92,8 +94,11 @@ export const THEME_COLOR_ROLES = [
 ] as const;
 
 export type ThemeColorRole = (typeof THEME_COLOR_ROLES)[number];
+
 export type ThemeColors = Readonly<Record<ThemeColorRole, string>>;
+
 export type ThemeVariants = Readonly<Partial<Record<ThemeAppearance, ThemeColors>>>;
+
 export type ThemeDefinition = Readonly<{
   id: string;
   label: string;
@@ -923,5 +928,6 @@ export function getThemeColorsForAppearance(
   appearance: ThemeAppearance,
 ): ThemeColors | null {
   if (theme.appearance === appearance) return theme.colors;
+
   return theme.variants?.[appearance] ?? null;
 }

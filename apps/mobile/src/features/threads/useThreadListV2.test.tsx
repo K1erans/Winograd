@@ -16,6 +16,7 @@ vi.mock("../../state/threads", () => ({
   olderSettledThreads: { shelfAtom: vi.fn() },
   threadFamilies: { mountRows: () => () => {} },
 }));
+
 vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: undefined }));
 
 it("reuses a large thread list across tab renders and updates when its inputs change", async () => {
@@ -27,6 +28,7 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
   const environmentId = EnvironmentId.make("environment-1");
   const otherEnvironmentId = EnvironmentId.make("environment-2");
+
   const threads = Array.from({ length: 1200 }, (_, index) =>
     presentThreadShell(
       index % 2 === 0 ? environmentId : otherEnvironmentId,
@@ -38,7 +40,9 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
       }),
     ),
   );
+
   const environmentIds = new Set([environmentId, otherEnvironmentId]);
+
   const input: Parameters<typeof useThreadListV2>[0] = {
     threads,
     pendingTasks: [],
@@ -61,7 +65,9 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
     settledShelfExpanded: true,
     selectedThreadKey: null,
   };
+
   const seen: Array<ReturnType<typeof useThreadListV2>> = [];
+
   function Probe(props: { input: typeof input; tab: string }) {
     return (
       <RegistryContext value={registry}>
@@ -69,11 +75,13 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
       </RegistryContext>
     );
   }
+
   function ListProbe(props: { input: typeof input; tab: string }) {
     const result = useThreadListV2(props.input);
     useLayoutEffect(() => {
       seen.push(result);
     });
+
     return <div>{props.tab}</div>;
   }
 
@@ -124,6 +132,7 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   const updatedThreads = threads.map((thread) =>
     thread.id === "thread-0" ? { ...thread, title: "Updated title" } : thread,
   );
+
   await act(async () =>
     root.render(<Probe input={{ ...input, threads: updatedThreads }} tab="chats" />),
   );
@@ -155,6 +164,7 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   const clockThreads = threads.map((thread) =>
     thread.id === "thread-0" ? { ...thread, snoozedUntil: "2026-01-02T00:00:30.000Z" } : thread,
   );
+
   const clockInput = { ...input, threads: clockThreads, snoozedShelfExpanded: true };
   await act(async () => root.render(<Probe input={clockInput} tab="chats" />));
   const beforeClock = seen.at(-1)!;
@@ -195,11 +205,13 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   );
   await act(async () => root.render(<Probe input={input} tab="chats" />));
   const before = "2026-01-01T12:00:00.000Z";
+
   const older = {
     before,
     beforeMs: Date.parse(before),
     counts: new Map([[ProjectId.make("project-test"), 575]]),
   };
+
   await act(async () => {
     registry.set(
       shelfAtom,

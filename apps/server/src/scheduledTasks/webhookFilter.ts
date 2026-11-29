@@ -1,15 +1,18 @@
 import type { ScheduledTaskWebhookFilter } from "@t3tools/contracts";
 
 import { webhookExpressionResolver, type WebhookRequest } from "./webhookTemplate.ts";
+import { Predicate, type Schema } from "effect";
 
 export interface FailedWebhookFilter {
   readonly index: number;
   readonly path: string;
 }
 
-function scalarText(value: unknown): string | undefined {
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
+function scalarText(value: Schema.Json | undefined): string | undefined {
+  if (Predicate.isString(value)) return value;
+
+  if (Predicate.isNumber(value) || Predicate.isBoolean(value)) return String(value);
+
   return undefined;
 }
 
@@ -34,17 +37,25 @@ function matchesScalar(filter: ScheduledTaskWebhookFilter, text: string): boolea
  * `startsWith` match when any element does, `notEquals` only when none equals
  * the value, and `exists` when the list has an element.
  */
-function matchesWebhookFilter(filter: ScheduledTaskWebhookFilter, value: unknown): boolean {
+function matchesWebhookFilter(
+  filter: ScheduledTaskWebhookFilter,
+  value: Schema.Json | undefined,
+): boolean {
   if (Array.isArray(value) && /\[\]/.test(filter.path)) {
     if (filter.op === "exists")
       return value.some((element) => element !== null && element !== undefined);
     const texts = value.map(scalarText).filter((text): text is string => text !== undefined);
+
     if (filter.op === "notEquals") return texts.every((text) => text !== filter.value);
+
     return texts.some((text) => matchesScalar(filter, text));
   }
+
   if (filter.op === "exists") return value !== undefined && value !== null;
   const text = scalarText(value);
+
   if (text === undefined) return false;
+
   return matchesScalar(filter, text);
 }
 
@@ -55,9 +66,11 @@ export function findFailedWebhookFilter(
 ): FailedWebhookFilter | null {
   if (filters.length === 0) return null;
   const resolve = webhookExpressionResolver(request);
+
   for (const [index, filter] of filters.entries()) {
     if (!matchesWebhookFilter(filter, resolve(filter.path))) return { index, path: filter.path };
   }
+
   return null;
 }
 

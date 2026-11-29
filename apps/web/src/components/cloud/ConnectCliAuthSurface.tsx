@@ -35,6 +35,7 @@ export function ConnectCliAuthorizeSurface() {
     if (!request) {
       return;
     }
+
     clerk.openSignIn(
       resolveClerkSignInProps(
         connectCliSignInRedirectUrl(request, window.location.href),
@@ -42,6 +43,7 @@ export function ConnectCliAuthorizeSurface() {
       ),
     );
   };
+
   const openSignInOnLoad = useEffectEvent(openSignIn);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens Clerk sign-in or navigates the window to the authorize URL once Clerk has loaded
@@ -49,17 +51,22 @@ export function ConnectCliAuthorizeSurface() {
     if (!request || !isLoaded || redirecting.current) {
       return;
     }
+
     if (!isSignedIn) {
       if (!signInOpened.current) {
         signInOpened.current = true;
         openSignInOnLoad();
       }
+
       return;
     }
+
     const authorizeUrl = buildConnectCliClerkAuthorizeUrl(request);
+
     if (!authorizeUrl) {
       return;
     }
+
     redirecting.current = true;
     window.location.assign(authorizeUrl);
   }, [isLoaded, isSignedIn, request]);

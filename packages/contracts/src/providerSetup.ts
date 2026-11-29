@@ -12,9 +12,11 @@ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 export const ProviderSetupInput = Schema.Struct({
   instanceId: ProviderInstanceId,
 });
+
 export type ProviderSetupInput = typeof ProviderSetupInput.Type;
 
 const SetupOperationId = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
+
 // Environments supply these and clients open them, so a `javascript:` URL would run as the client.
 export const SignInUrl = TrimmedNonEmptyString.check(
   Schema.isMaxLength(16_384),
@@ -29,6 +31,7 @@ export const ProviderAuthMethod = Schema.Struct({
   description: Schema.NullOr(Schema.String),
   type: Schema.Literals(["agent", "terminal", "credentials"]),
 });
+
 export type ProviderAuthMethod = typeof ProviderAuthMethod.Type;
 
 export const ProviderAuthInteraction = Schema.Union([
@@ -63,6 +66,7 @@ export const ProviderAuthInteraction = Schema.Union([
     ).check(Schema.isMaxLength(16)),
   }),
 ]);
+
 export type ProviderAuthInteraction = typeof ProviderAuthInteraction.Type;
 
 export const ProviderAuthResponse = Schema.Union([
@@ -89,6 +93,7 @@ export const ProviderAuthResponse = Schema.Union([
     ),
   }),
 ]);
+
 export type ProviderAuthResponse = typeof ProviderAuthResponse.Type;
 
 export const ProviderAuthStartInput = Schema.Struct({
@@ -97,6 +102,7 @@ export const ProviderAuthStartInput = Schema.Struct({
   returnUrl: Schema.optionalKey(Schema.String),
   callbackMode: Schema.optionalKey(Schema.Literals(["server", "client"])),
 });
+
 export type ProviderAuthStartInput = typeof ProviderAuthStartInput.Type;
 
 export const ProviderAuthRemoveMethodInput = Schema.Struct({
@@ -110,6 +116,7 @@ export const ProviderAuthRespondInput = Schema.Struct({
   interactionId: SetupOperationId,
   response: ProviderAuthResponse,
 });
+
 export type ProviderAuthRespondInput = typeof ProviderAuthRespondInput.Type;
 
 export const ProviderAuthState = Schema.Struct({
@@ -134,6 +141,7 @@ export const ProviderAuthState = Schema.Struct({
   interaction: ForwardCompatibleOptional(Schema.NullOr(ProviderAuthInteraction)),
   credentialOwner: ForwardCompatibleOptional(Schema.Literals(["provider", "t3"])),
 });
+
 export type ProviderAuthState = typeof ProviderAuthState.Type;
 
 export const ProviderAuthCompleteInput = Schema.Struct({
@@ -141,12 +149,14 @@ export const ProviderAuthCompleteInput = Schema.Struct({
   flowId: SetupOperationId,
   callbackUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
 });
+
 export type ProviderAuthCompleteInput = typeof ProviderAuthCompleteInput.Type;
 
 export const ProviderAuthCancelInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   flowId: SetupOperationId,
 });
+
 export type ProviderAuthCancelInput = typeof ProviderAuthCancelInput.Type;
 
 const ByteCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -172,12 +182,14 @@ export const ProviderInstallState = Schema.Struct({
   canRemove: Schema.Boolean,
   message: Schema.NullOr(Schema.String),
 });
+
 export type ProviderInstallState = typeof ProviderInstallState.Type;
 
 export const ProviderInstallCancelInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   operationId: SetupOperationId,
 });
+
 export type ProviderInstallCancelInput = typeof ProviderInstallCancelInput.Type;
 
 /** Safe setup failure text. Never include OAuth codes, URLs, or native token data. */
@@ -208,7 +220,9 @@ export const ChatGptReconnectProfile = Schema.Struct({
   sharingEnabled: Schema.optionalKey(Schema.Boolean),
   idTokenHint: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(16_384))),
 });
+
 export type ChatGptReconnectProfile = typeof ChatGptReconnectProfile.Type;
+
 export const ChatGptTransferredProfile = Schema.Struct({
   registration: ChatGptReconnectProfile,
   credentials: Schema.Struct({
@@ -224,15 +238,19 @@ export const ChatGptTransferredProfile = Schema.Struct({
     email: Schema.NullOr(Schema.String),
   }),
 });
+
 export type ChatGptTransferredProfile = typeof ChatGptTransferredProfile.Type;
+
 export const ChatGptReconnectProfileInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   methodId: Schema.String,
 });
+
 export const ChatGptImportProfileInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   profile: ChatGptTransferredProfile,
 });
+
 export const ChatGptHandoffInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   environmentId: EnvironmentId,
@@ -240,9 +258,12 @@ export const ChatGptHandoffInput = Schema.Struct({
   returnUrl: Schema.String.check(Schema.isMaxLength(4_096)),
   profile: Schema.NullOr(ChatGptReconnectProfile),
 });
+
 export type ChatGptHandoffInput = typeof ChatGptHandoffInput.Type;
+
 export const ChatGptHandoffState = Schema.Union([
   Schema.Struct({ phase: Schema.Literal("auth"), state: ProviderAuthState }),
   Schema.Struct({ phase: Schema.Literal("finished"), profile: ChatGptTransferredProfile }),
 ]);
+
 export type ChatGptHandoffState = typeof ChatGptHandoffState.Type;

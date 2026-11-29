@@ -26,9 +26,11 @@ export function LinkedThreadPage(props: {
   const gt = useGT();
   const own = useEnvironment(environmentId);
   const connected = own?.connection.phase === "connected";
+
   const linkedLabel = useLinkedEnvironments(connected ? null : viaEnvironmentId, environmentId).get(
     environmentId,
   );
+
   if (connected) {
     return (
       <Navigate
@@ -38,6 +40,7 @@ export function LinkedThreadPage(props: {
       />
     );
   }
+
   const surface = linkedThreadSurface({
     viaEnvironmentId,
     environmentId,
@@ -45,6 +48,7 @@ export function LinkedThreadPage(props: {
     label: own?.label ?? linkedLabel ?? gt("a linked environment"),
     title: null,
   });
+
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <LinkedThread

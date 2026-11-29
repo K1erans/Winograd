@@ -86,11 +86,13 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
     let controlRejectedListener: (() => void) | null = null;
     let state = IDLE_DEVICE_STREAM_STATE;
     let session: DeviceStreamSession;
+
     const update = (patch: Partial<DeviceStreamState>) => {
       state = { ...state, ...patch };
       session = { ...session, state };
       get.setSelf(session);
     };
+
     const client = createDeviceStreamClient(
       {
         platform: key.platform,
@@ -107,7 +109,7 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
         },
         onDuoUnavailable: () => update({ phoneUnavailable: true }),
         onStatus: (status, detail) =>
-          update({ status, detail, ...(status === "streaming" ? { hasFrame: true } : {}) }),
+          update(status === "streaming" ? { status, detail, hasFrame: true } : { status, detail }),
         onScreen: (screen) => {
           get.set(screenAtom, screen);
           update({ screen });
@@ -117,10 +119,11 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
           update({ mjpegUrl, mjpegGeneration: state.mjpegGeneration + 1 }),
         onCanvasVideo: () => update({ mjpegUrl: null }),
         onInputConnected: (connected, detail) =>
-          update({ input: { connected, ...(detail ? { detail } : {}) } }),
+          update({ input: detail ? { connected, detail } : { connected } }),
       },
       m,
     );
+
     session = {
       stream: client,
       canvas,
@@ -143,6 +146,7 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
       get.registry.set(screenAtom, null);
     });
     client.start();
+
     return session;
   }).pipe(Atom.withLabel(`device-stream:${key.platform}:${key.deviceId}`)),
 );

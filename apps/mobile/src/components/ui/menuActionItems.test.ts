@@ -25,6 +25,7 @@ describe("appBarMenuItemsFromActions", () => {
         ],
       },
     ];
+
     const onSelect = vi.fn();
 
     const items = appBarMenuItemsFromActions(actions, onSelect);

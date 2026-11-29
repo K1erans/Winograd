@@ -42,6 +42,7 @@ export function ModelRowContent(
     },
 ) {
   const gt = useGT();
+
   return (
     <View
       style={props.minimumHeight === undefined ? undefined : { minHeight: props.minimumHeight }}

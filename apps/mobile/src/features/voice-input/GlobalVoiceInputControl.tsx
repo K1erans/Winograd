@@ -27,36 +27,44 @@ const PILL_HEIGHT = 36;
 const COLLAPSED_WIDTH = 64;
 const EXPANDED_MAX_WIDTH = 280;
 const IOS_BOTTOM_CHROME_CLEARANCE = 64;
+
 const MORPH_TIMING = {
   duration: 260,
   easing: Easing.out(Easing.cubic),
   reduceMotion: ReduceMotion.System,
 } as const;
+
 const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
 
 export function GlobalVoiceInputControl(props: { readonly children: ReactNode }) {
   const voice = useGlobalVoiceInput();
   const [expanded, setExpanded] = useState(false);
   const resolveMessage = useMessages();
+
   const presentation = resolveVoiceComposerPresentation(
     voice.state,
     voice.elapsedSeconds,
     resolveMessage,
   );
+
   const visible =
     presentation.statusLabel !== null &&
     !(voice.ownerKey && voice.focusedOwners.has(voice.ownerKey));
+
   // A pill that reappears starts collapsed.
   if (!visible && expanded) setExpanded(false);
+
   const pill = visible ? (
     <EdgeDictationPill expanded={expanded} onExpandedChange={setExpanded} />
   ) : null;
+
   return (
     <>
       <View
         className="flex-1"
         onStartShouldSetResponderCapture={() => {
           if (expanded) setExpanded(false);
+
           return false;
         }}
       >
@@ -79,12 +87,15 @@ function EdgeDictationPill(props: {
   const progress = useDerivedValue(() => withTiming(expanded ? 1 : 0, MORPH_TIMING));
 
   const expandedWidth = Math.min(width - insets.left - insets.right - 32, EXPANDED_MAX_WIDTH);
+
   const pillStyle = useAnimatedStyle(() => ({
     width: interpolate(progress.value, [0, 1], [COLLAPSED_WIDTH, expandedWidth]),
   }));
+
   const collapsedStyle = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, [0, 0.4], [1, 0], Extrapolation.CLAMP),
   }));
+
   const expandedStyle = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, [0.3, 1], [0, 1], Extrapolation.CLAMP),
   }));
@@ -96,11 +107,13 @@ function EdgeDictationPill(props: {
 
   const gt = useGT();
   const resolveMessage = useMessages();
+
   const presentation = resolveVoiceComposerPresentation(
     voice.state,
     voice.elapsedSeconds,
     resolveMessage,
   );
+
   const phase = voice.state.phase;
   const isError = phase === "error";
   const openSettings = isError && voice.state.errorAction === "settings";
@@ -227,8 +240,10 @@ function EdgeDictationPill(props: {
                   onPress={() => {
                     if (!openSettings) {
                       void voice.session.retry();
+
                       return;
                     }
+
                     voice.cancel();
                     void Linking.openSettings();
                   }}

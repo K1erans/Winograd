@@ -39,29 +39,37 @@ import {
 
 function asHex(value: string): string {
   const hex = themeColorToHex(value);
+
   if (!hex) throw new Error(`Expected a theme color, received ${value}`);
+
   return hex.slice(0, 7);
 }
 
 function canonical(value: string): string {
   const color = toCanonicalThemeColor(value);
+
   if (!color) throw new Error(`Expected a theme color, received ${value}`);
+
   return color;
 }
 
 function contrastRatio(first: string, second: string): number {
   const toRgb = (value: string) => {
     const hex = asHex(value).slice(1);
+
     return [0, 1, 2].map(
       (channel) => Number.parseInt(hex.slice(channel * 2, channel * 2 + 2), 16) / 255,
     );
   };
+
   const luminance = (value: string) =>
     toRgb(value)
       .map((channel) => (channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4))
       .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index]!, 0);
+
   const lighter = Math.max(luminance(first), luminance(second));
   const darker = Math.min(luminance(first), luminance(second));
+
   return (lighter + 0.05) / (darker + 0.05);
 }
 
@@ -72,6 +80,7 @@ describe("theme files", () => {
       appearance: "dark",
       colors: { canvas: "#101820" },
     };
+
     const night = parseThemeFile({ ...file, name: "夜" });
     expect(parseThemeFile({ ...file, name: "朝" }).id).not.toBe(night.id);
     expect(parseThemeFile({ ...file, name: " 夜 " }).id).toBe(night.id);
@@ -79,16 +88,20 @@ describe("theme files", () => {
 
   it("keeps built-in and standard search pairs readable and distinct from inline code", () => {
     const toOklab = converter("oklab");
+
     const distance = (first: string, second: string) => {
       const a = toOklab(first)!;
       const b = toOklab(second)!;
+
       return Math.hypot(a.l - b.l, a.a - b.a, a.b - b.b);
     };
+
     const palettes = [
       getStandardThemeColors("light"),
       getStandardThemeColors("dark"),
       ...BUILT_IN_THEMES.flatMap((theme) => [theme.colors, ...Object.values(theme.variants ?? {})]),
     ];
+
     for (const colors of palettes) {
       expect(
         contrastRatio(colors.searchMatchForeground, colors.searchMatchBackground),
@@ -99,6 +112,7 @@ describe("theme files", () => {
       expect(
         distance(colors.searchMatchBackground, colors.searchMatchActiveBackground),
       ).toBeGreaterThan(0.14);
+
       for (const background of [colors.muted, colors.messageSurface, colors.codeBackground]) {
         expect(distance(colors.searchMatchBackground, background)).toBeGreaterThan(0.08);
         expect(distance(colors.searchMatchActiveBackground, background)).toBeGreaterThan(0.08);
@@ -128,9 +142,11 @@ describe("theme files", () => {
       appearance: "dark",
       colors: { canvas: "#101010" },
     });
+
     expect(legacy.colors.searchMatchBackground).toBe(
       getDefaultThemeColors("dark").searchMatchBackground,
     );
+
     const theme = parseThemeFile({
       version: THEME_FILE_VERSION,
       name: "Search",
@@ -143,6 +159,7 @@ describe("theme files", () => {
       },
       variants: { light: { searchMatchBackground: "#ddeeff", searchMatchForeground: "#112233" } },
     });
+
     const restored = parseThemeFile(JSON.parse(serializeThemeFile(theme)));
     expect(restored.colors).toEqual(theme.colors);
     expect(restored.variants).toEqual(theme.variants);
@@ -152,11 +169,15 @@ describe("theme files", () => {
     "editing %s derives readable text without changing the other match or warning colours",
     (role) => {
       const original = getDefaultThemeColors("dark");
+
       const foreground =
         role === "searchMatchBackground" ? "searchMatchForeground" : "searchMatchActiveForeground";
+
       for (const value of ["#ffffff", "#000000", "#33669980"]) {
         const updated = updateThemeColorFamily("dark", original, role, value);
         expect(contrastRatio(updated[foreground], updated[role])).toBeGreaterThanOrEqual(4.5);
+
+        // SAFETY: Object.keys of a palette lists only its own role keys.
         for (const key of Object.keys(original) as Array<keyof typeof original>) {
           if (key !== role && key !== foreground) expect(updated[key]).toBe(original[key]);
         }
@@ -173,12 +194,15 @@ describe("theme files", () => {
       ["light", "#111827", "#8ab4f8"],
       ["dark", "#f5ecf5", "#a84370"],
     ];
+
+    // SAFETY: mapping three indexes always yields exactly three channels.
     const channels = (value: string) =>
       [1, 3, 5].map((index) => Number.parseInt(asHex(value).slice(index, index + 2), 16)) as [
         number,
         number,
         number,
       ];
+
     for (const [appearance, canvas, accent] of seeds) {
       const colors = createVividThemeColors(appearance, canvas, accent);
       expect(colors.canvas).toMatch(/^oklch\(/);
@@ -257,6 +281,7 @@ describe("theme files", () => {
     expect(themeColorToHex(theme.colors.terminalSelection)).toBe("#663399");
     expect(theme.colors.terminalScrollbar).toBe("oklch(0 0 0 / 0)");
     expect(themeColorToHex(theme.colors.terminalScrollbarHover)).toBe("#0a141e00");
+
     for (const role of [
       "error",
       "warning",
@@ -349,6 +374,7 @@ describe("theme files", () => {
 
   it("atomically replaces an imported collection and removes stale variants", () => {
     const collection = { id: "open-vsx:demo.theme", label: "Demo Theme" };
+
     const personalTheme = {
       id: "personal",
       label: "Personal",
@@ -356,6 +382,7 @@ describe("theme files", () => {
       colors: { canvas: "#111111", futureRole: "hsl(10 20% 30%)" },
       futureMetadata: { version: 2 },
     };
+
     const stored = new Map<string, string>([
       [
         CUSTOM_THEMES_STORAGE_KEY,
@@ -378,6 +405,7 @@ describe("theme files", () => {
         ]),
       ],
     ]);
+
     const setItem = vi.fn((key: string, value: string) => stored.set(key, value));
     vi.stubGlobal("window", {
       localStorage: {
@@ -389,12 +417,14 @@ describe("theme files", () => {
     invalidateCustomThemes();
     const expectedCollection = getStoredCustomThemeCollection(collection.id);
     getCustomThemes();
+
     const concurrentlyAddedTheme = {
       id: "other-tab",
       label: "Other Tab",
       appearance: "dark",
       colors: { canvas: "#222222" },
     };
+
     stored.set(
       CUSTOM_THEMES_STORAGE_KEY,
       JSON.stringify([
@@ -402,6 +432,7 @@ describe("theme files", () => {
         concurrentlyAddedTheme,
       ]),
     );
+
     const replacement = [
       {
         ...parseThemeFile({
@@ -443,6 +474,7 @@ describe("theme files", () => {
 
   it("canonicalizes explicit writes without migrating untouched themes", () => {
     const stored = new Map<string, string>();
+
     const untouchedTheme = {
       id: "legacy",
       label: "Legacy",
@@ -450,6 +482,7 @@ describe("theme files", () => {
       colors: { accent: "#5b6cff", futureRole: "hsl(10 20% 30%)" },
       futureMetadata: { version: 2 },
     };
+
     stored.set(CUSTOM_THEMES_STORAGE_KEY, JSON.stringify([untouchedTheme]));
     vi.stubGlobal("window", {
       localStorage: {
@@ -459,6 +492,7 @@ describe("theme files", () => {
     });
 
     invalidateCustomThemes();
+
     const createdTheme = installCustomTheme(
       parseThemeFile({
         version: THEME_FILE_VERSION,
@@ -469,6 +503,7 @@ describe("theme files", () => {
         sidebarArtwork: true,
       }),
     );
+
     const updatedTheme = updateCustomTheme({
       ...createdTheme,
       label: "Aurora Night",
@@ -509,16 +544,21 @@ describe("theme files", () => {
       colors: { accent: "#5b6cff" },
       futureMetadata: true,
     };
+
     let storedThemes = JSON.stringify([legacyTheme]);
     let readCount = 0;
+
     const setItem = vi.fn((_key: string, value: string) => {
       storedThemes = value;
     });
+
     vi.stubGlobal("window", {
       localStorage: {
         getItem: () => {
           readCount += 1;
+
           if (readCount > 1) throw new Error("transient read failure");
+
           return storedThemes;
         },
         setItem,
@@ -592,6 +632,7 @@ describe("context chip colors", () => {
         text: "#767676",
         messageForeground: "#767676",
       };
+
       for (const color of Object.values(contextChipVariables(colors))) {
         expect(contrastRatio(color, surface)).toBeGreaterThanOrEqual(minimum);
       }
@@ -600,27 +641,35 @@ describe("context chip colors", () => {
 
   const toOklch = converter("oklch");
   const toRgb = converter("rgb");
+
   // Surfaces stay unrounded, as CSS paints them; the chip is the 8-bit hex the solver returns.
   const paintedContrastRatio = (chip: string, surface: string, canvas: string) => {
     const channels = (value: string) => {
       const rgb = toRgb(value)!;
+
       return [rgb.r, rgb.g, rgb.b].map((channel) => Math.min(1, Math.max(0, channel)));
     };
+
     const back = channels(canvas);
     const alpha = toRgb(surface)!.alpha ?? 1;
+
     const painted = channels(surface).map(
       (channel, index) => back[index]! * (1 - alpha) + channel * alpha,
     );
+
     const luminance = (rgb: number[]) =>
       rgb
         .map((channel) =>
           channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
         )
         .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index]!, 0);
+
     const first = luminance(channels(asHex(chip)));
     const second = luminance(painted);
+
     return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
   };
+
   const palettes = [
     getStandardThemeColors("light"),
     getStandardThemeColors("dark"),
@@ -633,9 +682,12 @@ describe("context chip colors", () => {
     for (const colors of palettes) {
       const variables = contextChipVariables(colors);
       expect(variables["--context-chip-message"]).toBeUndefined();
+
       for (const [kind, accent] of Object.entries(CONTEXT_CHIP_ACCENTS)) {
+        // SAFETY: Object.entries of CONTEXT_CHIP_ACCENTS yields only its own keys.
         const chip =
           variables[contextChipColorVariable(kind as keyof typeof CONTEXT_CHIP_ACCENTS)]!;
+
         for (const surface of [
           colors.canvas,
           colors.surface,
@@ -644,7 +696,9 @@ describe("context chip colors", () => {
         ]) {
           expect(paintedContrastRatio(chip, surface, colors.canvas)).toBeGreaterThanOrEqual(5);
         }
+
         const solved = toOklch(chip)!;
+
         if ((solved.c ?? 0) > 0.04) {
           const drift = Math.abs((((solved.h ?? 0) - toOklch(accent)!.h! + 540) % 360) - 180);
           expect(drift).toBeLessThan(4);
@@ -658,6 +712,7 @@ describe("context chip colors", () => {
       light: ["#fcfcfc", "#ffffff", "#ebebed"],
       dark: ["#000000", "#0a0a0a", "#111111", "#141414", "#1e1e1e"],
     } as const;
+
     const properties = new Map<string, string>();
     vi.stubGlobal("window", { localStorage: { getItem: () => null } });
     vi.stubGlobal("document", {
@@ -670,9 +725,12 @@ describe("context chip colors", () => {
       },
     });
     invalidateCustomThemes();
+
     try {
       for (const appearance of ["light", "dark"] as const) {
         applyThemePalette("system", appearance);
+
+        // SAFETY: Object.keys of CONTEXT_CHIP_ACCENTS yields only its own keys.
         for (const kind of Object.keys(CONTEXT_CHIP_ACCENTS) as Array<
           keyof typeof CONTEXT_CHIP_ACCENTS
         >) {
@@ -693,6 +751,7 @@ describe("context chip colors", () => {
     for (const colors of palettes) {
       const invalid = contextChipVariables(colors)["--context-chip-invalid"];
       expect(invalid).toBeDefined();
+
       for (const surface of [
         colors.canvas,
         colors.surface,
@@ -710,8 +769,11 @@ describe("context chip colors", () => {
       messageSurface: "#1b4ed8",
       messageForeground: "#ffffff",
     };
+
     const variables = contextChipVariables(colors);
     expect(variables["--context-chip-message"]).toBe("#ffffff");
+
+    // SAFETY: Object.keys of CONTEXT_CHIP_ACCENTS yields only its own keys.
     for (const kind of Object.keys(CONTEXT_CHIP_ACCENTS) as Array<
       keyof typeof CONTEXT_CHIP_ACCENTS
     >) {
@@ -719,6 +781,7 @@ describe("context chip colors", () => {
         contrastRatio(variables[contextChipColorVariable(kind)]!, colors.canvas),
       ).toBeGreaterThanOrEqual(5);
     }
+
     expect(toOklch(variables[contextChipColorVariable("file")])!.c).toBeGreaterThan(0.08);
   });
 });
@@ -732,6 +795,7 @@ describe("stored theme preferences", () => {
       appearance: "light",
       colors: { canvas: "#f8fbff" },
     });
+
     const [publishedTheme] = publishedThemeDefinitions([
       {
         id: "constructor",
@@ -741,6 +805,7 @@ describe("stored theme preferences", () => {
         accent: "#7aa2f7",
       },
     ]);
+
     expect(publishedTheme).toBeDefined();
     using _environmentThemes = vi.spyOn(appAtomRegistry, "get").mockReturnValue([publishedTheme]);
     vi.stubGlobal("window", {
@@ -750,6 +815,7 @@ describe("stored theme preferences", () => {
       },
     });
     invalidateCustomThemes();
+
     try {
       expect(resolveThemeAppearance("paper", true, true)).toBe("light");
       const halves = { dark: GROVE_THEME.id };
@@ -780,6 +846,7 @@ describe("stored theme preferences", () => {
       { id: "light", label: "Reserved", appearance: "light", colors: {} },
       { id: "aurora", label: "Duplicate", appearance: "dark", colors: {} },
     ]);
+
     const setItem = vi.fn();
     vi.stubGlobal("window", {
       localStorage: {

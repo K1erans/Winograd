@@ -28,6 +28,7 @@ export function installAgentNotificationNavigation(navigate: (href: string) => v
   const handleResponse = (response: Notifications.NotificationResponse): void => {
     routeAgentNotificationResponseOnce({ handledResponseIds, response, navigate });
   };
+
   const subscription = Notifications.addNotificationResponseReceivedListener(handleResponse);
   void consumeLastAgentNotificationResponse({
     getLastResponse: () => Notifications.getLastNotificationResponseAsync(),

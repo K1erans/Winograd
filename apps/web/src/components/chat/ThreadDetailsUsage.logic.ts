@@ -31,16 +31,21 @@ export function resolveThreadDetailsLimits(
   now: number,
 ): ThreadDetailsLimits | null {
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
+
   if (!provider) return null;
   const report = collectProviderUsageLimits(provider.instanceId, providers, sources, now, model);
+
   // Only this instance's data: the report keeps one instance per login, and any other entry may be
   // a different login or workspace, so fall back to the instance's own snapshot.
   const own =
     report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits ??
     provider.usageLimits;
+
   if (!own) return null;
   const hubs = instanceHubs(provider, sources);
+
   if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
+
   // An instance sent to a hub reads no limits of its own; its hub pools the accounts it spends.
   return hubPool(provider.driver, model, providers, hubs, now) ?? { kind: "instance", limits: own };
 }
@@ -50,6 +55,7 @@ export function resolveThreadHttpQuotas(
   sources: UsageLimitSourceSnapshots,
 ) {
   if (providerInstanceId === null) return [];
+
   return sources.flatMap((source) =>
     source.kind === "http"
       ? (source.quotaAccounts ?? []).flatMap((account) =>
@@ -67,6 +73,7 @@ export function resolveThreadHttpQuotas(
 
 export function nextPoolReset(window: LimitPoolWindow, now: number) {
   const pooled = window.members.length > 1;
+
   return (
     window.resets.find((reset) => reset.at > now && (!pooled || reset.restoresPercent > 0)) ?? null
   );
@@ -80,14 +87,18 @@ function hubPool(
   now: number,
 ): ThreadDetailsLimits | null {
   const routes = hubRoutes(sources, driver, model);
+
   const routed = sources.map((source) => ({
     ...source,
     accounts: source.accounts.filter(routes),
   }));
+
   const readable = routed
     .flatMap((source) => source.accounts)
     .filter((account) => limitsNotice(account.usageLimits) === null);
+
   if (readable.length === 0) return null;
+
   // A signed-in login joins the pool only as a fresher reading of an account the hub routes to.
   const signedIn = providers.filter((provider) =>
     readable.some(
@@ -98,6 +109,7 @@ function hubPool(
         account.email.toLowerCase() === provider.auth.email?.toLowerCase(),
     ),
   );
+
   const presentations = new Map([
     [
       CARD_ENVIRONMENT,
@@ -107,7 +119,9 @@ function hubPool(
       },
     ],
   ]);
+
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+
   return pools.length > 0 ? { kind: "pool", windows: pools.flatMap(displayLimitWindows) } : null;
 }
 
@@ -115,6 +129,8 @@ export function poolSources(window: LimitPoolWindow) {
   const hubs = window.members.flatMap(({ account }) =>
     account.environments.length === 0 && account.sourceLabel ? [account.sourceLabel] : [],
   );
+
   const signedIn = window.members.some(({ account }) => account.environments.length > 0);
+
   return { hubs: [...new Set(hubs)], signedIn };
 }

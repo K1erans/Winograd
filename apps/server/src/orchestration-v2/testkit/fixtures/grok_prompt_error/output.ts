@@ -28,16 +28,20 @@ export function assertGrokPromptErrorOutput(
   assertUserMessagesInclude(projection, [GROK_PROMPT_ERROR_PROMPT, GROK_PROMPT_ERROR_FOLLOW_UP]);
 
   const failedRun = projection.runs.find((run) => run.ordinal === 1);
+
   const errorItem = projection.turnItems.find(
     (item) => item.runId === failedRun?.id && item.type === "error",
   );
+
   if (errorItem?.type !== "error") throw new Error("expected an error item on the failed run");
   assert.equal(errorItem.failure.message, GROK_PROMPT_ERROR_TEXT);
   assert.equal(errorItem.failure.class, "provider_error");
 
   const recoveredRun = projection.runs.find((run) => run.ordinal === 2);
+
   const recoveredTexts = projection.turnItems.flatMap((item) =>
     item.runId === recoveredRun?.id && item.type === "assistant_message" ? [item.text] : [],
   );
+
   assert.deepEqual(recoveredTexts, ["grok prompt error fixture recovered"]);
 }

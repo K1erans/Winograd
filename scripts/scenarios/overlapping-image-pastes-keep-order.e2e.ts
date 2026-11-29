@@ -15,15 +15,18 @@ const copyWidePng = (browser: Browser, noise: boolean) =>
     const context = canvas.getContext("2d")!;
     const pixels = context.createImageData(canvas.width, canvas.height);
     let seed = 1;
+
     for (let index = 0; index < pixels.data.length; index++) {
       seed ^= seed << 13;
       seed ^= seed >>> 17;
       seed ^= seed << 5;
       pixels.data[index] = index % 4 === 3 ? 255 : noisy ? seed & 255 : 40;
     }
+
     context.putImageData(pixels, 0, 0);
     const png = await canvas.convertToBlob({ type: "image/png" });
     await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+
     return png.size;
   }, noise);
 
@@ -40,9 +43,11 @@ test(
     const composer = screen.getByRole("textbox");
     await composer.fill("Compare screenshots");
     await browser.keyboard.press("Home");
+
     for (let index = 0; index < "Compare".length; index++) {
       await browser.keyboard.press("ArrowRight");
     }
+
     await copyWidePng(browser, false);
     await browser.keyboard.press("ControlOrMeta+V");
     await expectHeldImageCompressions(browser, 1);

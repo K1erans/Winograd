@@ -48,6 +48,7 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       const workspace = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
       yield* fileSystem.writeFileString(`${workspace}/claude`, '#!/bin/bash\nt3_launch "$@"\n');
       yield* fileSystem.chmod(`${workspace}/claude`, 0o755);
+
       const child = spawnClaudeProbeThroughEnv({
         command: "claude",
         args: ["--probe"],
@@ -56,6 +57,7 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         // @effect-diagnostics-next-line abortControllerInEffect:off - The launcher exits on its own.
         signal: new AbortController().signal,
       });
+
       assert.deepEqual(child.spawnargs.slice(0, 3), ["/usr/bin/env", "-C", workspace]);
       const output = yield* Effect.promise(() => child.stdout.setEncoding("utf8").toArray());
       assert.equal(output.join(""), `${workspace} --probe\n`);
@@ -64,12 +66,17 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
 
 it.effect("reports a deleted worktree's scan as finished, not pending", () =>
   Effect.gen(function* () {
+    const machineFields: Partial<ServerProvider> = { skills: [], slashCommands: [] };
+    // SAFETY: a deleted worktree's probe reads only `skills` and `slashCommands` from the machine snapshot.
+    const machineSnapshot = machineFields as ServerProvider;
+
     const snapshot = yield* probeClaudeWorkspaceSnapshot(
       yield* decodeClaudeSettings({}),
-      { skills: [], slashCommands: [] } as unknown as ServerProvider,
+      machineSnapshot,
       "/nonexistent/t3-deleted-worktree",
       { HOME: "/nonexistent/t3-home" },
     );
+
     assert.strictEqual(snapshot.slashCommandsPending, false);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -77,8 +84,11 @@ it.effect("reports a deleted worktree's scan as finished, not pending", () =>
 it.effect("keeps the probe subprocess alive while gateway model discovery can finish", () =>
   Effect.gen(function* () {
     let abortSignal: AbortSignal | undefined;
+
     const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(({ options }) => {
       abortSignal = options?.abortController?.signal;
+
+      // SAFETY: the probe calls only initializationResult and the usage request on this fake query.
       return {
         initializationResult: async () => ({
           account: { email: "dev@example.com", subscriptionType: "pro", tokenSource: "oauth" },
@@ -89,6 +99,7 @@ it.effect("keeps the probe subprocess alive while gateway model discovery can fi
           new Promise((_, reject) => reject(new Error("usage unavailable"))),
       } as ReturnType<typeof ClaudeSdk.query>;
     });
+
     yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
     const fileSystem = yield* FileSystem.FileSystem;
     const configDir = yield* fileSystem.makeTempDirectoryScoped();
@@ -102,10 +113,12 @@ it.effect("keeps the probe subprocess alive while gateway model discovery can fi
         },
       }),
     );
+
     const capabilities = yield* probeClaudeCapabilities(
       yield* decodeClaudeSettings({ binaryPath: "claude" }),
       { PATH: (yield* HostProcess.Environment).PATH, CLAUDE_CONFIG_DIR: configDir },
     );
+
     assert.deepEqual(
       capabilities.models?.map((model) => model.value),
       ["gateway/claude-relay"],

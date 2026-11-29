@@ -4,8 +4,10 @@ let startupChecked = false;
 export function readSnapShotSetupResume(): { wasEnabled: boolean } | null {
   try {
     const value = window.localStorage.getItem(STORAGE_KEY);
+
     if (value === "enabled" || value === "disabled") return { wasEnabled: value === "enabled" };
   } catch {}
+
   return null;
 }
 
@@ -25,5 +27,6 @@ export function clearSnapShotSetupResume(): void {
 export function shouldResumeSnapShotSetupOnStartup(): boolean {
   if (startupChecked) return false;
   startupChecked = true;
+
   return readSnapShotSetupResume() !== null;
 }

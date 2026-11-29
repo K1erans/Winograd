@@ -63,6 +63,7 @@ describe("restoring pasted Markdown links", () => {
       "Guide",
       '<a href="https://example.com/?q=&amp;copy;">Guide</a>',
     );
+
     expect(markdownTree(text)).toMatchObject({
       children: [
         {

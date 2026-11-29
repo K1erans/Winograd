@@ -15,8 +15,8 @@ import { cursorRateModel } from "./accountUsage.ts";
 import { readCursorUsageLimits } from "./usageLimits.ts";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { makeCursorTextGeneration } from "./textGeneration.ts";
-import { makeCursorAdapterV2, type CursorAdapterV2DriverEnv } from "./adapter.ts";
+import { createCursorTextGeneration } from "./textGeneration.ts";
+import { createCursorAdapterV2, type CursorAdapterV2DriverEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { buildInitialCursorProviderSnapshot, checkCursorProviderStatus } from "./status.ts";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
@@ -35,7 +35,7 @@ import {
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
 import { probeCursorSkills } from "./skills.ts";
-import { makeCursorAuth } from "./auth.ts";
+import { createCursorAuth } from "./auth.ts";
 import * as CursorCredentialStore from "./credentialStore.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
@@ -45,6 +45,7 @@ const decodeCursorSettings = Schema.decodeSync(CursorSettings);
 const isSdkRunnerError = Schema.is(CursorAgentSdk.CursorAgentSdkRunnerError);
 
 const DRIVER_KIND = ProviderDriverKind.make("cursor");
+
 const MAINTENANCE_CAPABILITIES = makeManualOnlyProviderMaintenanceCapabilities({
   provider: DRIVER_KIND,
   packageName: null,
@@ -101,10 +102,12 @@ export const CursorDriver: ProviderDriver<
     const httpClient = yield* HttpClient.HttpClient;
     const sdkRunner = yield* CursorAgentSdk.CursorAgentSdkRunner;
     const processEnv = yield* mergeProviderInstanceEnvironment(environment);
+
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
     });
+
     const stampIdentity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
@@ -112,7 +115,9 @@ export const CursorDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+
     const effectiveConfig = { ...config, enabled } satisfies CursorSettings;
+
     const credentials = yield* CursorCredentialStore.makeCursorCredentialStore(
       instanceId,
       path.join(
@@ -132,28 +137,56 @@ export const CursorDriver: ProviderDriver<
           }),
       ),
     );
-    const auth = yield* makeCursorAuth({
-      instanceId,
-      displayName: displayName ?? "Cursor",
-      enabled,
-      ...(processEnv.CURSOR_API_KEY ? { apiKey: processEnv.CURSOR_API_KEY } : {}),
-      store: credentials.store,
-      credentialBinding: credentials.binding,
-      onChanged: (signedIn): Effect.Effect<void, ProviderSetupError> =>
-        snapshot.refresh.pipe(
-          Effect.flatMap((provider) =>
-            !signedIn || provider.auth.status === "authenticated"
-              ? Effect.void
-              : Effect.fail(
-                  new ProviderSetupError({
-                    instanceId,
-                    operation: "start",
-                    detail: provider.message ?? "Could not verify the Cursor sign-in. Try again.",
-                  }),
+
+    const auth = yield* createCursorAuth(
+      processEnv.CURSOR_API_KEY
+        ? {
+            instanceId,
+            displayName: displayName ?? "Cursor",
+            enabled,
+            apiKey: processEnv.CURSOR_API_KEY,
+            store: credentials.store,
+            credentialBinding: credentials.binding,
+            onChanged: (signedIn): Effect.Effect<void, ProviderSetupError> =>
+              snapshot.refresh.pipe(
+                Effect.flatMap((provider) =>
+                  !signedIn || provider.auth.status === "authenticated"
+                    ? Effect.void
+                    : Effect.fail(
+                        new ProviderSetupError({
+                          instanceId,
+                          operation: "start",
+                          detail:
+                            provider.message ?? "Could not verify the Cursor sign-in. Try again.",
+                        }),
+                      ),
                 ),
-          ),
-        ),
-    });
+              ),
+          }
+        : {
+            instanceId,
+            displayName: displayName ?? "Cursor",
+            enabled,
+            store: credentials.store,
+            credentialBinding: credentials.binding,
+            onChanged: (signedIn): Effect.Effect<void, ProviderSetupError> =>
+              snapshot.refresh.pipe(
+                Effect.flatMap((provider) =>
+                  !signedIn || provider.auth.status === "authenticated"
+                    ? Effect.void
+                    : Effect.fail(
+                        new ProviderSetupError({
+                          instanceId,
+                          operation: "start",
+                          detail:
+                            provider.message ?? "Could not verify the Cursor sign-in. Try again.",
+                        }),
+                      ),
+                ),
+              ),
+          },
+    );
+
     const stampSnapshot: typeof stampIdentity = (draft) =>
       stampIdentity({
         ...draft,
@@ -166,7 +199,8 @@ export const CursorDriver: ProviderDriver<
 
     let catalogModels: ReadonlyArray<ServerProviderModel> = [];
     let catalogSdkModels: ReadonlyArray<SDKModel> = [];
-    const orchestrationAdapter = yield* makeCursorAdapterV2({
+
+    const orchestrationAdapter = yield* createCursorAdapterV2({
       instanceId,
       environment: processEnv,
       getModels: () => catalogModels,
@@ -208,7 +242,8 @@ export const CursorDriver: ProviderDriver<
           }),
       ),
     );
-    const textGeneration = yield* makeCursorTextGeneration(
+
+    const textGeneration = yield* createCursorTextGeneration(
       effectiveConfig,
       processEnv,
       auth.requireApiKey,
@@ -262,7 +297,9 @@ export const CursorDriver: ProviderDriver<
             // Untraced: CursorSdkCatalog.read already spans this call.
             read: Effect.fnUntraced(function* (apiKey) {
               const snapshot = yield* catalog.read(apiKey);
+
               if (snapshot.models.length > 0) catalogSdkModels = snapshot.models;
+
               return snapshot;
             }),
           }),
@@ -284,6 +321,7 @@ export const CursorDriver: ProviderDriver<
     );
 
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
+
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<CursorSettings>>({
       resolveMaintenance: () => Effect.succeed(MAINTENANCE_CAPABILITIES),
       getSettings: snapshotSettings.getSettings,

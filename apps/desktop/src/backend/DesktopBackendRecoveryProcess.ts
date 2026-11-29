@@ -10,6 +10,7 @@ export type RecoveryWorkerMessage =
   | { readonly type: "tracked"; readonly record: string };
 
 const trackDeadlineMs = 5_000;
+
 // Covers the worker's SIGTERM and SIGKILL grace periods with room to start.
 const recoverDeadlineMs = 10_000;
 
@@ -28,6 +29,7 @@ export function make(input: {
     new Promise<string | undefined>((resolve) => {
       let record: string | undefined;
       let worker: NodeChildProcess.ChildProcess;
+
       try {
         worker = NodeChildProcess.fork(
           // Main is bundled to dist-electron/main.cjs; the worker is a separate entry under it.
@@ -50,9 +52,12 @@ export function make(input: {
       } catch {
         input.onError("start recovery worker");
         resolve(undefined);
+
         return;
       }
+
       let settled = false;
+
       const finish = () => {
         if (settled) return;
         settled = true;
@@ -60,19 +65,25 @@ export function make(input: {
         options.signal?.removeEventListener("abort", stop);
         resolve(record);
       };
+
       const stop = () => {
         worker.kill("SIGKILL");
         finish();
       };
+
       const deadline = setTimeout(() => {
         input.onError(`${operation} deadline`);
         stop();
       }, deadlineMs);
+
       deadline.unref();
+
       if (options.signal?.aborted) stop();
       else options.signal?.addEventListener("abort", stop, { once: true });
       worker.on("message", (raw) => {
+        // SAFETY: the recovery worker only posts RecoveryWorkerMessage values.
         const message = raw as RecoveryWorkerMessage;
+
         if (message.type === "recovering") input.onRecovery(message.pid);
         else if (message.type === "error") input.onError(message.operation);
         else record = message.record;
@@ -87,7 +98,9 @@ export function make(input: {
   return {
     track: async (backendPid: number) => {
       const record = await run("track", trackDeadlineMs, { backendPid });
+
       if (record === undefined) return undefined;
+
       return () =>
         NodeFSP.unlink(record).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== "ENOENT") input.onError("forget backend");

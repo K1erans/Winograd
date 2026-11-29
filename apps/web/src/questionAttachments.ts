@@ -30,6 +30,7 @@ import {
 export const usePendingUserInputAnswers = create<
   Record<string, Record<string, PendingUserInputDraftAnswer>>
 >(() => ({}));
+
 export const usePendingUserInputQuestionIndex = create<Record<string, number>>(() => ({}));
 
 export function questionAttachmentDraftPrefix(
@@ -67,6 +68,7 @@ export function countQuestionRequestAttachments(draftId: DraftId): number | null
   for (const draft of openQuestionDrafts.values()) {
     if (draft.draftId === draftId) return countQuestionAttachments(draft.requestKeys);
   }
+
   return null;
 }
 
@@ -76,6 +78,7 @@ export function trackOpenQuestionAttachmentDraft(
 ): () => void {
   const key = scopedThreadKey(threadRef);
   openQuestionDrafts.set(key, draft);
+
   return () => {
     if (openQuestionDrafts.get(key) === draft) openQuestionDrafts.delete(key);
   };
@@ -88,8 +91,10 @@ export const useQuestionAttachmentPreparation = create<{ counts: Record<string, 
 export function countQuestionAttachments(keys: ReadonlyArray<DraftId>): number {
   const store = useComposerDraftStore.getState();
   const { counts } = useQuestionAttachmentPreparation.getState();
+
   return keys.reduce((total, key) => {
     const draft = store.getComposerDraft(key);
+
     return total + (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + (counts[key] ?? 0);
   }, 0);
 }
@@ -111,19 +116,24 @@ export function clearQuestionAttachmentDraft(
 ): void {
   const store = useComposerDraftStore.getState();
   const draft = store.getComposerDraft(key);
+
   if (draft) {
     releaseDraftAttachments([...draft.images, ...draft.files].filter(({ id }) => !keepIds.has(id)));
+
     for (const image of draft.images) {
       if (!keepIds.has(image.id) && image.previewUrl.startsWith("blob:")) {
         URL.revokeObjectURL(image.previewUrl);
       }
     }
   }
+
   store.clearComposerContent(key);
+
   if (countPreparingComposerImages(key) > 0) cancelPreparingComposerImages(key);
   useQuestionAttachmentPreparation.setState(({ counts }) => {
     const next = { ...counts };
     delete next[key];
+
     return { counts: next };
   });
 }
@@ -138,7 +148,9 @@ function pruneResolvedQuestionAttachmentDrafts(
     ...Object.keys(useComposerDraftStore.getState().draftsByThreadKey),
     ...Object.keys(useQuestionAttachmentPreparation.getState().counts),
   ]);
+
   const prefix = questionAttachmentDraftPrefix(environmentId, threadId);
+
   for (const key of resolvedQuestionDraftKeys(keys, prefix, pendingRequestIds)) {
     clearQuestionAttachmentDraft(DraftId.make(key));
   }
@@ -161,15 +173,20 @@ function returnUnsentAnswersToThreadDraft(
   const currentPrompt = store.getComposerDraft(target)?.prompt ?? "";
   let prompt = currentPrompt;
   const threadContexts: ThreadContextRecord[] = [];
+
   for (const requestId of unansweredRequestIds) {
     const drafts = answers[userInputDraftKey(environmentId, threadId, requestId)] ?? {};
+
     for (const [questionId, { customAnswer }] of Object.entries(drafts)) {
       const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(prompt, customAnswer);
+
       if (nextPrompt === prompt) continue;
       prompt = nextPrompt;
+
       const questionDraft = store.getComposerDraft(
         questionAttachmentDraftId(environmentId, threadId, requestId, questionId),
       );
+
       threadContexts.push(
         ...threadContextsReferencedByAnswer(
           customAnswer ?? "",
@@ -178,6 +195,7 @@ function returnUnsentAnswersToThreadDraft(
       );
     }
   }
+
   if (prompt !== currentPrompt) {
     store.setPrompt(target, prompt);
     store.addThreadContexts(target, threadContexts, { appendReference: false });
@@ -185,6 +203,7 @@ function returnUnsentAnswersToThreadDraft(
 
   const threadPrefix = questionAttachmentDraftPrefix(environmentId, threadId);
   const preparingKeys = Object.keys(useQuestionAttachmentPreparation.getState().counts);
+
   const otherRequestKeys = new Set(
     resolvedQuestionDraftKeys(
       [...preparingKeys, ...Object.keys(store.draftsByThreadKey)],
@@ -192,15 +211,20 @@ function returnUnsentAnswersToThreadDraft(
       unansweredRequestIds,
     ),
   );
+
   const wasUnanswered = (key: string) => key.startsWith(threadPrefix) && !otherRequestKeys.has(key);
+
   for (const key of preparingKeys.filter(wasUnanswered)) {
     movePreparingComposerImagesToThread(key, target);
   }
+
   const questionDrafts = Object.entries(store.draftsByThreadKey).filter(([key]) =>
     wasUnanswered(key),
   );
+
   const images = questionDrafts.flatMap(([, draft]) => draft.images);
   const files = questionDrafts.flatMap(([, draft]) => draft.files);
+
   if (images.length === 0 && files.length === 0) return;
   store.addImages(target, images);
   store.addFiles(target, files);
@@ -212,6 +236,7 @@ function returnUnsentAnswersToThreadDraft(
     images,
     questionDrafts.flatMap(([, draft]) => draft.persistedAttachments),
   );
+
   for (const [key] of questionDrafts) clearQuestionAttachmentDraft(DraftId.make(key), movedIds);
 }
 

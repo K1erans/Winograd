@@ -29,6 +29,8 @@ export function cacheTerminalGridSize(
     cols: Math.max(1, Math.floor(size.cols)),
     rows: Math.max(1, Math.floor(size.rows)),
   };
+
   terminalGridSizeCache.set(terminalUiStateKey(target), normalized);
+
   return normalized;
 }

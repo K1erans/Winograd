@@ -178,6 +178,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("open source licenses", { $context: "settings search keyword" }),
   ],
 } satisfies Partial<Record<SettingsPageTarget | "account", readonly string[]>>;
+
 const termsById: ReadonlyMap<string, readonly string[]> = new Map(
   Object.entries(SETTINGS_SEARCH_TERMS),
 );
@@ -201,9 +202,11 @@ export function filterSettingsSections<
   Section extends SettingsSearchSection<Row>,
 >(sections: readonly Section[], query: string, resolve: MessageResolver = m): Section[] {
   const normalizedQuery = foldSearchQuery(query);
+
   const rows = sections.flatMap((section) =>
     section.rows.map((row) => ({ row, section: section.title })),
   );
+
   const matched = normalizedQuery
     ? new Set(
         rankSearchItems(rows, ({ row, section }, options) =>
@@ -219,8 +222,10 @@ export function filterSettingsSections<
         ).map(({ item }) => item.row),
       )
     : null;
+
   return sections.flatMap((section) => {
     const kept = matched ? section.rows.filter((row) => matched.has(row)) : section.rows;
+
     return kept.length ? [{ ...section, rows: kept }] : [];
   });
 }

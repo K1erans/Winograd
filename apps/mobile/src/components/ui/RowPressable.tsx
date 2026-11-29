@@ -17,6 +17,7 @@ export function RowPressable({
   readonly interactionOpacity?: number;
 }) {
   const { hovered, hoverGesture } = useHoverGesture(props.disabled ?? false);
+
   return (
     <GestureDetector gesture={hoverGesture}>
       <Pressable {...props} className={cn("relative overflow-hidden", className)}>

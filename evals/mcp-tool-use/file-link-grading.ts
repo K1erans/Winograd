@@ -26,16 +26,19 @@ export const FileLinksExpect = Schema.Struct({
 /** Resolves `.` and `..` segments, which the file system resolves when the client opens the path. */
 const normalizeAbsolutePath = (path: string) => {
   const segments: Array<string> = [];
+
   for (const segment of path.split("/")) {
     if (segment === "..") segments.pop();
     else if (segment !== "" && segment !== ".") segments.push(segment);
   }
+
   return `/${segments.join("/")}`;
 };
 
 /** Mobile opens these in a preview at the literal path, with no workspace lookup. */
 const opensAsPreview = (path: string) => {
   const extension = path.slice(path.lastIndexOf(".")).toLowerCase();
+
   return (
     extension === ".pdf" ||
     mediaMimeTypeFromExtension(extension) !== null ||
@@ -47,6 +50,7 @@ const opensAsPreview = (path: string) => {
 const uniqueBasename = (name: string, entries: ReadonlyArray<{ readonly path: string }>) => {
   const basenames = entries.map((entry) => entry.path.split("/").at(-1) ?? "");
   const exact = basenames.filter((basename) => basename === name).length;
+
   return (
     exact === 1 ||
     (exact === 0 &&
@@ -68,6 +72,7 @@ export const fileLinkPills = (
   // A link whose label names its own file renders as one pill, so code in that label is no pill.
   // Fenced blocks render as code, never as pills.
   const prose = finalText.replace(/```[\s\S]*?(?:```|$)/g, "");
+
   const withoutFileLabels = prose.replace(
     /\[([^\]\n]*)\]\(([^)\s]+)\)/g,
     (link, label: string, href: string) =>
@@ -75,6 +80,7 @@ export const fileLinkPills = (
         ? `[](${href})`
         : link,
   );
+
   const sources = [
     // A link written inside inline code renders as code.
     ...extractMarkdownLinkHrefs(prose.replace(/`[^`\n]+`/g, "")),
@@ -82,18 +88,23 @@ export const fileLinkPills = (
       (span) => inlineCodeFilePathCandidate(span) ?? [],
     ),
   ];
+
   return [...new Set(sources)].flatMap((source) => {
     const target = resolveMarkdownFileLinkTarget(source, cwd);
+
     if (target === null) return [];
     const path = normalizeAbsolutePath(splitFilePathPosition(target).path);
+
     // System paths such as /usr/bin/node are not what these cases test; the workspace always is.
     if (!path.startsWith(`${cwd}/`) && !/^\/(?:home|Users)\//.test(path)) return [];
     const relative = parseMarkdownFileLink(source)?.path ?? path;
+
     const entries = files.flatMap((file) =>
       file.startsWith(`${cwd}/`)
         ? [{ path: file.slice(cwd.length + 1), kind: "file" as const }]
         : [],
     );
+
     const works =
       files.some((file) => file === path || file.startsWith(`${path}/`)) ||
       (!relative.startsWith("/") &&
@@ -102,6 +113,7 @@ export const fileLinkPills = (
         (needsWorkspaceBasenameLookup(relative)
           ? uniqueBasename(relative, entries)
           : pickWorkspaceLinkMatch(relative, cwd, entries) !== null));
+
     return [{ source, path, works }];
   });
 };
@@ -116,6 +128,7 @@ export const gradeFileLinks = (
   const pills = cwd === undefined ? [] : fileLinkPills(finalText ?? "", cwd, worldFiles);
   const broken = pills.filter((pill) => !pill.works).map((pill) => pill.source);
   const working = pills.length - broken.length;
+
   return [
     {
       check: `fileLinks none broken${broken.length ? `: ${broken.join(", ")}` : ""}`,

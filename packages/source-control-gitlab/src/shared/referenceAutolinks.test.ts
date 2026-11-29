@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { gitLabReferenceAutolinks } from "./referenceAutolinks.ts";
 
 const repositoryUrl = "https://gitlab.com/team/apps/web";
+
 const linked = (text: string) =>
   gitLabReferenceAutolinks(text, repositoryUrl).map(({ label, url, kind }) => [label, url, kind]);
 

@@ -1,3 +1,5 @@
+import { Predicate } from "effect";
+
 const legacyFailures = {
   subscription_sharing_v2_user_not_eligible: {
     message:
@@ -33,6 +35,7 @@ const legacyFailures = {
     message: "ChatGPT is temporarily unavailable. Try again shortly.",
   },
 } as const;
+
 const failures = {
   invalid_encrypted_content: {
     message:
@@ -53,43 +56,47 @@ const failures = {
       "ChatGPT could not authorize this connection. Check the client and sharing permissions.",
   },
 };
+
 const usageLimitCodes = new Set<string>([
   "subscription_sharing_usage_limit_exceeded",
   "subscription_sharing_workplace_individual_usage_limit_exceeded",
 ]);
 
-function unwrapError(value: unknown): unknown {
-  if (typeof value === "string") {
+function unwrapError<Value>(value: Value): unknown {
+  if (Predicate.isString(value)) {
     try {
       value = JSON.parse(value);
     } catch {
       return value;
     }
   }
-  return typeof value === "object" && value !== null && "error" in value ? value.error : value;
+
+  return Predicate.isObjectOrArray(value) && "error" in value ? value.error : value;
 }
 
 function isManagedCode(value: unknown): value is keyof typeof failures {
-  return typeof value === "string" && Object.hasOwn(failures, value);
+  return Predicate.isString(value) && Object.hasOwn(failures, value);
 }
 
-function sharingCode(value: unknown) {
+function sharingCode<Value>(value: Value) {
   const error = unwrapError(value);
-  const code = typeof error === "object" && error !== null && "code" in error ? error.code : error;
+  const code = Predicate.isObjectOrArray(error) && "code" in error ? error.code : error;
+
   return isManagedCode(code) ? code : undefined;
 }
 
-export function classifyCodexManagedError(value: unknown) {
+export function classifyCodexManagedError<Value>(value: Value) {
   const error = unwrapError(value);
-  const messages =
-    typeof error === "string"
-      ? [error]
-      : typeof error === "object" && error !== null
-        ? [
-            "message" in error ? error.message : null,
-            "additionalDetails" in error ? error.additionalDetails : null,
-          ].filter((message): message is string => typeof message === "string")
-        : [];
+
+  const messages = Predicate.isString(error)
+    ? [error]
+    : Predicate.isObjectOrArray(error)
+      ? [
+          "message" in error ? error.message : null,
+          "additionalDetails" in error ? error.additionalDetails : null,
+        ].filter((message): message is string => Predicate.isString(message))
+      : [];
+
   const code =
     sharingCode(error) ??
     messages.map(sharingCode).find((code) => code !== undefined) ??
@@ -99,9 +106,11 @@ export function classifyCodexManagedError(value: unknown) {
     )
       ? "subscription_sharing_usage_limit_exceeded"
       : undefined);
+
   if (code === undefined) return undefined;
   const failure = { ...failures[code], code, usageLimit: usageLimitCodes.has(code) };
   const text = messages.join(" ");
+
   if (code === "subscription_sharing_unsupported_capability") {
     if (text.includes("tool 'namespace'"))
       return {
@@ -109,6 +118,7 @@ export function classifyCodexManagedError(value: unknown) {
         message:
           "Codex sent a tool namespace that ChatGPT sharing does not support. Use another provider for this request.",
       };
+
     if (text.includes("additional_tools"))
       return {
         ...failure,
@@ -116,5 +126,6 @@ export function classifyCodexManagedError(value: unknown) {
           "Codex sent an input item that ChatGPT sharing does not support. Use another provider for this request.",
       };
   }
+
   return failure;
 }

@@ -1,7 +1,7 @@
 import * as NodeAssert from "node:assert/strict";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { createOpencodeClient, type OpencodeClient } from "@opencode-ai/sdk/v2";
+import { createOpencodeClient } from "@opencode-ai/sdk/v2";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -10,6 +10,7 @@ import * as Queue from "effect/Queue";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
+import { Match } from "effect";
 
 const layerTest = OpenCodeRuntime.layer.pipe(
   Layer.provide(OpenCodeServerLedger.layerTest),
@@ -22,11 +23,13 @@ it.layer(layerTest)("OpenCodeRuntime inventory", (it) => {
       const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
       const started = yield* Queue.make<void>();
       const aborted = yield* Queue.make<string>();
+
       const client = createOpencodeClient({
         baseUrl: "http://opencode.test",
         fetch: Object.assign(
           (input: string | Request | URL) => {
             const request = input instanceof Request ? input : new Request(input.toString());
+
             return new Promise<Response>((_resolve, reject) => {
               request.signal.addEventListener(
                 "abort",
@@ -60,6 +63,7 @@ it.layer(layerTest)("OpenCodeRuntime inventory", (it) => {
     Effect.gen(function* () {
       const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
       const requests: Request[] = [];
+
       const client = createOpencodeClient({
         baseUrl: "http://opencode.test",
         directory: "/workspace/project",
@@ -68,25 +72,27 @@ it.layer(layerTest)("OpenCodeRuntime inventory", (it) => {
             const request = input instanceof Request ? input : new Request(input.toString());
             requests.push(request);
             const route = new URL(request.url).pathname;
+
             return Response.json(
-              route === "/provider"
-                ? { connected: ["openai"], all: [], default: {} }
-                : route === "/command"
-                  ? [
-                      {
-                        name: "review",
-                        description: "Review changes",
-                        source: "command",
-                        hints: ["$ARGUMENTS"],
-                        template: "private native template",
-                      },
-                    ]
-                  : [],
+              Match.value(route).pipe(
+                Match.when("/provider", () => ({ connected: ["openai"], all: [], default: {} })),
+                Match.when("/command", () => [
+                  {
+                    name: "review",
+                    description: "Review changes",
+                    source: "command",
+                    hints: ["$ARGUMENTS"],
+                    template: "private native template",
+                  },
+                ]),
+                Match.orElse(() => []),
+              ),
             );
           },
           { preconnect: () => undefined },
         ),
       });
+
       const inventory = yield* runtime.loadOpenCodeInventory(client);
       NodeAssert.deepEqual(inventory.commands, [
         {
@@ -96,9 +102,11 @@ it.layer(layerTest)("OpenCodeRuntime inventory", (it) => {
           hints: ["$ARGUMENTS"],
         },
       ]);
+
       const commandRequest = requests.find(
         (request) => new URL(request.url).pathname === "/command",
       );
+
       NodeAssert.ok(commandRequest);
       NodeAssert.equal(
         new URL(commandRequest.url).searchParams.get("directory") ??
@@ -111,22 +119,26 @@ it.layer(layerTest)("OpenCodeRuntime inventory", (it) => {
   it.effect("keeps provider inventory when agent discovery fails", () =>
     Effect.gen(function* () {
       const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
-      const client = {
-        provider: {
-          list: () =>
-            Promise.resolve({
-              data: {
-                connected: ["openai"],
-                all: [],
-                default: {},
-              },
-            }),
-        },
-        app: {
-          agents: () => Promise.reject(new Error("agents endpoint unavailable")),
-          skills: () => Promise.resolve({ data: [] }),
-        },
-      } as unknown as OpencodeClient;
+
+      const client = createOpencodeClient({
+        baseUrl: "http://opencode.test",
+        throwOnError: true,
+        fetch: Object.assign(
+          async (input: string | Request | URL) => {
+            const request = input instanceof Request ? input : new Request(input.toString());
+            const route = new URL(request.url).pathname;
+
+            if (route === "/agent") {
+              throw new Error("agents endpoint unavailable");
+            }
+
+            return Response.json(
+              route === "/provider" ? { connected: ["openai"], all: [], default: {} } : [],
+            );
+          },
+          { preconnect: () => undefined },
+        ),
+      });
 
       const inventory = yield* runtime.loadOpenCodeInventory(client);
 

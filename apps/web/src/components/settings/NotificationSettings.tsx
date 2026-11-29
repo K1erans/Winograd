@@ -12,6 +12,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { Predicate } from "effect";
 
 export function NotificationSettings() {
   const searchableSetting = useSearchableSetting();
@@ -44,7 +45,9 @@ export function NotificationSettings() {
             )
               return;
             setPermissionMessage(null);
+
             if (hasNotificationSound(value)) unlockNotificationAudio();
+
             if (hasDesktopNotifications(value)) {
               if (typeof Notification === "undefined" || !window.isSecureContext) {
                 setPermissionMessage(
@@ -52,28 +55,35 @@ export function NotificationSettings() {
                     "Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.",
                   ),
                 );
+
                 return;
               }
+
               setRequesting(true);
               const permission = await settlePromise(() => Notification.requestPermission());
               setRequesting(false);
-              if (permission._tag === "Failure") {
+
+              if (Predicate.isTagged(permission, "Failure")) {
                 setPermissionMessage(
                   gt(
                     "Notifications are unavailable in this browser. Sound only is still available.",
                   ),
                 );
+
                 return;
               }
+
               if (permission.value !== "granted") {
                 setPermissionMessage(
                   gt(
                     "Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.",
                   ),
                 );
+
                 return;
               }
             }
+
             updateSettings({ notificationMode: value });
           }}
         >

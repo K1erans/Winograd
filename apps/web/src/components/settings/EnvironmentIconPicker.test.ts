@@ -3,7 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { resolveEnvironmentIconPickerLock } from "./EnvironmentIconPicker";
 
-const config = { environment: { capabilities: {} } } as unknown as ServerConfig;
+// SAFETY: the lock reads only environment capabilities, which this partial config provides.
+const config = { environment: { capabilities: {} } } as ServerConfig;
 
 describe("resolveEnvironmentIconPickerLock", () => {
   it("waits for a settings grant before allowing changes", () => {

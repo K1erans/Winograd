@@ -37,10 +37,15 @@ export function resolveBackgroundThreadRequest(
   },
 ): Pick<BackgroundThreadSnapshot, "request" | "requestId"> {
   const ownRequestId = thread.source.pendingRuntimeRequest?.id ?? null;
+
   if (thread.hasPendingApprovals) return { request: "approval", requestId: ownRequestId };
+
   if (thread.pendingSubagentRequest === "approval") return { request: "approval", requestId: null };
+
   if (thread.hasPendingUserInput) return { request: "input", requestId: ownRequestId };
+
   if (thread.pendingSubagentRequest === "user_input") return { request: "input", requestId: null };
+
   return { request: null, requestId: null };
 }
 
@@ -54,6 +59,7 @@ export function resolveBackgroundThreadRunStatus(thread: {
   >;
 }): OrchestrationV2RunStatus | null {
   const status = thread.latestRun?.status ?? null;
+
   if (
     status === "completed" &&
     (thread.source.latestRunStopRequested === true ||
@@ -62,6 +68,7 @@ export function resolveBackgroundThreadRunStatus(thread: {
   ) {
     return null;
   }
+
   return status;
 }
 
@@ -74,6 +81,11 @@ interface BackgroundThreadMemoryEntry {
 
 export type BackgroundThreadMemory = ReadonlyMap<string, BackgroundThreadMemoryEntry>;
 
+type BackgroundThreadAnnouncementResult = {
+  readonly memory: BackgroundThreadMemory;
+  readonly announcement: string | null;
+};
+
 /**
  * Only live environments supply threads. First sightings establish a silent baseline
  * so opening the app or reconnecting does not read out every thread.
@@ -83,9 +95,10 @@ export function nextBackgroundThreadAnnouncement(
   threads: ReadonlyArray<BackgroundThreadSnapshot>,
   openThreadKey: string | null,
   resolve: MessageResolver = m,
-): { readonly memory: BackgroundThreadMemory; readonly announcement: string | null } {
+): BackgroundThreadAnnouncementResult {
   const memory = new Map<string, BackgroundThreadMemoryEntry>();
   const announcements: string[] = [];
+
   for (const thread of threads) {
     const before = previous.get(thread.key);
     const outcome = runOutcomeText(thread.runStatus, resolve);
@@ -95,7 +108,9 @@ export function nextBackgroundThreadAnnouncement(
       requestId: thread.requestId,
       settledRunId: settled ? thread.runId : (before?.settledRunId ?? null),
     });
+
     if (before === undefined || thread.key === openThreadKey || thread.snoozed) continue;
+
     if (
       thread.request !== null &&
       (thread.request !== before.request || thread.requestId !== before.requestId)
@@ -109,16 +124,19 @@ export function nextBackgroundThreadAnnouncement(
         ),
       );
     }
+
     // While another run still works, the latest run's ending (a queued message
     // cancelled before it started) isn't the thread finishing. The shell then
     // only reports the latest run, so the working run's own ending stays quiet.
     const anotherRunWorking = thread.activeRunId !== null && thread.activeRunId !== thread.runId;
+
     if (outcome !== null && thread.runId !== before.settledRunId && !anotherRunWorking) {
       announcements.push(
         resolve(msg("{status}: {title}", { status: outcome, title: thread.title })),
       );
     }
   }
+
   return {
     memory,
     announcement: announcements.length === 0 ? null : announcements.join(". "),

@@ -8,7 +8,7 @@ import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
-import { makeGhProcess } from "./gitHubCliProcess.ts";
+import { createGhProcess } from "./gitHubCliProcess.ts";
 
 function spawnedBusAddress(input: {
   readonly platform?: NodeJS.Platform;
@@ -20,6 +20,7 @@ function spawnedBusAddress(input: {
   readonly unreadable?: string;
 }) {
   const files = input.files ?? {};
+
   const denied = (path: string, method: string) =>
     Effect.fail(
       PlatformError.systemError({
@@ -29,10 +30,13 @@ function spawnedBusAddress(input: {
         pathOrDescriptor: path,
       }),
     );
+
   const envs: Array<NodeJS.ProcessEnv | undefined> = [];
+
   const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (spawn) =>
     Effect.sync(() => {
       envs.push(spawn.env);
+
       return {
         exitCode: ChildProcessSpawner.ExitCode(0),
         stdout: "",
@@ -41,17 +45,21 @@ function spawnedBusAddress(input: {
         stderrTruncated: false,
       };
     });
+
   return Effect.gen(function* () {
-    const gh = yield* makeGhProcess;
-    yield* gh.run({
-      operation: "test",
-      command: "gh",
-      args: ["auth", "status"],
-      cwd: "/",
-      ...(input.spawnAddress === undefined
-        ? {}
-        : { env: { DBUS_SESSION_BUS_ADDRESS: input.spawnAddress } }),
-    });
+    const gh = yield* createGhProcess;
+    yield* gh.run(
+      input.spawnAddress === undefined
+        ? { operation: "test", command: "gh", args: ["auth", "status"], cwd: "/" }
+        : {
+            operation: "test",
+            command: "gh",
+            args: ["auth", "status"],
+            cwd: "/",
+            env: { DBUS_SESSION_BUS_ADDRESS: input.spawnAddress },
+          },
+    );
+
     return envs[0]?.DBUS_SESSION_BUS_ADDRESS;
   }).pipe(
     Effect.provide(

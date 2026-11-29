@@ -4,12 +4,19 @@ import * as NodePath from "node:path";
 
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { createState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const REPLY = "The screenshot is a blue frame.";
+
+const decodeStartedThread = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
+);
+
 // A 320x180 blue PNG.
 const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAIAAABqhmJGAAABk0lEQVR42u3TAQkAAAzDsGm53fu8jusYBKKg0MweUCoSgIEBAwMGBgMDBgYMDBgYDAwYGDAwGBgwMGBgwMBgYMDAgIEBA4OBAQMDBgYDAwYGDAwYGAwMGBgwMGBgMDBgYMDAYGDAwICBAQODgQEDAwYGA6sABgYMDBgYDAwYGDAwYGAwMGBgwMBgYMDAgIEBA4OBAQMDBgYMDAYGDAwYGAwMGBgwMGBgMDBgYMDAgIHBwICBAQODgQEDAwYGDAwGBgwMGBgMDBgYMDBgYDAwYGDAwICBwcCAgQEDg4EBAwMGBgwMBgYMDBgYMDAYGDAwYGAwMGBgwMCAgcHAgIEBAwMGBgMDBgYMDAYGDAwYGDAwGBgwMGBgMDBgYMDAgIHBwICBAQMDBgYDAwYGDAwGBgwMGBgwMBgYMDBgYMDAYGDAwICBwcCAgQEDAwYGAwMGBgwMBlYBDAwYGDAwGBgwMGBgwMBgYMDAgIHBwICBAQMDBgYDAwYGDAwYGAwMGBgwMBgYMDBgYMDAYGDAwICBAQNDtwcYFke/eepCNQAAAABJRU5ErkJggg==";
@@ -82,6 +89,7 @@ test(
       enabled: true,
       config: { source: "local", commandPath: process.execPath, commandArgs: [script] },
     };
+
     try {
       await NodeFSP.writeFile(settingsPath, JSON.stringify(settings));
       // The settings watcher registers the agent asynchronously; start once the server lists it.
@@ -90,18 +98,23 @@ test(
           const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
           yield* client.subscribeServerConfig({}).pipe(
             Stream.filter((event) =>
-              (event.type === "snapshot"
-                ? event.config.providers
-                : event.type === "providerStatuses"
-                  ? event.payload.providers
-                  : []
-              ).some((provider) => provider.instanceId === "pending-read-agent"),
+              Match.value(event)
+                .pipe(
+                  Match.when({ type: "snapshot" }, (snapshot) => snapshot.config.providers),
+                  Match.when(
+                    { type: "providerStatuses" },
+                    (statuses) => statuses.payload.providers,
+                  ),
+                  Match.orElse(() => []),
+                )
+                .some((provider) => provider.instanceId === "pending-read-agent"),
             ),
             Stream.runHead,
           );
         }).pipe(Effect.scoped),
       );
-      const { cli } = makeState(T3_HOME);
+      const { cli } = createState(T3_HOME);
+
       const started = await runPromise(
         cli([
           "thread",
@@ -117,7 +130,8 @@ test(
           "--json",
         ]),
       );
-      const { threadId } = JSON.parse(started.stdout) as { threadId: string };
+
+      const { threadId } = decodeStartedThread(started.stdout);
 
       await t3.open({ threadId });
       await screen.getByText("Read demo/later.png", { exact: true }).waitFor({ timeout: 60_000 });

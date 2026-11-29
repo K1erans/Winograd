@@ -1,12 +1,17 @@
 import {
+  type AuthEnvironmentScope,
   BUILT_IN_BROWSER_PROFILES,
   DEFAULT_BROWSER_PROFILE_ID,
   DEFAULT_PREVIEW_APPEARANCE,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
   EnvironmentId,
   FILL_PREVIEW_VIEWPORT,
+  type PreviewAnnotationScreenshot,
+  type PreviewSessionSnapshot,
+  type PreviewViewportSetting,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Data from "effect/Data";
 import { type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -16,32 +21,44 @@ import { act, render } from "../../../test/render";
 
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
-const mocks = vi.hoisted(() => ({
-  navigate: vi.fn(async (_tabId: string, _url: string): Promise<void> => undefined),
-  rememberPreviewUrl: vi.fn(),
-  readPreparedConnection: vi.fn(() => ({ httpBaseUrl: "http://172.25.85.75:3773" })),
-  readEnvironmentScope: vi.fn((_environmentId?: unknown, _scope?: unknown) => true),
-  setAnnotationSendEnabled: vi.fn(async (_tabId: string, _enabled: boolean): Promise<void> => {}),
-  cancelPickElement: vi.fn(async (_tabId: string) => undefined),
-  openPictureInPicture: vi.fn(async (_tabId: string): Promise<void> => undefined),
-  closePictureInPicture: vi.fn(async (_tabId: string): Promise<void> => undefined),
-  pickElement: vi.fn(),
-  addPreviewAnnotation: vi.fn(),
-  addImage: vi.fn(),
-  pictureInPicture: false,
-  showEmptyState: false,
-  idleServerTab: false,
-  idleDesktopTab: false,
-  idleDesktopOverlay: false,
-  loading: false,
-  nativeServerTab: false,
-  streamedServerTab: false,
-  serverEpoch: null as string | null,
-  servers: [] as PreviewableServer[],
-  recordingTabIds: new Set<string>(),
-  recordingRuntimeTabId: null as string | null,
-  recordVisitForThread: vi.fn(),
-}));
+const mocks = vi.hoisted(() => {
+  interface NullableMockState {
+    serverEpoch: string | null;
+    recordingRuntimeTabId: string | null;
+  }
+
+  const nullable: NullableMockState = { serverEpoch: null, recordingRuntimeTabId: null };
+  const servers: PreviewableServer[] = [];
+
+  return {
+    navigate: vi.fn(async (_tabId: string, _url: string): Promise<void> => undefined),
+    rememberPreviewUrl: vi.fn(),
+    readPreparedConnection: vi.fn(() => ({ httpBaseUrl: "http://172.25.85.75:3773" })),
+    readEnvironmentScope: vi.fn(
+      (_environmentId?: EnvironmentId | null, _scope?: AuthEnvironmentScope) => true,
+    ),
+    setAnnotationSendEnabled: vi.fn(async (_tabId: string, _enabled: boolean): Promise<void> => {}),
+    cancelPickElement: vi.fn(async (_tabId: string) => undefined),
+    openPictureInPicture: vi.fn(async (_tabId: string): Promise<void> => undefined),
+    closePictureInPicture: vi.fn(async (_tabId: string): Promise<void> => undefined),
+    pickElement: vi.fn(),
+    addPreviewAnnotation: vi.fn(),
+    addImage: vi.fn(),
+    pictureInPicture: false,
+    showEmptyState: false,
+    idleServerTab: false,
+    idleDesktopTab: false,
+    idleDesktopOverlay: false,
+    loading: false,
+    nativeServerTab: false,
+    streamedServerTab: false,
+    serverEpoch: nullable.serverEpoch,
+    servers,
+    recordingTabIds: new Set<string>(),
+    recordingRuntimeTabId: nullable.recordingRuntimeTabId,
+    recordVisitForThread: vi.fn(),
+  };
+});
 
 const STUB_BROWSER_DEFAULTS = {
   viewport: FILL_PREVIEW_VIEWPORT,
@@ -55,6 +72,7 @@ const STUB_BROWSER_DEFAULTS = {
 // The desktop bridge only exists inside Electron; the view reads it once at import.
 vi.mock(import("./previewBridge"), async (original) => ({
   ...(await original()),
+  // SAFETY: PreviewView only calls the bridge methods stubbed here.
   previewBridge: {
     navigate: mocks.navigate,
     pickElement: mocks.pickElement,
@@ -81,87 +99,103 @@ vi.mock(import("./previewBridge"), async (original) => ({
     onFindResult: vi.fn(() => () => undefined),
   } as never,
 }));
+
 vi.mock(import("~/browserHistoryStore"), async (original) => ({
   ...(await original()),
   recordVisitForThread: mocks.recordVisitForThread,
 }));
+
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
+  // SAFETY: the view only reads httpBaseUrl from the prepared connection.
   readPreparedConnection: mocks.readPreparedConnection as never,
   readEnvironmentScope: mocks.readEnvironmentScope,
   useEnvironmentScope: mocks.readEnvironmentScope,
 }));
+
 vi.mock(import("~/browser/browserDefaults"), async (original) => ({
   ...(await original()),
   useBrowserDefaults: () => STUB_BROWSER_DEFAULTS,
   getBrowserDefaults: () => STUB_BROWSER_DEFAULTS,
 }));
-vi.mock(import("~/previewStateStore"), async (original) => ({
-  ...(await original()),
-  rememberPreviewUrl: mocks.rememberPreviewUrl,
-  useThreadPreviewState: (() => ({
-    activeTabId: "tab-1",
-    serverEpoch: mocks.serverEpoch,
-    desktopByTabId: {
-      "tab-1": {
-        hasWebContents: true,
-        navStatus: mocks.idleDesktopOverlay
-          ? { _tag: "Idle" }
-          : { _tag: "Success", url: "http://example.com/", title: "Example" },
-        canGoBack: false,
-        canGoForward: false,
-        loading: mocks.loading,
-        zoomFactor: 1,
-        pictureInPicture: mocks.pictureInPicture,
-        colorScheme: "system",
-        audioMuted: false,
-        audible: false,
-        controller: "none",
+
+vi.mock(import("~/previewStateStore"), async (original) => {
+  const Data = await import("effect/Data");
+  const NavStatus = Data.taggedEnum<PreviewSessionSnapshot["navStatus"]>();
+
+  return {
+    ...(await original()),
+    rememberPreviewUrl: mocks.rememberPreviewUrl,
+    // SAFETY: the view only reads the preview state fields this stub fills in.
+    useThreadPreviewState: (() => ({
+      activeTabId: "tab-1",
+      serverEpoch: mocks.serverEpoch,
+      desktopByTabId: {
+        "tab-1": {
+          hasWebContents: true,
+          navStatus: mocks.idleDesktopOverlay
+            ? NavStatus.Idle()
+            : NavStatus.Success({ url: "http://example.com/", title: "Example" }),
+          canGoBack: false,
+          canGoForward: false,
+          loading: mocks.loading,
+          zoomFactor: 1,
+          pictureInPicture: mocks.pictureInPicture,
+          colorScheme: "system",
+          audioMuted: false,
+          audible: false,
+          controller: "none",
+        },
       },
-    },
-    recentlySeenUrls: [],
-    sessions: mocks.showEmptyState
-      ? {}
-      : mocks.idleServerTab || mocks.idleDesktopTab
-        ? {
-            "tab-1": {
-              threadId: "thread-1",
-              tabId: "tab-1",
-              runtime: mocks.idleDesktopTab ? "desktop" : "server",
-              navStatus: { _tag: "Idle" },
-              canGoBack: false,
-              canGoForward: false,
-              updatedAt: "2026-07-13T00:00:00.000Z",
+      recentlySeenUrls: [],
+      sessions: mocks.showEmptyState
+        ? {}
+        : mocks.idleServerTab || mocks.idleDesktopTab
+          ? {
+              "tab-1": {
+                threadId: "thread-1",
+                tabId: "tab-1",
+                runtime: mocks.idleDesktopTab ? "desktop" : "server",
+                navStatus: NavStatus.Idle(),
+                canGoBack: false,
+                canGoForward: false,
+                updatedAt: "2026-07-13T00:00:00.000Z",
+              },
+            }
+          : {
+              "tab-1": {
+                threadId: "thread-1",
+                tabId: "tab-1",
+                runtime: mocks.nativeServerTab || mocks.streamedServerTab ? "server" : "desktop",
+                navStatus: NavStatus.Success({ url: "http://example.com/", title: "Example" }),
+                canGoBack: false,
+                canGoForward: false,
+                updatedAt: "2026-07-13T00:00:00.000Z",
+              },
             },
-          }
-        : {
-            "tab-1": {
-              threadId: "thread-1",
-              tabId: "tab-1",
-              runtime: mocks.nativeServerTab || mocks.streamedServerTab ? "server" : "desktop",
-              navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
-              canGoBack: false,
-              canGoForward: false,
-              updatedAt: "2026-07-13T00:00:00.000Z",
-            },
-          },
-  })) as never,
-}));
+    })) as never,
+  };
+});
+
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
+  // SAFETY: the view only reads the environment label.
   useEnvironment: (() => ({ label: "WSL" })) as never,
   useEnvironmentHttpBaseUrl: () => "http://172.25.85.75:3773",
   usePrimaryEnvironmentId: () => null,
 }));
+
 vi.mock(import("~/browser/browserRecording"), async (original) => ({
   ...(await original()),
   findActiveBrowserRecordingRuntimeTabId: () => mocks.recordingRuntimeTabId,
   useActiveBrowserRecordingTabIds: () => mocks.recordingTabIds,
 }));
+
 vi.mock(import("./useDiscoveredLocalServers"), async (original) => ({
   ...(await original()),
   useDiscoveredLocalServers: () => mocks.servers,
 }));
+
 vi.mock(import("./usePreviewSession"), async (original) => ({
   ...(await original()),
   usePreviewSession: () => {},
@@ -173,9 +207,11 @@ vi.mock(import("~/browser/previewRuntime"), async (original) => ({
 }));
 
 vi.mock(import("~/browser/browserViewportActions"), { spy: true });
+
 // The real surface opens a preview stream to the server; only its box matters here.
 vi.mock(import("~/browser/ServerBrowserSurface"), async (original) => ({
   ...(await original()),
+  // SAFETY: the view only passes className to the surface, which this stub renders.
   ServerBrowserSurface: ((props: { className?: string }) => (
     <div data-testid="server-browser-surface" className={props.className} />
   )) as never,
@@ -195,6 +231,7 @@ const TEST_THREAD_REF = {
   environmentId: EnvironmentId.make("environment-1"),
   threadId: ThreadId.make("thread-1"),
 } as const;
+
 const TEST_RUNTIME_TAB_ID = previewRuntimeTabId(TEST_THREAD_REF, null, "tab-1");
 
 function view(onSendAnnotation?: ComponentProps<typeof PreviewView>["onSendAnnotation"]) {
@@ -208,7 +245,7 @@ function view(onSendAnnotation?: ComponentProps<typeof PreviewView>["onSendAnnot
   );
 }
 
-function annotation(id: string, screenshot: unknown = null) {
+function annotation(id: string, screenshot: PreviewAnnotationScreenshot | null = null) {
   return {
     id,
     pageUrl: "https://example.com/dashboard",
@@ -302,6 +339,7 @@ describe("PreviewView", () => {
       bubbles: true,
       cancelable: true,
     });
+
     Object.defineProperty(enter, "keyCode", { value: 229 });
     act(() => {
       input.element().dispatchEvent(enter);
@@ -330,7 +368,7 @@ describe("PreviewView", () => {
     expect(mocks.setAnnotationSendEnabled).toHaveBeenLastCalledWith(TEST_RUNTIME_TAB_ID, true);
 
     mocks.readEnvironmentScope.mockImplementation(
-      (environmentId?: unknown) => environmentId !== TEST_THREAD_REF.environmentId,
+      (environmentId?: EnvironmentId | null) => environmentId !== TEST_THREAD_REF.environmentId,
     );
     await screen.rerender(view(onSendAnnotation));
     expect(mocks.setAnnotationSendEnabled).toHaveBeenLastCalledWith(TEST_RUNTIME_TAB_ID, false);
@@ -350,12 +388,14 @@ describe("PreviewView", () => {
 
   it("still sends annotation text when the picked element's crop is malformed", async () => {
     setup();
+
     const picked = annotation("annotation-2", {
       dataUrl: "data:image/png;base64,%%%",
       width: 10,
       height: 10,
       cropRect: { x: 0, y: 0, width: 10, height: 10 },
     });
+
     const onSendAnnotation = vi.fn();
     mocks.pickElement.mockResolvedValue({ annotation: picked, submission: "send" });
     await using _screen = await render(view(onSendAnnotation));
@@ -402,10 +442,12 @@ describe("PreviewView", () => {
     await userEvent.click(page.getByRole("button", { name: "Preview menu" }));
     await userEvent.click(page.getByRole("menuitem", { name: "Show device toolbar" }));
 
-    expect(commitBrowserViewportChange).toHaveBeenCalledWith(expect.anything(), {
-      _tag: "freeform",
-      ...resolveResponsiveBrowserViewportSize(rect, 1),
-    });
+    expect(commitBrowserViewportChange).toHaveBeenCalledWith(
+      expect.anything(),
+      Data.taggedEnum<PreviewViewportSetting>().freeform(
+        resolveResponsiveBrowserViewportSize(rect, 1),
+      ),
+    );
   });
 
   it("focuses and selects the address from forwarded desktop actions only while visible", async () => {
@@ -417,10 +459,12 @@ describe("PreviewView", () => {
       else delete window.desktopBridge;
     });
     const listeners = new Set<(action: string) => void>();
+    // SAFETY: the view only uses getWindowZoomFactor and onMenuAction from the desktop bridge.
     window.desktopBridge = {
       getWindowZoomFactor: () => 1,
       onMenuAction: (listener: (action: string) => void) => {
         listeners.add(listener);
+
         return () => {
           listeners.delete(listener);
         };
@@ -428,7 +472,9 @@ describe("PreviewView", () => {
     } as NonNullable<typeof window.desktopBridge>;
     await using screen = await render(view());
     const address = page.getByRole("textbox");
+    // SAFETY: the address bar textbox is an <input>.
     const input = address.element() as HTMLInputElement;
+
     const forward = () =>
       act(() => {
         listeners.forEach((listener) => listener("preview.focusUrl"));
@@ -459,6 +505,7 @@ describe("PreviewView", () => {
     act(() => dispatchPreviewAction("focus-url"));
     await expect.element(address).toHaveFocus();
 
+    // SAFETY: the address bar textbox is an <input>.
     (address.element() as HTMLInputElement).blur();
     await expect.element(address).not.toHaveFocus();
     act(() => dispatchPreviewAction("focus-url"));
@@ -467,9 +514,11 @@ describe("PreviewView", () => {
 
   it("does not reopen find when the user returns to a tab they left with find open", async () => {
     setup();
+
     const tabView = (tabId: string) => (
       <PreviewView threadRef={TEST_THREAD_REF} tabId={tabId} visible />
     );
+
     await using screen = await render(tabView("tab-1"));
     const findBar = page.getByRole("search", { name: "Find in page" });
 

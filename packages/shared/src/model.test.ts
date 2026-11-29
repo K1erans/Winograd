@@ -56,6 +56,7 @@ describe("descriptor helpers", () => {
 
   it("dispatches an old Ultracode effort as Extra High with the Ultracode toggle", () => {
     const legacy = [{ id: "effort", value: "ultracode" }];
+
     const descriptors = getProviderOptionDescriptors({
       caps: createModelCapabilities({
         optionDescriptors: [
@@ -85,6 +86,7 @@ describe("descriptor helpers", () => {
       { id: "reasoningEffort", value: "high" },
       { id: "fastMode", value: true },
     ]);
+
     const reordered = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
       { id: "fastMode", value: true },
       { id: "reasoningEffort", value: "high" },
@@ -105,6 +107,7 @@ describe("descriptor helpers", () => {
 
   it("keeps the options when the current model is picked again", () => {
     const codex = ProviderInstanceId.make("codex");
+
     const current = createModelSelection(codex, "gpt-5.4", [
       { id: "reasoningEffort", value: "high" },
     ]);
@@ -196,6 +199,7 @@ describe("readCustomModelEntries", () => {
 describe("provider-reported option display", () => {
   const selection = createModelSelection(ProviderInstanceId.make("opencode"), "ling");
   const reported = { ...selection, options: [{ id: "variant", value: "default" }] };
+
   const descriptor = {
     id: "variant",
     label: "Reasoning",
@@ -250,6 +254,7 @@ describe("provider-reported option display", () => {
       options: [{ id: DEFAULT_VARIANT_CHOICE_ID, label: "Default" }, ...descriptor.options],
       currentValue: DEFAULT_VARIANT_CHOICE_ID,
     };
+
     expect(getProviderOptionCurrentValue(withDefault, selection)).toBe(DEFAULT_VARIANT_CHOICE_ID);
     expect(getProviderOptionCurrentLabel(withDefault, selection)).toBe("Default");
     expect(

@@ -36,6 +36,7 @@ type PullRequestBodyTableCell = {
 // `.` stops at the `\r` of a CRLF body, which is how GitHub stores one written in its web editor.
 // The marker is the whole run, so a line that is no fence is given up on in one pass.
 const FENCE_PATTERN = /^\s{0,3}(`{3,}(?!`)|~{3,}(?!~))(.*)\r?$/u;
+
 /**
  * How far a `<video>` tag may reach for its closing tag. Real embeds are one to three lines,
  * and the bound keeps an unclosed tag from making each one rescan the rest of the body.
@@ -62,18 +63,21 @@ const TABLE_START_PATTERN = /^\s*<table\b/iu;
 const TABLE_END_PATTERN = /<\/table>\s*$/iu;
 const TABLE_OPEN_PATTERN = /<table\b/giu;
 const TABLE_CLOSE_PATTERN = /<\/table\s*>/giu;
+
 /**
  * Quoted attribute values may hold `>`. The alternatives start on disjoint characters and an
  * unquoted run stops at the next `<`, so a run of unterminated tags stays linear.
  */
 const TABLE_STRUCTURE_TAG_PATTERN =
   /<(\/?)(table|thead|tbody|tfoot|tr|td|th)\b((?:[^<>"']|"[^"]*"|'[^']*')*)>/giu;
+
 /** Rows are laid out independently, so a spanning cell would shift the cells after it. */
 const CELL_SPAN_PATTERN = /\b(?:col|row)span\b/iu;
 
 function webUrl(url: string): URL | null {
   try {
     const parsed = new URL(url);
+
     return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed : null;
   } catch {
     return null;
@@ -86,17 +90,22 @@ function attachmentFromLine(
   const trimmed = line.trim();
   const link = MARKDOWN_LINK_PATTERN.exec(trimmed);
   const url = link?.[2] ?? BARE_URL_PATTERN.exec(trimmed)?.[1];
+
   if (url === undefined) return null;
   // Only the path names the file: `report?file=demo.mp4` is a page, not a video.
   const path = webUrl(url)?.pathname;
+
   if (path === undefined) return null;
+
   const media = VIDEO_EXTENSION_PATTERN.test(path)
     ? "video"
     : IMAGE_EXTENSION_PATTERN.test(path)
       ? "image"
       : sourceControlClients.mediaUrl(url)?.kind;
+
   if (media === undefined) return null;
   const label = link?.[1]?.trim();
+
   return label ? { url, media, label } : { url, media };
 }
 
@@ -110,13 +119,18 @@ export function makePullRequestMediaKindAtom(
     Atom.make(
       Effect.promise(async (signal) => {
         if (url === null) return null;
+
         try {
           const response = await fetchMedia(url, { headers: { Range: "bytes=0-0" }, signal });
           void response.body?.cancel().catch(() => undefined);
+
           if (!response.ok) return null;
           const type = response.headers.get("content-type")?.trim().toLowerCase();
+
           if (type?.startsWith("image/")) return "image" as const;
+
           if (type?.startsWith("video/")) return "video" as const;
+
           return null;
         } catch {
           return null;
@@ -139,12 +153,15 @@ function tableRows(html: string, htmlOffset: number): TableRows | null {
   let opened = false;
   let closed = false;
   let cursor = 0;
+
   for (const match of html.matchAll(TABLE_STRUCTURE_TAG_PATTERN)) {
     const closing = match[1] === "/";
     const tag = match[2]!.toLowerCase();
+
     if (cell !== null) {
       if (!closing || tag !== cell.tag) return null;
       const content = html.slice(cell.contentStart, match.index);
+
       // Indented HTML would render as a code block once the cell is markdown on its own.
       if (content.split("\n").some((line) => INDENTED_CODE_PATTERN.test(line) && line.trim()))
         return null;
@@ -156,12 +173,14 @@ function tableRows(html: string, htmlOffset: number): TableRows | null {
     } else {
       if (html.slice(cursor, match.index).trim().length > 0) return null;
       const tableOpen = opened && !closed;
+
       if (tag === "table") {
         if (closing ? !tableOpen || row !== null : opened) return null;
         opened = true;
         closed = closing;
       } else if (tag === "tr") {
         if (!tableOpen || closing === (row === null)) return null;
+
         if (closing) rows.push(row!);
         row = closing ? null : [];
       } else if (tag === "td" || tag === "th") {
@@ -171,10 +190,18 @@ function tableRows(html: string, htmlOffset: number): TableRows | null {
         return null;
       }
     }
+
     cursor = match.index + match[0].length;
   }
+
   if (!closed || html.slice(cursor).trim().length > 0) return null;
+
   return rows.filter((cells) => cells.length > 0);
+}
+
+interface MediaTableMatch {
+  end: number;
+  rows: TableRows | null;
 }
 
 /**
@@ -185,23 +212,28 @@ function mediaTableAt(
   lines: ReadonlyArray<string>,
   start: number,
   startOffset: number,
-): { end: number; rows: TableRows | null } {
+): MediaTableMatch {
   const lastCandidate = Math.min(start + TABLE_MAX_LINES, lines.length) - 1;
   let depth = 0;
   let end = start;
+
   for (; ; end += 1) {
     const line = lines[end]!;
     depth +=
       (line.match(TABLE_OPEN_PATTERN)?.length ?? 0) -
       (line.match(TABLE_CLOSE_PATTERN)?.length ?? 0);
+
     if (depth <= 0 || end === lastCandidate) break;
   }
+
   if (depth !== 0 || !TABLE_END_PATTERN.test(lines[end]!)) return { end, rows: null };
   // Lifting attachment links out of a table's cells would tear the table apart.
   const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset);
+
   const hasMedia = rows?.some((cells) =>
     cells.some((cell) => cell.segments.some((segment) => segment.kind === "attachment")),
   );
+
   return { end, rows: hasMedia ? rows : null };
 }
 
@@ -214,6 +246,7 @@ function withDefinitions(
   definitions: string,
 ): PullRequestBodySegment {
   if (segment.kind === "attachment") return segment;
+
   if (segment.kind === "table") {
     return {
       ...segment,
@@ -225,8 +258,10 @@ function withDefinitions(
       ),
     };
   }
+
   if (!segment.text.includes("[")) return segment;
   const bomLength = segment.sourceOffset === 0 && segment.text.startsWith("\uFEFF") ? 1 : 0;
+
   return {
     ...segment,
     text: definitions + segment.text.slice(bomLength),
@@ -245,6 +280,7 @@ const DEFINITIONS_MAX_ADDED_LENGTH = 256 * 1024;
 
 function segmentsWithReferences(segments: ReadonlyArray<PullRequestBodySegment>): number {
   let count = 0;
+
   for (const segment of segments) {
     if (segment.kind === "markdown") count += segment.text.includes("[") ? 1 : 0;
     else if (segment.kind === "table") {
@@ -252,6 +288,7 @@ function segmentsWithReferences(segments: ReadonlyArray<PullRequestBodySegment>)
         for (const cell of cells) count += segmentsWithReferences(cell.segments);
     }
   }
+
   return count;
 }
 
@@ -262,13 +299,17 @@ export function splitPullRequestBody(
   const segments = splitBodyAt(body, 0);
   // One markdown segment is the whole body, which resolves its own references.
   const whole = segments.length === 1 && segments[0]!.kind === "markdown";
+
   if (whole || !body.includes("]:")) return segments;
   const definitions = findDefinitions(body);
+
   if (definitions.length === 0) return segments;
   const leading = `${definitions.join("\n")}\n\n`;
+
   // Past the budget the body renders as one document: its media stays links, its references resolve.
   if (leading.length * segmentsWithReferences(segments) > DEFINITIONS_MAX_ADDED_LENGTH) {
     const text = body.replace(/^(?:\r?\n)+/u, "");
+
     return [
       {
         id: "markdown:0",
@@ -278,6 +319,7 @@ export function splitPullRequestBody(
       },
     ];
   }
+
   return segments.map((segment) => withDefinitions(segment, leading));
 }
 
@@ -295,6 +337,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     const text = joined.replace(/^(?:\r?\n)+/u, "");
     const sourceOffset = markdownStart + joined.length - text.length;
     markdown.length = 0;
+
     if (text.trim().length > 0) {
       segments.push({
         id: `markdown:${segments.length}`,
@@ -308,18 +351,23 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   const lines = body.split("\n");
   let tableScannedThrough = -1;
   let lineStart = baseOffset;
+
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
     const line = lines[index]!;
+
     if (markdown.length === 0) markdownStart = lineStart;
     const fenceMatch = FENCE_PATTERN.exec(line);
+
     // ```` ```npm test``` ```` is a code span, not an opener that would flip every later fence.
     // A span that runs past this line is left an opener, so its lines stay out of media.
     const isInlineCode =
       openFence === null &&
       fenceMatch?.[1]![0] === "`" &&
       (fenceMatch[2]!.match(/`+/gu) ?? []).some((run) => run.length === fenceMatch[1]!.length);
+
     if (fenceMatch !== null && !isInlineCode) {
       const fence = fenceMatch[1]!;
+
       // A fence closes only on the same marker, at least as long as the one that opened it,
       // and with nothing after it: `~~~` cannot end a ``` block, and ```` ```ts ```` is an
       // info string opening a nested fence, not a close. Under a fence opened at the margin, an
@@ -330,14 +378,17 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
         fence.length >= openFence.marker.length &&
         fenceMatch[2]!.trim().length === 0 &&
         !(openFence.flushLeft && INDENTED_CODE_PATTERN.test(line));
+
       if (openFence === null) {
         openFence = { marker: fence, flushLeft: line.startsWith(fence) };
       } else if (closes) {
         openFence = null;
       }
+
       markdown.push(line);
       continue;
     }
+
     if (openFence !== null || INDENTED_CODE_PATTERN.test(line)) {
       markdown.push(line);
       continue;
@@ -346,15 +397,18 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(line)) {
       const table = mediaTableAt(lines, index, lineStart);
       tableScannedThrough = table.end;
+
       if (table.rows !== null) {
         flushMarkdown();
         segments.push({ id: `table:${segments.length}`, kind: "table", rows: table.rows });
+
         for (; index < table.end; index += 1) lineStart += lines[index]!.length + 1;
         continue;
       }
     }
 
     const bareAttachment = attachmentFromLine(line);
+
     if (bareAttachment !== null) {
       flushMarkdown();
       segments.push({ id: `attachment:${segments.length}`, kind: "attachment", ...bareAttachment });
@@ -365,14 +419,18 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       markdown.push(line);
       continue;
     }
+
     const lastCandidate = Math.min(index + VIDEO_TAG_MAX_LINES, lines.length) - 1;
     let cursor = index;
+
     while (cursor < lastCandidate && !VIDEO_TAG_CLOSE_PATTERN.test(lines[cursor]!)) {
       cursor += 1;
     }
+
     const source = VIDEO_TAG_END_PATTERN.test(lines[cursor]!)
       ? VIDEO_TAG_SRC_PATTERN.exec(lines.slice(index, cursor + 1).join("\n"))?.[1]
       : undefined;
+
     if (source !== undefined && webUrl(source) !== null) {
       flushMarkdown();
       segments.push({
@@ -382,6 +440,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
 
         media: "video",
       });
+
       for (; index < cursor; index += 1) lineStart += lines[index]!.length + 1;
     } else {
       // Unclosed, or nothing linkable in it: prose. Only this line is consumed, so the
@@ -391,8 +450,10 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   }
 
   flushMarkdown();
+
   return segments;
 }
+
 let githubEmojiByAlias: ReadonlyMap<string, string> | undefined;
 const githubEmojiAlias = /:([a-z\d_+-]+)(?=:)/gu;
 
@@ -405,26 +466,32 @@ export function githubEmojiAliases(
       .split("\n")
       .map((line) => {
         const space = line.indexOf(" ");
+
         return [line.slice(0, space), line.slice(space + 1)] as const;
       }),
   );
   const found: { index: number; text: string; emoji: string }[] = [];
   let end = 0;
+
   for (const match of text.matchAll(githubEmojiAlias)) {
     const emoji = githubEmojiByAlias.get(match[1]!);
+
     if (emoji === undefined || match.index < end) continue;
     end = match.index + match[0].length + 1;
     found.push({ index: match.index, text: `${match[0]}:`, emoji });
   }
+
   return found;
 }
 
 export function expandGithubEmojiAliases(text: string): string {
   let expanded = "";
   let start = 0;
+
   for (const alias of githubEmojiAliases(text)) {
     expanded += text.slice(start, alias.index) + alias.emoji;
     start = alias.index + alias.text.length;
   }
+
   return start === 0 ? text : expanded + text.slice(start);
 }

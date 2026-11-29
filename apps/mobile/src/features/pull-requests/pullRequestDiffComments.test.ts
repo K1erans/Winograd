@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { PullRequestReviewThread } from "@t3tools/contracts";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
 import { annotatePullRequestDiff, reviewPositionLabel } from "./pullRequestDiffComments";
+
 const data: NativeReviewDiffData = {
   rows: [
     { kind: "file", id: "header", fileId: "f", filePath: "a.ts" },
@@ -14,6 +15,7 @@ const data: NativeReviewDiffData = {
   additions: 1,
   deletions: 1,
 };
+
 const thread: PullRequestReviewThread = {
   id: "t",
   path: "a.ts",
@@ -23,6 +25,7 @@ const thread: PullRequestReviewThread = {
   isOutdated: false,
   comments: [],
 };
+
 describe("PR comments in continuous native diffs", () => {
   it("returns unannotated data unchanged without reading or indexing rows", () => {
     const unannotated = {
@@ -31,6 +34,7 @@ describe("PR comments in continuous native diffs", () => {
         throw new Error("Empty annotation must not read rows");
       },
     };
+
     expect(annotatePullRequestDiff(unannotated, [], [], undefined)).toBe(unannotated);
     expect(annotatePullRequestDiff(data, [], [], undefined).rows).toBe(data.rows);
   });
@@ -42,6 +46,7 @@ describe("PR comments in continuous native diffs", () => {
       [],
       "abc",
     );
+
     expect(annotated.rows.map((row) => row.id)).toEqual([
       "header",
       "old",
@@ -69,6 +74,7 @@ describe("PR comments in continuous native diffs", () => {
       ],
       "new",
     );
+
     expect(annotated.rows).toEqual(data.rows);
   });
   it("supports file-level threads and current private drafts without changing code IDs", () => {
@@ -87,6 +93,7 @@ describe("PR comments in continuous native diffs", () => {
       ],
       "abc",
     );
+
     expect(annotated.rows.map((row) => row.id)).toEqual([
       "header",
       "discussion:t",
@@ -106,6 +113,7 @@ describe("PR comments in continuous native diffs", () => {
       [],
       "abc",
     );
+
     expect(
       annotated.rows
         .filter((row) => row.kind === "comment")
@@ -114,6 +122,7 @@ describe("PR comments in continuous native diffs", () => {
   });
   it("uses the old line number for left-side context when the line numbers differ", () => {
     const position = { kind: "context" as const, side: "left" as const, oldLine: 7, newLine: 8 };
+
     const annotated = annotatePullRequestDiff(
       {
         ...data,
@@ -126,6 +135,7 @@ describe("PR comments in continuous native diffs", () => {
       [{ id: "left", path: "a.ts", position, headSha: "abc", code: "", body: "Feedback" }],
       "abc",
     );
+
     expect(annotated.rows.at(-1)?.id).toBe("draft:left");
     expect(reviewPositionLabel(position)).toBe("Old line 7");
   });

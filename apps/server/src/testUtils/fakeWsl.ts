@@ -24,14 +24,17 @@ export const makeFakeWslHost = Effect.gen(function* () {
     )
     .pipe(Effect.orDie);
   yield* fileSystem.chmod(wslpath, 0o755).pipe(Effect.orDie);
+
   const environment = {
     ...HostProcess.Environment.defaultValue(),
     PATH: `${binDir}:${HostProcess.Environment.defaultValue().PATH ?? ""}`,
   };
+
   const underWsl = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Environment, environment),
     );
+
   return { mountRoot, underWsl };
 });

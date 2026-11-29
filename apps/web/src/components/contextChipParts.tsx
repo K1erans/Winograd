@@ -1,4 +1,9 @@
-import type { EnvironmentId, PullRequestContextMetadata } from "@t3tools/contracts";
+import {
+  AssetResource,
+  type EnvironmentId,
+  type PullRequestContextMetadata,
+} from "@t3tools/contracts";
+import { Predicate } from "effect";
 import { useGT } from "gt-react";
 import { CircleDashedIcon, FilmIcon, ImageIcon } from "lucide-react";
 import {
@@ -22,6 +27,8 @@ import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "./ui/popove
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { usePullRequestPreviewTarget } from "~/lib/openPullRequestLink";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+
+const AttachmentAssetResource = AssetResource.members[3];
 
 export const PULL_REQUEST_CHIP_KINDS = {
   open: "pr-open",
@@ -51,7 +58,9 @@ export function ContextChipShell({
       <ContextChipLabel>{label}</ContextChipLabel>
     </ContextChip>
   );
+
   if (!tooltip) return chip;
+
   return <SharedTooltipTrigger render={chip} label={tooltip} className="whitespace-pre-wrap" />;
 }
 
@@ -66,6 +75,7 @@ export function ContextChipPopover(props: {
   children: ReactNode;
 }) {
   const gt = useGT();
+
   return (
     <Popover>
       <PopoverTrigger
@@ -73,6 +83,7 @@ export function ContextChipPopover(props: {
           <ContextChip
             kind={props.kind}
             style={
+              // SAFETY: React forwards custom properties; CSSProperties just has no key for them.
               props.accent
                 ? ({ "--context-chip-accent": props.accent } as CSSProperties)
                 : undefined
@@ -105,9 +116,12 @@ export function PullRequestChip(props: {
 }) {
   const gt = useGT();
   const previewTarget = usePullRequestPreviewTarget(props.environmentId, props.metadata.url);
+
   const displayState =
     props.metadata.state === "open" && props.metadata.isDraft ? "draft" : props.metadata.state;
+
   const StateIcon = PULL_REQUEST_STATE_PRESENTATION[displayState].Icon;
+
   const button = (
     <ContextChip
       kind={props.kind}
@@ -125,6 +139,7 @@ export function PullRequestChip(props: {
       <ContextChipLabel>{props.label}</ContextChipLabel>
     </ContextChip>
   );
+
   if (previewTarget !== null) {
     return (
       <PullRequestLinkPreview
@@ -136,6 +151,7 @@ export function PullRequestChip(props: {
       />
     );
   }
+
   return (
     <SharedTooltipTrigger
       render={button}
@@ -165,6 +181,7 @@ export function ImageChipButton({
   onPreviewError?: (() => void) | undefined;
 }) {
   const gt = useGT();
+
   return (
     <ContextChip
       kind="image"
@@ -217,18 +234,22 @@ export function FileChip(props: {
 }) {
   if (props.svgPreview && !props.unresolved) return <SvgFileChip {...props} />;
   const content = <FileChipContent {...props} />;
+
   const state = props.unresolved
     ? ("unresolved" as const)
     : props.error
       ? ("invalid" as const)
       : null;
-  const attributes = {
+
+  const baseAttributes = {
     kind: props.isVideo ? "video" : (documentChipKindForFileName(props.name) ?? "file"),
-    ...(state ? { state } : {}),
     "aria-label": [props.accessibleLabel, props.suffix].filter(Boolean).join(", "),
     "data-markdown-copy": props.copyMarkdown,
     "data-context-unresolved": props.unresolved ? "true" : undefined,
   } as const;
+
+  const attributes = state ? { ...baseAttributes, state } : baseAttributes;
+
   return (
     <SharedTooltipTrigger
       render={
@@ -256,37 +277,46 @@ function SvgFileChip(props: ComponentProps<typeof FileChip>) {
   const preview = props.svgPreview;
   const [local, setLocal] = useState<{ file: Blob; url: string }>();
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string>();
+
   const asset = useAssetUrlState(
     preview?.file ? null : (preview?.environmentId ?? null),
     preview?.attachmentId
-      ? {
-          _tag: "attachment",
-          attachmentId: preview.attachmentId,
-          fileName: props.name,
-          mimeType: "image/svg+xml",
-          disposition: "inline",
-        }
+      ? AttachmentAssetResource.make(
+          {
+            attachmentId: preview.attachmentId,
+            fileName: props.name,
+            mimeType: "image/svg+xml",
+            disposition: "inline",
+          },
+          { disableChecks: true },
+        )
       : null,
   );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates an object URL for the local SVG file and revokes it on cleanup
   useEffect(() => {
     const file = preview?.file;
+
     if (!file) return;
     const url = URL.createObjectURL(file);
     // oxlint-disable-next-line react/set-state-in-effect -- Publish a Blob URL with its cleanup registered.
     setLocal({ file, url });
+
     return () => URL.revokeObjectURL(url);
   }, [preview?.file]);
+
   const url = preview?.file
     ? local?.file === preview.file
       ? local.url
       : undefined
-    : asset._tag === "Success"
+    : Predicate.isTagged(asset, "Success")
       ? asset.url
       : undefined;
+
   if (url !== undefined && failedPreviewUrl === url) {
     return <FileChip {...props} svgPreview={undefined} />;
   }
+
   return (
     <SharedTooltipTrigger
       render={
@@ -339,6 +369,7 @@ function FileChipContent(props: {
 
 export function UnresolvedChip(props: { label: string; tooltip: string; copyMarkdown?: string }) {
   const gt = useGT();
+
   return (
     <ContextChipShell
       icon={<CircleDashedIcon />}

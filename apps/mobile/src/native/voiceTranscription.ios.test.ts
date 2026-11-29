@@ -1,13 +1,20 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vite-plus/test";
 
 import { VoiceInputController, VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import { resetVoiceInputGlobalsForTests } from "../../../../packages/client-runtime/src/voice-input/controller";
 
-const mocks = vi.hoisted(() => ({
+interface VoiceTranscriptionMocks {
+  readonly isAvailable: Mock<() => boolean>;
+  readonly prepare: Mock<(locale: string) => Promise<string | null>>;
+  readonly transcribe: Mock<(uri: string, locale: string) => Promise<string>>;
+  preferredLanguages: ReadonlyArray<string>;
+}
+
+const mocks = vi.hoisted((): VoiceTranscriptionMocks => ({
   isAvailable: vi.fn<() => boolean>(),
   prepare: vi.fn<(locale: string) => Promise<string | null>>(),
   transcribe: vi.fn<(uri: string, locale: string) => Promise<string>>(),
-  preferredLanguages: [] as unknown,
+  preferredLanguages: [],
 }));
 
 // iOS exposes the user's ordered Language & Region list through NSUserDefaults.
@@ -37,13 +44,15 @@ function useLanguages(preferred: ReadonlyArray<string>, appLocale: string) {
 /** Prepares and transcribes one recording, resolving with the error when either step fails. */
 async function transcribeOnce(signal = new AbortController().signal) {
   const transcriber = (await getLocalVoiceTranscriber())!;
+
   return transcriber
     .prepare({ signal })
     .then(async (prepared) => {
       const text = await prepared.transcribe("file:///voice.m4a", { signal });
+
       return { text, locale: prepared.locale };
     })
-    .catch((error: unknown) => error);
+    .catch((cause: unknown) => cause);
 }
 
 /** Drives one on-device dictation through the controller the composer uses. */
@@ -54,9 +63,11 @@ function createDictation() {
     record: vi.fn(),
     stop: vi.fn(async () => {}),
   };
+
   const commits: string[] = [];
   const deleted: string[] = [];
   const ended = Promise.withResolvers<void>();
+
   const controller = new VoiceInputController({
     recorder,
     getTranscriber: () => ({
@@ -77,6 +88,7 @@ function createDictation() {
       if (state.phase === "idle" || state.phase === "error") ended.resolve();
     },
   });
+
   return { controller, recorder, commits, deleted, ended: ended.promise };
 }
 
@@ -117,6 +129,7 @@ describe("getLocalVoiceTranscriber", () => {
     useLanguages(preferred, "en-US");
     mocks.prepare.mockImplementation(async (candidate) => {
       if (!supported.includes(candidate)) return null;
+
       return candidate;
     });
 
@@ -142,12 +155,14 @@ describe("getLocalVoiceTranscriber", () => {
       const nativePrepare = Promise.withResolvers<string | null>();
       mocks.prepare.mockImplementation(() => {
         entered.resolve();
+
         return nativePrepare.promise;
       });
       const controller = new AbortController();
       const result = transcribeOnce(controller.signal);
 
       await entered.promise;
+
       if (failure === "cancellation") {
         controller.abort();
         nativePrepare.resolve(null);
@@ -190,12 +205,15 @@ describe("getLocalVoiceTranscriber", () => {
 
       let finishing: Promise<void> | undefined;
       const cancelled = ending === "cancel" || ending === "cancel after stop";
+
       if (ending.endsWith("after stop")) finishing = dictation.controller.stop();
+
       if (cancelled) {
         dictation.controller.cancel();
       } else {
         nativePrepare.reject(Object.assign(new Error("download failed"), { code: "Network" }));
       }
+
       await finishing;
       await dictation.ended;
 
@@ -224,14 +242,16 @@ describe("getLocalVoiceTranscriber", () => {
     const transcription = Promise.withResolvers<string>();
     mocks.transcribe.mockImplementation(() => {
       entered.resolve();
+
       return transcription.promise;
     });
     const controller = new AbortController();
     const options = { signal: controller.signal };
     const prepared = await (await getLocalVoiceTranscriber())!.prepare(options);
+
     const result = prepared
       .transcribe("file:///voice.m4a", options)
-      .catch((error: unknown) => error);
+      .catch((cause: unknown) => cause);
 
     await entered.promise;
     controller.abort();

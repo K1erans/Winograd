@@ -13,6 +13,7 @@ export type AutoSettleDaysFieldProps = Pick<
 
 export function AutoSettleDaysField(props: AutoSettleDaysFieldProps) {
   const gt = useGT();
+
   return (
     <NumberField
       {...props}

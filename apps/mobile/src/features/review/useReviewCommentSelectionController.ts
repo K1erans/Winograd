@@ -35,6 +35,7 @@ export function useReviewCommentSelectionController(input: {
   const messages = useMessages();
   const navigation = useNavigation();
   const [sheetId] = useState(nextReviewSheetId);
+
   // Scoping the selection to this sheet, thread, section and diff drops it when the sheet
   // reopens, either changes, or a section comes back with different lines.
   const scope = reviewCommentSelectionScope(
@@ -47,7 +48,9 @@ export function useReviewCommentSelectionController(input: {
           content: selectedSection.source?.diffHash ?? selectedSection.diff,
         },
   );
+
   const { target: activeCommentTarget, pending: pendingRange } = useReviewCommentSelection(scope);
+
   const hasRangeTarget =
     activeCommentTarget !== null && activeCommentTarget.startIndex !== activeCommentTarget.endIndex;
 
@@ -67,6 +70,7 @@ export function useReviewCommentSelectionController(input: {
         getSelectedReviewCommentLines(activeCommentTarget),
         Arr.filterMap((line) => {
           const rowId = nativeReviewDiffData.rowIdByCommentLineId.get(line.id);
+
           return rowId ? Result.succeed(rowId) : Result.failVoid;
         }),
       )
@@ -99,11 +103,13 @@ export function useReviewCommentSelectionController(input: {
     }
 
     const { rowId, gesture } = event.nativeEvent;
+
     if (!rowId) {
       return;
     }
 
     const target = nativeReviewDiffData.commentTargetsByRowId.get(rowId);
+
     if (!target) {
       return;
     }
@@ -117,6 +123,7 @@ export function useReviewCommentSelectionController(input: {
         lineIndex: target.lineIndex,
         rowId,
       });
+
       return;
     }
 
@@ -125,6 +132,7 @@ export function useReviewCommentSelectionController(input: {
         scope,
         buildReviewCommentTarget(pendingRange, pendingRange.lineIndex, target.lineIndex),
       );
+
       return;
     }
 

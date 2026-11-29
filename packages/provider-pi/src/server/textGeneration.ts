@@ -14,11 +14,12 @@ import {
 import { parseGenericCliVersion } from "@t3tools/provider-core/server/snapshotProbe";
 import type { PiSettings } from "../settings.ts";
 
-import { makePiRpcConnection, piRecordField, piRecordString, resolvePiModelSlug } from "./rpc.ts";
+import { createPiRpcConnection, piRecordField, piRecordString, resolvePiModelSlug } from "./rpc.ts";
 import { buildPiRpcLaunch, resolvePiLaunchArgs } from "./mcpInjection.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import { isPiThinkingLevel } from "./modelCapabilities.ts";
 import { runPiVersionCommand } from "./status.ts";
+import { Predicate } from "effect";
 
 const PI_TIMEOUT_MS = 180_000;
 
@@ -28,12 +29,13 @@ const isTextGenerationError = Schema.is(TextGenerationError);
 // credentials, so only a leading HTTP status reaches the error detail.
 const piTurnErrorDetail = (errorMessage: string | undefined) => {
   const status = errorMessage?.match(/^([45]\d\d)\b/)?.[1];
+
   return status === undefined
     ? "Pi could not generate text: the model provider reported an error."
     : `Pi could not generate text: the model provider returned HTTP ${status}.`;
 };
 
-export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* (
+export const createPiTextGeneration = Effect.fn("createPiTextGeneration")(function* (
   piSettings: PiSettings,
   environment: NodeJS.ProcessEnv = process.env,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
@@ -44,15 +46,18 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
     function* (request) {
       const { operation, cwd, prompt, modelSelection } = request;
       const thinking = getModelSelectionStringOptionValue(modelSelection, "thinking");
+
       if (thinking !== undefined && isPiThinkingLevel(thinking)) {
         const output = yield* runPiVersionCommand(piSettings, environment, cwd).pipe(
           Effect.timeoutOption(4_000),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
+
         const version =
           Option.isSome(output) && output.value.code === 0
             ? parseGenericCliVersion(`${output.value.stdout}\n${output.value.stderr}`)
             : null;
+
         const broken =
           version === null
             ? "Winograd could not determine the Pi version. Update Pi and try again."
@@ -61,18 +66,21 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
                 version,
                 advisory: yield* compatibility(ProviderDriverKind.make("pi"), version),
               });
+
         if (broken !== undefined) {
           return yield* new TextGenerationError({ operation, detail: broken });
         }
       }
 
       const resolvedLaunchArgs = resolvePiLaunchArgs(piSettings.launchArgs);
+
       if (!resolvedLaunchArgs.ok) {
         return yield* new TextGenerationError({
           operation,
           detail: resolvedLaunchArgs.message,
         });
       }
+
       const launch = buildPiRpcLaunch({
         launchArgs: resolvedLaunchArgs.args,
         environment,
@@ -84,7 +92,8 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
         // Background naming/content helpers must never mutate the workspace.
         disableTools: true,
       });
-      const connection = yield* makePiRpcConnection({
+
+      const connection = yield* createPiRpcConnection({
         command: piSettings.binaryPath || "pi",
         args: launch.args,
         cwd,
@@ -96,19 +105,22 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
         const inventory = yield* connection
           .request({ type: "get_available_models" })
           .pipe(Effect.orElseSucceed(() => undefined));
+
         const parsed = resolvePiModelSlug(modelSelection.model, piRecordField(inventory, "models"));
+
         if (parsed === null) {
           return yield* new TextGenerationError({
             operation,
             detail: `Pi model '${modelSelection.model}' must use provider/model format.`,
           });
         }
+
         yield* connection
           .request({ type: "set_model", provider: parsed.provider, modelId: parsed.modelId })
           .pipe(
             // Model discovery loads extensions that this background helper disables.
             Effect.mapError((error) =>
-              error._tag === "PiRpcError" && error.operation === "set_model"
+              Predicate.isTagged(error, "PiRpcError") && error.operation === "set_model"
                 ? new TextGenerationError({
                     operation,
                     detail:
@@ -138,8 +150,10 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
       yield* Effect.gen(function* () {
         while (true) {
           const event = yield* Queue.take(connection.events);
+
           if (event["type"] === "agent_settled") return;
           const message = event["message"];
+
           if (event["type"] === "message_end" && piRecordString(message, "role") === "assistant") {
             turnError =
               piRecordString(message, "stopReason") === "error"
@@ -148,26 +162,27 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
           }
         }
       });
+
       if (turnError !== undefined) {
         return yield* new TextGenerationError({ operation, detail: turnError });
       }
+
       const data = yield* connection.request({ type: "get_last_assistant_text" });
-      const text =
-        typeof data === "object" &&
-        data !== null &&
-        typeof (data as { text?: unknown }).text === "string"
-          ? (data as { text: string }).text.trim()
-          : "";
+
+      const text = (piRecordString(data, "text") ?? "").trim();
+
       if (!text) {
         return yield* new TextGenerationError({
           operation,
           detail: "Pi returned empty output.",
         });
       }
+
       return yield* TextGenerationOperations.decodeJsonReply(request, "Pi", text);
     },
     (effect, request) => {
       const { operation } = request;
+
       return effect.pipe(
         Effect.timeoutOption(PI_TIMEOUT_MS),
         Effect.flatMap(

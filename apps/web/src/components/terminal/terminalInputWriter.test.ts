@@ -10,12 +10,15 @@ const fitsWrite = (data: string) => isWriteInput({ threadId: "t", terminalId: "d
 /** A `send` whose calls stay pending until the test settles them. */
 function heldSend() {
   type Framing = Pick<TerminalWriteInput, "bracketedPaste" | "plainWrite">;
+
   const sent: Array<{
     readonly chunk: string;
     readonly framing: Framing | undefined;
     readonly settle: (ok: boolean) => void;
   }> = [];
+
   const waiters: Array<{ readonly count: number; readonly resolve: () => void }> = [];
+
   return {
     sent,
     chunks: () => sent.map(({ chunk }) => chunk),
@@ -28,6 +31,7 @@ function heldSend() {
     send: (chunk: string, framing?: Framing) =>
       new Promise<boolean>((settle) => {
         sent.push({ chunk, framing, settle });
+
         for (const waiter of waiters) if (sent.length >= waiter.count) waiter.resolve();
       }),
   };
@@ -35,6 +39,7 @@ function heldSend() {
 
 describe("createTerminalInputWriter", () => {
   const line = '  {"file":"src/日本語.ts","message":"Review 🧑🏽‍💻 café changes"},\n';
+
   const paste = (length: number) =>
     line.repeat(Math.ceil(length / line.length)).slice(0, length - 1) + "\n";
 
@@ -43,6 +48,7 @@ describe("createTerminalInputWriter", () => {
     const sent: string[] = [];
     await createTerminalInputWriter()(data, async (chunk) => {
       sent.push(chunk);
+
       return true;
     });
 
@@ -88,6 +94,7 @@ describe("createTerminalInputWriter", () => {
     const large = "p".repeat(70_000);
     const pasted = write(large, send);
     const after = write("after", send);
+
     // Finishing newer sends first must not let queued input overtake the oldest write.
     for (let index = inputs.length - 1; index > 0; index--) sent[index]!.settle(true);
     await Promise.all(smallWrites.slice(1));
@@ -131,10 +138,13 @@ describe("createTerminalInputWriter", () => {
   it("closes an opening chunk whose acknowledgement was lost without retrying payload", async () => {
     const sent: string[] = [];
     const write = createTerminalInputWriter();
+
     const send = async (chunk: string) => {
       sent.push(chunk);
+
       return chunk === "\x1b[201~" || chunk === "after";
     };
+
     const large = `\x1b[200~${"p".repeat(70_000)}\x1b[201~`;
     await write(large, send);
     await write("after", send);
@@ -145,14 +155,19 @@ describe("createTerminalInputWriter", () => {
     const sent: string[] = [];
     const interrupted = vi.fn();
     const write = createTerminalInputWriter();
+
     const send = async (chunk: string) => {
       sent.push(chunk);
+
       return false;
     };
+
     const recover = async () => {
       sent.push("\x1b[201~");
+
       return false;
     };
+
     const large = `\x1b[200~${"p".repeat(70_000)}\x1b[201~`;
     await write(large, send, recover, interrupted);
     await write("after", send, recover, interrupted);

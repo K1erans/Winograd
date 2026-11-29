@@ -10,19 +10,25 @@ import { ElectronHttpExecutor } from "electron-updater/out/electronHttpExecutor.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 type DownloadOptions = Parameters<ElectronHttpExecutor["download"]>[2];
+
 type FakeRequest = NodeEvents.EventEmitter & { abort: () => void };
 
 // electron-updater is CommonJS, so a spy goes on the module object its require() returns.
+// SAFETY: require("node:fs") returns the node:fs module object.
 const fsModule = NodeModule.createRequire(import.meta.url)("node:fs") as typeof NodeFS;
 const openForReading = fsModule.createReadStream;
+
 // electron-updater's own dependency, which apps/desktop does not declare.
+// SAFETY: builder-util-runtime exports both classes with these constructor shapes.
 const { CancellationToken, CancellationError } = NodeModule.createRequire(
   NodeModule.createRequire(import.meta.url).resolve("electron-updater"),
 )("builder-util-runtime") as {
   CancellationToken: new () => DownloadOptions["cancellationToken"];
   CancellationError: new () => Error;
 };
+
 const RELEASE = "hello world";
+
 // Larger than a file stream's buffer, so its "drain" marks a write of it as committed to disk.
 const PREFIX = "a".repeat(1 << 20);
 const LARGE_RELEASE = `${PREFIX}world`;
@@ -36,6 +42,7 @@ function startRequest() {
   // Electron's net.ClientRequest emits these as soon as the request body is sent, before any response.
   request.emit("finish");
   request.emit("close");
+
   return { request, response, reject };
 }
 
@@ -54,30 +61,41 @@ function startDownload(onDisk: string, release = RELEASE) {
     request.on("response", callback);
     requestCount++;
     created.emit("request", { request, headers: options.headers });
-    return request as unknown as Electron.ClientRequest;
+
+    // SAFETY: electron-updater uses only the emitter, abort and end members of its request.
+    return request as typeof request & Electron.ClientRequest;
   };
+
   const cancellationToken = new CancellationToken();
   const first = NodeEvents.EventEmitter.once(created, "request");
+
   const result = executor.download(new URL("https://example.com/update.AppImage"), destination, {
     cancellationToken,
     sha512: NodeCrypto.createHash("sha512").update(release).digest("base64"),
   });
+
   // A download that settles instead of sending another request fails the wait with its error.
   const settled = result.then(() => {
     throw new Error("The download finished without another request");
   });
+
   settled.catch(() => {});
+
   const nextRequest = async () => {
     const [request] = await Promise.race([
       NodeEvents.EventEmitter.once(created, "request"),
       settled,
     ]);
+
+    // SAFETY: createRequest emits "request" only with this payload; `settled` never resolves.
     return request as { request: FakeRequest; headers: Record<string, string> };
   };
+
   // The first request answers 200 and writes `body` to the file, then stalls before the end.
   const stallAfterWriting = async (body: string) => {
     const [{ request }] = await first;
     const response = startResponse(request, 200, { "content-length": String(release.length) });
+    // SAFETY: the spied createWriteStream returns the real fs.WriteStream it created.
     const fileOut = createWriteStream.mock.results[0]!.value as NodeFS.WriteStream;
     const committed = NodeEvents.EventEmitter.once(fileOut, "drain");
     response.write(body);
@@ -87,8 +105,10 @@ function startDownload(onDisk: string, release = RELEASE) {
     await vi.advanceTimersByTimeAsync(60_000);
     await closed;
     await vi.advanceTimersByTimeAsync(2_000);
+
     return retry;
   };
+
   return {
     destination,
     first,
@@ -102,6 +122,7 @@ function startDownload(onDisk: string, release = RELEASE) {
         createReadStream.mockImplementationOnce((...args) => {
           const stream = openForReading(...args);
           stream.once("open", () => resolve());
+
           return stream;
         });
       }),
@@ -121,7 +142,9 @@ function startResponse(request: FakeRequest, statusCode: number, headers: Record
     statusMessage: "",
     headers,
   });
+
   request.emit("response", response);
+
   return response;
 }
 
@@ -249,11 +272,13 @@ describe("ElectronHttpExecutor idle timeout", () => {
 
   it("gives up after three retries without resuming from a file it did not write", async () => {
     using download = startDownload("differential output");
+
     for (const backoff of [2_000, 4_000, 8_000]) {
       const retry = download.nextRequest();
       await vi.advanceTimersByTimeAsync(60_000 + backoff);
       expect((await retry).headers.Range).toBeUndefined();
     }
+
     const outcome = expect(download.result).rejects.toThrow("Request timed out");
 
     await vi.advanceTimersByTimeAsync(60_000);

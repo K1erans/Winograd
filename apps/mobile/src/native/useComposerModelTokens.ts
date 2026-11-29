@@ -12,15 +12,19 @@ export function useComposerModelTokens(
     () => new Map(models.map((model) => [model.source, model])),
     [models],
   );
+
   const [confirmed, setConfirmed] = useState(() => ({
     value,
     modelsBySource,
     tokens: collectComposerModelTokens(value, modelsBySource),
   }));
+
   let tokens = confirmed.tokens;
+
   if (confirmed.value !== value || confirmed.modelsBySource !== modelsBySource) {
     tokens = collectComposerModelTokens(value, modelsBySource, confirmed.tokens);
     setConfirmed({ value, modelsBySource, tokens });
   }
+
   return { modelsBySource, modelTokens: tokens };
 }

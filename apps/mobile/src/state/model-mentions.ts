@@ -14,16 +14,21 @@ const emptyModelsAtom = Atom.make(EMPTY_MODELS);
 const modelMentionsAtom = Atom.family((key: string) => {
   const [environmentId, ...sources] = key.split("\n");
   const wanted = new Set(sources);
+
   return Atom.make((get) => {
+    // SAFETY: family keys are built by joining an EnvironmentId with the wanted sources.
     const models = buildEnrichedModelReferences(
       get(serverEnvironment.providersValueAtom(environmentId as EnvironmentId)) ?? [],
       wanted,
     );
+
     const previous = Option.getOrUndefined(get.self<ReadonlyArray<SelectableMarkdownModel>>());
+
     // Provider status pushes do not change a message's chip labels or artwork.
     return previous?.length === models.length &&
       previous.every((model, index) => {
         const next = models[index]!;
+
         return (
           model.source === next.source &&
           model.label === next.label &&
@@ -40,6 +45,7 @@ export function useModelMentions(environmentId: EnvironmentId | undefined, markd
   const sources = [
     ...new Set(collectComposerModelMentions(markdown).map((mention) => mention.source)),
   ].sort();
+
   return useAtomValue(
     environmentId && sources.length
       ? modelMentionsAtom([environmentId, ...sources].join("\n"))

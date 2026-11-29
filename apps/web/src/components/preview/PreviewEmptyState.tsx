@@ -32,6 +32,7 @@ export function PreviewEmptyState({
     environmentId,
     configuredUrls,
   });
+
   const recents = recentEntries.filter((entry) => parseUrl(entry.url) !== null).slice(0, 8);
 
   if (servers.length === 0 && recents.length === 0) {

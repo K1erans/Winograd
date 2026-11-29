@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Net from "@t3tools/shared/Net";
@@ -18,6 +18,9 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import * as SshDeviceHost from "./SshDeviceHost.ts";
+import { Predicate } from "effect";
+
+const ALREADY_EXISTS: PlatformError.SystemErrorTag = "AlreadyExists";
 
 it.effect("preserves installed status after probes and cleans failed agent activation", () =>
   Effect.gen(function* () {
@@ -32,24 +35,30 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     let failForward = true;
     let rejectConfig = true;
     const releases: Array<string | undefined> = [];
+
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
-        if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected command");
+        if (!Predicate.isTagged(command, "StandardCommand"))
+          return yield* Effect.die("Unexpected command");
         const forwarding = command.args.includes("-L");
         (forwarding ? tunnelArgs : commandArgs).push(command.args.map(String));
+
         if (forwarding) tunnelStdins.push(command.options.stdin);
         let output = "";
         let exitCode = 0;
+
         if (forwarding) {
           if (failForward) {
             failForward = false;
+
             return yield* PlatformError.systemError({
-              _tag: "AlreadyExists",
+              _tag: ALREADY_EXISTS,
               module: "ChildProcess",
               method: "spawn",
               description: "Port already bound",
             });
           }
+
           forwards++;
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
@@ -58,13 +67,15 @@ it.effect("preserves installed status after probes and cleans failed agent activ
           );
         } else {
           const stdin = command.options.stdin;
+
           if (
             !stdin ||
-            typeof stdin !== "object" ||
+            Predicate.isString(stdin) ||
             !("stream" in stdin) ||
             !Stream.isStream(stdin.stream)
           )
             return yield* Effect.die("Missing script");
+
           const script = yield* stdin.stream.pipe(
             Stream.decodeText(),
             Stream.runFold(
@@ -72,24 +83,37 @@ it.effect("preserves installed status after probes and cleans failed agent activ
               (a, b) => a + b,
             ),
           );
+
           const mode = /const mode = "([^"]+)"/.exec(script)?.[1] ?? "";
           modes.push(mode);
           owners.push(/const owner = "([^"]+)"/.exec(script)?.[1] ?? "");
-          output = JSON.stringify({
-            nodePath: "/node",
-            platforms: [{ platform: "ios", available: true }],
-            hubPort: 1234,
-            hubToken: "hub-token",
-            helpers: { serveSimAxSettings: null, serveSimCli: null },
-            ...(mode === "agent-start"
-              ? { daemonPort: 1235, token: "fixture", entryPath: "/agent.mjs" }
-              : {}),
-          });
+          output = JSON.stringify(
+            mode === "agent-start"
+              ? {
+                  nodePath: "/node",
+                  platforms: [{ platform: "ios", available: true }],
+                  hubPort: 1234,
+                  hubToken: "hub-token",
+                  helpers: { serveSimAxSettings: null, serveSimCli: null },
+                  daemonPort: 1235,
+                  token: "fixture",
+                  entryPath: "/agent.mjs",
+                }
+              : {
+                  nodePath: "/node",
+                  platforms: [{ platform: "ios", available: true }],
+                  hubPort: 1234,
+                  hubToken: "hub-token",
+                  helpers: { serveSimAxSettings: null, serveSimCli: null },
+                },
+          );
+
           if (mode === "") {
             output = `${"verbose-prefix ".repeat(400)}PANIC: emulator SDK is broken\n`;
             exitCode = 1;
           }
         }
+
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(123),
           stdout: Stream.make(new TextEncoder().encode(output)),
@@ -107,6 +131,7 @@ it.effect("preserves installed status after probes and cleans failed agent activ
         });
       }),
     );
+
     const host = yield* SshDeviceHost.make(
       { kind: "ssh", id: "test", label: "Test", target: "test.example" },
       () =>
@@ -129,11 +154,13 @@ it.effect("preserves installed status after probes and cleans failed agent activ
             if (!request.url.endsWith("/rpc"))
               return HttpClientResponse.fromWeb(request, new Response("ok"));
             releases.push(request.headers.authorization);
+
             return HttpClientResponse.fromWeb(request, Response.json({ result: { ok: true } }));
           }),
         ),
       ),
     );
+
     yield* host.ensureReady(() => Effect.void);
     yield* SshDeviceHost.probe({
       kind: "ssh",
@@ -150,6 +177,7 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     expect(modes.filter((mode) => mode === "start")).toHaveLength(2);
     const ready = yield* host.current;
     expect(ready).not.toBeNull();
+
     if (ready) {
       const failed = yield* ready.run("emulator", ["-list-avds"]);
       expect(failed.code).toBe(1);
@@ -157,6 +185,7 @@ it.effect("preserves installed status after probes and cleans failed agent activ
       expect(failed.stderr).toBe(failed.stdout.trim());
       expect(failed.stderr).toMatch(/PANIC: emulator SDK is broken$/);
     }
+
     yield* host.platformAvailability("ios");
     expect((yield* host.summary).hubInstalled).toBe(true);
     const failed = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.result);
@@ -179,12 +208,14 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     expect(forwards).toBe(1);
     const multiplexingOff = ["ControlMaster=no", "ControlPath=none", "ControlPersist=no"];
     expect(tunnelArgs.length).toBeGreaterThan(0);
+
     for (const args of tunnelArgs) {
       for (const option of multiplexingOff) {
         const index = args.indexOf(option);
         expect(index).toBeGreaterThan(0);
         expect(args[index - 1]).toBe("-o");
       }
+
       // The tunnel lives only as long as the server holds the write end of its stdin.
       expect(args).not.toContain("-N");
       expect(args.slice(args.indexOf("test.example") + 1)).toEqual([
@@ -193,11 +224,14 @@ it.effect("preserves installed status after probes and cleans failed agent activ
         "'exec cat >/dev/null'",
       ]);
     }
+
     expect(tunnelStdins).toEqual(tunnelArgs.map(() => "pipe"));
     expect(commandArgs.length).toBeGreaterThan(0);
+
     for (const args of commandArgs) {
       for (const option of multiplexingOff) expect(args).not.toContain(option);
     }
+
     yield* host.stop;
     expect(forwards).toBe(0);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
@@ -210,9 +244,12 @@ it.effect("releases the forward of a bootstrap interrupted before its hub answer
     const probing = yield* Deferred.make<void>();
     let holdReadiness = true;
     let forwards = 0;
+
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
-        const forwarding = command._tag === "StandardCommand" && command.args.includes("-L");
+        const forwarding =
+          Predicate.isTagged(command, "StandardCommand") && command.args.includes("-L");
+
         if (forwarding) {
           forwards++;
           yield* Effect.addFinalizer(() =>
@@ -221,6 +258,7 @@ it.effect("releases the forward of a bootstrap interrupted before its hub answer
             }),
           );
         }
+
         const output = forwarding
           ? ""
           : JSON.stringify({
@@ -230,6 +268,7 @@ it.effect("releases the forward of a bootstrap interrupted before its hub answer
               hubToken: "hub-token",
               helpers: { serveSimAxSettings: null, serveSimCli: null },
             });
+
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(123),
           stdout: Stream.make(new TextEncoder().encode(output)),
@@ -245,8 +284,10 @@ it.effect("releases the forward of a bootstrap interrupted before its hub answer
         });
       }),
     );
+
     const publishing = yield* Deferred.make<void>();
     let holdReadyStatus = false;
+
     const host = yield* SshDeviceHost.make(
       {
         kind: "ssh",
@@ -268,13 +309,16 @@ it.effect("releases the forward of a bootstrap interrupted before its hub answer
           Effect.gen(function* () {
             if (holdReadiness) {
               yield* Deferred.succeed(probing, undefined);
+
               return yield* Effect.never;
             }
+
             return HttpClientResponse.fromWeb(request, new Response("ok"));
           }),
         ),
       ),
     );
+
     const first = yield* host.ensureReady(() => Effect.void).pipe(Effect.forkChild);
     yield* Deferred.await(probing);
     yield* Fiber.interrupt(first);
@@ -301,15 +345,22 @@ it.effect("lists Android devices without probing the host again once it reports 
     const home = yield* fs.makeTempDirectoryScoped();
     const modes: string[] = [];
     let androidInstalled = false;
+
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
-        if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected command");
+        if (!Predicate.isTagged(command, "StandardCommand"))
+          return yield* Effect.die("Unexpected command");
         const forwarding = command.args.includes("-L");
         let output = "";
+
         if (!forwarding) {
           const stdin = command.options.stdin;
+
           const script =
-            stdin && typeof stdin === "object" && "stream" in stdin && Stream.isStream(stdin.stream)
+            stdin &&
+            !Predicate.isString(stdin) &&
+            "stream" in stdin &&
+            Stream.isStream(stdin.stream)
               ? yield* stdin.stream.pipe(
                   Stream.decodeText(),
                   Stream.runFold(
@@ -318,6 +369,7 @@ it.effect("lists Android devices without probing the host again once it reports 
                   ),
                 )
               : "";
+
           const mode = /const mode = "([^"]+)"/.exec(script)?.[1] ?? "";
           modes.push(mode);
           output =
@@ -334,6 +386,7 @@ it.effect("lists Android devices without probing the host again once it reports 
                   helpers: { serveSimAxSettings: null, serveSimCli: null },
                 });
         }
+
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(123),
           stdout: Stream.make(new TextEncoder().encode(output)),
@@ -349,6 +402,7 @@ it.effect("lists Android devices without probing the host again once it reports 
         });
       }),
     );
+
     const host = yield* SshDeviceHost.make({
       kind: "ssh",
       id: "test",
@@ -373,7 +427,9 @@ it.effect("lists Android devices without probing the host again once it reports 
         ),
       ),
     );
+
     const ready = yield* host.ensureReady(() => Effect.void);
+
     const androidNames = ready.devices.list.pipe(
       Effect.map((list) =>
         list.devices.filter((device) => device.platform === "android").map((device) => device.name),
@@ -419,12 +475,16 @@ it.effect(
       const home = yield* fs.makeTempDirectoryScoped();
       let forwardSpawns = 0;
       let hubAnswers = true;
+
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.gen(function* () {
-          if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected command");
+          if (!Predicate.isTagged(command, "StandardCommand"))
+            return yield* Effect.die("Unexpected command");
           const forwarding = command.args.includes("-L");
+
           // A fresh forward reaches a working hub again.
           if (forwarding && ++forwardSpawns > 1) hubAnswers = true;
+
           const output = JSON.stringify({
             nodePath: "/node",
             platforms: [{ platform: "ios", available: true }],
@@ -432,6 +492,7 @@ it.effect(
             hubToken: "hub-token",
             helpers: { serveSimAxSettings: null, serveSimCli: null },
           });
+
           return ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(123),
             stdout: Stream.make(new TextEncoder().encode(output)),
@@ -447,6 +508,7 @@ it.effect(
           });
         }),
       );
+
       const host = yield* SshDeviceHost.make({
         kind: "ssh",
         id: "test",
@@ -464,6 +526,7 @@ it.effect(
           ),
         ),
       );
+
       yield* host.ensureReady(() => Effect.void);
       expect(forwardSpawns).toBe(1);
 
@@ -728,13 +791,17 @@ it.effect.each([
       const fs = yield* FileSystem.FileSystem;
       const home = yield* fs.makeTempDirectoryScoped();
       const shellChecks: string[] = [];
+
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.gen(function* () {
-          if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected command");
+          if (!Predicate.isTagged(command, "StandardCommand"))
+            return yield* Effect.die("Unexpected command");
           const remote = command.args.slice(command.args.indexOf("test.example") + 1).join(" ");
           const shellCheck = remote === "echo %OS% $env:OS";
           const platformCheck = remote === "node -p process.platform";
+
           if (shellCheck || platformCheck) shellChecks.push(remote);
+
           return ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(123),
             stdout: Stream.make(
@@ -760,6 +827,7 @@ it.effect.each([
           });
         }),
       );
+
       const failure = yield* SshDeviceHost.probe({
         kind: "ssh",
         id: "test",
@@ -770,15 +838,26 @@ it.effect.each([
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.flip,
       );
-      expect(failure).toMatchObject({ _tag: "DeviceHostError", step: "probe" });
-      const sshFailure = { _tag: "SshCommandError", exitCode, stderr };
-      expect(failure.cause).toMatchObject(
-        windows
-          ? { _tag: "SshWindowsHostError", cause: sshFailure }
-          : connect
-            ? { _tag: "SshConnectError", ...connect, target: "test.example", cause: sshFailure }
-            : sshFailure,
-      );
+
+      expect(failure._tag).toBe("DeviceHostError");
+      expect(failure).toMatchObject({ step: "probe" });
+
+      const expectSshCommandError = (cause: unknown) => {
+        expect(Predicate.isTagged(cause, "SshCommandError")).toBe(true);
+        expect(cause).toMatchObject({ exitCode, stderr });
+      };
+
+      if (windows) {
+        assert(SshDeviceHost.isSshWindowsHostError(failure.cause));
+        expectSshCommandError(failure.cause.cause);
+      } else if (connect) {
+        assert(SshDeviceHost.isSshConnectError(failure.cause));
+        expect(failure.cause).toMatchObject({ ...connect, target: "test.example" });
+        expectSshCommandError(failure.cause.cause);
+      } else {
+        expectSshCommandError(failure.cause);
+      }
+
       // A transport failure has no remote shell to ask.
       if (exitCode === 255) expect(shellChecks).toEqual([]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),

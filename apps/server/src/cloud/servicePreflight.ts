@@ -18,10 +18,11 @@ import {
   SERVICE_LAUNCHER_PROTOCOL,
   type SupportedLauncherProtocol,
 } from "./serviceProtocol.ts";
+import { Predicate } from "effect";
 
 // A staged runtime's cold start can take over a minute on a loaded, swapping host.
 const PREFLIGHT_TIMEOUT = Duration.minutes(3);
-const decodePreflightJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const decodePreflightJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 
 export type ServicePreflightResult =
   | {
@@ -43,6 +44,7 @@ export function runServicePreflight(input: {
 }): ServicePreflightResult {
   const version = input.version ?? packageJson.version;
   const { launcherProtocol } = input;
+
   if (!isSupportedLauncherProtocol(launcherProtocol)) {
     return {
       status: "blocked",
@@ -59,6 +61,7 @@ export function runServicePreflight(input: {
   }
 
   const recorded = recordedMigrations(input.databasePath);
+
   if (recorded === null) {
     return {
       status: "blocked",
@@ -66,9 +69,11 @@ export function runServicePreflight(input: {
       reason: `Could not read this database to confirm t3@${version} supports it.`,
     };
   }
+
   const newer = recorded
     .filter(({ id }) => id > BUILD_MIGRATION_HEAD)
     .map(({ id, name }) => `${id}_${name}`);
+
   if (newer.length > 0) {
     return {
       status: "blocked",
@@ -79,8 +84,10 @@ export function runServicePreflight(input: {
 
   // Startup reconciles V2 preview ids before it checks the history, so check what it will see.
   const reconciled = reconciledV2PreviewHistory(recorded);
+
   const incompatible =
     reconciled === null ? ["an unexpected V2 preview history"] : skippedV2Migrations(reconciled);
+
   if (incompatible.length > 0) {
     return {
       status: "blocked",
@@ -92,28 +99,35 @@ export function runServicePreflight(input: {
   return { status: "ready", version, launcherProtocol };
 }
 
+const isJsonObject = (value: Schema.Json): value is Schema.JsonObject => Predicate.isObject(value);
+
 function decodeServicePreflightResult(
-  value: unknown,
+  value: Schema.Json,
   launcherProtocol: SupportedLauncherProtocol,
 ): ServicePreflightResult | undefined {
-  if (typeof value !== "object" || value === null) {
+  // Arrays carry no status, so they fall through to undefined either way.
+  if (!isJsonObject(value)) {
     return undefined;
   }
-  const record = value as Record<string, unknown>;
+
+  const record = value;
+
   if (
     record.status === "ready" &&
     record.launcherProtocol === launcherProtocol &&
-    typeof record.version === "string"
+    Predicate.isString(record.version)
   ) {
     return { status: "ready", version: record.version, launcherProtocol };
   }
+
   if (
     record.status === "blocked" &&
-    typeof record.version === "string" &&
-    typeof record.reason === "string"
+    Predicate.isString(record.version) &&
+    Predicate.isString(record.reason)
   ) {
     return { status: "blocked", version: record.version, reason: record.reason };
   }
+
   return undefined;
 }
 
@@ -128,6 +142,7 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
   }) {
     const step = "running the staged service preflight";
     const command = pinnedRuntimeCommand(input.runtime);
+
     const result = yield* input.runner
       .run({
         command: command.command,
@@ -142,6 +157,7 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
         timeout: PREFLIGHT_TIMEOUT,
       })
       .pipe(Effect.mapError((cause) => new PinnedRuntimeInstallError({ step, cause })));
+
     if (result.code !== 0) {
       return yield* new PinnedRuntimeInstallError({
         step,
@@ -150,18 +166,22 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
         stderrLength: result.stderr.length,
       });
     }
+
     const parsed = yield* decodePreflightJson(result.stdout.trim()).pipe(
       Effect.mapError(
         (cause) =>
           new PinnedRuntimeInstallError({ step: "decoding the staged service preflight", cause }),
       ),
     );
+
     const preflight = decodeServicePreflightResult(parsed, input.launcherProtocol);
+
     if (preflight === undefined || preflight.version !== input.targetVersion) {
       return yield* new PinnedRuntimeInstallError({
         step: "verifying the staged service preflight",
       });
     }
+
     if (preflight.status === "blocked") {
       return yield* new PinnedRuntimePreflightBlockedError({
         version: input.targetVersion,

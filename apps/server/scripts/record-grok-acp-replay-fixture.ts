@@ -36,20 +36,35 @@ import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { makeGrokAcpRuntime } from "@t3tools/provider-grok/testing";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as Result from "effect/Result";
+import { Predicate } from "effect";
 
 const wallClock = Clock.Clock.defaultValue();
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 
 const DROPPED_INBOUND_METHODS = new Set(["_x.ai/settings/update", "_x.ai/announcements/update"]);
 const HOME_PLACEHOLDER = "/home/grok-replay";
 
+type Json = Schema.Json;
+
 interface JsonRpcMessage {
   readonly id?: string | number | null;
   readonly method?: string;
-  readonly params?: unknown;
-  readonly result?: unknown;
-  readonly error?: unknown;
+  readonly params?: Json;
+  readonly result?: Json;
+  readonly error?: Json;
+}
+
+interface ResponseFrame {
+  readonly kind: "response";
+  readonly method: string;
+  result?: Json;
+  error?: Json;
+}
+
+interface WireEntries {
+  readonly entries: Array<ProviderReplayEntry>;
+  readonly droppedFrames: number;
 }
 
 interface WireMessage {
@@ -59,17 +74,26 @@ interface WireMessage {
 
 function readArgValues(name: string): ReadonlyArray<string> {
   const args = process.argv.slice(2);
+
   return args.flatMap((arg, index) => (arg === name && args[index + 1] ? [args[index + 1]!] : []));
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function isRecord(value: Json | undefined): value is Schema.JsonObject {
+  return Predicate.isObject(value);
 }
 
-function mapStrings(value: unknown, map: (text: string) => string): unknown {
-  if (typeof value === "string") return map(value);
+// Replay entry frames are typed unknown but always hold decoded JSON.
+function isFrameRecord(value: unknown): value is Schema.JsonObject {
+  return Predicate.isObject(value);
+}
+
+function mapStrings(value: Json, map: (text: string) => string): Json {
+  if (Predicate.isString(value)) return map(value);
+
   if (Array.isArray(value)) return value.map((entry) => mapStrings(entry, map));
+
   if (!isRecord(value)) return value;
+
   return Object.fromEntries(
     Object.entries(value).map(([key, entry]) => [key, mapStrings(entry, map)]),
   );
@@ -78,147 +102,176 @@ function mapStrings(value: unknown, map: (text: string) => string): unknown {
 function makeWireTee() {
   const wire: Array<WireMessage> = [];
   let runtimeCount = 0;
+
   const attachRuntime = () => {
     runtimeCount += 1;
+
     if (runtimeCount > 1) {
       throw new Error("The Grok recording spawned a second ACP process; replay drives one.");
     }
+
     let incomingBuffer = "";
+
     const push = (direction: WireMessage["direction"], line: string) => {
       if (line.trim().length === 0) return;
+      // SAFETY: every line on an ACP stdio stream is one JSON-RPC message.
       wire.push({ direction, message: decodeJson(line) as JsonRpcMessage });
     };
+
     return {
       logIncoming: true,
       logOutgoing: true,
       logger: (event: EffectAcpProtocol.AcpProtocolLogEvent) =>
         Effect.sync(() => {
-          if (event.stage !== "raw" || typeof event.payload !== "string") return;
+          if (event.stage !== "raw" || !Predicate.isString(event.payload)) return;
+
           if (event.direction === "outgoing") {
             for (const line of event.payload.split("\n")) push("outgoing", line);
+
             return;
           }
+
           incomingBuffer += event.payload;
           const lines = incomingBuffer.split("\n");
           incomingBuffer = lines.pop() ?? "";
+
           for (const line of lines) push("incoming", line);
         }),
     };
   };
+
   // Grok can report idle before its wake turns; wait for prompt queues, tasks and subagents to finish.
   const grokHasPendingWork = () => {
-    const queues = new Map<unknown, Record<string, unknown>>();
-    const tasks = new Map<unknown, ReadonlyArray<unknown>>();
+    const queues = new Map<Json | undefined, Schema.JsonObject>();
+    const tasks = new Map<Json | undefined, Schema.JsonArray>();
     const completedPrompts = new Set<unknown>();
     const liveSubagents = new Set<unknown>();
+
     for (const { direction, message } of wire) {
       if (direction !== "incoming" || !isRecord(message.params)) continue;
       const params = message.params;
       const update = isRecord(params.update) ? params.update : undefined;
+
       if (message.method === "_x.ai/queue/changed") queues.set(params.sessionId, params);
+
       if (update?.sessionUpdate === "turn_completed") completedPrompts.add(update.prompt_id);
+
       if (update?.sessionUpdate === "background_tasks" && Array.isArray(update.tasks)) {
         tasks.set(params.sessionId, update.tasks);
       }
+
       if (update?.sessionUpdate === "subagent_spawned") liveSubagents.add(update.subagent_id);
+
       if (update?.sessionUpdate === "subagent_finished") liveSubagents.delete(update.subagent_id);
     }
+
     const promptPending = [...queues.values()].some(
       (queue) =>
         (Array.isArray(queue.entries) && queue.entries.length > 0) ||
         (queue.runningPromptId !== undefined && !completedPrompts.has(queue.runningPromptId)),
     );
+
     const taskRunning = [...tasks.values()].some((list) =>
       list.some((task) => isRecord(task) && task.status === "running"),
     );
+
     return promptPending || taskRunning || liveSubagents.size > 0;
   };
+
   return { wire, attachRuntime, grokHasPendingWork };
 }
 
-function frameLabel(kind: string, method: string, params: unknown): string {
+function frameLabel(kind: string, method: string, params: Json | undefined): string {
   const update = isRecord(params) && isRecord(params.update) ? params.update : undefined;
-  const updateType = typeof update?.sessionUpdate === "string" ? `:${update.sessionUpdate}` : "";
+  const updateType = Predicate.isString(update?.sessionUpdate) ? `:${update.sessionUpdate}` : "";
   const meta = isRecord(params) && isRecord(params._meta) ? params._meta : undefined;
+
   const promptId =
-    update?.sessionUpdate === "turn_completed" && typeof update.prompt_id === "string"
+    update?.sessionUpdate === "turn_completed" && Predicate.isString(update.prompt_id)
       ? update.prompt_id
-      : typeof meta?.promptId === "string"
+      : Predicate.isString(meta?.promptId)
         ? meta.promptId
         : undefined;
+
   return `${kind}:${method}${updateType}${promptId === undefined ? "" : `:${promptId}`}`;
 }
 
-function wireToEntries(wire: ReadonlyArray<WireMessage>): {
-  readonly entries: Array<ProviderReplayEntry>;
-  readonly droppedFrames: number;
-} {
+function wireToEntries(wire: ReadonlyArray<WireMessage>): WireEntries {
   const entries: Array<ProviderReplayEntry> = [];
   const t3Requests = new Map<string, string>();
   const agentRequests = new Map<string, string>();
   let droppedFrames = 0;
+
   for (const { direction, message } of wire) {
     const type = direction === "outgoing" ? "expect_outbound" : "emit_inbound";
-    if (typeof message.method === "string") {
+
+    if (Predicate.isString(message.method)) {
       if (direction === "incoming" && DROPPED_INBOUND_METHODS.has(message.method)) {
         droppedFrames += 1;
         continue;
       }
+
       const isRequest = message.id !== undefined && message.id !== null;
+
       if (isRequest) {
         (direction === "outgoing" ? t3Requests : agentRequests).set(
           String(message.id),
           message.method,
         );
       }
+
       const kind = isRequest ? "request" : "notification";
       entries.push({
         type,
         label: frameLabel(kind, message.method, message.params),
-        frame: {
-          kind,
-          method: message.method,
-          ...(message.params === undefined ? {} : { params: message.params }),
-        },
+        frame:
+          message.params === undefined
+            ? { kind, method: message.method }
+            : { kind, method: message.method, params: message.params },
       });
       continue;
     }
+
     const pending = direction === "outgoing" ? agentRequests : t3Requests;
     const method = pending.get(String(message.id));
+
     if (method === undefined) {
       // Grok answers internal requests on this stream; T3 drops them before replay.
       droppedFrames += 1;
       continue;
     }
+
     pending.delete(String(message.id));
-    entries.push({
-      type,
-      label: `response:${method}`,
-      frame: {
-        kind: "response",
-        method,
-        ...(message.result === undefined ? {} : { result: message.result }),
-        ...(message.error === undefined ? {} : { error: message.error }),
-      },
-    });
+    const frame: ResponseFrame = { kind: "response", method };
+
+    if (message.result !== undefined) frame.result = message.result;
+
+    if (message.error !== undefined) frame.error = message.error;
+    entries.push({ type, label: `response:${method}`, frame });
   }
+
   return { entries, droppedFrames };
 }
 
 const T3_INSTRUCTIONS_BODY = /<t3_code_instructions>\n[\s\S]*?\n<\/t3_code_instructions>/u;
 
-function normalizeOutboundFrame(frame: Record<string, unknown>, runtimeInstructions: string) {
+function normalizeOutboundFrame(
+  frame: Schema.JsonObject,
+  runtimeInstructions: string,
+): Schema.JsonObject {
   const params = isRecord(frame.params) ? frame.params : undefined;
+
   if (params === undefined) return frame;
+
   switch (frame.method) {
     case "initialize":
       return {
         ...frame,
         params: Object.fromEntries(
-          Object.keys(params).map((key) => [
+          Object.entries(params).map(([key, value]) => [
             key,
             key === "protocolVersion" || key === "clientCapabilities" || key === "_meta"
-              ? params[key]
+              ? value
               : "<any>",
           ]),
         ),
@@ -229,15 +282,17 @@ function normalizeOutboundFrame(frame: Record<string, unknown>, runtimeInstructi
       return { ...frame, params: { ...params, mcpServers: "<any>" } };
     case "session/prompt": {
       if (!Array.isArray(params.prompt)) return frame;
+
       const prompt = params.prompt.filter(
         (part) => !(isRecord(part) && part.type === "text" && part.text === runtimeInstructions),
       );
+
       return {
         ...frame,
         params: {
           ...params,
           prompt: prompt.map((part) =>
-            isRecord(part) && typeof part.text === "string"
+            isRecord(part) && Predicate.isString(part.text)
               ? {
                   ...part,
                   text: part.text.replace(
@@ -250,14 +305,16 @@ function normalizeOutboundFrame(frame: Record<string, unknown>, runtimeInstructi
         },
       };
     }
+
     default:
       return frame;
   }
 }
 
-function normalizeInboundFrame(frame: Record<string, unknown>): Record<string, unknown> {
+function normalizeInboundFrame(frame: Schema.JsonObject): Schema.JsonObject {
   const params = isRecord(frame.params) ? frame.params : undefined;
   const update = isRecord(params?.update) ? params.update : undefined;
+
   if (
     update?.sessionUpdate === "available_commands_update" &&
     Array.isArray(update.availableCommands)
@@ -276,34 +333,37 @@ function normalizeInboundFrame(frame: Record<string, unknown>): Record<string, u
       },
     };
   }
+
   const result = isRecord(frame.result) ? frame.result : undefined;
+
   if (frame.method === "initialize" && isRecord(result?._meta)) {
     const meta = result._meta;
+
     return {
       ...frame,
       result: {
         ...result,
-        _meta: {
-          ...meta,
-          agentId: "00000000-0000-4000-8000-000000000000",
-          agentInstanceId: "00000000-0000-4000-8000-000000000000",
-          hostname: "grok-replay",
-          ...(Array.isArray(meta.availableCommands)
-            ? {
-                availableCommands: meta.availableCommands.filter(
-                  (command) =>
-                    !(
-                      isRecord(command) &&
-                      isRecord(command._meta) &&
-                      command._meta.scope === "user"
-                    ),
-                ),
-              }
-            : {}),
-        },
+        _meta: Array.isArray(meta.availableCommands)
+          ? {
+              ...meta,
+              agentId: "00000000-0000-4000-8000-000000000000",
+              agentInstanceId: "00000000-0000-4000-8000-000000000000",
+              hostname: "grok-replay",
+              availableCommands: meta.availableCommands.filter(
+                (command) =>
+                  !(isRecord(command) && isRecord(command._meta) && command._meta.scope === "user"),
+              ),
+            }
+          : {
+              ...meta,
+              agentId: "00000000-0000-4000-8000-000000000000",
+              agentInstanceId: "00000000-0000-4000-8000-000000000000",
+              hostname: "grok-replay",
+            },
       },
     };
   }
+
   return frame;
 }
 
@@ -311,23 +371,29 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 
 function collectSessionIds(entries: ReadonlyArray<ProviderReplayEntry>): ReadonlyArray<string> {
   const ids: Array<string> = [];
-  const add = (value: unknown) => {
-    if (typeof value === "string" && value.length > 0 && !ids.includes(value)) ids.push(value);
+
+  const add = (value: Json | undefined) => {
+    if (Predicate.isString(value) && value.length > 0 && !ids.includes(value)) ids.push(value);
   };
+
   for (const entry of entries) {
-    if (entry.type === "runtime_exit" || !isRecord(entry.frame)) continue;
+    if (entry.type === "runtime_exit" || !isFrameRecord(entry.frame)) continue;
     const frame = entry.frame;
+
     if (frame.kind === "response" && frame.method === "session/new" && isRecord(frame.result)) {
       add(frame.result.sessionId);
     }
+
     if (entry.type === "emit_inbound" && isRecord(frame.params)) {
       add(frame.params.sessionId);
       const update = isRecord(frame.params.update) ? frame.params.update : undefined;
+
       if (update?.sessionUpdate === "task_backgrounded" && UUID.test(String(update.task_id))) {
         add(update.task_id);
       }
     }
   }
+
   return ids;
 }
 
@@ -339,6 +405,7 @@ function normalizeEntries(input: {
   readonly runtimeInstructions: string;
 }): Array<ProviderReplayEntry> {
   const sessionIds = collectSessionIds(input.entries);
+
   const replacements: Array<readonly [string, string]> = [
     ...sessionIds.map(
       (id, index) =>
@@ -348,26 +415,30 @@ function normalizeEntries(input: {
     [encodeURIComponent(input.workspace), "%3Cworkspace%3E"],
     [input.home, HOME_PLACEHOLDER],
   ];
+
   const user = /^[a-z_][a-z0-9_-]*$/iu.test(input.user) ? input.user : "";
   const userPattern = user.length === 0 ? undefined : new RegExp(`\\b${user}\\b`, "gu");
+
   const replaceAll = (text: string) => {
     const replaced = replacements.reduce(
       (current, [from, to]) => (from.length === 0 ? current : current.replaceAll(from, to)),
       text,
     );
+
     return userPattern === undefined ? replaced : replaced.replace(userPattern, "grok-replay");
   };
+
   return input.entries.map((entry) => {
-    if (entry.type === "runtime_exit" || !isRecord(entry.frame)) return entry;
+    if (entry.type === "runtime_exit" || !isFrameRecord(entry.frame)) return entry;
+
     const frame =
       entry.type === "expect_outbound"
         ? normalizeOutboundFrame(entry.frame, input.runtimeInstructions)
         : normalizeInboundFrame(entry.frame);
-    return {
-      ...entry,
-      ...(entry.label === undefined ? {} : { label: replaceAll(entry.label) }),
-      frame: mapStrings(frame, replaceAll),
-    };
+
+    return entry.label === undefined
+      ? { ...entry, frame: mapStrings(frame, replaceAll) }
+      : { ...entry, label: replaceAll(entry.label), frame: mapStrings(frame, replaceAll) };
   });
 }
 
@@ -383,20 +454,24 @@ const recordScenario = Effect.fn("recordGrokScenario")(function* (fixtureName: s
   const recorderEnv = yield* RecorderEnv;
   const fixture = ORCHESTRATOR_REPLAY_FIXTURES.find((candidate) => candidate.name === fixtureName);
   const variant = fixture?.providers.find((provider) => provider.driver === GROK_PROVIDER);
+
   if (fixture === undefined || variant === undefined) {
     return yield* Effect.die(new Error(`No Grok replay fixture named '${fixtureName}'.`));
   }
+
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const fixtureInput = fixture.buildInput();
   const workspace = yield* checkpointWorkspace(fixtureName, fixtureInput.workspaceFiles);
   const realWorkspace = yield* fs.realPath(workspace);
+
   const materialized = yield* materializeFixtureInput({
     scenario: fixtureName,
     fixtureInput,
     driver: GROK_PROVIDER,
     modelSelection: variant.modelSelection,
   }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
+
   const scenario = {
     name: `${fixtureName}/grok-record`,
     commands: materialized.commands,
@@ -415,9 +490,11 @@ const recordScenario = Effect.fn("recordGrokScenario")(function* (fixtureName: s
 
   const tee = makeWireTee();
   const settings = { ...DEFAULT_GROK_SETTINGS, binaryPath: recorderEnv.T3_GROK_BIN ?? "grok" };
+
   const layerRegistry = ProviderAdapterRegistry.layerFromAdaptersEffect(
     Effect.gen(function* () {
       const environment = yield* HostProcess.Environment;
+
       const adapter = yield* makeGrokAdapterV2({
         instanceId: GROK_DEFAULT_INSTANCE_ID,
         settings,
@@ -435,9 +512,11 @@ const recordScenario = Effect.fn("recordGrokScenario")(function* (fixtureName: s
             runtimeMode: grokLaunchRuntimeMode(runtimePolicy),
           }),
       });
+
       // Order dispatches on TestClock as in replay, but run Grok's adapter timers on wall time.
       const onWallClock = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         Effect.provideService(effect, Clock.Clock, wallClock);
+
       return [
         {
           ...adapter,
@@ -472,11 +551,13 @@ const recordScenario = Effect.fn("recordGrokScenario")(function* (fixtureName: s
   // Wake turns arrive after their triggering frames; require a few quiet seconds too.
   let quietPolls = 0;
   let seenFrames = -1;
+
   const waitForGrokIdle = Effect.sleep("1 second").pipe(
     Effect.andThen(
       Effect.sync(() => {
         quietPolls = seenFrames === tee.wire.length ? quietPolls + 1 : 0;
         seenFrames = tee.wire.length;
+
         return quietPolls >= 5 && !tee.grokHasPendingWork();
       }),
     ),
@@ -486,6 +567,7 @@ const recordScenario = Effect.fn("recordGrokScenario")(function* (fixtureName: s
     Effect.asVoid,
     Effect.provideService(Clock.Clock, wallClock),
   );
+
   const result = yield* runOrchestratorV2Scenario(scenario, { afterSteps: waitForGrokIdle }).pipe(
     Effect.provide(
       ProviderReplayHarness.layerWithRegistry(
@@ -499,23 +581,27 @@ const recordScenario = Effect.fn("recordGrokScenario")(function* (fixtureName: s
   );
 
   const { entries, droppedFrames } = wireToEntries(tee.wire);
+
   const closedCleanly = entries.some(
     (entry) =>
       entry.type === "expect_outbound" &&
-      isRecord(entry.frame) &&
+      isFrameRecord(entry.frame) &&
       entry.frame.method === "session/close",
   );
+
   const initialize = entries.find(
     (entry) =>
-      entry.type === "emit_inbound" && isRecord(entry.frame) && entry.frame.method === "initialize",
+      entry.type === "emit_inbound" && isFrameRecord(entry.frame) && entry.frame.method === "initialize",
   );
+
   const initializeMeta =
     initialize?.type === "emit_inbound" &&
-    isRecord(initialize.frame) &&
+    isFrameRecord(initialize.frame) &&
     isRecord(initialize.frame.result) &&
     isRecord(initialize.frame.result._meta)
       ? initialize.frame.result._meta
       : {};
+
   const transcript = {
     provider: GROK_PROVIDER,
     protocol: ACP_PROTOCOL,
@@ -556,12 +642,14 @@ const recordScenario = Effect.fn("recordGrokScenario")(function* (fixtureName: s
   yield* Console.log(`Wrote ${transcriptEntries.length} Grok ACP replay entries to ${outputPath}`);
 
   const liveFailure = Result.try(() => variant.assertOutput(result, transcript));
+
   if (Result.isFailure(liveFailure)) {
     yield* Console.log(`Live orchestration failed ${fixtureName} assertions:`, liveFailure.failure);
   }
 });
 
 const scenarios = readArgValues("--scenario").flatMap((value) => value.split(","));
+
 if (scenarios.length === 0) {
   throw new Error("Pass --scenario <fixture name>[,<fixture name>...]");
 }

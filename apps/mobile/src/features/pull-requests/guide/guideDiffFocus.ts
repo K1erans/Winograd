@@ -13,25 +13,30 @@ export function guideFocusedRows(
   focus: GuideDiffFocus | undefined,
 ) {
   if (!fileId || !focus) return [];
+
   if (focus.endSide && focus.endSide !== focus.side) {
     const start = rows.findIndex(
       (row) =>
         row.fileId === fileId &&
         (focus.side === "old" ? row.oldLineNumber : row.newLineNumber) === focus.start,
     );
+
     const end = rows.findIndex(
       (row) =>
         row.fileId === fileId &&
         (focus.endSide === "old" ? row.oldLineNumber : row.newLineNumber) === focus.end,
     );
+
     return start < 0 || end < 0
       ? []
       : rows
           .slice(Math.min(start, end), Math.max(start, end) + 1)
           .filter((row) => row.fileId === fileId && row.kind === "line");
   }
+
   return rows.filter((row) => {
     const line = focus.side === "old" ? row.oldLineNumber : row.newLineNumber;
+
     return (
       row.fileId === fileId &&
       row.kind === "line" &&

@@ -30,6 +30,7 @@ const NO_THREAD_ATOM = Atom.make<EnvironmentThread | null>(null);
 export function useWorkflowOpening(ref: ScopedThreadRef | null) {
   const messages = useMessages();
   const threadAtom = ref === null ? NO_THREAD_ATOM : environmentThreadDetails.threadAtom(ref);
+
   // Selected as a primitive so an ordinary thread's updates never change the result.
   const parentId = useAtomValue(threadAtom, (thread) =>
     thread === null
@@ -39,15 +40,18 @@ export function useWorkflowOpening(ref: ScopedThreadRef | null) {
           messages: thread.projection.messages,
         }),
   );
+
   const projection = useAtomValue(threadAtom, (thread) =>
     parentId === null ? null : (thread?.projection ?? null),
   );
+
   const parentSubagents = useAtomValue(
     ref === null || parentId === null
       ? NO_THREAD_ATOM
       : environmentThreadDetails.threadAtom(scopeThreadRef(ref.environmentId, parentId)),
     (parent) => (parentId === null ? null : (parent?.projection.subagents ?? null)),
   );
+
   return projection === null
     ? null
     : resolveWorkflowOpening(
@@ -68,6 +72,7 @@ function memberRowSubagent(
   return {
     // A member's parent thread is the coordinator's thread, the one showing this opening.
     threadId: coordinatorThreadId,
+    // SAFETY: a member's child thread id is the server-issued id of that member's thread.
     childThreadId: member.childThreadId as ThreadId | null,
     model: member.model,
     modelSelection: workflowMemberModelSelection(member, opening.providerInstanceId!),
@@ -96,8 +101,10 @@ export function ThreadWorkflowOpening(props: {
   const canListMembers = opening.driver !== null && opening.providerInstanceId !== null;
   const phases = (opening.group?.phases ?? []).filter((phase) => phase.members.length > 0);
   const unphased = opening.group?.unphasedMembers ?? [];
+
   const renderMember = (member: RuntimeSubagent) => {
     const threadId = member.childThreadId;
+
     return (
       <Pressable
         key={member.id}
@@ -118,6 +125,7 @@ export function ThreadWorkflowOpening(props: {
       </Pressable>
     );
   };
+
   return (
     <WorkLogBlock>
       <View className="mb-5 gap-3">
@@ -161,19 +169,23 @@ function WorkflowScript(props: { readonly script: string }) {
   const [expanded, setExpanded] = useState(false);
   const { themeAppearance } = useAppearancePreferences();
   const script = props.script.trimEnd();
+
   const lines = useMarkdownCodeHighlight({
     code: script,
     language: "javascript",
     theme: themeAppearance,
     enabled: true,
   });
+
   const lineCount = script.split("\n").length;
   const canFold = lineCount > FOLDED_SCRIPT_LINES;
   const shownLines = canFold && !expanded ? FOLDED_SCRIPT_LINES : lineCount;
+
   const highlighted = (lines ? withTokenStarts(lines) : undefined)
     ?.slice(0, shownLines)
     .flatMap((line, lineIndex) => {
       const separator = lineIndex > 0 ? "\n" : "";
+
       return [
         separator,
         ...line.map(({ token, start }) => {
@@ -185,6 +197,7 @@ function WorkflowScript(props: { readonly script: string }) {
         }),
       ];
     });
+
   return (
     <View className="gap-1">
       <View className="rounded-lg bg-subtle px-3 py-2.5">

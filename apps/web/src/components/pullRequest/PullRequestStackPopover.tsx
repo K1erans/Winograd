@@ -22,6 +22,7 @@ function StackBody({
 }) {
   const gt = useGT();
   const query = usePullRequestStack(environmentId, reference);
+
   if (query.data !== null) {
     return (
       <>
@@ -39,6 +40,7 @@ function StackBody({
       </>
     );
   }
+
   return (
     <>
       <PullRequestStackHeader number={stackNumber} />
@@ -65,6 +67,7 @@ export function PullRequestStackPopover({
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
+
   return (
     <Menu open={open} onOpenChange={setOpen}>
       <SharedTooltipTrigger

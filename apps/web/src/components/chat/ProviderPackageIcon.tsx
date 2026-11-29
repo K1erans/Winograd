@@ -4,12 +4,20 @@ import type { ProviderIcon } from "@t3tools/provider-core/client";
 
 import { cn } from "~/lib/utils";
 
+type ThemeFill = ProviderIcon["fill"];
+
+function fillVariables(prefix: "icon" | "path", fill: ThemeFill): CSSProperties {
+  // SAFETY: CSSProperties declares no custom properties; both keys are CSS variables.
+  return { [`--${prefix}-light`]: fill.light, [`--${prefix}-dark`]: fill.dark } as CSSProperties;
+}
+
 export function ProviderPackageIcon({
   icon,
   className,
   ...props
 }: { readonly icon: ProviderIcon } & SVGProps<SVGSVGElement>) {
   const gradientId = useId();
+
   return (
     <svg
       {...props}
@@ -17,12 +25,7 @@ export function ProviderPackageIcon({
       fill="none"
       data-provider-package-icon
       className={cn("fill-(--icon-light) dark:fill-(--icon-dark)", className)}
-      style={
-        {
-          "--icon-light": icon.fill.light,
-          "--icon-dark": icon.fill.dark,
-        } as CSSProperties
-      }
+      style={fillVariables("icon", icon.fill)}
     >
       {icon.paths.some((path) => path.gradient) ? (
         <defs>
@@ -53,14 +56,7 @@ export function ProviderPackageIcon({
           fill={path.gradient ? `url(#${gradientId}-${index})` : undefined}
           data-icon-detail={path.fill ? true : undefined}
           className={path.fill ? "fill-(--path-light) dark:fill-(--path-dark)" : undefined}
-          style={
-            path.fill
-              ? ({
-                  "--path-light": path.fill.light,
-                  "--path-dark": path.fill.dark,
-                } as CSSProperties)
-              : undefined
-          }
+          style={path.fill ? fillVariables("path", path.fill) : undefined}
         />
       ))}
     </svg>

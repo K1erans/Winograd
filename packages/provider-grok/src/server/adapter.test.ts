@@ -21,6 +21,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -43,13 +44,11 @@ const layerTest = Layer.mergeAll(
 
 const DEFAULT_GROK_SETTINGS = Schema.decodeSync(GrokSettings)({});
 const instanceId = ProviderInstanceId.make("grok");
-const select = (model: string, reasoningEffort?: string): ModelSelection => ({
-  instanceId,
-  model,
-  ...(reasoningEffort === undefined
-    ? {}
-    : { options: [{ id: "reasoningEffort", value: reasoningEffort }] }),
-});
+
+const select = (model: string, reasoningEffort?: string): ModelSelection =>
+  reasoningEffort === undefined
+    ? { instanceId, model }
+    : { instanceId, model, options: [{ id: "reasoningEffort", value: reasoningEffort }] };
 
 const ModelRequest = Schema.Struct({
   method: Schema.String,
@@ -60,6 +59,7 @@ const ModelRequest = Schema.Struct({
     _meta: Schema.optional(Schema.Struct({ reasoningEffort: Schema.optional(Schema.String) })),
   }),
 });
+
 const decodeModelRequest = Schema.decodeUnknownSync(Schema.fromJsonString(ModelRequest));
 
 /** The model and effort writes Grok received, in wire order. */
@@ -72,6 +72,7 @@ function modelWrites(requestLogPath: string): ReadonlyArray<string> {
     )
     .map((line) => {
       const { method, params } = decodeModelRequest(line);
+
       return method === "session/set_model"
         ? `set_model ${params.modelId}${params._meta?.reasoningEffort ? ` effort=${params._meta.reasoningEffort}` : ""}`
         : `set_config_option ${params.configId}=${params.value}`;
@@ -93,9 +94,11 @@ const writesPerSelection = (
     const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-grok-effort-" });
     const requestLogPath = path.join(directory, "requests.ndjson");
     yield* fileSystem.writeFileString(requestLogPath, "");
+
     const agentPath = yield* path.fromFileUrl(
       new URL("./testFixtures/grok-model-selection-agent.mjs", import.meta.url),
     );
+
     const adapter = yield* makeGrokAdapterV2({
       instanceId,
       settings: DEFAULT_GROK_SETTINGS,
@@ -116,27 +119,35 @@ const writesPerSelection = (
               authMethodId: "cached_token",
             }),
           );
+
           return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
             Effect.provide(context),
           );
         }),
     });
+
     const threadId = ThreadId.make("grok-effort-thread");
+
     const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
       runtimeMode: "full-access",
       interactionMode: "default",
       cwd: directory,
     });
+
     const [first, ...rest] = selections;
+
     if (first === undefined) return [];
     const writes: Array<ReadonlyArray<string>> = [];
+
     const step = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       Effect.gen(function* () {
         const before = modelWrites(requestLogPath).length;
         const result = yield* effect;
         writes.push(modelWrites(requestLogPath).slice(before));
+
         return result;
       });
+
     const runtime = yield* step(
       adapter.openSession({
         threadId,
@@ -145,12 +156,15 @@ const writesPerSelection = (
         runtimePolicy,
       }),
     );
+
     const providerThread = yield* runtime.ensureThread({
       threadId,
       modelSelection: first,
       runtimePolicy,
     });
+
     const now = yield* DateTime.now;
+
     for (const [index, modelSelection] of rest.entries()) {
       const ordinal = index + 1;
       const suffix = `${threadId}:${ordinal}`;
@@ -202,6 +216,7 @@ const writesPerSelection = (
         Stream.runHead,
       );
     }
+
     return writes;
   }).pipe(Effect.scoped, Effect.provide(layerTest));
 
@@ -264,22 +279,93 @@ describe("Grok reasoning effort", () => {
   );
 });
 
+interface InterjectReply {
+  readonly result: { readonly status: "queued" | "rejected" };
+}
+
+const decodeJsonValue = Schema.decodeUnknownOption(Schema.Json);
+
+function createStubAcpRuntime(
+  overrides: Partial<AcpSessionRuntime.AcpSessionRuntime["Service"]>,
+): AcpSessionRuntime.AcpSessionRuntime["Service"] {
+  const unimplemented = () => Effect.die("Unexpected ACP runtime call in test");
+
+  return {
+    handleRequestPermission: unimplemented,
+    handleElicitation: unimplemented,
+    handleMcpConnect: unimplemented,
+    handleMcpMessage: unimplemented,
+    handleMcpDisconnect: unimplemented,
+    handleMcpNotification: unimplemented,
+    handleReadTextFile: unimplemented,
+    handleWriteTextFile: unimplemented,
+    handleCreateTerminal: unimplemented,
+    handleTerminalOutput: unimplemented,
+    handleTerminalWaitForExit: unimplemented,
+    handleTerminalKill: unimplemented,
+    handleTerminalRelease: unimplemented,
+    handleSessionUpdate: unimplemented,
+    handleElicitationComplete: unimplemented,
+    handleUnknownExtRequest: unimplemented,
+    handleUnknownExtNotification: unimplemented,
+    handleExtRequest: unimplemented,
+    handleExtNotification: unimplemented,
+    initialize: unimplemented,
+    start: unimplemented,
+    getEvents: () => Stream.empty,
+    drainEvents: Effect.void,
+    getModeState: Effect.undefined,
+    getConfigOptions: Effect.succeed([]),
+    configOptionChanges: Stream.empty,
+    loadSession: unimplemented,
+    resumeSession: unimplemented,
+    forkSession: unimplemented,
+    listSessions: unimplemented,
+    closeSession: unimplemented,
+    deleteSession: unimplemented,
+    listProviders: unimplemented(),
+    setProvider: unimplemented,
+    disableProvider: unimplemented,
+    logout: unimplemented(),
+    prompt: unimplemented,
+    cancel: Effect.void,
+    setMode: unimplemented,
+    setSessionModel: unimplemented,
+    setConfigOption: unimplemented,
+    setModel: unimplemented,
+    request: unimplemented,
+    notify: unimplemented,
+    ...overrides,
+  };
+}
+
 it.effect("a steer reaches Grok as an interjection that carries its images", () =>
   Effect.gen(function* () {
-    const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
-    let reply: unknown = { result: { status: "queued" } };
-    const runtime = {
-      request: (method: string, params: unknown) => {
-        requests.push({ method, params });
+    const requests: Array<{ readonly method: string; readonly params: Schema.Json | undefined }> =
+      [];
+
+    let reply: InterjectReply = { result: { status: "queued" } };
+
+    const runtime = createStubAcpRuntime({
+      request: (method, params) => {
+        requests.push({ method, params: Option.getOrUndefined(decodeJsonValue(params)) });
+
         return Effect.succeed(reply);
       },
-    } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+    });
+
     const steering = makeGrokAcpAdapterFlavor(
-      { makeRuntime: () => Effect.never } as unknown as Parameters<
-        typeof makeGrokAcpAdapterFlavor
-      >[0],
+      {
+        instanceId,
+        settings: DEFAULT_GROK_SETTINGS,
+        environment: {},
+        hostPlatform: "linux",
+        selfInvocation: { command: process.execPath, entrypoint: undefined },
+        makeRuntime: () => Effect.never,
+      },
       "/home/ada",
     ).steering!;
+
     const image = { type: "image", data: "aGk=", mimeType: "image/png" } as const;
 
     assert.isUndefined(yield* steering.send(runtime, "session-1", "Look at this", [image]));

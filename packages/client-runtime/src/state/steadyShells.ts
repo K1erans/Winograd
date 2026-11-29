@@ -66,6 +66,7 @@ export function stepSteadyShells(
   const shells = new Map<EnvironmentId, SteadyShell>();
   const waiting: Array<SteadyShellInput> = [];
   let othersOweRows = false;
+
   const show = (
     input: SteadyShellInput,
     caughtUp: boolean,
@@ -79,8 +80,10 @@ export function stepSteadyShells(
     rowActions:
       input.status === "live" || current === undefined ? input.rowActions : current.rowActions,
   });
+
   const keep = (input: SteadyShellInput, next: SteadyShell, current: SteadyShell | undefined) => {
     othersOweRows ||= input.status === "synchronizing" && input.connecting && !next.caughtUp;
+
     const same =
       current !== undefined &&
       current.shown === next.shown &&
@@ -89,23 +92,30 @@ export function stepSteadyShells(
       current.following === next.following &&
       current.caughtUp === next.caughtUp &&
       current.rowActions === next.rowActions;
+
     shells.set(input.environmentId, same ? current : next);
   };
+
   for (const input of inputs) {
     const current = previous.shells.get(input.environmentId);
     const synchronizing = input.status === "synchronizing";
+
     if (current === undefined) {
       keep(input, show(input, false, current), current);
       continue;
     }
+
     const newSnapshot = input.generation > current.shownGeneration;
+
     // Without new server data the change is local (cached links, rows loaded on demand), and
     // an environment that shows nothing (its cache is not read yet) has nothing to hold back.
     const local =
       current.shown === null || (input.serverSequence === current.shownSequence && !newSnapshot);
+
     // The hold stops changes the user did not cause. After the user moves or removes a row,
     // the environment's rows follow the live data until it is live.
     const userActed = input.rowActions !== current.rowActions;
+
     if (local || userActed || (input.status === "live" && current.following)) {
       const caughtUp = synchronizing && (current.caughtUp || newSnapshot);
       keep(input, show(input, caughtUp, current), current);
@@ -119,10 +129,13 @@ export function stepSteadyShells(
   }
 
   let releaseAt: number | null = null;
+
   if (waiting.length > 0) {
     releaseAt = previous.releaseAt ?? now + windowMs;
+
     if (!othersOweRows || now >= releaseAt) {
       releaseAt = null;
+
       for (const input of waiting) {
         const current = shells.get(input.environmentId);
         shells.set(input.environmentId, show(input, input.status === "synchronizing", current));
@@ -134,6 +147,7 @@ export function stepSteadyShells(
     releaseAt === previous.releaseAt &&
     shells.size === previous.shells.size &&
     [...shells].every(([environmentId, shell]) => previous.shells.get(environmentId) === shell);
+
   return unchanged ? previous : { shells, releaseAt };
 }
 
@@ -157,22 +171,28 @@ export function createSteadyShellAtoms<E>(input: {
     // @effect-diagnostics-next-line globalDate:off - The release window is wall-clock time.
     return Date.now();
   };
+
   // Outlives the atom's rebuilds, and its unmount while no list is on screen.
   let state = EMPTY_STEADY_SHELLS_STATE;
+
   const stateAtom = Atom.make((get) => {
     const inputs: Array<SteadyShellInput> = [];
+
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       const snapshot = get(input.snapshotAtom(environmentId));
       const shell = get(input.shellStateAtom(environmentId));
+
       const connection = AsyncResult.getOrElse(
         get(input.connectionStateAtom(environmentId)),
         () => AVAILABLE_CONNECTION_STATE,
       );
+
       // An enabled environment starts out connecting, before its supervisor reports.
       const phase =
         connection === AVAILABLE_CONNECTION_STATE
           ? "connecting"
           : presentConnectionState(connection).phase;
+
       inputs.push({
         environmentId,
         snapshot,
@@ -184,11 +204,14 @@ export function createSteadyShellAtoms<E>(input: {
         rowActions: get(input.rowActionsAtom(environmentId)),
       });
     }
+
     state = stepSteadyShells(state, inputs, now());
+
     if (state.releaseAt !== null) {
       const timer = setTimeout(() => get.refreshSelf(), Math.max(0, state.releaseAt - now()));
       get.addFinalizer(() => clearTimeout(timer));
     }
+
     return state;
   }).pipe(Atom.withLabel("steady-shells"));
 
@@ -202,9 +225,11 @@ export function createSteadyShellAtoms<E>(input: {
   // Reads the live snapshots too, so it is current when a handler reads it once.
   const holdingAtom = Atom.make((get) => {
     const { shells } = get(stateAtom);
+
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       if (shells.get(environmentId)?.shown !== get(input.snapshotAtom(environmentId))) return true;
     }
+
     return false;
   }).pipe(Atom.withLabel("steady-shells-holding"));
 

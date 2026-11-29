@@ -21,6 +21,7 @@ it.effect("a long rejection is cut without splitting an emoji", () =>
   Effect.gen(function* () {
     const rejected = yield* checkOutput(closed, `{"verdict":"merge","${"😀".repeat(1100)}":1}`);
     assert.isTrue(Result.isFailure(rejected));
+
     if (Result.isFailure(rejected)) {
       const text = rejectionText(rejected.failure);
       assert.isTrue(text.isWellFormed());
@@ -33,5 +34,6 @@ it("a command its provider runs itself cannot be asked for a result", () => {
   for (const text of ["/compact", "/goal Review the changes"]) {
     assert.include(outputRequestProblem(open, { text }) ?? "", "command");
   }
+
   assert.isNull(outputRequestProblem(open, { text: "Review the changes" }));
 });

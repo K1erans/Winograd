@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import {
@@ -92,6 +93,7 @@ const make = Effect.gen(function* () {
       scope AS "scope", additional_scopes AS "additionalScopes"
     FROM issue_tracker_bindings
   `;
+
   const listRows = SqlSchema.findAll({
     Request: Schema.UndefinedOr(ProjectId),
     Result: BindingRow,
@@ -116,17 +118,15 @@ const make = Effect.gen(function* () {
         Effect.map(
           (rows) =>
             new Map(
-              rows.map(
-                ({ projectId, accountId, additionalScopes, ...binding }) =>
-                  [
-                    projectId,
-                    {
-                      ...binding,
-                      ...(accountId === null ? {} : { accountId }),
-                      ...(additionalScopes.length === 0 ? {} : { additionalScopes }),
-                    },
-                  ] as const,
-              ),
+              rows.map(({ projectId, accountId, additionalScopes, ...row }) => {
+                const binding: Types.Mutable<IssueTrackerProjectBinding> = { ...row };
+
+                if (accountId !== null) binding.accountId = accountId;
+
+                if (additionalScopes.length > 0) binding.additionalScopes = additionalScopes;
+
+                return [projectId, binding] as const;
+              }),
             ),
         ),
         Effect.mapError(toSqlOrDecodeError("listIssueTrackerBindings", "IssueTrackerBinding")),
@@ -136,11 +136,14 @@ const make = Effect.gen(function* () {
       function* (input) {
         if (input.binding === null) {
           yield* sql`DELETE FROM issue_tracker_bindings WHERE project_id = ${input.projectId}`;
+
           return;
         }
+
         const additionalScopes = yield* encodeAdditionalScopes(
           input.binding.additionalScopes ?? [],
         );
+
         yield* sql`
               INSERT INTO issue_tracker_bindings (project_id, tracker, account_id, scope, additional_scopes, updated_at)
               VALUES (

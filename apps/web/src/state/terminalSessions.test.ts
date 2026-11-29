@@ -11,28 +11,40 @@ import {
   selectKnownTerminalSessions,
 } from "./terminalSessions";
 
-const attachCalls = vi.hoisted(() => [] as unknown[]);
+interface AttachRequestFixture {
+  readonly environmentId: EnvironmentId;
+  readonly input: object;
+}
+
+const attachCalls = vi.hoisted((): AttachRequestFixture[] => []);
+
 const metadataAtom = await vi.hoisted(async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
+
   return Atom.make<AsyncResult.AsyncResult<ReadonlyArray<TerminalSummary>>>(
     AsyncResult.initial(true),
   );
 });
+
 vi.mock("./terminal", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
+
   return {
     terminalEnvironment: {
-      attach: (request: unknown) => {
+      attach: (request: AttachRequestFixture) => {
         attachCalls.push(request);
+
         return Atom.make(AsyncResult.initial(true));
       },
       metadata: () => metadataAtom,
     },
   };
 });
+
 vi.mock("./session", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const granted = Atom.make(AsyncResult.success({}));
+
   return {
     environmentSession: { sessionStateAtom: () => granted },
     sessionHasScope: () => true,
@@ -75,6 +87,7 @@ describe("selectKnownTerminalSessions", () => {
     const beforeB = selectKnownTerminalSessions(metadata, environmentA, threadB);
     Object.freeze(beforeA);
     Object.freeze(beforeB);
+
     const exited = {
       ...second,
       status: "exited" as const,
@@ -84,6 +97,7 @@ describe("selectKnownTerminalSessions", () => {
       label: "Finished",
       updatedAt: "2026-09-04T00:00:01.000Z",
     };
+
     const next = [first, other, exited];
     const afterA = selectKnownTerminalSessions(next, environmentA, threadA);
     expect(selectKnownTerminalSessions(next, environmentA, threadB)).toBe(beforeB);
@@ -146,6 +160,7 @@ describe("knownTerminalSessionsAtom", () => {
 describe("attachedTerminalSessionAtom", () => {
   it("attaches with the launch input it was keyed by", () => {
     attachCalls.length = 0;
+
     const input = {
       threadId: threadA,
       terminalId: "terminal-1",
@@ -153,6 +168,7 @@ describe("attachedTerminalSessionAtom", () => {
       worktreePath: null,
       env: { T3CODE_PROJECT_ROOT: "/repo" },
     };
+
     const atom = attachedTerminalSessionAtom(environmentA, input);
     expect(attachedTerminalSessionAtom(environmentA, { ...input })).toBe(atom);
 

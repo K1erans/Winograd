@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as References from "effect/References";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
@@ -21,6 +22,7 @@ import * as CodexError from "./errors.ts";
 const mockPeerPath = Effect.map(Effect.service(Path.Path), (path) =>
   path.join(import.meta.dirname, "../test/fixtures/codex-app-server-mock-peer.ts"),
 );
+
 const mockPeerArgs = (path: string) => [path];
 
 it.layer(NodeServices.layer)("effect-codex-app-server client", (it) => {
@@ -29,10 +31,13 @@ it.layer(NodeServices.layer)("effect-codex-app-server client", (it) => {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const path = yield* Path.Path;
       const peerCwd = path.join(import.meta.dirname, "..");
-      const command = ChildProcess.make(process.execPath, mockPeerArgs(yield* mockPeerPath), {
-        cwd: peerCwd,
-        ...(env ? { env: { ...process.env, ...env } } : {}),
-      });
+
+      const command = ChildProcess.make(
+        process.execPath,
+        mockPeerArgs(yield* mockPeerPath),
+        env ? { cwd: peerCwd, env: { ...process.env, ...env } } : { cwd: peerCwd },
+      );
+
       return yield* spawner.spawn(command);
     });
 
@@ -75,6 +80,7 @@ it.layer(NodeServices.layer)("effect-codex-app-server client", (it) => {
             optOutNotificationMethods: null,
           },
         });
+
         assert.equal(initialized.userAgent, "mock-codex-app-server");
 
         yield* client.notify("initialized", undefined);
@@ -136,12 +142,14 @@ it.layer(NodeServices.layer)("effect-codex-app-server client", (it) => {
       const handle = yield* makeHandle({
         CODEX_APP_SERVER_TEST_STDERR_BYTES: String(512 * 1024),
       });
+
       const scope = yield* Scope.make();
       const layerClient = CodexClient.layerChildProcess(handle);
       const context = yield* Layer.buildWithScope(layerClient, scope);
 
       const initialized = yield* Effect.gen(function* () {
         const client = yield* CodexClient.CodexAppServerClient;
+
         return yield* client.request("initialize", {
           clientInfo: {
             name: "effect-codex-app-server-test",
@@ -168,6 +176,7 @@ it.layer(NodeServices.layer)("effect-codex-app-server client", (it) => {
       const secret = "codex-notification-secret-sentinel";
       const { stdio, input } = yield* makeInMemoryStdio();
       const warnings: Array<unknown> = [];
+
       const client = yield* CodexClient.make(stdio).pipe(
         Effect.provide(
           Logger.layer([
@@ -178,18 +187,20 @@ it.layer(NodeServices.layer)("effect-codex-app-server client", (it) => {
           ]),
         ),
       );
+
       const delivered = yield* Deferred.make<unknown>();
       yield* client.handleServerNotification("item/agentMessage/delta", (payload) =>
         Deferred.succeed(delivered, payload).pipe(Effect.asVoid),
       );
 
-      const send = (params: unknown) =>
+      const send = (params: Schema.Json) =>
         Queue.offer(
           input,
           new TextEncoder().encode(
             `${JSON.stringify({ method: "item/agentMessage/delta", params })}\n`,
           ),
         );
+
       const malformed = { itemId: "item-1", threadId: "thread-1", turnId: secret };
       yield* send(malformed);
       yield* send(malformed);
@@ -214,11 +225,13 @@ it.layer(NodeServices.layer)("effect-codex-app-server client", (it) => {
   it.effect("a dying notification handler leaves no request waiting on a live app-server", () =>
     Effect.gen(function* () {
       const handle = yield* makeHandle();
+
       const client = yield* Layer.build(CodexClient.layerChildProcess(handle)).pipe(
         Effect.flatMap((context) =>
           Effect.service(CodexClient.CodexAppServerClient).pipe(Effect.provide(context)),
         ),
       );
+
       // A Codex error type must still surface as a transport failure, not as Codex's answer.
       const handlerFailure = CodexError.CodexAppServerRequestError.internalError("Injected");
       yield* client.handleServerNotification("error", () =>
@@ -273,17 +286,20 @@ it.layer(NodeServices.layer)("effect-codex-app-server client", (it) => {
 it.live("reports the stderr error when the process exits before initialize", () =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
     const handle = yield* spawner.spawn(
       ChildProcess.make(process.execPath, [
         "-e",
         'throw new Error("Missing optional dependency @openai/codex-darwin-arm64. Reinstall Codex: npm install -g @openai/codex@latest")',
       ]),
     );
+
     const scope = yield* Scope.make();
     const context = yield* Layer.buildWithScope(CodexClient.layerChildProcess(handle), scope);
 
     const error = yield* Effect.gen(function* () {
       const client = yield* CodexClient.CodexAppServerClient;
+
       return yield* client.request("initialize", {
         clientInfo: {
           name: "effect-codex-app-server-test",

@@ -22,6 +22,7 @@ import { useToolbarLayout } from "./useToolbarLayout";
 const SEARCH_ICON = require("../../../assets/icons/search.xml");
 const FILTER_ICON = require("../../../assets/icons/filter.xml");
 const FILTER_FILLED_ICON = require("../../../assets/icons/filter-filled.xml");
+
 // Material TopAppBar: 48dp icon buttons, the last one 4dp from the end.
 const ACTION_SIZE = 48;
 const ACTION_END_INSET = 4;
@@ -46,26 +47,29 @@ export interface WorkspaceAppBarProps {
 }
 
 function createWorkspaceAppBarStore() {
-  let owner: object | null = null;
+  let owner: symbol | null = null;
   let content: WorkspaceAppBarProps | null = null;
   const listeners = new Set<() => void>();
+
   const emit = () => {
     for (const listener of listeners) listener();
   };
+
   return {
     subscribe: (listener: () => void) => {
       listeners.add(listener);
+
       return () => {
         listeners.delete(listener);
       };
     },
     get: () => content,
-    set: (nextOwner: object, next: WorkspaceAppBarProps) => {
+    set: (nextOwner: symbol, next: WorkspaceAppBarProps) => {
       owner = nextOwner;
       content = next;
       emit();
     },
-    clear: (previousOwner: object) => {
+    clear: (previousOwner: symbol) => {
       if (owner !== previousOwner) return;
       owner = null;
       content = null;
@@ -90,6 +94,7 @@ export function WorkspaceAppBarScope(props: {
 }) {
   const [store] = useState(createWorkspaceAppBarStore);
   const enabled = props.enabled ?? true;
+
   return (
     <WorkspaceAppBarStoreContext value={enabled ? store : null}>
       {enabled ? <WorkspaceAppBarHost /> : null}
@@ -101,6 +106,7 @@ export function WorkspaceAppBarScope(props: {
 function WorkspaceAppBarHost() {
   const store = use(WorkspaceAppBarStoreContext)!;
   const content = useSyncExternalStore(store.subscribe, store.get, store.get);
+
   return <WorkspaceAppBarView {...(content ?? { title: "" })} />;
 }
 
@@ -111,7 +117,7 @@ export function useHasWorkspaceAppBar() {
 /** Shows a tab's header in the enclosing scope's bar, or inline outside one. */
 export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
   const store = use(WorkspaceAppBarStoreContext);
-  const [owner] = useState(() => ({}));
+  const [owner] = useState(() => Symbol("WorkspaceAppBar owner"));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projects this tab's header into the out-of-tree workspace bar after every commit
   useLayoutEffect(() => {
     store?.set(owner, props);
@@ -119,6 +125,7 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
   // Hidden panes destroy their effects, so the tab leaving the screen releases the bar.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the workspace bar when this tab hides or unmounts
   useLayoutEffect(() => (store ? () => store.clear(owner) : undefined), [store, owner]);
+
   return store ? null : <WorkspaceAppBarView {...props} />;
 }
 
@@ -134,6 +141,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const { colors } = useControlTheme();
   const tint = colors["--color-header-foreground"];
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
+
   const filterMenu = filter ? (
     <AndroidAnchoredMenu
       actions={filter.actions}
@@ -163,6 +171,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
       }
     </AndroidAnchoredMenu>
   ) : null;
+
   return (
     <View className="bg-header" style={{ paddingTop, paddingBottom }}>
       {searching ? (

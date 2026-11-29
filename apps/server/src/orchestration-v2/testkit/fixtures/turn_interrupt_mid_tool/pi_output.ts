@@ -10,22 +10,23 @@ import {
   assertVisibleTurnItemsMirrorLocalTurnItems,
   projectionFor,
   TURN_INTERRUPT_MID_TOOL_PROMPT,
+  field,
+  replayFrame,
 } from "../shared.ts";
-
-function frameType(frame: unknown): unknown {
-  return typeof frame === "object" && frame !== null ? Reflect.get(frame, "type") : undefined;
-}
 
 export function assertTurnInterruptMidToolPiOutput(
   result: OrchestratorV2ScenarioResult,
   transcript: ProviderReplayTranscript,
 ) {
   const toolStartIndex = transcript.entries.findIndex(
-    (entry) => entry.type === "emit_inbound" && frameType(entry.frame) === "tool_execution_start",
+    (entry) =>
+      entry.type === "emit_inbound" && field(replayFrame(entry), "type") === "tool_execution_start",
   );
+
   const abortIndex = transcript.entries.findIndex(
-    (entry) => entry.type === "expect_outbound" && frameType(entry.frame) === "abort",
+    (entry) => entry.type === "expect_outbound" && field(replayFrame(entry), "type") === "abort",
   );
+
   assert.isAtLeast(toolStartIndex, 0, "Pi must record the bash tool starting");
   assert.isAbove(abortIndex, toolStartIndex, "Stop must abort after the tool started");
 

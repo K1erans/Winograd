@@ -3,6 +3,7 @@ import {
   type NavigationProp,
   type ParamListBase,
 } from "@react-navigation/native";
+import { Data } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -12,11 +13,13 @@ const mocks = vi.hoisted(() => ({
   enabled: true,
   generate: vi.fn(),
   query: {
+    // SAFETY: starts empty; tests assign runs of the tagged shape the hook reads.
     data: null as { run: { _tag: "Running" | "Completed" | "Failed" } | null } | null,
     isPending: false,
     refresh: vi.fn<() => void>(),
   },
   otherQuery: {
+    // SAFETY: starts empty; tests assign runs of the tagged shape the hook reads.
     data: null as { run: { _tag: "Running" | "Completed" | "Failed" } | null } | null,
     isPending: false,
     refresh: vi.fn<() => void>(),
@@ -27,21 +30,27 @@ vi.mock("@react-navigation/native", async () => {
   const { createRequire } = await import("node:module");
   const { realpathSync } = await import("node:fs");
   const require = createRequire(import.meta.url);
+
   const nativeRequire = createRequire(
     realpathSync(require.resolve("@react-navigation/native/package.json")),
   );
+
   // Use the shipped focus hook without importing the React Native view layer.
   const { NavigationContext, useFocusEffect }: typeof import("@react-navigation/native") =
     nativeRequire("@react-navigation/core");
+
   return { NavigationContext, useFocusEffect };
 });
+
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: (atom: unknown) =>
+  useAtomValue: <Atom,>(atom: Atom) =>
     atom === "settings" ? { reviewGuidesEnabled: mocks.enabled } : true,
 }));
+
 vi.mock("../../../state/server", () => ({
   serverEnvironment: { settingsValueAtom: () => "settings" },
 }));
+
 vi.mock("../../../state/pull-requests", () => ({
   composerPullRequests: {
     reviewGuide: (target: { number: number; environmentId: string }) =>
@@ -49,28 +58,43 @@ vi.mock("../../../state/pull-requests", () => ({
     generateReviewGuide: { permissionAtom: () => "permission" },
   },
 }));
+
 vi.mock("../../../state/query", () => ({
   useEnvironmentQuery: (number: number) => ({ ...(number === 1 ? mocks.query : mocks.otherQuery) }),
 }));
+
 vi.mock("../../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.generate }));
+
 vi.mock("../usePullRequestConnected", () => ({ usePullRequestConnected: () => true }));
+
 vi.mock("../usePullRequestDiff", () => ({
-  pullRequestTarget: (params: unknown) => params,
+  pullRequestTarget: <Params,>(params: Params) => params,
 }));
 
 import { useReviewGuide } from "./useReviewGuide";
 
+type FakeRun = Data.TaggedEnum<{ Running: {}; Completed: {}; Failed: {} }>;
+
+const FakeRun = Data.taggedEnum<FakeRun>();
+
 function createNavigation() {
   const listeners = { focus: new Set<() => void>(), blur: new Set<() => void>() };
   let focused = true;
+
+  const navigation = {
+    isFocused: () => focused,
+    addListener: (event: keyof typeof listeners, listener: () => void) => {
+      listeners[event].add(listener);
+
+      return () => listeners[event].delete(listener);
+    },
+  };
+
+  // SAFETY: the hook only calls isFocused and addListener("focus" | "blur") on navigation.
+  const value: NavigationProp<ParamListBase> = navigation as never;
+
   return {
-    value: {
-      isFocused: () => focused,
-      addListener: (event: keyof typeof listeners, listener: () => void) => {
-        listeners[event].add(listener);
-        return () => listeners[event].delete(listener);
-      },
-    } as unknown as NavigationProp<ParamListBase>,
+    value,
     focus(next: boolean) {
       focused = next;
       act(() => {
@@ -81,6 +105,7 @@ function createNavigation() {
 }
 
 function setup() {
+  // SAFETY: React reads this flag from the global scope; the test environment does not declare it.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.enabled = true;
   mocks.generate = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
@@ -88,13 +113,16 @@ function setup() {
   mocks.otherQuery = { data: null, isPending: false, refresh: vi.fn() };
   const root = createRoot(document.createElement("div"));
   const navigation = createNavigation();
+
   const params = {
     environmentId: "environment",
     projectId: "project",
     repository: "repo",
     number: 1,
   };
+
   let current: ReturnType<typeof useReviewGuide>;
+
   function Probe({
     number,
     environmentId,
@@ -108,8 +136,10 @@ function setup() {
     useLayoutEffect(() => {
       current = state;
     });
+
     return null;
   }
+
   return {
     render(number = 1, environmentId = params.environmentId, visible?: boolean) {
       act(() =>
@@ -137,7 +167,7 @@ it("refreshes on focus and PR changes without refreshing again for query rerende
 
   mocks.query = { ...mocks.query, isPending: true };
   screen.render();
-  mocks.query = { ...mocks.query, isPending: false, data: { run: { _tag: "Completed" } } };
+  mocks.query = { ...mocks.query, isPending: false, data: { run: FakeRun.Completed() } };
   screen.render();
   expect(mocks.query.refresh).toHaveBeenCalledTimes(1);
 
@@ -158,12 +188,12 @@ it("preserves the polling deadline across rerenders and stops polling on blur or
   vi.useFakeTimers();
   using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
   using screen = setup();
-  mocks.query.data = { run: { _tag: "Running" } };
+  mocks.query.data = { run: FakeRun.Running() };
   screen.render();
   expect(mocks.query.refresh).toHaveBeenCalledTimes(1);
 
   act(() => vi.advanceTimersByTime(4_000));
-  mocks.query = { ...mocks.query, isPending: true, data: { run: { _tag: "Running" } } };
+  mocks.query = { ...mocks.query, isPending: true, data: { run: FakeRun.Running() } };
   screen.render();
   expect(mocks.query.refresh).toHaveBeenCalledTimes(1);
   act(() => vi.advanceTimersByTime(1_000));
@@ -177,7 +207,7 @@ it("preserves the polling deadline across rerenders and stops polling on blur or
   act(() => vi.advanceTimersByTime(5_000));
   expect(mocks.query.refresh).toHaveBeenCalledTimes(4);
 
-  mocks.query = { ...mocks.query, isPending: false, data: { run: { _tag: "Completed" } } };
+  mocks.query = { ...mocks.query, isPending: false, data: { run: FakeRun.Completed() } };
   screen.render();
   const refreshesOnCompletion = mocks.query.refresh.mock.calls.length;
   act(() => vi.advanceTimersByTime(10_000));
@@ -189,8 +219,8 @@ it("retires the old environment's polling on target change and clears polling on
   using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
   {
     using screen = setup();
-    mocks.query.data = { run: { _tag: "Running" } };
-    mocks.otherQuery.data = { run: { _tag: "Running" } };
+    mocks.query.data = { run: FakeRun.Running() };
+    mocks.otherQuery.data = { run: FakeRun.Running() };
     screen.render();
     act(() => vi.advanceTimersByTime(4_000));
 
@@ -204,6 +234,7 @@ it("retires the old environment's polling on target change and clears polling on
     expect(mocks.query.refresh).toHaveBeenCalledTimes(1);
     expect(mocks.otherQuery.refresh).toHaveBeenCalledTimes(2);
   }
+
   act(() => vi.advanceTimersByTime(10_000));
   expect(mocks.query.refresh).toHaveBeenCalledTimes(1);
   expect(mocks.otherQuery.refresh).toHaveBeenCalledTimes(2);
@@ -215,8 +246,8 @@ it("suspends only manual refresh while hidden, including focus and target change
   using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
   {
     using screen = setup();
-    mocks.query.data = { run: { _tag: "Running" } };
-    mocks.otherQuery.data = { run: { _tag: "Running" } };
+    mocks.query.data = { run: FakeRun.Running() };
+    mocks.otherQuery.data = { run: FakeRun.Running() };
     screen.render();
     const cached = screen.current.data;
     screen.render(1, "environment", false);
@@ -244,6 +275,7 @@ it("suspends only manual refresh while hidden, including focus and target change
     expect(mocks.otherQuery.refresh).toHaveBeenCalledTimes(2);
     expect(mocks.query.refresh).toHaveBeenCalledTimes(3);
   }
+
   expect(vi.getTimerCount()).toBe(0);
 });
 
@@ -262,7 +294,7 @@ it("keeps disabled, completed and failed guides idle and refreshes once on revea
   act(() => vi.advanceTimersByTime(10_000));
   expect(mocks.query.refresh).toHaveBeenCalledTimes(1);
   screen.render(1, "environment", false);
-  mocks.query.data = { run: { _tag: "Failed" } };
+  mocks.query.data = { run: FakeRun.Failed() };
   screen.render(1, "environment", false);
   expect(mocks.query.refresh).toHaveBeenCalledTimes(1);
   screen.render();

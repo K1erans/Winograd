@@ -24,8 +24,8 @@ import {
   type AcpReplayTranscript,
   AcpReplayTranscriptDecodeError,
   decodeAcpReplayTranscript,
-  makeAcpReplayCompletenessAssertion,
-  makeAcpReplayRuntime,
+  createAcpReplayCompletenessAssertion,
+  createAcpReplayRuntime,
 } from "./AcpAdapterV2.testkit.ts";
 
 const DEFAULT_FX_SETTINGS = Schema.decodeSync(FxSettings)({});
@@ -45,40 +45,91 @@ function layerFxProviderAdapterRegistryReplay(
       const path = yield* Path.Path;
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const replayGate = options.replayGate;
+
       const replayDir = yield* fileSystem
         .makeTempDirectoryScoped({
           prefix: `t3-orchestration-v2-fx-replay-${transcript.scenario}-`,
         })
         .pipe(Effect.orDie);
+
       const statusPath = path.join(replayDir, "status.json");
+
       const scriptPath = yield* path
         .fromFileUrl(new URL("../../../scripts/acp-replay-agent.ts", import.meta.url))
         .pipe(Effect.orDie);
-      const adapter = yield* makeFxAdapterV2({
-        instanceId: FX_INSTANCE_ID,
-        settings: DEFAULT_FX_SETTINGS,
-        environment: {},
-        selfInvocation: yield* resolveSelfInvocation(),
-        makeRuntime: (runtimeInput) =>
-          makeAcpReplayRuntime({
-            transcript,
-            statusPath,
-            scriptPath,
-            childProcessSpawner,
-            fileSystem,
-            cancelBehavior: FX_ACP_CANCEL_BEHAVIOR,
-            ...(replayGate === undefined ? {} : { replayGate }),
-          })(runtimeInput),
-        assertComplete: makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript),
-        ...(replayGate === undefined
-          ? {}
+
+      const adapter = yield* makeFxAdapterV2(
+        replayGate === undefined
+          ? {
+              instanceId: FX_INSTANCE_ID,
+              settings: DEFAULT_FX_SETTINGS,
+              environment: {},
+              selfInvocation: yield* resolveSelfInvocation(),
+              makeRuntime: (runtimeInput) =>
+                createAcpReplayRuntime(
+                  replayGate === undefined
+                    ? {
+                        transcript,
+                        statusPath,
+                        scriptPath,
+                        childProcessSpawner,
+                        fileSystem,
+                        cancelBehavior: FX_ACP_CANCEL_BEHAVIOR,
+                      }
+                    : {
+                        transcript,
+                        statusPath,
+                        scriptPath,
+                        childProcessSpawner,
+                        fileSystem,
+                        cancelBehavior: FX_ACP_CANCEL_BEHAVIOR,
+                        replayGate,
+                      },
+                )(runtimeInput),
+              assertComplete: createAcpReplayCompletenessAssertion(
+                fileSystem,
+                statusPath,
+                transcript,
+              ),
+            }
           : {
+              instanceId: FX_INSTANCE_ID,
+              settings: DEFAULT_FX_SETTINGS,
+              environment: {},
+              selfInvocation: yield* resolveSelfInvocation(),
+              makeRuntime: (runtimeInput) =>
+                createAcpReplayRuntime(
+                  replayGate === undefined
+                    ? {
+                        transcript,
+                        statusPath,
+                        scriptPath,
+                        childProcessSpawner,
+                        fileSystem,
+                        cancelBehavior: FX_ACP_CANCEL_BEHAVIOR,
+                      }
+                    : {
+                        transcript,
+                        statusPath,
+                        scriptPath,
+                        childProcessSpawner,
+                        fileSystem,
+                        cancelBehavior: FX_ACP_CANCEL_BEHAVIOR,
+                        replayGate,
+                      },
+                )(runtimeInput),
+              assertComplete: createAcpReplayCompletenessAssertion(
+                fileSystem,
+                statusPath,
+                transcript,
+              ),
               testHooks: {
                 onDeferredFinalizeScheduled: (debounce) =>
                   Effect.sync(() => replayGate.recordFinishArmed(debounce)),
               },
-            }),
-      });
+            },
+      );
+
       return [adapter];
     }),
   ).pipe(

@@ -26,14 +26,16 @@ function makeConfig(
     readonly accentColor?: string;
   }>,
 ): ServerConfig {
+  // SAFETY: provider resolution only reads providers, environment capabilities/platform and settings.
   return {
     providers: providers.map((provider) => ({ enabled: true, ...provider })),
     environment: { capabilities: {}, platform: { machine: "laptop" } },
     settings: {},
-  } as unknown as ServerConfig;
+  } as never;
 }
 
 function makeThread(environmentId: EnvironmentId, instanceId: string): EnvironmentThreadShell {
+  // SAFETY: provider resolution only reads the thread's environment and model selection.
   return {
     environmentId,
     id: ThreadId.make("thread-1"),
@@ -55,13 +57,14 @@ function makeThread(environmentId: EnvironmentId, instanceId: string): Environme
     hasPendingApprovals: false,
     hasPendingUserInput: false,
     hasActionableProposedPlan: false,
-  } as unknown as EnvironmentThreadShell;
+  } as never;
 }
 
 describe("resolveThreadProviderInstance", () => {
   it("resolves two environments with the same default instance id independently", () => {
     const environmentA = EnvironmentId.make("environment-a");
     const environmentB = EnvironmentId.make("environment-b");
+
     const serverConfigs = new Map<EnvironmentId, ServerConfig>([
       [
         environmentA,
@@ -85,6 +88,7 @@ describe("resolveThreadProviderInstance", () => {
 
   it("uses the current runtime owner after a provider handoff", () => {
     const environmentId = EnvironmentId.make("environment-a");
+
     const serverConfigs = new Map<EnvironmentId, ServerConfig>([
       [
         environmentId,
@@ -95,6 +99,7 @@ describe("resolveThreadProviderInstance", () => {
         ]),
       ],
     ]);
+
     const thread = {
       ...makeThread(environmentId, "claudeAgent"),
       runtime: {
@@ -122,20 +127,25 @@ describe("createThreadRowProviderInstanceResolver", () => {
     const environmentId = EnvironmentId.make("environment-a");
     const personal = makeThread(environmentId, "codex");
     const work = makeThread(environmentId, "codex_work");
+
     const config = makeConfig([
       { instanceId: "codex", driver: "codex" },
       { instanceId: "codex_work", driver: "codex" },
     ]);
+
     const configs = Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(
       new Map([[environmentId, config]]),
     );
+
     const environments = createThreadListEnvironmentsAtom(configs, Atom.make([environmentId]));
     const registry = AtomRegistry.make();
     registry.mount(environments);
+
     try {
       const before = createThreadRowProviderInstanceResolver(
         registry.get(environments).providersByEnvironmentId,
       );
+
       expect(before(personal)?.showBadge).toBe(true);
       expect(before(work)?.showBadge).toBe(true);
 
@@ -153,16 +163,20 @@ describe("createThreadRowProviderInstanceResolver", () => {
           ],
         ]),
       );
+
       const disabled = createThreadRowProviderInstanceResolver(
         registry.get(environments).providersByEnvironmentId,
       );
+
       expect(disabled(personal)?.showBadge).toBe(false);
       expect(disabled(work)?.showBadge).toBe(true);
 
       registry.set(configs, new Map([[environmentId, config]]));
+
       const restored = createThreadRowProviderInstanceResolver(
         registry.get(environments).providersByEnvironmentId,
       );
+
       expect(restored(personal)?.showBadge).toBe(true);
       expect(restored(work)?.showBadge).toBe(true);
     } finally {
@@ -178,16 +192,19 @@ describe("thread list reorder availability", () => {
       const onlineId = EnvironmentId.make("online");
       const offlineId = EnvironmentId.make("offline");
       const config = makeConfig([{ instanceId: "codex", driver: "codex" }]);
+
       const configs = Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(
         new Map([
           [onlineId, config],
           [offlineId, config],
         ]),
       );
+
       const connected = Atom.make<ReadonlyArray<EnvironmentId>>([onlineId, offlineId]);
       const environments = createThreadListEnvironmentsAtom(configs, connected);
       const registry = AtomRegistry.make();
       registry.mount(environments);
+
       try {
         const ordered = [onlineId, offlineId].map((environmentId, index) =>
           makeThreadShellFixture({
@@ -196,9 +213,12 @@ describe("thread list reorder availability", () => {
             pinnedAt: section === "pinned" ? "2026-09-02T00:00:00.000Z" : null,
           }),
         );
+
         const movedId = `${onlineId}:thread-0`;
+
         const plannerInput = () => {
           const current = registry.get(environments);
+
           return {
             ordered,
             section,
@@ -208,6 +228,7 @@ describe("thread list reorder availability", () => {
                 : current.activeReorderEnvironmentIds,
           };
         };
+
         // Active rows sort by an implied key, so moving past an unarranged row writes only the mover.
         const expectMoveDown = (neighborWritable: boolean) => {
           const movable = section === "active" || neighborWritable;
@@ -218,6 +239,7 @@ describe("thread list reorder availability", () => {
             movable,
           );
         };
+
         expectMoveDown(true);
         const before = registry.get(environments);
 
@@ -238,6 +260,7 @@ describe("thread list reorder availability", () => {
             activeOrderKey: section === "active" ? (index === 0 ? "bb" : "dd") : null,
           })),
         };
+
         expect(createThreadMovePlanner(keyedInput)(movedId, "down")).toEqual([
           expect.objectContaining({ id: movedId }),
         ]);
@@ -255,6 +278,7 @@ describe("thread list reorder availability", () => {
             snoozePresets: [{ kind: "after" as const, minutes: 90 }],
           },
         };
+
         registry.set(
           configs,
           new Map([

@@ -10,21 +10,27 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { readBootstrapEnvelope } from "./bootstrap.ts";
 import { assertNone, assertSome } from "@effect/vitest/utils";
+import { Predicate } from "effect";
 
 const openSyncInterceptor = vi.hoisted(() => ({
+  // SAFETY: widens the initial null so tests can later assign the path to fail.
   failPath: null as string | null,
   errorCode: "ENXIO",
 }));
+
+// SAFETY: widens the initial null so tests can later assign the descriptor to fail.
 const fstatSyncInterceptor = vi.hoisted(() => ({ failFd: null as number | null }));
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
+
   return {
     ...actual,
     openSync: (...args: Parameters<typeof actual.openSync>) => {
       const [filePath, flags] = args;
+
       if (
-        typeof filePath === "string" &&
+        Predicate.isString(filePath) &&
         filePath === openSyncInterceptor.failPath &&
         flags === "r"
       ) {
@@ -32,6 +38,8 @@ vi.mock("node:fs", async (importOriginal) => {
         Object.assign(error, { code: openSyncInterceptor.errorCode });
         throw error;
       }
+
+      // SAFETY: args is exactly Parameters<typeof openSync>; the cast only collapses its overloads.
       return (actual.openSync as (...a: typeof args) => number)(...args);
     },
     fstatSync: (...args: Parameters<typeof actual.fstatSync>) => {
@@ -40,6 +48,8 @@ vi.mock("node:fs", async (importOriginal) => {
         Object.assign(error, { code: "EACCES" });
         throw error;
       }
+
+      // SAFETY: args is exactly Parameters<typeof fstatSync>; without bigint it returns Stats.
       return (actual.fstatSync as (...a: typeof args) => NodeFS.Stats)(...args);
     },
   };
@@ -47,11 +57,12 @@ vi.mock("node:fs", async (importOriginal) => {
 
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 const nullDevice = windowsHost ? "\\\\.\\NUL" : "/dev/null";
+
 const closeIfOpen = (fd: number) => {
   try {
     NodeFS.closeSync(fd);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EBADF") throw error;
+    if (!Predicate.hasProperty(error, "code") || error.code !== "EBADF") throw error;
   }
 };
 
@@ -99,10 +110,12 @@ it.layer(NodeServices.layer)("readBootstrapEnvelope", (it) => {
       const fd = NodeFS.openSync(filePath, "r");
 
       openSyncInterceptor.failPath = `/proc/self/fd/${fd}`;
+
       try {
         const payload = yield* readBootstrapEnvelope(TestEnvelopeSchema, fd, {
           timeoutMs: 100,
         }).pipe(Effect.provideService(HostProcess.Platform, "linux"));
+
         assertSome(payload, {
           mode: "desktop",
         });

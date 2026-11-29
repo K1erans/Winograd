@@ -6,36 +6,29 @@ import {
   assertBaseProjection,
   assertSemanticProjectionIntegrity,
   assertUserMessagesInclude,
+  field,
   projectionFor,
+  replayFrame,
 } from "../shared.ts";
 import { KIRO_PERMISSION_PROMPT } from "./input.ts";
 
-interface Frame {
-  readonly kind?: unknown;
-  readonly method?: unknown;
-  readonly params?: { readonly configId?: unknown; readonly value?: unknown };
-}
-
 function frames(transcript: ProviderReplayTranscript) {
   return transcript.entries.flatMap((entry) =>
-    entry.type === "runtime_exit" ? [] : [{ type: entry.type, frame: entry.frame as Frame }],
+    entry.type === "runtime_exit" ? [] : [{ type: entry.type, frame: replayFrame(entry) }],
   );
 }
 
 function autopilotWrites(transcript: ProviderReplayTranscript) {
-  return frames(transcript).flatMap(({ type, frame }) =>
-    type === "expect_outbound" &&
-    frame.kind === "request" &&
-    frame.method === "session/set_config_option" &&
-    frame.params?.configId === "autopilot"
-      ? [frame.params.value]
-      : [],
-  );
-}
+  return frames(transcript).flatMap(({ type, frame }) => {
+    const params = field(frame, "params");
 
-interface PermissionParams {
-  readonly toolCall?: { readonly title?: unknown };
-  readonly _meta?: { readonly kiro?: { readonly type?: unknown } };
+    return type === "expect_outbound" &&
+      field(frame, "kind") === "request" &&
+      field(frame, "method") === "session/set_config_option" &&
+      field(params, "configId") === "autopilot"
+      ? [field(params, "value")]
+      : [];
+  });
 }
 
 /** Kiro's permission requests in order: "tool" for a tool call, "turn" for its review of changes. */
@@ -43,13 +36,15 @@ function permissionRequestKinds(transcript: ProviderReplayTranscript) {
   return frames(transcript).flatMap(({ type, frame }) => {
     if (
       type !== "emit_inbound" ||
-      frame.kind !== "request" ||
-      frame.method !== "session/request_permission"
+      field(frame, "kind") !== "request" ||
+      field(frame, "method") !== "session/request_permission"
     ) {
       return [];
     }
-    const params = frame.params as PermissionParams | undefined;
-    return [params?._meta?.kiro?.type === "turn_approval" ? "turn" : "tool"];
+
+    const kiro = field(field(field(frame, "params"), "_meta"), "kiro");
+
+    return [field(kiro, "type") === "turn_approval" ? "turn" : "tool"];
   });
 }
 
@@ -61,6 +56,7 @@ function assertCompletedWrite(
   const projection = projectionFor(result, transcript.scenario);
   assertSemanticProjectionIntegrity(projection);
   assertUserMessagesInclude(projection, [KIRO_PERMISSION_PROMPT]);
+
   return projection;
 }
 

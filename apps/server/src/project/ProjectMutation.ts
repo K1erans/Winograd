@@ -1,5 +1,6 @@
 import { type ProjectMutation } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import type * as Types from "effect/Types";
 
 import { type ProjectCloneTracker } from "./ProjectCloneTracker.ts";
 import { type ProjectService } from "./ProjectService.ts";
@@ -11,57 +12,74 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
   mutation: ProjectMutation,
 ) {
   switch (mutation.type) {
-    case "project.create":
-      return yield* projects.create({
+    case "project.create": {
+      const input: Types.Mutable<Parameters<ProjectMutations["create"]>[0]> = {
         commandId: mutation.commandId,
         projectId: mutation.projectId,
         title: mutation.title,
         workspaceRoot: mutation.workspaceRoot,
-        ...(mutation.createWorkspaceRootIfMissing === undefined
-          ? {}
-          : { createWorkspaceRootIfMissing: mutation.createWorkspaceRootIfMissing }),
-        ...(mutation.defaultModelSelection === undefined
-          ? {}
-          : { defaultModelSelection: mutation.defaultModelSelection }),
-        ...(mutation.scripts === undefined ? {} : { scripts: mutation.scripts }),
-        ...(mutation.trackedFolders === undefined
-          ? {}
-          : { trackedFolders: mutation.trackedFolders }),
-      });
+      };
 
-    case "project.update":
-      return yield* projects.update({
+      if (mutation.createWorkspaceRootIfMissing !== undefined) {
+        input.createWorkspaceRootIfMissing = mutation.createWorkspaceRootIfMissing;
+      }
+
+      if (mutation.defaultModelSelection !== undefined) {
+        input.defaultModelSelection = mutation.defaultModelSelection;
+      }
+
+      if (mutation.scripts !== undefined) input.scripts = mutation.scripts;
+
+      if (mutation.trackedFolders !== undefined) input.trackedFolders = mutation.trackedFolders;
+
+      return yield* projects.create(input);
+    }
+
+    case "project.update": {
+      const input: Types.Mutable<Parameters<ProjectMutations["update"]>[0]> = {
         commandId: mutation.commandId,
         projectId: mutation.projectId,
-        ...(mutation.title === undefined ? {} : { title: mutation.title }),
-        ...(mutation.workspaceRoot === undefined ? {} : { workspaceRoot: mutation.workspaceRoot }),
-        ...(mutation.defaultModelSelection === undefined
-          ? {}
-          : { defaultModelSelection: mutation.defaultModelSelection }),
-        ...(mutation.autoPull === undefined ? {} : { autoPull: mutation.autoPull }),
-        ...(mutation.projectIcon === undefined ? {} : { projectIcon: mutation.projectIcon }),
-        ...(mutation.faviconPath === undefined ? {} : { faviconPath: mutation.faviconPath }),
-        ...(mutation.defaultThreadEnvMode === undefined
-          ? {}
-          : { defaultThreadEnvMode: mutation.defaultThreadEnvMode }),
-        ...(mutation.scripts === undefined ? {} : { scripts: mutation.scripts }),
-        ...(mutation.trackedFolders === undefined
-          ? {}
-          : { trackedFolders: mutation.trackedFolders }),
-        ...(mutation.trackFolders === undefined ? {} : { trackFolders: mutation.trackFolders }),
-        ...(mutation.untrackFolders === undefined
-          ? {}
-          : { untrackFolders: mutation.untrackFolders }),
-        ...(mutation.pinned === undefined ? {} : { pinned: mutation.pinned }),
-        ...(mutation.archived === undefined ? {} : { archived: mutation.archived }),
-      });
+      };
+
+      if (mutation.title !== undefined) input.title = mutation.title;
+
+      if (mutation.workspaceRoot !== undefined) input.workspaceRoot = mutation.workspaceRoot;
+
+      if (mutation.defaultModelSelection !== undefined) {
+        input.defaultModelSelection = mutation.defaultModelSelection;
+      }
+
+      if (mutation.autoPull !== undefined) input.autoPull = mutation.autoPull;
+
+      if (mutation.projectIcon !== undefined) input.projectIcon = mutation.projectIcon;
+
+      if (mutation.faviconPath !== undefined) input.faviconPath = mutation.faviconPath;
+
+      if (mutation.defaultThreadEnvMode !== undefined) {
+        input.defaultThreadEnvMode = mutation.defaultThreadEnvMode;
+      }
+
+      if (mutation.scripts !== undefined) input.scripts = mutation.scripts;
+
+      if (mutation.trackedFolders !== undefined) input.trackedFolders = mutation.trackedFolders;
+
+      if (mutation.trackFolders !== undefined) input.trackFolders = mutation.trackFolders;
+
+      if (mutation.untrackFolders !== undefined) input.untrackFolders = mutation.untrackFolders;
+
+      if (mutation.pinned !== undefined) input.pinned = mutation.pinned;
+
+      if (mutation.archived !== undefined) input.archived = mutation.archived;
+
+      return yield* projects.update(input);
+    }
 
     case "project.delete":
-      return yield* projects.delete({
-        commandId: mutation.commandId,
-        projectId: mutation.projectId,
-        ...(mutation.force === undefined ? {} : { force: mutation.force }),
-      });
+      return yield* projects.delete(
+        mutation.force === undefined
+          ? { commandId: mutation.commandId, projectId: mutation.projectId }
+          : { commandId: mutation.commandId, projectId: mutation.projectId, force: mutation.force },
+      );
   }
 });
 
@@ -73,6 +91,7 @@ export const mutateProjectWithClone = Effect.fn("mutateProjectWithClone")(functi
 ) {
   if (mutation.type !== "project.delete")
     return yield* projectMutationOperation(projects, mutation);
+
   return yield* projectMutationOperation(projects, mutation).pipe(
     Effect.tap(() => clones.discard(mutation.projectId)),
     Effect.uninterruptible,

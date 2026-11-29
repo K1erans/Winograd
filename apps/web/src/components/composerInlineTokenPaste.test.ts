@@ -13,8 +13,10 @@ const thread = {
   environmentId: EnvironmentId.make("env-1"),
   threadId: ThreadId.make("thread-1"),
 };
+
 const clipboard = (data: Record<string, string>) =>
   readPastedComposerClipboard({ getData: (type) => data[type] ?? "" });
+
 const chip = (title: string) =>
   `[${title}](t3-context://v1/thread/${threadContextRecord(thread, title).contextId})`;
 
@@ -23,6 +25,7 @@ const importAll =
   (imported: Array<ComposerContextClipboardFragment>) =>
   (fragment: ComposerContextClipboardFragment) => {
     imported.push(fragment);
+
     return new Map(fragment.records.map((record) => [record.contextId, record.contextId]));
   };
 
@@ -30,6 +33,7 @@ describe("importPastedComposerText", () => {
   it("pastes a copied thread link back as the chip it was copied from", () => {
     const target = threadChipCopyTarget(thread, "Fix the login flow");
     const imported: Array<ComposerContextClipboardFragment> = [];
+
     const text = importPastedComposerText(
       clipboard({
         "text/plain": `See ${target.value}`,
@@ -37,6 +41,7 @@ describe("importPastedComposerText", () => {
       }),
       importAll(imported),
     );
+
     expect(text).toBe(`See ${chip("Fix the login flow")}`);
     expect(imported.map((fragment) => fragment.records)).toEqual([target.fragment!.records]);
   });
@@ -46,10 +51,13 @@ describe("importPastedComposerText", () => {
       clipboard({ "text/plain": "[Login](t3-thread://v2/env-1/thread-1)" }),
       importAll([]),
     );
+
     expect(text).toBe(chip("Login"));
+
     const withBrackets = clipboard({
       "text/plain": String.raw`[Fix \[login\]](https://app.t3.codes/threads/env-1/thread-1)`,
     });
+
     expect(importPastedComposerText(withBrackets, importAll([]))).toBe(chip("Fix login"));
   });
 
@@ -62,10 +70,12 @@ describe("importPastedComposerText", () => {
 
   it("drops a leading BOM so a fenced link example stays literal and the link after it a chip", () => {
     const fenced = "~~~\n<t3-thread://v2/env-1/thread-1>\n~~~";
+
     const text = importPastedComposerText(
       clipboard({ "text/plain": `\uFEFF${fenced}\n<t3-thread://v2/env-1/thread-1>` }),
       importAll([]),
     );
+
     expect(text).toBe(`${fenced}\n${chip("Thread")}`);
   });
 

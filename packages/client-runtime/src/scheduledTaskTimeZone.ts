@@ -9,7 +9,9 @@ export function scheduleTimeZoneLabel(
   runAt?: string | null,
 ): string | undefined {
   if (timeZone === undefined) return undefined;
+
   if (timeZone === "Etc/UTC" || timeZone === "UTC" || timeZone === "GMT") return "UTC";
+
   try {
     return new Intl.DateTimeFormat("en-US", {
       timeZone,

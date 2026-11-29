@@ -34,6 +34,7 @@ describe("Duo list clearance", () => {
         bottomBarInset,
         keyboardHeight: 0,
       });
+
       expect(clearance).toBe(bottomBarInset + 48 + 16);
     },
   );
@@ -128,6 +129,7 @@ describe("workspace root navigation", () => {
       query: "diff",
       tab: "threads",
     });
+
     state = workspaceTabsReducer(state, { type: "search", tab: "settings" });
     state = workspaceTabsReducer(state, { type: "query", query: "theme", tab: "settings" });
     expect(state.tabs.settings).toMatchObject({ query: "theme", searchMode: "active" });
@@ -185,11 +187,13 @@ describe("workspace root navigation", () => {
       query: "retained",
       tab: "threads",
     });
+
     for (const tab of ["usage"] as const) {
       state = workspaceTabsReducer(state, { type: "select", tab });
       expect(state.selectedTab).toBe(tab);
       expect(workspaceTabsReducer(state, { type: "search" })).toBe(state);
     }
+
     state = workspaceTabsReducer(state, { type: "select", tab: "threads" });
     expect(state.tabs.threads.query).toBe("retained");
   });
@@ -205,6 +209,7 @@ describe("workspace root navigation", () => {
 const mocks = vi.hoisted(() => ({
   split: false,
   floating: false,
+  // SAFETY: widens the initial undefined so tests can assign a state later.
   state: undefined as WorkspaceTabsState | undefined,
   openWorkspaceTab: (_tab: string) => {},
   backListeners: new Set<() => boolean>(),
@@ -213,10 +218,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
   useAndroidFloatingTabs: () => mocks.floating,
 }));
+
 vi.mock("react-native", () => ({
   BackHandler: {
     addEventListener: (_event: string, listener: () => boolean) => {
       mocks.backListeners.add(listener);
+
       return { remove: () => mocks.backListeners.delete(listener) };
     },
   },
@@ -224,57 +231,80 @@ vi.mock("react-native", () => ({
   useWindowDimensions: () => ({ width: 400, height: 800 }),
   View: ({ children }: { children: ReactNode }) => createElement("div", null, children),
 }));
+
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaInsetsContext: createContext({ top: 0, right: 0, bottom: 24, left: 0 }),
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 24, left: 0 }),
 }));
+
 vi.mock("../AdaptiveWorkspaceLayout", () => ({
   useAdaptiveWorkspaceLayout: () => ({
     layout: { usesSplitView: mocks.split },
     startNewTask: () => undefined,
   }),
 }));
+
 vi.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
+
 vi.mock("../adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ openWorkspaceTab: mocks.openWorkspaceTab }),
 }));
+
 vi.mock("./navigation-tabs", () => ({
   useEnabledNavigationTabs: () => ["threads", "pullRequests", "usage"],
 }));
+
 vi.mock("./WorkspaceTabsContext", () => ({
   WorkspaceTabsContext: createContext(null),
   useWorkspaceTabs: () => ({ state: mocks.state, dispatch: () => undefined }),
 }));
+
 vi.mock("./WorkspaceExtraTab", () => ({
   WorkspaceExtraTab: function UsageProbe() {
     const [tab, setTab] = useState("Limits");
+
     return createElement("button", { onClick: () => setTab("Usage") }, tab);
   },
 }));
+
 vi.mock("../../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
+
 vi.mock("../../../components/ui/AppBar", () => ({ AppBar: () => null }));
+
 vi.mock("../WorkspaceEmptyDetail", () => ({ WorkspaceEmptyDetail: () => null }));
+
 vi.mock("../../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children: ReactNode }) => createElement("div", null, children),
 }));
+
 vi.mock("../../../components/ui/useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ fabClearance: 64, scale: 1, fabSize: 56 }),
 }));
+
 vi.mock("../../home/HomeRouteScreen", () => ({ HomeRouteScreen: () => null }));
+
 vi.mock("../../pull-requests/PullRequestFilterMenuContext", () => ({
   PullRequestFilterMenuProvider: ({ children }: { children: ReactNode }) =>
     createElement("div", null, children),
 }));
+
 vi.mock("../../pull-requests/PullRequestsScreen", () => ({ PullRequestsScreen: () => null }));
+
 vi.mock("../../issues/IssuesScreen", () => ({ IssuesScreen: () => null }));
+
 vi.mock("./ListSearchToolbar.android", () => ({ ListSearchToolbar: () => null }));
+
 vi.mock("./AndroidWorkspaceNavigation", () => ({
   AndroidWorkspaceNavigation: () => null,
   FloatingWorkspaceTabs: () => null,
 }));
+
 vi.mock("./WorkspaceNoTabs", () => ({ WorkspaceNoTabs: () => null }));
+
 vi.mock("../../../components/ui/Pane", () => ({ usePaneRole: () => "screen" }));
+
 vi.mock("./AndroidWorkspaceSidebar.android", () => ({ AndroidWorkspaceSidebar: () => null }));
+
 vi.mock("../../../components/ui/WorkspaceAppBar.android", () => ({
   WorkspaceAppBarScope: ({ children }: { children: ReactNode }) => children,
 }));
@@ -286,6 +316,7 @@ function setup(split: boolean, floating: boolean, state = selected("usage")) {
   mocks.openWorkspaceTab = () => undefined;
   mocks.backListeners.clear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
   return { [Symbol.dispose]: () => vi.unstubAllGlobals() };
 }
 

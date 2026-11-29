@@ -53,6 +53,7 @@ describe("UsageLimitsPooled ChatGPT usage card", () => {
         },
       ],
     ]);
+
     await using screen = await render(
       <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
     );
@@ -77,6 +78,7 @@ describe("UsageLimitsPooled next refill", () => {
         },
       };
     }
+
     const presentations = new Map([
       [
         EnvironmentId.make("desk"),
@@ -91,9 +93,11 @@ describe("UsageLimitsPooled next refill", () => {
         },
       ],
     ]);
+
     await using screen = await render(
       <UsageLimitsPooled presentations={presentations} now={Date.parse("2026-10-25T17:30:00Z")} />,
     );
+
     await expect.element(screen.getByText("↻ +30%", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("↻ +30% in 30m")).toBeVisible();
 

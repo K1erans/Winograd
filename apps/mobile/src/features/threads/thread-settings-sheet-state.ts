@@ -11,9 +11,11 @@ export function favoritesFirst(
 ): ReadonlyArray<ModelOption> {
   const favorites: ModelOption[] = [];
   const others: ModelOption[] = [];
+
   for (const model of models) {
     (favoriteKeys.has(model.key) ? favorites : others).push(model);
   }
+
   return [...favorites, ...others];
 }
 
@@ -23,6 +25,7 @@ export function modelMatchesCatalogQuery(input: {
   readonly query: string;
 }): boolean {
   const query = input.query.trim().toLocaleLowerCase();
+
   if (query.length === 0) {
     return true;
   }
@@ -51,6 +54,7 @@ export function visibleCatalogModels(input: {
           (model) =>
             !model.isLegacy || input.isDisplayed(model) || input.favoriteKeys.has(model.key),
         );
+
   return favoritesFirst(
     catalogModels.filter(
       (model) =>
@@ -74,9 +78,11 @@ export function pendingModelAfterPress(input: {
   if (input.pressedIsApplied) {
     return null;
   }
+
   if (input.current?.key === input.pressed.key) {
     return input.current;
   }
+
   return input.restoreSelection
     ? { ...input.pressed, selection: input.restoreSelection(input.pressed.selection) }
     : input.pressed;
@@ -101,5 +107,6 @@ export function providerSectionIsCollapsed(input: {
   if (input.isNarrowed) {
     return false;
   }
+
   return input.defaultExpanded ? input.hasExpansionOverride : !input.hasExpansionOverride;
 }

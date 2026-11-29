@@ -15,6 +15,7 @@ import {
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
+import { Match } from "effect";
 
 // A release outside the window can skip `mouseup`, so the next button-free
 // `mousemove` also counts.
@@ -24,12 +25,15 @@ function onMouseButtonsReleased(onRelease: () => void): () => void {
     stop();
     onRelease();
   };
+
   const stop = () => {
     window.removeEventListener("mouseup", check);
     window.removeEventListener("mousemove", check);
   };
+
   window.addEventListener("mouseup", check);
   window.addEventListener("mousemove", check);
+
   return stop;
 }
 
@@ -54,16 +58,20 @@ export function TimelineMinimap({
 }) {
   const gt = useGT();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+
   const wheelTargetRef = (node: HTMLDivElement | null) => {
     if (!node) return;
     node.addEventListener("wheel", onWheel, { passive: false });
+
     return () => node.removeEventListener("wheel", onWheel);
   };
 
   const [railHeight, setRailHeight] = useState(0);
+
   const railRef = (node: HTMLDivElement | null) => {
     if (!node) return;
     setRailHeight(node.getBoundingClientRect().height);
+
     return observeResize(node, ([entry]) => {
       if (entry) setRailHeight(entry.contentRect.height);
     });
@@ -74,19 +82,25 @@ export function TimelineMinimap({
 
   const resolvedActiveIndex =
     activeIndex !== null && activeIndex < items.length ? activeIndex : null;
+
   const activeItem = resolveTimelineMinimapPreview(
     resolvedActiveIndex === null ? null : (items[resolvedActiveIndex] ?? null),
   );
+
   const navigationInteractive =
     resolveTimelineMinimapNavigationInteractive(hitStripWidth) && !passThrough;
+
   const activeTopPercent =
     resolvedActiveIndex === null
       ? 0
       : resolveTimelineMinimapTopPercent(resolvedActiveIndex, items.length);
+
   const resolvedCurrentIndex =
     currentIndex !== null && currentIndex >= 0 && currentIndex < items.length ? currentIndex : null;
+
   const previousItem =
     resolvedCurrentIndex === null ? null : (items[resolvedCurrentIndex - 1] ?? null);
+
   const nextItem =
     resolvedCurrentIndex === null || atEnd ? null : (items[resolvedCurrentIndex + 1] ?? null);
 
@@ -94,9 +108,11 @@ export function TimelineMinimap({
   // keyboard still resolve single items.
   const markCount = resolveTimelineMinimapMarkCount(items.length, railHeight);
   const marks: TimelineMinimapItem[][] = Array.from({ length: markCount }, () => []);
+
   for (const [index, item] of items.entries()) {
     marks[resolveTimelineMinimapMarkIndex(index, items.length, markCount)]?.push(item);
   }
+
   const activeMarkIndex =
     resolvedActiveIndex === null
       ? null
@@ -104,6 +120,7 @@ export function TimelineMinimap({
 
   const resolveActiveIndexFromPointer = (event: MouseEvent<HTMLElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
+
     return resolveTimelineMinimapIndexFromPointer({
       itemCount: items.length,
       railTop: rect.top,
@@ -120,6 +137,7 @@ export function TimelineMinimap({
   const moveActiveIndex = (delta: number) => {
     setActiveIndex((current) => {
       const base = current ?? 0;
+
       return Math.max(0, Math.min(items.length - 1, base + delta));
     });
   };
@@ -182,9 +200,11 @@ export function TimelineMinimap({
             onClick={(event) => {
               const nextIndex = resolveActiveIndexFromPointer(event);
               const selectedItem = nextIndex === null ? null : (items[nextIndex] ?? null);
+
               if (selectedItem) {
                 onSelect(selectedItem);
               }
+
               event.currentTarget.blur();
             }}
             onFocus={() => setActiveIndex((current) => current ?? resolvedCurrentIndex ?? 0)}
@@ -203,6 +223,7 @@ export function TimelineMinimap({
                 setActiveIndex(items.length - 1);
               } else if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
+
                 if (activeItem) {
                   onSelect(activeItem);
                 }
@@ -218,8 +239,10 @@ export function TimelineMinimap({
           >
             {marks.map((markItems, index) => {
               const top = `${resolveTimelineMinimapTopPercent(index, markCount)}%`;
+
               const activeDistance =
                 activeMarkIndex === null ? null : Math.abs(index - activeMarkIndex);
+
               return (
                 // Compositor-friendly on purpose: in-view state and the hover
                 // fisheye animate constantly (every scroll tick and streaming
@@ -230,20 +253,21 @@ export function TimelineMinimap({
                   className={cn(
                     "pointer-events-none absolute left-0 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-transform duration-150 after:absolute after:inset-0 after:rounded-full after:bg-foreground/55 after:opacity-0 after:transition-opacity after:duration-150 data-[in-view=true]:after:opacity-100",
                     activeDistance === 0 ? "bg-muted-foreground/60" : "bg-muted-foreground/25",
-                    activeDistance === 0
-                      ? "scale-x-100"
-                      : activeDistance === 1
-                        ? "scale-x-[0.667]"
-                        : activeDistance === 2
-                          ? "scale-x-[0.417]"
-                          : "scale-x-[0.333]",
+                    Match.value(activeDistance).pipe(
+                      Match.when(0, () => "scale-x-100"),
+                      Match.when(1, () => "scale-x-[0.667]"),
+                      Match.when(2, () => "scale-x-[0.417]"),
+                      Match.orElse(() => "scale-x-[0.333]"),
+                    ),
                   )}
                   data-in-view="false"
                   data-minimap-strip
                   key={markItems[0]?.id ?? index}
                   ref={(node) => {
                     if (!node) return;
+
                     for (const item of markItems) stripMap.set(item.id, node);
+
                     return () => {
                       for (const item of markItems) {
                         if (stripMap.get(item.id) === node) stripMap.delete(item.id);

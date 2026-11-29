@@ -7,10 +7,18 @@ import { installChatRouteCommands } from "./chatRouteCommands";
 
 type Match = { readonly routeId: string; readonly pathname: string };
 
+interface FakeRouterState {
+  matches: Array<Match & { readonly params: Record<string, string> }>;
+}
+
+// SAFETY: installChatRouteCommands reads only router.state.matches with each match's routeId, pathname and params.
+const fakeRouter = (state: FakeRouterState) => ({ state }) as AnyRouter;
+
 function routerAt(matches: Match[]) {
-  const state = { matches: matches.map((match) => ({ ...match, params: {} })) };
+  const state: FakeRouterState = { matches: matches.map((match) => ({ ...match, params: {} })) };
+
   return {
-    router: { state } as unknown as AnyRouter,
+    router: fakeRouter(state),
     navigate: (next: Match[]) => {
       state.matches = next.map((match) => ({ ...match, params: {} }));
     },
@@ -25,11 +33,13 @@ const CHAT: Match[] = [
 function pressEscape(): KeyboardEvent {
   const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
   window.dispatchEvent(event);
+
   return event;
 }
 
 function pressMod(key: string): KeyboardEvent {
   const mac = isMacPlatform(navigator.platform);
+
   const event = new KeyboardEvent("keydown", {
     key,
     metaKey: mac,
@@ -37,7 +47,9 @@ function pressMod(key: string): KeyboardEvent {
     cancelable: true,
     bubbles: true,
   });
+
   document.activeElement?.dispatchEvent(event);
+
   return event;
 }
 
@@ -96,6 +108,7 @@ describe("chat route commands", () => {
     const browser = document.createElement("div");
     browser.setAttribute("data-preview-view", "");
     panel.append(browser);
+
     for (const key of ["=", "+", "-", "0"]) expect(pressMod(key).defaultPrevented).toBe(true);
   });
 });

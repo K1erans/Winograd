@@ -19,6 +19,7 @@ import {
   ComboboxStatus,
 } from "./ui/combobox";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { Predicate } from "effect";
 
 export function BranchPicker({
   items,
@@ -62,12 +63,15 @@ export function BranchPicker({
   const gt = useGT();
   const highlightedValueRef = useRef<string | null>(null);
   const startFromOriginSwitchId = useId();
+
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) highlightedValueRef.current = null;
     onOpenChange(nextOpen);
   };
+
   const [showTopBranchScrollFade, setShowTopBranchScrollFade] = useState(false);
   const [showBottomBranchScrollFade, setShowBottomBranchScrollFade] = useState(false);
+
   const fetchNextBranchPage = () => {
     if (!hasNextPage || isFetchingNextPage) {
       return;
@@ -75,13 +79,17 @@ export function BranchPicker({
 
     onLoadNext();
   };
+
   const branchListRef = useRef<LegendListRef | null>(null);
+
   const updateBranchListScrollFades = () => {
     const metrics = branchListRef.current?.getState();
+
     if (!metrics) return;
     setShowTopBranchScrollFade(!metrics.isAtStart);
     setShowBottomBranchScrollFade(!metrics.isAtEnd);
   };
+
   const branchScrollRef = useLegendListRef(branchListRef, updateBranchListScrollFades);
 
   return (
@@ -91,10 +99,12 @@ export function BranchPicker({
       autoHighlight
       virtualized
       onItemHighlighted={(value, eventDetails) => {
-        highlightedValueRef.current = typeof value === "string" ? value : null;
+        highlightedValueRef.current = Predicate.isString(value) ? value : null;
+
         if (!open || eventDetails.index < 0 || eventDetails.reason !== "keyboard") {
           return;
         }
+
         void branchListRef.current?.scrollIndexIntoView?.({
           index: eventDetails.index,
           animated: false,
@@ -117,7 +127,9 @@ export function BranchPicker({
             if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229)
               return;
             const highlightedValue = highlightedValueRef.current;
+
             if (highlightedValue === null || !filteredItems.includes(highlightedValue)) return;
+            // SAFETY: Base UI attaches an optional preventBaseUIHandler to the key events it forwards.
             (
               event as typeof event & { preventBaseUIHandler?: () => void }
             ).preventBaseUIHandler?.();
@@ -219,8 +231,10 @@ export function BranchPickerRefItem({
 }) {
   const gt = useGT();
   const itemValue = refName.name;
+
   const hasSecondaryWorktree =
     refName.worktreePath && activeProjectCwd && refName.worktreePath !== activeProjectCwd;
+
   const badge = refName.current
     ? gt("current", { $context: "git ref badge, the checked-out branch" })
     : hasSecondaryWorktree
@@ -230,6 +244,7 @@ export function BranchPickerRefItem({
         : refName.isDefault
           ? gt("default", { $context: "git ref badge, the default branch" })
           : null;
+
   return (
     <ComboboxItem
       disabled={disabled}

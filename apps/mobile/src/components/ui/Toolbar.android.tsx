@@ -7,7 +7,9 @@ import { useControlTheme } from "./useControlTheme";
 
 function ToolbarRoot(props: ToolbarProps) {
   const { colors } = useControlTheme();
+
   if (props.placement) return <NativeHeaderToolbar {...props} />;
+
   return (
     <NativeThemeHost
       matchContents

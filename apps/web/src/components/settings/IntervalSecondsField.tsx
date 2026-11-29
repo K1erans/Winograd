@@ -24,10 +24,12 @@ export function IntervalSecondsField({
 }) {
   const [field, setField] = useState({
     saved: value,
+    // SAFETY: widens the draft so a cleared field can hold null.
     draft: value as number | null,
     committed: value,
     revision: 0,
   });
+
   if (field.saved !== value) {
     setField({ ...field, saved: value, draft: value, committed: value });
   }
@@ -43,13 +45,18 @@ export function IntervalSecondsField({
       onValueCommitted={(next) => {
         if (next === null) {
           setField((current) => ({ ...current, draft: current.saved }));
+
           return;
         }
+
         const seconds = normalizeIntervalSeconds(next, min);
+
         if (seconds === field.committed) {
           setField((current) => ({ ...current, draft: seconds }));
+
           return;
         }
+
         const revision = field.revision + 1;
         setField((current) => ({ ...current, draft: seconds, committed: seconds, revision }));
         onCommit(seconds, {

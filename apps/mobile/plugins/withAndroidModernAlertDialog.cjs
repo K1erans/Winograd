@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const themeVariables = require("../generated-uniwind-default-theme-variables.json");
+
 const {
   AndroidConfig,
   withAndroidColors,
@@ -25,6 +26,7 @@ const DIALOG_BACKGROUND_DRAWABLE = `<?xml version="1.0" encoding="utf-8"?>
 
 const colorsFor = (appearance) => {
   const variables = themeVariables[appearance];
+
   return {
     background: variables["--color-card"],
     text: variables["--color-foreground"],
@@ -38,6 +40,7 @@ const COLORS = { light: colorsFor("light"), night: colorsFor("dark") };
 function assignStyleItem(style, name, value) {
   style.item = style.item ?? [];
   const existing = style.item.find((item) => item.$?.name === name);
+
   if (existing) {
     existing._ = value;
   } else {
@@ -51,6 +54,7 @@ function withAlertDialogStyles(config) {
     resources.style = resources.style ?? [];
 
     const appTheme = resources.style.find((style) => style.$?.name === "AppTheme");
+
     if (appTheme) {
       // React Native uses the AppCompat attr; platform dialogs need the framework attr too.
       assignStyleItem(appTheme, "alertDialogTheme", "@style/AppAlertDialog");
@@ -124,18 +128,22 @@ function assignColors(colorsResource, palette) {
     name: "alert_dialog_button_text",
     value: palette.buttonText,
   });
+
   return result;
 }
 
 function withAlertDialogColors(config) {
   config = withAndroidColors(config, (config) => {
     config.modResults = assignColors(config.modResults, COLORS.light);
+
     return config;
   });
   config = withAndroidColorsNight(config, (config) => {
     config.modResults = assignColors(config.modResults, COLORS.night);
+
     return config;
   });
+
   return config;
 }
 
@@ -151,11 +159,13 @@ function withAlertDialogBackgroundDrawable(config) {
         "res",
         "drawable",
       );
+
       fs.mkdirSync(drawableDir, { recursive: true });
       fs.writeFileSync(
         path.join(drawableDir, "alert_dialog_background.xml"),
         DIALOG_BACKGROUND_DRAWABLE,
       );
+
       return config;
     },
   ]);

@@ -17,6 +17,7 @@ import {
   threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "./threadPullRequests.ts";
+import { Predicate } from "effect";
 
 // A link's `owner/name` is GitHub's. GitCafe syncs a repository two-way with GitHub under the
 // same path, so a checkout cloned from git.cafe counts as the linked repository.
@@ -31,6 +32,7 @@ export function findPromptLinkProjects<
 >(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
   const path = `${repository.owner}/${repository.name}`.toLowerCase();
   const keys = new Set(PROMPT_LINK_REPOSITORY_HOSTS.map((host) => `${host}/${path}`));
+
   return projects.filter(
     (project) =>
       project.repositoryIdentity != null &&
@@ -51,16 +53,22 @@ export function findPromptLinkPullRequestThread<
     repository: `${pullRequest.owner}/${pullRequest.name}`,
     number: pullRequest.number,
   });
+
   let latest: T | undefined;
+
   for (const thread of threads) {
     if (latest !== undefined && thread.updatedAt <= latest.updatedAt) continue;
+
     // Side chats inherit their parent's links but stay hidden.
     if (thread.lineage?.sideChat === true) continue;
+
     const linked = visibleThreadPullRequests(threadPullRequestsOf(thread)).some(
       (link) => threadPullRequestKeyOf(link) === key,
     );
+
     if (linked) latest = thread;
   }
+
   return latest;
 }
 
@@ -75,17 +83,19 @@ export function pickPromptLinkPullRequestThread(
   }>,
 ): { readonly environmentId: EnvironmentId; readonly id: ThreadId } | null | undefined {
   for (const { environmentId, result } of lookups) {
-    if (result._tag === "Initial" || result.waiting) return undefined;
-    const thread =
-      result._tag === "Success"
-        ? result.value.threads.find((candidate) => candidate.archivedAt === null)
-        : undefined;
+    if (Predicate.isTagged(result, "Initial") || result.waiting) return undefined;
+
+    const thread = Predicate.isTagged(result, "Success")
+      ? result.value.threads.find((candidate) => candidate.archivedAt === null)
+      : undefined;
+
     if (thread !== undefined) return { environmentId, id: thread.id };
   }
+
   return null;
 }
 
-const PROVIDER_ALIASES: Record<string, string> = { claude: "claudeagent" };
+const PROVIDER_ALIASES = new Map<string, string>(Object.entries({ claude: "claudeagent" }));
 
 /**
  * `exact` is false when the instance exists but the model does not, so its default model
@@ -102,25 +112,32 @@ export function resolvePromptLinkModelSelection(
   >,
   request: { readonly provider: string; readonly model: string | null },
 ): { readonly selection: ModelSelection; readonly exact: boolean } | null {
-  const driver = PROVIDER_ALIASES[request.provider] ?? request.provider;
+  const driver = PROVIDER_ALIASES.get(request.provider) ?? request.provider;
+
   const usable = providers.filter(
     (provider) =>
       provider.driver.toLowerCase() === driver &&
       provider.enabled &&
       provider.availability !== "unavailable",
   );
+
   const instance =
     usable.find((provider) => provider.status === "ready") ??
     usable.find((provider) => provider.status === "warning");
+
   if (instance === undefined) return null;
+
   const requested =
     request.model === null
       ? null
       : resolveSelectableModel(instance.driver, request.model, instance.models);
+
   const model =
     requested ??
     (instance.models.find((candidate) => candidate.isDefault) ?? instance.models[0])?.slug;
+
   if (model === undefined) return null;
+
   return {
     selection: { instanceId: instance.instanceId, model },
     exact: request.model === null || requested !== null,

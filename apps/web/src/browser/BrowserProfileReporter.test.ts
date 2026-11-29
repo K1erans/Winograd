@@ -10,9 +10,13 @@ import {
 
 const first = EnvironmentId.make("environment-1");
 const second = EnvironmentId.make("environment-2");
-const config = (label: string) => ({ label }) as unknown as EnvironmentServerConfig;
-const input = (recordingFrameRate: number) =>
-  ({ profiles: [], defaultProfileId: "default", recordingFrameRate }) as unknown as ProfileReport;
+
+// SAFETY: the reporter compares configs only by identity.
+const config = (label: string): EnvironmentServerConfig => ({ label }) as never;
+
+// SAFETY: the reporter forwards inputs untouched and compares them structurally.
+const input = (recordingFrameRate: number): ProfileReport =>
+  ({ profiles: [], defaultProfileId: "default", recordingFrameRate }) as never;
 
 describe("takeDueProfileReports", () => {
   it("reports each environment once per config and input", () => {
@@ -20,6 +24,7 @@ describe("takeDueProfileReports", () => {
     const configA = config("a");
     const configB = config("b");
     const settings = input(10);
+
     const targets = new Map([
       [first, configA],
       [second, configB],
@@ -43,10 +48,12 @@ describe("takeDueProfileReports", () => {
 
   it("reports every target again when the profile settings change", () => {
     const reported: ReportedProfiles = new Map();
+
     const targets = new Map([
       [first, config("a")],
       [second, config("b")],
     ]);
+
     takeDueProfileReports(reported, targets, input(10));
 
     expect(takeDueProfileReports(reported, targets, input(30))).toEqual([first, second]);

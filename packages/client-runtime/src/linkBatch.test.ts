@@ -21,6 +21,7 @@ const machine = (name: string, overrides: Partial<LinkableMachine> = {}): Linkab
   urls: [`https://${name}.example.ts.net`, `http://100.64.0.1:3773`],
   ...overrides,
 });
+
 const id = (name: string) => EnvironmentId.make(`environment-${name}`);
 
 describe("linkBatchCandidates", () => {
@@ -33,6 +34,7 @@ describe("linkBatchCandidates", () => {
       machine("viewer"),
       machine("loopback", { urls: [] }),
     ];
+
     const writable = new Set([id("ready"), id("linked"), id("offline"), id("loopback")]);
     expect(
       linkBatchCandidates(machines, writable, "loaded").map(({ machine, blocked }) => [
@@ -53,8 +55,10 @@ describe("linkBatchCandidates", () => {
     // With no list, a linked machine reads as unlinked.
     const machines = [machine("ready"), machine("linked-but-unlisted")];
     const writable = new Set(machines.map((entry) => entry.environmentId));
+
     const blockedWhen = (query: Parameters<typeof linkListState>[0]) =>
       linkBatchCandidates(machines, writable, linkListState(query)).map(({ blocked }) => blocked);
+
     expect(linkListState({ data: null, error: null })).toBe("loading");
     expect(linkListState({ data: null, error: "The environment request failed." })).toBe("failed");
     expect(blockedWhen({ data: null, error: null })).toEqual(["links_unknown", "links_unknown"]);
@@ -70,19 +74,24 @@ describe("runLinkBatch", () => {
   it("links each machine with its own code, reports each failure, and retries only those", async () => {
     const machines = ["a", "b", "c", "d", "e"].map((name) => machine(name));
     const linked: Array<unknown> = [];
-    const failures: Record<string, unknown> = {
-      b: new PeerLinkError({
-        reason: "pairing_rejected",
-        message: "The peer refused the sign-in.",
+
+    const failures = new Map<string, PeerLinkError>(
+      Object.entries({
+        b: new PeerLinkError({
+          reason: "pairing_rejected",
+          message: "The peer refused the sign-in.",
+        }),
+        c: new PeerLinkError({ reason: "unreachable", message: "c did not answer." }),
+        d: new PeerLinkError({
+          reason: "unreachable",
+          message: "d answered as another environment, Impostor.",
+          answeredAs: "Impostor",
+        }),
       }),
-      c: new PeerLinkError({ reason: "unreachable", message: "c did not answer." }),
-      d: new PeerLinkError({
-        reason: "unreachable",
-        message: "d answered as another environment, Impostor.",
-        answeredAs: "Impostor",
-      }),
-    };
+    );
+
     const seen: Array<string> = [];
+
     const outcomes = await runLinkBatch({
       machines,
       access: "auto",
@@ -92,7 +101,8 @@ describe("runLinkBatch", () => {
           : Result.succeed(`code-for-${environmentId}`),
       link: async (input) => {
         linked.push(input);
-        const failure = failures[input.expectedLabel ?? ""];
+        const failure = failures.get(input.expectedLabel ?? "");
+
         return failure === undefined ? Result.succeed(null) : Result.fail(failure);
       },
       refreshLinks: () => {},
@@ -139,6 +149,7 @@ describe("runLinkBatch", () => {
       link: async (input) => Result.fail(new Error(`request failed: ${JSON.stringify(input)}`)),
       refreshLinks: () => {},
     });
+
     expect(outcomes.get(id("a"))).toEqual({ kind: "failed", failure: "other", detail: null });
   });
 
@@ -151,11 +162,13 @@ describe("runLinkBatch", () => {
       mint: async () => {
         open += 1;
         most = Math.max(most, open);
+
         return Result.succeed("code");
       },
       link: async () => {
         await Promise.resolve();
         open -= 1;
+
         return Result.succeed(null);
       },
       refreshLinks: () => {},
@@ -165,6 +178,7 @@ describe("runLinkBatch", () => {
 
   it("refreshes the links list once for the whole batch, after its last link", async () => {
     const events: Array<string> = [];
+
     const run = (names: ReadonlyArray<string>, fails: boolean) =>
       runLinkBatch({
         machines: names.map((name) => machine(name)),
@@ -173,10 +187,12 @@ describe("runLinkBatch", () => {
         link: async () => {
           await Promise.resolve();
           events.push("link");
+
           return fails ? Result.fail(new Error("refused")) : Result.succeed(null);
         },
         refreshLinks: () => events.push("refresh"),
       });
+
     const names = Array.from({ length: 12 }, (_, index) => `vm-${index}`);
     await run(names, false);
     expect(events).toEqual([...names.map(() => "link"), "refresh"]);
@@ -194,7 +210,9 @@ describe("linkBackOffer", () => {
     writable: true,
     urls: ["https://source.example.ts.net"],
   };
+
   const target = { connected: true, offersLinks: true, writable: true, links: [] };
+
   const offer = (overrides: {
     readonly source?: Partial<typeof source>;
     readonly target?: Partial<Parameters<typeof linkBackOffer>[0]["target"]> | null;
@@ -254,11 +272,13 @@ describe("runLinkBatch link back", () => {
     const source = machine("source");
     const reverse: Array<unknown> = [];
     const minted: Array<string> = [];
+
     const outcomes = await runLinkBatch({
       machines: [machine("a"), machine("b"), machine("c"), machine("d")],
       access: "full-access",
       mint: async (environmentId) => {
         minted.push(environmentId);
+
         return Result.succeed(`code-for-${environmentId}`);
       },
       link: async (input) =>
@@ -268,6 +288,7 @@ describe("runLinkBatch link back", () => {
         targets: new Set([id("a"), id("b"), id("d")]),
         link: async (environmentId, input) => {
           reverse.push([environmentId, input]);
+
           return environmentId === id("b")
             ? Result.fail(
                 new PeerLinkError({ reason: "unreachable", message: "source did not answer." }),
@@ -277,6 +298,7 @@ describe("runLinkBatch link back", () => {
       },
       refreshLinks: () => {},
     });
+
     expect(Object.fromEntries(outcomes)).toEqual({
       [id("a")]: { kind: "linked", back: { kind: "linked" } },
       [id("b")]: {

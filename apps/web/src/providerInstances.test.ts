@@ -5,6 +5,7 @@ import {
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import type { Mutable } from "effect/Types";
 import { describe, expect, it } from "vite-plus/test";
 import {
   applyProviderInstanceSettings,
@@ -29,34 +30,37 @@ function provider(input: {
   models?: ServerProvider["models"];
   supportsTextGeneration?: boolean;
 }): ServerProvider {
-  return {
+  const snapshot: Mutable<ServerProvider> = {
     instanceId: ProviderInstanceId.make(input.instanceId),
     driver: input.provider,
-    ...(input.supportsTextGeneration === undefined
-      ? {}
-      : { supportsTextGeneration: input.supportsTextGeneration }),
-    ...(input.displayName ? { displayName: input.displayName } : {}),
-    ...(input.accentColor ? { accentColor: input.accentColor } : {}),
     enabled: input.enabled ?? true,
     installed: true,
     version: null,
     status: input.status ?? "ready",
-    ...(input.availability ? { availability: input.availability } : {}),
     auth: { status: "authenticated" },
     checkedAt: "2026-01-01T00:00:00.000Z",
     models: input.models ?? [],
     slashCommands: [],
     skills: [],
   };
+
+  if (input.supportsTextGeneration !== undefined) {
+    snapshot.supportsTextGeneration = input.supportsTextGeneration;
+  }
+
+  if (input.displayName) snapshot.displayName = input.displayName;
+
+  if (input.accentColor) snapshot.accentColor = input.accentColor;
+
+  if (input.availability) snapshot.availability = input.availability;
+
+  return snapshot;
 }
 
-const model = (slug: string, isCustom = false, isDefault = false) => ({
-  slug,
-  name: slug,
-  isCustom,
-  ...(isDefault ? { isDefault: true } : {}),
-  capabilities: {},
-});
+const model = (slug: string, isCustom = false, isDefault = false) =>
+  isDefault
+    ? { slug, name: slug, isCustom, isDefault: true, capabilities: {} }
+    : { slug, name: slug, isCustom, capabilities: {} };
 
 describe("isProviderInstancePickerReady", () => {
   it("rejects a disabled instance even while its last probe status is ready", () => {
@@ -74,6 +78,7 @@ describe("isProviderInstancePickerReady", () => {
 
   it("offers a warning provider's models on its usable sub-providers only", () => {
     const backendModel = (slug: string, subProvider: string) => ({ ...model(slug), subProvider });
+
     const fx = (models: ServerProvider["models"]) => ({
       ...provider({
         provider: ProviderDriverKind.make("fx"),
@@ -86,6 +91,7 @@ describe("isProviderInstancePickerReady", () => {
         { name: "Codex", unavailableReason: "Signed out. Run `fx login codex` on this machine." },
       ],
     });
+
     const ready = (snapshot: ServerProvider) =>
       deriveProviderInstanceEntries([snapshot]).map(isProviderInstancePickerReady)[0];
 
@@ -124,6 +130,7 @@ describe("isProviderInstancePickerReady", () => {
       status: "error",
       models: [model("gpt-5.5", false, true)],
     });
+
     const ready = (snapshot: ServerProvider) =>
       deriveProviderInstanceEntries([snapshot]).map(isProviderInstancePickerReady)[0];
 
@@ -138,6 +145,7 @@ describe("applyProviderInstanceSettings", () => {
     const entries = deriveProviderInstanceEntries([
       provider({ provider: ProviderDriverKind.make("codex"), instanceId: "codex" }),
     ]);
+
     const [entry] = applyProviderInstanceSettings(
       entries,
       {
@@ -164,6 +172,7 @@ describe("applyProviderInstanceSettings", () => {
           instanceId,
         }),
       ]);
+
       const [entry] = applyProviderInstanceSettings(
         entries,
         {
@@ -180,12 +189,14 @@ describe("applyProviderInstanceSettings", () => {
   // regression: #8337 provider ids matching Object.prototype keys resolved to prototype members
   it("uses settings for a configured custom instance named constructor", () => {
     const instanceId = ProviderInstanceId.make("constructor");
+
     const entries = deriveProviderInstanceEntries([
       provider({
         provider: ProviderDriverKind.make("claudeAgent"),
         instanceId,
       }),
     ]);
+
     const [entry] = applyProviderInstanceSettings(
       entries,
       {
@@ -208,6 +219,7 @@ describe("applyProviderInstanceSettings", () => {
       provider({ provider: ProviderDriverKind.make("codex"), instanceId: "codex", enabled: false }),
       provider({ provider: ProviderDriverKind.make("grok"), instanceId: "grok", enabled: true }),
     ]);
+
     const [codex, grok] = applyProviderInstanceSettings(
       entries,
       {
@@ -226,6 +238,7 @@ describe("deriveProviderEntriesByEnvironment", () => {
   it("resolves registry branding from each environment's settings", () => {
     const instanceId = "custom-acp";
     const snapshot = provider({ provider: ProviderDriverKind.make("acpRegistry"), instanceId });
+
     const byEnvironment = deriveProviderEntriesByEnvironment(
       ["devin", "other-agent"].map(
         (agentId) =>
@@ -245,6 +258,7 @@ describe("deriveProviderEntriesByEnvironment", () => {
           ] as const,
       ),
     );
+
     expect(byEnvironment.get("devin")?.get(instanceId)?.acpRegistryAgentId).toBe("devin");
     expect(byEnvironment.get("devin")?.get(instanceId)?.acpRegistryIconUrl).toBe(
       "https://example.com/devin.svg",
@@ -289,6 +303,7 @@ describe("deriveProviderEntriesByEnvironment", () => {
 
   it("keeps an instance a project turns on as a sibling for the instance badge", () => {
     const codex = ProviderDriverKind.make("codex");
+
     const byEnvironment = deriveProviderEntriesByEnvironment([
       [
         "local",
@@ -308,6 +323,7 @@ describe("deriveProviderEntriesByEnvironment", () => {
         },
       ],
     ]);
+
     const entries = byEnvironment.get("local");
     const personal = entries?.get("codex");
 
@@ -318,6 +334,7 @@ describe("deriveProviderEntriesByEnvironment", () => {
 describe("brandProviderInstanceEntries", () => {
   it("keeps an instance a project turns on as a sibling for the instance badge", () => {
     const codex = ProviderDriverKind.make("codex");
+
     const settings = {
       providerInstances: {
         [ProviderInstanceId.make("codex_work")]: { driver: codex, enabled: false },
@@ -328,6 +345,7 @@ describe("brandProviderInstanceEntries", () => {
         },
       },
     };
+
     const entries = brandProviderInstanceEntries(
       deriveProviderInstanceEntries([
         provider({ provider: codex, instanceId: "codex" }),
@@ -335,6 +353,7 @@ describe("brandProviderInstanceEntries", () => {
       ]),
       settings,
     );
+
     const personal = entries.find((entry) => entry.instanceId === "codex");
 
     expect(personal && shouldShowInstanceBadge(personal, entries)).toBe(true);
@@ -345,6 +364,7 @@ describe("resolveSelectableProviderInstance", () => {
   it("falls back to the first enabled and available instance", () => {
     const disabled = ProviderInstanceId.make("codex");
     const fallback = ProviderInstanceId.make("claudeAgent");
+
     const providers = [
       provider({
         provider: ProviderDriverKind.make("codex"),
@@ -360,6 +380,7 @@ describe("resolveSelectableProviderInstance", () => {
   it("prefers a ready instance over an enabled one whose driver cannot start", () => {
     const notInstalled = ProviderInstanceId.make("codex");
     const ready = ProviderInstanceId.make("claudeAgent");
+
     const providers = [
       provider({
         provider: ProviderDriverKind.make("codex"),
@@ -374,6 +395,7 @@ describe("resolveSelectableProviderInstance", () => {
 
   it("keeps a requested instance even when its probe errored", () => {
     const requested = ProviderInstanceId.make("codex");
+
     const providers = [
       provider({
         provider: ProviderDriverKind.make("codex"),
@@ -389,6 +411,7 @@ describe("resolveSelectableProviderInstance", () => {
   // regression: #4117 users without Codex got a broken default provider
   it("does not invent an errored instance as a new-user default", () => {
     const notInstalled = ProviderInstanceId.make("codex");
+
     const providers = [
       provider({
         provider: ProviderDriverKind.make("codex"),
@@ -404,6 +427,7 @@ describe("resolveSelectableProviderInstance", () => {
     const disabled = ProviderInstanceId.make("codex");
     const unavailable = ProviderInstanceId.make("claudeAgent");
     const unknown = ProviderInstanceId.make("removed_instance");
+
     const providers = [
       provider({
         provider: ProviderDriverKind.make("codex"),
@@ -452,6 +476,7 @@ describe("getDefaultProviderInstanceModel", () => {
       providers,
       ProviderInstanceId.make("claudeAgent"),
     );
+
     expect(resolved).toBe(DEFAULT_MODEL_BY_PROVIDER[ProviderDriverKind.make("claudeAgent")]);
   });
 
@@ -499,6 +524,7 @@ describe("resolveDefaultProviderModelSelection", () => {
         models: [model("claude-opus-4-8")],
       }),
     ];
+
     const stored = {
       instanceId: ProviderInstanceId.make("claudeAgent"),
       model: "custom-model",
@@ -604,10 +630,13 @@ describe("provider icon metadata", () => {
     const instanceId = ProviderInstanceId.make("custom-acp");
     const driver = ProviderDriverKind.make("acpRegistry");
     const iconUrl = "https://cdn.agentclientprotocol.com/registry/icons/swe-agent.svg";
+
     const snapshots = deriveProviderInstanceEntries([
       { ...provider({ provider: driver, instanceId }), iconUrl },
     ]);
+
     const registryConfig = { agentId: "swe-agent", registryIconUrl: iconUrl };
+
     const brandedEntries = applyProviderInstanceSettings(
       snapshots,
       {
@@ -616,6 +645,7 @@ describe("provider icon metadata", () => {
       },
       null,
     );
+
     expect(brandedEntries[0]?.acpRegistryAgentId).toBe("swe-agent");
     expect(brandedEntries[0]?.acpRegistryIconUrl).toBe(iconUrl);
 
@@ -633,6 +663,7 @@ describe("provider icon metadata", () => {
       },
       null,
     );
+
     expect(localEntry?.acpRegistryAgentId).toBeUndefined();
     expect(localEntry?.acpRegistryIconUrl).toBeUndefined();
     expect(localEntry?.enabled).toBe(false);
@@ -646,6 +677,7 @@ describe("provider icon metadata", () => {
       },
       null,
     );
+
     expect(restoredEntry?.acpRegistryAgentId).toBe("swe-agent");
     expect(restoredEntry?.acpRegistryIconUrl).toBe(iconUrl);
     expect(restoredEntry?.enabled).toBe(true);

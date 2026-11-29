@@ -15,7 +15,9 @@ import { act, render } from "../../test/render";
 import { GitActionsControl, PublishRepositoryDialog } from "./GitActionsControl";
 
 const publish = vi.hoisted(() => ({ run: vi.fn() }));
+
 const commit = vi.hoisted(() => ({
+  // SAFETY: widens the initial undefined so tests can assign a status later.
   status: undefined as VcsStatusResult | undefined,
   run: vi.fn(),
 }));
@@ -72,6 +74,7 @@ function setup() {
 
 it("keeps composition Enter in the repository path from publishing", async () => {
   setup();
+
   await using _screen = await render(
     <PublishRepositoryDialog
       open
@@ -82,6 +85,7 @@ it("keeps composition Enter in the repository path from publishing", async () =>
       offeredProviders={undefined}
     />,
   );
+
   await page.getByRole("button", { name: "Next" }).click();
   const path = page.getByRole("textbox", { name: "Repository" });
   await path.fill("octo/repo");
@@ -93,6 +97,7 @@ it("keeps composition Enter in the repository path from publishing", async () =>
       bubbles: true,
       cancelable: true,
     });
+
     await act(() => path.element().dispatchEvent(event));
     expect(publish.run).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(false);
@@ -123,6 +128,7 @@ it("keeps edits to a retry selection when branch status arrives after the failur
     behindCount: 0,
     pr: null,
   };
+
   commit.status = status;
   commit.run.mockReset();
   commit.run.mockImplementation(async ({ actionId, onProgress }: RunVcsStackedActionInput) => {
@@ -135,8 +141,10 @@ it("keeps edits to a retry selection when branch status arrives after the failur
       message: "Commit rejected",
       createdBranch: "feature/retry",
     });
+
     return AsyncResult.failure(Cause.fail(new Error("Commit rejected")));
   });
+
   const ui = () => (
     <GitActionsControl
       threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
@@ -144,12 +152,15 @@ it("keeps edits to a retry selection when branch status arrives after the failur
       showChanges={false}
     />
   );
+
   await using screen = await render(ui());
+
   const openCommit = async () => {
     await page.getByRole("button", { name: "Git action options" }).click();
     await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
     await page.getByRole("button", { name: "Edit", exact: true }).click();
   };
+
   await openCommit();
   await page.getByRole("checkbox", { name: "Include later.txt", exact: true }).click();
   await act(() => {

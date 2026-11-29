@@ -44,8 +44,11 @@ function parseWorkflowAgentTranscriptLines(contents: string): ReadonlyArray<unkn
     if (line.trim().length === 0) return [];
     const entry = Option.getOrUndefined(decodeJsonLine(line));
     const type = text(field(entry, "type"));
+
     if (type !== "assistant" && type !== "user") return [];
+
     if (field(entry, "isMeta") === true || text(field(entry, "uuid")) === undefined) return [];
+
     return [entry];
   });
 }
@@ -64,13 +67,24 @@ export const readWorkflowAgentTranscript = Effect.fn("orchestration.readWorkflow
         path: input.agentId,
       });
     }
-    const file = yield* readContainedWorkflowFile({
-      path: NodePath.join(input.transcriptDir, `agent-${input.agentId}.jsonl`),
-      extension: ".jsonl",
-      byteCap: TRANSCRIPT_READ_BYTE_CAP,
-      fromOffset: input.cursor,
-      ...(input.configDir === undefined ? {} : { configDir: input.configDir }),
-    });
+
+    const file = yield* readContainedWorkflowFile(
+      input.configDir === undefined
+        ? {
+            path: NodePath.join(input.transcriptDir, `agent-${input.agentId}.jsonl`),
+            extension: ".jsonl",
+            byteCap: TRANSCRIPT_READ_BYTE_CAP,
+            fromOffset: input.cursor,
+          }
+        : {
+            path: NodePath.join(input.transcriptDir, `agent-${input.agentId}.jsonl`),
+            extension: ".jsonl",
+            byteCap: TRANSCRIPT_READ_BYTE_CAP,
+            fromOffset: input.cursor,
+            configDir: input.configDir,
+          },
+    );
+
     const lines = parseWorkflowAgentTranscriptLines(file.contents);
     yield* (yield* WorkflowAgentTranscriptReadObserver)({
       agentId: input.agentId,
@@ -78,6 +92,7 @@ export const readWorkflowAgentTranscript = Effect.fn("orchestration.readWorkflow
       endOffset: file.endOffset,
       lineCount: lines.length,
     });
+
     return {
       lines,
       cursor: { offset: file.endOffset, identity: file.identity },

@@ -45,7 +45,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { makeMuseAdapterV2, type MuseAdapterV2Options } from "./adapter.ts";
+import { createMuseAdapterV2, type MuseAdapterV2Options } from "./adapter.ts";
 
 const testLayer = Layer.mergeAll(
   NodeServices.layer,
@@ -53,35 +53,51 @@ const testLayer = Layer.mergeAll(
   McpProviderSessions.layer,
   TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
 );
+
 const MUSE_PROVIDER = ProviderDriverKind.make("muse");
 const INSTANCE_ID = ProviderInstanceId.make("muse_work");
 const THREAD_ID = ThreadId.make("thread-muse-test");
 const MODEL = "muse-spark-1.3-contributor";
 const museSettings = Schema.decodeSync(MuseSettings)({ enabled: true });
+
 const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: null,
 });
+
 const modelSelection = (instanceId = INSTANCE_ID) => ({
   instanceId,
   model: MODEL,
   options: [{ id: "reasoningEffort", value: "max" }],
 });
 
+type TestJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | ReadonlyArray<TestJsonValue>
+  | { readonly [key: string]: TestJsonValue };
+
+type TestJsonObject = { readonly [key: string]: TestJsonValue };
+
 interface NativeCall {
   readonly method: string;
-  readonly params: Record<string, unknown>;
+  readonly params: TestJsonObject;
   readonly commandId?: string;
 }
 
 function pendingPromise<A>() {
   let resolve!: (value: A) => void;
-  let reject!: (reason: unknown) => void;
+  let reject!: (reason: Error) => void;
+
   const promise = new Promise<A>((done, fail) => {
     resolve = done;
     reject = fail;
   });
+
   return { promise, resolve, reject };
 }
 
@@ -99,24 +115,29 @@ const makeFakeMuse = Effect.fnUntraced(function* (idPrefix = "native") {
   let closeGate: Promise<void> | undefined;
   let onProcessExit: MuseSdkHostOptions["onProcessExit"];
   let history: MuseItem[] = [];
-  const responses = new Map<
-    string,
-    Array<Promise<Record<string, unknown>> | Record<string, unknown> | Error>
-  >();
-  const respond = async (call: NativeCall): Promise<Record<string, unknown>> => {
+
+  const responses = new Map<string, Array<Promise<TestJsonObject> | TestJsonObject | Error>>();
+
+  const respond = async (call: NativeCall): Promise<TestJsonObject> => {
     calls.push(call);
     Queue.offerUnsafe(requests, call);
+
     if (["session/start", "session/resume", "session/read"].includes(call.method)) {
       sessionId = String(call.params.sessionId);
     }
+
     const queued = responses.get(call.method)?.shift();
+
     if (queued instanceof Error) throw queued;
+
     if (queued) return queued;
+
     switch (call.method) {
       case "session/start":
       case "session/resume":
       case "session/read":
         sessionId = String(call.params.sessionId);
+
         return {
           session: { sessionId, modelId: MODEL, activeTurnId: null },
           history: { items: history },
@@ -131,15 +152,16 @@ const makeFakeMuse = Effect.fnUntraced(function* (idPrefix = "native") {
         return {};
     }
   };
+
   const host: MuseSdkHost = {
     connection: {
       mintCommandId: () => `${idPrefix}-${++sequence}`,
       command: (method, params, options) =>
-        respond({
-          method,
-          params,
-          ...(options?.commandId ? { commandId: options.commandId } : {}),
-        }),
+        respond(
+          options?.commandId
+            ? { method, params, commandId: options.commandId }
+            : { method, params },
+        ),
       request: (method, params = {}) => respond({ method, params }),
       onNotification: (handler) => {
         notify = handler;
@@ -158,6 +180,7 @@ const makeFakeMuse = Effect.fnUntraced(function* (idPrefix = "native") {
       exited.resolve({ code: 0, signal: null });
     },
   };
+
   return {
     host,
     calls,
@@ -178,23 +201,21 @@ const makeFakeMuse = Effect.fnUntraced(function* (idPrefix = "native") {
     setHistory: (items: MuseItem[]) => {
       history = items;
     },
-    queueResponse: (
-      method: string,
-      result: Record<string, unknown> | Promise<Record<string, unknown>> | Error,
-    ) => {
+    queueResponse: (method: string, result: TestJsonObject | Promise<TestJsonObject> | Error) => {
       responses.set(method, [...(responses.get(method) ?? []), result]);
     },
-    emit: (method: string, params: Record<string, unknown>) =>
+    emit: (method: string, params: TestJsonObject) =>
       Effect.sync(() => {
         notify({ jsonrpc: "2.0", method, params: { sessionId, ...params } });
       }),
-    emitHostWide: (method: string, params: Record<string, unknown>) =>
+    emitHostWide: (method: string, params: TestJsonObject) =>
       Effect.sync(() => {
         notify({ jsonrpc: "2.0", method, params });
       }),
     takeCall: Effect.fnUntraced(function* (method: string) {
       while (true) {
         const call = yield* Queue.take(requests);
+
         if (call.method === method) return call;
       }
     }),
@@ -214,24 +235,37 @@ const makeHarness = Effect.fnUntraced(function* (
   > = {},
 ) {
   let hostCount = 0;
-  const adapter = yield* makeMuseAdapterV2({
+
+  const adapter = yield* createMuseAdapterV2({
     instanceId,
     settings: museSettings,
     environment: { PATH: "/fake/bin" },
     createHost: async (options) => {
       const selected = hostCount++ === 0 ? fake : (replacement ?? fake);
       selected.observeProcessExit(options.onProcessExit);
+
       return selected.host;
     },
     ...overrides,
   });
-  const runtime = yield* adapter.openSession({
-    threadId: THREAD_ID,
-    providerSessionId: ProviderSessionId.make(`session-${instanceId}`),
-    modelSelection: modelSelection(instanceId),
-    runtimePolicy: policy,
-    ...(initialNativeThreadId ? { initialNativeThreadId } : {}),
-  });
+
+  const runtime = yield* adapter.openSession(
+    initialNativeThreadId
+      ? {
+          threadId: THREAD_ID,
+          providerSessionId: ProviderSessionId.make(`session-${instanceId}`),
+          modelSelection: modelSelection(instanceId),
+          runtimePolicy: policy,
+          initialNativeThreadId,
+        }
+      : {
+          threadId: THREAD_ID,
+          providerSessionId: ProviderSessionId.make(`session-${instanceId}`),
+          modelSelection: modelSelection(instanceId),
+          runtimePolicy: policy,
+        },
+  );
+
   const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
   const allEvents: ProviderAdapter.ProviderAdapterV2Event[] = [];
   const eventsEnded = yield* Deferred.make<Exit.Exit<void, Stream.Error<typeof runtime.events>>>();
@@ -246,12 +280,23 @@ const makeHarness = Effect.fnUntraced(function* (
     Effect.flatMap((exit) => Deferred.succeed(eventsEnded, exit)),
     Effect.forkScoped,
   );
-  const providerThread = yield* runtime.ensureThread({
-    threadId: THREAD_ID,
-    modelSelection: modelSelection(instanceId),
-    runtimePolicy: policy,
-    ...(existingProviderThread ? { existingProviderThread } : {}),
-  });
+
+  const providerThread = yield* runtime.ensureThread(
+    existingProviderThread
+      ? {
+          threadId: THREAD_ID,
+          modelSelection: modelSelection(instanceId),
+          runtimePolicy: policy,
+          existingProviderThread,
+        }
+      : { threadId: THREAD_ID, modelSelection: modelSelection(instanceId), runtimePolicy: policy },
+  );
+
+  const isEventType = <T extends ProviderAdapter.ProviderAdapterV2Event["type"]>(
+    event: ProviderAdapter.ProviderAdapterV2Event,
+    type: T,
+  ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: T }> => event.type === type;
+
   const takeEvent = Effect.fnUntraced(function* <
     T extends ProviderAdapter.ProviderAdapterV2Event["type"],
   >(
@@ -262,19 +307,19 @@ const makeHarness = Effect.fnUntraced(function* (
   ) {
     while (true) {
       const event = yield* Queue.take(emitted);
-      if (
-        event.type === type &&
-        predicate(event as Extract<ProviderAdapter.ProviderAdapterV2Event, { type: T }>)
-      ) {
-        return event as Extract<ProviderAdapter.ProviderAdapterV2Event, { type: T }>;
+
+      if (isEventType(event, type) && predicate(event)) {
+        return event;
       }
     }
   });
+
   return { adapter, runtime, providerThread, takeEvent, allEvents, policy, eventsEnded };
 });
 
 const preallocatedProviderThread = Effect.fnUntraced(function* () {
   const now = yield* DateTime.now;
+
   return {
     id: ProviderThreadId.make("preallocated-muse-thread"),
     driver: MUSE_PROVIDER,
@@ -302,6 +347,7 @@ const turnInput = Effect.fnUntraced(function* (
   const now = yield* DateTime.now;
   const threadId = providerThread.appThreadId ?? THREAD_ID;
   const selection = modelSelection(providerThread.providerInstanceId);
+
   const appThread: OrchestrationV2AppThread = {
     id: threadId,
     projectId: ProjectId.make("project-muse-test"),
@@ -325,6 +371,7 @@ const turnInput = Effect.fnUntraced(function* (
     lastVisitedAt: null,
     deletedAt: null,
   };
+
   return {
     appThread,
     threadId,
@@ -355,10 +402,12 @@ const startConversation = Effect.fnUntraced(function* (
     yield* turnInput(harness.providerThread, ordinal, harness.policy),
   );
   const call = yield* fake.takeCall("turn/start");
+
   const event = yield* harness.takeEvent(
     "provider_turn.updated",
     (event) => event.providerTurn.status === "running",
   );
+
   return { nativeId: call.commandId!, providerTurn: event.providerTurn };
 });
 
@@ -368,8 +417,10 @@ const SUBSCRIPTION_USAGE = {
   tier: "tier-1",
   observedAtMs: 1791447762610,
 } satisfies MuseSubscriptionUsage;
+
 const QUOTA_MESSAGE =
   "API error 429: Subscription quota exhausted. Your usage window resets soon. (rate_limit_error)";
+
 const RELAYED_QUOTA_MESSAGE =
   "API error 429: All credentials for model muse-wonder-1.0-contributor are cooling down (last error: rate_limit_exceeded: Subscription quota exhausted. Your usage window resets at 2026-10-13T10:45:52Z.) (after 10 provider attempts)";
 
@@ -390,6 +441,7 @@ describe("MuseAdapterV2", () => {
   it.effect("connects the thread's MCP credential on native start and resume", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
+
       const config = {
         environmentId: EnvironmentId.make("test-environment"),
         threadId: THREAD_ID,
@@ -399,6 +451,7 @@ describe("MuseAdapterV2", () => {
         authorizationHeader: "Bearer thread-scoped-test-token",
         browserToolsAvailable: true,
       };
+
       for (const nativeId of [undefined, "saved-native-session"]) {
         yield* sessions.set(config);
         const fake = yield* makeFakeMuse();
@@ -436,6 +489,7 @@ describe("MuseAdapterV2", () => {
           ...runtimePolicy,
           runtimeMode,
         });
+
         const fresh = yield* makeFakeMuse();
         yield* makeHarness(fresh, INSTANCE_ID, undefined, undefined, undefined, policy);
         const started = yield* fresh.takeCall("session/start");
@@ -475,12 +529,14 @@ describe("MuseAdapterV2", () => {
       for (const kind of ["sessionNotFound", "notFound"] as const) {
         const fake = yield* makeFakeMuse();
         const allocated = yield* preallocatedProviderThread();
-        const adapter = yield* makeMuseAdapterV2({
+
+        const adapter = yield* createMuseAdapterV2({
           instanceId: INSTANCE_ID,
           settings: museSettings,
           environment: { PATH: "/fake/bin" },
           createHost: async () => fake.host,
         });
+
         const runtime = yield* adapter.openSession({
           threadId: THREAD_ID,
           providerSessionId: ProviderSessionId.make(`missing-${kind}`),
@@ -488,10 +544,12 @@ describe("MuseAdapterV2", () => {
           runtimePolicy,
           initialNativeThreadId: "missing-session",
         });
+
         fake.queueResponse(
           "session/resume",
           new MspError({ code: -32000, message: "Saved session is absent", data: { kind } }),
         );
+
         const failed = yield* runtime
           .ensureThread({
             threadId: THREAD_ID,
@@ -507,14 +565,17 @@ describe("MuseAdapterV2", () => {
             },
           })
           .pipe(Effect.exit);
+
         assert.strictEqual(failed._tag, "Failure");
         assert.strictEqual(fake.closeCount(), 0);
+
         const fresh = yield* runtime.ensureThread({
           threadId: THREAD_ID,
           modelSelection: modelSelection(),
           runtimePolicy,
           existingProviderThread: allocated,
         });
+
         assert.strictEqual(fresh.id, allocated.id);
         assert.notStrictEqual(fresh.nativeThreadRef?.nativeId, "missing-session");
         assert.strictEqual(fake.closeCount(), 0);
@@ -533,6 +594,7 @@ describe("MuseAdapterV2", () => {
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
       const harness = yield* makeHarness(fake);
+
       const rejected = yield* harness.runtime
         .ensureThread({
           threadId: THREAD_ID,
@@ -544,6 +606,7 @@ describe("MuseAdapterV2", () => {
           },
         })
         .pipe(Effect.exit);
+
       assert.strictEqual(rejected._tag, "Failure");
       assert.strictEqual(fake.closeCount(), 0);
       yield* startConversation(harness, fake);
@@ -554,11 +617,13 @@ describe("MuseAdapterV2", () => {
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
       let hostCwd: string | undefined;
+
       const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         ...runtimePolicy,
         cwd: "C:\\work\\repo",
         workspace: { folders: [], extraRoots: ["C:\\work\\api"] },
       });
+
       const harness = yield* makeHarness(
         fake,
         INSTANCE_ID,
@@ -569,10 +634,12 @@ describe("MuseAdapterV2", () => {
         {
           createHost: async (options) => {
             hostCwd = options.cwd;
+
             return fake.host;
           },
         },
       );
+
       yield* startConversation(harness, fake);
       const turnStart = fake.calls.find((call) => call.method === "turn/start");
       // Muse 1.4.3 accepts only verbatim canonical roots.
@@ -593,10 +660,12 @@ describe("MuseAdapterV2", () => {
     Effect.gen(function* () {
       using _realpath = vi.spyOn(NodeFSP, "realpath").mockResolvedValue("/workspace/eevee");
       const fake = yield* makeFakeMuse();
+
       const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         ...runtimePolicy,
         cwd: "/workspace/EEVEE",
       });
+
       const harness = yield* makeHarness(
         fake,
         INSTANCE_ID,
@@ -605,6 +674,7 @@ describe("MuseAdapterV2", () => {
         undefined,
         policy,
       );
+
       yield* startConversation(harness, fake);
       const sessionStart = fake.calls.find((call) => call.method === "session/start");
       const turnStart = fake.calls.find((call) => call.method === "turn/start");
@@ -623,6 +693,7 @@ describe("MuseAdapterV2", () => {
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
       const reports: Array<ProviderUsageLimitsReport> = [];
+
       const harness = yield* makeHarness(
         fake,
         INSTANCE_ID,
@@ -632,6 +703,7 @@ describe("MuseAdapterV2", () => {
         runtimePolicy,
         { onUsageLimits: (report) => Effect.sync(() => void reports.push(report)) },
       );
+
       yield* fake.emitHostWide("usage/changed", {
         ...SUBSCRIPTION_USAGE,
         window: { ...SUBSCRIPTION_USAGE.window, usedPercent: 103 },
@@ -714,6 +786,7 @@ describe("MuseAdapterV2", () => {
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
       const reports: Array<ProviderUsageLimitsReport> = [];
+
       const harness = yield* makeHarness(
         fake,
         INSTANCE_ID,
@@ -723,6 +796,7 @@ describe("MuseAdapterV2", () => {
         runtimePolicy,
         { onUsageLimits: (report) => Effect.sync(() => void reports.push(report)) },
       );
+
       yield* fake.emitHostWide("usage/changed", { window: "not usage" });
       yield* fake.emitHostWide("usage/changed", {
         ...SUBSCRIPTION_USAGE,
@@ -745,6 +819,7 @@ describe("MuseAdapterV2", () => {
   it.effect("moves a resumed session on another model back to the catalog default", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
+
       const harness = yield* makeHarness(
         fake,
         INSTANCE_ID,
@@ -765,6 +840,7 @@ describe("MuseAdapterV2", () => {
           ]),
         },
       );
+
       const input = yield* turnInput(harness.providerThread, 1);
       const selection = { ...input.modelSelection, model: MUSE_DEFAULT_MODEL };
       yield* harness.runtime.startTurn({
@@ -843,12 +919,14 @@ describe("MuseAdapterV2", () => {
       Effect.gen(function* () {
         const fake = yield* makeFakeMuse();
         const pipeClosed = pendingPromise<void>();
+
         if (shutdown === "inherited pipe") fake.holdClose(pipeClosed.promise);
         let hostExited = false;
         void fake.host.exited.then(() => {
           hostExited = true;
         });
         const stopped: Array<{ unit: string; hostExited: boolean }> = [];
+
         const release = makeHarness(fake).pipe(
           Effect.scoped,
           Effect.provideService(AgentScope, {
@@ -862,6 +940,7 @@ describe("MuseAdapterV2", () => {
               }),
           }),
         );
+
         if (shutdown === "inherited pipe") {
           yield* Effect.gen(function* () {
             const releasing = yield* release.pipe(Effect.forkChild({ startImmediately: true }));
@@ -879,6 +958,7 @@ describe("MuseAdapterV2", () => {
         } else {
           yield* release;
         }
+
         assert.strictEqual(fake.closeCount(), 1);
         assert.deepStrictEqual(stopped, [
           { unit: "t3code-muse-test.scope", hostExited: shutdown === "normal" },
@@ -912,9 +992,11 @@ describe("MuseAdapterV2", () => {
           session: { sessionId, modelId: MODEL, activeTurnId: null },
           history,
         });
+
         const result = yield* makeHarness(fake, INSTANCE_ID, initialNativeThreadId).pipe(
           Effect.exit,
         );
+
         assert.strictEqual(result._tag, "Failure");
         yield* Effect.promise(() => fake.host.exited);
         assert.strictEqual(fake.closeCount(), 1);
@@ -965,9 +1047,11 @@ describe("MuseAdapterV2", () => {
           pipeClosed.resolve();
           yield* fake.disconnect();
           yield* Deferred.await(harness.eventsEnded);
+
           const result = yield* harness.runtime
             .startTurn(yield* turnInput(harness.providerThread, 2))
             .pipe(Effect.exit);
+
           assert.strictEqual(result._tag, "Failure");
           assert.strictEqual(
             harness.allEvents.filter((event) => event.type === "turn.terminal").length,
@@ -1049,9 +1133,11 @@ describe("MuseAdapterV2", () => {
             event.node.status === "failed",
         ),
       );
+
       const result = yield* harness.runtime
         .startTurn(yield* turnInput(harness.providerThread, 3))
         .pipe(Effect.exit);
+
       assert.strictEqual(result._tag, "Failure");
       assert.strictEqual(
         harness.allEvents.filter(
@@ -1075,9 +1161,11 @@ describe("MuseAdapterV2", () => {
       yield* Effect.promise(() => fake.host.exited);
       assert.strictEqual(fake.closeCount(), 1);
       yield* Deferred.await(harness.eventsEnded);
+
       const result = yield* harness.runtime
         .startTurn(yield* turnInput(harness.providerThread, 2))
         .pipe(Effect.exit);
+
       assert.strictEqual(result._tag, "Failure");
       assert.strictEqual(fake.calls.filter((call) => call.method === "turn/start").length, 1);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
@@ -1089,18 +1177,22 @@ describe("MuseAdapterV2", () => {
       const harness = yield* makeHarness(fake);
       const { nativeId } = yield* startConversation(harness, fake);
       yield* fake.emit("approval/requested", approval(nativeId));
+
       const first = yield* harness.takeEvent(
         "runtime_request.updated",
         (event) => event.runtimeRequest.status === "pending",
       );
+
       yield* fake.emit("approval/updated", {
         ...approval(nativeId),
         currentRequirementId: { approvalId: "approval-1", sourceIndex: 1 },
       });
+
       const refreshed = yield* harness.takeEvent(
         "runtime_request.updated",
         (event) => event.runtimeRequest.status === "pending",
       );
+
       assert.strictEqual(refreshed.runtimeRequest.id, first.runtimeRequest.id);
       yield* harness.runtime.respondToRuntimeRequest({
         requestId: first.runtimeRequest.id,
@@ -1119,14 +1211,18 @@ describe("MuseAdapterV2", () => {
         ),
       );
       yield* fake.emit("approval/resolved", { approvalId: "approval-1", turnId: nativeId });
+
       const resolved = yield* harness.takeEvent(
         "runtime_request.updated",
         (event) => event.runtimeRequest.status === "resolved",
       );
+
       assert.strictEqual(resolved.runtimeRequest.id, first.runtimeRequest.id);
+
       const repeated = yield* harness.runtime
         .respondToRuntimeRequest({ requestId: first.runtimeRequest.id, decision: "accept" })
         .pipe(Effect.exit);
+
       assert.strictEqual(repeated._tag, "Failure");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
@@ -1137,25 +1233,31 @@ describe("MuseAdapterV2", () => {
       const harness = yield* makeHarness(fake);
       const { nativeId } = yield* startConversation(harness, fake);
       yield* fake.emit("approval/requested", approval(nativeId));
+
       const pending = yield* harness.takeEvent(
         "runtime_request.updated",
         (event) => event.runtimeRequest.status === "pending",
       );
-      const acknowledgement = pendingPromise<Record<string, unknown>>();
+
+      const acknowledgement = pendingPromise<TestJsonObject>();
       fake.queueResponse("approval/decide", acknowledgement.promise);
+
       const responding = yield* harness.runtime
         .respondToRuntimeRequest({ requestId: pending.runtimeRequest.id, decision: "decline" })
         .pipe(Effect.forkScoped);
+
       yield* fake.takeCall("approval/decide");
       yield* fake.emit("approval/resolved", {
         approvalId: "approval-1",
         turnId: nativeId,
         decision: "abort",
       });
+
       const resolved = yield* harness.takeEvent(
         "runtime_request.updated",
         (event) => event.runtimeRequest.status === "resolved",
       );
+
       assert.strictEqual(resolved.runtimeRequest.decision, "decline");
       acknowledgement.resolve({});
       yield* Fiber.join(responding);
@@ -1166,6 +1268,7 @@ describe("MuseAdapterV2", () => {
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
       const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+
       const harness = yield* makeHarness(
         fake,
         INSTANCE_ID,
@@ -1175,15 +1278,18 @@ describe("MuseAdapterV2", () => {
         runtimePolicy,
         { continuationRequests: { offer: (request) => Effect.sync(() => offers.push(request)) } },
       );
+
       yield* fake.emit("turn/started", { turnId: "report-1" });
       yield* Effect.yieldNow;
       assert.lengthOf(offers, 1);
       const { nativeId } = yield* startConversation(harness, fake);
       yield* fake.emit("approval/requested", approval("report-1"));
+
       const asked = yield* harness.takeEvent(
         "runtime_request.updated",
         (event) => event.runtimeRequest.status === "pending",
       );
+
       yield* harness.runtime.respondToRuntimeRequest({
         requestId: asked.runtimeRequest.id,
         decision: "accept",
@@ -1209,28 +1315,34 @@ describe("MuseAdapterV2", () => {
         const fake = yield* makeFakeMuse();
         const harness = yield* makeHarness(fake);
         const { nativeId } = yield* startConversation(harness, fake);
+
         if (turnEnded) {
           yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
           yield* harness.takeEvent("turn.terminal");
         }
-        const acknowledgement = pendingPromise<Record<string, unknown>>();
+
+        const acknowledgement = pendingPromise<TestJsonObject>();
         fake.queueResponse("approval/decide", acknowledgement.promise);
         const child = { ...approval("child-run-1"), subagentOrigin: { subagentId: "a7" } };
         const before = harness.allEvents.length;
         yield* fake.emit("approval/requested", child);
         const decision = yield* fake.takeCall("approval/decide");
         assert.strictEqual(decision.params.choiceId, "once");
+
         const snapshot = yield* harness.runtime.readThreadSnapshot!({
           providerThread: harness.providerThread,
         });
+
         assert.deepStrictEqual(snapshot.runtimeRequests, []);
         assert.deepStrictEqual(harness.allEvents.slice(before), []);
+
         if (!turnEnded) {
           const parent = {
             ...approval(nativeId),
             approvalId: "parent-approval",
             currentRequirementId: { approvalId: "parent-approval", sourceIndex: 0 },
           };
+
           yield* fake.emit("approval/requested", parent);
           const shown = yield* harness.takeEvent("runtime_request.updated");
           assert.strictEqual(shown.runtimeRequest.status, "pending");
@@ -1240,6 +1352,7 @@ describe("MuseAdapterV2", () => {
           const session = yield* harness.takeEvent("provider_session.updated");
           assert.strictEqual(session.providerSession.status, "running");
         }
+
         yield* fake.emit("approval/resolved", child);
         const resolved = yield* harness.takeEvent("runtime_request.updated");
         assert.strictEqual(resolved.runtimeRequest.status, "resolved");
@@ -1258,10 +1371,11 @@ describe("MuseAdapterV2", () => {
       const fake = yield* makeFakeMuse();
       const harness = yield* makeHarness(fake);
       yield* startConversation(harness, fake);
-      const outdated = pendingPromise<Record<string, unknown>>();
-      const current = pendingPromise<Record<string, unknown>>();
+      const outdated = pendingPromise<TestJsonObject>();
+      const current = pendingPromise<TestJsonObject>();
       fake.queueResponse("approval/decide", outdated.promise);
       fake.queueResponse("approval/decide", current.promise);
+
       const child = {
         ...approval("child-run-1"),
         subagentOrigin: {
@@ -1270,6 +1384,7 @@ describe("MuseAdapterV2", () => {
           childSessionId: "child-session",
         },
       };
+
       yield* fake.emit("approval/requested", child);
       yield* fake.takeCall("approval/decide");
       yield* fake.emit("approval/updated", {
@@ -1302,9 +1417,11 @@ describe("MuseAdapterV2", () => {
       assert.strictEqual(asked.runtimeRequest.status, "pending");
       const waiting = yield* harness.takeEvent("provider_session.updated");
       assert.strictEqual(waiting.providerSession.status, "waiting");
+
       const snapshot = yield* harness.runtime.readThreadSnapshot!({
         providerThread: harness.providerThread,
       });
+
       assert.deepStrictEqual(snapshot.runtimeRequests, [asked.runtimeRequest]);
       assert.lengthOf(
         harness.allEvents.filter((event) => event.type === "runtime_request.updated"),
@@ -1328,7 +1445,7 @@ describe("MuseAdapterV2", () => {
       const fake = yield* makeFakeMuse();
       const harness = yield* makeHarness(fake);
       yield* startConversation(harness, fake);
-      const acknowledgement = pendingPromise<Record<string, unknown>>();
+      const acknowledgement = pendingPromise<TestJsonObject>();
       fake.queueResponse("approval/decide", acknowledgement.promise);
       const child = { ...approval("child-run-1"), subagentOrigin: { subagentId: "a7" } };
       yield* fake.emit("approval/requested", child);
@@ -1364,10 +1481,12 @@ describe("MuseAdapterV2", () => {
   it.effect("keeps a workflow child's approval pending for the user past the turn's end", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
+
       const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         ...runtimePolicy,
         runtimeMode: "approval-required",
       });
+
       const harness = yield* makeHarness(
         fake,
         INSTANCE_ID,
@@ -1376,6 +1495,7 @@ describe("MuseAdapterV2", () => {
         undefined,
         policy,
       );
+
       const { nativeId } = yield* startConversation(harness, fake);
       const childApproval = { ...approval("child-run-1"), subagentOrigin: { subagentId: "a7" } };
       yield* fake.emit("approval/requested", childApproval);
@@ -1416,16 +1536,19 @@ describe("MuseAdapterV2", () => {
           },
         ],
       });
+
       const pending = yield* harness.takeEvent(
         "runtime_request.updated",
         (event) => event.runtimeRequest.kind === "user_input",
       );
+
       const invalid = yield* harness.runtime
         .respondToRuntimeRequest({
           requestId: pending.runtimeRequest.id,
           answers: { approach: ["Small", "Large"] },
         })
         .pipe(Effect.exit);
+
       assert.strictEqual(invalid._tag, "Failure");
       assert.isFalse(fake.calls.some((call) => call.method === "userInput/answer"));
       yield* harness.runtime.respondToRuntimeRequest({
@@ -1454,6 +1577,7 @@ describe("MuseAdapterV2", () => {
       const harness = yield* makeHarness(fake);
       const turn = yield* startConversation(harness, fake);
       const input = yield* turnInput(harness.providerThread);
+
       const invalid = yield* harness.runtime.steerTurn!({
         threadId: THREAD_ID,
         runId: input.runId,
@@ -1461,6 +1585,7 @@ describe("MuseAdapterV2", () => {
         providerTurnId: ProviderTurnId.make("unrelated-turn"),
         message: input.message,
       }).pipe(Effect.exit);
+
       assert.strictEqual(invalid._tag, "Failure");
       assert.isFalse(fake.calls.some((call) => call.method === "turn/steer"));
       yield* harness.runtime.steerTurn!({
@@ -1471,12 +1596,14 @@ describe("MuseAdapterV2", () => {
         message: { ...input.message, text: "Focus on the parser" },
       });
       assert.strictEqual((yield* fake.takeCall("turn/steer")).params.expectedTurnId, turn.nativeId);
+
       const interrupt = yield* harness.runtime
         .interruptTurn({
           providerThread: harness.providerThread,
           providerTurnId: turn.providerTurn.id,
         })
         .pipe(Effect.forkScoped);
+
       assert.strictEqual((yield* fake.takeCall("turn/interrupt")).params.turnId, turn.nativeId);
       yield* fake.emit("turn/completed", { turnId: turn.nativeId, terminal: "cancelled" });
       yield* Fiber.join(interrupt);
@@ -1487,6 +1614,7 @@ describe("MuseAdapterV2", () => {
   it.effect("resumes the requested native session and reads the same session snapshot", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
+
       const nativeItem: MuseItem = {
         itemId: "prior-message",
         turnId: "prior-turn",
@@ -1495,6 +1623,7 @@ describe("MuseAdapterV2", () => {
         revision: 1,
         text: "Previous answer",
       };
+
       fake.setHistory([nativeItem]);
       fake.queueResponse("session/resume", {
         session: { sessionId: "saved-session", modelId: MODEL, activeTurnId: null },
@@ -1506,17 +1635,21 @@ describe("MuseAdapterV2", () => {
       assert.strictEqual(resumed.params.sessionId, "saved-session");
       // Loading the saved session is reported while Muse answers, then cleared.
       const phases: Array<string | null> = [];
+
       for (let index = 0; index < 2; index += 1) {
         const update = yield* harness.takeEvent("provider_session.updated");
         phases.push(update.providerSession.startupPhase ?? null);
       }
+
       assert.deepStrictEqual(phases, ["resume", null]);
       assert.strictEqual(resumed.params.excludeItems, true);
       assert.isFalse(fake.calls.some((call) => call.method === "session/start"));
       assert.strictEqual(harness.providerThread.nativeThreadRef?.nativeId, "saved-session");
+
       const snapshot = yield* harness.runtime.readThreadSnapshot!({
         providerThread: harness.providerThread,
       });
+
       assert.strictEqual(snapshot.providerThread.nativeThreadRef?.nativeId, "saved-session");
       assert.deepStrictEqual(snapshot.providerPayload, [nativeItem]);
       assert.strictEqual(snapshot.messages[0]?.text, "Previous answer");
@@ -1545,6 +1678,7 @@ describe("MuseAdapterV2", () => {
           ? harness.providerThread
           : { ...harness.providerThread, nativeThreadRef: null },
       });
+
       const registered = yield* recovery.takeCall(resume ? "session/resume" : "session/start");
       assert.strictEqual(registered.params.sessionId, reEnsured.nativeThreadRef?.nativeId);
       assert.strictEqual(reEnsured.id, harness.providerThread.id);
@@ -1617,8 +1751,10 @@ describe("MuseAdapterV2", () => {
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse("first");
       const recovery = yield* makeFakeMuse("second");
+
       const offered =
         yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+
       const harness = yield* makeHarness(
         fake,
         INSTANCE_ID,
@@ -1628,6 +1764,7 @@ describe("MuseAdapterV2", () => {
         runtimePolicy,
         { continuationRequests: { offer: (request) => Deferred.succeed(offered, request) } },
       );
+
       yield* fake.emit("turn/started", { turnId: "dead-host-report" });
       const continuation = yield* Deferred.await(offered);
       assert.isTrue(yield* harness.runtime.hasPendingBackgroundWork!);
@@ -1637,9 +1774,11 @@ describe("MuseAdapterV2", () => {
         (event) => event.providerSession.status === "error",
       );
       assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
+
       const dispatched = yield* continuation.dispatchIfCurrent!(
         Effect.die("Stale continuation dispatched"),
       );
+
       assert.isTrue(Option.isNone(dispatched));
 
       const reEnsured = yield* harness.runtime.ensureThread({
@@ -1648,6 +1787,7 @@ describe("MuseAdapterV2", () => {
         runtimePolicy,
         existingProviderThread: harness.providerThread,
       });
+
       const input = yield* turnInput(reEnsured);
       yield* harness.runtime.startTurn({
         ...input,
@@ -1663,22 +1803,27 @@ describe("MuseAdapterV2", () => {
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
       const harness = yield* makeHarness(fake);
-      const admission = pendingPromise<Record<string, unknown>>();
+      const admission = pendingPromise<TestJsonObject>();
       fake.queueResponse("turn/start", admission.promise);
+
       const starting = yield* harness.runtime
         .startTurn(yield* turnInput(harness.providerThread))
         .pipe(Effect.forkScoped);
+
       const call = yield* fake.takeCall("turn/start");
+
       const running = yield* harness.takeEvent(
         "provider_turn.updated",
         (event) => event.providerTurn.status === "running",
       );
+
       const stopping = yield* harness.runtime
         .interruptTurn({
           providerThread: harness.providerThread,
           providerTurnId: running.providerTurn.id,
         })
         .pipe(Effect.forkScoped);
+
       admission.resolve({ turnId: call.commandId });
       yield* Fiber.join(starting);
       assert.strictEqual((yield* fake.takeCall("turn/interrupt")).params.turnId, call.commandId);
@@ -1712,6 +1857,7 @@ describe("MuseAdapterV2", () => {
           existingProviderThread: harness.providerThread,
         })
         .pipe(Effect.exit);
+
       assert.strictEqual(result._tag, "Failure");
       assert.deepStrictEqual(recovery.calls, []);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
@@ -1782,6 +1928,7 @@ describe("MuseAdapterV2", () => {
       yield* harness.takeEvent("app_thread.created");
       yield* fake.emit("turn/completed", { turnId: turn.nativeId, terminal: "completed" });
       yield* harness.takeEvent("turn.terminal");
+
       const stopped = yield* harness.runtime
         .interruptTurn({
           providerThread: harness.providerThread,
@@ -1789,6 +1936,7 @@ describe("MuseAdapterV2", () => {
           requestRuntimeRestart: true,
         })
         .pipe(Effect.exit);
+
       assert.strictEqual(stopped._tag, "Failure");
       assert.isTrue(yield* harness.runtime.hasPendingBackgroundWork!);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
@@ -1797,8 +1945,10 @@ describe("MuseAdapterV2", () => {
   it.effect("ends a compaction whose item names the held wake as its run", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
+
       const offered =
         yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+
       const harness = yield* makeHarness(
         fake,
         INSTANCE_ID,
@@ -1808,6 +1958,7 @@ describe("MuseAdapterV2", () => {
         runtimePolicy,
         { continuationRequests: { offer: (request) => Deferred.succeed(offered, request) } },
       );
+
       const previous = yield* startConversation(harness, fake);
       yield* fake.emit("turn/completed", { turnId: previous.nativeId, terminal: "completed" });
       yield* harness.takeEvent("turn.terminal");
@@ -1835,8 +1986,10 @@ describe("MuseAdapterV2", () => {
   it.effect("drops a held wake when Stop closes the compacting host", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
+
       const offered =
         yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+
       const harness = yield* makeHarness(
         fake,
         INSTANCE_ID,
@@ -1846,16 +1999,19 @@ describe("MuseAdapterV2", () => {
         runtimePolicy,
         { continuationRequests: { offer: (request) => Deferred.succeed(offered, request) } },
       );
+
       const previous = yield* startConversation(harness, fake);
       yield* fake.emit("turn/completed", { turnId: previous.nativeId, terminal: "completed" });
       yield* harness.takeEvent("turn.terminal");
       yield* fake.emit("turn/started", { turnId: "background-wake" });
       const continuation = yield* Deferred.await(offered);
       yield* harness.runtime.compactThread!(yield* turnInput(harness.providerThread, 2));
+
       const running = yield* harness.takeEvent(
         "provider_turn.updated",
         (event) => event.providerTurn.status === "running",
       );
+
       yield* harness.runtime.interruptTurn({
         providerThread: harness.providerThread,
         providerTurnId: running.providerTurn.id,
@@ -1870,8 +2026,10 @@ describe("MuseAdapterV2", () => {
   it.effect("keeps a running wake held when Muse declines compaction", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
+
       const offered =
         yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+
       const harness = yield* makeHarness(
         fake,
         INSTANCE_ID,
@@ -1881,6 +2039,7 @@ describe("MuseAdapterV2", () => {
         runtimePolicy,
         { continuationRequests: { offer: (request) => Deferred.succeed(offered, request) } },
       );
+
       const previous = yield* startConversation(harness, fake);
       yield* fake.emit("turn/completed", { turnId: previous.nativeId, terminal: "completed" });
       yield* harness.takeEvent("turn.terminal");
@@ -1891,6 +2050,7 @@ describe("MuseAdapterV2", () => {
       const terminal = yield* harness.takeEvent("turn.terminal");
       assert.strictEqual(terminal.status, "failed");
       assert.isTrue(yield* harness.runtime.hasPendingBackgroundWork!);
+
       const stopped = yield* harness.runtime
         .interruptTurn({
           providerThread: harness.providerThread,
@@ -1898,6 +2058,7 @@ describe("MuseAdapterV2", () => {
           requestRuntimeRestart: true,
         })
         .pipe(Effect.exit);
+
       assert.strictEqual(stopped._tag, "Failure");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
@@ -1937,11 +2098,14 @@ describe("MuseAdapterV2", () => {
           { text: "  ", status: "pending" },
         ],
       });
+
       const first = yield* harness.takeEvent(
         "turn_item.updated",
         (event) => event.turnItem.type === "todo_list",
       );
+
       assert.strictEqual(first.turnItem.type, "todo_list");
+
       if (first.turnItem.type !== "todo_list") return;
       assert.deepStrictEqual(
         first.turnItem.steps.map(({ text, status }) => ({ text, status })),
@@ -1957,12 +2121,15 @@ describe("MuseAdapterV2", () => {
           { text: "Fix", status: "completed" },
         ],
       });
+
       const next = yield* harness.takeEvent(
         "turn_item.updated",
         (event) => event.turnItem.type === "todo_list",
       );
+
       assert.strictEqual(next.turnItem.id, first.turnItem.id);
       assert.strictEqual(next.turnItem.nodeId, first.turnItem.nodeId);
+
       if (next.turnItem.type !== "todo_list") return;
       assert.strictEqual(next.turnItem.planId, first.turnItem.planId);
       assert.isTrue(
@@ -1988,18 +2155,21 @@ describe("MuseAdapterV2", () => {
       const fake = yield* makeFakeMuse();
       const harness = yield* makeHarness(fake);
       const { nativeId } = yield* startConversation(harness, fake);
+
       const takeRetryRow = Effect.fnUntraced(function* () {
         const { turnItem } = yield* harness.takeEvent(
           "turn_item.updated",
           (event) => event.turnItem.type === "error",
         );
+
         return turnItem.type === "error" ? turnItem : undefined;
       });
+
       const retry = Effect.fnUntraced(function* (
         method: string,
         record: string,
         attempt: number,
-        params: Record<string, unknown>,
+        params: TestJsonObject,
       ) {
         yield* fake.emit(method, {
           turnId: nativeId,
@@ -2008,8 +2178,10 @@ describe("MuseAdapterV2", () => {
           sourceRange: { first: { id: record }, last: { id: record } },
           ...params,
         });
+
         return yield* takeRetryRow();
       });
+
       const timeout = { maxAttempts: 2, retryDelayMs: 1_000, reason: "no first model event" };
       const turnRetry = yield* retry("turn/retryScheduled", "record-1", 1, timeout);
       assert.strictEqual(turnRetry?.status, "running");
@@ -2023,11 +2195,13 @@ describe("MuseAdapterV2", () => {
       );
       const nextChain = yield* retry("turn/retryScheduled", "record-3", 1, timeout);
       assert.strictEqual(new Set([turnRetry?.id, modelRetry?.id, nextChain?.id]).size, 3);
+
       const sameChain = yield* retry("turn/modelRetryScheduled", "record-4", 2, {
         ...http,
         httpStatus: 429,
         retryDelayMs: 60_000,
       });
+
       assert.strictEqual(sameChain?.id, modelRetry?.id);
       assert.deepStrictEqual(sameChain?.retry, {
         attempt: 2,
@@ -2103,15 +2277,19 @@ describe("MuseAdapterV2", () => {
           result: { summary: "All done" },
         },
       });
+
       const completed = yield* harness.takeEvent(
         "subagent.updated",
         (event) => event.subagent.status === "completed",
       );
+
       assert.strictEqual(completed.subagent.title, created.appThread.title);
+
       const result = yield* harness.takeEvent(
         "message.updated",
         (event) => event.message.threadId === childThreadId && event.message.role === "assistant",
       );
+
       assert.strictEqual(result.message.text, "All done");
       yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
       const terminal = yield* harness.takeEvent("turn.terminal");
@@ -2124,6 +2302,7 @@ describe("MuseAdapterV2", () => {
       const fake = yield* makeFakeMuse();
       const harness = yield* makeHarness(fake);
       const { nativeId } = yield* startConversation(harness, fake);
+
       const revisions = [
         { revision: 1, status: "inProgress" },
         { revision: 2, status: "inProgress", subagentId: "" },
@@ -2141,19 +2320,24 @@ describe("MuseAdapterV2", () => {
           childSessionId: "child-session-1",
         },
       ];
+
       const listed: Array<{ nativeId: string | null | undefined; roster: Array<string> }> = [];
+
       for (const fields of revisions) {
         yield* fake.emit(fields.revision === 1 ? "item/started" : "item/updated", {
           turnId: nativeId,
           item: { itemId: "sub-1", kind: "subagent", turnId: nativeId, ...fields },
         });
+
         const item = yield* harness.takeEvent(
           "turn_item.updated",
           (event) => event.turnItem.type === "subagent",
         );
+
         const roster = harness.allEvents.findLast(
           (event) => event.type === "provider_thread.updated",
         );
+
         listed.push({
           nativeId: item.turnItem.nativeItemRef?.nativeId,
           roster:
@@ -2162,6 +2346,7 @@ describe("MuseAdapterV2", () => {
               : [],
         });
       }
+
       assert.deepStrictEqual(listed, [
         { nativeId: "sub-1", roster: ["sub-1"] },
         { nativeId: "sub-1", roster: ["sub-1"] },
@@ -2177,7 +2362,8 @@ describe("MuseAdapterV2", () => {
       const fake = yield* makeFakeMuse();
       const harness = yield* makeHarness(fake);
       const { nativeId } = yield* startConversation(harness, fake);
-      const workflowItem = (revision: number, children: unknown) => ({
+
+      const workflowItem = (revision: number, children: MuseItem["children"]) => ({
         itemId: "wf-1",
         kind: "workflow",
         revision,
@@ -2186,6 +2372,7 @@ describe("MuseAdapterV2", () => {
         entryId: "Probe workflow",
         children,
       });
+
       yield* fake.emit("item/started", {
         turnId: nativeId,
         item: workflowItem(1, [{ childId: "c1", attempt: 1, status: "scheduled", label: "ping" }]),
@@ -2196,10 +2383,12 @@ describe("MuseAdapterV2", () => {
         turnId: nativeId,
         item: workflowItem(2, [{ childId: "c1", attempt: 1, status: "started" }]),
       });
+
       const started = yield* harness.takeEvent(
         "subagent.updated",
         (event) => event.subagent.status === "running",
       );
+
       assert.strictEqual(started.subagent.title, "ping");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );

@@ -47,6 +47,7 @@ export function parseRange(a1: string): CellRange | undefined {
 /** Grows a range until it covers every merged cell it touches, as Excel selects. */
 export function coverMerges(range: CellRange, merges: readonly CellRange[]): CellRange {
   let grown = range;
+
   for (let pass = 0; pass < 2; pass++) {
     const next = merges.reduce(
       (current, merge) =>
@@ -60,6 +61,7 @@ export function coverMerges(range: CellRange, merges: readonly CellRange[]): Cel
           : current,
       grown,
     );
+
     if (same(next, grown)) return next;
     grown = next;
   }
@@ -81,26 +83,34 @@ export function coverMerges(range: CellRange, merges: readonly CellRange[]): Cel
       .map((merge, index) => ({ index, value: direction * merge[mergeEdge] }))
       .sort((a, b) => a.value - b.value),
   }));
+
   const crossed = new Uint8Array(merges.length);
   let changed;
+
   do {
     changed = false;
+
     for (const sweep of sweeps) {
       let edge = sweep.edges[sweep.position];
+
       while (edge && edge.value <= sweep.direction * grown[sweep.rangeEdge]) {
         const index = edge.index;
         crossed[index] = crossed[index]! + 1;
+
         if (crossed[index] === 4) {
           const merge = merges[index]!;
+
           const next = {
             top: Math.min(grown.top, merge.top),
             left: Math.min(grown.left, merge.left),
             bottom: Math.max(grown.bottom, merge.bottom),
             right: Math.max(grown.right, merge.right),
           };
+
           changed ||= !same(grown, next);
           grown = next;
         }
+
         edge = sweep.edges[++sweep.position];
       }
     }

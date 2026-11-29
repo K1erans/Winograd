@@ -38,21 +38,25 @@ export function assertKiroModelSwitchOutput(
     KIRO_MODEL_SWITCH_SECOND_PROMPT,
   ]);
 
+  // SAFETY: recorded Kiro frames are JSON-RPC messages; Frame names only optional fields compared by value.
   const outbound = transcript.entries.flatMap((entry) =>
     entry.type === "expect_outbound" && (entry.frame as Frame).kind === "request"
       ? [entry.frame as Frame]
       : [],
   );
+
   assert.equal(
     outbound.filter((frame) => frame.method === "session/new").length,
     1,
     "the switch must reuse the live session",
   );
+
   const modelWrites = outbound.flatMap((frame) =>
     frame.method === "session/set_config_option" && frame.params?.configId === "model"
       ? [frame.params.value]
       : [],
   );
+
   assert.equal(modelWrites.at(-1), KIRO_MODEL_SWITCH_TARGET);
   assert.equal(projection.runs.at(-1)?.modelSelection.model, KIRO_MODEL_SWITCH_TARGET);
 }

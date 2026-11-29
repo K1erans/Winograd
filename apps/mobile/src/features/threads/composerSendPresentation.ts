@@ -46,6 +46,7 @@ export function resolveComposerSendPresentation(
       offersFollowUpChoice: false,
     };
   }
+
   if (!input.running) {
     return {
       label: input.deliveryDeferred
@@ -57,8 +58,10 @@ export function resolveComposerSendPresentation(
       offersFollowUpChoice: false,
     };
   }
+
   const action: ActiveTurnComposerAction = input.canSteer ? input.followUpBehavior : "queue";
   const alternate = alternateComposerDispatchAction(action);
+
   return {
     label: resolve(ACTION_LABEL[action]),
     icon: action === "steer" ? "arrow.turn.left.up" : "list.number",

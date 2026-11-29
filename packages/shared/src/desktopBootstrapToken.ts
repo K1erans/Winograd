@@ -15,6 +15,7 @@ function windowIndex(nowMs: number): number {
 const deriveToken = Effect.fnUntraced(function* (secret: string, window: number) {
   const mac = yield* Mac.Mac;
   const key = yield* Mac.key(Mac.hmacSha256, utf8(secret));
+
   return Hex.encode(yield* mac.sign(key, utf8(`t3-desktop-bootstrap:${window}`)));
 }, Effect.orDie);
 
@@ -29,8 +30,10 @@ export const isValidDesktopBootstrapToken = Effect.fn("desktopBootstrapToken.isV
 ) {
   const presented = utf8(token);
   const current = windowIndex(nowMs);
+
   for (const window of [current - 1, current, current + 1]) {
     if (Mac.timingSafeEqual(utf8(yield* deriveToken(secret, window)), presented)) return true;
   }
+
   return false;
 });

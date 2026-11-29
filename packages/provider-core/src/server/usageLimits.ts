@@ -40,10 +40,9 @@ export function makeUnavailableUsageLimits(input: {
   return {
     checkedAt: input.checkedAt,
     windows: [],
-    unavailable: {
-      reason: input.reason,
-      ...(input.message ? { message: input.message } : {}),
-    },
+    unavailable: input.message
+      ? { reason: input.reason, message: input.message }
+      : { reason: input.reason },
   };
 }
 
@@ -53,40 +52,62 @@ export function applyUsageLimitsUpdate(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
+
   if (update.windows.length === 0 || previous?.unavailable?.reason === "unsupported") {
     return previous;
   }
+
   const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
   // Codex repeats unchanged limits on token ticks; avoid allocating snapshots for no-ops.
   let changed = false;
+
   for (const window of update.windows) {
     const existing = merged.get(window.id);
-    const next: ServerProviderUsageWindow = {
+
+    let next: ServerProviderUsageWindow = {
       ...window,
       usedPercent: clampPercent(window.usedPercent),
-      ...(window.resetsAt === undefined && existing?.resetsAt !== undefined
-        ? { resetsAt: existing.resetsAt }
-        : {}),
-      ...(window.windowDurationMins === undefined && existing?.windowDurationMins !== undefined
-        ? { windowDurationMins: existing.windowDurationMins }
-        : {}),
     };
+
+    if (window.resetsAt === undefined && existing?.resetsAt !== undefined) {
+      next = { ...next, resetsAt: existing.resetsAt };
+    }
+
+    if (window.windowDurationMins === undefined && existing?.windowDurationMins !== undefined) {
+      next = { ...next, windowDurationMins: existing.windowDurationMins };
+    }
+
     if (existing === undefined || !usageWindowEquals(existing, next)) {
       merged.set(window.id, next);
       changed = true;
     }
   }
+
   if (!changed && previous !== undefined) {
     return previous;
   }
+
   const unavailable =
     previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
-  return {
-    ...makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() }),
-    ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
-    ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
-    ...(unavailable !== undefined ? { unavailable } : {}),
-  };
+
+  let result: ServerProviderUsageLimits = makeUsageLimits({
+    checkedAt: input.checkedAt,
+    windows: merged.values(),
+  });
+
+  if (previous?.resetCredits !== undefined) {
+    result = { ...result, resetCredits: previous.resetCredits };
+  }
+
+  if (previous?.zeroSpendCap) {
+    result = { ...result, zeroSpendCap: true };
+  }
+
+  if (unavailable !== undefined) {
+    result = { ...result, unavailable };
+  }
+
+  return result;
 }
 
 function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageWindow): boolean {
@@ -115,9 +136,11 @@ export function resolveUsageLimitsAfterProbe(input: {
   readonly probed: ServerProviderUsageLimits | undefined;
 }): ServerProviderUsageLimits | undefined {
   const { published, probed } = input;
+
   if (probed?.unavailable?.reason === "probeFailed" && published && !published.unavailable) {
     return published;
   }
+
   if (
     published &&
     probed &&
@@ -127,5 +150,6 @@ export function resolveUsageLimitsAfterProbe(input: {
   ) {
     return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
   }
+
   return probed;
 }

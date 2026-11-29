@@ -6,5 +6,6 @@ export function resolveProjectThreadCreationBranch(input: {
   if (input.selectedBranch !== null) {
     return input.selectedBranch;
   }
+
   return input.workspaceMode === "local" ? input.currentCheckoutBranch : null;
 }

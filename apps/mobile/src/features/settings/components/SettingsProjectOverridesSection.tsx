@@ -13,6 +13,7 @@ export function SettingsProjectOverridesSection(props: {
   readonly onClear: () => void;
 }) {
   const gt = useGT();
+
   return (
     <SettingsSection title={gt("Project")}>
       <View className="min-h-16 flex-row items-center gap-3 px-4 py-3">

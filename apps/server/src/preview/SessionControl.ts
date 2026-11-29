@@ -57,6 +57,7 @@ export class SessionControl {
       () => this.pending,
       () => this.pending,
     );
+
     return result;
   }
 
@@ -70,6 +71,7 @@ export class SessionControl {
     const settled = settle(work).finally(() => {
       this.handoff.delete(settled);
     });
+
     this.handoff.add(settled);
   }
 
@@ -90,18 +92,23 @@ export class SessionControl {
 
   private async action<A>(allowed: () => boolean, run: () => Promise<A>, deadlineMs?: number) {
     this.assertOpen();
+
     if (!allowed())
       throw new BrowserControlInterrupted({ message: "You do not control this browser tab." });
     const epoch = this.epoch;
+
     return this.enqueue(async () => {
       this.assertOpen();
+
       if (epoch !== this.epoch || !allowed()) throw new BrowserControlInterrupted();
+
       if (deadlineMs !== undefined && performance.now() >= deadlineMs) {
         throw new DOMException(
           "This browser request expired before it could start.",
           "TimeoutError",
         );
       }
+
       return run();
     });
   }
@@ -118,6 +125,7 @@ export class SessionControl {
           reason: "agentMismatch",
         }),
       );
+
     if (this.owner !== null)
       return Promise.reject(
         new BrowserControlInterrupted({
@@ -125,6 +133,7 @@ export class SessionControl {
           reason: "humanControl",
         }),
       );
+
     return this.action(() => this.agentMayAct(agentId) && this.owner === null, run, deadlineMs);
   }
 
@@ -135,13 +144,16 @@ export class SessionControl {
   /** Read without control or queueing so agents can observe without delaying human input. */
   observe<A>(run: () => Promise<A>) {
     this.assertOpen();
+
     return run();
   }
 
   system<A>(run: () => Promise<A>) {
     this.assertOpen();
+
     return this.enqueue(async () => {
       this.assertOpen();
+
       return run();
     });
   }
@@ -163,36 +175,48 @@ export class SessionControl {
   ): Promise<void> {
     if (this.closed || this.owner !== viewerId) return this.human(viewerId, () => run(input));
     const latest = this.latestHuman;
+
     if (latest?.entry.viewerId === viewerId && latest.entry.key === key) {
+      // SAFETY: the entry was queued by this viewer under this key, and each key has one input type.
       latest.entry.input = merge(latest.entry.input as A, input);
       latest.entry.run = run;
+
       return latest.result;
     }
+
     const entry = { viewerId, key, input, run };
+
     const result = this.human(viewerId, async () => {
       if (this.latestHuman?.entry === entry) this.latestHuman = null;
       await entry.run(entry.input);
     });
+
     this.latestHuman = { entry, result };
+
     return result;
   }
 
   async take(viewerId: string) {
     this.assertOpen();
+
     if (this.owner !== null && this.owner !== viewerId) {
       throw new BrowserControlInterrupted({ message: "Another viewer controls this browser tab." });
     }
+
     if (this.owner !== viewerId) this.changeOwner(viewerId);
+
     return this.human(viewerId, async () => {});
   }
 
   async release(viewerId: string, afterDrain: () => Promise<void> = async () => {}) {
     this.assertOpen();
+
     if (this.owner !== viewerId) {
       throw new BrowserControlInterrupted({
         message: "Only the controlling viewer can release this browser tab.",
       });
     }
+
     this.changeOwner(null);
     await this.enqueue(async () => {
       await Promise.all(this.handoff);
@@ -209,6 +233,7 @@ export class SessionControl {
       this.closed = true;
       this.changeOwner(null);
     }
+
     await this.tail;
   }
 }

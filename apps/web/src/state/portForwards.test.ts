@@ -20,10 +20,12 @@ afterEach(() => {
 describe("forward locality", () => {
   it("probes again after a failed probe instead of staying unknown", async () => {
     vi.useFakeTimers();
+
     const sharesLoopback = vi
       .fn<() => Promise<boolean>>()
       .mockRejectedValueOnce(new Error("tunnel dial refused"))
       .mockResolvedValue(false);
+
     vi.stubGlobal("window", { desktopBridge: { preview: { sharesLoopback } } });
     const registry = AtomRegistry.make();
     const environmentId = EnvironmentId.make("env-remote");

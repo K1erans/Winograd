@@ -9,12 +9,16 @@ export function guardDomAgainstPageTranslation(): void {
   proto.removeChild = function <T extends Node>(this: Node, child: T): T {
     // Already detached by the translator: nothing left to remove.
     if (child.parentNode !== this) return child;
+
+    // SAFETY: removeChild returns the very node it was given.
     return removeChild.call(this, child) as T;
   };
 
   proto.insertBefore = function <T extends Node>(this: Node, node: T, reference: Node | null): T {
     // The anchor was replaced; append so the new node still shows.
     const anchor = reference && reference.parentNode !== this ? null : reference;
+
+    // SAFETY: insertBefore returns the very node it was given.
     return insertBefore.call(this, node, anchor) as T;
   };
 }

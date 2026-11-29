@@ -19,8 +19,8 @@ import {
   type AcpReplayTranscript,
   AcpReplayTranscriptDecodeError,
   decodeAcpReplayTranscript,
-  makeAcpReplayCompletenessAssertion,
-  makeAcpReplayRuntime,
+  createAcpReplayCompletenessAssertion,
+  createAcpReplayRuntime,
 } from "./AcpAdapterV2.testkit.ts";
 import { KIRO_PROVIDER, makeKiroAdapterV2 } from "@t3tools/provider-kiro/testing";
 
@@ -39,28 +39,37 @@ function layerKiroProviderAdapterRegistryReplay(
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
       const replayDir = yield* fileSystem
         .makeTempDirectory({ prefix: `t3-orchestration-v2-kiro-replay-${transcript.scenario}-` })
         .pipe(Effect.orDie);
+
       const statusPath = path.join(replayDir, "status.json");
+
       const scriptPath = yield* path
         .fromFileUrl(new URL("../../../scripts/acp-replay-agent.ts", import.meta.url))
         .pipe(Effect.orDie);
+
       const adapter = yield* makeKiroAdapterV2({
         instanceId: ProviderInstanceId.make("kiro"),
         settings: KIRO_REPLAY_SETTINGS,
         environment: {},
         selfInvocation: yield* resolveSelfInvocation(),
-        makeRuntime: makeAcpReplayRuntime({
-          transcript,
-          statusPath,
-          scriptPath,
-          childProcessSpawner,
-          fileSystem,
-          ...(options.replayGate === undefined ? {} : { replayGate: options.replayGate }),
-        }),
-        assertComplete: makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript),
+        makeRuntime: createAcpReplayRuntime(
+          options.replayGate === undefined
+            ? { transcript, statusPath, scriptPath, childProcessSpawner, fileSystem }
+            : {
+                transcript,
+                statusPath,
+                scriptPath,
+                childProcessSpawner,
+                fileSystem,
+                replayGate: options.replayGate,
+              },
+        ),
+        assertComplete: createAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript),
       });
+
       return [adapter];
     }),
   ).pipe(

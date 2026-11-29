@@ -50,6 +50,8 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
+import { Predicate, Match } from "effect";
+import { AsyncResult } from "effect/reactivity";
 
 export function WorktreesDirectoryRow() {
   const setting = useSearchableSetting();
@@ -60,6 +62,7 @@ export function WorktreesDirectoryRow() {
   const mixed = useScopedSettingsMixed(["worktreesDirectory"]);
   const edited = useRef(false);
   const draft = useRef("");
+
   if (
     connectedEnvironments.some(
       (environment) =>
@@ -103,6 +106,7 @@ export function WorktreesDirectoryRow() {
           }}
           onBlur={(event) => {
             const value = event.target.value.trim();
+
             if (edited.current && (mixed || value !== settings.worktreesDirectory))
               updateSettings({ worktreesDirectory: value });
             edited.current = false;
@@ -138,6 +142,7 @@ function RetentionControl({
   const [held, setHeld] = useState(false);
   // Hides a saved rule's age once it is switched off, so no blur can save it after null.
   const [switchedOff, setSwitchedOff] = useState(false);
+
   if (savedValue !== value) {
     setSavedValue(value);
     setDraft(value);
@@ -145,7 +150,8 @@ function RetentionControl({
     setHeld(false);
     setSwitchedOff(false);
   }
-  const pending = typeof enabling === "object" ? enabling : null;
+
+  const pending = Predicate.isObject(enabling) ? enabling : null;
   const on = (value !== null && !switchedOff) || enabling !== null;
   const row = useRef<HTMLDivElement>(null);
 
@@ -153,11 +159,15 @@ function RetentionControl({
     const days = Math.min(3650, Math.max(minimum, Math.round(next)));
     setDraft(days);
     setHeld(false);
+
     if (days === pending?.days) return;
+
     if (value !== null) {
       onChange(days, () => {});
+
       return;
     }
+
     const submission = { days };
     setEnabling(submission);
     onChange(days, () => setEnabling((current) => (current === submission ? null : current)));
@@ -167,6 +177,7 @@ function RetentionControl({
     setDraft(value);
     setHeld(false);
     setEnabling(null);
+
     if (value === null && pending === null) return;
     setSwitchedOff(true);
     onChange(null, () => setSwitchedOff(false));
@@ -178,8 +189,9 @@ function RetentionControl({
       className="flex items-center gap-3"
       onBlur={(event) => {
         if (event.currentTarget.contains(event.relatedTarget)) return;
+
         if (held && draft !== null) commit(draft);
-        else setEnabling((current) => (typeof current === "string" ? null : current));
+        else setEnabling((current) => (Predicate.isString(current) ? null : current));
       }}
     >
       {on ? (
@@ -221,21 +233,24 @@ function RetentionControl({
               onPaste={() => setHeld(false)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+
                 if (event.key === "Enter") {
                   // Blurring lets NumberField parse the visible text and commit it once. It
                   // skips an unedited value, so an untouched draft is committed here.
                   const input = event.currentTarget;
+
                   const shown =
                     draft !== null && input.value === new Intl.NumberFormat().format(draft);
+
                   if (enabling === "draft" && shown) commit(draft);
                   input.blur();
-                } else if (event.key === "Escape" && (held || typeof enabling === "string")) {
+                } else if (event.key === "Escape" && (held || Predicate.isString(enabling))) {
                   // An unhandled Escape closes the settings page.
                   event.preventDefault();
                   event.stopPropagation();
                   setDraft(pending?.days ?? value);
                   setHeld(false);
-                  setEnabling((current) => (typeof current === "string" ? null : current));
+                  setEnabling((current) => (Predicate.isString(current) ? null : current));
                 }
               }}
             />
@@ -278,11 +293,15 @@ function lastRunSummary(
   resolve: MessageResolver = m,
 ) {
   const first = entries[0];
+
   if (!first) return "";
+
   if (machineCount <= 1) return first.counts;
+
   if (entries.length === machineCount && entries.every((entry) => entry.counts === first.counts)) {
     return resolve(msg("{counts} on every machine", { counts: first.counts }));
   }
+
   return entries.map((entry) => `${entry.label}: ${entry.counts}`).join(" · ");
 }
 
@@ -294,17 +313,22 @@ function CleanupResults({
   environmentLabel: string;
 }) {
   const gt = useGT();
+
   return (
     <>
       {report.entries.map((entry, index) => {
-        const name =
-          entry.kind === "worktree"
-            ? ((entry.threadId === null
+        const name = Match.value(entry.kind).pipe(
+          Match.when(
+            "worktree",
+            () =>
+              (entry.threadId === null
                 ? entry.path
-                : entry.path?.split(/[\\/]/).findLast(Boolean)) ?? gt("Worktrees"))
-            : entry.kind === "logs"
-              ? gt("Rotated logs")
-              : gt("Browser artifacts");
+                : entry.path?.split(/[\\/]/).findLast(Boolean)) ?? gt("Worktrees"),
+          ),
+          Match.when("logs", () => gt("Rotated logs")),
+          Match.orElse(() => gt("Browser artifacts")),
+        );
+
         return (
           <SettingsRow
             key={`${entry.path ?? entry.kind}:${entry.threadId ?? index}`}
@@ -394,6 +418,7 @@ const storageCleanupReportsAtom = environmentAtomList(
   "web-storage-cleanup-reports",
   (environmentId) => serverEnvironment.storageCleanupReport({ environmentId, input: {} }),
 );
+
 const storageCleanupPermissionsAtom = environmentAtomList(
   "web-storage-cleanup-permissions",
   serverEnvironment.runStorageCleanup.permissionAtom,
@@ -408,31 +433,39 @@ function CleanupSection() {
   const { connectedEnvironments } = useSettingsScope();
   const [pending, setPending] = useState(false);
   const run = useAtomCommand(serverEnvironment.runStorageCleanup);
+
   const supported = connectedEnvironments.filter(
     (environment) => environment.serverConfig?.environment.capabilities.storageCleanupRun === true,
   );
+
   const supportedIds = supported.map(({ environmentId }) => environmentId);
   const reports = useAtomValue(storageCleanupReportsAtom(environmentIdsKey(supportedIds)));
   const permissions = useAtomValue(storageCleanupPermissionsAtom(environmentIdsKey(supportedIds)));
+
   const state = supportedIds.map((environmentId, index) => {
     const query = reports[index]!;
+
     return {
       environmentId,
       allowed: permissions[index]!,
-      report: query._tag === "Success" ? query.value : null,
+      report: AsyncResult.isSuccess(query) ? query.value : null,
       loading: query.waiting,
-      failed: query._tag === "Failure",
+      failed: AsyncResult.isFailure(query),
     };
   });
+
   const hasRules = supported.some((environment) => {
     const settings = environment.serverConfig?.settings;
+
     if (!settings) return false;
+
     const enabled = (rules: WorktreeCleanupRules) =>
       rules.worktreeAfterDays !== null ||
       rules.worktreeSettledAfterDays !== null ||
       rules.worktreeOnMerge ||
       rules.worktreeOnDelete ||
       rules.worktreeUnchanged;
+
     return (
       settings.storageCleanup.browserArtifactsAfterDays !== null ||
       settings.storageCleanup.logsAfterDays !== null ||
@@ -443,10 +476,13 @@ function CleanupSection() {
       )
     );
   });
+
   if (supported.length === 0) return null;
+
   const summaries = supported.map((environment) => {
     const query = state.find((entry) => entry.environmentId === environment.environmentId);
     const report = query?.report ?? null;
+
     return {
       environment,
       report,
@@ -477,6 +513,7 @@ function CleanupSection() {
             : gt("Cleanup hasn't run yet."),
     };
   });
+
   const deleteNow = async () => {
     if (pending) return;
     setPending(true);
@@ -487,8 +524,10 @@ function CleanupSection() {
         )
         .map(async (environment) => {
           const result = await run({ environmentId: environment.environmentId, input: {} });
-          if (result._tag === "Success") {
+
+          if (Predicate.isTagged(result, "Success")) {
             const failures = result.value.entries.filter((entry) => entry.outcome === "failed");
+
             if (failures.length > 0)
               toastManager.add({
                 type: "error",
@@ -505,6 +544,7 @@ function CleanupSection() {
         }),
     ).finally(() => setPending(false));
   };
+
   return (
     <SettingsSection id="storage-cleanup" title={gt("Cleanup")} variant="plain">
       <SettingsGroup>
@@ -577,6 +617,7 @@ function supportsStorageCleanup(
 function StorageCleanupScopeNotice() {
   const gt = useGT();
   const { connectedEnvironments } = useSettingsScope();
+
   return (
     <SettingsScopeNotice
       inline
@@ -602,18 +643,22 @@ export function WorktreeCleanupSection() {
   const { scope, environments, connectedEnvironments, targets, target } = useSettingsScope();
   const scopedSettings = useScopedSettings();
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
+
   const settings = {
     ...scopedSettings.storageCleanup,
     ...resolveWorktreeCleanup(scopedSettings, null),
   };
+
   const projectMode = (entry: ScopedSettingsTarget | null) =>
     entry?.sources.worktreeCleanup === "project"
       ? (entry.settings.worktreeCleanup?.mode ?? "inherit")
       : "inherit";
+
   const mode = projectMode(target);
   const mixedModes = targets.some((entry) => projectMode(entry) !== mode);
   const updateSettings = useUpdateScopedSettings();
   const clearSettings = useClearScopedSettings();
+
   const ruleStatus = (key: keyof StorageCleanupSettings) =>
     targets.some(
       (target) =>
@@ -623,11 +668,14 @@ export function WorktreeCleanupSection() {
     )
       ? gt("Mixed across selected machines")
       : undefined;
+
   // A policy locks these through worktreeCleanup, which also reaches each project's own rules.
   const lockablePath = (key: keyof WorktreeCleanupRules) =>
     isProjectScope ? ["worktreeCleanup"] : ["worktreeCleanup", `storageCleanup.${key}`];
+
   const update = (patch: Partial<StorageCleanupSettings>, options?: SaveOptions) =>
     updateSettings({ storageCleanup: patch }, options);
+
   const updateWorktree = (patch: Partial<WorktreeCleanupRules>, options?: SaveOptions) =>
     isProjectScope
       ? updateSettings({ worktreeCleanup: { mode: "custom", rules: patch } }, options)
@@ -648,6 +696,7 @@ export function WorktreeCleanupSection() {
       </SettingsSection>
     );
   }
+
   if (!supportsStorageCleanup(connectedEnvironments)) {
     return (
       <SettingsSection id="storage-worktrees" title={gt("Cleanup")} variant="plain">
@@ -662,13 +711,13 @@ export function WorktreeCleanupSection() {
         {isProjectScope && (
           <SettingsRow
             title={gt("Automatic worktree cleanup")}
-            description={
-              mode === "off"
-                ? gt("Keep this project's worktrees until you delete them manually.")
-                : mode === "custom"
-                  ? gt("Use these rules for this project.")
-                  : gt("Use each machine's worktree cleanup settings.")
-            }
+            description={Match.value(mode).pipe(
+              Match.when("off", () =>
+                gt("Keep this project's worktrees until you delete them manually."),
+              ),
+              Match.when("custom", () => gt("Use these rules for this project.")),
+              Match.orElse(() => gt("Use each machine's worktree cleanup settings.")),
+            )}
             serverScoped
             settingKeys={["worktreeCleanup"]}
             mixed={mixedModes}
@@ -819,15 +868,17 @@ export function WorktreeCleanupSection() {
                   {...setting("storage-worktree-keep-when")}
                   status={ruleStatus("worktreeKeepWhen")}
                   managedPaths={lockablePath("worktreeKeepWhen")}
-                  description={
-                    settings.worktreeKeepWhen === "any-local-files"
-                      ? gt("Includes ignored files, except node_modules.")
-                      : settings.worktreeKeepWhen === "tracked-changes"
-                        ? gt("Deletes untracked and ignored files, including .env.")
-                        : gt(
-                            "Keeps edits and untracked files. Deletes ignored files, including .env.",
-                          )
-                  }
+                  description={Match.value(settings.worktreeKeepWhen).pipe(
+                    Match.when("any-local-files", () =>
+                      gt("Includes ignored files, except node_modules."),
+                    ),
+                    Match.when("tracked-changes", () =>
+                      gt("Deletes untracked and ignored files, including .env."),
+                    ),
+                    Match.orElse(() =>
+                      gt("Keeps edits and untracked files. Deletes ignored files, including .env."),
+                    ),
+                  )}
                   serverScoped={!isProjectScope}
                   control={
                     <Select
@@ -879,6 +930,7 @@ export function StorageCleanupSections() {
   const updateSettings = useUpdateScopedSettings();
   const settings = scopedSettings.storageCleanup;
   const targetIdsKey = environmentIdsKey(targets.map((target) => target.environmentId).sort());
+
   const artifactsMixed =
     targets.length > 1 &&
     targets.some(
@@ -886,24 +938,31 @@ export function StorageCleanupSections() {
         target.settings.storageCleanup.browserArtifactsAfterDays !==
         settings.browserArtifactsAfterDays,
     );
+
   const logsMixed =
     targets.length > 1 &&
     targets.some(
       (target) => target.settings.storageCleanup.logsAfterDays !== settings.logsAfterDays,
     );
+
   const settledArtifactsStatus = useDebouncedValue(`${targetIdsKey}:${artifactsMixed}`, 300);
   const settledLogsStatus = useDebouncedValue(`${targetIdsKey}:${logsMixed}`, 300);
+
   const artifactsStatus =
     targets.length > 1 && settledArtifactsStatus === `${targetIdsKey}:true`
       ? gt("Mixed across selected machines")
       : undefined;
+
   const logsStatus =
     targets.length > 1 && settledLogsStatus === `${targetIdsKey}:true`
       ? gt("Mixed across selected machines")
       : undefined;
+
   if (scope.kind === "project" || scope.kind === "checkout") return null;
+
   const update = (patch: Partial<StorageCleanupSettings>, options: SaveOptions) =>
     updateSettings({ storageCleanup: patch }, options);
+
   const databaseStorageNotice = (
     <DatabaseStorageNotice
       environments={connectedEnvironments.filter(
@@ -912,6 +971,7 @@ export function StorageCleanupSections() {
       )}
     />
   );
+
   if (!supportsStorageCleanup(connectedEnvironments)) {
     return (
       <>

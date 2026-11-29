@@ -32,11 +32,13 @@ export function CommandOutputPanel(props: {
   readonly source?: TurnItemSource["commandOutput"] | undefined;
 }) {
   const input = { threadId: props.threadId, itemId: props.itemId };
+
   const { data, error } = useEnvironmentQuery<CommandOutputView, unknown>(
     props.source
       ? props.source(input)
       : orchestrationEnvironment.v2.commandOutput({ environmentId: props.environmentId, input }),
   );
+
   useInitialOutputReady(data === null && !error, props.onInitialOutputReady);
   const scrollRef = useRef<HTMLDivElement>(null);
   const followRef = useRef(true);
@@ -46,6 +48,7 @@ export function CommandOutputPanel(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the output scroller's scrollTop to the bottom after each commit while the user follows
   useLayoutEffect(() => {
     const element = scrollRef.current;
+
     if (element && followRef.current) element.scrollTop = element.scrollHeight;
   });
 
@@ -59,6 +62,7 @@ export function CommandOutputPanel(props: {
         </div>
       );
     }
+
     if (data === null) {
       return (
         <div className="text-muted-foreground italic">
@@ -66,14 +70,17 @@ export function CommandOutputPanel(props: {
         </div>
       );
     }
+
     return data.running ? null : (
       <div className="text-muted-foreground italic">
         <T>No output.</T>
       </div>
     );
   }
+
   // Parse after all hooks to preserve the text/theme compiler cache.
   const spans = terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme]);
+
   return (
     <div
       ref={scrollRef}

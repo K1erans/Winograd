@@ -26,6 +26,7 @@ describe("timestamp order", () => {
       { id: "commit", date: "2026-07-04T20:30:00-04:00" },
       { id: "older", date: "2026-07-04T00:00:00Z" },
     ];
+
     const ids = (newestFirst: boolean) =>
       rows.toSorted(byTimestamp(newestFirst)).map((row) => row.id);
 

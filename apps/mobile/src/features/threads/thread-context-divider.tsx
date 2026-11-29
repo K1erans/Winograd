@@ -72,6 +72,7 @@ export function ThreadStatusLine(props: {
 }) {
   const { line } = props;
   const { action } = line;
+
   const body = (
     <>
       <SymbolView name={line.icon} size={13} tintColor={props.iconColor} type="monochrome" />
@@ -80,6 +81,7 @@ export function ThreadStatusLine(props: {
       </Text>
     </>
   );
+
   return (
     <View className="mb-3 flex-row items-center gap-1.5 px-1 py-1">
       {line.onOpen ? (

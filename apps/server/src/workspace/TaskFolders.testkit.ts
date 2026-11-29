@@ -51,10 +51,12 @@ export const layerTaskFoldersWithGit = (
   const layerWorkflow = Layer.unwrap(
     Effect.gen(function* () {
       const git = yield* GitVcsDriver.GitVcsDriver;
+
       const succeeds = (cwd: string, args: ReadonlyArray<string>) =>
         git
           .execute({ operation: "task-folders-test", cwd, args, allowNonZeroExit: true })
           .pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)));
+
       return Layer.mock(GitWorkflowService.GitWorkflowService)({
         createWorktree: git.createWorktree,
         removeWorktree: git.removeWorktree,
@@ -74,6 +76,7 @@ export const layerTaskFoldersWithGit = (
       });
     }),
   );
+
   const project = () => ({
     projectId: taskFoldersTestProjectId,
     title: "Shop",
@@ -92,6 +95,7 @@ export const layerTaskFoldersWithGit = (
     workspaceRoot: state.workspaceRoot,
     trackedFolders: state.trackedFolders,
   });
+
   return TaskFolders.layer.pipe(
     Layer.provideMerge(
       Layer.effect(
@@ -136,6 +140,7 @@ export const layerTaskFoldersWithGit = (
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadShell: () =>
+            // SAFETY: task folder tests read only the project id and the fields each test sets on the shell.
             Effect.succeed(
               state.thread === null
                 ? null

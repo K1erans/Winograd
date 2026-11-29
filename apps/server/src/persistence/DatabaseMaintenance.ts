@@ -17,6 +17,7 @@ import { isSqlError } from "effect/sql/SqlError";
 
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
+import { Predicate } from "effect";
 
 export class DatabaseMissingError extends Schema.TaggedError<DatabaseMissingError>()(
   "DatabaseMissingError",
@@ -40,6 +41,7 @@ export class DatabaseInUseError extends Schema.TaggedError<DatabaseInUseError>()
     if (this.pid !== undefined) {
       return `Stop Winograd server process ${this.pid}${this.serviceManaged ? "" : ", which the background service did not start,"} before repairing the database.`;
     }
+
     return "Stop the Winograd server and desktop app, including any version before 0.1.0, before repairing the database.";
   }
 }
@@ -142,6 +144,7 @@ const readStorage = Effect.gen(function* () {
   const size = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`;
   const mode = yield* sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`;
   const pageSize = size[0]?.page_size ?? 0;
+
   return {
     databaseBytes: (pages[0]?.page_count ?? 0) * pageSize,
     reclaimableBytes: (free[0]?.freelist_count ?? 0) * pageSize,
@@ -162,7 +165,7 @@ const lockExclusively = Effect.fn("DatabaseMaintenance.lockExclusively")(functio
   yield* sql`PRAGMA main.locking_mode = EXCLUSIVE`;
   yield* sql`BEGIN EXCLUSIVE`.pipe(
     Effect.mapError((cause) =>
-      isSqlError(cause) && cause.reason._tag === "LockTimeoutError"
+      isSqlError(cause) && Predicate.isTagged(cause.reason, "LockTimeoutError")
         ? new DatabaseInUseError({ path: databasePath, cause })
         : cause,
     ),
@@ -173,6 +176,7 @@ const lockExclusively = Effect.fn("DatabaseMaintenance.lockExclusively")(functio
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
   const legacyPath = (databasePath: string) =>
     path.join(path.dirname(databasePath), "state.sqlite");
 
@@ -188,6 +192,7 @@ const make = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const currentUri = `${NodeURL.pathToFileURL(databasePath).href}?mode=ro`;
     yield* sql`ATTACH DATABASE ${currentUri} AS current_v2`;
+
     const [counts] = yield* sql<LegacyOnlyRecords>`
       SELECT
         (SELECT COUNT(*) FROM main.projection_projects legacy
@@ -201,20 +206,26 @@ const make = Effect.gen(function* () {
             WHERE current.thread_id = legacy.thread_id
           )) AS threads
     `;
+
     if (!counts) return yield* Effect.die(new Error("Missing result from legacy database counts"));
+
     return counts;
   });
 
   const inspect = Effect.fn("DatabaseMaintenance.inspect")(
     function* (databasePath: string) {
       yield* locate(databasePath);
+
       const storage = yield* readStorage.pipe(
         Effect.provide(NodeSqliteClient.layer({ filename: databasePath, readonly: true })),
       );
+
       const legacy = legacyPath(databasePath);
+
       const legacyDatabaseBytes = (yield* fs.exists(legacy))
         ? Number((yield* fs.stat(legacy)).size)
         : null;
+
       const legacyOnlyRecords =
         legacyDatabaseBytes === null
           ? null
@@ -222,6 +233,7 @@ const make = Effect.gen(function* () {
               Effect.provide(NodeSqliteClient.layer({ filename: legacy, readonly: true })),
               Effect.orElseSucceed(() => null),
             );
+
       return { ...storage, legacyDatabaseBytes, legacyOnlyRecords };
     },
     (effect, databasePath) =>
@@ -239,6 +251,7 @@ const make = Effect.gen(function* () {
     ) {
       yield* locate(databasePath);
       const beforeBytes = Number((yield* fs.stat(databasePath)).size);
+
       const result = yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* lockExclusively(databasePath);
@@ -253,6 +266,7 @@ const make = Effect.gen(function* () {
         yield* rebuildMessageSearch(sql);
         yield* onStep("checkpoint");
         yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+
         return summary;
       }).pipe(
         Effect.provide(
@@ -261,7 +275,9 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
+
       const afterBytes = Number((yield* fs.stat(databasePath)).size);
+
       return {
         beforeBytes,
         afterBytes,
@@ -280,14 +296,18 @@ const make = Effect.gen(function* () {
   const removeLegacyDatabase = Effect.fn("DatabaseMaintenance.removeLegacyDatabase")(
     function* (databasePath: string) {
       const legacy = legacyPath(databasePath);
+
       if (!(yield* fs.exists(legacy))) return;
+
       // Delete the database before WAL to preserve commits if unlink fails.
       const removeFiles = Effect.forEach(
         ["", "-wal", "-shm"],
         (suffix) => fs.remove(legacy + suffix, { force: true }),
         { discard: true },
       );
+
       const connection = NodeSqliteClient.layer({ filename: legacy });
+
       const check = lockExclusively(legacy).pipe(
         Effect.andThen(readLegacyOnlyRecords(databasePath)),
         Effect.flatMap((counts) =>
@@ -296,6 +316,7 @@ const make = Effect.gen(function* () {
             : Effect.void,
         ),
       );
+
       if ((yield* HostProcess.Platform) === "win32") {
         // Windows blocks unlink while any SQLite handle is open, including our own.
         yield* check.pipe(Effect.provide(connection));
@@ -307,8 +328,8 @@ const make = Effect.gen(function* () {
     (effect, databasePath) =>
       effect.pipe(
         Effect.mapError((cause) =>
-          cause._tag === "DatabaseInUseError" ||
-          cause._tag === "LegacyDatabaseHasUnmigratedRecordsError"
+          Predicate.isTagged(cause, "DatabaseInUseError") ||
+          Predicate.isTagged(cause, "LegacyDatabaseHasUnmigratedRecordsError")
             ? cause
             : new LegacyDatabaseRemoveError({ path: legacyPath(databasePath), cause }),
         ),
@@ -331,6 +352,7 @@ export const runRequestedReclaim = Effect.fn("DatabaseMaintenance.runRequestedRe
   function* (databasePath: string) {
     const fs = yield* FileSystem.FileSystem;
     const files = reclaimFiles(yield* Path.Path, databasePath);
+
     if (!(yield* fs.exists(files.request))) return;
     // One attempt per request, so a repair killed midway (it rolls back) cannot delay later exits.
     yield* fs.remove(files.request, { force: true });
@@ -340,7 +362,7 @@ export const runRequestedReclaim = Effect.fn("DatabaseMaintenance.runRequestedRe
       // Worker threads and agent processes can hold the file for a moment after the server stops.
       Effect.retry({
         times: 10,
-        while: (error) => error._tag === "DatabaseInUseError",
+        while: (error) => Predicate.isTagged(error, "DatabaseInUseError"),
         schedule: Schedule.spaced("1 second"),
       }),
       Effect.matchEffect({
@@ -352,7 +374,7 @@ export const runRequestedReclaim = Effect.fn("DatabaseMaintenance.runRequestedRe
           fs
             .writeFileString(
               files.failure,
-              error._tag === "DatabaseInUseError"
+              Predicate.isTagged(error, "DatabaseInUseError")
                 ? "Another program kept the database open. Close other Winograd apps and t3 commands on this machine, then try again."
                 : error.message,
             )
@@ -370,10 +392,13 @@ const sqliteTempDirectory = Effect.gen(function* () {
   if ((yield* HostProcess.Platform) === "win32") return NodeOS.tmpdir();
   const fs = yield* FileSystem.FileSystem;
   const env = yield* HostProcess.Environment;
+
   for (const directory of [env.SQLITE_TMPDIR, env.TMPDIR, "/var/tmp", "/usr/tmp", "/tmp"]) {
     if (directory === undefined || directory === "") continue;
     const info = yield* fs.stat(directory).pipe(Effect.option);
+
     if (Option.isNone(info) || info.value.type !== "Directory") continue;
+
     // SQLite skips directories it cannot write to and search: osAccess(zDir, 03).
     const usable = yield* Effect.tryPromise({
       try: () => NodeFSP.access(directory, NodeFSP.constants.W_OK | NodeFSP.constants.X_OK),
@@ -382,8 +407,10 @@ const sqliteTempDirectory = Effect.gen(function* () {
       Effect.as(true),
       Effect.orElseSucceed(() => false),
     );
+
     if (usable) return directory;
   }
+
   return ".";
 });
 
@@ -404,18 +431,22 @@ export const reclaimSpaceShortfall = Effect.fn("DatabaseMaintenance.reclaimSpace
     const databaseDirectory = path.dirname(databasePath);
     const tempDirectory = yield* sqliteTempDirectory;
     const copyBytes = Math.ceil(liveBytes * 1.1);
+
     const [databaseFree, tempFree, databaseDevice, tempDevice] = yield* Effect.all([
       freeBytes(databaseDirectory),
       freeBytes(tempDirectory),
       fs.stat(databaseDirectory).pipe(Effect.map((info) => info.dev)),
       fs.stat(tempDirectory).pipe(Effect.map((info) => info.dev)),
     ]);
+
     if (databaseDevice === tempDevice) {
       return databaseFree < 2 * copyBytes
         ? { neededBytes: 2 * copyBytes, freeBytes: databaseFree }
         : null;
     }
+
     if (databaseFree < copyBytes) return { neededBytes: copyBytes, freeBytes: databaseFree };
+
     return tempFree < copyBytes ? { neededBytes: copyBytes, freeBytes: tempFree } : null;
   },
 );

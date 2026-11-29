@@ -15,17 +15,22 @@ export async function confirmTerminalClose(
   labels: readonly [string, ...string[]],
 ): Promise<boolean> {
   const localApi = readLocalApi();
+
   if (!localApi) return true;
   pendingConfirmations += 1;
+
   try {
     let shouldConfirm = true;
+
     try {
       await ensureClientSettingsHydrated();
       shouldConfirm = getClientSettings().confirmTerminalClose;
     } catch {
       // If saved settings cannot be read, keep the destructive confirmation.
     }
+
     if (!shouldConfirm) return true;
+
     return await localApi.dialogs.confirm(
       labels.length === 1
         ? [

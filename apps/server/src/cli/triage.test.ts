@@ -36,6 +36,7 @@ async function fixture(commands: ReadonlyArray<string>) {
     script,
     `require("node:fs").writeFileSync(process.env.TRIAGE_TEST_RECORD, JSON.stringify({ command: process.argv[2], args: process.argv.slice(3), cwd: process.cwd() }));`,
   );
+
   for (const command of commands) {
     const windows = HostProcess.Platform.defaultValue() === "win32";
     const executable = NodePath.join(bin, windows ? `${command}.cmd` : command);
@@ -48,6 +49,7 @@ async function fixture(commands: ReadonlyArray<string>) {
       { mode: 0o755 },
     );
   }
+
   return {
     root,
     record,
@@ -65,6 +67,7 @@ async function fixture(commands: ReadonlyArray<string>) {
             stdio: ["ignore", "pipe", "pipe"],
           },
         );
+
         let stdout = "";
         let stderr = "";
         child.stdout.on("data", (data) => (stdout += String(data)));
@@ -88,16 +91,21 @@ it.live.each([
   ({ commands, agent, command, model }) =>
     Effect.promise(async () => {
       await using setup = await fixture(commands);
+
       const result = await setup.run([
         ...(agent === undefined ? [] : ["--agent", agent]),
         ...(model === undefined ? [] : ["--model", model]),
       ]);
+
       expect(result.code, result.stdout + result.stderr).toBe(0);
+
+      // SAFETY: the fake launcher records its invocation as this JSON object.
       const launch = JSON.parse(await NodeFSP.readFile(setup.record, "utf8")) as {
         command: string;
         args: string[];
         cwd: string;
       };
+
       expect(launch.command).toBe(command);
       expect(launch.args.slice(0, -1)).toEqual([
         ...(model === undefined ? [] : ["--model", model]),
@@ -197,6 +205,7 @@ const FAILING_AGENT_POSIX = `#!/bin/sh
 echo "Error: There is not enough space on the disk. (os error 112)" >&2
 exit 1
 `;
+
 const FAILING_AGENT_WINDOWS = `@echo Error: There is not enough space on the disk. (os error 112) 1>&2
 @exit /b 1
 `;
@@ -234,9 +243,11 @@ it.live("a failed agent launch points at the prompt it could not run", () =>
     const output = (yield* TestConsole.logLines).join("\n");
 
     assert.equal(process.exitCode, 1);
+
     const promptFilePath = NodeFS.readdirSync(baseDir, { recursive: true, encoding: "utf8" })
       .filter((entry) => NodePath.basename(entry) === TRIAGE_PROMPT_FILE_NAME)
       .map((entry) => NodePath.join(baseDir, entry))[0];
+
     assert.isDefined(promptFilePath);
     assert.include(output, promptFilePath);
     assert.include(output, buildTriageLaunchPrompt(promptFilePath));
@@ -260,10 +271,12 @@ it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       const relativeBinDir = NodePath.relative(process.cwd(), binDir);
       // Nested deeper than the entry climbs, so from the session directory it leads nowhere.
       const climbs = relativeBinDir.split(NodePath.sep).filter((part) => part === "..").length;
+
       const baseDir = NodePath.join(
         yield* fs.makeTempDirectoryScoped({ prefix: "t3-triage-cli-" }),
         ...Array.from({ length: climbs }, () => "nested"),
       );
+
       NodeFS.mkdirSync(baseDir, { recursive: true });
       NodeFS.writeFileSync(NodePath.join(binDir, "codex"), FAILING_AGENT_POSIX, { mode: 0o755 });
       yield* Effect.acquireRelease(

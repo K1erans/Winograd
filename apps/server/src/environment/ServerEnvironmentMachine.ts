@@ -11,32 +11,32 @@ const DMI_ROOT = "/sys/class/dmi/id";
 const KERNEL_RELEASE_PATH = "/proc/sys/kernel/osrelease";
 
 // SMBIOS 3.x System Enclosure types (table 17).
-const DMI_CHASSIS_KINDS: Readonly<Record<string, EnvironmentMachineKind>> = {
-  "3": "desktop",
-  "4": "desktop",
-  "5": "desktop",
-  "6": "desktop",
-  "7": "desktop",
-  "8": "laptop",
-  "9": "laptop",
-  "10": "laptop",
-  "13": "desktop",
-  "14": "laptop",
-  "15": "desktop",
-  "16": "desktop",
-  "17": "server",
-  "18": "server",
-  "19": "server",
-  "20": "server",
-  "21": "server",
-  "22": "server",
-  "23": "server",
-  "24": "server",
-  "28": "server",
-  "31": "laptop",
-  "32": "laptop",
-  "35": "desktop",
-};
+const DMI_CHASSIS_KINDS: ReadonlyMap<string, EnvironmentMachineKind> = new Map([
+  ["3", "desktop"],
+  ["4", "desktop"],
+  ["5", "desktop"],
+  ["6", "desktop"],
+  ["7", "desktop"],
+  ["8", "laptop"],
+  ["9", "laptop"],
+  ["10", "laptop"],
+  ["13", "desktop"],
+  ["14", "laptop"],
+  ["15", "desktop"],
+  ["16", "desktop"],
+  ["17", "server"],
+  ["18", "server"],
+  ["19", "server"],
+  ["20", "server"],
+  ["21", "server"],
+  ["22", "server"],
+  ["23", "server"],
+  ["24", "server"],
+  ["28", "server"],
+  ["31", "laptop"],
+  ["32", "laptop"],
+  ["35", "desktop"],
+]);
 
 // VMs read as cloud regardless of chassis. Match Hyper-V's product, since Surface shares its vendor.
 const VIRTUALIZATION_MARKERS = [
@@ -62,15 +62,21 @@ const VIRTUALIZATION_MARKERS = [
 
 function normalize(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
+
   return trimmed && trimmed.length > 0 ? trimmed : null;
 }
 
 function machineKindFromAppleProductName(name: string): EnvironmentMachineKind | null {
   const normalized = name.trim().toLowerCase().replaceAll(/\s+/g, "");
+
   if (normalized.startsWith("macmini")) return "mac-mini";
+
   if (normalized.startsWith("macstudio")) return "mac-studio";
+
   if (normalized.startsWith("macbook")) return "laptop";
+
   if (normalized.startsWith("imac") || normalized.startsWith("macpro")) return "desktop";
+
   return null;
 }
 
@@ -81,18 +87,23 @@ function machineKindFromDmi(input: {
 }): EnvironmentMachineKind | null {
   const productName = input.productName ?? "";
   const vendorAndProduct = `${input.sysVendor ?? ""} ${productName}`.toLowerCase();
+
   if (VIRTUALIZATION_MARKERS.some((marker) => vendorAndProduct.includes(marker))) {
     return "cloud";
   }
+
   const appleKind = machineKindFromAppleProductName(productName);
+
   if (appleKind !== null) {
     return appleKind;
   }
-  return input.chassisType === null ? null : (DMI_CHASSIS_KINDS[input.chassisType] ?? null);
+
+  return input.chassisType === null ? null : (DMI_CHASSIS_KINDS.get(input.chassisType) ?? null);
 }
 
 const readOptionalFile = Effect.fn("readOptionalFile")(function* (path: string) {
   const fileSystem = yield* FileSystem.FileSystem;
+
   return yield* fileSystem.readFileString(path).pipe(
     Effect.map(normalize),
     Effect.orElseSucceed(() => null),
@@ -104,6 +115,7 @@ const runProbe = Effect.fn("runMachineProbe")(function* (input: {
   readonly args: ReadonlyArray<string>;
 }) {
   const processRunner = yield* ProcessRunner.ProcessRunner;
+
   return yield* processRunner
     .run({
       command: input.command,
@@ -121,12 +133,16 @@ const runProbe = Effect.fn("runMachineProbe")(function* (input: {
 const detectDarwinMachineKind = Effect.fn("detectDarwinMachineKind")(function* () {
   const ioreg = yield* runProbe({ command: "ioreg", args: ["-rd1", "-n", "product"] });
   const productName = ioreg?.match(/"product-name"\s*=\s*<"([^"]+)">/)?.[1] ?? null;
+
   const fromProductName =
     productName === null ? null : machineKindFromAppleProductName(productName);
+
   if (fromProductName !== null) {
     return fromProductName;
   }
+
   const model = yield* runProbe({ command: "sysctl", args: ["-n", "hw.model"] });
+
   return model === null ? null : machineKindFromAppleProductName(model);
 });
 
@@ -137,10 +153,12 @@ const detectLinuxMachineKind = Effect.fn("detectLinuxMachineKind")(function* () 
     readOptionalFile(`${DMI_ROOT}/sys_vendor`),
     readOptionalFile(`${DMI_ROOT}/product_name`),
   ]);
+
   // Check WSL first; WSL 2 presents as a Hyper-V VM in DMI.
   if (kernelRelease?.toLowerCase().includes("microsoft")) {
     return "linux";
   }
+
   return machineKindFromDmi({ chassisType, sysVendor, productName });
 });
 
@@ -155,10 +173,13 @@ export const detectServerEnvironmentMachineKind = Effect.fn("detectServerEnviron
     const override = yield* machineKindOverride.pipe(
       Effect.orElseSucceed(() => Option.none<EnvironmentMachineKind>()),
     );
+
     if (Option.isSome(override)) {
       return override.value;
     }
+
     const platform = yield* HostProcess.Platform;
+
     switch (platform) {
       case "darwin":
         return yield* detectDarwinMachineKind();

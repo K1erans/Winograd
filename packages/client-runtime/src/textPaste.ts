@@ -7,6 +7,7 @@ export type PastedTextDisposition = "attachment" | "inline";
 /** Non-Latin layouts (Cyrillic, Greek) report the typed letter; fall back to the physical key. */
 function isVKey(event: { readonly key: string; readonly code?: string }): boolean {
   const key = event.key.toLowerCase();
+
   return /^[a-z]$/.test(key) ? key === "v" : event.code === "KeyV";
 }
 
@@ -37,6 +38,7 @@ export function pastedTextDisposition(input: {
   if (input.bypassAutoAttachment || !input.canAttach || input.text.length === 0) {
     return "inline";
   }
+
   return input.wouldExceedInputLimit ||
     input.text.length >= PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES ||
     textEncoder.encode(input.text).byteLength >= PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES
@@ -46,24 +48,33 @@ export function pastedTextDisposition(input: {
 
 export function nextPastedTextFileName(existingNames: ReadonlyArray<string>): string {
   const names = new Set(existingNames.map((name) => name.toLowerCase()));
+
   if (!names.has("pasted-text.txt")) {
     return "pasted-text.txt";
   }
+
   for (let sequence = 2; ; sequence += 1) {
     const candidate = `pasted-text-${sequence}.txt`;
+
     if (!names.has(candidate)) {
       return candidate;
     }
   }
 }
 
+interface TextSelectionReplacement {
+  readonly value: string;
+  readonly cursor: number;
+}
+
 export function replaceTextSelection(input: {
   readonly value: string;
   readonly selection: { readonly start: number; readonly end: number };
   readonly text: string;
-}): { readonly value: string; readonly cursor: number } {
+}): TextSelectionReplacement {
   const start = Math.max(0, Math.min(input.value.length, input.selection.start));
   const end = Math.max(start, Math.min(input.value.length, input.selection.end));
+
   return {
     value: `${input.value.slice(0, start)}${input.text}${input.value.slice(end)}`,
     cursor: start + input.text.length,
@@ -78,5 +89,6 @@ export function wouldTextPasteExceedLimit(input: {
 }): boolean {
   const start = Math.max(0, Math.min(input.valueLength, input.selection.start));
   const end = Math.max(start, Math.min(input.valueLength, input.selection.end));
+
   return input.valueLength - (end - start) + input.textLength > input.maxLength;
 }

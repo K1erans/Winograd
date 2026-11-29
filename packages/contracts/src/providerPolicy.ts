@@ -13,6 +13,7 @@ export const ProviderApprovalPolicy = Schema.Literals([
   "on-request",
   "never",
 ]);
+
 export type ProviderApprovalPolicy = typeof ProviderApprovalPolicy.Type;
 
 export const ProviderSandboxMode = Schema.Literals([
@@ -20,6 +21,7 @@ export const ProviderSandboxMode = Schema.Literals([
   "workspace-write",
   "danger-full-access",
 ]);
+
 export type ProviderSandboxMode = typeof ProviderSandboxMode.Type;
 
 export const RuntimeMode = Schema.Literals([
@@ -28,7 +30,9 @@ export const RuntimeMode = Schema.Literals([
   "auto",
   "full-access",
 ]);
+
 export type RuntimeMode = typeof RuntimeMode.Type;
+
 export const DEFAULT_RUNTIME_MODE: RuntimeMode = "full-access";
 
 const RUNTIME_MODE_RANK: Record<RuntimeMode, number> = {
@@ -43,7 +47,9 @@ export const isRuntimeModeAbove = (mode: RuntimeMode, ceiling: RuntimeMode | und
   ceiling !== undefined && RUNTIME_MODE_RANK[mode] > RUNTIME_MODE_RANK[ceiling];
 
 export const ProviderInteractionMode = Schema.Literals(["default", "plan"]);
+
 export type ProviderInteractionMode = typeof ProviderInteractionMode.Type;
+
 export const DEFAULT_PROVIDER_INTERACTION_MODE: ProviderInteractionMode = "default";
 
 export const ProviderRequestKind = Schema.Literals([
@@ -53,6 +59,7 @@ export const ProviderRequestKind = Schema.Literals([
   "mcp-elicitation",
   "permission",
 ]);
+
 export type ProviderRequestKind = typeof ProviderRequestKind.Type;
 
 export const ProviderApprovalDecision = Schema.Literals([
@@ -62,11 +69,13 @@ export const ProviderApprovalDecision = Schema.Literals([
   "decline",
   "cancel",
 ]);
+
 export type ProviderApprovalDecision = typeof ProviderApprovalDecision.Type;
 
 // Why an approval reached the user although the thread runs with full access:
 // the user's own ask rule, or a check the provider enforces even when bypassed.
 export const ProviderApprovalFullAccessOverride = Schema.Literals(["ask_rule", "provider_check"]);
+
 export type ProviderApprovalFullAccessOverride = typeof ProviderApprovalFullAccessOverride.Type;
 
 export const ProviderApprovalOption = Schema.Struct({
@@ -74,6 +83,7 @@ export const ProviderApprovalOption = Schema.Struct({
   label: TrimmedNonEmptyString,
   warning: Schema.optional(TrimmedNonEmptyString),
 });
+
 export type ProviderApprovalOption = typeof ProviderApprovalOption.Type;
 
 /**
@@ -87,9 +97,11 @@ export const ProviderApprovalPushHooks = Schema.Struct({
   /** Hooks Git's configuration defines. */
   commands: Schema.Array(Schema.Struct({ name: Schema.String, command: Schema.String })),
 });
+
 export type ProviderApprovalPushHooks = typeof ProviderApprovalPushHooks.Type;
 
 export const ProviderUserInputAnswers = Schema.Record(Schema.String, Schema.Unknown);
+
 export type ProviderUserInputAnswers = typeof ProviderUserInputAnswers.Type;
 
 export const UserInputAttachments = Schema.Record(
@@ -98,6 +110,7 @@ export const UserInputAttachments = Schema.Record(
     Schema.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS)),
   ),
 );
+
 export type UserInputAttachments = typeof UserInputAttachments.Type;
 
 export const UserInputAttachmentAnswerPayload = Schema.Struct({
@@ -106,4 +119,5 @@ export const UserInputAttachmentAnswerPayload = Schema.Struct({
   answers: ProviderUserInputAnswers,
   attachmentsByQuestionId: UserInputAttachments,
 });
+
 export type UserInputAttachmentAnswerPayload = typeof UserInputAttachmentAnswerPayload.Type;

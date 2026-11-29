@@ -7,6 +7,7 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -16,23 +17,23 @@ import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
+import { Predicate } from "effect";
 
 // Each /oauth/token attempt may take 10 s, so a backend busy after ready needs several attempts.
 const BOOTSTRAP_TRANSIENT_RETRY_TIMEOUT = Duration.seconds(60);
 const BOOTSTRAP_TRANSIENT_RETRY_INTERVAL = Duration.millis(500);
 const TRANSIENT_BOOTSTRAP_STATUS_CODES = new Set([502, 503, 504]);
 
-const isTransientBearerBootstrapError = (error: RemoteEnvironmentRequestError): boolean => {
-  switch (error._tag) {
-    case "RemoteEnvironmentAuthFetchError":
-    case "RemoteEnvironmentAuthTimeoutError":
-      return true;
-    case "RemoteEnvironmentAuthUndeclaredStatusError":
-      return TRANSIENT_BOOTSTRAP_STATUS_CODES.has(error.status);
-    default:
-      return false;
-  }
-};
+const isTransientBearerBootstrapError = (error: RemoteEnvironmentRequestError): boolean =>
+  Match.value(error).pipe(
+    Match.tags({
+      RemoteEnvironmentAuthFetchError: () => true,
+      RemoteEnvironmentAuthTimeoutError: () => true,
+      RemoteEnvironmentAuthUndeclaredStatusError: (statusError) =>
+        TRANSIENT_BOOTSTRAP_STATUS_CODES.has(statusError.status),
+    }),
+    Match.orElse(() => false),
+  );
 
 export class DesktopLocalEnvironmentAuthBackendNotConfiguredError extends Schema.TaggedError<DesktopLocalEnvironmentAuthBackendNotConfiguredError>()(
   "DesktopLocalEnvironmentAuthBackendNotConfiguredError",
@@ -56,6 +57,7 @@ export const DesktopLocalEnvironmentAuthError = Schema.Union([
   DesktopLocalEnvironmentAuthBackendNotConfiguredError,
   DesktopLocalEnvironmentAuthSessionBootstrapError,
 ]);
+
 export type DesktopLocalEnvironmentAuthError = typeof DesktopLocalEnvironmentAuthError.Type;
 
 export class DesktopLocalEnvironmentAuth extends Context.Service<
@@ -77,36 +79,45 @@ export const make = Effect.gen(function* () {
     .withPermits(1)(
       Effect.gen(function* () {
         const cached = yield* Ref.get(tokenRef);
+
         if (Option.isSome(cached)) {
           return cached.value;
         }
 
         const instances = yield* pool.list;
         const primary = instances.find((instance) => instance.id === PRIMARY_LOCAL_ENVIRONMENT_ID);
+
         if (primary === undefined || !(yield* primary.waitForReady(Duration.infinity))) {
           return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
         }
+
         const configOption = yield* primary.currentConfig;
+
         if (Option.isNone(configOption)) {
           return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
         }
+
         const config = configOption.value;
         // Secret-authenticated backends accept the current window token; the launch token may be stale.
         const secret = config.bootstrap.desktopBootstrapSecret;
+
         const credential =
           secret === undefined
             ? config.bootstrap.desktopBootstrapToken
             : yield* currentDesktopBootstrapToken(secret, yield* Clock.currentTimeMillis).pipe(
                 Effect.provideService(Mac.Mac, mac),
               );
+
         if (!credential) {
           return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
         }
+
         const exchange = Effect.gen(function* () {
           // Each attempt goes only to a backend that is currently ready.
           if (!(yield* primary.waitForReady(Duration.infinity))) {
             return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
           }
+
           return yield* bootstrapRemoteBearerSession({
             httpBaseUrl: config.httpBaseUrl.href,
             credential,
@@ -116,21 +127,24 @@ export const make = Effect.gen(function* () {
             },
           }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
         });
+
         const session = yield* exchange.pipe(
           Effect.retry({
             while: (error) =>
-              error._tag !== "DesktopLocalEnvironmentAuthBackendNotConfiguredError" &&
+              !Predicate.isTagged(error, "DesktopLocalEnvironmentAuthBackendNotConfiguredError") &&
               isTransientBearerBootstrapError(error),
             schedule: Schedule.spaced(BOOTSTRAP_TRANSIENT_RETRY_INTERVAL),
           }),
           Effect.timeout(BOOTSTRAP_TRANSIENT_RETRY_TIMEOUT),
           Effect.mapError((cause) =>
-            cause._tag === "DesktopLocalEnvironmentAuthBackendNotConfiguredError"
+            Predicate.isTagged(cause, "DesktopLocalEnvironmentAuthBackendNotConfiguredError")
               ? cause
               : new DesktopLocalEnvironmentAuthSessionBootstrapError({ cause }),
           ),
         );
+
         yield* Ref.set(tokenRef, Option.some(session.access_token));
+
         return session.access_token;
       }),
     )

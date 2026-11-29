@@ -39,10 +39,10 @@ import {
   type ProviderMaintenanceCapabilities,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import {
+  createGrokAcpRuntime,
   GROK_DEFAULT_MODEL_SLUG,
   GROK_SUPPORTED_RUNTIME_MODES,
   isValidGrokReasoningEffortToken,
-  makeGrokAcpRuntime,
   resolveGrokAcpBaseModelId,
 } from "./acpSupport.ts";
 import { sessionModelStateFromInitialize } from "@t3tools/provider-acp/server/runtimeModel";
@@ -55,11 +55,13 @@ const GROK_PRESENTATION = {
   showInteractionModeToggle: false,
   supportedRuntimeModes: GROK_SUPPORTED_RUNTIME_MODES,
 } as const;
+
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],
 });
 
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
+
 // Grok writes the initialize result only after startup work (settings,
 // skill discovery, file watching). From a home directory that work measured
 // 9-14s on CLI 1.0.52, so an 8s cap records a healthy CLI as a failed probe.
@@ -119,33 +121,60 @@ function grokModelsFromSettings(
   return providerModelsFromSettings(builtInModels, customModels ?? [], EMPTY_CAPABILITIES);
 }
 
-function nonEmptyString(value: unknown): string | undefined {
-  return typeof value === "string" ? value.trim() || undefined : undefined;
-}
+const decodeString = Schema.decodeUnknownOption(Schema.String);
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+const GrokReasoningEffortEntrySchema = Schema.Struct({
+  value: Schema.optional(Schema.Unknown),
+  id: Schema.optional(Schema.Unknown),
+  label: Schema.optional(Schema.Unknown),
+  description: Schema.optional(Schema.Unknown),
+  default: Schema.optional(Schema.Unknown),
+  isDefault: Schema.optional(Schema.Unknown),
+});
+
+const decodeGrokReasoningEffortEntry = Schema.decodeUnknownOption(GrokReasoningEffortEntrySchema);
+
+function nonEmptyDecodedString(value: Option.Option<string>): string | undefined {
+  if (Option.isNone(value)) return undefined;
+  const trimmed = value.value.trim();
+
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 const GROK_EFFORT_RANK = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
-export function grokReasoningOptionsFromModel(model: EffectAcpSchema.ModelInfo): {
-  readonly options: ReadonlyArray<{
-    value: string;
-    label: string;
-    description?: string;
-    isDefault?: boolean;
-  }>;
+export interface GrokReasoningOption {
+  readonly value: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly isDefault?: boolean;
+}
+
+export interface GrokReasoningOptions {
+  readonly options: ReadonlyArray<GrokReasoningOption>;
   readonly currentValue: string | undefined;
-} {
+}
+
+interface GrokReasoningOptionDraft {
+  value: string;
+  label: string;
+  description?: string;
+  isDefault?: boolean;
+}
+
+export function grokReasoningOptionsFromModel(
+  model: EffectAcpSchema.ModelInfo,
+): GrokReasoningOptions {
   const meta = model._meta;
+
   if (!meta || meta.supportsReasoningEffort === false) {
     return { options: [], currentValue: undefined };
   }
 
-  const currentEffort = nonEmptyString(meta.reasoningEffort);
+  const currentEffort = nonEmptyDecodedString(decodeString(meta.reasoningEffort));
   const advertisedOptions = Array.isArray(meta.reasoningEfforts) ? meta.reasoningEfforts : [];
   const seen = new Set<string>();
+
   const options: Array<{
     value: string;
     label: string;
@@ -153,75 +182,127 @@ export function grokReasoningOptionsFromModel(model: EffectAcpSchema.ModelInfo):
     advertisedDefault: boolean;
   }> = [];
 
-  for (const entry of advertisedOptions) {
-    if (!isRecord(entry)) {
+  for (const rawEntry of advertisedOptions) {
+    const decodedEntry = decodeGrokReasoningEffortEntry(rawEntry);
+
+    if (Option.isNone(decodedEntry)) {
       continue;
     }
-    const rawValue = nonEmptyString(entry.value);
-    const rawId = nonEmptyString(entry.id);
+
+    const entry = decodedEntry.value;
+    const rawValue = nonEmptyDecodedString(decodeString(entry.value));
+    const rawId = nonEmptyDecodedString(decodeString(entry.id));
+
     const value =
       rawValue && isValidGrokReasoningEffortToken(rawValue)
         ? rawValue
         : rawId && isValidGrokReasoningEffortToken(rawId)
           ? rawId
           : undefined;
+
     if (value === undefined || seen.has(value)) {
       continue;
     }
+
     seen.add(value);
-    const description = nonEmptyString(entry.description);
-    options.push({
-      value,
-      label: nonEmptyString(entry.label) ?? value,
-      ...(description ? { description } : {}),
-      advertisedDefault: entry.default === true || entry.isDefault === true,
-    });
+    const description = nonEmptyDecodedString(decodeString(entry.description));
+    const label = nonEmptyDecodedString(decodeString(entry.label)) ?? value;
+    const advertisedDefault = entry.default === true || entry.isDefault === true;
+
+    options.push(
+      description
+        ? { value, label, description, advertisedDefault }
+        : { value, label, advertisedDefault },
+    );
   }
 
   const currentValue =
     currentEffort && options.some((option) => option.value === currentEffort)
       ? currentEffort
       : undefined;
+
   const advertisedDefaults = options.filter((option) => option.advertisedDefault);
+
   const selectedDefault =
     advertisedDefaults.find((option) => option.value === currentValue)?.value ??
     advertisedDefaults[0]?.value;
+
   // Grok advertises its strongest level first; pickers and effort bars read lowest to highest.
   const rank = (option: { value: string }) => GROK_EFFORT_RANK.indexOf(option.value);
+
   if (options.every((option) => rank(option) >= 0)) {
     options.sort((left, right) => rank(left) - rank(right));
   }
+
   return {
-    options: options.map(({ value, label, description }) => ({
-      value,
-      label,
-      ...(description ? { description } : {}),
-      ...(value === selectedDefault ? { isDefault: true } : {}),
-    })),
+    options: options.map(({ value, label, description }): GrokReasoningOption => {
+      const option: GrokReasoningOptionDraft = { value, label };
+
+      if (description) {
+        option.description = description;
+      }
+
+      if (value === selectedDefault) {
+        option.isDefault = true;
+      }
+
+      return option;
+    }),
     currentValue: currentValue ?? selectedDefault,
   };
 }
 
+interface GrokSelectOptionDraft {
+  id: string;
+  label: string;
+  description?: string;
+  isDefault?: boolean;
+}
+
+interface GrokSelectDescriptorDraft {
+  id: "reasoningEffort";
+  label: "Reasoning";
+  type: "select";
+  options: ReadonlyArray<GrokSelectOptionDraft>;
+  currentValue?: string;
+}
+
 export function buildGrokModelCapabilities(model: EffectAcpSchema.ModelInfo): ModelCapabilities {
   const reasoning = grokReasoningOptionsFromModel(model);
-  return reasoning.options.length > 0
-    ? createModelCapabilities({
-        optionDescriptors: [
-          {
-            id: "reasoningEffort",
-            label: "Reasoning",
-            type: "select",
-            options: reasoning.options.map((option) => ({
-              id: option.value,
-              label: option.label,
-              ...(option.description ? { description: option.description } : {}),
-              ...(option.isDefault ? { isDefault: true } : {}),
-            })),
-            ...(reasoning.currentValue ? { currentValue: reasoning.currentValue } : {}),
-          },
-        ],
-      })
-    : EMPTY_CAPABILITIES;
+
+  if (reasoning.options.length === 0) {
+    return EMPTY_CAPABILITIES;
+  }
+
+  const descriptor: GrokSelectDescriptorDraft = {
+    id: "reasoningEffort",
+    label: "Reasoning",
+    type: "select",
+    options: reasoning.options.map((option) => {
+      const selectOption: GrokSelectOptionDraft = {
+        id: option.value,
+        label: option.label,
+      };
+
+      if (option.description) {
+        selectOption.description = option.description;
+      }
+
+      if (option.isDefault) {
+        selectOption.isDefault = true;
+      }
+
+      return selectOption;
+    }),
+  };
+
+  if (reasoning.currentValue) {
+    descriptor.currentValue = reasoning.currentValue;
+  }
+
+  return createModelCapabilities({
+    optionDescriptors: [descriptor],
+  });
 }
 
 function buildGrokModelsFromSessionModelState(
@@ -230,22 +311,34 @@ function buildGrokModelsFromSessionModelState(
   if (!modelState || modelState.availableModels.length === 0) {
     return [];
   }
+
   const currentModelId = modelState.currentModelId.trim();
   const seen = new Set<string>();
+
   return modelState.availableModels.flatMap((model): ServerProviderModel[] => {
     const slug = resolveGrokAcpBaseModelId(model.modelId);
+
     if (!slug || seen.has(slug)) {
       return [];
     }
+
     seen.add(slug);
+
     return [
-      {
-        slug,
-        name: model.name.trim() || slug,
-        isCustom: false,
-        ...(model.modelId.trim() === currentModelId ? { isDefault: true } : {}),
-        capabilities: buildGrokModelCapabilities(model),
-      },
+      model.modelId.trim() === currentModelId
+        ? {
+            slug,
+            name: model.name.trim() || slug,
+            isCustom: false,
+            isDefault: true,
+            capabilities: buildGrokModelCapabilities(model),
+          }
+        : {
+            slug,
+            name: model.name.trim() || slug,
+            isCustom: false,
+            capabilities: buildGrokModelCapabilities(model),
+          },
     ];
   });
 }
@@ -265,24 +358,39 @@ export function parseGrokModelsCliOutput(output: string): GrokModelsCliOutput {
 
   const seen = new Set<string>();
   const models: ServerProviderModel[] = [];
+
   for (const line of output.split(/\r?\n/)) {
     const bullet = line.match(/^\s*[*-]\s+(\S+)(.*)$/);
+
     if (!bullet?.[1]) {
       continue;
     }
+
     const slug = resolveGrokAcpBaseModelId(bullet[1]);
+
     if (seen.has(slug)) {
       continue;
     }
+
     seen.add(slug);
-    models.push({
-      slug,
-      name: displayNameFromGrokModelSlug(slug),
-      isCustom: false,
-      ...(/\(default\)/i.test(bullet[2] ?? "") ? { isDefault: true } : {}),
-      capabilities: EMPTY_CAPABILITIES,
-    });
+    models.push(
+      /\(default\)/i.test(bullet[2] ?? "")
+        ? {
+            slug,
+            name: displayNameFromGrokModelSlug(slug),
+            isCustom: false,
+            isDefault: true,
+            capabilities: EMPTY_CAPABILITIES,
+          }
+        : {
+            slug,
+            name: displayNameFromGrokModelSlug(slug),
+            isCustom: false,
+            capabilities: EMPTY_CAPABILITIES,
+          },
+    );
   }
+
   return { authenticated, models };
 }
 
@@ -300,6 +408,7 @@ const runGrokCliCommand = Effect.fn("GrokProviderStatus.runGrokCliCommand")(func
 ) {
   const command = grokSettings.binaryPath || "grok";
   const spawnCommand = yield* resolveSpawnCommand(command, args, { env: environment });
+
   return yield* spawnAndCollect(
     command,
     ChildProcess.make(spawnCommand.command, spawnCommand.args, {
@@ -317,6 +426,7 @@ const probeGrokModels = Effect.fn("GrokProviderStatus.probeGrokModels")(function
     Effect.timeoutOption(resolveProviderProbeTimeoutMs("grok", AUTH_PROBE_TIMEOUT_MS, environment)),
     Effect.result,
   );
+
   // Only a clean exit is parsed. Failed invocations print help or error text that
   // must not be read as model slugs or as a login verdict.
   const modelsOutput =
@@ -325,9 +435,11 @@ const probeGrokModels = Effect.fn("GrokProviderStatus.probeGrokModels")(function
     modelsResult.success.value.code === 0
       ? modelsResult.success.value
       : undefined;
+
   const cliModels: GrokModelsCliOutput = modelsOutput
     ? parseGrokModelsCliOutput(`${modelsOutput.stdout}\n${modelsOutput.stderr}`)
     : { authenticated: null, models: [] };
+
   if (!modelsOutput) {
     yield* Effect.logWarning("Grok CLI model listing failed or timed out.", {
       errorTag: Result.isFailure(modelsResult)
@@ -337,10 +449,12 @@ const probeGrokModels = Effect.fn("GrokProviderStatus.probeGrokModels")(function
           : `ExitCode${modelsResult.success.value.code}`,
     });
   }
+
   return cliModels;
 });
 
 const decodeAvailableCommands = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown));
+
 const decodeAvailableCommand = Schema.decodeUnknownOption(
   Schema.Struct({
     name: Schema.String,
@@ -349,29 +463,47 @@ const decodeAvailableCommand = Schema.decodeUnknownOption(
   }),
 );
 
+interface SlashCommandDraft {
+  name: string;
+  description?: string;
+  input?: { readonly hint: string };
+}
+
 export function grokSlashCommandsFromInitialize(
   initialized: EffectAcpSchema.InitializeResponse,
 ): ReadonlyArray<ServerProviderSlashCommand> {
   const commands = decodeAvailableCommands(initialized._meta?.availableCommands);
+
   const byName = new Map<string, ServerProviderSlashCommand>([
     [COMPACT_SLASH_COMMAND.name, COMPACT_SLASH_COMMAND],
   ]);
+
   for (const entry of Option.getOrElse(commands, () => [])) {
     const decoded = decodeAvailableCommand(entry);
+
     if (Option.isNone(decoded)) continue;
     const command = decoded.value;
     const name = command.name.trim();
+
     if (!name || name.toLowerCase() === "always-approve") continue;
+
     // Grok advertises /context, but its ACP handler completes without emitting output.
     if (name.toLowerCase() === "context") continue;
     const description = command.description.trim();
     const hint = command.input?.hint.trim();
-    byName.set(name, {
-      name,
-      ...(description ? { description } : {}),
-      ...(hint ? { input: { hint } } : {}),
-    });
+    const slashCommand: SlashCommandDraft = { name };
+
+    if (description) {
+      slashCommand.description = description;
+    }
+
+    if (hint) {
+      slashCommand.input = { hint };
+    }
+
+    byName.set(name, slashCommand);
   }
+
   return [...byName.values()];
 }
 
@@ -382,13 +514,15 @@ export function grokSlashCommandsFromInitialize(
 const discoverGrokMetadataViaAcpInitialize = Effect.fn(
   "GrokProviderStatus.discoverGrokMetadataViaAcpInitialize",
 )(function* (grokSettings: GrokSettings, environment: NodeJS.ProcessEnv) {
-  const acp = yield* makeGrokAcpRuntime({
+  const acp = yield* createGrokAcpRuntime({
     grokSettings,
     environment,
     cwd: process.cwd(),
     clientInfo: { name: "t3-code-provider-probe", version: "0.0.0" },
   });
+
   const initialized = yield* acp.initialize();
+
   return {
     models: buildGrokModelsFromSessionModelState(sessionModelStateFromInitialize(initialized)),
     slashCommands: grokSlashCommandsFromInitialize(initialized),
@@ -442,6 +576,7 @@ export const checkGrokProviderStatus = Effect.fn("checkGrokProviderStatus")(func
     yield* Effect.logWarning("Grok CLI health check failed.", {
       errorTag: error._tag,
     });
+
     return buildServerProvider({
       presentation: GROK_PRESENTATION,
       enabled: grokSettings.enabled,
@@ -477,12 +612,14 @@ export const checkGrokProviderStatus = Effect.fn("checkGrokProviderStatus")(func
 
   const versionOutput = versionResult.success.value;
   const version = parseCliVersionResult(versionOutput);
+
   if (versionOutput.code !== 0) {
     yield* Effect.logWarning("Grok CLI version probe exited with a non-zero status.", {
       exitCode: versionOutput.code,
       stdoutLength: versionOutput.stdout.length,
       stderrLength: versionOutput.stderr.length,
     });
+
     return buildServerProvider({
       presentation: GROK_PRESENTATION,
       enabled: grokSettings.enabled,
@@ -500,10 +637,12 @@ export const checkGrokProviderStatus = Effect.fn("checkGrokProviderStatus")(func
 
   // `grok models` reports login state and model slugs without starting the agent.
   let cliModels = yield* probeGrokModels(grokSettings, probeEnvironment);
+
   // An expired access token prints the logged-out line, then the CLI refreshes it in the same
   // process. Probing again after that process exited tells a refresh from a real logout.
   if (cliModels.authenticated === false && !apiKey) {
     const recheck = yield* probeGrokModels(grokSettings, probeEnvironment);
+
     if (recheck.authenticated !== null) {
       cliModels = recheck;
     }
@@ -528,9 +667,11 @@ export const checkGrokProviderStatus = Effect.fn("checkGrokProviderStatus")(func
     ),
     Effect.exit,
   );
+
   const acpMetadata = Exit.isSuccess(acpExit) ? Option.getOrUndefined(acpExit.value) : undefined;
   const acpModels = acpMetadata?.models ?? [];
   const acpFailed = Exit.isFailure(acpExit) || Option.isNone(acpExit.value);
+
   if (acpFailed) {
     yield* Effect.logWarning("Grok ACP initialize probe failed or timed out.", {
       errorTag: Exit.isFailure(acpExit) ? causeErrorTag(acpExit.cause) : "Timeout",
@@ -538,10 +679,12 @@ export const checkGrokProviderStatus = Effect.fn("checkGrokProviderStatus")(func
   }
 
   const discoveredModels = acpModels.length > 0 ? acpModels : cliModels.models;
+
   const models =
     discoveredModels.length > 0
       ? grokModelsFromSettings(grokSettings.customModels, discoveredModels)
       : fallbackModels;
+
   // The registry replaces cached models on a ready probe, so a fallback-only list must not be ready.
   const incompleteMessage = acpFailed
     ? "Grok CLI is installed but ACP initialize failed. Model options may be incomplete."
@@ -573,13 +716,15 @@ export const checkGrokProviderStatus = Effect.fn("checkGrokProviderStatus")(func
     models,
     skills,
     slashCommands: acpMetadata?.slashCommands ?? [COMPACT_SLASH_COMMAND],
-    probe: {
-      installed: true,
-      version,
-      status: incompleteMessage ? "warning" : "ready",
-      auth,
-      ...(incompleteMessage ? { message: incompleteMessage } : {}),
-    },
+    probe: incompleteMessage
+      ? {
+          installed: true,
+          version,
+          status: incompleteMessage ? "warning" : "ready",
+          auth,
+          message: incompleteMessage,
+        }
+      : { installed: true, version, status: incompleteMessage ? "warning" : "ready", auth },
   });
 });
 

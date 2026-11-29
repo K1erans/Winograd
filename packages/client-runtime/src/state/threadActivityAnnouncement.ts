@@ -94,8 +94,14 @@ export function announcedRun(
 ): RunState | null {
   if (activityRun?.status !== "cancelled" || activityRun.startedAt !== null) return activityRun;
   const run = latestExecutedRun(runs);
+
   return run === null ? null : { runId: run.id, status: run.status };
 }
+
+export type ThreadAnnouncementStep = {
+  readonly memory: ThreadAnnouncementMemory;
+  readonly announcement: string | null;
+};
 
 /**
  * Decides what a screen reader hears when the open thread's turn changes state.
@@ -106,12 +112,14 @@ export function nextThreadAnnouncement(
   previous: ThreadAnnouncementMemory | null,
   next: ThreadActivitySnapshot,
   resolve: MFunctionType = mFallback,
-): { readonly memory: ThreadAnnouncementMemory; readonly announcement: string | null } {
+): ThreadAnnouncementStep {
   const idle = next.status === "idle";
+
   // A run still starting up while the thread looks idle (a queued message,
   // a resume) is the next turn's, not a leftover from the last one.
   const idleRunId =
     idle && !STARTING_RUN_STATUSES.has(next.runStatus) ? next.runId : (previous?.idleRunId ?? null);
+
   // A run doing new work; the run left over from the last turn doesn't count.
   const newRunId =
     !idle && ACTIVE_RUN_STATUSES.has(next.runStatus) && next.runId !== idleRunId
@@ -129,6 +137,7 @@ export function nextThreadAnnouncement(
       announcement: null,
     };
   }
+
   const memory = { ...previous, snapshot: next, idleRunId };
   const { turnRunId } = previous;
 
@@ -139,8 +148,10 @@ export function nextThreadAnnouncement(
     const turnStarted =
       turnRunId === null ||
       (newRunId !== null && turnRunId !== "unknown" && newRunId !== turnRunId);
+
     const nextTurnRunId =
       turnStarted || turnRunId === "unknown" ? (newRunId ?? "unknown") : turnRunId;
+
     const announcement =
       next.status === "approval"
         ? previous.snapshot.status === "approval" && previous.snapshot.requestId === next.requestId
@@ -153,28 +164,36 @@ export function nextThreadAnnouncement(
           : turnStarted
             ? resolve(THREAD_STATUS_TEXT.working)
             : null;
+
     return { memory: { ...memory, turnRunId: nextTurnRunId }, announcement };
   }
 
   // Work can stop a moment before the run settles; the ending waits for the run.
   const outcome = runOutcomeText(next.runStatus, resolve);
+
   if (turnRunId === null) {
     // A run that settled unseen is history too, or the next failed send would claim it.
     const settledRunId = outcome === null ? previous.settledRunId : next.runId;
+
     return { memory: { ...memory, settledRunId }, announcement: null };
   }
+
   if (next.runStatus === "rolled_back") {
     return { memory: { ...memory, turnRunId: null, settledRunId: next.runId }, announcement: null };
   }
+
   if (outcome === null) return { memory, announcement: null };
+
   // Work stopped without a new run, e.g. a send that failed; the retry is a new turn.
   if (next.runId === previous.settledRunId) {
     return { memory: { ...memory, turnRunId: null }, announcement: null };
   }
+
   // The last turn's run settling while this turn waits for its own run is not this turn's ending.
   if (turnRunId === "unknown" && next.runId === previous.idleRunId) {
     return { memory: { ...memory, settledRunId: next.runId }, announcement: null };
   }
+
   return {
     memory: { ...memory, turnRunId: null, settledRunId: next.runId },
     announcement: outcome,

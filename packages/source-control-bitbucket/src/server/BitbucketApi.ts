@@ -38,11 +38,13 @@ import { readSourceControlHostSettings } from "@t3tools/source-control-core/shar
 
 import * as BitbucketClient from "../shared/definition.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import { Match } from "effect";
 
 const DEFAULT_API_BASE_URL = "https://api.bitbucket.org/2.0";
 const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 const BITBUCKET_API_REQUEST_TIMEOUT = "30 seconds";
+
 /** A sweep over many branches would otherwise reach Bitbucket as one burst of lookups. */
 const CONCURRENCY = 4;
 
@@ -76,6 +78,7 @@ const BitbucketApiOperation = Schema.Literals([
   "checkoutPullRequest",
   "request",
 ]);
+
 type BitbucketApiOperation = typeof BitbucketApiOperation.Type;
 
 export class BitbucketRepositoryLocatorError extends Schema.TaggedError<BitbucketRepositoryLocatorError>()(
@@ -282,7 +285,9 @@ export const BitbucketApiError = Schema.Union([
   SourceControlRateLimit.SourceControlRateLimitPausedError,
   SettingsSecretUnresolvedError,
 ]);
+
 export type BitbucketApiError = typeof BitbucketApiError.Type;
+
 const isBitbucketApiError = Schema.is(BitbucketApiError);
 
 const RawBitbucketRepositorySchema = Schema.Struct({
@@ -398,14 +403,17 @@ export class BitbucketApi extends Context.Service<
 
 function nonEmpty(value: string | undefined): Option.Option<string> {
   const trimmed = value?.trim();
+
   return trimmed === undefined || trimmed.length === 0 ? Option.none() : Option.some(trimmed);
 }
 
 function normalizeChangeRequestId(reference: string): string {
   const trimmed = reference.trim().replace(/^#/, "");
+
   const urlMatch = /(?:pull-requests|pullrequests|pull-request|pull|pr)\/(\d+)(?:\D.*)?$/i.exec(
     trimmed,
   );
+
   return urlMatch?.[1] ?? trimmed;
 }
 
@@ -414,6 +422,7 @@ function sourceWorkspace(input: {
   readonly source?: SourceControlProvider.SourceControlRefSelector;
 }): string | undefined {
   if (input.source?.owner) return input.source.owner;
+
   return SourceControlProvider.parseSourceControlOwnerRef(input.headSelector)?.owner;
 }
 
@@ -443,9 +452,11 @@ function bitbucketStateFilter(states: ReadonlyArray<string>): string {
 function parseBitbucketRepositorySlug(value: string): BitbucketRepositoryLocator | null {
   const normalized = value.trim().replace(/\.git$/u, "");
   const parts = normalized.split("/").filter((part) => part.length > 0);
+
   if (parts.length < 2) return null;
   const workspace = parts.at(-2);
   const repoSlug = parts.at(-1);
+
   return workspace && repoSlug ? { workspace, repoSlug } : null;
 }
 
@@ -453,6 +464,7 @@ function requireRepositoryLocator(
   repository: string,
 ): Effect.Effect<BitbucketRepositoryLocator, BitbucketApiError> {
   const locator = parseBitbucketRepositorySlug(repository);
+
   return locator
     ? Effect.succeed(locator)
     : Effect.fail(
@@ -465,6 +477,7 @@ function requireRepositoryLocator(
 function parseBitbucketRemoteUrl(remoteUrl: string): BitbucketRepositoryLocator | null {
   const trimmed = remoteUrl.trim();
   const scpMatch = /^[a-zA-Z0-9._-]+@[^:/]+:(.+)$/.exec(trimmed);
+
   if (scpMatch?.[1]) {
     return parseBitbucketRepositorySlug(scpMatch[1]);
   }
@@ -482,6 +495,7 @@ function normalizeRepositoryCloneUrls(
   const httpClone =
     raw.links.clone?.find((entry) => entry.name.toLowerCase() === "https")?.href ??
     raw.links.html?.href;
+
   const sshClone = raw.links.clone?.find((entry) => entry.name.toLowerCase() === "ssh")?.href;
 
   return {
@@ -497,11 +511,13 @@ function defaultChangeRequestTargetBranch(input: {
 }): string | null {
   const repositoryMainBranch = input.repository.mainbranch?.name ?? null;
   const development = input.branchingModel?.development;
+
   if (!development || development.use_mainbranch === true || development.is_valid === false) {
     return repositoryMainBranch;
   }
 
   const developmentBranch = development.branch?.name?.trim() ?? development.name?.trim() ?? "";
+
   if (developmentBranch.length === 0 || developmentBranch === "null") {
     return repositoryMainBranch;
   }
@@ -511,6 +527,7 @@ function defaultChangeRequestTargetBranch(input: {
 
 function shouldPreferSshRemote(originRemoteUrl: string | null): boolean {
   if (!originRemoteUrl) return false;
+
   return isSshRemoteUrl(originRemoteUrl);
 }
 
@@ -539,6 +556,7 @@ function repositoryNameWithOwner(
   repository: Schema.Schema.Type<typeof BitbucketPullRequestSchema>["source"]["repository"],
 ): string | null {
   const fullName = repository?.full_name?.trim() ?? "";
+
   return fullName.length > 0 ? fullName : null;
 }
 
@@ -561,9 +579,11 @@ function credentialFrom(input: {
   if (HEADER_SAFE.test(input.accessToken)) {
     return { kind: "access-token", accessToken: input.accessToken };
   }
+
   if (HEADER_SAFE.test(input.email) && HEADER_SAFE.test(input.apiToken)) {
     return { kind: "api-token", email: input.email, apiToken: input.apiToken };
   }
+
   return null;
 }
 
@@ -573,9 +593,11 @@ const resolveCredential = Effect.fn("BitbucketApi.resolveCredential")(function* 
   env: Config.Success<typeof BitbucketApiEnvConfig>,
 ) {
   const accessToken = yield* requireSettingsSecretLiteral(settings.accessToken, secretProviders);
+
   const apiToken = HEADER_SAFE.test(accessToken)
     ? ""
     : yield* requireSettingsSecretLiteral(settings.apiToken, secretProviders);
+
   return (
     credentialFrom({ accessToken, email: settings.email, apiToken }) ??
     credentialFrom({
@@ -629,6 +651,7 @@ const responseError = Effect.fn("BitbucketApi.responseError")(function* (
 ): Effect.fn.Return<never, BitbucketApiError> {
   const now = yield* Clock.currentTimeMillis;
   const retryAt = SourceControlRateLimit.retryAtFromHeader(response.headers["retry-after"], now);
+
   const collected = yield* collectUint8StreamText({
     stream: response.stream,
     maxBytes: DEFAULT_MAX_RESPONSE_BYTES,
@@ -643,6 +666,7 @@ const responseError = Effect.fn("BitbucketApi.responseError")(function* (
         }),
     ),
   );
+
   return yield* new BitbucketResponseError({
     operation,
     status: response.status,
@@ -660,6 +684,7 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
   const slots = yield* Semaphore.make(CONCURRENCY);
+
   // The repository host PullRequestService keys its own backoff under, so both share one pause.
   const rateLimitKey = {
     provider: SourceControlProviderKind.make("bitbucket"),
@@ -717,18 +742,28 @@ export const make = Effect.gen(function* () {
   const throttled = Effect.fn("BitbucketApi.throttled")(
     function* <A, R>(method: string, effect: Effect.Effect<A, BitbucketApiError, R>) {
       const interactive = yield* SourceControlRateLimit.Interactive;
+
       const lease = yield* limits.check(
         rateLimitKey,
         interactive || method !== "GET" ? { allowPaused: true } : undefined,
       );
+
       return yield* effect.pipe(
         Effect.tap(() => limits.recordSuccess({ ...rateLimitKey, lease })),
         Effect.tapError((error) =>
-          (error._tag === "BitbucketResponseError" ||
-            error._tag === "BitbucketResponseBodyReadError") &&
-          error.status === 429
-            ? limits.recordRateLimit({ ...rateLimitKey, lease, retryAt: error.retryAt })
-            : Effect.void,
+          Match.value(error).pipe(
+            Match.tags({
+              BitbucketResponseError: (response) =>
+                response.status === 429
+                  ? limits.recordRateLimit({ ...rateLimitKey, lease, retryAt: response.retryAt })
+                  : Effect.void,
+              BitbucketResponseBodyReadError: (response) =>
+                response.status === 429
+                  ? limits.recordRateLimit({ ...rateLimitKey, lease, retryAt: response.retryAt })
+                  : Effect.void,
+            }),
+            Match.orElse(() => Effect.void),
+          ),
         ),
       );
     },
@@ -786,18 +821,21 @@ export const make = Effect.gen(function* () {
       // Falling back to another remote could act on a different repository.
       return yield* new BitbucketRepositoryRemoteNotFoundError({ cwd: input.cwd });
     }
+
     if (input.repository !== undefined) {
       return yield* requireRepositoryLocator(input.repository);
     }
 
     const url = input.reference ? URL.parse(input.reference) : null;
     const link = url ? definition.parseChangeRequestUrl(url) : null;
+
     if (link) return yield* requireRepositoryLocator(link.repository);
 
     const fromContext =
       input.context?.provider.kind === "bitbucket"
         ? parseBitbucketRemoteUrl(input.context.remoteUrl)
         : null;
+
     if (fromContext) return fromContext;
 
     const listRemotes = yield* git.remotes(input.cwd).pipe(
@@ -809,6 +847,7 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
+
     const remotes = yield* listRemotes.pipe(
       Effect.mapError(
         (cause) =>
@@ -822,6 +861,7 @@ export const make = Effect.gen(function* () {
     for (const remote of remotes.remotes) {
       if (!servesProvider(recognizeRemoteWith(definition, remote.url))) continue;
       const parsed = parseBitbucketRemoteUrl(remote.url);
+
       if (parsed) return parsed;
     }
 
@@ -893,17 +933,21 @@ export const make = Effect.gen(function* () {
   }) {
     if (!input.isCrossRepository) {
       const context = input.context?.provider.kind === "bitbucket" ? input.context : undefined;
+
       const remoteName =
         context?.remoteName ??
         (yield* git.resolvePrimaryRemoteName(input.cwd).pipe(Effect.orElseSucceed(() => null)));
+
       if (remoteName) {
         const remoteUrl =
           context?.remoteUrl ??
           (yield* readConfigValueNullable(input.cwd, `remote.${remoteName}.url`));
+
         const repository =
           remoteUrl && (context || recognizeRemoteWith(definition, remoteUrl))
             ? parseBitbucketRemoteUrl(remoteUrl)
             : null;
+
         if (
           repository &&
           `${repository.workspace}/${repository.repoSlug}`.toLowerCase() ===
@@ -914,11 +958,12 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    const cloneUrls = yield* getRepository({
-      cwd: input.cwd,
-      repository: input.sourceRepositoryName,
-      ...(input.context ? { context: input.context } : {}),
-    }).pipe(Effect.map(normalizeRepositoryCloneUrls));
+    const cloneUrls = yield* getRepository(
+      input.context
+        ? { cwd: input.cwd, repository: input.sourceRepositoryName, context: input.context }
+        : { cwd: input.cwd, repository: input.sourceRepositoryName },
+    ).pipe(Effect.map(normalizeRepositoryCloneUrls));
+
     // Git fetches from a remote's first URL; `config --get` returns the last of several, and
     // `git remote -v` applies `insteadOf` rewrites.
     const originRemoteUrl = yield* git
@@ -931,6 +976,7 @@ export const make = Effect.gen(function* () {
         Effect.map((result) => result.stdout.split("\n", 1)[0]?.trim() || null),
         Effect.orElseSucceed(() => null),
       );
+
     return yield* git.ensureRemote({
       cwd: input.cwd,
       preferredName: input.isCrossRepository
@@ -945,6 +991,7 @@ export const make = Effect.gen(function* () {
   const trustedUrl = (value: string): string | null => {
     if (!/^https?:\/\//u.test(value)) return apiUrl(value);
     const origin = originOf(value);
+
     return origin !== null && origin === apiOrigin ? value : null;
   };
 
@@ -956,24 +1003,26 @@ export const make = Effect.gen(function* () {
     readonly redirects: number;
   }): Effect.Effect<HttpClientResponse.HttpClientResponse, BitbucketApiError> => {
     const url = trustedUrl(input.url);
+
     if (url === null) {
       return Effect.fail(
         new BitbucketUntrustedUrlError({ host: originOf(input.url) ?? "an unreadable url" }),
       );
     }
-    const base =
-      input.method === "GET"
-        ? HttpClientRequest.get(url)
-        : input.method === "POST"
-          ? HttpClientRequest.post(url)
-          : input.method === "DELETE"
-            ? HttpClientRequest.make("DELETE")(url)
-            : HttpClientRequest.put(url);
+
+    const base = Match.value(input.method).pipe(
+      Match.when("GET", () => HttpClientRequest.get(url)),
+      Match.when("POST", () => HttpClientRequest.post(url)),
+      Match.when("DELETE", () => HttpClientRequest.make("DELETE")(url)),
+      Match.orElse(() => HttpClientRequest.put(url)),
+    );
+
     // Diff endpoints return patches, not JSON.
     const withBody =
       input.body === undefined
         ? base
         : base.pipe(HttpClientRequest.bodyText(input.body, "application/json"));
+
     return withAuth(withBody).pipe(
       Effect.flatMap((request) =>
         httpClient
@@ -987,6 +1036,7 @@ export const make = Effect.gen(function* () {
       ),
       Effect.flatMap((response) => {
         const location = response.headers.location;
+
         if (
           response.status >= 300 &&
           response.status < 400 &&
@@ -999,6 +1049,7 @@ export const make = Effect.gen(function* () {
             redirects: input.redirects + 1,
           });
         }
+
         return Effect.succeed(response);
       }),
     );
@@ -1077,7 +1128,8 @@ export const make = Effect.gen(function* () {
       return resolveRepository(input).pipe(
         Effect.flatMap((repository) => {
           const states = toBitbucketStates(input.state);
-          const query: Record<string, string | ReadonlyArray<string>> = {
+
+          const query = {
             pagelen: String(Math.max(1, Math.min(input.limit ?? 20, 50))),
             sort: "-updated_on",
             q: bitbucketQueryString([
@@ -1106,16 +1158,23 @@ export const make = Effect.gen(function* () {
     }),
     getRepositoryCloneUrls: Effect.fn("BitbucketApi.getRepositoryCloneUrls")(function* (input) {
       const locator = yield* resolveRepository(input);
+
       return yield* getRepositoryFromLocator(locator).pipe(
-        Effect.mapError((error) => {
-          if (error._tag !== "BitbucketResponseError" || error.status !== 404) return error;
-          return new BitbucketResponseError({
-            ...error,
-            userFacingDetail: SourceControlProvider.repositoryNotFoundDetail(
-              `${locator.workspace}/${locator.repoSlug}`,
+        Effect.mapError((error) =>
+          Match.value(error).pipe(
+            Match.tag("BitbucketResponseError", (response) =>
+              response.status === 404
+                ? new BitbucketResponseError({
+                    ...response,
+                    userFacingDetail: SourceControlProvider.repositoryNotFoundDetail(
+                      `${locator.workspace}/${locator.repoSlug}`,
+                    ),
+                  })
+                : response,
             ),
-          });
-        }),
+            Match.orElse(() => error),
+          ),
+        ),
         Effect.map(normalizeRepositoryCloneUrls),
       );
     }),
@@ -1142,6 +1201,7 @@ export const make = Effect.gen(function* () {
     }),
     createPullRequest: Effect.fn("BitbucketApi.createPullRequest")(function* (input) {
       const repository = yield* resolveRepository(input);
+
       const description = yield* fileSystem.readFileString(input.bodyFile).pipe(
         Effect.mapError(
           (cause) =>
@@ -1152,22 +1212,26 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
+
       const sourceOwner = sourceWorkspace(input);
+
       const body = {
         title: input.title,
         description,
-        source: {
-          branch: {
-            name: SourceControlProvider.sourceBranch(input),
-          },
-          ...(sourceOwner
-            ? {
-                repository: {
-                  full_name: `${sourceOwner}/${input.source?.repository ?? repository.repoSlug}`,
-                },
-              }
-            : {}),
-        },
+        source: sourceOwner
+          ? {
+              branch: {
+                name: SourceControlProvider.sourceBranch(input),
+              },
+              repository: {
+                full_name: `${sourceOwner}/${input.source?.repository ?? repository.repoSlug}`,
+              },
+            }
+          : {
+              branch: {
+                name: SourceControlProvider.sourceBranch(input),
+              },
+            },
         destination: {
           branch: {
             name: input.target?.refName ?? input.baseBranch,
@@ -1206,29 +1270,41 @@ export const make = Effect.gen(function* () {
     checkoutPullRequest: Effect.fn("BitbucketApi.checkoutPullRequest")(
       function* (input) {
         const destinationRepository = yield* resolveRepository(input);
+
         const pullRequest = yield* getRawPullRequestFromRepository(
           destinationRepository,
           input.reference,
         );
+
         const destinationRepositoryName =
           repositoryNameWithOwner(pullRequest.destination.repository) ??
           `${destinationRepository.workspace}/${destinationRepository.repoSlug}`;
+
         const sourceRepositoryName =
           repositoryNameWithOwner(pullRequest.source.repository) ?? destinationRepositoryName;
+
         const isCrossRepository = sourceRepositoryName !== destinationRepositoryName;
-        const remoteName = yield* resolveCheckoutRemote({
-          cwd: input.cwd,
-          destinationRepository,
-          sourceRepositoryName,
-          isCrossRepository,
-          ...(input.context ? { context: input.context } : {}),
-        });
+
+        const remoteName = yield* resolveCheckoutRemote(
+          input.context
+            ? {
+                cwd: input.cwd,
+                destinationRepository,
+                sourceRepositoryName,
+                isCrossRepository,
+                context: input.context,
+              }
+            : { cwd: input.cwd, destinationRepository, sourceRepositoryName, isCrossRepository },
+        );
+
         const remoteBranch = pullRequest.source.branch.name;
+
         const localBranch = checkoutBranchName({
           pullRequestId: pullRequest.id,
           headBranch: remoteBranch,
           isCrossRepository,
         });
+
         const localBranchNames = yield* git.listLocalBranchNames(input.cwd);
         const localBranchExists = localBranchNames.includes(localBranch);
 

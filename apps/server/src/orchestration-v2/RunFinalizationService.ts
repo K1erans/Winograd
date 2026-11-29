@@ -14,6 +14,7 @@ import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { Predicate } from "effect";
 
 const REPOSITORY_REFRESH_CONCURRENCY = 4;
 
@@ -80,6 +81,7 @@ const make = Effect.gen(function* () {
           (cause) => new RunFinalizationError({ ...input, operation: "capture-checkpoint", cause }),
         ),
       );
+
     const projection = yield* projections
       .getCheckpointContext(input.threadId)
       .pipe(
@@ -87,7 +89,9 @@ const make = Effect.gen(function* () {
           (cause) => new RunFinalizationError({ ...input, operation: "refresh-workspace", cause }),
         ),
       );
+
     const cwd = projection.checkpointScopes.find((scope) => scope.id === input.scopeId)?.cwd;
+
     if (cwd !== undefined) {
       // The refresh only updates the display, so the thread's next turn must not wait for it.
       // Never replaced by a newer one: back-to-back turns would interrupt each before it publishes.
@@ -102,18 +106,22 @@ const make = Effect.gen(function* () {
         FiberSet.run(refreshes),
       );
     }
+
     const repositoryScopeIds = new Set(
       projection.checkpoints.flatMap((checkpoint) =>
         checkpoint.runId === input.runId ? [checkpoint.scopeId] : [],
       ),
     );
+
     const cwds = projection.checkpointScopes.flatMap((scope) =>
-      typeof scope.repositoryPath === "string" && repositoryScopeIds.has(scope.id)
+      Predicate.isString(scope.repositoryPath) && repositoryScopeIds.has(scope.id)
         ? [scope.cwd]
         : [],
     );
+
     if (cwds.length > 0) yield* observer.refreshRepositories({ threadId: input.threadId, cwds });
   });
+
   return RunFinalizationService.of({ finalize });
 });
 
@@ -131,6 +139,7 @@ export const layerObserver = Layer.effect(
     const pullRequestLookups = yield* FiberMap.make<string>();
     const repositoryRefreshes = yield* FiberMap.make<ThreadId>();
     const identityRefreshes = yield* FiberMap.make<ProjectId>();
+
     // A turn can add the first remote (`git remote add`, `gh repo create --push`), which the
     // enrichment and resolver caches would otherwise keep reporting as missing for a minute.
     const refreshMissingRepositoryIdentity = Effect.fn(
@@ -138,8 +147,10 @@ export const layerObserver = Layer.effect(
     )(
       function* (projectId: ProjectId) {
         const project = yield* projects.getById(projectId);
+
         if (Option.isNone(project)) return;
         const { workspaceRoot } = project.value;
+
         if ((yield* enrichment.readRepositoryIdentity(workspaceRoot)) !== null) return;
         yield* enrichment.refreshRepositoryIdentity(workspaceRoot);
       },
@@ -153,6 +164,7 @@ export const layerObserver = Layer.effect(
           ),
         ),
     );
+
     return {
       refreshAfterTurn: pullRequests.refreshAfterTurn,
       // A project can track dozens of repositories, so the next turn must not wait for them all.
@@ -182,14 +194,19 @@ export const layerObserver = Layer.effect(
             [workspaceEntries.refresh(cwd, "passive"), vcsStatus.refreshLocalStatus(cwd)],
             { concurrency: "unbounded" },
           );
+
           const thread = yield* projections.getThreadShell(threadId);
+
           if (!thread) return;
           // Forge discovery probes can take seconds; like the PR lookup, the next turn must not wait.
           yield* refreshMissingRepositoryIdentity(thread.projectId).pipe(
             FiberMap.run(identityRefreshes, thread.projectId),
           );
+
           if (local.refName === null || local.isDefaultRef) return;
+
           if (thread.branch !== local.refName) return;
+
           if (thread.activeRunId !== null && thread.activeRunId !== runId) return;
           // The forge CLI can take minutes, so the next turn must not wait for it. A newer
           // turn's lookup replaces a running one instead of queueing behind the cwd's lock.

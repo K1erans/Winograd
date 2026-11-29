@@ -34,11 +34,13 @@ import * as SshAuth from "./auth.ts";
 import { remoteStateKey } from "./command.ts";
 import { SshCommandError, SshPasswordPromptError, SshReadinessError } from "./errors.ts";
 import * as SshTunnel from "./tunnel.ts";
+import { Predicate } from "effect";
 
 const isSshCommandError = Schema.is(SshCommandError);
 
 const makeSuccessfulProcess = (stdout: string) => {
   const stdoutStream = Stream.make(new TextEncoder().encode(stdout));
+
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(123),
     stdout: stdoutStream,
@@ -56,6 +58,7 @@ const makeSuccessfulProcess = (stdout: string) => {
 
 const makeRunningProcess = (onKill: () => void) => {
   let finish: ((exitCode: ChildProcessSpawner.ExitCode) => void) | null = null;
+
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(123),
     stdout: Stream.empty,
@@ -63,6 +66,7 @@ const makeRunningProcess = (onKill: () => void) => {
     all: Stream.empty,
     exitCode: Effect.callback<ChildProcessSpawner.ExitCode>((resume) => {
       finish = (exitCode) => resume(Effect.succeed(exitCode));
+
       return Effect.sync(() => {
         finish = null;
       });
@@ -96,7 +100,7 @@ const testNetService = NetService.NetService.of({
 });
 
 function commandArgs(command: ChildProcess.Command): ReadonlyArray<string> {
-  return command._tag === "StandardCommand" ? command.args.map(String) : [];
+  return Predicate.isTagged(command, "StandardCommand") ? command.args.map(String) : [];
 }
 
 const ARCHIVE = { archiveVersion: "1.2.3-preview.20260911.4" } as const;
@@ -151,12 +155,15 @@ const localRemoteShellLayer = (home: string) =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       let launches = 0;
+
       return ChildProcessSpawner.make((command) => {
-        if (command._tag !== "StandardCommand") return spawner.spawn(command);
+        if (!Predicate.isTagged(command, "StandardCommand")) return spawner.spawn(command);
+
         const gate =
           launches++ === 0
             ? ""
             : 'i=0; while [ ! -s "$HOME/servers" ] && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i+1)); done; ';
+
         return spawner.spawn(
           ChildProcess.make(
             "sh",
@@ -179,12 +186,15 @@ describe("ssh tunnel scripts", () => {
       const fs = yield* FileSystem.FileSystem;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-node-" });
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
       for (const missing of [false, true]) {
         const nodeFixture = missing
           ? "command() { return 1; }; "
           : 'node() { cat >/dev/null; printf "Remote node 18.20.8 does not satisfy required range >=999.0.0.\\n" >&2; return 1; }; ';
+
         const remoteShell = ChildProcessSpawner.make((command) => {
-          if (command._tag !== "StandardCommand") return spawner.spawn(command);
+          if (!Predicate.isTagged(command, "StandardCommand")) return spawner.spawn(command);
+
           return spawner.spawn(
             ChildProcess.make(
               "sh",
@@ -202,6 +212,7 @@ describe("ssh tunnel scripts", () => {
             ),
           );
         });
+
         const result = yield* SshTunnel.launchOrReuseRemoteServer(
           { alias: "devbox", hostname: "devbox", username: null, port: null },
           undefined,
@@ -210,9 +221,12 @@ describe("ssh tunnel scripts", () => {
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, remoteShell),
           Effect.result,
         );
+
         assert.isTrue(Result.isFailure(result));
+
         if (!Result.isFailure(result)) return;
         assert.isTrue(isSshCommandError(result.failure));
+
         if (!isSshCommandError(result.failure)) return;
         assert.equal(result.failure.exitCode, 1);
         assert.equal(result.failure.stderr.includes("missing node on PATH"), missing);
@@ -242,8 +256,10 @@ describe("ssh tunnel scripts", () => {
         { mode: 0o755 },
       );
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
       const remoteShell = ChildProcessSpawner.make((command) => {
-        if (command._tag !== "StandardCommand") return spawner.spawn(command);
+        if (!Predicate.isTagged(command, "StandardCommand")) return spawner.spawn(command);
+
         return spawner.spawn(
           ChildProcess.make(
             "sh",
@@ -262,19 +278,24 @@ describe("ssh tunnel scripts", () => {
           ),
         );
       });
+
       const result = yield* SshTunnel.launchOrReuseRemoteServer(target, undefined, {
         nodeScriptPath: "/unused/server.ts",
       }).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, remoteShell),
         Effect.result,
       );
+
       assert.isTrue(Result.isFailure(result));
+
       if (!Result.isFailure(result)) return;
       assert.isTrue(isSshCommandError(result.failure));
+
       if (!isSshCommandError(result.failure)) return;
       assert.include(result.failure.stderr, "It wrote nothing to");
       assert.notInclude(result.failure.stderr, "EARLIER_LAUNCH");
       assert.notInclude(result.failure.stderr, "EARLIER_PROCESS");
+
       for (const [path, mode] of [
         [stateDir, 0o700],
         [NodePath.join(stateDir, "server.log"), 0o600],
@@ -300,6 +321,7 @@ describe("ssh tunnel scripts", () => {
         archiveVersion,
       );
     }
+
     assert.include(
       SshTunnel.buildRemoteT3RunnerScript(ARCHIVE),
       "T3_ARCHIVE_VERSION='1.2.3-preview.20260911.4'",
@@ -313,6 +335,7 @@ describe("ssh tunnel scripts", () => {
     "only downloads a release archive the host can run: $host",
     ({ system, machine, downloads }) => {
       const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
+
       try {
         const bin = NodePath.join(root, "bin");
         NodeFS.mkdirSync(bin);
@@ -329,11 +352,14 @@ describe("ssh tunnel scripts", () => {
         );
         const runner = NodePath.join(root, "run-t3.sh");
         NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
+
         const result = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
           encoding: "utf8",
           env: { HOME: NodePath.join(root, "home"), PATH: `${bin}:${process.env.PATH ?? ""}` },
         });
+
         assert.notEqual(result.status, 0);
+
         if (downloads) {
           assert.include(result.stderr, "download attempt");
           // A bare curl error does not tell the user that t3 itself could not be downloaded.
@@ -357,6 +383,7 @@ describe("ssh tunnel scripts", () => {
     "reuses a host t3 only at exactly the requested version: installed $installed, status $status",
     ({ installed, status, reuses }) => {
       const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
+
       try {
         const bin = NodePath.join(root, "bin");
         NodeFS.mkdirSync(bin);
@@ -374,10 +401,12 @@ describe("ssh tunnel scripts", () => {
         );
         const runner = NodePath.join(root, "run-t3.sh");
         NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
+
         const result = NodeChildProcess.spawnSync("sh", [runner, "serve"], {
           encoding: "utf8",
           env: { HOME: NodePath.join(root, "home"), PATH: `${bin}:${process.env.PATH ?? ""}` },
         });
+
         if (reuses) {
           assert.equal(result.status, 0);
           assert.equal(result.stdout, "host t3 serve\n");
@@ -396,8 +425,10 @@ describe("ssh tunnel scripts", () => {
     NodeChildProcess.spawnSync("sh", ["-c", 'command -v "$1"', "sh", "shasum"]).status === 0
       ? ["sha256sum", "shasum"]
       : ["sha256sum"];
+
   it.each(checksumTools)("names missing gzip after verifying with %s", (checksum) => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
+
     try {
       const bin = NodePath.join(root, "bin");
       const release = NodePath.join(root, "release");
@@ -413,6 +444,7 @@ describe("ssh tunnel scripts", () => {
       NodeChildProcess.execFileSync("sh", ["-c", `sha256sum ${archive} > SHA256SUMS`], {
         cwd: release,
       });
+
       for (const tool of [
         "sh",
         "mkdir",
@@ -432,6 +464,7 @@ describe("ssh tunnel scripts", () => {
           NodePath.join(bin, tool),
         );
       }
+
       NodeFS.writeFileSync(
         NodePath.join(bin, "uname"),
         '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n',
@@ -444,10 +477,12 @@ describe("ssh tunnel scripts", () => {
       );
       const runner = NodePath.join(root, "run-t3.sh");
       NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
+
       const result = NodeChildProcess.spawnSync(NodePath.join(bin, "sh"), [runner, "--version"], {
         encoding: "utf8",
         env: { HOME: home, PATH: bin },
       });
+
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /(missing|needs) gzip/);
       assert.notInclude(result.stderr, "Cannot exec");
@@ -458,11 +493,13 @@ describe("ssh tunnel scripts", () => {
 
   it("names missing tar before downloading the release archive", () => {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
+
     try {
       const bin = NodePath.join(root, "bin");
       const home = NodePath.join(root, "home");
       NodeFS.mkdirSync(bin);
       NodeFS.mkdirSync(home);
+
       for (const tool of ["sh", "mkdir", "mktemp", "cat", "rm"]) {
         NodeFS.symlinkSync(
           NodeChildProcess.execFileSync("sh", ["-c", `command -v ${tool}`], {
@@ -471,6 +508,7 @@ describe("ssh tunnel scripts", () => {
           NodePath.join(bin, tool),
         );
       }
+
       NodeFS.writeFileSync(
         NodePath.join(bin, "uname"),
         '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n',
@@ -483,10 +521,12 @@ describe("ssh tunnel scripts", () => {
       );
       const runner = NodePath.join(root, "run-t3.sh");
       NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
+
       const result = NodeChildProcess.spawnSync(NodePath.join(bin, "sh"), [runner, "--version"], {
         encoding: "utf8",
         env: { HOME: home, PATH: bin },
       });
+
       assert.notEqual(result.status, 0);
       assert.include(result.stderr, "needs tar");
       assert.notInclude(result.stderr, "download attempt");
@@ -502,10 +542,13 @@ describe("ssh tunnel scripts", () => {
       username: "julius",
       port: 2222,
     } as const;
+
     const spawner = ChildProcessSpawner.make(() =>
       Effect.succeed(makeSuccessfulProcess('loaded nvm default\n{"remotePort":3774}\n')),
     );
+
     const layerSpawner = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner);
+
     const layerProcess = Layer.merge(
       Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
       layerSpawner,
@@ -535,13 +578,16 @@ describe("ssh tunnel scripts", () => {
         );
         const target = { alias: "login-test", hostname: "login-test", username: null, port: null };
         const remoteCommands: string[] = [];
+
         const capture = ChildProcessSpawner.make((command) =>
           Effect.sync(() => {
             const args = commandArgs(command);
             remoteCommands.push(args.slice(args.indexOf(target.alias) + 1).join(" "));
+
             return makeSuccessfulProcess('{"remotePort":3774,"credential":"test"}\n');
           }),
         );
+
         yield* SshTunnel.launchOrReuseRemoteServer(target, undefined, ARCHIVE).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, capture),
         );
@@ -553,6 +599,7 @@ describe("ssh tunnel scripts", () => {
           "if [[ -o login ]]; then export T3_SSH_LOGIN_ENV=loaded; fi\n",
         );
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
         const cases = [
           { shell: bash, outerShell: "/bin/sh", expected: "loaded" },
           { shell: "/bin/sh", outerShell: "/bin/sh", expected: "missing" },
@@ -561,20 +608,26 @@ describe("ssh tunnel scripts", () => {
           { shell: "/unavailable/tcsh", outerShell: "/bin/sh", expected: "missing" },
           { shell: "/unavailable/pwsh", outerShell: "/bin/sh", expected: "missing" },
         ];
+
         if (yield* fs.exists("/bin/zsh")) {
           cases.push({ shell: "/bin/zsh", outerShell: "/bin/zsh", expected: "loaded" });
         }
+
         if (yield* fs.exists("/bin/tcsh")) {
           cases.push({ shell: "/bin/tcsh", outerShell: "/bin/tcsh", expected: "missing" });
         }
+
         const environment = yield* HostProcess.Environment;
+
         for (const folder of (environment.PATH ?? "").split(":")) {
           const nu = `${folder}/nu`;
+
           if (folder && (yield* fs.exists(nu))) {
             cases.push({ shell: nu, outerShell: nu, expected: "missing" });
             break;
           }
         }
+
         for (const { shell, outerShell, expected, index, remoteCommand } of cases.flatMap((entry) =>
           remoteCommands.map((remoteCommand, index) => ({ ...entry, remoteCommand, index })),
         )) {
@@ -597,6 +650,7 @@ describe("ssh tunnel scripts", () => {
               },
             }),
           );
+
           const [stdout, stderr, exitCode] = yield* Effect.all(
             [
               child.stdout.pipe(
@@ -617,6 +671,7 @@ describe("ssh tunnel scripts", () => {
             ],
             { concurrency: "unbounded" },
           );
+
           assert.equal(Number(exitCode), 0, stderr);
           // First-run shell messages can precede the bootstrap response.
           const response = stdout.trim().split(/\r?\n/u).at(-1) ?? "";
@@ -636,6 +691,7 @@ describe("ssh tunnel scripts", () => {
       username: "julius",
       port: 2222,
     } as const;
+
     const spawner = ChildProcessSpawner.make(() =>
       Effect.succeed(
         makeSuccessfulProcess(`loaded nvm default
@@ -649,11 +705,14 @@ describe("ssh tunnel scripts", () => {
 `),
       ),
     );
+
     const layerSpawner = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner);
+
     const layerProcess = Layer.merge(
       Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
       layerSpawner,
     );
+
     return Effect.gen(function* () {
       const result = yield* SshTunnel.issueRemotePairingToken(target, undefined, ARCHIVE);
       assert.equal(result.credential, "LCL4R2TPHDKQ");
@@ -663,9 +722,11 @@ describe("ssh tunnel scripts", () => {
   it.effect("retains a bounded diagnostic tail when the tunnel exits before readiness", () =>
     Effect.gen(function* () {
       const diagnostic = "Connection refused: café";
+
       const output = new TextEncoder().encode(
         "old diagnostics\n" + "x".repeat(32_768) + "\n" + diagnostic,
       );
+
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.succeed(
           commandArgs(command).includes("-N")
@@ -677,6 +738,7 @@ describe("ssh tunnel scripts", () => {
             : makeSuccessfulProcess('{"remotePort":3773}\n'),
         ),
       );
+
       const layer = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -686,8 +748,10 @@ describe("ssh tunnel scripts", () => {
         SshAuth.SshPasswordPrompt.disabledLayer,
         SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
       );
+
       yield* Effect.gen(function* () {
         const manager = yield* SshTunnel.SshEnvironmentManager;
+
         const result = yield* Effect.result(
           manager.ensureEnvironment({
             alias: "devbox",
@@ -696,9 +760,12 @@ describe("ssh tunnel scripts", () => {
             port: null,
           }),
         );
+
         assert.isTrue(Result.isFailure(result));
+
         if (Result.isFailure(result)) {
           assert.instanceOf(result.failure, SshCommandError);
+
           if (isSshCommandError(result.failure)) {
             assert.equal(result.failure.exitCode, 1);
             assert.equal(result.failure.stderr.length, 16_384);
@@ -713,6 +780,9 @@ describe("ssh tunnel scripts", () => {
   it.effect("reports the real exit when reading tunnel diagnostics fails", () =>
     Effect.gen(function* () {
       const diagnostic = "Permission denied (publickey)";
+
+      const unknownSystemErrorTag: PlatformError.SystemErrorTag = "Unknown";
+
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.succeed(
           commandArgs(command).includes("-N")
@@ -723,7 +793,7 @@ describe("ssh tunnel scripts", () => {
                   Stream.concat(
                     Stream.fail(
                       PlatformError.systemError({
-                        _tag: "Unknown",
+                        _tag: unknownSystemErrorTag,
                         module: "Stream",
                         method: "read",
                         description: "stderr read failed",
@@ -735,6 +805,7 @@ describe("ssh tunnel scripts", () => {
             : makeSuccessfulProcess('{"remotePort":3773}\n'),
         ),
       );
+
       const layer = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -744,8 +815,10 @@ describe("ssh tunnel scripts", () => {
         SshAuth.SshPasswordPrompt.disabledLayer,
         SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
       );
+
       yield* Effect.gen(function* () {
         const manager = yield* SshTunnel.SshEnvironmentManager;
+
         const result = yield* Effect.result(
           manager.ensureEnvironment({
             alias: "devbox",
@@ -754,9 +827,12 @@ describe("ssh tunnel scripts", () => {
             port: null,
           }),
         );
+
         assert.isTrue(Result.isFailure(result));
+
         if (Result.isFailure(result)) {
           assert.instanceOf(result.failure, SshCommandError);
+
           if (isSshCommandError(result.failure)) {
             assert.equal(result.failure.exitCode, 255);
             assert.equal(result.failure.stderr, diagnostic);
@@ -773,19 +849,23 @@ describe("ssh tunnel scripts", () => {
       const SSH_CONNECT_MS = 25_000;
       let forwardListensAt = Number.POSITIVE_INFINITY;
       const tunnelSpawned = yield* Deferred.make<void>();
+
       const forwardListening = (port: number) =>
         Clock.currentTimeMillis.pipe(
           Effect.map((now) => port === LOCAL_PORT && now >= forwardListensAt),
         );
+
       const spawner = ChildProcessSpawner.make((command) =>
         commandArgs(command).includes("-N")
           ? Effect.gen(function* () {
               forwardListensAt = (yield* Clock.currentTimeMillis) + SSH_CONNECT_MS;
               yield* Deferred.succeed(tunnelSpawned, undefined);
+
               return makeRunningProcess(() => undefined);
             })
           : Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n')),
       );
+
       const httpClient = HttpClient.make((request) =>
         forwardListening(LOCAL_PORT).pipe(
           Effect.flatMap((listening) =>
@@ -804,6 +884,7 @@ describe("ssh tunnel scripts", () => {
           ),
         ),
       );
+
       const net = NetService.NetService.of({
         ...testNetService,
         reserveLoopbackPort: () => Effect.succeed(LOCAL_PORT),
@@ -813,6 +894,7 @@ describe("ssh tunnel scripts", () => {
           forwardListening(port).pipe(Effect.map((listening) => !listening)),
         hasListenerOnHost: (port) => forwardListening(port),
       });
+
       const layer = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -822,8 +904,10 @@ describe("ssh tunnel scripts", () => {
         SshAuth.SshPasswordPrompt.disabledLayer,
         SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
       );
+
       yield* Effect.gen(function* () {
         const manager = yield* SshTunnel.SshEnvironmentManager;
+
         const ensure = yield* Effect.forkChild(
           manager.ensureEnvironment({
             alias: "devbox",
@@ -832,6 +916,7 @@ describe("ssh tunnel scripts", () => {
             port: null,
           }),
         );
+
         yield* Deferred.await(tunnelSpawned);
         yield* TestClock.adjust(Duration.seconds(60));
         const environment = yield* Fiber.join(ensure);
@@ -855,6 +940,7 @@ describe("ssh tunnel scripts", () => {
       const forwardReplaced = yield* Deferred.make<void>();
       let forwards = 0;
       let connected = false;
+
       const spawner = ChildProcessSpawner.make((command) =>
         commandArgs(command).includes("-N")
           ? Effect.sync(() => ++forwards).pipe(
@@ -865,10 +951,12 @@ describe("ssh tunnel scripts", () => {
             )
           : Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n')),
       );
+
       const httpClient = HttpClient.make((request) =>
         Effect.gen(function* () {
           if (connected) yield* Deferred.succeed(reconnectProbed, undefined);
           yield* Effect.sleep(Duration.millis(connected ? reconnectResponseMs : RESPONSE_MS));
+
           if (connected && serverGone) {
             return yield* new HttpClientError.HttpClientError({
               reason: new HttpClientError.TransportError({
@@ -877,9 +965,11 @@ describe("ssh tunnel scripts", () => {
               }),
             });
           }
+
           return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
         }),
       );
+
       const layer = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -889,8 +979,10 @@ describe("ssh tunnel scripts", () => {
         SshAuth.SshPasswordPrompt.disabledLayer,
         SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
       );
+
       yield* Effect.gen(function* () {
         const manager = yield* SshTunnel.SshEnvironmentManager;
+
         const ensure = yield* Effect.forkChild(
           Effect.result(
             manager.ensureEnvironment({
@@ -901,6 +993,7 @@ describe("ssh tunnel scripts", () => {
             }),
           ),
         );
+
         yield* Deferred.await(tunnelSpawned);
         yield* TestClock.adjust(Duration.seconds(60));
         const result = yield* Fiber.join(ensure);
@@ -908,16 +1001,19 @@ describe("ssh tunnel scripts", () => {
           Result.isSuccess(result),
           Result.isFailure(result) ? result.failure.message : undefined,
         );
+
         if (Result.isFailure(result)) return;
 
         connected = true;
         const reconnect = yield* Effect.forkChild(manager.ensureEnvironment(result.success.target));
         yield* Deferred.await(reconnectProbed);
         yield* TestClock.adjust(Duration.seconds(60));
+
         const outcome = yield* Effect.raceFirst(
           Fiber.join(reconnect).pipe(Effect.map((environment) => environment.httpBaseUrl)),
           Deferred.await(forwardReplaced).pipe(Effect.as("replaced the forward")),
         );
+
         assert.equal(outcome, serverGone ? "replaced the forward" : result.success.httpBaseUrl);
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
@@ -927,19 +1023,25 @@ describe("ssh tunnel scripts", () => {
     Effect.gen(function* () {
       let configPort = 53_791;
       const tunnelPorts: Array<string | undefined> = [];
+
       const spawner = ChildProcessSpawner.make((command) => {
         const args = commandArgs(command);
+
         if (args.includes("-G")) {
           return Effect.succeed(
             makeSuccessfulProcess(`hostname 127.0.0.1\nuser developer\nport ${configPort}\n`),
           );
         }
+
         if (args.includes("-N")) {
           tunnelPorts.push(args[args.indexOf("-p") + 1]);
+
           return Effect.succeed(makeRunningProcess(() => undefined));
         }
+
         return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
       });
+
       const layer = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -949,14 +1051,17 @@ describe("ssh tunnel scripts", () => {
         SshAuth.SshPasswordPrompt.disabledLayer,
         SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
       );
+
       yield* Effect.gen(function* () {
         const manager = yield* SshTunnel.SshEnvironmentManager;
+
         const added = yield* manager.ensureEnvironment({
           alias: "lima-sandbox",
           hostname: "lima-sandbox",
           username: null,
           port: null,
         });
+
         // The VM restarts on a new port; the client reconnects with the target it saved.
         yield* manager.disconnectEnvironment(added.target);
         configPort = 53_812;
@@ -970,6 +1075,7 @@ describe("ssh tunnel scripts", () => {
     Effect.gen(function* () {
       const tunnelSpawned = yield* Deferred.make<void>();
       let tunnelKilled = false;
+
       const spawner = ChildProcessSpawner.make((command) =>
         commandArgs(command).includes("-N")
           ? Deferred.succeed(tunnelSpawned, undefined).pipe(
@@ -981,6 +1087,7 @@ describe("ssh tunnel scripts", () => {
             )
           : Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n')),
       );
+
       const layer = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -996,8 +1103,10 @@ describe("ssh tunnel scripts", () => {
         SshAuth.SshPasswordPrompt.disabledLayer,
         SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
       );
+
       yield* Effect.gen(function* () {
         const manager = yield* SshTunnel.SshEnvironmentManager;
+
         const ensure = yield* Effect.forkChild(
           Effect.result(
             manager.ensureEnvironment({
@@ -1008,14 +1117,17 @@ describe("ssh tunnel scripts", () => {
             }),
           ),
         );
+
         yield* Deferred.await(tunnelSpawned);
         yield* TestClock.adjust(Duration.minutes(2));
         const result = yield* Fiber.join(ensure);
         assert.isTrue(Result.isFailure(result));
+
         if (Result.isFailure(result)) {
           assert.instanceOf(result.failure, SshReadinessError);
           assert.include(result.failure.message, "SSH connection to devbox did not come up");
         }
+
         assert.isTrue(tunnelKilled);
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
@@ -1049,6 +1161,7 @@ describe("ssh tunnel scripts", () => {
   ])("$name", ({ stderr, expectedPromptAttempts }) =>
     Effect.gen(function* () {
       const promptAttempts: Array<number> = [];
+
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.succeed(
           commandArgs(command).includes("-G")
@@ -1060,6 +1173,7 @@ describe("ssh tunnel scripts", () => {
               },
         ),
       );
+
       const layer = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -1073,14 +1187,17 @@ describe("ssh tunnel scripts", () => {
             request: (request) =>
               Effect.sync(() => {
                 promptAttempts.push(request.attempt);
+
                 return null;
               }),
           }),
         ),
         SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
       );
+
       yield* Effect.gen(function* () {
         const manager = yield* SshTunnel.SshEnvironmentManager;
+
         const result = yield* Effect.result(
           manager.ensureEnvironment({
             alias: "devbox",
@@ -1089,11 +1206,14 @@ describe("ssh tunnel scripts", () => {
             port: null,
           }),
         );
+
         assert.isTrue(Result.isFailure(result));
         assert.deepEqual(promptAttempts, expectedPromptAttempts);
+
         if (Result.isFailure(result)) {
           if (expectedPromptAttempts.length === 0) {
             assert.instanceOf(result.failure, SshCommandError);
+
             if (isSshCommandError(result.failure)) {
               assert.equal(result.failure.stderr, stderr);
             }
@@ -1112,27 +1232,34 @@ describe("ssh tunnel scripts", () => {
         const shutdownStarted = yield* Deferred.make<void>();
         const finishShutdown = yield* Deferred.make<void>();
         const reconnectsStarted = yield* Deferred.make<void>();
+
         const pauseShutdown = Deferred.succeed(shutdownStarted, undefined).pipe(
           Effect.andThen(Deferred.await(finishShutdown)),
         );
+
         let resolutions = 0;
         let launches = 0;
         let tunnels = 0;
         let stops = 0;
         let remoteRunning = false;
         const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             const args = commandArgs(command);
             const isTarget = args.includes(target.alias);
+
             if (args.includes("-G")) {
               if (isTarget && ++resolutions === 4) {
                 yield* Deferred.succeed(reconnectsStarted, undefined);
               }
+
               return makeSuccessfulProcess("");
             }
+
             if (args.includes("-N")) {
               const tunnel = makeRunningProcess(() => undefined);
+
               if (isTarget && ++tunnels === 1 && stalledStep === "local tunnel") {
                 return {
                   ...tunnel,
@@ -1140,24 +1267,31 @@ describe("ssh tunnel scripts", () => {
                     pauseShutdown.pipe(Effect.andThen(tunnel.kill(options))),
                 };
               }
+
               return tunnel;
             }
+
             if (args.includes("-c")) {
               if (isTarget) {
                 launches += 1;
                 remoteRunning = true;
               }
+
               return makeSuccessfulProcess('{"remotePort":3773}\n');
             }
+
             const stop = makeSuccessfulProcess('{"stopped":true}\n');
+
             if (!isTarget) return stop;
             const pause = ++stops === 1 && stalledStep === "remote server";
+
             return {
               ...stop,
               exitCode: (pause ? pauseShutdown : Effect.void).pipe(
                 Effect.andThen(
                   Effect.sync(() => {
                     remoteRunning = false;
+
                     return ChildProcessSpawner.ExitCode(0);
                   }),
                 ),
@@ -1165,6 +1299,7 @@ describe("ssh tunnel scripts", () => {
             };
           }),
         );
+
         const layer = Layer.mergeAll(
           NodeServices.layer,
           NodeCrypto.layer,
@@ -1174,6 +1309,7 @@ describe("ssh tunnel scripts", () => {
           SshAuth.SshPasswordPrompt.disabledLayer,
           SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
         );
+
         yield* Effect.gen(function* () {
           const manager = yield* SshTunnel.SshEnvironmentManager;
           yield* manager.ensureEnvironment(target);
@@ -1217,39 +1353,49 @@ describe("ssh tunnel scripts", () => {
       const denied = "julius@devbox: Permission denied (publickey,keyboard-interactive).\n";
       const openedForwards: Array<string | undefined> = [];
       const cancelledForwards: Array<string | undefined> = [];
+
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.sync(() => {
           const args = commandArgs(command);
           const forward = args.includes("-L") ? args[args.indexOf("-L") + 1] : undefined;
           const muxCommand = args.includes("-O") ? args[args.indexOf("-O") + 1] : undefined;
+
           const failed = (stderr: string) => ({
             ...makeSuccessfulProcess(""),
             exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
             stderr: Stream.make(new TextEncoder().encode(stderr)),
           });
+
           if (args.includes("-G")) {
             return makeSuccessfulProcess("hostname devbox\ncontrolpath /tmp/t3-cm\n");
           }
+
           if (muxCommand === "check") {
             return masterLive
               ? makeSuccessfulProcess("")
               : failed("Control socket connect: ENOENT\n");
           }
+
           if (muxCommand === "cancel") {
             cancelledForwards.push(forward);
+
             return makeSuccessfulProcess("");
           }
+
           if (forward !== undefined) {
             // Only the signed-in master can pass the host's one-time-code prompt.
             if (!masterLive || args.includes("ControlPath=none")) return failed(denied);
             openedForwards.push(forward);
+
             return muxCommand === "forward"
               ? makeSuccessfulProcess("")
               : makeRunningProcess(() => undefined);
           }
+
           return makeSuccessfulProcess('{"remotePort":3773}\n');
         }),
       );
+
       const layer = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -1264,19 +1410,25 @@ describe("ssh tunnel scripts", () => {
         SshAuth.SshPasswordPrompt.disabledLayer,
         SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
       );
+
       const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
       yield* Effect.gen(function* () {
         const manager = yield* SshTunnel.SshEnvironmentManager;
         const result = yield* Effect.result(manager.ensureEnvironment(target));
+
         if (!masterLive) {
           assert.isTrue(Result.isFailure(result));
+
           if (Result.isFailure(result)) {
             assert.instanceOf(result.failure, SshCommandError);
             assert.include(result.failure.message, "Permission denied");
           }
+
           assert.deepEqual(openedForwards, []);
+
           return;
         }
+
         assert.equal(Result.isFailure(result) ? result.failure.message : "connected", "connected");
         assert.lengthOf(openedForwards, 1);
         yield* manager.disconnectEnvironment(target);
@@ -1319,6 +1471,7 @@ child.on("exit", (code) => process.exit(code ?? 1));`,
         const launchLock = path.join(home, ".t3", "ssh-launch", ".launch.lock");
         yield* fs.makeDirectory(path.dirname(launchLock), { recursive: true });
         yield* fs.writeFileString(launchLock, "999999999\n");
+
         const targets = [
           { alias: "devbox", hostname: "devbox", username: null, port: null },
           { alias: "devbox-tailnet", hostname: "devbox-tailnet", username: null, port: null },
@@ -1336,6 +1489,7 @@ child.on("exit", (code) => process.exit(code ?? 1));`,
         const ownerPid = Number(
           yield* fs.readFileString(path.join(home, ".t3", "userdata", "server.lock")),
         );
+
         assert.sameMembers(
           launches.map((launch) => launch.remoteServerKind),
           ["managed", "external"],
@@ -1344,18 +1498,22 @@ child.on("exit", (code) => process.exit(code ?? 1));`,
         assert.deepEqual((yield* fs.readFileString(serversFile)).trim().split("\n"), [
           String(ownerPid),
         ]);
+
         for (const [index, launch] of launches.entries()) {
           if (launch.remoteServerKind !== "managed") continue;
           const stateKey = yield* remoteStateKey(targets[index]!);
+
           const recordedPid = yield* fs.readFileString(
             path.join(home, ".t3", "ssh-launch", stateKey, "pid"),
           );
+
           assert.equal(
             Number(recordedPid.trim()),
             ownerPid,
             `${targets[index]!.alias} reported a managed server, but its recorded PID is not the server that owns the remote home`,
           );
         }
+
         assert.isFalse(yield* fs.exists(launchLock));
       }).pipe(Effect.scoped),
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
@@ -1393,6 +1551,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
   console.log(port);
 });
 `;
+
   const target = { alias: "devbox", hostname: "devbox", username: null, port: null } as const;
   const staleIds = ["a thread of an unrelated process", "an unrelated process"] as const;
 
@@ -1411,18 +1570,22 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
       const fakeServer = `${root}/fake-t3.cjs`;
       yield* fs.makeDirectory(home, { recursive: true });
       yield* fs.writeFileString(fakeServer, FAKE_SERVER);
+
       // Runs the remote command locally under the temp HOME. setsid keeps a launched server alive
       // when the command's process group goes away, as sshd would.
       const sshAsLocalShell = ChildProcessSpawner.make((command) => {
-        if (command._tag !== "StandardCommand" || command.command !== "ssh") {
+        if (!Predicate.isTagged(command, "StandardCommand") || command.command !== "ssh") {
           return realSpawner.spawn(command);
         }
+
         if (command.args.includes("-G")) return Effect.succeed(makeSuccessfulProcess(""));
         const stateKey = launchStateKey(command);
+
         const remoteArgs =
           stateKey === undefined
             ? command.args.slice(command.args.indexOf("--") + 2)
             : ["sh", "-s", "--", ...stateKey.split(" ")];
+
         return realSpawner.spawn(
           ChildProcess.make("setsid", ["-w", ...remoteArgs], {
             ...command.options,
@@ -1431,18 +1594,23 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
           }),
         );
       });
+
       const holder = yield* realSpawner.spawn(ChildProcess.make("node", [fakeServer]));
+
       const holderPort = Number(
         Option.getOrThrow(
           yield* holder.stdout.pipe(Stream.decodeText(), Stream.splitLines, Stream.runHead),
         ),
       );
+
       const tid = Number(
         (yield* fs.readDirectory(`/proc/${holder.pid}/task`)).find(
           (task) => task !== `${holder.pid}`,
         ),
       );
+
       assert.isTrue(Number.isInteger(tid));
+
       return {
         fs,
         home,
@@ -1459,12 +1627,15 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
     Effect.gen(function* () {
       const { fs, home, fakeServer, holderPort, sshAsLocalShell, staleId, stateDir } =
         yield* prepare(kind);
+
       const launch = SshTunnel.launchOrReuseRemoteServer(target, undefined, {
         nodeScriptPath: fakeServer,
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell));
+
       const readPid = fs
         .readFileString(`${stateDir}/pid`)
         .pipe(Effect.map((pid) => Number(pid.trim())));
+
       const launchedPids: Array<number> = [];
       yield* Effect.addFinalizer(() =>
         Effect.forEach(launchedPids, (pid) =>
@@ -1491,6 +1662,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
 
       const relaunched = yield* launch;
       const pid = yield* readPid;
+
       if (pid !== staleId) launchedPids.push(pid);
       assert.notEqual(
         relaunched.remotePort,
@@ -1504,6 +1676,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
   it.live("a reconnect names the previous server while it is still shutting down", () =>
     Effect.gen(function* () {
       const { fs, fakeServer, sshAsLocalShell, stateDir } = yield* prepare("an unrelated process");
+
       const launch = SshTunnel.launchOrReuseRemoteServer(target, undefined, {
         nodeScriptPath: fakeServer,
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell));
@@ -1535,9 +1708,11 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
     Effect.gen(function* () {
       const { fs, home, fakeServer, sshAsLocalShell, stateDir } =
         yield* prepare("an unrelated process");
+
       const updatedServer = `${home}/fake-t3-next.cjs`;
       yield* fs.writeFileString(updatedServer, FAKE_SERVER);
       const renamed = { ...target, alias: "devbox-renamed" };
+
       const launch = (
         launchTarget: typeof renamed,
         nodeScriptPath: string,
@@ -1549,9 +1724,11 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
           { nodeScriptPath },
           launcherId,
         ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell));
+
       const runtimePid = fs
         .readFileString(`${home}/.t3/userdata/server-runtime.json`)
         .pipe(Effect.map((runtime) => Number(JSON.parse(runtime).pid)));
+
       const launchedPids: Array<number> = [];
       yield* Effect.addFinalizer(() =>
         Effect.forEach(launchedPids, (pid) =>
@@ -1573,6 +1750,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
         updatedServer,
         "b".repeat(32),
       );
+
       assert.equal(otherDesktop.remoteServerKind, "external");
       assert.isTrue(yield* isRunning(originalPid), "another desktop replaced the server");
 
@@ -1619,6 +1797,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
       Effect.gen(function* () {
         const { fs, home, fakeServer, sshAsLocalShell, stateDir } =
           yield* prepare("an unrelated process");
+
         const launch = (launcherId: string) =>
           SshTunnel.launchOrReuseRemoteServer(
             target,
@@ -1626,6 +1805,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
             { nodeScriptPath: fakeServer },
             launcherId,
           ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell));
+
         const runtimePid = fs
           .readFileString(`${home}/.t3/userdata/server-runtime.json`)
           .pipe(Effect.map((runtime) => Number(JSON.parse(runtime).pid)));
@@ -1659,6 +1839,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
             resolveLauncherId: Effect.succeed("b".repeat(32)),
           }),
         );
+
         yield* Effect.flatMap(SshTunnel.SshEnvironmentManager, (manager) =>
           manager.disconnectEnvironment(target),
         ).pipe(Effect.provide(layer));
@@ -1675,6 +1856,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
       yield* fs.makeDirectory(stateDir, { recursive: true });
       yield* fs.writeFileString(`${stateDir}/pid`, `${staleId}\n`);
       yield* fs.writeFileString(`${stateDir}/managed`, "managed\n");
+
       const layer = Layer.mergeAll(
         NodeServices.layer,
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell),
@@ -1702,6 +1884,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
 // whose server writes the default runtime file the way `wino serve` does.
 describe("archive launch script", () => {
   const windowsHost = HostProcess.Platform.defaultValue() === "win32";
+
   const FAKE_T3 = `const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
@@ -1777,6 +1960,7 @@ const canBind = (port) =>
   const isAlive = (pid: number) => {
     try {
       process.kill(pid, 0);
+
       return true;
     } catch {
       return false;
@@ -1788,7 +1972,7 @@ const canBind = (port) =>
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       server.close(() =>
-        resume(Effect.succeed(typeof address === "object" && address ? address.port : 0)),
+        resume(Effect.succeed(address !== null && !Predicate.isString(address) ? address.port : 0)),
       );
     });
   });
@@ -1797,12 +1981,15 @@ const canBind = (port) =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const child = yield* spawner.spawn(ChildProcess.make("sh", args, { env: { HOME: home } }));
+
       const collect = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>) =>
         stream.pipe(Stream.decodeText(), Stream.mkString);
+
       const [stdout, stderr, exitCode] = yield* Effect.all(
         [collect(child.stdout), collect(child.stderr), child.exitCode.pipe(Effect.map(Number))],
         { concurrency: "unbounded" },
       );
+
       return { stdout, stderr, exitCode };
     });
 
@@ -1819,6 +2006,7 @@ const canBind = (port) =>
       yield* fs.makeDirectory(stateDir, { recursive: true });
       yield* fs.writeFileString(`${stateDir}/port`, `${yield* freeLoopbackPort}\n`);
       yield* fs.writeFileString(fakeT3, FAKE_T3);
+
       for (const version of versions) {
         const runtimeDir = `${home}/.t3/runtime/versions/${version}`;
         yield* fs.makeDirectory(runtimeDir, { recursive: true });
@@ -1830,12 +2018,20 @@ const canBind = (port) =>
         yield* fs.chmod(`${runtimeDir}/wino`, 0o755);
         yield* fs.writeFileString(`${runtimeDir}/.install-complete`, `${version}\n`);
       }
+
       const readManagedPid = fs
         .readFileString(`${stateDir}/pid`)
         .pipe(Effect.map((pid) => Number(pid.trim())));
-      const readServerVersion = fs
-        .readFileString(`${home}/.t3/userdata/server-runtime.json`)
-        .pipe(Effect.map((raw) => (JSON.parse(raw) as { serverVersion: string }).serverVersion));
+
+      const decodeServerRuntime = Schema.decodeUnknownEffect(
+        Schema.fromJsonString(Schema.Struct({ serverVersion: Schema.String })),
+      );
+
+      const readServerVersion = fs.readFileString(`${home}/.t3/userdata/server-runtime.json`).pipe(
+        Effect.flatMap(decodeServerRuntime),
+        Effect.map((runtime) => runtime.serverVersion),
+      );
+
       // Launched servers outlive the script, so stop each PID it recorded.
       const launchedPids = new Set<number>();
       yield* Effect.addFinalizer(() =>
@@ -1849,6 +2045,7 @@ const canBind = (port) =>
           }),
         ),
       );
+
       const connect = (archiveVersion: string) =>
         Effect.gen(function* () {
           const launch = `${root}/launch-${archiveVersion}.sh`;
@@ -1857,8 +2054,10 @@ const canBind = (port) =>
           assert.equal(result.exitCode, 0, result.stderr);
           const pid = yield* readManagedPid;
           launchedPids.add(pid);
+
           return pid;
         });
+
       return { connect, readManagedPid, readServerVersion };
     });
 
@@ -1920,11 +2119,13 @@ describe("SSH launch during desktop update", () => {
   it.effect("archive launcher reuses the replacement without host Node", () =>
     Effect.gen(function* () {
       const script = yield* captureLauncherFor({ archiveVersion: "1.2.3" });
+
       const result = runLauncher(script, {
         archive: true,
         marker: { startedAt: 0, expiresAt: 60_000 },
         readyAt: 2_000,
       });
+
       assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
       assert.equal(result.now, 2_000);
       assert.isFalse(result.events.some((event) => event.startsWith("start ")));
@@ -1939,6 +2140,7 @@ describe("SSH launch during desktop update", () => {
           marker: { startedAt: 0, expiresAt: 60_000 },
           recordedKind,
         });
+
         assert.deepEqual(result.output, { remotePort: 5999, serverKind: recordedKind });
         assert.equal(result.now, 0);
         assert.isFalse(result.events.some((event) => event.startsWith("kill ")));
@@ -1965,6 +2167,7 @@ describe("SSH launch during desktop update", () => {
         marker: { startedAt: 0, expiresAt: 60_000 },
         clockJump: -30_000,
       });
+
       assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
       assert.isBelow(result.events.filter((event) => event.startsWith("runtime ")).length, 62);
     }),
@@ -1977,6 +2180,7 @@ describe("SSH launch during desktop update", () => {
         readyAt: 8_000,
         clearMarkerOnReady: true,
       });
+
       assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
       assert.equal(result.now, 8_000);
       assert.isFalse(result.markerExists);
@@ -1991,6 +2195,7 @@ describe("SSH launch during desktop update", () => {
         marker: { startedAt: 0, expiresAt: 60_000 },
         publishAfterFirstRuntimeRead: true,
       });
+
       assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
       assert.equal(result.now, 0);
       assert.isFalse(result.events.some((event) => event.startsWith("start ")));
@@ -2003,6 +2208,7 @@ describe("SSH launch during desktop update", () => {
         marker: { startedAt: 0, expiresAt: 60_000 },
         readyAt: 8_000,
       });
+
       assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
       assert.equal(result.now, 8_000);
       assert.isFalse(result.events.some((event) => event.startsWith("start ")));
@@ -2017,6 +2223,7 @@ describe("SSH launch during desktop update", () => {
         initialPort: 3773,
         readyAt: 3_000,
       });
+
       assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
       assert.equal(result.now, 3_000);
       assert.isFalse(result.events.some((event) => event.startsWith("start ")));
@@ -2028,6 +2235,7 @@ describe("SSH launch during desktop update", () => {
       const result = runLauncher(yield* captureLauncher, {
         marker: { startedAt: 0, expiresAt: 60_000 },
       });
+
       assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
       assert.isAtLeast(result.now, 60_000);
       assert.isAtMost(result.now, 61_000);
@@ -2043,6 +2251,7 @@ describe("SSH launch during desktop update", () => {
         const script = yield* archive
           ? captureLauncherFor({ archiveVersion: "1.2.3" })
           : captureLauncher;
+
         const result = runLauncher(script, { archive, serviceServing: true, readyAt: 5_000 });
         assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
         assert.equal(result.now, 5_000);
@@ -2056,6 +2265,7 @@ describe("SSH launch during desktop update", () => {
         serviceServing: true,
         allowFailure: true,
       });
+
       assert.equal(result.status, 1);
       assert.include(result.stderr, "no second server was started");
       assert.equal(result.now, 60_000);

@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import type * as Types from "effect/Types";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -83,11 +84,14 @@ const hasValidProviderCatalogReferences = (
 ): boolean =>
   Object.values(manifest.providers ?? {}).every((catalog) => {
     const slugs = new Set<string>();
+
     const modelsAreValid = catalog.models.every((model) => {
       if (slugs.has(model.slug)) return false;
       slugs.add(model.slug);
+
       return model.profile === undefined || catalog.profiles[model.profile] !== undefined;
     });
+
     return (
       modelsAreValid && (catalog.defaults?.chat === undefined || slugs.has(catalog.defaults.chat))
     );
@@ -103,6 +107,7 @@ const ModelManifestSchema = ModelManifestEnvelopeSchema.pipe(
     }),
   ),
 );
+
 export type ModelManifestData = typeof ModelManifestSchema.Type;
 
 const decodeManifest = Schema.decodeUnknownEffect(ModelManifestSchema);
@@ -122,6 +127,7 @@ export const providerCompatibility = (
 function manifestUpdatedAtMs(manifest: ModelManifestData): number {
   if (manifest.updatedAt === undefined) return 0;
   const parsed = Date.parse(manifest.updatedAt);
+
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
@@ -131,35 +137,44 @@ export function resolveProviderCatalog(
   nowMs = DateTime.toEpochMillis(DateTime.nowUnsafe()),
 ): ModelCatalog.ProviderCatalog | null {
   const catalog = manifest.providers?.[driverKind];
+
   if (!catalog) return null;
 
   const seen = new Set<string>();
   const models: Array<ModelCatalog.ProviderCatalogModel> = [];
+
   for (const entry of catalog.models) {
     if (seen.has(entry.slug)) return null;
     seen.add(entry.slug);
 
     const profile = entry.profile ? catalog.profiles[entry.profile] : undefined;
+
     if (entry.profile && !profile) return null;
 
     const releasedAtMs = entry.releasedAt === undefined ? NaN : Date.parse(entry.releasedAt);
+
     const showNewBadge =
       entry.status === "current" &&
       nowMs >= releasedAtMs &&
       nowMs - releasedAtMs < MODEL_NEW_BADGE_DURATION_MS;
 
-    models.push({
+    const model: Types.Mutable<ModelCatalog.ProviderCatalogModel> = {
       slug: entry.slug,
       name: entry.name,
-      ...(entry.shortName ? { shortName: entry.shortName } : {}),
-      ...(entry.subProvider ? { subProvider: entry.subProvider } : {}),
-      ...(entry.aliases ? { aliases: entry.aliases } : {}),
-      ...(showNewBadge ? { badge: "new" as const } : {}),
       status: entry.status,
       capabilities: profile?.capabilities ?? null,
       adapter: entry.adapter,
       profileAdapter: profile?.adapter,
-    });
+    };
+
+    if (entry.shortName) model.shortName = entry.shortName;
+
+    if (entry.subProvider) model.subProvider = entry.subProvider;
+
+    if (entry.aliases) model.aliases = entry.aliases;
+
+    if (showNewBadge) model.badge = "new";
+    models.push(model);
   }
 
   if (catalog.defaults?.chat !== undefined && !seen.has(catalog.defaults.chat)) return null;
@@ -171,16 +186,10 @@ const ManifestCacheFile = Schema.Struct({
   fetchedAtMs: Schema.Number,
   manifest: ModelManifestSchema,
 });
-const decodeManifestCache = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    ManifestCacheFile as unknown as Schema.Codec<typeof ManifestCacheFile.Type>,
-  ),
-);
-export const encodeManifestCache = Schema.encodeEffect(
-  Schema.fromJsonString(
-    ManifestCacheFile as unknown as Schema.Codec<typeof ManifestCacheFile.Type>,
-  ),
-);
+
+const decodeManifestCache = Schema.decodeUnknownEffect(Schema.fromJsonString(ManifestCacheFile));
+
+export const encodeManifestCache = Schema.encodeEffect(Schema.fromJsonString(ManifestCacheFile));
 
 export class ModelManifest extends Context.Service<
   ModelManifest,
@@ -227,10 +236,13 @@ export const make = Effect.gen(function* () {
         Effect.flatMap((raw) => decodeManifestCache(raw)),
         Effect.catchCause(() => Effect.succeed(null)),
       );
+
       if (fromDisk === null) return;
+
       if (manifestUpdatedAtMs(BUNDLED_MODEL_MANIFEST) > manifestUpdatedAtMs(fromDisk.manifest)) {
         return;
       }
+
       manifest = fromDisk.manifest;
       fetchedAtMs = fromDisk.fetchedAtMs;
     }),
@@ -242,18 +254,23 @@ export const make = Effect.gen(function* () {
   ) {
     yield* ensureDiskCacheLoaded;
     const now = yield* Clock.currentTimeMillis;
+
     // Expire future timestamps after clock rollback; disk caches cross restarts, ruling out monotonic time.
     const isWithin = (sinceMs: number | null, windowMs: number) =>
       sinceMs !== null && now >= sinceMs && now - sinceMs < windowMs;
+
     if (!force && isWithin(fetchedAtMs, ttlMs)) return manifest;
+
     if (!force && isWithin(lastAttemptMs, MANIFEST_RETRY_MS)) return manifest;
 
     const settings = yield* settingsService.getSettings.pipe(
       Effect.catchCause(() => Effect.succeed(null)),
     );
+
     if (settings !== null && !settings.enableProviderUpdateChecks) return manifest;
 
     lastAttemptMs = now;
+
     const fetched = yield* httpClient.get(MODEL_MANIFEST_URL).pipe(
       Effect.flatMap(HttpClientResponse.filterStatusOk),
       Effect.flatMap((response) => response.json),
@@ -261,6 +278,7 @@ export const make = Effect.gen(function* () {
       Effect.timeout(FETCH_TIMEOUT_MS),
       Effect.catchCause(() => Effect.succeed(null)),
     );
+
     // Reject stale CDN edits just like stale disk caches to preserve bundled version gates.
     if (fetched === null || manifestUpdatedAtMs(fetched) < manifestUpdatedAtMs(manifest)) {
       return manifest;
@@ -274,6 +292,7 @@ export const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
       Effect.ignoreCause,
     );
+
     return manifest;
   });
 
@@ -298,10 +317,12 @@ export const layerModelCatalog = Layer.effect(
   ModelCatalog.ModelCatalog,
   Effect.gen(function* () {
     const manifest = yield* ModelManifest;
+
     return ModelCatalog.ModelCatalog.of({
       current: Effect.fn("ModelCatalog.current")(function* (driverKind: ProviderDriverKind) {
         const data = yield* manifest.current;
         const nowMs = yield* Clock.currentTimeMillis;
+
         return resolveProviderCatalog(data, driverKind, nowMs) ?? undefined;
       }),
       bundled: (driverKind) =>

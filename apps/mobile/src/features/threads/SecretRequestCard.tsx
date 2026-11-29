@@ -12,6 +12,7 @@ import {
   type SecretRequestReply,
   type SecretRequestSource,
 } from "@t3tools/client-runtime/secret-request";
+import { AsyncResult } from "effect/reactivity";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -49,8 +50,10 @@ export function SecretRequestCard(props: {
 }) {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;
+
   if (item.type !== "secret_request") return null;
   const display = secretRequestDisplay(item, visibility, m);
+
   if (display.kind === "pending") {
     return (
       <PendingSecretRequestForm
@@ -60,12 +63,14 @@ export function SecretRequestCard(props: {
       />
     );
   }
+
   const icon: AppSymbolName =
     display.kind === "pending-elsewhere"
       ? LOCK_SYMBOL
       : display.outcome === "saved"
         ? "checkmark"
         : "minus";
+
   return (
     <View className="mb-3 min-h-9 flex-row items-center gap-2 px-1">
       <SymbolView name={icon} size={13} tintColor={props.iconColor} type="monochrome" />
@@ -84,22 +89,26 @@ function PendingSecretRequestForm(props: {
   const gt = useGT();
   const m = useMessages();
   const { item } = props;
+
   const answer = useAtomCommand(serverEnvironment.answerSecretRequest, {
     label: "answer secret request",
     // The failure cause holds the request; keep it out of the console.
     reportFailure: false,
     reportDefect: false,
   });
+
   const inputs = secretRequestInputs(item, m);
   const multiple = item.fields !== undefined;
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   // The server accepts a reference answer only with this scope; without it the card is typed.
   const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
+
   // A reference answers one value, so a card with fields is always typed.
   const sources =
     multiple || !canUseReferences
       ? NO_SOURCES
       : secretRequestSources(config, config?.settings.secretProviders ?? {}, m);
+
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
@@ -112,6 +121,7 @@ function PendingSecretRequestForm(props: {
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);
+
     if (input === null || inFlight.current) return;
     inFlight.current = true;
     setSubmitting(true);
@@ -120,19 +130,25 @@ function PendingSecretRequestForm(props: {
     // password, so the card is emptied before it closes; a failed answer puts the values back.
     const typed = reply.type === "save" ? reply.values : values;
     setValues({});
+
     const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
       inFlight.current = false;
       setSubmitting(false);
     });
-    if (result._tag === "Success") {
+
+    if (AsyncResult.isSuccess(result)) {
       setReference("");
+
       return;
     }
+
     setValues(typed);
+
     if (!isAtomCommandInterrupted(result)) {
       setError(secretRequestFailureMessage(squashAtomCommandFailure(result), m));
     }
   };
+
   const save = (typed: Readonly<Record<string, string>>) => {
     if (source === null) {
       void send({ type: "save", values: typed });
@@ -142,10 +158,12 @@ function PendingSecretRequestForm(props: {
       void send({ type: "reference", source, reference });
     }
   };
+
   const canSave =
     source === null
       ? secretRequestAnswerInput(item, { type: "save", values }) !== null
       : reference.trim().length > 0;
+
   const link = secretRequestLink(item);
 
   return (
@@ -204,6 +222,7 @@ function PendingSecretRequestForm(props: {
       {source === null ? (
         inputs.map((input, index) => {
           const last = index === inputs.length - 1;
+
           const field = (
             <SecretTextInput
               key={input.key}
@@ -225,6 +244,7 @@ function PendingSecretRequestForm(props: {
               }
             />
           );
+
           return multiple ? (
             <View key={input.key} className="gap-1.5">
               <Text className="font-t3-medium text-sm text-foreground-muted">{input.label}</Text>

@@ -23,6 +23,7 @@ export function issueTrackerSecretName(
   accountId: IssueTrackerAccountId | null = null,
 ): string {
   const kind = Buffer.from(tracker, "utf8").toString("base64url");
+
   return accountId === null
     ? `issue-tracker-${kind}-token`
     : `issue-tracker-${kind}-account-${accountId}-token`;
@@ -31,6 +32,7 @@ export function issueTrackerSecretName(
 const StoredCredential = Schema.fromJsonString(
   Schema.Struct({ token: Schema.String, fields: Schema.Record(Schema.String, Schema.String) }),
 );
+
 const decodeStored = Schema.decodeUnknownOption(StoredCredential);
 const encodeStored = Schema.encodeSync(StoredCredential);
 const decoder = new TextDecoder();
@@ -48,11 +50,13 @@ export function encodeIssueTrackerCredential(credential: IssueTrackerCredential)
 
 export function decodeIssueTrackerCredential(bytes: Uint8Array): IssueTrackerCredential {
   const text = decoder.decode(bytes);
+
   return Option.getOrElse(decodeStored(text), () => ({ token: text, fields: {} }));
 }
 
 const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
+
   return IssueTrackerHost.IssueTrackerHost.of({
     credentials: {
       get: (tracker) =>

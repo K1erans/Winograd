@@ -7,10 +7,12 @@ import {
   type VcsListRefsInput,
   type VcsListRefsResult,
   type VcsStatusResult,
+  type VcsStatusStreamEvent,
   type ServerConfig,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -49,6 +51,15 @@ import {
   invalidateVcsRefs,
   vcsRefsCacheStateAtom,
 } from "./vcsRefInvalidation.ts";
+
+type FakeRpcMethods = {
+  readonly [Method in keyof WsRpcProtocolClient]?: (...args: never) => object;
+};
+
+// SAFETY: each test stubs only the RPC methods the code under test calls on this client.
+const fakeRpcClient = (methods: FakeRpcMethods) => methods as WsRpcProtocolClient;
+
+const StatusEvent = Data.taggedEnum<VcsStatusStreamEvent>();
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -133,30 +144,36 @@ describe("branch subscriptions", () => {
       Effect.gen(function* () {
         const released = yield* Queue.unbounded<string>();
         let subscriptions = 0;
+
         const clientFor = (refName: string, branchSupported: boolean) =>
-          ({
+          fakeRpcClient({
             [branchSupported ? WS_METHODS.subscribeVcsBranch : WS_METHODS.subscribeVcsStatus]:
               () => {
                 subscriptions += 1;
+
                 return Stream.concat(
                   Stream.make(
                     branchSupported
                       ? { refName, isRepo: true }
-                      : { _tag: "snapshot", local: status({ refName }), remote: null },
+                      : StatusEvent.snapshot({ local: status({ refName }), remote: null }),
                   ),
                   Stream.never,
                 ).pipe(Stream.ensuring(Queue.offer(released, refName)));
               },
-          }) as unknown as WsRpcProtocolClient;
+          });
+
         const branchSession = (refName: string, branchSupported: boolean): RpcSession => ({
           ...session(clientFor(refName, branchSupported)),
+          // SAFETY: the code under test reads only the config fields set here.
           initialConfig: Effect.succeed({
             environment: { capabilities: branchSupported ? { vcsBranchStatus: true } : {} },
           } as ServerConfig),
         });
+
         const activeSession = yield* SubscriptionRef.make(
           Option.some(branchSession("main", supported)),
         );
+
         const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
           target: TARGET,
           state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
@@ -166,28 +183,38 @@ describe("branch subscriptions", () => {
           disconnect: Effect.void,
           retryNow: Effect.void,
         });
+
+        // SAFETY: registry fake implementing only the methods the code under test calls.
         const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
           followStream: (_environmentId, stream) =>
             Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
         const runtime = Atom.runtime(
           Layer.merge(
             Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
             Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
           ),
         );
+
         const atoms = createVcsEnvironmentAtoms(runtime);
+
         const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
           Effect.sync(() => value.dispose()),
         );
+
         const target = { environmentId: TARGET.environmentId, input: { cwd: "/repo" } };
+
         const first = yield* Stream.toPull(
           AtomRegistry.toStreamResult(registry, atoms.branch(target)),
         );
+
         expect(yield* first).toEqual([{ refName: "main", isRepo: true }]);
+
         const second = yield* Stream.toPull(
           AtomRegistry.toStreamResult(registry, atoms.branch(target)),
         );
+
         expect(yield* second).toEqual([{ refName: "main", isRepo: true }]);
         expect(subscriptions).toBe(1);
         yield* SubscriptionRef.set(
@@ -206,9 +233,11 @@ describe("branch subscriptions", () => {
 describe("cached VCS refs", () => {
   it("invalidates all ref streams in the mutated environment", () => {
     const registry = AtomRegistry.make();
+
     const environment = {
       environmentId: TARGET.environmentId,
     };
+
     const otherEnvironment = {
       environmentId: EnvironmentId.make("environment-2"),
     };
@@ -238,13 +267,16 @@ describe("cached VCS refs", () => {
   it.effect("bypasses the server ref snapshot when a mounted list is invalidated", () =>
     Effect.gen(function* () {
       const requests = yield* Queue.unbounded<VcsListRefsInput>();
-      const client = {
+
+      const client = fakeRpcClient({
         [WS_METHODS.vcsListRefs]: (input: VcsListRefsInput) =>
           Effect.sync(() => {
             Queue.offerUnsafe(requests, input);
+
             return LIVE_REFS;
           }),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
@@ -254,23 +286,30 @@ describe("cached VCS refs", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
       const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
         _environmentId,
         stream,
       ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+
+      // SAFETY: registry fake implementing only the methods the code under test calls.
       const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
         followStream,
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
       const runtime = Atom.runtime(
         Layer.merge(
           Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
           Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
         ),
       );
+
       const atoms = createVcsEnvironmentAtoms(runtime);
+
       const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
         Effect.sync(() => registry.dispose()),
       );
+
       yield* Effect.acquireRelease(
         Effect.sync(() =>
           registry.mount(
@@ -330,9 +369,11 @@ describe("cached VCS refs", () => {
       const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
         Effect.sync(() => registry.dispose()),
       );
+
       const saved = yield* Ref.make<ReadonlyArray<VcsListRefsResult>>([]);
       const clears = yield* Ref.make(0);
       const revisionsObservedDuringClear = yield* Ref.make<ReadonlyArray<number>>([]);
+
       const cache = cacheWithRefs(Option.none(), {
         saveVcsRefs: (_environmentId, _cwd, refs) =>
           Ref.update(saved, (current) => [...current, refs]),
@@ -385,17 +426,20 @@ describe("cached VCS refs", () => {
   it.effect("invalidates persisted refs when ref-affecting commands settle", () =>
     Effect.gen(function* () {
       const refsDigest = yield* Ref.make("refs-a");
+
       const expectedError = new EnvironmentRpcUnavailableError({
         environmentId: TARGET.environmentId,
         message: "pull failed after fetching refs",
       });
-      const client = {
+
+      const client = fakeRpcClient({
         [WS_METHODS.vcsPull]: () => Effect.fail(expectedError),
         [WS_METHODS.vcsRefreshStatus]: () =>
           Ref.get(refsDigest).pipe(Effect.map((digest) => ({ refsDigest: digest }))),
         [WS_METHODS.gitPreparePullRequestThread]: () =>
           Effect.succeed({ branch: "feature/pr", worktreePath: null }),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
@@ -405,14 +449,19 @@ describe("cached VCS refs", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
       const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (
         _environmentId,
         effect,
       ) => Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+
+      // SAFETY: registry fake implementing only the methods the code under test calls.
       const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
         run,
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+
       const clears = yield* Ref.make(0);
+
       const runtime = Atom.runtime(
         Layer.merge(
           Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
@@ -424,7 +473,9 @@ describe("cached VCS refs", () => {
           ),
         ),
       );
+
       const atoms = createVcsEnvironmentAtoms(runtime);
+
       const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
         Effect.sync(() => registry.dispose()),
       );
@@ -455,6 +506,7 @@ describe("cached VCS refs", () => {
         environmentId: TARGET.environmentId,
         input: { cwd: "/repo" },
       });
+
       yield* refreshStatus;
       expect(yield* Ref.get(clears)).toBe(2);
       expect(registry.get(vcsRefsCacheStateAtom(TARGET)).revision).toBe(2);
@@ -488,7 +540,8 @@ describe("cached VCS refs", () => {
     Effect.gen(function* () {
       const refreshStarted = yield* Deferred.make<void>();
       const releaseRefresh = yield* Deferred.make<void>();
-      const client = {
+
+      const client = fakeRpcClient({
         [WS_METHODS.vcsRefreshStatus]: (input: { cwd: string; localOnly?: boolean }) =>
           Deferred.succeed(refreshStarted, undefined).pipe(
             Effect.tap(() => Effect.sync(() => expect(input.localOnly).toBe(true))),
@@ -496,7 +549,8 @@ describe("cached VCS refs", () => {
             Effect.as({}),
           ),
         [WS_METHODS.vcsSwitchRef]: () => Effect.succeed({ refName: "feature" }),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
@@ -506,32 +560,40 @@ describe("cached VCS refs", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
       const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (
         _environmentId,
         effect,
       ) => Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+
       const runtime = Atom.runtime(
         Layer.merge(
           Layer.succeed(
             EnvironmentRegistry.EnvironmentRegistry,
+            // SAFETY: registry fake implementing only the methods the code under test calls.
             EnvironmentRegistry.EnvironmentRegistry.of({
               run,
-            } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+            } as EnvironmentRegistry.EnvironmentRegistry["Service"]),
           ),
           Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
         ),
       );
+
       const atoms = createVcsEnvironmentAtoms(runtime);
+
       const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
         Effect.sync(() => registry.dispose()),
       );
+
       const target = { environmentId: TARGET.environmentId, input: { cwd: "/repo" } };
 
       const refresh = yield* Effect.forkChild(
         Effect.exit(atoms.refreshLocalStatusForPicker.run(registry, target)),
         { startImmediately: true },
       );
+
       yield* Deferred.await(refreshStarted);
+
       const checkout = yield* Effect.exit(
         atoms.switchRef.run(registry, {
           ...target,
@@ -550,9 +612,11 @@ describe("cached VCS refs", () => {
       const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
         Effect.sync(() => registry.dispose()),
       );
+
       const persisted = yield* Ref.make<Option.Option<VcsListRefsResult>>(Option.some(CACHED_REFS));
       const loads = yield* Ref.make(0);
       const clearAttempts = yield* Ref.make(0);
+
       const cache = cacheWithRefs(Option.none(), {
         loadVcsRefs: () =>
           Ref.update(loads, (count) => count + 1).pipe(Effect.andThen(Ref.get(persisted))),
@@ -592,6 +656,7 @@ describe("cached VCS refs", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
       const refs = yield* Stream.unwrap(
         makeCachedVcsRefsChanges(
           { cwd: "/repo", limit: 100 },
@@ -653,6 +718,7 @@ describe("cached VCS refs", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
       const refs = yield* Stream.unwrap(
         makeCachedVcsRefsChanges({ cwd: "/repo", limit: 100 }).pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
@@ -672,6 +738,7 @@ describe("cached VCS refs", () => {
       const logs: unknown[] = [];
       const logger = Logger.make(({ message }) => logs.push(message));
       const liveSession = yield* SubscriptionRef.make(Option.none<RpcSession>());
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
@@ -681,6 +748,7 @@ describe("cached VCS refs", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
       const refs = yield* Stream.unwrap(
         makeCachedVcsRefsChanges({ cwd: "/repo", limit: 100 }).pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
@@ -699,9 +767,10 @@ describe("cached VCS refs", () => {
       yield* TestClock.adjust("1 minute");
       expect(logs).toEqual([]);
 
-      const client = {
+      const client = fakeRpcClient({
         [WS_METHODS.vcsListRefs]: () => Effect.succeed(LIVE_REFS),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       yield* SubscriptionRef.set(liveSession, Option.some(session(client)));
       expect(yield* Fiber.join(refs)).toEqual([CACHED_REFS, LIVE_REFS]);
       expect(logs).toEqual([]);
@@ -714,7 +783,8 @@ describe("cached VCS refs", () => {
       const interrupted = yield* Deferred.make<void>();
       const calls = yield* Ref.make(0);
       const interruptions = yield* Ref.make(0);
-      const client = {
+
+      const client = fakeRpcClient({
         [WS_METHODS.vcsListRefs]: () =>
           Ref.updateAndGet(calls, (count) => count + 1).pipe(
             Effect.flatMap((count) =>
@@ -730,8 +800,10 @@ describe("cached VCS refs", () => {
                 : Effect.succeed(LIVE_REFS),
             ),
           ),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const liveSession = yield* SubscriptionRef.make(Option.some(session(client)));
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
@@ -765,6 +837,7 @@ describe("cached VCS refs", () => {
       const calls = yield* Ref.make(0);
       const warnings = yield* Queue.unbounded<unknown>();
       const logger = Logger.make(({ message }) => Queue.offerUnsafe(warnings, message));
+
       const failure = new VcsProcessExitError({
         operation: "listRefs",
         command: "git",
@@ -772,15 +845,18 @@ describe("cached VCS refs", () => {
         exitCode: 128,
         detail: "Could not read refs.",
       });
-      const client = {
+
+      const client = fakeRpcClient({
         [WS_METHODS.vcsListRefs]: () =>
           Ref.updateAndGet(calls, (count) => count + 1).pipe(
             Effect.flatMap((count) =>
               count < 3 ? Effect.fail(failure) : Effect.succeed(LIVE_REFS),
             ),
           ),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const liveSession = yield* SubscriptionRef.make(Option.some(session(client)));
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
@@ -790,6 +866,7 @@ describe("cached VCS refs", () => {
         disconnect: Effect.void,
         retryNow: Effect.void,
       } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+
       const refs = yield* Stream.unwrap(
         makeCachedVcsRefsChanges({ cwd: "/repo", limit: 100 }).pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
@@ -824,9 +901,10 @@ describe("cached VCS refs", () => {
 
   it.effect("emits persisted refs before a live refresh", () =>
     Effect.gen(function* () {
-      const client = {
+      const client = fakeRpcClient({
         [WS_METHODS.vcsListRefs]: () => Effect.succeed(LIVE_REFS),
-      } as unknown as WsRpcProtocolClient;
+      });
+
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
@@ -855,6 +933,7 @@ describe("cached VCS refs", () => {
 vi.mock("./session.ts", () => ({
   createEnvironmentSessionAtoms: () => ({ sessionStateAtom: grantedSessions }),
 }));
+
 const grantedSessions = Atom.family((_id: EnvironmentId) =>
   Atom.make(
     AsyncResult.success({

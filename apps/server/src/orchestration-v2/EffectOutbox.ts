@@ -145,6 +145,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     reason: Schema.optional(Schema.String),
   }),
 ]);
+
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
 export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
@@ -178,6 +179,7 @@ export const OrchestrationEffectStatusV2 = Schema.Literals([
   "failed",
   "cancelled",
 ]);
+
 export type OrchestrationEffectStatusV2 = typeof OrchestrationEffectStatusV2.Type;
 
 /** Receipts deduplicate retries, and restart re-enqueues need far less than a week. Retain failed rows to keep deleted-thread worktrees. */
@@ -222,67 +224,66 @@ export class EffectOutboxError extends Schema.TaggedError<EffectOutboxError>()(
 
 const isEffectOutboxError = Schema.is(EffectOutboxError);
 
-export interface EffectOutboxV2Shape {
-  readonly awaitAvailable: Effect.Effect<void>;
-  readonly notifyAvailable: (count?: number) => Effect.Effect<void>;
-  /** Persist rows only. Notify workers after the surrounding transaction commits. */
-  readonly enqueue: (
-    effects: ReadonlyArray<PendingOrchestrationEffectV2>,
-  ) => Effect.Effect<void, EffectOutboxError>;
-  readonly get: (
-    effectId: string,
-  ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
-  readonly listByCommandId: (
-    commandId: CommandId,
-  ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
-  /** A message's first steer effect: it records which runs were queued before the message. */
-  readonly firstSteer: (
-    threadId: ThreadId,
-    messageId: MessageId,
-  ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
-  readonly cancelUnsettled: (input: {
-    readonly threadId: ThreadId;
-    readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
-    readonly reason: string;
-  }) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
-  readonly signalCancellations: (effectIds: ReadonlyArray<string>) => Effect.Effect<void>;
-  readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
-  readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
-  /** Resolves once the effect is neither pending nor running, or right away when it does not exist. */
-  readonly awaitSettled: (effectId: string) => Effect.Effect<void, EffectOutboxError>;
-  readonly reconcileAfterProcessLoss: Effect.Effect<
-    { readonly requeued: number; readonly cancelled: number },
-    EffectOutboxError
-  >;
-  readonly claimNext: (input: {
-    readonly workerId: string;
-    readonly excludeRestartContinuations?: boolean;
-    readonly maxRunningTitleGenerations?: number;
-  }) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
-  readonly nextClaimableAt: (input?: {
-    readonly maxRunningTitleGenerations?: number;
-  }) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
-  readonly succeed: (input: {
-    readonly effectId: string;
-    readonly workerId: string;
-  }) => Effect.Effect<boolean, EffectOutboxError>;
-  readonly retry: (input: {
-    readonly effectId: string;
-    readonly workerId: string;
-    readonly error: string;
-    readonly delayMs: number;
-  }) => Effect.Effect<boolean, EffectOutboxError>;
-  readonly fail: (input: {
-    readonly effectId: string;
-    readonly workerId: string;
-    readonly error: string;
-  }) => Effect.Effect<boolean, EffectOutboxError>;
-  readonly pruneSettled: Effect.Effect<number, EffectOutboxError>;
-}
-
-export class EffectOutboxV2 extends Context.Service<EffectOutboxV2, EffectOutboxV2Shape>()(
-  "wino/orchestration-v2/EffectOutbox/EffectOutboxV2",
-) {}
+export class EffectOutboxV2 extends Context.Service<
+  EffectOutboxV2,
+  {
+    readonly awaitAvailable: Effect.Effect<void>;
+    readonly notifyAvailable: (count?: number) => Effect.Effect<void>;
+    /** Persist rows only. Notify workers after the surrounding transaction commits. */
+    readonly enqueue: (
+      effects: ReadonlyArray<PendingOrchestrationEffectV2>,
+    ) => Effect.Effect<void, EffectOutboxError>;
+    readonly get: (
+      effectId: string,
+    ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
+    readonly listByCommandId: (
+      commandId: CommandId,
+    ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
+    /** A message's first steer effect: it records which runs were queued before the message. */
+    readonly firstSteer: (
+      threadId: ThreadId,
+      messageId: MessageId,
+    ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
+    readonly cancelUnsettled: (input: {
+      readonly threadId: ThreadId;
+      readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
+      readonly reason: string;
+    }) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
+    readonly signalCancellations: (effectIds: ReadonlyArray<string>) => Effect.Effect<void>;
+    readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
+    readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
+    /** Resolves once the effect is neither pending nor running, or right away when it does not exist. */
+    readonly awaitSettled: (effectId: string) => Effect.Effect<void, EffectOutboxError>;
+    readonly reconcileAfterProcessLoss: Effect.Effect<
+      { readonly requeued: number; readonly cancelled: number },
+      EffectOutboxError
+    >;
+    readonly claimNext: (input: {
+      readonly workerId: string;
+      readonly excludeRestartContinuations?: boolean;
+      readonly maxRunningTitleGenerations?: number;
+    }) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
+    readonly nextClaimableAt: (input?: {
+      readonly maxRunningTitleGenerations?: number;
+    }) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
+    readonly succeed: (input: {
+      readonly effectId: string;
+      readonly workerId: string;
+    }) => Effect.Effect<boolean, EffectOutboxError>;
+    readonly retry: (input: {
+      readonly effectId: string;
+      readonly workerId: string;
+      readonly error: string;
+      readonly delayMs: number;
+    }) => Effect.Effect<boolean, EffectOutboxError>;
+    readonly fail: (input: {
+      readonly effectId: string;
+      readonly workerId: string;
+      readonly error: string;
+    }) => Effect.Effect<boolean, EffectOutboxError>;
+    readonly pruneSettled: Effect.Effect<number, EffectOutboxError>;
+  }
+>()("wino/orchestration-v2/EffectOutbox/EffectOutboxV2") {}
 
 type EffectRow = {
   readonly effect_id: string;
@@ -290,7 +291,8 @@ type EffectRow = {
   readonly thread_id: string;
   readonly effect_type: string;
   readonly payload_json: string;
-  readonly status: string;
+  // The status column only holds values the outbox writes.
+  readonly status: OrchestrationEffectStatusV2;
   readonly attempt_count: number;
   readonly available_at: string;
   readonly lease_owner: string | null;
@@ -301,6 +303,7 @@ type EffectRow = {
 };
 
 const encodeRequest = Schema.encodeSync(Schema.fromJsonString(OrchestrationEffectRequestV2));
+
 const decodeRequest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationEffectRequestV2),
 );
@@ -312,7 +315,7 @@ const rowToEffect = (row: EffectRow) =>
       commandId: CommandId.make(row.command_id),
       threadId: ThreadId.make(row.thread_id),
       request,
-      status: row.status as OrchestrationEffectStatusV2,
+      status: row.status,
       attemptCount: row.attempt_count,
       availableAt: row.available_at,
       leaseOwner: row.lease_owner,
@@ -330,22 +333,27 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
     const available = yield* Queue.dropping<void>(64);
     const cancellationSignals = new Map<string, Deferred.Deferred<void>>();
     const settledSignals = new Map<string, Deferred.Deferred<void>>();
+
     const signalSettled = (effectIds: ReadonlyArray<string>) =>
       Effect.forEach(
         effectIds,
         (effectId) => {
           const signal = settledSignals.get(effectId);
+
           if (signal === undefined) return Effect.void;
           settledSignals.delete(effectId);
+
           return Deferred.succeed(signal, undefined);
         },
         { discard: true },
       );
+
     const notifyAvailable = (count = 1) =>
       Queue.offerAll(
         available,
         Array.from({ length: Math.min(64, Math.max(0, Math.floor(count))) }, () => undefined),
       ).pipe(Effect.asVoid);
+
     // Retry backoff must block later effects so turns cannot race a pending rollback.
     const claimableCandidatePredicate = (
       availableBefore?: string,
@@ -404,9 +412,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
 
     const cancellationSignal = (effectId: string) => {
       const existing = cancellationSignals.get(effectId);
+
       if (existing !== undefined) return existing;
       const created = Deferred.makeUnsafe<void>();
       cancellationSignals.set(effectId, created);
+
       return created;
     };
 
@@ -415,7 +425,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         Effect.mapError((cause) => new EffectOutboxError({ operation, cause })),
       );
 
-    const service: EffectOutboxV2Shape = {
+    const service: EffectOutboxV2["Service"] = {
       enqueue: Effect.fn("EffectOutbox.enqueue")(
         function* (effects) {
           const now = yield* DateTime.now;
@@ -465,6 +475,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           NodeSqliteClient.readOnly,
           Effect.flatMap((rows) => {
             const row = rows[0];
+
             return row === undefined ? Effect.succeedNone : rowToEffect(row).pipe(Effect.asSome);
           }),
           Effect.mapError((cause) => new EffectOutboxError({ operation: "get", effectId, cause })),
@@ -509,6 +520,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         function* ({ threadId, effectTypes, reason }) {
           if (effectTypes.length === 0) return [];
           const now = DateTime.formatIso(yield* DateTime.now);
+
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
             SET
@@ -522,6 +534,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND effect_type IN ${sql.in(effectTypes)}
             RETURNING effect_id
           `;
+
           return rows.map(({ effect_id }) => effect_id);
         },
         Effect.mapError((cause) => new EffectOutboxError({ operation: "cancel-unsettled", cause })),
@@ -531,11 +544,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           effectIds,
           (effectId) => {
             const signal = cancellationSignals.get(effectId);
+
             return signal === undefined ? Effect.void : Deferred.succeed(signal, undefined);
           },
           { discard: true },
         );
         yield* signalSettled(effectIds);
+
         if (effectIds.length > 0) yield* notifyAvailable(effectIds.length);
       }),
       awaitCancellation: (effectId) => Deferred.await(cancellationSignal(effectId)),
@@ -548,13 +563,16 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         const signal = settledSignals.get(effectId) ?? Deferred.makeUnsafe<void>();
         settledSignals.set(effectId, signal);
         const effect = yield* service.get(effectId);
+
         if (Option.exists(effect, ({ status }) => status === "pending" || status === "running")) {
           return yield* Deferred.await(signal);
         }
+
         yield* signalSettled([effectId]);
       }),
       reconcileAfterProcessLoss: Effect.gen(function* () {
         const now = DateTime.formatIso(yield* DateTime.now);
+
         const cancelledRows = yield* sql<{ readonly effect_id: string }>`
           UPDATE orchestration_v2_effect_outbox
           SET
@@ -567,6 +585,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             AND effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)}
           RETURNING effect_id
         `;
+
         const requeuedRows = yield* sql<{ readonly effect_id: string }>`
           UPDATE orchestration_v2_effect_outbox
           SET
@@ -579,7 +598,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             AND effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)}
           RETURNING effect_id
         `;
+
         if (requeuedRows.length > 0) yield* notifyAvailable(requeuedRows.length);
+
         return { requeued: requeuedRows.length, cancelled: cancelledRows.length };
       }).pipe(
         Effect.mapError(
@@ -591,6 +612,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         function* ({ workerId, excludeRestartContinuations = false, maxRunningTitleGenerations }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
+
           // Idle claims return empty; tracing their full SQL on every poll overwhelms useful traces.
           const claimStatement = sql<EffectRow>`
             UPDATE orchestration_v2_effect_outbox
@@ -614,15 +636,20 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             )
             RETURNING *
           `;
+
           while (true) {
             const rows = yield* claimStatement.pipe(Effect.withTracerEnabled(false));
             const row = rows[0];
+
             if (row === undefined) return Option.none();
             const decoded = yield* Effect.result(rowToEffect(row));
+
             if (Result.isSuccess(decoded)) {
               cancellationSignals.set(row.effect_id, Deferred.makeUnsafe<void>());
+
               return Option.some(decoded.success);
             }
+
             // Left running, an unreadable row would block every later effect on its thread.
             yield* Effect.logWarning("Failing an orchestration effect this build cannot decode", {
               effectId: row.effect_id,
@@ -649,15 +676,19 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             FROM orchestration_v2_effect_outbox AS candidate
             WHERE ${claimableCandidatePredicate(undefined, false, maxRunningTitleGenerations)}
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
+
           const availableAt = rows[0]?.available_at;
+
           if (availableAt === undefined || availableAt === null) return Option.none();
           const parsed = DateTime.make(availableAt);
+
           if (Option.isNone(parsed)) {
             return yield* new EffectOutboxError({
               operation: "next-claimable",
               cause: `Invalid available_at timestamp: ${availableAt}`,
             });
           }
+
           return parsed;
         },
         Effect.mapError((cause) =>
@@ -669,6 +700,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       succeed: Effect.fn("EffectOutbox.succeed")(
         function* ({ effectId, workerId }) {
           const now = DateTime.formatIso(yield* DateTime.now);
+
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
             SET
@@ -682,11 +714,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND lease_owner = ${workerId}
             RETURNING effect_id
           `;
+
           if (rows.length === 1) {
             cancellationSignals.delete(effectId);
             yield* signalSettled([effectId]);
             yield* notifyAvailable();
           }
+
           return rows.length === 1;
         },
         (effect, { effectId }) =>
@@ -700,9 +734,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         function* ({ effectId, workerId, error, delayMs }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
+
           const availableAt = DateTime.formatIso(
             DateTime.add(now, { milliseconds: Math.max(0, delayMs) }),
           );
+
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
             SET
@@ -716,10 +752,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND lease_owner = ${workerId}
             RETURNING effect_id
           `;
+
           if (rows.length === 1) {
             cancellationSignals.delete(effectId);
             yield* notifyAvailable();
           }
+
           return rows.length === 1;
         },
         (effect, { effectId }) =>
@@ -732,6 +770,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       fail: Effect.fn("EffectOutbox.fail")(
         function* ({ effectId, workerId, error }) {
           const now = DateTime.formatIso(yield* DateTime.now);
+
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
             SET
@@ -745,11 +784,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND lease_owner = ${workerId}
             RETURNING effect_id
           `;
+
           if (rows.length === 1) {
             cancellationSignals.delete(effectId);
             yield* signalSettled([effectId]);
             yield* notifyAvailable();
           }
+
           return rows.length === 1;
         },
         (effect, { effectId }) =>
@@ -763,6 +804,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         const cutoff = DateTime.formatIso(
           DateTime.subtractDuration(yield* DateTime.now, SETTLED_EFFECT_RETENTION),
         );
+
         // Live continuations retain their preceding intent's cumulative crash budget.
         // Separate batch statements release the write lock between batches.
         const deleteBatch = sql<{ readonly effect_id: string }>`
@@ -786,10 +828,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           )
           RETURNING effect_id
         `;
+
         let pruned = 0;
+
         while (true) {
           const deleted = (yield* deleteBatch).length;
           pruned += deleted;
+
           if (deleted < PRUNE_BATCH_SIZE) return pruned;
           yield* Effect.yieldNow;
         }

@@ -81,6 +81,7 @@ describe("createInboxReturnTracker", () => {
 
   it("moves a thread whose run ended long ago at once, as after a reconnect", () => {
     const tracker = createInboxReturnTracker();
+
     const finished = {
       ...thread("a", false),
       latestRun: {
@@ -92,6 +93,7 @@ describe("createInboxReturnTracker", () => {
         assistantMessageId: null,
       },
     };
+
     tracker.observe([thread("a", true)]);
     vi.setSystemTime(200_000);
     tracker.observe([finished]);
@@ -101,6 +103,7 @@ describe("createInboxReturnTracker", () => {
 
   it("holds a thread whose background subagent finished long after its turn ended", () => {
     const tracker = createInboxReturnTracker();
+
     const latestRun = {
       runId: RunId.make("launched-subagent"),
       status: "completed" as const,
@@ -109,16 +112,20 @@ describe("createInboxReturnTracker", () => {
       completedAt: "1970-01-01T00:00:09.000Z",
       assistantMessageId: null,
     };
+
     const runtime = thread("a", true).runtime!;
+
     const waitingOnSubagent = {
       ...thread("a", false),
       latestRun,
       runtime: { ...runtime, status: "idle" as const },
     };
+
     const subagentFinished = {
       ...waitingOnSubagent,
       runtime: { ...runtime, status: "completed" as const },
     };
+
     expect(isThreadWorking(waitingOnSubagent)).toBe(true);
     tracker.observe([waitingOnSubagent]);
     vi.setSystemTime(200_000);
@@ -173,6 +180,7 @@ describe("createInboxReturnTracker", () => {
     "holds a %s run, because the server can still settle it",
     (status) => {
       const tracker = createInboxReturnTracker();
+
       const stopped = {
         ...thread("a", false),
         latestRun: {
@@ -184,6 +192,7 @@ describe("createInboxReturnTracker", () => {
           assistantMessageId: null,
         },
       };
+
       tracker.observe([thread("a", true)]);
       tracker.observe([stopped]);
       expect(tracker.isWorking(stopped)).toBe(true);
@@ -194,6 +203,7 @@ describe("createInboxReturnTracker", () => {
 
   it("grants grace after a retained expired snooze", () => {
     const tracker = createInboxReturnTracker();
+
     const retained = {
       snoozedAt: "1970-01-01T00:00:01.000Z",
       snoozedUntil: "1970-01-01T00:00:05.000Z",
@@ -206,6 +216,7 @@ describe("createInboxReturnTracker", () => {
         assistantMessageId: null,
       },
     };
+
     const active = { ...thread("a", true), ...retained };
     const finished = { ...thread("a", false), ...retained };
     tracker.observe([active]);
@@ -221,10 +232,12 @@ describe("createInboxReturnTracker", () => {
 
   it("does not grant grace to a future snooze after background completion", () => {
     const tracker = createInboxReturnTracker();
+
     const retained = {
       snoozedAt: "1970-01-01T00:00:01.000Z",
       snoozedUntil: "1970-01-01T00:00:30.000Z",
     };
+
     tracker.observe([{ ...thread("a", true), ...retained }]);
     const finished = { ...thread("a", false), ...retained };
     tracker.observe([finished]);
@@ -281,10 +294,12 @@ describe("sortWorkingThreadsBySend", () => {
         assistantMessageId: null,
       },
     };
+
     const sentLast = {
       ...thread("sent-last", true),
       latestUserAuthoredMessageAt: "2026-06-01T02:00:00.000Z",
     };
+
     const launched = { ...thread("launched", true), latestUserAuthoredMessageAt: null };
     expect(
       sortWorkingThreadsBySend([launched, sentFirst, sentLast]).map((thread) => thread.id),

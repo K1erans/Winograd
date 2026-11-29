@@ -112,5 +112,6 @@ it.each([
       <body><div><p begin="${begin}" end="${end}">Door closes</p></div></body>
     </tt>
   `);
+
   expect(ttmlCaptions(captions)).toBe(`WEBVTT\n\n${timing}\nDoor closes\n`);
 });

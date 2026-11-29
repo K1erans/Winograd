@@ -121,6 +121,7 @@ describe("Bitbucket repository keys", () => {
     (host) => {
       const canonicalKey = `${host}/workspace/repo`;
       expect(registry.canonicalRepositoryKey(canonicalKey)).toBe("bitbucket.org/workspace/repo");
+
       const identity = {
         canonicalKey,
         displayName: "workspace/repo",
@@ -130,6 +131,7 @@ describe("Bitbucket repository keys", () => {
           remoteUrl: `git@${host}:workspace/repo.git`,
         },
       };
+
       const link = parse("https://bitbucket.org/workspace/repo/pull-requests/5")!;
       expect(definition.isChangeRequestInRepository(identity, link)).toBe(true);
       expect(definition.canReadChangeRequestOnHost(identity, link)).toBe(true);

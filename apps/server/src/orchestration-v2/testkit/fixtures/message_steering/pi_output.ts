@@ -14,11 +14,9 @@ import {
   MESSAGE_STEERING_INITIAL_PROMPT,
   MESSAGE_STEERING_STEER_PROMPT,
   projectionFor,
+  field,
+  replayFrame,
 } from "../shared.ts";
-
-function frameField(frame: unknown, key: string): unknown {
-  return typeof frame === "object" && frame !== null ? Reflect.get(frame, key) : undefined;
-}
 
 /** Pi queues prompt streamingBehavior "steer" into the running turn without interruption or a second turn. */
 export function assertPiMessageSteeringOutput(
@@ -26,18 +24,19 @@ export function assertPiMessageSteeringOutput(
   transcript: ProviderReplayTranscript,
 ) {
   const outbound = transcript.entries.flatMap((entry) =>
-    entry.type === "expect_outbound" ? [entry.frame] : [],
+    entry.type === "expect_outbound" ? [replayFrame(entry)] : [],
   );
-  const prompts = outbound.filter((frame) => frameField(frame, "type") === "prompt");
+
+  const prompts = outbound.filter((frame) => field(frame, "type") === "prompt");
   assert.deepEqual(
-    prompts.map((frame) => [frameField(frame, "message"), frameField(frame, "streamingBehavior")]),
+    prompts.map((frame) => [field(frame, "message"), field(frame, "streamingBehavior")]),
     [
       [MESSAGE_STEERING_INITIAL_PROMPT, "steer"],
       [MESSAGE_STEERING_STEER_PROMPT, "steer"],
     ],
   );
   assert.isFalse(
-    outbound.some((frame) => frameField(frame, "type") === "abort"),
+    outbound.some((frame) => field(frame, "type") === "abort"),
     "steering must not abort the running Pi turn",
   );
 

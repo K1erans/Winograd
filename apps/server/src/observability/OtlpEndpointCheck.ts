@@ -1,9 +1,9 @@
-import type {
-  OtlpEndpointCheckInput,
+import {
+  type OtlpEndpointCheckInput,
   OtlpEndpointCheckResult,
-  OtlpSignal,
+  type OtlpSignal,
 } from "@t3tools/contracts";
-import { layerOtlpSerialization } from "@t3tools/shared/observability";
+import { layerOtlpSerialization, type SignalExport } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -15,6 +15,8 @@ import { OtlpSerialization } from "effect/observability";
 import * as ServerConfig from "../config.ts";
 
 const CHECK_TIMEOUT = "5 seconds";
+
+const [Accepted, Rejected, Unreachable] = OtlpEndpointCheckResult.members;
 
 export class OtlpEndpointCheck extends Context.Service<
   OtlpEndpointCheck,
@@ -45,7 +47,10 @@ const make = Effect.gen(function* () {
     traces: { url: config.otlpTracesUrl, export: config.otlpTracesExport },
     metrics: { url: config.otlpMetricsUrl, export: config.otlpMetricsExport },
     logs: { url: config.otlpLogsUrl, export: config.otlpLogsExport },
-  } satisfies Record<OtlpSignal, unknown>;
+  } satisfies Record<
+    OtlpSignal,
+    { readonly url: string | undefined; readonly export: SignalExport }
+  >;
 
   const check = Effect.fn("OtlpEndpointCheck.check")(function* ({
     signal,
@@ -53,11 +58,15 @@ const make = Effect.gen(function* () {
   }: OtlpEndpointCheckInput) {
     const { url: runningUrl, export: signalExport } = running[signal];
     const headers = url === runningUrl ? signalExport.headers : undefined;
+
     const body = yield* Effect.gen(function* () {
       const serialization = yield* OtlpSerialization.OtlpSerialization;
+
       return emptyExport(serialization, signal);
     }).pipe(Effect.provide(layerOtlpSerialization(signalExport.protocol)));
+
     const startedAt = yield* Clock.currentTimeMillis;
+
     // Close after reading status so open bodies cannot hang; disable tracing to keep URLs and credentials out of spans.
     const response = yield* HttpClient.withScope(httpClient)
       .post(url, { body, headers })
@@ -69,18 +78,24 @@ const make = Effect.gen(function* () {
         Effect.timeoutOption(CHECK_TIMEOUT),
         Effect.option,
       );
+
     if (Option.isNone(response)) {
-      return { _tag: "Unreachable", timedOut: false } as const;
+      return Unreachable.make({ timedOut: false });
     }
+
     if (Option.isNone(response.value)) {
-      return { _tag: "Unreachable", timedOut: true } as const;
+      return Unreachable.make({ timedOut: true });
     }
+
     const { status } = response.value.value;
+
     if (status < 200 || status >= 300) {
-      return { _tag: "Rejected", status } as const;
+      return Rejected.make({ status });
     }
+
     const latencyMs = (yield* Clock.currentTimeMillis) - startedAt;
-    return { _tag: "Accepted", latencyMs } as const;
+
+    return Accepted.make({ latencyMs });
   });
 
   return OtlpEndpointCheck.of({ check });

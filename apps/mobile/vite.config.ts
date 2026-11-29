@@ -81,12 +81,21 @@ const reactTests = [
 
 const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;
 const require = NodeModule.createRequire(import.meta.url);
+
+interface BabelTransformOptions {
+  readonly filename: string;
+  readonly babelrc: boolean;
+  readonly configFile: boolean;
+  readonly sourceMaps: boolean;
+}
+
 const babel: {
   transformAsync: (
     code: string,
-    options: Record<string, unknown>,
+    options: BabelTransformOptions,
   ) => Promise<{ code?: string | null; map?: object | null } | null>;
 } = require("@babel/core");
+
 const babelConfig = require("./babel.config.js")({ cache: () => {} });
 const testPlatform = process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios";
 
@@ -94,6 +103,7 @@ const testPlatform = process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "androi
 const gtTestModule = "\0gt-react-native";
 const gtReactNativeEntry = require.resolve("gt-react-native");
 const gtTestConfig = JSON.stringify({ defaultLocale: require("./gt.config.json").defaultLocale });
+
 const gtTestModuleCode = `
 import { I18nStore, ReactI18nCache, initializeI18nConfig, setI18nStore, setReactI18nCache } from "@generaltranslation/react-core/pure";
 import { ReadonlyConditionStore, createConditionStoreSingleton } from "gt-i18n/internal";
@@ -116,6 +126,7 @@ export default defineConfig({
       enforce: "pre",
       resolveId(source, importer) {
         if (source === "gt-react-native") return gtTestModule;
+
         if (importer === gtTestModule) {
           return this.resolve(source, gtReactNativeEntry, { skipSelf: true });
         }
@@ -156,6 +167,7 @@ export default defineConfig({
               ) {
                 return;
               }
+
               const result = await babel.transformAsync(code, {
                 ...babelConfig,
                 presets: babelConfig.presets.map(([name, options]: [string, object]) => [
@@ -178,6 +190,7 @@ export default defineConfig({
                   supportsReactCompiler: true,
                 },
               });
+
               if (result?.code) return { code: result.code, map: result.map };
             },
           },

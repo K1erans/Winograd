@@ -127,6 +127,7 @@ export function createWorkerClient<M extends Methods>(worker: Worker) {
           () => fail(new PreviewError({ code: "office-timeout" })),
           30_000,
         );
+
         const abort = () => {
           clearTimeout(timeout);
           pending.delete(id);

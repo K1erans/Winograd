@@ -29,14 +29,18 @@ export function usePullRequestCompletions(input: {
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   // Set only right after an insertion, so the native input keeps its own caret otherwise.
   const [placed, setPlaced] = useState<{ start: number; end: number } | null>(null);
+
   const trigger =
     input.support === null || selection === null || selection.start !== selection.end
       ? null
       : detectPullRequestComposerTrigger(input.value, selection.start, input.support);
+
   const key = pullRequestCompletionKey(trigger);
   const sentKey = useDebouncedValue(key, 250);
+
   const sent =
     trigger === null ? undefined : debouncedPullRequestCompletionSearch(trigger, sentKey);
+
   const hosted = useEnvironmentQuery(
     trigger === null
       ? null
@@ -44,19 +48,24 @@ export function usePullRequestCompletions(input: {
           environmentId: EnvironmentId.make(input.environmentId),
           input:
             trigger.kind === "mention"
-              ? {
-                  kind: "authors",
-                  projectId: ProjectId.make(input.projectId),
-                  ...(sent ? { query: sent } : {}),
-                }
-              : {
-                  kind: "references",
-                  projectId: ProjectId.make(input.projectId),
-                  sigil: trigger.sigil,
-                  ...(sent ? { query: sent } : {}),
-                },
+              ? sent
+                ? { kind: "authors", projectId: ProjectId.make(input.projectId), query: sent }
+                : { kind: "authors", projectId: ProjectId.make(input.projectId) }
+              : sent
+                ? {
+                    kind: "references",
+                    projectId: ProjectId.make(input.projectId),
+                    sigil: trigger.sigil,
+                    query: sent,
+                  }
+                : {
+                    kind: "references",
+                    projectId: ProjectId.make(input.projectId),
+                    sigil: trigger.sigil,
+                  },
         }),
   );
+
   // Older answers stay useful while the debounced search catches up, narrowed to what is typed now.
   const candidates = pullRequestCompletions(trigger, hosted.data, COMPLETION_SUGGESTION_LIMIT);
 

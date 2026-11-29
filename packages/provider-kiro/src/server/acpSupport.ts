@@ -79,12 +79,14 @@ export function buildKiroAcpSpawnInput(
   cwd: string,
   environment?: NodeJS.ProcessEnv,
 ): AcpSessionRuntime.AcpSpawnInput {
-  return {
-    command: settings?.binaryPath || "kiro-cli",
-    args: [...KIRO_ACP_ARGS],
-    cwd,
-    ...(environment === undefined ? {} : { env: environment }),
-  };
+  return environment === undefined
+    ? { command: settings?.binaryPath || "kiro-cli", args: [...KIRO_ACP_ARGS], cwd }
+    : {
+        command: settings?.binaryPath || "kiro-cli",
+        args: [...KIRO_ACP_ARGS],
+        cwd,
+        env: environment,
+      };
 }
 
 /**
@@ -97,6 +99,7 @@ export function kiroApprovalOptions(
 ): ReadonlyArray<ProviderApprovalOption> {
   const has = (kind: EffectAcpSchema.PermissionOption["kind"]) =>
     request.options.some((option) => option.kind === kind && option.optionId.trim().length > 0);
+
   return [
     ...(has("allow_once")
       ? [{ decision: "accept", label: "Allow once" } as const]
@@ -119,9 +122,11 @@ export function kiroPermissionDisposition(
   request: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionDisposition {
   const disposition = acpPermissionDisposition(policy, request);
+
   const offersOnce = request.options.some(
     (option) => option.kind === "allow_once" && option.optionId.trim().length > 0,
   );
+
   return disposition === "allow" && !offersOnce ? "ask" : disposition;
 }
 
@@ -133,7 +138,7 @@ export interface KiroAcpRuntimeInput extends Omit<
   readonly environment?: NodeJS.ProcessEnv;
 }
 
-export const makeKiroAcpRuntime = Effect.fn("KiroAcpSupport.makeKiroAcpRuntime")(function* (
+export const createKiroAcpRuntime = Effect.fn("KiroAcpSupport.createKiroAcpRuntime")(function* (
   input: KiroAcpRuntimeInput,
 ): Effect.fn.Return<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
@@ -141,11 +146,13 @@ export const makeKiroAcpRuntime = Effect.fn("KiroAcpSupport.makeKiroAcpRuntime")
   ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
 > {
   const { settings, environment, ...runtimeOptions } = input;
+
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({
       ...runtimeOptions,
       spawn: buildKiroAcpSpawnInput(settings, input.cwd, environment),
     }),
   );
+
   return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(Effect.provide(context));
 });

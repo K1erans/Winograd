@@ -6,7 +6,9 @@ const diagnostic = "Error: RetriableError: WritableIterable is closed";
 
 function failureFor(chunks: string[]) {
   const reply = new CursorTransportFailure();
+
   for (const chunk of chunks) reply.push(chunk);
+
   return reply.failure;
 }
 

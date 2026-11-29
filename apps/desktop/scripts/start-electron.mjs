@@ -8,6 +8,7 @@ NodeChildProcess.execFileSync(
   [NodePath.join(desktopDir, "scripts/build-browser-secret.mjs")],
   { stdio: "inherit" },
 );
+
 NodeChildProcess.execFileSync(
   process.execPath,
   [NodePath.join(desktopDir, "scripts/build-apple-speech.mjs")],
@@ -15,9 +16,11 @@ NodeChildProcess.execFileSync(
 );
 
 const childEnv = { ...process.env };
+
 delete childEnv.ELECTRON_RUN_AS_NODE;
 
 const electronCommand = resolveElectronLaunchCommand(["dist-electron/main.cjs"]);
+
 const child = NodeChildProcess.spawn(electronCommand.electronPath, electronCommand.args, {
   stdio: "inherit",
   cwd: desktopDir,
@@ -27,7 +30,9 @@ const child = NodeChildProcess.spawn(electronCommand.electronPath, electronComma
 child.on("exit", (code, signal) => {
   if (signal) {
     process.kill(process.pid, signal);
+
     return;
   }
+
   process.exit(code ?? 0);
 });

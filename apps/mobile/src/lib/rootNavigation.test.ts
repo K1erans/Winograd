@@ -1,14 +1,16 @@
 import { expect, it, vi } from "vite-plus/test";
-import type { NavigationContainerRef } from "@react-navigation/native";
+import type { NavigationAction, NavigationContainerRef } from "@react-navigation/native";
 
 vi.mock("@react-navigation/native", () => ({
   createNavigationContainerRef: () => ({
+    // SAFETY: widens an initial value to the type later writes use, which is always sound.
     current: null as { isReady(): boolean } | null,
     isReady() {
       return this.current?.isReady() ?? false;
     },
-    dispatched: [] as Array<unknown>,
-    dispatch(action: unknown) {
+    // SAFETY: widens an initial value to the type later writes use, which is always sound.
+    dispatched: [] as Array<NavigationAction>,
+    dispatch(action: NavigationAction) {
       this.dispatched.push(action);
     },
     getRootState: () => ({ key: "root" }),
@@ -24,6 +26,7 @@ const {
 } = await import("./rootNavigation");
 
 function fakeContainer() {
+  // SAFETY: rootNavigation only calls isReady() on an attached container in these tests.
   return { isReady: () => true } as NavigationContainerRef<ReactNavigation.RootParamList>;
 }
 
@@ -43,9 +46,11 @@ it("keeps the newer container when an older root unmounts after it attached", ()
 
 it("holds navigation until the container is ready, then runs it once", () => {
   const navigate = vi.fn();
+
   const failing = vi.fn(() => {
     throw new Error("unknown route");
   });
+
   const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
   whenRootNavigationReady(failing);
   whenRootNavigationReady(navigate);
@@ -67,7 +72,11 @@ it("holds navigation until the container is ready, then runs it once", () => {
 it("rejects an href without a leading slash, as useLinkTo does", () => {
   const toAction = vi.fn(() => ({ type: "NAVIGATE" }));
   const detach = attachRootNavigation(fakeContainer());
-  const { dispatched } = rootNavigationRef as unknown as { dispatched: Array<unknown> };
+
+  // SAFETY: the mocked createNavigationContainerRef above records every dispatched action here.
+  const { dispatched } = rootNavigationRef as typeof rootNavigationRef & {
+    dispatched: Array<NavigationAction>;
+  };
 
   expect(() => linkToRootPath("threads/env/t1", toAction)).toThrow(
     "The href must start with '/' (threads/env/t1).",

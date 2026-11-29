@@ -22,13 +22,16 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type { Mutable } from "effect/Types";
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { run, ScenarioError } from "../../scenarios/shell.ts";
+import { Predicate } from "effect";
 
 const OWNER = "bench";
 const REPO = "project";
 const TOKEN = "ghp_bench_fake";
+
 /**
  * The host the project's origin names. It carries no port because pull request listings key a
  * GitHub host without one, so the server reaches it on 443 through a proxy that tunnels it here.
@@ -47,18 +50,22 @@ export interface ForgeRequest {
 const GraphQlRequest = Schema.Struct({
   query: Schema.optional(Schema.String),
   operationName: Schema.optional(Schema.NullOr(Schema.String)),
-  variables: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
+  variables: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Json))),
 });
+
 const decodeGraphQl = Schema.decodeUnknownEffect(Schema.fromJsonString(GraphQlRequest));
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const sum = (values: ReadonlyArray<number>) => values.reduce((total, value) => total + value, 0);
+
 /** FNV-1a, enough to tell bodies apart. */
 const hash = (text: string) => {
   let value = 0x811c9dc5;
+
   for (let index = 0; index < text.length; index++) {
     value = Math.imul(value ^ text.charCodeAt(index), 0x01000193) >>> 0;
   }
+
   return value.toString(16);
 };
 
@@ -121,6 +128,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
   yield* run("git", ["init", "-q", "--bare", bare]);
   const requests: ForgeRequest[] = [];
   const host = HOST;
+
   const pullRequests: Array<FakePullRequest> = [
     { number: 1, head: "bench/feature", oid: "0".repeat(40) },
     ...[2, 3, 4, 5].map((number) => ({
@@ -131,14 +139,18 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
   ];
 
   const actor = { __typename: "User", id: "U_bench", login: OWNER, name: "Bench", avatarUrl: "" };
+
   /** Every field any of the polled reads selects; decoders ignore the ones a read did not ask for. */
   const pullRequestNode = (pr: FakePullRequest, now: number) => {
     const minute = Math.floor(now / 60_000);
+
     const at = (offsetMinutes: number) =>
       DateTime.formatIso(DateTime.makeUnsafe((minute - offsetMinutes) * 60_000));
+
     // The branch PR's CI reruns every other minute, so checks and their rollup keep changing.
     const running = pr.number === 1 && minute % 2 === 0;
     const detailed = pr.number === 1 ? detail : undefined;
+
     return {
       __typename: "PullRequest",
       id: `PR_bench_${pr.number}`,
@@ -220,6 +232,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
       },
     };
   };
+
   const repositorySettings = {
     mergeCommitAllowed: true,
     squashMergeAllowed: true,
@@ -227,15 +240,19 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
     autoMergeAllowed: false,
     viewerPermission: "ADMIN",
   };
+
   const page = <A>(nodes: ReadonlyArray<A>) => ({
     pageInfo: { hasNextPage: false, endCursor: null },
     nodes,
   });
+
   /** The detailed PR's activity: commits, comments and one approving review. */
   const activity = (pr: FakePullRequest, now: number, value: FakePullRequestDetail) => {
     const at = (offsetMinutes: number) =>
       DateTime.formatIso(DateTime.makeUnsafe(now - offsetMinutes * 60_000));
+
     const url = `https://${host}/${OWNER}/${REPO}/pull/${pr.number}`;
+
     return {
       author: actor,
       commits: {
@@ -281,19 +298,22 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
   /** The `data` of a GraphQL answer, each aliased slice (`_0_repository`) answered on its own. */
   const answer = (
     operation: string,
-    variables: Readonly<Record<string, unknown>>,
+    variables: Schema.JsonObject,
     now: number,
-  ): Record<string, unknown> | undefined => {
+  ): Schema.JsonObject | undefined => {
     const prefixes = new Set(
       Object.keys(variables).map((name) => /^(_\d+_)?/.exec(name)?.[1] ?? ""),
     );
+
     if (prefixes.size === 0) prefixes.add("");
-    const data: Record<string, unknown> = {};
+    const data: Mutable<Schema.JsonObject> = {};
+
     for (const prefix of prefixes) {
       const variable = (name: string) => variables[`${prefix}${name}`];
       const byNumber = pullRequests.find((pr) => pr.number === variable("number"));
       const single = byNumber === undefined ? null : pullRequestNode(byNumber, now);
       const all = pullRequests.map((pr) => pullRequestNode(pr, now));
+
       switch (operation) {
         case "PullRequestsByHead":
         case "PullRequestHeads":
@@ -344,19 +364,27 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
           data[`${prefix}nodes`] = (Array.isArray(ids) ? ids : []).map(() => actor);
           break;
         }
+
         default:
           return undefined;
       }
     }
+
     return data;
   };
 
   /** REST answers by path under /api/v3; the body moves each minute where real polling sees change. */
-  const restAnswer = (path: string, search: URLSearchParams, now: number): unknown => {
+  const restAnswer = (
+    path: string,
+    search: URLSearchParams,
+    now: number,
+  ): Schema.Json | undefined => {
     const minute = Math.floor(now / 60_000);
     const repository = `repos/${OWNER}/${REPO}`;
+
     if (path === "user")
       return { login: OWNER, id: 1, name: "Bench", avatar_url: "", type: "User" };
+
     if (path === repository) {
       return {
         id: 1,
@@ -370,7 +398,9 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
         permissions: { admin: true, maintain: true, push: true, triage: true, pull: true },
       };
     }
+
     const branchPullRequest = pullRequests[0];
+
     if (detail !== undefined && branchPullRequest !== undefined) {
       if (path === `${repository}/pulls/1`) {
         return {
@@ -379,9 +409,11 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
           head: { sha: branchPullRequest.oid, ref: branchPullRequest.head },
         };
       }
+
       if (path === `${repository}/pulls/1/files`) {
         // One page holds every file; the next page ends the listing.
         if (Number(search.get("page") ?? "1") > 1) return [];
+
         return detail.files.map((file) => ({
           filename: file.path,
           status: "modified",
@@ -392,6 +424,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
         }));
       }
     }
+
     if (path === `${repository}/actions/runs`) {
       return {
         total_count: minute % 2 === 0 ? 1 : 0,
@@ -408,6 +441,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
             : [],
       };
     }
+
     return undefined;
   };
 
@@ -415,7 +449,8 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
     if (relative.split("/").includes("..")) return HttpServerResponse.empty({ status: 404 });
     const file = path.join(bare, relative);
     const body = yield* fs.readFile(file).pipe(Effect.option);
-    return body._tag === "Some"
+
+    return Predicate.isTagged(body, "Some")
       ? HttpServerResponse.uint8Array(body.value, { contentType: "application/octet-stream" })
       : HttpServerResponse.empty({ status: 404 });
   });
@@ -426,14 +461,17 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
     const gitPrefix = `/${OWNER}/${REPO}.git/`;
     let operation: string | undefined;
     let response: HttpServerResponse.HttpServerResponse;
+
     if (url.pathname.startsWith(gitPrefix)) {
       // Dumb HTTP: a static info/refs makes git fall back to reading the bare repository's files.
       response = yield* serveGit(url.pathname.slice(gitPrefix.length));
     } else if (url.pathname === "/api/graphql") {
       const raw = yield* request.text;
+
       const body = yield* decodeGraphQl(raw).pipe(
         Effect.orElseSucceed((): typeof GraphQlRequest.Type => ({})),
       );
+
       operation =
         body.operationName ??
         /\b(?:query|mutation)\s+(\w+)/.exec(body.query ?? "")?.[1] ??
@@ -461,6 +499,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
             yield* Clock.currentTimeMillis,
           )
         : undefined;
+
       if (body === undefined) {
         response = HttpServerResponse.jsonUnsafe(
           { message: "Not Found", documentation_url: "https://docs.github.com/rest" },
@@ -479,6 +518,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
               });
       }
     }
+
     requests.push({
       at: yield* Clock.currentTimeMillis,
       method: request.method,
@@ -486,39 +526,49 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
       operation,
       status: response.status,
     });
+
     return response;
   }).pipe(Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 500 })));
 
   const key = yield* fs.readFileString(keyFile);
   const cert = yield* fs.readFileString(certFile);
+
   const context = yield* Layer.build(
     NodeHttpServer.layer(() => NodeHttp2.createSecureServer({ key, cert, allowHTTP1: true }), {
       port: 0,
       host: "127.0.0.1",
     }),
   );
+
   const port = yield* Effect.gen(function* () {
     yield* HttpServer.serveEffect(Effect.interruptible(app));
     const { address } = yield* HttpServer.HttpServer;
-    return address._tag === "UnixPathAddress" ? 0 : address.port;
+
+    return Predicate.isTagged(address, "UnixPathAddress") ? 0 : address.port;
   }).pipe(Effect.provide(context));
+
   // Tunnels only the fake host, so nothing the server sends through it reaches the internet.
   const tunnels = new Set<NodeNet.Socket>();
+
   const proxy = NodeHttp.createServer((_request, response) => {
     response.writeHead(405).end();
   });
+
   proxy.on("connect", (request: NodeHttp.IncomingMessage, client: NodeNet.Socket) => {
     if (request.url !== `${HOST}:443`) {
       // A refused client may reset before the 403 lands; unhandled, that crashes the harness.
       client.on("error", () => client.destroy());
       client.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+
       return;
     }
+
     const upstream = NodeNet.connect(port, "127.0.0.1", () => {
       client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       upstream.pipe(client);
       client.pipe(upstream);
     });
+
     for (const socket of [client, upstream]) {
       tunnels.add(socket);
       socket.on("close", () => tunnels.delete(socket));
@@ -528,6 +578,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
       });
     }
   });
+
   const proxyPort = yield* Effect.acquireRelease(
     Effect.callback<number, ScenarioError>((resume) => {
       proxy.once("error", (error) =>
@@ -537,7 +588,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
       );
       proxy.listen(0, "127.0.0.1", () => {
         const address = proxy.address();
-        resume(Effect.succeed(typeof address === "object" && address !== null ? address.port : 0));
+        resume(Effect.succeed(address === null || Predicate.isString(address) ? 0 : address.port));
       });
     }),
     () =>
@@ -547,6 +598,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
         proxy.close(() => resume(Effect.void));
       }),
   );
+
   const proxyUrl = `http://127.0.0.1:${proxyPort}`;
 
   /** Publishes the project to the fake remote and checks out a branch with an open PR. */
@@ -588,15 +640,18 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
     });
     yield* git(["branch", "-q", "--set-upstream-to", "origin/bench/feature"]);
     const [feature, main] = (yield* git(["rev-parse", "HEAD", "main"])).stdout.trim().split("\n");
+
     for (const pr of pullRequests) pr.oid = (pr.number === 1 ? feature : main) ?? pr.oid;
     setupRequests = requests.length;
     publishedMain = main;
   });
 
   let pushes = 0;
+
   /** Lands a commit on the remote's main, so the server's next fetch transfers something. */
   const advanceRemote = Effect.gen(function* () {
     const git = (args: ReadonlyArray<string>) => run("git", ["--git-dir", bare, ...args]);
+
     const commit = (yield* git([
       "-c",
       "user.email=bench@t3.codes",
@@ -609,6 +664,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
       "-m",
       `upstream ${++pushes}`,
     ])).stdout.trim();
+
     yield* git(["update-ref", "refs/heads/main", commit]);
     yield* git(["update-server-info"]);
   });
@@ -619,6 +675,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
   let fetchedPush = false;
   let completedPolls = 0;
   const failures: Array<string> = [];
+
   /**
    * What a web client with the pull requests sidebar and the branch's PR open asks for: the list,
    * then the branch PR's summary and checks, every 30 s until interrupted. Failures are kept, not
@@ -633,17 +690,20 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
       Effect.sync(() => {
         failures.push(`${what}: ${error.message}`);
       });
+
     while (true) {
       const listed = yield* rpc
         .list({ state: "open" })
         .pipe(Effect.tapError(record("pullRequests.list")), Effect.option);
-      const entry =
-        listed._tag === "Some"
-          ? listed.value.entries.find((row) => row.headBranch === "bench/feature")
-          : undefined;
-      if (listed._tag === "Some" && entry === undefined) {
+
+      const entry = Predicate.isTagged(listed, "Some")
+        ? listed.value.entries.find((row) => row.headBranch === "bench/feature")
+        : undefined;
+
+      if (Predicate.isTagged(listed, "Some") && entry === undefined) {
         failures.push(`pullRequests.list: no branch PR in ${listed.value.entries.length} rows`);
       }
+
       if (entry !== undefined) {
         const ref = {
           projectId: entry.projectId,
@@ -651,14 +711,17 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
           repository: entry.repository,
           number: entry.number,
         };
+
         const completed = yield* Effect.all([rpc.summary(ref), rpc.checks(ref)]).pipe(
           Effect.as(true),
           Effect.catch((error) =>
             record("pullRequests.summary/checks")(error).pipe(Effect.as(false)),
           ),
         );
+
         if (completed) completedPolls++;
       }
+
       yield* Effect.sleep(Duration.seconds(30));
     }
   });
@@ -693,7 +756,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
           fetchedPush = stdout.trim() !== publishedMain;
         }),
       ),
-    requests: requests as ReadonlyArray<ForgeRequest>,
+    requests,
     pollLikeWebClient,
     /**
      * Prints what the server asked for, and fails unless it polled pull requests and checks and
@@ -701,6 +764,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
      */
     verify: Effect.gen(function* () {
       const counts = new Map<string, number>();
+
       for (const request of requests.slice(setupRequests)) {
         const key =
           request.operation ??
@@ -711,23 +775,30 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
                 ? "git fetch"
                 : undefined
             : `${request.method} ${request.path.replace(/\?.*/, "")} ${request.status}`);
+
         if (key !== undefined) counts.set(key, (counts.get(key) ?? 0) + 1);
       }
+
       const listed = [...counts].map(([key, count]) => `${key} ×${count}`).join(", ");
       yield* Console.error(`fake GitHub served ${requests.length} requests: ${listed}`);
+
       if (failures.length > 0) {
         yield* Console.error(
           `fake GitHub: ${failures.length} client polls failed, first: ${failures[0]}`,
         );
       }
+
       const missing = [
         "PullRequestsByHead",
         "PullRequestSearch",
         "PullRequestCore",
         "git fetch",
       ].filter((key) => !counts.has(key));
+
       if (pushes > 0 && !fetchedPush) missing.push("a fetch that brought in a pushed commit");
+
       if (completedPolls === 0) missing.push("one full client poll (list, summary, checks)");
+
       if (missing.length > 0) {
         return yield* new ScenarioError({
           message: `the soak never reached the fake GitHub for ${missing.join(", ")}`,

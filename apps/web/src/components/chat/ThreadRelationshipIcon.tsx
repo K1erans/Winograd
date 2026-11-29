@@ -69,10 +69,13 @@ export function ThreadRelationshipIcon({
   fallbackIcon?: LucideIcon;
 }) {
   const iconClassName = "size-4 shrink-0 text-muted-foreground";
+
   const entry = driver
     ? providerEntries.find((candidate) => candidate.instanceId === provider?.instanceId)
     : undefined;
+
   const showInstanceBadge = entry !== undefined && shouldShowInstanceBadge(entry, providerEntries);
+
   return (
     <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
       {driver ? (

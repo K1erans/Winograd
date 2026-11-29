@@ -10,6 +10,7 @@ import {
   type MobileThemeVariables,
 } from "./mobileTheme";
 
+// SAFETY: this JSON is generated from createMobileThemeVariables for both appearances.
 const defaults = defaultThemeVariables as Readonly<
   Record<MobileThemeAppearance, MobileThemeVariables>
 >;
@@ -28,6 +29,7 @@ function withVisibleSelection(variables: MobileThemeVariables): MobileThemeVaria
     flattenThemeColor(variables["--color-drawer"], variables["--color-screen"]),
     1.2,
   );
+
   return {
     ...variables,
     "--color-thread-selected": selected,
@@ -56,13 +58,16 @@ function platformThemeVariables(
   platform: string,
 ): MobileThemeVariables {
   const usesDefaultPalette = themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
+
   const variables = usesDefaultPalette
     ? defaults[appearance]
     : getMobileThemeVariables(themeId, appearance);
+
   const frame = themeColorWithAlpha(
     variables[usesDefaultPalette ? "--color-row-hover" : "--color-drawer"],
     1,
   );
+
   if (platform === "ios" && usesDefaultPalette && appearance === "light") {
     return {
       ...variables,
@@ -72,10 +77,12 @@ function platformThemeVariables(
       "--color-drawer-foreground-muted": variables["--color-foreground-muted"],
     };
   }
+
   if (platform !== "android") return variables;
 
   // Android paints the drawer as the page inside a lighter frame, so dark cards lift off both.
   const screen = variables["--color-screen"];
+
   const groupedCard =
     appearance === "dark"
       ? themeColorWithContrast(
@@ -84,8 +91,10 @@ function platformThemeVariables(
           1.2,
         )
       : variables["--color-grouped-card"];
+
   const readableOnCard = (role: (typeof CARD_TEXT_ROLES)[number]) =>
     [role, themeColorWithContrast(variables[role], groupedCard)] as const;
+
   return {
     ...variables,
     ...Object.fromEntries(CARD_TEXT_ROLES.map(readableOnCard)),

@@ -48,6 +48,7 @@ export function ComponentCatalogScreen() {
   const [notice, setNotice] = useState(true);
   const searchRef = useRef<TextInputInstance>(null);
   const announceAction = () => setNotice(true);
+
   const confirm = () => {
     Dialog.confirm({
       title: "Discard changes?",
@@ -57,6 +58,7 @@ export function ComponentCatalogScreen() {
       onConfirm: () => setText(""),
     });
   };
+
   return (
     <View className="flex-1 bg-screen">
       <AppBar title="UI components" onBack={() => navigation.goBack()} />

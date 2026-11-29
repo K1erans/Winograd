@@ -15,6 +15,7 @@ import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 vi.mock("../lib/announce", () => ({ announce: vi.fn(), cancelAnnouncement: vi.fn() }));
 
 beforeEach(() => vi.useFakeTimers());
+
 afterEach(() => {
   vi.runAllTimers();
   vi.useRealTimers();
@@ -26,12 +27,15 @@ function setup() {
   const undo = vi.fn(async () => AsyncResult.success(undefined));
   const claim = ThreadUndo.begin("pin", "env/thread");
   const options = { action: "Unpinned" as const, failureTitle: "Restore failed", undo, claim };
+
   return { add, undo, claim, options };
 }
 
 function notice() {
   const value = useThreadUndoNotice.getState().notice;
+
   if (!value) throw new Error("Undo notice is missing");
+
   return value;
 }
 

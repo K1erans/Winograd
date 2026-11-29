@@ -118,6 +118,7 @@ const withHarness = <A, E, R>(
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
+
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-desktop-backend-config-test-",
     });
@@ -165,9 +166,11 @@ const withPackagedWslHarness = <A, E, R>(
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-desktop-backend-config-test-",
     });
+
     const archivePath = path.join(baseDir, "wsl-runtime.tar.gz");
     const hashPath = `${archivePath}.sha256`;
     const mountedAppRoot = "/mnt/c/app.asar.unpacked";
@@ -185,6 +188,7 @@ const withPackagedWslHarness = <A, E, R>(
       mountedAppRoot,
       mountedEntryPath,
     } satisfies PackagedWslHarnessContext;
+
     const layerServerTree = input.forbidFallback
       ? Layer.succeed(
           DesktopWslServerTree.DesktopWslServerTree,
@@ -283,13 +287,16 @@ describe("DesktopBackendConfiguration", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-desktop-backend-config-test-",
       });
+
       const resourcesPath = path.join(baseDir, "resources");
 
       const config = yield* Effect.gen(function* () {
         const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+
         return yield* configuration.resolvePrimary;
       }).pipe(
         Effect.provide(
@@ -329,16 +336,20 @@ describe("DesktopBackendConfiguration", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-desktop-backend-config-test-",
       });
+
       const entryPath = path.join(baseDir, "apps/server/dist/bin.mjs");
       yield* fileSystem.makeDirectory(path.dirname(entryPath), { recursive: true });
       yield* fileSystem.writeFileString(entryPath, "");
 
       const observedDistros: Array<string | null> = [];
+
       const config = yield* Effect.gen(function* () {
         const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+
         return yield* configuration.resolveWsl({ port: 5000, distro: null });
       }).pipe(
         Effect.provide(
@@ -355,10 +366,12 @@ describe("DesktopBackendConfiguration", () => {
                 ],
                 windowsToWslPath: (distro) => {
                   observedDistros.push(distro);
+
                   return Option.some("/repo");
                 },
                 ensureNodePty: (distro) => {
                   observedDistros.push(distro);
+
                   return {
                     ok: true,
                     nodePath: "/usr/bin/node",
@@ -368,6 +381,7 @@ describe("DesktopBackendConfiguration", () => {
                 },
                 getDistroIp: (distro) => {
                   observedDistros.push(distro);
+
                   return Option.some("172.27.0.99");
                 },
               }),
@@ -397,6 +411,7 @@ describe("DesktopBackendConfiguration", () => {
       sha256: string;
       t3Home: string | null;
     }> = [];
+
     let probeCount = 0;
     let legacyCleanupCount = 0;
     const t3Home = "/home/test/.config/t3";
@@ -418,10 +433,12 @@ describe("DesktopBackendConfiguration", () => {
               sha256: archive.sha256,
               t3Home: archiveT3Home,
             });
+
             return { ok: true, linuxAppRoot };
           },
           probeRuntime: () => {
             probeCount += 1;
+
             return { ok: true, resolvedPath, t3Home };
           },
           ensureNodePty: () => {
@@ -474,12 +491,14 @@ describe("DesktopBackendConfiguration", () => {
     const firstHash = "a".repeat(64);
     const secondHash = "b".repeat(64);
     const observedRuntimeIds: string[] = [];
+
     return withPackagedWslHarness(
       {
         archiveHash: firstHash,
         wsl: () => ({
           prepareRuntime: (_distro, archive) => {
             observedRuntimeIds.push(archive.runtimeId);
+
             return { ok: true, linuxAppRoot: `/runtime/${archive.runtimeId}` };
           },
           ensureNodePty: () => ({
@@ -514,6 +533,7 @@ describe("DesktopBackendConfiguration", () => {
 
   it.effect("resolveWsl falls back to the mounted runtime when archive staging fails", () => {
     const observedNodePtyRoots: string[] = [];
+
     return withPackagedWslHarness(
       {
         archiveHash: "b".repeat(64),
@@ -521,6 +541,7 @@ describe("DesktopBackendConfiguration", () => {
           prepareRuntime: () => ({ ok: false, reason: "archive is corrupt" }),
           ensureNodePty: (_distro, root) => {
             observedNodePtyRoots.push(root);
+
             return {
               ok: true,
               nodePath: "/usr/bin/node",
@@ -550,6 +571,7 @@ describe("DesktopBackendConfiguration", () => {
     const stagedAppRoot = `/home/test/.t3/wsl-runtime/sha256-${archiveHash}`;
     let probeCount = 0;
     const observedNodePtyRoots: string[] = [];
+
     return withPackagedWslHarness(
       {
         archiveHash,
@@ -559,10 +581,12 @@ describe("DesktopBackendConfiguration", () => {
           },
           probeRuntime: () => {
             probeCount += 1;
+
             return { ok: false, reason: "WSL login-shell PATH could not be resolved" };
           },
           ensureNodePty: (_distro, root) => {
             observedNodePtyRoots.push(root);
+
             return {
               ok: true,
               nodePath: "/usr/bin/node",
@@ -591,6 +615,7 @@ describe("DesktopBackendConfiguration", () => {
 
   it.effect("resolveWsl keeps WSL retryable when the mounted fallback fails transiently", () => {
     const stagedAppRoot = "/home/test/.t3/wsl-runtime/cache";
+
     return withPackagedWslHarness(
       {
         archiveHash: "f".repeat(64),
@@ -623,9 +648,11 @@ describe("DesktopBackendConfiguration", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+
         const baseDir = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-desktop-backend-config-test-",
         });
+
         const entryPath = path.join(baseDir, "apps/server/dist/bin.mjs");
         yield* fileSystem.makeDirectory(path.dirname(entryPath), { recursive: true });
         yield* fileSystem.writeFileString(entryPath, "");
@@ -635,8 +662,10 @@ describe("DesktopBackendConfiguration", () => {
         const linuxEntryPath = `${linuxAppRoot}/apps/server/dist/bin.mjs`;
         const resolvedPath = "/home/test user/bin:/opt/test's tools/bin:/usr/bin:/bin";
         const devServerUrl = "http://127.0.0.1:5733/dev%20assets/?label=hello%20world";
+
         const config = yield* Effect.gen(function* () {
           const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+
           return yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
         }).pipe(
           Effect.provide(
@@ -728,6 +757,7 @@ describe("DesktopBackendConfiguration", () => {
         const url = new URL(probe.path, first.httpBaseUrl);
         assert.equal(url.pathname, DESKTOP_READINESS_PROOF_PATH);
         const challenge = url.searchParams.get(DESKTOP_READINESS_CHALLENGE_PARAM)!;
+
         const answerWith = (secret: string) =>
           desktopReadinessProof(secret, challenge).pipe(Effect.provide(NodeCrypto.layerMac));
 
@@ -745,15 +775,18 @@ describe("DesktopBackendConfiguration", () => {
   it.effect("gives the Windows and WSL backends one host scope that survives a restart", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-desktop-backend-config-test-",
       });
+
       const launch = Effect.gen(function* () {
         const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
         const primary = yield* configuration.resolvePrimary;
         const wsl = yield* configuration.resolveWsl({ port: 5050, distro: null });
         assert.equal(wsl.env.T3CODE_DESKTOP_HOST_SCOPE, primary.env.T3CODE_DESKTOP_HOST_SCOPE);
         assert.include((wsl.env.WSLENV ?? "").split(":"), "T3CODE_DESKTOP_HOST_SCOPE");
+
         return primary.env.T3CODE_DESKTOP_HOST_SCOPE;
       }).pipe(
         Effect.provide(
@@ -782,6 +815,7 @@ describe("DesktopBackendConfiguration", () => {
   it.effect("resolveWsl carries the kill switch and resource attributes into the distro", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-desktop-backend-config-test-",
       });
@@ -824,6 +858,7 @@ describe("DesktopBackendConfiguration", () => {
   it.effect("resolveWsl preserves existing WSLENV entries when forwarding backend secrets", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-desktop-backend-config-test-",
       });
@@ -878,6 +913,7 @@ describe("DesktopBackendConfiguration", () => {
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
+
         const baseDir = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-desktop-backend-config-test-",
         });
@@ -915,6 +951,7 @@ describe("DesktopBackendConfiguration", () => {
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
+
         const baseDir = yield* fileSystem.makeTempDirectoryScoped({
           prefix: "t3-desktop-backend-config-test-",
         });
@@ -956,6 +993,7 @@ describe("DesktopBackendConfiguration", () => {
   it.effect("resolveWsl marks a missing packaged server entry as fatal", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-desktop-backend-config-test-",
       });
@@ -990,9 +1028,11 @@ describe("DesktopBackendConfiguration", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-desktop-backend-config-test-",
       });
+
       const resourcesPath = path.join(baseDir, "resources");
       const dirname = `${resourcesPath}/app.asar/apps/desktop/dist-electron`;
       const embeddedMonitorPath = `${resourcesPath}/app.asar/apps/desktop/prod-resources/resource-monitor/t3-resource-monitor`;
@@ -1056,13 +1096,15 @@ describe("DesktopBackendConfiguration", () => {
         Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     );
+
     try {
       const configuration = await runtime.runPromise(
         DesktopBackendConfiguration.DesktopBackendConfiguration,
       );
+
       // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- Same reason: this is the synchronous resolution the IPC handler performs.
       const label = Effect.runSync(configuration.resolvePrimaryLabel);
-      assert.equal(typeof label, "string");
+      assert.isString(label);
     } finally {
       await runtime.dispose();
     }

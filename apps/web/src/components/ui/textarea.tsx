@@ -9,6 +9,14 @@ type TextareaProps = React.ComponentProps<"textarea"> & {
   unstyled?: boolean;
 };
 
+function rowPaddingSpacing(size: TextareaProps["size"]): number {
+  if (size === "sm") return 1;
+
+  if (size === "lg") return 2;
+
+  return 1.5;
+}
+
 function Textarea({
   className,
   size = "default",
@@ -44,7 +52,7 @@ function Textarea({
               rows === undefined
                 ? undefined
                 : {
-                    minHeight: `calc(${rows}lh + 2 * (var(--spacing) * ${size === "sm" ? 1 : size === "lg" ? 2 : 1.5} - 1px))`,
+                    minHeight: `calc(${rows}lh + 2 * (var(--spacing) * ${rowPaddingSpacing(size)} - 1px))`,
                   }
             }
             data-slot="textarea"

@@ -38,6 +38,7 @@ import { usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Predicate } from "effect";
 
 export function EnvironmentRoutesList({
   environment,
@@ -50,6 +51,7 @@ export function EnvironmentRoutesList({
   const savedIds = saved.map((route) => connectionRouteId(route.target));
   const [pending, setPending] = useState<ReadonlyArray<string> | null>(null);
   const shownPending = pendingRouteOrder(pending, savedIds);
+
   // Dropped during render so a stale order never outlives the save it was for.
   if (pending !== null && shownPending === null) setPending(null);
   const order: Array<string> = shownPending === null ? savedIds : [...shownPending];
@@ -59,12 +61,15 @@ export function EnvironmentRoutesList({
   const gt = useGT();
   const messages = useMessages();
   const prepared = usePreparedConnection(environment.environmentId);
+
   const activeRouteId =
-    prepared._tag === "Some" && environment.connection.phase === "connected"
+    Predicate.isTagged(prepared, "Some") && environment.connection.phase === "connected"
       ? connectionRouteId(prepared.value.target)
       : null;
+
   const reorder = useAtomCommand(environmentCatalog.reorderRoutes, "Reorder routes");
   const removeRoute = useAtomCommand(environmentCatalog.removeRoute, "Remove route");
+
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -72,6 +77,7 @@ export function EnvironmentRoutesList({
 
   const confirmRemove = async (route: ConnectionRoute) => {
     const address = connectionRouteAddress(route);
+
     const confirmed = await requestConfirmDialog(
       address === null
         ? gt("Remove {route} route?", { route: connectionRouteLabelText(route, messages) })
@@ -81,6 +87,7 @@ export function EnvironmentRoutesList({
           }),
       { variant: "destructive" },
     );
+
     if (confirmed !== true) return;
     await removeRoute({
       environmentId: environment.environmentId,
@@ -90,14 +97,16 @@ export function EnvironmentRoutesList({
 
   const handleDragEnd = (event: DragEndEvent) => {
     if (event.over === null || event.active.id === event.over.id) return;
+
     const next = arrayMove(
       order,
       order.indexOf(String(event.active.id)),
       order.indexOf(String(event.over.id)),
     );
+
     setPending(next);
     void reorder({ environmentId: environment.environmentId, routeIds: next }).then((result) => {
-      if (result._tag === "Failure") setPending(null);
+      if (Predicate.isTagged(result, "Failure")) setPending(null);
     });
   };
 
@@ -159,6 +168,7 @@ function SortableRouteRow({
   const id = connectionRouteId(route.target);
   const label = connectionRouteLabelText(route, messages);
   const address = connectionRouteAddress(route);
+
   const {
     attributes,
     listeners,

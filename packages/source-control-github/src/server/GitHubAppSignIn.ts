@@ -25,6 +25,7 @@ import * as GitHubClient from "../shared/definition.ts";
 
 const KIND = SourceControlProviderKind.make("github");
 const REQUEST_TIMEOUT = Duration.seconds(15);
+
 // Refresh ahead of expiry so a token never lapses between the check and a long request.
 const REFRESH_MARGIN_MS = Duration.toMillis(Duration.minutes(5));
 
@@ -35,6 +36,7 @@ const GitHubAppSession = Schema.Struct({
   refreshToken: Schema.NullOr(Schema.String),
   refreshTokenExpiresAt: Schema.NullOr(Schema.Number),
 });
+
 type GitHubAppSession = typeof GitHubAppSession.Type;
 
 const GitHubAppSessionJson = Schema.fromJsonString(GitHubAppSession);
@@ -131,6 +133,7 @@ export const make = Effect.gen(function* () {
     session: GitHubAppSession | null,
   ) {
     const signIns = { ...(yield* readSignIns) };
+
     if (session === null) delete signIns[host];
     else signIns[host] = encodeSession(session);
     yield* sourceControlHost.settings.update({
@@ -148,8 +151,10 @@ export const make = Effect.gen(function* () {
     next: GitHubAppSession | null,
   ) {
     const current = yield* readSession(host);
+
     if (Option.isNone(current) || current.value.accessToken !== from.accessToken) return false;
     yield* writeSession(host, next);
+
     return true;
   });
 
@@ -191,13 +196,16 @@ export const make = Effect.gen(function* () {
     session: GitHubAppSession,
   ) {
     const now = yield* Clock.currentTimeMillis;
+
     if (
       session.refreshToken === null ||
       (session.refreshTokenExpiresAt !== null && session.refreshTokenExpiresAt <= now)
     ) {
       yield* replaceSession(host, session, null).pipe(Effect.ignore);
+
       return Option.none<string>();
     }
+
     const response = yield* postForm(
       host,
       "/login/oauth/access_token",
@@ -208,6 +216,7 @@ export const make = Effect.gen(function* () {
       },
       TokenResponse,
     ).pipe(Effect.mapError((cause) => new GitHubAppSessionError({ host, cause })));
+
     if (
       response.error === "bad_refresh_token" ||
       response.error === "incorrect_client_credentials"
@@ -218,18 +227,22 @@ export const make = Effect.gen(function* () {
         error: response.error,
       });
       yield* replaceSession(host, session, null).pipe(Effect.ignore);
+
       return Option.none<string>();
     }
+
     if (response.access_token === undefined) {
       return yield* new GitHubAppSessionError({
         host,
         cause: new Error(`GitHub did not refresh the sign-in (${response.error ?? "no token"}).`),
       });
     }
+
     const next = sessionFrom(now, {
       ...response,
       access_token: response.access_token,
     });
+
     // GitHub has retired the old pair, so an unsaved new one is still the only usable token.
     const saved = yield* replaceSession(host, session, next).pipe(
       Effect.retry({ times: 2, schedule: Schedule.spaced(Duration.millis(250)) }),
@@ -240,7 +253,9 @@ export const make = Effect.gen(function* () {
         }).pipe(Effect.as(true)),
       ),
     );
+
     if (saved) return Option.some(next.accessToken);
+
     // Signed out or signed in again meanwhile: serve whatever is stored now.
     return Option.map(yield* readSession(host), (current) => current.accessToken);
   });
@@ -251,26 +266,33 @@ export const make = Effect.gen(function* () {
   const token: GitHubAppSignIn["Service"]["token"] = Effect.fn("GitHubAppSignIn.token")(
     function* (rawHost) {
       const host = rawHost.trim().toLowerCase();
+
       if (!isAppHost(host)) return Option.none();
       const session = yield* readSession(host);
+
       if (Option.isNone(session)) return Option.none();
       const now = yield* Clock.currentTimeMillis;
+
       if (
         isFresh(session.value, now) &&
         !(yield* Ref.get(refused)).has(session.value.accessToken)
       ) {
         return Option.some(session.value.accessToken);
       }
+
       return yield* refreshLock.withPermits(1)(
         Effect.gen(function* () {
           // Another request may have refreshed while this one queued.
           const current = yield* readSession(host);
+
           if (Option.isNone(current)) return Option.none<string>();
           const refusedTokens = yield* Ref.get(refused);
           const now = yield* Clock.currentTimeMillis;
+
           if (isFresh(current.value, now) && !refusedTokens.has(current.value.accessToken)) {
             return Option.some(current.value.accessToken);
           }
+
           const usable = Option.some(current.value.accessToken).pipe(
             Option.filter(
               (accessToken) =>
@@ -279,6 +301,7 @@ export const make = Effect.gen(function* () {
                   now < current.value.accessTokenExpiresAt),
             ),
           );
+
           // A refresh ahead of expiry that fails leaves the still-valid token in use.
           return yield* refresh(host, current.value).pipe(
             Effect.catchTags({
@@ -295,6 +318,7 @@ export const make = Effect.gen(function* () {
     "GitHubAppSignIn.invalidate",
   )(function* (rawHost, rejected) {
     const session = yield* readSession(rawHost.trim().toLowerCase());
+
     // A refused fallback token says nothing about the app session.
     if (Option.isNone(session) || session.value.accessToken !== rejected) return;
     yield* Ref.update(refused, (current) => new Set([...current, rejected]));
@@ -307,12 +331,15 @@ export const make = Effect.gen(function* () {
     initialInterval: number,
   ) {
     let interval = initialInterval;
+
     while (true) {
       yield* Effect.sleep(Duration.seconds(interval));
       const now = yield* Clock.currentTimeMillis;
+
       if (now >= expiresAt) {
         return yield* signInError(host, "expired", "The sign-in code expired. Start again.");
       }
+
       const answer = yield* postForm(
         host,
         "/login/oauth/access_token",
@@ -323,11 +350,14 @@ export const make = Effect.gen(function* () {
         },
         TokenResponse,
       ).pipe(Effect.option);
+
       // A dropped poll is retried on the next tick; the code stays valid until it expires.
       if (Option.isNone(answer)) continue;
       const response = answer.value;
+
       if (response.access_token !== undefined) {
         const accessToken = response.access_token;
+
         return yield* writeSession(
           host,
           sessionFrom(yield* Clock.currentTimeMillis, { ...response, access_token: accessToken }),
@@ -344,6 +374,7 @@ export const make = Effect.gen(function* () {
           ),
         );
       }
+
       switch (response.error) {
         case "authorization_pending":
           continue;
@@ -368,6 +399,7 @@ export const make = Effect.gen(function* () {
   const start: GitHubAppSignIn["Service"]["start"] = Effect.fn("GitHubAppSignIn.start")(
     function* (rawHost) {
       const host = rawHost.trim().toLowerCase();
+
       if (!enabled) {
         return yield* signInError(
           host,
@@ -375,6 +407,7 @@ export const make = Effect.gen(function* () {
           `This server is not set up to sign in with ${GitHubClient.APP_SIGN_IN.appName}.`,
         );
       }
+
       if (!isAppHost(host)) {
         return yield* signInError(
           host,
@@ -382,6 +415,7 @@ export const make = Effect.gen(function* () {
           `${GitHubClient.APP_SIGN_IN.appName} only signs in to ${GitHubClient.APP_SIGN_IN.hosts.join(", ")}. Use a token or the GitHub CLI for ${host}.`,
         );
       }
+
       const code = yield* postForm(
         host,
         "/login/device/code",
@@ -399,6 +433,7 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
+
       if (
         code.device_code === undefined ||
         code.user_code === undefined ||
@@ -412,17 +447,21 @@ export const make = Effect.gen(function* () {
             `GitHub would not start the sign-in (${code.error ?? "no reason given"}).`,
         );
       }
+
       const expiresAt = (yield* Clock.currentTimeMillis) + code.expires_in * 1_000;
       const deferred = yield* Deferred.make<void, SourceControlSignInError>();
+
       const fiber = yield* poll(host, code.device_code, expiresAt, code.interval ?? 5).pipe(
         Effect.tap(() => Ref.set(refused, new Set())),
         Deferred.into(deferred),
         Effect.forkIn(scope),
       );
+
       const previous = yield* Ref.modify(pending, (current) => [
         current.get(host),
         new Map(current).set(host, { deferred, fiber }),
       ]);
+
       if (previous !== undefined) {
         yield* Deferred.fail(
           previous.deferred,
@@ -430,6 +469,7 @@ export const make = Effect.gen(function* () {
         );
         yield* Fiber.interrupt(previous.fiber);
       }
+
       return {
         userCode: code.user_code,
         verificationUri: code.verification_uri,
@@ -442,9 +482,11 @@ export const make = Effect.gen(function* () {
     function* (rawHost) {
       const host = rawHost.trim().toLowerCase();
       const current = (yield* Ref.get(pending)).get(host);
+
       if (current === undefined) {
         return yield* signInError(host, "not-started", "No sign-in is in progress. Start again.");
       }
+
       return yield* Deferred.await(current.deferred);
     },
   );
@@ -453,6 +495,7 @@ export const make = Effect.gen(function* () {
     function* (rawHost) {
       const host = rawHost.trim().toLowerCase();
       const current = (yield* Ref.get(pending)).get(host);
+
       if (current === undefined) return;
       yield* Deferred.fail(
         current.deferred,

@@ -12,6 +12,7 @@ import { stableStringify } from "./relaySigning.ts";
 
 const DPOP_TYP = "dpop+jwt";
 const DPOP_ALG = "ES256";
+
 /**
  * How far a proof's `iat` may sit from the verifier's clock, in either direction.
  * Proofs carry the client's clock, so this also bounds tolerated clock skew.
@@ -19,7 +20,9 @@ const DPOP_ALG = "ES256";
 export const DPOP_MAX_CLOCK_SKEW_SECONDS = 300;
 
 export const DpopPublicJwk = DpopPublicJwkSchema;
+
 export type DpopPublicJwk = DpopPublicJwkType;
+
 export { normalizeDpopHtu };
 
 export const DpopVerificationFailureCode = Schema.Literals([
@@ -33,6 +36,7 @@ export const DpopVerificationFailureCode = Schema.Literals([
   "invalid_signature",
   "invalid_proof",
 ]);
+
 export type DpopVerificationFailureCode = typeof DpopVerificationFailureCode.Type;
 
 const DpopJwtHeaderPublicJwk = Schema.Struct({
@@ -47,6 +51,7 @@ const DpopJwtHeaderJson = Schema.fromJsonString(
     jwk: DpopJwtHeaderPublicJwk,
   }),
 );
+
 const decodeDpopJwtHeaderJson = Schema.decodeUnknownOption(DpopJwtHeaderJson);
 
 const DpopJwtPayloadJson = Schema.fromJsonString(
@@ -58,6 +63,7 @@ const DpopJwtPayloadJson = Schema.fromJsonString(
     ath: Schema.optionalKey(Schema.String),
   }),
 );
+
 const decodeDpopJwtPayloadJson = Schema.decodeUnknownOption(DpopJwtPayloadJson);
 
 export type DpopVerificationResult =
@@ -110,13 +116,16 @@ export function computeDpopAccessTokenHash(accessToken: string): string {
 function publicKeyBytesFromJwk(jwk: DpopPublicJwkType): Uint8Array {
   const x = base64UrlToBytes(jwk.x);
   const y = base64UrlToBytes(jwk.y);
+
   if (x.length !== 32 || y.length !== 32) {
     throw new Error("Invalid P-256 public key coordinate length.");
   }
+
   const publicKey = new Uint8Array(65);
   publicKey[0] = 0x04;
   publicKey.set(x, 1);
   publicKey.set(y, 33);
+
   return publicKey;
 }
 
@@ -134,6 +143,7 @@ export function verifyDpopProof(input: {
   }
 
   const parts = input.proof.split(".");
+
   if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
     return { ok: false, code: "malformed_proof", reason: "Invalid DPoP compact JWT." };
   }
@@ -141,26 +151,34 @@ export function verifyDpopProof(input: {
   try {
     const header = decodeBase64UrlDpopJwtHeader(parts[0]);
     const payload = decodeBase64UrlDpopJwtPayload(parts[1]);
+
     if (Option.isNone(header)) {
       return { ok: false, code: "malformed_proof", reason: "Invalid DPoP JWT header." };
     }
+
     if (Option.isNone(payload)) {
       return { ok: false, code: "malformed_proof", reason: "Invalid DPoP JWT payload." };
     }
 
     const thumbprint = computeDpopJwkThumbprint(header.value.jwk);
+
     if (input.expectedThumbprint && thumbprint !== input.expectedThumbprint) {
       return { ok: false, code: "key_mismatch", reason: "DPoP key thumbprint mismatch." };
     }
+
     if (payload.value.htm.toUpperCase() !== input.method.toUpperCase()) {
       return { ok: false, code: "method_mismatch", reason: "DPoP method mismatch." };
     }
+
     const normalizedHtu = normalizeDpopHtu(input.url);
+
     if (normalizedHtu === null || payload.value.htu !== normalizedHtu) {
       return { ok: false, code: "url_mismatch", reason: "DPoP URL mismatch." };
     }
+
     if (input.expectedAccessToken) {
       const expectedAth = computeDpopAccessTokenHash(input.expectedAccessToken);
+
       if (payload.value.ath !== expectedAth) {
         return {
           ok: false,
@@ -172,6 +190,7 @@ export function verifyDpopProof(input: {
 
     const signature = base64UrlToBytes(parts[2]);
     const signatureInputHash = sha256(new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
+
     const verified = p256.verify(
       signature,
       signatureInputHash,
@@ -181,11 +200,13 @@ export function verifyDpopProof(input: {
         format: "compact",
       },
     );
+
     if (!verified) {
       return { ok: false, code: "invalid_signature", reason: "Invalid DPoP signature." };
     }
 
     const maxAgeSeconds = input.maxAgeSeconds ?? DPOP_MAX_CLOCK_SKEW_SECONDS;
+
     if (Math.abs(input.nowEpochSeconds - payload.value.iat) > maxAgeSeconds) {
       return {
         ok: false,

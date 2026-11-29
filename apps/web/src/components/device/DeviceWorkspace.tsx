@@ -39,16 +39,19 @@ export function DeviceWorkspace(props: {
   const access = useDeviceHubAccess(props.environmentId, props.device.hostId);
   // Settings and tools run commands on the device's own machine, which Expo and Simlock do not expose.
   const runsHostCommands = props.hostKind === "local" || props.hostKind === "ssh";
+
   const controls = useDeviceControls({
     ...props,
     access,
     visible: props.visible && runsHostCommands,
   });
+
   const saveScreenshot = () => {
     if (!access || capturing.current || !props.visible) return;
     capturing.current = true;
     setScreenshotPending(true);
     setScreenshotError(null);
+
     return captureDeviceScreenshot(
       { access, platform: props.device.platform, deviceId: props.device.id },
       // Never aborted: see `capturing` above.
@@ -77,6 +80,7 @@ export function DeviceWorkspace(props: {
         setScreenshotPending(false);
       });
   };
+
   return (
     <>
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Json from "./tanStackSourceJson.ts";
 
 const HOST = "source.tanstack.com";
+
 const run = (fields: Partial<Json.SourceCheckRun> & { readonly name: string }) => ({
   view: "full",
   status: "completed",
@@ -45,6 +46,7 @@ describe("toChecks", () => {
       ]),
       required: new Set(["pr/test (shard: 1)"]),
     });
+
     expect(checks).toEqual(
       expect.arrayContaining([
         {
@@ -72,6 +74,7 @@ describe("toReviewComment", () => {
   it("anchors added and right-side lines on new, deleted and left-side lines on old", () => {
     const draft = (position: Parameters<typeof Json.toReviewComment>[0]["position"]) =>
       Json.toReviewComment({ path: "a.ts", position, body: "x" }, "sha");
+
     expect(draft({ kind: "added", newLine: 4 })).toMatchObject({ side: "new", line: 4 });
     expect(draft({ kind: "deleted", oldLine: 3 })).toMatchObject({ side: "old", line: 3 });
     expect(draft({ kind: "context", oldLine: 3, newLine: 5, side: "left" })).toMatchObject({
@@ -97,6 +100,7 @@ describe("patchSections", () => {
     const patch =
       "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b\n" +
       "diff --git a/old.ts b/new.ts\nsimilarity index 100%\n";
+
     const sections = Json.patchSections(patch);
     expect([...sections.keys()]).toEqual(["a.ts", "new.ts"]);
     expect(sections.get("new.ts")).toBe("diff --git a/old.ts b/new.ts\nsimilarity index 100%\n");
@@ -138,6 +142,7 @@ describe("toActivity", () => {
       repository: "TanStack/ai",
       number: 9,
     });
+
     expect(
       activity.comments.map((comment) => [comment.id, comment.kind, comment.reviewState]),
     ).toEqual([

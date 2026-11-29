@@ -27,6 +27,7 @@ const driver = ProviderDriverKind.make("codex");
 const personalId = ProviderInstanceId.make("codex_personal");
 const workId = ProviderInstanceId.make("codex_work");
 
+// SAFETY: the registry only reads the adapter, snapshot and text generation fields these test instances supply.
 const makeAdapter = (
   instanceId: ProviderInstanceId,
 ): ProviderAdapter.ProviderAdapterV2["Service"] =>
@@ -38,6 +39,7 @@ const makeAdapter = (
     openSession: () => Effect.die("sessions are not used by this registry test"),
   }) as ProviderAdapter.ProviderAdapterV2["Service"];
 
+// SAFETY: the registry only reads the adapter, snapshot and text generation fields these test instances supply.
 const makeInstance = (
   instanceId: ProviderInstanceId,
   orchestrationAdapter: ProviderAdapter.ProviderAdapterV2["Service"],
@@ -55,17 +57,19 @@ const makeInstance = (
   snapshot: {
     getSnapshot: Effect.succeed({ version }),
     refresh: Effect.succeed({ version: refreshedVersion }),
-  } as unknown as ProviderInstance["snapshot"],
+  } as ProviderInstance["snapshot"],
   orchestrationAdapter,
   textGeneration: {} as ProviderInstance["textGeneration"],
 });
 
 const personalAdapter = makeAdapter(personalId);
 const workAdapter = makeAdapter(workId);
+
 const instances = [
   makeInstance(personalId, personalAdapter),
   makeInstance(workId, workAdapter),
 ] as const;
+
 const layerInstanceRegistry = Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
   getInstance: (instanceId) =>
     Effect.succeed(instances.find((instance) => instance.instanceId === instanceId)),
@@ -74,9 +78,11 @@ const layerInstanceRegistry = Layer.succeed(ProviderInstanceRegistry.ProviderIns
   streamChanges: Stream.empty,
   subscribeChanges: Effect.never,
 });
+
 const layerRegistry = ProviderAdapterRegistry.layerFromProviderInstanceRegistry.pipe(
   Layer.provide(ModelManifest.layerTest),
 );
+
 const layerTest = layerRegistry.pipe(Layer.provide(layerInstanceRegistry));
 
 it.effect("routes two configured instances of the same driver independently", () =>
@@ -101,6 +107,7 @@ const openOn = Effect.fn("openOn")(function* (instance: ProviderInstance) {
       ),
     ),
   );
+
   return yield* (yield* registry.get(instance.instanceId))
     .openSession({
       threadId: ThreadId.make("gated-thread"),
@@ -113,6 +120,7 @@ const openOn = Effect.fn("openOn")(function* (instance: ProviderInstance) {
 
 it.effect("refuses a session only when a fresh probe still rates the version broken", () =>
   Effect.gen(function* () {
+    // SAFETY: stub for a mocked dependency; the code under test reads only the fields supplied here.
     const opened = { ...personalAdapter, openSession: () => Effect.succeed({} as never) };
     const refused = yield* openOn(makeInstance(personalId, opened, "0.100.0"));
     assert.include(JSON.stringify(refused), "0.100.0 does not work with this Winograd release");
@@ -131,6 +139,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const unused = () => Effect.die("unused auth operation");
+
       const auth: ProviderAuthController = {
         credentialBinding: { owner: "provider", key: "shared-cli" },
         isChangingCredentials: Effect.succeed(false),
@@ -140,10 +149,12 @@ it.effect(
         logout: unused,
         subscribe: () => Stream.empty,
       };
+
       const related = [
         { ...instances[0], auth },
         { ...instances[1], auth: { ...auth, isChangingCredentials: Effect.succeed(true) } },
       ];
+
       const registry = yield* Effect.service(
         ProviderAdapterRegistry.ProviderAdapterRegistryV2,
       ).pipe(
@@ -159,7 +170,9 @@ it.effect(
           ),
         ),
       );
+
       const adapter = yield* registry.get(personalId);
+
       const error = yield* adapter
         .openSession({
           threadId: ThreadId.make("new-thread"),
@@ -172,6 +185,7 @@ it.effect(
           },
         })
         .pipe(Effect.flip);
+
       assert.instanceOf(error, ProviderAdapter.ProviderAdapterOpenSessionError);
       assert.instanceOf(error.cause, ProviderSetupError);
     }),
@@ -182,6 +196,7 @@ it.effect("interrupts admitted session startup when a shared peer signs out", ()
     const entered = yield* Deferred.make<void>();
     const stopped = yield* Deferred.make<void>();
     const binding = { owner: "provider" as const, key: "shared-cli" };
+
     const auth = yield* ProviderAuthFlow.make({
       instanceId: personalId,
       credentialBinding: binding,
@@ -189,6 +204,7 @@ it.effect("interrupts admitted session startup when a shared peer signs out", ()
       authenticate: () => Effect.void,
       logout: Effect.void,
     });
+
     const peerAuth = yield* ProviderAuthFlow.make({
       instanceId: workId,
       credentialBinding: binding,
@@ -196,18 +212,22 @@ it.effect("interrupts admitted session startup when a shared peer signs out", ()
       authenticate: () => Effect.void,
       logout: Effect.void,
     });
+
     const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
       ...workAdapter,
       openSession: () =>
         Effect.gen(function* () {
           yield* Deferred.succeed(entered, undefined);
+
           return yield* Effect.never;
         }).pipe(Effect.ensuring(Deferred.succeed(stopped, undefined))),
     };
+
     const related = [
       { ...instances[0], auth },
       { ...instances[1], auth: peerAuth, orchestrationAdapter: adapter },
     ];
+
     const registry = yield* Effect.service(ProviderAdapterRegistry.ProviderAdapterRegistryV2).pipe(
       Effect.provide(
         layerRegistry.pipe(
@@ -221,7 +241,9 @@ it.effect("interrupts admitted session startup when a shared peer signs out", ()
         ),
       ),
     );
+
     const guarded = yield* registry.get(workId);
+
     const startup = yield* guarded
       .openSession({
         threadId: ThreadId.make("shared-startup"),
@@ -234,6 +256,7 @@ it.effect("interrupts admitted session startup when a shared peer signs out", ()
         },
       })
       .pipe(Effect.forkChild);
+
     yield* Deferred.await(entered);
     yield* auth.logout(Effect.void);
     yield* Deferred.await(stopped);

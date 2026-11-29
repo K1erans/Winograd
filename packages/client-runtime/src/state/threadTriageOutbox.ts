@@ -85,11 +85,13 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
   const entriesAtom = Atom.make<PendingThreadTriages>([]).pipe(Atom.keepAlive);
   // Storage is shared with other tabs, so memory takes each result in the order storage gave it.
   const order = Semaphore.makeUnsafe(1);
+
   const update = Effect.fn("ThreadTriageOutbox.update")(function* (
     registry: AtomRegistry.AtomRegistry,
     change: (stored: PendingThreadTriages) => PendingThreadTriages,
   ) {
     const store = yield* ThreadTriageOutboxStore;
+
     return yield* store.update(change).pipe(
       Effect.tap((entries) =>
         Effect.sync(() => {
@@ -101,6 +103,7 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
       order.withPermit,
     );
   });
+
   const read = (registry: AtomRegistry.AtomRegistry) => update(registry, (stored) => stored);
 
   const pendingFor = (
@@ -111,6 +114,7 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
     registry
       .get(entriesAtom)
       .find((entry) => entry.environmentId === environmentId && entry.threadId === threadId);
+
   /** Never fails: a change that stays stored is judged again on the next synchronized shell. */
   const forget = (registry: AtomRegistry.AtomRegistry, commandId: CommandId | undefined) =>
     commandId === undefined
@@ -131,21 +135,27 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
       // Read again: this or another tab may have cancelled or replaced it while an earlier
       // change was being sent.
       const stored = yield* read(registry);
+
       if (!stored.some((current) => current.commandId === entry.commandId)) continue;
+
       const thread = registry
         .get(input.sourceSnapshotAtom(environmentId))
         ?.threads.find((candidate) => candidate.id === entry.threadId);
+
       if (
         thread !== undefined &&
         seenState(thread) === entry.seen &&
         input.apply(thread, entry.action, DateTime.nowUnsafe()) !== thread
       ) {
         const sent = yield* Effect.exit(input.send(registry, entry));
+
         if (Exit.isFailure(sent) && isTransient(sent.cause)) continue;
       }
+
       yield* forget(registry, entry.commandId);
     }
   });
+
   // Rebuilt on each shell status, which stops a replay when the shell is no longer synchronized
   // and so keeps one replay per environment. Any other status only loads what is stored.
   const syncAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -155,9 +165,11 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
         : Effect.asVoid(read(get.registry)),
     ),
   );
+
   const environmentEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       get.mount(syncAtom(environmentId));
+
       return get(entriesAtom).filter((entry) => entry.environmentId === environmentId);
     }),
   );
@@ -166,12 +178,15 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
     Atom.make((get) => {
       const snapshot = get(input.sourceSnapshotAtom(environmentId));
       const entries = get(environmentEntriesAtom(environmentId));
+
       if (snapshot === null || entries.length === 0) return snapshot;
       const byThread = new Map(entries.map((entry) => [entry.threadId, entry]));
+
       return {
         ...snapshot,
         threads: snapshot.threads.map((thread) => {
           const entry = byThread.get(thread.id);
+
           return entry === undefined ? thread : input.apply(thread, entry.action, entry.queuedAt);
         }),
       };
@@ -194,9 +209,11 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
   ) {
     const random = yield* SecureRandom.SecureRandom;
     const commandId = CommandId.make(yield* random.uuidV4());
+
     const stored = yield* update(registry, (current) => {
       const sameThread = (entry: PendingThreadTriage) =>
         entry.environmentId === environmentId && entry.threadId === thread.id;
+
       // One change per thread. A snooze cannot replace a settle, which online it keeps.
       return action.type === "snooze" && current.find(sameThread)?.action.type === "settle"
         ? current
@@ -212,6 +229,7 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
             },
           ];
     });
+
     return stored.some((entry) => entry.commandId === commandId);
   });
 
@@ -229,6 +247,7 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
           // Read before sending: the change is judged against what the user saw when acting.
           const snapshot = registry.get(input.sourceSnapshotAtom(environmentId));
           const thread = snapshot?.threads.find((candidate) => candidate.id === threadId);
+
           return command.run(registry, target).pipe(
             // The server now has a newer decision than the queued one.
             Effect.tap(() =>
@@ -237,6 +256,7 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
             Effect.catchIf(isUnavailable, (unavailable) => {
               const action = toAction(target.input);
               const queuedAt = DateTime.nowUnsafe();
+
               if (
                 snapshot == null ||
                 thread === undefined ||
@@ -244,6 +264,7 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
               ) {
                 return Effect.fail(unavailable);
               }
+
               return queue(registry, environmentId, thread, action, queuedAt).pipe(
                 provideAtomRuntime(registry, input.runtime),
                 Effect.exit,
@@ -270,6 +291,7 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
     cancels: PendingThreadTriage["action"]["type"],
   ) {
     const cancelled = { sequence: 0, cancelledOnDevice: true } as const;
+
     return {
       label: command.label,
       run: (registry: AtomRegistry.AtomRegistry, target: Target<I>) =>
@@ -278,6 +300,7 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
           const { threadId } = target.input;
           const live = registry.get(input.shellStatusAtom(environmentId)) === "live";
           let removed = false;
+
           const remove = update(registry, (stored) => {
             const kept = stored.filter(
               (entry) =>
@@ -285,9 +308,12 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
                 entry.threadId !== threadId ||
                 entry.action.type !== cancels,
             );
+
             removed = kept.length !== stored.length;
+
             return removed ? kept : stored;
           }).pipe(provideAtomRuntime(registry, input.runtime));
+
           const sent = command.run(registry, target).pipe(
             Effect.tap(() =>
               forget(registry, pendingFor(registry, environmentId, threadId)?.commandId),
@@ -297,6 +323,7 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
               removed ? Effect.succeed(cancelled) : Effect.fail(unavailable),
             ),
           );
+
           return remove.pipe(
             Effect.flatMap(() => (removed && !live ? Effect.succeed(cancelled) : sent)),
           );

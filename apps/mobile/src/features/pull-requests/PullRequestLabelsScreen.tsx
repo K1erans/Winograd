@@ -37,15 +37,19 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
   const gt = useGT();
   const target = pullRequestTarget(route.params);
   const pr = useEnvironmentQuery(composerPullRequests.detail(target)).data;
+
   const canWrite = useAtomValue(
     composerPullRequests.setLabels.permissionAtom(target.environmentId),
   );
+
   const connected = usePullRequestConnected(route.params.environmentId);
+
   const allowed =
     connected &&
     canWrite &&
     pr?.capabilities.labels === true &&
     pr.viewerPermissions.labels !== false;
+
   // Name the first thing in the way, so the notice says what would actually fix it.
   const readOnlyReason =
     !pr || allowed
@@ -57,15 +61,18 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
           : pr.capabilities.labels !== true
             ? gt("This provider doesn't support changing labels.")
             : gt("Changing labels needs triage access on this repository.");
+
   const result = useEnvironmentQuery(composerPullRequests.labelCandidates(target));
   const setLabels = useAtomCommand(composerPullRequests.setLabels, { reportFailure: false });
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState(emptySelection<PullRequestLabelCandidate>);
   const needle = query.trim().toLowerCase();
+
   // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
   const candidates = (result.data?.candidates ?? []).filter((candidate) =>
     `${candidate.name} ${candidate.description ?? ""}`.toLowerCase().includes(needle),
   );
+
   const latest = result.data?.candidates;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
@@ -76,15 +83,18 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
           (name, label) =>
             latest?.find((entry) => entry.name === name)?.isApplied ?? label.isApplied,
         );
+
         const sendBatch = async (
           labels: ReadonlyArray<PullRequestLabelCandidate>,
           applied: boolean,
         ) => {
           const names = labels.map((label) => label.name);
+
           const response = await setLabels({
             ...target,
             input: { ...target.input, labels: names, applied },
           });
+
           if (!AsyncResult.isFailure(response)) return;
           const cause = squashAtomCommandFailure(response);
           Dialog.alert(
@@ -96,14 +106,17 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
               : gt("The provider refused the change."),
           );
         };
+
         const send = async (labels: ReadonlyArray<PullRequestLabelCandidate>, applied: boolean) => {
           for (const batch of changeBatches(labels)) await sendBatch(batch, applied);
         };
+
         // Adding first keeps the Labels row from showing empty between the two writes.
         void send(add, true).then(() => send(remove, false));
       }),
     [navigation, draft, latest, setLabels, target, gt],
   );
+
   return (
     <PullRequestSearchSheet
       title={gt("Labels", { $context: "pull request labels sheet title" })}

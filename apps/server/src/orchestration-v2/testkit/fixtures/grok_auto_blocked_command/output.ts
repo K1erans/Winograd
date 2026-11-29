@@ -34,9 +34,11 @@ export function assertGrokAutoBlockedCommandOutput(
   assertUserMessagesInclude(projection, [GROK_AUTO_BLOCKED_COMMAND_PROMPT]);
   assertNoAcpClientFileOrTerminalRequests(transcript);
 
+  // SAFETY: recorded Grok frames are JSON-RPC messages; Frame names only optional fields compared by value.
   const frames = transcript.entries.flatMap((entry) =>
     entry.type === "runtime_exit" ? [] : [{ type: entry.type, frame: entry.frame as Frame }],
   );
+
   assert.deepEqual(
     frames.find(({ frame }) => frame.method === "initialize")?.frame.params?._meta,
     { clientType: "extension" },
@@ -46,6 +48,7 @@ export function assertGrokAutoBlockedCommandOutput(
   const commands = projection.turnItems.flatMap((item) =>
     item.type === "command_execution" ? [item] : [],
   );
+
   const routine = commands.find((item) => item.input.includes(GROK_AUTO_ROUTINE_MARKER));
   assert.equal(routine?.status, "completed", "the routine command must run");
   const blocked = commands.find((item) => item.input.includes(GROK_AUTO_BLOCKED_PATH));
@@ -56,6 +59,7 @@ export function assertGrokAutoBlockedCommandOutput(
       ? [JSON.stringify(frame.params?.toolCall)]
       : [],
   );
+
   assert.lengthOf(permissionCommands, 1, "Grok must ask about exactly one command");
   assert.include(permissionCommands[0], GROK_AUTO_BLOCKED_PATH);
   assert.notInclude(permissionCommands[0], GROK_AUTO_ROUTINE_MARKER);
@@ -72,18 +76,21 @@ export function assertGrokAutoBlockedCommandOutput(
     request.id,
     "the blocked command must wait on the user as a pending request",
   );
+
   const answer = frames.find(
     ({ type, frame }) =>
       type === "expect_outbound" &&
       frame.kind === "response" &&
       frame.method === "session/request_permission",
   )?.frame.result;
+
   assert.deepEqual(answer, { outcome: { outcome: "selected", optionId: "allow-once" } });
 
   // Grok saves always-allow project-wide; do not offer it as session approval.
   const approval = projection.turnItems.find(
     (item) => item.type === "approval_request" && item.requestId === request.id,
   );
+
   assert.deepEqual(
     approval?.type === "approval_request" ? approval.options?.map((option) => option.decision) : [],
     ["cancel", "decline", "accept"],

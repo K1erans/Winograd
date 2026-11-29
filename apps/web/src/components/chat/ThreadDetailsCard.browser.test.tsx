@@ -11,6 +11,7 @@ import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { useThreadRepositoryPinsStore } from "../../threadRepositoryPinsStore";
 
+// SAFETY: the card reads only data and error from the query.
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: () => ({ data: null, error: null }) as never,
@@ -20,10 +21,12 @@ const threadA: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
   threadId: ThreadId.make("thread-a"),
 };
+
 const threadB: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
   threadId: ThreadId.make("thread-b"),
 };
+
 const container = { width: 1200, height: 800 };
 const placement = { x: 908, y: 0, right: 12, width: 280, height: 400 } as const;
 
@@ -31,6 +34,7 @@ function setup() {
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
   const anchor = document.createElement("div");
   document.body.append(anchor);
+
   return {
     anchor: { current: anchor },
     handle: PopoverCreateHandle(),
@@ -124,8 +128,10 @@ it("stays open once opened", async () => {
 it("closes a popup left open when the card switches inline, and reopens from the flag", async () => {
   using fixture = setup();
   await using screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
+
   const setOpen = (open: boolean) =>
     act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", open));
+
   await setOpen(true);
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
 
@@ -169,8 +175,10 @@ it("removes the leaving thread's popup on a thread switch", async () => {
 it("reopens after a normal close", async () => {
   using fixture = setup();
   await using _screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
+
   const setOpen = (open: boolean) =>
     act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", open));
+
   await setOpen(true);
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
   await setOpen(false);
@@ -191,9 +199,11 @@ it("returns to full density when hidden items make the content fit", async () =>
 
 it("keeps full density when many automations make the content tall", async () => {
   using fixture = setup();
+
   await using _screen = await render(
     <Card threadRef={threadB} inline fixture={fixture} rows={2} automationRows={6} />,
   );
+
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
   await expect
     .element(page.getByRole("region", { name: "Thread details" }))
@@ -202,9 +212,11 @@ it("keeps full density when many automations make the content tall", async () =>
 
 it("stays full while expanded server rows overflow", async () => {
   using fixture = setup();
+
   await using _screen = await render(
     <Card threadRef={threadB} inline fixture={fixture} rows={2} serverOverflowRows={4} />,
   );
+
   await expect
     .element(page.getByRole("region", { name: "Thread details" }))
     .toHaveAttribute("data-density", "full");
@@ -212,9 +224,11 @@ it("stays full while expanded server rows overflow", async () => {
 
 it("stays full while expanded issue rows overflow", async () => {
   using fixture = setup();
+
   await using _screen = await render(
     <Card threadRef={threadB} inline fixture={fixture} rows={2} issueListRows={6} />,
   );
+
   await expect
     .element(page.getByRole("region", { name: "Thread details" }))
     .toHaveAttribute("data-density", "full");
@@ -222,11 +236,13 @@ it("stays full while expanded issue rows overflow", async () => {
 
 it("keeps the repository list reachable after Show more expands it", async () => {
   using fixture = setup();
+
   for (let index = 1; index <= 30; index++) {
     useThreadRepositoryPinsStore
       .getState()
       .pin(threadB, { repositoryPath: `/repos/repo-${index}`, name: `repo-${index}` });
   }
+
   await using _screen = await render(
     <StrictMode>
       <ChatCanvasContext
@@ -269,6 +285,7 @@ it("keeps the repository list reachable after Show more expands it", async () =>
       </ChatCanvasContext>
     </StrictMode>,
   );
+
   await page.getByRole("button", { name: "Show 26 more" }).click();
 
   await expect.element(page.getByRole("button", { name: "Show fewer" })).toBeVisible();

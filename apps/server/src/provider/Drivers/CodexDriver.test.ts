@@ -9,6 +9,7 @@ import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -46,6 +47,8 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProviderCredentialStore from "../ProviderCredentialStore.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
+
+const WatchEvent = Data.taggedEnum<FileSystem.WatchEvent>();
 
 const layerDeps = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-codex-driver-maintenance-",
@@ -98,6 +101,7 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
     ),
   ),
 );
+
 const layerTest = ProviderHostLive.layer.pipe(Layer.provideMerge(layerDeps));
 
 // The `#!/bin/sh` stub below cannot be resolved as an executable on Windows.
@@ -106,6 +110,7 @@ const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 const noSpawn = ChildProcessSpawner.make(() =>
   Effect.die("Disabled Codex must not spawn a process"),
 );
+
 const encodeCredentials = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 it.layer(layerTest)("CodexDriver", (it) => {
@@ -116,6 +121,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
       const catalogTokens: Array<string | undefined> = [];
       const probeEntered = yield* Deferred.make<void>();
       const resumeProbe = yield* Deferred.make<void>();
+
       const secrets = ServerSecretStore.ServerSecretStore.of({
         get: (key) => Effect.sync(() => Option.fromUndefinedOr(credentials.get(key))),
         set: (key, value) =>
@@ -129,8 +135,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
         create: () => Effect.die("unused"),
         getOrCreateRandom: () => Effect.die("unused"),
       });
+
       yield* Effect.gen(function* () {
         const store = yield* ProviderCredentialStore.make("codex-chatgpt", instanceId);
+
         const json = yield* encodeCredentials({
           clientId: "oaiapp_test",
           accessToken: "dummy-owned-access",
@@ -141,7 +149,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
           subject: "test-user",
           email: "account@example.test",
         });
+
         yield* store.set(new TextEncoder().encode(json));
+
         const replacement = yield* encodeCredentials({
           clientId: "oaiapp_replacement",
           subject: "replacement-user",
@@ -152,23 +162,28 @@ it.layer(layerTest)("CodexDriver", (it) => {
           earliestRefreshAt: null,
           scopes: ["chatgpt.tokens.use.direct"],
         });
+
         const replaceAccount = store.set(new TextEncoder().encode(replacement)).pipe(Effect.orDie);
+
         const executable = {
           executablePath: "/user/bin/codex",
           managedVersionDirectory: null,
           source: "local" as const,
           version: "0.156.1",
         };
+
         const installation = yield* CodexInstallation.CodexInstallation;
         const serverConfig = yield* ServerConfig.ServerConfig;
         const sharedHome = NodePath.join(serverConfig.stateDir, "shared-codex-home");
+
         const launches: Array<
-          Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
+          Parameters<CodexAdapterV2.CodexAppServerClientFactoryService["open"]>[0]
         > = [];
 
         let interruptedChecks = 0;
         let failAcquire = false;
         const startupChecksInterrupted = yield* Deferred.make<void>();
+
         const acquire = () =>
           Effect.suspend(() => {
             if (failAcquire)
@@ -178,14 +193,17 @@ it.layer(layerTest)("CodexDriver", (it) => {
                   detail: "The fixture runtime is unavailable",
                 }),
               );
+
             if (interruptedChecks === 2) return Effect.succeed(executable);
             interruptedChecks += 1;
+
             return (
               interruptedChecks === 2
                 ? Deferred.succeed(startupChecksInterrupted, undefined)
                 : Effect.void
             ).pipe(Effect.andThen(Effect.interrupt));
           });
+
         const instance = yield* CodexDriver.create({
           instanceId,
           displayName: "Restored account",
@@ -219,6 +237,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
                   yield* Deferred.succeed(probeEntered, undefined);
                   yield* Deferred.await(resumeProbe);
                 }
+
                 return yield* PlatformError.badArgument({
                   module: "ChildProcessSpawner",
                   method: "spawn",
@@ -228,7 +247,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
             ),
           ),
         );
+
         const observedAccount = yield* Deferred.make<void>();
+
         const disconnected = yield* instance.snapshot.streamChanges.pipe(
           Stream.tap((provider) =>
             provider.auth.status === "authenticated"
@@ -239,21 +260,27 @@ it.layer(layerTest)("CodexDriver", (it) => {
           Stream.runHead,
           Effect.forkScoped,
         );
+
         yield* Deferred.await(startupChecksInterrupted);
         const refresh = yield* instance.snapshot.refresh.pipe(Effect.forkChild);
+
         if (replacementTiming === "during-probe") {
           yield* Deferred.await(probeEntered);
           yield* replaceAccount;
           yield* Deferred.succeed(resumeProbe, undefined);
         }
+
         const restored = yield* Fiber.join(refresh);
+
         if (replacementTiming === "during-probe") {
           expect(catalogTokens).toEqual([]);
           expect(restored.models).toEqual([]);
           expect(restored.auth.email).toBe("replacement@example.test");
           expect(restored.auth.profileId).toBe("oaiapp_replacement");
+
           return;
         }
+
         expect(catalogTokens).toEqual(["Bearer dummy-owned-access"]);
         expect(restored.auth.email).toBe("account@example.test");
         expect(restored.runtimePaths?.homePath).toBe(sharedHome);
@@ -263,9 +290,11 @@ it.layer(layerTest)("CodexDriver", (it) => {
         const scan = yield* instance.snapshotForCwd!(serverConfig.stateDir).pipe(Effect.exit);
         expect(Exit.isFailure(scan)).toBe(true);
         failAcquire = true;
+
         const runtimeScan = yield* instance.snapshotForCwd!(serverConfig.stateDir).pipe(
           Effect.exit,
         );
+
         failAcquire = false;
         expect(Exit.isFailure(runtimeScan)).toBe(true);
         yield* Deferred.await(observedAccount);
@@ -314,10 +343,13 @@ it.layer(layerTest)("CodexDriver", (it) => {
                 "https://auth.openai.com/revoke",
                 "https://api.openai.com/v1/models",
               ]).toContain(request.url);
+
               if (request.url.endsWith("/models")) {
                 catalogTokens.push(request.headers.authorization);
+
                 return HttpClientResponse.fromWeb(request, Response.json({ models: [] }));
               }
+
               return HttpClientResponse.fromWeb(
                 request,
                 request.url.endsWith("/revoke")
@@ -335,6 +367,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         ),
       );
     }).pipe(Effect.scoped);
+
   // regression: a sign-in that replaces the account mid-probe must not label the old
   // account's catalog with the new identity.
   it.effect.each(["unchanged", "during-probe"] as const)(
@@ -347,9 +380,11 @@ it.layer(layerTest)("CodexDriver", (it) => {
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+
         const tempDir = yield* fs
           .makeTempDirectoryScoped({ prefix: "t3-codex-driver-" })
           .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+
         const sharedHome = NodePath.join(tempDir, "codex-home");
         const shadowHome = NodePath.join(tempDir, "codex-shadow");
         const binaryPath = NodePath.join(sharedHome, "packages", "standalone", "bin", "codex");
@@ -386,9 +421,11 @@ it.layer(layerTest)("CodexDriver", (it) => {
       const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-driver-" });
       const sharedHome = NodePath.join(tempDir, "codex home");
       const shadowHome = NodePath.join(tempDir, "codex shadow");
+
       const launches: Array<
-        Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
+        Parameters<CodexAdapterV2.CodexAppServerClientFactoryService["open"]>[0]
       > = [];
+
       const instance = yield* CodexDriver.create({
         instanceId: ProviderInstanceId.make("codex-shadow"),
         displayName: "Codex test",
@@ -428,12 +465,14 @@ it.layer(layerTest)("CodexDriver", (it) => {
       expect(launches).toHaveLength(1);
       const settings = launches[0]!.settings;
       expect(settings.homePath).toBe(shadowHome);
+
       const bundledSource = NodePath.join(
         shadowHome,
         ".tmp",
         "bundled-marketplaces",
         "openai-bundled",
       );
+
       expect(codexAppServerArgs(settings.launchArgs)).toEqual([
         "app-server",
         "-c",
@@ -451,13 +490,16 @@ it.layer(layerTest)("CodexDriver", (it) => {
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+
         const tempDir = yield* fs
           .makeTempDirectoryScoped({ prefix: "t3-codex-driver-" })
           .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+
         // One standalone install, linked onto PATH and used by two account homes.
         // `İ` gets longer when lowercased, so the home must not be sliced from a
         // lowercased copy of the path.
         const installHome = NodePath.join(tempDir, "codex-İnstall");
+
         const realBinaryPath = NodePath.join(
           installHome,
           "packages",
@@ -467,6 +509,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           "bin",
           "codex",
         );
+
         const binaryPath = NodePath.join(tempDir, "bin", "codex");
         yield* fs.makeDirectory(NodePath.dirname(realBinaryPath), { recursive: true });
         yield* fs.makeDirectory(NodePath.dirname(binaryPath), { recursive: true });
@@ -478,6 +521,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           Effect.gen(function* () {
             const homePath = NodePath.join(tempDir, `home-${account}`);
             yield* fs.makeDirectory(homePath, { recursive: true });
+
             const instance = yield* CodexDriver.create({
               instanceId: ProviderInstanceId.make(account),
               displayName: account,
@@ -485,6 +529,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
               environment: [],
               config: { ...CodexDriver.defaultConfig(), binaryPath, homePath },
             });
+
             return (yield* instance.snapshot.resolveMaintenance()).update;
           }),
         );
@@ -503,10 +548,13 @@ it.layer(layerTest)("CodexDriver", (it) => {
   it.effect.skipIf(windowsHost)("derives the standalone update home from either command path", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+
       const tempDir = yield* fs
         .makeTempDirectoryScoped({ prefix: "t3-codex-update-home-" })
         .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+
       const linkedInstallHome = NodePath.join(tempDir, "install");
+
       const fixtures = [
         { binary: "codex", realPath: "/packages/standalone/bin/codex", home: "/" },
         { binary: "codex", realPath: "C:\\Packages\\Standalone\\bin\\codex.exe", home: "C:\\" },
@@ -523,6 +571,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         yield* fs.makeDirectory(NodePath.dirname(binaryPath), { recursive: true });
         yield* fs.writeFileString(binaryPath, "#!/bin/sh\n");
         yield* fs.chmod(binaryPath, 0o755);
+
         const instance = yield* CodexDriver.create({
           instanceId: ProviderInstanceId.make("codex-update-home"),
           displayName: "Codex update home",
@@ -537,6 +586,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
               path === binaryPath ? Effect.succeed(fixture.realPath) : fs.realPath(path),
           }),
         );
+
         expect((yield* instance.snapshot.resolveMaintenance()).update?.env).toEqual({
           CODEX_HOME: fixture.home,
         });
@@ -550,19 +600,23 @@ it.layer(layerTest)("CodexDriver", (it) => {
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+
         const tempDir = yield* fs
           .makeTempDirectoryScoped({ prefix: "t3-codex-driver-" })
           .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+
         const home = NodePath.join(tempDir, "codex-home");
         const binaryPath = NodePath.join(home, "packages", "standalone", "current", "bin", "codex");
         yield* fs.makeDirectory(NodePath.dirname(binaryPath), { recursive: true });
         yield* fs.writeFileString(binaryPath, "#!/bin/sh\n");
         yield* fs.chmod(binaryPath, 0o755);
+
         // npm's latest tag is ahead of the native channel, as during a staggered release.
         const npmView = ChildProcessSpawner.make((command) => {
           if (!ChildProcess.isStandardCommand(command) || command.args[0] !== "view") {
             return Effect.die("Version lookup must not run a provider or updater");
           }
+
           return Effect.succeed(
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
@@ -579,6 +633,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
             }),
           );
         });
+
         const instance = yield* CodexDriver.create({
           instanceId: ProviderInstanceId.make("codex-standalone-latest"),
           displayName: "Codex standalone",
@@ -601,6 +656,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
             ),
           ),
         );
+
         const capabilities = yield* instance.snapshot.resolveMaintenance();
         expect(capabilities.update?.lockKey).toBe("codex-native");
 
@@ -610,6 +666,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
             ProviderLatestVersions.make(),
           ),
         );
+
         expect(latestVersion).toBe("0.163.0");
         expect(
           createProviderVersionAdvisory({
@@ -626,8 +683,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-driver-" });
+
       for (const [index, account] of ["work", "personal", "work "].entries()) {
         const codexHome = NodePath.join(tempDir, account);
+
         const instance = yield* CodexDriver.create({
           instanceId: ProviderInstanceId.make(`account-${index}`),
           displayName: account,
@@ -635,6 +694,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           environment: [{ name: "CODEX_HOME", value: codexHome, sensitive: false }],
           config: CodexDriver.defaultConfig(),
         });
+
         expect(instance.continuationIdentity.continuationKey).toBe(`codex:home:${codexHome}`);
       }
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
@@ -645,13 +705,16 @@ it.layer(layerTest)("CodexDriver", (it) => {
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+
         const tempDir = yield* fs
           .makeTempDirectoryScoped({ prefix: "t3-codex-driver-" })
           .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+
         const codexHome = NodePath.join(tempDir, "custom-codex");
         const shadowHome = NodePath.join(tempDir, "shadow");
         yield* fs.makeDirectory(codexHome, { recursive: true });
         yield* fs.writeFileString(NodePath.join(codexHome, "config.toml"), 'model = "custom"\n');
+
         const instance = yield* CodexDriver.create({
           instanceId: ProviderInstanceId.make("env-shadow"),
           displayName: "env-shadow",
@@ -659,6 +722,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           environment: [{ name: "CODEX_HOME", value: codexHome, sensitive: false }],
           config: { ...CodexDriver.defaultConfig(), shadowHomePath: shadowHome },
         }).pipe(Effect.provideService(HostProcess.HomeDirectory, NodePath.join(tempDir, "user")));
+
         expect(instance.continuationIdentity.continuationKey).toBe(`codex:home:${codexHome}`);
         expect(yield* fs.readLink(NodePath.join(shadowHome, "config.toml"))).toBe(
           NodePath.join(codexHome, "config.toml"),
@@ -694,10 +758,13 @@ it.layer(layerTest)("CodexDriver", (it) => {
     it.effect.skipIf(windowsHost)(fixture.name, () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+
         const tempDir = yield* fs
           .makeTempDirectoryScoped({ prefix: "t3-codex-installer-" })
           .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+
         const installPath = NodePath.join(tempDir, ...fixture.installSegments);
+
         const realBinaryPath = NodePath.join(
           installPath,
           "lib",
@@ -707,6 +774,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           "bin",
           "codex.js",
         );
+
         const binaryPath = NodePath.join(tempDir, "bin", "codex");
         yield* fs.makeDirectory(NodePath.dirname(realBinaryPath), { recursive: true });
         yield* fs.makeDirectory(NodePath.dirname(binaryPath), { recursive: true });
@@ -727,6 +795,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         });
 
         const update = (yield* instance.snapshot.resolveMaintenance()).update;
+
         if (fixture.npmOwned) {
           expect(update).toMatchObject({
             executable: "npm",
@@ -787,9 +856,11 @@ it.layer(layerTest)("CodexDriver", (it) => {
     (fixture) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
+
         const tempDir = yield* fs
           .makeTempDirectoryScoped({ prefix: "t3-codex-mise-shim-" })
           .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+
         const brewPrefix = NodePath.join(tempDir, "homebrew");
         const brewPath = NodePath.join(brewPrefix, "bin", "brew");
         const misePath = NodePath.join(brewPrefix, "Cellar", "mise", "2026.9.1", "bin", "mise");
@@ -797,6 +868,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         const npmPrefix = NodePath.join(tempDir, "mise", "installs", "node", "24.13.0");
         const npmBin = NodePath.join(npmPrefix, "bin");
         const npmPath = NodePath.join(npmBin, "npm");
+
         const npmEntry = NodePath.join(
           npmPrefix,
           "lib",
@@ -806,37 +878,46 @@ it.layer(layerTest)("CodexDriver", (it) => {
           "bin",
           "codex.js",
         );
+
         for (const file of [brewPath, misePath, npmPath, npmEntry]) {
           yield* fs.makeDirectory(NodePath.dirname(file), { recursive: true });
           yield* fs.writeFileString(file, "#!/bin/sh\n");
           yield* fs.chmod(file, 0o755);
         }
+
         yield* fs.makeDirectory(shimDir, { recursive: true });
         yield* fs.makeDirectory(npmBin, { recursive: true });
         yield* fs.symlink(misePath, NodePath.join(shimDir, fixture.commandName));
         yield* fs.symlink(npmEntry, NodePath.join(npmBin, fixture.commandName));
+
         const lookupPath = [
           ...(fixture.nodeFirst ? [npmBin, shimDir] : [shimDir, npmBin]),
           NodePath.dirname(brewPath),
         ].join(NodePath.delimiter);
+
         const probes: Array<ReadonlyArray<string>> = [];
+
         const metadataSpawner = ChildProcessSpawner.make((command) => {
           const isNpmOutdated =
             ChildProcess.isStandardCommand(command) &&
             command.command === npmPath &&
             command.args[0] === "outdated";
+
           if (
             !ChildProcess.isStandardCommand(command) ||
             (command.command !== brewPath && !isNpmOutdated)
           ) {
             return Effect.die("Provider resolution must not execute a provider or updater");
           }
+
           if (!isNpmOutdated) probes.push(command.args.map(String));
+
           const stdout = isNpmOutdated
             ? JSON.stringify({ "@openai/codex": { latest: "0.153.4" } })
             : command.args[0] === "--prefix"
               ? brewPrefix
               : JSON.stringify({ formulae: [{ versions: { stable: "2026.9.1" } }] });
+
           return Effect.succeed(
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
@@ -853,6 +934,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
             }),
           );
         });
+
         const instance = yield* CodexDriver.create({
           instanceId: ProviderInstanceId.make("codex-mise-shim"),
           displayName: "Codex shim test",
@@ -864,15 +946,18 @@ it.layer(layerTest)("CodexDriver", (it) => {
             homePath: NodePath.join(tempDir, "codex-home"),
           },
         }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, metadataSpawner));
+
         const capabilities = yield* instance.snapshot
           .resolveMaintenance()
           .pipe(Effect.provideService(HostProcess.Environment, { PATH: "" }));
+
         const latestVersion = yield* resolveLatestProviderVersion(capabilities).pipe(
           Effect.provideServiceEffect(
             ProviderLatestVersions.ProviderLatestVersions,
             ProviderLatestVersions.make([["@openai/codex", "0.153.4"]]),
           ),
         );
+
         expect(probes).toEqual([]);
         expect(latestVersion).toBe("0.153.4");
         expect(
@@ -888,6 +973,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           latestVersion: "0.153.4",
           canUpdate: fixture.nodeFirst,
         });
+
         if (fixture.nodeFirst) {
           expect(capabilities.update).toMatchObject({
             executable: "npm",
@@ -947,7 +1033,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
       expect(yield* Deferred.await(watchedPath)).toBe(codexHome);
       yield* Queue.take(probes);
 
-      yield* Queue.offer(homeEvents, { _tag: "Update", path: "auth.json" });
+      yield* Queue.offer(homeEvents, WatchEvent.Update({ path: "auth.json" }));
       yield* TestClock.adjust("250 millis");
 
       yield* Queue.take(probes);

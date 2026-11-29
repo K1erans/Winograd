@@ -84,6 +84,7 @@ import type {
   ReviewThreads,
   ThreadComment,
 } from "./pullRequestReviews.graphql.ts";
+import { Predicate, Match } from "effect";
 
 interface ActorFields {
   readonly __typename?: string | undefined;
@@ -169,16 +170,16 @@ function nodesOf<A>(
   return (connection?.nodes ?? []).flatMap((node) => (node === null ? [] : [node]));
 }
 
-const REACTION_CONTENT_BY_GITHUB: Readonly<Record<string, PullRequestReactionContent>> = {
-  THUMBS_UP: "thumbs-up",
-  THUMBS_DOWN: "thumbs-down",
-  LAUGH: "laugh",
-  HOORAY: "hooray",
-  CONFUSED: "confused",
-  HEART: "heart",
-  ROCKET: "rocket",
-  EYES: "eyes",
-};
+const REACTION_CONTENT_BY_GITHUB = new Map<string, PullRequestReactionContent>([
+  ["THUMBS_UP", "thumbs-up"],
+  ["THUMBS_DOWN", "thumbs-down"],
+  ["LAUGH", "laugh"],
+  ["HOORAY", "hooray"],
+  ["CONFUSED", "confused"],
+  ["HEART", "heart"],
+  ["ROCKET", "rocket"],
+  ["EYES", "eyes"],
+]);
 
 const GITHUB_REACTION_BY_CONTENT: Readonly<
   Record<PullRequestReactionContent, GitHubSchema.ReactionContent>
@@ -206,20 +207,28 @@ export function toReactions(
 ): ReadonlyArray<PullRequestReaction> {
   const normalizedViewer = viewer?.toLowerCase() ?? null;
   const reactions: PullRequestReaction[] = [];
+
   for (const group of groups ?? []) {
-    const content = REACTION_CONTENT_BY_GITHUB[trimmed(group.content)?.toUpperCase() ?? ""];
+    const content = REACTION_CONTENT_BY_GITHUB.get(trimmed(group.content)?.toUpperCase() ?? "");
+
     if (content === undefined) continue;
+
     const logins = nodesOf(group.reactors).flatMap((node) =>
       "login" in node ? (trimmed(node.login) ?? []) : [],
     );
+
     const count = Math.max(group.reactors.totalCount, logins.length);
+
     if (count <= 0) continue;
+
     const actors =
       normalizedViewer === null
         ? logins
         : logins.filter((login) => login.toLowerCase() !== normalizedViewer);
+
     reactions.push({ content, count, actors, viewerHasReacted: group.viewerHasReacted });
   }
+
   return reactions;
 }
 
@@ -248,7 +257,9 @@ export function toPullRequestPreview(
   result: PullRequestPreviewQuery.Result,
 ): Omit<PullRequestPreview, "projectId" | "repository"> | null {
   const pullRequest = result.repository?.pullRequest;
+
   if (pullRequest == null) return null;
+
   return {
     ...pullRequest,
     author: toActor(pullRequest.author),
@@ -272,6 +283,7 @@ export function toPullRequestNodeId(result: {
 export function isSubjectOfPullRequest(result: PullRequestSubject.Result): boolean {
   const expected = result.repository?.pullRequest?.id ?? null;
   const node = result.node;
+
   const actual =
     node === null
       ? null
@@ -284,6 +296,7 @@ export function isSubjectOfPullRequest(result: PullRequestSubject.Result): boole
             : node.__typename === "PullRequestReviewThread"
               ? node.threadPullRequest.id
               : node.id;
+
   return expected !== null && actual !== null && expected === actual;
 }
 
@@ -310,10 +323,12 @@ const REVIEW_EVENTS: Record<PullRequestReviewVerdict, "COMMENT" | "APPROVE" | "R
   "request-changes": "REQUEST_CHANGES",
 };
 
-function gitHubReviewPosition(position: PullRequestReviewPosition): {
+interface GitHubReviewPosition {
   readonly line: number;
   readonly side: "LEFT" | "RIGHT";
-} {
+}
+
+function gitHubReviewPosition(position: PullRequestReviewPosition): GitHubReviewPosition {
   switch (position.kind) {
     case "added":
       return { line: position.newLine, side: "RIGHT" };
@@ -326,30 +341,43 @@ function gitHubReviewPosition(position: PullRequestReviewPosition): {
   }
 }
 
+type ReviewSubmission = typeof ReviewSubmissionSchema.Type;
+
+type MutableReviewSubmission = { -readonly [K in keyof ReviewSubmission]: ReviewSubmission[K] };
+
 export function buildReviewSubmission(input: {
   readonly verdict: PullRequestReviewVerdict;
   readonly body: string;
   readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
   readonly expectedHeadSha?: string | undefined;
-}): typeof ReviewSubmissionSchema.Type {
-  return {
-    ...(input.expectedHeadSha === undefined ? {} : { commit_id: input.expectedHeadSha }),
+}): ReviewSubmission {
+  const submission: MutableReviewSubmission = {
     event: REVIEW_EVENTS[input.verdict],
     body: input.body,
     comments: input.comments.map((comment) => {
       const end = gitHubReviewPosition(comment.position);
+
       const start =
         comment.startPosition === undefined ? null : gitHubReviewPosition(comment.startPosition);
+
       // GitHub refuses a start that is the end itself, so a one-line range is sent as one line.
       const ranged = start !== null && (start.line !== end.line || start.side !== end.side);
-      return {
-        path: comment.path,
-        ...(ranged ? { start_line: start.line, start_side: start.side } : {}),
-        ...end,
-        body: comment.body,
-      };
+
+      return ranged
+        ? {
+            path: comment.path,
+            start_line: start.line,
+            start_side: start.side,
+            ...end,
+            body: comment.body,
+          }
+        : { path: comment.path, ...end, body: comment.body };
     }),
   };
+
+  if (input.expectedHeadSha !== undefined) submission.commit_id = input.expectedHeadSha;
+
+  return submission;
 }
 
 export interface GitHubPullRequestListItem {
@@ -414,6 +442,11 @@ function nextCursorOf(pageInfo: PageInfoFields | null | undefined): string | nul
   return pageInfo?.hasNextPage === true ? trimmed(pageInfo.endCursor) : null;
 }
 
+export interface GitHubPullRequestViewerFields {
+  readonly canUpdate: boolean;
+  readonly didAuthor: boolean;
+}
+
 /** Defer unknown update access to the host; unknown authorship grants no author actions. */
 function toPullRequestViewerFields(
   raw:
@@ -423,20 +456,18 @@ function toPullRequestViewerFields(
       }
     | null
     | undefined,
-): { readonly canUpdate: boolean; readonly didAuthor: boolean } {
+): GitHubPullRequestViewerFields {
   return { canUpdate: raw?.viewerCanUpdate !== false, didAuthor: raw?.viewerDidAuthor === true };
 }
 
 function toActor(raw: ActorFields | null | undefined): PullRequestActor | null {
   const login = trimmed(raw?.login);
+
   return login === null
     ? null
-    : {
-        login,
-        name: trimmed(raw?.name),
-        avatarUrl: trimmed(raw?.avatarUrl),
-        ...(raw?.__typename === "Bot" ? { isBot: true } : {}),
-      };
+    : raw?.__typename === "Bot"
+      ? { login, name: trimmed(raw?.name), avatarUrl: trimmed(raw?.avatarUrl), isBot: true }
+      : { login, name: trimmed(raw?.name), avatarUrl: trimmed(raw?.avatarUrl) };
 }
 
 interface RequestedTeamFields {
@@ -445,14 +476,16 @@ interface RequestedTeamFields {
   readonly teamAvatarUrl?: string | null | undefined;
 }
 
+type RequestedReviewerFields = RequestedTeamFields | ActorFields | { readonly __typename?: string };
+
 /** org/slug avoids collisions with user logins and verdicts. */
-function toRequestedTeam(raw: object | null | undefined): PullRequestActor | null {
+function toRequestedTeam(raw: RequestedReviewerFields | null | undefined): PullRequestActor | null {
   if (raw == null || !("combinedSlug" in raw)) return null;
-  const team = raw as RequestedTeamFields;
-  const login = trimmed(team.combinedSlug);
+  const login = trimmed(raw.combinedSlug);
+
   return login === null
     ? null
-    : { login, name: trimmed(team.teamName), avatarUrl: trimmed(team.teamAvatarUrl) };
+    : { login, name: trimmed(raw.teamName), avatarUrl: trimmed(raw.teamAvatarUrl) };
 }
 
 function toCommitActor(raw: {
@@ -462,6 +495,7 @@ function toCommitActor(raw: {
 }): PullRequestActor | null {
   // Unlinked commit signatures have no login; preserve name/email so co-authors remain visible.
   const login = trimmed(raw.login) ?? trimmed(raw.name) ?? trimmed(raw.email);
+
   return login === null ? null : { login, name: trimmed(raw.name), avatarUrl: null };
 }
 
@@ -471,6 +505,7 @@ function toGraphqlCommitActor(raw: {
   readonly user?: { readonly login?: string | null | undefined } | null | undefined;
 }): PullRequestActor | null {
   const login = trimmed(raw.user?.login) ?? trimmed(raw.name);
+
   return login === null
     ? null
     : { login, name: trimmed(raw.name), avatarUrl: trimmed(raw.avatarUrl) };
@@ -482,8 +517,11 @@ function toState(raw: {
 }): PullRequestState {
   if (trimmed(raw.mergedAt) !== null) return "merged";
   const state = raw.state?.trim().toUpperCase();
+
   if (state === "MERGED") return "merged";
+
   if (state === "CLOSED") return "closed";
+
   return "open";
 }
 
@@ -516,22 +554,39 @@ export function toPullRequestActionSummary(
 ): ProviderChangeRequestSummary | undefined {
   if (raw == null) return undefined;
   const autoMergeMethod = toMergeMethod(raw.autoMergeRequest?.mergeMethod);
-  return {
-    number: raw.number,
-    title: raw.title,
-    url: raw.url,
-    headBranch: raw.headRefName,
-    baseBranch: raw.baseRefName,
-    state: toState(raw),
-    isDraft: raw.isDraft,
-    updatedAt: raw.updatedAt,
-    mergedAt: trimmed(raw.mergedAt),
-    closedAt: trimmed(raw.closedAt),
-    author: toActor(raw.author),
-    headSha: raw.headRefOid,
-    autoMergeEnabled: raw.autoMergeRequest !== null,
-    ...(autoMergeMethod === undefined ? {} : { autoMergeMethod }),
-  };
+
+  return autoMergeMethod === undefined
+    ? {
+        number: raw.number,
+        title: raw.title,
+        url: raw.url,
+        headBranch: raw.headRefName,
+        baseBranch: raw.baseRefName,
+        state: toState(raw),
+        isDraft: raw.isDraft,
+        updatedAt: raw.updatedAt,
+        mergedAt: trimmed(raw.mergedAt),
+        closedAt: trimmed(raw.closedAt),
+        author: toActor(raw.author),
+        headSha: raw.headRefOid,
+        autoMergeEnabled: raw.autoMergeRequest !== null,
+      }
+    : {
+        number: raw.number,
+        title: raw.title,
+        url: raw.url,
+        headBranch: raw.headRefName,
+        baseBranch: raw.baseRefName,
+        state: toState(raw),
+        isDraft: raw.isDraft,
+        updatedAt: raw.updatedAt,
+        mergedAt: trimmed(raw.mergedAt),
+        closedAt: trimmed(raw.closedAt),
+        author: toActor(raw.author),
+        headSha: raw.headRefOid,
+        autoMergeEnabled: raw.autoMergeRequest !== null,
+        autoMergeMethod,
+      };
 }
 
 /**
@@ -543,14 +598,19 @@ function toReviewDecisionWithReviews(
   reviews: ReadonlyArray<LatestReviewFields> | undefined,
 ): PullRequestReviewDecision | null {
   const summarized = toReviewDecision(value);
+
   if (summarized === "approved" || summarized === "changes-requested") return summarized;
+
   const states = new Set(
     (reviews ?? [])
       .filter((review) => !review.isMinimized)
       .map((review) => review.state?.trim().toUpperCase() ?? ""),
   );
+
   if (states.has("CHANGES_REQUESTED")) return "changes-requested";
+
   if (summarized === null && states.has("APPROVED")) return "approved";
+
   return summarized;
 }
 
@@ -570,6 +630,7 @@ function toReviewDecision(value: string | null | undefined): PullRequestReviewDe
 function toLabels(raw: ReadonlyArray<LabelFields> | undefined): ReadonlyArray<PullRequestLabel> {
   return (raw ?? []).flatMap((label) => {
     const name = trimmed(label.name);
+
     return name === null
       ? []
       : [{ name, color: trimmed(label.color), description: trimmed(label.description) }];
@@ -581,6 +642,7 @@ function toReviewRequestLogins(
 ): ReadonlyArray<string> {
   return (raw ?? []).flatMap((request) => {
     const login = trimmed(request.login);
+
     return login === null ? [] : [login];
   });
 }
@@ -595,9 +657,11 @@ function hasTeamReviewRequest(raw: ReadonlyArray<ReviewRequestFields> | undefine
 
 function toCheckStatus(raw: CheckFields): PullRequestCheckStatus {
   const status = raw.status?.trim().toUpperCase();
+
   if (status !== undefined && status !== "COMPLETED" && status !== "") {
     return "pending";
   }
+
   switch ((raw.conclusion ?? raw.state)?.trim().toUpperCase()) {
     case "SUCCESS":
       return "success";
@@ -627,6 +691,7 @@ const STILL_RUNNING = "9999-12-31T23:59:59Z";
 
 function realTimestamp(value: string | null | undefined): string | null {
   const at = trimmed(value);
+
   return at === null || at === UNSET_TIMESTAMP ? null : at;
 }
 
@@ -649,36 +714,51 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
 }> {
   const lineageOf = (run: WorkflowRunFields) => `${run.workflow.id} ${run.event}`;
   const newestRunNumber = new Map<string, number>();
+
   const note = (key: string, runNumber: number) => {
     if (runNumber > (newestRunNumber.get(key) ?? Number.NEGATIVE_INFINITY)) {
       newestRunNumber.set(key, runNumber);
     }
   };
+
   for (const check of raw ?? []) {
     const run = check.workflowRun;
+
     if (run == null || !PULL_REQUEST_EVENTS.has(run.event)) continue;
     note(lineageOf(run), run.runNumber);
     note(`${lineageOf(run)} ${trimmed(check.name) ?? ""}`, run.runNumber);
   }
+
   return (raw ?? []).flatMap((check) => {
     const name = trimmed(check.name) ?? trimmed(check.context);
+
     if (name === null) return [];
     const status = toCheckStatus(check);
     const run = check.workflowRun;
+
     if (status === "cancelled" && run != null) {
       // Branch protection names required checks, so only a newer same-name check replaces one.
       const replacedBy = check.isRequired === true ? `${lineageOf(run)} ${name}` : lineageOf(run);
+
       if (run.runNumber < (newestRunNumber.get(replacedBy) ?? run.runNumber)) return [];
     }
+
     return [
       {
-        check: {
-          name,
-          status,
-          description: trimmed(check.description),
-          url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
-          ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
-        },
+        check: Predicate.isBoolean(check.isRequired)
+          ? {
+              name,
+              status,
+              description: trimmed(check.description),
+              url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
+              required: check.isRequired,
+            }
+          : {
+              name,
+              status,
+              description: trimmed(check.description),
+              url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
+            },
         workflowName: trimmed(check.workflowName),
         at:
           status === "pending"
@@ -745,10 +825,12 @@ function toComments(raw: {
       path: null,
       reviewState: null,
     }));
+
   // Bodiless COMMENTED reviews only hold line comments read separately.
   const reviews = raw.reviews.flatMap((review): ReadonlyArray<PullRequestComment> => {
     const submittedAt = trimmed(review.submittedAt);
     const reviewState = trimmed(review.state);
+
     if (
       review.isMinimized ||
       submittedAt === null ||
@@ -756,6 +838,7 @@ function toComments(raw: {
     ) {
       return [];
     }
+
     return [
       {
         id: review.id,
@@ -770,6 +853,7 @@ function toComments(raw: {
       },
     ];
   });
+
   return [...issueComments, ...reviews].toSorted((left, right) =>
     left.createdAt.localeCompare(right.createdAt),
   );
@@ -827,13 +911,15 @@ interface DetailFields extends ListItemFields {
     | undefined;
 }
 
+type MutableGitHubPullRequestDetail = {
+  -readonly [K in keyof GitHubPullRequestDetail]: GitHubPullRequestDetail[K];
+};
+
 function toDetail(raw: DetailFields): GitHubPullRequestDetail {
   const autoMergeMethod = toMergeMethod(raw.autoMergeRequest?.mergeMethod);
-  return {
+
+  const detail: MutableGitHubPullRequestDetail = {
     ...toListItem(raw),
-    ...(typeof raw.isCrossRepository === "boolean"
-      ? { isCrossRepository: raw.isCrossRepository }
-      : {}),
     headRepositoryOwner: trimmed(raw.headRepositoryOwner?.login),
     headSha: trimmed(raw.headRefOid),
     body: raw.body ?? "",
@@ -841,11 +927,21 @@ function toDetail(raw: DetailFields): GitHubPullRequestDetail {
     mergedAt: trimmed(raw.mergedAt),
     closedAt: trimmed(raw.closedAt),
     checks: toChecks(raw.statusCheckRollup),
-    ...(raw.autoMergeRequest === undefined
-      ? {}
-      : { autoMergeEnabled: raw.autoMergeRequest !== null }),
-    ...(autoMergeMethod === undefined ? {} : { autoMergeMethod }),
   };
+
+  if (Predicate.isBoolean(raw.isCrossRepository)) {
+    detail.isCrossRepository = raw.isCrossRepository;
+  }
+
+  if (raw.autoMergeRequest !== undefined) {
+    detail.autoMergeEnabled = raw.autoMergeRequest !== null;
+  }
+
+  if (autoMergeMethod !== undefined) {
+    detail.autoMergeMethod = autoMergeMethod;
+  }
+
+  return detail;
 }
 
 const decodeUnknownList = decodeJsonResult(Schema.Array(Schema.Unknown));
@@ -875,58 +971,78 @@ export const LenientPullRequestList = GraphQL.query(PullRequestList.name, {
 
 type DecodeFailure = Cause.Cause<Schema.SchemaError>;
 
+export interface GitHubPullRequestRowEntry {
+  readonly item: GitHubPullRequestListItem;
+  readonly repository: string | null;
+}
+
+export interface GitHubPullRequestRowsPage {
+  readonly rows: ReadonlyArray<GitHubPullRequestRowEntry>;
+  readonly rawCount: number;
+  readonly hasNextPage: boolean;
+  readonly endCursor: string | null;
+}
+
 /** Count skipped invalid rows in rawCount to avoid ending pagination early. */
 export function toPullRequestRows(
   connection:
     | { readonly pageInfo: PageInfoFields; readonly nodes: ReadonlyArray<unknown> | null }
     | null
     | undefined,
-): {
-  readonly rows: ReadonlyArray<{
-    readonly item: GitHubPullRequestListItem;
-    readonly repository: string | null;
-  }>;
-  readonly rawCount: number;
-  readonly hasNextPage: boolean;
-  readonly endCursor: string | null;
-} {
+): GitHubPullRequestRowsPage {
   const nodes = connection?.nodes ?? [];
+
   return {
-    rows: nodes.flatMap((entry) => toRow(entry) ?? []),
+    rows: nodes.flatMap((entry) => {
+      const decodedNode = decodeRow(entry);
+
+      return Exit.isSuccess(decodedNode) ? [toRow(decodedNode.value)] : [];
+    }),
     rawCount: nodes.length,
     hasNextPage: connection?.pageInfo.hasNextPage === true,
     endCursor: nextCursorOf(connection?.pageInfo),
   };
 }
 
-function toRow(
-  entry: unknown,
-): { readonly item: GitHubPullRequestListItem; readonly repository: string | null } | null {
-  const decodedNode = decodeRow(entry);
-  if (!Exit.isSuccess(decodedNode)) return null;
-  const node = decodedNode.value;
+function toRow(node: Schema.Schema.Type<typeof PullRequestRow>): GitHubPullRequestRowEntry {
   const stack = toStackMembership(node);
+
   const reviewRequests = nodesOf(node.reviewRequests).flatMap(
     (request): ReadonlyArray<ReviewRequestFields> => {
       const reviewer = request.requestedReviewer;
+
       if (reviewer === null) return [];
       const login = "login" in reviewer ? trimmed(reviewer.login) : null;
+
       if (login !== null) return [{ login }];
       const slug = "slug" in reviewer ? trimmed(reviewer.slug) : null;
+
       return slug === null ? [] : [{ slug }];
     },
   );
+
   return {
-    item: {
-      ...toListItem({
-        ...node,
-        latestReviews: nodesOf(node.latestReviews),
-        reviewRequests,
-        labels: nodesOf(node.labels),
-        statusCheckRollup: rollupStates(node.commits),
-      }),
-      ...(stack === undefined ? {} : { stack }),
-    },
+    item:
+      stack === undefined
+        ? {
+            ...toListItem({
+              ...node,
+              latestReviews: nodesOf(node.latestReviews),
+              reviewRequests,
+              labels: nodesOf(node.labels),
+              statusCheckRollup: rollupStates(node.commits),
+            }),
+          }
+        : {
+            ...toListItem({
+              ...node,
+              latestReviews: nodesOf(node.latestReviews),
+              reviewRequests,
+              labels: nodesOf(node.labels),
+              statusCheckRollup: rollupStates(node.commits),
+            }),
+            stack,
+          },
     repository: trimmed(node.repository.nameWithOwner),
   };
 }
@@ -938,6 +1054,7 @@ function rollupStates(commits: {
 }): ReadonlyArray<CheckFields> {
   return nodesOf(commits).flatMap((commitNode) => {
     const state = trimmed(commitNode.commit.statusCheckRollup?.state);
+
     return state === null ? [] : [{ state }];
   });
 }
@@ -972,9 +1089,12 @@ export function pullRequestLookup(changeRequest: {
   readonly number: number;
 }): { readonly owner: string; readonly name: string; readonly number: number } | null {
   const [owner, name, ...rest] = changeRequest.repository.trim().split("/");
+
   if (rest.length > 0 || owner === undefined || name === undefined) return null;
+
   if (!REPOSITORY_PART.test(owner) || !REPOSITORY_PART.test(name)) return null;
   const { number } = changeRequest;
+
   return Number.isSafeInteger(number) && number > 0 && number <= 2_147_483_647
     ? { owner, name, number }
     : null;
@@ -1003,26 +1123,46 @@ export interface GitHubPullRequestSummary {
 }
 
 export function toPullRequestSummary(pr: SummarizedPullRequest): GitHubPullRequestSummary {
-  return {
-    number: pr.number,
-    title: pr.title,
-    url: pr.url,
-    headBranch: pr.headRefName,
-    baseBranch: pr.baseRefName,
-    state: toState(pr),
-    isDraft: pr.isDraft,
-    closedAt: trimmed(pr.closedAt),
-    mergedAt: trimmed(pr.mergedAt),
-    updatedAt: pr.updatedAt,
-    author: toActor(pr.author),
-    additions: pr.additions,
-    deletions: pr.deletions,
-    changedFiles: pr.changedFiles,
-    reviewDecision: toReviewDecisionWithReviews(pr.reviewDecision, nodesOf(pr.latestReviews)),
-    checksState: rollupChecksState(rollupStates(pr.commits)),
-    mergeability: toMergeability(pr.mergeable),
-    ...(pr.stack === undefined ? {} : { stack: toStackMembership(pr) ?? null }),
-  };
+  return pr.stack === undefined
+    ? {
+        number: pr.number,
+        title: pr.title,
+        url: pr.url,
+        headBranch: pr.headRefName,
+        baseBranch: pr.baseRefName,
+        state: toState(pr),
+        isDraft: pr.isDraft,
+        closedAt: trimmed(pr.closedAt),
+        mergedAt: trimmed(pr.mergedAt),
+        updatedAt: pr.updatedAt,
+        author: toActor(pr.author),
+        additions: pr.additions,
+        deletions: pr.deletions,
+        changedFiles: pr.changedFiles,
+        reviewDecision: toReviewDecisionWithReviews(pr.reviewDecision, nodesOf(pr.latestReviews)),
+        checksState: rollupChecksState(rollupStates(pr.commits)),
+        mergeability: toMergeability(pr.mergeable),
+      }
+    : {
+        number: pr.number,
+        title: pr.title,
+        url: pr.url,
+        headBranch: pr.headRefName,
+        baseBranch: pr.baseRefName,
+        state: toState(pr),
+        isDraft: pr.isDraft,
+        closedAt: trimmed(pr.closedAt),
+        mergedAt: trimmed(pr.mergedAt),
+        updatedAt: pr.updatedAt,
+        author: toActor(pr.author),
+        additions: pr.additions,
+        deletions: pr.deletions,
+        changedFiles: pr.changedFiles,
+        reviewDecision: toReviewDecisionWithReviews(pr.reviewDecision, nodesOf(pr.latestReviews)),
+        checksState: rollupChecksState(rollupStates(pr.commits)),
+        mergeability: toMergeability(pr.mergeable),
+        stack: toStackMembership(pr) ?? null,
+      };
 }
 
 export interface GitHubPullRequestWatchFingerprint {
@@ -1031,6 +1171,7 @@ export interface GitHubPullRequestWatchFingerprint {
 }
 
 type EditedConnection = WatchedPullRequest["comments"] | WatchedPullRequest["reviews"];
+
 type StateCounts = ReadonlyArray<{ readonly state: string; readonly count: number }> | null;
 
 const newestEdit = (connection: EditedConnection) =>
@@ -1051,6 +1192,7 @@ export function toPullRequestWatchFingerprint(
   pr: WatchedPullRequest,
 ): GitHubPullRequestWatchFingerprint {
   const contexts = pr.commits.nodes?.[0]?.commit.statusCheckRollup?.contexts;
+
   return {
     status: [
       pr.state,
@@ -1091,78 +1233,137 @@ type CoreRequestedReviewer = NonNullable<
 export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullRequestCore | null {
   const repository = result.repository;
   const pr = repository?.pullRequest;
+
   if (repository == null || pr == null) return null;
   const contexts = nodesOf(pr.commits)[0]?.commit.statusCheckRollup?.contexts;
   const removal = nodesOf(pr.mergeQueueRemovals).at(-1);
-  return {
-    ...(removal === undefined || !("id" in removal)
-      ? {}
-      : {
-          mergeQueueRemoval: {
-            id: removal.id,
-            removedAt: removal.createdAt,
-            reason: trimmed(removal.reason),
-          },
+
+  return removal === undefined || !("id" in removal)
+    ? {
+        reviewRequestTeams: nodesOf(pr.reviewRequests).flatMap(
+          ({ requestedReviewer }) => toRequestedTeam(requestedReviewer) ?? [],
+        ),
+        ...toDetail({
+          ...pr,
+          latestReviews: [],
+          reviewRequests: nodesOf(pr.reviewRequests).flatMap(
+            ({ requestedReviewer }: NonNullable<CoreRequestedReviewer>) =>
+              requestedReviewer === null
+                ? []
+                : [
+                    {
+                      login: "login" in requestedReviewer ? requestedReviewer.login : null,
+                      slug: "slug" in requestedReviewer ? requestedReviewer.slug : null,
+                      name:
+                        "teamName" in requestedReviewer
+                          ? requestedReviewer.teamName
+                          : "name" in requestedReviewer
+                            ? requestedReviewer.name
+                            : null,
+                    },
+                  ],
+          ),
+          labels: nodesOf(pr.labels),
+          statusCheckRollup: toCheckContexts(nodesOf(contexts)),
         }),
-    reviewRequestTeams: nodesOf(pr.reviewRequests).flatMap(
-      ({ requestedReviewer }) => toRequestedTeam(requestedReviewer) ?? [],
-    ),
-    ...toDetail({
-      ...pr,
-      latestReviews: [],
-      reviewRequests: nodesOf(pr.reviewRequests).flatMap(
-        ({ requestedReviewer }: NonNullable<CoreRequestedReviewer>) =>
-          requestedReviewer === null
-            ? []
-            : [
-                {
-                  login: "login" in requestedReviewer ? requestedReviewer.login : null,
-                  slug: "slug" in requestedReviewer ? requestedReviewer.slug : null,
-                  name:
-                    "teamName" in requestedReviewer
-                      ? requestedReviewer.teamName
-                      : "name" in requestedReviewer
-                        ? requestedReviewer.name
-                        : null,
-                },
-              ],
-      ),
-      labels: nodesOf(pr.labels),
-      statusCheckRollup: toCheckContexts(nodesOf(contexts)),
-    }),
-    headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
-    maintainerCanModify: pr.maintainerCanModify,
-    canEditMaintainerEdits:
-      pr.state === "OPEN" &&
-      pr.isCrossRepository &&
-      pr.viewerDidAuthor &&
-      pr.headRepositoryOwner?.__typename === "User" &&
-      pr.headRepository !== null &&
-      pr.headRef !== null,
-    mergeCommitSha: trimmed(pr.mergeCommit?.oid),
-    mergedBy: toActor(pr.mergedBy),
-    viewerAccess: {
-      canWrite: toCanWrite(repository.viewerPermission),
-      canDeleteBranch: toCanWrite(pr.headRepository?.viewerPermission) && pr.headRef !== null,
-      canTriage: toCanTriage(repository.viewerPermission),
-      ...toPullRequestViewerFields(pr),
-      canMergeNow: IMMEDIATELY_MERGEABLE.has(pr.mergeStateStatus),
-      mergeCapabilities: {
-        merge: repository.mergeCommitAllowed,
-        squash: repository.squashMergeAllowed,
-        rebase: repository.rebaseMergeAllowed,
-      },
-      autoMergeAllowed: repository.autoMergeAllowed,
-    },
-    comparison:
-      pr.state !== "OPEN" || pr.baseRef?.compare == null
-        ? null
-        : {
-            behindBy: pr.baseRef.compare.behindBy,
-            viewerCanUpdate: pr.viewerCanUpdateBranch,
+        headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
+        maintainerCanModify: pr.maintainerCanModify,
+        canEditMaintainerEdits:
+          pr.state === "OPEN" &&
+          pr.isCrossRepository &&
+          pr.viewerDidAuthor &&
+          pr.headRepositoryOwner?.__typename === "User" &&
+          pr.headRepository !== null &&
+          pr.headRef !== null,
+        mergeCommitSha: trimmed(pr.mergeCommit?.oid),
+        mergedBy: toActor(pr.mergedBy),
+        viewerAccess: {
+          canWrite: toCanWrite(repository.viewerPermission),
+          canDeleteBranch: toCanWrite(pr.headRepository?.viewerPermission) && pr.headRef !== null,
+          canTriage: toCanTriage(repository.viewerPermission),
+          ...toPullRequestViewerFields(pr),
+          canMergeNow: IMMEDIATELY_MERGEABLE.has(pr.mergeStateStatus),
+          mergeCapabilities: {
+            merge: repository.mergeCommitAllowed,
+            squash: repository.squashMergeAllowed,
+            rebase: repository.rebaseMergeAllowed,
           },
-    checksTruncated: contexts?.pageInfo.hasNextPage === true,
-  };
+          autoMergeAllowed: repository.autoMergeAllowed,
+        },
+        comparison:
+          pr.state !== "OPEN" || pr.baseRef?.compare == null
+            ? null
+            : {
+                behindBy: pr.baseRef.compare.behindBy,
+                viewerCanUpdate: pr.viewerCanUpdateBranch,
+              },
+        checksTruncated: contexts?.pageInfo.hasNextPage === true,
+      }
+    : {
+        mergeQueueRemoval: {
+          id: removal.id,
+          removedAt: removal.createdAt,
+          reason: trimmed(removal.reason),
+        },
+        reviewRequestTeams: nodesOf(pr.reviewRequests).flatMap(
+          ({ requestedReviewer }) => toRequestedTeam(requestedReviewer) ?? [],
+        ),
+        ...toDetail({
+          ...pr,
+          latestReviews: [],
+          reviewRequests: nodesOf(pr.reviewRequests).flatMap(
+            ({ requestedReviewer }: NonNullable<CoreRequestedReviewer>) =>
+              requestedReviewer === null
+                ? []
+                : [
+                    {
+                      login: "login" in requestedReviewer ? requestedReviewer.login : null,
+                      slug: "slug" in requestedReviewer ? requestedReviewer.slug : null,
+                      name:
+                        "teamName" in requestedReviewer
+                          ? requestedReviewer.teamName
+                          : "name" in requestedReviewer
+                            ? requestedReviewer.name
+                            : null,
+                    },
+                  ],
+          ),
+          labels: nodesOf(pr.labels),
+          statusCheckRollup: toCheckContexts(nodesOf(contexts)),
+        }),
+        headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
+        maintainerCanModify: pr.maintainerCanModify,
+        canEditMaintainerEdits:
+          pr.state === "OPEN" &&
+          pr.isCrossRepository &&
+          pr.viewerDidAuthor &&
+          pr.headRepositoryOwner?.__typename === "User" &&
+          pr.headRepository !== null &&
+          pr.headRef !== null,
+        mergeCommitSha: trimmed(pr.mergeCommit?.oid),
+        mergedBy: toActor(pr.mergedBy),
+        viewerAccess: {
+          canWrite: toCanWrite(repository.viewerPermission),
+          canDeleteBranch: toCanWrite(pr.headRepository?.viewerPermission) && pr.headRef !== null,
+          canTriage: toCanTriage(repository.viewerPermission),
+          ...toPullRequestViewerFields(pr),
+          canMergeNow: IMMEDIATELY_MERGEABLE.has(pr.mergeStateStatus),
+          mergeCapabilities: {
+            merge: repository.mergeCommitAllowed,
+            squash: repository.squashMergeAllowed,
+            rebase: repository.rebaseMergeAllowed,
+          },
+          autoMergeAllowed: repository.autoMergeAllowed,
+        },
+        comparison:
+          pr.state !== "OPEN" || pr.baseRef?.compare == null
+            ? null
+            : {
+                behindBy: pr.baseRef.compare.behindBy,
+                viewerCanUpdate: pr.viewerCanUpdateBranch,
+              },
+        checksTruncated: contexts?.pageInfo.hasNextPage === true,
+      };
 }
 
 export interface GitHubWorkflowRunPage {
@@ -1174,7 +1375,9 @@ export function decodeWorkflowRunsJson(
   raw: string,
 ): Result.Result<GitHubWorkflowRunPage, DecodeFailure> {
   const decoded = decodeWorkflowRuns(raw);
+
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+
   return Result.succeed({
     runs: decoded.success.workflow_runs.map((run) => ({
       pullRequestNumbers: run.pull_requests?.map((pr) => pr.number) ?? [],
@@ -1200,7 +1403,9 @@ export function decodeUnfinishedWorkflowRunsJson(
   raw: string,
 ): Result.Result<ReadonlyArray<GitHubWorkflowRunApproval>, DecodeFailure> {
   const decoded = decodeWorkflowRuns(raw);
+
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+
   return Result.succeed(
     decoded.success.workflow_runs
       .filter((run) => UNFINISHED_WORKFLOW_RUN_STATUSES.has(run.status ?? ""))
@@ -1213,11 +1418,14 @@ export function decodeUnfinishedWorkflowRunsJson(
   );
 }
 
-export function toPullRequestHeads(result: PullRequestHeads.Result): {
+export interface GitHubPullRequestHeadsPage {
   readonly heads: ReadonlyArray<GitHubPullRequestHead>;
   readonly nextCursor: string | null;
-} {
+}
+
+export function toPullRequestHeads(result: PullRequestHeads.Result): GitHubPullRequestHeadsPage {
   const connection = result.repository?.pullRequests;
+
   return {
     heads: nodesOf(connection).map((pullRequest) => ({
       number: pullRequest.number,
@@ -1238,33 +1446,41 @@ export interface GitHubPullRequestActivityPage {
   readonly nextReviewsCursor: string | null;
 }
 
+type MutableGitHubPullRequestActivityPage = {
+  -readonly [K in keyof GitHubPullRequestActivityPage]: GitHubPullRequestActivityPage[K];
+};
+
 export function toPullRequestActivityPage(
   result: PullRequestActivity.Result,
 ): GitHubPullRequestActivityPage | null {
   const pr = result.repository?.pullRequest;
+
   if (pr == null) return null;
-  return {
+
+  const page: MutableGitHubPullRequestActivityPage = {
     nonMergeCommitIds: nodesOf(pr.commits).flatMap(({ commit }) =>
       commit.parents.totalCount > 1 ? [] : [commit.id],
     ),
-    ...(pr.author === undefined ? {} : { author: toActor(pr.author) }),
-    ...(pr.commits === undefined
-      ? {}
-      : {
-          commits: toCommits(
-            nodesOf(pr.commits).map(({ commit }) => ({
-              ...commit,
-              authors: nodesOf(commit.authors).map((author) => ({
-                ...author,
-                login: author.user?.login ?? null,
-              })),
-            })),
-          ),
-        }),
     remarks: toComments({ comments: nodesOf(pr.comments), reviews: nodesOf(pr.reviews) }),
     nextCommentsCursor: nextCursorOf(pr.comments?.pageInfo),
     nextReviewsCursor: nextCursorOf(pr.reviews?.pageInfo),
   };
+
+  if (pr.author !== undefined) page.author = toActor(pr.author);
+
+  if (pr.commits !== undefined) {
+    page.commits = toCommits(
+      nodesOf(pr.commits).map(({ commit }) => ({
+        ...commit,
+        authors: nodesOf(commit.authors).map((author) => ({
+          ...author,
+          login: author.user?.login ?? null,
+        })),
+      })),
+    );
+  }
+
+  return page;
 }
 
 export function toPullRequestCommitStats(result: PullRequestCommitStats.Result) {
@@ -1274,13 +1490,16 @@ export function toPullRequestCommitStats(result: PullRequestCommitStats.Result) 
         ? [
             [
               commit.oid,
-              {
-                additions: Math.max(0, commit.additions),
-                deletions: Math.max(0, commit.deletions),
-                ...(commit.changedFilesIfAvailable === null
-                  ? {}
-                  : { changedFiles: Math.max(0, commit.changedFilesIfAvailable) }),
-              },
+              commit.changedFilesIfAvailable === null
+                ? {
+                    additions: Math.max(0, commit.additions),
+                    deletions: Math.max(0, commit.deletions),
+                  }
+                : {
+                    additions: Math.max(0, commit.additions),
+                    deletions: Math.max(0, commit.deletions),
+                    changedFiles: Math.max(0, commit.changedFilesIfAvailable),
+                  },
             ] as const,
           ]
         : [],
@@ -1309,8 +1528,10 @@ export function toPullRequestCheckContextsPage(result: PullRequestCheckContexts.
   readonly nextCursor: string | null;
 } | null {
   const pr = result.repository?.pullRequest;
+
   if (pr == null) return null;
   const contexts = nodesOf(pr.commits)[0]?.commit.statusCheckRollup?.contexts;
+
   return {
     headSha: pr.headRefOid,
     contexts: toCheckContexts(nodesOf(contexts)),
@@ -1318,10 +1539,14 @@ export function toPullRequestCheckContextsPage(result: PullRequestCheckContexts.
   };
 }
 
-export function pullRequestChecksFromContexts(contexts: ReadonlyArray<GitHubCheckContext>): {
+export interface GitHubPullRequestChecksSummary {
   readonly checks: ReadonlyArray<PullRequestCheck>;
   readonly checksState: PullRequestChecksState | null;
-} {
+}
+
+export function pullRequestChecksFromContexts(
+  contexts: ReadonlyArray<GitHubCheckContext>,
+): GitHubPullRequestChecksSummary {
   return { checks: toChecks(contexts), checksState: rollupChecksState(contexts) };
 }
 
@@ -1391,12 +1616,15 @@ function toDismissalEntries(
   connection: ReviewThreadsPullRequest["reviewDismissals"],
 ): Map<string, string> {
   const entries = new Map<string, string>();
+
   for (const node of nodesOf(connection)) {
     if (!("dismissalMessage" in node)) continue;
     const reviewId = trimmed(node.review?.id);
     const message = trimmed(node.dismissalMessage);
+
     if (reviewId !== null && message !== null) entries.set(reviewId, message);
   }
+
   return entries;
 }
 
@@ -1405,7 +1633,9 @@ export function toReviewDismissalsPage(result: ReviewDismissals.Result): {
   readonly nextCursor: string | null;
 } | null {
   const items = result.repository?.pullRequest?.timelineItems;
+
   if (items === undefined) return null;
+
   return {
     dismissalsByReviewId: toDismissalEntries(items),
     nextCursor: nextCursorOf(items.pageInfo),
@@ -1414,16 +1644,27 @@ export function toReviewDismissalsPage(result: ReviewDismissals.Result): {
 
 function toThreadComment(comment: ThreadComment, viewer: string | null): PullRequestThreadComment {
   const reviewUrl = trimmed(comment.pullRequestReview?.url);
-  return {
-    id: comment.id,
-    author: toActor(comment.author),
-    body: comment.body,
-    createdAt: comment.createdAt,
-    editedAt: comment.lastEditedAt,
-    url: trimmed(comment.url),
-    ...(reviewUrl === null ? {} : { reviewUrl }),
-    reactions: toReactions(comment.reactionGroups, viewer),
-  };
+
+  return reviewUrl === null
+    ? {
+        id: comment.id,
+        author: toActor(comment.author),
+        body: comment.body,
+        createdAt: comment.createdAt,
+        editedAt: comment.lastEditedAt,
+        url: trimmed(comment.url),
+        reactions: toReactions(comment.reactionGroups, viewer),
+      }
+    : {
+        id: comment.id,
+        author: toActor(comment.author),
+        body: comment.body,
+        createdAt: comment.createdAt,
+        editedAt: comment.lastEditedAt,
+        url: trimmed(comment.url),
+        reviewUrl,
+        reactions: toReactions(comment.reactionGroups, viewer),
+      };
 }
 
 type ReviewThreadsPullRequest = NonNullable<
@@ -1433,13 +1674,16 @@ type ReviewThreadsPullRequest = NonNullable<
 /** A page of threads and the people commenting on them, whichever query carried it. */
 function toReviewThreadEntries(threads: ReviewThreadPage, viewer: string | null) {
   const threadNodes = nodesOf(threads);
+
   const entries = threadNodes.flatMap((thread): ReadonlyArray<GitHubReviewThreadEntry> => {
     const path = trimmed(thread.path);
     const id = trimmed(thread.id);
     const loaded = nodesOf(thread.comments);
     // Hidden comments are left out, as in `toComments`; a thread with none left is dropped.
     const comments = loaded.filter((comment) => !comment.isMinimized);
+
     if (path === null || id === null || comments.length === 0) return [];
+
     return [
       {
         thread: {
@@ -1457,6 +1701,7 @@ function toReviewThreadEntries(threads: ReviewThreadPage, viewer: string | null)
       },
     ];
   });
+
   return {
     entries,
     nextCursor: nextCursorOf(threads.pageInfo),
@@ -1469,12 +1714,16 @@ function toReviewThreadEntries(threads: ReviewThreadPage, viewer: string | null)
 function collectActors(raws: ReadonlyArray<ActorFields | null | undefined>) {
   const avatarsByLogin = new Map<string, string>();
   const botLogins = new Set<string>();
+
   for (const raw of raws) {
     const login = trimmed(raw?.login);
     const avatarUrl = trimmed(raw?.avatarUrl);
+
     if (login !== null && avatarUrl !== null) avatarsByLogin.set(login, avatarUrl);
+
     if (login !== null && toActor(raw)?.isBot) botLogins.add(login);
   }
+
   return { avatarsByLogin, botLogins };
 }
 
@@ -1482,26 +1731,33 @@ export function toLaterReviewThreadPage(
   result: ReviewThreadPages.Result,
 ): Pick<GitHubReviewThreadPage, "threads" | "nextCursor" | "avatarsByLogin" | "botLogins"> | null {
   const threads = result.repository?.pullRequest?.reviewThreads;
+
   if (threads === undefined) return null;
+
   const { entries, nextCursor, authors } = toReviewThreadEntries(
     threads,
     trimmed(result.viewer.login),
   );
+
   return { threads: entries, nextCursor, ...collectActors(authors) };
 }
 
 export function toReviewThreadPage(result: ReviewThreads.Result): GitHubReviewThreadPage | null {
   const pullRequest = result.repository?.pullRequest;
+
   if (pullRequest == null) return null;
   const viewer = trimmed(result.viewer.login);
   const page = toReviewThreadEntries(pullRequest.reviewThreads, viewer);
+
   const requestedReviewers = nodesOf(pullRequest.reviewRequests).map(
     (node): ActorFields | null => node.requestedReviewer,
   );
+
   // Someone whose review was hidden is not listed as a reviewer.
   const latestReviews = nodesOf(pullRequest.latestReviews).filter((node) => !node.isMinimized);
   const comments = nodesOf(pullRequest.comments);
   const reviews = nodesOf(pullRequest.reviews);
+
   const { avatarsByLogin, botLogins } = collectActors([
     pullRequest.author,
     ...comments.map((node) => node.author),
@@ -1510,16 +1766,23 @@ export function toReviewThreadPage(result: ReviewThreads.Result): GitHubReviewTh
     ...latestReviews.map((node) => node.author),
     ...page.authors,
   ]);
+
   const reviewers = new Map<string, PullRequestActor>();
+
   for (const raw of [...requestedReviewers, ...latestReviews.map((node) => node.author)]) {
     const actor = toActor(raw) ?? toRequestedTeam(raw);
+
     if (actor !== null && !reviewers.has(actor.login)) reviewers.set(actor.login, actor);
   }
+
   const commits: PullRequestCommit[] = [];
+
   for (const { commit } of nodesOf(pullRequest.commits)) {
     const oid = trimmed(commit.oid);
+
     if (oid === null) continue;
     const committedDate = trimmed(commit.committedDate);
+
     if (committedDate === null) continue;
     commits.push({
       oid,
@@ -1528,16 +1791,22 @@ export function toReviewThreadPage(result: ReviewThreads.Result): GitHubReviewTh
       authors: nodesOf(commit.authors).flatMap((author) => toGraphqlCommitActor(author) ?? []),
     });
   }
+
   const reactionsById = new Map<string, ReadonlyArray<PullRequestReaction>>();
   const editedAtById = new Map<string, string>();
+
   for (const node of [...comments, ...reviews]) {
     const id = trimmed(node.id);
+
     if (id === null) continue;
     const editedAt = trimmed(node.lastEditedAt);
+
     if (editedAt !== null) editedAtById.set(id, editedAt);
     const reactions = toReactions(node.reactionGroups, viewer);
+
     if (reactions.length > 0) reactionsById.set(id, reactions);
   }
+
   return {
     threads: page.entries,
     nextCursor: page.nextCursor,
@@ -1554,17 +1823,22 @@ export function toReviewThreadPage(result: ReviewThreads.Result): GitHubReviewTh
   };
 }
 
-export function toReviewThreadCommentsPage(result: ReviewThreadComments.Result): {
+export interface GitHubReviewThreadCommentsPage {
   readonly belongsToPullRequest: boolean;
   readonly comments: ReadonlyArray<PullRequestThreadComment>;
   readonly hiddenCount: number;
   readonly nextCursor: string | null;
-} {
+}
+
+export function toReviewThreadCommentsPage(
+  result: ReviewThreadComments.Result,
+): GitHubReviewThreadCommentsPage {
   const viewer = trimmed(result.viewer.login);
   const thread = result.node?.__typename === "PullRequestReviewThread" ? result.node : null;
   const pullRequestId = result.repository?.pullRequest?.id;
   const loaded = nodesOf(thread?.comments);
   const comments = loaded.filter((comment) => !comment.isMinimized);
+
   return {
     belongsToPullRequest: pullRequestId !== undefined && pullRequestId === thread?.pullRequest.id,
     comments: comments.map((comment) => toThreadComment(comment, viewer)),
@@ -1592,6 +1866,7 @@ export const IMMEDIATELY_MERGEABLE: ReadonlySet<string> = new Set([
  */
 export function toCanWrite(viewerPermission: string | null | undefined): boolean {
   if (viewerPermission === null) return true;
+
   switch (viewerPermission?.trim().toUpperCase()) {
     case "ADMIN":
     case "MAINTAIN":
@@ -1617,14 +1892,17 @@ export function toReviewerCandidates(
   query?: string,
 ): PullRequestReviewerCandidateList | null {
   const repository = result.repository;
+
   if (repository == null) return null;
   const pullRequest = repository.pullRequest;
   const author = trimmed(pullRequest?.author?.login);
   const candidates = new Map<string, PullRequestReviewerCandidate>();
+
   for (const { requestedReviewer: raw } of nodesOf(pullRequest?.reviewRequests)) {
     if (raw === null) continue;
     const slug = "slug" in raw ? trimmed(raw.slug) : null;
     const id = slug ?? ("login" in raw ? trimmed(raw.login) : null);
+
     if (id === null) continue;
     candidates.set(`${slug === null ? "user" : "team"} ${id}`, {
       id,
@@ -1638,10 +1916,14 @@ export function toReviewerCandidates(
       isRequested: true,
     });
   }
+
   const hostMatches = new Set<string>();
+
   for (const node of nodesOf(repository.assignableUsers)) {
     const login = trimmed(node.login);
+
     if (login !== null) hostMatches.add(login);
+
     if (login === null || login === author || candidates.has(`user ${login}`)) continue;
     candidates.set(`user ${login}`, {
       id: login,
@@ -1652,6 +1934,7 @@ export function toReviewerCandidates(
       isRequested: false,
     });
   }
+
   return {
     candidates: [...candidates.values()].filter(
       (candidate) => !query?.trim() || (candidate.kind === "user" && hostMatches.has(candidate.id)),
@@ -1681,13 +1964,18 @@ export function toLabelCandidates(
   result: LabelCandidates.Result,
 ): PullRequestLabelCandidateList | null {
   const repository = result.repository;
+
   if (repository == null) return null;
+
   const applied = new Set(
     nodesOf(repository.pullRequest?.labels).flatMap((label) => trimmed(label.name) ?? []),
   );
+
   const candidates = new Map<string, PullRequestLabelCandidate>();
+
   for (const node of nodesOf(repository.labels)) {
     const name = trimmed(node.name);
+
     if (name === null) continue;
     candidates.set(name, {
       name,
@@ -1696,7 +1984,9 @@ export function toLabelCandidates(
       isApplied: applied.has(name),
     });
   }
+
   const missing = [...applied].filter((name) => !candidates.has(name));
+
   return {
     candidates: [
       ...missing.map((name) => ({ name, color: null, description: null, isApplied: true })),
@@ -1710,10 +2000,13 @@ export function toRepositoryLabels(
   result: RepositoryLabels.Result,
 ): { readonly items: ReadonlyArray<PullRequestLabel>; readonly truncated: boolean } | null {
   const repository = result.repository;
+
   if (repository == null) return null;
+
   return {
     items: nodesOf(repository.labels).flatMap((node) => {
       const name = trimmed(node.name);
+
       return name === null ? [] : [{ name, color: trimmed(node.color) }];
     }),
     truncated: repository.labels?.pageInfo.hasNextPage === true,
@@ -1724,10 +2017,13 @@ export function toRepositoryAuthors(
   result: RepositoryAuthors.Result,
 ): { readonly items: ReadonlyArray<PullRequestActor>; readonly truncated: boolean } | null {
   const repository = result.repository;
+
   if (repository == null) return null;
+
   return {
     items: nodesOf(repository.mentionableUsers).flatMap((node) => {
       const login = trimmed(node.login);
+
       return login === null
         ? []
         : [{ login, name: trimmed(node.name), avatarUrl: trimmed(node.avatarUrl) }];
@@ -1740,6 +2036,7 @@ export function toRepositoryAuthors(
 export function referenceSearchQuery(repository: string, query: string | undefined): string {
   const text = query?.trim() ?? "";
   const titled = text.length === 0 || /^\d+$/.test(text) ? [] : [`in:title ${searchPhrase(text)}`];
+
   return [`repo:${repository}`, ...titled, "sort:updated-desc"].join(" ");
 }
 
@@ -1762,41 +2059,50 @@ function toReferenceCandidate(node: ReferenceNode): PullRequestReferenceCandidat
       state: node.issueState === "OPEN" ? "open" : "closed",
     };
   }
+
   if (node.__typename === "PullRequest") {
     return {
       reference: `#${node.number}`,
       kind: "change-request",
       number: node.number,
       title: node.title,
-      state:
-        node.pullRequestState === "OPEN"
-          ? "open"
-          : node.pullRequestState === "MERGED"
-            ? "merged"
-            : "closed",
+      state: Match.value(node.pullRequestState).pipe(
+        Match.when("OPEN", () => "open" as const),
+        Match.when("MERGED", () => "merged" as const),
+        Match.orElse(() => "closed" as const),
+      ),
     };
   }
+
   return null;
 }
 
-export function toRepositoryReferences(result: RepositoryReferences.Result): {
+export interface GitHubRepositoryReferencesPage {
   readonly items: ReadonlyArray<PullRequestReferenceCandidate>;
   readonly truncated: boolean;
-} {
+}
+
+export function toRepositoryReferences(
+  result: RepositoryReferences.Result,
+): GitHubRepositoryReferencesPage {
   const exact = result.repository?.issueOrPullRequest;
   const nodes = [...(exact == null ? [] : [exact]), ...nodesOf(result.search)];
+
   return {
     items: nodes.flatMap((node) => {
       const candidate = toReferenceCandidate(node);
+
       return candidate === null ? [] : [candidate];
     }),
     truncated: result.search.pageInfo.hasNextPage,
   };
 }
 
-export function buildLabelRequest(labels: ReadonlyArray<string>): {
+export interface GitHubLabelRequest {
   readonly labels: ReadonlyArray<string>;
-} {
+}
+
+export function buildLabelRequest(labels: ReadonlyArray<string>): GitHubLabelRequest {
   return { labels };
 }
 
@@ -1816,7 +2122,9 @@ export function toViewerPermissions(
   result: ViewerPermissions.Result,
 ): (GitHubViewerAccess & GitHubRepositoryAccess) | null {
   const repository = result.repository;
+
   if (repository == null) return null;
+
   return {
     mergeCapabilities: {
       merge: repository.mergeCommitAllowed,
@@ -1859,24 +2167,30 @@ function toFilesPatch(entries: ReadonlyArray<unknown>): GitHubPullRequestFilesPa
   const sections: string[] = [];
   const omittedFileStats: PullRequestOmittedFileStat[] = [];
   let truncated = false;
+
   for (const entry of entries) {
     const file = decodeFileEntry(entry);
+
     if (Exit.isFailure(file)) continue;
     const value = file.value;
     const hunks = value.patch ?? "";
     const status = value.status?.trim().toLowerCase();
+
     if (hunks.length === 0) {
       // Hunkless renames are complete; omitted binary changes leave a patch gap. GitHub's
       // larger file pages also drop a modified file's patch and report it as 0/0.
       const additions = value.additions ?? 0;
       const deletions = value.deletions ?? 0;
+
       if (additions + deletions > 0 || status === "modified") {
         truncated = true;
         omittedFileStats.push({ path: value.filename, additions, deletions });
       }
     }
+
     const oldPath =
       status === "renamed" ? value.previous_filename || value.filename : value.filename;
+
     const header = [
       `diff --git ${quoteGitPatchPath(`a/${oldPath}`)} ${quoteGitPatchPath(`b/${value.filename}`)}`,
       ...(status === "added" ? ["new file mode 100644"] : []),
@@ -1892,8 +2206,10 @@ function toFilesPatch(entries: ReadonlyArray<unknown>): GitHubPullRequestFilesPa
       `--- ${status === "added" ? "/dev/null" : quoteGitPatchPath(`a/${oldPath}`)}`,
       `+++ ${status === "removed" ? "/dev/null" : quoteGitPatchPath(`b/${value.filename}`)}`,
     ].join("\n");
+
     sections.push(hunks.length === 0 ? `${header}\n` : `${header}\n${hunks.replace(/\n?$/, "\n")}`);
   }
+
   return {
     patch: sections.join(""),
     truncated,
@@ -1925,6 +2241,7 @@ export function toPullRequestFilesViewedPage(
   result: PullRequestFilesViewed.Result,
 ): GitHubPullRequestFilesViewedPage {
   const files = result.repository?.pullRequest?.files;
+
   return {
     files: nodesOf(files).flatMap((node) =>
       node.path.length === 0
@@ -1950,6 +2267,7 @@ export function toPullRequestFileStatsPage(
   result: PullRequestFileStats.Result,
 ): GitHubPullRequestFileStatsPage {
   const files = result.repository?.pullRequest?.files;
+
   return {
     files: nodesOf(files).flatMap(({ path, additions, deletions }) =>
       path.length === 0 ? [] : [{ path, additions, deletions }],
@@ -1996,25 +2314,39 @@ export interface GitHubPullRequestStack {
   readonly layers: ReadonlyArray<GitHubPullRequestStackLayer>;
 }
 
+type MutableGitHubPullRequestStackLayer = {
+  -readonly [K in keyof GitHubPullRequestStackLayer]: GitHubPullRequestStackLayer[K];
+};
+
 export function decodePullRequestStacksJson(
   raw: string,
 ): Result.Result<GitHubPullRequestStack | null, DecodeFailure> {
   const decoded = decodeStacks(raw);
+
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
   const stack = decoded.success[0];
+
   if (stack === undefined) return Result.succeed(null);
+
   return Result.succeed({
     id: stack.id == null ? (trimmed(stack.node_id) ?? String(stack.number)) : String(stack.id),
     number: stack.number,
     url: trimmed(stack.html_url) ?? stack.url,
-    base: typeof stack.base === "string" ? stack.base : stack.base.ref,
-    layers: stack.pull_requests.map((pullRequest) => ({
-      ...(pullRequest.title === undefined ? {} : { title: pullRequest.title }),
-      ...(pullRequest.draft === undefined ? {} : { isDraft: pullRequest.draft }),
-      ...(pullRequest.head.sha === undefined ? {} : { headSha: pullRequest.head.sha }),
-      number: pullRequest.number,
-      headBranch: pullRequest.head.ref,
-      state: toState({ state: pullRequest.state, mergedAt: pullRequest.merged_at }),
-    })),
+    base: Predicate.isString(stack.base) ? stack.base : stack.base.ref,
+    layers: stack.pull_requests.map((pullRequest) => {
+      const layer: MutableGitHubPullRequestStackLayer = {
+        number: pullRequest.number,
+        headBranch: pullRequest.head.ref,
+        state: toState({ state: pullRequest.state, mergedAt: pullRequest.merged_at }),
+      };
+
+      if (pullRequest.title !== undefined) layer.title = pullRequest.title;
+
+      if (pullRequest.draft !== undefined) layer.isDraft = pullRequest.draft;
+
+      if (pullRequest.head.sha !== undefined) layer.headSha = pullRequest.head.sha;
+
+      return layer;
+    }),
   });
 }

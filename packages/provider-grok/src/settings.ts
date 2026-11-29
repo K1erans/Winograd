@@ -28,4 +28,5 @@ export const GrokSettings = makeProviderSettingsSchema(
     order: ["binaryPath"],
   },
 );
+
 export type GrokSettings = typeof GrokSettings.Type;

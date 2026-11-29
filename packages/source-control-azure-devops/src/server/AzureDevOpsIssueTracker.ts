@@ -8,6 +8,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Match from "effect/Match";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
@@ -18,6 +19,7 @@ import {
   type IssueLinkedPullRequest,
   type IssueViewerPermissions,
 } from "@t3tools/contracts";
+import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import {
   IssueTrackerError,
   type IssueTrackerApi,
@@ -71,10 +73,13 @@ const VIEWER_PERMISSIONS: IssueViewerPermissions = {
 const REST_API_VERSION = "7.1";
 const PAGE_SIZE = 100;
 const CLOSED_STATES_TTL = Duration.minutes(10);
+
 /** Updates are read a page per `az` process, oldest first, so a long history is bounded. */
 const UPDATE_PAGE_LIMIT = 5;
+
 /** Linked pull requests are read one `az` process each, so a work item's links are bounded. */
 const LINKED_PULL_REQUEST_LIMIT = 10;
+
 /** Which work item type a new issue is filed as, in order of preference across the stock processes. */
 const CREATE_TYPES = ["Issue", "Bug", "Task", "User Story", "Product Backlog Item"];
 
@@ -93,12 +98,14 @@ const LIST_FIELDS = [
 ];
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const decodeWiql = Schema.decodeUnknownResult(
+
+const decodeWiql = decodeJsonResult(
   Schema.Struct({
     workItems: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({ id: Schema.Int })))),
   }),
 );
-const decodeTypes = Schema.decodeUnknownResult(
+
+const decodeTypes = decodeJsonResult(
   Schema.Struct({
     value: Schema.Array(
       Schema.Struct({
@@ -111,11 +118,14 @@ const decodeTypes = Schema.decodeUnknownResult(
     ),
   }),
 );
-const decodeTags = Schema.decodeUnknownResult(
+
+const decodeTags = decodeJsonResult(
   Schema.Struct({ value: Schema.Array(Schema.Struct({ name: Schema.String })) }),
 );
-const decodeTeams = Schema.decodeUnknownResult(Schema.Array(Schema.Struct({ id: Schema.String })));
-const decodeMembers = Schema.decodeUnknownResult(
+
+const decodeTeams = decodeJsonResult(Schema.Array(Schema.Struct({ id: Schema.String })));
+
+const decodeMembers = decodeJsonResult(
   Schema.Array(
     Schema.Struct({
       identity: Schema.Struct({
@@ -127,7 +137,10 @@ const decodeMembers = Schema.decodeUnknownResult(
     }),
   ),
 );
-const decodeUnknown = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Unknown));
+
+const decodeWorkflowCacheKey = Schema.decodeSync(
+  Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String, Schema.String])),
+);
 
 /** The parts of an `organization/project` scope, as the organization URL and the project name. */
 function parseScope(
@@ -135,15 +148,21 @@ function parseScope(
   scope: string,
 ): { readonly organization: string; readonly project: string } | null {
   const parts = scope.split("/").flatMap((part) => part.trim() || []);
+
   // `az` replaces a value starting with `@` by the contents of that local file.
   if (parts.some((part) => part.startsWith("@"))) return null;
+
   // A legacy organization is its hostname, so its scope may be the project alone.
   if (host.toLowerCase().endsWith(".visualstudio.com")) {
     const project = parts.length === 1 || parts.length === 2 ? parts.at(-1) : undefined;
+
     return project === undefined ? null : { organization: `https://${host}`, project };
   }
-  if (parts.length !== 2) return null;
-  const [organization, project] = parts as [string, string];
+
+  const [organization, project] = parts;
+
+  if (parts.length !== 2 || organization === undefined || project === undefined) return null;
+
   return { organization: `https://${host}/${encodeURIComponent(organization)}`, project };
 }
 
@@ -172,6 +191,7 @@ function involvementClause(involvement: IssueInvolvement): string {
 
 function stateClause(state: "all" | "open" | "closed", closedStates: ClosedStates): string {
   const closed = `(${[...closedStates].map(quoted).join(", ")})`;
+
   switch (state) {
     case "open":
       return ` AND [System.State] NOT IN ${closed}`;
@@ -185,22 +205,18 @@ function stateClause(state: "all" | "open" | "closed", closedStates: ClosedState
 /** `<iso date the list is sorted by>|<id>` of the last row handed over, where the next page starts. */
 function parseCursor(cursor: string): { readonly date: string; readonly id: number } | null {
   const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\|([1-9]\d{0,9})$/.exec(cursor);
+
   return match === null ? null : { date: match[1]!, id: Number(match[2]) };
 }
 
 function reasonFor(error: AzureDevOpsCli.AzureDevOpsCliError): IssueTrackerError["reason"] {
-  switch (error._tag) {
-    case "AzureDevOpsCliUnavailableError":
-      return "missing-tool";
-    case "AzureDevOpsCliAuthenticationError":
-      return "unauthenticated";
-    case "AzureDevOpsCliRateLimitError":
-      return "rate-limited";
-    case "AzureDevOpsPullRequestNotFoundError":
-      return "not-found";
-    default:
-      return "failed";
-  }
+  return Match.value(error).pipe(
+    Match.tag("AzureDevOpsCliUnavailableError", () => "missing-tool" as const),
+    Match.tag("AzureDevOpsCliAuthenticationError", () => "unauthenticated" as const),
+    Match.tag("AzureDevOpsCliRateLimitError", () => "rate-limited" as const),
+    Match.tag("AzureDevOpsPullRequestNotFoundError", () => "not-found" as const),
+    Match.orElse(() => "failed" as const),
+  );
 }
 
 export const make: Effect.Effect<
@@ -221,13 +237,11 @@ export const make: Effect.Effect<
     });
 
   const refused = (operation: string, detail: string, cause?: unknown) =>
-    new IssueTrackerError({
-      tracker: KIND,
-      operation,
-      reason: "failed",
-      detail,
-      ...(cause === undefined ? {} : { cause }),
-    });
+    new IssueTrackerError(
+      cause === undefined
+        ? { tracker: KIND, operation, reason: "failed", detail }
+        : { tracker: KIND, operation, reason: "failed", detail, cause },
+    );
 
   const unreadable = (operation: string, cause: unknown) =>
     refused(operation, `Azure DevOps returned an unreadable ${operation} response.`, cause);
@@ -248,6 +262,7 @@ export const make: Effect.Effect<
     IssueTrackerError
   > => {
     const parsed = parseScope(input.host, input.scope);
+
     return parsed === null
       ? Effect.fail(refused(operation, "An Azure DevOps scope is named `organization/project`."))
       : Effect.succeed(parsed);
@@ -260,11 +275,15 @@ export const make: Effect.Effect<
     readonly stdin?: string | undefined;
   }) =>
     azure
-      .execute({
-        cwd: input.cwd,
-        args: [...input.args, "--only-show-errors", "--output", "json"],
-        ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
-      })
+      .execute(
+        input.stdin === undefined
+          ? { cwd: input.cwd, args: [...input.args, "--only-show-errors", "--output", "json"] }
+          : {
+              cwd: input.cwd,
+              args: [...input.args, "--only-show-errors", "--output", "json"],
+              stdin: input.stdin,
+            },
+      )
       .pipe(
         Effect.map((result) => result.stdout.trim()),
         Effect.mapError(fail(input.operation)),
@@ -280,16 +299,12 @@ export const make: Effect.Effect<
     run(input).pipe(
       Effect.flatMap((raw) => {
         const decoded = input.decode(raw);
+
         return Result.isSuccess(decoded)
           ? Effect.succeed(decoded.success)
           : Effect.fail(unreadable(input.operation, decoded.failure));
       }),
     );
-
-  const decodeAs =
-    <A>(schema: (value: unknown) => Result.Result<A, unknown>) =>
-    (raw: string): Result.Result<A, unknown> =>
-      Result.flatMap(decodeUnknown(raw), schema);
 
   /** A `wit` REST route, addressed by resource and route parameters rather than by URL. */
   const invokeArgs = (input: {
@@ -331,10 +346,13 @@ export const make: Effect.Effect<
   }) {
     const unwritable = (cause: unknown) =>
       refused(input.operation, "Could not write the Azure DevOps request body.", cause);
+
     const file = yield* fs
       .makeTempFileScoped({ prefix: "t3-azure-issue-" })
       .pipe(Effect.mapError(unwritable));
+
     yield* fs.writeFileString(file, encodeJson(input.body)).pipe(Effect.mapError(unwritable));
+
     return yield* run({
       cwd: input.cwd,
       operation: input.operation,
@@ -357,13 +375,14 @@ export const make: Effect.Effect<
         "--query",
         "{value: value[].{name: name, isDisabled: isDisabled || `false`, states: (states || `[]`)[].{name: name, category: category}}}",
       ],
-      decode: decodeAs(decodeTypes),
+      decode: decodeTypes,
     }).pipe(Effect.map((types) => types.value));
 
   // Shares one in-flight workflow read per project; only a success replaces the cached states.
   const workflowReads = yield* Cache.makeWith(
     (key: string) => {
-      const [cwd, organization, project] = JSON.parse(key) as [string, string, string];
+      const [cwd, organization, project] = decodeWorkflowCacheKey(key);
+
       return workItemTypes({ cwd, organization, project, operation: "listIssues" }).pipe(
         Effect.map(closedStateNames),
         Effect.tap((closed) => Cache.set(listClosedStates, key, closed)),
@@ -371,6 +390,7 @@ export const make: Effect.Effect<
     },
     { capacity: Infinity, timeToLive: () => Duration.zero },
   );
+
   // Each `az` call costs seconds of startup, and a project's states rarely change.
   const listClosedStates: Cache.Cache<string, ClosedStates, IssueTrackerError> =
     yield* Cache.makeWith((key: string) => Cache.get(workflowReads, key), {
@@ -424,6 +444,7 @@ export const make: Effect.Effect<
     scoped(operation, input).pipe(
       Effect.flatMap((scope) => {
         const number = parseNumber(input.key);
+
         return number === null
           ? Effect.fail(notFound(operation))
           : Effect.succeed({ ...scope, number });
@@ -466,6 +487,7 @@ export const make: Effect.Effect<
     readonly closed: ClosedStates;
   }) {
     const events: IssueEvent[] = [];
+
     for (let page = 0; page < UPDATE_PAGE_LIMIT; page += 1) {
       const answer = yield* read({
         cwd: input.cwd,
@@ -478,9 +500,12 @@ export const make: Effect.Effect<
         }),
         decode: (raw) => decodeUpdatesJson(raw, input.closed),
       });
+
       events.push(...answer.events);
+
       if (answer.count < PAGE_SIZE) break;
     }
+
     return events;
   });
 
@@ -492,6 +517,7 @@ export const make: Effect.Effect<
     const numbers = [
       ...new Set(input.item.relations.flatMap((relation) => pullRequestNumberOf(relation) ?? [])),
     ].slice(0, LINKED_PULL_REQUEST_LIMIT);
+
     return Effect.forEach(
       numbers,
       (number) =>
@@ -575,18 +601,21 @@ export const make: Effect.Effect<
     if ((input.assignees?.length ?? 0) > 1) {
       return Effect.fail(refused(operation, "An Azure DevOps work item has one assignee at most."));
     }
+
     const fields = [
       ...(input.labels === undefined ? [] : [["System.Tags", input.labels.join("; ")] as const]),
       ...(input.assignees === undefined
         ? []
         : [["System.AssignedTo", input.assignees[0] ?? ""] as const]),
     ];
+
     // `az` reads `field=@path` as that local file, and a field value has no stdin to go through.
     if (fields.some(([, value]) => value.startsWith("@"))) {
       return Effect.fail(
         refused(operation, "Azure DevOps takes no label or assignee that starts with `@`."),
       );
     }
+
     return Effect.succeed(fields.map(([name, value]) => `${name}=${value}`));
   };
 
@@ -600,18 +629,22 @@ export const make: Effect.Effect<
 
     listIssues: Effect.fn("AzureDevOpsIssueTracker.listIssues")(function* (input) {
       const cursor = input.cursor === undefined ? undefined : parseCursor(input.cursor);
+
       if (cursor === null) {
         return yield* refused("listIssues", "The cursor was not one Azure DevOps handed out.");
       }
+
       const limit = Math.min(Math.max(input.limit, 1), PAGE_SIZE);
       const text = input.query?.trim() ?? "";
       const created = input.sort === "created";
       const dateField = created ? "[System.CreatedDate]" : "[System.ChangedDate]";
+
       return yield* scoped("listIssues", input).pipe(
         Effect.flatMap((scope) => {
           const key = JSON.stringify([input.cwd, scope.organization, scope.project]);
           const refresh = cursor === undefined && input.refresh === true;
           const closed = refresh ? Cache.get(workflowReads, key) : Cache.get(listClosedStates, key);
+
           return closed.pipe(Effect.map((closed) => ({ scope, closed })));
         }),
         Effect.flatMap(({ scope, closed }) =>
@@ -644,7 +677,8 @@ export const make: Effect.Effect<
             },
           }).pipe(
             Effect.flatMap((raw) => {
-              const decoded = decodeAs(decodeWiql)(raw);
+              const decoded = decodeWiql(raw);
+
               return Result.isSuccess(decoded)
                 ? Effect.succeed(decoded.success.workItems ?? [])
                 : Effect.fail(unreadable("listIssues", decoded.failure));
@@ -665,6 +699,7 @@ export const make: Effect.Effect<
                   }).pipe(
                     Effect.flatMap((raw) => {
                       const decoded = decodeWorkItemsJson(raw, closed);
+
                       return Result.isSuccess(decoded)
                         ? Effect.succeed(decoded.success)
                         : Effect.fail(unreadable("listIssues", decoded.failure));
@@ -672,11 +707,14 @@ export const make: Effect.Effect<
                     Effect.map((hydrated) => {
                       // The cursor is the last row WIQL sorted, so its order is restored.
                       const position = new Map(ids.map((row, index) => [String(row.id), index]));
+
                       const items = hydrated.toSorted(
                         (left, right) =>
                           (position.get(left.key) ?? 0) - (position.get(right.key) ?? 0),
                       );
+
                       const last = items.at(-1);
+
                       return {
                         items,
                         nextCursor:
@@ -698,6 +736,7 @@ export const make: Effect.Effect<
           workItemTypes({ ...scope, cwd: input.cwd, operation: "getIssue" }).pipe(
             Effect.flatMap((types) => {
               const closed = closedStateNames(types);
+
               return workItem({ ...scope, cwd: input.cwd, operation: "getIssue", closed }).pipe(
                 Effect.map((item) => ({ item, closed, states: workItemStates(types, item) })),
               );
@@ -744,23 +783,27 @@ export const make: Effect.Effect<
 
     create: (input) => {
       const title = AzureDevOpsCli.textOption("--title", input.title);
+
       const body =
         input.body.length === 0
           ? undefined
           : AzureDevOpsCli.textOption("--description", input.body);
+
       // az has one stdin, so a second value read from it goes in a call of its own.
       const bodyFollows = title.stdin !== undefined && body?.stdin !== undefined;
+
       return scoped("create", input).pipe(
         Effect.flatMap((scope) =>
           workItemTypes({ ...scope, cwd: input.cwd, operation: "create" }).pipe(
             Effect.flatMap((types) => {
               const names = types.flatMap((type) => (type.isDisabled ? [] : [type.name]));
               const type = CREATE_TYPES.find((name) => names.includes(name)) ?? names[0];
+
               return type === undefined
                 ? Effect.fail(refused("create", "The project offers no work item type to file."))
                 : fieldArgs("create", {
-                    ...(input.labels.length === 0 ? {} : { labels: input.labels }),
-                    ...(input.assignees.length === 0 ? {} : { assignees: input.assignees }),
+                    labels: input.labels.length === 0 ? undefined : input.labels,
+                    assignees: input.assignees.length === 0 ? undefined : input.assignees,
                   }).pipe(
                     Effect.map((fields) => ({ type, fields, closed: closedStateNames(types) })),
                   );
@@ -854,11 +897,13 @@ export const make: Effect.Effect<
                 ? [{ ...AzureDevOpsCli.textOption("--description", input.body), field: false }]
                 : [{ ...AzureDevOpsCli.textOption(bodyField, input.body), field: true }]),
           ];
+
           // az has one stdin, so each value read from it needs its own call.
           const batches =
             texts.filter((text) => text.stdin !== undefined).length > 1
               ? texts.map((text) => [text])
               : [texts];
+
           return Effect.forEach(
             batches,
             (batch, index) => {
@@ -867,6 +912,7 @@ export const make: Effect.Effect<
                 ...(index === 0 ? fields : []),
                 ...batch.flatMap((text) => (text.field ? [text.arg] : [])),
               ];
+
               return update({
                 ...scope,
                 cwd: input.cwd,
@@ -913,19 +959,23 @@ export const make: Effect.Effect<
       target("setReaction", input).pipe(
         Effect.flatMap((scope) => {
           const type = azureDevOpsReactionType(input.content);
+
           if (input.subjectId === undefined) {
             return Effect.fail(
               refused("setReaction", "Azure DevOps reactions go on comments only."),
             );
           }
+
           if (!/^[1-9]\d{0,9}$/.test(input.subjectId)) {
             return Effect.fail(
               refused("setReaction", "The comment id names no Azure DevOps comment."),
             );
           }
+
           if (type === null) {
             return Effect.fail(refused("setReaction", "Azure DevOps has no such reaction."));
           }
+
           return run({
             cwd: input.cwd,
             operation: "setReaction",
@@ -954,7 +1004,7 @@ export const make: Effect.Effect<
                 cwd: input.cwd,
                 operation: "listCandidates",
                 args: invokeArgs({ ...scope, resource: "tags" }),
-                decode: decodeAs(decodeTags),
+                decode: decodeTags,
               }).pipe(
                 Effect.map((tags) =>
                   tags.value.map((tag) => ({ name: tag.name, color: null, description: null })),
@@ -978,7 +1028,7 @@ export const make: Effect.Effect<
                   "--top",
                   "10",
                 ],
-                decode: decodeAs(decodeTeams),
+                decode: decodeTeams,
               }).pipe(
                 Effect.flatMap((teams) =>
                   Effect.forEach(
@@ -1002,7 +1052,7 @@ export const make: Effect.Effect<
                           "--top",
                           String(PAGE_SIZE),
                         ],
-                        decode: decodeAs(decodeMembers),
+                        decode: decodeMembers,
                       }),
                     { concurrency: 3 },
                   ),
@@ -1012,8 +1062,10 @@ export const make: Effect.Effect<
                     string,
                     { id: string; login: string; name: string | null; avatarUrl: string | null }
                   >();
+
                   for (const { identity } of members.flat()) {
                     const login = identity.uniqueName.trim();
+
                     if (
                       identity.isContainer ||
                       login.length === 0 ||
@@ -1021,6 +1073,7 @@ export const make: Effect.Effect<
                     ) {
                       continue;
                     }
+
                     byLogin.set(login.toLowerCase(), {
                       id: login,
                       login,
@@ -1028,6 +1081,7 @@ export const make: Effect.Effect<
                       avatarUrl: identity.imageUrl?.trim() || null,
                     });
                   }
+
                   return [...byLogin.values()];
                 }),
               ),

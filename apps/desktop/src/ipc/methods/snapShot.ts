@@ -36,6 +36,7 @@ class SnapShotIpcUnauthorizedSenderError extends Schema.TaggedError<SnapShotIpcU
 const ensureTrustedSnapShotSender = Effect.fn("desktop.ipc.snapShot.ensureTrustedSender")(
   function* (event: DesktopIpc.DesktopIpcInvokeEvent | undefined) {
     const main = yield* (yield* ElectronWindow.ElectronWindow).main;
+
     if (
       event === undefined ||
       Option.isNone(main) ||
@@ -43,6 +44,7 @@ const ensureTrustedSnapShotSender = Effect.fn("desktop.ipc.snapShot.ensureTruste
     ) {
       return yield* new SnapShotIpcUnauthorizedSenderError();
     }
+
     return main.value;
   },
 );
@@ -66,6 +68,7 @@ export function snapShotRelativeFrame(
   zoom: number,
 ): Electron.Rectangle | undefined {
   if (bounds.width <= 0 || bounds.height <= 0) return undefined;
+
   return {
     x: (frame.x * zoom) / bounds.width,
     y: (frame.y * zoom) / bounds.height,
@@ -113,8 +116,10 @@ export const previewSnapShotConfig = DesktopIpc.makeIpcMethod({
     const window = yield* ensureTrustedSnapShotSender(event);
     const capture = yield* DesktopSnapShot.DesktopSnapShot;
     let selectedPath: string | undefined;
+
     if (request.chooseFile) {
       const state = yield* capture.state;
+
       const paths = yield* (yield* ElectronDialog.ElectronDialog).pickFiles({
         owner: Option.some(window),
         defaultPath: Option.fromUndefinedOr(state.shortcutConfigPath),
@@ -126,9 +131,12 @@ export const previewSnapShotConfig = DesktopIpc.makeIpcMethod({
         ],
         multiple: false,
       });
+
       selectedPath = paths[0];
+
       if (!selectedPath) return null;
     }
+
     return yield* capture.previewConfig(request, selectedPath);
   }),
 });
@@ -139,6 +147,7 @@ export const applySnapShotConfig = DesktopIpc.makeIpcMethod({
   result: DesktopCaptureConfigApplied,
   handler: Effect.fn("desktop.ipc.snapShot.applyConfig")(function* (id, event) {
     yield* ensureTrustedSnapShotSender(event);
+
     return yield* (yield* DesktopSnapShot.DesktopSnapShot).applyConfig(id);
   }),
 });
@@ -149,6 +158,7 @@ export const checkSnapShotShortcut = DesktopIpc.makeIpcMethod({
   result: DesktopSnapShotShortcutAvailability,
   handler: Effect.fn("desktop.ipc.snapShot.checkShortcut")(function* (shortcut, event) {
     yield* ensureTrustedSnapShotSender(event);
+
     return yield* (yield* DesktopSnapShot.DesktopSnapShot).checkShortcut(shortcut);
   }),
 });
@@ -169,6 +179,7 @@ export const listPendingSnapShots = DesktopIpc.makeIpcMethod({
   result: Schema.Array(DesktopPendingSnapShot),
   handler: Effect.fn("desktop.ipc.snapShot.listPending")(function* (_, event) {
     yield* ensureTrustedSnapShotSender(event);
+
     return yield* (yield* DesktopSnapShot.DesktopSnapShot).listPending;
   }),
 });
@@ -179,6 +190,7 @@ export const readSnapShot = DesktopIpc.makeIpcMethod({
   result: DesktopSnapShotSchema,
   handler: Effect.fn("desktop.ipc.snapShot.read")(function* (id, event) {
     yield* ensureTrustedSnapShotSender(event);
+
     return yield* (yield* DesktopSnapShot.DesktopSnapShot).read(id);
   }),
 });
@@ -190,6 +202,7 @@ export const setSnapShotAnimationDestination = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.snapShot.setAnimationDestination")(
     function* (destination, event) {
       const window = yield* ensureTrustedSnapShotSender(event);
+
       if (
         destination.viewportFrame.width <= 0 ||
         destination.viewportFrame.height <= 0 ||
@@ -198,6 +211,7 @@ export const setSnapShotAnimationDestination = DesktopIpc.makeIpcMethod({
       ) {
         return;
       }
+
       yield* (yield* DesktopSnapShot.DesktopSnapShot).setAnimationDestination(destination.id, {
         relativeFrame: snapShotRelativeFrame(
           destination.viewportFrame,

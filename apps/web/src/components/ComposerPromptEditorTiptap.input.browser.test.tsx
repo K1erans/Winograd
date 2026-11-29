@@ -36,11 +36,14 @@ import {
   type ComposerPromptEditorHandle,
   type ComposerPromptEditorProps,
 } from "./ComposerPromptEditorTiptap";
+import { Predicate } from "effect";
 
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
+
   const { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } =
     await import("@t3tools/shared/keybindings");
+
   return {
     ...(await original()),
     primaryServerKeybindingsAtom: Atom.make(
@@ -85,6 +88,7 @@ function Composer({
   placeholderSuffix?: ComposerPromptEditorProps["placeholderSuffix"];
 }) {
   const [prompt, setPrompt] = useState({ value, cursor: value.length });
+
   return (
     <ComposerPromptEditor
       editorRef={editorRef}
@@ -128,7 +132,9 @@ function composer(
 
 function editorIn(container: HTMLElement) {
   const element = container.querySelector<HTMLElement & { editor: Editor }>(".tiptap");
+
   if (!element) throw new Error("Composer did not mount");
+
   return element.editor;
 }
 
@@ -137,12 +143,14 @@ async function mountEditor(...props: Parameters<typeof composer>) {
   const screen = stack.use(await render(composer(...props)));
   const editor = editorIn(screen.container);
   const environment = stack.move();
+
   return Object.assign(screen, {
     [Symbol.asyncDispose]: () => environment.disposeAsync(),
     editor,
     /** Rerenders the same composer with new props, as a parent would. */
     update: async (...next: Parameters<typeof composer>) => {
       await screen.rerender(composer(...next));
+
       return editorIn(screen.container);
     },
   });
@@ -151,12 +159,15 @@ async function mountEditor(...props: Parameters<typeof composer>) {
 async function replaceDomText(editor: Editor, text: string, isComposing = false) {
   await act(async () => {
     const node = editor.view.dom.querySelector("p")?.firstChild;
+
     if (!(node instanceof Text)) throw new Error("Composition text is missing");
     node.data = text;
     window.getSelection()?.collapse(node, text.length);
+
     if (isComposing) {
       editor.view.dom.dispatchEvent(new CompositionEvent("compositionupdate", { data: text }));
     }
+
     editor.view.dom.dispatchEvent(
       new InputEvent("input", {
         inputType: isComposing ? "insertCompositionText" : "insertText",
@@ -169,6 +180,7 @@ async function replaceDomText(editor: Editor, text: string, isComposing = false)
 
 function typeText(editor: Editor, from: number, to: number, text: string) {
   const insert = () => editor.state.tr.insertText(text, from, to);
+
   if (
     !editor.view.someProp("handleTextInput", (handler) =>
       handler(editor.view, from, to, text, insert),
@@ -185,6 +197,7 @@ function textWithMark(editor: Editor, name: string) {
       text.push(node.textContent);
     }
   });
+
   return text;
 }
 
@@ -242,13 +255,14 @@ it.each([
     {
       using _timers = fakeTimers();
       await act(async () => {
-        if (typeof caret === "number") editor.commands.focus(caret);
+        if (Predicate.isNumber(caret)) editor.commands.focus(caret);
         else editor.commands.focus("end");
       });
       await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
       vi.runOnlyPendingTimers();
     }
-    if (typeof caret === "string") await userEvent.keyboard(caret);
+
+    if (Predicate.isString(caret)) await userEvent.keyboard(caret);
     await userEvent.keyboard(`{${mod}>}${key}{/${mod}}`);
     await userEvent.keyboard("X");
     await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
@@ -339,10 +353,13 @@ it("leaves Command-arrow thread navigation bindings to the app on macOS", async 
   });
   await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
   const reachedApp: string[] = [];
+
   const onWindowKeyDown = (event: KeyboardEvent) => {
     if (!event.defaultPrevented && event.key.startsWith("Arrow")) reachedApp.push(event.key);
   };
+
   window.addEventListener("keydown", onWindowKeyDown);
+
   using _listener = {
     [Symbol.dispose]: () => window.removeEventListener("keydown", onWindowKeyDown),
   };
@@ -364,6 +381,7 @@ it.each([
       if (declinedCapture) return false;
       event.preventDefault();
     });
+
     using _commands = {
       [Symbol.dispose]: registerCommands(
         { "usage.open": openUsage },
@@ -385,6 +403,7 @@ it.each([
         },
       ),
     };
+
     const composerCommand = vi.fn(() => composerClaimsKey);
     await using screen = await mountEditor("word", true, [], undefined, composerCommand);
     const { editor } = screen;
@@ -485,6 +504,7 @@ describe("an IME composition over a selection with a chip", () => {
     });
     await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
     const session = cdp();
+
     for (const text of ["u", "u3", "u30", "u304", "u3042"]) {
       await session.send("Input.imeSetComposition", {
         text,
@@ -492,6 +512,7 @@ describe("an IME composition over a selection with a chip", () => {
         selectionEnd: text.length,
       });
     }
+
     await session.send("Input.insertText", { text: "あ" });
     await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(composed));
     await act(async () => {
@@ -650,9 +671,11 @@ it.each([
 it("does not paste at the end of a disabled code block", async () => {
   const editorRef = createRef<ComposerPromptEditorHandle>();
   const value = "```text\nExisting answer\n```";
+
   await using screen = await render(
     <Composer value={value} richTextEnabled skills={[]} disabled editorRef={editorRef} />,
   );
+
   const editor = editorIn(screen.container);
   const clipboard = new DataTransfer();
   clipboard.setData("text/plain", " should not appear");
@@ -727,6 +750,7 @@ it("keeps a pasted web link beside an imported thread chip", async () => {
       }
     />,
   );
+
   const editor = editorIn(screen.container);
   await act(async () => {
     const clipboardData = new DataTransfer();
@@ -818,6 +842,7 @@ it("drops text on a rule's edge without replacing the rule", async () => {
   editor.state.doc.forEach((node, offset) => {
     if (node.type.name === "horizontalRule") rulePos = offset;
   });
+  // SAFETY: the horizontal rule found above renders as an <hr> element.
   const rule = (editor.view.nodeDOM(rulePos) as HTMLElement).getBoundingClientRect();
   await act(async () => {
     const dataTransfer = new DataTransfer();
@@ -872,7 +897,9 @@ it.each([
       mimeType: "image/png",
       sizeBytes: 3,
     } satisfies ComposerContextRecord;
+
     const importContextFragment = vi.fn(() => new Map([[record.contextId, record.contextId]]));
+
     await using screen = await render(
       <Composer
         value=""
@@ -882,6 +909,7 @@ it.each([
         importContextFragment={importContextFragment}
       />,
     );
+
     const editor = editorIn(screen.container);
     await act(async () => {
       const clipboardData = new DataTransfer();
@@ -976,9 +1004,11 @@ it.each(["none", "caret", "selection"] as const)(
   "keeps the reading position when a draft rewraps (focus: %s)",
   async (focus) => {
     const focused = focus !== "none";
+
     const value = "A long wrapped paragraph should keep the sentence being read in view. ".repeat(
       100,
     );
+
     const style = document.head.appendChild(document.createElement("style"));
     style.textContent = ".composer-tiptap { width: 700px; max-height: 160px; overflow-y: auto; }";
     using _style = { [Symbol.dispose]: () => style.remove() };
@@ -986,21 +1016,28 @@ it.each(["none", "caret", "selection"] as const)(
     const { editor } = screen;
     const scroller = editor.view.dom;
     await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(500));
+
     if (focused) await focusAt(editor, 2000);
     scroller.scrollTop = 300;
     scroller.dispatchEvent(new Event("scroll"));
     const box = scroller.getBoundingClientRect();
+
     const position = editor.view.posAtCoords({
       left: box.left + box.width / 2,
       top: box.top + 25,
     })!;
+
     const before = editor.view.coordsAtPos(position.pos).top - box.top;
+
     if (focused) await focusAt(editor, position.pos);
+
     if (focus === "selection") {
       editor.commands.setTextSelection({ from: position.pos, to: position.pos + 20 });
     }
+
     document.dispatchEvent(new Event("selectionchange"));
     const selection = editor.state.selection.toJSON();
+
     for (const width of [420, 700]) {
       // The panel toggle shortcut reaches the focused editor before the width changes.
       if (focused) {
@@ -1008,10 +1045,12 @@ it.each(["none", "caret", "selection"] as const)(
           new KeyboardEvent("keydown", { key: "b", ctrlKey: true, altKey: true, bubbles: true }),
         );
       }
+
       scroller.style.width = `${width}px`;
       await vi.waitFor(() => {
         const after =
           editor.view.coordsAtPos(position.pos).top - scroller.getBoundingClientRect().top;
+
         expect(Math.abs(after - before)).toBeLessThan(25);
       });
       expect(editor.state.selection.toJSON()).toEqual(selection);
@@ -1048,6 +1087,7 @@ describe("Markdown markers around styled text", () => {
       editor.commands.setNodeSelection(1);
     });
     expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+    // SAFETY: the previous assertion checked the selection is a NodeSelection.
     expect((editor.state.selection as NodeSelection).node.type.name).toBe("composer-skill");
     await userEvent.keyboard(keys);
     await userEvent.keyboard("{End}");
@@ -1078,10 +1118,12 @@ describe("Markdown markers around styled text", () => {
       keys: async (editor: Editor) => {
         await userEvent.keyboard("{Delete}");
         await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("*bold** after"));
+
         for (let position = 2; position <= 8; position += 1) {
           await userEvent.keyboard("{ArrowRight}");
           await vi.waitFor(() => expect(editor.state.selection.from).toBe(position));
         }
+
         await userEvent.keyboard("{Backspace}");
         await vi.waitFor(() =>
           expect(serializeEditorDoc(editor.state.doc).value).toBe("*bold* after"),
@@ -1152,11 +1194,14 @@ describe("Markdown markers around styled text", () => {
     const { editor } = screen;
     // Position 1 is the start of the styled word; 3 is two characters into it (5 in a list item).
     await focusAt(editor, caret);
-    if (typeof keys === "string") await userEvent.keyboard(keys);
+
+    if (Predicate.isString(keys)) await userEvent.keyboard(keys);
     else await keys(editor);
     await userEvent.keyboard("{End}");
     await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
+
     for (const name of ["bold", "italic", "code"] as const) {
+      // SAFETY: each case's marks object only omits some of these mark names, so name indexes it.
       expect(textWithMark(editor, name)).toEqual(marks[name as keyof typeof marks] ?? []);
     }
   });
@@ -1319,12 +1364,14 @@ describe("composer context undo lifetime", () => {
         a: { value: initialValue, files: [file] },
         b: { value: destinationValue, files: [] },
       });
+
       const payloads = useRetainedContextPayloads(targetKey);
       const draft = drafts[targetKey]!;
       useEffect(() => {
         current = draft;
         retained = payloads;
       });
+
       const editorProps = {
         draftKey: targetKey,
         editorRef,
@@ -1347,6 +1394,7 @@ describe("composer context undo lifetime", () => {
             previewAnnotations: [],
             retained: payloads,
           });
+
           setDrafts({
             ...drafts,
             [targetKey]: {
@@ -1360,6 +1408,7 @@ describe("composer context undo lifetime", () => {
         },
         onPaste: () => {},
       } satisfies ComposerPromptEditorProps;
+
       return createElement(ComposerPromptEditor, editorProps);
     }
 
@@ -1367,6 +1416,7 @@ describe("composer context undo lifetime", () => {
     const screen = stack.use(await render(createElement(Composer, { targetKey: "a" })));
     const editor = () => editorIn(screen.container);
     const environment = stack.move();
+
     return Object.assign(screen, {
       [Symbol.asyncDispose]: () => environment.disposeAsync(),
       initialValue,
@@ -1464,12 +1514,16 @@ describe("an Arabic line", () => {
     await using screen = await mountEditor(value);
     const { editor } = screen;
     await focusEnd(editor);
+
     const offset = () => {
       const map = serializeEditorDoc(editor.state.doc);
+
       return flatToMarkdown(map, pmToFlat(map, editor.state.selection.head));
     };
+
     const visited = [offset()];
     let sawSource = false;
+
     while (visited.at(-1)! > "اكتب".length) {
       const before = visited.at(-1)!;
       await userEvent.keyboard("{ArrowRight}");
@@ -1477,6 +1531,7 @@ describe("an Arabic line", () => {
       sawSource ||= editor.state.doc.textContent === value;
       visited.push(offset());
     }
+
     expect(sawSource).toBe(true);
     expect(textWithMark(editor, "code")).toEqual(["sumBy"]);
   });
@@ -1490,12 +1545,15 @@ describe("an Arabic line", () => {
     const code = editor.view.dom.querySelector("code")!;
     const text = [...code.childNodes].find((node) => node instanceof Text)!;
     expect(text.data).toBe("`sumBy`");
+
     const rect = (from: number, to: number) => {
       const range = document.createRange();
       range.setStart(text, from);
       range.setEnd(text, to);
+
       return range.getBoundingClientRect();
     };
+
     const [open, word, close] = [rect(0, 1), rect(1, 6), rect(6, 7)];
     expect(open.right).toBeLessThanOrEqual(word.left + 1);
     expect(close.left).toBeGreaterThanOrEqual(word.right - 1);
@@ -1520,6 +1578,7 @@ it.each([true, false])(
     const ui = (disabled: boolean) => (
       <Composer value="Draft" richTextEnabled={richTextEnabled} skills={[]} disabled={disabled} />
     );
+
     await using screen = await render(ui(false));
     const editor = editorIn(screen.container);
     await act(() => {
@@ -1546,6 +1605,7 @@ it.each(["other field", "document body"])(
         <input aria-label="Other field" />
       </>
     );
+
     await using screen = await render(ui(false));
     const editor = editorIn(screen.container);
     await act(() => editor.view.focus());
@@ -1553,6 +1613,7 @@ it.each(["other field", "document body"])(
     const other = screen.container.querySelector("input")!;
     other.focus();
     await vi.waitFor(() => expect(document.activeElement).toBe(other));
+
     if (focusTarget === "document body") other.blur();
     await screen.rerender(ui(false));
     await vi.waitFor(() =>
@@ -1563,6 +1624,7 @@ it.each(["other field", "document body"])(
 
 it("lets a one-line placeholder's button take clicks and passes the rest to the editor", async () => {
   const onClick = vi.fn();
+
   await using screen = await render(
     <Composer
       value=""
@@ -1576,6 +1638,7 @@ it("lets a one-line placeholder's button take clicks and passes the rest to the 
       }
     />,
   );
+
   const editor = editorIn(screen.container);
   await userEvent.click(editor.view.dom, { position: { x: 12, y: 12 } });
   await vi.waitFor(() => expect(editor.view.hasFocus()).toBe(true));

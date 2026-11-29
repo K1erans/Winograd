@@ -28,6 +28,8 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RunId,
   ThreadId,
+  PastedTextAttachmentSource,
+  PreviewNavStatus,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ShellSnapshot,
   type ModelSelection,
@@ -47,32 +49,38 @@ const CLAUDE_AGENT_DRIVER = ProviderDriverKind.make("claudeAgent");
 const CURSOR_DRIVER = ProviderDriverKind.make("cursor");
 
 type ProviderOptionSelectionBag = ReadonlyArray<ProviderOptionSelection>;
+
 type ProviderOptionSelectionsByProvider = Partial<Record<string, ProviderOptionSelectionBag>>;
 
 function toSelections(
   options: Record<string, string | boolean | undefined> | undefined,
 ): ReadonlyArray<ProviderOptionSelection> {
   const result: Array<ProviderOptionSelection> = [];
+
   if (!options) return result;
+
   for (const [id, value] of Object.entries(options)) {
-    if (typeof value === "string" || typeof value === "boolean") {
+    if (Predicate.isString(value) || Predicate.isBoolean(value)) {
       result.push({ id, value });
     }
   }
+
   return result;
 }
 
 function selectionsByProvider(
   options: Partial<Record<ProviderDriverKind, Record<string, string | boolean | undefined>>>,
-): ProviderOptionSelectionsByProvider {
+) {
   const result: ProviderOptionSelectionsByProvider = {};
-  for (const [provider, bag] of Object.entries(options) as Array<
-    [ProviderDriverKind, Record<string, string | boolean | undefined>]
-  >) {
+
+  for (const [provider, bag] of Object.entries(options)) {
+    if (bag === undefined) continue;
     result[provider] = toSelections(bag);
   }
+
   return result;
 }
+
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { createMemoryStorage } from "./lib/storage";
 
@@ -112,6 +120,7 @@ import {
 import { formatTerminalContextReference, type TerminalContextDraft } from "./lib/terminalContext";
 import { createDeferredStorage } from "./lib/storage";
 import { applyPreviewServerSnapshot, resetPreviewStateForTests } from "./previewStateStore";
+import { Predicate } from "effect";
 
 function makeImage(input: {
   id: string;
@@ -125,10 +134,12 @@ function makeImage(input: {
   const mimeType = input.mimeType ?? "image/png";
   const sizeBytes = input.sizeBytes ?? 4;
   const lastModified = input.lastModified ?? 1_700_000_000_000;
+
   const file = new File([new Uint8Array(sizeBytes).fill(1)], name, {
     type: mimeType,
     lastModified,
   });
+
   return {
     type: "image",
     id: input.id,
@@ -142,6 +153,7 @@ function makeImage(input: {
 
 function makeFile(id: string): ComposerFileAttachment {
   const file = new File(["report"], "report.pdf", { type: "application/pdf" });
+
   return {
     type: "file",
     id,
@@ -211,11 +223,13 @@ function threadKeyFor(
   if (environmentId === LEGACY_TEST_ENVIRONMENT_ID) {
     return threadId;
   }
+
   return scopedThreadKey(scopeThreadRef(environmentId, threadId));
 }
 
 function draftFor(threadId: ThreadId, environmentId: EnvironmentId = LEGACY_TEST_ENVIRONMENT_ID) {
   const store = useComposerDraftStore.getState().draftsByThreadKey;
+
   return store[threadKeyFor(threadId, environmentId)] ?? store[threadId] ?? undefined;
 }
 
@@ -243,6 +257,7 @@ describe("composerDraftStore addImages", () => {
   it("restores images with matching metadata without replacing unsent bytes", () => {
     const store = useComposerDraftStore.getState();
     const unsent = makeImage({ id: "unsent", previewUrl: "blob:unsent" });
+
     const restored = {
       ...unsent,
       id: "restored",
@@ -252,6 +267,7 @@ describe("composerDraftStore addImages", () => {
         lastModified: unsent.file.lastModified,
       }),
     };
+
     store.addImages(threadRef, [unsent]);
     store.addImages(threadRef, [restored, restored], { allowDuplicates: true });
 
@@ -271,11 +287,13 @@ describe("composerDraftStore addImages", () => {
       sizeBytes: 9,
       dataUrl: `data:image/png;base64,${btoa(String.fromCharCode(...new Uint8Array(9).fill(fill)))}`,
     });
+
     const [first, repeat, different] = hydrateImagesFromPersisted([
       persisted("img-a", 1),
       persisted("img-b", 1),
       persisted("img-c", 2),
     ]);
+
     const store = useComposerDraftStore.getState();
 
     expect(store.addImage(threadRef, first!)).toBe(true);
@@ -378,15 +396,7 @@ describe("composerDraftStore file attachments", () => {
     ]);
     store.setFileUpload(threadRef, "file-1", TEST_ENVIRONMENT_ID, "pending-report-pdf");
 
-    const persistApi = useComposerDraftStore.persist as unknown as {
-      getOptions: () => {
-        merge: (
-          persistedState: unknown,
-          currentState: ReturnType<typeof useComposerDraftStore.getState>,
-        ) => ReturnType<typeof useComposerDraftStore.getState>;
-      };
-    };
-    const options = persistApi.getOptions();
+    const options = useComposerDraftStore.persist.getOptions();
     const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
 
     expect(persisted.draftsByThreadKey[threadKeyFor(threadId, TEST_ENVIRONMENT_ID)]?.files).toEqual(
@@ -398,12 +408,12 @@ describe("composerDraftStore file attachments", () => {
           sizeBytes: 6,
           attachmentId: "pending-report-pdf",
           environmentId: TEST_ENVIRONMENT_ID,
-          source: { _tag: "pasted-text" },
+          source: PastedTextAttachmentSource.make({}),
         },
       ],
     );
 
-    const hydrated = options.merge(persisted, useComposerDraftStore.getState());
+    const hydrated = options.merge!(persisted, useComposerDraftStore.getState());
     expect(hydrated.draftsByThreadKey[threadKeyFor(threadId, TEST_ENVIRONMENT_ID)]?.files).toEqual([
       {
         type: "file",
@@ -414,7 +424,7 @@ describe("composerDraftStore file attachments", () => {
         file: null,
         uploadedAttachmentId: "pending-report-pdf",
         uploadEnvironmentId: TEST_ENVIRONMENT_ID,
-        source: { _tag: "pasted-text" },
+        source: PastedTextAttachmentSource.make({}),
       },
     ]);
   });
@@ -423,15 +433,7 @@ describe("composerDraftStore file attachments", () => {
     const store = useComposerDraftStore.getState();
     store.addFiles(threadRef, [makeFile("file-pending")]);
 
-    const persistApi = useComposerDraftStore.persist as unknown as {
-      getOptions: () => {
-        merge: (
-          persistedState: unknown,
-          currentState: ReturnType<typeof useComposerDraftStore.getState>,
-        ) => ReturnType<typeof useComposerDraftStore.getState>;
-      };
-    };
-    const options = persistApi.getOptions();
+    const options = useComposerDraftStore.persist.getOptions();
     const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
 
     expect(persisted.draftsByThreadKey[threadKeyFor(threadId, TEST_ENVIRONMENT_ID)]?.files).toEqual(
@@ -445,9 +447,11 @@ describe("composerDraftStore file attachments", () => {
       ],
     );
 
-    const hydrated = options.merge(persisted, useComposerDraftStore.getState());
+    const hydrated = options.merge!(persisted, useComposerDraftStore.getState());
+
     const hydratedFiles =
       hydrated.draftsByThreadKey[threadKeyFor(threadId, TEST_ENVIRONMENT_ID)]?.files;
+
     expect(hydratedFiles).toEqual([
       {
         type: "file",
@@ -463,17 +467,20 @@ describe("composerDraftStore file attachments", () => {
 
   it("marks only the matching byte-less upload as missing", () => {
     const store = useComposerDraftStore.getState();
+
     const hydrated: ComposerFileAttachment = {
       ...makeFile("file-hydrated"),
       file: null,
       uploadedAttachmentId: "pending-old",
       uploadEnvironmentId: TEST_ENVIRONMENT_ID,
     };
+
     const local: ComposerFileAttachment = {
       ...makeFile("file-local"),
       name: "local.txt",
       mimeType: "text/plain",
     };
+
     store.addFiles(threadRef, [hydrated, local]);
     store.setFileUpload(threadRef, hydrated.id, TEST_ENVIRONMENT_ID, "pending-new");
     store.setFileUpload(threadRef, local.id, TEST_ENVIRONMENT_ID, "pending-local");
@@ -513,6 +520,7 @@ describe("composerDraftStore file attachments", () => {
 
   it("enforces the combined file and image limit across separate updates", () => {
     const store = useComposerDraftStore.getState();
+
     const images = Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, index) =>
       makeImage({
         id: `image-${index}`,
@@ -520,6 +528,7 @@ describe("composerDraftStore file attachments", () => {
         previewUrl: `blob:image-${index}`,
       }),
     );
+
     store.addImages(threadRef, images);
     store.addFiles(threadRef, [
       makeFile("file-accepted"),
@@ -540,6 +549,7 @@ describe("composerDraftStore file attachments", () => {
   it("reattaches a DNG with an older generic-MIME marker at attachment capacity", () => {
     const store = useComposerDraftStore.getState();
     const file = new File(["raw"], "photo.DNG", { type: "image/x-adobe-dng" });
+
     const marker: ComposerFileAttachment = {
       type: "file",
       id: "dng-marker",
@@ -548,6 +558,7 @@ describe("composerDraftStore file attachments", () => {
       sizeBytes: file.size,
       file: null,
     };
+
     store.addFiles(threadRef, [marker]);
     store.addImages(
       threadRef,
@@ -566,6 +577,7 @@ describe("composerDraftStore file attachments", () => {
       mimeType: file.type,
       file,
     };
+
     store.addFiles(threadRef, [repicked]);
 
     const files = store.getComposerDraft(threadRef)?.files;
@@ -615,17 +627,20 @@ describe("composerDraftStore terminal contexts", () => {
 
   it("inserts terminal contexts at the requested inline prompt position", () => {
     const first = makeTerminalContext({ id: "ctx-1" });
+
     const second = makeTerminalContext({
       id: "ctx-2",
       terminalLabel: "Terminal 2",
       lineStart: 9,
       lineEnd: 10,
     });
+
     const firstInsertion = insertInlineContextReference(
       "alpha beta",
       6,
       terminalContextReference(first),
     );
+
     const secondInsertion = insertInlineContextReference(
       firstInsertion.prompt,
       0,
@@ -651,15 +666,7 @@ describe("composerDraftStore terminal contexts", () => {
   });
 
   it("sanitizes malformed persisted drafts during merge", () => {
-    const persistApi = useComposerDraftStore.persist as unknown as {
-      getOptions: () => {
-        merge: (
-          persistedState: unknown,
-          currentState: ReturnType<typeof useComposerDraftStore.getState>,
-        ) => ReturnType<typeof useComposerDraftStore.getState>;
-      };
-    };
-    const mergedState = persistApi.getOptions().merge(
+    const mergedState = useComposerDraftStore.persist.getOptions().merge!(
       {
         draftsByThreadId: {
           [threadId]: {
@@ -684,6 +691,7 @@ describe("composerDraftStore terminal contexts", () => {
 
 describe("composerDraftStore context persistence", () => {
   const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("context-persistence"));
+
   const annotation: PreviewAnnotationPayload = {
     id: "retry-note",
     pageUrl: "http://localhost:3000/checkout",
@@ -704,6 +712,7 @@ describe("composerDraftStore context persistence", () => {
       ...makeTerminalContext({ id: "checkout-console" }),
       threadId: threadRef.threadId,
     };
+
     const store = useComposerDraftStore.getState();
     store.addTerminalContexts(threadRef, [terminal]);
     store.addPreviewAnnotation(threadRef, annotation);
@@ -732,6 +741,7 @@ describe("composerDraftStore context persistence", () => {
     vi.stubGlobal("window", new EventTarget());
     vi.useFakeTimers();
     vi.resetModules();
+
     try {
       const thisTab = await import("./composerDraftStore");
       vi.resetModules();
@@ -747,6 +757,7 @@ describe("composerDraftStore context persistence", () => {
       thisTab.useComposerDraftStore.getState().setPrompt(alphaRef, "alpha draft");
       await vi.advanceTimersByTimeAsync(300);
 
+      // SAFETY: the debounced write above has flushed, so the key holds the serialized drafts.
       const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
       expect(saved.state.draftsByThreadKey[scopedThreadKey(betaRef)]?.prompt).toBe("beta draft");
       expect(saved.state.draftsByThreadKey[scopedThreadKey(alphaRef)]?.prompt).toBe("alpha draft");
@@ -761,6 +772,7 @@ describe("composerDraftStore context persistence", () => {
 describe("composerDraftStore thread contexts", () => {
   const threadId = ThreadId.make("thread-with-context");
   const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
+
   const attached = threadContextRecord(
     scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("attached-thread")),
     "Fix [login] flow",
@@ -782,12 +794,14 @@ describe("composerDraftStore thread contexts", () => {
     );
 
     const merge = useComposerDraftStore.persist.getOptions().merge!;
+
     const hydrated = merge(
       JSON.parse(
         JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
       ),
       useComposerDraftStore.getInitialState(),
     );
+
     expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]?.threadContexts).toEqual([
       attached,
     ]);
@@ -816,12 +830,14 @@ describe("composerDraftStore environment contexts", () => {
     );
 
     const merge = useComposerDraftStore.persist.getOptions().merge!;
+
     const hydrated = merge(
       JSON.parse(
         JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
       ),
       useComposerDraftStore.getInitialState(),
     );
+
     const restored = hydrated.draftsByThreadKey[scopedThreadKey(threadRef)];
     expect(restored?.environmentContexts).toEqual([vps]);
     expect(restored?.prompt).toBe(draft?.prompt);
@@ -1018,11 +1034,12 @@ describe("composerDraftStore project draft thread mapping", () => {
     applyPreviewServerSnapshot(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId), {
       threadId,
       tabId: "tab-link",
-      navStatus: { _tag: "Success", url: "https://example.com/", title: "Example" },
+      navStatus: PreviewNavStatus.members[2].make({ url: "https://example.com/", title: "Example" }),
       canGoBack: false,
       canGoForward: false,
       updatedAt: "2026-10-09T00:00:00.000Z",
     });
+
     try {
       store.setProjectDraftThreadId(projectRef, otherDraftId, { threadId: otherThreadId });
 
@@ -1187,13 +1204,14 @@ describe("composerDraftStore project draft thread mapping", () => {
       branch: "main",
       worktreePath: "/tmp/main-worktree",
     });
-    const runtimeUndefinedOptions = {
-      branch: undefined,
-      worktreePath: undefined,
-    } as unknown as {
-      branch?: string | null;
-      worktreePath?: string | null;
-    };
+
+    // JS callers can pass explicit undefined, which exactOptionalPropertyTypes rejects at compile time.
+    const runtimeUndefinedOptions: NonNullable<
+      Parameters<typeof store.setProjectDraftThreadId>[2]
+    > = {};
+
+    Object.assign(runtimeUndefinedOptions, { branch: undefined, worktreePath: undefined });
+
     store.setProjectDraftThreadId(projectRef, draftId, runtimeUndefinedOptions);
 
     expect(useComposerDraftStore.getState().getDraftThread(draftId)).toMatchObject({
@@ -1245,6 +1263,7 @@ describe("composerDraftStore project draft thread mapping", () => {
 
   it("clears stale upload metadata when retargeting a draft to another environment", () => {
     const store = useComposerDraftStore.getState();
+
     const hydratedFile: ComposerFileAttachment = {
       ...makeFile("file-cross-environment"),
       file: null,
@@ -1323,17 +1342,23 @@ function modelReconciliationHarness(
   initialStatus: EnvironmentShellStatus = "live",
 ) {
   const tasks: Array<() => void> = [];
+
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
       tasks.push(task);
+
       return () => {};
     },
   });
+
   onTestFinished(() => registry.dispose());
+
   const flush = () => {
     for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) task();
   };
+
   const selectedThreadId = ThreadId.make("another-selected-thread");
+
   const thread: OrchestrationV2ThreadShell = {
     ...makeThreadProjectionFixture().thread,
     latestRunId: null,
@@ -1346,6 +1371,7 @@ function modelReconciliationHarness(
     itemCount: 0,
     visibleItemCount: 0,
   };
+
   const initialSnapshot: OrchestrationV2ShellSnapshot = {
     schemaVersion: 1,
     snapshotSequence: 0,
@@ -1356,13 +1382,16 @@ function modelReconciliationHarness(
       { ...thread, id: selectedThreadId },
     ],
   };
+
   const shellStateAtom = Atom.make<EnvironmentShellState>({
     ...EMPTY_SHELL_STATE,
     snapshot: Option.some(initialSnapshot),
     status: initialStatus,
   });
+
   const shellResultAtom = Atom.map(shellStateAtom, AsyncResult.success);
   const snapshotAtom = createEnvironmentSnapshotAtom(() => shellResultAtom)(environmentId);
+
   const catalogValueAtom = Atom.make({
     isReady: true,
     entries: new Map([
@@ -1381,12 +1410,16 @@ function modelReconciliationHarness(
       ],
     ]),
   });
+
   // A pick sent to the thread: shown over the durable snapshot until it settles.
   const inFlightPickAtom = Atom.make<ModelSelection | null>(null);
+
   const visibleSnapshotAtom = Atom.make((get) => {
     const snapshot = get(snapshotAtom);
     const pick = get(inFlightPickAtom);
+
     if (!snapshot || !pick) return snapshot;
+
     return {
       ...snapshot,
       threads: snapshot.threads.map((candidate) =>
@@ -1394,15 +1427,18 @@ function modelReconciliationHarness(
       ),
     };
   });
+
   const pendingThreadIdsAtom = Atom.map(
     inFlightPickAtom,
     (pick): ReadonlySet<ThreadId> => new Set(pick ? [threadId] : []),
   );
+
   const shells = createEnvironmentThreadShellAtoms({
     catalogValueAtom,
     snapshotAtom: () => visibleSnapshotAtom,
     hiddenThreadTagsAtom: () => Atom.make(null),
   });
+
   const selectedShell = shells.threadShellAtom({ environmentId, threadId: selectedThreadId });
   onTestFinished(registry.mount(selectedShell));
   onTestFinished(
@@ -1415,6 +1451,7 @@ function modelReconciliationHarness(
     }),
   );
   flush();
+
   return {
     flush,
     showInFlightPick(pick: ModelSelection | null) {
@@ -1453,31 +1490,41 @@ type PromotionShell = NonNullable<
 
 function draftPromotionHarness() {
   const tasks: Array<() => void> = [];
+
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
       tasks.push(task);
+
       return () => {};
     },
   });
+
   onTestFinished(() => registry.dispose());
+
   const flush = () => {
     for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) task();
   };
+
   const threadRefsAtom = Atom.make<ReadonlyArray<ScopedThreadRef>>([]);
   const shellAtoms = new Map<string, Atom.Writable<PromotionShell | null>>();
+
   const shellAtom = (ref: ScopedThreadRef) => {
     const key = scopedThreadKey(ref);
     let atom = shellAtoms.get(key);
+
     if (!atom) {
       atom = Atom.make<PromotionShell | null>(null);
       shellAtoms.set(key, atom);
     }
+
     return atom;
   };
+
   onTestFinished(
     subscribeDraftThreadPromotion({ registry, threadRefsAtom, threadShellAtom: shellAtom }),
   );
   flush();
+
   return {
     flush,
     arrive(ref: ScopedThreadRef, shell: PromotionShell | null = null) {
@@ -1497,6 +1544,7 @@ describe("composerDraftStore draft promotion", () => {
   const draftId = DraftId.make("draft-promotion");
   const threadId = ThreadId.make("thread-promotion");
   const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
+
   const preparingRun = {
     runId: RunId.make("run-promotion"),
     status: "preparing" as const,
@@ -1623,6 +1671,7 @@ describe("composerDraftStore modelSelection", () => {
       h.setStatus(status);
       expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual(before);
     }
+
     h.update({ modelSelection: { ...pick, model: "remote-model" } }, "live");
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual(before);
     h.update({ modelSelection: pick }, "synchronizing");
@@ -1655,6 +1704,7 @@ describe("composerDraftStore modelSelection", () => {
     (kind) => {
       const store = useComposerDraftStore.getState();
       store.setPrompt(threadRef, "keep this follow-up");
+
       const select = () => {
         if (kind === "consecutive options") {
           store.setProviderModelOptions(
@@ -1669,15 +1719,19 @@ describe("composerDraftStore modelSelection", () => {
           });
         }
       };
+
       select();
+
       const first = draftFor(threadId, TEST_ENVIRONMENT_ID)!.modelSelectionByProvider[
         CODEX_INSTANCE
       ]!;
+
       if (kind === "returning model") {
         store.setModelSelection(threadRef, modelSelection(CODEX_DRIVER, "gpt-5.4"), {
           explicit: true,
         });
       }
+
       select();
       const latest = draftFor(threadId, TEST_ENVIRONMENT_ID)!;
 
@@ -1718,6 +1772,7 @@ describe("composerDraftStore modelSelection", () => {
 
     const remoteModel = DEFAULT_MODEL_BY_PROVIDER[CLAUDE_AGENT_DRIVER]!;
     h.update({ modelSelection: modelSelection(CLAUDE_AGENT_DRIVER, remoteModel) });
+
     const effective = deriveEffectiveComposerModelState({
       threadStarted: false,
       draft: draftFor(threadId, TEST_ENVIRONMENT_ID),
@@ -1742,16 +1797,19 @@ describe("composerDraftStore modelSelection", () => {
       projectModelSelection: null,
       settings: DEFAULT_UNIFIED_SETTINGS,
     });
+
     expect(effective.selectedModel).toBe(remoteModel);
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({});
   });
 
   it("retains an unavailable provider pick through differing durable model updates", () => {
     const store = useComposerDraftStore.getState();
+
     const pick = createModelSelection(CODEX_SECONDARY_INSTANCE, "gpt-5.5", [
       { id: "reasoningEffort", value: "high" },
       { id: "fastMode", value: true },
     ]);
+
     // A remembered primary pick is the visible fallback while the secondary is unavailable.
     const primary = modelSelection(CODEX_DRIVER, DEFAULT_MODEL);
     store.setModelSelection(threadRef, primary);
@@ -1759,6 +1817,7 @@ describe("composerDraftStore modelSelection", () => {
     const before = draftFor(threadId, TEST_ENVIRONMENT_ID);
     const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId);
     h.update({ modelSelection: primary });
+
     const fallback = deriveEffectiveComposerModelState({
       threadStarted: false,
       draft: before,
@@ -1769,6 +1828,7 @@ describe("composerDraftStore modelSelection", () => {
       projectModelSelection: null,
       settings: DEFAULT_UNIFIED_SETTINGS,
     });
+
     expect(fallback.selectedModel).toBe(h.model().model);
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual(before);
 
@@ -1787,6 +1847,7 @@ describe("composerDraftStore modelSelection", () => {
       h.update({ modelSelection });
       expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual(before);
     }
+
     h.update({ modelSelection: { ...pick, options: pick.options!.toReversed() } });
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
   });
@@ -1888,9 +1949,11 @@ describe("composerDraftStore modelSelection", () => {
         skills: [],
       },
     ];
+
     const threadSelection = modelSelection(CODEX_DRIVER, "gpt-5.3-codex", {
       reasoningEffort: "low",
     });
+
     const effective = (threadStarted: boolean, baseSelection = threadSelection) => {
       const state = deriveEffectiveComposerModelState({
         draft: useComposerDraftStore.getState().getComposerDraft(threadRef),
@@ -1902,6 +1965,7 @@ describe("composerDraftStore modelSelection", () => {
         projectModelSelection: null,
         settings: DEFAULT_UNIFIED_SETTINGS,
       });
+
       return {
         model: state.selectedModel,
         options: state.modelOptions?.[CODEX_INSTANCE] ?? [],
@@ -2093,18 +2157,7 @@ describe("composerDraftStore per-model sticky options", () => {
   });
 
   it("seeds per-model memory from a persisted sticky selection on upgrade", () => {
-    const persistApi = useComposerDraftStore.persist as unknown as {
-      getOptions: () => {
-        merge: (
-          persistedState: unknown,
-          currentState: ReturnType<typeof useComposerDraftStore.getState>,
-        ) => Pick<
-          ReturnType<typeof useComposerDraftStore.getState>,
-          "stickyModelSelectionByProvider" | "stickyOptionsByModelByProvider"
-        >;
-      };
-    };
-    const mergedState = persistApi.getOptions().merge(
+    const mergedState = useComposerDraftStore.persist.getOptions().merge!(
       {
         stickyModelSelectionByProvider: {
           [CODEX_INSTANCE]: {
@@ -2238,12 +2291,15 @@ describe("composerDraftStore model seed migration", () => {
     "keeps the legacy sticky Codex selection when v%s storage omitted the provider",
     async (version) => {
       vi.useFakeTimers();
+
       try {
         const stickySelection = modelSelection(CODEX_DRIVER, "gpt-5.6-terra", {
           reasoningEffort: "xhigh",
         });
+
         const storage = useComposerDraftStore.persist.getOptions().storage;
         expect(storage).toBeDefined();
+        // SAFETY: these tests write legacy storage shapes that the current state type no longer describes.
         storage?.setItem(COMPOSER_DRAFT_STORAGE_KEY, {
           version,
           state: {
@@ -2272,13 +2328,17 @@ describe("composerDraftStore model seed migration", () => {
 
   it("strips seeded models only from empty draft sessions when upgrading storage", async () => {
     vi.useFakeTimers();
+
     try {
       const staleSelection = modelSelection(CODEX_DRIVER, "gpt-5.4");
+
       const stickySelection = modelSelection(CODEX_DRIVER, "gpt-5.6-terra", {
         reasoningEffort: "xhigh",
       });
+
       const storage = useComposerDraftStore.persist.getOptions().storage;
       expect(storage).toBeDefined();
+      // SAFETY: these tests write legacy storage shapes that the current state type no longer describes.
       storage?.setItem(COMPOSER_DRAFT_STORAGE_KEY, {
         version: 8,
         state: {
@@ -2361,6 +2421,7 @@ describe("composerDraftStore model seed migration", () => {
 
   it("keeps v8 file-only draft sessions and their seeded models", async () => {
     vi.useFakeTimers();
+
     try {
       const uploadedDraftId = DraftId.make("draft-legacy-uploaded-file");
       const markerDraftId = DraftId.make("draft-legacy-file-marker");
@@ -2369,6 +2430,7 @@ describe("composerDraftStore model seed migration", () => {
       const staleSelection = modelSelection(CODEX_DRIVER, "gpt-5.4");
       const storage = useComposerDraftStore.persist.getOptions().storage;
       expect(storage).toBeDefined();
+      // SAFETY: these tests write legacy storage shapes that the current state type no longer describes.
       storage?.setItem(COMPOSER_DRAFT_STORAGE_KEY, {
         version: 8,
         state: {
@@ -2450,14 +2512,17 @@ describe("composerDraftStore model seed migration", () => {
 
   it("upgrades v5 selections that name a provider and keep options in an object", async () => {
     vi.useFakeTimers();
+
     try {
       const legacySelection = {
         provider: "codex",
         model: "gpt-5.4",
         options: { reasoningEffort: "high", fastMode: true },
       };
+
       const storage = useComposerDraftStore.persist.getOptions().storage;
       expect(storage).toBeDefined();
+      // SAFETY: these tests write legacy storage shapes that the current state type no longer describes.
       storage?.setItem(COMPOSER_DRAFT_STORAGE_KEY, {
         version: 5,
         state: {
@@ -2482,6 +2547,7 @@ describe("composerDraftStore model seed migration", () => {
         reasoningEffort: "high",
         fastMode: true,
       });
+
       expect(draftByKey(serverThreadKey)).toMatchObject({
         prompt: "keep this draft",
         modelSelectionByProvider: { [CODEX_INSTANCE]: upgraded },
@@ -2497,6 +2563,7 @@ describe("composerDraftStore model seed migration", () => {
 
 function createMockStorage() {
   const store = new Map<string, string>();
+
   return {
     getItem: vi.fn((name: string) => store.get(name) ?? null),
     setItem: vi.fn((name: string, value: string) => {
@@ -2552,6 +2619,7 @@ describe("createDeferredStorage", () => {
 describe("composerDraftStore inline context references", () => {
   const threadId = ThreadId.make("thread-inline-context");
   const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
+
   const reviewComment = {
     id: "rc-1",
     sectionId: "file:a/b.ts",
@@ -2563,7 +2631,9 @@ describe("composerDraftStore inline context references", () => {
     text: "Why?",
     diff: "const x = 1;",
   };
+
   const reviewLink = "[b.ts L4](t3-context://v1/review-comment/review-comment_rc-1)";
+
   const annotation = {
     id: "ann-1",
     pageUrl: "http://localhost:3000/",
@@ -2576,6 +2646,7 @@ describe("composerDraftStore inline context references", () => {
     screenshot: null,
     createdAt: "2026-01-01T00:00:00.000Z",
   };
+
   const annotationLink = "[Bigger](t3-context://v1/preview-annotation/preview-annotation_ann-1)";
 
   beforeEach(() => {
@@ -2614,6 +2685,7 @@ describe("composerDraftStore inline context references", () => {
     const seen: string[] = [];
     store.setContextInsertionHandler(threadRef, (references) => {
       seen.push(...references.map((reference) => reference.contextId));
+
       return true;
     });
     store.addReviewComment(threadRef, reviewComment);
@@ -2631,6 +2703,7 @@ describe("composerDraftStore inline context references", () => {
     store.setPrompt(threadRef, "before after");
     store.setContextInsertionHandler(threadRef, (references) => {
       const reference = references[0];
+
       if (!reference) return false;
       useComposerDraftStore
         .getState()
@@ -2638,6 +2711,7 @@ describe("composerDraftStore inline context references", () => {
           threadRef,
           `before [${reference.label}](t3-context://v1/${reference.kind}/${reference.contextId}) after`,
         );
+
       return true;
     });
 
@@ -2673,6 +2747,7 @@ describe("composerDraftStore attachment references", () => {
 
   it("reports which attachments it accepted so only those get chips", () => {
     const store = useComposerDraftStore.getState();
+
     const file = {
       type: "file" as const,
       id: "file-1",
@@ -2683,6 +2758,7 @@ describe("composerDraftStore attachment references", () => {
       uploadedAttachmentId: "p",
       uploadEnvironmentId: TEST_ENVIRONMENT_ID,
     };
+
     expect(store.addFiles(threadRef, [file])).toEqual(["file-1"]);
     expect(store.addFiles(threadRef, [{ ...file, id: "file-2" }])).toEqual([]);
     const image = makeImage({ id: "img-1", previewUrl: "blob:img-1", name: "shot.png" });
@@ -2729,6 +2805,7 @@ describe("composerDraftStore attachment references", () => {
         file: null,
       },
     ]);
+
     const acceptedIds = store.addFiles(threadRef, [
       {
         type: "file",
@@ -2739,6 +2816,7 @@ describe("composerDraftStore attachment references", () => {
         file: new File(["abc"], "notes.txt", { type: "text/plain" }),
       },
     ]);
+
     const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
     expect(acceptedIds).toEqual([]);
     expect(draft?.files.map((file) => file.id)).toEqual(["fresh-1"]);
@@ -2760,6 +2838,7 @@ describe("composerDraftStore attachment references", () => {
         },
         useComposerDraftStore.getInitialState(),
       );
+
       useComposerDraftStore.setState(merged);
       const draft = draftFor(threadId, TEST_ENVIRONMENT_ID)!;
       expect(draft.prompt.match(/t3-context:/g)).toHaveLength(1);
@@ -2770,15 +2849,7 @@ describe("composerDraftStore attachment references", () => {
   );
 
   it("appends chips for persisted files that predate references", () => {
-    const persistApi = useComposerDraftStore.persist as unknown as {
-      getOptions: () => {
-        merge: (
-          persistedState: unknown,
-          currentState: ReturnType<typeof useComposerDraftStore.getState>,
-        ) => ReturnType<typeof useComposerDraftStore.getState>;
-      };
-    };
-    const mergedState = persistApi.getOptions().merge(
+    const mergedState = useComposerDraftStore.persist.getOptions().merge!(
       {
         draftsByThreadId: {
           [threadId]: {
@@ -2792,6 +2863,7 @@ describe("composerDraftStore attachment references", () => {
       },
       useComposerDraftStore.getInitialState(),
     );
+
     expect(mergedState.draftsByThreadKey[threadKeyFor(threadId)]?.prompt).toBe(`old ${fileLink} `);
   });
 
@@ -2815,6 +2887,7 @@ describe("composerDraftStore attachment references", () => {
       },
       useComposerDraftStore.getInitialState(),
     );
+
     expect(merged.draftsByThreadKey[threadKeyFor(threadId, TEST_ENVIRONMENT_ID)]?.prompt).toBe(
       "see ![shot.png](t3-context://v1/image/image_img-1) after",
     );
@@ -2823,6 +2896,7 @@ describe("composerDraftStore attachment references", () => {
   it("preserves canonical references when another producer ID matches their namespace", () => {
     const prompt =
       "![x.png](t3-context://v1/image/image_x) ![image_x.png](t3-context://v1/image/image_image_x)";
+
     const merged = useComposerDraftStore.persist.getOptions().merge!(
       {
         draftsByThreadKey: {
@@ -2840,6 +2914,7 @@ describe("composerDraftStore attachment references", () => {
       },
       useComposerDraftStore.getInitialState(),
     );
+
     expect(merged.draftsByThreadKey[threadKeyFor(threadId, TEST_ENVIRONMENT_ID)]?.prompt).toBe(
       prompt,
     );
@@ -2928,11 +3003,13 @@ describe("composerDraftStore checkout pull request", () => {
 
   it("persists the pull request and still restores drafts saved without one", async () => {
     vi.useFakeTimers();
+
     try {
       await useComposerDraftStore.persist.clearStorage();
       const legacyDraftId = DraftId.make("draft-before-checkout-links");
       const storage = useComposerDraftStore.persist.getOptions().storage;
       expect(storage).toBeDefined();
+
       const persistedDraftThread = (id: ThreadId) => ({
         threadId: id,
         environmentId: TEST_ENVIRONMENT_ID,
@@ -2947,6 +3024,9 @@ describe("composerDraftStore checkout pull request", () => {
         startFromOrigin: false,
         promotedTo: null,
       });
+
+      // SAFETY: these tests write legacy storage shapes that the current state type no longer describes.
+
       storage?.setItem(COMPOSER_DRAFT_STORAGE_KEY, {
         version: 9,
         state: {

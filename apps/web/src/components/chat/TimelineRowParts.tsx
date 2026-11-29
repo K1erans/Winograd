@@ -23,6 +23,7 @@ export function TimelineRowTimestamp({
   alwaysVisible?: boolean;
 }) {
   const m = useMessages();
+
   return (
     <SharedTooltipTrigger
       render={

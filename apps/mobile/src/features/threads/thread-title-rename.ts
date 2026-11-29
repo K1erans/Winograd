@@ -8,7 +8,10 @@ export function resolveThreadTitleRename(input: {
   readonly originalTitle: string;
 }): ThreadTitleRenameResolution {
   const title = input.title.trim();
+
   if (title.length === 0) return { action: "reject-empty" };
+
   if (title === input.originalTitle) return { action: "noop" };
+
   return { action: "rename", title };
 }

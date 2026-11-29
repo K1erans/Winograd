@@ -3,6 +3,7 @@ import type { ScopedThreadRef, SnapShotSource } from "@t3tools/contracts";
 
 import type { DraftId } from "../composerDraftStore";
 import { getDesktopSnapShotBridge } from "./desktopSnapShot";
+import { Predicate } from "effect";
 
 type SnapShotTarget = DraftId | ScopedThreadRef;
 
@@ -22,11 +23,12 @@ const ARRIVAL_MAX_AGE_MS = 10_000;
 export function shouldAnimateSnapShotArrival(capturedAt: string, now = Date.now()): boolean {
   const capturedTime = Date.parse(capturedAt);
   const age = now - capturedTime;
+
   return Number.isFinite(capturedTime) && age >= 0 && age <= ARRIVAL_MAX_AGE_MS;
 }
 
 function targetKey(target: SnapShotTarget): string {
-  return typeof target === "string" ? target.trim() : scopedThreadKey(target);
+  return Predicate.isString(target) ? target.trim() : scopedThreadKey(target);
 }
 
 function emitChange(): void {
@@ -44,6 +46,7 @@ export function finishSnapShotAnimation(id: string): void {
   const next = pendingAnimations.filter((capture) => capture.id !== id);
   destinationRequests.delete(id);
   destinationMountCounts.delete(id);
+
   if (next.length === pendingAnimations.length) return;
   pendingAnimations = next;
   emitChange();
@@ -51,6 +54,7 @@ export function finishSnapShotAnimation(id: string): void {
 
 export function updateSnapShotAnimationSource(id: string, source: SnapShotSource): void {
   const index = pendingAnimations.findIndex((capture) => capture.id === id);
+
   if (index < 0 || pendingAnimations[index]?.source === source) return;
   pendingAnimations = pendingAnimations.map((capture, captureIndex) =>
     captureIndex === index ? { ...capture, source } : capture,
@@ -62,19 +66,23 @@ export async function dismissSnapShotAnimation(id: string): Promise<void> {
   if (!pendingAnimations.some((capture) => capture.id === id)) return;
   finishSnapShotAnimation(id);
   const bridge = getDesktopSnapShotBridge();
+
   if (!bridge) return;
   await bridge.dismissSnapShotAnimation(id).catch(() => undefined);
 }
 
 export function dismissAllSnapShotAnimations(): void {
   const ids = pendingAnimations.map((capture) => capture.id);
+
   if (ids.length === 0) return;
   pendingAnimations = [];
   destinationRequests.clear();
   destinationMountCounts.clear();
   emitChange();
   const bridge = getDesktopSnapShotBridge();
+
   if (!bridge) return;
+
   for (const id of ids) {
     void bridge.dismissSnapShotAnimation(id).catch(() => undefined);
   }
@@ -86,6 +94,7 @@ export function getPendingSnapShotAnimations(): ReadonlyArray<PendingSnapShotAni
 
 export function subscribeToPendingSnapShotAnimations(listener: () => void): () => void {
   listeners.add(listener);
+
   return () => listeners.delete(listener);
 }
 
@@ -94,9 +103,8 @@ export function pendingSnapShotAnimationIdsForTarget(
   target: SnapShotTarget,
 ): ReadonlyArray<string> {
   const key = targetKey(target);
-  return pending
-    .filter((capture) => targetKey(capture.target) === key)
-    .map((capture) => capture.id);
+
+  return pending.flatMap((capture) => (targetKey(capture.target) === key ? [capture.id] : []));
 }
 
 export function setSnapShotAnimationDestination(
@@ -107,44 +115,65 @@ export function setSnapShotAnimationDestination(
   if (!target.isConnected || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
     return;
   }
+
   const bridge = getDesktopSnapShotBridge();
+
   if (!bridge) return;
   const frame = target.getBoundingClientRect();
+
   if (frame.width <= 0 || frame.height <= 0) return;
   const style = window.getComputedStyle(target);
   const cornerRadius = Number.parseFloat(style.borderTopLeftRadius);
   const borderWidth = Number.parseFloat(style.borderTopWidth);
+
   const request = bridge
-    .setSnapShotAnimationDestination({
-      id,
-      viewportFrame: {
-        x: frame.x,
-        y: frame.y,
-        width: frame.width,
-        height: frame.height,
-      },
-      backgroundColor: style.backgroundColor,
-      borderColor: style.borderTopColor,
-      borderWidth: Number.isFinite(borderWidth) ? borderWidth : 0,
-      cornerRadius: Number.isFinite(cornerRadius) ? cornerRadius : 0,
-      ...(source
+    .setSnapShotAnimationDestination(
+      source
         ? {
-            details: {
-              appName: source.appName,
-              windowTitle: source.windowTitle,
-              ...(source.appIconDataUrl ? { appIconDataUrl: source.appIconDataUrl } : {}),
+            id,
+            viewportFrame: {
+              x: frame.x,
+              y: frame.y,
+              width: frame.width,
+              height: frame.height,
             },
+            backgroundColor: style.backgroundColor,
+            borderColor: style.borderTopColor,
+            borderWidth: Number.isFinite(borderWidth) ? borderWidth : 0,
+            cornerRadius: Number.isFinite(cornerRadius) ? cornerRadius : 0,
+            details: source.appIconDataUrl
+              ? {
+                  appName: source.appName,
+                  windowTitle: source.windowTitle,
+                  appIconDataUrl: source.appIconDataUrl,
+                }
+              : { appName: source.appName, windowTitle: source.windowTitle },
           }
-        : {}),
-    })
+        : {
+            id,
+            viewportFrame: {
+              x: frame.x,
+              y: frame.y,
+              width: frame.width,
+              height: frame.height,
+            },
+            backgroundColor: style.backgroundColor,
+            borderColor: style.borderTopColor,
+            borderWidth: Number.isFinite(borderWidth) ? borderWidth : 0,
+            cornerRadius: Number.isFinite(cornerRadius) ? cornerRadius : 0,
+          },
+    )
     .catch(() => undefined);
+
   destinationRequests.set(id, request);
 }
 
 export async function waitForSnapShotAnimationDestination(id: string): Promise<void> {
   const request = destinationRequests.get(id);
+
   if (!request) return;
   let timeout: ReturnType<typeof setTimeout> | undefined;
+
   try {
     await Promise.race([
       request,
@@ -164,14 +193,17 @@ export function scheduleSnapShotAnimationDestination(id: string, start: () => vo
     if (!active) return;
     start();
   });
+
   return () => {
     if (!active) return;
     active = false;
     const remainingMounts = Math.max(0, (destinationMountCounts.get(id) ?? 1) - 1);
+
     if (remainingMounts === 0) destinationMountCounts.delete(id);
     else destinationMountCounts.set(id, remainingMounts);
     queueMicrotask(() => {
       if ((destinationMountCounts.get(id) ?? 0) > 0) return;
+
       if (!pendingAnimations.some((capture) => capture.id === id)) return;
       void dismissSnapShotAnimation(id);
     });

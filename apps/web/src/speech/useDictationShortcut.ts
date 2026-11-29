@@ -48,15 +48,21 @@ const shortcutTargets = new Map<symbol, () => ShortcutInput>();
 
 function ownsShortcut(id: symbol) {
   const entries = [...shortcutTargets];
+
   const busy = entries.find(([, read]) => {
     const phase = read().speech.state.phase;
+
     return phase !== "idle" && phase !== "error";
   });
+
   if (busy) return busy[0] === id;
+
   const focused =
     entries.find(([, read]) => read().ownsFocus?.()) ??
     entries.find(([, read]) => read().targetRef?.current?.contains(document.activeElement));
+
   if (focused) return focused[0] === id;
+
   return entries.find(([, read]) => !read().targetRef && !read().ownsFocus)?.[0] === id;
 }
 
@@ -71,21 +77,30 @@ const relayedFrom = new WeakMap<Event, symbol>();
 // The editor itself is checked before dialogs, since one dialog can host several editors.
 function inOtherShortcutTarget(id: symbol, event: Event) {
   const source = relayedFrom.get(event);
+
   if (source) return source !== id;
   const target = event.target;
+
   if (!(target instanceof Node)) return false;
   const own = shortcutTargets.get(id)?.().targetRef?.current;
-  const others = [...shortcutTargets]
-    .filter(([other]) => other !== id)
-    .map(([, read]) => read().targetRef?.current)
-    .filter((field): field is HTMLElement => !!field?.getClientRects().length);
+
+  const others = [...shortcutTargets].flatMap(([other, read]) => {
+    if (other === id) return [];
+    const field = read().targetRef?.current;
+
+    return field?.getClientRects().length ? [field] : [];
+  });
+
   for (const scope of [(field?: HTMLElement | null) => field, targetScope]) {
     if (scope(own)?.contains(target)) return false;
+
     if (others.some((field) => scope(field)?.contains(target))) return true;
   }
+
   const dialog = (target instanceof Element ? target : target.parentElement)?.closest(
     '[role="dialog"]',
   );
+
   return !!dialog && !dialog.contains(own ?? null);
 }
 
@@ -99,6 +114,7 @@ export function useDictationShortcut(input: ShortcutInput) {
     current.current = input;
   });
   const generation = useRef(0);
+
   const pressed = useRef<{
     generation: number;
     code: string;
@@ -113,13 +129,17 @@ export function useDictationShortcut(input: ShortcutInput) {
     if (typeof window === "undefined") return;
     let disposed = false;
     shortcutTargets.set(id.current, () => current.current);
+
     const finish = (event: KeyboardEvent | null) => {
       const press = pressed.current;
+
       if (!press) return;
+
       // macOS can omit the letter keyup while Command is held; releasing a chord modifier ends it too.
       if (event && (event.code || event.key) !== press.code && !press.modifiers.includes(event.key))
         return;
       pressed.current = null;
+
       if (shouldFinishDictationOnRelease(press.mode, performance.now() - press.startedAt)) {
         void press.starting.then(() => {
           if (!disposed && generation.current === press.generation)
@@ -130,9 +150,12 @@ export function useDictationShortcut(input: ShortcutInput) {
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (!ownsShortcut(id.current)) return;
+
       if (event.isComposing || event.keyCode === 229) return;
       const { speech } = current.current;
+
       if (event.defaultPrevented || isCommandPaletteOpen()) return;
+
       if (
         event.key === "Escape" &&
         (pressed.current !== null ||
@@ -144,33 +167,50 @@ export function useDictationShortcut(input: ShortcutInput) {
         pressed.current = null;
         generation.current += 1;
         speech.cancel();
+
         return;
       }
+
       const { keybindings, terminalOpen, modelPickerOpen, disabled } = current.current;
       const previewFocus = current.current.previewFocus ?? false;
+
       const command = resolveShortcutCommand(event, keybindings, {
-        context: {
-          terminalFocus: getTerminalFocusOwner() !== null,
-          terminalOpen,
-          modelPickerOpen,
-          previewFocus,
-          previewOpen: previewFocus,
-          ...(previewFocus ? { editableFocus: true } : {}),
-        },
+        context: previewFocus
+          ? {
+              terminalFocus: getTerminalFocusOwner() !== null,
+              terminalOpen,
+              modelPickerOpen,
+              previewFocus,
+              previewOpen: previewFocus,
+              editableFocus: true,
+            }
+          : {
+              terminalFocus: getTerminalFocusOwner() !== null,
+              terminalOpen,
+              modelPickerOpen,
+              previewFocus,
+              previewOpen: previewFocus,
+            },
       });
+
       if (command !== "composer.dictation") return;
       const canStart = speech.state.phase === "idle" || speech.state.phase === "error";
+
       if (canStart && (!speech.available || disabled)) return;
       event.preventDefault();
       event.stopPropagation();
+
       if (event.repeat || (!canStart && speech.state.phase !== "recording")) return;
       // macOS may omit the previous non-modifier keyup while Command is held.
       pressed.current = null;
       generation.current += 1;
+
       if (speech.state.phase === "recording") {
         void speech.stop();
+
         return;
       }
+
       pressed.current = {
         generation: generation.current,
         code: event.code || event.key,
@@ -180,19 +220,24 @@ export function useDictationShortcut(input: ShortcutInput) {
         starting: speech.start(),
       };
     };
+
     const onBlur = () => finish(null);
+
     const relay = (event: KeyboardEvent) => {
       relayedFrom.set(event, id.current);
       window.dispatchEvent(event);
     };
+
     const unsubscribe = subscribeKeys?.({
       keydown: relay,
       keyup: relay,
       blur: onBlur,
     });
+
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", finish, true);
     window.addEventListener("blur", onBlur);
+
     return () => {
       disposed = true;
       pressed.current = null;

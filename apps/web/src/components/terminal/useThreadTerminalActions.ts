@@ -18,6 +18,7 @@ import { useKnownTerminalSessions } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
 import { closingTerminalIds, holdTerminalIdWhileClosing } from "./closingTerminals";
+import { Predicate, type Types } from "effect";
 
 /** Where a new terminal starts. Omitted fields fall back to the thread's project and worktree. */
 export interface TerminalLaunchLocation {
@@ -31,23 +32,29 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
   const writeTerminal = useAtomCommand(terminalEnvironment.write, "terminal write");
   const closeTerminalCommand = useAtomCommand(terminalEnvironment.close, "terminal close");
   const serverThread = useQuietThreadShell(threadRef);
+
   const draftThread = useComposerDraftStore((store) =>
     threadRef ? store.getDraftThreadByRef(threadRef) : null,
   );
+
   const projectRef = serverThread
     ? scopeProjectRef(serverThread.environmentId, serverThread.projectId)
     : draftThread
       ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
       : null;
+
   const project = useProject(projectRef);
   const threadWorktreePath = serverThread?.worktreePath ?? draftThread?.worktreePath ?? null;
+
   const knownSessions = useKnownTerminalSessions({
     environmentId: threadRef?.environmentId ?? null,
     threadId: threadRef?.threadId ?? null,
   });
+
   const drawerTerminalIds = useTerminalUiStateStore(
     (state) => selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef).terminalIds,
   );
+
   const panelSurfaces = useRightPanelStore(
     (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).surfaces,
   );
@@ -65,10 +72,12 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
       ),
       ...(threadRef ? closingTerminalIds(threadRef) : []),
     ]);
+
     const canReuse =
       knownSessions !== null &&
       threadRef !== null &&
       readEnvironmentScope(threadRef.environmentId, AuthTerminalReadScope);
+
     return nextTerminalId([...ids], canReuse ? undefined : randomUUID());
   };
 
@@ -94,25 +103,36 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
   }) => {
     if (!threadRef || !canWrite() || !project) return null;
     const location = input.location ?? defaultLaunchLocation();
+
     if (!location) return null;
     const terminalId = input.terminalId ?? allocateTerminalId();
     input.place(terminalId);
+
+    const openInput: Types.Mutable<Parameters<typeof openTerminalCommand>[0]["input"]> = {
+      threadId: threadRef.threadId,
+      terminalId,
+      cwd: location.cwd,
+      env: projectScriptRuntimeEnv(
+        input.extraEnv
+          ? {
+              project: { cwd: project.workspaceRoot },
+              worktreePath: location.worktreePath,
+              extraEnv: input.extraEnv,
+            }
+          : { project: { cwd: project.workspaceRoot }, worktreePath: location.worktreePath },
+      ),
+      ...input.size,
+    };
+
+    if (location.worktreePath !== null) openInput.worktreePath = location.worktreePath;
+
+    if (input.stopOnSettle !== undefined) openInput.stopOnSettle = input.stopOnSettle;
+
     const result = openTerminalCommand({
       environmentId: threadRef.environmentId,
-      input: {
-        threadId: threadRef.threadId,
-        terminalId,
-        cwd: location.cwd,
-        ...(location.worktreePath !== null ? { worktreePath: location.worktreePath } : {}),
-        env: projectScriptRuntimeEnv({
-          project: { cwd: project.workspaceRoot },
-          worktreePath: location.worktreePath,
-          ...(input.extraEnv ? { extraEnv: input.extraEnv } : {}),
-        }),
-        ...input.size,
-        ...(input.stopOnSettle !== undefined ? { stopOnSettle: input.stopOnSettle } : {}),
-      },
+      input: openInput,
     });
+
     return { terminalId, result };
   };
 
@@ -126,8 +146,9 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
         environmentId,
         input: { threadId, terminalId, deleteHistory: true },
       });
+
       if (
-        closeResult._tag === "Failure" &&
+        Predicate.isTagged(closeResult, "Failure") &&
         !isAtomCommandInterrupted(closeResult) &&
         readEnvironmentScope(environmentId, AuthTerminalOperateScope)
       ) {
@@ -138,6 +159,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
 
   const writeToTerminal = (terminalId: string, data: string) => {
     if (!threadRef || !canWrite()) return null;
+
     return writeTerminal({
       environmentId: threadRef.environmentId,
       input: { threadId: threadRef.threadId, terminalId, data },

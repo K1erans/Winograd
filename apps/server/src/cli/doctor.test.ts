@@ -21,6 +21,7 @@ import { DatabaseMaintenance } from "../persistence/DatabaseMaintenance.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
 import { makePersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import { Predicate } from "effect";
 
 // An empty home, so no boot service unit installed on this machine is read.
 const layerHost = Layer.mergeAll(
@@ -87,16 +88,21 @@ it.effect(
       const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-" });
       const serverRuntimeStatePath = path.join(stateDir, "server-runtime.json");
       const calls: string[] = [];
+
       const services =
         yield* Effect.context<Effect.Services<ReturnType<typeof acquireServerOwnership>>>();
+
       // Stands in for a server launched for the same home, for example over SSH.
       const startServer = Effect.scoped(acquireServerOwnership(serverRuntimeStatePath)).pipe(
         Effect.result,
         Effect.map((result) =>
-          calls.push(result._tag === "Success" ? "server started" : result.failure._tag),
+          calls.push(
+            Predicate.isTagged(result, "Success") ? "server started" : result.failure._tag,
+          ),
         ),
         Effect.provide(services),
       );
+
       const doctor = (dryRun: boolean) =>
         runDoctor(
           { dbPath: path.join(stateDir, "statev2.sqlite"), serverRuntimeStatePath },
@@ -124,6 +130,7 @@ it.effect(
                   startServer.pipe(
                     Effect.map(() => {
                       calls.push("compact");
+
                       return {
                         beforeBytes: 2000,
                         afterBytes: 1000,
@@ -137,6 +144,7 @@ it.effect(
             ),
           ),
         );
+
       yield* doctor(true);
       assert.deepEqual(calls, []);
       yield* doctor(false);
@@ -150,16 +158,19 @@ it.effect(
       ]);
 
       calls.length = 0;
+
       const state = yield* makePersistedServerRuntimeState({
         config: { host: undefined, devUrl: undefined },
         port: 3773,
       });
+
       const refused = yield* Effect.scoped(
         acquireServerOwnership(serverRuntimeStatePath).pipe(
           Effect.tap((owner) => owner.publish(state)),
           Effect.andThen(doctor(false)),
         ),
       ).pipe(Effect.flip);
+
       assert.equal(
         refused.message,
         `Stop Winograd server process ${state.pid}, which the background service did not start, before repairing the database.`,
@@ -198,12 +209,14 @@ it.effect("reports sizes just under the next unit in that unit", () =>
 it.effect("warns how long reclaiming can take and reports each step with its elapsed time", () =>
   Effect.gen(function* () {
     const output: string[] = [];
+
     const steps = [
       ["prune-events", "65 seconds"],
       ["vacuum", "701 seconds"],
       ["rebuild-search", "1 second"],
       ["checkpoint", "1 second"],
     ] as const;
+
     const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
     const path = yield* Path.Path;
     yield* runDoctor(
@@ -237,6 +250,7 @@ it.effect("warns how long reclaiming can take and reports each step with its ela
                   if (onStep) yield* onStep(step);
                   yield* TestClock.adjust(duration);
                 }
+
                 return {
                   beforeBytes: 12.8 * 1024 ** 3,
                   afterBytes: 12.8 * 1024 ** 3,
@@ -263,10 +277,15 @@ it.effect("warns how long reclaiming can take and reports each step with its ela
     const description = beforePause.slice(beforePause.indexOf("Reclaim database space"));
     assert.include(description, "12.80 GiB", "the repair must state the database size up front");
     assert.match(description, /hour/, "the repair must warn it can take over an hour");
+
     const progress = output
       .slice(paused + 1, resumed)
-      .filter((line) => line.trim() !== "" && !line.trim().startsWith("Done"))
-      .map((line) => /\[(\d+:\d{2})\]/.exec(line)?.[1] ?? `unprefixed: ${line}`);
+      .flatMap((line) =>
+        line.trim() !== "" && !line.trim().startsWith("Done")
+          ? [/\[(\d+:\d{2})\]/.exec(line)?.[1] ?? `unprefixed: ${line}`]
+          : [],
+      );
+
     assert.deepEqual(
       progress,
       ["0:00", "1:05", "12:46", "12:47"],

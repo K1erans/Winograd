@@ -23,7 +23,9 @@ layer("063_DropUnusedV1Projections", (it) => {
       const rows = yield* sql<{ readonly name: string }>`
         SELECT name FROM sqlite_master WHERE type = 'table'
       `;
+
       const tables = new Set(rows.map((row) => row.name));
+
       for (const dropped of [
         "projection_thread_activities",
         "projection_turns",
@@ -34,6 +36,7 @@ layer("063_DropUnusedV1Projections", (it) => {
       ]) {
         assert.isFalse(tables.has(dropped), dropped);
       }
+
       for (const kept of [
         "projection_threads",
         "projection_thread_messages",
@@ -41,6 +44,7 @@ layer("063_DropUnusedV1Projections", (it) => {
       ]) {
         assert.isTrue(tables.has(kept), kept);
       }
+
       assert.deepEqual(yield* sql`SELECT message_id FROM projection_thread_messages`, [
         { message_id: "message-1" },
       ]);

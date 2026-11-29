@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import { Match, Predicate } from "effect";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -42,18 +43,23 @@ class SvgLoadError extends Schema.TaggedError<SvgLoadError>()("SvgLoadError", {
 async function readSvgXml(uri: string, signal: AbortSignal): Promise<string> {
   if (uri.startsWith("data:image/svg+xml")) {
     const comma = uri.indexOf(",");
+
     if (comma < 0) throw new Error("SVG data URI has no content");
     const content = decodeURIComponent(uri.slice(comma + 1));
+
     return uri.slice(0, comma).includes(";base64")
       ? new TextDecoder().decode(
           Uint8Array.from(atob(content), (character) => character.charCodeAt(0)),
         )
       : content;
   }
+
   // expo/fetch, not the runtime HttpClient: it is the one that reads file:// URIs.
   const response = await fetch(uri, { signal });
+
   if (!response.ok && !(response.status === 0 && uri.startsWith("file://")))
     throw new Error(`SVG request failed: ${response.status}`);
+
   return response.text();
 }
 
@@ -73,13 +79,17 @@ const svgDocumentAtom = Atom.family((uri: string) =>
   Atom.make((get) => {
     const parsed = parsedSvgDocumentAtom(uri);
     const cached = get(parsed);
+
     if (cached !== null) return Effect.succeed(cached);
+
     return Effect.tryPromise({
       try: async (signal): Promise<SvgDocument> => {
         const xml = await readSvgXml(uri, signal);
         signal.throwIfAborted();
         const ast = parse(xml);
+
         if (!ast) throw new Error("SVG has no root element");
+
         return { ast, size: resolveSvgImageSize(ast.props) };
       },
       catch: (cause) => new SvgLoadError({ cause }),
@@ -109,23 +119,30 @@ export function ThreadMarkdownImageView(props: {
   const mediaActions = useMediaActions(props.actionsSource);
   const contextWidth = useContext(MarkdownImageAvailableWidthContext);
   const [measuredWidth, setMeasuredWidth] = useState(0);
+
   const availableWidth =
     measuredWidth > 0 && contextWidth > 0
       ? Math.min(contextWidth, measuredWidth)
       : contextWidth || measuredWidth;
+
   const svg = useAtomValue(
     props.format === "svg" && props.uri !== null ? svgDocumentAtom(props.uri) : noSvgDocumentAtom,
   );
+
   const svgDocument = AsyncResult.isSuccess(svg) ? svg.value : null;
   // Keyed by source so a new source drops the previous image's decoded dimensions.
   const [decoded, setDecoded] = useState<{ sourceKey: string; size: ImageSize } | null>(null);
+
   const decodedSize =
     svgDocument?.size ?? (decoded?.sourceKey === props.sourceKey ? decoded.size : null);
+
   // A failure belongs to one URI; any URI change, including through null, retries.
   const [failure, setFailure] = useState({ uri: props.uri, failed: false });
+
   if (failure.uri !== props.uri) setFailure({ uri: props.uri, failed: false });
 
   const sourceSize = decodedSize ?? props.knownSize ?? null;
+
   const displaySize: MarkdownImageDisplaySize | null =
     sourceSize === null || availableWidth <= 0
       ? null
@@ -134,12 +151,15 @@ export function ThreadMarkdownImageView(props: {
           sourceHeight: sourceSize.height,
           availableWidth,
         });
+
   const failed =
     props.unavailable ||
     (props.uri !== null && failure.uri === props.uri && failure.failed) ||
     AsyncResult.isFailure(svg);
+
   const placeholderWidth: ViewStyle["width"] =
     availableWidth > 0 ? Math.min(availableWidth, MARKDOWN_IMAGE_MAX_WIDTH) : "100%";
+
   const frameStyle: ViewStyle = displaySize ?? { width: placeholderWidth, aspectRatio: 16 / 9 };
 
   return (
@@ -287,29 +307,36 @@ export function ThreadMarkdownImage(props: {
   const gt = useGT();
   const withGallery = useFilePreviewGallery();
   const workspaceMutationId = useContext(WorkspaceMutationIdContext);
+
   const assetUrl = useAssetUrlState(
     props.environmentId,
     props.resource,
-    props.resource._tag === "media-file" ? workspaceMutationId : undefined,
+    Predicate.isTagged(props.resource, "media-file") ? workspaceMutationId : undefined,
   );
-  const resourceKey =
-    props.resource._tag === "attachment"
-      ? `attachment:${props.resource.attachmentId}`
-      : props.resource._tag === "tool-output-image"
-        ? `tool-output:${props.resource.itemId}:${props.resource.index}`
-        : `workspace:${props.resource.path}`;
+
+  const resourceKey = Match.value(props.resource).pipe(
+    Match.tag("attachment", (resource) => `attachment:${resource.attachmentId}`),
+    Match.tag(
+      "tool-output-image",
+      (resource) => `tool-output:${resource.itemId}:${resource.index}`,
+    ),
+    Match.orElse((resource) => `workspace:${resource.path}`),
+  );
+
   // The view keeps the first decoded size per key, so a file edited in place needs a
   // new key; a re-signed URL for the same revision must not get one.
   const sourceKey =
-    assetUrl._tag === "Success" && assetUrl.fileRevision !== undefined
+    Predicate.isTagged(assetUrl, "Success") && assetUrl.fileRevision !== undefined
       ? `${resourceKey}@${assetUrl.fileRevision}`
       : resourceKey;
 
   return (
     <ThreadMarkdownImageView
-      uri={assetUrl._tag === "Success" ? assetUrl.url + (props.srcFragment ?? "") : null}
+      uri={
+        Predicate.isTagged(assetUrl, "Success") ? assetUrl.url + (props.srcFragment ?? "") : null
+      }
       cacheKey={
-        assetUrl._tag === "Success"
+        Predicate.isTagged(assetUrl, "Success")
           ? assetImageCacheKey(props.environmentId, props.resource, assetUrl.fileRevision)
           : undefined
       }
@@ -319,15 +346,16 @@ export function ThreadMarkdownImage(props: {
         environmentId: props.environmentId,
         resource: props.resource,
       })}
-      unavailable={assetUrl._tag === "Failure"}
+      unavailable={Predicate.isTagged(assetUrl, "Failure")}
       unavailableDetail={
-        assetUrl._tag === "Failure" && assetUrl.reason === "missing-file-access"
+        Predicate.isTagged(assetUrl, "Failure") && assetUrl.reason === "missing-file-access"
           ? gt("This connection cannot read host files. Pair again with a new link to view it.")
           : undefined
       }
-      knownSize={assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined}
+      knownSize={Predicate.isTagged(assetUrl, "Success") ? assetUrl.imageDimensions : undefined}
       format={
-        (props.resource._tag === "media-file" || props.resource._tag === "draft-workspace-file") &&
+        (Predicate.isTagged(props.resource, "media-file") ||
+          Predicate.isTagged(props.resource, "draft-workspace-file")) &&
         /\.svg$/i.test(props.resource.path)
           ? "svg"
           : undefined
@@ -335,15 +363,25 @@ export function ThreadMarkdownImage(props: {
       alt={props.alt}
       actionsSource={props.actionsSource}
       onPressPreview={(source) => {
+        // SAFETY: image sources may carry a `uri`; reading it as optional is true of every variant.
         const { uri: _uri, ...rest } = source as FilePreviewSource & { uri?: string };
         props.onPressPreview(
-          withGallery({
-            ...rest,
-            gallery: undefined,
-            environmentId: props.environmentId,
-            resource: props.resource,
-            ...(props.srcFragment === undefined ? {} : { srcFragment: props.srcFragment }),
-          }),
+          withGallery(
+            props.srcFragment === undefined
+              ? {
+                  ...rest,
+                  gallery: undefined,
+                  environmentId: props.environmentId,
+                  resource: props.resource,
+                }
+              : {
+                  ...rest,
+                  gallery: undefined,
+                  environmentId: props.environmentId,
+                  resource: props.resource,
+                  srcFragment: props.srcFragment,
+                },
+          ),
         );
       }}
     />

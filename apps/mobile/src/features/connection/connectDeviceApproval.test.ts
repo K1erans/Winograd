@@ -4,15 +4,21 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { connectDeviceApprovalPrompts, createApprovalPromptQueue } from "./connectDeviceApproval";
 
-const link = (id: string, createdAtMs: number, request?: AuthPairingLink["connectDeviceRequest"]) =>
-  ({
+const link = (
+  id: string,
+  createdAtMs: number,
+  request?: AuthPairingLink["connectDeviceRequest"],
+): AuthPairingLink => {
+  const base: AuthPairingLink = {
     id,
     scopes: [],
     subject: "cloud-connect",
     createdAt: DateTime.makeUnsafe(createdAtMs),
     expiresAt: DateTime.makeUnsafe(createdAtMs + 600_000),
-    ...(request ? { connectDeviceRequest: request } : {}),
-  }) as unknown as AuthPairingLink;
+  };
+
+  return request ? { ...base, connectDeviceRequest: request } : base;
+};
 
 describe("connectDeviceApprovalPrompts", () => {
   it("prompts once per waiting device, oldest first, and skips ordinary pairing links", () => {
@@ -41,6 +47,7 @@ describe("createApprovalPromptQueue", () => {
   it("shows one prompt at a time and offers a failed one again before the rest", () => {
     const shown: string[] = [];
     const answers: Array<(outcome: "done" | "retry" | "later") => void> = [];
+
     const queue = createApprovalPromptQueue<{ pairingLinkId: string }>((prompt, answer) => {
       shown.push(prompt.pairingLinkId);
       answers.push(answer);
@@ -59,6 +66,7 @@ describe("createApprovalPromptQueue", () => {
   it("waits for the next offer when another dialog replaced the prompt", () => {
     const shown: string[] = [];
     const answers: Array<(outcome: "done" | "retry" | "later") => void> = [];
+
     const queue = createApprovalPromptQueue<{ pairingLinkId: string }>((prompt, answer) => {
       shown.push(prompt.pairingLinkId);
       answers.push(answer);
@@ -74,6 +82,7 @@ describe("createApprovalPromptQueue", () => {
   it("offers a dropped host's on-screen prompt again once the host is back", () => {
     const shown: string[] = [];
     const answers: Array<(outcome: "done" | "retry" | "later") => void> = [];
+
     const queue = createApprovalPromptQueue<{ pairingLinkId: string; host: string }>(
       (prompt, answer) => {
         shown.push(prompt.pairingLinkId);
@@ -92,6 +101,7 @@ describe("createApprovalPromptQueue", () => {
   it("drops a host's waiting prompts so they cannot hold up other hosts", () => {
     const shown: string[] = [];
     const answers: Array<(outcome: "done" | "retry" | "later") => void> = [];
+
     const queue = createApprovalPromptQueue<{ pairingLinkId: string; host: string }>(
       (prompt, answer) => {
         shown.push(prompt.pairingLinkId);

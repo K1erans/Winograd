@@ -10,10 +10,13 @@ import type { LinuxWindowSnapshot } from "./LinuxSnapShot.ts";
 import { CaptureSetupRequiredError, readPortalPng } from "./linuxCaptureSession.ts";
 import { startNativeCaptureFeedback } from "./NativeCaptureFeedback.ts";
 import { HYPRLAND_CAPTURE_ACTION } from "./linuxCaptureSession.ts";
+
 export { isHyprlandCaptureSession } from "./linuxCaptureSession.ts";
 
 export const HYPRLAND_CAPTURE_EXECUTABLE = "t3-hyprland-snap-shot";
+
 export type HyprlandCapturePaths = { readonly bundle: string; readonly dataHome: string };
+
 export function hyprlandCaptureExecutable(paths: HyprlandCapturePaths) {
   return NodePath.join(paths.dataHome, "t3code", "hyprland-capture", HYPRLAND_CAPTURE_EXECUTABLE);
 }
@@ -21,6 +24,7 @@ export function hyprlandCaptureExecutable(paths: HyprlandCapturePaths) {
 function hyprlandCaptureBinding(appId: string, lua: boolean): string {
   if (!/^[A-Za-z0-9_.-]+$/.test(appId)) throw new Error("Invalid capture application ID.");
   const action = `${appId}:${HYPRLAND_CAPTURE_ACTION}`;
+
   return lua
     ? `hl.bind("CTRL + SHIFT + 2", hl.dsp.global("${action}"))`
     : `bind = CTRL SHIFT, 2, global, ${action}`;
@@ -33,14 +37,17 @@ export async function hyprlandCaptureShortcut(
   configHome = process.env.XDG_CONFIG_HOME || NodePath.join(home, ".config"),
 ) {
   const directory = NodePath.join(configHome, "hypr");
+
   const exists = async (name: string) =>
     NodeFSP.access(NodePath.join(directory, name)).then(
       () => true,
       () => false,
     );
+
   const lua = await exists("hyprland.lua");
   const bindings = lua ? "bindings.lua" : "bindings.conf";
   const config = (await exists(bindings)) ? bindings : lua ? "hyprland.lua" : "hyprland.conf";
+
   return {
     shortcutBinding: hyprlandCaptureBinding(appId, lua),
     shortcutConfigPath: NodePath.join(directory, config),
@@ -52,7 +59,9 @@ function run(executable: string, args: string[], signal?: AbortSignal): Promise<
     NodeChildProcess.execFile(
       executable,
       args,
-      { timeout: 20_000, maxBuffer: 128 * 1024, encoding: "utf8", ...(signal ? { signal } : {}) },
+      signal
+        ? { timeout: 20_000, maxBuffer: 128 * 1024, encoding: "utf8", signal }
+        : { timeout: 20_000, maxBuffer: 128 * 1024, encoding: "utf8" },
       (error, stdout, stderr) => {
         if (error)
           reject(
@@ -66,16 +75,22 @@ function run(executable: string, args: string[], signal?: AbortSignal): Promise<
     );
   });
 }
+
 async function regularFile(path: string): Promise<Buffer | undefined> {
   const stat = await NodeFSP.lstat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
+
     return undefined;
   });
+
   if (!stat) return undefined;
+
   if (!stat.isFile() || stat.isSymbolicLink())
     throw new Error("The capture helper must be a regular file, not a link.");
+
   return NodeFSP.readFile(path);
 }
+
 const decodeCapabilities = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ feedbackAvailable: Schema.Boolean })),
 );
@@ -88,21 +103,25 @@ export class HyprlandCaptureSetup {
   async state(): Promise<DesktopCaptureHelperState> {
     try {
       const installed = await regularFile(hyprlandCaptureExecutable(this.paths));
+
       if (!installed)
         return {
           status: "not-installed",
           message: "Install the bundled helper to capture the window you're using.",
         };
       const bundle = await regularFile(this.paths.bundle);
+
       if (!bundle)
         throw new Error(
           "The Hyprland capture helper is missing from this build. Update or reinstall Winograd.",
         );
+
       if (!installed.equals(bundle))
         return {
           status: "update-required",
           message: "Update the bundled capture helper to continue.",
         };
+
       return {
         status: "ready",
         message:
@@ -119,21 +138,29 @@ export class HyprlandCaptureSetup {
   async perform(action: "install-hyprland-helper" | "remove-hyprland-helper") {
     const executable = hyprlandCaptureExecutable(this.paths);
     const directory = NodePath.dirname(executable);
+
     const stat = await NodeFSP.lstat(directory).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;
+
       return undefined;
     });
+
     if (stat && (!stat.isDirectory() || stat.isSymbolicLink()))
       throw new Error("The capture helper directory must not be a link.");
     await regularFile(executable);
+
     if (action === "remove-hyprland-helper") {
       await NodeFSP.rm(executable, { force: true });
+
       return;
     }
+
     const bundle = await regularFile(this.paths.bundle);
+
     if (!bundle) throw new Error("The Hyprland capture helper is missing from this build.");
     await NodeFSP.mkdir(directory, { recursive: true });
     const staging = await NodeFSP.mkdtemp(NodePath.join(directory, ".install-"));
+
     try {
       const staged = NodePath.join(staging, HYPRLAND_CAPTURE_EXECUTABLE);
       await NodeFSP.writeFile(staged, bundle, { mode: 0o755, flag: "wx" });
@@ -146,6 +173,7 @@ export class HyprlandCaptureSetup {
 
 const Dimension = Schema.Int.check(Schema.isGreaterThan(0));
 const Bounds = Schema.Struct({ x: Schema.Int, y: Schema.Int, width: Dimension, height: Dimension });
+
 const decodeCapture = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -169,22 +197,27 @@ export async function captureHyprlandWindow(
 ): Promise<LinuxWindowSnapshot> {
   const setup = new HyprlandCaptureSetup(paths);
   let state = await setup.state();
+
   if (state.status === "update-required") {
     await setup.perform("install-hyprland-helper").catch((cause: unknown) => {
       throw new CaptureSetupRequiredError({ state: state.message, cause });
     });
     state = await setup.state();
   }
+
   if (state.status !== "ready") throw new CaptureSetupRequiredError({ state: state.message });
   const executable = hyprlandCaptureExecutable(paths);
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-hyprland-capture-"));
   const cleanup = () => NodeFSP.rm(directory, { recursive: true, force: true });
   let retained = false;
+
   try {
     const result = decodeCapture(await run(executable, ["capture", directory]));
+
     const png = await readPortalPng(
       NodeURL.pathToFileURL(NodePath.join(directory, "capture.png")).href,
     );
+
     const effects =
       state.feedbackAvailable && result.window && options && (options.flash || options.animate)
         ? await startNativeCaptureFeedback(executable, directory, {
@@ -193,35 +226,61 @@ export async function captureHyprlandWindow(
             ...options,
           }).catch(() => undefined)
         : undefined;
+
     if (effects) {
       retained = true;
       void effects.closed.then(cleanup).catch(() => undefined);
     }
+
     const activation = new AbortController();
     let targetTitle = "";
-    return {
-      png,
-      ...(result.window ? { window: result.window } : {}),
-      feedback: {
-        animationStarted: effects?.animationStarted ?? false,
-        activate: async (title) => {
-          targetTitle = title;
-          await run(executable, ["activate", String(process.pid), title], activation.signal);
-        },
-        animateTo: async (frame) => {
-          await effects?.animateTo(targetTitle, frame);
-        },
-        complete: async () => {
-          await effects?.complete();
-          activation.abort();
-          await cleanup();
-        },
-        close: () => {
-          effects?.close();
-          activation.abort();
-        },
-      },
-    };
+
+    return result.window
+      ? {
+          png,
+          window: result.window,
+          feedback: {
+            animationStarted: effects?.animationStarted ?? false,
+            activate: async (title) => {
+              targetTitle = title;
+              await run(executable, ["activate", String(process.pid), title], activation.signal);
+            },
+            animateTo: async (frame) => {
+              await effects?.animateTo(targetTitle, frame);
+            },
+            complete: async () => {
+              await effects?.complete();
+              activation.abort();
+              await cleanup();
+            },
+            close: () => {
+              effects?.close();
+              activation.abort();
+            },
+          },
+        }
+      : {
+          png,
+          feedback: {
+            animationStarted: effects?.animationStarted ?? false,
+            activate: async (title) => {
+              targetTitle = title;
+              await run(executable, ["activate", String(process.pid), title], activation.signal);
+            },
+            animateTo: async (frame) => {
+              await effects?.animateTo(targetTitle, frame);
+            },
+            complete: async () => {
+              await effects?.complete();
+              activation.abort();
+              await cleanup();
+            },
+            close: () => {
+              effects?.close();
+              activation.abort();
+            },
+          },
+        };
   } finally {
     if (!retained) await cleanup();
   }

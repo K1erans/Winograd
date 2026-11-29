@@ -24,6 +24,7 @@ export {
   type TerminalOutputState,
   type TerminalOutputUpdate,
 } from "./terminalOutput.ts";
+
 export { DEFAULT_MAX_TERMINAL_BUFFER_BYTES } from "@t3tools/contracts";
 
 /** The PTY grid every renderer of a shared terminal draws. */
@@ -73,9 +74,9 @@ export interface KnownTerminalSession {
 export function selectRunningSubprocessTerminalIds(
   sessions: ReadonlyArray<KnownTerminalSession>,
 ): ReadonlyArray<string> {
-  return sessions
-    .filter((session) => session.state.hasRunningSubprocess)
-    .map((session) => session.target.terminalId);
+  return sessions.flatMap((session) =>
+    session.state.hasRunningSubprocess ? [session.target.terminalId] : [],
+  );
 }
 
 export const EMPTY_TERMINAL_BUFFER_STATE = Object.freeze<TerminalBufferState>({
@@ -140,6 +141,7 @@ function nextGrid(
   source: { readonly cols?: number | undefined; readonly rows?: number | undefined },
 ): TerminalGrid | null {
   if (source.cols === undefined || source.rows === undefined) return current;
+
   return current?.cols === source.cols && current.rows === source.rows
     ? current
     : { cols: source.cols, rows: source.rows };
@@ -147,7 +149,9 @@ function nextGrid(
 
 function latestTimestamp(left: string | null, right: string | null): string | null {
   if (left === null) return right;
+
   if (right === null) return left;
+
   return Date.parse(left) >= Date.parse(right) ? left : right;
 }
 
@@ -189,17 +193,20 @@ export function applyTerminalAttachStreamEvent(
       if (current.version === 0) {
         return terminalBufferStateFromSnapshot(event.snapshot, maxBufferBytes, current);
       }
+
       // A later snapshot is a new server attachment, as after a socket reconnect. It starts a
       // new generation because viewers replay their measured grid once per generation.
       const reattached = {
         ...current,
         output: { ...current.output, generation: ++terminalAttachGeneration },
       };
+
       return {
         ...terminalBufferStateFromSnapshot(event.snapshot, maxBufferBytes, reattached),
         lifecycleVersion: current.lifecycleVersion + 1,
       };
     }
+
     case "restarted":
       return {
         ...terminalBufferStateFromSnapshot(event.snapshot, maxBufferBytes, current),
@@ -227,6 +234,7 @@ export function applyTerminalAttachStreamEvent(
       return withoutProcess(current, "error", event.message);
     case "activity": {
       const grid = nextGrid(current.grid, event);
+
       return grid === current.grid ? current : { ...current, grid };
     }
   }
@@ -239,16 +247,19 @@ export function applyTerminalMetadataStreamEvent(
   if (event.type === "snapshot") {
     return event.terminals;
   }
+
   if (event.type === "remove") {
     return current.filter(
       (terminal) =>
         terminal.threadId !== event.threadId || terminal.terminalId !== event.terminalId,
     );
   }
+
   const next = current.filter(
     (terminal) =>
       terminal.threadId !== event.terminal.threadId ||
       terminal.terminalId !== event.terminal.terminalId,
   );
+
   return [...next, event.terminal];
 }

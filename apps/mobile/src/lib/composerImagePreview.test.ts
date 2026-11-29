@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
   files: new Set<string>(),
-  write: vi.fn(async (_content: string, _options: unknown) => undefined),
+  write: vi.fn(async (_content: string, _options: { readonly encoding?: string }) => undefined),
 }));
 
 vi.mock("expo-file-system", () => ({
@@ -28,7 +28,7 @@ vi.mock("expo-file-system", () => ({
     delete() {
       mocks.files.delete(this.uri);
     }
-    write(content: string, options: unknown) {
+    write(content: string, options: { readonly encoding?: string }) {
       return mocks.write(content, options);
     }
     async move(destination: { uri: string }) {
@@ -39,7 +39,7 @@ vi.mock("expo-file-system", () => ({
   },
 }));
 
-import type { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 
 import type { DraftComposerImageAttachment } from "./composerImages";
@@ -48,6 +48,7 @@ import { MaterializedPreviewKey, materializedPreviewAtom } from "./composerImage
 describe("materializedPreviewAtom", () => {
   it("keeps the materialized preview when the upload reference lands", async () => {
     const registry = AtomRegistry.make();
+
     const attachment: DraftComposerImageAttachment = {
       id: "image-1",
       type: "image",
@@ -56,6 +57,7 @@ describe("materializedPreviewAtom", () => {
       sizeBytes: 3,
       previewUri: "data:image/png;base64,AAAA",
     };
+
     const atom = materializedPreviewAtom(new MaterializedPreviewKey(attachment));
     const unmount = registry.mount(atom);
     await vi.waitFor(() => expect(AsyncResult.isSuccess(registry.get(atom))).toBe(true));
@@ -64,7 +66,7 @@ describe("materializedPreviewAtom", () => {
       new MaterializedPreviewKey({
         ...attachment,
         uploadedAttachmentId: "uploaded-1",
-        uploadEnvironmentId: "env-1" as EnvironmentId,
+        uploadEnvironmentId: EnvironmentId.make("env-1"),
       }),
     );
 
@@ -86,6 +88,7 @@ describe("materializedPreviewAtom", () => {
       sizeBytes: 3,
       previewUri: "data:image/png;base64,AAAA",
     };
+
     const materialize = async () => {
       const registry = AtomRegistry.make();
       const atom = materializedPreviewAtom(new MaterializedPreviewKey(attachment));
@@ -93,8 +96,10 @@ describe("materializedPreviewAtom", () => {
       await vi.waitFor(() => expect(AsyncResult.isSuccess(registry.get(atom))).toBe(true));
       const result = registry.get(atom);
       unmount();
+
       return AsyncResult.isSuccess(result) ? result.value : undefined;
     };
+
     using _warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     mocks.write.mockClear();
     mocks.write.mockRejectedValueOnce(new Error("disk full"));
@@ -113,14 +118,17 @@ describe("materializedPreviewAtom", () => {
       sizeBytes: 3,
       previewUri: "data:image/jpeg;base64,AAAA",
     };
+
     const read = () => {
       const registry = AtomRegistry.make();
       const atom = materializedPreviewAtom(new MaterializedPreviewKey(attachment));
       const unmount = registry.mount(atom);
+
       return vi
         .waitFor(() => {
           const result = registry.get(atom);
           expect(AsyncResult.isSuccess(result)).toBe(true);
+
           return AsyncResult.isSuccess(result) ? result.value : undefined;
         })
         .finally(unmount);

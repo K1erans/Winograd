@@ -25,7 +25,7 @@ import {
   FX_MODE_CONFIG_ID,
   fxToolCallWasCancelled,
   fxSessionModeForPolicy,
-  makeFxAcpRuntime,
+  createFxAcpRuntime,
   withFxSessionMode,
 } from "./acpSupport.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -45,6 +45,7 @@ import {
   type AcpAdapterV2SubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
+import { Match } from "effect";
 
 export { FX_DRIVER_KIND } from "./acpSupport.ts";
 
@@ -88,19 +89,24 @@ const FxSubagentRequest = Schema.Union([
     model: Schema.optionalKey(Schema.String),
   }),
 ]);
+
 // fx 0.0.14 wraps the arguments in `request`; later fx sends them flat (vercel-labs/fx@df0878eb).
 const decodeFxSubagentInput = Schema.decodeUnknownOption(
   Schema.Union([FxSubagentRequest, Schema.Struct({ request: FxSubagentRequest })]),
 );
+
 const decodeFxToolContent = Schema.decodeUnknownOption(
   Schema.Array(Schema.Struct({ content: Schema.Struct({ text: Schema.String }) })),
 );
+
 const decodeFxSubagentResult = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({ ok: Schema.Boolean, result: Schema.NullOr(Schema.String) }),
   ),
 );
+
 const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
+
 const decodeFxToolError = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -121,14 +127,19 @@ export function fxSubagentOutcome(
   text: string,
 ): { readonly ok: boolean; readonly result: string | null } | undefined {
   const whole = decodeFxSubagentResult(text);
+
   if (Option.isSome(whole)) return whole.value;
   const clipped = /^\{"ok":(true|false),"result":"((?:[^"\\]|\\.)*)/.exec(text);
+
   if (clipped === null) return undefined;
   const fragment = clipped[2] ?? "";
+
   const prefix = decodeJsonString(`"${fragment}"`).pipe(
     Option.orElse(() => decodeJsonString(`"${fragment.replace(/\\u[0-9a-fA-F]{0,3}$/, "")}"`)),
   );
+
   const cut = text[clipped[0].length] !== '"';
+
   return {
     ok: clipped[1] === "true",
     result: Option.isSome(prefix) ? `${prefix.value}${cut ? "…" : ""}` : null,
@@ -139,22 +150,23 @@ export function fxSubagentOutcome(
 function extractFxSubagentUpdate(tool: AcpToolCallState): AcpAdapterV2SubagentUpdate | undefined {
   if (tool.data.name !== "subagent") return undefined;
   const input = decodeFxSubagentInput(tool.data.rawInput);
+
   if (Option.isNone(input)) return undefined;
   const request = "request" in input.value ? input.value.request : input.value;
   const text = Option.getOrUndefined(decodeFxToolContent(tool.data.content))?.[0]?.content.text;
   const outcome = text === undefined ? undefined : fxSubagentOutcome(text);
+
   // A failed call carries fx's error envelope, e.g. `Cancelled` after Stop.
   const failure = Option.getOrUndefined(
     text === undefined ? Option.none() : decodeFxToolError(text),
   )?.error;
-  const status =
-    tool.status === "completed"
-      ? outcome?.ok === false
-        ? "failed"
-        : "completed"
-      : tool.status === "failed"
-        ? "failed"
-        : "running";
+
+  const status = Match.value(tool.status).pipe(
+    Match.when("completed", () => (outcome?.ok === false ? "failed" : "completed")),
+    Match.when("failed", () => "failed" as const),
+    Match.orElse(() => "running" as const),
+  );
+
   return {
     nativeTaskId: tool.toolCallId,
     childSessionId: null,
@@ -194,18 +206,22 @@ export interface FxAdapterV2Options {
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
 }
 
+const decodeFxJson = Schema.decodeUnknownOption(Schema.Json);
+
 function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor {
   const makeRuntime =
     options.makeRuntime ??
     (({ runtimePolicy: _runtimePolicy, processEnvironment, ...input }: AcpAdapterV2RuntimeInput) =>
-      makeFxAcpRuntime({
+      createFxAcpRuntime({
         ...input,
         fxSettings: options.settings,
         environment: { ...options.environment, ...processEnvironment },
       }));
+
   // A runtime serves one folder; "Default" resolves there.
   const runtimeCwds = new WeakMap<AcpSessionRuntime.AcpSessionRuntime["Service"], string>();
-  return {
+
+  const flavor: AcpAdapterV2Flavor = {
     driver: FX_DRIVER_KIND,
     runtimeHarness: "fx",
     capabilities: FxProviderCapabilitiesV2,
@@ -216,6 +232,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
       ),
     applyModelSelection: ({ runtime, modelSelection }) => {
       const cwd = runtimeCwds.get(runtime);
+
       return applyFxModelSelection(
         runtime,
         modelSelection,
@@ -227,21 +244,32 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
     sessionModeForPolicy: fxSessionModeForPolicy,
     permissionDisposition: fxPermissionDisposition,
     extractSubagentUpdate: extractFxSubagentUpdate,
-    isCancelledToolCall: fxToolCallWasCancelled,
-    ...(options.assertComplete === undefined ? {} : { assertComplete: options.assertComplete }),
+    isCancelledToolCall: (payload) => Option.exists(decodeFxJson(payload), fxToolCallWasCancelled),
   };
+
+  return options.assertComplete === undefined
+    ? flavor
+    : { ...flavor, assertComplete: options.assertComplete };
 }
 
 export const makeFxAdapterV2 = Effect.fn("makeFxAdapterV2")(function* (
   options: FxAdapterV2Options,
 ) {
-  return yield* makeAcpAdapterV2({
+  let adapterOptions: Parameters<typeof makeAcpAdapterV2>[0] = {
     instanceId: options.instanceId,
     flavor: makeFxAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
-    ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
-    ...(options.testHooks === undefined ? {} : { testHooks: options.testHooks }),
-  });
+  };
+
+  if (options.nativeLogging !== undefined) {
+    adapterOptions = { ...adapterOptions, nativeLogging: options.nativeLogging };
+  }
+
+  if (options.testHooks !== undefined) {
+    adapterOptions = { ...adapterOptions, testHooks: options.testHooks };
+  }
+
+  return yield* makeAcpAdapterV2(adapterOptions);
 });
 
 export type FxAdapterV2DriverEnv =
@@ -254,7 +282,7 @@ export type FxAdapterV2DriverEnv =
   | ProviderEventLoggers.ProviderEventLoggers
   | ProviderHost.ProviderHost;
 
-export const makeFxAdapterV2Driver = (
+export const createFxAdapterV2Driver = (
   defaultChoice: (cwd: string) => Effect.Effect<FxModelChoice | undefined>,
 ): ProviderAdapterDriver<FxSettings, FxAdapterV2DriverEnv> => ({
   driverKind: FX_DRIVER_KIND,
@@ -266,6 +294,7 @@ export const makeFxAdapterV2Driver = (
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
+
       return yield* makeFxAdapterV2({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },

@@ -130,10 +130,12 @@ describe("auto-settle days field", () => {
 
   it("retyping a value that saved on only some environments sends it again", () => {
     const submitted = commitAutoSettleDaysField(type(autoSettleDaysField(14), "30")).field;
+
     const partlySaved = failAutoSettleDaysField(
       syncAutoSettleDaysField(submitted, 30),
       submitted.revision,
     );
+
     expect(commitAutoSettleDaysField(partlySaved).submit).toBeNull();
     expect(commitAutoSettleDaysField(type(partlySaved, "3", "30")).submit).toBe(30);
   });

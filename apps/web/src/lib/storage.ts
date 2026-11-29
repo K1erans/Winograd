@@ -1,4 +1,5 @@
 import { Debouncer } from "@tanstack/react-pacer";
+import { Predicate } from "effect";
 
 export interface StateStorage<R = unknown> {
   getItem: (name: string) => string | null | Promise<string | null>;
@@ -15,6 +16,7 @@ export interface DeferredStorage<TValue> {
 
 export function createMemoryStorage(): StateStorage {
   const store = new Map<string, string>();
+
   return {
     getItem: (name) => store.get(name) ?? null,
     setItem: (name, value) => {
@@ -32,9 +34,9 @@ function isStateStorage(
   return (
     storage !== null &&
     storage !== undefined &&
-    typeof storage.getItem === "function" &&
-    typeof storage.setItem === "function" &&
-    typeof storage.removeItem === "function"
+    Predicate.isFunction(storage.getItem) &&
+    Predicate.isFunction(storage.setItem) &&
+    Predicate.isFunction(storage.removeItem)
   );
 }
 
@@ -48,6 +50,7 @@ export function createDeferredStorage<TValue>(
   debounceMs: number = 300,
 ): DeferredStorage<TValue> {
   const resolvedStorage = resolveStorage(baseStorage);
+
   const debouncedSetItem = new Debouncer(
     (name: string, value: TValue) => {
       resolvedStorage.setItem(name, serialize(value));

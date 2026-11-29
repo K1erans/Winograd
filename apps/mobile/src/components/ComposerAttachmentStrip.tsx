@@ -66,6 +66,7 @@ type ComposerAttachmentThumbnailProps = {
 export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailProps) {
   const gt = useGT();
   const upload = useComposerAttachmentUploadState(props.environmentId, props.attachment.id);
+
   return (
     <View style={{ width: props.size, height: props.size }}>
       <ComposerAttachmentContent {...props} />
@@ -122,24 +123,31 @@ const noMaterializedPreview = Atom.make(AsyncResult.initial<string | null>()).pi
 function useComposerImagePreviewUri(attachment: DraftComposerImageAttachment): string | null {
   const { fileUri, previewUri } = attachment;
   const inlinePreview = fileUri === undefined && previewUri.startsWith("data:");
+
   const materialized = useAtomValue(
     inlinePreview
       ? materializedPreviewAtom(new MaterializedPreviewKey(attachment))
       : noMaterializedPreview,
   );
+
   if (fileUri !== undefined) {
     // Reinstalls move the app container, so a stored file URI may point at the old one.
     const owned = resolveOwnedComposerAttachmentFileUri(fileUri, Paths.document.uri);
+
     if (owned !== null) return owned;
+
     return previewUri.startsWith("data:") ? fileUri : previewUri;
   }
+
   if (inlinePreview) {
     if (!AsyncResult.isSuccess(materialized)) return null;
+
     return (
       materialized.value ??
       (previewUri.length <= INLINE_PREVIEW_FALLBACK_MAX_CHARS ? previewUri : null)
     );
   }
+
   return previewUri;
 }
 
@@ -152,6 +160,7 @@ function ComposerImageAttachment(
   const style = { width: props.size, height: props.size, borderRadius: props.borderRadius };
   const previewUri = useComposerImagePreviewUri(attachment);
   const sourceIdentifier = `draft-image:${attachment.id}`;
+
   return (
     <PresentationSource identifier={sourceIdentifier}>
       <Pressable
@@ -193,9 +202,11 @@ function ComposerImageAttachment(
 
 function ComposerAttachmentContent(props: ComposerAttachmentThumbnailProps) {
   const { attachment } = props;
+
   // The document picker types every pick as a plain file, so a picture arrives here as one.
   if (attachment.type === "image" || imageMimeType(attachment) !== null) {
     const { source: _droppedSource, ...rest } = attachment;
+
     return (
       <ComposerImageAttachment
         {...props}
@@ -207,12 +218,15 @@ function ComposerAttachmentContent(props: ComposerAttachmentThumbnailProps) {
       />
     );
   }
+
   const onPressVideo = props.onPressVideo;
+
   if (onPressVideo && videoMimeType(attachment) !== null) {
     return (
       <ComposerVideoAttachment {...props} attachment={attachment} onPressVideo={onPressVideo} />
     );
   }
+
   return <ComposerFileAttachment {...props} attachment={attachment} />;
 }
 
@@ -227,6 +241,7 @@ function ComposerFileAttachment(
   const onPressDocument = props.onPressDocument;
   const upload = useComposerAttachmentUploadState(props.environmentId, attachment.id);
   const showsUploadBadge = upload !== undefined && upload.status !== "ready";
+
   return (
     <>
       <PresentationSource identifier={sourceIdentifier}>
@@ -276,6 +291,7 @@ function ComposerVideoAttachment(props: {
   const { attachment } = props;
   const sourceIdentifier = `draft:${attachment.id}`;
   const style = { width: props.size, height: props.size, borderRadius: props.borderRadius };
+
   const actionsSource: MediaActionsSource = {
     name: attachment.name,
     mimeType: videoMimeType(attachment) ?? attachment.mimeType,
@@ -305,6 +321,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
   const removeButtonGutter = removeButtonPlacement === "gutter" ? 10 : 0;
 
   const pendingImageCount = props.pendingImageCount ?? 0;
+
   if (props.attachments.length === 0 && pendingImageCount === 0) {
     return null;
   }

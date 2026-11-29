@@ -1,18 +1,12 @@
 import { MenuView } from "@react-native-menu/menu";
-import {
-  cloneElement,
-  isValidElement,
-  useMemo,
-  useRef,
-  type ComponentProps,
-  type ReactElement,
-} from "react";
+import { cloneElement, isValidElement, useMemo, useRef, type ComponentProps } from "react";
 import type { ColorValue, PressableProps } from "react-native";
 import { withUniwind } from "uniwind";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { withMenuActionIconColors } from "../../lib/menu-action-colors";
 import { perfProbe } from "../../features/development/perf-probe-hooks";
 import type { MenuProps } from "./Menu.types";
+import { Predicate } from "effect";
 
 const ThemedMenuView = withUniwind(
   function NativeMenuView({
@@ -31,6 +25,7 @@ const ThemedMenuView = withUniwind(
         }),
       [props.actions, iconColor, destructiveIconColor],
     );
+
     return <MenuView {...props} actions={actions} />;
   },
   {
@@ -50,8 +45,12 @@ export function Menu(props: MenuProps) {
 
   const { className: _className, ...menuProps } = props;
   let children = menuProps.children;
-  if (props.shouldOpenOnLongPress && isValidElement(children)) {
-    const child = children as ReactElement<Pick<PressableProps, "onTouchStart" | "onPress">>;
+
+  if (
+    props.shouldOpenOnLongPress &&
+    isValidElement<Pick<PressableProps, "onTouchStart" | "onPress">>(children)
+  ) {
+    const child = children;
     /* oxlint-disable react/refs -- Cloning the trigger installs event callbacks; the refs are accessed when those callbacks run. */
     children = cloneElement(child, {
       onTouchStart: (event) => {
@@ -63,16 +62,20 @@ export function Menu(props: MenuProps) {
       },
       onPress: (event) => {
         // Accessibility clicks lack touch identifiers and must ignore previous touch cancellation.
-        const isTouch = typeof event.nativeEvent.identifier === "number";
+        const isTouch = Predicate.isNumber(event.nativeEvent.identifier);
+
         if (isTouch ? menuPress.current.suppressPress : menuPress.current.isOpen) {
           return;
         }
+
         if (isTouch && menuPress.current.isPreparing) {
           // A release can precede native display; let UIKit's display/cancel callback decide its outcome.
           event.persist();
           pendingPress.current = () => child.props.onPress?.(event);
+
           return;
         }
+
         child.props.onPress?.(event);
       },
     });
@@ -81,6 +84,7 @@ export function Menu(props: MenuProps) {
       menuPress.current.isPreparing = true;
       props.onMenuInteractionStart?.();
     };
+
     menuProps.onOpenMenu = () => {
       menuPress.current.isPreparing = false;
       menuPress.current.isOpen = true;
@@ -88,6 +92,7 @@ export function Menu(props: MenuProps) {
       pendingPress.current = null;
       props.onOpenMenu?.();
     };
+
     menuProps.onCloseMenu = () => {
       menuPress.current.isPreparing = false;
       menuPress.current.isOpen = false;
@@ -95,18 +100,22 @@ export function Menu(props: MenuProps) {
       const press = pendingPress.current;
       pendingPress.current = null;
       props.onCloseMenu?.();
+
       if (!menuPress.current.suppressPress) {
         press?.();
       }
     };
   }
+
   const { onPressAction } = props;
   const probe = perfProbe;
+
   if (probe && onPressAction)
     menuProps.onPressAction = (event) => {
       probe.menuAction();
       onPressAction(event);
     };
+
   return (
     <ThemedMenuView
       {...menuProps}

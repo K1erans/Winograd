@@ -49,6 +49,7 @@ import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "./threadDetailsPanelStyles";
+import { Predicate } from "effect";
 
 interface ThreadRepositorySectionsProps {
   environmentId: EnvironmentId;
@@ -91,6 +92,7 @@ const RepositorySection = memo(function RepositorySection(props: {
       input: { cwd: props.cwd, includeRemote: false },
     }),
   );
+
   const summary = repositorySectionSummary(status.data);
   const Chevron = props.expanded ? ChevronDownIcon : ChevronRightIcon;
   const bodyId = `thread-repository-${props.sectionKey}`;
@@ -186,7 +188,9 @@ function OtherRepositoryItems(props: {
       input: { projectId: props.projectId },
     }),
   );
+
   const gt = useGT();
+
   if (folders.data === null) {
     return (
       <MenuItem disabled>
@@ -194,6 +198,7 @@ function OtherRepositoryItems(props: {
       </MenuItem>
     );
   }
+
   const repositories =
     props.taskFolder === null
       ? pinnableThreadRepositories({
@@ -205,6 +210,7 @@ function OtherRepositoryItems(props: {
           folders: folders.data.folders,
           taskFolder: props.taskFolder,
         });
+
   if (repositories.length === 0) {
     return (
       <MenuItem disabled>
@@ -214,6 +220,7 @@ function OtherRepositoryItems(props: {
       </MenuItem>
     );
   }
+
   return repositories.map((repository) => (
     <MenuItem key={repository.repositoryPath} onClick={() => props.onPick(repository)}>
       <FolderGitIcon />
@@ -231,6 +238,7 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
     environmentId: props.environmentId,
     threadId: props.threadId,
   };
+
   const structure = useQuietThreadProjection(props.isServerThread ? threadRef : null);
   const pinned = useThreadRepositoryPins(threadRef);
   const pin = useThreadRepositoryPinsStore((state) => state.pin);
@@ -239,17 +247,21 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
   const [showAll, setShowAll] = useState(false);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [isPickerOpen, setIsPickerOpen] = useState(false);
+
   const canAddWorktree = useAtomValue(
     filesystemEnvironment.addTaskFolderRepository.permissionAtom(props.environmentId),
   );
+
   const addTaskFolderRepository = useAtomCommand(filesystemEnvironment.addTaskFolderRepository, {
     label: "task folder add repository",
     reportFailure: false,
   });
+
   const [addingName, setAddingName] = useState<string | null>(null);
   const gt = useGT();
 
   const { taskFolder } = props;
+
   const sections = threadRepositorySections({
     changed: structure === null ? [] : threadChangedRepositories(structure.projection),
     pinned,
@@ -258,15 +270,19 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
     taskFolder,
     reachesTracked: props.reachesTracked,
   });
+
   const addWorktree = async (repository: { repositoryPath: string; name: string }) => {
     if (addingName !== null) return;
     setAddingName(repository.name);
+
     const result = await addTaskFolderRepository({
       environmentId: props.environmentId,
       input: { threadId: props.threadId, repositoryPath: repository.repositoryPath },
     });
+
     setAddingName(null);
-    if (result._tag === "Failure") {
+
+    if (Predicate.isTagged(result, "Failure")) {
       if (isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
       toastManager.add(
@@ -276,17 +292,22 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
           description: error instanceof Error ? error.message : String(error),
         }),
       );
+
       return;
     }
+
     props.onTaskFolderChange();
     setShowAll(true);
     setExpandedKey(repository.repositoryPath);
   };
+
   const owner = props.isServerThread
     ? { threadId: props.threadId }
     : { projectId: props.projectId };
+
   const toggle = (key: string) => setExpandedKey((current) => (current === key ? null : key));
   const remove = (key: string) => unpin(threadRef, key);
+
   const renderSection = (section: ThreadRepositorySection, index: number) => (
     <RepositorySection
       key={section.key}
@@ -357,9 +378,12 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
                 onPick={(repository) => {
                   if (taskFolder !== null) {
                     void addWorktree(repository);
+
                     return;
                   }
+
                   pin(threadRef, repository);
+
                   // Pins beyond the visible few would land folded away, out of sight.
                   if (pinned.length >= THREAD_REPOSITORY_SECTIONS_VISIBLE) setShowAll(true);
                   setExpandedKey(repository.repositoryPath);

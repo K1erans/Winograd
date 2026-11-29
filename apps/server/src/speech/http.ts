@@ -38,8 +38,10 @@ const isTextGenerationError = Schema.is(TextGenerationError);
 const bodyLimit = Layer.succeed(EnvironmentVoiceBodyLimit, (effect) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
+
     if (Number(request.headers["content-length"]) > MAX_TRANSCRIBE_BODY_BYTES)
       return yield* failEnvironmentInvalidRequest("invalid_audio");
+
     return yield* effect.pipe(
       Effect.provideService(
         HttpServerRequest.MaxBodySize,
@@ -68,6 +70,7 @@ const withoutHostPaths = Effect.fnUntraced(function* <Fields extends Environment
   ...fields
 }: Fields) {
   const session = yield* EnvironmentAuthenticatedPrincipal;
+
   return {
     ...fields,
     models: session.scopes.has(AuthFilesystemReadScope)
@@ -83,6 +86,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
     const speech = yield* SpeechService.SpeechService;
     const cloud = yield* CloudSpeech.CloudSpeech;
     const postProcessing = yield* SpeechPostProcessing.SpeechPostProcessing;
+
     const guard = Effect.fnUntraced(function* (
       endpoint: string,
       scope: AuthEnvironmentScope = AuthOrchestrationOperateScope,
@@ -90,11 +94,13 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
       yield* annotateEnvironmentRequest(endpoint);
       yield* requireEnvironmentScope(scope);
     });
+
     return handlers
       .handle(
         "cloudKeys",
         Effect.fn("environment.voice.cloudKeys")(function* (args) {
           yield* guard(args.endpoint.name);
+
           return yield* cloud.configured.pipe(
             Effect.catch((error) => failEnvironmentInternal("internal_error", error)),
           );
@@ -107,11 +113,13 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           // The key is a setting, so saving it needs what the same settings patch would.
           const { key } = args.payload;
           const value = key === null || Redacted.isRedacted(key) ? "" : key;
+
           for (const scope of requiredScopesForServerSettingsPatch({
             cloudSpeechCredentials: { [args.params.provider]: value },
           })) {
             yield* requireEnvironmentScope(scope);
           }
+
           yield* cloud
             .setKey(args.params.provider, args.payload.key)
             .pipe(Effect.catch((error) => failEnvironmentInternal("internal_error", error)));
@@ -121,6 +129,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "cloudModels",
         Effect.fn("environment.voice.cloudModels")(function* (args) {
           yield* guard(args.endpoint.name);
+
           return { models: yield* cloud.models };
         }),
       )
@@ -129,7 +138,9 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         Effect.fn("environment.voice.transcribeCloud")(function* (args) {
           yield* guard(args.endpoint.name);
           const decoded = parseAudio(args.payload);
+
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
+
           const text = yield* cloud
             .transcribe(
               args.params.provider,
@@ -143,6 +154,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
                 SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
               }),
             );
+
           return { text };
         }),
       )
@@ -150,6 +162,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "status",
         Effect.fn("environment.voice.status")(function* (args) {
           yield* guard(args.endpoint.name);
+
           return yield* speech.status.pipe(mapSpeechError);
         }),
       )
@@ -164,6 +177,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "models",
         Effect.fn("environment.voice.models")(function* (args) {
           yield* guard(args.endpoint.name);
+
           return yield* speech
             .models(args.query.benchmarks === "1")
             .pipe(mapSpeechError, Effect.flatMap(withoutHostPaths));
@@ -173,6 +187,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "downloadModel",
         Effect.fn("environment.voice.downloadModel")(function* (args) {
           yield* guard(args.endpoint.name, AuthSettingsWriteScope);
+
           return yield* speech
             .downloadModel(args.payload.modelId)
             .pipe(mapSpeechError, Effect.flatMap(withoutHostPaths));
@@ -182,6 +197,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "selectModel",
         Effect.fn("environment.voice.selectModel")(function* (args) {
           yield* guard(args.endpoint.name, AuthSettingsWriteScope);
+
           return yield* speech
             .selectModel(args.payload.modelId)
             .pipe(mapSpeechError, Effect.flatMap(withoutHostPaths));
@@ -191,6 +207,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "cancelModelDownload",
         Effect.fn("environment.voice.cancelModelDownload")(function* (args) {
           yield* guard(args.endpoint.name, AuthSettingsWriteScope);
+
           return yield* speech
             .cancelDownload(args.payload.modelId)
             .pipe(mapSpeechError, Effect.flatMap(withoutHostPaths));
@@ -200,6 +217,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "removeModel",
         Effect.fn("environment.voice.removeModel")(function* (args) {
           yield* guard(args.endpoint.name, AuthSettingsWriteScope);
+
           return yield* speech
             .removeModel(args.payload.modelId)
             .pipe(mapSpeechError, Effect.flatMap(withoutHostPaths));
@@ -211,6 +229,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           yield* guard(args.endpoint.name, AuthSettingsWriteScope);
           // The request names a path on this machine and the result reveals what is there.
           yield* requireEnvironmentScope(AuthFilesystemReadScope);
+
           return yield* speech.linkModels(args.payload.path).pipe(mapSpeechError);
         }),
       )
@@ -218,6 +237,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "updateAcceleration",
         Effect.fn("environment.voice.updateAcceleration")(function* (args) {
           yield* guard(args.endpoint.name, AuthSettingsWriteScope);
+
           return yield* speech.updateAcceleration(args.payload.acceleration).pipe(mapSpeechError);
         }),
       )
@@ -225,6 +245,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "updateModelUnloadTimeout",
         Effect.fn("environment.voice.updateModelUnloadTimeout")(function* (args) {
           yield* guard(args.endpoint.name, AuthSettingsWriteScope);
+
           return yield* speech.updateModelUnloadTimeout(args.payload.timeout).pipe(mapSpeechError);
         }),
       )
@@ -233,10 +254,13 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         Effect.fn("environment.voice.transcribe")(function* (args) {
           yield* guard(args.endpoint.name);
           const decoded = parseAudio(args.payload);
+
           if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
+
           const text = yield* speech
             .transcribe(decoded.value.pcm, decoded.value.options)
             .pipe(mapSpeechError);
+
           return { text };
         }),
       )
@@ -244,6 +268,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "postProcess",
         Effect.fn("environment.voice.postProcess")(function* (args) {
           yield* guard(args.endpoint.name);
+
           return yield* postProcessing
             .process(args.payload)
             .pipe(

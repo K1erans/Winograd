@@ -45,9 +45,12 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
           ),
         }),
       );
+
       return;
     }
+
     const platform = bridge.getClientPlatform();
+
     if (!openLocalWorkspace.ready || !isActivationPlatform(platform)) {
       toastManager.add(
         stackedThreadToast({
@@ -56,11 +59,14 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
           description: gt("Try again when it connects."),
         }),
       );
+
       return;
     }
+
     // One at a time, so the last folder is the one left open.
     for (const folder of folders) {
       const workspaceRoot = resolveDroppedFolderPath(folder, bridge.getPathForFile);
+
       const response =
         workspaceRoot === null
           ? null
@@ -71,6 +77,7 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
               workspaceRoot,
               platform,
             });
+
       if (response?.ok) continue;
       toastManager.add(
         stackedThreadToast({
@@ -84,10 +91,13 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
 
   const onDragOver = (event: DragEvent) => {
     if (!isFileDrag(event)) return;
+
     if (event.defaultPrevented) {
       setActive(false);
+
       return;
     }
+
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
     setActive(true);
@@ -100,7 +110,12 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
       onDragOver={onDragOver}
       onDragLeave={(event) => {
         if (!isFileDrag(event)) return;
-        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+
+        if (
+          event.relatedTarget instanceof Node &&
+          event.currentTarget.contains(event.relatedTarget)
+        )
+          return;
         setActive(false);
       }}
       onDrop={(event) => {
@@ -109,7 +124,9 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
         event.preventDefault();
         setActive(false);
         const { files, folders } = splitTransferredFiles(event.dataTransfer);
+
         if (folders.length > 0) void addFolders(folders);
+
         if (files.length > 0 && !claimedByRow) {
           toastManager.add(
             stackedThreadToast({

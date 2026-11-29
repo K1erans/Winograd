@@ -22,6 +22,7 @@ const idle = (
   runId: RunId | null,
   runStatus: ThreadActivitySnapshot["runStatus"],
 ): ThreadActivitySnapshot => ({ status: "idle", requestId: null, runId, runStatus });
+
 const busy = (
   status: Exclude<ThreadActivitySnapshot["status"], "idle"> = "working",
   runId: RunId | null = secondRun,
@@ -32,11 +33,14 @@ const busy = (
 function speak(snapshots: ReadonlyArray<ThreadActivitySnapshot>) {
   let memory: ThreadAnnouncementMemory | null = null;
   const spoken: string[] = [];
+
   for (const snapshot of snapshots) {
     const result = nextThreadAnnouncement(memory, snapshot);
     memory = result.memory;
+
     if (result.announcement !== null) spoken.push(result.announcement);
   }
+
   return spoken;
 }
 
@@ -127,6 +131,7 @@ describe("nextThreadAnnouncement", () => {
 
   it("says how the turn ended when a queued message was cancelled before it started", () => {
     const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+
     const run = (id: RunId, ordinal: number, status: OrchestrationV2Run["status"]) =>
       ({
         id,
@@ -145,11 +150,14 @@ describe("nextThreadAnnouncement", () => {
         checkpointId: null,
         contextHandoffId: null,
       }) satisfies OrchestrationV2Run;
+
     const cancelledRun = RunId.make("run-3");
+
     const ended = announcedRun({ runId: cancelledRun, status: "cancelled", startedAt: null }, [
       run(secondRun, 1, "completed"),
       run(cancelledRun, 2, "cancelled"),
     ]);
+
     expect(speak([busy(), idle(ended?.runId ?? null, ended?.status ?? null)])).toEqual(["Done"]);
   });
 

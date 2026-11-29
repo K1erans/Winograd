@@ -11,8 +11,10 @@ import IconRobot from "@tabler/icons-react-native/IconRobot";
 import { SymbolView as ExpoSymbolView } from "expo-symbols";
 import { withUniwind } from "uniwind";
 import type { AppSymbolViewProps } from "./AppSymbol.android";
+import { Predicate } from "effect";
 
 export type { SFSymbol } from "expo-symbols";
+
 export type { AppSymbolName, AppSymbolViewProps } from "./AppSymbol.android";
 
 const CUSTOM_ICONS = {
@@ -29,8 +31,10 @@ const CUSTOM_ICONS = {
 };
 
 function AppSymbolView(props: AppSymbolViewProps) {
-  const name = typeof props.name === "string" ? props.name : props.name.ios;
+  const name = Predicate.isString(props.name) ? props.name : props.name.ios;
+  // SAFETY: a name with no custom icon reads `undefined`, which the check below handles.
   const CustomIcon = CUSTOM_ICONS[name as keyof typeof CUSTOM_ICONS];
+
   if (CustomIcon) {
     return (
       <CustomIcon
@@ -44,6 +48,8 @@ function AppSymbolView(props: AppSymbolViewProps) {
     );
   }
 
+  // SAFETY: names without a custom icon are SF Symbol names; AppSymbolName lists them as keys of
+  // the Android icon map, which also holds the custom names handled above.
   return <ExpoSymbolView {...props} name={name as SFSymbol} />;
 }
 

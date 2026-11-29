@@ -33,11 +33,13 @@ const nativeInstalls = (dataset: string) =>
     `| extend event_id = tostring(a['cache.event_id']), task = tostring(a['task.name']), source = tostring(a['cache.source']), saved_ms = tolong(a['cache.saved_ms']), host = tostring(['attributes.host.name']), developer = tostring(a['developer.id'])`,
     `| summarize arg_max(_time, task, source, saved_ms, host, developer) by event_id`,
   ].join("\n");
+
 const nativeCounts =
   "local = countif(source == 'local'), remote = countif(source == 'remote'), built = countif(source == 'executed'), failed = countif(source == 'failed')";
 
 export const Observability = Effect.gen(function* () {
   const name = yield* cacheName;
+
   const traces = yield* Axiom.Dataset("CacheTraces", {
     name: `${name}-traces`,
     kind: "otel:traces:v1",
@@ -45,12 +47,14 @@ export const Observability = Effect.gen(function* () {
     retentionDays: 30,
     useRetentionPeriod: true,
   });
+
   const token = yield* Axiom.ApiToken("CacheIngestToken", {
     name: `${name}-otel-ingest`,
     datasetCapabilities: Output.map(traces.name, (dataset) => ({
       [dataset]: { ingest: ["create" as const] },
     })),
   });
+
   const charts = [
     {
       id: "total",
@@ -251,6 +255,7 @@ export const Observability = Effect.gen(function* () {
         `['${dataset}']\n| where name == 'NativeClients.handle' and tostring(['attributes.custom']['native.operation']) == 'download'\n| extend result = tostring(['attributes.custom']['native.result'])\n| summarize hits = countif(result == 'hit'), misses = countif(result == 'miss') by bin_auto(_time)`,
     },
   ] as const;
+
   for (const chart of charts) {
     yield* Axiom.View(`CacheSavings-${chart.id}`, {
       name: `${name}-${chart.id}-savings`,
@@ -259,6 +264,7 @@ export const Observability = Effect.gen(function* () {
       aplQuery: Output.map(traces.name, chart.query),
     });
   }
+
   const dashboard = yield* Axiom.Dashboard("CacheSavingsDashboard", {
     dashboard: {
       name: "⚡ Task Cache · Time Back",
@@ -275,6 +281,7 @@ export const Observability = Effect.gen(function* () {
           name: chart.name,
           query: { apl: Output.map(traces.name, chart.query) },
         };
+
         switch (chart.type) {
           case "Statistic":
             return { ...common, type: "Statistic" as const };
@@ -300,5 +307,6 @@ export const Observability = Effect.gen(function* () {
       layout: charts.map(({ id, x, y, w, h }) => ({ i: id, x, y, w, h })),
     },
   });
+
   return { traces, token, dashboard };
 });

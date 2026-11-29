@@ -59,6 +59,7 @@ export interface ThreadVisitTrackerOptions {
 export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
   const family = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
+
     return Atom.make((get) => {
       const registry = get.registry;
       // Showing the thread is the open, whether or not its shell has arrived;
@@ -77,11 +78,13 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       let active = true;
       let lastDispatchAt = 0;
       let timer: ReturnType<typeof setTimeout> | undefined;
+
       const clearTimer = () => {
         if (timer === undefined) return;
         clearTimeout(timer);
         timer = undefined;
       };
+
       get.addFinalizer(() => {
         active = false;
         clearTimer();
@@ -89,7 +92,9 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
 
       const accept = (visitedAt: string) => {
         const visitedAtMs = Date.parse(visitedAt);
+
         if (Number.isNaN(visitedAtMs)) return;
+
         if (lastAcceptedUpdatedAt === null || visitedAtMs > Date.parse(lastAcceptedUpdatedAt))
           lastAcceptedUpdatedAt = visitedAt;
       };
@@ -105,26 +110,29 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           options.visit,
           {
             environmentId: shell.environmentId,
-            input: {
-              threadId: shell.id,
-              visitedAt,
-              ...(opened ? { opened: true } : {}),
-            },
+            input: opened
+              ? { threadId: shell.id, visitedAt, opened: true }
+              : { threadId: shell.id, visitedAt },
           },
           { reportFailure: false },
         ).then((result) => {
           if (!active) return;
+
           if (!AsyncResult.isFailure(result)) {
             accept(visitedAt);
+
             return;
           }
+
           // Keep acceptance across a subsequent mark-unread, even if the ack was lost.
           if (
             lastAcceptedUpdatedAt !== null &&
             Date.parse(lastAcceptedUpdatedAt) >= Date.parse(visitedAt)
           )
             return;
+
           if (lastDispatchedUpdatedAt !== visitedAt) return;
+
           if (opened) openPending = true;
           retryPending = true;
           onShell(registry.get(options.threadShellAtom(ref)));
@@ -133,20 +141,27 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
 
       const onShell = (shell: VisitedShell | null) => {
         clearTimer();
+
         if (shell === null) return;
+
         if (options.viewingAtom && !registry.get(options.viewingAtom)) return;
 
         const shellUpdatedAtMs = Date.parse(shell.updatedAt);
+
         if (Number.isNaN(shellUpdatedAtMs)) return;
         const wokeAtMs = shell.wokeAt ? Date.parse(shell.wokeAt) : NaN;
         const wakeIsLatest = wokeAtMs > shellUpdatedAtMs;
         const visitedAt = wakeIsLatest && shell.wokeAt ? shell.wokeAt : shell.updatedAt;
         const updatedAtMs = wakeIsLatest ? wokeAtMs : shellUpdatedAtMs;
+
         if (shell.lastVisitedAt === undefined) {
           options.markLocalVisit?.(ref, visitedAt);
+
           return;
         }
+
         if (shell.lastVisitedAt) accept(shell.lastVisitedAt);
+
         if (
           retryPending &&
           lastAcceptedUpdatedAt !== null &&
@@ -156,30 +171,39 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           retryPending = false;
           openPending = false;
         }
+
         // A rejected visit waits for a new session, even if streaming changes the shell.
         if (retryPending && registry.get(sessionGenerationAtom) === lastDispatchGeneration) return;
         const elapsed = Date.now() - lastDispatchAt;
+
         if (retryPending && elapsed < VISIT_DISPATCH_THROTTLE_MS) {
           timer = setTimeout(
             () => onShell(registry.get(options.threadShellAtom(ref))),
             VISIT_DISPATCH_THROTTLE_MS - elapsed,
           );
+
           return;
         }
+
         // The open rides on the first visit the server hears, however late
         // the shell arrives, so it still counts toward search ranking.
         if (openPending) {
           openPending = false;
           dispatch(shell, visitedAt, true);
+
           return;
         }
+
         const lastVisitedAtMs = shell.lastVisitedAt ? Date.parse(shell.lastVisitedAt) : NaN;
+
         if (!Number.isNaN(lastVisitedAtMs) && lastVisitedAtMs >= updatedAtMs) {
           // Already seen, so a later mark-unread stays sticky even when no open was sent.
           if (lastDispatchedUpdatedAt === null || Date.parse(lastDispatchedUpdatedAt) < updatedAtMs)
             lastDispatchedUpdatedAt = visitedAt;
+
           return;
         }
+
         if (
           !retryPending &&
           lastDispatchedUpdatedAt !== null &&
@@ -190,13 +214,17 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         const completedAtMs = shell.latestRun?.completedAt
           ? Date.parse(shell.latestRun.completedAt)
           : NaN;
+
         const hasUnseenCompletion =
           !Number.isNaN(completedAtMs) &&
           (Number.isNaN(lastVisitedAtMs) || completedAtMs > lastVisitedAtMs);
+
         if (hasUnseenCompletion || wakeIsLatest || elapsed >= VISIT_DISPATCH_THROTTLE_MS) {
           dispatch(shell, visitedAt, false);
+
           return;
         }
+
         timer = setTimeout(
           () => dispatch(shell, visitedAt, false),
           VISIT_DISPATCH_THROTTLE_MS - elapsed,
@@ -209,11 +237,13 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       get.subscribe(sessionGenerationAtom, () =>
         onShell(registry.get(options.threadShellAtom(ref))),
       );
+
       if (options.viewingAtom)
         get.subscribe(options.viewingAtom, () =>
           onShell(registry.get(options.threadShellAtom(ref))),
         );
     }).pipe(Atom.withLabel(`thread-visit-tracker:${key}`));
   });
+
   return (ref: ScopedThreadRef | null) => (ref === null ? IDLE_TRACKER : family(threadKey(ref)));
 }

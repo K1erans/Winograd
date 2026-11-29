@@ -75,16 +75,19 @@ export function withKnownPullRequestSummary<
           appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
           appAtomRegistry.get(pullRequestSnapshotsAtom).values(),
         );
+
   return initialSummary === undefined ? params : { ...params, initialSummary };
 }
 
 export function useThreadPr(thread: EnvironmentThreadShell): ThreadPrPresentation | null {
   const demand = use(ThreadPrDemandContext);
   const resolve = useMessages();
+
   const supportsLinks = useAtomValue(
     serverEnvironment.configValueAtom(thread.environmentId),
     (config) => config !== null,
   );
+
   const { linkedPresentation, pullRequestRef } = useMemo(
     () =>
       resolveThreadPrSource(
@@ -104,11 +107,14 @@ export function useThreadPr(thread: EnvironmentThreadShell): ThreadPrPresentatio
       resolve,
     ],
   );
+
   const key = pullRequestRef === null ? null : snapshotKey(thread.environmentId, pullRequestRef);
+
   // Select this row's entry so answers for other pull requests do not re-render it.
   const snapshot = useAtomValue(pullRequestSnapshotsAtom, (current) =>
     key === null ? undefined : current.get(key),
   );
+
   const pullRequestSummary = useEnvironmentQuery(
     pullRequestRef === null || !demand
       ? null
@@ -121,7 +127,9 @@ export function useThreadPr(thread: EnvironmentThreadShell): ThreadPrPresentatio
           },
         }),
   );
+
   const summary = pullRequestRef === null ? undefined : (pullRequestSummary.data ?? snapshot);
+
   // Rows pass `pr` into callbacks; a fresh object per render would invalidate them.
   const summaryPresentation =
     summary === undefined
@@ -135,5 +143,6 @@ export function useThreadPr(thread: EnvironmentThreadShell): ThreadPrPresentatio
           },
           resolve,
         );
+
   return linkedPresentation ?? summaryPresentation;
 }

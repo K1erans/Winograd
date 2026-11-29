@@ -26,9 +26,11 @@ export function setThreadComposerError(
 export function clearThreadComposerError(threadKey: string, messageId?: string): void {
   const current = appAtomRegistry.get(threadComposerErrorsAtom);
   const error = current[threadKey];
+
   if (!error || (messageId !== undefined && error.messageId !== messageId)) {
     return;
   }
+
   const next = { ...current };
   delete next[threadKey];
   appAtomRegistry.set(threadComposerErrorsAtom, next);
@@ -38,12 +40,16 @@ export function clearThreadComposerErrorsForEnvironment(environmentId: string): 
   const current = appAtomRegistry.get(threadComposerErrorsAtom);
   const prefix = `${environmentId}:`;
   const keys = Object.keys(current).filter((key) => key.startsWith(prefix));
+
   if (keys.length === 0) {
     return;
   }
+
   const next = { ...current };
+
   for (const key of keys) {
     delete next[key];
   }
+
   appAtomRegistry.set(threadComposerErrorsAtom, next);
 }

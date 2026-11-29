@@ -22,6 +22,7 @@ describe("resolveUserMessageGrouping", () => {
       groupedWithPrevious: false,
       groupedWithNext: true,
     });
+
     for (const boundary of [
       undefined,
       { ...own, role: "assistant" },
@@ -76,6 +77,7 @@ describe("resolveUserMessageFileCards", () => {
     mimeType: "application/pdf",
     sizeBytes: 1024,
   };
+
   const record = {
     ...file,
     version: 1 as const,
@@ -84,6 +86,7 @@ describe("resolveUserMessageFileCards", () => {
     label: file.name,
     attachmentId: file.id,
   };
+
   const context = { version: 1 as const, records: [record] };
   const reference = "[report.pdf](t3-context://v1/file/report)";
 
@@ -91,6 +94,7 @@ describe("resolveUserMessageFileCards", () => {
     for (const text of ["", " \n", reference]) {
       expect(resolveUserMessageFileCards({ text, attachments: [file], context })).toEqual([file]);
     }
+
     expect(
       resolveUserMessageFileCards({
         text: `${reference}\n${reference}`,
@@ -108,6 +112,7 @@ describe("resolveUserMessageFileCards", () => {
     ]) {
       expect(resolveUserMessageFileCards({ text, attachments: [file], context })).toBeNull();
     }
+
     expect(resolveUserMessageFileCards({ text: reference, attachments: [file] })).toBeNull();
     expect(
       resolveUserMessageFileCards({
@@ -145,7 +150,9 @@ describe("resolveUserMessageFileCards", () => {
       { ...file, name: "voice.mp3", mimeType: "audio/mpeg" },
       { ...file, type: "future" },
     ];
+
     expect(resolveUserMessageFileCards({ text: "", attachments: [] })).toBeNull();
+
     for (const attachment of media) {
       expect(resolveUserMessageFileCards({ text: "", attachments: [attachment] })).toBeNull();
       expect(resolveUserMessageFileCards({ text: "", attachments: [file, attachment] })).toBeNull();
@@ -210,6 +217,7 @@ describe("resolveUserMessagePresentation", () => {
         text,
       }),
     ).toMatchObject({ attribution: "t3code" });
+
     for (const creationSource of ["mcp", "provider"] as const) {
       expect(
         resolveUserMessagePresentation({ role: "user", createdBy: "agent", creationSource, text }),

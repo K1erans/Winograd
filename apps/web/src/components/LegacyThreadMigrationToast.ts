@@ -30,6 +30,7 @@ export function startLegacyThreadMigrationToast(): () => void {
           ),
           timeout: 0,
         });
+
         return;
       }
 
@@ -43,6 +44,7 @@ export function startLegacyThreadMigrationToast(): () => void {
 
   return () => {
     unsubscribe();
+
     if (toastId !== null) toastManager.close(toastId);
   };
 }

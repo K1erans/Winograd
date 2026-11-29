@@ -6,6 +6,8 @@ import type {
 } from "@t3tools/contracts";
 
 import type { UsageRecord, UsageSpeed } from "@t3tools/provider-core/server/usage";
+import { Predicate } from "effect";
+import type * as Schema from "effect/Schema";
 
 export interface TokenRates {
   readonly inputCostPerToken: number;
@@ -42,6 +44,7 @@ export function createOverrideRateTable(
     Object.entries(overrides).map(([model, prices]) => {
       const cacheCreationCostPerToken =
         (prices.cacheWriteCostPerMillionTokens ?? prices.inputCostPerMillionTokens) / 1_000_000;
+
       return [
         model.trim(),
         {
@@ -60,10 +63,16 @@ export function createOverrideRateTable(
   );
 }
 
-type LiteLlmEntry = Readonly<Record<string, unknown>>;
+type LiteLlmEntry = Schema.JsonObject;
 
-function finiteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
+const isJsonContainer = (value: Schema.Json): value is Schema.JsonObject | Schema.JsonArray =>
+  Predicate.isObjectOrArray(value);
+
+const isJsonObject = (value: Schema.Json | undefined): value is Schema.JsonObject =>
+  Predicate.isObjectOrArray(value) && !Array.isArray(value);
+
+function finiteNumber(value: Schema.Json | undefined): number | null {
+  return Predicate.isNumber(value) && Number.isFinite(value) ? value : null;
 }
 
 // Missing cache rates fall back to input pricing, and a missing 1-hour write rate to the 5-minute one.
@@ -75,7 +84,9 @@ function readTokenRates(
 ): TokenRates | null {
   const input = finiteNumber(entry[`input_cost_per_token${suffix}`]);
   const output = finiteNumber(entry[`output_cost_per_token${suffix}`]) ?? outputFallback ?? null;
+
   if (input === null || output === null) return null;
+
   const cacheRate = (
     name: string,
     field: "cacheReadCostPerToken" | "cacheCreationCostPerToken" | "cacheCreation1hCostPerToken",
@@ -85,10 +96,12 @@ function readTokenRates(
     (standard !== undefined && standard.inputCostPerToken > 0
       ? (standard[field] / standard.inputCostPerToken) * input
       : fallback);
+
   const cacheCreationCostPerToken = cacheRate(
     "cache_creation_input_token_cost",
     "cacheCreationCostPerToken",
   );
+
   return {
     inputCostPerToken: input,
     outputCostPerToken: output,
@@ -114,13 +127,17 @@ function scaleTokenRates(rates: TokenRates, multiple: number): TokenRates {
 
 function fastMultiplier(entry: LiteLlmEntry): number | null {
   const specific = entry["provider_specific_entry"];
-  if (typeof specific !== "object" || specific === null) return null;
-  const fast = finiteNumber((specific as Record<string, unknown>)["fast"]);
+
+  // An array has no `fast` key either, so it reads as no multiplier.
+  if (!isJsonObject(specific)) return null;
+  const fast = finiteNumber(specific["fast"]);
+
   return fast !== null && fast > 0 ? fast : null;
 }
 
 function readSpeedRates(entry: LiteLlmEntry, standard: TokenRates, suffix = ""): SpeedRates {
   const multiple = fastMultiplier(entry);
+
   return {
     ...standard,
     fast:
@@ -137,14 +154,18 @@ const CONTEXT_TIER_INPUT_KEY =
 // Fields a tier omits fall back to base rates, so a priority-only tier still prices standard requests at base.
 function readContextTiers(entry: LiteLlmEntry, base: TokenRates): ContextTier[] {
   const thresholds = new Set<string>();
+
   for (const key of Object.keys(entry)) {
     const match = CONTEXT_TIER_INPUT_KEY.exec(key);
+
     if (match !== null) thresholds.add(match[1]!);
   }
+
   return [...thresholds]
     .map((threshold) => {
       const suffix = `_above_${threshold}k_tokens`;
       const standard = readTokenRates(entry, suffix, base, base.outputCostPerToken) ?? base;
+
       return {
         thresholdTokens: Number(threshold) * 1_000,
         rate: readSpeedRates(entry, standard, suffix),
@@ -165,17 +186,20 @@ const FIRST_PARTY_PROVIDERS = new Set([
 ]);
 
 /** Drops models missing input or output rates to avoid understating cost. */
-export function parseRateTable(document: unknown): RateTable {
+export function parseRateTable(document: Schema.Json): RateTable {
   const table = new Map<string, ModelRate>();
-  if (typeof document !== "object" || document === null) return table;
 
-  for (const [name, raw] of Object.entries(document as Record<string, unknown>)) {
-    if (typeof raw !== "object" || raw === null) continue;
-    const entry = raw as LiteLlmEntry;
+  if (!isJsonContainer(document)) return table;
+
+  for (const [name, entry] of Object.entries<Schema.Json>(document)) {
+    // An array entry has no rate keys, so it is skipped like an entry missing its rates.
+    if (!isJsonObject(entry)) continue;
     const standard = readTokenRates(entry, "");
+
     if (standard === null) continue;
 
     const key = normalizeRateKey(name);
+
     if (key.length === 0) continue;
     table.set(key, {
       ...readSpeedRates(entry, standard),
@@ -184,18 +208,22 @@ export function parseRateTable(document: unknown): RateTable {
   }
 
   const aliasCandidates = new Map<string, { rate: ModelRate | null; firstParty: boolean }>();
+
   for (const [key, rate] of table) {
     const slash = key.indexOf("/");
     const alias = slash === -1 ? bedrockBaseModelName(key) : bareModelName(key);
+
     if (alias.length === 0 || alias === key || table.has(alias)) continue;
     const firstParty = slash !== -1 && FIRST_PARTY_PROVIDERS.has(key.slice(0, slash));
     const held = aliasCandidates.get(alias);
+
     if (held === undefined || (firstParty && !held.firstParty)) {
       aliasCandidates.set(alias, { rate, firstParty });
     } else if (held.rate !== null && firstParty === held.firstParty) {
       aliasCandidates.set(alias, { rate: mergeAliasRate(held.rate, rate), firstParty });
     }
   }
+
   for (const [alias, { rate }] of aliasCandidates) {
     if (rate !== null) table.set(alias, rate);
   }
@@ -205,6 +233,7 @@ export function parseRateTable(document: unknown): RateTable {
 
 function sameTokenRates(a: TokenRates | null, b: TokenRates | null): boolean {
   if (a === null || b === null) return a === b;
+
   return (
     a.inputCostPerToken === b.inputCostPerToken &&
     a.outputCostPerToken === b.outputCostPerToken &&
@@ -218,6 +247,7 @@ function sameTokenRates(a: TokenRates | null, b: TokenRates | null): boolean {
 function mergeSpeedRates(a: SpeedRates, b: SpeedRates): SpeedRates | null {
   const fast = a.fast ?? b.fast;
   const ultrafast = a.ultrafast ?? b.ultrafast;
+
   if (
     !sameTokenRates(a, b) ||
     !sameTokenRates(fast, b.fast ?? fast) ||
@@ -225,6 +255,7 @@ function mergeSpeedRates(a: SpeedRates, b: SpeedRates): SpeedRates | null {
   ) {
     return null;
   }
+
   return { ...a, fast, ultrafast };
 }
 
@@ -233,21 +264,27 @@ function mergeContextTiers(
   b: readonly ContextTier[],
 ): readonly ContextTier[] | null {
   if (a.length === 0) return b;
+
   if (b.length === 0) return a;
+
   if (a.length !== b.length) return null;
   const merged: ContextTier[] = [];
+
   for (const [index, tier] of a.entries()) {
     const other = b[index]!;
     const rate = mergeSpeedRates(tier.rate, other.rate);
+
     if (tier.thresholdTokens !== other.thresholdTokens || rate === null) return null;
     merged.push({ thresholdTokens: tier.thresholdTokens, rate });
   }
+
   return merged;
 }
 
 function mergeAliasRate(a: ModelRate, b: ModelRate): ModelRate | null {
   const speeds = mergeSpeedRates(a, b);
   const contextTiers = mergeContextTiers(a.contextTiers, b.contextTiers);
+
   return speeds === null || contextTiers === null ? null : { ...speeds, contextTiers };
 }
 
@@ -265,7 +302,9 @@ function ratesAt(
   // Tiers apply per request; a multi-call turn sums its calls, so compare the average.
   const prompt = promptTokens(totals) / Math.max(1, modelCalls ?? 1);
   const tier = rate.contextTiers.find((tier) => prompt > tier.thresholdTokens)?.rate;
+
   if (speed === "standard") return tier ?? rate;
+
   return tier?.[speed] ?? rate[speed] ?? tier ?? rate;
 }
 
@@ -275,6 +314,7 @@ function normalizeRateKey(model: string): string {
 
 function bareModelName(key: string): string {
   const slash = key.lastIndexOf("/");
+
   return slash === -1 ? key : key.slice(slash + 1);
 }
 
@@ -286,6 +326,7 @@ function bedrockBaseModelName(key: string): string {
 // Price Claude's bracketed context variants at the base tier, the only name the rate table knows.
 function stripVariantSuffix(key: string): string {
   const bracket = key.indexOf("[");
+
   return bracket === -1 ? key : key.slice(0, bracket);
 }
 
@@ -304,21 +345,26 @@ const resolvedRates = new WeakMap<RateTable, Map<string, ModelRate | null>>();
 
 export function lookupRate(table: RateTable, model: string): ModelRate | null {
   let resolved = resolvedRates.get(table);
+
   if (resolved === undefined) {
     resolved = new Map();
     resolvedRates.set(table, resolved);
   }
+
   let rate = resolved.get(model);
+
   if (rate === undefined) {
     rate = resolveRate(table, model);
     resolved.set(model, rate);
   }
+
   return rate;
 }
 
 /** A priceable model the table has no rate for; a newer table may list it. */
 export function isUnlistedModel(table: RateTable, model: string): boolean {
   const bareName = bareModelName(stripVariantSuffix(normalizeRateKey(model)));
+
   return (
     bareName.length > 0 && !UNPRICEABLE_MODELS.has(bareName) && lookupRate(table, model) === null
   );
@@ -327,7 +373,9 @@ export function isUnlistedModel(table: RateTable, model: string): boolean {
 function resolveRate(table: RateTable, model: string): ModelRate | null {
   const key = stripVariantSuffix(normalizeRateKey(model));
   const bareName = bareModelName(key);
+
   if (bareName.length === 0 || UNPRICEABLE_MODELS.has(bareName)) return null;
+
   return table.get(key) ?? null;
 }
 
@@ -344,6 +392,7 @@ export type PricedRecord = Pick<
 
 function recordRate(table: RateTable, record: PricedRecord): ModelRate | null {
   const rate = record.rateModel === undefined ? null : lookupRate(table, record.rateModel);
+
   return rate ?? lookupRate(table, record.model);
 }
 
@@ -357,6 +406,7 @@ export interface PricedUsage {
 function costByCategory(record: PricedRecord, rates: TokenRates): UsageCategoryCost {
   const { totals } = record;
   const oneHour = Math.min(record.cacheCreation1hTokens ?? 0, totals.cacheCreationTokens);
+
   return {
     input: totals.uncachedInputTokens * rates.inputCostPerToken,
     cacheRead: totals.cachedInputTokens * rates.cacheReadCostPerToken,
@@ -379,30 +429,38 @@ export function priceUsage(
 ): PricedUsage {
   const { model, totals, reportedCostUsd } = record;
   const override = overrides?.get(model.trim());
+
   const reported =
     override === undefined && reportedCostUsd !== null && Number.isFinite(reportedCostUsd)
       ? reportedCostUsd
       : null;
+
   const unsplit = (costUsd: number, costSource: UsageCostSource): PricedUsage => ({
     costUsd,
     costSource,
     categoryCostUsd: null,
     speedPremiumUsd: 0,
   });
+
   const rate = override ?? recordRate(table, record);
+
   if (rate === null) {
     return reported === null ? unsplit(0, "unpriced") : unsplit(reported, "providerReported");
   }
 
   const listCost = costByCategory(record, ratesAt(rate, record.speed, totals, record.modelCalls));
   const listCostUsd = sumCategories(listCost);
+
   if (reported !== null && listCostUsd <= 0) return unsplit(reported, "providerReported");
+
   const premiumUsd =
     record.speed === "standard"
       ? 0
       : listCostUsd -
         sumCategories(costByCategory(record, ratesAt(rate, "standard", totals, record.modelCalls)));
+
   const scale = reported === null ? 1 : reported / listCostUsd;
+
   return {
     costUsd: reported ?? listCostUsd,
     costSource: reported === null ? "modelPriced" : "providerReported",
@@ -422,7 +480,9 @@ export function cacheSavingsUsd(
   overrides?: RateTable,
 ): number {
   const rate = overrides?.get(record.model.trim()) ?? recordRate(table, record);
+
   if (rate === null) return 0;
   const rates = ratesAt(rate, record.speed, record.totals, record.modelCalls);
+
   return record.totals.cachedInputTokens * (rates.inputCostPerToken - rates.cacheReadCostPerToken);
 }

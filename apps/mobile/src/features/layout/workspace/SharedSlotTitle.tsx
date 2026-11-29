@@ -19,6 +19,7 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
   const messages = useMessages();
   const selectTab = useSelectWorkspaceTab();
   const { scale } = useAndroidControlSizing();
+
   return (
     <Menu
       actions={Object.entries(TITLES).map(([id, title]) => ({
@@ -28,6 +29,7 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
       }))}
       onPressAction={({ nativeEvent }) => {
         const id = nativeEvent.event;
+
         if (isSharedSlotTab(id) && id !== props.tab) selectTab(id);
       }}
     >

@@ -10,16 +10,24 @@ class HiddenIntersectionObserver {
   disconnect() {}
 }
 
-class VisibleIntersectionObserver {
+class VisibleIntersectionObserver implements IntersectionObserver {
+  readonly root = null;
+  readonly rootMargin = "0px";
+  readonly scrollMargin = "0px";
+  readonly thresholds = [0];
   constructor(private readonly callback: IntersectionObserverCallback) {}
   observe(target: Element) {
     this.callback(
+      // SAFETY: the player reads only `isIntersecting` (and `target`) from its entries.
       [{ target, isIntersecting: true } as IntersectionObserverEntry],
-      this as unknown as IntersectionObserver,
+      this,
     );
   }
   unobserve() {}
   disconnect() {}
+  takeRecords(): IntersectionObserverEntry[] {
+    return [];
+  }
 }
 
 function expectVideoSrc(screen: Screen, src: string) {
@@ -35,9 +43,11 @@ async function loadMetadata(screen: Screen) {
 describe("MediaVideoPlayer", () => {
   it("keeps a loaded paused video when only its URL is re-signed", async () => {
     using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
+
     await using screen = await render(
       <MediaVideoPlayer src="/asset/first/clip.mp4" label="clip" revision="file-1" />,
     );
+
     await loadMetadata(screen);
 
     await screen.rerender(
@@ -59,9 +69,11 @@ describe("MediaVideoPlayer", () => {
 
   it("keeps a loaded paused video while its URL is briefly unavailable", async () => {
     using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
+
     await using screen = await render(
       <MediaVideoPlayer src="/asset/first/clip.mp4" label="clip" revision="file-1" />,
     );
+
     await loadMetadata(screen);
 
     await screen.rerender(<MediaVideoPlayer src={null} label="clip" revision="mutation-2" />);
@@ -77,9 +89,12 @@ describe("MediaVideoPlayer", () => {
 
   it("keeps a playing video playing when the player rerenders", async () => {
     using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
+
     await using screen = await render(
       <MediaVideoPlayer src="/asset/clip.mp4" label="clip" className="w-40" />,
     );
+
+    // SAFETY: the "clip" label belongs to the player's <video> element.
     const video = screen.getByLabelText("clip").element() as HTMLVideoElement;
     using pause = vi.spyOn(video, "pause");
     await act(() => {

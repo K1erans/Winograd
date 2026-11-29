@@ -1,5 +1,5 @@
 import {
-  makeAggregateState,
+  createAggregateState,
   TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS,
 } from "./agentActivityAggregate.ts";
 import type {
@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import { isTerminalPhase } from "./agentActivityPayloads.ts";
 
 export { isExpiredAgentActivityState } from "./agentActivityPayloads.ts";
+
 import * as AgentActivityRows from "./AgentActivityRows.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as LiveActivities from "./LiveActivities.ts";
@@ -64,23 +65,26 @@ const make = Effect.gen(function* () {
     readonly nowMs: number;
   }) {
     const targets = yield* liveActivities.listTargets({ userId: input.deliveryUser.userId });
+
     // Only iOS targets with a running Live Activity read the aggregate, and few users have one,
     // so skip the per-user activity query otherwise.
     const liveActivityAggregate =
       input.deliveryUser.liveActivitiesEnabled &&
       targets.some((target) => target.platform !== "android" && target.activity_push_token)
-        ? makeAggregateState({
+        ? createAggregateState({
             activeStates: yield* rows.listForUser({ userId: input.deliveryUser.userId }),
             terminalState: input.state && isTerminalPhase(input.state) ? input.state : null,
             nowMs: input.nowMs,
           })
         : null;
+
     return yield* Effect.forEach(
       targets,
       Effect.fnUntraced(function* (target) {
         if (target.platform === "android") {
           return yield* fcmDeliveries.enqueue({ target, state: input.state });
         }
+
         return yield* apnsDeliveries.sendForTarget({
           target,
           aggregate: liveActivityAggregate,
@@ -100,6 +104,7 @@ const make = Effect.gen(function* () {
         "relay.mobile.device_id": input.deviceId,
         "relay.operation": "replayForLiveActivityRegistration",
       });
+
       const { activeStates, targets } = yield* Effect.all(
         {
           activeStates: rows.listForUser({ userId: input.userId }),
@@ -107,19 +112,25 @@ const make = Effect.gen(function* () {
         },
         { concurrency: 2 },
       );
+
       const target = targets.find((row) => row.device_id === input.deviceId) ?? null;
+
       if (target === null) {
         return null;
       }
+
       if (target.platform === "android") {
         return yield* fcmDeliveries.enqueue({ target, state: null, replay: true });
       }
+
       const now = yield* DateTime.now;
-      const aggregate = makeAggregateState({
+
+      const aggregate = createAggregateState({
         activeStates,
         terminalState: null,
         nowMs: now.epochMilliseconds,
       });
+
       return yield* apnsDeliveries.sendForTarget({
         target,
         aggregate,
@@ -130,22 +141,26 @@ const make = Effect.gen(function* () {
     // An idle card receives no more publishes to clear its expired finished rows.
     endIdleLiveActivities: Effect.gen(function* () {
       const now = yield* DateTime.now;
+
       const idleTargets = yield* liveActivities.listIdleArmedTargets({
         deliveredBefore: DateTime.formatIso(
           DateTime.subtract(now, { milliseconds: TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS }),
         ),
       });
+
       yield* Effect.annotateCurrentSpan({ "relay.live_activities.idle_count": idleTargets.length });
       yield* Effect.forEach(
         Object.entries(Arr.groupBy(idleTargets, (target) => target.user_id)),
         ([userId, candidates]) =>
           Effect.gen(function* () {
             const activeStates = yield* rows.listForUser({ userId });
-            const aggregate = makeAggregateState({
+
+            const aggregate = createAggregateState({
               activeStates,
               terminalState: null,
               nowMs: now.epochMilliseconds,
             });
+
             if (aggregate !== null) return;
             const targets = yield* liveActivities.listTargets({ userId });
             const idleDeviceIds = new Set(candidates.map((target) => target.device_id));
@@ -186,6 +201,7 @@ const make = Effect.gen(function* () {
         "relay.thread_id": input.threadId,
         "relay.agent_activity.phase": input.state?.phase ?? "deleted",
       });
+
       if (input.state) {
         // Retain terminal rows until cron pruning so completed threads remain visible alongside active ones.
         yield* rows.upsert({
@@ -204,7 +220,9 @@ const make = Effect.gen(function* () {
         environmentId: input.environmentId,
         environmentPublicKey: input.environmentPublicKey,
       });
+
       const now = yield* DateTime.now;
+
       const deliveriesByUser = yield* Effect.forEach(
         deliveryUsers,
         (deliveryUser) =>
@@ -215,7 +233,9 @@ const make = Effect.gen(function* () {
           }),
         { concurrency: 4 },
       );
+
       const deliveries = deliveriesByUser.flat();
+
       return {
         ok: true,
         deliveries: deliveries.filter(

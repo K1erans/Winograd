@@ -70,6 +70,7 @@ function makeDesktopContentSecurityPolicy(input: DesktopProtocolRegistrationInpu
   const clerkOrigin = input.clerkFrontendApiHostname
     ? `https://${input.clerkFrontendApiHostname}`
     : undefined;
+
   const scriptSources = [
     "'self'",
     "'unsafe-inline'",
@@ -100,6 +101,7 @@ function makeDesktopContentSecurityPolicy(input: DesktopProtocolRegistrationInpu
 function withContentSecurityPolicy(response: Response, policy: string): Response {
   const headers = new Headers(response.headers);
   headers.set("Content-Security-Policy", policy);
+
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -157,12 +159,17 @@ const fetchWithTransientRetry = (url: string, init: RequestInit) =>
     Effect.retry({ schedule: Schedule.exponential("50 millis", 3), times: 2 }),
   );
 
+interface StreamingRequestInit extends RequestInit {
+  duplex?: "half";
+}
+
 const proxyRequest = Effect.fn("desktop.protocol.proxyRequest")(function* (
   request: Request,
   targetOrigin: URL,
   contentSecurityPolicy: string,
 ) {
   const requestUrl = new URL(request.url);
+
   if (requestUrl.host !== DESKTOP_HOST) {
     return new Response(null, { status: 404 });
   }
@@ -173,6 +180,7 @@ const proxyRequest = Effect.fn("desktop.protocol.proxyRequest")(function* (
   targetUrl.search = requestUrl.search;
   const headers = new Headers(request.headers);
   const headersToRemove: string[] = [];
+
   for (const name of headers.keys()) {
     if (
       name === "host" ||
@@ -187,21 +195,26 @@ const proxyRequest = Effect.fn("desktop.protocol.proxyRequest")(function* (
       headersToRemove.push(name);
     }
   }
+
   for (const name of headersToRemove) {
     headers.delete(name);
   }
-  const init: RequestInit = {
+
+  const init: StreamingRequestInit = {
     method: request.method,
     headers,
   };
+
   if (request.method !== "GET" && request.method !== "HEAD") {
     init.body = request.body;
-    (init as RequestInit & { duplex: "half" }).duplex = "half";
+    init.duplex = "half";
   }
+
   const response =
     request.method === "GET" || request.method === "HEAD"
       ? yield* fetchWithTransientRetry(targetUrl.toString(), init)
       : yield* netFetch(targetUrl.toString(), init);
+
   return withContentSecurityPolicy(response, contentSecurityPolicy);
 });
 
@@ -212,28 +225,40 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const url = new URL(request.url);
+
   if (url.host !== DESKTOP_HOST) return new Response(null, { status: 404 });
+
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response(null, { status: 405 });
   }
+
   const pathname = Option.getOrNull(Option.liftThrowable(decodeURIComponent)(url.pathname));
+
   if (pathname === null || pathname.includes("\0")) return new Response(null, { status: 400 });
   const root = path.resolve(assetDirectory);
   const assetPath = path.resolve(root, `.${pathname}`);
+
   if (assetPath !== root && !assetPath.startsWith(root + path.sep)) {
     return new Response(null, { status: 404 });
   }
+
   const stat = yield* fileSystem.stat(assetPath).pipe(Effect.orElseSucceed(() => null));
   let filePath = assetPath;
+
   if (stat?.type !== "File") {
     const wantsHtml = request.headers.get("accept")?.includes("text/html") ?? false;
+
     if (path.extname(assetPath) !== "" && !wantsHtml) {
       return new Response(null, { status: 404 });
     }
+
     filePath = path.join(root, "index.html");
   }
+
   const contents = yield* fileSystem.readFile(filePath).pipe(Effect.orElseSucceed(() => null));
+
   if (contents === null) return new Response(null, { status: 404 });
+
   return new Response(request.method === "HEAD" ? null : new Uint8Array(contents), {
     headers: {
       "content-type": Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream"),
@@ -263,6 +288,7 @@ export const make = Effect.gen(function* () {
                   contentSecurityPolicy,
                 );
               }
+
               return runPromise(
                 proxyRequest(request, input.targetOrigin, contentSecurityPolicy).pipe(
                   Effect.catchTags({

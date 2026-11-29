@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
+import { Predicate } from "effect";
 
 export const SOURCE_CONTROL_HOST_SECRET_FIELDS: ReadonlyMap<
   string,
@@ -18,6 +19,7 @@ export const SOURCE_CONTROL_HOST_SECRET_FIELDS: ReadonlyMap<
 > = new Map(
   sourceControlDefinitions.definitions.flatMap((definition) => {
     const fields = definition.settings ? secretSettingsFields(definition.settings) : [];
+
     return fields.length > 0 ? [[definition.kind, fields] as const] : [];
   }),
 );
@@ -31,6 +33,7 @@ export interface SourceControlHostSecretSlot {
 /** The secret store entry for one slot; names stay stable across releases. */
 export function sourceControlHostSecretName(slot: SourceControlHostSecretSlot): string {
   const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
+
   return slot.serverHost === null
     ? `source-control-${encode(slot.kind)}-${encode(slot.field)}`
     : `source-control-${encode(slot.kind)}-${encode(slot.field)}-${encode(slot.serverHost.trim().toLowerCase())}`;
@@ -39,11 +42,14 @@ export function sourceControlHostSecretName(slot: SourceControlHostSecretSlot): 
 export function readSecretFieldValues(
   value: unknown,
 ): ReadonlyArray<readonly [serverHost: string | null, value: string]> {
-  if (typeof value === "string") return [[null, value]];
+  if (Predicate.isString(value)) return [[null, value]];
+
   if (isSecretReference(value)) return [];
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return [];
+
+  if (!Predicate.isObject(value)) return [];
+
   return Object.entries(value).flatMap(([serverHost, entry]) =>
-    typeof entry === "string" ? [[serverHost.trim().toLowerCase(), entry] as const] : [],
+    Predicate.isString(entry) ? [[serverHost.trim().toLowerCase(), entry] as const] : [],
   );
 }
 
@@ -51,25 +57,31 @@ export function writeSecretFieldValues(
   original: unknown,
   values: ReadonlyArray<readonly [serverHost: string | null, value: string]>,
 ): unknown {
-  if (typeof original === "string") return values[0]?.[1] ?? "";
+  if (Predicate.isString(original)) return values[0]?.[1] ?? "";
+
   if (isSecretReference(original)) return original;
-  const sources =
-    original !== null && typeof original === "object" && !Array.isArray(original)
-      ? Object.entries(original).flatMap(([serverHost, entry]) =>
-          isSecretReference(entry) ? [[serverHost.trim().toLowerCase(), entry] as const] : [],
-        )
-      : [];
+
+  const sources = Predicate.isObject(original)
+    ? Object.entries(original).flatMap(([serverHost, entry]) =>
+        isSecretReference(entry) ? [[serverHost.trim().toLowerCase(), entry] as const] : [],
+      )
+    : [];
+
   return Object.fromEntries([
     ...sources,
     ...values.map(([serverHost, value]) => [serverHost ?? "", value] as const),
   ]);
 }
 
-type SourceControlHostsSettings = Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+type SourceControlHostsSettings = ServerSettings["sourceControlHosts"];
 
-const hostSettingsSchemas = new Map(
+type HostSettingsSchema = NonNullable<
+  (typeof sourceControlDefinitions.definitions)[number]["settings"]
+>;
+
+const hostSettingsSchemas = new Map<string, HostSettingsSchema>(
   sourceControlDefinitions.definitions.flatMap((definition) =>
-    definition.settings ? [[definition.kind as string, definition.settings] as const] : [],
+    definition.settings ? [[definition.kind, definition.settings] as const] : [],
   ),
 );
 
@@ -91,8 +103,10 @@ export const resolveSourceControlHostSecrets = Effect.fn("SourceControlHost.reso
   ) {
     const schema = hostSettingsSchemas.get(kind);
     const fields = hosts[kind];
+
     if (schema === undefined || fields === undefined) return hosts;
     const resolved = yield* resolveSettingsSecrets(resolver, schema, fields);
+
     return resolved === fields ? hosts : { ...hosts, [kind]: resolved };
   },
 );
@@ -140,5 +154,6 @@ export const invalidateSettingsSecrets = Effect.fn("SettingsSecrets.invalidate")
     ]),
     Effect.orElseSucceed(() => undefined),
   );
+
   yield* resolver.invalidate(references);
 });

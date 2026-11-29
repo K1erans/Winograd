@@ -35,16 +35,20 @@ export function useConnectionController() {
   const messages = useMessages();
   const connectedEnvironments = useWorkspaceEnvironments();
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
+
   const connectPairingUrlMutation = useAtomCommand(connectPairingUrlAtom, {
     reportFailure: false,
   });
+
   const updateBearer = useAtomCommand(updateBearerConnection, { reportFailure: false });
   const registerEnvironment = useAtomCommand(environmentCatalog.register, "environment register");
   const removeEnvironmentMutation = useAtomCommand(environmentCatalog.remove, "environment remove");
+
   const setEnvironmentEnabledMutation = useAtomCommand(
     environmentCatalog.setEnabled,
     "environment toggle",
   );
+
   const refreshRelayEnvironments = useAtomCommand(
     relayEnvironmentDiscovery.refresh,
     "relay environment refresh",
@@ -54,6 +58,7 @@ export function useConnectionController() {
     () => relayManagedEnvironmentIds(connectedEnvironments),
     [connectedEnvironments],
   );
+
   const relayEnvironments = useMemo<ReadonlyArray<RelayEnvironmentView>>(
     () =>
       [...discovery.environments.values()].map((entry) => ({
@@ -65,16 +70,17 @@ export function useConnectionController() {
       })),
     [discovery.environments, messages],
   );
+
   const availableRelayEnvironments = useMemo(
     () => relayEnvironments.filter((entry) => !registeredIds.has(entry.environment.environmentId)),
     [registeredIds, relayEnvironments],
   );
 
   const connectPairingUrl = (pairingUrl: string, expectedEnvironmentId?: EnvironmentId) =>
-    connectPairingUrlMutation({
-      pairingUrl,
-      ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
-    });
+    connectPairingUrlMutation(
+      expectedEnvironmentId === undefined ? { pairingUrl } : { pairingUrl, expectedEnvironmentId },
+    );
+
   const connectRelayEnvironment = (environment: RelayClientEnvironmentRecord) =>
     registerEnvironment(
       new RelayConnectionRegistration({
@@ -84,10 +90,13 @@ export function useConnectionController() {
         }),
       }),
     );
+
   const removeEnvironment = (environmentId: EnvironmentId) =>
     removeEnvironmentMutation(environmentId);
+
   const setEnvironmentEnabled = (environmentId: EnvironmentId, enabled: boolean) =>
     setEnvironmentEnabledMutation({ environmentId, enabled });
+
   const updateEnvironment = (
     environmentId: EnvironmentId,
     updates: { readonly label: string; readonly displayUrl: string },

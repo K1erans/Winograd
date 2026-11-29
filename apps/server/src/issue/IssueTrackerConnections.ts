@@ -69,6 +69,7 @@ const make = Effect.gen(function* () {
     tracker: IssueTrackerKind,
   ): Effect.Effect<StandaloneIssueTrackerApi, IssueTrackerConnectionError> => {
     const found = registry.standalone.find((api) => api.kind === tracker);
+
     return found === undefined
       ? Effect.fail(
           new IssueTrackerConnectionError({
@@ -106,11 +107,14 @@ const make = Effect.gen(function* () {
     accountId: IssueTrackerAccountId | undefined,
   ) {
     if (accountId === undefined) return null;
+
     const saved = yield* bindings.listAccounts.pipe(
       Effect.mapError(secretFailure(tracker, "The saved accounts could not be read.")),
     );
+
     if (saved.some((account) => account.tracker === tracker && account.accountId === accountId))
       return accountId;
+
     return yield* new IssueTrackerConnectionError({
       tracker,
       reason: "failed",
@@ -125,16 +129,28 @@ const make = Effect.gen(function* () {
     credential: IssueTrackerCredential,
   ) =>
     api.probeCredential(credential).pipe(
-      Effect.map((probe): IssueTrackerConnection => ({
-        ...api.standalone,
-        ...accountFields(accountId),
-        connected: true,
-        account: probe.account,
-        detail: null,
-        ...(probe.workspace === undefined ? {} : { workspace: probe.workspace }),
-        scopes: probe.scopes,
-        fields: credential.fields,
-      })),
+      Effect.map((probe): IssueTrackerConnection =>
+        probe.workspace === undefined
+          ? {
+              ...api.standalone,
+              ...accountFields(accountId),
+              connected: true,
+              account: probe.account,
+              detail: null,
+              scopes: probe.scopes,
+              fields: credential.fields,
+            }
+          : {
+              ...api.standalone,
+              ...accountFields(accountId),
+              connected: true,
+              account: probe.account,
+              detail: null,
+              workspace: probe.workspace,
+              scopes: probe.scopes,
+              fields: credential.fields,
+            },
+      ),
       Effect.catch((error) =>
         Effect.succeed<IssueTrackerConnection>({
           ...api.standalone,
@@ -166,6 +182,7 @@ const make = Effect.gen(function* () {
         Effect.forEach(
           accounts.flatMap((account) => {
             const api = registry.standalone.find((tracker) => tracker.kind === account.tracker);
+
             return api === undefined ? [] : [{ api, accountId: account.accountId }];
           }),
           ({ api, accountId }) => current(api, accountId),
@@ -180,6 +197,7 @@ const make = Effect.gen(function* () {
   }).pipe(
     Effect.map(({ trackers, accounts, bindings: bound }) => {
       const all = [...bound];
+
       return {
         trackers,
         accounts,
@@ -202,6 +220,7 @@ const make = Effect.gen(function* () {
     yield* bindings
       .removeAccount({ tracker: api.kind, accountId })
       .pipe(Effect.mapError(secretFailure(api.kind, "The project bindings could not be cleared.")));
+
     return disconnected(api, accountId);
   });
 
@@ -212,21 +231,26 @@ const make = Effect.gen(function* () {
     credential: IssueTrackerCredential,
   ) {
     const wanted = decoder.decode(encodeIssueTrackerCredential(credential));
+
     const saved = yield* bindings.listAccounts.pipe(
       Effect.mapError(secretFailure(api.kind, "The saved accounts could not be read.")),
     );
+
     const others = [
       null,
       ...saved
         .filter((account) => account.tracker === api.kind)
         .map((account) => account.accountId),
     ].filter((other) => other !== accountId);
+
     for (const other of others) {
       const stored = yield* secrets
         .get(issueTrackerSecretName(api.kind, other))
         .pipe(Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")));
+
       if (Option.isSome(stored) && decoder.decode(stored.value) === wanted) return true;
     }
+
     return false;
   });
 
@@ -236,6 +260,7 @@ const make = Effect.gen(function* () {
     const api = yield* requireTracker(input.tracker);
     const addAccount = input.addAccount === true;
     const token = input.token;
+
     if (token === null) {
       if (addAccount) {
         return yield* new IssueTrackerConnectionError({
@@ -244,14 +269,17 @@ const make = Effect.gen(function* () {
           detail: "A new account needs a credential.",
         });
       }
+
       return yield* accountLock.withPermits(1)(
         Effect.flatMap(requireAccount(api.kind, input.accountId), (existing) =>
           disconnect(api, existing),
         ),
       );
     }
+
     const wanted = api.standalone.credential.fields ?? [];
     const missing = wanted.find((field) => input.fields?.[field.key] === undefined);
+
     if (missing !== undefined) {
       return yield* new IssueTrackerConnectionError({
         tracker: input.tracker,
@@ -259,10 +287,12 @@ const make = Effect.gen(function* () {
         detail: `${api.standalone.displayName} needs its ${missing.label.toLowerCase()} too.`,
       });
     }
+
     const credential: IssueTrackerCredential = {
       token,
       fields: Object.fromEntries(wanted.map((field) => [field.key, input.fields![field.key]!])),
     };
+
     // The tracker is asked before the lock, so a slow probe never holds up other settings.
     const probed = yield* api.probeCredential(credential).pipe(
       Effect.mapError(
@@ -275,6 +305,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+
     const accountId = yield* accountLock.withPermits(1)(
       Effect.gen(function* () {
         const accountId = addAccount
@@ -286,6 +317,7 @@ const make = Effect.gen(function* () {
                 ),
             )
           : yield* requireAccount(api.kind, input.accountId);
+
         if (yield* heldElsewhere(api, accountId, credential)) {
           return yield* new IssueTrackerConnectionError({
             tracker: input.tracker,
@@ -293,12 +325,14 @@ const make = Effect.gen(function* () {
             detail: "This credential is already connected as another account.",
           });
         }
+
         yield* secrets
           .set(
             issueTrackerSecretName(api.kind, accountId),
             encodeIssueTrackerCredential(credential),
           )
           .pipe(Effect.mapError(secretFailure(api.kind, "The credential could not be stored.")));
+
         if (addAccount && accountId !== null) {
           const createdAt = DateTime.formatIso(yield* DateTime.now);
           yield* bindings.addAccount({ tracker: api.kind, accountId, createdAt }).pipe(
@@ -308,19 +342,31 @@ const make = Effect.gen(function* () {
             Effect.mapError(secretFailure(api.kind, "The account could not be saved.")),
           );
         }
+
         return accountId;
       }),
     );
-    return {
-      ...api.standalone,
-      ...accountFields(accountId),
-      connected: true,
-      account: probed.account,
-      detail: null,
-      ...(probed.workspace === undefined ? {} : { workspace: probed.workspace }),
-      scopes: probed.scopes,
-      fields: credential.fields,
-    };
+
+    return probed.workspace === undefined
+      ? {
+          ...api.standalone,
+          ...accountFields(accountId),
+          connected: true,
+          account: probed.account,
+          detail: null,
+          scopes: probed.scopes,
+          fields: credential.fields,
+        }
+      : {
+          ...api.standalone,
+          ...accountFields(accountId),
+          connected: true,
+          account: probed.account,
+          detail: null,
+          workspace: probed.workspace,
+          scopes: probed.scopes,
+          fields: credential.fields,
+        };
   });
 
   const bindProject: IssueTrackerConnections["Service"]["bindProject"] = Effect.fn(
@@ -334,6 +380,7 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.mapError(secretFailure(anyTracker, "The project bindings could not be read.")),
         )).get(input.projectId);
+
       if (current !== undefined && current.accountId !== input.accountId) return;
     } else {
       yield* requireAccount(
@@ -341,6 +388,7 @@ const make = Effect.gen(function* () {
         input.binding.accountId,
       );
     }
+
     // Unbinding names no tracker; the first registered one carries any report.
     const tracker = input.binding?.tracker ?? anyTracker;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);

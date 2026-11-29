@@ -13,7 +13,9 @@ export function DiffFileStatus({
   retry: () => void;
 }) {
   const gt = useGT();
+
   if (!error && !truncated) return null;
+
   return (
     <SharedTooltipTrigger
       render={
@@ -23,6 +25,7 @@ export function DiffFileStatus({
           aria-label={error ? gt("Retry loading diff") : gt("Partial diff preview")}
           onClick={(event) => {
             event.stopPropagation();
+
             if (error) retry();
           }}
         />

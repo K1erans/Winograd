@@ -15,6 +15,7 @@ import {
 import { isReasoningSelect } from "./modelTraits.ts";
 import type { ThreadStructure } from "./state/models.ts";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
+import { Predicate } from "effect";
 
 export type HandoffTimelineRun = Pick<
   OrchestrationV2Run,
@@ -31,6 +32,7 @@ export function resolvePendingHandoff(
   // A thread with an empty timeline has nothing to hand off. Any loaded row
   // counts: paging can leave a window of only tool rows.
   if (!projection?.visibleTurnItems.length) return null;
+
   // The handoff row is committed before the provider starts. Use its destination
   // during startup so the footer does not duplicate the committed handoff.
   const from = projection.runs.findLast(
@@ -38,14 +40,17 @@ export function resolvePendingHandoff(
       run.status !== "rolled_back" &&
       (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
   )?.modelSelection;
+
   if (from === undefined || selection == null) return null;
   const source = providers.find((provider) => provider.instanceId === from.instanceId);
   const target = providers.find((provider) => provider.instanceId === selection.instanceId);
+
   const needsHandoff =
     from.instanceId !== selection.instanceId &&
     (source?.continuation?.groupKey === undefined ||
       source.driver !== target?.driver ||
       source.continuation.groupKey !== target.continuation?.groupKey);
+
   return needsHandoff ? { from: [from], to: selection } : null;
 }
 
@@ -57,11 +62,13 @@ export function resolveHandoffEndpoints(
   runs: ReadonlyArray<HandoffTimelineRun>,
 ) {
   const handoffRun = item.runId === null ? undefined : runs.find((run) => run.id === item.runId);
+
   const toModel =
     item.toModel ??
     (handoffRun !== undefined && handoffRun.providerInstanceId === item.toProviderInstanceId
       ? handoffRun.modelSelection.model
       : undefined);
+
   const fromEndpoints: ReadonlyArray<{
     readonly instanceId: ProviderInstanceId;
     readonly model?: string | undefined;
@@ -72,6 +79,7 @@ export function resolveHandoffEndpoints(
           instanceId,
           model: latestRunModelBefore(runs, instanceId, handoffRun?.ordinal),
         }));
+
   return { from: fromEndpoints, to: { instanceId: item.toProviderInstanceId, model: toModel } };
 }
 
@@ -81,11 +89,15 @@ function latestRunModelBefore(
   beforeOrdinal: number | undefined,
 ): string | undefined {
   let latest: HandoffTimelineRun | undefined;
+
   for (const run of runs) {
     if (run.providerInstanceId !== instanceId) continue;
+
     if (beforeOrdinal !== undefined && run.ordinal >= beforeOrdinal) continue;
+
     if (latest === undefined || run.ordinal > latest.ordinal) latest = run;
   }
+
   return latest?.modelSelection.model;
 }
 
@@ -105,13 +117,16 @@ export function resolveModelSwitchChange(
 ): ModelSwitchChange | null {
   const modelsOf = (selection: ModelSelection) =>
     providers.find((provider) => provider.instanceId === selection.instanceId)?.models;
+
   const fromEffort = resolveEffort(from, modelsOf(from));
   const toEffort = resolveEffort(to, modelsOf(to));
   const modelChanged = from.model !== to.model;
+
   const effort =
     fromEffort && toEffort && fromEffort.value !== toEffort.value
       ? { from: fromEffort.label, to: toEffort.label }
       : null;
+
   return modelChanged || effort ? { modelChanged, effort } : null;
 }
 
@@ -121,18 +136,25 @@ function resolveEffort(
   models: ReadonlyArray<ServerProviderModel> | undefined,
 ): { readonly value: string; readonly label: string } | undefined {
   const model = models?.find((candidate) => candidate.slug === selection.model);
+
   if (model === undefined) {
     // Pi states its effort as `thinking`; the catalog would otherwise mark it a reasoning control.
     const value = [...REASONING_EFFORT_OPTION_IDS, "thinking"]
       .map((id) => getModelSelectionStringOptionValue(selection, id))
       .find((candidate) => candidate !== undefined);
+
     return value === undefined ? undefined : { value, label: value };
   }
+
   const descriptor = model.capabilities?.optionDescriptors?.find(isReasoningSelect);
+
   if (descriptor === undefined) return undefined;
+
   const value =
     getModelSelectionStringOptionValue(selection, descriptor.id) ??
     getProviderOptionCurrentValue(descriptor, selection);
-  if (typeof value !== "string") return undefined;
+
+  if (!Predicate.isString(value)) return undefined;
+
   return { value, label: descriptor.options.find((option) => option.id === value)?.label ?? value };
 }

@@ -1,6 +1,7 @@
 import type { EDITORS } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
@@ -18,6 +19,7 @@ const isPrereleaseZedPath = (filePath: string) => {
     .slice(0, -1)
     .findLast((folder) => folder.toLowerCase().includes("zed"))
     ?.toLowerCase();
+
   return install !== undefined && (install.includes("nightly") || install.includes("preview"));
 };
 
@@ -34,6 +36,7 @@ const installNames: Partial<Record<Editor["id"], ReadonlyArray<string>>> = {
 // Prefix-only matches could select Insiders when resolving stable VS Code.
 const isVersionedBundle = (entry: string, name: string) => {
   if (!entry.startsWith(`${name} `) || !entry.endsWith(".app")) return false;
+
   return /^\d[\d.]*$/.test(entry.slice(name.length + 1, -".app".length));
 };
 
@@ -42,6 +45,7 @@ const isVersionedBundle = (entry: string, name: string) => {
 const isEditorCommand = Effect.fn("editor.isEditorCommand")(
   function* (command: string, isZed: boolean) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
     const handle = yield* spawner.spawn(
       ChildProcess.make(command, ["--version"], {
         stdin: "ignore",
@@ -49,10 +53,12 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand")(
         forceKillAfter: "1 second",
       }),
     );
+
     const [stdout, exitCode] = yield* Effect.all(
       [handle.stdout.pipe(Stream.decodeText(), Stream.runHead), handle.exitCode],
       { concurrency: "unbounded" },
     );
+
     return exitCode === 0 && (!isZed || Option.getOrElse(stdout, () => "").startsWith("Zed"));
   },
   Effect.scoped,
@@ -73,19 +79,25 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   const preferBundle = platform === "darwin" && editor.id === "zed";
   const preferZeditor = platform === "linux" && editor.id === "zed";
   const probeCursor = editor.id === "cursor" && platform !== "win32";
+
   if (platform === "win32" && editor.id === "zed") {
     const isStable = (resolved: string) => !isPrereleaseZedPath(resolved);
     let firstCommand: string | undefined;
+
     for (const command of editor.commands) {
       const matches = yield* resolveCommandPaths(command, { env, until: isStable });
       const stable = matches.find(isStable);
+
       // Bypass PATH only when stable is behind a prerelease install.
       if (stable !== undefined) {
         const isFirst = firstCommand === undefined && stable === matches[0];
+
         return Option.some({ command: isFirst ? command : stable, baseArgs });
       }
+
       if (firstCommand === undefined && matches.length > 0) firstCommand = command;
     }
+
     if (firstCommand !== undefined) return Option.some({ command: firstCommand, baseArgs });
   } else if (!preferBundle && !preferZeditor && !probeCursor) {
     for (const command of editor.commands) {
@@ -104,15 +116,18 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
 
   if (platform === "darwin") {
     const roots = [...(home ? [path.join(home, "Applications")] : []), "/Applications"];
+
     for (const root of roots) {
       // JetBrains Toolbox appends versions to bundle names; accept exact and versioned names.
       const entries = yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []));
       const bundles = new Set(names.map((name) => `${name}.app`));
+
       for (const entry of entries) {
         if (names.some((name) => entry === `${name}.app` || isVersionedBundle(entry, name))) {
           bundles.add(entry);
         }
       }
+
       for (const bundle of bundles) {
         const contents = path.join(root, bundle, "Contents");
         candidates.push(
@@ -125,6 +140,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         );
       }
     }
+
     if (home && jetbrains) {
       toolbox = {
         dir: path.join(home, "Library/Application Support/JetBrains/Toolbox/scripts"),
@@ -139,13 +155,16 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         (root): root is string => !!root,
       ),
     ];
+
     if (jetbrains) {
       if (env.LOCALAPPDATA) {
         toolbox = { dir: path.join(env.LOCALAPPDATA, "JetBrains/Toolbox/scripts"), suffix: ".cmd" };
         candidates.push(path.join(toolbox.dir, `${command}.cmd`));
       }
+
       for (const directory of roots.flatMap((root) => [root, path.join(root, "JetBrains")])) {
         const entries = yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []));
+
         for (const entry of entries) {
           if (names.some((name) => entry === name || entry.startsWith(`${name} `))) {
             candidates.push(path.join(directory, entry, "bin", `${command}64.exe`));
@@ -154,12 +173,12 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         }
       }
     } else {
-      const name =
-        editor.id === "vscode"
-          ? "Microsoft VS Code"
-          : editor.id === "vscode-insiders"
-            ? "Microsoft VS Code Insiders"
-            : editor.label;
+      const name = Match.value(editor.id).pipe(
+        Match.when("vscode", () => "Microsoft VS Code"),
+        Match.when("vscode-insiders", () => "Microsoft VS Code Insiders"),
+        Match.orElse(() => editor.label),
+      );
+
       for (const root of roots) {
         candidates.push(
           path.join(root, name, "resources/app/bin", `${command}.cmd`),
@@ -167,6 +186,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
           path.join(root, name, "bin", `${command}.cmd`),
           path.join(root, name, "bin/code.cmd"),
         );
+
         if (editor.id === "zed") {
           candidates.push(
             path.join(root, name, "bin", "zed.exe"),
@@ -182,11 +202,14 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       "/usr/bin",
       "/snap/bin",
     ];
+
     const dataHome = env.XDG_DATA_HOME || (home ? path.join(home, ".local/share") : undefined);
+
     if (jetbrains && dataHome) {
       toolbox = { dir: path.join(dataHome, "JetBrains/Toolbox/scripts"), suffix: "" };
       dirs.push(toolbox.dir);
     }
+
     if (preferZeditor) {
       // Linux packages use zeditor because OpenZFS owns the zed command.
       for (const name of ["zeditor", "zed"]) {
@@ -200,6 +223,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   }
 
   if (preferBundle) candidates.push(...editor.commands);
+
   if (toolbox) {
     // Toolbox names a launch script `idea1`, `idea2`, ... while `idea` is taken, and keeps that
     // name after the other install is removed. Try these only after every canonical candidate.
@@ -217,21 +241,26 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         .map((entry) => path.join(dir, entry)),
     );
   }
+
   const probeZed = editor.id === "zed" && platform !== "win32";
   const rejected = new Set<string>();
+
   for (const candidate of candidates) {
     // An earlier PATH entry can hold OpenZFS zed or the Cursor Agent CLI's cursor script.
     const matches =
       (probeZed || probeCursor) && candidate === command
         ? yield* resolveCommandPaths(candidate, { env, until: () => false })
         : [yield* resolveCommandPath(candidate, { env })];
+
     for (const resolved of matches) {
       if (resolved === null || rejected.has(resolved)) continue;
       const probed = probeCursor || (probeZed && path.basename(candidate) === "zed");
+
       if (probed && !(yield* isEditorCommand(resolved, probeZed))) {
         rejected.add(resolved);
         continue;
       }
+
       return Option.some({
         command: resolved === matches[0] ? candidate : resolved,
         baseArgs:
@@ -239,5 +268,6 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       });
     }
   }
+
   return Option.none();
 });

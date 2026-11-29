@@ -16,7 +16,7 @@ import {
   type PullRequestRef,
   type PullRequestReviewGuide,
   type PullRequestReviewGuideResult,
-  type PullRequestReviewGuideRun,
+  PullRequestReviewGuideRun,
   type PullRequestStack,
   type RepositoryIdentity,
   type ThreadPullRequestKey,
@@ -38,8 +38,14 @@ import * as PullRequestService from "./PullRequestService.ts";
 import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 import { reviewGuideInputFromPullRequest } from "./pullRequestReviewGuideInput.ts";
 import { normalizeReviewGuide, parseReviewGuideChange } from "./pullRequestReviewGuideNormalize.ts";
+import { Predicate } from "effect";
 
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,64}$/;
+
+const [RunningReviewGuideRun, FailedReviewGuideRun] = PullRequestReviewGuideRun.members;
+
+// The run is built from values the server already holds; validating them could only throw here.
+const unchecked = { disableChecks: true } as const;
 
 export class PullRequestReviewGuideService extends Context.Service<
   PullRequestReviewGuideService,
@@ -84,13 +90,16 @@ const make = Effect.gen(function* () {
     const project = Option.getOrUndefined(
       yield* projects.getShell(input.projectId).pipe(Effect.orElseSucceed(() => Option.none())),
     );
+
     const key = pullRequestSyncKey(input, project?.repositoryIdentity ?? undefined);
+
     if (key === null || project === undefined) {
       return yield* new PullRequestOperationError({
         operation: "reviewGuide",
         detail: "Could not identify this pull request's host.",
       });
     }
+
     return { key, workspaceRoot: project.workspaceRoot, identity: project.repositoryIdentity };
   });
 
@@ -100,6 +109,7 @@ const make = Effect.gen(function* () {
         (candidate) =>
           candidate.key.host === key.host && candidate.key.repository === key.repository,
       );
+
       if (own === undefined) {
         return yield* new PullRequestOperationError({
           operation: "generateReviewGuide",
@@ -107,6 +117,7 @@ const make = Effect.gen(function* () {
             "Guides are written from this project's checkout, and this pull request is in another repository. Write it from a project that is a checkout of that repository.",
         });
       }
+
       return own.locator;
     },
   );
@@ -128,10 +139,12 @@ const make = Effect.gen(function* () {
     "PullRequestReviewGuideService.get",
   )(function* (input) {
     const { key } = yield* keyFor(input);
+
     const [guide, detail, current] = yield* Effect.all(
       [readStored(key), pullRequests.detail(input), Ref.get(runs)],
       { concurrency: "unbounded" },
     );
+
     return {
       guide,
       run: current.get(keyString(key)) ?? null,
@@ -155,6 +168,7 @@ const make = Effect.gen(function* () {
         args: ["remote"],
       })
       .pipe(Effect.map((result) => result.stdout.split("\n").filter((name) => name.length > 0)));
+
     const remote = yield* Effect.findFirst(
       [locator.remoteName, ...names.filter((name) => name !== locator.remoteName)],
       (name) =>
@@ -181,12 +195,14 @@ const make = Effect.gen(function* () {
           { concurrency: "unbounded" },
         ).pipe(Effect.map((matches) => matches.includes(true))),
     ).pipe(Effect.map(Option.getOrUndefined));
+
     if (remote === undefined) {
       return yield* new PullRequestOperationError({
         operation: "generateReviewGuide",
         detail: "This project's checkout no longer has a remote for the pull request's repository.",
       });
     }
+
     const fetch = (args: ReadonlyArray<string>) =>
       git.execute({
         operation: "PullRequestReviewGuideService.fetch",
@@ -194,6 +210,7 @@ const make = Effect.gen(function* () {
         args: ["fetch", "--quiet", "--no-tags", "--", remote, ...args],
         timeoutMs: 5 * 60_000,
       });
+
     // Reject invalid branch names and refspec operators before fetching host-provided names.
     yield* git
       .execute({
@@ -224,18 +241,21 @@ const make = Effect.gen(function* () {
         .pipe(Effect.ignore({ log: true })),
     );
     const baseTip = yield* git.resolveCommit({ cwd: workspaceRoot, revision: baseRef });
+
     const fetchHead = Effect.fn("PullRequestReviewGuideService.fetchHead")(function* (
       number: number,
       reportedSha: string,
       branch: string,
     ) {
       const sha = reportedSha.toLowerCase();
+
       if (!COMMIT_HASH_PATTERN.test(sha)) {
         return yield* new PullRequestOperationError({
           operation: "generateReviewGuide",
           detail: `The host reported a head for #${number} that is not a commit hash.`,
         });
       }
+
       // rev-parse prefers same-named branches/tags over short hashes.
       const resolveHead = git.resolveCommit({ cwd: workspaceRoot, revision: sha }).pipe(
         Effect.filterOrFail(
@@ -247,14 +267,17 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+
       const fetchAndResolve = (ref: string) => fetch([ref]).pipe(Effect.andThen(resolveHead));
       const headRef = sourceControlDefinitions.get(detail.provider).changeRequestHeadRef?.(number);
       const branchRef = `refs/heads/${branch}`;
+
       const checkBranch = git.execute({
         operation: "PullRequestReviewGuideService.checkHeadBranch",
         cwd: workspaceRoot,
         args: ["check-ref-format", branchRef],
       });
+
       const sources = [
         { source: "local objects", head: resolveHead },
         ...(sha.length === 40 || sha.length === 64
@@ -266,25 +289,34 @@ const make = Effect.gen(function* () {
         },
         ...(headRef === undefined ? [] : [{ source: headRef, head: fetchAndResolve(headRef) }]),
       ];
+
       const failures: Array<string> = [];
+
       for (const { source, head } of sources) {
         const result = yield* Effect.result(head);
+
         if (Result.isSuccess(result)) return result.success;
         failures.push(`${source}: ${result.failure.detail}`);
       }
+
       return yield* new PullRequestOperationError({
         operation: "generateReviewGuide",
         detail: `Could not find head ${sha} of #${number}. ${failures.join(" ")}`,
       });
     });
+
     const resolvedHead = yield* fetchHead(detail.number, headSha, detail.headBranch);
+
     const layers: ReadonlyArray<ReviewGuideStackLayer> = yield* Effect.forEach(
       stack?.layers ?? [],
       (layer) => {
         const described = { number: layer.number, title: layer.title ?? null, state: layer.state };
+
         if (layer.number === detail.number) return Effect.succeed({ ...described, headSha });
         const sha = layer.headSha;
+
         if (sha === undefined) return Effect.succeed({ ...described, headSha: null });
+
         return fetchHead(layer.number, sha, layer.headBranch).pipe(
           Effect.map(({ commitSha }) => ({ ...described, headSha: commitSha })),
           Effect.catch((error) =>
@@ -297,10 +329,12 @@ const make = Effect.gen(function* () {
       },
       { concurrency: 4 },
     );
+
     const directory = yield* fileSystem.makeTempDirectoryScoped({
       directory: config.worktreesDir,
       prefix: "review-guide-",
     });
+
     const path = `${directory}/checkout`;
     yield* git.execute({
       operation: "PullRequestReviewGuideService.addWorktree",
@@ -323,11 +357,13 @@ const make = Effect.gen(function* () {
         .removeWorktree({ cwd: workspaceRoot, path, force: true })
         .pipe(Effect.ignore({ log: true })),
     );
+
     const mergeBase = yield* git.execute({
       operation: "PullRequestReviewGuideService.mergeBase",
       cwd: path,
       args: ["merge-base", baseTip.commitSha, "HEAD"],
     });
+
     return { path, baseCommit: mergeBase.stdout.trim(), stack: layers };
   });
 
@@ -353,6 +389,7 @@ const make = Effect.gen(function* () {
           maxOutputBytes: 64 * 1024 * 1024,
         })
         .pipe(Effect.map((result) => result.stdout));
+
     const [nameOnly, patch] = yield* Effect.all(
       [
         diff(["--name-only", "-z"]),
@@ -360,6 +397,7 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
+
     return parseReviewGuideChange(nameOnly, patch);
   });
 
@@ -382,12 +420,15 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
+
     const projectSettings = resolveProjectSettings(settings, input.projectId).settings;
+
     const modelSelection = ServerSettings.resolveReviewGuideModelSelection(
       projectSettings,
       providers,
       input.projectId,
     );
+
     const { generated, change } = yield* checkoutHead(
       workspaceRoot,
       locator,
@@ -415,12 +456,14 @@ const make = Effect.gen(function* () {
       ),
       Effect.scoped,
     );
+
     const guide: PullRequestReviewGuide = {
       headSha,
       generatedAt: yield* nowIso,
       modelSelection,
       ...normalizeReviewGuide(generated, change),
     };
+
     yield* ownership.withPermits(1)(
       Effect.gen(function* () {
         if (yield* owns) yield* guides.put(key, guide);
@@ -430,9 +473,11 @@ const make = Effect.gen(function* () {
 
   const failureDetail = (cause: Cause.Cause<unknown>): string => {
     const error = Cause.squash(cause);
-    if (error instanceof Error && "detail" in error && typeof error.detail === "string") {
+
+    if (error instanceof Error && "detail" in error && Predicate.isString(error.detail)) {
       return error.detail;
     }
+
     return "The review guide could not be written.";
   };
 
@@ -449,31 +494,37 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+
     if (!settings.reviewGuidesEnabled) {
       return yield* new PullRequestOperationError({
         operation: "generateReviewGuide",
         detail: "Review guides are off. Turn them on in Settings → Source control & issues.",
       });
     }
+
     const { key, workspaceRoot, identity } = yield* keyFor(input);
     const locator = yield* requireOwnRepository(key, identity);
     const runKey = keyString(key);
     yield* pullRequests.invalidate({ reference: input });
+
     const [detail, stored] = yield* Effect.all([pullRequests.detail(input), readStored(key)], {
       concurrency: "unbounded",
     });
+
     const currentHeadSha = detail.headSha ?? null;
+
     if (currentHeadSha === null) {
       return yield* new PullRequestOperationError({
         operation: "generateReviewGuide",
         detail: "This host did not report the pull request's head commit.",
       });
     }
-    const running: PullRequestReviewGuideRun = {
-      _tag: "Running",
-      headSha: currentHeadSha,
-      startedAt: yield* nowIso,
-    };
+
+    const running: PullRequestReviewGuideRun = RunningReviewGuideRun.make(
+      { headSha: currentHeadSha, startedAt: yield* nowIso },
+      unchecked,
+    );
+
     // Claim atomically and re-read the head so stale clicks cannot replace a newer head's run.
     const claimed = yield* ownership.withPermits(1)(
       pullRequests.detail(input).pipe(
@@ -487,25 +538,32 @@ const make = Effect.gen(function* () {
               )
             : Ref.modify(runs, (current) => {
                 const existing = current.get(runKey);
+
                 if (existing?._tag === "Running" && existing.headSha === currentHeadSha) {
                   return [existing, current] as const;
                 }
+
                 return [running, new Map(current).set(runKey, running)] as const;
               }),
         ),
       ),
     );
+
     if (claimed !== running) return { guide: stored, run: claimed, currentHeadSha, started: false };
 
     const owns = Ref.get(runs).pipe(Effect.map((current) => current.get(runKey) === running));
+
     const finish = (next: PullRequestReviewGuideRun | null) =>
       Ref.update(runs, (current) => {
         if (current.get(runKey) !== running) return current;
         const updated = new Map(current);
+
         if (next === null) updated.delete(runKey);
         else updated.set(runKey, next);
+
         return updated;
       });
+
     const runId = `${runCounter++}`;
     yield* write(input, key, workspaceRoot, locator, detail, currentHeadSha, runId, owns).pipe(
       Effect.andThen(finish(null)),
@@ -518,17 +576,18 @@ const make = Effect.gen(function* () {
             }).pipe(
               Effect.andThen(nowIso),
               Effect.flatMap((failedAt) =>
-                finish({
-                  _tag: "Failed",
-                  headSha: currentHeadSha,
-                  failedAt,
-                  detail: failureDetail(cause),
-                }),
+                finish(
+                  FailedReviewGuideRun.make(
+                    { headSha: currentHeadSha, failedAt, detail: failureDetail(cause) },
+                    unchecked,
+                  ),
+                ),
               ),
             ),
       ),
       Effect.forkIn(serviceScope),
     );
+
     return { guide: stored, run: running, currentHeadSha, started: true };
   });
 

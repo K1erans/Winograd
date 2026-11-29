@@ -62,17 +62,21 @@ function buildDefinitionRegistry(
   definitions: ReadonlyArray<ContextPresentationDefinition>,
 ): ReadonlyMap<KnownComposerContextKind, ContextPresentationDefinition> {
   const registry = new Map<KnownComposerContextKind, ContextPresentationDefinition>();
+
   for (const definition of definitions) {
     if (registry.has(definition.kind)) {
       throw new Error(`Duplicate context presentation definition: ${definition.kind}`);
     }
+
     registry.set(definition.kind, definition);
   }
+
   for (const kind of COMPOSER_CONTEXT_KINDS) {
     if (!registry.has(kind)) {
       throw new Error(`Missing context presentation definition: ${kind}`);
     }
   }
+
   return registry;
 }
 
@@ -108,12 +112,15 @@ export function createContextPresentationRegistry<TRecord, TRenderContext, TResu
     KnownComposerContextKind,
     ContextPresentationHandler<TRecord, TRenderContext, TResult>
   >();
+
   for (const handler of options.handlers) {
     if (handlers.has(handler.kind)) {
       throw new Error(`Duplicate context presentation handler: ${handler.kind}`);
     }
+
     handlers.set(handler.kind, handler);
   }
+
   for (const kind of options.requiredKinds ?? []) {
     if (!handlers.has(kind)) {
       throw new Error(`Missing context presentation handler: ${kind}`);
@@ -123,10 +130,13 @@ export function createContextPresentationRegistry<TRecord, TRenderContext, TResu
   return {
     definition: contextPresentationDefinition,
     render(kind, record, context) {
+      // SAFETY: Map.get returns undefined for a kind with no handler, which falls back below.
       const handler = handlers.get(kind as KnownComposerContextKind);
+
       if (!handler || record === undefined || handler.canRender?.(record, context) === false) {
         return options.fallback(kind, record, context);
       }
+
       return handler.render(record, context, contextPresentationDefinition(handler.kind));
     },
   };

@@ -74,6 +74,7 @@ describe("assertCheckoutIdle", () => {
           Effect.succeed(cwd.startsWith("/repo/child") ? "/repo/child" : input.repositoryRoot),
       }),
       Layer.mock(ProjectService.ProjectService)({
+        // SAFETY: the guard reads only each project's id and workspace root.
         snapshot: Effect.succeed({
           projects: [
             { id: projectId, workspaceRoot: "/repo" },
@@ -84,6 +85,7 @@ describe("assertCheckoutIdle", () => {
         } as never),
       }),
       Layer.mock(ThreadManagementService.ThreadManagementService)({
+        // SAFETY: the guard treats any lookup failure alike and reads only these thread fields.
         getShellSnapshot: (options) =>
           options?.worktreePath !== undefined && input.failWorktreeLookup
             ? Effect.fail("worktree lookup failed" as never)
@@ -96,6 +98,8 @@ describe("assertCheckoutIdle", () => {
                       (options?.worktreePath === undefined ||
                         candidate.worktreePath === options.worktreePath),
                   );
+
+                  // SAFETY: the guard reads only the fields these fixtures carry.
                   return {
                     threads: matching.filter((candidate) => !candidate.archived),
                     archivedThreads: matching.filter((candidate) => candidate.archived),
@@ -111,6 +115,7 @@ describe("assertCheckoutIdle", () => {
         Effect.flip,
         Effect.provide(guardLayer({ repositoryRoot: "/repo", threads: [thread("local running")] })),
       );
+
       expect(error.detail).toContain("'local running'");
     }),
   );
@@ -127,6 +132,7 @@ describe("assertCheckoutIdle", () => {
           }),
         ),
       );
+
       expect(error.detail).toContain("'local running'");
     }),
   );
@@ -147,6 +153,7 @@ describe("assertCheckoutIdle", () => {
           }),
         ),
       );
+
       // Exactly these two: a third busy thread would read "and 1 more".
       expect(error.detail).toMatch(
         /^'(nested|archived) running' and '(nested|archived) running' are still working/,

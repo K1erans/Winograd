@@ -17,28 +17,44 @@ import { render } from "../../../test/render";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 
 function quote(text: string, comment?: string): string {
-  return serializeAssistantCitation({
-    version: 1,
-    environmentId: EnvironmentId.make("environment:test"),
-    threadId: ThreadId.make("thread:test"),
-    messageId: MessageId.make("message:assistant"),
-    text,
-    start: 0,
-    end: text.length,
-    prefix: "",
-    suffix: "",
-    ...(comment === undefined ? {} : { comment }),
-  });
+  return serializeAssistantCitation(
+    comment === undefined
+      ? {
+          version: 1,
+          environmentId: EnvironmentId.make("environment:test"),
+          threadId: ThreadId.make("thread:test"),
+          messageId: MessageId.make("message:assistant"),
+          text,
+          start: 0,
+          end: text.length,
+          prefix: "",
+          suffix: "",
+        }
+      : {
+          version: 1,
+          environmentId: EnvironmentId.make("environment:test"),
+          threadId: ThreadId.make("thread:test"),
+          messageId: MessageId.make("message:assistant"),
+          text,
+          start: 0,
+          end: text.length,
+          prefix: "",
+          suffix: "",
+          comment,
+        },
+  );
 }
 
 it("shows quotes, file mentions, context references and skills as chips", async () => {
   const buildHost = environmentContextRecord(EnvironmentId.make("environment:build"), "Build host");
+
   // No draft record backs this one, so the editor shows it as unresolved and so must the row.
   const terminal = formatInlineContextReference({
     kind: "terminal",
     contextId: "terminal_1",
     label: "Terminal 1",
   });
+
   const environment = formatInlineContextReference(environmentContextReference(buildHost));
   const prompt = `${quote("Cache the parsed config.")} vs ${quote("Retry on 503.", "Also on 429?")} in [package.json](package.json) and [file.txt](C:\\dir\\file.txt) per ${terminal} on ${environment} with $review-pr please`;
 
@@ -57,6 +73,7 @@ it("shows quotes, file mentions, context references and skills as chips", async 
     // The inert preview has no router-dependent children.
     { router: false },
   );
+
   const { container } = screen;
 
   const chips = [...container.querySelectorAll('[data-slot="context-chip"]')];
@@ -70,9 +87,9 @@ it("shows quotes, file mentions, context references and skills as chips", async 
     "Review PR",
   ]);
   expect(
-    chips
-      .filter((chip) => chip.getAttribute("data-state") === "unresolved")
-      .map((c) => c.textContent),
+    chips.flatMap((chip) =>
+      chip.getAttribute("data-state") === "unresolved" ? [chip.textContent] : [],
+    ),
   ).toEqual(["Terminal 1"]);
   expect(chips.every((chip) => chip.querySelector("svg") !== null)).toBe(true);
   expect(container.textContent).toBe(
@@ -93,6 +110,7 @@ it("leaves unknown skills as the text the user typed", async () => {
     // The inert preview has no router-dependent children.
     { router: false },
   );
+
   const { container } = screen;
 
   expect(container.querySelector('[data-slot="context-chip"]')).toBeNull();

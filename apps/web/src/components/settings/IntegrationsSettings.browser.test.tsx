@@ -1,5 +1,5 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, ProjectId, ServerConfig } from "@t3tools/contracts";
+import { EnvironmentId, PreviewViewportSetting, ProjectId, ServerConfig } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -17,6 +17,7 @@ import type { EnvironmentPresentation } from "../../state/environments";
 import type { Project } from "../../types";
 
 const environmentId = EnvironmentId.make("browser-settings");
+
 const config = Schema.decodeSync(ServerConfig)({
   environment: {
     environmentId,
@@ -46,6 +47,7 @@ const config = Schema.decodeSync(ServerConfig)({
   },
   settings: {},
 });
+
 const environments: EnvironmentPresentation[] = [
   {
     environmentId,
@@ -67,6 +69,7 @@ const environments: EnvironmentPresentation[] = [
     serverConfig: config,
   },
 ];
+
 const projects: Project[] = [
   {
     id: ProjectId.make("browser-project"),
@@ -83,6 +86,7 @@ const projects: Project[] = [
 
 // Profiles, link target and the advanced rows only work in the desktop app.
 vi.mock(import("../../env"), async (original) => ({ ...(await original()), isElectron: true }));
+
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironments: () => ({
@@ -95,11 +99,13 @@ vi.mock(import("../../state/environments"), async (original) => ({
   usePrimaryEnvironment: () => environments[0]!,
   readEnvironment: () => environments[0]!,
 }));
+
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
   useEnvironmentsWithScope: () => new Set([environmentId]),
 }));
+
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => projects,
@@ -115,6 +121,7 @@ const [group] = buildSidebarProjectSnapshots({
   primaryEnvironmentId: environmentId,
   resolveEnvironmentLabel: () => "Desk",
 });
+
 const isInert = (element: Element) => element.closest("[inert]") !== null;
 
 it.each([
@@ -129,6 +136,7 @@ it.each([
     { browserProfiles: [{ id: "work", name: "Work", kind: "persistent" }] },
     async () => {},
   );
+
   await using screen = await render(
     <SettingsScopeProvider search={search} onChange={() => {}}>
       <BrowserSettingsPanel />
@@ -139,6 +147,7 @@ it.each([
   for (const name of ["Search engine", "Open links in"]) {
     expect(isInert(screen.getByRole("combobox", { name }).element())).toBe(true);
   }
+
   expect(isInert(screen.getByRole("switch", { name: "Agent browser access" }).element())).toBe(
     false,
   );
@@ -150,12 +159,15 @@ it.each([
     .toHaveAttribute("aria-disabled", "true");
 });
 
+const [, FreeformViewport] = PreviewViewportSetting.members;
+
 it("saves a typed default viewport size on Enter", async () => {
   await ensureClientSettingsHydrated();
   await persistClientSettingsPatch(
-    { browserDefaultViewport: { _tag: "freeform", width: 1280, height: 800 } },
+    { browserDefaultViewport: FreeformViewport.make({ width: 1280, height: 800 }) },
     async () => {},
   );
+
   await using screen = await render(
     <SettingsScopeProvider search={{}} onChange={() => {}}>
       <BrowserSettingsPanel />
@@ -169,9 +181,7 @@ it("saves a typed default viewport size on Enter", async () => {
   await userEvent.type(width, "1440");
   await userEvent.keyboard("{Enter}");
   await expect.element(width).toHaveFocus();
-  expect(getClientSettings().browserDefaultViewport).toEqual({
-    _tag: "freeform",
-    width: 1440,
-    height: 800,
-  });
+  expect(getClientSettings().browserDefaultViewport).toEqual(
+    FreeformViewport.make({ width: 1440, height: 800 }),
+  );
 });

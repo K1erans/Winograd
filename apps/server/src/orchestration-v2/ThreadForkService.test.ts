@@ -24,10 +24,12 @@ const sourceThreadId = ThreadId.make("thread:fork-snoozed-source");
 const targetThreadId = ThreadId.make("thread:fork-awake-target");
 const sourceRunId = RunId.make("run:fork-snoozed-source");
 const providerInstanceId = ProviderInstanceId.make("codex");
+
 const modelSelection = {
   instanceId: providerInstanceId,
   model: "gpt-5.4",
 } satisfies ModelSelection;
+
 const sourceCreatedAt = DateTime.makeUnsafe("2026-07-24T09:00:00.000Z");
 const snoozedAt = DateTime.makeUnsafe("2026-07-24T09:05:00.000Z");
 const snoozedUntil = DateTime.makeUnsafe("2026-07-25T09:00:00.000Z");
@@ -116,6 +118,7 @@ const planFork = (
 ) =>
   Effect.gen(function* () {
     const service = yield* ThreadForkService.ThreadForkServiceV2;
+
     return yield* service.plan({
       sourceProjection,
       sourceRun,
@@ -137,6 +140,7 @@ const planFork = (
 it.effect("resets a fork's pin, snooze, settle and delegation state but keeps its origin", () =>
   Effect.gen(function* () {
     const linkOrigin = { sessionId: "mcp-session:fork-source", label: "Linked laptop" };
+
     const sourceThread: OrchestrationV2AppThread = {
       ...makeSourceThread(),
       lastSnoozeWakeAt: snoozedAt,
@@ -153,7 +157,9 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
       linkOrigin,
       tags: ["private"],
     };
+
     const sourceRun = makeSourceRun("completed");
+
     const result = yield* planFork(sourceRun, {
       ...makeSourceProjection(sourceRun),
       thread: sourceThread,
@@ -194,14 +200,17 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
 it.effect("starts a fork without the source thread's pending title regeneration", () =>
   Effect.gen(function* () {
     const sourceRun = makeSourceRun("completed");
+
     const titleRegeneration = {
       requestId: CommandId.make("command:fork-source-title"),
       startedAt: snoozedAt,
     };
+
     const sourceProjection = {
       ...makeSourceProjection(sourceRun),
       thread: { ...makeSourceThread(), titleRegeneration },
     };
+
     const result = yield* planFork(sourceRun, sourceProjection);
 
     assert.isNull(result.targetThread.titleRegeneration);
@@ -212,6 +221,7 @@ it.effect("starts a fork without the source thread's pending title regeneration"
 it.effect("preserves pull request context without inheriting any watches", () =>
   Effect.gen(function* () {
     const sourceRun = makeSourceRun("completed");
+
     const watch = {
       startedAt: DateTime.formatIso(sourceCreatedAt),
       headSha: "source-head",
@@ -223,6 +233,7 @@ it.effect("preserves pull request context without inheriting any watches", () =>
       conflicting: true,
       wakes: 2,
     };
+
     const links = (["agent", "stack", "manual", "stack-dismissed"] as const).map(
       (source, index) =>
         ({
@@ -251,15 +262,18 @@ it.effect("preserves pull request context without inheriting any watches", () =>
           },
         }) satisfies ThreadPullRequestLink,
     );
+
     const watchedLinks: ReadonlyArray<ThreadPullRequestLink> = links.map((link, index) =>
       index < 2 ? { ...link, watch } : link,
     );
+
     const legacyLink = {
       projectId: makeSourceThread().projectId,
       repository: "example/repo",
       number: 1,
       url: links[0]!.url,
     };
+
     const sourceProjection = {
       ...makeSourceProjection(sourceRun),
       thread: {
@@ -269,6 +283,7 @@ it.effect("preserves pull request context without inheriting any watches", () =>
         branchPullRequest: legacyLink,
       },
     };
+
     const result = yield* planFork(sourceRun, sourceProjection);
 
     assert.deepEqual(result.targetThread.pullRequests, links);
@@ -296,11 +311,14 @@ it.effect("rejects in-progress and rolled-back fork sources", () =>
 it.effect("marks only requested forks as side chats and inherits parent permissions", () =>
   Effect.gen(function* () {
     const sourceRun = makeSourceRun("completed");
+
     const sideChat = yield* planFork(sourceRun, makeSourceProjection(sourceRun), {
       sideChat: true,
     });
+
     assert.isTrue(sideChat.targetThread.lineage.sideChat);
     assert.equal(sideChat.targetThread.runtimeMode, "full-access");
+
     for (const runtimeMode of [
       "approval-required",
       "auto-accept-edits",
@@ -308,6 +326,7 @@ it.effect("marks only requested forks as side chats and inherits parent permissi
       "full-access",
     ] as const) {
       const source = makeSourceProjection(sourceRun);
+
       const inherited = yield* planFork(
         sourceRun,
         {
@@ -316,10 +335,12 @@ it.effect("marks only requested forks as side chats and inherits parent permissi
         },
         { sideChat: true },
       );
+
       assert.equal(inherited.targetThread.runtimeMode, runtimeMode);
     }
 
     const sideChatSource = makeSourceProjection(sourceRun);
+
     const sideChatProjection = {
       ...sideChatSource,
       thread: {
@@ -327,6 +348,7 @@ it.effect("marks only requested forks as side chats and inherits parent permissi
         lineage: { ...sideChatSource.thread.lineage, sideChat: true },
       },
     };
+
     const forkOfSideChat = yield* planFork(sourceRun, sideChatProjection);
     assert.isUndefined(forkOfSideChat.targetThread.lineage.sideChat);
     assert.equal(forkOfSideChat.targetThread.runtimeMode, "full-access");
@@ -334,9 +356,11 @@ it.effect("marks only requested forks as side chats and inherits parent permissi
     const nested = yield* planFork(sourceRun, sideChatProjection, { sideChat: true }).pipe(
       Effect.flip,
     );
+
     assert.equal(nested.cause, "A side chat cannot start another side chat.");
 
     const subagentSource = makeSourceProjection(sourceRun);
+
     const fromSubagent = yield* planFork(
       sourceRun,
       {
@@ -348,9 +372,11 @@ it.effect("marks only requested forks as side chats and inherits parent permissi
       },
       { sideChat: true },
     ).pipe(Effect.flip);
+
     assert.equal(fromSubagent.cause, "A subagent cannot start a side chat.");
 
     const delegatedSource = makeSourceProjection(sourceRun);
+
     const fromDelegated = yield* planFork(
       sourceRun,
       {
@@ -366,6 +392,7 @@ it.effect("marks only requested forks as side chats and inherits parent permissi
       },
       { sideChat: true },
     ).pipe(Effect.flip);
+
     assert.equal(fromDelegated.cause, "A subagent cannot start a side chat.");
   }),
 );

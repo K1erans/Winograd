@@ -10,9 +10,11 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import type * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -20,6 +22,7 @@ import * as Stream from "effect/Stream";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as LoopbackTunnel from "./LoopbackTunnel.ts";
 
+// SAFETY: every test server listens on a TCP port, so its address is an AddressInfo.
 const addressPort = (server: NodeNet.Server | NodeWS.WebSocketServer) =>
   (server.address() as NodeNet.AddressInfo).port;
 
@@ -30,6 +33,7 @@ const closeServer = (server: NodeNet.Server | NodeWS.WebSocketServer) =>
         if (server instanceof NodeWS.WebSocketServer) {
           for (const client of server.clients) client.terminate();
         }
+
         server.close(() => resolve());
       }),
   );
@@ -41,16 +45,19 @@ const listenDecoyOn = (host: string) =>
       () =>
         new Promise<{ server: NodeNet.Server; connections: () => number }>((resolve, reject) => {
           let connections = 0;
+
           const server = NodeNet.createServer((socket) => {
             connections++;
             socket.destroy();
           });
+
           server.once("error", reject);
           server.listen(0, host, () => resolve({ server, connections: () => connections }));
         }),
     ),
     ({ server }) => closeServer(server),
   );
+
 const listenDecoy = listenDecoyOn("127.0.0.1");
 
 /** Stands in for the environment's /api/preview/tunnel: echoes each frame behind a 0xee byte. */
@@ -59,10 +66,12 @@ const listenEndpoint = Effect.acquireRelease(
     () =>
       new Promise<{ server: NodeWS.WebSocketServer; requests: string[] }>((resolve) => {
         const requests: string[] = [];
+
         const server: NodeWS.WebSocketServer = new NodeWS.WebSocketServer(
           { port: 0, host: "127.0.0.1" },
           () => resolve({ server, requests }),
         );
+
         server.on("connection", (socket: NodeWS.WebSocket, request: { url?: string }) => {
           requests.push(request.url ?? "");
           socket.on("message", (data: Buffer) =>
@@ -98,6 +107,7 @@ const makeTunnel = (
 ) =>
   Effect.gen(function* () {
     const accessRequests = yield* Queue.unbounded<string>();
+
     const window = {
       isDestroyed: () => false,
       webContents: {
@@ -105,12 +115,16 @@ const makeTunnel = (
           Queue.offerUnsafe(accessRequests, request.requestId),
       },
     };
+
     const services = yield* Layer.build(
       LoopbackTunnel.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(ElectronWindow.ElectronWindow, {
-              currentMainOrFirst: Effect.succeedSome(window as unknown as Electron.BrowserWindow),
+              // SAFETY: the tunnel only sends access requests through the window's webContents.
+              currentMainOrFirst: Effect.succeedSome(
+                window as typeof window & Electron.BrowserWindow,
+              ),
             }),
             host ?? Layer.empty,
             SecureRandom.layerWebCrypto,
@@ -120,17 +134,19 @@ const makeTunnel = (
         Layer.provide(NodeServices.layer),
       ),
     );
+
     const tunnel = Context.get(services, LoopbackTunnel.LoopbackTunnel);
     yield* Queue.take(accessRequests).pipe(
       Effect.flatMap((requestId) =>
         tunnel.resolveAccess({
           requestId,
-          url: typeof tunnelUrl === "function" ? tunnelUrl() : tunnelUrl,
+          url: Predicate.isFunction(tunnelUrl) ? tunnelUrl() : tunnelUrl,
         }),
       ),
       Effect.forever,
       Effect.forkScoped,
     );
+
     return tunnel;
   });
 
@@ -139,6 +155,7 @@ const routeThroughTunnel = (tunnelUrl: string | null, host?: HostLayer) =>
   Effect.gen(function* () {
     const tunnel = yield* makeTunnel(tunnelUrl, host);
     let proxyRules = "";
+
     const session = {
       setProxy: async (config: Electron.ProxyConfig) => {
         proxyRules = config.proxyRules ?? "";
@@ -146,11 +163,14 @@ const routeThroughTunnel = (tunnelUrl: string | null, host?: HostLayer) =>
       closeAllConnections: async () => undefined,
       webRequest: { onBeforeRequest: () => undefined },
     };
+
+    // SAFETY: routing touches only the proxy, connection and webRequest members this fake defines.
     yield* tunnel.route({
       environmentId: "remote",
-      session: session as unknown as Electron.Session,
+      session: session as typeof session & Electron.Session,
       tunnelled: true,
     });
+
     return Number(/socks5:\/\/127\.0\.0\.1:(\d+)/.exec(proxyRules)![1]);
   });
 
@@ -163,13 +183,17 @@ const tcpTablesWithMovedAddress = (column: 1 | 2) =>
     FileSystem.FileSystem,
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const moveAddress = (line: string) => {
         const columns = line.trim().split(/\s+/);
         const address = columns[column];
+
         if (address === undefined || !/0100007F:/i.test(address)) return line;
         columns[column] = address.replace(/0100007F:/i, "0200007F:");
+
         return columns.join(" ");
       };
+
       return FileSystem.FileSystem.of({
         ...fileSystem,
         readFileString: (path, encoding) =>
@@ -189,10 +213,13 @@ const socksConnect = (proxyPort: number, host: string, port: number) =>
           const socket = NodeNet.connect(proxyPort, "127.0.0.1", () =>
             socket.write(Uint8Array.of(5, 1, 0)),
           );
+
           let received = Buffer.alloc(0);
           let greeted = false;
+
           const onData = (chunk: Buffer) => {
             received = Buffer.concat([received, chunk]);
+
             if (!greeted && received.length >= 2) {
               // A refused greeting is the whole answer.
               if (received[1] !== 0) return resolve({ socket, reply: received.subarray(0, 2) });
@@ -208,11 +235,13 @@ const socksConnect = (proxyPort: number, host: string, port: number) =>
                 ]),
               );
             }
+
             if (greeted && received.length >= 10) {
               socket.off("data", onData);
               resolve({ socket, reply: received.subarray(0, 10) });
             }
           };
+
           socket.on("data", onData);
           socket.on("error", reject);
         }),
@@ -226,11 +255,14 @@ it.effect.each(["localhost", "localhost."])(
     Effect.gen(function* () {
       const decoy = yield* listenDecoy;
       const endpoint = yield* listenEndpoint;
+
       const proxyPort = yield* routeThroughTunnel(
         `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel?wsTicket=t`,
       );
+
       const { socket, reply } = yield* socksConnect(proxyPort, host, addressPort(decoy.server));
       expect(reply[1]).toBe(0);
+
       const echoed = yield* Effect.promise(
         () =>
           new Promise<number[]>((resolve) => {
@@ -238,6 +270,7 @@ it.effect.each(["localhost", "localhost."])(
             socket.write(Uint8Array.of(1, 2, 3));
           }),
       );
+
       expect(echoed).toEqual([0xee, 1, 2, 3]);
       expect(endpoint.requests).toEqual([
         `/api/preview/tunnel?wsTicket=t&port=${addressPort(decoy.server)}`,
@@ -258,8 +291,10 @@ it.effect.each([
   Effect.gen(function* () {
     const decoy = yield* listenDecoy;
     const endpoint = yield* listenEndpoint;
+
     const endpointPort =
       tunnel === "unreachable" ? yield* unusedPort : addressPort(endpoint.server);
+
     const proxyPort = yield* routeThroughTunnel(
       tunnel === "none" ? null : `ws://127.0.0.1:${endpointPort}/api/preview/tunnel`,
       // This process owns the client, so a different user id here makes it another user's.
@@ -281,6 +316,7 @@ it.effect.each([
               )
             : undefined,
     );
+
     const { reply } = yield* socksConnect(proxyPort, host, addressPort(decoy.server));
     expect(reply[1]).not.toBe(0);
     expect(endpoint.requests).toEqual([]);
@@ -294,10 +330,9 @@ const systemTools = (print: (command: string, args: ReadonlyArray<string>) => st
     ChildProcessSpawner.ChildProcessSpawner,
     ChildProcessSpawner.make((command) =>
       Effect.sync(() => {
-        const { command: name, args } = command as unknown as {
-          readonly command: string;
-          readonly args: ReadonlyArray<string>;
-        };
+        // SAFETY: the tunnel runs only single commands, never piped ones.
+        const { command: name, args } = command as ChildProcess.StandardCommand;
+
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
@@ -305,7 +340,9 @@ const systemTools = (print: (command: string, args: ReadonlyArray<string>) => st
           kill: () => Effect.void,
           unref: Effect.succeed(Effect.void),
           stdin: Sink.drain,
-          stdout: Stream.make(new TextEncoder().encode(print(name, args))),
+          stdout: Stream.make(
+            new TextEncoder().encode(print(name, args.filter(Predicate.isString))),
+          ),
           stderr: Stream.empty,
           all: Stream.empty,
           getInputFd: () => Sink.drain,
@@ -329,14 +366,18 @@ it.effect.each([
       const endpoint = yield* listenEndpoint;
       const commands: Array<string> = [];
       let proxyPort = 0;
+
       const lsof = (args: ReadonlyArray<string>) => {
         const clientEnd = /^-iTCP@(.+)$/.exec(args[1] ?? "")?.[1];
         // The listener's accepted socket is this app's own and is always listed.
         const accepted = `p100\nu${ownUserId}\nf30\nn127.0.0.1:${proxyPort}->${clientEnd}\n`;
+
         if (client === "unlisted") return accepted;
         const owner = client === "own" ? ownUserId : ownUserId + 1;
+
         return `${accepted}p200\nu${owner}\nf12\nn${clientEnd}->127.0.0.1:${proxyPort}\n`;
       };
+
       proxyPort = yield* routeThroughTunnel(
         `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`,
         Layer.mergeAll(
@@ -344,6 +385,7 @@ it.effect.each([
           Layer.succeed(HostProcess.UserId, ownUserId),
           systemTools((command, args) => {
             commands.push(command);
+
             return command === "/usr/sbin/lsof" ? lsof(args) : "";
           }),
         ),
@@ -361,6 +403,7 @@ it.effect("serves a SOCKS client on Windows without looking up its owner", () =>
     const decoy = yield* listenDecoy;
     const endpoint = yield* listenEndpoint;
     const commands: Array<string> = [];
+
     const proxyPort = yield* routeThroughTunnel(
       `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`,
       Layer.mergeAll(
@@ -368,10 +411,12 @@ it.effect("serves a SOCKS client on Windows without looking up its owner", () =>
         Layer.succeed(HostProcess.UserId, undefined),
         systemTools((command) => {
           commands.push(command);
+
           return "";
         }),
       ),
     );
+
     const { reply } = yield* socksConnect(proxyPort, "localhost", addressPort(decoy.server));
     expect(reply[1]).toBe(0);
     expect(endpoint.requests.length).toBe(1);
@@ -384,6 +429,7 @@ it.effect("connects straight to the environment's own forwarded origin port", ()
   Effect.gen(function* () {
     // Over SSH the origin is a local forward, and signed file previews load from it.
     const received: number[] = [];
+
     const origin = yield* Effect.acquireRelease(
       Effect.promise(
         () =>
@@ -394,15 +440,18 @@ it.effect("connects straight to the environment's own forwarded origin port", ()
                 socket.write(chunk);
               }),
             );
+
             server.listen(0, "127.0.0.1", () => resolve(server));
           }),
       ),
       closeServer,
     );
+
     const port = addressPort(origin);
     const proxyPort = yield* routeThroughTunnel(`ws://127.0.0.1:${port}/api/preview/tunnel`);
     const { socket, reply } = yield* socksConnect(proxyPort, "127.0.0.1", port);
     expect(reply[1]).toBe(0);
+
     const echoed = yield* Effect.promise(
       () =>
         new Promise<number[]>((resolve) => {
@@ -410,6 +459,7 @@ it.effect("connects straight to the environment's own forwarded origin port", ()
           socket.write(Uint8Array.of(7, 8));
         }),
     );
+
     expect(echoed).toEqual([7, 8]);
     expect(received).toEqual([7, 8]);
   }),
@@ -437,6 +487,7 @@ const refusesConnections = (port: number) =>
           socket.destroy();
           resolve(false);
         });
+
         socket.on("error", () => resolve(true));
       }),
   );
@@ -445,9 +496,11 @@ it.effect("forwards a port over the tunnel on the same local port until stopped"
   Effect.gen(function* () {
     const endpoint = yield* listenEndpoint;
     const remotePort = yield* unusedPort;
+
     const tunnel = yield* makeTunnel(
       `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel?wsTicket=t`,
     );
+
     const announced: number[][] = [];
     yield* tunnel.subscribeForwards((forwards) =>
       Effect.sync(() => announced.push(forwards.map((forward) => forward.localPort))),
@@ -481,13 +534,16 @@ it.effect.each(hasIpv6Loopback ? ["127.0.0.1", "::1", "::"] : ["127.0.0.1"])(
       const decoy = yield* listenDecoyOn(host);
       const endpoint = yield* listenEndpoint;
       const remotePort = addressPort(decoy.server);
+
       const tunnel = yield* makeTunnel(
         `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`,
       );
+
       const forward = yield* tunnel.forward({
         environmentId: EnvironmentId.make("remote"),
         remotePort,
       });
+
       expect(forward.localPort).not.toBe(remotePort);
 
       expect(yield* exchange(forward.localPort, Uint8Array.of(6))).toEqual([0xee, 6]);
@@ -505,6 +561,7 @@ const listenSameMachineEndpoint = Effect.acquireRelease(
           { port: 0, host: "127.0.0.1" },
           () => resolve(server),
         );
+
         server.on("connection", (socket: NodeWS.WebSocket, request: { url?: string }) => {
           const port = Number(new URL(request.url ?? "", "ws://x").searchParams.get("port"));
           const local = NodeNet.connect(port, "127.0.0.1");
@@ -523,9 +580,11 @@ it.effect("refuses to forward from an environment that shares this machine's loo
     const endpoint = yield* listenSameMachineEndpoint;
     const remotePort = yield* unusedPort;
     const tunnel = yield* makeTunnel(`ws://127.0.0.1:${addressPort(endpoint)}/api/preview/tunnel`);
+
     const error = yield* tunnel
       .forward({ environmentId: EnvironmentId.make("remote"), remotePort })
       .pipe(Effect.flip);
+
     expect(error._tag).toBe("LoopbackTunnelSameMachineError");
     expect(yield* refusesConnections(remotePort)).toBe(true);
     expect(yield* tunnel.forwards).toEqual([]);
@@ -580,11 +639,14 @@ it.effect.each([
     const endpoint = yield* listenRefusingEndpoint(
       refused ? { "x-t3-tunnel-port-refused": "1" } : {},
     );
+
     const remotePort = yield* unusedPort;
     const tunnel = yield* makeTunnel(`ws://127.0.0.1:${addressPort(endpoint)}/api/preview/tunnel`);
+
     const result = yield* tunnel
       .forward({ environmentId: EnvironmentId.make("remote"), remotePort })
       .pipe(Effect.result);
+
     if (refused) {
       expect(Result.isSuccess(result)).toBe(true);
     } else {
@@ -599,13 +661,16 @@ it.effect.each([
 it.effect("closes connections beyond a forward's limit without tunnelling them", () =>
   Effect.gen(function* () {
     const endpoint = yield* listenEndpoint;
+
     const tunnel = yield* makeTunnel(
       `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`,
     );
+
     const forward = yield* tunnel.forward({
       environmentId: EnvironmentId.make("remote"),
       remotePort: yield* unusedPort,
     });
+
     const open = () =>
       Effect.acquireRelease(
         Effect.promise(
@@ -619,8 +684,10 @@ it.effect("closes connections beyond a forward's limit without tunnelling them",
         ),
         (socket) => Effect.sync(() => socket.destroy()),
       );
+
     yield* Effect.forEach(Array.from({ length: 64 }), open, { concurrency: "unbounded" });
     const tunnelled = endpoint.requests.length;
+
     const closed = yield* Effect.promise(
       () =>
         new Promise<boolean>((resolve) => {
@@ -631,6 +698,7 @@ it.effect("closes connections beyond a forward's limit without tunnelling them",
           socket.write(Uint8Array.of(2));
         }),
     );
+
     expect(closed).toBe(true);
     expect(endpoint.requests.length).toBe(tunnelled);
   }),

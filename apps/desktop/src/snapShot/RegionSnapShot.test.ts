@@ -1,7 +1,11 @@
 import type * as Electron from "electron";
 import { assert, beforeEach, expect, it, vi } from "vite-plus/test";
 
-import type { RegionSnapShotChild, RegionSnapShotProcess } from "./RegionSnapShot.ts";
+import type {
+  RegionSnapShotChild,
+  RegionSnapShotMessage,
+  RegionSnapShotProcess,
+} from "./RegionSnapShot.ts";
 
 const { createFromBufferMock, resizeMock } = vi.hoisted(() => ({
   createFromBufferMock: vi.fn(),
@@ -20,21 +24,23 @@ beforeEach(() => {
 });
 
 function fakeChild() {
-  const messageListeners: Array<(message: unknown) => void> = [];
+  const messageListeners: Array<(message: RegionSnapShotMessage) => void> = [];
   const exitListeners: Array<() => void> = [];
   const send = vi.fn();
   const kill = vi.fn();
+
   const child: RegionSnapShotChild = {
     send,
     onMessage: (listener) => messageListeners.push(listener),
     onExit: (listener) => exitListeners.push(listener),
     kill,
   };
+
   return {
     child,
     send,
     kill,
-    emit: (message: unknown) => {
+    emit: (message: RegionSnapShotMessage) => {
       for (const listener of messageListeners) listener(message);
     },
     exit: () => {
@@ -72,11 +78,14 @@ function fakeProcess() {
   const result = Promise.withResolvers<{ width: number; height: number; png: Buffer }>();
   void result.promise.catch(() => undefined);
   let alive = true;
+
   const close = vi.fn(() => {
     alive = false;
     result.reject(new Error("Windows window capture cancelled."));
   });
+
   const capture = vi.fn((_region: Electron.Rectangle) => result.promise);
+
   const process: RegionSnapShotProcess = {
     get alive() {
       return alive;
@@ -84,6 +93,7 @@ function fakeProcess() {
     capture,
     close,
   };
+
   return {
     process,
     capture,
@@ -97,11 +107,14 @@ function fakeProcess() {
 
 function fakePool() {
   const processes: Array<ReturnType<typeof fakeProcess>> = [];
+
   const start = vi.fn(() => {
     const process = fakeProcess();
     processes.push(process);
+
     return process.process;
   });
+
   return { pool: makeRegionSnapShotPool("worker.cjs", start), processes, start };
 }
 

@@ -9,11 +9,13 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo", { [FILE]: "x".repeat(2048) });
+
     const thread = await t3.thread({
       project,
       title: "Review figures",
       messages: [`See :codex-file-citation{path="${FILE}" line_range_start="1"}`],
     });
+
     await t3.open(thread);
 
     await screen.getByRole("textbox").pressSequentially(`@${FILE}`);

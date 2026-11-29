@@ -58,6 +58,7 @@ function aggregate(
           untilTimeMs: Date.parse("2026-08-07T04:37:00.000Z"),
         }
       : {};
+
   const aggregator = new UsageAggregator({
     timeZone,
     sinceDay: "2026-08-01",
@@ -66,7 +67,9 @@ function aggregate(
     ...hourlyBounds,
     rates,
   });
+
   for (const item of records) aggregator.add(item);
+
   return aggregator.finish();
 }
 
@@ -96,12 +99,14 @@ describe("UsageAggregator", () => {
       outputTokens: 0,
       reasoningTokens: 0,
     };
+
     const partial = record({
       dedupeKey: "msg_1:",
       speed: "fast",
       reportedCostUsd: 1,
       totals: { ...record().totals, cachedInputTokens: 1200, outputTokens: 3, reasoningTokens: 5 },
     });
+
     const complete = record({
       dedupeKey: "msg_1:",
       model: "claude-fable-5[1m]",
@@ -116,7 +121,9 @@ describe("UsageAggregator", () => {
         reasoningTokens: 135,
       },
     });
+
     const zero = { ...partial, totals: zeroTotals, reportedCostUsd: null };
+
     const merged = {
       reportedCostUsd: 2,
       totals: { ...complete.totals, uncachedInputTokens: 100, cachedInputTokens: 1200 },
@@ -132,6 +139,7 @@ describe("UsageAggregator", () => {
         untilDay: "2026-08-31",
         rates,
       });
+
       copies.forEach((copy, index) => aggregator.add(copy, `${index}.jsonl`));
       const result = aggregator.finish();
       const expected = aggregate([{ ...copies[0]!, ...merged }]).buckets[0];
@@ -151,6 +159,7 @@ describe("UsageAggregator", () => {
         reportedCostUsd: outputTokens / 10,
         totals: { ...record().totals, uncachedInputTokens: 0, outputTokens },
       });
+
     const first = turn(Date.parse("2026-08-08T10:00:00Z"), 10);
     const resumed = turn(Date.parse("2026-08-08T11:00:00Z"), 20);
     const savedMaximum = { ...first, totals: resumed.totals, reportedCostUsd: 2 };
@@ -279,6 +288,7 @@ describe("UsageAggregator", () => {
       modelAliases: resolveModelAliases({ "example-preview": "claude-fable-5" }),
       rateModel: () => "claude-fable",
     });
+
     aggregator.add(record());
     aggregator.add(record({ model: "example-preview", rateModel: "example-preview-high" }));
     const result = aggregator.finish();

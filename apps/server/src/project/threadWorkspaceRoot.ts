@@ -11,8 +11,11 @@ export const threadWorkspaceRoot = Effect.fn("threadWorkspaceRoot")(
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const projects = yield* ProjectService.ProjectService;
     const shell = yield* threads.getThreadShell(threadId);
+
     if (shell === null) return undefined;
+
     if (shell.worktreePath) return shell.worktreePath;
+
     return Option.getOrUndefined(yield* projects.getById(shell.projectId))?.workspaceRoot;
   },
   Effect.orElseSucceed(() => undefined),

@@ -50,15 +50,19 @@ export function useAssistantCitationTarget({
   // never reuses it.
   const [navigation, setNavigation] = useState<CitationNavigation | null>(null);
   let current = navigation;
+
   if ((request?.key ?? null) !== (navigation?.target.key ?? null)) {
     current = request ? createCitationNavigation(request) : null;
     setNavigation(current);
   }
+
   function createCitationNavigation(next: AssistantCitationRequest): CitationNavigation {
     let done = false;
+
     const activationRef: AssistantCitationTarget["activationRef"] = {
       current: { scrolled: false, dismissed: false },
     };
+
     const target: AssistantCitationTarget = {
       ...next,
       activationRef,
@@ -69,27 +73,34 @@ export function useAssistantCitationTarget({
         setSettlement({ target, dismissed: false });
       },
     };
+
     const activate = () => {
       // The follow must yield before the citation row starts scrolling.
       if (!done) onManualNavigation();
     };
+
     const retire = () => {
       activationRef.current.dismissed = true;
       activationRef.current.cancelScroll?.();
     };
+
     const attachDismissal = (citationViewport: HTMLElement | null) => {
       // User navigation stops a pending citation scroll; Escape dismisses it outright.
       const dismiss = (onlyPending: boolean) => {
         const activation = activationRef.current;
+
         if (activation.dismissed || (onlyPending && (activation.scrolled || done))) return;
         activation.dismissed = true;
         activation.cancelScroll?.();
+
         if (!activation.scrolled && !done) onManualNavigation();
         done = true;
         setSettlement({ target, dismissed: true });
       };
+
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.isComposing || event.keyCode === 229) return;
+
         if (event.key === "Escape") {
           dismiss(false);
         } else if (
@@ -100,14 +111,17 @@ export function useAssistantCitationTarget({
           dismiss(true);
         }
       };
+
       const onWheel = (event: WheelEvent) => {
         if (event.deltaY !== 0) dismiss(true);
       };
+
       const onNavigation = () => dismiss(true);
       document.addEventListener("keydown", onKeyDown);
       document.addEventListener("pointerdown", onNavigation, true);
       citationViewport?.addEventListener("wheel", onWheel, { passive: true });
       citationViewport?.addEventListener("touchmove", onNavigation, { passive: true });
+
       return () => {
         document.removeEventListener("keydown", onKeyDown);
         document.removeEventListener("pointerdown", onNavigation, true);
@@ -115,6 +129,7 @@ export function useAssistantCitationTarget({
         citationViewport?.removeEventListener("touchmove", onNavigation);
       };
     };
+
     return { target, activate, retire, attachDismissal };
   }
 
@@ -135,10 +150,12 @@ export function useAssistantCitationTarget({
   useEffect(() => current?.attachDismissal(viewport), [current, viewport]);
 
   const settled = current !== null && settlement?.target === current.target ? settlement : null;
+
   const target =
     current !== null && phase?._tag === "ready" && listLoaded && settled?.dismissed !== true
       ? current.target
       : null;
+
   const positioning = current !== null && phase?._tag !== "failed" && settled === null;
 
   return {

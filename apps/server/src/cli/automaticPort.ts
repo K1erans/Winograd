@@ -36,12 +36,17 @@ export const make = Effect.gen(function* () {
       args: ["-u", WINDOWS_NETSTAT_PATH],
       timeout: Duration.seconds(5),
     });
+
     const netstatPath = netstat.stdout.trim();
+
     if ((netstat.code !== null && netstat.code !== 0) || netstatPath.length === 0) {
       return null;
     }
+
     const listeners = yield* queryWindowsTcpListeners(processRunner, netstatPath);
+
     if (listeners === null) return null;
+
     return new Set(listeners.map((listener) => listener.port));
   }).pipe(Effect.orElseSucceed(() => null));
 
@@ -50,19 +55,25 @@ export const make = Effect.gen(function* () {
     if (!listensOnLoopback(host) || !(yield* isWsl)) {
       return yield* net.findAvailablePort(preferred, host);
     }
+
     const windows = yield* readWindowsHostListeners;
+
     if (windows === null) {
       yield* Effect.logWarning(
         "Could not list Windows TCP listeners from WSL; Windows may be unable to reach the selected port. Pass --port to choose one.",
       );
+
       return yield* net.findAvailablePort(preferred, host);
     }
+
     // Linux and Windows ephemeral ranges overlap, so fallback ports can collide too.
     for (let attempt = 0; attempt < FALLBACK_ATTEMPTS; attempt += 1) {
       const candidate = attempt === 0 && !windows.has(preferred) ? preferred : 0;
       const port = yield* net.findAvailablePort(candidate, host);
+
       if (!windows.has(port)) return port;
     }
+
     return yield* new CliError.UserError({
       cause:
         "Windows is already using every port Winograd tried. Pass --port or set T3CODE_PORT to a port Windows is not using.",

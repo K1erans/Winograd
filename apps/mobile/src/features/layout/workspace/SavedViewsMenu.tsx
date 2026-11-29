@@ -15,8 +15,10 @@ import type { Preferences } from "../../../persistence/mobile-preferences";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { ListFilterMenu } from "./ListFilterMenu";
+import { Predicate } from "effect";
 
 type SavedViewIdentity = typeof SavedViewIdentitySchema.Type;
+
 const EMPTY_SAVED_VIEWS: ReadonlyArray<never> = [];
 
 export function SavedViewsMenu<Scope extends object>({
@@ -38,24 +40,30 @@ export function SavedViewsMenu<Scope extends object>({
   onApply: (view: Scope & SavedViewIdentity) => Promise<void> | void;
 }) {
   type View = Scope & SavedViewIdentity;
+
   const gt = useGT();
   const messages = useMessages();
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
   const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
+
   const views: ReadonlyArray<View> = AsyncResult.isSuccess(preferences)
     ? (read(preferences.value) ?? EMPTY_SAVED_VIEWS)
     : EMPTY_SAVED_VIEWS;
+
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
   const selectedView =
     views.find((view) => view.id === selectedId) ?? views.find((view) => matches(view, scope));
+
   if (selectedId === null && selectedView) setSelectedId(selectedView.id);
   const modified = selectedView !== undefined && !matches(selectedView, scope);
 
   // These avoid `finally`, which the React Compiler cannot lower; every path clears `busy`.
   async function applyView(view: View) {
     setBusy(true);
+
     try {
       await onApply(view);
       setSelectedId(view.id);
@@ -70,17 +78,20 @@ export function SavedViewsMenu<Scope extends object>({
         gt("The device could not save your filters. Try again."),
       );
     }
+
     setBusy(false);
   }
 
   async function persist(transform: (current: ReadonlyArray<View>) => ReadonlyArray<View>) {
     setBusy(true);
-    const saved =
-      (
-        await savePreferences({
-          transform: (current) => write(transform(read(current) ?? EMPTY_SAVED_VIEWS)),
-        })
-      )._tag === "Success";
+
+    const saved = Predicate.isTagged(
+      await savePreferences({
+        transform: (current) => write(transform(read(current) ?? EMPTY_SAVED_VIEWS)),
+      }),
+      "Success",
+    );
+
     if (!saved) {
       Alert.alert(
         gt(
@@ -92,7 +103,9 @@ export function SavedViewsMenu<Scope extends object>({
         gt("The device could not save your views. Try again."),
       );
     }
+
     setBusy(false);
+
     return saved;
   }
 
@@ -105,10 +118,13 @@ export function SavedViewsMenu<Scope extends object>({
       confirmText: gt("Save"),
       onConfirm: (value) => {
         const error = savedViewNameError(value, views, view?.id, messages);
+
         if (error) {
           Alert.alert(gt("Could not save view"), error);
+
           return;
         }
+
         const id = view?.id ?? uuidv4();
         const name = value.trim();
         void persist((current) =>
@@ -157,10 +173,13 @@ export function SavedViewsMenu<Scope extends object>({
       onSelect={(id) => {
         if (!ready || busy) return;
         const view = views.find((item) => `apply:${item.id}` === id);
+
         if (view) {
           void applyView(view);
+
           return;
         }
+
         if (id === "save") editName();
         else if (id === "rename" && selectedView) editName(selectedView);
         else if (id === "update" && selectedView)

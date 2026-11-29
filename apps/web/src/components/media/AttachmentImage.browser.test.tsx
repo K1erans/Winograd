@@ -18,6 +18,7 @@ function setup() {
 function image(screen: Screen) {
   const img = screen.container.querySelector("img");
   expect(img).not.toBeNull();
+
   return img!;
 }
 
@@ -28,6 +29,7 @@ async function failDecode(screen: Screen) {
     img.dispatchEvent(new Event("error"));
   });
   await act(() => vi.dynamicImportSettled());
+
   return img;
 }
 
@@ -47,9 +49,11 @@ it.each([
     setup();
     using _createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:jpeg");
     using _revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(revokeUrl);
+
     await using screen = await render(
       <AttachmentImage src="https://environment.test/photo" name={name} mimeType={mimeType} />,
     );
+
     expect(decodeImagePreview).not.toHaveBeenCalled();
     await failDecode(screen);
     expect(image(screen).getAttribute("src")).toBe("blob:jpeg");
@@ -68,9 +72,11 @@ it("leaves PNG errors to the caller without fetching or converting", async () =>
   using _createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:jpeg");
   using _revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(revokeUrl);
   const onError = vi.fn();
+
   await using screen = await render(
     <AttachmentImage src="blob:png" name="photo.png" onError={onError} />,
   );
+
   expectDecodeErrorFor(onError, await failDecode(screen));
   expect(decodeImagePreview).not.toHaveBeenCalled();
 });
@@ -81,9 +87,11 @@ it("reports failed HEIC conversion through the existing error handler", async ()
   using _revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(revokeUrl);
   const onError = vi.fn();
   vi.mocked(decodeImagePreview).mockRejectedValue(new Error("unreadable"));
+
   await using screen = await render(
     <AttachmentImage src="blob:heic" name="photo.heif" onError={onError} />,
   );
+
   expectDecodeErrorFor(onError, await failDecode(screen));
   expect(URL.createObjectURL).not.toHaveBeenCalled();
 });

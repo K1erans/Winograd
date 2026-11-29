@@ -10,6 +10,7 @@ import { msg } from "gt-react";
 import { m } from "../i18n/messages";
 
 type DesktopWslStateBridge = Pick<DesktopBridge, "getWslState">;
+
 const WSL_SEARCH_STALE_TIME_MS = 30_000;
 
 class DesktopWslStateUnavailableError extends Schema.TaggedError<DesktopWslStateUnavailableError>()(
@@ -37,9 +38,11 @@ function getDesktopWslStateBridge(): DesktopWslStateBridge | undefined {
 function createDesktopWslStateAtom(getBridge: () => DesktopWslStateBridge | undefined) {
   const loadDesktopWslState = Effect.fn("loadDesktopWslState")(function* () {
     const bridge = getBridge();
+
     if (!bridge) {
       return yield* new DesktopWslStateUnavailableError();
     }
+
     return yield* Effect.tryPromise({
       try: (): Promise<DesktopWslState> => bridge.getWslState(),
       catch: (cause) => new DesktopWslStateLoadError({ cause }),

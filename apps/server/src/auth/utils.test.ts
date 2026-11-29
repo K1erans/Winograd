@@ -4,6 +4,7 @@ import { deriveAuthClientMetadata, resolveSessionCookieName } from "./utils.ts";
 
 describe("deriveAuthClientMetadata", () => {
   it("labels Electron user agents as Electron instead of Chrome", () => {
+    // SAFETY: deriveAuthClientMetadata reads only headers and source, which this fixture supplies.
     const metadata = deriveAuthClientMetadata({
       request: {
         headers: {
@@ -25,6 +26,7 @@ describe("deriveAuthClientMetadata", () => {
   });
 
   it("records the forwarded client address of a request proxied by Tailscale Serve", () => {
+    // SAFETY: deriveAuthClientMetadata reads only headers and source, which this fixture supplies.
     const metadata = deriveAuthClientMetadata({
       request: {
         headers: {
@@ -38,12 +40,14 @@ describe("deriveAuthClientMetadata", () => {
 
     expect(metadata.ipAddress).toBe("100.64.0.2");
 
+    // SAFETY: deriveAuthClientMetadata reads only headers and source, which this fixture supplies.
     const direct = deriveAuthClientMetadata({
       request: {
         headers: { "x-forwarded-for": "100.64.0.2" },
         source: { remoteAddress: "192.168.1.20" },
       } as never,
     });
+
     expect(direct.ipAddress).toBe("192.168.1.20");
   });
 
@@ -69,6 +73,7 @@ describe("deriveAuthClientMetadata", () => {
       "Opera",
     ],
   ])("labels %s by its own browser token", (_name, userAgent, browser) => {
+    // SAFETY: deriveAuthClientMetadata reads only headers and source, which this fixture supplies.
     const metadata = deriveAuthClientMetadata({
       request: { headers: { "user-agent": userAgent }, source: {} } as never,
     });
@@ -77,6 +82,7 @@ describe("deriveAuthClientMetadata", () => {
   });
 
   it("applies client-presented display identity without replacing transport metadata", () => {
+    // SAFETY: deriveAuthClientMetadata reads only headers and source, which this fixture supplies.
     const metadata = deriveAuthClientMetadata({
       request: {
         headers: {
@@ -115,6 +121,7 @@ describe("session cookie isolation", () => {
       environmentId: "environment-one",
       development: true,
     });
+
     const second = resolveSessionCookieName({
       mode: "web",
       port: 5775,
@@ -139,6 +146,7 @@ describe("session cookie isolation", () => {
       environmentId: "environment-one",
       development: false,
     });
+
     const second = resolveSessionCookieName({
       mode: "web",
       port: 5775,
@@ -162,6 +170,7 @@ describe("session cookie isolation", () => {
       environmentId: "environment-one",
       development: false,
     });
+
     const second = resolveSessionCookieName({
       mode: "web",
       port: 9090,

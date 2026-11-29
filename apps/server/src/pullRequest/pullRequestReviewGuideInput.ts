@@ -9,10 +9,13 @@ function oneLine(text: string): string {
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/\s+/g, " ")
     .trim();
+
   if (flat.length <= SETTLED_REMARK_CHARS) return flat;
+
   const end = splitsSurrogatePair(flat, SETTLED_REMARK_CHARS)
     ? SETTLED_REMARK_CHARS - 1
     : SETTLED_REMARK_CHARS;
+
   return `${flat.slice(0, end)}…`;
 }
 
@@ -21,9 +24,11 @@ function settledReviewSummary(activity: PullRequestActivity): string {
     .filter((thread) => thread.isResolved || thread.isOutdated)
     .flatMap((thread) => {
       const opener = thread.comments[0];
+
       if (opener === undefined) return [];
       const who = opener.author?.login ?? "ghost";
       const state = thread.isResolved ? "resolved" : "outdated";
+
       return [`- ${thread.path} (${state}, ${who}): ${oneLine(opener.body)}`];
     })
     .join("\n");

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 // oxlint-disable-next-line t3code/no-global-process-runtime -- The native compiler targets the actual host; this script has no Effect runtime.
 const hostArch = process.arch;
+
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Native compilation only runs on the actual Linux host.
 const hostPlatform = process.platform;
 
@@ -17,6 +18,7 @@ describe.skipIf(hostPlatform !== "linux")("bundled libsecret helper", () => {
     directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-browser-secret-test-"));
     executable = NodePath.join(directory, "t3-browser-secret");
     const root = NodeURL.fileURLToPath(new URL("../../../native/browser-secret/", import.meta.url));
+
     const flags = NodeChildProcess.execFileSync(
       "pkg-config",
       ["--cflags", "--libs", "libsecret-1"],
@@ -26,6 +28,7 @@ describe.skipIf(hostPlatform !== "linux")("bundled libsecret helper", () => {
     )
       .trim()
       .split(/\s+/);
+
     NodeChildProcess.execFileSync(
       process.env.CC || "cc",
       [

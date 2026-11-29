@@ -13,6 +13,7 @@ test(
     const project = await t3.project("demo", {
       "shifts.ods": Buffer.from(TIME_ONLY_ODS, "base64"),
     });
+
     const thread = await t3.thread({ project, title: "Shifts", messages: ["Start"] });
     await t3.open(thread);
 

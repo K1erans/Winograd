@@ -1,55 +1,63 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 
-import { getPropertyName, isIdentifier, unwrapExpression } from "../utils.ts";
+import {
+  getAstChildren,
+  getPropertyName,
+  isIdentifier,
+  unwrapExpression,
+  type MaybeAstNode,
+} from "../utils.ts";
 
 const TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const FUNCTIONS = new Set(["ArrowFunctionExpression", "FunctionExpression", "FunctionDeclaration"]);
 const COUNTER_OPERATORS = new Set(["<", "<=", ">", ">="]);
 const TIMERS = new Set(["setImmediate", "setTimeout"]);
+
 const MESSAGE =
   "Polling loop in a test. Spinning on `yieldNow`/`sleep` is scheduler- and load-dependent. Await the `Deferred`, `Queue.take`, `Stream` element, `drain()`, or `expect.poll` that marks the milestone.";
 
 type LoopNode = ESTree.ForStatement | ESTree.WhileStatement | ESTree.DoWhileStatement;
 
-const isNode = (value: unknown): value is ESTree.Node =>
-  typeof value === "object" && value !== null && "type" in value && typeof value.type === "string";
-
 // Visits `node` and its descendants, skipping nested functions: a wait or exit
 // inside a callback runs on the callback's schedule, not the loop's.
-const someDescendant = (node: unknown, match: (node: ESTree.Node) => boolean): boolean => {
-  if (Array.isArray(node)) return node.some((child) => someDescendant(child, match));
-  if (!isNode(node)) return false;
+const someDescendant = (node: MaybeAstNode, match: (node: ESTree.Node) => boolean): boolean => {
+  if (node == null) return false;
+
   if (match(node)) return true;
+
   if (FUNCTIONS.has(node.type)) return false;
-  for (const [key, value] of Object.entries(node)) {
-    if (key === "parent") continue;
-    if (someDescendant(value, match)) return true;
-  }
-  return false;
+
+  return getAstChildren(node).some((child) => someDescendant(child, match));
 };
 
-const memberName = (node: unknown): Option.Option<readonly [string, string]> => {
+const memberName = (node: MaybeAstNode): Option.Option<readonly [string, string]> => {
   const expression = unwrapExpression(node);
+
   if (Option.isNone(expression) || expression.value.type !== "MemberExpression") {
     return Option.none();
   }
+
   const object = unwrapExpression(expression.value.object);
   const property = getPropertyName(expression.value.property);
+
   if (Option.isNone(object) || object.value.type !== "Identifier" || Option.isNone(property)) {
     return Option.none();
   }
+
   return Option.some([object.value.name, property.value] as const);
 };
 
-const isMember = (node: unknown, object: string, property: string): boolean =>
+const isMember = (node: MaybeAstNode, object: string, property: string): boolean =>
   Option.match(memberName(node), {
     onNone: () => false,
     onSome: ([name, key]) => name === object && key === property,
   });
 
-const isTimerReference = (node: unknown): boolean => {
+const isTimerReference = (node: MaybeAstNode): boolean => {
   const expression = unwrapExpression(node);
+
   return (
     Option.isSome(expression) &&
     expression.value.type === "Identifier" &&
@@ -58,39 +66,60 @@ const isTimerReference = (node: unknown): boolean => {
 };
 
 // `Promise.resolve()`, or a `new Promise` whose executor schedules a timer.
-const isTickPromise = (node: unknown): boolean => {
+const isTickPromise = (node: MaybeAstNode): boolean => {
   const expression = unwrapExpression(node);
+
   if (Option.isNone(expression)) return false;
   const value = expression.value;
+
   if (value.type === "CallExpression") return isMember(value.callee, "Promise", "resolve");
+
   if (value.type !== "NewExpression" || !isIdentifier(Option.some(value.callee), "Promise")) {
     return false;
   }
+
   const [executor] = value.arguments;
+
   if (isTimerReference(executor)) return true;
-  if (!isNode(executor) || !FUNCTIONS.has(executor.type)) return false;
+
+  if (
+    executor === undefined ||
+    (executor.type !== "ArrowFunctionExpression" && executor.type !== "FunctionExpression")
+  ) {
+    return false;
+  }
+
   return someDescendant(
-    (executor as ESTree.ArrowFunctionExpression).body,
+    executor.body,
     (child) => child.type === "CallExpression" && isTimerReference(child.callee),
   );
 };
 
-const thunkReturnsTick = (node: unknown): boolean => {
-  if (!isNode(node) || node.type !== "ArrowFunctionExpression") return false;
+const thunkReturnsTick = (node: MaybeAstNode): boolean => {
+  if (node?.type !== "ArrowFunctionExpression") return false;
   const body = node.body;
+
   if (body.type !== "BlockStatement") return isTickPromise(body);
   const last = body.body.at(-1);
+
   return last?.type === "ReturnStatement" && isTickPromise(last.argument);
 };
 
 const isWait = (node: ESTree.Node): boolean => {
   if (node.type === "MemberExpression") return isMember(node, "Effect", "yieldNow");
+
   if (node.type === "AwaitExpression") return isTickPromise(node.argument);
+
   if (node.type === "NewExpression") return isTickPromise(node);
+
   if (node.type !== "CallExpression") return false;
+
   if (isMember(node.callee, "Effect", "sleep")) return true;
+
   if (isIdentifier(unwrapExpression(node.callee), "setImmediate")) return true;
+
   if (isMember(node.callee, "Effect", "promise")) return thunkReturnsTick(node.arguments[0]);
+
   return false;
 };
 
@@ -99,25 +128,29 @@ const hasConditionalExit = (body: ESTree.Node): boolean =>
     body,
     (node) =>
       node.type === "IfStatement" &&
-      someDescendant(
-        [node.consequent, node.alternate],
-        (child) =>
-          child.type === "ReturnStatement" ||
-          child.type === "BreakStatement" ||
-          child.type === "ThrowStatement",
+      [node.consequent, node.alternate].some((branch) =>
+        someDescendant(
+          branch,
+          (child) =>
+            child.type === "ReturnStatement" ||
+            child.type === "BreakStatement" ||
+            child.type === "ThrowStatement",
+        ),
       ),
   );
 
-const isNumericBound = (node: unknown): boolean => {
+const isNumericBound = (node: MaybeAstNode): boolean => {
   const expression = unwrapExpression(node);
+
   if (Option.isNone(expression)) return false;
   const value = expression.value;
+
   return (
-    value.type === "Identifier" || (value.type === "Literal" && typeof value.value === "number")
+    value.type === "Identifier" || (value.type === "Literal" && Predicate.isNumber(value.value))
   );
 };
 
-const updatesCounter = (node: unknown, name: string): boolean =>
+const updatesCounter = (node: MaybeAstNode, name: string): boolean =>
   someDescendant(
     node,
     (child) =>
@@ -133,26 +166,32 @@ const updatesCounter = (node: unknown, name: string): boolean =>
 const isCounterTest = (loop: LoopNode): boolean => {
   if (loop.test == null) return false;
   const expression = unwrapExpression(loop.test);
+
   if (Option.isNone(expression) || expression.value.type !== "BinaryExpression") return false;
+
   if (!COUNTER_OPERATORS.has(expression.value.operator)) return false;
   const { left, right } = expression.value;
   const advances = [loop.body, loop.type === "ForStatement" ? loop.update : null];
+
   return [
     [left, right],
     [right, left],
   ].some(([counter, bound]) => {
     const name = unwrapExpression(counter);
-    return (
-      Option.isSome(name) &&
-      name.value.type === "Identifier" &&
-      isNumericBound(bound) &&
-      updatesCounter(advances, name.value.name)
-    );
+
+    if (Option.isNone(name) || name.value.type !== "Identifier" || !isNumericBound(bound)) {
+      return false;
+    }
+
+    const counterName = name.value.name;
+
+    return advances.some((target) => updatesCounter(target, counterName));
   });
 };
 
 const isTrueLiteral = (test: ESTree.Expression): boolean => {
   const expression = unwrapExpression(test);
+
   return (
     Option.isSome(expression) &&
     expression.value.type === "Literal" &&
@@ -181,6 +220,7 @@ export default defineRule({
 
     const check = (loop: LoopNode) => {
       if (!someDescendant(loop.body, isWait)) return;
+
       if (!hasPredicateExit(loop)) return;
       context.report({ node: loop, message: MESSAGE });
     };

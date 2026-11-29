@@ -21,26 +21,33 @@ function replaceDirectives(
   if (!CODEX_DIRECTIVE.test(markdown)) return markdown;
   let rendered = markdown;
   const changes: Array<{ start: number; delta: number }> = [];
+
   const directives = codexDirectiveSources(markdown).sort(
     (left, right) => right.start - left.start,
   );
+
   for (const directive of directives) {
     // Consume child edits so this directive's original end and label still locate the rendered text.
     let delta = 0;
+
     while (changes.length && changes.at(-1)!.start < directive.end) {
       delta += changes.pop()!.delta;
     }
+
     const labelStart = markdown.indexOf("[", directive.start) + 1;
     const label = rendered.slice(labelStart, labelStart + directive.label.length + delta);
+
     const value =
       replacement({ ...directive, label }) ??
       rendered.slice(directive.start, directive.end + delta);
+
     rendered = rendered.slice(0, directive.start) + value + rendered.slice(directive.end + delta);
     changes.push({
       start: directive.start,
       delta: value.length - (directive.end - directive.start),
     });
   }
+
   return rendered;
 }
 
@@ -48,13 +55,16 @@ function replaceDirectives(
 function inlineDirectiveMarkdown(directive: CodexDirectiveSource): string | undefined {
   if (directive.name === "codex-file-citation") {
     const citation = directive.inLink ? null : resolveCodexFileCitationLink(directive.attributes);
+
     return citation ? codexFileCitationMarkdown(citation) : undefined;
   }
+
   if (directive.name === "codex-followup") {
     return directive.attributes.prompt?.trim() && directive.label.trim()
       ? directive.label
       : undefined;
   }
+
   return undefined;
 }
 
@@ -67,6 +77,7 @@ export function renderCodexDirectivesForCopy(markdown: string): string {
   return replaceDirectives(markdown, (directive) => {
     if (directive.name !== "artifact-template") return inlineDirectiveMarkdown(directive);
     const template = resolveCodexArtifactTemplate(directive.attributes);
+
     return template
       ? `${template.displayName} (${codexArtifactTemplatePresentationLabel(template.artifactKind)})`
       : undefined;
@@ -76,6 +87,7 @@ export function renderCodexDirectivesForCopy(markdown: string): string {
 /** A link destination as written, with its character references and escapes resolved. */
 export function decodeMarkdownLinkEscapes(href: string): string {
   const decoded = href.includes("&") ? decodeHTMLStrict(href) : href;
+
   return isWindowsAbsolutePath(decoded)
     ? decoded
     : href.replace(

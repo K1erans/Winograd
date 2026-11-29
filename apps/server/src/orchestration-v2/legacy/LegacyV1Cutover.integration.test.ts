@@ -59,6 +59,7 @@ const SNOOZED_THREAD = "thread:cutover:snoozed";
 const DELETED_THREAD = "thread:cutover:deleted";
 const INTERRUPTED_THREAD = "thread:cutover:interrupted";
 const LONG_THREAD = "thread:cutover:long";
+
 const ALL_THREADS = [
   ACTIVE_THREAD,
   ARCHIVED_THREAD,
@@ -77,6 +78,7 @@ const CONTINUATION_RESPONSE = "codex continuation response";
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelectionJson = '{"instanceId":"codex","model":"gpt-5.4"}';
+
 const codexModelSelection = {
   instanceId,
   model: "gpt-5.4",
@@ -102,6 +104,7 @@ const seedV1Database = (fixturePath: string, workspace: string) =>
           payload_json TEXT NOT NULL
         )
       `;
+
       const tailMigrations = [
         [42, "ProjectionThreadLinkedPullRequest", Migration0042],
         [43, "ProjectionThreadsUnsettledAt", Migration0043],
@@ -112,6 +115,7 @@ const seedV1Database = (fixturePath: string, workspace: string) =>
         [48, "ProjectionThreadBranchPullRequest", Migration0048],
         [49, "ProjectionThreadsActiveOrderKey", Migration0049],
       ] as const;
+
       for (const [id, name, migration] of tailMigrations) {
         yield* migration;
         yield* sql`
@@ -411,24 +415,26 @@ const seedV1Database = (fixturePath: string, workspace: string) =>
         const info = yield* sql<{
           readonly name: string;
         }>`SELECT name FROM pragma_table_info(${table})`;
+
         return info.map((row) => row.name);
       });
+
       return {
         projects: {
           columns: yield* tableColumns("projection_projects"),
-          rows: yield* sql<Record<string, unknown>>`
+          rows: yield* sql<SqliteRow>`
             SELECT * FROM projection_projects ORDER BY project_id
           `,
         },
         threads: {
           columns: yield* tableColumns("projection_threads"),
-          rows: yield* sql<Record<string, unknown>>`
+          rows: yield* sql<SqliteRow>`
             SELECT * FROM projection_threads ORDER BY thread_id
           `,
         },
         messages: {
           columns: yield* tableColumns("projection_thread_messages"),
-          rows: yield* sql<Record<string, unknown>>`
+          rows: yield* sql<SqliteRow>`
             SELECT * FROM projection_thread_messages ORDER BY message_id
           `,
         },
@@ -455,6 +461,7 @@ const makeCodexAdapter = (capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>) =
       Effect.gen(function* () {
         const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const now = yield* DateTime.now;
+
         const providerSession: OrchestrationV2ProviderSession = {
           id: sessionInput.providerSessionId,
           driver,
@@ -467,6 +474,7 @@ const makeCodexAdapter = (capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>) =
           updatedAt: now,
           lastError: null,
         };
+
         return {
           instanceId,
           driver,
@@ -477,6 +485,7 @@ const makeCodexAdapter = (capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>) =
             Effect.gen(function* () {
               const createdAt = yield* DateTime.now;
               const nativeThreadId = `${driver}:${threadInput.threadId}`;
+
               return {
                 id: ProviderThreadId.make(`provider-thread:${nativeThreadId}`),
                 driver,
@@ -511,9 +520,11 @@ const makeCodexAdapter = (capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>) =
                 },
               ]);
               const eventTime = yield* DateTime.now;
+
               const providerTurnId = ProviderTurnId.make(
                 `provider-turn:${turnInput.threadId}:${turnInput.runOrdinal}`,
               );
+
               yield* PubSub.publishAll(events, [
                 {
                   type: "provider_turn.updated",
@@ -600,6 +611,7 @@ const dispatchMessageAwaitingRun = Effect.fn("LegacyV1Cutover.dispatchMessageAwa
     // Capture the cursor before dispatch so even a late subscriber replays
     // the terminal event instead of starting its live tail after completion.
     const afterSequence = yield* eventSink.latestSequence();
+
     const terminal = eventSink.stream({ afterSequence }).pipe(
       Stream.map((stored) => stored.event),
       Stream.filter((event) => event.type === "run.updated"),
@@ -618,6 +630,7 @@ const dispatchMessageAwaitingRun = Effect.fn("LegacyV1Cutover.dispatchMessageAwa
         ),
       ),
     );
+
     yield* orchestrator.dispatch({
       type: "message.dispatch",
       createdBy: "user",
@@ -637,6 +650,7 @@ const dispatchMessageAwaitingRun = Effect.fn("LegacyV1Cutover.dispatchMessageAwa
       }),
     );
     yield* worker.drain();
+
     return yield* orchestrator.getThreadProjection(input.threadId);
   },
 );
@@ -650,21 +664,28 @@ const layerBoot = (input: {
   const layerDatabase = SqlitePersistence.layerFromPath(input.dbPath).pipe(
     Layer.provide(NodeServices.layer),
   );
+
   const layerEventStoreProvided = EventStore.layer.pipe(Layer.provideMerge(layerDatabase));
+
   const layerProjectionStoreProvided = ProjectionStore.layer.pipe(
     Layer.provide(NodeCrypto.layerDigest),
     Layer.provideMerge(layerDatabase),
   );
+
   const layerStoresProvided = Layer.mergeAll(
     layerDatabase,
     layerEventStoreProvided,
     layerProjectionStoreProvided,
   );
+
   const layerEventSinkProvided = EventSink.layer.pipe(Layer.provide(layerStoresProvided));
+
   const layerImporterProvided = LegacyV1ThreadImporter.layer.pipe(
     Layer.provide(Layer.mergeAll(layerStoresProvided, layerEventSinkProvided)),
   );
+
   const layerMaintenanceProvided = ProjectionReplay.layer.pipe(Layer.provide(layerStoresProvided));
+
   const layerOrchestratorProvided = ProviderReplayHarness.layerWithRegistry(
     {
       name: input.name,
@@ -681,6 +702,7 @@ const layerBoot = (input: {
     ProviderAdapterRegistry.layerSingle(makeCodexAdapter(input.capturedTurns)),
     { databaseLayer: layerDatabase },
   );
+
   return Layer.mergeAll(
     layerStoresProvided,
     layerEventSinkProvided,
@@ -690,9 +712,13 @@ const layerBoot = (input: {
   );
 };
 
+type SqliteValue = string | number | bigint | Uint8Array | null;
+
+type SqliteRow = Readonly<Record<string, SqliteValue>>;
+
 interface CapturedLog {
   readonly message: unknown;
-  readonly annotations: Readonly<Record<string, unknown>>;
+  readonly annotations: (typeof References.CurrentLogAnnotations)["Service"];
 }
 
 const makeCapturingLogger = (logs: CapturedLog[]) =>
@@ -706,20 +732,22 @@ const makeCapturingLogger = (logs: CapturedLog[]) =>
 const sha256File = Effect.fn("LegacyV1Cutover.sha256File")(function* (filePath: string) {
   const fs = yield* FileSystem.FileSystem;
   const digest = yield* Digest.Digest;
+
   return yield* digest.digestHex(Digest.sha256, yield* fs.readFile(filePath));
 }, Effect.provide(NodeCrypto.layerDigest));
 
 interface LegacyTableSnapshot {
   readonly columns: ReadonlyArray<string>;
-  readonly rows: ReadonlyArray<Record<string, unknown>>;
+  readonly rows: ReadonlyArray<SqliteRow>;
 }
 
 // Migrations legitimately append columns; preservation means the columns the
 // v1 schema already had keep their exact values.
 const restrictToSnapshotColumns = (
-  rows: ReadonlyArray<Record<string, unknown>>,
+  rows: ReadonlyArray<SqliteRow>,
   snapshot: LegacyTableSnapshot,
-) => rows.map((row) => Object.fromEntries(snapshot.columns.map((column) => [column, row[column]])));
+): ReadonlyArray<Readonly<Record<string, SqliteValue | undefined>>> =>
+  rows.map((row) => Object.fromEntries(snapshot.columns.map((column) => [column, row[column]])));
 
 const messageOrdinals = (projection: OrchestrationV2ThreadProjection) =>
   projection.turnItems
@@ -752,6 +780,7 @@ describe("orchestration v2 legacy v1 cutover", () => {
         const longThreadId = ThreadId.make(LONG_THREAD);
 
         const boot1Logs: CapturedLog[] = [];
+
         const firstBoot = yield* Effect.scoped(
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient;
@@ -773,10 +802,12 @@ describe("orchestration v2 legacy v1 cutover", () => {
             assert.isTrue((yield* maintenance.rebuild).valid);
 
             const shellSnapshot = yield* projections.getShellSnapshot();
+
             const visibleShellIds = [
               ...shellSnapshot.threads.map((thread) => thread.id),
               ...shellSnapshot.archivedThreads.map((thread) => thread.id),
             ];
+
             assert.notInclude(visibleShellIds, ThreadId.make(DELETED_THREAD));
             assert.include(
               shellSnapshot.archivedThreads.map((thread) => thread.id),
@@ -788,6 +819,7 @@ describe("orchestration v2 legacy v1 cutover", () => {
             const activeShell = yield* projections.getThreadProjection(
               ThreadId.make(ACTIVE_THREAD),
             );
+
             assert.equal(activeShell.thread.historyOrigin, "v1_import");
             assert.isNull(activeShell.thread.activeProviderThreadId);
             assert.deepStrictEqual(
@@ -805,6 +837,7 @@ describe("orchestration v2 legacy v1 cutover", () => {
             const deletedShell = yield* projections.getThreadProjection(
               ThreadId.make(DELETED_THREAD),
             );
+
             assert.isNotNull(deletedShell.thread.deletedAt);
             assert.equal(
               deletedShell.thread.deletedAt?.toString(),
@@ -821,6 +854,7 @@ describe("orchestration v2 legacy v1 cutover", () => {
             ]) {
               yield* importer.ensureTranscript(ThreadId.make(threadId));
             }
+
             assert.deepStrictEqual(yield* importer.ensureTranscript(ThreadId.make(ACTIVE_THREAD)), {
               importedThreadCount: 0,
               importedMessageCount: 0,
@@ -876,6 +910,7 @@ describe("orchestration v2 legacy v1 cutover", () => {
               snoozed.messages.map((message) => message.id),
               ["message:cutover:snoozed:1", "message:cutover:snoozed:3"],
             );
+
             const snoozedImportRow = yield* sql<{
               readonly transcript_imported_at: string | null;
             }>`
@@ -883,6 +918,7 @@ describe("orchestration v2 legacy v1 cutover", () => {
               FROM orchestration_v2_legacy_imports
               WHERE thread_id = ${SNOOZED_THREAD}
             `;
+
             assert.isNull(snoozedImportRow[0]?.transcript_imported_at);
 
             // A failed hydration leaves the legacy rows and pending marker
@@ -895,15 +931,18 @@ describe("orchestration v2 legacy v1 cutover", () => {
                   SELECT RAISE(ABORT, 'injected cutover hydration failure');
                 END
               `;
+
             const hydrationError = yield* importer
               .ensureTranscript(ThreadId.make(SNOOZED_THREAD))
               .pipe(Effect.flip);
+
             assert.equal(hydrationError._tag, "LegacyV1ThreadImportError");
             assert.equal(yield* importer.pendingThreadCount, 1);
 
             const interrupted = yield* projections.getThreadProjection(
               ThreadId.make(INTERRUPTED_THREAD),
             );
+
             assert.deepStrictEqual(messageOrdinals(interrupted), [
               ["message:cutover:interrupted:1", 1, "completed"],
               ["message:cutover:interrupted:2", 2, "interrupted"],
@@ -937,6 +976,7 @@ describe("orchestration v2 legacy v1 cutover", () => {
               commandId: "command:cutover:continue:again",
               text: "One more.",
             });
+
             assert.equal(continuedAgain.contextHandoffs.length, 1);
             assert.equal((yield* Ref.get(capturedTurns)).length, 2);
 
@@ -949,6 +989,7 @@ describe("orchestration v2 legacy v1 cutover", () => {
               WHERE application_event_version = 2
                 AND event_id LIKE 'migration:v1:%'
             `;
+
             const importRows = yield* sql<{
               readonly thread_id: string;
               readonly transcript_imported_at: string | null;
@@ -957,21 +998,27 @@ describe("orchestration v2 legacy v1 cutover", () => {
               FROM orchestration_v2_legacy_imports
               ORDER BY thread_id
             `;
-            const legacyProjects = yield* sql<Record<string, unknown>>`
+
+            const legacyProjects = yield* sql<SqliteRow>`
               SELECT * FROM projection_projects ORDER BY project_id
             `;
-            const legacyThreads = yield* sql<Record<string, unknown>>`
+
+            const legacyThreads = yield* sql<SqliteRow>`
               SELECT * FROM projection_threads ORDER BY thread_id
             `;
-            const legacyMessages = yield* sql<Record<string, unknown>>`
+
+            const legacyMessages = yield* sql<SqliteRow>`
               SELECT * FROM projection_thread_messages ORDER BY message_id
             `;
+
             const recordedMigration41 = yield* sql<{ readonly name: string }>`
               SELECT name FROM effect_sql_migrations WHERE migration_id = 41
             `;
+
             const authSessionColumns = yield* sql<{ readonly name: string }>`
               PRAGMA table_info(auth_sessions)
             `;
+
             return {
               migrationEventCount: migrationEventCount[0]?.count ?? 0,
               importRows,
@@ -998,6 +1045,7 @@ describe("orchestration v2 legacy v1 cutover", () => {
         const divergenceLog = boot1Logs.find((log) =>
           String(log.message).includes("migration history diverges"),
         );
+
         assert.deepStrictEqual(divergenceLog?.annotations.divergent, [
           "41:ThreadSummaryTimeline (this build: AuthSessionClientConnection)",
         ]);
@@ -1022,9 +1070,11 @@ describe("orchestration v2 legacy v1 cutover", () => {
         );
 
         assert.equal(firstBoot.importRows.length, ALL_THREADS.length);
+
         const unhydratedRows = firstBoot.importRows.filter(
           (row) => row.transcript_imported_at === null,
         );
+
         assert.deepStrictEqual(
           unhydratedRows.map((row) => row.thread_id),
           [SNOOZED_THREAD],
@@ -1057,12 +1107,14 @@ describe("orchestration v2 legacy v1 cutover", () => {
               ],
             );
             assert.equal(yield* importer.pendingThreadCount, 0);
+
             for (const threadId of ALL_THREADS) {
               assert.deepStrictEqual(yield* importer.ensureTranscript(ThreadId.make(threadId)), {
                 importedThreadCount: 0,
                 importedMessageCount: 0,
               });
             }
+
             const migrationEventCount = yield* sql<{ readonly count: number }>`
               SELECT COUNT(*) AS count
               FROM orchestration_events
@@ -1083,7 +1135,7 @@ describe("orchestration v2 legacy v1 cutover", () => {
 
             assert.deepStrictEqual(
               restrictToSnapshotColumns(
-                yield* sql<Record<string, unknown>>`
+                yield* sql<SqliteRow>`
                     SELECT * FROM projection_projects ORDER BY project_id
                   `,
                 v1Snapshot.projects,
@@ -1092,7 +1144,7 @@ describe("orchestration v2 legacy v1 cutover", () => {
             );
             assert.deepStrictEqual(
               restrictToSnapshotColumns(
-                yield* sql<Record<string, unknown>>`
+                yield* sql<SqliteRow>`
                     SELECT * FROM projection_threads ORDER BY thread_id
                   `,
                 v1Snapshot.threads,
@@ -1101,16 +1153,18 @@ describe("orchestration v2 legacy v1 cutover", () => {
             );
             assert.deepStrictEqual(
               restrictToSnapshotColumns(
-                yield* sql<Record<string, unknown>>`
+                yield* sql<SqliteRow>`
                     SELECT * FROM projection_thread_messages ORDER BY message_id
                   `,
                 v1Snapshot.messages,
               ),
               v1Snapshot.messages.rows,
             );
+
             const quickCheck = yield* sql<{ readonly quick_check: string }>`
               PRAGMA quick_check
             `;
+
             assert.deepStrictEqual(
               quickCheck.map((row) => row.quick_check),
               ["ok"],

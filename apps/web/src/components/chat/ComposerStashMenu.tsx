@@ -25,20 +25,26 @@ export function stashEntrySnippet(entry: PromptStashEntry, resolve: MessageResol
   )
     .trim()
     .replace(/\s+/g, " ");
+
   if (trimmed.length > 0) {
     if (trimmed.length <= SNIPPET_MAX_CHARS) return trimmed;
     // Never end on a lone high surrogate, the first half of an emoji.
     const last = trimmed.charCodeAt(SNIPPET_MAX_CHARS - 1);
     const end = last >= 0xd800 && last <= 0xdbff ? SNIPPET_MAX_CHARS - 1 : SNIPPET_MAX_CHARS;
+
     return `${trimmed.slice(0, end).trimEnd()}…`;
   }
+
   const imageCount =
     entry.attachments.length + missingImageCount(entry) + (entry.pendingImageCount ?? 0);
+
   const fileCount = entry.files?.length ?? 0;
   const attachmentCount = imageCount + fileCount;
+
   if (attachmentCount === 0) {
     return resolve(msg("(empty)"));
   }
+
   if (imageCount > 0 && fileCount > 0) {
     return resolve(
       msg("{count, plural, one {({count} attachment)} other {({count} attachments)}}", {
@@ -46,6 +52,7 @@ export function stashEntrySnippet(entry: PromptStashEntry, resolve: MessageResol
       }),
     );
   }
+
   return fileCount > 0
     ? resolve(
         msg("{count, plural, one {({count} file)} other {({count} files)}}", {
@@ -80,20 +87,24 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   // once for the menu's lifetime instead of on every highlight change.
   const closeOnOutsidePointer = useEffectEvent((event: PointerEvent) => {
     const drawer = drawerRef.current;
+
     if (
       (drawer && event.composedPath().includes(drawer)) ||
       (event.target instanceof Element && event.target.closest('[data-prompt-stash-badge="true"]'))
     ) {
       return;
     }
+
     onClose();
   });
 
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.isComposing || event.keyCode === 229) return;
     const drawer = drawerRef.current;
+
     if (!drawer) return;
     const target = event.target;
+
     if (
       !(target instanceof Node) ||
       (target !== document.body &&
@@ -103,12 +114,15 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     ) {
       return;
     }
+
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
       onClose();
+
       return;
     }
+
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (entries.length === 0) return;
       event.preventDefault();
@@ -118,25 +132,33 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       const normalizedIndex = currentIndex >= 0 ? currentIndex : offset === 1 ? -1 : 0;
       const nextIndex = (normalizedIndex + offset + entries.length) % entries.length;
       setHighlightedId(entries[nextIndex]?.id ?? null);
+
       const nextButton =
         drawer.querySelectorAll<HTMLButtonElement>("[data-stash-restore]")[nextIndex];
+
       nextButton?.scrollIntoView({ block: "nearest" });
+
       if (drawer.contains(document.activeElement)) {
         nextButton?.focus({ preventScroll: true });
       }
+
       return;
     }
+
     if (event.key === "Enter") {
       // Let the delete button handle Enter instead of restoring its row.
       if (event.target instanceof HTMLElement && event.target.closest("button[aria-label]")) {
         return;
       }
+
       if (!highlightedEntry) return;
       event.preventDefault();
       event.stopPropagation();
       onRestore(highlightedEntry);
+
       return;
     }
+
     if (event.key === "Backspace" && (event.metaKey || event.ctrlKey)) {
       if (!highlightedEntry) return;
       event.preventDefault();
@@ -151,6 +173,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     const onKeyDown = (event: KeyboardEvent) => handleKeyDown(event);
     document.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("keydown", onKeyDown, true);
+
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("keydown", onKeyDown, true);

@@ -10,6 +10,7 @@ import { CaptureFeedback } from "./captureFeedback.js";
 
 const NAME = "org.gnome.Shell.Extensions.T3SnapShot";
 const PATH = "/org/gnome/Shell/Extensions/T3SnapShot";
+
 const XML = `<node><interface name="${NAME}">
   <property name="Version" type="u" access="read"/>
   <method name="Capture">
@@ -62,13 +63,16 @@ const getProcessId = (sender) => busIdentity("GetConnectionUnixProcessID", sende
 function takeSnapshot(animate) {
   // No await between reading identity and Shell taking its snapshot of the focused actor.
   const window = global.display.focus_window;
+
   if (!window || window.minimized || !window.get_compositor_private()) {
     throw new Error("No active window is available for capture.");
   }
+
   const app = Shell.WindowTracker.get_default().get_window_app(window);
   const bounds = window.get_frame_rect();
   const bufferBounds = window.get_buffer_rect();
   let content;
+
   if (animate && St.Settings.get().enable_animations) {
     try {
       content = window.get_compositor_private().paint_to_content(null);
@@ -76,6 +80,7 @@ function takeSnapshot(animate) {
       console.warn(`T3 capture preview unavailable: ${error.message}`);
     }
   }
+
   const metadata = JSON.stringify({
     title: window.get_title() ?? "",
     appName: app?.get_name() ?? "",
@@ -83,14 +88,18 @@ function takeSnapshot(animate) {
     processId: Math.max(0, window.get_pid()),
     bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
   });
+
   const stream = Gio.MemoryOutputStream.new_resizable();
   const screenshot = new Shell.Screenshot();
+
   return new Promise((resolve, reject) => {
     screenshot.screenshot_window(true, false, stream, (source, result) => {
       try {
         const [success] = source.screenshot_window_finish(result);
+
         if (!success) throw new Error("GNOME could not capture the active window.");
         stream.close(null);
+
         if (stream.get_data_size() > 32 * 1024 * 1024)
           throw new Error("The screenshot is too large.");
         resolve({
@@ -179,11 +188,14 @@ export default class T3SnapShotExtension extends Extension {
   disable() {
     this._service?.disable();
     this._feedback?.dispose();
+
     if (this._sessionChanged) Main.sessionMode.disconnect(this._sessionChanged);
+
     if (this._monitorsChanged) Main.layoutManager.disconnect(this._monitorsChanged);
     this._sessionChanged = 0;
     this._monitorsChanged = 0;
     this._object?.unexport();
+
     if (this._owner) Gio.bus_unown_name(this._owner);
     this._service = null;
     this._object = null;

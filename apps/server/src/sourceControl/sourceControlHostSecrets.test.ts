@@ -31,17 +31,20 @@ const hosts = {
 
 function countingResolver() {
   const reads: Array<string> = [];
+
   const resolver = SecretResolver.SecretResolver.of({
     label: (provider) => Effect.succeed(provider),
     read: (references) =>
       Effect.sync(() =>
         references.map((reference) => {
           reads.push(reference.reference);
+
           return secretsByReference.get(reference.reference);
         }),
       ),
     invalidate: () => Effect.void,
   });
+
   return { reads, resolver };
 }
 
@@ -109,14 +112,17 @@ it.effect("reads a collected reference again once it is invalidated", () =>
   Effect.gen(function* () {
     let current = "stale";
     const cache = new Map<string, string>();
+
     const resolver = SecretResolver.SecretResolver.of({
       label: (provider) => Effect.succeed(provider),
       read: (references) =>
         Effect.sync(() =>
           references.map((reference) => {
             const hit = cache.get(reference.reference);
+
             if (hit !== undefined) return hit;
             cache.set(reference.reference, current);
+
             return current;
           }),
         ),
@@ -126,7 +132,9 @@ it.effect("reads a collected reference again once it is invalidated", () =>
           else for (const reference of references) cache.delete(reference.reference);
         }),
     });
+
     const read = () => resolveSourceControlHostSecrets(resolver, hosts, "bitbucket");
+
     const usageLimitSources = {
       [UsageLimitSourceId.make("referenced")]: {
         kind: "cliproxy",
@@ -141,6 +149,7 @@ it.effect("reads a collected reference again once it is invalidated", () =>
         enabled: true,
       },
     } as const;
+
     const easDeviceHosts = [
       {
         kind: "eas" as const,
@@ -152,6 +161,7 @@ it.effect("reads a collected reference again once it is invalidated", () =>
         accessToken: source("expo#token"),
       },
     ];
+
     const simlockDeviceHosts = [
       {
         kind: "simlock" as const,
@@ -163,6 +173,7 @@ it.effect("reads a collected reference again once it is invalidated", () =>
         maxLeaseMinutes: 60,
       },
     ];
+
     cache.set("cliproxy#key", "stale");
     cache.set("voice#key", "stale");
     cache.set("expo#token", "stale");

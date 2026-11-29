@@ -64,8 +64,11 @@ function file(
     `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -1 +1 @@\n-old\n+new\n`,
     { cacheKeyPrefix: name },
   )[0]!.files[0]!;
+
   fileDiff.type = type;
+
   if (prevName) fileDiff.prevName = prevName;
+
   return {
     fileDiff,
     filePath: name,
@@ -102,13 +105,17 @@ function click(label: string) {
   const button = Array.from(container.querySelectorAll("button")).find(
     (node) => node.textContent === label,
   );
+
   if (!button) throw new Error(`Missing button: ${label}`);
+
   return act(() => button.click());
 }
 
 function editor() {
   const textarea = container.querySelector("textarea");
+
   if (!textarea) throw new Error("Comment editor is not available");
+
   return textarea;
 }
 
@@ -126,6 +133,7 @@ function setup(): Disposable {
   const reset = () => useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
   reset();
   container = document.createElement("div");
+
   return { [Symbol.dispose]: reset };
 }
 

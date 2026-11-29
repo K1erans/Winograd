@@ -67,6 +67,7 @@ const ReleaseIndex = Schema.Array(
     draft: Schema.optional(Schema.Boolean),
   }),
 );
+
 const decodeReleaseIndex = Schema.decodeUnknownEffect(Schema.fromJsonString(ReleaseIndex));
 
 const RELEASE_INDEX_TIMEOUT = Duration.seconds(30);
@@ -78,14 +79,17 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
   const httpClient = yield* HttpClient.HttpClient;
   const environment = yield* HostProcess.Environment;
   const githubToken = environment.GH_TOKEN?.trim() || environment.GITHUB_TOKEN?.trim() || undefined;
+
   for (let page = 1; page <= RELEASE_INDEX_MAX_PAGES; page += 1) {
     const request = HttpClientRequest.get(cliReleaseIndexPageUrl(page)).pipe(
       HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
     );
+
     const authenticatedRequest =
       githubToken === undefined
         ? request
         : HttpClientRequest.setHeader(request, "Authorization", `Bearer ${githubToken}`);
+
     const body = yield* httpClient.execute(authenticatedRequest).pipe(
       Effect.flatMap(HttpClientResponse.filterStatusOk),
       Effect.flatMap((response) => response.text),
@@ -96,15 +100,20 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
           Effect.fail(new CliUpdateError({ reason: "Timed out listing wino releases." })),
       }),
     );
+
     const releases = yield* decodeReleaseIndex(body).pipe(
       Effect.mapError(
         () => new CliUpdateError({ reason: "The wino release index had an unexpected shape." }),
       ),
     );
+
     const version = newestCliReleaseVersion(releases, channel);
+
     if (version !== undefined) return version;
+
     if (releases.length === 0) break;
   }
+
   return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
 });
 
@@ -118,17 +127,22 @@ export const resolveMirrorVersion = Effect.fn("cli.update.resolve_mirror")(funct
       reason: `${mirror.organization}'s update mirror has no preview builds.`,
     });
   }
+
   const httpClient = yield* HttpClient.HttpClient;
+
   const fileName = updateFeedFileName(
     channel === "nightly" ? "nightly" : "latest",
     yield* HostProcess.Platform,
     yield* HostProcess.Architecture,
   );
+
   const url = releaseAssetUrl(mirror.feedUrl, fileName);
+
   // Not the URL, whose query can hold the mirror's access token.
   const unreadable = new CliUpdateError({
     reason: `Could not read ${fileName} from ${mirror.organization}'s update mirror.`,
   });
+
   const body = yield* httpClient.get(url).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
     Effect.flatMap((response) => response.text),
@@ -138,7 +152,9 @@ export const resolveMirrorVersion = Effect.fn("cli.update.resolve_mirror")(funct
       orElse: () => Effect.fail(unreadable),
     }),
   );
+
   const version = /^version:\s*["']?([^"'\s]+)/m.exec(body)?.[1];
+
   if (
     version === undefined ||
     !isExactServiceVersion(version) ||
@@ -146,6 +162,7 @@ export const resolveMirrorVersion = Effect.fn("cli.update.resolve_mirror")(funct
   ) {
     return yield* unreadable;
   }
+
   return version;
 });
 
@@ -162,9 +179,11 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
+
   if (input.launchedAs === undefined) return Option.none<string>();
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
   const ownsTarget = (candidate: string) => launcherOwnsVersionsDir(path, versionsDir, candidate);
+
   const remember = (launcher: string) =>
     recordPinnedRuntimeLauncher({ baseDir: input.baseDir, launcher }).pipe(
       Effect.mapError(
@@ -174,9 +193,11 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
 
   if (platform === "win32") {
     const shimPath = yield* findWindowsShim(input.launchedAs, versionsDir);
+
     if (shimPath === undefined) return Option.none<string>();
     const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
     const quoted = Option.isSome(current) ? windowsShimTarget(current.value) : undefined;
+
     if (quoted === undefined || !ownsTarget(quoted)) return Option.none<string>();
     yield* remember(shimPath);
     yield* fs
@@ -187,10 +208,12 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
             new CliUpdateError({ reason: `Could not rewrite the wino launcher at ${shimPath}.` }),
         ),
       );
+
     return Option.some(shimPath);
   }
 
   const launcher = yield* findPosixLauncher({ launchedAs: input.launchedAs, versionsDir });
+
   if (launcher === undefined) return Option.none<string>();
   yield* remember(launcher);
   yield* writePosixLauncher({
@@ -206,6 +229,7 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
         }),
     ),
   );
+
   return Option.some(launcher);
 });
 
@@ -217,29 +241,34 @@ export const findWindowsShim = Effect.fn("cli.update.find_windows_shim")(functio
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
+
   const candidates = [
     ...(environment["T3CODE_INSTALL_BIN_DIR"] ? [environment["T3CODE_INSTALL_BIN_DIR"]] : []),
     ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
-  ]
-    .filter((entry) => entry.trim().length > 0)
-    .map((directory) => ({
-      shimPath: path.join(directory, "wino.cmd"),
-      parseTarget: windowsShimTarget,
-    }));
+  ].flatMap((directory) =>
+    directory.trim().length > 0
+      ? [{ shimPath: path.join(directory, "wino.cmd"), parseTarget: windowsShimTarget }]
+      : [],
+  );
+
   if (versionsDir !== undefined) {
     const recorded = yield* fs
       .readFileString(path.join(path.dirname(versionsDir), "launchers"))
       .pipe(Effect.orElseSucceed(() => ""));
+
     for (const shimPath of recorded.split(/\r?\n/)) {
       if (path.isAbsolute(shimPath) && path.basename(shimPath).toLowerCase() === "wino.cmd") {
         candidates.push({ shimPath, parseTarget: generatedWindowsShimTarget });
       }
     }
   }
+
   for (const { shimPath, parseTarget } of candidates) {
     const contents = yield* fs.readFileString(shimPath).pipe(Effect.option);
+
     if (Option.isNone(contents)) continue;
     const target = parseTarget(contents.value);
+
     if (
       target !== undefined &&
       path.resolve(target).toLowerCase() === path.resolve(executablePath).toLowerCase()
@@ -247,6 +276,7 @@ export const findWindowsShim = Effect.fn("cli.update.find_windows_shim")(functio
       return shimPath;
     }
   }
+
   return undefined;
 });
 
@@ -289,6 +319,7 @@ export const updateCommand = Command.make("update", {
     Effect.gen(function* () {
       const logLevel = yield* GlobalFlag.LogLevel;
       const config = yield* resolveCliAuthConfig(flags, logLevel);
+
       return yield* runUpdate({
         baseDir: config.baseDir,
         logsDir: config.logsDir,
@@ -317,10 +348,13 @@ const findForegroundServer = Effect.fn("cli.update.find_foreground_server")(func
   readonly serviceInstalled: boolean;
 }) {
   const state = yield* readPersistedServerRuntimeState(input.serverRuntimeStatePath);
+
   if (Option.isNone(state) || state.value.serviceManaged || !isProcessAlive(state.value.pid)) {
     return undefined;
   }
+
   if (input.serviceInstalled && (yield* belongsToBootService(state.value.pid))) return undefined;
+
   return state.value;
 });
 
@@ -330,10 +364,13 @@ const belongsToBootService = Effect.fn("cli.update.belongs_to_boot_service")(fun
   const platform = yield* HostProcess.Platform;
   const fs = yield* FileSystem.FileSystem;
   const runner = yield* ProcessRunner.ProcessRunner;
+
   if (platform === "linux") {
     const cgroup = yield* fs.readFileString(`/proc/${pid}/cgroup`).pipe(Effect.option);
+
     return Option.isSome(cgroup) && cgroup.value.includes("/t3code.service");
   }
+
   if (platform === "darwin") {
     const parent = yield* runner
       .run({
@@ -342,16 +379,21 @@ const belongsToBootService = Effect.fn("cli.update.belongs_to_boot_service")(fun
         timeout: Duration.seconds(5),
       })
       .pipe(Effect.option);
+
     const ppid = Option.isSome(parent) && parent.value.code === 0 ? parent.value.stdout.trim() : "";
+
     if (!/^\d+$/.test(ppid)) return false;
+
     const command = yield* runner
       .run({ command: "ps", args: ["-o", "command=", "-p", ppid], timeout: Duration.seconds(5) })
       .pipe(
         Effect.map((result) => (result.code === 0 ? result.stdout : "")),
         Effect.orElseSucceed(() => ""),
       );
+
     return /__service-launcher/.test(command);
   }
+
   return false;
 });
 
@@ -378,20 +420,25 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
 
   const currentVersion = packageJson.version;
   const channel = input.channel ?? cliReleaseChannelOf(currentVersion);
+
   const refusal = managedUpdateRefusal(
     policy.document,
     input.requestedVersion === undefined ? channel : cliReleaseChannelOf(input.requestedVersion),
   );
+
   if (refusal !== undefined) {
     return yield* new CliUpdateError({ reason: refusal });
   }
+
   if (input.requestedVersion !== undefined && !isExactServiceVersion(input.requestedVersion)) {
     return yield* new CliUpdateError({
       reason: `'${input.requestedVersion}' is not an exact t3 version.`,
     });
   }
+
   const progress = createUpdateProgress();
   progress.status("Checking for updates...");
+
   const targetVersion = yield* (
     input.requestedVersion !== undefined
       ? Effect.succeed(input.requestedVersion)
@@ -399,9 +446,11 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         ? resolveNewestVersion(channel)
         : resolveMirrorVersion(mirror, channel)
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
+
   const targetChannel = cliReleaseChannelOf(targetVersion);
 
   const currentChannel = cliReleaseChannelOf(currentVersion);
+
   if (targetChannel === "preview" && currentChannel !== "preview") {
     yield* Console.log(
       [
@@ -411,17 +460,21 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         `  will have to switch back to ${currentChannel} yourself with \`wino update --channel ${currentChannel} --allow-downgrade\`.`,
       ].join("\n"),
     );
+
     if (!(process.stdin.isTTY && process.stdout.isTTY)) {
       return yield* new CliUpdateError({
         reason:
           "Refusing to install a preview build without confirmation. Run this from a terminal to confirm, or pass --channel preview from an interactive shell.",
       });
     }
+
     const confirmed = yield* Prompt.run(
       Prompt.Confirm({ message: "Install the preview build anyway?", initial: false }),
     ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
+
     if (!confirmed) {
       yield* Console.log("Left as is.");
+
       return;
     }
   }
@@ -430,17 +483,21 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   // Service names are per user, so another home's unit belongs to a different install.
   const servesThisHome = status.installedBaseDir !== undefined && status.otherBaseDir === undefined;
   const serviceInstalled = status.supported && status.installed && servesThisHome;
+
   const foreground = yield* findForegroundServer({
     serverRuntimeStatePath: input.serverRuntimeStatePath,
     serviceInstalled,
   });
+
   const serviceVersion = serviceInstalled ? status.installedVersion : undefined;
   const executableCurrent = targetVersion === currentVersion;
   const restartPending = status.problems?.includes("restart-pending") === true;
+
   const serviceCurrent =
     !serviceInstalled ||
     (serviceVersion === targetVersion &&
       (executableCurrent ? status.current : (status.problems ?? []).length === 0));
+
   const newestInstalled =
     serviceVersion !== undefined && compareExactServiceVersions(serviceVersion, currentVersion) > 0
       ? serviceVersion
@@ -452,8 +509,10 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         ? `t3 and its background service are already on ${targetVersion} (${targetChannel}).`
         : `t3 is already on ${targetVersion} (${targetChannel}).`,
     );
+
     return;
   }
+
   if (!input.allowDowngrade && compareExactServiceVersions(targetVersion, newestInstalled) < 0) {
     return yield* new CliUpdateError({
       reason: `t3@${targetVersion} is older than the installed ${newestInstalled}. Pass --allow-downgrade to install it anyway.`,
@@ -480,10 +539,12 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       : `${currentVersion} → ${targetVersion}${targetChannel === "stable" ? "" : ` (${targetChannel})`}`,
   );
   let restartService = false;
+
   if (serviceInstalled && !serviceCurrent) {
     yield* Console.log(
       "  A background service is installed for this T3 home. Restarting it interrupts anything running in it: agent turns, terminals, remote clients.",
     );
+
     if (input.assumeYes) {
       restartService = true;
     } else if (process.stdin.isTTY && process.stdout.isTTY) {
@@ -556,6 +617,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   );
 
   const launchedAs = (yield* HostProcess.IsExecutable) ? yield* resolveLauncherPath : undefined;
+
   const repointed = yield* repointLauncher({
     launchedAs,
     baseDir: input.baseDir,
@@ -565,6 +627,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   // Use today's service manager for the target version. Inside the service it hands off to
   // the target CLI, so stopping this process cannot interrupt the switch.
   let servicePlan: BootService.BootServicePlan | undefined;
+
   if (serviceInstalled && !serviceCurrent) {
     yield* Console.log(
       restartService
@@ -597,6 +660,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     const unit = yield* fs
       .readFile(status.unitPath)
       .pipe(Effect.map(decodeServiceUnit), Effect.option);
+
     yield* prunePinnedRuntimes({
       baseDir: input.baseDir,
       keep: [currentVersion, targetVersion],
@@ -605,11 +669,13 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   }
 
   progress.success(`Installed Winograd ${targetVersion}`);
+
   if (Option.isSome(repointed)) {
     yield* Console.log("  Run t3 to get started.\n");
   } else {
     yield* Console.log(`  Run ${runtime.entryPath}\n`);
   }
+
   if (servicePlan?.handedOff === true) {
     yield* Console.log(
       `  Background service switching to ${targetVersion} outside this session, since this session runs inside it and disconnects when it restarts. Result: ${servicePlan.logPath}`,
@@ -626,6 +692,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         : restartPending
           ? `the version before ${serviceVersion}`
           : serviceVersion;
+
     yield* Console.log(
       `  Background service still running ${running}. Run \`wino service restart\` when you are ready to switch it to ${targetVersion}.`,
     );
@@ -634,6 +701,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       `  The background service serves ${status.installedBaseDir ?? "another T3 home"} and was left unchanged.`,
     );
   }
+
   if (foreground !== undefined) {
     yield* Console.log(
       `  A server started by hand is still running at ${foreground.origin} (pid ${foreground.pid}). Stop it and start it again to pick up ${targetVersion}.`,

@@ -10,6 +10,7 @@ describe("threadContextAttachment", () => {
     const projection = makeThreadProjectionFixture();
     const sourceThreadId = ThreadId.make("parent-thread");
     const text = "History beyond the normal preview limit. ".repeat(4_000);
+
     const item = {
       id: TurnItemId.make("source-item"),
       threadId: sourceThreadId,
@@ -31,6 +32,7 @@ describe("threadContextAttachment", () => {
       output: { text },
       viewedImagePath: "/source/private/image.png",
     };
+
     const row = {
       position: 0,
       visibility: "inherited" as const,
@@ -38,12 +40,14 @@ describe("threadContextAttachment", () => {
       sourceItemId: item.id,
       item,
     };
+
     const file = threadContextAttachment(EnvironmentId.make("source"), {
       threadId: projection.thread.id,
       title: projection.thread.title,
       updatedAt: projection.updatedAt,
       items: [row],
     });
+
     const [header, savedRow] = (await file.text())
       .trim()
       .split("\n")
@@ -69,6 +73,7 @@ describe("threadContextAttachment", () => {
       updatedAt: DateTime.makeUnsafe("2026-09-29T00:00:00.000Z"),
       items: [],
     };
+
     const source = EnvironmentId.make("source/with:unsafe characters");
     const first = threadContextAttachment(source, transcript);
     expect(threadContextAttachment(source, transcript).name).toBe(first.name);

@@ -22,22 +22,34 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-const CURSOR_USAGE_WINDOW_COPY: Readonly<
-  Record<string, { readonly label: string; readonly description: string }>
-> = {
-  totalPercentUsed: {
-    label: msg("Overall", { $context: "usage limit covering the whole plan" }),
-    description: msg("All usage on your plan this billing cycle."),
-  },
-  autoPercentUsed: {
-    label: msg("Cursor Models"),
-    description: msg("Grok, Composer, and Auto use this allowance."),
-  },
-  apiPercentUsed: {
-    label: msg("Other Models"),
-    description: msg("Usage allowance for third-party models such as Claude, GPT, and Gemini."),
-  },
-};
+interface CursorUsageWindowCopy {
+  readonly label: string;
+  readonly description: string;
+}
+
+const CURSOR_USAGE_WINDOW_COPY: ReadonlyMap<string, CursorUsageWindowCopy> = new Map([
+  [
+    "totalPercentUsed",
+    {
+      label: msg("Overall", { $context: "usage limit covering the whole plan" }),
+      description: msg("All usage on your plan this billing cycle."),
+    },
+  ],
+  [
+    "autoPercentUsed",
+    {
+      label: msg("Cursor Models"),
+      description: msg("Grok, Composer, and Auto use this allowance."),
+    },
+  ],
+  [
+    "apiPercentUsed",
+    {
+      label: msg("Other Models"),
+      description: msg("Usage allowance for third-party models such as Claude, GPT, and Gemini."),
+    },
+  ],
+]);
 
 /** @public */
 export function cursorUsageWindowDetails(
@@ -46,8 +58,10 @@ export function cursorUsageWindowDetails(
   resolve: MFunctionType = mFallback,
 ) {
   const details = cursorUsageWindowDetailsBase(id, pool);
-  const copy = CURSOR_USAGE_WINDOW_COPY[id];
+  const copy = CURSOR_USAGE_WINDOW_COPY.get(id);
+
   if (!details || !copy) return details;
+
   return {
     ...details,
     label: details.label === null ? null : resolve(copy.label),
@@ -73,9 +87,11 @@ export function limitsNotice(
   if (limits.unavailable?.reason === "unsupported") {
     return limits.unavailable.message ?? resolve(msg("This account has no subscription limits."));
   }
+
   if (limits.unavailable?.reason === "probeFailed") {
     return limits.unavailable.message ?? resolve(msg("Could not read limits."));
   }
+
   return limits.windows.length === 0 ? resolve(msg("No limits reported.")) : null;
 }
 
@@ -86,13 +102,17 @@ export function collectLimitNotices(
 ): readonly string[] {
   const label = (environmentLabel: string, subject: string) =>
     presentations.size > 1 ? `${environmentLabel} · ${subject}` : subject;
+
   const notices = new Set<string>();
   // A failed hub read needs no notice when another report already shows the account's row.
   const failedAccounts = unshownFailedHubAccounts(presentations);
+
   for (const presentation of presentations.values()) {
     const environmentLabel = presentation.entry.target.label;
+
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       const limits = provider.usageLimits;
+
       // A bare unsupported means the account has no limits; an external usage link shows its message.
       if (
         limits?.unavailable?.reason === "unsupported" &&
@@ -100,10 +120,13 @@ export function collectLimitNotices(
       ) {
         continue;
       }
+
       const notice = limits ? limitsNotice(limits, resolve) : null;
       const name = provider.displayName?.trim() || String(provider.driver);
+
       if (notice) notices.add(`${label(environmentLabel, name)}: ${notice}`);
     }
+
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       if (source.error) {
         notices.add(`${label(environmentLabel, source.label)}: ${source.error}`);
@@ -128,14 +151,17 @@ export function collectLimitNotices(
           ),
         );
       }
+
       for (const account of source.accounts) {
         const name = failedAccounts.get(account);
+
         if (name === undefined) continue;
         const notice = limitsNotice(account.usageLimits, resolve);
         notices.add(`${label(environmentLabel, source.label)} · ${name}: ${notice}`);
       }
     }
   }
+
   return [...notices];
 }
 
@@ -145,8 +171,11 @@ export function formatDuration(ms: number, resolve: MFunctionType = mFallback): 
   const days = Math.floor(remaining / DAY);
   const hours = Math.floor((remaining % DAY) / HOUR);
   const minutes = Math.floor((remaining % HOUR) / MINUTE);
+
   if (days > 0) return resolve(msg("{days}d {hours}h", { days, hours }));
+
   if (hours > 0) return resolve(msg("{hours}h {minutes}m", { hours, minutes }));
+
   return resolve(msg("{minutes}m", { minutes }));
 }
 
@@ -160,10 +189,12 @@ export function resetCreditChoices(
 ): ReadonlyArray<ResetCreditChoice> {
   const expiresIn = (at: string | undefined) =>
     at ? formatDuration(Date.parse(at) - now, resolve) : null;
+
   if (credits.options && "instanceId" in input) {
     return credits.options.map((option) => {
       const expires = expiresIn(option.expiresAt);
       const values = { label: option.label, count: option.availableCount };
+
       return {
         key: option.creditId,
         summary: expires
@@ -181,8 +212,10 @@ export function resetCreditChoices(
       };
     });
   }
+
   const count = credits.availableCount;
   const expires = expiresIn(credits.nextExpiresAt);
+
   return [
     {
       key: "next",
@@ -229,15 +262,21 @@ export function formatResetsIn(
   style: "full" | "in" | "refill" = "full",
 ): string | null {
   const countdown = resetCountdown(window, now);
+
   if (countdown === null) return null;
+
   if (countdown.kind === "now") return resolve(msg("resets now"));
+
   if (countdown.kind === "momentarily") return resolve(msg("Resets momentarily"));
   const duration = formatDuration(countdown.ms, resolve);
+
   if (style === "in") {
     return resolve(
       msg("in {duration}", { duration, $context: "time until a usage window resets" }),
     );
   }
+
   if (style === "refill") return resolve(msg("↻ {duration}", { duration }));
+
   return resolve(msg("resets in {duration}", { duration }));
 }

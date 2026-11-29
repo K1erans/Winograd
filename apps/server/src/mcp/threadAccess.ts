@@ -29,15 +29,18 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import { Predicate } from "effect";
 
 const delegatedTaskPrefix = "thread:delegated-task:";
 
 const suggestedThreadId = (threadId: ThreadId) => {
   if (!threadId.startsWith(delegatedTaskPrefix)) return ThreadId.make(`mcp:${threadId}`);
   const rest = threadId.slice(delegatedTaskPrefix.length);
+
   // encodeURIComponent throws on lone surrogates, which a JSON string can carry.
   if (!rest.isWellFormed()) return null;
   const encoded = encodeURIComponent(rest);
+
   return encoded === rest ? null : ThreadId.make(`${delegatedTaskPrefix}${encoded}`);
 };
 
@@ -45,13 +48,17 @@ const suggestedThreadId = (threadId: ThreadId) => {
 const candidateThreadIds = (threadId: ThreadId, environmentId: EnvironmentId) => {
   if (!hasThreadLinks(threadId)) {
     const suggested = suggestedThreadId(threadId);
+
     return suggested === null ? [] : [suggested];
   }
+
   const link = parseThreadLinkHref(threadId);
+
   const refs =
     link === null
       ? threadLinkRefs(threadId, environmentId)
       : threadLinkCandidates(link, environmentId);
+
   return refs.filter((ref) => ref.environmentId === environmentId).map((ref) => ref.threadId);
 };
 
@@ -68,24 +75,30 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
   message: string,
 ) {
   let suggested: ThreadId | null = null;
+
   for (const candidate of candidateThreadIds(threadId, scope.environmentId)) {
     const shell = yield* threads.getThreadShell(candidate).pipe(Effect.orElseSucceed(() => null));
+
     if (shell !== null && shell.deletedAt === null) {
       suggested = candidate;
       break;
     }
   }
+
   if (suggested !== null && hasThreadLinks(threadId)) {
     return yield* new OrchestratorMcpFailure({
       code: "thread_not_found",
       message: `\`${threadId}\` is a thread link, not a thread id. Pass \`${suggested}\` instead.`,
     });
   }
+
   const mcpHint = suggested === null ? "" : ` Did you mean \`${suggested}\`?`;
+
   const caller =
     scope.thread === undefined
       ? null
       : yield* threads.getThreadShell(scope.thread.threadId).pipe(Effect.orElseSucceed(() => null));
+
   // A peer link's caller would be pointed at this machine's links, and a fenced one may not use them.
   const linksHint =
     scope.linkedEnvironments === false ||
@@ -93,6 +106,7 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
     fencingLinkOrigin({ scope, caller: caller ?? undefined }) !== undefined
       ? ""
       : " Thread ids belong to one environment: for a thread on a linked one, find it with `t3_environment_links` and pass its `environmentId` to a tool that takes one.";
+
   return yield* new OrchestratorMcpFailure({
     code: "thread_not_found",
     message: `${message}${mcpHint}${linksHint}`,
@@ -108,13 +122,13 @@ export const unavailable = () =>
 export const dispatchFailure = (
   error: OrchestratorV2Error | ThreadManagement.ThreadManagementProviderInstanceDisabledError,
 ) =>
-  error._tag === "ThreadManagementProviderInstanceDisabledError" ||
-  error._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-  error._tag === "OrchestratorProviderSelectionBusyError"
+  Predicate.isTagged(error, "ThreadManagementProviderInstanceDisabledError") ||
+  Predicate.isTagged(error, "OrchestratorRuntimeModeAboveCeilingError") ||
+  Predicate.isTagged(error, "OrchestratorProviderSelectionBusyError")
     ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.message })
-    : (error._tag === "OrchestratorDispatchError" ||
-          error._tag === "OrchestratorCommandRejectedError") &&
-        typeof error.cause === "string" &&
+    : (Predicate.isTagged(error, "OrchestratorDispatchError") ||
+          Predicate.isTagged(error, "OrchestratorCommandRejectedError")) &&
+        Predicate.isString(error.cause) &&
         error.cause.length > 0
       ? new OrchestratorMcpFailure({
           code: "orchestration_error",
@@ -136,18 +150,21 @@ export interface Caller {
 
 export const readCaller = Effect.fn("mcp.readCaller")(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
+
   if (!scope.capabilities.has("orchestration")) {
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
       message: "This credential cannot control threads.",
     });
   }
+
   return yield* loadCaller();
 });
 
 export const loadCaller = Effect.fn("mcp.loadCaller")(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const threads = yield* ThreadManagement.ThreadManagementService;
+
   if (scope.thread === undefined) {
     return {
       scope,
@@ -156,15 +173,18 @@ export const loadCaller = Effect.fn("mcp.loadCaller")(function* () {
       limits: McpInvocationContext.clientModeCeiling(scope.client),
     } satisfies Caller;
   }
+
   const caller = yield* threads
     .getThreadShell(scope.thread.threadId)
     .pipe(Effect.mapError(unavailable));
+
   if (caller === null || caller.deletedAt !== null) {
     return yield* new OrchestratorMcpFailure({
       code: "thread_not_found",
       message: "The calling thread was not found.",
     });
   }
+
   return {
     scope,
     threads,
@@ -206,6 +226,7 @@ export const isLiveCallerShell = (
 /** Thread callers need a live run or its background subagent in an unarchived thread. OAuth clients rely on their session and ceiling. */
 export function assertLiveCaller({ caller, scope }: Caller) {
   if (caller === undefined) return Effect.void;
+
   return isLiveCallerShell(caller, scope.thread?.providerInstanceId)
     ? Effect.void
     : Effect.fail(
@@ -227,6 +248,7 @@ export const assertFullAccess = (context: Caller, message: string) =>
  */
 export const assertBroadestAccess = (context: Caller, what: string) => {
   const broadest = context.scope.runtimeModeCeiling ?? "full-access";
+
   return !isRuntimeModeAbove(broadest, context.limits.runtimeMode) &&
     context.limits.interactionMode === "default"
     ? Effect.void
@@ -268,6 +290,7 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
   const context = yield* readCaller();
   const targetId = yield* resolveThreadId(context, threadId);
   const shell = yield* context.threads.getThreadShell(targetId).pipe(Effect.mapError(unavailable));
+
   if (shell === null || shell.deletedAt !== null) {
     return yield* threadNotFound(
       context.threads,
@@ -276,6 +299,7 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
       "The thread was not found.",
     );
   }
+
   const projection = yield* context.threads
     .getProjectThreadRecords({ projectId: shell.projectId, threadId: targetId }, fields, {
       turnItemTypes: ["user_input_request"],
@@ -283,7 +307,7 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
     })
     .pipe(
       Effect.mapError((error) =>
-        error._tag === "ThreadManagementThreadNotFoundError"
+        Predicate.isTagged(error, "ThreadManagementThreadNotFoundError")
           ? new OrchestratorMcpFailure({
               code: "thread_not_found",
               message: "The thread was not found.",
@@ -291,10 +315,12 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
           : unavailable(),
       ),
     );
+
   return { ...context, projection };
 });
 
 export const newCommandId = Effect.fn("mcp.newCommandId")(function* () {
   const random = yield* SecureRandom.SecureRandom;
+
   return CommandId.make(`mcp:${yield* random.uuidV4()}`);
 });

@@ -44,15 +44,19 @@ export function assertOpenCode2InboxOutput(
   );
 
   const [first, queued] = projection.runs.toSorted((left, right) => left.ordinal - right.ordinal);
+
   const turnOf = (run: typeof first) =>
     projection.providerTurns.filter((turn) => turn.runAttemptId === run?.activeAttemptId);
+
   assert.deepEqual(
     [turnOf(first).map((turn) => turn.status), turnOf(queued).map((turn) => turn.status)],
     [["completed"], ["completed"]],
   );
+
   const steered = projection.turnItems.find(
     (item) => item.type === "assistant_message" && item.text.includes("STEERED"),
   );
+
   assert.equal(steered?.runId, first?.id);
   const shell = projection.turnItems.find((item) => item.type === "command_execution");
   assert.deepEqual([shell?.status, shell?.runId], ["completed", first?.id]);

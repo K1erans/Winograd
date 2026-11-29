@@ -15,6 +15,7 @@ import type { Project } from "./types";
 
 const primaryEnvironmentId = EnvironmentId.make("env-primary");
 const remoteEnvironmentId = EnvironmentId.make("env-remote");
+
 const repositoryIdentity = {
   canonicalKey: "github.com/example/shared-repo",
   locator: {
@@ -23,6 +24,7 @@ const repositoryIdentity = {
     remoteUrl: "https://github.com/example/shared-repo.git",
   },
 };
+
 const defaultGroupingSettings = {
   sidebarProjectGroupingMode: "repository" as const,
   sidebarProjectGroupingOverrides: {},
@@ -53,6 +55,7 @@ describe("environment grouping", () => {
       workspaceRoot: "/local/scratch",
       isScratch: true,
     });
+
     const remote = makeProject({
       title: "No project",
       id: ProjectId.make("remote-scratch"),
@@ -60,12 +63,14 @@ describe("environment grouping", () => {
       workspaceRoot: "/remote/scratch",
       isScratch: true,
     });
+
     const input = {
       projects: [local, remote],
       settings: defaultGroupingSettings,
       primaryEnvironmentId,
       resolveEnvironmentLabel: () => null,
     };
+
     const filters = buildSidebarProjectSnapshots({ ...input, groupScratchProjects: true });
     const settingsGroups = buildSidebarProjectSnapshots(input);
     expect(filters).toHaveLength(1);
@@ -92,8 +97,10 @@ describe("environment grouping", () => {
         workspaceRoot: "/repo/scratch",
         repositoryIdentity: { ...repositoryIdentity, rootPath: "/repo" },
       });
+
       const settings = { ...defaultGroupingSettings, sidebarProjectGroupingMode: mode };
       const key = deriveLogicalProjectKeyFromSettings(project, settings);
+
       const groups = buildSidebarProjectSnapshots({
         projects: [{ ...project, isScratch: true }],
         groupScratchProjects: true,
@@ -101,6 +108,7 @@ describe("environment grouping", () => {
         primaryEnvironmentId,
         resolveEnvironmentLabel: () => null,
       });
+
       expect(
         resolveSidebarProjectScopeKey({ groups, key, settings, canClearMissingScope: true }),
       ).toBe(groups[0]?.projectKey);
@@ -109,11 +117,13 @@ describe("environment grouping", () => {
 
   it("prefers an existing ordinary repository scope over a scratch alias", () => {
     const scratch = makeProject({ isScratch: true, repositoryIdentity });
+
     const ordinary = makeProject({
       id: ProjectId.make("ordinary"),
       workspaceRoot: "/ordinary",
       repositoryIdentity,
     });
+
     const groups = buildSidebarProjectSnapshots({
       projects: [scratch, ordinary],
       groupScratchProjects: true,
@@ -121,6 +131,7 @@ describe("environment grouping", () => {
       primaryEnvironmentId,
       resolveEnvironmentLabel: () => null,
     });
+
     const key = deriveLogicalProjectKeyFromSettings(ordinary, defaultGroupingSettings);
     expect(resolveSidebarProjectScopeKey({ groups, key, canClearMissingScope: true })).toBe(key);
   });
@@ -132,11 +143,13 @@ describe("environment grouping", () => {
       repositoryIdentity,
       updatedAt: "2026-01-01T00:00:00.000Z",
     });
+
     const primary = makeProject({
       id: ProjectId.make("project-primary"),
       repositoryIdentity,
       updatedAt: "2026-01-02T00:00:00.000Z",
     });
+
     const remote = makeProject({
       id: ProjectId.make("project-remote"),
       environmentId: remoteEnvironmentId,
@@ -166,11 +179,13 @@ describe("environment grouping", () => {
       repositoryIdentity: null,
       updatedAt: "2026-01-01T00:00:00.000Z",
     });
+
     const canonical = makeProject({
       id: ProjectId.make("project-canonical"),
       repositoryIdentity,
       updatedAt: "2026-01-02T00:00:00.000Z",
     });
+
     const remote = makeProject({
       id: ProjectId.make("project-remote"),
       environmentId: remoteEnvironmentId,
@@ -207,17 +222,20 @@ describe("environment grouping", () => {
         projectId: staleWithoutRepositoryIdentity.id,
       },
     });
+
     expect(pickerEntry?.isPreferred).toBe(true);
     expect(pickerEntry?.targetProject.id).toBe(canonical.id);
   });
 
   it("keeps the current environment when available and falls back otherwise", () => {
     const currentPrimary = makeProject({ repositoryIdentity });
+
     const currentRemote = makeProject({
       id: ProjectId.make("current-remote"),
       environmentId: remoteEnvironmentId,
       repositoryIdentity,
     });
+
     const destinationRepositoryIdentity = {
       canonicalKey: "github.com/example/destination",
       locator: {
@@ -226,16 +244,19 @@ describe("environment grouping", () => {
         remoteUrl: "https://github.com/example/destination.git",
       },
     };
+
     const destinationPrimary = makeProject({
       id: ProjectId.make("destination-primary"),
       title: "destination",
       workspaceRoot: "/tmp/destination",
       repositoryIdentity: destinationRepositoryIdentity,
     });
+
     const destinationRemoteIdentity = {
       ...destinationRepositoryIdentity,
       rootPath: "/remote/destination",
     };
+
     const destinationRemoteSubfolder = makeProject({
       id: ProjectId.make("destination-remote-subfolder"),
       environmentId: remoteEnvironmentId,
@@ -243,6 +264,7 @@ describe("environment grouping", () => {
       workspaceRoot: "/remote/destination/app",
       repositoryIdentity: destinationRemoteIdentity,
     });
+
     const destinationRemote = makeProject({
       id: ProjectId.make("destination-remote"),
       environmentId: remoteEnvironmentId,
@@ -250,11 +272,13 @@ describe("environment grouping", () => {
       workspaceRoot: "/remote/destination",
       repositoryIdentity: destinationRemoteIdentity,
     });
+
     const fallbackPrimary = makeProject({
       id: ProjectId.make("fallback-primary"),
       title: "fallback",
       workspaceRoot: "/tmp/fallback",
     });
+
     const groups = buildSidebarProjectSnapshots({
       projects: [
         currentPrimary,
@@ -276,9 +300,11 @@ describe("environment grouping", () => {
         projectId: currentRemote.id,
       },
     });
+
     const destination = entries.find(
       (entry) => entry.group.projectKey === destinationRepositoryIdentity.canonicalKey,
     );
+
     const fallback = entries.find((entry) => entry.group.displayName === "fallback");
 
     expect(destination?.targetProject).toMatchObject({
@@ -296,17 +322,20 @@ describe("environment grouping", () => {
       repositoryIdentity,
       archivedAt: "2026-01-02T00:00:00.000Z",
     });
+
     const open = makeProject({
       id: ProjectId.make("open-copy"),
       environmentId: remoteEnvironmentId,
       repositoryIdentity,
     });
+
     const groups = buildSidebarProjectSnapshots({
       projects: [archived, open],
       settings: defaultGroupingSettings,
       primaryEnvironmentId,
       resolveEnvironmentLabel: () => null,
     });
+
     const [entry] = buildSidebarProjectPickerEntries({
       groups: pickableProjectGroups(groups),
       preferredProjectRef: { environmentId: archived.environmentId, projectId: archived.id },
@@ -328,17 +357,21 @@ describe("environment grouping", () => {
         repositoryIdentity: null,
         pinnedAt,
       });
+
     const current = project("current");
+
     const groups = buildSidebarProjectSnapshots({
       projects: [project("other"), project("pinned", "2026-01-01T00:00:00.000Z"), current],
       settings: defaultGroupingSettings,
       primaryEnvironmentId,
       resolveEnvironmentLabel: () => null,
     });
+
     const entries = buildSidebarProjectPickerEntries({
       groups: pickableProjectGroups(groups),
       preferredProjectRef: { environmentId: current.environmentId, projectId: current.id },
     });
+
     expect(entries.map((entry) => entry.group.displayName)).toEqual(["current", "pinned", "other"]);
   });
 });
